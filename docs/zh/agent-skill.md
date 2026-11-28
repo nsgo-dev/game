@@ -38,3 +38,7 @@ claude mcp add nsgo -- go tool nsgo mcp
 处理商店媒体时，让 `store/capture.yaml`（[商店截图计划](shipping.md#商店截图计划)）始终记录每张截图的场景、录像和帧，用 `game_screenshot` 按计划写明的尺寸截取每张图片，并运行 `go tool game capture`，直到它不再报告缺失或尺寸不对的文件。起草商店文案时只使用 `game.yaml`、输入绑定和 `changelog.d` 片段中的事实。
 
 编辑器的 MCP 服务器和 `go tool game mcp` 代理还会以 `skill://nsgo-game/SKILL.md` 与 `skill://nsgo-game/references/<file>` 资源提供项目固定版本的 `go tool game` 内置的技能，无法读取资源的客户端可通过 `skill_get` 工具一次获取一节（[有版本的智能体技能资源](mcp.md#有版本的智能体技能资源)）。该副本描述的是响应调用的那个版本的工具，因此优先于通过 `bunx skills add` 安装的较旧副本。
+
+## 一步插件安装
+
+Claude Code 和 Codex 可以安装仓库中的 `.claude-plugin/` 与 `.codex-plugin/` 插件清单。引导技能会保留无关 MCP 服务器，只安装缺少的部分，并通过只读 `selection_get` 调用证明编辑器连接。使用 `go tool game mcp prompt -host claude|codex|other` 获取可复制的设置提示。

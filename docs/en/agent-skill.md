@@ -38,3 +38,7 @@ claude mcp add nsgo -- go tool nsgo mcp
 For store media, keep `store/capture.yaml` ([Store screenshot plan](shipping.md#store-screenshot-plan)) up to date with the scene, recording and frame of each screenshot, capture each image at the size the plan names with `game_screenshot`, and run `go tool game capture` until it reports no missing or wrongly sized file. Draft listing text only from facts in `game.yaml`, the input bindings and the `changelog.d` fragments.
 
 The editor's MCP server and the `go tool game mcp` proxy also serve the skill built into the project's pinned `go tool game` as `skill://nsgo-game/SKILL.md` and `skill://nsgo-game/references/<file>` resources, and clients that cannot read resources get one section at a time from the `skill_get` tool ([Versioned agent skill resources](mcp.md#versioned-agent-skill-resources)). That copy describes the tools of the version that answers the calls, so it wins over an older copy installed with `bunx skills add`.
+
+## One-step plugins
+
+Claude Code and Codex can install the repository plugin manifests in `.claude-plugin/` and `.codex-plugin/`. The onboarding skill preserves unrelated MCP servers, installs only missing pieces, and proves the editor connection with a read-only `selection_get` call. Use `go tool game mcp prompt -host claude|codex|other` for a copyable setup prompt.
