@@ -16,6 +16,7 @@ import (
 	"image/png"
 	"io"
 	"io/fs"
+	"maps"
 	"math"
 	"os"
 	"path"
@@ -225,6 +226,12 @@ type AssetGenerationRequest struct {
 	SelectedCandidateID string
 	Candidates          []GeneratedCandidate
 	LastNote            string
+	// ReferenceHashes maps each reference that named a readable project file to the lowercase hex SHA-256 of its bytes when the request was sent.
+	ReferenceHashes map[string]string
+	// Parameters holds the canonical generation arguments sent to the generator other than target, prompt and references, formatted as strings for the .source.yaml sidecar.
+	Parameters map[string]string
+	// DerivedFrom names the candidate a Vary this or Refine started from; nil for a fresh generation or a Regenerate.
+	DerivedFrom *importsettings.AssetSourceParent
 }
 
 // GenerateAssetParams configures an MCP asset generation call.
@@ -251,6 +258,8 @@ type GenerateAssetParams struct {
 	VaryFromSeed *int64
 	// Refine optionally adds refinement words while keeping the same references.
 	Refine string
+	// DerivedFrom optionally names the asset bytes this request varies or refines; Pick records it in the .source.yaml sidecar.
+	DerivedFrom *importsettings.AssetSourceParent
 }
 
 type assetGenServerConn struct {
@@ -1228,8 +1237,11 @@ func executeAssetGenCall(ctx context.Context, prep *preparedAssetGenCall) (*Asse
 		License:       sanitizeSingleLineMeta(payload.License),
 		CommercialUse: payload.CommercialUse,
 		Status:        AssetGenPending,
+		Parameters:    assetGenParameters(prep.args),
+		DerivedFrom:   cloneAssetSourceParent(prep.params.DerivedFrom),
 	}
 	loadRequestReferenceFromDir(prep.projectDir, req)
+	req.ReferenceHashes = hashRequestReferences(prep.projectDir, req.Kind, req.References)
 
 	req.Candidates = make([]GeneratedCandidate, 0, len(payload.Candidates))
 	var totalDecodedBytes int64
@@ -1454,6 +1466,7 @@ func (e *Editor) startVaryGeneratedCandidateAsync(requestID, candidateID string)
 		References:   req.References,
 		Count:        max(req.Count, len(req.Candidates)),
 		VaryFromSeed: cloneInt64Ptr(cand.Seed),
+		DerivedFrom:  generatedCandidateParent(req.TargetPath, cand),
 	}
 	return e.startAsyncAssetGen("Varying "+candidateID+"…", params, func(updated *AssetGenerationRequest) string {
 		return fmt.Sprintf("Asked %s for %d variations of %s%s", req.Generator, len(updated.Candidates), candidateID, seedNote)
@@ -1470,15 +1483,16 @@ func (e *Editor) startRefineGeneratedAssetAsync(requestID, words string) error {
 		return err
 	}
 	params := GenerateAssetParams{
-		TargetPath: req.TargetPath,
-		Generator:  req.Generator,
-		Kind:       req.Kind,
-		Model:      req.Model,
-		Prompt:     req.Prompt + ", " + words,
-		UserPrompt: req.UserPrompt,
-		References: req.References,
-		Count:      max(req.Count, len(req.Candidates)),
-		Refine:     words,
+		TargetPath:  req.TargetPath,
+		Generator:   req.Generator,
+		Kind:        req.Kind,
+		Model:       req.Model,
+		Prompt:      req.Prompt + ", " + words,
+		UserPrompt:  req.UserPrompt,
+		References:  req.References,
+		Count:       max(req.Count, len(req.Candidates)),
+		Refine:      words,
+		DerivedFrom: refineParent(req),
 	}
 	return e.startAsyncAssetGen("Refining "+path.Base(req.TargetPath)+"…", params, func(*AssetGenerationRequest) string {
 		return fmt.Sprintf("Refined %s with %q · references unchanged", path.Base(req.TargetPath), words)
@@ -1527,6 +1541,7 @@ func (e *Editor) VaryGeneratedCandidate(ctx context.Context, requestID, candidat
 		References:   req.References,
 		Count:        max(req.Count, len(req.Candidates)),
 		VaryFromSeed: cloneInt64Ptr(cand.Seed),
+		DerivedFrom:  generatedCandidateParent(req.TargetPath, cand),
 	})
 	if err != nil {
 		return nil, err
@@ -1553,15 +1568,16 @@ func (e *Editor) RefineGeneratedAsset(ctx context.Context, requestID, words stri
 	}
 	refinedPrompt := req.Prompt + ", " + words
 	updated, err := e.GenerateAsset(ctx, GenerateAssetParams{
-		TargetPath: req.TargetPath,
-		Generator:  req.Generator,
-		Kind:       req.Kind,
-		Model:      req.Model,
-		Prompt:     refinedPrompt,
-		UserPrompt: req.UserPrompt,
-		References: req.References,
-		Count:      max(req.Count, len(req.Candidates)),
-		Refine:     words,
+		TargetPath:  req.TargetPath,
+		Generator:   req.Generator,
+		Kind:        req.Kind,
+		Model:       req.Model,
+		Prompt:      refinedPrompt,
+		UserPrompt:  req.UserPrompt,
+		References:  req.References,
+		Count:       max(req.Count, len(req.Candidates)),
+		Refine:      words,
+		DerivedFrom: refineParent(req),
 	})
 	if err != nil {
 		return nil, err
@@ -1666,6 +1682,10 @@ func (e *Editor) PickGeneratedCandidate(requestID, candidateID string) error {
 		CommercialUse: cand.CommercialUse,
 		ApprovedBy:    e.AssetApprovalAuthor(),
 	}
+	srcDoc.SHA256 = sha256Hex(cand.CleanBytes)
+	srcDoc.Parameters = maps.Clone(req.Parameters)
+	srcDoc.DerivedFrom = cloneAssetSourceParent(req.DerivedFrom)
+	srcDoc.ReferenceHashes = maps.Clone(req.ReferenceHashes)
 	sourceBytes, err := importsettings.EncodeAssetSource(srcDoc)
 	if err != nil {
 		return err
@@ -2438,6 +2458,9 @@ func (e *Editor) lookupRequestCandidate(requestID, candidateID string) (AssetGen
 func cloneAssetGenRequest(r *AssetGenerationRequest) AssetGenerationRequest {
 	cp := *r
 	cp.References = slices.Clone(r.References)
+	cp.ReferenceHashes = maps.Clone(r.ReferenceHashes)
+	cp.Parameters = maps.Clone(r.Parameters)
+	cp.DerivedFrom = cloneAssetSourceParent(r.DerivedFrom)
 	if r.RefLoudDB != nil {
 		v := *r.RefLoudDB
 		cp.RefLoudDB = &v
@@ -2451,6 +2474,85 @@ func cloneAssetGenRequest(r *AssetGenerationRequest) AssetGenerationRequest {
 		cp.Candidates[i] = c
 	}
 	return cp
+}
+
+func cloneAssetSourceParent(p *importsettings.AssetSourceParent) *importsettings.AssetSourceParent {
+	if p == nil {
+		return nil
+	}
+	v := *p
+	return &v
+}
+
+// generatedCandidateParent names cand's bytes at the request's target path as the parent of a Vary this.
+func generatedCandidateParent(asset string, cand GeneratedCandidate) *importsettings.AssetSourceParent {
+	if asset == "" || len(cand.CleanBytes) == 0 {
+		return nil
+	}
+	return &importsettings.AssetSourceParent{Asset: asset, SHA256: sha256Hex(cand.CleanBytes)}
+}
+
+// refineParent names the candidate a Refine starts from: the picked candidate, or else the selected one.
+func refineParent(req AssetGenerationRequest) *importsettings.AssetSourceParent {
+	for _, id := range []string{req.PickedCandidateID, req.SelectedCandidateID} {
+		if id == "" {
+			continue
+		}
+		for _, c := range req.Candidates {
+			if c.ID == id {
+				return generatedCandidateParent(req.TargetPath, c)
+			}
+		}
+	}
+	return nil
+}
+
+// assetGenParameters formats the generator arguments other than target, prompt and references (recorded in their own .source.yaml fields) as strings.
+func assetGenParameters(args map[string]any) map[string]string {
+	out := make(map[string]string, len(args))
+	for k, v := range args {
+		switch k {
+		case "target", "prompt", "references":
+			continue
+		}
+		out[k] = sanitizeSingleLineMeta(fmt.Sprint(v))
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
+}
+
+// hashRequestReferences hashes each reference that names a readable file inside root (ignoring any #fragment), skipping references that cannot be read, so Pick can pin the reference bytes the request was sent with.
+func hashRequestReferences(root string, kind AssetGeneratorKind, refs []string) map[string]string {
+	if root == "" || len(refs) == 0 {
+		return nil
+	}
+	limit := int64(maxGeneratedImageBytes)
+	if kind == AssetGenSound {
+		limit = int64(maxGeneratedAudioBytes)
+	}
+	var out map[string]string
+	for _, ref := range refs {
+		refPath, _, _ := strings.Cut(ref, "#")
+		cleanRef, err := cleanAssetTargetPath(strings.TrimSpace(filepath.ToSlash(refPath)))
+		if err != nil {
+			continue
+		}
+		abs := filepath.Join(root, filepath.FromSlash(cleanRef))
+		if err := verifyAssetGenReadPath(root, abs, cleanRef); err != nil {
+			continue
+		}
+		data, err := readBoundedAssetFile(abs, limit)
+		if err != nil {
+			continue
+		}
+		if out == nil {
+			out = make(map[string]string, len(refs))
+		}
+		out[ref] = sha256Hex(data)
+	}
+	return out
 }
 
 func cloneInt64Ptr(p *int64) *int64 {

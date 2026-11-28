@@ -85,3 +85,67 @@ func TestAssetSourceUnknownLicenseAndErrors(t *testing.T) {
 		}
 	}
 }
+
+func TestAssetSourceLineageRoundTripAndValidation(t *testing.T) {
+	const digest = "0f1e2d3c4b5a69788796a5b4c3d2e1f00f1e2d3c4b5a69788796a5b4c3d2e1f0"
+	const golden = importsettings.AssetSourceSchemaComment + `
+version: 1
+kind: images
+generator: pixel-gen
+prompt: ice slime
+references:
+  - art/characters/slime.png
+  - brief.yaml#art
+commercialUse: true
+sha256: ` + digest + `
+parameters:
+  count: "4"
+  kind: images
+  vary_seed: "81515"
+derivedFrom:
+  asset: art/characters/slime_frost.png
+  sha256: ` + digest + `
+referenceHashes:
+  art/characters/slime.png: ` + digest + `
+`
+	src, err := importsettings.ParseAssetSource([]byte(golden))
+	if err != nil {
+		t.Fatalf("ParseAssetSource: %v", err)
+	}
+	if src.SHA256 != digest || src.Parameters["vary_seed"] != "81515" || src.DerivedFrom == nil || src.DerivedFrom.Asset != "art/characters/slime_frost.png" || src.ReferenceHashes["art/characters/slime.png"] != digest {
+		t.Fatalf("parsed lineage = %+v", src)
+	}
+	again, err := importsettings.EncodeAssetSource(src)
+	if err != nil {
+		t.Fatalf("EncodeAssetSource: %v", err)
+	}
+	if string(again) != golden {
+		t.Fatalf("round trip changed the sidecar:\ngot:\n%s\nwant:\n%s", again, golden)
+	}
+	src.DerivedFrom.SHA256 = ""
+	if _, err := importsettings.EncodeAssetSource(src); err != nil {
+		t.Fatalf("derivedFrom without sha256 refused: %v", err)
+	}
+
+	base := "version: 1\ngenerator: pixel-gen\nprompt: slime\nreferences: [art/a.png]\n"
+	badCases := []struct {
+		name string
+		yaml string
+		want string
+	}{
+		{"short sha256", base + "sha256: abc\n", "sha256"},
+		{"upper-case sha256", base + "sha256: " + strings.ToUpper(digest) + "\n", "sha256"},
+		{"derivedFrom without asset", base + "derivedFrom:\n  sha256: " + digest + "\n", "derivedFrom.asset"},
+		{"derivedFrom unknown field", base + "derivedFrom:\n  asset: a.png\n  id: 3\n", "id"},
+		{"bad derivedFrom sha256", base + "derivedFrom:\n  asset: a.png\n  sha256: xyz\n", "derivedFrom.sha256"},
+		{"hash for unlisted reference", base + "referenceHashes:\n  art/b.png: " + digest + "\n", "art/b.png"},
+		{"bad reference hash", base + "referenceHashes:\n  art/a.png: nope\n", "referenceHashes.art/a.png"},
+		{"empty reference hash", base + "referenceHashes:\n  art/a.png: \"\"\n", "referenceHashes.art/a.png"},
+		{"multi-line parameter", base + "parameters:\n  refine: \"a\\nb\"\n", "parameters.refine"},
+	}
+	for _, tc := range badCases {
+		if _, err := importsettings.ParseAssetSource([]byte(tc.yaml)); err == nil || !strings.Contains(err.Error(), tc.want) {
+			t.Errorf("%s: got err=%v, want containing %q", tc.name, err, tc.want)
+		}
+	}
+}

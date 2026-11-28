@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"slices"
 	"strconv"
 	"strings"
@@ -62,6 +63,22 @@ type AssetSource struct {
 	CommercialUse bool `yaml:"commercialUse"`
 	// ApprovedBy names the person who picked and approved the generated candidate.
 	ApprovedBy string `yaml:"approvedBy,omitempty"`
+	// SHA256 is the lowercase hex SHA-256 digest of the picked asset bytes, so tools can tell whether the file in the project is still the generated one.
+	SHA256 string `yaml:"sha256,omitempty"`
+	// Parameters records the canonical generation arguments sent to the generator other than the prompt and references (for example "count", "kind", "model", "seed", "vary_seed", "refine"), written as a sorted map.
+	Parameters map[string]string `yaml:"parameters,omitempty"`
+	// DerivedFrom records the candidate a Vary this or Refine started from.
+	DerivedFrom *AssetSourceParent `yaml:"derivedFrom,omitempty"`
+	// ReferenceHashes maps each entry of References that named a readable project file to the lowercase hex SHA-256 of that file's bytes when the request was sent.
+	ReferenceHashes map[string]string `yaml:"referenceHashes,omitempty"`
+}
+
+// AssetSourceParent names the asset bytes a generated candidate was varied or refined from.
+type AssetSourceParent struct {
+	// Asset is the project-relative path of the parent asset, such as "art/characters/slime_frost.png".
+	Asset string `yaml:"asset" schema:"required,minLength=1"`
+	// SHA256 is the lowercase hex SHA-256 digest of the parent candidate's bytes.
+	SHA256 string `yaml:"sha256,omitempty"`
 }
 
 // IsUnknownLicense reports whether license is empty or explicitly marks the license as unknown/unasserted (case-insensitive: "", "unknown", "none", "noassertion", "tbd", "unspecified").
@@ -253,6 +270,49 @@ func ValidateAssetSource(s *AssetSource) error {
 	if err := checkLine("approvedBy", s.ApprovedBy, false); err != nil {
 		return loaderr.Errorf("approvedBy", "set approvedBy to a single-line approver name without surrounding spaces", "importsettings: asset source: %w", err)
 	}
+	if err := checkSHA256("sha256", s.SHA256); err != nil {
+		return err
+	}
+	for _, k := range slices.Sorted(maps.Keys(s.Parameters)) {
+		field := "parameters." + k
+		if err := checkLine(field, k, true); err != nil {
+			return loaderr.Errorf("parameters", "name each parameter with a non-empty single-line key", "importsettings: asset source: %w", err)
+		}
+		if err := checkLine(field, s.Parameters[k], false); err != nil {
+			return loaderr.Errorf(field, "set each parameter to a single-line value without surrounding spaces", "importsettings: asset source: %w", err)
+		}
+	}
+	if s.DerivedFrom != nil {
+		if err := checkLine("derivedFrom.asset", s.DerivedFrom.Asset, true); err != nil {
+			return loaderr.Errorf("derivedFrom.asset", "set derivedFrom.asset to the project-relative path of the parent asset", "importsettings: asset source: %w", err)
+		}
+		if err := checkSHA256("derivedFrom.sha256", s.DerivedFrom.SHA256); err != nil {
+			return err
+		}
+	}
+	for _, ref := range slices.Sorted(maps.Keys(s.ReferenceHashes)) {
+		field := "referenceHashes." + ref
+		if !slices.Contains(s.References, ref) {
+			return loaderr.Errorf(field, "list the reference under references or remove its hash", "importsettings: asset source: referenceHashes names %q, which is not in references", ref)
+		}
+		if s.ReferenceHashes[ref] == "" {
+			return loaderr.Errorf(field, "set the reference hash to a 64-character lowercase hexadecimal SHA-256 digest", "importsettings: asset source: %s is empty", field)
+		}
+		if err := checkSHA256(field, s.ReferenceHashes[ref]); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// checkSHA256 accepts an empty digest or exactly 64 lowercase hexadecimal characters.
+func checkSHA256(field, digest string) error {
+	if digest == "" {
+		return nil
+	}
+	if len(digest) != 64 || strings.Trim(digest, "0123456789abcdef") != "" {
+		return loaderr.Errorf(field, "set "+field+" to a 64-character lowercase hexadecimal SHA-256 digest", "importsettings: asset source: %s %q is not a SHA-256 digest", field, digest)
+	}
 	return nil
 }
 
@@ -262,16 +322,23 @@ func EncodeAssetSource(s *AssetSource) ([]byte, error) {
 		return nil, err
 	}
 	out := AssetSource{
-		Version:       s.Version,
-		Kind:          s.Kind,
-		Files:         slices.Clone(s.Files),
-		Generator:     s.Generator,
-		Model:         s.Model,
-		Prompt:        s.Prompt,
-		References:    slices.Clone(s.References),
-		License:       s.License,
-		CommercialUse: s.CommercialUse,
-		ApprovedBy:    s.ApprovedBy,
+		Version:         s.Version,
+		Kind:            s.Kind,
+		Files:           slices.Clone(s.Files),
+		Generator:       s.Generator,
+		Model:           s.Model,
+		Prompt:          s.Prompt,
+		References:      slices.Clone(s.References),
+		License:         s.License,
+		CommercialUse:   s.CommercialUse,
+		ApprovedBy:      s.ApprovedBy,
+		SHA256:          s.SHA256,
+		Parameters:      maps.Clone(s.Parameters),
+		ReferenceHashes: maps.Clone(s.ReferenceHashes),
+	}
+	if s.DerivedFrom != nil {
+		parent := *s.DerivedFrom
+		out.DerivedFrom = &parent
 	}
 	if s.Seed != nil {
 		v := *s.Seed

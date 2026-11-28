@@ -3,12 +3,15 @@ package editor_test
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"image"
 	"image/color"
 	"image/png"
+	"maps"
 	"math"
 	"os"
 	"path/filepath"
@@ -474,6 +477,105 @@ func TestAssetGeneratorPickWritesExactTwoFilesAndUndoRemovesBoth(t *testing.T) {
 	}
 	if gotCalls[2].Refine != "frost only on top" {
 		t.Errorf("Refine call refine = %q, want %q", gotCalls[2].Refine, "frost only on top")
+	}
+}
+
+func sha256File(t *testing.T, path string) string {
+	t.Helper()
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sum := sha256.Sum256(data)
+	return hex.EncodeToString(sum[:])
+}
+
+func readPickedSource(t *testing.T, dir, asset string) *importsettings.AssetSource {
+	t.Helper()
+	raw, err := os.ReadFile(filepath.Join(dir, filepath.FromSlash(importsettings.AssetSourcePath(asset))))
+	if err != nil {
+		t.Fatal(err)
+	}
+	src, err := importsettings.ParseAssetSource(raw)
+	if err != nil {
+		t.Fatalf("ParseAssetSource: %v\n%s", err, raw)
+	}
+	return src
+}
+
+func TestAssetGeneratorPickRecordsHashParametersAndLineage(t *testing.T) {
+	ed, dir := newAssetGenTestProject(t)
+	defer ed.DisconnectAllAssetGenerators()
+
+	transport, _, _ := startFixtureImageGenerator(t, "CC0-1.0", true, nil)
+	if err := ed.ConnectAssetGenerator(context.Background(), editor.GeneratorServerConfig{
+		Name: "pixel-gen",
+		Kind: editor.AssetGenImages,
+	}, transport); err != nil {
+		t.Fatalf("ConnectAssetGenerator: %v", err)
+	}
+	const target = "art/characters/slime_frost.png"
+	req, err := ed.GenerateAsset(context.Background(), editor.GenerateAssetParams{
+		TargetPath: target,
+		Generator:  "pixel-gen",
+		Prompt:     "ice slime",
+		References: []string{"art/characters/slime.png", "brief.yaml#art", "art/missing.png"},
+		Count:      4,
+	})
+	if err != nil {
+		t.Fatalf("GenerateAsset: %v", err)
+	}
+	if err := ed.PickGeneratedCandidate(req.ID, "B"); err != nil {
+		t.Fatalf("PickGeneratedCandidate: %v", err)
+	}
+	src := readPickedSource(t, dir, target)
+	if want := sha256File(t, filepath.Join(dir, filepath.FromSlash(target))); src.SHA256 != want {
+		t.Fatalf("sha256 = %q, want the picked file's digest %q", src.SHA256, want)
+	}
+	if want := map[string]string{"count": "4", "kind": string(editor.AssetGenImages)}; !maps.Equal(src.Parameters, want) {
+		t.Fatalf("parameters = %v, want %v", src.Parameters, want)
+	}
+	wantRefs := map[string]string{
+		"art/characters/slime.png": sha256File(t, filepath.Join(dir, "art", "characters", "slime.png")),
+		"brief.yaml#art":           sha256File(t, filepath.Join(dir, "brief.yaml")),
+	}
+	if !maps.Equal(src.ReferenceHashes, wantRefs) {
+		t.Fatalf("referenceHashes = %v, want %v (unreadable references are skipped)", src.ReferenceHashes, wantRefs)
+	}
+	if src.DerivedFrom != nil {
+		t.Fatalf("a fresh generation recorded derivedFrom %+v", src.DerivedFrom)
+	}
+	pickedB := src.SHA256
+
+	varied, err := ed.VaryGeneratedCandidate(context.Background(), req.ID, "B")
+	if err != nil {
+		t.Fatalf("VaryGeneratedCandidate: %v", err)
+	}
+	if err := ed.PickGeneratedCandidate(varied.ID, "A"); err != nil {
+		t.Fatalf("Pick varied candidate: %v", err)
+	}
+	src = readPickedSource(t, dir, target)
+	if src.DerivedFrom == nil || src.DerivedFrom.Asset != target || src.DerivedFrom.SHA256 != pickedB {
+		t.Fatalf("after Vary this, derivedFrom = %+v, want {%s %s}", src.DerivedFrom, target, pickedB)
+	}
+	if src.Parameters["vary_seed"] != "81515" {
+		t.Fatalf("after Vary this, parameters = %v, want vary_seed 81515", src.Parameters)
+	}
+	pickedVaried := src.SHA256
+
+	refined, err := ed.RefineGeneratedAsset(context.Background(), varied.ID, "frost only on top")
+	if err != nil {
+		t.Fatalf("RefineGeneratedAsset: %v", err)
+	}
+	if err := ed.PickGeneratedCandidate(refined.ID, "A"); err != nil {
+		t.Fatalf("Pick refined candidate: %v", err)
+	}
+	src = readPickedSource(t, dir, target)
+	if src.DerivedFrom == nil || src.DerivedFrom.Asset != target || src.DerivedFrom.SHA256 != pickedVaried {
+		t.Fatalf("after Refine, derivedFrom = %+v, want the picked varied candidate {%s %s}", src.DerivedFrom, target, pickedVaried)
+	}
+	if src.Parameters["refine"] != "frost only on top" {
+		t.Fatalf("after Refine, parameters = %v, want refine %q", src.Parameters, "frost only on top")
 	}
 }
 

@@ -59,6 +59,32 @@
     "approvedBy": {
       "description": "ApprovedBy names the person who picked and approved the generated candidate.",
       "type": "string"
+    },
+    "sha256": {
+      "description": "SHA256 is the lowercase hex SHA-256 digest of the picked asset bytes, so tools can tell whether the file in the project is still the generated one.",
+      "type": "string"
+    },
+    "parameters": {
+      "description": "Parameters records the canonical generation arguments sent to the generator other than the prompt and references (for example \"count\", \"kind\", \"model\", \"seed\", \"vary_seed\", \"refine\"), written as a sorted map.",
+      "type": "object",
+      "additionalProperties": {
+        "type": "string"
+      }
+    },
+    "derivedFrom": {
+      "description": "DerivedFrom records the candidate a Vary this or Refine started from.",
+      "allOf": [
+        {
+          "$ref": "#/definitions/AssetSourceParent"
+        }
+      ]
+    },
+    "referenceHashes": {
+      "description": "ReferenceHashes maps each entry of References that named a readable project file to the lowercase hex SHA-256 of that file's bytes when the request was sent.",
+      "type": "object",
+      "additionalProperties": {
+        "type": "string"
+      }
     }
   },
   "required": [
@@ -66,5 +92,26 @@
     "generator",
     "prompt"
   ],
-  "additionalProperties": false
+  "additionalProperties": false,
+  "definitions": {
+    "AssetSourceParent": {
+      "description": "AssetSourceParent names the asset bytes a generated candidate was varied or refined from.",
+      "type": "object",
+      "properties": {
+        "asset": {
+          "description": "Asset is the project-relative path of the parent asset, such as \"art/characters/slime_frost.png\".",
+          "type": "string",
+          "minLength": 1
+        },
+        "sha256": {
+          "description": "SHA256 is the lowercase hex SHA-256 digest of the parent candidate's bytes.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "asset"
+      ],
+      "additionalProperties": false
+    }
+  }
 }
