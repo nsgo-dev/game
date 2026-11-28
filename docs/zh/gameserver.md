@@ -287,3 +287,7 @@ claims, err := v.Verify(tok) // claims.Subject 是账号 ID
 ```
 
 玩家发来的令牌属于游戏服务器，即密钥集的受众；运营服务器的人在它过期前都可以重放它。云存档、排行榜和账号服务都拒绝这种令牌，所以服务器无法用它触及玩家的存档、成绩或账号（见[令牌受众](accounts.md#令牌受众)）。不要把玩家的令牌转发给其他服务，也不要向玩家索要其他受众的令牌或会话。
+
+### 经过认证的实时检查与 pprof
+
+只在经过认证的管理监听器上挂载 `gameserver.NewInspector(authorize)`。它在 `/admin/v1/runtime` 提供包含 goroutine、堆和 GC 计数的即时 JSON 视图，并在 `/admin/v1/pprof/` 下提供命名 profile。它不会注册到 `http.DefaultServeMux`；除非主动挂载，否则面向玩家的监听器没有 profiling 端点。认证回调由应用负责，写响应时不应持有对局锁。对局、房间与 peer 的详细信息仍由应用作为扩展点提供。

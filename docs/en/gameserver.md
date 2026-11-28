@@ -287,3 +287,7 @@ claims, err := v.Verify(tok) // claims.Subject is the account ID
 ```
 
 The token a player sends is for the game's servers, the key set's audience, and whoever runs a server can replay it until it expires; cloud save, the leaderboard and the account service refuse it, so a server cannot reach the player's saves, scores or account with it (see [Token audiences](accounts.md#token-audiences)). Never forward a player's token to another service, and never ask a player for a token for another audience or for their session.
+
+### Authenticated live inspection and pprof
+
+Mount `gameserver.NewInspector(authorize)` only on an authenticated admin listener. It serves a point-in-time JSON runtime view at `/admin/v1/runtime` with goroutine, heap and GC counters, plus named profiles under `/admin/v1/pprof/`. It never registers on `http.DefaultServeMux`, and a player-facing listener has no profiling endpoint unless you mount the handler there yourself. The callback owns authentication and should not hold a match lock while writing the response. Match, room and peer detail remain application-owned extension points.

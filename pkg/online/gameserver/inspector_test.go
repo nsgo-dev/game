@@ -30,3 +30,18 @@ func TestInspectorPprofRequiresAdminHandler(t *testing.T) {
 		t.Fatalf("pprof status = %d", rec.Code)
 	}
 }
+
+func TestInspectorRejectsUnauthorizedPprofAndTraversal(t *testing.T) {
+	i := NewInspector(func(*http.Request) bool { return false })
+	rec := httptest.NewRecorder()
+	i.ServeHTTP(rec, httptest.NewRequest("GET", "/admin/v1/pprof/goroutine", nil))
+	if rec.Code != http.StatusUnauthorized {
+		t.Fatalf("unauthorized pprof status = %d", rec.Code)
+	}
+	i = NewInspector(func(*http.Request) bool { return true })
+	rec = httptest.NewRecorder()
+	i.ServeHTTP(rec, httptest.NewRequest("GET", "/admin/v1/pprof/../heap", nil))
+	if rec.Code != http.StatusNotFound {
+		t.Fatalf("traversal pprof status = %d", rec.Code)
+	}
+}
