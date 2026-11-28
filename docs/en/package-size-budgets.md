@@ -129,3 +129,7 @@ When a budget fails, `game size` still renders the full violation list, category
 - Ship `.aab` bundles to Google Play so users download only their device's ABI instead of every architecture.
 - Prefer compressed audio (`.m4a` / `.ogg`) for music and packed sprite atlases over loose uncompressed PNGs or WAVs.
 - Watch the `Largest Files` table in CI summaries whenever adding new dependencies or assets.
+
+## Cave Run budgets
+
+Quality checks also track the Cave Run web bundle and Android arm64 package using `benchmarks/caverun-web-budget.json` and `benchmarks/caverun-android-aab-budget.json`. CI runs on Depot runners.
