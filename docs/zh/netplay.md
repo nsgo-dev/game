@@ -419,3 +419,5 @@ go tool game net stats session.capture.jsonl
 
 `ReconnectSupervisor` 在游戏 goroutine 之外以有界指数退避重试连接，并暴露 connected、reconnecting 与 failed 状态。
 
+
+`ChannelUnreliableSequenced` 适用于快照等尽力而为的数据流，在更新数据到达后会丢弃更旧的数据包。

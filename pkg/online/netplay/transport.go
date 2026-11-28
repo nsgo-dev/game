@@ -23,7 +23,8 @@ const (
 	// ChannelReliableOrdered guarantees delivery in send order. A transport that cannot provide that guarantee refuses it with ErrUnsupportedChannel rather than silently dropping packets; UDP has no retransmission, so lockstep and rollback need WebSocket, loopback or a RelayTransport, which retransmits end to end over either protocol.
 	ChannelReliableOrdered Channel = 0
 	// ChannelUnreliable delivers best-effort packets that may be dropped or reordered.
-	ChannelUnreliable Channel = 1
+	ChannelUnreliable          Channel = 1
+	ChannelUnreliableSequenced Channel = 2
 )
 
 // String returns a human-readable channel name.
@@ -33,6 +34,8 @@ func (c Channel) String() string {
 		return "reliable-ordered"
 	case ChannelUnreliable:
 		return "unreliable"
+	case ChannelUnreliableSequenced:
+		return "unreliable-sequenced"
 	default:
 		return "unknown"
 	}

@@ -419,3 +419,5 @@ For live in-game inspection without per-frame allocations, wrap your transport w
 
 `ReconnectSupervisor` retries connection attempts with bounded exponential backoff off the game goroutine and exposes connected, reconnecting and failed states.
 
+
+`ChannelUnreliableSequenced` is available for snapshots and other best-effort streams where older packets should be discarded after a newer packet arrives.
