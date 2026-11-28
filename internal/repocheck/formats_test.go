@@ -134,6 +134,7 @@ var formatVersions = map[string]string{
 	"cutscene.CurrentVersion":                       "cutscene",
 	"cutscene.MinVersion":                           "cutscene",
 	"datatable.FormatVersion":                       "datatable",
+	"editor/diaglog.ManifestVersion":                "editor/diaglog",
 	"editor.AgentThreadFileVersion":                 "editor#agent-thread",
 	"editor.AgentThreadVersion":                     "editor#thread",
 	"editor.AutomationsVersion":                     "editor#automations",

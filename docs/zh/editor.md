@@ -1774,3 +1774,11 @@ func main() {
 `editor.yaml` 可以设置 `agent.builtInEndpoint`、`agent.builtInModel` 与 `agent.builtInFastModel`，让内置 Agent 改连另一个 Anthropic Messages 服务（网关，或回环地址上的本地服务），并为默认与快速两条路由选择模型 ID（`AgentBuiltInEndpointForSettings`、`AgentBuiltInModelForRoute`）。端点与 `Editor.BuiltInAgentEndpoint` 遵循同一策略，且优先于它：必须是 `https://`，`http://` 只允许回环主机。字段留空时沿用 `DefaultBuiltInAgentEndpoint`、`DefaultBuiltInModel` 与 `DefaultBuiltInFastModel`。在开始界面粘贴 API key 时，会用已配置的端点与快速模型来验证。
 
 `agent.builtInFormat` 接受 `anthropic`（默认）或 `openai`，其他值在加载 `editor.yaml` 时被拒绝。OpenAI 兼容的 Chat Completions 适配器尚未实现，因此设为 `openai` 时，内置运行器会以 `ErrBuiltInFormatUnsupported` 拒绝每个请求，而不是把 Anthropic 请求发给该服务。这些是仅限本人的设置：代表 Agent 发起的 `ApplySettings` 修改会被拒绝。API key 保存在系统钥匙串中，不会写入 `editor.yaml`。
+
+## 编辑器诊断
+
+诊断日志位于用户缓存目录（`os.UserCacheDir`）下的 `nsgo-game-editor/logs`：macOS 上是 `~/Library/Caches/nsgo-game-editor/logs`，Linux 上是 `$XDG_CACHE_HOME/nsgo-game-editor/logs`（默认 `~/.cache/nsgo-game-editor/logs`），Windows 上是 `%LocalAppData%\nsgo-game-editor\logs`；`Editor.DiagnosticsLogDir` 可以覆盖它。`diaglog.Writer` 为每个流保存一个文件，例如 `editor.log` 或 `agent.log`，内容是带 `time`、`stream` 与 `msg` 的 JSON 行。它在 64 KiB（`diaglog.MaxLineBytes`）处截断一行，文件到 4 MiB 时轮换为 `<stream>.log.1` 与 `<stream>.log.2`，共保留三个文件（`diaglog.DefaultMaxBytes`、`diaglog.DefaultMaxFiles`）。作为 `io.Writer` 时，它把子进程的输出按行拆分。编辑器的子进程目前尚未接入这些流，因此日志目录里只有 `diaglog.Writer` 写入的内容。
+
+每一行在写入前脱敏，导出时再脱敏一次（`diaglog.Redactor`）。主目录、已打开项目的根目录与编辑器数据目录分别替换为 `<home>`、`<project>` 与 `<data>`，内置 Agent 已保存的 API key 替换为 `<redacted>`。PEM 私钥、Bearer 令牌、`Authorization` 与 `Cookie` 头的值、名称含 `KEY`、`SECRET`、`TOKEN` 或 `PASSWORD` 的环境变量值、常见 API key 前缀（`sk-`、`ghp_`、`github_pat_`、`xox…-`、`AKIA`、`AIza`）以及电子邮件地址都会被遮盖。URL 只保留协议与主机。
+
+“帮助 → 导出诊断”（`help.exportDiagnostics`）会打开系统保存对话框，保存 `nsgo-game-editor-diagnostics-<UTC 日期与时间>.zip`，其中包含脱敏后的日志文件与版本化的 `manifest.yaml`（[格式](formats.md#编辑器诊断清单)）。不会上传任何内容。`Editor.WriteDiagnostics` 把同样的 zip 写入任意 `io.Writer`。

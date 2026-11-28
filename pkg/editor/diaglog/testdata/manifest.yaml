@@ -1,0 +1,12 @@
+version: 1
+editorVersion: v0.3.0
+goVersion: go1.27.3
+nsgoVersion: v0.3.4
+os: darwin
+arch: arm64
+projectVersion: 1
+entries:
+  - name: agent.log
+    size: 2048
+  - name: editor.log
+    size: 512

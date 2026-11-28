@@ -1187,6 +1187,8 @@ strings:
   cmd.environmentPanel.label: 场景环境
   cmd.export.desc: 切换导出与发布构建面板
   cmd.export.label: 导出与发布
+  cmd.exportDiagnostics.desc: 将编辑器已脱敏的诊断日志和清单保存为 zip 压缩包
+  cmd.exportDiagnostics.label: 导出诊断
   cmd.fileBrowser.desc: 切换完整的项目文件浏览器面板
   cmd.fileBrowser.label: 项目文件浏览器
   cmd.findUsages.desc: 查找所选预制体、场景或文件的全部引用，并在同一审查中安全重命名
@@ -1699,6 +1701,8 @@ strings:
   datatable.sortDesc: 降序
   datatable.title: 数据表
   datatable.untitled: 未命名
+  diagnostics.exportFailed: 诊断导出失败：{error}
+  diagnostics.exported: 诊断已保存到 {path}
   dialog.cancel: 取消
   dialog.create: 创建
   dialog.discard: 放弃

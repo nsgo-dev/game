@@ -461,6 +461,8 @@ type Editor struct {
 	Keychain keychain.Store
 	// SyncMCPConfig, when set (automatically wired by editormcp.New), writes configured external MCP servers into the open project's agent MCP configuration (.mcp.json and .codex/config.toml).
 	SyncMCPConfig func(root string, servers []AgentMCPServer, removed []string) error
+	// DiagnosticsLogDir is the directory of the editor's diagnostics logs that Export Diagnostics packages; empty means DefaultDiagnosticsLogDir.
+	DiagnosticsLogDir string
 	// OpenOutputFolder opens the release output directory in the OS file manager after a successful non-dry-run build; when nil the editor uses the host platform's default opener.
 	OpenOutputFolder func(dir string) error
 	// OpenBrowserURL opens a local/LAN web build URL in this computer's browser from the Build and Release screen's RUN ON DEVICE list; when nil the editor uses the host platform's default browser opener.

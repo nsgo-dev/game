@@ -1187,6 +1187,8 @@ strings:
   cmd.environmentPanel.label: Scene Environment
   cmd.export.desc: Toggle the Export & Release Build panel
   cmd.export.label: Export & Release
+  cmd.exportDiagnostics.desc: Save the editor's redacted diagnostics logs and a manifest as a zip
+  cmd.exportDiagnostics.label: Export Diagnostics
   cmd.fileBrowser.desc: Toggle the full Project Files browser panel
   cmd.fileBrowser.label: Project Files Browser
   cmd.findUsages.desc: Find every usage of the selected prefab, scene, or file and rename it safely in one review
@@ -1699,6 +1701,8 @@ strings:
   datatable.sortDesc: desc
   datatable.title: Data Table
   datatable.untitled: Untitled
+  diagnostics.exportFailed: 'Diagnostics export failed: {error}'
+  diagnostics.exported: 'Saved diagnostics to {path}'
   dialog.cancel: Cancel
   dialog.create: Create
   dialog.discard: Discard
