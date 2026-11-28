@@ -196,3 +196,5 @@ When an overlay wraps a loop, `SetPaused`, `Step`, and `SetTimeScale` provide th
 
 `MemoryTracker.OnBudget` optionally receives one snapshot when a group or total crosses its configured budget. The callback fires again after usage returns below the limit and crosses it later, so overlays and telemetry can report each pressure episode without refusing the load.
 
+
+`ProfileCPU` and `ProfileHeap` provide bounded pprof snapshots for editor diagnostics. Callers should keep collection behind an explicit developer action.

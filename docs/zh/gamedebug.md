@@ -196,3 +196,5 @@ overlay := gamedebug.New(gamedebug.Options{
 
 `MemoryTracker.OnBudget` 可选地在组或总量首次越过配置预算时收到一次快照。使用量回到限制以下并再次越过时会再次回调，因此浮层和遥测可以报告每次内存压力，而不会拒绝加载。
 
+
+`ProfileCPU` 与 `ProfileHeap` 为编辑器诊断提供受控的 pprof 快照。调用方应将采集放在明确的开发者操作之后。
