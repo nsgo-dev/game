@@ -1341,7 +1341,7 @@
           "type": "string"
         },
         "source": {
-          "description": "Source names the source: the Go module of a template, or the directory a copy was made from.",
+          "description": "Source names the source: the Go module of a template, or the module path in the go.mod of the directory a copy was made from (the directory's name when it has none). The path the copy was made from is not recorded, as it belongs to one machine.",
           "type": "string"
         },
         "path": {

@@ -71,7 +71,7 @@ type File struct {
 type Origin struct {
 	// Kind is what the project was copied from: template for a template game new embeds, or example, directory or pack.
 	Kind string `yaml:"kind"`
-	// Source names the source: the Go module of a template, or the directory a copy was made from.
+	// Source names the source: the Go module of a template, or the module path in the go.mod of the directory a copy was made from (the directory's name when it has none). The path the copy was made from is not recorded, as it belongs to one machine.
 	Source string `yaml:"source"`
 	// Path is the template's name, such as cards2d, when Kind is template.
 	Path string `yaml:"path,omitempty"`
@@ -653,6 +653,11 @@ func (f *File) Clone() *File {
 		return nil
 	}
 	c := *f
+	if f.Origin != nil {
+		o := *f.Origin
+		o.Keep = slices.Clone(f.Origin.Keep)
+		c.Origin = &o
+	}
 	c.Window.Resizable = clonePtr(f.Window.Resizable)
 	if f.Display != nil {
 		d := *f.Display

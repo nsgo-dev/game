@@ -77,6 +77,16 @@ go run github.com/nsgo-dev/game/cmd/game@latest new -template starter mygame
 
 不加 `-template` 时，`game new` 使用 `starter`。不在列表中的名称会被拒绝，并列出现有的模板名。`game` 的 shell 补全（见[命令行](cli.md#completion)）会用同样的名称补全 `-template`。其他参数见[命令行](cli.md#new)。
 
+### 复制已有项目
+
+`game new -from <directory> <dir>` 从另一个游戏项目的副本而不是模板开始新项目：可以是本仓库检出中的示例，例如 `examples/caverun`，也可以是你自己的游戏或模板包。来源目录必须包含 `go.mod`、`nsgo.yaml` 和 `game.yaml`；`-from` 与 `-template` 不能同时使用。
+
+副本会换成新项目的模块、名称和 id：`go.mod` 写入 `-module`（或由名称推出）的模块，对来源模块中各个包的导入都改成新模块，`go.mod` 去掉指向本地目录的 `replace` 指令（例如示例中的 `replace github.com/nsgo-dev/game => ../..`），`game.yaml` 和 `nsgo.yaml` 的 `name` 与 `id` 按模板的方式设置。以 `.tmpl` 结尾的文件按模板文件的方式渲染。
+
+属于来源机器的文件不会复制：`.git`、`.nsgo`、`.DS_Store`、`.env*`、`go.work` 和 `go.work.sum`、`node_modules`、根目录下的 `dist`、`*.tmp` 和 `*.local`，以及签名材料和密钥（`*.pem`、`*.key`、`*.p8`、`*.p12`、`*.pfx`、`*.jks`、`*.keystore`、`*.mobileprovision`、`keystore.properties`、`id_rsa*` 和 `id_ed25519*`）。来源中的符号链接或其他特殊文件会在写入任何文件之前中止复制。
+
+新的 `game.yaml` 在 `origin` 中记录来源（见[项目文件](project.md)）：带有 `pack.yaml` 的目录 `kind` 为 `pack`，`github.com/nsgo-dev/game/examples` 下的模块为 `example`，其他为 `directory`；`source` 是来源的模块路径。用模板创建的项目记录 `kind: template`，以及模板的模块和名称。
+
 NSGo 自带的命令不需要 `game` 工具，也能从模板的模块写出项目，这需要支持 [Go 模块模板](https://nsgo.dev/zh/docs/getting-started/#来自-go-模块的模板)的 NSGo 命令，例如安装好的 v0.3.4 或更新版本的 `nsgo`（[命令行](cli.md#安装)）：
 
 ```sh

@@ -8,6 +8,7 @@ import (
 	"io"
 	"io/fs"
 	"os"
+	"path"
 	"path/filepath"
 	"regexp"
 	"runtime"
@@ -17,6 +18,7 @@ import (
 	"text/template"
 
 	"github.com/nsgo-dev/game/internal/gotoolchain"
+	"github.com/nsgo-dev/game/pkg/loaderr"
 	"github.com/nsgo-dev/game/pkg/project"
 	"go.yaml.in/yaml/v3"
 )
@@ -29,6 +31,7 @@ var newCommand = &command{
 	define:  defineNew,
 	complete: map[string]completion{
 		"template": oneOf(templateNames()...),
+		"from":     filePaths,
 		"":         filePaths,
 	},
 }
@@ -87,6 +90,7 @@ func defineNew(a *app, fs *flag.FlagSet) func() error {
 	name := fs.String("name", "", "the game's display name in game.yaml and nsgo.yaml: letters, digits, spaces, - and _ (default: the directory's name)")
 	module := fs.String("module", "", "the module path in go.mod (default: the name in lower case with its words joined by -)")
 	tmpl := fs.String("template", projectTemplates[0].name, "the template to start from: "+strings.Join(names, ", ")+"; -list describes each")
+	from := fs.String("from", "", "copy the game project in this directory, such as an example, an existing project or a template pack, instead of starting from -template; machine-local files are left out")
 	version := fs.String("version", "", "the version of "+gameModule+" to require, such as v0.4.0, a commit or latest (default: this command's own version, or latest for a development build)")
 
 	return func() error {
@@ -99,6 +103,13 @@ func defineNew(a *app, fs *flag.FlagSet) func() error {
 		if fs.NArg() == 0 {
 			return usagef("a directory is required")
 		}
+		if *from != "" {
+			templateSet := false
+			fs.Visit(func(f *flag.Flag) { templateSet = templateSet || f.Name == "template" })
+			if templateSet {
+				return usagef("-from and -template are mutually exclusive")
+			}
+		}
 		if fs.NArg() > 1 {
 			return usagef("unexpected arguments %q", fs.Args()[1:])
 		}
@@ -107,6 +118,7 @@ func defineNew(a *app, fs *flag.FlagSet) func() error {
 			name:     *name,
 			module:   *module,
 			template: *tmpl,
+			from:     *from,
 			version:  *version,
 		}, a.stdout, a.stderr)
 	}
@@ -117,22 +129,14 @@ type createProjectOptions struct {
 	name     string
 	module   string
 	template string
+	from     string
 	version  string
 }
 
-// createProject scaffolds a game project from `game new`'s template registry into opts.dir,
+// createProject scaffolds a game project into opts.dir from `game new`'s template registry, or, with opts.from, by copying a source directory, records where it came from in game.yaml's origin,
 // runs `go get -tool` and `go mod tidy`, and writes progress and command output to stdout and stderr.
 // Shared by `game new` and the scene editor's Start Screen.
 func createProject(opts createProjectOptions, stdout, stderr io.Writer) error {
-	names := templateNames()
-	tmplName := opts.template
-	if tmplName == "" {
-		tmplName = projectTemplates[0].name
-	}
-	i := slices.IndexFunc(projectTemplates, func(t projectTemplate) bool { return t.name == tmplName })
-	if i < 0 {
-		return usagef("no template %q; use %s", tmplName, strings.Join(names, ", "))
-	}
 	data, err := projectData(opts.dir, opts.name, opts.module)
 	if err != nil {
 		return err
@@ -144,9 +148,29 @@ func createProject(opts createProjectOptions, stdout, stderr io.Writer) error {
 		return usagef("-version %q is not a module version", v)
 	}
 
-	files, err := renderProject(projectTemplates[i].files, data)
-	if err != nil {
-		return fmt.Errorf("template %s: %w", tmplName, err)
+	var files []projectFile
+	var origin project.Origin
+	if opts.from != "" {
+		if files, origin, err = copySource(opts.from, data); err != nil {
+			return err
+		}
+	} else {
+		names := templateNames()
+		tmplName := opts.template
+		if tmplName == "" {
+			tmplName = projectTemplates[0].name
+		}
+		i := slices.IndexFunc(projectTemplates, func(t projectTemplate) bool { return t.name == tmplName })
+		if i < 0 {
+			return usagef("no template %q; use %s", tmplName, strings.Join(names, ", "))
+		}
+		if files, err = renderProject(projectTemplates[i].files, data); err != nil {
+			return fmt.Errorf("template %s: %w", tmplName, err)
+		}
+		origin = project.Origin{Kind: "template", Source: projectTemplates[i].module, Path: tmplName}
+	}
+	if err := setOrigin(files, origin); err != nil {
+		return err
 	}
 	if err := writeProject(opts.dir, files); err != nil {
 		return err
@@ -179,6 +203,195 @@ func createProject(opts createProjectOptions, stdout, stderr io.Writer) error {
 	if !inGitRepo {
 		fmt.Fprintln(stdout, "After git init, run: go tool game merge -setup")
 	}
+	return nil
+}
+
+// copySource returns the files of the project directory from, rendered for data as copySourceFiles describes, and the origin that records it: kind pack for a directory with a pack.yaml, example for a module under this repository's examples, and directory otherwise, with the source's module path (its directory's name when its go.mod has none) as the source. The path as given is not recorded, since it is specific to this machine.
+func copySource(from string, data newData) ([]projectFile, project.Origin, error) {
+	abs, err := filepath.Abs(from)
+	if err != nil {
+		return nil, project.Origin{}, err
+	}
+	if info, err := os.Stat(abs); err != nil || !info.IsDir() {
+		return nil, project.Origin{}, usagef("-from %q must name a project directory", from)
+	}
+	files, oldModule, err := copySourceFiles(os.DirFS(abs), data)
+	if err != nil {
+		return nil, project.Origin{}, fmt.Errorf("-from %s: %w", from, err)
+	}
+	origin := project.Origin{Kind: "directory", Source: oldModule}
+	if oldModule == "" {
+		origin.Source = filepath.Base(abs)
+	}
+	switch {
+	case slices.ContainsFunc(files, func(f projectFile) bool { return f.name == "pack.yaml" }):
+		origin.Kind = "pack"
+	case strings.HasPrefix(oldModule, gameModule+"/examples/"):
+		origin.Kind = "example"
+	}
+	return files, origin, nil
+}
+
+// excludedFromCopy reports whether game new -from leaves out the file or directory name (slash-separated, relative to the source) as state of the source's machine rather than part of the project: version control and editor state (.git, .nsgo, .DS_Store), environment files (.env*), workspace files (go.work, go.work.sum), dependency and build output (node_modules, dist), temporary and local files (*.tmp, *.local), and signing material and keys (*.pem, *.key, *.p8, *.p12, *.pfx, *.jks, *.keystore, *.mobileprovision, keystore.properties, id_rsa*, id_ed25519*).
+func excludedFromCopy(name string) bool {
+	base := strings.ToLower(path.Base(name))
+	switch base {
+	case ".git", ".nsgo", ".ds_store", "node_modules", "go.work", "go.work.sum", "keystore.properties":
+		return true
+	case "dist":
+		return name == base
+	}
+	if strings.HasPrefix(base, ".env") || strings.HasPrefix(base, "id_rsa") || strings.HasPrefix(base, "id_ed25519") {
+		return true
+	}
+	for _, ext := range []string{".tmp", ".local", ".pem", ".key", ".p8", ".p12", ".pfx", ".jks", ".keystore", ".mobileprovision"} {
+		if strings.HasSuffix(base, ext) {
+			return true
+		}
+	}
+	return false
+}
+
+// copySourceFiles returns the files of the project directory src for a new project with data, directories before what they hold, and the module path the source's go.mod declared ("" when it has none or renders it from go.mod.tmpl). It leaves out what excludedFromCopy names, refuses symbolic links and other irregular files, renders a file ending in .tmpl with text/template and drops the suffix, as renderProject does, sets the name and id of nsgo.yaml and game.yaml to data's, rewrites go.mod for data's module without the replace directives that point at local directories, and rewrites the imports of the old module's packages in .go files. The source must hold go.mod (or go.mod.tmpl), nsgo.yaml and game.yaml.
+func copySourceFiles(src fs.FS, data newData) ([]projectFile, string, error) {
+	var files []projectFile
+	seen := map[string]bool{}
+	goModTemplate := false
+	err := fs.WalkDir(src, ".", func(name string, d fs.DirEntry, err error) error {
+		if err != nil || name == "." {
+			return err
+		}
+		goModTemplate = goModTemplate || name == "go.mod.tmpl"
+		if excludedFromCopy(name) {
+			if d.IsDir() {
+				return fs.SkipDir
+			}
+			return nil
+		}
+		if !d.IsDir() && !d.Type().IsRegular() {
+			return fmt.Errorf("%s is not a regular file or directory; game new copies neither symbolic links nor special files", name)
+		}
+		f := projectFile{name: name, dir: d.IsDir()}
+		if !f.dir {
+			content, err := fs.ReadFile(src, name)
+			if err != nil {
+				return err
+			}
+			var marked bool
+			f.name, marked = strings.CutSuffix(name, ".tmpl")
+			if marked {
+				t, err := template.New(name).Option("missingkey=error").Parse(string(content))
+				if err != nil {
+					return err
+				}
+				var b bytes.Buffer
+				if err := t.Execute(&b, data); err != nil {
+					return err
+				}
+				content = b.Bytes()
+			}
+			if f.name == "nsgo.yaml" || f.name == project.FileName {
+				for _, kv := range [][2]string{{"name", data.Name}, {"id", data.ID}} {
+					if content, err = setYAMLScalar(content, kv[0], kv[1]); err != nil {
+						return fmt.Errorf("%s: %w", f.name, err)
+					}
+				}
+			}
+			f.content = content
+		}
+		if seen[f.name] {
+			return fmt.Errorf("%s comes from two source files", f.name)
+		}
+		seen[f.name] = true
+		files = append(files, f)
+		return nil
+	})
+	if err != nil {
+		return nil, "", err
+	}
+	for _, need := range []string{"go.mod", "nsgo.yaml", project.FileName} {
+		if !seen[need] {
+			return nil, "", fmt.Errorf("no %s; -from copies a game project", need)
+		}
+	}
+	var oldModule string
+	for i := range files {
+		if files[i].name == "go.mod" {
+			files[i].content, oldModule = rewriteGoMod(files[i].content, data.Module)
+		}
+	}
+	// A go.mod rendered from go.mod.tmpl already names the new module; the source has none of its own.
+	if goModTemplate {
+		oldModule = ""
+	}
+	if oldModule != "" && oldModule != data.Module {
+		for i := range files {
+			if !files[i].dir && strings.HasSuffix(files[i].name, ".go") {
+				files[i].content = rewriteImports(files[i].content, oldModule, data.Module)
+			}
+		}
+	}
+	return files, oldModule, nil
+}
+
+// rewriteGoMod returns the go.mod src with its module directive set to module and without the replace directives whose target is a local directory (one starting with ./, ../ or /, or a Windows drive or UNC path), which would point at the wrong place from the new project; it also returns the module path src declared, "" when it has none.
+func rewriteGoMod(src []byte, module string) ([]byte, string) {
+	var out []string
+	var old string
+	inReplace := false
+	for line := range strings.SplitAfterSeq(string(src), "\n") {
+		trimmed := strings.TrimSpace(line)
+		switch {
+		case old == "" && strings.HasPrefix(trimmed, "module "):
+			old = strings.Trim(strings.TrimSpace(strings.TrimPrefix(trimmed, "module")), `"`)
+			out = append(out, "module "+module+"\n")
+			continue
+		case trimmed == "replace (":
+			inReplace = true
+		case inReplace && trimmed == ")":
+			inReplace = false
+		case inReplace && localReplace(trimmed), strings.HasPrefix(trimmed, "replace ") && localReplace(strings.TrimPrefix(trimmed, "replace ")):
+			continue
+		}
+		out = append(out, line)
+	}
+	return []byte(strings.Join(out, "")), old
+}
+
+// localReplace reports whether the replace directive body spec, "old [version] => new [version]", replaces a module with a directory.
+func localReplace(spec string) bool {
+	_, target, ok := strings.Cut(spec, "=>")
+	if !ok {
+		return false
+	}
+	target = strings.TrimSpace(target)
+	return strings.HasPrefix(target, "./") || strings.HasPrefix(target, "../") || target == "." || target == ".." ||
+		strings.HasPrefix(target, "/") || strings.HasPrefix(target, `.\`) || strings.HasPrefix(target, `..\`) || strings.HasPrefix(target, `\\`) ||
+		len(target) >= 3 && target[1] == ':' && (target[2] == '\\' || target[2] == '/')
+}
+
+// rewriteImports returns the Go source src with every quoted import path of module old or one of its packages changed to the same path under module new.
+func rewriteImports(src []byte, old, new string) []byte {
+	src = bytes.ReplaceAll(src, []byte(`"`+old+`"`), []byte(`"`+new+`"`))
+	return bytes.ReplaceAll(src, []byte(`"`+old+`/`), []byte(`"`+new+`/`))
+}
+
+// setOrigin records origin in the game.yaml among files, rewriting it in the canonical form project.Encode writes. A template without a game.yaml is left as it is.
+func setOrigin(files []projectFile, origin project.Origin) error {
+	i := slices.IndexFunc(files, func(f projectFile) bool { return !f.dir && f.name == project.FileName })
+	if i < 0 {
+		return nil
+	}
+	doc, err := project.Parse(files[i].content)
+	if err != nil {
+		return loaderr.WithFile(err, project.FileName)
+	}
+	doc.Origin = &origin
+	out, err := project.Encode(doc)
+	if err != nil {
+		return err
+	}
+	files[i].content = out
 	return nil
 }
 

@@ -380,6 +380,20 @@ func TestCloneIsDeep(t *testing.T) {
 	}
 }
 
+func TestCloneCopiesOrigin(t *testing.T) {
+	f := project.MustParse(readGolden(t))
+	f.Origin = &project.Origin{Kind: "template", Source: "github.com/nsgo-dev/game", Path: "starter", Keep: []string{"rules"}}
+	c := f.Clone()
+	if !reflect.DeepEqual(c.Origin, f.Origin) {
+		t.Fatalf("Clone origin = %+v, want %+v", c.Origin, f.Origin)
+	}
+	c.Origin.Path = "cards2d"
+	c.Origin.Keep[0] = "data"
+	if f.Origin.Path != "starter" || f.Origin.Keep[0] != "rules" {
+		t.Fatalf("changing the clone's origin changed the original: %+v", f.Origin)
+	}
+}
+
 func TestBindInput(t *testing.T) {
 	f := project.MustParse(readGolden(t))
 	a := input.NewActions()

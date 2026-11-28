@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"runtime"
 	"runtime/debug"
 	"slices"
@@ -258,6 +259,176 @@ func TestNewRefusesExistingFiles(t *testing.T) {
 	}
 }
 
+// writeSourceProject writes the starter, rendered for the game Old Game in module, into a new directory with the extra files, and returns the directory.
+func writeSourceProject(t *testing.T, module string, extra map[string]string) string {
+	t.Helper()
+	src := t.TempDir()
+	data, err := projectData(src, "Old Game", module)
+	if err != nil {
+		t.Fatal(err)
+	}
+	files, err := renderProject(projectTemplates[0].files, data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := writeProject(src, files); err != nil {
+		t.Fatal(err)
+	}
+	for name, content := range extra {
+		p := filepath.Join(src, filepath.FromSlash(name))
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return src
+}
+
+func TestNewFromDirectoryRenamesModuleRecordsOriginAndSkipsMachineFiles(t *testing.T) {
+	calls := stubGo(t, nil)
+	src := writeSourceProject(t, "example.com/oldgame", map[string]string{
+		"sub/sub.go":           "package sub\n",
+		"extra.go":             "package main\n\nimport (\n\t_ \"example.com/oldgame/sub\"\n\t_ \"example.com/oldgamex\"\n)\n",
+		".git/config":          "[core]\n",
+		".nsgo/state.yaml":     "open: []\n",
+		".env.local":           "TOKEN=secret\n",
+		"go.work":              "go 1.27.3\n",
+		"dist/game.app":        "binary",
+		"release.keystore":     "key",
+		"keystore.properties":  "storePassword=secret\n",
+		"ios/dist.p12":         "key",
+		"notes.tmp":            "scratch",
+		"levels/dist/one.yaml": "kept: true\n",
+	})
+	goMod, err := os.ReadFile(filepath.Join(src, "go.mod"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	goMod = append(goMod, "\nreplace github.com/nsgo-dev/game => ../..\n\nreplace (\n\texample.com/kept => example.com/fork v1.0.0\n\texample.com/local => ./local\n)\n"...)
+	if err := os.WriteFile(filepath.Join(src, "go.mod"), goMod, 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	dst := filepath.Join(t.TempDir(), "copied")
+	a, _, stderr := newTestApp(t)
+	if err := createProject(createProjectOptions{dir: dst, from: src, name: "Copied", module: "example.com/copied", version: "v1.2.3"}, a.stdout, a.stderr); err != nil {
+		t.Fatalf("createProject = %v (%s)", err, stderr)
+	}
+	for _, name := range []string{".git", ".nsgo", ".env.local", "go.work", "dist", "release.keystore", "keystore.properties", "ios/dist.p12", "notes.tmp"} {
+		if _, err := os.Stat(filepath.Join(dst, filepath.FromSlash(name))); !errors.Is(err, fs.ErrNotExist) {
+			t.Errorf("copied %s: %v", name, err)
+		}
+	}
+	for _, name := range []string{"sub/sub.go", "levels/dist/one.yaml", "README.md", "go.sum"} {
+		if _, err := os.Stat(filepath.Join(dst, filepath.FromSlash(name))); err != nil {
+			t.Errorf("did not copy %s: %v", name, err)
+		}
+	}
+	gotMod, err := os.ReadFile(filepath.Join(dst, "go.mod"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasPrefix(string(gotMod), "module example.com/copied\n") || strings.Contains(string(gotMod), "oldgame") || strings.Contains(string(gotMod), "../..") || strings.Contains(string(gotMod), "./local") {
+		t.Errorf("go.mod still names the source's module or local replacements:\n%s", gotMod)
+	}
+	if !strings.Contains(string(gotMod), "example.com/kept => example.com/fork v1.0.0") {
+		t.Errorf("go.mod lost a module replacement:\n%s", gotMod)
+	}
+	extra, err := os.ReadFile(filepath.Join(dst, "extra.go"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := "package main\n\nimport (\n\t_ \"example.com/copied/sub\"\n\t_ \"example.com/oldgamex\"\n)\n"; string(extra) != want {
+		t.Errorf("extra.go =\n%s\nwant\n%s", extra, want)
+	}
+	checkProjectFile(t, dst, "Copied", "dev.nsgo.copied")
+	f, err := project.ReadFS(os.DirFS(dst))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := (project.Origin{Kind: "directory", Source: "example.com/oldgame"}); f.Origin == nil || !reflect.DeepEqual(*f.Origin, want) {
+		t.Errorf("origin = %+v, want %+v", f.Origin, want)
+	}
+	if want := [][]string{{dst, "get", "-tool", gameTool + "@v1.2.3"}, {dst, "mod", "tidy"}}; !reflect.DeepEqual(*calls, want) {
+		t.Errorf("ran go %q, want %q", *calls, want)
+	}
+}
+
+func TestNewFromOriginKind(t *testing.T) {
+	stubGo(t, nil)
+	for _, tc := range []struct {
+		module string
+		extra  map[string]string
+		want   project.Origin
+	}{
+		{gameModule + "/examples/caverun", nil, project.Origin{Kind: "example", Source: gameModule + "/examples/caverun"}},
+		{"example.com/pack", map[string]string{"pack.yaml": "version: 1\n"}, project.Origin{Kind: "pack", Source: "example.com/pack"}},
+	} {
+		src := writeSourceProject(t, tc.module, tc.extra)
+		dst := filepath.Join(t.TempDir(), "copied")
+		a, _, stderr := newTestApp(t)
+		if err := createProject(createProjectOptions{dir: dst, from: src, version: "v1.2.3"}, a.stdout, a.stderr); err != nil {
+			t.Fatalf("%s: createProject = %v (%s)", tc.module, err, stderr)
+		}
+		f, err := project.ReadFS(os.DirFS(dst))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if f.Origin == nil || !reflect.DeepEqual(*f.Origin, tc.want) {
+			t.Errorf("%s: origin = %+v, want %+v", tc.module, f.Origin, tc.want)
+		}
+	}
+}
+
+func TestNewFromRefusesWithoutWriting(t *testing.T) {
+	calls := stubGo(t, nil)
+	noGame := writeSourceProject(t, "example.com/old", nil)
+	if err := os.Remove(filepath.Join(noGame, project.FileName)); err != nil {
+		t.Fatal(err)
+	}
+	cases := map[string]string{noGame: "no game.yaml"}
+	if runtime.GOOS != "windows" {
+		linked := writeSourceProject(t, "example.com/old", nil)
+		if err := os.Symlink("/etc/hosts", filepath.Join(linked, "hosts")); err != nil {
+			t.Fatal(err)
+		}
+		cases[linked] = "hosts is not a regular file or directory"
+	}
+	for src, want := range cases {
+		dst := filepath.Join(t.TempDir(), "copied")
+		a, _, _ := newTestApp(t)
+		err := createProject(createProjectOptions{dir: dst, from: src, version: "v1.2.3"}, a.stdout, a.stderr)
+		if err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("createProject from %s = %v, want %q", src, err, want)
+		}
+		if _, err := os.Stat(dst); !errors.Is(err, fs.ErrNotExist) {
+			t.Errorf("refused copy wrote %s: %v", dst, err)
+		}
+	}
+	if len(*calls) != 0 {
+		t.Errorf("ran go %q", *calls)
+	}
+}
+
+func TestNewTemplateRecordsOrigin(t *testing.T) {
+	stubGo(t, nil)
+	dst := filepath.Join(t.TempDir(), "mine")
+	a, _, stderr := newTestApp(t)
+	if err := createProject(createProjectOptions{dir: dst, template: "cards2d", version: "v1.2.3"}, a.stdout, a.stderr); err != nil {
+		t.Fatalf("createProject = %v (%s)", err, stderr)
+	}
+	f, err := project.ReadFS(os.DirFS(dst))
+	if err != nil {
+		t.Fatal(err)
+	}
+	i := slices.IndexFunc(projectTemplates, func(t projectTemplate) bool { return t.name == "cards2d" })
+	if want := (project.Origin{Kind: "template", Source: projectTemplates[i].module, Path: "cards2d"}); f.Origin == nil || !reflect.DeepEqual(*f.Origin, want) {
+		t.Errorf("origin = %+v, want %+v", f.Origin, want)
+	}
+}
+
 func TestNewIntoEmptyDirectory(t *testing.T) {
 	stubGo(t, nil)
 	dir := t.TempDir()
@@ -358,6 +529,8 @@ func TestNewUsageErrors(t *testing.T) {
 		{[]string{"new", "-module", "example.com/.x", "a"}, "starts or ends with a dot"},
 		{[]string{"new", "-version", "v1 v2", "a"}, `game new: -version "v1 v2" is not a module version`},
 		{[]string{"new", "-version", "-u", "a"}, `game new: -version "-u" is not a module version`},
+		{[]string{"new", "-from", "src", "-template", "starter", "a"}, "game new: -from and -template are mutually exclusive"},
+		{[]string{"new", "-from", filepath.Join(dir, "missing"), "a"}, "must name a project directory"},
 		// A main module named after a standard-library package cannot build.
 		{[]string{"new", filepath.Join(dir, "time")}, `game new: module path "time" is a standard-library package, so the project could not build; give another with -module, such as example.com/time`},
 		{[]string{"new", "-name", "Image", "a"}, `game new: module path "image" is a standard-library package`},

@@ -77,6 +77,16 @@ Inside the created project, run subcommands with `go tool game <command>` ([Comm
 
 Without `-template`, `game new` uses `starter`. A name that is not in the list is refused with the names that are. Shell completion for `game` ([Command Line](cli.md#completion)) completes `-template` with the same names. [Command Line](cli.md#new) describes the other flags.
 
+### Copy an existing project
+
+`game new -from <directory> <dir>` starts a project from a copy of another game project instead of a template: an example such as `examples/caverun` in a checkout of this repository, a game of your own, or a template pack. The source must hold `go.mod`, `nsgo.yaml` and `game.yaml`; `-from` and `-template` cannot be used together.
+
+The copy gets the new project's module, name and id: `go.mod` names the module from `-module` (or the name), every import of the source module's packages is changed to the new module, `go.mod` loses the `replace` directives that point at a local directory (an example's `replace github.com/nsgo-dev/game => ../..`), and the `name` and `id` of `game.yaml` and `nsgo.yaml` are set as for a template. A file ending in `.tmpl` is rendered as a template's is.
+
+Files that belong to the source's machine are left out: `.git`, `.nsgo`, `.DS_Store`, `.env*`, `go.work` and `go.work.sum`, `node_modules`, `dist` at the root, `*.tmp` and `*.local`, and signing material and keys (`*.pem`, `*.key`, `*.p8`, `*.p12`, `*.pfx`, `*.jks`, `*.keystore`, `*.mobileprovision`, `keystore.properties`, `id_rsa*` and `id_ed25519*`). A symbolic link or other special file in the source stops the copy before anything is written.
+
+The new `game.yaml` records the source in `origin` ([Project File](project.md)): `kind` is `pack` for a directory with a `pack.yaml`, `example` for a module under `github.com/nsgo-dev/game/examples`, and `directory` otherwise, and `source` is the source's module path. A project made from a template records `kind: template` with the template's module and name.
+
 NSGo's own command writes a template from its module without the `game` tool, with an NSGo command that supports [Go module templates](https://nsgo.dev/docs/getting-started/#templates-from-go-modules), such as the installed `nsgo` of v0.3.4 or later ([Command Line](cli.md#install)):
 
 ```sh
