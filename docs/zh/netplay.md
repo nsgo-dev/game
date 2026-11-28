@@ -419,3 +419,4 @@ go tool game net stats session.capture.jsonl
 
 `ReconnectSupervisor` 在游戏 goroutine 之外以有界指数退避重试连接，并暴露 connected、reconnecting 与 failed 状态。
 
+`EntitySpawn` 为复制客户端生成已注册 prefab 类型及其初始组件负载提供传输无关的契约。
