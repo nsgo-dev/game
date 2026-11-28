@@ -1,0 +1,1 @@
+- Add deterministic sprite-frame chroma keying, loop seam selection and anchoring helpers.
