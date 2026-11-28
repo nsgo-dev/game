@@ -19,7 +19,7 @@ Every transport implements the same non-blocking `Transport` interface (`Send`, 
 | `Relay` / `RelayTransport` | `NewRelay`, `NewRelayTransport` | Peer-to-peer sessions between players who cannot reach each other: each connects to a relay over WebTransport, WebSocket, or UDP, and the relay forwards between members of the same session (see [the server guide](gameserver.md#peer-to-peer-relay)). |
 | `LoopbackHub` / `LoopbackTransport` | `NewLoopbackHub` + `AddPeer` | In-memory deterministic tests with configurable `Latency`, `Jitter`, `LossRate`, and `Seed`. |
 
-UDP has no retransmission or ordering, so both UDP transports refuse `ChannelReliableOrdered` with `ErrUnsupportedChannel`; lockstep and rollback need a WebTransport, WebSocket, or loopback transport, or a `RelayTransport`, which retransmits end to end and so runs them over UDP too. Neither UDP transport nor the relay's reliable layer paces or coalesces yet: every reliable message leaves at once as its own datagram, bounded only by the relay's window and inbox limits. [`Pacer`](#congestion-pacing-and-piggyback-acknowledgements) is the building block for that work.
+UDP has no retransmission or ordering, so both UDP transports refuse `ChannelReliableOrdered` with `ErrUnsupportedChannel`; lockstep and rollback need a WebTransport, WebSocket, or loopback transport, or a `RelayTransport`, which retransmits end to end and so runs them over UDP too.
 
 `DialWebSocket` speaks netplay's own handshake and framing, so it connects only to a `WebSocketServer`. To talk to a WebSocket server that is not part of this repository — a third-party backend, a chat service, a custom protocol — use [wsclient](wsclient.md) instead.
 
@@ -226,12 +226,6 @@ Inspect bandwidth and reconciliation behavior with `server.Stats()`, `client.Pre
 - `Step` never passes `Transport.Send` a payload larger than `DefaultMaxSnapshotSize` (60000 bytes, which fits UDP, relay and WebSocket packets), or the size set with `server.SetMaxSnapshotSize(n)`. A larger full snapshot is split into parts that `ClientWorld` reassembles before applying, and a delta larger than the limit is replaced by a split full snapshot. A lost part costs that snapshot only: the client does not acknowledge it, so the next `Step` sends a whole one again. `Stats().PacketsSent` counts parts, `SnapshotsSent` whole snapshots. An entity that does not fit in a part on its own makes `Step` return `ErrPayloadTooLarge` naming it.
 - Ticks are `uint32` and compared in serial-number order, so replication keeps working when the counter wraps after 2^32 ticks (about 2.27 years at 60 Hz). `Interpolate` reads `renderTick` relative to the latest snapshot's tick, modulo 2^32, so `float64(latest) - delay` works on either side of the wrap. A server that starts its ticks over in the same epoch sends ticks the client takes as stale: call `client.Reset()`, which forgets every snapshot, prediction and the epoch and reports each known entity through `OnDespawn`, before the new match's first snapshot, or start the match with `server.SetEpoch` so clients follow on their own.
 
-### Per-peer bandwidth budget
-
-By default `Step` sends every peer a snapshot every tick, so a peer that has not acknowledged yet gets the whole world each time. `server.SetPeerBudget(bytesPerSecond, ticksPerSecond)` caps what each peer receives on average: every peer has a bucket that fills by `bytesPerSecond/ticksPerSecond` on each `Step` and holds at most one second's worth. A snapshot is sent whole when the bucket covers it; otherwise it is held back and the next `Step` sends a newer one, so the client sees fewer, still complete, snapshots. A snapshot larger than one second's worth is sent once the bucket is full and leaves the bucket in debt, so a large world still reaches a joining peer, and a new peer starts with a full bucket so its first snapshot goes out at once. `Stats().SnapshotsDeferred` and `Stats().BytesDeferred` count the snapshots held back, once per tick. A `ticksPerSecond` of 0 means 60, and a `bytesPerSecond` of 0 removes the limit.
-
-The budget applies to whole snapshots: it does not yet choose which entities to send first, so a peer under a tight budget updates every entity less often rather than distant ones less often than near ones.
-
 ### Replication epoch
 
 Every snapshot carries the server's replication epoch, a number `NewServerWorld` picks at random, so a restarted server's snapshots are told apart from the previous run's even when their ticks overlap. A `ClientWorld` that receives a complete full snapshot of a new epoch forgets every snapshot, partial snapshot and prediction of the old one, reports each entity it knew through `OnDespawn`, and continues from the new epoch, without the game calling `Reset`. The snapshot is parsed whole first, so a corrupt packet cannot wipe the world. A delta of a new epoch cannot be applied to anything the client holds, so it only makes the client ask the server for a full snapshot of that epoch. The client remembers the last 16 epochs it left and ignores their snapshots, so a snapshot of the old run that arrives late cannot pull the client back. `client.Epoch()` returns the epoch the client follows.
@@ -348,25 +342,6 @@ leaveTick, err := session.RemovePeer(oldPeer)
 - A message the transport cannot deliver yet, because a relay has not told the sender of the newcomer or a peer is reconnecting, waits in the session and is sent again by the next `Poll`, in order with the messages that follow it. A session keeps up to 4096 such messages per peer; past that the peer has missed part of the match, every later message to it is dropped, and the next `SubmitInput` (lockstep) or `Step` or `Poll` (rollback) returns `ErrSessionBacklog` once for it, so the host removes it or the match ends.
 - A joining session finds its host in `Host`, or else as the lowest other ID in `Peers`; when neither names another peer it takes the lowest other ID its transport reports, on each `Poll`, until its join state arrives. Over a relay, whose peer list may still be empty or include other newcomers, set `Host` explicitly.
 
-## Room state (`roomstate`)
-
-Entity replication carries spatial entities, and join-state transfer gives a late peer the whole simulation. State that is not a moving entity, such as the scoreboard, the round timer, each player's name, ready flag and hand of cards, has its own home in `github.com/nsgo-dev/game/pkg/online/netplay/roomstate`: named fields, each with a view, and JSON deltas of the fields changed since a version, filtered for one viewer when they are encoded.
-
-```go
-state := roomstate.New()
-state.Set("round", 2, roomstate.ViewAll, "", "")
-state.Set("alice.hand", []string{"A♠", "K♥"}, roomstate.ViewOwner, "alice", "")
-state.Set("red.plan", "rush", roomstate.ViewTeam, "", "red")
-
-// Per peer: send the bytes on your own channel and keep the version it acknowledged.
-payload, version, err := state.Delta(peer.acked, peer.id, peer.team)
-```
-
-- `ViewAll` fields reach every viewer, `ViewOwner` fields only the viewer whose owner ID equals the field's `Owner`, `ViewTeam` fields only viewers of the field's `Team`, and `ViewServer` fields nobody. An empty `Owner` or `Team` matches no viewer, so a spectator without an ID or team sees neither.
-- Every `Set` and `Delete` increments the state's version. `Delta(after, owner, team)` returns `{"version":V,"fields":{...}}` with the fields changed after `after` that the viewer may see, keys in sorted order so the bytes are the same on every run, and `V` to pass as `after` next time. `after` 0 is the full state, for a new peer, a late joiner, or a peer that lost a delta.
-- A field the viewer could see and no longer can, because it was deleted or its view, owner or team changed, appears as `null`. A field the viewer has never been able to see is left out, so neither its value nor its name reaches that viewer.
-- The package does not send anything: the transport, the acknowledgement of versions, and decoding on the client are the caller's. Values must be JSON-marshalable; `Delta` returns the `encoding/json` error otherwise. A slice or map changed after `Set` is not marked dirty until it is set again.
-
 ## Packet capture and inspection
 
 `netplay.NewCaptureTransport(inner, w, opts)` wraps any `Transport` and records each successful `Send` and each packet returned by `Recv` as one versioned JSON line (`version: 1`):
@@ -417,5 +392,4 @@ go tool game net stats session.capture.jsonl
 
 For live in-game inspection without per-frame allocations, wrap your transport with `gamedebug.NewNetMonitor` and pass `mon.Snapshot` to `gamedebug.Options.Net`. The overlay panel displays bytes/s and packets/s per channel and per peer, `InboxStats` counters (queued, dropped, refused, warnings), and the most recent decoded message types using reused `wire` codec buffers. See [gamedebug](gamedebug.md#network-inspector).
 
-`ReconnectSupervisor` retries connection attempts with bounded exponential backoff off the game goroutine and exposes connected, reconnecting and failed states.
-
+Netplay exposes capped deflate payload helpers for opt-in transport compression. `CompressionConfig` sets the minimum size, level, and inflated-output cap to bound decompression work.
