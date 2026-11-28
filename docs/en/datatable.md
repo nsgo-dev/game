@@ -114,3 +114,6 @@ func Game(cx *core.Scope) core.Node {
 ```
 
 An edit that does not load, such as a misspelt column, keeps the previous rows, leaves `Version` unchanged and records the error in `LastError`; the next valid save replaces the rows and increases `Version`. `Rows` returns a copy, so callers cannot change the table's rows. In release builds (`-tags release`) the watcher is a no-op and the table keeps the rows it loaded at start.
+# Immutable table views
+
+`Table.View` returns the current shared row slice and its matching version as one observation. The slice is immutable by contract, so a match can pin the view for its lifetime while reloads publish a later version for new matches. `Rows` remains the copying compatibility API.

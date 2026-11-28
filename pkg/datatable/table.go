@@ -54,6 +54,18 @@ func (t *Table[T]) Rows() []T {
 	return out
 }
 
+// View returns the current immutable row slice and its matching version as one
+// atomic observation. Callers must not modify the returned slice or its rows.
+func (t *Table[T]) View() ([]T, uint64) {
+	if t == nil {
+		return nil, 0
+	}
+	t.mu.RLock()
+	rows, version := t.rows, t.version.Load()
+	t.mu.RUnlock()
+	return rows, version
+}
+
 // Version returns the monotonically increasing load generation (starting at 1).
 func (t *Table[T]) Version() uint64 {
 	if t == nil {
