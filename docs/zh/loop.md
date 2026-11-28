@@ -316,3 +316,5 @@ func TestLoopSimulation(t *testing.T) {
 ```
 
 `Loop.PauseOnLeave` 与 `HandleLeave` 为失去焦点或进入后台时的暂停和保存回调提供统一钩子。
+
+`Loop.PauseOnLeave` 与 `HandleLeave` 为失去焦点或进入后台时的暂停和保存回调提供统一钩子。
