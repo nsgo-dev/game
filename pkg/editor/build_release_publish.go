@@ -1422,7 +1422,7 @@ func (e *Editor) ConfirmReleaseUploads(sessionID uint64) error {
 	if e == nil || e.Project == nil {
 		return ErrNoProject
 	}
-	if e.AgentMutating() {
+	if e.AgentActorActive() || e.AgentMutating() {
 		return ErrUploadRequiresPersonConfirmation
 	}
 	if e.playing {
