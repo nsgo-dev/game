@@ -10,6 +10,8 @@ Games had to wrap each online service handler separately and had no standard in-
 
 `backend.Backend` mounts existing service handlers and registers authenticated JSON POST RPCs. The application supplies authentication and receives a typed Caller, keeping token verification policy outside the mux.
 
+RPC handlers may return `StatusError` for an explicit HTTP status. Mount and RPC registration reject duplicate routes, so composing a backend cannot silently replace an earlier service or game route.
+
 ## Alternatives considered
 
 - Parse and rewrite each service's JSON in the backend: rejected because it duplicates service contracts and risks inconsistent validation.

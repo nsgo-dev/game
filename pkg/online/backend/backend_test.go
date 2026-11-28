@@ -30,3 +30,38 @@ func TestRPCAuthAndDispatch(t *testing.T) {
 		t.Fatalf("status=%d body=%s", rec.Code, rec.Body.String())
 	}
 }
+
+func TestRPCStatusErrorsAndDuplicateRoutes(t *testing.T) {
+	b := New(func(*http.Request) (Caller, error) { return Caller{AccountID: "a"}, nil })
+	if err := b.RPC("reward", func(context.Context, Caller, json.RawMessage) (any, error) {
+		return nil, StatusError{Code: http.StatusConflict, Err: errors.New("already claimed")}
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.RPC("reward", func(context.Context, Caller, json.RawMessage) (any, error) { return nil, nil }); err == nil {
+		t.Fatal("duplicate RPC route was accepted")
+	}
+	req := httptest.NewRequest("POST", "/v1/rpc/reward", strings.NewReader(`{}`))
+	rec := httptest.NewRecorder()
+	b.ServeHTTP(rec, req)
+	if rec.Code != http.StatusConflict {
+		t.Fatalf("status=%d body=%s, want conflict", rec.Code, rec.Body.String())
+	}
+}
+
+func TestMountNormalizesAndRejectsDuplicates(t *testing.T) {
+	b := New(nil)
+	h := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusNoContent) })
+	if err := b.Mount("/accounts", h); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.Mount("/accounts/", h); err == nil {
+		t.Fatal("duplicate mount was accepted")
+	}
+	req := httptest.NewRequest("GET", "/accounts/profile", nil)
+	rec := httptest.NewRecorder()
+	b.ServeHTTP(rec, req)
+	if rec.Code != http.StatusNoContent {
+		t.Fatalf("mount status=%d", rec.Code)
+	}
+}
