@@ -19,7 +19,7 @@ import "github.com/nsgo-dev/game/pkg/online/netplay"
 | `Relay` / `RelayTransport` | `NewRelay`、`NewRelayTransport` | 彼此无法直连的玩家之间的点对点会话：每人通过 WebTransport、WebSocket 或 UDP 连接中继，中继只在同一会话的成员之间转发（见[服务端指南](gameserver.md#点对点中继)）。 |
 | `LoopbackHub` / `LoopbackTransport` | `NewLoopbackHub` + `AddPeer` | 内存内确定性测试，可配置 `Latency`、`Jitter`、`LossRate` 与 `Seed`。 |
 
-UDP 没有重传与排序保证，因此两种 UDP 传输都会以 `ErrUnsupportedChannel` 拒绝 `ChannelReliableOrdered`；锁步与回滚需要 WebTransport、WebSocket 或回环传输，或者 `RelayTransport`：它做端到端重传，因此在 UDP 上也能运行锁步与回滚。UDP 传输和 relay 的可靠层目前都不做节流或合并：每条可靠消息都立即作为单独的数据报发出，只受 relay 的窗口和收件箱限制约束。[`Pacer`](#拥塞节流与捎带确认) 是这项工作的基础组件。
+UDP 没有重传与排序保证，因此两种 UDP 传输都会以 `ErrUnsupportedChannel` 拒绝 `ChannelReliableOrdered`；锁步与回滚需要 WebTransport、WebSocket 或回环传输，或者 `RelayTransport`：它做端到端重传，因此在 UDP 上也能运行锁步与回滚。
 
 `DialWebSocket` 说 netplay 自己的握手与分帧协议，只能连接 `WebSocketServer`。要连接不属于本仓库的 WebSocket 服务器——第三方后端、聊天服务、自定义协议——请改用 [wsclient](wsclient.md)。
 
@@ -226,12 +226,6 @@ _ = renderEntities
 - `Step` 交给 `Transport.Send` 的负载永远不超过 `DefaultMaxSnapshotSize`（60000 字节，UDP、中继和 WebSocket 都能容纳），或通过 `server.SetMaxSnapshotSize(n)` 设置的大小。更大的完整快照会被拆成若干分片，`ClientWorld` 在全部到齐后重新组装再应用；超出上限的增量快照会改为发送拆分后的完整快照。丢失一个分片只损失这一份快照：客户端不会确认它，下一次 `Step` 会重新发送一份完整快照。`Stats().PacketsSent` 按分片计数，`SnapshotsSent` 按整份快照计数。单个实体自身就放不进一个分片时，`Step` 返回指明该实体的 `ErrPayloadTooLarge`。
 - tick 为 `uint32`，按序列号算术（serial number arithmetic）比较先后，因此计数器在 2^32 个 tick 后回绕（60 Hz 下约 2.27 年）时复制仍能继续工作。`Interpolate` 以最新快照的 tick 为基准、按模 2^32 解读 `renderTick`，所以 `float64(latest) - delay` 在回绕前后都能正常工作。服务端在同一 epoch 内从头计数 tick 时，客户端会把这些 tick 当作过期快照：请在新一局的第一份快照之前调用 `client.Reset()`，它会丢弃所有快照、预测与 epoch，并通过 `OnDespawn` 报告每个已知实体；也可以用 `server.SetEpoch` 开始新一局，让客户端自行跟上。
 
-### 每个对等端的带宽预算
-
-默认情况下 `Step` 每个 tick 都给每个对等端发一份快照，还没有确认的对等端每次都会收到整个世界。`server.SetPeerBudget(bytesPerSecond, ticksPerSecond)` 限制每个对等端平均收到的字节数：每个对等端有一个桶，每次 `Step` 补充 `bytesPerSecond/ticksPerSecond`，最多存一秒的量。桶里的量够时快照整份发出，不够时这一份不发，下一次 `Step` 发更新的一份，所以客户端收到的快照变少，但每份仍然完整。大于一秒额度的快照在桶满时发出，桶随之欠账，因此再大的世界也能送到新加入的对等端；新对等端从满桶开始，第一份快照立即发出。`Stats().SnapshotsDeferred` 和 `Stats().BytesDeferred` 统计被压下的快照，每个 tick 计一次。`ticksPerSecond` 为 0 时按 60 计，`bytesPerSecond` 为 0 时取消限制。
-
-预算按整份快照计算，还不会挑选先发哪些实体，所以预算紧张的对等端是所有实体都更新得更少，而不是远处的实体比近处的更新得少。
-
 ### 复制 epoch
 
 每份快照都携带服务端的复制 epoch，这是 `NewServerWorld` 随机选取的一个数，因此即使 tick 有重叠，重启后服务端的快照也能与上一次运行区分开。`ClientWorld` 收到新 epoch 的一份完整快照时，会丢弃旧 epoch 的所有快照、未拼完的分片与预测，通过 `OnDespawn` 报告每个已知实体，并从新 epoch 继续，游戏无需调用 `Reset`。这份快照会先完整解析，因此损坏的数据包无法清空世界。新 epoch 的增量快照无法应用到客户端已有的任何状态上，因此只会让客户端向服务端请求该 epoch 的完整快照。客户端会记住最近离开的 16 个 epoch 并忽略它们的快照，因此迟到的旧运行快照无法把客户端拉回去。`client.Epoch()` 返回客户端当前跟随的 epoch。
@@ -348,25 +342,6 @@ leaveTick, err := session.RemovePeer(oldPeer)
 - 传输暂时无法投递的消息（中继尚未把新玩家告知发送方，或某个对等端正在重连）会留在会话中，由下一次 `Poll` 重新发送，并与其后的消息保持顺序。会话为每个对等端最多保留 4096 条这样的消息；超过之后该对等端已错过对局的一部分，此后发给它的消息一律丢弃，下一次 `SubmitInput`（锁步）或 `Step`、`Poll`（回滚）会为它返回一次 `ErrSessionBacklog`，由主机移除它或结束对局。
 - 加入中的会话从 `Host` 得知主机，否则取 `Peers` 中最小的其他 ID；两者都没有指明其他对等端时，它在收到加入状态之前的每次 `Poll` 中取传输报告的最小的其他 ID。通过中继加入时，中继的对等端列表可能仍为空或包含其他新玩家，请显式设置 `Host`。
 
-## 房间状态（`roomstate`）
-
-实体复制负责空间实体，加入状态传输则把完整模拟交给迟到的对等端。计分板、回合计时、每个玩家的名字、准备状态和手牌这类不是移动实体的状态，放在 `github.com/nsgo-dev/game/pkg/online/netplay/roomstate`：一组具名字段，每个字段带一个可见范围，并按某个版本之后变化的字段生成 JSON 增量，在编码时按观察者过滤。
-
-```go
-state := roomstate.New()
-state.Set("round", 2, roomstate.ViewAll, "", "")
-state.Set("alice.hand", []string{"A♠", "K♥"}, roomstate.ViewOwner, "alice", "")
-state.Set("red.plan", "rush", roomstate.ViewTeam, "", "red")
-
-// 每个对等端：在你自己的通道上发送这些字节，并记下它确认过的版本。
-payload, version, err := state.Delta(peer.acked, peer.id, peer.team)
-```
-
-- `ViewAll` 字段发给所有观察者，`ViewOwner` 字段只发给所有者 ID 等于字段 `Owner` 的观察者，`ViewTeam` 字段只发给属于字段 `Team` 的观察者，`ViewServer` 字段不发给任何人。空的 `Owner` 或 `Team` 不匹配任何观察者，因此没有 ID 或队伍的旁观者两者都看不到。
-- 每次 `Set` 和 `Delete` 都会让状态的版本加一。`Delta(after, owner, team)` 返回 `{"version":V,"fields":{...}}`，其中是 `after` 之后变化、且该观察者可以看到的字段，键按排序输出，因此每次运行的字节都相同；`V` 留作下一次的 `after`。`after` 为 0 即完整状态，用于新的对等端、迟到加入者或丢失了增量的对等端。
-- 观察者原本能看到、现在不能再看到的字段（被删除，或其可见范围、所有者、队伍发生了变化）以 `null` 出现。观察者从未能看到的字段会被省略，因此它的值和名字都不会到达该观察者。
-- 本包不负责发送：传输、版本确认以及客户端解码都由调用方负责。值必须能被 JSON 编码，否则 `Delta` 返回 `encoding/json` 的错误。`Set` 之后再修改的切片或映射，在再次 `Set` 之前不会被标记为已变化。
-
 ## 抓包与协议检查
 
 `netplay.NewCaptureTransport(inner, w, opts)` 可以包装任意 `Transport`，对每次成功的 `Send` 以及 `Recv` 返回的每个数据包写入一行带版本号的 JSON Lines 记录（`version: 1`）：
@@ -417,5 +392,4 @@ go tool game net stats session.capture.jsonl
 
 如需在游戏运行时以零每帧分配的方式查看实时流量，可用 `gamedebug.NewNetMonitor` 包装传输并将 `mon.Snapshot` 传入 `gamedebug.Options.Net`。浮层面板会借助复用的 `wire` 编解码缓冲区展示各通道与各对等端的字节率与包率、`InboxStats` 计数器以及最近解码的若干消息类型。详见 [gamedebug](gamedebug.md#网络检查面板)。
 
-`ReconnectSupervisor` 在游戏 goroutine 之外以有界指数退避重试连接，并暴露 connected、reconnecting 与 failed 状态。
-
+`netplay.LinkStats` 为 RTT、方差、丢包与数据包计数提供稳定的传输质量结构。`LossFraction` 统一各传输实现的丢包计算。
