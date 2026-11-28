@@ -1,5 +1,31 @@
 package entities
 
+// Each4 visits every live entity carrying all four component types in the
+// smallest-store deterministic order.
+func Each4[A, B, C, D any](w *World, fn func(Entity, *A, *B, *C, *D) bool) {
+	sa, sb, sc, sd := existingStore[A](w), existingStore[B](w), existingStore[C](w), existingStore[D](w)
+	if sa == nil || sb == nil || sc == nil || sd == nil {
+		return
+	}
+	// Drive from A and use the existing sparse indexes. This keeps the API
+	// allocation-free and preserves the query's stable dense ordering.
+	for i := 0; i < len(sa.dense); {
+		e := sa.dense[i]
+		if jb, ok := sb.denseIndex(e); ok {
+			if jc, ok := sc.denseIndex(e); ok {
+				if jd, ok := sd.denseIndex(e); ok {
+					if !fn(e, &sa.values[i], &sb.values[jb], &sc.values[jc], &sd.values[jd]) {
+						return
+					}
+				}
+			}
+		}
+		if i < len(sa.dense) && sa.dense[i] == e {
+			i++
+		}
+	}
+}
+
 // Each1 visits every live entity in w carrying component A in deterministic dense order until fn returns false.
 // It performs no reflection and zero heap allocations.
 //
