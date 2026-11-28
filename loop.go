@@ -39,6 +39,10 @@ type Loop struct {
 	Draw func(alpha float64)
 	// FrameTime, when set, receives each frame's length, the time it adds (0 for a frame stamped before the run started or resumed), ahead of the frame's updates. It is what frame-time statistics such as quality.Selector's read; a frame that ends a pause in the background measures from the time the window showed again, not the time away. It fires while Paused is set too, so a caller measuring only frames that simulate skips those itself.
 	FrameTime func(dt time.Duration)
+	// PauseOnLeave pauses once when the app leaves active state.
+	PauseOnLeave LeaveMode
+	// OnLeave runs when the app becomes inactive or backgrounded.
+	OnLeave func(background bool)
 	// OnPause, when set, runs whenever Paused changes, so subsystems such as sound.Mixer (sound.Mixer.SetPaused) pause and resume with the loop. SetPaused calls it at once when the state changes; changing Paused directly calls it on the next frame, or in the same frame when Update changes it. If Paused is already true when Run starts, Run calls OnPause(true). Backgrounding does not call OnPause; both Loop and sound.Mixer follow core.Env.Lifecycle directly.
 	OnPause func(paused bool)
 
