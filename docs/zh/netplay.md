@@ -391,3 +391,6 @@ go tool game net stats session.capture.jsonl
 ### 实时网络调试浮层
 
 如需在游戏运行时以零每帧分配的方式查看实时流量，可用 `gamedebug.NewNetMonitor` 包装传输并将 `mon.Snapshot` 传入 `gamedebug.Options.Net`。浮层面板会借助复用的 `wire` 编解码缓冲区展示各通道与各对等端的字节率与包率、`InboxStats` 计数器以及最近解码的若干消息类型。详见 [gamedebug](gamedebug.md#网络检查面板)。
+# 房间状态复制边界
+
+当前复制以实体为中心：`ServerWorld` 为空间实体发送完整与增量快照，加入状态传输则向迟到的客户端提供确定性的完整模拟状态。任意房间树、按玩家视图和字段回调仍属于独立的 roomstate 层。

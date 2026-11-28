@@ -391,3 +391,6 @@ go tool game net stats session.capture.jsonl
 ### Live network debug overlay
 
 For live in-game inspection without per-frame allocations, wrap your transport with `gamedebug.NewNetMonitor` and pass `mon.Snapshot` to `gamedebug.Options.Net`. The overlay panel displays bytes/s and packets/s per channel and per peer, `InboxStats` counters (queued, dropped, refused, warnings), and the most recent decoded message types using reused `wire` codec buffers. See [gamedebug](gamedebug.md#network-inspector).
+# Room-state replication boundary
+
+Current replication is entity-shaped: `ServerWorld` sends full and delta snapshots for spatial entities, while join-state transfer provides a deterministic full simulation state to late peers. Arbitrary room trees, per-player views and field callbacks remain a separate roomstate layer.
