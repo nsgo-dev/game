@@ -419,3 +419,5 @@ go tool game net stats session.capture.jsonl
 
 `ReconnectSupervisor` 在游戏 goroutine 之外以有界指数退避重试连接，并暴露 connected、reconnecting 与 failed 状态。
 
+
+局域网发现集成可使用 `lan.Game` 广告，并通过确定性的 TXT 元数据发布名称、版本、玩家数和密码状态。

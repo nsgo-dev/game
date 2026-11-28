@@ -419,3 +419,5 @@ For live in-game inspection without per-frame allocations, wrap your transport w
 
 `ReconnectSupervisor` retries connection attempts with bounded exponential backoff off the game goroutine and exposes connected, reconnecting and failed states.
 
+
+LAN discovery integrations can use `lan.Game` advertisements with deterministic TXT metadata for name, version, player count and password presence.
