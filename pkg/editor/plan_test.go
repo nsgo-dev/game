@@ -684,7 +684,7 @@ func TestPlanHardeningValidationPhasePauseAndConcurrency(t *testing.T) {
 	if err := ed.SetObjectAlpha("hero", 0.5); err == nil {
 		t.Fatal("manual SetObjectAlpha on planned object should be paused while running")
 	}
-	if err := ed.WithAgentActor(func() error { return ed.SetObjectName("hero", "Knight2") }); err != nil {
+	if err := ed.RunAsAgent(func() error { return ed.SetObjectName("hero", "Knight2") }); err != nil {
 		t.Fatalf("agent SetObjectName on planned object failed: %v", err)
 	}
 
