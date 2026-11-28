@@ -19,7 +19,7 @@ Every transport implements the same non-blocking `Transport` interface (`Send`, 
 | `Relay` / `RelayTransport` | `NewRelay`, `NewRelayTransport` | Peer-to-peer sessions between players who cannot reach each other: each connects to a relay over WebTransport, WebSocket, or UDP, and the relay forwards between members of the same session (see [the server guide](gameserver.md#peer-to-peer-relay)). |
 | `LoopbackHub` / `LoopbackTransport` | `NewLoopbackHub` + `AddPeer` | In-memory deterministic tests with configurable `Latency`, `Jitter`, `LossRate`, and `Seed`. |
 
-UDP has no retransmission or ordering, so both UDP transports refuse `ChannelReliableOrdered` with `ErrUnsupportedChannel`; lockstep and rollback need a WebTransport, WebSocket, or loopback transport, or a `RelayTransport`, which retransmits end to end and so runs them over UDP too.
+UDP has no retransmission or ordering, so both UDP transports refuse `ChannelReliableOrdered` with `ErrUnsupportedChannel`; lockstep and rollback need a WebTransport, WebSocket, or loopback transport, or a `RelayTransport`, which retransmits end to end and so runs them over UDP too. The relay's reliable queue and inbox limits are the current pacing boundary; native UDP congestion control and packet coalescing remain future work.
 
 `DialWebSocket` speaks netplay's own handshake and framing, so it connects only to a `WebSocketServer`. To talk to a WebSocket server that is not part of this repository — a third-party backend, a chat service, a custom protocol — use [wsclient](wsclient.md) instead.
 
