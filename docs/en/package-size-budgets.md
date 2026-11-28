@@ -125,3 +125,5 @@ When a budget fails, `game size` still renders the full violation list, category
 - Ship `.aab` bundles to Google Play so users download only their device's ABI instead of every architecture.
 - Prefer compressed audio (`.m4a` / `.ogg`) for music and packed sprite atlases over loose uncompressed PNGs or WAVs.
 - Watch the `Largest Files` table in CI summaries whenever adding new dependencies or assets.
+
+Release tooling can consume the importable `pkg/tooling/sizereport` report contract. A report carries package byte entries, a total and a budget, and fails through `OverBudget` when the total exceeds the configured threshold.

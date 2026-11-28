@@ -125,3 +125,5 @@ go tool game size -kind wasm -budget benchmarks/web-budget.json -markdown
 - 面向 Google Play 发布 `.aab`，让商店只下发目标设备对应的 ABI，避免用户下载多余架构的原生库。
 - 背景音乐优先使用压缩格式（`.m4a` / `.ogg`），精灵图片尽量打包为图集，避免散落大量未压缩资源。
 - 引入新依赖或新资源后，留意 CI 摘要中的 `Largest Files` 表格变化。
+
+发布工具可以使用可导入的 `pkg/tooling/sizereport` 报告契约。报告包含包字节条目、总大小和预算，超过配置上限时 `OverBudget` 返回失败。
