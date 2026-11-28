@@ -419,3 +419,7 @@ For live in-game inspection without per-frame allocations, wrap your transport w
 
 `ReconnectSupervisor` retries connection attempts with bounded exponential backoff off the game goroutine and exposes connected, reconnecting and failed states.
 
+
+## Replication entity layout files
+
+`pkg/online/netplay` validates version 1 `LayoutDocument` YAML files with named entity layouts and per-field `sync`, `every`, `interpolate`, and optional quantization settings. `ParseLayoutYAML` rejects unknown fields, duplicate names or kinds, and invalid quantization ranges before a future codec generator consumes the document.

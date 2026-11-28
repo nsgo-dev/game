@@ -419,3 +419,7 @@ go tool game net stats session.capture.jsonl
 
 `ReconnectSupervisor` 在游戏 goroutine 之外以有界指数退避重试连接，并暴露 connected、reconnecting 与 failed 状态。
 
+
+## 复制实体布局文件
+
+`pkg/online/netplay` 会校验版本 1 的 `LayoutDocument` YAML 文件，其中包含命名实体布局以及每个字段的 `sync`、`every`、`interpolate` 和可选量化设置。`ParseLayoutYAML` 在未来的编解码器生成器读取文件前拒绝未知字段、重复名称或类型编号以及无效量化范围。
