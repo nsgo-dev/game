@@ -208,3 +208,5 @@ agent := pathfind3d.NewTiledNavAgent(tm, start, pathfind3d.TiledNavAgentConfig{M
 agent.SetTarget(goal)
 agent.Step(16 * time.Millisecond)
 ```
+
+The first integration is 3D and standalone. The existing 2D `NavAgent`, group scheduler and higher-level streaming ownership remain unchanged, so a large crowd should still budget its agents at the game layer. Call `Close` when an agent leaves the world to release its tile watcher.

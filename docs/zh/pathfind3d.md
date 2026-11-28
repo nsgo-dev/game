@@ -208,3 +208,5 @@ agent := pathfind3d.NewTiledNavAgent(tm, start, pathfind3d.TiledNavAgentConfig{M
 agent.SetTarget(goal)
 agent.Step(16 * time.Millisecond)
 ```
+
+当前集成提供独立的 3D 智能体。现有 2D `NavAgent`、群组调度器和更高层的流式管理保持不变，大规模人群仍应在游戏层控制每步预算。智能体离开世界时调用 `Close` 释放瓦片监听器。
