@@ -391,3 +391,7 @@ go tool game net stats session.capture.jsonl
 ### 实时网络调试浮层
 
 如需在游戏运行时以零每帧分配的方式查看实时流量，可用 `gamedebug.NewNetMonitor` 包装传输并将 `mon.Snapshot` 传入 `gamedebug.Options.Net`。浮层面板会借助复用的 `wire` 编解码缓冲区展示各通道与各对等端的字节率与包率、`InboxStats` 计数器以及最近解码的若干消息类型。详见 [gamedebug](gamedebug.md#网络检查面板)。
+
+## 确定性的对等端预算
+
+`SelectBudget` 按相关性优先级、再按实体 ID 对变更候选排序，选择能放入对等端字节预算的最高优先级条目。延后的候选会保留到后续步进，在丢包和带宽限制下保持部分发送确定性。
