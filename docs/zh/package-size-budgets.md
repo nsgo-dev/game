@@ -129,3 +129,5 @@ go tool game size -kind wasm -budget benchmarks/web-budget.json -markdown
 - 面向 Google Play 发布 `.aab`，让商店只下发目标设备对应的 ABI，避免用户下载多余架构的原生库。
 - 背景音乐优先使用压缩格式（`.m4a` / `.ogg`），精灵图片尽量打包为图集，避免散落大量未压缩资源。
 - 引入新依赖或新资源后，留意 CI 摘要中的 `Largest Files` 表格变化。
+
+Cave Run 的发布预算单独记录在 [`benchmarks/caverun-web-budget.json`](../../benchmarks/caverun-web-budget.json)。CI runner 使用 Depot 标签 `depot-ubuntu-24.04-4` 与 `depot-macos-15`。
