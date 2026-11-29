@@ -22,4 +22,13 @@ func TestFogVolumeValidation(t *testing.T) {
 	if err := v.Validate(); !errors.Is(err, render3d.ErrInvalidFog) {
 		t.Fatalf("density error = %v, want ErrInvalidFog", err)
 	}
+	v.Density = .3
+	v.Transform = math3d.Mat4{}
+	if err := v.Validate(); !errors.Is(err, render3d.ErrInvalidFog) {
+		t.Fatalf("singular transform error = %v, want ErrInvalidFog", err)
+	}
+	v.Transform = math3d.Scale(math3d.Vec3{X: 2, Y: 0, Z: 2})
+	if err := v.Validate(); !errors.Is(err, render3d.ErrInvalidFog) {
+		t.Fatalf("flattened transform error = %v, want ErrInvalidFog", err)
+	}
 }

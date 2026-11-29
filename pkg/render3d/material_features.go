@@ -95,7 +95,7 @@ func (f MaterialFeatures) Enabled() bool {
 
 // Validate reports an error, wrapping ErrInvalidMaterial, when a set feature has a value out of its range or not finite.
 func (f MaterialFeatures) Validate() error {
-	if f.Rim != nil && (f.Rim.Amount < 0 || f.Rim.Amount > 1 || f.Rim.Tint < 0 || f.Rim.Tint > 1) {
+	if f.Rim != nil && (!finite(f.Rim.Amount) || !finite(f.Rim.Tint) || f.Rim.Amount < 0 || f.Rim.Amount > 1 || f.Rim.Tint < 0 || f.Rim.Tint > 1) {
 		return fmt.Errorf("%w: rim amount and tint must be in [0, 1]", ErrInvalidMaterial)
 	}
 	if f.Backlight != nil {

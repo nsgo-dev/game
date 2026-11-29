@@ -29,6 +29,15 @@ func TestMaterialFeaturesValidation(t *testing.T) {
 	if err := f.Validate(); err == nil {
 		t.Fatal("expected non-finite proximity distance")
 	}
+	f.ProximityFade = nil
+	f.Rim = &render3d.RimFeature{Amount: float32(math.NaN()), Tint: .5}
+	if err := f.Validate(); err == nil {
+		t.Fatal("expected non-finite rim amount")
+	}
+	f.Rim = &render3d.RimFeature{Amount: .5, Tint: float32(math.NaN())}
+	if err := f.Validate(); err == nil {
+		t.Fatal("expected non-finite rim tint")
+	}
 }
 
 func TestMaterialFeaturesAreValidatedByMaterial(t *testing.T) {

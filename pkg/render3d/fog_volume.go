@@ -27,7 +27,7 @@ type FogVolume struct {
 	Anisotropy    float32
 }
 
-// Validate checks the shape, density and finite color/transform controls.
+// Validate checks the shape, the density, the finite color, emission and controls, and that the transform is finite and invertible.
 func (v FogVolume) Validate() error {
 	if v.Shape > FogCylinder {
 		return fmt.Errorf("%w: invalid fog volume shape %d", ErrInvalidFog, v.Shape)
@@ -52,6 +52,10 @@ func (v FogVolume) Validate() error {
 		if !finite(m) {
 			return fmt.Errorf("%w: fog volume transform must be finite", ErrInvalidFog)
 		}
+	}
+	// A pass intersects the view ray with the shape in its local space, so the transform has to be invertible.
+	if _, ok := v.Transform.Inverse(); !ok {
+		return fmt.Errorf("%w: fog volume transform is not invertible", ErrInvalidFog)
 	}
 	return nil
 }
