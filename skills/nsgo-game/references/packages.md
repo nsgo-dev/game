@@ -72,6 +72,7 @@ Every non-internal package under `github.com/nsgo-dev` (shown relative to that p
 | `game/pkg/a11y` | Experimental | Live captions, color-blind palettes, CVD simulation, assist options, accessible menus |
 | `game/pkg/l10n` | Experimental | JSON string tables with CLDR plurals, script `FontSet`, RTL ordering, localized asset catalogs |
 | `game/pkg/quality` | Experimental | Low/medium/high quality presets from device class and measured frame times |
+| `game/pkg/sessionstats` | Experimental | Release-safe session metrics (`Recorder`, `Summary`): frame-time percentiles, 2× jank, peak heap, runtime memory and GC pauses |
 
 ## 3D stage
 
@@ -144,10 +145,18 @@ Every non-internal package under `github.com/nsgo-dev` (shown relative to that p
 | `game/pkg/online/gameserver` | Experimental | Headless fixed-step `Runner` for dedicated game servers with multiple match loops |
 | `game/pkg/online/liveops` | Experimental | Cloud sync interfaces (`CloudSync`), conflict handling and liveops helpers |
 | `game/pkg/online/liveops/crashreport` | Experimental | NSGo-free crash report JSON schema (`CrashReport`, `StepRecord`) shared by `liveops` and `server` |
+| `game/pkg/online/economy` | Experimental | Server-owned wallets (`Wallet`): capped currencies from a versioned `Config`, grants, spends and exchanges applied once per idempotency key |
+| `game/pkg/online/records` | Experimental | Server-authoritative JSON records (`Store`) per owner, collection and key with optimistic versions, read permissions and atomic `Tx` |
+| `game/pkg/online/social` | Experimental | Server-side social cores: friend and block `Graph`, `Groups` with roles, `Parties` with leader handover, moderated `Chat` channels |
+| `game/pkg/online/realtime` | Experimental | Account notifications (`Store`): live delivery to online subscribers and persistent history |
+| `game/pkg/online/lan` | Experimental | LAN game advertisements (`Game`) with validated player counts and deterministic TXT metadata |
+| `game/pkg/online/portmap` | Experimental | Gateway port-mapping contract (`Request`, `Mapping`, `Provider`) for player-hosted servers |
+| `game/pkg/online/antiaddiction` | Experimental | Mainland China minor play windows (`Window`) and spending caps (`SpendAllowed`) on the server's clock and holiday calendar |
 | `game/pkg/online/storeverify/wechatpay` | Experimental | NSGo-free server side of WeChat mini game payments: signed orders and idempotent delivery notifications |
 | `game/pkg/online/accounts` | Experimental | Self-hosted player accounts, guest upgrades, OAuth/email, argon2id passwords |
 | `game/cmd/accountsd` | Experimental | Self-hosted accounts daemon |
 | `game/pkg/online/accounts/authtoken` | Experimental | Ed25519 account tokens verified offline by game servers |
+| `game/pkg/online/accounts/identity` | Experimental | OIDC and Sign in with Apple JWT verification (`OIDC`) and redacted exchange adapters for Steam and mini-program providers |
 | `game/pkg/online/accounts/pgstore` | Experimental | PostgreSQL store backend for `game/online/accounts` |
 | `game/pkg/online/accounts/sqlitestore` | Experimental | SQLite store backend for `game/online/accounts` |
 | `game/pkg/online/accounts/sqlstore` | Experimental | Shared SQL helpers for `game/online/accounts` stores |
@@ -163,6 +172,9 @@ Every non-internal package under `github.com/nsgo-dev` (shown relative to that p
 | `game/pkg/online/audit` | Experimental | Append-only JSON Lines audit log for servers, one file per UTC day, non-blocking queue with drop counter, retention |
 | `game/pkg/online/leaderboard` | Experimental | YAML leaderboards for Game Center and Play Games |
 | `game/pkg/online/leaderboard/selfhost` | Experimental | Self-hosted cross-platform leaderboards (all-time/daily/weekly, signed scores) |
+| `game/pkg/online/leaderboard/selfhost/pgstore` | Experimental | PostgreSQL store backend for `game/online/leaderboard/selfhost` |
+| `game/pkg/online/leaderboard/selfhost/sqlitestore` | Experimental | SQLite store backend for `game/online/leaderboard/selfhost` |
+| `game/pkg/online/leaderboard/selfhost/sqlstore` | Experimental | Shared SQL store (`Store`, `Dialect`) for `game/online/leaderboard/selfhost` |
 | `game/cmd/leaderboardd` | Experimental | Self-hosted leaderboard daemon |
 | `game/pkg/online/eos` | Experimental | Epic Online Services boundary (`Platform`, `Driver`): exchange-code login, achievements, leaderboards, presence |
 | `game/pkg/online/presence` | Experimental | Provider-neutral rich presence (`Activity`, `Manager`) on Steam and Discord |
@@ -184,6 +196,7 @@ Every non-internal package under `github.com/nsgo-dev` (shown relative to that p
 | `game/pkg/gametest` | Experimental | Testing helpers and fixtures for game-layer tests |
 | `game/pkg/editor` | Experimental | Visual scene and animation clip editor embedded behind `go tool game editor` |
 | `game/pkg/editor/diaglog` | Experimental | The editor's diagnostics logs: size-rotated, redacted JSON-line streams (`diaglog.Writer`, `diaglog.Redactor`) and the diagnostics zip with its versioned `manifest.yaml` (`diaglog.Export`) |
+| `game/pkg/editor/agentdir` | Experimental | Local coding-agent discovery (`Probe`) and the versioned agent cache (`Cache`) without sending prompts |
 | `game/pkg/editor/editorcmd` | Experimental | The scene editor's command line, shared by `go tool game editor` and a game's own editor command from `game generate editor` |
 | `game/pkg/editor/editormcp` | Experimental | The editor's MCP server for reviewable scene and file edits, turns and reviews, history, checks, playtests and other editor workflows on the open project, served on a per-project local endpoint that `go tool game mcp` forwards to; see the [complete editor tool reference](https://game.nsgo.dev/docs/mcp/#editor-tools) |
 | `game/pkg/editor/keychain` | Experimental | The editor's OS secret storage behind `keychain.Store` (macOS Keychain, Linux Secret Service, Windows Credential Manager) and the in-memory `keychain.Memory` for tests |
@@ -214,6 +227,10 @@ Every non-internal package under `github.com/nsgo-dev` (shown relative to that p
 | `game/pkg/tooling/bench` | Experimental | Headless benchmark runner and baseline regression checker |
 | `game/pkg/tooling/credits` | Experimental | Asset license/author credits generator from `.import.yaml` sidecars |
 | `game/pkg/tooling/devstate` | Experimental | Dev session state snapshots persisted across reloads |
+| `game/pkg/tooling/dlc` | Experimental | Builds and verifies deterministic, signed downloadable-content packs from a versioned pack definition |
+| `game/pkg/tooling/genjob` | Experimental | Durable, versioned YAML record (`job.yaml`) of an asset generation request, its state and candidates |
+| `game/pkg/tooling/godebug` | Experimental | Running a game under Delve: parses `nsgo dev -debug`'s listen address and builds the shared IDE attach configuration |
+| `game/pkg/tooling/texseam` | Experimental | Texture seam checks and repairs (`Check`) and tangent-space maps derived for the renderer |
 | `game/pkg/tooling/genparams` | Experimental | Maps generator tool JSON Schemas onto the canonical generation parameters |
 | `game/pkg/tooling/hotreload` | Experimental | Asset, 3D shader (`ShaderReloader`) and material (`MaterialReloader`) hot reload |
 | `game/pkg/tooling/library` | Experimental | Digest-verified asset, plugin and template pack registry |

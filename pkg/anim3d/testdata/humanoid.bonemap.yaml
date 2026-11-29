@@ -1,0 +1,9 @@
+type: boneMap
+version: 1
+profile: humanoid
+bones:
+  Head: mixamorig:Head
+  Hips: mixamorig:Hips
+  LeftHand: mixamorig:LeftHand
+  RightHand: mixamorig:RightHand
+  Spine: mixamorig:Spine

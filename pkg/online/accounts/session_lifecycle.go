@@ -10,11 +10,14 @@ import (
 var ErrSessionExpired = errors.New("accounts: session expired")
 var ErrSessionReuse = errors.New("accounts: session secret reused")
 
+// SessionPolicy decides how long a device session lasts: it expires after IdleTTL without use and AbsoluteTTL after it opened (zero disables either), and when Rotate is set each refresh replaces its secret, the old secret staying valid for Overlap.
 type SessionPolicy struct {
 	IdleTTL, AbsoluteTTL time.Duration
 	Rotate               bool
 	Overlap              time.Duration
 }
+
+// DeviceSession is one signed-in device of an account: its IDs and device name, when it opened, was last used and expires, how many times its secret was rotated, and the hash of its current secret.
 type DeviceSession struct {
 	ID, AccountID, Device      string
 	Created, LastUsed, Expires time.Time
@@ -22,6 +25,7 @@ type DeviceSession struct {
 	SecretHash                 string
 }
 
+// SessionDirectory keeps the device sessions of accounts under a SessionPolicy, detecting a reused secret after rotation. It is safe for concurrent use.
 type SessionDirectory struct {
 	mu       sync.Mutex
 	policy   SessionPolicy
@@ -36,6 +40,7 @@ type oldSecret struct {
 	generation uint64
 }
 
+// NewSessionDirectory returns an empty directory applying policy, reading the time from now (time.Now when nil).
 func NewSessionDirectory(policy SessionPolicy, now func() time.Time) *SessionDirectory {
 	return &SessionDirectory{policy: policy, now: now, sessions: map[string]DeviceSession{}, secrets: map[string]string{}, overlap: map[string]oldSecret{}}
 }
@@ -45,6 +50,8 @@ func (d *SessionDirectory) clock() time.Time {
 	}
 	return time.Now()
 }
+
+// Open records session s with the secret whose hash is secretHash, as generation 1, setting its creation time to now when zero and its expiry from the policy's AbsoluteTTL.
 func (d *SessionDirectory) Open(s DeviceSession, secretHash string) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
@@ -60,6 +67,8 @@ func (d *SessionDirectory) Open(s DeviceSession, secretHash string) {
 	d.sessions[s.ID] = s
 	d.secrets[s.ID] = secretHash
 }
+
+// Check returns session id when secretHash is its current secret, or its previous secret within the rotation overlap, and marks it used. An unknown session is ErrInvalidCredentials, an idle or too old one is removed and ErrSessionExpired, and any other secret revokes the session as stolen and returns ErrSessionReuse.
 func (d *SessionDirectory) Check(id, secretHash string) (DeviceSession, error) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
@@ -85,6 +94,8 @@ func (d *SessionDirectory) Check(id, secretHash string) (DeviceSession, error) {
 	d.sessions[id] = s
 	return s, nil
 }
+
+// Refresh checks session id as Check does and, when the policy rotates secrets, replaces its secret with newSecretHash, keeping the old one valid for the policy's Overlap.
 func (d *SessionDirectory) Refresh(id, secretHash, newSecretHash string) (DeviceSession, error) {
 	s, e := d.Check(id, secretHash)
 	if e != nil {
@@ -103,6 +114,8 @@ func (d *SessionDirectory) Refresh(id, secretHash, newSecretHash string) (Device
 	d.secrets[id] = newSecretHash
 	return s, nil
 }
+
+// List returns the sessions of account, most recently used first.
 func (d *SessionDirectory) List(account string) []DeviceSession {
 	d.mu.Lock()
 	defer d.mu.Unlock()
@@ -115,6 +128,8 @@ func (d *SessionDirectory) List(account string) []DeviceSession {
 	sort.Slice(out, func(i, j int) bool { return out[i].LastUsed.After(out[j].LastUsed) })
 	return out
 }
+
+// RevokeAll removes every session of account except the one whose ID is except, and returns how many it removed.
 func (d *SessionDirectory) RevokeAll(account, except string) int {
 	d.mu.Lock()
 	defer d.mu.Unlock()
@@ -128,6 +143,8 @@ func (d *SessionDirectory) RevokeAll(account, except string) int {
 	}
 	return n
 }
+
+// Sweep removes the sessions that are idle or too old under the policy and returns how many it removed.
 func (d *SessionDirectory) Sweep() int {
 	d.mu.Lock()
 	defer d.mu.Unlock()

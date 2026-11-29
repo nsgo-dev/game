@@ -16,6 +16,8 @@ type Music struct {
 	Transitions []MusicTransition `yaml:"transitions,omitempty"`
 	Playlist    *MusicPlaylist    `yaml:"playlist,omitempty"`
 }
+
+// MusicClip is one named section of a piece of music: one source file or several stems played together, whether it loops, and the clip that follows it.
 type MusicClip struct {
 	Name   string   `yaml:"name"`
 	Source string   `yaml:"source,omitempty"`
@@ -23,6 +25,8 @@ type MusicClip struct {
 	Loop   bool     `yaml:"loop,omitempty"`
 	Next   string   `yaml:"next,omitempty"`
 }
+
+// MusicTransition moves from clip From to clip To at the next point At names, such as a beat or a bar, fading the old clip out and the new one in over the given seconds, optionally through the clip Via.
 type MusicTransition struct {
 	From    string  `yaml:"from"`
 	To      string  `yaml:"to"`
@@ -31,13 +35,18 @@ type MusicTransition struct {
 	FadeIn  float32 `yaml:"fadeIn,omitempty"`
 	Via     string  `yaml:"via,omitempty"`
 }
+
+// MusicPlaylist plays the clips in an order, cross-fading between them, with Seed fixing a shuffled order.
 type MusicPlaylist struct {
 	Order     string  `yaml:"order"`
 	Crossfade float32 `yaml:"crossfade,omitempty"`
 	Seed      uint64  `yaml:"seed,omitempty"`
 }
 
+// Kind returns KindMusic.
 func (m *Music) Kind() Kind { return KindMusic }
+
+// Validate checks the header, that the tempo and bar length are positive, and that clips have unique names and valid source and stem paths.
 func (m *Music) Validate() error {
 	if m == nil {
 		return loaderr.Errorf("", "provide music", "resource: nil music")

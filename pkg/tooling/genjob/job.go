@@ -10,6 +10,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/nsgo-dev/game/pkg/loaderr"
 	"go.yaml.in/yaml/v3"
 )
 
@@ -53,17 +54,28 @@ type Job struct {
 
 var idPattern = regexp.MustCompile(`^[A-Za-z0-9_-]{1,128}$`)
 
-// Parse decodes and validates one strict generation job YAML document.
+// fixJob is the fix a job load error gets when no more specific one applies.
+const fixJob = "write job.yaml as one version: 1 YAML mapping with the request, its state and its candidates, as genjob.Encode writes it"
+
+// Parse decodes and validates one strict generation job YAML document, refusing unknown and duplicate fields and a second document. Its errors are *loaderr.Error values with the line and field at fault.
 func Parse(data []byte) (*Job, error) {
+	job, err := parse(data)
+	if err != nil {
+		return nil, loaderr.Locate(err, "", data, fixJob)
+	}
+	return job, nil
+}
+
+func parse(data []byte) (*Job, error) {
 	if len(bytes.TrimSpace(data)) == 0 {
-		return nil, errors.New("genjob: empty document")
+		return nil, loaderr.Errorf("", fixJob, "genjob: empty document")
 	}
 	var root yaml.Node
 	if err := yaml.Unmarshal(data, &root); err != nil {
-		return nil, fmt.Errorf("genjob: parse YAML: %w", err)
+		return nil, err
 	}
 	if root.Kind != yaml.DocumentNode || len(root.Content) != 1 || root.Content[0].Kind != yaml.MappingNode {
-		return nil, errors.New("genjob: document must be a YAML mapping")
+		return nil, loaderr.Errorf("", fixJob, "genjob: document must be a YAML mapping")
 	}
 	if err := duplicateKeys(root.Content[0]); err != nil {
 		return nil, err
@@ -72,14 +84,14 @@ func Parse(data []byte) (*Job, error) {
 	dec := yaml.NewDecoder(bytes.NewReader(data))
 	dec.KnownFields(true)
 	if err := dec.Decode(&job); err != nil {
-		return nil, fmt.Errorf("genjob: decode: %w", err)
+		return nil, err
 	}
-	var trailing any
-	if err := dec.Decode(&trailing); err != io.EOF {
-		if err == nil {
-			return nil, errors.New("genjob: trailing YAML document")
+	var extra yaml.Node
+	if err := dec.Decode(&extra); !errors.Is(err, io.EOF) {
+		if err != nil {
+			return nil, err
 		}
-		return nil, fmt.Errorf("genjob: trailing YAML: %w", err)
+		return nil, &loaderr.Error{Line: extra.Line, Column: extra.Column, Problem: "genjob: trailing YAML document", Fix: "keep one YAML document in job.yaml"}
 	}
 	if err := Validate(&job); err != nil {
 		return nil, err
@@ -119,44 +131,45 @@ func Encode(job *Job) ([]byte, error) {
 	return out.Bytes(), nil
 }
 
-// Validate checks the version, lifecycle fields, identifiers and candidate metadata.
+// Validate checks the version, lifecycle fields, identifiers and candidate metadata. Its errors are *loaderr.Error values naming the field at fault.
 func Validate(job *Job) error {
 	if job == nil {
-		return errors.New("genjob: nil job")
+		return loaderr.Errorf("", fixJob, "genjob: nil job")
 	}
 	if job.Version != Version {
-		return fmt.Errorf("genjob: unsupported version %d (want %d)", job.Version, Version)
+		return loaderr.Errorf("version", fmt.Sprintf("set version: %d", Version), "genjob: unsupported version %d (want %d)", job.Version, Version)
 	}
 	if !idPattern.MatchString(job.RequestID) {
-		return fmt.Errorf("genjob: requestId %q must be 1..128 ASCII letters, digits, '-' or '_'", job.RequestID)
+		return loaderr.Errorf("requestId", "use 1 to 128 ASCII letters, digits, '-' or '_'", "genjob: requestId %q must be 1..128 ASCII letters, digits, '-' or '_'", job.RequestID)
 	}
-	for name, value := range map[string]string{"generator": job.Generator, "tool": job.Tool, "kind": job.Kind, "target": job.Target, "fingerprint": job.Fingerprint, "phase": job.Phase} {
-		if strings.TrimSpace(value) == "" {
-			return fmt.Errorf("genjob: %s is required", name)
+	for _, f := range []struct{ name, value string }{{"generator", job.Generator}, {"tool", job.Tool}, {"kind", job.Kind}, {"target", job.Target}, {"fingerprint", job.Fingerprint}, {"phase", job.Phase}} {
+		if strings.TrimSpace(f.value) == "" {
+			return loaderr.Errorf(f.name, "set "+f.name, "genjob: %s is required", f.name)
 		}
 	}
 	switch job.State {
 	case StateQueued, StateRunning, StateCompleted, StateCancelled, StateFailed:
 	default:
-		return fmt.Errorf("genjob: invalid state %q", job.State)
+		return loaderr.Errorf("state", "set state to queued, running, completed, cancelled or failed", "genjob: invalid state %q", job.State)
 	}
 	for key := range job.Parameters {
 		if strings.TrimSpace(key) == "" {
-			return errors.New("genjob: parameter keys must not be empty")
+			return loaderr.Errorf("parameters", "give every parameter a name", "genjob: parameter keys must not be empty")
 		}
 	}
 	for i, c := range job.Candidates {
+		at := loaderr.Path("candidates", i)
 		if strings.TrimSpace(c.FileName) == "" || strings.Contains(c.FileName, "/") || strings.Contains(c.FileName, "\\") || c.FileName == "." || c.FileName == ".." {
-			return fmt.Errorf("genjob: candidates[%d].file must be a file name", i)
+			return loaderr.Errorf(loaderr.Join(at, "file"), "name a file beside job.yaml, without a directory", "genjob: candidates[%d].file must be a file name", i)
 		}
 		if strings.TrimSpace(c.MediaType) == "" {
-			return fmt.Errorf("genjob: candidates[%d].mediaType is required", i)
+			return loaderr.Errorf(loaderr.Join(at, "mediaType"), "set the candidate's media type, such as image/png", "genjob: candidates[%d].mediaType is required", i)
 		}
 		if c.Bytes < 0 {
-			return fmt.Errorf("genjob: candidates[%d].bytes must be non-negative", i)
+			return loaderr.Errorf(loaderr.Join(at, "bytes"), "set bytes to the file's size", "genjob: candidates[%d].bytes must be non-negative", i)
 		}
 		if !isSHA256(c.SHA256) {
-			return fmt.Errorf("genjob: candidates[%d].sha256 must be 64 lowercase hexadecimal characters", i)
+			return loaderr.Errorf(loaderr.Join(at, "sha256"), "set sha256 to the file's SHA-256 in lowercase hexadecimal", "genjob: candidates[%d].sha256 must be 64 lowercase hexadecimal characters", i)
 		}
 	}
 	return nil
@@ -183,7 +196,7 @@ func duplicateKeys(node *yaml.Node) error {
 		for i := 0; i+1 < len(node.Content); i += 2 {
 			key := node.Content[i].Value
 			if seen[key] {
-				return fmt.Errorf("genjob: duplicate field %q", key)
+				return &loaderr.Error{Line: node.Content[i].Line, Column: node.Content[i].Column, Problem: fmt.Sprintf("genjob: duplicate field %q", key), Fix: "keep one of the duplicate fields"}
 			}
 			seen[key] = true
 			if err := duplicateKeys(node.Content[i+1]); err != nil {

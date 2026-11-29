@@ -84,6 +84,7 @@ game 是用纯 Go 编写的 [NSGo](https://nsgo.dev/zh/) 应用 2D 与 3D 游戏
 | `worldmap` | `github.com/nsgo-dev/game/pkg/worldmap` | [worldmap](worldmap.md) | YAML 房间地图、随存档保存的房间发现与标记、当前区域小地图及世界地图 |
 | `fog` | `github.com/nsgo-dev/game/pkg/fog` | [fog](fog.md) | 按队伍划分的战争迷雾：阴影投射视野源、已探索与可见格子、地图叠加层与 JSON 存档 |
 | `quality` | `github.com/nsgo-dev/game/pkg/quality` | [quality](quality.md) | 按设备类型与实测帧时间选择低、中、高画质预设，可在设置中覆盖 |
+| `sessionstats` | `github.com/nsgo-dev/game/pkg/sessionstats` | [sessionstats](sessionstats.md) | 可用于发布构建的会话指标：帧时间百分位、超过两倍间隔的帧数、堆峰值、运行时内存和 GC 暂停，输出版本化的 JSON 或 YAML 摘要 |
 | `a11y` | `github.com/nsgo-dev/game/pkg/a11y` | [a11y](a11y.md) | 实时字幕、色盲调色板与 CVD 模拟、持久化辅助选项及屏幕阅读器菜单 |
 | `l10n` | `github.com/nsgo-dev/game/pkg/l10n` | [l10n](l10n.md) | 支持 CLDR 复数的 JSON 字符串表、脚本 `FontSet`、RTL 视觉排序与多语言资源目录 |
 | `mempool` | `github.com/nsgo-dev/game/pkg/mempool` | [mempool](mempool.md) | 零分配对象池：`Pool`、带代际 `Handle` 的 `Arena` 与 `SlicePool` |
@@ -103,6 +104,13 @@ game 是用纯 Go 编写的 [NSGo](https://nsgo.dev/zh/) 应用 2D 与 3D 游戏
 | `steam` | `github.com/nsgo-dev/game/pkg/online/steam` | [steam](steam-stats.md) | Steam 成就、统计、排行榜分数与富状态的可注入 Steamworks 边界；原生 `Driver` 由游戏提供 |
 | `steamworks` | `github.com/nsgo-dev/game/pkg/online/steamworks` | [steamworks](steamworks.md) | 进程级唯一的 Steamworks 客户端（purego）：初始化、每帧手动分发回调、Overlay、加入与大厅事件、`+connect` 启动加入、Web API 身份票据和 Steam Deck 文本输入，供 `presence` 与 `modding` 共用 |
 | `liveops` | `github.com/nsgo-dev/game/pkg/online/liveops` | [线上运营](liveops.md) | 与服务商无关的崩溃报告、经同意才收集的分析、`CloudSync` 接口，以及计入存档的应用内购买 |
+| `economy` | `github.com/nsgo-dev/game/pkg/online/economy` | [economy](economy.md) | 服务器拥有的钱包：在版本化配置中声明带余额上限的货币，按幂等键只执行一次的发放、消费与兑换 |
+| `records` | `github.com/nsgo-dev/game/pkg/online/records` | [records](records.md) | 按所有者、集合和键存储的服务器权威 JSON 记录：乐观版本、读取权限与全有或全无的事务 |
+| `social` | `github.com/nsgo-dev/game/pkg/online/social` | [social](social.md) | 服务器端社交核心：好友与屏蔽关系、带角色的群组、可交接队长的队伍，以及带审核与保留期限的聊天频道 |
+| `realtime` | `github.com/nsgo-dev/game/pkg/online/realtime` | [social](social.md#实时通知) | 发给账号的通知：在线订阅者实时收到，持久通知在离线期间保留为历史 |
+| `lan` | `github.com/nsgo-dev/game/pkg/online/lan` | [netplay](netplay.md) | 局域网游戏广告：校验玩家人数，并为发现协议生成确定性的 TXT 元数据 |
+| `portmap` | `github.com/nsgo-dev/game/pkg/online/portmap` | [portmap](portmap.md) | 玩家自建服务器的网关端口映射契约，按目标接入 UPnP、NAT-PMP 或 PCP 提供方 |
+| `antiaddiction` | `github.com/nsgo-dev/game/pkg/online/antiaddiction` | [在中国大陆发布](shipping-china.md) | 中国大陆未成年人按年龄段的游戏时段与消费上限，使用服务器时钟和节假日历 |
 | `inventory` | `github.com/nsgo-dev/game/pkg/inventory` | [inventory](inventory.md) | YAML 道具定义、可堆叠的格子容器、带类型的装备槽与存档快照 |
 | `ability` | `github.com/nsgo-dev/game/pkg/ability` | [ability](ability.md) | YAML 技能集与逐步推进的 `Caster`：由输入动作触发的消耗、冷却、充能、施法与引导时间以及条件 |
 | `cues` | `github.com/nsgo-dev/game/pkg/cues` | [cues](cues.md) | 将玩法标签映射到粒子、声音、镜头震动、精灵闪烁与动画的 YAML 提示文件，以及在回滚后忽略重放的单次提示、协调持续提示的客户端 `Player` |

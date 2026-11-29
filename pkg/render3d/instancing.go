@@ -219,19 +219,26 @@ func (b *InstanceBuffer) UploadBytes(data []byte) error {
 	return nil
 }
 
+// Valid reports whether the buffer holds a live GPU buffer.
 func (b *InstanceBuffer) Valid() bool { return b != nil && b.buf != nil && b.buf.Valid() }
+
+// Buffer returns the GPU vertex buffer holding the instances, or nil.
 func (b *InstanceBuffer) Buffer() *gpu.Buffer {
 	if b == nil {
 		return nil
 	}
 	return b.buf
 }
+
+// Count returns how many instances the last update wrote.
 func (b *InstanceBuffer) Count() uint32 {
 	if b == nil {
 		return 0
 	}
 	return b.count
 }
+
+// Capacity returns how many instances the buffer holds before an update must grow it.
 func (b *InstanceBuffer) Capacity() int {
 	if b == nil {
 		return 0
@@ -247,6 +254,7 @@ func (b *InstanceBuffer) ByteSize() uint64 {
 	return b.buf.Size()
 }
 
+// Close releases the GPU buffer; the buffer holds no instances afterwards.
 func (b *InstanceBuffer) Close() error {
 	if b == nil || b.buf == nil {
 		return nil

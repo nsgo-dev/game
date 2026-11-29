@@ -14,6 +14,7 @@ type CompressionConfig struct {
 	Level       int
 }
 
+// Validate reports an error unless MinSize and MaxInflated are non-negative and Level is a deflate level from 0 to 9.
 func (c CompressionConfig) Validate() error {
 	if c.MinSize < 0 || c.MaxInflated < 0 {
 		return fmt.Errorf("netplay: invalid compression limits")

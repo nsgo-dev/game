@@ -1,5 +1,6 @@
 //go:build !js && !wasip1
 
+// Package pgstore keeps the self-hosted leaderboard's records in Postgres through the pgx driver, so several service processes can share them.
 package pgstore
 
 import (
@@ -11,6 +12,7 @@ import (
 	"github.com/nsgo-dev/game/pkg/online/leaderboard/selfhost/sqlstore"
 )
 
+// Open connects to the Postgres database at dsn, migrates its leaderboard schema and returns a store over it. Several service processes may share the database.
 func Open(ctx context.Context, dsn string) (*sqlstore.Store, error) {
 	cfg, err := pgx.ParseConfig(dsn)
 	if err != nil {

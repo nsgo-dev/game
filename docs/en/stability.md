@@ -86,13 +86,11 @@ Every package starts experimental. An experimental row means its exported API, d
 | `game/pkg/cards/deck` | Experimental | [cards](cards.md) |
 | `game/pkg/cues` | Experimental | [cues](cues.md) |
 | `game/pkg/cutscene` | Experimental | [cutscene](cutscene.md) |
-| `game/pkg/datatable` | Experimental |  |
-| `game/pkg/datatable/datatablewatch` | Experimental |  |
-
 | `game/pkg/datatable` | Experimental | [datatable](datatable.md) |
 | `game/pkg/datatable/datatablewatch` | Experimental | [datatable](datatable.md) |
 | `game/pkg/dialogue` | Stable | [dialogue](dialogue.md) |
 | `game/pkg/editor` | Experimental | [editor](editor.md) |
+| `game/pkg/editor/agentdir` | Experimental | [editor](editor.md) |
 | `game/pkg/editor/diaglog` | Experimental | [editor](editor.md) |
 | `game/pkg/editor/editorcmd` | Experimental | [editor](editor.md) |
 | `game/pkg/editor/editormcp` | Experimental | [mcp](mcp.md) |
@@ -109,8 +107,6 @@ Every package starts experimental. An experimental row means its exported API, d
 | `game/pkg/gameplugin/manifest` | Experimental | [Plugins](plugins.md) |
 | `game/pkg/gametest` | Experimental | [gametest](gametest.md) |
 | `game/pkg/gametime` | Experimental | [gametime](gametime.md) |
-
-| `game/pkg/gametest` | Experimental | [Testing games](testing.md) |
 | `game/pkg/gameui` | Experimental | [gameui](gameui.md) |
 | `game/pkg/gltf` | Experimental | [3D Models from Blender](3d-models-blender.md) |
 | `game/pkg/hostbridge` | Experimental | [shipping](shipping.md) |
@@ -119,8 +115,6 @@ Every package starts experimental. An experimental row means its exported API, d
 | `game/pkg/input` | Stable | [input](input.md) |
 | `game/pkg/inventory` | Experimental | [inventory](inventory.md) |
 | `game/pkg/jsonschema` | Experimental | [Schemas for YAML files](schemas.md) |
-| `game/pkg/ktx2` | Experimental |  |
-
 | `game/pkg/ktx2` | Experimental | [render3d](render3d.md) |
 | `game/pkg/l10n` | Experimental | [l10n](l10n.md) |
 | `game/pkg/lights2d` | Experimental | [lights2d](lights2d.md) |
@@ -138,11 +132,13 @@ Every package starts experimental. An experimental row means its exported API, d
 | `game/pkg/motion` | Experimental | [scene](scene.md) |
 | `game/pkg/online/accounts` | Experimental | [accounts](accounts.md) |
 | `game/pkg/online/accounts/authtoken` | Experimental | [accounts](accounts.md) |
+| `game/pkg/online/accounts/identity` | Experimental | [accounts](accounts.md) |
 | `game/pkg/online/accounts/pgstore` | Experimental | [accounts](accounts.md) |
 | `game/pkg/online/accounts/sqlitestore` | Experimental | [accounts](accounts.md) |
 | `game/pkg/online/accounts/sqlstore` | Experimental | [accounts](accounts.md) |
 | `game/pkg/online/accounts/storetest` | Experimental | [accounts](accounts.md) |
 | `game/pkg/online/achievements` | Experimental | [achievements](achievements.md) |
+| `game/pkg/online/antiaddiction` | Experimental | [Releasing in Mainland China](shipping-china.md) |
 | `game/pkg/online/audit` | Experimental | [gameserver](gameserver.md) |
 | `game/pkg/online/backend` | Experimental | [backend](backend.md) |
 | `game/pkg/online/cloudsave` | Experimental | [cloudsave](cloudsave.md) |
@@ -150,16 +146,25 @@ Every package starts experimental. An experimental row means its exported API, d
 | `game/pkg/online/cloudsave/sqlitestore` | Experimental | [cloudsave](cloudsave.md) |
 | `game/pkg/online/cloudsave/sqlstore` | Experimental | [cloudsave](cloudsave.md) |
 | `game/pkg/online/cloudsave/storetest` | Experimental | [cloudsave](cloudsave.md) |
+| `game/pkg/online/economy` | Experimental | [economy](economy.md) |
 | `game/pkg/online/eos` | Experimental | [eos](epic.md) |
 | `game/pkg/online/gameserver` | Experimental | [gameserver](gameserver.md) |
+| `game/pkg/online/lan` | Experimental | [netplay](netplay.md) |
 | `game/pkg/online/leaderboard` | Experimental | [leaderboard](leaderboard.md) |
 | `game/pkg/online/leaderboard/selfhost` | Experimental | [leaderboard/selfhost](leaderboard-selfhost.md) |
+| `game/pkg/online/leaderboard/selfhost/pgstore` | Experimental | [leaderboard/selfhost](leaderboard-selfhost.md) |
+| `game/pkg/online/leaderboard/selfhost/sqlitestore` | Experimental | [leaderboard/selfhost](leaderboard-selfhost.md) |
+| `game/pkg/online/leaderboard/selfhost/sqlstore` | Experimental | [leaderboard/selfhost](leaderboard-selfhost.md) |
 | `game/pkg/online/liveops` | Experimental | [liveops](liveops.md) |
 | `game/pkg/online/liveops/crashreport` | Experimental | [liveops](liveops.md) |
 | `game/pkg/online/netplay` | Experimental | [netplay](netplay.md) |
 | `game/pkg/online/netplay/roomstate` | Experimental | [netplay](netplay.md) |
 | `game/pkg/online/netplay/wire` | Experimental | [netplay/wire](netplay-wire.md) |
+| `game/pkg/online/portmap` | Experimental | [portmap](portmap.md) |
 | `game/pkg/online/presence` | Experimental | [presence](presence.md) |
+| `game/pkg/online/realtime` | Experimental | [social](social.md) |
+| `game/pkg/online/records` | Experimental | [records](records.md) |
+| `game/pkg/online/social` | Experimental | [social](social.md) |
 | `game/pkg/online/steam` | Experimental | [steam](steam-stats.md) |
 | `game/pkg/online/steamworks` | Experimental | [steamworks](steamworks.md) |
 | `game/pkg/online/storeverify/wechatpay` | Experimental | [liveops](liveops.md) |
@@ -217,6 +222,7 @@ Every package starts experimental. An experimental row means its exported API, d
 | `game/pkg/sceneformat` | Experimental | [editor](editor.md) |
 | `game/pkg/scenemodel` | Experimental | [scenemodel](scenemodel.md) |
 | `game/pkg/screen` | Stable | [screen](screen.md) |
+| `game/pkg/sessionstats` | Experimental | [sessionstats](sessionstats.md) |
 | `game/pkg/skeletal` | Experimental | [skeletal](skeletal.md) |
 | `game/pkg/sound` | Stable | [sound](sound.md) |
 | `game/pkg/spatial` | Experimental | [spatial](spatial.md) |
@@ -229,24 +235,18 @@ Every package starts experimental. An experimental row means its exported API, d
 | `game/pkg/tilemap/tileshape` | Experimental | [tileshape](tileshape.md) |
 | `game/pkg/tooling/assetbuild` | Experimental | [Command Line](cli.md) |
 | `game/pkg/tooling/assetcheck` | Experimental | [Command Line](cli.md) |
-| `game/pkg/tooling/atlaspack` | Experimental |  |
-| `game/pkg/tooling/audioconv` | Experimental |  |
-
 | `game/pkg/tooling/atlaspack` | Experimental | [Command Line](cli.md) |
 | `game/pkg/tooling/audioconv` | Experimental | [Command Line](cli.md) |
 | `game/pkg/tooling/bench` | Experimental | [Command Line](cli.md) |
 | `game/pkg/tooling/credits` | Experimental | [Command Line](cli.md) |
-| `game/pkg/tooling/devstate` | Experimental |  |
-
 | `game/pkg/tooling/devstate` | Experimental | [File Formats](formats.md) |
+| `game/pkg/tooling/dlc` | Experimental | [assets](assets.md) |
 | `game/pkg/tooling/gamedebug` | Experimental | [gamedebug](gamedebug.md) |
+| `game/pkg/tooling/genjob` | Experimental | [editor](editor.md) |
 | `game/pkg/tooling/genparams` | Experimental |  |
-| `game/pkg/tooling/hotreload` | Experimental |  |
-
+| `game/pkg/tooling/godebug` | Experimental | [editor](editor.md) |
 | `game/pkg/tooling/hotreload` | Experimental | [Resources](resources.md) |
 | `game/pkg/tooling/library` | Experimental | [Asset and Plugin Library](library.md) |
-| `game/pkg/tooling/manifest` | Experimental |  |
-
 | `game/pkg/tooling/manifest` | Experimental | [Command Line](cli.md) |
 | `game/pkg/tooling/playtest` | Experimental | [playtest](playtest.md) |
 | `game/pkg/tooling/refs` | Experimental | [Packages](packages.md) |
@@ -254,6 +254,7 @@ Every package starts experimental. An experimental row means its exported API, d
 | `game/pkg/tooling/spriteframes` | Experimental | [assets](assets.md) |
 | `game/pkg/tooling/storecapture` | Experimental | [Building and Shipping](shipping.md) |
 | `game/pkg/tooling/templatemeta` | Experimental | [Templates](templates.md) |
+| `game/pkg/tooling/texseam` | Experimental | [assets](assets.md) |
 | `game/pkg/tween` | Stable | [tween](tween.md) |
 | `game/pkg/undo` | Experimental | [undo](undo.md) |
 | `game/pkg/vehicle3d` | Experimental | [vehicle3d](vehicle3d.md) |

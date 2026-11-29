@@ -66,6 +66,9 @@ var notJSONFormats = map[string]string{
 	"tooling/refs":                    "scans other formats' JSON documents for file references",
 	"tooling/genparams":               "decodes a generator tool's JSON Schema from the MCP tools/list response, which is data on the wire",
 	"internal/gamecli":                "decodes project settings JSON and command payloads, not a standalone file format",
+	"editor/internal/acp":             "decodes the JSON-RPC messages of the Agent Client Protocol exchanged with a coding agent over stdio, which are RPC messages on the wire",
+	"online/accounts/identity":        "decodes the claims of signed identity tokens and the provider key sets it fetches, which are data on the wire",
+	"tooling/godebug":                 "merges its attach configuration into .vscode/launch.json, a file format VS Code defines",
 }
 
 // codeFormat is an entry of the File Formats page for a format that is not a YAML format with conformance checks: a JSON format, a Yarn script or another tool's format.
@@ -181,6 +184,7 @@ var formatVersions = map[string]string{
 	"pathfind/navbake.FormatVersion":                "pathfind/navbake",
 	"pathfind3d/navbake3d.FormatVersion":            "pathfind3d/navbake3d",
 	"online/netplay.CaptureVersion":                 "online/netplay",
+	"online/netplay.LayoutVersion":                  "online/netplay#layout",
 	"online/netplay.ReplicationVersion":             "",
 	"online/netplay/wire.CurrentVersion":            "online/netplay/wire",
 	"online/netplay/wire.HandshakeHelloVersion":     "",
@@ -197,6 +201,8 @@ var formatVersions = map[string]string{
 	"tooling/playtest.CurrentVersion":               "tooling/playtest",
 	"tooling/playtest.ReportVersion":                "tooling/playtest#report",
 	"tooling/templatemeta.Version":                  "tooling/templatemeta",
+	"tooling/dlc.CurrentDefinitionVersion":          "tooling/dlc",
+	"tooling/genjob.Version":                        "tooling/genjob",
 	"gameplugin.APIVersion":                         "",
 	"gameplugin/manifest.ManifestVersion":           "gameplugin/manifest",
 	"procgen.PlacementVersion":                      "procgen#placement",
@@ -246,6 +252,9 @@ var formatVersions = map[string]string{
 	"world3d.TerrainFormatVersion":                  "world3d#terrain",
 	"worldmap.StateVersion":                         "worldmap#state",
 	"worldmap.Version":                              "worldmap",
+
+	// Store schemas, versioned in the database rather than in a file.
+	"online/leaderboard/selfhost/sqlstore.SchemaVersion": "",
 }
 
 // notFormatVersions are the version constants formatVersions maps to no entry, each with the reason.
@@ -270,6 +279,9 @@ var notFormatVersions = map[string]string{
 	"physics3d.SnapshotVersion":                     "the version of in-memory/JSON 3D physics world snapshots used by Save/Restore and rollback netcode rather than a standalone file format; docs/en/physics3d.md documents it",
 	"gameplugin.APIVersion":                         "the Go API contract version of runtime and editor plugins rather than a standalone file format; docs/en/plugins.md documents it",
 	"vehicle3d.SnapshotVersion":                     "the version of in-memory/JSON vehicle simulation snapshots used by Save/Restore and rollback netcode rather than a standalone file format; docs/en/determinism.md documents it",
+
+	// Store schemas, versioned in the database rather than in a file.
+	"online/leaderboard/selfhost/sqlstore.SchemaVersion": "the version of the leaderboard's SQLite or PostgreSQL schema, which lives in the database",
 }
 
 // readStrict loads data as a T, refusing unknown fields and trailing data, for a type whose own UnmarshalJSON is the format's reader or that a save slot holds as it is.

@@ -12,6 +12,7 @@ type MemoryBudgetError struct {
 	TotalBudget int64
 }
 
+// Error describes the group, the memory it would use and the budget it exceeds.
 func (e *MemoryBudgetError) Error() string {
 	if e == nil {
 		return "assets: memory budget exceeded"

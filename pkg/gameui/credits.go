@@ -9,6 +9,7 @@ type CreditsModel struct {
 	Entries               []CreditEntry
 }
 
+// Sorted returns a copy of the entries sorted by name; entries with the same name keep their order.
 func (m CreditsModel) Sorted() []CreditEntry {
 	o := append([]CreditEntry(nil), m.Entries...)
 	for i := 1; i < len(o); i++ {

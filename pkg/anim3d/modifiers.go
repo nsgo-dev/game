@@ -45,4 +45,5 @@ func (s *ModifierStack) Apply(pose Pose, dt float32) Pose {
 // PoseModifierFunc adapts a function into a Modifier.
 type PoseModifierFunc func(*Pose, float32)
 
+// Apply calls f with the pose and the frame's time step.
 func (f PoseModifierFunc) Apply(p *Pose, dt float32) { f(p, dt) }

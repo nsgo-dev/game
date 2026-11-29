@@ -32,6 +32,7 @@ type MemoryDirectory struct {
 	TTL     time.Duration
 }
 
+// Register adds or replaces the server at info.Address, stamping it as seen now when SeenAt is zero. A server without an address or with a negative capacity is refused.
 func (d *MemoryDirectory) Register(info ServerInfo) error {
 	if d == nil || info.Address == "" || info.Capacity < 0 {
 		return errors.New("gameserver: invalid server info")
@@ -48,6 +49,7 @@ func (d *MemoryDirectory) Register(info ServerInfo) error {
 	return nil
 }
 
+// Heartbeat marks the registered server at address as seen at seenAt, keeping it in the directory for another TTL.
 func (d *MemoryDirectory) Heartbeat(address string, seenAt time.Time) error {
 	d.mu.Lock()
 	defer d.mu.Unlock()
@@ -60,6 +62,7 @@ func (d *MemoryDirectory) Heartbeat(address string, seenAt time.Time) error {
 	return nil
 }
 
+// Remove drops the server at address from the directory.
 func (d *MemoryDirectory) Remove(address string) {
 	if d == nil {
 		return
@@ -93,6 +96,7 @@ func (d *MemoryDirectory) live(now time.Time, region string) []ServerInfo {
 	return out
 }
 
+// List returns the servers seen within the TTL (15 seconds when TTL is zero) in region, or in every region when region is empty, fewest rooms first. It forgets the servers that are past the TTL.
 func (d *MemoryDirectory) List(region string) []ServerInfo {
 	if d == nil {
 		return nil
@@ -102,6 +106,7 @@ func (d *MemoryDirectory) List(region string) []ServerInfo {
 	return append([]ServerInfo(nil), d.live(time.Now(), region)...)
 }
 
+// Place returns the live server in region with the fewest rooms that has room for another, or ErrRoomFull when every live server is full.
 func (d *MemoryDirectory) Place(region string) (ServerInfo, error) {
 	list := d.List(region)
 	if len(list) == 0 {

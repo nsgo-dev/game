@@ -14,6 +14,7 @@ var ErrChanged = errors.New("records: version conflict")
 var ErrNotFound = errors.New("records: not found")
 var ErrPermission = errors.New("records: permission denied")
 
+// Permission is who may read a record besides its owner.
 type Permission uint8
 
 const (
@@ -22,6 +23,7 @@ const (
 	PublicRead
 )
 
+// Record is one JSON value stored under an owner, a collection and a key, with the version the store assigns on each write, its read and write permissions and the time it was last written.
 type Record struct {
 	Owner, Collection, Key string
 	Value                  json.RawMessage
@@ -29,24 +31,33 @@ type Record struct {
 	Read, Write            Permission
 	Updated                time.Time
 }
+
+// Put writes Record when the stored record's version is Expected, or when Expected is 0 and there is no stored record.
 type Put struct {
 	Record   Record
 	Expected int64
 }
+
+// Delete removes the record at the owner, collection and key when its version is Expected; an Expected of 0 requires that there be no record.
 type Delete struct {
 	Owner, Collection, Key string
 	Expected               int64
 }
+
+// Tx is writes and deletions applied together or not at all.
 type Tx struct {
 	Puts    []Put
 	Deletes []Delete
 }
+
+// Store is an in-memory, server-authoritative record store with optimistic concurrency. It is safe for concurrent use.
 type Store struct {
 	mu   sync.RWMutex
 	data map[string]Record
 	now  func() time.Time
 }
 
+// New returns an empty store that reads the time from now (time.Now when nil).
 func New(now func() time.Time) *Store { return &Store{data: map[string]Record{}, now: now} }
 func (s *Store) clock() time.Time {
 	if s.now != nil {
@@ -55,6 +66,8 @@ func (s *Store) clock() time.Time {
 	return time.Now()
 }
 func id(o, c, k string) string { return o + "\x00" + c + "\x00" + k }
+
+// Get returns the record of owner o, collection c and key k as reader sees it: ErrNotFound when there is none and ErrPermission when reader is not the owner and the record is not public.
 func (s *Store) Get(ctx context.Context, o, c, k, reader string) (Record, error) {
 	if e := ctx.Err(); e != nil {
 		return Record{}, e
@@ -71,6 +84,8 @@ func (s *Store) Get(ctx context.Context, o, c, k, reader string) (Record, error)
 	r.Value = append(json.RawMessage(nil), r.Value...)
 	return r, nil
 }
+
+// Apply applies tx's puts and deletes at once, or none of them and ErrChanged when any expected version does not match. Each put's version becomes the stored version plus 1, or 1 for a new record.
 func (s *Store) Apply(ctx context.Context, tx Tx) error {
 	if e := ctx.Err(); e != nil {
 		return e
@@ -105,6 +120,8 @@ func (s *Store) Apply(ctx context.Context, tx Tx) error {
 	}
 	return nil
 }
+
+// List returns the records of owner o in collection c that reader may read, sorted by key.
 func (s *Store) List(ctx context.Context, o, c, reader string) []Record {
 	s.mu.RLock()
 	defer s.mu.RUnlock()

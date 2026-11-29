@@ -86,12 +86,11 @@
 | `game/pkg/cards/deck` | 实验性 | [cards](cards.md) |
 | `game/pkg/cues` | 实验性 | [cues](cues.md) |
 | `game/pkg/cutscene` | 实验性 | [cutscene](cutscene.md) |
-| `game/pkg/datatable` | 实验性 |  |
-| `game/pkg/datatable/datatablewatch` | 实验性 |  |
-
 | `game/pkg/datatable` | 实验性 | [datatable](datatable.md) |
-| `game/pkg/datatable/datatablewatch` | 实验性 | [datatable](datatable.md) || `game/pkg/dialogue` | 稳定 | [dialogue](dialogue.md) |
+| `game/pkg/datatable/datatablewatch` | 实验性 | [datatable](datatable.md) |
+| `game/pkg/dialogue` | 稳定 | [dialogue](dialogue.md) |
 | `game/pkg/editor` | 实验性 | [editor](editor.md) |
+| `game/pkg/editor/agentdir` | 实验性 | [editor](editor.md) |
 | `game/pkg/editor/diaglog` | 实验性 | [editor](editor.md) |
 | `game/pkg/editor/editorcmd` | 实验性 | [editor](editor.md) |
 | `game/pkg/editor/editormcp` | 实验性 | [mcp](mcp.md) |
@@ -103,27 +102,21 @@
 | `game/pkg/flow` | 稳定 | [flow](flow.md) |
 | `game/pkg/fog` | 实验性 | [fog](fog.md) |
 | `game/pkg/framedata` | 实验性 | [framedata](framedata.md) |
-| `game/pkg/gameplugin` | 实验性 | [Plugins](plugins.md) |
-| `game/pkg/gameplugin/devplugin` | 实验性 | [Plugins](plugins.md) |
-| `game/pkg/gameplugin/manifest` | 实验性 | [Plugins](plugins.md) |
-| `game/pkg/gametest` | 实验性 | [gametest](gametest.md) |
-| `game/pkg/gametime` | 实验性 | [gametime](gametime.md) |
-
 | `game/pkg/gameplugin` | 实验性 | [插件](plugins.md) |
 | `game/pkg/gameplugin/devplugin` | 实验性 | [插件](plugins.md) |
 | `game/pkg/gameplugin/manifest` | 实验性 | [插件](plugins.md) |
-| `game/pkg/gametest` | 实验性 | [测试游戏](testing.md) || `game/pkg/gameui` | 实验性 | [gameui](gameui.md) |
+| `game/pkg/gametest` | 实验性 | [gametest](gametest.md) |
+| `game/pkg/gametime` | 实验性 | [gametime](gametime.md) |
+| `game/pkg/gameui` | 实验性 | [gameui](gameui.md) |
 | `game/pkg/gltf` | 实验性 | [3D Models from Blender](3d-models-blender.md) |
 | `game/pkg/hostbridge` | 实验性 | [shipping](shipping.md) |
 | `game/pkg/idle` | 实验性 | [idle](idle.md) |
 | `game/pkg/importsettings` | 实验性 | [Command Line](cli.md) |
 | `game/pkg/input` | 稳定 | [input](input.md) |
 | `game/pkg/inventory` | 实验性 | [inventory](inventory.md) |
-| `game/pkg/jsonschema` | 实验性 | [Schemas for YAML files](schemas.md) |
-| `game/pkg/ktx2` | 实验性 |  |
-
 | `game/pkg/jsonschema` | 实验性 | [YAML 文件的 Schema](schemas.md) |
-| `game/pkg/ktx2` | 实验性 | [render3d](render3d.md) || `game/pkg/l10n` | 实验性 | [l10n](l10n.md) |
+| `game/pkg/ktx2` | 实验性 | [render3d](render3d.md) |
+| `game/pkg/l10n` | 实验性 | [l10n](l10n.md) |
 | `game/pkg/lights2d` | 实验性 | [lights2d](lights2d.md) |
 | `game/pkg/loaderr` | 稳定 | [Errors](errors.md) |
 | `game/pkg/loot` | 实验性 | [loot](loot.md) |
@@ -139,11 +132,13 @@
 | `game/pkg/motion` | 实验性 | [scene](scene.md) |
 | `game/pkg/online/accounts` | 实验性 | [accounts](accounts.md) |
 | `game/pkg/online/accounts/authtoken` | 实验性 | [accounts](accounts.md) |
+| `game/pkg/online/accounts/identity` | 实验性 | [accounts](accounts.md) |
 | `game/pkg/online/accounts/pgstore` | 实验性 | [accounts](accounts.md) |
 | `game/pkg/online/accounts/sqlitestore` | 实验性 | [accounts](accounts.md) |
 | `game/pkg/online/accounts/sqlstore` | 实验性 | [accounts](accounts.md) |
 | `game/pkg/online/accounts/storetest` | 实验性 | [accounts](accounts.md) |
 | `game/pkg/online/achievements` | 实验性 | [achievements](achievements.md) |
+| `game/pkg/online/antiaddiction` | 实验性 | [在中国大陆发布](shipping-china.md) |
 | `game/pkg/online/audit` | 实验性 | [gameserver](gameserver.md) |
 | `game/pkg/online/backend` | 实验性 | [backend](backend.md) |
 | `game/pkg/online/cloudsave` | 实验性 | [cloudsave](cloudsave.md) |
@@ -151,16 +146,25 @@
 | `game/pkg/online/cloudsave/sqlitestore` | 实验性 | [cloudsave](cloudsave.md) |
 | `game/pkg/online/cloudsave/sqlstore` | 实验性 | [cloudsave](cloudsave.md) |
 | `game/pkg/online/cloudsave/storetest` | 实验性 | [cloudsave](cloudsave.md) |
+| `game/pkg/online/economy` | 实验性 | [economy](economy.md) |
 | `game/pkg/online/eos` | 实验性 | [eos](epic.md) |
 | `game/pkg/online/gameserver` | 实验性 | [gameserver](gameserver.md) |
+| `game/pkg/online/lan` | 实验性 | [netplay](netplay.md) |
 | `game/pkg/online/leaderboard` | 实验性 | [leaderboard](leaderboard.md) |
 | `game/pkg/online/leaderboard/selfhost` | 实验性 | [leaderboard/selfhost](leaderboard-selfhost.md) |
+| `game/pkg/online/leaderboard/selfhost/pgstore` | 实验性 | [leaderboard/selfhost](leaderboard-selfhost.md) |
+| `game/pkg/online/leaderboard/selfhost/sqlitestore` | 实验性 | [leaderboard/selfhost](leaderboard-selfhost.md) |
+| `game/pkg/online/leaderboard/selfhost/sqlstore` | 实验性 | [leaderboard/selfhost](leaderboard-selfhost.md) |
 | `game/pkg/online/liveops` | 实验性 | [liveops](liveops.md) |
 | `game/pkg/online/liveops/crashreport` | 实验性 | [liveops](liveops.md) |
 | `game/pkg/online/netplay` | 实验性 | [netplay](netplay.md) |
 | `game/pkg/online/netplay/roomstate` | 实验性 | [netplay](netplay.md) |
 | `game/pkg/online/netplay/wire` | 实验性 | [netplay/wire](netplay-wire.md) |
+| `game/pkg/online/portmap` | 实验性 | [portmap](portmap.md) |
 | `game/pkg/online/presence` | 实验性 | [presence](presence.md) |
+| `game/pkg/online/realtime` | 实验性 | [social](social.md) |
+| `game/pkg/online/records` | 实验性 | [records](records.md) |
+| `game/pkg/online/social` | 实验性 | [social](social.md) |
 | `game/pkg/online/steam` | 实验性 | [steam](steam-stats.md) |
 | `game/pkg/online/steamworks` | 实验性 | [steamworks](steamworks.md) |
 | `game/pkg/online/storeverify/wechatpay` | 实验性 | [liveops](liveops.md) |
@@ -218,6 +222,7 @@
 | `game/pkg/sceneformat` | 实验性 | [editor](editor.md) |
 | `game/pkg/scenemodel` | 实验性 | [scenemodel](scenemodel.md) |
 | `game/pkg/screen` | 稳定 | [screen](screen.md) |
+| `game/pkg/sessionstats` | 实验性 | [sessionstats](sessionstats.md) |
 | `game/pkg/skeletal` | 实验性 | [skeletal](skeletal.md) |
 | `game/pkg/sound` | 稳定 | [sound](sound.md) |
 | `game/pkg/spatial` | 实验性 | [spatial](spatial.md) |
@@ -228,34 +233,28 @@
 | `game/pkg/text` | 实验性 | [text](text.md) |
 | `game/pkg/tilemap` | 稳定 | [tilemap](tilemap.md) |
 | `game/pkg/tilemap/tileshape` | 实验性 | [tileshape](tileshape.md) |
-| `game/pkg/tooling/assetbuild` | 实验性 | [Command Line](cli.md) |
-| `game/pkg/tooling/assetcheck` | 实验性 | [Command Line](cli.md) |
-| `game/pkg/tooling/atlaspack` | 实验性 |  |
-| `game/pkg/tooling/audioconv` | 实验性 |  |
-| `game/pkg/tooling/bench` | 实验性 | [Command Line](cli.md) |
-| `game/pkg/tooling/credits` | 实验性 | [Command Line](cli.md) |
-| `game/pkg/tooling/devstate` | 实验性 |  |
-
 | `game/pkg/tooling/assetbuild` | 实验性 | [命令行](cli.md) |
 | `game/pkg/tooling/assetcheck` | 实验性 | [命令行](cli.md) |
 | `game/pkg/tooling/atlaspack` | 实验性 | [命令行](cli.md) |
 | `game/pkg/tooling/audioconv` | 实验性 | [命令行](cli.md) |
 | `game/pkg/tooling/bench` | 实验性 | [命令行](cli.md) |
 | `game/pkg/tooling/credits` | 实验性 | [命令行](cli.md) |
-| `game/pkg/tooling/devstate` | 实验性 | [文件格式](formats.md) || `game/pkg/tooling/gamedebug` | 实验性 | [gamedebug](gamedebug.md) |
+| `game/pkg/tooling/devstate` | 实验性 | [文件格式](formats.md) |
+| `game/pkg/tooling/dlc` | 实验性 | [assets](assets.md) |
+| `game/pkg/tooling/gamedebug` | 实验性 | [gamedebug](gamedebug.md) |
+| `game/pkg/tooling/genjob` | 实验性 | [editor](editor.md) |
 | `game/pkg/tooling/genparams` | 实验性 |  |
-| `game/pkg/tooling/hotreload` | 实验性 |  |
-| `game/pkg/tooling/library` | 实验性 | [Asset and Plugin Library](library.md) |
-| `game/pkg/tooling/manifest` | 实验性 |  |
-
+| `game/pkg/tooling/godebug` | 实验性 | [editor](editor.md) |
 | `game/pkg/tooling/hotreload` | 实验性 | [资源](resources.md) |
 | `game/pkg/tooling/library` | 实验性 | [资源与插件库](library.md) |
-| `game/pkg/tooling/manifest` | 实验性 | [命令行](cli.md) || `game/pkg/tooling/playtest` | 实验性 | [playtest](playtest.md) |
-| `game/pkg/tooling/refs` | 实验性 | [Project File](project.md) |
+| `game/pkg/tooling/manifest` | 实验性 | [命令行](cli.md) |
+| `game/pkg/tooling/playtest` | 实验性 | [playtest](playtest.md) |
+| `game/pkg/tooling/refs` | 实验性 | [核心包](packages.md) |
 | `game/pkg/tooling/sizecheck` | 实验性 | [Package Size Budgets](package-size-budgets.md) |
 | `game/pkg/tooling/spriteframes` | 实验性 | [assets](assets.md) |
 | `game/pkg/tooling/storecapture` | 实验性 | [构建与发布](shipping.md) |
 | `game/pkg/tooling/templatemeta` | 实验性 | [项目模板](templates.md) |
+| `game/pkg/tooling/texseam` | 实验性 | [assets](assets.md) |
 | `game/pkg/tween` | 稳定 | [tween](tween.md) |
 | `game/pkg/undo` | 实验性 | [undo](undo.md) |
 | `game/pkg/vehicle3d` | 实验性 | [vehicle3d](vehicle3d.md) |

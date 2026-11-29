@@ -75,6 +75,8 @@ func (p *Portal) GameplayStart(ctx context.Context) error {
 	p.mu.Unlock()
 	return p.SDK.GameplayStart(c)
 }
+
+// GameplayStop tells the web portal's SDK that gameplay has stopped, so the portal may show ads; it does nothing without a portal.
 func (p *Portal) GameplayStop(ctx context.Context) error {
 	if p == nil || p.Provider == PortalNone || p.SDK == nil {
 		return nil

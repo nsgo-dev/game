@@ -1,3 +1,4 @@
+// Package realtime provides an in-memory notification core for a game service: notifications to accounts, delivered to the subscribers of online accounts and kept per account when persistent.
 package realtime
 
 import (
@@ -10,6 +11,7 @@ import (
 
 var ErrNotFound = errors.New("realtime: notification not found")
 
+// Notification is one message to an account: its ID (assigned by Notify), recipient, code, subject and sender, its JSON content, whether it is kept for History, and when it was created.
 type Notification struct {
 	ID                        uint64 `json:"id"`
 	To, Code, Subject, Sender string
@@ -17,6 +19,8 @@ type Notification struct {
 	Persistent                bool
 	Created                   time.Time
 }
+
+// Store delivers notifications to online accounts' subscribers and keeps the persistent ones per account in memory. It is safe for concurrent use.
 type Store struct {
 	mu          sync.Mutex
 	next        uint64
@@ -25,14 +29,19 @@ type Store struct {
 	subscribers map[string][]chan Notification
 }
 
+// NewStore returns an empty store with every account offline.
 func NewStore() *Store {
 	return &Store{online: make(map[string]bool), persistent: make(map[string][]Notification), subscribers: make(map[string][]chan Notification)}
 }
+
+// SetOnline marks account online or offline; only an online account's subscribers receive notifications as they are sent.
 func (s *Store) SetOnline(account string, online bool) {
 	s.mu.Lock()
 	s.online[account] = online
 	s.mu.Unlock()
 }
+
+// Notify assigns n the next ID and a creation time when it has none, keeps it when it is persistent, and sends it to the recipient's subscribers when the recipient is online, skipping a subscriber whose buffer is full. A notification without a recipient or code is refused.
 func (s *Store) Notify(n Notification) (Notification, error) {
 	if s == nil || n.To == "" || n.Code == "" {
 		return Notification{}, errors.New("realtime: invalid notification")
@@ -57,6 +66,8 @@ func (s *Store) Notify(n Notification) (Notification, error) {
 	}
 	return n, nil
 }
+
+// History returns account's persistent notifications, newest first: those with an ID below before (all when before is 0), at most limit of them (all when limit is 0).
 func (s *Store) History(account string, before uint64, limit int) []Notification {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -74,6 +85,8 @@ func (s *Store) History(account string, before uint64, limit int) []Notification
 	}
 	return out
 }
+
+// Delete removes account's persistent notification id, or returns ErrNotFound.
 func (s *Store) Delete(account string, id uint64) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -86,6 +99,8 @@ func (s *Store) Delete(account string, id uint64) error {
 	}
 	return ErrNotFound
 }
+
+// Subscribe returns a channel receiving account's notifications while the account is online, buffering buffer of them (16 when zero), and a function that unsubscribes and closes the channel.
 func (s *Store) Subscribe(account string, buffer int) (<-chan Notification, func()) {
 	if buffer <= 0 {
 		buffer = 16

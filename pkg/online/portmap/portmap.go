@@ -10,6 +10,7 @@ import (
 	"time"
 )
 
+// Protocol is the transport protocol of a mapped port.
 type Protocol uint8
 
 const (
@@ -24,6 +25,7 @@ var (
 	ErrDoubleNAT   = errors.New("portmap: gateway external address is private")
 )
 
+// Request asks the gateway to forward ExternalPort (0 lets the gateway choose) to InternalPort on this host for Protocol, for Lifetime, under a description the router shows.
 type Request struct {
 	Protocol     Protocol
 	InternalPort uint16
@@ -32,6 +34,7 @@ type Request struct {
 	Lifetime     time.Duration
 }
 
+// Validate reports an error unless the internal port is non-zero, the protocol is UDP or TCP and the lifetime is positive.
 func (r Request) Validate() error {
 	if r.InternalPort == 0 {
 		return errors.New("portmap: internal port must be non-zero")
@@ -45,6 +48,7 @@ func (r Request) Validate() error {
 	return nil
 }
 
+// Mapping is a port the gateway forwards: its public address, protocol and internal port. Renew extends it by its lifetime and Close removes it.
 type Mapping interface {
 	External() netip.AddrPort
 	Protocol() Protocol
@@ -53,12 +57,14 @@ type Mapping interface {
 	Close() error
 }
 
+// Provider opens mappings with one gateway protocol, such as UPnP, NAT-PMP or PCP.
 type Provider interface {
 	Open(context.Context, Request) (Mapping, error)
 }
 
 var defaultProvider Provider = unsupportedProvider{}
 
+// SetProvider makes p the provider Open uses on this target; nil restores the default, which returns ErrUnsupported.
 func SetProvider(p Provider) {
 	if p == nil {
 		defaultProvider = unsupportedProvider{}
@@ -67,6 +73,7 @@ func SetProvider(p Provider) {
 	defaultProvider = p
 }
 
+// Open validates req and asks the provider set with SetProvider to map it. Without a provider it returns ErrUnsupported.
 func Open(ctx context.Context, req Request) (Mapping, error) {
 	if err := req.Validate(); err != nil {
 		return nil, err

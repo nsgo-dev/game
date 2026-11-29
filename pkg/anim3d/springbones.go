@@ -24,14 +24,19 @@ type SpringBones struct {
 	previous  Pose
 }
 
+// NewSpringBones returns spring bones for chains, which it copies, with no colliders.
 func NewSpringBones(chains ...SpringChain) *SpringBones {
 	return &SpringBones{Chains: append([]SpringChain(nil), chains...)}
 }
+
+// AddCollider adds a sphere collider that keeps the chains' bones out of it. It does nothing on a nil receiver.
 func (s *SpringBones) AddCollider(c SpringCollider) {
 	if s != nil {
 		s.Colliders = append(s.Colliders, c)
 	}
 }
+
+// Reset forgets the previous pose, so the next update starts the chains at rest. It does nothing on a nil receiver.
 func (s *SpringBones) Reset() {
 	if s != nil {
 		s.previous = Pose{}

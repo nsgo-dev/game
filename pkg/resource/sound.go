@@ -42,7 +42,10 @@ type SoundCone struct {
 	OuterGain float32 `yaml:"outerGain,omitempty"`
 }
 
+// Kind returns KindSound.
 func (s *Sound) Kind() Kind { return KindSound }
+
+// Validate checks the header and that the voice limit, pitch, volume and other ranges are valid, returning a *loaderr.Error naming the field at fault.
 func (s *Sound) Validate() error {
 	if s == nil {
 		return loaderr.Errorf("", "provide sound", "resource: nil sound")

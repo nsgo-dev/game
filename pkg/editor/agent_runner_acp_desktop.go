@@ -31,6 +31,7 @@ type acpBootstrapError struct{ err error }
 func (e *acpBootstrapError) Error() string { return e.err.Error() }
 func (e *acpBootstrapError) Unwrap() error { return e.err }
 
+// Run sends req to the first agent of the runner's definitions (the built-in ones when Definitions is empty) that speaks the Agent Client Protocol and reports its progress to emit. An agent that fails to start is retried with its fallback arguments and then the next ACP definition; any other error ends the turn.
 func (r *ACPAgentRunner) Run(ctx context.Context, req AgentRequest, emit func(AgentEvent)) error {
 	defs := r.Definitions
 	if len(defs) == 0 {

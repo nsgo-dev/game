@@ -522,6 +522,7 @@ type Path3DPoint struct {
 	Tilt float32    `yaml:"tilt,omitempty"`
 }
 
+// ObjectDoc is one entity or visual object placed on a layer.
 type ObjectDoc struct {
 	// ID uniquely identifies the object across the entire scene.
 	ID string `yaml:"id" schema:"required,minLength=1"`

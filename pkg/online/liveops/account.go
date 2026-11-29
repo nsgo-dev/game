@@ -25,6 +25,7 @@ type SecretStore interface {
 	Delete(string) error
 }
 
+// AccountOptions configures an Account: the account service's URL, the audience its game-server tokens are for, the keychain and key that keep the session across launches, the HTTP client (http.DefaultClient when nil) and how long before a token expires it is refreshed (30 seconds when zero).
 type AccountOptions struct {
 	URL           string
 	Audience      string
@@ -34,6 +35,7 @@ type AccountOptions struct {
 	RefreshMargin time.Duration
 }
 
+// Account is a game client's session with the account service: it signs in, keeps the session secret in the keychain and hands out game-server tokens, refreshing them once for concurrent callers. It is safe for concurrent use.
 type Account struct {
 	mu         sync.Mutex
 	opts       AccountOptions
@@ -45,6 +47,7 @@ type Account struct {
 	wait       chan struct{}
 }
 
+// NewAccount returns an account for opts, restoring the session saved in opts.Secrets, if any.
 func NewAccount(opts AccountOptions) *Account {
 	if opts.Client == nil {
 		opts.Client = http.DefaultClient
@@ -60,7 +63,11 @@ func NewAccount(opts AccountOptions) *Account {
 	}
 	return a
 }
+
+// ProfileID returns the signed-in account's ID, or "" before the first token or after SignOut.
 func (a *Account) ProfileID() string { a.mu.Lock(); defer a.mu.Unlock(); return a.accountID }
+
+// Token returns a game-server token, refreshing it when it expires within the refresh margin; concurrent callers wait for one refresh. It returns ErrSignedOut without a session, and signs out when the service no longer accepts the session.
 func (a *Account) Token(ctx context.Context) (string, error) {
 	for {
 		a.mu.Lock()
@@ -115,6 +122,8 @@ func (a *Account) refresh(ctx context.Context, session string) (credentials, err
 	a.mu.Unlock()
 	return out, nil
 }
+
+// SignInEmail signs in with an email address and password and saves the new session.
 func (a *Account) SignInEmail(ctx context.Context, email, password string) error {
 	var c credentials
 	if err := a.request(ctx, "/v1/signin/email", map[string]string{"email": email, "password": password}, &c); err != nil {
@@ -122,6 +131,8 @@ func (a *Account) SignInEmail(ctx context.Context, email, password string) error
 	}
 	return a.accept(c)
 }
+
+// SignOut forgets the session and token, deletes the saved session from the keychain and revokes the session on the service.
 func (a *Account) SignOut(ctx context.Context) error {
 	a.mu.Lock()
 	sess := a.session.Reveal()
@@ -238,6 +249,7 @@ func (a *Account) LinkIdentity(ctx context.Context, provider, credential string)
 // AccountConflict identifies a provider identity already owned by another account.
 type AccountConflict struct{ Provider string }
 
+// Error names the provider whose identity belongs to another account.
 func (e *AccountConflict) Error() string {
 	return fmt.Sprintf("liveops: identity %q belongs to another account", e.Provider)
 }

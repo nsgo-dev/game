@@ -2706,6 +2706,65 @@ entries:
     size: 512
 ```
 
+<!-- format: editor/agentdir -->
+### 智能体缓存
+
+| 文件 | 版本 | 读写函数 | 字段 |
+| --- | --- | --- | --- |
+| 编辑器保存的本机编程智能体缓存 | `version: 1` | `agentdir.DecodeCache`、`agentdir.EncodeCache` | [编辑器](editor.md) |
+
+`agents` 列出 `agentdir.Probe` 找到的每个智能体程序：`name` 与 `path`、它输出的 `version`、登录状态（`signed_in`、`signed_out` 或 `unknown`）、它提供的 `models` 及其推理强度，以及检查时间 `checked`。未知字段、第二个 YAML 文档以及 1 以外的版本都会被拒绝。
+
+```yaml
+version: 1
+agents:
+  - name: claude
+    path: /usr/local/bin/claude
+    version: 2.1.0 (Claude Code)
+    signIn: signed_in
+    models:
+      - id: opus
+        label: Opus
+        effort:
+          - low
+          - medium
+          - high
+    checked: 2026-11-29T10:00:00Z
+  - name: codex
+    path: /usr/local/bin/codex
+    signIn: unknown
+    checked: 2026-11-29T10:00:01Z
+```
+
+<!-- format: tooling/genjob -->
+### 资源生成任务
+
+| 文件 | 版本 | 读写函数 | 字段 |
+| --- | --- | --- | --- |
+| `.game/generated/<request-id>/job.yaml` | `version: 1`（`genjob.Version`） | `genjob.Parse`、`genjob.Encode` | [编辑器](editor.md) |
+
+一次已接受的生成请求的记录：`requestId`、处理它的 `generator` 与 `tool`、资源种类 `kind` 与目标路径 `target`、按名称排序的规范化 `parameters`、输入指纹 `fingerprint`、生命周期状态 `state`（`queued`、`running`、`completed`、`cancelled` 或 `failed`）与 `phase`，以及保存在其旁边、按 `file` 排序的 `candidates`，每项带有媒体类型、大小和 SHA-256。未知或重复字段、第二个 YAML 文档以及 1 以外的版本都会被拒绝。
+
+```yaml
+version: 1
+requestId: req_123
+generator: pixel-gen
+tool: generate
+kind: images
+target: art/slime.png
+parameters:
+  count: "2"
+  prompt: a slime
+fingerprint: 3f79bb7b435b05321651daefd374cdc681dc06faa65e374e38337b88ca046dea
+state: completed
+phase: downloaded
+candidates:
+  - file: candidate-01.png
+    mediaType: image/png
+    bytes: 10240
+    sha256: 9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08
+```
+
 <!-- format: tooling/assetbuild -->
 ### 资源构建缓存
 
@@ -3180,6 +3239,35 @@ runs:
 
 每行记录一个明文传输层数据包（自开始抓包起经过的纳秒数 `t`、方向 `dir` 为 `"send"` 或 `"recv"`、对端 `peer`、通道 `ch`、序号 `seq` 以及 Base64 编码的 `payload`），供 `game net decode` 与 `game net stats` 离线解析。抓包文件包含玩家输入与游戏状态。
 
+<!-- format: online/netplay#layout -->
+### 实体布局
+
+| 文件 | 版本 | 读写函数 | 字段 |
+| --- | --- | --- | --- |
+| 描述游戏中需要复制的实体类型的 `.layout.yaml` 文件 | `version: 1`（`netplay.LayoutVersion`） | `netplay.ParseLayoutYAML`、`netplay.EncodeLayoutYAML` | [netplay](netplay.md#复制实体布局文件) |
+
+每个布局都有唯一的非零 `kind` 和 `name`，并至少包含一个字段。字段有唯一的 `name` 和线上类型 `type`，还可以设置 `quant`（在 `min` 到 `max` 之间用 1 到 32 位的 `bits` 量化）、`sync`（`always`、`on_change`、`spawn` 或 `never`）、`interpolate`（`none`、`linear`、`slerp`、`angle` 或 `step`）以及发送它的快照间隔 `every`。未知字段、第二个 YAML 文档以及 1 以外的版本都会被拒绝。
+
+```yaml
+version: 1
+layouts:
+  - kind: 1
+    name: soldier
+    fields:
+      - name: position
+        type: vec2
+        quant:
+          min: -1024
+          max: 1024
+          bits: 16
+        sync: always
+        interpolate: linear
+      - name: health
+        type: u8
+        sync: on_change
+        every: 2
+```
+
 <!-- format: online/audit -->
 ### 审计日志
 
@@ -3244,6 +3332,27 @@ runs:
 }
 ```
 
+<!-- format: anim3d#bonemap -->
+### 骨骼映射
+
+| 文件 | 版本 | 读写函数 | 字段 |
+| --- | --- | --- | --- |
+| 模型旁边的 `.bonemap.yaml` 文件 | `type: boneMap`、`version: 1` | `anim3d.DecodeBoneMap`、`anim3d.EncodeBoneMap`、`anim3d.GuessBoneMap` | [anim3d](anim3d.md) |
+
+`bones` 把 `humanoid` 配置（`anim3d.HumanoidBones`）中的每个角色映射到模型里承担该角色的骨骼名，按角色排序。未知字段、空的角色或骨骼名，以及 `boneMap` 以外的类型或 1 以外的版本都会被拒绝。
+
+```yaml
+type: boneMap
+version: 1
+profile: humanoid
+bones:
+  Head: mixamorig:Head
+  Hips: mixamorig:Hips
+  LeftHand: mixamorig:LeftHand
+  RightHand: mixamorig:RightHand
+  Spine: mixamorig:Spine
+```
+
 <!-- format: assets -->
 ### DLC 包清单
 
@@ -3255,7 +3364,7 @@ runs:
 {"packs": [{"id": "forest", "url": "https://cdn.example.com/forest.zip", "version": "1.0.0", "sha256": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"}]}
 ```
 
-<!-- format: assets#pack-definition -->
+<!-- format: tooling/dlc -->
 ### DLC 包定义
 
 | 文件 | 版本 | 读写方 | 字段 |
@@ -3263,6 +3372,16 @@ runs:
 | 传给 `game dlc build` 的 `.pack.yaml` | `version: 1` | `tooling/dlc.ParseDefinition`、`EncodeDefinition` | `id`、`group`、`packVersion`、构建范围以及 include/exclude glob |
 
 定义从已构建资源目录选择文件。未知字段和额外的 YAML 文档都会被拒绝。
+
+```yaml
+version: 1
+id: forest-expansion
+group: levels
+packVersion: 1.2.0
+minBuild: 120
+include: [levels/forest/**, music/forest*.m4a]
+exclude: ['**/*.psd']
+```
 
 <!-- format: assets#remote -->
 ### 远程资源清单

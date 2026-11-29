@@ -65,4 +65,6 @@ func (m *SoftwareMixer) Mix(dst, src []float32, bus string) {
 
 // SampleRate and Channels report the stream format.
 func (m *SoftwareMixer) SampleRate() int { return m.sampleRate }
-func (m *SoftwareMixer) Channels() int   { return m.channels }
+
+// Channels returns the number of interleaved channels the mixer writes.
+func (m *SoftwareMixer) Channels() int { return m.channels }

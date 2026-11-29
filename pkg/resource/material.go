@@ -21,7 +21,6 @@ type ShaderParams struct {
 	Textures map[string]string     `yaml:"texture,omitempty"`
 }
 
-// Material describes how a surface draws: its color and texture, how opaque it is and how it blends with what is beneath. 2D sprites use Opacity and Blend; 3D renderers also read the PBR fields.
 // TextureMap names an optional image map and its scalar control.
 type TextureMap struct {
 	Texture  string   `yaml:"texture"`
@@ -57,6 +56,7 @@ type ToonSettings struct {
 	Rim   float32 `yaml:"rim,omitempty"`
 }
 
+// Material describes how a surface draws: its color and texture, how opaque it is and how it blends with what is beneath. 2D sprites use Opacity and Blend; 3D renderers also read the PBR fields.
 type Material struct {
 	Header `yaml:",inline"`
 	// Name is an optional human-readable name.

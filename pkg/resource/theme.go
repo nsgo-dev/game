@@ -36,6 +36,8 @@ type StyleBox struct {
 	Radius float32 `yaml:"radius,omitempty"`
 	Image  string  `yaml:"image,omitempty"`
 }
+
+// WidgetStyle overrides a widget's style properties in its normal, hovered, pressed and disabled states, and its font.
 type WidgetStyle struct {
 	Normal   map[string]any `yaml:"normal,omitempty"`
 	Hover    map[string]any `yaml:"hover,omitempty"`
@@ -43,6 +45,8 @@ type WidgetStyle struct {
 	Disabled map[string]any `yaml:"disabled,omitempty"`
 	Font     *ThemeFont     `yaml:"font,omitempty"`
 }
+
+// ThemeVariation is a named style derived from the widget style Base, overriding its normal properties.
 type ThemeVariation struct {
 	Base   string         `yaml:"base"`
 	Normal map[string]any `yaml:"normal,omitempty"`

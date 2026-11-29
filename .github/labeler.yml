@@ -357,6 +357,11 @@ pkg/screen:
       - any-glob-to-any-file:
           - pkg/screen/**
 
+pkg/sessionstats:
+  - changed-files:
+      - any-glob-to-any-file:
+          - pkg/sessionstats/**
+
 pkg/skeletal:
   - changed-files:
       - any-glob-to-any-file:

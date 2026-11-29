@@ -97,7 +97,6 @@ type Image struct {
 	CellPoints []CellPoints `yaml:"cellPoints,omitempty"`
 }
 
-// PivotPoint is a normalized [x, y] pivot coordinate as fractions of the untrimmed frame's width and height: [0, 0] is the top-left corner, [0.5, 0.5] is the center, and [0.5, 1] is bottom-center.
 // ImageOverride changes image import settings for one export target.
 type ImageOverride struct {
 	Filter  string `yaml:"filter,omitempty"`
@@ -107,6 +106,7 @@ type ImageOverride struct {
 	SRGB    *bool  `yaml:"srgb,omitempty"`
 }
 
+// PivotPoint is a normalized [x, y] pivot coordinate as fractions of the untrimmed frame's width and height: [0, 0] is the top-left corner, [0.5, 0.5] is the center, and [0.5, 1] is bottom-center.
 type PivotPoint [2]float64
 
 // UnmarshalYAML decodes a [x, y] sequence of two finite numbers into p.
@@ -507,6 +507,8 @@ type ModelClip struct {
 	Loop   *bool        `yaml:"loop,omitempty"`
 	Slices []ModelSlice `yaml:"slices,omitempty"`
 }
+
+// ModelSlice cuts a named clip from the frames Start to End of a source animation, looping when Loop is true.
 type ModelSlice struct {
 	Name  string `yaml:"name"`
 	Start int    `yaml:"start"`

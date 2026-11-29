@@ -23,6 +23,7 @@ import (
 	"time"
 
 	"github.com/nsgo-dev/game/pkg/assets"
+	"github.com/nsgo-dev/game/pkg/loaderr"
 	"go.yaml.in/yaml/v3"
 )
 
@@ -41,32 +42,46 @@ type Definition struct {
 // CurrentDefinitionVersion is the supported pack definition schema version.
 const CurrentDefinitionVersion = 1
 
-// ParseDefinition parses one strict, versioned YAML pack definition.
+// fixDefinition is the fix a definition load error gets when no more specific one applies.
+const fixDefinition = "write the pack definition as version: 1 YAML with an id, a packVersion and include globs"
+
+// ParseDefinition parses one strict, versioned YAML pack definition, refusing unknown fields and a second document. An empty include list selects every file ("**"). Its errors are *loaderr.Error values with the line and field at fault.
 func ParseDefinition(data []byte) (*Definition, error) {
+	d, err := parseDefinition(data)
+	if err != nil {
+		return nil, loaderr.Locate(err, "", data, fixDefinition)
+	}
+	return d, nil
+}
+
+func parseDefinition(data []byte) (*Definition, error) {
 	var d Definition
 	dec := yaml.NewDecoder(bytes.NewReader(data))
 	dec.KnownFields(true)
 	if err := dec.Decode(&d); err != nil {
-		return nil, fmt.Errorf("dlc definition: %w", err)
-	}
-	var extra any
-	if err := dec.Decode(&extra); err != io.EOF {
-		if err == nil {
-			return nil, errors.New("dlc definition: more than one YAML document")
+		if errors.Is(err, io.EOF) {
+			return nil, loaderr.Errorf("", fixDefinition, "dlc definition: empty document")
 		}
-		return nil, fmt.Errorf("dlc definition: trailing document: %w", err)
+		return nil, err
+	}
+	var extra yaml.Node
+	if err := dec.Decode(&extra); !errors.Is(err, io.EOF) {
+		if err != nil {
+			return nil, err
+		}
+		return nil, &loaderr.Error{Line: extra.Line, Column: extra.Column, Problem: "dlc definition: more than one YAML document", Fix: "keep one YAML document in the pack definition"}
 	}
 	if d.Version != CurrentDefinitionVersion {
-		return nil, fmt.Errorf("dlc definition: unsupported version %d", d.Version)
+		return nil, loaderr.Errorf("version", fmt.Sprintf("set version: %d", CurrentDefinitionVersion), "dlc definition: unsupported version %d", d.Version)
 	}
 	if d.ID == "" {
-		return nil, errors.New("dlc definition: id is required")
+		return nil, loaderr.Errorf("id", "set id to the pack's identifier", "dlc definition: id is required")
 	}
 	if d.PackVersion == "" {
-		return nil, errors.New("dlc definition: packVersion is required")
+		return nil, loaderr.Errorf("packVersion", "set packVersion to the pack's release version", "dlc definition: packVersion is required")
 	}
 	if d.MinBuild > 0 && d.MaxBuild > 0 && d.MinBuild > d.MaxBuild {
-		return nil, errors.New("dlc definition: minBuild exceeds maxBuild")
+		return nil, loaderr.Errorf("minBuild", "make minBuild at most maxBuild", "dlc definition: minBuild exceeds maxBuild")
 	}
 	if len(d.Include) == 0 {
 		d.Include = []string{"**"}

@@ -17,6 +17,7 @@ const (
 	LeaveReplaced
 )
 
+// String returns the reason's name in lowercase, such as "quit" or "kicked".
 func (r LeaveReason) String() string {
 	switch r {
 	case LeaveQuit:

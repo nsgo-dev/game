@@ -22,6 +22,7 @@ type PublicProfile struct {
 	Updated     time.Time
 }
 
+// ProfileUpdate is the public profile an account sets with PublicDirectory.Set: its username, display name, avatar URL, language, time zone and free-form metadata.
 type ProfileUpdate struct {
 	Username, DisplayName, AvatarURL, Lang, TimeZone string
 	Metadata                                         map[string]any
@@ -41,6 +42,7 @@ type PublicDirectory struct {
 	NameFilter       func(string) error
 }
 
+// NewPublicDirectory returns an empty in-memory directory with no username cooldown or name filter.
 func NewPublicDirectory() *PublicDirectory {
 	return &PublicDirectory{byID: map[string]PublicProfile{}, byName: map[string]string{}}
 }
@@ -65,6 +67,8 @@ func (d *PublicDirectory) now() time.Time {
 	}
 	return time.Now()
 }
+
+// Set replaces the public profile of account id with u and returns it. The username is normalized (NFKC, case folded) and must be 3 to 20 lowercase letters, digits, underscores or hyphens, else ErrInvalidUsername; NameFilter may refuse it; a username another account holds is ErrTaken; and a change of username within UsernameCooldown of the last one is ErrUsernameCooldown. Claiming a name and releasing the old one is atomic.
 func (d *PublicDirectory) Set(ctx context.Context, id string, u ProfileUpdate) (PublicProfile, error) {
 	if err := ctx.Err(); err != nil {
 		return PublicProfile{}, err
@@ -109,6 +113,8 @@ func (d *PublicDirectory) Set(ctx context.Context, id string, u ProfileUpdate) (
 	d.lastName[id] = now
 	return copyPublic(cp), nil
 }
+
+// Users returns the public profiles of the accounts with the given IDs and usernames, each once. It never returns an email address or a linked identity.
 func (d *PublicDirectory) Users(ctx context.Context, ids []string, usernames []string) ([]PublicProfile, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err

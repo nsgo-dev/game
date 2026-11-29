@@ -13,11 +13,14 @@ type MeshAttachment struct {
 	Triangles []uint16
 	Weights   [][]MeshWeight
 }
+
+// MeshWeight is how strongly one bone moves a mesh vertex.
 type MeshWeight struct {
 	Bone   string
 	Weight float32
 }
 
+// Validate reports an error unless the mesh has one UV per vertex, whole triangles indexing existing vertices, and for each vertex one to four finite, non-negative weights on bones in bones that sum to 1.
 func (m MeshAttachment) Validate(bones map[string]bool) error {
 	if len(m.Vertices)%2 != 0 || len(m.UVs) != len(m.Vertices) {
 		return fmt.Errorf("skeletal: mesh vertices and uvs must have equal x/y pairs")

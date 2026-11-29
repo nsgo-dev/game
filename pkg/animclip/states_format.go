@@ -95,6 +95,8 @@ type Blend2DDoc struct {
 	Mode    string           `yaml:"mode,omitempty"`
 	Samples []BlendSampleDoc `yaml:"samples"`
 }
+
+// BlendSampleDoc places one clip at the point (X, Y) of a Blend2DDoc's parameter space.
 type BlendSampleDoc struct {
 	X    float32 `yaml:"x"`
 	Y    float32 `yaml:"y"`

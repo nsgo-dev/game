@@ -177,17 +177,20 @@ type Animation struct {
 	Clips  []ClipKey  `yaml:"clips,omitempty"`
 }
 
-// Event is one named cue on an Animation's timeline.
+// SoundKey plays a sound at a time on an Animation's timeline.
 type SoundKey struct {
 	Time  float32 `yaml:"time"`
 	Sound string  `yaml:"sound"`
 }
+
+// ClipKey starts a clip on a target at a time on the Animation's timeline; an empty target is the animated object itself.
 type ClipKey struct {
 	Time   float32 `yaml:"time"`
 	Target string  `yaml:"target,omitempty"`
 	Clip   string  `yaml:"clip"`
 }
 
+// Event is one named cue on an Animation's timeline.
 type Event struct {
 	// Time is where the event sits, from 0 to the clip's Length; events must be in non-decreasing Time order.
 	Time float32 `yaml:"time"`

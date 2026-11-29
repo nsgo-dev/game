@@ -2706,6 +2706,65 @@ entries:
     size: 512
 ```
 
+<!-- format: editor/agentdir -->
+### Agent cache
+
+| Files | Version | Read and written by | Fields |
+| --- | --- | --- | --- |
+| The editor's cache of the coding agents found on this machine | `version: 1` | `agentdir.DecodeCache`, `agentdir.EncodeCache` | [Editor](editor.md) |
+
+`agents` lists each agent binary `agentdir.Probe` found: its `name` and `path`, the `version` it printed, whether it is signed in (`signed_in`, `signed_out` or `unknown`), the `models` it offers with their reasoning-effort levels, and when it was `checked`. Unknown fields, a second YAML document and any version other than 1 are refused.
+
+```yaml
+version: 1
+agents:
+  - name: claude
+    path: /usr/local/bin/claude
+    version: 2.1.0 (Claude Code)
+    signIn: signed_in
+    models:
+      - id: opus
+        label: Opus
+        effort:
+          - low
+          - medium
+          - high
+    checked: 2026-11-29T10:00:00Z
+  - name: codex
+    path: /usr/local/bin/codex
+    signIn: unknown
+    checked: 2026-11-29T10:00:01Z
+```
+
+<!-- format: tooling/genjob -->
+### Asset generation job
+
+| Files | Version | Read and written by | Fields |
+| --- | --- | --- | --- |
+| `.game/generated/<request-id>/job.yaml` | `version: 1` (`genjob.Version`) | `genjob.Parse`, `genjob.Encode` | [Editor](editor.md) |
+
+The record of one accepted generation request: its `requestId`, the `generator` and `tool` that serve it, the `kind` of asset and its `target` path, the canonical `parameters` sorted by name, the `fingerprint` of its inputs, its lifecycle `state` (`queued`, `running`, `completed`, `cancelled` or `failed`) and `phase`, and the `candidates` stored beside it, sorted by `file`, each with its media type, size and SHA-256. Unknown or duplicate fields, a second YAML document and any version other than 1 are refused.
+
+```yaml
+version: 1
+requestId: req_123
+generator: pixel-gen
+tool: generate
+kind: images
+target: art/slime.png
+parameters:
+  count: "2"
+  prompt: a slime
+fingerprint: 3f79bb7b435b05321651daefd374cdc681dc06faa65e374e38337b88ca046dea
+state: completed
+phase: downloaded
+candidates:
+  - file: candidate-01.png
+    mediaType: image/png
+    bytes: 10240
+    sha256: 9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08
+```
+
 <!-- format: tooling/assetbuild -->
 ### Asset build cache
 
@@ -3180,6 +3239,35 @@ It records the current app version, first-launch timestamp, lifetime session cou
 
 Each line records one plaintext transport packet (`t` elapsed nanoseconds since capture start, `dir` `"send"` or `"recv"`, `peer`, `ch`, `seq`, and base64 `payload`) for inspection with `game net decode` and `game net stats`. Capture files contain player inputs and game state.
 
+<!-- format: online/netplay#layout -->
+### Entity layouts
+
+| Files | Version | Read and written by | Fields |
+| --- | --- | --- | --- |
+| A `.layout.yaml` file describing a game's replicated entity kinds | `version: 1` (`netplay.LayoutVersion`) | `netplay.ParseLayoutYAML`, `netplay.EncodeLayoutYAML` | [netplay](netplay.md#replication-entity-layout-files) |
+
+Each layout has a unique non-zero `kind` and `name` and at least one field. A field has a unique `name` and a wire `type`, and optionally `quant` (`bits` from 1 to 32 over `min` to `max`), `sync` (`always`, `on_change`, `spawn` or `never`), `interpolate` (`none`, `linear`, `slerp`, `angle` or `step`) and `every`, the snapshot interval at which it is sent. Unknown fields, a second YAML document and any version other than 1 are refused.
+
+```yaml
+version: 1
+layouts:
+  - kind: 1
+    name: soldier
+    fields:
+      - name: position
+        type: vec2
+        quant:
+          min: -1024
+          max: 1024
+          bits: 16
+        sync: always
+        interpolate: linear
+      - name: health
+        type: u8
+        sync: on_change
+        every: 2
+```
+
 <!-- format: online/audit -->
 ### Audit log
 
@@ -3244,6 +3332,27 @@ Each line records one plaintext transport packet (`t` elapsed nanoseconds since 
 }
 ```
 
+<!-- format: anim3d#bonemap -->
+### Bone map
+
+| Files | Version | Read and written by | Fields |
+| --- | --- | --- | --- |
+| A `.bonemap.yaml` file beside a model | `type: boneMap`, `version: 1` | `anim3d.DecodeBoneMap`, `anim3d.EncodeBoneMap`, `anim3d.GuessBoneMap` | [anim3d](anim3d.md) |
+
+`bones` maps each role of the `humanoid` profile (`anim3d.HumanoidBones`) to the name of the model's bone that plays it, sorted by role. Unknown fields, an empty role or bone name, and any type other than `boneMap` or version other than 1 are refused.
+
+```yaml
+type: boneMap
+version: 1
+profile: humanoid
+bones:
+  Head: mixamorig:Head
+  Hips: mixamorig:Hips
+  LeftHand: mixamorig:LeftHand
+  RightHand: mixamorig:RightHand
+  Spine: mixamorig:Spine
+```
+
 <!-- format: assets -->
 ### DLC pack manifest
 
@@ -3255,7 +3364,7 @@ Each line records one plaintext transport packet (`t` elapsed nanoseconds since 
 {"packs": [{"id": "forest", "url": "https://cdn.example.com/forest.zip", "version": "1.0.0", "sha256": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"}]}
 ```
 
-<!-- format: assets#pack-definition -->
+<!-- format: tooling/dlc -->
 ### DLC pack definition
 
 | Files | Version | Read and written by | Fields |
@@ -3263,6 +3372,16 @@ Each line records one plaintext transport packet (`t` elapsed nanoseconds since 
 | A `.pack.yaml` file passed to `game dlc build` | `version: 1` | `tooling/dlc.ParseDefinition`, `EncodeDefinition` | `id`, `group`, `packVersion`, build bounds and include/exclude globs |
 
 The definition selects files from the built asset directory. Unknown fields and extra YAML documents are refused.
+
+```yaml
+version: 1
+id: forest-expansion
+group: levels
+packVersion: 1.2.0
+minBuild: 120
+include: [levels/forest/**, music/forest*.m4a]
+exclude: ['**/*.psd']
+```
 
 <!-- format: assets#remote -->
 ### Remote asset manifest

@@ -20,6 +20,7 @@ type Over struct {
 	TestID          string
 }
 
+// Render returns a core.ShaderEffect over the children with the chain's uniforms, or with the uniforms UniformsFunc returns each frame when it is set.
 func (o Over) Render(*core.Scope) core.Node {
 	s := core.ShaderEffect{
 		Children:        o.Children,
@@ -50,6 +51,7 @@ type OverScreen struct {
 	MaxSampleOffset float64
 }
 
+// Render returns a core.ScreenEffect with the chain's uniforms, or with the uniforms UniformsFunc returns each frame when it is set.
 func (o OverScreen) Render(*core.Scope) core.Node {
 	s := core.ScreenEffect{MaxSampleOffset: o.MaxSampleOffset}
 	if o.Chain != nil {

@@ -1,0 +1,17 @@
+version: 1
+layouts:
+  - kind: 1
+    name: soldier
+    fields:
+      - name: position
+        type: vec2
+        quant:
+          min: -1024
+          max: 1024
+          bits: 16
+        sync: always
+        interpolate: linear
+      - name: health
+        type: u8
+        sync: on_change
+        every: 2

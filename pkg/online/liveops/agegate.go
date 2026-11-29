@@ -6,6 +6,7 @@ import (
 	"time"
 )
 
+// AgeBand is the age group a player declares to an AgeGate; it never records a date of birth.
 type AgeBand string
 
 const (
@@ -15,6 +16,7 @@ const (
 	Adult     AgeBand = "adult"
 )
 
+// Valid reports whether b is one of the declared bands.
 func (b AgeBand) Valid() bool {
 	switch b {
 	case Under13, Age13To15, Age16To17, Adult:
@@ -22,6 +24,8 @@ func (b AgeBand) Valid() bool {
 	}
 	return false
 }
+
+// Child reports whether b is any band but Adult.
 func (b AgeBand) Child() bool { return b != Adult }
 
 // AgeRecord is the only data AgeGate persists. It contains no date of birth.
@@ -29,10 +33,14 @@ type AgeRecord struct {
 	Band    AgeBand   `json:"band"`
 	AskedAt time.Time `json:"asked_at"`
 }
+
+// AgeStorage is the key-value storage an AgeGate keeps its AgeRecord in, such as core.Storage.
 type AgeStorage interface {
 	Get(string) (string, bool)
 	Set(string, string) error
 }
+
+// AgeGate asks a player's age band once and remembers it, failing closed: until a valid band is stored, ChildMode reports true.
 type AgeGate struct {
 	storage AgeStorage
 	key     string
@@ -41,6 +49,7 @@ type AgeGate struct {
 	loaded  bool
 }
 
+// NewAgeGate returns a gate that stores its record in storage under key ("age_gate" when empty), loading a valid record saved before.
 func NewAgeGate(storage AgeStorage, key string) *AgeGate {
 	if key == "" {
 		key = "age_gate"
@@ -63,12 +72,16 @@ func (g *AgeGate) load() {
 		g.loaded = true
 	}
 }
+
+// Band returns the stored age band, and false when the player has not answered yet.
 func (g *AgeGate) Band() (AgeBand, bool) {
 	if !g.loaded {
 		return "", false
 	}
 	return g.record.Band, true
 }
+
+// SetBand stores b with the time it was asked. An invalid band is refused.
 func (g *AgeGate) SetBand(b AgeBand) error {
 	if !b.Valid() {
 		return errors.New("liveops: invalid age band")
@@ -87,4 +100,6 @@ func (g *AgeGate) SetBand(b AgeBand) error {
 	g.loaded = true
 	return nil
 }
+
+// ChildMode reports whether the game must treat the player as a child: when no band is stored or the band is not Adult.
 func (g *AgeGate) ChildMode() bool { b, ok := g.Band(); return !ok || b.Child() }

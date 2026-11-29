@@ -21,6 +21,7 @@ type BatchProvider struct {
 	sink     BatchSink
 }
 
+// NewBatchProvider returns a provider that queues events as JSON lines in the file at path, creating its directory, keeps at most maxBytes of them (1 MiB when zero), dropping the oldest whole events, and hands the queue to sink on Flush.
 func NewBatchProvider(path string, maxBytes int, sink BatchSink) (*BatchProvider, error) {
 	if path == "" || sink == nil {
 		return nil, errors.New("liveops: batch provider needs path and sink")
@@ -33,6 +34,8 @@ func NewBatchProvider(path string, maxBytes int, sink BatchSink) (*BatchProvider
 	}
 	return &BatchProvider{path: path, maxBytes: maxBytes, sink: sink}, nil
 }
+
+// Send appends ev to the queue as one JSON line, dropping the oldest events when the queue grows past its size limit.
 func (b *BatchProvider) Send(ev Event) error {
 	raw, e := json.Marshal(ev)
 	if e != nil {
@@ -70,6 +73,8 @@ func indexNewline(b []byte) int {
 	}
 	return -1
 }
+
+// Flush passes the whole queue to the sink and empties it when the sink succeeds; an empty or missing queue does not call the sink.
 func (b *BatchProvider) Flush() error {
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -88,6 +93,8 @@ func (b *BatchProvider) Flush() error {
 	}
 	return os.WriteFile(b.path, nil, 0600)
 }
+
+// Purge deletes the queue without sending it, as when the player withdraws consent.
 func (b *BatchProvider) Purge() error {
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -96,6 +103,8 @@ func (b *BatchProvider) Purge() error {
 	}
 	return nil
 }
+
+// Pending returns how many events are queued.
 func (b *BatchProvider) Pending() int {
 	b.mu.Lock()
 	defer b.mu.Unlock()

@@ -14,6 +14,7 @@ import (
 
 const SchemaVersion = 1
 
+// Dialect is what differs between the SQL databases a Store supports: the name, the column type of blobs, whether placeholders are numbered ($1) rather than ?, and the statements, if any, that lock the migration and one record in a transaction.
 type Dialect struct {
 	Name, Blob              string
 	Numbered                bool
@@ -23,6 +24,7 @@ type Dialect struct {
 var SQLite = Dialect{Name: "sqlite", Blob: "BLOB"}
 var Postgres = Dialect{Name: "postgres", Blob: "BIGINT", Numbered: true, MigrateLock: `SELECT pg_advisory_xact_lock(16801680)`, LockRecord: `SELECT pg_advisory_xact_lock(16801680, hashtext(?))`}
 
+// Store is a selfhost.Store in an SQL database: one row per board, period and account, with the account's best score.
 type Store struct {
 	db     *sql.DB
 	d      Dialect
@@ -31,6 +33,7 @@ type Store struct {
 
 var _ selfhost.Store = (*Store)(nil)
 
+// New migrates db's leaderboard schema to SchemaVersion under dialect d and returns a store over it. A schema newer than SchemaVersion is refused.
 func New(ctx context.Context, db *sql.DB, d Dialect) (*Store, error) {
 	if db == nil || d.Name == "" || d.Blob == "" {
 		return nil, errors.New("leaderboard sqlstore: need database and dialect")
@@ -41,8 +44,14 @@ func New(ctx context.Context, db *sql.DB, d Dialect) (*Store, error) {
 	}
 	return s, nil
 }
-func (s *Store) DB() *sql.DB  { return s.db }
+
+// DB returns the store's database.
+func (s *Store) DB() *sql.DB { return s.db }
+
+// Close closes the store's database.
 func (s *Store) Close() error { return s.db.Close() }
+
+// Configure tells the store each board's order, so Save keeps the lowest score of an ascending board and the highest of any other.
 func (s *Store) Configure(boards []selfhost.Board) {
 	for _, b := range boards {
 		s.orders[b.Name] = b.Order
@@ -94,6 +103,8 @@ func (s *Store) migrate(ctx context.Context) error {
 	}
 	return tx.Commit()
 }
+
+// Load calls fn with every stored record, ordered by board, period and account, stopping at fn's first error.
 func (s *Store) Load(ctx context.Context, fn func(selfhost.Record) error) error {
 	rows, err := s.db.QueryContext(ctx, `SELECT board,period,account,score,achieved FROM leaderboard_records ORDER BY board,period,account`)
 	if err != nil {
@@ -112,6 +123,8 @@ func (s *Store) Load(ctx context.Context, fn func(selfhost.Record) error) error 
 	}
 	return rows.Err()
 }
+
+// Save stores rec unless the account already has a better score on the board in that period.
 func (s *Store) Save(ctx context.Context, rec selfhost.Record) error {
 	if err := ctx.Err(); err != nil {
 		return err
@@ -147,6 +160,8 @@ func (s *Store) Save(ctx context.Context, rec selfhost.Record) error {
 	}
 	return tx.Commit()
 }
+
+// Drop deletes every record of board in period.
 func (s *Store) Drop(ctx context.Context, board, period string) error {
 	_, err := s.db.ExecContext(ctx, s.q(`DELETE FROM leaderboard_records WHERE board=? AND period=?`), board, period)
 	if err != nil {
