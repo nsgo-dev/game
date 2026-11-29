@@ -8,7 +8,7 @@ The debug overlay and GC monitor are stripped from release builds, leaving no co
 
 ## Decision
 
-`pkg/perf/session` provides a fixed-size recorder independent of build tags. `Observe` stores frame durations in a 4096-sample ring, counts frames at least twice the target interval, tracks longest frame and reads runtime metrics for heap, memory, GC cycles and pause histograms. `SetPaused` excludes background frames. `Summary` computes deterministic p50/p95/p99 values from the retained samples and marshals to stable versioned JSON or YAML. Cave Run and Starburst feed their loop frame times into a recorder and cover release-safe summaries in headless tests.
+`pkg/sessionstats` provides a fixed-size recorder independent of build tags. `Observe` stores frame durations in a 4096-sample ring, counts frames at least twice the target interval, tracks longest frame and reads runtime metrics for heap, memory, GC cycles and pause histograms. `SetPaused` excludes background frames. `Summary` computes deterministic p50/p95/p99 values from the retained samples and marshals to stable versioned JSON or YAML. Cave Run and Starburst feed their loop frame times into a recorder and cover release-safe summaries in headless tests.
 
 ## Alternatives considered
 

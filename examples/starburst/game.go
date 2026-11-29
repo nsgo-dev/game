@@ -8,9 +8,9 @@ import (
 	"github.com/nsgo-dev/game"
 	"github.com/nsgo-dev/game/pkg/input"
 	"github.com/nsgo-dev/game/pkg/online/leaderboard"
-	"github.com/nsgo-dev/game/pkg/perf/session"
 	"github.com/nsgo-dev/game/pkg/quality"
 	"github.com/nsgo-dev/game/pkg/save"
+	"github.com/nsgo-dev/game/pkg/sessionstats"
 	"github.com/nsgo-dev/nsgo/core"
 	"github.com/nsgo-dev/nsgo/desktop"
 )
@@ -28,7 +28,7 @@ type GameController struct {
 	// Quality picks the arena's preset from the device and the loop's frame times, or holds the player's choice.
 	Quality *quality.Selector
 	// Session records release-safe frame and runtime metrics for this play session.
-	Session *session.Recorder
+	Session *sessionstats.Recorder
 
 	settings     *save.DefaultSettingsStore
 	frameSig     *core.Signal[uint64]
@@ -84,7 +84,7 @@ func NewGameView(cx *core.Scope, seed uint64) (*GameController, core.Node) {
 		Actions:      actions,
 		Touch:        touch,
 		Quality:      sel,
-		Session:      session.New(time.Second / StepRate),
+		Session:      sessionstats.New(time.Second / StepRate),
 		settings:     settings,
 		frameSig:     core.NewSignal(cx, uint64(0)),
 		hudSig:       core.NewSignal(cx, initialHUD),

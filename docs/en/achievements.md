@@ -149,6 +149,7 @@ got := app.GameServicesAchievements() // [{ID: "com.example.mygame.first_match",
 
 `App.SetGameServicesError` and `App.SetGameServicesAuthError` simulate an outage or a cancelled sign-in. The [SlideGem example](https://github.com/nsgo-dev/game/tree/main/examples/slidegem) unlocks its first achievement on Game Center and on Play Games this way.
 
-## Epic Online Services
+## Steam achievement IDs
 
-`pkg/online/eos` provides the asynchronous EOS boundary for Epic achievements, stats-backed scores, leaderboards, and presence. Pass the launcher's `-AUTH_PASSWORD` exchange code to `Service.Login`, and make the driver `Tick` once per engine frame. Driver callbacks are posted onto the engine scope.
+Add an optional `steam` ID under `platforms` for achievements reported through Steamworks. Existing Game Center and Play Games entries remain valid, and a missing Steam ID simply leaves that achievement unreported on Steam.
+Steam achievement IDs are accepted in the shared catalog as `platforms.steam` and are dispatched by the Steamworks adapter when configured.

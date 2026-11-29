@@ -1,4 +1,4 @@
-package session
+package sessionstats
 
 import (
 	"encoding/json"

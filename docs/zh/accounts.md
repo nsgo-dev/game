@@ -215,3 +215,7 @@ ACCOUNTS_POSTGRES_DSN=postgres://... accountsd serve -config accounts.yaml -key 
 ## 公开资料
 
 `accounts.PublicDirectory` 保存显示在账号 ID 旁的公开字段。`Set` 使用 NFKC 与大小写折叠规范化用户名，执行 3–20 个字符的规则并原子占用名称。`Users` 可按账号 ID 或用户名批量查询，不返回邮箱或已绑定身份。可设置 `UsernameCooldown` 与 `NameFilter` 实现游戏策略，并用 `Now` 驱动确定性测试。该目录不依赖具体服务，可接入账号服务或数据库适配器。
+
+## 中国防沉迷规则
+
+无核心依赖的 `online/antiaddiction` 包使用服务器提供的时钟和节假日日期集合，判断中国大陆未成年人的游戏时间窗口，并提供 8 岁以下、8–15 岁和 16–17 岁的单笔及月度消费上限。时钟和节假日日历必须由服务器维护，客户端时钟和年龄标记不能作为依据。其余发布要求见[在中国大陆发布](shipping-china.md)。

@@ -82,16 +82,23 @@ onDisagreePrivacy := func() {
 | --- | --- | --- |
 | `pkg/online/accounts` | 可用 | 自部署 HTTPS 账号服务（`cmd/accountsd`，含 `accounts/authtoken`、`sqlitestore`、`pgstore`、`sqlstore`、`storetest`）。支持游客、邮箱密码，以及通过自定义 `IdentityVerifier` 对接微信、华为、TapTap、Apple 或小程序身份，不依赖 Play 游戏服务。实名认证扩展规划见 [#1649](https://github.com/nsgo-dev/game/issues/1649)。 |
 | `pkg/online/achievements` | 部分可用 | 本地 `Tracker` 与 `Persist`（`core.Storage`）在所有平台均无 Google 依赖。`ServiceFor(core.OSAndroid)` 会选择 `PlayGames`，在无 Google Play 服务的 Android 设备（以及当前 NSGo `v0.3.4` 的 Android 整体；见[平台支持](platforms.md)）上 `SignIn` 会返回 `gameservices.ErrUnsupported`。可自行绘制游戏内成就界面，或通过 `Tracker.Connect` 挂载自定义 `Reporter`。 |
+| `pkg/online/antiaddiction` | 可用 | 纯服务端的中国大陆未成年人游戏时段与按年龄段消费上限（`pkg/online/antiaddiction`），使用服务器时钟和节假日历，无客户端或 Google 依赖。实名认证与 NPPA 上报仍由发行商或渠道集成负责。 |
 | `pkg/online/audit` | 可用 | 纯服务端只追加 JSON Lines 审计日志（`pkg/online/audit`），无客户端或 Google 依赖。 |
 | `pkg/online/backend` | 可用 | 纯服务端 HTTP 路由，组合自部署服务与游戏 RPC（`pkg/online/backend`），无客户端或 Google 依赖。 |
 | `pkg/online/cloudsave` | 可用 | 自部署 HTTPS 云存档服务（`cmd/cloudsaved`，含 `sqlitestore`、`pgstore`、`sqlstore`、`storetest`），由 `accounts/authtoken` 鉴权。推荐作为无 Google 服务 Android 与鸿蒙的云存档替代方案。 |
+| `pkg/online/economy` | 可用 | 纯服务端幂等钱包（`pkg/online/economy`），无客户端或 Google 依赖。 |
 | `pkg/online/eos` | 不可用 | 面向桌面端 Epic Games Store 的 Epic Online Services 边界；暂未附带原生适配器，游戏需自行提供 `Driver`，没有时 `New` 返回 `ErrUnavailable`。Android 上不使用；无 Google 依赖。 |
 | `pkg/online/gameserver` | 可用 | 纯服务端无头固定步长对局运行器、房间、匹配、健康检查与指标，无 Google 依赖。 |
+| `pkg/online/lan` | 可用 | 纯 Go 的局域网游戏广告元数据（`pkg/online/lan`），配合游戏提供的发现协议使用，无 Google 依赖。 |
 | `pkg/online/leaderboard` | 不可用 | `ProviderFor(core.OSAndroid)` 选择 `ProviderPlayGames`；缺少 Google Play 服务时 `Available()` 返回 `false`，`SignIn`/`Submit`/`Show`/`Scores` 返回 `ErrUnsupported`（iOS/macOS 上的 Game Center 仍正常）。请改用 [`pkg/online/leaderboard/selfhost`](leaderboard-selfhost.md)。 |
 | `pkg/online/leaderboard/selfhost` | 可用 | 自部署跨平台 HTTPS 排行榜服务（`cmd/leaderboardd`），由 `accounts/authtoken` 鉴权。推荐用于无 Google 服务 Android、鸿蒙、桌面端与 Web。 |
 | `pkg/online/liveops` | 部分可用 | `CrashReporter`（及 `liveops/crashreport`）、显式同意门控的 `Analytics`、`CloudClient`（对接 `cloudsave`）、`DirCloud` 和 `Reminders`（系统原生本地通知）均不依赖 Google 服务。`PlatformCloud` 在 Android 上选择 `CloudProviderPlayGames` 并返回 `ErrCloudUnavailable`，请改用 `CloudClient`。`Purchases` 在 Android 上不可用（返回 `core.PurchasesUnavailable`；[nsgo#1369](https://github.com/nsgo-dev/nsgo/issues/1369)、[nsgo#1370](https://github.com/nsgo-dev/nsgo/issues/1370)；中国大陆 iOS 上 Apple StoreKit 可用）。`ReviewPrompt` 在 `CanRequestReview()` 为 `false` 时安全空操作。远程推送目前在所有平台均不可用（[nsgo#59](https://github.com/nsgo-dev/nsgo/issues/59)、[nsgo#1323](https://github.com/nsgo-dev/nsgo/issues/1323)）。 |
 | `pkg/online/netplay` | 可用 | 纯 Go 实现的 UDP、WebSocket、WebTransport 与回环传输（含 `netplay/wire` 与 `netplay/roomstate`），无 Google 依赖。建议部署在已完成 ICP 备案的中国大陆服务器与域名上以保证连通性与延迟。 |
+| `pkg/online/portmap` | 部分可用 | 网关端口映射契约（`pkg/online/portmap`），无 Google 依赖；在游戏为目标平台安装 UPnP、NAT-PMP 或 PCP 提供方之前，`Open` 返回 `ErrUnsupported`。 |
 | `pkg/online/presence` | 不可用 | 仅限桌面端的丰富状态集成（Steam `ISteamFriends` 与 Discord 本地 IPC）；在 Android、iOS 与 Web 上返回 `ErrUnavailable`。无 Google 依赖（中国大陆桌面端 Steam 可用，Discord 通常不可达）。 |
+| `pkg/online/realtime` | 可用 | 纯服务端通知存储，向在线订阅者实时投递（`pkg/online/realtime`），无客户端或 Google 依赖。通过游戏自己的连接把通知送达设备，而不是 Firebase Cloud Messaging。 |
+| `pkg/online/records` | 可用 | 纯服务端版本化 JSON 记录（`pkg/online/records`），无客户端或 Google 依赖。 |
+| `pkg/online/social` | 可用 | 纯服务端好友、屏蔽、群组、队伍与聊天（`pkg/online/social`），无客户端或 Google 依赖。 |
 | `pkg/online/steam` | 不可用 | Steam 成就、统计、排行榜与丰富状态的 Steamworks 边界；需要游戏提供桌面端 Steamworks `Driver`，没有时返回 `ErrUnavailable`。无 Google 依赖（中国大陆桌面端 Steam 可用）。 |
 | `pkg/online/steamworks` | 不可用 | 仅限桌面端的 Steamworks 客户端（purego）；在 Android、iOS 与 Web 上返回 `ErrUnavailable`。无 Google 依赖（中国大陆桌面端 Steam 可用）。 |
 | `pkg/online/storeverify/wechatpay` | 可用 | 纯服务端的微信小游戏虚拟支付订单签名，以及按 `OutTradeNo` 只发货一次的道具发货推送处理（[liveops](liveops.md)），无客户端或 Google 依赖。 |
@@ -182,4 +189,4 @@ GOFLAGS=-tags=release go tool nsgo build -target miniprogram_wechat
 
 ### 可复用的合规策略检查
 
-`pkg/online/compliance` 提供与平台无关的检查：已验证年龄、周五至周日及传入法定节假日的北京时间 20:00–21:00 未成年人游戏时段，以及法定人民币支付上限。将服务器权威时间和节假日历传给 `MinorPlayWindow`。NPPA 实名验证、登录/登出上报、健康提示界面和同意流程仍由发行商或渠道集成负责。
+`pkg/online/antiaddiction` 针对已验证年龄提供与平台无关的检查：`Window` 判断周五至周日及传入法定节假日的北京时间 20:00–21:00 未成年人游戏时段，并给出结果下次变化的时间；`SpendLimit` 与 `SpendAllowed` 套用法定单笔与每月人民币支付上限。将服务器权威时间和节假日历传给 `Window`。NPPA 实名验证、登录/登出上报、健康提示界面和同意流程仍由发行商或渠道集成负责。

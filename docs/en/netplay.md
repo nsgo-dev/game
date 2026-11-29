@@ -419,7 +419,11 @@ go tool game net stats session.capture.jsonl
 
 For live in-game inspection without per-frame allocations, wrap your transport with `gamedebug.NewNetMonitor` and pass `mon.Snapshot` to `gamedebug.Options.Net`. The overlay panel displays bytes/s and packets/s per channel and per peer, `InboxStats` counters (queued, dropped, refused, warnings), and the most recent decoded message types using reused `wire` codec buffers. See [gamedebug](gamedebug.md#network-inspector).
 
+LAN discovery integrations can use `lan.Game` advertisements with deterministic TXT metadata for name, version, player count and password presence.
+
 ## Replication entity layout files
+
+`pkg/online/netplay` validates version 1 `LayoutDocument` YAML files with named entity layouts and per-field `sync`, `every`, `interpolate`, and optional quantization settings. `ParseLayoutYAML` rejects unknown fields, duplicate names or kinds, and invalid quantization ranges before a future codec generator consumes the document, reporting the field and line at fault; [File Formats](formats.md) shows an example.
 
 ### Congestion pacing and piggyback acknowledgements
 

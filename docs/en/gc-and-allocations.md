@@ -80,4 +80,4 @@ Use `gamedebug.MeasureAllocs` when you want to assert an explicit upper bound or
 
 > **Hardware profiling status:** Physical-device GC pause and latency profiles across macOS, Windows, Linux, iOS, Android, and WebAssembly have not yet been recorded on target hardware. Numbers and platform defaults in this guide reflect Go runtime behavior and should be refined once hardware benchmarks are collected.
 
-For release-safe session numbers, use [`perf/session`](perf.md). It records frame percentiles, 2×-interval jank, peak heap and runtime memory alongside GC counters without mounting the debug overlay. Device-specific baselines should be recorded by each game from its supported release targets.
+For release-safe session numbers, use [`sessionstats`](sessionstats.md). It records frame percentiles, 2×-interval jank, peak heap and runtime memory alongside GC counters without mounting the debug overlay. Device-specific baselines should be recorded by each game from its supported release targets.

@@ -1,5 +1,5 @@
-// Package session records release-safe frame pacing and runtime memory metrics.
-package session
+// Package sessionstats records release-safe frame pacing and runtime memory metrics.
+package sessionstats
 
 import (
 	"encoding/json"
@@ -38,6 +38,7 @@ type Recorder struct {
 	metric   [4]metrics.Sample
 }
 
+// New returns a recorder for a target frame interval (16 ms when zero or negative), against which it counts frames that take twice as long.
 func New(interval time.Duration) *Recorder {
 	if interval <= 0 {
 		interval = 16 * time.Millisecond
@@ -100,6 +101,7 @@ func (r *Recorder) Observe(dt time.Duration) {
 	}
 }
 
+// Summary returns the session so far: the p50, p95 and p99 frame times of the last 4096 frames, the longest frame, the count of frames at least twice the interval, and the peak heap, runtime memory, GC cycles and longest GC pause observed.
 func (r *Recorder) Summary() Summary {
 	if r == nil {
 		return Summary{}

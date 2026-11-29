@@ -7,11 +7,11 @@ import (
 	"github.com/nsgo-dev/game/pkg/gameui"
 	"github.com/nsgo-dev/game/pkg/input"
 	"github.com/nsgo-dev/game/pkg/l10n"
-	"github.com/nsgo-dev/game/pkg/perf/session"
 	"github.com/nsgo-dev/game/pkg/quality"
 	"github.com/nsgo-dev/game/pkg/save"
 	"github.com/nsgo-dev/game/pkg/scene"
 	"github.com/nsgo-dev/game/pkg/screen"
+	"github.com/nsgo-dev/game/pkg/sessionstats"
 	"github.com/nsgo-dev/game/pkg/sound"
 	"github.com/nsgo-dev/game/pkg/text"
 	"github.com/nsgo-dev/nsgo/audio"
@@ -90,7 +90,7 @@ type caveRun struct {
 	score       *core.Signal[int]
 	frameTick   *core.Signal[int]
 	// Session records release-safe frame and runtime metrics for this play session.
-	Session *session.Recorder
+	Session *sessionstats.Recorder
 	// swarm is whether the 1000-firefly stress swarm is on; it stays on across restarts. sprites is how many sprites the level draws.
 	swarm   *core.Signal[bool]
 	sprites *core.Signal[int]
@@ -134,7 +134,7 @@ func newCaveRun(cx *core.Scope) (*caveRun, error) {
 		totalGems:    core.NewSignal(cx, 0),
 		score:        core.NewSignal(cx, 0),
 		frameTick:    core.NewSignal(cx, 0),
-		Session:      session.New(time.Second / 60),
+		Session:      sessionstats.New(time.Second / 60),
 		swarm:        core.NewSignal(cx, false),
 		sprites:      core.NewSignal(cx, 0),
 		settingsOpen: core.NewSignal(cx, false),
