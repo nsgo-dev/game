@@ -24,6 +24,8 @@ Star Catcher 里，星星和石头沿五条通道落下。玩家把篮子在通�
 git diff --no-index examples/tutorial/ch04-sprites examples/tutorial/ch05-rules
 ```
 
+第 1 到第 9 章的代码块都是摘录，除非某一节标明“完整源文件”。每一章都写明它修改的文件并链接它的目录，目录里是这一章的完整源代码。
+
 ## 开始之前
 
 你需要 Go 1.27 和 NSGo v0.3.4 或更新版本，见[快速开始](getting-started.md)。如果设置或首次运行在游戏启动前出现错误，请查阅[排障](troubleshooting.md)。教程会边做边解释用到的每个 API；各个包的其余功能见包指南，例如 [Loop](loop.md) 和 [input](input.md)。
