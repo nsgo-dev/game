@@ -1455,3 +1455,19 @@ Call `render3d.AttachPipelineCache(cx, dev)` once after the device is created. N
 ## Local fog volumes
 
 `render3d.FogVolume` describes an analytic box, ellipsoid or cylinder with density, color, emission, height falloff, edge fade and anisotropy. `Validate` refuses an unknown shape, negative or non-finite controls and a transform that cannot be inverted. No pass draws the volumes yet: they are the contract for a depth-aware, fragment-only pass that stays compatible with WebGL 2.
+
+## Scene light shadow settings
+
+Scene lights can carry `shadow.bias`, `normalBias`, `opacity` (in `[0, 1]`), `softness`, `cascades` (in `[0, 4]`) and `maxDistance`, plus `fade.begin`, `fade.length`, `fade.shadow` and a `projector` cookie texture given as a slash-separated path from the project root. Parsing refuses a value that is negative, not finite or out of range, and names the field at fault. The scene format records these settings for the renderer; `scenemodel` does not read them yet.
+
+## Scene post-processing settings
+
+Environment documents can set `glow`, `ssao` and `antialiasing` (`none`, `fxaa`, `msaa2x`, `msaa4x`), and camera documents `dof.focusDistance`, `focusRange` and `maxBlur`. Parsing refuses negative and non-finite values and an unknown antialiasing mode. The scene format records these settings; `scenemodel` does not build a `PostStack3D` from them yet.
+
+## Color grading, exposure and SSR settings
+
+Environment documents can set `adjustments` (brightness, contrast, saturation and a project-relative `lut`), `autoExposure` (`minEV` no greater than `maxEV`, `speed`, `scale`) and `ssr` (`maxSteps`, `fadeIn`, `fadeOut`, `depthTolerance`). Parsing refuses negative and non-finite values, so the editor and a future renderer read the same validated data; `scenemodel` does not apply them yet.
+
+## Procedural and physical skies
+
+Sky documents accept `procedural` and `physical` kinds besides `color`, `gradient` and `hdr`, with `top` (a CSS color, refused on other kinds), `horizonCurve`, `rotation`, `update` (`automatic`, `incremental`, `everyFrame`), `radianceSize` (in `[16, 2048]`) and `sunDiskScale`. Parsing refuses unknown update modes, out-of-range sizes and negative or non-finite values. The scene format records these skies for sky bakers; `scenemodel` draws no sky and no image-based lighting for them yet.

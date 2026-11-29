@@ -1455,3 +1455,19 @@ terrainMesh.Draw(pass)
 ## 局部雾体积
 
 `render3d.FogVolume` 描述带密度、颜色、发光、高度衰减、边缘淡化和各向异性的解析盒体、椭球或圆柱。`Validate` 会拒绝未知形状、为负或非有限的参数以及不可逆的变换。目前还没有绘制这些体积的通道：它们是后续深度感知、仅片元实现并兼容 WebGL 2 的通道所用的契约。
+
+## 场景光源阴影设置
+
+场景光源可包含 `shadow.bias`、`normalBias`、`opacity`（取值 `[0, 1]`）、`softness`、`cascades`（取值 `[0, 4]`）与 `maxDistance`，以及 `fade.begin`、`fade.length`、`fade.shadow` 和以项目根目录为起点、用斜杠分隔路径给出的 `projector` 投影纹理。解析时会拒绝负数、非有限值或超出范围的值，并指出出错的字段。场景格式为渲染器记录这些设置；`scenemodel` 目前尚未读取它们。
+
+## 场景后处理设置
+
+环境文档可设置 `glow`、`ssao` 与 `antialiasing`（`none`、`fxaa`、`msaa2x`、`msaa4x`），相机文档可设置 `dof.focusDistance`、`focusRange` 与 `maxBlur`。解析时会拒绝负数、非有限值和未知的抗锯齿模式。场景格式记录这些设置；`scenemodel` 目前尚未据此构建 `PostStack3D`。
+
+## 色彩分级、曝光与 SSR 设置
+
+环境文档可设置 `adjustments`（亮度、对比度、饱和度与项目相对的 `lut`）、`autoExposure`（`minEV` 不大于 `maxEV`、`speed`、`scale`）以及 `ssr`（`maxSteps`、`fadeIn`、`fadeOut`、`depthTolerance`）。解析时会拒绝负数与非有限值，使编辑器与未来的渲染器读取同一份经过校验的数据；`scenemodel` 目前尚未应用它们。
+
+## 程序化与物理天空
+
+天空文档除 `color`、`gradient` 与 `hdr` 外还支持 `procedural` 与 `physical` 类型，可设置 `top`（CSS 颜色，其他类型会拒绝）、`horizonCurve`、`rotation`、`update`（`automatic`、`incremental`、`everyFrame`）、`radianceSize`（取值 `[16, 2048]`）与 `sunDiskScale`。解析时会拒绝未知的更新模式、超出范围的尺寸以及负数或非有限值。场景格式为天空烘焙器记录这些天空；`scenemodel` 目前尚不为它们绘制天空或生成基于图像的光照。
