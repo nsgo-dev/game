@@ -249,6 +249,46 @@ func TestCSGValidationRejectsInvalidMetadata(t *testing.T) {
 	}
 }
 
+// TestCSGOverrideReplacesCombinerWithoutChildren overrides an inherited CSG combiner's op: an override carries no children, so the combiner-needs-children rule must not reject it.
+func TestCSGOverrideReplacesCombinerWithoutChildren(t *testing.T) {
+	if _, err := sceneformat.Parse([]byte("version: 4\ninherits: base.scene.yaml\noverrides:\n  room:\n    csg: {op: subtract}\n")); err != nil {
+		t.Fatalf("CSG combiner override rejected: %v", err)
+	}
+	_, err := sceneformat.Parse([]byte("version: 4\ninherits: base.scene.yaml\noverrides:\n  room:\n    csg: {op: xor}\n"))
+	var fe *sceneformat.FieldError
+	if !errors.As(err, &fe) || !strings.Contains(err.Error(), "CSG op") {
+		t.Fatalf("CSG override with an unknown op: err = %v, want a CSG op field error", err)
+	}
+}
+
+// TestSceneSoundAndLightmapValidation refuses sound, sound zone and lightmap values a runtime could not use, in objects and in overrides.
+func TestSceneSoundAndLightmapValidation(t *testing.T) {
+	obj := "version: 4\nlayers: [{name: world, objects: [{id: x, %s}]}]"
+	tests := []struct {
+		name, yaml, want string
+	}{
+		{"empty sound", fmt.Sprintf(obj, "sound: {sound: ''}"), "slash-separated path"},
+		{"absolute sound", fmt.Sprintf(obj, "sound: {sound: /sounds/a.sound.yaml}"), "slash-separated path"},
+		{"negative far", fmt.Sprintf(obj, "sound: {sound: sounds/a.sound.yaml, far: -1}"), "far"},
+		{"infinite cutoff", fmt.Sprintf(obj, "sound: {sound: sounds/a.sound.yaml, farCutoffHz: .inf}"), "farCutoffHz"},
+		{"zone without bus", fmt.Sprintf(obj, "soundZone: {fade: 1}"), "requires a bus"},
+		{"negative fade", fmt.Sprintf(obj, "soundZone: {bus: cave, fade: -0.5}"), "fade"},
+		{"reverb send above 1", fmt.Sprintf(obj, "soundZone: {bus: cave, reverbSend: 1.5}"), "reverbSend"},
+		{"negative texel scale", fmt.Sprintf(obj, "lightmap: {static: true, texelScale: -2}"), "texelScale"},
+		{"NaN texel scale", fmt.Sprintf(obj, "lightmap: {static: true, texelScale: .nan}"), "texelScale"},
+		{"override zone without bus", "version: 4\ninherits: base.scene.yaml\noverrides:\n  x:\n    soundZone: {reverbSend: 0.5}\n", "requires a bus"},
+		{"v3 override terrain", "version: 3\ninherits: base.scene.yaml\noverrides:\n  x:\n    terrain: worlds/island.terrain.yaml\n", "terrain needs version 4"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := sceneformat.Parse([]byte(tc.yaml))
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("err = %v, want one mentioning %q", err, tc.want)
+			}
+		})
+	}
+}
+
 func TestSoundEmitterAndZoneRecords(t *testing.T) {
 	data := []byte("version: 4\nlayers:\n  - name: world\n    objects:\n      - id: waterfall\n        sound: {sound: sounds/water.sound.yaml, autoplay: true, loop: true, far: 300, doppler: true}\n      - id: cave\n        soundZone: {bus: cave, fade: 0.5, reverbSend: 0.8}\n")
 	doc, err := sceneformat.Parse(data)

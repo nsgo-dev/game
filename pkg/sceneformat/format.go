@@ -457,25 +457,36 @@ type CSGDoc struct {
 
 // SoundEmitterDoc places a looping or one-shot sound resource in a scene.
 type SoundEmitterDoc struct {
-	Sound       string  `yaml:"sound"`
-	Autoplay    bool    `yaml:"autoplay,omitempty"`
-	Loop        bool    `yaml:"loop,omitempty"`
-	Far         float32 `yaml:"far,omitempty"`
-	FarCutoffHz float32 `yaml:"farCutoffHz,omitempty"`
-	Doppler     bool    `yaml:"doppler,omitempty"`
+	// Sound is the sound resource the emitter plays, a slash-separated path relative to the project root.
+	Sound string `yaml:"sound"`
+	// Autoplay starts the emitter when the scene loads.
+	Autoplay bool `yaml:"autoplay,omitempty"`
+	// Loop repeats the sound until the emitter stops.
+	Loop bool `yaml:"loop,omitempty"`
+	// Far is the listener distance in world units beyond which the emitter is culled; 0 sets no limit.
+	Far float32 `yaml:"far,omitempty" schema:"minimum=0"`
+	// FarCutoffHz is the low-pass cutoff in hertz the emitter reaches at Far; 0 applies no distance filter.
+	FarCutoffHz float32 `yaml:"farCutoffHz,omitempty" schema:"minimum=0"`
+	// Doppler shifts the pitch with the emitter's velocity relative to the listener.
+	Doppler bool `yaml:"doppler,omitempty"`
 }
 
 // SoundZoneDoc changes the active bus while the listener is inside an object region.
 type SoundZoneDoc struct {
-	Bus        string  `yaml:"bus"`
-	Fade       float32 `yaml:"fade,omitempty"`
-	ReverbSend float32 `yaml:"reverbSend,omitempty"`
+	// Bus is the audio bus sounds play through while the listener is inside the zone.
+	Bus string `yaml:"bus"`
+	// Fade is the crossfade time in seconds when the listener enters or leaves the zone; 0 switches at once.
+	Fade float32 `yaml:"fade,omitempty" schema:"minimum=0"`
+	// ReverbSend is the reverb send amount from 0 to 1 while the listener is inside the zone.
+	ReverbSend float32 `yaml:"reverbSend,omitempty" schema:"minimum=0,maximum=1"`
 }
 
 // LightmapDoc marks static geometry for baked lightmap sampling.
 type LightmapDoc struct {
-	Static     bool    `yaml:"static,omitempty"`
-	TexelScale float32 `yaml:"texelScale,omitempty"`
+	// Static includes the object's geometry in baked lightmaps.
+	Static bool `yaml:"static,omitempty"`
+	// TexelScale multiplies the scene's lightmap texel density for this object; 0 uses 1.
+	TexelScale float32 `yaml:"texelScale,omitempty" schema:"minimum=0"`
 }
 
 // DecalDoc places a projected texture on nearby geometry (ObjectDoc.Decal). The scene format records it; Build does not create a decal from it yet.
@@ -1320,10 +1331,10 @@ func validateObjects(version int, path []string, layer, parent string, parentWor
 				return fieldErr(at(op, "occluder"), "sceneformat: %s: occluder needs version 2, not %d", where, version)
 			}
 		}
-		if version < 4 && o.Terrain != "" {
-			return fieldErr(at(op, "terrain"), "sceneformat: %s: terrain needs version 4, not %d", where, version)
-		}
 		if err := validateObject(version, op, where, o); err != nil {
+			return err
+		}
+		if err := validateCSGChildren(op, where, o); err != nil {
 			return err
 		}
 		if o.Camera != nil && o.Camera.Current {
@@ -1584,6 +1595,9 @@ func validateObject(version int, path []string, where string, o *ObjectDoc) erro
 			return fieldErr(at(path, f.field), "sceneformat: %s has non-finite transform", where)
 		}
 	}
+	if version < 4 && o.Terrain != "" {
+		return fieldErr(at(path, "terrain"), "sceneformat: %s: terrain needs version 4, not %d", where, version)
+	}
 	if !isFinite(o.Depth) || o.Depth < 0 {
 		return fieldErr(at(path, "depth"), "sceneformat: %s depth %v must be finite and non-negative", where, o.Depth)
 	}
@@ -1635,7 +1649,40 @@ func validateObject(version int, path []string, where string, o *ObjectDoc) erro
 	if err := validateCSG(path, where, o); err != nil {
 		return err
 	}
+	if err := validateSound(path, where, o); err != nil {
+		return err
+	}
+	if lm := o.Lightmap; lm != nil && (!isFinite(lm.TexelScale) || lm.TexelScale < 0) {
+		return fieldErr(at(path, "lightmap", "texelScale"), "sceneformat: %s lightmap texelScale %v must be finite and non-negative", where, lm.TexelScale)
+	}
 	return validateModel(path, where, o)
+}
+
+// validateSound checks the sound emitter and sound zone attached to o.
+func validateSound(p []string, where string, o *ObjectDoc) error {
+	if s := o.Sound; s != nil {
+		if s.Sound == "" || !validFilePath(s.Sound) {
+			return fieldErr(at(p, "sound", "sound"), "sceneformat: %s sound %q must be a slash-separated path relative to the project root", where, s.Sound)
+		}
+		if !isFinite(s.Far) || s.Far < 0 {
+			return fieldErr(at(p, "sound", "far"), "sceneformat: %s sound far %v must be finite and non-negative", where, s.Far)
+		}
+		if !isFinite(s.FarCutoffHz) || s.FarCutoffHz < 0 {
+			return fieldErr(at(p, "sound", "farCutoffHz"), "sceneformat: %s sound farCutoffHz %v must be finite and non-negative", where, s.FarCutoffHz)
+		}
+	}
+	if z := o.SoundZone; z != nil {
+		if z.Bus == "" {
+			return fieldErr(at(p, "soundZone", "bus"), "sceneformat: %s soundZone requires a bus", where)
+		}
+		if !isFinite(z.Fade) || z.Fade < 0 {
+			return fieldErr(at(p, "soundZone", "fade"), "sceneformat: %s soundZone fade %v must be finite and non-negative", where, z.Fade)
+		}
+		if !isFinite(z.ReverbSend) || z.ReverbSend < 0 || z.ReverbSend > 1 {
+			return fieldErr(at(p, "soundZone", "reverbSend"), "sceneformat: %s soundZone reverbSend %v must be in [0, 1]", where, z.ReverbSend)
+		}
+	}
+	return nil
 }
 
 func validateCSG(p []string, where string, o *ObjectDoc) error {
@@ -1650,24 +1697,18 @@ func validateCSG(p []string, where string, o *ObjectDoc) error {
 		if c.Op == "" {
 			return fieldErr(at(p, "csg", "op"), "sceneformat: %s CSG combiners require an op", where)
 		}
-		if len(o.Children) == 0 {
-			return fieldErr(at(p, "csg"), "sceneformat: %s CSG combiners require at least one child", where)
-		}
 		return nil
 	}
 	if c.Shape != "box" && c.Shape != "sphere" && c.Shape != "cylinder" && c.Shape != "cone" && c.Shape != "capsule" && c.Shape != "plane" {
 		return fieldErr(at(p, "csg", "shape"), "sceneformat: %s CSG shape %q is unsupported", where, c.Shape)
 	}
-	if len(o.Children) != 0 {
-		return fieldErr(at(p, "children"), "sceneformat: %s CSG primitive %q cannot have children", where, c.Shape)
-	}
 	for _, item := range []struct {
-		field string
+		path  []string
+		name  string
 		value float32
-	}{{"radius", c.Radius}, {"height", c.Height}, {"size[0]", c.Size[0]}, {"size[1]", c.Size[1]}, {"size[2]", c.Size[2]}} {
-		field, value := item.field, item.value
-		if !isFinite(value) || value < 0 {
-			return fieldErr(at(p, "csg", field), "sceneformat: %s CSG %s must be finite and non-negative", where, field)
+	}{{[]string{"radius"}, "radius", c.Radius}, {[]string{"height"}, "height", c.Height}, {[]string{"size", "0"}, "size[0]", c.Size[0]}, {[]string{"size", "1"}, "size[1]", c.Size[1]}, {[]string{"size", "2"}, "size[2]", c.Size[2]}} {
+		if !isFinite(item.value) || item.value < 0 {
+			return fieldErr(at(at(p, "csg"), item.path...), "sceneformat: %s CSG %s must be finite and non-negative", where, item.name)
 		}
 	}
 	if c.Shape == "box" || c.Shape == "plane" {
@@ -1678,6 +1719,20 @@ func validateCSG(p []string, where string, o *ObjectDoc) error {
 		return fieldErr(at(p, "csg", "radius"), "sceneformat: %s CSG sphere requires a positive radius", where)
 	} else if c.Shape != "sphere" && (c.Radius <= 0 || c.Height <= 0) {
 		return fieldErr(at(p, "csg"), "sceneformat: %s CSG %s requires positive radius and height", where, c.Shape)
+	}
+	return nil
+}
+
+// validateCSGChildren checks that a CSG combiner has children to combine and a CSG primitive has none. It runs on objects in the document only: an override replaces an instanced object's csg but not its children, so validateCSG cannot see them.
+func validateCSGChildren(p []string, where string, o *ObjectDoc) error {
+	if o.CSG == nil {
+		return nil
+	}
+	if o.CSG.Shape == "" && len(o.Children) == 0 {
+		return fieldErr(at(p, "csg"), "sceneformat: %s CSG combiners require at least one child", where)
+	}
+	if o.CSG.Shape != "" && len(o.Children) != 0 {
+		return fieldErr(at(p, "children"), "sceneformat: %s CSG primitive %q cannot have children", where, o.CSG.Shape)
 	}
 	return nil
 }
@@ -1765,7 +1820,9 @@ func validateScene3DAttachments(path []string, where string, o *ObjectDoc) error
 		}
 	}
 	return nil
-} // The built-in primitives ObjectDoc.Mesh names.
+}
+
+// The built-in primitives ObjectDoc.Mesh names.
 const (
 	// MeshBox is a 1 by 1 by 1 cube centered on the object's origin.
 	MeshBox = "box"
