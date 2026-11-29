@@ -11,6 +11,7 @@ import (
 //
 // Its zero value draws opaque white, left-aligned, at the font's own size, with no outline or wrapping.
 type SDFOptions struct {
+	// Effects carries the shared text effects; its Outline and OutlineColor draw the outline when Outline and OutlineColor below are both 0, and its other effects are not drawn yet.
 	Effects TextEffects
 	// Size is the em size the text is drawn at, in points; 0 means the font's Size. DrawWorld ignores it and takes the size from WorldText.
 	Size float32
@@ -33,12 +34,16 @@ type SDFOptions struct {
 }
 
 func (o SDFOptions) style() sdfStyle {
-	st := sdfStyle{color: o.Color, outlineColor: o.OutlineColor}
+	outline, outlineColor := o.Outline, o.OutlineColor
+	if outline == 0 && outlineColor == 0 {
+		outline, outlineColor = o.Effects.Outline, o.Effects.OutlineColor
+	}
+	st := sdfStyle{color: o.Color, outlineColor: outlineColor}
 	if st.color == 0 {
 		st.color = 0xffffffff
 	}
-	if o.Outline > 0 && o.OutlineColor != 0 && finite32(o.Outline) {
-		st.outline = o.Outline
+	if outline > 0 && outlineColor != 0 && finite32(outline) {
+		st.outline = outline
 	} else {
 		st.outlineColor = 0
 	}

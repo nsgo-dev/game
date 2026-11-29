@@ -25,6 +25,7 @@ const (
 //
 // Its zero value draws left-aligned at scale 1 and full opacity with no wrapping.
 type Options struct {
+	// Effects carries the shared text effects for callers that share one style across backends; this backend does not draw them yet.
 	Effects TextEffects
 	// MaxWidth wraps lines to fit within MaxWidth points when > 0, and defines
 	// the alignment box [x, x+MaxWidth] for AlignCenter and AlignRight.

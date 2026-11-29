@@ -1,13 +1,18 @@
-package text_test
+package text
 
-import (
-	"github.com/nsgo-dev/game/pkg/text"
-	"testing"
-)
+import "testing"
 
-func TestTextEffectsRoundTripValues(t *testing.T) {
-	e := text.TextEffects{Outline: 2, Underline: true, Strike: true}
-	if e.Outline != 2 || !e.Underline || !e.Strike {
-		t.Fatalf("effects=%+v", e)
+func TestSDFOptionsDrawEffectsOutline(t *testing.T) {
+	st := SDFOptions{Effects: TextEffects{Outline: 0.1, OutlineColor: 0xff0000ff}}.style()
+	if st.outline != 0.1 || st.outlineColor != 0xff0000ff {
+		t.Fatalf("Effects outline not drawn: %+v", st)
+	}
+	st = SDFOptions{Outline: 0.2, OutlineColor: 0x00ff00ff, Effects: TextEffects{Outline: 0.1, OutlineColor: 0xff0000ff}}.style()
+	if st.outline != 0.2 || st.outlineColor != 0x00ff00ff {
+		t.Fatalf("SDFOptions.Outline should win over Effects: %+v", st)
+	}
+	st = SDFOptions{Effects: TextEffects{Outline: 0.1}}.style()
+	if st.outline != 0 || st.outlineColor != 0 {
+		t.Fatalf("an outline without a color must draw nothing: %+v", st)
 	}
 }

@@ -8,6 +8,7 @@ import "github.com/nsgo-dev/nsgo/core"
 // on the alphabetic baseline, keeping the drawing's current fill color, with no
 // wrapping.
 type PlatformStyle struct {
+	// Effects carries the shared text effects for callers that share one style across backends; this backend does not draw them yet.
 	Effects TextEffects
 	// Font selects the platform font family, size, weight, italic, and language.
 	// When Font.Size <= 0, core.DefaultFontSize is used.
