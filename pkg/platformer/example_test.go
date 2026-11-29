@@ -8,5 +8,5 @@ import (
 
 func Example() {
 	fmt.Println(platformer.JumpNone)
-	// Output: 0
+	// Output: none
 }
