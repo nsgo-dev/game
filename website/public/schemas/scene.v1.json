@@ -199,16 +199,32 @@
       "additionalProperties": false
     },
     "CSGDoc": {
-      "description": "CSGDoc describes one constructive-solid-geometry node or primitive.",
+      "description": "CSGDoc describes one constructive-solid-geometry node or primitive (ObjectDoc.CSG). A combiner sets Op and no Shape and combines its children; a primitive sets Shape and has no children. The scene format records it for a future CSG baker; nothing builds meshes from it yet.",
       "type": "object",
       "properties": {
         "op": {
-          "type": "string"
+          "description": "Op is how this node combines with the nodes before it: \"union\", \"intersection\" or \"subtract\". Required on a combiner, optional on a primitive.",
+          "type": "string",
+          "enum": [
+            "union",
+            "intersection",
+            "subtract"
+          ]
         },
         "shape": {
-          "type": "string"
+          "description": "Shape is the primitive's shape: \"box\", \"sphere\", \"cylinder\", \"cone\", \"capsule\" or \"plane\"; empty makes the node a combiner.",
+          "type": "string",
+          "enum": [
+            "box",
+            "sphere",
+            "cylinder",
+            "cone",
+            "capsule",
+            "plane"
+          ]
         },
         "size": {
+          "description": "Size is a box's or plane's width, height and depth; each must be positive for those shapes and finite and non-negative otherwise.",
           "type": "array",
           "items": {
             "type": "number",
@@ -217,19 +233,19 @@
           }
         },
         "radius": {
+          "description": "Radius is a sphere's, cylinder's, cone's or capsule's radius; must be positive for those shapes.",
           "type": "number",
-          "minimum": -3.4028234663852886e+38,
+          "minimum": 0,
           "maximum": 3.4028234663852886e+38
         },
         "height": {
+          "description": "Height is a cylinder's, cone's or capsule's height; must be positive for those shapes.",
           "type": "number",
-          "minimum": -3.4028234663852886e+38,
+          "minimum": 0,
           "maximum": 3.4028234663852886e+38
         },
         "collision": {
-          "type": "boolean"
-        },
-        "useCollision": {
+          "description": "Collision asks the baker to generate a collider for the combined geometry.",
           "type": "boolean"
         }
       },
@@ -348,16 +364,20 @@
       "additionalProperties": false
     },
     "DecalDoc": {
-      "description": "DecalDoc places a projected texture on nearby geometry.",
+      "description": "DecalDoc places a projected texture on nearby geometry (ObjectDoc.Decal). The scene format records it; Build does not create a decal from it yet.",
       "type": "object",
       "properties": {
         "texture": {
-          "type": "string"
+          "description": "Texture is the slash-separated path from the project root to the projected color texture. Required.",
+          "type": "string",
+          "minLength": 1
         },
         "normal": {
+          "description": "Normal is the slash-separated path from the project root to an optional normal map projected with Texture.",
           "type": "string"
         },
         "size": {
+          "description": "Size is the projection box's width, height and depth in local units; each must be finite and non-negative.",
           "type": "array",
           "items": {
             "type": "number",
@@ -366,21 +386,27 @@
           }
         },
         "near": {
+          "description": "Near and Far bound the projection along its depth; both must be finite and non-negative, and Near no greater than a non-zero Far.",
           "type": "number",
-          "minimum": -3.4028234663852886e+38,
+          "minimum": 0,
           "maximum": 3.4028234663852886e+38
         },
         "far": {
+          "description": "Far is the far end of the projection; 0 leaves it to the renderer.",
           "type": "number",
-          "minimum": -3.4028234663852886e+38,
+          "minimum": 0,
           "maximum": 3.4028234663852886e+38
         },
         "layers": {
+          "description": "Layers is the bit mask of render layers the decal projects onto; 0 leaves it to the renderer.",
           "type": "integer",
-          "minimum": -9223372036854776000,
+          "minimum": 0,
           "maximum": 9223372036854776000
         }
       },
+      "required": [
+        "texture"
+      ],
       "additionalProperties": false
     },
     "DestroyOutsideComponent": {
@@ -502,24 +528,29 @@
       "additionalProperties": false
     },
     "Label3DDoc": {
-      "description": "Label3DDoc places world-space text.",
+      "description": "Label3DDoc places world-space text (ObjectDoc.Label3D). The scene format records it; Build does not create a label from it yet.",
       "type": "object",
       "properties": {
         "text": {
+          "description": "Text is the text the label draws.",
           "type": "string"
         },
         "font": {
+          "description": "Font is the slash-separated path from the project root to the font; empty uses the default font.",
           "type": "string"
         },
         "size": {
+          "description": "Size is the text's height in world units; must be finite and non-negative, and 0 leaves it to the renderer.",
           "type": "number",
-          "minimum": -3.4028234663852886e+38,
+          "minimum": 0,
           "maximum": 3.4028234663852886e+38
         },
         "billboard": {
+          "description": "Billboard turns the text to face the camera.",
           "type": "boolean"
         },
         "outline": {
+          "description": "Outline is an optional CSS color for the text's outline; empty draws none.",
           "type": "string"
         }
       },
@@ -1098,47 +1129,69 @@
       "type": "object",
       "properties": {
         "object": {
-          "type": "string"
+          "description": "Object is the ID of an object in the same scene.",
+          "type": "string",
+          "minLength": 1
         },
         "component": {
+          "description": "Component optionally names the object's component that holds Field.",
           "type": "string"
         },
         "property": {
+          "description": "Property optionally names the object's property that holds Field.",
           "type": "string"
         },
         "field": {
-          "type": "string"
+          "description": "Field is the name of the field the parameter supplies.",
+          "type": "string",
+          "minLength": 1
         }
       },
+      "required": [
+        "object",
+        "field"
+      ],
       "additionalProperties": false
     },
     "Particles3DRef": {
-      "description": "Particles3DRef places a 3D particle emitter resource.",
+      "description": "Particles3DRef places a 3D particle emitter resource (ObjectDoc.Particles3D). The scene format records it; Build does not create an emitter from it yet.",
       "type": "object",
       "properties": {
         "file": {
-          "type": "string"
+          "description": "File is the slash-separated path from the project root to the particle emitter resource. Required.",
+          "type": "string",
+          "minLength": 1
         },
         "autostart": {
+          "description": "Autostart starts emitting as soon as the object is built.",
           "type": "boolean"
         }
       },
+      "required": [
+        "file"
+      ],
       "additionalProperties": false
     },
     "Path3DDoc": {
-      "description": "Path3DDoc describes a deterministic 3D curve path.",
+      "description": "Path3DDoc describes a deterministic 3D curve path (ObjectDoc.Path3D).",
       "type": "object",
       "properties": {
         "closed": {
+          "description": "Closed joins the last point back to the first.",
           "type": "boolean"
         },
         "points": {
+          "description": "Points are the curve's points in order; at least two.",
           "type": "array",
+          "minItems": 2,
           "items": {
             "$ref": "#/definitions/Path3DPoint"
           }
         }
       },
+      "required": [
+        "points"
+      ],
       "additionalProperties": false
     },
     "Path3DPoint": {
@@ -1146,6 +1199,7 @@
       "type": "object",
       "properties": {
         "p": {
+          "description": "P is the point's position in the object's local space.",
           "type": "array",
           "items": {
             "type": "number",
@@ -1154,6 +1208,7 @@
           }
         },
         "in": {
+          "description": "In is the incoming Bezier handle, relative to P.",
           "type": "array",
           "items": {
             "type": "number",
@@ -1162,6 +1217,7 @@
           }
         },
         "out": {
+          "description": "Out is the outgoing Bezier handle, relative to P.",
           "type": "array",
           "items": {
             "type": "number",
@@ -1170,6 +1226,7 @@
           }
         },
         "tilt": {
+          "description": "Tilt rolls the path about its tangent at this point, in degrees.",
           "type": "number",
           "minimum": -3.4028234663852886e+38,
           "maximum": 3.4028234663852886e+38
@@ -1254,26 +1311,50 @@
       "additionalProperties": false
     },
     "SceneParameter": {
-      "description": "SceneParameter declares a value exposed by a reusable scene.",
+      "description": "SceneParameter declares a value exposed by a reusable scene (SceneDoc.Parameters).",
       "type": "object",
       "properties": {
         "name": {
-          "type": "string"
+          "description": "Name identifies the parameter; unique within the scene and not blank.",
+          "type": "string",
+          "minLength": 1
         },
         "type": {
-          "type": "string"
+          "description": "Type is the parameter's type, one of the Parameter constants.",
+          "type": "string",
+          "enum": [
+            "float",
+            "int",
+            "bool",
+            "string",
+            "color",
+            "vec2",
+            "vec3",
+            "asset"
+          ]
         },
-        "default": {},
+        "default": {
+          "description": "Default is the value an instance gets when it supplies none; it must have Type."
+        },
         "description": {
+          "description": "Description tells an author what the parameter changes.",
           "type": "string"
         },
         "bind": {
+          "description": "Bind lists the fields the parameter supplies; at least one.",
           "type": "array",
+          "minItems": 1,
           "items": {
             "$ref": "#/definitions/ParameterBinding"
           }
         }
       },
+      "required": [
+        "name",
+        "type",
+        "default",
+        "bind"
+      ],
       "additionalProperties": false
     },
     "SineComponent": {
@@ -1385,13 +1466,16 @@
       "additionalProperties": false
     },
     "Sprite3DDoc": {
-      "description": "Sprite3DDoc places a billboard sprite sheet.",
+      "description": "Sprite3DDoc places a billboard sprite sheet (ObjectDoc.Sprite3D). The scene format records it; Build does not create a sprite from it yet.",
       "type": "object",
       "properties": {
         "texture": {
-          "type": "string"
+          "description": "Texture is the slash-separated path from the project root to the sprite sheet. Required.",
+          "type": "string",
+          "minLength": 1
         },
         "frames": {
+          "description": "Frames is the sheet's grid as columns and rows; both are 0 for a single image, or both positive.",
           "type": "array",
           "items": {
             "type": "integer",
@@ -1400,19 +1484,30 @@
           }
         },
         "fps": {
+          "description": "FPS is the animation rate in frames per second; must be finite and non-negative.",
           "type": "number",
-          "minimum": -3.4028234663852886e+38,
+          "minimum": 0,
           "maximum": 3.4028234663852886e+38
         },
         "pixelSize": {
+          "description": "PixelSize is the world size of one texture pixel; must be finite and non-negative, and 0 leaves it to the renderer.",
           "type": "number",
-          "minimum": -3.4028234663852886e+38,
+          "minimum": 0,
           "maximum": 3.4028234663852886e+38
         },
         "billboard": {
-          "type": "string"
+          "description": "Billboard selects \"enabled\" (faces the camera), \"axial\" (turns about its Y axis) or \"fixed\" (keeps the object's rotation); empty leaves it to the renderer.",
+          "type": "string",
+          "enum": [
+            "enabled",
+            "axial",
+            "fixed"
+          ]
         }
       },
+      "required": [
+        "texture"
+      ],
       "additionalProperties": false
     },
     "SpriteRef": {

@@ -111,27 +111,31 @@
   "additionalProperties": false,
   "definitions": {
     "AutoExposureDoc": {
-      "description": "AutoExposureDoc configures adapted exposure limits and response speed.",
+      "description": "AutoExposureDoc configures adapted exposure limits and response speed (EnvironmentDoc.AutoExposure). The scene format records it for the renderer, which does not read it yet.",
       "type": "object",
       "properties": {
         "minEV": {
+          "description": "MinEV is the lowest exposure value the adaptation reaches; must be finite and at most MaxEV.",
           "type": "number",
           "minimum": -3.4028234663852886e+38,
           "maximum": 3.4028234663852886e+38
         },
         "maxEV": {
+          "description": "MaxEV is the highest exposure value the adaptation reaches; must be finite and at least MinEV.",
           "type": "number",
           "minimum": -3.4028234663852886e+38,
           "maximum": 3.4028234663852886e+38
         },
         "speed": {
+          "description": "Speed is how fast exposure adapts to a change in brightness; must be finite and non-negative.",
           "type": "number",
-          "minimum": -3.4028234663852886e+38,
+          "minimum": 0,
           "maximum": 3.4028234663852886e+38
         },
         "scale": {
+          "description": "Scale multiplies the adapted exposure; must be finite and non-negative.",
           "type": "number",
-          "minimum": -3.4028234663852886e+38,
+          "minimum": 0,
           "maximum": 3.4028234663852886e+38
         }
       },
@@ -252,16 +256,32 @@
       "additionalProperties": false
     },
     "CSGDoc": {
-      "description": "CSGDoc describes one constructive-solid-geometry node or primitive.",
+      "description": "CSGDoc describes one constructive-solid-geometry node or primitive (ObjectDoc.CSG). A combiner sets Op and no Shape and combines its children; a primitive sets Shape and has no children. The scene format records it for a future CSG baker; nothing builds meshes from it yet.",
       "type": "object",
       "properties": {
         "op": {
-          "type": "string"
+          "description": "Op is how this node combines with the nodes before it: \"union\", \"intersection\" or \"subtract\". Required on a combiner, optional on a primitive.",
+          "type": "string",
+          "enum": [
+            "union",
+            "intersection",
+            "subtract"
+          ]
         },
         "shape": {
-          "type": "string"
+          "description": "Shape is the primitive's shape: \"box\", \"sphere\", \"cylinder\", \"cone\", \"capsule\" or \"plane\"; empty makes the node a combiner.",
+          "type": "string",
+          "enum": [
+            "box",
+            "sphere",
+            "cylinder",
+            "cone",
+            "capsule",
+            "plane"
+          ]
         },
         "size": {
+          "description": "Size is a box's or plane's width, height and depth; each must be positive for those shapes and finite and non-negative otherwise.",
           "type": "array",
           "items": {
             "type": "number",
@@ -270,19 +290,19 @@
           }
         },
         "radius": {
+          "description": "Radius is a sphere's, cylinder's, cone's or capsule's radius; must be positive for those shapes.",
           "type": "number",
-          "minimum": -3.4028234663852886e+38,
+          "minimum": 0,
           "maximum": 3.4028234663852886e+38
         },
         "height": {
+          "description": "Height is a cylinder's, cone's or capsule's height; must be positive for those shapes.",
           "type": "number",
-          "minimum": -3.4028234663852886e+38,
+          "minimum": 0,
           "maximum": 3.4028234663852886e+38
         },
         "collision": {
-          "type": "boolean"
-        },
-        "useCollision": {
+          "description": "Collision asks the baker to generate a collider for the combined geometry.",
           "type": "boolean"
         }
       },
@@ -383,25 +403,29 @@
       "additionalProperties": false
     },
     "ColorAdjustDoc": {
-      "description": "ColorAdjustDoc configures post-tone-map brightness, contrast, saturation and an optional LUT path.",
+      "description": "ColorAdjustDoc configures post-tone-map brightness, contrast, saturation and an optional LUT path (EnvironmentDoc.Adjustments). The scene format records it for the renderer, which does not read it yet.",
       "type": "object",
       "properties": {
         "brightness": {
+          "description": "Brightness scales the image's brightness; must be finite and non-negative.",
           "type": "number",
-          "minimum": -3.4028234663852886e+38,
+          "minimum": 0,
           "maximum": 3.4028234663852886e+38
         },
         "contrast": {
+          "description": "Contrast scales the image's contrast; must be finite and non-negative.",
           "type": "number",
-          "minimum": -3.4028234663852886e+38,
+          "minimum": 0,
           "maximum": 3.4028234663852886e+38
         },
         "saturation": {
+          "description": "Saturation scales the image's color saturation; must be finite and non-negative.",
           "type": "number",
-          "minimum": -3.4028234663852886e+38,
+          "minimum": 0,
           "maximum": 3.4028234663852886e+38
         },
         "lut": {
+          "description": "LUT is the slash-separated path from the project root to a color lookup table image; empty applies none.",
           "type": "string"
         }
       },
@@ -460,38 +484,45 @@
       "additionalProperties": false
     },
     "DOFDoc": {
-      "description": "DOFDoc configures practical depth of field.",
+      "description": "DOFDoc configures practical depth of field (Camera3DDoc.DOF). The scene format records it for the renderer, which does not read it yet.",
       "type": "object",
       "properties": {
         "focusDistance": {
+          "description": "FocusDistance is the distance from the camera that is in focus; must be finite and non-negative.",
           "type": "number",
-          "minimum": -3.4028234663852886e+38,
+          "minimum": 0,
           "maximum": 3.4028234663852886e+38
         },
         "focusRange": {
+          "description": "FocusRange is the depth around FocusDistance that stays sharp; must be finite and non-negative.",
           "type": "number",
-          "minimum": -3.4028234663852886e+38,
+          "minimum": 0,
           "maximum": 3.4028234663852886e+38
         },
         "maxBlur": {
+          "description": "MaxBlur is the largest blur radius out of focus; must be finite and non-negative.",
           "type": "number",
-          "minimum": -3.4028234663852886e+38,
+          "minimum": 0,
           "maximum": 3.4028234663852886e+38
         }
       },
       "additionalProperties": false
     },
     "DecalDoc": {
-      "description": "DecalDoc places a projected texture on nearby geometry.",
+      "description": "DecalDoc places a projected texture on nearby geometry (ObjectDoc.Decal). The scene format records it; Build does not create a decal from it yet.",
       "type": "object",
       "properties": {
         "texture": {
-          "type": "string"
+          "description": "Texture is the slash-separated path from the project root to the projected color texture. Required.",
+          "type": "string",
+          "minLength": 1
         },
         "normal": {
+          "description": "Normal is the slash-separated path from the project root to an optional normal map projected with Texture.",
           "type": "string"
         },
         "size": {
+          "description": "Size is the projection box's width, height and depth in local units; each must be finite and non-negative.",
           "type": "array",
           "items": {
             "type": "number",
@@ -500,21 +531,27 @@
           }
         },
         "near": {
+          "description": "Near and Far bound the projection along its depth; both must be finite and non-negative, and Near no greater than a non-zero Far.",
           "type": "number",
-          "minimum": -3.4028234663852886e+38,
+          "minimum": 0,
           "maximum": 3.4028234663852886e+38
         },
         "far": {
+          "description": "Far is the far end of the projection; 0 leaves it to the renderer.",
           "type": "number",
-          "minimum": -3.4028234663852886e+38,
+          "minimum": 0,
           "maximum": 3.4028234663852886e+38
         },
         "layers": {
+          "description": "Layers is the bit mask of render layers the decal projects onto; 0 leaves it to the renderer.",
           "type": "integer",
-          "minimum": -9223372036854776000,
+          "minimum": 0,
           "maximum": 9223372036854776000
         }
       },
+      "required": [
+        "texture"
+      ],
       "additionalProperties": false
     },
     "DestroyOutsideComponent": {
@@ -705,22 +742,25 @@
       "additionalProperties": false
     },
     "FadeSettings": {
-      "description": "FadeSettings controls distance-based light and shadow fading.",
+      "description": "FadeSettings controls distance-based light and shadow fading (LightDoc.Fade). The scene format records it for the renderer, which does not read it yet.",
       "type": "object",
       "properties": {
         "begin": {
+          "description": "Begin is the distance from the camera at which the light starts to fade; must be finite and non-negative.",
           "type": "number",
-          "minimum": -3.4028234663852886e+38,
+          "minimum": 0,
           "maximum": 3.4028234663852886e+38
         },
         "length": {
+          "description": "Length is the distance over which the light fades out after Begin; must be finite and non-negative.",
           "type": "number",
-          "minimum": -3.4028234663852886e+38,
+          "minimum": 0,
           "maximum": 3.4028234663852886e+38
         },
         "shadow": {
+          "description": "Shadow is the distance from the camera at which the light's shadow starts to fade; must be finite and non-negative.",
           "type": "number",
-          "minimum": -3.4028234663852886e+38,
+          "minimum": 0,
           "maximum": 3.4028234663852886e+38
         }
       },
@@ -832,54 +872,64 @@
       "additionalProperties": false
     },
     "GlowDoc": {
-      "description": "GlowDoc configures bloom/glow extraction and compositing.",
+      "description": "GlowDoc configures bloom/glow extraction and compositing (EnvironmentDoc.Glow). The scene format records it for the renderer, which does not read it yet.",
       "type": "object",
       "properties": {
         "intensity": {
+          "description": "Intensity scales the bloom added back to the image; must be finite and non-negative.",
           "type": "number",
-          "minimum": -3.4028234663852886e+38,
+          "minimum": 0,
           "maximum": 3.4028234663852886e+38
         },
         "threshold": {
+          "description": "Threshold is the brightness above which a pixel blooms; must be finite and non-negative.",
           "type": "number",
-          "minimum": -3.4028234663852886e+38,
+          "minimum": 0,
           "maximum": 3.4028234663852886e+38
         },
         "softKnee": {
+          "description": "SoftKnee softens the threshold's cutoff, in [0, 1].",
           "type": "number",
-          "minimum": -3.4028234663852886e+38,
-          "maximum": 3.4028234663852886e+38
+          "minimum": 0,
+          "maximum": 1
         },
         "radius": {
+          "description": "Radius is the blur radius in pixels; must be non-negative.",
           "type": "integer",
-          "minimum": -9223372036854776000,
+          "minimum": 0,
           "maximum": 9223372036854776000
         },
         "halfRes": {
+          "description": "HalfRes computes the bloom at half resolution.",
           "type": "boolean"
         }
       },
       "additionalProperties": false
     },
     "Label3DDoc": {
-      "description": "Label3DDoc places world-space text.",
+      "description": "Label3DDoc places world-space text (ObjectDoc.Label3D). The scene format records it; Build does not create a label from it yet.",
       "type": "object",
       "properties": {
         "text": {
+          "description": "Text is the text the label draws.",
           "type": "string"
         },
         "font": {
+          "description": "Font is the slash-separated path from the project root to the font; empty uses the default font.",
           "type": "string"
         },
         "size": {
+          "description": "Size is the text's height in world units; must be finite and non-negative, and 0 leaves it to the renderer.",
           "type": "number",
-          "minimum": -3.4028234663852886e+38,
+          "minimum": 0,
           "maximum": 3.4028234663852886e+38
         },
         "billboard": {
+          "description": "Billboard turns the text to face the camera.",
           "type": "boolean"
         },
         "outline": {
+          "description": "Outline is an optional CSS color for the text's outline; empty draws none.",
           "type": "string"
         }
       },
@@ -1086,7 +1136,7 @@
           ]
         },
         "shadow": {
-          "description": "Shadow contains optional bias, softness, cascade and distance settings.",
+          "description": "Shadow contains optional bias, softness, cascade and distance settings, recorded for the renderer, which does not read them yet.",
           "allOf": [
             {
               "$ref": "#/definitions/ShadowSettings"
@@ -1094,7 +1144,7 @@
           ]
         },
         "fade": {
-          "description": "Fade contains optional light and shadow distance fade settings.",
+          "description": "Fade contains optional light and shadow distance fade settings, recorded for the renderer, which does not read them yet.",
           "allOf": [
             {
               "$ref": "#/definitions/FadeSettings"
@@ -1102,7 +1152,7 @@
           ]
         },
         "projector": {
-          "description": "Projector is a project-relative cookie texture path.",
+          "description": "Projector is the slash-separated path from the project root to a cookie texture the light projects, recorded for the renderer, which does not read it yet.",
           "type": "string"
         }
       },
@@ -2091,31 +2141,47 @@
       "type": "object",
       "properties": {
         "object": {
-          "type": "string"
+          "description": "Object is the ID of an object in the same scene.",
+          "type": "string",
+          "minLength": 1
         },
         "component": {
+          "description": "Component optionally names the object's component that holds Field.",
           "type": "string"
         },
         "property": {
+          "description": "Property optionally names the object's property that holds Field.",
           "type": "string"
         },
         "field": {
-          "type": "string"
+          "description": "Field is the name of the field the parameter supplies.",
+          "type": "string",
+          "minLength": 1
         }
       },
+      "required": [
+        "object",
+        "field"
+      ],
       "additionalProperties": false
     },
     "Particles3DRef": {
-      "description": "Particles3DRef places a 3D particle emitter resource.",
+      "description": "Particles3DRef places a 3D particle emitter resource (ObjectDoc.Particles3D). The scene format records it; Build does not create an emitter from it yet.",
       "type": "object",
       "properties": {
         "file": {
-          "type": "string"
+          "description": "File is the slash-separated path from the project root to the particle emitter resource. Required.",
+          "type": "string",
+          "minLength": 1
         },
         "autostart": {
+          "description": "Autostart starts emitting as soon as the object is built.",
           "type": "boolean"
         }
       },
+      "required": [
+        "file"
+      ],
       "additionalProperties": false
     },
     "ParticlesRef": {
@@ -2138,19 +2204,25 @@
       "additionalProperties": false
     },
     "Path3DDoc": {
-      "description": "Path3DDoc describes a deterministic 3D curve path.",
+      "description": "Path3DDoc describes a deterministic 3D curve path (ObjectDoc.Path3D).",
       "type": "object",
       "properties": {
         "closed": {
+          "description": "Closed joins the last point back to the first.",
           "type": "boolean"
         },
         "points": {
+          "description": "Points are the curve's points in order; at least two.",
           "type": "array",
+          "minItems": 2,
           "items": {
             "$ref": "#/definitions/Path3DPoint"
           }
         }
       },
+      "required": [
+        "points"
+      ],
       "additionalProperties": false
     },
     "Path3DPoint": {
@@ -2158,6 +2230,7 @@
       "type": "object",
       "properties": {
         "p": {
+          "description": "P is the point's position in the object's local space.",
           "type": "array",
           "items": {
             "type": "number",
@@ -2166,6 +2239,7 @@
           }
         },
         "in": {
+          "description": "In is the incoming Bezier handle, relative to P.",
           "type": "array",
           "items": {
             "type": "number",
@@ -2174,6 +2248,7 @@
           }
         },
         "out": {
+          "description": "Out is the outgoing Bezier handle, relative to P.",
           "type": "array",
           "items": {
             "type": "number",
@@ -2182,6 +2257,7 @@
           }
         },
         "tilt": {
+          "description": "Tilt rolls the path about its tangent at this point, in degrees.",
           "type": "number",
           "minimum": -3.4028234663852886e+38,
           "maximum": 3.4028234663852886e+38
@@ -2276,109 +2352,146 @@
       "additionalProperties": false
     },
     "SSAODoc": {
-      "description": "SSAODoc configures screen-space ambient occlusion.",
+      "description": "SSAODoc configures screen-space ambient occlusion (EnvironmentDoc.SSAO). The scene format records it for the renderer, which does not read it yet.",
       "type": "object",
       "properties": {
         "radius": {
+          "description": "Radius is the world-space sampling radius; must be finite and non-negative.",
           "type": "number",
-          "minimum": -3.4028234663852886e+38,
+          "minimum": 0,
           "maximum": 3.4028234663852886e+38
         },
         "intensity": {
+          "description": "Intensity scales the occlusion; must be finite and non-negative.",
           "type": "number",
-          "minimum": -3.4028234663852886e+38,
+          "minimum": 0,
           "maximum": 3.4028234663852886e+38
         },
         "samples": {
+          "description": "Samples is the number of samples per pixel; must be non-negative, and 0 leaves it to the renderer.",
           "type": "integer",
-          "minimum": -9223372036854776000,
+          "minimum": 0,
           "maximum": 9223372036854776000
         }
       },
       "additionalProperties": false
     },
     "SSRDoc": {
-      "description": "SSRDoc configures screen-space reflection ray marching.",
+      "description": "SSRDoc configures screen-space reflection ray marching (EnvironmentDoc.SSR). The scene format records it for the renderer, which does not read it yet.",
       "type": "object",
       "properties": {
         "maxSteps": {
+          "description": "MaxSteps is the most ray-march steps per pixel; must be non-negative, and 0 leaves it to the renderer.",
           "type": "integer",
-          "minimum": -9223372036854776000,
+          "minimum": 0,
           "maximum": 9223372036854776000
         },
         "fadeIn": {
+          "description": "FadeIn fades reflections in over this distance from the surface; must be finite and non-negative.",
           "type": "number",
-          "minimum": -3.4028234663852886e+38,
+          "minimum": 0,
           "maximum": 3.4028234663852886e+38
         },
         "fadeOut": {
+          "description": "FadeOut fades reflections out over this distance toward the ray's end; must be finite and non-negative.",
           "type": "number",
-          "minimum": -3.4028234663852886e+38,
+          "minimum": 0,
           "maximum": 3.4028234663852886e+38
         },
         "depthTolerance": {
+          "description": "DepthTolerance is how far behind a surface a ray may pass and still hit it; must be finite and non-negative.",
           "type": "number",
-          "minimum": -3.4028234663852886e+38,
+          "minimum": 0,
           "maximum": 3.4028234663852886e+38
         }
       },
       "additionalProperties": false
     },
     "SceneParameter": {
-      "description": "SceneParameter declares a value exposed by a reusable scene.",
+      "description": "SceneParameter declares a value exposed by a reusable scene (SceneDoc.Parameters).",
       "type": "object",
       "properties": {
         "name": {
-          "type": "string"
+          "description": "Name identifies the parameter; unique within the scene and not blank.",
+          "type": "string",
+          "minLength": 1
         },
         "type": {
-          "type": "string"
+          "description": "Type is the parameter's type, one of the Parameter constants.",
+          "type": "string",
+          "enum": [
+            "float",
+            "int",
+            "bool",
+            "string",
+            "color",
+            "vec2",
+            "vec3",
+            "asset"
+          ]
         },
-        "default": {},
+        "default": {
+          "description": "Default is the value an instance gets when it supplies none; it must have Type."
+        },
         "description": {
+          "description": "Description tells an author what the parameter changes.",
           "type": "string"
         },
         "bind": {
+          "description": "Bind lists the fields the parameter supplies; at least one.",
           "type": "array",
+          "minItems": 1,
           "items": {
             "$ref": "#/definitions/ParameterBinding"
           }
         }
       },
+      "required": [
+        "name",
+        "type",
+        "default",
+        "bind"
+      ],
       "additionalProperties": false
     },
     "ShadowSettings": {
-      "description": "ShadowSettings configures per-light shadow quality and bias.",
+      "description": "ShadowSettings configures per-light shadow quality and bias (LightDoc.Shadow). The scene format records it for the renderer, which does not read it yet.",
       "type": "object",
       "properties": {
         "bias": {
+          "description": "Bias is the depth bias that keeps a surface from shadowing itself; must be finite and non-negative.",
           "type": "number",
-          "minimum": -3.4028234663852886e+38,
+          "minimum": 0,
           "maximum": 3.4028234663852886e+38
         },
         "normalBias": {
+          "description": "NormalBias offsets the shadow lookup along the surface normal; must be finite and non-negative.",
           "type": "number",
-          "minimum": -3.4028234663852886e+38,
+          "minimum": 0,
           "maximum": 3.4028234663852886e+38
         },
         "opacity": {
+          "description": "Opacity is how dark the shadow is, in [0, 1]; 0 leaves it to the renderer.",
           "type": "number",
-          "minimum": -3.4028234663852886e+38,
-          "maximum": 3.4028234663852886e+38
+          "minimum": 0,
+          "maximum": 1
         },
         "softness": {
+          "description": "Softness blurs the shadow's edge; must be finite and non-negative.",
           "type": "number",
-          "minimum": -3.4028234663852886e+38,
+          "minimum": 0,
           "maximum": 3.4028234663852886e+38
         },
         "cascades": {
+          "description": "Cascades is the number of shadow cascades of a directional light, in [0, 4]; 0 leaves it to the renderer.",
           "type": "integer",
-          "minimum": -9223372036854776000,
-          "maximum": 9223372036854776000
+          "minimum": 0,
+          "maximum": 4
         },
         "maxDistance": {
+          "description": "MaxDistance is the distance from the camera beyond which the light casts no shadow; must be finite and non-negative, and 0 leaves it to the renderer.",
           "type": "number",
-          "minimum": -3.4028234663852886e+38,
+          "minimum": 0,
           "maximum": 3.4028234663852886e+38
         }
       },
@@ -2574,13 +2687,16 @@
       "additionalProperties": false
     },
     "Sprite3DDoc": {
-      "description": "Sprite3DDoc places a billboard sprite sheet.",
+      "description": "Sprite3DDoc places a billboard sprite sheet (ObjectDoc.Sprite3D). The scene format records it; Build does not create a sprite from it yet.",
       "type": "object",
       "properties": {
         "texture": {
-          "type": "string"
+          "description": "Texture is the slash-separated path from the project root to the sprite sheet. Required.",
+          "type": "string",
+          "minLength": 1
         },
         "frames": {
+          "description": "Frames is the sheet's grid as columns and rows; both are 0 for a single image, or both positive.",
           "type": "array",
           "items": {
             "type": "integer",
@@ -2589,19 +2705,30 @@
           }
         },
         "fps": {
+          "description": "FPS is the animation rate in frames per second; must be finite and non-negative.",
           "type": "number",
-          "minimum": -3.4028234663852886e+38,
+          "minimum": 0,
           "maximum": 3.4028234663852886e+38
         },
         "pixelSize": {
+          "description": "PixelSize is the world size of one texture pixel; must be finite and non-negative, and 0 leaves it to the renderer.",
           "type": "number",
-          "minimum": -3.4028234663852886e+38,
+          "minimum": 0,
           "maximum": 3.4028234663852886e+38
         },
         "billboard": {
-          "type": "string"
+          "description": "Billboard selects \"enabled\" (faces the camera), \"axial\" (turns about its Y axis) or \"fixed\" (keeps the object's rotation); empty leaves it to the renderer.",
+          "type": "string",
+          "enum": [
+            "enabled",
+            "axial",
+            "fixed"
+          ]
         }
       },
+      "required": [
+        "texture"
+      ],
       "additionalProperties": false
     },
     "SpriteRef": {
