@@ -2,7 +2,7 @@
 
 `game/input` turns touch regions, mouse buttons, relative mouse motion under a pointer lock, keyboard keys and game controllers into named actions and axes, sampled once per `game.Loop` step and persisted across launches in `core.Storage`.
 
-`GestureRecognizer.Pan` reports the midpoint delta for two active touches on the latest update, allowing camera code to combine pinch zoom with two-finger movement without tracking raw touch IDs.
+`GestureRecognizer.Pan` reports how far the midpoint of two fingers moved between the previous `Update` and the latest one, adding up every touch move in between, and whether exactly two fingers were down at that `Update`, so camera code can combine pinch zoom with two-finger movement once per step without tracking raw touch IDs. Fingers resting still give a valid zero delta, and a step on which a finger touches down or lifts counts only the movement after it.
 
 ```go
 import "github.com/nsgo-dev/game/pkg/input"

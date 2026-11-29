@@ -166,6 +166,7 @@ type GestureRecognizer struct {
 	pinchRefDist   float32
 	pinchScale     float64
 	stepPinchScale float64
+	pendingPan     core.Point
 	stepPan        core.Point
 	stepPanValid   bool
 
@@ -243,7 +244,7 @@ func (g *GestureRecognizer) PinchScale() float64 {
 	return 1
 }
 
-// Pan returns the two-finger midpoint delta observed on the most recent update.
+// Pan returns the movement of the two fingers' midpoint accumulated over the touch moves between the previous Update and the most recent one, and whether exactly two fingers were down at the most recent Update. A step on which the two fingers did not move reports a zero delta that is valid; a step on which a finger touched down or lifted reports only the movement after it.
 func (g *GestureRecognizer) Pan() (core.Point, bool) {
 	return g.stepPan, g.stepPanValid
 }
@@ -257,6 +258,7 @@ func (g *GestureRecognizer) Reset() {
 	g.pinchRefDist = 0
 	g.pinchScale = 0
 	g.stepPinchScale = 0
+	g.pendingPan = core.Point{}
 	g.stepPan = core.Point{}
 	g.stepPanValid = false
 	g.pending = g.pending[:0]
@@ -288,6 +290,13 @@ func (g *GestureRecognizer) Update(dt time.Duration) {
 
 	g.current = append(g.current[:0], g.pending...)
 	g.pending = g.pending[:0]
+
+	g.stepPanValid = len(g.touches) == 2
+	g.stepPan = core.Point{}
+	if g.stepPanValid {
+		g.stepPan = g.pendingPan
+	}
+	g.pendingPan = core.Point{}
 
 	g.stepPinchScale = 0
 	for _, ev := range g.current {
@@ -323,7 +332,6 @@ func (g *GestureRecognizer) OnTouch(ev core.TouchEvent) {
 
 	switch ev.Phase {
 	case core.TouchStart:
-		g.stepPanValid = false
 		if g.touches == nil && len(ev.Touches) > 0 {
 			g.touches = make(map[int]*gestureTouch, len(ev.Touches))
 		}
@@ -366,14 +374,12 @@ func (g *GestureRecognizer) OnTouch(ev core.TouchEvent) {
 			}
 		}
 		wokeActions = g.checkPinchMove(cfg)
-		g.stepPan = g.twoFingerPan()
-		g.stepPanValid = len(g.touches) == 2
-		for _, t := range g.touches {
-			t.prevPos = t.pos
+		if pan := g.twoFingerPan(); len(g.touches) == 2 {
+			g.pendingPan.X += pan.X
+			g.pendingPan.Y += pan.Y
 		}
 
 	case core.TouchEnd:
-		g.stepPanValid = false
 		hasChanged := touchesHaveChanged(ev.Touches)
 		for _, t := range ev.Touches {
 			existing, ok := g.touches[t.ID]
@@ -418,6 +424,14 @@ func (g *GestureRecognizer) OnTouch(ev core.TouchEvent) {
 		if len(g.touches) < 2 {
 			g.pinchActive = false
 		}
+	}
+
+	if ev.Phase != core.TouchMove {
+		// The set of fingers changed, so movement before it belongs to a different pair.
+		g.pendingPan = core.Point{}
+	}
+	for _, t := range g.touches {
+		t.prevPos = t.pos
 	}
 
 	if len(ev.Touches) > 0 || (ev.Phase == core.TouchCancel && hadTouches) {
