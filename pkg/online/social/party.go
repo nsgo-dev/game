@@ -2,7 +2,10 @@ package social
 
 import "errors"
 
+// ErrPartyFull is returned by Join for a party with MaxSize members.
 var ErrPartyFull = errors.New("social: party full")
+
+// ErrPartyClosed is returned by Join for a party that is not open.
 var ErrPartyClosed = errors.New("social: party closed")
 
 // PartyMember is one member of a party and the order in which it joined.
@@ -43,17 +46,11 @@ func (p *Parties) Create(leader string, max int, open bool) *Party {
 	return &z
 }
 
-// Join adds member to open party id and returns a copy of the party; joining again changes nothing. It returns ErrPartyClosed for a closed party and ErrPartyFull for a full one.
+// Join adds member to open party id, cancelling a pending matchmaking state, and returns a copy of the party; joining again changes nothing. It returns ErrPartyClosed for a closed party and ErrPartyFull for a full one.
 func (p *Parties) Join(id, member string) (*Party, error) {
 	x, ok := p.parties[id]
 	if !ok {
 		return nil, errors.New("social: unknown party")
-	}
-	if !x.Open {
-		return nil, ErrPartyClosed
-	}
-	if len(x.Members) >= x.MaxSize {
-		return nil, ErrPartyFull
 	}
 	for _, m := range x.Members {
 		if m.ID == member {
@@ -61,13 +58,20 @@ func (p *Parties) Join(id, member string) (*Party, error) {
 			return &z, nil
 		}
 	}
+	if !x.Open {
+		return nil, ErrPartyClosed
+	}
+	if len(x.Members) >= x.MaxSize {
+		return nil, ErrPartyFull
+	}
+	x.Pending = false
 	p.next++
 	x.Members = append(x.Members, PartyMember{ID: member, Joined: p.next})
 	z := clone(x)
 	return &z, nil
 }
 
-// Leave removes member from party id and returns a copy of the party, passing the lead to the earliest remaining member when the leader leaves. The last member to leave disbands the party, and Leave returns nil.
+// Leave removes member from party id, cancelling a pending matchmaking state, and returns a copy of the party, passing the lead to the earliest remaining member when the leader leaves. The last member to leave disbands the party, and Leave returns nil.
 func (p *Parties) Leave(id, member string) *Party {
 	x := p.parties[id]
 	if x == nil {
@@ -76,6 +80,7 @@ func (p *Parties) Leave(id, member string) *Party {
 	for i, m := range x.Members {
 		if m.ID == member {
 			x.Members = append(x.Members[:i], x.Members[i+1:]...)
+			x.Pending = false
 			break
 		}
 	}

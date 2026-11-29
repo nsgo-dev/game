@@ -4,7 +4,7 @@
 
 ## Parties
 
-`social.Parties` manages open parties, member limits, deterministic leader handover and pending queue state before matchmaking. A party created with a size below 1 holds 4 players; when the leader leaves, the member who joined earliest leads, and the last member to leave disbands the party.
+`social.Parties` manages open parties, member limits, deterministic leader handover and pending queue state before matchmaking. A party created with a size below 1 holds 4 players; when the leader leaves, the member who joined earliest leads, and the last member to leave disbands the party. Any member joining or leaving clears the pending queue state, so the leader queues again with the new members.
 
 ## Friends and blocks
 
