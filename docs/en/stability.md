@@ -125,6 +125,7 @@ Paths are relative to `github.com/nsgo-dev`. The table is checked by a test in t
 | `game/pkg/online/accounts/storetest` | Experimental | [accounts](accounts.md) |
 | `game/pkg/online/achievements` | Experimental | [achievements](achievements.md) |
 | `game/pkg/online/audit` | Experimental | [gameserver](gameserver.md) |
+| `game/pkg/online/backend` | Experimental | [backend](backend.md) |
 | `game/pkg/online/cloudsave` | Experimental | [cloudsave](cloudsave.md) |
 | `game/pkg/online/cloudsave/pgstore` | Experimental | [cloudsave](cloudsave.md) |
 | `game/pkg/online/cloudsave/sqlitestore` | Experimental | [cloudsave](cloudsave.md) |

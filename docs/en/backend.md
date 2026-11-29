@@ -1,23 +1,47 @@
 # backend
 
-`github.com/nsgo-dev/game/pkg/online/backend` composes existing online HTTP handlers and compiled game RPC routes into one embeddable `http.Handler`.
+`github.com/nsgo-dev/game/pkg/online/backend` composes the online services' HTTP handlers and compiled game RPC routes into one embeddable `http.Handler`, so one server process can host [accounts](accounts.md), [cloudsave](cloudsave.md), [leaderboard/selfhost](leaderboard-selfhost.md) and the game's own server-side calls.
 
 ```go
 b := backend.New(func(r *http.Request) (backend.Caller, error) {
     claims, err := verifyBearer(r)
-    if err != nil { return backend.Caller{}, err }
+    if err != nil {
+        return backend.Caller{}, err
+    }
     return backend.Caller{AccountID: claims.Subject}, nil
 })
-_ = b.Mount("/accounts/", accountsService.Handler())
-_ = b.Mount("/saves/", cloudsaveService.Handler())
-_ = b.RPC("claim-daily-reward", func(ctx context.Context, caller backend.Caller, raw json.RawMessage) (any, error) {
+if err := b.Mount("/accounts/", accountsService.Handler()); err != nil {
+    log.Fatal(err)
+}
+if err := b.Mount("/saves/", cloudsaveService.Handler()); err != nil {
+    log.Fatal(err)
+}
+if err := b.RPC("claim-daily-reward", func(ctx context.Context, caller backend.Caller, raw json.RawMessage) (any, error) {
     return rewards.Claim(ctx, caller.AccountID)
-})
-http.ListenAndServe(":8080", b)
+}); err != nil {
+    log.Fatal(err)
+}
+log.Fatal(http.ListenAndServe(":8080", b))
 ```
 
-`Mount` keeps each service's existing authentication, CORS, validation and error responses intact under its prefix. `RPC` accepts only `POST /v1/rpc/{name}`, requires the caller-supplied authentication function, limits JSON requests to 1 MiB and passes a typed `Caller` plus raw JSON to compiled game code. Successful RPC results are JSON. Authentication failures return 401, malformed JSON returns 400 and handler errors return 400.
+## Mounts
 
-Return `backend.StatusError{Code: http.StatusConflict, Err: err}` from an RPC when the client needs a different 4xx or 5xx status. Mounts and RPC names are unique, and duplicate registrations return an error.
+`Mount` serves a handler below a prefix and removes the prefix before the handler sees the request, so the accounts service mounted at `/accounts/` answers `GET /v1/me` at `GET /accounts/v1/me`. Each service keeps its own authentication, CORS, validation and error responses. A prefix without a trailing slash gets one. `Mount` returns an error for `/`, a prefix that is not a clean path, a prefix under `/v1/rpc/`, a prefix with characters other than letters, digits, `-`, `_`, `.` and `/`, a nil handler, and a prefix mounted twice.
 
-The mux is safe to embed in an application server and has no goroutines or service stores of its own. Token verification, rate limiting, before/after service hooks and combined YAML configuration remain application concerns until the individual services expose typed hook points.
+## RPCs
+
+`RPC` serves `POST /v1/rpc/{name}`. A name is letters, digits, `-`, `_` and `.`, and each name is registered once. Every call runs the authentication function given to `New`, which returns the `Caller` passed to the handler together with the raw JSON body; without an authentication function every RPC answers 401.
+
+| Case | Status |
+| --- | --- |
+| The handler returns a result | 200, the result encoded as JSON |
+| Authentication fails | 401 |
+| The body is missing, not one JSON value, or larger than 1 MiB | 400 |
+| The handler returns a `backend.StatusError` with a 4xx or 5xx code | That code, with the error's message |
+| The handler returns any other error, or a result that cannot be encoded | 500, with a generic message |
+
+Return `backend.StatusError{Code: http.StatusConflict, Err: err}` for errors the client should see, such as "already claimed"; its message is sent to the client. Any other error stays on the server, so a database error never leaks its text to players.
+
+## Limits
+
+Register mounts and RPCs before serving: registration is not safe to run concurrently with `ServeHTTP`. The mux has no goroutines or service stores of its own. Token verification, rate limiting, before and after service hooks and a combined YAML configuration are still the application's job until the individual services expose typed hook points.

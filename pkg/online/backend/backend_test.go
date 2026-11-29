@@ -10,6 +10,16 @@ import (
 	"testing"
 )
 
+func serve(b *Backend, method, target, body, auth string) *httptest.ResponseRecorder {
+	req := httptest.NewRequest(method, target, strings.NewReader(body))
+	if auth != "" {
+		req.Header.Set("Authorization", auth)
+	}
+	rec := httptest.NewRecorder()
+	b.ServeHTTP(rec, req)
+	return rec
+}
+
 func TestRPCAuthAndDispatch(t *testing.T) {
 	b := New(func(r *http.Request) (Caller, error) {
 		if r.Header.Get("Authorization") != "Bearer ok" {
@@ -22,46 +32,128 @@ func TestRPCAuthAndDispatch(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	req := httptest.NewRequest("POST", "/v1/rpc/hello", strings.NewReader(`{"x":1}`))
-	req.Header.Set("Authorization", "Bearer ok")
-	rec := httptest.NewRecorder()
-	b.ServeHTTP(rec, req)
-	if rec.Code != 200 {
+	rec := serve(b, "POST", "/v1/rpc/hello", `{"x":1}`, "Bearer ok")
+	if rec.Code != http.StatusOK {
 		t.Fatalf("status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	if ct := rec.Header().Get("Content-Type"); ct != "application/json" {
+		t.Fatalf("Content-Type=%q", ct)
+	}
+	var got map[string]string
+	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
+		t.Fatal(err)
+	}
+	if got["account"] != "a" || got["body"] != `{"x":1}` {
+		t.Fatalf("result=%v", got)
+	}
+
+	for _, tc := range []struct {
+		name, method, body, auth string
+		want                     int
+	}{
+		{"bad token", "POST", `{}`, "Bearer no", http.StatusUnauthorized},
+		{"no token", "POST", `{}`, "", http.StatusUnauthorized},
+		{"malformed JSON", "POST", `{`, "Bearer ok", http.StatusBadRequest},
+		{"empty body", "POST", ``, "Bearer ok", http.StatusBadRequest},
+		{"trailing data", "POST", `{} {}`, "Bearer ok", http.StatusBadRequest},
+		{"too large", "POST", `"` + strings.Repeat("x", maxRPCBody) + `"`, "Bearer ok", http.StatusBadRequest},
+		{"wrong method", "GET", ``, "Bearer ok", http.StatusMethodNotAllowed},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if rec := serve(b, tc.method, "/v1/rpc/hello", tc.body, tc.auth); rec.Code != tc.want {
+				t.Fatalf("status=%d body=%s, want %d", rec.Code, rec.Body.String(), tc.want)
+			}
+		})
+	}
+	if rec := serve(b, "POST", "/v1/rpc/missing", `{}`, "Bearer ok"); rec.Code != http.StatusNotFound {
+		t.Fatalf("unknown RPC status=%d", rec.Code)
 	}
 }
 
-func TestRPCStatusErrorsAndDuplicateRoutes(t *testing.T) {
+func TestRPCWithoutAuthIsUnauthorized(t *testing.T) {
+	b := New(nil)
+	called := false
+	if err := b.RPC("x", func(context.Context, Caller, json.RawMessage) (any, error) { called = true; return nil, nil }); err != nil {
+		t.Fatal(err)
+	}
+	if rec := serve(b, "POST", "/v1/rpc/x", `{}`, ""); rec.Code != http.StatusUnauthorized || called {
+		t.Fatalf("status=%d called=%v", rec.Code, called)
+	}
+}
+
+func TestRPCErrors(t *testing.T) {
 	b := New(func(*http.Request) (Caller, error) { return Caller{AccountID: "a"}, nil })
 	if err := b.RPC("reward", func(context.Context, Caller, json.RawMessage) (any, error) {
 		return nil, StatusError{Code: http.StatusConflict, Err: errors.New("already claimed")}
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if err := b.RPC("reward", func(context.Context, Caller, json.RawMessage) (any, error) { return nil, nil }); err == nil {
+	if err := b.RPC("broken", func(context.Context, Caller, json.RawMessage) (any, error) {
+		return nil, errors.New("dial tcp 10.0.0.5:5432: connection refused")
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.RPC("bad-status", func(context.Context, Caller, json.RawMessage) (any, error) {
+		return nil, StatusError{Code: http.StatusOK, Err: errors.New("not an error status")}
+	}); err != nil {
+		t.Fatal(err)
+	}
+	rec := serve(b, "POST", "/v1/rpc/reward", `{}`, "")
+	if rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), "already claimed") {
+		t.Fatalf("status=%d body=%s, want conflict", rec.Code, rec.Body.String())
+	}
+	for _, name := range []string{"broken", "bad-status"} {
+		rec := serve(b, "POST", "/v1/rpc/"+name, `{}`, "")
+		if rec.Code != http.StatusInternalServerError {
+			t.Fatalf("%s: status=%d, want 500", name, rec.Code)
+		}
+		if body := rec.Body.String(); strings.Contains(body, "10.0.0.5") || strings.Contains(body, "not an error status") {
+			t.Fatalf("%s: internal error text reached the client: %s", name, body)
+		}
+	}
+}
+
+func TestRPCRejectsInvalidAndDuplicateNames(t *testing.T) {
+	b := New(nil)
+	fn := func(context.Context, Caller, json.RawMessage) (any, error) { return nil, nil }
+	if err := b.RPC("claim-daily_reward.v2", fn); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.RPC("claim-daily_reward.v2", fn); err == nil {
 		t.Fatal("duplicate RPC route was accepted")
 	}
-	req := httptest.NewRequest("POST", "/v1/rpc/reward", strings.NewReader(`{}`))
-	rec := httptest.NewRecorder()
-	b.ServeHTTP(rec, req)
-	if rec.Code != http.StatusConflict {
-		t.Fatalf("status=%d body=%s, want conflict", rec.Code, rec.Body.String())
+	for _, name := range []string{"", ".", "..", "a/b", "{x}", "a b", "x...}"} {
+		if err := b.RPC(name, fn); err == nil {
+			t.Errorf("RPC(%q) was accepted", name)
+		}
+	}
+	if err := b.RPC("ok", nil); err == nil {
+		t.Error("nil RPC func was accepted")
 	}
 }
 
 func TestMountNormalizesAndRejectsDuplicates(t *testing.T) {
 	b := New(nil)
-	h := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusNoContent) })
+	var gotPath string
+	h := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotPath = r.URL.Path
+		w.WriteHeader(http.StatusNoContent)
+	})
 	if err := b.Mount("/accounts", h); err != nil {
 		t.Fatal(err)
 	}
 	if err := b.Mount("/accounts/", h); err == nil {
 		t.Fatal("duplicate mount was accepted")
 	}
-	req := httptest.NewRequest("GET", "/accounts/profile", nil)
-	rec := httptest.NewRecorder()
-	b.ServeHTTP(rec, req)
-	if rec.Code != http.StatusNoContent {
-		t.Fatalf("mount status=%d", rec.Code)
+	if rec := serve(b, "GET", "/accounts/v1/me", "", ""); rec.Code != http.StatusNoContent || gotPath != "/v1/me" {
+		t.Fatalf("mount status=%d path=%q", rec.Code, gotPath)
+	}
+	for _, prefix := range []string{"", "/", "accounts/", "/a//b/", "/a/../b/", "/{svc}/", "/v1/rpc/", "/v1/rpc"} {
+		if err := b.Mount(prefix, h); err == nil {
+			t.Errorf("Mount(%q) was accepted", prefix)
+		}
+	}
+	if err := b.Mount("/saves/", nil); err == nil {
+		t.Error("nil handler was accepted")
 	}
 }

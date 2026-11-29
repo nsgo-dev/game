@@ -83,6 +83,7 @@ onDisagreePrivacy := func() {
 | `pkg/online/accounts` | 可用 | 自部署 HTTPS 账号服务（`cmd/accountsd`，含 `accounts/authtoken`、`sqlitestore`、`pgstore`、`sqlstore`、`storetest`）。支持游客、邮箱密码，以及通过自定义 `IdentityVerifier` 对接微信、华为、TapTap、Apple 或小程序身份，不依赖 Play 游戏服务。实名认证扩展规划见 [#1649](https://github.com/nsgo-dev/game/issues/1649)。 |
 | `pkg/online/achievements` | 部分可用 | 本地 `Tracker` 与 `Persist`（`core.Storage`）在所有平台均无 Google 依赖。`ServiceFor(core.OSAndroid)` 会选择 `PlayGames`，在无 Google Play 服务的 Android 设备（以及当前 NSGo `v0.3.4` 的 Android 整体；见[平台支持](platforms.md)）上 `SignIn` 会返回 `gameservices.ErrUnsupported`。可自行绘制游戏内成就界面，或通过 `Tracker.Connect` 挂载自定义 `Reporter`。 |
 | `pkg/online/audit` | 可用 | 纯服务端只追加 JSON Lines 审计日志（`pkg/online/audit`），无客户端或 Google 依赖。 |
+| `pkg/online/backend` | 可用 | 纯服务端 HTTP 路由，组合自部署服务与游戏 RPC（`pkg/online/backend`），无客户端或 Google 依赖。 |
 | `pkg/online/cloudsave` | 可用 | 自部署 HTTPS 云存档服务（`cmd/cloudsaved`，含 `sqlitestore`、`pgstore`、`sqlstore`、`storetest`），由 `accounts/authtoken` 鉴权。推荐作为无 Google 服务 Android 与鸿蒙的云存档替代方案。 |
 | `pkg/online/eos` | 不可用 | 面向桌面端 Epic Games Store 的 Epic Online Services 边界；暂未附带原生适配器，游戏需自行提供 `Driver`，没有时 `New` 返回 `ErrUnavailable`。Android 上不使用；无 Google 依赖。 |
 | `pkg/online/gameserver` | 可用 | 纯服务端无头固定步长对局运行器、房间、匹配、健康检查与指标，无 Google 依赖。 |

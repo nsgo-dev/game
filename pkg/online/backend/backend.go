@@ -1,14 +1,18 @@
-// Package backend composes online service handlers and compiled game RPCs in
-// one embeddable HTTP handler.
+// Package backend composes online service handlers and compiled game RPCs in one embeddable HTTP handler.
 package backend
 
 import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
+	"path"
 	"strings"
 )
+
+// maxRPCBody is the largest JSON request body an RPC accepts.
+const maxRPCBody = 1 << 20
 
 // Caller identifies the authenticated account invoking an RPC.
 type Caller struct{ AccountID string }
@@ -16,13 +20,13 @@ type Caller struct{ AccountID string }
 // RPCFunc handles one game-defined JSON RPC.
 type RPCFunc func(context.Context, Caller, json.RawMessage) (any, error)
 
-// StatusError lets a game RPC choose its HTTP error status while preserving a
-// safe message for the client.
+// StatusError lets a game RPC choose its HTTP error status. Its message is sent to the client, so it must be safe to show.
 type StatusError struct {
 	Code int
 	Err  error
 }
 
+// Error returns the wrapped error's message, or the status text when Err is nil.
 func (e StatusError) Error() string {
 	if e.Err == nil {
 		return http.StatusText(e.Code)
@@ -30,10 +34,10 @@ func (e StatusError) Error() string {
 	return e.Err.Error()
 }
 
+// Unwrap returns the wrapped error.
 func (e StatusError) Unwrap() error { return e.Err }
 
-// Backend is an embeddable service mux. Hooks and service-specific auth remain
-// owned by the mounted handlers, while RPC authorization is supplied by Auth.
+// Backend is an embeddable service mux. Hooks and service-specific auth remain owned by the mounted handlers, while RPC authorization is supplied by the auth function given to New. Register mounts and RPCs before serving; registration is not safe to run concurrently with itself or with ServeHTTP.
 type Backend struct {
 	mux    *http.ServeMux
 	auth   func(*http.Request) (Caller, error)
@@ -41,22 +45,24 @@ type Backend struct {
 	rpcs   map[string]struct{}
 }
 
-// New returns an empty backend. Auth is required for RPC calls and may inspect
-// the request's bearer token using the application's verifier.
+// New returns an empty backend. Auth is required for RPC calls and may inspect the request's bearer token using the application's verifier.
 func New(auth func(*http.Request) (Caller, error)) *Backend {
 	return &Backend{mux: http.NewServeMux(), auth: auth, mounts: make(map[string]struct{}), rpcs: make(map[string]struct{})}
 }
 
-// Mount mounts an existing service handler below prefix, such as /accounts/.
+// Mount mounts an existing service handler below prefix, such as /accounts/. The handler sees request paths with the prefix removed. A prefix without a trailing slash gets one; a prefix of "/", one that is not a clean path, one under /v1/rpc/, or one with characters other than letters, digits, '-', '_', '.' and '/' is refused, as is a prefix mounted twice.
 func (b *Backend) Mount(prefix string, h http.Handler) error {
-	if b == nil || b.mux == nil || h == nil || !strings.HasPrefix(prefix, "/") || prefix == "/" {
+	if b == nil || b.mux == nil || h == nil || !strings.HasPrefix(prefix, "/") || prefix == "/" || !validPath(prefix) {
+		return errors.New("backend: invalid mount")
+	}
+	if !strings.HasSuffix(prefix, "/") {
+		prefix += "/"
+	}
+	if path.Clean(prefix)+"/" != prefix || strings.HasPrefix(prefix, "/v1/rpc/") {
 		return errors.New("backend: invalid mount")
 	}
 	if b.mounts == nil {
 		b.mounts = make(map[string]struct{})
-	}
-	if !strings.HasSuffix(prefix, "/") {
-		prefix += "/"
 	}
 	if _, exists := b.mounts[prefix]; exists {
 		return errors.New("backend: duplicate mount")
@@ -66,9 +72,11 @@ func (b *Backend) Mount(prefix string, h http.Handler) error {
 	return nil
 }
 
-// RPC registers POST /v1/rpc/name.
+// RPC registers POST /v1/rpc/name. Name is made of letters, digits, '-', '_' and '.', is not "." or "..", and each name is registered once.
+//
+// The handler's result is encoded as JSON. A StatusError with a 4xx or 5xx code is answered with that code and its message; any other error is answered with 500 and a generic message, so internal error text never reaches the client.
 func (b *Backend) RPC(name string, fn RPCFunc) error {
-	if b == nil || b.mux == nil || fn == nil || name == "" || strings.Contains(name, "/") {
+	if b == nil || b.mux == nil || fn == nil || name == "" || name == "." || name == ".." || strings.Contains(name, "/") || !validPath(name) {
 		return errors.New("backend: invalid rpc")
 	}
 	if b.rpcs == nil {
@@ -88,23 +96,33 @@ func (b *Backend) RPC(name string, fn RPCFunc) error {
 			http.Error(w, "unauthorized", http.StatusUnauthorized)
 			return
 		}
+		dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxRPCBody))
 		var raw json.RawMessage
-		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&raw); err != nil {
+		if err := dec.Decode(&raw); err != nil {
+			http.Error(w, "bad request", http.StatusBadRequest)
+			return
+		}
+		if _, err := dec.Token(); !errors.Is(err, io.EOF) {
 			http.Error(w, "bad request", http.StatusBadRequest)
 			return
 		}
 		result, err := fn(r.Context(), caller, raw)
 		if err != nil {
-			code := http.StatusBadRequest
 			var status StatusError
 			if errors.As(err, &status) && status.Code >= 400 && status.Code <= 599 {
-				code = status.Code
+				http.Error(w, status.Error(), status.Code)
+				return
 			}
-			http.Error(w, err.Error(), code)
+			http.Error(w, "internal error", http.StatusInternalServerError)
+			return
+		}
+		body, err := json.Marshal(result)
+		if err != nil {
+			http.Error(w, "internal error", http.StatusInternalServerError)
 			return
 		}
 		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(result)
+		_, _ = w.Write(append(body, '\n'))
 	})
 	return nil
 }
@@ -116,4 +134,16 @@ func (b *Backend) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	b.mux.ServeHTTP(w, r)
+}
+
+// validPath reports whether s holds only characters that ServeMux treats literally, so a mount or RPC name can never become a wildcard pattern.
+func validPath(s string) bool {
+	for _, c := range s {
+		switch {
+		case c >= 'a' && c <= 'z', c >= 'A' && c <= 'Z', c >= '0' && c <= '9', c == '-', c == '_', c == '.', c == '/':
+		default:
+			return false
+		}
+	}
+	return true
 }
