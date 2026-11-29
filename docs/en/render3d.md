@@ -1426,6 +1426,18 @@ terrainMesh.Draw(pass)
 - **Live updates & CPU reference**: call `UpdateUniforms` to tweak transforms, blend contrast, triplanar settings, or per-layer factors/tiling without reallocating textures, `UpdateSplatMaps` to upload repainted splat maps in place, and `EvaluateTerrainMaterial` as the pure-Go CPU reference matching the WGSL shader.
 - **Loading directly from `*.terrain.yaml`**: `TerrainMaterialFromDoc(fsys, doc)` decodes either packed RGBA `splatMaps` or per-layer grayscale `weightMap` PNGs, resolves optional `resource.Material` files alongside explicit PBR overrides, and validates a `TerrainMaterial` ready for `NewGPUTerrainMaterial`; `MeshFromTerrainMesh` converts `world3d.TerrainMesh` chunks directly into `render3d.Mesh` geometry.
 
+## Depth-tested billboard batch contract
+
+`BillboardBatch` groups camera-facing `BillboardInstance` values with size, pivot, UV rectangle, color, alpha mode (`BillboardBlend`, `BillboardCutout` with `AlphaCutoff`, `BillboardHash`) and the `Shaded`, `DepthTest`, `DoubleSided` and `FixedSize` flags. `Validate` refuses non-finite geometry and UV rectangles outside `[0, 1]`, and `AppendBillboardData` packs each instance into a deterministic `BillboardInstanceStride` (64-byte) record for a GPU batch. No pipeline draws these records yet; the canvas `BillboardRenderer` path above remains the way to draw billboards.
+
+## Code-built mesh attributes
+
+`Mesh` accepts optional per-vertex `Colors`, `Tangents` and a second UV set, `UV2s`; `Validate` checks that each is empty or has one finite entry per position. `GenerateNormals(smooth, angle)` computes normals from triangle winding, averaging the faces that share a vertex when `smooth` is set (the `angle` crease threshold is not used yet, and flat normals need vertices that faces do not share). `GenerateTangents()` builds a tangent along increasing U for every vertex, orthogonal to its normal, with the handedness in `W`, so procedural geometry with UVs can use normal-mapped materials. The upload layout is unchanged: `UploadMesh` still writes positions, normals and UVs only.
+
+## Render pass timing ledger
+
+`GPUTimer` records labeled pass durations for the current frame: call `Begin(label)` and `End(label)` around a pass, read `Last()` for the passes ended so far with their frame number, and call `NextFrame()` to clear the ledger for the next frame. The durations are CPU wall-clock time between the calls; NSGo timestamp queries are not wired in yet, so the ledger does not measure GPU execution time.
+
 ## Persistent pipeline cache
 
 Call `render3d.AttachPipelineCache(cx, dev)` once after the device is created. Native targets store compiled artifacts under `cx.CacheDir()/pipelines`; web targets use an in-memory cache because browsers have no app cache directory. The GPU cache is versioned by the shader and pipeline descriptors, so changing either creates a new entry while retaining unrelated entries. Inspect `cache.CacheStats()` when diagnosing first-use shader hitches.

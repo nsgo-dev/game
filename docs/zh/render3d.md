@@ -1426,6 +1426,18 @@ terrainMesh.Draw(pass)
 - **动态更新与 CPU 参考**：调用 `UpdateUniforms` 可原地更新变换矩阵、高度混合对比度、三平面参数或各层因子与平铺比例而不重建纹理；调用 `UpdateSplatMaps` 可原地上传重新绘制的权重图；`EvaluateTerrainMaterial` 提供与 WGSL 着色器一致的纯 Go CPU 参考求值器。
 - **直接从 `*.terrain.yaml` 加载**：`TerrainMaterialFromDoc(fsys, doc)` 自动解码打包 RGBA `splatMaps` 或逐层灰度 `weightMap` PNG，解析可选的 `resource.Material` 材质资源及显式 PBR 覆盖项，并返回可直接交给 `NewGPUTerrainMaterial` 的已校验 `TerrainMaterial`；`MeshFromTerrainMesh` 可将 `world3d.TerrainMesh` 区块直接转换为 `render3d.Mesh`。
 
+## 深度测试广告牌批次契约
+
+`BillboardBatch` 将摄像机朝向的 `BillboardInstance` 分组，每个实例带尺寸、枢轴、UV 矩形、颜色、透明模式（`BillboardBlend`、配合 `AlphaCutoff` 的 `BillboardCutout`、`BillboardHash`）以及 `Shaded`、`DepthTest`、`DoubleSided`、`FixedSize` 标志。`Validate` 拒绝非有限的几何数据和超出 `[0, 1]` 的 UV 矩形，`AppendBillboardData` 把每个实例打包成确定性的 `BillboardInstanceStride`（64 字节）记录，供 GPU 批次使用。目前还没有管线绘制这些记录，绘制广告牌仍使用上文的画布 `BillboardRenderer` 路径。
+
+## 代码生成的网格属性
+
+`Mesh` 支持可选的每顶点 `Colors`、`Tangents` 和第二套 UV `UV2s`；`Validate` 检查它们要么为空，要么每个位置对应一个有限值。`GenerateNormals(smooth, angle)` 按三角形绕序计算法线，`smooth` 为真时对共享顶点的各面求平均（`angle` 折痕阈值暂未使用；平面法线要求各面不共享顶点）。`GenerateTangents()` 为每个顶点生成沿 U 增大方向、与法线正交的切线，`W` 记录手性，让带 UV 的程序生成几何体可以使用法线贴图材质。上传布局不变：`UploadMesh` 仍只写入位置、法线和 UV。
+
+## 渲染通道计时账本
+
+`GPUTimer` 记录当前帧中带标签的通道耗时：在通道前后调用 `Begin(label)` 和 `End(label)`，`Last()` 返回目前已结束的通道及其帧号，`NextFrame()` 清空账本进入下一帧。耗时是两次调用之间的 CPU 挂钟时间；NSGo 时间戳查询尚未接入，因此账本并不测量 GPU 执行时间。
+
 ## 持久化管线缓存
 
 设备创建后调用一次 `render3d.AttachPipelineCache(cx, dev)`。原生目标把编译产物保存在 `cx.CacheDir()/pipelines`；浏览器没有应用缓存目录，因此 Web 目标使用内存缓存。GPU 缓存根据着色器和管线描述符版本化，任一描述符变化都会创建新条目并保留无关条目。排查首次使用着色器造成的卡顿时，可以查看 `cache.CacheStats()`。

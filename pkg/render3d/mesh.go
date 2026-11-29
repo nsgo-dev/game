@@ -51,7 +51,7 @@ type Mesh struct {
 	UV2s     []math3d.Vec2
 }
 
-// Validate reports whether m can be uploaded: at least one triangle, normals and UVs that are empty or match the position count, finite attribute values, an index count (or, without indices, a vertex count) that is a multiple of three, and every index in range. Every error wraps [ErrInvalidMesh].
+// Validate reports whether m can be uploaded: at least one triangle, normals, UVs, colors, tangents and UV2s that are each empty or match the position count, finite attribute values, an index count (or, without indices, a vertex count) that is a multiple of three, and every index in range. Every error wraps [ErrInvalidMesh].
 func (m Mesh) Validate() error {
 	n := len(m.Positions)
 	if n == 0 {
@@ -88,6 +88,16 @@ func (m Mesh) Validate() error {
 	for i, uv := range m.UVs {
 		if !finite(uv.X) || !finite(uv.Y) {
 			return fmt.Errorf("%w: UV %d is not finite", ErrInvalidMesh, i)
+		}
+	}
+	for i, t := range m.Tangents {
+		if !finite(t.X) || !finite(t.Y) || !finite(t.Z) || !finite(t.W) {
+			return fmt.Errorf("%w: tangent %d is not finite", ErrInvalidMesh, i)
+		}
+	}
+	for i, uv := range m.UV2s {
+		if !finite(uv.X) || !finite(uv.Y) {
+			return fmt.Errorf("%w: UV2 %d is not finite", ErrInvalidMesh, i)
 		}
 	}
 	if len(m.Indices) == 0 {

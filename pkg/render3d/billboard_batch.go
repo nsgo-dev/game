@@ -17,8 +17,11 @@ var ErrInvalidBillboard = errors.New("render3d: invalid billboard")
 type BillboardAlphaMode uint8
 
 const (
+	// BillboardBlend alpha-blends the quad over what is behind it.
 	BillboardBlend BillboardAlphaMode = iota
+	// BillboardCutout discards fragments whose alpha is below AlphaCutoff and draws the rest opaque.
 	BillboardCutout
+	// BillboardHash keeps or discards each fragment by comparing its alpha with a stable per-pixel threshold.
 	BillboardHash
 )
 
