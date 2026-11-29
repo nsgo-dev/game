@@ -25,6 +25,9 @@ func PackDir(src, dst string) error {
 		if walkErr != nil {
 			return walkErr
 		}
+		if d.Type()&os.ModeSymlink != 0 {
+			return ErrUnsafePath
+		}
 		if d.IsDir() {
 			return nil
 		}
