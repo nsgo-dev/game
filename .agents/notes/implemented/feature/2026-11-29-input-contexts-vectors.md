@@ -24,7 +24,7 @@ Strongest argument: independent of `Actions`, easy to test. Rejected: the game w
 
 ### The highest context that binds an action replaces that action's lower bindings
 
-Strongest argument: a menu's "confirm" on Enter would hide gameplay's "confirm" on Space. Rejected: the issue, like Unreal's Enhanced Input, consumes physical inputs, not action names; a lower binding on an input nobody above claims keeps working.
+Strongest argument: a menu's "confirm" on Enter would hide gameplay's "confirm" on Space. Rejected: the issue consumes physical inputs, not action names; a lower binding on an input nobody above claims keeps working.
 
 ### `Normalize bool` on `VectorBinding`
 

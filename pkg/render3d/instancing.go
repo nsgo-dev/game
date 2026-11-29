@@ -71,8 +71,7 @@ const MeshInstanceWGSL = `struct MeshInstance {
 fn instance_model(model: mat4x4<f32>) -> mat4x4<f32> { return model; }
 `
 
-// MultiMesh is the CPU description of copies of one mesh, matching Godot's
-// MultiMesh fields. Colors and CustomData may be empty, in which case white
+// MultiMesh is the CPU description of copies of one mesh. Colors and CustomData may be empty, in which case white
 // colors and zero custom values are packed.
 type MultiMesh struct {
 	Mesh                 *GPUMesh
