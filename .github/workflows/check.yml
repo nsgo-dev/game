@@ -16,18 +16,23 @@ permissions:
   contents: read
 
 jobs:
+  # The privacy scan runs on its own so a leaked credential or home path fails fast and is named in the check list.
   secrets:
     name: Secrets and private path scan
     runs-on: depot-ubuntu-24.04
+    timeout-minutes: 10
     steps:
       - name: Check out
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with: {persist-credentials: false}
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - name: Set up Go
-        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
-        with: {go-version-file: go.mod, cache: true}
-      - name: Scan repository privacy findings
-        run: go tool nsgo test ./internal/repocheck -run 'TestNoPrivate|TestPrivacyExemptions'
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Scan tracked files
+        run: go tool nsgo test ./internal/repocheck -- -run 'TestNoPrivateFindings|TestPrivacy'
   # iOS builds need cgo against Xcode's SDKs, which Linux has none of, so Linux vets every other target and a Mac vets iOS, side by side.
   check:
     name: Build and vet

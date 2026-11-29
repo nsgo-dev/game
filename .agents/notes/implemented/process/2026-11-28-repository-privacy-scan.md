@@ -4,16 +4,25 @@ Status: implemented
 
 ## Problem
 
-Tracked fixtures and release inputs had no repository-level guard against private paths, private-key files, or secret-like text.
+Most commits here are written by coding agents in local checkouts, the setting in which a home-directory path, a pasted token or a stray `.env` most easily lands in a fixture, a note or a doc. Nothing in the repository looked for them: `codeql.yml` looks for code flaws, and the only guard was a sentence in the issue greeting. Before this change seven notes under `.agents/notes` named a maintainer's local worktree path.
 
 ## Decision
 
-`internal/repocheck` scans text trees using deterministic filename and content rules. Synthetic examples use a versioned YAML exemption file where every entry has an exact path or pattern and a human reason. CI runs the focused scanner on a Depot runner before the broader checks.
+- `TestNoPrivateFindings` in `internal/repocheck/privacy_test.go` lists the tracked files with `git ls-files` and fails on three kinds of finding: a credential file by base name (`.env*`, `.npmrc`, `.netrc`, `id_rsa` and its kin, `.pem`, `.key`, `.p8`, `.p12`, `.pfx`, keystores, provisioning profiles, `.DS_Store`); a personal home directory (`/Users/<name>/`, `/home/<name>/`, `C:\Users\<name>\`, unless the name is a placeholder such as `you`, `user`, `me`, `test` or `example`); and a credential with a recognisable shape (AWS, GitHub, Anthropic, OpenAI, Slack, Google and Stripe keys, a private key block with a base64 body, a quoted value of 32 or more key characters assigned to `secret`, `token`, `password` or an API key). Binary files (any NUL byte), symbolic links and submodules are skipped.
+- The rules aim at real credentials rather than the word "secret": test code that builds `BEGIN PRIVATE KEY` around a short fake body, or passes `sk-ant-…-test` strings to the redaction tests, does not fire, so the exemption list stays short enough to review.
+- Exemptions live in `internal/repocheck/testdata/privacy-exemptions.yaml`: `version: 1` and a list of entries with `path` (exact, repository-relative), an optional `pattern` and a required `reason`, unknown fields refused, sorted by path then pattern with no duplicates, and a parse and encode round trip that reproduces the file. An entry with a pattern exempts only the findings in that file whose matched text contains it, so a second value beside an approved one still fails; an entry without a pattern exempts the whole file and is for files that are fixtures by design. An entry that matches nothing fails the test, so the list shrinks when the fixture does.
+- CI runs the scan as its own `Secrets and private path scan` job in `check.yml` on `depot-ubuntu-24.04`, so a finding fails fast and is named in the check list; the full `go tool nsgo test ./...` in `test.yml` runs it too.
+- The scanner's own tests assemble their fixtures from pieces, so `privacy_test.go` does not contain the values it looks for and needs no exemption.
 
 ## Alternatives considered
 
-An external secret scanner alone would miss private filenames and personal paths. A broad ignore list would hide new secrets beside an approved fixture, so exemptions remain exact and reasoned.
+- **gitleaks as a pinned tool in `tools/go.mod`**, as #1951 proposes: it has hundreds of maintained rules and scans commit history, not only the tree. It adds a dependency that needs a maintainer's approval, and it does not know this repository's own rules (private file names, home paths), so it would complement this test, not replace it. It is left for a follow-up pull request on #1951.
+- **A broad generic rule (any `token:` or `secret=` followed by 20 characters)**, which the first version of this change used: it fired on dozens of test constants and generated wire vectors, which would have needed file-wide exemptions that also hide a real key added beside them.
+- **Scanning the working tree with `fs.WalkDir`**: it reads ignored build output and caches, which never reach the repository, and misses nothing that `git ls-files` lists.
 
 ## Consequences
 
-The scanner is intentionally conservative and may require a narrowly scoped exemption for documentation examples. Release archive scanning remains a follow-up integration point because the package formats are assembled by the release workflow.
+- A leaked credential or home path in a pull request fails CI before review, with the file, line, rule and value in the message; a real credential still has to be rotated, since removing it does not remove it from history.
+- The shape-based rules miss credentials with no recognisable prefix that are not assigned to an obvious name; gitleaks would narrow that gap.
+- Release packages are not scanned yet: unpacking the editor packages in `release.yml` and running the same rules over their contents remains open on #1951.
+- A new placeholder user name or a new synthetic fixture needs either a name that is already a placeholder or an exemption with a reason, which is the review step the list exists for.

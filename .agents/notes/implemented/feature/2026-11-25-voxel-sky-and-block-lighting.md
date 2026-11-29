@@ -36,7 +36,7 @@ Extend `packages/game/voxel` with a dual-channel per-voxel light propagation eng
 
 ## Verification
 
-Run from `/Users/e-hu/worktrees/agy-game-860`:
+Run from the repository root:
 
 - `(cd packages/game && env -u GOROOT go tool nsgo test ./voxel/...)` — runs unit tests for `Emissive`/`LightOpacity` validation and YAML round-trip, torch placement/removal and overlapping light equivalence to full recompute, multi-chunk sky columns and water attenuation, 150-step randomized differential testing against full recompute across chunk boundaries, cross-chunk seam-free meshing and minimal dirty tracking, and `render3d.ColoredMesh` vertex layout validation.
 - `(cd packages/game && env -u GOROOT go tool nsgo test ./render3d/...)` and `(cd packages/game && env -u GOROOT go tool nsgo test ./cmd/gameschema/...)` — confirms `render3d` tests and `voxel.v1.json` schema conformance pass.

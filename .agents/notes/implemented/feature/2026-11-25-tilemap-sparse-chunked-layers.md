@@ -63,7 +63,7 @@ A flat array of 256 integers per 16×16 chunk is simpler to parse, but produces 
 
 ## Verification
 
-Run from `/Users/e-hu/worktrees/agy-game-853`:
+Run from the repository root:
 
 - `(cd packages/game && env -u GOROOT go tool nsgo test ./tilemap/... ./world3d/...)`
 - `(cd packages/game && env -u GOROOT go tool nsgo test ./tilemap/... -- -run=^$ -bench=Chunk -benchmem)`

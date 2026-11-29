@@ -89,6 +89,9 @@ The site is [TanStack Start](https://tanstack.com/start) and React, every page p
 ## Engine-level issues
 
 Bugs or missing primitives in NSGo itself (such as display frame times, input primitives, audio backends, or the GPU view) belong in [nsgo-dev/nsgo](https://github.com/nsgo-dev/nsgo/issues).
+
 ## Secrets and private paths
 
-CI scans tracked files for private filenames, personal home-directory paths, private-key blocks, and secret-like values. Findings must be removed and any exposed credential rotated. Synthetic documentation fixtures may use `internal/repocheck/testdata/privacy-exemptions.yaml`, where every exact path or pattern carries a reason. Do not add broad patterns or exemptions for real credentials.
+The `Secrets and private path scan` check runs `TestNoPrivateFindings` in `internal/repocheck` over every file Git tracks. It fails on credential files (`.env`, private keys, `.p12`, `.DS_Store` and the like), on a personal home directory such as `/Users/<name>/`, `/home/<name>/` or `C:\Users\<name>\` (placeholders such as `you`, `user`, `me` and `example` pass), and on recognisable credentials: cloud and API keys, private key blocks, and long quoted values assigned to a secret, token or password. Run it locally with `go tool nsgo test ./internal/repocheck -- -run TestNoPrivateFindings`.
+
+When it fires on a real credential, rotate the credential first, then remove it; removing it from the tree does not remove it from history. A home path from your machine should become the repository root or a placeholder. Only a value that is synthetic by design, such as a documentation example or a generated test vector, belongs in `internal/repocheck/testdata/privacy-exemptions.yaml`: add an entry with the file's exact `path`, the exact `pattern` it may contain (leave it out only when the whole file is a fixture) and a `reason`, keeping the entries sorted by path and pattern. An entry exempts only that value in that file, so a second value beside it still fails, and an entry that no longer matches anything fails the check until it is removed.

@@ -36,7 +36,7 @@ Keep `physics3d` free of a dependency on `voxel` (preserving `physics3d`'s zero-
 
 ## Verification
 
-Run from `/Users/e-hu/worktrees/agy-game-815`:
+Run from the repository root:
 
 - `gofmt -l packages/game/voxel packages/game/physics3d` — confirms formatting is clean.
 - `(cd packages/game && env -u GOROOT go tool nsgo test ./physics3d/...)` — runs unit tests for voxel overlap and seam filtering, DDA raycast, analytical AABB and capsule/sphere sweep, `Origin` offsets, CCD anti-tunneling, custom-grid support-removal wakeup, `RemoveVoxelCollider` wakeup, `CharacterController` 1-block step-up and jumping, and bit-exact determinism alongside all existing `physics3d` tests.

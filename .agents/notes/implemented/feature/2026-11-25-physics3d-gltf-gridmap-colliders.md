@@ -45,7 +45,7 @@ Split collider metadata parsing, physics construction, and GridMap bridging alon
 
 ## Verification
 
-Run from `/Users/e-hu/worktrees/agy-game-816`:
+Run from the repository root:
 
 - `(cd packages/game && env -u GOROOT go tool nsgo test ./gltf/...)` — verifies suffix parsing, `extras.collider` parsing/validation, `Node.IsDrawable`, `Document.DrawableNodes`, and `Document.ColliderNodes`.
 - `(cd packages/game && env -u GOROOT go tool nsgo test ./physics3d/...)` — verifies glTF primitive/mesh/node trimesh conversion (indexed, non-indexed, strip, fan, mirrored winding), `-colonly` level walking with `CharacterController` and visual exclusion, box/sphere/capsule/convex/extras colliders with non-identity transforms, greedy 3D `MergeBoxes`, and `NewHeightfieldFromImage` across formats, channels, resampling, and dropped-body physics.

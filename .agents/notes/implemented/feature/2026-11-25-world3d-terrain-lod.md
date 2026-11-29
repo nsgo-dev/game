@@ -33,7 +33,7 @@ Add chunked terrain LOD management and stitched LOD meshing in `packages/game/wo
 
 ## Verification
 
-Run from `/Users/e-hu/worktrees/agy-game-858`:
+Run from the repository root:
 
 - `(cd packages/game && env -u GOROOT go tool nsgo test ./world3d/...)` — runs exhaustive `(lodA, lodB)` seam tests across North/South/East/West for full, partial, thin-strip, and mixed-corner chunks, hysteresis deadband tests, quality preset bias tests, frustum + `FloatingOrigin` + `ChunkStreamer` integration (including `0 allocs/op`), and 4096×4096 triangle budget assertions.
 - `(cd packages/game && env -u GOROOT go tool nsgo test -bench=BenchmarkTerrainLOD ./world3d/...)` — verifies `BenchmarkTerrainLOD4096Update` (51,916 visible tris, `0 allocs/op`) and `BenchmarkTerrainLOD4096ColdBuild` (~8.87 ms/op under `-race`).

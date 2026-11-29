@@ -37,7 +37,7 @@ Add a dedicated `packages/game/voxel` package (listed as `Experimental` in `docs
 
 ## Verification
 
-Run from `/Users/e-hu/worktrees/agy-game-535`:
+Run from the repository root:
 
 - `(cd packages/game && go tool nsgo test ./voxel/... ./cmd/gameschema/... .)` — verifies registry, negative coordinates, minimal dirty-chunk tracking, CCW winding, greedy quad reduction, cross-chunk/transparent culling, cross-chunk AO, DDA raycast, YAML round-trip determinism/validation, `TestStabilityTable`, and `voxel.v1.json` schema conformance.
 - `(cd packages/game && go tool nsgo test -bench=. ./voxel/...)` — runs `BenchmarkRemeshSingleEdit256x256` (~35.7 µs/op), `BenchmarkMeshFull256x256Area` (~7.86 ms/op), and `BenchmarkRaycast256x256` (~187 ns/op).

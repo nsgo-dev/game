@@ -36,7 +36,7 @@ Extend `packages/game/procgen` with three cohesive components (`room_templates.g
 
 ## Verification
 
-Run from `/Users/e-hu/worktrees/agy-game-856`:
+Run from the repository root:
 
 - `cd packages/game && env -u GOROOT go tool nsgo test ./procgen/...` — runs YAML conformance (`procgen#rooms`), round-trip and negative parser tests, `GridFromTilemap`/`ResolveGrid` tests, and 1,000-seed determinism, non-overlap, connectivity, and graph+grid lock/key reachability tests for `GenerateGraph`, `PlacementStitch`, `PlacementGrid`, and `PlaceRooms`.
 - `cd packages/game && env -u GOROOT go tool nsgo test . -- -run 'TestFormatPackagesRunConformance|TestFormatsPage|TestStabilityTable|TestAgentSkillValid'` — verifies `RoomTemplatesVersion`, `docs/{en,zh}/formats.md`, and package conformance.
