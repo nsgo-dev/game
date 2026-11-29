@@ -11,18 +11,26 @@ import (
 type TiledNavAgentState uint8
 
 const (
+	// TiledNavAgentIdle means the agent has no target.
 	TiledNavAgentIdle TiledNavAgentState = iota
+	// TiledNavAgentMoving means the agent is following a corridor or waiting to replan.
 	TiledNavAgentMoving
+	// TiledNavAgentArrived means the agent reached its target within StoppingDistance.
 	TiledNavAgentArrived
+	// TiledNavAgentUnreachable means the last search found no path; the agent retries after the mesh changes.
 	TiledNavAgentUnreachable
 )
 
 // TiledNavAgentConfig configures deterministic movement on a TiledNavMesh.
 type TiledNavAgentConfig struct {
-	MaxSpeed         float32
+	// MaxSpeed is the movement speed in units per second (default 4).
+	MaxSpeed float32
+	// StoppingDistance is the distance at which a waypoint or the target counts as reached (default 0.1).
 	StoppingDistance float32
-	ReplanInterval   time.Duration
-	Filter           *NavFilter
+	// ReplanInterval is the minimum time between path searches (default 0, no limit).
+	ReplanInterval time.Duration
+	// Filter selects walkable areas and flags; nil uses DefaultNavFilter.
+	Filter *NavFilter
 }
 
 // TiledNavAgent follows a corridor of NavPolyRefs across streamed and dynamic
@@ -69,21 +77,38 @@ func NewTiledNavAgent(mesh *TiledNavMesh, pos math3d.Vec3, cfg TiledNavAgentConf
 	}
 	return a
 }
+
 func (a *TiledNavAgent) filter() NavFilter {
 	if a.cfg.Filter != nil {
 		return *a.cfg.Filter
 	}
 	return DefaultNavFilter()
 }
-func (a *TiledNavAgent) Pos() math3d.Vec3          { return a.pos }
+
+// Pos returns the agent's current position.
+func (a *TiledNavAgent) Pos() math3d.Vec3 { return a.pos }
+
+// State returns the agent's movement state.
 func (a *TiledNavAgent) State() TiledNavAgentState { return a.state }
-func (a *TiledNavAgent) Target() math3d.Vec3       { return a.target }
-func (a *TiledNavAgent) HasTarget() bool           { return a.hasTarget }
-func (a *TiledNavAgent) NeedsReplan() bool         { return a.needsReplan }
-func (a *TiledNavAgent) ReplanCount() int          { return a.replans }
+
+// Target returns the destination set by SetTarget, or the zero vector without one.
+func (a *TiledNavAgent) Target() math3d.Vec3 { return a.target }
+
+// HasTarget reports whether the agent has a destination.
+func (a *TiledNavAgent) HasTarget() bool { return a.hasTarget }
+
+// NeedsReplan reports whether the next Step outside the replan cooldown runs a new path search.
+func (a *TiledNavAgent) NeedsReplan() bool { return a.needsReplan }
+
+// ReplanCount returns how many path searches the agent has run.
+func (a *TiledNavAgent) ReplanCount() int { return a.replans }
+
+// Corridor returns a copy of the polygon references of the current path.
 func (a *TiledNavAgent) Corridor() []NavPolyRef {
 	return append([]NavPolyRef(nil), a.result.Corridor...)
 }
+
+// Path returns a copy of the waypoints the agent has not reached yet.
 func (a *TiledNavAgent) Path() []math3d.Vec3 { return append([]math3d.Vec3(nil), a.path...) }
 
 // SetMesh changes the streamed mesh and invalidates the current corridor.
@@ -139,6 +164,7 @@ func (a *TiledNavAgent) unwatch() {
 	}
 	a.watch = 0
 }
+
 func (a *TiledNavAgent) replan() {
 	a.needsReplan = false
 	a.cooldown = a.cfg.ReplanInterval
