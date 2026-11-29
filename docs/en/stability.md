@@ -242,3 +242,7 @@ Paths are relative to `github.com/nsgo-dev`. The table is checked by a test in t
 | `game/pkg/world3d` | Experimental | [world3d](world3d.md) |
 | `game/pkg/worldmap` | Experimental | [worldmap](worldmap.md) |
 | `game/skills` | Experimental | [Agent Skill](agent-skill.md) |
+
+## Package moves and NSGo types
+
+A stable package keeps its old import path for one minor release when it moves, using deprecated aliases or wrappers. Experimental packages may move in a minor release with a changelog entry naming the new path. Changes to NSGo types in stable signatures follow the same compatibility policy and list affected identifiers when aliases are impossible.
