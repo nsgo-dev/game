@@ -3,6 +3,7 @@ package input
 import (
 	"fmt"
 	"math"
+	"sort"
 
 	"github.com/nsgo-dev/nsgo/core"
 )
@@ -221,10 +222,12 @@ func (a *Actions) Pointer() (core.Point, bool) {
 // Touches returns current touch points in deterministic ID order.
 func (a *Actions) Touches(dst []Touch) []Touch {
 	if a == nil {
-		return dst
+		return dst[:0]
 	}
+	dst = dst[:0]
 	for id, p := range a.touches {
 		dst = append(dst, Touch{ID: id, Position: p, Start: p})
 	}
+	sort.Slice(dst, func(i, j int) bool { return dst[i].ID < dst[j].ID })
 	return dst
 }
