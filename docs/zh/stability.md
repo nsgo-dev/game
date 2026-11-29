@@ -251,6 +251,7 @@
 | `game/pkg/tooling/playtest` | 实验性 | [playtest](playtest.md) |
 | `game/pkg/tooling/refs` | 实验性 | [核心包](packages.md) |
 | `game/pkg/tooling/sizecheck` | 实验性 | [Package Size Budgets](package-size-budgets.md) |
+| `game/pkg/tooling/sizereport` | 实验性 | [Package Size Budgets](package-size-budgets.md) |
 | `game/pkg/tooling/spriteframes` | 实验性 | [assets](assets.md) |
 | `game/pkg/tooling/storecapture` | 实验性 | [构建与发布](shipping.md) |
 | `game/pkg/tooling/templatemeta` | 实验性 | [项目模板](templates.md) |

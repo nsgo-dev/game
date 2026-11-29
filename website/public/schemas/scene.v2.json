@@ -764,6 +764,7 @@
       "additionalProperties": false
     },
     "ObjectDoc": {
+      "description": "ObjectDoc is one entity or visual object placed on a layer.",
       "type": "object",
       "properties": {
         "id": {

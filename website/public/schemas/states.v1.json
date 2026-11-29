@@ -74,6 +74,7 @@
       "additionalProperties": false
     },
     "BlendSampleDoc": {
+      "description": "BlendSampleDoc places one clip at the point (X, Y) of a Blend2DDoc's parameter space.",
       "type": "object",
       "properties": {
         "x": {

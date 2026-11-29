@@ -408,7 +408,7 @@
       "additionalProperties": false
     },
     "ImageOverride": {
-      "description": "PivotPoint is a normalized [x, y] pivot coordinate as fractions of the untrimmed frame's width and height: [0, 0] is the top-left corner, [0.5, 0.5] is the center, and [0.5, 1] is bottom-center. ImageOverride changes image import settings for one export target.",
+      "description": "ImageOverride changes image import settings for one export target.",
       "type": "object",
       "properties": {
         "filter": {
@@ -556,6 +556,7 @@
       "additionalProperties": false
     },
     "ModelSlice": {
+      "description": "ModelSlice cuts a named clip from the frames Start to End of a source animation, looping when Loop is true.",
       "type": "object",
       "properties": {
         "name": {
