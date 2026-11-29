@@ -85,3 +85,19 @@ func InputBehaviorComponent(name string) (ComponentType, bool) {
 	}
 	return ComponentType{Name: name, Doc: "Input-driven controller behavior", Fields: f}, true
 }
+
+// InputBehaviorComponentNames lists the input-driven controller components InputBehaviorComponent knows, in registration order.
+func InputBehaviorComponentNames() []string {
+	return []string{"platform", "eight_direction", "tile_movement", "car", "drag_drop", "turret", "line_of_sight", "path_agent"}
+}
+
+// RegisterInputBehaviorComponents registers the schema of every input-driven controller component on reg. It is separate from RegisterBehaviorComponents, which registers the motion behaviors.
+func RegisterInputBehaviorComponents(reg *ComponentRegistry) error {
+	for _, n := range InputBehaviorComponentNames() {
+		t, _ := InputBehaviorComponent(n)
+		if err := reg.Register(t); err != nil {
+			return err
+		}
+	}
+	return nil
+}

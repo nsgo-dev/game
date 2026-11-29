@@ -7,18 +7,13 @@ import (
 
 func TestBehaviorComponentSchemas(t *testing.T) {
 	reg := sceneformat.NewComponentRegistry()
-	if err := func() error {
-		for _, n := range []string{"platform", "eight_direction", "tile_movement", "car", "drag_drop", "turret", "line_of_sight", "path_agent"} {
-			t, _ := sceneformat.InputBehaviorComponent(n)
-			if err := reg.Register(t); err != nil {
-				return err
-			}
-		}
-		return nil
-	}(); err != nil {
+	if err := sceneformat.RegisterInputBehaviorComponents(reg); err != nil {
 		t.Fatal(err)
 	}
-	for _, n := range []string{"platform", "eight_direction", "tile_movement", "car", "drag_drop", "turret", "line_of_sight", "path_agent"} {
+	if err := sceneformat.RegisterBehaviorComponents(reg); err != nil {
+		t.Fatalf("motion behaviors collide with input behaviors: %v", err)
+	}
+	for _, n := range sceneformat.InputBehaviorComponentNames() {
 		if _, ok := reg.Lookup(n); !ok {
 			t.Fatalf("missing %s", n)
 		}
