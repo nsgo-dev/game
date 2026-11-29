@@ -19,7 +19,7 @@ import "github.com/nsgo-dev/game/pkg/online/netplay"
 | `Relay` / `RelayTransport` | `NewRelay`、`NewRelayTransport` | 彼此无法直连的玩家之间的点对点会话：每人通过 WebTransport、WebSocket 或 UDP 连接中继，中继只在同一会话的成员之间转发（见[服务端指南](gameserver.md#点对点中继)）。 |
 | `LoopbackHub` / `LoopbackTransport` | `NewLoopbackHub` + `AddPeer` | 内存内确定性测试，可配置 `Latency`、`Jitter`、`LossRate` 与 `Seed`。 |
 
-UDP 没有重传与排序保证，因此两种 UDP 传输都会以 `ErrUnsupportedChannel` 拒绝 `ChannelReliableOrdered`；锁步与回滚需要 WebTransport、WebSocket 或回环传输，或者 `RelayTransport`：它做端到端重传，因此在 UDP 上也能运行锁步与回滚。
+UDP 没有重传与排序保证，因此两种 UDP 传输都会以 `ErrUnsupportedChannel` 拒绝 `ChannelReliableOrdered`；锁步与回滚需要 WebTransport、WebSocket 或回环传输，或者 `RelayTransport`：它做端到端重传，因此在 UDP 上也能运行锁步与回滚。UDP 传输和 relay 的可靠层目前都不做节流或合并：每条可靠消息都立即作为单独的数据报发出，只受 relay 的窗口和收件箱限制约束。[`Pacer`](#拥塞节流与捎带确认) 是这项工作的基础组件。
 
 `DialWebSocket` 说 netplay 自己的握手与分帧协议，只能连接 `WebSocketServer`。要连接不属于本仓库的 WebSocket 服务器——第三方后端、聊天服务、自定义协议——请改用 [wsclient](wsclient.md)。
 
@@ -394,6 +394,8 @@ go tool game net stats session.capture.jsonl
 
 ### 拥塞节流与捎带确认
 
-`netplay.Pacer` 为可靠端点提供确定性的字节速率边界。它将不超过 MTU 的消息排队，把相邻可靠负载合并到同一数据报，并按当前速率分散发送。`Acked` 根据确认字节增加速率，`Lost` 在 `CongestionConfig.RateMin` 与 `RateMax` 范围内执行乘法减小。`QueueBytes` 和 `DrainTime` 暴露积压压力，供链路统计使用。
+`netplay.Pacer` 是供可靠端点使用的确定性字节速率基础组件，目前还没有传输使用它。`Enqueue` 把不超过 MTU（`CongestionConfig.MTU`，含分帧开销）的消息复制进队列；`Poll(now)` 返回在 `now` 时刻到期的数据报，按当前速率在时间上分散发送，每条可靠消息会与其后排队的可靠消息合并，直到放不下为止。数据报中的每条消息带 2 字节大端长度前缀，`SplitDatagram` 把收到的数据报拆回各条消息。队列清空后的空闲时间不会被攒成一次突发。
 
-`AckTracker` 记录可靠序号到达情况并生成 `AckHeader`，其中包含下一个序号和 64 位选择确认掩码，可捎带在每个出站数据报中。是否发送独立确认由传输层决定。该组件不创建时钟或协程，`Poll` 接受调用方固定步长提供的 `time.Time`。
+速率单位是字节每秒。`Acked(bytes)` 把速率提高确认字节数的八分之一，`Lost` 把速率降到 70%，两者都限制在 `CongestionConfig.RateMin` 与 `RateMax` 之间；`DefaultCongestionConfig` 从 256 KiB/s（约 2 Mbit/s）起步，数据报最大 1200 字节。`Rate`、`QueueBytes` 和 `DrainTime` 暴露积压情况，供链路统计使用。
+
+`AckTracker` 记录可靠序号的到达情况并生成 `AckHeader`：下一个缺失的序号和一个 64 位的后续到达掩码，编码后 12 字节，足够小，可以捎带在每个出站数据报上。何时发送独立确认由传输层决定。两者都不读取时钟、不创建协程；`Poll` 接受调用方固定步长提供的 `time.Time`，因此测试和回放可以驱动精确的时间戳。
