@@ -294,12 +294,21 @@ func ValidateBehaviorTree(doc *BehaviorTreeDoc) error {
 	if err := validateBTParamsMap(doc.Params, "params"); err != nil {
 		return err
 	}
-	declaredKeys := make(map[string]BlackboardKind, len(doc.Blackboard))
-	for i := range doc.Blackboard {
-		entry := &doc.Blackboard[i]
+	declaredKeys, err := validateBTBlackboard(doc.Blackboard)
+	if err != nil {
+		return err
+	}
+	return validateBTNode(&doc.Root, "root", false, doc.Params, declaredKeys)
+}
+
+// validateBTBlackboard checks blackboard key declarations, shared by behavior tree and state tree documents, and returns each declared key's kind.
+func validateBTBlackboard(entries []BTBlackboardKeyDoc) (map[string]BlackboardKind, error) {
+	declaredKeys := make(map[string]BlackboardKind, len(entries))
+	for i := range entries {
+		entry := &entries[i]
 		entryPath := loaderr.Path("blackboard", i)
 		if entry.Key == "" {
-			return &loaderr.Error{
+			return nil, &loaderr.Error{
 				Field:    loaderr.Join(entryPath, "key"),
 				Problem:  "ai: blackboard key must not be empty",
 				Expected: "non-empty key name",
@@ -307,7 +316,7 @@ func ValidateBehaviorTree(doc *BehaviorTreeDoc) error {
 			}
 		}
 		if _, dup := declaredKeys[entry.Key]; dup {
-			return &loaderr.Error{
+			return nil, &loaderr.Error{
 				Field:   loaderr.Join(entryPath, "key"),
 				Problem: fmt.Sprintf("ai: blackboard key %q is declared twice", entry.Key),
 				Fix:     "remove the duplicate blackboard key declaration",
@@ -315,7 +324,7 @@ func ValidateBehaviorTree(doc *BehaviorTreeDoc) error {
 		}
 		kind, ok := entry.Type.Kind()
 		if !ok {
-			return &loaderr.Error{
+			return nil, &loaderr.Error{
 				Field:    loaderr.Join(entryPath, "type"),
 				Problem:  fmt.Sprintf("ai: unknown blackboard key type %q", entry.Type),
 				Expected: "one of bool, int, float, string, vec2, vec3, entity",
@@ -325,7 +334,7 @@ func ValidateBehaviorTree(doc *BehaviorTreeDoc) error {
 		declaredKeys[entry.Key] = kind
 		if entry.Default != nil {
 			if _, err := decodeBlackboardValue(*entry.Default, kind); err != nil {
-				return &loaderr.Error{
+				return nil, &loaderr.Error{
 					Field:   loaderr.Join(entryPath, "default"),
 					Problem: fmt.Sprintf("ai: blackboard key %q default: %v", entry.Key, err),
 					Fix:     fmt.Sprintf("provide a valid %s value for default", entry.Type),
@@ -333,7 +342,7 @@ func ValidateBehaviorTree(doc *BehaviorTreeDoc) error {
 			}
 		}
 	}
-	return validateBTNode(&doc.Root, "root", false, doc.Params, declaredKeys)
+	return declaredKeys, nil
 }
 
 func validateBTParamsMap(m map[string]any, field string) error {

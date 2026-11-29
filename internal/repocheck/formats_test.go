@@ -122,6 +122,7 @@ var formatVersions = map[string]string{
 	"online/audit.SchemaVersion":                    "online/audit",
 	"ai.BTFormatVersion":                            "ai#bt",
 	"ai.BTSnapshotVersion":                          "",
+	"ai.StateTreeFormatVersion":                     "ai#statetree",
 	"ai.GOAPVersion":                                "ai#goap",
 	"ai.UtilityVersion":                             "ai",
 	"anim3d.EventsSidecarVersion":                   "anim3d",

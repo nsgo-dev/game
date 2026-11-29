@@ -2033,6 +2033,55 @@ root:
         home: home_pos
 ```
 
+<!-- format: ai#statetree -->
+### AI 状态树
+
+| 文件 | 版本 | 读写函数 | 字段 |
+| --- | --- | --- | --- |
+| `*.statetree.yaml`，如 `boss.statetree.yaml` | `version: 1` | `ai.ParseStateTree`、`ai.EncodeStateTree`、`ai.LoadStateTreeFS` | [ai](ai.md#状态树) · [schema](schemas.md) |
+
+```yaml
+# yaml-language-server: $schema=https://game.nsgo.dev/schemas/statetree.v1.json
+version: 1
+name: guard
+blackboard:
+  - key: enemy_seen
+    type: bool
+    default: false
+states:
+  - id: patrol
+    tasks:
+      - action: walk_route
+    transitions:
+      - trigger: condition
+        conditions:
+          - key: enemy_seen
+            op: eq
+            value: true
+        to: combat
+  - id: combat
+    transitions:
+      - trigger: event
+        event: enemy_lost
+        to: patrol
+    children:
+      - id: attack
+        tasks:
+          - action: attack
+            params:
+              damage: 15
+        transitions:
+          - trigger: completed
+            to: next
+      - id: reposition
+        tasks:
+          - action: move_to_cover
+        transitions:
+          - trigger: completed
+            to: combat/attack
+            restart: true
+```
+
 <!-- format: pathfind/navbake -->
 ### 导航网格
 

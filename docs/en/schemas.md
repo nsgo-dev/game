@@ -27,6 +27,7 @@ import "github.com/nsgo-dev/game/pkg/jsonschema"
 | Project file, version 1 | `https://game.nsgo.dev/schemas/game.v1.json` | `game.yaml` at the project's root, read by `project.Parse` |
 | Plugin manifest, version 1 | `https://game.nsgo.dev/schemas/plugin.v1.json` | `plugin.yaml` at the root of a Go plugin module, read by `manifest.Parse` and `manifest.ParseFS` ([Plugins](plugins.md)) |
 | Behavior tree, version 1 | `https://game.nsgo.dev/schemas/bt.v1.json` | `*.bt.yaml`, read by `ai.ParseBehaviorTree` and `ai.LoadBehaviorTreeFS` |
+| AI state tree, version 1 | `https://game.nsgo.dev/schemas/statetree.v1.json` | `*.statetree.yaml`, read by `ai.ParseStateTree` and `ai.LoadStateTreeFS` |
 | Cutscene, version 1 | `https://game.nsgo.dev/schemas/cutscene.v1.json` | `*.cutscene.yaml` video cutscenes, read by `cutscene.Parse` |
 | Cutscene, version 2 | `https://game.nsgo.dev/schemas/cutscene.v2.json` | `*.cutscene.yaml` video or timeline cutscenes, read by `cutscene.Parse` |
 | Playtest configuration, version 1 | `https://game.nsgo.dev/schemas/playtest.v1.json` | `playtest.yaml`, read by `playtest.ParseConfig`, `go tool game playtest` and `game_playtest` ([playtest](playtest.md)) |

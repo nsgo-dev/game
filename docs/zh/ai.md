@@ -201,12 +201,6 @@ tree, err := ai.BuildBehaviorTree(doc, ai.BTBindings{
 - `ParseBehaviorTreeWith`、`LoadBehaviorTreeFS` 与 `BuildBehaviorTree` 会拒绝未知字段、未知节点类型、非法运算符或中断模式、尾随 YAML 文档以及子树循环引用，并通过 `*loaderr.Error` 报告文件、行号、列号、字段路径与修复提示。
 - `EncodeBehaviorTree` 以固定键顺序写出带 `BTSchemaComment` 前缀的规范 2 空格 YAML，确保加载再保存不产生任何字节差异。
 
-### YAML 状态树
-
-状态树用严格的版本 1 `*.statetree.yaml` 文件描述 idle、patrol、combat 等设计阶段。`ParseStateTree`、`LoadStateTreeFS`、`ValidateStateTree` 与 `EncodeStateTree` 支持嵌套状态、黑板进入条件、复用行为树任务名与参数、`any` / `all` 完成模式，以及由完成、成功、失败、条件或事件触发的带优先级转换。子状态顺序会保留，作为确定性的选择平局规则；转换延迟以步数计算。
-
-未知字段、尾随文档、重复状态 ID、非法条件运算符、缺失比较值、负延迟和不支持的版本都会被拒绝。解析器与编码器覆盖数据契约；运行时步进、任务绑定、快照和 AI 检查器集成留待后续工作。
-
 ### 超时、重试、确定性随机选择与服务节点
 
 - **`TimeLimit(d, child)`**：在累计游戏时间达到 `d` 且 `child` 仍处于 `StatusRunning` 时调用 `child.Reset()` 并返回 `StatusFailure`。
@@ -282,6 +276,67 @@ _ = pathBuf
 - **当前运行路径**：处于运行中分支上的每个节点均标记 `Active == true`，可通过 `RunningPathInto(dst, nodes)` 或 `inspector.RunningPath()` 提取。
 - **用于 `statedump` 的确定性文本**：`inspector.Format()`（或 `FormatBTTrace(nodes)`）生成规范缩进文本并在运行路径节点前加 `* `，可直接写入 [`statedump`](statedump.md) 的 `Values`（`dump.SetValue("guard_bt", inspector.Format())`），便于在多次运行间对比 AI 决策差异。
 - **实时调试浮层与转向引导**：将 `gamedebug.BehaviorTreeSnapshot("guard", inspector)` 交给 [`game/pkg/tooling/gamedebug`](gamedebug.md) 即可在浮层中高亮显示当前运行路径，并用 `overlay.DrawSteering` 绘制速度、期望速度、目标与路径（`-tags release` 下全部裁剪）。
+## 状态树
+
+状态树用严格的版本 1 `*.statetree.yaml` 文件描述设计者编写的状态，例如守卫的巡逻与战斗，以及战斗下嵌套的攻击与换位，使用的黑板与动作和行为树相同（JSON Schema `https://game.nsgo.dev/schemas/statetree.v1.json`）。`ParseStateTree` / `ParseStateTreeWith`、`LoadStateTreeFS`、`ValidateStateTree` 与 `EncodeStateTree` 负责读取、校验和写出：
+
+```go
+doc, err := ai.LoadStateTreeFS(assetsFS, "ai/guard.statetree.yaml")
+if err != nil {
+	return err
+}
+```
+
+```yaml
+# yaml-language-server: $schema=https://game.nsgo.dev/schemas/statetree.v1.json
+version: 1
+name: guard
+blackboard:
+  - key: enemy_seen
+    type: bool
+    default: false
+states:
+  - id: patrol
+    tasks:
+      - action: walk_route
+    transitions:
+      - trigger: condition
+        conditions:
+          - key: enemy_seen
+            op: eq
+            value: true
+        to: combat
+  - id: combat
+    transitions:
+      - trigger: event
+        event: enemy_lost
+        to: patrol
+    children:
+      - id: attack
+        tasks:
+          - action: attack
+            params:
+              damage: 15
+        transitions:
+          - trigger: completed
+            to: next
+      - id: reposition
+        tasks:
+          - action: move_to_cover
+        transitions:
+          - trigger: completed
+            to: combat/attack
+            restart: true
+```
+
+- `parameters` 声明条件值与任务 `params` 中 `"${name}"` 引用的默认值，让一棵树服务多个角色；`blackboard` 与行为树一样声明带类型的键和可选默认值。
+- 每个状态有树内唯一的 `id`（不含 `/`，且不能是 `next`、`parent`、`succeed`、`fail`），`enter` 条件沿用 `blackboard_condition` 的写法（`key`、`op`、`value`、`valueType`）且须全部成立，`select: first | random | none` 决定有子状态的状态如何进入子状态，`tasks` 按注册名引用行为树动作并带 `params`，状态激活期间全部 tick，`completeWhen: all | any` 只用于有任务的状态，另有 `transitions` 和按文件顺序排列的 `children`。
+- 转换由 `trigger: completed | succeeded | failed | condition | event` 触发（键名不用 `on`，YAML 1.1 的读取器会把它当成布尔值 `true`）；`trigger: event` 须写明 `event`，`trigger: condition` 须列出 `conditions`。`to` 是状态 id、从根开始的路径（如 `combat/attack`），或 `next`、`parent`、`succeed`、`fail` 之一，指向的状态必须存在于树中。`priority` 决定同时触发的转换的先后，`delay` 以步数计，`restart: true` 会重新进入已经激活的目标状态。
+- 未知字段、不支持的版本、尾随 YAML 文档、重复或保留的 id、非法运算符或值、无法解析的目标、负延迟，以及不适用的字段（没有子状态却写 `select`、没有任务却写 `completeWhen`、其他触发方式下写 `event` 或 `conditions`）都会被拒绝，并通过 `*loaderr.Error` 报告文件、行号、列号、字段路径与修复提示。
+- `EncodeStateTree` 以固定键顺序写出带 `StateTreeSchemaComment` 前缀的规范 2 空格 YAML，确保加载再保存不产生任何字节差异。
+
+目前交付的是格式这一层：用 `BTBindings` 步进状态树、快照以及 AI 检查器视图留待 #1725 的后续工作。
+
 ## 效用 AI
 
 当角色需要根据连续态势（距离、生命值、弹药、威胁度等）而非固定布尔优先级做决策时，可使用基于 Dave Mark 无限轴效用模型（IAUS）的 `Reasoner[C]` 对候选 `UtilityAction` 评分：

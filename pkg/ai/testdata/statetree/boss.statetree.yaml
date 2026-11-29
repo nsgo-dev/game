@@ -1,0 +1,84 @@
+# yaml-language-server: $schema=https://game.nsgo.dev/schemas/statetree.v1.json
+version: 1
+name: boss
+parameters:
+  enrage_hp: 50
+blackboard:
+  - key: hp
+    type: int
+    default: 100
+  - key: player_visible
+    type: bool
+    default: false
+states:
+  - id: idle
+    tasks:
+      - action: watch
+    transitions:
+      - trigger: condition
+        conditions:
+          - key: player_visible
+            op: eq
+            value: true
+        to: phase_one
+  - id: phase_one
+    tasks:
+      - action: taunt
+        params:
+          line: come_closer
+    transitions:
+      - trigger: condition
+        conditions:
+          - key: hp
+            op: lte
+            value: ${enrage_hp}
+        to: phase_two
+        priority: 10
+      - trigger: event
+        event: player_fled
+        to: idle
+    children:
+      - id: attack
+        tasks:
+          - action: slam
+            params:
+              damage: 20
+          - action: wait
+            params:
+              seconds: 1.5
+        completeWhen: any
+        transitions:
+          - trigger: completed
+            to: reposition
+      - id: reposition
+        tasks:
+          - action: move_to_cover
+        transitions:
+          - trigger: succeeded
+            to: phase_one/attack
+            restart: true
+          - trigger: failed
+            to: attack
+            delay: 2
+  - id: phase_two
+    enter:
+      - key: hp
+        op: lte
+        value: ${enrage_hp}
+    select: random
+    children:
+      - id: fireball
+        tasks:
+          - action: fireball
+        transitions:
+          - trigger: completed
+            to: phase_two
+            restart: true
+      - id: summon
+        tasks:
+          - action: summon_minions
+            params:
+              count: 3
+        transitions:
+          - trigger: failed
+            to: fail

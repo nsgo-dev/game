@@ -714,6 +714,58 @@ func TestBTSchemaShapeAndValidation(t *testing.T) {
 		}
 	}
 }
+func TestStateTreeSchemaShapeAndValidation(t *testing.T) {
+	s := schemaAt(t, ai.StateTreeSchemaURL)
+	if s.Schema != jsonschema.Draft07 || s.ID != ai.StateTreeSchemaURL {
+		t.Fatalf("$schema %q, $id %q", s.Schema, s.ID)
+	}
+	if version := s.Property("version"); version == nil || version.Const != int64(ai.StateTreeFormatVersion) {
+		t.Fatalf("version property = %+v", version)
+	}
+	if b, ok := s.AdditionalProperties.Boolean(); !ok || b {
+		t.Fatal("state tree schema accepts unknown top-level keys")
+	}
+	for _, p := range s.Properties {
+		if p.Schema.Description == "" {
+			t.Errorf("StateTreeDoc.%s has no description", p.Name)
+		}
+	}
+	for _, defName := range []string{"BTBlackboardKeyDoc", "StateDoc", "StateConditionDoc", "StateTaskDoc", "StateTransitionDoc"} {
+		def := s.Definitions[defName]
+		if def == nil || def.Description == "" {
+			t.Fatalf("definition %s = %+v, want one with a description", defName, def)
+		}
+		if b, ok := def.AdditionalProperties.Boolean(); !ok || b {
+			t.Fatalf("definition %s accepts unknown keys", defName)
+		}
+		for _, p := range def.Properties {
+			if p.Schema.Description == "" {
+				t.Errorf("%s.%s has no description", defName, p.Name)
+			}
+		}
+	}
+	data, err := os.ReadFile(filepath.Join(root, "pkg", "ai", "testdata", "statetree", "boss.statetree.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.ValidateYAML(data); err != nil {
+		t.Fatalf("state tree schema refused boss.statetree.yaml: %v", err)
+	}
+	for _, bad := range []string{
+		"version: 1\nunknownKey: true\nstates:\n  - id: idle\n",
+		"version: 2\nstates:\n  - id: idle\n",
+		"version: 1\nstates: []\n",
+		"version: 1\nstates:\n  - id: idle\n    select: best\n",
+		"version: 1\nstates:\n  - id: idle\n    enter:\n      - {key: hp, op: between, value: 1}\n",
+		"version: 1\nstates:\n  - id: idle\n    transitions:\n      - {trigger: timeout, to: idle}\n",
+		"version: 1\nstates:\n  - id: idle\n    transitions:\n      - {trigger: completed, to: idle, delay: -1}\n",
+	} {
+		if err := s.ValidateYAML([]byte(bad)); err == nil {
+			t.Fatalf("state tree schema accepted invalid YAML:\n%s", bad)
+		}
+	}
+}
+
 func TestCutsceneSchemasShapeAndValidation(t *testing.T) {
 	s1 := schemaAt(t, cutscene.SchemaURL)
 	if s1.Schema != jsonschema.Draft07 || s1.ID != cutscene.SchemaURL {

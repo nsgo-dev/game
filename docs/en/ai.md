@@ -201,12 +201,6 @@ tree, err := ai.BuildBehaviorTree(doc, ai.BTBindings{
 - `ParseBehaviorTreeWith`, `LoadBehaviorTreeFS`, and `BuildBehaviorTree` refuse unknown fields, unknown node types, invalid operators or abort modes, trailing YAML documents, and circular subtree references, reporting file, line, column, field path, and fix hints via `*loaderr.Error`.
 - `EncodeBehaviorTree` writes canonical 2-space YAML prefixed with `BTSchemaComment` in fixed key order so load-and-save round trips change nothing.
 
-### State trees in YAML
-
-State trees describe designer-authored phases such as idle, patrol and combat in strict version 1 `*.statetree.yaml` files. `ParseStateTree`, `LoadStateTreeFS`, `ValidateStateTree` and `EncodeStateTree` support nested states, blackboard enter conditions, behavior-tree task names and parameters, `any` / `all` completion modes, and prioritized transitions triggered by completion, success, failure, conditions or events. Child order is preserved for deterministic selection tie-breaks, and transition delays are measured in steps.
-
-Unknown fields, trailing documents, duplicate state IDs, invalid condition operators, missing comparison values, negative delays and unsupported versions are refused. The parser and encoder cover the data contract. Runtime stepping, task binding, snapshots and AI inspector integration remain follow-up work.
-
 ### Timeouts, retries, deterministic random choices, and services
 
 - **`TimeLimit(d, child)`** fails and calls `child.Reset()` if `child` is still `StatusRunning` once `d` of game time has elapsed.
@@ -282,6 +276,67 @@ _ = pathBuf
 - **Running path**: `Active` is `true` for every node along the currently running branch; extract that path with `RunningPathInto(dst, nodes)` or `inspector.RunningPath()`.
 - **Deterministic text for `statedump`**: `inspector.Format()` (or `FormatBTTrace(nodes)`) renders a canonical indented tree prefixed with `* ` on active nodes so a game can store it in [`statedump`](statedump.md) `Values` (`dump.SetValue("guard_bt", inspector.Format())`) and diff AI decisions across runs.
 - **Live overlay & steering guides**: pass `gamedebug.BehaviorTreeSnapshot("guard", inspector)` to [`game/pkg/tooling/gamedebug`](gamedebug.md) to show the tree with its running path highlighted, and call `overlay.DrawSteering` to draw velocity, desired velocity, target, and path guides (all stripped under `-tags release`).
+## State trees
+
+A state tree describes designer-authored states, such as a guard's patrol and combat with nested attack and reposition, in a strict version 1 `*.statetree.yaml` file over the same blackboard and actions behavior trees use (JSON Schema `https://game.nsgo.dev/schemas/statetree.v1.json`). `ParseStateTree` / `ParseStateTreeWith`, `LoadStateTreeFS`, `ValidateStateTree`, and `EncodeStateTree` read, check, and write it:
+
+```go
+doc, err := ai.LoadStateTreeFS(assetsFS, "ai/guard.statetree.yaml")
+if err != nil {
+	return err
+}
+```
+
+```yaml
+# yaml-language-server: $schema=https://game.nsgo.dev/schemas/statetree.v1.json
+version: 1
+name: guard
+blackboard:
+  - key: enemy_seen
+    type: bool
+    default: false
+states:
+  - id: patrol
+    tasks:
+      - action: walk_route
+    transitions:
+      - trigger: condition
+        conditions:
+          - key: enemy_seen
+            op: eq
+            value: true
+        to: combat
+  - id: combat
+    transitions:
+      - trigger: event
+        event: enemy_lost
+        to: patrol
+    children:
+      - id: attack
+        tasks:
+          - action: attack
+            params:
+              damage: 15
+        transitions:
+          - trigger: completed
+            to: next
+      - id: reposition
+        tasks:
+          - action: move_to_cover
+        transitions:
+          - trigger: completed
+            to: combat/attack
+            restart: true
+```
+
+- `parameters` declares default values for `"${name}"` references in condition values and task `params`, so one tree serves several characters; `blackboard` declares typed keys with optional defaults, as in a behavior tree.
+- Each state has an `id` unique in the tree (without `/`, and none of `next`, `parent`, `succeed`, and `fail`), `enter` conditions in the `blackboard_condition` vocabulary (`key`, `op`, `value`, `valueType`) that must all hold, `select: first | random | none` for how a state with children enters one, `tasks` (behavior tree actions by registered name with `params`, all ticked while the state is active), `completeWhen: all | any` for a state with tasks, `transitions`, and `children` in file order.
+- A transition fires on `trigger: completed | succeeded | failed | condition | event` (the key is not `on`, which YAML 1.1 readers take for the boolean `true`); `trigger: event` names its `event` and `trigger: condition` lists its `conditions`. `to` is a state id, a path from the root such as `combat/attack`, or one of `next`, `parent`, `succeed`, and `fail`, and every state target must exist in the tree. `priority` orders transitions that fire together, `delay` counts steps, and `restart: true` re-enters a target state that is already active.
+- Unknown fields, unsupported versions, trailing YAML documents, duplicate or reserved ids, invalid operators or values, unresolved targets, negative delays, and fields that do not apply (`select` without children, `completeWhen` without tasks, `event` or `conditions` on another trigger) are refused with file, line, column, field path, and fix hints via `*loaderr.Error`.
+- `EncodeStateTree` writes canonical 2-space YAML prefixed with `StateTreeSchemaComment` in fixed key order, so load-and-save round trips change nothing.
+
+The format is the current boundary: stepping a tree with `BTBindings`, snapshots, and the AI inspector view are follow-up work on #1725.
+
 ## Utility AI
 
 When agents weigh continuous factors (distance, health, ammo, threat) instead of fixed boolean priorities, score candidate `UtilityAction`s with a `Reasoner[C]` using Dave Mark's Infinite Axis Utility System (IAUS):

@@ -258,6 +258,13 @@ var formats = []format{
 		version: ai.BTFormatVersion,
 	},
 	{
+		url:     ai.StateTreeSchemaURL,
+		title:   "NSGo game AI state tree (version 1)",
+		typ:     reflect.TypeFor[ai.StateTreeDoc](),
+		pkg:     "ai",
+		version: ai.StateTreeFormatVersion,
+	},
+	{
 		url:       cutscene.SchemaURL,
 		title:     "NSGo game cutscene (version 1)",
 		typ:       reflect.TypeFor[cutscene.Cutscene](),

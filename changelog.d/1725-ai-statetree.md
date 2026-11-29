@@ -1,7 +1,3 @@
 ### Added
 
-- `game/pkg/ai`: add a strict versioned YAML state-tree format with nested states, enter conditions, tasks, completion modes and prioritized transitions (#1725).
-
-### Changed
-
-- `game/pkg/ai`: add canonical encoding, filesystem loading, field-level validation, trailing-document rejection and fuzz coverage for state-tree documents (#1725).
+- `game/pkg/ai`: strict version 1 YAML state trees (`*.statetree.yaml`, schema `statetree.v1.json`) with `ParseStateTree`, `ParseStateTreeWith`, `LoadStateTreeFS`, `ValidateStateTree` and `EncodeStateTree`: parameters, the behavior tree blackboard, nested states with enter conditions, `select: first | random | none`, behavior tree actions as tasks, `completeWhen: all | any`, and prioritized transitions on completion, success, failure, conditions or named events to a state id, a root path or `next` / `parent` / `succeed` / `fail`, with every state target checked against the tree (#1725).

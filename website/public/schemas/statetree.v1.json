@@ -2,55 +2,259 @@
   "$schema": "http://json-schema.org/draft-07/schema#",
   "$id": "https://game.nsgo.dev/schemas/statetree.v1.json",
   "title": "NSGo game AI state tree (version 1)",
-  "description": "StateTree is a versioned YAML tree of enter conditions, tasks and prioritized transitions.",
+  "description": "StateTreeDoc is the root of a versioned YAML state tree document (*.statetree.yaml): designer-authored states such as idle, patrol and combat, selected by enter conditions over the behavior tree blackboard, each running behavior tree actions as tasks and leaving through prioritized transitions.",
   "type": "object",
   "properties": {
-    "version": { "type": "integer", "const": 1 },
-    "parameters": { "type": "object", "additionalProperties": { "type": "string" } },
-    "states": { "type": "array", "minItems": 1, "items": { "$ref": "#/definitions/State" } }
+    "version": {
+      "description": "Version is the schema version; must equal StateTreeFormatVersion (1).",
+      "type": "integer",
+      "const": 1
+    },
+    "name": {
+      "description": "Name is an optional human-readable identifier for this state tree.",
+      "type": "string"
+    },
+    "parameters": {
+      "description": "Parameters declares default parameter values substituted for \"${name}\" references in condition values and task params, so one tree serves several characters.",
+      "type": "object",
+      "additionalProperties": {}
+    },
+    "blackboard": {
+      "description": "Blackboard declares typed blackboard keys and optional initial defaults, as in a behavior tree.",
+      "type": "array",
+      "items": {
+        "$ref": "#/definitions/BTBlackboardKeyDoc"
+      }
+    },
+    "states": {
+      "description": "States are the root states, selected in file order.",
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "$ref": "#/definitions/StateDoc"
+      }
+    }
   },
-  "required": ["version", "states"],
+  "required": [
+    "version",
+    "states"
+  ],
   "additionalProperties": false,
   "definitions": {
-    "Condition": {
+    "BTBlackboardKeyDoc": {
+      "description": "BTBlackboardKeyDoc declares one typed blackboard key and its optional initial default value.",
       "type": "object",
       "properties": {
-        "key": { "type": "string", "minLength": 1 },
-        "op": { "type": "string", "enum": ["eq", "ne", "lt", "lte", "gt", "gte", "set", "unset"] },
-        "value": {}
+        "key": {
+          "description": "Key is the blackboard key name.",
+          "type": "string",
+          "minLength": 1
+        },
+        "type": {
+          "description": "Type is the value kind: bool, int, float, string, vec2, vec3, or entity.",
+          "type": "string",
+          "enum": [
+            "bool",
+            "int",
+            "float",
+            "string",
+            "vec2",
+            "vec3",
+            "entity"
+          ]
+        },
+        "shared": {
+          "description": "Shared targets the parent (squad or team) blackboard instead of the agent's local blackboard when seeding Default.",
+          "type": "boolean"
+        },
+        "default": {
+          "description": "Default is an optional initial value matching Type (scalar, [x, y] for vec2, or [x, y, z] for vec3)."
+        }
       },
-      "required": ["key", "op"],
+      "required": [
+        "key",
+        "type"
+      ],
       "additionalProperties": false
     },
-    "Task": {
-      "type": "object",
-      "properties": { "name": { "type": "string", "minLength": 1 }, "params": { "type": "object" } },
-      "required": ["name"],
-      "additionalProperties": false
-    },
-    "Transition": {
+    "StateConditionDoc": {
+      "description": "StateConditionDoc checks one blackboard key with the behavior tree condition vocabulary.",
       "type": "object",
       "properties": {
-        "on": { "type": "string", "enum": ["completed", "succeeded", "failed", "condition", "event"] },
-        "to": { "type": "string", "minLength": 1 },
-        "priority": { "type": "integer" },
-        "delay": { "type": "integer", "minimum": 0 },
-        "restart": { "type": "boolean" }
+        "key": {
+          "description": "Key is the blackboard key to check.",
+          "type": "string",
+          "minLength": 1
+        },
+        "op": {
+          "description": "Op is the comparison operator: eq, ne, lt, lte, gt, gte, set, or unset.",
+          "type": "string",
+          "enum": [
+            "eq",
+            "ne",
+            "lt",
+            "lte",
+            "gt",
+            "gte",
+            "set",
+            "unset"
+          ]
+        },
+        "value": {
+          "description": "Value is the comparison operand or a \"${param}\" reference (required for eq, ne, lt, lte, gt, gte; omitted for set and unset)."
+        },
+        "valueType": {
+          "description": "ValueType optionally specifies the blackboard type of Value (bool, int, float, string, vec2, vec3, or entity) when the key is not declared.",
+          "type": "string",
+          "enum": [
+            "bool",
+            "int",
+            "float",
+            "string",
+            "vec2",
+            "vec3",
+            "entity"
+          ]
+        }
       },
-      "required": ["on", "to"],
+      "required": [
+        "key",
+        "op"
+      ],
       "additionalProperties": false
     },
-    "State": {
+    "StateDoc": {
+      "description": "StateDoc is one state of a [StateTreeDoc]. Children keep file order, which breaks ties in selection and transitions.",
       "type": "object",
       "properties": {
-        "id": { "type": "string", "minLength": 1 },
-        "enter": { "type": "array", "items": { "$ref": "#/definitions/Condition" } },
-        "tasks": { "type": "array", "items": { "$ref": "#/definitions/Task" } },
-        "completeWhen": { "type": "string", "enum": ["any", "all"] },
-        "transitions": { "type": "array", "items": { "$ref": "#/definitions/Transition" } },
-        "children": { "type": "array", "items": { "$ref": "#/definitions/State" } }
+        "id": {
+          "description": "ID names the state; it is unique in the tree, has no \"/\", and is none of next, parent, succeed and fail.",
+          "type": "string",
+          "minLength": 1
+        },
+        "enter": {
+          "description": "Enter lists blackboard conditions that must all hold for the state to be entered.",
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/StateConditionDoc"
+          }
+        },
+        "select": {
+          "description": "Select picks how a state with children enters one: first (default), random or none. It is refused on a state without children.",
+          "type": "string",
+          "enum": [
+            "first",
+            "random",
+            "none"
+          ]
+        },
+        "tasks": {
+          "description": "Tasks are behavior tree actions, by registered name, that all tick while the state is active.",
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/StateTaskDoc"
+          }
+        },
+        "completeWhen": {
+          "description": "CompleteWhen decides when the tasks complete the state: all (default) or any. It is refused on a state without tasks.",
+          "type": "string",
+          "enum": [
+            "any",
+            "all"
+          ]
+        },
+        "transitions": {
+          "description": "Transitions leave the state; the highest priority wins, then the deepest state, then file order.",
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/StateTransitionDoc"
+          }
+        },
+        "children": {
+          "description": "Children are the nested states, in file order.",
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/StateDoc"
+          }
+        }
       },
-      "required": ["id"],
+      "required": [
+        "id"
+      ],
+      "additionalProperties": false
+    },
+    "StateTaskDoc": {
+      "description": "StateTaskDoc names a behavior tree action registered in BTBindings and its typed parameters.",
+      "type": "object",
+      "properties": {
+        "action": {
+          "description": "Action names the game-registered action factory, the same names behavior tree action nodes use.",
+          "type": "string",
+          "minLength": 1
+        },
+        "params": {
+          "description": "Params supplies typed parameters to the action.",
+          "type": "object",
+          "additionalProperties": {}
+        }
+      },
+      "required": [
+        "action"
+      ],
+      "additionalProperties": false
+    },
+    "StateTransitionDoc": {
+      "description": "StateTransitionDoc moves the tree to another state when its trigger fires.",
+      "type": "object",
+      "properties": {
+        "trigger": {
+          "description": "Trigger is what fires the transition: completed, succeeded, failed, condition, or event. The key is not \"on\", which YAML 1.1 readers take for the boolean true.",
+          "type": "string",
+          "enum": [
+            "completed",
+            "succeeded",
+            "failed",
+            "condition",
+            "event"
+          ]
+        },
+        "event": {
+          "description": "Event names the event that fires the transition; required for trigger: event and refused otherwise.",
+          "type": "string"
+        },
+        "conditions": {
+          "description": "Conditions are blackboard conditions that must all hold; required for trigger: condition and refused otherwise.",
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/StateConditionDoc"
+          }
+        },
+        "to": {
+          "description": "To is the target: a state id, a state path from the root such as combat/attack, or one of next, parent, succeed, and fail.",
+          "type": "string",
+          "minLength": 1
+        },
+        "priority": {
+          "description": "Priority orders transitions that fire in the same step; the highest wins.",
+          "type": "integer",
+          "minimum": -9223372036854776000,
+          "maximum": 9223372036854776000
+        },
+        "delay": {
+          "description": "Delay is the number of steps between the trigger and the transition; the transition is cancelled if its state exits first.",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9223372036854776000
+        },
+        "restart": {
+          "description": "Restart re-enters a target state that is already active instead of keeping its running tasks; refused for succeed and fail.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "trigger",
+        "to"
+      ],
       "additionalProperties": false
     }
   }
