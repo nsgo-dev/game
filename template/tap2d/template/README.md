@@ -7,7 +7,7 @@ Tap2D is a portrait one-touch endless game for phones, browsers and mini-game sh
 - Tap or click anywhere in the arena.
 - Press Space or Enter.
 - Press the south face button on a gamepad.
-- Select Retry after a run ends.
+- After a run ends, tap, press Space, Enter or the south button, or select Retry to start the next one.
 
 ## Files
 

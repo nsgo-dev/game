@@ -80,7 +80,12 @@ func (g *tapGame) saveBest() {
 	}
 }
 
+// tap scores a tap, or starts the next run once the current one is over, so a player on a keyboard or gamepad can retry without reaching for the Retry button.
 func (g *tapGame) tap() {
+	if g.run.GameOver {
+		g.reset()
+		return
+	}
 	if g.run.Tap() {
 		g.score.Set(g.run.Score)
 		if g.run.Score > g.best.Get() {

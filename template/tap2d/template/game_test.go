@@ -21,6 +21,17 @@ func TestTapScoresAndRetryStartsFreshRun(t *testing.T) {
 	app.Find("text:Score: 0")
 }
 
+func TestTapAfterGameOverStartsTheNextRun(t *testing.T) {
+	app := nsgotest.Start(t, Root)
+	app.Press("game-canvas")
+	app.Find("text:Score: 1")
+	app.Advance(5 * time.Second)
+	app.Press("game-canvas")
+	app.Find("text:Score: 0")
+	app.Press("game-canvas")
+	app.Find("text:Score: 1")
+}
+
 func TestRunDifficultyRampsAndRetryIsImmediate(t *testing.T) {
 	r := newRun(defaultDifficulty())
 	for range 5 {
