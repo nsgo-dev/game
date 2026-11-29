@@ -38,3 +38,9 @@ and wrapped mixed-direction lines are visually ordered after line breaking.
 The implementation adds the maintained UAX #29 dependency already present in
 the module graph. Bitmap rendering still draws individual available glyphs,
 so contextual shaping and presentation-form font baking require later work.
+
+## Amendment: tokens follow the bidi permutation, not the reordered text
+
+The first implementation reordered each line with `l10n.VisualOrder` and matched the result back to tokens by cluster text. That match is ambiguous when a line repeats a letter (the visually first copy took the logically first token's style and reveal index) and fails whenever `VisualOrder` changes the text, as it does by mirroring brackets or reversing the runes of a ZWJ sequence, in which case the line silently stayed in logical order. `pkg/l10n` now exports `VisualRuneOrder`, the logical rune index at each visual position from the same bidi pass as `VisualOrder`, and rich layout permutes tokens by it, takes each token's drawn rune from `VisualOrder` at its visual position (so mirrored brackets draw as `VisualOrder` does), keeps the tokens of one grapheme cluster together in logical order, and counts an inline icon as U+FFFC, a neutral.
+
+Exposing embedding levels per run, as #1420 proposes, was not chosen for this fix: the callers only need the order, and a permutation computed by `pkg/l10n` keeps the reversal rules in one place.
