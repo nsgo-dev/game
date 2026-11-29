@@ -12,7 +12,7 @@ Add `liveops.Account` with a small `SecretStore` adapter, session restoration, s
 
 ## Consequences
 
-Cloud clients can use `Account.Token` directly, and concurrent callers share one refresh request. Platform credential linking, conflict resolution, and automatic `core.Secrets` adapters remain follow-up work.
+Cloud clients can use `Account.Token` directly, and concurrent callers share one refresh request. `NewAccountForScope` adapts `core.Secrets`, and `Register`, `LinkEmail`, `LinkIdentity` and `Profile` use a token for the service's own audience; a linking conflict is an `*AccountConflict` naming the provider. Platform sign-in flows that produce the provider credential remain follow-up work. A refresh that returns after `SignOut` or a new sign-in is discarded, so it cannot restore the previous account.
 
 ## Alternatives considered
 

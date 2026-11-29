@@ -221,6 +221,10 @@ ACCOUNTS_POSTGRES_DSN=postgres://... accountsd serve -config accounts.yaml -key 
 
 `accounts.SessionDirectory` 在内存中按 `SessionPolicy` 管理设备会话：空闲过期（`IdleTTL`）与绝对过期（`AbsoluteTTL`），设置 `Rotate` 时每次 `Refresh` 都换发新密钥。旧密钥在 `Overlap` 内仍然有效，丢失刷新响应后重试的客户端仍能进入；其他任何密钥都会撤销会话并返回 `ErrSessionReuse`。`List` 按最近使用时间倒序返回账号的会话，`RevokeAll` 注销除一个之外的全部会话，`Sweep` 清除已过期的会话。服务的 `Store`、配置与 HTTP 路由尚未使用该目录：它们的会话仍然永不过期。
 
+## 游戏端客户端
+
+`liveops.NewAccount` 把长期会话保存在调用者提供的 `SecretStore` 中，启动时恢复，并由 `Token` 发放 `AccountOptions.Audience` 的短期令牌：令牌过期前刷新，并发调用者共用同一次请求。`NewAccountForScope` 适配 `core.Secrets`（平台钥匙串），除非设置了 `SecretsKey`，否则会话保存在 `session` 键下。`Register` 与 `SignInEmail` 会保存新会话；`LinkEmail`、`LinkIdentity` 和 `Profile` 使用服务自身受众的令牌调用服务，身份已属于另一个账号时 `LinkIdentity` 返回 `*AccountConflict`。`SignOut` 撤销会话并从钥匙串中删除它。服务不再接受会话时，`Token` 会登出并返回 `ErrSignedOut`。把 `Account.Token` 传给 `CloudClientOptions.Token` 或其他服务客户端即可。
+
 ## 公开资料
 
 `accounts.PublicDirectory` 保存显示在账号 ID 旁的公开字段。`Set` 使用 NFKC 与大小写折叠规范化用户名，执行 3–20 个字符的规则并原子占用名称。`Users` 可按账号 ID 或用户名批量查询，每个资料只返回一次并按账号 ID 排序，不返回邮箱或已绑定身份。可设置 `UsernameCooldown` 与 `NameFilter` 实现游戏策略，并用 `Now` 驱动确定性测试。该目录不依赖具体服务，可接入账号服务或数据库适配器。

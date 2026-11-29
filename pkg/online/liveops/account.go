@@ -15,6 +15,7 @@ import (
 	"github.com/nsgo-dev/nsgo/core"
 )
 
+// ErrSignedOut reports that the account has no session, or that the account service answered 401 because it no longer accepts the session or the credentials.
 var ErrSignedOut = errors.New("liveops: signed out")
 
 // SecretStore is the small keychain interface Account needs. core.Secrets can
@@ -116,9 +117,12 @@ func (a *Account) refresh(ctx context.Context, session string) (credentials, err
 		return credentials{}, err
 	}
 	a.mu.Lock()
-	a.accountID = out.Account
-	a.token = accounts.NewSecret(out.Token)
-	a.expires = out.Expires
+	// A SignOut or sign-in while the refresh was in flight replaced the session; its result must not bring back the old account.
+	if a.session.Reveal() == session {
+		a.accountID = out.Account
+		a.token = accounts.NewSecret(out.Token)
+		a.expires = out.Expires
+	}
 	a.mu.Unlock()
 	return out, nil
 }
@@ -241,7 +245,7 @@ func (a *Account) LinkEmail(ctx context.Context, email, password string) error {
 	return a.authedRequest(ctx, "/v1/link/email", map[string]string{"email": email, "password": password}, nil)
 }
 
-// LinkIdentity links a provider credential to the current account.
+// LinkIdentity links a provider credential to the current account. It returns an *AccountConflict when the identity already belongs to another account.
 func (a *Account) LinkIdentity(ctx context.Context, provider, credential string) error {
 	return a.authedRequest(ctx, "/v1/link/identity", map[string]string{"provider": provider, "credential": credential}, nil)
 }
@@ -291,6 +295,9 @@ func (a *Account) serviceToken(ctx context.Context) (string, error) {
 }
 func (a *Account) requestWithToken(ctx context.Context, path string, body, out any, token string) error {
 	base := strings.TrimRight(a.opts.URL, "/")
+	if base == "" {
+		return errors.New("liveops: account URL is empty")
+	}
 	data, err := json.Marshal(body)
 	if err != nil {
 		return err
@@ -311,8 +318,9 @@ func (a *Account) requestWithToken(ctx context.Context, path string, body, out a
 		return err
 	}
 	defer resp.Body.Close()
-	if resp.StatusCode == http.StatusConflict && strings.Contains(path, "identity") {
-		return &AccountConflict{}
+	if resp.StatusCode == http.StatusConflict && path == "/v1/link/identity" {
+		provider, _ := body.(map[string]string)
+		return &AccountConflict{Provider: provider["provider"]}
 	}
 	if resp.StatusCode == http.StatusUnauthorized {
 		return ErrSignedOut

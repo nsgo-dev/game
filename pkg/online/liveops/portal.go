@@ -11,9 +11,13 @@ import (
 // targets and in tests.
 type PortalProvider uint8
 
+// The supported portals.
 const (
+	// PortalNone is no portal: every Portal method does nothing.
 	PortalNone PortalProvider = iota
+	// PortalPoki is Poki.
 	PortalPoki
+	// PortalCrazyGames is CrazyGames.
 	PortalCrazyGames
 )
 
@@ -27,7 +31,7 @@ type PortalSDK interface {
 	RewardedBreak(context.Context) (bool, error)
 }
 
-// PortalHooks owns game-side state that must be suspended during an ad break.
+// PortalHooks owns game-side state that must be suspended during an ad break. Before a break Portal calls Pause, Mute and ResetInput, in that order; after it, whether the break succeeded, failed or timed out, Unmute and Resume. A nil hook is skipped.
 type PortalHooks struct {
 	Pause      func()
 	Resume     func()
@@ -36,7 +40,7 @@ type PortalHooks struct {
 	ResetInput func()
 }
 
-// Portal coordinates portal SDK calls with the game pause, audio and input lifecycle.
+// Portal coordinates portal SDK calls with the game pause, audio and input lifecycle. Provider and SDK select the portal; Timeout bounds each SDK call (10 seconds when zero), and the SDK must return once its context ends.
 type Portal struct {
 	Provider PortalProvider
 	SDK      PortalSDK
@@ -63,7 +67,7 @@ func (p *Portal) LoadingFinished(ctx context.Context) error {
 	return p.SDK.LoadingFinished(c)
 }
 
-// GameplayStart and GameplayStop mirror the game's active play state.
+// GameplayStart tells the web portal's SDK that gameplay has started; it does nothing without a portal.
 func (p *Portal) GameplayStart(ctx context.Context) error {
 	if p == nil || p.Provider == PortalNone || p.SDK == nil {
 		return nil
@@ -136,13 +140,21 @@ func (p *Portal) Rewarded(ctx context.Context) (bool, error) {
 	if err != nil {
 		return false, err
 	}
+	if err := c.Err(); err != nil {
+		// The SDK reported a grant after the break had already timed out or been canceled.
+		return false, err
+	}
 	return granted, nil
 }
 
+// ErrPortalTimeout is the error of a portal SDK call that ran past Portal.Timeout.
 var ErrPortalTimeout = context.DeadlineExceeded
 
 // Validate rejects an incomplete configured portal.
 func (p *Portal) Validate() error {
+	if p == nil {
+		return nil
+	}
 	if p.Provider != PortalNone && p.SDK == nil {
 		return errors.New("liveops: portal SDK is required")
 	}

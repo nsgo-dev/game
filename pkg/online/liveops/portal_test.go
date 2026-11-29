@@ -70,3 +70,18 @@ func TestPortalTimeoutRestoresAndDoesNotGrant(t *testing.T) {
 		t.Fatalf("restored=%d", restored)
 	}
 }
+
+type lateGrantPortal struct{ *fakePortal }
+
+func (lateGrantPortal) RewardedBreak(ctx context.Context) (bool, error) {
+	<-ctx.Done()
+	return true, nil
+}
+
+func TestPortalRewardedRefusesAGrantAfterTimeout(t *testing.T) {
+	p := Portal{Provider: PortalCrazyGames, SDK: lateGrantPortal{&fakePortal{}}, Timeout: time.Millisecond}
+	granted, err := p.Rewarded(context.Background())
+	if granted || !errors.Is(err, ErrPortalTimeout) {
+		t.Fatalf("Rewarded = %v, %v; want false, ErrPortalTimeout", granted, err)
+	}
+}
