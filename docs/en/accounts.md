@@ -196,9 +196,13 @@ func TestContract(t *testing.T) {
 | `POST /v1/password` | `{"oldPassword", "newPassword"}`, with an `accounts` bearer token | 204 |
 | `POST /v1/unlink/identity` | `{"provider"}`, with an `accounts` bearer token | 204 |
 | `GET /v1/me` | `accounts` bearer token | profile |
+| `GET /v1/me/export` | `accounts` bearer token | the account's data export |
+| `DELETE /v1/me` | `accounts` bearer token | 204 |
 | `GET /v1/keys` | | the key set as YAML |
 
 Credentials are `{"account", "session", "token", "expires", "created"}`, with status 201 when the account is new. A sign-in's token is for game servers; `refresh` with `audience` returns one for that audience instead. The bearer endpoints accept only a token for `accounts` and answer `invalid_token` to any other. Errors are `{"error": code}`: `invalid_credentials` and `invalid_token` 401, `guests_disabled` 403, `not_found` 404, `taken`, `already_linked` and `last_credential` 409, `request_too_large` 413, `bad_request`, `invalid_email`, `weak_password`, `unknown_provider` and `unknown_audience` 400, `unavailable` 503 when the request was cancelled or timed out (for example while waiting for a password hash slot under load), and `internal` 500. Request bodies are limited to 32 KiB and unknown fields are refused. For `allowedOrigins` the handler answers CORS preflight requests and allows `Authorization` and `Content-Type`; other origins receive no CORS headers. The handler does not limit request rates: run it behind TLS and a rate limiter.
+
+`GET /v1/me/export` returns the account's data as `{"account": {"id", "email", "created"}, "identities": [{"provider", "subject"}]}` (`accounts.Export`), without passwords, password hashes, session secrets or tokens. `DELETE /v1/me` permanently deletes the account with its email address, identities and sessions, so no device can refresh or sign in to it again; tokens already issued stay valid until they expire. Deleting the account does not erase the player's cloud saves or leaderboard scores: the deployment has to remove those from its other services before it offers full account erasure.
 
 ## accountsd
 

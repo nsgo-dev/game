@@ -137,6 +137,57 @@ func TestHTTPPasswordAndUnlinkIdentity(t *testing.T) {
 	}
 }
 
+func TestHTTPExportAndDeleteAccount(t *testing.T) {
+	f := newFixture(t, nil)
+	h := f.svc.Handler()
+	var c httpCreds
+	if code, _ := call(t, h, "POST", "/v1/register", "", `{"email":"ada@example.com","password":"correct horse battery"}`, &c); code != http.StatusCreated {
+		t.Fatalf("register = %d", code)
+	}
+	self := accountsToken(t, h, c.Session)
+	if code, _ := call(t, h, "POST", "/v1/link/identity", self, `{"provider":"gamecenter","credential":"gc-signature-device-1"}`, nil); code != http.StatusNoContent {
+		t.Fatalf("link identity = %d", code)
+	}
+	var raw map[string]any
+	code, _ := call(t, h, "GET", "/v1/me/export", self, "", &raw)
+	if code != http.StatusOK {
+		t.Fatalf("export = %d", code)
+	}
+	data, err := json.Marshal(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, leak := range []string{c.Session, self, "argon2id", "SecretHash"} {
+		if strings.Contains(string(data), leak) {
+			t.Fatalf("export contains %q: %s", leak, data)
+		}
+	}
+	var export accounts.Export
+	if err := json.Unmarshal(data, &export); err != nil {
+		t.Fatal(err)
+	}
+	if export.Account.ID != c.Account || export.Account.Email != "ada@example.com" || export.Account.Created.IsZero() || len(export.Identities) != 1 || export.Identities[0].Provider != "gamecenter" {
+		t.Fatalf("export = %s", data)
+	}
+	account, ok := raw["account"].(map[string]any)
+	if !ok || account["id"] != c.Account || account["email"] != "ada@example.com" {
+		t.Fatalf("export keys = %s", data)
+	}
+
+	if code, _ := call(t, h, "DELETE", "/v1/me", self, "", nil); code != http.StatusNoContent {
+		t.Fatalf("delete = %d", code)
+	}
+	if code, _ := call(t, h, "POST", "/v1/refresh", "", `{"session":"`+c.Session+`"}`, nil); code != http.StatusUnauthorized {
+		t.Fatalf("refresh after delete = %d, want 401", code)
+	}
+	if code, _ := call(t, h, "POST", "/v1/signin/email", "", `{"email":"ada@example.com","password":"correct horse battery"}`, nil); code != http.StatusUnauthorized {
+		t.Fatalf("sign in after delete = %d, want 401", code)
+	}
+	if code, _ := call(t, h, "GET", "/v1/me/export", self, "", nil); code != http.StatusNotFound {
+		t.Fatalf("export after delete = %d, want 404", code)
+	}
+}
+
 func TestHTTPErrors(t *testing.T) {
 	f := newFixture(t, nil)
 	h := f.svc.Handler()

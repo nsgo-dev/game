@@ -196,9 +196,13 @@ func TestContract(t *testing.T) {
 | `POST /v1/password` | `{"oldPassword", "newPassword"}`，带 `accounts` bearer 令牌 | 204 |
 | `POST /v1/unlink/identity` | `{"provider"}`，带 `accounts` bearer 令牌 | 204 |
 | `GET /v1/me` | `accounts` bearer 令牌 | 账号资料 |
+| `GET /v1/me/export` | `accounts` bearer 令牌 | 账号数据导出 |
+| `DELETE /v1/me` | `accounts` bearer 令牌 | 204 |
 | `GET /v1/keys` | | YAML 格式的密钥集 |
 
 凭据为 `{"account", "session", "token", "expires", "created"}`，新建账号时状态码为 201。登录返回的令牌给游戏服务器用；带 `audience` 的 `refresh` 则返回该受众的令牌。需要 bearer 令牌的接口只接受 `accounts` 令牌，其他令牌一律返回 `invalid_token`。错误为 `{"error": code}`：`invalid_credentials` 和 `invalid_token` 为 401，`guests_disabled` 为 403，`not_found` 为 404，`taken`、`already_linked` 和 `last_credential` 为 409，`request_too_large` 为 413，`bad_request`、`invalid_email`、`weak_password`、`unknown_provider` 和 `unknown_audience` 为 400，请求被取消或超时（例如高负载下等待密码哈希槽位）时 `unavailable` 为 503，`internal` 为 500。请求体限制为 32 KiB，未知字段会被拒绝。对 `allowedOrigins` 中的 origin，处理器会应答 CORS 预检请求并允许 `Authorization` 和 `Content-Type`；其他 origin 不会收到 CORS 响应头。处理器本身不限制请求速率：请放在 TLS 和限流器之后运行。
+
+`GET /v1/me/export` 以 `{"account": {"id", "email", "created"}, "identities": [{"provider", "subject"}]}`（`accounts.Export`）返回账号数据，不含密码、密码哈希、会话密钥或令牌。`DELETE /v1/me` 永久删除账号及其邮箱、身份和全部会话，此后任何设备都无法再刷新或登录该账号；已签发的令牌在过期前仍然有效。删除账号不会擦除玩家的云存档和排行榜成绩：部署方必须先在其他服务中删除这些数据，才能对外提供完整的账号删除。
 
 ## accountsd
 

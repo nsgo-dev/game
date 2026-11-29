@@ -32,19 +32,19 @@ var (
 // Account is one player's account.
 type Account struct {
 	// ID is the account's permanent random ID, the key of everything the game keeps for the player.
-	ID string
+	ID string `json:"id"`
 	// Email is the account's normalized email address, empty for none.
-	Email string
+	Email string `json:"email,omitempty"`
 	// Created is when the account was created, to the millisecond.
-	Created time.Time
+	Created time.Time `json:"created"`
 }
 
 // Identity is an account's identity at a provider, such as a Game Center player or a Steam user.
 type Identity struct {
 	// Provider names the provider, such as "gamecenter", "playgames", "steam" or "google".
-	Provider string
+	Provider string `json:"provider"`
 	// Subject is the provider's stable ID for the player.
-	Subject string
+	Subject string `json:"subject"`
 }
 
 // Session is one signed-in device. The store keeps only a hash of the session's secret.
