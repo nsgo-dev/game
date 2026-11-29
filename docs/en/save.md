@@ -41,8 +41,6 @@ Inspect and manage slots with `store.Exists(slot)`, `store.Slots()` (sorted slic
 
 Every slot is written inside a `{"version": N, "data": ...}` envelope. When your save schema evolves, bump `WithVersion(N)` and register one-step `Migration` functions (`v -> v+1`) with `WithMigration`, `WithMigrations`, or `RegisterMigration`:
 
-Use `WithSeal(SealOptions{Key: key, Bind: accountID})` when edits or copying a save between accounts should be detectable. The seal is an `hmac-sha256:` field over the version, data and binding while the rest of the JSON remains readable and diffable. `SealRefuse` returns `ErrTampered` (also matching `ErrCorrupt`, so the backup is tried); `SealReport` loads the data and calls `Report`. Legacy unsealed slots load once and acquire a seal when saved. The key must come from a per-install keychain or another secret kept outside the save file.
-
 ```go
 store := save.NewFileStore(cx.DataDir(),
 	save.WithVersion(2),
@@ -134,7 +132,7 @@ err := store.LoadChecked("slot1", &snap, func() error {
 })
 ```
 
-`save.DiagnosticError` converts load outcomes into stable codes for template UI, including non-recoverable future-version saves and recoverable corruption diagnostics.
+`save.DiagnosticError` converts load and save outcomes into stable codes for template UI: `ok`, `not_found`, `storage_full`, `future_version`, `missing_migration`, `tampered`, `corrupt` and `unknown`. `Recoverable` is false for `future_version` and `missing_migration`, which only another build of the game can read; `Message` is the raw error for a details view, not a headline.
 
 ## Player settings (`SettingsStore` & `AccessibilitySettings`)
 
@@ -219,4 +217,20 @@ Passing a fresh factory saves `g` to a temporary store, loads it into the fresh 
 
 ## Tamper-evident slots
 
-Pass `save.WithSeal(save.SealOptions{Key: key, Bind: accountID})` when creating a store to add an HMAC-SHA256 `seal` field to each envelope. Keep the key in a platform keychain or secret store, not beside the JSON file. `Bind` makes a save copied between accounts fail verification. A mismatch returns `ErrTampered` and follows the normal backup recovery path. Set `OnMismatch: save.SealReport` and `Report` when a game wants to load a mismatched copy for support telemetry.
+Pass `save.WithSeal(save.SealOptions{Key: key, Bind: accountID})` when creating a store to add a `seal` field to each envelope: `hmac-sha256:` over the version, the data and `Bind`, while the rest of the JSON stays readable and diffable. The header is not sealed. Keep the key in a platform keychain or secret store, not beside the JSON file. `Bind` makes a save copied between accounts fail verification. A mismatch, including a copy without a seal, returns `ErrTampered` (which also matches `ErrCorrupt`) and follows the normal backup recovery path. Set `OnMismatch: save.SealReport` and `Report` when a game wants to load a mismatched copy for support telemetry.
+
+When an update turns sealing on for saves written without it, set `AcceptUnsealed: true` so those saves still load; the next `Save` seals them. Turn it off again once players have saved with sealing, because while it is on, deleting the `seal` field is all an edit needs to load.
+
+The seal makes casual editing and copying detectable; it is not a defense against someone who reads the key out of the device or the game. Keep anything bought with money on a server.
+
+## Storage full
+
+Use `errors.Is(err, save.ErrStorageFull)` to show one “free space and try again” message across storage backends: `Save` and `SettingsStore.Save` wrap a `*core.StorageFullError` from `StorageBackend` and a full disk (`ENOSPC`, or `ERROR_DISK_FULL` on Windows) from `FileBackend` in it.
+
+## Unsaved progress on close
+
+`DirtyState` provides a deterministic close decision contract for templates: `Decide` returns `CloseAllow` for a clean state, `CloseSave` when there is unsaved progress and the game can save now, and `ClosePrompt` when it cannot.
+
+## Migration registries
+
+`MigrationRegistry` validates adjacent schema steps, plans a complete version range, and applies migrations in order while checking each result as valid JSON. Register content or save-shape migrations explicitly and keep the strict missing-step refusal.

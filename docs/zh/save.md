@@ -41,8 +41,6 @@ if err := store.Load("slot1", &p); errors.Is(err, save.ErrNotFound) {
 
 每个槽位都以 `{"version": N, "data": ...}` 信封格式写入。存档结构升级时，提高 `WithVersion(N)` 并通过 `WithMigration`、`WithMigrations` 或 `RegisterMigration` 注册逐级迁移函数（`v -> v+1`）：
 
-如果需要检测编辑存档或把存档复制到另一个账号，请使用 `WithSeal(SealOptions{Key: key, Bind: accountID})`。seal 是对版本号、数据和绑定值计算的 `hmac-sha256:` 字段，JSON 其余部分仍可读、可比较。`SealRefuse` 返回 `ErrTampered`（同时匹配 `ErrCorrupt`，因此会尝试备份）；`SealReport` 仍加载数据并调用 `Report`。没有 seal 的旧存档可以加载，在下次保存时获得 seal。密钥应来自每次安装独立的系统密钥链，或其他不与存档放在一起的秘密。
-
 ```go
 store := save.NewFileStore(cx.DataDir(),
 	save.WithVersion(2),
@@ -134,7 +132,7 @@ err := store.LoadChecked("slot1", &snap, func() error {
 })
 ```
 
-`save.DiagnosticError` 将加载结果转换为模板 UI 可用的稳定代码，包括不可恢复的未来版本存档和可恢复的损坏诊断。
+`save.DiagnosticError` 将加载和保存结果转换为模板 UI 可用的稳定代码：`ok`、`not_found`、`storage_full`、`future_version`、`missing_migration`、`tampered`、`corrupt` 和 `unknown`。`future_version` 和 `missing_migration` 只能由其他版本的游戏读取，其 `Recoverable` 为 false；`Message` 是供详情视图使用的原始错误，不应作为标题显示。
 
 ## 玩家设置（`SettingsStore` 与 `AccessibilitySettings`）
 
@@ -219,4 +217,20 @@ func TestSaveRoundTrip(t *testing.T) {
 
 ## 防篡改存档槽
 
-创建存储时传入 `save.WithSeal(save.SealOptions{Key: key, Bind: accountID})`，即可在每个存档封套加入 HMAC-SHA256 的 `seal` 字段。密钥应保存在系统钥匙串或 secret 存储中，不能和 JSON 文件放在一起。`Bind` 会让复制到其他账号的存档验证失败。验证不匹配时返回 `ErrTampered`，并沿用备份恢复流程。需要将不匹配副本载入并上报支持数据时，可设置 `OnMismatch: save.SealReport` 和 `Report`。
+创建存储时传入 `save.WithSeal(save.SealOptions{Key: key, Bind: accountID})`，即可在每个存档封套加入 `seal` 字段：对版本号、数据和 `Bind` 计算的 `hmac-sha256:`，JSON 其余部分仍可读、可比较。header 不在 seal 覆盖范围内。密钥应保存在系统钥匙串或 secret 存储中，不能和 JSON 文件放在一起。`Bind` 会让复制到其他账号的存档验证失败。验证不匹配（包括没有 seal 的副本）时返回 `ErrTampered`（同时匹配 `ErrCorrupt`），并沿用备份恢复流程。需要将不匹配副本载入并上报支持数据时，可设置 `OnMismatch: save.SealReport` 和 `Report`。
+
+如果某次更新为此前没有 seal 的存档开启 seal，请设置 `AcceptUnsealed: true`，让这些存档仍能加载；下一次 `Save` 会为它们加上 seal。玩家都用开启 seal 的版本保存过之后再关掉它，因为开启期间，只要删掉 `seal` 字段，编辑过的存档就能加载。
+
+seal 能让随手编辑和复制存档被发现，但挡不住从设备或游戏中读出密钥的人。用真钱购买的内容应由服务器保存。
+
+## 存储空间已满
+
+可用 `errors.Is(err, save.ErrStorageFull)` 在所有存储后端统一显示“释放空间后重试”的提示：`Save` 和 `SettingsStore.Save` 会把 `StorageBackend` 返回的 `*core.StorageFullError` 和 `FileBackend` 遇到的磁盘已满（`ENOSPC`，Windows 上为 `ERROR_DISK_FULL`）包装进它。
+
+## 关闭时的未保存进度
+
+`DirtyState` 为模板提供确定性的退出决策契约：`Decide` 在没有未保存进度时返回 `CloseAllow`，有未保存进度且游戏此时能保存时返回 `CloseSave`，不能保存时返回 `ClosePrompt`。
+
+## 迁移注册表
+
+`MigrationRegistry` 会校验相邻的 Schema 步骤，为完整版本范围生成计划，并按顺序执行迁移，同时检查每一步结果是否为有效 JSON。请显式注册内容或存档结构迁移，并保留缺少步骤时的严格拒绝行为。
