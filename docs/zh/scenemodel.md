@@ -77,6 +77,8 @@ if err != nil {
 
 模型以绑定姿势绘制，并应用网格的默认变形权重。三角形带和三角形扇会展开成三角形列表，没有法线的图元按 glTF 的规定做平直着色，基础色纹理的 UV 集和 `KHR_texture_transform` 会应用到 UV 上。蒙皮、相机、灯光、动画、顶点颜色、点和线不会被使用。
 
+glTF 材质的所有贴图都保留在部件的 `Material` 中：`BaseColorTexture`、`MetallicRoughnessTexture`、带 `NormalScale` 的 `NormalTexture`、带 `OcclusionStrength` 的 `OcclusionTexture` 以及 `EmissiveTexture`，每个都是共享的 `*Texture`（基础色和自发光为 sRGB，其余为线性数据）。`Renderer` 目前只采样基础色贴图；游戏自己的渲染器可以直接上传其余贴图，无需重新解析模型。网格 UV 只应用基础色贴图的 UV 集和变换。
+
 ## 绘制
 
 `Built.AppendDrawItems` 为每个可见且启用的节点的每个部件追加一个 `render3d.DrawItem`，带有节点的世界矩阵、部件的世界包围盒，以及它的网格、材质和管线 ID，供游戏自己的 `render3d.Queue` 使用。`Built.Part` 把条目的 ID 映射回它的 drawable 和部件。

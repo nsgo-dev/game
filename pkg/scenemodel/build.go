@@ -30,14 +30,19 @@ type Material struct {
 	// Emissive is the linear RGB light the surface gives off, its glTF emissive strength included.
 	Emissive math3d.Vec3
 	// BaseColorTexture is the sRGB base color image, or nil for none.
-	BaseColorTexture         *Texture
+	BaseColorTexture *Texture
+	// MetallicRoughnessTexture is the glTF metallic-roughness image, roughness in green and metalness in blue, multiplied by Roughness and Metallic, or nil for none. Renderer does not sample it yet.
 	MetallicRoughnessTexture *Texture
-	NormalTexture            *Texture
-	OcclusionTexture         *Texture
-	EmissiveTexture          *Texture
-	NormalScale              float32
-	OcclusionStrength        float32
-	VertexColors             bool
+	// NormalTexture is the tangent-space normal map, or nil for none. Renderer does not sample it yet.
+	NormalTexture *Texture
+	// OcclusionTexture is the ambient occlusion image, occlusion in red, or nil for none. Renderer does not sample it yet.
+	OcclusionTexture *Texture
+	// EmissiveTexture is the sRGB emissive image, multiplied by Emissive, or nil for none. Renderer does not sample it yet.
+	EmissiveTexture *Texture
+	// NormalScale scales the normal map's X and Y, as glTF's normalTexture.scale; it is 0 when NormalTexture is nil.
+	NormalScale float32
+	// OcclusionStrength blends the occlusion map in from 0 (none) to 1 (full), as glTF's occlusionTexture.strength; it is 0 when OcclusionTexture is nil.
+	OcclusionStrength float32
 	// AlphaMode says how the base color's alpha is used: ignored, a cutout at AlphaCutoff, or blended over what is behind.
 	AlphaMode render3d.AlphaMode
 	// AlphaCutoff is the alpha below which a render3d.AlphaMask surface is discarded.
@@ -50,7 +55,7 @@ type Material struct {
 type Texture struct {
 	// Name says where the image came from, such as "models/crate.glb image 0" or "textures/stone.png", for debug labels.
 	Name string
-	// Image is the decoded image, whose color is sRGB.
+	// Image is the decoded image: sRGB color for a base color or emissive texture, linear data for a metallic-roughness, normal or occlusion texture.
 	Image image.Image
 	// Sampler is how the image is filtered and wrapped: the glTF texture's sampler, or linear filtering with repeat wrapping for a material file's texture.
 	Sampler render3d.SamplerOptions
@@ -868,27 +873,27 @@ func (g *gltfObject) gltfMaterial(mi int) (Material, uint32, error) {
 		if gm.MetallicRoughnessTexture != nil {
 			m.MetallicRoughnessTexture, err = g.gltfTexture(gm.MetallicRoughnessTexture.TextureIndex)
 			if err != nil {
-				return Material{}, 0, err
+				return Material{}, 0, fmt.Errorf("material %d (%q) metallic-roughness texture: %w", mi, gm.Name, err)
 			}
 		}
 		if gm.NormalTexture != nil {
 			m.NormalTexture, err = g.gltfTexture(gm.NormalTexture.TextureIndex)
 			if err != nil {
-				return Material{}, 0, err
+				return Material{}, 0, fmt.Errorf("material %d (%q) normal texture: %w", mi, gm.Name, err)
 			}
 			m.NormalScale = gm.NormalTexture.Scale
 		}
 		if gm.OcclusionTexture != nil {
 			m.OcclusionTexture, err = g.gltfTexture(gm.OcclusionTexture.TextureIndex)
 			if err != nil {
-				return Material{}, 0, err
+				return Material{}, 0, fmt.Errorf("material %d (%q) occlusion texture: %w", mi, gm.Name, err)
 			}
 			m.OcclusionStrength = gm.OcclusionTexture.Strength
 		}
 		if gm.EmissiveTexture != nil {
 			m.EmissiveTexture, err = g.gltfTexture(gm.EmissiveTexture.TextureIndex)
 			if err != nil {
-				return Material{}, 0, err
+				return Material{}, 0, fmt.Errorf("material %d (%q) emissive texture: %w", mi, gm.Name, err)
 			}
 		}
 	}

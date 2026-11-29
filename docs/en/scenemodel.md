@@ -77,6 +77,8 @@ The result, a `Built`, holds the layer and object nodes (`Layers`, `Objects`), a
 
 A model draws in its bind pose with its meshes' default morph weights applied. Triangle strips and fans are unrolled into lists, a primitive without normals is flat-shaded as glTF says, and the base color texture's UV set and `KHR_texture_transform` are applied to the UVs. Skins, cameras, lights, animations, vertex colors, points and lines are not used.
 
+A glTF material keeps all its maps in the part's `Material`: `BaseColorTexture`, `MetallicRoughnessTexture`, `NormalTexture` with `NormalScale`, `OcclusionTexture` with `OcclusionStrength`, and `EmissiveTexture`, each a shared `*Texture` (base color and emissive are sRGB, the others linear data). `Renderer` samples only the base color texture so far; a game's own renderer can upload the other maps without parsing the model again. Only the base color texture's UV set and transform are applied to the mesh's UVs.
+
 ## Drawing
 
 `Built.AppendDrawItems` appends a `render3d.DrawItem` for every part of every visible, enabled node, with the node's world matrix, the part's world bounds and its mesh, material and pipeline IDs, for a game's own `render3d.Queue`. `Built.Part` maps an item's ID back to its drawable and part.
