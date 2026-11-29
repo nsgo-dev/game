@@ -328,4 +328,4 @@ func TestLoopSimulation(t *testing.T) {
 
 ### Fixed-step interpolation
 
-Physics bodies and tilemap cameras expose `BeginStep`, `ResetInterpolation`, and interpolation accessors for rendering between fixed updates without changing simulation state.
+`tilemap.Camera` keeps its previous fixed-step pose: call `BeginStep` before each `Update` that moves it, `ResetInterpolation` after a teleport or a cut, and `InterpolatedPose(alpha)` in `Draw` for the position and rotation to draw (rotation turns along the shortest arc; `Zoom` is not interpolated). It never changes the camera, so simulation state stays the same. Physics bodies and scene objects keep no previous pose yet; interpolate them by hand as in [Interpolating with alpha](#interpolating-with-alpha).

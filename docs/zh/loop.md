@@ -328,4 +328,4 @@ func TestLoopSimulation(t *testing.T) {
 
 ### 固定步长插值
 
-物理体和 tilemap 相机会提供 `BeginStep`、`ResetInterpolation` 以及固定步之间的插值访问器，渲染平滑不会改变模拟状态。
+`tilemap.Camera` 会保留上一个固定步的姿态：在每次移动相机的 `Update` 之前调用 `BeginStep`，瞬移或切镜后调用 `ResetInterpolation`，在 `Draw` 中用 `InterpolatedPose(alpha)` 取得要绘制的位置和旋转（旋转沿最短弧插值；`Zoom` 不参与插值）。它不会修改相机，因此模拟状态保持不变。物理体和场景对象目前还不保留上一姿态，需要像[用 alpha 做插值](#用-alpha-做插值)那样手动插值。

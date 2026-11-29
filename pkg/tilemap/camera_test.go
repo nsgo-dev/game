@@ -398,3 +398,34 @@ func TestCameraParallaxScalesPositionAndShake(t *testing.T) {
 		t.Fatalf("nil Camera.Parallax = %+v, want zero Camera", got)
 	}
 }
+
+func TestCameraInterpolatedPose(t *testing.T) {
+	c := &tilemap.Camera{X: 1, Y: 2, Rotation: 0.5}
+	if x, y, r := c.InterpolatedPose(0.5); x != 1 || y != 2 || r != 0.5 {
+		t.Fatalf("pose before BeginStep = %v, %v, %v, want the current pose", x, y, r)
+	}
+	c.BeginStep()
+	c.X, c.Y = 11, -8
+	for _, tc := range []struct{ alpha, x, y float32 }{{-1, 1, 2}, {0, 1, 2}, {0.5, 6, -3}, {1, 11, -8}, {2, 11, -8}} {
+		if x, y, _ := c.InterpolatedPose(tc.alpha); x != tc.x || y != tc.y {
+			t.Errorf("alpha %v: position = %v, %v, want %v, %v", tc.alpha, x, y, tc.x, tc.y)
+		}
+	}
+	if c.X != 11 || c.Y != -8 {
+		t.Fatalf("InterpolatedPose changed the camera to %v, %v", c.X, c.Y)
+	}
+
+	// Turning from just below +π to just above -π is a small step across the wrap, not a turn of almost 2π.
+	c.Rotation = math.Pi - 0.1
+	c.BeginStep()
+	c.Rotation = -math.Pi + 0.1
+	_, _, r := c.InterpolatedPose(0.5)
+	if d := math.Remainder(float64(r)-math.Pi, 2*math.Pi); math.Abs(d) > 1e-5 {
+		t.Fatalf("rotation halfway across the wrap = %v, want ±π", r)
+	}
+
+	c.ResetInterpolation()
+	if x, y, r := c.InterpolatedPose(0); x != c.X || y != c.Y || r != c.Rotation {
+		t.Fatalf("pose after ResetInterpolation = %v, %v, %v, want the current pose", x, y, r)
+	}
+}

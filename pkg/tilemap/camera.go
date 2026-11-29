@@ -35,7 +35,7 @@ type Camera struct {
 	shakeRNG       *rand.Rand
 }
 
-// BeginStep records the camera pose before a fixed-step update.
+// BeginStep records the camera's X, Y and Rotation as the previous pose; call it before each fixed-step update that moves the camera.
 func (c *Camera) BeginStep() {
 	if c != nil {
 		c.prevX, c.prevY, c.prevRotation = c.X, c.Y, c.Rotation
@@ -43,10 +43,10 @@ func (c *Camera) BeginStep() {
 	}
 }
 
-// ResetInterpolation snaps interpolation to the current pose.
+// ResetInterpolation makes the current pose the previous one too, so InterpolatedPose returns it at every alpha; call it after a teleport or a cut.
 func (c *Camera) ResetInterpolation() { c.BeginStep() }
 
-// InterpolatedPose returns the camera pose between fixed steps.
+// InterpolatedPose returns the X, Y and Rotation to draw at alpha (clamped to [0, 1]) between the pose recorded by the last BeginStep and the current one, turning along the shortest arc. Before the first BeginStep it returns the current pose. It does not change the camera; Zoom is not interpolated.
 func (c *Camera) InterpolatedPose(a float32) (float32, float32, float32) {
 	if c == nil {
 		return 0, 0, 0
@@ -60,7 +60,8 @@ func (c *Camera) InterpolatedPose(a float32) (float32, float32, float32) {
 	if a > 1 {
 		a = 1
 	}
-	return c.prevX + (c.X-c.prevX)*a, c.prevY + (c.Y-c.prevY)*a, c.prevRotation + (c.Rotation-c.prevRotation)*a
+	turn := float32(math.Remainder(float64(c.Rotation-c.prevRotation), 2*math.Pi))
+	return c.prevX + (c.X-c.prevX)*a, c.prevY + (c.Y-c.prevY)*a, c.prevRotation + turn*a
 }
 
 func (c *Camera) zoom() float64 {

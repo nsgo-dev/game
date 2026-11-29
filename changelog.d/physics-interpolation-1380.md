@@ -1,3 +1,3 @@
 ### Added
 
-- Physics rigid bodies and tilemap cameras expose fixed-step interpolation helpers (#1380).
+- `game/tilemap`: `Camera.BeginStep`, `ResetInterpolation` and `InterpolatedPose` interpolate the camera between fixed steps (#1380).
