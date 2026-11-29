@@ -149,4 +149,4 @@ if err := animclip.Connect(sm, sig, "knight"); err != nil {
 
 `animclip.Connect` 会将 `sm` 绑定到 `sig`（`sig.BindAnimator`），使 `animator.setState` 和 `animator.trigger` 处理器能够驱动它，并在触发状态切换或片段事件时与 `OnTransition` / `OnEvent` 回调一起通过 `sig` 发出 `animator.stateChanged` 与 `animator.clipEvent`。`NewAnimator` 也会将 `sm` 注册到 `built`（`BuiltScene.SetAnimator`，实现了 `sceneformat.AnimatorProvider`），因此将 `built` 作为上下文传入 `sceneformat.Connect` 时，即使尚未调用 `animclip.Connect`，`animator.setState` 和 `animator.trigger` 处理器也能直接驱动该状态机。
 
-状态机资源现在会保存 blend-space 样本以及过渡的 `switch`、`xfade` 与 `priority` 字段，供后续交叉淡化和 travel 播放使用。校验要求每个状态必须在 `clip`、`blend2d` 或 `states` 中选择一个；blend-space 轴必须引用已声明的 `float` 参数，样本坐标和 clip 必须有效；`switch` 必须为 `immediate`、`sync` 或 `atEnd`，`xfade` 必须为有限的非负数。在交叉淡化、travel 和嵌套状态机播放实现前，这些字段只作为元数据保存。
+状态机资源现在会保存 blend-space 样本以及过渡的 `switch`、`xfade` 与 `priority` 字段，供后续交叉淡化和 travel 播放使用。校验要求每个状态必须在 `clip`、`blend2d` 或 `states` 中选择一个；blend-space 轴必须引用已声明的 `float` 参数，样本坐标和 clip 必须有效；`switch` 必须为 `immediate`、`sync` 或 `atEnd`，`xfade` 必须为有限的非负数。在交叉淡化、travel 和嵌套状态机播放实现前，这些字段只作为元数据保存。在此之前，`NewStateMachine` 会拒绝含有 `blend2d` 或嵌套状态的文档并指出是哪个状态，而不是在解析空 clip 时失败。

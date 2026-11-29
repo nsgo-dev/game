@@ -41,3 +41,14 @@ func TestAdvancedStateFieldsValidation(t *testing.T) {
 		})
 	}
 }
+
+func TestNewStateMachineRefusesMetadataOnlyStates(t *testing.T) {
+	d, err := animclip.ParseStateMachine([]byte("version: 1\nentry: idle\nparameters: [{name: axis, type: float}]\nstates:\n  - {name: idle, clip: idle}\n  - {name: walk, blend2d: {x: axis, y: axis, samples: [{x: 0, y: 0, clip: walk}]}}\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = animclip.NewStateMachine(d, nil, nil, nil)
+	if err == nil || !strings.Contains(err.Error(), `state "walk" is a blend2d or nested state`) {
+		t.Fatalf("NewStateMachine error = %v, want one naming the blend2d state", err)
+	}
+}

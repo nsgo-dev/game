@@ -123,10 +123,15 @@ type StateMachine struct {
 	pendingTriggers map[string]bool
 }
 
-// NewStateMachine validates doc, resolves every state's clip through clips, builds a Player for each state bound via bind, and starts at doc.Entry (playing and posed at time 0).
+// NewStateMachine validates doc, resolves every state's clip through clips, builds a Player for each state bound via bind, and starts at doc.Entry (playing and posed at time 0). It refuses a document with a blend2d or nested state, which it cannot play yet.
 func NewStateMachine(doc *StateMachineDoc, clips ClipResolver, reg *sceneformat.ComponentRegistry, bind Binder) (*StateMachine, error) {
 	if err := ValidateStateMachine(doc); err != nil {
 		return nil, err
+	}
+	for _, st := range doc.States {
+		if st.Blend2D != nil || st.Nested != "" {
+			return nil, fmt.Errorf("animclip: state %q is a blend2d or nested state, which StateMachine does not play yet; give it a clip", st.Name)
+		}
 	}
 	if clips == nil {
 		return nil, errors.New("animclip: nil clip resolver")
