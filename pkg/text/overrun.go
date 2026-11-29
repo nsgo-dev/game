@@ -6,32 +6,44 @@ import "strings"
 type Overrun uint8
 
 const (
+	// OverrunClip cuts the text at the limit without adding an ellipsis.
 	OverrunClip Overrun = iota
+	// OverrunEllipsis cuts the text one rune before the limit and appends "…".
 	OverrunEllipsis
+	// OverrunWordEllipsis cuts the text at the last space or tab that leaves room for "…" and appends it, falling back to OverrunEllipsis when the first word alone overruns.
 	OverrunWordEllipsis
 )
 
-// Ellipsize truncates text to max runes, preserving a suffix ellipsis when requested.
+// Ellipsize truncates text to at most max runes according to mode; text that already fits is returned unchanged.
 func Ellipsize(s string, max int, mode Overrun) string {
 	if max <= 0 {
 		return ""
 	}
 	r := []rune(s)
-	if len(r) <= max || mode == OverrunClip {
-		return string(r)
+	if len(r) <= max {
+		return s
 	}
-	if mode == OverrunWordEllipsis {
-		if i := strings.LastIndexAny(string(r[:max]), " \t"); i > 0 {
-			r = r[:len([]rune(string(r[:max])[:i]))]
-		}
+	if mode == OverrunClip {
+		return string(r[:max])
 	}
-	if max <= 1 {
+	if max == 1 {
 		return "…"
 	}
-	return string(r[:max-1]) + "…"
+	keep := max - 1
+	if mode == OverrunWordEllipsis {
+		for i := keep; i > 0; i-- {
+			if r[i] == ' ' || r[i] == '\t' {
+				if word := strings.TrimRight(string(r[:i]), " \t"); word != "" {
+					return word + "…"
+				}
+				break
+			}
+		}
+	}
+	return string(r[:keep]) + "…"
 }
 
-// BreakLines splits text at Unicode whitespace and CJK rune boundaries to fit max runes per line.
+// BreakLines splits text into lines of at most max runes, breaking at the last space or tab that fits and otherwise between runes, so CJK text without spaces is split rune by rune.
 func BreakLines(s string, max int) []string {
 	if max <= 0 {
 		return nil
