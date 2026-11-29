@@ -1373,7 +1373,7 @@ func (s *SettingsStore[T]) Save(value T) error {
 		return fmt.Errorf("save: encode %q: %w", settingsKey, err)
 	}
 	if err := s.backend.write(payload); err != nil {
-		return err
+		return normalizeStorageFull(err)
 	}
 	s.notify()
 	return nil
