@@ -44,7 +44,7 @@ func DiagnosticsFileName(now time.Time) string {
 	return "nsgo-game-editor-diagnostics-" + now.UTC().Format("20060102T150405Z") + ".zip"
 }
 
-// DiagnosticsRedactor returns the redactor the editor applies to its diagnostics: the user's home directory, the open project's root and the editor's data directory become placeholders, and the built-in agent's API key, when the editor's secret store or first-run screen holds one, is masked as an exact value.
+// DiagnosticsRedactor returns the redactor the editor applies to its diagnostics: the user's home directory, the open project's root and the editor's data directory become placeholders, and the built-in agent's API key, when the first-run screen, the editor's secret store or an explicitly set Keychain holds one, is masked as an exact value.
 func (e *Editor) DiagnosticsRedactor() diaglog.Redactor {
 	var r diaglog.Redactor
 	if e.ProjectPath != "" {
@@ -61,6 +61,10 @@ func (e *Editor) DiagnosticsRedactor() diaglog.Redactor {
 	}
 	if store := e.agentSecretsStore(); store != nil {
 		if key, ok, err := store.Get(AgentAPIKeySecretAccount); err == nil && ok && strings.TrimSpace(key) != "" {
+			r.Secrets = append(r.Secrets, strings.TrimSpace(key))
+		}
+	} else if e.Keychain != nil {
+		if key, err := e.Keychain.Get(AgentKeychainServiceName, DefaultAgentAPIKeyAccount); err == nil && strings.TrimSpace(key) != "" {
 			r.Secrets = append(r.Secrets, strings.TrimSpace(key))
 		}
 	}

@@ -369,6 +369,7 @@ func (e *Editor) ApplicationMenu() []desktop.MenuItem {
 			sep,
 			cmdItem(CmdShortcutsSheet, e.T("menu.shortcutsSheet"), false),
 			sep,
+			cmdItem(CmdExportDiagnostics, e.T("menu.exportDiagnostics"), false),
 			cmdItem(CmdCheckForUpdates, e.T("menu.checkForUpdates"), false),
 		},
 	}

@@ -2654,6 +2654,7 @@ strings:
   menu.environmentPanel: 场景环境
   menu.eraseTile: 擦除瓦片
   menu.export: 导出与发布…
+  menu.exportDiagnostics: 导出诊断…
   menu.file: 文件
   menu.fillTile: 填充瓦片
   menu.findUsages: 查找用法

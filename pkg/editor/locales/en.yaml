@@ -1702,7 +1702,7 @@ strings:
   datatable.title: Data Table
   datatable.untitled: Untitled
   diagnostics.exportFailed: 'Diagnostics export failed: {error}'
-  diagnostics.exported: 'Saved diagnostics to {path}'
+  diagnostics.exported: Saved diagnostics to {path}
   dialog.cancel: Cancel
   dialog.create: Create
   dialog.discard: Discard
@@ -2654,6 +2654,7 @@ strings:
   menu.environmentPanel: Scene Environment
   menu.eraseTile: Erase Tile
   menu.export: Export & Release...
+  menu.exportDiagnostics: Export Diagnostics...
   menu.file: File
   menu.fillTile: Fill Tile
   menu.findUsages: Find Usages
