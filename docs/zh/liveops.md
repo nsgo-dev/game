@@ -81,6 +81,22 @@ _ = analytics.SetConsent(liveops.ConsentGranted)
 analytics.Track("level_complete", map[string]any{"level": 1})
 ```
 
+### 持久化分析批次
+
+`liveops.NewBatchProvider` 在发送前将分析事件写入有大小上限的 JSON Lines 队列。`Flush` 把队列交给调用者提供的 sink，只有成功后才清空。sink 失败时文件保留以便重试，撤销同意时可调用 `Purge` 删除排队事件。
+
+### 加载漏斗
+
+`liveops.LoadFunnel` 记录命名的启动阶段，并在首个可游玩阶段完成时发送一次经过同意门控、包含阶段时长的 `load` 事件。
+
+### 按用途管理同意
+
+`liveops.Consent` 分别为分析、崩溃诊断、个性化和营销保存带版本的记录。每条记录包含选择、隐私政策版本、时间和来源。`OptIn` 在明确同意前安全关闭，`OptOut` 在玩家拒绝前允许该用途。隐私政策版本变化会让 `RequiresPrompt` 返回 true。
+
+### 年龄门与儿童模式
+
+`liveops.NewAgeGate` 通过调用者提供的文本存储适配器，只保存年龄段和回答时间。未回答或损坏的记录按儿童模式安全关闭。游戏可以使用 `AgeGate.ChildMode()`，在家长门通过前禁用分析、个性化优惠和外链。
+
 ## 云存档
 
 `CloudSync` 定义了与服务商无关的存档槽位接口（`Load`、`Save`、`Delete`、`List`，以及 `ErrSlotNotFound`、`ErrCloudUnavailable`、`ErrCloudConflict`、`ErrSlotTooLarge` 和 `ErrTooManySlots` 哨兵错误）。`ConditionalCloudSync` 增加了 `SaveIf` 和 `DeleteIf`，它们只在槽位仍保存着调用方读到的负载（以 `PayloadHash` 标识）时才写入。

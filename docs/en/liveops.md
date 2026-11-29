@@ -81,6 +81,22 @@ _ = analytics.SetConsent(liveops.ConsentGranted)
 analytics.Track("level_complete", map[string]any{"level": 1})
 ```
 
+### Durable analytics batches
+
+`liveops.NewBatchProvider` writes analytics events as bounded JSON Lines before delivery. `Flush` passes the queue to a caller-supplied sink and clears it only after success. Failed sinks leave the file intact for retry, and `Purge` removes queued events when consent is revoked.
+
+### Load funnel
+
+`liveops.LoadFunnel` records named startup stages and emits one consent-gated `load` event with stage durations when the first playable stage finishes.
+
+### Purpose-based consent
+
+`liveops.Consent` stores a versioned record independently for analytics, crash diagnostics, personalization and marketing. Each record has a choice, policy version, timestamp and source. `OptIn` fails closed until an explicit grant. `OptOut` allows a purpose until the player denies it. A policy-version change makes `RequiresPrompt` true.
+
+### Age gate and child mode
+
+`liveops.NewAgeGate` stores only an age band and the time the question was answered through a caller-supplied text storage adapter. An unanswered or corrupt record fails closed as child mode. Games can use `AgeGate.ChildMode()` to disable analytics, personalized offers and links until a parental gate succeeds.
+
 ## Cloud saves
 
 `CloudSync` defines the provider-agnostic slot interface (`Load`, `Save`, `Delete`, `List`, with sentinel errors `ErrSlotNotFound`, `ErrCloudUnavailable`, `ErrCloudConflict`, `ErrSlotTooLarge` and `ErrTooManySlots`). `ConditionalCloudSync` adds `SaveIf` and `DeleteIf`, which write only while the slot still holds the payload the caller read, identified by `PayloadHash`.
