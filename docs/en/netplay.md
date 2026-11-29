@@ -199,6 +199,8 @@ _ = cli.Reconnect() // cli.Resumed() reports whether it kept its ID
 - On `UDPTransport`, `AddPeerKey(id, addr, key)` protects direct peer-to-peer datagrams with a 32-byte pre-shared key using the same 26-byte ChaCha20-Poly1305 framing, replay window, reflection protection and sequence-wrap refusal (re-registering with a fresh key rekeys the peer); plaintext datagrams claiming a keyed peer's ID are dropped. Plain `AddPeer` remains unauthenticated and unencrypted for trusted LAN use and tests.
 - The WebSocket handshake (version 1) is not encrypted at the application layer, so use `wss://` (`ListenWebSocketTLS` / `ListenWebSocketTLSFiles`) in production.
 
+`ReconnectSupervisor.Run(ctx, connect)` retries a connection function with bounded exponential backoff: it calls `connect` up to `MaxAttempts` times (5 when zero), waiting `BaseDelay` (250 ms when zero) doubled per failure, at most 32 times `BaseDelay`, plus up to one `BaseDelay` of jitter. It returns nil once `connect` succeeds, `ctx.Err()` when the context ends during a wait, and the last `connect` error, wrapped, when the attempts run out; every `Run` starts counting from zero. `Run` blocks, so call it from its own goroutine to keep the game loop stepping, and read `State` and `Attempts` only after it returns.
+
 ## Server-authoritative delta replication
 
 Use `ServerWorld` and `ClientWorld` for action, co-op, or arena games where the server owns authoritative entity state. `ServerWorld.Step(tick)` tracks per-peer acknowledged snapshots and sends compact field-level deltas (falling back to full snapshots when needed):

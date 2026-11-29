@@ -3,6 +3,7 @@ package netplay
 import (
 	"context"
 	"errors"
+	"fmt"
 	"math/rand/v2"
 	"time"
 )
@@ -22,8 +23,7 @@ const (
 	StateFailed
 )
 
-// ReconnectSupervisor retries a connection function off the caller's loop
-// according to MaxAttempts and BaseDelay.
+// ReconnectSupervisor retries a connection function with bounded exponential backoff according to MaxAttempts and BaseDelay. Run blocks, so call it from its own goroutine to keep the game loop stepping; State and Attempts are written by Run without synchronization, so read them only after Run returns.
 type ReconnectSupervisor struct {
 	// MaxAttempts is the number of calls to connect, five when zero or negative.
 	MaxAttempts int
@@ -35,8 +35,7 @@ type ReconnectSupervisor struct {
 	Attempts int
 }
 
-// Run calls connect until it succeeds, the context ends or MaxAttempts is
-// reached. Delays use capped exponential backoff with jitter.
+// Run calls connect until it succeeds, the context ends or MaxAttempts calls have failed, waiting a capped exponential backoff with jitter between failures. Each Run counts attempts from zero. It returns nil after a successful connect, ctx.Err() when the context ends first, and the last connect error, wrapped, when every attempt failed.
 func (s *ReconnectSupervisor) Run(ctx context.Context, connect func(context.Context) error) error {
 	if s == nil || connect == nil {
 		if connect == nil {
@@ -50,9 +49,15 @@ func (s *ReconnectSupervisor) Run(ctx context.Context, connect func(context.Cont
 	if s.BaseDelay <= 0 {
 		s.BaseDelay = 250 * time.Millisecond
 	}
+	s.Attempts = 0
+	var last error
 	for s.Attempts < s.MaxAttempts {
+		if err := ctx.Err(); err != nil {
+			s.State = StateFailed
+			return err
+		}
 		s.Attempts++
-		if err := connect(ctx); err == nil {
+		if last = connect(ctx); last == nil {
 			s.State = StateConnected
 			return nil
 		}
@@ -62,15 +67,17 @@ func (s *ReconnectSupervisor) Run(ctx context.Context, connect func(context.Cont
 		s.State = StateReconnecting
 		d := s.BaseDelay * time.Duration(1<<minInt(s.Attempts-1, 5))
 		d += time.Duration(rand.Float64() * float64(s.BaseDelay))
+		timer := time.NewTimer(d)
 		select {
 		case <-ctx.Done():
+			timer.Stop()
 			s.State = StateFailed
 			return ctx.Err()
-		case <-time.After(d):
+		case <-timer.C:
 		}
 	}
 	s.State = StateFailed
-	return context.DeadlineExceeded
+	return fmt.Errorf("netplay: reconnect gave up after %d attempts: %w", s.Attempts, last)
 }
 
 func minInt(a, b int) int {
