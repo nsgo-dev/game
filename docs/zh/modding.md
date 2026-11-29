@@ -1,5 +1,7 @@
 # modding
 
+宿主想为作者提供起步目录时，可以调用 `modding.WriteModKit(dir)`。它会确定性地写出 `game.d.ts`、`mod.yaml`、`mod.tsx` 和 `README.md`。这个辅助函数只生成 kit 文件，清单检查和运行时加载仍由宿主游戏负责。
+
 `game/modding` 基于 NSGo 的 `tsx` 运行时加载并运行按能力沙箱隔离的 TSX/JS 游戏模组，提供 `mod.yaml` 清单校验、依赖拓扑排序、故障隔离、持久化启停状态以及 `"game"` 模块 API。
 
 ```go

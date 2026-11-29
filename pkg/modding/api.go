@@ -877,3 +877,26 @@ func WriteGameAPIDTS(dst string) error {
 	}
 	return os.WriteFile(dst, []byte(GameAPIDTS), 0o644)
 }
+
+// WriteModKit writes a deterministic starter kit for a script mod. The kit
+// contains game.d.ts, a strict v2 manifest, a minimal entry script, and a
+// README. It creates or replaces only these four files below dir.
+func WriteModKit(dir string) error {
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return err
+	}
+	if err := WriteGameAPIDTS(filepath.Join(dir, "game.d.ts")); err != nil {
+		return err
+	}
+	files := map[string]string{
+		"mod.yaml":  "manifestVersion: 2\nid: com.example.mod\nname: Example Mod\nversion: 0.1.0\nauthor: Your Name\ndescription: A starter script mod.\nentry: mod.tsx\ncapabilities: []\n",
+		"mod.tsx":   "import { onStep, log } from \"game\";\n\nlet elapsed = 0;\nonStep((dt) => {\n  elapsed += dt;\n  if (elapsed >= 5) {\n    elapsed = 0;\n    log(\"Example mod tick\");\n  }\n});\n",
+		"README.md": "# Example mod\n\nEdit `mod.yaml` and `mod.tsx`, then validate the manifest with the host game's mod tooling. `game.d.ts` describes the built-in `game` module for TypeScript editors.\n",
+	}
+	for name, data := range files {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(data), 0o644); err != nil {
+			return err
+		}
+	}
+	return nil
+}

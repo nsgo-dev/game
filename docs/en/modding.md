@@ -1,5 +1,7 @@
 # modding
 
+Hosts that want to give authors a starter directory can call `modding.WriteModKit(dir)`. It writes deterministic `game.d.ts`, `mod.yaml`, `mod.tsx`, and `README.md` files. The helper is a kit artifact generator. Manifest checking and runtime loading remain the host game's responsibility.
+
 `game/modding` loads and runs capability-sandboxed TSX/JS game mods on top of NSGo's `tsx` runtime, with `mod.yaml` manifest validation, topological dependency resolution, fault isolation, persisted enable/disable state, and a `"game"` module API.
 
 ```go
