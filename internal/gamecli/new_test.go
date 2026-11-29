@@ -707,6 +707,12 @@ func TestNewProjectBuildsAndPassesItsTests(t *testing.T) {
 			goCmd("mod", "edit", "-replace="+gameModule+"="+gameDir, "-tool="+gameTool)
 			// Pointing the generated project at this checkout of game replaces the network go get -tool, so bring over this checkout's go.sum entries and resolve gameTool's indirect requirements with -mod=mod (unlike go mod tidy, go list does not walk unrelated test dependencies of nsgo).
 			mergeGoSum(t, filepath.Join(dir, "go.sum"), filepath.Join(gameDir, "go.sum"))
+			// Resolving gameTool rewrites go.mod, which loads the go.mod of every module the template requires, and a template may require one this checkout's build never loads (coop2d requires github.com/stretchr/testify for nsgo's go-diff tests). Download what the module cache lacks, as go get -tool would have; with a warm cache this reads only the cache.
+			download := exec.Command("go", "mod", "download")
+			download.Dir, download.Env = dir, append(os.Environ(), "GOWORK=off", "GOTOOLCHAIN=local", "GOFLAGS="+strings.TrimSpace(os.Getenv("GOFLAGS")+" -mod=mod"))
+			if out, err := download.CombinedOutput(); err != nil {
+				t.Fatalf("go mod download: %v\n%s", err, out)
+			}
 			goCmd("list", gameTool)
 			exe := filepath.Join(t.TempDir(), "mygame")
 			if runtime.GOOS == "windows" {
