@@ -662,8 +662,11 @@ uiCreateDone:
 		t.Fatalf("StartCreateProject: %v", err)
 	}
 	<-inRunner
-	if err := ed2.Close(); err != nil {
-		t.Fatalf("Close: %v", err)
+	// Close the editor as its headless owner: the cancelled run's finish callback runs on the headless drain goroutine, and an unowned Close would race it on Editor.notify.
+	var closeErr error
+	ed2.RunHeadless(func() { closeErr = ed2.Close() })
+	if closeErr != nil {
+		t.Fatalf("Close: %v", closeErr)
 	}
 	select {
 	case <-cancelled:
