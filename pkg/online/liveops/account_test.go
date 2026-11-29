@@ -112,3 +112,40 @@ func TestAccountRefreshAfterSignOutDoesNotRestoreAccount(t *testing.T) {
 		t.Fatalf("Token after SignOut: %v, want ErrSignedOut", err)
 	}
 }
+
+func TestAccountTokenAfterSignInIsForConfiguredAudience(t *testing.T) {
+	var mu sync.Mutex
+	var refreshAudiences []string
+	sv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/v1/signin/email":
+			json.NewEncoder(w).Encode(map[string]any{"account": "a1", "session": "s1", "token": "game-token", "expires": time.Now().Add(time.Hour)})
+		case "/v1/refresh":
+			var req struct{ Session, Audience string }
+			json.NewDecoder(r.Body).Decode(&req)
+			mu.Lock()
+			refreshAudiences = append(refreshAudiences, req.Audience)
+			mu.Unlock()
+			json.NewEncoder(w).Encode(map[string]any{"account": "a1", "session": req.Session, "token": req.Audience + "-token", "expires": time.Now().Add(time.Hour)})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer sv.Close()
+	ms := &memSecret{v: map[string]string{}}
+	a := NewAccount(AccountOptions{URL: sv.URL, Audience: "cloudsave", Secrets: ms, SecretsKey: "session"})
+	if err := a.SignInEmail(context.Background(), "ada@example.com", "correct horse"); err != nil {
+		t.Fatal(err)
+	}
+	if tok, err := a.Token(context.Background()); err != nil || tok != "cloudsave-token" {
+		t.Fatalf("Token after sign-in = %q, %v; want a cloudsave token, not the game-server token the sign-in returned", tok, err)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if len(refreshAudiences) != 1 || refreshAudiences[0] != "cloudsave" {
+		t.Fatalf("refresh audiences = %q", refreshAudiences)
+	}
+	if got, _ := ms.Get("session"); got != "s1" {
+		t.Fatalf("saved session = %q", got)
+	}
+}

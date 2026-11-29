@@ -159,8 +159,14 @@ func (a *Account) accept(c credentials) error {
 	a.mu.Lock()
 	a.session = accounts.NewSecret(c.Session)
 	a.accountID = c.Account
-	a.token = accounts.NewSecret(c.Token)
-	a.expires = c.Expires
+	// A sign-in returns a token for the game servers' audience. Keep it only when that is the audience Token hands out; otherwise the first Token call refreshes for opts.Audience, since a service such as cloudsave refuses a game-server token.
+	if a.opts.Audience == "" {
+		a.token = accounts.NewSecret(c.Token)
+		a.expires = c.Expires
+	} else {
+		a.token = accounts.Secret{}
+		a.expires = time.Time{}
+	}
 	a.mu.Unlock()
 	if a.opts.Secrets != nil && a.opts.SecretsKey != "" {
 		if err := a.opts.Secrets.Set(a.opts.SecretsKey, c.Session); err != nil {

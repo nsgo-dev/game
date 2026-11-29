@@ -225,6 +225,22 @@ ACCOUNTS_POSTGRES_DSN=postgres://... accountsd serve -config accounts.yaml -key 
 
 `liveops.NewAccount` keeps the long-lived session in a caller-supplied `SecretStore`, restores it on start, and hands out short-lived tokens for `AccountOptions.Audience` from `Token`, refreshing them before they expire with one request for all concurrent callers. `NewAccountForScope` adapts `core.Secrets`, the platform keychain, and keeps the session under `session` unless `SecretsKey` says otherwise. `Register` and `SignInEmail` save the new session; `LinkEmail`, `LinkIdentity` and `Profile` call the service with a token for its own audience, and `LinkIdentity` returns an `*AccountConflict` when the identity belongs to another account. `SignOut` revokes the session and deletes it from the keychain. A session the service no longer accepts makes `Token` sign out and return `ErrSignedOut`. Pass `Account.Token` to `CloudClientOptions.Token` or another service client.
 
+```go
+account := liveops.NewAccountForScope(cx, liveops.AccountOptions{
+	URL:      "https://accounts.example.com",
+	Audience: "cloudsave",
+})
+if _, err := account.Token(ctx); errors.Is(err, liveops.ErrSignedOut) {
+	err = account.SignInEmail(ctx, email, password)
+}
+cloud, err := liveops.NewCloudClient(liveops.CloudClientOptions{
+	URL:   "https://saves.example.com",
+	Token: account.Token,
+})
+```
+
+Use one `Account` per audience: a token for `cloudsave` is refused by the game servers, and the other way round (see [Token audiences](#token-audiences)).
+
 ## Public profiles
 
 `accounts.PublicDirectory` stores the public fields shown beside an account ID. `Set` normalizes usernames with NFKC and case folding, enforces the 3–20 character username policy and atomically claims names. `Users` batches lookups by IDs or usernames, returns each profile once in account ID order, and returns no email or linked identities. Set `UsernameCooldown` and `NameFilter` for game policy, and use `Now` for deterministic tests. The directory is provider-agnostic and can be backed by the account service or a database adapter.

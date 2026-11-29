@@ -225,6 +225,22 @@ ACCOUNTS_POSTGRES_DSN=postgres://... accountsd serve -config accounts.yaml -key 
 
 `liveops.NewAccount` 把长期会话保存在调用者提供的 `SecretStore` 中，启动时恢复，并由 `Token` 发放 `AccountOptions.Audience` 的短期令牌：令牌过期前刷新，并发调用者共用同一次请求。`NewAccountForScope` 适配 `core.Secrets`（平台钥匙串），除非设置了 `SecretsKey`，否则会话保存在 `session` 键下。`Register` 与 `SignInEmail` 会保存新会话；`LinkEmail`、`LinkIdentity` 和 `Profile` 使用服务自身受众的令牌调用服务，身份已属于另一个账号时 `LinkIdentity` 返回 `*AccountConflict`。`SignOut` 撤销会话并从钥匙串中删除它。服务不再接受会话时，`Token` 会登出并返回 `ErrSignedOut`。把 `Account.Token` 传给 `CloudClientOptions.Token` 或其他服务客户端即可。
 
+```go
+account := liveops.NewAccountForScope(cx, liveops.AccountOptions{
+	URL:      "https://accounts.example.com",
+	Audience: "cloudsave",
+})
+if _, err := account.Token(ctx); errors.Is(err, liveops.ErrSignedOut) {
+	err = account.SignInEmail(ctx, email, password)
+}
+cloud, err := liveops.NewCloudClient(liveops.CloudClientOptions{
+	URL:   "https://saves.example.com",
+	Token: account.Token,
+})
+```
+
+每个受众使用一个 `Account`：`cloudsave` 的令牌会被游戏服务器拒绝，反之亦然（见[令牌受众](#令牌受众)）。
+
 ## 公开资料
 
 `accounts.PublicDirectory` 保存显示在账号 ID 旁的公开字段。`Set` 使用 NFKC 与大小写折叠规范化用户名，执行 3–20 个字符的规则并原子占用名称。`Users` 可按账号 ID 或用户名批量查询，每个资料只返回一次并按账号 ID 排序，不返回邮箱或已绑定身份。可设置 `UsernameCooldown` 与 `NameFilter` 实现游戏策略，并用 `Now` 驱动确定性测试。该目录不依赖具体服务，可接入账号服务或数据库适配器。
