@@ -16,3 +16,25 @@ func TestMenuNavigationAndPlacement(t *testing.T) {
 		t.Fatal("did not flip")
 	}
 }
+
+func TestMenuNextEnabledHandlesLargeStepsAndOutOfRangeIndexes(t *testing.T) {
+	m := Menu{Items: []MenuItem{{ID: "a"}, {Text: "no id"}, {ID: "c"}}}
+	for _, tc := range []struct{ index, step, want int }{
+		{-1, -1, 2},
+		{0, -5, 2},
+		{2, 7, 0},
+		{-10, -1, 2},
+		{10, 1, 0},
+		{0, 1, 2},
+	} {
+		if got := m.NextEnabled(tc.index, tc.step); got != tc.want {
+			t.Fatalf("NextEnabled(%d, %d) = %d, want %d", tc.index, tc.step, got, tc.want)
+		}
+		if !m.Selectable(tc.want) {
+			t.Fatalf("NextEnabled returned %d, which Selectable refuses", tc.want)
+		}
+	}
+	if got := (Menu{Items: []MenuItem{{Separator: true}, {ID: "x", Disabled: true}}}).NextEnabled(0, 1); got != -1 {
+		t.Fatalf("NextEnabled with nothing selectable = %d, want -1", got)
+	}
+}

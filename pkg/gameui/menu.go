@@ -15,18 +15,27 @@ type MenuItem struct {
 // Menu is a deterministic ordered popup menu model.
 type Menu struct{ Items []MenuItem }
 
-// NextEnabled returns the next enabled item, wrapping around and skipping separators.
+// NextEnabled returns the next item Selectable accepts, moving one item forward for a positive step and one back for a negative one, wrapping around and skipping separators, disabled items and items without an ID. It returns -1 when no item is selectable. An index outside the items, such as -1 for no selection, starts from the matching end.
 func (m Menu) NextEnabled(index, step int) int {
-	if len(m.Items) == 0 {
+	n := len(m.Items)
+	if n == 0 {
 		return -1
 	}
-	if step == 0 {
-		step = 1
+	dir := 1
+	if step < 0 {
+		dir = -1
 	}
 	i := index
-	for n := 0; n < len(m.Items); n++ {
-		i = (i + step + len(m.Items)) % len(m.Items)
-		if !m.Items[i].Disabled && !m.Items[i].Separator {
+	if i < 0 || i >= n {
+		if dir > 0 {
+			i = -1
+		} else {
+			i = n
+		}
+	}
+	for range n {
+		i = ((i+dir)%n + n) % n
+		if m.Selectable(i) {
 			return i
 		}
 	}
