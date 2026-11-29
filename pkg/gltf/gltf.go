@@ -679,7 +679,10 @@ func (d *Document) loadTextures(raws []rawTexture) (err error) {
 				return fmt.Errorf("gltf: texture %d references invalid image %d", i, sourceIdx)
 			}
 		}
-		basisIdx := basisSource(rt.Extensions)
+		basisIdx, basisErr := basisSource(rt.Extensions)
+		if basisErr != nil {
+			return fmt.Errorf("gltf: texture %d: %w", i, basisErr)
+		}
 		if basisIdx >= len(d.Images) {
 			return fmt.Errorf("gltf: texture %d references invalid Basis Universal image %d", i, basisIdx)
 		}
@@ -695,18 +698,25 @@ func (d *Document) loadTextures(raws []rawTexture) (err error) {
 	return nil
 }
 
-func basisSource(exts map[string]json.RawMessage) int {
+// basisSource returns the image index a texture's KHR_texture_basisu extension selects, or -1 when the texture has no such extension. The extension requires a non-negative integer source, so one without it, or with another value, is an error rather than a texture without a Basis Universal image.
+func basisSource(exts map[string]json.RawMessage) (int, error) {
 	raw, ok := exts[extTextureBasisU]
 	if !ok {
-		return -1
+		return -1, nil
 	}
 	var ext struct {
 		Source *int `json:"source"`
 	}
-	if json.Unmarshal(raw, &ext) != nil || ext.Source == nil {
-		return -1
+	if err := json.Unmarshal(raw, &ext); err != nil {
+		return -1, fmt.Errorf("gltf: %s must be an object with an integer source: %w", extTextureBasisU, err)
 	}
-	return *ext.Source
+	if ext.Source == nil {
+		return -1, fmt.Errorf("gltf: %s has no source image", extTextureBasisU)
+	}
+	if *ext.Source < 0 {
+		return -1, fmt.Errorf("gltf: %s references invalid image %d", extTextureBasisU, *ext.Source)
+	}
+	return *ext.Source, nil
 }
 
 func isJSONObject(raw json.RawMessage) bool {

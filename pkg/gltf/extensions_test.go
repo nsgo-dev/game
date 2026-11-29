@@ -1046,3 +1046,20 @@ func TestBasisUTextureSourceAndImageBytes(t *testing.T) {
 		t.Fatal("ImageKTX2 accepted invalid magic")
 	}
 }
+
+func TestBasisUTextureRefusesMalformedSource(t *testing.T) {
+	for name, ext := range map[string]string{
+		"negative":     `{"source":-1}`,
+		"missing":      `{}`,
+		"not a number": `{"source":"1"}`,
+		"fraction":     `{"source":1.5}`,
+		"out of range": `{"source":2}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			src := `{"asset":{"version":"2.0"},"extensionsUsed":["KHR_texture_basisu"],"images":[{"uri":"diffuse.png"},{"uri":"diffuse.ktx2"}],"textures":[{"source":0,"extensions":{"KHR_texture_basisu":` + ext + `}}]}`
+			if _, err := gltf.Load([]byte(src), func(string) ([]byte, error) { return nil, nil }); err == nil {
+				t.Fatalf("Load accepted KHR_texture_basisu %s", ext)
+			}
+		})
+	}
+}
