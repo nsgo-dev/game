@@ -209,11 +209,8 @@ func TestProblemsPanelLoadingErrorEmptyAndWarningStates(t *testing.T) {
 	// 4. Empty state once all problems are resolved.
 	mode.Store(2)
 	app.Press("id:problems-refresh")
+	// Wait for the panel itself: on Windows the disk watcher can start another check right after this one, so the editor reporting zero problems once does not mean the panel has left its loading state.
 	app.WaitUntil(5*time.Second, func() bool {
-		return !ed.CheckingProblems() && ed.ProblemCount() == 0
+		return !ed.CheckingProblems() && ed.ProblemCount() == 0 && app.Exists("id:problems-empty")
 	})
-	app.Settle()
-	if !app.Exists("id:problems-empty") {
-		t.Fatal("expected problems-empty when zero problems remain")
-	}
 }
