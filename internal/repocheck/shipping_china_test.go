@@ -45,6 +45,7 @@ var onlineHelperSubpackages = map[string]string{
 	"pkg/online/cloudsave/sqlstore":    "pkg/online/cloudsave",
 	"pkg/online/cloudsave/storetest":   "pkg/online/cloudsave",
 	"pkg/online/liveops/crashreport":   "pkg/online/liveops",
+	"pkg/online/netplay/roomstate":     "pkg/online/netplay",
 	"pkg/online/netplay/wire":          "pkg/online/netplay",
 }
 
@@ -208,6 +209,7 @@ func TestShippingChinaOnlineTableDetectsDrift(t *testing.T) {
 		"pkg/online/liveops",
 		"pkg/online/liveops/crashreport",
 		"pkg/online/netplay",
+		"pkg/online/netplay/roomstate",
 		"pkg/online/netplay/wire",
 	}
 
