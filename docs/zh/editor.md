@@ -363,7 +363,7 @@ built.Draw(d)
 
 当双方把同一字段改成不同值、一方删除而另一方修改、双方以相同 ID 新增不同对象、重设父节点冲突或形成环，或合并结果无法通过 `Validate` 时，`MergeResult.ConflictDoc(path)` 会生成带版本号、确定性的 YAML 冲突文档 `ConflictDoc`（`version: 1`，由 `ParseConflict` / `EncodeConflict` 读写），记录每个冲突的对象、字段与 `base`/`ours`/`theirs` 三个值，以及已自动合并的条目。项目通过 `.gitattributes`（`*.scene.yaml merge=nsgo-scene`）和 `go tool game merge -setup` 将其接入 Git（每个克隆运行一次，可用 `go tool game merge -check` 检查；编辑器打开 Git 仓库中的项目时也会自动检查并在横幅中提供一键配置，参见 [`game merge`](cli.md#merge) 与[场景合并冲突报告](formats.md#场景合并冲突报告)）。
 
-`sceneformat.DiffObjects` 按稳定对象 ID 比较两个场景文档，以确定性的 ID 顺序报告新增、删除和变更对象。它是编辑器 Changes 面板及未来 `game diff` 审查命令的可复用核心。
+`sceneformat.DiffObjects` 按稳定对象 ID 比较两个场景文档（包括嵌套子对象），报告新增、删除和变更的对象并附上两侧的副本：先按第一个场景的文档顺序列出删除和变更的对象，再按第二个场景的文档顺序列出新增的对象，因此同样的两个场景总是得到同样的列表。子对象有变化的父对象也会报告为变更。`sceneformat.DiffScenes` 返回同样的变更，并按 `Added`、`Removed`、`Changed` 分组，供热重载集成在应用前检查已保存的场景。编辑器的 Changes 面板目前还没有使用它们；它们是供工具和未来 `game diff` 审查命令使用的导出核心。
 
 ### 组件类型
 

@@ -1,3 +1,3 @@
 ### Added
 
-- Add stable-ID scene diff reporting for hot-reload integrations.
+- Add `sceneformat.DiffScenes`, which groups the stable-ID object changes `sceneformat.DiffObjects` reports into added, removed and changed lists for hot-reload integrations.

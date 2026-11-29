@@ -8,21 +8,27 @@ import (
 type ObjectChangeKind uint8
 
 const (
+	// ObjectAdded is an object only the second scene has.
 	ObjectAdded ObjectChangeKind = iota
+	// ObjectRemoved is an object only the first scene has.
 	ObjectRemoved
+	// ObjectChanged is an object both scenes have with different contents, its children included.
 	ObjectChanged
 )
 
 // ObjectChange is a stable object-level scene diff entry.
 type ObjectChange struct {
-	ID     string
-	Kind   ObjectChangeKind
+	// ID is the object's stable ID.
+	ID string
+	// Kind says whether the object was added, removed or changed.
+	Kind ObjectChangeKind
+	// Before is a copy of the object in the first scene, or nil when it was added.
 	Before *ObjectDoc
-	After  *ObjectDoc
+	// After is a copy of the object in the second scene, or nil when it was removed.
+	After *ObjectDoc
 }
 
-// DiffObjects compares scene objects by ID, including nested children, and
-// returns changes sorted in document traversal order.
+// DiffObjects compares the objects of two scenes by ID, nested children included, without modifying either. It returns the removed and changed objects in the first scene's document order, followed by the added objects in the second scene's document order, so the same two scenes always give the same list. A parent whose children changed is reported as changed too, because its Children differ. A nil scene has no objects.
 func DiffObjects(before, after *SceneDoc) []ObjectChange {
 	left, leftOrder := flattenObjects(before)
 	right, rightOrder := flattenObjects(after)
@@ -67,12 +73,15 @@ func flattenObjects(doc *SceneDoc) (map[string]ObjectDoc, []string) {
 
 // SceneDiff groups scene changes by kind for callers that prefer categorized results.
 type SceneDiff struct {
-	Added   []ObjectChange
+	// Added lists the objects only the new scene has, in its document order.
+	Added []ObjectChange
+	// Removed lists the objects only the old scene has, in its document order.
 	Removed []ObjectChange
+	// Changed lists the objects whose contents differ, in the old scene's document order.
 	Changed []ObjectChange
 }
 
-// DiffScenes compares scenes and groups the stable object-level changes.
+// DiffScenes compares two scenes as DiffObjects does and groups the changes by kind, for hot-reload integrations that inspect a saved scene before applying it.
 func DiffScenes(oldDoc, newDoc *SceneDoc) SceneDiff {
 	var diff SceneDiff
 	for _, change := range DiffObjects(oldDoc, newDoc) {
