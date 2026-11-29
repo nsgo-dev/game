@@ -1,6 +1,9 @@
 package resource
 
 import (
+	"maps"
+	"slices"
+
 	"github.com/nsgo-dev/game/pkg/gameui"
 	"github.com/nsgo-dev/game/pkg/loaderr"
 	"github.com/nsgo-dev/nsgo/core"
@@ -22,19 +25,35 @@ type Theme struct {
 	// FocusWidth is the focus outline stroke width in points.
 	FocusWidth *float32 `yaml:"focusWidth,omitempty"`
 	// Font is the default font of text-bearing widgets.
-	Font       *ThemeFont                `yaml:"font,omitempty"`
-	StyleBoxes map[string]StyleBox       `yaml:"styleBoxes,omitempty"`
-	Types      map[string]WidgetStyle    `yaml:"types,omitempty"`
+	Font *ThemeFont `yaml:"font,omitempty"`
+	// StyleBoxes are named widget frames that widget styles refer to by name.
+	StyleBoxes map[string]StyleBox `yaml:"styleBoxes,omitempty"`
+	// Types holds the style of each widget type, such as button or label, keyed by the type's name.
+	Types map[string]WidgetStyle `yaml:"types,omitempty"`
+	// Variations are named styles derived from a widget type's style, which a widget picks by name.
 	Variations map[string]ThemeVariation `yaml:"variations,omitempty"`
 }
 
 // StyleBox describes a named flat, image or line widget frame.
 type StyleBox struct {
-	Kind   string  `yaml:"kind"`
-	Fill   string  `yaml:"fill,omitempty"`
-	Border string  `yaml:"border,omitempty"`
+	// Kind is flat, image or line.
+	Kind string `yaml:"kind"`
+	// Fill is the frame's CSS fill color.
+	Fill string `yaml:"fill,omitempty"`
+	// Border is the frame's border stroke.
+	Border *StyleBorder `yaml:"border,omitempty"`
+	// Radius is the corner radius in points.
 	Radius float32 `yaml:"radius,omitempty"`
-	Image  string  `yaml:"image,omitempty"`
+	// Image is the project-relative path of the image an image frame draws; only an image frame sets it, and it must.
+	Image string `yaml:"image,omitempty"`
+}
+
+// StyleBorder is a StyleBox's border stroke.
+type StyleBorder struct {
+	// Width is the stroke width in points.
+	Width float32 `yaml:"width,omitempty"`
+	// Color is the stroke's CSS color.
+	Color string `yaml:"color,omitempty"`
 }
 
 // WidgetStyle overrides a widget's style properties in its normal, hovered, pressed and disabled states, and its font.
@@ -46,10 +65,14 @@ type WidgetStyle struct {
 	Font     *ThemeFont     `yaml:"font,omitempty"`
 }
 
-// ThemeVariation is a named style derived from the widget style Base, overriding its normal properties.
+// ThemeVariation is a named style derived from the widget style Base, overriding its normal properties and its font.
 type ThemeVariation struct {
-	Base   string         `yaml:"base"`
+	// Base names the widget type whose style the variation starts from.
+	Base string `yaml:"base"`
+	// Normal overrides properties of the base style's normal state.
 	Normal map[string]any `yaml:"normal,omitempty"`
+	// Font overrides the base style's font.
+	Font *ThemeFont `yaml:"font,omitempty"`
 }
 
 // ThemeColors holds a Theme's colors, one per gameui.Theme color field; an empty one keeps the base theme's.
@@ -127,7 +150,7 @@ func (c *ThemeColors) fields(t *gameui.Theme) []struct {
 // Kind returns KindTheme.
 func (t *Theme) Kind() Kind { return KindTheme }
 
-// Validate checks the header, every color, the sizes and the font.
+// Validate checks the header, every color, the sizes and the fonts, every style box, and that every variation names its base.
 func (t *Theme) Validate() error {
 	if t == nil {
 		return loaderr.Errorf("", "pass a non-nil *resource.Theme to Validate", "resource: nil theme")
@@ -153,17 +176,78 @@ func (t *Theme) Validate() error {
 			}
 		}
 	}
-	if f := t.Font; f != nil {
-		if err := checkNonNegative("font.size", "theme font size", f.Size); err != nil {
+	if err := validateThemeFont("font", t.Font); err != nil {
+		return err
+	}
+	for _, name := range slices.Sorted(maps.Keys(t.StyleBoxes)) {
+		if err := t.StyleBoxes[name].validate("styleBoxes." + name); err != nil {
 			return err
 		}
-		if f.Weight != "" {
-			if _, ok := fontWeights[f.Weight]; !ok {
-				return loaderr.Errorf("font.weight", "set font.weight to light, normal, medium, semibold, or bold", "resource: theme font weight %q must be light, normal, medium, semibold or bold", f.Weight)
-			}
+	}
+	for _, name := range slices.Sorted(maps.Keys(t.Types)) {
+		if err := validateThemeFont("types."+name+".font", t.Types[name].Font); err != nil {
+			return err
+		}
+	}
+	for _, name := range slices.Sorted(maps.Keys(t.Variations)) {
+		v := t.Variations[name]
+		path := "variations." + name
+		if v.Base == "" {
+			return loaderr.Errorf(path+".base", "set base to the widget type the variation derives from, such as button", "resource: theme variation %q has no base", name)
+		}
+		if err := validateThemeFont(path+".font", v.Font); err != nil {
+			return err
 		}
 	}
 	return nil
+}
+
+// validateThemeFont checks the size and weight of f, the font at path, when f is set.
+func validateThemeFont(path string, f *ThemeFont) error {
+	if f == nil {
+		return nil
+	}
+	if err := checkNonNegative(path+".size", "theme font size", f.Size); err != nil {
+		return err
+	}
+	if f.Weight != "" {
+		if _, ok := fontWeights[f.Weight]; !ok {
+			return loaderr.Errorf(path+".weight", "set "+path+".weight to light, normal, medium, semibold, or bold", "resource: theme font weight %q must be light, normal, medium, semibold or bold", f.Weight)
+		}
+	}
+	return nil
+}
+
+// validate checks the kind, colors, sizes and image path of the style box at path.
+func (b StyleBox) validate(path string) error {
+	switch b.Kind {
+	case "flat", "line":
+		if b.Image != "" {
+			return loaderr.Errorf(path+".image", "remove image, or set kind to image", "resource: theme style box %s of kind %s cannot have an image", path, b.Kind)
+		}
+	case "image":
+		if !validResourcePath(b.Image) {
+			return loaderr.Errorf(path+".image", "set image to the slash-separated project-relative path of an image", "resource: theme style box %s image %q is invalid", path, b.Image)
+		}
+	default:
+		return loaderr.Errorf(path+".kind", "set kind to flat, image or line", "resource: theme style box %s kind %q is invalid", path, b.Kind)
+	}
+	colors := []struct{ field, value string }{{"fill", b.Fill}}
+	if b.Border != nil {
+		colors = append(colors, struct{ field, value string }{"border.color", b.Border.Color})
+		if err := checkNonNegative(path+".border.width", "theme style box border width", b.Border.Width); err != nil {
+			return err
+		}
+	}
+	for _, c := range colors {
+		if c.value == "" {
+			continue
+		}
+		if _, err := core.ParseColor(c.value); err != nil {
+			return loaderr.Errorf(path+"."+c.field, "set the color to a valid CSS color such as #1a1d24 or rgba(26, 29, 36, 1)", "resource: theme style box %s %s %q: %w", path, c.field, c.value, err)
+		}
+	}
+	return checkNonNegative(path+".radius", "theme style box radius", b.Radius)
 }
 
 // Apply returns base with every field the theme sets replaced. Fields the file leaves out keep base's values, as do gameui.Theme fields a file cannot hold, such as frame drawers.

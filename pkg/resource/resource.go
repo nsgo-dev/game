@@ -33,9 +33,12 @@ const (
 	KindBusLayout Kind = "busLayout"
 	// KindPhysicsMaterial is a PhysicsMaterial: friction, bounce and damping for rigid bodies.
 	KindPhysicsMaterial Kind = "physicsMaterial"
-	KindAnimGraph       Kind = "animgraph"
-	KindSound           Kind = "sound"
-	KindMusic           Kind = "music"
+	// KindAnimGraph is an AnimGraph: a 3D model's animation layers, state machines, one-shots and bone masks.
+	KindAnimGraph Kind = "animgraph"
+	// KindSound is a Sound: a sound cue's weighted variants, bus, ranges and attenuation.
+	KindSound Kind = "sound"
+	// KindMusic is Music: an adaptive piece's clips, stems, transitions and playlist.
+	KindMusic Kind = "music"
 )
 
 // Kinds returns every resource type this package reads, in a fixed order.
@@ -118,11 +121,11 @@ func Parse(data []byte) (Resource, error) {
 		return nil, loaderr.Locate(fmt.Errorf("resource: decode header: %w", err), "", data, "check the YAML syntax and header fields (type, version) in the resource file")
 	}
 	if h.Type == "" {
-		return nil, loaderr.Locate(loaderr.Errorf("type", "set type to material, curve, gradient, animation, theme, busLayout, physicsMaterial or sound", "resource: missing type"), "", data, "")
+		return nil, loaderr.Locate(loaderr.Errorf("type", "set type to material, curve, gradient, animation, theme, busLayout, physicsMaterial, animgraph, sound or music", "resource: missing type"), "", data, "")
 	}
 	r, err := New(h.Type)
 	if err != nil {
-		return nil, loaderr.Locate(loaderr.Errorf("type", "set type to material, curve, gradient, animation, theme, busLayout, physicsMaterial or sound", "%s", err.Error()), "", data, "")
+		return nil, loaderr.Locate(loaderr.Errorf("type", "set type to material, curve, gradient, animation, theme, busLayout, physicsMaterial, animgraph, sound or music", "%s", err.Error()), "", data, "")
 	}
 	if h.Version != CurrentVersion {
 		return nil, loaderr.Locate(loaderr.Errorf("version", fmt.Sprintf("set version: %d at the top of the resource file", CurrentVersion), "resource: %s: unsupported version %d (want %d)", h.Type, h.Version, CurrentVersion), "", data, "")

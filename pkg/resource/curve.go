@@ -2,7 +2,9 @@ package resource
 
 import (
 	"fmt"
+	"maps"
 	"math"
+	"slices"
 	"sort"
 
 	"github.com/nsgo-dev/game/pkg/loaderr"
@@ -172,22 +174,29 @@ type Animation struct {
 	// Tracks are the clip's keyed properties; each target and property pair appears once.
 	Tracks []Track `yaml:"tracks,omitempty"`
 	// Events are named cues on the clip's timeline in time order, such as a footstep sound, which a player reports as playback crosses them.
-	Events []Event    `yaml:"events,omitempty"`
+	Events []Event `yaml:"events,omitempty"`
+	// Sounds are sound resources played at times on the clip's timeline, in non-decreasing time order.
 	Sounds []SoundKey `yaml:"sounds,omitempty"`
-	Clips  []ClipKey  `yaml:"clips,omitempty"`
+	// Clips are animation clips started on targets at times on the clip's timeline, in non-decreasing time order.
+	Clips []ClipKey `yaml:"clips,omitempty"`
 }
 
 // SoundKey plays a sound at a time on an Animation's timeline.
 type SoundKey struct {
-	Time  float32 `yaml:"time"`
-	Sound string  `yaml:"sound"`
+	// Time is where the sound starts, from 0 to the clip's Length.
+	Time float32 `yaml:"time"`
+	// Sound is the project-relative path of the sound resource to play.
+	Sound string `yaml:"sound"`
 }
 
 // ClipKey starts a clip on a target at a time on the Animation's timeline; an empty target is the animated object itself.
 type ClipKey struct {
-	Time   float32 `yaml:"time"`
-	Target string  `yaml:"target,omitempty"`
-	Clip   string  `yaml:"clip"`
+	// Time is where the clip starts, from 0 to the clip's Length.
+	Time float32 `yaml:"time"`
+	// Target names the object that plays the clip; empty is the animated object itself.
+	Target string `yaml:"target,omitempty"`
+	// Clip is the project-relative path of the animation resource to start.
+	Clip string `yaml:"clip"`
 }
 
 // Event is one named cue on an Animation's timeline.
@@ -195,7 +204,8 @@ type Event struct {
 	// Time is where the event sits, from 0 to the clip's Length; events must be in non-decreasing Time order.
 	Time float32 `yaml:"time"`
 	// Name says what happens, such as "footstep"; it must not be empty.
-	Name string         `yaml:"name"`
+	Name string `yaml:"name"`
+	// Args are named scalar values (strings, numbers or booleans) passed with the event to gameplay callbacks.
 	Args map[string]any `yaml:"args,omitempty"`
 }
 
@@ -219,7 +229,7 @@ func (tr *Track) IsFrameTrack() bool {
 // Kind returns KindAnimation.
 func (a *Animation) Kind() Kind { return KindAnimation }
 
-// Validate checks the header, the length, every track and every event.
+// Validate checks the header, the length, every track, every event and its arguments, and every sound and clip key.
 func (a *Animation) Validate() error {
 	if a == nil {
 		return loaderr.Errorf("", "pass a non-nil *resource.Animation to Validate", "resource: nil animation")
@@ -268,6 +278,40 @@ func (a *Animation) Validate() error {
 		if i > 0 && ev.Time < a.Events[i-1].Time {
 			return loaderr.Errorf(ePath+".time", fmt.Sprintf("order events in non-decreasing time order (at or after %v)", a.Events[i-1].Time), "resource: animation event %d time %v must not be before the previous event's %v", i, ev.Time, a.Events[i-1].Time)
 		}
+		for _, name := range slices.Sorted(maps.Keys(ev.Args)) {
+			switch ev.Args[name].(type) {
+			case string, bool, int, int64, uint64, float64:
+			default:
+				return loaderr.Errorf(ePath+".args."+name, "set the argument to a string, number or boolean", "resource: animation event %d argument %q must be a scalar, not %T", i, name, ev.Args[name])
+			}
+		}
+	}
+	for i, k := range a.Sounds {
+		if err := a.validateTimedKey(fmt.Sprintf("sounds[%d]", i), "sound", k.Time, i > 0 && k.Time < a.Sounds[i-1].Time); err != nil {
+			return err
+		}
+		if !validResourcePath(k.Sound) {
+			return loaderr.Errorf(fmt.Sprintf("sounds[%d].sound", i), "set sound to the slash-separated project-relative path of a sound resource", "resource: animation sound key %d path %q is invalid", i, k.Sound)
+		}
+	}
+	for i, k := range a.Clips {
+		if err := a.validateTimedKey(fmt.Sprintf("clips[%d]", i), "clip", k.Time, i > 0 && k.Time < a.Clips[i-1].Time); err != nil {
+			return err
+		}
+		if !validResourcePath(k.Clip) {
+			return loaderr.Errorf(fmt.Sprintf("clips[%d].clip", i), "set clip to the slash-separated project-relative path of an animation resource", "resource: animation clip key %d path %q is invalid", i, k.Clip)
+		}
+	}
+	return nil
+}
+
+// validateTimedKey checks that a sound or clip key's time t lies within the clip and, when early is set, reports that it is before the previous key's.
+func (a *Animation) validateTimedKey(path, what string, t float32, early bool) error {
+	if !isFinite(t) || t < 0 || t > a.Length {
+		return loaderr.Errorf(path+".time", fmt.Sprintf("set the %s key's time within [0, %v]", what, a.Length), "resource: animation %s key time %v must be in [0, %v]", what, t, a.Length)
+	}
+	if early {
+		return loaderr.Errorf(path+".time", fmt.Sprintf("order %s keys in non-decreasing time order", what), "resource: animation %s key time %v must not be before the previous key's", what, t)
 	}
 	return nil
 }

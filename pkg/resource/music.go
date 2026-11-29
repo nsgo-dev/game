@@ -2,8 +2,9 @@ package resource
 
 import (
 	"fmt"
-	"github.com/nsgo-dev/game/pkg/loaderr"
 	"io/fs"
+
+	"github.com/nsgo-dev/game/pkg/loaderr"
 )
 
 // Music is a deterministic adaptive music piece with clips and bar-synced transitions.
@@ -46,7 +47,7 @@ type MusicPlaylist struct {
 // Kind returns KindMusic.
 func (m *Music) Kind() Kind { return KindMusic }
 
-// Validate checks the header, that the tempo and bar length are positive, and that clips have unique names and valid source and stem paths.
+// Validate checks the header, that the tempo and bar length are positive, that clips have unique names and either a source or stems with valid paths, that every clip a clip or transition names exists, and that transition points, fades and the playlist are valid, returning a *loaderr.Error naming the field at fault.
 func (m *Music) Validate() error {
 	if m == nil {
 		return loaderr.Errorf("", "provide music", "resource: nil music")
@@ -54,26 +55,72 @@ func (m *Music) Validate() error {
 	if err := m.Header.validate(KindMusic); err != nil {
 		return err
 	}
-	if m.BPM <= 0 || m.BeatsPerBar <= 0 {
-		return fmt.Errorf("resource: music bpm and beatsPerBar must be positive")
+	if !isFinite(m.BPM) || m.BPM <= 0 {
+		return loaderr.Errorf("bpm", "set bpm to a finite positive tempo", "resource: music bpm %v must be finite and positive", m.BPM)
 	}
-	seen := map[string]bool{}
+	if m.BeatsPerBar <= 0 {
+		return loaderr.Errorf("beatsPerBar", "set beatsPerBar to a positive beat count", "resource: music beatsPerBar %d must be positive", m.BeatsPerBar)
+	}
+	if len(m.Clips) == 0 {
+		return loaderr.Errorf("clips", "add at least one clip", "resource: music has no clips")
+	}
+	seen := make(map[string]bool, len(m.Clips))
 	for i, c := range m.Clips {
+		path := fmt.Sprintf("clips[%d]", i)
 		if c.Name == "" || seen[c.Name] {
-			return fmt.Errorf("resource: music clip %d has duplicate or empty name", i)
+			return loaderr.Errorf(path+".name", "give every clip a unique non-empty name", "resource: music clip %d has an empty or duplicate name %q", i, c.Name)
 		}
 		seen[c.Name] = true
-		if c.Source != "" && (!fs.ValidPath(c.Source) || c.Source == ".") {
-			return fmt.Errorf("resource: music source %q is invalid", c.Source)
+		if (c.Source == "") == (len(c.Stems) == 0) {
+			return loaderr.Errorf(path, "set either source or stems on the clip, not both", "resource: music clip %q must have either a source or stems", c.Name)
 		}
-		for _, p := range c.Stems {
-			if !fs.ValidPath(p) || p == "." {
-				return fmt.Errorf("resource: music stem %q is invalid", p)
+		if c.Source != "" && !validResourcePath(c.Source) {
+			return loaderr.Errorf(path+".source", "set source to a slash-separated project-relative audio path", "resource: music source %q is invalid", c.Source)
+		}
+		for j, p := range c.Stems {
+			if !validResourcePath(p) {
+				return loaderr.Errorf(fmt.Sprintf("%s.stems[%d]", path, j), "set the stem to a slash-separated project-relative audio path", "resource: music stem %q is invalid", p)
 			}
 		}
 	}
-	if m.Playlist != nil && m.Playlist.Order != "" && m.Playlist.Order != "linear" && m.Playlist.Order != "shuffle" {
-		return fmt.Errorf("resource: music playlist order %q is invalid", m.Playlist.Order)
+	for i, c := range m.Clips {
+		if c.Next != "" && !seen[c.Next] {
+			return loaderr.Errorf(fmt.Sprintf("clips[%d].next", i), "set next to the name of a clip in this file", "resource: music clip %q next %q is not a clip", c.Name, c.Next)
+		}
+	}
+	for i, t := range m.Transitions {
+		path := fmt.Sprintf("transitions[%d]", i)
+		if t.From != "*" && !seen[t.From] {
+			return loaderr.Errorf(path+".from", "set from to the name of a clip in this file, or * for any clip", "resource: music transition %d from %q is not a clip", i, t.From)
+		}
+		if !seen[t.To] {
+			return loaderr.Errorf(path+".to", "set to to the name of a clip in this file", "resource: music transition %d to %q is not a clip", i, t.To)
+		}
+		if t.Via != "" && !seen[t.Via] {
+			return loaderr.Errorf(path+".via", "set via to the name of a clip in this file, or omit it", "resource: music transition %d via %q is not a clip", i, t.Via)
+		}
+		switch t.At {
+		case "beat", "bar", "clipEnd":
+		default:
+			return loaderr.Errorf(path+".at", "set at to beat, bar or clipEnd", "resource: music transition %d at %q is invalid", i, t.At)
+		}
+		if err := checkNonNegative(path+".fadeOut", "music transition fadeOut", t.FadeOut); err != nil {
+			return err
+		}
+		if err := checkNonNegative(path+".fadeIn", "music transition fadeIn", t.FadeIn); err != nil {
+			return err
+		}
+	}
+	if p := m.Playlist; p != nil {
+		if p.Order != "" && p.Order != "linear" && p.Order != "shuffle" {
+			return loaderr.Errorf("playlist.order", "set order to linear or shuffle", "resource: music playlist order %q is invalid", p.Order)
+		}
+		if err := checkNonNegative("playlist.crossfade", "music playlist crossfade", p.Crossfade); err != nil {
+			return err
+		}
 	}
 	return nil
 }
+
+// validResourcePath reports whether p is a slash-separated path relative to the project root, as fs.ValidPath requires, other than the root itself.
+func validResourcePath(p string) bool { return fs.ValidPath(p) && p != "." }

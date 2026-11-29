@@ -266,3 +266,7 @@ screen, err := gameui.BuildScreen(doc, gameui.ScreenBuildOptions{
 
 设置菜单会在自身控件上应用玩家的 `TextScale` 设置，使用持久化的完整 `0.5`–`3.0` 范围。其他根节点仍需把 `Root.TextScale` 或 `Theme.TextScale` 接到同一个设置，并让 `ScreenCheckOptions.TextScale` 与根节点支持的最大比例保持一致。
 设置菜单应用经过校验的 `save.MinCaptionScale` 到 `save.MaxCaptionScale` 完整范围，包含 200% 和 300% 的文字大小选项。屏幕文件和自定义控件构建文字时应使用同一设置，以保持 HUD 与菜单字号一致。
+
+### 主题样式框
+
+主题资源可定义命名 `styleBoxes`（`flat`、`image` 或 `line` 边框，可带填充色、`border: {width, color}` 描边、圆角或图片）、按控件类型划分并含 `normal`、`hover`、`pressed`、`disabled` 状态与字体的 `types`，以及从某个控件类型派生的可复用 `variations`，以确定性的 YAML 保存各状态值。绘制尚未使用这些样式（#1422）。

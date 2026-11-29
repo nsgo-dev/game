@@ -266,3 +266,7 @@ Call `screen.Draw(d, bounds)` inside `Canvas.Draw`, switch languages dynamically
 
 The settings menu applies the player's `TextScale` setting across its own widgets using the full persisted `0.5`–`3.0` range. Other roots still need their `Root.TextScale` or `Theme.TextScale` wired to the same setting, and `ScreenCheckOptions.TextScale` should match the largest supported root scale.
 The settings menu applies the complete validated `save.MinCaptionScale` through `save.MaxCaptionScale` range, including 200% and 300% player text-size choices. Screen files and custom widgets should use the same setting when constructing text so HUD and menu typography remain consistent.
+
+### Theme style boxes
+
+Theme resources can define named `styleBoxes` (`flat`, `image` or `line` frames with a fill, a `border: {width, color}` stroke, a radius or an image), per-widget `types` with `normal`, `hover`, `pressed` and `disabled` states and a font, and reusable `variations` derived from a widget type, preserving state-specific values in deterministic YAML. Drawing does not use them yet (#1422).
