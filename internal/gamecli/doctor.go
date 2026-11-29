@@ -80,6 +80,9 @@ func doctor(dir string) []doctorFinding {
 	if !strings.Contains(text, "tool github.com/nsgo-dev/game/cmd/game") {
 		add("error", "go.mod", "the game tool is not declared", "run go get -tool github.com/nsgo-dev/game/cmd/game")
 	}
+	if !strings.Contains(text, "tool github.com/nsgo-dev/nsgo/cmd/nsgo") {
+		add("error", "go.mod", "the nsgo tool is not declared", "run go get -tool github.com/nsgo-dev/nsgo/cmd/nsgo")
+	}
 	if !strings.Contains(text, "github.com/nsgo-dev/game") {
 		add("error", "go.mod", "the game module is not required", "run go get github.com/nsgo-dev/game")
 	} else if version, err := doctorGoList(dir, "github.com/nsgo-dev/game"); err != nil {

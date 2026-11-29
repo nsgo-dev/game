@@ -31,7 +31,7 @@ func TestDoctorReportsModuleAndDefaultID(t *testing.T) {
 	for _, f := range got {
 		text += f.Message
 	}
-	for _, want := range []string{"game tool is not declared", "default dev.nsgo ID"} {
+	for _, want := range []string{"game tool is not declared", "nsgo tool is not declared", "game module cannot be resolved: checksum database", "default dev.nsgo ID"} {
 		if !strings.Contains(text, want) {
 			t.Errorf("findings=%+v missing %q", got, want)
 		}
