@@ -439,15 +439,20 @@ func (t *TilemapDoc) TileLayer(name string) *TileLayerDoc {
 	return nil
 }
 
-// CSGDoc describes one constructive-solid-geometry node or primitive.
+// CSGDoc describes one constructive-solid-geometry node or primitive (ObjectDoc.CSG). A combiner sets Op and no Shape and combines its children; a primitive sets Shape and has no children. The scene format records it for a future CSG baker; nothing builds meshes from it yet.
 type CSGDoc struct {
-	Op           string     `yaml:"op,omitempty"`
-	Shape        string     `yaml:"shape,omitempty"`
-	Size         [3]float32 `yaml:"size,omitempty"`
-	Radius       float32    `yaml:"radius,omitempty"`
-	Height       float32    `yaml:"height,omitempty"`
-	Collision    bool       `yaml:"collision,omitempty"`
-	UseCollision bool       `yaml:"useCollision,omitempty"`
+	// Op is how this node combines with the nodes before it: "union", "intersection" or "subtract". Required on a combiner, optional on a primitive.
+	Op string `yaml:"op,omitempty" schema:"enum=union|intersection|subtract"`
+	// Shape is the primitive's shape: "box", "sphere", "cylinder", "cone", "capsule" or "plane"; empty makes the node a combiner.
+	Shape string `yaml:"shape,omitempty" schema:"enum=box|sphere|cylinder|cone|capsule|plane"`
+	// Size is a box's or plane's width, height and depth; each must be positive for those shapes and finite and non-negative otherwise.
+	Size [3]float32 `yaml:"size,omitempty"`
+	// Radius is a sphere's, cylinder's, cone's or capsule's radius; must be positive for those shapes.
+	Radius float32 `yaml:"radius,omitempty" schema:"minimum=0"`
+	// Height is a cylinder's, cone's or capsule's height; must be positive for those shapes.
+	Height float32 `yaml:"height,omitempty" schema:"minimum=0"`
+	// Collision asks the baker to generate a collider for the combined geometry.
+	Collision bool `yaml:"collision,omitempty"`
 }
 
 // SoundEmitterDoc places a looping or one-shot sound resource in a scene.
@@ -473,52 +478,76 @@ type LightmapDoc struct {
 	TexelScale float32 `yaml:"texelScale,omitempty"`
 }
 
-// DecalDoc places a projected texture on nearby geometry.
+// DecalDoc places a projected texture on nearby geometry (ObjectDoc.Decal). The scene format records it; Build does not create a decal from it yet.
 type DecalDoc struct {
-	Texture string     `yaml:"texture"`
-	Normal  string     `yaml:"normal,omitempty"`
-	Size    [3]float32 `yaml:"size,omitempty"`
-	Near    float32    `yaml:"near,omitempty"`
-	Far     float32    `yaml:"far,omitempty"`
-	Layers  int        `yaml:"layers,omitempty"`
+	// Texture is the slash-separated path from the project root to the projected color texture. Required.
+	Texture string `yaml:"texture" schema:"required,minLength=1"`
+	// Normal is the slash-separated path from the project root to an optional normal map projected with Texture.
+	Normal string `yaml:"normal,omitempty"`
+	// Size is the projection box's width, height and depth in local units; each must be finite and non-negative.
+	Size [3]float32 `yaml:"size,omitempty"`
+	// Near and Far bound the projection along its depth; both must be finite and non-negative, and Near no greater than a non-zero Far.
+	Near float32 `yaml:"near,omitempty" schema:"minimum=0"`
+	// Far is the far end of the projection; 0 leaves it to the renderer.
+	Far float32 `yaml:"far,omitempty" schema:"minimum=0"`
+	// Layers is the bit mask of render layers the decal projects onto; 0 leaves it to the renderer.
+	Layers int `yaml:"layers,omitempty" schema:"minimum=0"`
 }
 
-// Particles3DRef places a 3D particle emitter resource.
+// Particles3DRef places a 3D particle emitter resource (ObjectDoc.Particles3D). The scene format records it; Build does not create an emitter from it yet.
 type Particles3DRef struct {
-	File      string `yaml:"file"`
-	Autostart bool   `yaml:"autostart,omitempty"`
+	// File is the slash-separated path from the project root to the particle emitter resource. Required.
+	File string `yaml:"file" schema:"required,minLength=1"`
+	// Autostart starts emitting as soon as the object is built.
+	Autostart bool `yaml:"autostart,omitempty"`
 }
 
-// Label3DDoc places world-space text.
+// Label3DDoc places world-space text (ObjectDoc.Label3D). The scene format records it; Build does not create a label from it yet.
 type Label3DDoc struct {
-	Text      string  `yaml:"text"`
-	Font      string  `yaml:"font,omitempty"`
-	Size      float32 `yaml:"size,omitempty"`
-	Billboard bool    `yaml:"billboard,omitempty"`
-	Outline   string  `yaml:"outline,omitempty"`
+	// Text is the text the label draws.
+	Text string `yaml:"text"`
+	// Font is the slash-separated path from the project root to the font; empty uses the default font.
+	Font string `yaml:"font,omitempty"`
+	// Size is the text's height in world units; must be finite and non-negative, and 0 leaves it to the renderer.
+	Size float32 `yaml:"size,omitempty" schema:"minimum=0"`
+	// Billboard turns the text to face the camera.
+	Billboard bool `yaml:"billboard,omitempty"`
+	// Outline is an optional CSS color for the text's outline; empty draws none.
+	Outline string `yaml:"outline,omitempty"`
 }
 
-// Sprite3DDoc places a billboard sprite sheet.
+// Sprite3DDoc places a billboard sprite sheet (ObjectDoc.Sprite3D). The scene format records it; Build does not create a sprite from it yet.
 type Sprite3DDoc struct {
-	Texture   string  `yaml:"texture"`
-	Frames    [2]int  `yaml:"frames,omitempty"`
-	FPS       float32 `yaml:"fps,omitempty"`
-	PixelSize float32 `yaml:"pixelSize,omitempty"`
-	Billboard string  `yaml:"billboard,omitempty"`
+	// Texture is the slash-separated path from the project root to the sprite sheet. Required.
+	Texture string `yaml:"texture" schema:"required,minLength=1"`
+	// Frames is the sheet's grid as columns and rows; both are 0 for a single image, or both positive.
+	Frames [2]int `yaml:"frames,omitempty"`
+	// FPS is the animation rate in frames per second; must be finite and non-negative.
+	FPS float32 `yaml:"fps,omitempty" schema:"minimum=0"`
+	// PixelSize is the world size of one texture pixel; must be finite and non-negative, and 0 leaves it to the renderer.
+	PixelSize float32 `yaml:"pixelSize,omitempty" schema:"minimum=0"`
+	// Billboard selects "enabled" (faces the camera), "axial" (turns about its Y axis) or "fixed" (keeps the object's rotation); empty leaves it to the renderer.
+	Billboard string `yaml:"billboard,omitempty" schema:"enum=enabled|axial|fixed"`
 }
 
-// Path3DDoc describes a deterministic 3D curve path.
+// Path3DDoc describes a deterministic 3D curve path (ObjectDoc.Path3D).
 type Path3DDoc struct {
-	Closed bool          `yaml:"closed,omitempty"`
-	Points []Path3DPoint `yaml:"points"`
+	// Closed joins the last point back to the first.
+	Closed bool `yaml:"closed,omitempty"`
+	// Points are the curve's points in order; at least two.
+	Points []Path3DPoint `yaml:"points" schema:"required,minItems=2"`
 }
 
 // Path3DPoint is one curve point with handles and tilt.
 type Path3DPoint struct {
-	P    [3]float32 `yaml:"p"`
-	In   [3]float32 `yaml:"in,omitempty"`
-	Out  [3]float32 `yaml:"out,omitempty"`
-	Tilt float32    `yaml:"tilt,omitempty"`
+	// P is the point's position in the object's local space.
+	P [3]float32 `yaml:"p"`
+	// In is the incoming Bezier handle, relative to P.
+	In [3]float32 `yaml:"in,omitempty"`
+	// Out is the outgoing Bezier handle, relative to P.
+	Out [3]float32 `yaml:"out,omitempty"`
+	// Tilt rolls the path about its tangent at this point, in degrees.
+	Tilt float32 `yaml:"tilt,omitempty"`
 }
 
 // ObjectDoc is one entity or visual object placed on a layer.
@@ -1668,6 +1697,9 @@ func validateScene3DAttachments(path []string, where string, o *ObjectDoc) error
 		}
 		if !isFinite(d.Near) || !isFinite(d.Far) || d.Near < 0 || d.Far < 0 || (d.Far != 0 && d.Near > d.Far) {
 			return fieldErr(at(path, "decal"), "sceneformat: %s decal near/far must be finite, non-negative and ordered", where)
+		}
+		if d.Layers < 0 {
+			return fieldErr(at(path, "decal", "layers"), "sceneformat: %s decal layers %d must be a non-negative bit mask", where, d.Layers)
 		}
 	}
 	if p := o.Particles3D; p != nil {

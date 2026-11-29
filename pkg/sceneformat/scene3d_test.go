@@ -432,3 +432,23 @@ func TestScene3DSettingsRefuseNonFiniteValuesAtTheirField(t *testing.T) {
 		t.Fatalf("valid procedural sky refused: %v", err)
 	}
 }
+
+func TestCSGAndDecalRecordsRefuseUnknownValues(t *testing.T) {
+	for name, body := range map[string]string{
+		"duplicate collision field": "csg: {shape: box, size: [1, 1, 1], useCollision: true}",
+		"subtraction spelling":      "csg: {op: subtraction, shape: box, size: [1, 1, 1]}",
+		"unknown shape":             "csg: {shape: torus, radius: 1, height: 1}",
+		"combiner without children": "csg: {op: union}",
+		"negative decal layers":     "decal: {texture: decals/a.png, layers: -1}",
+	} {
+		t.Run(name, func(t *testing.T) {
+			data := "version: 4\nlayers: [{name: world, objects: [{id: o, " + body + "}]}]\n"
+			if _, err := sceneformat.Parse([]byte(data)); err == nil {
+				t.Fatalf("Parse accepted %s", body)
+			}
+		})
+	}
+	if _, err := sceneformat.Parse([]byte("version: 4\nlayers: [{name: world, objects: [{id: room, csg: {op: subtract, collision: true}, children: [{id: hole, csg: {shape: sphere, radius: 2}}]}]}]\n")); err != nil {
+		t.Fatalf("valid CSG subtraction refused: %v", err)
+	}
+}

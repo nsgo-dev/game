@@ -188,7 +188,7 @@ streamer.Update(origin.LocalToWorld(playerLocalPos))
 
 ## CSG blockout records
 
-Scene objects accept a typed `csg` record with union, intersection or subtraction operations, primitive shape dimensions and optional collision baking. The format is text-first and deterministic so a future `world3d/csg` baker can produce meshes and `TriMeshCollider` data without changing the scene.
+Scene objects accept a typed `csg` record. A combiner sets `op` (`union`, `intersection` or `subtract`) and combines its children; a primitive sets `shape` (`box`, `sphere`, `cylinder`, `cone`, `capsule` or `plane`) with its `size`, `radius` and `height`, and has no children. `collision: true` asks for a baked collider. Parsing refuses unknown operations and shapes, a combiner without children and non-positive primitive dimensions. The format is text-first and deterministic so a future `world3d/csg` baker can produce meshes and `TriMeshCollider` data without changing the scene.
 
 ## Feeding instanced rendering
 

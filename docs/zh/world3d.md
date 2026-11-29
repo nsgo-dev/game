@@ -188,7 +188,7 @@ streamer.Update(origin.LocalToWorld(playerLocalPos))
 
 ## CSG 灰盒记录
 
-场景对象支持带 union、intersection 或 subtraction 操作、基本形状尺寸及可选碰撞烘焙的 `csg` 记录。该格式保持文本化和确定性，未来 `world3d/csg` 烘焙器可直接生成网格与 `TriMeshCollider` 数据。
+场景对象支持类型化的 `csg` 记录。组合节点设置 `op`（`union`、`intersection` 或 `subtract`）并组合其子对象；基本形状设置 `shape`（`box`、`sphere`、`cylinder`、`cone`、`capsule` 或 `plane`）及其 `size`、`radius` 与 `height`，且不能有子对象。`collision: true` 表示需要烘焙碰撞体。解析时会拒绝未知的操作与形状、没有子对象的组合节点以及非正的基本形状尺寸。该格式保持文本化和确定性，未来 `world3d/csg` 烘焙器可直接生成网格与 `TriMeshCollider` 数据。
 
 ## 为实例化渲染提供数据
 
