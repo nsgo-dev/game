@@ -250,7 +250,7 @@ sh.Uniforms["FlashStrength"] = flashNode // 跟随平台帧时钟动画，无需
 
 ### 颜色矩阵
 
-`sprite.ColorMatrix` 是用于可复用重着色和状态处理的 4x5 颜色矩阵，例如 `Grayscale`、`Brightness`、`Invert` 和 `HueRotate`；`Apply` 变换单个颜色，矩阵可以与帧效果组合。
+`sprite.ColorMatrix` 是作用于直通（未预乘）RGBA 的行优先 4x5 矩阵：每个输出通道等于某一行前四个元素与输入的点积再加上该行第五个元素。`IdentityColorMatrix`、`Grayscale`（Rec. 709 亮度）、`Brightness`、`Invert` 和 `HueRotate` 用于构造矩阵，`Apply` 变换单个颜色且不做截断。目前还没有绘制路径使用它：`Batch.Draw`、`Effect` 和帧效果都不接受颜色矩阵，请把它用于自己计算的颜色，例如 `Tint`。
 
 ## Batch 与 Z 排序
 
@@ -315,5 +315,3 @@ if len(ops) == 0 {
 ```
 
 批次既会记录 `DrawImageFrom`，也会把精灵记录在 `DrawAtlas` 中，所以应当用 `gametest.ImageDraws(ops)` 检查绘制了什么，而不是统计 `DrawImage` 指令的数量。它返回每个绘制出的图片矩形，包括源矩形、在画布上的四个角、透明度、混合方式、着色、采样方式和裁剪，与记录方式无关。`gametest.AssertSameImages(t, got, want)` 用同样的方式比较两份记录，只比较图片（填充、描边和文字需要另外检查），例如把批次与手写的 `DrawImageFrom` 调用相比；`gametest.RenderOps` 也能渲染 `DrawAtlas`。
-
-`ColorMatrix` 为 CPU 精灵管线提供确定性的灰度、亮度、反色和色相旋转变换。

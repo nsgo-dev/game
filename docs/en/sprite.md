@@ -250,7 +250,7 @@ sh.Uniforms["FlashStrength"] = flashNode // animates on the frame clock with no 
 
 ### Color matrices
 
-`sprite.ColorMatrix` is a 4x5 color matrix for reusable recoloring and status treatments, such as `Grayscale`, `Brightness`, `Invert` and `HueRotate`; `Apply` transforms one color, and matrices can be composed with frame effects.
+`sprite.ColorMatrix` is a row-major 4x5 matrix over straight (unpremultiplied) RGBA: each output channel is a row's first four entries dotted with the input plus the row's fifth entry. `IdentityColorMatrix`, `Grayscale` (Rec. 709 luminance), `Brightness`, `Invert` and `HueRotate` build one, and `Apply` transforms one color without clamping. Nothing draws with it yet: `Batch.Draw`, `Effect` and the frame effects do not take a color matrix, so apply it to colors you compute, such as a `Tint`.
 
 ## Batch and Z ordering
 
@@ -315,5 +315,3 @@ if len(ops) == 0 {
 ```
 
 A batch records its sprites in `DrawAtlas` operations as well as `DrawImageFrom` ones, so check what it drew with `gametest.ImageDraws(ops)` rather than by counting `DrawImage` operations. It returns each drawn rectangle of an image, with its source rectangle, its corners on the canvas, its alpha, composite, tint, sampling and clip, however it was recorded. `gametest.AssertSameImages(t, got, want)` compares two recordings that way, images only (fills, strokes and texts are checked separately), such as a batch against hand-written `DrawImageFrom` calls, and `gametest.RenderOps` renders `DrawAtlas` too.
-
-`ColorMatrix` provides deterministic grayscale, brightness, invert and hue-rotation transforms for CPU-side sprite pipelines.
