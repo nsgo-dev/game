@@ -660,11 +660,13 @@
       "type": "object",
       "properties": {
         "static": {
+          "description": "Static includes the object's geometry in baked lightmaps.",
           "type": "boolean"
         },
         "texelScale": {
+          "description": "TexelScale multiplies the scene's lightmap texel density for this object; 0 uses 1.",
           "type": "number",
-          "minimum": -3.4028234663852886e+38,
+          "minimum": 0,
           "maximum": 3.4028234663852886e+38
         }
       },
@@ -1830,25 +1832,31 @@
       "type": "object",
       "properties": {
         "sound": {
+          "description": "Sound is the sound resource the emitter plays, a slash-separated path relative to the project root.",
           "type": "string"
         },
         "autoplay": {
+          "description": "Autoplay starts the emitter when the scene loads.",
           "type": "boolean"
         },
         "loop": {
+          "description": "Loop repeats the sound until the emitter stops.",
           "type": "boolean"
         },
         "far": {
+          "description": "Far is the listener distance in world units beyond which the emitter is culled; 0 sets no limit.",
           "type": "number",
-          "minimum": -3.4028234663852886e+38,
+          "minimum": 0,
           "maximum": 3.4028234663852886e+38
         },
         "farCutoffHz": {
+          "description": "FarCutoffHz is the low-pass cutoff in hertz the emitter reaches at Far; 0 applies no distance filter.",
           "type": "number",
-          "minimum": -3.4028234663852886e+38,
+          "minimum": 0,
           "maximum": 3.4028234663852886e+38
         },
         "doppler": {
+          "description": "Doppler shifts the pitch with the emitter's velocity relative to the listener.",
           "type": "boolean"
         }
       },
@@ -1859,17 +1867,20 @@
       "type": "object",
       "properties": {
         "bus": {
+          "description": "Bus is the audio bus sounds play through while the listener is inside the zone.",
           "type": "string"
         },
         "fade": {
+          "description": "Fade is the crossfade time in seconds when the listener enters or leaves the zone; 0 switches at once.",
           "type": "number",
-          "minimum": -3.4028234663852886e+38,
+          "minimum": 0,
           "maximum": 3.4028234663852886e+38
         },
         "reverbSend": {
+          "description": "ReverbSend is the reverb send amount from 0 to 1 while the listener is inside the zone.",
           "type": "number",
-          "minimum": -3.4028234663852886e+38,
-          "maximum": 3.4028234663852886e+38
+          "minimum": 0,
+          "maximum": 1
         }
       },
       "additionalProperties": false

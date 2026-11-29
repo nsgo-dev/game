@@ -83,7 +83,7 @@ type FoliageInstanceDoc struct {
 	Position [2]float32 `yaml:"position" schema:"required"`
 	// Yaw is the rotation about +Y in radians.
 	Yaw float32 `yaml:"yaw,omitempty"`
-	// Scale is the uniform instance scale; 0 means 1.
+	// Scale is the uniform instance scale; omitted means 1.
 	Scale float32 `yaml:"scale,omitempty" schema:"exclusiveMinimum=0"`
 }
 

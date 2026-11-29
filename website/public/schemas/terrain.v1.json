@@ -103,6 +103,7 @@
       "type": "object",
       "properties": {
         "position": {
+          "description": "Position is the instance's world X and Z; its Y is the terrain height there.",
           "type": "array",
           "items": {
             "type": "number",
@@ -111,11 +112,13 @@
           }
         },
         "yaw": {
+          "description": "Yaw is the rotation about +Y in radians.",
           "type": "number",
           "minimum": -3.4028234663852886e+38,
           "maximum": 3.4028234663852886e+38
         },
         "scale": {
+          "description": "Scale is the uniform instance scale; omitted means 1.",
           "type": "number",
           "minimum": -3.4028234663852886e+38,
           "exclusiveMinimum": 0,
@@ -226,7 +229,7 @@
           "maximum": 18446744073709552000
         },
         "instances": {
-          "description": "Instances lists explicit landmark placements in terrain XZ coordinates.",
+          "description": "Instances lists hand-placed landmark instances in world X and Z, which seed, density and the density map do not move.",
           "type": "array",
           "items": {
             "$ref": "#/definitions/FoliageInstanceDoc"
