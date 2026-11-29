@@ -111,6 +111,8 @@ font, err := text.LoadSDFFontImage(img, data)
 
 NSGo 的 `core.Drawing` 没有逐次绘制的着色器，因此阈值处理在 CPU 上进行：每个字形按尺寸档位（相差 2% 以内的尺寸共用一档）和颜色解析一次，存入以 `SDFFont.CacheBytes` 为上限的缓存（默认 16 MiB，可用 `CachedGlyphs` 查看、`ClearCache` 清空），再作为图像绘制。单个字形图像每边最多 1024 像素。字体的导出字段（度量、字形、字距和距离场设置）每次调用都会重新读取，所以加载后可以修改；修改字形或距离场设置后，相关字形会重新解析。`SDFFont` 不能并发使用，请在画布的 `Draw` 中使用它绘制。
 
+`GenerateSDF` 将确定性的 alpha 掩码转换为单通道有符号距离场，可用于生成字体图集。距离范围显式指定，输出字节在多次运行间保持稳定。
+
 ## 3D 世界空间中的文字
 
 `font.DrawWorld(d, cam, viewport, t)` 通过 `scene3d.Camera` 把 `WorldText` 绘制到画布中，`viewport` 是相机视图在画布中的范围（单位为点，与 `render3d.ProjectSegment` 相同）：
@@ -175,12 +177,10 @@ _ = boxSize
 
 `RichOptions.Direction` 可设为 `DirectionLTR`、`DirectionRTL` 或默认的 `DirectionAuto`。每个富文本换行会在换行后按照 Unicode 双向规则重排，同时保留稳定的字素簇索引，供打字机显示限制和逐簇效果使用。平台文本仍会以完整文本运行交给 `FillText`，让平台 shaping 处理阿拉伯语连接和其他复杂脚本字形。
 
-`GenerateSDF` 将确定性的 alpha 掩码转换为单通道有符号距离场，可用于生成字体图集。距离范围显式指定，输出字节在多次运行间保持稳定。
-
 ## 文本效果
 
 `TextEffects` 是各文本后端共享的描边、阴影、下划线和删除线样式契约。后端可以只支持其中一部分，同时保留相同的样式值。
 
-### 换行与溢出
+## 换行与溢出
 
 `BreakLines` 按空白和字符边界换行，`Ellipsize` 支持裁剪、字符省略号和单词省略号策略。
