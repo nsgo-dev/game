@@ -12,7 +12,7 @@ Game UI text used fixed theme and widget sizes, and `CheckScreen` measured text 
 
 ## Alternatives considered
 
-Pre-multiplying `Theme.Font.Size` in `Root.theme` as well as in `resolveFont`, as the first draft did, squared the scale for default-font widgets and left the check measuring explicit `fontSize` unscaled. Scaling only the default theme would leave explicit screen-file font sizes unchanged. Applying a canvas transform would scale controls and hit targets together, changing interaction geometry, so text sizes are scaled at font resolution instead. A new `ScreenIssue` field for the scale was rejected in favor of the message suffix, to keep the issue shape unchanged.
+Pre-multiplying `Theme.Font.Size` in `Root.theme` as well as in `resolveFont`, as the first draft did, squared the scale for default-font widgets and left the check measuring explicit `fontSize` unscaled. Scaling only the default theme would leave explicit screen-file font sizes unchanged. Applying a canvas transform would scale controls and hit targets together, changing interaction geometry, so text sizes are scaled at font resolution instead. A new `ScreenIssue` field for the scale was rejected in favor of the message suffix, to keep the issue shape unchanged. In `SettingsMenu`, raising only its hard-coded 0.85–1.35 clamp would still have ignored most of the persisted range, so it applies the validated `save.MinCaptionScale`–`save.MaxCaptionScale` range (0.5–3.0) to its theme font directly.
 
 ## Consequences
 
