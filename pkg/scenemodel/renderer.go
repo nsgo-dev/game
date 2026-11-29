@@ -494,7 +494,7 @@ type Renderer struct {
 	skyScratch        [skyboxUniformSize]byte
 }
 
-// NewRenderer uploads every mesh, texture, material, sky cubemap, IBL prefilter and shadow map of b to dev, scoped to cx, and creates the buffers and pipelines that draw them. b's drawables are fixed from here on; their nodes may move, hide and show.
+// NewRenderer uploads every mesh, texture, material, sky cubemap, IBL prefilter and shadow map of b to dev, scoped to cx, and creates the buffers and pipelines that draw them, through the pipeline cache attached to dev, or one render3d.AttachPipelineCache attaches when dev has none. b's drawables are fixed from here on; their nodes may move, hide and show.
 func NewRenderer(cx *core.Scope, dev *gpu.Device, b *Built, opts RendererOptions) (*Renderer, error) {
 	if dev == nil {
 		return nil, gpu.Error{Code: gpu.ErrDeviceLost, Message: "scenemodel: nil device"}
@@ -503,9 +503,13 @@ func NewRenderer(cx *core.Scope, dev *gpu.Device, b *Built, opts RendererOptions
 		return nil, errors.New("scenemodel: nil Built")
 	}
 	r := &Renderer{built: b, dev: dev, cx: cx, opts: opts}
-	cache, err := render3d.AttachPipelineCache(cx, dev)
-	if err != nil {
-		return nil, fmt.Errorf("scenemodel: pipeline cache: %w", err)
+	// Keep a cache the game attached (render3d.AttachPipelineCache or its own), so several renderers share one cache instead of each reloading the directory and replacing the last.
+	cache := dev.PipelineCache()
+	if cache == nil {
+		var err error
+		if cache, err = render3d.AttachPipelineCache(cx, dev); err != nil {
+			return nil, fmt.Errorf("scenemodel: pipeline cache: %w", err)
+		}
 	}
 	r.pipelineCache = cache
 	if err := r.setup(cx, opts); err != nil {
@@ -521,7 +525,7 @@ func NewRenderer(cx *core.Scope, dev *gpu.Device, b *Built, opts RendererOptions
 	return r, nil
 }
 
-// PipelineCacheStats reports persistent pipeline cache activity for this renderer.
+// PipelineCacheStats reports the hits, misses and compilations of the pipeline cache the renderer compiles through, which every other user of the device shares.
 func (r *Renderer) PipelineCacheStats() gpu.PipelineCacheStats {
 	if r == nil {
 		return gpu.PipelineCacheStats{}
