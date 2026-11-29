@@ -1032,6 +1032,8 @@ func main() {
 
 ### 智能体设置页：模型与连接、工具、用量与隐私（#1028、#1030）
 
+桌面本地智能体集成共享 `pkg/editor/internal/acp` 提供的 JSON-RPC over stdio 传输层。它支持 ACP 初始化、新建或恢复会话、模型配置、提示、取消、流式通知以及失败关闭的权限选择。只有编辑器自有 MCP 工具的请求可以得到 allow-once 响应。文件、删除、移动和执行请求得到 reject_once，没有安全选项的请求会以错误结束。
+
 外部智能体请求会将选定的 `AgentRequest.Model` 和 `ReasoningEffort` 传递到 CLI。Claude Code 接收 `--model <id>`，Codex 接收相同的模型参数以及 `-c model_reasoning_effort="<level>"` 覆盖项。值在交给 `os/exec` 前校验，因此 shell 元字符、空格和超长值会被拒绝，同时继续保留启动策略和 `--` 提示分隔符。
 
 全部保存在每台电脑的 `EditorSettings`（`editor.yaml` 的 `agent` 小节，从不写入项目目录），且所有修改方法都会拒绝来自智能体的调用（`ErrAgentSettingsYouOnly`）：
@@ -1419,6 +1421,7 @@ func main() {
   编辑器会将记录和已解码的候选字节以原子方式写入 `.game/generated/<request-id>/`，这个目录位于项目作者文件之外，并由模板忽略。重新打开项目时，编辑器从已完成记录重建生成资源栏，并在显示前验证每个文件的字节数和 SHA-256。输入指纹相同的请求会复用已完成记录，不会再次调用生成器。进程退出时仍处于 queued 或 running 的记录会变为 failed，且不会自动重新提交。failed 与 cancelled 记录必须明确执行“再次生成”。
  生成器工具声明 `request_id` 或使用旧版私有参数集时，会收到稳定的 `request_id` 幂等键。服务器可返回 `remoteTask` 并配置 `statusTool`，编辑器使用相同请求 ID 轮询该任务直到候选项到达，每次轮询都有独立超时。关闭生成资源界面不会停止调用。明确点击 **Cancel** 才会取消调用并将任务记录为 cancelled。
 - **背景预览、`brief.yaml` 风格检查与音效试听**：图像候选与参考资源并排显示在可切换的背景上（`PREVIEW ON`：Floor 3、Floor 1、Checker，`SetAssetGenPreviewBackground`），逐项展示**调色板色数（Palette）**、**像素网格对齐（Pixel grid）**、**相对参考资源的尺寸（Size）**以及**相对关卡墙面的对比度（Contrast）**通过/失败结论与原因（`LoadAssetStyleBrief`、`SetAssetStyleBrief`）。音效候选展示波形、时长、RMS 响度（`dBFS`）、峰值与响度检查结果，并支持内存试听（`PlayGeneratedSoundCandidate`、`StopGeneratedSoundCandidate`）。
+- **由简报锚定的提示与参考身份**：生成请求通过 `ComposeAssetPrompt` 按固定顺序组合用户提示、从简报加载的确定性风格摘要和资源类型的构图后缀，发给生成器的只有组合后的文本。请求在 `AssetGenerationRequest.Prompt` 中保留用户原本的提示，**Vary this**、**Refine**、**Regenerate N** 与 `.source.yaml` 的 `prompt` 都使用它；实际发送的文本保存在 `AssetGenerationRequest.ComposedPrompt` 中。`AssetReferenceHash` 返回生成器集成捕获的参考字节的小写 SHA-256 摘要，使来源记录可以识别实际使用的字节内容。
 - **单步原子可撤销的选定与来源旁注文件（`<file>.source.yaml`）**：点击 **Pick**（`PickGeneratedCandidate`）在 `Editor.History` 的**单个可撤销步骤**中原子写出选定的媒体文件及其确定性的版本 1 `<file>.source.yaml` 旁注文件（`importsettings.AssetSource`、`AssetSourceVersion = 1`、Schema `https://game.nsgo.dev/schemas/source.v1.json`），记录 `version`、`generator`、`model`、`prompt`、`seed`、`references`、`license`、`commercialUse` 与 `approvedBy`；执行一次 `Editor.Undo()` 即可同时移除两个文件。旁注文件还会记录请求的 `kind`，并可用可选的 `files` 列表列出同一条记录覆盖的其他生成文件（例如模型及其材质草稿）；两个字段都是可选的，不含它们的版本 1 旁注文件依然有效。Pick 还会记录所选字节的来历，这些字段同样可选：`sha256` 是所选文件的小写十六进制 SHA-256，之后的工具可据此判断项目中的文件是否仍是生成时的那份；`parameters` 以有序映射记录除提示词与参考之外发送给生成器的参数（`count`、`kind`，以及设置时的 `model`、`seed`、`vary_seed` 与 `refine`），映射生成器的参数用规范键命名（例如 `aspectRatio`，而不是服务器的线名拼写），其余用私有参数自身的名字；`referenceHashes` 以 `references` 中的条目为键，记录请求发出时每个指向可读项目文件的参考的 SHA-256（`brief.yaml#art` 这样的参考对 `brief.yaml` 求哈希）；在 **Vary this** 或 **Refine** 之后，`derivedFrom` 记录请求起始候选的 `asset` 路径与 `sha256`（Vary 为被变化的候选；Refine 为已选定的候选，没有则为当前选中的候选）。**Vary this**（`VaryGeneratedCandidate`）、**Refine**（`RefineGeneratedAsset`）与 **Regenerate N**（`RegenerateAsset`）使用相同参考重新调用生成器，同样不写磁盘。
 - **导出许可证门禁（`LICENSES · CHECKED AT EXPORT`）**：`credits.ScanGeneratedLicenses`、`credits.CheckGeneratedLicenses`、`credits.Collect`、`releaseplan.Build`、`game release` 以及编辑器的导出面板（`CheckExportCredits`）会扫描项目中的所有 `*.source.yaml` 文件。任何许可证为空或未知（`license: ""` 或 `license: unknown`）的生成资源都会以 `*credits.UnknownLicenseError` 阻止发布构建并在错误信息中列出其路径，直到通过 `SetGeneratedAssetLicense` / **Set license** 设置合法许可证为止。 `credits.Collect`、`game check`、`game credits` 和发布检查也会把当前字节不同于记录的 `sha256` 的生成资源标为生成后编辑。
 ## 焦点环与 F6 键盘区域（#1003）
@@ -1806,6 +1809,8 @@ func main() {
 `editor.yaml` 可以设置 `agent.builtInEndpoint`、`agent.builtInModel` 与 `agent.builtInFastModel`，让内置 Agent 改连另一个 Anthropic Messages 或 OpenAI 兼容 Chat Completions 服务（网关，或回环地址上的本地服务），并为默认与快速两条路由选择模型 ID（`AgentBuiltInEndpointForSettings`、`AgentBuiltInModelForRoute`）。端点与 `Editor.BuiltInAgentEndpoint` 遵循同一策略，且优先于它：必须是 `https://`，`http://` 只允许回环主机。字段留空时沿用 `DefaultBuiltInAgentEndpoint`、`DefaultBuiltInModel` 与 `DefaultBuiltInFastModel`。在开始界面粘贴 API key 时，会用已配置的端点与快速模型来验证。
 
 `agent.builtInFormat` 接受 `anthropic`（默认）或 `openai`，其他值在加载 `editor.yaml` 时被拒绝。设为 `openai` 时，内置运行器会发送 OpenAI 兼容 Chat Completions 请求，支持函数工具、工具结果、Bearer 认证与重试。`/v1` 端点会解析为 `/v1/chat/completions`，Anthropic 端点继续使用 Messages 路径。这些是仅限本人的设置：代表 Agent 发起的 `ApplySettings` 修改会被拒绝。API key 保存在系统钥匙串中，不会写入 `editor.yaml`。
+
+本地代理发现可以在版本化的 `agents-cache.yaml` 中记录版本、登录状态、模型 ID 与推理力度，不会读取代理凭据。
 
 新的项目资源辅助方法会在打开的项目下用规范扩展名创建并保存骨骼绑定和网格地图。
 
