@@ -359,24 +359,23 @@ func (e *Editor) agentRouteDisplayLabel(route AgentModelRoute) string {
 
 // AgentBuiltInModelForRoute returns the model ID for route: agent.builtInModel or agent.builtInFastModel from editor settings when set, otherwise DefaultBuiltInModel or DefaultBuiltInFastModel.
 func (e *Editor) AgentBuiltInModelForRoute(route AgentModelRoute) string {
-	if e != nil && e.settings.Agent != nil {
-		if route == AgentRouteBuiltInFast && strings.TrimSpace(e.settings.Agent.BuiltInFastModel) != "" {
-			return strings.TrimSpace(e.settings.Agent.BuiltInFastModel)
-		}
-		if route != AgentRouteBuiltInFast && strings.TrimSpace(e.settings.Agent.BuiltInModel) != "" {
-			return strings.TrimSpace(e.settings.Agent.BuiltInModel)
-		}
-	}
+	cfg := e.builtInProviderSettings()
 	if route == AgentRouteBuiltInFast {
+		if cfg.fastModel != "" {
+			return cfg.fastModel
+		}
 		return DefaultBuiltInFastModel
+	}
+	if cfg.model != "" {
+		return cfg.model
 	}
 	return DefaultBuiltInModel
 }
 
 // AgentBuiltInEndpointForSettings returns agent.builtInEndpoint from editor settings when set, falling back to Editor.BuiltInAgentEndpoint and then DefaultBuiltInAgentEndpoint.
 func (e *Editor) AgentBuiltInEndpointForSettings() string {
-	if e != nil && e.settings.Agent != nil && strings.TrimSpace(e.settings.Agent.BuiltInEndpoint) != "" {
-		return strings.TrimSpace(e.settings.Agent.BuiltInEndpoint)
+	if endpoint := e.builtInProviderSettings().endpoint; endpoint != "" {
+		return endpoint
 	}
 	if e != nil && strings.TrimSpace(e.BuiltInAgentEndpoint) != "" {
 		return strings.TrimSpace(e.BuiltInAgentEndpoint)
@@ -386,10 +385,34 @@ func (e *Editor) AgentBuiltInEndpointForSettings() string {
 
 // AgentBuiltInFormatForSettings returns the configured protocol, defaulting to Anthropic Messages.
 func (e *Editor) AgentBuiltInFormatForSettings() string {
-	if e != nil && e.settings.Agent != nil && strings.TrimSpace(e.settings.Agent.BuiltInFormat) != "" {
-		return strings.TrimSpace(e.settings.Agent.BuiltInFormat)
+	if format := e.builtInProviderSettings().format; format != "" {
+		return format
 	}
 	return BuiltInFormatAnthropic
+}
+
+// builtInProviderOverrides holds the trimmed built-in provider fields of editor.yaml; an empty field means not set.
+type builtInProviderOverrides struct {
+	format, endpoint, model, fastModel string
+}
+
+// builtInProviderSettings reads the built-in provider fields under settingsMu: the runner and the API key check read them off the UI goroutine while ApplySettings may replace e.settings.Agent.
+func (e *Editor) builtInProviderSettings() builtInProviderOverrides {
+	if e == nil {
+		return builtInProviderOverrides{}
+	}
+	e.settingsMu.RLock()
+	defer e.settingsMu.RUnlock()
+	a := e.settings.Agent
+	if a == nil {
+		return builtInProviderOverrides{}
+	}
+	return builtInProviderOverrides{
+		format:    strings.TrimSpace(a.BuiltInFormat),
+		endpoint:  strings.TrimSpace(a.BuiltInEndpoint),
+		model:     strings.TrimSpace(a.BuiltInModel),
+		fastModel: strings.TrimSpace(a.BuiltInFastModel),
+	}
 }
 
 func nextWeeklyReset(now time.Time) time.Time {
