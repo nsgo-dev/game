@@ -359,7 +359,7 @@ claims, err := v.Verify(tok) // claims.Subject 是账号 ID
 
 ## 幂等的比赛结果
 
-`gameserver.ResultsBackend` 为结束的比赛提供结果提交边界。`Commit` 在 `MatchID` 键下用同一把锁应用记录授予、钱包授予和最佳分数授予。重复提交相同结果是空操作，返回 `Applied` 为 false 的回执；同一比赛 ID 的不同负载，或 `Version` 与已存记录版本不同（记录不存在时为 0）的记录授予，返回 `ErrResultConflict` 且不做任何修改。提交成功的记录授予以 `Version+1` 保存记录，因此读取了同一版本的第二场比赛会冲突。持久化适配器可将该契约映射到数据库事务与分数 outbox。
+`gameserver.ResultsBackend` 为结束的比赛提供结果提交边界。`Commit` 先校验授予，再在 `MatchID` 键下用同一把锁应用记录授予、钱包授予和最佳分数授予。重复提交相同结果是空操作，返回 `Applied` 为 false 的回执；同一比赛 ID 的不同负载，或 `Version` 与已存记录版本不同（记录不存在时为 0）的记录授予，返回 `ErrResultConflict` 且不做任何修改。提交成功的记录授予以 `Version+1` 保存记录，因此读取了同一版本的第二场比赛会冲突。比赛 ID、记录键、钱包账号或货币、分数榜单或账号为空，或同一记录键授予两次，返回 `ErrResultInvalid`，在任何修改之前拒绝。分数授予留在 outbox 中，直到 `DeliverScores` 把它们交给 `ScoreSink`；某次交付失败时，该授予及其后的授予留在队列中等下次调用，因此排行榜服务中断后可以重试。`Record`、`Balance` 和 `BestScore` 读取已提交的状态，`PendingScores` 列出排队中的分数授予。该后端全部保存在内存中，进程崩溃会丢失 outbox；持久化适配器把同一契约映射为一个数据库事务。
 
 ## 对局邮箱与单写入者状态
 
