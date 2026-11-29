@@ -16,7 +16,7 @@
 
 ## Chat
 
-`social.Chat` keeps channel members and messages. `ChannelID` names a room, group or direct channel, sorting a direct channel's two accounts so both sides name the same channel. `BeforeSend` may rewrite or refuse a message before it is stored, as a moderation filter, `MaxBytes` caps a message's content, and `Sweep` drops messages older than `Retention`. A sender may `Edit` or `Delete` its own message; a deleted message keeps its place in `History` and `HistoryBefore`, which page backwards from a message ID.
+`social.Chat` keeps channel members and messages. `ChannelID` names a room, group or direct channel, sorting a direct channel's two accounts so both sides name the same channel. `BeforeSend` may rewrite or refuse a message before it is stored, as a moderation filter, `MaxBytes` caps a message's content, a group channel takes messages only from accounts that joined it and a DM channel only from its two accounts, `Blocks` refuses a DM when either account blocks the other, and `Sweep` drops messages older than `Retention`. A sender may `Edit` or `Delete` its own message; a deleted message keeps its place in `History` and `HistoryBefore`, which page backwards from a message ID.
 
 ## Realtime notifications
 

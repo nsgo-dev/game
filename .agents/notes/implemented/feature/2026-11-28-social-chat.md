@@ -8,7 +8,7 @@ Social messages had no channel IDs, bounded content, history, edit/delete policy
 
 ## Decision
 
-`social.Chat` stores channel-scoped messages with canonical room/group/DM IDs, a configurable content byte limit, history paging, sender-authorized edits/deletes and a `BeforeSend` hook.
+`social.Chat` stores channel-scoped messages with canonical room/group/DM IDs, bounded JSON content, history paging, sender-authorized edits/deletes, group membership checks, bidirectional DM block checks and a `BeforeSend` hook.
 
 ## Alternatives considered
 
@@ -16,4 +16,4 @@ Reusing match packets would lose history and make moderation impossible outside 
 
 ## Consequences
 
-The in-memory core provides message semantics for realtime and persistence adapters. Retention, membership authorization and block checks remain service policies.
+The in-memory core provides message semantics for realtime and persistence adapters. SQL persistence, reports, typing/read events and transport adapters remain service policies.

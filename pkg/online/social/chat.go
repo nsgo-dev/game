@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"sort"
+	"strings"
 	"sync"
 	"time"
 )
@@ -35,7 +36,7 @@ type Message struct {
 	Deleted             bool
 }
 
-// Chat keeps channel members and messages in memory. BeforeSend, when set, may rewrite or refuse a message before it is stored, as a moderation filter; MaxBytes caps a message's content (4096 bytes from NewChat); Retention, when positive, is how long Sweep keeps messages; Now is the clock (time.Now when nil). It is safe for concurrent use.
+// Chat keeps channel members and messages in memory. BeforeSend, when set, may rewrite or refuse a message before it is stored, as a moderation filter; MaxBytes caps a message's content (4096 bytes from NewChat); Retention, when positive, is how long Sweep keeps messages; Now is the clock (time.Now when nil); Blocks, when set, reports whether its first account blocks its second, and refuses a direct message between them in either direction. A group channel takes messages only from the accounts that joined it, and a direct channel only from its two accounts. It is safe for concurrent use.
 type Chat struct {
 	messages   map[string][]Message
 	next       uint64
@@ -43,6 +44,7 @@ type Chat struct {
 	MaxBytes   int
 	Retention  time.Duration
 	Now        func() time.Time
+	Blocks     func(a, b string) bool
 	mu         sync.RWMutex
 	members    map[string]map[string]struct{}
 }
@@ -50,6 +52,15 @@ type Chat struct {
 // NewChat returns an empty chat with a 4096-byte message limit and no retention limit.
 func NewChat() *Chat {
 	return &Chat{messages: map[string][]Message{}, members: map[string]map[string]struct{}{}, MaxBytes: 4096}
+}
+func (c *Chat) checkContent(v json.RawMessage) error {
+	if len(v) > c.MaxBytes {
+		return errors.New("social: message too large")
+	}
+	if len(v) > 0 && !json.Valid(v) {
+		return errors.New("social: message content is not JSON")
+	}
+	return nil
 }
 func (c *Chat) now() time.Time {
 	if c.Now != nil {
@@ -129,13 +140,32 @@ func ChannelID(k ChannelKind, a, b string) string {
 	return string(k) + ":" + a + ":" + b
 }
 
-// Send stores content v from sender s in channel ch, after BeforeSend, and returns the message. Content over MaxBytes is refused.
+// Send stores content v from sender s in channel ch, after BeforeSend, and returns the message. Content over MaxBytes or not valid JSON is refused, as is a sender who has not joined a group channel, is not one of a direct channel's two accounts, or is blocked from or blocks the other one.
 func (c *Chat) Send(ch, s string, v json.RawMessage) (Message, error) {
 	if c == nil {
 		return Message{}, errors.New("social: nil chat")
 	}
-	if len(v) > c.MaxBytes {
-		return Message{}, errors.New("social: message too large")
+	if err := c.checkContent(v); err != nil {
+		return Message{}, err
+	}
+	if kind, rest, ok := strings.Cut(ch, ":"); ok {
+		switch ChannelKind(kind) {
+		case GroupChannel:
+			c.mu.RLock()
+			_, member := c.members[ch][s]
+			c.mu.RUnlock()
+			if !member {
+				return Message{}, errors.New("social: sender is not a group member")
+			}
+		case DMChannel:
+			a, b, _ := strings.Cut(rest, ":")
+			if s == "" || (s != a && s != b) {
+				return Message{}, errors.New("social: sender is not in the direct channel")
+			}
+			if c.Blocks != nil && (c.Blocks(a, b) || c.Blocks(b, a)) {
+				return Message{}, errors.New("social: direct message blocked")
+			}
+		}
 	}
 	c.mu.Lock()
 	c.next++
@@ -194,8 +224,11 @@ func (c *Chat) HistoryBefore(ch, before string, limit int) []Message {
 	return append([]Message(nil), xs[start:end]...)
 }
 
-// Edit replaces the content of message id in channel ch when s sent it and it is not deleted, and reports whether it did.
+// Edit replaces the content of message id in channel ch when s sent it and it is not deleted, and reports whether it did. Content over MaxBytes or not valid JSON is refused.
 func (c *Chat) Edit(ch, id, s string, v json.RawMessage) bool {
+	if c.checkContent(v) != nil {
+		return false
+	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	for i := range c.messages[ch] {

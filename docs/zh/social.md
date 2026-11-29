@@ -16,7 +16,7 @@
 
 ## 聊天
 
-`social.Chat` 维护频道成员和消息。`ChannelID` 为房间、群组或私聊频道生成 ID，私聊频道会对两个账号排序，使双方得到同一个频道。`BeforeSend` 可以在消息保存前改写或拒绝它，用作审核过滤；`MaxBytes` 限制消息内容大小，`Sweep` 删除超过 `Retention` 的消息。发送者可以 `Edit` 或 `Delete` 自己的消息；已删除的消息仍保留在 `History` 和从某条消息 ID 向前翻页的 `HistoryBefore` 中的原位置。
+`social.Chat` 维护频道成员和消息。`ChannelID` 为房间、群组或私聊频道生成 ID，私聊频道会对两个账号排序，使双方得到同一个频道。`BeforeSend` 可以在消息保存前改写或拒绝它，用作审核过滤；`MaxBytes` 限制消息内容大小，群组频道只接受已加入的账号发送的消息，私聊频道只接受其两个账号发送的消息，`Blocks` 在任一方屏蔽另一方时拒绝私聊，`Sweep` 删除超过 `Retention` 的消息。发送者可以 `Edit` 或 `Delete` 自己的消息；已删除的消息仍保留在 `History` 和从某条消息 ID 向前翻页的 `HistoryBefore` 中的原位置。
 
 ## 实时通知
 
