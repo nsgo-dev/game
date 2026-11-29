@@ -151,5 +151,4 @@ got := app.GameServicesAchievements() // [{ID: "com.example.mygame.first_match",
 
 ## Steam 成就 ID
 
-若通过 Steamworks 上报成就，可在 `platforms` 下添加可选的 `steam` ID。现有 Game Center 与 Play Games 条目仍然有效，缺少 Steam ID 时该成就不会向 Steam 上报。
-共享目录支持通过 `platforms.steam` 声明 Steam 成就 ID，配置 Steamworks 适配器后即可分发。
+可在 `platforms` 下添加可选的 `steam` ID，填写该成就在 Steamworks 中的 API 名称。它与 Game Center、Play Games 的 ID 一样会被校验、检查重复并原样写回，不含该字段的文件照常加载。`Tracker` 目前还不会向 Steam 上报：`ServiceFor` 从不选择 `Steam`，请自行把 `Platforms.ID(achievements.Steam)` 传给 `online/steam` 的 `Platform.Unlock`。

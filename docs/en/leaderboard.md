@@ -120,5 +120,4 @@ To test mini-game friend rankings in `nsgotest`, start the app with `core.Enviro
 
 ## Steam leaderboard IDs
 
-Add an optional `steam` leaderboard name to a catalog board. The catalog validates it like other platform IDs and preserves catalogs that omit Steam.
-Steam leaderboard names are accepted as `steam` IDs in the catalog and use the shared leaderboard contract.
+Add an optional `steam` leaderboard name to a catalog board. The catalog validates it and checks it for duplicates like the other platform IDs, and catalogs that omit it load unchanged. Nothing in the package submits scores to Steam yet: pass `ID(leaderboard.ProviderSteam)` to `online/steam`'s `Platform.UploadScore` yourself.

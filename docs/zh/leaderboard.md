@@ -120,5 +120,4 @@ app.GameServicesShownLeaderboards() // 传给 Show 的 ID
 
 ## Steam 排行榜 ID
 
-可在排行榜目录条目中添加可选的 `steam` 名称。目录会像验证其他平台 ID 一样验证它，未填写 Steam 时现有目录保持兼容。
-共享目录支持通过 `steam` 字段声明 Steam 排行榜名称，并使用统一排行榜契约。
+可在排行榜目录条目中添加可选的 `steam` 名称。目录会像其他平台 ID 一样校验它并检查重复，未填写该字段的目录照常加载。包内目前还没有向 Steam 提交分数的代码：请自行把 `ID(leaderboard.ProviderSteam)` 传给 `online/steam` 的 `Platform.UploadScore`。

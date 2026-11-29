@@ -12,8 +12,8 @@ Achievements add a `steam` service and platform ID. Leaderboards add a `steam` p
 
 ## Alternatives considered
 
-Keeping Steam IDs in a parallel file would split catalog validation and make migration harder. Bumping the file version would reject existing catalogs unnecessarily because the new field is optional. Both were rejected in favor of optional version-1 keys.
+Keeping Steam IDs in a parallel file would split catalog validation and make migration harder. Bumping the file version would reject existing catalogs unnecessarily because the new field is optional. Keeping Steam IDs in custom fields would avoid a schema change but hide them from the shared validation and catalog tooling. All three were rejected in favor of optional version-1 keys.
 
 ## Consequences
 
-Catalogs can declare Steam IDs now, and future Steamworks adapters can resolve them through the same APIs. Reporting, stats ingestion, and native driver wiring remain separate follow-up work.
+Catalogs can declare Steam IDs now, and future Steamworks adapters can resolve them through the same APIs. Reporting, stats ingestion, and native driver wiring remain separate follow-up work: `achievements.ServiceFor` never returns `Steam` and no leaderboard code submits to Steam, so a game passes the IDs to `online/steam` itself. `ProviderSteam` is appended after `ProviderMiniGame`, so the existing providers keep their values.

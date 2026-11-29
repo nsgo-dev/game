@@ -60,13 +60,13 @@ const (
 	ProviderGameCenter
 	// ProviderPlayGames is Google Play Games Services on Android.
 	ProviderPlayGames
-	// ProviderSteam is Valve Steamworks on desktop.
-	ProviderSteam
 	// ProviderMiniGame is WeChat or Douyin mini-game friend rankings backed by host user cloud storage and the open data context.
 	ProviderMiniGame
+	// ProviderSteam is Valve Steamworks on desktop. It comes last so the providers before it keep their values.
+	ProviderSteam
 )
 
-// String returns the provider's catalog key: "gameCenter", "playGames", "miniGame" or "none".
+// String returns the provider's catalog key: "gameCenter", "playGames", "miniGame", "steam" or "none".
 func (p Provider) String() string {
 	switch p {
 	case ProviderGameCenter:

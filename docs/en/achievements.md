@@ -151,5 +151,4 @@ got := app.GameServicesAchievements() // [{ID: "com.example.mygame.first_match",
 
 ## Steam achievement IDs
 
-Add an optional `steam` ID under `platforms` for achievements reported through Steamworks. Existing Game Center and Play Games entries remain valid, and a missing Steam ID simply leaves that achievement unreported on Steam.
-Steam achievement IDs are accepted in the shared catalog as `platforms.steam` and are dispatched by the Steamworks adapter when configured.
+Add an optional `steam` ID under `platforms` with the achievement's API name in Steamworks. It is validated, checked for duplicates and written back like the Game Center and Play Games IDs, and files without it load unchanged. The `Tracker` does not report to Steam yet: `ServiceFor` never picks `Steam`, so pass `Platforms.ID(achievements.Steam)` to `online/steam`'s `Platform.Unlock` yourself.
