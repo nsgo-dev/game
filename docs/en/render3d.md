@@ -1441,3 +1441,17 @@ terrainMesh.Draw(pass)
 ## Persistent pipeline cache
 
 Call `render3d.AttachPipelineCache(cx, dev)` once after the device is created. Native targets store compiled artifacts under `cx.CacheDir()/pipelines`; web targets use an in-memory cache because browsers have no app cache directory. The GPU cache is versioned by the shader and pipeline descriptors, so changing either creates a new entry while retaining unrelated entries. Inspect `cache.CacheStats()` when diagnosing first-use shader hitches.
+
+## Instanced meshes and MultiMesh
+
+`InstanceBuffer` stores a growable instance-step vertex buffer. Each 84-byte record contains a column-major model matrix, an RGBA8 color and four custom float values. Fill it with `Write(transforms, colors, custom)` and draw a prefix with `GPUMesh.DrawInstanced(pass, instances, first, count)`. Use `InstancedMeshLayout` at vertex slot 1 beside `MeshVertexLayout` at slot 0. Empty color and custom slices use white and zero defaults, and uploads reuse scratch storage in steady state.
+
+`MultiMesh` groups a mesh, transforms, optional per-instance colors and custom values, and a visible prefix. `WriteMultiMesh` converts it to an `InstanceBuffer`, allowing foliage, grid tiles and repeated props to share one mesh draw.
+
+## Advanced PBR feature contract
+
+`render3d.Material.Features` carries optional rim, backlight, anisotropy, detail, height/parallax, distance fade, proximity fade, alpha hash and stencil outline/x-ray settings. `MaterialFeatures.Validate` rejects invalid ranges and stale GPU handles, while the zero value keeps every feature disabled. No shader reads the features yet: they are the validated contract for the shader and pipeline variants to come, which can use `Enabled` to keep the default material path unchanged.
+
+## Local fog volumes
+
+`render3d.FogVolume` describes an analytic box, ellipsoid or cylinder with density, color, emission, height falloff, edge fade and anisotropy. `Validate` refuses an unknown shape, negative or non-finite controls and a transform that cannot be inverted. No pass draws the volumes yet: they are the contract for a depth-aware, fragment-only pass that stays compatible with WebGL 2.

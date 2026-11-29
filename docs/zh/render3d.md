@@ -1441,3 +1441,17 @@ terrainMesh.Draw(pass)
 ## 持久化管线缓存
 
 设备创建后调用一次 `render3d.AttachPipelineCache(cx, dev)`。原生目标把编译产物保存在 `cx.CacheDir()/pipelines`；浏览器没有应用缓存目录，因此 Web 目标使用内存缓存。GPU 缓存根据着色器和管线描述符版本化，任一描述符变化都会创建新条目并保留无关条目。排查首次使用着色器造成的卡顿时，可以查看 `cache.CacheStats()`。
+
+## 实例化网格与 MultiMesh
+
+`InstanceBuffer` 保存可增长的实例步进顶点缓冲。每条 84 字节记录包含列主序模型矩阵、RGBA8 颜色和四个自定义浮点值。使用 `Write(transforms, colors, custom)` 填充，并通过 `GPUMesh.DrawInstanced(pass, instances, first, count)` 绘制一个前缀。在顶点槽位 1 使用 `InstancedMeshLayout`，槽位 0 仍使用 `MeshVertexLayout`。颜色和自定义数据切片为空时分别使用白色和零值，稳态上传会复用暂存空间。
+
+`MultiMesh` 将网格、变换、可选的每实例颜色与自定义值以及可见前缀放在一起。`WriteMultiMesh` 可将其转换到 `InstanceBuffer`，让植被、网格瓦片和重复道具共享一次网格绘制。
+
+## 高级 PBR 特性契约
+
+`render3d.Material.Features` 保存可选的边缘光、背光、各向异性、细节层、高度/视差、距离淡出、邻近淡出、alpha hash 以及 stencil 描边/x-ray 设置。`MaterialFeatures.Validate` 会拒绝越界值和失效的 GPU 句柄，零值会关闭全部特性。目前还没有着色器读取这些特性：它们是后续着色器与管线变体的已校验契约，这些变体可使用 `Enabled` 保持默认材质路径不变。
+
+## 局部雾体积
+
+`render3d.FogVolume` 描述带密度、颜色、发光、高度衰减、边缘淡化和各向异性的解析盒体、椭球或圆柱。`Validate` 会拒绝未知形状、为负或非有限的参数以及不可逆的变换。目前还没有绘制这些体积的通道：它们是后续深度感知、仅片元实现并兼容 WebGL 2 的通道所用的契约。
