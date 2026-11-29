@@ -31,7 +31,7 @@ foliage := world3d.DefaultQualityProfile(world3d.QualityLevelFor(quality.Low))
 
 ## The starting level
 
-`DeviceFromEnv(cx.Env())` reads the operating system, idiom, device model, OS version and CPU count. `Classify` places a device no rule names:
+`DeviceFromEnv(cx.Env())` reads the operating system, idiom, device model, OS version and CPU count; the count is 0 on the web, where Go always reports 1. It leaves `Device.GPU` nil: a game that has its `gpu.Device` sets the field from `Capabilities()` before calling `Classify`. `Classify` places a device no rule names:
 
 | Device | Starts at |
 | --- | --- |
@@ -40,9 +40,10 @@ foliage := world3d.DefaultQualityProfile(world3d.QualityLevelFor(quality.Low))
 | iPad | High from `iPad13,x`, Medium from `iPad11,x`, Low before |
 | macOS, Windows, Linux | High with 8 or more CPUs, Medium with 4 to 7, Low with fewer |
 | TV and watch | Low |
+| Web, when `Device.GPU` has no compute or no compressed texture formats | Low |
 | Web phone | Low |
-| Web tablet | Medium |
-| Web desktop and anything unknown | Medium; a known GPU without compute or compressed texture formats starts at Low |
+| Web tablet and desktop | Medium |
+| Anything unknown | Medium |
 
 A configuration's device rules come first: the first rule whose model is a prefix of the device's model, ignoring case, and whose OS matches when it names one, gives the starting level.
 

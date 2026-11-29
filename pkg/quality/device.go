@@ -21,13 +21,11 @@ type Device struct {
 	OSVersion core.OSVersion
 	// CPUs is how many logical CPUs the process can use; 0 when unknown.
 	CPUs int
-	// GPU describes renderer capabilities when the game has initialized one.
+	// GPU is the capabilities of the game's gpu.Device (Device.Capabilities), nil when unknown; Classify reads it on the web.
 	GPU *gpu.DeviceCapabilities
 }
 
-// DeviceFromEnv returns the Device env describes, with CPUs from runtime.NumCPU.
-
-// DeviceFromEnv classifies a device from environment capabilities.
+// DeviceFromEnv returns the Device env describes, with CPUs from runtime.NumCPU, or 0 on js/wasm, where it is always 1 and says nothing. It leaves GPU nil: a game that has a gpu.Device sets it from Device.Capabilities.
 func DeviceFromEnv(env *core.Env) Device {
 	if env == nil {
 		return Device{CPUs: runtime.NumCPU()}
@@ -47,7 +45,7 @@ func DeviceFromEnv(env *core.Env) Device {
 
 // Classify returns the level a device starts at when no device rule places it.
 //
-// Android starts Low, since NSGo reports neither its memory nor its GPU and core counts do not tell a budget phone from a flagship; measured frame times step it up. iPhones start High from the iPhone 13 (model iPhone14,x) on, Medium from the iPhone 11 (iPhone12,x) and Low before; iPads High from model iPad13,x on, Medium from iPad11,x and Low before. Desktops start High with 8 or more CPUs, Medium with 4 to 7 and Low with fewer. TVs and watches start Low, and the web and anything unknown start Medium.
+// Android starts Low, since NSGo reports neither its memory nor its GPU and core counts do not tell a budget phone from a flagship; measured frame times step it up. iPhones start High from the iPhone 13 (model iPhone14,x) on, Medium from the iPhone 11 (iPhone12,x) and Low before; iPads High from model iPad13,x on, Medium from iPad11,x and Low before. Desktops start High with 8 or more CPUs, Medium with 4 to 7 and Low with fewer. TVs and watches start Low. On the web a known GPU without compute or without compressed texture formats starts Low, then phones start Low and tablets and desktops Medium. Anything unknown starts Medium.
 func Classify(d Device) Level {
 	switch d.Idiom {
 	case core.IdiomTV, core.IdiomWatch:

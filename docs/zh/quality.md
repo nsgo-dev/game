@@ -31,7 +31,7 @@ foliage := world3d.DefaultQualityProfile(world3d.QualityLevelFor(quality.Low))
 
 ## 起始档位
 
-`DeviceFromEnv(cx.Env())` 读取操作系统、设备类型、设备型号、系统版本和 CPU 数量。没有设备规则命中的设备由 `Classify` 决定起始档位：
+`DeviceFromEnv(cx.Env())` 读取操作系统、设备类型、设备型号、系统版本和 CPU 数量；在 Web 上 Go 总是报告 1，因此 CPU 数量为 0。它不填写 `Device.GPU`：已经拿到 `gpu.Device` 的游戏在调用 `Classify` 前用 `Capabilities()` 设置该字段。没有设备规则命中的设备由 `Classify` 决定起始档位：
 
 | 设备 | 起始档位 |
 | --- | --- |
@@ -40,9 +40,10 @@ foliage := world3d.DefaultQualityProfile(world3d.QualityLevelFor(quality.Low))
 | iPad | `iPad13,x` 起为 High，`iPad11,x` 起为 Medium，更早为 Low |
 | macOS、Windows、Linux | 8 个及以上 CPU 为 High，4 到 7 个为 Medium，更少为 Low |
 | 电视与手表 | Low |
+| Web，且 `Device.GPU` 不支持 compute 或没有压缩纹理格式 | Low |
 | Web 手机 | Low |
-| Web 平板 | Medium |
-| Web 桌面与未知设备 | Medium；已知 GPU 不支持 compute 或压缩纹理格式时从 Low 开始 |
+| Web 平板与桌面 | Medium |
+| 未知设备 | Medium |
 
 配置中的设备规则优先：第一条型号是设备型号前缀（不区分大小写）、且在写了 OS 时 OS 也相符的规则，决定起始档位。
 
