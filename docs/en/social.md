@@ -8,7 +8,7 @@
 
 ## Friends and blocks
 
-`social.Graph` keeps friend invitations, friendships and blocks between accounts. `AddFriend(a, b)` invites `b`, or makes the two friends when `b` has already invited `a`; a block in either direction refuses it with `ErrBlocked`, and `MaxFriends` with `ErrLimit`. `Block` replaces any relation in both directions, and `Friends(a, state)` lists `a`'s relations in one state, or all of them, sorted.
+`social.Graph` keeps friend invitations, friendships and blocks between accounts. `AddFriend(a, b)` invites `b`, or makes the two friends when `b` has already invited `a`; adding a friend or invitee again changes nothing. A block in either direction refuses it with `ErrBlocked`, and `MaxFriends` (on either side when accepting) or `MaxPendingInvites` with `ErrLimit`. `RemoveFriend` cancels, declines or ends a friendship on both sides. `Block(a, b)` records that `a` blocks `b` and removes any friendship or invitation between them; only `Unblock(a, b)` by the blocker lifts it, and `Blocked` reports a block in either direction. `Friends(a, state)` lists `a`'s relations in one state, or all of them, sorted.
 
 ## Groups
 

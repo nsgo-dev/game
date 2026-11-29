@@ -8,7 +8,7 @@ Accounts had no shared friend edges or block state for parties, chat and friend 
 
 ## Decision
 
-`social.Graph` stores symmetric edge states, converts mutual invites to friends, prevents blocked interactions, supports limits and returns deterministic friend listings.
+`social.Graph` stores symmetric friend and invite edges, converts mutual invites to friends, prevents blocked interactions, supports friend and pending-invite limits and returns deterministic friend listings. A block is a directed edge owned by the blocker: blocking removes the other side's friend or invite edge, only the blocker can lift it, and `Blocked` checks both directions, so a blocked account cannot undo a block by calling `Unblock` or `RemoveFriend`.
 
 ## Alternatives considered
 

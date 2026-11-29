@@ -8,7 +8,7 @@
 
 ## 好友与屏蔽
 
-`social.Graph` 维护账号之间的好友邀请、好友关系和屏蔽。`AddFriend(a, b)` 向 `b` 发出邀请；若 `b` 已经邀请过 `a`，二者直接成为好友。任一方向的屏蔽会以 `ErrBlocked` 拒绝，超过 `MaxFriends` 则返回 `ErrLimit`。`Block` 会在两个方向上替换已有关系，`Friends(a, state)` 按排序列出 `a` 处于某一状态（或全部状态）的关系。
+`social.Graph` 维护账号之间的好友邀请、好友关系和屏蔽。`AddFriend(a, b)` 向 `b` 发出邀请；若 `b` 已经邀请过 `a`，二者直接成为好友。再次添加好友或已邀请的账号不会改变任何状态。任一方向的屏蔽会以 `ErrBlocked` 拒绝；超过 `MaxFriends`（接受邀请时双方都检查）或 `MaxPendingInvites` 则返回 `ErrLimit`。`RemoveFriend` 在双方同时取消邀请、拒绝邀请或解除好友关系。`Block(a, b)` 记录 `a` 屏蔽了 `b`，并删除二者之间的好友关系或邀请；只有屏蔽者调用 `Unblock(a, b)` 才能解除，`Blocked` 报告任一方向的屏蔽。`Friends(a, state)` 按排序列出 `a` 处于某一状态（或全部状态）的关系。
 
 ## 群组
 
