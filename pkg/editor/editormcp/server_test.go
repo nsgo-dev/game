@@ -289,17 +289,19 @@ func TestSceneEditRefusesStaleBaseVersion(t *testing.T) {
 	s := editormcp.New(f.ed, editormcp.Options{})
 	t.Cleanup(func() { _ = s.Close() })
 	cs := connect(t, s, nil)
-	var selection editormcp.Selection
-	structured(t, call(t, cs, editormcp.ToolSelectionGet, map[string]any{}), &selection)
-	base := selection.SceneVersion
 	read := func() string {
-		var current editormcp.Selection
-		structured(t, call(t, cs, editormcp.ToolSelectionGet, map[string]any{}), &current)
-		return current.SceneVersion
+		t.Helper()
+		var info editormcp.FileText
+		structured(t, call(t, cs, editormcp.ToolSceneRead, map[string]any{}), &info)
+		if info.Version == "" {
+			t.Fatalf("scene_read reported no version: %+v", info)
+		}
+		return info.Version
 	}
-	res := call(t, cs, editormcp.ToolSceneEdit, map[string]any{
-		"baseVersion": fmt.Sprint(base), "requestId": "scene-write-1",
-		"edits": []any{map[string]any{"op": "move", "id": "hero", "x": 110, "y": 20}},
+	base := read()
+	f.ed.RunHeadless(func() {
+		f.ed.SelectObject("hero")
+		f.ed.PanView2D(5, 5)
 	})
 	if v := read(); v != base {
 		t.Fatalf("selection and view changed the scene version from %s to %s", base, v)
@@ -330,7 +332,7 @@ func TestSceneEditRefusesStaleBaseVersion(t *testing.T) {
 		map[string]any{"op": "move", "id": "hero", "x": 110, "y": 20},
 		map[string]any{"op": "add", "layer": "props", "object": map[string]any{"id": "crate", "x": 1, "y": 2}},
 	}}
-	res = call(t, cs, editormcp.ToolSceneEdit, edit)
+	res := call(t, cs, editormcp.ToolSceneEdit, edit)
 	if !res.IsError || !strings.Contains(text(res), "changed since you read it") {
 		t.Fatalf("stale scene_edit = error:%v text:%q", res.IsError, text(res))
 	}
@@ -346,6 +348,26 @@ func TestSceneEditRefusesStaleBaseVersion(t *testing.T) {
 
 	edit["baseVersion"] = read()
 	res = call(t, cs, editormcp.ToolSceneEdit, edit)
+	mustOK(t, res)
+	var out editormcp.EditResult
+	structured(t, res, &out)
+	if out.Version == "" || out.Version != read() {
+		t.Fatalf("scene_edit version %q is not the scene's version after the edit", out.Version)
+	}
+}
+
+func TestSceneEditRejectsStaleRevisionAndDuplicateRequest(t *testing.T) {
+	f := openFixture(t)
+	s := editormcp.New(f.ed, editormcp.Options{})
+	t.Cleanup(func() { _ = s.Close() })
+	cs := connect(t, s, nil)
+	var selection editormcp.Selection
+	structured(t, call(t, cs, editormcp.ToolSelectionGet, map[string]any{}), &selection)
+	base := selection.SceneVersion
+	res := call(t, cs, editormcp.ToolSceneEdit, map[string]any{
+		"baseVersion": fmt.Sprint(base), "requestId": "scene-write-1",
+		"edits": []any{map[string]any{"op": "move", "id": "hero", "x": 110, "y": 20}},
+	})
 	mustOK(t, res)
 	res = call(t, cs, editormcp.ToolSceneEdit, map[string]any{
 		"baseVersion": fmt.Sprint(base), "requestId": "scene-write-2",
