@@ -52,16 +52,27 @@ func (b *BatchProvider) Send(ev Event) error {
 	if _, e = f.Write(raw); e != nil {
 		return e
 	}
-	st, _ := f.Stat()
+	st, e := f.Stat()
+	if e != nil {
+		return e
+	}
 	if st.Size() > int64(b.maxBytes) {
-		data, _ := os.ReadFile(b.path)
+		data, e := os.ReadFile(b.path)
+		if e != nil {
+			return e
+		}
 		if len(data) > b.maxBytes {
-			data = data[len(data)-b.maxBytes:]
-			if i := indexNewline(data); i >= 0 {
-				data = data[i+1:]
+			// Keep the newest maxBytes, then drop the partial event they start in, unless the cut falls exactly on an event boundary.
+			cut := len(data) - b.maxBytes
+			startsEvent := data[cut-1] == '\n'
+			data = data[cut:]
+			if !startsEvent {
+				if i := indexNewline(data); i >= 0 {
+					data = data[i+1:]
+				}
 			}
 		}
-		_ = os.WriteFile(b.path, data, 0600)
+		return os.WriteFile(b.path, data, 0600)
 	}
 	return nil
 }

@@ -167,7 +167,14 @@ func (a *Analytics) SetConsent(state ConsentState) error {
 				a.store.RemoveItem(a.key)
 				a.consent = ConsentDenied
 			}
+			provider := a.provider
 			a.mu.Unlock()
+			// The grant is gone from storage even though the denial was not saved, so events queued under it must not be sent later either.
+			if state == ConsentDenied && previous == ConsentGranted {
+				if revoker, ok := provider.(ConsentRevoker); ok {
+					return errors.Join(err, revoker.Purge())
+				}
+			}
 			return err
 		}
 	}
