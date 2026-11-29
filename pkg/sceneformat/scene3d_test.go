@@ -2,6 +2,7 @@ package sceneformat_test
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"math"
 	"strings"
@@ -396,5 +397,38 @@ func TestLightShadowSettingsRoundTripAndValidation(t *testing.T) {
 	}
 	if _, err := sceneformat.Parse([]byte("version: 4\nlayers:\n  - name: world\n    objects:\n      - id: lamp\n        light:\n          kind: point\n          shadow: {opacity: 2}\n")); err == nil {
 		t.Fatal("expected invalid shadow opacity")
+	}
+}
+
+func TestScene3DSettingsRefuseNonFiniteValuesAtTheirField(t *testing.T) {
+	obj := func(body string) string {
+		return "version: 4\nlayers: [{name: world, objects: [{id: o, " + body + "}]}]\n"
+	}
+	for name, tc := range map[string]struct{ data, path string }{
+		"shadow bias":      {obj("light: {kind: point, shadow: {bias: .nan}}"), "layers.0.objects.0.light.shadow.bias"},
+		"shadow cascades":  {obj("light: {kind: directional, shadow: {cascades: 5}}"), "layers.0.objects.0.light.shadow.cascades"},
+		"fade length":      {obj("light: {kind: point, fade: {length: .inf}}"), "layers.0.objects.0.light.fade.length"},
+		"projector path":   {obj("light: {kind: spot, projector: ../cookie.png}"), "layers.0.objects.0.light.projector"},
+		"dof":              {obj("camera: {dof: {maxBlur: .nan}}"), "layers.0.objects.0.camera.dof.maxBlur"},
+		"sky rotation":     {"version: 4\nenvironment: {sky: {kind: procedural, rotation: [0, .nan, 0]}}\n", "environment.sky.rotation.1"},
+		"sky horizonCurve": {"version: 4\nenvironment: {sky: {kind: physical, horizonCurve: .nan}}\n", "environment.sky.horizonCurve"},
+		"sky top color":    {"version: 4\nenvironment: {sky: {kind: procedural, top: notacolor}}\n", "environment.sky.top"},
+		"sky top kind":     {"version: 4\nenvironment: {sky: {kind: color, top: \"#ffffff\"}}\n", "environment.sky.top"},
+		"sky update":       {"version: 4\nenvironment: {sky: {kind: procedural, update: never}}\n", "environment.sky.update"},
+		"antialiasing":     {"version: 4\nenvironment: {antialiasing: taa}\n", "environment.antialiasing"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, err := sceneformat.Parse([]byte(tc.data))
+			var fe *sceneformat.FieldError
+			if !errors.As(err, &fe) {
+				t.Fatalf("Parse error = %v, want a FieldError", err)
+			}
+			if got := strings.Join(fe.Path, "."); got != tc.path {
+				t.Fatalf("FieldError path = %s, want %s (%v)", got, tc.path, err)
+			}
+		})
+	}
+	if _, err := sceneformat.Parse([]byte("version: 4\nenvironment: {sky: {kind: procedural, top: \"#88aaff\", rotation: [0, 90, 0], sunDiskScale: 1}}\n")); err != nil {
+		t.Fatalf("valid procedural sky refused: %v", err)
 	}
 }

@@ -2,9 +2,9 @@ package sceneformat
 
 import (
 	"fmt"
-	"io/fs"
 	"path"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/nsgo-dev/nsgo/core"
@@ -22,21 +22,36 @@ const (
 	LightSpot LightKind = "spot"
 )
 
-// ShadowSettings configures per-light shadow quality and bias.
-type ShadowSettings struct {
-	Bias        float32 `yaml:"bias,omitempty"`
-	NormalBias  float32 `yaml:"normalBias,omitempty"`
-	Opacity     float32 `yaml:"opacity,omitempty"`
-	Softness    float32 `yaml:"softness,omitempty"`
-	Cascades    int     `yaml:"cascades,omitempty"`
-	MaxDistance float32 `yaml:"maxDistance,omitempty"`
+// namedFloat is one named value a validator checks, kept in a slice so that the first bad value is reported in field order.
+type namedFloat struct {
+	name  string
+	value float32
 }
 
-// FadeSettings controls distance-based light and shadow fading.
+// ShadowSettings configures per-light shadow quality and bias (LightDoc.Shadow). The scene format records it for the renderer, which does not read it yet.
+type ShadowSettings struct {
+	// Bias is the depth bias that keeps a surface from shadowing itself; must be finite and non-negative.
+	Bias float32 `yaml:"bias,omitempty" schema:"minimum=0"`
+	// NormalBias offsets the shadow lookup along the surface normal; must be finite and non-negative.
+	NormalBias float32 `yaml:"normalBias,omitempty" schema:"minimum=0"`
+	// Opacity is how dark the shadow is, in [0, 1]; 0 leaves it to the renderer.
+	Opacity float32 `yaml:"opacity,omitempty" schema:"minimum=0,maximum=1"`
+	// Softness blurs the shadow's edge; must be finite and non-negative.
+	Softness float32 `yaml:"softness,omitempty" schema:"minimum=0"`
+	// Cascades is the number of shadow cascades of a directional light, in [0, 4]; 0 leaves it to the renderer.
+	Cascades int `yaml:"cascades,omitempty" schema:"minimum=0,maximum=4"`
+	// MaxDistance is the distance from the camera beyond which the light casts no shadow; must be finite and non-negative, and 0 leaves it to the renderer.
+	MaxDistance float32 `yaml:"maxDistance,omitempty" schema:"minimum=0"`
+}
+
+// FadeSettings controls distance-based light and shadow fading (LightDoc.Fade). The scene format records it for the renderer, which does not read it yet.
 type FadeSettings struct {
-	Begin  float32 `yaml:"begin,omitempty"`
-	Length float32 `yaml:"length,omitempty"`
-	Shadow float32 `yaml:"shadow,omitempty"`
+	// Begin is the distance from the camera at which the light starts to fade; must be finite and non-negative.
+	Begin float32 `yaml:"begin,omitempty" schema:"minimum=0"`
+	// Length is the distance over which the light fades out after Begin; must be finite and non-negative.
+	Length float32 `yaml:"length,omitempty" schema:"minimum=0"`
+	// Shadow is the distance from the camera at which the light's shadow starts to fade; must be finite and non-negative.
+	Shadow float32 `yaml:"shadow,omitempty" schema:"minimum=0"`
 }
 
 // LightDoc configures a 3D light attached to an object (ObjectDoc.Light). Its world position and forward direction (local -Z) come from the object's 3D transform. Version 4.
@@ -58,11 +73,11 @@ type LightDoc struct {
 	// Bake selects how lightmap baking treats this light: "static" bakes it, "dynamic" leaves it real-time, "off" excludes it from bakes; empty leaves the renderer default.
 	Bake string `yaml:"bake,omitempty" schema:"enum=static|dynamic|off"`
 
-	// Shadow contains optional bias, softness, cascade and distance settings.
+	// Shadow contains optional bias, softness, cascade and distance settings, recorded for the renderer, which does not read them yet.
 	Shadow ShadowSettings `yaml:"shadow,omitempty"`
-	// Fade contains optional light and shadow distance fade settings.
+	// Fade contains optional light and shadow distance fade settings, recorded for the renderer, which does not read them yet.
 	Fade FadeSettings `yaml:"fade,omitempty"`
-	// Projector is a project-relative cookie texture path.
+	// Projector is the slash-separated path from the project root to a cookie texture the light projects, recorded for the renderer, which does not read it yet.
 	Projector string `yaml:"projector,omitempty"`
 }
 
@@ -111,27 +126,38 @@ const (
 	ProjectionOrthographic ProjectionKind = "orthographic"
 )
 
-// GlowDoc configures bloom/glow extraction and compositing.
+// GlowDoc configures bloom/glow extraction and compositing (EnvironmentDoc.Glow). The scene format records it for the renderer, which does not read it yet.
 type GlowDoc struct {
-	Intensity float32 `yaml:"intensity,omitempty"`
-	Threshold float32 `yaml:"threshold,omitempty"`
-	SoftKnee  float32 `yaml:"softKnee,omitempty"`
-	Radius    int     `yaml:"radius,omitempty"`
-	HalfRes   bool    `yaml:"halfRes,omitempty"`
+	// Intensity scales the bloom added back to the image; must be finite and non-negative.
+	Intensity float32 `yaml:"intensity,omitempty" schema:"minimum=0"`
+	// Threshold is the brightness above which a pixel blooms; must be finite and non-negative.
+	Threshold float32 `yaml:"threshold,omitempty" schema:"minimum=0"`
+	// SoftKnee softens the threshold's cutoff, in [0, 1].
+	SoftKnee float32 `yaml:"softKnee,omitempty" schema:"minimum=0,maximum=1"`
+	// Radius is the blur radius in pixels; must be non-negative.
+	Radius int `yaml:"radius,omitempty" schema:"minimum=0"`
+	// HalfRes computes the bloom at half resolution.
+	HalfRes bool `yaml:"halfRes,omitempty"`
 }
 
-// SSAODoc configures screen-space ambient occlusion.
+// SSAODoc configures screen-space ambient occlusion (EnvironmentDoc.SSAO). The scene format records it for the renderer, which does not read it yet.
 type SSAODoc struct {
-	Radius    float32 `yaml:"radius,omitempty"`
-	Intensity float32 `yaml:"intensity,omitempty"`
-	Samples   int     `yaml:"samples,omitempty"`
+	// Radius is the world-space sampling radius; must be finite and non-negative.
+	Radius float32 `yaml:"radius,omitempty" schema:"minimum=0"`
+	// Intensity scales the occlusion; must be finite and non-negative.
+	Intensity float32 `yaml:"intensity,omitempty" schema:"minimum=0"`
+	// Samples is the number of samples per pixel; must be non-negative, and 0 leaves it to the renderer.
+	Samples int `yaml:"samples,omitempty" schema:"minimum=0"`
 }
 
-// DOFDoc configures practical depth of field.
+// DOFDoc configures practical depth of field (Camera3DDoc.DOF). The scene format records it for the renderer, which does not read it yet.
 type DOFDoc struct {
-	FocusDistance float32 `yaml:"focusDistance,omitempty"`
-	FocusRange    float32 `yaml:"focusRange,omitempty"`
-	MaxBlur       float32 `yaml:"maxBlur,omitempty"`
+	// FocusDistance is the distance from the camera that is in focus; must be finite and non-negative.
+	FocusDistance float32 `yaml:"focusDistance,omitempty" schema:"minimum=0"`
+	// FocusRange is the depth around FocusDistance that stays sharp; must be finite and non-negative.
+	FocusRange float32 `yaml:"focusRange,omitempty" schema:"minimum=0"`
+	// MaxBlur is the largest blur radius out of focus; must be finite and non-negative.
+	MaxBlur float32 `yaml:"maxBlur,omitempty" schema:"minimum=0"`
 }
 
 // Camera3DDoc configures a 3D camera attached to an object (ObjectDoc.Camera). Its world position and orientation (looking down local -Z with +Y up) come from the object's 3D transform. Version 4.
@@ -218,9 +244,11 @@ const (
 	// SkyGradient draws a procedural three-band gradient sky from Zenith through Horizon to Ground.
 	SkyGradient SkyKind = "gradient"
 	// SkyHDR loads an equirectangular Radiance .hdr panorama from SkyDoc.HDR into an HDR cubemap for both skybox rendering and image-based lighting.
-	SkyHDR        SkyKind = "hdr"
+	SkyHDR SkyKind = "hdr"
+	// SkyProcedural describes an artist-tuned procedural sky (SkyDoc.Top, HorizonCurve, SunDiskScale). The scene format records it for sky bakers; the renderer draws no sky for it yet.
 	SkyProcedural SkyKind = "procedural"
-	SkyPhysical   SkyKind = "physical"
+	// SkyPhysical describes a physically based atmospheric sky. The scene format records it for sky bakers; the renderer draws no sky for it yet.
+	SkyPhysical SkyKind = "physical"
 )
 
 // SkyDoc configures the 3D scene sky and IBL source (EnvironmentDoc.Sky). Version 4.
@@ -388,28 +416,40 @@ const (
 	TonemapAgX TonemapMode = "agx"
 )
 
-// ColorAdjustDoc configures post-tone-map brightness, contrast, saturation and an optional LUT path.
+// ColorAdjustDoc configures post-tone-map brightness, contrast, saturation and an optional LUT path (EnvironmentDoc.Adjustments). The scene format records it for the renderer, which does not read it yet.
 type ColorAdjustDoc struct {
-	Brightness float32 `yaml:"brightness,omitempty"`
-	Contrast   float32 `yaml:"contrast,omitempty"`
-	Saturation float32 `yaml:"saturation,omitempty"`
-	LUT        string  `yaml:"lut,omitempty"`
+	// Brightness scales the image's brightness; must be finite and non-negative.
+	Brightness float32 `yaml:"brightness,omitempty" schema:"minimum=0"`
+	// Contrast scales the image's contrast; must be finite and non-negative.
+	Contrast float32 `yaml:"contrast,omitempty" schema:"minimum=0"`
+	// Saturation scales the image's color saturation; must be finite and non-negative.
+	Saturation float32 `yaml:"saturation,omitempty" schema:"minimum=0"`
+	// LUT is the slash-separated path from the project root to a color lookup table image; empty applies none.
+	LUT string `yaml:"lut,omitempty"`
 }
 
-// AutoExposureDoc configures adapted exposure limits and response speed.
+// AutoExposureDoc configures adapted exposure limits and response speed (EnvironmentDoc.AutoExposure). The scene format records it for the renderer, which does not read it yet.
 type AutoExposureDoc struct {
+	// MinEV is the lowest exposure value the adaptation reaches; must be finite and at most MaxEV.
 	MinEV float32 `yaml:"minEV,omitempty"`
+	// MaxEV is the highest exposure value the adaptation reaches; must be finite and at least MinEV.
 	MaxEV float32 `yaml:"maxEV,omitempty"`
-	Speed float32 `yaml:"speed,omitempty"`
-	Scale float32 `yaml:"scale,omitempty"`
+	// Speed is how fast exposure adapts to a change in brightness; must be finite and non-negative.
+	Speed float32 `yaml:"speed,omitempty" schema:"minimum=0"`
+	// Scale multiplies the adapted exposure; must be finite and non-negative.
+	Scale float32 `yaml:"scale,omitempty" schema:"minimum=0"`
 }
 
-// SSRDoc configures screen-space reflection ray marching.
+// SSRDoc configures screen-space reflection ray marching (EnvironmentDoc.SSR). The scene format records it for the renderer, which does not read it yet.
 type SSRDoc struct {
-	MaxSteps       int     `yaml:"maxSteps,omitempty"`
-	FadeIn         float32 `yaml:"fadeIn,omitempty"`
-	FadeOut        float32 `yaml:"fadeOut,omitempty"`
-	DepthTolerance float32 `yaml:"depthTolerance,omitempty"`
+	// MaxSteps is the most ray-march steps per pixel; must be non-negative, and 0 leaves it to the renderer.
+	MaxSteps int `yaml:"maxSteps,omitempty" schema:"minimum=0"`
+	// FadeIn fades reflections in over this distance from the surface; must be finite and non-negative.
+	FadeIn float32 `yaml:"fadeIn,omitempty" schema:"minimum=0"`
+	// FadeOut fades reflections out over this distance toward the ray's end; must be finite and non-negative.
+	FadeOut float32 `yaml:"fadeOut,omitempty" schema:"minimum=0"`
+	// DepthTolerance is how far behind a surface a ray may pass and still hit it; must be finite and non-negative.
+	DepthTolerance float32 `yaml:"depthTolerance,omitempty" schema:"minimum=0"`
 }
 
 // EnvironmentDoc configures a 3D scene's sky, ambient fill, image-based lighting, fog, tone mapping and exposure (SceneDoc.Environment). Version 4.
@@ -562,7 +602,8 @@ func validateEnvironment(version int, env *EnvironmentDoc) error {
 		return fieldErr(at(ep, "exposure"), "sceneformat: environment exposure %v must be finite and non-negative", *env.Exposure)
 	}
 	if env.Adjustments != nil {
-		for name, value := range map[string]float32{"brightness": env.Adjustments.Brightness, "contrast": env.Adjustments.Contrast, "saturation": env.Adjustments.Saturation} {
+		for _, nv := range []namedFloat{{"brightness", env.Adjustments.Brightness}, {"contrast", env.Adjustments.Contrast}, {"saturation", env.Adjustments.Saturation}} {
+			name, value := nv.name, nv.value
 			if !isFinite(value) || value < 0 {
 				return fieldErr(at(ep, "adjustments", name), "sceneformat: environment adjustment %s %v must be finite and non-negative", name, value)
 			}
@@ -572,12 +613,14 @@ func validateEnvironment(version int, env *EnvironmentDoc) error {
 		}
 	}
 	if env.AutoExposure != nil {
-		for name, value := range map[string]float32{"minEV": env.AutoExposure.MinEV, "maxEV": env.AutoExposure.MaxEV} {
+		for _, nv := range []namedFloat{{"minEV", env.AutoExposure.MinEV}, {"maxEV", env.AutoExposure.MaxEV}} {
+			name, value := nv.name, nv.value
 			if !isFinite(value) {
 				return fieldErr(at(ep, "autoExposure", name), "sceneformat: environment auto exposure %s %v must be finite", name, value)
 			}
 		}
-		for name, value := range map[string]float32{"speed": env.AutoExposure.Speed, "scale": env.AutoExposure.Scale} {
+		for _, nv := range []namedFloat{{"speed", env.AutoExposure.Speed}, {"scale", env.AutoExposure.Scale}} {
+			name, value := nv.name, nv.value
 			if !isFinite(value) || value < 0 {
 				return fieldErr(at(ep, "autoExposure", name), "sceneformat: environment auto exposure %s %v must be finite and non-negative", name, value)
 			}
@@ -590,7 +633,8 @@ func validateEnvironment(version int, env *EnvironmentDoc) error {
 		if env.SSR.MaxSteps < 0 {
 			return fieldErr(at(ep, "ssr", "maxSteps"), "sceneformat: environment SSR maxSteps must be non-negative")
 		}
-		for name, value := range map[string]float32{"fadeIn": env.SSR.FadeIn, "fadeOut": env.SSR.FadeOut, "depthTolerance": env.SSR.DepthTolerance} {
+		for _, nv := range []namedFloat{{"fadeIn", env.SSR.FadeIn}, {"fadeOut", env.SSR.FadeOut}, {"depthTolerance", env.SSR.DepthTolerance}} {
+			name, value := nv.name, nv.value
 			if !isFinite(value) || value < 0 {
 				return fieldErr(at(ep, "ssr", name), "sceneformat: environment SSR %s %v must be finite and non-negative", name, value)
 			}
@@ -598,7 +642,8 @@ func validateEnvironment(version int, env *EnvironmentDoc) error {
 	}
 
 	if env.Glow != nil {
-		for name, value := range map[string]float32{"intensity": env.Glow.Intensity, "threshold": env.Glow.Threshold} {
+		for _, nv := range []namedFloat{{"intensity", env.Glow.Intensity}, {"threshold", env.Glow.Threshold}} {
+			name, value := nv.name, nv.value
 			if !isFinite(value) || value < 0 {
 				return fieldErr(at(ep, "glow", name), "sceneformat: glow %s %v must be finite and non-negative", name, value)
 			}
@@ -611,7 +656,8 @@ func validateEnvironment(version int, env *EnvironmentDoc) error {
 		}
 	}
 	if env.SSAO != nil {
-		for name, value := range map[string]float32{"radius": env.SSAO.Radius, "intensity": env.SSAO.Intensity} {
+		for _, nv := range []namedFloat{{"radius", env.SSAO.Radius}, {"intensity", env.SSAO.Intensity}} {
+			name, value := nv.name, nv.value
 			if !isFinite(value) || value < 0 {
 				return fieldErr(at(ep, "ssao", name), "sceneformat: ssao %s %v must be finite and non-negative", name, value)
 			}
@@ -621,7 +667,7 @@ func validateEnvironment(version int, env *EnvironmentDoc) error {
 		}
 	}
 	if env.Antialiasing != "" && !slices.Contains([]string{"none", "fxaa", "msaa2x", "msaa4x"}, env.Antialiasing) {
-		return fieldErr([]string{"environment", "antialiasing"}, "sceneformat: unknown antialiasing mode %q", env.Antialiasing)
+		return fieldErr(at(ep, "antialiasing"), "sceneformat: unknown antialiasing mode %q (want none, fxaa, msaa2x or msaa4x)", env.Antialiasing)
 	}
 	return nil
 }
@@ -671,14 +717,29 @@ func validateSky(p []string, s *SkyDoc) error {
 	} else if s.HDR != "" {
 		return fieldErr(at(p, "hdr"), "sceneformat: environment sky hdr is only valid for kind %q, not %q", SkyHDR, s.Kind)
 	}
+	if s.Top != "" {
+		if s.Kind != SkyProcedural && s.Kind != SkyPhysical {
+			return fieldErr(at(p, "top"), "sceneformat: environment sky top is only valid for kinds %q and %q, not %q", SkyProcedural, SkyPhysical, s.Kind)
+		}
+		if _, err := core.ParseColor(s.Top); err != nil {
+			return fieldErr(at(p, "top"), "sceneformat: environment sky top %q: %w", s.Top, err)
+		}
+	}
+	for i, v := range s.Rotation {
+		if !isFinite(v) {
+			return fieldErr(at(p, "rotation", strconv.Itoa(i)), "sceneformat: environment sky rotation must be finite")
+		}
+	}
 	if s.Update != "" && !slices.Contains([]string{"automatic", "incremental", "everyFrame"}, s.Update) {
-		return fieldErr(p, "sceneformat: sky update mode %q is unknown", s.Update)
+		return fieldErr(at(p, "update"), "sceneformat: sky update mode %q is unknown (want automatic, incremental or everyFrame)", s.Update)
 	}
 	if s.RadianceSize != 0 && (s.RadianceSize < 16 || s.RadianceSize > 2048) {
-		return fieldErr(p, "sceneformat: sky radianceSize must be between 16 and 2048")
+		return fieldErr(at(p, "radianceSize"), "sceneformat: sky radianceSize %d must be between 16 and 2048", s.RadianceSize)
 	}
-	if s.SunDiskScale < 0 || s.HorizonCurve < 0 {
-		return fieldErr(p, "sceneformat: sky controls must be non-negative")
+	for _, nv := range []namedFloat{{"horizonCurve", s.HorizonCurve}, {"sunDiskScale", s.SunDiskScale}} {
+		if !isFinite(nv.value) || nv.value < 0 {
+			return fieldErr(at(p, nv.name), "sceneformat: sky %s %v must be finite and non-negative", nv.name, nv.value)
+		}
 	}
 	return nil
 }
@@ -752,14 +813,24 @@ func validateLight(version int, p []string, where string, l *LightDoc) error {
 	if !isFinite(l.InnerCone) || l.InnerCone < 0 || l.InnerCone > 90 {
 		return fieldErr(at(lp, "innerCone"), "sceneformat: %s light innerCone %v must be finite and in [0, 90]", where, l.InnerCone)
 	}
-	if l.Shadow.Bias < 0 || l.Shadow.NormalBias < 0 || l.Shadow.Opacity < 0 || l.Shadow.Opacity > 1 || l.Shadow.Softness < 0 || l.Shadow.Cascades < 0 || l.Shadow.Cascades > 4 || l.Shadow.MaxDistance < 0 {
-		return fieldErr(at(lp, "shadow"), "sceneformat: %s light shadow settings are out of range", where)
+	for _, nv := range []namedFloat{{"bias", l.Shadow.Bias}, {"normalBias", l.Shadow.NormalBias}, {"opacity", l.Shadow.Opacity}, {"softness", l.Shadow.Softness}, {"maxDistance", l.Shadow.MaxDistance}} {
+		if !isFinite(nv.value) || nv.value < 0 {
+			return fieldErr(at(lp, "shadow", nv.name), "sceneformat: %s light shadow %s %v must be finite and non-negative", where, nv.name, nv.value)
+		}
 	}
-	if l.Fade.Begin < 0 || l.Fade.Length < 0 || l.Fade.Shadow < 0 {
-		return fieldErr(at(lp, "fade"), "sceneformat: %s light fade settings must be non-negative", where)
+	if l.Shadow.Opacity > 1 {
+		return fieldErr(at(lp, "shadow", "opacity"), "sceneformat: %s light shadow opacity %v must be in [0, 1]", where, l.Shadow.Opacity)
 	}
-	if l.Projector != "" && (!fs.ValidPath(l.Projector)) {
-		return fieldErr(at(lp, "projector"), "sceneformat: %s light projector must be a project-relative path", where)
+	if l.Shadow.Cascades < 0 || l.Shadow.Cascades > 4 {
+		return fieldErr(at(lp, "shadow", "cascades"), "sceneformat: %s light shadow cascades %d must be in [0, 4]", where, l.Shadow.Cascades)
+	}
+	for _, nv := range []namedFloat{{"begin", l.Fade.Begin}, {"length", l.Fade.Length}, {"shadow", l.Fade.Shadow}} {
+		if !isFinite(nv.value) || nv.value < 0 {
+			return fieldErr(at(lp, "fade", nv.name), "sceneformat: %s light fade %s %v must be finite and non-negative", where, nv.name, nv.value)
+		}
+	}
+	if l.Projector != "" && !validFilePath(l.Projector) {
+		return fieldErr(at(lp, "projector"), "sceneformat: %s light projector %q must be a slash-separated path relative to the project root", where, l.Projector)
 	}
 	if l.OuterCone != nil && (!isFinite(*l.OuterCone) || *l.OuterCone <= 0 || *l.OuterCone > 90) {
 		return fieldErr(at(lp, "outerCone"), "sceneformat: %s light outerCone %v must be finite and in (0, 90]", where, *l.OuterCone)
@@ -823,9 +894,10 @@ func validateCamera3D(version int, p []string, where string, c *Camera3DDoc) err
 		return fieldErr(at(cp, "far"), "sceneformat: %s camera far %v must be greater than near %v", where, c.EffectiveFar(), c.EffectiveNear())
 	}
 	if c.DOF != nil {
-		for name, value := range map[string]float32{"focusDistance": c.DOF.FocusDistance, "focusRange": c.DOF.FocusRange, "maxBlur": c.DOF.MaxBlur} {
+		for _, nv := range []namedFloat{{"focusDistance", c.DOF.FocusDistance}, {"focusRange", c.DOF.FocusRange}, {"maxBlur", c.DOF.MaxBlur}} {
+			name, value := nv.name, nv.value
 			if !isFinite(value) || value < 0 {
-				return fieldErr(at(p, "dof", name), "sceneformat: camera depth-of-field %s %v must be finite and non-negative", name, value)
+				return fieldErr(at(cp, "dof", name), "sceneformat: %s camera depth-of-field %s %v must be finite and non-negative", where, name, value)
 			}
 		}
 	}
