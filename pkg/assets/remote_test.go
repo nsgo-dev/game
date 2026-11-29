@@ -517,6 +517,14 @@ func TestRemoteAssetsConcurrentDeduplicationAndSelectiveCancel(t *testing.T) {
 	case <-time.After(3 * time.Second):
 		t.Fatal("timed out waiting for HTTP request to start")
 	}
+	// The request starts as soon as the first group's load joins; wait until the second has joined too, or releasing gCancel would leave the fetch with no waiters, cancel it, and make gKeep start a second, legitimate request.
+	deadline := time.Now().Add(3 * time.Second)
+	for assets.RemoteWaiters(mgr, entry.SHA256) < 2 {
+		if time.Now().After(deadline) {
+			t.Fatalf("timed out waiting for both groups to join the fetch: %d waiting", assets.RemoteWaiters(mgr, entry.SHA256))
+		}
+		time.Sleep(time.Millisecond)
+	}
 
 	// Cancel gCancel while gKeep is still waiting: gKeep MUST still succeed without restarting the request.
 	mgr.ReleaseGroup("gCancel")
