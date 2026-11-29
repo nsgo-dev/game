@@ -21,8 +21,7 @@ func TestRequestValidation(t *testing.T) {
 }
 
 func TestOpenDelegatesToProvider(t *testing.T) {
-	old := defaultProvider
-	t.Cleanup(func() { defaultProvider = old })
+	t.Cleanup(func() { SetProvider(nil) })
 	expected := &fakeMapping{addr: netip.MustParseAddrPort("203.0.113.7:7777")}
 	SetProvider(fakeProvider{mapping: expected})
 	got, err := Open(context.Background(), Request{Protocol: UDP, InternalPort: 7777, Lifetime: time.Hour})
@@ -33,6 +32,25 @@ func TestOpenDelegatesToProvider(t *testing.T) {
 	if _, err := Open(context.Background(), Request{Protocol: UDP, InternalPort: 7777, Lifetime: time.Hour}); !errors.Is(err, ErrUnsupported) {
 		t.Fatalf("default Open err = %v, want ErrUnsupported", err)
 	}
+}
+
+func TestSetProviderWhileOpening(t *testing.T) {
+	t.Cleanup(func() { SetProvider(nil) })
+	req := Request{Protocol: UDP, InternalPort: 7777, Lifetime: time.Hour}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for range 200 {
+			SetProvider(fakeProvider{mapping: &fakeMapping{}})
+			SetProvider(nil)
+		}
+	}()
+	for range 200 {
+		if _, err := Open(context.Background(), req); err != nil && !errors.Is(err, ErrUnsupported) {
+			t.Fatalf("Open = %v", err)
+		}
+	}
+	<-done
 }
 
 type fakeProvider struct{ mapping Mapping }
