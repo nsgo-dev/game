@@ -199,25 +199,47 @@ type Rooms struct {
 	// beforeJoin is a test-only hook invoked between lookup and locking r.mu.
 	beforeJoin func(*Room)
 
-	mu       sync.Mutex
-	nextID   uint64
-	limits   RoomLimits
-	rooms    map[uint64]*Room
-	codes    map[string]*Room
+	mu     sync.Mutex
+	nextID uint64
+	limits RoomLimits
+	rooms  map[uint64]*Room
+	codes  map[string]*Room
+
+	// admitMu guards the process-wide admission state. It is a leaf lock: it may be taken while holding rs.mu or a room's mu, and nothing else is locked while it is held.
+	admitMu  sync.Mutex
 	capacity Capacity
-	load     func() bool
+	busy     func() bool
 	members  int
 }
 
-// Capacity limits process-wide room and member admission. Zero leaves a limit
-// disabled. Load, when set, reports whether the server is currently busy.
-type Capacity struct{ MaxRooms, MaxMembers int }
+// Capacity limits process-wide admission across all rooms. A zero field leaves that limit off.
+type Capacity struct {
+	// MaxRooms caps the number of open rooms; Create past it returns ErrServerBusy.
+	MaxRooms int
+	// MaxMembers caps the number of members across all rooms; a join of a new member past it returns ErrServerBusy.
+	MaxMembers int
+}
 
-// SetCapacity updates admission limits and the optional busy callback.
-func (rs *Rooms) SetCapacity(c Capacity, load func() bool) {
-	rs.mu.Lock()
-	rs.capacity, rs.load = c, load
-	rs.mu.Unlock()
+// SetCapacity sets the process-wide admission limits and an optional busy callback. While busy reports true, Create and the join of a new member return ErrServerBusy; members already in a room keep resuming and leaving. busy runs without any Rooms or Room lock held, so it may call back into Rooms; a nil busy is never busy.
+func (rs *Rooms) SetCapacity(c Capacity, busy func() bool) {
+	rs.admitMu.Lock()
+	rs.capacity, rs.busy = c, busy
+	rs.admitMu.Unlock()
+}
+
+// MemberCount returns the number of members across all open rooms, the count MaxMembers caps.
+func (rs *Rooms) MemberCount() int {
+	rs.admitMu.Lock()
+	defer rs.admitMu.Unlock()
+	return rs.members
+}
+
+// overloaded calls the busy callback with no lock held.
+func (rs *Rooms) overloaded() bool {
+	rs.admitMu.Lock()
+	busy := rs.busy
+	rs.admitMu.Unlock()
+	return busy != nil && busy()
 }
 
 // NewRooms returns an empty room manager.
@@ -231,13 +253,16 @@ func (rs *Rooms) Create(capacity int, private bool) (*Room, error) {
 	if capacity <= 0 {
 		capacity = 4
 	}
-	rs.mu.Lock()
-	defer rs.mu.Unlock()
-	if rs.load != nil && rs.load() {
+	if rs.overloaded() {
 		return nil, ErrServerBusy
 	}
-	if rs.capacity.MaxRooms > 0 && len(rs.rooms) >= rs.capacity.MaxRooms {
-		return nil, ErrServerBusy
+	rs.mu.Lock()
+	defer rs.mu.Unlock()
+	rs.admitMu.Lock()
+	maxRooms := rs.capacity.MaxRooms
+	rs.admitMu.Unlock()
+	if maxRooms > 0 && len(rs.rooms) >= maxRooms {
+		return nil, fmt.Errorf("%w: %d rooms open", ErrServerBusy, maxRooms)
 	}
 	if rs.rooms == nil {
 		rs.rooms = make(map[uint64]*Room)
@@ -305,6 +330,8 @@ func (rs *Rooms) join(r *Room, peer netplay.PeerID) (Join, error) {
 	if rs.beforeJoin != nil {
 		rs.beforeJoin(r)
 	}
+	// The busy callback runs before r.mu is taken so it can call back into Rooms; it only refuses new members below.
+	overloaded := rs.overloaded()
 	r.mu.Lock()
 	if r.closed {
 		r.mu.Unlock()
@@ -315,13 +342,7 @@ func (rs *Rooms) join(r *Room, peer netplay.PeerID) (Join, error) {
 		return Join{}, ErrRoomEnded
 	}
 	if _, exists := r.members[peer]; !exists {
-		rs.mu.Lock()
-		busy := rs.load != nil && rs.load()
-		if !busy && rs.capacity.MaxMembers > 0 {
-			busy = rs.members >= rs.capacity.MaxMembers
-		}
-		rs.mu.Unlock()
-		if busy {
+		if overloaded {
 			r.mu.Unlock()
 			return Join{}, ErrServerBusy
 		}
@@ -329,11 +350,19 @@ func (rs *Rooms) join(r *Room, peer netplay.PeerID) (Join, error) {
 			r.mu.Unlock()
 			return Join{}, fmt.Errorf("%w: room %d seats %d", ErrRoomFull, r.id, r.capacity)
 		}
+		rs.admitMu.Lock()
+		maxMembers := rs.capacity.MaxMembers
+		full := maxMembers > 0 && rs.members >= maxMembers
+		if !full {
+			rs.members++
+		}
+		rs.admitMu.Unlock()
+		if full {
+			r.mu.Unlock()
+			return Join{}, fmt.Errorf("%w: %d members admitted", ErrServerBusy, maxMembers)
+		}
 		r.members[peer] = struct{}{}
 		r.order = append(r.order, peer)
-		rs.mu.Lock()
-		rs.members++
-		rs.mu.Unlock()
 	}
 	r.emptyAt = time.Time{}
 	state, epoch, tick := r.state, r.epoch, r.tick
@@ -359,11 +388,9 @@ func (rs *Rooms) Leave(id uint64, peer netplay.PeerID) bool {
 	_, member := r.members[peer]
 	delete(r.members, peer)
 	if member {
-		rs.mu.Lock()
-		if rs.members > 0 {
-			rs.members--
-		}
-		rs.mu.Unlock()
+		rs.admitMu.Lock()
+		rs.members--
+		rs.admitMu.Unlock()
 	}
 	if i := slices.Index(r.order, peer); i >= 0 {
 		r.order = slices.Delete(r.order, i, i+1)

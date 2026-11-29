@@ -118,6 +118,23 @@ stats := room.InboxStats()                          // Queued, Dropped, Refused,
 - `InboxStats().Warnings` counts once when the room's whole backlog passes `Warning` and again only after it has fallen to half of it (zero uses `DefaultRoomInboxWarning`, 1024; negative turns it off).
 - `End`, `Leave` (for the leaving member) and `Tick` closing a room discard the packets still queued.
 
+### Capacity and load shedding
+
+The per-room capacity and inbox limits above protect one match. `SetCapacity` caps the whole process, so a host that is full or behind refuses new matches quickly and the matchmaker places them elsewhere, instead of every running match slowing down:
+
+```go
+var overloaded atomic.Bool // set by the game's own load policy, for example from runner overruns
+rs.SetCapacity(gameserver.Capacity{MaxRooms: 200, MaxMembers: 800}, overloaded.Load)
+if _, err := rs.Create(4, false); errors.Is(err, gameserver.ErrServerBusy) {
+	// tell the matchmaker to place this match on another host
+}
+health := gameserver.NewHealth(func() bool { return worldReady() && !overloaded.Load() }, metrics)
+```
+
+- `Create` past `MaxRooms`, and the join of a new member past `MaxMembers` (counted across every room, `MemberCount`), return `ErrServerBusy`; a zero field leaves that limit off.
+- While the busy callback returns true, `Create` and the join of a new member return `ErrServerBusy` too. A member already in the room keeps resuming with `Join`, and `Leave` and `Tick` work as before, so running matches drain normally.
+- The callback runs with no `Rooms` or `Room` lock held, so it may call `List` or `MemberCount`. The rule deciding when the host is busy (an overrun ratio over a window, hysteresis so it does not flap) is the game's; feed the same flag to `/readyz` so a load balancer stops sending players while it is set.
+
 ## Rate limits and input validation
 
 `Guard` enforces a per-peer policy before packets reach a room or simulation:

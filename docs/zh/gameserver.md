@@ -118,6 +118,23 @@ stats := room.InboxStats()                          // Queued、Dropped、Refuse
 - 房间全部积压超过 `Warning` 时 `InboxStats().Warnings` 计一次，回落到一半（含）后才会再计（零使用 `DefaultRoomInboxWarning`，即 1024；负数关闭警告）。
 - `End`、`Leave`（针对离开的成员）以及 `Tick` 关闭房间时，会丢弃仍在排队的包。
 
+### 容量与负载削减
+
+上面的房间容量和收件箱上限保护的是单场比赛。`SetCapacity` 给整个进程设上限，主机已满或跟不上时会很快拒绝新的比赛，让匹配服务把它放到别的主机上，而不是让所有正在进行的比赛一起变慢：
+
+```go
+var overloaded atomic.Bool // 由游戏自己的负载策略设置，例如根据 runner 的超时
+rs.SetCapacity(gameserver.Capacity{MaxRooms: 200, MaxMembers: 800}, overloaded.Load)
+if _, err := rs.Create(4, false); errors.Is(err, gameserver.ErrServerBusy) {
+	// 通知匹配服务把这场比赛放到另一台主机
+}
+health := gameserver.NewHealth(func() bool { return worldReady() && !overloaded.Load() }, metrics)
+```
+
+- 超过 `MaxRooms` 的 `Create`，以及超过 `MaxMembers`（按所有房间合计，见 `MemberCount`）的新成员加入，都返回 `ErrServerBusy`；字段为零表示不设该上限。
+- busy 回调返回 true 期间，`Create` 和新成员加入同样返回 `ErrServerBusy`。已在房间里的成员仍可用 `Join` 恢复，`Leave` 和 `Tick` 照常工作，所以进行中的比赛会正常收尾。
+- 回调运行时不持有任何 `Rooms` 或 `Room` 的锁，可以调用 `List` 或 `MemberCount`。何时判定主机繁忙（某个时间窗内的超时比例、防止抖动的滞回）由游戏决定；把同一个标志接到 `/readyz`，它为 true 时负载均衡就不再把玩家发过来。
+
 ## 速率限制与输入校验
 
 `Guard` 在包进入房间或模拟前执行每个 peer 的策略：
