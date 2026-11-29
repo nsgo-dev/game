@@ -146,7 +146,12 @@ func (rs *Rooms) Claim(res Reservation, peer netplay.PeerID) (Join, error) {
 	if r == nil {
 		return Join{}, ErrRoomNotFound
 	}
-	if res.Account == "" {
+	// Refuse a missing or expired reservation before the match handler sees the claim; join checks it again under the same lock that admits the peer.
+	now := rs.now()
+	r.mu.Lock()
+	exp, ok := r.reservations[res.Account]
+	r.mu.Unlock()
+	if !ok || !now.Before(exp) {
 		return Join{}, ErrRoomFull
 	}
 	return rs.join(r, peer, res.Account, nil, true)
