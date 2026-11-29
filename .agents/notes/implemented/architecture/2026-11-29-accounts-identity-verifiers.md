@@ -13,8 +13,9 @@ The accounts service accepted provider callbacks but supplied no safe verifier f
 ## Alternatives considered
 
 - Keep every provider as an application callback. That leaves JWT signature and claim validation duplicated in each service, so OIDC and Apple receive a shared verifier.
+- Use a third-party JWT library. Verification stays explicit and small in the standard library: three signature algorithms, issuer, audience, time and key-set checks, which #2123's first verifier and #2240's were merged into.
 - Add provider SDK credentials to the accounts YAML. Secrets and provider-specific exchange contracts differ per deployment, so callbacks remain the boundary for Steam and mini-programs.
 
 ## Consequences
 
-Services can verify OIDC and Apple tokens without sharing provider code, while provider exchange credentials stay outside project files. Unknown key IDs refresh the JWKS cache. Game Center and Play Games require a later NSGo integration step.
+Services can verify OIDC and Apple tokens without sharing provider code, while provider exchange credentials stay outside project files. The JWKS cache lasts an hour, and an unknown key ID refreshes it at most once every five minutes, so a token with an invented key ID cannot make the service fetch the key set on every request. JWKS entries are decoded member by member, so arrays such as `x5c` do not hide a key. Refusals wrap `ErrInvalidToken`; a nonce is not checked. Game Center and Play Games require a later NSGo integration step.

@@ -13,7 +13,9 @@ import (
 )
 
 var (
-	ErrInvalidToken   = errors.New("identity: invalid token")
+	// ErrInvalidToken reports a credential a verifier refused: a malformed, unsigned or wrongly signed token, one for another issuer or audience, an expired one, or one signed with a key the issuer does not publish.
+	ErrInvalidToken = errors.New("identity: invalid token")
+	// ErrInvalidSubject reports a provider exchange that returned an empty subject or one with a line break.
 	ErrInvalidSubject = errors.New("identity: provider returned an invalid subject")
 )
 

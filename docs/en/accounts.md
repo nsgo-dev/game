@@ -68,7 +68,7 @@ steam := identity.Steam(func(ctx context.Context, ticket string) (string, error)
 apple := identity.Apple("com.example.game")
 ```
 
-`accounts/identity` verifies OIDC ID tokens and Apple's signed identity tokens against a JWKS endpoint, checking issuer, audience, expiry, not-before and the signature. `identity.Steam` and `identity.MiniProgram` wrap a game's server-side exchange callback and redact provider errors. Game Center and Play Games credentials still need the corresponding NSGo APIs before a built-in verifier can be added. The game supplies verifiers under provider names of its choosing (`a-z`, `0-9`, `.`, `_`, `-`, up to 32 characters).
+`accounts/identity` verifies OIDC ID tokens and Apple's signed identity tokens (RS256, ES256 or EdDSA) against a JWKS endpoint, checking issuer, audience, expiry, not-before and the signature; a token it refuses is an error wrapping `identity.ErrInvalidToken`. It does not check a nonce: a game that sends one must compare the token's `nonce` claim itself. `identity.Steam` and `identity.MiniProgram` wrap a game's server-side exchange callback and redact provider errors. Game Center and Play Games credentials still need the corresponding NSGo APIs before a built-in verifier can be added. The game supplies verifiers under provider names of its choosing (`a-z`, `0-9`, `.`, `_`, `-`, up to 32 characters).
 
 Linking an identity lets a second device sign in to the same account with `SignInIdentity`. An account has at most one identity per provider, and an identity belongs to one account: linking one that another account has returns `ErrTaken`. Two devices signing in with a new identity at the same time get one account between them.
 

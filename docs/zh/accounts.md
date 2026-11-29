@@ -68,7 +68,7 @@ steam := identity.Steam(func(ctx context.Context, ticket string) (string, error)
 apple := identity.Apple("com.example.game")
 ```
 
-`accounts/identity` 会通过 JWKS 端点校验 OIDC ID 令牌和 Apple 签名身份令牌，并检查签发方、受众、过期时间、not-before 与签名。`identity.Steam` 和 `identity.MiniProgram` 包装游戏自己的服务端兑换回调，并脱敏提供方错误。Game Center 和 Play Games 仍需等待 NSGo 提供相应凭据 API，之后才能加入内置校验器。游戏可在提供方名称中使用 `a-z`、`0-9`、`.`、`_`、`-`，最长 32 个字符。
+`accounts/identity` 会通过 JWKS 端点校验 OIDC ID 令牌和 Apple 签名身份令牌（RS256、ES256 或 EdDSA），并检查签发方、受众、过期时间、not-before 与签名；被拒绝的令牌返回包装了 `identity.ErrInvalidToken` 的错误。它不校验 nonce：发送了 nonce 的游戏需要自行比对令牌中的 `nonce` 声明。`identity.Steam` 和 `identity.MiniProgram` 包装游戏自己的服务端兑换回调，并脱敏提供方错误。Game Center 和 Play Games 仍需等待 NSGo 提供相应凭据 API，之后才能加入内置校验器。游戏可在提供方名称中使用 `a-z`、`0-9`、`.`、`_`、`-`，最长 32 个字符。
 
 绑定身份后，第二台设备可以用 `SignInIdentity` 登录同一账号。每个账号对每个提供方最多绑定一个身份，一个身份只属于一个账号：绑定已属于其他账号的身份会返回 `ErrTaken`。两台设备同时用一个新身份登录，只会得到同一个账号。
 
