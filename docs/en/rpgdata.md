@@ -21,15 +21,28 @@ if err != nil {
 }
 ```
 
-`Parse` refuses unknown fields, a version other than `rpgdata.CurrentVersion`, a second YAML document and any record `Validate` refuses, with a `*loaderr.Error` that names the field and its line, such as `actors[0].class`. `Encode` validates and writes the file back with the same bytes it was loaded from.
+`Parse` refuses an empty file, unknown fields, a version other than `rpgdata.CurrentVersion`, a second YAML document (reported at its `---` line) and any record `Validate` refuses, with a `*loaderr.Error` that names the field and its line, such as `actors[0].class`. `Encode` validates and writes the file back with the same bytes it was loaded from.
 
 `Validate` checks that:
 
 - IDs are non-empty and unique within each category, so an actor and a class may share one;
 - every class skill names a skill, every actor a class and every troop member an enemy;
 - an actor's level and a learned skill's level are 1 or more and at most the class's `maxLevel` when it has one;
-- each stat curve has at least one value, enemies have 1 or more `hp`, and costs, experience and gold are not negative;
+- each stat curve has a non-empty name and at least one value, enemies have 1 or more `hp`, and skill costs and enemies' `attack`, `defense`, experience and gold are not negative;
 - each troop has at least one member.
+
+## Looking up records
+
+`db.Class(id)` and `db.Enemy(id)` return the class or enemy with that ID, or nil when there is none, such as when joining a troop's members to their records:
+
+```go
+for _, m := range db.Troops[0].Members {
+	foe := db.Enemy(m.Enemy)
+	spawn(foe.HP, foe.Attack, foe.Defense, m.X, m.Y)
+}
+```
+
+The pointer points into `db.Classes` or `db.Enemies`, so a change to the record shows through it, and appending to or replacing that slice invalidates it.
 
 ## Levels and stats
 
@@ -74,6 +87,8 @@ The format's entry on [File formats](formats.md#rpg-database) shows a full examp
 | `enemies[].id` | string | Unique among enemies |
 | `enemies[].name` | string | Display name or localization key |
 | `enemies[].hp` | int | Hit points, 1 or more |
+| `enemies[].attack` | int, optional | Attack stat, 0 or more |
+| `enemies[].defense` | int, optional | Defense stat, 0 or more |
 | `enemies[].experience` | int, optional | Experience it gives |
 | `enemies[].gold` | int, optional | Gold it gives |
 | `troops[].id` | string | Unique among troops |

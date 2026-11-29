@@ -12,6 +12,8 @@ RPG templates each invent their own records for classes, levels, enemies and gro
 
 - IDs are unique within each category, not across the file: an actor and its class commonly share a name such as `hero`, and references always say which category they point at.
 - Validation runs skills before classes so a class's learned skills can be checked against the skill list in one pass.
+- Enemies carry optional, non-negative `attack` and `defense` so a battle can be set up from a troop without a second table. `Database.Class` and `Database.Enemy` look a record up by ID with a linear scan and return a pointer into the slice, which the doc comments say is invalidated when that slice changes; databases are small enough that an index map, which would also go stale on edits, is not worth keeping.
+- A trailing YAML document is reported at the line of the `---` that opens it, found by scanning back from the decoded document's line, so the error points at the text to delete rather than at line 1.
 - Experience follows the linear rule roguelike2d already uses (level n to n+1 takes n × `levelXP`), and `Progression` returns each level reached so a caller can apply `Class.SkillsLearnedAt` and `Class.StatAt`.
 
 ## Alternatives considered

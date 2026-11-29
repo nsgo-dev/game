@@ -1,4 +1,4 @@
-// Package rpgdata reads and writes the versioned YAML database an RPG's records live in: classes with level curves and learned skills, actors, skills, enemies and troops, with every ID and cross-reference checked on load. Progression tracks a character's level and experience against a class's linear experience rule.
+// Package rpgdata reads and writes the versioned YAML database an RPG's records live in: classes with level curves and learned skills, actors, skills, enemies and troops, with every ID and cross-reference checked on load. Class and Enemy look records up by ID, and Progression tracks a character's level and experience against a class's linear experience rule.
 package rpgdata
 
 import (
@@ -91,6 +91,10 @@ type Enemy struct {
 	Name string `yaml:"name"`
 	// HP is the enemy's hit points, 1 or more.
 	HP int `yaml:"hp"`
+	// Attack is the enemy's attack stat, 0 or more.
+	Attack int `yaml:"attack,omitempty"`
+	// Defense is the enemy's defense stat, 0 or more.
+	Defense int `yaml:"defense,omitempty"`
 	// Experience is the experience defeating it gives, 0 or more.
 	Experience int `yaml:"experience,omitempty"`
 	// Gold is the gold defeating it gives, 0 or more.
@@ -134,10 +138,12 @@ func parse(data []byte) (*Database, error) {
 	if err := dec.Decode(&d); err != nil {
 		return nil, fmt.Errorf("rpgdata: decode: %w", err)
 	}
-	var extra any
+	var extra yaml.Node
 	if err := dec.Decode(&extra); err != io.EOF {
 		if err == nil {
-			return nil, loaderr.Errorf("", "keep one YAML document in the RPG database file; remove the trailing --- document", "rpgdata: unexpected trailing YAML document")
+			e := loaderr.Errorf("", "keep one YAML document in the RPG database file; remove the trailing --- document", "rpgdata: unexpected trailing YAML document")
+			e.Line, e.Column = documentStart(data, extra.Line), 1
+			return nil, e
 		}
 		return nil, fmt.Errorf("rpgdata: decode: %w", err)
 	}
@@ -245,6 +251,12 @@ func (d *Database) Validate() error {
 		if e.HP < 1 {
 			return loaderr.Errorf(loaderr.Join(at, "hp"), "set hp to 1 or more", "rpgdata: enemy %q has non-positive hp %d", e.ID, e.HP)
 		}
+		if e.Attack < 0 {
+			return loaderr.Errorf(loaderr.Join(at, "attack"), "set attack to 0 or more", "rpgdata: enemy %q has negative attack %d", e.ID, e.Attack)
+		}
+		if e.Defense < 0 {
+			return loaderr.Errorf(loaderr.Join(at, "defense"), "set defense to 0 or more", "rpgdata: enemy %q has negative defense %d", e.ID, e.Defense)
+		}
 		if e.Experience < 0 {
 			return loaderr.Errorf(loaderr.Join(at, "experience"), "set experience to 0 or more", "rpgdata: enemy %q has negative experience %d", e.ID, e.Experience)
 		}
@@ -265,6 +277,44 @@ func (d *Database) Validate() error {
 			if !enemies[m.Enemy] {
 				return loaderr.Errorf(loaderr.Join(at, "members", j, "enemy"), "name an enemy listed under enemies", "rpgdata: troop %q references unknown enemy %q", t.ID, m.Enemy)
 			}
+		}
+	}
+	return nil
+}
+
+// documentStart returns the line of the "---" that opens the document whose content starts at line, or line itself when no marker precedes it.
+func documentStart(data []byte, line int) int {
+	lines := bytes.Split(data, []byte("\n"))
+	for n := min(line, len(lines)); n >= 1; n-- {
+		l := bytes.TrimRight(lines[n-1], "\r")
+		if bytes.Equal(l, []byte("---")) || bytes.HasPrefix(l, []byte("--- ")) || bytes.HasPrefix(l, []byte("---\t")) {
+			return n
+		}
+	}
+	return line
+}
+
+// Class returns the class with the id, or nil when d has none. The pointer points into d.Classes and is invalidated when d.Classes changes.
+func (d *Database) Class(id string) *Class {
+	if d == nil {
+		return nil
+	}
+	for i := range d.Classes {
+		if d.Classes[i].ID == id {
+			return &d.Classes[i]
+		}
+	}
+	return nil
+}
+
+// Enemy returns the enemy with the id, or nil when d has none. The pointer points into d.Enemies and is invalidated when d.Enemies changes.
+func (d *Database) Enemy(id string) *Enemy {
+	if d == nil {
+		return nil
+	}
+	for i := range d.Enemies {
+		if d.Enemies[i].ID == id {
+			return &d.Enemies[i]
 		}
 	}
 	return nil
