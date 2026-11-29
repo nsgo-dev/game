@@ -16,3 +16,11 @@ func TestResolvePointerFilter(t *testing.T) {
 		t.Fatal("ignore hit")
 	}
 }
+
+func TestPointerFilterShouldConsumeMatchesResolve(t *testing.T) {
+	for _, f := range []gameui.PointerFilter{gameui.PointerStop, gameui.PointerPass, gameui.PointerIgnore} {
+		if got, want := f.ShouldConsume(), gameui.ResolvePointerFilter(f, true).Consumed; got != want {
+			t.Fatalf("filter %d: ShouldConsume = %v, ResolvePointerFilter consumed = %v", f, got, want)
+		}
+	}
+}

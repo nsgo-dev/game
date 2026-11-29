@@ -4,13 +4,16 @@ package gameui
 type PointerFilter uint8
 
 const (
+	// PointerStop reports a hit and stops it from reaching the widget's parents and the world.
 	PointerStop PointerFilter = iota
+	// PointerPass reports a hit and lets it continue to the widget's parents and the world.
 	PointerPass
+	// PointerIgnore does not report a hit at all.
 	PointerIgnore
 )
 
-// ShouldConsume reports whether a hit should stop propagation to the world.
-func (f PointerFilter) ShouldConsume() bool { return f != PointerIgnore }
+// ShouldConsume reports whether a hit should stop propagation to the world, which only PointerStop does, matching ResolvePointerFilter.
+func (f PointerFilter) ShouldConsume() bool { return f == PointerStop }
 
 // PointerResult describes a widget hit and whether it should continue to its parent.
 type PointerResult struct {
