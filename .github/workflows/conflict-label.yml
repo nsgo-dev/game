@@ -1,8 +1,10 @@
 name: Conflict label
 
-# Labels pull requests that conflict with their target branch "conflict", and removes the label once the conflict is resolved. Every push to main can make an open pull request conflict, so a push to main checks every open pull request; a pull request's own new commits check it again, so the label comes off promptly.
+# Labels pull requests that conflict with their target branch "conflict", and removes the label once the conflict is resolved. Every push to main can make an open pull request conflict, so a push to main checks every open pull request; a pull request's own new commits check only that pull request, so its label comes off promptly.
 #
-# Whether a pull request conflicts comes straight from the mergeable field GitHub computes. Right after a push it may still be null (GitHub recomputes it in the background); the job then waits and reads again, and a pull request still unknown after a few tries is left for the next run.
+# Whether a pull request conflicts comes straight from the mergeable field GitHub computes. It may be null while GitHub computes it in the background, so a read that returns null is retried later; a pull request still unknown after that is left for the next run.
+#
+# The job runs on the repository's GITHUB_TOKEN, whose hourly request quota every workflow in the repository shares (CodeQL's upload included). A pull request run used to sweep every open pull request with up to four reads each; with a few hundred open pull requests and dozens of pushes an hour that spent the whole quota and failed CodeQL on main and on every pull request. So a pull request run reads one pull request, and the sweep on main reads each pull request at most twice.
 #
 # pull_request_target is used so that the label can be written on pull requests from forks too; the job never checks out or runs the pull request's code, it only calls the GitHub API.
 
@@ -39,28 +41,63 @@ jobs:
           gh label create "$LABEL" --color B60205 --description "Conflicts with the target branch; resolve before merging" --force
 
       - name: Label pull requests by their mergeable state
+        env:
+          PR_NUMBER: ${{ github.event.pull_request.number }}
         run: |
           set -euo pipefail
-          # Bulk listings (the GraphQL pullRequests connection included) never make GitHub compute mergeable, so it stays UNKNOWN there; only GET /pulls/{number} does. So list the numbers first, then read each one; null means GitHub is still computing it, so read again every 10 seconds, at most 4 times.
+          # Bulk listings (the GraphQL pullRequests connection included) never make GitHub compute mergeable, so it stays UNKNOWN there; only GET /pulls/{number} does, and its first answer is often null while GitHub computes it.
           # The GitHub API now and then answers with an error page that is not JSON (`invalid character 'S' looking for beginning of value`); under set -e a single blip would fail the whole job and leave a red check on whichever pull request triggered it. The listing is retried a few times; a failed read of one pull request counts as "not computed yet" and is left for the next run without stopping the others.
+          label() {
+            local number=$1 labelled=$2 mergeable=$3
+            if [ "$mergeable" = false ] && [ "$labelled" = false ]; then
+              gh pr edit "$number" --add-label "$LABEL" >/dev/null && echo "#$number conflicts; added $LABEL"
+            elif [ "$mergeable" = true ] && [ "$labelled" = true ]; then
+              gh pr edit "$number" --remove-label "$LABEL" >/dev/null && echo "#$number no longer conflicts; removed $LABEL"
+            fi
+          }
+          read_mergeable() {
+            gh api "repos/$GH_REPO/pulls/$1" --jq '.mergeable' || echo null
+          }
+
+          if [ -n "$PR_NUMBER" ]; then
+            labelled=$(gh pr view "$PR_NUMBER" --json labels --jq 'any(.labels[]; .name == env.LABEL)')
+            mergeable=null
+            for attempt in 1 2 3 4; do
+              mergeable=$(read_mergeable "$PR_NUMBER")
+              [ "$mergeable" != null ] && break
+              [ "$attempt" = 4 ] || sleep 10
+            done
+            if [ "$mergeable" = null ]; then
+              echo "#$PR_NUMBER has no mergeable state yet; left for the next run"
+            else
+              label "$PR_NUMBER" "$labelled" "$mergeable"
+            fi
+            exit 0
+          fi
+
           for attempt in 1 2 3 4; do
             gh pr list --state open --limit 500 --json number,labels \
               --jq '.[] | "\(.number) \(any(.labels[]; .name == env.LABEL))"' > prs.txt && break
             [ "$attempt" = 4 ] && exit 1
             sleep 10
           done
+          # The first pass asks GitHub to compute every pull request it has not computed yet; the second pass, a minute later, reads only those that were still null.
+          : > pending.txt
           while read -r number labelled; do
-            mergeable=null
-            for attempt in 1 2 3 4; do
-              mergeable=$(gh api "repos/$GH_REPO/pulls/$number" --jq '.mergeable') || mergeable=null
-              [ "$mergeable" != null ] && break
-              [ "$attempt" = 4 ] || sleep 10
-            done
-            if [ "$mergeable" = false ] && [ "$labelled" = false ]; then
-              gh pr edit "$number" --add-label "$LABEL" >/dev/null && echo "#$number conflicts; added $LABEL"
-            elif [ "$mergeable" = true ] && [ "$labelled" = true ]; then
-              gh pr edit "$number" --remove-label "$LABEL" >/dev/null && echo "#$number no longer conflicts; removed $LABEL"
-            elif [ "$mergeable" = null ]; then
-              echo "#$number has no mergeable state yet; left for the next run"
+            mergeable=$(read_mergeable "$number")
+            if [ "$mergeable" = null ]; then
+              echo "$number $labelled" >> pending.txt
+            else
+              label "$number" "$labelled" "$mergeable"
             fi
           done < prs.txt
+          [ -s pending.txt ] || exit 0
+          sleep 60
+          while read -r number labelled; do
+            mergeable=$(read_mergeable "$number")
+            if [ "$mergeable" = null ]; then
+              echo "#$number has no mergeable state yet; left for the next run"
+            else
+              label "$number" "$labelled" "$mergeable"
+            fi
+          done < pending.txt
