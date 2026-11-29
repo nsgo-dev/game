@@ -74,7 +74,7 @@ func defineCompletion(a *app, fs *flag.FlagSet) func() error {
 		}
 		for _, s := range shells {
 			if s.name == fs.Arg(0) {
-				s.write(a.stdout, commandSpecs())
+				s.write(a.stdout, completionSpecs())
 				return nil
 			}
 		}
@@ -112,23 +112,36 @@ type flagSpec struct {
 	value completion
 }
 
-// commandSpecs returns every command's spec in the order game help lists them, help last.
+// commandSpecs returns every built-in command's spec in the order game help lists them, help last. It leaves out extensions, which depend on the working module and PATH, so the committed command reference stays the same on every machine.
 func commandSpecs() []commandSpec {
-	specs := make([]commandSpec, 0, len(commands)+1)
-	names := make([]string, 0, len(commands)+1)
+	return specsWith(nil)
+}
+
+// completionSpecs returns commandSpecs with the extensions found from the working directory after the built-ins, for the completion scripts.
+func completionSpecs() []commandSpec {
+	exts, err := findExtensions()
+	if err != nil {
+		// An ambiguous extension is reported when it is run; completion still offers the built-ins.
+		exts = nil
+	}
+	return specsWith(exts)
+}
+
+// specsWith returns the built-in commands' specs, then exts', then help's.
+func specsWith(exts []extension) []commandSpec {
+	specs := make([]commandSpec, 0, len(commands)+len(exts)+1)
+	names := make([]string, 0, len(commands)+len(exts)+1)
 	for _, c := range commands {
 		specs = append(specs, specOf(c))
 		names = append(names, c.name)
 	}
-	if exts, err := findExtensions(); err == nil {
-		for _, ext := range exts {
-			specs = append(specs, commandSpec{
-				name:    ext.name,
-				usage:   "game " + ext.name + " [arguments]",
-				summary: "Extension (" + ext.source + ")",
-			})
-			names = append(names, ext.name)
-		}
+	for _, ext := range exts {
+		specs = append(specs, commandSpec{
+			name:    ext.name,
+			usage:   "game " + ext.name + " [arguments]",
+			summary: "Extension (" + ext.source + ")",
+		})
+		names = append(names, ext.name)
 	}
 	names = append(names, "help")
 	return append(specs, commandSpec{
