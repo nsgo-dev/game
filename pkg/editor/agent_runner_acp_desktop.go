@@ -96,7 +96,9 @@ func (r *ACPAgentRunner) runDefinition(ctx context.Context, def AgentDefinition,
 	sessionParams := map[string]any{"cwd": req.ProjectRoot, "mcpServers": acpMCPServers(req.MCPServers)}
 	var sessionResult json.RawMessage
 	if req.SessionID != "" {
-		sessionResult, err = client.SessionResume(ctx, map[string]any{"sessionId": req.SessionID}, onNotification)
+		// A resumed session gets the same working directory and MCP servers as a new one; the agent does not keep them.
+		resumeParams := map[string]any{"sessionId": req.SessionID, "cwd": req.ProjectRoot, "mcpServers": sessionParams["mcpServers"]}
+		sessionResult, err = client.SessionResume(ctx, resumeParams, onNotification)
 	} else {
 		sessionResult, err = client.SessionNew(ctx, sessionParams, onNotification)
 	}
@@ -107,6 +109,10 @@ func (r *ACPAgentRunner) runDefinition(ctx context.Context, def AgentDefinition,
 		SessionID string `json:"sessionId"`
 	}
 	_ = json.Unmarshal(sessionResult, &session)
+	if session.SessionID == "" {
+		// A session/resume result carries no sessionId: the turn continues the one it asked for.
+		session.SessionID = req.SessionID
+	}
 	if session.SessionID != "" {
 		emit(AgentEvent{Kind: AgentEventSession, SessionID: session.SessionID})
 	}
@@ -155,7 +161,7 @@ func (r *ACPAgentRunner) notificationHandler(client *acp.Client, req AgentReques
 			if n.ID == nil {
 				return errors.New("acp: permission request has no id")
 			}
-			return client.Respond(*n.ID, map[string]any{"outcome": map[string]any{"outcome": option}}, nil)
+			return client.Respond(*n.ID, map[string]any{"outcome": map[string]any{"outcome": "selected", "optionId": option}}, nil)
 		}
 		if n.Method != "session/update" {
 			return nil
