@@ -3474,7 +3474,7 @@ bones:
 | --- | --- | --- | --- |
 | 传给 `game dlc build` 的 `.pack.yaml` | `version: 1` | `tooling/dlc.ParseDefinition`、`EncodeDefinition` | `id`、`group`、`packVersion`、构建范围以及 include/exclude glob |
 
-定义从已构建资源目录选择文件。未知字段和额外的 YAML 文档都会被拒绝。
+定义从已构建资源目录选择文件。未知字段和额外的 YAML 文档都会被拒绝。`id` 和 `packVersion` 组成归档文件名 `<id>-<packVersion>.zip`，因此只能包含字母、数字、`.`、`_` 和 `-`，且不能以 `.` 开头。
 
 ```yaml
 version: 1

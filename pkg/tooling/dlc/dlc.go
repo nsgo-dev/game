@@ -46,6 +46,22 @@ const CurrentDefinitionVersion = 1
 // fixDefinition is the fix a definition load error gets when no more specific one applies.
 const fixDefinition = "write the pack definition as version: 1 YAML with an id, a packVersion and include globs"
 
+// fixFileComponent is the fix for an id or packVersion that cannot be part of the archive's file name.
+const fixFileComponent = "use only letters, digits, '.', '_' and '-', not starting with '.'"
+
+// validFileComponent reports whether s can be part of the archive's file name "<id>-<packVersion>.zip": Build joins it to the output directory, so a separator or a leading dot would write outside it or hide the file.
+func validFileComponent(s string) bool {
+	if s == "" || s[0] == '.' {
+		return false
+	}
+	for _, r := range s {
+		if !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || r == '.' || r == '_' || r == '-') {
+			return false
+		}
+	}
+	return true
+}
+
 // ParseDefinition parses one strict, versioned YAML pack definition, refusing unknown fields and a second document. An empty include list selects every file ("**"). Its errors are *loaderr.Error values with the line and field at fault.
 func ParseDefinition(data []byte) (*Definition, error) {
 	d, err := parseDefinition(data)
@@ -80,6 +96,12 @@ func parseDefinition(data []byte) (*Definition, error) {
 	}
 	if d.PackVersion == "" {
 		return nil, loaderr.Errorf("packVersion", "set packVersion to the pack's release version", "dlc definition: packVersion is required")
+	}
+	if !validFileComponent(d.ID) {
+		return nil, loaderr.Errorf("id", fixFileComponent, "dlc definition: id %q cannot name the pack archive", d.ID)
+	}
+	if !validFileComponent(d.PackVersion) {
+		return nil, loaderr.Errorf("packVersion", fixFileComponent, "dlc definition: packVersion %q cannot name the pack archive", d.PackVersion)
 	}
 	if d.MinBuild > 0 && d.MaxBuild > 0 && d.MinBuild > d.MaxBuild {
 		return nil, loaderr.Errorf("minBuild", "make minBuild at most maxBuild", "dlc definition: minBuild exceeds maxBuild")
@@ -129,6 +151,9 @@ func Build(d *Definition, opts BuildOptions) (BuildResult, error) {
 	}
 	if opts.OutputDir == "" {
 		return BuildResult{}, errors.New("dlc build: output directory is required")
+	}
+	if !validFileComponent(d.ID) || !validFileComponent(d.PackVersion) {
+		return BuildResult{}, fmt.Errorf("dlc build: id %q and packVersion %q must be file name components: %s", d.ID, d.PackVersion, fixFileComponent)
 	}
 	entries, err := files(opts.Root, d.Include, d.Exclude)
 	if err != nil {
@@ -211,13 +236,16 @@ func Verify(manifestPath string, publicKey ed25519.PublicKey) error {
 	if err != nil {
 		return err
 	}
-	base := path.Dir(manifestPath)
+	base := filepath.Dir(manifestPath)
 	for _, spec := range packs {
 		if spec.URL == "" {
 			return fmt.Errorf("pack %q has no url", spec.ID)
 		}
 		name := path.Base(spec.URL)
-		archive, err := os.ReadFile(filepathFromSlash(path.Join(base, name)))
+		if name == ".." || strings.Contains(name, "\\") {
+			return fmt.Errorf("pack %q: url %q does not end in an archive file name", spec.ID, spec.URL)
+		}
+		archive, err := os.ReadFile(filepath.Join(base, name))
 		if err != nil {
 			return fmt.Errorf("pack %q: %w", spec.ID, err)
 		}
@@ -240,7 +268,8 @@ func Verify(manifestPath string, publicKey ed25519.PublicKey) error {
 			return fmt.Errorf("pack %q: archive corrupt", spec.ID)
 		}
 		for _, f := range zr.File {
-			if f.Name == "" || path.IsAbs(f.Name) || strings.HasPrefix(path.Clean(f.Name), "../") {
+			// A directory entry ends in a slash; any name with an empty, "." or ".." element, a leading slash or a backslash could escape the mount.
+			if name := strings.TrimSuffix(f.Name, "/"); !fs.ValidPath(name) || name == "." || strings.Contains(name, "\\") {
 				return fmt.Errorf("pack %q: unsafe entry %q", spec.ID, f.Name)
 			}
 		}

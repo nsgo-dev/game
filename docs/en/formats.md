@@ -3474,7 +3474,7 @@ bones:
 | --- | --- | --- | --- |
 | A `.pack.yaml` file passed to `game dlc build` | `version: 1` | `tooling/dlc.ParseDefinition`, `EncodeDefinition` | `id`, `group`, `packVersion`, build bounds and include/exclude globs |
 
-The definition selects files from the built asset directory. Unknown fields and extra YAML documents are refused.
+The definition selects files from the built asset directory. Unknown fields and extra YAML documents are refused. `id` and `packVersion` name the archive `<id>-<packVersion>.zip`, so they may hold only letters, digits, `.`, `_` and `-` and may not start with `.`.
 
 ```yaml
 version: 1
