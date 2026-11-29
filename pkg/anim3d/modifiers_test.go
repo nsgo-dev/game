@@ -16,4 +16,11 @@ func TestModifierStackInfluence(t *testing.T) {
 	if s.Apply(p, 0).Joints[0].Pos.X != 4 {
 		t.Fatal("modifier missing")
 	}
+	s.SetInfluence(0, 0.25)
+	if got := s.Apply(p, 0).Joints[0].Pos.X; got != 1 {
+		t.Fatalf("influence 0.25 gave X = %v, want 1 (a quarter of the way to 4)", got)
+	}
+	if p.Joints[0].Pos.X != 0 {
+		t.Fatal("Apply changed its input pose")
+	}
 }

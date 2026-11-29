@@ -135,7 +135,7 @@ characterTransform = anim3d.ApplyRootMotion(characterTransform, rm)
 
 ### 修改器栈
 
-`ModifierStack` 按顺序应用确定性的动画后姿态修改器，并为每个修改器提供 influence 权重。调用方复用姿态后可避免稳态分配，look-at、IK、关节限制和脚部贴地修改器均可接入此契约。
+`ModifierStack` 按顺序应用确定性的动画后姿态修改器，每个修改器有一个 0 到 1 的 influence（`SetInfluence`）：0 跳过该修改器，1 保留它产生的姿态，介于两者之间时把每个关节从修改前的姿态向修改结果混合，位移和缩放线性插值，旋转用 slerp。`Apply` 返回新的姿态，不修改输入。look-at、IK、关节限制和脚部贴地修改器均可接入此契约。
 
 ### 动画图资源
 

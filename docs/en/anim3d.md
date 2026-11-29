@@ -135,7 +135,7 @@ A step that crosses the end of a looping clip, whether passed as wrapped times (
 
 ### Modifier stacks
 
-`ModifierStack` applies deterministic post-animation pose modifiers in order with per-modifier influence weights. The stack is allocation-free after construction for callers that reuse poses; look-at, IK, limits and foot-placement modifiers can plug into this contract.
+`ModifierStack` applies deterministic post-animation pose modifiers in order, each at an influence from 0 to 1 (`SetInfluence`): 0 skips the modifier, 1 keeps the pose it produces, and a value in between blends each joint from the pose before it toward that result, translation and scale linearly and rotation by slerp. `Apply` returns a new pose and leaves its input unchanged. Look-at, IK, limits and foot-placement modifiers can plug into this contract.
 
 ### Animation graph resources
 
