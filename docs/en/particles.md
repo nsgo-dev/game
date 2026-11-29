@@ -350,7 +350,21 @@ Both leave over 97% of a 16.6 ms (60 fps) desktop frame budget available, and al
 
 3D particle definitions accept `simulation: cpu|gpu` and `fallbackMaxParticles` metadata for future compute simulators, while CPU remains the compatible runtime path.
 
-## Forces over life
+## Damping, radial and tangential forces
 
-2D emitters expose optional damping, radial acceleration and tangential acceleration ranges. Zero values preserve the existing behavior, while radial and tangential forces are deterministic from emitter position and fixed-step time.
-2D emitters support optional deterministic damping, radial acceleration and tangential acceleration forces. They default to zero and are serialized in the versioned emitter YAML.
+A 2D emitter can damp its particles and push them around its position, as Godot's `CPUParticles2D` does. Each force is a range, from which every particle picks one value at spawn from the emitter's seed, as with `speedMin` and `speedMax`; all are zero by default, which leaves an emitter as it was:
+
+- `dampingMin`, `dampingMax` (`Emitter.DampingMin`, `DampingMax`): how much a particle's speed drops per second, in points per second squared. Damping stops a particle and never turns it back; a negative value does not damp.
+- `radialAccelMin`, `radialAccelMax`: acceleration away from the emitter's position, in points per second squared; negative pulls particles in, for an implosion.
+- `tangentialAccelMin`, `tangentialAccelMax`: acceleration at right angles to that, clockwise on the screen when positive, for swirls and vortices.
+
+The emitter's position is `X`, `Y` in world space and the local origin in local space (`space: local`).
+
+```yaml
+dampingMin: 20
+dampingMax: 40
+radialAccelMin: -60
+radialAccelMax: -30
+tangentialAccelMin: 80
+tangentialAccelMax: 120
+```

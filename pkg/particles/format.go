@@ -293,9 +293,6 @@ type configDoc struct {
 	RadialAccelMax     float32         `json:"radialAccelMax,omitempty" yaml:"radialAccelMax,omitempty"`
 	TangentialAccelMin float32         `json:"tangentialAccelMin,omitempty" yaml:"tangentialAccelMin,omitempty"`
 	TangentialAccelMax float32         `json:"tangentialAccelMax,omitempty" yaml:"tangentialAccelMax,omitempty"`
-	Damping            float32         `json:"damping,omitempty" yaml:"damping,omitempty"`
-	RadialAccel        float32         `json:"radialAccel,omitempty" yaml:"radialAccel,omitempty"`
-	TangentialAccel    float32         `json:"tangentialAccel,omitempty" yaml:"tangentialAccel,omitempty"`
 	InitialRotationMin float32         `json:"initialRotationMin,omitempty" yaml:"initialRotationMin,omitempty"`
 	InitialRotationMax float32         `json:"initialRotationMax,omitempty" yaml:"initialRotationMax,omitempty"`
 	RotationSpeedMin   float32         `json:"rotationSpeedMin,omitempty" yaml:"rotationSpeedMin,omitempty"`
@@ -531,7 +528,7 @@ func configToDoc(cfg Config, includeVersion bool, depth int) (*configDoc, error)
 		RadialAccelMax:     cfg.RadialAccelMax,
 		TangentialAccelMin: cfg.TangentialAccelMin,
 		TangentialAccelMax: cfg.TangentialAccelMax,
-		Damping:            cfg.Damping, RadialAccel: cfg.RadialAccel, TangentialAccel: cfg.TangentialAccel, InitialRotationMin: cfg.InitialRotationMin,
+		InitialRotationMin: cfg.InitialRotationMin,
 		InitialRotationMax: cfg.InitialRotationMax,
 		RotationSpeedMin:   cfg.RotationSpeedMin,
 		RotationSpeedMax:   cfg.RotationSpeedMax,
@@ -639,9 +636,6 @@ func configFromDoc(doc *configDoc, depth int, at string) (Config, error) {
 		RadialAccelMax:     doc.RadialAccelMax,
 		TangentialAccelMin: doc.TangentialAccelMin,
 		TangentialAccelMax: doc.TangentialAccelMax,
-		Damping:            doc.Damping,
-		RadialAccel:        doc.RadialAccel,
-		TangentialAccel:    doc.TangentialAccel,
 		InitialRotationMin: doc.InitialRotationMin,
 		InitialRotationMax: doc.InitialRotationMax,
 		RotationSpeedMin:   doc.RotationSpeedMin,
@@ -980,9 +974,6 @@ func (e *Emitter) ReloadConfig(cfg Config) {
 	e.RadialAccelMax = cloned.RadialAccelMax
 	e.TangentialAccelMin = cloned.TangentialAccelMin
 	e.TangentialAccelMax = cloned.TangentialAccelMax
-	e.Damping = cloned.Damping
-	e.RadialAccel = cloned.RadialAccel
-	e.TangentialAccel = cloned.TangentialAccel
 	e.InitialRotationMin = cloned.InitialRotationMin
 	e.InitialRotationMax = cloned.InitialRotationMax
 	e.RotationSpeedMin = cloned.RotationSpeedMin

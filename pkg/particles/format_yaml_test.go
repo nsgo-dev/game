@@ -124,16 +124,21 @@ func TestConfigYAMLForceFieldsRoundTrip(t *testing.T) {
 	if got.DampingMin != orig.DampingMin || got.DampingMax != orig.DampingMax || got.RadialAccelMin != orig.RadialAccelMin || got.RadialAccelMax != orig.RadialAccelMax || got.TangentialAccelMin != orig.TangentialAccelMin || got.TangentialAccelMax != orig.TangentialAccelMax {
 		t.Fatalf("force fields changed across YAML round trip: got %+v", got)
 	}
+	// The forces are ranges only; a single value under the force's own name is an unknown field.
+	for _, key := range []string{"damping", "radialAccel", "tangentialAccel"} {
+		if _, err := particles.UnmarshalConfigYAML([]byte("version: 1\n" + key + ": 2\n")); err == nil {
+			t.Fatalf("UnmarshalConfigYAML accepted %s", key)
+		}
+	}
 }
 
-// TestConfigSurvivesEmitterAndYAML checks that every scalar of a Config, including both sets of force controls, survives NewEmitter, Emitter.Config and a YAML round trip.
+// TestConfigSurvivesEmitterAndYAML checks that every scalar of a Config, including the force ranges, survives NewEmitter, Emitter.Config and a YAML round trip.
 func TestConfigSurvivesEmitterAndYAML(t *testing.T) {
 	orig := particles.Config{
 		X: 12, Y: -3, Rotation: 0.5, Rate: 40, MaxParticles: 128,
 		LifetimeMin: 200 * time.Millisecond, LifetimeMax: time.Second,
 		SpeedMin: 10, SpeedMax: 90, AngleMin: -1, AngleMax: 1, GravityX: 2, GravityY: 300,
 		DampingMin: 1, DampingMax: 3, RadialAccelMin: -4, RadialAccelMax: 8, TangentialAccelMin: 2, TangentialAccelMax: 5,
-		Damping: 0.5, RadialAccel: 6, TangentialAccel: -7,
 	}
 	fromEmitter := particles.NewEmitter(orig).Config()
 	data, err := particles.MarshalConfigYAML(fromEmitter)
@@ -148,8 +153,7 @@ func TestConfigSurvivesEmitterAndYAML(t *testing.T) {
 		got.LifetimeMin != orig.LifetimeMin || got.LifetimeMax != orig.LifetimeMax || got.SpeedMin != orig.SpeedMin || got.SpeedMax != orig.SpeedMax ||
 		got.AngleMin != orig.AngleMin || got.AngleMax != orig.AngleMax || got.GravityX != orig.GravityX || got.GravityY != orig.GravityY ||
 		got.DampingMin != orig.DampingMin || got.DampingMax != orig.DampingMax || got.RadialAccelMin != orig.RadialAccelMin || got.RadialAccelMax != orig.RadialAccelMax ||
-		got.TangentialAccelMin != orig.TangentialAccelMin || got.TangentialAccelMax != orig.TangentialAccelMax ||
-		got.Damping != orig.Damping || got.RadialAccel != orig.RadialAccel || got.TangentialAccel != orig.TangentialAccel {
+		got.TangentialAccelMin != orig.TangentialAccelMin || got.TangentialAccelMax != orig.TangentialAccelMax {
 		t.Fatalf("config changed through emitter and YAML:\n got  %+v\n want %+v", got, orig)
 	}
 }

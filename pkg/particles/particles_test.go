@@ -742,17 +742,82 @@ func BenchmarkEmitter5000UpdateDraw(b *testing.B) {
 	}
 }
 
-func TestParticleRadialForceMovesOutward(t *testing.T) {
-	var e particles.Emitter
-	e.MaxParticles = 2
-	e.LifetimeMin = time.Second
-	e.LifetimeMax = time.Second
-	e.RadialAccelMin = 10
-	e.RadialAccelMax = 10
-	e.SpeedMin, e.SpeedMax = 1, 1
+func TestParticleForcesMatchAnalyticMotion(t *testing.T) {
+	const dt = 100 * time.Millisecond
+	near := func(got, want float32) bool { return math.Abs(float64(got-want)) < 1e-4 }
+	for _, space := range []particles.SimulationSpace{particles.SpaceWorld, particles.SpaceLocal} {
+		t.Run(space.String(), func(t *testing.T) {
+			// Radial acceleration pushes the particle straight away from the emitter's position, in either space.
+			e := particles.NewEmitter(particles.Config{X: 100, Y: 50, Space: space, MaxParticles: 1, LifetimeMin: time.Second, LifetimeMax: time.Second, RadialAccelMin: 10, RadialAccelMax: 10, SpeedMin: 0, SpeedMax: 0, Shape: particles.Ring(10)})
+			e.Burst(1)
+			p0 := e.Particles()[0]
+			dx, dy := p0.X, p0.Y
+			if space == particles.SpaceWorld {
+				dx, dy = p0.X-100, p0.Y-50
+			}
+			e.Update(dt)
+			p := e.Particles()[0]
+			if !near(p.VX, dx/10) || !near(p.VY, dy/10) {
+				t.Fatalf("radial: velocity (%v, %v), want 1 point/s along (%v, %v)", p.VX, p.VY, dx/10, dy/10)
+			}
+
+			// Tangential acceleration turns it clockwise on the screen: perpendicular to the radial direction.
+			e = particles.NewEmitter(particles.Config{X: 100, Y: 50, Space: space, MaxParticles: 1, LifetimeMin: time.Second, LifetimeMax: time.Second, TangentialAccelMin: 10, TangentialAccelMax: 10, Shape: particles.Ring(10)})
+			e.Burst(1)
+			p0 = e.Particles()[0]
+			dx, dy = p0.X, p0.Y
+			if space == particles.SpaceWorld {
+				dx, dy = p0.X-100, p0.Y-50
+			}
+			e.Update(dt)
+			p = e.Particles()[0]
+			if !near(p.VX, -dy/10) || !near(p.VY, dx/10) {
+				t.Fatalf("tangential: velocity (%v, %v), want 1 point/s along (%v, %v)", p.VX, p.VY, -dy/10, dx/10)
+			}
+		})
+	}
+
+	// Damping lowers the speed by damping*dt and never reverses it.
+	e := particles.NewEmitter(particles.Config{MaxParticles: 1, LifetimeMin: time.Second, LifetimeMax: time.Second, SpeedMin: 5, SpeedMax: 5, DampingMin: 10, DampingMax: 10})
 	e.Burst(1)
+	e.Update(dt)
+	if p := e.Particles()[0]; !near(float32(math.Hypot(float64(p.VX), float64(p.VY))), 4) {
+		t.Fatalf("damping: speed %v, want 4", math.Hypot(float64(p.VX), float64(p.VY)))
+	}
+	for range 5 {
+		e.Update(dt)
+	}
+	if p := e.Particles()[0]; p.VX != 0 || p.VY != 0 {
+		t.Fatalf("damping reversed or kept the velocity: (%v, %v)", p.VX, p.VY)
+	}
+}
+
+func TestParticleForceRangesPickOneValuePerParticle(t *testing.T) {
+	cfg := particles.Config{Seed: 7, MaxParticles: 64, LifetimeMin: time.Second, LifetimeMax: time.Second, Shape: particles.Ring(10), RadialAccelMin: 0, RadialAccelMax: 100}
+	e := particles.NewEmitter(cfg)
+	e.Burst(64)
 	e.Update(100 * time.Millisecond)
-	if len(e.Particles()) == 0 || e.Particles()[0].VX == 0 && e.Particles()[0].VY == 0 {
-		t.Fatal("radial force did not move particle")
+	seen := map[float32]bool{}
+	for _, p := range e.Particles() {
+		speed := float32(math.Hypot(float64(p.VX), float64(p.VY)))
+		if speed < 0 || speed > 10+1e-3 {
+			t.Fatalf("radial speed %v outside [0, 10] for a 0..100 range over 0.1s", speed)
+		}
+		seen[speed] = true
+	}
+	if len(seen) < 32 {
+		t.Fatalf("radial accelerations of 64 particles took %d values; a range should vary per particle", len(seen))
+	}
+
+	// Two emitters with the same seed move identically.
+	a, b := particles.NewEmitter(cfg), particles.NewEmitter(cfg)
+	a.Burst(64)
+	b.Burst(64)
+	for range 5 {
+		a.Update(100 * time.Millisecond)
+		b.Update(100 * time.Millisecond)
+	}
+	if !reflect.DeepEqual(a.Particles(), b.Particles()) {
+		t.Fatal("same seed and steps gave different particles")
 	}
 }

@@ -44,6 +44,18 @@ type EmitterFieldsDoc struct {
 	GravityX float32 `yaml:"gravityX,omitempty"`
 	// GravityY is constant vertical acceleration in points per second squared.
 	GravityY float32 `yaml:"gravityY,omitempty"`
+	// DampingMin is the minimum of each particle's damping, picked at spawn: how much its speed drops per second, in points per second squared; zero or negative does not damp.
+	DampingMin float32 `yaml:"dampingMin,omitempty"`
+	// DampingMax is the maximum of each particle's damping, picked at spawn; a value not above dampingMin uses dampingMin.
+	DampingMax float32 `yaml:"dampingMax,omitempty"`
+	// RadialAccelMin is the minimum of each particle's acceleration away from the emitter's position (the local origin in local space), picked at spawn, in points per second squared; negative pulls particles in.
+	RadialAccelMin float32 `yaml:"radialAccelMin,omitempty"`
+	// RadialAccelMax is the maximum of each particle's radial acceleration, picked at spawn; a value not above radialAccelMin uses radialAccelMin.
+	RadialAccelMax float32 `yaml:"radialAccelMax,omitempty"`
+	// TangentialAccelMin is the minimum of each particle's acceleration at right angles to its radial direction, clockwise on screen when positive, picked at spawn, in points per second squared.
+	TangentialAccelMin float32 `yaml:"tangentialAccelMin,omitempty"`
+	// TangentialAccelMax is the maximum of each particle's tangential acceleration, picked at spawn; a value not above tangentialAccelMin uses tangentialAccelMin.
+	TangentialAccelMax float32 `yaml:"tangentialAccelMax,omitempty"`
 	// InitialRotationMin is the minimum starting particle rotation in radians.
 	InitialRotationMin float32 `yaml:"initialRotationMin,omitempty"`
 	// InitialRotationMax is the maximum starting particle rotation in radians.

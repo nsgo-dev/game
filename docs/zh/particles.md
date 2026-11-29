@@ -350,7 +350,21 @@ go tool nsgo test ./pkg/particles -- -run '^$' -bench BenchmarkEmitter3D10k
 
 3D 粒子定义支持 `simulation: cpu|gpu` 与 `fallbackMaxParticles` 元数据，供未来计算着色器模拟器使用，CPU 仍是兼容运行路径。
 
-## 生命周期力
+## 阻尼、径向与切向力
 
-2D 发射器提供可选的阻尼、径向加速度和切向加速度范围。零值保持现有行为，径向与切向力根据发射器位置和固定步长时间确定性计算。
-2D 发射器支持可选的确定性阻尼、径向加速度和切向加速度力，默认值为零，并写入版本化发射器 YAML。
+2D 发射器可以像 Godot 的 `CPUParticles2D` 一样给粒子加阻尼，并绕发射器位置推动粒子。每种力都是一个范围，每个粒子在生成时按发射器的种子从中取一个值，与 `speedMin`、`speedMax` 相同；默认全部为零，发射器保持原样：
+
+- `dampingMin`、`dampingMax`（`Emitter.DampingMin`、`DampingMax`）：粒子速度每秒减少多少，单位为点每平方秒。阻尼只会让粒子停下，不会让它反向；负值不产生阻尼。
+- `radialAccelMin`、`radialAccelMax`：远离发射器位置的加速度，单位为点每平方秒；负值把粒子往里拉，用于内爆。
+- `tangentialAccelMin`、`tangentialAccelMax`：与径向垂直的加速度，为正时在屏幕上顺时针，用于漩涡和涡流。
+
+发射器位置在世界空间中是 `X`、`Y`，在局部空间（`space: local`）中是局部原点。
+
+```yaml
+dampingMin: 20
+dampingMax: 40
+radialAccelMin: -60
+radialAccelMax: -30
+tangentialAccelMin: 80
+tangentialAccelMax: 120
+```
