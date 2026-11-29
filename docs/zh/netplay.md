@@ -342,6 +342,25 @@ leaveTick, err := session.RemovePeer(oldPeer)
 - 传输暂时无法投递的消息（中继尚未把新玩家告知发送方，或某个对等端正在重连）会留在会话中，由下一次 `Poll` 重新发送，并与其后的消息保持顺序。会话为每个对等端最多保留 4096 条这样的消息；超过之后该对等端已错过对局的一部分，此后发给它的消息一律丢弃，下一次 `SubmitInput`（锁步）或 `Step`、`Poll`（回滚）会为它返回一次 `ErrSessionBacklog`，由主机移除它或结束对局。
 - 加入中的会话从 `Host` 得知主机，否则取 `Peers` 中最小的其他 ID；两者都没有指明其他对等端时，它在收到加入状态之前的每次 `Poll` 中取传输报告的最小的其他 ID。通过中继加入时，中继的对等端列表可能仍为空或包含其他新玩家，请显式设置 `Host`。
 
+## 房间状态（`roomstate`）
+
+实体复制负责空间实体，加入状态传输则把完整模拟交给迟到的对等端。计分板、回合计时、每个玩家的名字、准备状态和手牌这类不是移动实体的状态，放在 `github.com/nsgo-dev/game/pkg/online/netplay/roomstate`：一组具名字段，每个字段带一个可见范围，并按某个版本之后变化的字段生成 JSON 增量，在编码时按观察者过滤。
+
+```go
+state := roomstate.New()
+state.Set("round", 2, roomstate.ViewAll, "", "")
+state.Set("alice.hand", []string{"A♠", "K♥"}, roomstate.ViewOwner, "alice", "")
+state.Set("red.plan", "rush", roomstate.ViewTeam, "", "red")
+
+// 每个对等端：在你自己的通道上发送这些字节，并记下它确认过的版本。
+payload, version, err := state.Delta(peer.acked, peer.id, peer.team)
+```
+
+- `ViewAll` 字段发给所有观察者，`ViewOwner` 字段只发给所有者 ID 等于字段 `Owner` 的观察者，`ViewTeam` 字段只发给属于字段 `Team` 的观察者，`ViewServer` 字段不发给任何人。空的 `Owner` 或 `Team` 不匹配任何观察者，因此没有 ID 或队伍的旁观者两者都看不到。
+- 每次 `Set` 和 `Delete` 都会让状态的版本加一。`Delta(after, owner, team)` 返回 `{"version":V,"fields":{...}}`，其中是 `after` 之后变化、且该观察者可以看到的字段，键按排序输出，因此每次运行的字节都相同；`V` 留作下一次的 `after`。`after` 为 0 即完整状态，用于新的对等端、迟到加入者或丢失了增量的对等端。
+- 观察者原本能看到、现在不能再看到的字段（被删除，或其可见范围、所有者、队伍发生了变化）以 `null` 出现。观察者从未能看到的字段会被省略，因此它的值和名字都不会到达该观察者。
+- 本包不负责发送：传输、版本确认以及客户端解码都由调用方负责。值必须能被 JSON 编码，否则 `Delta` 返回 `encoding/json` 的错误。`Set` 之后再修改的切片或映射，在再次 `Set` 之前不会被标记为已变化。
+
 ## 抓包与协议检查
 
 `netplay.NewCaptureTransport(inner, w, opts)` 可以包装任意 `Transport`，对每次成功的 `Send` 以及 `Recv` 返回的每个数据包写入一行带版本号的 JSON Lines 记录（`version: 1`）：

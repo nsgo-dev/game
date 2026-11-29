@@ -342,6 +342,25 @@ leaveTick, err := session.RemovePeer(oldPeer)
 - A message the transport cannot deliver yet, because a relay has not told the sender of the newcomer or a peer is reconnecting, waits in the session and is sent again by the next `Poll`, in order with the messages that follow it. A session keeps up to 4096 such messages per peer; past that the peer has missed part of the match, every later message to it is dropped, and the next `SubmitInput` (lockstep) or `Step` or `Poll` (rollback) returns `ErrSessionBacklog` once for it, so the host removes it or the match ends.
 - A joining session finds its host in `Host`, or else as the lowest other ID in `Peers`; when neither names another peer it takes the lowest other ID its transport reports, on each `Poll`, until its join state arrives. Over a relay, whose peer list may still be empty or include other newcomers, set `Host` explicitly.
 
+## Room state (`roomstate`)
+
+Entity replication carries spatial entities, and join-state transfer gives a late peer the whole simulation. State that is not a moving entity, such as the scoreboard, the round timer, each player's name, ready flag and hand of cards, has its own home in `github.com/nsgo-dev/game/pkg/online/netplay/roomstate`: named fields, each with a view, and JSON deltas of the fields changed since a version, filtered for one viewer when they are encoded.
+
+```go
+state := roomstate.New()
+state.Set("round", 2, roomstate.ViewAll, "", "")
+state.Set("alice.hand", []string{"A♠", "K♥"}, roomstate.ViewOwner, "alice", "")
+state.Set("red.plan", "rush", roomstate.ViewTeam, "", "red")
+
+// Per peer: send the bytes on your own channel and keep the version it acknowledged.
+payload, version, err := state.Delta(peer.acked, peer.id, peer.team)
+```
+
+- `ViewAll` fields reach every viewer, `ViewOwner` fields only the viewer whose owner ID equals the field's `Owner`, `ViewTeam` fields only viewers of the field's `Team`, and `ViewServer` fields nobody. An empty `Owner` or `Team` matches no viewer, so a spectator without an ID or team sees neither.
+- Every `Set` and `Delete` increments the state's version. `Delta(after, owner, team)` returns `{"version":V,"fields":{...}}` with the fields changed after `after` that the viewer may see, keys in sorted order so the bytes are the same on every run, and `V` to pass as `after` next time. `after` 0 is the full state, for a new peer, a late joiner, or a peer that lost a delta.
+- A field the viewer could see and no longer can, because it was deleted or its view, owner or team changed, appears as `null`. A field the viewer has never been able to see is left out, so neither its value nor its name reaches that viewer.
+- The package does not send anything: the transport, the acknowledgement of versions, and decoding on the client are the caller's. Values must be JSON-marshalable; `Delta` returns the `encoding/json` error otherwise. A slice or map changed after `Set` is not marked dirty until it is set again.
+
 ## Packet capture and inspection
 
 `netplay.NewCaptureTransport(inner, w, opts)` wraps any `Transport` and records each successful `Send` and each packet returned by `Recv` as one versioned JSON line (`version: 1`):
