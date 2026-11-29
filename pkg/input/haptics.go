@@ -24,10 +24,14 @@ type RumbleStep struct {
 type RumblePreset string
 
 const (
-	PresetHit       RumblePreset = "hit"
-	PresetHeavyHit  RumblePreset = "heavy_hit"
+	// PresetHit is a short, medium-strength pulse for a light hit.
+	PresetHit RumblePreset = "hit"
+	// PresetHeavyHit is a longer, strong pulse for a heavy hit.
+	PresetHeavyHit RumblePreset = "heavy_hit"
+	// PresetExplosion is a strong burst, a short pause and a weaker rumble that fades out.
 	PresetExplosion RumblePreset = "explosion"
-	PresetEngine    RumblePreset = "engine"
+	// PresetEngine is a short, weak segment that a game starts again each update while an engine runs.
+	PresetEngine RumblePreset = "engine"
 )
 
 // Haptics plays tactile feedback through core.Scope.PlayHaptic on iOS and Android, runs timed
