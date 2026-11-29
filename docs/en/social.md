@@ -12,7 +12,7 @@
 
 ## Groups
 
-`social.Groups` holds groups with owner, admin, member, requested and banned roles. An open group admits an account that joins as a member, a closed one records it as requested, and `MaxMembers` caps the size. Only an owner or admin may `Promote`, the owner cannot leave its own group, and `Search` finds groups by a case-insensitive name prefix.
+`social.Groups` holds groups with owner, admin, member, requested and banned roles. An open group admits an account that joins as a member, a closed one records it as requested, and joining again keeps an account's role. `MaxMembers` caps the owners, admins and members, not the requests. Only an owner or admin may `Promote`, and only a member to admin; the owner cannot leave its own group, a banned account cannot leave to lift its ban, and `Search` finds groups by a case-insensitive name prefix.
 
 ## Chat
 
