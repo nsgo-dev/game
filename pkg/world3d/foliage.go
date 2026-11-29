@@ -279,11 +279,11 @@ type FoliageLayer struct {
 	Seed            uint64      // deterministic PRNG seed
 	// BoundingRadius is the radius, at scale 1, of a sphere around the mesh pivot that encloses the mesh. When > 0, frustum culling uses each instance's scaled sphere and the draw distance and fade are measured from the sphere's nearest point, so a large tree is kept while any part of it is within range (#546). When <= 0, culling assumes a unit-radius mesh and distances are measured from the pivot.
 	BoundingRadius float32
-	Instances      []FoliageInstanceDoc
+	// Instances are the layer's hand-placed instances, which ExplicitInstances resolves; Scatter does not include them.
+	Instances []FoliageInstanceDoc
 }
 
-// ExplicitInstances converts hand-placed records into transforms at terrain
-// height. It is deterministic and independent of procedural Seed scattering.
+// ExplicitInstances returns l.Instances as transforms standing on hm, in their listed order, with Fade 1. It depends only on the records and the heightmap, never on Seed or the procedural settings. An instance outside hm is skipped, and hm nil returns nil.
 func (l FoliageLayer) ExplicitInstances(hm *Heightmap) []FoliageInstance {
 	if hm == nil || len(l.Instances) == 0 {
 		return nil

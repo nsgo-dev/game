@@ -196,12 +196,12 @@ Scene objects accept a typed `csg` record. A combiner sets `op` (`union`, `inter
 
 ### Hand-placed foliage instances
 
-A foliage layer may include `instances`, each with `position: [x, z]`, optional `yaw` and `scale`. `FoliageLayer.ExplicitInstances` resolves those landmarks against the terrain height independently of the procedural seed, so changing density or seed does not move a placed tree.
+A foliage layer may include `instances`, each with `position: [x, z]`, optional `yaw` and `scale`. `FoliageLayer.ExplicitInstances` resolves those landmarks against the terrain height independently of the procedural seed, so changing density or seed does not move a placed tree. `position` is world X and Z, `yaw` is in radians about +Y, and `scale` defaults to 1; a non-finite value or a negative scale fails validation. `Scatter` and `FoliageField`'s culling do not include these instances yet, so a game draws the `ExplicitInstances` result itself.
+
 ## Crowd velocity handoff
 
 `NavAgent.DesiredVelocity` and `NavAgent.StepWithVelocity` provide the deterministic handoff needed by ORCA or another crowd solver. `NavAgentGroup.StepWithVelocities` applies externally selected velocities in stable group order while preserving each agent's corridor and surface movement.
-A foliage layer may include `instances`, each with `position: [x, z]`, optional `yaw` and `scale`. `FoliageLayer.ExplicitInstances` resolves those landmarks against the terrain height independently of the procedural seed, so changing density or seed does not move a placed tree.
-A foliage layer may include `instances`, each with `position: [x, z]`, optional `yaw` and `scale`. `FoliageLayer.ExplicitInstances` resolves those landmarks against the terrain height independently of the procedural seed, so changing density or seed does not move a placed tree.
+
 ## Obstacle tile queries
 
 `TiledNavMesh.ObstacleTiles` returns a stable copy of the sorted tiles affected by a dynamic obstacle. Crowd and corridor systems can queue only those tiles after an obstacle update without inspecting internal mesh state.

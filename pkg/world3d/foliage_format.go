@@ -73,15 +73,18 @@ type FoliageLayerDoc struct {
 	BoundingRadius float32 `yaml:"boundingRadius,omitempty" schema:"minimum=0"`
 	// Seed is the deterministic PRNG seed for repeatable scattering.
 	Seed uint64 `yaml:"seed,omitempty"`
-	// Instances lists explicit landmark placements in terrain XZ coordinates.
+	// Instances lists hand-placed landmark instances in world X and Z, which seed, density and the density map do not move.
 	Instances []FoliageInstanceDoc `yaml:"instances,omitempty"`
 }
 
 // FoliageInstanceDoc is one deterministic hand-placed foliage transform.
 type FoliageInstanceDoc struct {
+	// Position is the instance's world X and Z; its Y is the terrain height there.
 	Position [2]float32 `yaml:"position" schema:"required"`
-	Yaw      float32    `yaml:"yaw,omitempty"`
-	Scale    float32    `yaml:"scale,omitempty" schema:"exclusiveMinimum=0"`
+	// Yaw is the rotation about +Y in radians.
+	Yaw float32 `yaml:"yaw,omitempty"`
+	// Scale is the uniform instance scale; 0 means 1.
+	Scale float32 `yaml:"scale,omitempty" schema:"exclusiveMinimum=0"`
 }
 
 // EffectiveDensity returns the candidate density in instances per square meter:
@@ -473,6 +476,32 @@ func validateFoliageLayers(layers []FoliageLayerDoc, fieldPrefix string) error {
 				Problem:  fmt.Sprintf("world3d: foliage layer %q invalid boundingRadius %v", l.Name, l.BoundingRadius),
 				Expected: "a finite non-negative number",
 				Fix:      "set boundingRadius >= 0",
+			}
+		}
+		for j, inst := range l.Instances {
+			if !terrainFinite(inst.Position[0]) || !terrainFinite(inst.Position[1]) {
+				return &loaderr.Error{
+					Field:    loaderr.Path(fieldPrefix, i, "instances", j, "position"),
+					Problem:  fmt.Sprintf("world3d: foliage layer %q instance %d has a non-finite position %v", l.Name, j, inst.Position),
+					Expected: "two finite numbers [x, z]",
+					Fix:      "set position to the instance's world X and Z",
+				}
+			}
+			if !terrainFinite(inst.Yaw) {
+				return &loaderr.Error{
+					Field:    loaderr.Path(fieldPrefix, i, "instances", j, "yaw"),
+					Problem:  fmt.Sprintf("world3d: foliage layer %q instance %d has a non-finite yaw %v", l.Name, j, inst.Yaw),
+					Expected: "a finite angle in radians",
+					Fix:      "set yaw to a finite rotation about +Y in radians",
+				}
+			}
+			if !terrainFinite(inst.Scale) || inst.Scale < 0 {
+				return &loaderr.Error{
+					Field:    loaderr.Path(fieldPrefix, i, "instances", j, "scale"),
+					Problem:  fmt.Sprintf("world3d: foliage layer %q instance %d has an invalid scale %v", l.Name, j, inst.Scale),
+					Expected: "a finite positive number",
+					Fix:      "set scale to a positive number or omit it to use 1",
+				}
 			}
 		}
 	}
