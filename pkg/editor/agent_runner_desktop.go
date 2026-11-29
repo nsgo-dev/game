@@ -367,6 +367,10 @@ func validateCLIModelValue(label, value string) error {
 	if len(value) > 128 {
 		return fmt.Errorf("agent runner: %s is too long", label)
 	}
+	// The value follows --model or sits inside a -c override; a leading '-' would be read as another flag.
+	if strings.HasPrefix(value, "-") {
+		return fmt.Errorf("agent runner: invalid %s %q: must not start with '-'", label, value)
+	}
 	for _, r := range value {
 		if (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') || strings.ContainsRune("._:-/", r) {
 			continue

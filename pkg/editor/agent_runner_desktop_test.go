@@ -86,9 +86,12 @@ func TestBuildCLIArgsCarriesModelAndEffort(t *testing.T) {
 	if !strings.Contains(joined, `model_reasoning_effort="high"`) {
 		t.Fatalf("codex args = %q", codex)
 	}
-	for _, bad := range []string{"$(touch pwned)", "model value", strings.Repeat("x", 129)} {
+	for _, bad := range []string{"$(touch pwned)", "model value", strings.Repeat("x", 129), "--dangerously-skip-permissions", "-x"} {
 		if _, err := buildCLIArgs(ExternalAgentClaudeCode, AgentRequest{Prompt: "hi", Model: bad}); err == nil {
 			t.Fatalf("model %q accepted", bad)
+		}
+		if _, err := buildCLIArgs(ExternalAgentCodex, AgentRequest{Prompt: "hi", ReasoningEffort: bad}); err == nil {
+			t.Fatalf("reasoning effort %q accepted", bad)
 		}
 	}
 }
