@@ -8,7 +8,7 @@ Self-hosted leaderboards had no join window, entrant or attempt limits, recurrin
 
 ## Decision
 
-`selfhost.Tournament` models scheduled and recurring rounds in memory. It atomically admits entrants, counts attempts, keeps each account's best score and settles each round once through `OnRoundEnd`. Ranking ties use account ID for deterministic order. Persistence and HTTP adapters can record `ended` rounds using the same round number before delivering rewards.
+`selfhost.Tournament` models scheduled and recurring rounds in memory. It atomically admits entrants and, per round, counts attempts and keeps each account's best score. `EndRound` settles every ended round once and in order, tracked as the highest settled round number, and calls `OnRoundEnd` after releasing the lock so the callback may use the tournament; the last round is clipped to the tournament's end. Ranking ties use account ID for deterministic order. Persistence and HTTP adapters can record the settled round number before delivering rewards.
 
 ## Alternatives considered
 

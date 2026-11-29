@@ -152,4 +152,4 @@ leaderboardd serve  -config leaderboards.yaml -keyset keys.yaml -data scores -ad
 
 ## 锦标赛生命周期核心
 
-`selfhost.Tournament` 为限额竞赛提供确定性的生命周期边界。`Join` 检查赛程窗口和 `MaxEntrants`，`Submit` 检查 `JoinRequired` 与 `MaxAttempts`，`Round` 根据配置的持续时长计算重复窗口。`EndRound` 只结算一次，并按账号 ID 为同分结果确定排序，然后通过 `OnRoundEnd` 传递排名条目。该核心保存在内存中，持久化适配器可先记录已结束轮次再启用奖励发放。
+`selfhost.Tournament` 为限额竞赛提供确定性的生命周期边界。`Join` 检查赛程窗口和 `MaxEntrants`，`Submit` 检查 `JoinRequired` 与 `MaxAttempts`，`Round` 根据配置的持续时长计算重复窗口。每一轮各自保存最佳成绩和尝试次数，因此 `MaxAttempts` 按轮计算；最后一轮在 `End` 结束，即使因此短于设定时长。`EndRound` 按轮次顺序结算所有已经结束的轮次，每轮只结算一次，按账号 ID 为同分结果确定排序，并在不持有锦标赛锁的情况下通过 `OnRoundEnd` 传递每轮的排名条目；向已结算轮次提交成绩返回 `ErrTournamentClosed`。该核心保存在内存中：重启会丢失参赛者、成绩以及哪些轮次已结算，因此持久化适配器必须先记录已结束的轮次，再启用奖励发放。
