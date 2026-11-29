@@ -226,6 +226,12 @@ _ = renderEntities
 - `Step` 交给 `Transport.Send` 的负载永远不超过 `DefaultMaxSnapshotSize`（60000 字节，UDP、中继和 WebSocket 都能容纳），或通过 `server.SetMaxSnapshotSize(n)` 设置的大小。更大的完整快照会被拆成若干分片，`ClientWorld` 在全部到齐后重新组装再应用；超出上限的增量快照会改为发送拆分后的完整快照。丢失一个分片只损失这一份快照：客户端不会确认它，下一次 `Step` 会重新发送一份完整快照。`Stats().PacketsSent` 按分片计数，`SnapshotsSent` 按整份快照计数。单个实体自身就放不进一个分片时，`Step` 返回指明该实体的 `ErrPayloadTooLarge`。
 - tick 为 `uint32`，按序列号算术（serial number arithmetic）比较先后，因此计数器在 2^32 个 tick 后回绕（60 Hz 下约 2.27 年）时复制仍能继续工作。`Interpolate` 以最新快照的 tick 为基准、按模 2^32 解读 `renderTick`，所以 `float64(latest) - delay` 在回绕前后都能正常工作。服务端在同一 epoch 内从头计数 tick 时，客户端会把这些 tick 当作过期快照：请在新一局的第一份快照之前调用 `client.Reset()`，它会丢弃所有快照、预测与 epoch，并通过 `OnDespawn` 报告每个已知实体；也可以用 `server.SetEpoch` 开始新一局，让客户端自行跟上。
 
+### 每个对等端的带宽预算
+
+默认情况下 `Step` 每个 tick 都给每个对等端发一份快照，还没有确认的对等端每次都会收到整个世界。`server.SetPeerBudget(bytesPerSecond, ticksPerSecond)` 限制每个对等端平均收到的字节数：每个对等端有一个桶，每次 `Step` 补充 `bytesPerSecond/ticksPerSecond`，最多存一秒的量。桶里的量够时快照整份发出，不够时这一份不发，下一次 `Step` 发更新的一份，所以客户端收到的快照变少，但每份仍然完整。大于一秒额度的快照在桶满时发出，桶随之欠账，因此再大的世界也能送到新加入的对等端；新对等端从满桶开始，第一份快照立即发出。`Stats().SnapshotsDeferred` 和 `Stats().BytesDeferred` 统计被压下的快照，每个 tick 计一次。`ticksPerSecond` 为 0 时按 60 计，`bytesPerSecond` 为 0 时取消限制。
+
+预算按整份快照计算，还不会挑选先发哪些实体，所以预算紧张的对等端是所有实体都更新得更少，而不是远处的实体比近处的更新得少。
+
 ### 复制 epoch
 
 每份快照都携带服务端的复制 epoch，这是 `NewServerWorld` 随机选取的一个数，因此即使 tick 有重叠，重启后服务端的快照也能与上一次运行区分开。`ClientWorld` 收到新 epoch 的一份完整快照时，会丢弃旧 epoch 的所有快照、未拼完的分片与预测，通过 `OnDespawn` 报告每个已知实体，并从新 epoch 继续，游戏无需调用 `Reset`。这份快照会先完整解析，因此损坏的数据包无法清空世界。新 epoch 的增量快照无法应用到客户端已有的任何状态上，因此只会让客户端向服务端请求该 epoch 的完整快照。客户端会记住最近离开的 16 个 epoch 并忽略它们的快照，因此迟到的旧运行快照无法把客户端拉回去。`client.Epoch()` 返回客户端当前跟随的 epoch。
@@ -391,6 +397,3 @@ go tool game net stats session.capture.jsonl
 ### 实时网络调试浮层
 
 如需在游戏运行时以零每帧分配的方式查看实时流量，可用 `gamedebug.NewNetMonitor` 包装传输并将 `mon.Snapshot` 传入 `gamedebug.Options.Net`。浮层面板会借助复用的 `wire` 编解码缓冲区展示各通道与各对等端的字节率与包率、`InboxStats` 计数器以及最近解码的若干消息类型。详见 [gamedebug](gamedebug.md#网络检查面板)。
-# 对等端带宽上限
-
-调用 `ServerWorld.SetPeerBudget` 设置每个对等端的每秒字节上限。延后的负载字节数可通过 `ReplicationStats.BytesDeferred` 查看。
