@@ -12,3 +12,18 @@ func TestGridRectsDeterministic(t *testing.T) {
 		t.Fatalf("rects=%v", r)
 	}
 }
+
+func TestGridRectsNormalizesInvalidInputs(t *testing.T) {
+	if r := gameui.GridRects(0, 2, core.Bounds{Size: core.Size{Width: 100, Height: 60}}, 4); r != nil {
+		t.Fatalf("zero count = %v, want nil", r)
+	}
+	r := gameui.GridRects(2, 0, core.Bounds{Size: core.Size{Width: 100, Height: 60}}, -4)
+	if len(r) != 2 || r[0].Size.Width != 100 || r[0].Size.Height != 30 || r[1].Origin.Y != 30 {
+		t.Fatalf("one column without spacing = %v", r)
+	}
+	for _, b := range gameui.GridRects(4, 4, core.Bounds{Size: core.Size{Width: 10, Height: 10}}, 20) {
+		if b.Size.Width < 0 || b.Size.Height < 0 {
+			t.Fatalf("negative cell size %v", b)
+		}
+	}
+}
