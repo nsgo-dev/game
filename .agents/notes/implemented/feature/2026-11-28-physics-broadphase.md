@@ -8,7 +8,7 @@ The original 2D rigid solver repeatedly rebuilt candidate pairs and reran narrow
 
 ## Decision
 
-`RigidWorld.Step` uses one deterministic sort-and-sweep broadphase and one narrow-phase manifold build per step, then reuses those manifolds across configured substeps. This change adds 10,000-body sparse and fixed-body benchmarks beside the existing 2,000-box pile. The benchmark scenarios separate broadphase sorting from narrow-phase contact work and keep allocations visible with `ReportAllocs`.
+`RigidWorld.Step` uses one deterministic sort-and-sweep broadphase and one narrow-phase manifold build per step, then reuses those manifolds across configured substeps. This change adds 10,000-body sparse and fixed-body benchmarks beside the existing 2,000-box pile. The benchmark scenarios separate broadphase sorting from narrow-phase contact work and keep allocations visible with `ReportAllocs`. The broadphase also checks with `slices.IsSortedFunc` whether the proxies are already in (minX, index) order and skips the sort when they are; the check stops at the first out-of-order pair, so an unsorted world pays almost nothing for it, and the comparison is the same total order as before, so pairs come out identical.
 
 The current implementation already landed the solver-side change through the substep work that #1714 depends on. This PR records the regression coverage and documents the performance contract without changing contact ordering or solver behavior.
 
@@ -19,4 +19,4 @@ The current implementation already landed the solver-side change through the sub
 
 ## Consequences
 
-CI and local profiling now exercise the issue's 2,000/10,000-body shapes. The broadphase contract is explicit in the docs. A future persistent proxy tree can be evaluated against these baselines without changing the deterministic manifold order. This PR does not alter the already-shipped solver implementation.
+CI and local profiling now exercise the issue's 2,000/10,000-body shapes. The broadphase contract is explicit in the docs. A future persistent proxy tree can be evaluated against these baselines without changing the deterministic manifold order. The solver itself is unchanged.

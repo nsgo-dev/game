@@ -166,8 +166,7 @@ func (w *RigidWorld) broadphase() []uint64 {
 		proxies = append(proxies, rigidProxy{minX: minX, minY: minY, maxX: maxX, maxY: maxY, index: i})
 	}
 	// Ties on minX fall back to the body index, so the order is total and the sort gives the same result on every run.
-	// Most fixed-step scenes keep bodies in nearly the same X order. Avoid invoking the
-	// comparison sort when the proxy order is already monotonic.
+	// Bodies added in X order, such as a row of tiles or a field laid out left to right, keep their proxies sorted between steps, so the comparison sort runs only when the order is not already sorted.
 	proxyCompare := func(p, q rigidProxy) int {
 		switch {
 		case p.minX < q.minX:
