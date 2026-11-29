@@ -95,8 +95,9 @@ func defineMCP(a *app, fs *flag.FlagSet) func() error {
 	}
 }
 
+// runMCPInstall writes the project's Claude Code and Codex MCP configuration: the editor's server plus the servers in the editor's Settings › Tools, which, as in the editor, are the running game's go tool nsgo mcp server when no list has been saved or the settings cannot be read.
 func runMCPInstall(a *app, dir string) error {
-	var extra []editor.AgentMCPServer
+	extra := editor.DefaultAgentMCPServers()
 	if settingsPath, perr := editor.DefaultSettingsPath(); perr == nil {
 		if s, serr := editor.LoadEditorSettings(settingsPath); serr == nil && s.Agent != nil && len(s.Agent.MCPServers) > 0 {
 			extra = s.Agent.MCPServers

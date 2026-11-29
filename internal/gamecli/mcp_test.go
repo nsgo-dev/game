@@ -286,6 +286,46 @@ func TestGameMCPInstallProjectFlagBeforeInstall(t *testing.T) {
 	}
 }
 
+// On a computer whose editor has never saved settings, game mcp install registers the running game's go tool nsgo mcp server next to the editor's, as the template AGENTS.md and the agent guide promise.
+func TestGameMCPInstallWithoutEditorSettingsAddsRunningGame(t *testing.T) {
+	config := t.TempDir()
+	t.Setenv("HOME", config)
+	t.Setenv("XDG_CONFIG_HOME", config)
+	t.Setenv("AppData", config)
+	dir := writeMCPFixture(t)
+	a, stdout, stderr := newTestApp(t)
+	if code := run([]string{"mcp", "install", "-project", dir}, a); code != 0 {
+		t.Fatalf("mcp install exit %d (stdout %s, stderr %s)", code, stdout, stderr)
+	}
+	data, err := os.ReadFile(filepath.Join(dir, ".mcp.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var cfg struct {
+		MCPServers map[string]struct {
+			Command string   `json:"command"`
+			Args    []string `json:"args"`
+		} `json:"mcpServers"`
+	}
+	if err := json.Unmarshal(data, &cfg); err != nil {
+		t.Fatalf("parse .mcp.json: %v", err)
+	}
+	if _, ok := cfg.MCPServers[editormcp.ServerName]; !ok {
+		t.Fatalf(".mcp.json has no %s server:\n%s", editormcp.ServerName, data)
+	}
+	game, ok := cfg.MCPServers[editor.DefaultRunningGameMCPServerName]
+	if !ok || game.Command != "go" || !slices.Equal(game.Args, []string{"tool", "nsgo", "mcp"}) {
+		t.Fatalf(".mcp.json running game server = %+v:\n%s", game, data)
+	}
+	codex, err := os.ReadFile(filepath.Join(dir, ".codex", "config.toml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(codex), "[mcp_servers."+editor.DefaultRunningGameMCPServerName+"]") {
+		t.Fatalf(".codex/config.toml has no running game server:\n%s", codex)
+	}
+}
+
 // Acceptance tests for #1009:
 // 1. `go tool game mcp install` run twice in a fixture project produces identical files, and a client started from that configuration connects to the open editor.
 // 2. Connect an MCP client -> Connected, drop the connection -> Reconnecting with retry schedule (1, 2, 4, 8, 16 s), then Disconnected after five failures; Troubleshoot opens Connect at the failed step.
