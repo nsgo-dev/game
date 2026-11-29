@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"slices"
 	"sort"
 	"sync"
 	"time"
@@ -392,6 +393,19 @@ func compatible(a, b *Ticket, window func(*Ticket) float64) bool {
 	return true
 }
 
+// acceptsRoom reports whether t and every ticket already in room satisfy each other's Must and MustNot terms, so a match holds no pair where one refuses the other. The rating window stays measured from the room's oldest ticket, as compatible checks it.
+func acceptsRoom(t *Ticket, room []*Ticket) bool {
+	for _, other := range room {
+		if ok, _ := t.Query.matches(other); !ok {
+			return false
+		}
+		if ok, _ := other.Query.matches(t); !ok {
+			return false
+		}
+	}
+	return true
+}
+
 func defaultRule(tickets []*Ticket, roomSize int, window func(*Ticket) float64) []Matchup {
 	if roomSize <= 0 || len(tickets) == 0 {
 		return nil
@@ -435,7 +449,7 @@ func defaultRule(tickets []*Ticket, roomSize int, window func(*Ticket) float64) 
 		sort.SliceStable(candidates, func(a, b int) bool { return candidates[a].score > candidates[b].score })
 		for _, candidate := range candidates {
 			t := remaining[candidate.index]
-			if count+len(t.Party) > maxCount {
+			if count+len(t.Party) > maxCount || !acceptsRoom(t, room[1:]) {
 				continue
 			}
 			chosen = append(chosen, candidate.index)
@@ -447,6 +461,8 @@ func defaultRule(tickets []*Ticket, roomSize int, window func(*Ticket) float64) 
 			continue
 		}
 		matches = append(matches, combineMatchup(room))
+		// Candidates were taken in score order; the removal below walks remaining once and needs the indexes ascending.
+		slices.Sort(chosen)
 		write := i
 		nextChosen := 0
 		for read := i; read < len(remaining); read++ {

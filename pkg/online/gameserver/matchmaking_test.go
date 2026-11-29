@@ -428,3 +428,53 @@ func TestMatchmakerCountBoundsAndMultiple(t *testing.T) {
 		t.Fatalf("matches = %+v", got)
 	}
 }
+
+func TestMatchmakerQueryHoldsBetweenEveryPair(t *testing.T) {
+	mm := gameserver.NewMatchmaker(3)
+	noMobile := gameserver.Query{{Kind: gameserver.MustNot, Field: "platform", In: []string{"mobile"}}}
+	for _, tk := range []gameserver.Ticket{
+		{ID: 1, Party: []string{"a"}},
+		{ID: 2, Party: []string{"b"}, Strings: map[string]string{"platform": "pc"}, Query: noMobile},
+		{ID: 3, Party: []string{"c"}, Strings: map[string]string{"platform": "mobile"}},
+		{ID: 4, Party: []string{"d"}, Strings: map[string]string{"platform": "pc"}},
+	} {
+		tk.Mode, tk.Region = "q", "eu"
+		if err := mm.Enqueue(tk); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got := mm.Match()
+	if len(got) != 1 || !slices.Equal(got[0].TicketIDs, []uint64{1, 2, 4}) {
+		t.Fatalf("matches = %+v, want one room of tickets 1, 2 and 4 (ticket 2 refuses mobile ticket 3)", got)
+	}
+}
+
+func TestMatchmakerShouldOrderMatchesEachTicketOnce(t *testing.T) {
+	mm := gameserver.NewMatchmaker(3)
+	prefersX := gameserver.Query{{Kind: gameserver.Should, Field: "map", In: []string{"x"}}}
+	for _, tk := range []gameserver.Ticket{
+		{ID: 1, Party: []string{"a"}, Query: prefersX},
+		{ID: 2, Party: []string{"b"}},
+		{ID: 3, Party: []string{"c"}, Strings: map[string]string{"map": "x"}},
+		{ID: 4, Party: []string{"d"}},
+		{ID: 5, Party: []string{"e"}},
+	} {
+		tk.Mode, tk.Region = "q", "eu"
+		if err := mm.Enqueue(tk); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got := mm.Match()
+	seen := map[uint64]bool{}
+	for _, m := range got {
+		for _, id := range m.TicketIDs {
+			if seen[id] {
+				t.Fatalf("ticket %d placed in two rooms: %+v", id, got)
+			}
+			seen[id] = true
+		}
+	}
+	if len(got) != 1 || mm.Len() != 2 {
+		t.Fatalf("matches = %+v, waiting = %d; want one room and two tickets waiting", got, mm.Len())
+	}
+}
