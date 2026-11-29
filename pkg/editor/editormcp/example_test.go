@@ -85,6 +85,7 @@ func ExampleServer_AddTool() {
 	// agent_report_step read
 	// agent_turn_get read
 	// agent_turn_reply edit
+	// asset_read read
 	// brief_edit edit
 	// checkpoint_list read
 	// checkpoint_restore edit

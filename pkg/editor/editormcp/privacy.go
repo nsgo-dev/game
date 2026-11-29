@@ -244,6 +244,19 @@ func (s *Server) checkPrivacyPre(ctx context.Context, t Tool, args json.RawMessa
 		return err
 	}
 	switch t.Name {
+	case ToolAssetRead:
+		if !policy.ArtAndAudio {
+			return editor.PrivacyRefusalError(editor.PrivacyArtAndAudio, ToolAssetRead)
+		}
+		var a struct {
+			Paths []string `json:"paths"`
+		}
+		_ = json.Unmarshal(args, &a)
+		for _, p := range a.Paths {
+			if err := checkPathPrivacy(policy, root, p); err != nil {
+				return err
+			}
+		}
 	case ToolViewportImage:
 		if !policy.ViewportImages {
 			return editor.PrivacyRefusalError(editor.PrivacyViewportImages, ToolViewportImage)
@@ -483,8 +496,15 @@ func (s *Server) checkPrivacyPost(ctx context.Context, t Tool, res *Result, onEd
 	if err != nil {
 		return err
 	}
-	if len(res.PNG) > 0 && !policy.ViewportImages {
-		return editor.PrivacyRefusalError(editor.PrivacyViewportImages, t.Name)
+	if len(res.PNG) > 0 {
+		// asset_read's image is the project's art rather than a picture of the viewport.
+		if t.Name == ToolAssetRead {
+			if !policy.ArtAndAudio {
+				return editor.PrivacyRefusalError(editor.PrivacyArtAndAudio, t.Name)
+			}
+		} else if !policy.ViewportImages {
+			return editor.PrivacyRefusalError(editor.PrivacyViewportImages, t.Name)
+		}
 	}
 	return nil
 }
