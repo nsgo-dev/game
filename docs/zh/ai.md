@@ -1,6 +1,6 @@
 # ai
 
-`game/ai` 提供可直接运行在 `game.Loop` 固定步长上的确定性游戏 AI 组件：转向行为（steering）、2D 与 3D XZ 平面基于速度障碍的局部避障（ORCA）、行为树、效用 AI（Utility AI）评分、目标导向行动规划（GOAP）、攻击令牌与小队协作、空间影响图（Influence Maps）、EQS 风格的战术位置查询、掩体点与占位预订系统，以及带视觉、听觉与记忆的感知。网格、A*、图搜索、航点与 2D 导航网格见 [pathfind](pathfind.md)。
+`game/ai` 提供可直接运行在 `game.Loop` 固定步长上的确定性游戏 AI 组件：转向行为（steering）、2D 与 3D XZ 平面基于速度障碍的局部避障（ORCA）、行为树、效用 AI（Utility AI）评分、目标导向行动规划（GOAP）、攻击令牌与小队协作、空间影响图（Influence Maps）、EQS 风格的战术位置查询、掩体点与占位预订系统，带视觉、听觉与记忆的感知，以及带可占用交互槽位的智能对象。网格、A*、图搜索、航点与 2D 导航网格见 [pathfind](pathfind.md)。
 
 ```go
 import "github.com/nsgo-dev/game/pkg/ai"
@@ -821,3 +821,30 @@ senses.Add(guard)
 // 在 game.Loop.Update 中：
 senses.Step(dt, []perception3d.Target{{ID: playerID, Team: teamPlayer, Pos: playerPos}})
 ```
+
+## 智能对象（Smart objects）
+
+`SmartObjects` 是一个注册表，登记世界中提供交互槽位的对象，例如长椅上的座位或工作台前的位置。每个 `SmartSlot` 有 ID、位置、标签，以及由游戏或行为树动作解释的 `Behavior` 名称。`FindInRadius` 返回半径内已启用对象上、带有查询全部标签的空闲槽位，按对象 ID、再按槽位 ID 排序。`Claim` 把一个槽位交给一个智能体并拒绝第二次占用，`Use` 告诉持有者占用是否仍然有效，`Release` 释放它。`Disable` 释放对象上的全部占用，并为每个占用调用一次 `SetOnReleased` 设置的回调；`Enable` 让对象重新可用，槽位全部空闲。`Snapshot` 与 `Restore` 复制整个注册表（包括占用状态），用于存档和回滚。
+
+```go
+objects := ai.NewSmartObjects()
+objects.SetOnReleased(func(c ai.SmartClaim) { bb(c.Agent).Delete("slot") })
+objects.Register(ai.SmartObject{ID: "bench", X: 40, Y: 12, Slots: []ai.SmartSlot{
+	{ID: "left", X: -6, Tags: []string{"sit"}, Behavior: "sit"},
+	{ID: "right", X: 6, Tags: []string{"sit"}, Behavior: "sit"},
+}})
+
+// 村民想休息时：
+if free := objects.FindInRadius(pos.X, pos.Y, 64, ai.SmartQuery{Tags: []string{"sit"}}); len(free) > 0 {
+	if claim, ok := objects.Claim("villager-3", free[0].ObjectID, free[0].SlotID); ok {
+		current = claim
+	}
+}
+
+// 坐着时的每一步：
+if !objects.Use(current) {
+	// 长椅被禁用，或占用在恢复存档后不复存在：换一个活动。
+}
+```
+
+槽位位置是游戏相对对象施加的偏移，注册表不会移动智能体。基于注册表的场景组件、编辑器中的槽位摆放和行为树动作不属于 `ai`。

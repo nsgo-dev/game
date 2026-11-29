@@ -1,6 +1,6 @@
 # ai
 
-`game/ai` provides deterministic game AI building blocks stepped cleanly on `game.Loop`: steering behaviors, velocity-based local avoidance (ORCA) in 2D and 3D XZ, behavior trees, utility AI scoring, goal-oriented action planning (GOAP), attack tokens and squads, spatial influence maps, EQS-style tactical position queries with cover points and reservations, and perception with sight, hearing and memory. Grids, A*, graphs, waypoints and 2D navigation meshes are in [pathfind](pathfind.md).
+`game/ai` provides deterministic game AI building blocks stepped cleanly on `game.Loop`: steering behaviors, velocity-based local avoidance (ORCA) in 2D and 3D XZ, behavior trees, utility AI scoring, goal-oriented action planning (GOAP), attack tokens and squads, spatial influence maps, EQS-style tactical position queries with cover points and reservations, perception with sight, hearing and memory, and smart objects with claimable interaction slots. Grids, A*, graphs, waypoints and 2D navigation meshes are in [pathfind](pathfind.md).
 
 ```go
 import "github.com/nsgo-dev/game/pkg/ai"
@@ -821,3 +821,30 @@ senses.Add(guard)
 // Inside game.Loop.Update:
 senses.Step(dt, []perception3d.Target{{ID: playerID, Team: teamPlayer, Pos: playerPos}})
 ```
+
+## Smart objects
+
+`SmartObjects` is a registry of world objects that advertise interaction slots, such as the seats on a bench or the places at a workstation. Each `SmartSlot` has an ID, a position, tags, and a `Behavior` name that the game or a behavior-tree action interprets. `FindInRadius` returns the free slots on enabled objects within a radius that carry every tag of the query, ordered by object ID and then slot ID. `Claim` gives a slot to one agent and refuses a second claim, `Use` tells the holder whether its claim still stands, and `Release` frees it. `Disable` releases every claim on an object and runs the `SetOnReleased` callback once per claim; `Enable` brings the object back with free slots. `Snapshot` and `Restore` copy the whole registry, occupancy included, for saves and rollback.
+
+```go
+objects := ai.NewSmartObjects()
+objects.SetOnReleased(func(c ai.SmartClaim) { bb(c.Agent).Delete("slot") })
+objects.Register(ai.SmartObject{ID: "bench", X: 40, Y: 12, Slots: []ai.SmartSlot{
+	{ID: "left", X: -6, Tags: []string{"sit"}, Behavior: "sit"},
+	{ID: "right", X: 6, Tags: []string{"sit"}, Behavior: "sit"},
+}})
+
+// When a villager wants to rest:
+if free := objects.FindInRadius(pos.X, pos.Y, 64, ai.SmartQuery{Tags: []string{"sit"}}); len(free) > 0 {
+	if claim, ok := objects.Claim("villager-3", free[0].ObjectID, free[0].SlotID); ok {
+		current = claim
+	}
+}
+
+// Each step while sitting:
+if !objects.Use(current) {
+	// The bench was disabled or the claim was restored away: pick another activity.
+}
+```
+
+Slot positions are offsets the game applies to the object; the registry does not move agents. Scene components, editor slot placement and behavior-tree actions on top of the registry are not part of `ai`.
