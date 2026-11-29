@@ -1,1 +1,16 @@
-{"name":"nsgo-game","version":"1.0.0","description":"NSGo game skill and local MCP servers","skills":["../skills/nsgo-game","../skills/nsgo-game-onboarding"],"mcpServers":{"editor":{"command":"go","args":["tool","game","mcp"]},"game":{"command":"go","args":["tool","nsgo","mcp"]}}}
+{
+  "name": "nsgo-game",
+  "description": "Build, run, test and drive NSGo games: the nsgo-game skill, an onboarding skill, and the local MCP servers of the editor (go tool game mcp) and the running game (go tool nsgo mcp).",
+  "skills": ["./skills/"],
+  "mcpServers": "./.codex-plugin/mcp.json",
+  "requires_local_executor": true,
+  "extensions": {
+    "com.openai": {
+      "onboardingSkill": "./skills/nsgo-game-onboarding/SKILL.md"
+    }
+  },
+  "interface": {
+    "displayName": "NSGo Game",
+    "shortDescription": "Build and drive NSGo games through the editor and the running game"
+  }
+}

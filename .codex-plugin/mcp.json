@@ -1,0 +1,14 @@
+{
+  "mcpServers": {
+    "nsgo-game-editor": {
+      "type": "stdio",
+      "command": "go",
+      "args": ["tool", "game", "mcp"]
+    },
+    "nsgo-game": {
+      "type": "stdio",
+      "command": "go",
+      "args": ["tool", "nsgo", "mcp"]
+    }
+  }
+}

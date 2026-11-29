@@ -1,0 +1,14 @@
+{
+  "name": "nsgo-dev",
+  "interface": {
+    "displayName": "NSGo"
+  },
+  "plugins": [
+    {
+      "name": "nsgo-game",
+      "source": { "source": "local", "path": "./" },
+      "policy": { "installation": "AVAILABLE", "authentication": "ON_INSTALL" },
+      "category": "Productivity"
+    }
+  ]
+}

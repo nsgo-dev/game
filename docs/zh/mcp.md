@@ -525,4 +525,4 @@ NSGo 的 `automation` 只在 `nsgo dev -automation` 和测试构建中注册应�
 
 ## 设置提示
 
-`go tool game mcp prompt -host claude|codex|other` 会输出保留现有 MCP 配置的引导说明，并要求先执行真实只读工具调用，之后才能声称编辑器已连接。
+`go tool game mcp prompt -host claude|codex|other` 会为智能体输出保留现有 MCP 配置的引导说明，并要求先执行一次真实的只读 `selection_get` 调用，之后才能声称编辑器已连接；[插件](agent-skill.md#安装)附带的 `nsgo-game-onboarding` 技能给出相同的步骤。

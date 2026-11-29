@@ -525,4 +525,4 @@ The editor's server and the `go tool game mcp` proxy also serve the `nsgo-game` 
 
 ## Setup prompt
 
-`go tool game mcp prompt -host claude|codex|other` prints onboarding instructions that preserve existing MCP settings and require a real read-only tool call before claiming the editor is connected.
+`go tool game mcp prompt -host claude|codex|other` prints onboarding instructions for an agent that preserve existing MCP settings and require a real read-only `selection_get` call before claiming the editor is connected; the `nsgo-game-onboarding` skill that the [plugins](agent-skill.md#install) bundle gives the same steps.

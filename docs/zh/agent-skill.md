@@ -4,6 +4,19 @@
 
 ## 安装
 
+Claude Code 和 Codex 可以从本仓库的插件一步安装该技能、一个引导技能（[`skills/nsgo-game-onboarding`](../../skills/nsgo-game-onboarding/SKILL.md)）以及两个本地 MCP 服务器：`nsgo-game-editor` 运行 `go tool game mcp`（编辑器），`nsgo-game` 运行 `go tool nsgo mcp`（运行中的游戏），二者都在项目目录中启动。在 Claude Code 中：
+
+```text
+/plugin marketplace add nsgo-dev/game
+/plugin install nsgo-game@nsgo-dev
+```
+
+在 Codex 中，把 `nsgo-dev/game` 仓库添加为插件市场（`.agents/plugins/marketplace.json`），再从中安装 `nsgo-game`。插件清单为 [`.claude-plugin/plugin.json`](../../.claude-plugin/plugin.json) 与 [`.codex-plugin/plugin.json`](../../.codex-plugin/plugin.json)。
+
+引导技能会保留无关的 MCP 服务器，只安装缺少的部分，并通过只读的 `selection_get` 调用证明编辑器已连接，而不是因为配置文件存在就报告成功。对没有安装插件的智能体，`go tool game mcp prompt -host claude|codex|other` 会输出包含相同步骤的设置提示，可直接粘贴给它（[`game mcp`](cli.md#mcp)）。
+
+### 手动安装
+
 使用 `bunx skills add` 安装该技能：
 
 ```sh
@@ -16,10 +29,11 @@ bunx skills add nsgo-dev/game
 bunx skills add nsgo-dev/nsgo
 ```
 
-如需让智能体实时检查并驱动运行中的游戏，还需注册 NSGo 的 MCP 服务器：
+在项目中运行 `go tool game mcp install`，让 Claude Code 和 Codex 连接到编辑器；如需让智能体实时检查并驱动运行中的游戏，还需注册 NSGo 的 MCP 服务器：
 
 ```sh
-claude mcp add nsgo -- go tool nsgo mcp
+claude mcp add nsgo-game -- go tool nsgo mcp
+codex mcp add nsgo-game -- go tool nsgo mcp
 ```
 
 ## 技能内容
@@ -39,6 +53,3 @@ claude mcp add nsgo -- go tool nsgo mcp
 
 编辑器的 MCP 服务器和 `go tool game mcp` 代理还会以 `skill://nsgo-game/SKILL.md` 与 `skill://nsgo-game/references/<file>` 资源提供项目固定版本的 `go tool game` 内置的技能，无法读取资源的客户端可通过 `skill_get` 工具一次获取一节（[有版本的智能体技能资源](mcp.md#有版本的智能体技能资源)）。该副本描述的是响应调用的那个版本的工具，因此优先于通过 `bunx skills add` 安装的较旧副本。
 
-## 一步插件安装
-
-Claude Code 和 Codex 可以安装仓库中的 `.claude-plugin/` 与 `.codex-plugin/` 插件清单。引导技能会保留无关 MCP 服务器，只安装缺少的部分，并通过只读 `selection_get` 调用证明编辑器连接。使用 `go tool game mcp prompt -host claude|codex|other` 获取可复制的设置提示。

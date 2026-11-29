@@ -17,7 +17,7 @@ go get -tool github.com/nsgo-dev/game/cmd/game@latest
 | `game dev` | `game dev [-assets -automation -fps -scene -target] [dir] [nsgo dev flags]` | Run `nsgo dev` with live asset hot reload (`hotreload.DevAssetsDir`) |
 | `game generate` | `game generate [-in -autoload -main] (component\|system\|scene\|prefab <name> \| editor)` | Generate Go code, tests, `.scene.yaml` files and registrations, or the project's component-aware editor command |
 | `game editor` | `game editor [-library] [project-dir \| game.yaml \| scene.yaml] [clip.animation.yaml [object-id]]` | Open the scene and animation clip editor |
-| `game mcp` | `game mcp [-project dir] [install]` | Serve all of the open editor's MCP tools and resources on stdio, forwarding to the editor that has the project open; `install` writes the project-level `.mcp.json` and `.codex/config.toml` for Claude Code and Codex |
+| `game mcp` | `game mcp [-project dir] [install \| prompt [-host claude\|codex\|other]]` | Serve all of the open editor's MCP tools and resources on stdio, forwarding to the editor that has the project open; `install` writes the project-level `.mcp.json` and `.codex/config.toml` for Claude Code and Codex; `prompt` prints a setup prompt that proves the connection with a read-only `selection_get` call |
 | `game check` | `game check [-in] [dir]` | Validate scenes, Tiled/LDtk maps, sprite atlases and every referenced file |
 | `game index` | `game index [-dry-run -in] [dir]` | Assign stable UIDs to scene/resource files and update the project index |
 | `game mv` | `game mv [-dry-run -in -text-key] <from> <to>` | Move/rename a file, folder or localization text key and rewrite every reference in the project |

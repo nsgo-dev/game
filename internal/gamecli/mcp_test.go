@@ -586,3 +586,46 @@ func TestEditorAgentConnectScreenshots(t *testing.T) {
 	})
 	app.Screenshot("agent/panel-disconnected")
 }
+
+// go tool game mcp prompt prints the setup prompt for each host, refuses an unknown host or a stray argument with exit code 2, prints its help for -h, and keeps -host to prompt.
+func TestGameMCPPrompt(t *testing.T) {
+	for _, tc := range []struct {
+		args []string
+		want []string
+	}{
+		{[]string{"mcp", "prompt"}, []string{"`go tool game mcp`", "`go tool nsgo mcp`", "bunx skills add nsgo-dev/game"}},
+		{[]string{"mcp", "prompt", "-host", "other"}, []string{"`go tool game mcp`", "`go tool nsgo mcp`", "bunx skills add nsgo-dev/game"}},
+		{[]string{"mcp", "prompt", "-host", "claude"}, []string{"/plugin install nsgo-game@nsgo-dev", ".mcp.json", "claude mcp add nsgo-game -- go tool nsgo mcp"}},
+		{[]string{"mcp", "-host", "codex", "prompt"}, []string{"`nsgo-dev/game` repository as a plugin marketplace", ".codex/config.toml", "codex mcp add nsgo-game -- go tool nsgo mcp"}},
+	} {
+		a, stdout, stderr := newTestApp(t)
+		if code := run(tc.args, a); code != 0 {
+			t.Fatalf("%v: exit %d (stderr: %s)", tc.args, code, stderr)
+		}
+		out := stdout.String()
+		for _, want := range append(tc.want, "keep every other MCP server", "selection_get", "nsgo-game-editor", "do not report the editor as connected", "`go tool game help`", "ask me for the game brief") {
+			if !strings.Contains(out, want) {
+				t.Errorf("%v: output lacks %q:\n%s", tc.args, want, out)
+			}
+		}
+	}
+
+	a, stdout, stderr := newTestApp(t)
+	if code := run([]string{"mcp", "prompt", "-host", "cursor"}, a); code != 2 || stdout.Len() != 0 || !strings.Contains(stderr.String(), `unknown host "cursor"`) {
+		t.Errorf("unknown host: exit %d, stdout %q, stderr %s", code, stdout, stderr)
+	}
+	a, stdout, stderr = newTestApp(t)
+	if code := run([]string{"mcp", "prompt", "extra"}, a); code != 2 || stdout.Len() != 0 {
+		t.Errorf("a stray argument: exit %d, stdout %q, stderr %s", code, stdout, stderr)
+	}
+	a, stdout, stderr = newTestApp(t)
+	if code := run([]string{"mcp", "prompt", "-h"}, a); code != 0 || stdout.Len() != 0 || !strings.Contains(stderr.String(), "-host") {
+		t.Errorf("-h: exit %d, stdout %q, stderr %s", code, stdout, stderr)
+	}
+	for _, args := range [][]string{{"mcp", "-host", "claude", "install"}, {"mcp", "install", "-host", "claude"}, {"mcp", "-host", "claude"}} {
+		a, _, stderr = newTestApp(t)
+		if code := run(args, a); code != 2 || !strings.Contains(stderr.String(), "-host is only for mcp prompt") {
+			t.Errorf("%v: exit %d, stderr %s", args, code, stderr)
+		}
+	}
+}

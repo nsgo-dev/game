@@ -15,11 +15,11 @@ import (
 	"github.com/nsgo-dev/game/pkg/editor/editormcp"
 )
 
-// mcpCommand serves the editor's MCP tools on standard input and output for an agent that starts it, forwarding to the editor that has the project open, or writes project-level MCP configurations for Claude Code and Codex with `mcp install`.
+// mcpCommand serves the editor's MCP tools on standard input and output for an agent that starts it, forwarding to the editor that has the project open, writes project-level MCP configurations for Claude Code and Codex with `mcp install`, or prints a setup prompt for an agent with `mcp prompt`.
 var mcpCommand = &command{
 	name:    "mcp",
 	args:    "[install|prompt]",
-	summary: "Serve the editor's MCP tools on stdio, or run `mcp install` to configure Claude Code and Codex for this project",
+	summary: "Serve the editor's MCP tools on stdio, run `mcp install` to configure Claude Code and Codex for this project, or print an agent setup prompt with `mcp prompt`",
 	define:  defineMCP,
 	complete: map[string]completion{
 		"project": filePaths,
@@ -29,22 +29,26 @@ var mcpCommand = &command{
 
 func defineMCP(a *app, fs *flag.FlagSet) func() error {
 	dir := fs.String("project", ".", "the project: its directory, a directory inside it, or its game.yaml")
+	host := fs.String("host", "", "with prompt: the agent the setup prompt is for, claude, codex or other (default other)")
 	return func() error {
-		if fs.NArg() > 0 {
-			if fs.Arg(0) == "prompt" {
-				host := fs.String("host", "other", "host: claude, codex, or other")
-				if err := fs.Parse(fs.Args()[1:]); err != nil {
-					return errUsageReported
+		if fs.NArg() > 0 && fs.Arg(0) == "prompt" {
+			if err := fs.Parse(fs.Args()[1:]); err != nil {
+				if errors.Is(err, flag.ErrHelp) {
+					return flag.ErrHelp
 				}
-				if fs.NArg() > 0 {
-					return usagef("expected no arguments after prompt, got %d", fs.NArg())
-				}
-				if *host != "claude" && *host != "codex" && *host != "other" {
-					return usagef("unknown host %q (expected claude, codex, or other)", *host)
-				}
-				fmt.Fprintf(a.stdout, "Reuse existing NSGo setup and keep unrelated MCP servers. Install only what is missing. Prove the connection with a read-only selection_get call on the editor server, then verify go tool game resolves and ask for the game brief. Host: %s\n", *host)
-				return nil
+				return errUsageReported
 			}
+			if fs.NArg() > 0 {
+				return usagef("expected no arguments after prompt, got %d", fs.NArg())
+			}
+			prompt, err := mcpSetupPrompt(*host)
+			if err != nil {
+				return err
+			}
+			fmt.Fprint(a.stdout, prompt)
+			return nil
+		}
+		if fs.NArg() > 0 {
 			if fs.Arg(0) == "install" {
 				if err := fs.Parse(fs.Args()[1:]); err != nil {
 					if errors.Is(err, flag.ErrHelp) {
@@ -55,9 +59,15 @@ func defineMCP(a *app, fs *flag.FlagSet) func() error {
 				if fs.NArg() > 0 {
 					return usagef("expected no arguments after install, got %d", fs.NArg())
 				}
+				if *host != "" {
+					return usagef("-host is only for mcp prompt")
+				}
 				return runMCPInstall(a, *dir)
 			}
-			return usagef("unknown subcommand %q (expected none or install)", fs.Arg(0))
+			return usagef("unknown subcommand %q (expected none, install or prompt)", fs.Arg(0))
+		}
+		if *host != "" {
+			return usagef("-host is only for mcp prompt")
 		}
 		root, err := editormcp.ProjectRoot(*dir)
 		if err != nil {

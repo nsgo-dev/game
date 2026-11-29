@@ -93,14 +93,15 @@ go tool game editor [flags] [project-dir | game.yaml | scene.yaml] [clip.animati
 
 ## game mcp
 
-Serve the editor's MCP tools on stdio, or run \`mcp install\` to configure Claude Code and Codex for this project.
+Serve the editor's MCP tools on stdio, run \`mcp install\` to configure Claude Code and Codex for this project, or print an agent setup prompt with \`mcp prompt\`.
 
 ```sh
-go tool game mcp [flags] [install]
+go tool game mcp [flags] [install|prompt]
 ```
 
 | 参数 | 默认值 | 说明 |
 | --- | --- | --- |
+| `-host string` |  | with prompt: the agent the setup prompt is for, claude, codex or other (default other) |
 | `-project string` | `.` | the project: its directory, a directory inside it, or its game.yaml |
 
 ## game release

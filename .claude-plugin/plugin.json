@@ -1,1 +1,20 @@
-{"name":"nsgo-game","version":"1.0.0","description":"NSGo game skill and local MCP servers","skills":["../skills/nsgo-game","../skills/nsgo-game-onboarding"],"mcpServers":{"editor":{"command":"go","args":["tool","game","mcp"]},"game":{"command":"go","args":["tool","nsgo","mcp"]}}}
+{
+  "name": "nsgo-game",
+  "description": "Build, run, test and drive NSGo games: the nsgo-game skill, an onboarding skill, and the local MCP servers of the editor (go tool game mcp) and the running game (go tool nsgo mcp).",
+  "author": {
+    "name": "NSGo"
+  },
+  "homepage": "https://github.com/nsgo-dev/game",
+  "repository": "https://github.com/nsgo-dev/game",
+  "license": "Apache-2.0",
+  "mcpServers": {
+    "nsgo-game-editor": {
+      "command": "go",
+      "args": ["tool", "game", "mcp"]
+    },
+    "nsgo-game": {
+      "command": "go",
+      "args": ["tool", "nsgo", "mcp"]
+    }
+  }
+}

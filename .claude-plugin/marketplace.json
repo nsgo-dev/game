@@ -1,1 +1,13 @@
-{"name":"nsgo-dev","plugins":[{"name":"nsgo-game","source":"../.claude-plugin/plugin.json"}]}
+{
+  "name": "nsgo-dev",
+  "owner": {
+    "name": "NSGo"
+  },
+  "plugins": [
+    {
+      "name": "nsgo-game",
+      "source": "./",
+      "description": "The nsgo-game skill, an onboarding skill, and the editor's and running game's local MCP servers."
+    }
+  ]
+}

@@ -110,10 +110,11 @@ go tool game editor .
 
 ```sh
 go tool game mcp install
+go tool game mcp prompt -host claude
 claude mcp add game-editor -- go tool game mcp
 ```
 
-一个基于标准输入输出的 MCP 服务器，由 Claude Code、Codex 等智能体在项目目录（或其中任一子目录）里启动，或用 `-project` 指定项目。它找到打开了该项目的编辑器，把 [mcp](mcp.md#编辑器工具) 列出的全部编辑器工具以及变更流转发给智能体；没有编辑器打开该项目时，每次调用都会说明如何打开它。在项目中运行一次 `go tool game mcp install`（可附加 `-project`）会在项目根目录的 `.mcp.json`（供 Claude Code 使用）与 `.codex/config.toml`（供 Codex 使用）中写入或更新 `nsgo-game-editor` 项，以及当前用户在**设置 › 工具**中启用的每个 MCP 服务器，并删除与那里已禁用服务器同名的项目项。已启用服务器的命令和参数会从当前用户的编辑器设置复制到这些项目文件中，因此提交前请检查文件内容。无关服务器和其他 Codex 配置会保留，现有文件权限保持不变，内容相同的文件不会重写。工具与连接流程见 [mcp](mcp.md#编辑器工具)。
+一个基于标准输入输出的 MCP 服务器，由 Claude Code、Codex 等智能体在项目目录（或其中任一子目录）里启动，或用 `-project` 指定项目。它找到打开了该项目的编辑器，把 [mcp](mcp.md#编辑器工具) 列出的全部编辑器工具以及变更流转发给智能体；没有编辑器打开该项目时，每次调用都会说明如何打开它。在项目中运行一次 `go tool game mcp install`（可附加 `-project`）会在项目根目录的 `.mcp.json`（供 Claude Code 使用）与 `.codex/config.toml`（供 Codex 使用）中写入或更新 `nsgo-game-editor` 项，以及当前用户在**设置 › 工具**中启用的每个 MCP 服务器，并删除与那里已禁用服务器同名的项目项。已启用服务器的命令和参数会从当前用户的编辑器设置复制到这些项目文件中，因此提交前请检查文件内容。无关服务器和其他 Codex 配置会保留，现有文件权限保持不变，内容相同的文件不会重写。工具与连接流程见 [mcp](mcp.md#编辑器工具)。`go tool game mcp prompt` 输出一段可粘贴给智能体的设置提示，措辞按 `-host claude`、`codex` 或 `other`（默认）调整：保留已安装的内容和其他所有 MCP 服务器，只安装缺少的部分（[插件](agent-skill.md#安装)或 `mcp install`），用只读的 `selection_get` 调用证明已连接，而不是相信配置文件，检查 `go tool game` 能否解析，然后等待游戏简介。未知的 host 会以退出码 2 拒绝。
 
 ### release
 

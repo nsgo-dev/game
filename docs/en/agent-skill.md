@@ -4,6 +4,19 @@ The repository publishes an Agent Skill at [`skills/nsgo-game`](../../skills/nsg
 
 ## Install
 
+Claude Code and Codex install the skill, an onboarding skill ([`skills/nsgo-game-onboarding`](../../skills/nsgo-game-onboarding/SKILL.md)) and both local MCP servers in one step from this repository's plugin: `nsgo-game-editor` runs `go tool game mcp` (the editor) and `nsgo-game` runs `go tool nsgo mcp` (the running game), both in the project directory. In Claude Code:
+
+```text
+/plugin marketplace add nsgo-dev/game
+/plugin install nsgo-game@nsgo-dev
+```
+
+In Codex, add the `nsgo-dev/game` repository as a plugin marketplace (`.agents/plugins/marketplace.json`) and install `nsgo-game` from it. The manifests are [`.claude-plugin/plugin.json`](../../.claude-plugin/plugin.json) and [`.codex-plugin/plugin.json`](../../.codex-plugin/plugin.json).
+
+The onboarding skill keeps unrelated MCP servers, installs only what is missing, and proves the editor connection with a read-only `selection_get` call instead of reporting success because a configuration file exists. For an agent without the plugin, `go tool game mcp prompt -host claude|codex|other` prints a setup prompt with the same steps to paste into it ([`game mcp`](cli.md#mcp)).
+
+### Manual install
+
 Install the skill with `bunx skills add`:
 
 ```sh
@@ -16,10 +29,11 @@ Pair it with NSGo's own `nsgo` skill for core UI primitives, signals, `nsgotest`
 bunx skills add nsgo-dev/nsgo
 ```
 
-To let an agent inspect and drive a running game live, also register NSGo's MCP server:
+Run `go tool game mcp install` in the project to connect Claude Code and Codex to the editor, and to let an agent inspect and drive a running game live, also register NSGo's MCP server:
 
 ```sh
-claude mcp add nsgo -- go tool nsgo mcp
+claude mcp add nsgo-game -- go tool nsgo mcp
+codex mcp add nsgo-game -- go tool nsgo mcp
 ```
 
 ## What the skill covers
@@ -39,6 +53,3 @@ For store media, keep `store/capture.yaml` ([Store screenshot plan](shipping.md#
 
 The editor's MCP server and the `go tool game mcp` proxy also serve the skill built into the project's pinned `go tool game` as `skill://nsgo-game/SKILL.md` and `skill://nsgo-game/references/<file>` resources, and clients that cannot read resources get one section at a time from the `skill_get` tool ([Versioned agent skill resources](mcp.md#versioned-agent-skill-resources)). That copy describes the tools of the version that answers the calls, so it wins over an older copy installed with `bunx skills add`.
 
-## One-step plugins
-
-Claude Code and Codex can install the repository plugin manifests in `.claude-plugin/` and `.codex-plugin/`. The onboarding skill preserves unrelated MCP servers, installs only missing pieces, and proves the editor connection with a read-only `selection_get` call. Use `go tool game mcp prompt -host claude|codex|other` for a copyable setup prompt.
