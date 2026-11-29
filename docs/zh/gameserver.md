@@ -94,6 +94,12 @@ rooms := mm.Match()       // []gameserver.Matchup，含 TicketIDs 与 Players
 
 可设置 `Rule` 替换匹配函数；它收到同一模式/地区的一组票、房间大小和 `window` 函数，返回若干 `Matchup`；matchmaker 会移除各房间列出的票。
 
+### Ticket 属性与人数边界
+
+`gameserver.Ticket` 接受复制保存的字符串和数值属性，以及类型化的 `Query`。`Must` 与 `MustNot` 条件须在一场匹配内任意两张票据之间双向成立，`Should` 条件可由队列规则用于确定性评分。数值条件使用闭区间 `NumericRange`，可用于 `Numbers["ping.eu"]` 这样的延迟属性。
+
+`MinCount`、`MaxCount` 和 `CountMultiple` 允许队列在较少玩家时开局，并且只形成保持队伍完整的合法人数。零值保持之前严格使用 `RoomSize` 的行为。Matchmaker 的入队、取消、列表和匹配操作支持并发调用。
+
 ## 房间
 
 `Rooms` 把 peer 分成相互独立的房间，每场比赛有独立生命周期与各自的收件箱：
@@ -347,8 +353,18 @@ claims, err := v.Verify(tok) // claims.Subject 是账号 ID
 
 玩家发来的令牌属于游戏服务器，即密钥集的受众；运营服务器的人在它过期前都可以重放它。云存档、排行榜和账号服务都拒绝这种令牌，所以服务器无法用它触及玩家的存档、成绩或账号（见[令牌受众](accounts.md#令牌受众)）。不要把玩家的令牌转发给其他服务，也不要向玩家索要其他受众的令牌或会话。
 
-### Ticket 属性与人数边界
+## 座位预留与服务器目录
 
-`gameserver.Ticket` 接受复制保存的字符串和数值属性，以及类型化的 `Query`。`Must` 与 `MustNot` 条件由双方票据对称检查，`Should` 条件可由队列规则用于确定性评分。数值条件使用闭区间 `NumericRange`，可用于 `Numbers["ping.eu"]` 这样的延迟属性。
+`Rooms.Reserve` 在 TTL 内（为零时 15 秒）为指定账户保留座位，并计入房间容量。`Rooms.Claim` 在检查容量的同一个加锁步骤中把有效预留转换为已连接成员，因此其他加入无法在中途占用该座位；被 match handler 拒绝的认领会保留预留。`SignReservation` 与 `SignedReservation.Verify` 使用 Ed25519 签名封装预留，支持离线验证。`MemoryDirectory` 跟踪进程心跳、移除过期服务器，并为区域选择负载最低的活动服务器。Postgres 目录与匹配器接线仍由部署自行实现。
 
-`MinCount`、`MaxCount` 和 `CountMultiple` 允许队列在较少玩家时开局，并且只形成保持队伍完整的合法人数。零值保持之前严格使用 `RoomSize` 的行为。Matchmaker 的入队、取消、列表和匹配操作支持并发调用。
+## 幂等的比赛结果
+
+`gameserver.ResultsBackend` 为结束的比赛提供结果提交边界。`Commit` 在 `MatchID` 键下用同一把锁应用记录授予、钱包授予和最佳分数授予。重复提交相同结果是空操作，返回 `Applied` 为 false 的回执；同一比赛 ID 的不同负载，或 `Version` 与已存记录版本不同（记录不存在时为 0）的记录授予，返回 `ErrResultConflict` 且不做任何修改。提交成功的记录授予以 `Version+1` 保存记录，因此读取了同一版本的第二场比赛会冲突。持久化适配器可将该契约映射到数据库事务与分数 outbox。
+
+## 对局邮箱与单写入者状态
+
+`Match` 在 runner goroutine 上独占对局状态。外部 goroutine 应使用 `Post` 将有界 FIFO 工作排到下一次 `Update` 之前；需要结果时使用 `Call`。`Post` 不会阻塞，邮箱达到容量（默认 `1024`）时返回 `ErrMailboxFull`，停止后返回 `ErrMatchStopped`。runner 每个 tick 最多处理 64 个回调，因此突发会分散到多个 tick。对局停止时，已排队的工作被丢弃，等待中的 `Call` 返回 `ErrMatchStopped`。排队回调里的 panic 与 `Update` 里的 panic 处理方式相同：由 `Runner.OnPanic` 决定只停止该对局还是让进程崩溃，排入它的 `Call` 返回 `ErrMatchStopped`。回调应保持简短，不要在对局自己的 goroutine 上对它调用 `Call`（会阻塞到上下文结束），房间级处理器通过邮箱访问状态，不要直接触碰对局状态。邮箱不会让 UDP 或 HTTP 处理器可以安全地同步读取游戏状态。
+
+## 实时检查与 pprof
+
+只在经过认证的管理监听器上挂载 `gameserver.NewInspector(authorize)`；回调为 nil 时所有请求都以 401 拒绝，处理器只响应 `GET`。它在 `/admin/v1/runtime` 提供即时 JSON 运行时视图（`goroutines`、`heapBytes`、`heapInUse`、`numGC`、`gcPauseTotalNs`），并在 `/admin/v1/pprof/<name>` 下提供 `runtime/pprof` 中按名称登记的任意 profile，例如 `goroutine`、`heap` 或 `mutex`。profile 默认是 `go tool pprof` 读取的 protobuf 格式，加 `?debug=1` 则返回文本。它不会注册到 `http.DefaultServeMux`；除非主动挂载，否则面向玩家的监听器没有 profiling 端点。认证回调由应用负责，运行时不应持有对局锁。对局、房间与 peer 的详细信息仍由应用作为扩展点提供。
