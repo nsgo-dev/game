@@ -39,6 +39,27 @@ func TestIDsAreUniquePerCategory(t *testing.T) {
 	}
 }
 
+func TestLookups(t *testing.T) {
+	d := &Database{
+		Version: CurrentVersion,
+		Classes: []Class{{ID: "hero"}, {ID: "mage"}},
+		Enemies: []Enemy{{ID: "slime", Name: "Slime", HP: 12, Attack: 4, Defense: 1}},
+	}
+	if got := d.Class("mage"); got != &d.Classes[1] {
+		t.Fatalf("Class(mage) = %p, want %p", got, &d.Classes[1])
+	}
+	if got := d.Enemy("slime"); got != &d.Enemies[0] || got.Attack != 4 || got.Defense != 1 {
+		t.Fatalf("Enemy(slime) = %+v", got)
+	}
+	if d.Class("missing") != nil || d.Enemy("missing") != nil {
+		t.Fatal("lookup of a missing id returned a record")
+	}
+	var none *Database
+	if none.Class("hero") != nil || none.Enemy("slime") != nil {
+		t.Fatal("lookup on a nil database returned a record")
+	}
+}
+
 func TestEncodeRefusesBrokenReference(t *testing.T) {
 	d := &Database{
 		Version: CurrentVersion,

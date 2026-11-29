@@ -21,15 +21,28 @@ if err != nil {
 }
 ```
 
-`Parse` 拒绝未知字段、不等于 `rpgdata.CurrentVersion` 的版本、第二个 YAML 文档以及 `Validate` 拒绝的任何记录，返回的 `*loaderr.Error` 指明字段及其所在行，如 `actors[0].class`。`Encode` 先校验，再写回与加载时字节相同的文件。
+`Parse` 拒绝空文件、未知字段、不等于 `rpgdata.CurrentVersion` 的版本、第二个 YAML 文档（报告在它的 `---` 行）以及 `Validate` 拒绝的任何记录，返回的 `*loaderr.Error` 指明字段及其所在行，如 `actors[0].class`。`Encode` 先校验，再写回与加载时字节相同的文件。
 
 `Validate` 检查：
 
 - ID 非空且在各自类别内唯一，因此角色和职业可以同名；
 - 每个职业技能都指向一个技能，每个角色指向一个职业，每个敌群成员指向一个敌人；
 - 角色的等级和技能的习得等级不小于 1，职业有 `maxLevel` 时不超过它；
-- 每条属性曲线至少有一个值，敌人的 `hp` 不小于 1，消耗、经验和金币不为负；
+- 每条属性曲线名称非空且至少有一个值，敌人的 `hp` 不小于 1，技能消耗以及敌人的 `attack`、`defense`、经验和金币不为负；
 - 每个敌群至少有一个成员。
+
+## 查找记录
+
+`db.Class(id)` 和 `db.Enemy(id)` 返回该 ID 的职业或敌人，没有时返回 nil，例如把敌群成员对应到它们的记录：
+
+```go
+for _, m := range db.Troops[0].Members {
+	foe := db.Enemy(m.Enemy)
+	spawn(foe.HP, foe.Attack, foe.Defense, m.X, m.Y)
+}
+```
+
+返回的指针指向 `db.Classes` 或 `db.Enemies` 中的元素，因此对记录的修改会反映在指针上；向该切片追加元素或替换该切片后，指针失效。
 
 ## 等级和属性
 
@@ -74,6 +87,8 @@ attack := hero.StatAt("attack", p.Level)
 | `enemies[].id` | string | 在敌人中唯一 |
 | `enemies[].name` | string | 显示名称或本地化键 |
 | `enemies[].hp` | int | 生命值，不小于 1 |
+| `enemies[].attack` | int，可选 | 攻击力，不小于 0 |
+| `enemies[].defense` | int，可选 | 防御力，不小于 0 |
 | `enemies[].experience` | int，可选 | 击败后获得的经验 |
 | `enemies[].gold` | int，可选 | 击败后获得的金币 |
 | `troops[].id` | string | 在敌群中唯一 |

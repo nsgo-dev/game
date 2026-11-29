@@ -20,6 +20,8 @@ func TestParseLoadErrors(t *testing.T) {
 		{"unknown troop member", "version: 1\nenemies:\n  - id: slime\n    name: Slime\n    hp: 1\ntroops:\n  - id: t\n    members:\n      - enemy: bat\n        x: 0\n        y: 0\n", "troops[0].members[0].enemy"},
 		{"empty troop", "version: 1\ntroops:\n  - id: t\n    members: []\n", "troops[0].members"},
 		{"empty stat curve", "version: 1\nclasses:\n  - id: hero\n    stats:\n      hp: []\n", "classes[0].stats.hp"},
+		{"negative attack", "version: 1\nenemies:\n  - id: slime\n    name: Slime\n    hp: 1\n    attack: -1\n", "enemies[0].attack"},
+		{"negative defense", "version: 1\nenemies:\n  - id: slime\n    name: Slime\n    hp: 1\n    defense: -1\n", "enemies[0].defense"},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -36,6 +38,11 @@ func TestParseLoadErrors(t *testing.T) {
 
 	t.Run("trailing document", func(t *testing.T) {
 		_, err := rpgdata.Parse([]byte("version: 1\n---\nversion: 1\n"))
-		loaderrtest.Expect(t, err, "", 1)
+		loaderrtest.Expect(t, err, "", 2)
+	})
+
+	t.Run("trailing document after an explicit start", func(t *testing.T) {
+		_, err := rpgdata.Parse([]byte("---\nversion: 1\nclasses:\n  - id: hero\n---\nversion: 1\n"))
+		loaderrtest.Expect(t, err, "", 5)
 	})
 }

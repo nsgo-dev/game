@@ -1681,6 +1681,8 @@ enemies:
   - id: slime
     name: Slime
     hp: 12
+    attack: 4
+    defense: 1
     experience: 3
     gold: 2
 troops:
