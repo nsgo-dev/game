@@ -239,10 +239,6 @@ got, err := chain.Reference(frame, 640, 360, []core.Uniforms{{"Amount": 0.6}, {"
 
 `Reference` returns an error when an effect has no `Reference`, for a uniform an effect does not declare, and for one set to an animated node such as `Clock`'s, whose value only the platform knows: pass the number to draw it at instead.
 
-## Canvas boundaries
-
-`Over` names a post-processing boundary around GPU-backed child nodes and keeps their layout and input routing intact on current targets. `OverScreen` names the whole-surface boundary for targets that expose a screen-effect path. The existing `View` remains the frame-buffer path until NSGo exposes Kage subtree capture (nsgo#2686).
-
 ## Screen-reading distortion regions
 
-`postfx.NewDistortion` stores bounded view-space `DistortRegion` values for shockwaves, heat haze, normal-map refraction, and mirror bands. `Set` copies and caps regions deterministically so a renderer can consume them without mutating simulation state.
+`postfx.NewDistortion` stores bounded view-space `DistortRegion` values for shockwaves, heat haze, normal-map refraction, and mirror bands. `Set` copies and caps regions deterministically so a renderer can consume them without mutating simulation state. No effect in this package reads the regions yet, so they distort nothing on their own.

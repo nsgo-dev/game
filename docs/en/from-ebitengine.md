@@ -34,7 +34,7 @@ Ebitengine calls `Update` 60 times a second by default and `Draw` once per displ
 
 ## Shaders, blend modes and masks
 
-Kage shaders map to the `effects` package and `sprite.EffectShader`. Sprite blend behavior is configured with `sprite.Sprite.Blend`, and `sprite.Mask` provides a mask relationship for drawing. Canvas post-processing uses `postfx.Over` for a subtree or `postfx.OverScreen` for the whole surface. `postfx.Chain` remains the Kage path, while the current core bridge accepts WGSL.
+Kage shaders map to the `postfx` package and `sprite.EffectShader`. Sprite blend behavior is configured with `sprite.Sprite.Blend`, and `sprite.Mask` provides a mask relationship for drawing. Canvas post-processing uses `postfx.Over` for a subtree or `postfx.OverScreen` for the whole surface. `postfx.Chain` remains the Kage path, while the current core bridge accepts WGSL.
 
 ## Window and cursor
 

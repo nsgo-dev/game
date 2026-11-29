@@ -32,7 +32,7 @@ Ebitengine 默认每秒调用 60 次 `Update`，每个显示帧调用一次 `Dra
 
 ## 着色器、混合模式和遮罩
 
-Kage 着色器对应 `effects` 包和 `sprite.EffectShader`。精灵的混合行为通过 `sprite.Sprite.Blend` 设置，`sprite.Mask` 提供绘制时的遮罩关系。画布后处理可以用 `postfx.Over` 作用于子树，或用 `postfx.OverScreen` 作用于整个表面。`postfx.Chain` 仍是 Kage 路径，当前 core 桥接层接受 WGSL。
+Kage 着色器对应 `postfx` 包和 `sprite.EffectShader`。精灵的混合行为通过 `sprite.Sprite.Blend` 设置，`sprite.Mask` 提供绘制时的遮罩关系。画布后处理可以用 `postfx.Over` 作用于子树，或用 `postfx.OverScreen` 作用于整个表面。`postfx.Chain` 仍是 Kage 路径，当前 core 桥接层接受 WGSL。
 
 ## 窗口和光标
 
