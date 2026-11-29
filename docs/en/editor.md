@@ -1407,8 +1407,6 @@ Scenes may declare typed parameters (`SceneParameter`) with defaults and binding
 
 ## Generated assets through MCP generator servers (#1053)
 
-Generator calls use a canonical parameter vocabulary at the editor boundary. Supported keys include `prompt`, `negativePrompt`, `seed`, `count`, `width`, `height`, `aspectRatio`, `background`, `referenceImages`, `duration`, `loop`, `voice`, `instrumental`, `frameCount`, and `faceLimit`. When a connected tool advertises aliases such as `aspect_ratio`, `num_images`, or `image_size`, the editor maps canonical values to those wire names and validates types, enums, and numeric bounds before calling the server. `GeneratorServerConfig.Params` supplies an explicit `canonical: wire` override for provider-specific names. Servers that accept the existing `target`, `prompt`, `count`, and `kind` arguments continue to receive those legacy arguments unchanged.
-
 Open the full-window **Generated Assets** screen (`AssetGeneratorView`) from `Project > Generated Assets` or the Command Palette (`CmdGeneratedAssets` / `SetAssetGeneratorOpen`). Styled strictly with `design/editor/Spec.dc.html` tokens matching Screen 2 of `design/editor/Assets.dc.html`, it connects to external MCP image and sound generator servers, checks returned candidates against the game's `brief.yaml`, and keeps generated output off disk until a person explicitly picks a candidate:
 
 Generator server rows accept `images`, `sound`, `textures`, `models`, `animation`, and `tiles` kinds. The latter four are declared for settings and schema compatibility but remain refused before an untrusted generator is called until their in-memory validators land. Candidate picking stays person-only, and a picked source sidecar records the kind and every covered file.
