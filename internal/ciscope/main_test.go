@@ -4,7 +4,10 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"testing"
+
+	"github.com/nsgo-dev/game/internal/formattest"
 )
 
 func TestClassify(t *testing.T) {
@@ -21,6 +24,9 @@ func TestClassify(t *testing.T) {
 		{"skill", []string{"skills/nsgo-game/SKILL.md"}, nil, true, false, false},
 		{"workflow", []string{".github/workflows/test.yml"}, nil, true, false, false},
 		{"docs", []string{"docs/en/editor.md", "docs/zh/editor.md"}, map[string]DocDelta{"docs/en/editor.md": {Before: "old prose", After: "new prose"}}, false, false, true},
+		{"format reference", []string{"docs/zh/formats.md"}, map[string]DocDelta{"docs/zh/formats.md": {Before: "old prose", After: "new prose"}}, true, false, false},
+		{"changelog", []string{"CHANGELOG.md"}, map[string]DocDelta{"CHANGELOG.md": {Before: "a", After: "b"}}, true, false, false},
+		{"library pack readme", []string{"library/packs/cc0-adventurers/README.md"}, nil, true, false, false},
 		{"docs about ios", []string{"docs/en/ios.md"}, nil, false, false, true},
 		{"root markdown", []string{"README.md", "CONTRIBUTING.md"}, map[string]DocDelta{"README.md": {Before: "a", After: "b"}}, false, false, true},
 		{"shell block", []string{"docs/en/getting-started.md"}, map[string]DocDelta{"docs/en/getting-started.md": {Before: "```sh\ngame build\n```", After: "```sh\ngame build -target web\n```"}}, true, false, true},
@@ -41,6 +47,15 @@ func TestClassify(t *testing.T) {
 				t.Fatalf("classify(%q) = %+v, want %+v", tc.paths, r, want)
 			}
 		})
+	}
+}
+
+// TestFormatReferencePagesAreFull keeps fullDocs naming the pages internal/formattest reads, because every format package's tests load their entries and the Test workflow's light lane does not run those packages.
+func TestFormatReferencePagesAreFull(t *testing.T) {
+	for _, page := range formattest.DocPages {
+		if !slices.Contains(fullDocs, page) {
+			t.Errorf("fullDocs lacks %s, a page formattest.DocPages lists", page)
+		}
 	}
 }
 

@@ -73,10 +73,12 @@ jobs:
     timeout-minutes: 35
     steps:
       - name: Check out
+        if: needs.scope.outputs.full == 'true'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - name: Set up Go
+        if: needs.scope.outputs.full == 'true'
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
@@ -110,17 +112,21 @@ jobs:
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
     steps:
+      # Two commits deep, so the light lane's whitespace check can diff the pull request's merge commit against its first parent, the base branch it merges into.
       - name: Check out
+        if: needs.scope.outputs.full == 'true' || runner.os == 'Linux'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          fetch-depth: 2
           persist-credentials: false
       - name: Keep text fixtures in repository line-ending form
-        if: runner.os == 'Windows'
+        if: runner.os == 'Windows' && needs.scope.outputs.full == 'true'
         shell: pwsh
         run: |
           git config core.autocrlf false
           git checkout --force HEAD
       - name: Set up Go
+        if: needs.scope.outputs.full == 'true' || runner.os == 'Linux'
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
@@ -128,7 +134,7 @@ jobs:
           cache-dependency-path: go.sum
       # The game command's completion tests drive each shell it writes a script for, and fish is the one the runners lack.
       - name: Install fish
-        if: runner.os == 'Linux'
+        if: runner.os == 'Linux' && needs.scope.outputs.full == 'true'
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends fish
       - name: Test
         if: needs.scope.outputs.full == 'true'
@@ -142,22 +148,24 @@ jobs:
         working-directory: tools
         run: go tool nsgo test ./...
 
-      # The light lane: a documentation-only change still checks what docs can break (the repocheck suite covers the README, catalogs, formats, skills and the docs parity), and git diff --check catches whitespace the prose edit introduced.
-      - name: Test the repository checks
-        if: needs.scope.outputs.full != 'true' && runner.os == 'Linux'
-        run: go tool nsgo test ./internal/repocheck
-      - name: Check the changed files for whitespace errors
+      # The light lane, on Linux when the change is documentation only: the repocheck suite (the README, catalogs, formats, skills, docs parity and issue links) and every other test that reads a page under docs/, which internal/repocheck's TestDocsReadersRunInTheLightLane keeps listed here.
+      - name: Test the repository checks and the tests that read docs/
         if: needs.scope.outputs.full != 'true' && runner.os == 'Linux'
         env:
-          CI_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          GAME_CHECK_ISSUE_LINKS: "1"
+          GITHUB_TOKEN: ${{ github.token }}
         run: |
-          if [ -n "$CI_BASE_SHA" ]; then
-            # The checkout is shallow, so fetch the base commit the diff needs.
-            git fetch -q --no-tags origin "$CI_BASE_SHA"
-            git diff --check "$CI_BASE_SHA"...HEAD
-          else
-            git diff --check
-          fi
+          go tool nsgo test ./internal/repocheck
+          go tool nsgo test ./internal/gamecli -- -run '^(TestReference|TestTemplatesListedInDocs)$'
+          go tool nsgo test ./pkg/editor -- -run '^(TestShortcutDocsMatchRegistry)$'
+          go tool nsgo test ./pkg/editor/editormcp -- -run '^(TestEditorToolReferenceMatchesServer)$'
+          go tool nsgo test ./pkg/loot -- -run '^(TestGuideExamplesParse)$'
+          go tool nsgo test ./pkg/placeholder -- -run '^(TestExamplesUseCreditedAssets)$'
+      # The checkout of a pull request is its merge commit, whose first parent is the base branch, so HEAD^1..HEAD is exactly what the pull request changes.
+      - name: Check the changed files for whitespace errors
+        if: needs.scope.outputs.full != 'true' && runner.os == 'Linux'
+        run: git diff --check HEAD^1 HEAD
+
   wire-ts:
     name: Test (TypeScript wire codecs & golden vectors)
     needs: scope
@@ -165,10 +173,12 @@ jobs:
     timeout-minutes: 15
     steps:
       - name: Check out
+        if: needs.scope.outputs.full == 'true'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - name: Set up Go
+        if: needs.scope.outputs.full == 'true'
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
@@ -208,10 +218,12 @@ jobs:
           --health-retries 30
     steps:
       - name: Check out
+        if: needs.scope.outputs.full == 'true'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - name: Set up Go
+        if: needs.scope.outputs.full == 'true'
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
@@ -267,10 +279,12 @@ jobs:
     timeout-minutes: 20
     steps:
       - name: Check out
+        if: needs.scope.outputs.full == 'true'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - name: Set up Go
+        if: needs.scope.outputs.full == 'true'
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
@@ -314,13 +328,16 @@ jobs:
     timeout-minutes: 20
     steps:
       - name: Enable core.autocrlf before checkout
+        if: needs.scope.outputs.full == 'true'
         shell: bash
         run: git config --global core.autocrlf true
       - name: Check out
+        if: needs.scope.outputs.full == 'true'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - name: Set up Go
+        if: needs.scope.outputs.full == 'true'
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod

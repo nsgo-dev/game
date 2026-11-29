@@ -1,0 +1,180 @@
+package repocheck_test
+
+import (
+	"go/ast"
+	"go/parser"
+	"go/token"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
+	"testing"
+
+	"go.yaml.in/yaml/v3"
+)
+
+// testWorkflow is the workflow whose light lane runs, on a documentation-only pull request, the tests that read docs/.
+const testWorkflow = ".github/workflows/test.yml"
+
+// docsReaders are the test files outside internal/repocheck that read a documentation file internal/ciscope keeps light (a page under docs/, say), each with the tests in it that do. A documentation-only pull request skips the full test run, so the Test workflow's light lane runs exactly these tests; a docs edit that breaks one of them fails the pull request instead of main.
+var docsReaders = map[string][]string{
+	"internal/gamecli/reference_test.go":     {"TestReference"},
+	"internal/gamecli/templates_test.go":     {"TestTemplatesListedInDocs"},
+	"pkg/editor/editormcp/docs_test.go":      {"TestEditorToolReferenceMatchesServer"},
+	"pkg/editor/shortcuts_reference_test.go": {"TestShortcutDocsMatchRegistry"},
+	"pkg/loot/format_test.go":                {"TestGuideExamplesParse"},
+	"pkg/placeholder/credits_test.go":        {"TestExamplesUseCreditedAssets"},
+}
+
+// docsNonReaders are the test files outside internal/repocheck that name a documentation path without reading a light documentation file of the repository, each with why.
+var docsNonReaders = map[string]string{
+	"internal/ciscope/main_test.go":                "classifies docs/ paths given as fixtures or written to a temporary repository",
+	"internal/formattest/formattest_test.go":       "reads only formattest.DocPages, which internal/ciscope classifies as full (TestFormatReferencePagesAreFull), and fixture pages",
+	"internal/gamecli/credits_test.go":             "writes a docs folder in a temporary directory",
+	"internal/pkgscan/unpack_test.go":              "a docs/ path inside a package archive it builds",
+	"pkg/editor/build_release_publish_test.go":     "writes changelog.d fragments in a temporary project",
+	"pkg/editor/editormcp/secrets_privacy_test.go": "a docs/ path in a fixture project",
+	"pkg/editor/export_panel_test.go":              "a docs folder in a temporary project",
+	"pkg/editor/you_only_test.go":                  "a docs/ path as a permission target",
+	"pkg/tooling/assetbuild/sidecar_test.go":       "a docs folder in a temporary project",
+	"pkg/tooling/refs/packs_test.go":               "a docs/ path in a temporary project",
+	"tools/agenteval/agent_test.go":                "checks the prompt names the staged docs; the staged docs are the tasks' context_docs, which TestAgentEvalContextDocsExist checks",
+	"tools/agenteval/agenteval_test.go":            "fixture tasks, and the tasks' context_docs, which TestAgentEvalContextDocsExist checks",
+	"tools/agenteval/compare_test.go":              "a criterion named docs",
+	"tools/changelog/main_test.go":                 "reads CHANGELOG.md, which internal/ciscope classifies as full, and writes changelog.d fragments in a temporary directory",
+}
+
+// docsPathLiteral matches a string literal that names a path internal/ciscope classifies as documentation, relative to the repository root or to a package directory: a documentation tree (docs/, design/, changelog.d/, .agents/notes/), or a Markdown file at the repository root reached from a package directory.
+var docsPathLiteral = regexp.MustCompile(`^(\.\./)*(docs|design|changelog\.d|\.agents/notes)(/|$)|^(\.\./)+[^/]+\.md$`)
+
+// testFilesNamingDocs returns every _test.go file outside internal/repocheck with a string literal docsPathLiteral matches, and the top-level functions each declares.
+func testFilesNamingDocs(t *testing.T) map[string][]string {
+	t.Helper()
+	found := map[string][]string{}
+	err := filepath.WalkDir(".", func(p string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		slash := filepath.ToSlash(p)
+		if d.IsDir() {
+			if n := d.Name(); slash != "." && (strings.HasPrefix(n, ".") || n == "node_modules" || n == "testdata") || slash == "internal/repocheck" {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if !strings.HasSuffix(p, "_test.go") {
+			return nil
+		}
+		f, err := parser.ParseFile(token.NewFileSet(), p, nil, parser.SkipObjectResolution)
+		if err != nil {
+			return err
+		}
+		names := false
+		ast.Inspect(f, func(n ast.Node) bool {
+			if lit, ok := n.(*ast.BasicLit); ok && lit.Kind == token.STRING {
+				if s, err := strconv.Unquote(lit.Value); err == nil && docsPathLiteral.MatchString(s) {
+					names = true
+				}
+			}
+			return !names
+		})
+		if !names {
+			return nil
+		}
+		var funcs []string
+		for _, decl := range f.Decls {
+			if fn, ok := decl.(*ast.FuncDecl); ok && fn.Recv == nil {
+				funcs = append(funcs, fn.Name.Name)
+			}
+		}
+		found[slash] = funcs
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return found
+}
+
+// TestDocsReadersRunInTheLightLane keeps docsReaders complete and the Test workflow's light lane running every test it lists: a test file that names a documentation path (docsPathLiteral) must be listed as a reader or a non-reader, each listed test must exist, and the workflow must run each package's listed tests.
+func TestDocsReadersRunInTheLightLane(t *testing.T) {
+	found := testFilesNamingDocs(t)
+	for file := range found {
+		_, reads := docsReaders[file]
+		_, skips := docsNonReaders[file]
+		if !reads && !skips {
+			t.Errorf("%s names a documentation path; if its tests read a light documentation file of the repository, list them in docsReaders and add them to the light lane in %s, otherwise list the file in docsNonReaders with why", file, testWorkflow)
+		}
+	}
+	for file := range docsNonReaders {
+		if _, ok := found[file]; !ok {
+			t.Errorf("docsNonReaders lists %s, which no longer names a documentation path; remove it", file)
+		}
+	}
+	data, err := os.ReadFile(testWorkflow)
+	if err != nil {
+		t.Fatal(err)
+	}
+	workflow := strings.ReplaceAll(string(data), "\r\n", "\n")
+	byDir := map[string][]string{}
+	for file, tests := range docsReaders {
+		funcs, ok := found[file]
+		if !ok {
+			t.Errorf("docsReaders lists %s, which does not exist or no longer names a documentation path", file)
+			continue
+		}
+		for _, name := range tests {
+			if !slices.Contains(funcs, name) {
+				t.Errorf("docsReaders lists %s in %s, which does not declare it", name, file)
+			}
+		}
+		dir := filepath.ToSlash(filepath.Dir(file))
+		byDir[dir] = append(byDir[dir], tests...)
+	}
+	for dir, tests := range byDir {
+		slices.Sort(tests)
+		command := "go tool nsgo test ./" + dir + " -- -run '^(" + strings.Join(tests, "|") + ")$'"
+		if rest, ok := strings.CutPrefix(dir, "tools/"); ok {
+			command = "(cd tools && go tool nsgo test ./" + rest + " -- -run '^(" + strings.Join(tests, "|") + ")$')"
+		}
+		if !strings.Contains(workflow, "\n          "+command+"\n") {
+			t.Errorf("%s's light lane does not run %s's tests that read docs/; add the line:\n          %s", testWorkflow, dir, command)
+		}
+	}
+}
+
+// TestAgentEvalContextDocsExist checks that every page an agent evaluation task stages for the agent (context_docs) exists and is not empty, which the evaluation run requires; the agenteval tests that stage them do not run on a documentation-only pull request.
+func TestAgentEvalContextDocsExist(t *testing.T) {
+	tasks, err := filepath.Glob("tools/agenteval/tasks/*.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(tasks) == 0 {
+		t.Fatal("no agent evaluation tasks under tools/agenteval/tasks")
+	}
+	for _, task := range tasks {
+		data, err := os.ReadFile(task)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var doc struct {
+			ContextDocs []string `yaml:"context_docs"`
+		}
+		if err := yaml.Unmarshal(data, &doc); err != nil {
+			t.Errorf("%s: %v", task, err)
+			continue
+		}
+		for _, page := range doc.ContextDocs {
+			info, err := os.Stat(filepath.FromSlash(page))
+			switch {
+			case err != nil:
+				t.Errorf("%s lists context doc %s: %v", task, page, err)
+			case info.Size() == 0:
+				t.Errorf("%s lists context doc %s, which is empty", task, page)
+			}
+		}
+	}
+}

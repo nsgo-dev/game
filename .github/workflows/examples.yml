@@ -76,10 +76,12 @@ jobs:
     timeout-minutes: 20
     steps:
       - name: Check out
+        if: needs.scope.outputs.full == 'true'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - name: Set up Go
+        if: needs.scope.outputs.full == 'true'
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: examples/${{ matrix.example }}/go.mod
@@ -113,10 +115,12 @@ jobs:
     timeout-minutes: 20
     steps:
       - name: Check out
+        if: needs.scope.outputs.full == 'true'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - name: Set up Go
+        if: needs.scope.outputs.full == 'true'
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: examples/${{ matrix.example }}/go.mod
@@ -146,15 +150,18 @@ jobs:
     timeout-minutes: 20
     steps:
       - name: Check out
+        if: needs.scope.outputs.full == 'true'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - name: Keep embedded YAML fixtures in repository line-ending form
+        if: needs.scope.outputs.full == 'true'
         shell: pwsh
         run: |
           git config core.autocrlf false
           git checkout --force HEAD
       - name: Set up Go
+        if: needs.scope.outputs.full == 'true'
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: examples/${{ matrix.example }}/go.mod
@@ -174,10 +181,12 @@ jobs:
     timeout-minutes: 20
     steps:
       - name: Check out
+        if: needs.scope.outputs.full == 'true'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - name: Set up Go
+        if: needs.scope.outputs.full == 'true'
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
@@ -205,10 +214,12 @@ jobs:
     timeout-minutes: 20
     steps:
       - name: Check out
+        if: needs.scope.outputs.full == 'true'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - name: Set up Go
+        if: needs.scope.outputs.full == 'true'
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: examples/caverun/go.mod
@@ -240,10 +251,12 @@ jobs:
     timeout-minutes: 25
     steps:
       - name: Check out
+        if: needs.scope.outputs.full == 'true'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - name: Set up Go
+        if: needs.scope.outputs.full == 'true'
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: examples/caverun/go.mod
@@ -273,10 +286,12 @@ jobs:
     timeout-minutes: 20
     steps:
       - name: Check out
+        if: needs.scope.outputs.full == 'true'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - name: Set up Go
+        if: needs.scope.outputs.full == 'true'
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: examples/tutorial/go.mod
@@ -306,10 +321,12 @@ jobs:
     timeout-minutes: 20
     steps:
       - name: Check out
+        if: needs.scope.outputs.full == 'true'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - name: Set up Go
+        if: needs.scope.outputs.full == 'true'
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: examples/fieldmedic/go.mod

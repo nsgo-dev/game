@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path"
+	"slices"
 	"strings"
 )
 
@@ -16,7 +17,7 @@ type Result struct{ Full, Mobile, Docs bool }
 // DocDelta is a documentation file's content at the merge base and at the head of the pull request; a side where the file does not exist is empty.
 type DocDelta struct{ Before, After string }
 
-// fullPrefixes are trees that hold code, build inputs or files embedded into binaries (template READMEs, served agent skills), so even their Markdown runs the full suite.
+// fullPrefixes are trees that hold code, build inputs or files embedded into binaries (template READMEs, served agent skills, the asset library's packs, whose digests and inventories tests check), so even their Markdown runs the full suite.
 var fullPrefixes = []string{
 	".github/",
 	".agents/skills/",
@@ -24,6 +25,7 @@ var fullPrefixes = []string{
 	"cmd/",
 	"examples/",
 	"internal/",
+	"library/",
 	"pkg/",
 	"skills/",
 	"template/",
@@ -66,7 +68,17 @@ func classify(paths []string, docs map[string]DocDelta) Result {
 	return r
 }
 
+// fullDocs are documentation files that tests outside internal/repocheck read too widely for the light lane to name them: the format reference pages, whose entries every format package's tests load through internal/formattest (formattest.DocPages), and CHANGELOG.md, which the tools module's changelog tests parse. A change to one of them runs the full suite. A page that only a handful of tests read stays light, and the Test workflow's light lane runs those tests (internal/repocheck's TestDocsReadersRunInTheLightLane keeps that list complete).
+var fullDocs = []string{
+	"CHANGELOG.md",
+	"docs/en/formats.md",
+	"docs/zh/formats.md",
+}
+
 func isDoc(p string) bool {
+	if slices.Contains(fullDocs, p) {
+		return false
+	}
 	for _, prefix := range fullPrefixes {
 		if strings.HasPrefix(p, prefix) {
 			return false
