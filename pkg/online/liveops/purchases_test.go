@@ -365,6 +365,25 @@ func TestASubscriptionIsOwnedUntilItExpires(t *testing.T) {
 	}
 }
 
+func TestBuyOfferSendsTheSignedOfferAndDeliversTheSubscription(t *testing.T) {
+	s := open(t)
+	offer := &core.PromotionalOffer{ID: "winback", KeyID: "KEY1", Nonce: "0b2d6a4e-5c1f-4f7a-9d3e-2a8b6c4d1e0f", Signature: []byte{1, 2}, Timestamp: 1767225600000}
+	var res liveops.BuyResult = -1
+	var err error
+	s.purchases.BuyOffer("pass.monthly", offer, func(r liveops.BuyResult, e error) { res, err = r, e })
+	s.app.Settle()
+	if res != liveops.Bought || err != nil {
+		t.Fatalf("buy offer: %v, %v", res, err)
+	}
+	if !s.purchases.Owned("pass.monthly") {
+		t.Fatal("not owned")
+	}
+	r := s.app.PurchaseRequests
+	if i := slices.IndexFunc(r, func(r nsgotest.PurchaseRequest) bool { return r.Action == nsgotest.PurchaseBuy }); i < 0 || r[i].Product != "pass.monthly" || r[i].Offer == nil || r[i].Offer.ID != "winback" {
+		t.Fatalf("requests %+v", r)
+	}
+}
+
 // At launch the store hands back an unfinished renewal whose period has ended after the entitlements loaded the current one: the current one stays owned.
 func TestAnOlderTransactionLeavesTheLaterOneOwned(t *testing.T) {
 	s := open(t)

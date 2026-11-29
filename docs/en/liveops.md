@@ -234,6 +234,10 @@ Tests drive purchases through `nsgotest`: start the app with `nsgotest.Environme
 
 To check a restore by hand under StoreKit Testing, add a StoreKit configuration file with a non-consumable to the iOS app's Xcode scheme, build with `apple.purchases: true`, buy the product in the simulator, delete and reinstall the app, then press the game's Restore Purchases button: `Owned` reports the product again. Android has no store in NSGo v0.3.0 (Google Play Billing waits on [nsgo#1369](https://github.com/nsgo-dev/nsgo/issues/1369)).
 
+### App Store account tokens and promotional offers
+
+Set `PurchasesOptions.AccountToken` to `accounts.AppAccountToken(accountID)` so every App Store transaction carries the player's account, as StoreKit's UUID `appAccountToken`, to the game's server. It is derived from the account ID with SHA-256, the same UUID for one account on every device, and does not reveal the ID; it is empty for a string that is not an account ID (32 hexadecimal characters). `Purchases.BuyOffer(product, offer, done)` buys a subscription with a promotional offer the game's server signed with its In-App Purchase key, and answers like `Buy`. Verifying the App Store's JWS transactions and server notifications remains the game server's job.
+
 ### WeChat mini game payments
 
 WeChat mini games sell items through virtual payments (`wx.requestMidasPaymentGameItem`), which `Purchases` does not drive yet: the platform needs an order signed with the game's AppKey, which must never reach a client, and it delivers goods by calling the game's server, not the client. `github.com/nsgo-dev/game/pkg/online/storeverify/wechatpay` is that server side, with no NSGo dependency:
