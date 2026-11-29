@@ -8,7 +8,7 @@ Account records exposed only private email and identity data. Games had no share
 
 ## Decision
 
-`accounts.PublicDirectory` stores only public profile fields and atomically indexes normalized usernames. NFKC normalization and case folding happen before uniqueness checks. `Users` accepts batches of IDs or usernames and returns copies without private account fields. Username cooldown and a server-provided name filter are explicit policy hooks. The directory accepts a clock for deterministic tests and can be replaced by a persistent adapter.
+`accounts.PublicDirectory` stores only public profile fields and atomically indexes normalized usernames. NFKC normalization and case folding happen before uniqueness checks. `Users` accepts batches of IDs or usernames, returns deterministic account-ID order and copies without private account fields. Username cooldown and a server-provided name filter are explicit policy hooks. The directory accepts a clock for deterministic tests and can be replaced by a persistent adapter.
 
 This change keeps the existing `Store` interface and service schema stable while providing the public-profile contract. Persistence migration and HTTP endpoints can adopt the same types in a follow-up without changing lookup semantics.
 

@@ -3,6 +3,7 @@ package accounts
 import (
 	"context"
 	"errors"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -28,7 +29,10 @@ type ProfileUpdate struct {
 	Metadata                                         map[string]any
 }
 
+// ErrInvalidUsername reports a username that is not 3 to 20 lowercase letters, digits, underscores or hyphens after normalization.
 var ErrInvalidUsername = errors.New("accounts: invalid username")
+
+// ErrUsernameCooldown reports a username change sooner than PublicDirectory.UsernameCooldown after the last one.
 var ErrUsernameCooldown = errors.New("accounts: username change cooldown")
 
 // PublicDirectory stores public profiles and supports atomic username claims.
@@ -70,6 +74,9 @@ func (d *PublicDirectory) now() time.Time {
 
 // Set replaces the public profile of account id with u and returns it. The username is normalized (NFKC, case folded) and must be 3 to 20 lowercase letters, digits, underscores or hyphens, else ErrInvalidUsername; NameFilter may refuse it; a username another account holds is ErrTaken; and a change of username within UsernameCooldown of the last one is ErrUsernameCooldown. Claiming a name and releasing the old one is atomic.
 func (d *PublicDirectory) Set(ctx context.Context, id string, u ProfileUpdate) (PublicProfile, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	if err := ctx.Err(); err != nil {
 		return PublicProfile{}, err
 	}
@@ -114,8 +121,11 @@ func (d *PublicDirectory) Set(ctx context.Context, id string, u ProfileUpdate) (
 	return copyPublic(cp), nil
 }
 
-// Users returns the public profiles of the accounts with the given IDs and usernames, each once. It never returns an email address or a linked identity.
+// Users returns the public profiles of the accounts with the given IDs and usernames, each once and sorted by account ID. It never returns an email address or a linked identity.
 func (d *PublicDirectory) Users(ctx context.Context, ids []string, usernames []string) ([]PublicProfile, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -136,6 +146,7 @@ func (d *PublicDirectory) Users(ctx context.Context, ids []string, usernames []s
 			out = append(out, copyPublic(p))
 		}
 	}
+	sort.Slice(out, func(i, j int) bool { return out[i].AccountID < out[j].AccountID })
 	return out, nil
 }
 func cloneMetadata(m map[string]any) map[string]any {
