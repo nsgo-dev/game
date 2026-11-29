@@ -3,6 +3,23 @@
 </h1>
 
 <p align="center">
+  <strong>English</strong> |
+  <a href=".github/readme/README.zh-CN.md">简体中文</a> |
+  <a href=".github/readme/README.zh-TW.md">繁體中文</a> |
+  <a href=".github/readme/README.ja.md">日本語</a> |
+  <a href=".github/readme/README.ko.md">한국어</a> |
+  <a href=".github/readme/README.es.md">Español</a> |
+  <a href=".github/readme/README.fr.md">Français</a> |
+  <a href=".github/readme/README.de.md">Deutsch</a> |
+  <a href=".github/readme/README.pt.md">Português</a> |
+  <a href=".github/readme/README.ru.md">Русский</a> |
+  <a href=".github/readme/README.it.md">Italiano</a> |
+  <a href=".github/readme/README.vi.md">Tiếng Việt</a> |
+  <a href=".github/readme/README.id.md">Bahasa Indonesia</a> |
+  <a href=".github/readme/README.tr.md">Türkçe</a>
+</p>
+
+<p align="center">
   <strong>A pure-Go 2D &amp; 3D game engine for <a href="https://nsgo.dev">NSGo</a> — one codebase across macOS, iOS, Windows, Linux, Android and Web.</strong>
 </p>
 
