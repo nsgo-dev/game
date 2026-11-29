@@ -58,7 +58,7 @@ go build ./examples/dedicatedserver
 
 It builds with the plain Go toolchain and no NSGo runtime.
 
-Data tables load headlessly too: [`pkg/datatable`](datatable.md) imports no NSGo package, so the server reads item and enemy tables with `datatable.LoadFile` or `datatable.NewTable` exactly as the client does. Hot reload (`pkg/datatable/datatablewatch`) is dev-time tooling only the client links.
+Data tables load headlessly too: [`pkg/datatable`](datatable.md) imports no NSGo package, so the server reads item and enemy tables with `datatable.LoadFile` or `datatable.NewTable` exactly as the client does. Hot reload (`pkg/datatable/datatablewatch`) is dev-time tooling only the client links. A server that reloads tables while running pins a [`Table.View`](datatable.md#immutable-views) when each match starts, so a reload changes the rows only for matches that start after it.
 
 
 ## Matchmaking
