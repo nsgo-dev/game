@@ -31,6 +31,9 @@ func PackDir(src, dst string) error {
 		if d.IsDir() {
 			return nil
 		}
+		if !d.Type().IsRegular() {
+			return nil
+		}
 		rel, e := filepath.Rel(src, path)
 		if e != nil {
 			return e
