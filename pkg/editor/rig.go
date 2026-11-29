@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"io/fs"
 	"maps"
 	"math"
 	"os"
@@ -58,6 +59,20 @@ func projectAssetPath(projectPath, relPath string) (string, error) {
 		return "", fmt.Errorf("editor: path %q is outside the project", relPath)
 	}
 	return target, nil
+}
+
+// newProjectAssetPath is projectAssetPath for a file about to be created: it also refuses a path where something already exists, so creating an asset never overwrites one.
+func newProjectAssetPath(projectPath, relPath string) (string, error) {
+	path, err := projectAssetPath(projectPath, relPath)
+	if err != nil {
+		return "", err
+	}
+	if _, err := os.Lstat(path); err == nil {
+		return "", fmt.Errorf("editor: %s already exists", relPath)
+	} else if !errors.Is(err, fs.ErrNotExist) {
+		return "", err
+	}
+	return path, nil
 }
 
 func (s *rigState) snapshot() *rigState {
@@ -340,8 +355,7 @@ func (e *Editor) NewRig(name, atlasName string) error {
 	return nil
 }
 
-// NewRigProjectFile creates a minimal rig, writes it below the open project,
-// and leaves it open in the rig editor.
+// NewRigProjectFile creates a minimal rig, writes it at relPath below the open project (making its folders), and leaves it open in the rig editor. It refuses a path outside the project, one without a .skel.yaml or .skel.yml extension, and one where a file already exists, before opening anything.
 func (e *Editor) NewRigProjectFile(relPath, name, atlasName string) error {
 	if e == nil || e.ProjectPath == "" {
 		return errors.New("editor: no open project")
@@ -349,8 +363,11 @@ func (e *Editor) NewRigProjectFile(relPath, name, atlasName string) error {
 	if !strings.HasSuffix(strings.ToLower(relPath), ".skel.yaml") && !strings.HasSuffix(strings.ToLower(relPath), ".skel.yml") {
 		return errors.New("editor: rig path must end in .skel.yaml or .skel.yml")
 	}
-	path, err := projectAssetPath(e.ProjectPath, relPath)
+	path, err := newProjectAssetPath(e.ProjectPath, relPath)
 	if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return err
 	}
 	if err := e.NewRig(name, atlasName); err != nil {

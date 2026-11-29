@@ -487,7 +487,7 @@ func (e *Editor) NewGridMap(relPath, meshLibrary string, cellSize math3d.Vec3) e
 	return nil
 }
 
-// NewGridMapProjectFile creates an empty grid map in the open project and saves it at relPath.
+// NewGridMapProjectFile creates an empty grid map in the open project and saves it at relPath (making its folders). It refuses a path outside the project, one without a .gridmap.yaml or .gridmap.yml extension, and one where a file already exists, before opening anything.
 func (e *Editor) NewGridMapProjectFile(relPath, meshLibrary string, cellSize math3d.Vec3) error {
 	if e == nil || e.ProjectPath == "" {
 		return errors.New("editor: no open project")
@@ -495,11 +495,11 @@ func (e *Editor) NewGridMapProjectFile(relPath, meshLibrary string, cellSize mat
 	if !strings.HasSuffix(strings.ToLower(relPath), ".gridmap.yaml") && !strings.HasSuffix(strings.ToLower(relPath), ".gridmap.yml") {
 		return errors.New("editor: grid map path must end in .gridmap.yaml or .gridmap.yml")
 	}
-	path, err := projectAssetPath(e.ProjectPath, relPath)
+	path, err := newProjectAssetPath(e.ProjectPath, relPath)
 	if err != nil {
 		return err
 	}
-	if err := e.NewGridMap("", meshLibrary, cellSize); err != nil {
+	if err := e.NewGridMap(relPath, meshLibrary, cellSize); err != nil {
 		return err
 	}
 	return e.SaveGridMapFile(path)

@@ -1812,7 +1812,7 @@ Connection entries may include `when`, such as `when: "score >= 10"`, to let a s
 
 `pkg/editor/agentdir` (experimental) records local agent discovery in a versioned `agents-cache.yaml`: each agent's path, the version its `--version` call printed, its sign-in state, and its model IDs with their effort levels, without reading agent credentials. `agentdir.Probe` only asks for the version, so it leaves the sign-in state `unknown`. Model IDs and effort levels must match a fixed character set and length on load and on save, so a value read from the cache is safe to pass back to an agent's command line.
 
-New project asset helpers create and save skeletal rigs and GridMaps with canonical extensions beneath the open project.
+New project asset helpers (`Editor.NewRigProjectFile`, `Editor.NewGridMapProjectFile`) create and save skeletal rigs and GridMaps with canonical extensions beneath the open project, making the folders the path names. They refuse a path outside the project or one where a file already exists, before opening anything.
 
 ## Editor diagnostics
 
