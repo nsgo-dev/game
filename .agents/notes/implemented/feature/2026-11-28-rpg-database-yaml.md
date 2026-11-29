@@ -4,16 +4,22 @@ Status: implemented
 
 ## Problem
 
-RPG templates had separate records for classes, actors, skills, enemies and troops, leaving no shared data model or cross-reference validation. The initial shared format also lacked field-located diagnostics for malformed records and did not expose the combat stats or record lookups that template code needs.
+RPG templates each invent their own records for classes, levels, enemies and groups of enemies (rpg2d's `foes:` in `template/rpg2d/template/data/world.yaml`, roguelike2d's experience rule in `template/roguelike2d/template/dungeon.go`), so there is no shared data model, no cross-reference validation and nothing standard for the editor or an agent to edit (#1756).
 
 ## Decision
 
-`pkg/rpgdata` defines one versioned YAML database with strict decoding, deterministic encoding, ID and reference validation, and a small `Progression` value for experience and level-up events. Enemy records carry non-negative attack and defense values. `Database.Class` and `Database.Enemy` return records by ID for callers joining the database to runtime data. Parsing and validation return `*loaderr.Error` values with the offending field and repair guidance, and validation rejects undefined learned skills, skills above a class's level cap, empty stat curves and empty troops.
+`pkg/rpgdata` defines one versioned YAML file holding classes, actors, skills, enemies and troops. `Parse` decodes with unknown fields refused and a single document, `Validate` checks IDs and references, and `Encode` writes deterministic YAML (struct field order, list order, yaml.v3's sorted map keys for stat curves) so the format passes `internal/formattest`. Every validation error is a `*loaderr.Error` with the field path, such as `troops[0].members[1].enemy`, so the line is reported.
+
+- IDs are unique within each category, not across the file: an actor and its class commonly share a name such as `hero`, and references always say which category they point at.
+- Validation runs skills before classes so a class's learned skills can be checked against the skill list in one pass.
+- Experience follows the linear rule roguelike2d already uses (level n to n+1 takes n × `levelXP`), and `Progression` returns each level reached so a caller can apply `Class.SkillsLearnedAt` and `Class.StatAt`.
 
 ## Alternatives considered
 
-Keeping records in each template avoids a new package but repeats schema and validation. Reusing runtime inventory and ability types directly would couple the file format to unrelated runtime APIs, so the database stays engine-agnostic. Returning plain errors would preserve the old implementation's small surface, but callers could not locate or repair invalid YAML consistently with the other versioned formats.
+- One file per category, as the issue proposes: rejected for this first step because cross-references between files need a loader that resolves a set of files, which no caller needs yet; one file keeps `Parse` self-contained.
+- Reusing `inventory`, `ability` and `stats` types inside the records: rejected because it would couple the file format to runtime APIs before the battle runner (#1757) defines what it needs.
+- A single ID namespace across categories: rejected, see above.
 
 ## Consequences
 
-Templates can adopt common RPG records incrementally and can resolve class and enemy records without duplicating searches. Editors and tools can point at the exact field that needs repair when a database is invalid. The package remains independent of battle execution and editor integration, which remain follow-up work.
+This delivers the records, validation and progression only. Skill scopes and formulas are uninterpreted strings, there are no equipment, traits, drops or enemy action patterns, `Progression` has no `Snapshot`/`Restore`, there is no formula-based experience curve (#1364), and rpg2d, roguelike2d and the data table editor do not use the package yet; those remain open on #1756.
