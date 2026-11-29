@@ -264,9 +264,40 @@ Call `screen.Draw(d, bounds)` inside `Canvas.Draw`, switch languages dynamically
 
 `ScreenCheckOptions.TextScale` names the largest scale the game supports. `CheckScreen` then lays the screen out at that scale as well as the theme's own and reports a `text_overflow` that appears only at the larger one with the scale in its message (`at text scale 200%`).
 
-The settings menu applies the player's `TextScale` setting across its own widgets using the full persisted `0.5`–`3.0` range. Other roots still need their `Root.TextScale` or `Theme.TextScale` wired to the same setting, and `ScreenCheckOptions.TextScale` should match the largest supported root scale.
-The settings menu applies the complete validated `save.MinCaptionScale` through `save.MaxCaptionScale` range, including 200% and 300% player text-size choices. Screen files and custom widgets should use the same setting when constructing text so HUD and menu typography remain consistent.
+The settings menu applies the player's `TextScale` setting to its own theme font across the complete validated `save.MinCaptionScale`–`save.MaxCaptionScale` range (`0.5`–`3.0`), including the 200% and 300% choices. Other roots still need their `Root.TextScale` or `Theme.TextScale` wired to the same setting, and `ScreenCheckOptions.TextScale` should match the largest scale those roots support.
 
 ### Theme style boxes
 
 Theme resources can define named `styleBoxes` (`flat`, `image` or `line` frames with a fill, a `border: {width, color}` stroke, a radius or an image), per-widget `types` with `normal`, `hover`, `pressed` and `disabled` states and a font, and reusable `variations` derived from a widget type, preserving state-specific values in deterministic YAML. Drawing does not use them yet (#1422).
+
+## Custom widgets
+
+Games can implement `CustomWidget` and place it in `gameui.Custom` to take part in measurement, layout, drawing, focus order and hit testing. Optional `Focusable() bool` and `HitTest(core.Point) bool` methods on the implementation adapt interaction without forking `gameui`; a `Custom` without `Focusable` is focusable, and one without an `Impl` is not.
+
+## Credits and About
+
+`Credits` holds the data of a Credits/About screen: the game's title, version and optional build, and `CreditEntry` acknowledgements for assets and third-party code with their name, author, license and URL. `Valid` reports whether the title and version are set, and `Sorted` returns a copy of the entries ordered by name, keeping the given order of entries with the same name, so every screen lists them the same way.
+
+## Dropdown and popup menus
+
+`Menu`, `MenuItem` and `PlaceMenu` provide deterministic item navigation and safe-area-aware popup placement. `NextEnabled` skips separators, disabled entries and entries without an ID, the same entries `Selectable` refuses, and `PlaceMenu` flips a menu above its owner near the bottom edge and clamps it into the safe area.
+
+## Grid layout
+
+`GridRects` computes fixed-column, row-major cell bounds with deterministic spacing for inventory and badge layouts. Columns below one become one, negative spacing becomes zero, and cells never get a negative size when the spacing is larger than the bounds.
+
+## Text input validation
+
+`NormalizeTextInput` replaces invalid UTF-8 with U+FFFD, optionally removes control characters (`PrintableOnly`) and limits the text to `MaxLength` runes before it reaches a native or IME-backed field. `KeyboardKind` provides portable keyboard hints.
+
+## Pointer filters
+
+`PointerFilter` distinguishes widgets that stop a pointer (`PointerStop`), report it while letting it propagate (`PointerPass`), or ignore it entirely (`PointerIgnore`). `ResolvePointerFilter` centralizes the hit result used by future tooltips and drag-and-drop controls, and `ShouldConsume` reports whether a filter stops propagation, which only `PointerStop` does.
+
+## Rich labels and links
+
+`text.ParseRichLinks` finds `[link=id]...[/link]` spans and returns their rune offsets in the plain text, and `RichLabel` parses them from its `Markup` and calls `OnLink` with a link's ID when it is activated.
+
+## Accessibility semantics
+
+`AccessibleNode` provides stable roles, names, descriptions, values, checked and selected state, and hidden markers for future canvas-to-screen-reader mappings. `RequiresName` flags a visible control other than a label or a group that has no name.

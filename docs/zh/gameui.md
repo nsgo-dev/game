@@ -264,9 +264,40 @@ screen, err := gameui.BuildScreen(doc, gameui.ScreenBuildOptions{
 
 `ScreenCheckOptions.TextScale` 表示游戏支持的最大缩放比例。`CheckScreen` 会在该比例和主题自身的比例下各布局一次，只在较大比例下出现的 `text_overflow` 会在消息里注明比例（`at text scale 200%`）。
 
-设置菜单会在自身控件上应用玩家的 `TextScale` 设置，使用持久化的完整 `0.5`–`3.0` 范围。其他根节点仍需把 `Root.TextScale` 或 `Theme.TextScale` 接到同一个设置，并让 `ScreenCheckOptions.TextScale` 与根节点支持的最大比例保持一致。
-设置菜单应用经过校验的 `save.MinCaptionScale` 到 `save.MaxCaptionScale` 完整范围，包含 200% 和 300% 的文字大小选项。屏幕文件和自定义控件构建文字时应使用同一设置，以保持 HUD 与菜单字号一致。
+设置菜单把玩家的 `TextScale` 设置应用到自身主题字体上，使用经过校验的完整 `save.MinCaptionScale`–`save.MaxCaptionScale` 范围（`0.5`–`3.0`），包含 200% 和 300% 两档。其他根节点仍需把 `Root.TextScale` 或 `Theme.TextScale` 接到同一个设置，并让 `ScreenCheckOptions.TextScale` 与这些根节点支持的最大比例保持一致。
 
 ### 主题样式框
 
 主题资源可定义命名 `styleBoxes`（`flat`、`image` 或 `line` 边框，可带填充色、`border: {width, color}` 描边、圆角或图片）、按控件类型划分并含 `normal`、`hover`、`pressed`、`disabled` 状态与字体的 `types`，以及从某个控件类型派生的可复用 `variations`，以确定性的 YAML 保存各状态值。绘制尚未使用这些样式（#1422）。
+
+## 自定义控件
+
+游戏可以实现 `CustomWidget`，并将其放入 `gameui.Custom`，参与测量、布局、绘制、焦点顺序和命中测试。实现上可选的 `Focusable() bool` 与 `HitTest(core.Point) bool` 方法可以调整交互，无需复制 `gameui`；没有 `Focusable` 的 `Custom` 可获得焦点，没有 `Impl` 的则不可。
+
+## 鸣谢与关于
+
+`Credits` 保存鸣谢/关于页面的数据：游戏标题、版本和可选的构建号，以及资源和第三方代码的 `CreditEntry` 致谢条目（名称、作者、许可证和 URL）。`Valid` 报告标题和版本是否已设置，`Sorted` 返回按名称排序的条目副本，同名条目保持原有顺序，因此每个页面列出的顺序都相同。
+
+## 下拉与弹出菜单
+
+`Menu`、`MenuItem` 与 `PlaceMenu` 提供确定性的项目导航和考虑安全区域的弹出定位。`NextEnabled` 会跳过分隔符、禁用项目和没有 ID 的项目，也就是 `Selectable` 拒绝的那些项目；靠近底边时 `PlaceMenu` 会把菜单翻转到所属控件上方，并把它限制在安全区域内。
+
+## 网格布局
+
+`GridRects` 按固定列数和确定性间距计算行优先的单元格边界，适用于背包和徽章布局。小于 1 的列数按 1 处理，负间距按 0 处理，间距大于边界时单元格尺寸也不会为负。
+
+## 文本输入校验
+
+`NormalizeTextInput` 在文本交给原生或输入法字段前，把无效的 UTF-8 替换为 U+FFFD，可选地移除控制字符（`PrintableOnly`），并把文本限制在 `MaxLength` 个字符（rune）以内。`KeyboardKind` 提供可移植的键盘提示。
+
+## 指针过滤器
+
+`PointerFilter` 区分停止指针事件（`PointerStop`）、报告事件并继续传播（`PointerPass`）以及完全忽略事件（`PointerIgnore`）的控件。`ResolvePointerFilter` 集中处理未来提示和拖放控件使用的命中结果，`ShouldConsume` 报告过滤器是否停止传播，只有 `PointerStop` 会停止。
+
+## 富文本标签与链接
+
+`text.ParseRichLinks` 找出 `[link=id]...[/link]` 区间，并返回它们在纯文本中的字符（rune）偏移；`RichLabel` 从自身的 `Markup` 解析这些链接，激活时以链接 ID 调用 `OnLink`。
+
+## 无障碍语义
+
+`AccessibleNode` 提供稳定的角色、名称、描述、值、勾选与选中状态以及隐藏标记，供未来将画布映射到屏幕阅读器使用。`RequiresName` 标出除标签和分组外、没有名称的可见控件。
