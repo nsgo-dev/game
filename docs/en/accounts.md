@@ -155,6 +155,7 @@ allowedOrigins:
 
 - Passwords are stored only as argon2id hashes in the PHC format (`$argon2id$v=19$m=19456,t=2,p=1$salt$hash`), OWASP's recommended cost by default. A sign-in with a password hashed at an older cost rehashes it at the configured one. `Options.MaxConcurrentHashes` bounds how many hashes run at once, so a burst of sign-ins cannot take all the server's memory.
 - An unknown email address takes as long to refuse as a wrong password, so sign-in does not reveal whether an address has an account. `Register` and `LinkEmail` do: they answer `ErrTaken` (`409 taken`) for an address that belongs to an account, so anyone can test an address there without its password. Rate-limit those requests per client.
+- `Register`, `LinkEmail` and `ChangePassword` refuse a password with fewer characters than `password.minLength` or more than `MaxPasswordBytes` bytes with `ErrWeakPassword`. `accounts.ValidatePassword` applies the same rule without hashing, so a client form can check a password before it submits it.
 - Session secrets are 256 random bits; the store keeps only their SHA-256.
 - `Credentials.Session` and `Credentials.Token` are `Secret` values, which print, log and marshal as `[redacted]`; `Reveal` returns the value for the one place that sends it. The service logs account events (created, signed in, linked) with account IDs and provider names, never a password, session secret, token or identity credential.
 - Signing keys are PKCS #8 PEM files written with mode `0600`; a Postgres DSN is read from the environment, not the command line.

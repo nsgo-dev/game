@@ -369,8 +369,11 @@ func (s *Service) LinkIdentity(ctx context.Context, accountID, provider, credent
 	return nil
 }
 
-// ChangePassword replaces an account's password after checking the current one. It refuses accounts without an email credential.
+// ChangePassword replaces an account's password after checking the current one. It refuses accounts without an email credential, and a new password outside the configured length with ErrWeakPassword.
 func (s *Service) ChangePassword(ctx context.Context, accountID, oldPassword, newPassword string) error {
+	if err := ValidatePassword(newPassword, s.cfg.Password.MinLength); err != nil {
+		return err
+	}
 	if err := s.acquireHash(ctx); err != nil {
 		return err
 	}
@@ -594,8 +597,8 @@ func validProvider(name string) bool {
 
 // hashPassword checks the password rules and hashes it, waiting for a hash slot.
 func (s *Service) hashPassword(ctx context.Context, password string) (string, error) {
-	if utf8.RuneCountInString(password) < s.cfg.Password.MinLength || len(password) > MaxPasswordBytes {
-		return "", ErrWeakPassword
+	if err := ValidatePassword(password, s.cfg.Password.MinLength); err != nil {
+		return "", err
 	}
 	if err := s.acquireHash(ctx); err != nil {
 		return "", err

@@ -155,6 +155,7 @@ allowedOrigins:
 
 - 密码只以 PHC 格式的 argon2id 哈希保存（`$argon2id$v=19$m=19456,t=2,p=1$salt$hash`），默认使用 OWASP 推荐的成本。用旧成本哈希的密码在登录时会按当前配置重新哈希。`Options.MaxConcurrentHashes` 限制同时运行的哈希数量，避免一波登录耗尽服务器内存。
 - 拒绝一个不存在的邮箱所花的时间与拒绝错误密码相同，所以登录不会暴露某个邮箱是否有账号。`Register` 和 `LinkEmail` 则会暴露：邮箱已属于某个账号时它们返回 `ErrTaken`（`409 taken`），任何人不需要密码就能在这里试探一个邮箱。请按客户端对这些请求限流。
+- `Register`、`LinkEmail` 与 `ChangePassword` 拒绝字符数少于 `password.minLength` 或字节数超过 `MaxPasswordBytes` 的密码，返回 `ErrWeakPassword`。`accounts.ValidatePassword` 不做哈希、按同一规则检查，客户端表单可以在提交前先校验密码。
 - 会话密钥是 256 位随机数，存储里只保存其 SHA-256。
 - `Credentials.Session` 与 `Credentials.Token` 是 `Secret` 值，打印、写日志和序列化时都显示为 `[redacted]`；只有真正要发送它的地方才调用 `Reveal` 取值。服务只记录账号事件（创建、登录、绑定）及账号 ID 和提供方名称，从不记录密码、会话密钥、令牌或身份凭据。
 - 签名密钥是以 `0600` 权限写入的 PKCS #8 PEM 文件；Postgres DSN 从环境变量读取，不放在命令行上。

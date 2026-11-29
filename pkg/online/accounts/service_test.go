@@ -271,6 +271,9 @@ func TestChangePasswordAndUnlinkIdentityKeepACredential(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if err := f.svc.ChangePassword(ctx, creds.AccountID, "correct horse battery", "short"); !errors.Is(err, accounts.ErrWeakPassword) {
+		t.Fatalf("short new password = %v", err)
+	}
 	if err := f.svc.ChangePassword(ctx, creds.AccountID, "wrong password", "new correct password"); !errors.Is(err, accounts.ErrInvalidCredentials) {
 		t.Fatalf("wrong old password = %v", err)
 	}

@@ -8,6 +8,7 @@ import (
 	"io"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/nsgo-dev/game/pkg/loaderr"
 	"golang.org/x/crypto/argon2"
@@ -138,12 +139,12 @@ func parseHash(encoded string) (Argon2Params, []byte, []byte, error) {
 	return p, salt, key, nil
 }
 
-// ValidatePassword applies the service's length policy without hashing.
+// ValidatePassword applies the service's length policy without hashing: at least min characters (Unicode code points, at least 1) and at most MaxPasswordBytes bytes, else ErrWeakPassword.
 func ValidatePassword(password string, min int) error {
 	if min < 1 {
 		min = 1
 	}
-	if len(password) < min || len(password) > MaxPasswordBytes {
+	if utf8.RuneCountInString(password) < min || len(password) > MaxPasswordBytes {
 		return ErrWeakPassword
 	}
 	return nil
