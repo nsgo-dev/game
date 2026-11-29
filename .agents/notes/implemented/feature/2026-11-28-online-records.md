@@ -8,7 +8,7 @@ Cloud saves are client-owned opaque slots, so server economies and progression h
 
 ## Decision
 
-`pkg/online/records` models owner/collection/key JSON records with read permissions, monotonic versions and `Store.Apply` compare-and-set transactions. All expected versions are checked before any put or delete. `List` returns stable key order and copies JSON values. The in-memory implementation is the contract for SQLite/Postgres and wallet adapters.
+`pkg/online/records` models owner/collection/key JSON records with read permissions, monotonic versions and `Store.Apply` compare-and-set transactions. All expected versions are checked before any put or delete; `0` means absent, a positive version that version, and `AnyVersion` (-1) any state. A transaction names each record at most once and is refused with `ErrInvalid` otherwise, so two puts of one new record cannot both pass the `0` check. `Private` means server-only (reader `Server`), `OwnerRead` adds the owner and `PublicRead` anyone; `Apply` is the server face and ignores `Write`, which the player-facing service enforces. `List` returns stable key order and copies JSON values. The in-memory implementation is the contract for SQLite/Postgres and wallet adapters.
 
 ## Alternatives considered
 
