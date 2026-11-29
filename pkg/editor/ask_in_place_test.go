@@ -256,7 +256,6 @@ func TestAskInPlaceDraftRestoresOnlyForSameTargetAndPrivacyContext(t *testing.T)
 	if got := ed.AskInPlaceSnapshot().Draft; got != "keep this multi-line instruction\nwith details" {
 		t.Fatalf("restored draft = %q", got)
 	}
-	ed.ClearAskInPlaceDraft()
 	ed.CloseAskInPlace()
 	ed.SelectObjects([]string{"slime_02"})
 	if err := ed.OpenAskInPlace(); err != nil {
@@ -264,6 +263,44 @@ func TestAskInPlaceDraftRestoresOnlyForSameTargetAndPrivacyContext(t *testing.T)
 	}
 	if got := ed.AskInPlaceSnapshot().Draft; got != "" {
 		t.Fatalf("different target restored draft = %q", got)
+	}
+	ed.CloseAskInPlace()
+
+	// Emptying the restored draft and closing discards it.
+	ed.SelectObjects([]string{"slime_01"})
+	if err := ed.OpenAskInPlace(); err != nil {
+		t.Fatal(err)
+	}
+	ed.SetAskInPlaceDraft("")
+	ed.CloseAskInPlace()
+	if err := ed.OpenAskInPlace(); err != nil {
+		t.Fatal(err)
+	}
+	if got := ed.AskInPlaceSnapshot().Draft; got != "" {
+		t.Fatalf("emptied draft came back as %q", got)
+	}
+
+	// The explicit clear discards a saved draft.
+	ed.SetAskInPlaceDraft("discard me")
+	ed.CloseAskInPlace()
+	ed.ClearAskInPlaceDraft()
+	if err := ed.OpenAskInPlace(); err != nil {
+		t.Fatal(err)
+	}
+	if got := ed.AskInPlaceSnapshot().Draft; got != "" {
+		t.Fatalf("cleared draft came back as %q", got)
+	}
+
+	// Sending clears the saved draft.
+	ed.SetAskInPlaceDraft("tint it green")
+	if _, err := ed.SubmitAskInPlace(); err != nil {
+		t.Fatal(err)
+	}
+	if err := ed.OpenAskInPlace(); err != nil {
+		t.Fatal(err)
+	}
+	if got := ed.AskInPlaceSnapshot().Draft; got != "" {
+		t.Fatalf("sent draft came back as %q", got)
 	}
 	if err := ed.SetAgentPrivacy(editor.PrivacyViewportImages, false); err != nil {
 		t.Fatal(err)

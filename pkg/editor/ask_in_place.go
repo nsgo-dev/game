@@ -194,6 +194,11 @@ func (e *Editor) CloseAskInPlace() {
 		e.askInPlace.savedDraft = e.askInPlace.draft
 		e.askInPlace.savedTargetIDs = slices.Clone(e.askInPlace.targetIDs)
 		e.askInPlace.savedScenePath = e.effectiveScenePath()
+	} else if slices.Equal(e.askInPlace.savedTargetIDs, e.askInPlace.targetIDs) && e.askInPlace.savedScenePath == e.effectiveScenePath() {
+		// The person emptied the restored draft for this target: do not bring the deleted text back on the next open.
+		e.askInPlace.savedDraft = ""
+		e.askInPlace.savedTargetIDs = nil
+		e.askInPlace.savedScenePath = ""
 	}
 	e.askInPlace.open = false
 	e.askInPlace.draft = ""
