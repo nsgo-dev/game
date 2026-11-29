@@ -7,7 +7,6 @@ import (
 	"io"
 	"runtime"
 	"runtime/debug"
-	"strings"
 )
 
 type versionModule struct {
@@ -72,11 +71,12 @@ func makeVersionReport(info *debug.BuildInfo) versionReport {
 	return report
 }
 
+// findBuildModule returns the module path names in info: the main module when game runs as one (go run …@version, go install, a checkout), otherwise the dependency, as in a project's go tool game, where the main module is the project. For the game module it also accepts a main module whose cmd/game is the binary, a fork built under its own module path.
 func findBuildModule(info *debug.BuildInfo, path string) (debug.Module, bool) {
 	if info == nil {
 		return debug.Module{}, false
 	}
-	if info.Main.Path == path || (path == gameModule && strings.HasSuffix(info.Path, "/cmd/game")) {
+	if info.Main.Path == path {
 		return info.Main, true
 	}
 	for _, dep := range info.Deps {
@@ -84,9 +84,13 @@ func findBuildModule(info *debug.BuildInfo, path string) (debug.Module, bool) {
 			return *dep, true
 		}
 	}
+	if path == gameModule && info.Main.Path != "" && info.Path == info.Main.Path+"/cmd/game" {
+		return info.Main, true
+	}
 	return debug.Module{}, false
 }
 
+// moduleVersion describes module as the version command prints it. The build's VCS revision and modified flag describe the main module's checkout only, so they are attached to module only when it is info.Main.
 func moduleVersion(name, path string, module debug.Module, info *debug.BuildInfo) versionModule {
 	version := module.Version
 	if version == "" || version == "(devel)" {
@@ -96,6 +100,9 @@ func moduleVersion(name, path string, module debug.Module, info *debug.BuildInfo
 		version = "(devel)"
 	}
 	result := versionModule{Name: name, Module: path, Version: version}
+	if module.Path != info.Main.Path {
+		return result
+	}
 	for _, setting := range info.Settings {
 		switch setting.Key {
 		case "vcs.revision":
