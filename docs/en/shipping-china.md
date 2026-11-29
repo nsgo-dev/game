@@ -72,7 +72,7 @@ onDisagreePrivacy := func() {
 
 Commercial online games published in mainland China must verify every player against the NPPA real-name verification system (网络游戏防沉迷实名认证系统), enforce minor play-time windows (under 18: 20:00–21:00 Beijing time on Fridays, Saturdays, Sundays, and statutory holidays), enforce age-tiered spending caps (under 8: no payments; 8–15: max 50 CNY per payment and 200 CNY per month; 16–17: max 100 CNY per payment and 400 CNY per month), and report login/logout behavior from the server rather than trusting the client clock.
 
-> **Current status (planned)**: NSGo Game does not yet ship built-in NPPA real-name verification, anti-addiction play-time/spending enforcement, `Purchases` pre-check hooks, or a template advisory splash screen. Runtime compliance support is tracked in [#1649](https://github.com/nsgo-dev/game/issues/1649). Until it lands, implement server-side verification and enforcement yourself or integrate your publisher's / channel's compliance SDK.
+> **Current status (partial)**: `pkg/online/antiaddiction` provides the server-side minor play-window and spending-cap checks (see [Reusable policy checks](#reusable-policy-checks)). NSGo Game does not yet ship built-in NPPA real-name verification, login/logout reporting, `Purchases` pre-check hooks, or a template advisory splash screen; they are tracked in [#1649](https://github.com/nsgo-dev/game/issues/1649). Until they land, implement verification and reporting on your server or integrate your publisher's / channel's compliance SDK, and call the checks from it.
 
 ## Online packages without Google Play Services
 

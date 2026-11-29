@@ -9,10 +9,15 @@ import (
 )
 
 var (
-	ErrUnavailable     = errors.New("eos: unavailable")
-	ErrClosed          = errors.New("eos: closed")
+	// ErrUnavailable is returned by New without a driver, and by a native driver when the EOS shared library cannot be loaded.
+	ErrUnavailable = errors.New("eos: unavailable")
+	// ErrClosed is reported for a request made after Close.
+	ErrClosed = errors.New("eos: closed")
+	// ErrUnauthenticated is reported by Login without an exchange code and by a request made before Login succeeds.
 	ErrUnauthenticated = errors.New("eos: unauthenticated")
-	ErrInvalidConfig   = errors.New("eos: invalid config")
+	// ErrInvalidConfig is returned by New when a product, sandbox or deployment ID is empty.
+	ErrInvalidConfig = errors.New("eos: invalid config")
+	// ErrInvalidArgument is reported for an empty ID or an out-of-range argument.
 	ErrInvalidArgument = errors.New("eos: invalid argument")
 )
 
