@@ -1,1 +1,3 @@
-新增实体模拟 LOD 距离分段、滞后切换和最近观察者计算。
+### Added
+
+- `game/pkg/entities`: simulation level-of-detail helpers: an `LOD` component, `LODBand` distance bands resolved by `ResolveLOD` with a hysteresis margin, and `NearestViewerDistance` over a list of `Viewer`s, all deterministic and allocation-free (#1727).

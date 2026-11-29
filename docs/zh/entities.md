@@ -183,3 +183,22 @@ if err := entities.LoadWorld(store, "slot1", fresh); err != nil {
 	return err
 }
 ```
+
+## 模拟细节层级（LOD）
+
+成千上万的群体单位在远离所有摄像机时不需要全速模拟。`entities` 提供为每个实体选择层级的确定性工具；游戏把结果存入 `LOD` 组件，并自行决定哪些系统跳过或降频处理远处层级，因此必须看到所有实体的系统（宽相位、生命值、网络复制）不受影响。
+
+- `NearestViewerDistance(x, y, viewers)` 返回到最近 `Viewer` 的距离，没有观察者时返回 `math.MaxFloat32`。
+- `ResolveLOD(current, distance, bands, hysteresis)` 把距离映射到 `MaxDistance` 能覆盖它的最近 `LODBand` 的 `Level`，超出所有分段时取最远分段。分段可以按任意顺序给出。`hysteresis` 是实体在切换层级前必须越过边界的距离比例，站在边界上的实体不会每步来回切换。该函数不分配内存。
+
+```go
+bands := []entities.LODBand{{MaxDistance: 30, Level: 0}, {MaxDistance: 80, Level: 1}, {MaxDistance: 200, Level: 2}}
+entities.Each2[Position, entities.LOD](world, func(e entities.Entity, p *Position, lod *entities.LOD) bool {
+	d := entities.NearestViewerDistance(float32(p.X), float32(p.Y), viewers)
+	if next := entities.ResolveLOD(lod.Level, d, bands, 0.1); next != lod.Level {
+		lod.Previous, lod.Level = lod.Level, next
+	}
+	lod.LastDistance = d
+	return true
+})
+```

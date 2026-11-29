@@ -183,3 +183,22 @@ if err := entities.LoadWorld(store, "slot1", fresh); err != nil {
 	return err
 }
 ```
+
+## Simulation level of detail
+
+Crowds of thousands of agents do not need full-rate simulation far from every camera. `entities` provides the deterministic pieces to pick a level per entity; the game stores the result in an `LOD` component and decides which systems skip or slow down far levels, so systems that must see every entity (broadphase, health, replication) are unaffected.
+
+- `NearestViewerDistance(x, y, viewers)` returns the distance to the nearest `Viewer`, or `math.MaxFloat32` with no viewers.
+- `ResolveLOD(current, distance, bands, hysteresis)` maps a distance to the `Level` of the nearest `LODBand` whose `MaxDistance` covers it, or to the farthest band beyond all of them. Bands may be listed in any order. `hysteresis` is a fraction of the boundary distance an entity must cross before changing level, so one standing on a boundary does not flip each step. It does not allocate.
+
+```go
+bands := []entities.LODBand{{MaxDistance: 30, Level: 0}, {MaxDistance: 80, Level: 1}, {MaxDistance: 200, Level: 2}}
+entities.Each2[Position, entities.LOD](world, func(e entities.Entity, p *Position, lod *entities.LOD) bool {
+	d := entities.NearestViewerDistance(float32(p.X), float32(p.Y), viewers)
+	if next := entities.ResolveLOD(lod.Level, d, bands, 0.1); next != lod.Level {
+		lod.Previous, lod.Level = lod.Level, next
+	}
+	lod.LastDistance = d
+	return true
+})
+```
