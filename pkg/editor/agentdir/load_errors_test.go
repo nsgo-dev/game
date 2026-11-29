@@ -1,6 +1,7 @@
 package agentdir_test
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/nsgo-dev/game/internal/loaderrtest"
@@ -17,6 +18,21 @@ func TestDecodeCacheLoadErrors(t *testing.T) {
 		data := []byte("agents: []\nversion: 2\n")
 		_, err := agentdir.DecodeCache(data)
 		loaderrtest.ExpectField(t, err, "", data, "version")
+	})
+	t.Run("unknown sign-in state", func(t *testing.T) {
+		data := []byte("version: 1\nagents:\n  - name: codex\n    path: /bin/codex\n    signIn: maybe\n    checked: 2026-11-29T10:00:00Z\n")
+		_, err := agentdir.DecodeCache(data)
+		loaderrtest.ExpectField(t, err, "", data, "signIn")
+	})
+	t.Run("model id with shell metacharacters", func(t *testing.T) {
+		data := []byte("version: 1\nagents:\n  - name: codex\n    path: /bin/codex\n    signIn: unknown\n    models:\n      - id: \"gpt; touch pwned\"\n    checked: 2026-11-29T10:00:00Z\n")
+		_, err := agentdir.DecodeCache(data)
+		loaderrtest.ExpectField(t, err, "", data, "id")
+	})
+	t.Run("effort level over the length limit", func(t *testing.T) {
+		data := []byte("version: 1\nagents:\n  - name: codex\n    path: /bin/codex\n    signIn: unknown\n    models:\n      - id: gpt-5\n        effort:\n          - " + strings.Repeat("x", 129) + "\n    checked: 2026-11-29T10:00:00Z\n")
+		_, err := agentdir.DecodeCache(data)
+		loaderrtest.ExpectField(t, err, "", data, "effort")
 	})
 	t.Run("second document", func(t *testing.T) {
 		_, err := agentdir.DecodeCache([]byte("version: 1\n---\nversion: 1\n"))

@@ -1810,7 +1810,7 @@ Connection entries may include `when`, such as `when: "score >= 10"`, to let a s
 
 `agent.builtInFormat` accepts `anthropic` (the default) or `openai`; any other value is refused when `editor.yaml` loads. With `openai`, the built-in runner sends OpenAI-compatible Chat Completions requests, including function tools, tool results, bearer authentication, and retry handling. A `/v1` endpoint is resolved to `/v1/chat/completions`; Anthropic endpoints keep their Messages path. These are You-only settings: `ApplySettings` refuses changes made on behalf of an agent. API keys stay in the system keychain and are never written to `editor.yaml`.
 
-Local agent discovery can record a version, sign-in state, model IDs and effort levels in a versioned `agents-cache.yaml` without reading agent credentials.
+`pkg/editor/agentdir` (experimental) records local agent discovery in a versioned `agents-cache.yaml`: each agent's path, the version its `--version` call printed, its sign-in state, and its model IDs with their effort levels, without reading agent credentials. `agentdir.Probe` only asks for the version, so it leaves the sign-in state `unknown`. Model IDs and effort levels must match a fixed character set and length on load and on save, so a value read from the cache is safe to pass back to an agent's command line.
 
 New project asset helpers create and save skeletal rigs and GridMaps with canonical extensions beneath the open project.
 

@@ -11,6 +11,7 @@ import (
 	"io"
 	"os/exec"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -22,10 +23,18 @@ import (
 type SignInState string
 
 const (
-	SignIn    SignInState = "signed_in"
+	// SignedIn is an agent whose own protocol answered as signed in.
+	SignedIn SignInState = "signed_in"
+	// SignedOut is an agent whose own protocol answered with an authentication error.
 	SignedOut SignInState = "signed_out"
-	Unknown   SignInState = "unknown"
+	// Unknown is an agent no probe has asked about signing in yet.
+	Unknown SignInState = "unknown"
 )
+
+// valid reports whether s is one of the three states the cache may hold.
+func (s SignInState) valid() bool {
+	return s == SignedIn || s == SignedOut || s == Unknown
+}
 
 // Model is one model an agent offers: its ID, the label to show and the reasoning-effort levels it accepts.
 type Model struct {
@@ -54,7 +63,7 @@ func ValidateModelID(v string) error {
 	return nil
 }
 
-// Probe runs the binary at path with --version, waiting at most three seconds, and describes it under name. It never sends a prompt. A binary that fails returns an Info with an unknown sign-in state and the error.
+// Probe runs the binary at path with --version, waiting at most three seconds, and describes it under name with the version it printed and the time it was checked (UTC, whole seconds). It never sends a prompt. A version answer says nothing about signing in, so the sign-in state is always Unknown. A binary that fails returns an Info with an unknown sign-in state and the error.
 func Probe(ctx context.Context, name, path string) (Info, error) {
 	if path == "" {
 		return Info{}, errors.New("agentdir: empty binary path")
@@ -66,7 +75,7 @@ func Probe(ctx context.Context, name, path string) (Info, error) {
 	if err != nil {
 		return Info{Name: name, Path: path, SignIn: Unknown}, err
 	}
-	return Info{Name: name, Path: path, Version: strings.TrimSpace(string(out)), SignIn: SignIn, Checked: time.Now()}, nil
+	return Info{Name: name, Path: path, Version: strings.TrimSpace(string(out)), SignIn: Unknown, Checked: time.Now().UTC().Truncate(time.Second)}, nil
 }
 
 // Cache is the editor's saved list of discovered agents, a YAML file whose version is 1.
@@ -75,11 +84,16 @@ type Cache struct {
 	Agents  []Info `yaml:"agents,omitempty"`
 }
 
-// EncodeCache writes c as YAML with two-space indentation, setting a zero Version to 1.
+// EncodeCache writes c as YAML with two-space indentation, setting a zero Version to 1 and listing the agents sorted by name, so the same agents always encode to the same bytes. It refuses a cache DecodeCache would refuse.
 func EncodeCache(c Cache) ([]byte, error) {
 	if c.Version == 0 {
 		c.Version = 1
 	}
+	if err := validateCache(c); err != nil {
+		return nil, err
+	}
+	c.Agents = slices.Clone(c.Agents)
+	slices.SortStableFunc(c.Agents, func(a, b Info) int { return strings.Compare(a.Name, b.Name) })
 	var b bytes.Buffer
 	e := yaml.NewEncoder(&b)
 	e.SetIndent(2)
@@ -92,7 +106,7 @@ func EncodeCache(c Cache) ([]byte, error) {
 // fixCache is the fix a cache load error gets when no more specific one applies.
 const fixCache = "write the agent cache as version: 1 YAML with an agents list, or delete it so the editor probes the agents again"
 
-// DecodeCache reads a cache from YAML, refusing unknown fields, a second document and any version but 1. Its errors are *loaderr.Error values with the line and field at fault.
+// DecodeCache reads a cache from YAML, refusing unknown fields, a second document, any version but 1, a sign-in state other than signed_in, signed_out or unknown, and a model ID or effort level ValidateModelID refuses, so a value read back from the file is safe to pass to an agent's command line. Its errors are *loaderr.Error values with the line and field at fault.
 func DecodeCache(data []byte) (Cache, error) {
 	c, err := decodeCache(data)
 	if err != nil {
@@ -118,8 +132,34 @@ func decodeCache(data []byte) (Cache, error) {
 		}
 		return Cache{}, &loaderr.Error{Line: extra.Line, Column: extra.Column, Problem: "agentdir: unexpected second YAML document", Fix: "keep one YAML document in the agent cache"}
 	}
-	if c.Version != 1 {
-		return Cache{}, loaderr.Errorf("version", "set version: 1", "agentdir: unsupported cache version %d", c.Version)
+	if err := validateCache(c); err != nil {
+		return Cache{}, err
 	}
 	return c, nil
 }
+
+// validateCache refuses a cache whose version, sign-in states, model IDs or effort levels the format does not allow.
+func validateCache(c Cache) error {
+	if c.Version != 1 {
+		return loaderr.Errorf("version", "set version: 1", "agentdir: unsupported cache version %d", c.Version)
+	}
+	for _, a := range c.Agents {
+		if !a.SignIn.valid() {
+			return loaderr.Errorf("signIn", "use signed_in, signed_out or unknown", "agentdir: agent %q has unknown sign-in state %q", a.Name, a.SignIn)
+		}
+		for _, m := range a.Models {
+			if err := ValidateModelID(m.ID); err != nil {
+				return loaderr.Errorf("id", fixModelID, "agentdir: agent %q: invalid model id %q", a.Name, m.ID)
+			}
+			for _, effort := range m.Effort {
+				if err := ValidateModelID(effort); err != nil {
+					return loaderr.Errorf("effort", fixModelID, "agentdir: agent %q model %q: invalid effort level %q", a.Name, m.ID, effort)
+				}
+			}
+		}
+	}
+	return nil
+}
+
+// fixModelID is the fix a refused model ID or effort level gets.
+const fixModelID = "use 1 to 128 letters, digits and . _ : / @ + -, or delete the cache so the editor probes the agents again"

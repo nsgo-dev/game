@@ -1810,7 +1810,7 @@ func main() {
 
 `agent.builtInFormat` 接受 `anthropic`（默认）或 `openai`，其他值在加载 `editor.yaml` 时被拒绝。设为 `openai` 时，内置运行器会发送 OpenAI 兼容 Chat Completions 请求，支持函数工具、工具结果、Bearer 认证与重试。`/v1` 端点会解析为 `/v1/chat/completions`，Anthropic 端点继续使用 Messages 路径。这些是仅限本人的设置：代表 Agent 发起的 `ApplySettings` 修改会被拒绝。API key 保存在系统钥匙串中，不会写入 `editor.yaml`。
 
-本地代理发现可以在版本化的 `agents-cache.yaml` 中记录版本、登录状态、模型 ID 与推理力度，不会读取代理凭据。
+`pkg/editor/agentdir`（实验性）把本地代理发现结果记录在版本化的 `agents-cache.yaml` 中：每个代理的路径、`--version` 调用输出的版本、登录状态，以及模型 ID 与推理力度，不会读取代理凭据。`agentdir.Probe` 只查询版本，因此登录状态保持 `unknown`。模型 ID 与推理力度在加载和保存时都必须符合固定的字符集与长度，因此从缓存读出的值可以安全地传回代理的命令行。
 
 新的项目资源辅助方法会在打开的项目下用规范扩展名创建并保存骨骼绑定和网格地图。
 
