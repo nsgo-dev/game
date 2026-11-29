@@ -11,6 +11,7 @@ import (
 
 	"github.com/nsgo-dev/game/pkg/loaderr"
 	"github.com/nsgo-dev/game/pkg/math2d"
+	"github.com/nsgo-dev/game/pkg/physics"
 	"github.com/nsgo-dev/game/pkg/physics3d"
 	"github.com/nsgo-dev/game/pkg/resource"
 	"github.com/nsgo-dev/game/pkg/sceneformat"
@@ -516,5 +517,81 @@ func TestBuildPhysicsParentChildSync2DAnd3D(t *testing.T) {
 	dot := math.Abs(float64(composed.Rot.X*b3.Rot.X + composed.Rot.Y*b3.Rot.Y + composed.Rot.Z*b3.Rot.Z + composed.Rot.W*b3.Rot.W))
 	if dot < 0.999 {
 		t.Fatalf("3D child composed world rot = %+v, want %+v (|dot|=%v)", composed.Rot, b3.Rot, dot)
+	}
+}
+
+func TestBuildPhysics2DCapsuleAndSegmentShapes(t *testing.T) {
+	doc := &sceneformat.SceneDoc{
+		Version: 2,
+		Layers: []sceneformat.LayerDoc{{
+			Name: "main",
+			Objects: []sceneformat.ObjectDoc{
+				{
+					ID: "player", X: 40, Y: 20,
+					Components: map[string]any{
+						"body2d":     map[string]any{"version": 1, "kind": "dynamic", "mass": 1.0, "vy": 120.0, "gravityScale": 0.0},
+						"collider2d": map[string]any{"version": 1, "shape": "capsule", "offsetX": 2.0, "x1": 0.0, "y1": -6.0, "x2": 0.0, "y2": 6.0, "radius": 4.0},
+					},
+				},
+				{
+					ID: "floor", X: 0, Y: 100,
+					Components: map[string]any{
+						"collider2d": map[string]any{"version": 1, "shape": "segment", "x1": 0.0, "y1": 0.0, "x2": 200.0, "y2": 0.0},
+					},
+				},
+			},
+		}},
+	}
+	built, err := sceneformat.Build(doc, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ps, err := sceneformat.BuildPhysics(built, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rb := ps.RigidBodies2D["player"]
+	if rb == nil || rb.Static || rb.Shape.Kind != physics.ShapeCapsule {
+		t.Fatalf("player rigid body = %+v, want a dynamic capsule", rb)
+	}
+	if rb.X != 42 || rb.Y != 20 {
+		t.Fatalf("player capsule centered at (%v, %v), want (42, 20) with offsetX 2", rb.X, rb.Y)
+	}
+	if floor := ps.RigidBodies2D["floor"]; floor == nil || !floor.Static || floor.Shape.Kind != physics.ShapeSegment {
+		t.Fatalf("floor rigid body = %+v, want a static segment", floor)
+	}
+	for range 180 {
+		ps.Step(time.Second / 60)
+	}
+	p := built.Object("player").Doc
+	if p.X < 39 || p.X > 41 {
+		t.Fatalf("player X = %v, want it to stay near 40 while moving down", p.X)
+	}
+	// The capsule's bottom (center + 6 + 4) rests on the floor at y = 100.
+	if p.Y < 85 || p.Y > 92 {
+		t.Fatalf("player Y = %v, want it resting on the segment floor near 90", p.Y)
+	}
+}
+
+func TestBuildPhysics2DRefusesDegenerateSegmentAndDynamicSegment(t *testing.T) {
+	for name, col := range map[string]map[string]any{
+		"zero-length segment": {"version": 1, "shape": "segment", "x1": 3.0, "y1": 3.0, "x2": 3.0, "y2": 3.0},
+		"dynamic segment":     {"version": 1, "shape": "segment", "x2": 10.0},
+	} {
+		comps := map[string]any{"collider2d": col}
+		if name == "dynamic segment" {
+			comps["body2d"] = map[string]any{"version": 1, "kind": "dynamic", "mass": 1.0}
+		}
+		doc := &sceneformat.SceneDoc{Version: 2, Layers: []sceneformat.LayerDoc{{Name: "main", Objects: []sceneformat.ObjectDoc{{ID: "s", Components: comps}}}}}
+		built, err := sceneformat.Build(doc, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := sceneformat.BuildPhysics(built, nil, nil); err == nil {
+			t.Errorf("%s: BuildPhysics succeeded, want an error", name)
+		}
+	}
+	if _, err := sceneformat.PhysicsComponentRegistry().Resolve("collider2d", map[string]any{"version": 1, "shape": "chain"}); err == nil {
+		t.Error(`collider2d shape "chain" accepted, but no builder handles it`)
 	}
 }

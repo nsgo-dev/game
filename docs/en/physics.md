@@ -271,7 +271,7 @@ _ = hashAtSave
 
 ### Scene collider shapes
 
-Scene `collider2d` and `trigger2d` components accept `capsule` and `segment` shapes with endpoint fields `x1`, `y1`, `x2`, `y2`, plus the existing box and circle shapes. Capsule radius uses `radius`. These shapes are built through the same deterministic physics scene pipeline.
+Scene `collider2d` and `trigger2d` components accept `capsule` and `segment` shapes with endpoint fields `x1`, `y1`, `x2`, `y2`, plus the existing box and circle shapes. The endpoints are relative to the object's origin plus `offsetX` and `offsetY` and scale with the object; a capsule's radius is `radius`. `BuildPhysics` refuses a capsule without a positive radius, a segment whose endpoints coincide, and a segment on a `dynamic` `body2d`, since a segment has no area to give it mass. A capsule or segment body follows its object as a box or circle does.
 
 ### Floor-aware sliding
 

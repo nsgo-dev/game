@@ -46,7 +46,7 @@ type PhysicsMaterialResolver interface {
 
 var physicsBodyKinds = []string{"static", "kinematic", "dynamic"}
 var physicsBody3DKinds = []string{"static", "kinematic", "dynamic", "trigger"}
-var physicsShapes2D = []string{"box", "circle", "sprite", "capsule", "segment", "chain"}
+var physicsShapes2D = []string{"box", "circle", "sprite", "capsule", "segment"}
 var physicsShapes3D = []string{"box", "sphere", "capsule", "cylinder", "convex", "trimesh", "heightfield"}
 var physicsTriggerShapes3D = []string{"box", "sphere", "capsule", "cylinder", "convex"}
 
@@ -108,14 +108,14 @@ func Body2DComponent() ComponentType {
 func Collider2DComponent() ComponentType {
 	return ComponentType{
 		Name: Collider2DComponentName,
-		Doc:  "2D collision shape (box, circle, sprite, capsule, segment, or chain) with named collision layer and mask.",
+		Doc:  "2D collision shape (box, circle, sprite, capsule, or segment) with named collision layer and mask.",
 		Fields: []Field{
 			{Name: "version", Kind: FieldInt, Default: PhysicsComponentVersion, Min: Float64(PhysicsComponentVersion), Max: Float64(PhysicsComponentVersion), Step: 1, Doc: "Component schema version (1)."},
-			{Name: "shape", Kind: FieldString, Default: "box", Enum: physicsShapes2D, Doc: `Collider shape: "box", "circle", "sprite", "capsule", "segment", or "chain".`},
-			{Name: "x1", Kind: FieldFloat, Default: 0.0, Doc: "First endpoint for capsule, segment, or chain."},
-			{Name: "y1", Kind: FieldFloat, Default: 0.0, Doc: "First endpoint for capsule, segment, or chain."},
-			{Name: "x2", Kind: FieldFloat, Default: 0.0, Doc: "Second endpoint for capsule or segment."},
-			{Name: "y2", Kind: FieldFloat, Default: 0.0, Doc: "Second endpoint for capsule or segment."},
+			{Name: "shape", Kind: FieldString, Default: "box", Enum: physicsShapes2D, Doc: `Collider shape: "box", "circle", "sprite" (follows the current sprite frame's baked collision polygons), "capsule", or "segment".`},
+			{Name: "x1", Kind: FieldFloat, Default: 0.0, Doc: "First endpoint of a capsule or segment, relative to the object's origin plus offsetX and offsetY."},
+			{Name: "y1", Kind: FieldFloat, Default: 0.0, Doc: "First endpoint of a capsule or segment, relative to the object's origin plus offsetX and offsetY."},
+			{Name: "x2", Kind: FieldFloat, Default: 0.0, Doc: "Second endpoint of a capsule or segment, relative to the object's origin plus offsetX and offsetY."},
+			{Name: "y2", Kind: FieldFloat, Default: 0.0, Doc: "Second endpoint of a capsule or segment, relative to the object's origin plus offsetX and offsetY."},
 			{Name: "width", Kind: FieldFloat, Default: 16.0, Min: Float64(0), Step: 1, Doc: "Box width in points."},
 			{Name: "height", Kind: FieldFloat, Default: 16.0, Min: Float64(0), Step: 1, Doc: "Box height in points."},
 			{Name: "radius", Kind: FieldFloat, Default: 8.0, Min: Float64(0), Step: 1, Doc: "Circle radius in points."},
@@ -137,14 +137,14 @@ func Collider2DComponent() ComponentType {
 func Trigger2DComponent() ComponentType {
 	return ComponentType{
 		Name: Trigger2DComponentName,
-		Doc:  "2D non-solid trigger sensor (box, circle, sprite, capsule, segment, or chain) that fires enter, stay, and exit events.",
+		Doc:  "2D non-solid trigger sensor (box, circle, sprite, capsule, or segment) that fires enter, stay, and exit events.",
 		Fields: []Field{
 			{Name: "version", Kind: FieldInt, Default: PhysicsComponentVersion, Min: Float64(PhysicsComponentVersion), Max: Float64(PhysicsComponentVersion), Step: 1, Doc: "Component schema version (1)."},
-			{Name: "shape", Kind: FieldString, Default: "box", Enum: physicsShapes2D, Doc: `Trigger shape: "box", "circle", "sprite", "capsule", "segment", or "chain".`},
-			{Name: "x1", Kind: FieldFloat, Default: 0.0, Doc: "First endpoint for capsule, segment, or chain."},
-			{Name: "y1", Kind: FieldFloat, Default: 0.0, Doc: "First endpoint for capsule, segment, or chain."},
-			{Name: "x2", Kind: FieldFloat, Default: 0.0, Doc: "Second endpoint for capsule or segment."},
-			{Name: "y2", Kind: FieldFloat, Default: 0.0, Doc: "Second endpoint for capsule or segment."},
+			{Name: "shape", Kind: FieldString, Default: "box", Enum: physicsShapes2D, Doc: `Trigger shape: "box", "circle", "sprite" (follows the current sprite frame's baked collision polygons), "capsule", or "segment".`},
+			{Name: "x1", Kind: FieldFloat, Default: 0.0, Doc: "First endpoint of a capsule or segment, relative to the object's origin plus offsetX and offsetY."},
+			{Name: "y1", Kind: FieldFloat, Default: 0.0, Doc: "First endpoint of a capsule or segment, relative to the object's origin plus offsetX and offsetY."},
+			{Name: "x2", Kind: FieldFloat, Default: 0.0, Doc: "Second endpoint of a capsule or segment, relative to the object's origin plus offsetX and offsetY."},
+			{Name: "y2", Kind: FieldFloat, Default: 0.0, Doc: "Second endpoint of a capsule or segment, relative to the object's origin plus offsetX and offsetY."},
 			{Name: "width", Kind: FieldFloat, Default: 16.0, Min: Float64(0), Step: 1, Doc: "Box width in points."},
 			{Name: "height", Kind: FieldFloat, Default: 16.0, Min: Float64(0), Step: 1, Doc: "Box height in points."},
 			{Name: "radius", Kind: FieldFloat, Default: 8.0, Min: Float64(0), Step: 1, Doc: "Circle radius in points."},
@@ -1051,8 +1051,13 @@ func (ps *PhysicsScene) buildObject2D(
 		switch shape.Kind {
 		case physics.ShapeCircle:
 			rb = physics.NewRigidCircle(cx, cy, shape.Circle.R, mass)
-		default:
+		case physics.ShapeBox:
 			rb = physics.NewRigidBox(cx, cy, shape.Box.W, shape.Box.H, mass)
+		default:
+			if shape.Kind == physics.ShapeSegment && kind == "dynamic" {
+				return &ComponentError{Object: o.ID, Component: Collider2DComponentName, Field: "shape", Msg: `shape "segment" has no area and cannot collide on a dynamic body`}
+			}
+			rb = physics.NewRigidBody(shape, mass)
 		}
 	}
 	rb.Tag = o.ID
@@ -1484,18 +1489,25 @@ func buildShape2D(objID, compName string, resolved map[string]any, wx, wy, asx, 
 	cx, cy := wx+offX, wy+offY
 
 	switch shapeKind {
-	case "capsule":
-		r := float32(resolved["radius"].(float64)) * max(asx, asy)
-		x1, y1 := wx+float32(resolved["x1"].(float64))*asx, wy+float32(resolved["y1"].(float64))*asy
-		x2, y2 := wx+float32(resolved["x2"].(float64))*asx, wy+float32(resolved["y2"].(float64))*asy
-		if r <= 0 {
-			return physics.Shape{}, 0, 0, &ComponentError{Object: objID, Component: compName, Field: "radius", Msg: "radius must be positive for capsule shape"}
+	case "capsule", "segment":
+		x1, y1 := cx+float32(resolved["x1"].(float64))*asx, cy+float32(resolved["y1"].(float64))*asy
+		x2, y2 := cx+float32(resolved["x2"].(float64))*asx, cy+float32(resolved["y2"].(float64))*asy
+		var shape physics.Shape
+		if shapeKind == "capsule" {
+			r := float32(resolved["radius"].(float64)) * max(asx, asy)
+			if r <= 0 {
+				return physics.Shape{}, 0, 0, &ComponentError{Object: objID, Component: compName, Field: "radius", Msg: "radius must be positive for capsule shape"}
+			}
+			shape = physics.CapsuleShape(physics.Capsule{X1: x1, Y1: y1, X2: x2, Y2: y2, R: r})
+		} else {
+			shape = physics.SegmentShape(physics.Segment{X1: x1, Y1: y1, X2: x2, Y2: y2})
+			if shape.Empty() {
+				return physics.Shape{}, 0, 0, &ComponentError{Object: objID, Component: compName, Field: "x2", Msg: "segment endpoints must differ"}
+			}
 		}
-		return physics.CapsuleShape(physics.Capsule{X1: x1, Y1: y1, X2: x2, Y2: y2, R: r}), offX, offY, nil
-	case "segment":
-		x1, y1 := wx+float32(resolved["x1"].(float64))*asx, wy+float32(resolved["y1"].(float64))*asy
-		x2, y2 := wx+float32(resolved["x2"].(float64))*asx, wy+float32(resolved["y2"].(float64))*asy
-		return physics.SegmentShape(physics.Segment{X1: x1, Y1: y1, X2: x2, Y2: y2}), offX, offY, nil
+		// The bindings place a shape by its center, so the offset they keep is from the object's origin to the shape's centroid.
+		mx, my := shape.Centroid()
+		return shape, mx - wx, my - wy, nil
 	case "circle":
 		r := float32(resolved["radius"].(float64)) * max(asx, asy)
 		if r <= 0 {
@@ -2014,6 +2026,8 @@ func shapeCenter2D(s physics.Shape) (float32, float32) {
 		return s.Box.Center()
 	case physics.ShapePolygon:
 		return s.Polygon.Bounds().Center()
+	case physics.ShapeCapsule, physics.ShapeSegment:
+		return s.Centroid()
 	default:
 		return 0, 0
 	}
@@ -2030,7 +2044,7 @@ func syncShape2DToCenter(b *physics.Body, cx, cy float32) {
 	case physics.ShapeCircle:
 		b.Shape.Circle.X = cx
 		b.Shape.Circle.Y = cy
-	case physics.ShapePolygon:
+	case physics.ShapePolygon, physics.ShapeCapsule, physics.ShapeSegment:
 		ox, oy := b.Shape.Centroid()
 		b.Shape = b.Shape.Translated(cx-ox, cy-oy)
 	}
@@ -2044,7 +2058,7 @@ func syncRigidShape2D(rb *physics.RigidBody) {
 	case physics.ShapeCircle:
 		rb.Shape.Circle.X = rb.X
 		rb.Shape.Circle.Y = rb.Y
-	case physics.ShapePolygon:
+	case physics.ShapePolygon, physics.ShapeCapsule, physics.ShapeSegment:
 		ox, oy := rb.Shape.Centroid()
 		rb.Shape = rb.Shape.Translated(rb.X-ox, rb.Y-oy)
 	}

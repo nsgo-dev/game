@@ -271,7 +271,7 @@ _ = hashAtSave
 
 ### 场景碰撞形状
 
-场景 `collider2d` 与 `trigger2d` 组件现在接受 `capsule` 和 `segment`，通过 `x1`、`y1`、`x2`、`y2` 指定端点，保留现有 box 与 circle。胶囊使用 `radius`，并通过同一确定性的场景物理构建流程生成。
+场景 `collider2d` 与 `trigger2d` 组件现在接受 `capsule` 和 `segment`，通过 `x1`、`y1`、`x2`、`y2` 指定端点，保留现有 box 与 circle。端点相对于对象原点加上 `offsetX` 与 `offsetY`，并随对象缩放；胶囊半径由 `radius` 指定。`BuildPhysics` 会拒绝半径不为正的胶囊、两端点重合的线段，以及挂在 `dynamic` `body2d` 上的线段（线段没有面积，无法得到质量）。胶囊或线段刚体与盒子、圆形一样跟随其对象移动。
 
 ### 地面滑动
 
