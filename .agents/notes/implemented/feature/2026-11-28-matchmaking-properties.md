@@ -8,7 +8,7 @@ Matchmaking tickets only grouped by mode, region and rating. Games encoded platf
 
 ## Decision
 
-Tickets carry copied string and numeric property maps and a typed `Query` of required, forbidden and optional terms. Candidate pairs satisfy both tickets' required and forbidden terms, so compatibility is symmetric. Inclusive numeric ranges cover latency fields. `MinCount`, `MaxCount` and `CountMultiple` bound valid match sizes while parties remain indivisible. Zero values preserve the previous exact room-size behavior. A mutex protects queue operations.
+Tickets carry copied string and numeric property maps and a typed `Query` of required, forbidden and optional terms. Every pair of tickets in a room satisfies both tickets' required and forbidden terms, so compatibility is symmetric across the whole room, not only against its oldest ticket; the rating window is still measured from the oldest ticket. Inclusive numeric ranges cover latency fields. `MinCount`, `MaxCount` and `CountMultiple` bound valid match sizes while parties remain indivisible. Zero values preserve the previous exact room-size behavior. A mutex protects queue operations.
 
 The existing `Rule` hook remains available for specialized scoring and placement. The default rule applies property compatibility and count bounds while retaining deterministic oldest-first rating windows.
 
