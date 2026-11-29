@@ -57,3 +57,41 @@ func TestWebSocketHostPortHandlesIPv6AndDefaultPorts(t *testing.T) {
 		}
 	}
 }
+
+// closedByPeerConn closes the connection right after the client's close frame is written, as the read loop does when the server's close frame or FIN arrives before Close gets to close the connection itself.
+type closedByPeerConn struct{ stdnet.Conn }
+
+func (c closedByPeerConn) Write(p []byte) (int, error) {
+	n, err := c.Conn.Write(p)
+	_ = c.Conn.Close()
+	return n, err
+}
+
+func TestWebSocketCloseAfterReadLoopClosedTheConnection(t *testing.T) {
+	// CI saw Close report "use of closed network connection": the read loop had already closed the connection Close took over, after the server answered the close frame.
+	ln, err := stdnet.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	accepted := make(chan stdnet.Conn, 1)
+	go func() {
+		c, _ := ln.Accept()
+		accepted <- c
+	}()
+	conn, err := stdnet.Dial("tcp", ln.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if srv := <-accepted; srv != nil {
+		defer srv.Close()
+	}
+	c := closedByPeerConn{conn}
+	wt := &WebSocketTransport{conn: c, localID: 1, serverID: 2, br: bufio.NewReader(c), state: ConnOpen}
+	if err := wt.Close(); err != nil {
+		t.Fatalf("Close = %v, want nil", err)
+	}
+	if err := wt.Close(); err != nil {
+		t.Fatalf("second Close = %v, want nil", err)
+	}
+}

@@ -534,7 +534,11 @@ func (wt *WebSocketTransport) Close() error {
 	_ = conn.SetWriteDeadline(time.Now().Add(time.Second))
 	_ = writeWSFrame(conn, wsOpClose, true, nil)
 	wt.writeMu.Unlock()
-	return conn.Close()
+	// The read loop closes the connection when the server answers the close frame or drops it, and the ping loop when a ping cannot be written, so either may have closed it already: the connection is closed as Close wants, and net.ErrClosed is no failure to report.
+	if err := conn.Close(); err != nil && !errors.Is(err, stdnet.ErrClosed) {
+		return err
+	}
+	return nil
 }
 
 type wsClientConn struct {
