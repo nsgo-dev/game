@@ -309,7 +309,26 @@ type bracketPair struct {
 
 type bidiCluster struct {
 	runes []rune
+	start int // logical index of runes[0] in the line
 	level uint8
+}
+
+// VisualRuneOrder returns, for one line of logical-order text, the logical rune index drawn at each visual position from left to right under baseDir, using the same bidirectional rules as VisualOrder. The result has one entry per rune of line; a caller that lays out its own glyphs (rich text, for example) uses it to place them without losing which logical rune each one came from. VisualOrder(line, baseDir) equals the runes of line taken in this order, except that paired brackets at right-to-left levels are mirrored. line must not contain '\n'.
+func VisualRuneOrder(line string, baseDir Direction) []int {
+	rs := []rune(line)
+	order := make([]int, 0, len(rs))
+	if baseDir == DirLTR && isPureASCII(line) {
+		for i := range rs {
+			order = append(order, i)
+		}
+		return order
+	}
+	for _, cl := range visualClusters(rs, baseDir) {
+		for k := range cl.runes {
+			order = append(order, cl.start+k)
+		}
+	}
+	return order
 }
 
 func reorderLine(line string, baseDir Direction) string {
@@ -320,7 +339,18 @@ func reorderLine(line string, baseDir Direction) string {
 		return line
 	}
 
-	rs := []rune(line)
+	var b strings.Builder
+	b.Grow(len(line))
+	for _, cl := range visualClusters([]rune(line), baseDir) {
+		for _, r := range cl.runes {
+			b.WriteRune(r)
+		}
+	}
+	return b.String()
+}
+
+// visualClusters resolves the embedding levels of one line of runes and returns its clusters (a base rune with its nonspacing marks) in visual order, with paired brackets mirrored at odd levels.
+func visualClusters(rs []rune, baseDir Direction) []bidiCluster {
 	n := len(rs)
 	types := make([]bidiClass, n)
 	origNSM := make([]bool, n)
@@ -497,6 +527,7 @@ func reorderLine(line string, baseDir Direction) string {
 		}
 		clusters = append(clusters, bidiCluster{
 			runes: clusterRunes,
+			start: i,
 			level: levels[i],
 		})
 		i = j
@@ -534,14 +565,7 @@ func reorderLine(line string, baseDir Direction) string {
 		}
 	}
 
-	var b strings.Builder
-	b.Grow(len(line))
-	for _, cl := range clusters {
-		for _, r := range cl.runes {
-			b.WriteRune(r)
-		}
-	}
-	return b.String()
+	return clusters
 }
 
 func strongForNeutral(c, fallback bidiClass) bidiClass {

@@ -965,59 +965,58 @@ func assignGraphemeIndices(items []indexedRichToken, totalUnits *int) {
 	}
 }
 
+// reorderRichLine puts one wrapped line of tokens in visual order. The bidirectional levels come from l10n.VisualRuneOrder over the line's runes (an inline icon counts as U+FFFC, a neutral), so each token keeps its own style and reveal index even when the line repeats a letter, and a paired bracket at a right-to-left level draws mirrored as VisualOrder does. Tokens of one grapheme cluster stay together in logical order.
 func reorderRichLine(line []indexedRichToken, direction RichDirection) []indexedRichToken {
 	if len(line) < 2 {
 		return line
 	}
-	var b strings.Builder
-	for _, it := range line {
+	runes := make([]rune, len(line))
+	for i, it := range line {
+		runes[i] = it.token.Rune
 		if it.token.Kind != TokenGlyph {
-			return line
+			runes[i] = '\uFFFC'
 		}
-		b.WriteRune(it.token.Rune)
 	}
+	logical := string(runes)
 	base := l10n.DirLTR
 	switch direction {
 	case DirectionRTL:
 		base = l10n.DirRTL
 	case DirectionAuto:
-		base = l10n.TextDirection(b.String())
+		base = l10n.TextDirection(logical)
 	}
-	groups := make([][]indexedRichToken, 0, len(line))
-	for i := 0; i < len(line); {
-		idx := line[i].index
-		j := i + 1
-		for j < len(line) && line[j].index == idx {
-			j++
-		}
-		groups = append(groups, line[i:j])
-		i = j
-	}
-	texts := make([]string, len(groups))
-	for i, group := range groups {
-		var text strings.Builder
-		for _, it := range group {
-			text.WriteRune(it.token.Rune)
-		}
-		texts[i] = text.String()
-	}
-	visual := GraphemeClusters(l10n.VisualOrder(strings.Join(texts, ""), base))
-	byText := make(map[string][]int, len(texts))
-	for i, text := range texts {
-		byText[text] = append(byText[text], i)
-	}
-	ordered := make([]indexedRichToken, 0, len(line))
-	for _, text := range visual {
-		queue := byText[text]
-		if len(queue) == 0 {
-			return line
-		}
-		idx := queue[0]
-		byText[text] = queue[1:]
-		ordered = append(ordered, groups[idx]...)
-	}
-	if len(ordered) != len(line) {
+	order := l10n.VisualRuneOrder(logical, base)
+	visual := []rune(l10n.VisualOrder(logical, base))
+	if len(order) != len(line) || len(visual) != len(line) {
 		return line
+	}
+	drawn := make([]rune, len(line)) // rune drawn for each logical token, after mirroring
+	for p, i := range order {
+		drawn[i] = visual[p]
+	}
+	emitted := make([]bool, len(line))
+	ordered := make([]indexedRichToken, 0, len(line))
+	for _, i := range order {
+		if emitted[i] {
+			continue
+		}
+		start, end := i, i+1
+		if idx := line[i].index; idx >= 0 {
+			for start > 0 && line[start-1].index == idx {
+				start--
+			}
+			for end < len(line) && line[end].index == idx {
+				end++
+			}
+		}
+		for k := start; k < end; k++ {
+			emitted[k] = true
+			it := line[k]
+			if it.token.Kind == TokenGlyph {
+				it.token.Rune = drawn[k]
+			}
+			ordered = append(ordered, it)
+		}
 	}
 	return ordered
 }
