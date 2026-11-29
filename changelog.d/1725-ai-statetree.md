@@ -1,3 +1,0 @@
-### Added
-
-- `game/pkg/ai`: strict version 1 YAML state trees (`*.statetree.yaml`, schema `statetree.v1.json`) with `ParseStateTree`, `ParseStateTreeWith`, `LoadStateTreeFS`, `ValidateStateTree` and `EncodeStateTree`: parameters, the behavior tree blackboard, nested states with enter conditions, `select: first | random | none`, behavior tree actions as tasks, `completeWhen: all | any`, and prioritized transitions on completion, success, failure, conditions or named events to a state id, a root path or `next` / `parent` / `succeed` / `fail`, with every state target checked against the tree (#1725).
