@@ -2,41 +2,45 @@ package l10n
 
 import (
 	"fmt"
+	"math"
 	"strconv"
 	"strings"
 	"time"
 )
 
-// FormatNumber formats a decimal number with locale grouping and precision.
+// FormatNumber formats v with decimals digits after the decimal point (0 when negative), grouping the integer digits in threes. The separators follow locale's language: "1.234,5" for de, es, it, nl, pt and tr, "1 234,5" for fr and "1,234.5" for every other language. NaN and infinities are written as "NaN", "∞" and "-∞".
 func FormatNumber(locale string, v float64, decimals int) string {
+	switch {
+	case math.IsNaN(v):
+		return "NaN"
+	case math.IsInf(v, 1):
+		return "∞"
+	case math.IsInf(v, -1):
+		return "-∞"
+	}
 	if decimals < 0 {
 		decimals = 0
 	}
+	group, dec := ",", "."
+	lang, _, _ := strings.Cut(strings.ReplaceAll(locale, "_", "-"), "-")
+	switch strings.ToLower(lang) {
+	case "de", "es", "it", "nl", "pt", "tr":
+		group, dec = ".", ","
+	case "fr":
+		group, dec = " ", ","
+	}
 	s := strconv.FormatFloat(v, 'f', decimals, 64)
-	parts := strings.Split(s, ".")
-	sep := ","
-	if strings.HasPrefix(locale, "de") || strings.HasPrefix(locale, "es") {
-		sep = "."
-	}
-	if strings.HasPrefix(locale, "fr") {
-		sep = " "
-	}
+	intPart, frac, hasFrac := strings.Cut(s, ".")
 	sign := ""
-	digits := parts[0]
-	if strings.HasPrefix(digits, "-") {
-		sign = "-"
-		digits = digits[1:]
+	if rest, ok := strings.CutPrefix(intPart, "-"); ok {
+		sign, intPart = "-", rest
 	}
-	for i := len(digits) - 3; i > 0; i -= 3 {
-		digits = digits[:i] + sep + digits[i:]
+	for i := len(intPart) - 3; i > 0; i -= 3 {
+		intPart = intPart[:i] + group + intPart[i:]
 	}
-	out := sign + digits
-	if len(parts) > 1 {
-		dec := "."
-		if strings.HasPrefix(locale, "de") || strings.HasPrefix(locale, "fr") {
-			dec = ","
-		}
-		out += dec + parts[1]
+	out := sign + intPart
+	if hasFrac {
+		out += dec + frac
 	}
 	return out
 }
@@ -46,15 +50,21 @@ func FormatPercent(locale string, v float64, decimals int) string {
 	return FormatNumber(locale, v*100, decimals) + "%"
 }
 
-// FormatDuration formats a duration as localized minute/second units.
+// FormatDuration formats d as whole minutes and seconds, truncating any fraction of a second: "1分35秒" for ja and zh, "1m 35s" for every other language. A negative d is written with a leading minus sign.
 func FormatDuration(locale string, d time.Duration) string {
-	sec := int(d / time.Second)
+	sign := ""
+	sec := int64(d / time.Second)
+	if sec < 0 {
+		sign, sec = "-", -sec
+	}
 	m := sec / 60
 	sec %= 60
-	if strings.HasPrefix(locale, "ja") || strings.HasPrefix(locale, "zh") {
-		return fmt.Sprintf("%d分%d秒", m, sec)
+	lang, _, _ := strings.Cut(strings.ReplaceAll(locale, "_", "-"), "-")
+	switch strings.ToLower(lang) {
+	case "ja", "zh":
+		return fmt.Sprintf("%s%d分%d秒", sign, m, sec)
 	}
-	return fmt.Sprintf("%dm %ds", m, sec)
+	return fmt.Sprintf("%s%dm %ds", sign, m, sec)
 }
 
 // LanguageName returns a language's self display name for common locale tags.
