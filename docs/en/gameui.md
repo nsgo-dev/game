@@ -301,3 +301,7 @@ Games can implement `CustomWidget` and place it in `gameui.Custom` to take part 
 ## Accessibility semantics
 
 `AccessibleNode` provides stable roles, names, descriptions, values, checked and selected state, and hidden markers for future canvas-to-screen-reader mappings. `RequiresName` flags a visible control other than a label or a group that has no name.
+
+## Right-to-left layout
+
+`gameui` does not mirror its containers, anchors, bars or focus order for right-to-left locales yet (#1426). A custom control can follow the locale itself: `l10n.MirrorX` mirrors an x position inside its container and `l10n.ReadingOrder` gives the visual order of a row of items (see [l10n](l10n.md#rtl-visual-ordering-and-layout-mirroring)).

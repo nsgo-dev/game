@@ -301,3 +301,7 @@ screen, err := gameui.BuildScreen(doc, gameui.ScreenBuildOptions{
 ## 无障碍语义
 
 `AccessibleNode` 提供稳定的角色、名称、描述、值、勾选与选中状态以及隐藏标记，供未来将画布映射到屏幕阅读器使用。`RequiresName` 标出除标签和分组外、没有名称的可见控件。
+
+## 从右到左布局
+
+`gameui` 目前还不会为从右到左的语言镜像容器、锚点、进度条和焦点顺序（#1426）。自定义控件可以自行跟随语言：`l10n.MirrorX` 在容器内镜像 x 坐标，`l10n.ReadingOrder` 给出一行条目的视觉顺序（参见 [l10n](l10n.md#rtl-视觉排序与布局镜像)）。

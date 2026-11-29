@@ -5,12 +5,17 @@ import (
 	"testing"
 )
 
-func TestMirrorRectAndReadingOrder(t *testing.T) {
-	if got := MirrorRect(100, 10, 20); got != 70 {
-		t.Fatalf("MirrorRect=%v", got)
-	}
+func TestReadingOrder(t *testing.T) {
 	if got := ReadingOrder(3, true); !slices.Equal(got, []int{2, 1, 0}) {
-		t.Fatalf("order=%v", got)
+		t.Fatalf("RTL order = %v", got)
+	}
+	if got := ReadingOrder(3, false); !slices.Equal(got, []int{0, 1, 2}) {
+		t.Fatalf("LTR order = %v", got)
+	}
+	for _, n := range []int{0, -1} {
+		if got := ReadingOrder(n, true); got != nil {
+			t.Fatalf("ReadingOrder(%d) = %v, want nil", n, got)
+		}
 	}
 }
 

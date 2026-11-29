@@ -657,13 +657,11 @@ func resolvePairedBrackets(rs []rune, types []bidiClass, embedClass, oppositeCla
 	}
 }
 
-// MirrorRect mirrors a rectangle within a container width for RTL layout.
-// Coordinates are in the same units as the caller's layout system.
-func MirrorRect(containerWidth, x, width float32) float32 { return containerWidth - x - width }
-
-// ReadingOrder returns indices in visual reading order. RTL reverses the order
-// while preserving each item's identity.
+// ReadingOrder returns the indices 0 to count-1 in visual reading order, reversed when rtl is true, for laying out or focusing a row of items; mirror each item's position with MirrorX. It returns nil when count is not positive.
 func ReadingOrder(count int, rtl bool) []int {
+	if count <= 0 {
+		return nil
+	}
 	out := make([]int, count)
 	for i := range out {
 		if rtl {
