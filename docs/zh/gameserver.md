@@ -368,3 +368,5 @@ claims, err := v.Verify(tok) // claims.Subject 是账号 ID
 ## 实时检查与 pprof
 
 只在经过认证的管理监听器上挂载 `gameserver.NewInspector(authorize)`；回调为 nil 时所有请求都以 401 拒绝，处理器只响应 `GET`。它在 `/admin/v1/runtime` 提供即时 JSON 运行时视图（`goroutines`、`heapBytes`、`heapInUse`、`numGC`、`gcPauseTotalNs`），并在 `/admin/v1/pprof/<name>` 下提供 `runtime/pprof` 中按名称登记的任意 profile，例如 `goroutine`、`heap` 或 `mutex`。profile 默认是 `go tool pprof` 读取的 protobuf 格式，加 `?debug=1` 则返回文本。它不会注册到 `http.DefaultServeMux`；除非主动挂载，否则面向玩家的监听器没有 profiling 端点。认证回调由应用负责，运行时不应持有对局锁。对局、房间与 peer 的详细信息仍由应用作为扩展点提供。
+
+`pkg/online/inspect` 是同一契约的独立版本，供不使用 `gameserver` 的服务器使用：只读的管理处理器，提供比赛、房间、对等端和运行时快照，必须配置 `Authorize` 回调，只有 `EnablePprof` 为 true 时才挂载 pprof 路由。

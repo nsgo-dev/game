@@ -1353,9 +1353,8 @@
           "type": "string"
         },
         "digest": {
-          "description": "Digest is the lowercase SHA-256 digest of the copied and rendered source files, using the game library file-list algorithm.",
-          "type": "string",
-          "pattern": "^[0-9a-f]{64}$"
+          "description": "Digest is the SHA-256 digest of the copied source files, using the library listing algorithm.",
+          "type": "string"
         },
         "path": {
           "description": "Path is the template's name, such as cards2d, when Kind is template.",
@@ -1828,6 +1827,10 @@
         },
         "resizable": {
           "description": "Resizable says whether the user may resize the window; nil defaults to true.",
+          "type": "boolean"
+        },
+        "fullscreen": {
+          "description": "Fullscreen says whether the app requests fullscreen at startup; nil leaves the platform default unchanged.",
           "type": "boolean"
         },
         "appearance": {

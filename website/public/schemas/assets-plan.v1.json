@@ -87,19 +87,20 @@
           "type": "string"
         },
         "status": {
-          "type": "string",
-          "enum": ["planned", "placeholder", "generating", "picked", "imported"]
+          "type": "string"
         },
         "generator": {
           "type": "string"
         },
         "maxRetries": {
           "type": "integer",
-          "minimum": 0
+          "minimum": -9223372036854776000,
+          "maximum": 9223372036854776000
         },
         "reuse": {
           "type": "integer",
-          "minimum": 0
+          "minimum": -9223372036854776000,
+          "maximum": 9223372036854776000
         },
         "fallbackReason": {
           "type": "string"
