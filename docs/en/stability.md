@@ -6,7 +6,7 @@ Every package of the module is either stable or experimental. The status says ho
 
 **Stable** packages change only in ways an app can plan for:
 
-- From v1.0.0, a stable package keeps its exported API compatible within a major version, as [Semantic Versioning](https://semver.org/spec/v2.0.0.html) and Go's own [compatibility promise](https://go.dev/doc/go1compat) describe: no identifier is removed or renamed, no signature changes, and documented behavior holds. Adding methods, fields, functions and types is compatible.
+- From v1.0.0, a stable package keeps its exported API compatible within a major version, as [Semantic Versioning](https://semver.org/spec/v2.0.0.html) and Go's own [compatibility promise](https://go.dev/doc/go1compat) describe: no identifier is removed or renamed, no signature changes, and documented behavior holds. Adding methods, fields, functions and types is compatible when it does not change an existing interface's method set. Adding a method to an exported interface is a breaking change because existing implementations may no longer compile.
 - Before v1.0.0, where Semantic Versioning allows any change, a stable package breaks its API only in a minor release (v0.x.0, never a patch release), and only after deprecating what it removes or changes for at least one minor release, as [Deprecation](#deprecation) describes.
 - A stable package imports no experimental package of this module, so a change to an experimental package never breaks it.
 
