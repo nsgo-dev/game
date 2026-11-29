@@ -2,12 +2,18 @@ package l10n
 
 import (
 	"bytes"
+	"os"
 	"testing"
 )
 
 func FuzzParseYAML(f *testing.F) {
 	f.Add([]byte("version: 1\nlocale: en\nstrings:\n  hello: Hello\n"))
 	f.Add([]byte(""))
+	seed, err := os.ReadFile("testdata/en.yaml")
+	if err != nil {
+		f.Fatal(err)
+	}
+	f.Add(seed)
 	f.Fuzz(func(t *testing.T, b []byte) {
 		cat, err := ParseYAML(b)
 		if err != nil {
