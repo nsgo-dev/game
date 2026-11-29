@@ -145,6 +145,9 @@ func TestAgentSpendInvalidCostAndDisabledCap(t *testing.T) {
 		t.Fatalf("usage=%+v", got)
 	}
 	ed.RecordAgentSpend(99, 99, 99, math.NaN())
+	if got := ed.AgentUsage(); got.InputTokens != 110 || got.CachedInputTokens != 105 || got.OutputTokens != 104 || got.EstimatedCostUSD != 0.75 {
+		t.Fatalf("a NaN cost changed the cost total or dropped the tokens: %+v", got)
+	}
 	if ed.AgentSpendCapReached() {
 		t.Fatal("disabled weekly cap reported reached")
 	}
