@@ -21,6 +21,7 @@ func (s EntitySpawn) Validate(registered map[string]bool) error {
 
 type invalidEntitySpawn string
 
-func (e invalidEntitySpawn) Error() string      { return "netplay: invalid entity spawn: " + string(e) }
+func (e invalidEntitySpawn) Error() string { return "netplay: invalid entity spawn: " + string(e) }
+
 // ErrInvalidEntitySpawn returns an error describing an invalid spawn request.
 func ErrInvalidEntitySpawn(reason string) error { return invalidEntitySpawn(reason) }
