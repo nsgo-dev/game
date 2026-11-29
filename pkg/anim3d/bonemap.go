@@ -90,17 +90,30 @@ func decodeBoneMap(data []byte) (BoneMap, error) {
 	return m, m.Validate()
 }
 
-// GuessBoneMap proposes a humanoid map from common suffixes and reports missing targets.
+// GuessBoneMap proposes a humanoid map from bone names such as Mixamo's ("mixamorig:LeftHand") or side-suffixed ones ("hand_l", "Hand.R"), and reports the profile's roles it could not map, sorted. A role is mapped only to a bone on the same side, a bone whose name equals the role is preferred to one that merely contains it, and otherwise the first matching name wins.
 func GuessBoneMap(names []string) (BoneMap, []string) {
 	m := BoneMap{Type: "boneMap", Version: 1, Profile: "humanoid", Bones: map[string]string{}}
+	parsed := make([]boneName, len(names))
+	for i, n := range names {
+		parsed[i] = parseBoneName(n)
+	}
 	for _, role := range HumanoidBones {
-		for _, n := range names {
-			norm := strings.ToLower(strings.NewReplacer(":", "", "_", "", "-", "", " ", "").Replace(n))
-			want := strings.ToLower(role)
-			if strings.Contains(norm, want) || strings.Contains(norm, strings.ToLower(strings.TrimPrefix(role, "Left"))) && strings.Contains(strings.ToLower(role), "left") {
-				m.Bones[role] = n
+		want := parseBoneName(role)
+		match := -1
+		for i, b := range parsed {
+			if b.side != want.side || !strings.Contains(b.base, want.base) {
+				continue
+			}
+			if b.base == want.base {
+				match = i
 				break
 			}
+			if match < 0 {
+				match = i
+			}
+		}
+		if match >= 0 {
+			m.Bones[role] = names[match]
 		}
 	}
 	var missing []string
@@ -111,4 +124,45 @@ func GuessBoneMap(names []string) (BoneMap, []string) {
 	}
 	sort.Strings(missing)
 	return m, missing
+}
+
+// boneName is a bone or role name reduced for matching: its side ("left", "right" or "") and the rest, lower case without a namespace or separators.
+type boneName struct {
+	side, base string
+}
+
+// parseBoneName splits name into its side and base: "mixamorig:LeftUpLeg" is left "upleg", "hand_r" and "Hand.R" are right "hand", and "Spine1" is "spine1" with no side.
+func parseBoneName(name string) boneName {
+	if i := strings.LastIndexByte(name, ':'); i >= 0 {
+		name = name[i+1:]
+	}
+	n := strings.ToLower(name)
+	var b boneName
+	for _, sep := range []string{"_", ".", "-", " "} {
+		switch {
+		case strings.HasSuffix(n, sep+"l"):
+			b.side, n = "left", strings.TrimSuffix(n, sep+"l")
+		case strings.HasSuffix(n, sep+"r"):
+			b.side, n = "right", strings.TrimSuffix(n, sep+"r")
+		case strings.HasPrefix(n, "l"+sep):
+			b.side, n = "left", strings.TrimPrefix(n, "l"+sep)
+		case strings.HasPrefix(n, "r"+sep):
+			b.side, n = "right", strings.TrimPrefix(n, "r"+sep)
+		}
+		if b.side != "" {
+			break
+		}
+	}
+	n = strings.NewReplacer("_", "", "-", "", " ", "", ".", "").Replace(n)
+	if b.side == "" {
+		for _, side := range []string{"left", "right"} {
+			if strings.HasPrefix(n, side) || strings.HasSuffix(n, side) {
+				b.side = side
+				n = strings.TrimSuffix(strings.TrimPrefix(n, side), side)
+				break
+			}
+		}
+	}
+	b.base = n
+	return b
 }
