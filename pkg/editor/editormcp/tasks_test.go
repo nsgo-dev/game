@@ -76,7 +76,7 @@ func newSlimesEditor(t *testing.T) *editor.Editor {
 	if err := ed.SetComponentRegistry(reg); err != nil {
 		t.Fatalf("SetComponentRegistry: %v", err)
 	}
-	t.Cleanup(func() { _ = ed.Close() })
+	t.Cleanup(func() { ed.RunHeadless(func() { _ = ed.Close() }) })
 	ed.AgentTaskRunner = holdTaskUntilCanceled
 	return ed
 }
@@ -783,7 +783,16 @@ func TestMCPTasksSubmitRunsDefaultRunnerAndAdvancesQueue(t *testing.T) {
 	})
 
 	s := editormcp.New(ed, editormcp.Options{})
-	t.Cleanup(func() { _ = s.Close() })
+	// The runner's completion callbacks run on the editor's headless drain goroutine, so every direct editor call here, closing the server (which unsubscribes from Editor.notify) included, goes through RunHeadless to serialize with them.
+	t.Cleanup(func() { ed.RunHeadless(func() { _ = s.Close() }) })
+	taskState := func(id string) editor.TaskState {
+		var state editor.TaskState
+		ed.RunHeadless(func() {
+			cur, _ := ed.Task(id)
+			state = cur.State
+		})
+		return state
+	}
 	cs := connect(t, s, nil)
 
 	res1 := call(t, cs, editormcp.ToolTasksSubmit, map[string]any{
@@ -813,21 +822,23 @@ func TestMCPTasksSubmitRunsDefaultRunnerAndAdvancesQueue(t *testing.T) {
 	close(releaseFirst)
 	deadline := time.After(3 * time.Second)
 	for {
-		cur, _ := ed.Task(t1.ID)
-		if cur.State == editor.TaskReadyToReview {
+		state := taskState(t1.ID)
+		if state == editor.TaskReadyToReview {
 			break
 		}
 		select {
 		case <-deadline:
-			t.Fatalf("t1 did not reach ready_to_review, state=%s", cur.State)
+			t.Fatalf("t1 did not reach ready_to_review, state=%s", state)
 		default:
 			time.Sleep(5 * time.Millisecond)
 		}
 	}
 
 	// The person keeps t1 -> starts t2 automatically through the default runner.
-	if err := ed.KeepTask(t1.ID); err != nil {
-		t.Fatalf("person KeepTask: %v", err)
+	var keepErr error
+	ed.RunHeadless(func() { keepErr = ed.KeepTask(t1.ID) })
+	if keepErr != nil {
+		t.Fatalf("person KeepTask: %v", keepErr)
 	}
 	select {
 	case got := <-started:
@@ -839,13 +850,13 @@ func TestMCPTasksSubmitRunsDefaultRunnerAndAdvancesQueue(t *testing.T) {
 	}
 	deadline = time.After(3 * time.Second)
 	for {
-		cur, _ := ed.Task(t2.ID)
-		if cur.State == editor.TaskReadyToReview {
+		state := taskState(t2.ID)
+		if state == editor.TaskReadyToReview {
 			break
 		}
 		select {
 		case <-deadline:
-			t.Fatalf("t2 did not reach ready_to_review, state=%s", cur.State)
+			t.Fatalf("t2 did not reach ready_to_review, state=%s", state)
 		default:
 			time.Sleep(5 * time.Millisecond)
 		}
