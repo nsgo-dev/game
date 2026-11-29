@@ -105,6 +105,10 @@ proof, err := prover.Sign("weekly-sprint", claims.Subject, result.TimeMillis)
 
 证明的形式是 `v1.<密钥 id>.<unix 秒>.<签名>`，即对排行榜、账号、分数和时间的 Ed25519 签名。服务拒绝缺少证明的成绩（`ErrProofRequired`），拒绝由不在 `serverKeys` 里的密钥签发、针对其他排行榜、账号或分数、或签发时间在未来的证明（`ErrInvalidProof`），也拒绝超过 `proofTTL` 的证明，以及在每日或每周排行榜上于当前周期开始之前签发的证明（`ErrProofExpired`），所以重置之前签发的成绩不会计入重置之后的周期。`Options.Leeway` 容许机器之间的时钟偏差。证明里写明了账号，所以玩家无法提交别人的证明。
 
+## 操作符、元数据与月度周期
+
+排行榜可以声明 `operator: best|set|increment|decrement`、`metadataMaxBytes` 和 `reset: monthly`。`best` 是默认值，保留更好的分数。`set` 替换分数，`increment` 加上提交的分数（不能为负），`decrement` 减去它；结果超出 `MaxSafeScore` 时返回 `score_out_of_range`。这三个操作符都要求 `validation: signed`，否则客户端可以提交任意变化；配置会拒绝未知的操作符。提交可以带一个子分数和一个 JSON 元数据对象，它们与分数一起替换条目中的值：在 best 榜上，分数相同时子分数较高者胜出；元数据大小受 `metadataMaxBytes` 限制（0 到 4096，为零时为 4096）。服务器证明签署的是榜单、账号和分数，不包括子分数和元数据。月度榜在每个 UTC 日历月的第一天重新开始，周期命名为 `YYYY-MM`。不含这些字段的配置含义不变。
+
 ## HTTP
 
 `Service.Handler` 以 JSON 提供服务。除 `GET /v1/openapi.yaml` 外，每个请求都在 `Authorization: Bearer <token>` 里携带玩家的账号令牌；处理器用 `Options.Tokens` 离线校验，只接受签给配置中受众的令牌（见[令牌受众](accounts.md#令牌受众)），所以玩家发给游戏服务器的令牌无法替玩家提交成绩；`New` 拒绝其他受众的校验器，也拒绝接受其密钥集中游戏服务器受众的校验器，配置也不能写 `accounts`（账号服务自身的受众）。令牌的主体就是提交成绩的账号，所以玩家只能提交自己的成绩。完整的机器可读契约以 [OpenAPI 3.1 描述文件](https://game.nsgo.dev/schemas/leaderboard-selfhost-openapi.v1.yaml) 发布，也通过 `GET /v1/openapi.yaml` 在线提供。
@@ -112,13 +116,13 @@ proof, err := prover.Sign("weekly-sprint", claims.Subject, result.TimeMillis)
 | 请求 | 响应 |
 | --- | --- |
 | `GET /v1/openapi.yaml` | YAML 格式的 OpenAPI 3.1 描述（无需认证） |
-| `GET /v1/boards` | `{"boards": [{"name", "order", "reset", "validation", "current", "previous"}]}` |
-| `POST /v1/boards/{board}/scores` `{"score", "proof"}` | `{"period", "entry", "total", "improved"}` |
+| `GET /v1/boards` | `{"boards": [{"name", "order", "operator", "metadataMaxBytes", "reset", "validation", "current", "previous"}]}` |
+| `POST /v1/boards/{board}/scores` `{"score", "subscore", "metadata", "proof"}` | `{"period", "entry", "total", "improved"}` |
 | `GET /v1/boards/{board}/top?period=&offset=&limit=` | 一页条目；缺省 `limit` 为 25 |
 | `GET /v1/boards/{board}/around?period=&radius=` | 令牌所属账号附近的一页条目；缺省 `radius` 为 5 |
 | `POST /v1/boards/{board}/friends?period=` `{"accounts": [id]}` | 这些账号的一页条目 |
 
-一页是 `{"board", "period", "total", "entries"}`，周期是 `{"id", "start", "end"}`（总榜没有 `start` 和 `end`），条目是 `{"rank", "account", "score", "achieved"}`。错误是 `{"error": code}`：`invalid_token` 401；`proof_required`、`invalid_proof` 和 `proof_expired` 403；`unknown_board`、`unknown_period` 和 `not_ranked` 404；`bad_request`、`invalid_account` 和 `score_out_of_range` 400；`request_too_large` 413；`unavailable` 503；`internal` 500。
+一页是 `{"board", "period", "total", "entries"}`，周期是 `{"id", "start", "end"}`（总榜没有 `start` 和 `end`），条目是 `{"rank", "account", "score", "subscore", "metadata", "achieved"}`。错误是 `{"error": code}`：`invalid_token` 401；`proof_required`、`invalid_proof` 和 `proof_expired` 403；`unknown_board`、`unknown_period` 和 `not_ranked` 404；`bad_request`、`invalid_account`、`invalid_metadata` 和 `score_out_of_range` 400；`request_too_large` 413；`unavailable` 503；`internal` 500。
 
 条目里是账号 ID；要显示名字的游戏到自己的玩家资料里查找。对 `allowedOrigins` 中的 origin，处理器会应答 CORS 预检请求并允许 `Authorization` 和 `Content-Type`；其他 origin 不会收到 CORS 响应头。处理器要放在 TLS 和限流器之后。
 
@@ -132,6 +136,10 @@ proof, err := prover.Sign("weekly-sprint", claims.Subject, result.TimeMillis)
 
 `New` 读取这些文件。它截掉崩溃时写了一半的最后一行，把大多是已被超越的成绩的文件改写为每个账号一行，并删除比排行榜保留的周期更早的周期；重置发生时也会随即删除。写入失败时会撤回已写的部分，所以文件里不会留下已告知客户端丢失的成绩。`New` 只删除它能归位的周期：从配置里移除的排行榜的成绩，以及在排行榜修改 `reset` 或 `weekStart` 之前保存的周期，都留在磁盘上，不再提供，并记录一条警告。比当前周期更晚的周期（开机时时钟落后的机器会看到这种情况）会保留下来，等时钟走到它时再提供。`FileStoreOptions.Sync` 让每次写入都刷到磁盘，适用于可能断电的机器。自己实现的 `Store` 需要提供 `Load`、`Save` 和 `Drop`。
 
+## SQL 持久化
+
+`selfhost/sqlitestore.Open` 打开纯 Go 的 SQLite 数据库，`selfhost/pgstore.Open` 打开 Postgres；把任一存储传给 `selfhost.New` 即可。两者都会创建 `leaderboard_records` 表（每个榜单、周期和账号一行，含分数、达成时间、子分数和元数据），并在 `leaderboard_schema` 中记录其版本（2）；版本 1 的数据库会加上子分数和元数据两列，原有行读作子分数 0、没有元数据；更新的版本会被拒绝。每次写入都是一个事务：在 best 榜上保留更好的分数，其次是更高的子分数，因此重试和并发写入不会用较差成绩覆盖最佳成绩；在 set、increment 或 decrement 榜上保存服务计算出的结果。服务仍在内存中排名，所以一个榜单只能由一个进程提供服务。SQLite 使用单写连接和 WAL 模式；Postgres 在迁移和每条记录的写入时获取事务级 advisory lock。
+
 ## leaderboardd
 
 ```sh
@@ -140,7 +148,7 @@ leaderboardd genkey -key server.pem
 leaderboardd serve  -config leaderboards.yaml -keyset keys.yaml -data scores -addr :8081
 ```
 
-`init` 写出一份只有一个总榜 `high-score` 且不含 `allowedOrigins` 的配置供修改；如果网页构建需要从其他 origin 调用该服务，请在 `serve` 之前把游戏页面的 origin 加入 `leaderboards.yaml` 的 `allowedOrigins`。`genkey` 写出一个游戏服务器签名密钥，并打印要粘贴进配置的 `serverKeys` 条目。`serve` 用账号服务的密钥集文件（由 `accountsd genkey` 写出）校验玩家令牌，只接受配置中 `audience` 的令牌，如果它等于密钥集的受众（即游戏服务器的受众）就拒绝启动，把成绩保存在 `-data` 下，收到 SIGINT 或 SIGTERM 时停止。`-sync` 在确认每条成绩之前先把它刷到磁盘，适用于可能断电的机器。
+`init` 写出一份只有一个总榜 `high-score` 且不含 `allowedOrigins` 的配置供修改；如果网页构建需要从其他 origin 调用该服务，请在 `serve` 之前把游戏页面的 origin 加入 `leaderboards.yaml` 的 `allowedOrigins`。`genkey` 写出一个游戏服务器签名密钥，并打印要粘贴进配置的 `serverKeys` 条目。`serve` 用账号服务的密钥集文件（由 `accountsd genkey` 写出）校验玩家令牌，只接受配置中 `audience` 的令牌，如果它等于密钥集的受众（即游戏服务器的受众）就拒绝启动，把成绩保存在 `-data` 下，收到 SIGINT 或 SIGTERM 时停止。`-sync` 在确认每条成绩之前先把它刷到磁盘，适用于可能断电的机器。也可以不用 `-data`，改用 `-sqlite <file>` 把成绩保存在 SQLite 数据库中，或用 `-postgres <dsn>`（或 `LEADERBOARD_POSTGRES_DSN`）保存在 Postgres 中；三者同时给出多个时 `serve` 会拒绝。
 
 ## 锦标赛生命周期核心
 

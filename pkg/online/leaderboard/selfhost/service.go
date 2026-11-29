@@ -306,7 +306,7 @@ func (s *Service) rotate(ctx context.Context, b *board, cur Period) {
 	}
 }
 
-// Submit records a score. The score counts in the board's current period and replaces the account's best there only when it is better; an equal or worse score leaves the entry as it was and reports Improved false.
+// Submit records a score in the board's current period, applying the board's operator. On a best board the score replaces the account's entry only when it is better, or equal with a higher subscore; otherwise the entry stays as it was and Improved is false. On a set, increment or decrement board the submission always replaces the entry with the operator's result.
 func (s *Service) Submit(ctx context.Context, sub Submission) (Result, error) {
 	b := s.boards[sub.Board]
 	if b == nil {

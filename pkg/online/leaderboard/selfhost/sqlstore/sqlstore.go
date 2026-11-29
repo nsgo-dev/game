@@ -4,6 +4,7 @@ package sqlstore
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"sort"
@@ -12,7 +13,8 @@ import (
 	"github.com/nsgo-dev/game/pkg/online/leaderboard/selfhost"
 )
 
-const SchemaVersion = 1
+// SchemaVersion is the version of the leaderboard schema New migrates a database to. Version 2 adds each record's subscore and metadata.
+const SchemaVersion = 2
 
 // Dialect is what differs between the SQL databases a Store supports: the name, the column type of blobs, whether placeholders are numbered ($1) rather than ?, and the statements, if any, that lock the migration and one record in a transaction.
 type Dialect struct {
@@ -21,14 +23,17 @@ type Dialect struct {
 	MigrateLock, LockRecord string
 }
 
+// SQLite is the dialect of SQLite databases.
 var SQLite = Dialect{Name: "sqlite", Blob: "BLOB"}
+
+// Postgres is the dialect of Postgres databases.
 var Postgres = Dialect{Name: "postgres", Blob: "BIGINT", Numbered: true, MigrateLock: `SELECT pg_advisory_xact_lock(16801680)`, LockRecord: `SELECT pg_advisory_xact_lock(16801680, hashtext(?))`}
 
-// Store is a selfhost.Store in an SQL database: one row per board, period and account, with the account's best score.
+// Store is a selfhost.Store in an SQL database: one row per board, period and account, with the account's score, subscore and metadata.
 type Store struct {
 	db     *sql.DB
 	d      Dialect
-	orders map[string]selfhost.Order
+	boards map[string]selfhost.Board
 }
 
 var _ selfhost.Store = (*Store)(nil)
@@ -38,7 +43,7 @@ func New(ctx context.Context, db *sql.DB, d Dialect) (*Store, error) {
 	if db == nil || d.Name == "" || d.Blob == "" {
 		return nil, errors.New("leaderboard sqlstore: need database and dialect")
 	}
-	s := &Store{db: db, d: d, orders: map[string]selfhost.Order{}}
+	s := &Store{db: db, d: d, boards: map[string]selfhost.Board{}}
 	if err := s.migrate(ctx); err != nil {
 		return nil, err
 	}
@@ -51,10 +56,10 @@ func (s *Store) DB() *sql.DB { return s.db }
 // Close closes the store's database.
 func (s *Store) Close() error { return s.db.Close() }
 
-// Configure tells the store each board's order, so Save keeps the lowest score of an ascending board and the highest of any other.
+// Configure tells the store each board's order and operator. On a best board Save keeps the better score, the lowest of an ascending board and the highest of any other, with a higher subscore breaking a tie; on a set, increment or decrement board Save stores the record the service computed.
 func (s *Store) Configure(boards []selfhost.Board) {
 	for _, b := range boards {
-		s.orders[b.Name] = b.Order
+		s.boards[b.Name] = b
 	}
 }
 func (s *Store) q(q string) string {
@@ -85,46 +90,63 @@ func (s *Store) migrate(ctx context.Context) error {
 			return fmt.Errorf("leaderboard sqlstore: migrate: %w", err)
 		}
 	}
-	stmts := []string{`CREATE TABLE IF NOT EXISTS leaderboard_schema (version INTEGER NOT NULL)`, `CREATE TABLE IF NOT EXISTS leaderboard_records (board TEXT NOT NULL, period TEXT NOT NULL, account TEXT NOT NULL, score BIGINT NOT NULL, achieved BIGINT NOT NULL, PRIMARY KEY(board,period,account))`, `CREATE INDEX IF NOT EXISTS leaderboard_order ON leaderboard_records(board,period,score,achieved,account)`}
-	for _, st := range stmts {
-		if _, err = tx.ExecContext(ctx, st); err != nil {
-			return fmt.Errorf("leaderboard sqlstore: migrate: %w", err)
-		}
+	if _, err = tx.ExecContext(ctx, `CREATE TABLE IF NOT EXISTS leaderboard_schema (version INTEGER NOT NULL)`); err != nil {
+		return fmt.Errorf("leaderboard sqlstore: migrate: %w", err)
 	}
 	var v int
 	err = tx.QueryRowContext(ctx, `SELECT version FROM leaderboard_schema`).Scan(&v)
-	if errors.Is(err, sql.ErrNoRows) {
-		_, err = tx.ExecContext(ctx, s.q(`INSERT INTO leaderboard_schema(version) VALUES (?)`), SchemaVersion)
-	} else if err == nil && v > SchemaVersion {
+	fresh := errors.Is(err, sql.ErrNoRows)
+	if err != nil && !fresh {
+		return fmt.Errorf("leaderboard sqlstore: migrate: %w", err)
+	}
+	if v > SchemaVersion {
 		return fmt.Errorf("leaderboard sqlstore: schema version %d is newer than %d", v, SchemaVersion)
 	}
-	if err != nil {
-		return fmt.Errorf("leaderboard sqlstore: migrate: %w", err)
+	var stmts []string
+	if fresh {
+		stmts = []string{`CREATE TABLE IF NOT EXISTS leaderboard_records (board TEXT NOT NULL, period TEXT NOT NULL, account TEXT NOT NULL, score BIGINT NOT NULL, achieved BIGINT NOT NULL, subscore BIGINT NOT NULL DEFAULT 0, metadata TEXT NOT NULL DEFAULT '', PRIMARY KEY(board,period,account))`, `CREATE INDEX IF NOT EXISTS leaderboard_order ON leaderboard_records(board,period,score,achieved,account)`, s.q(`INSERT INTO leaderboard_schema(version) VALUES (?)`)}
+	} else if v < 2 {
+		// Version 1 rows have no subscore or metadata; they read as zero and none.
+		stmts = []string{`ALTER TABLE leaderboard_records ADD COLUMN subscore BIGINT NOT NULL DEFAULT 0`, `ALTER TABLE leaderboard_records ADD COLUMN metadata TEXT NOT NULL DEFAULT ''`, s.q(`UPDATE leaderboard_schema SET version=?`)}
+	}
+	for i, st := range stmts {
+		if i == len(stmts)-1 {
+			_, err = tx.ExecContext(ctx, st, SchemaVersion)
+		} else {
+			_, err = tx.ExecContext(ctx, st)
+		}
+		if err != nil {
+			return fmt.Errorf("leaderboard sqlstore: migrate: %w", err)
+		}
 	}
 	return tx.Commit()
 }
 
 // Load calls fn with every stored record, ordered by board, period and account, stopping at fn's first error.
 func (s *Store) Load(ctx context.Context, fn func(selfhost.Record) error) error {
-	rows, err := s.db.QueryContext(ctx, `SELECT board,period,account,score,achieved FROM leaderboard_records ORDER BY board,period,account`)
+	rows, err := s.db.QueryContext(ctx, `SELECT board,period,account,score,achieved,subscore,metadata FROM leaderboard_records ORDER BY board,period,account`)
 	if err != nil {
 		return fmt.Errorf("leaderboard sqlstore: load: %w", err)
 	}
 	defer rows.Close()
 	for rows.Next() {
-		var b, p, a string
-		var score, ns int64
-		if err := rows.Scan(&b, &p, &a, &score, &ns); err != nil {
+		var b, p, a, meta string
+		var score, ns, sub int64
+		if err := rows.Scan(&b, &p, &a, &score, &ns, &sub, &meta); err != nil {
 			return fmt.Errorf("leaderboard sqlstore: load: %w", err)
 		}
-		if err := fn(selfhost.Record{Board: b, Period: p, Account: a, Score: score, Achieved: time.Unix(0, ns).UTC()}); err != nil {
+		rec := selfhost.Record{Board: b, Period: p, Account: a, Score: score, Subscore: sub, Achieved: time.Unix(0, ns).UTC()}
+		if meta != "" {
+			rec.Metadata = json.RawMessage(meta)
+		}
+		if err := fn(rec); err != nil {
 			return err
 		}
 	}
 	return rows.Err()
 }
 
-// Save stores rec unless the account already has a better score on the board in that period.
+// Save stores rec. On a best board it leaves the stored record when the account already has a better score in that period, or an equal score with an equal or higher subscore, so concurrent writers keep the best; on any other board it replaces the record.
 func (s *Store) Save(ctx context.Context, rec selfhost.Record) error {
 	if err := ctx.Err(); err != nil {
 		return err
@@ -140,25 +162,35 @@ func (s *Store) Save(ctx context.Context, rec selfhost.Record) error {
 			return fmt.Errorf("leaderboard sqlstore: save: %w", err)
 		}
 	}
-	var oldScore, oldAch int64
-	err = tx.QueryRowContext(ctx, s.q(`SELECT score,achieved FROM leaderboard_records WHERE board=? AND period=? AND account=?`), rec.Board, rec.Period, rec.Account).Scan(&oldScore, &oldAch)
+	var oldScore, oldSub int64
+	err = tx.QueryRowContext(ctx, s.q(`SELECT score,subscore FROM leaderboard_records WHERE board=? AND period=? AND account=?`), rec.Board, rec.Period, rec.Account).Scan(&oldScore, &oldSub)
 	if err == nil {
-		order := s.orders[rec.Board]
-		better := rec.Score > oldScore
-		if order == selfhost.Ascending {
-			better = rec.Score < oldScore
-		}
-		if !better {
+		if !s.replaces(rec, oldScore, oldSub) {
 			return tx.Commit()
 		}
-		_, err = tx.ExecContext(ctx, s.q(`UPDATE leaderboard_records SET score=?,achieved=? WHERE board=? AND period=? AND account=?`), rec.Score, rec.Achieved.UnixNano(), rec.Board, rec.Period, rec.Account)
+		_, err = tx.ExecContext(ctx, s.q(`UPDATE leaderboard_records SET score=?,achieved=?,subscore=?,metadata=? WHERE board=? AND period=? AND account=?`), rec.Score, rec.Achieved.UnixNano(), rec.Subscore, string(rec.Metadata), rec.Board, rec.Period, rec.Account)
 	} else if errors.Is(err, sql.ErrNoRows) {
-		_, err = tx.ExecContext(ctx, s.q(`INSERT INTO leaderboard_records(board,period,account,score,achieved) VALUES (?,?,?,?,?)`), rec.Board, rec.Period, rec.Account, rec.Score, rec.Achieved.UnixNano())
+		_, err = tx.ExecContext(ctx, s.q(`INSERT INTO leaderboard_records(board,period,account,score,achieved,subscore,metadata) VALUES (?,?,?,?,?,?,?)`), rec.Board, rec.Period, rec.Account, rec.Score, rec.Achieved.UnixNano(), rec.Subscore, string(rec.Metadata))
 	}
 	if err != nil {
 		return fmt.Errorf("leaderboard sqlstore: save: %w", err)
 	}
 	return tx.Commit()
+}
+
+// replaces reports whether rec should replace a stored record with oldScore and oldSub.
+func (s *Store) replaces(rec selfhost.Record, oldScore, oldSub int64) bool {
+	b := s.boards[rec.Board]
+	if b.Operator != "" && b.Operator != selfhost.OperatorBest {
+		return true
+	}
+	if rec.Score != oldScore {
+		if b.Order == selfhost.Ascending {
+			return rec.Score < oldScore
+		}
+		return rec.Score > oldScore
+	}
+	return rec.Subscore > oldSub
 }
 
 // Drop deletes every record of board in period.

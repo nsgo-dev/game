@@ -105,6 +105,10 @@ proof, err := prover.Sign("weekly-sprint", claims.Subject, result.TimeMillis)
 
 A proof is `v1.<key id>.<unix seconds>.<signature>`, an Ed25519 signature over the board, account, score and time. The service refuses a missing proof (`ErrProofRequired`), one signed by a key not in `serverKeys`, for another board, account or score, or issued in the future (`ErrInvalidProof`), and one older than `proofTTL` or, on a daily or weekly board, issued before the current period began (`ErrProofExpired`), so a score signed before a reset does not count after it. `Options.Leeway` allows for clock skew between the machines. Because a proof names the account, a player cannot submit someone else's.
 
+## Operators, metadata and monthly periods
+
+A board may declare `operator: best|set|increment|decrement`, `metadataMaxBytes` and `reset: monthly`. `best` is the default and keeps the better score. `set` replaces the score, `increment` adds the submitted score, which must not be negative, and `decrement` subtracts it; a result beyond `MaxSafeScore` is `score_out_of_range`. These three operators require `validation: signed`, because a client could otherwise submit any change, and the configuration refuses an unknown operator. A submission may carry a subscore and a JSON metadata object, which replace the entry's together with its score: on a best board a higher subscore wins a tie in score, and the metadata is limited to `metadataMaxBytes` (0 to 4096, 4096 when zero). A server proof signs the board, account and score, not the subscore or the metadata. A monthly board starts over on the first day of each UTC calendar month and names its periods `YYYY-MM`. A configuration without these fields means what it meant before.
+
 ## HTTP
 
 `Service.Handler` serves the service as JSON. Every request except `GET /v1/openapi.yaml` carries the player's account token as `Authorization: Bearer <token>`; the handler verifies it offline with `Options.Tokens` and accepts only a token for the configuration's audience (see [Token audiences](accounts.md#token-audiences)), so the token a player sends a game server cannot submit scores for them; `New` refuses a verifier for another audience or for the game servers' audience of its key set, and the configuration cannot name `accounts`, the account service's own audience. The token's subject is the account a score is submitted for, so a player can only submit their own scores. The full machine-readable contract is published as an [OpenAPI 3.1 description](https://game.nsgo.dev/schemas/leaderboard-selfhost-openapi.v1.yaml) and served live at `GET /v1/openapi.yaml`.
@@ -112,13 +116,13 @@ A proof is `v1.<key id>.<unix seconds>.<signature>`, an Ed25519 signature over t
 | Request | Response |
 | --- | --- |
 | `GET /v1/openapi.yaml` | the OpenAPI 3.1 description in YAML (unauthenticated) |
-| `GET /v1/boards` | `{"boards": [{"name", "order", "reset", "validation", "current", "previous"}]}` |
-| `POST /v1/boards/{board}/scores` `{"score", "proof"}` | `{"period", "entry", "total", "improved"}` |
+| `GET /v1/boards` | `{"boards": [{"name", "order", "operator", "metadataMaxBytes", "reset", "validation", "current", "previous"}]}` |
+| `POST /v1/boards/{board}/scores` `{"score", "subscore", "metadata", "proof"}` | `{"period", "entry", "total", "improved"}` |
 | `GET /v1/boards/{board}/top?period=&offset=&limit=` | a page; `limit` 25 when absent |
 | `GET /v1/boards/{board}/around?period=&radius=` | a page around the token's account; `radius` 5 when absent |
 | `POST /v1/boards/{board}/friends?period=` `{"accounts": [id]}` | a page of those accounts |
 
-A page is `{"board", "period", "total", "entries"}`, a period `{"id", "start", "end"}` (no `start` or `end` for an all-time board) and an entry `{"rank", "account", "score", "achieved"}`. Errors are `{"error": code}`: `invalid_token` 401; `proof_required`, `invalid_proof` and `proof_expired` 403; `unknown_board`, `unknown_period` and `not_ranked` 404; `bad_request`, `invalid_account` and `score_out_of_range` 400; `request_too_large` 413; `unavailable` 503; `internal` 500.
+A page is `{"board", "period", "total", "entries"}`, a period `{"id", "start", "end"}` (no `start` or `end` for an all-time board) and an entry `{"rank", "account", "score", "subscore", "metadata", "achieved"}`. Errors are `{"error": code}`: `invalid_token` 401; `proof_required`, `invalid_proof` and `proof_expired` 403; `unknown_board`, `unknown_period` and `not_ranked` 404; `bad_request`, `invalid_account`, `invalid_metadata` and `score_out_of_range` 400; `request_too_large` 413; `unavailable` 503; `internal` 500.
 
 Entries carry account IDs; a game that shows names looks them up in its own profiles. For `allowedOrigins` the handler answers CORS preflight requests and allows `Authorization` and `Content-Type`; other origins receive no CORS headers. Put the handler behind TLS and a rate limiter.
 
@@ -132,6 +136,10 @@ The service keeps its records in a `Store`. `NewMemoryStore` is for tests. `Open
 
 `New` loads the files. It cuts off a last line a crash left half written, rewrites a file whose lines are mostly superseded scores with one line per account, and deletes the periods that are older than the ones a board keeps; a reset deletes them as it happens. A failed write is taken back, so the file never holds a score the client was told was lost. `New` deletes only what it can place: scores of a board removed from the configuration, and of periods stored under a board's earlier `reset` or `weekStart`, stay on disk, are not served, and are logged as a warning. A period later than the current one, as a machine whose clock is behind at boot sees it, is kept and served once the clock reaches it. `FileStoreOptions.Sync` flushes every write to the disk, for a machine that may lose power. A `Store` of your own implements `Load`, `Save` and `Drop`.
 
+## SQL persistence
+
+`selfhost/sqlitestore.Open` opens a pure-Go SQLite database and `selfhost/pgstore.Open` opens Postgres; pass either store to `selfhost.New`. Both create the `leaderboard_records` table, one row per board, period and account with the score, achievement time, subscore and metadata, and record its version in `leaderboard_schema` (2); a version 1 database gains the subscore and metadata columns, its rows reading as subscore 0 and no metadata, and a newer version is refused. Each write is a transaction: on a best board it keeps the better score, then the higher subscore, so retries and concurrent writers cannot replace a best score with a worse one; on a set, increment or decrement board it stores the result the service computed. The service still ranks from memory, so only one process may serve a board. SQLite uses a single writer connection and WAL mode; Postgres takes transaction advisory locks for the migration and each record's write.
+
 ## leaderboardd
 
 ```sh
@@ -140,7 +148,7 @@ leaderboardd genkey -key server.pem
 leaderboardd serve  -config leaderboards.yaml -keyset keys.yaml -data scores -addr :8081
 ```
 
-`init` writes a configuration with one all-time `high-score` board and no `allowedOrigins` to edit; if a web build calls the service from another origin, add the game page's origin to `allowedOrigins` in `leaderboards.yaml` before `serve`. `genkey` writes a game server signing key and prints the `serverKeys` entry to paste into the configuration. `serve` verifies player tokens with the account service's key set file (`accountsd genkey` writes it), accepts only those for the configuration's `audience`, refuses to start when that is the key set's audience, which names the game's servers, keeps scores under `-data`, and stops on SIGINT or SIGTERM. `-sync` flushes every score to the disk before acknowledging it, for a machine that may lose power.
+`init` writes a configuration with one all-time `high-score` board and no `allowedOrigins` to edit; if a web build calls the service from another origin, add the game page's origin to `allowedOrigins` in `leaderboards.yaml` before `serve`. `genkey` writes a game server signing key and prints the `serverKeys` entry to paste into the configuration. `serve` verifies player tokens with the account service's key set file (`accountsd genkey` writes it), accepts only those for the configuration's `audience`, refuses to start when that is the key set's audience, which names the game's servers, keeps scores under `-data`, and stops on SIGINT or SIGTERM. `-sync` flushes every score to the disk before acknowledging it, for a machine that may lose power. In place of `-data`, `-sqlite <file>` keeps scores in an SQLite database and `-postgres <dsn>` (or `LEADERBOARD_POSTGRES_DSN`) in Postgres; `serve` refuses more than one of the three.
 
 ## Tournament lifecycle core
 
