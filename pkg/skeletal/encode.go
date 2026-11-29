@@ -184,6 +184,12 @@ func encodeAnimation(name string, anim *Animation) (rawAnimation, error) {
 			ra.Slots[slotName] = rst
 		}
 	}
+	if len(anim.Events) > 0 {
+		ra.Events = make([]rawEvent, len(anim.Events))
+		for i, ev := range anim.Events {
+			ra.Events[i] = rawEvent{Time: durationToSeconds(ev.Time), Name: ev.Name}
+		}
+	}
 	return ra, nil
 }
 
@@ -348,6 +354,12 @@ func (k rawRotateKeyframe) MarshalYAML() (any, error) {
 func (k rawAttachKeyframe) MarshalYAML() (any, error) {
 	type plain rawAttachKeyframe
 	return flowNode(plain(k))
+}
+
+// MarshalYAML writes an animation event as a one-line flow mapping.
+func (e rawEvent) MarshalYAML() (any, error) {
+	type plain rawEvent
+	return flowNode(plain(e))
 }
 
 // MarshalYAML writes an alpha keyframe as a one-line flow mapping.

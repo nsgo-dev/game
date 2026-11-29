@@ -50,3 +50,15 @@ func TestDeformMeshCheckedRejectsInvalidInputs(t *testing.T) {
 		t.Fatalf("missing bone returned %v", got)
 	}
 }
+
+func TestMeshAttachmentValidateRejectsNonFiniteVertices(t *testing.T) {
+	nan := float32(math.NaN())
+	for name, m := range map[string]MeshAttachment{
+		"vertex": {Vertices: []float32{nan, 0}, UVs: []float32{0, 0}, Weights: [][]MeshWeight{{{Bone: "root", Weight: 1}}}},
+		"uv":     {Vertices: []float32{0, 0}, UVs: []float32{0, float32(math.Inf(1))}, Weights: [][]MeshWeight{{{Bone: "root", Weight: 1}}}},
+	} {
+		if err := m.Validate(map[string]bool{"root": true}); err == nil {
+			t.Errorf("%s: accepted a non-finite value", name)
+		}
+	}
+}

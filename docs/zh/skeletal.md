@@ -76,6 +76,7 @@ import "github.com/nsgo-dev/game/pkg/skeletal"
 | `loop` | `bool` | `false` | 文件记录的默认循环标志。 |
 | `bones` | `map[string]BoneTimeline` | — | 每个骨骼的 `translate`、`rotate`、`scale` 轨道。 |
 | `slots` | `map[string]SlotTimeline` | — | 每个插槽的 `attachment` 和 `alpha` 轨道。 |
+| `events` | `[]Event` | — | `{time, name}` 事件标记，按时间递增排列，时间位于 `[0, duration]` 内，`name` 不能为空。 |
 
 骨骼轨道相对于绑定姿势生效：`translate`（`x`、`y`）和 `rotate`（`angle`）叠加到绑定姿势上，`scale`（`x`、`y`，省略时默认为 `1`）与绑定姿势相乘。旋转轨道始终沿跨越 `±π` 的最短角路径插值。
 
@@ -185,4 +186,4 @@ hero.Draw(d)
 
 `MeshAttachment` 与 `DeformMeshChecked` 提供经过验证的加权三角形数据和确定性的 CPU 线性蒙皮变形流程。`DeformMesh` 作为便捷封装，在输入无效时返回 `nil`。变形偏移必须为每个顶点提供一对 x/y 值，所有引用的骨骼都必须存在且变换为有限值。该独立辅助功能目前尚未把网格附件接入 `.skel.yaml`、`Skeleton.Draw`、编辑器或图集 UV 重映射。现有刚性附件保持不变。
 
-动画可以携带手工编写的 `AnimationEvent` 标记，在固定步长越过时间点时通过 `Skeleton.OnEvent` 发送一次。事件是确定性的，不改变现有动画播放行为。
+动画的 `events` 加载为 `Animation.Events` 中的 `AnimationEvent`。`Update` 会按时间顺序为本步播放经过的每个事件调用 `Skeleton.OnEvent(animation, name)`：时间为 `0` 的事件在 `Play` 后的第一步触发，循环动画每一遍触发一次（一个很长的步跨越多遍时每遍都会触发），单次动画在结束的那一步触发位于末尾的事件。交叉淡入时只有新进入的动画触发事件。

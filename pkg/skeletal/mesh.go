@@ -20,10 +20,15 @@ type MeshWeight struct {
 	Weight float32
 }
 
-// Validate reports an error unless the mesh has one UV per vertex, whole triangles indexing existing vertices, and for each vertex one to four finite, non-negative weights on bones in bones that sum to 1.
+// Validate reports an error unless the mesh has one UV per vertex, finite vertex and UV values, whole triangles indexing existing vertices, and for each vertex one to four finite, non-negative weights on bones in bones that sum to 1.
 func (m MeshAttachment) Validate(bones map[string]bool) error {
 	if len(m.Vertices)%2 != 0 || len(m.UVs) != len(m.Vertices) {
 		return fmt.Errorf("skeletal: mesh vertices and uvs must have equal x/y pairs")
+	}
+	for i := range m.Vertices {
+		if !finite(m.Vertices[i]) || !finite(m.UVs[i]) {
+			return fmt.Errorf("skeletal: mesh vertex or uv value %d is not finite", i)
+		}
 	}
 	if len(m.Triangles)%3 != 0 {
 		return fmt.Errorf("skeletal: mesh triangles must be groups of three")

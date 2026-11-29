@@ -103,9 +103,11 @@ const (
 	CurveBezier
 )
 
-// AnimationEvent marks a deterministic callback during an animation.
+// AnimationEvent marks a moment in an animation at which Skeleton.OnEvent is called, such as a footstep or a hit frame.
 type AnimationEvent struct {
+	// Time is when the event fires, from 0 to the animation's Duration.
 	Time time.Duration
+	// Name is passed to Skeleton.OnEvent; it must not be empty, and several events may share it.
 	Name string
 }
 
@@ -120,7 +122,8 @@ type Animation struct {
 	// Bones maps bone names to their transform timelines.
 	Bones map[string]BoneTimeline
 	// Slots maps slot names to their attachment and alpha timelines.
-	Slots  map[string]SlotTimeline
+	Slots map[string]SlotTimeline
+	// Events are the animation's event markers, in non-decreasing Time order.
 	Events []AnimationEvent
 
 	boneTimelines []indexedBoneTimeline
@@ -384,6 +387,18 @@ func (sd *SkeletonData) compile() error {
 		if anim == nil {
 			continue
 		}
+		for i, ev := range anim.Events {
+			at := loaderr.Path("animations", animName, "events", i)
+			if ev.Name == "" {
+				return loaderr.Errorf(loaderr.Join(at, "name"), `give the event a "name"`, "animation %q event %d has no name", animName, i)
+			}
+			if ev.Time < 0 || ev.Time > anim.Duration {
+				return loaderr.Errorf(loaderr.Join(at, "time"), "use an event time from 0 to the animation's duration", "animation %q event %q at %v is outside [0, %v]", animName, ev.Name, ev.Time, anim.Duration)
+			}
+			if i > 0 && ev.Time < anim.Events[i-1].Time {
+				return loaderr.Errorf(loaderr.Join(at, "time"), "list events in increasing time order", "animation %q event %q at %v precedes the previous event at %v", animName, ev.Name, ev.Time, anim.Events[i-1].Time)
+			}
+		}
 		anim.boneTimelines = anim.boneTimelines[:0]
 		for _, boneName := range slices.Sorted(maps.Keys(anim.Bones)) {
 			bi, ok := sd.boneIndex[boneName]
@@ -471,6 +486,12 @@ type rawAnimation struct {
 	Loop     bool                       `yaml:"loop,omitempty"`
 	Bones    sortedMap[rawBoneTimeline] `yaml:"bones,omitempty"`
 	Slots    sortedMap[rawSlotTimeline] `yaml:"slots,omitempty"`
+	Events   []rawEvent                 `yaml:"events,omitempty"`
+}
+
+type rawEvent struct {
+	Time float64 `yaml:"time"`
+	Name string  `yaml:"name"`
 }
 
 type rawBoneTimeline struct {
@@ -637,6 +658,17 @@ func decodeAnimation(name string, ra rawAnimation) (*Animation, error) {
 				}
 			}
 			anim.Slots[slotName] = st
+		}
+	}
+
+	if len(ra.Events) > 0 {
+		anim.Events = make([]AnimationEvent, len(ra.Events))
+		for i, re := range ra.Events {
+			t, err := decodeTime(re.Time, i, anim.Events, func(e AnimationEvent) time.Duration { return e.Time })
+			if err != nil {
+				return nil, loaderr.Errorf(loaderr.Path("animations", name, "events", i, "time"), "give events times of 0 or more seconds, in increasing order", "%w", err)
+			}
+			anim.Events[i] = AnimationEvent{Time: t, Name: re.Name}
 		}
 	}
 

@@ -111,9 +111,11 @@ func (s *Skeleton) Update(dt time.Duration) {
 		return
 	}
 	if dt > 0 {
-		oldTime := s.current.elapsed
+		track, from, wasDone := s.current, s.current.elapsed, s.current.done
 		s.current.advance(dt)
-		s.fireEvents(oldTime, s.current.elapsed)
+		if !wasDone {
+			s.fireEvents(track, from, dt)
+		}
 		if s.blending {
 			if !s.outgoingSnapshot {
 				s.outgoing.advance(dt)
@@ -376,13 +378,32 @@ func lerpAngle(from, to, t float32) float32 {
 	return float32(math.Remainder(float64(from+shortestAngleDelta(from, to)*t), 2*math.Pi))
 }
 
-func (s *Skeleton) fireEvents(prev, cur time.Duration) {
-	if s.OnEvent == nil || s.current.anim == nil {
+// fireEvents calls OnEvent for every event of track's animation in the playback interval [from, from+dt): an event at time 0 fires on the first step, a looping animation fires its events once per pass, including passes that wrap past the end within one step, and a non-looping one also fires the events at its end on the step that reaches it. Events fire in time order. It stops when OnEvent switches the skeleton to another animation.
+func (s *Skeleton) fireEvents(track trackState, from, dt time.Duration) {
+	a := track.anim
+	if s.OnEvent == nil || a == nil || len(a.Events) == 0 || a.Duration <= 0 {
 		return
 	}
-	for _, ev := range s.current.anim.Events {
-		if ev.Time > prev && ev.Time <= cur {
-			s.OnEvent(s.current.anim.Name, ev.Name)
+	end := from + dt
+	if !track.loop {
+		for _, ev := range a.Events {
+			if ev.Time >= from && (ev.Time < end || end >= a.Duration) {
+				s.OnEvent(a.Name, ev.Name)
+				if s.current.anim != a {
+					return
+				}
+			}
+		}
+		return
+	}
+	for base := time.Duration(0); base < end; base += a.Duration {
+		for _, ev := range a.Events {
+			if t := base + ev.Time; t >= from && t < end {
+				s.OnEvent(a.Name, ev.Name)
+				if s.current.anim != a {
+					return
+				}
+			}
 		}
 	}
 }

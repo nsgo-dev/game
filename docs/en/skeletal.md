@@ -76,6 +76,7 @@ When the active skin does not define an entry for a slot, the skeleton falls bac
 | `loop` | `bool` | `false` | File-level default looping preference. |
 | `bones` | `map[string]BoneTimeline` | — | Per-bone `translate`, `rotate`, and `scale` tracks. |
 | `slots` | `map[string]SlotTimeline` | — | Per-slot `attachment` and `alpha` tracks. |
+| `events` | `[]Event` | — | `{time, name}` markers in increasing time order, each within `[0, duration]` with a non-empty `name`. |
 
 Bone timelines apply relative to the bone's bind pose: `translate` (`x`, `y`) and `rotate` (`angle`) add to the bind pose, while `scale` (`x`, `y`, each defaulting to `1`) multiplies it. Rotation tracks interpolate along the shortest arc across `±π`.
 
@@ -185,4 +186,4 @@ hero.Draw(d)
 
 `MeshAttachment` and `DeformMeshChecked` provide validated weighted triangle data and deterministic CPU linear-blend deformation for mesh workflows. `DeformMesh` remains a convenience wrapper that returns `nil` for invalid input. Deform offsets contain one x/y pair per vertex, and every referenced bone must be present with finite transforms. This standalone helper does not yet add mesh attachments to `.skel.yaml`, `Skeleton.Draw`, the editor, or atlas UV remapping. Existing rigid attachments remain unchanged.
 
-Animations can carry hand-authored `AnimationEvent` markers, delivered once per crossed fixed-step timestamp through `Skeleton.OnEvent`. Events are deterministic and preserve existing animation playback behavior.
+An animation's `events` load into `Animation.Events` as `AnimationEvent` values. `Update` calls `Skeleton.OnEvent(animation, name)` for every event the step plays past, in time order: an event at `0` fires on the first step after `Play`, a looping animation fires its events once per pass (several passes in one long step fire each pass), and a one-shot animation fires the events at its end on the step that finishes it. Only the incoming animation of a crossfade fires events.
