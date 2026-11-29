@@ -18,7 +18,7 @@ func TestJoinAfterTickClosedReturnsNotFound(t *testing.T) {
 		if closed := rs.Tick(); !slices.Equal(closed, []uint64{room.ID()}) {
 			t.Fatalf("closed = %v, want [%d]", closed, room.ID())
 		}
-		if _, err := rs.join(room, netplay.PeerID(1)); !errors.Is(err, ErrRoomNotFound) {
+		if _, err := rs.join(room, netplay.PeerID(1), "", nil, false); !errors.Is(err, ErrRoomNotFound) {
 			t.Fatalf("join on closed room = %v, want ErrRoomNotFound", err)
 		}
 		if got := room.Members(); len(got) != 0 {
@@ -39,7 +39,7 @@ func TestJoinAfterTickClosedReturnsNotFound(t *testing.T) {
 		if closed := rs.Tick(); !slices.Equal(closed, []uint64{room.ID()}) {
 			t.Fatalf("closed = %v, want [%d]", closed, room.ID())
 		}
-		if _, err := rs.join(room, netplay.PeerID(1)); !errors.Is(err, ErrRoomNotFound) {
+		if _, err := rs.join(room, netplay.PeerID(1), "", nil, false); !errors.Is(err, ErrRoomNotFound) {
 			t.Fatalf("join on ended+closed room = %v, want ErrRoomNotFound", err)
 		}
 	})

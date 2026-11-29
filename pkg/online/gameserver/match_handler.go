@@ -11,9 +11,13 @@ import (
 type LeaveReason uint8
 
 const (
+	// LeaveQuit is a departure the peer asked for, and the reason Leave reports.
 	LeaveQuit LeaveReason = iota
+	// LeaveDropped is a connection lost without a goodbye.
 	LeaveDropped
+	// LeaveKicked is a removal by the server or the match.
 	LeaveKicked
+	// LeaveReplaced is a peer superseded by a new connection for the same player.
 	LeaveReplaced
 )
 
@@ -43,17 +47,21 @@ type MatchHandler interface {
 	Terminate(grace time.Duration)
 }
 
-// Signal invokes a room handler's external signal and returns its reply.
+// Signal invokes a room handler's external signal with a copy of data on the calling goroutine and returns its reply. A room without a handler is ErrRoomEnded, and a ctx that has already ended returns its error without calling the handler.
 func (r *Room) Signal(ctx context.Context, data []byte) ([]byte, error) {
-	if r == nil || r.handler == nil {
+	if r == nil {
 		return nil, ErrRoomEnded
 	}
-	select {
-	case <-ctx.Done():
-		return nil, ctx.Err()
-	default:
+	r.mu.Lock()
+	h := r.handler
+	r.mu.Unlock()
+	if h == nil {
+		return nil, ErrRoomEnded
 	}
-	return r.handler.Signal(append([]byte(nil), data...))
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	return h.Signal(append([]byte(nil), data...))
 }
 
 // SetHandler attaches the lifecycle handler. It should be called before joins.

@@ -138,7 +138,7 @@ func (rs *Rooms) Reserve(id uint64, account string, ttl time.Duration) (Reservat
 	return Reservation{Room: id, Account: account, Expires: now.Add(ttl)}, nil
 }
 
-// Claim converts a live reservation into a connected room member.
+// Claim converts a live reservation into a connected room member, passing res.Account to the match handler's JoinAttempt. The reservation is consumed in the same locked step that admits the peer, so no other join can take the seat in between; a claim that fails for any other reason, such as a handler refusal or a busy server, keeps the reservation until it expires. A reservation that does not exist or has expired is ErrRoomFull.
 func (rs *Rooms) Claim(res Reservation, peer netplay.PeerID) (Join, error) {
 	rs.mu.Lock()
 	r := rs.rooms[res.Room]
@@ -146,16 +146,10 @@ func (rs *Rooms) Claim(res Reservation, peer netplay.PeerID) (Join, error) {
 	if r == nil {
 		return Join{}, ErrRoomNotFound
 	}
-	now := rs.now()
-	r.mu.Lock()
-	exp, ok := r.reservations[res.Account]
-	if !ok || !now.Before(exp) {
-		r.mu.Unlock()
+	if res.Account == "" {
 		return Join{}, ErrRoomFull
 	}
-	delete(r.reservations, res.Account)
-	r.mu.Unlock()
-	return rs.join(r, peer)
+	return rs.join(r, peer, res.Account, nil, true)
 }
 
 // ID returns the room's manager-assigned ID.
@@ -389,7 +383,7 @@ func (rs *Rooms) JoinWithMeta(id uint64, peer netplay.PeerID, account string, me
 	if !ok {
 		return Join{}, ErrRoomNotFound
 	}
-	return rs.join(r, peer, account, meta)
+	return rs.join(r, peer, account, meta, false)
 }
 
 // JoinCode admits peer to the private room with code.
@@ -400,18 +394,11 @@ func (rs *Rooms) JoinCode(code string, peer netplay.PeerID) (Join, error) {
 	if !ok {
 		return Join{}, ErrRoomNotFound
 	}
-	return rs.join(r, peer, "", nil)
+	return rs.join(r, peer, "", nil, false)
 }
 
-func (rs *Rooms) join(r *Room, peer netplay.PeerID, details ...any) (Join, error) {
-	var account string
-	var meta []byte
-	if len(details) > 0 {
-		account, _ = details[0].(string)
-	}
-	if len(details) > 1 {
-		meta, _ = details[1].([]byte)
-	}
+// join admits peer to r. With claim set, account must hold a live reservation in r, which the admission consumes: its seat is the one the peer takes, so it does not count against capacity.
+func (rs *Rooms) join(r *Room, peer netplay.PeerID, account string, meta []byte, claim bool) (Join, error) {
 	if rs.beforeJoin != nil {
 		rs.beforeJoin(r)
 	}
@@ -447,12 +434,20 @@ func (rs *Rooms) join(r *Room, peer netplay.PeerID, details ...any) (Join, error
 			return Join{}, ErrServerBusy
 		}
 		now := rs.now()
-		for account, exp := range r.reservations {
+		for a, exp := range r.reservations {
 			if !now.Before(exp) {
-				delete(r.reservations, account)
+				delete(r.reservations, a)
 			}
 		}
-		if len(r.members)+len(r.reservations) >= r.capacity {
+		held := len(r.reservations)
+		if claim {
+			if _, ok := r.reservations[account]; !ok {
+				r.mu.Unlock()
+				return Join{}, ErrRoomFull
+			}
+			held--
+		}
+		if len(r.members)+held >= r.capacity {
 			r.mu.Unlock()
 			return Join{}, ErrRoomFull
 		}
@@ -469,6 +464,9 @@ func (rs *Rooms) join(r *Room, peer netplay.PeerID, details ...any) (Join, error
 		}
 		r.members[peer] = struct{}{}
 		r.order = append(r.order, peer)
+	}
+	if claim {
+		delete(r.reservations, account)
 	}
 	r.emptyAt = time.Time{}
 	state, epoch, tick := r.state, r.epoch, r.tick
