@@ -17,6 +17,7 @@ Status: implemented
 - Importing `a11y` from `sound`: rejected, `a11y` imports `input`, which imports `sound`, so it would be an import cycle; a callback also lets a game route sound captions through its own policy.
 - Debouncing on `time.Now`: rejected, it made the emitter depend on wall time, so a test or replay at a different speed would show different captions, and a paused game would still age the interval.
 - Leaving the cutscene caption to expire on the track's default duration: rejected, it either cuts a long line short or outlives a short one.
+- A second `a11y.CaptionBridge` taking primitive values, with `ShowSFXAt` for debounced sound captions and `SyncDialogue` for any dialogue presenter (#2089, merged alongside this change): removed before release. Its sound half duplicated `CaptionEmitter` on a clock of its own that the game had to advance, its dialogue half duplicated `cutscene.CaptionBridge`, nothing used it, and its guide sections told cutscene authors to call it from `OnDialogue` beside the documented `cutscene.CaptionBridge`. A `vn` or flow bridge, when it comes, follows `cutscene.CaptionBridge` in its own package.
 
 ## Consequences
 
