@@ -9,6 +9,7 @@ import (
 	"time"
 )
 
+// ErrNotFound is returned by Delete for a notification the account does not have.
 var ErrNotFound = errors.New("realtime: notification not found")
 
 // Notification is one message to an account: its ID (assigned by Notify), recipient, code, subject and sender, its JSON content, whether it is kept for History, and when it was created.
@@ -44,7 +45,7 @@ func (s *Store) SetOnline(account string, online bool) {
 	s.mu.Unlock()
 }
 
-// Notify assigns n the next ID and a creation time when it has none, keeps it when it is persistent, and sends it to the recipient's subscribers when the recipient is online, skipping a subscriber whose buffer is full. A notification without a recipient or code is refused.
+// Notify assigns n the next ID and a creation time when it has none, keeps it when it is persistent, and sends it to the recipient's subscribers when the recipient is online, skipping a subscriber whose buffer is full. A notification without a recipient or code, with a code or sender over 128 bytes, a subject over 256 bytes, or content over 1 MiB or not valid JSON is refused; Notify keeps its own copy of the content.
 func (s *Store) Notify(n Notification) (Notification, error) {
 	if s == nil || n.To == "" || n.Code == "" || len(n.Code) > 128 || len(n.Subject) > 256 || len(n.Sender) > 128 || len(n.Content) > 1<<20 || (len(n.Content) > 0 && !json.Valid(n.Content)) {
 		return Notification{}, errors.New("realtime: invalid notification")
