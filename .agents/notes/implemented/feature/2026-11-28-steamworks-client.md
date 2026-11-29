@@ -17,3 +17,5 @@ Keeping one native client in each consumer was rejected because SteamAPI initial
 ## Consequences
 
 Steam services can share lifecycle and callback delivery, while unsupported builds return `ErrUnavailable` and tests avoid native libraries. The client boundary does not define achievement or leaderboard schemas, which remain in their packages and can attach to this client.
+
+[Historical snapshot: Shared Steamworks client ownership](../../archived/architecture/2026-11-28-shared-steamworks-client.md)

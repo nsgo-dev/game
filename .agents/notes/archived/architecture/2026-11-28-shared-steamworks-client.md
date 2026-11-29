@@ -1,6 +1,7 @@
 # Agent Note: Shared Steamworks client ownership
 
 Status: implemented
+Archived: 2026-11-29
 
 ## Problem
 
