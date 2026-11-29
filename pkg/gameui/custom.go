@@ -70,6 +70,9 @@ func (c *Custom) draw(d *core.Drawing, t *Theme, st WidgetState) {
 	}
 }
 func (c *Custom) focusable() bool {
+	if c.Impl == nil {
+		return false
+	}
 	if f, ok := c.Impl.(customFocusable); ok {
 		return f.Focusable()
 	}
