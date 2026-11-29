@@ -314,6 +314,13 @@ func paramFor(canonical string, p schemaProp) (*Param, error) {
 	case KindInt, KindInt64, KindFloat:
 		param.Min = numberBound(p.schema, "minimum")
 		param.Max = numberBound(p.schema, "maximum")
+		if enums, ok := p.schema["enum"].([]any); ok {
+			for _, v := range enums {
+				if n, is := v.(float64); is {
+					param.NumberEnum = append(param.NumberEnum, n)
+				}
+			}
+		}
 	}
 	return param, nil
 }
@@ -506,6 +513,13 @@ func (p *Param) Validate(value any) (any, error) {
 }
 
 func (p *Param) checkRange(n float64) error {
+	if len(p.NumberEnum) > 0 && !slices.Contains(p.NumberEnum, n) {
+		allowed := make([]string, len(p.NumberEnum))
+		for i, v := range p.NumberEnum {
+			allowed[i] = trimFloat(v)
+		}
+		return fmt.Errorf("genparams: %s: %v is not one of %s", p.Key, trimFloat(n), strings.Join(allowed, ", "))
+	}
 	if p.Min != nil && n < *p.Min {
 		return fmt.Errorf("genparams: %s: %v is below the minimum %v", p.Key, n, trimFloat(*p.Min))
 	}

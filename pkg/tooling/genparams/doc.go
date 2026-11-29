@@ -72,6 +72,8 @@ type Param struct {
 	Kind ValueKind
 	// Enum lists the string values the schema allows, when it declares them.
 	Enum []string
+	// NumberEnum lists the numeric values the schema allows for an integer or number parameter, when it declares them (a duration of 5 or 10 seconds, for example).
+	NumberEnum []float64
 	// Min and Max bound numeric values the schema allows; nil leaves that side
 	// unbounded.
 	Min *float64

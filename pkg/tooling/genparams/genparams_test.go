@@ -205,3 +205,27 @@ func TestValidateTypes(t *testing.T) {
 		}
 	}
 }
+
+func TestEmitRefusesAValueOutsideANumericEnum(t *testing.T) {
+	m := mustMap(t, `{
+		"type": "object",
+		"properties": {
+			"duration": {"type": "integer", "enum": [5, 10]},
+			"num_images": {"type": "integer", "minimum": 1, "maximum": 4}
+		}
+	}`, nil)
+	out, err := m.Emit(map[string]any{genparams.KeyDuration: 10})
+	if err != nil {
+		t.Fatalf("Emit(duration 10): %v", err)
+	}
+	if out["duration"] != 10 {
+		t.Errorf("duration = %v, want 10", out["duration"])
+	}
+	_, err = m.Emit(map[string]any{genparams.KeyDuration: 7})
+	if err == nil || !strings.Contains(err.Error(), "duration") || !strings.Contains(err.Error(), "5, 10") {
+		t.Fatalf("Emit(duration 7) err = %v, want a refusal naming duration and 5, 10", err)
+	}
+	if _, err := m.Emit(map[string]any{genparams.KeyCount: 3}); err != nil {
+		t.Fatalf("a parameter without an enum is refused: %v", err)
+	}
+}
