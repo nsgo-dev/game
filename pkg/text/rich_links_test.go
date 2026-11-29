@@ -28,3 +28,14 @@ func TestParseRichLinksRejectsNestedLinks(t *testing.T) {
 		t.Fatalf("link = %+v, want ID ok and rendered offsets 17..18", got[0])
 	}
 }
+
+func TestParseRichLinksTreatsAnUnclosedBracketAsText(t *testing.T) {
+	src := "a [b [link=x]X[/link]"
+	got := ParseRichLinks(src)
+	if len(got) != 1 || got[0] != (RichLink{ID: "x", Start: 5, End: 6}) {
+		t.Fatalf("links = %+v, want x at 5..6", got)
+	}
+	if plain := []rune(ParseRich("a [b X").PlainText()); string(plain[5:6]) != "X" {
+		t.Fatalf("plain text %q does not have the link text at 5", string(plain))
+	}
+}

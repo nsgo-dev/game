@@ -44,13 +44,22 @@ func ParseRichLinks(src string) []RichLink {
 			i += 2
 			continue
 		}
-		close := strings.IndexByte(src[i+1:], ']')
+		// Like ParseRich, a tag ends at the first ']' before any newline or nested '['; otherwise the '[' is a literal character.
+		close := -1
+		for j := i + 1; j < len(src); j++ {
+			if src[j] == ']' {
+				close = j
+				break
+			}
+			if src[j] == '[' || src[j] == '\n' || src[j] == '\r' {
+				break
+			}
+		}
 		if close < 0 {
 			plainOffset++
 			i++
 			continue
 		}
-		close += i + 1
 		raw := src[i : close+1]
 		inner := strings.TrimSpace(src[i+1 : close])
 		if id, ok := parseRichLinkOpen(inner); ok {
