@@ -30,6 +30,24 @@ Ebitengine calls `Update` 60 times a second by default and `Draw` once per displ
 
 `ebiten.ActualTPS` and `ActualFPS` have no direct counterpart; the [gamedebug](gamedebug.md) overlay draws a frame-time graph, and `nsgo dev -fps` shows NSGo's monitor.
 
+`debug.FrameStats.FPS` provides the measured frame rate to code, while `Loop.Steps` and `Loop.Elapsed` expose fixed-step progress. Use these values for diagnostics rather than changing the simulation rate.
+
+## Shaders, blend modes and masks
+
+Kage shaders map to the `effects` package and `sprite.EffectShader`. Sprite blend behavior is configured with `sprite.Sprite.Blend`, and `sprite.Mask` provides a mask relationship for drawing. Canvas post-processing uses `postfx.Over` for a subtree or `postfx.OverScreen` for the whole surface. `postfx.Chain` remains the Kage path, while the current core bridge accepts WGSL.
+
+## Window and cursor
+
+`ebiten.SetFullscreen`, `SetWindowSize` and `SetTPS` map to `screen.Video` for window and fullscreen policy and to `Loop.Rate` or `Loop.DrawRate` for timing. Pointer capture maps to `input.Actions.LockPointer` and `CursorModeCaptured`; the input guide documents the platform limits.
+
+## Lifecycle and audio
+
+`Loop` pauses updates while the app is backgrounded. `sound.Mixer` follows the host lifecycle and keeps music and effects under the game's control when a menu or disconnect needs a pause. Wire game-owned pause state to the mixer when gameplay audio should stop as well. `sound.Effect` handles short sounds, and `sound.Music` supports intro and loop sections. Streaming and generated audio remain tracked by their open audio issues.
+
+## Offscreen drawing and text
+
+Use `postfx.View` or a canvas subtree for offscreen image effects. `pkg/text` provides text layout and drawing for the role covered by Ebitengine's `text/v2`; native NSGo text remains appropriate for HUD and menus.
+
 ## Drawing
 
 An Ebitengine `Draw` receives the screen image; a canvas `Draw` receives a `*core.Drawing` and the view's size in points. A sprite sheet becomes a `sprite.Atlas` loaded from a TexturePacker or Aseprite export, or written by hand, and `SubImage` rectangles become its named frames and animations. Where you set `GeoM` translate, rotate and scale, set the fields on a `sprite.Sprite`; a `sprite.Batch` draws many sprites from one atlas in `Z` order. See [sprite](sprite.md).
@@ -67,6 +85,7 @@ Ebitengine asks about devices directly (`ebiten.IsKeyPressed`, `inpututil.IsMous
 | `ebiten.IsKeyPressed(ebiten.KeySpace)` | `actions.Bind("jump", input.Key("space"))`, then `actions.Pressed("jump")` |
 | `ebiten.IsMouseButtonPressed(ebiten.MouseButtonLeft)` | `actions.Bind("fire", input.MouseButton(core.MouseButtonLeft))`, then `actions.Pressed("fire")` |
 | `ebiten.IsStandardGamepadButtonPressed` | `input.GamepadButton(gamepad.ButtonSouth)` in `actions.Bind`, with `actions.WatchGamepads(cx)` |
+| `ebiten.IsKeyPressed` and `inpututil.IsKeyJustPressed` | `input.Key` or `input.KeyCode`, then `actions.Pressed` or `actions.JustPressed` |
 | `inpututil.IsMouseButtonJustPressed` | `actions.JustPressed` |
 | `inpututil.IsMouseButtonJustReleased` | `actions.JustReleased` |
 | Checking touch positions against a button's rectangle | `input.TouchRegion(rect)`, or `input.TouchControls` with a YAML `TouchLayout` |

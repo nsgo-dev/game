@@ -28,6 +28,24 @@ Ebitengine 默认每秒调用 60 次 `Update`，每个显示帧调用一次 `Dra
 
 `ebiten.ActualTPS` 和 `ActualFPS` 没有直接对应物；[gamedebug](gamedebug.md) 叠加层会绘制帧时间曲线，`nsgo dev -fps` 会显示 NSGo 的性能监视器。
 
+代码可以使用 `debug.FrameStats.FPS` 读取实测帧率，使用 `Loop.Steps` 和 `Loop.Elapsed` 读取固定步进进度。诊断时使用这些值，不要用它们改变模拟频率。
+
+## 着色器、混合模式和遮罩
+
+Kage 着色器对应 `effects` 包和 `sprite.EffectShader`。精灵的混合行为通过 `sprite.Sprite.Blend` 设置，`sprite.Mask` 提供绘制时的遮罩关系。画布后处理可以用 `postfx.Over` 作用于子树，或用 `postfx.OverScreen` 作用于整个表面。`postfx.Chain` 仍是 Kage 路径，当前 core 桥接层接受 WGSL。
+
+## 窗口和光标
+
+`ebiten.SetFullscreen`、`SetWindowSize` 和 `SetTPS` 分别对应 `screen.Video` 的窗口与全屏策略，以及 `Loop.Rate` 或 `Loop.DrawRate` 的计时设置。指针捕获对应 `input.Actions.LockPointer` 和 `CursorModeCaptured`，平台限制见输入指南。
+
+## 生命周期和音频
+
+应用进入后台时，`Loop` 会暂停更新。`sound.Mixer` 跟随宿主生命周期，而菜单或断线时是否停止游戏音频仍由游戏控制。需要一起暂停游戏音频时，把游戏的暂停状态连接到 mixer。短音效使用 `sound.Effect`，音乐使用支持前奏和循环段的 `sound.Music`。流式和生成音频仍由对应的开放 issue 跟踪。
+
+## 离屏绘制和文本
+
+离屏图像效果可以使用 `postfx.View` 或画布子树。`pkg/text` 提供对应 Ebitengine `text/v2` 的文本布局和绘制能力，HUD 和菜单仍适合使用原生 NSGo 文本。
+
 ## 绘制
 
 Ebitengine 的 `Draw` 收到的是屏幕图像；画布的 `Draw` 收到的是 `*core.Drawing` 和以点为单位的视图尺寸。精灵表变成从 TexturePacker 或 Aseprite 导出文件加载、或手写的 `sprite.Atlas`，`SubImage` 矩形变成其中命名的帧和动画。原来设置 `GeoM` 平移、旋转、缩放的地方，改为设置 `sprite.Sprite` 的字段；`sprite.Batch` 按 `Z` 顺序绘制同一图集中的大量精灵。见 [sprite](sprite.md)。
@@ -65,6 +83,7 @@ Ebitengine 直接查询设备（`ebiten.IsKeyPressed`、`inpututil.IsMouseButton
 | `ebiten.IsKeyPressed(ebiten.KeySpace)` | `actions.Bind("jump", input.Key("space"))`，然后 `actions.Pressed("jump")` |
 | `ebiten.IsMouseButtonPressed(ebiten.MouseButtonLeft)` | `actions.Bind("fire", input.MouseButton(core.MouseButtonLeft))`，然后 `actions.Pressed("fire")` |
 | `ebiten.IsStandardGamepadButtonPressed` | 在 `actions.Bind` 中使用 `input.GamepadButton(gamepad.ButtonSouth)`，并调用 `actions.WatchGamepads(cx)` |
+| `ebiten.IsKeyPressed`、`inpututil.IsKeyJustPressed` | 使用 `input.Key` 或 `input.KeyCode`，再调用 `actions.Pressed` 或 `actions.JustPressed` |
 | `inpututil.IsMouseButtonJustPressed` | `actions.JustPressed` |
 | `inpututil.IsMouseButtonJustReleased` | `actions.JustReleased` |
 | 检查触控位置是否落在按钮矩形内 | `input.TouchRegion(rect)`，或使用 YAML `TouchLayout` 的 `input.TouchControls` |
