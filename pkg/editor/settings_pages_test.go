@@ -665,6 +665,8 @@ func TestSettingsExportAppleTeamIDCacheAndLifecycleReset(t *testing.T) {
 	if err := ed.AddExportPreset("ios"); err != nil {
 		t.Fatal(err)
 	}
+	// Opening the project and adding the preset start problem checks that read nsgo.yaml on another goroutine; Windows refuses to remove a file another handle has open, so let them finish before the test rewrites and removes it.
+	ed.WaitForProblems()
 
 	// Initial check caches missing team_id -> not ready.
 	if ready, _ := ed.ExportPresetReadiness("ios"); ready {
