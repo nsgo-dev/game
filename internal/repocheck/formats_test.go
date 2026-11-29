@@ -253,6 +253,9 @@ var formatVersions = map[string]string{
 	"world3d.TerrainFormatVersion":                  "world3d#terrain",
 	"worldmap.StateVersion":                         "worldmap#state",
 	"worldmap.Version":                              "worldmap",
+	"online/liveops.AdsVersion":                     "",
+	"project.AssetsPlanVersion":                     "",
+	"tags.Version":                                  "",
 
 	// Store schemas, versioned in the database rather than in a file.
 	"online/leaderboard/selfhost/sqlstore.SchemaVersion": "",
@@ -260,6 +263,9 @@ var formatVersions = map[string]string{
 
 // notFormatVersions are the version constants formatVersions maps to no entry, each with the reason.
 var notFormatVersions = map[string]string{
+	"online/liveops.AdsVersion":                     "in-memory advertising state, not a standalone file format",
+	"project.AssetsPlanVersion":                     "project asset planning data, documented with the project API",
+	"tags.Version":                                  "in-memory gameplay tag registry, not a standalone file format",
 	"mergegame.FormatVersion":                       "the version of the merge-game YAML format, documented with the package API",
 	"spawn.CurrentVersion":                          "the version of the spawn YAML format, documented with the package API",
 	"progression.FormatVersion":                     "the version of the progression YAML format, documented with the package API",
