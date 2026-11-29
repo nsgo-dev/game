@@ -1,27 +1,39 @@
 package gameui
 
-import "unicode/utf8"
+import (
+	"unicode"
+	"unicode/utf8"
+)
 
 // KeyboardKind hints at the native keyboard requested by a text field.
 type KeyboardKind uint8
 
 const (
+	// KeyboardText requests the platform's default text keyboard.
 	KeyboardText KeyboardKind = iota
+	// KeyboardNumber requests a numeric keypad.
 	KeyboardNumber
+	// KeyboardEmail requests a keyboard laid out for email addresses.
 	KeyboardEmail
+	// KeyboardURL requests a keyboard laid out for URLs.
 	KeyboardURL
+	// KeyboardASCII requests a keyboard limited to ASCII characters.
 	KeyboardASCII
 )
 
 // TextInputOptions describes portable validation before a native input bridge applies text.
 type TextInputOptions struct {
-	MaxLength     int
+	// MaxLength limits the text to this many runes; zero or less means no limit.
+	MaxLength int
+	// PrintableOnly removes control characters (Unicode category Cc, which includes C0, DEL and C1).
 	PrintableOnly bool
-	Secret        bool
-	Keyboard      KeyboardKind
+	// Secret asks the native field to hide the text, as for a password.
+	Secret bool
+	// Keyboard is the native keyboard hint.
+	Keyboard KeyboardKind
 }
 
-// NormalizeTextInput filters invalid UTF-8, optional control characters and a maximum rune length.
+// NormalizeTextInput replaces invalid UTF-8 with U+FFFD, removes control characters when PrintableOnly is set, and truncates the text to MaxLength runes.
 func NormalizeTextInput(text string, options TextInputOptions) string {
 	if !utf8.ValidString(text) {
 		text = string([]rune(text))
@@ -29,7 +41,7 @@ func NormalizeTextInput(text string, options TextInputOptions) string {
 	out := []rune(text)
 	write := 0
 	for _, r := range out {
-		if options.PrintableOnly && (r < 0x20 || r == 0x7f) {
+		if options.PrintableOnly && unicode.IsControl(r) {
 			continue
 		}
 		out[write] = r

@@ -11,3 +11,13 @@ func TestNormalizeTextInput(t *testing.T) {
 		t.Fatalf("got %q", got)
 	}
 }
+
+func TestNormalizeTextInputRemovesAllControlCharactersAndInvalidUTF8(t *testing.T) {
+	got := gameui.NormalizeTextInput("a\u0085b\x7fc\td\xffe", gameui.TextInputOptions{PrintableOnly: true})
+	if got != "abcd�e" {
+		t.Fatalf("got %q", got)
+	}
+	if got := gameui.NormalizeTextInput("a\tb", gameui.TextInputOptions{}); got != "a\tb" {
+		t.Fatalf("without PrintableOnly got %q", got)
+	}
+}
