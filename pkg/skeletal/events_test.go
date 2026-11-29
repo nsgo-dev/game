@@ -57,8 +57,8 @@ func TestAnimationEventsFireOncePerLoopInOrder(t *testing.T) {
 	if err := sk.Play("run", true); err != nil {
 		t.Fatal(err)
 	}
-	// Eight 50 ms steps cover two whole passes of the 400 ms loop.
-	for range 8 {
+	// Sixteen 50 ms steps cover two whole passes of the 400 ms loop.
+	for range 16 {
 		sk.Update(50 * time.Millisecond)
 	}
 	want := []string{"run:start", "run:step", "run:step", "run:start", "run:step", "run:step"}
@@ -95,7 +95,7 @@ func TestAnimationEventsRefused(t *testing.T) {
 		"no name":      {"[{time: 0.1}]", "has no name"},
 		"past the end": {"[{time: 0.5, name: late}]", "outside"},
 		"out of order": {"[{time: 0.2, name: a}, {time: 0.1, name: b}]", "precedes"},
-		"unknown key":  {"[{time: 0.1, name: a, at: 2}]", "field at not found"},
+		"unknown key":  {"[{time: 0.1, name: a, at: 2}]", `unknown field "at"`},
 	} {
 		t.Run(name, func(t *testing.T) {
 			rig := "version: 1\nbones:\n  - {name: root}\nanimations:\n  a:\n    duration: 0.4\n    events: " + tc.events + "\n"
