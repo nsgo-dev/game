@@ -7,7 +7,10 @@ import (
 	"time"
 )
 
+// ErrSessionExpired reports a device session that was idle for longer than SessionPolicy.IdleTTL or opened longer than SessionPolicy.AbsoluteTTL ago.
 var ErrSessionExpired = errors.New("accounts: session expired")
+
+// ErrSessionReuse reports a secret that is neither the session's current secret nor its previous one within the rotation overlap; the session is revoked as stolen.
 var ErrSessionReuse = errors.New("accounts: session secret reused")
 
 // SessionPolicy decides how long a device session lasts: it expires after IdleTTL without use and AbsoluteTTL after it opened (zero disables either), and when Rotate is set each refresh replaces its secret, the old secret staying valid for Overlap.
@@ -72,6 +75,10 @@ func (d *SessionDirectory) Open(s DeviceSession, secretHash string) {
 func (d *SessionDirectory) Check(id, secretHash string) (DeviceSession, error) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
+	return d.checkLocked(id, secretHash)
+}
+
+func (d *SessionDirectory) checkLocked(id, secretHash string) (DeviceSession, error) {
 	s, ok := d.sessions[id]
 	if !ok {
 		return DeviceSession{}, ErrInvalidCredentials
@@ -97,15 +104,15 @@ func (d *SessionDirectory) Check(id, secretHash string) (DeviceSession, error) {
 
 // Refresh checks session id as Check does and, when the policy rotates secrets, replaces its secret with newSecretHash, keeping the old one valid for the policy's Overlap.
 func (d *SessionDirectory) Refresh(id, secretHash, newSecretHash string) (DeviceSession, error) {
-	s, e := d.Check(id, secretHash)
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	s, e := d.checkLocked(id, secretHash)
 	if e != nil {
 		return DeviceSession{}, e
 	}
 	if !d.policy.Rotate {
 		return s, nil
 	}
-	d.mu.Lock()
-	defer d.mu.Unlock()
 	d.overlap[id] = oldSecret{hash: secretHash, until: d.clock().Add(d.policy.Overlap), generation: s.Generation}
 	s.Generation++
 	s.LastUsed = d.clock()
