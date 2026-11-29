@@ -107,7 +107,7 @@ func TestSealUpgradesUnsealedAndMigrationKeepsSealValid(t *testing.T) {
 		t.Fatal(err)
 	}
 	migrate := func(raw json.RawMessage) (json.RawMessage, error) { return json.RawMessage(`{"coins":6}`), nil }
-	s := NewFileStore(dir, sealOpts("acct-a"), WithVersion(2), WithMigration(1, migrate))
+	s := NewFileStore(dir, WithSeal(SealOptions{Key: func() ([]byte, error) { return []byte("test secret"), nil }, Bind: "acct-a", AcceptUnsealed: true}), WithVersion(2), WithMigration(1, migrate))
 	var out map[string]int
 	if err := s.Load("slot", &out); err != nil || out["coins"] != 6 {
 		t.Fatalf("migration load=%v %#v", err, out)
@@ -141,5 +141,38 @@ func TestSealOutputIsDeterministic(t *testing.T) {
 	b, _ := os.ReadFile(filepath.Join(dir2, "slot.json"))
 	if !bytes.Equal(a, b) {
 		t.Fatalf("sealed output differs:\n%s\n%s", a, b)
+	}
+}
+
+func TestSealRefusesStrippedSealUnlessUnsealedAccepted(t *testing.T) {
+	dir := t.TempDir()
+	s := NewFileStore(dir, sealOpts("acct-a"))
+	if err := s.Save("slot", map[string]int{"coins": 1}); err != nil {
+		t.Fatal(err)
+	}
+	p := filepath.Join(dir, "slot.json")
+	raw, err := os.ReadFile(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var env map[string]any
+	if err := json.Unmarshal(raw, &env); err != nil {
+		t.Fatal(err)
+	}
+	delete(env, "seal")
+	env["data"] = map[string]int{"coins": 999}
+	if raw, err = json.Marshal(env); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(p, raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var out map[string]int
+	if err := s.Load("slot", &out); !errors.Is(err, ErrTampered) || !errors.Is(err, ErrCorrupt) {
+		t.Fatalf("stripped seal Load err = %v, want ErrTampered", err)
+	}
+	upgrading := NewFileStore(dir, WithSeal(SealOptions{Key: func() ([]byte, error) { return []byte("test secret"), nil }, Bind: "acct-a", AcceptUnsealed: true}))
+	if err := upgrading.Load("slot", &out); err != nil || out["coins"] != 999 {
+		t.Fatalf("AcceptUnsealed Load = (%v, %v), want the unsealed copy", out, err)
 	}
 }

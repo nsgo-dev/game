@@ -39,12 +39,13 @@ var (
 	ErrTampered = errors.New("save: tampered data")
 )
 
+// normalizeStorageFull wraps err in ErrStorageFull when it reports a full storage: a *core.StorageFullError from core.Storage, or the file system's disk-full error (ENOSPC, or ERROR_DISK_FULL and ERROR_HANDLE_DISK_FULL on Windows) from a file write.
 func normalizeStorageFull(err error) error {
 	if err == nil || errors.Is(err, ErrStorageFull) {
 		return err
 	}
 	var full *core.StorageFullError
-	if errors.As(err, &full) {
+	if errors.As(err, &full) || isDiskFull(err) {
 		return fmt.Errorf("%w: %w", ErrStorageFull, err)
 	}
 	return err
@@ -54,20 +55,27 @@ func normalizeStorageFull(err error) error {
 type SealPolicy int
 
 const (
+	// SealRefuse refuses a copy whose seal does not match with an error matching ErrTampered and ErrCorrupt, so Load falls back to the backup. It is the default.
 	SealRefuse SealPolicy = iota
+	// SealReport loads a copy whose seal does not match and passes the mismatch to SealOptions.Report.
 	SealReport
 )
 
-// SealOptions configures an HMAC-SHA256 seal over each envelope. Key must
-// return a stable per-install secret, such as one kept by the platform keychain.
+// SealOptions configures an HMAC-SHA256 seal over each envelope's version, data and Bind.
 type SealOptions struct {
-	Key        func() ([]byte, error)
-	Bind       string
+	// Key returns the secret the seal is computed with: a stable per-install secret kept outside the save, such as in the platform keychain. An error or an empty key fails Save, and fails Load's check as a mismatch.
+	Key func() ([]byte, error)
+	// Bind is mixed into the seal, such as the player's account ID, so a save copied to another account does not match.
+	Bind string
+	// OnMismatch is what Load does with a copy whose seal does not match; SealRefuse when zero.
 	OnMismatch SealPolicy
-	Report     func(error)
+	// Report, when set, is called with every mismatch Load finds, whatever OnMismatch is.
+	Report func(error)
+	// AcceptUnsealed loads a copy that has no seal field, as a build from before sealing wrote it, instead of treating it as a mismatch; the next Save seals it. Removing the field is otherwise all an edit needs to pass, so turn it on only for the releases that upgrade unsealed saves.
+	AcceptUnsealed bool
 }
 
-// WithSeal enables tamper-evident envelopes.
+// WithSeal enables tamper-evident envelopes: Save adds a "seal" field to each envelope and Load checks it, as opts describes.
 func WithSeal(opts SealOptions) Option { return func(s *Store) { s.seal = opts } }
 
 // Migration converts a save's raw JSON data from one schema version to the next (v to v+1).
@@ -442,7 +450,7 @@ func decodeEnvelopeData(payload []byte, target int, migrations map[int]Migration
 		}
 		return err
 	}
-	if seal.Key != nil && env.Seal != "" {
+	if seal.Key != nil && (env.Seal != "" || !seal.AcceptUnsealed) {
 		if err := verifySeal(env, seal); err != nil {
 			if seal.Report != nil {
 				seal.Report(err)
@@ -595,7 +603,7 @@ func parseEnvelope(payload []byte) (envelope, error) {
 	return env, nil
 }
 
-// checkEnvelopeKeys refuses an envelope with a key other than "version", "header" and "data" or with a key given twice, which encoding/json would silently ignore or resolve to the last value (#546). A payload that is not a JSON object is left to json.Unmarshal, whose error gives the line.
+// checkEnvelopeKeys refuses an envelope with a key other than "version", "header", "data" and "seal" or with a key given twice, which encoding/json would silently ignore or resolve to the last value (#546). A payload that is not a JSON object is left to json.Unmarshal, whose error gives the line.
 func checkEnvelopeKeys(payload []byte) error {
 	dec := json.NewDecoder(bytes.NewReader(payload))
 	if tok, err := dec.Token(); err != nil || tok != json.Delim('{') {
