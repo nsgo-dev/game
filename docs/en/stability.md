@@ -61,6 +61,8 @@ The releases themselves, their tags, changelog sections and the NSGo version eac
 
 Paths are relative to `github.com/nsgo-dev`. The table is checked by a test in the module, so every package has exactly one row.
 
+Every package starts experimental. An experimental row means its exported API, documented behavior, and package-defined text formats may still change in a minor release. The row's guide is the place to find the current usage contract, while the release process in [Release Checklist](releasing.md) describes how changes are announced and verified.
+
 | Package | Status | Guide |
 | --- | --- | --- |
 | `game` | Stable | [Loop](loop.md) |
