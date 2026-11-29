@@ -199,7 +199,7 @@
       "additionalProperties": false
     },
     "CSGDoc": {
-      "description": "ObjectDoc is one entity or visual object placed on a layer. CSGDoc describes one constructive-solid-geometry node or primitive.",
+      "description": "CSGDoc describes one constructive-solid-geometry node or primitive.",
       "type": "object",
       "properties": {
         "op": {
@@ -851,31 +851,71 @@
           "type": "string"
         },
         "csg": {
-          "$ref": "#/definitions/CSGDoc"
+          "description": "CSG optionally makes this object a constructive-solid-geometry primitive, or a combiner of its CSG children.",
+          "allOf": [
+            {
+              "$ref": "#/definitions/CSGDoc"
+            }
+          ]
         },
         "sound": {
-          "$ref": "#/definitions/SoundEmitterDoc"
+          "description": "Sound optionally attaches a looping or one-shot sound emitter to this object.",
+          "allOf": [
+            {
+              "$ref": "#/definitions/SoundEmitterDoc"
+            }
+          ]
         },
         "soundZone": {
-          "$ref": "#/definitions/SoundZoneDoc"
+          "description": "SoundZone optionally makes this object's region switch the active audio bus while the listener is inside it.",
+          "allOf": [
+            {
+              "$ref": "#/definitions/SoundZoneDoc"
+            }
+          ]
         },
         "lightmap": {
-          "$ref": "#/definitions/LightmapDoc"
+          "description": "Lightmap optionally marks this object's static geometry for baked lightmap sampling.",
+          "allOf": [
+            {
+              "$ref": "#/definitions/LightmapDoc"
+            }
+          ]
         },
         "decal": {
-          "$ref": "#/definitions/DecalDoc"
+          "description": "Decal optionally projects a texture from this object onto nearby geometry.",
+          "allOf": [
+            {
+              "$ref": "#/definitions/DecalDoc"
+            }
+          ]
         },
         "particles3d": {
-          "$ref": "#/definitions/Particles3DRef"
+          "description": "Particles3D optionally attaches a 3D particle emitter resource to this object.",
+          "allOf": [
+            {
+              "$ref": "#/definitions/Particles3DRef"
+            }
+          ]
         },
         "label3d": {
-          "$ref": "#/definitions/Label3DDoc"
+          "description": "Label3D optionally draws world-space text at this object.",
+          "allOf": [
+            {
+              "$ref": "#/definitions/Label3DDoc"
+            }
+          ]
         },
         "sprite3d": {
-          "$ref": "#/definitions/Sprite3DDoc"
+          "description": "Sprite3D optionally draws a billboard sprite sheet at this object.",
+          "allOf": [
+            {
+              "$ref": "#/definitions/Sprite3DDoc"
+            }
+          ]
         },
         "path3d": {
-          "description": "Components holds structured component data keyed by component type name.",
+          "description": "Path3D optionally attaches a deterministic 3D curve path to this object.",
           "allOf": [
             {
               "$ref": "#/definitions/Path3DDoc"

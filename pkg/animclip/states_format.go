@@ -75,9 +75,11 @@ type StateDoc struct {
 	// Name is the unique state name within the state machine, such as "idle" or "run".
 	Name string `yaml:"name" schema:"required"`
 	// Clip is the project-relative path or resolver key of the animation clip resource played while this state is active.
-	Clip    string      `yaml:"clip,omitempty"`
+	Clip string `yaml:"clip,omitempty"`
+	// Blend2D optionally makes this state a 2D blend space that picks among clip samples by two float parameters, instead of playing Clip. A state chooses exactly one of clip, blend2d or states.
 	Blend2D *Blend2DDoc `yaml:"blend2d,omitempty"`
-	Nested  string      `yaml:"states,omitempty"`
+	// Nested optionally names a nested state machine resource this state runs, instead of playing Clip. A state chooses exactly one of clip, blend2d or states. Metadata only until nested-machine playback lands.
+	Nested string `yaml:"states,omitempty"`
 	// Speed is an optional playback speed multiplier (> 0); 0 or omitted plays at 1x speed.
 	Speed float32 `yaml:"speed,omitempty" schema:"minimum=0"`
 	// Loop optionally overrides the clip's own loop setting while played in this state.
@@ -114,10 +116,13 @@ type TransitionDoc struct {
 	// When is an optional boolean expression over declared parameters, such as "|move.x| > 0.1" or "jump && on_floor".
 	When string `yaml:"when,omitempty"`
 	// OnEnd fires this transition when the source state's clip finishes playing (and When, if set, is also true).
-	OnEnd    bool    `yaml:"onEnd,omitempty"`
-	Switch   string  `yaml:"switch,omitempty"`
-	XFade    float32 `yaml:"xfade,omitempty"`
-	Priority int     `yaml:"priority,omitempty"`
+	OnEnd bool `yaml:"onEnd,omitempty"`
+	// Switch selects when the transition takes effect: "immediate", "sync" or "atEnd" (which, like OnEnd, waits for the source clip to finish); empty means immediate. Metadata only until runtime crossfade lands.
+	Switch string `yaml:"switch,omitempty" schema:"enum=immediate|sync|atEnd"`
+	// XFade is the crossfade length into the target state; must be finite and non-negative. Metadata only until runtime crossfade lands.
+	XFade float32 `yaml:"xfade,omitempty" schema:"minimum=0"`
+	// Priority orders transitions that could fire at the same time. Metadata only until runtime travel playback lands.
+	Priority int `yaml:"priority,omitempty"`
 }
 
 // StateMachineError reports a validation error in a StateMachineDoc together with the YAML field path that caused it, so callers such as assetcheck can locate the exact line.

@@ -54,8 +54,9 @@ type LightDoc struct {
 	// OuterCone is a spot light's outer cone half-angle in degrees, in (0, 90]; nil defaults to 45 for spot lights. Refused on non-spot lights.
 	OuterCone *float32 `yaml:"outerCone,omitempty" schema:"exclusiveMinimum=0,maximum=90"`
 	// Shadows enables shadow casting for this light.
-	Shadows bool   `yaml:"shadows,omitempty"`
-	Bake    string `yaml:"bake,omitempty" schema:"enum=static|dynamic|off"`
+	Shadows bool `yaml:"shadows,omitempty"`
+	// Bake selects how lightmap baking treats this light: "static" bakes it, "dynamic" leaves it real-time, "off" excludes it from bakes; empty leaves the renderer default.
+	Bake string `yaml:"bake,omitempty" schema:"enum=static|dynamic|off"`
 
 	// Shadow contains optional bias, softness, cascade and distance settings.
 	Shadow ShadowSettings `yaml:"shadow,omitempty"`
@@ -146,8 +147,9 @@ type Camera3DDoc struct {
 	// Far is the far clip plane distance; nil defaults to 1000. Must be finite and greater than near.
 	Far *float32 `yaml:"far,omitempty"`
 	// Current marks this camera as the scene's active 3D camera. At most one camera in a scene may be current; when none is marked, the first 3D camera in document order is used.
-	Current bool    `yaml:"current,omitempty"`
-	DOF     *DOFDoc `yaml:"dof,omitempty"`
+	Current bool `yaml:"current,omitempty"`
+	// DOF optionally configures depth of field for this camera; nil leaves it disabled.
+	DOF *DOFDoc `yaml:"dof,omitempty"`
 }
 
 // EffectiveProjection returns c.Projection, defaulting to ProjectionPerspective when empty.
@@ -223,8 +225,8 @@ const (
 
 // SkyDoc configures the 3D scene sky and IBL source (EnvironmentDoc.Sky). Version 4.
 type SkyDoc struct {
-	// Kind selects SkyColor ("color"), SkyGradient ("gradient") or SkyHDR ("hdr").
-	Kind SkyKind `yaml:"kind" schema:"required,enum=color|gradient|hdr"`
+	// Kind selects SkyColor ("color"), SkyGradient ("gradient"), SkyHDR ("hdr"), SkyProcedural ("procedural") or SkyPhysical ("physical").
+	Kind SkyKind `yaml:"kind" schema:"required,enum=color|gradient|hdr|procedural|physical"`
 	// Color is the CSS color of a SkyColor sky; empty defaults to "#141824". Refused on other sky kinds.
 	Color string `yaml:"color,omitempty"`
 	// Zenith is the upper-hemisphere CSS color of a SkyGradient sky; empty defaults to "#3d6194". Refused on other sky kinds.
@@ -234,13 +236,19 @@ type SkyDoc struct {
 	// Ground is the lower-hemisphere CSS color of a SkyGradient sky; empty defaults to "#2b2b2e". Refused on other sky kinds.
 	Ground string `yaml:"ground,omitempty"`
 	// HDR is the slash-separated path from the project root to an equirectangular Radiance .hdr or .pic panorama for a SkyHDR sky, such as "env/studio.hdr". Required for SkyHDR and refused on other sky kinds.
-	HDR          string     `yaml:"hdr,omitempty"`
-	Top          string     `yaml:"top,omitempty"`
-	HorizonCurve float32    `yaml:"horizonCurve,omitempty"`
-	Rotation     [3]float32 `yaml:"rotation,omitempty"`
-	Update       string     `yaml:"update,omitempty"`
-	RadianceSize uint32     `yaml:"radianceSize,omitempty"`
-	SunDiskScale float32    `yaml:"sunDiskScale,omitempty"`
+	HDR string `yaml:"hdr,omitempty"`
+	// Top is the CSS color at the top of a procedural or physical sky. The scene format records it for sky bakers; the renderer does not read it yet.
+	Top string `yaml:"top,omitempty"`
+	// HorizonCurve shapes how a procedural or physical sky blends toward the horizon; must be non-negative. Recorded for sky bakers; the renderer does not read it yet.
+	HorizonCurve float32 `yaml:"horizonCurve,omitempty" schema:"minimum=0"`
+	// Rotation rotates the sky about the X, Y and Z axes, for example to turn a day-night cycle. Recorded for sky bakers; the renderer does not read it yet.
+	Rotation [3]float32 `yaml:"rotation,omitempty"`
+	// Update selects when the sky's radiance is recomputed: "automatic", "incremental" or "everyFrame"; empty leaves it to the renderer.
+	Update string `yaml:"update,omitempty" schema:"enum=automatic|incremental|everyFrame"`
+	// RadianceSize is the edge length in pixels of the sky's radiance cubemap, in [16, 2048]; 0 leaves it to the renderer.
+	RadianceSize uint32 `yaml:"radianceSize,omitempty" schema:"maximum=2048"`
+	// SunDiskScale scales the sun disk drawn in a procedural or physical sky; must be non-negative.
+	SunDiskScale float32 `yaml:"sunDiskScale,omitempty" schema:"minimum=0"`
 }
 
 // EffectiveColor returns s.Color, defaulting to "#141824" when empty.
@@ -419,14 +427,19 @@ type EnvironmentDoc struct {
 	// Tonemapping selects TonemapNone ("none"), TonemapReinhard ("reinhard"), TonemapACES ("aces"), TonemapNeutral ("neutral") or TonemapAgX ("agx"); empty defaults to none.
 	Tonemapping TonemapMode `yaml:"tonemapping,omitempty" schema:"enum=none|reinhard|aces|neutral|agx"`
 	// Exposure is the linear exposure multiplier applied before tone mapping; nil defaults to 1. Must be finite and non-negative.
-	Exposure     *float32         `yaml:"exposure,omitempty" schema:"minimum=0"`
-	Adjustments  *ColorAdjustDoc  `yaml:"adjustments,omitempty"`
+	Exposure *float32 `yaml:"exposure,omitempty" schema:"minimum=0"`
+	// Adjustments optionally applies brightness, contrast, saturation and a color lookup table; nil leaves color unadjusted.
+	Adjustments *ColorAdjustDoc `yaml:"adjustments,omitempty"`
+	// AutoExposure optionally adapts exposure to the scene's brightness; nil keeps Exposure fixed.
 	AutoExposure *AutoExposureDoc `yaml:"autoExposure,omitempty"`
-	SSR          *SSRDoc          `yaml:"ssr,omitempty"`
-
-	Glow         *GlowDoc `yaml:"glow,omitempty"`
-	SSAO         *SSAODoc `yaml:"ssao,omitempty"`
-	Antialiasing string   `yaml:"antialiasing,omitempty" schema:"enum=none|fxaa|msaa2x|msaa4x"`
+	// SSR optionally enables screen-space reflections; nil leaves them disabled.
+	SSR *SSRDoc `yaml:"ssr,omitempty"`
+	// Glow optionally enables bloom on bright pixels; nil leaves it disabled.
+	Glow *GlowDoc `yaml:"glow,omitempty"`
+	// SSAO optionally enables screen-space ambient occlusion; nil leaves it disabled.
+	SSAO *SSAODoc `yaml:"ssao,omitempty"`
+	// Antialiasing selects "none", "fxaa", "msaa2x" or "msaa4x"; empty leaves the renderer default.
+	Antialiasing string `yaml:"antialiasing,omitempty" schema:"enum=none|fxaa|msaa2x|msaa4x"`
 }
 
 // EffectiveAmbientColor returns e.AmbientColor, defaulting to "#ffffff" when empty.

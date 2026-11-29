@@ -137,9 +137,15 @@
           "type": "string"
         },
         "blend2d": {
-          "$ref": "#/definitions/Blend2DDoc"
+          "description": "Blend2D optionally makes this state a 2D blend space that picks among clip samples by two float parameters, instead of playing Clip. A state chooses exactly one of clip, blend2d or states.",
+          "allOf": [
+            {
+              "$ref": "#/definitions/Blend2DDoc"
+            }
+          ]
         },
         "states": {
+          "description": "Nested optionally names a nested state machine resource this state runs, instead of playing Clip. A state chooses exactly one of clip, blend2d or states. Metadata only until nested-machine playback lands.",
           "type": "string"
         },
         "speed": {
@@ -195,14 +201,22 @@
           "type": "boolean"
         },
         "switch": {
-          "type": "string"
+          "description": "Switch selects when the transition takes effect: \"immediate\", \"sync\" or \"atEnd\" (which, like OnEnd, waits for the source clip to finish); empty means immediate. Metadata only until runtime crossfade lands.",
+          "type": "string",
+          "enum": [
+            "immediate",
+            "sync",
+            "atEnd"
+          ]
         },
         "xfade": {
+          "description": "XFade is the crossfade length into the target state; must be finite and non-negative. Metadata only until runtime crossfade lands.",
           "type": "number",
-          "minimum": -3.4028234663852886e+38,
+          "minimum": 0,
           "maximum": 3.4028234663852886e+38
         },
         "priority": {
+          "description": "Priority orders transitions that could fire at the same time. Metadata only until runtime travel playback lands.",
           "type": "integer",
           "minimum": -9223372036854776000,
           "maximum": 9223372036854776000

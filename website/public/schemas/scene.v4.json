@@ -252,7 +252,7 @@
       "additionalProperties": false
     },
     "CSGDoc": {
-      "description": "ObjectDoc is one entity or visual object placed on a layer. CSGDoc describes one constructive-solid-geometry node or primitive.",
+      "description": "CSGDoc describes one constructive-solid-geometry node or primitive.",
       "type": "object",
       "properties": {
         "op": {
@@ -332,7 +332,12 @@
           "type": "boolean"
         },
         "dof": {
-          "$ref": "#/definitions/DOFDoc"
+          "description": "DOF optionally configures depth of field for this camera; nil leaves it disabled.",
+          "allOf": [
+            {
+              "$ref": "#/definitions/DOFDoc"
+            }
+          ]
         }
       },
       "additionalProperties": false
@@ -600,21 +605,47 @@
           "maximum": 3.4028234663852886e+38
         },
         "adjustments": {
-          "$ref": "#/definitions/ColorAdjustDoc"
+          "description": "Adjustments optionally applies brightness, contrast, saturation and a color lookup table; nil leaves color unadjusted.",
+          "allOf": [
+            {
+              "$ref": "#/definitions/ColorAdjustDoc"
+            }
+          ]
         },
         "autoExposure": {
-          "$ref": "#/definitions/AutoExposureDoc"
+          "description": "AutoExposure optionally adapts exposure to the scene's brightness; nil keeps Exposure fixed.",
+          "allOf": [
+            {
+              "$ref": "#/definitions/AutoExposureDoc"
+            }
+          ]
         },
         "ssr": {
-          "$ref": "#/definitions/SSRDoc"
+          "description": "SSR optionally enables screen-space reflections; nil leaves them disabled.",
+          "allOf": [
+            {
+              "$ref": "#/definitions/SSRDoc"
+            }
+          ]
         },
         "glow": {
-          "$ref": "#/definitions/GlowDoc"
+          "description": "Glow optionally enables bloom on bright pixels; nil leaves it disabled.",
+          "allOf": [
+            {
+              "$ref": "#/definitions/GlowDoc"
+            }
+          ]
         },
         "ssao": {
-          "$ref": "#/definitions/SSAODoc"
+          "description": "SSAO optionally enables screen-space ambient occlusion; nil leaves it disabled.",
+          "allOf": [
+            {
+              "$ref": "#/definitions/SSAODoc"
+            }
+          ]
         },
         "antialiasing": {
+          "description": "Antialiasing selects \"none\", \"fxaa\", \"msaa2x\" or \"msaa4x\"; empty leaves the renderer default.",
           "type": "string",
           "enum": [
             "none",
@@ -1046,6 +1077,7 @@
           "type": "boolean"
         },
         "bake": {
+          "description": "Bake selects how lightmap baking treats this light: \"static\" bakes it, \"dynamic\" leaves it real-time, \"off\" excludes it from bakes; empty leaves the renderer default.",
           "type": "string",
           "enum": [
             "static",
@@ -1469,31 +1501,71 @@
           ]
         },
         "csg": {
-          "$ref": "#/definitions/CSGDoc"
+          "description": "CSG optionally makes this object a constructive-solid-geometry primitive, or a combiner of its CSG children.",
+          "allOf": [
+            {
+              "$ref": "#/definitions/CSGDoc"
+            }
+          ]
         },
         "sound": {
-          "$ref": "#/definitions/SoundEmitterDoc"
+          "description": "Sound optionally attaches a looping or one-shot sound emitter to this object.",
+          "allOf": [
+            {
+              "$ref": "#/definitions/SoundEmitterDoc"
+            }
+          ]
         },
         "soundZone": {
-          "$ref": "#/definitions/SoundZoneDoc"
+          "description": "SoundZone optionally makes this object's region switch the active audio bus while the listener is inside it.",
+          "allOf": [
+            {
+              "$ref": "#/definitions/SoundZoneDoc"
+            }
+          ]
         },
         "lightmap": {
-          "$ref": "#/definitions/LightmapDoc"
+          "description": "Lightmap optionally marks this object's static geometry for baked lightmap sampling.",
+          "allOf": [
+            {
+              "$ref": "#/definitions/LightmapDoc"
+            }
+          ]
         },
         "decal": {
-          "$ref": "#/definitions/DecalDoc"
+          "description": "Decal optionally projects a texture from this object onto nearby geometry.",
+          "allOf": [
+            {
+              "$ref": "#/definitions/DecalDoc"
+            }
+          ]
         },
         "particles3d": {
-          "$ref": "#/definitions/Particles3DRef"
+          "description": "Particles3D optionally attaches a 3D particle emitter resource to this object.",
+          "allOf": [
+            {
+              "$ref": "#/definitions/Particles3DRef"
+            }
+          ]
         },
         "label3d": {
-          "$ref": "#/definitions/Label3DDoc"
+          "description": "Label3D optionally draws world-space text at this object.",
+          "allOf": [
+            {
+              "$ref": "#/definitions/Label3DDoc"
+            }
+          ]
         },
         "sprite3d": {
-          "$ref": "#/definitions/Sprite3DDoc"
+          "description": "Sprite3D optionally draws a billboard sprite sheet at this object.",
+          "allOf": [
+            {
+              "$ref": "#/definitions/Sprite3DDoc"
+            }
+          ]
         },
         "path3d": {
-          "description": "Components holds structured component data keyed by component type name.",
+          "description": "Path3D optionally attaches a deterministic 3D curve path to this object.",
           "allOf": [
             {
               "$ref": "#/definitions/Path3DDoc"
@@ -1840,31 +1912,71 @@
           ]
         },
         "csg": {
-          "$ref": "#/definitions/CSGDoc"
+          "description": "CSG replaces the object's constructive-solid-geometry node.",
+          "allOf": [
+            {
+              "$ref": "#/definitions/CSGDoc"
+            }
+          ]
         },
         "sound": {
-          "$ref": "#/definitions/SoundEmitterDoc"
+          "description": "Sound replaces the sound emitter attached to the object.",
+          "allOf": [
+            {
+              "$ref": "#/definitions/SoundEmitterDoc"
+            }
+          ]
         },
         "soundZone": {
-          "$ref": "#/definitions/SoundZoneDoc"
+          "description": "SoundZone replaces the audio bus zone attached to the object.",
+          "allOf": [
+            {
+              "$ref": "#/definitions/SoundZoneDoc"
+            }
+          ]
         },
         "lightmap": {
-          "$ref": "#/definitions/LightmapDoc"
+          "description": "Lightmap replaces the object's baked lightmap settings.",
+          "allOf": [
+            {
+              "$ref": "#/definitions/LightmapDoc"
+            }
+          ]
         },
         "decal": {
-          "$ref": "#/definitions/DecalDoc"
+          "description": "Decal replaces the decal the object projects.",
+          "allOf": [
+            {
+              "$ref": "#/definitions/DecalDoc"
+            }
+          ]
         },
         "particles3d": {
-          "$ref": "#/definitions/Particles3DRef"
+          "description": "Particles3D replaces the 3D particle emitter attached to the object.",
+          "allOf": [
+            {
+              "$ref": "#/definitions/Particles3DRef"
+            }
+          ]
         },
         "label3d": {
-          "$ref": "#/definitions/Label3DDoc"
+          "description": "Label3D replaces the world-space text the object draws.",
+          "allOf": [
+            {
+              "$ref": "#/definitions/Label3DDoc"
+            }
+          ]
         },
         "sprite3d": {
-          "$ref": "#/definitions/Sprite3DDoc"
+          "description": "Sprite3D replaces the billboard sprite the object draws.",
+          "allOf": [
+            {
+              "$ref": "#/definitions/Sprite3DDoc"
+            }
+          ]
         },
         "path3d": {
-          "description": "Components replaces the object's components key by key, keeping the others.",
+          "description": "Path3D replaces the 3D curve path attached to the object.",
           "allOf": [
             {
               "$ref": "#/definitions/Path3DDoc"
@@ -2336,12 +2448,14 @@
       "type": "object",
       "properties": {
         "kind": {
-          "description": "Kind selects SkyColor (\"color\"), SkyGradient (\"gradient\") or SkyHDR (\"hdr\").",
+          "description": "Kind selects SkyColor (\"color\"), SkyGradient (\"gradient\"), SkyHDR (\"hdr\"), SkyProcedural (\"procedural\") or SkyPhysical (\"physical\").",
           "type": "string",
           "enum": [
             "color",
             "gradient",
-            "hdr"
+            "hdr",
+            "procedural",
+            "physical"
           ]
         },
         "color": {
@@ -2365,14 +2479,17 @@
           "type": "string"
         },
         "top": {
+          "description": "Top is the CSS color at the top of a procedural or physical sky. The scene format records it for sky bakers; the renderer does not read it yet.",
           "type": "string"
         },
         "horizonCurve": {
+          "description": "HorizonCurve shapes how a procedural or physical sky blends toward the horizon; must be non-negative. Recorded for sky bakers; the renderer does not read it yet.",
           "type": "number",
-          "minimum": -3.4028234663852886e+38,
+          "minimum": 0,
           "maximum": 3.4028234663852886e+38
         },
         "rotation": {
+          "description": "Rotation rotates the sky about the X, Y and Z axes, for example to turn a day-night cycle. Recorded for sky bakers; the renderer does not read it yet.",
           "type": "array",
           "items": {
             "type": "number",
@@ -2381,16 +2498,24 @@
           }
         },
         "update": {
-          "type": "string"
+          "description": "Update selects when the sky's radiance is recomputed: \"automatic\", \"incremental\" or \"everyFrame\"; empty leaves it to the renderer.",
+          "type": "string",
+          "enum": [
+            "automatic",
+            "incremental",
+            "everyFrame"
+          ]
         },
         "radianceSize": {
+          "description": "RadianceSize is the edge length in pixels of the sky's radiance cubemap, in [16, 2048]; 0 leaves it to the renderer.",
           "type": "integer",
           "minimum": 0,
-          "maximum": 4294967295
+          "maximum": 2048
         },
         "sunDiskScale": {
+          "description": "SunDiskScale scales the sun disk drawn in a procedural or physical sky; must be non-negative.",
           "type": "number",
-          "minimum": -3.4028234663852886e+38,
+          "minimum": 0,
           "maximum": 3.4028234663852886e+38
         }
       },

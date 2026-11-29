@@ -439,7 +439,6 @@ func (t *TilemapDoc) TileLayer(name string) *TileLayerDoc {
 	return nil
 }
 
-// ObjectDoc is one entity or visual object placed on a layer.
 // CSGDoc describes one constructive-solid-geometry node or primitive.
 type CSGDoc struct {
 	Op           string     `yaml:"op,omitempty"`
@@ -585,17 +584,26 @@ type ObjectDoc struct {
 	ReflectionProbe *ReflectionProbeDoc `yaml:"reflectionProbe,omitempty"`
 	// LightProbeGrid optionally attaches a regular 3D lattice of diffuse L2 spherical harmonic irradiance probes to this object. Version 4.
 	LightProbeGrid *LightProbeGridDoc `yaml:"lightProbeGrid,omitempty"`
-	CSG            *CSGDoc            `yaml:"csg,omitempty"`
-	Sound          *SoundEmitterDoc   `yaml:"sound,omitempty"`
-	SoundZone      *SoundZoneDoc      `yaml:"soundZone,omitempty"`
-	Lightmap       *LightmapDoc       `yaml:"lightmap,omitempty"`
-
-	Decal       *DecalDoc       `yaml:"decal,omitempty"`
+	// CSG optionally makes this object a constructive-solid-geometry primitive, or a combiner of its CSG children.
+	CSG *CSGDoc `yaml:"csg,omitempty"`
+	// Sound optionally attaches a looping or one-shot sound emitter to this object.
+	Sound *SoundEmitterDoc `yaml:"sound,omitempty"`
+	// SoundZone optionally makes this object's region switch the active audio bus while the listener is inside it.
+	SoundZone *SoundZoneDoc `yaml:"soundZone,omitempty"`
+	// Lightmap optionally marks this object's static geometry for baked lightmap sampling.
+	Lightmap *LightmapDoc `yaml:"lightmap,omitempty"`
+	// Decal optionally projects a texture from this object onto nearby geometry.
+	Decal *DecalDoc `yaml:"decal,omitempty"`
+	// Particles3D optionally attaches a 3D particle emitter resource to this object.
 	Particles3D *Particles3DRef `yaml:"particles3d,omitempty"`
-	Label3D     *Label3DDoc     `yaml:"label3d,omitempty"`
-	Sprite3D    *Sprite3DDoc    `yaml:"sprite3d,omitempty"`
-	Path3D      *Path3DDoc      `yaml:"path3d,omitempty"` // Components holds structured component data keyed by component type name.
-	Components  map[string]any  `yaml:"components,omitempty"`
+	// Label3D optionally draws world-space text at this object.
+	Label3D *Label3DDoc `yaml:"label3d,omitempty"`
+	// Sprite3D optionally draws a billboard sprite sheet at this object.
+	Sprite3D *Sprite3DDoc `yaml:"sprite3d,omitempty"`
+	// Path3D optionally attaches a deterministic 3D curve path to this object.
+	Path3D *Path3DDoc `yaml:"path3d,omitempty"`
+	// Components holds structured component data keyed by component type name.
+	Components map[string]any `yaml:"components,omitempty"`
 	// Properties holds arbitrary custom metadata for gameplay scripts or editors. Encode writes a whole-number float with a decimal point (2.0), so that every value reads back with the kind it was written with.
 	Properties map[string]any `yaml:"properties,omitempty"`
 	// Parameters supplies values for the reusable scene's declarations.
@@ -676,17 +684,26 @@ type ObjectOverride struct {
 	ReflectionProbe *ReflectionProbeDoc `yaml:"reflectionProbe,omitempty"`
 	// LightProbeGrid replaces the 3D light probe grid attached to the object. Version 4.
 	LightProbeGrid *LightProbeGridDoc `yaml:"lightProbeGrid,omitempty"`
-	CSG            *CSGDoc            `yaml:"csg,omitempty"`
-	Sound          *SoundEmitterDoc   `yaml:"sound,omitempty"`
-	SoundZone      *SoundZoneDoc      `yaml:"soundZone,omitempty"`
-	Lightmap       *LightmapDoc       `yaml:"lightmap,omitempty"`
-
-	Decal       *DecalDoc       `yaml:"decal,omitempty"`
+	// CSG replaces the object's constructive-solid-geometry node.
+	CSG *CSGDoc `yaml:"csg,omitempty"`
+	// Sound replaces the sound emitter attached to the object.
+	Sound *SoundEmitterDoc `yaml:"sound,omitempty"`
+	// SoundZone replaces the audio bus zone attached to the object.
+	SoundZone *SoundZoneDoc `yaml:"soundZone,omitempty"`
+	// Lightmap replaces the object's baked lightmap settings.
+	Lightmap *LightmapDoc `yaml:"lightmap,omitempty"`
+	// Decal replaces the decal the object projects.
+	Decal *DecalDoc `yaml:"decal,omitempty"`
+	// Particles3D replaces the 3D particle emitter attached to the object.
 	Particles3D *Particles3DRef `yaml:"particles3d,omitempty"`
-	Label3D     *Label3DDoc     `yaml:"label3d,omitempty"`
-	Sprite3D    *Sprite3DDoc    `yaml:"sprite3d,omitempty"`
-	Path3D      *Path3DDoc      `yaml:"path3d,omitempty"` // Components replaces the object's components key by key, keeping the others.
-	Components  map[string]any  `yaml:"components,omitempty"`
+	// Label3D replaces the world-space text the object draws.
+	Label3D *Label3DDoc `yaml:"label3d,omitempty"`
+	// Sprite3D replaces the billboard sprite the object draws.
+	Sprite3D *Sprite3DDoc `yaml:"sprite3d,omitempty"`
+	// Path3D replaces the 3D curve path attached to the object.
+	Path3D *Path3DDoc `yaml:"path3d,omitempty"`
+	// Components replaces the object's components key by key, keeping the others.
+	Components map[string]any `yaml:"components,omitempty"`
 	// Properties replaces the object's custom properties key by key, keeping the others.
 	Properties map[string]any `yaml:"properties,omitempty"`
 	// Parameters replaces per-instance values for an object's nested scene.
