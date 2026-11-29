@@ -27,7 +27,6 @@ import (
 	"github.com/nsgo-dev/game/pkg/datatable"
 	"github.com/nsgo-dev/game/pkg/editor/internal/profiler"
 	"github.com/nsgo-dev/game/pkg/editor/keychain"
-	"github.com/nsgo-dev/game/pkg/editor/theme"
 	"github.com/nsgo-dev/game/pkg/l10n"
 	"github.com/nsgo-dev/game/pkg/loaderr"
 	"github.com/nsgo-dev/game/pkg/math2d"
@@ -316,8 +315,7 @@ type Editor struct {
 	Status       string
 	FilePath     string
 	// Shading3D is how the 3D viewport shades the scene's geometry on the GPU (SetShading3D).
-	Shading3D   Shading3D
-	SpecPalette func(*core.Scope) theme.Palette
+	Shading3D Shading3D
 	// Lights3D are the lights the 3D viewport draws the scene's geometry with, such as the rig the game lights the scene with, over the scene's background color; nil draws it with DefaultLights3D under a gradient sky. Scene files do not hold lights, so an editor built on this package that knows its game's lights sets them with SetLights3D, which redraws the viewport; assigning the field directly does not.
 	Lights3D *render3d.LightRig
 	// FlySpeed3D is how fast the 3D viewport's camera flies (BeginFly3D), in world units a second; the wheel changes it while flying (AdjustFlySpeed3D), and the first flight sets it from the camera's Distance when it is not positive.

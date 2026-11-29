@@ -377,8 +377,8 @@ strings:
   askInPlace.announceScene: 正在询问打开的场景 {scene}
   askInPlace.announceSelection: 已选中 {count} 项：{names}
   askInPlace.close: 关闭提问框
-  askInPlace.contextWithViewport: '将发送：{count} 个对象 · {scene} · 视口图像'
-  askInPlace.contextWithoutViewport: '将发送：{count} 个对象 · {scene}'
+  askInPlace.contextWithViewport: 将发送：{count} 个对象 · {scene} · 视口图像
+  askInPlace.contextWithoutViewport: 将发送：{count} 个对象 · {scene}
   askInPlace.hint: '{askKey} 询问选中内容 · {searchKey} 搜索 · 右键“向智能体询问此项”'
   askInPlace.inputLabelScene: 向智能体询问 {scene}
   askInPlace.inputLabelSelection: 向智能体询问选中内容
@@ -1182,7 +1182,7 @@ strings:
   cmd.cutTileRegion.label: 剪切瓦片区域
   cmd.dataTable.desc: 打开或切换数据表编辑面板
   cmd.dataTable.label: 数据表
-cmd.debugGame.desc: 使用 go tool game dev -debug 在 Delve 调试器下启动游戏，并显示 IDE 可附加的地址
+  cmd.debugGame.desc: 使用 go tool game dev -debug 在 Delve 调试器下启动游戏，并显示 IDE 可附加的地址
   cmd.debugGame.label: 调试游戏
   cmd.delete.desc: 从场景中移除当前选中的对象
   cmd.delete.label: 删除选中对象

@@ -1182,7 +1182,7 @@ strings:
   cmd.cutTileRegion.label: Cut Tile Region
   cmd.dataTable.desc: Open or toggle the Data Table editor panel
   cmd.dataTable.label: Data Table
-cmd.debugGame.desc: Launch the game under the Delve debugger with go tool game dev -debug and surface the address an IDE attaches to
+  cmd.debugGame.desc: Launch the game under the Delve debugger with go tool game dev -debug and surface the address an IDE attaches to
   cmd.debugGame.label: Debug Game
   cmd.delete.desc: Remove the currently selected object from the scene
   cmd.delete.label: Delete Selected Object

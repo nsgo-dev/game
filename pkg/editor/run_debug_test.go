@@ -142,7 +142,7 @@ func TestDebugAttachConfigCopyAndVSCodeLaunchFile(t *testing.T) {
 		t.Fatal(err)
 	}
 	var launch struct {
-		Version       string           `json:"version"`
+		Version        string           `json:"version"`
 		Configurations []map[string]any `json:"configurations"`
 	}
 	if err := json.Unmarshal(data, &launch); err != nil {
