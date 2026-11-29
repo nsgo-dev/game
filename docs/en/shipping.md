@@ -197,14 +197,6 @@ Pass `-installers=false` if you only want the raw unpacked app directories on de
 
 ## Credit your assets
 
-## Store screenshot plan
-
-Store screenshot and cover captures use `store/capture.yaml` and `go tool game capture`.
-
-## Store listings
-
-Localized store metadata is validated with `go tool nsgo publish -store all -dry-run` before upload.
-
 Most licenses an asset comes under, Creative Commons Attribution and the SIL Open Font License among them, ask for its author and license to be shipped with the game. Record them in the `credit` section of the import settings sidecar beside each asset (`hero.png.import.yaml`); `go tool game release`, which runs `nsgo build` for every platform, then writes `CREDITS.md` beside the packages, for the store or download page, and refuses to build while an asset in `game.yaml`'s `assets` section has no credit. `go tool game credits` checks the credits and prints the file without building; `go tool game credits -out resources/CREDITS.md` before the release puts it in every package too, since `nsgo build` copies the `resources` folder into each one ([Command Line](cli.md#credits)). Assets the game loads from outside the `assets` section are not listed, so credit those yourself.
 
 ## Targets
@@ -359,7 +351,7 @@ To also build `android_x64` (for x86_64 emulators or Chromebooks), install an An
 
 ### WeChat and Douyin mini-game publishing
 
-The Build and Release screen recognizes `miniprogram_wechat` and `miniprogram_douyin` as versioned upload destinations. It shows a phone preview QR for the selected app ID and performs an app-ID, version, upload-key, and optional source-IP allowlist preflight before a person confirms the upload. Credentials stay in the system keychain and are passed to the provider tool through `NSGO_MINIPROGRAM_UPLOAD_KEY`; external developer tools remain required for the final upload.
+Review uploads on the Build and Release screen maps the `miniprogram_wechat` and `miniprogram_douyin` presets to the WeChat and Douyin mini program destinations (`PublishDestWeChat`, `PublishDestDouyin`). Before a person-confirmed upload starts, `ValidateMiniProgramPreflight` checks the app ID (the account saved with the keychain credential), the version and an upload key of at least 16 bytes, and, when it is given a source IP and an allowlist, that the address falls inside one of the allowlisted prefixes. The upload runs `nsgo publish miniprogram -target <target> -version <version>` with the key in `NSGO_MINIPROGRAM_UPLOAD_KEY` and the app ID in `NSGO_MINIPROGRAM_APP_ID`; the key stays in the system keychain. `nsgo publish` has no mini program command yet ([nsgo-dev/nsgo#2723](https://github.com/nsgo-dev/nsgo/issues/2723)), so the upload fails until it does, and the screen does not show a phone preview QR code yet.
 
 ## Store listings
 

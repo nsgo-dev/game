@@ -197,14 +197,6 @@ GOFLAGS=-tags=release go tool nsgo build -channel store -target macos,windows,li
 
 ## 为资源署名
 
-## 商店截图计划
-
-商店截图与封面通过 `store/capture.yaml` 和 `go tool game capture` 管理。
-
-## 商店列表
-
-上传前使用 `go tool nsgo publish -store all -dry-run` 校验本地化商店元数据。
-
 资源采用的多数许可证（包括知识共享署名许可和 SIL 开放字体许可证）都要求随游戏附上作者和许可证。把它们记录在每个资源旁边导入设置附属文件（`hero.png.import.yaml`）的 `credit` 部分；为每个平台运行 `nsgo build` 的 `go tool game release` 随后会在各个包旁边写出 `CREDITS.md`，供商店页面或下载页面使用，并且只要 `game.yaml` 的 `assets` 部分里有资源缺少署名就拒绝构建。`go tool game credits` 不构建，只检查署名并打印该文件；在发布之前运行 `go tool game credits -out resources/CREDITS.md` 还能让每个包内都带上它，因为 `nsgo build` 会把 `resources` 文件夹复制进每个包（见[命令行](cli.md#credits)）。游戏从 `assets` 部分之外加载的资源不会被列出，需要自行署名。
 
 ## 各目标平台说明
@@ -359,7 +351,7 @@ go tool nsgo build -target android_arm64
 
 ### 微信与抖音小游戏发布
 
-“构建与发布”界面将 `miniprogram_wechat` 和 `miniprogram_douyin` 识别为带版本号的上传目标。它会为所选 AppID 显示手机预览二维码，并在用户确认上传前校验 AppID、版本、上传密钥和可选的来源 IP 白名单。凭据保存在系统钥匙串中，通过 `NSGO_MINIPROGRAM_UPLOAD_KEY` 传给平台工具，最终上传仍需要平台开发者工具。
+“构建与发布”界面的上传审核会把 `miniprogram_wechat` 和 `miniprogram_douyin` 预设映射到微信与抖音小程序目标（`PublishDestWeChat`、`PublishDestDouyin`）。在用户确认的上传开始前，`ValidateMiniProgramPreflight` 会检查 AppID（与钥匙串凭据一起保存的账号）、版本以及至少 16 字节的上传密钥；如果传入了来源 IP 和白名单，还会检查该地址是否落在某个白名单前缀内。上传会运行 `nsgo publish miniprogram -target <target> -version <version>`，并通过 `NSGO_MINIPROGRAM_UPLOAD_KEY` 传入密钥、通过 `NSGO_MINIPROGRAM_APP_ID` 传入 AppID；密钥始终保存在系统钥匙串中。`nsgo publish` 目前还没有小程序命令（[nsgo-dev/nsgo#2723](https://github.com/nsgo-dev/nsgo/issues/2723)），因此在它实现前上传会失败，界面也还不会显示手机预览二维码。
 
 ## 商店列表
 
