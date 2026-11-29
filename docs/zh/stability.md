@@ -79,6 +79,7 @@
 | `game/pkg/battle` | 实验性 | [battle](battle.md) |
 | `game/pkg/bullets` | 实验性 | [bullets](bullets.md) |
 | `game/pkg/cards` | 实验性 | [cards](cards.md) |
+| `game/pkg/cues` | 实验性 | [cues](cues.md) |
 | `game/pkg/cutscene` | 实验性 | [cutscene](cutscene.md) |
 | `game/pkg/datatable` | 实验性 | |
 | `game/pkg/datatable/datatablewatch` | 实验性 | |

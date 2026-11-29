@@ -1490,6 +1490,42 @@ abilities:
     recharge: 4s
 ```
 
+<!-- format: cues -->
+### 玩法提示集
+
+| 文件 | 版本 | 读写函数 | 字段 |
+| --- | --- | --- | --- |
+| 游戏加载的任意 `.yaml` 文件，如 `combat.cues.yaml` | `version: 1` | `cues.Parse`、`cues.Encode` | [cues](cues.md) |
+
+```yaml
+version: 1
+cues:
+  - tag: cue.hit.fire
+    once: true
+    particles:
+      file: fx/hit.yaml
+      attach: chest
+      offset:
+        x: 0.5
+        "y": -1
+    sound:
+      file: sfx/hit.yaml
+    shake:
+      amplitude: 0.5
+      duration: 100ms
+    flash:
+      color: '#ff8800'
+      duration: 50ms
+  - tag: cue.status.burning
+    whileActive: true
+    particles:
+      file: fx/burning.yaml
+    sound:
+      file: sfx/burning.yaml
+      loop: true
+    animation: burning
+```
+
 <!-- format: inventory -->
 ### 物品目录
 

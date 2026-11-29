@@ -57,6 +57,11 @@ pkg/cmd:
       - any-glob-to-any-file:
           - cmd/**
 
+pkg/cues:
+  - changed-files:
+      - any-glob-to-any-file:
+          - pkg/cues/**
+
 pkg/cutscene:
   - changed-files:
       - any-glob-to-any-file:

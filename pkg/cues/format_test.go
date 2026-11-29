@@ -44,8 +44,12 @@ func TestParseRejectsInvalid(t *testing.T) {
 		{"unknown", "version: 1\ncues:\n- tag: cue.x\n  nope: true\n", "unknown field"},
 		{"bad tag", "version: 1\ncues:\n- tag: cue x\n  once: true\n", "dotted tag"},
 		{"no mode", "version: 1\ncues:\n- tag: cue.x\n", "once or whileActive"},
-		{"duplicate", "version: 1\ncues:\n- {tag: cue.x, once: true}\n- {tag: cue.x, once: true}\n", "duplicate"},
+		{"duplicate", "version: 1\ncues:\n- {tag: cue.x, once: true, animation: a}\n- {tag: cue.x, once: true, animation: a}\n", "duplicate"},
 		{"bad duration", "version: 1\ncues:\n- tag: cue.x\n  shake: {amplitude: 1, duration: nope}\n  once: true\n", "duration"},
+		{"no handler", "version: 1\ncues:\n- {tag: cue.x, once: true}\n", "no handler"},
+		{"empty sound", "version: 1\ncues:\n- tag: cue.x\n  once: true\n  sound: {file: ' '}\n", "sound.file"},
+		{"infinite offset", "version: 1\ncues:\n- tag: cue.x\n  once: true\n  particles: {file: fx/x.yaml, offset: {x: .inf}}\n", "not finite"},
+		{"trailing document", "version: 1\ncues: []\n---\nversion: 1\n", "trailing"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

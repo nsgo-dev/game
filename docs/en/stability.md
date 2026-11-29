@@ -79,6 +79,7 @@ Paths are relative to `github.com/nsgo-dev`. The table is checked by a test in t
 | `game/pkg/battle` | Experimental | [battle](battle.md) |
 | `game/pkg/bullets` | Experimental | [bullets](bullets.md) |
 | `game/pkg/cards` | Experimental | [cards](cards.md) |
+| `game/pkg/cues` | Experimental | [cues](cues.md) |
 | `game/pkg/cutscene` | Experimental | [cutscene](cutscene.md) |
 | `game/pkg/datatable` | Experimental | |
 | `game/pkg/datatable/datatablewatch` | Experimental | |
