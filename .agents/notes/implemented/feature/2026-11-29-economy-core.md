@@ -8,7 +8,7 @@ Client-owned balances can be edited and retries can duplicate grants without a s
 
 ## Decision
 
-`pkg/online/economy` provides a small concurrency-safe wallet core with versioned currency configuration, caps, atomic spends/exchanges and idempotency keys. The core has no HTTP or database dependency, so a daemon can wrap it in a transaction-backed store.
+`pkg/online/economy` provides a small concurrency-safe wallet core with versioned currency configuration, caps, atomic spends/exchanges and idempotency keys. The core has no HTTP or database dependency, so a daemon can wrap it in a transaction-backed store. An idempotency key records the request it was first used for: replaying the same grant, spend or exchange returns the first result, and reusing the key for any other operation, currency or amount is `ErrDuplicateKey`. Amounts must be positive, so a negative spend cannot mint currency past a cap, and a grant past `math.MaxInt64` is `ErrCapExceeded`.
 
 ## Alternatives considered
 

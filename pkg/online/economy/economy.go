@@ -4,14 +4,21 @@ package economy
 import (
 	"errors"
 	"fmt"
+	"math"
 	"sync"
 )
 
 var (
-	ErrInsufficient    = errors.New("economy: insufficient balance")
-	ErrCapExceeded     = errors.New("economy: balance cap exceeded")
+	// ErrInsufficient is returned by Spend and Exchange when the balance would go below zero.
+	ErrInsufficient = errors.New("economy: insufficient balance")
+	// ErrCapExceeded is returned by Grant and Exchange when the balance would go over the currency's cap or past the largest int64.
+	ErrCapExceeded = errors.New("economy: balance cap exceeded")
+	// ErrUnknownCurrency is returned for a currency the wallet's Config does not declare.
 	ErrUnknownCurrency = errors.New("economy: unknown currency")
-	ErrDuplicateKey    = errors.New("economy: idempotency key already used")
+	// ErrDuplicateKey is returned when an idempotency key already used for one change arrives with a different operation, currency or amount.
+	ErrDuplicateKey = errors.New("economy: idempotency key already used")
+	// ErrInvalidAmount is returned for an amount that is zero or negative, or an empty idempotency key.
+	ErrInvalidAmount = errors.New("economy: invalid amount or idempotency key")
 )
 
 // Currency declares one currency of the economy by ID, with the most a wallet may hold of it (0 for no cap).
@@ -46,7 +53,15 @@ type Wallet struct {
 	mu       sync.Mutex
 	caps     map[string]int64
 	balances map[string]int64
-	keys     map[string]Result
+	keys     map[string]change
+}
+
+// change is the request and outcome recorded under an idempotency key, so a replay can be told apart from a different request reusing the key.
+type change struct {
+	op                 string
+	from, to           string
+	amount, receive    int64
+	result, exchangeTo Result
 }
 
 // Result is the outcome of one wallet change: the currency, the signed amount applied and the balance after it.
@@ -61,7 +76,7 @@ func NewWallet(c Config) (*Wallet, error) {
 	if err := c.Validate(); err != nil {
 		return nil, err
 	}
-	w := &Wallet{caps: map[string]int64{}, balances: map[string]int64{}, keys: map[string]Result{}}
+	w := &Wallet{caps: map[string]int64{}, balances: map[string]int64{}, keys: map[string]change{}}
 	for _, cur := range c.Currencies {
 		w.caps[cur.ID] = cur.Cap
 	}
@@ -78,47 +93,57 @@ func (w *Wallet) Balance(currency string) (int64, error) {
 	return w.balances[currency], nil
 }
 
-// Grant adds amount of currency under the idempotency key: a key used before returns that change's result and changes nothing. A balance over the currency's cap is ErrCapExceeded.
+// Grant adds amount of currency under the idempotency key: a key used before for the same grant returns that change's result and changes nothing, and a key used for any other change is ErrDuplicateKey. A balance over the currency's cap is ErrCapExceeded, and an amount that is not positive is ErrInvalidAmount.
 func (w *Wallet) Grant(currency string, amount int64, key string) (Result, error) {
-	return w.apply(currency, amount, key, false)
+	return w.apply("grant", currency, amount, key)
 }
 
 // Spend removes amount of currency under the idempotency key, as Grant does; a balance that would go negative is ErrInsufficient.
 func (w *Wallet) Spend(currency string, amount int64, key string) (Result, error) {
-	return w.apply(currency, -amount, key, true)
+	return w.apply("spend", currency, amount, key)
 }
-func (w *Wallet) apply(currency string, delta int64, key string, spending bool) (Result, error) {
+
+func (w *Wallet) apply(op, currency string, amount int64, key string) (Result, error) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	if _, ok := w.caps[currency]; !ok {
 		return Result{}, ErrUnknownCurrency
 	}
-	if amountInvalid(delta, key) {
-		return Result{}, errors.New("economy: invalid amount or idempotency key")
+	if amount <= 0 || key == "" {
+		return Result{}, ErrInvalidAmount
 	}
+	req := change{op: op, from: currency, amount: amount}
 	if prior, ok := w.keys[key]; ok {
-		return prior, nil
+		if prior.op != req.op || prior.from != req.from || prior.amount != req.amount {
+			return Result{}, ErrDuplicateKey
+		}
+		return prior.result, nil
 	}
 	old := w.balances[currency]
-	next := old + delta
-	if spending && next < 0 {
-		return Result{}, ErrInsufficient
+	var next int64
+	if op == "spend" {
+		if old < amount {
+			return Result{}, ErrInsufficient
+		}
+		next = old - amount
+	} else {
+		if amount > math.MaxInt64-old || (w.caps[currency] > 0 && old+amount > w.caps[currency]) {
+			return Result{}, ErrCapExceeded
+		}
+		next = old + amount
 	}
-	if !spending && w.caps[currency] > 0 && next > w.caps[currency] {
-		return Result{}, ErrCapExceeded
-	}
-	r := Result{Currency: currency, Amount: delta, Balance: next}
+	r := Result{Currency: currency, Amount: next - old, Balance: next}
 	w.balances[currency] = next
-	w.keys[key] = r
+	req.result = r
+	w.keys[key] = req
 	return r, nil
 }
-func amountInvalid(delta int64, key string) bool { return delta == 0 || key == "" }
 
-// Exchange spends amount of from and grants receive of to as one change under the idempotency key, returning both results. A key used before returns the earlier spend and the current balance of to.
+// Exchange spends amount of from and grants receive of to as one change under the idempotency key, returning both results. A key used before for the same exchange returns that exchange's results and changes nothing, and a key used for any other change is ErrDuplicateKey.
 func (w *Wallet) Exchange(from, to string, amount, receive int64, key string) (Result, Result, error) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	if amount <= 0 || receive <= 0 || key == "" {
+	if amount <= 0 || receive <= 0 || key == "" || from == to {
 		return Result{}, Result{}, errors.New("economy: invalid exchange")
 	}
 	if _, ok := w.caps[from]; !ok {
@@ -127,20 +152,25 @@ func (w *Wallet) Exchange(from, to string, amount, receive int64, key string) (R
 	if _, ok := w.caps[to]; !ok {
 		return Result{}, Result{}, ErrUnknownCurrency
 	}
+	req := change{op: "exchange", from: from, to: to, amount: amount, receive: receive}
 	if prior, ok := w.keys[key]; ok {
-		return prior, Result{Currency: to, Balance: w.balances[to]}, nil
+		if prior.op != req.op || prior.from != from || prior.to != to || prior.amount != amount || prior.receive != receive {
+			return Result{}, Result{}, ErrDuplicateKey
+		}
+		return prior.result, prior.exchangeTo, nil
 	}
 	if w.balances[from] < amount {
 		return Result{}, Result{}, ErrInsufficient
 	}
-	next := w.balances[to] + receive
-	if w.caps[to] > 0 && next > w.caps[to] {
+	old := w.balances[to]
+	if receive > math.MaxInt64-old || (w.caps[to] > 0 && old+receive > w.caps[to]) {
 		return Result{}, Result{}, ErrCapExceeded
 	}
 	sp := Result{Currency: from, Amount: -amount, Balance: w.balances[from] - amount}
-	gr := Result{Currency: to, Amount: receive, Balance: next}
+	gr := Result{Currency: to, Amount: receive, Balance: old + receive}
 	w.balances[from] = sp.Balance
 	w.balances[to] = gr.Balance
-	w.keys[key] = sp
+	req.result, req.exchangeTo = sp, gr
+	w.keys[key] = req
 	return sp, gr, nil
 }
