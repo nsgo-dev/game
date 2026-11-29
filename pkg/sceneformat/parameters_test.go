@@ -28,6 +28,8 @@ func TestSceneParametersRejectUnknownWrongTypeAndMissingBindingObject(t *testing
 	cases := map[string]string{
 		"unknown type":   "version: 4\nparameters:\n  - name: speed\n    type: duration\n    default: 1\n    bind: [{object: body, field: speed}]\nlayers: [{name: main, objects: [{id: body}]}]\n",
 		"wrong type":     "version: 4\nparameters:\n  - name: speed\n    type: float\n    default: fast\n    bind: [{object: body, field: speed}]\nlayers: [{name: main, objects: [{id: body}]}]\n",
+		"bad color":      "version: 4\nparameters:\n  - name: tint\n    type: color\n    default: notacolor\n    bind: [{object: body, field: tint}]\nlayers: [{name: main, objects: [{id: body}]}]\n",
+		"bad asset path": "version: 4\nparameters:\n  - name: art\n    type: asset\n    default: ../outside.png\n    bind: [{object: body, field: art}]\nlayers: [{name: main, objects: [{id: body}]}]\n",
 		"missing object": "version: 4\nparameters:\n  - name: speed\n    type: float\n    default: 1\n    bind: [{object: missing, field: speed}]\nlayers: [{name: main, objects: [{id: body}]}]\n",
 	}
 	for name, raw := range cases {

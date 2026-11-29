@@ -4,37 +4,56 @@ import (
 	"fmt"
 	"math"
 	"strings"
+
+	"github.com/nsgo-dev/nsgo/core"
 )
 
 // ParameterType is the declared type of a reusable scene parameter.
 type ParameterType string
 
 const (
-	ParameterFloat  ParameterType = "float"
-	ParameterInt    ParameterType = "int"
-	ParameterBool   ParameterType = "bool"
+	// ParameterFloat is a finite number.
+	ParameterFloat ParameterType = "float"
+	// ParameterInt is a whole number.
+	ParameterInt ParameterType = "int"
+	// ParameterBool is true or false.
+	ParameterBool ParameterType = "bool"
+	// ParameterString is a non-empty string.
 	ParameterString ParameterType = "string"
-	ParameterColor  ParameterType = "color"
-	ParameterVec2   ParameterType = "vec2"
-	ParameterVec3   ParameterType = "vec3"
-	ParameterAsset  ParameterType = "asset"
+	// ParameterColor is a CSS color string parsed with core.ParseColor.
+	ParameterColor ParameterType = "color"
+	// ParameterVec2 is a sequence of two numbers.
+	ParameterVec2 ParameterType = "vec2"
+	// ParameterVec3 is a sequence of three numbers.
+	ParameterVec3 ParameterType = "vec3"
+	// ParameterAsset is a slash-separated path from the project root to an asset file.
+	ParameterAsset ParameterType = "asset"
 )
 
-// SceneParameter declares a value exposed by a reusable scene.
+// SceneParameter declares a value exposed by a reusable scene (SceneDoc.Parameters).
 type SceneParameter struct {
-	Name        string             `yaml:"name"`
-	Type        ParameterType      `yaml:"type"`
-	Default     any                `yaml:"default"`
-	Description string             `yaml:"description,omitempty"`
-	Bind        []ParameterBinding `yaml:"bind"`
+	// Name identifies the parameter; unique within the scene and not blank.
+	Name string `yaml:"name" schema:"required,minLength=1"`
+	// Type is the parameter's type, one of the Parameter constants.
+	Type ParameterType `yaml:"type" schema:"required,enum=float|int|bool|string|color|vec2|vec3|asset"`
+	// Default is the value an instance gets when it supplies none; it must have Type.
+	Default any `yaml:"default" schema:"required"`
+	// Description tells an author what the parameter changes.
+	Description string `yaml:"description,omitempty"`
+	// Bind lists the fields the parameter supplies; at least one.
+	Bind []ParameterBinding `yaml:"bind" schema:"required,minItems=1"`
 }
 
 // ParameterBinding identifies a field supplied by a scene parameter.
 type ParameterBinding struct {
-	Object    string `yaml:"object"`
+	// Object is the ID of an object in the same scene.
+	Object string `yaml:"object" schema:"required,minLength=1"`
+	// Component optionally names the object's component that holds Field.
 	Component string `yaml:"component,omitempty"`
-	Property  string `yaml:"property,omitempty"`
-	Field     string `yaml:"field"`
+	// Property optionally names the object's property that holds Field.
+	Property string `yaml:"property,omitempty"`
+	// Field is the name of the field the parameter supplies.
+	Field string `yaml:"field" schema:"required,minLength=1"`
 }
 
 func validateSceneParameters(doc *SceneDoc) error {
@@ -108,8 +127,22 @@ func validateParameterValue(t ParameterType, value any) error {
 		if _, ok := value.(bool); ok {
 			return nil
 		}
-	case ParameterString, ParameterColor, ParameterAsset:
+	case ParameterString:
 		if s, ok := value.(string); ok && strings.TrimSpace(s) != "" {
+			return nil
+		}
+	case ParameterColor:
+		if s, ok := value.(string); ok {
+			if _, err := core.ParseColor(s); err != nil {
+				return fmt.Errorf("default %q is not a color: %w", s, err)
+			}
+			return nil
+		}
+	case ParameterAsset:
+		if s, ok := value.(string); ok {
+			if !validFilePath(s) {
+				return fmt.Errorf("default %q must be a slash-separated path relative to the project root", s)
+			}
 			return nil
 		}
 	case ParameterVec2:
