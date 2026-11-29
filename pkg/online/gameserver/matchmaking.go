@@ -11,7 +11,7 @@ import (
 )
 
 var (
-	// ErrInvalidTicket reports a ticket with no player or a non-positive room size.
+	// ErrInvalidTicket reports a ticket with no player, a NaN rating, a party larger than one team, a non-positive room size, or a Teams count that does not divide the room size.
 	ErrInvalidTicket = errors.New("gameserver: invalid matchmaking ticket")
 	// ErrDuplicateTicket reports a ticket ID already waiting in the queue.
 	ErrDuplicateTicket = errors.New("gameserver: duplicate matchmaking ticket")
@@ -21,8 +21,11 @@ var (
 type TermKind uint8
 
 const (
+	// Must requires the term to hold.
 	Must TermKind = iota
+	// MustNot requires the term not to hold.
 	MustNot
+	// Should adds the term's Boost to the match's score when it holds.
 	Should
 )
 
@@ -95,15 +98,19 @@ type Ticket struct {
 	Party []string
 	// EnqueuedAt is when the ticket started waiting; zero uses the time it was
 	// enqueued.
-	EnqueuedAt                        time.Time
-	Deadline                          time.Time
-	Strings                           map[string]string
-	Numbers                           map[string]float64
-	Query                             Query
+	EnqueuedAt time.Time
+	// Deadline is when the ticket stops waiting. A zero deadline never expires, unless the matchmaker's TicketTTL sets one at Enqueue.
+	Deadline time.Time
+	// Strings and Numbers are the ticket's attributes that other tickets' queries test. Enqueue copies them.
+	Strings map[string]string
+	Numbers map[string]float64
+	// Query is the conditions this ticket places on the tickets it meets; nil matches anyone.
+	Query Query
+	// MinCount, MaxCount and CountMultiple bound the number of players in a room this ticket anchors: at least MinCount, at most MaxCount and a multiple of CountMultiple. Zero means RoomSize, RoomSize and 1.
 	MinCount, MaxCount, CountMultiple int
 }
 
-// Match is a set of tickets assigned to one room.
+// Matchup is a set of tickets assigned to one room.
 type Matchup struct {
 	Mode, Region string
 	TicketIDs    []uint64
@@ -136,7 +143,6 @@ type Matchmaker struct {
 	// TicketTTL sets a deadline for tickets whose Deadline is zero. Zero disables expiry.
 	TicketTTL time.Duration
 	// Rule replaces the default matching rule when set.
-
 	Rule  Rule
 	queue map[uint64]*Ticket
 	mu    sync.Mutex
@@ -169,6 +175,9 @@ func (m *Matchmaker) Enqueue(t Ticket) error {
 	}
 	if len(t.Party) == 0 {
 		return fmt.Errorf("%w: ticket %d has no players", ErrInvalidTicket, t.ID)
+	}
+	if m.Teams < 0 || (m.Teams > 1 && m.RoomSize%m.Teams != 0) || (m.Teams > 1 && len(t.Party) > m.RoomSize/m.Teams) {
+		return fmt.Errorf("%w: ticket %d does not fit %d teams", ErrInvalidTicket, t.ID, m.Teams)
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -206,13 +215,17 @@ func (m *Matchmaker) Expire() []Ticket {
 	if m == nil {
 		return nil
 	}
-	now := m.now()
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.expireLocked(m.now())
+}
+
+// expireLocked removes and returns the tickets expired at now; m.mu must be held.
+func (m *Matchmaker) expireLocked(now time.Time) []Ticket {
 	var expired []Ticket
 	for id, t := range m.queue {
 		if t.Expired(now) {
-			cp := *t
-			cp.Party = append([]string(nil), t.Party...)
-			expired = append(expired, cp)
+			expired = append(expired, copyTicket(t))
 			delete(m.queue, id)
 		}
 	}
@@ -251,12 +264,7 @@ func (m *Matchmaker) Waiting() []Ticket {
 	defer m.mu.Unlock()
 	out := make([]Ticket, 0, len(m.queue))
 	for _, t := range m.queue {
-		cp := *t
-		cp.Party = append([]string(nil), t.Party...)
-		cp.Strings = cloneStrings(t.Strings)
-		cp.Numbers = cloneNumbers(t.Numbers)
-		cp.Query = append(Query(nil), t.Query...)
-		out = append(out, cp)
+		out = append(out, copyTicket(t))
 	}
 	sort.Slice(out, func(i, j int) bool {
 		if !out[i].EnqueuedAt.Equal(out[j].EnqueuedAt) {
@@ -267,8 +275,7 @@ func (m *Matchmaker) Waiting() []Ticket {
 	return out
 }
 
-// Match forms rooms from the waiting tickets, removes their tickets and
-// returns the matches. Tickets that cannot fill a room stay queued.
+// Match forms rooms from the waiting tickets, removes their tickets and returns the matches. Tickets that cannot fill a room stay queued, and expired tickets are removed first. With Teams above one, a room the rule returns that cannot be split into Teams teams of RoomSize/Teams players with every party whole is not formed, and its tickets stay queued.
 func (m *Matchmaker) Match() []Matchup {
 	if m == nil {
 		return nil
@@ -279,7 +286,7 @@ func (m *Matchmaker) Match() []Matchup {
 		return nil
 	}
 	now := m.now()
-	m.Expire()
+	m.expireLocked(now)
 	window := func(t *Ticket) float64 {
 		wait := now.Sub(t.EnqueuedAt).Seconds()
 		if wait < 0 {
@@ -316,6 +323,15 @@ func (m *Matchmaker) Match() []Matchup {
 		rule := m.Rule
 		if rule == nil {
 			rule = defaultRule
+			if m.Teams > 1 {
+				teams, teamSize := m.Teams, m.RoomSize/m.Teams
+				rule = func(tickets []*Ticket, roomSize int, window func(*Ticket) float64) []Matchup {
+					return fillRooms(tickets, roomSize, window, func(room []*Ticket) bool {
+						_, ok := splitTicketTeams(room, teams, teamSize)
+						return ok
+					})
+				}
+			}
 		}
 		for _, room := range rule(groups[key], m.RoomSize, window) {
 			if m.Teams > 1 {
@@ -329,7 +345,11 @@ func (m *Matchmaker) Match() []Matchup {
 						selected = append(selected, ticket)
 					}
 				}
-				room.Teams = splitTicketTeams(selected, m.Teams, m.RoomSize/m.Teams)
+				teams, ok := splitTicketTeams(selected, m.Teams, m.RoomSize/m.Teams)
+				if !ok {
+					continue
+				}
+				room.Teams = teams
 			}
 			out = append(out, room)
 			for _, id := range room.TicketIDs {
@@ -340,8 +360,16 @@ func (m *Matchmaker) Match() []Matchup {
 	return out
 }
 
-// defaultRule fills rooms oldest-first, adding whole parties whose ratings fit
-// within both the oldest ticket's current window and their own.
+// copyTicket returns a copy of t that shares no slice or map with it.
+func copyTicket(t *Ticket) Ticket {
+	cp := *t
+	cp.Party = append([]string(nil), t.Party...)
+	cp.Strings = cloneStrings(t.Strings)
+	cp.Numbers = cloneNumbers(t.Numbers)
+	cp.Query = append(Query(nil), t.Query...)
+	return cp
+}
+
 func cloneStrings(in map[string]string) map[string]string {
 	if len(in) == 0 {
 		return nil
@@ -406,7 +434,13 @@ func acceptsRoom(t *Ticket, room []*Ticket) bool {
 	return true
 }
 
+// defaultRule fills rooms oldest-first, adding whole parties whose ratings fit within both the oldest ticket's current window and their own.
 func defaultRule(tickets []*Ticket, roomSize int, window func(*Ticket) float64) []Matchup {
+	return fillRooms(tickets, roomSize, window, nil)
+}
+
+// fillRooms is defaultRule with an optional fits check: a candidate party joins a room only when fits, if set, accepts the room with it, so a team match never takes a party its teams cannot hold.
+func fillRooms(tickets []*Ticket, roomSize int, window func(*Ticket) float64, fits func([]*Ticket) bool) []Matchup {
 	if roomSize <= 0 || len(tickets) == 0 {
 		return nil
 	}
@@ -452,6 +486,9 @@ func defaultRule(tickets []*Ticket, roomSize int, window func(*Ticket) float64) 
 			if count+len(t.Party) > maxCount || !acceptsRoom(t, room[1:]) {
 				continue
 			}
+			if fits != nil && !fits(append(room, t)) {
+				continue
+			}
 			chosen = append(chosen, candidate.index)
 			room = append(room, t)
 			count += len(t.Party)
@@ -488,9 +525,10 @@ func combineMatchup(room []*Ticket) Matchup {
 	return result
 }
 
-func splitTicketTeams(tickets []*Ticket, teamCount, teamSize int) [][]string {
+// splitTicketTeams assigns whole parties, largest and highest rated first, to the team with the lowest rating total that still has room, and reports false when a party fits in no team.
+func splitTicketTeams(tickets []*Ticket, teamCount, teamSize int) ([][]string, bool) {
 	if teamCount <= 1 || teamSize <= 0 {
-		return nil
+		return nil, false
 	}
 	type party struct {
 		ticket *Ticket
@@ -514,20 +552,23 @@ func splitTicketTeams(tickets []*Ticket, teamCount, teamSize int) [][]string {
 	ratings := make([]float64, teamCount)
 	counts := make([]int, teamCount)
 	for _, p := range parties {
-		best := 0
-		for team := 1; team < teamCount; team++ {
-			if counts[team] <= teamSize-len(p.ticket.Party) && (ratings[team] < ratings[best] || (ratings[team] == ratings[best] && counts[team] < counts[best])) {
+		best := -1
+		for team := 0; team < teamCount; team++ {
+			if counts[team]+len(p.ticket.Party) > teamSize {
+				continue
+			}
+			if best < 0 || ratings[team] < ratings[best] || (ratings[team] == ratings[best] && counts[team] < counts[best]) {
 				best = team
 			}
 		}
-		if counts[best]+len(p.ticket.Party) > teamSize {
-			continue
+		if best < 0 {
+			return nil, false
 		}
 		teams[best] = append(teams[best], p.ticket.Party...)
 		counts[best] += len(p.ticket.Party)
 		ratings[best] += p.ticket.Rating
 	}
-	return teams
+	return teams, true
 }
 
 func (m *Matchmaker) now() time.Time {

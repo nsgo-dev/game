@@ -32,8 +32,7 @@ func (m *Match) Serial(key string) *Queue {
 	if m == nil {
 		return nil
 	}
-	m.ensureJobs()
-	return &Queue{jobs: m.jobs, key: key}
+	return &Queue{jobs: m.ensureJobs(), key: key}
 }
 
 // Go runs fn in the background and invokes cb on the match goroutine before a
@@ -58,8 +57,7 @@ func Go[T any](m *Match, fn func(context.Context) (T, error), cb func(T, error))
 	if m == nil || fn == nil || cb == nil {
 		return
 	}
-	m.ensureJobs()
-	m.jobs.submit(func(ctx context.Context) (any, error) {
+	m.ensureJobs().submit(func(ctx context.Context) (any, error) {
 		return fn(ctx)
 	}, func(value any, err error) {
 		var zero T

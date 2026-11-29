@@ -1,8 +1,10 @@
 package gameserver_test
 
 import (
+	"errors"
 	"fmt"
 	"slices"
+	"sync"
 	"testing"
 	"time"
 
@@ -477,4 +479,70 @@ func TestMatchmakerShouldOrderMatchesEachTicketOnce(t *testing.T) {
 	if len(got) != 1 || mm.Len() != 2 {
 		t.Fatalf("matches = %+v, waiting = %d; want one room and two tickets waiting", got, mm.Len())
 	}
+}
+
+func TestMatchmakerTeamsRefuseOversizePartyAndUnsplittableRoom(t *testing.T) {
+	mm := gameserver.NewMatchmaker(4)
+	mm.Teams = 2
+	if err := mm.Enqueue(gameserver.Ticket{ID: 1, Mode: "duel", Region: "eu", Party: []string{"a", "b", "c"}}); !errors.Is(err, gameserver.ErrInvalidTicket) {
+		t.Fatalf("party of 3 for teams of 2: err = %v, want ErrInvalidTicket", err)
+	}
+	mm.Teams = 3
+	if err := mm.Enqueue(gameserver.Ticket{ID: 2, Mode: "duel", Region: "eu", Party: []string{"a"}}); !errors.Is(err, gameserver.ErrInvalidTicket) {
+		t.Fatalf("3 teams in a room of 4: err = %v, want ErrInvalidTicket", err)
+	}
+
+	mm = gameserver.NewMatchmaker(6)
+	mm.Teams = 2
+	for i, party := range [][]string{{"a", "b"}, {"c", "d"}, {"e", "f"}} {
+		if err := mm.Enqueue(gameserver.Ticket{ID: uint64(i + 1), Mode: "trio", Region: "eu", Party: party}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if matches := mm.Match(); len(matches) != 0 {
+		t.Fatalf("three pairs cannot form two teams of three, got %+v", matches)
+	}
+	if mm.Len() != 3 {
+		t.Fatalf("waiting = %d, want the 3 tickets of the unsplittable room", mm.Len())
+	}
+	if err := mm.Enqueue(gameserver.Ticket{ID: 4, Mode: "trio", Region: "eu", Party: []string{"g"}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := mm.Enqueue(gameserver.Ticket{ID: 5, Mode: "trio", Region: "eu", Party: []string{"h"}}); err != nil {
+		t.Fatal(err)
+	}
+	matches := mm.Match()
+	if len(matches) != 1 {
+		t.Fatalf("matches = %+v", matches)
+	}
+	placed := 0
+	for _, team := range matches[0].Teams {
+		if len(team) != 3 {
+			t.Fatalf("teams = %+v, want two teams of three", matches[0].Teams)
+		}
+		placed += len(team)
+	}
+	if placed != len(matches[0].Players) {
+		t.Fatalf("teams %+v leave out players of %+v", matches[0].Teams, matches[0].Players)
+	}
+}
+
+func TestMatchmakerExpireIsSafeWithConcurrentEnqueue(t *testing.T) {
+	mm := gameserver.NewMatchmaker(2)
+	mm.TicketTTL = time.Nanosecond
+	var wg sync.WaitGroup
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		for i := uint64(1); i <= 200; i++ {
+			_ = mm.Enqueue(gameserver.Ticket{ID: i, Mode: "m", Region: "r", Party: []string{"p"}})
+		}
+	}()
+	go func() {
+		defer wg.Done()
+		for range 200 {
+			mm.Expire()
+		}
+	}()
+	wg.Wait()
 }
