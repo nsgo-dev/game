@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"runtime"
 	"runtime/pprof"
+	"strconv"
 	"strings"
 )
 
@@ -23,6 +24,8 @@ type RuntimeInfo struct {
 	HeapBytes  uint64 `json:"heapBytes"`
 	HeapInUse  uint64 `json:"heapInUse"`
 	NumGC      uint32 `json:"numGC"`
+	// GCPauseTotalNs is the cumulative stop-the-world pause time since the process started.
+	GCPauseTotalNs uint64 `json:"gcPauseTotalNs"`
 }
 
 // NewInspector returns an authenticated admin inspection handler.
@@ -50,19 +53,31 @@ func (i *Inspector) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		var m runtime.MemStats
 		runtime.ReadMemStats(&m)
 		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(RuntimeInfo{Goroutines: runtime.NumGoroutine(), HeapBytes: m.HeapAlloc, HeapInUse: m.HeapInuse, NumGC: m.NumGC})
+		_ = json.NewEncoder(w).Encode(RuntimeInfo{Goroutines: runtime.NumGoroutine(), HeapBytes: m.HeapAlloc, HeapInUse: m.HeapInuse, NumGC: m.NumGC, GCPauseTotalNs: m.PauseTotalNs})
 	case strings.HasPrefix(r.URL.Path, "/admin/v1/pprof/"):
 		name := strings.TrimPrefix(r.URL.Path, "/admin/v1/pprof/")
 		if name == "" || strings.ContainsAny(name, "/\\") {
 			http.NotFound(w, r)
 			return
 		}
-		if profile := pprof.Lookup(name); profile != nil {
-			w.Header().Set("Content-Type", "text/plain; charset=utf-8")
-			_ = profile.WriteTo(w, 0)
+		profile := pprof.Lookup(name)
+		if profile == nil {
+			http.NotFound(w, r)
 			return
 		}
-		http.NotFound(w, r)
+		// debug=0 (the default) writes the gzipped protobuf that go tool pprof reads; debug>0 writes the legacy text form, as net/http/pprof does.
+		debug, err := strconv.Atoi(r.URL.Query().Get("debug"))
+		if err != nil || debug < 0 {
+			debug = 0
+		}
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		if debug > 0 {
+			w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+		} else {
+			w.Header().Set("Content-Type", "application/octet-stream")
+			w.Header().Set("Content-Disposition", `attachment; filename="`+name+`"`)
+		}
+		_ = profile.WriteTo(w, debug)
 	default:
 		http.NotFound(w, r)
 	}
