@@ -8,7 +8,7 @@ Status: implemented
 
 ## Decision
 
-`pathfind3d.TiledNavAgent` owns a `TiledNavPathResult`, follows its waypoint path at fixed durations, and registers `WatchPath` for the result's tile footprint. A tile mutation marks that agent for replan through the watcher, while agents on other tiles remain untouched. Replanning replaces the corridor and watcher, and unloading the current tile produces `Unreachable`. The agent exposes corridor, path and replan state and has no goroutines or wall-clock dependency.
+`pathfind3d.TiledNavAgent` owns a `TiledNavPathResult`, follows its waypoint path at fixed durations, and registers `WatchPath` for the result's tile footprint. A tile mutation marks that agent for replan through the watcher, while agents on other tiles remain untouched. Replanning replaces the corridor and watcher, and unloading the current tile produces `Unreachable`. An unreachable agent has no corridor to watch, so it records the mesh `Revision()` of the failed search and retries on the first `Step` after the revision changes, which recovers when the tile streams back in without polling an unchanged mesh. The agent exposes corridor, path and replan state and has no goroutines or wall-clock dependency.
 
 The implementation uses the existing `TiledNavMesh.FindPathWithFilterAndOptions` and `NavTileChange` APIs. It keeps the existing plain `NavAgent` constructors unchanged and leaves group budgeting and 2D integration for follow-up work.
 
@@ -19,4 +19,4 @@ The implementation uses the existing `TiledNavMesh.FindPathWithFilterAndOptions`
 
 ## Consequences
 
-Tiled navigation now has a reusable deterministic movement boundary and targeted invalidation. Tests cover unload-to-unreachable, watcher lifecycle, deterministic fixed-step movement and a 1000-agent step benchmark. The first version provides a focused 3D agent and does not yet add the matching 2D tiled agent or group scheduler integration, so games with thousands of agents should still coordinate budgets at a higher layer.
+Tiled navigation now has a reusable deterministic movement boundary and targeted invalidation. Tests cover unload-to-unreachable, recovery after reload, watcher lifecycle, deterministic fixed-step movement and a 1000-agent step benchmark. The first version provides a focused 3D agent and does not yet add the matching 2D tiled agent or group scheduler integration, so games with thousands of agents should still coordinate budgets at a higher layer.

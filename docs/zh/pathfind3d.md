@@ -201,7 +201,7 @@ _, _ = detour, obsID
 
 ### TiledNavAgent
 
-`NewTiledNavAgent` 沿 `TiledNavMesh` 中由带盐 `NavPolyRef` 组成的走廊移动。它为路径经过的瓦片注册一次性的 `WatchPath`，所以开门挖空或流式卸载时，只会标记经过该瓦片的智能体重规划。`Step` 在固定时长上执行搜索和移动，`Corridor`、`Path`、`NeedsReplan` 与 `ReplanCount` 可用于确定性测试和重放。`Close` 会释放监听器。
+`NewTiledNavAgent` 沿 `TiledNavMesh` 中由带盐 `NavPolyRef` 组成的走廊移动。它为路径经过的瓦片注册一次性的 `WatchPath`，所以开门挖空或流式卸载时，只会标记经过该瓦片的智能体重规划。`Step` 在固定时长上执行搜索和移动，`Corridor`、`Path`、`NeedsReplan` 与 `ReplanCount` 可用于确定性测试和重放。`Close` 会释放监听器。因卸载或挖空而进入 `TiledNavAgentUnreachable` 的智能体没有监听器，`tm.Revision()` 变化后的下一次 `Step` 会重新搜索，瓦片重新流入时即恢复移动。
 
 ```go
 agent := pathfind3d.NewTiledNavAgent(tm, start, pathfind3d.TiledNavAgentConfig{MaxSpeed: 4})

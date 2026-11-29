@@ -201,7 +201,7 @@ _, _ = detour, obsID
 
 ### TiledNavAgent
 
-`NewTiledNavAgent` follows a `TiledNavMesh` corridor of salted `NavPolyRef` values. It registers a one-shot `WatchPath` for the tiles in its result, so a door carve or streamed unload marks only agents crossing that tile for replan. `Step` runs the search and movement at fixed durations, while `Corridor`, `Path`, `NeedsReplan` and `ReplanCount` expose deterministic state for tests and replays. `Close` releases the watcher.
+`NewTiledNavAgent` follows a `TiledNavMesh` corridor of salted `NavPolyRef` values. It registers a one-shot `WatchPath` for the tiles in its result, so a door carve or streamed unload marks only agents crossing that tile for replan. `Step` runs the search and movement at fixed durations, while `Corridor`, `Path`, `NeedsReplan` and `ReplanCount` expose deterministic state for tests and replays. `Close` releases the watcher. An agent left `TiledNavAgentUnreachable` by an unload or carve has no watcher, so its next `Step` after any change to `tm.Revision()` searches again and resumes when the tile streams back in.
 
 ```go
 agent := pathfind3d.NewTiledNavAgent(tm, start, pathfind3d.TiledNavAgentConfig{MaxSpeed: 4})

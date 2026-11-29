@@ -40,6 +40,8 @@ type TiledNavAgent struct {
 	needsReplan bool
 	cooldown    time.Duration
 	replans     int
+	// failedRev is the mesh revision of the last search that found no path. No tile watcher exists while unreachable, so Step retries once the revision moves on (a tile streams back in or an obstacle is removed).
+	failedRev uint64
 }
 
 func sanitizeTiledAgentConfig(c TiledNavAgentConfig) TiledNavAgentConfig {
@@ -151,6 +153,7 @@ func (a *TiledNavAgent) replan() {
 	if !a.result.Found || len(a.result.Path) == 0 {
 		a.path = a.path[:0]
 		a.state = TiledNavAgentUnreachable
+		a.failedRev = a.mesh.Revision()
 		return
 	}
 	a.path = append(a.path[:0], a.result.Path...)
@@ -172,6 +175,9 @@ func (a *TiledNavAgent) Step(dt time.Duration) {
 	}
 	if !a.hasTarget {
 		return
+	}
+	if a.state == TiledNavAgentUnreachable && a.mesh != nil && a.mesh.Revision() != a.failedRev {
+		a.needsReplan = true
 	}
 	if a.needsReplan && a.cooldown <= 0 {
 		a.replan()
