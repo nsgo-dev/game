@@ -136,9 +136,22 @@ group, err := dlc.FetchGroup(ctx, mgr, spec, registerAssets, onProgress)
 
 ## 精灵帧处理
 
-`go tool game sprite frames -in frames -out build/sprites -name hero` 会把按名称排序的 PNG 目录或 GIF 转换为图集和确定性的 `.animation.yaml` 动画片段。渲染结果带色键时可使用 `-key '#00ff00'`、`-tolerance`、`-softness`、`-despill` 和 `-fill-holes`。`-seam` 会删除重复的末帧，并旋转序列，把最不明显的帧间过渡放到循环边界。默认使用共享的 `-anchor bottom-center` 对齐帧，也可以用 `-width` 和 `-height` 使用最近邻缩放到像素网格。
+来自渲染器、视频模型或录屏的帧，通常要先清理才能做成可用的精灵表：要去掉色键背景，循环接缝会跳，主体还会在画布里漂移几个像素。`go tool game sprite frames -in frames -out build/sprites -name hero` 按文件名顺序读取一个目录中的 PNG 帧，或者读取一个动画 GIF（按播放器显示的方式合成每一帧），写出 `hero.png` 和 `hero.json`（`sprite.LoadAtlas` 可读取的图集，帧名依次为 `hero_000`、`hero_001` 等）以及 `hero.animation.yaml`（用 `animclip.FromFrames` 生成的逐帧动画片段）。这些步骤也以纯函数的形式放在 `pkg/tooling/spriteframes` 中，供在内存中持有帧的调用方使用。视频解码不在范围内：请先把视频导出为 PNG 帧。
 
-命令会写出 `<name>.png`、`<name>.json` 和 `<name>.animation.yaml`。图集帧名依次为 `<name>_000`、`<name>_001`，动画片段可以用常规精灵和动画资源 API 加载。
+- `-key '#00ff00'` 把色键颜色变为透明。与它的 RGB 距离在 `-tolerance`（默认 32）以内的像素被清除，在其后 `-softness`（默认 16）范围内的像素保留部分 alpha；每个像素单独判断，所以被主体包围的色键颜色空洞也会被清除。`-despill 1` 在边缘像素上把色键的主通道压低到另外两个通道中较大的那个，去掉彩色描边；0 到 1 之间的值只去掉一部分。
+- `-seam` 只保留结尾与开头最相近的那一段帧，比较的是边长不超过 96 像素的亮度缩略图，并丢弃结尾那一帧，因此多渲染了一帧的序列会去掉重复的末帧。`-min-frames` 和 `-max-frames` 限定循环的长度。
+- `-anchor bottom-center`（默认）或 `-anchor center` 把每帧裁剪到可见像素，放在与最大帧一样大的单元格中的同一个位置，并把这个位置写为图集中每一帧的轴心。
+- `-width` 和 `-height` 用最近邻采样缩放每一帧，为像素画保留硬边；缩放在去色键之后、锚定之前进行。
+
+| 现象 | 原因 | 修复 |
+| --- | --- | --- |
+| 角色原地抖动 | 主体在源画布里漂移 | `-anchor bottom-center`（默认开启） |
+| 循环在某一帧停顿 | 最后一帧重复了第一帧 | `-seam` |
+| 循环时跳回 | 序列结束的位置与开始不同 | `-seam`，或渲染更长的片段供它挑选 |
+| 主体周围有彩色光晕 | 色键颜色混进了边缘像素 | `-despill 1`，更大的 `-softness` |
+| 残留背景噪点 | 压缩噪声让像素偏离了色键颜色 | 更大的 `-tolerance` |
+| 主体上出现空洞 | `-tolerance` 覆盖到了主体的颜色 | 更小的 `-tolerance`，或换一个主体不用的色键颜色 |
+| 像素画闪烁 | 帧经过了带滤波的缩放 | `-width` 和 `-height`，使用最近邻采样 |
 
 ## 图片碰撞多边形与命名图像点
 

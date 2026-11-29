@@ -26,7 +26,7 @@ go tool game pack [flags]
 
 ## game sprite
 
-Turn PNG or GIF frames into a keyed sprite atlas and animation clip.
+Turn a directory of PNG frames or a GIF into a keyed, looped and anchored sprite atlas with an animation clip.
 
 ```sh
 go tool game sprite [flags] frames
@@ -34,21 +34,22 @@ go tool game sprite [flags] frames
 
 | Flag | Default | Description |
 | --- | --- | --- |
-| `-anchor string` | `bottom-center` | shared anchor: bottom-center |
-| `-despill float` |  | green spill removal from keyed edges |
-| `-fill-holes` |  | fill one-pixel transparent holes |
-| `-fps float` | `12` | animation frame rate |
-| `-height int` |  | nearest-neighbor output height (0 keeps source size) |
-| `-in string` |  | input directory of PNG frames or a GIF file (required) |
-| `-key string` |  | chroma key colour as #rrggbb or #rrggbbaa |
-| `-loop` | `true` | loop the animation |
-| `-name string` | `animation` | base name for atlas and animation clip |
-| `-out string` | `.` | output directory for atlas PNG, JSON and animation YAML |
+| `-anchor string` | `bottom-center` | where each frame's subject sits in the shared cell: bottom-center or center |
+| `-despill float` |  | strength from 0 to 1 of removing the key colour's tint from edge pixels |
+| `-fps float` | `12` | clip frame rate |
+| `-height int` |  | nearest-neighbor output height, with -width (0 keeps the source size) |
+| `-in string` |  | directory of PNG frames, read in name order, or an animated GIF (required) |
+| `-key string` |  | chroma key colour as #rrggbb; empty keeps the frames' own alpha |
+| `-loop` | `true` | make the clip loop |
+| `-max-frames int` |  | most frames -seam keeps (0 for no limit) |
+| `-min-frames int` | `2` | fewest frames -seam keeps |
+| `-name string` | `animation` | base name of the atlas, its frames (\<name>\_000, ...) and the clip |
+| `-out string` | `.` | output directory for the atlas PNG and JSON and the animation clip |
 | `-padding int` | `1` | transparent pixels between atlas frames |
-| `-seam` |  | rotate frames to choose the least-visible loop seam |
-| `-softness int` |  | chroma key alpha softness |
-| `-tolerance int` |  | chroma key RGB tolerance |
-| `-width int` |  | nearest-neighbor output width (0 keeps source size) |
+| `-seam` |  | keep only the run of frames whose end best matches its start, dropping a duplicate end frame |
+| `-softness int` | `16` | width of the alpha ramp above -tolerance |
+| `-tolerance int` | `32` | RGB distance from -key at or below which a pixel becomes transparent |
+| `-width int` |  | nearest-neighbor output width, with -height (0 keeps the source size) |
 
 ## game audio
 

@@ -136,9 +136,22 @@ group, err := dlc.FetchGroup(ctx, mgr, spec, registerAssets, onProgress)
 
 ## Sprite frame processing
 
-`go tool game sprite frames -in frames -out build/sprites -name hero` turns a sorted PNG directory or GIF into an atlas and a deterministic `.animation.yaml` clip. Use `-key '#00ff00'`, `-tolerance`, `-softness`, `-despill` and `-fill-holes` for chroma-keyed renders. `-seam` removes a duplicate terminal frame and rotates the sequence to put its least-visible transition at the loop boundary. Frames are aligned to a shared `-anchor bottom-center` by default, and `-width` and `-height` optionally apply nearest-neighbor pixel-grid scaling.
+Frames from a renderer, a video model or a capture usually need cleanup before they make a usable sheet: a keyed background, a loop seam that jumps, and a subject that drifts by a few pixels inside the canvas. `go tool game sprite frames -in frames -out build/sprites -name hero` reads a directory of PNG frames in name order, or an animated GIF composited the way a player shows it, and writes `hero.png` and `hero.json` (an atlas that `sprite.LoadAtlas` reads, with frames `hero_000`, `hero_001` and so on) and `hero.animation.yaml` (a flipbook clip built with `animclip.FromFrames`). The same steps are pure functions in `pkg/tooling/spriteframes` for callers that hold the frames in memory. Video decoding is out of scope: export the video as PNG frames first.
 
-The command writes `<name>.png`, `<name>.json` and `<name>.animation.yaml`. Atlas frame names use `<name>_000`, `<name>_001` and so on, so the clip can be loaded with the regular sprite and animation resource APIs.
+- `-key '#00ff00'` makes the key colour transparent. A pixel within `-tolerance` (RGB distance, default 32) of it is cleared, one within the following `-softness` (default 16) keeps part of its alpha, and each pixel is judged on its own, so key-coloured holes enclosed by the subject are cleared too. `-despill 1` pulls the key's dominant channel down to the larger of the other two on edge pixels, removing the coloured fringe; values between 0 and 1 remove part of it.
+- `-seam` keeps only the run of frames whose end best matches its start, comparing luminance thumbnails at most 96 pixels on a side, and drops the end frame, so a sequence rendered one frame too long loses its duplicate. `-min-frames` and `-max-frames` bound the loop.
+- `-anchor bottom-center` (the default) or `-anchor center` crops each frame to its visible pixels and places it at the same point of a cell as large as the largest frame, and writes that point as each atlas frame's pivot.
+- `-width` and `-height` scale every frame with nearest-neighbor sampling, which keeps hard edges for pixel art; scaling runs after keying and before the anchor.
+
+| Symptom | Cause | Fix |
+| --- | --- | --- |
+| The character jitters in place | The subject drifts inside the source canvas | `-anchor bottom-center` (on by default) |
+| The loop stalls on one frame | The last frame repeats the first | `-seam` |
+| The loop jumps back | The sequence does not end where it starts | `-seam`, or render a longer take for it to choose from |
+| A coloured halo around the subject | Key colour blended into the edge pixels | `-despill 1`, a larger `-softness` |
+| Background speckles remain | Compression noise moved pixels away from the key | A larger `-tolerance` |
+| Holes appear in the subject | `-tolerance` reaches colours of the subject | A smaller `-tolerance`, or a key colour the subject does not use |
+| Pixel art shimmers | Frames were scaled with filtering | `-width` and `-height`, which sample nearest-neighbor |
 
 ## Image collision and named points
 
