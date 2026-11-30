@@ -21,3 +21,5 @@ Refreshing only on device-change events avoids resolving prompts on steady frame
 ## Consequences
 
 Screens update on regular layout and draw calls, including through `BuiltScreen.Root`. Games provide their live input state and glyph table when they build the screen. Each layout resolves each declared prompt, and a sprite resolver should look up images in a loaded atlas.
+
+The macOS captures use the actual Platformer template in a temporary scaffold with this checkout as its game module. The test adds the sample prompt overlay to the existing HUD, takes the original frame, rebinds `jump` to K, and supplies a DualSense activity event to the tracker for the last frame. The released template still uses its published module pin.

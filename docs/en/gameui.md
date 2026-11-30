@@ -305,7 +305,7 @@ A `prompt` displays the current binding of one `action`. Its optional `label` is
 
 Pass the game's live `*input.Actions`, `*input.DeviceTracker`, and `*input.PromptTable` with a glyph set through `ScreenBuildOptions.Actions`, `DeviceTracker`, and `Prompts`. Layout and drawing refresh the prompts from the current device, bindings, and input context. A nil `DeviceTracker` uses the keyboard. `PromptSprites` can resolve a glyph's `Icon` key to an image and source rectangle. A missing image falls back to text from the prompt. The [placeholder pack](placeholder.md#loading-it-in-code) ships a CC0 glyph set and matching atlas.
 
-See [File Formats](formats.md#game-ui-screen) for a complete screen file.
+See [File Formats](formats.md#game-ui-screen) for a complete screen file. In a macOS run of the Platformer template, the jump prompt shows K after a rebind and Cross after PlayStation input becomes active. [Original HUD](../screenshots/input-prompts/before.png), [keyboard K](../screenshots/input-prompts/keyboard-k.png), [PlayStation Cross](../screenshots/input-prompts/playstation-cross.png).
 
 ### Validation (`game check`) and safe refactoring (`tooling/refs`, `game mv`)
 
