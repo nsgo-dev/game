@@ -39,6 +39,7 @@ var docsNonReaders = map[string]string{
 	"pkg/editor/build_release_publish_test.go":     "writes changelog.d fragments in a temporary project",
 	"pkg/editor/editormcp/secrets_privacy_test.go": "a docs/ path in a fixture project",
 	"pkg/editor/editormcp/skill_test.go":           "reads embedded skill Markdown through skills.ReadFile, not repository documentation",
+	"skills/embed_test.go":                         "tests embedded skill paths, not repository documentation",
 	"pkg/editor/export_panel_test.go":              "a docs folder in a temporary project",
 	"pkg/editor/you_only_test.go":                  "a docs/ path as a permission target",
 	"pkg/tooling/assetbuild/sidecar_test.go":       "a docs folder in a temporary project",

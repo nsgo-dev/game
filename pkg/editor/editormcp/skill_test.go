@@ -21,12 +21,28 @@ func TestSkillResourcesReturnTheEmbeddedFiles(t *testing.T) {
 	if len(files) == 0 {
 		t.Fatal("skills.Files() is empty")
 	}
+	listed := map[string]*mcp.Resource{}
+	for r, err := range cs.Resources(context.Background(), nil) {
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.HasPrefix(r.URI, editormcp.SkillURIPrefix) {
+			listed[r.URI] = r
+		}
+	}
 	for _, rel := range files {
 		want, err := skills.ReadFile(rel)
 		if err != nil {
 			t.Fatal(err)
 		}
 		uri := editormcp.SkillURIPrefix + rel
+		r, ok := listed[uri]
+		if !ok {
+			t.Fatalf("editor does not list %s", uri)
+		}
+		if r.Name != "nsgo-game/"+rel || r.Title != "nsgo-game skill: "+rel || r.MIMEType != "text/markdown" || !strings.Contains(r.Description, "version this binary was built with") {
+			t.Fatalf("resource metadata for %s = %+v", uri, r)
+		}
 		res, err := cs.ReadResource(context.Background(), &mcp.ReadResourceParams{URI: uri})
 		if err != nil {
 			t.Fatalf("ReadResource(%s): %v", uri, err)
@@ -97,17 +113,30 @@ func TestProxyServesTheSkillWithoutAnEditor(t *testing.T) {
 	dir := t.TempDir()
 	writeProject(t, dir)
 	cs := startProxy(t, mustRoot(t, dir), nil, "")
-	listed := map[string]bool{}
+	listed := map[string]*mcp.Resource{}
 	for r, err := range cs.Resources(context.Background(), nil) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		listed[r.URI] = true
+		listed[r.URI] = r
 	}
 	for _, rel := range skills.Files() {
 		uri := editormcp.SkillURIPrefix + rel
-		if !listed[uri] {
+		r, ok := listed[uri]
+		if !ok {
 			t.Errorf("proxy does not list %s", uri)
+			continue
+		}
+		if r.Name != "nsgo-game/"+rel || r.Title != "nsgo-game skill: "+rel || r.MIMEType != "text/markdown" || !strings.Contains(r.Description, "version this binary was built with") {
+			t.Errorf("proxy resource metadata for %s = %+v", uri, r)
+		}
+		want, err := skills.ReadFile(rel)
+		if err != nil {
+			t.Fatal(err)
+		}
+		res, err := cs.ReadResource(context.Background(), &mcp.ReadResourceParams{URI: uri})
+		if err != nil || len(res.Contents) != 1 || res.Contents[0].Text != string(want) {
+			t.Errorf("proxy ReadResource(%s) = %v, %+v", uri, err, res)
 		}
 	}
 	want, err := skills.ReadFile("SKILL.md")
