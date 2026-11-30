@@ -24,8 +24,14 @@ Build on `ui.AlertDialog` to get default actions in a smaller declaration. It di
 
 ## Consequences
 
-Games use one adapter in the window scope and supply the confirmation and simulation pause appropriate to their UI. An ordinary unsaved request stays canceled until the game supplies an answer. The pinned scaffold dependencies predate this adapter, so wiring the templates needs a compatible game module pin.
+Games use one adapter in the window scope and supply the confirmation and simulation pause appropriate to their UI. An ordinary unsaved request stays canceled until the game supplies an answer.
+
+Hollowbrook compares its serializable progress with the last successful save or load. This covers changes from inventory, quests, dialogue and combat without making each mutator maintain a dirty flag. The separately loadable checkpoint saves at resumable points and keeps the manual slots available. Mid-battle and mid-conversation saves require a format that can restore those modes.
+
+The RTS and FPS templates pause their loops while asking and preserve each game's pause menu state. The templates enable native controller focus navigation only while the quit dialog is open and reset held input at both transitions so the answer does not also act on the game.
 
 ## Verification
 
 The headless Mac window tests cover an unsaved application quit, duplicate window close, cancel, forced save failure, a clean quit, and a confirmed window close. The dialog tests exercise keyboard Cancel and Quit, controller Back and Save and quit, and retry after a save failure.
+
+The template tests exercise the RPG manual save baseline and separate background checkpoint, the RTS close button during a match and the FPS application quit request. Each template is tested from a standalone module rendered with its declared module requirements.

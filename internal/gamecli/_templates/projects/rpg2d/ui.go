@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/nsgo-dev/game"
+	"github.com/nsgo-dev/game/pkg/gameui"
 	"github.com/nsgo-dev/game/pkg/input"
 	"github.com/nsgo-dev/game/pkg/mcp"
 	"github.com/nsgo-dev/game/pkg/save"
@@ -12,6 +13,7 @@ import (
 	"github.com/nsgo-dev/game/pkg/screen"
 	"github.com/nsgo-dev/nsgo/core"
 	"github.com/nsgo-dev/nsgo/desktop"
+	"github.com/nsgo-dev/nsgo/gamepad"
 )
 
 // Root is the game's root component: the canvas the game draws on, scaled from game.yaml's display to the window, with a native HUD and menus over it.
@@ -94,6 +96,7 @@ type app struct {
 	hud   *core.Signal[hudState]
 	rev   *core.Signal[uint64]
 	sel   *core.Signal[int]
+	quit  core.Node
 }
 
 // newApp binds game.yaml's input map, starts the scenes on the title and runs the game loop under cx.
@@ -131,7 +134,42 @@ func newApp(cx *core.Scope, g *Game) *app {
 	})
 	a.shown = sceneOf(g.mode)
 	a.scenes.Switch(a.controller(a.shown), nil)
-	loop := &game.Loop{Rate: 60, Update: a.update, Draw: a.draw}
+	report := func(err error) { g.say("Could not save: " + err.Error()) }
+	loop := &game.Loop{
+		Rate: 60, Update: a.update, Draw: a.draw,
+		OnLeave: func(background bool) {
+			if background && g.canCheckpoint() && g.unsavedProgress() {
+				if err := g.saveCheckpoint(); err != nil {
+					report(err)
+				}
+			}
+		},
+	}
+	pending := core.NewSignal(cx, false)
+	var answer func(bool)
+	gameui.GuardQuit(cx, gameui.QuitGuardOptions{
+		Guard: save.QuitGuard{Unsaved: g.unsavedProgress, Save: g.saveCheckpoint},
+		Ask:   func(reply func(bool)) { answer = reply },
+		Pause: func(paused bool) {
+			a.actions.OnGamepads(gamepad.Pads(cx))
+			a.actions.Reset()
+			a.touch.Reset()
+			a.prev, a.tap = dirNone, nil
+			loop.SetPaused(paused)
+			pending.Set(paused)
+		},
+		Report: report,
+	})
+	a.quit = core.Group{
+		core.Show{When: pending.Get, Then: func(cx *core.Scope) core.Node {
+			gamepad.EnableFocusNavigation(cx)
+			return core.Group{}
+		}},
+		gameui.QuitConfirmation{
+			Open: pending.Get, OnAnswer: func(proceed bool) { answer(proceed) },
+			Save: g.saveCheckpoint, CanSave: g.canCheckpoint,
+		},
+	}
 	loop.Run(cx)
 	return a
 }
@@ -254,6 +292,7 @@ func (a *app) node() core.Node {
 				}
 				return core.Group{}
 			}),
+			a.quit,
 		},
 	}
 }

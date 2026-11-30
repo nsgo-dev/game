@@ -4,11 +4,13 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"reflect"
 	"slices"
 
 	"github.com/nsgo-dev/game/pkg/dialogue"
 	"github.com/nsgo-dev/game/pkg/inventory"
 	"github.com/nsgo-dev/game/pkg/quest"
+	"github.com/nsgo-dev/game/pkg/save"
 )
 
 // saveVersion is the version of saveFile; raise it and register a save.Migration when saveFile changes so older saves still load.
@@ -16,6 +18,9 @@ const saveVersion = 1
 
 // saveKeyPrefix is where the save slots live in the app's storage.
 const saveKeyPrefix = "rpg2d.save"
+
+// autosaveSlot holds a recoverable checkpoint separately from the manual slots.
+const autosaveSlot = "autosave"
 
 // saveFile is what a save slot holds, as JSON in a versioned save.Store envelope. Foes that still stand are back at their posts after a load.
 type saveFile struct {
@@ -87,13 +92,46 @@ func (g *Game) restore(s saveFile) error {
 
 // saveTo writes the playthrough to slot and returns to the map.
 func (g *Game) saveTo(slot string) {
-	if err := g.store.Save(slot, g.snapshot()); err != nil {
+	if err := g.saveProgress(slot); err != nil {
 		g.say("Could not save: " + err.Error())
 		return
 	}
 	g.readSlots()
 	g.closeMenu()
 	g.say("Saved to " + slotName(slot) + ".")
+}
+
+func (g *Game) saveProgress(slot string) error {
+	s := g.snapshot()
+	if err := g.store.Save(slot, s); err != nil {
+		return err
+	}
+	g.saved = &s
+	return nil
+}
+
+func (g *Game) unsavedProgress() bool {
+	if g.mode == modeTitle || g.mode == modeLost {
+		return false
+	}
+	return g.saved == nil || !reflect.DeepEqual(*g.saved, g.snapshot())
+}
+
+// canCheckpoint reports whether the save format can resume this part of the game.
+func (g *Game) canCheckpoint() bool {
+	return g.mode == modeField || g.mode == modeMenu || g.mode == modeWon
+}
+
+func (g *Game) saveCheckpoint() error {
+	if !g.canCheckpoint() {
+		return errors.New("a checkpoint is unavailable during a battle or conversation")
+	}
+	// Leave a checkpoint this build cannot read for a compatible build to recover.
+	var existing saveFile
+	if err := g.store.Load(autosaveSlot, &existing); err != nil && !errors.Is(err, save.ErrNotFound) {
+		return err
+	}
+	return g.saveProgress(autosaveSlot)
 }
 
 // loadFrom replaces the playthrough with the one in slot and goes to the map.
@@ -108,6 +146,8 @@ func (g *Game) loadFrom(slot string) {
 		return
 	}
 	g.mode = modeField
+	current := g.snapshot()
+	g.saved = &current
 	g.say("Loaded " + slotName(slot) + ".")
 }
 
@@ -140,6 +180,8 @@ func (g *Game) readSlots() {
 		summary, ok := g.slotSummary(slot)
 		g.slotsRead = append(g.slotsRead, slotRead{summary, ok})
 	}
+	summary, ok := g.slotSummary(autosaveSlot)
+	g.autoRead = slotRead{summary, ok}
 }
 
 // anySave reports whether any slot held a save when readSlots last looked.
@@ -149,10 +191,13 @@ func (g *Game) anySave() bool {
 			return true
 		}
 	}
-	return false
+	return g.autoRead.ok
 }
 
 // slotName is how messages name slot: "slot 2".
 func slotName(slot string) string {
+	if slot == autosaveSlot {
+		return "autosave"
+	}
 	return "slot " + slot[len("slot"):]
 }

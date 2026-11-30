@@ -6,11 +6,14 @@ import (
 	"time"
 
 	"github.com/nsgo-dev/game"
+	"github.com/nsgo-dev/game/pkg/gameui"
 	"github.com/nsgo-dev/game/pkg/input"
 	"github.com/nsgo-dev/game/pkg/mcp"
+	"github.com/nsgo-dev/game/pkg/save"
 	"github.com/nsgo-dev/nsgo/base"
 	"github.com/nsgo-dev/nsgo/core"
 	"github.com/nsgo-dev/nsgo/desktop"
+	"github.com/nsgo-dev/nsgo/gamepad"
 	"github.com/nsgo-dev/nsgo/gpu"
 )
 
@@ -25,6 +28,7 @@ type session struct {
 	viewRef  core.Ref
 	alpha    float64
 	paused   bool
+	quit     core.Node
 
 	hud    *core.Signal[hudState]
 	tick   *core.Signal[uint64]
@@ -85,6 +89,30 @@ func newSession(cx *core.Scope) *session {
 			s.tick.Update(func(n uint64) uint64 { return n + 1 })
 		},
 	}
+	pending := core.NewSignal(cx, false)
+	var answer func(bool)
+	gameui.GuardQuit(cx, gameui.QuitGuardOptions{
+		Guard: save.QuitGuard{Unsaved: func() bool { return !s.match.over() }},
+		Ask:   func(reply func(bool)) { answer = reply },
+		Pause: func(paused bool) {
+			s.actions.UnlockPointer()
+			s.actions.OnGamepads(gamepad.Pads(cx))
+			s.actions.Reset()
+			s.touch.Reset()
+			s.loop.SetPaused(paused)
+			pending.Set(paused)
+		},
+	})
+	s.quit = core.Group{
+		core.Show{When: pending.Get, Then: func(cx *core.Scope) core.Node {
+			gamepad.EnableFocusNavigation(cx)
+			return core.Group{}
+		}},
+		gameui.QuitConfirmation{
+			Open: pending.Get, OnAnswer: func(proceed bool) { answer(proceed) },
+			Title: "Quit this match?", Description: "The current match will end.",
+		},
+	}
 	s.loop.Run(cx)
 	return s
 }
@@ -97,6 +125,7 @@ func (s *session) view(cx *core.Scope) core.Node {
 			s.arenaView(cx),
 			s.hudView(),
 			s.endPanel(),
+			s.quit,
 		},
 	}
 }

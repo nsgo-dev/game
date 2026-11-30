@@ -165,6 +165,7 @@ type Game struct {
 	sel        int
 
 	progress
+	saved *saveFile
 
 	level *MapDef
 	tiles map[string]*tilemap.Tilemap
@@ -184,6 +185,7 @@ type Game struct {
 
 	// slotsRead is what the save slots held when the menu page was last shown, read from storage once per page rather than on every step (readSlots).
 	slotsRead []slotRead
+	autoRead  slotRead
 
 	message     string
 	messageLeft time.Duration
@@ -227,6 +229,7 @@ func (g *Game) newProgress() progress {
 // startNewGame throws the current playthrough away and starts a new one in the town.
 func (g *Game) startNewGame() {
 	g.progress = g.newProgress()
+	g.saved = nil
 	g.battle, g.won, g.grace, g.arriving = nil, false, 0, false
 	g.enter(g.c.world.Start)
 	g.mode = modeField

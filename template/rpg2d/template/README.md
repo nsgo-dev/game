@@ -40,6 +40,8 @@ Keyboard and gamepad controls live in `game.yaml`'s input map, and on-screen tou
 
 The on-screen controls appear from the start on phones and tablets, stay hidden on desktop until the screen is touched, and hide again when a key or controller is used. Menus are native buttons, so a tap or a click picks an entry too.
 
+The desktop quit dialog protects progress that changed after the last save. **Save and quit** writes the **Autosave** slot, separate from the three manual slots. Backgrounding also checkpoints progress when the game can resume from a save. Find the checkpoint under **Load game**.
+
 ## How it is organised
 
 | File | What it holds |

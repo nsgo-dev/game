@@ -5,11 +5,14 @@ import (
 	"strings"
 
 	"github.com/nsgo-dev/game"
+	"github.com/nsgo-dev/game/pkg/gameui"
 	"github.com/nsgo-dev/game/pkg/input"
 	"github.com/nsgo-dev/game/pkg/mcp"
+	"github.com/nsgo-dev/game/pkg/save"
 	"github.com/nsgo-dev/nsgo/base"
 	"github.com/nsgo-dev/nsgo/core"
 	"github.com/nsgo-dev/nsgo/desktop"
+	"github.com/nsgo-dev/nsgo/gamepad"
 )
 
 // Root is the game's root NSGo component: a HUD bar, the battlefield drawn on a Canvas and driven by a fixed-step game.Loop, and the command bar, with the pause and result screens over them.
@@ -37,6 +40,7 @@ type rootSkirmish struct {
 	frame   *core.Signal[uint64]
 	version *core.Signal[uint64]
 	state   hudState
+	quit    core.Node
 }
 
 // newRootSkirmish starts a skirmish with game.yaml's input bindings, a keyboard watch and the game controllers, on a 60 Hz loop.
@@ -62,6 +66,31 @@ func newRootSkirmish(cx *core.Scope) *rootSkirmish {
 		Update: g.update,
 		Draw:   func(float64) { g.frame.Update(func(n uint64) uint64 { return n + 1 }) },
 	}
+	pending := core.NewSignal(cx, false)
+	var answer func(bool)
+	gameui.GuardQuit(cx, gameui.QuitGuardOptions{
+		Guard: save.QuitGuard{Unsaved: func() bool { return !g.w.over }},
+		Ask:   func(reply func(bool)) { answer = reply },
+		Pause: func(paused bool) {
+			g.actions.OnGamepads(gamepad.Pads(cx))
+			g.actions.Reset()
+			g.box.Cancel()
+			g.cursorPick, g.mouseLeft, g.touching, g.touchDrag = false, false, false, false
+			g.notify()
+			g.loop.SetPaused(paused)
+			pending.Set(paused)
+		},
+	})
+	g.quit = core.Group{
+		core.Show{When: pending.Get, Then: func(cx *core.Scope) core.Node {
+			gamepad.EnableFocusNavigation(cx)
+			return core.Group{}
+		}},
+		gameui.QuitConfirmation{
+			Open: pending.Get, OnAnswer: func(proceed bool) { answer(proceed) },
+			Title: "Quit this skirmish?", Description: "The current skirmish will end.",
+		},
+	}
 	g.loop.Run(cx)
 	return g
 }
@@ -80,6 +109,7 @@ func (g *rootSkirmish) view(cx *core.Scope) core.Node {
 			g.battlefield(),
 			g.commandBar(),
 			g.overlay(),
+			g.quit,
 		},
 	}
 }

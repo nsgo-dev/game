@@ -172,6 +172,12 @@ func (g *Game) slotMenu(saving bool) menuView {
 		}
 		v.items = append(v.items, item)
 	}
+	if !saving {
+		v.items = append(v.items, menuItem{
+			id: autosaveSlot, label: "Autosave · " + g.autoRead.summary, disabled: !g.autoRead.ok,
+			run: func() { g.loadFrom(autosaveSlot) },
+		})
+	}
 	v.items = append(v.items, menuItem{id: "back", label: "Back", run: g.menuBack})
 	return v
 }
