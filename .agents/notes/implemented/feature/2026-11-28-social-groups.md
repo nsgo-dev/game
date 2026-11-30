@@ -12,6 +12,7 @@ Online services had no persistent group model with centralized role, ban, owner,
 
 ## Alternatives considered
 
+- Store groups inside a gameserver room: rejected because a group would vanish when its room closes and could not be searched before a match.
 - Put role checks in HTTP handlers: rejected because server-side callers and handlers would diverge.
 - Use unordered member maps for search: rejected because result order must be deterministic for paging and tests.
 
