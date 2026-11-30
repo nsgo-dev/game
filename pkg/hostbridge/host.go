@@ -8,15 +8,24 @@ import (
 	"github.com/nsgo-dev/nsgo/core"
 )
 
+// Host event names. The embedding page sends EventPause, EventResume, EventMute and EventUnmute; the game posts the others.
 const (
-	EventPause           = "pause"
-	EventResume          = "resume"
-	EventMute            = "mute"
-	EventUnmute          = "unmute"
+	// EventPause asks the game to pause its loop.
+	EventPause = "pause"
+	// EventResume ends a host pause; the loop resumes unless the game had paused it before.
+	EventResume = "resume"
+	// EventMute asks the game to suspend its mixer.
+	EventMute = "mute"
+	// EventUnmute resumes a mixer suspended by EventMute.
+	EventUnmute = "unmute"
+	// EventLoadingProgress carries {"loaded": n, "total": n} bytes or items.
 	EventLoadingProgress = "loadingProgress"
-	EventLoaded          = "loaded"
-	EventGameplayStart   = "gameplayStart"
-	EventGameplayStop    = "gameplayStop"
+	// EventLoaded reports that loading finished.
+	EventLoaded = "loaded"
+	// EventGameplayStart reports that the player is in gameplay.
+	EventGameplayStart = "gameplayStart"
+	// EventGameplayStop reports that gameplay stopped, such as at a menu or game over.
+	EventGameplayStop = "gameplayStop"
 )
 
 // Bridge exposes the host embedding contract.
