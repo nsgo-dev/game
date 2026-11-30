@@ -133,6 +133,37 @@ func TestRPCHooksRewriteRejectAndObserveResult(t *testing.T) {
 	}
 }
 
+func TestRPCBeforeHookKeepsBodyOnNilAndRefusesInvalidJSON(t *testing.T) {
+	b := New(func(*http.Request) (Caller, error) { return Caller{AccountID: "a"}, nil })
+	if err := b.AddBeforeHook(func(context.Context, Caller, string, json.RawMessage) (json.RawMessage, error) { return nil, nil }); err != nil {
+		t.Fatal(err)
+	}
+	var got string
+	if err := b.RPC("echo", func(_ context.Context, _ Caller, raw json.RawMessage) (any, error) {
+		got = string(raw)
+		return nil, nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if rec := serve(b, "POST", "/v1/rpc/echo", `{"value":1}`, ""); rec.Code != http.StatusOK || got != `{"value":1}` {
+		t.Fatalf("nil rewrite: status=%d body seen by RPC=%q", rec.Code, got)
+	}
+
+	broken := New(func(*http.Request) (Caller, error) { return Caller{AccountID: "a"}, nil })
+	if err := broken.AddBeforeHook(func(context.Context, Caller, string, json.RawMessage) (json.RawMessage, error) {
+		return json.RawMessage(`{"value":`), nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	called := false
+	if err := broken.RPC("x", func(context.Context, Caller, json.RawMessage) (any, error) { called = true; return nil, nil }); err != nil {
+		t.Fatal(err)
+	}
+	if rec := serve(broken, "POST", "/v1/rpc/x", `{}`, ""); rec.Code != http.StatusInternalServerError || called {
+		t.Fatalf("invalid rewrite: status=%d called=%v, want 500 without calling the RPC", rec.Code, called)
+	}
+}
+
 func TestRPCHooksRejectNil(t *testing.T) {
 	b := New(nil)
 	if b.AddBeforeHook(nil) == nil || b.AddAfterHook(nil) == nil {

@@ -200,7 +200,7 @@ loop.Run(cx)
 
 - **`core.LifecycleBackground`** (minimized, hidden or covered on desktop; app backgrounded on iOS or Android): the loop cancels its pending frame request and runs no updates.
 - **`core.LifecycleActive` or `core.LifecycleInactive`** (visible, even without focus on desktop): the loop runs normally. When returning from the background, it resets its clock anchor to `cx.Now()`, so time spent away produces zero catch-up steps.
-- Set `PauseOnLeave: LeaveInactive` to pause once on any focus loss, or `LeaveBackground` to pause only when the app is backgrounded. The pause stays set until `SetPaused(false)` is called. `OnLeave` runs once for every transition away from the active lifecycle and receives whether the transition was backgrounding, which is a suitable place to save progress.
+- Set `PauseOnLeave: LeaveInactive` to pause once on any focus loss, or `LeaveBackground` to pause only when the app is backgrounded. The pause stays set until `SetPaused(false)` is called. `OnLeave` runs once for every transition away from the active lifecycle and receives whether the transition was backgrounding, which is a suitable place to save progress. The signals it reads do not subscribe the loop, so a change to them never calls it again.
 
 The loop ends permanently when either:
 

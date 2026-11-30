@@ -1,0 +1,68 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://game.nsgo.dev/schemas/ads.v1.json",
+  "title": "NSGo game mini-game ads (version 1)",
+  "description": "AdsConfig is the root of a versioned, platform-neutral ads.yaml file.",
+  "type": "object",
+  "properties": {
+    "version": {
+      "description": "Version is the schema version; it must equal AdsVersion (1).",
+      "type": "integer",
+      "const": 1
+    },
+    "interstitialInterval": {
+      "description": "InterstitialInterval is the minimum time between two interstitials, written as a Go duration such as \"30s\" or \"2m0s\"; 0 or omitted means no interval.",
+      "type": "string"
+    },
+    "interstitialCap": {
+      "description": "InterstitialCap is the most interstitials shown in one session; 0 or omitted means no cap.",
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 9223372036854776000
+    },
+    "placements": {
+      "description": "Placements lists the game's ad placements in declaration order.",
+      "type": "array",
+      "items": {
+        "$ref": "#/definitions/AdPlacement"
+      }
+    }
+  },
+  "required": [
+    "version"
+  ],
+  "additionalProperties": false,
+  "definitions": {
+    "AdPlacement": {
+      "description": "AdPlacement declares a host placement and its platform unit ID.",
+      "type": "object",
+      "properties": {
+        "name": {
+          "description": "Name is the placement name the game passes to ShowRewarded, ShowInterstitial or ShowBanner; each name appears once in a file.",
+          "type": "string",
+          "minLength": 1
+        },
+        "kind": {
+          "description": "Kind is the ad kind the placement shows: rewarded, interstitial or banner.",
+          "type": "string",
+          "enum": [
+            "rewarded",
+            "interstitial",
+            "banner"
+          ]
+        },
+        "unitId": {
+          "description": "UnitID is the platform's ad unit ID, which Ads passes to AdHost.Show in place of Name.",
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "name",
+        "kind",
+        "unitId"
+      ],
+      "additionalProperties": false
+    }
+  }
+}

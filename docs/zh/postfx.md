@@ -239,6 +239,8 @@ got, err := chain.Reference(frame, 640, 360, []core.Uniforms{{"Amount": 0.6}, {"
 
 有效果缺少 `Reference`、uniform 不是该效果声明的、或 uniform 设为动画节点（例如 `Clock` 的返回值，其值只有平台知道）时，`Reference` 返回错误；这时请传入要绘制的具体数值。
 
+[`examples/features/effects-chain`](../../examples/features/effects-chain/README.md) 串联 `VignetteEffect` 与 `FlashEffect`，不用任何素材即可绘制它们的参考图。
+
 ## 读取屏幕的扭曲区域
 
 `postfx.NewDistortion` 保存有界的视图空间 `DistortRegion`，用于冲击波、热浪、法线贴图折射和镜像带。`Set` 会复制并确定性限制区域数量，渲染器可读取而不会改变模拟状态。本包目前还没有读取这些区域的效果，因此它们本身不会产生扭曲。

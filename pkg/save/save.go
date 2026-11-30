@@ -132,9 +132,7 @@ type asyncQueue struct {
 	running bool
 }
 
-// SaveAsync marshals value on the caller's goroutine, then writes it on a
-// worker. Writes to one slot are serialized. done is called once after the
-// write completes.
+// SaveAsync marshals value on the caller's goroutine, then writes it on a worker. Writes to one slot are serialized in call order. done, when not nil, is called once after the write completes, with the error Save would return, so a full storage reports ErrStorageFull.
 func (s *Store) SaveAsync(slot string, value any, done func(error)) error {
 	if err := validateSlot(slot); err != nil {
 		return err
@@ -146,7 +144,12 @@ func (s *Store) SaveAsync(slot string, value any, done func(error)) error {
 	if err != nil {
 		return err
 	}
-	s.enqueueAsync(slot, func() error { return s.backend.Write(slot, raw) }, done)
+	s.enqueueAsync(slot, func() error {
+		if err := s.backend.Write(slot, raw); err != nil {
+			return normalizeStorageFull(err)
+		}
+		return nil
+	}, done)
 	return nil
 }
 

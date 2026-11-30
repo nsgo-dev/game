@@ -106,6 +106,6 @@ Build Settings 和 Player Settings 变成项目根目录下的 `nsgo.yaml`：产
 
 ## 包映射
 
-NSGo 的 `gameui` 与 `*.screen.yaml` 对应 uGUI 和 UI Toolkit。触控布局使用 `input.TouchControls`，ScriptableObject 使用 `resources` 与 `datatable`，Timeline 使用 `cutscene`，Cinemachine 风格摄像机使用 `scene3d` 与 `tilemap`，本地化使用 `l10n`，NavMesh 与地形使用 `navbake3d` 和 `world3d`，样条使用 `math3d` 与 `tween` 路径，分析性能使用 `debug` 和编辑器 Profiler。
+NSGo 的 `gameui` 与 `*.screen.yaml` 对应 uGUI 和 UI Toolkit。触控布局使用 `input.TouchControls`，ScriptableObject 使用 `resources` 与 `datatable`，Timeline 使用 `cutscene`，Cinemachine 风格摄像机使用 `scene3d` 与 `tilemap`，本地化使用 `l10n`，NavMesh 与地形使用 `navbake3d` 和 `world3d`，样条使用 `math3d` 与 `tween` 路径，分析性能使用 `gamedebug` 和编辑器 Profiler。
 
 使用 `nsgotest`、`replay`、`playtest` 与 `gametest` 实现 Unity Test Framework 风格的测试、Golden 图像、回放和确定性无头运行。资源组、DLC 与本地化目录覆盖 Addressables 和远程内容。`liveops`、`cloudsave`、`leaderboard-selfhost` 与 `accounts` 覆盖常见 Unity Gaming Services 需求。自定义材质与粒子文件覆盖 Shader Graph 和 VFX Graph，`entities`、`determinism` 与 `gc-and-allocations` 覆盖 Jobs 与 Burst 风格的数据导向工作负载。

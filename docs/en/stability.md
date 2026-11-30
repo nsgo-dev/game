@@ -40,7 +40,7 @@ Every experimental package starts its package documentation with a sentence that
 
 ## Deprecation
 
-The `check` workflow compares deterministic `apidiff` export artifacts from the pull request base and head. Stable incompatible changes fail CI. Experimental incompatible changes require a `### Changed` or `### Removed` changelog bullet naming the package. Release checks use the same explicit baseline command against the previous tag. Package moves are recorded in `internal/repocheck/api-moves.yaml`.
+The `check` workflow compares deterministic `apidiff` export artifacts from the pull request base and head. Stable incompatible changes fail CI. Experimental incompatible changes require a bullet under `### Changed` or `### Removed` in a `changelog.d` fragment that names the package in backticks, such as `` `editor` `` or `` `game/editor` ``. Release checks run the same comparison against the previous tag and put the report in the release notes. Package moves are recorded in `internal/repocheck/api-moves.yaml`.
 
 When a stable package replaces or removes part of its API:
 

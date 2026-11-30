@@ -58,6 +58,10 @@ loop := reporter.WrapLoop(&game.Loop{
 loop.Run(cx)
 ```
 
+### Crash fingerprints
+
+`liveops.CrashReport.Fingerprint()` returns a stable SHA-256 grouping key derived from the top application stack frames. It omits file paths, line numbers, goroutine IDs and runtime frames, so moving a line or recovering the same panic on another goroutine keeps the same grouping key. Include the fingerprint with an uploaded report, while retaining the full stack for diagnosis.
+
 ## Analytics
 
 `Analytics` gates every event on explicit opt-in consent (`ConsentGranted`) and ships no built-in telemetry backend.
@@ -261,6 +265,8 @@ WeChat mini games sell items through virtual payments (`wx.requestMidasPaymentGa
 - `SignOrder(appKey, sessionKey, Order)` returns the `signData` JSON with its `paySig` (HMAC-SHA256 with the AppKey over `requestMidasPaymentGameItem&` + `signData`) and the user-state `signature` (HMAC-SHA256 with the player's session key from the login exchange). The client passes all three to the platform unchanged. `GoodsPrice` is in fen; `OutTradeNo` is at most 32 letters, digits or `_-|*@` and does not start with `_`.
 - `Handler.Handle(ctx, event, payload, payEventSig)` checks a `minigame_game_pay_goods_deliver_notify` push: the event, the `PayEventSig` (HMAC-SHA256 with the AppKey over event + `&` + `Payload`), and that the payload's `Env` is the handler's `Env`, so sandbox purchases never grant goods in production. It then calls `Deliver` once per `OutTradeNo`, recording the order in a `DeliveryStore`; the platform's retries, including ones that arrive while the first delivery is still running in the same process, return nil without delivering again, and a `Deliver` error is not recorded, so the next retry delivers. Answer `{"ErrCode":0,"ErrMsg":"Success"}` when `Handle` returns nil and a non-zero `ErrCode` otherwise.
 
+Before calling `Deliver`, `Handle` refuses with `ErrInvalid` a payload without an `OpenId`, with an `OutTradeNo` outside the grammar above, without a `GoodsInfo.ProductId`, with a `GoodsInfo.Quantity` below 1 or with a negative price, so a malformed push never grants goods; `Delivery.Validate` runs the same check. The payload is data on the wire and keeps accepting fields the platform adds; [`delivery.v1.json`](../../pkg/online/storeverify/wechatpay/schema/delivery.v1.json) is the JSON Schema of the fields the handler reads.
+
 `MemoryStore` forgets deliveries on restart; a server without a durable store, and several processes behind one store must make `Deliver` itself idempotent on `OutTradeNo`, for example by granting in the database transaction that records the order. The HTTP endpoint stays with the game's server: the push URL's token check and the safe-mode AES decryption are not in the package yet, nor are SQLite and Postgres stores, an order query for reconciliation, a client-side `Purchases` mode or the mapping of the minor-protection error `-15009` ([#1740](https://github.com/nsgo-dev/game/issues/1740)).
 
 ## Local reminders
@@ -425,18 +431,21 @@ ads.ShowRewarded("revive", func(r liveops.AdResult) {
 - `ShowRewarded` reports `AdRewarded` only when the host says the video played to the end, `AdSkipped` when it closed early, `AdNoFill` when the host's error wraps `ErrAdNoFill`, and `AdFailed` for any other error. The callback runs once per show even if the host calls `done` twice.
 - `ShowInterstitial` reports `AdCapped` without asking the host when `Disabled` returns true, `InterstitialCap` shows have already been made this session, or less than `InterstitialInterval` has passed since the last one, and `AdShown` when the interstitial closes. `Disabled` leaves rewarded ads alone, since the player chooses to watch them.
 - Only one ad shows at a time: a show requested while another is active reports `AdFailed` and returns `ErrAdBusy`.
-- `Pause(true)` and `ResetInput` run before the ad shows and `Pause(false)` before the result is reported, so the loop and the mixer stay paused and no key stays held while the ad covers the game.
+- `ShowBanner` shows a banner placement with the same lifecycle and overlap check as the other kinds; `Disabled` suppresses it with `AdCapped`, and it does not count against the interstitial cap.
+- `Pause(true)`, `Mute(true)` and `ResetInput` run before the ad shows and `Pause(false)` and `Mute(false)` before the result is reported, so the loop and the mixer stay paused and no key stays held while the ad covers the game.
 
-Not yet available: an `ads.yaml` declaring unit IDs and placements, banner ads, and the mini-game `AdHost`, which waits on NSGo's mini-game ad API ([nsgo#2672](https://github.com/nsgo-dev/nsgo/issues/2672)). Grant currency rewards on the server, keyed by your own show ID, so a reward is not granted twice.
+Declare the placements, their platform unit IDs and the interstitial interval and cap in a versioned `ads.yaml` ([File formats](formats.md#mini-game-ads), schema `https://game.nsgo.dev/schemas/ads.v1.json`), read it with `ParseAds`, and pass it to `NewAds`:
+
+```go
+cfg, err := liveops.ParseAds(adsYAML)
+if err != nil {
+	return err
+}
+ads := liveops.NewAds(liveops.AdsOptions{Host: host, Config: cfg, Disabled: noAds, Pause: pauseLoop, Mute: muteMixer, ResetInput: resetHeldInput})
+```
+
+`ParseAds` refuses unknown fields, a missing or unsupported version, an invalid interval, an unknown kind and a duplicate placement name, and `EncodeAds` writes the file back in canonical form. When the file declares placements, a show names one of them with the matching kind and the host receives its unit ID; any other name reports `AdFailed` and returns `ErrAdPlacement`.
+
+Not yet available: the mini-game `AdHost`, which waits on NSGo's mini-game ad API ([nsgo#2672](https://github.com/nsgo-dev/nsgo/issues/2672)). Grant currency rewards on the server, keyed by your own show ID, so a reward is not granted twice.
 
 For server-owned balances, see [Economy](economy.md). The wallet core is concurrency-safe and idempotent, while durable records, authorization and purchase notification integration belong to the economy service.
-
-### Crash fingerprints
-
-`liveops.CrashReport.Fingerprint()` returns a stable SHA-256 grouping key derived from the top application stack frames. It omits file paths, line numbers, goroutine IDs and runtime frames, so moving a line or recovering the same panic on another goroutine keeps the same grouping key. Include the fingerprint with an uploaded report, while retaining the full stack for diagnosis.
-
-The WeChat delivery payload contract is also published as [`delivery.v1.json`](../pkg/online/storeverify/wechatpay/schema/delivery.v1.json). `Handler.Handle` validates the required identity, order number, product, quantity, and non-negative prices before invoking `Deliver`; platform extension fields remain forward-compatible.
-
-### Ads
-
-`liveops.Ads` wraps a platform's mini-game ad bridge through `AdHost`. Declare unit IDs and the interstitial interval/cap in versioned [`ads.yaml`](../pkg/online/liveops/schema/ads.v1.json) data, load it with `ParseAds`, and pass it to `NewAds`. Rewarded callbacks report `AdRewarded` only when the host confirms completion, while skips, no-fill, failures, overlap, and capped interstitials produce their corresponding results. `Pause`, `Mute`, and `ResetInput` run around every show, and `Disabled` suppresses interstitials and banners while leaving opt-in rewarded ads available. Native ad SDKs remain outside this package.

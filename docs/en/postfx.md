@@ -239,6 +239,8 @@ got, err := chain.Reference(frame, 640, 360, []core.Uniforms{{"Amount": 0.6}, {"
 
 `Reference` returns an error when an effect has no `Reference`, for a uniform an effect does not declare, and for one set to an animated node such as `Clock`'s, whose value only the platform knows: pass the number to draw it at instead.
 
+[`examples/features/effects-chain`](../../examples/features/effects-chain/README.md) chains `VignetteEffect` and `FlashEffect` and draws their reference picture without assets.
+
 ## Screen-reading distortion regions
 
 `postfx.NewDistortion` stores bounded view-space `DistortRegion` values for shockwaves, heat haze, normal-map refraction, and mirror bands. `Set` copies and caps regions deterministically so a renderer can consume them without mutating simulation state. No effect in this package reads the regions yet, so they distort nothing on their own.

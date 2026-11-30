@@ -10,6 +10,7 @@ import (
 type fakeAdHost struct {
 	calls   int
 	kinds   []AdKind
+	units   []string
 	end     bool
 	err     error
 	twice   bool
@@ -17,9 +18,10 @@ type fakeAdHost struct {
 	pending func(bool, error)
 }
 
-func (f *fakeAdHost) Show(kind AdKind, _ string, done func(bool, error)) error {
+func (f *fakeAdHost) Show(kind AdKind, placement string, done func(bool, error)) error {
 	f.calls++
 	f.kinds = append(f.kinds, kind)
+	f.units = append(f.units, placement)
 	if f.hold {
 		f.pending = done
 		return nil
@@ -167,5 +169,48 @@ func TestBannerUsesLifecycleAndDisabledPredicate(t *testing.T) {
 	a.Disabled = func() bool { return true }
 	if err := a.ShowBanner("top", func(r AdResult) { result = r }); err != nil || result != AdCapped {
 		t.Fatalf("disabled banner = %v, %q", err, result)
+	}
+}
+
+func TestNewAdsShowsDeclaredUnitIDs(t *testing.T) {
+	cfg, err := ParseAds([]byte("version: 1\nplacements:\n  - name: revive\n    kind: rewarded\n    unitId: adunit-revive\n  - name: menu\n    kind: banner\n    unitId: adunit-menu\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := &fakeAdHost{end: true}
+	a := NewAds(AdsOptions{Host: f, Config: cfg})
+	var got []AdResult
+	record := func(r AdResult) { got = append(got, r) }
+	if err := a.ShowRewarded("revive", record); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.ShowBanner("menu", record); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.ShowInterstitial("revive", record); !errors.Is(err, ErrAdPlacement) {
+		t.Fatalf("interstitial on a rewarded placement: err = %v, want ErrAdPlacement", err)
+	}
+	if err := a.ShowRewarded("missing", record); !errors.Is(err, ErrAdPlacement) {
+		t.Fatalf("undeclared placement: err = %v, want ErrAdPlacement", err)
+	}
+	want := []AdResult{AdRewarded, AdShown, AdFailed, AdFailed}
+	if f.calls != 2 || len(f.units) != 2 || f.units[0] != "adunit-revive" || f.units[1] != "adunit-menu" || len(got) != len(want) {
+		t.Fatalf("calls = %d, units = %v, results = %v, want %v", f.calls, f.units, got, want)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Fatalf("results = %v, want %v", got, want)
+		}
+	}
+}
+
+func TestEncodeAdsWritesCanonicalIntervals(t *testing.T) {
+	out, err := EncodeAds(&AdsConfig{Version: AdsVersion, InterstitialInterval: 90 * time.Second})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := ParseAds(out)
+	if err != nil || cfg.InterstitialInterval != 90*time.Second {
+		t.Fatalf("ParseAds(%q) = %+v, %v", out, cfg, err)
 	}
 }

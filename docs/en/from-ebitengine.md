@@ -4,8 +4,6 @@ A map from Ebitengine's game loop, images, input, audio and builds to this layer
 
 Both are Go, so most of your game logic moves over unchanged. What changes is the host: an Ebitengine game owns the whole window and draws everything on the GPU, while a game here is an NSGo component that draws into one `core.Canvas`, with its HUD and menus as native NSGo views on top. Ebitengine leaves scenes, entities, events and physics to you; this layer ships packages for each, which you can adopt one at a time.
 
-Ebitengine's offscreen-image-plus-`DrawRectShader` post-processing pattern maps to `postfx.Over` for a canvas subtree and `postfx.OverScreen` for the whole surface. The current core bridge accepts WGSL while `postfx.Chain` is Kage, so `postfx.View` remains the active pixel-buffer path until the Kage bridge lands.
-
 ## At a glance
 
 | Ebitengine | Here | Guide |
@@ -28,21 +26,19 @@ Ebitengine's offscreen-image-plus-`DrawRectShader` post-processing pattern maps 
 
 Ebitengine calls `Update` 60 times a second by default and `Draw` once per display frame. `game.Loop` keeps the same split: `Update` gets a fixed `dt` of `1/Rate` seconds (60 updates a second by default), and `Draw` runs once per display frame with `alpha`, how far the frame falls into the next update. Pass `alpha` to the canvas through a `core.Signal` and interpolate between the last two states, so motion stays smooth on 120 Hz displays without changing the update rate. `Loop` also pauses while the app is in the background and caps the updates one frame may run after a hitch. See [Loop](loop.md).
 
-`ebiten.ActualTPS` and `ActualFPS` have no direct counterpart; the [gamedebug](gamedebug.md) overlay draws a frame-time graph, and `nsgo dev -fps` shows NSGo's monitor.
-
-`debug.FrameStats.FPS` provides the measured frame rate to code, while `Loop.Steps` and `Loop.Elapsed` expose fixed-step progress. Use these values for diagnostics rather than changing the simulation rate.
+`ebiten.ActualFPS` becomes `FPS` on the [gamedebug](gamedebug.md) overlay's `Stats()`, the average frame rate over the frames it recorded (0 under `-tags release`); the overlay also draws a frame-time graph, and `nsgo dev -fps` shows NSGo's monitor. In place of `ebiten.ActualTPS`, `Loop.Steps()` counts the fixed updates run so far and `Loop.Elapsed()` is the simulated time they advanced. Use these values for diagnostics rather than changing the simulation rate.
 
 ## Shaders, blend modes and masks
 
-Kage shaders map to the `postfx` package and `sprite.EffectShader`. Sprite blend behavior is configured with `sprite.Sprite.Blend`, and `sprite.Mask` provides a mask relationship for drawing. Canvas post-processing uses `postfx.Over` for a subtree or `postfx.OverScreen` for the whole surface. `postfx.Chain` remains the Kage path, while the current core bridge accepts WGSL.
+Shaders here are written in Kage, as in Ebitengine: `postfx.Compile` chains Kage effects, and `sprite.EffectShader` draws a sprite through the built-in Kage sprite effect (palette swap, tint, dissolve, flash and outline). `DrawImageOptions.Blend` becomes `sprite.Sprite.Blend`, and `sprite.Sprite.Mask` clips a sprite to a `sprite.RectMask`, `CircleMask`, `EllipseMask` or `PolygonMask`. The offscreen-image-plus-`DrawRectShader` post-processing pattern maps to `postfx.Over` for a canvas subtree and `postfx.OverScreen` for the whole surface; until NSGo's core shader effects accept Kage (they take WGSL today), both leave what they cover unchanged, and `postfx.View`, which runs the chain over a pixel buffer, is the path that draws. See [postfx](postfx.md) and [sprite](sprite.md).
 
 ## Window and cursor
 
-`ebiten.SetFullscreen`, `SetWindowSize` and `SetTPS` map to `screen.Video` for window and fullscreen policy and to `Loop.Rate` or `Loop.DrawRate` for timing. Pointer capture maps to `input.Actions.LockPointer` and `CursorModeCaptured`; the input guide documents the platform limits.
+`ebiten.SetFullscreen`, `SetWindowSize` and `SetTPS` map to `screen.Video` for window and fullscreen policy and to `Loop.Rate` or `Loop.DrawRate` for timing. `ebiten.SetCursorMode(ebiten.CursorModeCaptured)` maps to `input.Actions.LockPointer`, called from a press on the game view; [input](input.md#mouselook-through-pointer-lock) documents the platform limits.
 
 ## Lifecycle and audio
 
-`Loop` pauses updates while the app is backgrounded. `sound.Mixer` follows the host lifecycle and keeps music and effects under the game's control when a menu or disconnect needs a pause. Wire game-owned pause state to the mixer when gameplay audio should stop as well. `sound.Effect` handles short sounds, and `sound.Music` supports intro and loop sections. Streaming and generated audio remain tracked by their open audio issues.
+`Loop` pauses updates while the app is backgrounded. `sound.Mixer` plays nothing while the app is in the background; pausing gameplay audio for a pause menu or a disconnect is left to the game, which calls `Mixer.SetPaused`. `sound.Effect` handles short sounds, and `sound.Music` plays a track with an intro section and a loop section through `PlayWithIntro` or `PlaySections`. Streaming and generated audio remain tracked by their open audio issues.
 
 ## Offscreen drawing and text
 
@@ -85,7 +81,7 @@ Ebitengine asks about devices directly (`ebiten.IsKeyPressed`, `inpututil.IsMous
 | `ebiten.IsKeyPressed(ebiten.KeySpace)` | `actions.Bind("jump", input.Key("space"))`, then `actions.Pressed("jump")` |
 | `ebiten.IsMouseButtonPressed(ebiten.MouseButtonLeft)` | `actions.Bind("fire", input.MouseButton(core.MouseButtonLeft))`, then `actions.Pressed("fire")` |
 | `ebiten.IsStandardGamepadButtonPressed` | `input.GamepadButton(gamepad.ButtonSouth)` in `actions.Bind`, with `actions.WatchGamepads(cx)` |
-| `ebiten.IsKeyPressed` and `inpututil.IsKeyJustPressed` | `input.Key` or `input.KeyCode`, then `actions.Pressed` or `actions.JustPressed` |
+| `inpututil.IsKeyJustPressed(ebiten.KeySpace)` | `actions.JustPressed("jump")` on a `Key` or `KeyCode` binding |
 | `inpututil.IsMouseButtonJustPressed` | `actions.JustPressed` |
 | `inpututil.IsMouseButtonJustReleased` | `actions.JustReleased` |
 | Checking touch positions against a button's rectangle | `input.TouchRegion(rect)`, or `input.TouchControls` with a YAML `TouchLayout` |

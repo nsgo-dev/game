@@ -26,19 +26,27 @@ const (
 
 // AdPlacement declares a host placement and its platform unit ID.
 type AdPlacement struct {
-	Name   string `yaml:"name"`
-	Kind   AdKind `yaml:"kind"`
-	UnitID string `yaml:"unitId"`
+	// Name is the placement name the game passes to ShowRewarded, ShowInterstitial or ShowBanner; each name appears once in a file.
+	Name string `yaml:"name" schema:"required,minLength=1"`
+	// Kind is the ad kind the placement shows: rewarded, interstitial or banner.
+	Kind AdKind `yaml:"kind" schema:"required,enum=rewarded|interstitial|banner"`
+	// UnitID is the platform's ad unit ID, which Ads passes to AdHost.Show in place of Name.
+	UnitID string `yaml:"unitId" schema:"required,minLength=1"`
 }
 
-// AdsConfig is the versioned, platform-neutral portion of ads.yaml.
+// AdsConfig is the root of a versioned, platform-neutral ads.yaml file.
 type AdsConfig struct {
-	Version              int           `yaml:"version"`
-	InterstitialInterval time.Duration `yaml:"-"`
-	InterstitialCap      int           `yaml:"interstitialCap,omitempty"`
-	Placements           []AdPlacement `yaml:"placements,omitempty"`
+	// Version is the schema version; it must equal AdsVersion (1).
+	Version int `yaml:"version" schema:"required"`
+	// InterstitialInterval is the minimum time between two interstitials, written as a Go duration such as "30s" or "2m0s"; 0 or omitted means no interval.
+	InterstitialInterval time.Duration `yaml:"interstitialInterval,omitempty"`
+	// InterstitialCap is the most interstitials shown in one session; 0 or omitted means no cap.
+	InterstitialCap int `yaml:"interstitialCap,omitempty" schema:"minimum=0"`
+	// Placements lists the game's ad placements in declaration order.
+	Placements []AdPlacement `yaml:"placements,omitempty"`
 }
 
+// adsConfigWire is AdsConfig as ParseAds decodes it, with the interval kept as text so an invalid duration is reported against its field.
 type adsConfigWire struct {
 	Version              int           `yaml:"version"`
 	InterstitialInterval string        `yaml:"interstitialInterval,omitempty"`

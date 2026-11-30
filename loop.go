@@ -59,7 +59,7 @@ type Loop struct {
 	FrameTime func(dt time.Duration)
 	// OnPause, when set, runs whenever Paused changes, so subsystems such as sound.Mixer (sound.Mixer.SetPaused) pause and resume with the loop. SetPaused calls it at once when the state changes; changing Paused directly calls it on the next frame, or in the same frame when Update changes it. If Paused is already true when Run starts, Run calls OnPause(true). Backgrounding does not call OnPause; both Loop and sound.Mixer follow core.Env.Lifecycle directly.
 	OnPause func(paused bool)
-	// OnLeave runs once when the scope leaves the foreground.
+	// OnLeave runs once when the scope leaves the foreground, with background true for core.LifecycleBackground, and on quit unless the scope is in the background. It runs before PauseOnLeave pauses the loop, untracked, so the signals it reads do not subscribe the loop's lifecycle effect.
 	OnLeave func(background bool)
 
 	pendingSteps int
@@ -287,7 +287,8 @@ func (l *Loop) Run(cx *core.Scope) (stop func()) {
 		leave := lc != core.LifecycleActive
 		if leave && !r.left {
 			r.left = true
-			l.HandleLeave(background)
+			// OnLeave and OnPause are the game's callbacks: what they read must not subscribe this effect, or a change to it would rerun the effect and call them again for the same leave.
+			cx.Untrack(func() { l.HandleLeave(background) })
 		}
 		if background {
 			r.pause()

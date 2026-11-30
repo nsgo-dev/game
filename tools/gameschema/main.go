@@ -396,6 +396,15 @@ var formats = []format{
 		versionField: "manifestVersion",
 	},
 	{
+		url:     liveops.AdsSchemaURL,
+		title:   "NSGo game mini-game ads (version 1)",
+		typ:     reflect.TypeFor[liveops.AdsConfig](),
+		pkg:     "online/liveops",
+		version: liveops.AdsVersion,
+		// ParseAds reads interstitialInterval only as a Go duration string.
+		types: durationStringTypes,
+	},
+	{
 		url:     liveops.RemindersSchemaURL,
 		title:   "NSGo game local reminders (version 1)",
 		typ:     reflect.TypeFor[liveops.RemindersConfig](),

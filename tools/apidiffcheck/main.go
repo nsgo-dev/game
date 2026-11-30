@@ -221,19 +221,41 @@ func packagePresent(root, packagePath string) bool {
 	return err == nil
 }
 
+// hasChangelog reports whether a changelog.d fragment under root has a bullet under "### Changed" or "### Removed" naming pkg in backticks, by its stability-table path (`game/pkg/editor`), its path without the game/pkg/ prefix (`editor`) or the form the fragments README uses (`game/editor`). CHANGELOG.md does not count: it names every package an earlier release changed, so it would excuse any new break.
 func hasChangelog(root, pkg string) bool {
-	paths := []string{filepath.Join(root, "CHANGELOG.md")}
-	if entries, err := os.ReadDir(filepath.Join(root, "changelog.d")); err == nil {
-		for _, entry := range entries {
-			if !entry.IsDir() && strings.HasSuffix(entry.Name(), ".md") {
-				paths = append(paths, filepath.Join(root, "changelog.d", entry.Name()))
-			}
-		}
+	names := []string{pkg}
+	if short, ok := strings.CutPrefix(pkg, "game/pkg/"); ok {
+		names = append(names, short, "game/"+short)
+	} else if short, ok := strings.CutPrefix(pkg, "game/"); ok {
+		names = append(names, short)
 	}
-	for _, path := range paths {
-		data, err := os.ReadFile(path)
-		if err == nil && strings.Contains(string(data), pkg) && (strings.Contains(string(data), "### Changed") || strings.Contains(string(data), "### Removed")) {
-			return true
+	entries, err := os.ReadDir(filepath.Join(root, "changelog.d"))
+	if err != nil {
+		return false
+	}
+	for _, entry := range entries {
+		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".md") || entry.Name() == "README.md" {
+			continue
+		}
+		data, err := os.ReadFile(filepath.Join(root, "changelog.d", entry.Name()))
+		if err != nil {
+			continue
+		}
+		section := ""
+		for _, line := range strings.Split(string(data), "\n") {
+			line = strings.TrimSpace(line)
+			if heading, ok := strings.CutPrefix(line, "### "); ok {
+				section = strings.TrimSpace(heading)
+				continue
+			}
+			if (section != "Changed" && section != "Removed") || !strings.HasPrefix(line, "- ") {
+				continue
+			}
+			for _, name := range names {
+				if strings.Contains(line, "`"+name+"`") {
+					return true
+				}
+			}
 		}
 	}
 	return false
