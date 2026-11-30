@@ -150,6 +150,50 @@ func TestHostStopsAnIdleMatch(t *testing.T) {
 	<-done
 }
 
+func TestHostIdleStopDoesNotRestartUntilRoomStartsNewEpoch(t *testing.T) {
+	tr := &hostStubTransport{}
+	rooms := NewRooms()
+	rooms.EmptyTimeout = time.Hour
+	var starts, stops atomic.Int64
+	h := &Host{Transport: tr, Rooms: rooms, Runner: &Runner{}, Step: time.Millisecond, IdleTimeout: 3 * time.Millisecond, NewMatch: func(*Room) *Match {
+		starts.Add(1)
+		return &Match{Rate: 200, Update: func(time.Duration) {}, OnStop: func() { stops.Add(1) }}
+	}}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- h.Run(ctx) }()
+	room, err := rooms.Create(2, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := rooms.Join(room.ID(), 1); err != nil {
+		t.Fatal(err)
+	}
+	if err := room.Start(); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, func() bool { return starts.Load() == 1 }, "the room's match never started")
+	if !rooms.Leave(room.ID(), 1) {
+		t.Fatal("leaving the room failed")
+	}
+	waitFor(t, func() bool { return stops.Load() == 1 }, "the idle match never stopped")
+	time.Sleep(20 * time.Millisecond)
+	if starts.Load() != 1 || stops.Load() != 1 {
+		t.Fatalf("idle lifecycle restarted the match: starts=%d stops=%d", starts.Load(), stops.Load())
+	}
+	if _, err := rooms.Join(room.ID(), 2); err != nil {
+		t.Fatal(err)
+	}
+	if err := room.Start(); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, func() bool { return starts.Load() == 2 }, "explicit new epoch did not start a replacement")
+	cancel()
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestHostKicksAnOverLimitPeerAndLeavesItsRooms(t *testing.T) {
 	tr := &hostStubTransport{}
 	rooms := NewRooms()

@@ -53,6 +53,10 @@ type hostedRoom struct {
 	match      *Match
 	stop       func()
 	emptySince time.Time
+	// idleStopped keeps an empty running room from starting a replacement
+	// match until Room.Start advances its epoch explicitly.
+	idleStopped bool
+	idleEpoch   uint64
 }
 
 // Run starts the runner, then drains the transport and the rooms until ctx is canceled, and returns the runner's error.
@@ -128,7 +132,14 @@ func (h *Host) lifecycle() {
 		hosted := h.rooms[info.ID]
 		h.mu.Unlock()
 		switch {
+		case info.State == RoomRunning && hosted != nil && hosted.idleStopped && hosted.idleEpoch == info.Epoch:
+			continue
 		case info.State == RoomRunning && (hosted == nil || hosted.match == nil):
+			if hosted != nil && hosted.idleStopped {
+				h.mu.Lock()
+				hosted.idleStopped = false
+				h.mu.Unlock()
+			}
 			if err := h.start(info.ID); err != nil {
 				continue
 			}
@@ -144,7 +155,7 @@ func (h *Host) lifecycle() {
 			if hosted.emptySince.IsZero() {
 				hosted.emptySince = now
 			} else if now.Sub(hosted.emptySince) >= h.idleTimeout() {
-				h.stop(info.ID)
+				h.stopIdle(info.ID, info.Epoch)
 			}
 			continue
 		}
@@ -186,6 +197,25 @@ func (h *Host) stop(id uint64) {
 	h.mu.Unlock()
 	if hosted != nil && hosted.stop != nil {
 		hosted.stop()
+	}
+}
+
+// stopIdle ends a match while leaving its room epoch marked as idle-stopped.
+// A later explicit Room.Start advances the epoch and allows a new match.
+func (h *Host) stopIdle(id uint64, epoch uint64) {
+	h.mu.Lock()
+	hosted := h.rooms[id]
+	var stop func()
+	if hosted != nil {
+		stop = hosted.stop
+		hosted.match = nil
+		hosted.stop = nil
+		hosted.idleStopped = true
+		hosted.idleEpoch = epoch
+	}
+	h.mu.Unlock()
+	if stop != nil {
+		stop()
 	}
 }
 
