@@ -93,7 +93,7 @@ func (g *Game) restore(s saveFile) error {
 // saveTo writes the playthrough to slot and returns to the map.
 func (g *Game) saveTo(slot string) {
 	if err := g.saveProgress(slot); err != nil {
-		g.say("Could not save: " + err.Error())
+		g.say(saveFailure(slot, err))
 		return
 	}
 	g.readSlots()
@@ -102,12 +102,46 @@ func (g *Game) saveTo(slot string) {
 }
 
 func (g *Game) saveProgress(slot string) error {
+	if err := g.checkSaveSlot(slot); err != nil {
+		return err
+	}
 	s := g.snapshot()
 	if err := g.store.Save(slot, s); err != nil {
 		return err
 	}
+	delete(g.blockedSaves, slot)
 	g.saved = &s
 	return nil
+}
+
+// checkSaveSlot refuses to replace a slot this build cannot read. A missing slot is safe to create.
+func (g *Game) checkSaveSlot(slot string) error {
+	if diagnostic, ok := g.blockedSaves[slot]; ok {
+		if err := g.blockedErrors[slot]; err != nil {
+			return err
+		}
+		return fmt.Errorf("%s", diagnostic.Message)
+	}
+	var existing saveFile
+	err := g.store.Load(slot, &existing)
+	if err == nil || errors.Is(err, save.ErrNotFound) {
+		return nil
+	}
+	g.blockedSaves[slot] = save.DiagnosticError(slot, err)
+	g.blockedErrors[slot] = err
+	return err
+}
+
+func saveFailure(slot string, err error) string {
+	diagnostic := save.DiagnosticError(slot, err)
+	switch diagnostic.Code {
+	case "future_version", "missing_migration":
+		return fmt.Sprintf("Could not save %s. Update the game to keep saving; this slot was kept unchanged.", slotName(slot))
+	case "corrupt", "tampered":
+		return fmt.Sprintf("Could not save %s. The existing save was kept unchanged.", slotName(slot))
+	default:
+		return fmt.Sprintf("Could not save %s: %v", slotName(slot), err)
+	}
 }
 
 func (g *Game) unsavedProgress() bool {
@@ -127,10 +161,6 @@ func (g *Game) saveCheckpoint() error {
 		return errors.New("a checkpoint is unavailable during a battle or conversation")
 	}
 	// Leave a checkpoint this build cannot read for a compatible build to recover.
-	var existing saveFile
-	if err := g.store.Load(autosaveSlot, &existing); err != nil && !errors.Is(err, save.ErrNotFound) {
-		return err
-	}
 	return g.saveProgress(autosaveSlot)
 }
 

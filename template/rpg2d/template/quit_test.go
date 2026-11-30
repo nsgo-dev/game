@@ -2,6 +2,9 @@ package main
 
 import (
 	"errors"
+	"os"
+	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -79,6 +82,79 @@ func TestCheckpointPreservesANewerSave(t *testing.T) {
 	var got saveFile
 	if err := newer.Load(autosaveSlot, &got); err != nil || got.HP != want.HP {
 		t.Fatalf("stored checkpoint HP = %d, want %d, load error = %v", got.HP, want.HP, err)
+	}
+}
+
+func TestCheckpointPreservesUnreadableSave(t *testing.T) {
+	game := newTestGame(t)
+	dir := t.TempDir()
+	path := filepath.Join(dir, autosaveSlot+".json")
+	const raw = "{broken"
+	if err := os.WriteFile(path, []byte(raw), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	game.store = save.NewFileStore(dir, save.WithVersion(saveVersion))
+	if err := game.saveCheckpoint(); !errors.Is(err, save.ErrCorrupt) {
+		t.Fatalf("save checkpoint error = %v, want corrupt error", err)
+	}
+	got, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(got) != raw {
+		t.Fatalf("stored checkpoint = %q, want original corrupt bytes", got)
+	}
+}
+
+func TestManualSavePreservesUnreadableAndNewerSlots(t *testing.T) {
+	tests := map[string]struct {
+		prepare func(*testing.T, string, saveFile)
+		check   func(*testing.T, *save.Store)
+	}{
+		"corrupt": {
+			prepare: func(t *testing.T, dir string, _ saveFile) {
+				t.Helper()
+				if err := os.WriteFile(filepath.Join(dir, "slot1.json"), []byte("{broken"), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			},
+			check: func(t *testing.T, store *save.Store) {
+				t.Helper()
+				var got saveFile
+				if err := store.Load("slot1", &got); err == nil {
+					t.Fatal("corrupt slot became readable after rejected save")
+				}
+			},
+		},
+		"newer": {
+			prepare: func(t *testing.T, dir string, want saveFile) {
+				t.Helper()
+				if err := save.NewFileStore(dir, save.WithVersion(saveVersion+1)).Save("slot1", want); err != nil {
+					t.Fatal(err)
+				}
+			},
+			check: func(t *testing.T, store *save.Store) {
+				t.Helper()
+				var got saveFile
+				if err := store.Load("slot1", &got); err != nil {
+					t.Fatal(err)
+				}
+			},
+		},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			game := newTestGame(t)
+			dir := t.TempDir()
+			want := game.snapshot()
+			tc.prepare(t, dir, want)
+			game.store = save.NewFileStore(dir, save.WithVersion(saveVersion))
+			game.saveTo("slot1")
+			if !strings.Contains(game.message, "kept unchanged") {
+				t.Fatalf("save message = %q, want protected-slot notice", game.message)
+			}
+			tc.check(t, save.NewFileStore(dir, save.WithVersion(saveVersion+1)))
+		})
 	}
 }
 

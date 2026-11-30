@@ -134,7 +134,7 @@ func newApp(cx *core.Scope, g *Game) *app {
 	})
 	a.shown = sceneOf(g.mode)
 	a.scenes.Switch(a.controller(a.shown), nil)
-	report := func(err error) { g.say("Could not save: " + err.Error()) }
+	report := func(err error) { g.say(saveFailure(autosaveSlot, err)) }
 	loop := &game.Loop{
 		Rate: 60, Update: a.update, Draw: a.draw,
 		OnLeave: func(background bool) {

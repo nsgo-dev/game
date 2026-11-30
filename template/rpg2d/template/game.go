@@ -158,6 +158,9 @@ type Game struct {
 	c     *content
 	store *save.Store
 	title string
+	// blockedSaves keeps a save from being replaced after this build could not read it.
+	blockedSaves  map[string]save.LoadDiagnostic
+	blockedErrors map[string]error
 
 	mode mode
 	// page and sel are the menu shown in the menu modes and its selected entry; back is the page cancel returns to.
@@ -195,7 +198,7 @@ type Game struct {
 
 // newGame returns a game on its title screen with a new playthrough ready behind it.
 func newGame(c *content, store *save.Store, title string) *Game {
-	g := &Game{c: c, store: store, title: title, tiles: map[string]*tilemap.Tilemap{}}
+	g := &Game{c: c, store: store, title: title, tiles: map[string]*tilemap.Tilemap{}, blockedSaves: map[string]save.LoadDiagnostic{}, blockedErrors: map[string]error{}}
 	g.progress = g.newProgress()
 	g.enter(c.world.Start)
 	g.showMenu(modeTitle, pageTitle)

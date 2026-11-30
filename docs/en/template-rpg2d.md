@@ -32,6 +32,8 @@ Keyboard and gamepad controls are bound in `game.yaml`'s input map: the arrows, 
 
 The tests play the game through the app: to the victory screen with the keyboard, and to the defeat screen with a gamepad and with the on-screen touch controls, saving and loading on the way.
 
+An unreadable slot or one written by a newer game build stays protected from replacement. The save menu reports that the existing data was kept, and the same guard protects the autosave used for background and quit checkpoints.
+
 ## How it is organised
 
 | File | What it holds |
