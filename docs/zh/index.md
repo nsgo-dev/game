@@ -156,7 +156,7 @@ game 是用纯 Go 编写的 [NSGo](https://nsgo.dev/zh/) 应用 2D 与 3D 游戏
 
 | `progression` | `github.com/nsgo-dev/game/pkg/progression` | [progression](progression.md) | Deterministic progression packs and unlocks |
 
-| `spawn` | `github.com/nsgo-dev/game/pkg/spawn` | [loot](loot.md) | Deterministic spawn director schedules |
+| `spawn` | `github.com/nsgo-dev/game/pkg/spawn` | [spawn](spawn.md) | Deterministic spawn director schedules |
 
 核心包 API 的单页速查见[核心包](packages.md)。[API 稳定性](stability.md)表格把其余包目录链接到各自的指南。每个加载器在文件无法使用时都会给出文件、行号、字段和修复方法，见[错误](errors.md)。游戏读写的每种文件及其版本和示例见[文件格式](formats.md)。
 ## 从其他引擎迁移

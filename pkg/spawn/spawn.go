@@ -5,12 +5,16 @@ package spawn
 import (
 	"bytes"
 	"fmt"
+	"io"
 	"math"
 	"sort"
 
+	"github.com/nsgo-dev/game/pkg/loaderr"
 	"github.com/nsgo-dev/game/pkg/random"
 	"go.yaml.in/yaml/v3"
 )
+
+const fixDocument = "fix the spawn YAML: version 1, a positive maxLive, and waves whose groups name an enemy with a positive count"
 
 // CurrentVersion is the YAML spawn document version.
 const CurrentVersion = 1
@@ -39,7 +43,7 @@ type Wave struct {
 	Groups []Group `yaml:"groups"`
 }
 
-// Group describes repeated enemy spawns.
+// Group describes repeated enemy spawns: Count spawns of Enemy, the first when its wave starts and one more every Interval seconds, or all at once when Interval is 0, each placed RingRadius beyond the view.
 type Group struct {
 	Enemy      string  `yaml:"enemy"`
 	Count      int     `yaml:"count"`
@@ -49,24 +53,31 @@ type Group struct {
 
 // Spawn is one emitted enemy event.
 type Spawn struct {
-	Enemy    string
+	// Enemy is the group's enemy name.
+	Enemy string
+	// Position is where to place the enemy, from RingPosition.
 	Position Vec2
-	Wave     int
+	// Wave is the index of the group's wave in Document.Waves as written.
+	Wave int
 }
 
-// Parse decodes and validates a versioned spawn document.
+// Parse decodes and validates one versioned spawn document. It refuses unknown fields and a second YAML document, and returns a *loaderr.Error.
 func Parse(data []byte) (*Document, error) {
 	var d Document
 	dec := yaml.NewDecoder(bytes.NewReader(data))
 	dec.KnownFields(true)
 	if err := dec.Decode(&d); err != nil {
-		return nil, err
+		return nil, loaderr.Locate(fmt.Errorf("spawn: decode: %w", err), "", data, fixDocument)
 	}
-	if d.Version != CurrentVersion {
-		return nil, fmt.Errorf("spawn: unsupported version %d", d.Version)
+	var extra yaml.Node
+	if err := dec.Decode(&extra); err != io.EOF {
+		if err == nil {
+			err = loaderr.Errorf("", "keep one YAML document in the spawn file; remove the trailing --- document", "spawn: unexpected trailing YAML document")
+		}
+		return nil, loaderr.Locate(err, "", data, fixDocument)
 	}
 	if err := Validate(&d); err != nil {
-		return nil, err
+		return nil, loaderr.Locate(err, "", data, fixDocument)
 	}
 	return &d, nil
 }
@@ -80,61 +91,85 @@ func (d *Document) Encode() ([]byte, error) {
 	e := yaml.NewEncoder(&b)
 	e.SetIndent(2)
 	if err := e.Encode(d); err != nil {
+		_ = e.Close()
 		return nil, err
 	}
-	e.Close()
+	if err := e.Close(); err != nil {
+		return nil, err
+	}
 	return b.Bytes(), nil
 }
 
-// Validate reports malformed wave and group values.
+// Validate reports a wrong version, a maxLive below 1, and a wave or group value that is negative, NaN or infinite, a group without an enemy, or a group count below 1.
 func Validate(d *Document) error {
-	if d == nil || d.Version != CurrentVersion {
-		return fmt.Errorf("spawn: version must be %d", CurrentVersion)
+	if d == nil {
+		return loaderr.Errorf("", "pass a non-nil *spawn.Document", "spawn: nil document")
+	}
+	if d.Version != CurrentVersion {
+		return loaderr.Errorf("version", fmt.Sprintf("set version: %d", CurrentVersion), "spawn: unsupported version %d", d.Version)
 	}
 	if d.MaxLive < 1 {
-		return fmt.Errorf("spawn: maxLive must be positive")
+		return loaderr.Errorf("maxLive", "set maxLive to the most enemies alive at once, 1 or more", "spawn: maxLive %d must be positive", d.MaxLive)
 	}
 	for wi, w := range d.Waves {
-		if w.At < 0 {
-			return fmt.Errorf("spawn: wave %d at is negative", wi)
+		if !nonNegative(w.At) {
+			return loaderr.Errorf(fmt.Sprintf("waves[%d].at", wi), "set at to the wave's start in seconds, 0 or more", "spawn: wave %d at %v must be finite and non-negative", wi, w.At)
 		}
 		for gi, g := range w.Groups {
-			if g.Enemy == "" || g.Count < 1 || g.Interval < 0 || g.RingRadius < 0 {
-				return fmt.Errorf("spawn: wave %d group %d is invalid", wi, gi)
+			path := fmt.Sprintf("waves[%d].groups[%d]", wi, gi)
+			switch {
+			case g.Enemy == "":
+				return loaderr.Errorf(path+".enemy", "name the enemy the group spawns", "spawn: wave %d group %d has no enemy", wi, gi)
+			case g.Count < 1:
+				return loaderr.Errorf(path+".count", "set count to 1 or more", "spawn: wave %d group %d count %d must be positive", wi, gi, g.Count)
+			case !nonNegative(g.Interval):
+				return loaderr.Errorf(path+".interval", "set interval to the seconds between spawns, 0 or more", "spawn: wave %d group %d interval %v must be finite and non-negative", wi, gi, g.Interval)
+			case !nonNegative(g.RingRadius):
+				return loaderr.Errorf(path+".ringRadius", "set ringRadius to a distance beyond the view, 0 or more", "spawn: wave %d group %d ringRadius %v must be finite and non-negative", wi, gi, g.RingRadius)
 			}
 		}
 	}
 	return nil
 }
 
+func nonNegative(v float64) bool { return v >= 0 && !math.IsInf(v, 0) }
+
 // Director advances waves and emits events without creating game entities.
 type Director struct {
 	doc     *Document
 	stream  *random.Stream
 	elapsed float64
-	next    []int
-	live    int
+	// order lists wave indexes by start time; first[w] is the index in next of wave w's first group, in document order.
+	order []int
+	first []int
+	next  []int
+	live  int
 }
 
-// NewDirector returns a deterministic director for doc and stream.
+// NewDirector returns a deterministic director for a copy of doc and stream. It panics if doc or stream is nil.
 func NewDirector(doc *Document, stream *random.Stream) *Director {
 	if doc == nil || stream == nil {
 		panic("spawn: nil document or stream")
 	}
 	copyDoc := *doc
-	copyDoc.Waves = append([]Wave(nil), doc.Waves...)
-	sortWaves(&copyDoc)
+	copyDoc.Waves = make([]Wave, len(doc.Waves))
+	first := make([]int, len(doc.Waves))
+	order := make([]int, len(doc.Waves))
 	n := 0
-	for _, w := range copyDoc.Waves {
+	for i, w := range doc.Waves {
+		copyDoc.Waves[i] = Wave{At: w.At, Groups: append([]Group(nil), w.Groups...)}
+		first[i] = n
+		order[i] = i
 		n += len(w.Groups)
 	}
-	return &Director{doc: &copyDoc, stream: stream, next: make([]int, n)}
+	sort.SliceStable(order, func(i, j int) bool { return copyDoc.Waves[order[i]].At < copyDoc.Waves[order[j]].At })
+	return &Director{doc: &copyDoc, stream: stream, order: order, first: first, next: make([]int, n)}
 }
 
-// Live returns the number of currently live entities.
+// Live returns the number of live entities the cap counts: the last SetLive value plus every spawn Step has emitted since.
 func (d *Director) Live() int { return d.live }
 
-// SetLive updates the live-entity count used by the cap.
+// SetLive sets the live-entity count used by the cap, such as after enemies die. Negative values count as 0.
 func (d *Director) SetLive(n int) {
 	if n < 0 {
 		n = 0
@@ -142,42 +177,46 @@ func (d *Director) SetLive(n int) {
 	d.live = n
 }
 
-// Step advances elapsed time and emits due spawn events outside view.
+// Step advances elapsed time by dt seconds and emits the spawns that are due, earlier waves first, placed around target outside view. It never lets Live exceed maxLive: it counts each emitted spawn in Live and holds back the spawns the cap blocks until a later step. A dt that is not positive and finite emits nothing.
 func (d *Director) Step(dt float64, view Rect, target Vec2) []Spawn {
-	if dt <= 0 {
+	if !(dt > 0) || math.IsInf(dt, 0) {
 		return nil
 	}
 	d.elapsed += dt
 	out := []Spawn{}
-	idx := 0
-	for wi, w := range d.doc.Waves {
+	for _, wi := range d.order {
+		w := d.doc.Waves[wi]
 		if d.elapsed < w.At {
-			idx += len(w.Groups)
 			continue
 		}
-		for _, g := range w.Groups {
+		for gi, g := range w.Groups {
+			idx := d.first[wi] + gi
 			k := d.next[idx]
-			due := 1
+			due := g.Count
 			if g.Interval > 0 {
-				due = int(math.Floor((d.elapsed-w.At)/g.Interval)) + 1
+				if n := math.Floor((d.elapsed-w.At)/g.Interval) + 1; n < float64(g.Count) {
+					due = int(n)
+				}
 			}
-			for k < g.Count && k < due && d.live+len(out) < d.doc.MaxLive {
+			for k < due && d.live+len(out) < d.doc.MaxLive {
 				out = append(out, Spawn{Enemy: g.Enemy, Position: RingPosition(d.stream, target, view, g.RingRadius), Wave: wi})
 				k++
 			}
 			d.next[idx] = k
-			idx++
 		}
 	}
+	d.live += len(out)
 	return out
 }
 
-// RingPosition chooses a deterministic point outside view with margin radius.
+// RingPosition chooses a deterministic point on a circle around target that lies outside view: its radius is the distance from target to view's farthest corner plus margin, so a margin above 0 keeps the point off view's edge. A negative margin counts as 0. It draws one value from s.
 func RingPosition(s *random.Stream, target Vec2, view Rect, margin float64) Vec2 {
 	if margin < 0 {
 		margin = 0
 	}
-	r := math.Hypot(view.Max.X-view.Min.X, view.Max.Y-view.Min.Y)/2 + margin
+	far := math.Max(math.Abs(view.Min.X-target.X), math.Abs(view.Max.X-target.X))
+	farY := math.Max(math.Abs(view.Min.Y-target.Y), math.Abs(view.Max.Y-target.Y))
+	r := math.Hypot(far, farY) + margin
 	a := s.Range(0, 2*math.Pi)
 	return Vec2{target.X + math.Cos(a)*r, target.Y + math.Sin(a)*r}
 }
@@ -195,14 +234,11 @@ type State struct {
 	Random  random.State `yaml:"random"`
 }
 
-// SetState restores a director snapshot.
+// SetState restores a director snapshot taken from a director of the same document.
 func (d *Director) SetState(s State) {
 	d.elapsed = s.Elapsed
 	d.next = make([]int, len(d.next))
 	copy(d.next, s.Next)
 	d.live = s.Live
 	d.stream.SetState(s.Random)
-}
-func sortWaves(d *Document) {
-	sort.SliceStable(d.Waves, func(i, j int) bool { return d.Waves[i].At < d.Waves[j].At })
 }

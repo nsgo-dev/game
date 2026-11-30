@@ -156,7 +156,7 @@ For a single-page summary of the core APIs, see [Packages](packages.md). [Workin
 
 | `progression` | `github.com/nsgo-dev/game/pkg/progression` | [progression](progression.md) | Deterministic progression packs and unlocks |
 
-| `spawn` | `github.com/nsgo-dev/game/pkg/spawn` | [loot](loot.md) | Deterministic spawn director schedules |
+| `spawn` | `github.com/nsgo-dev/game/pkg/spawn` | [spawn](spawn.md) | Deterministic spawn director schedules |
 
 For a single-page summary of the core APIs, see [Core packages](packages.md). The [API Stability](stability.md) table links the rest of the package catalog to its guide. Every loader reports a file it cannot use with the file, line, field and a fix; see [Errors](errors.md). [File Formats](formats.md) lists every file a game reads or writes, with its version and an example.
 ## Coming from another engine
