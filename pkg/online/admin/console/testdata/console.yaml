@@ -1,0 +1,7 @@
+version: 1
+title: Star Catcher
+services:
+  accounts: https://admin-accounts.example.com
+  cloudsave: https://admin-cloudsave.example.com
+  leaderboard: https://admin-leaderboard.example.com
+  server: https://admin-server.example.com

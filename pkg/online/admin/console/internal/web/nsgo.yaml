@@ -1,0 +1,7 @@
+name: Operator Console
+id: dev.nsgo.game.console
+version: 0.1.0
+
+# The console is served by an admin listener under /admin/ (package console).
+web:
+  base: /admin/

@@ -1,0 +1,18 @@
+# The inputs of the embedded console build in dist/, written by internal/consolebuild.
+go 1.27.4
+module github.com/nsgo-dev/nsgo v0.4.0
+module golang.org/x/net v0.62.0
+file pkg/online/admin/console/internal/web/api.go 2cdc39a6564ab211ec4c615ac2502905801990b83004f858b64e35fc4815bb0f
+file pkg/online/admin/console/internal/web/boards.go 9a223ef0c83b03746eb76e7774523468e807d6ef83e28ad0bb03ac54eff5da5f
+file pkg/online/admin/console/internal/web/locales/catalog_gen.go 1ad32ffc4d200e9acfa8fc3f2b1b8c207f3697f907cdff6895b769bf74682d0d
+file pkg/online/admin/console/internal/web/locales/en.yaml 65ebe236212b2e6c53cc9f7c831170ae9b5156093e80fae409f7d449ff34cfea
+file pkg/online/admin/console/internal/web/locales/locales.go da6b2eb2bc78d25fca6ebb29823c54cbb5279e656ccd620e4862effbdd316f34
+file pkg/online/admin/console/internal/web/main.go cb3707d74d2e5dc7d028a1c2419fddc9d49135f805edcc4550d433bcafa54581
+file pkg/online/admin/console/internal/web/nsgo.yaml acd95bc0d71d7f0a81d4cbd529c4e3807a70e93296a4307dfc1744daec225b4b
+file pkg/online/admin/console/internal/web/pages.go adcb6f85acd6d655160b1f68da373f1d7bcb11acf158f4f64414dbd3c37f73a7
+file pkg/online/admin/console/internal/web/players.go f1edec090ea72b9bc562b50d3da7ed1d400ac0e0b0126bc0ded38b78188aa4f6
+file pkg/online/admin/console/internal/web/saves.go 2c9b6ab3512e4bd46c4beb16294e924c6638714ea45dbc8f7d852329a847adcf
+file pkg/online/admin/console/internal/web/signin.go 5c07bd2c6c3a3728a395bb90a981c641e44ca31a99f478e018aee8c91b6a6e01
+file pkg/online/admin/console/internal/web/transport_js.go ce46d11ae096c4fa1900d7c9b01f3e81b981e33c69ce087e352f84753dea775f
+file pkg/online/admin/console/internal/web/transport_other.go a3e0b0bf51f2618e153bb739c11ac359d8810864236f6fbb3fb7fcf0f98ad44d
+file pkg/online/admin/console/internal/web/widgets.go 433116d2a5b423fc707776e95af42a9cc07293317518fc26bea99c0975145315

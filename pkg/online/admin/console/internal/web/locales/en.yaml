@@ -1,0 +1,171 @@
+appName:
+  message: Operator Console
+  description: The console's name, as its web app lists it.
+consoleTitle:
+  message: Operator console
+  description: The console's heading when console.yaml gives no title.
+loading: Loading…
+configFailed: "The console could not read its configuration: {error}"
+requestFailed: "{error}"
+errUnauthorized: The session ended; sign in again.
+errForbidden: Your role does not allow this.
+errNotFound: Not found.
+dismiss: Dismiss
+operator: Operator
+password: Password
+totp:
+  message: TOTP code
+  description: The six-digit code of an authenticator app.
+totpPlaceholder: Only if your operator requires one
+signIn: Sign in
+signingIn: Signing in…
+signOut: Sign out
+signedInAs: "Signed in as {operator}"
+signInFailed: "Not signed in to: {services}. A TOTP code works once; enter the next code and sign in again."
+servicesTitle: Services
+serviceSignedIn: "Signed in as {operator} ({role})"
+serviceSignedOut: Not signed in
+serviceAccounts: Accounts
+serviceCloudsave: Cloud save
+serviceLeaderboard: Leaderboards
+serviceServer: Game server
+navDashboard: Dashboard
+navPlayers: Players
+navSaves: Cloud save
+navBoards: Leaderboards
+navServer: Live server
+navAudit: Audit log
+navOperators: Operators
+reason: Reason
+reasonPlaceholder: Why, for the audit log
+until: Until
+untilPlaceholder: RFC 3339 time such as 2026-12-31T00:00:00Z, or empty for no end
+cancel: Cancel
+search: Search
+searchLabel: Account
+searchPlaceholder: Email prefix, provider:subject, or account ID prefix
+noAccounts: No account matches.
+results: Results
+open: Open
+back: Back
+active: Active
+suspended: Suspended
+suspendedUntil: "Suspended until {until}"
+playerTitle: "Account {id}"
+accountSection: Account
+suspensionSection: Suspension
+identitiesSection: Identities
+sessionsSection: Sessions
+savesSection: Saves
+scoresSection: Scores
+colAccount: Account
+colEmail: Email
+colCreated: Created
+colStatus: Status
+colGuest: Guest
+colSlot: Slot
+colVersion: Version
+colSize: Size
+colHash: Hash
+colBoard: Board
+colRank: Rank
+colScore: Score
+colReset: Reset
+colEntries: Entries
+colHidden: Hidden
+colMatch: Match
+colRate: Tick rate
+colTicks: Ticks
+colOverruns: Overruns
+colRoom: Room
+colState: State
+colMembers: Members
+colPeer: Peer
+colInbox: Inbox
+colTime: Time
+colActor: Actor
+colAction: Action
+colSubject: Subject
+colDetails: Details
+colRole: Role
+colPermissions: Permissions
+colTotp:
+  message: TOTP
+  description: Whether an operator signs in with a TOTP code too.
+yes: "Yes"
+no: "No"
+export: Export
+delete: Delete
+deleteAccount: Delete account
+deleteAccountDetail: "Delete account {id} and everything the account service holds for it. This cannot be undone."
+accountDeleted: "Deleted account {id}."
+suspend: Suspend
+suspendDetail: "Suspend account {id}: it cannot sign in or refresh its sessions until the suspension ends."
+suspendedNotice: "Suspended account {id}."
+suspensionDetail: "Reason: {reason}. By {by} since {since}."
+unsuspend: Lift suspension
+unsuspendDetail: "Lift the suspension of account {id}."
+unsuspended: "Lifted the suspension of account {id}."
+noIdentities: No identities.
+unlink: Unlink
+unlinkDetail: "Remove the {provider} identity from account {id}."
+unlinkLastDetail: "The {provider} identity is the last way account {id} signs in. Remove it anyway?"
+unlinked: "Removed the {provider} identity from account {id}."
+sessionCount: "{count, plural, =0 {No open sessions} one {# open session} other {# open sessions}}"
+revokeSessions: Revoke sessions
+revoke: Revoke
+revokeDetail: "End every session of account {id}; its devices sign in again."
+revoked: "Revoked the sessions of account {id}."
+noSlots: No slots.
+openSaves: Open in cloud save
+saveStats: "{accounts, number} accounts, {slots, number} slots, {size}"
+accountPlaceholder: Account ID
+slotsSection: "Slots of {account}"
+versions: Versions
+versionsSection: "Versions of {slot}"
+versionDeleted: "{version} (deleted)"
+download: Download
+restore: Restore
+restoreDetail: "Write version {version} of {slot} back as the newest version of the slot for account {account}. The player's next sync receives it."
+restored: "Restored version {version} of {slot} as version {written}."
+noBoards: No boards.
+boardCount: "{count, plural, one {# board} other {# boards}}"
+boardsSection: Boards
+entries: Entries
+reset: Reset
+resetBoard: "Reset {board}"
+resetDetail: "Start the current period of {board} over now; its entries move to the previous period."
+boardReset: "Reset {board}."
+currentPeriod: Current period
+entriesSection: "{board}, period {period}"
+noEntries: No entries.
+deleteEntry: Delete entry
+deleteEntryDetail: "Delete the entry of {account} on {board} for period {period}."
+entryDeleted: "Deleted the entry of {account} on {board}."
+hide: Hide
+hideDetail: "Hide {account} from every other player on {board}."
+hiddenNotice: "Hid {account} on {board}."
+unhide: Unhide
+unhideDetail: "Show {account} to other players on {board} again."
+unhidden: "{account} shows on {board} again."
+hiddenState: Hidden
+ready: Ready
+notReady: "Not ready: {error}"
+goroutines: Goroutines
+heap: Heap in use
+gcCount: Garbage collections
+gcPause: Total GC pause
+refresh: Refresh
+runtimeSection: Runtime
+matchesSection: Matches
+roomsSection: Rooms
+peersSection: Peers
+auditOf: "Audit log of {service}"
+from: From
+to: To
+noRecords: No records.
+recordsSection: Records
+more: More
+operatorsNote: Read-only. Operators and roles change in operators.yaml, through review.
+operatorsSection: Operators
+rolesSection: Roles

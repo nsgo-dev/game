@@ -1,0 +1,7 @@
+{
+  "target": "./pkg/online/admin/console/internal/web",
+  "ldflags": "-s -w",
+  "max_raw_bytes": 25500000,
+  "max_gzip_bytes": 6050000,
+  "note": "WebAssembly size budget for the operator console (pkg/online/admin/console/internal/web) as nsgo build -target web writes it and package console embeds it. Fresh baseline measured 23.17 MiB raw / 5.47 MiB gzipped (24300464 / 5731643 bytes, gzip -9); the budget adds 5% headroom. The whole embedded build, which a browser downloads on first load with the module gzipped, is 5.84 MiB."
+}
