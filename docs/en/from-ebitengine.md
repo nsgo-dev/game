@@ -13,13 +13,22 @@ Both are Go, so most of your game logic moves over unchanged. What changes is th
 | `Layout(outsideWidth, outsideHeight)` | `screen.Viewport` with `ModeFit`, `ModeFill`, `ModeStretch` or `ModeExpand` | [screen](screen.md) |
 | `*ebiten.Image`, `SubImage` | `sprite.Atlas` and its `Frame` values | [sprite](sprite.md) |
 | `DrawImageOptions.GeoM`, `ColorScale` alpha | `sprite.Sprite` position, origin, rotation, scale, flip and `Alpha` | [sprite](sprite.md) |
+| `DrawImageOptions.Blend`, drawing with a mask | `sprite.Sprite.Blend` and `sprite.Sprite.Mask` | [sprite](sprite.md) |
+| `ebiten.NewShader` and `DrawRectShader` | Kage chains with `postfx.Compile` and `postfx.View`. Use `sprite.EffectShader` for built-in sprite effects. | [postfx](postfx.md) |
+| `ebiten.SetFullscreen`, `SetWindowSize` | `screen.Video.Apply` and `ApplyResolution` | [screen](screen.md) |
+| `ebiten.SetTPS` | `Loop.Rate` for updates and `Loop.DrawRate` for the draw cap | [Loop](loop.md) |
+| `ebiten.SetCursorMode(ebiten.CursorModeCaptured)` | `input.Actions.LockPointer` | [input](input.md#mouselook-through-pointer-lock) |
+| `ebiten.SetRunnableOnUnfocused(false)` | Set `Loop.PauseOnLeave` to `game.LeaveInactive` for a pause that stays in effect on return | [Loop](loop.md) |
 | A hand-written scene switcher | `scene.Manager` with transitions | [scene](scene.md) |
 | A slice of structs you update yourself | `entities.World`, components and systems | [Entities](entities.md) |
 | `//go:embed` plus `ebitenutil.NewImageFromFile` | `"asset:"` URIs in `resources/` loaded via `assets.Manager` (optional `assets.WithFS` for `//go:embed`) | [assets](assets.md) |
 | Channels or callbacks between systems | `flow.Bus`; `core.Signal` for UI state | [flow](flow.md) |
-| `inpututil.IsKeyJustPressed`, touch IDs | `input.Actions` with `JustPressed` and touch regions | [input](input.md) |
+| `ebiten.IsKeyPressed`, `inpututil.IsKeyJustPressed` | Bind `input.Key` or `input.KeyCode` and query `Actions.Pressed` or `JustPressed` | [input](input.md) |
+| `ebiten.IsStandardGamepadButtonPressed`, `StandardGamepadAxisValue` | `input.GamepadButton` and `Actions.BindGamepadAxis`, with `WatchGamepads` | [input](input.md) |
+| `ebiten.AppendTouchIDs`, `TouchPosition` | `Actions.Touches` for a snapshot, or `input.TouchRegion` to bind a region to an action | [input](input.md#pointer-and-touch-snapshots) |
 | Your own AABB checks | `physics` shapes, `MoveAndSlide`, `RigidWorld` | [physics](physics.md) |
-| `audio.Context`, `audio.Player` | `sound.Mixer`, `Effect` and `Music` | [sound](sound.md) |
+| `audio.Context`, `audio.Player` | `sound.Mixer` with `sound.Effect` for short sounds and `sound.Music` for streaming tracks | [sound](sound.md#music-and-crossfades) |
+| `audio.Context.NewPlayer` with procedural PCM | NSGo’s `audio.NewOutput` with a sample callback | [NSGo audio](https://pkg.go.dev/github.com/nsgo-dev/nsgo/audio#NewOutput) |
 | `go build`, `GOOS=js GOARCH=wasm`, `ebitenmobile bind` | `go tool nsgo build` for every target | [Building and Shipping](shipping.md) |
 
 ## The loop
@@ -34,11 +43,15 @@ Shaders here are written in Kage, as in Ebitengine: `postfx.Compile` chains Kage
 
 ## Window and cursor
 
-`ebiten.SetFullscreen`, `SetWindowSize` and `SetTPS` map to `screen.Video` for window and fullscreen policy and to `Loop.Rate` or `Loop.DrawRate` for timing. `ebiten.SetCursorMode(ebiten.CursorModeCaptured)` maps to `input.Actions.LockPointer`, called from a press on the game view; [input](input.md#mouselook-through-pointer-lock) documents the platform limits.
+Use `screen.Video.Apply` for fullscreen settings and `Video.ApplyResolution` for the windowed size. Set `Loop.Rate` to change the fixed simulation rate and `Loop.DrawRate` to cap rendering separately. To capture the mouse, call `input.Actions.LockPointer` from a press on the game view. See [screen](screen.md) and [pointer lock](input.md#mouselook-through-pointer-lock) for platform limits.
 
 ## Lifecycle and audio
 
-`Loop` pauses updates while the app is backgrounded. `sound.Mixer` plays nothing while the app is in the background; pausing gameplay audio for a pause menu or a disconnect is left to the game, which calls `Mixer.SetPaused`. `sound.Effect` handles short sounds, and `sound.Music` plays a track with an intro section and a loop section through `PlayWithIntro` or `PlaySections`. Streaming and generated audio remain tracked by their open audio issues.
+`Loop` suspends updates while the app is backgrounded and normally continues when it returns. Set `PauseOnLeave` to `game.LeaveInactive` to pause on focus loss until the game explicitly resumes. Use `Loop.OnLeave` to save progress and `actions.WatchLifecycle(cx)` to release held input. `sound.Mixer` mutes in the background on its own. Wire `Loop.OnPause` to `Mixer.SetPaused` to keep gameplay audio paused with the game. See [Loop](loop.md), [input](input.md) and [sound](sound.md#background-muting).
+
+`sound.Effect` plays short decoded sounds. `sound.Music.Play` streams an `audio.Source`, such as a track identified by an asset URI. Use `PlayWithIntro` or `PlaySections` for music with a separate intro and loop. See [sound](sound.md#music-and-crossfades).
+
+Ebitengine’s `audio.Context.NewPlayer` can read raw PCM from an `io.Reader`. To port procedural PCM, use NSGo’s `audio.NewOutput` and supply samples in its pull callback. The stream runs separately from `sound.Mixer`. Mixer-bus generator support is tracked in [#1398](https://github.com/nsgo-dev/game/issues/1398). See [Ebitengine audio](https://pkg.go.dev/github.com/hajimehoshi/ebiten/v2/audio#Context.NewPlayer) and [NSGo audio](https://pkg.go.dev/github.com/nsgo-dev/nsgo/audio#NewOutput).
 
 ## Offscreen drawing and text
 
@@ -80,14 +93,15 @@ Ebitengine asks about devices directly (`ebiten.IsKeyPressed`, `inpututil.IsMous
 | --- | --- |
 | `ebiten.IsKeyPressed(ebiten.KeySpace)` | `actions.Bind("jump", input.Key("space"))`, then `actions.Pressed("jump")` |
 | `ebiten.IsMouseButtonPressed(ebiten.MouseButtonLeft)` | `actions.Bind("fire", input.MouseButton(core.MouseButtonLeft))`, then `actions.Pressed("fire")` |
-| `ebiten.IsStandardGamepadButtonPressed` | `input.GamepadButton(gamepad.ButtonSouth)` in `actions.Bind`, with `actions.WatchGamepads(cx)` |
+| `ebiten.IsStandardGamepadButtonPressed` | `actions.Bind("jump", input.GamepadButton(gamepad.ButtonSouth))`, then `actions.Pressed("jump")` |
+| `ebiten.StandardGamepadAxisValue` | `actions.BindGamepadAxis("move_x", gamepad.AxisLeftX, input.GamepadAxisOptions{})`, then `actions.Axis("move_x")` |
 | `inpututil.IsKeyJustPressed(ebiten.KeySpace)` | `actions.JustPressed("jump")` on a `Key` or `KeyCode` binding |
 | `inpututil.IsMouseButtonJustPressed` | `actions.JustPressed` |
 | `inpututil.IsMouseButtonJustReleased` | `actions.JustReleased` |
 | Checking touch positions against a button's rectangle | `input.TouchRegion(rect)`, or `input.TouchControls` with a YAML `TouchLayout` |
 | Two opposing inputs combined into a direction | `actions.BindAxis("move_x", "left", "right")` and `actions.Axis` |
 
-Call `actions.Step()` at the start of each `Update`; a tap that starts and ends between two updates still registers for one. `actions.WatchKeys(cx)` reads keys anywhere on the window, and `KeyCode` binds a physical key position instead of the layout-dependent name used by `Key`. `TouchControls.BindActions(actions)` connects an on-screen layout to the same actions and axes. `actions.Save` and `Load` keep remapped bindings in `core.Storage`. See [input](input.md).
+Call `actions.Step()` at the start of each `Update`. A tap that starts and ends between two updates still registers for one. `actions.WatchKeys(cx)` reads keys anywhere on the window, and `KeyCode` binds a physical key position instead of the layout-dependent name used by `Key`. Call `actions.WatchGamepads(cx)` to feed controller buttons and axes into the map. `TouchControls.BindActions(actions)` connects an on-screen layout to the same actions and axes. `actions.Save` and `Load` keep remapped bindings in `core.Storage`. See [input](input.md).
 
 ## Physics
 
