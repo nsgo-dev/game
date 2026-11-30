@@ -140,7 +140,13 @@ font:
 
 ### busLayout
 
-The sound buses a `sound.Mixer` plays through and the effect chain on each. Each effect entry sets exactly one of `lowPass`, `highPass` (`cutoffHz`, `q`), `delay` (`seconds`, `feedback`, `wet`), `reverb` (`roomSize`, `damping`, `wet`), `gain` (`factor`) or `bitcrush` (`bits`, `downsample`).
+The sound buses a `sound.Mixer` plays through and the effect chain on each. Each effect entry sets exactly one effect:
+
+- Filters: `lowPass`, `highPass` (`cutoffHz`, `q`), `bandPass`, `notch` (`hz`, `q`), `peakingEq`, `lowShelf`, `highShelf` (`hz`, `gainDb`, `q`) and `eq` (`bands`, each with `hz`, `gainDb` and an optional `q`).
+- Dynamics: `compressor` (`thresholdDb`, `ratio` above 1, `attackMs`, `releaseMs`) and `limiter` (`ceilingDb`).
+- Drive and movement: `distortion` (`shape` is `clip`, `tanh` or `fold`, plus `driveDb` and `mix`), `panner` (`pan` from -1 to 1), `stereoWidth` (`width` from 0 to 4).
+- Modulation and tuning: `chorus` (`rateHz`, `depthMs`, `mix`), `phaser` (`rateHz`, `mix`, `feedback` up to 0.9) and `pitchShift` (`semitones` from -48 to 48).
+- Utility: `delay` (`seconds`, `feedback`, `wet`), `reverb` (`roomSize`, `damping`, `wet`), `gain` (`factor`) and `bitcrush` (`bits`, `downsample`).
 
 ```yaml
 type: busLayout

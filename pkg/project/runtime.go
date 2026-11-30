@@ -376,6 +376,13 @@ func (b Bus) Chain() sound.EffectChain {
 	return chain
 }
 
+// distortionShapeByName maps the distortion shapes game.yaml may name onto sound's.
+var distortionShapeByName = map[string]sound.DistortionShape{
+	"clip": sound.DistortionClip,
+	"tanh": sound.DistortionTanh,
+	"fold": sound.DistortionFold,
+}
+
 // BusEffect returns e as a sound.BusEffect, nil when no field is set.
 func (e Effect) BusEffect() sound.BusEffect {
 	switch {
@@ -391,6 +398,38 @@ func (e Effect) BusEffect() sound.BusEffect {
 		return sound.Gain(e.Gain.Factor)
 	case e.Bitcrush != nil:
 		return sound.Bitcrush(e.Bitcrush.Bits, e.Bitcrush.Downsample)
+	case e.BandPass != nil:
+		return sound.BandPass(e.BandPass.Hz, e.BandPass.Q)
+	case e.Notch != nil:
+		return sound.Notch(e.Notch.Hz, e.Notch.Q)
+	case e.PeakingEQ != nil:
+		return sound.PeakingEQ(e.PeakingEQ.Hz, e.PeakingEQ.GainDB, e.PeakingEQ.Q)
+	case e.LowShelf != nil:
+		return sound.LowShelf(e.LowShelf.Hz, e.LowShelf.GainDB, e.LowShelf.Q)
+	case e.HighShelf != nil:
+		return sound.HighShelf(e.HighShelf.Hz, e.HighShelf.GainDB, e.HighShelf.Q)
+	case e.EQ != nil:
+		bands := make([]sound.EQBand, len(e.EQ.Bands))
+		for i, b := range e.EQ.Bands {
+			bands[i] = sound.EQBand{Hz: b.Hz, GainDB: b.GainDB, Q: b.Q}
+		}
+		return sound.EQ(bands...)
+	case e.Compressor != nil:
+		return sound.Compressor(e.Compressor.ThresholdDB, e.Compressor.Ratio, e.Compressor.AttackMs, e.Compressor.ReleaseMs)
+	case e.Limiter != nil:
+		return sound.Limiter(e.Limiter.CeilingDB)
+	case e.Distortion != nil:
+		return sound.Distortion(distortionShapeByName[e.Distortion.Shape], e.Distortion.DriveDB, e.Distortion.Mix)
+	case e.Chorus != nil:
+		return sound.Chorus(e.Chorus.RateHz, e.Chorus.DepthMs, e.Chorus.Mix)
+	case e.Phaser != nil:
+		return sound.Phaser(e.Phaser.RateHz, e.Phaser.Mix, e.Phaser.Feedback)
+	case e.PitchShift != nil:
+		return sound.PitchShift(e.PitchShift.Semitones)
+	case e.Panner != nil:
+		return sound.Panner(e.Panner.Pan)
+	case e.StereoWidth != nil:
+		return sound.StereoWidth(e.StereoWidth.Width)
 	default:
 		return nil
 	}

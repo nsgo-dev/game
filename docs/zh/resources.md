@@ -140,7 +140,13 @@ font:
 
 ### busLayout
 
-`sound.Mixer` 使用的音频总线及每条总线上的效果链。每个效果条目必须且只能设置 `lowPass`、`highPass`（`cutoffHz`、`q`）、`delay`（`seconds`、`feedback`、`wet`）、`reverb`（`roomSize`、`damping`、`wet`）、`gain`（`factor`）或 `bitcrush`（`bits`、`downsample`）中的一个。
+`sound.Mixer` 使用的音频总线及每条总线上的效果链。每个效果条目必须且只能设置一个效果：
+
+- 滤波器：`lowPass`、`highPass`（`cutoffHz`、`q`），`bandPass`、`notch`（`hz`、`q`），`peakingEq`、`lowShelf`、`highShelf`（`hz`、`gainDb`、`q`），以及 `eq`（`bands`，每个频带含 `hz`、`gainDb` 和可选 `q`）。
+- 动态：`compressor`（`thresholdDb`、大于 1 的 `ratio`、`attackMs`、`releaseMs`）与 `limiter`（`ceilingDb`）。
+- 失真与摆位：`distortion`（`shape` 取 `clip`、`tanh` 或 `fold`，另有 `driveDb` 与 `mix`），`panner`（`pan` 从 -1 到 1），`stereoWidth`（`width` 从 0 到 4）。
+- 调制与移调：`chorus`（`rateHz`、`depthMs`、`mix`），`phaser`（`rateHz`、`mix`、最高 0.9 的 `feedback`），`pitchShift`（`semitones` 从 -48 到 48）。
+- 实用：`delay`（`seconds`、`feedback`、`wet`）、`reverb`（`roomSize`、`damping`、`wet`）、`gain`（`factor`）与 `bitcrush`（`bits`、`downsample`）。
 
 ```yaml
 type: busLayout

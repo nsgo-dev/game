@@ -519,6 +519,26 @@
       ],
       "additionalProperties": false
     },
+    "BandFilter": {
+      "description": "BandFilter is a band-pass or notch filter around Hz (sound.BandPass, sound.Notch).",
+      "type": "object",
+      "properties": {
+        "hz": {
+          "description": "Hz is the band center in hertz; it must be positive.",
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        "q": {
+          "description": "Q is the resonance; 0 is Butterworth.",
+          "type": "number",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "hz"
+      ],
+      "additionalProperties": false
+    },
     "Binding": {
       "description": "Binding is one physical input bound to an action.",
       "type": "object",
@@ -671,6 +691,62 @@
       ],
       "additionalProperties": false
     },
+    "Chorus": {
+      "description": "Chorus is a modulated-delay chorus (sound.Chorus).",
+      "type": "object",
+      "properties": {
+        "rateHz": {
+          "description": "RateHz is the sweep rate; it must be positive.",
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        "depthMs": {
+          "description": "DepthMs is the sweep depth around 20ms in milliseconds.",
+          "type": "number",
+          "minimum": 0
+        },
+        "mix": {
+          "description": "Mix is the dry/wet mix from 0 to 1.",
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        }
+      },
+      "required": [
+        "rateHz"
+      ],
+      "additionalProperties": false
+    },
+    "Compressor": {
+      "description": "Compressor is a feed-forward peak compressor (sound.Compressor).",
+      "type": "object",
+      "properties": {
+        "thresholdDb": {
+          "description": "ThresholdDB is the level above which it acts.",
+          "type": "number"
+        },
+        "ratio": {
+          "description": "Ratio is how much the level above the threshold is compressed; it must be above 1.",
+          "type": "number",
+          "exclusiveMinimum": 1
+        },
+        "attackMs": {
+          "description": "AttackMs and ReleaseMs are the envelope times in milliseconds; 0 reacts at once.",
+          "type": "number",
+          "minimum": 0
+        },
+        "releaseMs": {
+          "description": "AttackMs and ReleaseMs are the envelope times in milliseconds; 0 reacts at once.",
+          "type": "number",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "thresholdDb",
+        "ratio"
+      ],
+      "additionalProperties": false
+    },
     "ConcurrencyGroup": {
       "description": "ConcurrencyGroup defines a shared voice concurrency group under audio.concurrency.",
       "type": "object",
@@ -808,6 +884,78 @@
       ],
       "additionalProperties": false
     },
+    "Distortion": {
+      "description": "Distortion drives a signal and shapes it with a transfer curve (sound.Distortion).",
+      "type": "object",
+      "properties": {
+        "shape": {
+          "description": "Shape is clip, tanh or fold.",
+          "type": "string",
+          "enum": [
+            "clip",
+            "tanh",
+            "fold"
+          ]
+        },
+        "driveDb": {
+          "description": "DriveDB is how much the signal is driven before shaping, in dB.",
+          "type": "number"
+        },
+        "mix": {
+          "description": "Mix is the dry/wet mix from 0 to 1.",
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        }
+      },
+      "required": [
+        "shape"
+      ],
+      "additionalProperties": false
+    },
+    "EQ": {
+      "description": "EQ is the peaking bands sound.EQ applies in order.",
+      "type": "object",
+      "properties": {
+        "bands": {
+          "description": "Bands are the peaking bands, at least one.",
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/definitions/EQBand"
+          }
+        }
+      },
+      "required": [
+        "bands"
+      ],
+      "additionalProperties": false
+    },
+    "EQBand": {
+      "description": "EQBand is one peaking band of EQ.",
+      "type": "object",
+      "properties": {
+        "hz": {
+          "description": "Hz is the band center in hertz; it must be positive.",
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        "gainDb": {
+          "description": "GainDB is the boost or cut in dB.",
+          "type": "number"
+        },
+        "q": {
+          "description": "Q is the band's resonance; 0 is Butterworth.",
+          "type": "number",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "hz",
+        "gainDb"
+      ],
+      "additionalProperties": false
+    },
     "Editor": {
       "description": "Editor is the scene editor's settings for one project.",
       "type": "object",
@@ -871,6 +1019,118 @@
           "allOf": [
             {
               "$ref": "#/definitions/Bitcrush"
+            }
+          ]
+        },
+        "bandPass": {
+          "description": "BandPass keeps the band around its frequency.",
+          "allOf": [
+            {
+              "$ref": "#/definitions/BandFilter"
+            }
+          ]
+        },
+        "notch": {
+          "description": "Notch cuts the band around its frequency.",
+          "allOf": [
+            {
+              "$ref": "#/definitions/BandFilter"
+            }
+          ]
+        },
+        "peakingEq": {
+          "description": "PeakingEQ boosts or cuts one band by gain.",
+          "allOf": [
+            {
+              "$ref": "#/definitions/GainFilter"
+            }
+          ]
+        },
+        "lowShelf": {
+          "description": "LowShelf raises or lowers everything below its frequency.",
+          "allOf": [
+            {
+              "$ref": "#/definitions/GainFilter"
+            }
+          ]
+        },
+        "highShelf": {
+          "description": "HighShelf raises or lowers everything above its frequency.",
+          "allOf": [
+            {
+              "$ref": "#/definitions/GainFilter"
+            }
+          ]
+        },
+        "eq": {
+          "description": "EQ shapes several peaking bands in order.",
+          "allOf": [
+            {
+              "$ref": "#/definitions/EQ"
+            }
+          ]
+        },
+        "compressor": {
+          "description": "Compressor compresses levels above its threshold.",
+          "allOf": [
+            {
+              "$ref": "#/definitions/Compressor"
+            }
+          ]
+        },
+        "limiter": {
+          "description": "Limiter clips every sample to its ceiling.",
+          "allOf": [
+            {
+              "$ref": "#/definitions/Limiter"
+            }
+          ]
+        },
+        "distortion": {
+          "description": "Distortion shapes a driven signal.",
+          "allOf": [
+            {
+              "$ref": "#/definitions/Distortion"
+            }
+          ]
+        },
+        "chorus": {
+          "description": "Chorus adds a modulated delay copy.",
+          "allOf": [
+            {
+              "$ref": "#/definitions/Chorus"
+            }
+          ]
+        },
+        "phaser": {
+          "description": "Phaser sweeps all-pass stages with feedback.",
+          "allOf": [
+            {
+              "$ref": "#/definitions/Phaser"
+            }
+          ]
+        },
+        "pitchShift": {
+          "description": "PitchShift retunes by semitones without changing duration.",
+          "allOf": [
+            {
+              "$ref": "#/definitions/PitchShift"
+            }
+          ]
+        },
+        "panner": {
+          "description": "Panner moves a stereo signal between channels.",
+          "allOf": [
+            {
+              "$ref": "#/definitions/Panner"
+            }
+          ]
+        },
+        "stereoWidth": {
+          "description": "StereoWidth narrows or widens a stereo signal.",
+          "allOf": [
+            {
+              "$ref": "#/definitions/StereoWidth"
             }
           ]
         }
@@ -1027,6 +1287,31 @@
       ],
       "additionalProperties": false
     },
+    "GainFilter": {
+      "description": "GainFilter is a peaking or shelf filter around Hz with GainDB (sound.PeakingEQ, sound.LowShelf, sound.HighShelf).",
+      "type": "object",
+      "properties": {
+        "hz": {
+          "description": "Hz is the band center for a peaking filter, or the shelf corner; it must be positive.",
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        "gainDb": {
+          "description": "GainDB is the boost or cut in dB.",
+          "type": "number"
+        },
+        "q": {
+          "description": "Q is the resonance; 0 is Butterworth.",
+          "type": "number",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "hz",
+        "gainDb"
+      ],
+      "additionalProperties": false
+    },
     "GamepadAxis": {
       "description": "GamepadAxis is a named axis read from a connected game controller's analog stick, as input.Actions.BindGamepadAxis binds it.",
       "type": "object",
@@ -1134,6 +1419,20 @@
           "maximum": 4294967295
         }
       },
+      "additionalProperties": false
+    },
+    "Limiter": {
+      "description": "Limiter clips every sample to its ceiling (sound.Limiter).",
+      "type": "object",
+      "properties": {
+        "ceilingDb": {
+          "description": "CeilingDB is the loudest level a sample may reach.",
+          "type": "number"
+        }
+      },
+      "required": [
+        "ceilingDb"
+      ],
       "additionalProperties": false
     },
     "ManifestTarget": {
@@ -1437,6 +1736,49 @@
       ],
       "additionalProperties": false
     },
+    "Panner": {
+      "description": "Panner moves a stereo signal between the channels (sound.Panner).",
+      "type": "object",
+      "properties": {
+        "pan": {
+          "description": "Pan is -1 for the left channel, 0 for equal power and 1 for the right.",
+          "type": "number",
+          "minimum": -1,
+          "maximum": 1
+        }
+      },
+      "required": [
+        "pan"
+      ],
+      "additionalProperties": false
+    },
+    "Phaser": {
+      "description": "Phaser sweeps four all-pass stages (sound.Phaser).",
+      "type": "object",
+      "properties": {
+        "rateHz": {
+          "description": "RateHz is the sweep rate; it must be positive.",
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        "mix": {
+          "description": "Mix is the dry/wet mix from 0 to 1.",
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "feedback": {
+          "description": "Feedback feeds the wet output back, from 0 to 0.9.",
+          "type": "number",
+          "minimum": 0,
+          "maximum": 0.9
+        }
+      },
+      "required": [
+        "rateHz"
+      ],
+      "additionalProperties": false
+    },
     "Physics": {
       "description": "Physics holds the project's default 2D and 3D gravity, solver iterations, named collision layers, and LDtk IntGrid collision flag mappings shared by scenes.",
       "type": "object",
@@ -1503,6 +1845,22 @@
       },
       "required": [
         "name"
+      ],
+      "additionalProperties": false
+    },
+    "PitchShift": {
+      "description": "PitchShift retunes a signal by Semitones without changing its duration (sound.PitchShift).",
+      "type": "object",
+      "properties": {
+        "semitones": {
+          "description": "Semitones is the shift from -48 to 48.",
+          "type": "number",
+          "minimum": -48,
+          "maximum": 48
+        }
+      },
+      "required": [
+        "semitones"
       ],
       "additionalProperties": false
     },
@@ -1706,6 +2064,22 @@
           "maximum": 9223372036854776000
         }
       },
+      "additionalProperties": false
+    },
+    "StereoWidth": {
+      "description": "StereoWidth narrows or widens a stereo signal (sound.StereoWidth).",
+      "type": "object",
+      "properties": {
+        "width": {
+          "description": "Width is 0 for mono, 1 unchanged and wider above 1.",
+          "type": "number",
+          "minimum": 0,
+          "maximum": 4
+        }
+      },
+      "required": [
+        "width"
+      ],
       "additionalProperties": false
     },
     "TextureTarget": {

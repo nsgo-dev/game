@@ -39,6 +39,133 @@ type BusEffect struct {
 	Gain *GainEffect `yaml:"gain,omitempty"`
 	// Bitcrush lowers bit depth and sample rate (sound.Bitcrush).
 	Bitcrush *BitcrushEffect `yaml:"bitcrush,omitempty"`
+	// BandPass keeps the band around its frequency (sound.BandPass).
+	BandPass *BandFilterEffect `yaml:"bandPass,omitempty"`
+	// Notch cuts the band around its frequency (sound.Notch).
+	Notch *BandFilterEffect `yaml:"notch,omitempty"`
+	// PeakingEQ boosts or cuts one band by gain (sound.PeakingEQ).
+	PeakingEQ *GainFilterEffect `yaml:"peakingEq,omitempty"`
+	// LowShelf raises or lowers everything below its frequency (sound.LowShelf).
+	LowShelf *GainFilterEffect `yaml:"lowShelf,omitempty"`
+	// HighShelf raises or lowers everything above its frequency (sound.HighShelf).
+	HighShelf *GainFilterEffect `yaml:"highShelf,omitempty"`
+	// EQ shapes several peaking bands in order (sound.EQ).
+	EQ *EQEffect `yaml:"eq,omitempty"`
+	// Compressor compresses levels above its threshold (sound.Compressor).
+	Compressor *CompressorEffect `yaml:"compressor,omitempty"`
+	// Limiter clips every sample to its ceiling (sound.Limiter).
+	Limiter *LimiterEffect `yaml:"limiter,omitempty"`
+	// Distortion shapes a driven signal (sound.Distortion).
+	Distortion *DistortionEffect `yaml:"distortion,omitempty"`
+	// Chorus adds a modulated delay copy (sound.Chorus).
+	Chorus *ChorusEffect `yaml:"chorus,omitempty"`
+	// Phaser sweeps all-pass stages with feedback (sound.Phaser).
+	Phaser *PhaserEffect `yaml:"phaser,omitempty"`
+	// PitchShift retunes by semitones without changing duration (sound.PitchShift).
+	PitchShift *PitchShiftEffect `yaml:"pitchShift,omitempty"`
+	// Panner moves a stereo signal between channels (sound.Panner).
+	Panner *PannerEffect `yaml:"panner,omitempty"`
+	// StereoWidth narrows or widens a stereo signal (sound.StereoWidth).
+	StereoWidth *StereoWidthEffect `yaml:"stereoWidth,omitempty"`
+}
+
+// BandFilterEffect is a band-pass or notch filter around Hz.
+type BandFilterEffect struct {
+	// Hz is the band center in hertz; it must be positive.
+	Hz float64 `yaml:"hz"`
+	// Q is the filter's resonance; 0 is Butterworth (1/sqrt(2)).
+	Q float64 `yaml:"q,omitempty"`
+}
+
+// GainFilterEffect is a peaking or shelf filter around Hz with GainDB.
+type GainFilterEffect struct {
+	// Hz is the band center in hertz for a peaking filter, or the shelf corner; it must be positive.
+	Hz float64 `yaml:"hz"`
+	// GainDB is the boost or cut in dB.
+	GainDB float64 `yaml:"gainDb"`
+	// Q is the filter's resonance; 0 is Butterworth (1/sqrt(2)).
+	Q float64 `yaml:"q,omitempty"`
+}
+
+// EQEffect is the peaking bands EQ applies in order.
+type EQEffect struct {
+	// Bands are the peaking bands, each with a center frequency, a gain and an optional resonance.
+	Bands []EQBandEffect `yaml:"bands"`
+}
+
+// EQBandEffect is one peaking band of EQ.
+type EQBandEffect struct {
+	// Hz is the band center in hertz; it must be positive.
+	Hz float64 `yaml:"hz"`
+	// GainDB is the boost or cut in dB.
+	GainDB float64 `yaml:"gainDb"`
+	// Q is the band's resonance; 0 is Butterworth (1/sqrt(2)).
+	Q float64 `yaml:"q,omitempty"`
+}
+
+// CompressorEffect is a feed-forward peak compressor.
+type CompressorEffect struct {
+	// ThresholdDB is the level above which the compressor acts.
+	ThresholdDB float64 `yaml:"thresholdDb"`
+	// Ratio is how much the level above the threshold is compressed; it must be above 1.
+	Ratio float64 `yaml:"ratio"`
+	// AttackMs and ReleaseMs are the envelope times in milliseconds; 0 reacts at once.
+	AttackMs  float64 `yaml:"attackMs,omitempty"`
+	ReleaseMs float64 `yaml:"releaseMs,omitempty"`
+}
+
+// LimiterEffect clips every sample to its ceiling.
+type LimiterEffect struct {
+	// CeilingDB is the loudest level a sample may reach.
+	CeilingDB float64 `yaml:"ceilingDb"`
+}
+
+// DistortionEffect drives a signal and shapes it with a transfer curve.
+type DistortionEffect struct {
+	// Shape is clip, tanh or fold.
+	Shape string `yaml:"shape"`
+	// DriveDB is how much the signal is driven before shaping, in dB.
+	DriveDB float64 `yaml:"driveDb,omitempty"`
+	// Mix is the dry/wet mix from 0 to 1.
+	Mix float64 `yaml:"mix,omitempty"`
+}
+
+// ChorusEffect is a modulated-delay chorus.
+type ChorusEffect struct {
+	// RateHz is the sweep rate; it must be positive.
+	RateHz float64 `yaml:"rateHz"`
+	// DepthMs is the sweep depth around 20ms in milliseconds.
+	DepthMs float64 `yaml:"depthMs,omitempty"`
+	// Mix is the dry/wet mix from 0 to 1.
+	Mix float64 `yaml:"mix,omitempty"`
+}
+
+// PhaserEffect sweeps four all-pass stages.
+type PhaserEffect struct {
+	// RateHz is the sweep rate; it must be positive.
+	RateHz float64 `yaml:"rateHz"`
+	// Mix is the dry/wet mix from 0 to 1.
+	Mix float64 `yaml:"mix,omitempty"`
+	// Feedback feeds the wet output back, from 0 to 0.9.
+	Feedback float64 `yaml:"feedback,omitempty"`
+}
+
+// PitchShiftEffect retunes a signal by Semitones without changing its duration.
+type PitchShiftEffect struct {
+	// Semitones is the shift from -48 to 48.
+	Semitones float64 `yaml:"semitones"`
+}
+
+// PannerEffect moves a stereo signal between the channels.
+type PannerEffect struct {
+	// Pan is -1 for the left channel, 0 for equal power and 1 for the right.
+	Pan float64 `yaml:"pan"`
+}
+
+// StereoWidthEffect narrows or widens a stereo signal.
+type StereoWidthEffect struct {
+	// Width is 0 for mono, 1 unchanged and wider above 1.
+	Width float64 `yaml:"width"`
 }
 
 // FilterEffect is a low-pass or high-pass biquad filter.
@@ -118,13 +245,16 @@ func finite64(v float64) bool { return v == v && v-v == 0 }
 
 func (e *BusEffect) validateAt(ePath, busName string, idx int) error {
 	set := 0
-	for _, p := range []bool{e.LowPass != nil, e.HighPass != nil, e.Delay != nil, e.Reverb != nil, e.Gain != nil, e.Bitcrush != nil} {
+	for _, p := range []bool{e.LowPass != nil, e.HighPass != nil, e.Delay != nil, e.Reverb != nil, e.Gain != nil, e.Bitcrush != nil,
+		e.BandPass != nil, e.Notch != nil, e.PeakingEQ != nil, e.LowShelf != nil, e.HighShelf != nil, e.EQ != nil,
+		e.Compressor != nil, e.Limiter != nil, e.Distortion != nil, e.Chorus != nil, e.Phaser != nil, e.PitchShift != nil,
+		e.Panner != nil, e.StereoWidth != nil} {
 		if p {
 			set++
 		}
 	}
 	if set != 1 {
-		return loaderr.Errorf(ePath, "set exactly one of lowPass, highPass, delay, reverb, gain, or bitcrush on each effect", "resource: bus %q effect %d: exactly one of lowPass, highPass, delay, reverb, gain or bitcrush must be set, got %d", busName, idx, set)
+		return loaderr.Errorf(ePath, "set exactly one effect on each entry: lowPass, highPass, delay, reverb, gain, bitcrush, bandPass, notch, peakingEq, lowShelf, highShelf, eq, compressor, limiter, distortion, chorus, phaser, pitchShift, panner or stereoWidth", "resource: bus %q effect %d: exactly one effect must be set, got %d", busName, idx, set)
 	}
 	switch {
 	case e.LowPass != nil:
@@ -164,6 +294,112 @@ func (e *BusEffect) validateAt(ePath, busName string, idx int) error {
 		if e.Bitcrush.Downsample < 0 {
 			return loaderr.Errorf(ePath+".bitcrush.downsample", "set bitcrush.downsample to 0 or a positive integer", "resource: bus %q effect %d: bitcrush downsample %d must not be negative", busName, idx, e.Bitcrush.Downsample)
 		}
+	case e.BandPass != nil:
+		return e.BandPass.validateAt(ePath+".bandPass", "bandPass", busName, idx)
+	case e.Notch != nil:
+		return e.Notch.validateAt(ePath+".notch", "notch", busName, idx)
+	case e.PeakingEQ != nil:
+		return e.PeakingEQ.validateAt(ePath+".peakingEq", "peakingEq", busName, idx)
+	case e.LowShelf != nil:
+		return e.LowShelf.validateAt(ePath+".lowShelf", "lowShelf", busName, idx)
+	case e.HighShelf != nil:
+		return e.HighShelf.validateAt(ePath+".highShelf", "highShelf", busName, idx)
+	case e.EQ != nil:
+		if len(e.EQ.Bands) == 0 {
+			return loaderr.Errorf(ePath+".eq.bands", "list at least one peaking band under eq.bands", "resource: bus %q effect %d: eq has no bands", busName, idx)
+		}
+		for b := range e.EQ.Bands {
+			if err := e.EQ.Bands[b].validateAt(fmt.Sprintf("%s.eq.bands[%d]", ePath, b), busName, idx); err != nil {
+				return err
+			}
+		}
+	case e.Compressor != nil:
+		c := e.Compressor
+		switch {
+		case !finite64(c.ThresholdDB):
+			return loaderr.Errorf(ePath+".compressor.thresholdDb", "set compressor.thresholdDb to a finite level in dBFS", "resource: bus %q effect %d: compressor thresholdDb must be finite", busName, idx)
+		case !finite64(c.Ratio) || c.Ratio <= 1:
+			return loaderr.Errorf(ePath+".compressor.ratio", "set compressor.ratio above 1", "resource: bus %q effect %d: compressor ratio %v must be above 1", busName, idx, c.Ratio)
+		case !finite64(c.AttackMs) || c.AttackMs < 0 || !finite64(c.ReleaseMs) || c.ReleaseMs < 0:
+			return loaderr.Errorf(ePath+".compressor.attackMs", "set compressor.attackMs and releaseMs to finite non-negative milliseconds", "resource: bus %q effect %d: compressor attack and release must be finite and non-negative", busName, idx)
+		}
+	case e.Limiter != nil:
+		if !finite64(e.Limiter.CeilingDB) {
+			return loaderr.Errorf(ePath+".limiter.ceilingDb", "set limiter.ceilingDb to a finite level in dBFS", "resource: bus %q effect %d: limiter ceilingDb must be finite", busName, idx)
+		}
+	case e.Distortion != nil:
+		d := e.Distortion
+		if _, ok := distortionShapes[d.Shape]; !ok {
+			return loaderr.Errorf(ePath+".distortion.shape", "set distortion.shape to clip, tanh or fold", "resource: bus %q effect %d: unknown distortion shape %q", busName, idx, d.Shape)
+		}
+		if !finite64(d.DriveDB) || !unit64(d.Mix) {
+			return loaderr.Errorf(ePath+".distortion", "set distortion.driveDb finite and mix in [0, 1]", "resource: bus %q effect %d: distortion driveDb must be finite and mix in [0, 1]", busName, idx)
+		}
+	case e.Chorus != nil:
+		c := e.Chorus
+		if !finite64(c.RateHz) || c.RateHz <= 0 || !finite64(c.DepthMs) || c.DepthMs < 0 || !unit64(c.Mix) {
+			return loaderr.Errorf(ePath+".chorus", "set chorus.rateHz above 0, depthMs 0 or more and mix in [0, 1]", "resource: bus %q effect %d: chorus rateHz must be positive, depthMs non-negative and mix in [0, 1]", busName, idx)
+		}
+	case e.Phaser != nil:
+		p := e.Phaser
+		if !finite64(p.RateHz) || p.RateHz <= 0 || !unit64(p.Mix) || !finite64(p.Feedback) || p.Feedback < 0 || p.Feedback > 0.9 {
+			return loaderr.Errorf(ePath+".phaser", "set phaser.rateHz above 0, mix in [0, 1] and feedback in [0, 0.9]", "resource: bus %q effect %d: phaser rateHz must be positive, mix in [0, 1] and feedback in [0, 0.9]", busName, idx)
+		}
+	case e.PitchShift != nil:
+		if !finite64(e.PitchShift.Semitones) || e.PitchShift.Semitones < -48 || e.PitchShift.Semitones > 48 {
+			return loaderr.Errorf(ePath+".pitchShift.semitones", "set pitchShift.semitones from -48 to 48", "resource: bus %q effect %d: pitchShift semitones %v must be in [-48, 48]", busName, idx, e.PitchShift.Semitones)
+		}
+	case e.Panner != nil:
+		if !finite64(e.Panner.Pan) || e.Panner.Pan < -1 || e.Panner.Pan > 1 {
+			return loaderr.Errorf(ePath+".panner.pan", "set panner.pan from -1 to 1", "resource: bus %q effect %d: panner pan %v must be in [-1, 1]", busName, idx, e.Panner.Pan)
+		}
+	case e.StereoWidth != nil:
+		if !finite64(e.StereoWidth.Width) || e.StereoWidth.Width < 0 || e.StereoWidth.Width > 4 {
+			return loaderr.Errorf(ePath+".stereoWidth.width", "set stereoWidth.width from 0 to 4", "resource: bus %q effect %d: stereoWidth width %v must be in [0, 4]", busName, idx, e.StereoWidth.Width)
+		}
+	}
+	return nil
+}
+
+// distortionShapes maps the distortion shapes a layout may name onto sound's.
+var distortionShapes = map[string]sound.DistortionShape{
+	"clip": sound.DistortionClip,
+	"tanh": sound.DistortionTanh,
+	"fold": sound.DistortionFold,
+}
+
+func (f *BandFilterEffect) validateAt(fPath, name, busName string, idx int) error {
+	if !finite64(f.Hz) || f.Hz <= 0 {
+		return loaderr.Errorf(fPath+".hz", fmt.Sprintf("set %s.hz to a finite positive frequency in Hz", name), "resource: bus %q effect %d: %s hz %v must be finite and positive", busName, idx, name, f.Hz)
+	}
+	if !finite64(f.Q) || f.Q < 0 {
+		return loaderr.Errorf(fPath+".q", fmt.Sprintf("set %s.q to a finite non-negative resonance value", name), "resource: bus %q effect %d: %s q %v must be finite and non-negative", busName, idx, name, f.Q)
+	}
+	return nil
+}
+
+func (f *GainFilterEffect) validateAt(fPath, name, busName string, idx int) error {
+	if !finite64(f.Hz) || f.Hz <= 0 {
+		return loaderr.Errorf(fPath+".hz", fmt.Sprintf("set %s.hz to a finite positive frequency in Hz", name), "resource: bus %q effect %d: %s hz %v must be finite and positive", busName, idx, name, f.Hz)
+	}
+	if !finite64(f.GainDB) {
+		return loaderr.Errorf(fPath+".gainDb", fmt.Sprintf("set %s.gainDb to a finite boost or cut in dB", name), "resource: bus %q effect %d: %s gainDb must be finite", busName, idx, name)
+	}
+	if !finite64(f.Q) || f.Q < 0 {
+		return loaderr.Errorf(fPath+".q", fmt.Sprintf("set %s.q to a finite non-negative resonance value", name), "resource: bus %q effect %d: %s q %v must be finite and non-negative", busName, idx, name, f.Q)
+	}
+	return nil
+}
+
+func (b *EQBandEffect) validateAt(fPath, busName string, idx int) error {
+	if !finite64(b.Hz) || b.Hz <= 0 {
+		return loaderr.Errorf(fPath+".hz", "set eq.bands[].hz to a finite positive frequency in Hz", "resource: bus %q effect %d: eq band hz %v must be finite and positive", busName, idx, b.Hz)
+	}
+	if !finite64(b.GainDB) {
+		return loaderr.Errorf(fPath+".gainDb", "set eq.bands[].gainDb to a finite boost or cut in dB", "resource: bus %q effect %d: eq band gainDb must be finite", busName, idx)
+	}
+	if !finite64(b.Q) || b.Q < 0 {
+		return loaderr.Errorf(fPath+".q", "set eq.bands[].q to a finite non-negative resonance value", "resource: bus %q effect %d: eq band q %v must be finite and non-negative", busName, idx, b.Q)
 	}
 	return nil
 }
@@ -195,6 +431,38 @@ func (e *BusEffect) Effect() sound.BusEffect {
 		return sound.Gain(e.Gain.Factor)
 	case e.Bitcrush != nil:
 		return sound.Bitcrush(e.Bitcrush.Bits, e.Bitcrush.Downsample)
+	case e.BandPass != nil:
+		return sound.BandPass(e.BandPass.Hz, e.BandPass.Q)
+	case e.Notch != nil:
+		return sound.Notch(e.Notch.Hz, e.Notch.Q)
+	case e.PeakingEQ != nil:
+		return sound.PeakingEQ(e.PeakingEQ.Hz, e.PeakingEQ.GainDB, e.PeakingEQ.Q)
+	case e.LowShelf != nil:
+		return sound.LowShelf(e.LowShelf.Hz, e.LowShelf.GainDB, e.LowShelf.Q)
+	case e.HighShelf != nil:
+		return sound.HighShelf(e.HighShelf.Hz, e.HighShelf.GainDB, e.HighShelf.Q)
+	case e.EQ != nil:
+		bands := make([]sound.EQBand, len(e.EQ.Bands))
+		for i, b := range e.EQ.Bands {
+			bands[i] = sound.EQBand{Hz: b.Hz, GainDB: b.GainDB, Q: b.Q}
+		}
+		return sound.EQ(bands...)
+	case e.Compressor != nil:
+		return sound.Compressor(e.Compressor.ThresholdDB, e.Compressor.Ratio, e.Compressor.AttackMs, e.Compressor.ReleaseMs)
+	case e.Limiter != nil:
+		return sound.Limiter(e.Limiter.CeilingDB)
+	case e.Distortion != nil:
+		return sound.Distortion(distortionShapes[e.Distortion.Shape], e.Distortion.DriveDB, e.Distortion.Mix)
+	case e.Chorus != nil:
+		return sound.Chorus(e.Chorus.RateHz, e.Chorus.DepthMs, e.Chorus.Mix)
+	case e.Phaser != nil:
+		return sound.Phaser(e.Phaser.RateHz, e.Phaser.Mix, e.Phaser.Feedback)
+	case e.PitchShift != nil:
+		return sound.PitchShift(e.PitchShift.Semitones)
+	case e.Panner != nil:
+		return sound.Panner(e.Panner.Pan)
+	case e.StereoWidth != nil:
+		return sound.StereoWidth(e.StereoWidth.Width)
 	}
 	return nil
 }
