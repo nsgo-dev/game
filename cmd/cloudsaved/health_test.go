@@ -1,0 +1,179 @@
+//go:build !js && !wasip1
+
+package main
+
+import (
+	"bufio"
+	"context"
+	"encoding/json"
+	"io"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/nsgo-dev/game/pkg/online/accounts/authtoken"
+	"github.com/nsgo-dev/game/pkg/online/cloudsave"
+)
+
+// serving is a running serve: the player listener's address and the metrics listener's, empty when it has none.
+type serving struct {
+	addr, metrics string
+}
+
+// startServe runs serve with args until the test ends and returns the addresses it logs.
+func startServe(t *testing.T, args []string) serving {
+	t.Helper()
+	ctx, cancel := context.WithCancel(context.Background())
+	pr, pw := io.Pipe()
+	done := make(chan struct{})
+	var runErr error
+	go func() {
+		runErr = run(ctx, args, pw, nil)
+		_ = pw.Close()
+		close(done)
+	}()
+	t.Cleanup(func() {
+		cancel()
+		go func() { _, _ = io.Copy(io.Discard, pr) }()
+		<-done
+		if runErr != nil {
+			t.Errorf("serve after shutdown = %v", runErr)
+		}
+	})
+	var s serving
+	sc := bufio.NewScanner(pr)
+	for s.addr == "" && sc.Scan() {
+		var line struct{ Msg, Addr string }
+		if err := json.Unmarshal(sc.Bytes(), &line); err != nil {
+			t.Fatalf("log line %q: %v", sc.Text(), err)
+		}
+		switch line.Msg {
+		case "cloudsaved: serving metrics":
+			s.metrics = line.Addr
+		case "cloudsaved: serving":
+			s.addr = line.Addr
+		}
+	}
+	if s.addr == "" {
+		<-done
+		t.Fatalf("serve stopped before it served: %v", runErr)
+	}
+	go func() { _, _ = io.Copy(io.Discard, pr) }()
+	return s
+}
+
+func call(t *testing.T, method, url, token, body string) (int, string) {
+	t.Helper()
+	req, err := http.NewRequest(method, url, strings.NewReader(body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if token != "" {
+		req.Header.Set("Authorization", "Bearer "+token)
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	data, err := io.ReadAll(resp.Body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return resp.StatusCode, string(data)
+}
+
+// setUp writes a configuration, with extra appended, and a key set, and returns serve's arguments on a new SQLite database and a player's token.
+func setUp(t *testing.T, extra string) ([]string, string) {
+	t.Helper()
+	dir := t.TempDir()
+	cfgPath, ksPath := filepath.Join(dir, "cloudsave.yaml"), filepath.Join(dir, "keys.yaml")
+	if err := run(context.Background(), []string{"init", "-config", cfgPath}, io.Discard, nil); err != nil {
+		t.Fatal(err)
+	}
+	f, err := os.OpenFile(cfgPath, os.O_APPEND|os.O_WRONLY, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.WriteString(extra); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.Close(); err != nil {
+		t.Fatal(err)
+	}
+	key, err := authtoken.GenerateKey(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	signer, err := authtoken.NewSigner(key, "https://accounts.example.com", "game", time.Minute)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ks, err := signer.KeySet().Marshal()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(ksPath, ks, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	tok, _, err := signer.IssueFor("acct", cloudsave.DefaultAudience)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return []string{"serve", "-config", cfgPath, "-keyset", ksPath, "-sqlite", filepath.Join(dir, "saves.db"), "-addr", "127.0.0.1:0"}, tok
+}
+
+func TestServeExportsHealthAndMetrics(t *testing.T) {
+	args, tok := setUp(t, "metrics: 127.0.0.1:0\n")
+	s := startServe(t, args)
+	if s.metrics == "" {
+		t.Fatal("serve logged no metrics listener")
+	}
+	for slot, data := range map[string]string{"main": "hello", "backup": "abc"} {
+		if code, body := call(t, http.MethodPut, "http://"+s.addr+"/v1/saves/"+slot, tok, data); code != http.StatusOK {
+			t.Fatalf("PUT %s = %d %s", slot, code, body)
+		}
+	}
+	if code, _ := call(t, http.MethodGet, "http://"+s.addr+"/v1/saves/missing", tok, ""); code != http.StatusNotFound {
+		t.Fatalf("GET a missing slot = %d", code)
+	}
+	for _, p := range []string{"/healthz", "/readyz"} {
+		if code, body := call(t, http.MethodGet, "http://"+s.metrics+p, "", ""); code != http.StatusOK {
+			t.Errorf("GET %s = %d %s", p, code, body)
+		}
+	}
+	code, body := call(t, http.MethodGet, "http://"+s.metrics+"/metrics", "", "")
+	if code != http.StatusOK {
+		t.Fatalf("GET /metrics = %d", code)
+	}
+	for _, line := range []string{
+		`nsgo_http_requests_total{route="PUT /v1/saves/{slot}",code="200"} 2`,
+		`nsgo_http_requests_total{route="GET /v1/saves/{slot}",code="404"} 1`,
+		`nsgo_http_request_duration_seconds_count{route="PUT /v1/saves/{slot}"} 2`,
+		`nsgo_cloudsave_slots 2`,
+		`nsgo_cloudsave_stored_bytes 8`,
+	} {
+		if !strings.Contains(body, line+"\n") {
+			t.Errorf("/metrics is missing %q:\n%s", line, body)
+		}
+	}
+	if code, _ := call(t, http.MethodGet, "http://"+s.addr+"/metrics", "", ""); code != http.StatusNotFound {
+		t.Errorf("GET /metrics on the player listener = %d", code)
+	}
+}
+
+func TestServeWithoutMetricsServesNoProbes(t *testing.T) {
+	args, _ := setUp(t, "")
+	s := startServe(t, args)
+	if s.metrics != "" {
+		t.Fatalf("serve started a metrics listener at %s without metrics in the configuration", s.metrics)
+	}
+	for _, p := range []string{"/healthz", "/readyz", "/metrics"} {
+		if code, _ := call(t, http.MethodGet, "http://"+s.addr+p, "", ""); code != http.StatusNotFound {
+			t.Errorf("GET %s on the player listener = %d", p, code)
+		}
+	}
+}

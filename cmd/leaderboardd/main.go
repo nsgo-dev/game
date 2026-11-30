@@ -6,7 +6,7 @@
 //	leaderboardd genkey -key server.pem
 //	leaderboardd serve  -config leaderboards.yaml -keyset keys.yaml -data scores -addr :8081
 //
-// init writes a configuration with one all-time high-score board to edit. genkey writes a new game server signing key for score proofs and prints the serverKeys entry to add to the configuration; the game server reads the key with authtoken.ParsePrivateKey and signs with selfhost.NewProofSigner. serve runs the service until SIGINT or SIGTERM, verifying player tokens with the account service's key set file (accountsd genkey writes it). It accepts only tokens for the configuration's audience ("leaderboard" by default), which devices get from the account service's refresh, and refuses to start when that audience is the key set's, which names the game's servers.
+// init writes a configuration with one all-time high-score board to edit. genkey writes a new game server signing key for score proofs and prints the serverKeys entry to add to the configuration; the game server reads the key with authtoken.ParsePrivateKey and signs with selfhost.NewProofSigner. serve runs the service until SIGINT or SIGTERM, verifying player tokens with the account service's key set file (accountsd genkey writes it). It accepts only tokens for the configuration's audience ("leaderboard" by default), which devices get from the account service's refresh, and refuses to start when that audience is the key set's, which names the game's servers. With metrics set in the configuration, serve also answers GET /healthz, GET /readyz (200 while the database answers a ping, or while the -data directory is there, else 503) and GET /metrics (Prometheus text: requests by route and status with latency, entries per board) on that address, a listener of its own.
 // Package leaderboardd is experimental: its command-line interface may change in a minor release. See the API stability policy.
 
 package main
@@ -19,6 +19,7 @@ import (
 	"io"
 	"io/fs"
 	"log/slog"
+	"net"
 	"net/http"
 	"os"
 	"os/signal"
@@ -29,6 +30,7 @@ import (
 	"github.com/nsgo-dev/game/pkg/online/leaderboard/selfhost"
 	"github.com/nsgo-dev/game/pkg/online/leaderboard/selfhost/pgstore"
 	"github.com/nsgo-dev/game/pkg/online/leaderboard/selfhost/sqlitestore"
+	"github.com/nsgo-dev/game/pkg/online/servicehealth"
 )
 
 func main() {
@@ -200,6 +202,7 @@ func runServe(ctx context.Context, args []string, stderr io.Writer) error {
 	}
 	var svc *selfhost.Service
 	var store io.Closer
+	var ready func(context.Context) error
 	var err error
 	switch {
 	case *dataDir != "":
@@ -207,14 +210,21 @@ func runServe(ctx context.Context, args []string, stderr io.Writer) error {
 			f, e := selfhost.OpenFileStore(*dataDir, selfhost.FileStoreOptions{Sync: *syncWrites})
 			return f, f, e
 		}, log)
+		ready = dirReady(*dataDir)
 	case *sqlitePath != "":
 		svc, store, err = serviceWithStore(ctx, *configPath, *keySetPath, func(cfg selfhost.Config) (selfhost.Store, io.Closer, error) {
 			s, e := sqlitestore.Open(ctx, *sqlitePath)
+			if e == nil {
+				ready = s.DB().PingContext
+			}
 			return s, s, e
 		}, log)
 	default:
 		svc, store, err = serviceWithStore(ctx, *configPath, *keySetPath, func(cfg selfhost.Config) (selfhost.Store, io.Closer, error) {
 			s, e := pgstore.Open(ctx, *postgresDSN)
+			if e == nil {
+				ready = s.DB().PingContext
+			}
 			return s, s, e
 		}, log)
 	}
@@ -222,19 +232,34 @@ func runServe(ctx context.Context, args []string, stderr io.Writer) error {
 		return err
 	}
 	defer func() { _ = store.Close() }()
+	cfg := svc.Config()
+	requests := new(servicehealth.Requests)
+	errorLog := slog.NewLogLogger(log.Handler(), slog.LevelWarn)
 	srv := &http.Server{
-		Addr:              *addr,
-		Handler:           svc.Handler(),
+		Handler:           requests.Wrap(svc.Handler()),
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       10 * time.Second,
 		WriteTimeout:      30 * time.Second,
 		IdleTimeout:       60 * time.Second,
 		MaxHeaderBytes:    16 << 10,
-		ErrorLog:          slog.NewLogLogger(log.Handler(), slog.LevelWarn),
+		ErrorLog:          errorLog,
 	}
-	errc := make(chan error, 1)
-	go func() { errc <- srv.ListenAndServe() }()
-	log.Info("leaderboardd: serving", "addr", *addr, "boards", len(svc.Config().Boards))
+	ln, err := new(net.ListenConfig).Listen(ctx, "tcp", *addr)
+	if err != nil {
+		return err
+	}
+	errc := make(chan error, 2)
+	var metrics *servicehealth.Server
+	if cfg.Metrics != "" {
+		if metrics, err = servicehealth.Listen(ctx, cfg.Metrics, newHealth(svc, ready, requests, log), errorLog); err != nil {
+			_ = ln.Close()
+			return fmt.Errorf("metrics: %w", err)
+		}
+		go func() { errc <- metrics.Serve() }()
+		log.Info("leaderboardd: serving metrics", "addr", metrics.Addr())
+	}
+	go func() { errc <- srv.Serve(ln) }()
+	log.Info("leaderboardd: serving", "addr", ln.Addr().String(), "boards", len(cfg.Boards))
 	select {
 	case err := <-errc:
 		return err
@@ -242,6 +267,9 @@ func runServe(ctx context.Context, args []string, stderr io.Writer) error {
 	}
 	shutdown, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
+	if metrics != nil {
+		_ = metrics.Shutdown(shutdown)
+	}
 	return srv.Shutdown(shutdown)
 }
 

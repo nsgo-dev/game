@@ -6,7 +6,7 @@
 //	cloudsaved serve -config cloudsave.yaml -keyset keys.yaml -sqlite saves.db -addr :8081
 //	CLOUDSAVE_POSTGRES_DSN=postgres://... cloudsaved serve -config cloudsave.yaml -keyset keys.yaml -postgres
 //
-// init writes a configuration with the default settings. serve runs the service until SIGINT or SIGTERM. It verifies players' tokens with the key set file of the account service (the one accountsd genkey keeps), which it reads once at start, so restart it after adding a key to that file. It accepts only tokens for the configuration's audience ("cloudsave" by default), which devices get from the account service's refresh, and refuses to start when that audience is the key set's, which names the game's servers.
+// init writes a configuration with the default settings. serve runs the service until SIGINT or SIGTERM. It verifies players' tokens with the key set file of the account service (the one accountsd genkey keeps), which it reads once at start, so restart it after adding a key to that file. It accepts only tokens for the configuration's audience ("cloudsave" by default), which devices get from the account service's refresh, and refuses to start when that audience is the key set's, which names the game's servers. With metrics set in the configuration, serve also answers GET /healthz, GET /readyz (200 while the database answers a ping, else 503) and GET /metrics (Prometheus text: requests by route and status with latency, live slots and stored bytes) on that address, a listener of its own.
 //
 // Put the server behind TLS and a rate limiter, as for accountsd.
 // Package cloudsaved is experimental: its command-line interface may change in a minor release. See the API stability policy.
@@ -33,6 +33,7 @@ import (
 	"github.com/nsgo-dev/game/pkg/online/cloudsave/pgstore"
 	"github.com/nsgo-dev/game/pkg/online/cloudsave/sqlitestore"
 	"github.com/nsgo-dev/game/pkg/online/cloudsave/sqlstore"
+	"github.com/nsgo-dev/game/pkg/online/servicehealth"
 )
 
 // dsnEnv is the environment variable serve -postgres reads the database URL from, so the password stays off the command line.
@@ -139,21 +140,32 @@ func runServe(ctx context.Context, args []string, stderr io.Writer, ready func(s
 	if err != nil {
 		return err
 	}
+	requests := new(servicehealth.Requests)
+	errorLog := slog.NewLogLogger(log.Handler(), slog.LevelWarn)
 	srv := &http.Server{
-		Handler:           svc.Handler(),
+		Handler:           requests.Wrap(svc.Handler()),
 		ReadHeaderTimeout: 5 * time.Second,
 		// A slot of up to 64 MiB has to arrive in time on a slow mobile link.
 		ReadTimeout:    2 * time.Minute,
 		WriteTimeout:   2 * time.Minute,
 		IdleTimeout:    60 * time.Second,
 		MaxHeaderBytes: 16 << 10,
-		ErrorLog:       slog.NewLogLogger(log.Handler(), slog.LevelWarn),
+		ErrorLog:       errorLog,
 	}
 	ln, err := new(net.ListenConfig).Listen(ctx, "tcp", *addr)
 	if err != nil {
 		return err
 	}
-	errc := make(chan error, 1)
+	errc := make(chan error, 2)
+	var metrics *servicehealth.Server
+	if cfg.Metrics != "" {
+		if metrics, err = servicehealth.Listen(ctx, cfg.Metrics, newHealth(store, requests, log), errorLog); err != nil {
+			_ = ln.Close()
+			return fmt.Errorf("metrics: %w", err)
+		}
+		go func() { errc <- metrics.Serve() }()
+		log.Info("cloudsaved: serving metrics", "addr", metrics.Addr())
+	}
 	go func() { errc <- srv.Serve(ln) }()
 	log.Info("cloudsaved: serving", "addr", ln.Addr().String(), "maxSlotBytes", cfg.MaxSlotBytes, "maxSlots", cfg.MaxSlots, "keepVersions", cfg.KeepVersions)
 	if ready != nil {
@@ -166,6 +178,9 @@ func runServe(ctx context.Context, args []string, stderr io.Writer, ready func(s
 	}
 	shutdown, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
+	if metrics != nil {
+		_ = metrics.Shutdown(shutdown)
+	}
 	return srv.Shutdown(shutdown)
 }
 

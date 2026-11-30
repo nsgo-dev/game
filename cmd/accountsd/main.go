@@ -7,7 +7,7 @@
 //	accountsd serve  -config accounts.yaml -key key.pem -keyset keys.yaml -sqlite accounts.db -addr :8080
 //	ACCOUNTS_POSTGRES_DSN=postgres://... accountsd serve -config accounts.yaml -key key.pem -keyset keys.yaml -postgres
 //
-// init writes a configuration with the default settings. genkey writes a new signing key and adds its public half to the key set file a game server verifies tokens with, keeping the keys already there; it replaces the key set file atomically, so a reader never sees half of it. Rotating a key is genkey with a new -key file, a restart on it once game servers have the new key set, and removing the old key from the key set once its tokens have expired. serve runs the service until SIGINT or SIGTERM; with -keyset it also accepts the tokens of every key in the key set and serves them at GET /v1/keys, so tokens signed before a rotation keep working on the service too.
+// init writes a configuration with the default settings. genkey writes a new signing key and adds its public half to the key set file a game server verifies tokens with, keeping the keys already there; it replaces the key set file atomically, so a reader never sees half of it. Rotating a key is genkey with a new -key file, a restart on it once game servers have the new key set, and removing the old key from the key set once its tokens have expired. serve runs the service until SIGINT or SIGTERM; with -keyset it also accepts the tokens of every key in the key set and serves them at GET /v1/keys, so tokens signed before a rotation keep working on the service too. With metrics set in the configuration, serve also answers GET /healthz, GET /readyz (200 while the database answers a ping, else 503) and GET /metrics (Prometheus text: requests by route and status with latency, sign-ins and their failures, accounts and open sessions) on that address, a listener of its own.
 //
 // Identity providers (Game Center, Play Games, Steam, OAuth) need their verifiers and platform credentials, so a game that links identities builds its own command around accounts.New with Options.Identities; this one serves guests and email accounts.
 // Package accountsd is experimental: its command-line interface may change in a minor release. See the API stability policy.
@@ -22,6 +22,7 @@ import (
 	"io"
 	"io/fs"
 	"log/slog"
+	"net"
 	"net/http"
 	"os"
 	"os/signal"
@@ -33,6 +34,8 @@ import (
 	"github.com/nsgo-dev/game/pkg/online/accounts/authtoken"
 	"github.com/nsgo-dev/game/pkg/online/accounts/pgstore"
 	"github.com/nsgo-dev/game/pkg/online/accounts/sqlitestore"
+	"github.com/nsgo-dev/game/pkg/online/accounts/sqlstore"
+	"github.com/nsgo-dev/game/pkg/online/servicehealth"
 )
 
 // dsnEnv is the environment variable serve -postgres reads the database URL from, so the password stays off the command line.
@@ -167,10 +170,7 @@ func runServe(ctx context.Context, args []string, stderr io.Writer) error {
 			return fmt.Errorf("%s: %w", *keySetPath, err)
 		}
 	}
-	var store interface {
-		accounts.Store
-		Close() error
-	}
+	var store *sqlstore.Store
 	switch {
 	case *sqlitePath != "" && *usePostgres:
 		return errors.New("choose -sqlite or -postgres, not both")
@@ -195,19 +195,33 @@ func runServe(ctx context.Context, args []string, stderr io.Writer) error {
 	if err != nil {
 		return err
 	}
+	requests := new(servicehealth.Requests)
+	errorLog := slog.NewLogLogger(log.Handler(), slog.LevelWarn)
 	srv := &http.Server{
-		Addr:              *addr,
-		Handler:           svc.Handler(),
+		Handler:           requests.Wrap(svc.Handler()),
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       10 * time.Second,
 		WriteTimeout:      30 * time.Second,
 		IdleTimeout:       60 * time.Second,
 		MaxHeaderBytes:    16 << 10,
-		ErrorLog:          slog.NewLogLogger(log.Handler(), slog.LevelWarn),
+		ErrorLog:          errorLog,
 	}
-	errc := make(chan error, 1)
-	go func() { errc <- srv.ListenAndServe() }()
-	log.Info("accountsd: serving", "addr", *addr, "key", svc.KeySet().Keys[0].ID)
+	ln, err := new(net.ListenConfig).Listen(ctx, "tcp", *addr)
+	if err != nil {
+		return err
+	}
+	errc := make(chan error, 2)
+	var metrics *servicehealth.Server
+	if cfg.Metrics != "" {
+		if metrics, err = servicehealth.Listen(ctx, cfg.Metrics, newHealth(store, requests, log), errorLog); err != nil {
+			_ = ln.Close()
+			return fmt.Errorf("metrics: %w", err)
+		}
+		go func() { errc <- metrics.Serve() }()
+		log.Info("accountsd: serving metrics", "addr", metrics.Addr())
+	}
+	go func() { errc <- srv.Serve(ln) }()
+	log.Info("accountsd: serving", "addr", ln.Addr().String(), "key", svc.KeySet().Keys[0].ID)
 	select {
 	case err := <-errc:
 		return err
@@ -215,6 +229,9 @@ func runServe(ctx context.Context, args []string, stderr io.Writer) error {
 	}
 	shutdown, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
+	if metrics != nil {
+		_ = metrics.Shutdown(shutdown)
+	}
 	return srv.Shutdown(shutdown)
 }
 
