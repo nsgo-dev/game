@@ -85,7 +85,10 @@ func ExampleServer_AddTool() {
 	// agent_report_step read
 	// agent_turn_get read
 	// agent_turn_reply edit
+	// asset_candidates read
+	// asset_generate run
 	// asset_read read
+	// asset_vary run
 	// brief_edit edit
 	// checkpoint_list read
 	// checkpoint_restore edit
@@ -130,6 +133,7 @@ func ExampleServer_AddTool() {
 	// refactor_rename edit
 	// refs_find read
 	// release_notes_draft edit
+	// release_publish_status read
 	// release_review_uploads run
 	// review_notes_get read
 	// review_redo edit

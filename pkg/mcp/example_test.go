@@ -81,5 +81,11 @@ func ExampleNew() {
 	// game_assets_reload_group
 	// game_screenshot
 	// game_log_read
+	// game3d_nodes_list
+	// game3d_node_inspect
+	// game3d_camera
+	// game3d_raycast
+	// game_ui_tree
+	// game_ui_activate
 	// game_vlog_read
 }

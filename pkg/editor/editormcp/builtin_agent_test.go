@@ -24,6 +24,8 @@ func TestBuiltInAgentEndToEndWithNSGoTestSecretsAndMCPTools(t *testing.T) {
 	const secretKey = "sk-ant-nsgotest-secret-do-not-write-to-disk"
 
 	f := openFixture(t)
+	// The fixture's no-op AgentRunner would take the prompt before the built-in agent this test exercises; the editor runs the built-in agent only without one.
+	f.ed.AgentRunner = nil
 	settingsPath := filepath.Join(t.TempDir(), "user-config", "editor.yaml")
 	f.ed.SettingsPath = settingsPath
 
