@@ -143,11 +143,59 @@ jobs:
         if: needs.scope.outputs.full == 'true'
         run: go tool nsgo check -target ios,ios_simulator
 
+  # Compares the exported API of every package in docs/en/stability.md at the base and the head (tools/apidiffcheck, docs/en/stability.md): a stable package's incompatible change fails, an experimental one's needs a changelog.d bullet naming the package.
+  api:
+    name: Exported API compatibility
+    needs: scope
+    runs-on: depot-ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: Check out
+        if: needs.scope.outputs.full == 'true'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Set up Go
+        if: needs.scope.outputs.full == 'true'
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: true
+          cache-dependency-path: go.sum
+      - name: Install pinned apidiff
+        if: needs.scope.outputs.full == 'true'
+        env:
+          APIDIFF_VERSION: v0.0.0-20261128033645-f63ec7c7eed0
+        run: go install "golang.org/x/exp/cmd/apidiff@$APIDIFF_VERSION"
+      - name: Compare base and head exports
+        if: needs.scope.outputs.full == 'true'
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          set -euo pipefail
+          if [ -z "$BASE_SHA" ] || [ -z "${BASE_SHA//0/}" ]; then
+            echo "No base commit for this run, so no API baseline is available." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          base="$RUNNER_TEMP/game-api-base"
+          git worktree add --detach "$base" "$BASE_SHA"
+          report="$RUNNER_TEMP/api-report.md"
+          set +e
+          go run ./tools/apidiffcheck -base "$base" -head "$GITHUB_WORKSPACE" -apidiff "$(go env GOPATH)/bin/apidiff" -out "$report"
+          status=$?
+          set -e
+          if [ -f "$report" ]; then
+            cat "$report" >> "$GITHUB_STEP_SUMMARY"
+          fi
+          git worktree remove --force "$base"
+          exit "$status"
+
   # The one check to require in branch protection: it fails unless the privacy scan and the classifier succeeded and every lane passed.
   required:
     name: Required CI
     if: always()
-    needs: [secrets, scope, check, apple]
+    needs: [secrets, scope, check, apple, api]
     runs-on: depot-ubuntu-24.04
     timeout-minutes: 5
     steps:
@@ -157,9 +205,10 @@ jobs:
           SCOPE: ${{ needs.scope.result }}
           CHECK: ${{ needs.check.result }}
           APPLE: ${{ needs.apple.result }}
+          API: ${{ needs.api.result }}
         run: |
           status=0
-          for lane in "secrets=$SECRETS" "scope=$SCOPE" "check=$CHECK" "apple=$APPLE"; do
+          for lane in "secrets=$SECRETS" "scope=$SCOPE" "check=$CHECK" "apple=$APPLE" "api=$API"; do
             echo "$lane"
             [ "${lane#*=}" = success ] || status=1
           done
