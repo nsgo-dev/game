@@ -315,7 +315,7 @@ const codecs: Record<string, VectorCodec<any>> = {
         expect(got.hello.resumePeer).toBe(want.hello.resumePeer);
         assertBytesEq(want.hello.resumeSecret, got.hello.resumeSecret, `${label}.hello.resumeSecret`);
         assertBytesEq(want.hello.token, got.hello.token, `${label}.hello.token`);
-        expect(got.hello.clientVersion, `${label}.hello.clientVersion`).toBe(want.hello.clientVersion);
+        expect(got.hello.clientVersion).toBe(want.hello.clientVersion);
       } else if (want.tag === wire.HandshakeMessageTagWelcome) {
         assertBytesEq(want.welcome.nonce, got.welcome.nonce, `${label}.welcome.nonce`);
         expect(got.welcome.peer).toBe(want.welcome.peer);
@@ -325,8 +325,8 @@ const codecs: Record<string, VectorCodec<any>> = {
         assertBytesEq(want.welcome.key, got.welcome.key, `${label}.welcome.key`);
       } else {
         assertBytesEq(want.reject.nonce, got.reject.nonce, `${label}.reject.nonce`);
-        expect(got.reject.code, `${label}.reject.code`).toBe(want.reject.code);
-        expect(got.reject.retryAfterSeconds, `${label}.reject.retryAfterSeconds`).toBe(want.reject.retryAfterSeconds);
+        expect(got.reject.code).toBe(want.reject.code);
+        expect(got.reject.retryAfterSeconds).toBe(want.reject.retryAfterSeconds);
         expect(got.reject.reason).toBe(want.reject.reason);
       }
     },
