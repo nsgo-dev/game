@@ -244,4 +244,8 @@ Use `errors.Is(err, save.ErrStorageFull)` to show one “free space and try agai
 
 ## Asynchronous saves and slot headers
 
-`SaveWithHeader` stores a small JSON object beside the data and `Headers` reads those envelopes without decoding the game value, so a load screen can list metadata before loading a slot. `SaveAsync` marshals the value on the caller's goroutine and writes on a worker, serializing writes to each slot. `LoadAsync` decodes on a worker and invokes its callback after completion. Call `Flush` while backgrounding or shutting down to wait for queued operations.
+`SaveWithHeader` stores a small JSON object beside the data and `Headers` reads those envelopes without decoding the game value, so a load screen can list metadata before loading a slot.
+
+`SaveAsync` marshals the value on the caller's goroutine. With `NewFileStore`, a worker handles the queued saves and loads in order for each slot and invokes the completion callbacks. Call `Flush` while backgrounding or shutting down to wait for those operations.
+
+Call `SaveAsync` and `LoadAsync` for `NewStorageStore` on the scope that owns its `core.Storage`. Both methods perform the storage operation and invoke the callback before returning. This also applies to `StorageBackend` passed to `NewStore`, including wrappers that expose it through `Unwrap() Backend`.

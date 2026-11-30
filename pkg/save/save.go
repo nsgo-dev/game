@@ -132,7 +132,11 @@ type asyncQueue struct {
 	running bool
 }
 
-// SaveAsync marshals value on the caller's goroutine, then writes it on a worker. Writes to one slot are serialized in call order. done, when not nil, is called once after the write completes, with the error Save would return, so a full storage reports ErrStorageFull.
+// SaveAsync marshals value on the caller's goroutine. With a StorageBackend,
+// call it on the storage's owning scope: the write and done run before
+// SaveAsync returns. Other backends write on a worker in per-slot queue order.
+// If done is set, it receives the write result once, including ErrStorageFull
+// for a full backend.
 func (s *Store) SaveAsync(slot string, value any, done func(error)) error {
 	if err := validateSlot(slot); err != nil {
 		return err
@@ -153,9 +157,10 @@ func (s *Store) SaveAsync(slot string, value any, done func(error)) error {
 	return nil
 }
 
-// LoadAsync decodes a slot on a worker and calls done when complete. The
-// destination is written by that worker, so callers should only read it from
-// done or after Flush returns.
+// LoadAsync loads a slot and calls done when complete. With a StorageBackend,
+// call it on the storage's owning scope: the load and done run before
+// LoadAsync returns. Other backends load on a worker, so read dst from done
+// or after Flush returns.
 func (s *Store) LoadAsync(slot string, dst any, done func(error)) error {
 	if err := validateSlot(slot); err != nil {
 		return err
@@ -170,7 +175,7 @@ func (s *Store) LoadAsync(slot string, dst any, done func(error)) error {
 // Flush waits for all queued asynchronous save and load operations.
 func (s *Store) Flush() { s.asyncWG.Wait() }
 
-func (s *Store) enqueueAsync(slot string, work func() error, done func(error)) {
+func (s *Store) enqueueWorker(slot string, work func() error, done func(error)) {
 	s.asyncMu.Lock()
 	if s.asyncSlots == nil {
 		s.asyncSlots = make(map[string]*asyncQueue)

@@ -244,4 +244,8 @@ seal 能让随手编辑和复制存档被发现，但挡不住从设备或游戏
 
 ## 异步存档与槽位摘要
 
-`SaveWithHeader` 把小型 JSON 对象和数据一起写入信封，`Headers` 只读取这些信封而不解码游戏值，因此读档界面可先列出摘要再加载槽位。`SaveAsync` 在调用方线程序列化值，再交给工作线程写入，并串行处理同一槽位的写入。`LoadAsync` 在工作线程解码，完成后调用回调。应用进入后台或关闭时调用 `Flush` 等待队列完成。
+`SaveWithHeader` 把小型 JSON 对象和数据一起写入信封，`Headers` 只读取这些信封而不解码游戏值，因此读档界面可先列出摘要再加载槽位。
+
+`SaveAsync` 在调用方的 goroutine 中序列化数据。使用 `NewFileStore` 时，由工作 goroutine 按槽位顺序处理排队的保存和加载操作，并在完成后调用回调。应用进入后台或关闭时，可调用 `Flush` 等待这些操作完成。
+
+使用 `NewStorageStore` 时，请在拥有该 `core.Storage` 的 Scope 上调用 `SaveAsync` 和 `LoadAsync`。这两个方法都会在返回前完成存储操作并调用回调。将 `StorageBackend` 传给 `NewStore` 时也是如此，包括通过 `Unwrap() Backend` 暴露该后端的包装器。
