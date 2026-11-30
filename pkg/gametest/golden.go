@@ -49,7 +49,7 @@ type RenderOptions struct {
 	ColorVisionCorrect bool
 }
 
-// RenderOps deterministically rasterizes the operations a core.Drawing records into an RGBA image of size width by height pixels. It supports source-over and additive CompositeLighter blending. Other composite modes currently follow source-over.
+// RenderOps deterministically rasterizes the operations a core.Drawing records into an RGBA image of size width by height pixels. It supports source-over and additive CompositeLighter blending, and bitmap FillText and StrokeText with recorded alignment and baseline offsets. Other composite modes currently follow source-over.
 //
 // Supported operations include Save, Restore, Translate, Scale, Rotate, Transform, SetTransform, SetAlpha, SetFillColor, SetStrokeColor, SetLineWidth, Clear, Rect + Fill/Stroke (including FillRect and StrokeRect), polygon paths (MoveTo, LineTo, ClosePath + Fill/Stroke), DrawImage / DrawImageIn / DrawImageFrom and DrawAtlas. Images and atlas sprites resolve against the drawing's own buffers, as the DrawOp.ImageIndex and DrawOp.SpriteStart indexes require.
 func RenderOps(width, height int, d *core.Drawing, opts ...RenderOptions) *image.RGBA {
@@ -282,15 +282,19 @@ func RenderOps(width, height int, d *core.Drawing, opts ...RenderOptions) *image
 					strokePolygons(dst, all, lw, sr, sg, sb, sa, cur.composite)
 				}
 			}
-		case core.DrawFillText:
+		case core.DrawFillText, core.DrawStrokeText:
 			if op.Text == "" {
 				continue
 			}
-			sr, sg, sb, sa := premulFromColor(cur.fillColor, cur.alpha)
+			textColor := cur.fillColor
+			if op.Kind == core.DrawStrokeText {
+				textColor = cur.strokeColor
+			}
+			sr, sg, sb, sa := premulFromColor(textColor, cur.alpha)
 			if sa <= 0 {
 				continue
 			}
-			px, py := cur.m.apply(float64(op.X), float64(op.Y))
+			px, py := cur.m.apply(float64(op.X+op.X1), float64(op.Y+op.Y1))
 			scale := max(1, int(math.Round(cur.m.scale())))
 			drawBitmapText(dst, int(math.Round(px)), int(math.Round(py))-7*scale, op.Text, sr, sg, sb, sa, scale)
 		case core.DrawClear:

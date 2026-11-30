@@ -258,6 +258,33 @@ func TestRenderOpsCompositeLighterAddsChannels(t *testing.T) {
 	}
 }
 
+func TestRenderOpsTextPlacementAndStroke(t *testing.T) {
+	centered := (&core.Drawing{}).
+		SetFillColor(core.RGB(0xffffff)).SetTextAlign(core.TextAlignCenter).
+		FillText("A", 16, 12, core.Font{Size: 12})
+	if got := countOpaque(gametest.RenderOps(32, 24, centered)); got == 0 {
+		t.Fatal("center-aligned FillText rendered no pixels")
+	}
+	var stroke core.Drawing
+	stroke.SetStrokeColor(core.RGB(0xff00ff)).StrokeText("A", 16, 12, core.Font{Size: 12})
+	if got := countOpaque(gametest.RenderOps(32, 24, &stroke)); got == 0 {
+		t.Fatal("StrokeText rendered no pixels")
+	}
+}
+
+func countOpaque(img image.Image) int {
+	b := img.Bounds()
+	n := 0
+	for y := b.Min.Y; y < b.Max.Y; y++ {
+		for x := b.Min.X; x < b.Max.X; x++ {
+			if _, _, _, a := img.At(x, y).RGBA(); a != 0 {
+				n++
+			}
+		}
+	}
+	return n
+}
+
 func TestCompareGoldenPartialAlphaRoundTrip(t *testing.T) {
 	t.Run("premultiplied RGBA partial alpha pixels", func(t *testing.T) {
 		// Include the exact reproducer ({R:1, A:200}) plus a full 0..255 alpha ramp
