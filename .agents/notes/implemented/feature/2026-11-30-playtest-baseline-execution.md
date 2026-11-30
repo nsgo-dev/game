@@ -19,3 +19,5 @@ Keeping baseline declarations as metadata avoids extra simulation cost but leave
 Baseline checks run deterministically over the same seeds and do not write duplicate recordings. Existing playtests without declarations retain their behavior. Baseline passes add simulation work when configured.
 
 A template's pinned game module must understand every field in its `playtest.yaml`. The current published pin predates baseline declarations, so templates remain baseline-free until a released game module carries the baseline schema. `Report.Summary` lists each baseline as MET or MISSED with its note and reports a failed baseline in its result line, because the summary is what `playtest.RunTest` prints when a report fails. Tests that shorten a template's `runs.maxDuration` to drive a fixture world clear the template's baselines, which describe the template's game and would otherwise exceed the shortened duration.
+
+Template source also stays buildable against that pin. Lifecycle resets use the available `core.Env().Lifecycle` effect, while newer `input.Actions.WatchLifecycle` and `game.Loop.OnLeave` hooks remain for a future published game module.

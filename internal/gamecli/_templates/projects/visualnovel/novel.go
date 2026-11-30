@@ -217,15 +217,22 @@ func newNovel(cx *core.Scope) *novel {
 	// Keys count wherever the keyboard focus is, and every connected controller plays.
 	n.actions.WatchKeys(cx)
 	n.actions.WatchGamepads(cx)
-	n.actions.WatchLifecycle(cx)
+	cx.Effect(func() {
+		background := cx.Env().Lifecycle() == core.LifecycleBackground
+		cx.Untrack(func() {
+			if background {
+				n.actions.Reset()
+				n.saveSettings()
+			}
+		})
+	})
 
 	loop := &game.Loop{
 		Rate:     60,
 		OnDemand: true,
 		// The lines read since the last choice reach the settings only when they are saved: save them when the app leaves the front, where a phone may stop it without warning, and when it quits.
-		OnLeave: func(bool) { n.saveSettings() },
-		Update:  n.update,
-		Draw:    func(float64) { n.frame.Update(func(f uint64) uint64 { return f + 1 }) },
+		Update: n.update,
+		Draw:   func(float64) { n.frame.Update(func(f uint64) uint64 { return f + 1 }) },
 	}
 	loop.Run(cx)
 

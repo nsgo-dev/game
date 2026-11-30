@@ -118,7 +118,14 @@ func NewGameView(cx *core.Scope) (*Game, core.Node) {
 
 	g.Actions.WatchKeys(cx)
 	g.Actions.WatchGamepads(cx)
-	g.Actions.WatchLifecycle(cx)
+	cx.Effect(func() {
+		background := cx.Env().Lifecycle() == core.LifecycleBackground
+		cx.Untrack(func() {
+			if background {
+				g.Actions.Reset()
+			}
+		})
+	})
 
 	g.Loop = &game.Loop{
 		Rate:   StepRate,
