@@ -12,10 +12,11 @@ A `Preset` is what one level turns on and how far it scales the game's costs:
 
 | Field | Low | Medium | High | Meaning |
 | --- | --- | --- | --- | --- |
-| `ResolutionScale` | 0.5 | 0.75 | 1 | Scales buffers the game renders or rasterizes itself, such as `render3d.OcclusionBuffer` and procedurally drawn images; read it with `Scale` and `ScaleSize` |
+| `ResolutionScale` | 0.5 | 0.75 | 1 | Sets the base canvas scale and scales game-owned buffers through `Scale` and `ScaleSize` |
 | `ParticleScale` | 0.25 | 0.6 | 1 | Scales particle budgets and burst counts; read it with `Particles` |
 | `Effects` | off | on | on | Effects that only decorate the frame: screen flashes, parallax backdrops, post effects, trails |
 | `Shadows` | off | off | on | Shadow casting, such as `lights2d.Scene.DisableShadows` |
+| `Sampling` | smooth | smooth | smooth | Use `smooth` or `nearest` when enlarging a reduced-resolution canvas |
 
 `DefaultPreset(level)` returns these values. `Particles(n)` and `Scale(n)` round and never return less than 1 for a positive `n`, so a scaled budget never switches an emitter off:
 
@@ -27,7 +28,21 @@ lights.DisableShadows = !p.Shadows
 foliage := world3d.DefaultQualityProfile(world3d.QualityLevelFor(quality.Low))
 ```
 
-`ResolutionScale` does not lower the resolution of a `core.Canvas`: NSGo v0.3.0 draws a canvas at the display's full pixel density and has no setting to render it smaller and upscale it. Nothing in this repository applies `ResolutionScale` yet, Starburst included: it is a value for a game to apply to the buffers it sizes itself.
+With NSGo v0.4.0, `Selector.CanvasScale()` gives a `core.Canvas` its current resolution scale. At 0.5 the canvas renders at half the pixel density in each direction and stretches the result to its layout box. Layout, touch coordinates and the draw callback's size stay in points. For a canvas that follows quality changes, feed signals into `ResolutionScaleFunc` and `SamplingFunc`.
+
+```go
+scale := core.NewSignal(cx, sel.CanvasScale())
+sampling := core.NewSignal(cx, sel.CanvasSampling())
+sel.OnCanvasChange = func(s float32, filter core.ImageSampling) {
+	scale.Set(s)
+	sampling.Set(filter)
+}
+canvas := core.Canvas{
+	ResolutionScaleFunc: scale.Get,
+	SamplingFunc:        sampling.Get,
+	Draw:                drawScene,
+}
+```
 
 ## The starting level
 
@@ -49,11 +64,12 @@ A configuration's device rules come first: the first rule whose model is a prefi
 
 ## Adapting to frame times
 
-A `Selector` starts at the configured level and, while the setting is `auto`, judges frames a window at a time (90 by default), after skipping 30 frames each time it starts or changes level:
+A `Selector` starts at the configured level and, while the setting is `auto`, judges frames a window at a time (90 by default). It skips 30 frames after starting or changing the level or canvas scale.
 
-- More than a quarter of a window's frames slower than the target frame rate (30 fps by default) step it down a level.
+- When more than a quarter of a window's frames miss the target (30 fps by default), the selector tries the next configured canvas scale between the current scale and the next lower preset. Low can use any configured scale below its current scale. When there are no more steps to try, the selector drops to the next preset if there is one.
 - Several windows in a row (4 by default) with nine in ten frames inside 60% of the target frame time step it up a level.
 - It never steps back up to a level it stepped down from, so it settles instead of swinging between two levels.
+- The selector holds a reduced canvas scale at its current level. Selecting a fixed preset or resetting to Auto restores that preset's base scale.
 - Frames longer than half a second, such as loading or the first frame back from the background, do not count.
 
 Feed it the loop's raw frame lengths through `Loop.FrameTime`, and apply each new preset in `OnChange`:
@@ -139,10 +155,11 @@ adapt:
 | `target_fps` | 3 to 240 (below 3 fps a slow frame would be over the half second the selector ignores) | 30 |
 | `window_frames` | 10 to 3600 | 90 |
 | `upgrade_windows` | 1 to 100 | 4 |
+| `resolution_steps` | Optional list of strictly descending scales in (0, 1], such as `[0.85, 0.65]` | No intermediate steps |
 
 ## In the Starburst example
 
-`examples/starburst` starts a low-end Android phone on the low preset: a quarter of the particles, and no parallax starfield, floor grid or screen flashes. The HUD's quality button steps through auto, low, medium and high and stores the choice in the player's settings. `BenchmarkArenaPresets` measures one stress-mode step and draw at each level:
+`examples/starburst` starts Android phones on Low at half canvas resolution with a quarter of the particles and without parallax, floor grid or screen flashes. Auto tries 0.85 between High and Medium and 0.65 between Medium and Low. The HUD's quality button steps through Auto, Low, Medium and High and stores the choice in the player's settings. `BenchmarkArenaPresets` measures one stress-mode step and the cost of recording its draw operations at each level.
 
 ```sh
 cd examples/starburst

@@ -34,6 +34,7 @@ type GameController struct {
 	frameSig     *core.Signal[uint64]
 	hudSig       *core.Signal[HUDState]
 	qualitySig   *core.Signal[string]
+	canvasScale  *core.Signal[float32]
 	boardStatus  *core.Signal[string]
 	touchVisible *core.Signal[bool]
 	// runID counts runs left after a game over, so a submission or sign-in answered after the next run started does not label that run.
@@ -67,9 +68,11 @@ func NewGameView(cx *core.Scope, seed uint64) (*GameController, core.Node) {
 	touch.Haptics = input.NewHaptics(cx)
 
 	// The device places the starting preset: a low-end Android phone starts on low. A stored player setting other than auto holds its level instead.
-	sel, err := quality.NewSelector(quality.DefaultConfig(), quality.DeviceFromEnv(cx.Env()))
+	config := quality.DefaultConfig()
+	config.Adapt.ResolutionSteps = []float32{0.85, 0.65}
+	sel, err := quality.NewSelector(config, quality.DeviceFromEnv(cx.Env()))
 	if err != nil {
-		panic(err) // DefaultConfig always validates.
+		panic(err) // This example's fixed config is validated by its tests.
 	}
 	settings := save.NewStorageSettingsStore(cx.Storage(), "starburst")
 	if stored, err := settings.Load(); err == nil {
@@ -91,6 +94,7 @@ func NewGameView(cx *core.Scope, seed uint64) (*GameController, core.Node) {
 		boardStatus:  core.NewSignal(cx, ""),
 		Boards:       newLeaderboards(cx),
 		qualitySig:   core.NewSignal(cx, qualityLabel(sel)),
+		canvasScale:  core.NewSignal(cx, sel.CanvasScale()),
 		touchVisible: core.NewSignal(cx, touch.Visible()),
 		viewSize:     core.Size{Width: core.Points(VirtualWidth), Height: core.Points(VirtualHeight)},
 		lastHUDState: initialHUD,
@@ -98,6 +102,9 @@ func NewGameView(cx *core.Scope, seed uint64) (*GameController, core.Node) {
 	sel.OnChange = func(_ quality.Level, p quality.Preset) {
 		gc.Arena.ApplyQuality(p)
 		gc.qualitySig.Set(qualityLabel(gc.Quality))
+	}
+	sel.OnCanvasChange = func(scale float32, _ core.ImageSampling) {
+		gc.canvasScale.Set(scale)
 	}
 
 	actions.MapPoint = func(pt core.Point) (core.Point, bool) {
@@ -314,8 +321,9 @@ func (gc *GameController) buildView(cx *core.Scope) core.Node {
 		},
 		Children: []core.Node{
 			core.Canvas{
-				TestID: "arena-canvas",
-				Style:  core.Style{Width: core.Pct(100), Height: core.Pct(100)},
+				TestID:              "arena-canvas",
+				Style:               core.Style{Width: core.Pct(100), Height: core.Pct(100)},
+				ResolutionScaleFunc: gc.canvasScale.Get,
 				Draw: func(d *core.Drawing, size core.Size) {
 					_ = gc.frameSig.Get()
 					if size.Width > 0 && size.Height > 0 {

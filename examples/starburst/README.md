@@ -10,7 +10,7 @@ It demonstrates high-throughput 2D rendering (**1,000+ active moving sprites, bu
 - **Single-batch 1000+ sprite pipeline**: Preallocated object pools (`enemies`, `bullets`, `orbs`), a zero-allocation intrusive spatial hash grid for `physics.TestCircleCircle` collisions, and three deterministic `particles.Emitter` instances (thruster trails, hit sparks, and explosions) rendered through one reusable `sprite.Batch`.
 - **1000-Sprite Stress Mode**: Toggle **STRESS 1000** from the HUD (or press `T`) to spawn and maintain 1,000+ active moving swarmers, drones, plasma bolts, XP orbs, and particle bursts on the fixed 60 Hz `game.Loop`.
 - **Camera & Visual Effects**: `tilemap.Camera` smooth follow with world bounds clamping, deterministic screen shake on explosions/damage/Nova, expanding Nova shockwave rings, and decaying screen-space flashes inside a letterboxed 480×270 `screen.Viewport`.
-- **Quality presets (`quality`)**: Starts a low-end Android phone on the low preset (a quarter of the particles, no parallax starfield, floor grid or screen flashes), steps the level with the loop's frame times while on auto, and lets the HUD's quality button hold auto, low, medium or high, stored in the player's settings. `BenchmarkArenaPresets` compares the cost of each level.
+- **Quality presets (`quality`)**: Starts Android phones on Low at half canvas resolution with a quarter of the particles and without parallax, floor grid or screen flashes. Auto reduces canvas resolution before dropping a preset. The HUD stores the player's choice of Auto, Low, Medium or High. `BenchmarkArenaPresets` measures the simulation and draw recording at each level.
 - **Cross-Platform Input & Gamepad Readiness**:
   - **Keyboard**: `WASD` or Arrow keys to move, `Space` for Nova pulse, `T` for Stress 1000, `P` to Pause/Resume, `R` to Restart.
   - **Mouse**: Aim at cursor, Left-Click to fire (auto-aims nearest enemy when cursor is idle), Right-Click for Nova pulse.
@@ -22,6 +22,8 @@ It demonstrates high-throughput 2D rendering (**1,000+ active moving sprites, bu
 `leaderboards.yaml` declares a `high-score` board for the [`leaderboard`](../../docs/en/leaderboard.md) package. The game signs the player in at launch, submits the score when a run ends (stress mode excluded), and shows a **LEADERBOARD** button on the game-over screen that opens Game Center's board. A player who skipped the launch sign-in gets a **SIGN IN** button there instead, which signs in and submits that run. To ship it, register `dev.nsgo.game.examples.starburst.high_score` in App Store Connect; for Android, create the board in the Play Console and add its generated ID as `playGames`. Platforms without a game service show no leaderboard UI.
 
 ## Run, Test, and Benchmark
+
+These browser captures show the same Low preset at [full canvas resolution](testdata/screenshots/quality-low-full-resolution.png) and [half canvas resolution](testdata/screenshots/quality-low-half-resolution.png). Reproduce the screenshots at a 640 × 360 point viewport with `go tool nsgo test -target web -run '^TestLowCanvasResolutionScreenshots$' ./...`.
 
 From `examples/starburst/`:
 

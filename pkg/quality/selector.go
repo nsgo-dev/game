@@ -1,7 +1,10 @@
 package quality
 
 import (
+	"slices"
 	"time"
+
+	"github.com/nsgo-dev/nsgo/core"
 )
 
 // Frames the Selector skips after it starts or changes level, while the change's own work (rebuilt buffers, fewer or more particles) settles.
@@ -12,18 +15,21 @@ const hitchLimit = 500 * time.Millisecond
 
 // Selector chooses the quality level a game runs at: the level its Config gives the Device to start, moved by measured frame times while the setting is auto, or the level the player sets.
 //
-// Feed it each frame's length with Observe, for example from game.Loop.FrameTime. While auto, it judges frames a window at a time: when more than a quarter of a window's frames run slower than the target frame rate it steps down a level, and after Adapt.UpgradeWindows windows in a row with nine in ten frames inside 60% of the target frame time it steps up one. It never steps back up to a level it stepped down from, so it settles rather than swinging between two levels.
+// Feed it each frame's length with Observe, for example from game.Loop.FrameTime. While auto, it judges frames a window at a time. When more than a quarter run slower than the target it tries a configured intermediate canvas scale before stepping down a level. After Adapt.UpgradeWindows windows in a row with nine in ten frames inside 60% of the target frame time it can step up one level. It holds reduced canvas scales and avoids levels it stepped down from until the player resets auto.
 //
 // A Selector is not safe for concurrent use; use it from the scope that runs the loop.
 type Selector struct {
 	// OnChange, when set, is called with the new level and its preset whenever the level changes, from Observe or SetSetting.
 	OnChange func(Level, Preset)
+	// OnCanvasChange, when set, receives the active canvas scale and sampling when either changes.
+	OnCanvasChange func(float32, core.ImageSampling)
 
 	cfg    Config
 	start  Level
 	level  Level
 	auto   bool
 	failed [levelCount]bool
+	scale  float32 // 0 uses the level's preset scale.
 
 	target, fast       time.Duration
 	window, upgrades   int
@@ -38,6 +44,7 @@ func NewSelector(cfg Config, d Device) (*Selector, error) {
 		return nil, err
 	}
 	start := cfg.StartLevel(d)
+	cfg.Adapt.ResolutionSteps = slices.Clone(cfg.Adapt.ResolutionSteps)
 	target := time.Second / time.Duration(cfg.Adapt.targetFPS())
 	s := &Selector{
 		cfg:      cfg,
@@ -58,6 +65,25 @@ func (s *Selector) Level() Level { return s.level }
 
 // Preset returns the current level's preset.
 func (s *Selector) Preset() Preset { return s.cfg.Presets.For(s.level) }
+
+// CanvasScale returns the active linear resolution scale for core.Canvas.
+func (s *Selector) CanvasScale() float32 {
+	if s.scale > 0 {
+		return s.scale
+	}
+	if scale := s.Preset().ResolutionScale; unitScale(scale) {
+		return scale
+	}
+	return 1
+}
+
+// CanvasSampling returns the current preset's canvas upscale sampling.
+func (s *Selector) CanvasSampling() core.ImageSampling {
+	if s.Preset().Sampling == "nearest" {
+		return core.ImageSamplingNearest
+	}
+	return core.ImageSamplingSmooth
+}
 
 // StartLevel returns the level the device started at, the one auto returns to.
 func (s *Selector) StartLevel() Level { return s.start }
@@ -87,11 +113,11 @@ func (s *Selector) SetSetting(setting string) error {
 	s.auto = auto
 	s.failed = [levelCount]bool{}
 	s.restart()
-	s.set(next)
+	s.set(next, 0)
 	return nil
 }
 
-// Observe records one frame's length and reports whether it changed the level. It does nothing while the setting holds a fixed level or Config.Adapt.Off is set, and ignores lengths that are not positive or longer than half a second.
+// Observe records one frame's length and reports whether it changed the level. A canvas-only change is reported through OnCanvasChange. Observe does nothing while the setting holds a fixed level or Config.Adapt.Off is set, and ignores lengths that are not positive or longer than half a second.
 func (s *Selector) Observe(dt time.Duration) bool {
 	if !s.auto || s.cfg.Adapt.Off || dt <= 0 || dt > hitchLimit {
 		return false
@@ -116,16 +142,27 @@ func (s *Selector) Observe(dt time.Duration) bool {
 	switch {
 	case slow*4 > frames:
 		s.good = 0
+		var floor float32
+		if s.level > Low {
+			floor = s.cfg.Presets.For(s.level - 1).ResolutionScale
+		}
+		current := s.CanvasScale()
+		for _, scale := range s.cfg.Adapt.ResolutionSteps {
+			if scale < current && scale > floor {
+				s.restart()
+				return s.set(s.level, scale)
+			}
+		}
 		if s.level > Low {
 			s.failed[s.level] = true
 			s.restart()
-			return s.set(s.level - 1)
+			return s.set(s.level-1, 0)
 		}
 	case quick*10 >= frames*9:
 		s.good++
-		if s.good >= s.upgrades && s.level < High && !s.failed[s.level+1] {
+		if s.good >= s.upgrades && s.scale == 0 && s.level < High && !s.failed[s.level+1] {
 			s.restart()
-			return s.set(s.level + 1)
+			return s.set(s.level+1, 0)
 		}
 	default:
 		s.good = 0
@@ -139,14 +176,17 @@ func (s *Selector) restart() {
 	s.warm = warmupFrames
 }
 
-// set moves to l, calling OnChange, and reports whether the level changed.
-func (s *Selector) set(l Level) bool {
-	if l == s.level {
-		return false
-	}
-	s.level = l
-	if s.OnChange != nil {
+// set updates the level and canvas override and reports whether the level changed.
+func (s *Selector) set(l Level, scale float32) bool {
+	beforeScale, beforeSampling := s.CanvasScale(), s.CanvasSampling()
+	changed := l != s.level
+	s.level, s.scale = l, scale
+	if changed && s.OnChange != nil {
 		s.OnChange(l, s.cfg.Presets.For(l))
 	}
-	return true
+	afterScale, afterSampling := s.CanvasScale(), s.CanvasSampling()
+	if s.OnCanvasChange != nil && (beforeScale != afterScale || beforeSampling != afterSampling) {
+		s.OnCanvasChange(afterScale, afterSampling)
+	}
+	return changed
 }
