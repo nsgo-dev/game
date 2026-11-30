@@ -277,8 +277,12 @@ func (r *Room) SetSetting(by netplay.PeerID, key, value string) error {
 		r.settings = make(map[string]string)
 	}
 	r.settings[key] = value
+	for _, peer := range r.order {
+		if r.ready[peer] {
+			r.emitLocked(LobbyEvent{Kind: LobbyReadyChanged, Room: r.id, Peer: peer, Ready: false})
+		}
+	}
 	clear(r.ready)
-	r.emitLocked(LobbyEvent{Kind: LobbyReadyChanged, Room: r.id, Ready: false})
 	return nil
 }
 
