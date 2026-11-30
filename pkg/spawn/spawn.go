@@ -144,6 +144,8 @@ type Director struct {
 	first []int
 	next  []int
 	live  int
+	// maxPerStep caps how many spawns one step emits, 0 when unbounded.
+	maxPerStep int
 }
 
 // NewDirector returns a deterministic director for a copy of doc and stream. It panics if doc or stream is nil.
@@ -177,13 +179,36 @@ func (d *Director) SetLive(n int) {
 	d.live = n
 }
 
-// Step advances elapsed time by dt seconds and emits the spawns that are due, earlier waves first, placed around target outside view. It never lets Live exceed maxLive: it counts each emitted spawn in Live and holds back the spawns the cap blocks until a later step. A dt that is not positive and finite emits nothing.
+// SetMaxPerStep caps how many spawns one step emits, so a refill of the live cap spreads over several steps instead of arriving as one burst on the same ring at the same instant; 0 or less removes the cap. The spawns a step holds back stay due, so later steps emit them as room opens. The cap is runtime state, like the director's other settings, and is not part of State.
+func (d *Director) SetMaxPerStep(n int) {
+	if n < 0 {
+		n = 0
+	}
+	d.maxPerStep = n
+}
+
+// MaxPerStep returns the per-step spawn cap, 0 when one step may emit as many spawns as the live cap allows.
+func (d *Director) MaxPerStep() int { return d.maxPerStep }
+
+// Step advances elapsed time by dt seconds and emits the spawns that are due, earlier waves first, placed around target outside view. It never lets Live exceed maxLive, and emits at most MaxPerStep per step when that is set: it counts each emitted spawn in Live and holds back the spawns the cap or the per-step limit blocks until a later step. A dt that is not positive and finite emits nothing. A game that steps every frame should call AppendStep with a reused buffer instead.
 func (d *Director) Step(dt float64, view Rect, target Vec2) []Spawn {
+	return d.AppendStep(nil, dt, view, target)
+}
+
+// AppendStep is Step writing into dst instead of a new slice, and returns the extended slice, so a game can reuse one buffer and allocate nothing while it emits spawns. Pass nil to start a new slice, as Step does.
+func (d *Director) AppendStep(dst []Spawn, dt float64, view Rect, target Vec2) []Spawn {
 	if !(dt > 0) || math.IsInf(dt, 0) {
-		return nil
+		return dst
 	}
 	d.elapsed += dt
-	out := []Spawn{}
+	limit := d.doc.MaxLive - d.live
+	if limit < 0 {
+		limit = 0
+	}
+	if d.maxPerStep > 0 && limit > d.maxPerStep {
+		limit = d.maxPerStep
+	}
+	emitted := 0
 	for _, wi := range d.order {
 		w := d.doc.Waves[wi]
 		if d.elapsed < w.At {
@@ -192,21 +217,48 @@ func (d *Director) Step(dt float64, view Rect, target Vec2) []Spawn {
 		for gi, g := range w.Groups {
 			idx := d.first[wi] + gi
 			k := d.next[idx]
-			due := g.Count
-			if g.Interval > 0 {
-				if n := math.Floor((d.elapsed-w.At)/g.Interval) + 1; n < float64(g.Count) {
-					due = int(n)
-				}
-			}
-			for k < due && d.live+len(out) < d.doc.MaxLive {
-				out = append(out, Spawn{Enemy: g.Enemy, Position: RingPosition(d.stream, target, view, g.RingRadius), Wave: wi})
+			due := d.dueCount(g, w.At)
+			for k < due && emitted < limit {
+				dst = append(dst, Spawn{Enemy: g.Enemy, Position: RingPosition(d.stream, target, view, g.RingRadius), Wave: wi})
 				k++
+				emitted++
 			}
 			d.next[idx] = k
 		}
 	}
-	d.live += len(out)
-	return out
+	d.live += emitted
+	return dst
+}
+
+// SkipDue marks every spawn that is due at the current elapsed time as done, including the spawns the cap or the per-step limit held back, so a director that kept stepping while the game wanted no spawns does not release its whole backlog later. It returns how many spawns it dropped. Spawns that come due afterwards are emitted as usual.
+func (d *Director) SkipDue() int {
+	dropped := 0
+	for _, wi := range d.order {
+		w := d.doc.Waves[wi]
+		if d.elapsed < w.At {
+			continue
+		}
+		for gi, g := range w.Groups {
+			idx := d.first[wi] + gi
+			due := d.dueCount(g, w.At)
+			if k := d.next[idx]; k < due {
+				dropped += due - k
+				d.next[idx] = due
+			}
+		}
+	}
+	return dropped
+}
+
+// dueCount returns how many spawns of g have come due since the wave started at at, by elapsed time: the whole count when the group has no interval, else one more than the intervals that have passed, capped at the count.
+func (d *Director) dueCount(g Group, at float64) int {
+	if g.Interval <= 0 {
+		return g.Count
+	}
+	if n := math.Floor((d.elapsed-at)/g.Interval) + 1; n < float64(g.Count) {
+		return int(n)
+	}
+	return g.Count
 }
 
 // RingPosition chooses a deterministic point on a circle around target that lies outside view: its radius is the distance from target to view's farthest corner plus margin, so a margin above 0 keeps the point off view's edge. A negative margin counts as 0. It draws one value from s.
