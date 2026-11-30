@@ -374,9 +374,9 @@ Scene objects can reference a `sound` resource with autoplay, looping, distance 
 
 `resource.Music` files define BPM, clips, synchronized stems, bar-synced transitions and deterministic playlists. Sources are project-relative paths validated during resource parsing.
 
-### Dynamics and EQ effects
+### Dynamics effects
 
-The sound effect contract includes portable compressor, limiter and EQ constructors. They can be placed in a `resource.BusLayout` effect chain and also run through offline PCM processing.
+`sound.Compressor(thresholdDB, ratio, attackMs, releaseMs)` is a feed-forward peak compressor: above the threshold, each channel's level rises only 1/`ratio` dB per input dB, following peaks over `attackMs` and recovering over `releaseMs`. `sound.Limiter(ceilingDB)` clips every sample to the ceiling. Both are `BusEffect`s for `Mixer.SetGroupEffects` and the offline PCM and WAV helpers; bus layouts and `game.yaml` cannot declare them yet ([#1399](https://github.com/nsgo-dev/game/issues/1399)).
 
 ### Opt-in software mixer
 

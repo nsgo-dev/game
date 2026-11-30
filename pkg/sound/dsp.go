@@ -522,29 +522,48 @@ func clampRange(v, lo, hi float64) float64 {
 	return min(max(v, lo), hi)
 }
 
-type compressorEffect struct{ threshold, ratio, attack, release float64 }
+type compressorEffect struct{ thresholdDB, ratio, attackMs, releaseMs float64 }
 
-// Compressor applies a simple stateful peak compressor in place.
+// Compressor returns a feed-forward peak compressor. Above thresholdDB dBFS, each channel's level rises only 1/ratio dB for every dB its input rises. The level it follows moves toward a louder peak over attackMs and back down over releaseMs milliseconds, where 0 or less reacts at once, and starts at silence on every ProcessSamples call like the other effects' state. A ratio of 1 or less, or a NaN or infinite parameter, leaves samples unchanged.
 func Compressor(thresholdDB, ratio, attackMs, releaseMs float64) BusEffect {
 	return compressorEffect{thresholdDB, ratio, attackMs, releaseMs}
 }
-func (c compressorEffect) ProcessSamples(s []float64, _, _ int) {
-	thr := math.Pow(10, c.threshold/20)
-	if thr <= 0 || c.ratio <= 0 {
+
+func (c compressorEffect) ProcessSamples(s []float64, sampleRate, channels int) {
+	if sampleRate <= 0 || channels <= 0 || !finite(c.thresholdDB) || !finite(c.ratio) || c.ratio <= 1 || !finite(c.attackMs) || !finite(c.releaseMs) {
 		return
 	}
+	smoothing := func(ms float64) float64 {
+		if ms <= 0 {
+			return 0
+		}
+		return math.Exp(-1000 / (ms * float64(sampleRate)))
+	}
+	attack, release := smoothing(c.attackMs), smoothing(c.releaseMs)
+	threshold := math.Pow(10, c.thresholdDB/20)
+	exponent := 1/c.ratio - 1
+	env := make([]float64, channels)
 	for i, x := range s {
-		a := math.Abs(x)
-		if a > thr {
-			s[i] = math.Copysign(thr+(a-thr)/c.ratio, x)
+		ch := i % channels
+		level := math.Abs(x)
+		k := release
+		if level > env[ch] {
+			k = attack
+		}
+		env[ch] = level + k*(env[ch]-level)
+		if env[ch] > threshold {
+			s[i] = x * math.Pow(env[ch]/threshold, exponent)
 		}
 	}
 }
 
+func finite(v float64) bool { return !math.IsNaN(v) && !math.IsInf(v, 0) }
+
 type limiterEffect struct{ ceiling float64 }
 
-// Limiter clamps peaks to a ceiling in dBFS.
+// Limiter returns an effect that clips every sample to ceilingDB dBFS, so no sample's magnitude exceeds it. A NaN ceiling leaves samples unchanged.
 func Limiter(ceilingDB float64) BusEffect { return limiterEffect{math.Pow(10, ceilingDB/20)} }
+
 func (l limiterEffect) ProcessSamples(s []float64, _, _ int) {
 	for i, x := range s {
 		if x > l.ceiling {
@@ -553,15 +572,5 @@ func (l limiterEffect) ProcessSamples(s []float64, _, _ int) {
 		if x < -l.ceiling {
 			s[i] = -l.ceiling
 		}
-	}
-}
-
-type eqEffect struct{ gain float64 }
-
-// EQ applies a deterministic broad gain in dB as a portable baseline.
-func EQ(gainDB float64) BusEffect { return eqEffect{math.Pow(10, gainDB/20)} }
-func (e eqEffect) ProcessSamples(s []float64, _, _ int) {
-	for i := range s {
-		s[i] *= e.gain
 	}
 }

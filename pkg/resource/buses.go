@@ -38,10 +38,7 @@ type BusEffect struct {
 	// Gain scales every sample (sound.Gain).
 	Gain *GainEffect `yaml:"gain,omitempty"`
 	// Bitcrush lowers bit depth and sample rate (sound.Bitcrush).
-	Bitcrush   *BitcrushEffect   `yaml:"bitcrush,omitempty"`
-	Compressor *CompressorEffect `yaml:"compressor,omitempty"`
-	Limiter    *LimiterEffect    `yaml:"limiter,omitempty"`
-	EQ         *EQEffect         `yaml:"eq,omitempty"`
+	Bitcrush *BitcrushEffect `yaml:"bitcrush,omitempty"`
 }
 
 // FilterEffect is a low-pass or high-pass biquad filter.
@@ -74,28 +71,6 @@ type ReverbEffect struct {
 type GainEffect struct {
 	// Factor is the scale; it must be finite and non-negative.
 	Factor float64 `yaml:"factor"`
-}
-
-// BitcrushEffect quantizes samples and holds frames for a lo-fi sound.
-type CompressorEffect struct {
-	ThresholdDB float64 `yaml:"thresholdDb"`
-	Ratio       float64 `yaml:"ratio"`
-	AttackMs    float64 `yaml:"attackMs"`
-	ReleaseMs   float64 `yaml:"releaseMs"`
-	Sidechain   string  `yaml:"sidechain,omitempty"`
-}
-
-// LimiterEffect keeps a bus's peaks under CeilingDB decibels, recovering over ReleaseMs milliseconds.
-type LimiterEffect struct {
-	CeilingDB float64 `yaml:"ceilingDb"`
-	ReleaseMs float64 `yaml:"releaseMs,omitempty"`
-}
-
-// EQEffect boosts or cuts GainDB decibels around the frequency Hz with bandwidth Q.
-type EQEffect struct {
-	GainDB float64 `yaml:"gainDb,omitempty"`
-	Hz     float64 `yaml:"hz,omitempty"`
-	Q      float64 `yaml:"q,omitempty"`
 }
 
 // BitcrushEffect quantizes samples and holds frames for a lo-fi sound.

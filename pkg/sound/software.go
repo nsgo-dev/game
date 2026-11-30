@@ -33,7 +33,7 @@ func NewSoftwareMixer(opts SoftwareOptions) *SoftwareMixer {
 	return &SoftwareMixer{sampleRate: opts.SampleRate, channels: opts.Channels, buses: map[string][]EffectInstance{}}
 }
 
-// SetBusEffects creates one stateful instance per effect for a bus.
+// SetBusEffects replaces a bus's effects with one instance per effect of chain that implements StatefulBusEffect. Other effects, which include every built-in one, keep no state between blocks and are skipped.
 func (m *SoftwareMixer) SetBusEffects(bus string, chain EffectChain) {
 	inst := make([]EffectInstance, 0, len(chain))
 	for _, fx := range chain {
@@ -44,7 +44,7 @@ func (m *SoftwareMixer) SetBusEffects(bus string, chain EffectChain) {
 	m.buses[bus] = inst
 }
 
-// Mix adds samples into dst after processing src through a bus. Buffers are interleaved float32.
+// Mix adds samples into dst after processing src through a bus. Buffers are interleaved float32. It does nothing when dst is shorter than src or src does not hold whole frames.
 func (m *SoftwareMixer) Mix(dst, src []float32, bus string) {
 	if len(dst) < len(src) {
 		return
@@ -63,7 +63,7 @@ func (m *SoftwareMixer) Mix(dst, src []float32, bus string) {
 	}
 }
 
-// SampleRate and Channels report the stream format.
+// SampleRate returns the sample rate in hertz the mixer's effect instances were created for.
 func (m *SoftwareMixer) SampleRate() int { return m.sampleRate }
 
 // Channels returns the number of interleaved channels the mixer writes.

@@ -374,9 +374,9 @@ door.SetCaption("门吱呀作响", func(label string, pan float32) {
 
 `resource.Music` 文件定义 BPM、片段、同步 stem、小节切换和确定性播放列表。资源解析时会校验项目相对的音频路径。
 
-### 动态与 EQ 效果
+### 动态效果
 
-声音效果契约提供可移植的压缩器、限制器和 EQ 构造函数。它们可放入 `resource.BusLayout` 效果链，也可用于离线 PCM 处理。
+`sound.Compressor(thresholdDB, ratio, attackMs, releaseMs)` 是前馈峰值压缩器：超过阈值后，输入每升高 1 dB，各声道电平只升高 1/`ratio` dB；电平跟随峰值的时间为 `attackMs`，回落时间为 `releaseMs`。`sound.Limiter(ceilingDB)` 把每个采样削到上限以内。两者都是 `BusEffect`，可用于 `Mixer.SetGroupEffects` 以及离线 PCM 和 WAV 辅助函数；总线布局和 `game.yaml` 暂时还不能声明它们（[#1399](https://github.com/nsgo-dev/game/issues/1399)）。
 
 ### 可选软件混音器
 

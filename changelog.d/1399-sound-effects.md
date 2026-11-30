@@ -1,3 +1,3 @@
 ### Added
 
-- Added compressor, limiter and EQ bus effect configuration and portable offline DSP constructors.
+- `sound`: `Compressor` and `Limiter` bus effects for `Mixer.SetGroupEffects` and offline PCM and WAV processing (#1399).
