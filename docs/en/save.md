@@ -136,6 +136,8 @@ err := store.LoadChecked("slot1", &snap, func() error {
 
 The [cards2d template](template-cards2d.md) shows a localized notice when either slot returns `ErrFutureVersion`. Play can continue for the session. Both slots are protected from writes, and **Save details** keeps the slot diagnostic and `core.App()` version and build available to copy.
 
+For a failed write, **Retry save** retries the current progress for each affected slot. If storage is full, the notice tells the player to free up space first. A finished deal's last playable table remains on disk until its result is saved.
+
 ## Player settings (`SettingsStore` & `AccessibilitySettings`)
 
 `NewDefaultSettingsStore` (`NewFileSettingsStore` / `NewStorageSettingsStore`) persists `Settings` (`Audio`, `Bindings`, `Display`, `Controls`, `Camera`, `Locale`, `Accessibility`, `Custom`) outside save slots with the same versioned envelope and backup recovery. Call `store.Subscribe(fn)` to react whenever `Save`, `Reset`, or `Delete` succeeds (used by `a11y.NewAssistFromSettings` to keep captions, menus, and effects synchronized with `gameui.SettingsMenu`).

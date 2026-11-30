@@ -136,6 +136,8 @@ err := store.LoadChecked("slot1", &snap, func() error {
 
 [cards2d 模板](template-cards2d.md)在任一存档槽返回 `ErrFutureVersion` 时显示本地化提示。玩家可以继续本次游玩，两个存档槽都会保持原样。**存档详情**提供可复制的存档槽诊断信息，以及 `core.App()` 报告的版本和构建号。
 
+写入失败时，**重试保存**会将当前进度重新写入受影响的存档槽。如果存储空间已满，提示会让玩家先腾出空间。牌局结束后，最后一份可继续游玩的牌桌存档会保留，直到本局结果保存成功。
+
 ## 玩家设置（`SettingsStore` 与 `AccessibilitySettings`）
 
 `NewDefaultSettingsStore`（`NewFileSettingsStore` / `NewStorageSettingsStore`）在存档槽之外独立保存 `Settings`（包含 `Audio`、`Bindings`、`Display`、`Controls`、`Camera`、`Locale`、`Accessibility`、`Custom`），同样具备版本信封与备份恢复。调用 `store.Subscribe(fn)` 可在每次 `Save`、`Reset` 或 `Delete` 成功时收到通知（`a11y.NewAssistFromSettings` 借此与 `gameui.SettingsMenu` 实时同步字幕、菜单与特效）。

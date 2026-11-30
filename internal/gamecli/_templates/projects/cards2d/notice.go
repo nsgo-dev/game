@@ -2,6 +2,7 @@ package main
 
 import (
 	_ "embed"
+	"errors"
 	"fmt"
 	"strings"
 
@@ -26,8 +27,44 @@ var noticeStrings = func() *l10n.Catalog {
 	return c
 }()
 
-// newerSaveNotice stays visible above the playable table for the whole unsaved session.
-func newerSaveNotice(cx *core.Scope, diagnostics []save.LoadDiagnostic) core.Node {
+type saveNotice struct {
+	title, message string
+	diagnostics    []save.LoadDiagnostic
+	canRetry       bool
+}
+
+func failedSave(slot string, err error) save.LoadDiagnostic {
+	if err == nil {
+		return save.LoadDiagnostic{}
+	}
+	d := save.DiagnosticError(slot, err)
+	// The template's pinned game version still returns NSGo's typed quota
+	// error without classifying it as storage_full.
+	if _, ok := errors.AsType[*core.StorageFullError](err); ok {
+		d.Code = "storage_full"
+	}
+	return d
+}
+
+func (g *cardGame) saveNotice() saveNotice {
+	_ = g.state.Get()
+	if len(g.newerSaves) > 0 {
+		return saveNotice{title: "save.newer", message: "save.update", diagnostics: g.newerSaves}
+	}
+	notice := saveNotice{title: "save.failed", message: "save.tryAgain", canRetry: true}
+	for _, d := range []save.LoadDiagnostic{g.recordsFailure, g.tableFailure} {
+		if d.Code != "" {
+			notice.diagnostics = append(notice.diagnostics, d)
+		}
+		if d.Code == "storage_full" {
+			notice.title, notice.message = "save.full", "save.freeSpace"
+		}
+	}
+	return notice
+}
+
+// saveNoticeView displays player guidance above the table and keeps technical details collapsed.
+func saveNoticeView(cx *core.Scope, current func() saveNotice, retry func()) core.Node {
 	locale := l10n.TemplateLocale(cx.Env().Locale(), []string{"en", "zh"})
 	text := func(key string, args ...l10n.Arg) string { return noticeStrings.T(locale, key, args...) }
 	app := core.App()
@@ -38,12 +75,14 @@ func newerSaveNotice(cx *core.Scope, diagnostics []save.LoadDiagnostic) core.Nod
 		app.Build = app.Version
 	}
 	version := text("save.version", l10n.Param("version", app.Version), l10n.Param("build", app.Build))
-	var details strings.Builder
-	details.WriteString(version)
-	for _, d := range diagnostics {
-		fmt.Fprintf(&details, "\n%s: %s", d.Slot, d.Message)
+	payload := func() string {
+		var details strings.Builder
+		details.WriteString(version)
+		for _, d := range current().diagnostics {
+			fmt.Fprintf(&details, "\n%s: %s", d.Slot, d.Message)
+		}
+		return details.String()
 	}
-	payload := details.String()
 	open := core.NewSignal(cx, false)
 	return core.View{
 		TestID: "save-notice",
@@ -54,17 +93,21 @@ func newerSaveNotice(cx *core.Scope, diagnostics []save.LoadDiagnostic) core.Nod
 			Gap:        6,
 		},
 		Children: []core.Node{
-			core.Text{TestID: "save-notice-title", Content: text("save.newer"), Style: core.Style{Color: textColor, FontSize: 16, FontWeight: core.FontWeightBold}},
-			core.Text{TestID: "save-notice-message", Content: text("save.update"), Style: core.Style{Color: textColor, FontSize: 14}},
-			core.View{Style: core.Style{AlignItems: core.AlignStart}, Children: []core.Node{
+			core.Text{TestID: "save-notice-title", ContentFunc: func() string { return text(current().title) }, Style: core.Style{Color: textColor, FontSize: 16, FontWeight: core.FontWeightBold}},
+			core.Text{TestID: "save-notice-message", ContentFunc: func() string { return text(current().message) }, Style: core.Style{Color: textColor, FontSize: 14}},
+			core.View{Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 8}, Children: []core.Node{
 				buttonWith("save-details-toggle", text("save.details"), func() { open.Set(!open.Get()) }, func() string { return text("save.details") }),
+				core.Show{
+					When: func() bool { return current().canRetry },
+					Then: func(*core.Scope) core.Node { return button(text("save.retry"), retry) },
+				},
 			}},
 			core.Show{
 				When: open.Get,
 				Then: func(*core.Scope) core.Node {
 					return core.View{Style: core.Style{Gap: 6, AlignItems: core.AlignStart}, Children: []core.Node{
-						core.Text{TestID: "save-diagnostics", Content: payload, Style: core.Style{Color: textColor, FontSize: 13}},
-						button(text("save.copy"), func() { cx.SetClipboard(payload) }),
+						core.Text{TestID: "save-diagnostics", ContentFunc: payload, Style: core.Style{Color: textColor, FontSize: 13}},
+						button(text("save.copy"), func() { cx.SetClipboard(payload()) }),
 					}}
 				},
 			},

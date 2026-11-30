@@ -189,6 +189,9 @@ func TestNewerSaveIsNotOverwritten(t *testing.T) {
 			if app.Exists("id:save-diagnostics") {
 				t.Fatal("technical details were visible before the player opened them")
 			}
+			if app.Exists("role:button Retry save") || app.Exists("role:button 重试保存") {
+				t.Fatal("a newer save offered to retry writing")
+			}
 			app.Press("role:button " + tc.details)
 			payload := app.Find("id:save-diagnostics").Text
 			if !strings.Contains(payload, tc.slot+":") || !strings.Contains(payload, "save version 2") || !strings.Contains(payload, Project.AppVersion) {
@@ -215,9 +218,103 @@ func TestNewerSaveIsNotOverwritten(t *testing.T) {
 	}
 }
 
+const storageFiller = "test-fill-storage"
+
+func fillSaveStorage(t *testing.T, storage core.Storage) {
+	t.Helper()
+	remaining := core.StorageQuota - len(storageFiller)
+	for _, key := range storage.Keys() {
+		value, _ := storage.GetItem(key)
+		remaining -= len(key) + len(value)
+	}
+	if err := storage.SetItem(storageFiller, strings.Repeat("x", remaining)); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestStorageFullNoticeKeepsBothSlotsUntilRetry(t *testing.T) {
+	app, g := startGame(t, nil, nsgotest.Environment(core.Environment{Locale: "en"}))
+	storage := app.Storage()
+	beforeRecords, _ := storage.GetItem(recordsKey)
+	beforeTable, _ := storage.GetItem(tableKey)
+	if beforeRecords == "" || beforeTable == "" {
+		t.Fatal("expected both slots to be saved before filling storage")
+	}
+	fillSaveStorage(t, storage)
+	keys := keyControls{app: app, g: g}
+	m, _ := nextMove(g.table)
+	keys.make(m)
+	app.Find("text:Storage is full")
+	app.Find("text:Free up space for this game, then try saving again.")
+	app.Press("role:button New deal")
+	app.Find("text:Deal 2")
+	app.Press("role:button Retry save")
+	if got, _ := storage.GetItem(recordsKey); got != beforeRecords {
+		t.Fatalf("records changed during failed save: %q", got)
+	}
+	if got, _ := storage.GetItem(tableKey); got != beforeTable {
+		t.Fatalf("table changed during failed save: %q", got)
+	}
+	app.Press("role:button Save details")
+	if details := app.Find("id:save-diagnostics").Text; !strings.Contains(details, "records:") || !strings.Contains(details, "table:") || !strings.Contains(details, "storage is full") {
+		t.Fatalf("expected both slot errors in details, got %q", details)
+	}
+	app.Press("role:button Save details")
+
+	storage.RemoveItem(storageFiller)
+	app.Press("role:button Retry save")
+	if app.Exists("id:save-notice") {
+		t.Fatal("save failure remained visible after both slots were saved")
+	}
+	var savedRecords records
+	if err := g.store.Load(recordsSlot, &savedRecords); err != nil || savedRecords != g.records {
+		t.Fatalf("retried records = %+v, err = %v, want %+v", savedRecords, err, g.records)
+	}
+	var savedTable tableSave
+	if err := g.store.Load(tableSlot, &savedTable); err != nil || !reflect.DeepEqual(savedTable, g.table.snapshot()) {
+		t.Fatalf("retried table = %+v, err = %v, want deal %d", savedTable, err, g.table.deal)
+	}
+}
+
+func TestStorageFullKeepsTheTableUntilTheResultIsSaved(t *testing.T) {
+	// The tenth win needs one more byte even if the records backup fits.
+	app, g := startGame(t, map[string]string{recordsKey: recordsJSON(t, records{NextDeal: winDeal, Wins: 9})}, nsgotest.Environment(core.Environment{Locale: "en"}))
+	storage := app.Storage()
+	beforeTable, _ := storage.GetItem(tableKey)
+	if beforeTable == "" {
+		t.Fatal("expected a saved table before filling storage")
+	}
+	fillSaveStorage(t, storage)
+	if got := playThrough(t, g, keyControls{app: app, g: g}, nextMove); got != won {
+		t.Fatalf("result = %v, want won", got)
+	}
+	app.Find("text:Storage is full")
+	if table, _ := storage.GetItem(tableKey); table != beforeTable {
+		t.Fatal("finishing the game discarded the table before the result was saved")
+	}
+	storage.RemoveItem(storageFiller)
+	app.Press("role:button Retry save")
+	if app.Exists("id:save-notice") || g.store.Exists(tableSlot) {
+		t.Fatal("saving the result should clear the notice and remove the saved table")
+	}
+	var saved records
+	if err := g.store.Load(recordsSlot, &saved); err != nil || saved.Wins != 10 {
+		t.Fatalf("saved result = %+v, err = %v, want ten wins", saved, err)
+	}
+}
+
 func TestNewerSaveNoticeScreenshots(t *testing.T) {
 	app, _ := startGame(t, map[string]string{recordsKey: `{"version":2,"data":{"nextDeal":40,"wins":30,"losses":9}}`}, nsgotest.Environment(core.Environment{Locale: "en"}))
 	app.Screenshot("cards2d-save-newer-after")
 	app.Press("role:button Save details")
 	app.Screenshot("cards2d-save-newer-details")
+}
+
+func TestStorageFullNoticeScreenshot(t *testing.T) {
+	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
+		cx.ProvideStorage("save-notice", 1)
+		return Root(cx)
+	}, nsgotest.Size(360, 640), nsgotest.Environment(core.Environment{Locale: "en"}))
+	app.Find("text:Storage is full")
+	app.Screenshot("cards2d-save-storage-full")
 }

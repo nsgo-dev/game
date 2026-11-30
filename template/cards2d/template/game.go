@@ -52,7 +52,7 @@ func root(cx *core.Scope, started func(*cardGame)) core.Node {
 	if started != nil {
 		started(g)
 	}
-	return g.view(cx)
+	return g.view()
 }
 
 // cardGame ties a table to the screen: the loop steps its cards' moves and the player's input, the Canvas draws it in the virtual resolution of game.yaml, and the game is saved after every move.
@@ -67,6 +67,8 @@ type cardGame struct {
 	records records
 	// A newer save prevents writes to both slots for this session.
 	newerSaves []save.LoadDiagnostic
+	// Each write failure stays visible until that slot is saved successfully.
+	recordsFailure, tableFailure save.LoadDiagnostic
 	// recorded is set once the current game's win or loss has been counted.
 	recorded bool
 
@@ -163,9 +165,7 @@ func (g *cardGame) moved() {
 	t := g.table
 	switch {
 	case t.result == playing:
-		if len(g.newerSaves) == 0 {
-			_ = g.store.Save(tableSlot, t.snapshot())
-		}
+		g.saveTable()
 	case !g.recorded:
 		g.recorded = true
 		if t.result == won {
@@ -174,9 +174,7 @@ func (g *cardGame) moved() {
 			g.records.Losses++
 		}
 		g.saveRecords()
-		if len(g.newerSaves) == 0 {
-			_ = g.store.Delete(tableSlot)
-		}
+		g.saveTable()
 	}
 	g.selected = min(max(g.selected, 0), max(t.hand.Len()-1, 0))
 	g.changed()
@@ -184,8 +182,31 @@ func (g *cardGame) moved() {
 
 func (g *cardGame) saveRecords() {
 	if len(g.newerSaves) == 0 {
-		_ = g.store.Save(recordsSlot, g.records)
+		g.recordsFailure = failedSave(recordsSlot, g.store.Save(recordsSlot, g.records))
 	}
+}
+
+func (g *cardGame) saveTable() {
+	if len(g.newerSaves) > 0 {
+		return
+	}
+	if g.table.result == playing {
+		g.tableFailure = failedSave(tableSlot, g.store.Save(tableSlot, g.table.snapshot()))
+	} else if g.recordsFailure.Code == "" {
+		// Keep the last playable table until the result has been saved.
+		g.tableFailure = failedSave(tableSlot, g.store.Delete(tableSlot))
+	}
+}
+
+func (g *cardGame) retrySave() {
+	retryRecords := g.recordsFailure.Code != ""
+	if retryRecords {
+		g.saveRecords()
+	}
+	if g.tableFailure.Code != "" || (retryRecords && g.table.result != playing) {
+		g.saveTable()
+	}
+	g.changed()
 }
 
 // changed tells the native views that the table or the selection changed.
