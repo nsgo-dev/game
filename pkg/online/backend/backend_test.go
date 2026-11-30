@@ -139,7 +139,10 @@ func TestRPCBeforeHookKeepsBodyOnNilAndRefusesInvalidJSON(t *testing.T) {
 		t.Fatal(err)
 	}
 	var got string
-	if err := b.RPC("echo", func(_ context.Context, _ Caller, raw json.RawMessage) (any, error) { got = string(raw); return nil, nil }); err != nil {
+	if err := b.RPC("echo", func(_ context.Context, _ Caller, raw json.RawMessage) (any, error) {
+		got = string(raw)
+		return nil, nil
+	}); err != nil {
 		t.Fatal(err)
 	}
 	if rec := serve(b, "POST", "/v1/rpc/echo", `{"value":1}`, ""); rec.Code != http.StatusOK || got != `{"value":1}` {

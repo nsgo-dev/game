@@ -37,7 +37,7 @@ var (
 	ErrAdBusy = errors.New("liveops: an ad is already showing")
 	// ErrAdPlacement is returned when Ads was built from an AdsConfig with placements and a show names a placement the config does not declare, or one declared with another kind.
 	ErrAdPlacement = errors.New("liveops: unknown ad placement")
-	errNilAdHost = errors.New("liveops: nil ad host")
+	errNilAdHost   = errors.New("liveops: nil ad host")
 )
 
 // AdHost is the host platform bridge. placement is the placement's unitId when Ads was built by NewAds from an AdsConfig that declares placements, and the name the game passed otherwise. Show must invoke done at most once, with ended true only when a rewarded video played to the end; Ads ignores any further calls. An error wrapping ErrAdNoFill means the platform had no ad to show.
