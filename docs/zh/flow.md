@@ -264,8 +264,6 @@ opened := vars.Self("chest_01").Bool("opened")
 
 ## 地图事件（`ParseMapEvent`、`EventRunner`）
 
-### 地图事件（ParseMapEvent、EventRunner）
-
 地图事件把宝箱、告示牌、门和一次性触发写成 YAML，而不是 Go 代码：一个按顺序排列的页面列表，每页有条件、触发方式和一串命令。
 
 ```yaml
