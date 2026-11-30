@@ -334,6 +334,7 @@ func TestTopDownExplorerFixtureDeterminism(t *testing.T) {
 	}
 	cfg.Runs.Count = 6
 	cfg.Runs.MaxDuration = 30 * time.Second
+	cfg.Baselines = nil // this fixture intentionally shortens the template duration
 	// The template's baselines describe its own game, not this fixture world, and its idle.within follows the template's maxDuration, which this fixture shortens; baseline execution is covered by baseline_execution_test.go.
 	cfg.Baselines = nil
 
@@ -417,6 +418,7 @@ func TestTopDownExplorerFixtureDeterminism(t *testing.T) {
 	shortCfg := cfg.Clone()
 	shortCfg.Runs.Count = 1
 	shortCfg.Runs.MaxDuration = 100 * time.Millisecond
+	shortCfg.Baselines = nil // this fixture intentionally shortens the template duration
 	shortRes, err := playtest.Run(shortCfg, makeSim, playtest.RunOptions{})
 	if err != nil {
 		t.Fatalf("short timeout Run: %v", err)
@@ -604,6 +606,7 @@ func TestShooterBotFixtureDeterminismAndReactionTime(t *testing.T) {
 	}
 	cfg.Runs.Count = 8
 	cfg.Runs.MaxDuration = 10 * time.Second
+	cfg.Baselines = nil // this fixture intentionally shortens the template duration
 	// The template's baselines describe its own game, not this fixture world, and its idle.within follows the template's maxDuration, which this fixture shortens; baseline execution is covered by baseline_execution_test.go.
 	cfg.Baselines = nil
 
@@ -1153,6 +1156,7 @@ func TestCardAIFixtureTournamentDeterminismAndMatrix(t *testing.T) {
 	}
 	cfg.Runs.Count = 2
 	cfg.Runs.MaxDuration = 3 * time.Minute
+	cfg.Baselines = nil // this fixture intentionally shortens the template duration
 	// The template's baselines describe its own game, not this fixture world, and its idle.within follows the template's maxDuration, which this fixture shortens; baseline execution is covered by baseline_execution_test.go.
 	cfg.Baselines = nil
 	cfg.Bot.Params["matchesPerPair"] = 12
