@@ -110,7 +110,8 @@ jobs:
           - depot-macos-15
           - depot-windows-2025-4
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 20
+    # Windows runs the same suite about a third slower and reached the old 20-minute limit on main (run for 33b32b444), cancelling a job that had no failing test.
+    timeout-minutes: ${{ matrix.os == 'depot-windows-2025-4' && 35 || 20 }}
     steps:
       # Two commits deep, so the light lane's whitespace check can diff the pull request's merge commit against its first parent, the base branch it merges into.
       - name: Check out
