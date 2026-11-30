@@ -10,9 +10,7 @@ paths where the platform cannot wait.
 
 ## Decision
 
-The root package exposes `QuitGuard` with `Unsaved`, `Save`, `Decide`, and
-`SaveForced`. Ordinary unsaved requests return `QuitAsk`. Forced requests return
-`QuitSaveAndAllow` and may perform a best-effort save that does not block quit.
+`save.QuitGuard` (`pkg/save/quitguard.go`) exposes `Unsaved`, `Save`, `Decide`, and `SaveForced`. It started in the root package and moved to `pkg/save`, beside `DirtyState`'s close decision, when the root was narrowed to the Loop. Ordinary unsaved requests return `QuitAsk`. Forced requests return `QuitSaveAndAllow` and may perform a best-effort save that does not block quit.
 
 ## Alternatives considered
 

@@ -14,8 +14,10 @@ const (
 
 // QuitGuard evaluates whether a quit request needs a user decision. It keeps platform wiring out of game logic so desktop and mobile adapters can share the same fail-safe policy; DirtyState.Decide answers the same question for a close that can save on the spot.
 type QuitGuard struct {
+	// Unsaved reports whether the game has progress a quit would lose; nil means it never does.
 	Unsaved func() bool
-	Save    func() error
+	// Save writes that progress for SaveForced; nil makes SaveForced do nothing.
+	Save func() error
 }
 
 // Decide returns QuitAsk only for non-forced requests with unsaved progress. A forced request returns QuitSaveAndAllow. The caller should invoke SaveForced before continuing, and continue even when that save fails.
