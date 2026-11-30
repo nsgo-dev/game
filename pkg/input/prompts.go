@@ -287,8 +287,9 @@ type Prompt struct {
 //
 // The zero value is ready to use.
 type PromptTable struct {
-	entries map[string]map[DeviceKind]Prompt
-	glyphs  *GlyphSet
+	entries  map[string]map[DeviceKind]Prompt
+	defaults map[string]map[DeviceKind]Prompt
+	glyphs   *GlyphSet
 }
 
 // NewPromptTable returns an empty PromptTable.
@@ -296,7 +297,7 @@ func NewPromptTable() *PromptTable {
 	return &PromptTable{}
 }
 
-// DefaultPromptTable returns a PromptTable pre-populated with prompts for common game actions across touch, mouse, keyboard, and Xbox/PlayStation/Nintendo/generic gamepads.
+// DefaultPromptTable returns a PromptTable with fallback prompts for common game actions across touch, mouse, keyboard, and Xbox/PlayStation/Nintendo/generic gamepads.
 func DefaultPromptTable() *PromptTable {
 	pt := NewPromptTable()
 	pt.SetMany("jump", map[DeviceKind]Prompt{
@@ -362,6 +363,7 @@ func DefaultPromptTable() *PromptTable {
 		DeviceGamepadNintendo:    {Label: "[+]", Icon: "gamepad_nintendo_plus", Glyph: "+"},
 		DeviceGamepadGeneric:     {Label: "[Start]", Icon: "gamepad_start", Glyph: "Start"},
 	})
+	pt.defaults, pt.entries = pt.entries, nil
 	return pt
 }
 
@@ -395,7 +397,7 @@ func (t *PromptTable) SetGlyphSet(g *GlyphSet) {
 	}
 }
 
-// PromptForBindings resolves an action's prompt for tracker's device: a table entry registered for that exact device first, then the glyph set's prompt for the first of the action's current bindings (including enabled mapping contexts) that the device can press, looked up along the device fallback chain, and finally the table's fallback chain and the action name. A nil actions or no installed glyph set skips the binding step.
+// PromptForBindings resolves an action's prompt for tracker's device: an explicit table entry registered for that exact device first, then the glyph set's prompt for the first of the action's current bindings (including enabled mapping contexts) that the device can press, looked up along the device fallback chain, and finally the table's fallback chain and the action name. A nil actions or no installed glyph set skips the binding step.
 func (t *PromptTable) PromptForBindings(action string, actions *Actions, tracker *DeviceTracker) Prompt {
 	if t == nil {
 		return Prompt{Label: action}
@@ -404,17 +406,20 @@ func (t *PromptTable) PromptForBindings(action string, actions *Actions, tracker
 	if tracker != nil {
 		device = tracker.LastDevice()
 	}
-	// Only an entry for the active device itself overrides the binding: the fallback chain ends at the keyboard, so consulting it here would show a gamepad player a keyboard prompt instead of their own button.
-	if p, ok := t.Lookup(action, device); ok {
+	if t.glyphs == nil || actions == nil {
+		return t.Prompt(action, device)
+	}
+	// Only a custom entry for the active device overrides its current binding.
+	if p, ok := t.entries[action][device]; ok {
 		return p
 	}
-	if t.glyphs != nil && actions != nil {
-		for _, in := range actions.liveBindings()[action] {
-			if matchesPromptDevice(in, device) {
-				for _, candidate := range deviceFallbackChain(device) {
-					if p, ok := t.glyphs.Lookup(candidate, promptToken(in)); ok {
-						return p
-					}
+	devices := deviceFallbackChain(device)
+	for _, in := range actions.liveBindings()[action] {
+		if matchesPromptDevice(in, device) {
+			token := promptToken(in)
+			for _, candidate := range devices {
+				if p, ok := t.glyphs.Lookup(candidate, token); ok {
+					return p
 				}
 			}
 		}
@@ -456,30 +461,27 @@ func promptToken(in Input) string {
 
 // Delete removes the prompt registered for (action, device).
 func (t *PromptTable) Delete(action string, device DeviceKind) {
-	if byDevice := t.entries[action]; byDevice != nil {
-		delete(byDevice, device)
-		if len(byDevice) == 0 {
-			delete(t.entries, action)
-		}
+	delete(t.entries[action], device)
+	if len(t.entries[action]) == 0 {
+		delete(t.entries, action)
 	}
+	delete(t.defaults[action], device)
 }
 
-// Lookup returns the prompt explicitly registered for (action, device) without consulting the fallback chain.
+// Lookup returns the prompt registered or supplied by default for (action, device), without consulting the device fallback chain.
 func (t *PromptTable) Lookup(action string, device DeviceKind) (Prompt, bool) {
-	if byDevice := t.entries[action]; byDevice != nil {
-		p, ok := byDevice[device]
-		return p, ok
+	if p, ok := t.entries[action][device]; ok {
+		return p, true
 	}
-	return Prompt{}, false
+	p, ok := t.defaults[action][device]
+	return p, ok
 }
 
 // Prompt resolves the prompt for (action, device) using the device fallback chain (e.g. GamepadPlayStation -> GamepadGeneric -> Keyboard -> action name).
 func (t *PromptTable) Prompt(action string, device DeviceKind) Prompt {
-	if byDevice := t.entries[action]; byDevice != nil {
-		for _, candidate := range deviceFallbackChain(device) {
-			if p, ok := byDevice[candidate]; ok {
-				return p
-			}
+	for _, candidate := range deviceFallbackChain(device) {
+		if p, ok := t.Lookup(action, candidate); ok {
+			return p
 		}
 	}
 	return Prompt{Label: action}
