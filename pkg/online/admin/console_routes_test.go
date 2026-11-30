@@ -28,7 +28,9 @@ func (f *fixture) token(t *testing.T, operator string) string {
 
 func TestReasonHeaderGoesIntoTheAuditRecord(t *testing.T) {
 	f := newFixture(t, "")
+	handled := 0
 	if err := f.srv.Handle(admin.Route{Method: http.MethodDelete, Path: "/admin/v1/accounts/{id}", Permission: "accounts.delete", Handler: func(w http.ResponseWriter, r *http.Request, c *admin.Call) {
+		handled++
 		c.SetSubject("account:" + r.PathValue("id"))
 		w.WriteHeader(http.StatusNoContent)
 	}}); err != nil {
@@ -37,7 +39,9 @@ func TestReasonHeaderGoesIntoTheAuditRecord(t *testing.T) {
 	tok := f.token(t, "ada")
 	send := func(method, path, reason string) int {
 		hr := httptest.NewRequest(method, "http://admin.internal"+path, nil)
-		hr.Header.Set("Authorization", "Bearer "+tok)
+		if tok != "" {
+			hr.Header.Set("Authorization", "Bearer "+tok)
+		}
 		if reason != "" {
 			hr.Header.Set(admin.ReasonHeader, reason)
 		}
@@ -66,15 +70,31 @@ func TestReasonHeaderGoesIntoTheAuditRecord(t *testing.T) {
 	if r := f.audit.last(t); r.Data["reason"] != nil {
 		t.Fatalf("record %+v, want no reason", r)
 	}
-	// A reason that is not percent-encoded UTF-8 text, holds a control character or is too long is refused before the handler runs or anything is recorded.
-	before := f.audit.count()
-	for _, bad := range []string{"%zz", "%FF%FE", "line%0Abreak", url.QueryEscape(strings.Repeat("x", admin.MaxReasonBytes+1))} {
+	// A reason that is not percent-encoded UTF-8 text, holds a control character or is too long is refused before the handler runs, and the refusal is audited without the reason.
+	bads := []string{"%zz", "%FF%FE", "line%0Abreak", url.QueryEscape(strings.Repeat("x", admin.MaxReasonBytes+1))}
+	ran := handled
+	for _, bad := range bads {
 		if code := send(http.MethodDelete, "/admin/v1/accounts/44", bad); code != http.StatusBadRequest {
 			t.Errorf("reason %q = %d, want 400", bad, code)
 		}
+		if r := f.audit.last(t); r.Action != "accounts.delete" || r.Data["status"] != http.StatusBadRequest || r.Data["reason"] != nil {
+			t.Errorf("reason %q recorded as %+v, want a 400 without the reason", bad, r)
+		}
 	}
-	if f.audit.count() != before {
-		t.Error("a refused reason was recorded")
+	if handled != ran {
+		t.Error("the handler ran for a refused reason")
+	}
+	// Authorization comes before the reason: an anonymous caller with a bad reason is refused as unauthenticated and audited as such, never told the route parses the header.
+	tok = ""
+	before := f.audit.count()
+	if code := send(http.MethodDelete, "/admin/v1/accounts/44", bads[0]); code != http.StatusUnauthorized {
+		t.Errorf("anonymous with a bad reason = %d, want 401", code)
+	}
+	if f.audit.count() != before+1 || f.audit.last(t).Action == "accounts.delete" {
+		t.Errorf("anonymous refusal recorded as %+v, want one denial record", f.audit.last(t))
+	}
+	if handled != ran {
+		t.Error("the handler ran for an anonymous caller")
 	}
 }
 
@@ -92,25 +112,43 @@ func TestOperatorsRouteListsWithoutHashes(t *testing.T) {
 	if strings.Contains(w.Body.String(), "argon2") {
 		t.Fatalf("the operators route leaks password hashes: %s", w.Body)
 	}
-	var got struct {
+	type listing struct {
 		Operators []struct {
 			ID       string `json:"id"`
 			Role     string `json:"role"`
-			Password bool   `json:"password"`
-			TOTP     bool   `json:"totp"`
+			Password *bool  `json:"password"`
+			TOTP     *bool  `json:"totp"`
 		} `json:"operators"`
 		Roles map[string][]string `json:"roles"`
 	}
-	if err := json.Unmarshal(w.Body.Bytes(), &got); err != nil {
-		t.Fatal(err)
+	show := func(b *bool) string {
+		if b == nil {
+			return "-"
+		}
+		return fmt.Sprint(*b)
 	}
-	want := fmt.Sprint([]any{"ada owner true true", "vic viewer true false", "ci viewer false false"})
-	var have []any
-	for _, op := range got.Operators {
-		have = append(have, fmt.Sprintf("%s %s %v %v", op.ID, op.Role, op.Password, op.TOTP))
+	list := func(body []byte) (listing, string) {
+		var got listing
+		if err := json.Unmarshal(body, &got); err != nil {
+			t.Fatal(err)
+		}
+		var have []any
+		for _, op := range got.Operators {
+			have = append(have, fmt.Sprintf("%s %s %s %s", op.ID, op.Role, show(op.Password), show(op.TOTP)))
+		}
+		return got, fmt.Sprint(have)
 	}
-	if fmt.Sprint(have) != want {
-		t.Errorf("operators = %v, want %v", have, want)
+	// A viewer sees who the operators are, not how they sign in: which of them lack a second factor is for operators.read.auth.
+	got, have := list(w.Body.Bytes())
+	if want := fmt.Sprint([]any{"ada owner - -", "vic viewer - -", "ci viewer - -"}); have != want {
+		t.Errorf("operators for a viewer = %v, want %v", have, want)
+	}
+	owner := f.do(req{method: http.MethodGet, path: admin.OperatorsPath, bearer: f.token(t, "ada")})
+	if owner.Code != http.StatusOK {
+		t.Fatalf("owner = %d %s", owner.Code, owner.Body)
+	}
+	if _, have := list(owner.Body.Bytes()); have != fmt.Sprint([]any{"ada owner true true", "vic viewer true false", "ci viewer false false"}) {
+		t.Errorf("operators for the owner = %v", have)
 	}
 	if len(got.Roles) != len(admin.BuiltinRoles())+1 || fmt.Sprint(got.Roles["support-lead"]) != "[*.read accounts.*]" || fmt.Sprint(got.Roles["viewer"]) != "[*.read]" {
 		t.Errorf("roles = %v", got.Roles)
@@ -150,7 +188,15 @@ func TestHealthRoute(t *testing.T) {
 	if err := json.Unmarshal(w.Body.Bytes(), &got); err != nil || w.Code != http.StatusOK {
 		t.Fatalf("health = %d %s", w.Code, w.Body)
 	}
-	if got.Service != "accounts" || got.Ready || got.Error != "database: ping timed out" || !strings.Contains(got.Metrics, `requests_total{route="a"} 3`) {
-		t.Fatalf("health = %+v", got)
+	// A viewer learns the service is not ready, not the error, which may name internal hosts.
+	if got.Service != "accounts" || got.Ready || got.Error != "" || !strings.Contains(got.Metrics, `requests_total{route="a"} 3`) {
+		t.Fatalf("health for a viewer = %+v", got)
+	}
+	w = f.do(req{method: http.MethodGet, path: admin.HealthPath, bearer: f.token(t, "ada")})
+	if err := json.Unmarshal(w.Body.Bytes(), &got); err != nil || w.Code != http.StatusOK {
+		t.Fatalf("health for the owner = %d %s", w.Code, w.Body)
+	}
+	if got.Ready || got.Error != "database: ping timed out" {
+		t.Fatalf("health for the owner = %+v, want the error", got)
 	}
 }

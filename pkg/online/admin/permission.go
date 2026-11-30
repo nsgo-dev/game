@@ -15,8 +15,12 @@ const (
 	PermServerPprof = "server.pprof"
 	// PermOperatorsRead lets an operator list the operators and roles of the operators file in force (GET /admin/v1/operators), without their password hashes.
 	PermOperatorsRead = "operators.read"
+	// PermOperatorsReadAuth also lists, with PermOperatorsRead, whether each operator signs in with a password and with TOTP. "*.read" does not grant it, so the viewer role cannot learn which operators lack a second factor.
+	PermOperatorsReadAuth = "operators.read.auth"
 	// PermHealthRead lets an operator read the service's readiness and metrics (GET /admin/v1/health).
 	PermHealthRead = "health.read"
+	// PermHealthReadDetail also answers, with PermHealthRead, why the service is not ready: the readiness check's error, which may name internal hosts. "*.read" does not grant it.
+	PermHealthReadDetail = "health.read.detail"
 )
 
 // The built-in roles. operators.yaml may use them without defining them and may not redefine them.

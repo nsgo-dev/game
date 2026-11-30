@@ -452,18 +452,19 @@ func (s *Server) route(rt Route) http.Handler {
 	}
 	audited := rt.Method != http.MethodGet || rt.AuditReads
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		reason, ok := requestReason(r)
-		if !ok {
-			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "bad_request", "field": ReasonHeader})
-			return
-		}
+		// Authorization comes first, so a request that may not call the route is refused (and audited) as such whatever its reason header; a bad reason from an authorized caller is answered 400 without running the handler, and audited like any other call.
 		p, ok := s.require(w, r, rt.Permission)
 		if !ok {
 			return
 		}
 		c := &Call{Principal: p}
 		sw := &statusWriter{ResponseWriter: w}
-		rt.Handler(sw, r, c)
+		reason, ok := requestReason(r)
+		if ok {
+			rt.Handler(sw, r, c)
+		} else {
+			writeJSON(sw, http.StatusBadRequest, map[string]string{"error": "bad_request", "field": ReasonHeader})
+		}
 		if audited {
 			data := c.data
 			if data == nil {
@@ -1067,10 +1068,11 @@ func (s *Server) readAudit(w http.ResponseWriter, r *http.Request) {
 
 // operatorInfo is one operator as GET /admin/v1/operators lists it: never its password hash.
 type operatorInfo struct {
-	ID              string `json:"id"`
-	Role            string `json:"role"`
-	Password        bool   `json:"password"`
-	TOTP            bool   `json:"totp"`
+	ID   string `json:"id"`
+	Role string `json:"role"`
+	// Password and TOTP say how the operator signs in, listed only to a caller with PermOperatorsReadAuth: they tell which accounts lack a second factor.
+	Password        *bool  `json:"password,omitempty"`
+	TOTP            *bool  `json:"totp,omitempty"`
 	TokensNotBefore string `json:"tokensNotBefore,omitempty"`
 }
 
@@ -1080,15 +1082,22 @@ type operatorsPage struct {
 	Roles     map[string][]string `json:"roles"`
 }
 
-// listOperators serves GET /admin/v1/operators: the operators of the file in force, in its order, whether each signs in with a password and with TOTP, and the permission patterns of every role, the built-in ones included.
+// listOperators serves GET /admin/v1/operators: the operators of the file in force, in its order, whether each signs in with a password and with TOTP when the caller has PermOperatorsReadAuth, and the permission patterns of every role, the built-in ones included.
 func (s *Server) listOperators(w http.ResponseWriter, r *http.Request) {
-	if _, ok := s.require(w, r, PermOperatorsRead); !ok {
+	p, ok := s.require(w, r, PermOperatorsRead)
+	if !ok {
 		return
 	}
+	auth := p.Can(PermOperatorsReadAuth)
 	dir := s.dir.Load()
 	out := operatorsPage{Operators: make([]operatorInfo, 0, len(dir.ops.Operators)), Roles: map[string][]string{}}
 	for _, op := range dir.ops.Operators {
-		out.Operators = append(out.Operators, operatorInfo{ID: op.ID, Role: op.Role, Password: op.Password != "", TOTP: op.TOTP == TOTPRequired, TokensNotBefore: op.TokensNotBefore})
+		info := operatorInfo{ID: op.ID, Role: op.Role, TokensNotBefore: op.TokensNotBefore}
+		if auth {
+			password, totp := op.Password != "", op.TOTP == TOTPRequired
+			info.Password, info.TOTP = &password, &totp
+		}
+		out.Operators = append(out.Operators, info)
 	}
 	for _, name := range BuiltinRoles() {
 		out.Roles[name], _ = BuiltinRole(name)
@@ -1107,9 +1116,10 @@ type healthReport struct {
 	Metrics string `json:"metrics"`
 }
 
-// readHealth serves GET /admin/v1/health from Options.Health: whether the service is ready, why not, and its metrics in the Prometheus text format.
+// readHealth serves GET /admin/v1/health from Options.Health: whether the service is ready, why not to a caller with PermHealthReadDetail (the error may name internal hosts; it is logged for everyone else), and its metrics in the Prometheus text format.
 func (s *Server) readHealth(w http.ResponseWriter, r *http.Request) {
-	if _, ok := s.require(w, r, PermHealthRead); !ok {
+	p, ok := s.require(w, r, PermHealthRead)
+	if !ok {
 		return
 	}
 	if s.health == nil {
@@ -1118,7 +1128,12 @@ func (s *Server) readHealth(w http.ResponseWriter, r *http.Request) {
 	}
 	out := healthReport{Service: s.service, Ready: true}
 	if err := s.health.CheckReady(r.Context()); err != nil {
-		out.Ready, out.Error = false, err.Error()
+		out.Ready = false
+		if p.Can(PermHealthReadDetail) {
+			out.Error = err.Error()
+		} else {
+			s.log.Warn("admin: the service is not ready", "err", err, "operator", p.Operator)
+		}
 	}
 	var b strings.Builder
 	s.health.WriteMetrics(r.Context(), &b)
