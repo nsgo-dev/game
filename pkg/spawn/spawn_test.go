@@ -238,3 +238,45 @@ func TestStateRoundTripContinuesTheSameSpawns(t *testing.T) {
 		t.Fatalf("restored director live %d elapsed %v, want %d and %v", b.Live(), b.State().Elapsed, a.Live(), a.State().Elapsed)
 	}
 }
+
+func TestSetMaxLiveGrowsAndShrinksTheCap(t *testing.T) {
+	d := &Document{Version: 1, MaxLive: 4, Waves: []Wave{{Groups: []Group{{Enemy: "bat", Count: 100}}}}}
+	dir := NewDirector(d, random.New(1))
+	view := Rect{Min: Vec2{-1, -1}, Max: Vec2{1, 1}}
+	if got := len(dir.Step(0.1, view, Vec2{})); got != 4 || dir.MaxLive() != 4 {
+		t.Fatalf("document cap emitted %d with MaxLive %d, want 4 and 4", got, dir.MaxLive())
+	}
+	dir.SetMaxLive(10)
+	if got := len(dir.Step(0.1, view, Vec2{})); got != 6 || dir.Live() != 10 || dir.MaxLive() != 10 {
+		t.Fatalf("raised cap emitted %d, live %d, MaxLive %d, want 6, 10 and 10", got, dir.Live(), dir.MaxLive())
+	}
+	dir.SetMaxLive(3)
+	dir.SetLive(5)
+	if got := len(dir.Step(0.1, view, Vec2{})); got != 0 {
+		t.Fatalf("a cap below Live emitted %d spawns", got)
+	}
+	dir.SetLive(1)
+	if got := len(dir.Step(0.1, view, Vec2{})); got != 2 {
+		t.Fatalf("lowered cap emitted %d spawns, want 2", got)
+	}
+	dir.SetMaxLive(-1)
+	dir.SetLive(0)
+	if got := len(dir.Step(0.1, view, Vec2{})); got != 4 || dir.MaxLive() != 4 {
+		t.Fatalf("reset cap emitted %d with MaxLive %d, want the document's 4", got, dir.MaxLive())
+	}
+	if d.MaxLive != 4 {
+		t.Fatalf("SetMaxLive changed the caller's document to %d", d.MaxLive)
+	}
+}
+
+func TestSetMaxLiveIsNotPartOfState(t *testing.T) {
+	d := &Document{Version: 1, MaxLive: 2, Waves: []Wave{{Groups: []Group{{Enemy: "bat", Count: 10}}}}}
+	a := NewDirector(d, random.New(3))
+	a.SetMaxLive(8)
+	a.Step(0.1, Rect{}, Vec2{})
+	b := NewDirector(d, random.New(3))
+	b.SetState(a.State())
+	if b.MaxLive() != 2 {
+		t.Fatalf("restored director MaxLive = %d, want the document's 2", b.MaxLive())
+	}
+}

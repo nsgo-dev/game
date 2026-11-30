@@ -146,6 +146,8 @@ type Director struct {
 	live  int
 	// maxPerStep caps how many spawns one step emits, 0 when unbounded.
 	maxPerStep int
+	// maxLive overrides the document's maxLive, 0 when the document's value applies.
+	maxLive int
 }
 
 // NewDirector returns a deterministic director for a copy of doc and stream. It panics if doc or stream is nil.
@@ -190,7 +192,23 @@ func (d *Director) SetMaxPerStep(n int) {
 // MaxPerStep returns the per-step spawn cap, 0 when one step may emit as many spawns as the live cap allows.
 func (d *Director) MaxPerStep() int { return d.maxPerStep }
 
-// Step advances elapsed time by dt seconds and emits the spawns that are due, earlier waves first, placed around target outside view. It never lets Live exceed maxLive, and emits at most MaxPerStep per step when that is set: it counts each emitted spawn in Live and holds back the spawns the cap or the per-step limit blocks until a later step. A dt that is not positive and finite emits nothing. A game that steps every frame should call AppendStep with a reused buffer instead.
+// SetMaxLive replaces the document's maxLive while the director runs, so a game can grow or shrink the live cap with difficulty, time or the number of players; 0 or less restores the document's value. Lowering it below Live emits nothing until enough enemies die, and the spawns the cap holds back stay due. Like MaxPerStep it is runtime configuration and is not part of State.
+func (d *Director) SetMaxLive(n int) {
+	if n < 0 {
+		n = 0
+	}
+	d.maxLive = n
+}
+
+// MaxLive returns the live cap a step applies: the SetMaxLive value when one is set, else the document's maxLive.
+func (d *Director) MaxLive() int {
+	if d.maxLive > 0 {
+		return d.maxLive
+	}
+	return d.doc.MaxLive
+}
+
+// Step advances elapsed time by dt seconds and emits the spawns that are due, earlier waves first, placed around target outside view. It never lets Live exceed MaxLive, and emits at most MaxPerStep per step when that is set: it counts each emitted spawn in Live and holds back the spawns the cap or the per-step limit blocks until a later step. A dt that is not positive and finite emits nothing. A game that steps every frame should call AppendStep with a reused buffer instead.
 func (d *Director) Step(dt float64, view Rect, target Vec2) []Spawn {
 	return d.AppendStep(nil, dt, view, target)
 }
@@ -201,7 +219,7 @@ func (d *Director) AppendStep(dst []Spawn, dt float64, view Rect, target Vec2) [
 		return dst
 	}
 	d.elapsed += dt
-	limit := d.doc.MaxLive - d.live
+	limit := d.MaxLive() - d.live
 	if limit < 0 {
 		limit = 0
 	}
