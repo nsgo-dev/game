@@ -1208,7 +1208,7 @@ func inspectorFieldsView(cx *core.Scope, ed *Editor, rev *core.Signal[uint64], o
 	isLocal := info.Origin == ObjectLocal
 	disabled := func() bool {
 		_ = rev.Get()
-		return ed.ObjectEditability(objID).Reason() != ""
+		return ed.ObjectEditability(objID).EditorReason() != ""
 	}
 
 	sectionHeader := func(title string) core.Node {

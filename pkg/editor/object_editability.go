@@ -9,7 +9,7 @@ type ObjectEditability struct {
 	AgentTouching bool
 }
 
-// ObjectEditability reports the same session state the inspector uses when disabling object fields.
+// ObjectEditability reports the session state that can make object edits read-only; the inspector and the context menu disable their edits by EditorReason, MCP reports Reason.
 func (e *Editor) ObjectEditability(id string) ObjectEditability {
 	if e == nil {
 		return ObjectEditability{}
@@ -36,4 +36,10 @@ func (s ObjectEditability) Reason() string {
 	default:
 		return ""
 	}
+}
+
+// EditorReason returns the reason the scene tree, its context menu and the inspector refuse edits to the object, or an empty string when they allow them. It is Reason without the lock: a lock only guards the object in the viewports, and a locked object can still be edited from the scene tree and the inspector (SetObjectLocked).
+func (s ObjectEditability) EditorReason() string {
+	s.Locked = false
+	return s.Reason()
 }
