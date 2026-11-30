@@ -113,7 +113,7 @@ func TestTemplateResidueKeepAndOtherOrigins(t *testing.T) {
 		return b
 	}
 	gameYAML := func(origin string) []byte {
-		return []byte("version: 1\nname: Bullet Garden\nid: dev.example.bulletgarden\nappVersion: 0.1.0\nwindow: {width: 640, height: 360}\norigin: " + origin + "\n")
+		return []byte("version: 1\nname: Shmup Game\nid: dev.example.bulletgarden\nappVersion: 0.1.0\nwindow: {width: 640, height: 360}\norigin: " + origin + "\n")
 	}
 	files := fstest.MapFS{
 		"README.md":       {Data: read("README.md")},
@@ -129,34 +129,42 @@ func TestTemplateResidueKeepAndOtherOrigins(t *testing.T) {
 	}
 
 	files[project.FileName] = &fstest.MapFile{Data: gameYAML("{kind: template, source: " + tmpl.module + ", path: shmup2d}")}
-	got := messages(files)
-	if len(got) != 3 || !strings.Contains(got[0], "1 rule and data file still equal") || !strings.Contains(got[0], "data/stage.yaml") || !strings.HasPrefix(got[1], "README.md: ") || !strings.HasPrefix(got[2], "CREDITS.md: ") {
-		t.Fatalf("warnings = %q, want data, README and CREDITS", got)
+	baseline := messages(files)
+	if len(baseline) != 4 || !strings.Contains(baseline[0], "1 rule and data file still equal") || !strings.Contains(baseline[0], "data/stage.yaml") || !strings.Contains(baseline[1], `name "Shmup Game"`) || !strings.HasPrefix(baseline[2], "README.md: ") || !strings.HasPrefix(baseline[3], "CREDITS.md: ") {
+		t.Fatalf("warnings = %q, want data, name, README and CREDITS", baseline)
 	}
 
 	files[project.FileName] = &fstest.MapFile{Data: gameYAML("{kind: template, source: " + tmpl.module + ", keep: [data, readme, credits]}")}
-	if got := messages(files); len(got) != 0 {
-		t.Fatalf("with origin.keep and the template named by its module: warnings = %q, want none", got)
+	if got := messages(files); len(got) != 1 || !strings.Contains(got[0], `name "Shmup Game"`) {
+		t.Fatalf("with origin.keep and the template named by its module: warnings = %q, want only name", got)
 	}
 
-	// Keeping only name suppresses both the project's name and its window-title residue while leaving file and README checks active.
+	// Keeping only name leaves file and documentation checks active.
 	files[project.FileName] = &fstest.MapFile{Data: gameYAML("{kind: template, source: " + tmpl.module + ", path: shmup2d, keep: [name]}")}
-	got = messages(files)
-	if len(got) != 3 || !strings.Contains(got[0], "1 rule and data file still equal") || !strings.HasPrefix(got[1], "README.md: ") || !strings.HasPrefix(got[2], "CREDITS.md: ") {
+	if got := messages(files); len(got) != 3 || !strings.Contains(got[0], "1 rule and data file still equal") || !strings.HasPrefix(got[1], "README.md: ") || !strings.HasPrefix(got[2], "CREDITS.md: ") {
 		t.Fatalf("with origin.keep name: warnings = %q, want file, README and credits warnings without a name warning", got)
 	}
 
-	// A source-only origin resolves the embedded template, while a mismatched path does not accidentally fall back to that source.
-	files[project.FileName] = &fstest.MapFile{Data: gameYAML("{kind: template, source: " + tmpl.module + ", keep: [rules, data, name, readme, credits]}")}
-	if got := messages(files); len(got) != 0 {
-		t.Fatalf("source-only template origin: warnings = %q, want none", got)
+	for _, origin := range []string{
+		"{kind: template, source: " + tmpl.module + "}",
+		"{kind: template, source: github.com/nsgo-dev/game, path: shmup2d}",
+	} {
+		files[project.FileName] = &fstest.MapFile{Data: gameYAML(origin)}
+		if got := messages(files); !slices.Equal(got, baseline) {
+			t.Fatalf("origin %s: warnings = %q, want %q", origin, got, baseline)
+		}
 	}
 	files[project.FileName] = &fstest.MapFile{Data: gameYAML("{kind: template, source: " + tmpl.module + ", path: unknown}")}
 	if got := messages(files); len(got) != 0 {
 		t.Fatalf("template origin with mismatched path: warnings = %q, want none", got)
 	}
 
-	for _, origin := range []string{"{kind: directory, source: ../other}", "{kind: template, source: example.com/elsewhere, path: unknown}"} {
+	for _, origin := range []string{
+		"{kind: directory, source: ../other}",
+		"{kind: template, source: example.com/elsewhere, path: unknown}",
+		"{kind: template, source: github.com/nsgo-dev/game/template/cards2d, path: shmup2d}",
+		"{kind: template, source: github.com/nsgo-dev/game/template/visualnovel, path: shmup2d}",
+	} {
 		files[project.FileName] = &fstest.MapFile{Data: gameYAML(origin)}
 		if got := messages(files); len(got) != 0 {
 			t.Fatalf("origin %s: warnings = %q, want none", origin, got)

@@ -15,17 +15,25 @@ import (
 	"github.com/nsgo-dev/game/pkg/tooling/templatemeta"
 )
 
-// originTemplate returns the embedded template o names: the one whose name is o.Path, or, when o has no path, the one whose module is o.Source. It reports false for an origin of another kind or a template this CLI does not embed.
+// originTemplate resolves an origin by path, or by module when the path is empty.
+// When Source names an embedded template's module, any path must agree.
 func originTemplate(o *project.Origin) (projectTemplate, bool) {
 	if o == nil || o.Kind != "template" {
 		return projectTemplate{}, false
 	}
+	var byPath projectTemplate
 	for _, t := range projectTemplates {
-		if (o.Path != "" && o.Path == t.name) || (o.Path == "" && o.Source == t.module) {
+		if o.Source == t.module {
+			if o.Path != "" && o.Path != t.name {
+				return projectTemplate{}, false
+			}
 			return t, true
 		}
+		if o.Path == t.name {
+			byPath = t
+		}
 	}
-	return projectTemplate{}, false
+	return byPath, byPath.name != ""
 }
 
 // residueKind returns the origin.keep category a template file counts toward, "rules" or "data", or "" for a file the comparison leaves out: the files game new renders from the project's name and module, the project and build settings, the game brief, the template manifest, the editor's debug configuration under .vscode, tests, playtest recordings and touch layouts.
