@@ -169,6 +169,26 @@ menu.Draw(d, bounds)
 - Call `SyncGamepad` when opening the menu so any button held to open it does not immediately trigger inside the screen.
 - Pass `Env: cx.Env()` in `SettingsMenuConfig` so the Video tab hides Window Mode on platforms that cannot enter full screen (`screen.CanFullScreen`, such as iOS, Android, and phone web browsers) and keeps Window Mode synchronized with `Env.FullScreen()` on the web and after Escape or system window toggles.
 
+## Controller reconnect panel
+
+Mount `ControllerReconnectPanel` after the game canvas in the view it should cover. Set a signal from the game's controller-loss state and use the same state to pause gameplay. Keep stepping `input.Actions` while the game is waiting so it can observe recovery.
+
+```go
+waiting := core.NewSignal(cx, false)
+reconnectPanel := gameui.ControllerReconnectPanel(gameui.ControllerReconnectConfig{
+    Visible: waiting.Get,
+    Title: func() string {
+        return catalog.T(language.Get(), "controller.disconnected")
+    },
+    Message: func() string {
+        return catalog.T(language.Get(), "controller.reconnect")
+    },
+    Prompt: func() input.Prompt { return prompts.PromptFor("reconnect", devices) },
+})
+```
+
+The panel announces a focusable alert. The game hides it by clearing `waiting` when an allowed input is restored. The optional prompt displays its compact `Glyph`. The default text asks the player to reconnect their controller. If the game also accepts another controller or keyboard, describe those options in the localized message.
+
 ## World-anchored native views (`AnchorOverlay`)
 
 Pin ordinary native NSGo views (name tags, speech bubbles, chat inputs) to 2D world coordinates over your game canvas using `AnchorOverlay`:

@@ -562,3 +562,7 @@ Install a set with `PromptTable.SetGlyphSet` and call `PromptForBindings(action,
 ## Contexts, vectors and trigger descriptors
 
 `Actions.PushContext` installs prioritized binding layers with physical-input consumption, and `Vector` normalizes paired axes by default. `TriggerSpec` is a serializable descriptor for hold, tap, double-tap, chord and repeat triggers, and `TriggerSpec.Validate` checks its kind and durations. `Actions` does not evaluate triggers yet, so a game validates the descriptor and runs its own fixed-step adapter.
+
+## Controller reconnect panel
+
+Use the [Game UI reconnect panel](gameui.md#controller-reconnect-panel) to show when a controller pause is active. The game keeps sampling input during the pause and clears the panel's visibility when its recovery policy accepts a controller or key. Supply a reconnect glyph from your `PromptTable` and text from your string catalog to match that policy.

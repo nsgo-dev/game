@@ -562,3 +562,7 @@ v := actions.Vector("move")
 ## 上下文、向量与触发器描述
 
 `Actions.PushContext` 安装带优先级的绑定层，并消费已被高层绑定的物理输入；`Vector` 默认规范化成对轴。`TriggerSpec` 是 hold、tap、double-tap、chord 和 repeat 触发器的可序列化描述，`TriggerSpec.Validate` 校验其种类和时长。`Actions` 目前还不会求值触发器，游戏需要先校验描述，再运行自己的固定步长适配器。
+
+## 手柄重连面板
+
+使用[游戏界面的重连面板](gameui.md#手柄重连面板)提示玩家游戏因手柄断开而暂停。游戏在暂停期间继续采样输入，恢复策略接受手柄或按键时隐藏面板。可从 `PromptTable` 提供重连字形，并从字符串目录提供与恢复策略一致的提示文字。

@@ -169,6 +169,26 @@ menu.Draw(d, bounds)
 - 打开菜单时调用 `SyncGamepad`，避免用于打开设置界面的按键按住状态在菜单内立即触发。
 - 在 `SettingsMenuConfig` 中传入 `Env: cx.Env()`，可在无法进入全屏的平台（`screen.CanFullScreen`，如 iOS、Android 和手机浏览器）上隐藏“窗口模式”行，并在 Web 以及按 Escape 或系统控件切换全屏后使窗口模式与 `Env.FullScreen()` 保持一致。
 
+## 手柄重连面板
+
+将 `ControllerReconnectPanel` 放在游戏画布之后，置于需要覆盖的视图内。根据游戏的手柄断开状态设置信号，并用同一个状态暂停游戏逻辑。等待时继续调用 `input.Actions` 的 `Step`，让它检测输入是否恢复。
+
+```go
+waiting := core.NewSignal(cx, false)
+reconnectPanel := gameui.ControllerReconnectPanel(gameui.ControllerReconnectConfig{
+    Visible: waiting.Get,
+    Title: func() string {
+        return catalog.T(language.Get(), "controller.disconnected")
+    },
+    Message: func() string {
+        return catalog.T(language.Get(), "controller.reconnect")
+    },
+    Prompt: func() input.Prompt { return prompts.PromptFor("reconnect", devices) },
+})
+```
+
+面板是可获得焦点的无障碍警报。游戏接受恢复的输入后，将 `waiting` 清零即可隐藏面板。可选提示会显示其简短的 `Glyph`。默认文字请玩家重新连接手柄。如果游戏也允许使用另一只手柄或键盘，请在本地化提示中说明相应选项。
+
 ## 世界坐标锚定原生视图（`AnchorOverlay`）
 
 使用 `AnchorOverlay` 将普通原生 NSGo 视图（头顶名牌、对话气泡、聊天输入框）钉在游戏画布上的 2D 世界位置：
