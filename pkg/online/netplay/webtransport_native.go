@@ -128,11 +128,12 @@ type wtDialConfig struct {
 //
 // The first message each way on the bidirectional stream is the connection handshake: the client presents its token and the server answers with the ID it assigned, or a reason for refusing. A dropped client keeps its session on the server for Auth.GracePeriod, and Reconnect resumes it with the same ID.
 type WebTransportTransport struct {
-	rawURL     string
-	serverName string
-	token      []byte
-	hashes     [][]byte
-	dialCfg    wtDialConfig
+	rawURL        string
+	serverName    string
+	token         []byte
+	clientVersion string
+	hashes        [][]byte
+	dialCfg       wtDialConfig
 
 	dialMu   sync.Mutex // serializes Reconnect
 	writeMu  sync.Mutex // serializes reliable stream writes
@@ -161,11 +162,16 @@ type WebTransportTransport struct {
 //
 // When opts.ServerCertificateHashes is non-empty, certificate verification matches the server's leaf certificate SHA-256 digest against the provided hashes instead of system root CAs.
 func DialWebTransport(rawURL string, token []byte, opts WebTransportOptions) (*WebTransportTransport, error) {
-	return dialWebTransport(rawURL, token, opts, wtDialConfig{idle: wtClientIdle, ping: wtClientPing})
+	return dialWebTransport(rawURL, DialOptions{Token: token}, opts, wtDialConfig{idle: wtClientIdle, ping: wtClientPing})
 }
 
-func dialWebTransport(rawURL string, token []byte, opts WebTransportOptions, cfg wtDialConfig) (*WebTransportTransport, error) {
-	if len(token) > MaxTokenSize {
+// DialWebTransportWith is DialWebTransport taking the client's options, so it can report its build string and resume a session with a resume token.
+func DialWebTransportWith(rawURL string, o DialOptions, opts WebTransportOptions) (*WebTransportTransport, error) {
+	return dialWebTransport(rawURL, o, opts, wtDialConfig{idle: wtClientIdle, ping: wtClientPing})
+}
+
+func dialWebTransport(rawURL string, o DialOptions, opts WebTransportOptions, cfg wtDialConfig) (*WebTransportTransport, error) {
+	if len(o.Token) > MaxTokenSize {
 		return nil, ErrTokenTooLarge
 	}
 	u, err := validateWebTransportURL(rawURL)
@@ -182,13 +188,23 @@ func dialWebTransport(rawURL string, token []byte, opts WebTransportOptions, cfg
 	if cfg.ping <= 0 {
 		cfg.ping = wtClientPing
 	}
+	var res resumeState
+	if o.Resume != "" {
+		r, err := decodeResumeToken(o.Resume)
+		if err != nil {
+			return nil, err
+		}
+		res = r
+	}
 	wt := &WebTransportTransport{
-		rawURL:     rawURL,
-		serverName: u.Hostname(),
-		token:      slices.Clone(token),
-		hashes:     hashes,
-		dialCfg:    cfg,
-		changed:    make(chan struct{}, 1),
+		rawURL:        rawURL,
+		serverName:    u.Hostname(),
+		token:         slices.Clone(o.Token),
+		clientVersion: o.ClientVersion,
+		hashes:        hashes,
+		dialCfg:       cfg,
+		changed:       make(chan struct{}, 1),
+		resume:        res,
 	}
 	if err := wt.connect(); err != nil {
 		return nil, err
@@ -269,7 +285,7 @@ func (wt *WebTransportTransport) connect() error {
 		return wt.fail(err)
 	}
 
-	w, err := wtClientHandshake(stream, wt.token, res)
+	w, err := wtClientHandshake(stream, wt.token, wt.clientVersion, res)
 	if err != nil {
 		if errors.Is(err, ErrRejected) {
 			_ = sess.CloseWithError(wtCloseGoodbye, "rejected")
@@ -304,9 +320,9 @@ func (wt *WebTransportTransport) connect() error {
 	return nil
 }
 
-func wtClientHandshake(stream *webtransport.Stream, token []byte, res resumeState) (welcome, error) {
+func wtClientHandshake(stream *webtransport.Stream, token []byte, clientVersion string, res resumeState) (welcome, error) {
 	_ = stream.SetDeadline(time.Now().Add(wtHandshakeTimeout))
-	h, err := newHello(token, res)
+	h, err := newHello(token, res, clientVersion)
 	if err != nil {
 		return welcome{}, err
 	}
@@ -715,7 +731,7 @@ func (s *WebTransportServer) handleSession(sess *webtransport.Session, dgramPref
 	h, err := decodeHello(payload)
 	if err != nil {
 		if errors.Is(err, errHandshakeVersion) {
-			if frame, ferr := encodeStreamFrame(encodeReject(h.nonce, hsReasonVersion, 0)); ferr == nil {
+			if frame, ferr := encodeStreamFrame(encodeRejectV1(h.nonce, hsReasonVersion, 0)); ferr == nil {
 				_, _ = stream.Write(frame)
 			}
 			_ = stream.Close()
@@ -841,10 +857,10 @@ func (s *WebTransportServer) admit(h hello, c *wtClientConn) ([]byte, bool) {
 	id, ok := s.table.reserve()
 	s.mu.Unlock()
 	if !ok {
-		return encodeReject(h.nonce, reasonServerFull, 0), false
+		return encodeReject(h.nonce, RejectServerFull, reasonServerFull, 0, 0), false
 	}
 
-	reason, ok := s.table.verify(id, h.token)
+	code, reason, retryAfter, ok := s.table.verify(id, h)
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -853,7 +869,7 @@ func (s *WebTransportServer) admit(h hello, c *wtClientConn) ([]byte, bool) {
 		if ok {
 			reason = "server closed"
 		}
-		return encodeReject(h.nonce, reason, 0), false
+		return encodeReject(h.nonce, code, reason, retryAfter, 0), false
 	}
 	sess := s.table.commit(id, s.table.now())
 	sess.link = c

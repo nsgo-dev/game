@@ -2,14 +2,15 @@
 
 import { EMPTY_BYTES, WireError, utf8ByteLength, type Reader, type Writer } from "./runtime.ts";
 
-export const HandshakeHelloVersion = 1;
+export const HandshakeHelloVersion = 2;
 
-// HandshakeHello is the client-to-server version 1 connection handshake body following tag 0xA1.
+// HandshakeHello is the client-to-server version 2 connection handshake body following tag 0xA1.
 export interface HandshakeHello {
   nonce: Uint8Array;
   resumePeer: number;
   resumeSecret: Uint8Array;
   token: Uint8Array;
+  clientVersion: string;
 }
 
 export function createHandshakeHello(): HandshakeHello {
@@ -18,6 +19,7 @@ export function createHandshakeHello(): HandshakeHello {
     resumePeer: 0,
     resumeSecret: new Uint8Array(16),
     token: EMPTY_BYTES,
+    clientVersion: "",
   };
 }
 
@@ -28,6 +30,11 @@ export function encodeHandshakeHello(m: HandshakeHello, w: Writer): void {
   w.writeFixedBytes(m.resumeSecret, 16);
   w.writeU16(m.token.byteLength, false);
   w.writeBytes(m.token);
+  {
+    const blen = utf8ByteLength(m.clientVersion);
+    w.writeU8(blen);
+    w.writeStringRaw(m.clientVersion, blen);
+  }
 }
 
 export function decodeHandshakeHello(r: Reader, m: HandshakeHello): void {
@@ -53,11 +60,21 @@ export function decodeHandshakeHello(r: Reader, m: HandshakeHello): void {
     }
     m.token = r.readBytes(blen);
   }
+  {
+    const blen = r.readU8();
+    if (blen > 64) {
+      throw new WireError("limit_exceeded", "wire: length limit exceeded");
+    }
+    if (blen > r.remaining()) {
+      throw new WireError("short_buffer", "wire: short buffer");
+    }
+    m.clientVersion = r.readString(blen);
+  }
 }
 
-export const HandshakeWelcomeVersion = 1;
+export const HandshakeWelcomeVersion = 2;
 
-// HandshakeWelcome is the server-to-client version 1 acceptance body following tag 0xA2.
+// HandshakeWelcome is the server-to-client version 2 acceptance body following tag 0xA2.
 export interface HandshakeWelcome {
   nonce: Uint8Array;
   peer: number;
@@ -109,17 +126,21 @@ export function decodeHandshakeWelcome(r: Reader, m: HandshakeWelcome): void {
   r.readBytesInto(m.key);
 }
 
-export const HandshakeRejectVersion = 1;
+export const HandshakeRejectVersion = 2;
 
-// HandshakeReject is the server-to-client version 1 rejection body following tag 0xA3.
+// HandshakeReject is the server-to-client version 2 rejection body following tag 0xA3.
 export interface HandshakeReject {
   nonce: Uint8Array;
+  code: number;
+  retryAfterSeconds: number;
   reason: string;
 }
 
 export function createHandshakeReject(): HandshakeReject {
   return {
     nonce: new Uint8Array(16),
+    code: 0,
+    retryAfterSeconds: 0,
     reason: "",
   };
 }
@@ -127,6 +148,8 @@ export function createHandshakeReject(): HandshakeReject {
 export function encodeHandshakeReject(m: HandshakeReject, w: Writer): void {
   w.writeU8(HandshakeRejectVersion);
   w.writeFixedBytes(m.nonce, 16);
+  w.writeU8(m.code);
+  w.writeU32(m.retryAfterSeconds, false);
   {
     const blen = utf8ByteLength(m.reason);
     w.writeU16(blen, false);
@@ -142,6 +165,8 @@ export function decodeHandshakeReject(r: Reader, m: HandshakeReject): void {
     m.nonce = new Uint8Array(16);
   }
   r.readBytesInto(m.nonce);
+  m.code = r.readU8();
+  m.retryAfterSeconds = r.readU32(false);
   {
     const blen = r.readU16(false);
     if (blen > 256) {
@@ -161,7 +186,7 @@ export const HandshakeMessageTagWelcome = 162;
 // Server rejection (0xA3).
 export const HandshakeMessageTagReject = 163;
 
-// HandshakeMessage is a tag-discriminated version 1 connection handshake message.
+// HandshakeMessage is a tag-discriminated version 2 connection handshake message.
 export interface HandshakeMessage {
   tag: number;
   hello: HandshakeHello;

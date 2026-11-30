@@ -201,6 +201,39 @@ _ = cli.Reconnect() // cli.Resumed() reports whether it kept its ID
 
 `ReconnectSupervisor.Run(ctx, connect)` retries a connection function with bounded exponential backoff: it calls `connect` up to `MaxAttempts` times (5 when zero), waiting `BaseDelay` (250 ms when zero) doubled per failure, at most 32 times `BaseDelay`, plus up to one `BaseDelay` of jitter. It returns nil once `connect` succeeds, `ctx.Err()` when the context ends during a wait, and the last `connect` error, wrapped, when the attempts run out; every `Run` starts counting from zero. `Run` blocks, so call it from its own goroutine to keep the game loop stepping, and read `State` and `Attempts` only after it returns.
 
+### Structured rejects and the client build gate
+The connection handshake is version 2: the hello carries the client's build string and a refusal carries a code and an optional retry hint, so a client branches on `netplay.RejectCode` instead of matching reason text, and can show "update the game" or "the server is under maintenance, back in a minute" without guessing.
+
+```go
+auth := netplay.Auth{
+	// The client's build reaches the verifier, and the code the client sees is yours to choose.
+	VerifyHello: func(h netplay.Hello) error {
+		if !validToken(h.Token) {
+			return &netplay.RejectError{Code: netplay.RejectInvalidToken, Reason: "invalid token"}
+		}
+		if banned(h.Peer) {
+			return &netplay.RejectError{Code: netplay.RejectBanned, Reason: "banned"}
+		}
+		return nil
+	},
+	MinClientVersion: "1.4.0", // older or unparsable builds get RejectUpdateRequired
+}
+
+cli, err := netplay.DialWebSocketWith(url, netplay.DialOptions{Token: token, ClientVersion: "1.4.2"})
+// DialUDPWith(addr, serverPubKey, opts) and DialWebTransportWith(url, opts, wtOpts) take the same options.
+var rejected *netplay.RejectError
+if errors.As(err, &rejected) {
+	switch rejected.Code {
+	case netplay.RejectUpdateRequired: // open the store
+	case netplay.RejectMaintenance:    // wait rejected.RetryAfter, or show nothing to do yet
+	}
+}
+```
+
+- `Auth.VerifyHello` takes precedence over `Auth.Verify` and sees the client's build in `Hello.ClientVersion`. Returning a `*RejectError` sets the code, reason and retry hint; any other error is reported as `RejectInvalidToken`.
+- `Auth.MinClientVersion` is dotted numbers: a client that reports a lower one, no build or an unparsable one is refused with `RejectUpdateRequired`. A `MinClientVersion` that is not dotted numbers leaves the gate off rather than refusing everyone.
+- The codes are `RejectUnspecified`, `RejectServerFull`, `RejectMaintenance`, `RejectUpdateRequired`, `RejectBanned`, `RejectInvalidToken` and `RejectHandshakeVersion`; `RejectError.RetryAfter` is zero when the server does not know.
+- A version-1 client cannot read a version-2 reject, so the server answers a version-1 hello with the old layout, which a client still reads as `RejectHandshakeVersion`. A version-1 server refuses a version-2 client, so both ends upgrade together.
 ## Server-authoritative delta replication
 
 Use `ServerWorld` and `ClientWorld` for action, co-op, or arena games where the server owns authoritative entity state. `ServerWorld.Step(tick)` tracks per-peer acknowledged snapshots and sends compact field-level deltas (falling back to full snapshots when needed):

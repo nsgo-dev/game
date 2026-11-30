@@ -164,7 +164,7 @@ func (s *UDPServer) handleHello(b []byte, from stdnet.Addr) {
 	if b[1] != udpHandshakeVersion {
 		var nonce [hsNonceSize]byte
 		copy(nonce[:], b[2:udpHelloPrefixSize])
-		_, _ = s.conn.WriteTo(encodeReject(nonce, hsReasonVersion, len(b)), from)
+		_, _ = s.conn.WriteTo(encodeRejectV1(nonce, hsReasonVersion, len(b)), from)
 		return
 	}
 	var nonce [hsNonceSize]byte
@@ -298,18 +298,18 @@ func (s *UDPServer) admit(resp *noiseNKResponder, h hello, helloHash [sha256.Siz
 	id, ok := s.table.reserve()
 	s.mu.Unlock()
 	if !ok {
-		reply, _ := encodeUDPRejectV2(resp, h.nonce, reasonServerFull, limit)
+		reply, _ := encodeUDPRejectV2(resp, h.nonce, RejectServerFull, reasonServerFull, 0, limit)
 		return reply
 	}
 
-	reason, ok := s.table.verify(id, h.token)
+	code, reason, retryAfter, ok := s.table.verify(id, h)
 
 	s.mu.Lock()
 	if !ok || s.closed {
 		s.table.release(id)
 		s.mu.Unlock()
 		if !ok {
-			reply, _ := encodeUDPRejectV2(resp, h.nonce, reason, limit)
+			reply, _ := encodeUDPRejectV2(resp, h.nonce, code, reason, retryAfter, limit)
 			return reply
 		}
 		return nil
@@ -604,6 +604,7 @@ type UDPClient struct {
 	addr             string
 	serverKey        *ecdh.PublicKey
 	token            []byte
+	clientVersion    string
 	handshakeTimeout time.Duration
 
 	dialMu sync.Mutex // serializes Reconnect
@@ -632,14 +633,31 @@ type UDPClient struct {
 
 // DialUDP connects to the UDPServer at addr, authenticates it with its static X25519 public key serverKey using Noise NK, presents token encrypted in the handshake, and returns once the server accepts it. The server assigns the client's ID, which LocalID reports. A missing or non-X25519 serverKey returns ErrInvalidKey; a refusal returns a *RejectError that matches ErrRejected.
 func DialUDP(addr string, serverKey *ecdh.PublicKey, token []byte) (*UDPClient, error) {
-	return dialUDP(addr, serverKey, token, udpHandshakeTimeout)
+	return dialUDP(addr, serverKey, DialOptions{Token: token}, udpHandshakeTimeout)
 }
 
-func dialUDP(addr string, serverKey *ecdh.PublicKey, token []byte, timeout time.Duration) (*UDPClient, error) {
+// DialUDPWith is DialUDP taking the client's options, so it can report its build string and resume a session with a resume token.
+func DialUDPWith(addr string, serverKey *ecdh.PublicKey, o DialOptions) (*UDPClient, error) {
+	var res resumeState
+	if o.Resume != "" {
+		r, err := decodeResumeToken(o.Resume)
+		if err != nil {
+			return nil, err
+		}
+		res = r
+	}
+	return dialUDPResume(addr, serverKey, o, res, udpHandshakeTimeout)
+}
+
+func dialUDP(addr string, serverKey *ecdh.PublicKey, o DialOptions, timeout time.Duration) (*UDPClient, error) {
+	return dialUDPResume(addr, serverKey, o, resumeState{}, timeout)
+}
+
+func dialUDPResume(addr string, serverKey *ecdh.PublicKey, o DialOptions, resume resumeState, timeout time.Duration) (*UDPClient, error) {
 	if err := validateX25519PublicKey(serverKey); err != nil {
 		return nil, err
 	}
-	if len(token) > MaxTokenSize {
+	if len(o.Token) > MaxTokenSize {
 		return nil, ErrTokenTooLarge
 	}
 	if timeout <= 0 {
@@ -648,9 +666,11 @@ func dialUDP(addr string, serverKey *ecdh.PublicKey, token []byte, timeout time.
 	c := &UDPClient{
 		addr:             addr,
 		serverKey:        serverKey,
-		token:            slices.Clone(token),
+		token:            slices.Clone(o.Token),
+		clientVersion:    o.ClientVersion,
 		handshakeTimeout: timeout,
 		changed:          make(chan struct{}, 1),
+		resume:           resume,
 	}
 	if err := c.connect(); err != nil {
 		return nil, err
@@ -700,7 +720,7 @@ func (c *UDPClient) connect() error {
 	if err != nil {
 		return c.fail(err)
 	}
-	w, c2sKey, s2cKey, err := udpHandshake(conn, c.serverKey, c.token, res, c.handshakeTimeout)
+	w, c2sKey, s2cKey, err := udpHandshake(conn, c.serverKey, c.token, c.clientVersion, res, c.handshakeTimeout)
 	if err != nil {
 		_ = conn.Close()
 		return c.fail(err)
@@ -738,8 +758,8 @@ func (c *UDPClient) connect() error {
 }
 
 // udpHandshake asks the server for a cookie, then sends the Noise NK hello carrying it, resending each datagram until the server answers with a valid welcome or reject or the handshake times out. A new cookie for the same nonce, sent when the server no longer accepts the old one, replaces the hello with one carrying it.
-func udpHandshake(conn stdnet.Conn, serverKey *ecdh.PublicKey, token []byte, res resumeState, timeout time.Duration) (w welcome, c2sKey, s2cKey [32]byte, err error) {
-	h, err := newHello(token, res)
+func udpHandshake(conn stdnet.Conn, serverKey *ecdh.PublicKey, token []byte, clientVersion string, res resumeState, timeout time.Duration) (w welcome, c2sKey, s2cKey [32]byte, err error) {
+	h, err := newHello(token, res, clientVersion)
 	if err != nil {
 		return w, c2sKey, s2cKey, err
 	}

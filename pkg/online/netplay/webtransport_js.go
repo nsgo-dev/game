@@ -25,9 +25,10 @@ type wtPendingFrame struct {
 //
 // The browser connects asynchronously: DialWebTransport returns at once, sends the connection handshake on the reliable stream once the session is ready, and the transport becomes ConnOpen when the server's welcome arrives. Until then LocalID is 0, and Send queues packets to flush after the welcome. A refusal moves it to ConnDisconnected with a *RejectError in Err.
 type WebTransportTransport struct {
-	rawURL string
-	token  []byte
-	hashes [][]byte
+	rawURL        string
+	token         []byte
+	clientVersion string
+	hashes        [][]byte
 
 	mu        sync.Mutex
 	attempt   uint64
@@ -55,7 +56,12 @@ type WebTransportTransport struct {
 //
 // When opts.ServerCertificateHashes is non-empty, each 32-byte SHA-256 hash is passed via serverCertificateHashes so self-signed development certificates work without installing a local CA.
 func DialWebTransport(rawURL string, token []byte, opts WebTransportOptions) (*WebTransportTransport, error) {
-	if len(token) > MaxTokenSize {
+	return DialWebTransportWith(rawURL, DialOptions{Token: token}, opts)
+}
+
+// DialWebTransportWith is DialWebTransport taking the client's options, so it can report its build string and resume a session with a resume token.
+func DialWebTransportWith(rawURL string, o DialOptions, opts WebTransportOptions) (*WebTransportTransport, error) {
+	if len(o.Token) > MaxTokenSize {
 		return nil, ErrTokenTooLarge
 	}
 	if _, err := validateWebTransportURL(rawURL); err != nil {
@@ -68,11 +74,21 @@ func DialWebTransport(rawURL string, token []byte, opts WebTransportOptions) (*W
 	if !WebTransportSupported() {
 		return nil, ErrWebTransportUnavailable
 	}
+	var res resumeState
+	if o.Resume != "" {
+		r, err := decodeResumeToken(o.Resume)
+		if err != nil {
+			return nil, err
+		}
+		res = r
+	}
 	wt := &WebTransportTransport{
-		rawURL: rawURL,
-		token:  slices.Clone(token),
-		hashes: hashes,
-		jsWT:   js.Null(),
+		rawURL:        rawURL,
+		token:         slices.Clone(o.Token),
+		clientVersion: o.ClientVersion,
+		hashes:        hashes,
+		jsWT:          js.Null(),
+		resume:        res,
 	}
 	wt.mu.Lock()
 	err = wt.openLocked()
@@ -113,7 +129,7 @@ func (wt *WebTransportTransport) Reconnect() error {
 }
 
 func (wt *WebTransportTransport) openLocked() error {
-	h, err := newHello(wt.token, wt.resume)
+	h, err := newHello(wt.token, wt.resume, wt.clientVersion)
 	if err != nil {
 		return err
 	}

@@ -70,7 +70,7 @@ func TestUDPServerHellosFromSilentSocketsTakeNoSlot(t *testing.T) {
 	// Four sockets each send one complete hello and never read the reply, as a sender with spoofed source addresses would. Such a sender never learns a cookie, so its hellos carry none.
 	for range 4 {
 		raw := dialRawUDP(t, srv)
-		h, _ := newHello([]byte("tok"), resumeState{})
+		h, _ := newHello([]byte("tok"), resumeState{}, "")
 		dgram, _, err := encodeUDPHelloV2(srv.PublicKey(), h, [udpCookieSize]byte{})
 		if err != nil {
 			t.Fatalf("encodeUDPHelloV2: %v", err)
@@ -98,7 +98,7 @@ func TestUDPServerAnswersAHelloWithoutAValidCookieWithACookie(t *testing.T) {
 	var calls atomic.Int32
 	srv := listenUDPServer(t, Auth{Verify: countingVerify(&calls)})
 	raw := dialRawUDP(t, srv)
-	h, _ := newHello([]byte("tok"), resumeState{})
+	h, _ := newHello([]byte("tok"), resumeState{}, "")
 	for _, cookie := range [][udpCookieSize]byte{{}, testCookie} {
 		dgram, _, err := encodeUDPHelloV2(srv.PublicKey(), h, cookie)
 		if err != nil {
@@ -116,7 +116,7 @@ func TestUDPServerRefusesACookieIssuedToAnotherAddress(t *testing.T) {
 	var calls atomic.Int32
 	srv := listenUDPServer(t, Auth{Verify: countingVerify(&calls)})
 	a, b := dialRawUDP(t, srv), dialRawUDP(t, srv)
-	h, _ := newHello([]byte("tok"), resumeState{})
+	h, _ := newHello([]byte("tok"), resumeState{}, "")
 	cookie := requestCookie(t, a, h.nonce)
 	dgram, _, err := encodeUDPHelloV2(srv.PublicKey(), h, cookie)
 	if err != nil {
@@ -132,7 +132,7 @@ func TestUDPServerRefusesAHelloReplayedFromAnotherAddress(t *testing.T) {
 	var calls atomic.Int32
 	srv := listenUDPServer(t, Auth{Verify: countingVerify(&calls)})
 	victim, attacker := dialRawUDP(t, srv), dialRawUDP(t, srv)
-	h, _ := newHello([]byte("tok"), resumeState{})
+	h, _ := newHello([]byte("tok"), resumeState{}, "")
 	captured, init := cookieHello(t, victim, srv, h)
 
 	// The attacker obtains a cookie of its own for the captured nonce and splices it into the captured hello. The cookie is part of the Noise prologue, so the hello no longer decrypts and the server answers nothing.
@@ -166,7 +166,7 @@ func TestUDPServerAcceptsACookieForTwoWindowsAtMost(t *testing.T) {
 	raw := dialRawUDP(t, srv)
 
 	// A cookie from the window before still counts, so a window boundary during a handshake does not cost a round trip.
-	h, _ := newHello([]byte("tok"), resumeState{})
+	h, _ := newHello([]byte("tok"), resumeState{}, "")
 	dgram, init := cookieHello(t, raw, srv, h)
 	clock.Advance(udpCookieWindow)
 	if _, _, _, err := acceptUDPServerHandshakeV2(init, h.nonce, udpExchange(t, raw, dgram)); err != nil {
@@ -174,7 +174,7 @@ func TestUDPServerAcceptsACookieForTwoWindowsAtMost(t *testing.T) {
 	}
 
 	// Two windows later it has expired: the hello gets a fresh cookie, takes no slot and does not reach Verify.
-	h2, _ := newHello([]byte("tok"), resumeState{})
+	h2, _ := newHello([]byte("tok"), resumeState{}, "")
 	cookie := requestCookie(t, raw, h2.nonce)
 	dgram2, _, err := encodeUDPHelloV2(srv.PublicKey(), h2, cookie)
 	if err != nil {
@@ -190,7 +190,7 @@ func TestUDPServerAcceptsACookieForTwoWindowsAtMost(t *testing.T) {
 func TestUDPClientConnectsDuringAFloodOfHellosWithoutCookies(t *testing.T) {
 	var calls atomic.Int32
 	srv := listenUDPServer(t, Auth{MaxPeers: 4, Verify: countingVerify(&calls)})
-	h, _ := newHello([]byte("tok"), resumeState{})
+	h, _ := newHello([]byte("tok"), resumeState{}, "")
 	flood, _, err := encodeUDPHelloV2(srv.PublicKey(), h, testCookie)
 	if err != nil {
 		t.Fatalf("encodeUDPHelloV2: %v", err)
@@ -248,7 +248,7 @@ func expectIgnored(t *testing.T, raw stdnet.Conn, dgram []byte) {
 	if _, err := raw.Write(dgram); err != nil {
 		t.Fatalf("write: %v", err)
 	}
-	probe, _ := newHello(nil, resumeState{})
+	probe, _ := newHello(nil, resumeState{}, "")
 	requestCookie(t, raw, probe.nonce)
 }
 
@@ -271,7 +271,7 @@ func TestUDPServerRebindsAHelloRebuiltForANewerCookie(t *testing.T) {
 	var calls atomic.Int32
 	srv := listenUDPServer(t, Auth{Verify: countingVerify(&calls), Now: clock.Now})
 	raw := dialRawUDP(t, srv)
-	h, _ := newHello([]byte("tok"), resumeState{})
+	h, _ := newHello([]byte("tok"), resumeState{}, "")
 	helloA, helloB, initB := rebuiltHellos(t, clock, raw, srv, h)
 
 	// The server binds hello A, but its welcome reaches a client that has already replaced it with hello B.
@@ -304,14 +304,14 @@ func TestUDPServerRebindsAResumeHelloRebuiltForANewerCookie(t *testing.T) {
 	var calls atomic.Int32
 	srv := listenUDPServer(t, Auth{Verify: countingVerify(&calls), Now: clock.Now, GracePeriod: time.Minute})
 	raw := dialRawUDP(t, srv)
-	first, _ := newHello([]byte("tok"), resumeState{})
+	first, _ := newHello([]byte("tok"), resumeState{}, "")
 	dgram, init := cookieHello(t, raw, srv, first)
 	joined, _, _, err := acceptUDPServerHandshakeV2(init, first.nonce, udpExchange(t, raw, dgram))
 	if err != nil {
 		t.Fatalf("first hello: %v", err)
 	}
 
-	h, _ := newHello([]byte("tok"), resumeState{peer: joined.peer, secret: joined.secret})
+	h, _ := newHello([]byte("tok"), resumeState{peer: joined.peer, secret: joined.secret}, "")
 	helloA, helloB, initB := rebuiltHellos(t, clock, raw, srv, h)
 	udpExchange(t, raw, helloA)
 	w, _, _, err := acceptUDPServerHandshakeV2(initB, h.nonce, udpExchange(t, raw, helloB))
@@ -331,7 +331,7 @@ func TestUDPServerIgnoresAnAdmittedHelloReplayedAfterItsSessionLeft(t *testing.T
 	var calls atomic.Int32
 	srv := listenUDPServer(t, Auth{Verify: countingVerify(&calls), Now: clock.Now})
 	raw := dialRawUDP(t, srv)
-	h, _ := newHello([]byte("tok"), resumeState{})
+	h, _ := newHello([]byte("tok"), resumeState{}, "")
 	dgram, init := cookieHello(t, raw, srv, h)
 	w, _, _, err := acceptUDPServerHandshakeV2(init, h.nonce, udpExchange(t, raw, dgram))
 	if err != nil {

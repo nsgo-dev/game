@@ -10,6 +10,7 @@ import (
 	"errors"
 	"math"
 	"slices"
+	"time"
 
 	"golang.org/x/crypto/chacha20poly1305"
 )
@@ -20,9 +21,9 @@ import (
 //
 //	cookie request: hsHello(1)   version(1)=3 nonce(16) cookie(16)=0 zero padding to udpMinHello
 //	cookie:         hsCookie(1)  version(1)=3 nonce(16) cookie(16)
-//	hello:          hsHello(1)   version(1)=3 nonce(16) cookie(16) noiseMsg1(e(32) || AEAD(resumePeer(4) resumeSecret(16) tokenLen(2) token padding))
+//	hello:          hsHello(1)   version(1)=3 nonce(16) cookie(16) noiseMsg1(e(32) || AEAD(resumePeer(4) resumeSecret(16) tokenLen(2) token clientVersionLen(1) clientVersion padding))
 //	welcome:        hsWelcome(1) version(1)=3 nonce(16) noiseMsg2(e(32) || AEAD(hsWelcome(1) peer(4) server(4) resumed(1) secret(16)))
-//	reject:         hsReject(1)  version(1)=3 nonce(16) noiseMsg2(e(32) || AEAD(hsReject(1) reasonLen(2) reason))
+//	reject:         hsReject(1)  version(1)=3 nonce(16) noiseMsg2(e(32) || AEAD(hsReject(1) code(1) retryAfterSeconds(4) reasonLen(2) reason))
 //
 // A server answers a hello whose cookie it did not issue to that source address within the last two cookie windows with a cookie, a stateless HMAC over the window, the nonce and the address, and keeps no state for it. Only a hello that carries a valid cookie is decrypted, reserves a session slot and reaches Auth.Verify, so a sender that cannot receive at its source address never gets that far. Version 3 differs from version 2 only by this round trip and the cookie field.
 //
@@ -42,11 +43,13 @@ const (
 	udpHelloHeader      = udpHelloPrefixSize + udpCookieSize // a hello's prefix followed by its cookie, which is also the cookie reply
 	hsCookie            = 0xA4
 	udpHelloBodyHeader  = 4 + hsSecretSize + 2
+	// udpHelloBodyTrailer is the client-version length byte and its bytes, appended after the token.
+	udpHelloBodyTrailer = 1 + hsMaxClientVersion
 	udpWelcomeBodySize  = 1 + 4 + 4 + 1 + hsSecretSize
-	udpRejectBodyHeader = 1 + 2
+	udpRejectBodyHeader = 1 + 1 + 4 + 2
 	udpNoiseMsgOverhead = 32 + chacha20poly1305.Overhead
 	udpMinHelloPlain    = udpMinHello - udpHelloHeader - udpNoiseMsgOverhead
-	udpMaxHello         = udpHelloHeader + udpNoiseMsgOverhead + udpHelloBodyHeader + MaxTokenSize
+	udpMaxHello         = udpHelloHeader + udpNoiseMsgOverhead + udpHelloBodyHeader + MaxTokenSize + udpHelloBodyTrailer
 	udpWelcomeSize      = udpHelloPrefixSize + udpNoiseMsgOverhead + udpWelcomeBodySize
 	udpRejectOverhead   = udpHelloPrefixSize + udpNoiseMsgOverhead + udpRejectBodyHeader
 
@@ -391,12 +394,19 @@ func encodeUDPHelloV2(serverKey *ecdh.PublicKey, h hello, cookie [udpCookieSize]
 	if err != nil {
 		return nil, nil, err
 	}
-	plainLen := max(udpHelloBodyHeader+len(h.token), udpMinHelloPlain)
+	cv := h.clientVersion
+	if len(cv) > hsMaxClientVersion {
+		cv = cv[:hsMaxClientVersion]
+	}
+	plainLen := max(udpHelloBodyHeader+len(h.token)+1+len(cv), udpMinHelloPlain)
 	plain := make([]byte, plainLen)
 	binary.BigEndian.PutUint32(plain[0:4], uint32(h.resumePeer))
 	copy(plain[4:20], h.resumeSecret[:])
 	binary.BigEndian.PutUint16(plain[20:22], uint16(len(h.token)))
 	copy(plain[22:], h.token)
+	off := 22 + len(h.token)
+	plain[off] = byte(len(cv))
+	copy(plain[off+1:], cv)
 
 	msg1, err := init.writeMessage1(plain)
 	clear(plain)
@@ -438,10 +448,16 @@ func decodeUDPHelloV2(staticKey *ecdh.PrivateKey, b []byte) (*noiseNKResponder, 
 	h.resumePeer = PeerID(binary.BigEndian.Uint32(plain[0:4]))
 	copy(h.resumeSecret[:], plain[4:20])
 	tokenLen := int(binary.BigEndian.Uint16(plain[20:22]))
-	if tokenLen > MaxTokenSize || udpHelloBodyHeader+tokenLen > len(plain) {
+	if tokenLen > MaxTokenSize || udpHelloBodyHeader+tokenLen+1 > len(plain) {
 		return nil, h, ErrInvalidPacket
 	}
 	h.token = slices.Clone(plain[udpHelloBodyHeader : udpHelloBodyHeader+tokenLen])
+	off := udpHelloBodyHeader + tokenLen
+	cvLen := int(plain[off])
+	if off+1+cvLen > len(plain) || cvLen > hsMaxClientVersion {
+		return nil, h, ErrInvalidPacket
+	}
+	h.clientVersion = string(plain[off+1 : off+1+cvLen])
 	return resp, h, nil
 }
 
@@ -470,7 +486,7 @@ func encodeUDPWelcomeV2(resp *noiseNKResponder, w welcome) (dgram []byte, c2sKey
 }
 
 // encodeUDPRejectV2 encrypts a rejection as Noise NK message 2, truncating reason so the datagram never exceeds limit bytes when limit > 0.
-func encodeUDPRejectV2(resp *noiseNKResponder, nonce [hsNonceSize]byte, reason string, limit int) ([]byte, error) {
+func encodeUDPRejectV2(resp *noiseNKResponder, nonce [hsNonceSize]byte, code RejectCode, reason string, retryAfter time.Duration, limit int) ([]byte, error) {
 	if len(reason) > hsMaxReason {
 		reason = reason[:hsMaxReason]
 	}
@@ -479,8 +495,10 @@ func encodeUDPRejectV2(resp *noiseNKResponder, nonce [hsNonceSize]byte, reason s
 	}
 	body := make([]byte, udpRejectBodyHeader+len(reason))
 	body[0] = hsReject
-	binary.BigEndian.PutUint16(body[1:3], uint16(len(reason)))
-	copy(body[3:], reason)
+	body[1] = byte(code)
+	binary.BigEndian.PutUint32(body[2:6], uint32(retryAfterSeconds(retryAfter)))
+	binary.BigEndian.PutUint16(body[6:8], uint16(len(reason)))
+	copy(body[8:], reason)
 
 	msg2, c2sKey, s2cKey, err := resp.writeMessage2(body, nil)
 	clear(c2sKey[:])
@@ -501,7 +519,7 @@ func acceptUDPServerHandshakeV2(init *noiseNKInitiator, nonce [hsNonceSize]byte,
 	if len(b) < udpHelloPrefixSize {
 		return w, c2sKey, s2cKey, ErrInvalidPacket
 	}
-	if b[0] == hsReject && b[1] == hsVersion {
+	if b[0] == hsReject && (b[1] == 1 || b[1] == hsVersion) {
 		w1, err1 := acceptServerHandshake(b, nonce)
 		if err1 != nil && !errors.Is(err1, ErrInvalidPacket) && w1.nonce == nonce {
 			return w1, c2sKey, s2cKey, err1
@@ -542,16 +560,20 @@ func acceptUDPServerHandshakeV2(init *noiseNKInitiator, nonce [hsNonceSize]byte,
 	case hsReject:
 		clear(c2s[:])
 		clear(s2c[:])
-		if len(plain) < udpRejectBodyHeader {
+		if len(plain) < udpRejectBodyHeader || plain[1] > byte(RejectHandshakeVersion) {
 			return w, c2sKey, s2cKey, ErrInvalidPacket
 		}
-		n := int(binary.BigEndian.Uint16(plain[1:3]))
+		n := int(binary.BigEndian.Uint16(plain[6:8]))
 		if n > hsMaxReason || udpRejectBodyHeader+n != len(plain) {
 			return w, c2sKey, s2cKey, ErrInvalidPacket
 		}
 		w.nonce = replyNonce
 		*init = initCopy
-		return w, c2sKey, s2cKey, &RejectError{Reason: string(plain[3:])}
+		return w, c2sKey, s2cKey, &RejectError{
+			Code:       RejectCode(plain[1]),
+			Reason:     string(plain[8:]),
+			RetryAfter: time.Duration(binary.BigEndian.Uint32(plain[2:6])) * time.Second,
+		}
 	default:
 		return w, c2sKey, s2cKey, ErrInvalidPacket
 	}
