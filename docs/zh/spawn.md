@@ -23,3 +23,7 @@ waves:
 `Director.Step(dt, view, target)` 把计划推进 `dt` 秒，返回到期的生成事件，较早的波次在前。每个事件由 `RingPosition` 定位：位于以 `target` 为圆心的圆上，半径是 `target` 到视野最远角的距离加上分组的 `ringRadius`，因此即使 `target` 不在视野中心，位置也在视野外。`Spawn.Wave` 是该波次在文件中的索引。
 
 每个输出的事件都计入 `Director.Live`，一步之内不会让它超过 `maxLive`；被上限挡住的事件会在之后的步骤中输出。敌人死亡后用 `Director.SetLive(n)` 报告仍存活的敌人数。
+
+`Director.SetMaxPerStep(n)` 限制一步最多输出几个事件，因此上限被占满一段时间后，补位会分散到多步，而不会在某一帧里把积压的事件全放在同一个圆上一次性放出；`0` 取消限制。这样被挡住的事件仍然算到期，之后的步骤有空间时继续输出。`Director.SkipDue()` 把当前时刻已到期的所有事件标记为已完成，包括被上限或每步限制挡住的那些，并返回丢弃的数量：当导演在游戏不想生成敌人的那段时间里仍在步进时调用它，就不会在之后一次性放出积压。
+
+每帧都步进的游戏应调用 `Director.AppendStep(dst, dt, view, target)`：它是 `Step` 写入 `dst` 并返回扩展后的切片，复用同一个缓冲区即可让固定步进不产生分配；`Step` 用 `nil` 缓冲区调用它。`MaxPerStep` 与波次文件一样属于运行期配置，所以不在 `Director.State` 里。

@@ -79,6 +79,8 @@ Sentinel errors to check with `errors.Is`:
 
 Use `save.WithPayloadValidator` when your game can diagnose damage from the JSON data itself. The validator receives the original schema version and raw `data`, before migration, and returns an error for invalid contents. A refused primary can fall back to the backup. On built-in backends, the validator also checks the previous copies before saving so a game-invalid primary cannot replace a usable backup. If both copies fail, the next save keeps the damaged primary aside before writing the new copy. Register the same validator when reopening the store. The validator must be safe to call concurrently and must leave its input unchanged.
 
+The [Spark Slide template](template-puzzle2d.md#saving-progress) starts with empty stars on `ErrNotFound`. For any other load failure, it preserves the progress slot for the session and awards new stars in memory. A newer schema prompts the player to update. A failed write offers a retry that saves the stars earned so far.
+
 ## Slot headers
 
 A load screen shows a chapter, a location or a play time for each slot. `SaveWithHeader(slot, header, value)` writes a small game-defined header in the same envelope as the data, `{"version": N, "header": {...}, "data": ...}`, and `Headers()` returns every slot's header as raw JSON keyed by slot name, without unmarshaling any slot's data into a Go value:

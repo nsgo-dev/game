@@ -119,3 +119,122 @@ func TestStepIgnoresNonFiniteTime(t *testing.T) {
 		t.Fatalf("after ignored steps the first spawn = %v", got)
 	}
 }
+
+func TestMaxPerStepSpreadsTheRefilledCap(t *testing.T) {
+	d := &Document{Version: 1, MaxLive: 10, Waves: []Wave{{Groups: []Group{{Enemy: "bat", Count: 100, Interval: 0.1}}}}}
+	dir := NewDirector(d, random.New(1))
+	view := Rect{Min: Vec2{-1, -1}, Max: Vec2{1, 1}}
+	for range 10 {
+		dir.SetLive(10)
+		dir.Step(0.1, view, Vec2{})
+	}
+	dir.SetLive(0)
+	dir.SetMaxPerStep(2)
+	for range 5 {
+		if got := len(dir.Step(0.1, view, Vec2{})); got != 2 {
+			t.Fatalf("a step emitted %d spawns, want the per-step limit of 2", got)
+		}
+	}
+	if got := len(dir.Step(0.1, view, Vec2{})); got != 0 {
+		t.Fatalf("a step over a full cap emitted %d spawns", got)
+	}
+	if dir.Live() != 10 || dir.MaxPerStep() != 2 {
+		t.Fatalf("live %d maxPerStep %d, want 10 and 2", dir.Live(), dir.MaxPerStep())
+	}
+}
+
+func TestMaxPerStepKeepsTheBacklogDue(t *testing.T) {
+	d := &Document{Version: 1, MaxLive: 200, Waves: []Wave{{Groups: []Group{{Enemy: "bat", Count: 1000000, Interval: 1}}}}}
+	dir := NewDirector(d, random.New(1))
+	view := Rect{Min: Vec2{-200, -100}, Max: Vec2{200, 100}}
+	for range 6000 {
+		dir.SetLive(200)
+		dir.Step(1.0/60, view, Vec2{})
+	}
+	dir.SetLive(0)
+	dir.SetMaxPerStep(3)
+	if got := len(dir.Step(1.0/60, view, Vec2{})); got != 3 {
+		t.Fatalf("opening the cap emitted %d spawns in one step, want the per-step limit of 3", got)
+	}
+	dir.SetLive(0)
+	dir.SetMaxPerStep(0)
+	// 101 spawns are due after 100 seconds at one per second; the first step took 3 of them.
+	if got := len(dir.Step(1.0/60, view, Vec2{})); got != 98 {
+		t.Fatalf("without a per-step limit the held-back backlog emitted %d spawns, want the remaining 98", got)
+	}
+}
+
+func TestSkipDueDropsTheBacklog(t *testing.T) {
+	d := &Document{Version: 1, MaxLive: 1, Waves: []Wave{{Groups: []Group{{Enemy: "bat", Count: 100, Interval: 0.1}}}}}
+	dir := NewDirector(d, random.New(1))
+	view := Rect{Min: Vec2{-1, -1}, Max: Vec2{1, 1}}
+	for range 30 {
+		dir.SetLive(1)
+		dir.Step(0.1, view, Vec2{})
+	}
+	if dropped := dir.SkipDue(); dropped != 31 {
+		t.Fatalf("SkipDue dropped %d spawns, want the 31 that came due at the current time", dropped)
+	}
+	dir.SetLive(0)
+	if got := len(dir.Step(0.01, view, Vec2{})); got != 0 {
+		t.Fatalf("after SkipDue a step before the next interval emitted %d spawns", got)
+	}
+	if got := len(dir.Step(0.1, view, Vec2{})); got != 1 {
+		t.Fatalf("after SkipDue a step past the next interval emitted %d spawns, want 1", got)
+	}
+}
+
+func TestSkipDueLeavesFutureWavesAlone(t *testing.T) {
+	d := &Document{Version: 1, MaxLive: 4, Waves: []Wave{{At: 0, Groups: []Group{{Enemy: "now", Count: 2}}}, {At: 5, Groups: []Group{{Enemy: "later", Count: 2}}}}}
+	dir := NewDirector(d, random.New(1))
+	dir.Step(1, Rect{}, Vec2{})
+	if dropped := dir.SkipDue(); dropped != 0 {
+		t.Fatalf("SkipDue after every due spawn was emitted dropped %d, want 0", dropped)
+	}
+	if got := dir.Step(5, Rect{}, Vec2{}); len(got) != 2 || got[0].Enemy != "later" {
+		t.Fatalf("the later wave emitted %+v, want its two spawns", got)
+	}
+}
+
+func TestAppendStepDoesNotAllocate(t *testing.T) {
+	d := &Document{Version: 1, MaxLive: 1 << 20, Waves: []Wave{{Groups: []Group{{Enemy: "bat", Count: 1 << 20, Interval: 0.01}}}}}
+	dir := NewDirector(d, random.New(1))
+	view := Rect{Min: Vec2{-10, -10}, Max: Vec2{10, 10}}
+	buf := make([]Spawn, 0, 8)
+	allocs := testing.AllocsPerRun(100, func() {
+		buf = dir.AppendStep(buf[:0], 1.0/60, view, Vec2{})
+	})
+	if allocs != 0 {
+		t.Fatalf("AppendStep with a reused buffer allocated %v per step, want 0", allocs)
+	}
+	if len(buf) == 0 {
+		t.Fatal("AppendStep emitted nothing, so the test measured an empty step")
+	}
+}
+
+func TestStateRoundTripContinuesTheSameSpawns(t *testing.T) {
+	d := &Document{Version: 1, MaxLive: 8, Waves: []Wave{{At: 0, Groups: []Group{{Enemy: "bat", Count: 5, Interval: 0.25, RingRadius: 2}}}, {At: 1, Groups: []Group{{Enemy: "slime", Count: 3, RingRadius: 1}}}}}
+	view := Rect{Min: Vec2{-1, -1}, Max: Vec2{1, 1}}
+	a := NewDirector(d, random.New(9))
+	a.SetMaxPerStep(1)
+	a.AppendStep(nil, 0.5, view, Vec2{})
+	st := a.State()
+	b := NewDirector(d, random.New(9))
+	b.SetState(st)
+	b.SetMaxPerStep(1)
+	for range 4 {
+		x := a.AppendStep(nil, 0.25, view, Vec2{})
+		y := b.AppendStep(nil, 0.25, view, Vec2{})
+		if len(x) != len(y) {
+			t.Fatalf("restored director emitted %d spawns, the original %d", len(y), len(x))
+		}
+		for i := range x {
+			if x[i] != y[i] {
+				t.Fatalf("restored spawn %d = %+v, want %+v", i, y[i], x[i])
+			}
+		}
+	}
+	if a.Live() != b.Live() || a.State().Elapsed != b.State().Elapsed {
+		t.Fatalf("restored director live %d elapsed %v, want %d and %v", b.Live(), b.State().Elapsed, a.Live(), a.State().Elapsed)
+	}
+}
