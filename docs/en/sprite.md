@@ -318,4 +318,4 @@ A batch records its sprites in `DrawAtlas` operations as well as `DrawImageFrom`
 
 ### Optional draw counters
 
-`Batch.Stats` accepts an optional `DrawCounter` for development diagnostics. It records atlas submissions, single-sprite submissions and sprite-level break reasons (`tint`, `blend`, `mask`, `effect`, `mirror`, `unevenScale`, `alphaChange`, `lone`, and `imageChange`) without changing rendering when unset. `AtlasCalls` counts submissions and `AtlasSprites` counts sprites in those submissions.
+`Batch.Stats` accepts an optional `DrawCounter` for development diagnostics. It records atlas submissions, single-sprite submissions and sprite-level break reasons (`tint`, `blend`, `mask`, `effect`, `mirror`, `unevenScale`, `alphaChange` and `lone`) without changing rendering when unset. `AtlasCalls` counts submissions and `AtlasSprites` counts sprites in those submissions. `Draw` only adds to the counts, so call `Reset` once per frame for per-frame figures.

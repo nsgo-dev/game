@@ -133,7 +133,7 @@ func (s Sprite) Bounds() math2d.Rect {
 
 // Batch draws sprites of one atlas into a drawing, in Z order. A batch with no Atlas draws nothing.
 type Batch struct {
-	// Stats receives optional per-frame draw counters.
+	// Stats, when not nil, counts the batch's draw submissions and why sprites drew on their own. Draw adds to it and never resets it.
 	Stats *DrawCounter
 	// Atlas is where the sprites' frames are.
 	Atlas *Atlas
@@ -267,6 +267,7 @@ func (s *Sprite) atlasForm() (core.RSXform, bool) {
 	return core.RSXform{SCos: m.A, SSin: m.B, TX: m.Tx + m.A*f.OffsetX + m.C*f.OffsetY, TY: m.Ty + m.B*f.OffsetX + m.D*f.OffsetY}, true
 }
 
+// atlasBreakReason names, for DrawCounter, the first of atlasForm's conditions that keeps the sprite out of DrawAtlas; call it only when atlasForm returned false.
 func (s *Sprite) atlasBreakReason() string {
 	switch {
 	case s.tinted():
@@ -278,14 +279,10 @@ func (s *Sprite) atlasBreakReason() string {
 	case s.effectActive():
 		return "effect"
 	}
-	m := s.Transform()
-	if m.A != m.D || m.B != -m.C {
-		if m.A*m.D-m.B*m.C < 0 {
-			return "mirror"
-		}
-		return "unevenScale"
+	if m := s.Transform(); m.A*m.D-m.B*m.C < 0 {
+		return "mirror"
 	}
-	return "imageChange"
+	return "unevenScale"
 }
 
 func (s *Sprite) draw(d *core.Drawing, img core.ImageSource) {
