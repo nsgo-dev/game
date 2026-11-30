@@ -231,6 +231,7 @@ func TestReleaseBuildIsDisabledZeroCostStub(t *testing.T) {
 
 	// MemoryTracker release stubs + pure estimates.
 	mem := gamedebug.NewMemoryTracker()
+	mem.OnBudget = func(g gamedebug.GroupMemory) { t.Fatalf("OnBudget called in release build with %+v", g) }
 	mem.SetBudget("lvl", 10)
 	mem.SetTotalBudget(10)
 	mem.Track("lvl", "a.png", gamedebug.AssetImage, 1000)

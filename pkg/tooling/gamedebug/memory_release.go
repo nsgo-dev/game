@@ -4,11 +4,14 @@ package gamedebug
 
 var releaseMemoryTracker MemoryTracker
 
-// MemoryTracker is a zero-cost stub in release builds.
-type MemoryTracker struct{}
+// MemoryTracker is a no-op stub in release builds.
+type MemoryTracker struct {
+	// OnBudget is kept so code that sets it builds under -tags release; it is never called.
+	OnBudget func(GroupMemory)
+}
 
 // NewMemoryTracker returns a no-op MemoryTracker in release builds.
-func NewMemoryTracker() *MemoryTracker { return &releaseMemoryTracker }
+func NewMemoryTracker() *MemoryTracker { return &MemoryTracker{} }
 
 // Track is a no-op in release builds.
 func (*MemoryTracker) Track(string, string, AssetKind, int64) {}
