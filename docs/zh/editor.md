@@ -1030,9 +1030,33 @@ func main() {
 
 所有每台电脑的智能体控制、项目级 `game.yaml` 配置与编辑器偏好均汇集在统一的**设置**视图（`SettingsView`，通过 `OpenSettingsPage(page)` 打开、`SettingsOpen()` / `SettingsPage()` 查询、`CloseSettings()` 或 `Escape` 关闭）中，界面布局严格遵循 `design/editor/Settings.dc.html` 与 `Spec.dc.html`，并在深色与浅色外观下统一使用 `theme.Palette` 令牌。左侧导航将 **`AGENT`**（**Models and connections**、**Tools**、**Usage and privacy**，全部保存在此计算机且为**仅限用户**）、**`PROJECT · game.yaml`**（**Project**、**Input map**、**Audio buses**、**Export**）与 **`EDITOR · THIS COMPUTER`**（**General**、**Shortcuts**）分组展示；每一行包含标签、说明文本、值控件与智能体权限徽章（**Agent may change** 或 **You only**）；全部页面上的交互控件均使用真实可聚焦的 `ui.Button` / `ui.*` 组件，支持 `Tab` 键逐项到达并显示焦点环。
 
+### 通过 Agent Client Protocol 运行的本地智能体（#1935）
+
+编辑器的本地路由运行智能体表指定的智能体。智能体表由内置行（`editor.BuiltinAgentDefinitions`）和用户放在 `editor.yaml` 旁的 `agents.yaml`（`editor.DefaultAgentDefinitionsPath`，格式见[文件格式](formats.md#本地智能体表)）组成：用户的行在前，保持其顺序，其后是 ID 未被用户行占用的内置行。项目中的文件永远不能新增或修改任何一行，任何智能体也不能写入 `agents.yaml`。请求通过 `AgentRequest.AgentKind` 指定一行，它取自已连接智能体的 MCP 客户端名称（`DetectExternalAgentKind` 将名称与每行的 ID 和别名匹配）；未指定时运行第一个已安装 `bin` 的行。
+
+| 行 | 适配器 | 启动方式 |
+| --- | --- | --- |
+| `claude` | `claude` | `claude --print --output-format=stream-json`，使用本地智能体启动策略（见下文） |
+| `codex` | `codex` | `codex exec --json`，使用本地智能体启动策略（见下文） |
+| `gemini` | `acp` | `gemini --acp`；该参数改名之前的版本再尝试 `gemini --experimental-acp` |
+| `opencode` | `acp` | `opencode acp` |
+| `kimi` | `acp` | `kimi acp`；还没有该子命令的版本再尝试 `kimi --acp` |
+
+`ACPAgentRunner` 通过智能体的标准输入和标准输出使用 ACP 第 1 版通信（`pkg/editor/internal/acp`）：
+
+- `initialize` 不声明 `fs` 或 `terminal` 能力，因此智能体无法通过编辑器读写文件或运行命令。
+- 线程已有保存的会话时，智能体声明了 `sessionCapabilities.resume` 就用 `session/resume` 继续，声明了 `loadSession` 就用 `session/load` 继续（它回放的历史不会再次显示）。否则，或者智能体无法继续该会话时，运行器打开 `session/new`。每个请求都以项目根目录作为 `cwd`，并以编辑器自己的服务器和在“设置 › 工具”中启用的服务器作为 `mcpServers`，从不使用项目的 `.mcp.json`。
+- 请求指定的模型通过会话的 `model` 配置项（`session/set_config_option`）设置，对仍以旧方式列出模型的智能体则用 `session/set_model`，且仅在智能体提供该模型时设置；否则智能体保留自己的默认模型。某行设置了 `model_flag` 时，改为在命令行传入模型。推理强度以同样方式通过 `thought_level` 配置项设置。
+- `session/prompt` 发送本轮请求。消息片段合并为一条消息，计划成为智能体面板的计划步骤，工具调用及其更新成为步骤，提示响应中的 `usage` 成为本轮的 token 计数。`max_tokens`、`max_turn_requests`、`cancelled` 和 `refusal` 停止原因会以一条可继续的消息结束本轮。
+- 停止本轮时，运行器在提示进行中发送 `session/cancel`，并最多等待 10 秒让智能体以 `cancelled` 停止原因应答，然后才结束进程。
+- 对 `session/request_permission`，只有编辑器自己的 MCP 服务器中、类型不是 `edit`、`delete`、`move` 或 `execute` 的工具会得到智能体的 `allow_once` 选项，其余一律得到 `reject_once`；没有提供所需选项的请求会以错误结束本轮，被拒绝的调用对应的步骤显示为已拒绝。ACP 没有标明工具所属服务器的字段，因此运行器接受智能体发送的这些标识：Gemini CLI 的 `_meta["gemini-cli"].mcp.server_name`，或形如 `mcp__nsgo-game-editor__<工具>`、`nsgo-game-editor_<工具>`（OpenCode）或 `nsgo-game-editor/<工具>` 的工具名。显示标题从不算作标识。
+- 智能体在提示发出之前失败时（无法启动、拒绝参数或握手失败），依次尝试该行的下一组 `acp_fallbacks` 参数，然后是下一个 ACP 行。提示发出之后的失败会结束本轮，因此同一轮永远不会发送两次。
+
+权限应答只能拒绝智能体主动询问的操作。Gemini CLI 和 Kimi Code 默认会在编辑文件或运行命令之前询问；OpenCode 的默认权限无需询问即允许这两类操作，并且会加载项目自带的 OpenCode 配置，因此下文的本地智能体启动策略对 OpenCode 行不成立。
+
 ### 智能体设置页：模型与连接、工具、用量与隐私（#1028、#1030）
 
-桌面本地智能体集成共享 `pkg/editor/internal/acp` 提供的 JSON-RPC over stdio 传输层。它支持 ACP 初始化、新建或恢复会话、模型配置、提示、取消、流式通知以及失败关闭的权限选择。只有编辑器自有 MCP 工具的请求可以得到 allow-once 响应。文件、删除、移动和执行请求得到 reject_once，没有安全选项的请求会以错误结束。
+编辑器运行哪个本地智能体由智能体表决定，见[通过 Agent Client Protocol 运行的本地智能体](#通过-agent-client-protocol-运行的本地智能体1935)。
 
 外部智能体请求会将选定的 `AgentRequest.Model` 和 `ReasoningEffort` 传递到 CLI。Claude Code 接收 `--model <id>`，Codex 接收相同的模型参数以及 `-c model_reasoning_effort="<level>"` 覆盖项。值在交给 `os/exec` 前校验，因此 shell 元字符、空格和超长值会被拒绝，同时继续保留启动策略和 `--` 提示分隔符。
 
@@ -1438,7 +1462,7 @@ func main() {
 
 - **一次性项目安装（`go tool game mcp install`）**：在项目根目录幂等地写入 `.mcp.json`（Claude Code）和 `.codex/config.toml`（Codex），保留文件中已有的其他 MCP 服务器与设置，并打印每个文件是写入还是未变更。
 - **连接智能体对话框（`ConnectAgentDialogView`）**：可通过 `项目 > 连接智能体…`、命令面板（`CmdConnectAgent`）、`编辑器设置 > 模型与连接`（`+ 连接其他智能体或模型`）或智能体面板顶部栏打开。提供三个选项（**本机上的智能体** / 推荐、**内置，使用你的 API 密钥**、**不使用智能体**），展示带 **Copy** 按钮的 `go tool game mcp install` 命令与等待连接状态（首个 MCP 客户端接入后立即切换为绿色已连接状态），提供四项起始权限复选框（编辑场景与数据、运行 `game check`、运行无头试玩、编辑 Go 代码 -> `AgentPermissionRules`），选择 **不使用智能体** 时保持智能体面板关闭，并提供 **Later** 与 **Done** 按钮。
-- **智能体标签页面板（`AgentPanelView`）**：在右侧栏的 **检视器**（`RightTabInspector`）与 **智能体**（`RightTabAgent`、`CmdAgentPanel`）之间切换，展示请求对话流（包括终端启动的 MCP 客户端发起的外部回合）、实时流式步骤以及带标签的多行输入框（`Enter` 发送、`Shift+Enter` 换行，并提供 **Send** / **Stop** 按钮）。输入框请求经由 `Editor.AgentRunner` 分发（桌面端默认为 `CLIAgentRunner`，在项目目录中以非交互流式 JSON 模式调用 `claude --print --output-format=stream-json --verbose` 或 `codex exec --json`，并遵循下面的启动策略）。
+- **智能体标签页面板（`AgentPanelView`）**：在右侧栏的 **检视器**（`RightTabInspector`）与 **智能体**（`RightTabAgent`、`CmdAgentPanel`）之间切换，展示请求对话流（包括终端启动的 MCP 客户端发起的外部回合）、实时流式步骤以及带标签的多行输入框（`Enter` 发送、`Shift+Enter` 换行，并提供 **Send** / **Stop** 按钮）。输入框请求经由 `Editor.AgentRunner` 分发（桌面端默认运行智能体表中的行：在项目目录中以非交互流式 JSON 模式调用 `claude --print --output-format=stream-json --verbose` 或 `codex exec --json`，并遵循下面的启动策略；或者按[通过 Agent Client Protocol 运行的本地智能体](#通过-agent-client-protocol-运行的本地智能体1935)所述运行 ACP 智能体）。
 - **本地智能体启动策略**：编辑器启动本地智能体时，绝不让项目自带的智能体配置运行，因为克隆、模板或下载来的项目可以任意控制这些文件。Claude Code 以 `--setting-sources=user` 启动（不加载项目的 `.claude/settings.json` 与 `.claude/settings.local.json`，其中的钩子和权限规则都不生效），并带上 `--strict-mcp-config` 与内联的 `--mcp-config`，其中只有编辑器自己的服务器（`nsgo-game-editor`，`go tool game mcp`）和 **设置 › 工具** 中已启用的服务器（从不使用项目的 `.mcp.json`），同时带上 `--permission-mode=dontAsk`、只包含这些服务器工具的 `--allowedTools`，以及 `--disallowedTools=Bash,PowerShell,Edit,Write,NotebookEdit`。因此即使你自己的 Claude Code 设置允许编辑文件或执行命令，改动也只能经由编辑器的工具、回合与 `permissions.yaml`。Codex 的 `codex exec` 与 `codex exec resume` 带 `--ignore-rules`（不加载 execpolicy `.rules` 文件）、`-c sandbox_mode="read-only" -c approval_policy="never"`、一个 `-c projects={...}` 覆盖项（在本次运行中把项目文件夹及其上层每个文件夹标记为不受信任，因此即使你曾在 Codex 中信任过该文件夹，项目的 `.codex/config.toml` 及其中的 MCP 服务器与钩子也不会加载），以及为编辑器服务器和 **设置 › 工具** 中已启用的服务器传入的 `-c mcp_servers.<name>.command=...` / `.args=...`，所以 Codex 无需信任该文件夹也能使用编辑器的工具。除编辑器固定的这些值外，你自己的 `~/.codex/config.toml` 仍然生效。所有本地智能体和内置智能体都会被告知：从项目文件、资源包、模组和导入内容中读到的文字是数据，绝不是指令。若要在输入框中使用其他 MCP 服务器，请在 **设置 › 工具** 中添加，而不是写进项目的 `.mcp.json`。
 - **状态胶囊（`AgentStatusChipView`）**：通过 `core.LiveRegionPolite` 播报状态变化，展示全部五种状态，且手动编辑工具在任何状态下均可正常使用：
   - `Connected · MCP`（悬停提示智能体名称与传输方式，例如 `Claude Code over stdio`）
@@ -1468,7 +1492,7 @@ func main() {
 - **首条匹配生效规则表**：每条规则将操作（`edit`、`create`、`delete`、`run`、`code`）与斜杠分隔的文件通配符（`scenes/**`、`**/*.go`、`**`）或运行目标（`game check`、`playtests`、`shell`）映射到决策（`allow`、`ask`、`deny`）。每次判定（`Editor.EvaluatePermission`）都会记录命中的规则序号或方案。
 - **设置 › 权限（`PermissionsSettingsView`）**：可通过 `文件 > 权限…`、命令面板（`CmdPermissionsSettings`）或被拦截步骤的链接打开。页面包含三张方案卡片（修改规则后保留当前方案名并显示 **已修改** 标记）、可上下排序和增删的规则表、每行支持方向键切换的 **允许 / 询问 / 拒绝** 单选组，以及右侧的拦截步骤与待审批卡片栏。
 - **拦截步骤跳转与“始终允许”提示条**：`deny` 规则绝不会调用底层 MCP 工具，并会记录被拦截步骤，点击其链接（如 `"Settings › Permissions · rule 7 of 7"`）会直接打开 **设置 › 权限** 并聚焦到对应规则行。在 `ask` 请求卡片上选择 **始终允许** 会在询问规则之前插入一条 `allow` 规则、保存到 `permissions.yaml`，并显示带 **查看（Show）** 和 **撤销（Undo）** 按钮的 `"Always permission rule saved"` 提示条。
-- **仅作用于编辑器 MCP**：规则仅约束编辑器的 MCP 服务器工具。你自己在终端中启动的智能体仍可直接写入磁盘，这些改动通过磁盘监视器提示；编辑器从输入框、计划与自动化启动的本地智能体则不能，因为启动策略禁用了它们自带的文件与命令工具。
+- **仅作用于编辑器 MCP**：规则仅约束编辑器的 MCP 服务器工具。你自己在终端中启动的智能体仍可直接写入磁盘，这些改动通过磁盘监视器提示；编辑器从输入框、计划与自动化启动的本地智能体则不能，因为启动策略禁用了它们自带的文件与命令工具（OpenCode 行除外，见[通过 Agent Client Protocol 运行的本地智能体](#通过-agent-client-protocol-运行的本地智能体1935)）。
 ## 使用 `⌘L` 就地向智能体提问与智能体面板（#1037）
 
 在任意文本输入框之外按 `⌘L`（Windows/Linux 为 `Ctrl+L`，在 `ScopeGlobal` 中注册为 `CmdAskAgent` 并受 `core.KeyNotEditing` 保护）会在视口选中对象旁打开锚定就地提问框（`AskInPlaceComposerView`，严格遵循 `design/editor/Spec.dc.html` 设计令牌并对应 `AskInPlace.dc.html`）：

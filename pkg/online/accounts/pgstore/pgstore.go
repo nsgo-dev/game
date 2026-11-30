@@ -28,6 +28,7 @@ var Dialect = sqlstore.Dialect{
 	},
 	// An arbitrary constant key ("acct" in ASCII) shared by every process migrating the accounts schema.
 	MigrateLock: `SELECT pg_advisory_xact_lock(1633903476)`,
+	RowLock:     ` FOR UPDATE`,
 }
 
 // Open connects to the Postgres database dsn names (a URL or a key=value string, as pgx parses it) and returns a store on it with the schema created. Keep the DSN, which may hold a password, out of logs and command lines: read it from the environment or a file. Close the store to close the connections.

@@ -48,8 +48,8 @@ saves, _ := svc.RefreshFor(ctx, again.Session, "cloudsave")       // a token for
 | `SignInEmail` | Signs in with an email address and password |
 | `SignInIdentity` | Signs in with a provider credential, creating the account when the identity is new |
 | `LinkIdentity` | Links a provider identity to an account |
-| `ChangePassword` | Replaces an email account's password after checking the old one |
-| `UnlinkIdentity` | Removes a provider identity while retaining another sign-in method |
+| `ChangePassword` | Replaces an email account's password after checking the old one, and signs out every other device |
+| `UnlinkIdentity` | Removes a provider identity unless it is the account's last way to sign in |
 | `Refresh` / `SignOut` | A new game server token for a session / revokes the session |
 | `RefreshFor` | A new token for a session meant for another audience: `ServiceAudience` or one of `audiences` |
 | `Profile` | The account, its email address and its identities; `Profile.Guest` reports a guest |
@@ -157,19 +157,21 @@ allowedOrigins:
 - An unknown email address takes as long to refuse as a wrong password, so sign-in does not reveal whether an address has an account. `Register` and `LinkEmail` do: they answer `ErrTaken` (`409 taken`) for an address that belongs to an account, so anyone can test an address there without its password. Rate-limit those requests per client.
 - `Register`, `LinkEmail` and `ChangePassword` refuse a password with fewer characters than `password.minLength` or more than `MaxPasswordBytes` bytes with `ErrWeakPassword`. `accounts.ValidatePassword` applies the same rule without hashing, so a client form can check a password before it submits it.
 - Session secrets are 256 random bits; the store keeps only their SHA-256.
+- `ChangePassword(ctx, account, keep, old, new)` ends every session of the account except `keep`, the session of the device that asks, so a device that signed in with a leaked password can no longer refresh. With a zero `keep` every session ends, the caller's too; a `keep` of another account is `ErrInvalidCredentials`. A sign-in that checked the old password a moment before the change gets `ErrInvalidCredentials` rather than a session that outlives it, and rehashing an old password at a new cost cannot undo a change. Tokens already issued stay valid until they expire.
+- `UnlinkIdentity` refuses to remove the last way to sign in (`ErrLastCredential`): the store checks and removes in one step, so two devices unlinking an account's two identities at once cannot both succeed.
 - `Credentials.Session` and `Credentials.Token` are `Secret` values, which print, log and marshal as `[redacted]`; `Reveal` returns the value for the one place that sends it. The service logs account events (created, signed in, linked) with account IDs and provider names, never a password, session secret, token or identity credential.
 - Signing keys are PKCS #8 PEM files written with mode `0600`; a Postgres DSN is read from the environment, not the command line.
 
 ## Storage
 
-`Store` is the interface the service keeps its records in. Implementations enforce uniqueness atomically, so two devices racing to claim one email address or identity cannot both succeed.
+`Store` is the interface the service keeps its records in. Implementations enforce uniqueness atomically, so two devices racing to claim one email address or identity cannot both succeed. They also make `UnlinkIdentity`'s last-credential check, `ChangePasswordHash`'s revocation of the other sessions and `CreateSession`'s password check each atomic with the change they guard.
 
 ```go
 store, err := sqlitestore.Open(ctx, "accounts.db")                  // one service process
 store, err := pgstore.Open(ctx, os.Getenv("ACCOUNTS_POSTGRES_DSN")) // several processes
 ```
 
-`sqlitestore` uses the pure-Go `modernc.org/sqlite` driver with write-ahead logging and one connection; `pgstore` uses `github.com/jackc/pgx/v5` and takes an advisory lock while it creates the schema. Both create their tables when missing and refuse a database whose schema is newer than they know. `NewMemoryStore` keeps everything in memory for tests and prototypes.
+`sqlitestore` uses the pure-Go `modernc.org/sqlite` driver with write-ahead logging and one connection; `pgstore` uses `github.com/jackc/pgx/v5`, takes an advisory lock while it creates the schema, and locks an account's row (`Dialect.RowLock`) while it changes the account's credentials or opens a session of it. Both create their tables when missing and refuse a database whose schema is newer than they know. `NewMemoryStore` keeps everything in memory for tests and prototypes.
 
 A store of your own passes `storetest.Run`:
 
@@ -193,14 +195,14 @@ func TestContract(t *testing.T) {
 | `POST /v1/signout` | `{"session"}` | 204 |
 | `POST /v1/link/email` | `{"email", "password"}`, with an `accounts` bearer token | 204 |
 | `POST /v1/link/identity` | `{"provider", "credential"}`, with an `accounts` bearer token | 204 |
-| `POST /v1/password` | `{"oldPassword", "newPassword"}`, with an `accounts` bearer token | 204 |
+| `POST /v1/password` | `{"oldPassword", "newPassword", "session"}`, with an `accounts` bearer token; ends every other session of the account | 204 |
 | `POST /v1/unlink/identity` | `{"provider"}`, with an `accounts` bearer token | 204 |
 | `GET /v1/me` | `accounts` bearer token | profile |
 | `GET /v1/me/export` | `accounts` bearer token | the account's data export |
 | `DELETE /v1/me` | `accounts` bearer token | 204 |
 | `GET /v1/keys` | | the key set as YAML |
 
-Credentials are `{"account", "session", "token", "expires", "created"}`, with status 201 when the account is new. A sign-in's token is for game servers; `refresh` with `audience` returns one for that audience instead. The bearer endpoints accept only a token for `accounts` and answer `invalid_token` to any other. Errors are `{"error": code}`: `invalid_credentials` and `invalid_token` 401, `guests_disabled` 403, `not_found` 404, `taken`, `already_linked` and `last_credential` 409, `request_too_large` 413, `bad_request`, `invalid_email`, `weak_password`, `unknown_provider` and `unknown_audience` 400, `unavailable` 503 when the request was cancelled or timed out (for example while waiting for a password hash slot under load), and `internal` 500. Request bodies are limited to 32 KiB and unknown fields are refused. For `allowedOrigins` the handler answers CORS preflight requests and allows `Authorization` and `Content-Type`; other origins receive no CORS headers. The handler does not limit request rates: run it behind TLS and a rate limiter.
+Credentials are `{"account", "session", "token", "expires", "created"}`, with status 201 when the account is new. A sign-in's token is for game servers; `refresh` with `audience` returns one for that audience instead. The bearer endpoints accept only a token for `accounts` and answer `invalid_token` to any other. Errors are `{"error": code}`: `invalid_credentials` and `invalid_token` 401, `guests_disabled` 403, `not_found` 404, `taken`, `already_linked` and `last_credential` 409, `request_too_large` 413, `bad_request`, `invalid_email`, `weak_password`, `unknown_provider` and `unknown_audience` 400, `unavailable` 503 when the request was cancelled or timed out (for example while waiting for a password hash slot under load), and `internal` 500. `POST /v1/password` keeps only the request's `session`, which must belong to the bearer token's account (`invalid_credentials` otherwise); without `session` every session of the account ends, the caller's too. Request bodies are limited to 32 KiB and unknown fields are refused. For `allowedOrigins` the handler answers CORS preflight requests and allows `Authorization` and `Content-Type`; other origins receive no CORS headers. The handler does not limit request rates: run it behind TLS and a rate limiter.
 
 `GET /v1/me/export` returns the account's data as `{"account": {"id", "email", "created"}, "identities": [{"provider", "subject"}]}` (`accounts.Export`), without passwords, password hashes, session secrets or tokens. `DELETE /v1/me` permanently deletes the account with its email address, identities and sessions, so no device can refresh or sign in to it again; tokens already issued stay valid until they expire. Deleting the account does not erase the player's cloud saves or leaderboard scores: the deployment has to remove those from its other services before it offers full account erasure.
 

@@ -68,7 +68,65 @@ type CLIAgentRunner struct {
 }
 
 func defaultCLIAgentRunner(stderrLog io.Writer) AgentRunner {
-	return &CLIAgentRunner{stderrLog: stderrLog}
+	return &localAgentRunner{stderrLog: stderrLog, definitions: UserAgentDefinitions}
+}
+
+// localAgentRunner runs a request with the agent table row AgentRequest.AgentKind names, or with the first row whose binary is installed when it names none: CLIAgentRunner for the claude and codex adapters, ACPAgentRunner for the acp adapter.
+type localAgentRunner struct {
+	stderrLog io.Writer
+	// definitions returns the agent table.
+	definitions func() ([]AgentDefinition, error)
+	// resolve locates a row's binary; nil uses resolveLocalAgentBinary.
+	resolve func(string) (string, bool)
+	// acpCommand, when set, starts ACP agents in place of exec.CommandContext.
+	acpCommand func(context.Context, string, ...string) *exec.Cmd
+}
+
+// Run implements AgentRunner.
+func (r *localAgentRunner) Run(ctx context.Context, req AgentRequest, emit func(AgentEvent)) error {
+	defs, err := r.definitions()
+	if err != nil {
+		return fmt.Errorf("agent runner: %w", err)
+	}
+	def, err := r.pick(defs, req.AgentKind)
+	if err != nil {
+		return err
+	}
+	if def.Adapter == AgentAdapterACP {
+		return (&ACPAgentRunner{Definitions: []AgentDefinition{def}, Command: r.acpCommand, stderrLog: r.stderrLog}).Run(ctx, req, emit)
+	}
+	cli := &CLIAgentRunner{stderrLog: r.stderrLog}
+	if def.Adapter == AgentAdapterCodex {
+		cli.CodexBinary = def.Binary
+		req.AgentKind = ExternalAgentCodex
+	} else {
+		cli.ClaudeBinary = def.Binary
+		req.AgentKind = ExternalAgentClaudeCode
+	}
+	return cli.Run(ctx, req, emit)
+}
+
+// pick returns the row kind names, or the first row whose binary resolves when kind is ExternalAgentAuto.
+func (r *localAgentRunner) pick(defs []AgentDefinition, kind ExternalAgentKind) (AgentDefinition, error) {
+	if kind != ExternalAgentAuto {
+		def, ok := findAgentDefinition(defs, string(kind))
+		if !ok {
+			return AgentDefinition{}, fmt.Errorf("agent runner: no agent %q in the agent table", kind)
+		}
+		return def, nil
+	}
+	resolve := r.resolve
+	if resolve == nil {
+		resolve = resolveLocalAgentBinary
+	}
+	names := make([]string, 0, len(defs))
+	for _, def := range defs {
+		if _, ok := resolve(def.Binary); ok {
+			return def, nil
+		}
+		names = append(names, def.Binary)
+	}
+	return AgentDefinition{}, fmt.Errorf("no supported external agent CLI (%s) found in PATH or standard install locations", strings.Join(names, ", "))
 }
 
 // teeWriter returns w wrapped with log, or w when log is nil.

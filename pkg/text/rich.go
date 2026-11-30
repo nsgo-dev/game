@@ -97,6 +97,8 @@ type RichRun struct {
 // RichText is a parsed rich text document consisting of styled tokens.
 type RichText struct {
 	Tokens []RichToken
+	// Links holds the [link=id]...[/link] spans in source order, with rune offsets into PlainText.
+	Links []RichLink
 }
 
 // Empty reports whether rt has no tokens.
@@ -355,6 +357,7 @@ const (
 	richTagShake
 	richTagIcon
 	richTagPause
+	richTagLink
 )
 
 type richParseNodeKind uint8
@@ -378,6 +381,7 @@ type richParseNode struct {
 	iconW    float32
 	iconH    float32
 	pauseSec float32
+	linkID   string
 	children []richParseNode
 	closed   bool
 }
@@ -392,7 +396,10 @@ type richParseNode struct {
 //   - [wave amp=3 freq=4 speed=6] ... [/wave]
 //   - [shake amp=2 speed=30] ... [/shake]
 //   - [pause=0.2]
+//   - [link=codex.burn] ... [/link]
 //   - [[ escapes a literal '['
+//
+// A link tag adds no text: its span is recorded in RichText.Links with rune offsets into PlainText, the same spans ParseRichLinks returns. Links cannot be nested, so a link that contains another link is dropped together with the inner link, while the text of both stays.
 //
 // Any invalid, unknown, malformed, mismatched, or unclosed markup never errors
 // or panics and falls back cleanly to plain text.
@@ -504,24 +511,34 @@ func ParseRich(src string) RichText {
 		parent.children = append(parent.children, *unclosed)
 	}
 
-	var tokens []RichToken
-	emitRichNodes(root.children, RichStyle{Scale: 1}, &tokens)
-	return RichText{Tokens: tokens}
+	var e richEmitter
+	e.emit(root.children, RichStyle{Scale: 1})
+	return RichText{Tokens: e.tokens, Links: e.links}
 }
 
-func emitRichNodes(nodes []richParseNode, style RichStyle, out *[]RichToken) {
+// richEmitter flattens the parse tree into tokens and records link spans as rune offsets into the glyph tokens, which are exactly the runes of PlainText.
+type richEmitter struct {
+	tokens []RichToken
+	links  []RichLink
+	glyphs int
+	// dropLinks is non-zero inside a link that contains another link, whose spans are all dropped.
+	dropLinks int
+}
+
+func (e *richEmitter) glyph(r rune, style RichStyle) {
+	e.tokens = append(e.tokens, RichToken{Kind: TokenGlyph, Rune: r, Style: style})
+	e.glyphs++
+}
+
+func (e *richEmitter) emit(nodes []richParseNode, style RichStyle) {
 	for _, n := range nodes {
 		switch n.kind {
 		case parseNodeText:
 			for _, r := range n.text {
-				*out = append(*out, RichToken{
-					Kind:  TokenGlyph,
-					Rune:  r,
-					Style: style,
-				})
+				e.glyph(r, style)
 			}
 		case parseNodeIcon:
-			*out = append(*out, RichToken{
+			e.tokens = append(e.tokens, RichToken{
 				Kind:       TokenIcon,
 				IconName:   n.iconName,
 				IconWidth:  n.iconW,
@@ -529,7 +546,7 @@ func emitRichNodes(nodes []richParseNode, style RichStyle, out *[]RichToken) {
 				Style:      style,
 			})
 		case parseNodePause:
-			*out = append(*out, RichToken{
+			e.tokens = append(e.tokens, RichToken{
 				Kind:         TokenPause,
 				PauseSeconds: n.pauseSec,
 				Style:        style,
@@ -537,13 +554,9 @@ func emitRichNodes(nodes []richParseNode, style RichStyle, out *[]RichToken) {
 		case parseNodeTag:
 			if !n.closed {
 				for _, r := range n.rawOpen {
-					*out = append(*out, RichToken{
-						Kind:  TokenGlyph,
-						Rune:  r,
-						Style: style,
-					})
+					e.glyph(r, style)
 				}
-				emitRichNodes(n.children, style, out)
+				e.emit(n.children, style)
 				continue
 			}
 			childStyle := style
@@ -558,10 +571,41 @@ func emitRichNodes(nodes []richParseNode, style RichStyle, out *[]RichToken) {
 				childStyle.Italic = true
 			case richTagWave, richTagShake:
 				childStyle.Effect = n.effect
+			case richTagLink:
+				e.emitLink(n, childStyle)
+				continue
 			}
-			emitRichNodes(n.children, childStyle, out)
+			e.emit(n.children, childStyle)
 		}
 	}
+}
+
+func (e *richEmitter) emitLink(n richParseNode, style RichStyle) {
+	if e.dropLinks > 0 || richNodesHaveLink(n.children) {
+		e.dropLinks++
+		e.emit(n.children, style)
+		e.dropLinks--
+		return
+	}
+	start := e.glyphs
+	e.emit(n.children, style)
+	e.links = append(e.links, RichLink{ID: n.linkID, Start: start, End: e.glyphs})
+}
+
+// richNodesHaveLink reports whether nodes hold a closed link at any depth. Children of a closed tag are always closed, because a closing tag only matches the innermost open tag.
+func richNodesHaveLink(nodes []richParseNode) bool {
+	for _, n := range nodes {
+		if n.kind != parseNodeTag {
+			continue
+		}
+		if n.closed && n.tagKind == richTagLink {
+			return true
+		}
+		if richNodesHaveLink(n.children) {
+			return true
+		}
+	}
+	return false
 }
 
 func parseClosingTag(name string) (richTagKind, bool) {
@@ -580,12 +624,21 @@ func parseClosingTag(name string) (richTagKind, bool) {
 		return richTagWave, true
 	case "shake":
 		return richTagShake, true
+	case "link":
+		return richTagLink, true
 	default:
 		return richTagNone, false
 	}
 }
 
 func parseOpeningTag(inner, rawTag string) (node richParseNode, selfClosing bool, ok bool) {
+	if strings.HasPrefix(strings.ToLower(inner), "link=") {
+		id := inner[len("link="):]
+		if id == "" || strings.ContainsAny(id, "[]\r\n") {
+			return richParseNode{}, false, false
+		}
+		return richParseNode{kind: parseNodeTag, rawOpen: rawTag, tagKind: richTagLink, linkID: id}, false, true
+	}
 	fields := strings.Fields(inner)
 	if len(fields) == 0 {
 		return richParseNode{}, false, false

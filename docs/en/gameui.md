@@ -294,7 +294,7 @@ Games can implement `CustomWidget` and place it in `gameui.Custom` to take part 
 
 ## Rich labels and links
 
-`text.ParseRichLinks` finds `[link=id]...[/link]` spans and returns their rune offsets in the plain text, and `RichLabel` parses them from its `Markup` and calls `OnLink` with a link's ID when it is activated.
+`text.ParseRich` understands `[link=id]...[/link]`: the tags add no text, and each span is in `RichText.Links` as rune offsets into `PlainText`. `text.ParseRichLinks` returns the same spans, so the offsets always match the plain text `ParseRich` produces for the same markup, including markup that mixes links with color, size, icon and pause tags. A link inside another link drops both spans and keeps their text. `RichLabel` parses them from its `Markup` and calls `OnLink` with a link's ID when it is activated.
 
 ## Accessibility semantics
 
