@@ -34,7 +34,9 @@ const maxRequestBytes = 32 << 10
 //	DELETE /v1/me                                          -> 204, deletes the account, with a bearer token for "accounts"
 //	GET  /v1/keys                                          -> the key set as YAML
 //
-// Credentials are {"account", "session", "token", "expires", "created"}, expires in RFC 3339. The token of a sign-in is for the game's servers (Config.Audience); refresh's optional "audience" asks for one for another audience instead, ServiceAudience ("accounts") or one of Config.Audiences. A bearer token goes in "Authorization: Bearer <token>"; the endpoints that take one accept only a token for ServiceAudience, so the token a game server receives cannot read or change the account. Errors are {"error": code} with the status the code implies: invalid_credentials and invalid_token 401, guests_disabled 403, suspended 403 for a sign-in or refresh of a suspended account (with "until" in RFC 3339, absent when the suspension has no end, and "reason", absent for none), not_found 404, taken, already_linked and last_credential 409, request_too_large 413, bad_request, invalid_email, weak_password, unknown_provider and unknown_audience 400, unavailable 503 when the request was cancelled or timed out (for example waiting for a password hash slot under load), and internal 500.
+// Credentials are {"account", "session", "token", "expires", "created"}, expires in RFC 3339. The token of a sign-in is for the game's servers (Config.Audience); refresh's optional "audience" asks for one for another audience instead, ServiceAudience ("accounts") or one of Config.Audiences. A bearer token goes in "Authorization: Bearer <token>"; the endpoints that take one accept only a token for ServiceAudience, so the token a game server receives cannot read or change the account. Errors are {"error": code} with the status the code implies: invalid_credentials and invalid_token 401, guests_disabled 403, suspended 403 for a sign-in, refresh or change of a suspended account (with "until" in RFC 3339, absent when the suspension has no end, and "reason", absent for none), not_found 404, taken, already_linked and last_credential 409, request_too_large 413, bad_request, invalid_email, weak_password, unknown_provider and unknown_audience 400, unavailable 503 when the request was cancelled or timed out (for example waiting for a password hash slot under load), and internal 500.
+//
+// A suspended account's token still reads it (GET /v1/me and /v1/me/export), but its changes (linking, unlinking, a password change and DELETE /v1/me) are refused with 403 suspended until the suspension ends or is lifted, so a suspended player cannot free their identities or email address to sign up again unsuspended; an operator can still delete the account.
 //
 // A password change signs out every other device: every session of the account except the request's "session" stops refreshing, and without "session" every session ends, the caller's too. The session must be the bearer token's account's (invalid_credentials otherwise). Tokens already issued stay valid until they expire.
 //
@@ -89,7 +91,7 @@ func (s *Service) Handler() http.Handler {
 		writeDone(w, s.SignOut(r.Context(), NewSecret(req.Session)))
 	})
 	mux.HandleFunc("POST /v1/link/email", func(w http.ResponseWriter, r *http.Request) {
-		claims, ok := s.bearer(w, r)
+		claims, ok := s.activeBearer(w, r)
 		if !ok {
 			return
 		}
@@ -100,7 +102,7 @@ func (s *Service) Handler() http.Handler {
 		writeDone(w, s.LinkEmail(r.Context(), claims.Subject, req.Email, req.Password))
 	})
 	mux.HandleFunc("POST /v1/link/identity", func(w http.ResponseWriter, r *http.Request) {
-		claims, ok := s.bearer(w, r)
+		claims, ok := s.activeBearer(w, r)
 		if !ok {
 			return
 		}
@@ -111,7 +113,7 @@ func (s *Service) Handler() http.Handler {
 		writeDone(w, s.LinkIdentity(r.Context(), claims.Subject, req.Provider, req.Credential))
 	})
 	mux.HandleFunc("POST /v1/password", func(w http.ResponseWriter, r *http.Request) {
-		claims, ok := s.bearer(w, r)
+		claims, ok := s.activeBearer(w, r)
 		if !ok {
 			return
 		}
@@ -122,7 +124,7 @@ func (s *Service) Handler() http.Handler {
 		writeDone(w, s.ChangePassword(r.Context(), claims.Subject, NewSecret(req.Session), req.OldPassword, req.NewPassword))
 	})
 	mux.HandleFunc("POST /v1/unlink/identity", func(w http.ResponseWriter, r *http.Request) {
-		claims, ok := s.bearer(w, r)
+		claims, ok := s.activeBearer(w, r)
 		if !ok {
 			return
 		}
@@ -161,7 +163,7 @@ func (s *Service) Handler() http.Handler {
 		writeJSON(w, http.StatusOK, out)
 	})
 	mux.HandleFunc("DELETE /v1/me", func(w http.ResponseWriter, r *http.Request) {
-		claims, ok := s.bearer(w, r)
+		claims, ok := s.activeBearer(w, r)
 		if !ok {
 			return
 		}
@@ -289,6 +291,19 @@ func (s *Service) bearer(w http.ResponseWriter, r *http.Request) (authtoken.Clai
 	return authtoken.Claims{}, false
 }
 
+// activeBearer is bearer for a request that changes the account: it also refuses, with 403 suspended, an account whose suspension is in force, so a token issued before the suspension cannot unlink the account's identities or delete it to sign up again unsuspended.
+func (s *Service) activeBearer(w http.ResponseWriter, r *http.Request) (authtoken.Claims, bool) {
+	claims, ok := s.bearer(w, r)
+	if !ok {
+		return claims, false
+	}
+	if err := s.refuseSuspended(r.Context(), claims.Subject); err != nil {
+		writeError(w, err)
+		return authtoken.Claims{}, false
+	}
+	return claims, true
+}
+
 func (s *Service) writeCredentials(w http.ResponseWriter, r *http.Request, f func(context.Context) (Credentials, error)) {
 	c, err := f(r.Context())
 	if err != nil {
@@ -343,6 +358,7 @@ func writeError(w http.ResponseWriter, err error) {
 		{ErrUnknownProvider, http.StatusBadRequest, "unknown_provider"},
 		{ErrUnknownAudience, http.StatusBadRequest, "unknown_audience"},
 		{errInvalidSuspension, http.StatusBadRequest, "invalid_suspension"},
+		{ErrInvalidSearchLimit, http.StatusBadRequest, "bad_request"},
 		{ErrSuspended, http.StatusForbidden, "suspended"},
 		{context.DeadlineExceeded, http.StatusServiceUnavailable, "unavailable"},
 		{context.Canceled, http.StatusServiceUnavailable, "unavailable"},

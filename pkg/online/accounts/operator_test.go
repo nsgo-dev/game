@@ -117,6 +117,49 @@ func TestSuspensionRefusesIdentitySignIn(t *testing.T) {
 	}
 }
 
+// A token issued before a suspension must not let the player shed it: unlinking the identity or deleting the account would let the same identity sign up again as a fresh, unsuspended account.
+func TestSuspendedTokenCannotChangeAccount(t *testing.T) {
+	ctx := context.Background()
+	f := newFixture(t, nil)
+	h := f.svc.Handler()
+	creds, err := f.svc.SignInIdentity(ctx, "gamecenter", "gc-signature-device-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	tok := accountsToken(t, h, creds.Session.Reveal())
+	if _, err := f.svc.Suspend(ctx, creds.AccountID, time.Time{}, "abuse", "op:ada"); err != nil {
+		t.Fatal(err)
+	}
+	for _, r := range []struct{ method, path, body string }{
+		{"POST", "/v1/unlink/identity", `{"provider":"gamecenter"}`},
+		{"DELETE", "/v1/me", ""},
+		{"POST", "/v1/link/email", `{"email":"ada@example.com","password":"` + adaPassword + `"}`},
+		{"POST", "/v1/link/identity", `{"provider":"gamecenter","credential":"gc-signature-other-player"}`},
+		{"POST", "/v1/password", `{"oldPassword":"` + adaPassword + `","newPassword":"` + adaPassword + `!"}`},
+	} {
+		var e struct{ Error, Reason string }
+		if code, _ := call(t, h, r.method, r.path, tok, r.body, &e); code != http.StatusForbidden || e.Error != "suspended" || e.Reason != "abuse" {
+			t.Errorf("%s %s while suspended = %d %+v, want 403 suspended", r.method, r.path, code, e)
+		}
+	}
+	if code, _ := call(t, h, "GET", "/v1/me", tok, "", nil); code != http.StatusOK {
+		t.Errorf("GET /v1/me while suspended = %d, want 200", code)
+	}
+	// The identity still belongs to the suspended account, so signing in with it is refused rather than creating a new account.
+	_, err = f.svc.SignInIdentity(ctx, "gamecenter", "gc-signature-device-2")
+	wantSuspended(t, "SignInIdentity after the refused changes", err, time.Time{}, "abuse")
+
+	if err := f.svc.Unsuspend(ctx, creds.AccountID, "op:ada"); err != nil {
+		t.Fatal(err)
+	}
+	if code, _ := call(t, h, "POST", "/v1/unlink/identity", tok, `{"provider":"gamecenter"}`, nil); code != http.StatusConflict {
+		t.Errorf("unlink of the last credential after lifting = %d, want 409", code)
+	}
+	if code, _ := call(t, h, "DELETE", "/v1/me", tok, "", nil); code != http.StatusNoContent {
+		t.Errorf("DELETE /v1/me after lifting = %d, want 204", code)
+	}
+}
+
 func TestSuspendRefusesBadInput(t *testing.T) {
 	ctx := context.Background()
 	f := newFixture(t, nil)
@@ -373,8 +416,55 @@ func TestAdminSearchPagesAndFilters(t *testing.T) {
 			t.Errorf("search %s = %d, want 400", bad, code)
 		}
 	}
-	if n := len(f.audit.records()); n != 0 {
-		t.Errorf("searches wrote %d audit records", n)
+	// Every search, refused ones included, is a read of personal data and leaves one record naming the operator and the query.
+	recs := f.audit.records()
+	for _, rec := range recs {
+		if rec.Actor != "op:vic" || rec.Action != accounts.PermRead || rec.Subject != "accounts" {
+			t.Errorf("search audit record = %+v", rec)
+		}
+	}
+	if len(recs) == 0 {
+		t.Fatal("searches wrote no audit records")
+	}
+	first := recs[0]
+	if first.Data["query"] != "q=ADA@" || first.Data["results"] != 1 || first.Data["status"] != http.StatusOK {
+		t.Errorf("first search audit data = %v", first.Data)
+	}
+	if last := recs[len(recs)-1]; last.Data["status"] != http.StatusBadRequest || last.Data["results"] != nil {
+		t.Errorf("refused search audit data = %v", last.Data)
+	}
+}
+
+func TestAdminViewIsAudited(t *testing.T) {
+	ctx := context.Background()
+	f := newOperatorFixture(t)
+	creds, err := f.svc.Register(ctx, "ada@example.com", adaPassword)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if code, _ := f.write(t, "vic", "GET", "/admin/v1/accounts/"+creds.AccountID, "", accounts.PermRead, creds.AccountID, nil); code != http.StatusOK {
+		t.Fatalf("view = %d", code)
+	}
+	if code, _ := f.write(t, "vic", "GET", "/admin/v1/accounts/missing", "", accounts.PermRead, "missing", nil); code != http.StatusNotFound {
+		t.Fatalf("view of a missing account = %d", code)
+	}
+}
+
+func TestAdminSuspendDoesNotRecordAnOversizedReason(t *testing.T) {
+	ctx := context.Background()
+	f := newOperatorFixture(t)
+	creds, err := f.svc.Register(ctx, "ada@example.com", adaPassword)
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := creds.AccountID
+	long := strings.Repeat("x", accounts.MaxSuspensionReasonBytes+1)
+	code, rec := f.write(t, "sue", "POST", "/admin/v1/accounts/"+id+"/suspend", `{"reason":"`+long+`"}`, "accounts.suspend", id, nil)
+	if code != http.StatusBadRequest {
+		t.Fatalf("suspend with an oversized reason = %d, want 400", code)
+	}
+	if _, ok := rec.Data["reason"]; ok {
+		t.Error("a refused oversized reason was recorded in the audit log")
 	}
 }
 

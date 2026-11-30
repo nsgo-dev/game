@@ -529,13 +529,10 @@ func (s *Store) DeleteAccount(ctx context.Context, id string) error {
 	return nil
 }
 
-// maxSearchLimit bounds SearchAccounts' limit, so one call cannot read the whole table into memory.
-const maxSearchLimit = 1000
-
 // SearchAccounts implements accounts.Store. A prefix is compared with substr rather than LIKE, so '%' and '_' in it match only themselves. Pages are ordered by the database's ordering of IDs, which for the service's lowercase hex IDs is their byte order.
 func (s *Store) SearchAccounts(ctx context.Context, q accounts.AccountQuery, cursor string, limit int) (accounts.AccountPage, error) {
-	if limit < 1 || limit > maxSearchLimit {
-		return accounts.AccountPage{}, fmt.Errorf("sqlstore: search limit %d is not from 1 to %d", limit, maxSearchLimit)
+	if limit < 1 || limit > accounts.MaxSearchLimit {
+		return accounts.AccountPage{}, accounts.ErrInvalidSearchLimit
 	}
 	var where strings.Builder
 	where.WriteString(`id > ?`)

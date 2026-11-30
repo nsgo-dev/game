@@ -3,7 +3,6 @@ package accounts
 import (
 	"cmp"
 	"context"
-	"errors"
 	"slices"
 	"strings"
 	"sync"
@@ -307,15 +306,25 @@ func (m *MemoryStore) DeleteAccount(_ context.Context, id string) error {
 
 // SearchAccounts implements Store.
 func (m *MemoryStore) SearchAccounts(_ context.Context, q AccountQuery, cursor string, limit int) (AccountPage, error) {
-	if limit < 1 {
-		return AccountPage{}, errInvalidLimit
+	if limit < 1 || limit > MaxSearchLimit {
+		return AccountPage{}, ErrInvalidSearchLimit
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	var owners map[string]bool
+	if q.Provider != "" || q.Subject != "" {
+		// One pass over the identities, so the search costs accounts plus identities rather than their product.
+		owners = map[string]bool{}
+		for identity, owner := range m.identities {
+			if (q.Provider == "" || identity.Provider == q.Provider) && (q.Subject == "" || identity.Subject == q.Subject) {
+				owners[owner] = true
+			}
+		}
+	}
 	var page AccountPage
 	for _, rec := range m.accounts {
 		a := rec.a
-		if a.ID <= cursor || !m.matches(a, q) {
+		if a.ID <= cursor || !matches(a, q, owners) {
 			continue
 		}
 		page.Accounts = append(page.Accounts, rec.account())
@@ -328,23 +337,15 @@ func (m *MemoryStore) SearchAccounts(_ context.Context, q AccountQuery, cursor s
 	return page, nil
 }
 
-// matches reports whether a matches q. The caller holds m.mu.
-func (m *MemoryStore) matches(a Account, q AccountQuery) bool {
+// matches reports whether a matches q; owners, nil when q names no provider or subject, holds the accounts with a matching identity.
+func matches(a Account, q AccountQuery, owners map[string]bool) bool {
 	if !strings.HasPrefix(a.ID, q.IDPrefix) || (q.EmailPrefix != "" && (a.Email == "" || !strings.HasPrefix(a.Email, q.EmailPrefix))) {
 		return false
 	}
 	if (!q.CreatedFrom.IsZero() && a.Created.Before(q.CreatedFrom)) || (!q.CreatedBefore.IsZero() && !a.Created.Before(q.CreatedBefore)) {
 		return false
 	}
-	if q.Provider == "" && q.Subject == "" {
-		return true
-	}
-	for identity, owner := range m.identities {
-		if owner == a.ID && (q.Provider == "" || identity.Provider == q.Provider) && (q.Subject == "" || identity.Subject == q.Subject) {
-			return true
-		}
-	}
-	return false
+	return owners == nil || owners[a.ID]
 }
 
 // SetSuspension implements Store.
@@ -408,6 +409,3 @@ func (m *MemoryStore) DeleteSessions(_ context.Context, id string) (int, error) 
 	}
 	return n, nil
 }
-
-// errInvalidLimit reports a SearchAccounts limit below 1.
-var errInvalidLimit = errors.New("accounts: search limit must be at least 1")

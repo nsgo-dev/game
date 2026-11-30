@@ -29,7 +29,12 @@ var (
 	ErrLastCredential = errors.New("accounts: cannot remove the last sign-in method")
 	// ErrSuspended reports a sign-in or refresh of a suspended account. The service returns it as a *SuspendedError, which carries the suspension's end and public reason.
 	ErrSuspended = errors.New("accounts: account suspended")
+	// ErrInvalidSearchLimit reports a SearchAccounts limit outside 1 to MaxSearchLimit.
+	ErrInvalidSearchLimit = errors.New("accounts: search limit must be from 1 to 1000")
 )
+
+// MaxSearchLimit is the largest page SearchAccounts returns, so one call cannot read a whole table into memory.
+const MaxSearchLimit = 1000
 
 // Account is one player's account.
 type Account struct {
@@ -136,7 +141,7 @@ type Store interface {
 	DeleteSession(ctx context.Context, id string) error
 	// DeleteAccount removes an account and all linked identities and sessions.
 	DeleteAccount(ctx context.Context, id string) error
-	// SearchAccounts returns up to limit (at least 1) accounts matching q with IDs after cursor ("" for the first page), in ascending order of ID, and the cursor of the next page. Paging by ID keeps the pages stable while accounts are created: an account that existed when the search began appears exactly once, wherever new ones land.
+	// SearchAccounts returns up to limit (1 to MaxSearchLimit, else ErrInvalidSearchLimit) accounts matching q with IDs after cursor ("" for the first page), in ascending order of ID, and the cursor of the next page. Paging by ID keeps the pages stable while accounts are created: an account that existed when the search began appears exactly once, wherever new ones land.
 	SearchAccounts(ctx context.Context, q AccountQuery, cursor string, limit int) (AccountPage, error)
 	// SetSuspension sets the suspension of an account, replacing any it has, or lifts it when s is nil. It returns ErrNotFound for no such account. It is atomic with CreateSession: a session of the account is created either before the suspension or after it, and CreateSession refuses one while it is in force.
 	SetSuspension(ctx context.Context, id string, s *Suspension) error

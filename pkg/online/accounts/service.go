@@ -691,7 +691,7 @@ func (s *Service) timestamp() time.Time { return s.now().UTC().Truncate(time.Mil
 
 // storeError passes the store's contract errors through and logs any other error before returning it wrapped.
 func (s *Service) storeError(op string, err error) error {
-	for _, known := range []error{ErrNotFound, ErrTaken, ErrAlreadyLinked, ErrLastCredential} {
+	for _, known := range []error{ErrNotFound, ErrTaken, ErrAlreadyLinked, ErrLastCredential, ErrInvalidSearchLimit} {
 		if errors.Is(err, known) {
 			return known
 		}

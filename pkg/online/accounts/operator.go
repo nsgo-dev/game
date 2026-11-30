@@ -47,11 +47,23 @@ func (s *Service) checkSuspension(ctx context.Context, a Account, method string)
 	return suspendedError(a.Suspension)
 }
 
+// refuseSuspended returns a *SuspendedError when the account's suspension is in force, and ErrNotFound for no such account.
+func (s *Service) refuseSuspended(ctx context.Context, accountID string) error {
+	a, err := s.store.Account(ctx, accountID)
+	if err != nil {
+		return s.storeError("account", err)
+	}
+	return s.checkSuspension(ctx, a, "change")
+}
+
 // errInvalidSuspension reports a suspension whose end is not in the future or whose reason is too long or not UTF-8.
 var errInvalidSuspension = errors.New("accounts: a suspension must end in the future and have a reason of at most 500 bytes of UTF-8")
 
 // SearchAccounts returns a page of up to limit accounts matching q after cursor, in ascending order of ID; see Store.SearchAccounts.
 func (s *Service) SearchAccounts(ctx context.Context, q AccountQuery, cursor string, limit int) (AccountPage, error) {
+	if limit < 1 || limit > MaxSearchLimit {
+		return AccountPage{}, ErrInvalidSearchLimit
+	}
 	page, err := s.store.SearchAccounts(ctx, q, cursor, limit)
 	if err != nil {
 		return AccountPage{}, s.storeError("search accounts", err)
@@ -59,7 +71,7 @@ func (s *Service) SearchAccounts(ctx context.Context, q AccountQuery, cursor str
 	return page, nil
 }
 
-// Suspend suspends an account until until (zero for until it is lifted) with a reason shown to the player, recording actor, such as "op:ada", as who set it. It replaces a suspension the account has. The account's sign-ins and refreshes are refused with a *SuspendedError while it is in force; its sessions are kept, and tokens already issued stay valid until they expire. It returns ErrNotFound for no such account.
+// Suspend suspends an account until until (zero for until it is lifted) with a reason shown to the player, recording actor, such as "op:ada", as who set it. It replaces a suspension the account has. The account's sign-ins and refreshes, and the changes its player makes over HTTP, are refused with a *SuspendedError while it is in force; its sessions are kept, and tokens already issued still read the account until they expire. It returns ErrNotFound for no such account.
 func (s *Service) Suspend(ctx context.Context, accountID string, until time.Time, reason, actor string) (Suspension, error) {
 	now := s.timestamp()
 	if (!until.IsZero() && !until.After(now)) || len(reason) > MaxSuspensionReasonBytes || !utf8.ValidString(reason) {

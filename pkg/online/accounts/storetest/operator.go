@@ -75,8 +75,13 @@ func testSearchAccounts(t *testing.T, s accounts.Store) {
 	if got.Email != "ada%x@example.org" || !got.Created.Equal(at) || got.Suspension == nil || got.Suspension.Reason != "spam" || got.Suspension.Actor != "op:ada" {
 		t.Errorf("searched account = %+v, suspension %+v", got, got.Suspension)
 	}
-	if _, err := s.SearchAccounts(ctx, accounts.AccountQuery{}, "", 0); err == nil {
-		t.Error("SearchAccounts with limit 0 succeeded")
+	for _, limit := range []int{0, accounts.MaxSearchLimit + 1} {
+		if _, err := s.SearchAccounts(ctx, accounts.AccountQuery{}, "", limit); !errors.Is(err, accounts.ErrInvalidSearchLimit) {
+			t.Errorf("SearchAccounts with limit %d = %v, want ErrInvalidSearchLimit", limit, err)
+		}
+	}
+	if _, err := s.SearchAccounts(ctx, accounts.AccountQuery{}, "", accounts.MaxSearchLimit); err != nil {
+		t.Errorf("SearchAccounts with limit MaxSearchLimit = %v", err)
 	}
 }
 

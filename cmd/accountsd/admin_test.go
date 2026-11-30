@@ -6,6 +6,8 @@ import (
 	"bytes"
 	"context"
 	"io"
+	"net"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
@@ -88,5 +90,45 @@ func TestAdminTokenIsForTheAdminAudience(t *testing.T) {
 	}
 	if err := runAdminToken([]string{"-config", cfg, "-key", key, "-operator", "ghost"}, io.Discard, io.Discard); err == nil || !strings.Contains(err.Error(), "ghost") {
 		t.Errorf("unlisted operator: %v", err)
+	}
+}
+
+// TestServeAdminListenerServesAccountRoutes checks that serve passes the account service's operator routes to the admin listener, and that the player listener does not answer them.
+func TestServeAdminListenerServesAccountRoutes(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	adminAddr := ln.Addr().String()
+	_ = ln.Close()
+	args := setUp(t, "admin:\n  addr: "+adminAddr+"\n  operators: operators.yaml\n  audit: audit\n")
+	cfg, key := args[2], args[4]
+	if err := os.WriteFile(filepath.Join(filepath.Dir(cfg), "operators.yaml"), []byte("version: 1\noperators:\n  - id: ci\n    role: viewer\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	var out bytes.Buffer
+	if err := runAdminToken([]string{"-config", cfg, "-key", key, "-operator", "ci"}, &out, io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	tok := strings.TrimSpace(out.String())
+	s := startServe(t, args)
+	get := func(base string) int {
+		req, err := http.NewRequest(http.MethodGet, "http://"+base+"/admin/v1/accounts", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Authorization", "Bearer "+tok)
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = resp.Body.Close()
+		return resp.StatusCode
+	}
+	if code := get(adminAddr); code != http.StatusOK {
+		t.Errorf("GET /admin/v1/accounts on the admin listener = %d, want 200", code)
+	}
+	if code := get(s.addr); code != http.StatusNotFound {
+		t.Errorf("GET /admin/v1/accounts on the player listener = %d, want 404", code)
 	}
 }

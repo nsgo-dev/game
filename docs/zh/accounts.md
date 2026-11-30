@@ -229,7 +229,7 @@ ACCOUNTS_POSTGRES_DSN=postgres://... accountsd serve -config accounts.yaml -key 
 
 ### 运维路由
 
-`serve` 把服务的运维路由（`Service.AdminRoutes`）加到管理监听地址上。每条路由要求一项权限；对每次修改账号的调用以及每次导出，监听地址都写一条审计记录，记下运维人员、动作和 `account:<id>`：
+`serve` 把服务的运维路由（`Service.AdminRoutes`）加到管理监听地址上。每条路由要求一项权限。每次调用监听地址都写一条审计记录，读取也不例外，因为它们返回个人数据；记录中有运维人员、动作和 `account:<id>`，搜索的记录则写 `accounts`，并记下查询条件和返回的账号数：
 
 | 请求 | 权限 | 应答 |
 | --- | --- | --- |
@@ -242,7 +242,7 @@ ACCOUNTS_POSTGRES_DSN=postgres://... accountsd serve -config accounts.yaml -key 
 | `GET /admin/v1/accounts/{id}/export` | `accounts.export` | 账号的数据导出 |
 | `DELETE /admin/v1/accounts/{id}` | `accounts.delete` | 204 |
 
-搜索接受 `q`：含 `@` 时为邮箱前缀，含 `:` 时为 `provider:subject`（例如 `steam:76561198000000000`），否则为 ID 前缀；也可以不用 `q`，改用 `id`（ID 前缀）、`email`（邮箱前缀）、`provider` 和 `subject` 这些字段。`from` 和 `to` 以 RFC 3339 限定创建时间（`from` 包含，`to` 不包含），`limit` 为 1 到 100，默认 50；未知或重复的参数返回 `bad_request`。分页按账号 ID 排序，`next` 从上一页最后一个账号之后继续，所以运维人员翻页期间新建的账号既不会让已有账号重复出现，也不会把它们挤出页面。账号为 `{"id", "email", "created", "suspension"}`，封禁为 `{"since", "until", "reason", "by", "active"}`，没有结束时间的封禁不含 `until`；会话为 `{"id", "created"}`，从不包含其密钥或哈希。
+搜索接受 `q`：含 `@` 时为邮箱前缀，含 `:` 时为 `provider:subject`（例如 `steam:76561198000000000`），否则为 ID 前缀；也可以不用 `q`，改用 `id`（ID 前缀）、`email`（邮箱前缀）、`provider` 和 `subject` 这些字段。`from` 和 `to` 以 RFC 3339 限定创建时间（`from` 包含，`to` 不包含），`limit` 为 1 到 100，默认 50（存储的 `SearchAccounts` 最多接受 `MaxSearchLimit` 即 1000，超出时返回 `ErrInvalidSearchLimit`）；未知或重复的参数返回 `bad_request`。分页按账号 ID 排序，`next` 从上一页最后一个账号之后继续，所以运维人员翻页期间新建的账号既不会让已有账号重复出现，也不会把它们挤出页面。账号为 `{"id", "email", "created", "suspension"}`，封禁为 `{"since", "until", "reason", "by", "active"}`，没有结束时间的封禁不含 `until`；会话为 `{"id", "created"}`，从不包含其密钥或哈希。
 
 移除账号最后一种登录方式时返回 `last_credential` 409，除非请求设置了 `"force": true`；此后只能通过账号仍有的会话进入该账号。撤销会话会结束账号的所有会话，就像 `ChangePassword` 结束其他会话那样。错误与玩家路由相同，另有 `invalid_suspension` 400：`until` 不是 RFC 3339 或不在未来，或原因超过 500 字节。内置角色中，`viewer` 只读，`support` 还能封禁、撤销会话和导出，`moderator` 能封禁和撤销会话，`operator` 和 `owner` 可以做所有操作。
 
@@ -250,7 +250,7 @@ ACCOUNTS_POSTGRES_DSN=postgres://... accountsd serve -config accounts.yaml -key 
 
 `Service.Suspend(ctx, id, until, reason, actor)` 封禁账号直到 `until`；`until` 为零值时一直封禁到被解除。`Unsuspend` 解除封禁。封禁生效期间，`SignInEmail`、`SignInIdentity`、`Refresh` 和 `RefreshFor` 返回带 `Until` 和公开原因 `Reason` 的 `*SuspendedError`（`errors.Is(err, ErrSuspended)`），HTTP 路由返回 403 `{"error": "suspended", "until", "reason"}`：没有结束时间的封禁不含 `until`，没有原因时不含 `reason`。密码错误的登录仍然得到 `invalid_credentials`，所以不知道密码的人无从得知账号被封禁。存储在创建会话的同一步里拒绝被封禁账号的会话，所以在运维人员封禁之前一刻读到账号的登录也打不开会话。
 
-封禁会保留账号的会话：封禁结束或被解除后，它们又能刷新。封禁开始前签发的令牌在过期前仍然有效（`tokenTTL`，默认 15 分钟）；需要立即让玩家下线的游戏服务器要自己处理，例如关闭该玩家的连接。
+封禁会保留账号的会话：封禁结束或被解除后，它们又能刷新。封禁开始前签发的令牌在过期前仍然有效（`tokenTTL`，默认 15 分钟）；需要立即让玩家下线的游戏服务器要自己处理，例如关闭该玩家的连接。被封禁账号的 `accounts` 令牌仍能读取账号（`GET /v1/me`、`GET /v1/me/export`），但修改账号的请求，即 `POST /v1/link/email`、`/v1/link/identity`、`/v1/unlink/identity`、`/v1/password` 和 `DELETE /v1/me`，都返回 403 `suspended`，这样玩家无法通过解绑身份或删除账号，再用同一身份注册出一个未被封禁的新账号。运维人员仍可用 `DELETE /admin/v1/accounts/{id}` 删除被封禁的账号。
 
 ## 会话生命周期核心
 

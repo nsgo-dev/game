@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/nsgo-dev/game/pkg/online/admin"
 )
@@ -37,7 +38,7 @@ const (
 	maxSearchLimit     = 100
 )
 
-// AdminRoutes returns the service's operator routes, for admin.ListenOptions.Routes. Each requires one permission, and the admin listener writes an audit record of every call that changes an account and of every export, naming the operator and "account:<id>":
+// AdminRoutes returns the service's operator routes, for admin.ListenOptions.Routes. Each requires one permission, and the admin listener writes an audit record of every call, reads included since they return personal data, naming the operator and "account:<id>" (a search names "accounts" and records its query and how many accounts it returned):
 //
 //	GET    /admin/v1/accounts?q=&id=&email=&provider=&subject=&from=&to=&cursor=&limit=  accounts.read    -> {"accounts", "next"}
 //	GET    /admin/v1/accounts/{id}                    accounts.read    -> the account with its identities, sessions and suspension
@@ -52,8 +53,8 @@ const (
 func (s *Service) AdminRoutes() []admin.Route {
 	const account = admin.RoutePrefix + "accounts/{id}"
 	return []admin.Route{
-		{Method: http.MethodGet, Path: admin.RoutePrefix + "accounts", Permission: PermRead, Handler: s.adminSearch},
-		{Method: http.MethodGet, Path: account, Permission: PermRead, Handler: s.adminAccount},
+		{Method: http.MethodGet, Path: admin.RoutePrefix + "accounts", Permission: PermRead, AuditReads: true, Handler: s.adminSearch},
+		{Method: http.MethodGet, Path: account, Permission: PermRead, AuditReads: true, Handler: s.adminAccount},
 		{Method: http.MethodPost, Path: account + "/suspend", Permission: PermSuspend, Handler: s.adminSuspend},
 		{Method: http.MethodDelete, Path: account + "/suspend", Permission: PermSuspend, Action: ActionUnsuspend, Handler: s.adminUnsuspend},
 		{Method: http.MethodPost, Path: account + "/unlink", Permission: PermUnlink, Handler: s.adminUnlink},
@@ -174,7 +175,9 @@ func parseSearch(v url.Values) (q AccountQuery, cursor string, limit int, ok boo
 	return q, v.Get("cursor"), limit, true
 }
 
-func (s *Service) adminSearch(w http.ResponseWriter, r *http.Request, _ *admin.Call) {
+func (s *Service) adminSearch(w http.ResponseWriter, r *http.Request, c *admin.Call) {
+	c.SetSubject("accounts")
+	c.Set("query", r.URL.RawQuery)
 	q, cursor, limit, ok := parseSearch(r.URL.Query())
 	if !ok {
 		writeJSON(w, http.StatusBadRequest, errorResponse{"bad_request"})
@@ -185,6 +188,7 @@ func (s *Service) adminSearch(w http.ResponseWriter, r *http.Request, _ *admin.C
 		writeError(w, err)
 		return
 	}
+	c.Set("results", len(page.Accounts))
 	resp := adminSearchResponse{Accounts: make([]adminAccount, 0, len(page.Accounts)), Next: page.Next}
 	for _, a := range page.Accounts {
 		resp.Accounts = append(resp.Accounts, s.accountJSON(a))
@@ -192,8 +196,9 @@ func (s *Service) adminSearch(w http.ResponseWriter, r *http.Request, _ *admin.C
 	writeJSON(w, http.StatusOK, resp)
 }
 
-func (s *Service) adminAccount(w http.ResponseWriter, r *http.Request, _ *admin.Call) {
+func (s *Service) adminAccount(w http.ResponseWriter, r *http.Request, c *admin.Call) {
 	ctx, id := r.Context(), r.PathValue("id")
+	c.SetSubject("account:" + id)
 	p, err := s.Profile(ctx, id)
 	if err != nil {
 		writeError(w, err)
@@ -231,6 +236,11 @@ func (s *Service) adminSuspend(w http.ResponseWriter, r *http.Request, c *admin.
 			return
 		}
 		until = t
+	}
+	// Refuse a bad reason before recording it, so a refused request cannot put arbitrary text into the audit log.
+	if len(req.Reason) > MaxSuspensionReasonBytes || !utf8.ValidString(req.Reason) {
+		writeJSON(w, http.StatusBadRequest, errorResponse{"invalid_suspension"})
+		return
 	}
 	c.Set("until", req.Until)
 	c.Set("reason", req.Reason)
