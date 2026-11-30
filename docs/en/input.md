@@ -1,6 +1,6 @@
 # input
 
-`Actions` can report controller lifecycle changes through `OnControllerLost` and `OnControllerRestored`. The callbacks receive the stable controller ID and run when the next gamepad snapshot is applied. Games can use the loss callback to pause their loop and show a reconnect prompt, then resume on restoration or an accepted alternate input.
+`Actions` can report controller lifecycle changes through `OnControllerLost` and `OnControllerRestored`. The callbacks receive the stable controller ID and run when the next gamepad snapshot is applied. These callbacks report raw connection changes for every controller seen by `Actions`.
 
 `game/input` turns touch regions, mouse buttons, relative mouse motion under a pointer lock, keyboard keys and game controllers into named actions and axes, sampled once per `game.Loop` step and persisted across launches in `core.Storage`.
 
@@ -150,6 +150,12 @@ Controllers are polled once per step, so a press and release that both happen be
 `DetectGamepadKind` and `DeviceTracker.OnGamepadActivity` report a controller whose name contains `Steam Deck`, `SteamDeck` or `Valve Handheld` as `DeviceGamepadSteamDeck` (`steam_deck`), which `IsGamepad` counts as a gamepad. A `PromptTable` resolves it through `DeviceGamepadSteamDeck`, then `DeviceGamepadXbox`, `DeviceGamepadGeneric` and `DeviceKeyboard`, since the Deck's face buttons follow the Xbox layout; register Deck glyphs with `Set(action, input.DeviceGamepadSteamDeck, prompt)`. Detection uses the controller's name only: when Steam Input presents the Deck as a virtual Xbox pad, it is reported as Xbox.
 
 For a project that should request fullscreen at startup, set `window.fullscreen: true` in `game.yaml` and use `File.Fullscreen()` when configuring the platform window. Leave it unset when the platform or player should choose the window mode.
+
+### Single-player controller loss
+
+Set `ControllerLossPolicy{Pause: true}` with `actions.SetControllerLossPolicy` to wait when the last-used controller disconnects and no other controller is available to these actions. A fresh button press or movement off the dead zone on a bound stick axis marks the controller active. Keyboard presses, mouse clicks or relative motion, and touch starts switch away from controller input.
+
+Keep calling `actions.Step()` in `Loop.Update` and skip simulation while `actions.PausedByControllerLoss()` is true. Use the same value to display your reconnect prompt. Reconnecting the same controller resumes the game. With `AcceptOtherController`, a fresh button press on a replacement can resume it. `AcceptKeyboard` also allows a fresh key press. If a recovery input should only dismiss the prompt, skip the first simulation step after recovery and reset the action snapshots before the next one.
 
 ## Deterministic aim assist
 

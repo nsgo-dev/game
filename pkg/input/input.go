@@ -119,6 +119,8 @@ type Actions struct {
 	// gpMuted holds, per controller ID, a bit mask of the buttons held across Reset, which stay inactive until released.
 	gpMuted map[int]uint32
 
+	controllerLoss controllerLossState
+
 	// Mapping contexts pushed with PushContext, highest precedence first, the bindings evaluated while any is pushed (see liveBindings), and the vectors bound with BindVector.
 	contexts []pushedContext
 	ctxSeq   uint64
@@ -723,6 +725,9 @@ func (a *Actions) unblockMixer() {
 
 // OnTouch records a touch event from a view's OnTouch callback.
 func (a *Actions) OnTouch(ev core.TouchEvent) {
+	if ev.Phase == core.TouchStart && len(ev.Touches) > 0 {
+		a.noteNonControllerActivity(false)
+	}
 	if ev.Phase == core.TouchStart || ev.Phase == core.TouchEnd {
 		a.unblockMixer()
 	}
@@ -774,6 +779,7 @@ func (a *Actions) OnPressDown(ev core.PressEvent) {
 	if ev.Keyboard || len(a.touches) > 0 {
 		return
 	}
+	a.noteNonControllerActivity(false)
 	a.mousePos = ev.Position
 	a.hasMousePos = true
 	a.pressDown = true
@@ -804,6 +810,9 @@ func (a *Actions) OnMouseMove(ev core.MouseEvent) {
 	hadBtn := a.pressDown || a.moveButton != core.MouseButtonNone
 	prev := a.moveButton
 	a.moveButton = ev.PressedButton
+	if a.moveButton != core.MouseButtonNone && a.moveButton != prev {
+		a.noteNonControllerActivity(false)
+	}
 	if prev == core.MouseButtonLeft && ev.PressedButton != core.MouseButtonLeft {
 		a.pressDown = false
 	}
@@ -826,6 +835,7 @@ func (a *Actions) OnMouseLeave(ev core.MouseEvent) {
 
 // OnContextMenu records a secondary (right) click from a view's OnContextMenu callback as a single-step pulse of core.MouseButtonRight at ev.Position.
 func (a *Actions) OnContextMenu(ev core.ContextMenuEvent) {
+	a.noteNonControllerActivity(false)
 	a.unblockMixer()
 	a.mousePos = ev.Position
 	a.hasMousePos = true

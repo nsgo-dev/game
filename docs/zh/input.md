@@ -1,6 +1,6 @@
 # input
 
-`Actions` 可通过 `OnControllerLost` 与 `OnControllerRestored` 报告手柄生命周期变化。回调接收稳定的手柄 ID，并在下一次手柄快照应用时运行。游戏可以在丢失回调中暂停循环并显示重新连接提示，在手柄恢复或接受其他输入后继续。
+`Actions` 可通过 `OnControllerLost` 与 `OnControllerRestored` 报告手柄生命周期变化。回调接收稳定的手柄 ID，并在下一次手柄快照应用时运行。这些回调报告 `Actions` 读到的每只手柄的原始连接变化。
 
 `game/input` 将触摸区域、鼠标按键、指针锁定下的鼠标相对移动、键盘按键与游戏手柄映射为命名动作（action）和轴（axis），在每个 `game.Loop` 固定步长采样一次，并支持通过 `core.Storage` 跨启动持久化。
 
@@ -150,6 +150,12 @@ actions.WatchGamepads(cx)
 `DetectGamepadKind` 和 `DeviceTracker.OnGamepadActivity` 会把名称包含 `Steam Deck`、`SteamDeck` 或 `Valve Handheld` 的手柄报告为 `DeviceGamepadSteamDeck`（`steam_deck`），`IsGamepad` 把它算作手柄。`PromptTable` 依次按 `DeviceGamepadSteamDeck`、`DeviceGamepadXbox`、`DeviceGamepadGeneric`、`DeviceKeyboard` 查找它的提示，因为 Deck 的正面按键沿用 Xbox 布局；用 `Set(action, input.DeviceGamepadSteamDeck, prompt)` 注册 Deck 专用图标。识别只看手柄名称：Steam Input 把 Deck 呈现为虚拟 Xbox 手柄时，报告的是 Xbox。
 
 如果项目应在启动时请求全屏，请在 `game.yaml` 中设置 `window.fullscreen: true`，并在配置平台窗口时使用 `File.Fullscreen()`。如果应由平台或玩家选择窗口模式，请省略该字段。
+
+### 单人游戏手柄掉线
+
+通过 `actions.SetControllerLossPolicy` 设置 `ControllerLossPolicy{Pause: true}`，即可在最近使用的手柄掉线且这些动作没有其他可用手柄时等待重连。新按下手柄按键，或已绑定的摇杆轴移出死区，都会将该手柄标记为当前设备。键盘按键、鼠标点击或相对移动、触摸开始都会切换输入设备。
+
+在 `Loop.Update` 中继续调用 `actions.Step()`。当 `actions.PausedByControllerLoss()` 为真时跳过游戏模拟，并用同一状态显示重连提示。原手柄重连会恢复游戏。设置 `AcceptOtherController` 后，可按下替代手柄上的新按键恢复。`AcceptKeyboard` 也允许用新按下的键盘按键恢复。如果恢复输入只用于关闭提示，可跳过恢复后的第一步模拟，并在下一步之前重置动作快照。
 
 ## 确定性瞄准辅助
 

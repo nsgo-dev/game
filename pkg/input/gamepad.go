@@ -42,12 +42,14 @@ type gamepadAxisBinding struct {
 //
 // Step reads the controllers' state as of the current display frame, so call Step from game.Loop.Update as usual. When Wake is set and at least one controller is connected in the foreground, a also watches connected controllers on display frames and calls Wake when a button press/release or bound stick axis changes so an idle OnDemand loop wakes to step. Reading stops once cx is disposed, and while cx's core.Access refuses core.AccessGamepad no controller is read. Passing nil stops reading and releases every controller input.
 func (a *Actions) WatchGamepads(cx *core.Scope) {
+	wasPaused := a.controllerLoss.lost
+	a.controllerLoss.reset()
 	a.stopGamepadWatch()
 	a.gpScope = cx
 	if cx == nil {
 		hadChange := a.gamepadWakeChanged(nil)
 		a.gpPads = nil
-		if a.syncRaw() || hadChange {
+		if a.syncRaw() || hadChange || wasPaused {
 			a.wake()
 		}
 		return
@@ -86,7 +88,8 @@ func (a *Actions) WatchGamepads(cx *core.Scope) {
 		if a.gpWatchGen != gen {
 			return
 		}
-		hadChange := a.gamepadWakeChanged(nil)
+		hadChange := a.gamepadWakeChanged(nil) || a.controllerLoss.lost
+		a.controllerLoss.reset()
 		a.stopGamepadWatch()
 		a.gpScope = nil
 		a.gpPads = a.gpPads[:0]
@@ -166,6 +169,9 @@ func (a *Actions) Gamepads() []gamepad.Pad {
 
 // SelectGamepad makes a read only the controller with ID id, such as one player's controller in a local multiplayer game with one Actions per player. By default a reads every connected controller.
 func (a *Actions) SelectGamepad(id int) {
+	if a.controllerLoss.id != id {
+		a.controllerLoss.reset()
+	}
 	a.gpID = id
 	a.gpOne = true
 	a.syncRaw()
@@ -234,6 +240,7 @@ func finiteGamepadAxisOptions(opts GamepadAxisOptions) GamepadAxisOptions {
 }
 
 func (a *Actions) setGamepads(pads []gamepad.Pad) {
+	a.observeControllerLoss(pads)
 	old := make(map[int]bool, len(a.gpPads))
 	for _, p := range a.gpPads {
 		old[p.ID] = true
@@ -310,7 +317,7 @@ func (a *Actions) unmuteReleasedButtonsFrom(pads []gamepad.Pad) {
 }
 
 func (a *Actions) gamepadWakeChanged(pads []gamepad.Pad) bool {
-	if a.gamepadButtonsChanged(pads) {
+	if a.controllerPauseSnapshotChanged(pads) || a.gamepadButtonsChanged(pads) {
 		return true
 	}
 	for _, b := range a.gpAxes {

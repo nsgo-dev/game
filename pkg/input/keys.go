@@ -37,6 +37,7 @@ func (a *Actions) OnKeyDown(ev core.KeyEvent) bool {
 	if ev.Repeat || (ev.Key == "" && ev.Code == "") {
 		return bound
 	}
+	a.noteNonControllerActivity(true)
 	a.unblockMixer()
 	if a.keysDown == nil {
 		a.keysDown = make(map[string]heldKey)
@@ -86,6 +87,9 @@ func (a *Actions) WatchKeys(cx *core.Scope) (stop func()) {
 
 // setWatchedKeys replaces the keys held on the window with keys and codes, less those held since Reset, and latches any action they press.
 func (a *Actions) setWatchedKeys(keys, codes []string) {
+	if a.controllerLoss.policy.Pause && (newWatchedKey(keys, a.ignoredKeys, a.watchedKeys) || newWatchedKey(codes, a.ignoredCodes, a.watchedCodes)) {
+		a.noteNonControllerActivity(true)
+	}
 	var keysChanged, codesChanged bool
 	a.ignoredKeys, a.watchedKeys, keysChanged = splitHeld(keys, a.ignoredKeys, a.watchedKeys)
 	a.ignoredCodes, a.watchedCodes, codesChanged = splitHeld(codes, a.ignoredCodes, a.watchedCodes)
@@ -95,6 +99,15 @@ func (a *Actions) setWatchedKeys(keys, codes []string) {
 	if a.syncRaw() || keysChanged || codesChanged {
 		a.wake()
 	}
+}
+
+func newWatchedKey(keys, ignored, previous []string) bool {
+	for _, key := range keys {
+		if !slices.Contains(ignored, key) && !slices.Contains(previous, key) {
+			return true
+		}
+	}
+	return false
 }
 
 // ignoreWatchedKeys has the keys WatchKeys last read count as released until they come up, for Reset.

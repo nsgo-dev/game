@@ -16,4 +16,4 @@ Requiring every game to diff `Gamepads()` duplicates lifecycle logic and misses 
 
 ## Consequences
 
-Single-player games can add reconnect UI without changing their input architecture. Pause policy, prompt presentation, and acceptance of another controller or keyboard remain game-level decisions.
+Single-player games can add reconnect UI without changing their input architecture. The optional [single-player pause policy](2026-11-30-action-controller-loss-policy.md) adds active-device and recovery tracking. Games control their own prompt presentation.

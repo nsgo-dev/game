@@ -167,6 +167,7 @@ func (a *Actions) OnPointerDelta(dx, dy float64) {
 	}
 	a.pendingDX, a.pendingDY = x, y
 	if dx != 0 || dy != 0 {
+		a.noteNonControllerActivity(false)
 		a.wake()
 	}
 }

@@ -44,6 +44,8 @@ Rejected because `game.Loop` stops invoking `Update` whenever `Paused` is `true`
 
 ### Tracking disconnect policy on `Actions` instead of `Players`
 
+A [single-player policy on Actions](2026-11-30-action-controller-loss-policy.md) tracks the last active controller and asks the game to gate simulation, while preserving the input routing described below.
+
 Strongest argument: single-player games that use `Actions` directly would not need `NewPlayers(1)` to get disconnect events.
 
 Rejected because `Actions` reads all controllers by default (`SelectAnyGamepad`) and has no concept of device-exclusive routing (it cannot temporarily disable keyboard/touch while a controller is active and re-enable them on fallback without breaking existing `Actions` semantics where all bound inputs are simultaneously active). `NewPlayers(1)` already models single-player device ownership cleanly and reuses the exact same `Actions` bindings and persistence.
