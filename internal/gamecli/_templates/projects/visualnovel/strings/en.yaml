@@ -35,5 +35,6 @@ strings:
   slot.used: Slot {slot} · {chapter}
   status.loadFailed: Slot {slot} could not be loaded
   status.saveFailed: Slot {slot} could not be saved
+  status.saveProtected: Slot {slot} is from another game version or could not be read, so it was kept unchanged
   status.saved: Saved to slot {slot}
   title.tagline: A short story across a foggy river

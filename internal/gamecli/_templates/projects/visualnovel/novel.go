@@ -127,12 +127,14 @@ type run struct {
 
 // novel is the game: the title screen, the story with its menus, and the endings.
 type novel struct {
-	story    *story
-	actions  *input.Actions
-	saves    *save.Store
-	settings *save.DefaultSettingsStore
-	prefs    save.Settings
-	style    vn.Style
+	story   *story
+	actions *input.Actions
+	saves   *save.Store
+	// blockedSaves keeps a slot this build cannot read from being replaced.
+	blockedSaves map[string]error
+	settings     *save.DefaultSettingsStore
+	prefs        save.Settings
+	style        vn.Style
 
 	run       run
 	replaying bool
@@ -188,10 +190,11 @@ func newNovel(cx *core.Scope) *novel {
 		panic(err)
 	}
 	n := &novel{
-		story:    st,
-		actions:  input.NewActions(),
-		saves:    save.NewStorageStore(cx.Storage(), storagePrefix),
-		settings: save.NewStorageSettingsStore(cx.Storage(), storagePrefix),
+		story:        st,
+		actions:      input.NewActions(),
+		saves:        save.NewStorageStore(cx.Storage(), storagePrefix),
+		blockedSaves: map[string]error{},
+		settings:     save.NewStorageSettingsStore(cx.Storage(), storagePrefix),
 		style: vn.Style{
 			Atlas:          atlas,
 			InactiveAlpha:  0.6,
@@ -564,6 +567,12 @@ func slotName(i int) string { return fmt.Sprintf("slot%d", i) }
 
 // saveTo saves the run to slot i and goes back to the story.
 func (n *novel) saveTo(i int) {
+	slot := slotName(i)
+	if err := n.checkSaveSlot(slot); err != nil {
+		log.Printf("save %s: %v", slot, err)
+		n.say(n.t("status.saveProtected", l10n.Param("slot", i)))
+		return
+	}
 	p := n.run.p
 	line, ok := p.Line()
 	if !ok || line.LineID == "" {
@@ -575,15 +584,30 @@ func (n *novel) saveTo(i int) {
 	if data.Choices == nil {
 		data.Choices = []int{}
 	}
-	if err := n.saves.Save(slotName(i), data); err != nil {
-		log.Printf("save %s: %v", slotName(i), err)
+	if err := n.saves.Save(slot, data); err != nil {
+		log.Printf("save %s: %v", slot, err)
 		n.say(n.t("status.saveFailed", l10n.Param("slot", i)))
 		return
 	}
+	delete(n.blockedSaves, slot)
 	n.saveSettings()
 	n.slots.Update(func(v int) int { return v + 1 })
 	n.openPanel(panelNone)
 	n.say(n.t("status.saved", l10n.Param("slot", i)))
+}
+
+// checkSaveSlot refuses to replace a slot this build cannot read. A missing slot is safe to create.
+func (n *novel) checkSaveSlot(slot string) error {
+	if err, ok := n.blockedSaves[slot]; ok {
+		return err
+	}
+	var data saveData
+	err := n.saves.LoadChecked(slot, &data, data.check)
+	if err == nil || errors.Is(err, save.ErrNotFound) {
+		return nil
+	}
+	n.blockedSaves[slot] = err
+	return err
 }
 
 // loadFrom loads slot i, replaying its path, and plays on from its line. A slot that fails to load leaves the game as it was.
@@ -595,6 +619,7 @@ func (n *novel) loadFrom(i int) {
 	}
 	if err != nil {
 		log.Printf("load %s: %v", slotName(i), err)
+		n.blockedSaves[slotName(i)] = err
 		n.say(n.t("status.loadFailed", l10n.Param("slot", i)))
 		return
 	}

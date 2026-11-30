@@ -67,5 +67,6 @@ strings:
   slot.used: 存档 {slot} · {chapter}
   status.loadFailed: 存档 {slot} 无法读取
   status.saveFailed: 无法存入存档 {slot}
+  status.saveProtected: 存档 {slot} 来自其他游戏版本或无法读取，已保留原内容
   status.saved: 已存到存档 {slot}
   title.tagline: 一段穿越雾中河流的短篇故事

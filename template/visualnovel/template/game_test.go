@@ -2,10 +2,12 @@ package main
 
 import (
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/nsgo-dev/game/pkg/dialogue"
+	"github.com/nsgo-dev/game/pkg/save"
 	"github.com/nsgo-dev/nsgo/core"
 	"github.com/nsgo-dev/nsgo/gamepad"
 	"github.com/nsgo-dev/nsgo/nsgotest"
@@ -579,6 +581,25 @@ func TestSavingOverAUsedSlotAsksFirst(t *testing.T) {
 	key(app, "enter")()
 	if err := n.saves.Load(slotName(1), &data); err != nil || data.Line != "dock_02" || n.panel.Get() != panelNone {
 		t.Fatalf("slot 1 = %+v, %v after overwriting; want dock_02", data, err)
+	}
+}
+
+func TestSavingOverANewerSlotKeepsIt(t *testing.T) {
+	app, n := startNovel(t)
+	app.Post(func() {
+		newer := save.NewStorageStore(app.Storage(), storagePrefix, save.WithVersion(2))
+		if err := newer.Save(slotName(1), saveData{Node: "Start", Line: "dock_01", Choices: []int{}}); err != nil {
+			t.Fatal(err)
+		}
+		n.saveTo(1)
+	})
+	app.Advance(frame)
+	if !strings.Contains(n.status.Get(), "kept unchanged") {
+		t.Fatalf("status = %q, want protected-slot notice", n.status.Get())
+	}
+	var got saveData
+	if err := save.NewStorageStore(app.Storage(), storagePrefix, save.WithVersion(2)).Load(slotName(1), &got); err != nil || got.Line != "dock_01" {
+		t.Fatalf("newer slot = %+v, load error = %v", got, err)
 	}
 }
 
