@@ -37,8 +37,9 @@ The biggest change is that there are no event sheets. In Construct you add condi
 | Timer | The built-in `timer` component, or `flow.Timers` in Go | [Editor & Scene Format](editor.md#built-in-timer-component-1362), [flow](flow.md) |
 | Tween | `tween.Tween` and `tween.Timeline` | [tween](tween.md) |
 | Physics | `physics.RigidWorld` and `RigidBody` | [2D Rigid Bodies](physics2d-rigid.md) |
-| Bullet, Sine, Rotate, Orbit, Wrap, Bound to layout, Destroy outside layout, Fade, Flash, Move To | Not yet; drop-in motion components are tracked in [#1751](https://github.com/nsgo-dev/game/issues/1751). Until then, a few lines in a Go system | — |
-| 8 Direction, Tile Movement, Car, Drag & Drop, Turret | Not yet; input-driven controller components are tracked in [#1752](https://github.com/nsgo-dev/game/issues/1752) | — |
+| Bullet, Sine, Rotate, Orbit, Wrap, Bound to layout, Destroy outside layout, Fade, Flash, Move To | The built-in `bullet`, `sine`, `rotate`, `orbit`, `wrap`, `bound`, `destroy_outside`, `fade`, `flash` and `move_to` components, stepped by `BuiltScene.Step` | [Editor & Scene Format](editor.md#built-in-2d-motion-behavior-components-1751) |
+| 8 Direction | The `eight_direction` component's settings, stepped from Go with `sceneformat.StepEightDirection`; the scene runtime does not step it yet ([#1752](https://github.com/nsgo-dev/game/issues/1752)) | [scene](scene.md#input-behavior-components) |
+| Tile Movement, Car, Drag & Drop, Turret | Not yet; the `tile_movement`, `car`, `drag_drop` and `turret` components validate their settings, but nothing steps them yet ([#1752](https://github.com/nsgo-dev/game/issues/1752)) | [scene](scene.md#input-behavior-components) |
 
 ## First project
 

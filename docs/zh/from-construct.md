@@ -37,8 +37,9 @@
 | Timer | 内置的 `timer` 组件，或 Go 中的 `flow.Timers` | [编辑器与场景格式](editor.md#内置计时器组件1362)、[flow](flow.md) |
 | Tween | `tween.Tween` 与 `tween.Timeline` | [tween](tween.md) |
 | Physics | `physics.RigidWorld` 与 `RigidBody` | [2D 刚体](physics2d-rigid.md) |
-| Bullet、Sine、Rotate、Orbit、Wrap、Bound to layout、Destroy outside layout、Fade、Flash、Move To | 尚未提供；可直接挂载的运动组件由 [#1751](https://github.com/nsgo-dev/game/issues/1751) 跟踪。在此之前，用 Go 系统里的几行代码实现 | — |
-| 8 Direction、Tile Movement、Car、Drag & Drop、Turret | 尚未提供；由输入驱动的控制器组件由 [#1752](https://github.com/nsgo-dev/game/issues/1752) 跟踪 | — |
+| Bullet、Sine、Rotate、Orbit、Wrap、Bound to layout、Destroy outside layout、Fade、Flash、Move To | 内置的 `bullet`、`sine`、`rotate`、`orbit`、`wrap`、`bound`、`destroy_outside`、`fade`、`flash` 与 `move_to` 组件，由 `BuiltScene.Step` 步进 | [编辑器与场景格式](editor.md#内置-2d-运动行为组件1751) |
+| 8 Direction | `eight_direction` 组件的设置，在 Go 中用 `sceneformat.StepEightDirection` 步进；场景运行时还不会步进它（[#1752](https://github.com/nsgo-dev/game/issues/1752)） | [scene](scene.md#输入行为组件) |
+| Tile Movement、Car、Drag & Drop、Turret | 尚未提供；`tile_movement`、`car`、`drag_drop` 与 `turret` 组件会验证各自的设置，但还没有任何代码步进它们（[#1752](https://github.com/nsgo-dev/game/issues/1752)） | [scene](scene.md#输入行为组件) |
 
 ## 第一个项目
 

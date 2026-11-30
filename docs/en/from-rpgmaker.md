@@ -14,6 +14,9 @@ The biggest change is that there is no built-in RPG. RPG Maker gives you a datab
 | Database: Items, Weapons, Armors | `inventory` item definitions, stacking containers and typed equipment slots | [inventory](inventory.md) |
 | Database: Skills | `ability` sets with costs, cooldowns, charges and cast times | [ability](ability.md) |
 | Enemy drop items | `loot` weighted drop tables | [loot](loot.md) |
+| Database: Actors, Classes, Enemies and Troops | `rpgdata`, one versioned YAML database with class level curves and learned skills, and `Progression` for experience and level ups | [rpgdata](rpgdata.md) |
+| Map events: pages, conditions, triggers, switches, self switches and variables | `flow.ParseMapEvent` pages started and run on fixed steps by `flow.EventRunner` | [flow](flow.md) |
+| Battle processing | `battle.New`, a deterministic turn-based runner with party and troop, turn order, skill scopes, states and damage formulas | [battle](battle.md) |
 | Quests (a plugin in RPG Maker) | `quest` books with objectives, prerequisites and rewards | [quest](quest.md) |
 | Show Text, Show Choices, message variables | `dialogue` running Yarn Spinner scripts with variables and conditions | [dialogue](dialogue.md) |
 | Faces and pictures in messages | `vn` cast portraits, name plates and a typewriter text box | [vn](vn.md) |
@@ -25,9 +28,8 @@ The biggest change is that there is no built-in RPG. RPG Maker gives you a datab
 
 ## Not here yet
 
-- **Database: Actors, Classes, Enemies and Troops** as one versioned YAML database with level curves and experience: tracked in [#1756](https://github.com/nsgo-dev/game/issues/1756).
-- **Map events** with pages, conditions, triggers (action, touch, autorun, parallel), switches, self switches, variables and command lists run by a resumable interpreter: tracked in [#1755](https://github.com/nsgo-dev/game/issues/1755). Until then, `trigger2d` components on map objects with a scene's `connections`, Go handlers, and `dialogue` variables cover touch and action events ([Editor & Scene Format](editor.md#connections-490)).
-- **Battles**: a deterministic turn-based battle runner with party and troop, turn order, skill scopes and formulas is tracked in [#1757](https://github.com/nsgo-dev/game/issues/1757). The rpg2d template has a battle scene of its own in Go to start from.
+- **Most event commands**: map events have `say`, `wait`, `set` and `self` commands. Choices, conditional branches, item and transfer commands are tracked in [#1755](https://github.com/nsgo-dev/game/issues/1755); until then, `trigger2d` components on map objects with a scene's `connections`, Go handlers, and `dialogue` variables cover them ([Editor & Scene Format](editor.md#connections-490)).
+- **The rest of the battle system**: the `battle` runner has no time-progress (gauge) mode, items, escape, enemy AI, troop events or rewards yet ([#1757](https://github.com/nsgo-dev/game/issues/1757)), and the rpg2d template still runs a battle scene of its own in Go.
 
 ## First project
 

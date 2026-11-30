@@ -14,6 +14,9 @@
 | 数据库：物品、武器、防具 | `inventory` 的物品定义、可堆叠容器和类型化装备槽 | [inventory](inventory.md) |
 | 数据库：技能 | 带消耗、冷却、充能和施法时间的 `ability` 技能集 | [ability](ability.md) |
 | 敌人掉落物品 | `loot` 加权掉落表 | [loot](loot.md) |
+| 数据库：角色、职业、敌人和敌群 | `rpgdata`，单一版本化 YAML 数据库，包含职业的等级曲线与习得技能，并用 `Progression` 记录经验与升级 | [rpgdata](rpgdata.md) |
+| 地图事件：事件页、条件、触发方式、开关、独立开关和变量 | `flow.ParseMapEvent` 读取的事件页，由 `flow.EventRunner` 在固定步长上启动并运行 | [flow](flow.md) |
+| 战斗处理 | `battle.New`，带我方队伍与敌群、行动顺序、技能范围、状态和伤害公式的确定性回合制运行器 | [battle](battle.md) |
 | 任务（RPG Maker 中需要插件） | 带目标、前置条件和奖励的 `quest` 任务册 | [quest](quest.md) |
 | 显示文字、显示选项、消息中的变量 | 运行 Yarn Spinner 脚本、带变量和条件的 `dialogue` | [dialogue](dialogue.md) |
 | 消息中的脸图和图片 | `vn` 的角色立绘、名牌和打字机文本框 | [vn](vn.md) |
@@ -25,9 +28,8 @@
 
 ## 这里还没有的部分
 
-- **数据库：角色、职业、敌人和敌群**，作为带等级曲线和经验值的单一版本化 YAML 数据库：由 [#1756](https://github.com/nsgo-dev/game/issues/1756) 跟踪。
-- **地图事件**，包括事件页、条件、触发方式（确定键、接触、自动执行、并行处理）、开关、独立开关、变量，以及由可恢复解释器运行的指令列表：由 [#1755](https://github.com/nsgo-dev/game/issues/1755) 跟踪。在此之前，地图对象上的 `trigger2d` 组件配合场景的 `connections`、Go 处理函数和 `dialogue` 变量即可实现接触与确定键事件（[编辑器与场景格式](editor.md#连接490)）。
-- **战斗**：带我方队伍与敌群、行动顺序、技能范围与公式的确定性回合制战斗运行器由 [#1757](https://github.com/nsgo-dev/game/issues/1757) 跟踪。rpg2d 模板自带一个用 Go 写的战斗场景，可以从它起步。
+- **大部分事件指令**：地图事件目前有 `say`、`wait`、`set` 和 `self` 指令。选项、条件分支、物品和场所移动指令由 [#1755](https://github.com/nsgo-dev/game/issues/1755) 跟踪；在此之前，地图对象上的 `trigger2d` 组件配合场景的 `connections`、Go 处理函数和 `dialogue` 变量即可实现它们（[编辑器与场景格式](editor.md#连接490)）。
+- **战斗系统的其余部分**：`battle` 运行器还没有时间进度（读条）模式、物品、逃跑、敌人 AI、敌群事件和奖励（[#1757](https://github.com/nsgo-dev/game/issues/1757)），rpg2d 模板仍运行它自己用 Go 写的战斗场景。
 
 ## 第一个项目
 
