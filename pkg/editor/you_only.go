@@ -89,6 +89,11 @@ func MatchYouOnlyPath(filePath string) (YouOnlyDomain, bool) {
 		if inNSGoDir || strings.Contains(cleaned, "/nsgo-game/") {
 			return YouOnlyPermissions, true
 		}
+	case "agents.yaml", "agents.yml":
+		// The person's agent table (DefaultAgentDefinitionsPath) names the programs the composer starts.
+		if strings.Contains(cleaned, "/nsgo-game/") {
+			return YouOnlyModels, true
+		}
 	}
 	return "", false
 }

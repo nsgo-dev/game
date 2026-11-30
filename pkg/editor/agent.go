@@ -84,7 +84,7 @@ const (
 	ConnectStepAPIKey ConnectStep = "apikey"
 )
 
-// ExternalAgentKind identifies a supported external agent CLI invoked non-interactively by the composer.
+// ExternalAgentKind identifies the local agent the composer invokes non-interactively: the ID of an agent table row (BuiltinAgentDefinitions and the person's agents.yaml), or ExternalAgentAuto for the first installed one.
 type ExternalAgentKind string
 
 const (
@@ -180,17 +180,25 @@ func FriendlyAgentName(raw string) string {
 	}
 }
 
-// DetectExternalAgentKind infers which CLI to invoke from a connected MCP client name.
+// DetectExternalAgentKind infers which agent to invoke from a connected MCP client name: Codex or Claude Code, or else the first built-in agent table row whose ID or alias the name contains (such as "gemini"), or ExternalAgentAuto.
 func DetectExternalAgentKind(clientName string) ExternalAgentKind {
 	lower := strings.ToLower(strings.TrimSpace(clientName))
 	switch {
+	case lower == "":
+		return ExternalAgentAuto
 	case strings.Contains(lower, "codex"):
 		return ExternalAgentCodex
 	case strings.Contains(lower, "claude"):
 		return ExternalAgentClaudeCode
-	default:
-		return ExternalAgentAuto
 	}
+	for _, def := range BuiltinAgentDefinitions() {
+		for _, name := range append([]string{def.ID}, def.Aliases...) {
+			if name != "" && strings.Contains(lower, strings.ToLower(name)) {
+				return ExternalAgentKind(def.ID)
+			}
+		}
+	}
+	return ExternalAgentAuto
 }
 
 // AgentPermissionDecision is the starting decision for an agent permission rule.
