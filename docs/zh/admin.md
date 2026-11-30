@@ -66,7 +66,7 @@ roles:
 | `operator` | `*.read`、`accounts.*`、`cloudsave.*`、`leaderboard.*`、`server.*` |
 | `owner` | `*` |
 
-文件可以在 `roles:` 下定义更多角色，但不能重新定义内置角色。本包和 `gameserver.Inspector` 检查的权限是 `audit.read`（审计日志）、`server.read`（游戏服务器的运行时、对局、房间和 peer）以及 `server.pprof`（其性能剖析）；各服务在自己的页面上说明其运维路由的权限。
+文件可以在 `roles:` 下定义更多角色，但不能重新定义内置角色。本包和 `gameserver.Inspector` 检查的权限是 `audit.read`（审计日志）、`server.read`（游戏服务器的运行时、对局、房间和 peer）以及 `server.pprof`（其性能剖析）；各服务在自己的页面上说明其运维路由的权限，例如云存档的[运维路由](cloudsave.md#运维路由)。
 
 ## 管理运维人员
 

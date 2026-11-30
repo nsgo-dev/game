@@ -66,7 +66,7 @@ A permission is a `service.action` string, such as `accounts.suspend` or `clouds
 | `operator` | `*.read`, `accounts.*`, `cloudsave.*`, `leaderboard.*`, `server.*` |
 | `owner` | `*` |
 
-A file may define more roles under `roles:`, but not redefine a built-in one. The permissions this package and `gameserver.Inspector` check are `audit.read` (the audit log), `server.read` (a game server's runtime, matches, rooms and peers) and `server.pprof` (its profiles); each service names its own operator routes' permissions on its page.
+A file may define more roles under `roles:`, but not redefine a built-in one. The permissions this package and `gameserver.Inspector` check are `audit.read` (the audit log), `server.read` (a game server's runtime, matches, rooms and peers) and `server.pprof` (its profiles); each service names its own operator routes' permissions on its page, such as cloud save's [operator routes](cloudsave.md#operator-routes).
 
 ## Managing operators
 

@@ -169,3 +169,23 @@ Use the `Token` method of a [`liveops.Account`](accounts.md#game-side-client) wh
 An optional `admin:` block at the end of `cloudsave.yaml` makes `serve` run an [admin listener](admin.md) on an address of its own, which accepts operator sessions and the account service's `admin` bearer tokens; without it no admin route exists. The configuration refuses `admin` as its `audience`.
 
 See [Deploying backend services](backend-deploy.md) for production store and daemon topology.
+
+## Operator routes
+
+With an `admin:` block, the [admin listener](admin.md) also serves `Service.AdminRoutes`, so support can look at and fix a player's saves without the player's token. A service embedded in a server of your own registers them with `admin.ListenOptions.Routes` or `Server.Handle`. Each route needs one permission; `*.read` does not grant `cloudsave.read.payload`, because a save may hold personal data.
+
+| Request | Permission | Answer |
+| --- | --- | --- |
+| `GET /admin/v1/cloudsave/stats` | `cloudsave.read` | `{"accounts", "slots", "bytes"}`: accounts with a slot, live slots, bytes of every kept version |
+| `GET /admin/v1/cloudsave/accounts/{id}/slots` | `cloudsave.read` | `{"slots": [version]}`, deleted slots included |
+| `GET /admin/v1/cloudsave/accounts/{id}/slots/{slot}/versions` | `cloudsave.read` | `{"versions": [version]}`, newest first |
+| `GET /admin/v1/cloudsave/accounts/{id}/slots/{slot}/versions/{n}` | `cloudsave.read.payload` | the payload of version `n`, with `ETag` and `Save-Version`; every download is audited |
+| `POST /admin/v1/cloudsave/accounts/{id}/slots/{slot}/restore` | `cloudsave.restore` | `{"version": n, "ifMatch": "<hash>"}` -> the version written |
+| `DELETE /admin/v1/cloudsave/accounts/{id}/slots/{slot}` | `cloudsave.purge` | 204, the slot and its history purged |
+| `DELETE /admin/v1/cloudsave/accounts/{id}` | `cloudsave.purge` | 204, every slot of the account purged, deleted ones included |
+
+A restore writes the kept version's bytes back unchanged as the slot's next version, as `Service.Restore` does, conditional on the slot still holding the payload with hash `ifMatch`, or, without it, the payload it held when the request was read; a slot that changed in between answers `412 changed` and nothing is written. The player's next sync receives the restored copy: a device whose copy has not changed since its last sync downloads it, and a device that writes on top of the replaced copy gets `412 changed`, which its conflict policy resolves. Restoring a deletion deletes the slot.
+
+Every request that changes something writes an audit record whose subject is `account:<id>`: a restore carries `slot`, `version` (the one restored), `before` and `after` (the slot's hashes, `before` empty for a deleted slot) and `written` (the new version's number); a slot purge carries `slot`, `before` and `versions`, and is recorded as `cloudsave.purge`; an account purge carries `slots` and is recorded as `cloudsave.purge.account`. A payload download writes a `cloudsave.read.payload` record with `slot`, `version` and `hash`. A purge of a slot or an account that holds nothing answers 404. Errors are those of the player API, with `bad_request` also for an invalid account ID or restore body, and the listener's own `401 unauthorized`, `403 forbidden` (with `permission`) and `403 csrf`. The routes are in the [OpenAPI description](https://game.nsgo.dev/schemas/cloudsave-openapi.v1.yaml) under the `operator` tag.
+
+`Store.PurgeAccount` removes every slot and version of an account in one transaction, and `Store.Stats` counts accounts, live slots and kept bytes; a store of your own implements both, and `storetest.Run` checks them.

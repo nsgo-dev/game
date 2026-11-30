@@ -8,6 +8,10 @@ info:
     Every endpoint except GET /v1/openapi.yaml requires a bearer token issued by
     the account service (pkg/online/accounts); slots are scoped to the token's
     subject (account ID). Every response carries Cache-Control: no-store.
+    The operator routes under /admin/v1/cloudsave (tag operator) are served
+    only on the daemon's admin listener (package admin), never on the player
+    listener; they take an operator session or an admin-audience bearer token
+    and each needs its own permission.
     When Config.AllowedOrigins is configured, browsers from those origins receive
     CORS headers and Access-Control-Expose-Headers: ETag, Save-Version.
   license:
@@ -264,6 +268,281 @@ paths:
         "503":
           $ref: "#/components/responses/Unavailable"
 
+  /admin/v1/cloudsave/stats:
+    get:
+      operationId: adminStats
+      tags: [operator]
+      summary: Count what the store holds
+      description: >-
+        Operator route on the admin listener; needs cloudsave.read. Returns the
+        number of accounts with at least one slot (live or deleted), of live
+        slots, and the bytes of every kept version.
+      security:
+        - adminBearer: []
+        - adminSession: []
+      responses:
+        "200":
+          description: The store's statistics.
+          headers:
+            Cache-Control:
+              $ref: "#/components/headers/CacheControl"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/StatsResponse"
+        "401":
+          $ref: "#/components/responses/AdminUnauthorized"
+        "403":
+          $ref: "#/components/responses/AdminForbidden"
+        "500":
+          $ref: "#/components/responses/InternalError"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+
+  /admin/v1/cloudsave/accounts/{id}:
+    parameters:
+      - $ref: "#/components/parameters/AccountID"
+    delete:
+      operationId: adminPurgeAccount
+      tags: [operator]
+      summary: Purge every slot of an account
+      description: >-
+        Operator route on the admin listener; needs cloudsave.purge and is
+        audited as cloudsave.purge.account. Removes every slot of the account,
+        deleted ones included, and all their versions for good. Returns 404
+        when the account has no slot.
+      security:
+        - adminBearer: []
+        - adminSession: []
+      responses:
+        "204":
+          description: Nothing of the account remains.
+          headers:
+            Cache-Control:
+              $ref: "#/components/headers/CacheControl"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/AdminUnauthorized"
+        "403":
+          $ref: "#/components/responses/AdminForbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "500":
+          $ref: "#/components/responses/InternalError"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+
+  /admin/v1/cloudsave/accounts/{id}/slots:
+    parameters:
+      - $ref: "#/components/parameters/AccountID"
+    get:
+      operationId: adminListSlots
+      tags: [operator]
+      summary: List an account's slots
+      description: >-
+        Operator route on the admin listener; needs cloudsave.read. Returns the
+        newest version of each of the account's slots, deleted ones included,
+        sorted by slot name; an account without slots has an empty list.
+      security:
+        - adminBearer: []
+        - adminSession: []
+      responses:
+        "200":
+          description: The account's slots.
+          headers:
+            Cache-Control:
+              $ref: "#/components/headers/CacheControl"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SlotsResponse"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/AdminUnauthorized"
+        "403":
+          $ref: "#/components/responses/AdminForbidden"
+        "500":
+          $ref: "#/components/responses/InternalError"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+
+  /admin/v1/cloudsave/accounts/{id}/slots/{slot}:
+    parameters:
+      - $ref: "#/components/parameters/AccountID"
+      - $ref: "#/components/parameters/Slot"
+    delete:
+      operationId: adminPurgeSlot
+      tags: [operator]
+      summary: Purge one slot of an account
+      description: >-
+        Operator route on the admin listener; needs cloudsave.purge and is
+        audited with the slot's hash before the purge. Removes the slot and
+        all its versions for good. Returns 404 when the slot has no versions.
+      security:
+        - adminBearer: []
+        - adminSession: []
+      responses:
+        "204":
+          description: The slot and all its versions are purged.
+          headers:
+            Cache-Control:
+              $ref: "#/components/headers/CacheControl"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/AdminUnauthorized"
+        "403":
+          $ref: "#/components/responses/AdminForbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "500":
+          $ref: "#/components/responses/InternalError"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+
+  /admin/v1/cloudsave/accounts/{id}/slots/{slot}/versions:
+    parameters:
+      - $ref: "#/components/parameters/AccountID"
+      - $ref: "#/components/parameters/Slot"
+    get:
+      operationId: adminListVersions
+      tags: [operator]
+      summary: List the kept versions of an account's slot
+      description: >-
+        Operator route on the admin listener; needs cloudsave.read. Returns
+        the kept versions of the slot (deletions included), newest first,
+        without their payloads.
+      security:
+        - adminBearer: []
+        - adminSession: []
+      responses:
+        "200":
+          description: Kept versions of the slot, newest first.
+          headers:
+            Cache-Control:
+              $ref: "#/components/headers/CacheControl"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/VersionsResponse"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/AdminUnauthorized"
+        "403":
+          $ref: "#/components/responses/AdminForbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "500":
+          $ref: "#/components/responses/InternalError"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+
+  /admin/v1/cloudsave/accounts/{id}/slots/{slot}/versions/{n}:
+    parameters:
+      - $ref: "#/components/parameters/AccountID"
+      - $ref: "#/components/parameters/Slot"
+      - $ref: "#/components/parameters/VersionNumber"
+    get:
+      operationId: adminLoadVersion
+      tags: [operator]
+      summary: Download a kept version's payload
+      description: >-
+        Operator route on the admin listener; needs cloudsave.read.payload,
+        which *.read does not grant because a save may hold personal data, and
+        every download is audited. Returns 410 deleted when version n is a
+        deletion.
+      security:
+        - adminBearer: []
+        - adminSession: []
+      responses:
+        "200":
+          description: The version's raw payload.
+          headers:
+            ETag:
+              $ref: "#/components/headers/ETag"
+            Save-Version:
+              $ref: "#/components/headers/SaveVersion"
+            Last-Modified:
+              $ref: "#/components/headers/LastModified"
+            Cache-Control:
+              $ref: "#/components/headers/CacheControl"
+          content:
+            application/octet-stream:
+              schema:
+                type: string
+                contentEncoding: binary
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/AdminUnauthorized"
+        "403":
+          $ref: "#/components/responses/AdminForbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "410":
+          $ref: "#/components/responses/VersionDeleted"
+        "500":
+          $ref: "#/components/responses/InternalError"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+
+  /admin/v1/cloudsave/accounts/{id}/slots/{slot}/restore:
+    parameters:
+      - $ref: "#/components/parameters/AccountID"
+      - $ref: "#/components/parameters/Slot"
+    post:
+      operationId: adminRestore
+      tags: [operator]
+      summary: Restore a kept version of an account's slot
+      description: >-
+        Operator route on the admin listener; needs cloudsave.restore. Writes
+        the bytes of kept version `version` back unchanged as the slot's next
+        version, conditional on the slot still holding the payload with hash
+        `ifMatch`, or, without it, the payload it held when the request was
+        read; restoring a deletion deletes the slot. The audit record carries
+        the slot's hash before and after. The player's next sync receives the
+        restored payload with the usual conflict rules.
+      security:
+        - adminBearer: []
+        - adminSession: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RestoreRequest"
+      responses:
+        "200":
+          description: Metadata of the slot's version after the restore.
+          headers:
+            Cache-Control:
+              $ref: "#/components/headers/CacheControl"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Version"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/AdminUnauthorized"
+        "403":
+          $ref: "#/components/responses/AdminForbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/TooManySlots"
+        "412":
+          $ref: "#/components/responses/Changed"
+        "413":
+          $ref: "#/components/responses/SlotTooLarge"
+        "500":
+          $ref: "#/components/responses/InternalError"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+
 components:
   securitySchemes:
     bearerAuth:
@@ -277,7 +556,34 @@ components:
         "cloudsave" by default) is accepted; a token for game servers is
         invalid_token.
 
+    adminBearer:
+      type: http
+      scheme: bearer
+      bearerFormat: Operator token
+      description: >-
+        Signed bearer token for the "admin" audience whose subject is
+        op:<operator id> (accountsd admin-token). Admin listener only.
+
+    adminSession:
+      type: apiKey
+      in: cookie
+      name: nsgo_admin_cloudsave
+      description: >-
+        Operator session cookie from POST /admin/v1/session on the admin
+        listener. A state-changing request on a session also needs the
+        X-CSRF-Token header and an allowed Origin.
+
   parameters:
+    AccountID:
+      name: id
+      in: path
+      required: true
+      description: The player's account ID, percent-encoded as a single URL path segment.
+      schema:
+        type: string
+        minLength: 1
+        maxLength: 256
+
     Slot:
       name: slot
       in: path
@@ -423,6 +729,78 @@ components:
           items:
             $ref: "#/components/schemas/Version"
 
+    StatsResponse:
+      type: object
+      additionalProperties: false
+      required:
+        - accounts
+        - slots
+        - bytes
+      properties:
+        accounts:
+          type: integer
+          format: int64
+          minimum: 0
+          description: Accounts with at least one slot, live or deleted.
+        slots:
+          type: integer
+          format: int64
+          minimum: 0
+          description: Slots whose newest version is a save, not a deletion.
+        bytes:
+          type: integer
+          format: int64
+          minimum: 0
+          description: Payload bytes of every kept version of every slot.
+
+    RestoreRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - version
+      properties:
+        version:
+          type: integer
+          format: int64
+          minimum: 1
+          description: The kept version to restore.
+        ifMatch:
+          type: string
+          pattern: "^sha256:[0-9a-f]{64}$"
+          description: >-
+            Hash of the payload the slot must hold for the restore to apply;
+            omitted means the payload it held when the request was read.
+
+    AdminUnauthorizedError:
+      type: object
+      additionalProperties: false
+      required:
+        - error
+      properties:
+        error:
+          type: string
+          enum:
+            - unauthorized
+
+    AdminForbiddenError:
+      type: object
+      additionalProperties: false
+      required:
+        - error
+      properties:
+        error:
+          type: string
+          enum:
+            - forbidden
+            - csrf
+          description: >-
+            forbidden when the operator's role lacks the route's permission,
+            csrf when a state-changing request on a session fails the CSRF
+            check.
+        permission:
+          type: string
+          description: The permission the route needs; present with forbidden.
+
     BadRequestError:
       type: object
       additionalProperties: false
@@ -529,7 +907,7 @@ components:
 
   responses:
     BadRequest:
-      description: Invalid slot name, version number, precondition header or unreadable body.
+      description: Invalid slot name, account ID, version number, precondition header or unreadable body.
       headers:
         Cache-Control:
           $ref: "#/components/headers/CacheControl"
@@ -537,6 +915,26 @@ components:
         application/json:
           schema:
             $ref: "#/components/schemas/BadRequestError"
+
+    AdminUnauthorized:
+      description: No operator session or token, or an invalid one (admin listener).
+      headers:
+        Cache-Control:
+          $ref: "#/components/headers/CacheControl"
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/AdminUnauthorizedError"
+
+    AdminForbidden:
+      description: The operator lacks the route's permission, or the CSRF check failed (admin listener).
+      headers:
+        Cache-Control:
+          $ref: "#/components/headers/CacheControl"
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/AdminForbiddenError"
 
     InvalidToken:
       description: Missing, expired or invalid bearer token.
