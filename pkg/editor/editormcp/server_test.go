@@ -6,10 +6,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"math"
+	"net"
 	"os"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -945,5 +948,100 @@ func TestHeadlessServerSerializesWithRunHeadlessAndClosesCleanly(t *testing.T) {
 		}
 	case <-time.After(3 * time.Second):
 		t.Fatal("Server.Close inside RunHeadless deadlocked")
+	}
+}
+
+type bindingTransport struct {
+	mcp.Transport
+	entered chan struct{}
+	resume  chan struct{}
+}
+
+func (t bindingTransport) Connect(ctx context.Context) (mcp.Connection, error) {
+	c, err := t.Transport.Connect(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return bindingConnection{Connection: c, wait: sync.OnceFunc(func() {
+		close(t.entered)
+		<-t.resume
+	})}, nil
+}
+
+type bindingConnection struct {
+	mcp.Connection
+	wait func()
+}
+
+func (c bindingConnection) SessionID() string {
+	// The SDK calls SessionID after adding the session to Server.Sessions,
+	// while Connect is still binding its protocol handler.
+	c.wait()
+	return c.Connection.SessionID()
+}
+
+func TestServerCloseWhileMCPConnectionBinds(t *testing.T) {
+	for _, tc := range []struct{ name, task string }{{"ordinary", ""}, {"task", "background-task"}} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := openFixture(t)
+			s := editormcp.New(f.ed, editormcp.Options{})
+			t.Cleanup(func() { _ = s.Close() })
+			server, client := mcp.NewInMemoryTransports()
+			tr := bindingTransport{Transport: server, entered: make(chan struct{}), resume: make(chan struct{})}
+			resume := sync.OnceFunc(func() { close(tr.resume) })
+			defer resume()
+			connect := s.Connect
+			if tc.task != "" {
+				connect = func(ctx context.Context, tr mcp.Transport) (*mcp.ServerSession, error) {
+					return s.ConnectTask(ctx, tr, tc.task)
+				}
+			}
+			result := make(chan error, 1)
+			go func() {
+				ss, err := connect(t.Context(), tr)
+				if ss != nil {
+					_ = ss.Close()
+					err = fmt.Errorf("returned a session after shutdown with error %v", err)
+				}
+				result <- err
+			}()
+			select {
+			case <-tr.entered:
+			case <-time.After(3 * time.Second):
+				t.Fatal("session did not start binding")
+			}
+			closed := make(chan error, 1)
+			go f.ed.RunHeadless(func() { closed <- s.Close() })
+			select {
+			case err := <-closed:
+				if err != nil {
+					t.Fatal(err)
+				}
+			case <-time.After(3 * time.Second):
+				t.Fatal("Close waited for an unfinished direct connection")
+			}
+			resume()
+			select {
+			case err := <-result:
+				if !errors.Is(err, net.ErrClosed) {
+					t.Fatalf("Connect while closing: %v, want net.ErrClosed", err)
+				}
+			case <-time.After(3 * time.Second):
+				t.Fatal("Connect did not return after binding")
+			}
+			if got := s.Clients(); len(got) != 0 {
+				t.Fatalf("closed server has clients: %v", got)
+			}
+			ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+			defer cancel()
+			peer, err := client.Connect(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer peer.Close()
+			if _, err := peer.Read(ctx); !errors.Is(err, io.EOF) {
+				t.Fatalf("peer read after shutdown: %v, want EOF", err)
+			}
+		})
 	}
 }
