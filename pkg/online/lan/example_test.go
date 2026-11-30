@@ -1,0 +1,36 @@
+package lan_test
+
+import (
+	"fmt"
+	"maps"
+	"slices"
+
+	"github.com/nsgo-dev/game/pkg/online/lan"
+)
+
+// A host validates its advertisement and publishes TXT as the discovery record's metadata; the map is printed in sorted key order.
+func ExampleGame_TXT() {
+	g := lan.Game{Name: "Cave Run", Type: "_game._udp", Version: "1.2.0", Port: 7777, Players: 1, Capacity: 4}
+	if err := g.Validate(); err != nil {
+		fmt.Println(err)
+		return
+	}
+	txt := g.TXT()
+	for _, k := range slices.Sorted(maps.Keys(txt)) {
+		fmt.Printf("%s=%s\n", k, txt[k])
+	}
+	// Output:
+	// name=Cave Run
+	// password=false
+	// players=1/4
+	// version=1.2.0
+}
+
+// Validate refuses an advertisement without a name or with more players than it has room for.
+func ExampleGame_Validate() {
+	fmt.Println(lan.Game{Type: "_game._udp", Port: 7777}.Validate())
+	fmt.Println(lan.Game{Name: "Cave Run", Type: "_game._udp", Port: 7777, Players: 5, Capacity: 4}.Validate())
+	// Output:
+	// lan: invalid game advertisement
+	// lan: invalid player counts
+}
