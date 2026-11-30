@@ -413,9 +413,13 @@ func (c *Container) prepareRestore(st ContainerState) ([]Stack, error) {
 
 // RestoreChange describes one content migration applied while restoring a save.
 type RestoreChange struct {
-	Slot  string
-	From  string
-	To    string
+	// Slot is the slot index the saved stack was in, written in decimal.
+	Slot string
+	// From is the item ID the save held.
+	From string
+	// To is the item ID it was renamed to, or empty when the item was retired and dropped.
+	To string
+	// Count is how many of the item the saved stack held.
 	Count int
 }
 
@@ -424,14 +428,14 @@ type RestoreReport struct {
 	Changes []RestoreChange
 }
 
-// RestoreMigrated restores a snapshot while applying declared ID changes. A
-// rename maps an old ID to a current ID. A retired ID is dropped. Counts are
-// split into available empty slots when the replacement's max stack is lower.
+// RestoreMigrated restores a snapshot while applying declared ID changes. A rename maps an old ID to a current ID. A retired ID is dropped. Counts are split into slots the snapshot leaves empty when the replacement's max stack is lower; the slots of the snapshot's other stacks are never used for a split.
 func (c *Container) RestoreMigrated(st ContainerState, renamed map[string]string, retired map[string]struct{}) (RestoreReport, error) {
 	var report RestoreReport
 	migrated := ContainerState{Slots: make([]SlotState, 0, len(st.Slots))}
+	targets := make([]string, len(st.Slots))
+	// Every slot the save keeps is reserved before any stack is split, so a split never takes a slot a later entry still occupies.
 	used := make(map[int]struct{}, len(st.Slots))
-	for _, slot := range st.Slots {
+	for i, slot := range st.Slots {
 		item := slot.Item
 		seen := map[string]struct{}{}
 		for renamed[item] != "" {
@@ -439,9 +443,15 @@ func (c *Container) RestoreMigrated(st ContainerState, renamed map[string]string
 				return RestoreReport{}, fmt.Errorf("inventory: rename cycle at %q", item)
 			}
 			seen[item] = struct{}{}
-			next := renamed[item]
-			item = next
+			item = renamed[item]
 		}
+		targets[i] = item
+		if _, drop := retired[item]; !drop {
+			used[slot.Slot] = struct{}{}
+		}
+	}
+	for i, slot := range st.Slots {
+		item := targets[i]
 		if _, drop := retired[item]; drop {
 			report.Changes = append(report.Changes, RestoreChange{Slot: fmt.Sprint(slot.Slot), From: slot.Item, Count: slot.Count})
 			continue

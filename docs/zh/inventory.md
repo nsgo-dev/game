@@ -141,5 +141,5 @@ if err := gear.Restore(p.Gear); err != nil {
 
 ## 迁移内容 ID
 
-版本更新重命名或停用内容时，`Container.RestoreMigrated` 可以通过重命名映射转换旧物品 ID，并丢弃停用 ID，同时返回 `RestoreReport` 供游戏显示提示或发放退款。没有迁移策略的游戏仍可使用严格的 `Restore`。
+版本更新重命名或停用内容时，`Container.RestoreMigrated` 可以通过重命名映射转换旧物品 ID，并丢弃停用 ID，同时返回 `RestoreReport` 供游戏显示提示或发放退款。重命名后的物品堆叠上限低于存档数量时，多出的部分放入存档中空着的格子，不会占用其他存档物品所在的格子；空格不够时还原失败，容器保持不变。没有迁移策略的游戏仍可使用严格的 `Restore`。
 

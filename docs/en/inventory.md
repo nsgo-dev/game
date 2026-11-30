@@ -141,5 +141,5 @@ Containers and equipment are deterministic and hold no global state, so the same
 
 ## Migrating content IDs
 
-When a release renames or retires content, `Container.RestoreMigrated` can map old item IDs through a rename map and drop retired IDs while returning a `RestoreReport` for notices or refunds. The regular `Restore` method remains strict for games that do not define migration policy.
+When a release renames or retires content, `Container.RestoreMigrated` can map old item IDs through a rename map and drop retired IDs while returning a `RestoreReport` for notices or refunds. When the renamed item stacks lower than the saved count, the rest goes into slots the save leaves empty, never into a slot another saved stack holds, and the restore fails without changing the container when there are not enough of them. The regular `Restore` method remains strict for games that do not define migration policy.
 

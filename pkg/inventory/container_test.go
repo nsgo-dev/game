@@ -426,3 +426,21 @@ func TestRestoreMigratedSplitsRenamedStack(t *testing.T) {
 		t.Fatalf("split slots = %+v", c.Slots())
 	}
 }
+
+func TestRestoreMigratedSplitSkipsSlotsLaterEntriesHold(t *testing.T) {
+	cat, err := inventory.NewCatalog(inventory.ItemDef{ID: "new", MaxStack: 2}, inventory.ItemDef{ID: "sword"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	c, err := inventory.NewContainer(cat, 3)
+	if err != nil {
+		t.Fatal(err)
+	}
+	st := inventory.ContainerState{Slots: []inventory.SlotState{{Slot: 0, Item: "old", Count: 3}, {Slot: 1, Item: "sword", Count: 1}}}
+	if _, err := c.RestoreMigrated(st, map[string]string{"old": "new"}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if c.Slot(0) != (inventory.Stack{Item: "new", Count: 2}) || c.Slot(1) != (inventory.Stack{Item: "sword", Count: 1}) || c.Slot(2) != (inventory.Stack{Item: "new", Count: 1}) {
+		t.Fatalf("slots = %+v", c.Slots())
+	}
+}
