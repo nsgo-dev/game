@@ -38,17 +38,18 @@ const (
 )
 
 type node struct {
-	op   op
-	kind Kind
-	pos  int
-	num  float64
-	str  string
-	name string
-	fn   *Func
-	a    *node
-	b    *node
-	c    *node
-	args []*node
+	op      op
+	kind    Kind
+	pos     int
+	num     float64
+	str     string
+	name    string
+	fn      *Func
+	builtin bool
+	a       *node
+	b       *node
+	c       *node
+	args    []*node
 }
 
 // builtins are the functions every expression may call; a funcs map passed to Parse may not redefine them.
@@ -439,7 +440,16 @@ func (p *parser) parseCall(name token) (*node, error) {
 			return nil, &ParseError{Pos: args[i].pos, Msg: fmt.Sprintf("%s argument %d is %s, want %s", name.text, i+1, args[i].kind, param)}
 		}
 	}
-	return p.node(&node{op: opCall, kind: fn.Result, pos: name.pos, name: name.text, fn: &fn, args: args}), nil
+	return p.node(&node{op: opCall, kind: fn.Result, pos: name.pos, name: name.text, fn: &fn, builtin: isBuiltin(name.text), args: args}), nil
+}
+
+func isBuiltin(name string) bool {
+	switch name {
+	case "floor", "round", "abs", "min", "max", "clamp":
+		return true
+	default:
+		return false
+	}
 }
 
 func boolNumber(v bool) float64 {

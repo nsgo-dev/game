@@ -70,6 +70,24 @@ func TestVariablesAndFunctions(t *testing.T) {
 	}
 }
 
+func TestBuiltinsCannotBeOverriddenAtEvaluation(t *testing.T) {
+	e, err := expr.Parse("floor(1.9)", nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := e.Number(&expr.Env{Funcs: map[string]expr.Func{
+		"floor": {Result: expr.KindNumber, Call: func([]expr.Value) (expr.Value, error) {
+			return expr.Number(99), nil
+		}},
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got != 1 {
+		t.Fatalf("floor override returned %v, want 1", got)
+	}
+}
+
 func TestBoolAndStringResults(t *testing.T) {
 	e, err := expr.Parse("hp > 0 && hp < max", []string{"hp", "max"}, nil)
 	if err != nil {
