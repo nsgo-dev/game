@@ -555,6 +555,8 @@ A vector longer than 1, such as two digital axes held at once, is scaled back to
 
 `input.ParseGlyphSet` reads versioned glyph-set YAML and refuses unknown fields, trailing documents, empty devices or entries, returning `*loaderr.Error` with field and source location. `input.EncodeGlyphSet` validates and writes deterministic sorted YAML.
 
+The [placeholder pack](placeholder.md#loading-it-in-code) provides a CC0 glyph set and its atlas through `placeholder.PromptGlyphs()`. Touch-region bindings use the `tap` token. The controller families share generic frames for buttons without a family-specific glyph.
+
 ## Pointer and touch snapshots
 
 `Actions.Pointer` returns the latest pointer position through the same `MapPoint` transform used for region bindings. `Actions.Touches` returns current touch IDs in stable order, so gameplay can read them from one input owner instead of duplicating view callbacks. Wheel accumulation and replay fields remain separate extensions.

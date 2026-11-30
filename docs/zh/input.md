@@ -555,6 +555,8 @@ v := actions.Vector("move")
 
 `input.ParseGlyphSet` 读取版本化的字形集 YAML，拒绝未知字段、尾随文档、空设备或空条目，并返回带字段与源位置的 `*loaderr.Error`。`input.EncodeGlyphSet` 会校验并按排序键写出确定性的 YAML。
 
+[占位资源包](placeholder.md)通过 `placeholder.PromptGlyphs()` 提供 CC0 字形集及其图集。触摸区域绑定使用 `tap` 作为输入令牌。手柄上没有专用字形的按钮使用通用手柄字形。
+
 ## 指针与触摸快照
 
 `Actions.Pointer` 通过区域绑定使用的同一个 `MapPoint` 变换返回最新指针位置。`Actions.Touches` 按稳定顺序返回当前触摸 ID，游戏逻辑可以从一个输入所有者读取它们，不必重复视图回调。滚轮累计和回放字段仍是独立扩展。

@@ -253,7 +253,7 @@ screen, err := gameui.BuildScreen(doc, gameui.ScreenBuildOptions{
 
 `prompt` 显示一个输入动作的当前绑定，并可用 `label` 指定本地化说明的键。`action_bar` 按 `actions` 的声明顺序横向显示当前屏幕的输入提示，每项附有动作名。为不同屏幕分别声明要显示的动作。
 
-构建屏幕时，将游戏正在使用的 `*input.Actions`、`*input.DeviceTracker` 和配置了字形集的 `*input.PromptTable` 分别传给 `ScreenBuildOptions.Actions`、`DeviceTracker` 和 `Prompts`。每次布局或绘制都会重新读取设备、绑定和输入上下文。省略 `DeviceTracker` 时使用键盘。`PromptSprites` 可将字形的 `Icon` 键解析为图像与源矩形。若图标无法解析，则显示提示文字或字形文本。
+构建屏幕时，将游戏正在使用的 `*input.Actions`、`*input.DeviceTracker` 和配置了字形集的 `*input.PromptTable` 分别传给 `ScreenBuildOptions.Actions`、`DeviceTracker` 和 `Prompts`。每次布局或绘制都会重新读取设备、绑定和输入上下文。省略 `DeviceTracker` 时使用键盘。`PromptSprites` 可将字形的 `Icon` 键解析为图像与源矩形。若图标无法解析，则显示提示文字或字形文本。[占位资源包](placeholder.md)随附 CC0 字形集和对应的图集。
 
 完整的屏幕文件示例见[文件格式](formats.md#游戏界面hud-与菜单屏幕)。
 

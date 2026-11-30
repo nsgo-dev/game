@@ -22,6 +22,7 @@ func Files() (map[string][]byte, error) {
 		run  func(map[string][]byte) error
 	}{
 		{"sprites", addSprites},
+		{"prompts", addPrompts},
 		{"tiles", addTiles},
 		{"font", addFont},
 		{"sounds", addSounds},

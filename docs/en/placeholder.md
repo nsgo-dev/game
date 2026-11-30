@@ -15,6 +15,7 @@ The files live in `pkg/placeholder/pack`, which the package embeds and `placehol
 | Folder | Files | What they are |
 | --- | --- | --- |
 | `sprites/` | `player`, `slime`, `bat`, `coin`, `items`, `effects`, `ui`, each `.png`, `.json` and `.png.import.yaml` | Rows of 16×16 pixel-art frames, an Aseprite JSON array export of each with its animations as frame tags, and a sidecar that slices the sheet on the same grid |
+| `prompts/` | `glyphs.yaml`, `glyphs.json`, `glyphs.png`, `glyphs.png.import.yaml` | Input token mappings and an atlas of 16×16 glyphs for keyboard, mouse, touch, Xbox, PlayStation, Nintendo, and generic controllers |
 | `tiles/` | `tileset.png`, `tileset.tsj`, `level.tmj`, `tileset.png.import.yaml` | 32 tiles of 16×16, their Tiled tileset with each tile's type, properties and animation, and a 40×15 sample level |
 | `fonts/` | `pixel.png`, `pixel.fnt`, `pixel.png.import.yaml` | Placeholder Pixel, a proportional font of printable ASCII, as an AngelCode BMFont |
 | `sounds/` | `jump`, `coin`, `hit`, `explosion`, `shoot`, `powerup`, `click`, `select`, `music_loop`, each `.wav` and `.wav.import.yaml` | 22050 Hz mono WAV effects and a four-bar music loop |
@@ -70,6 +71,8 @@ jump, err := placeholder.Sound("jump")       // core.AudioSource for audio.LoadS
 - `License` is `"CC0-1.0"`, the SPDX identifier of every file.
 
 The pack is embedded in a game's binary only when the game imports the package, and adds about 430 KB, two thirds of it the music.
+
+`placeholder.PromptGlyphs()` loads the default `*input.GlyphSet` and its `*sprite.Atlas` together. Install the set with `PromptTable.SetGlyphSet`. A prompt's `Icon` names an entry in `atlas.Frames`. Use `atlas.Image` and `frame.Rect().Bounds()` in `ScreenBuildOptions.PromptSprites` to draw it in a [screen file](gameui.md#input-binding-prompts).
 
 ## Copying it into a project
 

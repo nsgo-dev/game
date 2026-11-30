@@ -26,6 +26,9 @@ Credit is not required. A game that wants to give it can write "Placeholder art 
 | `sprites/effects.json` | Aseprite JSON array export of `effects.png` | NSGo Game contributors | CC0-1.0 |
 | `sprites/ui.png` | 64×16 sprite sheet: panel, button, pressed button, pointer | NSGo Game contributors | CC0-1.0 |
 | `sprites/ui.json` | Aseprite JSON array export of `ui.png`, with nine-slices | NSGo Game contributors | CC0-1.0 |
+| `prompts/glyphs.png` | 16×16 keyboard, mouse, touch and controller glyphs | NSGo Game contributors | CC0-1.0 |
+| `prompts/glyphs.json` | Named frames of `glyphs.png` | NSGo Game contributors | CC0-1.0 |
+| `prompts/glyphs.yaml` | Input token mappings for `glyphs.json` | NSGo Game contributors | CC0-1.0 |
 | `tiles/tileset.png` | 128×64 tileset of 32 tiles of 16×16 | NSGo Game contributors | CC0-1.0 |
 | `tiles/tileset.tsj` | Tiled tileset of `tileset.png`: tile types, properties and animations | NSGo Game contributors | CC0-1.0 |
 | `tiles/level.tmj` | Tiled map: a 40×15 sample level | NSGo Game contributors | CC0-1.0 |
