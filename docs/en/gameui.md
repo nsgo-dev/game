@@ -269,7 +269,7 @@ screen, err := gameui.BuildScreen(doc, gameui.ScreenBuildOptions{
 })
 ```
 
-Call `screen.Draw(d, bounds)` inside `Canvas.Draw`, switch languages dynamically with `screen.ApplyCatalog(catalog, locale)`, update safe-area insets with `screen.SetSafeArea(insets)`, or switch device filters with `screen.SetDeviceClass(class)`. Device filtering is kept separate from each widget's `Hidden` field, so application-controlled visibility survives a device-class update.
+Call `screen.Draw(d, bounds)` inside `Canvas.Draw`, switch languages dynamically with `screen.ApplyCatalog(catalog, locale)`, update safe-area insets with `screen.SetSafeArea(insets)`, or switch device filters with `screen.SetDeviceClass(class)`. Use `screen.SetHidden(id, hidden)` to record application-controlled visibility for a node, including while a `deviceClasses` filter hides it. Device filtering is kept separate from each widget's `Hidden` field, so application-controlled visibility survives a device-class update. Direct writes to a restricted widget's `Hidden` field are observed while that node matches the current device class. Use `SetHidden` for writes made while the node is filtered out.
 
 ### Screen-file reconnect overlay
 

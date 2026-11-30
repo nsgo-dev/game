@@ -225,6 +225,24 @@ func (s *BuiltScreen) SetDeviceClass(class DeviceClass) {
 	}
 }
 
+// SetHidden records application-controlled visibility for the node with id.
+// Use this method for nodes restricted by deviceClasses so the setting is
+// retained while the node is filtered out and restored when its class matches.
+func (s *BuiltScreen) SetHidden(id string, hidden bool) {
+	if s == nil {
+		return
+	}
+	for i := range s.records {
+		rec := &s.records[i]
+		if rec.doc.ID != id {
+			continue
+		}
+		rec.appHidden = hidden
+		setWidgetHidden(rec.widget, hidden || rec.deviceHidden)
+		return
+	}
+}
+
 // SetTextLookup refreshes all localized text nodes using fn (or the raw textKey when fn is nil).
 func (s *BuiltScreen) SetTextLookup(fn func(key string) string) {
 	if s == nil {
