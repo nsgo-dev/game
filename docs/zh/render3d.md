@@ -1071,14 +1071,12 @@ sword.Draw(d, basis, cam.ViewProj(), viewportBounds)
 
 `plan.Stats`（`RenderStats`）精确记录裁剪/可见物体数、DrawCall 数、实例化批次数、三角形与顶点数、材质/管线切换次数及显存占用。用 `NewFrameProfiler(120)` 统计滑动窗口帧耗时（`Record`、`AverageFrameTime`、`P95FrameTime`、`FPS`、`PeakDrawCalls`、`PeakTriangles`），并用 `CheckBudget` 在开发构建或 CI 测试中校验预算：
 
-这些是 `render3d` 预算辅助函数的起始估计，并非来自特定设备的测量。应在每个目标设备上用 `RenderStats` 和 `FrameProfiler` 测量代表性场景，再根据结果设置项目自己的上限。
-
 | 预设 | MaxDrawCalls | MaxTriangles | MaxVertices | MaxMaterialSwitches | MaxPipelineSwitches | MaxTextureBytes | MaxBufferBytes |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | `MobileBudget()` | 150 | 150,000 | 300,000 | 60 | 32 | 128 MiB | 64 MiB |
 | `DesktopBudget()` | 2,000 | 2,000,000 | 4,000,000 | 500 | 200 | 1 GiB | 512 MiB |
 
-这些预算是估算值，并非来自某一台固定设备的测量。请使用要发布的场景和负载，在目标手机上通过 `RenderStats` 与 `FrameProfiler` 实测。
+这些预算是估算值，并非来自某一台固定设备的测量。请使用要发布的场景和负载，在目标手机上通过 `RenderStats` 与 `FrameProfiler` 实测，再根据测量结果设置项目自己的上限。
 
 ```go
 if violations := render3d.CheckBudget(plan.Stats, render3d.MobileBudget()); len(violations) > 0 {

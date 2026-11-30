@@ -16,7 +16,7 @@
 
 ## 射击与弹幕
 
-从 [shmup2d](templates.md#shmup2d) 或 [Starburst](https://github.com/nsgo-dev/game/tree/main/examples/starburst) 开始。[`bullets`](bullets.md)、[`particles`](particles.md)、[`pixelfx`](pixelfx.md)、[`ai`](ai.md) 和 [`replay`](replay.md) 覆盖弹道、特效、敌人和确定性测试。多人、制作工具和大量关卡仍需自己实现。
+从 [shmup2d](template-shmup2d.md) 或 [Starburst](https://github.com/nsgo-dev/game/tree/main/examples/starburst) 开始。[`bullets`](bullets.md)、[`particles`](particles.md)、[`pixelfx`](pixelfx.md)、[`ai`](ai.md) 和 [`replay`](replay.md) 覆盖弹道、特效、敌人和确定性测试。多人、制作工具和大量关卡仍需自己实现。
 
 ## Survivors-like
 
@@ -32,7 +32,7 @@
 
 ## 益智与消除
 
-从 [puzzle2d](templates.md#puzzle2d) 或 [Slide Gem](https://github.com/nsgo-dev/game/tree/main/examples/slidegem) 开始。组合 [`undo`](undo.md)、[`tween`](tween.md)、[`input`](input.md)、[`gameui`](gameui.md)、[`save`](save.md) 和 [`datatable`](datatable.md)。消除棋盘、求解器和关卡规则仍属于项目。
+从 [puzzle2d](template-puzzle2d.md) 或 [Slide Gem](https://github.com/nsgo-dev/game/tree/main/examples/slidegem) 开始。组合 [`undo`](undo.md)、[`tween`](tween.md)、[`input`](input.md)、[`gameui`](gameui.md)、[`save`](save.md) 和 [`datatable`](datatable.md)。消除棋盘、求解器和关卡规则仍属于项目。
 
 ## 卡牌与构筑
 
@@ -64,11 +64,11 @@
 
 ## 音游
 
-从 [rhythm](templates.md#rhythm) 开始。[`rhythm`](rhythm.md) 用音频时钟保持谱面，[`input`](input.md) 读取轨道，[`save`](save.md) 保存通关，[`l10n`](l10n.md) 本地化界面。谱面制作、授权和在线排行榜属于项目工作。
+从 [rhythm](template-rhythm.md) 开始。[`rhythm`](rhythm.md) 用音频时钟保持谱面，[`input`](input.md) 读取轨道，[`save`](save.md) 保存通关，[`l10n`](l10n.md) 本地化界面。谱面制作、授权和在线排行榜属于项目工作。
 
 ## 视觉小说
 
-从 [visualnovel](templates.md#visualnovel) 或 [Observatory](https://github.com/nsgo-dev/game/tree/main/examples/observatory) 开始。组合 [`vn`](vn.md)、[`dialogue`](dialogue.md)、[`l10n`](l10n.md)、[`save`](save.md) 和 [`gameui`](gameui.md)。肖像和配音管线取决于项目资产与内容工具。
+从 [visualnovel](template-visualnovel.md) 或 [Observatory](https://github.com/nsgo-dev/game/tree/main/examples/observatory) 开始。组合 [`vn`](vn.md)、[`dialogue`](dialogue.md)、[`l10n`](l10n.md)、[`save`](save.md) 和 [`gameui`](gameui.md)。肖像和配音管线取决于项目资产与内容工具。
 
 ## 本地派对游戏
 

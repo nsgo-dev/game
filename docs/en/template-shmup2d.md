@@ -1,9 +1,4 @@
-# Template guides
-
-These four templates have their full guides here so the sidebar and language-model index can link to each project directly. The overview and module table remain in [Templates](templates.md).
-
-## shmup2d
-
+# The shmup2d template
 
 `shmup2d` is one stage of a vertical shooter on a 270×480 portrait playfield. Enemy waves fly in on dive, weave, cross and hover paths and fire [`bullets`](bullets.md) patterns; destroying a whole wave drops a power, bomb or life item; a boss with three phases ends the stage. Defeating the boss is the win, losing the last life the loss. It plays with the keys or WASD, a controller's stick, D-pad and buttons, and by dragging with a finger or the mouse, with a bomb button on touch screens.
 

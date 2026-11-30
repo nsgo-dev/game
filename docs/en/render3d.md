@@ -1071,14 +1071,12 @@ sword.Draw(d, basis, cam.ViewProj(), viewportBounds)
 
 `plan.Stats` (`RenderStats`) reports exact culled/visible counts, draw calls, instanced batches, triangles, vertices, material/pipeline switches, and GPU memory. Track rolling frame timing with `NewFrameProfiler(120)` (`Record`, `AverageFrameTime`, `P95FrameTime`, `FPS`, `PeakDrawCalls`, `PeakTriangles`) and assert budgets in dev builds or tests with `CheckBudget`:
 
-These are starting estimates for the `render3d` budget helpers, not measurements from a named device. Measure a representative scene on each target device with `RenderStats` and `FrameProfiler`, then set a project-specific ceiling after profiling.
-
 | Preset | MaxDrawCalls | MaxTriangles | MaxVertices | MaxMaterialSwitches | MaxPipelineSwitches | MaxTextureBytes | MaxBufferBytes |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | `MobileBudget()` | 150 | 150,000 | 300,000 | 60 | 32 | 128 MiB | 64 MiB |
 | `DesktopBudget()` | 2,000 | 2,000,000 | 4,000,000 | 500 | 200 | 1 GiB | 512 MiB |
 
-These budgets are estimates rather than measurements from one fixed device. Validate a target phone with `RenderStats` and `FrameProfiler` using the scene and workload you ship.
+These budgets are estimates rather than measurements from one fixed device. Validate a target phone with `RenderStats` and `FrameProfiler` using the scene and workload you ship, then set your project's own ceilings from the measurements.
 
 ```go
 if violations := render3d.CheckBudget(plan.Stats, render3d.MobileBudget()); len(violations) > 0 {

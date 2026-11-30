@@ -16,7 +16,7 @@ Start with [roguelike2d](template-roguelike2d.md). [`procgen`](procgen.md) makes
 
 ## Shooter and bullet hell
 
-Start with [shmup2d](templates.md#shmup2d) or [Starburst](https://github.com/nsgo-dev/game/tree/main/examples/starburst). [`bullets`](bullets.md), [`particles`](particles.md), [`pixelfx`](pixelfx.md), [`ai`](ai.md) and [`replay`](replay.md) cover projectile patterns, effects, enemies and deterministic tests. Multiplayer, authoring tools and a large stage library are outside the kit.
+Start with [shmup2d](template-shmup2d.md) or [Starburst](https://github.com/nsgo-dev/game/tree/main/examples/starburst). [`bullets`](bullets.md), [`particles`](particles.md), [`pixelfx`](pixelfx.md), [`ai`](ai.md) and [`replay`](replay.md) cover projectile patterns, effects, enemies and deterministic tests. Multiplayer, authoring tools and a large stage library are outside the kit.
 
 ## Survivors-like
 
@@ -32,7 +32,7 @@ Start with [rts2d](template-rts2d.md). [`rts`](rts.md) supplies flow fields, cro
 
 ## Puzzle and match-3
 
-Start with [puzzle2d](templates.md#puzzle2d) or [Slide Gem](https://github.com/nsgo-dev/game/tree/main/examples/slidegem). Combine [`undo`](undo.md), [`tween`](tween.md), [`input`](input.md), [`gameui`](gameui.md), [`save`](save.md) and [`datatable`](datatable.md). A match-3 board, solver and level authoring rules still belong in the project.
+Start with [puzzle2d](template-puzzle2d.md) or [Slide Gem](https://github.com/nsgo-dev/game/tree/main/examples/slidegem). Combine [`undo`](undo.md), [`tween`](tween.md), [`input`](input.md), [`gameui`](gameui.md), [`save`](save.md) and [`datatable`](datatable.md). A match-3 board, solver and level authoring rules still belong in the project.
 
 ## Cards and deckbuilders
 
@@ -64,11 +64,11 @@ Start with [fighting2d](template-fighting2d.md). [`fighting`](fighting.md) recog
 
 ## Rhythm
 
-Start with [rhythm](templates.md#rhythm). [`rhythm`](rhythm.md) keeps charts on an audio clock, [`input`](input.md) reads lanes, [`save`](save.md) stores clears and [`l10n`](l10n.md) localizes the interface. Chart authoring, licensing and online leaderboards remain project work.
+Start with [rhythm](template-rhythm.md). [`rhythm`](rhythm.md) keeps charts on an audio clock, [`input`](input.md) reads lanes, [`save`](save.md) stores clears and [`l10n`](l10n.md) localizes the interface. Chart authoring, licensing and online leaderboards remain project work.
 
 ## Visual novel
 
-Start with [visualnovel](templates.md#visualnovel) or [Observatory](https://github.com/nsgo-dev/game/tree/main/examples/observatory). Combine [`vn`](vn.md), [`dialogue`](dialogue.md), [`l10n`](l10n.md), [`save`](save.md) and [`gameui`](gameui.md). Portrait and voice pipelines depend on the project's assets and content tools.
+Start with [visualnovel](template-visualnovel.md) or [Observatory](https://github.com/nsgo-dev/game/tree/main/examples/observatory). Combine [`vn`](vn.md), [`dialogue`](dialogue.md), [`l10n`](l10n.md), [`save`](save.md) and [`gameui`](gameui.md). Portrait and voice pipelines depend on the project's assets and content tools.
 
 ## Local party games
 
