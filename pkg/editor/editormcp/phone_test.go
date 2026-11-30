@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"image"
 	"image/color"
 	"image/png"
@@ -370,7 +371,15 @@ func TestPhoneWebBuildPlayModeBridgeHeadlessBrowserIntegration(t *testing.T) {
 	cs := connect(t, s, nil)
 
 	// 3. Launch headless Chromium pointing at the served LAN URL (exactly as a phone scanning the QR code does).
-	profileDir := t.TempDir()
+	profileDir, err := os.MkdirTemp("", "nsgo-phone-bridge-chrome-*")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := removeChromeProfile(profileDir); err != nil {
+			t.Errorf("remove headless browser profile: %v", err)
+		}
+	})
 	chromeArgs := []string{
 		"--headless=new",
 		"--user-data-dir=" + profileDir,
@@ -404,21 +413,22 @@ func TestPhoneWebBuildPlayModeBridgeHeadlessBrowserIntegration(t *testing.T) {
 		stopBrowser()
 		t.Fatalf("start headless browser %s: %v", browserPath, err)
 	}
-	browserDone := make(chan error, 1)
+	browserDone := make(chan struct{})
+	var browserErr error
 	go func() {
-		browserDone <- browserCmd.Wait()
+		browserErr = browserCmd.Wait()
+		close(browserDone)
 	}()
-	t.Cleanup(func() {
+	stopAndWait := func() {
 		stopBrowser()
 		select {
 		case <-browserDone:
 		case <-time.After(6 * time.Second):
-			if browserCmd.Process != nil {
-				_ = browserCmd.Process.Kill()
-			}
+			_ = browserCmd.Process.Kill()
 			<-browserDone
 		}
-	})
+	}
+	t.Cleanup(stopAndWait)
 
 	// 4. Wait for the WASM game in the headless browser to auto-discover /__nsgo_mcp/info,
 	// load /__nsgo_mcp/bridge.js, and register a session in WebBuildServerState.
@@ -431,12 +441,13 @@ func TestPhoneWebBuildPlayModeBridgeHeadlessBrowserIntegration(t *testing.T) {
 			break
 		}
 		select {
-		case err := <-browserDone:
-			t.Fatalf("headless browser exited before connecting to MCP bridge: %v\nlog:\n%s", err, browserLog.String())
+		case <-browserDone:
+			t.Fatalf("headless browser exited before connecting to MCP bridge: %v\nlog:\n%s", browserErr, browserLog.String())
 		case <-time.After(100 * time.Millisecond):
 		}
 	}
 	if connected.SessionID == "" {
+		stopAndWait()
 		t.Fatalf("timed out waiting for headless browser session in WebBuildServerState (url=%s)\nbrowser log:\n%s", snap.URL, browserLog.String())
 	}
 
@@ -509,5 +520,23 @@ func TestPhoneWebBuildPlayModeBridgeHeadlessBrowserIntegration(t *testing.T) {
 	}
 	if entOut.Total != 1 || len(entOut.Entities) != 1 || entOut.Entities[0].Name != "knight" {
 		t.Fatalf("game_entities_list = %+v, want 1 entity named knight", entOut)
+	}
+}
+
+// Chromium subprocesses can still have a profile journal open briefly after
+// the main process exits. Retry only Windows sharing and lock violations.
+func removeChromeProfile(dir string) error {
+	const (
+		sharingViolation syscall.Errno = 32
+		lockViolation    syscall.Errno = 33
+	)
+	deadline := time.Now().Add(6 * time.Second)
+	for {
+		err := os.RemoveAll(dir)
+		if err == nil || runtime.GOOS != "windows" || time.Now().After(deadline) ||
+			(!errors.Is(err, sharingViolation) && !errors.Is(err, lockViolation)) {
+			return err
+		}
+		time.Sleep(50 * time.Millisecond)
 	}
 }
