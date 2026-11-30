@@ -163,3 +163,54 @@ func TestSyncNSGoTreatsAnEmptyBuildAsMissing(t *testing.T) {
 		t.Fatalf("CheckNSGo with an empty build: %v", err)
 	}
 }
+
+func TestSetNSGoMiniProgramAppIDKeepsTheRest(t *testing.T) {
+	out, err := project.SetNSGoMiniProgramAppID([]byte(templateNSGo), "wechat", "wxd678efh567hg6787")
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := string(out)
+	for _, want := range []string{"# A comment above dev.", "targets: [macos_arm64, web] # what to build", "miniprogram:\n  appid:\n    wechat: wxd678efh567hg6787\n"} {
+		if !strings.Contains(text, want) {
+			t.Fatalf("missing %q in:\n%s", want, text)
+		}
+	}
+	out, err = project.SetNSGoMiniProgramAppID(out, "douyin", "tt07e3715e98c9aac0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(out), "    wechat: wxd678efh567hg6787\n    douyin: tt07e3715e98c9aac0\n") {
+		t.Fatalf("second AppID not added beside the first:\n%s", out)
+	}
+	again, err := project.SetNSGoMiniProgramAppID(out, "douyin", "tt07e3715e98c9aac0")
+	if err != nil || !bytes.Equal(again, out) {
+		t.Fatalf("setting the same AppID again changed the file (%v):\n%s", err, again)
+	}
+	out, err = project.SetNSGoMiniProgramAppID(out, "wechat", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, err = project.SetNSGoMiniProgramAppID(out, "douyin", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(out), "miniprogram") {
+		t.Fatalf("clearing every AppID should remove the section:\n%s", out)
+	}
+}
+
+func TestSetNSGoMiniProgramAppIDRefusesBadInput(t *testing.T) {
+	if _, err := project.SetNSGoMiniProgramAppID(nil, "steam", "x"); err == nil {
+		t.Fatal("unknown mini program platform accepted")
+	}
+	if _, err := project.SetNSGoMiniProgramAppID([]byte("miniprogram: [a]\n"), "wechat", "wxd678efh567hg6787"); err == nil {
+		t.Fatal("a miniprogram list was overwritten")
+	}
+	if _, err := project.SetNSGoMiniProgramAppID([]byte("miniprogram:\n  appid: wx1\n"), "wechat", "wxd678efh567hg6787"); err == nil {
+		t.Fatal("a scalar miniprogram.appid was overwritten")
+	}
+	out, err := project.SetNSGoMiniProgramAppID(nil, "wechat", "wxd678efh567hg6787")
+	if err != nil || string(out) != "miniprogram:\n  appid:\n    wechat: wxd678efh567hg6787\n" {
+		t.Fatalf("new file = %q, %v", out, err)
+	}
+}

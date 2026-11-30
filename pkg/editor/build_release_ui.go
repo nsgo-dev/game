@@ -2977,6 +2977,10 @@ func keychainAccountPlaceholder(dest PublishDestination) string {
 		return "Service account label (optional)"
 	case PublishDestTestFlight:
 		return "Key ID:Issuer ID (or leave blank if in JSON)"
+	case PublishDestWeChat:
+		return "AppID wx…, saved to nsgo.yaml"
+	case PublishDestDouyin:
+		return "AppID tt…, saved to nsgo.yaml"
 	default:
 		return "Account or publisher name"
 	}
@@ -3190,6 +3194,13 @@ func buildReviewUploadItemRow(p theme.Palette, ed *Editor, it ReleaseUploadItem,
 	if manual {
 		destColor = p.TextMuted
 	}
+	trackText := core.Text{Content: it.Track, Style: core.Style{FontSize: 11, Color: p.TextFaint}}
+	provider, mini := miniProgramProvider(dest)
+	if mini && it.AppID != "" {
+		trackText.Content = ed.T("buildRelease.miniAppID", l10n.Param("appid", it.AppID), l10n.Param("track", it.Track))
+	} else if mini {
+		trackText = core.Text{TestID: "build-upload-appid-missing-" + plat, Content: ed.T("buildRelease.miniAppIDMissing", l10n.Param("provider", provider)), Style: core.Style{FontSize: 11, Color: p.Warning.Fg}}
+	}
 
 	rowChildren := []core.Node{
 		core.View{
@@ -3207,7 +3218,7 @@ func buildReviewUploadItemRow(p theme.Palette, ed *Editor, it ReleaseUploadItem,
 					Style: core.Style{Width: core.Pt(184), FlexShrink: 0, Gap: 2},
 					Children: []core.Node{
 						core.Text{Content: it.DestinationLabel, Style: core.Style{FontSize: 12, Color: destColor}},
-						core.Text{Content: it.Track, Style: core.Style{FontSize: 11, Color: p.TextFaint}},
+						trackText,
 					},
 				},
 				core.Text{
@@ -3226,6 +3237,14 @@ func buildReviewUploadItemRow(p theme.Palette, ed *Editor, it ReleaseUploadItem,
 		},
 	}
 
+	if mini {
+		// nsgo publish has no mini game preview yet (nsgo-dev/nsgo#2723), so there is no vendor QR image to show; never encode a URL of our own instead.
+		rowChildren = append(rowChildren, core.Text{
+			TestID:  "build-upload-preview-unavailable-" + plat,
+			Content: ed.T("buildRelease.miniPreviewUnavailable", l10n.Param("dest", it.DestinationLabel)),
+			Style:   core.Style{FontSize: 11, Color: p.TextMuted, Padding: core.Edges{Left: 28}},
+		})
+	}
 	if it.Err != "" {
 		rowChildren = append(rowChildren, core.Text{
 			Content: ed.T("buildRelease.uploadError", l10n.Param("error", it.Err)),
