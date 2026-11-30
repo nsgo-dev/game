@@ -113,7 +113,7 @@ function PackageCard({ pkg, lang }: { pkg: CatalogPackage; lang: Lang }) {
     <li className="package-card">
       <div className="package-card__head">
         <PackageLink pkg={pkg} lang={lang} className="package-card__name">
-          {pkg.name}
+          <span data-pagefind-weight="8">{pkg.name}</span>
         </PackageLink>
         <span className="package-card__badges">
           <span className={`category category--${pkg.category}`}>{copy.categories[index]}</span>

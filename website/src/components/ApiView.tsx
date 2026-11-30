@@ -110,7 +110,7 @@ function ApiLayout({ children, toc, page }: { children: ReactNode; toc?: { id: s
         <script dangerouslySetInnerHTML={{ __html: FOLD_SCRIPT }} />
       </aside>
 
-      <article className="docs__main api" data-pagefind-body data-pagefind-meta="kind:api" data-pagefind-filter="kind:api">{children}</article>
+      <article className="docs__main api" data-pagefind-body data-pagefind-meta="kind:api" data-pagefind-filter={`kind:${copy.api.title}`}>{children}</article>
 
       {toc && toc.length > 0 && (
         <nav className="docs__toc" aria-label={copy.docs.onThisPage}>
@@ -204,7 +204,7 @@ export function ApiPackageView({ pkg }: { pkg: ApiPackage }) {
         </section>
       )}
 
-      <section className="api__section">
+      <section className="api__section" data-pagefind-ignore>
         <h2 id={SECTION.index}>{copy.index}</h2>
         <ul className="api__index" lang={htmlLang('en')}>
           {pkg.consts.length > 0 && (
@@ -307,7 +307,7 @@ function Heading({ level, anchor, children, lang, item }: { level: 3 | 4; anchor
   const H = level === 3 ? 'h3' : 'h4'
   return (
     <div className="api__heading">
-      <H id={anchor} lang={htmlLang('en')}>
+      <H id={anchor} lang={htmlLang('en')} data-pagefind-weight="8">
         <a href={`#${anchor}`}>{children}</a>
       </H>
       <Platforms lang={lang} platforms={item.platforms} />
