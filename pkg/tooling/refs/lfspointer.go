@@ -15,8 +15,7 @@ type LFSPointer struct {
 	Size int64
 }
 
-// ParseLFSPointer parses a strict Git LFS pointer file. It returns false for
-// ordinary files and malformed pointers.
+// ParseLFSPointer parses a strict Git LFS pointer file: the version line, then the oid and size lines in that order, as the Git LFS specification sorts the keys. It returns false for ordinary files and malformed pointers.
 func ParseLFSPointer(data []byte) (LFSPointer, bool) {
 	lines := strings.Split(string(data), "\n")
 	if len(lines) < 3 || lines[0] != "version https://git-lfs.github.com/spec/v1" {
@@ -34,7 +33,7 @@ func ParseLFSPointer(data []byte) (LFSPointer, bool) {
 		}
 		switch fields[0] {
 		case "oid":
-			if haveOID || !strings.HasPrefix(fields[1], "sha256:") {
+			if haveOID || haveSize || !strings.HasPrefix(fields[1], "sha256:") {
 				return LFSPointer{}, false
 			}
 			p.OID = strings.TrimPrefix(fields[1], "sha256:")

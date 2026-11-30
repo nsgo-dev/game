@@ -19,6 +19,7 @@ func TestLFSPointerRejectsIncompleteOrOverflowedPointers(t *testing.T) {
 		base + "size -1\n",
 		base + "size 9223372036854775808\n",
 		base + "size 1\nsize 2\n",
+		"version https://git-lfs.github.com/spec/v1\nsize 12\noid sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\n",
 	} {
 		if _, ok := ParseLFSPointer([]byte(data)); ok {
 			t.Fatalf("ParseLFSPointer accepted %q", data)
