@@ -294,7 +294,7 @@ screen, err := gameui.BuildScreen(doc, gameui.ScreenBuildOptions{
 
 ## 富文本标签与链接
 
-`text.ParseRichLinks` 找出 `[link=id]...[/link]` 区间，并返回它们在纯文本中的字符（rune）偏移；`RichLabel` 从自身的 `Markup` 解析这些链接，激活时以链接 ID 调用 `OnLink`。
+`text.ParseRich` 识别 `[link=id]...[/link]`：链接标签本身不产生文字，每个区间以 `PlainText` 中的字符（rune）偏移记录在 `RichText.Links` 里。`text.ParseRichLinks` 返回同样的区间，因此对同一段标记，偏移总是与 `ParseRich` 生成的纯文本一致，链接与颜色、字号、图标、停顿标签混用时也一样。链接嵌套在另一个链接里时，两个区间都会丢弃，文字保留。`RichLabel` 从自身的 `Markup` 解析这些链接，激活时以链接 ID 调用 `OnLink`。
 
 ## 无障碍语义
 

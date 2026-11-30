@@ -617,6 +617,15 @@ func validateAgentSettings(a *AgentSettings) error {
 			return loaderr.Errorf("agent.builtInEndpoint", "use an https URL or loopback http URL", "editor: invalid built-in endpoint: %v", err)
 		}
 	}
+	// The defaults are Anthropic's endpoint and model IDs, which an OpenAI-compatible server does not serve.
+	if a.BuiltInFormat == BuiltInFormatOpenAI {
+		if strings.TrimSpace(a.BuiltInEndpoint) == "" {
+			return loaderr.Errorf("agent.builtInEndpoint", "set the OpenAI-compatible server's URL, such as http://127.0.0.1:11434/v1", "editor: agent.builtInFormat openai needs agent.builtInEndpoint")
+		}
+		if strings.TrimSpace(a.BuiltInModel) == "" {
+			return loaderr.Errorf("agent.builtInModel", "set a model ID the OpenAI-compatible server serves", "editor: agent.builtInFormat openai needs agent.builtInModel")
+		}
+	}
 	if hasControlChars(a.BuiltInProvider) {
 		return loaderr.Errorf("agent.builtInProvider", "use a plain provider name without control characters", "editor: invalid agent.builtInProvider")
 	}

@@ -568,12 +568,30 @@ func BenchmarkStep(b *testing.B) {
 }
 
 func TestEffectKindAndPeriodValidation(t *testing.T) {
-	f := &stats.File{Version: stats.CurrentVersion, Stats: []stats.Def{{Name: "hp", Base: 10}}, Effects: []stats.Effect{{Name: "burn", Kind: "timed", Period: 2, Modifiers: []stats.Modifier{{Stat: "hp", Op: stats.OpAdd, Value: -1}}}}}
+	f := &stats.File{Version: stats.CurrentVersion, Stats: []stats.Def{{Name: "hp", Base: 10}}, Effects: []stats.Effect{{Name: "burn", Kind: "timed", Steps: 4, Period: 2, Modifiers: []stats.Modifier{{Stat: "hp", Op: stats.OpAdd, Value: -1}}}}}
 	if err := stats.Validate(f); err != nil {
 		t.Fatal(err)
 	}
 	f.Effects[0].Kind = "unknown"
 	if err := stats.Validate(f); err == nil {
 		t.Fatal("unknown effect kind accepted")
+	}
+}
+
+func TestEffectKindMustAgreeWithStepsAndTags(t *testing.T) {
+	base := func(e stats.Effect) *stats.File {
+		e.Name = "burn"
+		e.Modifiers = []stats.Modifier{{Stat: "hp", Op: stats.OpAdd, Value: -1}}
+		return &stats.File{Version: stats.CurrentVersion, Stats: []stats.Def{{Name: "hp", Base: 10}}, Effects: []stats.Effect{e}}
+	}
+	for _, ok := range []stats.Effect{{Kind: "timed", Steps: 3}, {Kind: "infinite", Period: 2}, {Kind: "instant"}, {GrantTags: []string{"status.burning"}, ImmuneTo: []string{"status.wet"}}} {
+		if err := stats.Validate(base(ok)); err != nil {
+			t.Errorf("Validate(%+v) = %v", ok, err)
+		}
+	}
+	for _, bad := range []stats.Effect{{Kind: "timed"}, {Kind: "infinite", Steps: 3}, {Kind: "instant", Steps: 1}, {Kind: "instant", Period: 2}, {GrantTags: []string{""}}, {ImmuneTo: []string{"status.wet", "status.wet"}}} {
+		if err := stats.Validate(base(bad)); err == nil {
+			t.Errorf("Validate(%+v) accepted it", bad)
+		}
 	}
 }

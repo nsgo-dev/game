@@ -200,7 +200,7 @@ A foliage layer may include `instances`, each with `position: [x, z]`, optional 
 
 ## Crowd velocity handoff
 
-`NavAgent.DesiredVelocity` and `NavAgent.StepWithVelocity` provide the deterministic handoff needed by ORCA or another crowd solver. `NavAgentGroup.StepWithVelocities` applies externally selected velocities in stable group order while preserving each agent's corridor and surface movement.
+`NavAgent.DesiredVelocity` and `NavAgent.StepWithVelocity` provide the deterministic handoff needed by ORCA or another crowd solver. `NavAgentGroup.StepWithVelocities` applies externally selected velocities in stable group order with the same replan budget and stagger as `Step`, while preserving each agent's corridor and surface movement.
 
 ## Obstacle tile queries
 

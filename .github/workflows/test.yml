@@ -124,13 +124,16 @@ jobs:
           - os: depot-windows-2025-4
             shard: editor M-Z
           - os: depot-windows-2025-4
-            shard: packages 1/3
+            shard: packages 1/4
           - os: depot-windows-2025-4
-            shard: packages 2/3
+            shard: packages 2/4
           - os: depot-windows-2025-4
-            shard: packages 3/3
+            shard: packages 3/4
+          - os: depot-windows-2025-4
+            shard: packages 4/4
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 25
+    # A Windows package shard spends most of its time compiling test binaries on four cores: with three shards one took 22 minutes in its test step (run 46361996922) against a 25-minute limit, so Windows gets four package shards and ten minutes more headroom.
+    timeout-minutes: ${{ matrix.os == 'depot-windows-2025-4' && 35 || 25 }}
     steps:
       # Two commits deep, so the light lane's whitespace check can diff the pull request's merge commit against its first parent, the base branch it merges into.
       - name: Check out
@@ -170,7 +173,7 @@ jobs:
             # The second half skips what the first runs, so a test whose name fits neither range, and every example, still runs.
             "editor M-Z") exec go tool nsgo test ./pkg/editor -- -timeout=25m '-skip=^Test([0-9]|[A-L])' ;;
           esac
-          # Every other package, dealt alternately into the three package shards.
+          # Every other package, dealt alternately into the package shards.
           index=${SHARD##* }
           count=${index#*/}
           index=${index%/*}
@@ -181,9 +184,9 @@ jobs:
           SHARD: ${{ matrix.shard }}
           GAME_CHECK_ISSUE_LINKS: "1"
           GITHUB_TOKEN: ${{ github.token }}
-      # The tools module (changelog, agenteval, gameschema, gameapi) is its own module, which ./... from the root does not reach; go tool nsgo test takes one directory, so it tests the module root. The third Windows package shard runs it after its package share.
+      # The tools module (changelog, agenteval, gameschema, gameapi) is its own module, which ./... from the root does not reach; go tool nsgo test takes one directory, so it tests the module root. The last Windows package shard runs it after its package share.
       - name: Test the tools module
-        if: needs.scope.outputs.full == 'true' && (matrix.shard == '' || matrix.shard == 'packages 3/3')
+        if: needs.scope.outputs.full == 'true' && (matrix.shard == '' || matrix.shard == 'packages 4/4')
         working-directory: tools
         run: go tool nsgo test ./...
 

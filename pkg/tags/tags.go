@@ -147,10 +147,10 @@ func (c Container) Remove(name string) {
 // HasExact reports whether c holds the tag name itself.
 func (c Container) HasExact(name string) bool { return c[name] > 0 }
 
-// Has reports whether c holds the tag name, a parent of it or a child of it: holding status.debuff matches status.debuff.stun and status alike.
+// Has reports whether c holds the tag name or a child of it: holding status.debuff.stun matches status.debuff and status, because a child tag implies its parents, while holding only status.debuff does not match status.debuff.stun.
 func (c Container) Has(name string) bool {
 	for t, n := range c {
-		if n > 0 && (t == name || strings.HasPrefix(name, t+".") || strings.HasPrefix(t, name+".")) {
+		if n > 0 && (t == name || strings.HasPrefix(t, name+".")) {
 			return true
 		}
 	}

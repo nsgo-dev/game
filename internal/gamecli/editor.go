@@ -153,7 +153,6 @@ func editorTemplatesFromRegistry() []editor.ProjectTemplate {
 			Name:        t.name,
 			Title:       m.TitleFor("en"),
 			Summary:     m.SummaryFor("en"),
-			Cover:       "gallery/templates/cover.svg",
 			Dimension:   m.Dimension,
 			Genre:       m.Genre,
 			Orientation: m.Orientation,

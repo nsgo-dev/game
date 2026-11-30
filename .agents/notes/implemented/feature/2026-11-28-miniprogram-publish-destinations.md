@@ -17,3 +17,5 @@ Keeping mini-programs manual avoids provider-specific code, but leaves release r
 ## Consequences
 
 The repository can prepare and validate uploads without requiring WeChat or Douyin developer tools on CI. Actual provider upload behavior remains delegated to the installed NSGo/platform tool and requires a person-confirmed review session. Tests cover deterministic preview QR output and all preflight rejection paths.
+
+The AppID source and the preview QR are superseded by [Mini program AppID from nsgo.yaml and no invented preview URL](../bug-fix/2026-11-30-miniprogram-appid-and-preview.md): the AppID is read from `nsgo.yaml`'s `miniprogram.appid`, and the local preview QR is removed until `nsgo publish` can produce the vendor's image.

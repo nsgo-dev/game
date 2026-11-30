@@ -335,6 +335,8 @@ type NSGoSettings struct {
 	SignProfile string
 	// Apple is nsgo.yaml's apple section.
 	Apple NSGoAppleConfig
+	// MiniProgramAppID is miniprogram.appid, each mini program platform's AppID keyed by the name after miniprogram_ in its target (wechat, douyin, qq, alipay), trimmed; nil when none is set. NSGo writes it into the developer tool's project file when it builds the target.
+	MiniProgramAppID map[string]string
 }
 
 // ReadNSGoSettings reads dir's nsgo.yaml. The file is nsgo's, which validates it when it builds, so fields game release does not read are left alone rather than refused.
@@ -366,9 +368,12 @@ func parseNSGoSettings(path string, data []byte) (NSGoSettings, error) {
 			Project  string            `yaml:"project"`
 			Channels map[string]string `yaml:"channels"`
 		} `yaml:"itch"`
-		Icon  NSGoIconConfig  `yaml:"icon"`
-		Sign  NSGoSignConfig  `yaml:"sign"`
-		Apple NSGoAppleConfig `yaml:"apple"`
+		Icon        NSGoIconConfig  `yaml:"icon"`
+		Sign        NSGoSignConfig  `yaml:"sign"`
+		Apple       NSGoAppleConfig `yaml:"apple"`
+		MiniProgram struct {
+			AppID map[string]string `yaml:"appid"`
+		} `yaml:"miniprogram"`
 	}
 	if err := yaml.Unmarshal(data, &file); err != nil {
 		return NSGoSettings{}, fmt.Errorf("%s: %w", path, err)
@@ -400,7 +405,25 @@ func parseNSGoSettings(path string, data []byte) (NSGoSettings, error) {
 		Sign:         file.Sign,
 		SignProfile:  strings.TrimSpace(file.Sign.Profile),
 		Apple:        file.Apple,
+
+		MiniProgramAppID: trimmedNonEmpty(file.MiniProgram.AppID),
 	}, nil
+}
+
+// trimmedNonEmpty returns m with keys and values trimmed and empty entries dropped, or nil when none remain.
+func trimmedNonEmpty(m map[string]string) map[string]string {
+	var out map[string]string
+	for k, v := range m {
+		k, v = strings.TrimSpace(k), strings.TrimSpace(v)
+		if k == "" || v == "" {
+			continue
+		}
+		if out == nil {
+			out = make(map[string]string, len(m))
+		}
+		out[k] = v
+	}
+	return out
 }
 
 // Settings are the parts of game.yaml that game release reads: the build output directory, the build targets of the export presets and the assets section, whose assets the credits file lists.

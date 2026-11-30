@@ -419,3 +419,28 @@ func TestNavAgent3DDeterministicReplayBitIdentical(t *testing.T) {
 		}
 	}
 }
+
+func TestNavAgent3DGroupStepWithVelocitiesKeepsReplanBudget(t *testing.T) {
+	nm := buildMultiLevelBridgeNavMesh()
+	const maxBudget = 2
+	group := pathfind3d.NewNavAgentGroup(pathfind3d.NavAgentGroupConfig{MaxReplansPerStep: maxBudget, ReplanInterval: 100 * time.Millisecond})
+	const numAgents = 10
+	for i := range numAgents {
+		a := group.Add(nm, math3d.Vec3{X: float32(1 + i), Y: 0, Z: 0}, pathfind3d.NavAgentConfig{MaxSpeed: 8, MaxAcceleration: 40, StoppingDistance: 0.4})
+		a.SetTarget(math3d.Vec3{X: 6, Y: 3, Z: 0})
+	}
+	const dt = time.Second / 60
+	velocities := make([]math3d.Vec3, numAgents)
+	for step := 1; step <= 5; step++ {
+		for i, a := range group.Agents() {
+			velocities[i] = a.DesiredVelocity()
+		}
+		group.StepWithVelocities(velocities, dt)
+		if got := group.LastStepReplans(); got != maxBudget {
+			t.Fatalf("step %d: LastStepReplans = %d, want %d: StepWithVelocities bypassed the group's replan budget", step, got, maxBudget)
+		}
+		if got := group.Steps(); got != uint64(step) {
+			t.Fatalf("Steps = %d after %d calls", got, step)
+		}
+	}
+}

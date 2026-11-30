@@ -270,4 +270,4 @@ The `game tex` command exposes the same deterministic operations. `-seamless-che
 
 ## Export package delivery and caps (#1735)
 
-`pkg/tooling/assets.Layout` produces a deterministic package report from measured asset groups and an export preset's `delivery` mapping. Unmentioned groups stay in `main`; named subpackages and `remote` groups are reported separately. `AssetCaps.Main` and `AssetCaps.Total` fail the layout with a report listing the exceeded byte limits, before a release is published. Files and package names are sorted for stable CI output.
+`pkg/tooling/assets.Layout` produces a deterministic package report from measured asset groups and an export preset's `delivery` mapping. Unmentioned groups stay in `main`; named subpackages and `remote` groups are reported separately. `AssetCaps.Main` and `AssetCaps.Total` fail the layout with a report listing the exceeded byte limits, before a release is published. Files are sorted by path within each package, and subpackages by name, for stable CI output. A subpackage named `main` is refused, since its groups would otherwise be merged into the main package.

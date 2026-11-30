@@ -167,6 +167,10 @@ hero.Apply("equip:weapon", sword)
 | `stats[].min`, `stats[].max` | number, optional | Bounds applied after modifiers |
 | `effects[].name` | string | Unique effect name |
 | `effects[].steps` | int, optional | Fixed steps the effect lasts, 0 or absent for no limit |
+| `effects[].kind` | `instant`, `timed` or `infinite`, optional | How the game applies the effect |
+| `effects[].period` | int, optional | Fixed steps between runs of the game's periodic hook |
+| `effects[].grantTags` | list of strings, optional | Gameplay tags the game grants while the effect is active |
+| `effects[].immuneTo` | list of strings, optional | Gameplay tags whose effects the game refuses while this one is active |
 | `effects[].modifiers[].stat` | string | A stat defined above |
 | `effects[].modifiers[].op` | `add`, `mul` or `override` | How it changes the stat |
 | `effects[].modifiers[].value` | number | The amount, factor or override value |
@@ -174,4 +178,4 @@ hero.Apply("equip:weapon", sword)
 
 ## Effect application metadata
 
-Stats effects accept `kind: instant|timed|infinite`, a non-negative fixed-step `period`, and optional `grantTags`/`immuneTo` metadata. Existing version 1 effects remain valid with the legacy `steps` behavior; gameplay systems can use the validated metadata to apply periodic and immunity rules deterministically.
+Stats effects accept `kind: instant|timed|infinite`, a non-negative fixed-step `period`, and optional `grantTags`/`immuneTo` metadata. A `timed` effect needs `steps` above 0, `instant` and `infinite` effects may not set `steps`, an `instant` effect may not set `period`, and each tag list holds non-empty names once. `Sheet` does not read these fields: `Apply` still adds the modifiers for `steps`, and a gameplay system uses the validated metadata to apply periodic and immunity rules deterministically. Effects without `kind` load as before.

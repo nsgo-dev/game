@@ -1212,24 +1212,9 @@ func (g *NavAgentGroup) Remove(a *NavAgent) bool {
 // Agents returns the group's agents in deterministic registration order.
 func (g *NavAgentGroup) Agents() []*NavAgent { return g.agents }
 
-// StepWithVelocities advances every agent with an externally selected velocity
-// in stable group order. A crowd solver can compute avoidance velocities from
-// DesiredVelocity before this call while retaining the group's replan budget.
-// Missing entries use each agent's DesiredVelocity.
+// StepWithVelocities advances the group by dt like Step, with the same replan budget and stagger, but steers agent i toward velocities[i] instead of its DesiredVelocity, as StepWithVelocity does for a standalone agent. A crowd solver computes the velocities from each agent's DesiredVelocity in Agents order before the call. Agents past the end of velocities steer toward their DesiredVelocity, and non-finite velocities are treated as zero.
 func (g *NavAgentGroup) StepWithVelocities(velocities []math3d.Vec3, dt time.Duration) {
-	if g == nil || dt <= 0 {
-		return
-	}
-	for i, a := range g.agents {
-		if a == nil {
-			continue
-		}
-		v := a.DesiredVelocity()
-		if i < len(velocities) {
-			v = velocities[i]
-		}
-		a.StepWithVelocity(v, dt)
-	}
+	g.step(dt, velocities)
 }
 
 // Len returns the number of agents in the group.
@@ -1247,6 +1232,11 @@ func (g *NavAgentGroup) TotalReplans() int { return g.totalReplans }
 // Step advances every 3D agent in the group by dt while strictly bounding full A* replans to
 // MaxReplansPerStep in deterministic round-robin order.
 func (g *NavAgentGroup) Step(dt time.Duration) {
+	g.step(dt, nil)
+}
+
+// step runs one group step, steering agent i toward velocities[i] when it is given and toward its DesiredVelocity otherwise.
+func (g *NavAgentGroup) step(dt time.Duration, velocities []math3d.Vec3) {
 	if g == nil || dt <= 0 {
 		return
 	}
@@ -1286,7 +1276,16 @@ func (g *NavAgentGroup) Step(dt time.Duration) {
 	}
 	g.cursor = nextCursor
 
-	for _, a := range g.agents {
-		a.stepMovement(dt)
+	for i, a := range g.agents {
+		if i >= len(velocities) {
+			a.stepMovement(dt)
+			continue
+		}
+		v := velocities[i]
+		vel := [2]float64{float64(v.X), float64(v.Z)}
+		if !isFinite32(v.X) || !isFinite32(v.Z) {
+			vel = [2]float64{}
+		}
+		a.stepMovementWith(dt, &vel)
 	}
 }
