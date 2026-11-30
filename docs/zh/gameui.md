@@ -327,6 +327,8 @@ reconnectPanel := doc.ControllerReconnectPanel(gameui.ScreenReconnectOptions{
 
 `ScreenCheckOptions.TextScale` 表示游戏支持的最大缩放比例。`CheckScreen` 会在该比例和主题自身的比例下各布局一次，只在较大比例下出现的 `text_overflow` 会在消息里注明比例（`at text scale 200%`）。
 
+当游戏在输入提示没有图标时使用可读的绑定文本，请传入 `ScreenCheckOptions.PromptFallback`，为每个动作返回绑定前缀，例如 `"[Space] "`。检查器会在测量没有图标的提示时计入此前缀；如果该动作在运行时总能解析出图标，则返回空字符串。
+
 设置菜单把玩家的 `TextScale` 设置应用到自身主题字体上，使用经过校验的完整 `save.MinCaptionScale`–`save.MaxCaptionScale` 范围（`0.5`–`3.0`），包含 200% 和 300% 两档。其他根节点仍需把 `Root.TextScale` 或 `Theme.TextScale` 接到同一个设置，并让 `ScreenCheckOptions.TextScale` 与这些根节点支持的最大比例保持一致。
 
 ## 自定义控件

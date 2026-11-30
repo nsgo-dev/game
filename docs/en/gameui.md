@@ -327,6 +327,8 @@ See [File Formats](formats.md#game-ui-screen) for a complete screen file. In a m
 
 `ScreenCheckOptions.TextScale` names the largest scale the game supports. `CheckScreen` then lays the screen out at that scale as well as the theme's own and reports a `text_overflow` that appears only at the larger one with the scale in its message (`at text scale 200%`).
 
+When a game uses readable fallback text for prompt bindings, pass `ScreenCheckOptions.PromptFallback` with the binding prefix for each action, such as `"[Space] "`. The checker includes that prefix when measuring a prompt without an icon. Return an empty string when the runtime always resolves an icon for that action.
+
 The settings menu applies the player's `TextScale` setting to its own theme font across the complete validated `save.MinCaptionScale`–`save.MaxCaptionScale` range (`0.5`–`3.0`), including the 200% and 300% choices. Other roots still need their `Root.TextScale` or `Theme.TextScale` wired to the same setting, and `ScreenCheckOptions.TextScale` should match the largest scale those roots support.
 
 ## Custom widgets
