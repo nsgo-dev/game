@@ -1,19 +1,27 @@
-# Agent Note: strict benchmark baseline checks
+# Agent Note: Strict benchmark baseline checks
 
 Status: implemented
 
 ## Problem
 
-Benchmark evaluation listed unbaselined measurements as informational output. A newly added benchmark could therefore bypass the quality gate until someone manually edited the baseline.
+The benchmark gate evaluated only names already listed in `benchmarks/baseline.yaml` and listed other measured benchmarks as informational output. A newly added benchmark could run in CI without any regression budget until someone added it to the baseline by hand (#1662).
 
 ## Decision
 
-Add `EvaluateStrict` and the `game bench -strict` flag. Strict evaluation promotes every measured name absent from the baseline into a failed result while preserving the existing permissive mode. The baseline YAML contract remains unchanged for compatibility.
+`bench.EvaluateStrict` marks every measured benchmark absent from the baseline as a failure and lists it in `Results` as unbaselined, while `Evaluate` keeps the permissive behavior for callers that intentionally allow unbaselined measurements. `game bench -strict` selects the strict evaluator and reports missing names as `[FAIL]` entries. The baseline YAML format is unchanged.
 
-## Consequences
-
-CI and local users can opt into requiring a baseline entry for every measured benchmark. Existing jobs stay permissive until their baseline covers the broader benchmark set.
+Two branches implemented this for #1662 and both merged; their notes, changelog fragments and tests are folded into this one record.
 
 ## Alternatives considered
 
-Changing default evaluation to strict would make current partial baselines fail immediately. The opt-in flag allows the baseline expansion to be staged safely.
+### Append new benchmarks to the baseline during a check
+
+A regression could become accepted without review.
+
+### Make strict evaluation the default
+
+Current partial baselines would fail immediately, and existing projects rely on exploratory benchmarks that are intentionally outside the tracked baseline. The opt-in flag lets the baseline expansion be staged.
+
+## Consequences
+
+CI can require new benchmarks to add an explicit baseline entry in the same change. Exploratory runs keep the warning-only behavior unless `-strict` is passed, and the repository's quality workflow stays permissive until its baseline covers the broader benchmark set.

@@ -66,7 +66,7 @@ func TestEvaluateStrictFailsUnbaselinedBenchmark(t *testing.T) {
 		t.Fatal("non-strict report unexpectedly failed")
 	}
 	report := bench.EvaluateStrict(b, measured)
-	if report.Passed() || report.Failed() != 1 || !strings.Contains(report.String(), "[FAIL] BenchmarkNew") {
+	if report.Passed() || report.Failed() != 1 || len(report.Results) != 2 || !strings.Contains(report.String(), "[FAIL] BenchmarkNew") {
 		t.Fatalf("strict report=%+v\n%s", report, report.String())
 	}
 }
@@ -451,18 +451,6 @@ func TestEvaluateFailsOnMissingBenchmarkAndEmptyBaseline(t *testing.T) {
 	}
 	if empty := bench.Evaluate(bench.NewBaseline(), map[string]bench.Metrics{"BenchmarkA": {NsPerOp: 1}}); empty.Passed() {
 		t.Fatalf("an empty baseline passed:\n%s", empty)
-	}
-}
-
-func TestEvaluateStrictFailsOnUnbaselinedBenchmark(t *testing.T) {
-	b := bench.NewBaseline()
-	b.Update(map[string]bench.Metrics{"BenchmarkKnown": {NsPerOp: 1}})
-	rep := bench.EvaluateStrict(b, map[string]bench.Metrics{
-		"BenchmarkKnown": {NsPerOp: 1},
-		"BenchmarkNew":   {NsPerOp: 1},
-	})
-	if rep.Passed() || rep.Failed() != 1 || len(rep.Results) != 2 {
-		t.Fatalf("strict report = %+v", rep)
 	}
 }
 
