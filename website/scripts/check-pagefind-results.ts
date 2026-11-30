@@ -6,6 +6,7 @@ import path from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { copies } from '../src/copy.ts'
 import { type Lang, LANGS, htmlLang } from '../src/locales.ts'
+import { pagefindRanking, pagefindSearchTerm } from '../src/pagefindSearchTerm.ts'
 
 interface SearchHit {
   url: string
@@ -16,13 +17,15 @@ interface SearchHit {
 interface Pagefind {
   search(term: string, options?: { filters: Record<string, string> }): Promise<{ results: { data(): Promise<SearchHit> }[] }>
   filters(): Promise<Record<string, Record<string, number>>>
-  options(options: { baseUrl: string }): Promise<void>
+  options(options: { baseUrl: string; ranking: typeof pagefindRanking }): Promise<void>
   destroy(): Promise<void>
 }
 
 const dist = path.resolve(import.meta.dirname, '../dist/client')
 const apiFile = path.join(dist, 'api.json')
-const apiPackages = existsSync(apiFile) ? (JSON.parse(await readFile(apiFile, 'utf8')) as { packages: unknown[] }).packages.length : 0
+const hasAPI = existsSync(apiFile)
+const apiPackages = hasAPI ? (JSON.parse(await readFile(apiFile, 'utf8')) as { packages: unknown[] }).packages.length : 0
+assert(!hasAPI || apiPackages > 0, 'api.json should list at least one package')
 let language: Lang = 'en'
 
 // Match the browser's language detection and load bundle assets from the built site.
@@ -44,17 +47,28 @@ async function search(query: string, limit: number, options?: { filters: Record<
 for (const lang of LANGS) {
   language = lang
   const prefix = lang === 'en' ? '' : `/${lang}`
-  await pagefind.options({ baseUrl: '/' })
+  await pagefind.options({ baseUrl: '/', ranking: pagefindRanking })
   try {
     if (apiPackages > 0) {
       const [method] = await search('EffectiveTimeScale', 1)
       assert.equal(method?.sub_results[0]?.url, `${prefix}/docs/api/game/#Loop.EffectiveTimeScale`, `${lang}: first method hit should link to its declaration`)
 
+      const [qualifiedMethod] = await search(pagefindSearchTerm('Loop.EffectiveTimeScale'), 1)
+      assert.equal(qualifiedMethod?.sub_results[0]?.url, `${prefix}/docs/api/game/#Loop.EffectiveTimeScale`, `${lang}: qualified methods should link to their declarations`)
+
       const apiLabel = copies[lang].api.title
       const filters = await pagefind.filters()
       assert.equal(filters.kind?.[apiLabel], apiPackages + 1, `${lang}: API filter should include every package and the reference overview`)
 
+      const fieldQuery = pagefindSearchTerm('Loop.Update')
+      const fieldAnchor = `${prefix}/docs/api/game/#Loop.Update`
+      const [field] = await search(fieldQuery, 1, { filters: { kind: apiLabel } })
+      assert.equal(field?.sub_results[0]?.url, fieldAnchor, `${lang}: the first API field hit should link to its declaration`)
+
       if (lang === 'en' || lang === 'zh') {
+        const fieldHits = await search(fieldQuery, 5)
+        assert(fieldHits.some((hit) => hit.sub_results[0]?.url === fieldAnchor), `${lang}: the field anchor should appear on the first page of results`)
+
         const filtered = await search('datatable', 5, { filters: { kind: apiLabel } })
         assert(filtered.length > 0, `${lang}: datatable should have API results`)
         assert(filtered.every((hit) => hit.meta.kind === 'api' && hit.url.startsWith(`${prefix}/docs/api/`)), `${lang}: API filter returned a non-reference page`)

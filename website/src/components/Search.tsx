@@ -1,6 +1,7 @@
 import { useEffect, useRef } from 'react'
 import { copies } from '../copy'
 import { useLang } from '../i18n'
+import { pagefindRanking, pagefindSearchTerm } from '../pagefindSearchTerm'
 
 // Pagefind's search over the docs: the build indexes every docs page after the prerender (package.json's build), one index per language, and the header's button opens its interface in a dialog, loading it only then.
 
@@ -61,7 +62,15 @@ export function Search() {
     loadPagefind()
       .then(() => {
         if (!window.PagefindUI || !box.current || ui.current) return
-        ui.current = new window.PagefindUI({ element: box.current, showSubResults: true, showImages: false, resetStyles: false, autofocus: true })
+        ui.current = new window.PagefindUI({
+          element: box.current,
+          showSubResults: true,
+          showImages: false,
+          resetStyles: false,
+          autofocus: true,
+          processTerm: pagefindSearchTerm,
+          ranking: pagefindRanking,
+        })
       })
       // A dev server has no index until a build writes one; the dialog stays empty.
       .catch(() => {})

@@ -6,7 +6,7 @@ This page summarizes the core packages and how their parts behave, from package 
 
 The [API reference](https://game.nsgo.dev/docs/api/) has a page for each package of `github.com/nsgo-dev/game`, rendered from the doc comments in its source at every build of the site, as `go doc` shows them: the package's doc, an index, then its constants, variables, functions and types, each type with its values, constructors and methods. Every exported identifier has an anchor named as pkg.go.dev names it, `Name` for a constant, variable, function or type and `Type.Name` for a method, a struct field or an interface method, so `https://game.nsgo.dev/docs/api/game/#Loop.Update` is `Loop.Update`. A declaration that only some targets build lists them.
 
-Search the site for a declaration such as `NewStore` and select the matching symbol below the package result to jump to its definition. Select **API reference** in the search filters to limit results to the reference.
+Search the site for a declaration such as `NewStore` or a qualified field such as `Loop.Update`. Select the matching symbol below the package result to jump to its definition. Select **API reference** in the search filters to limit results to the reference.
 
 Agents read the same reference as JSON at [`/api.json`](https://game.nsgo.dev/api.json): every package with its synopsis and doc, and every declaration with its anchor, its gofmt-formatted source, its doc comment, its file and line below the repository root, and the targets that build it when not all of them do. Its `version` field is 1 and changes when a field is removed or changes meaning. To write it from a checkout, run at the repository root:
 
