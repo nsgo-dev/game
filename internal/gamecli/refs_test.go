@@ -73,7 +73,7 @@ func TestIndexMvAndCheck(t *testing.T) {
 	if code := run([]string{"check", dir}, a); code != 1 {
 		t.Fatalf("check exit %d, want 1 (stderr: %s)", code, stderr)
 	}
-	want := filepath.Join(dir, "scenes", "cave.scene.yaml") + `:7: material "materials/rock.material.yaml": not found; it moved to "materials/granite.material.yaml"; run game index to update the reference` + "\ngame check: 1 problem\n"
+	want := filepath.Join(dir, "scenes", "cave.scene.yaml") + `:7: material "materials/rock.material.yaml": not found; it moved to "materials/granite.material.yaml"; run game index to update the reference` + "\n" + skippedTablesNote + "\ngame check: 1 problem\n"
 	if stderr.String() != want {
 		t.Fatalf("check stderr = %q, want %q", stderr, want)
 	}
