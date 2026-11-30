@@ -64,12 +64,3 @@ metrics:
       summary: 16.7 ms at 60 Hz
       source: game.yaml
       max: 16.7
-baselines:
-  idle:
-    outcome: lose
-    within: 3m0s
-  reference:
-    winRate: 0
-  degraded:
-    reactionScale: 2
-    maxWinRate: 1

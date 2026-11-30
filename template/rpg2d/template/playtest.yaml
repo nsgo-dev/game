@@ -70,12 +70,3 @@ metrics:
       key: tile_visit
       aggregate: sum
       heatMap: true
-baselines:
-  idle:
-    outcome: stall
-    within: 6m0s
-  reference:
-    winRate: 0
-  degraded:
-    reactionScale: 2
-    maxWinRate: 1
