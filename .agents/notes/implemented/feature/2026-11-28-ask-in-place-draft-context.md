@@ -10,7 +10,7 @@ Once introduced, the context line used the IDs recorded when the composer opened
 
 ## Decision
 
-The composer stores a non-empty draft with its target IDs and scene path when closed. Reopening the same target restores it, while another target starts empty. Submission clears the stored draft.
+The composer stores a non-empty draft with its target IDs and scene path when closed. Reopening the same target restores it and announces that restoration together with the target label. Another target starts empty. Submission clears the stored draft. The Clear draft button appears when the open draft has text, clears that target's draft, and returns focus to the input. Clearing a different target preserves the saved draft.
 
 `prepareAskInPlaceContext` resolves the existing targets, scene metadata and `ViewportImages` policy for both the preview and submission. The card updates the context text and accessible dialog description from the same reactive value while the input stays mounted. Submission captures the scene YAML and permitted viewport PNG once when the request is sent.
 
@@ -29,3 +29,5 @@ The preview re-resolves target IDs on editor updates and omits targets removed b
 ## Verification
 
 `TestAskInPlaceContextTracksTargetsAndViewportPrivacy` exercises the mounted composer, its accessible description, focus and draft retention, and the submitted context after a target is deleted and viewport sharing is disabled.
+
+`TestAskInPlaceClearButtonAndRestoredDraftAnnouncement` verifies the Escape and reopen path, the announcement batch, keyboard traversal and activation of Clear draft, and focus after activation. `TestAskInPlaceMacOSScreenshots` checks the outgoing context and clear control in English and Simplified Chinese and captures both on the native target.

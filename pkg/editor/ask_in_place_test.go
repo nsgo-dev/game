@@ -264,12 +264,17 @@ func TestAskInPlaceDraftRestoresOnlyForSameTargetAndPrivacyContext(t *testing.T)
 	if got := ed.AskInPlaceSnapshot().Draft; got != "" {
 		t.Fatalf("different target restored draft = %q", got)
 	}
+	ed.SetAskInPlaceDraft("discard only this target's draft")
+	ed.ClearAskInPlaceDraft()
 	ed.CloseAskInPlace()
 
 	// Emptying the restored draft and closing discards it.
 	ed.SelectObjects([]string{"slime_01"})
 	if err := ed.OpenAskInPlace(); err != nil {
 		t.Fatal(err)
+	}
+	if got := ed.AskInPlaceSnapshot().Draft; got != "keep this multi-line instruction\nwith details" {
+		t.Fatalf("clearing the other target discarded saved draft: %q", got)
 	}
 	ed.SetAskInPlaceDraft("")
 	ed.CloseAskInPlace()
@@ -310,6 +315,61 @@ func TestAskInPlaceDraftRestoresOnlyForSameTargetAndPrivacyContext(t *testing.T)
 	}
 	if _, err := ed.SubmitAskInPlace(); err == nil {
 		t.Fatal("empty draft submitted")
+	}
+}
+
+func TestAskInPlaceClearButtonAndRestoredDraftAnnouncement(t *testing.T) {
+	ed := newAskInPlaceProjectEditor(t)
+	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
+		return editor.EditorView(cx, ed)
+	}, nsgotest.Size(1440, 900), nsgotest.Environment(core.Environment{OS: core.OSMacOS, Idiom: core.IdiomDesktop, Locale: "en-US"}))
+
+	app.Post(func() { ed.SelectObjects([]string{"slime_01"}) })
+	app.Settle()
+	app.Key("meta+l")
+	if app.Exists("id:ask-in-place-clear") {
+		t.Fatal("clear button shown for an empty draft")
+	}
+	app.Type("id:ask-in-place-input", "make this slime jump")
+	app.Key("escape")
+	if ed.AskInPlaceOpen() {
+		t.Fatal("Escape did not close the composer")
+	}
+	announcedBefore := len(app.Announced)
+	app.Key("meta+l")
+	if got := app.Find("id:ask-in-place-input").Text; got != "make this slime jump" {
+		t.Fatalf("restored input = %q", got)
+	}
+	const restored = "Draft restored. 1 selected: slime_01"
+	if got := app.Announced[announcedBefore:]; !slices.Contains(got, restored) {
+		t.Errorf("announcements = %q, want %q", got, restored)
+	}
+
+	clear := app.Find("id:ask-in-place-clear")
+	if clear.Props.Role != core.RoleButton || clear.Props.Label != "Clear draft" {
+		t.Fatalf("clear button role = %v, label = %q", clear.Props.Role, clear.Props.Label)
+	}
+	for i := 0; i < 5 && !app.Find("id:ask-in-place-clear").Focused; i++ {
+		app.Key("tab")
+	}
+	if !app.Find("id:ask-in-place-clear").Focused {
+		t.Fatal("Tab trap did not reach the clear button")
+	}
+	app.Key("enter")
+	if input := app.Find("id:ask-in-place-input"); input.Text != "" || !input.Focused {
+		t.Fatalf("after clearing, input text = %q, focused = %v", input.Text, input.Focused)
+	}
+	if app.Exists("id:ask-in-place-clear") || len(ed.AgentTurns()) != 0 {
+		t.Fatal("clear button stayed visible or sent a turn")
+	}
+	app.Key("escape")
+	announcedBefore = len(app.Announced)
+	app.Key("meta+l")
+	if got := app.Find("id:ask-in-place-input").Text; got != "" {
+		t.Fatalf("cleared draft came back as %q", got)
+	}
+	if got := app.Announced[announcedBefore:]; slices.Contains(got, restored) {
+		t.Fatalf("cleared draft was announced as restored: %q", got)
 	}
 }
 

@@ -23,16 +23,25 @@ func AskInPlaceComposerView(cx *core.Scope, ed *Editor, rev *core.Signal[uint64]
 		Then: func(cx *core.Scope) core.Node {
 			var inputRef core.Ref
 			var closeRef core.Ref
+			var clearRef core.Ref
 			var sendRef core.Ref
 			var cardRef core.Ref
 			var sugRefs [2]core.Ref
 			inputFocused := core.NewSignal(cx, false)
+			hasDraft := core.NewMemo(cx, func() bool {
+				_ = rev.Get()
+				return ed.askInPlace.draft != ""
+			})
+			clearDraft := func() {
+				ed.ClearAskInPlaceDraft()
+				inputRef.Focus()
+			}
 
 			stepFocus := func(delta int) {
 				if ed.askInPlaceKeyBlocked() {
 					return
 				}
-				stops := make([]*core.Ref, 0, 5)
+				stops := make([]*core.Ref, 0, 6)
 				if refMounted(&inputRef) {
 					stops = append(stops, &inputRef)
 				}
@@ -44,6 +53,9 @@ func AskInPlaceComposerView(cx *core.Scope, ed *Editor, rev *core.Signal[uint64]
 				}
 				if refMounted(&sendRef) {
 					stops = append(stops, &sendRef)
+				}
+				if refMounted(&clearRef) {
+					stops = append(stops, &clearRef)
 				}
 				if refMounted(&closeRef) {
 					stops = append(stops, &closeRef)
@@ -98,7 +110,14 @@ func AskInPlaceComposerView(cx *core.Scope, ed *Editor, rev *core.Signal[uint64]
 				ed.InsertAskInPlaceNewline()
 			})
 			cx.OnKeyWith("enter", core.KeyOptions{When: core.KeyAlways}, func() {
-				if ed.askInPlaceKeyBlocked() || !ed.AskInPlaceOpen() || !inputFocused.Get() {
+				if ed.askInPlaceKeyBlocked() || !ed.AskInPlaceOpen() {
+					return
+				}
+				if clearRef.HoldsFocus() {
+					clearDraft()
+					return
+				}
+				if !inputFocused.Get() {
 					return
 				}
 				if _, err := ed.SubmitAskInPlace(); err != nil {
@@ -303,6 +322,32 @@ func AskInPlaceComposerView(cx *core.Scope, ed *Editor, rev *core.Signal[uint64]
 								MinWidth:   core.Pt(0),
 							},
 							Children: chipChildren,
+						},
+						core.Show{
+							When: hasDraft.Get,
+							Then: func(*core.Scope) core.Node {
+								label := ed.T("askInPlace.clearDraft")
+								return core.View{
+									TestID:    "ask-in-place-clear",
+									Ref:       &clearRef,
+									Role:      core.RoleButton,
+									Label:     label,
+									Focusable: func() bool { return true },
+									OnPress:   func(core.PressEvent) { clearDraft() },
+									Style: core.Style{
+										Height:         core.Pt(28),
+										Padding:        core.Symmetric(0, 8),
+										CornerRadius:   6,
+										AlignItems:     core.AlignCenter,
+										JustifyContent: core.JustifyCenter,
+										FlexShrink:     0,
+										FocusVisible:   p.FocusRing(2),
+									},
+									Children: []core.Node{
+										core.Text{Content: label, MaxLines: 1, Style: core.Style{FontSize: 11.5, Color: p.TextMuted}},
+									},
+								}
+							},
 						},
 						core.View{
 							TestID:    "ask-in-place-close",

@@ -162,7 +162,7 @@ func (e *Editor) openAskInPlaceForTargets(ids []string) error {
 		cleanIDs = append(cleanIDs, obj.ID)
 		names = append(names, contextObjectDisplayName(obj))
 	}
-	restore := e.askInPlace.savedDraft != "" && slices.Equal(e.askInPlace.savedTargetIDs, cleanIDs) && e.askInPlace.savedScenePath == e.effectiveScenePath()
+	restore := e.matchesSavedAskInPlaceDraft(cleanIDs)
 	e.askInPlace.open = true
 	e.askInPlace.seq++
 	e.askInPlace.draft = ""
@@ -177,8 +177,11 @@ func (e *Editor) openAskInPlaceForTargets(ids []string) error {
 	e.askInPlace.measuredH = 0
 
 	if e.scope != nil {
-		snap := e.AskInPlaceSnapshot()
-		e.scope.Announce(snap.ChipAnnouncement)
+		announcement := e.AskInPlaceSnapshot().ChipAnnouncement
+		if restore {
+			announcement = e.T("askInPlace.announceRestoredDraft", l10n.Param("target", announcement))
+		}
+		e.scope.Announce(announcement)
 	}
 	e.notify()
 	return nil
@@ -194,7 +197,7 @@ func (e *Editor) CloseAskInPlace() {
 		e.askInPlace.savedDraft = e.askInPlace.draft
 		e.askInPlace.savedTargetIDs = slices.Clone(e.askInPlace.targetIDs)
 		e.askInPlace.savedScenePath = e.effectiveScenePath()
-	} else if slices.Equal(e.askInPlace.savedTargetIDs, e.askInPlace.targetIDs) && e.askInPlace.savedScenePath == e.effectiveScenePath() {
+	} else if e.matchesSavedAskInPlaceDraft(e.askInPlace.targetIDs) {
 		// The person emptied the restored draft for this target: do not bring the deleted text back on the next open.
 		e.askInPlace.savedDraft = ""
 		e.askInPlace.savedTargetIDs = nil
@@ -211,15 +214,23 @@ func (e *Editor) CloseAskInPlace() {
 	}
 }
 
-// ClearAskInPlaceDraft explicitly discards the draft saved by closing the composer.
+func (e *Editor) matchesSavedAskInPlaceDraft(ids []string) bool {
+	return e.askInPlace.savedDraft != "" && slices.Equal(e.askInPlace.savedTargetIDs, ids) && e.askInPlace.savedScenePath == e.effectiveScenePath()
+}
+
+// ClearAskInPlaceDraft discards the current target's draft, or the saved draft
+// when the composer is closed.
 func (e *Editor) ClearAskInPlaceDraft() {
 	if e == nil {
 		return
 	}
 	e.askInPlace.draft = ""
-	e.askInPlace.savedDraft = ""
-	e.askInPlace.savedTargetIDs = nil
-	e.askInPlace.savedScenePath = ""
+	e.askInPlace.selectedSuggestion = -1
+	if !e.askInPlace.open || e.matchesSavedAskInPlaceDraft(e.askInPlace.targetIDs) {
+		e.askInPlace.savedDraft = ""
+		e.askInPlace.savedTargetIDs = nil
+		e.askInPlace.savedScenePath = ""
+	}
 	e.notify()
 }
 

@@ -374,8 +374,10 @@ strings:
   anim.title: Animation
   anim.valueSection: VALUE
   app.defaultName: NSGo Scene Editor
+  askInPlace.announceRestoredDraft: Draft restored. {target}
   askInPlace.announceScene: Asking about open scene {scene}
   askInPlace.announceSelection: '{count} selected: {names}'
+  askInPlace.clearDraft: Clear draft
   askInPlace.close: Close ask composer
   askInPlace.contextWithViewport: 'Sends: {count} object(s) · {scene} · viewport image'
   askInPlace.contextWithoutViewport: 'Sends: {count} object(s) · {scene}'

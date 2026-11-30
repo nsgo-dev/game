@@ -374,8 +374,10 @@ strings:
   anim.title: 动画
   anim.valueSection: 数值
   app.defaultName: NSGo 场景编辑器
+  askInPlace.announceRestoredDraft: 已恢复草稿。{target}
   askInPlace.announceScene: 正在询问打开的场景 {scene}
   askInPlace.announceSelection: 已选中 {count} 项：{names}
+  askInPlace.clearDraft: 清除草稿
   askInPlace.close: 关闭提问框
   askInPlace.contextWithViewport: 将发送：{count} 个对象 · {scene} · 视口图像
   askInPlace.contextWithoutViewport: 将发送：{count} 个对象 · {scene}

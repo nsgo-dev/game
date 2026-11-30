@@ -15,7 +15,7 @@ import (
 )
 
 // TestAskInPlaceMacOSScreenshots renders the anchored ⌘L in-place composer with two selected
-// slimes (slime_01, slime_02), contextual suggestions, and the Agent panel thread on macOS
+// slimes (slime_01, slime_02), outgoing context in English and Simplified Chinese, and the Agent panel thread on macOS
 // for visual verification beside design/editor/AskInPlace.dc.html and Spec.dc.html.
 func TestAskInPlaceMacOSScreenshots(t *testing.T) {
 	dir := t.TempDir()
@@ -123,6 +123,12 @@ layers:
 		t.Fatal("mod+l did not open in-place composer")
 	}
 	app.Type("id:ask-in-place-input", "make these two hop instead of walk, and a bit faster")
+	if got := app.Find("id:ask-in-place-context").Text; got != "Sends: 2 object(s) · level_01.scene.yaml · viewport image" {
+		t.Fatalf("English context = %q", got)
+	}
+	if got := app.Find("id:ask-in-place-clear").Props.Label; got != "Clear draft" {
+		t.Fatalf("English clear label = %q", got)
+	}
 	app.Screenshot("ask-in-place-dark")
 
 	// 2. Send request -> Agent panel shows the turn with selection, scene, viewport image, and skip-plan badge.
@@ -140,4 +146,25 @@ layers:
 	})
 	app.Settle()
 	app.Screenshot("ask-in-place-light")
+
+	var setupErr error
+	app.Post(func() {
+		ed.CloseAskInPlace()
+		if setupErr = ed.SetLanguage(editor.LanguageChinese); setupErr != nil {
+			return
+		}
+		setupErr = ed.OpenAskInPlace()
+		ed.SetAskInPlaceDraft("让这两个史莱姆跳着移动，并稍微加快速度")
+	})
+	app.Settle()
+	if setupErr != nil {
+		t.Fatal(setupErr)
+	}
+	if got := app.Find("id:ask-in-place-context").Text; got != "将发送：2 个对象 · level_01.scene.yaml · 视口图像" {
+		t.Fatalf("Chinese context = %q", got)
+	}
+	if got := app.Find("id:ask-in-place-clear").Props.Label; got != "清除草稿" {
+		t.Fatalf("Chinese clear label = %q", got)
+	}
+	app.Screenshot("ask-in-place-zh")
 }
