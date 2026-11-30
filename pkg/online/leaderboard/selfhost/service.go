@@ -54,7 +54,7 @@ var (
 	ErrNotHidden = errors.New("selfhost: account is not hidden on the board")
 	// ErrInvalidHide means a hiding's reason is too long or holds a control character, or its end is not in the future.
 	ErrInvalidHide = errors.New("selfhost: invalid hiding")
-	// ErrResetTooSoon means a board's current period began less than a second before a manual reset, so the reset would begin no new period.
+	// ErrResetTooSoon means a board's current period, or its last manual reset, began less than a second before a manual reset (or after it, when the clock stepped back), so the reset would begin no new period.
 	ErrResetTooSoon = errors.New("selfhost: the current period began less than a second ago")
 )
 
@@ -112,6 +112,15 @@ type Entry struct {
 
 func (e entry) public(rank int) Entry {
 	return Entry{Rank: rank, Account: e.account, Score: e.score, Subscore: e.subscore, Metadata: json.RawMessage(e.metadata), Achieved: time.Unix(0, e.achieved).UTC()}
+}
+
+// record returns e as the Store record of the account in a board's period.
+func (e entry) record(board, period string) Record {
+	r := Record{Board: board, Period: period, Account: e.account, Score: e.score, Subscore: e.subscore, Achieved: time.Unix(0, e.achieved).UTC()}
+	if e.metadata != "" {
+		r.Metadata = json.RawMessage(e.metadata)
+	}
+	return r
 }
 
 // Page is the result of a query: some entries of one period of a board.

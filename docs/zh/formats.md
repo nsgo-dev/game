@@ -3416,7 +3416,7 @@ runs:
 
 | 文件 | 版本 | 读写函数 | 字段 |
 | --- | --- | --- | --- |
-| `leaderboardd -data` 目录中的 `<目录>/admin.yaml` | `version: 1` | `selfhost.ParseAdminState`、`selfhost.AdminState.Marshal`、`selfhost.FileStore` | [leaderboard/selfhost](leaderboard-selfhost.md#运维路由) |
+| `leaderboardd -data` 目录中的 `<目录>/_admin.yaml` | `version: 1` | `selfhost.ParseAdminState`、`selfhost.AdminState.Marshal`、`selfhost.FileStore` | [leaderboard/selfhost](leaderboard-selfhost.md#运维路由) |
 
 ```yaml
 version: 1

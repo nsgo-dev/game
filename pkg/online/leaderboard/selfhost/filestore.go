@@ -30,7 +30,7 @@ const compactMin = 1024
 //
 //	{"account":"3f9a...","score":4200,"achieved":"2026-11-24T09:15:02.5Z"}
 //
-// Save appends a line and Drop deletes a period's file; DeleteAccount rewrites a period's file without the account's lines. Load replays the files; it cuts off a last line a crash left unfinished, and rewrites a file whose lines are mostly superseded scores with one line per account. The hidden accounts and manual resets are in <dir>/admin.yaml (AdminState), rewritten whole on every change. A rewrite goes through a temporary file and a rename. It is safe for concurrent use.
+// Save appends a line and Drop deletes a period's file; DeleteAccount rewrites a period's file without the account's lines. Load replays the files; it cuts off a last line a crash left unfinished, and rewrites a file whose lines are mostly superseded scores with one line per account. The hidden accounts and manual resets are in <dir>/_admin.yaml (AdminState), rewritten whole on every change. A rewrite goes through a temporary file and a rename. It is safe for concurrent use.
 type FileStore struct {
 	dir  string
 	sync bool
@@ -389,9 +389,9 @@ func (f *FileStore) deleteFrom(board, period, account string) error {
 }
 
 // adminFile is the name of the operator state file in a FileStore's directory.
-const adminFile = "admin.yaml"
+const adminFile = "_admin.yaml"
 
-// LoadAdmin reads admin.yaml in the store's directory; a store without one has no hidden accounts or manual resets.
+// LoadAdmin reads _admin.yaml in the store's directory; a store without one has no hidden accounts or manual resets.
 func (f *FileStore) LoadAdmin(ctx context.Context) (AdminState, error) {
 	if err := ctx.Err(); err != nil {
 		return AdminState{}, err
@@ -401,7 +401,7 @@ func (f *FileStore) LoadAdmin(ctx context.Context) (AdminState, error) {
 	return f.readAdmin()
 }
 
-// readAdmin reads admin.yaml. f.mu must be held.
+// readAdmin reads _admin.yaml. f.mu must be held.
 func (f *FileStore) readAdmin() (AdminState, error) {
 	path := filepath.Join(f.dir, adminFile)
 	data, err := os.ReadFile(path)
@@ -418,7 +418,7 @@ func (f *FileStore) readAdmin() (AdminState, error) {
 	return st, nil
 }
 
-// updateAdmin reads admin.yaml, applies change and writes the result through a temporary file and a rename.
+// updateAdmin reads _admin.yaml, applies change and writes the result through a temporary file and a rename.
 func (f *FileStore) updateAdmin(ctx context.Context, change func(*AdminState)) error {
 	if err := ctx.Err(); err != nil {
 		return err
@@ -437,7 +437,7 @@ func (f *FileStore) updateAdmin(ctx context.Context, change func(*AdminState)) e
 	return f.replaceFile(filepath.Join(f.dir, adminFile), data)
 }
 
-// SaveHidden writes h to admin.yaml, replacing an earlier hiding of the same board and account.
+// SaveHidden writes h to _admin.yaml, replacing an earlier hiding of the same board and account.
 func (f *FileStore) SaveHidden(ctx context.Context, h Hidden) error {
 	return f.updateAdmin(ctx, func(st *AdminState) {
 		st.Hidden = slices.DeleteFunc(st.Hidden, func(o Hidden) bool { return o.Board == h.Board && o.Account == h.Account })
@@ -445,14 +445,14 @@ func (f *FileStore) SaveHidden(ctx context.Context, h Hidden) error {
 	})
 }
 
-// DeleteHidden removes the hiding of the account on the board from admin.yaml.
+// DeleteHidden removes the hiding of the account on the board from _admin.yaml.
 func (f *FileStore) DeleteHidden(ctx context.Context, board, account string) error {
 	return f.updateAdmin(ctx, func(st *AdminState) {
 		st.Hidden = slices.DeleteFunc(st.Hidden, func(o Hidden) bool { return o.Board == board && o.Account == account })
 	})
 }
 
-// SaveReset adds a manual reset to admin.yaml.
+// SaveReset adds a manual reset to _admin.yaml.
 func (f *FileStore) SaveReset(ctx context.Context, r BoardReset) error {
 	return f.updateAdmin(ctx, func(st *AdminState) { st.Resets = append(st.Resets, r) })
 }

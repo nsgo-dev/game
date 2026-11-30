@@ -3416,7 +3416,7 @@ It records the current app version, first-launch timestamp, lifetime session cou
 
 | Files | Version | Read and written by | Fields |
 | --- | --- | --- | --- |
-| `<dir>/admin.yaml` in a `leaderboardd -data` directory | `version: 1` | `selfhost.ParseAdminState`, `selfhost.AdminState.Marshal`, `selfhost.FileStore` | [leaderboard/selfhost](leaderboard-selfhost.md#operator-routes) |
+| `<dir>/_admin.yaml` in a `leaderboardd -data` directory | `version: 1` | `selfhost.ParseAdminState`, `selfhost.AdminState.Marshal`, `selfhost.FileStore` | [leaderboard/selfhost](leaderboard-selfhost.md#operator-routes) |
 
 ```yaml
 version: 1

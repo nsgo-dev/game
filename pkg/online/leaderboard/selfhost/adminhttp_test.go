@@ -186,7 +186,8 @@ func TestOpenAPIAdminContract(t *testing.T) {
 		{name: "delete/forbidden", opKey: del, operator: "viewer", method: http.MethodDelete, target: "/admin/v1/leaderboard/boards/high-score/entries/acct-1?period=current", wantStatus: http.StatusForbidden, wantError: "forbidden"},
 		{name: "delete/no-period", opKey: del, operator: "mod", method: http.MethodDelete, target: "/admin/v1/leaderboard/boards/high-score/entries/acct-1", skipReqCheck: true, wantStatus: http.StatusBadRequest, wantError: "bad_request"},
 		{name: "delete/invalid-account", opKey: del, operator: "mod", method: http.MethodDelete, target: "/admin/v1/leaderboard/boards/high-score/entries/%01?period=all", wantStatus: http.StatusBadRequest, wantError: "invalid_account"},
-		{name: "delete/not-ranked", opKey: del, operator: "mod", method: http.MethodDelete, target: "/admin/v1/leaderboard/boards/high-score/entries/nobody?period=all", wantStatus: http.StatusNotFound, wantError: "not_ranked"},
+		{name: "delete/not-ranked", opKey: del, operator: "mod", method: http.MethodDelete, target: "/admin/v1/leaderboard/boards/high-score/entries/nobody?period=current", wantStatus: http.StatusNotFound, wantError: "not_ranked"},
+		{name: "delete/erase-unranked", opKey: del, operator: "mod", method: http.MethodDelete, target: "/admin/v1/leaderboard/boards/high-score/entries/nobody?period=all", wantStatus: http.StatusOK},
 		{name: "delete/unknown-period", opKey: del, operator: "mod", method: http.MethodDelete, target: "/admin/v1/leaderboard/boards/weekly/entries/acct-1?period=2020-01-06", wantStatus: http.StatusNotFound, wantError: "unknown_period"},
 		{name: "delete/internal", opKey: del, operator: "mod", method: http.MethodDelete, target: "/admin/v1/leaderboard/boards/high-score/entries/acct-1?period=all", storeErr: failing, wantStatus: http.StatusInternalServerError, wantError: "internal"},
 		{name: "delete/unavailable", opKey: del, operator: "mod", method: http.MethodDelete, target: "/admin/v1/leaderboard/boards/high-score/entries/acct-1?period=all", cancel: true, wantStatus: http.StatusServiceUnavailable, wantError: "unavailable"},
@@ -363,7 +364,10 @@ func TestAdminRoutesChangeTheBoardsAtOnceAndAreAudited(t *testing.T) {
 	if r := recs[1].Data["reason"]; r != "under review" {
 		t.Errorf("hide record's reason = %v", r)
 	}
-	if c := recs[3].Data["current"]; c != "20261125T163000Z" || recs[3].Data["previous"] != "2026-11-23" {
+	if removed, err := json.Marshal(recs[0].Data["removed"]); err != nil || string(removed) != `[{"period":"all","score":300,"subscore":0,"achieved":"2026-11-25T15:30:00Z"}]` {
+		t.Errorf("delete record's removed entries = %s, %v", removed, err)
+	}
+	if c := recs[3].Data["current"]; c != "20261125T163000Z" || recs[3].Data["previous"] != "2026-11-23" || recs[3].Data["removed"] != 0 {
 		t.Errorf("reset record = %v", recs[3].Data)
 	}
 }

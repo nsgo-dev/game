@@ -463,7 +463,10 @@ paths:
         Needs leaderboard.delete and is audited. Removes the account's entry from the
         named period, or from every period of the board with period=all, in the store
         and in the ranking at once, so the ranks below it close up. The deletion
-        survives a restart.
+        survives a restart. period=all erases the account from the board: it also
+        removes the account's entries in periods the service no longer serves and its
+        hiding on the board, and succeeds even when no period the service serves held
+        an entry. The audit record lists the removed entries.
       security:
         - adminBearer: []
         - adminSession: []
@@ -479,7 +482,7 @@ paths:
             minLength: 1
       responses:
         "200":
-          description: The periods the entry was removed from.
+          description: The periods the entry was removed from, latest first; empty when period=all found no entry the service serves.
           headers:
             Cache-Control:
               $ref: "#/components/headers/CacheControl"
@@ -510,7 +513,7 @@ paths:
         "403":
           $ref: "#/components/responses/AdminForbidden"
         "404":
-          description: Board or period does not exist, or the account has no entry there.
+          description: Board or period does not exist, or the account has no entry in the named period.
           headers:
             Cache-Control:
               $ref: "#/components/headers/CacheControl"
@@ -704,7 +707,8 @@ paths:
         (20060102T150405Z), running to the end of the period it cut short; the ended
         period becomes the previous one and the board keeps as many earlier periods as
         its keep setting says. An all-time board keeps none, so the reset removes every
-        entry. The reset survives a restart.
+        entry. The reset survives a restart, and its audit record counts the entries
+        it removed.
       security:
         - adminBearer: []
         - adminSession: []
@@ -725,7 +729,7 @@ paths:
         "404":
           $ref: "#/components/responses/AdminUnknownBoard"
         "409":
-          description: The current period began less than a second ago.
+          description: The current period or the board's last reset began less than a second ago, or later than the present.
           headers:
             Cache-Control:
               $ref: "#/components/headers/CacheControl"
@@ -1214,10 +1218,9 @@ components:
           description: Account ID.
         periods:
           type: array
-          minItems: 1
           items:
             type: string
-          description: IDs of the periods the entry was removed from, newest first.
+          description: IDs of the periods the entry was removed from, newest first; empty when period=all found no entry the service serves.
 
     AdminHidden:
       type: object

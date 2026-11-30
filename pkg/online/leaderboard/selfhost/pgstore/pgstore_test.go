@@ -158,10 +158,11 @@ func checkOperatorChanges(t *testing.T, open func() *sqlstore.Store) {
 		t.Fatal(err)
 	}
 	now = now.Add(time.Hour)
-	cur, err := svc.ResetBoard(ctx, "weekly")
+	res, err := svc.ResetBoard(ctx, "weekly")
 	if err != nil {
 		t.Fatal(err)
 	}
+	cur := res.Current
 	if err := first.Close(); err != nil {
 		t.Fatal(err)
 	}

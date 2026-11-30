@@ -5,7 +5,7 @@
 
 ### Changed
 
-- `game/pkg/online/leaderboard/selfhost`: `Store` gains `DeleteAccount`, `LoadAdmin`, `SaveHidden`, `DeleteHidden` and `SaveReset`, so a store of your own must implement them. `FileStore` keeps the hidden accounts and manual resets in `admin.yaml`, a new versioned YAML format (#2655).
+- `game/pkg/online/leaderboard/selfhost`: `Store` gains `DeleteAccount`, `LoadAdmin`, `SaveHidden`, `DeleteHidden` and `SaveReset`, so a store of your own must implement them. `FileStore` keeps the hidden accounts and manual resets in `_admin.yaml`, a new versioned YAML format (#2655).
 - `game/pkg/online/leaderboard/selfhost/sqlstore`: the SQLite and Postgres stores keep hidden accounts and manual resets in two new tables, `leaderboard_hidden` and `leaderboard_resets`; `SchemaVersion` is 3, migrated from versions 1 and 2, and an older build refuses a migrated database (#2655).
 
 ### Fixed

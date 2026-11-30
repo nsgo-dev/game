@@ -50,9 +50,9 @@ func TestDeleteAccountClosesRanksAndSurvivesARestart(t *testing.T) {
 			submit(t, svc, "weekly", "bob", 9)
 			submit(t, svc, "weekly", "ada", 8)
 
-			ids, err := svc.DeleteAccount(ctx, "high-score", "current", "bob")
-			if err != nil || !slices.Equal(ids, []string{selfhost.AllTimePeriod}) {
-				t.Fatalf("delete from high-score = %v, %v", ids, err)
+			d, err := svc.DeleteAccount(ctx, "high-score", "current", "bob")
+			if err != nil || !slices.Equal(d.Periods(), []string{selfhost.AllTimePeriod}) || d.Entries[0].Score != 20 || d.Entries[0].Account != "bob" || !d.Entries[0].Achieved.Equal(t0) || d.Hidden != nil {
+				t.Fatalf("delete from high-score = %+v, %v", d, err)
 			}
 			check := func(svc *selfhost.Service) {
 				t.Helper()
@@ -70,12 +70,16 @@ func TestDeleteAccountClosesRanksAndSurvivesARestart(t *testing.T) {
 			}
 			check(svc)
 
-			ids, err = svc.DeleteAccount(ctx, "weekly", selfhost.AllPeriods, "bob")
-			if err != nil || !slices.Equal(ids, []string{"2026-11-30", "2026-11-23"}) {
-				t.Fatalf("delete from every weekly period = %v, %v", ids, err)
+			d, err = svc.DeleteAccount(ctx, "weekly", selfhost.AllPeriods, "bob")
+			if err != nil || !slices.Equal(d.Periods(), []string{"2026-11-30", "2026-11-23"}) || d.Entries[0].Score != 9 || d.Entries[1].Score != 7 {
+				t.Fatalf("delete from every weekly period = %+v, %v", d, err)
 			}
-			if _, err := svc.DeleteAccount(ctx, "weekly", selfhost.AllPeriods, "bob"); !errors.Is(err, selfhost.ErrNotRanked) {
-				t.Fatalf("deleting again = %v, want ErrNotRanked", err)
+			// Erasing is idempotent: nothing left to remove is not an error.
+			if d, err := svc.DeleteAccount(ctx, "weekly", selfhost.AllPeriods, "bob"); err != nil || len(d.Entries) != 0 {
+				t.Fatalf("deleting again = %+v, %v", d, err)
+			}
+			if _, err := svc.DeleteAccount(ctx, "weekly", "current", "bob"); !errors.Is(err, selfhost.ErrNotRanked) {
+				t.Fatalf("deleting from a period without the entry = %v, want ErrNotRanked", err)
 			}
 			if _, err := svc.DeleteAccount(ctx, "weekly", "2026-11-16", "ada"); !errors.Is(err, selfhost.ErrUnknownPeriod) {
 				t.Fatalf("deleting from a period not kept = %v", err)
@@ -220,10 +224,11 @@ func TestResetBoardStartsANewPeriodAndKeepsThePreviousOne(t *testing.T) {
 			svc := newService(t, open(), c)
 			submit(t, svc, "weekly", "ada", 10)
 			c.advance(time.Hour)
-			cur, err := svc.ResetBoard(ctx, "weekly")
+			res, err := svc.ResetBoard(ctx, "weekly")
+			cur := res.Current
 			first := t0.Add(time.Hour)
-			if err != nil || cur.ID != "20261125T163000Z" || !cur.Start.Equal(first) || !cur.End.Equal(time.Date(2026, 11, 30, 0, 0, 0, 0, time.UTC)) {
-				t.Fatalf("reset = %+v, %v", cur, err)
+			if err != nil || cur.ID != "20261125T163000Z" || !cur.Start.Equal(first) || !cur.End.Equal(time.Date(2026, 11, 30, 0, 0, 0, 0, time.UTC)) || res.Previous.ID != "2026-11-23" || !res.Previous.End.Equal(first) || res.Removed != 0 {
+				t.Fatalf("reset = %+v, %v", res, err)
 			}
 			if _, err := svc.ResetBoard(ctx, "weekly"); !errors.Is(err, selfhost.ErrResetTooSoon) {
 				t.Fatalf("a second reset in the same second = %v", err)
@@ -238,8 +243,9 @@ func TestResetBoardStartsANewPeriodAndKeepsThePreviousOne(t *testing.T) {
 			submit(t, svc, "weekly", "bob", 5)
 
 			c.advance(time.Hour)
-			if cur, err = svc.ResetBoard(ctx, "weekly"); err != nil || cur.ID != "20261125T173000Z" {
-				t.Fatalf("second reset = %+v, %v", cur, err)
+			// keep: 1, so the second reset drops the week's first period and ada's entry in it.
+			if res, err = svc.ResetBoard(ctx, "weekly"); err != nil || res.Current.ID != "20261125T173000Z" || res.Previous.ID != "20261125T163000Z" || res.Removed != 1 {
+				t.Fatalf("second reset = %+v, %v", res, err)
 			}
 			check := func(svc *selfhost.Service) {
 				t.Helper()
@@ -280,9 +286,10 @@ func TestResetAllTimeBoardRemovesEveryEntry(t *testing.T) {
 			c := &clock{t0}
 			svc := newService(t, open(), c)
 			submit(t, svc, "high-score", "ada", 10)
-			cur, err := svc.ResetBoard(ctx, "high-score")
-			if err != nil || cur.ID != selfhost.AllTimePeriod {
-				t.Fatalf("reset = %+v, %v", cur, err)
+			submit(t, svc, "high-score", "bob", 5)
+			res, err := svc.ResetBoard(ctx, "high-score")
+			if err != nil || res.Current.ID != selfhost.AllTimePeriod || res.Previous.ID != "" || res.Removed != 2 {
+				t.Fatalf("reset = %+v, %v", res, err)
 			}
 			if got := top(t, svc, "high-score", ""); len(got) != 0 {
 				t.Fatalf("top after the reset = %v", got)
@@ -294,5 +301,66 @@ func TestResetAllTimeBoardRemovesEveryEntry(t *testing.T) {
 				t.Fatalf("reset of a missing board = %v", err)
 			}
 		})
+	}
+}
+
+func TestDeleteAllPeriodsErasesTheHidingAndSortsByStart(t *testing.T) {
+	ctx := context.Background()
+	for name, open := range stores(t) {
+		t.Run(name, func(t *testing.T) {
+			c := &clock{t0}
+			svc := newService(t, open(), c)
+			c.advance(time.Hour)
+			if _, err := svc.ResetBoard(ctx, "weekly"); err != nil {
+				t.Fatal(err)
+			}
+			submit(t, svc, "weekly", "bob", 5)
+			// Monday: the reset's period "20261125T163000Z" is previous, and as a string it sorts after "2026-11-30".
+			c.t = time.Date(2026, 11, 30, 1, 0, 0, 0, time.UTC)
+			submit(t, svc, "weekly", "bob", 6)
+			if _, err := svc.Hide(ctx, selfhost.Hidden{Board: "weekly", Account: "bob", Reason: "cheating", By: "op:ada"}); err != nil {
+				t.Fatal(err)
+			}
+			d, err := svc.DeleteAccount(ctx, "weekly", selfhost.AllPeriods, "bob")
+			if err != nil || !slices.Equal(d.Periods(), []string{"2026-11-30", "20261125T163000Z"}) {
+				t.Fatalf("erase = %+v, %v", d, err)
+			}
+			if d.Hidden == nil || d.Hidden.Reason != "cheating" {
+				t.Fatalf("erase removed hiding %+v", d.Hidden)
+			}
+			if h, err := svc.HiddenAccounts(ctx, "weekly"); err != nil || len(h) != 0 {
+				t.Fatalf("hidden after erase = %+v, %v", h, err)
+			}
+			st, err := open().LoadAdmin(ctx)
+			if err != nil || len(st.Hidden) != 0 {
+				t.Fatalf("the store kept the erased account's hiding: %+v, %v", st, err)
+			}
+			restarted := newService(t, open(), c)
+			if h, err := restarted.HiddenAccounts(ctx, "weekly"); err != nil || len(h) != 0 {
+				t.Fatalf("hidden after erase and restart = %+v, %v", h, err)
+			}
+		})
+	}
+}
+
+func TestResetBoardRefusesATimeBeforeTheLastReset(t *testing.T) {
+	ctx := context.Background()
+	store := selfhost.NewMemoryStore()
+	c := &clock{t0}
+	svc := newService(t, store, c)
+	c.advance(time.Hour)
+	if _, err := svc.ResetBoard(ctx, "weekly"); err != nil {
+		t.Fatal(err)
+	}
+	// The clock steps back across a restart: the current period is the week's first, which the stored reset will cut.
+	c.t = t0.Add(30 * time.Minute)
+	restarted := newService(t, store, c)
+	if _, err := restarted.ResetBoard(ctx, "weekly"); !errors.Is(err, selfhost.ErrResetTooSoon) {
+		t.Fatalf("a reset before the last one = %v, want ErrResetTooSoon", err)
+	}
+	c.t = t0.Add(2 * time.Hour)
+	res, err := restarted.ResetBoard(ctx, "weekly")
+	if err != nil || res.Current.ID != "20261125T173000Z" || res.Previous.ID != "20261125T163000Z" {
+		t.Fatalf("a reset once the clock caught up = %+v, %v", res, err)
 	}
 }

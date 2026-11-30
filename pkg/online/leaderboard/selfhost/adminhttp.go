@@ -31,7 +31,7 @@ const (
 //	POST   /admin/v1/leaderboard/boards/{board}/unhide {"account"}             (leaderboard.hide)  -> 204
 //	POST   /admin/v1/leaderboard/boards/{board}/reset                           (leaderboard.reset) -> {"board", "current", "previous"}
 //
-// A board's current and previous periods carry the number of entries they hold, and "hidden" counts the accounts hidden on it. The entries route ranks every entry, hidden or not, and with account returns that account's entry alone. DELETE needs period: "current", "previous", a kept period's ID, or "all" for every period (DeleteAccount). until is an RFC 3339 time in the future, or absent to hide until unhidden. Errors are {"error": code}: bad_request and invalid_account 400, unknown_board, unknown_period, not_ranked and not_hidden 404, reset_too_soon 409, request_too_large 413, unavailable 503, internal 500. The routes are listed in openapi.yaml beside the player routes.
+// A board's current and previous periods carry the number of entries they hold, and "hidden" counts the accounts hidden on it. The entries route ranks every entry, hidden or not, and with account returns that account's entry alone. DELETE needs period: "current", "previous", a kept period's ID, or "all" to erase the account from the board (DeleteAccount), which also removes its hiding and succeeds when no entry was ranked; its audit record lists the removed entries, and a reset's counts them. until is an RFC 3339 time in the future, or absent to hide until unhidden. Errors are {"error": code}: bad_request and invalid_account 400, unknown_board, unknown_period, not_ranked and not_hidden 404, reset_too_soon 409 (also when the clock stepped back behind the last reset), request_too_large 413, unavailable 503, internal 500. The routes are listed in openapi.yaml beside the player routes.
 func (s *Service) AdminRoutes() []admin.Route {
 	return []admin.Route{
 		{Method: http.MethodGet, Path: "/admin/v1/leaderboard/boards", Permission: PermRead, Handler: s.adminBoards},
@@ -172,13 +172,30 @@ func (s *Service) adminDelete(w http.ResponseWriter, r *http.Request, c *admin.C
 		writeJSON(w, http.StatusBadRequest, errorResponse{"bad_request"})
 		return
 	}
-	ids, err := s.DeleteAccount(r.Context(), board, period, account)
+	d, err := s.DeleteAccount(r.Context(), board, period, account)
 	if err != nil {
 		writeAdminError(w, err)
 		return
 	}
+	ids := d.Periods()
+	removed := make([]auditEntry, 0, len(d.Entries))
+	for _, e := range d.Entries {
+		removed = append(removed, auditEntry{Period: e.Period, Score: e.Score, Subscore: e.Subscore, Achieved: e.Achieved.Format(time.RFC3339Nano)})
+	}
 	c.Set("periods", ids)
+	c.Set("removed", removed)
+	if d.Hidden != nil {
+		c.Set("unhidden", hiddenJSON(*d.Hidden))
+	}
 	writeJSON(w, http.StatusOK, adminDeleted{Board: board, Account: account, Periods: ids})
+}
+
+// auditEntry is a removed entry as the audit record of a delete keeps it, so an operator's mistake can be seen and undone by hand.
+type auditEntry struct {
+	Period   string `json:"period"`
+	Score    int64  `json:"score"`
+	Subscore int64  `json:"subscore"`
+	Achieved string `json:"achieved"`
 }
 
 func (s *Service) adminHidden(w http.ResponseWriter, r *http.Request, _ *admin.Call) {
@@ -243,30 +260,20 @@ func (s *Service) adminUnhide(w http.ResponseWriter, r *http.Request, c *admin.C
 func (s *Service) adminReset(w http.ResponseWriter, r *http.Request, c *admin.Call) {
 	board := r.PathValue("board")
 	c.SetSubject("board:" + board)
-	cur, err := s.ResetBoard(r.Context(), board)
+	res, err := s.ResetBoard(r.Context(), board)
 	if err != nil {
 		writeAdminError(w, err)
 		return
 	}
-	c.Set("current", cur.ID)
-	resp := adminResetResponse{Board: board, Current: periodJSON(cur)}
-	if prev, ok := s.previousPeriod(r.Context(), board); ok {
-		pj := periodJSON(prev)
+	c.Set("current", res.Current.ID)
+	c.Set("removed", res.Removed)
+	resp := adminResetResponse{Board: board, Current: periodJSON(res.Current)}
+	if res.Previous.ID != "" {
+		pj := periodJSON(res.Previous)
 		resp.Previous = &pj
-		c.Set("previous", prev.ID)
+		c.Set("previous", res.Previous.ID)
 	}
 	writeJSON(w, http.StatusOK, resp)
-}
-
-// previousPeriod returns the period before the board's current one, and false for an all-time board.
-func (s *Service) previousPeriod(ctx context.Context, board string) (Period, bool) {
-	b, err := s.board(ctx, board)
-	if err != nil || b.def.Reset == AllTime {
-		return Period{}, false
-	}
-	b.mu.RLock()
-	defer b.mu.RUnlock()
-	return b.previous(b.current, 1), true
 }
 
 // adminErrors are the codes of the operator routes' errors.

@@ -49,7 +49,7 @@ type BoardReset struct {
 	At time.Time `yaml:"at"`
 }
 
-// AdminState is what operators changed on the boards beside their scores: the hidden accounts and the manual resets. A Store keeps it; FileStore writes it as admin.yaml in its directory:
+// AdminState is what operators changed on the boards beside their scores: the hidden accounts and the manual resets. A Store keeps it; FileStore writes it as _admin.yaml in its directory, a name no board directory can take because board names begin with a letter or digit:
 //
 //	version: 1
 //	hidden:
