@@ -290,15 +290,15 @@ go tool nsgo build -target web -run
 
 #### 托管与嵌入
 
-上传目录时保留生成的文件名和响应头。只有 `.wasm` 响应的 `Content-Type: application/wasm` 才能让浏览器边下载边编译；`application/octet-stream` 仍可运行，但会先缓存整个模块。`.wasm.br` 和 `.wasm.gz` 只有在服务器以匹配的 `Content-Encoding` 与 `Vary: Accept-Encoding` 响应时才会生效。
+上传目录时保留生成的文件名和响应头。只有 `.wasm` 响应的 `Content-Type: application/wasm` 才能让浏览器边下载边编译；`application/octet-stream` 仍可运行，但会先缓存整个模块。加载器始终请求 `.wasm` 文件，因此旁边的 `.wasm.br` 和 `.wasm.gz` 只有在服务器用压缩副本的内容、对应的 `Content-Encoding` 与 `Vary: Accept-Encoding` 响应这个请求时才会生效；只针对 `.wasm.br` 路径的响应头规则永远不会被用到。
 
 | 托管服务 | 建议设置 |
 | --- | --- |
-| GitHub Pages | 原样上传目录。Pages 会协商 gzip，但不会选择旁边的 Brotli 文件，因此保留 `.wasm.gz` 作为回退，并预期首次编译会在下载后进行。 |
-| Netlify | 添加 `_headers`，为 `/*.wasm.br` 设置 `Content-Type: application/wasm` 和 `Content-Encoding: br`，为 `wasm.gz` 添加对应规则。给带哈希的模块、加载器和资源设置 `Cache-Control: public, max-age=31536000, immutable`。 |
-| Cloudflare Pages | 使用静态重定向或 Pages Function 按 `Accept-Encoding` 选择 `.br`/`.gz`，设置 `Content-Type: application/wasm`、`Content-Encoding` 与 `Vary`，并把带哈希的文件缓存一年。 |
-| S3/CloudFront | 上传每个压缩对象时写入 `Content-Type: application/wasm`、对应的 `Content-Encoding` 和 `Cache-Control` 元数据。CloudFront 应转发 `Accept-Encoding`，分别缓存 Brotli 与 gzip。 |
-| nginx | 开启 `brotli_static on` 和 `gzip_static on`，在 `types` 中保留 `application/wasm wasm;`，并为带哈希的文件发送长期不可变缓存。 |
+| GitHub Pages | 原样上传目录。Pages 会即时对 `.wasm` 响应做 gzip 压缩，但从不提供 `.wasm.br` 或 `.wasm.gz` 副本，也无法设置 `Cache-Control`。 |
+| Netlify | Netlify 会自行压缩响应，不会为 `.wasm` 请求提供旁边的压缩副本。用 `_headers` 文件给带哈希的模块、加载器和资源加上 `Cache-Control: public, max-age=31536000, immutable`。 |
+| Cloudflare Pages | 使用 Pages Function（静态重定向无法匹配 `Accept-Encoding`）按 `Accept-Encoding` 用 `.br`/`.gz` 响应 `.wasm` 请求，设置 `Content-Type: application/wasm`、`Content-Encoding` 与 `Vary`，并把带哈希的文件缓存一年。 |
+| S3/CloudFront | 上传 `.wasm.br` 和 `.wasm.gz` 对象时写入 `Content-Type: application/wasm`、对应的 `Content-Encoding` 和 `Cache-Control` 元数据，并添加一个 CloudFront Function，按 `Accept-Encoding` 把 `.wasm` 请求改写到其中之一。把 `Accept-Encoding` 加入缓存键，分别缓存 Brotli 与 gzip。 |
+| nginx | 开启 `gzip_static on`，并在装有 `ngx_brotli` 模块时开启 `brotli_static on`，在 `types` 中保留 `application/wasm wasm;`，并为带哈希的文件发送长期不可变缓存。 |
 
 嵌入游戏时，为 iframe 授予它需要的权限：
 
@@ -306,7 +306,7 @@ go tool nsgo build -target web -run
 <iframe src="game/index.html" allow="autoplay; fullscreen; gamepad" allowfullscreen></iframe>
 ```
 
-游戏使用指针锁定视角时，再加入 `allow-pointer-lock`。严格的 `sandbox` 需要按需包含 `allow-scripts`、`allow-same-origin` 与 `allow-pointer-lock`。没有 `allow-same-origin` 时，浏览器存储和离线 worker 会使用唯一来源，无法与游戏正常的存档数据共享。一个门户在同一来源托管多个游戏时，应让每个游戏使用独立来源或给存储键加命名空间，因为 Web 存档存储和配额按来源共享。音频和全屏仍需要用户手势，iPhone Safari 不提供元素全屏，因此在那里使用页面的全屏回退方案。
+带沙箱的 iframe 需要在 `sandbox` 中包含 `allow-scripts` 和 `allow-same-origin`，游戏使用指针锁定视角时再加入 `allow-pointer-lock`。没有 `allow-same-origin` 时，浏览器存储和离线 worker 会使用唯一来源，无法与游戏正常的存档数据共享。一个门户在同一来源托管多个游戏时，应让每个游戏使用独立来源或给存储键加命名空间，因为 Web 存档存储和配额按来源共享。音频和全屏仍需要用户手势，iPhone Safari 不提供元素全屏，因此在那里使用页面的全屏回退方案。
 
 ### iOS
 
