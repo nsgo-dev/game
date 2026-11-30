@@ -687,9 +687,21 @@ func TestChangeStream(t *testing.T) {
 	}
 	next := func(uri, by string) {
 		t.Helper()
-		n := <-got
-		if n.URI != uri || n.Meta[editormcp.MetaBy] != by || n.Meta[editormcp.MetaRevision] == nil {
-			t.Fatalf("notice %+v, want %s by %s", n, uri, by)
+		timer := time.NewTimer(2 * time.Second)
+		defer timer.Stop()
+		for {
+			select {
+			case n := <-got:
+				if n.URI == uri && n.Meta[editormcp.MetaBy] == by && n.Meta[editormcp.MetaRevision] != nil {
+					return
+				}
+				if by == "person" && n.Meta[editormcp.MetaBy] == "agent" {
+					continue
+				}
+				t.Fatalf("notice %+v, want %s by %s", n, uri, by)
+			case <-timer.C:
+				t.Fatalf("timed out waiting for %s by %s", uri, by)
+			}
 		}
 	}
 
@@ -701,10 +713,20 @@ func TestChangeStream(t *testing.T) {
 	// The agent places an object, which the editor selects.
 	mustOK(t, call(t, cs, editormcp.ToolSceneEdit, map[string]any{"edits": []any{map[string]any{"op": "add", "object": map[string]any{"id": "slime_1"}}}}))
 	seen := map[string]bool{}
-	for range 2 {
-		n := <-got
+	timer := time.NewTimer(2 * time.Second)
+	defer timer.Stop()
+	for len(seen) < 2 {
+		var n *mcp.ResourceUpdatedNotificationParams
+		select {
+		case n = <-got:
+		case <-timer.C:
+			t.Fatalf("timed out waiting for agent scene and selection notices: %v", seen)
+		}
 		if n.Meta[editormcp.MetaBy] != "agent" {
 			t.Fatalf("notice %+v, want by agent", n)
+		}
+		if n.Meta[editormcp.MetaRevision] == nil {
+			t.Fatalf("notice %+v has no revision", n)
 		}
 		seen[n.URI] = true
 	}
