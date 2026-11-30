@@ -54,7 +54,7 @@ type Config struct {
 	Password PasswordConfig `yaml:"password"`
 	// AllowedOrigins lists the web origins ("https://play.example.com") whose pages may call the service from a browser. The handler answers their CORS preflight requests; other origins get no CORS headers, so browsers refuse their requests. Native clients send no origin and need no entry.
 	AllowedOrigins []string `yaml:"allowedOrigins,omitempty"`
-	// Metrics, when set, is the TCP address the service's daemon (accountsd serve) serves GET /healthz, /readyz and /metrics on, such as 127.0.0.1:9101, on a listener of its own apart from the one players reach. Empty serves none of them. Service ignores it: a program that builds its own server mounts a servicehealth.Health itself.
+	// Metrics, when set, is the TCP address the service's daemon (accountsd serve) serves GET /healthz, /readyz and /metrics on, such as 127.0.0.1:9101, on a listener of its own apart from the one players reach. The endpoints have no authentication, so keep a non-loopback address such as :9101 on a private network the public proxy does not forward to; the daemon logs a warning for one. Empty serves none of them. Service ignores it: a program that builds its own server mounts a servicehealth.Health itself.
 	Metrics string `yaml:"metrics,omitempty"`
 }
 

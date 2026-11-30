@@ -210,3 +210,63 @@ func TestListenServesAndShutsDown(t *testing.T) {
 		t.Fatalf("Serve after Shutdown = %v", err)
 	}
 }
+
+func TestCachedRunsOncePerTTL(t *testing.T) {
+	var runs atomic.Int64
+	scan := func(_ context.Context, w io.Writer) {
+		n := runs.Add(1)
+		fmt.Fprintf(w, "scans %d\n", n)
+	}
+	c := servicehealth.Cached(time.Hour, scan)
+	for range 3 {
+		var b strings.Builder
+		c(context.Background(), &b)
+		if b.String() != "scans 1\n" {
+			t.Fatalf("cached collector wrote %q, want the first scan's output", b.String())
+		}
+	}
+	if n := runs.Load(); n != 1 {
+		t.Fatalf("collector ran %d times within its ttl, want 1", n)
+	}
+
+	runs.Store(0)
+	c = servicehealth.Cached(time.Millisecond, scan)
+	var b strings.Builder
+	c(context.Background(), &b)
+	time.Sleep(5 * time.Millisecond)
+	b.Reset()
+	c(context.Background(), &b)
+	if b.String() != "scans 2\n" {
+		t.Fatalf("collector after its ttl wrote %q, want a new scan", b.String())
+	}
+
+	runs.Store(0)
+	c = servicehealth.Cached(0, scan)
+	c(context.Background(), io.Discard)
+	c(context.Background(), io.Discard)
+	if n := runs.Load(); n != 2 {
+		t.Fatalf("Cached(0) ran the collector %d times in 2 scrapes", n)
+	}
+	if servicehealth.Cached(time.Second, nil) != nil {
+		t.Fatal("Cached of a nil collector is not nil")
+	}
+}
+
+func TestLoopback(t *testing.T) {
+	for addr, want := range map[string]bool{
+		"127.0.0.1:9101": true,
+		"localhost:9101": true,
+		"[::1]:9101":     true,
+		"127.0.0.2:0":    true,
+		":9101":          false,
+		"0.0.0.0:9101":   false,
+		"[::]:9101":      false,
+		"10.0.0.5:9101":  false,
+		"metrics:9101":   false,
+		"no-port":        false,
+	} {
+		if got := servicehealth.Loopback(addr); got != want {
+			t.Errorf("Loopback(%q) = %v, want %v", addr, got, want)
+		}
+	}
+}

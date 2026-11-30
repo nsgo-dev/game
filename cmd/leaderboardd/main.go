@@ -233,6 +233,15 @@ func runServe(ctx context.Context, args []string, stderr io.Writer) error {
 	}
 	defer func() { _ = store.Close() }()
 	cfg := svc.Config()
+	// On SQLite readiness pings a handle of its own, so a long write on the store's single connection does not fail /readyz.
+	if cfg.Metrics != "" && *sqlitePath != "" && *sqlitePath != ":memory:" {
+		reader, err := sqlitestore.OpenReader(ctx, *sqlitePath)
+		if err != nil {
+			return fmt.Errorf("metrics: %w", err)
+		}
+		defer func() { _ = reader.Close() }()
+		ready = reader.PingContext
+	}
 	requests := new(servicehealth.Requests)
 	errorLog := slog.NewLogLogger(log.Handler(), slog.LevelWarn)
 	srv := &http.Server{
@@ -257,6 +266,9 @@ func runServe(ctx context.Context, args []string, stderr io.Writer) error {
 		}
 		go func() { errc <- metrics.Serve() }()
 		log.Info("leaderboardd: serving metrics", "addr", metrics.Addr())
+		if !servicehealth.Loopback(cfg.Metrics) {
+			log.Warn("leaderboardd: the metrics listener is reachable beyond localhost; keep it off the public proxy", "addr", cfg.Metrics)
+		}
 	}
 	go func() { errc <- srv.Serve(ln) }()
 	log.Info("leaderboardd: serving", "addr", ln.Addr().String(), "boards", len(cfg.Boards))

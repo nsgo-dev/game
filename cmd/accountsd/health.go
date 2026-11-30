@@ -4,10 +4,12 @@ package main
 
 import (
 	"context"
+	"database/sql"
 	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
+	"time"
 
 	"github.com/nsgo-dev/game/pkg/online/accounts/sqlstore"
 	"github.com/nsgo-dev/game/pkg/online/servicehealth"
@@ -21,13 +23,21 @@ var signInRoutes = []struct{ route, method string }{
 	{"POST /v1/signin/identity", "identity"},
 }
 
-// newHealth returns serve's deployment endpoints: /readyz pings the database, and /metrics exports the player listener's requests, the sign-ins among them and the store's accounts and sessions. The metrics listener serves it; a listener that carries other routes too mounts it with Register.
-func newHealth(store *sqlstore.Store, requests *servicehealth.Requests, log *slog.Logger) *servicehealth.Health {
-	h := servicehealth.New(store.DB().PingContext)
+// statsTTL is how long one count of the store answers scrapes, Prometheus's usual scrape interval, so the full-table counts run at most once per interval however many scrapers there are.
+const statsTTL = 15 * time.Second
+
+// statsTimeout bounds one count of the store, under a scrape's default 10 s timeout.
+const statsTimeout = 5 * time.Second
+
+// newHealth returns serve's deployment endpoints: /readyz pings db, and /metrics exports the player listener's requests, the sign-ins among them and the accounts and sessions db holds. db is a handle on the store's database other than the store's own on SQLite (sqlitestore.OpenReader), so neither waits behind the store's single connection. The metrics listener serves it; a listener that carries other routes too mounts it with Register.
+func newHealth(db *sql.DB, requests *servicehealth.Requests, log *slog.Logger) *servicehealth.Health {
+	h := servicehealth.New(db.PingContext)
 	h.AddCollector(requests.Collect)
 	h.AddCollector(func(_ context.Context, w io.Writer) { writeSignIns(w, requests) })
-	h.AddCollector(func(ctx context.Context, w io.Writer) {
-		st, err := store.Stats(ctx)
+	h.AddCollector(servicehealth.Cached(statsTTL, func(ctx context.Context, w io.Writer) {
+		ctx, cancel := context.WithTimeout(ctx, statsTimeout)
+		defer cancel()
+		st, err := sqlstore.ReadStats(ctx, db)
 		if err != nil {
 			log.Warn("accountsd: metrics", "err", err)
 			return
@@ -36,7 +46,7 @@ func newHealth(store *sqlstore.Store, requests *servicehealth.Requests, log *slo
 		fmt.Fprintf(w, "# TYPE nsgo_accounts_accounts gauge\nnsgo_accounts_accounts %d\n", st.Accounts)
 		fmt.Fprintf(w, "# HELP nsgo_accounts_sessions Open device sessions: signed in and not yet signed out.\n")
 		fmt.Fprintf(w, "# TYPE nsgo_accounts_sessions gauge\nnsgo_accounts_sessions %d\n", st.Sessions)
-	})
+	}))
 	return h
 }
 

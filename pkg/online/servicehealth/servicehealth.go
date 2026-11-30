@@ -5,6 +5,7 @@
 package servicehealth
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -139,6 +140,42 @@ func AuditCollector(d Dropper) Collector {
 		fmt.Fprintf(w, "# HELP nsgo_audit_dropped_total Audit records dropped before they reached the log.\n")
 		fmt.Fprintf(w, "# TYPE nsgo_audit_dropped_total counter\nnsgo_audit_dropped_total %d\n", d.Dropped())
 	}
+}
+
+// Cached returns a collector that runs c at most once per ttl and writes c's last output to every scrape in between, so a collector that scans a database costs one scan per ttl however often, and however many scrapers, scrape. Scrapes that arrive while c runs wait for it and share its output. A ttl of 0 or less runs c on every scrape, as c itself would.
+func Cached(ttl time.Duration, c Collector) Collector {
+	if ttl <= 0 || c == nil {
+		return c
+	}
+	var (
+		mu   sync.Mutex
+		at   time.Time
+		last []byte
+	)
+	return func(ctx context.Context, w io.Writer) {
+		mu.Lock()
+		if at.IsZero() || time.Since(at) >= ttl {
+			var buf bytes.Buffer
+			c(ctx, &buf)
+			last, at = buf.Bytes(), time.Now()
+		}
+		out := last
+		mu.Unlock()
+		_, _ = w.Write(out)
+	}
+}
+
+// Loopback reports whether addr, a listen address CheckAddr accepts, binds only the loopback interface: its host is "localhost" or a loopback IP. An empty host, such as ":9101", binds every interface and is not loopback.
+func Loopback(addr string) bool {
+	host, _, err := net.SplitHostPort(addr)
+	if err != nil {
+		return false
+	}
+	if host == "localhost" {
+		return true
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
 }
 
 // CheckAddr checks that addr is a TCP listen address with a port, such as "127.0.0.1:9101" or ":9101", the form a service configuration's metrics field takes.

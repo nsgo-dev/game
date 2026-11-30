@@ -64,3 +64,22 @@ func Open(ctx context.Context, path string) (*sqlstore.Store, error) {
 	}
 	return s, nil
 }
+
+// OpenReader opens a second handle on the SQLite database file at path, which Open has already opened, for work that must not queue behind the store's single connection: a service's readiness check and the counts its metrics scan. Its connections only read (query_only), and the database's write-ahead log lets them read while the store writes, so neither a long write delays them nor a full-table count delays the store. It refuses ":memory:", a database only the store's own connection sees. Close the handle when the service stops.
+func OpenReader(ctx context.Context, path string) (*sql.DB, error) {
+	if path == "" || path == ":memory:" || strings.ContainsAny(path, "?#") {
+		return nil, fmt.Errorf("sqlitestore: invalid database path %q for a reader", path)
+	}
+	db, err := sql.Open("sqlite", path+"?_pragma=busy_timeout(5000)&_query_only=1")
+	if err != nil {
+		return nil, fmt.Errorf("sqlitestore: %w", err)
+	}
+	// Two connections, so a readiness check never waits for a count in progress.
+	db.SetMaxOpenConns(2)
+	db.SetMaxIdleConns(2)
+	if err := db.PingContext(ctx); err != nil {
+		_ = db.Close()
+		return nil, fmt.Errorf("sqlitestore: %w", err)
+	}
+	return db, nil
+}

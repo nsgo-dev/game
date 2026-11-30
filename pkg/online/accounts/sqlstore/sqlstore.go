@@ -131,8 +131,21 @@ type Stats struct {
 // Stats counts the store's accounts and sessions. It reads both tables in full, so call it at a scrape's pace, not per request.
 func (s *Store) Stats(ctx context.Context) (Stats, error) {
 	var st Stats
-	err := s.db.QueryRowContext(ctx, `SELECT (SELECT COUNT(*) FROM accounts), (SELECT COUNT(*) FROM account_sessions)`).Scan(&st.Accounts, &st.Sessions)
+	err := scanStats(ctx, s.db, &st)
 	return st, s.wrap("stats", err)
+}
+
+// ReadStats is Store.Stats on db, another handle on a store's database, such as the read-only one sqlitestore.OpenReader opens, so the full scans run beside the store's connection rather than on it.
+func ReadStats(ctx context.Context, db *sql.DB) (Stats, error) {
+	var st Stats
+	if err := scanStats(ctx, db, &st); err != nil {
+		return Stats{}, fmt.Errorf("sqlstore: stats: %w", err)
+	}
+	return st, nil
+}
+
+func scanStats(ctx context.Context, db *sql.DB, st *Stats) error {
+	return db.QueryRowContext(ctx, `SELECT (SELECT COUNT(*) FROM accounts), (SELECT COUNT(*) FROM account_sessions)`).Scan(&st.Accounts, &st.Sessions)
 }
 
 // q rewrites "?" placeholders for the dialect.

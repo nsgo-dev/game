@@ -189,6 +189,16 @@ func runServe(ctx context.Context, args []string, stderr io.Writer) error {
 		return err
 	}
 	defer func() { _ = store.Close() }()
+	// The probes read through a handle of their own on SQLite, so a long write on the store's single connection neither fails /readyz nor waits behind a scrape's counts.
+	probe := store.DB()
+	if cfg.Metrics != "" && *sqlitePath != "" && *sqlitePath != ":memory:" {
+		reader, err := sqlitestore.OpenReader(ctx, *sqlitePath)
+		if err != nil {
+			return fmt.Errorf("metrics: %w", err)
+		}
+		defer func() { _ = reader.Close() }()
+		probe = reader
+	}
 
 	log := slog.New(slog.NewJSONHandler(stderr, nil))
 	svc, err := accounts.New(cfg, accounts.Options{Store: store, Key: key, KeySet: keySet, Logger: log})
@@ -213,12 +223,15 @@ func runServe(ctx context.Context, args []string, stderr io.Writer) error {
 	errc := make(chan error, 2)
 	var metrics *servicehealth.Server
 	if cfg.Metrics != "" {
-		if metrics, err = servicehealth.Listen(ctx, cfg.Metrics, newHealth(store, requests, log), errorLog); err != nil {
+		if metrics, err = servicehealth.Listen(ctx, cfg.Metrics, newHealth(probe, requests, log), errorLog); err != nil {
 			_ = ln.Close()
 			return fmt.Errorf("metrics: %w", err)
 		}
 		go func() { errc <- metrics.Serve() }()
 		log.Info("accountsd: serving metrics", "addr", metrics.Addr())
+		if !servicehealth.Loopback(cfg.Metrics) {
+			log.Warn("accountsd: the metrics listener is reachable beyond localhost; keep it off the public proxy", "addr", cfg.Metrics)
+		}
 	}
 	go func() { errc <- srv.Serve(ln) }()
 	log.Info("accountsd: serving", "addr", ln.Addr().String(), "key", svc.KeySet().Keys[0].ID)

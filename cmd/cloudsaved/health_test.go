@@ -7,7 +7,9 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"log/slog"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -16,6 +18,8 @@ import (
 
 	"github.com/nsgo-dev/game/pkg/online/accounts/authtoken"
 	"github.com/nsgo-dev/game/pkg/online/cloudsave"
+	"github.com/nsgo-dev/game/pkg/online/cloudsave/sqlitestore"
+	"github.com/nsgo-dev/game/pkg/online/servicehealth"
 )
 
 // serving is a running serve: the player listener's address and the metrics listener's, empty when it has none.
@@ -175,5 +179,45 @@ func TestServeWithoutMetricsServesNoProbes(t *testing.T) {
 		if code, _ := call(t, http.MethodGet, "http://"+s.addr+p, "", ""); code != http.StatusNotFound {
 			t.Errorf("GET %s on the player listener = %d", p, code)
 		}
+	}
+}
+
+// TestProbesDoNotWaitForTheStoreConnection holds the SQLite store's only connection in a write transaction, as a large Append on a slow disk does, and checks that /readyz and the slot and byte counts still answer through the reader handle serve gives them.
+func TestProbesDoNotWaitForTheStoreConnection(t *testing.T) {
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "saves.db")
+	store, err := sqlitestore.Open(ctx, path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = store.Close() }()
+	reader, err := sqlitestore.OpenReader(ctx, path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = reader.Close() }()
+
+	tx, err := store.DB().BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	short, cancel := context.WithTimeout(ctx, 100*time.Millisecond)
+	defer cancel()
+	if err := store.DB().PingContext(short); err == nil {
+		t.Fatal("the store's connection answered a ping inside a transaction; the test does not hold it")
+	}
+
+	h := newHealth(reader, new(servicehealth.Requests), slog.New(slog.DiscardHandler))
+	h.ReadyTimeout = time.Second
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/readyz", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("/readyz while the store's connection is held = %d %s", rec.Code, rec.Body)
+	}
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/metrics", nil))
+	if body := rec.Body.String(); !strings.Contains(body, "nsgo_cloudsave_slots 0\n") || !strings.Contains(body, "nsgo_cloudsave_stored_bytes 0\n") {
+		t.Fatalf("/metrics while the store's connection is held:\n%s", body)
 	}
 }

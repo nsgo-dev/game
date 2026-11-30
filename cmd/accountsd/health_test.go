@@ -7,11 +7,18 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"log/slog"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/nsgo-dev/game/pkg/online/accounts/sqlitestore"
+	"github.com/nsgo-dev/game/pkg/online/servicehealth"
 )
 
 // serving is a running serve: the player listener's address and the metrics listener's, empty when it has none.
@@ -163,5 +170,84 @@ func TestServeRefusesAMetricsAddressInUse(t *testing.T) {
 	args := setUp(t, "metrics: "+s.metrics+"\n")
 	if err := run(context.Background(), args, io.Discard); err == nil || !strings.Contains(err.Error(), "metrics") {
 		t.Fatalf("serve on a metrics address in use = %v", err)
+	}
+}
+
+// sample returns the value of the series line that starts with name in a /metrics body, failing when there is none.
+func sample(t *testing.T, body, name string) int {
+	t.Helper()
+	for line := range strings.SplitSeq(body, "\n") {
+		if v, ok := strings.CutPrefix(line, name+" "); ok {
+			n, err := strconv.Atoi(v)
+			if err != nil {
+				t.Fatalf("series %s = %q", name, v)
+			}
+			return n
+		}
+	}
+	t.Fatalf("/metrics has no series %s:\n%s", name, body)
+	return 0
+}
+
+// TestSignInRoutesMatchTheHandler sends one request to the path of each signInRoutes entry and checks it counts as a sign-in or a failure of that method, so a route renamed in accounts.Service.Handler fails here rather than leaving its series at 0.
+func TestSignInRoutesMatchTheHandler(t *testing.T) {
+	s := startServe(t, setUp(t, "metrics: 127.0.0.1:0\n"))
+	for _, r := range signInRoutes {
+		method, path, ok := strings.Cut(r.route, " ")
+		if !ok {
+			t.Fatalf("sign-in route %q has no method", r.route)
+		}
+		call(t, method, "http://"+s.addr+path, "{")
+	}
+	_, body := call(t, http.MethodGet, "http://"+s.metrics+"/metrics", "")
+	for _, r := range signInRoutes {
+		label := servicehealth.Label("method", r.method)
+		if n := sample(t, body, "nsgo_accounts_signins_total{"+label+"}") + sample(t, body, "nsgo_accounts_signin_failures_total{"+label+"}"); n != 1 {
+			t.Errorf("%s: one request counted as %d sign-ins and failures; does the handler still route %q?", r.method, n, r.route)
+		}
+	}
+}
+
+// TestProbesDoNotWaitForTheStoreConnection holds the SQLite store's only connection in a write transaction, as a long cloud save or account write does, and checks that /readyz and the store counts still answer through the reader handle serve gives them.
+func TestProbesDoNotWaitForTheStoreConnection(t *testing.T) {
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "accounts.db")
+	store, err := sqlitestore.Open(ctx, path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = store.Close() }()
+	reader, err := sqlitestore.OpenReader(ctx, path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = reader.Close() }()
+
+	tx, err := store.DB().BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	// The store's own handle is busy: a ping on it waits until the transaction ends.
+	short, cancel := context.WithTimeout(ctx, 100*time.Millisecond)
+	defer cancel()
+	if err := store.DB().PingContext(short); err == nil {
+		t.Fatal("the store's connection answered a ping inside a transaction; the test does not hold it")
+	}
+
+	h := newHealth(reader, new(servicehealth.Requests), slog.New(slog.DiscardHandler))
+	h.ReadyTimeout = time.Second
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/readyz", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("/readyz while the store's connection is held = %d %s", rec.Code, rec.Body)
+	}
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/metrics", nil))
+	if body := rec.Body.String(); !strings.Contains(body, "nsgo_accounts_accounts 0\n") || !strings.Contains(body, "nsgo_accounts_sessions 0\n") {
+		t.Fatalf("/metrics while the store's connection is held:\n%s", body)
+	}
+	if _, err := reader.ExecContext(ctx, "DELETE FROM accounts"); err == nil {
+		t.Fatal("the reader handle wrote to the database")
 	}
 }
