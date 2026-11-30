@@ -252,6 +252,10 @@ Unlinking an account's last way to sign in answers `last_credential` 409 unless 
 
 A suspension keeps the account's sessions: they refresh again once it ends or is lifted. Tokens issued before it began stay valid until they expire (`tokenTTL`, 15 minutes by default); a game server that must drop a player at once does so itself, for example by closing the player's connection. A suspended account's `accounts` token still reads it (`GET /v1/me`, `GET /v1/me/export`), but its changes, `POST /v1/link/email`, `/v1/link/identity`, `/v1/unlink/identity`, `/v1/password` and `DELETE /v1/me`, answer 403 `suspended`, so a player cannot unlink their identity or delete the account to sign up again with it unsuspended. An operator can still delete a suspended account with `DELETE /admin/v1/accounts/{id}`.
 
+## HTTP API description
+
+The machine-readable OpenAPI 3.1 description for the player and operator routes is [accounts-openapi.v1.yaml](https://nsgo.games/schemas/accounts-openapi.v1.yaml). The service also serves it without authentication at `/v1/openapi.yaml`.
+
 ## Session lifecycle core
 
 `accounts.SessionDirectory` keeps device sessions in memory under a `SessionPolicy`: idle (`IdleTTL`) and absolute (`AbsoluteTTL`) expiry, and, with `Rotate`, a new secret on every `Refresh`. The previous secret stays valid for `Overlap`, so a client that retries a refresh whose reply it lost still gets in; any other secret revokes the session and returns `ErrSessionReuse`. `List` returns an account's sessions, most recently used first, `RevokeAll` signs out every session but one, and `Sweep` removes the expired ones. The service's `Store`, configuration and HTTP routes do not use the directory yet: their sessions still never expire.

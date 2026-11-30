@@ -252,6 +252,10 @@ ACCOUNTS_POSTGRES_DSN=postgres://... accountsd serve -config accounts.yaml -key 
 
 封禁会保留账号的会话：封禁结束或被解除后，它们又能刷新。封禁开始前签发的令牌在过期前仍然有效（`tokenTTL`，默认 15 分钟）；需要立即让玩家下线的游戏服务器要自己处理，例如关闭该玩家的连接。被封禁账号的 `accounts` 令牌仍能读取账号（`GET /v1/me`、`GET /v1/me/export`），但修改账号的请求，即 `POST /v1/link/email`、`/v1/link/identity`、`/v1/unlink/identity`、`/v1/password` 和 `DELETE /v1/me`，都返回 403 `suspended`，这样玩家无法通过解绑身份或删除账号，再用同一身份注册出一个未被封禁的新账号。运维人员仍可用 `DELETE /admin/v1/accounts/{id}` 删除被封禁的账号。
 
+## HTTP API 描述
+
+玩家和运维路由的机器可读 OpenAPI 3.1 描述见 [accounts-openapi.v1.yaml](https://nsgo.games/schemas/accounts-openapi.v1.yaml)。服务也会在无需认证的 `/v1/openapi.yaml` 提供该文件。
+
 ## 会话生命周期核心
 
 `accounts.SessionDirectory` 在内存中按 `SessionPolicy` 管理设备会话：空闲过期（`IdleTTL`）与绝对过期（`AbsoluteTTL`），设置 `Rotate` 时每次 `Refresh` 都换发新密钥。旧密钥在 `Overlap` 内仍然有效，丢失刷新响应后重试的客户端仍能进入；其他任何密钥都会撤销会话并返回 `ErrSessionReuse`。`List` 按最近使用时间倒序返回账号的会话，`RevokeAll` 注销除一个之外的全部会话，`Sweep` 清除已过期的会话。服务的 `Store`、配置与 HTTP 路由尚未使用该目录：它们的会话仍然永不过期。

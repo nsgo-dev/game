@@ -1,0 +1,475 @@
+openapi: 3.1.0
+info:
+  title: NSGo Accounts API
+  version: 1.0.0
+  summary: Player identity and operator account management.
+  description: >-
+    HTTP API served by github.com/nsgo-dev/game/pkg/online/accounts. Player
+    routes use an accounts-audience bearer token after sign-in. Operator routes
+    are served on the admin listener and require the permission named by the
+    route. Every response carries Cache-Control: no-store.
+  license:
+    name: MIT
+servers:
+  - url: /
+security:
+  - bearerAuth: []
+paths:
+  /v1/openapi.yaml:
+    get:
+      operationId: getOpenAPI
+      summary: Download this OpenAPI description
+      security: []
+      responses:
+        "200":
+          description: The OpenAPI 3.1 document in YAML.
+          content:
+            application/yaml:
+              schema:
+                type: string
+  /v1/guest:
+    post:
+      operationId: createGuest
+      summary: Create a guest account and sign in
+      security: []
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+      responses:
+        "200": { $ref: "#/components/responses/Credentials" }
+        "201": { $ref: "#/components/responses/Credentials" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "403": { $ref: "#/components/responses/GuestsDisabled" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+  /v1/register:
+    post:
+      operationId: register
+      summary: Register an email account and sign in
+      security: []
+      requestBody: { $ref: "#/components/requestBodies/Email" }
+      responses:
+        "201": { $ref: "#/components/responses/Credentials" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "409": { $ref: "#/components/responses/Taken" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+  /v1/signin/email:
+    post:
+      operationId: signInEmail
+      summary: Sign in with an email and password
+      security: []
+      requestBody: { $ref: "#/components/requestBodies/Email" }
+      responses:
+        "200": { $ref: "#/components/responses/Credentials" }
+        "201": { $ref: "#/components/responses/Credentials" }
+        "401": { $ref: "#/components/responses/InvalidCredentials" }
+        "403": { $ref: "#/components/responses/Suspended" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+  /v1/signin/identity:
+    post:
+      operationId: signInIdentity
+      summary: Sign in with an identity provider credential
+      security: []
+      requestBody: { $ref: "#/components/requestBodies/Identity" }
+      responses:
+        "200": { $ref: "#/components/responses/Credentials" }
+        "201": { $ref: "#/components/responses/Credentials" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/InvalidCredentials" }
+        "403": { $ref: "#/components/responses/Suspended" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+  /v1/refresh:
+    post:
+      operationId: refresh
+      summary: Exchange a session secret for an access token
+      security: []
+      requestBody: { $ref: "#/components/requestBodies/Refresh" }
+      responses:
+        "200": { $ref: "#/components/responses/Credentials" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/InvalidCredentials" }
+        "403": { $ref: "#/components/responses/Suspended" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+  /v1/signout:
+    post:
+      operationId: signOut
+      summary: End a device session
+      security: []
+      requestBody: { $ref: "#/components/requestBodies/Session" }
+      responses:
+        "204": { $ref: "#/components/responses/NoContent" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+  /v1/link/email:
+    post:
+      operationId: linkEmail
+      summary: Link an email address to the current account
+      requestBody: { $ref: "#/components/requestBodies/Email" }
+      responses:
+        "204": { $ref: "#/components/responses/NoContent" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/InvalidToken" }
+        "403": { $ref: "#/components/responses/Suspended" }
+        "409": { $ref: "#/components/responses/Conflict" }
+  /v1/link/identity:
+    post:
+      operationId: linkIdentity
+      summary: Link an identity provider credential
+      requestBody: { $ref: "#/components/requestBodies/Identity" }
+      responses:
+        "204": { $ref: "#/components/responses/NoContent" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/InvalidToken" }
+        "403": { $ref: "#/components/responses/Suspended" }
+        "409": { $ref: "#/components/responses/Conflict" }
+  /v1/password:
+    post:
+      operationId: changePassword
+      summary: Change the current account password
+      requestBody: { $ref: "#/components/requestBodies/PasswordChange" }
+      responses:
+        "204": { $ref: "#/components/responses/NoContent" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/InvalidToken" }
+        "403": { $ref: "#/components/responses/Suspended" }
+        "409": { $ref: "#/components/responses/Conflict" }
+  /v1/unlink/identity:
+    post:
+      operationId: unlinkIdentity
+      summary: Remove an identity provider from the current account
+      requestBody: { $ref: "#/components/requestBodies/Provider" }
+      responses:
+        "204": { $ref: "#/components/responses/NoContent" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/InvalidToken" }
+        "403": { $ref: "#/components/responses/Suspended" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+  /v1/me:
+    get:
+      operationId: getProfile
+      summary: Read the current account profile
+      responses:
+        "200":
+          description: The profile.
+          content:
+            application/json: { schema: { $ref: "#/components/schemas/Profile" } }
+        "401": { $ref: "#/components/responses/InvalidToken" }
+    delete:
+      operationId: deleteAccount
+      summary: Permanently delete the current account
+      responses:
+        "204": { $ref: "#/components/responses/NoContent" }
+        "401": { $ref: "#/components/responses/InvalidToken" }
+        "403": { $ref: "#/components/responses/Suspended" }
+  /v1/me/export:
+    get:
+      operationId: exportAccount
+      summary: Export the current account's non-secret data
+      responses:
+        "200":
+          description: The portable account document.
+          content:
+            application/json: { schema: { $ref: "#/components/schemas/Export" } }
+        "401": { $ref: "#/components/responses/InvalidToken" }
+  /v1/keys:
+    get:
+      operationId: getKeys
+      summary: Download the account service public key set
+      security: []
+      responses:
+        "200":
+          description: Public signing keys in YAML.
+          content:
+            application/yaml: { schema: { type: string } }
+  /admin/v1/accounts:
+    get:
+      operationId: searchAccounts
+      summary: Search accounts
+      security: [{ adminAuth: [] }]
+      parameters:
+        - { $ref: "#/components/parameters/Q" }
+        - { $ref: "#/components/parameters/Limit" }
+        - { $ref: "#/components/parameters/Cursor" }
+      responses:
+        "200":
+          description: A page of accounts.
+          content:
+            application/json: { schema: { $ref: "#/components/schemas/AccountPage" } }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/InvalidToken" }
+  /admin/v1/accounts/{id}:
+    parameters: [{ $ref: "#/components/parameters/AccountID" }]
+    get:
+      operationId: getAccount
+      summary: Read an account and its sessions
+      security: [{ adminAuth: [] }]
+      responses:
+        "200":
+          description: Account detail.
+          content:
+            application/json: { schema: { $ref: "#/components/schemas/AccountDetail" } }
+        "401": { $ref: "#/components/responses/InvalidToken" }
+        "404": { $ref: "#/components/responses/NotFound" }
+    delete:
+      operationId: deleteAccountOperator
+      summary: Delete an account as an operator
+      security: [{ adminAuth: [] }]
+      responses:
+        "204": { $ref: "#/components/responses/NoContent" }
+        "401": { $ref: "#/components/responses/InvalidToken" }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /admin/v1/accounts/{id}/suspend:
+    parameters: [{ $ref: "#/components/parameters/AccountID" }]
+    post:
+      operationId: suspendAccount
+      summary: Suspend an account
+      security: [{ adminAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json: { schema: { $ref: "#/components/schemas/SuspendRequest" } }
+      responses:
+        "200":
+          description: The suspension.
+          content:
+            application/json: { schema: { $ref: "#/components/schemas/Suspension" } }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "404": { $ref: "#/components/responses/NotFound" }
+    delete:
+      operationId: unsuspendAccount
+      summary: Lift an account suspension
+      security: [{ adminAuth: [] }]
+      responses:
+        "204": { $ref: "#/components/responses/NoContent" }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /admin/v1/accounts/{id}/unlink:
+    post:
+      operationId: unlinkAccountIdentity
+      summary: Remove an identity from an account
+      security: [{ adminAuth: [] }]
+      parameters: [{ $ref: "#/components/parameters/AccountID" }]
+      requestBody:
+        required: true
+        content:
+          application/json: { schema: { $ref: "#/components/schemas/UnlinkRequest" } }
+      responses:
+        "204": { $ref: "#/components/responses/NoContent" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+  /admin/v1/accounts/{id}/sessions/revoke:
+    post:
+      operationId: revokeSessions
+      summary: Revoke every session of an account
+      security: [{ adminAuth: [] }]
+      parameters: [{ $ref: "#/components/parameters/AccountID" }]
+      responses:
+        "200":
+          description: Number of sessions revoked.
+          content:
+            application/json: { schema: { $ref: "#/components/schemas/RevokeResponse" } }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /admin/v1/accounts/{id}/export:
+    get:
+      operationId: exportAccountOperator
+      summary: Export an account as an operator
+      security: [{ adminAuth: [] }]
+      parameters: [{ $ref: "#/components/parameters/AccountID" }]
+      responses:
+        "200":
+          description: The portable account document.
+          content:
+            application/json: { schema: { $ref: "#/components/schemas/Export" } }
+        "404": { $ref: "#/components/responses/NotFound" }
+components:
+  securitySchemes:
+    bearerAuth: { type: http, scheme: bearer, bearerFormat: JWT, description: Accounts-audience player token. }
+    adminAuth: { type: http, scheme: bearer, bearerFormat: JWT, description: Admin-audience token or admin session. }
+  parameters:
+    AccountID: { name: id, in: path, required: true, schema: { type: string, minLength: 1 } }
+    Q: { name: q, in: query, required: false, schema: { type: string } }
+    Limit: { name: limit, in: query, required: false, schema: { type: integer, minimum: 1, maximum: 100 } }
+    Cursor: { name: cursor, in: query, required: false, schema: { type: string } }
+  requestBodies:
+    Email:
+      required: true
+      content:
+        application/json: { schema: { $ref: "#/components/schemas/EmailRequest" } }
+    Identity:
+      required: true
+      content:
+        application/json: { schema: { $ref: "#/components/schemas/IdentityRequest" } }
+    Refresh:
+      required: true
+      content:
+        application/json: { schema: { $ref: "#/components/schemas/RefreshRequest" } }
+    Session:
+      required: true
+      content:
+        application/json: { schema: { $ref: "#/components/schemas/SessionRequest" } }
+    Provider:
+      required: true
+      content:
+        application/json: { schema: { $ref: "#/components/schemas/ProviderRequest" } }
+    PasswordChange:
+      required: true
+      content:
+        application/json: { schema: { $ref: "#/components/schemas/PasswordChangeRequest" } }
+  responses:
+    Credentials:
+      description: Credentials for the new or existing session.
+      content:
+        application/json: { schema: { $ref: "#/components/schemas/Credentials" } }
+    NoContent: { description: The operation succeeded. }
+    BadRequest: { description: The request is invalid., content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+    InvalidCredentials: { description: Credentials are invalid., content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+    InvalidToken: { description: The bearer token is invalid., content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+    Suspended: { description: The account is suspended., content: { application/json: { schema: { $ref: "#/components/schemas/SuspendedError" } } } }
+    GuestsDisabled: { description: Guest accounts are disabled., content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+    Taken: { description: The identifier is already in use., content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+    Conflict: { description: The operation conflicts with account state., content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+    NotFound: { description: The account or identity was not found., content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+    Unavailable: { description: The service was temporarily unavailable., content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+  schemas:
+    Credentials:
+      type: object
+      required: [account, session, token, expires, created]
+      properties:
+        account: { type: string }
+        session: { type: string }
+        token: { type: string }
+        expires: { type: string, format: date-time }
+        created: { type: boolean }
+    EmailRequest:
+      type: object
+      required: [email, password]
+      additionalProperties: false
+      properties:
+        email: { type: string, format: email }
+        password: { type: string, minLength: 1 }
+    IdentityRequest:
+      type: object
+      required: [provider, credential]
+      additionalProperties: false
+      properties:
+        provider: { type: string }
+        credential: { type: string }
+    ProviderRequest:
+      type: object
+      required: [provider]
+      additionalProperties: false
+      properties: { provider: { type: string } }
+    RefreshRequest:
+      type: object
+      required: [session]
+      additionalProperties: false
+      properties:
+        session: { type: string }
+        audience: { type: string }
+    SessionRequest:
+      type: object
+      required: [session]
+      additionalProperties: false
+      properties: { session: { type: string } }
+    PasswordChangeRequest:
+      type: object
+      required: [oldPassword, newPassword]
+      additionalProperties: false
+      properties:
+        oldPassword: { type: string }
+        newPassword: { type: string }
+        session: { type: string }
+    Error:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: string
+          enum: [invalid_credentials, invalid_token, guests_disabled, suspended, not_found, taken, already_linked, last_credential, request_too_large, bad_request, invalid_email, weak_password, unknown_provider, unknown_audience, invalid_suspension, unavailable, internal, unauthorized, forbidden, csrf]
+    SuspendedError:
+      allOf:
+        - $ref: "#/components/schemas/Error"
+        - type: object
+          properties:
+            until: { type: string, format: date-time }
+            reason: { type: string }
+    Identity:
+      type: object
+      required: [provider, subject]
+      properties:
+        provider: { type: string }
+        subject: { type: string }
+    Profile:
+      type: object
+      required: [account, created, guest, identities]
+      properties:
+        account: { type: string }
+        email: { type: string, format: email }
+        created: { type: string, format: date-time }
+        guest: { type: boolean }
+        identities: { type: array, items: { $ref: "#/components/schemas/Identity" } }
+    Export:
+      type: object
+      required: [account, identities]
+      properties:
+        account: { $ref: "#/components/schemas/Account" }
+        identities: { type: array, items: { $ref: "#/components/schemas/Identity" } }
+    Account:
+      type: object
+      required: [id, created]
+      properties:
+        id: { type: string }
+        email: { type: string, format: email }
+        created: { type: string, format: date-time }
+    AccountPage:
+      type: object
+      required: [accounts]
+      properties:
+        accounts: { type: array, items: { $ref: "#/components/schemas/Account" } }
+        next: { type: string }
+    Suspension:
+      type: object
+      required: [since, active]
+      properties:
+        since: { type: string, format: date-time }
+        until: { type: string, format: date-time }
+        reason: { type: string }
+        by: { type: string }
+        active: { type: boolean }
+    AccountDetail:
+      allOf:
+        - $ref: "#/components/schemas/Account"
+        - type: object
+          required: [guest, identities, sessions]
+          properties:
+            guest: { type: boolean }
+            suspension: { $ref: "#/components/schemas/Suspension" }
+            identities: { type: array, items: { $ref: "#/components/schemas/Identity" } }
+            sessions: { type: array, items: { $ref: "#/components/schemas/Session" } }
+    Session:
+      type: object
+      required: [id, created]
+      properties:
+        id: { type: string }
+        created: { type: string, format: date-time }
+    SuspendRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        until: { type: string, format: date-time }
+        reason: { type: string }
+    UnlinkRequest:
+      type: object
+      required: [provider]
+      additionalProperties: false
+      properties:
+        provider: { type: string }
+        force: { type: boolean }
+    RevokeResponse:
+      type: object
+      required: [revoked]
+      properties: { revoked: { type: integer, minimum: 0 } }

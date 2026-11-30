@@ -27,6 +27,12 @@ func TestOpenAPISpecsPublished(t *testing.T) {
 			url:       "https://nsgo.games/schemas/leaderboard-selfhost-openapi.v1.yaml",
 			docs:      []string{"docs/en/leaderboard-selfhost.md", "docs/zh/leaderboard-selfhost.md"},
 		},
+		{
+			source:    "pkg/online/accounts/openapi.yaml",
+			published: "website/public/schemas/accounts-openapi.v1.yaml",
+			url:       "https://nsgo.games/schemas/accounts-openapi.v1.yaml",
+			docs:      []string{"docs/en/accounts.md", "docs/zh/accounts.md"},
+		},
 	}
 
 	for _, s := range specs {

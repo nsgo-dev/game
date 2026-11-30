@@ -3,6 +3,7 @@ package accounts
 import (
 	"bytes"
 	"context"
+	_ "embed"
 	"encoding/json"
 	"errors"
 	"io"
@@ -13,6 +14,9 @@ import (
 	"github.com/nsgo-dev/game/pkg/online/accounts/authtoken"
 	"github.com/nsgo-dev/game/pkg/online/internal/cors"
 )
+
+//go:embed openapi.yaml
+var openapiSpec []byte
 
 // maxRequestBytes bounds a request body.
 const maxRequestBytes = 32 << 10
@@ -44,28 +48,43 @@ const maxRequestBytes = 32 << 10
 //
 // The handler does not limit request rates; put it behind a rate limiter, and behind TLS.
 func (s *Service) Handler() http.Handler {
+	mux, _ := s.newMux()
+	return cors.Wrap(mux, cors.Policy{
+		Origins: s.cfg.AllowedOrigins,
+		Methods: []string{http.MethodGet, http.MethodPost, http.MethodDelete},
+		Headers: []string{"Authorization", "Content-Type"},
+	})
+}
+
+func (s *Service) newMux() (*http.ServeMux, []string) {
 	mux := http.NewServeMux()
-	mux.HandleFunc("POST /v1/guest", func(w http.ResponseWriter, r *http.Request) {
+	var routes []string
+	handle := func(pattern string, h http.HandlerFunc) {
+		routes = append(routes, pattern)
+		mux.HandleFunc(pattern, h)
+	}
+	handle("GET /v1/openapi.yaml", writeOpenAPI)
+	handle("POST /v1/guest", func(w http.ResponseWriter, r *http.Request) {
 		if !readBody(w, r, &struct{}{}) {
 			return
 		}
 		s.writeCredentials(w, r, func(ctx context.Context) (Credentials, error) { return s.CreateGuest(ctx) })
 	})
-	mux.HandleFunc("POST /v1/register", func(w http.ResponseWriter, r *http.Request) {
+	handle("POST /v1/register", func(w http.ResponseWriter, r *http.Request) {
 		var req emailRequest
 		if !readBody(w, r, &req) {
 			return
 		}
 		s.writeCredentials(w, r, func(ctx context.Context) (Credentials, error) { return s.Register(ctx, req.Email, req.Password) })
 	})
-	mux.HandleFunc("POST /v1/signin/email", func(w http.ResponseWriter, r *http.Request) {
+	handle("POST /v1/signin/email", func(w http.ResponseWriter, r *http.Request) {
 		var req emailRequest
 		if !readBody(w, r, &req) {
 			return
 		}
 		s.writeCredentials(w, r, func(ctx context.Context) (Credentials, error) { return s.SignInEmail(ctx, req.Email, req.Password) })
 	})
-	mux.HandleFunc("POST /v1/signin/identity", func(w http.ResponseWriter, r *http.Request) {
+	handle("POST /v1/signin/identity", func(w http.ResponseWriter, r *http.Request) {
 		var req identityRequest
 		if !readBody(w, r, &req) {
 			return
@@ -74,7 +93,7 @@ func (s *Service) Handler() http.Handler {
 			return s.SignInIdentity(ctx, req.Provider, req.Credential)
 		})
 	})
-	mux.HandleFunc("POST /v1/refresh", func(w http.ResponseWriter, r *http.Request) {
+	handle("POST /v1/refresh", func(w http.ResponseWriter, r *http.Request) {
 		var req refreshRequest
 		if !readBody(w, r, &req) {
 			return
@@ -83,14 +102,14 @@ func (s *Service) Handler() http.Handler {
 			return s.RefreshFor(ctx, NewSecret(req.Session), req.Audience)
 		})
 	})
-	mux.HandleFunc("POST /v1/signout", func(w http.ResponseWriter, r *http.Request) {
+	handle("POST /v1/signout", func(w http.ResponseWriter, r *http.Request) {
 		var req sessionRequest
 		if !readBody(w, r, &req) {
 			return
 		}
 		writeDone(w, s.SignOut(r.Context(), NewSecret(req.Session)))
 	})
-	mux.HandleFunc("POST /v1/link/email", func(w http.ResponseWriter, r *http.Request) {
+	handle("POST /v1/link/email", func(w http.ResponseWriter, r *http.Request) {
 		claims, ok := s.activeBearer(w, r)
 		if !ok {
 			return
@@ -101,7 +120,7 @@ func (s *Service) Handler() http.Handler {
 		}
 		writeDone(w, s.LinkEmail(r.Context(), claims.Subject, req.Email, req.Password))
 	})
-	mux.HandleFunc("POST /v1/link/identity", func(w http.ResponseWriter, r *http.Request) {
+	handle("POST /v1/link/identity", func(w http.ResponseWriter, r *http.Request) {
 		claims, ok := s.activeBearer(w, r)
 		if !ok {
 			return
@@ -112,7 +131,7 @@ func (s *Service) Handler() http.Handler {
 		}
 		writeDone(w, s.LinkIdentity(r.Context(), claims.Subject, req.Provider, req.Credential))
 	})
-	mux.HandleFunc("POST /v1/password", func(w http.ResponseWriter, r *http.Request) {
+	handle("POST /v1/password", func(w http.ResponseWriter, r *http.Request) {
 		claims, ok := s.activeBearer(w, r)
 		if !ok {
 			return
@@ -123,7 +142,7 @@ func (s *Service) Handler() http.Handler {
 		}
 		writeDone(w, s.ChangePassword(r.Context(), claims.Subject, NewSecret(req.Session), req.OldPassword, req.NewPassword))
 	})
-	mux.HandleFunc("POST /v1/unlink/identity", func(w http.ResponseWriter, r *http.Request) {
+	handle("POST /v1/unlink/identity", func(w http.ResponseWriter, r *http.Request) {
 		claims, ok := s.activeBearer(w, r)
 		if !ok {
 			return
@@ -134,7 +153,7 @@ func (s *Service) Handler() http.Handler {
 		}
 		writeDone(w, s.UnlinkIdentity(r.Context(), claims.Subject, req.Provider))
 	})
-	mux.HandleFunc("GET /v1/me", func(w http.ResponseWriter, r *http.Request) {
+	handle("GET /v1/me", func(w http.ResponseWriter, r *http.Request) {
 		claims, ok := s.bearer(w, r)
 		if !ok {
 			return
@@ -150,7 +169,7 @@ func (s *Service) Handler() http.Handler {
 		}
 		writeJSON(w, http.StatusOK, resp)
 	})
-	mux.HandleFunc("GET /v1/me/export", func(w http.ResponseWriter, r *http.Request) {
+	handle("GET /v1/me/export", func(w http.ResponseWriter, r *http.Request) {
 		claims, ok := s.bearer(w, r)
 		if !ok {
 			return
@@ -162,14 +181,14 @@ func (s *Service) Handler() http.Handler {
 		}
 		writeJSON(w, http.StatusOK, out)
 	})
-	mux.HandleFunc("DELETE /v1/me", func(w http.ResponseWriter, r *http.Request) {
+	handle("DELETE /v1/me", func(w http.ResponseWriter, r *http.Request) {
 		claims, ok := s.activeBearer(w, r)
 		if !ok {
 			return
 		}
 		writeDone(w, s.DeleteAccount(r.Context(), claims.Subject))
 	})
-	mux.HandleFunc("GET /v1/keys", func(w http.ResponseWriter, r *http.Request) {
+	handle("GET /v1/keys", func(w http.ResponseWriter, r *http.Request) {
 		data, err := s.KeySet().Marshal()
 		if err != nil {
 			writeError(w, err)
@@ -179,11 +198,13 @@ func (s *Service) Handler() http.Handler {
 		w.Header().Set("Cache-Control", "no-store")
 		_, _ = w.Write(data)
 	})
-	return cors.Wrap(mux, cors.Policy{
-		Origins: s.cfg.AllowedOrigins,
-		Methods: []string{http.MethodGet, http.MethodPost, http.MethodDelete},
-		Headers: []string{"Authorization", "Content-Type"},
-	})
+	return mux, routes
+}
+
+func writeOpenAPI(w http.ResponseWriter, _ *http.Request) {
+	w.Header().Set("Content-Type", "application/yaml")
+	w.Header().Set("Cache-Control", "no-store")
+	_, _ = w.Write(openapiSpec)
 }
 
 type emailRequest struct {
