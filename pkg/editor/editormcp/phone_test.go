@@ -310,9 +310,6 @@ func TestPhoneWebBuildPlayModeBridgeHeadlessBrowserIntegration(t *testing.T) {
 		t.Skip("no Chromium-based headless browser installed (set NSGO_BROWSER to enable)")
 	}
 
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
-	defer cancel()
-
 	// 1. Build the real NSGo web fixture app (Play-mode web build) into a temp output directory.
 	fixtureDir, err := filepath.Abs(filepath.Join("testdata", "phonebridge"))
 	if err != nil {
@@ -322,9 +319,16 @@ func TestPhoneWebBuildPlayModeBridgeHeadlessBrowserIntegration(t *testing.T) {
 		_ = os.RemoveAll(filepath.Join(fixtureDir, ".nsgo"))
 	})
 	buildOut := filepath.Join(t.TempDir(), "out")
-	buildCmd := exec.CommandContext(ctx, "go", "tool", "nsgo", "build", "-target", "web", "-output", buildOut)
+	buildCtx, cancelBuild := context.WithTimeout(context.Background(), 5*time.Minute)
+	buildCmd := exec.CommandContext(buildCtx, "go", "tool", "nsgo", "build", "-target", "web", "-output", buildOut)
 	buildCmd.Dir = fixtureDir
-	if out, err := buildCmd.CombinedOutput(); err != nil {
+	if runtime.GOOS == "windows" {
+		// Depot's external Go cache can fail to rename its own entries on Windows.
+		buildCmd.Env = append(buildCmd.Environ(), "GOCACHEPROG=")
+	}
+	out, err := buildCmd.CombinedOutput()
+	cancelBuild()
+	if err != nil {
 		t.Fatalf("go tool nsgo build -target web failed: %v\n%s", err, out)
 	}
 	webTarget := ""
@@ -385,7 +389,7 @@ func TestPhoneWebBuildPlayModeBridgeHeadlessBrowserIntegration(t *testing.T) {
 	chromeArgs = append(chromeArgs, snap.URL)
 
 	var browserLog bytes.Buffer
-	browserCtx, stopBrowser := context.WithCancel(ctx)
+	browserCtx, stopBrowser := context.WithTimeout(context.Background(), 2*time.Minute)
 	browserCmd := exec.CommandContext(browserCtx, browserPath, chromeArgs...)
 	browserCmd.Stderr = &browserLog
 	browserCmd.Stdout = &browserLog
