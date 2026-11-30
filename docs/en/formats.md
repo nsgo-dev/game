@@ -931,7 +931,7 @@ devices:
       icon: key_space
       glyph: Space
   xbox:
-    A:
+    south:
       label: '[A]'
       icon: gamepad_xbox_a
       glyph: A

@@ -200,7 +200,7 @@ streamer.Update(origin.LocalToWorld(playerLocalPos))
 
 ## 人群速度交接
 
-`NavAgent.DesiredVelocity` 与 `NavAgent.StepWithVelocity` 提供 ORCA 或其他人群求解器所需的确定性交接。`NavAgentGroup.StepWithVelocities` 按稳定的组顺序应用外部选择的速度，同时保留每个智能体的走廊和表面移动逻辑。
+`NavAgent.DesiredVelocity` 与 `NavAgent.StepWithVelocity` 提供 ORCA 或其他人群求解器所需的确定性交接。`NavAgentGroup.StepWithVelocities` 按稳定的组顺序应用外部选择的速度，并沿用 `Step` 的重规划预算与错峰，同时保留每个智能体的走廊和表面移动逻辑。
 
 ## 障碍物瓦片查询
 

@@ -151,8 +151,6 @@ actions.WatchGamepads(cx)
 
 如果项目应在启动时请求全屏，请在 `game.yaml` 中设置 `window.fullscreen: true`，并在配置平台窗口时使用 `File.Fullscreen()`。如果应由平台或玩家选择窗口模式，请省略该字段。
 
-`GlyphSet` 是严格的版本 1 YAML 映射，将设备族和输入标记映射到提示。用 `PromptTable.SetGlyphSet` 安装后，调用 `PromptFor(action, actions, tracker)` 会显示当前绑定对应的字形，并考虑启用的映射上下文。用 `Set` 或 `SetMany` 注册的提示优先。字形集无法解析绑定时，`DefaultPromptTable` 提供后备提示。`ParseGlyphSet` 和 `EncodeGlyphSet` 会拒绝未知字段、空条目和尾随文档。
-
 ## 确定性瞄准辅助
 
 `AimAssist` 在每个固定模拟步为鼠标、摇杆和触摸瞄准执行相同的目标选择和修正。传入按稳定顺序排列的 `AimTarget2D` 或 `AimTarget3D`，每个目标包含世界坐标、半径和优先级。`Evaluate2D` 与 `Evaluate3D` 会从 `OuterRadius` 内的可见目标选择最高优先级目标，在 `InnerRadius` 内降低瞄准输入，并按 `Magnetism` 将方向拉向目标。设置 `Snap` 后，误差小于 `SnapAngle` 会直接吸附；`Strength` 在 `[0, 1]` 范围缩放所有效果，设为 0 时方向保持不变。
@@ -553,9 +551,11 @@ v := actions.Vector("move")
 
 ## 字形集与提示
 
-`input.ParseGlyphSet` 读取版本化的字形集 YAML，拒绝未知字段、尾随文档、空设备或空条目，并返回带字段与源位置的 `*loaderr.Error`。`input.EncodeGlyphSet` 会校验并按排序键写出确定性的 YAML。
+`GlyphSet` 是版本 1 的 YAML 文件，把设备族（`keyboard`、`mouse`、`touch`、`xbox`、`playstation`、`nintendo`、`steam_deck`、`gamepad`）和输入标记映射到提示。标记就是 `game.yaml` 中写出的绑定名：`Key` 绑定的键名（`space`、`e`），`KeyCode` 绑定的键位码（`Space`、`KeyK`），或鼠标、手柄按键名（`left`、`south`）。触摸区域绑定使用输入标记 `tap`。`input.ParseGlyphSet` 会拒绝未知字段、尾随文档、缺失或不支持的版本以及空设备或空条目，并返回带字段与源行的 `*loaderr.Error`；`input.EncodeGlyphSet` 会先校验，再按排序键写出确定性的 YAML。
 
-[占位资源包](placeholder.md)通过 `placeholder.PromptGlyphs()` 提供 CC0 字形集及其图集。触摸区域绑定使用 `tap` 作为输入令牌。手柄上没有专用字形的按钮使用通用手柄字形。
+用 `PromptTable.SetGlyphSet` 安装字形集后调用 `PromptForBindings(action, actions, tracker)`。它先返回为当前设备明确注册的表项，再沿设备回退链在字形集中查找动作当前绑定（包括启用的映射上下文）里第一个该设备能按下的绑定，最后才使用表的回退链和动作名。`DefaultPromptTable` 为常用动作提供回退提示。`PromptFor(action, tracker)` 只读取表。
+
+[占位资源包](placeholder.md)通过 `placeholder.PromptGlyphs()` 提供 CC0 字形集及其图集。手柄上没有专用字形的按钮使用通用手柄字形。
 
 ## 指针与触摸快照
 
@@ -563,4 +563,4 @@ v := actions.Vector("move")
 
 ## 上下文、向量与触发器描述
 
-`Actions.PushContext` 安装带优先级的绑定层，并消费已被高层绑定的物理输入；`Vector` 默认规范化成对轴。`TriggerSpec` 提供 hold、tap、double-tap、chord 和 repeat 适配器的严格可序列化词汇，在安装固定步长触发器实现前先验证它。
+`Actions.PushContext` 安装带优先级的绑定层，并消费已被高层绑定的物理输入；`Vector` 默认规范化成对轴。`TriggerSpec` 是 hold、tap、double-tap、chord 和 repeat 触发器的可序列化描述，`TriggerSpec.Validate` 校验其种类和时长。`Actions` 目前还不会求值触发器，游戏需要先校验描述，再运行自己的固定步长适配器。

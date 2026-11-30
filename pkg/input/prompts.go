@@ -397,7 +397,7 @@ func (t *PromptTable) SetGlyphSet(g *GlyphSet) {
 	}
 }
 
-// PromptForBindings resolves an action from an explicit table override, its current binding and glyph set, then the existing table fallback. Active mapping contexts are included when actions is non-nil.
+// PromptForBindings resolves an action's prompt for tracker's device: an explicit table entry registered for that exact device first, then the glyph set's prompt for the first of the action's current bindings (including enabled mapping contexts) that the device can press, looked up along the device fallback chain, and finally the table's fallback chain and the action name. A nil actions or no installed glyph set skips the binding step.
 func (t *PromptTable) PromptForBindings(action string, actions *Actions, tracker *DeviceTracker) Prompt {
 	if t == nil {
 		return Prompt{Label: action}
@@ -409,12 +409,11 @@ func (t *PromptTable) PromptForBindings(action string, actions *Actions, tracker
 	if t.glyphs == nil || actions == nil {
 		return t.Prompt(action, device)
 	}
-	devices := deviceFallbackChain(device)
-	for _, candidate := range devices {
-		if p, ok := t.entries[action][candidate]; ok {
-			return p
-		}
+	// Only a custom entry for the active device overrides its current binding.
+	if p, ok := t.entries[action][device]; ok {
+		return p
 	}
+	devices := deviceFallbackChain(device)
 	for _, in := range actions.liveBindings()[action] {
 		if matchesPromptDevice(in, device) {
 			token := promptToken(in)
@@ -490,19 +489,9 @@ func (t *PromptTable) Prompt(action string, device DeviceKind) Prompt {
 	return Prompt{Label: action}
 }
 
-// PromptFor resolves an action's prompt. Pass a *DeviceTracker to use its active device and optionally an *Actions to resolve the current binding through the installed glyph set. The two-argument form remains the table-only lookup.
-func (t *PromptTable) PromptFor(action string, args ...any) Prompt {
-	var actions *Actions
-	var tracker *DeviceTracker
-	for _, arg := range args {
-		switch v := arg.(type) {
-		case *Actions:
-			actions = v
-		case *DeviceTracker:
-			tracker = v
-		}
-	}
-	return t.PromptForBindings(action, actions, tracker)
+// PromptFor resolves the prompt for action using tracker.LastDevice(), subscribing any active reactive computation to device changes. It reads only the table; use PromptForBindings to resolve the action's current binding through the installed glyph set.
+func (t *PromptTable) PromptFor(action string, tracker *DeviceTracker) Prompt {
+	return t.PromptForBindings(action, nil, tracker)
 }
 
 func deviceFallbackChain(d DeviceKind) []DeviceKind {

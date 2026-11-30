@@ -29,8 +29,6 @@ type ProjectTemplate struct {
 	Summary string
 	// Cover is the URI of the template's gallery cover image, drawn over the card's swatch; empty leaves the swatch color.
 	Cover string
-	// Preview is an optional silent hover clip URI. It remains empty until a deterministic capture is accepted.
-	Preview string
 	// Dimension classifies the template for Start Screen filter chips: "2d" or "3d" ("2d" when empty).
 	Dimension string
 	// Genre is the template manifest's genre, such as "puzzle" or "co-op".

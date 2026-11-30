@@ -14,7 +14,7 @@ Nothing sets these fields yet. The game CLI registry declares no cover, and no s
 
 ## Alternatives considered
 
-A shared placeholder cover for every template and showcase entry was tried first and dropped: the same picture on every card tells the reader nothing, the website-relative path it used (`gallery/templates/cover.svg`) does not resolve in the editor, and a placeholder would hide which templates still lack a real cover. An editor-side `Preview` field was dropped too, because the Start Screen has no clip playback and an unread field would only suggest one. Embedding screenshots in the Go package was rejected because it grows the editor binary and bypasses the capture plan.
+A shared placeholder cover for every template and showcase entry was tried first and dropped: the same picture on every card tells the reader nothing, the website-relative path it used (`gallery/templates/cover.svg`) does not resolve in the editor, and a placeholder would hide which templates still lack a real cover. An editor-side `Preview` field was dropped too, because the Start Screen has no clip playback and an unread field would only suggest one. Embedding screenshots in the Go package was rejected because it grows the editor binary and bypasses the capture plan. The same placeholder and `Preview` field came back once more in #2531 and were removed again for these reasons: the editor reads a relative image URI from its working directory, so the cover never drew on the Start Screen.
 
 ## Consequences
 

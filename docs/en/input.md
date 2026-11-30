@@ -151,8 +151,6 @@ Controllers are polled once per step, so a press and release that both happen be
 
 For a project that should request fullscreen at startup, set `window.fullscreen: true` in `game.yaml` and use `File.Fullscreen()` when configuring the platform window. Leave it unset when the platform or player should choose the window mode.
 
-`GlyphSet` is a strict version 1 YAML map from device families and input tokens to prompts. Install one with `PromptTable.SetGlyphSet`, then call `PromptFor(action, actions, tracker)` to display the glyph for the current binding, including active mapping contexts. Prompts registered with `Set` or `SetMany` take priority. `DefaultPromptTable` supplies fallback prompts when the glyph set cannot resolve a binding. `ParseGlyphSet` and `EncodeGlyphSet` reject unknown fields, empty entries and trailing documents.
-
 ## Deterministic aim assist
 
 `AimAssist` applies the same target selection and correction on every fixed simulation step for mouse, stick, and touch aim. Supply an ordered snapshot of `AimTarget2D` or `AimTarget3D` values, each with a world position, radius, and priority. `Evaluate2D` and `Evaluate3D` select the highest-priority visible target inside `OuterRadius`, reduce look input inside `InnerRadius`, and pull the direction toward the target by `Magnetism`. Set `Snap` to snap inside `SnapAngle`; `Strength` in `[0, 1]` scales all effects and zero leaves the direction unchanged.
@@ -553,9 +551,11 @@ A vector longer than 1, such as two digital axes held at once, is scaled back to
 
 ## Glyph sets and prompts
 
-`input.ParseGlyphSet` reads versioned glyph-set YAML and refuses unknown fields, trailing documents, empty devices or entries, returning `*loaderr.Error` with field and source location. `input.EncodeGlyphSet` validates and writes deterministic sorted YAML.
+A `GlyphSet` is a version 1 YAML file mapping device families (`keyboard`, `mouse`, `touch`, `xbox`, `playstation`, `nintendo`, `steam_deck`, `gamepad`) and input tokens to prompts. A token is the binding's name as `game.yaml` writes it: the key name of a `Key` binding (`space`, `e`), the code of a `KeyCode` binding (`Space`, `KeyK`), or the mouse or gamepad button name (`left`, `south`). Touch-region bindings use the token `tap`. `input.ParseGlyphSet` refuses unknown fields, trailing documents, a missing or unsupported version and empty devices or entries, returning a `*loaderr.Error` with the field and source line; `input.EncodeGlyphSet` validates and writes deterministic YAML with sorted keys.
 
-The [placeholder pack](placeholder.md#loading-it-in-code) provides a CC0 glyph set and its atlas through `placeholder.PromptGlyphs()`. Touch-region bindings use the `tap` token. The controller families share generic frames for buttons without a family-specific glyph.
+Install a set with `PromptTable.SetGlyphSet` and call `PromptForBindings(action, actions, tracker)`. It returns an explicit table entry registered for the active device itself first, then the glyph set's prompt for the first of the action's current bindings, including enabled mapping contexts, that the device can press, looked up along the device fallback chain, and finally the table's fallback chain and the action name. `DefaultPromptTable` supplies fallback prompts for common actions. `PromptFor(action, tracker)` reads the table only.
+
+The [placeholder pack](placeholder.md#loading-it-in-code) provides a CC0 glyph set and its atlas through `placeholder.PromptGlyphs()`. The controller families share generic frames for buttons without a family-specific glyph.
 
 ## Pointer and touch snapshots
 
@@ -563,4 +563,4 @@ The [placeholder pack](placeholder.md#loading-it-in-code) provides a CC0 glyph s
 
 ## Contexts, vectors and trigger descriptors
 
-`Actions.PushContext` installs prioritized binding layers with physical-input consumption, and `Vector` normalizes paired axes by default. `TriggerSpec` provides a strict, serializable vocabulary for hold, tap, double-tap, chord and repeat adapters; validate it before installing a fixed-step trigger implementation.
+`Actions.PushContext` installs prioritized binding layers with physical-input consumption, and `Vector` normalizes paired axes by default. `TriggerSpec` is a serializable descriptor for hold, tap, double-tap, chord and repeat triggers, and `TriggerSpec.Validate` checks its kind and durations. `Actions` does not evaluate triggers yet, so a game validates the descriptor and runs its own fixed-step adapter.

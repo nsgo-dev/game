@@ -270,4 +270,4 @@ mgr := assets.NewManager(cx, assets.WithRemote(assets.RemoteOptions{
 
 ## 导出分包与容量上限（#1735）
 
-`pkg/tooling/assets.Layout` 根据已测量的资源组和导出预设的 `delivery` 映射生成确定性的分包报告。未列出的组留在 `main`，命名子包和 `remote` 组分别报告。`AssetCaps.Main` 与 `AssetCaps.Total` 超限时返回带超限字节数的报告，发布前即可让构建失败。文件与分包名称按固定顺序排序，保证 CI 输出稳定。
+`pkg/tooling/assets.Layout` 根据已测量的资源组和导出预设的 `delivery` 映射生成确定性的分包报告。未列出的组留在 `main`，命名子包和 `remote` 组分别报告。`AssetCaps.Main` 与 `AssetCaps.Total` 超限时返回带超限字节数的报告，发布前即可让构建失败。每个包内的文件按路径排序，子包按名称排序，保证 CI 输出稳定。名为 `main` 的子包会被拒绝，否则它的组会被并入主包。

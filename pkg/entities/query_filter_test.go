@@ -18,3 +18,25 @@ func TestEach1WithoutSkipsExcludedComponents(t *testing.T) {
 		t.Fatalf("got %v, want [%v]", got, a)
 	}
 }
+
+func TestEach1WithoutDoesNotAllocate(t *testing.T) {
+	type dead struct{}
+	w := entities.NewWorld()
+	for i := range 8 {
+		e := w.Spawn()
+		entities.Set(w, e, i)
+		if i%2 == 0 {
+			entities.Set(w, e, dead{})
+		}
+	}
+	sum := 0
+	if a := testing.AllocsPerRun(100, func() {
+		entities.Each1Without[int, dead](w, func(_ entities.Entity, v *int) bool {
+			sum += *v
+			return true
+		})
+	}); a != 0 {
+		t.Fatalf("Each1Without allocated %.1f times/run, want 0", a)
+	}
+	_ = sum
+}

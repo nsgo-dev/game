@@ -6,21 +6,28 @@ import "fmt"
 type TriggerKind string
 
 const (
-	TriggerHold      TriggerKind = "hold"
-	TriggerTap       TriggerKind = "tap"
+	// TriggerHold fires once the binding has been held for TimeMillis.
+	TriggerHold TriggerKind = "hold"
+	// TriggerTap fires when the binding is released within TimeMillis of being pressed.
+	TriggerTap TriggerKind = "tap"
+	// TriggerDoubleTap fires on a second tap within IntervalMillis of the first.
 	TriggerDoubleTap TriggerKind = "doubleTap"
-	TriggerChord     TriggerKind = "chord"
-	TriggerRepeat    TriggerKind = "repeat"
+	// TriggerChord fires while the binding is held together with the action named by With.
+	TriggerChord TriggerKind = "chord"
+	// TriggerRepeat fires on press and then every IntervalMillis while the binding is held.
+	TriggerRepeat TriggerKind = "repeat"
 )
 
-// TriggerSpec is the serializable trigger portion of a binding. Gesture
-// recognition remains platform-neutral and callers can validate configs before
-// installing their own step adapter.
+// TriggerSpec is the serializable trigger portion of a binding. It only describes a trigger: Actions does not evaluate it yet, so a game validates the spec and runs its own fixed-step adapter.
 type TriggerSpec struct {
-	Kind           TriggerKind `yaml:"kind"`
-	TimeMillis     int         `yaml:"time,omitempty"`
-	IntervalMillis int         `yaml:"interval,omitempty"`
-	With           string      `yaml:"with,omitempty"`
+	// Kind is the trigger kind.
+	Kind TriggerKind `yaml:"kind"`
+	// TimeMillis is the hold or tap duration in milliseconds.
+	TimeMillis int `yaml:"time,omitempty"`
+	// IntervalMillis is the double-tap window or repeat interval in milliseconds.
+	IntervalMillis int `yaml:"interval,omitempty"`
+	// With names the other action a chord requires.
+	With string `yaml:"with,omitempty"`
 }
 
 // Validate checks trigger vocabulary and duration fields.

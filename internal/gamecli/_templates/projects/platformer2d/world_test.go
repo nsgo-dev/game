@@ -205,3 +205,39 @@ func TestSceneMarkersDriveRuntimeStart(t *testing.T) {
 		t.Fatalf("scene-backed goal = %v, want [65 9]", w.goal)
 	}
 }
+
+// The shipped scene's markers sit where the level grid's P, C and G already are, so moving them is what shows the run takes its start, checkpoint and goal from the scene.
+func TestMovedSceneMarkersMoveStartCheckpointAndGoal(t *testing.T) {
+	d := mustLoadData()
+	plain, err := newWorld(d, 320, 180)
+	if err != nil {
+		t.Fatal(err)
+	}
+	moved := map[string]float32{"player": 48, "checkpoint": 448, "goal": 1056}
+	for li := range d.scene.Layers {
+		objs := d.scene.Layers[li].Objects
+		for oi := range objs {
+			kind, _ := objs[oi].Properties["kind"].(string)
+			if x, ok := moved[kind]; ok {
+				objs[oi].X = x
+				delete(moved, kind)
+			}
+		}
+	}
+	if len(moved) != 0 {
+		t.Fatalf("scenes/level1.scene.yaml has no marker of kind %v", moved)
+	}
+	w, err := newWorld(d, 320, 180)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if w.start.X != 48 || w.start.Y != plain.start.Y {
+		t.Errorf("start = (%v,%v), want (48,%v)", w.start.X, w.start.Y, plain.start.Y)
+	}
+	if len(w.checkpoints) != 1 || w.checkpoints[0].col != 28 || w.checkpoints[0].row != plain.checkpoints[0].row {
+		t.Errorf("checkpoints = %+v, want one at column 28, row %d", w.checkpoints, plain.checkpoints[0].row)
+	}
+	if w.goal != [2]int{66, plain.goal[1]} {
+		t.Errorf("goal = %v, want [66 %d]", w.goal, plain.goal[1])
+	}
+}
