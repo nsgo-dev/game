@@ -110,6 +110,7 @@ func (g *Game) saveProgress(slot string) error {
 		return err
 	}
 	delete(g.blockedSaves, slot)
+	delete(g.blockedErrors, slot)
 	g.saved = &s
 	return nil
 }
