@@ -73,7 +73,6 @@ metrics:
       heatMap: true
       aggregate: sum
       heatMap: true
-
 baselines:
   idle:
     outcome: stall

@@ -71,7 +71,6 @@ metrics:
       key: death
       aggregate: sum
       heatMap: true
-
 baselines:
   idle:
     outcome: stall
