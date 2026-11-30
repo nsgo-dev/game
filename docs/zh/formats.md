@@ -2623,13 +2623,14 @@ operators:
     totp: required
   - id: ci
     role: viewer
+    tokensNotBefore: "2026-11-30T12:00:00Z"
 roles:
   support-lead:
     - '*.read'
     - accounts.*
 ```
 
-`password` 是 PHC 字符串格式的 argon2id 哈希，从不是明文密码；只用持有者令牌的运维人员没有这一项。`totp` 为 `required` 或省略。`role` 是内置角色（`viewer`、`support`、`moderator`、`operator`、`owner`）或 `roles` 中的角色；`roles` 把角色名映射到权限模式，按名称排序写出。同样的 `admin:` 块（`addr`、`operators`、`audit`、`allowedOrigins`、`sessionTTL`、`idleTimeout`）是账号、云存档和排行榜服务配置中可选的最后一个字段。
+`password` 是 PHC 字符串格式的 argon2id 哈希，从不是明文密码；只用持有者令牌的运维人员没有这一项。`totp` 为 `required` 或省略。`tokensNotBefore` 省略，或为带引号、精确到秒的 RFC 3339 UTC 时间，该运维人员在此之前签发的持有者令牌都被拒绝。`role` 是内置角色（`viewer`、`support`、`moderator`、`operator`、`owner`）或 `roles` 中的角色；`roles` 把角色名映射到权限模式，按名称排序写出。监听地址把接受过的 TOTP 验证码记录为它旁边 `<name>.totp-used` 目录中名为 `<operator>@<时间步>` 的空文件，`game admin` 从不编辑它们。同样的 `admin:` 块（`addr`、`operators`、`audit`、`allowedOrigins`、`sessionTTL`、`idleTimeout`）是账号、云存档和排行榜服务配置中可选的最后一个字段。
 
 <!-- format: online/admin#totp -->
 ### 运维人员 TOTP 密钥

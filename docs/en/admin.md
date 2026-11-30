@@ -47,19 +47,20 @@ operators:
     totp: required
   - id: ci
     role: viewer
+    tokensNotBefore: "2026-11-30T12:00:00Z"
 roles:
   support-lead:
     - '*.read'
     - accounts.*
 ```
 
-An operator ID is 1 to 64 characters of `a-z`, `0-9`, `.`, `_` and `-`; audit records name it as `op:<id>`. An operator without a password cannot sign in with a session and uses bearer tokens only, as a CI job does. `totp: required` adds a code from an authenticator app at sign-in.
+An operator ID is 1 to 64 characters of `a-z`, `0-9`, `.`, `_` and `-`; audit records name it as `op:<id>`. An operator without a password cannot sign in with a session and uses bearer tokens only, as a CI job does. `totp: required` adds a code from an authenticator app at sign-in. `tokensNotBefore`, a UTC time in whole seconds, refuses the operator's bearer tokens issued before it.
 
 A permission is a `service.action` string, such as `accounts.suspend` or `cloudsave.restore`. A role grants a list of patterns: `*` (everything), `service.*` (every action of one service), `*.action` (one action of every service) or an exact permission. `*.read` grants `accounts.read` but not `cloudsave.read.payload`, so reading a save's contents, which may hold personal data, needs its own grant. The built-in roles:
 
 | Role | Patterns |
 | --- | --- |
-| `viewer` | `*.read` |
+| `viewer` | `*.read`, which includes `audit.read`: the audit log, with every operator's actions and failed sign-ins |
 | `support` | `*.read`, `accounts.export`, `accounts.revoke`, `accounts.suspend`, `cloudsave.read.payload`, `cloudsave.restore` |
 | `moderator` | `*.read`, `accounts.revoke`, `accounts.suspend`, `leaderboard.delete`, `leaderboard.hide` |
 | `operator` | `*.read`, `accounts.*`, `cloudsave.*`, `leaderboard.*`, `server.*` |
@@ -77,9 +78,10 @@ go tool game admin operator add -role viewer -no-password ci
 printf '%s\n' "$NEW_PASSWORD" | go tool game admin operator passwd ada
 go tool game admin operator totp ada
 go tool game admin operator totp -off ada
+go tool game admin operator revoke-tokens ci
 ```
 
-`-file` names the operators file (`operators.yaml` by default). A password is read from the first line of standard input, 12 to 1024 characters; the line is echoed on a terminal, so pipe it in from a password manager or a secret store. `add -totp` and `totp` write a new 160-bit secret to the `.totp.yaml` file, readable by its owner alone, and print it with its `otpauth://` URI for an authenticator app (`-issuer` sets the name the app shows). Keep the `.totp.yaml` file out of version control; the operators file holds no secret in the clear and may be reviewed like any other text file. Both formats are on [File Formats](formats.md#operators).
+`-file` names the operators file (`operators.yaml` by default). A password is read from the first line of standard input, 12 to 1024 characters; the line is echoed on a terminal, so pipe it in from a password manager or a secret store. `add -totp` and `totp` write a new 160-bit secret to the `.totp.yaml` file, readable by its owner alone, and print it with its `otpauth://` URI for an authenticator app (`-issuer` sets the name the app shows). `revoke-tokens` sets the operator's `tokensNotBefore` to now, so every bearer token issued for it until then is refused; `add` sets it too, so the tokens of an earlier operator with the same ID stay refused. Keep the `.totp.yaml` file out of version control; the operators file holds no secret in the clear and may be reviewed like any other text file. Both formats are on [File Formats](formats.md#operators).
 
 ## Signing in
 
@@ -92,7 +94,7 @@ Content-Type: application/json
 {"operator": "ada", "password": "...", "totp": "123456"}
 ```
 
-The answer is `{"service", "operator", "role", "permissions", "via": "session", "csrf", "expires"}` and a `nsgo_admin` cookie that is `HttpOnly`, `SameSite=Strict`, limited to `/admin/` and `Secure` behind TLS (or a proxy that sets `X-Forwarded-Proto: https`). A wrong operator, password or code all answer 401 `invalid_credentials`. A TOTP code is good for its 30-second step and one step on either side, and is accepted once: signing in again with the same code, even within its window, is refused. Five refusals in a row lock the operator ID for five minutes (429 `locked`). Sessions live in the daemon's memory, so a restart signs everyone out; a session also ends when its operator leaves the operators file or changes password.
+The answer is `{"service", "operator", "role", "permissions", "via": "session", "csrf", "expires"}` and a `nsgo_admin_<service>` cookie (such as `nsgo_admin_accounts`, so the listeners of several services on one host keep their sessions apart) that is `HttpOnly`, `SameSite=Strict`, limited to `/admin/` and `Secure` behind TLS (or a proxy that sets `X-Forwarded-Proto: https`). A wrong operator, password or code all answer 401 `invalid_credentials`. A TOTP code is good for its 30-second step and one step on either side, and is accepted once: signing in again with the same code, even within its window, is refused, on every service that shares the operators file and after a restart. The listeners record the codes they accept in the `.totp-used` directory beside the operators file (`operators.totp-used` for `operators.yaml`), which each daemon needs to be able to write; a TOTP sign-in that cannot be recorded there answers 503. Five refusals in a row lock the operator ID for five minutes (429 `locked`), and an ID never has more sign-ins in flight than it has refusals left, so attempts sent at once are refused with 429 rather than checked. Sessions live in the daemon's memory, so a restart signs everyone out; a session also ends when its operator leaves the operators file or changes password.
 
 Every state-changing request made with the cookie must carry the session's CSRF token in `X-CSRF-Token` and an `Origin` header naming an allowed origin or the listener itself; otherwise it gets 403 `csrf`. A sign-in from a browser must come from such an origin too. `GET /admin/v1/whoami` returns the operator, its role and permissions, and for a session the CSRF token again, so a reloaded console page can pick it up. `DELETE /admin/v1/session` signs out.
 
@@ -104,11 +106,13 @@ A command-line tool or a CI job sends `Authorization: Bearer <token>` instead, w
 accountsd admin-token -config accounts.yaml -key key.pem -operator ci -ttl 24h
 ```
 
-The token's subject is `op:ci`; every daemon's admin listener accepts it with the key set it already verifies players with, for as long as `-ttl` (1m to 720h) and the operator stays in its operators file. A request with a token needs no CSRF token, since a browser never attaches one by itself. The account service never issues a player a token for the `admin` audience: every service's configuration refuses `admin` as its audience.
+The operator must be in the operators file the configuration's `admin:` block names, or the one `-operators` names when `accounts.yaml` has no such block. The token's subject is `op:ci`; every daemon's admin listener accepts it with the key set it already verifies players with, for as long as `-ttl` (1m to 720h), the operator stays in its operators file and the token was issued no earlier than the operator's `tokensNotBefore`. A password change does not end tokens: `game admin operator revoke-tokens` does. A request with a token needs no CSRF token, since a browser never attaches one by itself. The account service never issues a player a token for the `admin` audience: every service's configuration refuses `admin` as its audience.
 
 ## Audit log
 
-Every state-changing request, refused or not, writes an `audit.Record`: the actor `op:<id>`, the route's action (such as `accounts.suspend`), what it acted on, and the method, path, status and whether it came with a session or a token. A missing permission writes `admin.denied` for reads too. Sign-in writes `admin.signin` or `admin.signin.failed`, and sign-out `admin.signout`. A request with no session or token is refused with 401, and recorded as `admin.denied` by `anonymous` when it would have changed something.
+Every state-changing request, refused or not, writes an `audit.Record`: the actor `op:<id>`, the route's action (such as `accounts.suspend`), what it acted on, and the method, path, status and whether it came with a session or a token. A missing permission writes `admin.denied` for reads too. Sign-in writes `admin.signin` or `admin.signin.failed`, and sign-out `admin.signout`. A request with no session or token is refused with 401, and recorded as `admin.denied` by `anonymous` when it would have changed something. Every record the listener writes has the remote address in `remote`; behind a proxy that is the proxy's.
+
+Anonymous requests cost their sender nothing, so their records (`admin.denied` by `anonymous` and `admin.signin.failed`) are limited to 30 a minute per remote address; the next record from that address once a minute has passed counts the ones left out in `suppressed`. Operators' records are never left out: they wait up to ten seconds for room in the audit log's queue. A sign-in whose record cannot be queued in that time is refused with 503 `audit_unavailable`; the record of a call already made is written to the daemon's log instead. The daemon also logs an error whenever the audit log drops records.
 
 `GET /admin/v1/audit` reads the records back for operators with `audit.read`:
 
@@ -120,7 +124,7 @@ Every state-changing request, refused or not, writes an `audit.Record`: the acto
 | `limit` | At most this many records, 1 to 1000 (the default). |
 | `cursor` | Continue from the `next` of the previous answer. |
 
-The answer is `{"records": [{"time", "actor", "action", "subject", "data"}], "next"}` in the order the records were written; `next` is absent once there is nothing more.
+The answer is `{"records": [{"time", "actor", "action", "subject", "data"}], "next", "corrupt"}` in the order the records were written; `next` is absent once there is nothing more, and `corrupt`, present when not zero, counts lines skipped because they are not records, such as one torn by a crash. A last line still being written is left for a later read.
 
 ## Routes of a service
 
@@ -139,7 +143,7 @@ err := srv.Handle(admin.Route{
 })
 ```
 
-The `Server` authenticates the request, checks the CSRF token and the permission, runs the handler and writes the audit record with the handler's subject and details and the status it answered; `AuditReads` audits a `GET` route too, for reads of personal data. A daemon passes its routes to `admin.Listen` in `ListenOptions.Routes`. A handler that authorizes requests itself, such as `gameserver.Inspector`, mounts with `Server.Mount`; `admin.Require(authorizer, w, r, permission)` is the same check for any handler, and `*admin.Server` is the `Authorizer` it takes:
+The `Server` authenticates the request, checks the CSRF token and the permission, runs the handler and writes the audit record with the handler's subject and details and the status it answered; `AuditReads` audits a `GET` route too, for reads of personal data. A daemon passes its routes to `admin.Listen` in `ListenOptions.Routes`. A handler that authorizes requests itself, such as `gameserver.Inspector`, mounts with `Server.Mount`; `admin.Require(authorizer, w, r, permission)` is the same check for any handler, and `*admin.Server` is the `Authorizer` it takes. With a `*admin.Server`, `Require` records the refusals a route records; a mounted handler that changes state writes the audit record of each call it makes itself:
 
 ```go
 insp := gameserver.NewOperatorInspector(srv) // server.read; server.pprof for profiles

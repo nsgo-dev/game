@@ -223,7 +223,7 @@ ACCOUNTS_POSTGRES_DSN=postgres://... accountsd serve -config accounts.yaml -key 
 
 ### 运维人员访问
 
-`accounts.yaml` 末尾可选的 `admin:` 块让 `serve` 在单独的地址上运行[管理监听地址](admin.md)，供运维人员文件中的运维人员使用；没有该块时不存在任何管理路由。`accountsd admin-token -config accounts.yaml -key key.pem -operator ci -ttl 24h` 打印一个运维人员的持有者令牌，用服务的密钥为 `admin` 受众签名，每个服务的管理监听地址都接受它。配置拒绝把 `admin` 用作 `audience` 或列入 `audiences`，因此玩家拿不到这种令牌。
+`accounts.yaml` 末尾可选的 `admin:` 块让 `serve` 在单独的地址上运行[管理监听地址](admin.md)，供运维人员文件中的运维人员使用；没有该块时不存在任何管理路由。`accountsd admin-token -config accounts.yaml -key key.pem -operator ci -ttl 24h` 为 `admin:` 块所指定的运维人员文件（没有该块时为 `-operators` 指定的文件）中的一个运维人员打印持有者令牌，用服务的密钥为 `admin` 受众签名，每个服务的管理监听地址都接受它。配置拒绝把 `admin` 用作 `audience` 或列入 `audiences`，因此玩家拿不到这种令牌。
 
 ## 会话生命周期核心
 

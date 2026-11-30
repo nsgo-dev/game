@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 
 	"go.yaml.in/yaml/v3"
 
@@ -34,6 +35,7 @@ const TOTPRequired = "required"
 //	    totp: required
 //	  - id: ci
 //	    role: viewer
+//	    tokensNotBefore: 2026-11-30T12:00:00Z
 //	roles:
 //	  support-lead:
 //	    - "*.read"
@@ -59,6 +61,26 @@ type Operator struct {
 	Password string `yaml:"password,omitempty"`
 	// TOTP is TOTPRequired when sign-in also needs a TOTP code, whose secret is in the TOTP secrets file, or empty.
 	TOTP string `yaml:"totp,omitempty"`
+	// TokensNotBefore, when set, is an RFC 3339 UTC time in whole seconds, such as 2026-11-30T12:00:00Z: bearer tokens of the operator issued before it are refused. game admin operator add sets it, so the tokens of an earlier operator with the same ID stay refused, and game admin operator revoke-tokens moves it to the present.
+	TokensNotBefore string `yaml:"tokensNotBefore,omitempty"`
+}
+
+// tokensNotBefore returns TokensNotBefore as a time, zero when it is not set.
+func (op Operator) tokensNotBefore() time.Time {
+	t, _ := parseNotBefore(op.TokensNotBefore)
+	return t
+}
+
+// parseNotBefore parses a TokensNotBefore value, which must be in the form time.RFC3339 writes a UTC time in whole seconds.
+func parseNotBefore(v string) (time.Time, error) {
+	if v == "" {
+		return time.Time{}, nil
+	}
+	t, err := time.Parse(time.RFC3339, v)
+	if err != nil || t.UTC().Format(time.RFC3339) != v {
+		return time.Time{}, fmt.Errorf("%q is not an RFC 3339 UTC time in whole seconds", v)
+	}
+	return t, nil
 }
 
 // TOTPSecrets is the TOTP secrets file, kept beside the operators file under the name TOTPPath gives and readable by the service alone:
@@ -94,6 +116,11 @@ func TOTPPath(operatorsPath string) string {
 		}
 	}
 	return base + ".totp.yaml"
+}
+
+// TOTPUsedDir returns the directory, beside the operators file at operatorsPath, where the listeners that share that file record the TOTP codes they accepted (Options.TOTPUsed): the same name with ".totp-used" in place of its ".yaml" or ".yml" extension, so operators.yaml has operators.totp-used.
+func TOTPUsedDir(operatorsPath string) string {
+	return strings.TrimSuffix(TOTPPath(operatorsPath), ".yaml") + "-used"
 }
 
 // base32NoPad is the encoding of TOTP secrets: RFC 4648 base32, upper case, unpadded.
@@ -165,6 +192,9 @@ func (f *Operators) Validate() error {
 		}
 		if op.TOTP != "" && op.TOTP != TOTPRequired {
 			return loaderr.Errorf(path+".totp", fmt.Sprintf("set totp to %q or remove it", TOTPRequired), "admin: operator %q: unknown totp value %q", op.ID, op.TOTP)
+		}
+		if _, err := parseNotBefore(op.TokensNotBefore); err != nil {
+			return loaderr.Errorf(path+".tokensNotBefore", "set tokensNotBefore to a UTC time in whole seconds such as 2026-11-30T12:00:00Z, or run game admin operator revoke-tokens", "admin: operator %q: tokensNotBefore %v", op.ID, err)
 		}
 		if op.TOTP == TOTPRequired && op.Password == "" {
 			return loaderr.Errorf(path+".totp", "give the operator a password with game admin operator passwd, or remove totp: a token-only operator never signs in with a code", "admin: operator %q requires TOTP but has no password", op.ID)

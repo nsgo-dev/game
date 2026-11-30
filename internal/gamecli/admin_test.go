@@ -40,7 +40,7 @@ func TestAdminOperatorAddPasswdTOTP(t *testing.T) {
 	if ok, err := admin.VerifyPassword("correct horse battery", ada.Password); !ok || err != nil || ada.Role != admin.RoleOwner || ada.TOTP != "" || secrets != nil {
 		t.Fatalf("ada = %+v, secrets %v, %v", ada, secrets, err)
 	}
-	if ci, ok := ops.Operator("ci"); !ok || ci.Password != "" {
+	if ci, ok := ops.Operator("ci"); !ok || ci.Password != "" || ci.TokensNotBefore == "" {
 		t.Errorf("ci = %+v", ci)
 	}
 	data, _ := os.ReadFile(file)
@@ -78,6 +78,20 @@ func TestAdminOperatorAddPasswdTOTP(t *testing.T) {
 	ada, _ = ops.Operator("ada")
 	if ok, _ := admin.VerifyPassword("another long password", ada.Password); !ok || ada.TOTP != admin.TOTPRequired {
 		t.Errorf("after passwd ada = %+v", ada)
+	}
+
+	// add sets tokensNotBefore, so the tokens of an earlier operator with the same ID stay refused, and revoke-tokens moves it on.
+	before := time.Now().UTC().Truncate(time.Second)
+	if code, out, stderr := runAdmin(t, "", "-file", file, "operator", "revoke-tokens", "ci"); code != 0 || !strings.Contains(out, "ci") {
+		t.Fatalf("revoke-tokens = %d: %s %s", code, out, stderr)
+	}
+	ops, _, _ = admin.LoadOperators(file)
+	ci, _ := ops.Operator("ci")
+	if nb, err := time.Parse(time.RFC3339, ci.TokensNotBefore); err != nil || nb.Before(before) {
+		t.Errorf("ci.TokensNotBefore = %q after revoke-tokens, %v", ci.TokensNotBefore, err)
+	}
+	if code, _, stderr := runAdmin(t, "", "-file", file, "operator", "revoke-tokens", "nobody"); code != 1 || !strings.Contains(stderr, "no operator") {
+		t.Errorf("revoke-tokens of an unknown operator = %d, %q", code, stderr)
 	}
 
 	if code, _, _ := runAdmin(t, "", "-file", file, "operator", "totp", "-off", "ada"); code != 0 {

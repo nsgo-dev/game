@@ -51,7 +51,7 @@ Running the command as `nsgo game` through NSGo's generic extension mechanism (a
 | `navmesh` | Bakes a scene's glTF level geometry into a navigation mesh for each agent type `game.yaml` declares, written to the file the scene's `navMesh` names |
 | `merge` | Merges scene YAML files object by object for Git, or sets up and checks the `nsgo-scene` Git merge driver in a project |
 | `schema` | Writes the project's scene JSON Schema, including its registered components and plugins, or the built-in scene schema when the project has no editor command of its own |
-| `admin` | Adds an operator to a service's operators file, sets its password, or enrolls it for TOTP sign-in |
+| `admin` | Adds an operator to a service's operators file, sets its password, enrolls it for TOTP sign-in, or revokes its bearer tokens |
 | `version` | Prints the game and NSGo module versions, Go toolchain, operating system and architecture; `-json` writes machine-readable JSON and `-version` is an alias |
 | `completion` | Writes a completion script for zsh, bash or fish |
 | `help` | Lists the commands, or shows one command's flags |
@@ -673,7 +673,7 @@ printf '%s\n' "$PASSWORD" | go tool game admin operator add -role owner -totp ad
 go tool game admin -file ops/operators.yaml operator totp ada
 ```
 
-Edits the operators file of a service's [admin listener](admin.md), `operators.yaml` by default (`-file`): `operator add` adds an operator with a role (`-role`), a password read from the first line of standard input (or none with `-no-password`, for a token-only operator such as a CI job) and, with `-totp`, a TOTP secret; `operator passwd` replaces an operator's password; `operator totp` enrolls an operator for TOTP sign-in, or with `-off` stops requiring it. A TOTP secret goes to the `.totp.yaml` file beside the operators file, readable by its owner alone, and is printed with the `otpauth://` URI to enroll an authenticator app with. The operators file only ever holds argon2id hashes.
+Edits the operators file of a service's [admin listener](admin.md), `operators.yaml` by default (`-file`): `operator add` adds an operator with a role (`-role`), a password read from the first line of standard input (or none with `-no-password`, for a token-only operator such as a CI job) and, with `-totp`, a TOTP secret; `operator passwd` replaces an operator's password; `operator totp` enrolls an operator for TOTP sign-in, or with `-off` stops requiring it; `operator revoke-tokens` refuses every bearer token issued for an operator until now, by setting its `tokensNotBefore`. A TOTP secret goes to the `.totp.yaml` file beside the operators file, readable by its owner alone, and is printed with the `otpauth://` URI to enroll an authenticator app with. The operators file only ever holds argon2id hashes.
 
 ### completion
 

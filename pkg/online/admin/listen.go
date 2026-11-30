@@ -2,6 +2,7 @@ package admin
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -82,25 +83,25 @@ type Listener struct {
 	stop     chan struct{}
 	reloaded chan struct{}
 	stamps   [2]fileStamp
+	dropped  uint64
 	once     sync.Once
 }
 
-// fileStamp is what a reload compares to tell that a file changed.
+// fileStamp is what a reload compares to tell that a file changed: a hash of its content, which changes when a password does even where the file's size and modification time do not.
 type fileStamp struct {
-	mod  time.Time
-	size int64
-	ok   bool
+	sum [sha256.Size]byte
+	ok  bool
 }
 
 func stampOf(path string) fileStamp {
-	fi, err := os.Stat(path)
+	data, err := os.ReadFile(path)
 	if err != nil {
 		return fileStamp{}
 	}
-	return fileStamp{mod: fi.ModTime(), size: fi.Size(), ok: true}
+	return fileStamp{sum: sha256.Sum256(data), ok: true}
 }
 
-// Listen starts the admin listener c describes: it loads the operators file and its TOTP secrets, opens the audit log, adds o.Routes and listens on c.Addr. Relative paths in c are relative to base, the directory of the configuration file. The listener reloads the operators and secrets files when they change, keeping the files in force when the new ones do not load. Stop it with Shutdown.
+// Listen starts the admin listener c describes: it loads the operators file and its TOTP secrets, opens the audit log, adds o.Routes and listens on c.Addr. Accepted TOTP codes are recorded in TOTPUsedDir of the operators file, created when first needed, so a code accepted by one listener sharing that file is refused by the others and after a restart. Relative paths in c are relative to base, the directory of the configuration file. The listener reloads the operators and secrets files when they change, keeping the files in force when the new ones do not load. Stop it with Shutdown.
 func Listen(ctx context.Context, c Config, base string, o ListenOptions) (*Listener, error) {
 	if err := c.Validate("admin"); err != nil {
 		return nil, err
@@ -128,6 +129,7 @@ func Listen(ctx context.Context, c Config, base string, o ListenOptions) (*Liste
 		Service:        o.Service,
 		Operators:      ops,
 		TOTP:           secrets,
+		TOTPUsed:       TOTPUsedDir(opsPath),
 		Tokens:         o.Tokens,
 		Audit:          w,
 		AuditDir:       auditDir,
@@ -197,7 +199,7 @@ func (l *Listener) Reload() error {
 	return l.Server.SetOperators(ops, secrets)
 }
 
-// watch reloads the operators files when their modification time or size changes, until Shutdown.
+// watch reloads the operators files when their content changes, and logs records the audit log dropped, until Shutdown.
 func (l *Listener) watch() {
 	defer close(l.reloaded)
 	t := time.NewTicker(reloadEvery)
@@ -207,6 +209,10 @@ func (l *Listener) watch() {
 		case <-l.stop:
 			return
 		case <-t.C:
+		}
+		if d := l.audit.Dropped(); d != l.dropped {
+			l.log.Error("admin: the audit log dropped records", "dropped", d-l.dropped, "total", d)
+			l.dropped = d
 		}
 		now := [2]fileStamp{stampOf(l.opsPath), stampOf(TOTPPath(l.opsPath))}
 		if now == l.stamps {

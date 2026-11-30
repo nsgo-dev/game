@@ -1,6 +1,7 @@
 package admin
 
 import (
+	"context"
 	"crypto/rand"
 	"crypto/sha256"
 	"crypto/subtle"
@@ -10,9 +11,13 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"net"
 	"net/http"
 	"net/url"
+	"os"
+	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -39,7 +44,7 @@ const (
 const (
 	// CSRFHeader carries the session's CSRF token on every state-changing request made with a session cookie.
 	CSRFHeader = "X-CSRF-Token"
-	// CookieName is the session cookie's name.
+	// CookieName is the session cookie's name for a Server without a Service; a Server with one names its cookie CookieName + "_" + Service, such as nsgo_admin_accounts, so the listeners of several services on one host keep their sessions apart.
 	CookieName = "nsgo_admin"
 )
 
@@ -55,7 +60,7 @@ const (
 	ActionDenied = "admin.denied"
 )
 
-// Sign-in throttling: after maxFailures refused sign-ins in a row an operator ID is locked for lockout, and at most hashSlots password checks run at once.
+// Sign-in throttling: after maxFailures refused sign-ins in a row an operator ID is locked for lockout, an ID never has more attempts in flight than it has refusals left before the lock, and at most hashSlots password checks run at once.
 const (
 	maxFailures = 5
 	lockout     = 5 * time.Minute
@@ -68,11 +73,22 @@ const (
 	maxSignInBody = 4 << 10
 )
 
+// Audit throttling. Records of anonymous requests (refusals and failed sign-ins) cost the sender nothing, so one remote host writes at most anonPerWindow of them per anonWindow; the next one it writes after that counts the ones left out in its data's "suppressed". Operators' records wait up to auditWait for room in the audit log's queue instead of being dropped.
+const (
+	anonPerWindow = 30
+	anonWindow    = time.Minute
+	// maxAnonHosts bounds the hosts tracked; past it, records of hosts not yet tracked are counted and left out until a window ends.
+	maxAnonHosts = 10000
+	auditWait    = 10 * time.Second
+)
+
 var (
 	// ErrUnauthenticated reports a request with no valid session or token.
 	ErrUnauthenticated = errors.New("admin: unauthenticated")
 	// ErrCSRF reports a state-changing request on a session that does not come from an allowed origin or does not carry the session's CSRF token.
 	ErrCSRF = errors.New("admin: CSRF check failed")
+	// ErrAuditUnavailable reports an operator's audit record that could not be queued in time, so the request it records was refused or, for a call already made, logged to Options.Logger instead.
+	ErrAuditUnavailable = errors.New("admin: audit log unavailable")
 )
 
 // AuditLog receives the records a Server writes. *audit.Writer is one.
@@ -80,34 +96,56 @@ type AuditLog interface {
 	Log(audit.Record)
 }
 
+// AuditWaiter is an AuditLog that can wait for room in its queue rather than drop a record. *audit.Writer is one. A Server whose AuditLog is one writes operators' records with LogWait: it refuses a sign-in whose record cannot be queued within ten seconds with 503, and writes the record of a call already made to Options.Logger instead.
+type AuditWaiter interface {
+	LogWait(ctx context.Context, r audit.Record) error
+}
+
 // Authorizer authenticates an admin request. It returns the operator behind the request, ErrUnauthenticated when there is none, or ErrCSRF when a state-changing request on a session fails the CSRF check; only a nil error lets the request proceed. *Server is one; gameserver.Inspector and the command registry take one.
 type Authorizer interface {
 	Authorize(r *http.Request) (*Principal, error)
 }
 
-// DenialRecorder is an Authorizer that also records refusals; Require calls it when a principal lacks a permission.
+// Reasons a DenialRecorder is given.
+const (
+	// DenialUnauthenticated is a state-changing request with no or an invalid session or token.
+	DenialUnauthenticated = "unauthenticated"
+	// DenialCSRF is a state-changing request on a session that failed the CSRF check.
+	DenialCSRF = "csrf"
+	// DenialPermission is a request whose operator lacks the permission.
+	DenialPermission = "permission"
+)
+
+// DenialRecorder is an Authorizer that also records refusals. Require calls it for a missing permission, a failed CSRF check and a state-changing request with no or an invalid session or token; p is nil when no operator is known.
 type DenialRecorder interface {
-	RecordDenial(r *http.Request, p *Principal, permission string)
+	RecordDenial(r *http.Request, p *Principal, reason, permission string)
 }
 
-// Require authorizes r with a and checks that the principal has permission, answering 401 (no or an invalid session or token), 403 with "csrf" (a failed CSRF check) or 403 with "forbidden" (a missing permission, recorded when a is a DenialRecorder) and returning false when it may not proceed. A nil a refuses every request with 401.
+// Require authorizes r with a and checks that the principal has permission, answering 401 (no or an invalid session or token), 403 with "csrf" (a failed CSRF check) or 403 with "forbidden" (a missing permission) and returning false when it may not proceed. When a is a DenialRecorder, as *Server is, it records each refusal Server.Handle's routes record. A handler that uses Require for a state-changing request writes the audit record of a call it makes itself. A nil a refuses every request with 401.
 func Require(a Authorizer, w http.ResponseWriter, r *http.Request, permission string) (*Principal, bool) {
 	if a == nil {
 		writeError(w, http.StatusUnauthorized, "unauthorized")
 		return nil, false
 	}
+	d, _ := a.(DenialRecorder)
 	p, err := a.Authorize(r)
 	switch {
 	case errors.Is(err, ErrCSRF):
+		if d != nil {
+			d.RecordDenial(r, p, DenialCSRF, permission)
+		}
 		writeError(w, http.StatusForbidden, "csrf")
 		return nil, false
 	case err != nil || p == nil:
+		if d != nil && unsafeMethod(r.Method) {
+			d.RecordDenial(r, nil, DenialUnauthenticated, permission)
+		}
 		writeError(w, http.StatusUnauthorized, "unauthorized")
 		return nil, false
 	}
 	if !p.Can(permission) {
-		if d, ok := a.(DenialRecorder); ok {
-			d.RecordDenial(r, p, permission)
+		if d != nil {
+			d.RecordDenial(r, p, DenialPermission, permission)
 		}
 		writeJSON(w, http.StatusForbidden, map[string]string{"error": "forbidden", "permission": permission})
 		return nil, false
@@ -117,12 +155,14 @@ func Require(a Authorizer, w http.ResponseWriter, r *http.Request, permission st
 
 // Options configure a Server.
 type Options struct {
-	// Service names the service the listener belongs to, such as "accounts"; whoami reports it.
+	// Service names the service the listener belongs to, such as "accounts": whoami reports it and the session cookie's name ends with it. Empty or 1 to 64 characters of a-z, 0-9, '.', '_' and '-'.
 	Service string
 	// Operators is the operators file. Required; SetOperators replaces it while the server runs.
 	Operators *Operators
 	// TOTP holds the secrets of the operators with totp: required; nil when none requires TOTP.
 	TOTP *TOTPSecrets
+	// TOTPUsed is a directory that records the TOTP codes accepted, one empty file per operator and time step, so a code accepted once is refused by every Server that shares the directory, including this one after a restart. Listen sets it to TOTPUsedDir of the operators file, which the services sharing that file share. Empty keeps the record in memory: a code is then refused again only by this Server until it stops.
+	TOTPUsed string
 	// Tokens verifies operator bearer tokens: a verifier for AdminAudience built from the account service's key set (authtoken.NewVerifierFor). Nil refuses bearer tokens, so operators sign in with sessions only.
 	Tokens *authtoken.Verifier
 	// Audit receives a record of every state-changing request and of every refusal. Required.
@@ -170,7 +210,7 @@ type Call struct {
 // SetSubject names what the call acts on in its audit record, such as "account:123" or "board:weekly/acct-9".
 func (c *Call) SetSubject(subject string) { c.subject = subject }
 
-// Set adds a detail to the call's audit record. The keys method, path, status and via are the Server's own.
+// Set adds a detail to the call's audit record. The keys method, path, status, via and remote are the Server's own.
 func (c *Call) Set(key string, value any) {
 	if c.data == nil {
 		c.data = make(map[string]any)
@@ -194,10 +234,18 @@ type session struct {
 	seen     time.Time
 }
 
-// failure counts an ID's refused sign-ins in a row.
+// failure counts an ID's refused sign-ins in a row and its attempts in flight.
 type failure struct {
-	count int
-	until time.Time
+	count   int
+	pending int
+	until   time.Time
+}
+
+// anonBudget is one remote host's records of anonymous requests in the current window.
+type anonBudget struct {
+	start      time.Time
+	n          int
+	suppressed int
 }
 
 // Server is the handler of a service's admin listener. It is safe for concurrent use; register routes with Handle before serving.
@@ -217,13 +265,18 @@ type Server struct {
 	dir      atomic.Pointer[directory]
 	hashes   chan struct{}
 	// dummy is a hash checked for an unknown operator, so a refusal takes as long whether or not the operator exists.
-	dummy string
+	dummy    string
+	cookie   string
+	totpUsed string
 
 	mu       sync.Mutex
 	sessions map[[32]byte]*session
 	failures map[string]*failure
 	// lastStep is the TOTP time step each operator last signed in with; a code of that step or an earlier one is refused, so a code cannot be replayed.
 	lastStep map[string]uint64
+	anon     map[string]*anonBudget
+	// anonOverflow counts records of anonymous requests left out because maxAnonHosts hosts were tracked.
+	anonOverflow int
 }
 
 // New returns a Server with the built-in routes.
@@ -236,6 +289,9 @@ func New(o Options) (*Server, error) {
 	}
 	if o.Tokens != nil && o.Tokens.Audience() != authtoken.AdminAudience {
 		return nil, fmt.Errorf("admin: Options.Tokens accepts audience %q, want %q", o.Tokens.Audience(), authtoken.AdminAudience)
+	}
+	if o.Service != "" && !validID(o.Service) {
+		return nil, fmt.Errorf("admin: Options.Service %q is not 1 to 64 characters of a-z, 0-9, '.', '_' and '-'", o.Service)
 	}
 	cfg := Config{SessionTTL: Duration(o.SessionTTL), IdleTimeout: Duration(o.IdleTimeout)}
 	if err := cfg.validateLifetimes(); err != nil {
@@ -258,6 +314,12 @@ func New(o Options) (*Server, error) {
 		sessions: make(map[[32]byte]*session),
 		failures: make(map[string]*failure),
 		lastStep: make(map[string]uint64),
+		anon:     make(map[string]*anonBudget),
+		cookie:   CookieName,
+		totpUsed: o.TOTPUsed,
+	}
+	if o.Service != "" {
+		s.cookie = CookieName + "_" + o.Service
 	}
 	if s.now == nil {
 		s.now = time.Now
@@ -290,6 +352,9 @@ func New(o Options) (*Server, error) {
 func (c *Config) validateLifetimes() error {
 	return (&Config{Addr: "-", Operators: "-", Audit: "-", SessionTTL: c.SessionTTL, IdleTimeout: c.IdleTimeout}).Validate("")
 }
+
+// CookieName returns the name of the Server's session cookie: CookieName, followed by "_" and Options.Service when it is set.
+func (s *Server) CookieName() string { return s.cookie }
 
 // SetOperators replaces the operators and TOTP secrets in force, after checking that they match: a secret for every operator with totp: required and none for anyone else. Sessions of operators no longer in the file, or whose password changed, end with their next request.
 func (s *Server) SetOperators(ops *Operators, totp *TOTPSecrets) error {
@@ -370,8 +435,11 @@ func (s *Server) route(rt Route) http.Handler {
 			if data == nil {
 				data = make(map[string]any, 4)
 			}
-			data["method"], data["path"], data["status"], data["via"] = r.Method, r.URL.Path, sw.code(), p.Via
-			s.audit.Log(audit.Record{Actor: p.Actor(), Action: action, Subject: c.subject, Data: data})
+			data["method"], data["path"], data["status"], data["via"], data["remote"] = r.Method, r.URL.Path, sw.code(), p.Via, remoteHost(r)
+			rec := audit.Record{Actor: p.Actor(), Action: action, Subject: c.subject, Data: data}
+			if err := s.logOperator(r, rec); err != nil {
+				s.log.Error("admin: audit record not queued; this log line stands in for it", "err", err, "actor", rec.Actor, "action", rec.Action, "subject", rec.Subject, "data", rec.Data)
+			}
 		}
 	})
 }
@@ -381,17 +449,17 @@ func (s *Server) require(w http.ResponseWriter, r *http.Request, permission stri
 	p, err := s.Authorize(r)
 	switch {
 	case errors.Is(err, ErrCSRF):
-		s.denied(r, p, "csrf", permission)
+		s.RecordDenial(r, p, DenialCSRF, permission)
 		writeError(w, http.StatusForbidden, "csrf")
 		return nil, false
 	case err != nil:
 		if unsafeMethod(r.Method) {
-			s.denied(r, nil, "unauthenticated", permission)
+			s.RecordDenial(r, nil, DenialUnauthenticated, permission)
 		}
 		writeError(w, http.StatusUnauthorized, "unauthorized")
 		return nil, false
 	case permission != "" && !p.Can(permission):
-		s.RecordDenial(r, p, permission)
+		s.RecordDenial(r, p, DenialPermission, permission)
 		writeJSON(w, http.StatusForbidden, map[string]string{"error": "forbidden", "permission": permission})
 		return nil, false
 	}
@@ -430,7 +498,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	s.mux.ServeHTTP(w, r)
 }
 
-// Authorize returns the operator behind r: a bearer token for AdminAudience whose subject is "op:<id>" of an operator in the file, or a live session cookie of an operator whose password has not changed since sign-in. A state-changing request on a session must come from an allowed origin (or the listener's own) and carry the session's CSRF token; otherwise Authorize returns ErrCSRF with the session's operator, for the refusal's audit record.
+// Authorize returns the operator behind r: a bearer token for AdminAudience whose subject is "op:<id>" of an operator in the file, issued no earlier than the operator's TokensNotBefore, or a live session cookie of an operator whose password has not changed since sign-in. A state-changing request on a session must come from an allowed origin (or the listener's own) and carry the session's CSRF token; otherwise Authorize returns ErrCSRF with the session's operator, for the refusal's audit record.
 func (s *Server) Authorize(r *http.Request) (*Principal, error) {
 	dir := s.dir.Load()
 	if h := r.Header.Get("Authorization"); h != "" {
@@ -447,7 +515,7 @@ func (s *Server) Authorize(r *http.Request) (*Principal, error) {
 			return nil, ErrUnauthenticated
 		}
 		op, ok := dir.ops.Operator(id)
-		if !ok {
+		if !ok || claims.IssuedAt.Before(op.tokensNotBefore()) {
 			return nil, ErrUnauthenticated
 		}
 		return dir.principal(op, "token"), nil
@@ -471,21 +539,86 @@ func (s *Server) Authorize(r *http.Request) (*Principal, error) {
 	return dir.principal(op, "session"), nil
 }
 
-// RecordDenial writes an ActionDenied record for a principal that lacks permission.
-func (s *Server) RecordDenial(r *http.Request, p *Principal, permission string) {
-	s.denied(r, p, "permission", permission)
-}
-
-func (s *Server) denied(r *http.Request, p *Principal, reason, permission string) {
-	actor := "anonymous"
-	if p != nil {
-		actor = p.Actor()
-	}
-	data := map[string]any{"reason": reason, "method": r.Method, "path": r.URL.Path}
+// RecordDenial writes an ActionDenied record of r, refused for reason (DenialUnauthenticated, DenialCSRF or DenialPermission); p is the operator, or nil for an anonymous request, whose records are throttled per remote host.
+func (s *Server) RecordDenial(r *http.Request, p *Principal, reason, permission string) {
+	data := map[string]any{"reason": reason, "method": r.Method, "path": r.URL.Path, "remote": remoteHost(r)}
 	if permission != "" {
 		data["permission"] = permission
 	}
-	s.audit.Log(audit.Record{Actor: actor, Action: ActionDenied, Subject: r.URL.Path, Data: data})
+	if p == nil {
+		s.logAnonymous(r, audit.Record{Actor: "anonymous", Action: ActionDenied, Subject: r.URL.Path, Data: data})
+		return
+	}
+	rec := audit.Record{Actor: p.Actor(), Action: ActionDenied, Subject: r.URL.Path, Data: data}
+	if err := s.logOperator(r, rec); err != nil {
+		s.log.Error("admin: audit record not queued; this log line stands in for it", "err", err, "actor", rec.Actor, "action", rec.Action, "subject", rec.Subject, "data", rec.Data)
+	}
+}
+
+// logOperator writes an operator's record, waiting up to auditWait for room when the AuditLog is an AuditWaiter, even after r's client goes away.
+func (s *Server) logOperator(r *http.Request, rec audit.Record) error {
+	aw, ok := s.audit.(AuditWaiter)
+	if !ok {
+		s.audit.Log(rec)
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), auditWait)
+	defer cancel()
+	if err := aw.LogWait(ctx, rec); err != nil {
+		return fmt.Errorf("%w: %w", ErrAuditUnavailable, err)
+	}
+	return nil
+}
+
+// logAnonymous writes the record of an anonymous request unless r's remote host has written anonPerWindow of them in the current window, counting the ones it leaves out in the next one it writes.
+func (s *Server) logAnonymous(r *http.Request, rec audit.Record) {
+	host := remoteHost(r)
+	now := s.now()
+	s.mu.Lock()
+	b, ok := s.anon[host]
+	if !ok {
+		if len(s.anon) >= maxAnonHosts {
+			for h, old := range s.anon {
+				if !now.Before(old.start.Add(anonWindow)) && old.suppressed == 0 {
+					delete(s.anon, h)
+				}
+			}
+		}
+		if len(s.anon) >= maxAnonHosts {
+			s.anonOverflow++
+			s.mu.Unlock()
+			return
+		}
+		b = &anonBudget{start: now}
+		s.anon[host] = b
+	}
+	if !now.Before(b.start.Add(anonWindow)) {
+		b.start, b.n = now, 0
+	}
+	if b.n >= anonPerWindow {
+		b.suppressed++
+		s.mu.Unlock()
+		return
+	}
+	b.n++
+	suppressed := b.suppressed + s.anonOverflow
+	b.suppressed, s.anonOverflow = 0, 0
+	s.mu.Unlock()
+	if suppressed > 0 {
+		if rec.Data == nil {
+			rec.Data = make(map[string]any, 1)
+		}
+		rec.Data["suppressed"] = suppressed
+	}
+	s.audit.Log(rec)
+}
+
+// remoteHost is the host of r's remote address: the client, or the proxy in front of the listener.
+func remoteHost(r *http.Request) string {
+	if h, _, err := net.SplitHostPort(r.RemoteAddr); err == nil {
+		return h
+	}
+	return r.RemoteAddr
 }
 
 func (d *directory) principal(op Operator, via string) *Principal {
@@ -495,7 +628,7 @@ func (d *directory) principal(op Operator, via string) *Principal {
 
 // session returns r's live session and its key, refreshing its idle timer.
 func (s *Server) session(r *http.Request) (*session, [32]byte, bool) {
-	c, err := r.Cookie(CookieName)
+	c, err := r.Cookie(s.cookie)
 	if err != nil || c.Value == "" {
 		return nil, [32]byte{}, false
 	}
@@ -553,7 +686,7 @@ type signInRequest struct {
 // signIn serves POST /admin/v1/session.
 func (s *Server) signIn(w http.ResponseWriter, r *http.Request) {
 	if !s.originAllowed(r, true) {
-		s.denied(r, nil, "csrf", "")
+		s.RecordDenial(r, nil, DenialCSRF, "")
 		writeError(w, http.StatusForbidden, "csrf")
 		return
 	}
@@ -570,25 +703,29 @@ func (s *Server) signIn(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	fail := func(reason string, status int, code string) {
-		s.audit.Log(audit.Record{Actor: "anonymous", Action: ActionSignInFailed, Subject: "op:" + req.Operator, Data: map[string]any{"reason": reason}})
+		s.logAnonymous(r, audit.Record{Actor: "anonymous", Action: ActionSignInFailed, Subject: "op:" + req.Operator, Data: map[string]any{"reason": reason, "remote": remoteHost(r)}})
 		writeError(w, status, code)
 	}
 	if !validID(req.Operator) {
 		fail("unknown_operator", http.StatusUnauthorized, "invalid_credentials")
 		return
 	}
-	if s.locked(req.Operator) {
+	dir := s.dir.Load()
+	op, known := dir.ops.Operator(req.Operator)
+	// The attempt is counted before the password is checked, so concurrent attempts cannot together run more checks than the lockout allows.
+	if !s.reserve(req.Operator, known) {
 		fail("locked", http.StatusTooManyRequests, "locked")
 		return
 	}
+	outcome := attemptRefused
+	defer func() { s.settle(req.Operator, outcome) }()
 	select {
 	case s.hashes <- struct{}{}:
 	case <-r.Context().Done():
+		outcome = attemptUnchecked
 		writeError(w, http.StatusServiceUnavailable, "unavailable")
 		return
 	}
-	dir := s.dir.Load()
-	op, known := dir.ops.Operator(req.Operator)
 	hash := s.dummy
 	if known && op.Password != "" {
 		hash = op.Password
@@ -599,27 +736,28 @@ func (s *Server) signIn(w http.ResponseWriter, r *http.Request) {
 		s.log.Error("admin: password hash", "operator", req.Operator, "err", err)
 	}
 	if !known || op.Password == "" || !match || len(req.Password) > MaxPasswordBytes {
-		s.failed(req.Operator)
 		fail("credentials", http.StatusUnauthorized, "invalid_credentials")
 		return
 	}
 	if op.TOTP == TOTPRequired {
 		secret, _ := dir.totp.Secret(op.ID)
-		step, ok := matchTOTP(secret, req.TOTP, s.now())
-		s.mu.Lock()
-		if ok && step <= s.lastStep[op.ID] {
-			ok = false
+		step, match := matchTOTP(secret, req.TOTP, s.now())
+		if match {
+			var err error
+			match, err = s.useTOTP(op.ID, step)
+			if err != nil {
+				s.log.Error("admin: record a TOTP code as used", "operator", op.ID, "err", err)
+				outcome = attemptUnchecked
+				writeError(w, http.StatusServiceUnavailable, "unavailable")
+				return
+			}
 		}
-		if ok {
-			s.lastStep[op.ID] = step
-		}
-		s.mu.Unlock()
-		if !ok {
-			s.failed(req.Operator)
+		if !match {
 			fail("totp", http.StatusUnauthorized, "invalid_credentials")
 			return
 		}
 	}
+	outcome = attemptAccepted
 	value, err := s.token()
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "internal")
@@ -630,14 +768,20 @@ func (s *Server) signIn(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "internal")
 		return
 	}
+	p := dir.principal(op, "session")
+	// The record is queued before the session exists, so no session goes unrecorded.
+	if err := s.logOperator(r, audit.Record{Actor: p.Actor(), Action: ActionSignIn, Subject: p.Actor(), Data: map[string]any{"totp": op.TOTP == TOTPRequired, "remote": remoteHost(r)}}); err != nil {
+		s.log.Error("admin: sign-in refused: its audit record was not queued", "operator", op.ID, "err", err)
+		writeError(w, http.StatusServiceUnavailable, "audit_unavailable")
+		return
+	}
 	now := s.now()
 	s.mu.Lock()
-	delete(s.failures, op.ID)
 	s.purge(now, op.ID)
 	s.sessions[sha256.Sum256([]byte(value))] = &session{operator: op.ID, password: op.Password, csrf: csrf, created: now, seen: now}
 	s.mu.Unlock()
 	http.SetCookie(w, &http.Cookie{
-		Name:     CookieName,
+		Name:     s.cookie,
 		Value:    value,
 		Path:     "/admin/",
 		MaxAge:   int(s.ttl / time.Second),
@@ -645,9 +789,46 @@ func (s *Server) signIn(w http.ResponseWriter, r *http.Request) {
 		Secure:   r.TLS != nil || r.Header.Get("X-Forwarded-Proto") == "https",
 		SameSite: http.SameSiteStrictMode,
 	})
-	p := dir.principal(op, "session")
-	s.audit.Log(audit.Record{Actor: p.Actor(), Action: ActionSignIn, Subject: p.Actor(), Data: map[string]any{"totp": op.TOTP == TOTPRequired}})
 	writeJSON(w, http.StatusOK, identity{Service: s.service, Operator: p.Operator, Role: p.Role, Permissions: p.Permissions, Via: p.Via, CSRF: csrf, Expires: now.Add(s.ttl).UTC()})
+}
+
+// useTOTP records that operator signed in with a code of step and reports whether the code is still unused: of a later step than the last one this Server accepted and, with Options.TOTPUsed, not recorded in that directory by any Server. It returns an error when the directory cannot record it.
+func (s *Server) useTOTP(operator string, step uint64) (bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if step <= s.lastStep[operator] {
+		return false, nil
+	}
+	if s.totpUsed != "" {
+		if err := os.MkdirAll(s.totpUsed, 0o700); err != nil {
+			return false, err
+		}
+		prefix := operator + "@"
+		f, err := os.OpenFile(filepath.Join(s.totpUsed, prefix+strconv.FormatUint(step, 10)), os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+		if errors.Is(err, os.ErrExist) {
+			return false, nil
+		}
+		if err != nil {
+			return false, err
+		}
+		if err := f.Close(); err != nil {
+			return false, err
+		}
+		// Drop the operator's records of steps no code is accepted for any longer.
+		if entries, err := os.ReadDir(s.totpUsed); err == nil {
+			for _, e := range entries {
+				rest, ok := strings.CutPrefix(e.Name(), prefix)
+				if !ok {
+					continue
+				}
+				if old, err := strconv.ParseUint(rest, 10, 64); err == nil && old+2*totpSkew < step {
+					_ = os.Remove(filepath.Join(s.totpUsed, e.Name()))
+				}
+			}
+		}
+	}
+	s.lastStep[operator] = step
+	return true, nil
 }
 
 // purge drops expired sessions and the oldest of operator's beyond maxSessionsPerOperator-1, making room for a new one. The caller holds s.mu.
@@ -673,32 +854,69 @@ func (s *Server) purge(now time.Time, operator string) {
 	}
 }
 
-// locked reports whether id is locked out after too many refused sign-ins.
-func (s *Server) locked(id string) bool {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	f, ok := s.failures[id]
-	return ok && f.count >= maxFailures && s.now().Before(f.until)
-}
-
-// failed counts a refused sign-in of id, locking it for lockout after maxFailures in a row.
-func (s *Server) failed(id string) {
+// reserve claims a sign-in attempt for id before its password is checked. It refuses while id is locked, and while id has as many attempts in flight as refusals left before the lock, so that concurrent attempts cannot together check more than maxFailures passwords per lockout. A full failure table makes room by dropping IDs that are neither locked nor in flight; an ID that is not an operator is refused when there is still no room, an operator never is.
+func (s *Server) reserve(id string, operator bool) bool {
+	now := s.now()
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	f, ok := s.failures[id]
 	if !ok {
 		if len(s.failures) >= maxFailureEntries {
-			clear(s.failures)
+			for k, e := range s.failures {
+				if e.pending == 0 && (e.until.IsZero() || !now.Before(e.until)) {
+					delete(s.failures, k)
+				}
+			}
+		}
+		if len(s.failures) >= maxFailureEntries && !operator {
+			return false
 		}
 		f = &failure{}
 		s.failures[id] = f
 	}
-	if f.count >= maxFailures {
-		f.count = 0
+	if !f.until.IsZero() {
+		if now.Before(f.until) {
+			return false
+		}
+		f.count, f.until = 0, time.Time{}
 	}
-	f.count++
-	if f.count >= maxFailures {
-		f.until = s.now().Add(lockout)
+	if f.count+f.pending >= maxFailures {
+		return false
+	}
+	f.pending++
+	return true
+}
+
+// The outcomes of a sign-in attempt, for settle.
+const (
+	// attemptRefused is a wrong password or TOTP code.
+	attemptRefused = iota
+	// attemptAccepted is a right password and, when required, TOTP code.
+	attemptAccepted
+	// attemptUnchecked is an attempt that ended before its credentials were judged.
+	attemptUnchecked
+)
+
+// settle ends an attempt reserve claimed: a refused one counts towards the lock, which starts once maxFailures refusals in a row are counted, an accepted one clears the count, and an unchecked one leaves it.
+func (s *Server) settle(id string, outcome int) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	f, found := s.failures[id]
+	if !found {
+		return
+	}
+	f.pending--
+	switch outcome {
+	case attemptAccepted:
+		f.count, f.until = 0, time.Time{}
+	case attemptRefused:
+		f.count++
+		if f.count >= maxFailures {
+			f.until = s.now().Add(lockout)
+		}
+	}
+	if f.pending == 0 && f.count == 0 {
+		delete(s.failures, id)
 	}
 }
 
@@ -712,13 +930,16 @@ func (s *Server) signOut(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "not_a_session")
 		return
 	}
-	if c, err := r.Cookie(CookieName); err == nil {
+	if c, err := r.Cookie(s.cookie); err == nil {
 		s.mu.Lock()
 		delete(s.sessions, sha256.Sum256([]byte(c.Value)))
 		s.mu.Unlock()
 	}
-	http.SetCookie(w, &http.Cookie{Name: CookieName, Value: "", Path: "/admin/", MaxAge: -1, HttpOnly: true, Secure: r.TLS != nil || r.Header.Get("X-Forwarded-Proto") == "https", SameSite: http.SameSiteStrictMode})
-	s.audit.Log(audit.Record{Actor: p.Actor(), Action: ActionSignOut, Subject: p.Actor()})
+	http.SetCookie(w, &http.Cookie{Name: s.cookie, Value: "", Path: "/admin/", MaxAge: -1, HttpOnly: true, Secure: r.TLS != nil || r.Header.Get("X-Forwarded-Proto") == "https", SameSite: http.SameSiteStrictMode})
+	rec := audit.Record{Actor: p.Actor(), Action: ActionSignOut, Subject: p.Actor(), Data: map[string]any{"remote": remoteHost(r)}}
+	if err := s.logOperator(r, rec); err != nil {
+		s.log.Error("admin: audit record not queued; this log line stands in for it", "err", err, "actor", rec.Actor, "action", rec.Action, "subject", rec.Subject)
+	}
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -742,6 +963,7 @@ func (s *Server) whoami(w http.ResponseWriter, r *http.Request) {
 type auditPage struct {
 	Records []auditRecord `json:"records"`
 	Next    string        `json:"next,omitempty"`
+	Corrupt int           `json:"corrupt,omitempty"`
 }
 
 type auditRecord struct {
@@ -795,7 +1017,7 @@ func (s *Server) readAudit(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "internal")
 		return
 	}
-	out := auditPage{Records: make([]auditRecord, 0, len(page.Records)), Next: page.Next}
+	out := auditPage{Records: make([]auditRecord, 0, len(page.Records)), Next: page.Next, Corrupt: page.Corrupt}
 	for _, rec := range page.Records {
 		out.Records = append(out.Records, auditRecord{Time: rec.Time.UTC().Format("2006-01-02T15:04:05.000Z"), Actor: rec.Actor, Action: rec.Action, Subject: rec.Subject, Data: rec.Data})
 	}

@@ -24,8 +24,19 @@ func TestAdminTokenIsForTheAdminAudience(t *testing.T) {
 	if err := run(ctx, []string{"genkey", "-config", cfg, "-key", key, "-keyset", keys}, io.Discard); err != nil {
 		t.Fatal(err)
 	}
+	ops := filepath.Join(dir, "operators.yaml")
+	if err := os.WriteFile(ops, []byte("version: 1\noperators:\n  - id: ci\n    role: viewer\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	// Without an admin block, the operator is checked against -operators, which is then required.
+	if err := runAdminToken([]string{"-config", cfg, "-key", key, "-operator", "ci"}, io.Discard, io.Discard); err == nil || !strings.Contains(err.Error(), "-operators") {
+		t.Errorf("no admin block and no -operators: %v", err)
+	}
+	if err := runAdminToken([]string{"-config", cfg, "-key", key, "-operators", ops, "-operator", "ghost"}, io.Discard, io.Discard); err == nil || !strings.Contains(err.Error(), "ghost") {
+		t.Errorf("-operators without the operator: %v", err)
+	}
 	var out bytes.Buffer
-	if err := runAdminToken([]string{"-config", cfg, "-key", key, "-operator", "ci", "-ttl", "2h"}, &out, io.Discard); err != nil {
+	if err := runAdminToken([]string{"-config", cfg, "-key", key, "-operators", ops, "-operator", "ci", "-ttl", "2h"}, &out, io.Discard); err != nil {
 		t.Fatal(err)
 	}
 	data, err := os.ReadFile(keys)
@@ -55,8 +66,8 @@ func TestAdminTokenIsForTheAdminAudience(t *testing.T) {
 
 	for _, args := range [][]string{
 		{"-config", cfg, "-key", key},
-		{"-config", cfg, "-key", key, "-operator", "ci", "-ttl", "30s"},
-		{"-config", cfg, "-key", key, "-operator", "ci", "-ttl", "721h"},
+		{"-config", cfg, "-key", key, "-operators", ops, "-operator", "ci", "-ttl", "30s"},
+		{"-config", cfg, "-key", key, "-operators", ops, "-operator", "ci", "-ttl", "721h"},
 	} {
 		if err := runAdminToken(args, io.Discard, io.Discard); err == nil {
 			t.Errorf("%v accepted", args)
@@ -70,9 +81,6 @@ func TestAdminTokenIsForTheAdminAudience(t *testing.T) {
 	}
 	data = append(data, "admin:\n  addr: 127.0.0.1:9090\n  operators: operators.yaml\n  audit: audit\n"...)
 	if err := os.WriteFile(cfg, data, 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(dir, "operators.yaml"), []byte("version: 1\noperators:\n  - id: ci\n    role: viewer\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	if err := runAdminToken([]string{"-config", cfg, "-key", key, "-operator", "ci"}, io.Discard, io.Discard); err != nil {

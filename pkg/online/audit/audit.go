@@ -9,6 +9,7 @@
 package audit
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -146,6 +147,42 @@ func (w *Writer) Log(r Record) {
 	case w.queue <- r:
 	default:
 		w.dropped.Add(1)
+	}
+}
+
+// ErrClosed reports a record logged with LogWait after Close.
+var ErrClosed = errors.New("audit: writer closed")
+
+// LogWait queues a record as Log does, but when the queue is full it waits
+// for room until ctx is done rather than dropping the record. It returns
+// ErrClosed after Close and ctx's error when ctx ends first; on an error
+// the record is not queued and is not counted by Dropped. A record it
+// queues can still fail to append, which Dropped and Close report.
+func (w *Writer) LogWait(ctx context.Context, r Record) error {
+	if r.V == 0 {
+		r.V = SchemaVersion
+	}
+	if r.Time.IsZero() {
+		r.Time = w.now()
+	}
+	if r.Actor == "" {
+		r.Actor = "system"
+	}
+	w.mu.RLock()
+	defer w.mu.RUnlock()
+	if w.closed {
+		return ErrClosed
+	}
+	select {
+	case w.queue <- r:
+		return nil
+	default:
+	}
+	select {
+	case w.queue <- r:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
 	}
 }
 

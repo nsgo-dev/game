@@ -51,7 +51,7 @@ go tool game help
 | `navmesh` | 把场景的 glTF 关卡几何体为 `game.yaml` 声明的每种代理类型烘焙成导航网格，写入场景的 `navMesh` 指定的文件 |
 | `merge` | 为 Git 按对象合并场景 YAML 文件，或在项目中配置与检查 `nsgo-scene` Git 合并驱动 |
 | `schema` | 输出项目的场景 JSON Schema（含项目注册的组件与插件），项目没有自己的编辑器命令时输出内置场景 Schema |
-| `admin` | 向服务的运维人员文件添加运维人员、设置其密码，或为其启用 TOTP 登录 |
+| `admin` | 向服务的运维人员文件添加运维人员、设置其密码、为其启用 TOTP 登录，或吊销其持有者令牌 |
 | `version` | 输出游戏层和 NSGo 模块版本、Go 工具链、操作系统与架构；`-json` 输出机器可读 JSON，`-version` 是别名 |
 | `completion` | 为 zsh、bash 或 fish 生成补全脚本 |
 | `help` | 列出所有命令，或显示某个命令的参数 |
@@ -673,7 +673,7 @@ printf '%s\n' "$PASSWORD" | go tool game admin operator add -role owner -totp ad
 go tool game admin -file ops/operators.yaml operator totp ada
 ```
 
-编辑服务[管理监听地址](admin.md)的运维人员文件，默认是 `operators.yaml`（`-file`）：`operator add` 添加一个运维人员，带角色（`-role`）、从标准输入第一行读取的密码（或用 `-no-password` 不设密码，用于只用令牌的运维人员，如 CI 任务），加 `-totp` 时还生成 TOTP 密钥；`operator passwd` 替换运维人员的密码；`operator totp` 为运维人员启用 TOTP 登录，加 `-off` 则不再要求。TOTP 密钥写入运维人员文件旁只有所有者可读的 `.totp.yaml` 文件，并连同供验证器应用登记的 `otpauth://` URI 一起打印。运维人员文件只保存 argon2id 哈希。
+编辑服务[管理监听地址](admin.md)的运维人员文件，默认是 `operators.yaml`（`-file`）：`operator add` 添加一个运维人员，带角色（`-role`）、从标准输入第一行读取的密码（或用 `-no-password` 不设密码，用于只用令牌的运维人员，如 CI 任务），加 `-totp` 时还生成 TOTP 密钥；`operator passwd` 替换运维人员的密码；`operator totp` 为运维人员启用 TOTP 登录，加 `-off` 则不再要求；`operator revoke-tokens` 设置运维人员的 `tokensNotBefore`，拒绝此前为它签发的所有持有者令牌。TOTP 密钥写入运维人员文件旁只有所有者可读的 `.totp.yaml` 文件，并连同供验证器应用登记的 `otpauth://` URI 一起打印。运维人员文件只保存 argon2id 哈希。
 
 ### completion
 

@@ -10,7 +10,7 @@
 //
 // init writes a configuration with the default settings. genkey writes a new signing key and adds its public half to the key set file a game server verifies tokens with, keeping the keys already there; it replaces the key set file atomically, so a reader never sees half of it. Rotating a key is genkey with a new -key file, a restart on it once game servers have the new key set, and removing the old key from the key set once its tokens have expired. serve runs the service until SIGINT or SIGTERM; with -keyset it also accepts the tokens of every key in the key set and serves them at GET /v1/keys, so tokens signed before a rotation keep working on the service too. With metrics set in the configuration, serve also answers GET /healthz, GET /readyz (200 while the database answers a ping, else 503) and GET /metrics (Prometheus text: requests by route and status with latency, sign-ins and their failures, accounts and open sessions) on that address, a listener of its own.
 //
-// When the configuration has an admin: block, serve also runs the admin listener it describes (package admin) on its own address, for operators listed in its operators file; without the block no admin route exists. admin-token prints a bearer token for an operator, signed with the service's key for the "admin" audience, which every service's admin listener accepts for as long as -ttl and the operator stays in the operators file.
+// When the configuration has an admin: block, serve also runs the admin listener it describes (package admin) on its own address, for operators listed in its operators file; without the block no admin route exists. admin-token prints a bearer token for an operator of the operators file the admin: block names, or -operators names, signed with the service's key for the "admin" audience, which every service's admin listener accepts for as long as -ttl, the operator stays in the operators file and its tokensNotBefore is not moved past the token's issue time (game admin operator revoke-tokens).
 //
 // Identity providers (Game Center, Play Games, Steam, OAuth) need their verifiers and platform credentials, so a game that links identities builds its own command around accounts.New with Options.Identities; this one serves guests and email accounts.
 // Package accountsd is experimental: its command-line interface may change in a minor release. See the API stability policy.
@@ -295,6 +295,7 @@ func runAdminToken(args []string, stdout, stderr io.Writer) error {
 	configPath := fl.String("config", "accounts.yaml", "configuration file")
 	keyPath := fl.String("key", "key.pem", "private signing key file")
 	operator := fl.String("operator", "", "ID of the operator in the operators file the token stands for")
+	operatorsPath := fl.String("operators", "", "operators file to check -operator against; defaults to the one the configuration's admin: block names")
 	ttl := fl.Duration("ttl", time.Hour, "how long the token stays valid, whole seconds from 1m to 720h")
 	if err := fl.Parse(args); err != nil {
 		return err
@@ -309,18 +310,22 @@ func runAdminToken(args []string, stdout, stderr io.Writer) error {
 	if err != nil {
 		return err
 	}
-	if cfg.Admin != nil {
-		opsPath := cfg.Admin.Operators
+	opsPath := *operatorsPath
+	if opsPath == "" {
+		if cfg.Admin == nil {
+			return fmt.Errorf("%s has no admin: block; pass -operators with the operators file of the services that will accept the token", *configPath)
+		}
+		opsPath = cfg.Admin.Operators
 		if !filepath.IsAbs(opsPath) {
 			opsPath = filepath.Join(filepath.Dir(*configPath), opsPath)
 		}
-		ops, _, err := admin.LoadOperators(opsPath)
-		if err != nil {
-			return err
-		}
-		if _, ok := ops.Operator(*operator); !ok {
-			return fmt.Errorf("%s has no operator %q", opsPath, *operator)
-		}
+	}
+	ops, _, err := admin.LoadOperators(opsPath)
+	if err != nil {
+		return err
+	}
+	if _, ok := ops.Operator(*operator); !ok {
+		return fmt.Errorf("%s has no operator %q", opsPath, *operator)
 	}
 	pemData, err := os.ReadFile(*keyPath)
 	if err != nil {

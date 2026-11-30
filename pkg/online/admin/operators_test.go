@@ -52,6 +52,7 @@ func TestOperatorsRefusalsAreLocated(t *testing.T) {
 		{"unknown role", "version: 1\noperators:\n  - id: ada\n    role: root\n", "operators[0].role", 4},
 		{"plaintext password", "version: 1\noperators:\n  - id: ada\n    role: owner\n    password: hunter2hunter2\n", "operators[0].password", 5},
 		{"bad totp", "version: 1\noperators:\n  - id: ada\n    role: owner\n    password: " + hash + "\n    totp: optional\n", "operators[0].totp", 6},
+		{"bad tokensNotBefore", "version: 1\noperators:\n  - id: ci\n    role: viewer\n    tokensNotBefore: 2026-11-30T12:00:00+09:00\n", "operators[0].tokensNotBefore", 5},
 		{"totp without password", "version: 1\noperators:\n  - id: ci\n    role: viewer\n    totp: required\n", "operators[0].totp", 5},
 		{"redefined role", "version: 1\noperators: []\nroles:\n  owner:\n    - '*'\n", "roles.owner", 4},
 		{"bad pattern", "version: 1\noperators: []\nroles:\n  lead:\n    - accounts\n", "roles.lead[0]", 5},

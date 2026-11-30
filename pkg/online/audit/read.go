@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -21,7 +22,7 @@ const MaxReadLimit = 1000
 // ErrCursor reports a Query.Cursor that is not one Read returned.
 var ErrCursor = errors.New("audit: malformed cursor")
 
-// maxLineBytes is the longest line Read accepts; a longer one is reported as an error rather than read whole into memory.
+// maxLineBytes is the longest line Read accepts; a longer one is skipped as corrupt rather than read whole into memory.
 const maxLineBytes = 1 << 20
 
 // Query selects records for Read.
@@ -46,9 +47,11 @@ type Page struct {
 	Records []Record
 	// Next is the Query.Cursor that reads on after the last record, or empty when the files hold no more matching records. A cursor stays valid as the log grows, since the files are only appended to.
 	Next string
+	// Corrupt is how many lines Read skipped because they are not records of this schema, such as a line torn by a crash or a full disk.
+	Corrupt int
 }
 
-// Read reads the records of the log in dir that match q, at most q.Limit of them, from the daily files Writer writes. It reads what has reached the files: a record still queued in a Writer is not there yet. A line that is not a record of this schema is an error naming its file and line.
+// Read reads the records of the log in dir that match q, at most q.Limit of them, from the daily files Writer writes. It reads what has reached the files: a record still queued in a Writer is not there yet. A line that is not a record of this schema is skipped and counted in Page.Corrupt, and a last line with no newline, a record still being appended, is left for a later Read.
 func Read(dir string, q Query) (Page, error) {
 	limit := q.Limit
 	if limit == 0 {
@@ -108,27 +111,45 @@ func Read(dir string, q Query) (Page, error) {
 	return page, nil
 }
 
-// readDay appends the matching records of one day's file to page, from line skip (0-based) on, and returns the cursor of the first matching line that did not fit within limit, or "".
+// readDay appends the matching records of one day's file to page, from line skip (0-based) on, and returns the cursor of the first matching line that did not fit within limit, or "". A last line with no newline is a record still being appended and is left for a later read; a line that is not a record of this schema, or longer than maxLineBytes, is counted in page.Corrupt and skipped.
 func readDay(path, day string, skip int, q Query, limit int, page *Page) (string, error) {
 	f, err := os.Open(path)
 	if err != nil {
 		return "", fmt.Errorf("audit: %w", err)
 	}
 	defer func() { _ = f.Close() }()
-	sc := bufio.NewScanner(f)
-	sc.Buffer(make([]byte, 0, 64<<10), maxLineBytes)
-	n := 0
-	for ; sc.Scan(); n++ {
-		if n < skip {
+	br := bufio.NewReaderSize(f, maxLineBytes)
+	for n := 0; ; n++ {
+		raw, err := br.ReadSlice('\n')
+		if errors.Is(err, bufio.ErrBufferFull) {
+			// Too long to be a record: skip the rest of the line.
+			for errors.Is(err, bufio.ErrBufferFull) {
+				_, err = br.ReadSlice('\n')
+			}
+			if err != nil && !errors.Is(err, io.EOF) {
+				return "", fmt.Errorf("audit: %s:%d: %w", filepath.Base(path), n+1, err)
+			}
+			if err == nil && n >= skip {
+				page.Corrupt++
+			}
+			if err != nil {
+				return "", nil
+			}
 			continue
 		}
-		raw := sc.Bytes()
-		if len(bytes.TrimSpace(raw)) == 0 {
+		if errors.Is(err, io.EOF) {
+			return "", nil // nothing more, or a line still being appended
+		}
+		if err != nil {
+			return "", fmt.Errorf("audit: %s:%d: %w", filepath.Base(path), n+1, err)
+		}
+		if n < skip || len(bytes.TrimSpace(raw)) == 0 {
 			continue
 		}
 		r, err := decodeLine(raw)
 		if err != nil {
-			return "", fmt.Errorf("audit: %s:%d: %w", filepath.Base(path), n+1, err)
+			page.Corrupt++
+			continue
 		}
 		if !q.matches(r) {
 			continue
@@ -138,10 +159,6 @@ func readDay(path, day string, skip int, q Query, limit int, page *Page) (string
 		}
 		page.Records = append(page.Records, r)
 	}
-	if err := sc.Err(); err != nil {
-		return "", fmt.Errorf("audit: %s:%d: %w", filepath.Base(path), n+1, err)
-	}
-	return "", nil
 }
 
 func (q Query) matches(r Record) bool {

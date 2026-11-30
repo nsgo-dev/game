@@ -2,9 +2,11 @@ package admin_test
 
 import (
 	"bytes"
+	"context"
 	"crypto/ed25519"
 	"crypto/rand"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -111,6 +113,12 @@ func secrets() *admin.TOTPSecrets {
 
 func newFixture(t *testing.T, auditDir string) *fixture {
 	t.Helper()
+	return newFixtureWith(t, auditDir, nil)
+}
+
+// newFixtureWith is newFixture with changes to the Server's options.
+func newFixtureWith(t *testing.T, auditDir string, change func(*admin.Options)) *fixture {
+	t.Helper()
 	key := ed25519.NewKeyFromSeed(bytes.Repeat([]byte{7}, ed25519.SeedSize))
 	signer, err := authtoken.NewSigner(key, "https://accounts.example.com", "my-game", time.Hour)
 	if err != nil {
@@ -124,7 +132,7 @@ func newFixture(t *testing.T, auditDir string) *fixture {
 	}
 	tokens.Now = clk.Now
 	mem := &memAudit{}
-	srv, err := admin.New(admin.Options{
+	opts := admin.Options{
 		Service:        "accounts",
 		Operators:      operators(),
 		TOTP:           secrets(),
@@ -135,7 +143,11 @@ func newFixture(t *testing.T, auditDir string) *fixture {
 		SessionTTL:     8 * time.Hour,
 		IdleTimeout:    30 * time.Minute,
 		Now:            clk.Now,
-	})
+	}
+	if change != nil {
+		change(&opts)
+	}
+	srv, err := admin.New(opts)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -191,7 +203,7 @@ func (f *fixture) signIn(t *testing.T, operator, password, code string) (*httpte
 			t.Fatal(err)
 		}
 		for _, c := range w.Result().Cookies() {
-			if c.Name == admin.CookieName {
+			if c.Name == f.srv.CookieName() {
 				s.cookie = c
 			}
 		}
@@ -231,6 +243,9 @@ func TestSignInSetsAStrictHttpOnlyCookie(t *testing.T) {
 		t.Fatalf("sign-in: %d %s", w.Code, w.Body)
 	}
 	c := s.cookie
+	if c.Name != "nsgo_admin_accounts" {
+		t.Errorf("cookie name %q, want the service's own", c.Name)
+	}
 	if !c.HttpOnly || c.SameSite != http.SameSiteStrictMode || c.Path != "/admin/" || c.MaxAge != int((8*time.Hour)/time.Second) {
 		t.Errorf("cookie %+v", c)
 	}
@@ -584,6 +599,173 @@ func TestHandleRefusesBadRoutes(t *testing.T) {
 	} {
 		if err := f.srv.Handle(rt); err == nil {
 			t.Errorf("%s: accepted", name)
+		}
+	}
+}
+
+// TestConcurrentSignInsCannotOutrunTheLockout checks that wrong sign-ins sent at once check no more passwords than the lockout allows, and that refusals still in flight when the lock starts do not lift it.
+func TestConcurrentSignInsCannotOutrunTheLockout(t *testing.T) {
+	f := newFixture(t, "")
+	const n = 40
+	codes := make(chan int, n)
+	var wg sync.WaitGroup
+	for range n {
+		wg.Go(func() {
+			w, _ := f.signIn(t, "vic", "wrong password!!", "")
+			codes <- w.Code
+		})
+	}
+	wg.Wait()
+	close(codes)
+	checked := 0
+	for c := range codes {
+		switch c {
+		case http.StatusUnauthorized:
+			checked++
+		case http.StatusTooManyRequests:
+		default:
+			t.Errorf("status %d", c)
+		}
+	}
+	if checked > 5 {
+		t.Errorf("%d of %d concurrent wrong sign-ins had their password checked, want at most 5", checked, n)
+	}
+	if checked == 5 {
+		if w, _ := f.signIn(t, "vic", vicPassword, ""); w.Code != http.StatusTooManyRequests {
+			t.Errorf("right password during the lockout: %d", w.Code)
+		}
+	}
+	f.clock.add(5*time.Minute + time.Second)
+	if w, _ := f.signIn(t, "vic", vicPassword, ""); w.Code != http.StatusOK {
+		t.Errorf("after the lockout: %d", w.Code)
+	}
+}
+
+// TestTOTPCodeIsUsedOnceAcrossServers checks that two Servers sharing Options.TOTPUsed, such as two services sharing an operators file, or one Server and its restart, accept a code once between them.
+func TestTOTPCodeIsUsedOnceAcrossServers(t *testing.T) {
+	used := filepath.Join(t.TempDir(), "operators.totp-used")
+	opt := func(o *admin.Options) { o.TOTPUsed = used }
+	a := newFixtureWith(t, "", opt)
+	code := a.code()
+	if w, _ := a.signIn(t, "ada", adaPassword, code); w.Code != http.StatusOK {
+		t.Fatalf("first use: %d %s", w.Code, w.Body)
+	}
+	b := newFixtureWith(t, "", opt) // another service, or the same one restarted
+	if w, _ := b.signIn(t, "ada", adaPassword, code); w.Code != http.StatusUnauthorized {
+		t.Errorf("code replayed on another server: %d", w.Code)
+	}
+	b.clock.add(admin.TOTPPeriod)
+	if w, _ := b.signIn(t, "ada", adaPassword, b.code()); w.Code != http.StatusOK {
+		t.Errorf("next step's code on the other server: %d", w.Code)
+	}
+	// Records of steps no code is accepted for any longer are removed.
+	b.clock.add(5 * admin.TOTPPeriod)
+	if w, _ := b.signIn(t, "ada", adaPassword, b.code()); w.Code != http.StatusOK {
+		t.Errorf("a later code: %d", w.Code)
+	}
+	if entries, err := os.ReadDir(used); err != nil || len(entries) != 1 {
+		t.Errorf("%d records of used codes, want 1: %v", len(entries), err)
+	}
+	if got, want := admin.TOTPUsedDir("/etc/game/operators.yaml"), filepath.FromSlash("/etc/game/operators.totp-used"); filepath.FromSlash(got) != want {
+		t.Errorf("TOTPUsedDir = %q", got)
+	}
+}
+
+// failingAudit is an AuditWaiter whose queue never has room.
+type failingAudit struct{ memAudit }
+
+func (f *failingAudit) LogWait(ctx context.Context, r audit.Record) error {
+	return errors.New("queue full")
+}
+
+func TestSignInIsRefusedWhenItsRecordCannotBeQueued(t *testing.T) {
+	log := &failingAudit{}
+	f := newFixtureWith(t, "", func(o *admin.Options) { o.Audit = log })
+	w, _ := f.signIn(t, "vic", vicPassword, "")
+	if w.Code != http.StatusServiceUnavailable || len(w.Result().Cookies()) != 0 {
+		t.Errorf("sign-in without an audit record: %d, cookies %v", w.Code, w.Result().Cookies())
+	}
+}
+
+func TestAnonymousRecordsAreThrottledPerHost(t *testing.T) {
+	f := newFixture(t, "")
+	for range 100 {
+		f.do(req{method: http.MethodPost, path: "/admin/v1/accounts/42/suspend"})
+	}
+	if n := f.audit.count(); n != 30 {
+		t.Errorf("%d records of 100 anonymous refusals from one host, want 30", n)
+	}
+	if r := f.audit.last(t); r.Data["remote"] != "192.0.2.1" {
+		t.Errorf("record %+v, want the remote host", r)
+	}
+	f.clock.add(time.Minute)
+	f.do(req{method: http.MethodPost, path: "/admin/v1/accounts/42/suspend"})
+	if r := f.audit.last(t); r.Data["suppressed"] != 70 {
+		t.Errorf("record after the window %+v, want the 70 left out counted", r)
+	}
+	// An operator's records are never throttled.
+	_, s := f.signIn(t, "ada", adaPassword, f.code())
+	n := f.audit.count()
+	for range 40 {
+		f.do(req{method: http.MethodPost, path: "/admin/v1/accounts/42/suspend", origin: console, csrf: s.CSRF, cookie: s.cookie})
+	}
+	if got := f.audit.count() - n; got != 40 {
+		t.Errorf("%d records of 40 operator calls", got)
+	}
+}
+
+func TestRevokedTokensAreRefused(t *testing.T) {
+	f := newFixture(t, "")
+	tok, _, err := f.signer.IssueFor("op:ci", authtoken.AdminAudience)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.clock.add(time.Minute)
+	ops := operators()
+	ops.Operators[2].TokensNotBefore = f.clock.Now().UTC().Format(time.RFC3339)
+	if err := f.srv.SetOperators(ops, secrets()); err != nil {
+		t.Fatal(err)
+	}
+	if w := f.do(req{method: http.MethodGet, path: admin.WhoamiPath, bearer: tok}); w.Code != http.StatusUnauthorized {
+		t.Errorf("token issued before tokensNotBefore: %d", w.Code)
+	}
+	fresh, _, err := f.signer.IssueFor("op:ci", authtoken.AdminAudience)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if w := f.do(req{method: http.MethodGet, path: admin.WhoamiPath, bearer: fresh}); w.Code != http.StatusOK {
+		t.Errorf("token issued after tokensNotBefore: %d", w.Code)
+	}
+}
+
+func TestRequireRecordsEveryRefusal(t *testing.T) {
+	f := newFixture(t, "")
+	h := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if _, ok := admin.Require(f.srv, w, r, "server.restart"); ok {
+			w.WriteHeader(http.StatusNoContent)
+		}
+	})
+	if err := f.srv.Mount("/admin/v1/restart", h); err != nil {
+		t.Fatal(err)
+	}
+	_, vic := f.signIn(t, "vic", vicPassword, "")
+	for name, c := range map[string]struct {
+		r      req
+		reason string
+	}{
+		"unauthenticated": {req{origin: console}, admin.DenialUnauthenticated},
+		"csrf":            {req{origin: console, cookie: vic.cookie}, admin.DenialCSRF},
+		"permission":      {req{origin: console, cookie: vic.cookie, csrf: vic.CSRF}, admin.DenialPermission},
+	} {
+		n := f.audit.count()
+		c.r.method, c.r.path = http.MethodPost, "/admin/v1/restart"
+		f.do(c.r)
+		if f.audit.count() != n+1 {
+			t.Errorf("%s: no record", name)
+			continue
+		}
+		if r := f.audit.last(t); r.Action != admin.ActionDenied || r.Data["reason"] != c.reason {
+			t.Errorf("%s: record %+v", name, r)
 		}
 	}
 }

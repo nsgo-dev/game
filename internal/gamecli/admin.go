@@ -12,18 +12,19 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/nsgo-dev/game/pkg/online/admin"
 )
 
 // adminVerbs are what follows game admin operator.
-var adminVerbs = []string{"add", "passwd", "totp"}
+var adminVerbs = []string{"add", "passwd", "totp", "revoke-tokens"}
 
 // adminCommand edits a service's operators file, operators.yaml, and its TOTP secrets file.
 var adminCommand = &command{
 	name:    "admin",
-	args:    "operator add|passwd|totp [flags] <id>",
-	summary: "Add an operator to an operators file, set its password, or enroll it for TOTP sign-in",
+	args:    "operator add|passwd|totp|revoke-tokens [flags] <id>",
+	summary: "Add an operator to an operators file, set its password, enroll it for TOTP sign-in, or revoke its bearer tokens",
 	define:  defineAdmin,
 	complete: map[string]completion{
 		"file": filePaths,
@@ -52,7 +53,7 @@ func defineAdmin(a *app, fs *flag.FlagSet) func() error {
 			totp = vf.Bool("totp", false, "also require a TOTP code at sign-in, and print the secret to enroll an authenticator app with")
 			noPassword = vf.Bool("no-password", false, "add an operator without a password, which uses bearer tokens only, as a CI job does")
 			issuer = vf.String("issuer", "game-admin", "the `name` authenticator apps show the TOTP entry under")
-		case "passwd":
+		case "passwd", "revoke-tokens":
 		case "totp":
 			off = vf.Bool("off", false, "stop requiring TOTP and remove the operator's secret")
 			issuer = vf.String("issuer", "game-admin", "the `name` authenticator apps show the TOTP entry under")
@@ -84,7 +85,8 @@ func defineAdmin(a *app, fs *flag.FlagSet) func() error {
 			if *totp && *noPassword {
 				return usagef("-totp needs a password; drop -no-password")
 			}
-			op := admin.Operator{ID: id, Role: *role}
+			// Tokens minted for an earlier operator with this ID stay refused.
+			op := admin.Operator{ID: id, Role: *role, TokensNotBefore: tokensNotBefore(time.Now())}
 			if !*noPassword {
 				if op.Password, err = readNewPassword(a); err != nil {
 					return err
@@ -104,6 +106,16 @@ func defineAdmin(a *app, fs *flag.FlagSet) func() error {
 				return err
 			}
 			return writeOperatorsFile(*file, ops)
+		case "revoke-tokens":
+			if idx < 0 {
+				return fmt.Errorf("%s has no operator %q; add it with game admin operator add", *file, id)
+			}
+			ops.Operators[idx].TokensNotBefore = tokensNotBefore(time.Now())
+			if err := writeOperatorsFile(*file, ops); err != nil {
+				return err
+			}
+			fmt.Fprintf(a.stdout, "bearer tokens of %s issued before %s are refused\n", id, ops.Operators[idx].TokensNotBefore)
+			return nil
 		default: // totp
 			if idx < 0 {
 				return fmt.Errorf("%s has no operator %q; add it with game admin operator add", *file, id)
@@ -123,6 +135,15 @@ func defineAdmin(a *app, fs *flag.FlagSet) func() error {
 			return enrollTOTP(a, *file, ops, secrets, idx, *issuer)
 		}
 	}
+}
+
+// tokensNotBefore returns the TokensNotBefore that refuses every token issued up to now: now rounded up to a whole second, since a token's issue time is in whole seconds.
+func tokensNotBefore(now time.Time) string {
+	t := now.UTC().Truncate(time.Second)
+	if t.Before(now) {
+		t = t.Add(time.Second)
+	}
+	return t.Format(time.RFC3339)
 }
 
 // enrollTOTP gives operator idx a new TOTP secret, requires it at sign-in, writes both files and prints the secret and its otpauth:// URI.

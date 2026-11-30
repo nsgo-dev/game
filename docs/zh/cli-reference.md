@@ -497,10 +497,10 @@ go tool game wire [flags] [schema.wire.yaml ...]
 
 ## game admin
 
-Add an operator to an operators file, set its password, or enroll it for TOTP sign-in.
+Add an operator to an operators file, set its password, enroll it for TOTP sign-in, or revoke its bearer tokens.
 
 ```sh
-go tool game admin [flags] operator add|passwd|totp [flags] <id>
+go tool game admin [flags] operator add|passwd|totp|revoke-tokens [flags] <id>
 ```
 
 | 参数 | 默认值 | 说明 |

@@ -69,7 +69,22 @@ func TestReadFiltersAndPages(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "2026-12-02.jsonl"), []byte(`{"v":1,"time":"2026-12-02T00:00:00.000Z","actor":"a","action":"b","subject":"c","extra":1}`+"\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := audit.Read(dir, audit.Query{}); err == nil || !strings.Contains(err.Error(), "2026-12-02.jsonl:1") {
-		t.Errorf("unknown key: %v", err)
+	// A corrupt line is skipped and counted, not a failure of every read of its day, and a last line with no newline is a record still being appended.
+	torn := `{"v":1,"time":"2026-12-02T00:00:01.000Z","actor":"a","action":"torn"`
+	good := `{"v":1,"time":"2026-12-02T00:00:02.000Z","actor":"a","action":"good","subject":"c"}`
+	tail := `{"v":1,"time":"2026-12-02T00:00:03.000Z","actor":"a","action":"partial","subject":"c"}`
+	f, err := os.OpenFile(filepath.Join(dir, "2026-12-02.jsonl"), os.O_APPEND|os.O_WRONLY, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.WriteString(torn + "\n" + good + "\n" + tail); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.Close(); err != nil {
+		t.Fatal(err)
+	}
+	page, err = audit.Read(dir, audit.Query{From: time.Date(2026, 12, 2, 0, 0, 0, 0, time.UTC)})
+	if err != nil || page.Corrupt != 2 || len(page.Records) != 1 || page.Records[0].Action != "good" {
+		t.Errorf("with corrupt lines: %+v, %v", page, err)
 	}
 }

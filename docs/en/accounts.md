@@ -223,7 +223,7 @@ ACCOUNTS_POSTGRES_DSN=postgres://... accountsd serve -config accounts.yaml -key 
 
 ### Operator access
 
-An optional `admin:` block at the end of `accounts.yaml` makes `serve` run an [admin listener](admin.md) on an address of its own, for the operators in its operators file; without it no admin route exists. `accountsd admin-token -config accounts.yaml -key key.pem -operator ci -ttl 24h` prints a bearer token for an operator, signed with the service's key for the `admin` audience, which every service's admin listener accepts. The configuration refuses `admin` as `audience` or in `audiences`, so no player can get such a token.
+An optional `admin:` block at the end of `accounts.yaml` makes `serve` run an [admin listener](admin.md) on an address of its own, for the operators in its operators file; without it no admin route exists. `accountsd admin-token -config accounts.yaml -key key.pem -operator ci -ttl 24h` prints a bearer token for an operator of the operators file the `admin:` block names (or `-operators` names, without the block), signed with the service's key for the `admin` audience, which every service's admin listener accepts. The configuration refuses `admin` as `audience` or in `audiences`, so no player can get such a token.
 
 ## Session lifecycle core
 

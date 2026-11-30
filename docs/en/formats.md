@@ -2623,13 +2623,14 @@ operators:
     totp: required
   - id: ci
     role: viewer
+    tokensNotBefore: "2026-11-30T12:00:00Z"
 roles:
   support-lead:
     - '*.read'
     - accounts.*
 ```
 
-`password` is an argon2id hash in the PHC string format, never a plaintext password, and is absent for an operator that uses bearer tokens only; `totp` is `required` or absent. `role` is a built-in role (`viewer`, `support`, `moderator`, `operator`, `owner`) or one under `roles`, a map of role names to permission patterns written sorted by name. The same `admin:` block (`addr`, `operators`, `audit`, `allowedOrigins`, `sessionTTL`, `idleTimeout`) is an optional last field of the account, cloud save and leaderboard service configurations.
+`password` is an argon2id hash in the PHC string format, never a plaintext password, and is absent for an operator that uses bearer tokens only; `totp` is `required` or absent. `tokensNotBefore`, absent or a quoted RFC 3339 UTC time in whole seconds, refuses the operator's bearer tokens issued before it. `role` is a built-in role (`viewer`, `support`, `moderator`, `operator`, `owner`) or one under `roles`, a map of role names to permission patterns written sorted by name. The listeners record the TOTP codes they accept as empty files named `<operator>@<time step>` in the `<name>.totp-used` directory beside it, which `game admin` never edits. The same `admin:` block (`addr`, `operators`, `audit`, `allowedOrigins`, `sessionTTL`, `idleTimeout`) is an optional last field of the account, cloud save and leaderboard service configurations.
 
 <!-- format: online/admin#totp -->
 ### Operator TOTP secrets

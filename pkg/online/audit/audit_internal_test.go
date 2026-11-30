@@ -1,6 +1,8 @@
 package audit
 
 import (
+	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -71,5 +73,54 @@ func TestFullQueueDropsWithoutBlocking(t *testing.T) {
 	}
 	if strings.Contains(string(data), "peer:3") {
 		t.Error("the dropped record was written")
+	}
+}
+
+func TestLogWaitWaitsForRoomInsteadOfDropping(t *testing.T) {
+	dir := t.TempDir()
+	entered := make(chan struct{})
+	release := make(chan struct{})
+	var once sync.Once
+	syncFile := func(f *os.File) error {
+		once.Do(func() { close(entered) })
+		<-release
+		return nil
+	}
+	w, err := open(Options{Dir: dir, Queue: 1}, time.Now, syncFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	day := time.Date(2026, 11, 28, 12, 0, 0, 0, time.UTC)
+	w.Log(Record{Time: day, Action: "peer.kick", Subject: "peer:1"})
+	<-entered
+	w.Log(Record{Time: day, Action: "peer.kick", Subject: "peer:2"}) // fills the queue
+	short, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
+	defer cancel()
+	if err := w.LogWait(short, Record{Time: day, Action: "peer.kick", Subject: "peer:x"}); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("LogWait on a full queue past its deadline = %v", err)
+	}
+	done := make(chan error, 1)
+	go func() {
+		done <- w.LogWait(context.Background(), Record{Time: day, Action: "peer.kick", Subject: "peer:3"})
+	}()
+	close(release)
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	if err := w.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if w.Dropped() != 0 {
+		t.Errorf("Dropped() = %d, want 0", w.Dropped())
+	}
+	data, err := os.ReadFile(filepath.Join(dir, "2026-11-28.jsonl"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(data), "peer:3") || strings.Contains(string(data), "peer:x") {
+		t.Errorf("file %q, want peer:3 and not the timed-out peer:x", data)
+	}
+	if err := w.LogWait(context.Background(), Record{Action: "peer.kick"}); !errors.Is(err, ErrClosed) {
+		t.Errorf("LogWait after Close = %v, want ErrClosed", err)
 	}
 }
