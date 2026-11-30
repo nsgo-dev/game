@@ -20,7 +20,7 @@ Use one normalized string representation for all key types. That allows callers 
 
 ## Consequences
 
-Lookup uses an additional index for each retained keyed generation and no index for unkeyed tables. Authors with previously ignored tag options must remove or correct them. Cross-table references and the typed project check remain under #1334.
+Lookup uses an additional index for each retained keyed generation and no index for unkeyed tables. Authors with previously ignored tag options must remove or correct them. [Set reloads](2026-11-30-match-table-snapshots.md) use the indexes to check cross-table references. The typed project check remains under #1334.
 
 ## Verification
 

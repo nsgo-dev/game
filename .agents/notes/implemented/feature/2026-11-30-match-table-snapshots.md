@@ -10,6 +10,8 @@ A [single table view](2026-11-28-datatable-immutable-views.md) pins its rows and
 
 `datatable.Set` loads registered files into one candidate with a single generation. It holds the writer lock from loading through validation and publishes the candidate with one atomic pointer store. Parse or validation errors preserve the previous snapshot and its version. Readers load one pointer and use typed, read-only rows without taking the writer lock or copying rows.
 
+The candidate builds a primary-key index for each keyed table. References declared with `ref=<table>` are checked against those indexes before the optional application validator runs. A referenced table must be registered under that name and expose a key of the same Go type as the reference value or slice element. Readers use the same generation's index through `Lookup`.
+
 `gameserver.Runner` pins the current snapshot before starting its matches. A caller can explicitly give a match an earlier snapshot, for example for replay. The snapshot version is available to result and replay callers on `Match.Data`.
 
 ## Alternatives considered
@@ -20,7 +22,7 @@ Hold a lock across every read of the currently loaded group. This coordinates re
 
 ## Consequences
 
-The group stays live as long as any match, replay, or other reader holds it. Concurrent writers serialize parsing and validation, so a slower reload cannot interleave with another publication. The caller treats rows and nested data as read-only. Tag-derived keys and references are tracked in #1334. The room host and automatic epoch metadata are tracked in #1318 and #1700.
+The group stays live as long as any match, replay, or other reader holds it. Concurrent writers serialize parsing and validation, so a slower reload cannot interleave with another publication. The caller treats rows and nested data as read-only. Keyed tables retain an index per generation and every reference is examined during reload. The room host and automatic epoch metadata are tracked in #1318 and #1700.
 
 ## Verification
 

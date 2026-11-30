@@ -127,4 +127,6 @@ func Game(cx *core.Scope) core.Node {
 
 用 `datatable.RegisterTable[T](set, name, path)` 注册每个文件和行类型，再调用 `set.Reload()` 一次加载全部数据表。任何文件加载失败，或传给 `NewSet` 的校验函数拒绝候选快照时，`Current()` 都保留上一次的快照。可以在校验函数中检查表间关系，确认它们符合要求后再发布。
 
-`Current()` 返回最新快照，首次成功加载前则返回 nil。比赛期间保留同一个快照，并用 `datatable.Rows[T](snapshot, name)` 读取各表。行和其中的嵌套值均为共享数据，应当只读。重载后发布的新快照具有递增的 `Version()`，现有快照保持原样。[服务器比赛](gameserver.md#数据表)。
+`Current()` 返回最新快照，首次成功加载前则返回 nil。比赛期间保留同一个快照，用 `datatable.Rows[T](snapshot, name)` 读取共享行，或用 `datatable.Lookup[T](snapshot, name, key)` 查找单行。行及其中的嵌套值应当只读。重载后发布的新快照具有递增的 `Version()`，现有快照保持原样。[服务器比赛](gameserver.md#数据表)。
+
+用 `table:"boss,ref=monsters"` 声明跨表引用。以该名称注册目标表，并用 `,key` 标记目标表的一个列。引用字段可以是标量，也可以是切片，其值或元素的 Go 类型必须与目标主键一致。成组重载会在发布前检查所有引用。找不到主键时，错误会标出文件、行和列名，上一份快照仍可使用。
