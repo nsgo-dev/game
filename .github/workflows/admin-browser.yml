@@ -46,6 +46,6 @@ jobs:
         with:
           bun-version: "1.4.4"
       - name: Install Chromium
-        run: bunx --bun --package=playwright@1.60.0 playwright install --with-deps chromium
+        run: bunx --bun --package=playwright@1.65.1 playwright install --with-deps chromium
       - name: Run browser smoke test
-        run: bunx --bun --package=playwright@1.60.0 node tools/adminconsole-smoke/browser-smoke.mjs
+        run: bunx --bun --package=playwright@1.65.1 node tools/adminconsole-smoke/browser-smoke.mjs
