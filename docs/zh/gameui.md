@@ -267,7 +267,7 @@ screen, err := gameui.BuildScreen(doc, gameui.ScreenBuildOptions{
 })
 ```
 
-在 `Canvas.Draw` 中调用 `screen.Draw(d, bounds)`，并可通过 `screen.ApplyCatalog(catalog, locale)` 动态切换语言、通过 `screen.SetSafeArea(insets)` 更新安全区边距、通过 `screen.SetDeviceClass(class)` 切换设备类别过滤。
+在 `Canvas.Draw` 中调用 `screen.Draw(d, bounds)`，并可通过 `screen.ApplyCatalog(catalog, locale)` 动态切换语言、通过 `screen.SetSafeArea(insets)` 更新安全区边距、通过 `screen.SetDeviceClass(class)` 切换设备类别过滤。设备类别过滤与控件的 `Hidden` 字段分开保存，因此应用控制的可见性不会在切换设备类别时丢失。
 
 ### 屏幕文件中的重连浮层
 

@@ -148,3 +148,40 @@ func TestBuildScreenDisjointSubtreeHiddenOnEveryDeviceClassAndSetDeviceClass(t *
 		}
 	}
 }
+
+func TestSetDeviceClassPreservesApplicationHiddenState(t *testing.T) {
+	doc := &ScreenDoc{
+		Version:      ScreenFormatVersion,
+		DesignWidth:  640,
+		DesignHeight: 360,
+		Nodes: []ScreenNodeDoc{
+			{ID: "always", Type: NodeLabel, Width: 80, Height: 20},
+			{ID: "phone", Type: NodeLabel, Width: 80, Height: 20, DeviceClasses: []DeviceClass{DevicePhone}},
+		},
+	}
+	built, err := buildScreen(doc, ScreenBuildOptions{DeviceClass: DevicePhone})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	always := built.Widget("always").(*Label)
+	phone := built.Widget("phone").(*Label)
+	always.Hidden = true
+	phone.Hidden = true
+	built.SetDeviceClass(DeviceDesktop)
+	if !always.spec().Hidden {
+		t.Fatal("SetDeviceClass cleared application-hidden unrestricted node")
+	}
+	if !phone.spec().Hidden {
+		t.Fatal("device-hidden restricted node became visible")
+	}
+
+	phone.Hidden = false
+	built.SetDeviceClass(DevicePhone)
+	if phone.spec().Hidden {
+		t.Fatal("SetDeviceClass kept a restricted node hidden after its application state was cleared")
+	}
+	if !always.spec().Hidden {
+		t.Fatal("SetDeviceClass cleared application-hidden unrestricted node after a second update")
+	}
+}

@@ -267,7 +267,7 @@ screen, err := gameui.BuildScreen(doc, gameui.ScreenBuildOptions{
 })
 ```
 
-Call `screen.Draw(d, bounds)` inside `Canvas.Draw`, switch languages dynamically with `screen.ApplyCatalog(catalog, locale)`, update safe-area insets with `screen.SetSafeArea(insets)`, or switch device filters with `screen.SetDeviceClass(class)`.
+Call `screen.Draw(d, bounds)` inside `Canvas.Draw`, switch languages dynamically with `screen.ApplyCatalog(catalog, locale)`, update safe-area insets with `screen.SetSafeArea(insets)`, or switch device filters with `screen.SetDeviceClass(class)`. Device filtering is kept separate from each widget's `Hidden` field, so application-controlled visibility survives a device-class update.
 
 ### Screen-file reconnect overlay
 

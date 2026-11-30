@@ -155,6 +155,7 @@ type builtNodeRecord struct {
 	doc            ScreenNodeDoc
 	widget         Widget
 	effectiveClass deviceClassFilter
+	deviceHidden   bool
 }
 
 // BuiltScreen is the runtime UI tree constructed from a *.screen.yaml document.
@@ -200,8 +201,13 @@ func (s *BuiltScreen) SetDeviceClass(class DeviceClass) {
 	}
 	for i := range s.records {
 		rec := &s.records[i]
+		if !rec.effectiveClass.restricted {
+			continue
+		}
 		visible := rec.effectiveClass.matches(class)
-		setWidgetHidden(rec.widget, !visible)
+		appHidden := widgetHidden(rec.widget) && !rec.deviceHidden
+		rec.deviceHidden = !visible
+		setWidgetHidden(rec.widget, appHidden || rec.deviceHidden)
 	}
 }
 
@@ -563,6 +569,7 @@ func buildScreen(doc *ScreenDoc, opts ScreenBuildOptions) (*BuiltScreen, error) 
 			doc:            n,
 			widget:         w,
 			effectiveClass: effClasses,
+			deviceHidden:   hidden,
 		})
 		if n.FocusOrder > 0 && isFocusableKind(n.Type) {
 			focusEntries = append(focusEntries, focusEntry{order: n.FocusOrder, widget: w})
@@ -713,5 +720,44 @@ func setWidgetHidden(w Widget, hidden bool) {
 		v.Hidden = hidden
 	case *ScreenCanvas:
 		v.Hidden = hidden
+	}
+}
+
+func widgetHidden(w Widget) bool {
+	switch v := w.(type) {
+	case *VBox:
+		return v.Hidden
+	case *HBox:
+		return v.Hidden
+	case *Panel:
+		return v.Hidden
+	case *Label:
+		return v.Hidden
+	case *Button:
+		return v.Hidden
+	case *Toggle:
+		return v.Hidden
+	case *Slider:
+		return v.Hidden
+	case *ProgressBar:
+		return v.Hidden
+	case *Spacer:
+		return v.Hidden
+	case *List:
+		return v.Hidden
+	case *ColorRect:
+		return v.Hidden
+	case *SpriteRow:
+		return v.Hidden
+	case *ImageProgress:
+		return v.Hidden
+	case *TouchStick:
+		return v.Hidden
+	case *TouchButton:
+		return v.Hidden
+	case *ScreenCanvas:
+		return v.Hidden
+	default:
+		return false
 	}
 }
