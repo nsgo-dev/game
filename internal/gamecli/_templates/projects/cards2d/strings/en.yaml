@@ -1,0 +1,9 @@
+# yaml-language-server: $schema=https://game.nsgo.dev/schemas/l10n.v1.json
+version: 1
+locale: en
+strings:
+  save.copy: Copy details
+  save.details: Save details
+  save.newer: This save needs a newer version
+  save.update: Update the game to keep saving. Progress in this session will not be saved.
+  save.version: Version {version} · Build {build}

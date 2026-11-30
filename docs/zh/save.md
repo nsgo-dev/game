@@ -134,6 +134,8 @@ err := store.LoadChecked("slot1", &snap, func() error {
 
 `save.DiagnosticError` 将加载和保存结果转换为模板 UI 可用的稳定代码：`ok`、`not_found`、`storage_full`、`future_version`、`missing_migration`、`tampered`、`corrupt` 和 `unknown`。`future_version` 和 `missing_migration` 只能由其他版本的游戏读取，其 `Recoverable` 为 false；`Message` 是供详情视图使用的原始错误，不应作为标题显示。
 
+[cards2d 模板](template-cards2d.md)在任一存档槽返回 `ErrFutureVersion` 时显示本地化提示。玩家可以继续本次游玩，两个存档槽都会保持原样。**存档详情**提供可复制的存档槽诊断信息，以及 `core.App()` 报告的版本和构建号。
+
 ## 玩家设置（`SettingsStore` 与 `AccessibilitySettings`）
 
 `NewDefaultSettingsStore`（`NewFileSettingsStore` / `NewStorageSettingsStore`）在存档槽之外独立保存 `Settings`（包含 `Audio`、`Bindings`、`Display`、`Controls`、`Camera`、`Locale`、`Accessibility`、`Custom`），同样具备版本信封与备份恢复。调用 `store.Subscribe(fn)` 可在每次 `Save`、`Reset` 或 `Delete` 成功时收到通知（`a11y.NewAssistFromSettings` 借此与 `gameui.SettingsMenu` 实时同步字幕、菜单与特效）。

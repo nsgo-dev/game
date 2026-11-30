@@ -4,7 +4,11 @@ import (
 	"encoding/json"
 	"reflect"
 	"slices"
+	"strings"
 	"testing"
+
+	"github.com/nsgo-dev/nsgo/core"
+	"github.com/nsgo-dev/nsgo/nsgotest"
 )
 
 // The storage keys of the game's save slots, as save.NewStorageStore names them.
@@ -169,18 +173,51 @@ func TestDamagedTableSaveDealsAgain(t *testing.T) {
 	}
 }
 
-// TestNewerSaveIsNotOverwritten starts on records a newer version of the game wrote and checks that playing leaves them as they were.
+// TestNewerSaveIsNotOverwritten checks the two slots that can put a session in read-only mode.
 func TestNewerSaveIsNotOverwritten(t *testing.T) {
-	newer := `{"version":2,"data":{"nextDeal":40,"wins":30,"losses":9,"streak":3}}`
-	app, g := startGame(t, map[string]string{recordsKey: newer})
-	keys := keyControls{app: app, g: g}
-	m, _ := nextMove(g.table)
-	keys.make(m)
-	app.Press("role:button New deal")
-	if raw, _ := app.Storage().GetItem(recordsKey); raw != newer {
-		t.Fatalf("records = %s, want the newer version's left alone", raw)
+	const newer = `{"version":2,"data":{"unrecognizedField":3}}`
+	for _, tc := range []struct {
+		slot, key, otherKey, locale, title, message, details, copy string
+	}{
+		{recordsSlot, recordsKey, tableKey, "en", "This save needs a newer version", "Update the game to keep saving. Progress in this session will not be saved.", "Save details", "Copy details"},
+		{tableSlot, tableKey, recordsKey, "zh-CN", "该存档需要更新的游戏版本", "请更新游戏以继续保存。本次游玩的进度不会保存。", "存档详情", "复制详情"},
+	} {
+		t.Run(tc.slot, func(t *testing.T) {
+			app, g := startGame(t, map[string]string{tc.key: newer}, nsgotest.Environment(core.Environment{Locale: tc.locale}))
+			app.Find("text:" + tc.title)
+			app.Find("text:" + tc.message)
+			if app.Exists("id:save-diagnostics") {
+				t.Fatal("technical details were visible before the player opened them")
+			}
+			app.Press("role:button " + tc.details)
+			payload := app.Find("id:save-diagnostics").Text
+			if !strings.Contains(payload, tc.slot+":") || !strings.Contains(payload, "save version 2") || !strings.Contains(payload, Project.AppVersion) {
+				t.Fatalf("unexpected diagnostics %q", payload)
+			}
+			app.Press("role:button " + tc.copy)
+			if got := app.Clipboard; got != payload {
+				t.Fatalf("copied diagnostics = %q, want %q", got, payload)
+			}
+			app.Press("role:button " + tc.details)
+			keys := keyControls{app: app, g: g}
+			m, _ := nextMove(g.table)
+			keys.make(m)
+			app.Press("role:button New deal")
+			app.Find("text:Deal 2")
+			app.Find("text:" + tc.message)
+			if raw, _ := app.Storage().GetItem(tc.key); raw != newer {
+				t.Fatalf("%s = %q, want the newer save left alone", tc.key, raw)
+			}
+			if _, ok := app.Storage().GetItem(tc.otherKey); ok {
+				t.Fatalf("saved %s beside the newer slot", tc.otherKey)
+			}
+		})
 	}
-	if _, ok := app.Storage().GetItem(tableKey); ok {
-		t.Fatal("a table was saved beside a newer version's records")
-	}
+}
+
+func TestNewerSaveNoticeScreenshots(t *testing.T) {
+	app, _ := startGame(t, map[string]string{recordsKey: `{"version":2,"data":{"nextDeal":40,"wins":30,"losses":9}}`}, nsgotest.Environment(core.Environment{Locale: "en"}))
+	app.Screenshot("cards2d-save-newer-after")
+	app.Press("role:button Save details")
+	app.Screenshot("cards2d-save-newer-details")
 }

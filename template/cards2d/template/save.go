@@ -41,15 +41,16 @@ func newStore(store core.Storage) *save.Store {
 	return save.NewStorageStore(store, savePrefix, save.WithVersion(saveVersion))
 }
 
-// loadRecords reads the records, or the first launch's. A slot that cannot be read, even from its backup, starts afresh rather than stopping the game. A slot written by a newer version of the game holds records this build cannot read, so loadRecords returns the first launch's and reports newer, and the game must not save over that slot.
-func loadRecords(st *save.Store) (r records, newer bool) {
+// loadRecords reads the records. On a load error it returns first-launch
+// records and the error so the game can recognize a newer version's slot.
+func loadRecords(st *save.Store) (r records, err error) {
 	if err := st.Load(recordsSlot, &r); err != nil {
-		return records{NextDeal: 1}, errors.Is(err, save.ErrFutureVersion)
+		return records{NextDeal: 1}, err
 	}
 	if r.NextDeal < 1 {
 		r.NextDeal = 1
 	}
-	return r, false
+	return r, nil
 }
 
 // snapshot records where every card of t is.

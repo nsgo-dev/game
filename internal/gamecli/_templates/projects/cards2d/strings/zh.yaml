@@ -1,0 +1,9 @@
+# yaml-language-server: $schema=https://game.nsgo.dev/schemas/l10n.v1.json
+version: 1
+locale: zh
+strings:
+  save.copy: 复制详情
+  save.details: 存档详情
+  save.newer: 该存档需要更新的游戏版本
+  save.update: 请更新游戏以继续保存。本次游玩的进度不会保存。
+  save.version: 版本 {version} · 构建 {build}

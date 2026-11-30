@@ -17,4 +17,4 @@ Add `save.DiagnosticError` with stable codes, slot identity, message and recover
 
 ## Consequences
 
-Template UI can render localized diagnostics consistently. Wiring every template's startup/save flow and localized message catalogs remains follow-up work.
+The [cards2d template](2026-11-25-template-cards2d.md) uses this API for a persistent newer-save notice, with localized guidance and copyable details. Other save cases, startup recovery screens, and the remaining templates still need wiring.

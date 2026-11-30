@@ -16,7 +16,7 @@ var (
 )
 
 // view is the game's whole screen: the table, the counts along the top, the buttons along the bottom and, once a game is over, its result. The board hears the touches and the mouse of the view holding the Canvas, so cards drag with either.
-func (g *cardGame) view() core.Node {
+func (g *cardGame) view(cx *core.Scope) core.Node {
 	table := core.View{
 		TestID: "table",
 		Style:  core.Style{FlexGrow: 1, FlexShrink: 1, Background: feltColor},
@@ -36,6 +36,12 @@ func (g *cardGame) view() core.Node {
 		},
 	}
 	g.table.board.Attach(&table)
+	if len(g.newerSaves) > 0 {
+		return core.View{
+			Style:    core.Style{FlexGrow: 1, Background: feltColor},
+			Children: []core.Node{newerSaveNotice(cx, g.newerSaves), table},
+		}
+	}
 	return table
 }
 

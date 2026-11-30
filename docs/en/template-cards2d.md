@@ -15,7 +15,7 @@ go tool game playtest
 
 - [`game/cards`](cards.md): a `Board` loaded from `board.yaml`, cards dragged with the mouse or a finger and dropped where the rules allow, the others flying back, and the board's `Accept` as the rule every drop and every play or throw of a hand card goes through, whether by key, button, tap or drag; drawing and turning the discard pile over go through `canDraw`.
 - [`game/random`](determinism.md): deal *n* is shuffled by a `random.Stream` seeded with *n*, so every player's deal *n* is the same game and the tests can name the deals they win and lose.
-- [`game/save`](save.md): the game in progress and the record of wins and losses kept in `core.Storage` after every move, checked on load so a damaged or impossible save deals a new game, and left alone when a newer version of the game wrote it.
+- [`game/save`](save.md): the game in progress and the record of wins and losses are kept in `core.Storage` after every move. A damaged or impossible save deals a new game. If either slot comes from a newer version, the game keeps both slots intact and shows a notice explaining how to resume saving. **Save details** shows the game version, build, and diagnostic, with a button to copy them.
 - [`game/project`](project.md) and [`game/input`](input.md): `game.yaml`'s input map binds keys and gamepad buttons to the actions `left`, `right`, `play`, `discard`, `draw` and `deal`, and `Project.BindInput` reads it into `input.Actions`.
 - [`game/screen`](screen.md): the table is laid out in a virtual resolution of 360 by 640 points and scaled into any window, requesting portrait orientation on phones (`cx.RequestOrientation(core.OrientationPortrait)`), with the pointer mapped back through the same viewport.
 - A fixed-step `game.Loop`, card art drawn by code on a `core.Canvas`, and native views for the counts and the buttons.
@@ -41,6 +41,7 @@ Starting a new deal before a game is over counts as a loss.
 | `board.yaml` | The table as a `cards.BoardDoc`: a ladder per suit named `ladder-<suit>` that accepts only that suit, the draw pile, the discard pile, and the hand with its capacity. |
 | `table.go` | The rules on the board: dealing, drawing, climbing, throwing away, redealing and judging the win and the loss. |
 | `save.go` | The save slots `records` and `table`, and the checks a saved game passes before it is restored. |
+| `notice.go`, `strings/` | The newer-save notice and copyable details. The notice uses Chinese on a Chinese device and English otherwise. |
 | `game.go` | `Root`, the loop and the actions of the input map. |
 | `render.go`, `hud.go` | The card art and the table drawn through the viewport, and the native views over it. |
 | `playtest.yaml`, `playtest_test.go` | The [`card-ai`](playtest.md) tournament playtest configuration and `TestPlaytest` adapter driven by `go tool game playtest`. |

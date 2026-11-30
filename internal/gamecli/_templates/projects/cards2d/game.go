@@ -52,7 +52,7 @@ func root(cx *core.Scope, started func(*cardGame)) core.Node {
 	if started != nil {
 		started(g)
 	}
-	return g.view()
+	return g.view(cx)
 }
 
 // cardGame ties a table to the screen: the loop steps its cards' moves and the player's input, the Canvas draws it in the virtual resolution of game.yaml, and the game is saved after every move.
@@ -65,8 +65,8 @@ type cardGame struct {
 
 	store   *save.Store
 	records records
-	// readOnly is set when a save slot was written by a newer version of the game, whose data this build must not save over.
-	readOnly bool
+	// A newer save prevents writes to both slots for this session.
+	newerSaves []save.LoadDiagnostic
 	// recorded is set once the current game's win or loss has been counted.
 	recorded bool
 
@@ -119,11 +119,16 @@ func newCardGame(cx *core.Scope, storage core.Storage) (*cardGame, error) {
 	}
 	t.board.OnTap = g.tap
 
-	var newer bool
-	g.records, newer = loadRecords(g.store)
+	var recordsErr error
+	g.records, recordsErr = loadRecords(g.store)
 	var saved tableSave
 	err = g.store.Load(tableSlot, &saved)
-	g.readOnly = newer || errors.Is(err, save.ErrFutureVersion)
+	if errors.Is(recordsErr, save.ErrFutureVersion) {
+		g.newerSaves = append(g.newerSaves, save.DiagnosticError(recordsSlot, recordsErr))
+	}
+	if errors.Is(err, save.ErrFutureVersion) {
+		g.newerSaves = append(g.newerSaves, save.DiagnosticError(tableSlot, err))
+	}
 	t.onMove = g.moved
 	if err != nil || t.restore(saved) != nil {
 		g.deal()
@@ -158,7 +163,7 @@ func (g *cardGame) moved() {
 	t := g.table
 	switch {
 	case t.result == playing:
-		if !g.readOnly {
+		if len(g.newerSaves) == 0 {
 			_ = g.store.Save(tableSlot, t.snapshot())
 		}
 	case !g.recorded:
@@ -169,7 +174,7 @@ func (g *cardGame) moved() {
 			g.records.Losses++
 		}
 		g.saveRecords()
-		if !g.readOnly {
+		if len(g.newerSaves) == 0 {
 			_ = g.store.Delete(tableSlot)
 		}
 	}
@@ -178,7 +183,7 @@ func (g *cardGame) moved() {
 }
 
 func (g *cardGame) saveRecords() {
-	if !g.readOnly {
+	if len(g.newerSaves) == 0 {
 		_ = g.store.Save(recordsSlot, g.records)
 	}
 }
