@@ -46,6 +46,11 @@ func TestValidateMiniProgramPreflight(t *testing.T) {
 		"wechat app id for douyin":   func(p *editor.MiniProgramPreflight) { p.AppID = testWeChatAppID },
 		"empty version":              func(p *editor.MiniProgramPreflight) { p.Version = "" },
 		"version flag":               func(p *editor.MiniProgramPreflight) { p.Version = "-1" },
+		"two-part version":           func(p *editor.MiniProgramPreflight) { p.Version = "1.2" },
+		"four-part version":          func(p *editor.MiniProgramPreflight) { p.Version = "1.2.3.4" },
+		"prerelease version":         func(p *editor.MiniProgramPreflight) { p.Version = "1.2.3-beta" },
+		"v-prefixed version":         func(p *editor.MiniProgramPreflight) { p.Version = "v1.2.3" },
+		"empty version part":         func(p *editor.MiniProgramPreflight) { p.Version = "1..3" },
 		"unparsable source IP":       func(p *editor.MiniProgramPreflight) { p.RemoteIP = "not-an-ip"; p.IPAllowlist = []string{"10.0.0.0/8"} },
 		"app id with a path element": func(p *editor.MiniProgramPreflight) { p.AppID = "tt07e3715e/98c9aac0" },
 	} {
@@ -54,6 +59,71 @@ func TestValidateMiniProgramPreflight(t *testing.T) {
 		if err := editor.ValidateMiniProgramPreflight(p); err == nil {
 			t.Errorf("%s accepted", name)
 		}
+	}
+}
+
+// TestMiniProgramPresetDefaultsToItsDestination: opening Review uploads from the Build and Release screen, with no destination chosen through the API, points a miniprogram preset at the WeChat or Douyin destination its targets name (WeChat when it lists none, since NSGo then builds every mini program, WeChat first), shows that row with nsgo.yaml's AppID and the preview-unavailable line, and keeps a web preset on itch.io.
+func TestMiniProgramPresetDefaultsToItsDestination(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		targets string
+		dest    editor.PublishDestination
+		appID   string
+	}{
+		{"wechat target", "\n      targets: [miniprogram_wechat]", editor.PublishDestWeChat, testWeChatAppID},
+		{"douyin target", "\n      targets: [miniprogram_douyin]", editor.PublishDestDouyin, testDouyinAppID},
+		{"douyin listed before qq", "\n      targets: [miniprogram_qq, miniprogram_douyin]", editor.PublishDestDouyin, testDouyinAppID},
+		{"no targets", "", editor.PublishDestWeChat, testWeChatAppID},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := writeBuildReleaseProject(t, "export:\n  presets:\n    - platform: web\n    - platform: miniprogram"+tc.targets+"\n")
+			nsgoYAML := "name: Demo\nid: dev.example.demo\nversion: 1.0.0\nminiprogram:\n  appid:\n    wechat: " + testWeChatAppID + "\n    douyin: " + testDouyinAppID + "\n"
+			if err := os.WriteFile(filepath.Join(dir, project.NSGoFileName), []byte(nsgoYAML), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			ed, err := editor.New(nil, testResolver())
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = ed.Close() })
+			ed.Keychain = keychain.NewMemory()
+			if err := ed.OpenProject(dir); err != nil {
+				t.Fatal(err)
+			}
+			if err := ed.OpenBuildReleaseScreen(); err != nil {
+				t.Fatal(err)
+			}
+			app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
+				return editor.EditorView(cx, ed)
+			}, nsgotest.Size(1440, 900))
+			app.Press("id:build-release-review-uploads")
+			app.Settle()
+			if !app.Exists("id:build-review-uploads-dialog") {
+				t.Fatal("Review uploads did not open")
+			}
+
+			it := miniProgramItem(t, ed)
+			if it.Destination != tc.dest || it.DestinationLabel != tc.dest.DisplayName() || it.AppID != tc.appID || !it.Included {
+				t.Fatalf("miniprogram item = %+v, want destination %q with AppID %q, included", it, tc.dest, tc.appID)
+			}
+			for _, sel := range []string{
+				"id:build-review-uploads-list >> text:" + tc.dest.DisplayName(),
+				"id:build-review-uploads-list >> text:AppID " + tc.appID,
+				"id:build-upload-preview-unavailable-miniprogram",
+			} {
+				if !app.Exists(sel) {
+					t.Errorf("Review uploads has no %s", sel)
+				}
+			}
+			if app.Exists("id:build-upload-appid-missing-miniprogram") {
+				t.Error("Review uploads says the AppID is missing although nsgo.yaml sets it")
+			}
+			for _, web := range ed.BuildReleaseSnapshot().UploadReview.Items {
+				if web.Platform == "web" && web.Destination != editor.PublishDestItchIO {
+					t.Errorf("web item destination = %q, want itch.io", web.Destination)
+				}
+			}
+		})
 	}
 }
 

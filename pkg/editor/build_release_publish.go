@@ -188,6 +188,18 @@ func DefaultPublishDestinationForPlatform(platform string) (PublishDestination, 
 	}
 }
 
+// defaultPublishDestinationForPreset returns the default store destination and track label of an export preset for platform whose NSGo targets resolve to resolvedTargets (expandPublishTargets). A miniprogram preset publishes to the destination of the first WeChat or Douyin target among resolvedTargets, so one that lists only miniprogram_douyin defaults to Douyin, and one that lists no targets, which NSGo builds for every mini program in its own order, defaults to WeChat. Every other preset, and a miniprogram preset with neither target, uses DefaultPublishDestinationForPlatform(platform).
+func defaultPublishDestinationForPreset(platform string, resolvedTargets []string) (PublishDestination, string) {
+	if platform == targets.MiniProgram {
+		for _, t := range resolvedTargets {
+			if dest, track := DefaultPublishDestinationForPlatform(t); dest == PublishDestWeChat || dest == PublishDestDouyin {
+				return dest, track
+			}
+		}
+	}
+	return DefaultPublishDestinationForPlatform(platform)
+}
+
 func expandPublishTargets(platform string, configured []string) []string {
 	var raw []string
 	for _, t := range configured {
@@ -1391,7 +1403,7 @@ func (e *Editor) buildReviewUploadItems() []ReleaseUploadItem {
 			continue
 		}
 
-		dest, track := DefaultPublishDestinationForPlatform(p.Platform)
+		dest, track := defaultPublishDestinationForPreset(p.Platform, resolvedTargets)
 		if dest == PublishDestItchIO {
 			track = itchChannelsLabel(p.Platform, p.Targets, nsgoCfg.ItchChannels)
 		}

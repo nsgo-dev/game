@@ -65,8 +65,7 @@ func ValidateMiniProgramAppID(provider, appID string) error {
 	return nil
 }
 
-// ValidateMiniProgramPreflight validates app identity, version, upload key,
-// and optional source-IP restrictions before an upload reaches a provider.
+// ValidateMiniProgramPreflight validates app identity, a major.minor.patch version, upload key, and optional source-IP restrictions before an upload reaches a provider.
 func ValidateMiniProgramPreflight(p MiniProgramPreflight) error {
 	provider := strings.ToLower(strings.TrimSpace(p.Provider))
 	if provider != "wechat" && provider != "douyin" {
@@ -76,8 +75,11 @@ func ValidateMiniProgramPreflight(p MiniProgramPreflight) error {
 		return err
 	}
 	version := strings.TrimSpace(p.Version)
-	if version == "" || strings.HasPrefix(version, "-") || strings.ContainsAny(version, "\r\n \t") {
+	if version == "" {
 		return errors.New("editor: mini-program version is required")
+	}
+	if !isMajorMinorPatch(version) {
+		return fmt.Errorf("editor: mini-program version %q is not major.minor.patch (such as 1.2.3)", version)
 	}
 	if len([]byte(p.UploadKey)) < 16 {
 		return errors.New("editor: mini-program upload key is too short")
@@ -96,6 +98,25 @@ func ValidateMiniProgramPreflight(p MiniProgramPreflight) error {
 		}
 	}
 	return errors.New("editor: mini-program source IP is outside the configured allowlist")
+}
+
+// isMajorMinorPatch reports whether version is three dot-separated runs of ASCII digits, such as 1.2.3, the form WeChat and Douyin accept for an uploaded version.
+func isMajorMinorPatch(version string) bool {
+	parts := strings.Split(version, ".")
+	if len(parts) != 3 {
+		return false
+	}
+	for _, part := range parts {
+		if part == "" {
+			return false
+		}
+		for i := 0; i < len(part); i++ {
+			if part[i] < '0' || part[i] > '9' {
+				return false
+			}
+		}
+	}
+	return true
 }
 
 // miniProgramAppID returns the AppID nsgo.yaml beside the open project sets for dest under miniprogram.appid, or "" when dest is not a mini program destination or none is set.

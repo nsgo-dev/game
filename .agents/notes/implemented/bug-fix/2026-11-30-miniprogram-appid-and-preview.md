@@ -24,7 +24,7 @@ Status: implemented
 
 - The AppID survives restarts and is reviewable in `nsgo.yaml`; a credential saved without an account no longer breaks the upload. Saving the AppID from the key form writes a project file, which the form's "never written to project files" line does not cover; the account placeholder for WeChat and Douyin says the AppID goes to `nsgo.yaml`.
 - `MiniProgramPreviewURL` and `EncodeMiniProgramPreviewQR` are removed from the experimental `editor` package. The preview action returns with #2723.
-- Still open from the same review: a `miniprogram` preset still defaults to itch.io (`DefaultPublishDestinationForPlatform` matches targets, not the platform), the source-IP allowlist inputs are never set, and the `major.minor.patch` and 200-character description checks are not implemented.
+- Still open from the same review: the source-IP allowlist inputs are never set, and the 200-character description check is not implemented. The itch.io default of a `miniprogram` preset and the `major.minor.patch` check are fixed in [a mini program preset defaults to its WeChat or Douyin destination](2026-11-30-miniprogram-preset-default-destination.md).
 
 ## Verification
 
