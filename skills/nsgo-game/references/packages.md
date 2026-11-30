@@ -239,7 +239,6 @@ Every non-internal package under `github.com/nsgo-dev` (shown relative to that p
 | `game/pkg/tooling/library` | Experimental | Digest-verified asset, plugin and template pack registry |
 | `game/pkg/tooling/manifest` | Experimental | Typed Go asset manifest generator (`asset:` URIs or `//go:embed`) |
 | `game/pkg/tooling/sizecheck` | Experimental | WebAssembly and mobile package size measurement and budget checks behind `game size` |
-| `game/pkg/tooling/sizereport` | Experimental | Release package size report with per-package byte entries, a total and a budget, failing through `OverBudget` |
 | `game/pkg/tooling/spriteframes` | Experimental | Chroma key with despill, loop seam selection, shared bottom-center or center anchor and nearest-neighbor scaling for raw sprite frames, behind `game sprite frames` |
 | `game/pkg/tooling/storecapture` | Experimental | `store/capture.yaml` store screenshot plan (scenes, recordings, frames, store size presets) and the image check behind `game capture` |
 | `game/pkg/tooling/templatemeta` | Experimental | `template.yaml` project template manifest parser/encoder (title, summary, genre, dimension, orientation, players, inputs) behind `game new -list -json` and `templates_list` |

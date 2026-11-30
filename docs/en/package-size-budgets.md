@@ -142,4 +142,4 @@ When a budget fails, `game size` still renders the full violation list, category
 
 Besides the probe, the quality workflow builds Cave Run, a real game, and checks its WebAssembly binary against [`benchmarks/caverun-web-budget.json`](../../benchmarks/caverun-web-budget.json) and its store AAB against [`benchmarks/caverun-android-aab-budget.json`](../../benchmarks/caverun-android-aab-budget.json), both on `depot-ubuntu-24.04-4`.
 
-Release tooling can consume the importable `pkg/tooling/sizereport` report contract. A report carries package byte entries, a total and a budget, and fails through `OverBudget` when the total exceeds the configured threshold.
+Release tooling and the editor's Build and Release screen use the same `tooling/sizecheck` package as `game size`: `MeasureBuiltArtifact` measures a built package by category, `EvaluateBudget` checks a WebAssembly measurement against a budget file, and `CheckMobilePackage` checks a mobile archive, returning a `*BudgetExceededError` when it is over budget.

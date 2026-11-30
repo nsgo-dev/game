@@ -142,4 +142,4 @@ go run github.com/nsgo-dev/game/cmd/game size -kind aab release/MyGame.aab
 
 除探针外，质量工作流还会构建真实游戏 Cave Run，在 `depot-ubuntu-24.04-4` 上对照 [`benchmarks/caverun-web-budget.json`](../../benchmarks/caverun-web-budget.json) 检查其 WebAssembly 二进制，对照 [`benchmarks/caverun-android-aab-budget.json`](../../benchmarks/caverun-android-aab-budget.json) 检查其商店 AAB。
 
-发布工具可以使用可导入的 `pkg/tooling/sizereport` 报告契约。报告包含包字节条目、总大小和预算，超过配置上限时 `OverBudget` 返回失败。
+发布工具和编辑器的 Build and Release 界面与 `game size` 共用 `tooling/sizecheck` 包：`MeasureBuiltArtifact` 按类别测量已构建的包，`EvaluateBudget` 对照预算文件检查 WebAssembly 测量结果，`CheckMobilePackage` 检查移动端归档，超出预算时返回 `*BudgetExceededError`。
