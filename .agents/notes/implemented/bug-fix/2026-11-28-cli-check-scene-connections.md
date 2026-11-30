@@ -15,6 +15,8 @@ Status: implemented
 - When no editor command is present (or `cmd/editor` does not import `editorcmd`), `game check` keeps the object-only `assetcheck.Check` path. `assetcheck.Report.Connections` counts connections encountered across checked scenes (including scenes failing `sceneformat.Parse` whose top-level YAML `connections` sequence is non-empty, or scenes bringing connections from non-`*.scene.yaml` references); when `report.Connections > 0` and no editor command ran, `game check` prints one note on `stderr` explaining that connection events and handlers were not checked and pointing to `game generate editor`.
 - `template/action3d/template/project_test.go` (and its embedded copy under `internal/gamecli/_templates/projects/action3d/project_test.go`) adds `TestScenesCheck` calling `assetcheck.CheckWith` with `levelComponents()` so template projects that use connections validate events and handlers during `go test` even without generating an editor command.
 
+The same command path runs [registered data table checks](../feature/2026-11-30-datatable-check.md).
+
 ## Alternatives considered
 
 - **Always printing the unchecked-connections note whenever no editor command exists**: simpler because `assetcheck.Report` would not need a `Connections` count, but it emits misleading noise on directories and projects that use no connections (such as tilemap-only scenes, cutscenes, or `examples/`) and breaks tests asserting clean or exact `stderr` output. Gating the note on `report.Connections > 0` keeps noise-free behavior for projects without connections while always warning when unchecked connections exist.

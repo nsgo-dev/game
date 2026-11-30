@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 
+	"github.com/nsgo-dev/game/pkg/datatable"
 	"github.com/nsgo-dev/game/pkg/editor"
 	"github.com/nsgo-dev/game/pkg/editor/editormcp"
 	"github.com/nsgo-dev/game/pkg/project"
@@ -30,6 +31,8 @@ const Usage = "[project-dir | game.yaml | scene.yaml] [clip.animation.yaml [obje
 type Options struct {
 	// Components are the component types the scenes' objects may set, which the editor checks every component and field against and lists in the inspector, together with the built-in 2D and 3D physics components (sceneformat.RegisterPhysicsComponents) the registry does not register itself; nil leaves components free-form.
 	Components *sceneformat.ComponentRegistry
+	// DataTables binds YAML file patterns to the Go row types used by the table grid and -check.
+	DataTables *datatable.Registry
 	// Plugins are the editor plugins built into the command, which a project turns on under editor.plugins in its game.yaml.
 	Plugins []editor.Plugin
 	// AppName is the editor's name in its window title (editor.Editor.AppName); empty means the editor's default.
@@ -44,7 +47,7 @@ type Options struct {
 	Stdout io.Writer
 }
 
-// New returns an editor on an empty scene with opts' component types, plugins, name and library, and ProjectAssets set, so the project Open opens supplies the scenes' assets. A scene opened outside any project resolves no atlases.
+// New returns an editor on an empty scene with opts' component types, table row types, plugins, name and library, and ProjectAssets set, so the project Open opens supplies the scenes' assets. A scene opened outside any project resolves no atlases.
 func New(opts Options) (*editor.Editor, error) {
 	// A scene opened outside any project resolves no atlases; one inside a project gets the project's (ProjectAssets).
 	ed, err := editor.New(nil, sceneformat.AtlasMap{})
@@ -58,6 +61,9 @@ func New(opts Options) (*editor.Editor, error) {
 		return nil, err
 	}
 	if err := ed.SetComponentRegistry(components); err != nil {
+		return nil, err
+	}
+	if err := ed.SetDataTableRegistry(opts.DataTables); err != nil {
 		return nil, err
 	}
 	for _, p := range opts.Plugins {
@@ -275,8 +281,8 @@ func Serve(cx *core.Scope, ed *editor.Editor, stderr io.Writer) *editormcp.Serve
 	return s
 }
 
-// checkDir checks dir with assetcheck.CheckWith using reg plus built-in physics and skeletal components, writing problems to stderr in file:line form and the summary to stdout when clean.
-func checkDir(dir string, reg *sceneformat.ComponentRegistry, stdout, stderr io.Writer) error {
+// checkDir checks a directory and writes the summary to stdout when clean.
+func checkDir(dir string, opts Options, stdout, stderr io.Writer) error {
 	info, err := os.Stat(dir)
 	if err != nil {
 		return err
@@ -284,11 +290,12 @@ func checkDir(dir string, reg *sceneformat.ComponentRegistry, stdout, stderr io.
 	if !info.IsDir() {
 		return fmt.Errorf("%s is not a directory", dir)
 	}
-	components, err := withPhysicsComponents(reg)
+	components, err := withPhysicsComponents(opts.Components)
 	if err != nil {
 		return err
 	}
-	report, err := assetcheck.CheckWith(os.DirFS(dir), assetcheck.Options{Components: components})
+	files := os.DirFS(dir)
+	report, err := assetcheck.CheckWith(files, assetcheck.Options{Components: components})
 	if err != nil {
 		return err
 	}
@@ -296,7 +303,15 @@ func checkDir(dir string, reg *sceneformat.ComponentRegistry, stdout, stderr io.
 		p.File = filepath.Join(dir, filepath.FromSlash(p.File))
 		fmt.Fprintln(stderr, p)
 	}
-	switch n := len(report.Problems); n {
+	tableProblems := opts.DataTables.CheckFS(files)
+	for _, p := range tableProblems {
+		problem := assetcheck.Problem{
+			File: filepath.Join(dir, filepath.FromSlash(p.File)),
+			Line: p.Line, Column: p.Column, Message: p.Message,
+		}
+		fmt.Fprintf(stderr, "%s: %s\n", problem.Location(), problem.Message)
+	}
+	switch n := len(report.Problems) + len(tableProblems); n {
 	case 0:
 	case 1:
 		return errors.New("1 problem")
@@ -310,7 +325,7 @@ func checkDir(dir string, reg *sceneformat.ComponentRegistry, stdout, stderr io.
 // errUsage marks an error in an editor command's command line.
 var errUsage = errors.New("usage")
 
-// Run is an editor command run with args, its command line after the program's name: it parses the -library, -schema and -check flags and the arguments Usage gives. With -schema it writes the project's scene JSON Schema (using opts.Components after adding built-in physics and skeletal components) to opts.Stdout (or os.Stdout) and returns without opening a window. With -check dir it checks the scenes and assets under dir with assetcheck.CheckWith using opts.Components (after adding built-in physics and skeletal components), printing problems to stderr and the summary to opts.Stdout (or os.Stdout) without opening a window. Otherwise it builds the editor with New, opens the arguments with Open, or the project in the working directory without any, refuses a project listing plugins the editor lacks when opts.RequirePlugins is set, and shows the editor with launch, or when launch is nil as Show does, in a window of opts.WindowWidth by opts.WindowHeight. Usage and flag errors are reported on stderr and wrap a usage error that Main exits 2 for.
+// Run is an editor command run with args, its command line after the program's name: it parses the -library, -schema and -check flags and the arguments Usage gives. With -schema it writes the project's scene JSON Schema (using opts.Components after adding built-in physics and skeletal components) to opts.Stdout (or os.Stdout) and returns without opening a window. With -check dir it checks the scenes and assets under dir with assetcheck.CheckWith using opts.Components (after adding built-in physics and skeletal components) and checks tables matching opts.DataTables, printing problems to stderr and the summary to opts.Stdout (or os.Stdout) without opening a window. Otherwise it builds the editor with New, opens the arguments with Open, or the project in the working directory without any, refuses a project listing plugins the editor lacks when opts.RequirePlugins is set, and shows the editor with launch, or when launch is nil as Show does, in a window of opts.WindowWidth by opts.WindowHeight. Usage and flag errors are reported on stderr and wrap a usage error that Main exits 2 for.
 func Run(args []string, opts Options, stderr io.Writer, launch func(*editor.Editor)) error {
 	fs := flag.NewFlagSet("editor", flag.ContinueOnError)
 	fs.SetOutput(stderr)
@@ -320,7 +335,7 @@ func Run(args []string, opts Options, stderr io.Writer, launch func(*editor.Edit
 	}
 	lib := fs.String("library", opts.Library, "show the library panel, which installs packs into the open project, for this library index: an https URL such as "+library.DefaultIndex+", an index file, or a directory holding index.yaml")
 	schemaFlag := fs.Bool("schema", false, "write the project's scene JSON Schema to stdout and exit without opening a window")
-	checkPath := fs.String("check", "", "check the scenes, maps, tilesets and atlases under `dir` with the project's component registry and exit without opening a window")
+	checkPath := fs.String("check", "", "check assets under `dir` with the project's component and data table registries and exit without opening a window")
 	if err := fs.Parse(args); err != nil {
 		return fmt.Errorf("%w: %w", errUsage, err)
 	}
@@ -354,7 +369,7 @@ func Run(args []string, opts Options, stderr io.Writer, launch func(*editor.Edit
 		if out == nil {
 			out = os.Stdout
 		}
-		return checkDir(*checkPath, opts.Components, out, stderr)
+		return checkDir(*checkPath, opts, out, stderr)
 	}
 	if fs.NArg() > 3 {
 		err := fmt.Errorf("expected at most a project or scene file, a clip file and an object ID, got %d arguments", fs.NArg())

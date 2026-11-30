@@ -878,6 +878,34 @@ func (d *Document) CellLine(row int, col string) int {
 	return 0
 }
 
+// cellPosition locates a typed diagnostic in the original input. An absent key
+// or alias row points to the row itself.
+func (d *Document) cellPosition(row int, col string) (line, column int) {
+	if d.rowsNode == nil || row < 0 || row >= len(d.rowsNode.Content) {
+		return 0, 0
+	}
+	node := d.rowsNode.Content[row]
+	if node.Kind != yaml.MappingNode {
+		return node.Line, node.Column
+	}
+	line, column = node.Line, node.Column
+	for i := 0; i+1 < len(node.Content); i += 2 {
+		raw := node.Content[i]
+		key := resolveYAMLAlias(raw, 0)
+		if key == nil {
+			continue
+		}
+		if key.Value == col {
+			return raw.Line, raw.Column
+		}
+		// A primary-key problem may use the struct's canonical column name.
+		if strings.EqualFold(key.Value, col) {
+			line, column = raw.Line, raw.Column
+		}
+	}
+	return line, column
+}
+
 // SetCell updates or inserts col in row with val.
 // Updating an existing scalar or inline-list cell on a block-style row patches only that
 // line in the preserved YAML bytes; inserting a new key appends it to that row and encodes

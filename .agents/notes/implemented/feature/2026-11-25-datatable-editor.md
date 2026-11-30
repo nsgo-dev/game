@@ -25,6 +25,8 @@ Split the work across `packages/game/tooling/datatable` (format, AST round-trip,
   - Every table open, close, row mutation, and cell edit runs through `Editor.History` using cloned `Document` snapshots so Undo/Redo restores exact bytes and formatting. Sorting and filtering operate only on `DataTableViewRows()` without mutating row order in the document.
   - `FilesView` adds an Open Table button for `.yaml`/`.yml` files, `followMove` updates an open table's path when `MoveFile` renames it, and `DataTablePanelView` renders the grid below the viewport with kind-aware cell controls (toggle buttons for bools; draft-buffered inputs committing on submit/blur for scalars and lists) and an inline error banner when a registered row type or inferred kind refuses a cell value.
 
+The [project editor command](2026-11-30-datatable-check.md) shares these row-type bindings with headless checks.
+
 ## Alternatives considered
 
 ### Re-encode every edit through `yaml.v3` `yaml.Encoder` without raw line patching

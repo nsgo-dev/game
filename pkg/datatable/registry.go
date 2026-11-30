@@ -6,6 +6,7 @@ import (
 	"path"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 )
 
@@ -303,6 +304,14 @@ type registryEntry struct {
 // NewRegistry returns an empty Registry.
 func NewRegistry() *Registry {
 	return &Registry{}
+}
+
+// Clone copies r's bindings, so registrations on the copy do not change r.
+func (r *Registry) Clone() *Registry {
+	if r == nil {
+		return nil
+	}
+	return &Registry{entries: slices.Clone(r.entries)}
 }
 
 // RegisterRowType registers Go struct row type T for files matching pattern in r.

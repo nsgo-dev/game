@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/nsgo-dev/game/pkg/datatable"
 	"github.com/nsgo-dev/game/pkg/editor"
 	"github.com/nsgo-dev/game/pkg/editor/editorcmd"
 	"github.com/nsgo-dev/game/pkg/sceneformat"
@@ -436,5 +437,44 @@ overrides:
 		if err == nil || (!strings.Contains(err.Error(), tc.want) && !strings.Contains(stderr.String(), tc.want)) {
 			t.Errorf("Run(%q) = %v, stderr %q; want %q", tc.args, err, &stderr, tc.want)
 		}
+	}
+}
+
+func TestDataTableRegistryInCheckAndGrid(t *testing.T) {
+	type enemy struct {
+		HP int `table:"hp"`
+	}
+	reg := datatable.NewRegistry()
+	if err := datatable.RegisterRowType[enemy](reg, "data/enemy.yaml"); err != nil {
+		t.Fatal(err)
+	}
+	dir := writeProject(t, map[string]string{
+		"data/enemy.yaml": "version: 1\nrows:\n  - hp: many\n",
+	})
+	var stdout, stderr bytes.Buffer
+	opts := editorcmd.Options{DataTables: reg, Stdout: &stdout}
+	err := editorcmd.Run([]string{"-check", dir}, opts, &stderr, func(*editor.Editor) {
+		t.Error("launch called on -check")
+	})
+	if err == nil || err.Error() != "1 problem" || stdout.Len() != 0 {
+		t.Fatalf("Run(-check) = %v, stdout %q, stderr %q", err, stdout.String(), stderr.String())
+	}
+	want := filepath.Join(dir, "data", "enemy.yaml") + `:3:5: row 1, field "hp"`
+	if !strings.HasPrefix(stderr.String(), want) {
+		t.Fatalf("stderr = %q, want prefix %q", stderr.String(), want)
+	}
+
+	ed, err := editorcmd.New(opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := ed.DataTableRowTypeFor("data/enemy.yaml"); got != reg.Match("data/enemy.yaml") {
+		t.Fatal("editor did not use its command's row type")
+	}
+	if err := editor.RegisterDataTableType[enemy](ed, "other.yaml"); err != nil {
+		t.Fatal(err)
+	}
+	if reg.Match("other.yaml") != nil {
+		t.Fatal("editor registration changed the command's registry")
 	}
 }

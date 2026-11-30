@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/nsgo-dev/game/internal/projectwalk"
 	"github.com/nsgo-dev/game/pkg/loaderr"
 	"github.com/nsgo-dev/game/pkg/resource"
 	"github.com/nsgo-dev/game/pkg/sceneformat"
@@ -264,7 +265,7 @@ func (f *projectFiles) list() ([]string, error) {
 
 // SkipDir reports whether a walk of a project's files skips the directory called name, as the go command skips it: a name starting with "." or "_", or testdata. Resolver and `game check` both skip them.
 func SkipDir(name string) bool {
-	return strings.HasPrefix(name, ".") || strings.HasPrefix(name, "_") || name == "testdata"
+	return projectwalk.SkipDir(name)
 }
 
 // otherProject reports whether the directory dir holds a project of its own: a game.yaml, nsgo.yaml or go.mod.

@@ -67,6 +67,7 @@ func TestCheckWarnsAboutTemplateResidueWithoutFailing(t *testing.T) {
 		gameYAML + ":" + strconv.Itoa(originLine) + ": warning: " + strconv.Itoa(len(ruleAndDataFiles)) + ` rule and data files still equal template "cards2d": ` + strings.Join(ruleAndDataFiles, ", ") + "; change them, or add rules or data to origin.keep for a deliberate copy",
 		gameYAML + ":" + strconv.Itoa(nameLine) + `: warning: name "Suit Ladders" is still template "cards2d"'s; name the game, or add name to origin.keep`,
 		filepath.Join(dir, "README.md") + `: warning: README.md is still template "cards2d"'s; rewrite it for this game, or add readme to origin.keep`,
+		skippedTablesNote,
 	}
 	if got := strings.Split(strings.TrimSuffix(stderr.String(), "\n"), "\n"); !slices.Equal(got, want) {
 		t.Fatalf("stderr =\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
@@ -100,7 +101,7 @@ func TestCheckWarnsAboutTemplateResidueWithoutFailing(t *testing.T) {
 	if code := run([]string{"check", dir}, a); code != 0 {
 		t.Fatalf("after edits: exit %d, want 0 (stderr: %s)", code, stderr)
 	}
-	if stderr.Len() != 0 || strings.Contains(stdout.String(), "warning") {
+	if stderr.String() != skippedTablesNote+"\n" || strings.Contains(stdout.String(), "warning") {
 		t.Fatalf("after edits: stdout %q, stderr %q, want no warnings", stdout, stderr)
 	}
 }

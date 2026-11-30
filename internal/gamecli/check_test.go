@@ -27,6 +27,8 @@ func writeFiles(t *testing.T, dir string, files map[string]string) {
 	}
 }
 
+const skippedTablesNote = "check: note: skipped typed data table checks without a compatible project editor command; run `game generate editor` and register row types to enable them"
+
 const checkScene = "version: 1\nlayers:\n  - name: a\n    tilemap:\n      source: level.tmj\n"
 
 func TestCheckReportsFileAndLine(t *testing.T) {
@@ -320,7 +322,7 @@ func TestCheckWithoutOwnEditorNotesUncheckedConnectionsAndChecksObjects(t *testi
 	if got, want := stdout.String(), "1 scene, 0 maps, 0 tilesets, 0 atlases: no problems\n"; got != want {
 		t.Fatalf("stdout = %q, want %q", got, want)
 	}
-	if !strings.Contains(stderr.String(), "connection events and handlers were not checked") || !strings.Contains(stderr.String(), "game generate editor") {
+	if !strings.Contains(stderr.String(), "connection events and handlers were not checked") || !strings.Contains(stderr.String(), skippedTablesNote) {
 		t.Fatalf("stderr = %q, want note about events/handlers and game generate editor", stderr)
 	}
 
@@ -349,7 +351,7 @@ func TestCheckWithoutOwnEditorNotesUncheckedConnectionsAndChecksObjects(t *testi
 	if code := run([]string{"check", other}, a); code != 0 {
 		t.Fatalf("cmd/editor without editorcmd exit %d (stderr: %s)", code, stderr)
 	}
-	if !strings.Contains(stderr.String(), "does not use package editorcmd") {
+	if !strings.Contains(stderr.String(), "does not use package editorcmd") || !strings.Contains(stderr.String(), skippedTablesNote) {
 		t.Fatalf("stderr = %q, want note about editorcmd", stderr)
 	}
 }
@@ -358,7 +360,7 @@ func TestCheckWithoutOwnEditorNotesUncheckedConnectionsAndChecksObjects(t *testi
 // runs its own editor command on `game check`, passing valid connections (including built-in physics)
 // and failing with file and line on a missing event, missing handler, unknown handler argument, or
 // override breaking a brought connection across instanced and inherited scenes.
-func TestCheckWithGeneratedEditorChecksEventsHandlersAndArgs(t *testing.T) {
+func TestCheckWithGeneratedEditorChecksEventsHandlersArgsAndTables(t *testing.T) {
 	if testing.Short() {
 		t.Skip("builds a project")
 	}
@@ -401,6 +403,21 @@ func init() {
 	})
 }
 `,
+	})
+
+	editorMain := readFile(t, dir, "editor.go")
+	editorMain = strings.Replace(editorMain, "import (", "import (\n\t\"github.com/nsgo-dev/game/pkg/datatable\"", 1)
+	editorMain = strings.Replace(editorMain, "return editorcmd.Options{Components:", `type enemy struct {
+		HP int
+	}
+	tables := datatable.NewRegistry()
+	if err := datatable.RegisterRowType[enemy](tables, "data/enemies.yaml"); err != nil {
+		panic(err)
+	}
+	return editorcmd.Options{DataTables: tables, Components:`, 1)
+	writeFiles(t, dir, map[string]string{
+		"editor.go":         editorMain,
+		"data/enemies.yaml": "version: 1\nrows: [{HP: 10}]\n",
 	})
 
 	env := append(os.Environ(), "GOWORK=off", "GOPROXY=off", "GOSUMDB=off", "GOTOOLCHAIN=local", "GOFLAGS="+strings.TrimSpace(os.Getenv("GOFLAGS")+" -mod=mod"))
@@ -481,8 +498,9 @@ connections:
 		t.Fatalf("clean stdout = %q, want no problems", stdout)
 	}
 
-	// Break event, handler, unknown arg, and brought connection via override.
+	// Break an event, a handler, an argument, a brought connection, and a table cell.
 	writeFiles(t, dir, map[string]string{
+		"data/enemies.yaml":         "version: 1\nrows: [{HP: many}]\n",
 		"scenes/own.scene.yaml":     strings.Replace(pairScene, "handler: open", "handler: opne", 1),
 		"scenes/level.scene.yaml":   strings.Replace(levelScene, "event: pressed", "event: held", 1),
 		"scenes/derived.scene.yaml": strings.Replace(derivedScene, "handler: open\n", "handler: open\n    args:\n      force: 2\n", 1),
@@ -501,6 +519,7 @@ overrides:
 	}
 	got := stderr.String()
 	for _, want := range []string{
+		filepath.Join(dir, "data", "enemies.yaml") + `:2:9: row 1, field "HP"`,
 		filepath.Join(dir, "scenes", "own.scene.yaml") + `:16: sceneformat: connection 0 ("button" pressed -> "door" opne): no registered component of object "door" declares handler "opne"`,
 		filepath.Join(dir, "scenes", "level.scene.yaml") + `:12: sceneformat: connection 0 ("lever" held -> "west/door" open): no registered component of object "lever" declares event "held"`,
 		filepath.Join(dir, "scenes", "derived.scene.yaml") + `:15: sceneformat: connection 0 ("lever" pressed -> "door" open) argument "force": unknown argument`,

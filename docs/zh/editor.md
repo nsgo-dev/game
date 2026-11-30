@@ -635,6 +635,18 @@ if err := editor.RegisterDataTableType[Enemy](ed, "data/enemies/*.yaml"); err !=
 }
 ```
 
+要让网格与 `game check` 共用行类型，请在 `datatable.Registry` 上注册类型，然后将注册表赋给项目 `editorcmd.Options` 的 `DataTables` 字段。对于通过 `game generate editor` 生成的编辑器，在 `editor.go` 的 `editorOptions` 中加入下列代码，并在返回值中保留已有的组件与插件设置。
+
+```go
+tables := datatable.NewRegistry()
+if err := datatable.RegisterRowType[Enemy](tables, "data/enemies/*.yaml"); err != nil {
+	log.Fatal(err)
+}
+return editorcmd.Options{Components: Components, Plugins: editorPlugins, DataTables: tables}
+```
+
+在项目根目录运行 `go tool game check` 即可校验匹配的数据表，即使这些表从未在网格中打开。编辑器命令的 `-check <dir>` 模式以被检查目录为路径基准，并在可定位时打印数据表问题在 YAML 中的行号与列号。
+
 ### 逐行审查智能体的数据表改动（#1033）
 
 当智能体为一个或多个数据表文件提出修改建议时（通过 `Editor.OpenDataTableReview` 或 `datatable_review_propose` MCP 工具），编辑器会打开全窗口的逐行数据表审查界面（`DataTableReviewView`），完全采用设计规范配色与控件令牌：
@@ -1114,7 +1126,7 @@ func main() {
 
 打开项目后，视口下方的问题面板（`ProblemsView`）会在 UI 协程之外对项目目录叠加所有已打开且未保存的编辑器文档运行 `assetcheck.CheckWith`（使用编辑器的组件注册表）和 `project.Check`，并在状态栏实时显示问题总数（`Problems: N`）。无论是用户还是智能体在编辑器中完成编辑，都会自动防抖重检（`ProblemCheckDebounce`，默认 80 毫秒），无需先保存即可立即发现问题；打开项目（`OpenProject`）、保存文件（`SaveFile`、`SaveProject`、`SaveClipFile`）、移动文件（`MoveFile`，包括撤销与重做）以及更换组件注册表（`SetComponentRegistry`）后也会自动重检。在编辑器之外修改了文件后，可点击面板上的 Check 按钮（`CheckProblems`）手动触发检查。
 
-每行显示一条问题的 `file:line:column` 位置（`assetcheck.Problem.Location`，场景或 YAML 格式能定位时附带从 1 开始的列号）、Spec 告警图标和错误信息，与在同一项目上运行 `go tool game check` 报告的问题一致，并补充 `project.Check` 发现的项目级问题（例如 `nsgo.yaml` 与 `game.yaml` 不一致、已安装包的文件缺失，或非 `.scene.yaml` 扩展名的自动加载场景无效）。点击某一行（`OpenProblem`）时，会在新标签页中打开对应场景而不会丢失其他标签页的未保存修改，或在文件浏览器中选中非场景文件（`SelectedFile`、`SelectFile`）。归属于当前打开场景对象的活动问题还会直接通过 Spec Problem 叠加层绘制在 2D 视口的活动对象上（2 px 实线问题外框加带告警图标和消息的实心胶囊，可通过 `SetProblemOverlayVisible` 切换），并在场景树对应行显示问题计数徽章（`ObjectProblems`、`ObjectProblemCount`）。
+每行显示一条问题的 `file:line:column` 位置（`assetcheck.Problem.Location`，场景或 YAML 格式能定位时附带从 1 开始的列号）、Spec 告警图标和错误信息，共用 `go tool game check` 的资源和组件检查，并补充 `project.Check` 发现的项目级问题（例如 `nsgo.yaml` 与 `game.yaml` 不一致、已安装包的文件缺失，或非 `.scene.yaml` 扩展名的自动加载场景无效）。点击某一行（`OpenProblem`）时，会在新标签页中打开对应场景而不会丢失其他标签页的未保存修改，或在文件浏览器中选中非场景文件（`SelectedFile`、`SelectFile`）。归属于当前打开场景对象的活动问题还会直接通过 Spec Problem 叠加层绘制在 2D 视口的活动对象上（2 px 实线问题外框加带告警图标和消息的实心胶囊，可通过 `SetProblemOverlayVisible` 切换），并在场景树对应行显示问题计数徽章（`ObjectProblems`、`ObjectProblemCount`）。
 
 - **智能体修复建议（`ProposeProblemFix`、`ApplyProposedFix`、`ProblemAgentPanelView`）**：通过 MCP（`game_check`）看到实时问题的智能体，可以调用 `problem_propose_fix` 提交问题、说明与经校验的结构化编辑。提议修复时仅在克隆的场景文档上模拟校验并计算精确的 `-`/`+` YAML 差异，随后在右侧打开 **Agent** 面板展示问题卡片（`file:line:col`）、说明、差异、**Apply fix**、**Show me**、**Ignore** 与 **"Ask about this problem…"**，**绝不自动应用修改或改写任何文件**。只有用户点击 **Apply fix**（`ApplyProposedFix`）时，编辑器才会把修复作为单个可撤销的 `History` 步骤应用，并弹出带 **Undo** 按钮的 Spec Toast；执行一次撤销即可恢复原有 YAML 并让问题重新出现。
 - **定位查看、忽略与追问（`ShowProblem`、`IgnoreProblem`、`AskAboutProblem`）**：**Show me** 会打开问题所在场景、选中并框选对应对象，同时高亮精确的 YAML 代码行。**Ignore** 会从问题面板、状态栏、场景树徽章和视口叠加层中隐藏该问题，直到对应文件再次被修改（基于实时内容哈希追踪）；一旦对该文件进行新编辑且问题仍成立，该问题会自动重新显现。提交 **"Ask about this problem…"** 会将问题、归属对象及已提议的修复一并附带交给回调（`OnAskAboutProblem`）。

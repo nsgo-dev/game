@@ -95,6 +95,8 @@ Tools and editors that work on YAML data tables without importing every game's G
 - `Marshal` and `Save` return the exact input bytes when no edits were made, patch only the edited line when a single scalar or inline-list cell changes, and encode deterministically from the preserved YAML AST after structural edits (`AddRow`, `DeleteRow`, `MoveRow`).
 - `RowTypeFor[T]()` and `Registry` (`RegisterRowType[T](reg, pattern)`) validate untyped cells, rows, and documents against Go struct types with `LoadYAML`'s exact rules (`ValidateCell`, `ValidateRow`, `ValidateDocument`, `ParseCellText`), refusing unknown fields, duplicate fields, and type-conversion failures with `*datatable.CellError`.
 
+The registry can also check files directly. `reg.CheckFS(os.DirFS(projectDir))` reads the files matched by the registered patterns and returns the first problem per file, in filesystem walk order. Each problem carries the file path relative to the supplied directory, the 1-based line and column when known, and a message. Pass the registry to [the project editor command](editor.md) through `editorcmd.Options.DataTables` to run the same checks with `game check`.
+
 ## Hot reload
 
 `NewTable[T](path)` loads the file and holds its rows. `datatablewatch.Watch` (in `game/datatable/datatablewatch`) registers it with a `hotreload.Watcher` (from `game/tooling/hotreload`) and calls back on the engine goroutine with the new rows after each valid save. `datatable` itself imports no NSGo package, so a dedicated server loads tables with it headlessly; only the game client links the watcher:

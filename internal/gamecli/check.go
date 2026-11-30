@@ -15,7 +15,7 @@ import (
 	"github.com/nsgo-dev/game/pkg/tooling/credits"
 )
 
-// checkCommand checks the scenes, maps and atlases under a directory and the references between them, printing each problem with its file and line. When the directory is a project with its own editor command (a main package in cmd/editor importing editorcmd, or a main built with the gameeditor tag), it runs that command with -check so the project's component types, events, handlers and handler arguments are checked too.
+// checkCommand checks the scenes, maps and atlases under a directory and the references between them, printing each problem with its file and line. When the directory is a project with its own editor command (a main package in cmd/editor importing editorcmd, or a main built with the gameeditor tag), it runs that command with -check so the project can validate its registered component types and data tables.
 var checkCommand = &command{
 	name:    "check",
 	args:    "[dir]",
@@ -62,7 +62,8 @@ func defineCheck(a *app, fs *flag.FlagSet) func() error {
 			fmt.Fprintln(a.stderr, problem)
 		}
 		var nonEditorCmdNote bool
-		if root, inProject := editorcmd.ProjectRoot(dir); inProject {
+		root, inProject := editorcmd.ProjectRoot(dir)
+		if inProject {
 			run, ok, err := projectEditor(root)
 			if err != nil {
 				return err
@@ -101,6 +102,9 @@ func defineCheck(a *app, fs *flag.FlagSet) func() error {
 		if !nonEditorCmdNote && report.Connections > 0 {
 			fmt.Fprintln(a.stderr, "check: note: connection events and handlers were not checked without a project editor command; run `game generate editor` to enable it")
 		}
+		if inProject {
+			fmt.Fprintln(a.stderr, "check: note: skipped typed data table checks without a compatible project editor command; run `game generate editor` and register row types to enable them")
+		}
 		problemCount := len(report.Problems) + len(generatedProblems)
 		switch n := problemCount; n {
 		case 0:
@@ -121,7 +125,7 @@ func defineCheck(a *app, fs *flag.FlagSet) func() error {
 	}
 }
 
-// runOwnEditorCheck runs the project in root's own editor command with -check on dir, so its registered component types (plus built-in physics and skeletal components) are checked against scenes and connections.
+// runOwnEditorCheck runs the project in root's own editor command with -check on dir, so its registered component types (plus built-in physics and skeletal components) are checked against scenes and connections, and its registered row types are checked against data tables.
 func runOwnEditorCheck(a *app, root string, run []string, dir string) error {
 	target := dir
 	if filepath.Clean(target) == "." {

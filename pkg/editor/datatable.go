@@ -112,6 +112,28 @@ func (e *Editor) RegisterDataTableRowType(pattern string, rt *datatable.RowType)
 	return nil
 }
 
+// SetDataTableRegistry replaces the editor's registered row types with a copy
+// of reg. It validates an open table against its matching type before replacing
+// the registry. A nil reg clears the registered types.
+func (e *Editor) SetDataTableRegistry(reg *datatable.Registry) error {
+	if e == nil {
+		return errors.New("editor: nil editor")
+	}
+	if e.table != nil {
+		rt := reg.Match(e.dataTableMatchPath(e.table.path))
+		if err := rt.ValidateDocument(e.table.path, e.table.doc); err != nil {
+			return err
+		}
+		e.table.rowType = rt
+		e.table.lastErr = nil
+	}
+	e.tableTypes = reg.Clone()
+	if e.table != nil {
+		e.notify()
+	}
+	return nil
+}
+
 // DataTableRowTypeFor returns the registered RowType matching path, or nil.
 func (e *Editor) DataTableRowTypeFor(path string) *datatable.RowType {
 	if e == nil || e.tableTypes == nil || path == "" {
