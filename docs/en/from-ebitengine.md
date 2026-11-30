@@ -51,7 +51,7 @@ Use `screen.Video.Apply` for fullscreen settings and `Video.ApplyResolution` for
 
 `sound.Effect` plays short decoded sounds. `sound.Music.Play` streams an `audio.Source`, such as a track identified by an asset URI. Use `PlayWithIntro` or `PlaySections` for music with a separate intro and loop. See [sound](sound.md#music-and-crossfades).
 
-Ebitengine’s `audio.Context.NewPlayer` can read raw PCM from an `io.Reader`. To port procedural PCM, use NSGo’s `audio.NewOutput` and supply samples in its pull callback. The stream runs separately from `sound.Mixer`. Mixer-bus generator support is tracked in [#1398](https://github.com/nsgo-dev/game/issues/1398). See [Ebitengine audio](https://pkg.go.dev/github.com/hajimehoshi/ebiten/v2/audio#Context.NewPlayer) and [NSGo audio](https://pkg.go.dev/github.com/nsgo-dev/nsgo/audio#NewOutput).
+Ebitengine’s `audio.Context.NewPlayer` can read raw PCM from an `io.Reader`. To port procedural PCM, use NSGo’s `audio.NewOutput` and supply samples in its pull callback. The output runs alongside `sound.Mixer`. For custom stateful bus effects, `sound.NewSoftwareMixer` processes interleaved `float32` PCM blocks supplied by the game. See [Ebitengine audio](https://pkg.go.dev/github.com/hajimehoshi/ebiten/v2/audio#Context.NewPlayer), [NSGo audio](https://pkg.go.dev/github.com/nsgo-dev/nsgo/audio#NewOutput), and the [software mixer](sound.md#opt-in-software-mixer).
 
 ## Offscreen drawing and text
 

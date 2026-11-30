@@ -51,7 +51,7 @@ Ebitengine 默认每秒调用 60 次 `Update`，每个显示帧调用一次 `Dra
 
 `sound.Effect` 播放已解码的短音效。`sound.Music.Play` 流式播放 `audio.Source`，例如用资源 URI 指定的音轨。带独立前奏和循环段的音乐使用 `PlayWithIntro` 或 `PlaySections`。见 [sound](sound.md#music-与交叉淡化)。
 
-Ebitengine 的 `audio.Context.NewPlayer` 能从 `io.Reader` 读取原始 PCM。移植程序生成的 PCM 时，可使用 NSGo 的 `audio.NewOutput`，并在拉取回调中提供采样。这条流独立于 `sound.Mixer`。混音总线对音频生成器的支持见 [#1398](https://github.com/nsgo-dev/game/issues/1398)。另见 [Ebitengine 音频 API](https://pkg.go.dev/github.com/hajimehoshi/ebiten/v2/audio#Context.NewPlayer) 和 [NSGo 音频 API](https://pkg.go.dev/github.com/nsgo-dev/nsgo/audio#NewOutput)。
+Ebitengine 的 `audio.Context.NewPlayer` 能从 `io.Reader` 读取原始 PCM。移植程序生成的 PCM 时，可使用 NSGo 的 `audio.NewOutput`，并在拉取回调中提供采样。该输出与 `sound.Mixer` 并行运行。要使用自定义有状态总线效果，可以用 `sound.NewSoftwareMixer` 处理游戏提供的交错 `float32` PCM 数据块。另见 [Ebitengine 音频 API](https://pkg.go.dev/github.com/hajimehoshi/ebiten/v2/audio#Context.NewPlayer)、[NSGo 音频 API](https://pkg.go.dev/github.com/nsgo-dev/nsgo/audio#NewOutput)和[软件混音器](sound.md#可选软件混音器)。
 
 ## 离屏绘制和文本
 
