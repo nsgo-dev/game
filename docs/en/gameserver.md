@@ -159,7 +159,7 @@ Set `Rule` to replace the matching function; it receives a group of tickets with
 
 ## Rooms
 
-`Rooms` groups peers into independent rooms with a per-match lifecycle and its own packet inboxes:
+`Rooms` groups peers into independent rooms with a per-match lifecycle and its own packet inboxes. `JoinOrCreate(capacity, peer)` admits a peer to the lowest-numbered public waiting room with a free seat, or opens a room when none is available. The select-and-admit operation is serialized for concurrent callers, and a room that fills between selection and admission is retried.
 
 ```go
 rs := gameserver.NewRooms()

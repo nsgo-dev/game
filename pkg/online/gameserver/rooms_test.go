@@ -47,6 +47,75 @@ func TestRoomsKeepPacketsSeparate(t *testing.T) {
 	}
 }
 
+func TestRoomsJoinOrCreateSharesWaitingRoomSeats(t *testing.T) {
+	rs := gameserver.NewRooms()
+	const peers = 12
+	var wg sync.WaitGroup
+	errs := make(chan error, peers)
+	for peer := netplay.PeerID(1); peer <= peers; peer++ {
+		wg.Add(1)
+		go func(peer netplay.PeerID) {
+			defer wg.Done()
+			join, err := rs.JoinOrCreate(4, peer)
+			if err == nil && join.Room == nil {
+				err = errors.New("JoinOrCreate returned no room")
+			}
+			errs <- err
+		}(peer)
+	}
+	wg.Wait()
+	close(errs)
+	for err := range errs {
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	rooms := rs.List()
+	if len(rooms) != 3 {
+		t.Fatalf("rooms = %d, want 3: %+v", len(rooms), rooms)
+	}
+	for _, info := range rooms {
+		if info.Members != 4 || info.State != gameserver.RoomWaiting {
+			t.Fatalf("room = %+v, want four waiting members", info)
+		}
+	}
+}
+
+func TestRoomsJoinOrCreateSkipsRunningAndPrivateRooms(t *testing.T) {
+	rs := gameserver.NewRooms()
+	private, err := rs.Create(4, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	waiting, err := rs.Create(4, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	running, err := rs.Create(4, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := rs.Join(private.ID(), 1); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := rs.Join(waiting.ID(), 2); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := rs.Join(running.ID(), 3); err != nil {
+		t.Fatal(err)
+	}
+	if err := running.Start(); err != nil {
+		t.Fatal(err)
+	}
+	join, err := rs.JoinOrCreate(4, 4)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if join.Room != waiting {
+		t.Fatalf("selected room %d, want waiting room %d", join.Room.ID(), waiting.ID())
+	}
+}
+
 func TestRoomLateJoinGetsFullSnapshot(t *testing.T) {
 	rs := gameserver.NewRooms()
 	rs.Snapshot = func(r *gameserver.Room) []byte { return []byte("full-state") }

@@ -306,6 +306,9 @@ type Rooms struct {
 	// beforeJoin is a test-only hook invoked between lookup and locking r.mu.
 	beforeJoin func(*Room)
 
+	// joinOrCreateMu serializes the select-and-admit operation so concurrent callers do not all create rooms for the same waiting seats.
+	joinOrCreateMu sync.Mutex
+
 	mu     sync.Mutex
 	nextID uint64
 	limits RoomLimits
@@ -328,6 +331,46 @@ type Rooms struct {
 	capacity Capacity
 	busy     func() bool
 	members  int
+}
+
+// JoinOrCreate admits peer to the lowest-numbered public waiting room with a
+// free seat, or creates a new public room with capacity seats. It retries when
+// a separate direct Join fills the selected room between the selection and
+// admission. A non-positive capacity uses the default room capacity.
+func (rs *Rooms) JoinOrCreate(capacity int, peer netplay.PeerID) (Join, error) {
+	if rs == nil {
+		return Join{}, ErrRoomNotFound
+	}
+	rs.joinOrCreateMu.Lock()
+	defer rs.joinOrCreateMu.Unlock()
+
+	for {
+		var pick uint64
+		for _, info := range rs.List() {
+			if info.Private || info.State != RoomWaiting || info.Members >= info.Capacity {
+				continue
+			}
+			if pick == 0 || info.ID < pick {
+				pick = info.ID
+			}
+		}
+		if pick != 0 {
+			join, err := rs.Join(pick, peer)
+			if errors.Is(err, ErrRoomFull) {
+				continue
+			}
+			return join, err
+		}
+		room, err := rs.Create(capacity, false)
+		if err != nil {
+			return Join{}, err
+		}
+		join, err := rs.Join(room.ID(), peer)
+		if errors.Is(err, ErrRoomFull) {
+			continue
+		}
+		return join, err
+	}
 }
 
 // Capacity limits process-wide admission across all rooms. A zero field leaves that limit off.
