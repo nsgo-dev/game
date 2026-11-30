@@ -77,6 +77,8 @@ Sentinel errors to check with `errors.Is`:
 | `ErrMissingMigration` | Store lacks a migration step needed to reach `Store.Version`. |
 | `ErrCorrupt` | Stored payload is not a valid save envelope. |
 
+The [Spark Slide template](template-puzzle2d.md#saving-progress) starts with empty stars on `ErrNotFound`. For any other load failure, it preserves the progress slot for the session and awards new stars in memory. A newer schema prompts the player to update. A failed write offers a retry that saves the stars earned so far.
+
 ## Slot headers
 
 A load screen shows a chapter, a location or a play time for each slot. `SaveWithHeader(slot, header, value)` writes a small game-defined header in the same envelope as the data, `{"version": N, "header": {...}, "data": ...}`, and `Headers()` returns every slot's header as raw JSON keyed by slot name, without unmarshaling any slot's data into a Go value:

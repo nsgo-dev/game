@@ -89,12 +89,12 @@ type sparkGame struct {
 	glow           []float32
 	animating      bool
 
-	screen   *core.Signal[screen]
-	cursor   *core.Signal[int]
-	hud      *core.Signal[hudState]
-	saved    *core.Signal[int]
-	frame    *core.Signal[uint64]
-	saveFail *core.Signal[bool]
+	screen     *core.Signal[screen]
+	cursor     *core.Signal[int]
+	hud        *core.Signal[hudState]
+	saved      *core.Signal[int]
+	frame      *core.Signal[uint64]
+	saveNotice *core.Signal[saveNotice]
 }
 
 // Root is the game's root NSGo component: the level select, or a level on a full-screen Canvas driven by a fixed-step game.Loop with native controls above it.
@@ -120,11 +120,11 @@ func newSparkGame(cx *core.Scope) *sparkGame {
 		hud:        core.NewSignal(cx, hudState{}),
 		saved:      core.NewSignal(cx, 0),
 		frame:      core.NewSignal(cx, uint64(0)),
-		saveFail:   core.NewSignal(cx, false),
+		saveNotice: core.NewSignal(cx, saveNotice{}),
 	}
 	var err error
 	g.progress, err = g.store.Load()
-	g.saveFail.Set(err != nil)
+	g.saveNotice.Set(progressNotice(err, true))
 	g.cursor.Set(g.firstUnwon())
 
 	Project.BindInput(g.actions)
@@ -301,11 +301,19 @@ func (g *sparkGame) slide(d Dir) {
 	m := &slideMove{Dir: d}
 	g.history.Do(m)
 	if b.Status() == Won && g.progress.Record(b.Level.ID, b.Stars()) {
-		g.saveFail.Set(g.store.Save(g.progress) != nil)
+		g.saveProgress()
 		g.saved.Update(func(n int) int { return n + 1 })
 	}
 	g.animate(path, m)
 	g.syncHUD()
+}
+
+// saveProgress saves the best stars earned so far, including any from failed writes.
+func (g *sparkGame) saveProgress() {
+	if g.saveNotice.Get().blocked {
+		return
+	}
+	g.saveNotice.Set(progressNotice(g.store.Save(g.progress), false))
 }
 
 // undo takes the last move back; a won level keeps its moves.

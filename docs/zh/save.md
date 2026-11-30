@@ -77,6 +77,8 @@ store := save.NewFileStore(cx.DataDir(),
 | `ErrMissingMigration` | 缺少升级到 `Store.Version` 所需的迁移步骤。 |
 | `ErrCorrupt` | 存储内容不是合法的存档信封。 |
 
+[Spark Slide 模板](template-puzzle2d.md#保存进度)在收到 `ErrNotFound` 时从零星级开始。遇到其他读取错误时，游戏会在本次游玩中保留原有进度槽位，并在内存中记录新获得的星级。存档格式版本较新时会提示玩家更新游戏。如果写入失败，玩家可以重试保存目前获得的星级。
+
 ## 槽位摘要
 
 读档界面要为每个槽位显示章节、地点或游戏时长。`SaveWithHeader(slot, header, value)` 把游戏自定义的小型摘要与数据写在同一个信封里，即 `{"version": N, "header": {...}, "data": ...}`；`Headers()` 以槽位名为键返回每个槽位的摘要原始 JSON，不会把任何槽位的数据反序列化为 Go 值：

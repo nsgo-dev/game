@@ -1,0 +1,17 @@
+# yaml-language-server: $schema=https://game.nsgo.dev/schemas/l10n.v1.json
+version: 1
+locale: en
+strings:
+  save.copy: Copy details
+  save.damaged: Your progress save is damaged
+  save.details: Save details
+  save.failed: Progress could not be saved
+  save.freeSpace: Free up space for this game, then try saving again.
+  save.full: Storage is full
+  save.kept: Your existing save was kept. Progress in this session will not be saved.
+  save.newer: This save needs a newer version
+  save.retry: Retry save
+  save.tryAgain: Try saving your current progress again.
+  save.unreadable: Your progress save could not be opened
+  save.update: Update the game to keep saving. Progress in this session will not be saved.
+  save.version: Version {version} · Build {build}

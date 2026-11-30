@@ -25,6 +25,10 @@ func (g *sparkGame) view() core.Node {
 		Style: core.Style{FlexGrow: 1, FlexShrink: 1, Background: colorBackground},
 		Children: []core.Node{
 			core.Show{
+				When: func() bool { return g.saveNotice.Get().diagnostic.Code != "" },
+				Then: g.saveNoticeView,
+			},
+			core.Show{
 				When: func() bool { return g.screen.Get() == screenPlay },
 				Then: func(*core.Scope) core.Node { return g.playView() },
 				Else: func(*core.Scope) core.Node { return g.levelsView() },
@@ -64,12 +68,7 @@ func (g *sparkGame) levelsView() core.Node {
 				Role:    core.RoleHeader,
 				Style:   core.Style{Color: colorText, FontSize: 32, FontWeight: core.FontWeightBold, Margin: core.Edges{Bottom: 12}},
 			},
-		}, append(rows, core.Show{
-			When: g.saveFail.Get,
-			Then: func(*core.Scope) core.Node {
-				return core.Text{Content: "Progress could not be saved", Style: core.Style{Color: colorTextDim, FontSize: 13}}
-			},
-		})...),
+		}, rows...),
 	}
 }
 
@@ -197,7 +196,7 @@ func (g *sparkGame) hudView() core.Node {
 }
 
 // button is one of the game's native buttons.
-func button(label string, primary bool, disabled func() bool, onPress func()) core.Node {
+func button(label string, primary bool, disabled func() bool, onPress func()) base.Button {
 	bg := colorButton
 	if primary {
 		bg = colorPrimary

@@ -33,6 +33,12 @@ go run github.com/nsgo-dev/game/cmd/game project sync
 go run github.com/nsgo-dev/game/cmd/game project check
 ```
 
+## Saving progress
+
+Spark Slide saves the best stars earned on each level. If the stored progress came from a newer game version or cannot be recovered, the game keeps the existing save and lets you play for the current session. The notice stays visible on the level select and while playing. Update the game to open a newer save.
+
+If a write fails, your stars remain available while the game is open. Free up space if storage is full, then choose **Retry save** to write your current progress. **Save details** shows the slot error, game version and build and lets you copy them for support. The English and Chinese notice text lives in `strings/`.
+
 ## Running and testing
 
 Run with hot reload on your desktop (macOS, Windows or Linux):
@@ -101,6 +107,7 @@ The levels are played in the order the file lists them. `TestLevelsAreSolvableAt
 - `draw.go`: how the board is laid out and drawn on the Canvas.
 - `ui.go`: the native views: the level select, the counters and buttons, and the result.
 - `progress.go`: the saved stars and which levels are unlocked.
+- `notice.go`, `strings/`: player guidance and support details for save failures.
 - `project.go`, `main.go`: the parsed `game.yaml` and the entry point.
 - `playtest.yaml`, `playtest_test.go`: the `puzzle-solver` playtest configuration and `TestPlaytest` adapter driven by `go tool game playtest`.
 - `*_test.go`: the tests. `game_test.go` plays the game through `nsgotest`; `levels_test.go` checks the levels and fuzzes their format; `board_test.go` tests the rules and benchmarks a move.

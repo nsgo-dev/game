@@ -1,0 +1,17 @@
+# yaml-language-server: $schema=https://game.nsgo.dev/schemas/l10n.v1.json
+version: 1
+locale: zh
+strings:
+  save.copy: 复制详情
+  save.damaged: 进度存档已损坏
+  save.details: 存档详情
+  save.failed: 无法保存进度
+  save.freeSpace: 请为游戏腾出存储空间，然后重试保存。
+  save.full: 存储空间已满
+  save.kept: 已保留原有存档。本次游玩的进度不会保存。
+  save.newer: 该存档需要更新的游戏版本
+  save.retry: 重试保存
+  save.tryAgain: 请重试保存当前进度。
+  save.unreadable: 无法打开进度存档
+  save.update: 请更新游戏以继续保存。本次游玩的进度不会保存。
+  save.version: 版本 {version} · 构建 {build}
