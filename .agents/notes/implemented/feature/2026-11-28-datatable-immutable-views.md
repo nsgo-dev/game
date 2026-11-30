@@ -18,7 +18,7 @@ Status: implemented
 
 ## Consequences
 
-Match-like readers can retain a stable generation without per-read allocation. Callers must not modify `View.Rows`; nothing enforces it, and a mutation is visible to every holder of the same view. Existing `Rows` callers keep copy semantics. The multi-table `Set` snapshot and wiring a pinned view into `gameserver.Match` remain open in #1700.
+Match-like readers can retain a stable generation without per-read allocation. Callers must not modify `View.Rows`; nothing enforces it, and a mutation is visible to every holder of the same view. Existing `Rows` callers keep copy semantics. See [match table snapshots](2026-11-30-match-table-snapshots.md) for coordinating multiple tables.
 
 ## Verification
 

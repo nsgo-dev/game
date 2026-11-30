@@ -74,7 +74,11 @@ go build ./examples/dedicatedserver
 
 它用普通 Go 工具链构建，不需要 NSGo 运行时。
 
-数据表同样可以无头加载：[`pkg/datatable`](datatable.md) 不依赖任何 NSGo 包，服务器用 `datatable.LoadFile` 或 `datatable.NewTable` 读取物品、敌人等数据表，方式与客户端完全一致。热重载（`pkg/datatable/datatablewatch`）是只有客户端链接的开发期工具。运行中重载数据表的服务器在每场比赛开始时固定一个 [`Table.View`](datatable.md#不可变视图)，这样重载只改变之后开始的比赛所用的行。
+## 数据表
+
+服务器可用不依赖 NSGo 的 [`pkg/datatable`](datatable.md) 加载物品、敌人等数据表。只有一张表时，在比赛开始时取得 [`Table.View`](datatable.md#不可变视图)。有多张表时，注册并加载 [`datatable.Set`](datatable.md#成组重载数据表)，然后赋给 `Runner.Data`。开始推进比赛前，运行器会为尚未设置 `Match.Data` 的比赛取得最新快照。重放比赛时，也可以在 `Match.Data` 中指定先前的快照。
+
+从 `Match.Data` 读取各表，并在游戏的回放或比赛结果中记录 `Match.Data.Version()`。重载成功后，新运行器可以使用新版本，正在进行的比赛则继续使用已经固定的数据。
 
 
 ## 匹配

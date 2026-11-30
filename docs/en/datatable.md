@@ -118,3 +118,9 @@ An edit that does not load, such as a misspelt column, keeps the previous rows, 
 ## Immutable views
 
 `Table.View` returns a `View` holding the table's current rows and the `Version` they were loaded as, read together under one lock, so the two always come from the same load. `View.Rows` returns the table's own slice without copying it, so a caller reading rows every tick allocates nothing; the slice and its rows are read-only, and changing them changes what every other holder of the view sees. A reload publishes a new slice and leaves an existing `View` unchanged, so a server pins a `View` when a match starts, records its `Version` with the match or replay, and new matches pick up the reloaded rows. `Rows` still returns a copy.
+
+## Reloading a set of tables
+
+Register each file and row type with `datatable.RegisterTable[T](set, name, path)`, then call `set.Reload()` to load them together. If a file cannot load or the validation function supplied to `NewSet` rejects the candidate, `Current()` keeps the previous snapshot. Use the validator to check relationships between tables before they become visible.
+
+`Current()` returns the latest snapshot or nil before the first successful load. Keep that snapshot for the duration of a match and pass it to `datatable.Rows[T](snapshot, name)` for each lookup. Rows are shared, including nested values, and must be treated as read-only. A later reload advances `snapshot.Version()` on the new publication and leaves existing snapshots intact. [Server matches](gameserver.md#data-tables).

@@ -11,6 +11,8 @@ import (
 	"strconv"
 	"sync"
 	"time"
+
+	"github.com/nsgo-dev/game/pkg/datatable"
 )
 
 // Match is one game simulation stepped at Rate ticks per second.
@@ -33,6 +35,10 @@ type Match struct {
 	PendingTimeout time.Duration
 	// MaxPending caps asynchronous jobs submitted through Go or Serial. The default is DefaultMaxPending.
 	MaxPending int
+	// Data is the data table generation used for this match. Supply a snapshot
+	// before starting, or let the Runner pin one from its Data set before the
+	// first tick. Leave it unchanged once the match starts.
+	Data *datatable.Snapshot
 
 	mailboxMu sync.Mutex
 	mailbox   []func()
@@ -176,6 +182,9 @@ func (m *Match) stopMailbox() {
 type Runner struct {
 	// Matches are the matches to run. A nil Update is an error.
 	Matches []*Match
+	// Data supplies the current data table generation to every starting match
+	// that has no explicit snapshot. Load it before starting the Runner.
+	Data *datatable.Set
 	// Health, when set, records every match tick's duration in the health's
 	// nsgo_server_match_tick_seconds histogram. Wrap OnOverrun with the
 	// health's OnOverrun to count overruns and missed ticks per match too.
@@ -230,9 +239,19 @@ func (r *Runner) Run(ctx context.Context) error {
 			return errors.New("gameserver: a match has no Update function")
 		}
 	}
+	var data *datatable.Snapshot
+	if r.Data != nil {
+		data = r.Data.Current()
+		if data == nil {
+			return errors.New("gameserver: the data table set has not loaded")
+		}
+	}
 	for i, m := range r.Matches {
 		if m.Name == "" {
 			m.Name = "match_" + strconv.Itoa(i)
+		}
+		if m.Data == nil {
+			m.Data = data
 		}
 	}
 
