@@ -167,6 +167,10 @@ hero.Apply("equip:weapon", sword)
 | `stats[].min`、`stats[].max` | number，可选 | 修饰后应用的边界 |
 | `effects[].name` | string | 唯一的效果名 |
 | `effects[].steps` | int，可选 | 效果持续的固定步数，0 或省略表示无时限 |
+| `effects[].kind` | `instant`、`timed` 或 `infinite`，可选 | 游戏应用该效果的方式 |
+| `effects[].period` | int，可选 | 游戏周期钩子两次运行之间的固定步数 |
+| `effects[].grantTags` | 字符串列表，可选 | 效果生效期间游戏授予的玩法标签 |
+| `effects[].immuneTo` | 字符串列表，可选 | 效果生效期间游戏拒绝其效果的玩法标签 |
 | `effects[].modifiers[].stat` | string | 上面定义的某个属性 |
 | `effects[].modifiers[].op` | `add`、`mul` 或 `override` | 改变属性的方式 |
 | `effects[].modifiers[].value` | number | 加数、乘数或覆盖值 |
@@ -174,4 +178,4 @@ hero.Apply("equip:weapon", sword)
 
 ## 效果应用元数据
 
-Stats 效果支持 `kind: instant|timed|infinite`、非负固定步长 `period`，以及可选的 `grantTags`/`immuneTo` 元数据。现有带 `steps` 的版本 1 效果继续有效；游戏系统可使用已验证的元数据确定性地应用周期与免疫规则。
+Stats 效果支持 `kind: instant|timed|infinite`、非负固定步长 `period`，以及可选的 `grantTags`/`immuneTo` 元数据。`timed` 效果需要大于 0 的 `steps`，`instant` 与 `infinite` 效果不能设置 `steps`，`instant` 效果不能设置 `period`，每个标签列表中的名称必须非空且不重复。`Sheet` 不读取这些字段：`Apply` 仍按 `steps` 添加修饰符，由游戏系统使用已验证的元数据确定性地应用周期与免疫规则。未设置 `kind` 的效果按原样加载。

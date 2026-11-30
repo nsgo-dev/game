@@ -165,7 +165,12 @@ jobs:
           base="$RUNNER_TEMP/game-api-previous"
           git worktree add --detach "$base" "$previous"
           report="$RUNNER_TEMP/api-report.md"
-          go run ./tools/apidiffcheck -base "$base" -head "$GITHUB_WORKSPACE" -apidiff "$(go env GOPATH)/bin/apidiff" -out "$report"
+          # Exit status 2 means the report lists incompatible changes. The pull request check already gated each of them, and the fragments that excused them are folded into CHANGELOG.md by now, so the release puts the report in its notes for review instead of failing; any other failure stops the release.
+          status=0
+          go run ./tools/apidiffcheck -base "$base" -head "$GITHUB_WORKSPACE" -apidiff "$(go env GOPATH)/bin/apidiff" -out "$report" || status=$?
+          if [ "$status" -ne 0 ] && [ "$status" -ne 2 ]; then
+            exit "$status"
+          fi
           {
             echo
             echo '## Exported API compatibility'

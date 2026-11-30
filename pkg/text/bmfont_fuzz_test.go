@@ -10,9 +10,11 @@ import (
 
 func FuzzLoadBMFont(f *testing.F) {
 	for _, name := range []string{"pixel.fnt", "pixel-xml.fnt", "multipage.fnt", "multipage-xml.fnt"} {
-		if data, err := os.ReadFile(filepath.Join("testdata", name)); err == nil {
-			f.Add(data)
+		data, err := os.ReadFile(filepath.Join("testdata", name))
+		if err != nil {
+			f.Fatal(err)
 		}
+		f.Add(data)
 	}
 	f.Add([]byte{})
 	f.Add([]byte("info face=\"f\" size=16\ncommon lineHeight=16 base=12 pages=0\n"))

@@ -40,7 +40,7 @@
 
 ## 弃用
 
-`check` 工作流比较拉取请求基线与头部的确定性 `apidiff` API 导出文件。稳定包的不兼容改动会使 CI 失败。实验性包的不兼容改动必须有一条写明包名的 `### Changed` 或 `### Removed` 变更日志。发布检查使用同一条显式基线命令与上一个标签比较。包移动记录在 `internal/repocheck/api-moves.yaml` 中。
+`check` 工作流比较拉取请求基线与头部的确定性 `apidiff` API 导出文件。稳定包的不兼容改动会使 CI 失败。实验性包的不兼容改动必须在 `changelog.d` 片段的 `### Changed` 或 `### Removed` 下有一条用反引号写明包名的条目，例如 `` `editor` `` 或 `` `game/editor` ``。发布检查用同样的方式与上一个标签比较，并把报告写进发布说明。包移动记录在 `internal/repocheck/api-moves.yaml` 中。
 
 稳定包替换或删除 API 的某一部分时：
 
@@ -157,7 +157,6 @@
 | `game/pkg/online/economy` | 实验性 | [economy](economy.md) |
 | `game/pkg/online/eos` | 实验性 | [eos](epic.md) |
 | `game/pkg/online/gameserver` | 实验性 | [gameserver](gameserver.md) |
-| `game/pkg/online/inspect` | 实验性 | [gameserver](gameserver.md) |
 | `game/pkg/online/lan` | 实验性 | [netplay](netplay.md) |
 | `game/pkg/online/leaderboard` | 实验性 | [leaderboard](leaderboard.md) |
 | `game/pkg/online/leaderboard/selfhost` | 实验性 | [leaderboard/selfhost](leaderboard-selfhost.md) |
@@ -262,7 +261,6 @@
 | `game/pkg/tooling/playtest` | 实验性 | [playtest](playtest.md) |
 | `game/pkg/tooling/refs` | 实验性 | [核心包](packages.md) |
 | `game/pkg/tooling/sizecheck` | 实验性 | [Package Size Budgets](package-size-budgets.md) |
-| `game/pkg/tooling/sizereport` | 实验性 | [Package Size Budgets](package-size-budgets.md) |
 | `game/pkg/tooling/spriteframes` | 实验性 | [assets](assets.md) |
 | `game/pkg/tooling/storecapture` | 实验性 | [构建与发布](shipping.md) |
 | `game/pkg/tooling/templatemeta` | 实验性 | [项目模板](templates.md) |

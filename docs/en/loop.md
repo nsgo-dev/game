@@ -200,7 +200,7 @@ loop.Run(cx)
 
 - **`core.LifecycleBackground`** (minimized, hidden or covered on desktop; app backgrounded on iOS or Android): the loop cancels its pending frame request and runs no updates.
 - **`core.LifecycleActive` or `core.LifecycleInactive`** (visible, even without focus on desktop): the loop runs normally. When returning from the background, it resets its clock anchor to `cx.Now()`, so time spent away produces zero catch-up steps.
-- Set `PauseOnLeave: LeaveInactive` to pause once on any focus loss, or `LeaveBackground` to pause only when the app is backgrounded. The pause stays set until `SetPaused(false)` is called. `OnLeave` runs once for every transition away from the active lifecycle and receives whether the transition was backgrounding, which is a suitable place to save progress.
+- Set `PauseOnLeave: LeaveInactive` to pause once on any focus loss, or `LeaveBackground` to pause only when the app is backgrounded. The pause stays set until `SetPaused(false)` is called. `OnLeave` runs once for every transition away from the active lifecycle and receives whether the transition was backgrounding, which is a suitable place to save progress. The signals it reads do not subscribe the loop, so a change to them never calls it again.
 
 The loop ends permanently when either:
 
@@ -322,7 +322,7 @@ func TestLoopSimulation(t *testing.T) {
 ```
 ## Guarding unsaved progress on quit
 
-`save.QuitGuard` centralizes the decision used by desktop close and quit adapters. Clean or forced requests can proceed, while an ordinary request with unsaved progress returns `QuitAsk`. Forced shutdown paths may call `SaveForced` for a best-effort save and must continue even when saving fails.
+`save.QuitGuard` centralizes the decision used by close and quit adapters: a clean request closes, an ordinary request with unsaved progress saves first when the game can save now (`QuitSave`) and asks the player otherwise (`QuitAsk`), and a forced shutdown saves best effort with `SaveForced` and closes even when saving fails (`QuitSaveAndAllow`). See [Unsaved progress on close](save.md#unsaved-progress-on-close).
 `Loop.PauseOnLeave` and `HandleLeave` provide a shared leave-policy hook for pausing and save callbacks when a game loses focus or backgrounds.
 
 ### Fixed-step interpolation

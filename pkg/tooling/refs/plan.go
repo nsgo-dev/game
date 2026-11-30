@@ -68,7 +68,7 @@ func (pl *Plan) Apply(dir string) error {
 			if err != nil {
 				return fmt.Errorf("refs: %w", err)
 			}
-			if err := root.Rename(m.From, tmp); err != nil {
+			if err := rename(root, m.From, tmp); err != nil {
 				return fmt.Errorf("refs: %w", err)
 			}
 			// Where To is a second link to the file rather than the same name, it is still there, and a rename onto a link of the same file does nothing; drop that link first.
@@ -79,12 +79,12 @@ func (pl *Plan) Apply(dir string) error {
 					}
 				}
 			}
-			if err := root.Rename(tmp, m.To); err != nil {
+			if err := rename(root, tmp, m.To); err != nil {
 				return fmt.Errorf("refs: %w", err)
 			}
 			continue
 		}
-		if err := root.Rename(m.From, m.To); err != nil {
+		if err := rename(root, m.From, m.To); err != nil {
 			return fmt.Errorf("refs: %w", err)
 		}
 	}
@@ -134,7 +134,7 @@ func writeAtomic(root *os.Root, name string, data []byte) error {
 		err = cerr
 	}
 	if err == nil {
-		err = root.Rename(tmp, name)
+		err = rename(root, tmp, name)
 	}
 	if err != nil {
 		_ = root.Remove(tmp)

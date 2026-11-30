@@ -8,7 +8,7 @@ Several important packages lacked a small, discoverable runnable feature entry p
 
 ## Decision
 
-Add an asset-free effects-chain feature sample guide as the first incremental example, keeping it suitable for desktop and web smoke builds.
+Add an asset-free effects-chain feature sample guide as the first incremental example. It is a README with the `postfx` chain and reference-picture calls, linked from the postfx guide in both languages; the `effects` package it first named was folded into `postfx`, and the leftover `effects.md` pages were removed with it. It is not yet a runnable app with a smoke test or web build, which #1709 still asks for.
 
 ## Consequences
 

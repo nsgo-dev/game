@@ -144,7 +144,6 @@ Every non-internal package under `github.com/nsgo-dev` (shown relative to that p
 | `game/pkg/online/netplay/wire` | Experimental | YAML wire message schemas (`*.wire.yaml`), integer-only `qfloat`/`fixed` quantization, bit packing and zero-allocation Go codec generation |
 | `game/pkg/online/wsclient` | Experimental | Plain RFC 6455 WebSocket client for third-party servers, same API on native and web |
 | `game/pkg/online/gameserver` | Experimental | Headless fixed-step `Runner` for dedicated game servers with multiple match loops |
-| `game/pkg/online/inspect` | Experimental | Standalone read-only admin `NewHandler` for servers without `gameserver`: match, room, peer and runtime JSON behind `Config.Authorize`, opt-in pprof |
 | `game/pkg/online/liveops` | Experimental | Cloud sync interfaces (`CloudSync`), conflict handling and liveops helpers |
 | `game/pkg/online/liveops/crashreport` | Experimental | NSGo-free crash report JSON schema (`CrashReport`, `StepRecord`) shared by `liveops` and `server` |
 | `game/pkg/online/economy` | Experimental | Server-owned wallets (`Wallet`): capped currencies from a versioned `Config`, grants, spends and exchanges applied once per idempotency key |
@@ -239,7 +238,6 @@ Every non-internal package under `github.com/nsgo-dev` (shown relative to that p
 | `game/pkg/tooling/library` | Experimental | Digest-verified asset, plugin and template pack registry |
 | `game/pkg/tooling/manifest` | Experimental | Typed Go asset manifest generator (`asset:` URIs or `//go:embed`) |
 | `game/pkg/tooling/sizecheck` | Experimental | WebAssembly and mobile package size measurement and budget checks behind `game size` |
-| `game/pkg/tooling/sizereport` | Experimental | Release package size report with per-package byte entries, a total and a budget, failing through `OverBudget` |
 | `game/pkg/tooling/spriteframes` | Experimental | Chroma key with despill, loop seam selection, shared bottom-center or center anchor and nearest-neighbor scaling for raw sprite frames, behind `game sprite frames` |
 | `game/pkg/tooling/storecapture` | Experimental | `store/capture.yaml` store screenshot plan (scenes, recordings, frames, store size presets) and the image check behind `game capture` |
 | `game/pkg/tooling/templatemeta` | Experimental | `template.yaml` project template manifest parser/encoder (title, summary, genre, dimension, orientation, players, inputs) behind `game new -list -json` and `templates_list` |

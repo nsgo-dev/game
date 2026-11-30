@@ -16,8 +16,8 @@ type EightDirectionConfig struct {
 
 // Validate checks the numeric limits shared by the eight_direction component schema and runtime stepper.
 func (c EightDirectionConfig) Validate() error {
-	if c.MaxSpeed < 0 || c.Acceleration < 0 || c.Deceleration < 0 {
-		return fmt.Errorf("sceneformat: eight_direction movement settings must be non-negative")
+	if !finiteFloat32(c.MaxSpeed) || !finiteFloat32(c.Acceleration) || !finiteFloat32(c.Deceleration) || c.MaxSpeed < 0 || c.Acceleration < 0 || c.Deceleration < 0 {
+		return fmt.Errorf("sceneformat: eight_direction movement settings must be finite and non-negative")
 	}
 	if c.Directions != 4 && c.Directions != 8 {
 		return fmt.Errorf("sceneformat: eight_direction directions must be 4 or 8")
@@ -41,7 +41,7 @@ type EightDirectionResult struct {
 	Angle      float32
 }
 
-// StepEightDirection advances one mover using an input axis in [-1, 1]. Input is normalized and quantized to four or eight directions before acceleration, so replaying the same inputs at different call rates is deterministic for the same fixed step duration.
+// StepEightDirection advances one mover using an input axis in [-1, 1]. Input is normalized and quantized to four or eight directions; the velocity then moves in a straight line toward the quantized direction at MaxSpeed by at most Acceleration*dt, or toward rest by at most Deceleration*dt when the input is released, so replaying the same inputs with the same fixed step duration gives the same velocities.
 func StepEightDirection(state *EightDirectionState, axisX, axisY float32, dt time.Duration, cfg EightDirectionConfig) (EightDirectionResult, error) {
 	if state == nil {
 		return EightDirectionResult{}, fmt.Errorf("sceneformat: nil eight_direction state")
@@ -49,37 +49,20 @@ func StepEightDirection(state *EightDirectionState, axisX, axisY float32, dt tim
 	if err := cfg.Validate(); err != nil {
 		return EightDirectionResult{}, err
 	}
-	if dt <= 0 {
-		return EightDirectionResult{VelocityX: state.VelocityX, VelocityY: state.VelocityY, Moving: state.VelocityX != 0 || state.VelocityY != 0}, nil
-	}
 	if !finiteFloat32(axisX) || !finiteFloat32(axisY) {
 		return EightDirectionResult{}, fmt.Errorf("sceneformat: eight_direction input must be finite")
 	}
+	if dt <= 0 {
+		return EightDirectionResult{VelocityX: state.VelocityX, VelocityY: state.VelocityY, Moving: state.VelocityX != 0 || state.VelocityY != 0}, nil
+	}
 	dx, dy := quantizeEightDirection(axisX, axisY, cfg.Directions)
 	targetX, targetY := dx*cfg.MaxSpeed, dy*cfg.MaxSpeed
-	seconds := float32(dt) / float32(time.Second)
-	step := cfg.Acceleration
-	if dx == 0 && dy == 0 && cfg.MaxSpeed > 0 {
-		// Keep a small remainder when a single fixed step's deceleration would
-		// otherwise erase the whole velocity. This gives callers a smooth stop
-		// and lets the next fixed steps settle at zero.
-		factor := 1 - cfg.Deceleration*seconds/cfg.MaxSpeed
-		if factor < 0.05 {
-			factor = 0.05
-		}
-		state.VelocityX *= factor
-		state.VelocityY *= factor
-		if math.Hypot(float64(state.VelocityX), float64(state.VelocityY)) < 0.001 {
-			state.VelocityX, state.VelocityY = 0, 0
-		}
-	} else {
-		if dx == 0 && dy == 0 {
-			step = cfg.Deceleration
-		}
-		step *= seconds
-		state.VelocityX = approach(state.VelocityX, targetX, step)
-		state.VelocityY = approach(state.VelocityY, targetY, step)
+	seconds := float64(dt) / float64(time.Second)
+	rate := cfg.Acceleration
+	if dx == 0 && dy == 0 {
+		rate = cfg.Deceleration
 	}
+	state.VelocityX, state.VelocityY = approachVector(state.VelocityX, state.VelocityY, targetX, targetY, float64(rate)*seconds)
 	moving := state.VelocityX != 0 || state.VelocityY != 0
 	angle := float32(0)
 	if moving {
@@ -106,20 +89,18 @@ func quantizeEightDirection(x, y float32, directions int) (float32, float32) {
 	return qx, qy
 }
 
-func approach(current, target, delta float32) float32 {
-	if delta <= 0 || current == target {
-		return current
+// approachVector moves (x, y) toward (tx, ty) by at most delta along the straight line between them, so a diagonal accelerates and stops at the configured rate rather than that rate on each axis.
+func approachVector(x, y, tx, ty float32, delta float64) (float32, float32) {
+	if delta <= 0 {
+		return x, y
 	}
-	if current < target {
-		if current+delta > target {
-			return target
-		}
-		return current + delta
+	ex, ey := float64(tx-x), float64(ty-y)
+	dist := math.Hypot(ex, ey)
+	if dist <= delta {
+		return tx, ty
 	}
-	if current-delta < target {
-		return target
-	}
-	return current - delta
+	k := delta / dist
+	return x + float32(ex*k), y + float32(ey*k)
 }
 
 func finiteFloat32(v float32) bool { return !math.IsNaN(float64(v)) && !math.IsInf(float64(v), 0) }

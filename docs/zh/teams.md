@@ -64,16 +64,16 @@ git lfs unlock assets/hero.blend
 
 ```sh
 go tool game check .
-go tool game index -dry-run .
+go tool game index -check .
 go tool nsgo test ./...
 go tool nsgo check -target macos,windows,linux,android,web
 ```
 
-`game check` 检查缺失引用和格式错误的地图。`game index -dry-run` 在不写入索引的情况下报告 UID 过期或缺失。场景变化影响玩法时，加入针对性的测试或确定性 playtest。CI 应使用项目锁定的 Go 与 NSGo 版本运行这些命令。
+`game check` 检查缺失引用和格式错误的地图。`game index -check` 在不写入索引的情况下报告 UID 过期或缺失，并在索引过期时失败。场景变化影响玩法时，加入针对性的测试或确定性 playtest。CI 应使用项目锁定的 Go 与 NSGo 版本运行这些命令。
 
 ## 持续集成
 
-从模板生成的 workflow 开始，并把项目专用检查放在旁边。小型项目通常检查格式、`go tool nsgo test ./...`，以及发布目标的 `go tool nsgo check`。项目提交场景或索引时，再加入 `game check` 和 `game index -dry-run`；使用实验性导出预设时加入 `game release -strict`。可以缓存 Go 模块和 NSGo 构建缓存，但不要缓存 `.nsgo/` 检查点或权限文件。
+从模板生成的 workflow 开始，并把项目专用检查放在旁边。小型项目通常检查格式、`go tool nsgo test ./...`，以及发布目标的 `go tool nsgo check`。项目提交场景或索引时，再加入 `game check` 和 `game index -check`；使用实验性导出预设时加入 `game release -strict`。可以缓存 Go 模块和 NSGo 构建缓存，但不要缓存 `.nsgo/` 检查点或权限文件。
 
 ## 发布与热修复
 

@@ -200,7 +200,7 @@ loop.Run(cx)
 
 - **`core.LifecycleBackground`**（桌面端窗口最小化、隐藏或被完全遮挡；iOS/Android 应用退到后台）：循环取消挂起的帧请求，不再运行任何更新。
 - **`core.LifecycleActive` 或 `core.LifecycleInactive`**（窗口可见，包括桌面端失焦但可见）：循环照常运行。从后台切回前台时，它会把时钟锚点重置为 `cx.Now()`，离开期间不会触发任何补帧更新。
-- 将 `PauseOnLeave` 设为 `LeaveInactive` 可在失去焦点时暂停一次，设为 `LeaveBackground` 则只在进入后台时暂停。暂停状态会一直保留，直到调用 `SetPaused(false)`。每次离开 active 生命周期时，`OnLeave` 会调用一次，并接收一个表示是否进入后台的参数，适合在这里保存进度。
+- 将 `PauseOnLeave` 设为 `LeaveInactive` 可在失去焦点时暂停一次，设为 `LeaveBackground` 则只在进入后台时暂停。暂停状态会一直保留，直到调用 `SetPaused(false)`。每次离开 active 生命周期时，`OnLeave` 会调用一次，并接收一个表示是否进入后台的参数，适合在这里保存进度。它读取的信号不会让循环订阅，因此这些信号之后变化也不会再次调用它。
 
 以下任一情况发生时，循环会永久结束：
 
@@ -322,7 +322,7 @@ func TestLoopSimulation(t *testing.T) {
 ```
 ## 退出时保护未保存进度
 
-`save.QuitGuard` 集中处理桌面关闭和退出适配器的判断。没有未保存进度或请求被强制时可以继续，普通请求在存在未保存进度时返回 `QuitAsk`。强制关闭路径可以调用 `SaveForced` 尝试保存，即使保存失败也必须继续退出。
+`save.QuitGuard` 集中处理关闭和退出适配器的判断：没有未保存进度时直接关闭；普通请求有未保存进度时，游戏此刻能保存就先保存（`QuitSave`），否则询问玩家（`QuitAsk`）；强制关闭用 `SaveForced` 尽力保存，即使保存失败也继续关闭（`QuitSaveAndAllow`）。参见[关闭时的未保存进度](save.md#关闭时的未保存进度)。
 `Loop.PauseOnLeave` 与 `HandleLeave` 为失去焦点或进入后台时的暂停和保存回调提供统一钩子。
 
 ### 固定步长插值

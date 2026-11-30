@@ -123,8 +123,21 @@ func TestHTTPPasswordAndUnlinkIdentity(t *testing.T) {
 	if code, _ := call(t, h, "POST", "/v1/link/email", self, `{"email":"ada@example.com","password":"correct horse battery"}`, nil); code != http.StatusNoContent {
 		t.Fatalf("link email = %d", code)
 	}
-	if code, _ := call(t, h, "POST", "/v1/password", self, `{"oldPassword":"correct horse battery","newPassword":"new correct password"}`, nil); code != http.StatusNoContent {
+	var laptop httpCreds
+	if code, _ := call(t, h, "POST", "/v1/signin/email", "", `{"email":"ada@example.com","password":"correct horse battery"}`, &laptop); code != http.StatusOK {
+		t.Fatalf("sign in on a second device = %d", code)
+	}
+	if code, _ := call(t, h, "POST", "/v1/password", self, `{"oldPassword":"correct horse battery","newPassword":"new correct password","session":"`+guest.Session+`"}`, nil); code != http.StatusNoContent {
 		t.Fatalf("change password = %d", code)
+	}
+	if code, _ := call(t, h, "POST", "/v1/refresh", "", `{"session":"`+laptop.Session+`"}`, nil); code != http.StatusUnauthorized {
+		t.Fatalf("refresh on the other device after the change = %d, want 401", code)
+	}
+	if code, _ := call(t, h, "POST", "/v1/refresh", "", `{"session":"`+guest.Session+`"}`, nil); code != http.StatusOK {
+		t.Fatalf("refresh on the changing device = %d, want 200", code)
+	}
+	if code, _ := call(t, h, "POST", "/v1/password", self, `{"oldPassword":"new correct password","newPassword":"third correct password","session":"`+laptop.Session+`"}`, nil); code != http.StatusUnauthorized {
+		t.Fatalf("change password keeping a revoked session = %d, want 401", code)
 	}
 	if code, _ := call(t, h, "POST", "/v1/signin/email", "", `{"email":"ada@example.com","password":"new correct password"}`, &httpCreds{}); code != http.StatusOK {
 		t.Fatalf("sign in with changed password = %d", code)

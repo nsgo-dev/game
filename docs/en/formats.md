@@ -185,6 +185,43 @@ agent:
       sha256: 9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08
 ```
 
+<!-- format: editor#agents -->
+### Local agent table
+
+| Files | Version | Read and written by | Fields |
+| --- | --- | --- | --- |
+| Per-user `agents.yaml` beside `editor.yaml` under the user config directory (`editor.DefaultAgentDefinitionsPath`), outside any project | `version: 1` | `editor.ParseAgentDefinitions`, `editor.EncodeAgentDefinitions` | [Editor](editor.md#local-agents-over-the-agent-client-protocol-1935) |
+
+Each row of `agents` is one local agent: `id` (lowercase letters, digits, `-` and `_`), `label`, `bin` (an executable name or absolute path), `aliases` (other names matched against a connected MCP client's name), `adapter` (`acp`, `claude` or `codex`), `acp_args` (required for `acp`: the arguments that start the agent as an ACP server), `acp_fallbacks` (argument sets tried in order when the agent fails before its prompt is sent), `login_args` and `model_flag` (a flag that picks the model at launch). The rows are saved in the order they are written, which is the order the composer tries them in; a row whose `id` is a built-in row's replaces it.
+
+```yaml
+version: 1
+agents:
+  - id: gemini
+    label: Gemini CLI
+    bin: /opt/gemini/bin/gemini
+    aliases:
+      - gemini-cli
+    adapter: acp
+    acp_args:
+      - --acp
+    acp_fallbacks:
+      - - --experimental-acp
+    model_flag: --model
+  - id: goose
+    label: Goose
+    bin: goose
+    adapter: acp
+    acp_args:
+      - acp
+    login_args:
+      - configure
+  - id: claude
+    label: Claude Code
+    bin: /usr/local/bin/claude
+    adapter: claude
+```
+
 <!-- format: editor#permissions -->
 ### Editor MCP permissions
 
@@ -909,7 +946,7 @@ devices:
       icon: key_space
       glyph: Space
   xbox:
-    A:
+    south:
       label: '[A]'
       icon: gamepad_xbox_a
       glyph: A
@@ -2790,7 +2827,7 @@ hidden:
 
 | Files | Version | Read and written by | Fields |
 | --- | --- | --- | --- |
-| `manifest.yaml` inside the zip that Help → Export Diagnostics saves (`diaglog.ManifestName`) | `version: 1` | `diaglog.ParseManifest`, `diaglog.EncodeManifest`, `diaglog.Export` | [Editor](editor.md#problems-panel-and-live-agent-proposed-fixes-913-1036) |
+| `manifest.yaml` inside the zip that Help → Export Diagnostics saves (`diaglog.ManifestName`) | `version: 1` | `diaglog.ParseManifest`, `diaglog.EncodeManifest`, `diaglog.Export` | [Editor](editor.md#editor-diagnostics) |
 
 `editorVersion`, `goVersion` and `nsgoVersion` are the versions the editor was built with, omitted when the build records none; `os` and `arch` are its `GOOS` and `GOARCH`; `projectVersion` is the `version` of the open project's `game.yaml`, omitted without a project. `entries` lists every log file in the zip, sorted by `name`, with its `size` in bytes after redaction. Unknown fields, a second YAML document and any version other than 1 are refused.
 

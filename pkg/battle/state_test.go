@@ -28,3 +28,25 @@ func hasEvent(events []Event, kind EventKind) bool {
 	}
 	return false
 }
+
+func TestStateDefeatStopsLaterStateDamage(t *testing.T) {
+	party := []Fighter{{ID: "hero", HP: 10}}
+	troop := []Fighter{{ID: "slime", HP: 3, States: []State{{ID: "poison", Turns: 3, Damage: 5}, {ID: "burn", Turns: 3, Damage: 5}}}, {ID: "bat", HP: 10}}
+	r := New(party, troop, Rules{}, nil)
+	events := r.Resolve(nil)
+	var damage, defeated int
+	for _, e := range events {
+		switch e.Kind {
+		case StateDamage:
+			damage++
+			if e.Amount <= 0 {
+				t.Errorf("state damage event with amount %d: %+v", e.Amount, events)
+			}
+		case Defeated:
+			defeated++
+		}
+	}
+	if damage != 1 || defeated != 1 || r.Troop[0].Alive {
+		t.Fatalf("events = %+v, want one state damage and one defeat", events)
+	}
+}

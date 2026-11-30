@@ -62,13 +62,14 @@ type Modifier struct {
 type Effect struct {
 	// Name identifies the effect within a file; it must be non-empty and unique.
 	Name string `yaml:"name"`
-	// Kind selects instant, timed or infinite application semantics. Empty keeps legacy timed semantics from Steps.
+	// Kind, optional, is instant, timed or infinite. Validate requires Steps above 0 for timed and Steps 0 for instant and infinite, and no Period for instant. Sheet.Apply does not read it: a game uses it to decide how to apply the effect.
 	Kind string `yaml:"kind,omitempty"`
-	// Period is the fixed-step interval for periodic game hooks.
+	// Period, optional, is the interval in fixed steps at which the game runs the effect's periodic hook. Sheet does not read it.
 	Period int `yaml:"period,omitempty"`
-	// GrantTags and ImmuneTo are gameplay tag metadata interpreted by the caller.
+	// GrantTags, optional, are gameplay tags the game grants while the effect is active, each once. Sheet does not read them.
 	GrantTags []string `yaml:"grantTags,omitempty"`
-	ImmuneTo  []string `yaml:"immuneTo,omitempty"`
+	// ImmuneTo, optional, are gameplay tags whose effects the game refuses while this effect is active, each once. Sheet does not read them.
+	ImmuneTo []string `yaml:"immuneTo,omitempty"`
 	// Steps is how many fixed steps the effect's modifiers last once applied; 0 keeps them until they are removed.
 	Steps int `yaml:"steps,omitempty"`
 	// Modifiers are the effect's modifiers, applied in order.
@@ -194,6 +195,26 @@ func Validate(f *File) error {
 		}
 		if e.Steps < 0 {
 			return loaderr.Errorf(loaderr.Join(ePath, "steps"), "set steps to a non-negative integer, or omit it for permanent", "%s (%s): %w %d", where, e.Name, ErrInvalidSteps, e.Steps)
+		}
+		switch {
+		case e.Kind == "timed" && e.Steps == 0:
+			return loaderr.Errorf(loaderr.Join(ePath, "steps"), "give a timed effect a positive steps count, or make it infinite", "%s (%s): timed effect without steps", where, e.Name)
+		case (e.Kind == "infinite" || e.Kind == "instant") && e.Steps > 0:
+			return loaderr.Errorf(loaderr.Join(ePath, "steps"), "remove steps, or make the effect timed", "%s (%s): %s effect with steps %d", where, e.Name, e.Kind, e.Steps)
+		case e.Kind == "instant" && e.Period > 0:
+			return loaderr.Errorf(loaderr.Join(ePath, "period"), "remove period, or make the effect timed or infinite", "%s (%s): instant effect with a period", where, e.Name)
+		}
+		for _, list := range []struct {
+			field string
+			tags  []string
+		}{{"grantTags", e.GrantTags}, {"immuneTo", e.ImmuneTo}} {
+			seen := map[string]bool{}
+			for k, tag := range list.tags {
+				if tag == "" || seen[tag] {
+					return loaderr.Errorf(loaderr.Join(ePath, list.field, k), "list each tag once, as a non-empty name", "%s (%s): empty or duplicate tag %q in %s", where, e.Name, tag, list.field)
+				}
+				seen[tag] = true
+			}
 		}
 		if len(e.Modifiers) == 0 {
 			return loaderr.Errorf(loaderr.Join(ePath, "modifiers"), "add at least one modifier to the effect", "%s (%s): no modifiers", where, e.Name)

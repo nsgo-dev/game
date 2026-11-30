@@ -1,0 +1,25 @@
+version: 1
+agents:
+  - id: gemini
+    label: Gemini CLI
+    bin: /opt/gemini/bin/gemini
+    aliases:
+      - gemini-cli
+    adapter: acp
+    acp_args:
+      - --acp
+    acp_fallbacks:
+      - - --experimental-acp
+    model_flag: --model
+  - id: goose
+    label: Goose
+    bin: goose
+    adapter: acp
+    acp_args:
+      - acp
+    login_args:
+      - configure
+  - id: claude
+    label: Claude Code
+    bin: /usr/local/bin/claude
+    adapter: claude

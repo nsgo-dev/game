@@ -35,7 +35,7 @@ Damage is `Power + Attack - Defense`, at least 1. Each target of a hostile actio
 
 ## Events and outcome
 
-`Resolve` returns `Missed`, `Damaged`, `Healed`, `Defeated` and `NoMP` events with the acting and the affected fighter, and `Amount` as the HP actually lost or gained. When the last troop member falls it appends `Won` and stops; when the last party member falls it appends `Lost` and stops. After that, `Resolve` returns nil.
+`Resolve` returns `Missed`, `Damaged`, `Healed`, `Defeated` and `NoMP` events, and the state events below, with the acting and the affected fighter, and `Amount` as the HP actually lost or gained. When the last troop member falls it appends `Won` and stops; when the last party member falls it appends `Lost` and stops. After that, `Resolve` returns nil.
 
 ## Saving and replay
 
@@ -43,12 +43,12 @@ Damage is `Power + Attack - Defense`, at least 1. Each target of a hostile actio
 
 ## Not covered yet
 
-The runner is the first part of #1757. It has no time-progress (gauge) mode, states, element rates or custom damage formulas, items, escape, enemy AI, troop events or rewards, and the rpg2d template does not use it yet.
+The runner is the first part of #1757. It has no time-progress (gauge) mode, element rates, items, escape, enemy AI, troop events or rewards, and the rpg2d template does not use it yet.
 
 ## States
 
-`battle.State` adds a deterministic status effect to a fighter. An action can carry `AddState`, which applies after a successful hostile hit. A state's `Damage` is applied at the start of each turn, `CannotAct` emits `StateBlocked`, and `Turns` decrements until `StateExpired`. State changes are included in `Fighter` and `Snapshot`, so seeded replays and restored battles retain the same effects.
+`battle.State` adds a deterministic status effect to a fighter. An action can carry `AddState`, which applies after a successful hostile hit. A state's `Damage` is applied at the start of each turn, `CannotAct` emits `StateBlocked`, and `Turns` decrements until `StateExpired`. Each state event names the state in `Event.State`. A fighter that state damage defeats gets a `Defeated` event and takes no further state damage that turn, and when the last fighter of a side falls this way the turn ends with `Won` or `Lost` before any command runs. State changes are included in `Fighter` and `Snapshot`, so seeded replays and restored battles retain the same effects.
 
 ## Damage formulas
 
-`battle.EvaluateFormula` evaluates the deterministic formula vocabulary used by `Action.Formula`. It accepts numeric literals, `a.attack`, `a.defense`, `b.attack`, `b.defense`, arithmetic operators and parentheses. When a formula is set, its result is the base damage before the minimum-one rule. Invalid formulas return an error from the standalone evaluator and leave an action's ordinary `Power` behavior available.
+`battle.EvaluateFormula` evaluates the deterministic formula vocabulary used by `Action.Formula`. It accepts numeric literals, `a.attack`, `a.defense`, `b.attack`, `b.defense`, arithmetic operators and parentheses. When a formula is set, its result, truncated toward zero, is the whole base damage: `Attack` and `Defense` are not added again, and the minimum-one rule and criticals still apply. The evaluator refuses unknown values, syntax errors, division by zero and results that are not finite numbers in the int32 range, because converting those to an integer differs between architectures. An action whose formula fails to evaluate deals its ordinary `Power + Attack - Defense` damage, so check each formula with `EvaluateFormula` when the game loads its actions.

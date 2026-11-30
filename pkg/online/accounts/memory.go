@@ -112,7 +112,20 @@ func (m *MemoryStore) SetEmail(_ context.Context, id, email, passwordHash string
 }
 
 // SetPasswordHash implements Store.
-func (m *MemoryStore) SetPasswordHash(_ context.Context, id, passwordHash string) error {
+func (m *MemoryStore) SetPasswordHash(_ context.Context, id, oldHash, newHash string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	rec, ok := m.accounts[id]
+	if !ok || rec.a.Email == "" || rec.passwordHash != oldHash {
+		return ErrNotFound
+	}
+	rec.passwordHash = newHash
+	m.accounts[id] = rec
+	return nil
+}
+
+// ChangePasswordHash implements Store.
+func (m *MemoryStore) ChangePasswordHash(_ context.Context, id, passwordHash, keepSession string) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	rec, ok := m.accounts[id]
@@ -121,6 +134,11 @@ func (m *MemoryStore) SetPasswordHash(_ context.Context, id, passwordHash string
 	}
 	rec.passwordHash = passwordHash
 	m.accounts[id] = rec
+	for sid, sess := range m.sessions {
+		if sess.AccountID == id && sid != keepSession {
+			delete(m.sessions, sid)
+		}
+	}
 	return nil
 }
 
@@ -153,13 +171,26 @@ func (m *MemoryStore) UnlinkIdentity(_ context.Context, id, provider string) err
 	if _, ok := m.accounts[id]; !ok {
 		return ErrNotFound
 	}
+	var target *Identity
+	others := 0
 	for identity, owner := range m.identities {
-		if owner == id && identity.Provider == provider {
-			delete(m.identities, identity)
-			return nil
+		if owner != id {
+			continue
+		}
+		if identity.Provider == provider {
+			target = &identity
+		} else {
+			others++
 		}
 	}
-	return ErrNotFound
+	if target == nil {
+		return ErrNotFound
+	}
+	if m.accounts[id].a.Email == "" && others == 0 {
+		return ErrLastCredential
+	}
+	delete(m.identities, *target)
+	return nil
 }
 
 // AccountByIdentity implements Store.
@@ -191,12 +222,17 @@ func (m *MemoryStore) Identities(_ context.Context, id string) ([]Identity, erro
 func (m *MemoryStore) CreateSession(_ context.Context, s Session) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if _, ok := m.accounts[s.AccountID]; !ok {
+	rec, ok := m.accounts[s.AccountID]
+	if !ok {
 		return ErrNotFound
+	}
+	if s.PasswordHash != "" && s.PasswordHash != rec.passwordHash {
+		return ErrInvalidCredentials
 	}
 	if _, ok := m.sessions[s.ID]; ok {
 		return ErrTaken
 	}
+	s.PasswordHash = ""
 	m.sessions[s.ID] = s
 	return nil
 }

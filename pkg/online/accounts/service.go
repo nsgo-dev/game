@@ -225,7 +225,7 @@ func (s *Service) CreateGuest(ctx context.Context) (Credentials, error) {
 		return Credentials{}, s.storeError("create account", err)
 	}
 	s.log.InfoContext(ctx, "accounts: account created", "account", a.ID, "method", "guest")
-	return s.openSession(ctx, a.ID, true)
+	return s.openSession(ctx, a.ID, "", true)
 }
 
 // Register creates an account with an email address and password and signs the device in to it. It returns ErrTaken when the address belongs to an account.
@@ -247,7 +247,7 @@ func (s *Service) Register(ctx context.Context, email, password string) (Credent
 		return Credentials{}, s.storeError("create account", err)
 	}
 	s.log.InfoContext(ctx, "accounts: account created", "account", a.ID, "method", "email")
-	return s.openSession(ctx, a.ID, true)
+	return s.openSession(ctx, a.ID, "", true)
 }
 
 // LinkEmail gives an account (a guest, or one signed in with an identity) an email address and password, keeping its ID and so its data. It returns ErrAlreadyLinked when the account has an address and ErrTaken when another account has this one.
@@ -267,52 +267,67 @@ func (s *Service) LinkEmail(ctx context.Context, accountID, email, password stri
 	return nil
 }
 
-// SignInEmail signs a device in with an email address and password. A wrong address or password returns ErrInvalidCredentials and takes as long as a right one. A password hashed with a cost other than the configured one is rehashed.
+// SignInEmail signs a device in with an email address and password. A wrong address or password returns ErrInvalidCredentials and takes as long as a right one. A password hashed with a cost other than the configured one is rehashed. The session is opened only while the password checked is still the account's, so a sign-in racing ChangePassword with the old password gets ErrInvalidCredentials rather than a session that outlives the change.
 func (s *Service) SignInEmail(ctx context.Context, email, password string) (Credentials, error) {
-	if err := s.acquireHash(ctx); err != nil {
-		return Credentials{}, err
+	// A second attempt covers a hash replaced between the check and CreateSession by another sign-in's rehash of the same password; after a real password change the old password fails the check again.
+	for attempt := 0; ; attempt++ {
+		if err := s.acquireHash(ctx); err != nil {
+			return Credentials{}, err
+		}
+		a, hash, ok, err := s.checkPassword(ctx, email, password)
+		s.releaseHash()
+		if err != nil {
+			return Credentials{}, err
+		}
+		if !ok {
+			s.log.InfoContext(ctx, "accounts: sign-in refused", "method", "email")
+			return Credentials{}, ErrInvalidCredentials
+		}
+		creds, err := s.openSession(ctx, a.ID, hash, false)
+		if errors.Is(err, ErrInvalidCredentials) && attempt == 0 {
+			continue
+		}
+		if err != nil {
+			return Credentials{}, err
+		}
+		s.log.InfoContext(ctx, "accounts: signed in", "account", a.ID, "method", "email")
+		return creds, nil
 	}
-	a, ok, err := s.checkPassword(ctx, email, password)
-	s.releaseHash()
-	if err != nil {
-		return Credentials{}, err
-	}
-	if !ok {
-		s.log.InfoContext(ctx, "accounts: sign-in refused", "method", "email")
-		return Credentials{}, ErrInvalidCredentials
-	}
-	s.log.InfoContext(ctx, "accounts: signed in", "account", a.ID, "method", "email")
-	return s.openSession(ctx, a.ID, false)
 }
 
-// checkPassword looks up the address and checks the password, rehashing it when its cost is outdated. The caller holds a hash slot.
-func (s *Service) checkPassword(ctx context.Context, email, password string) (Account, bool, error) {
+// checkPassword looks up the address and checks the password, rehashing it when its cost is outdated. It returns the account's password hash the password matched, the rehashed one after a rehash. The caller holds a hash slot.
+func (s *Service) checkPassword(ctx context.Context, email, password string) (Account, string, bool, error) {
 	email, err := NormalizeEmail(email)
 	if err != nil {
 		s.dummyVerify(password)
-		return Account{}, false, nil
+		return Account{}, "", false, nil
 	}
 	a, hash, err := s.store.AccountByEmail(ctx, email)
 	if errors.Is(err, ErrNotFound) {
 		s.dummyVerify(password)
-		return Account{}, false, nil
+		return Account{}, "", false, nil
 	}
 	if err != nil {
-		return Account{}, false, s.storeError("account by email", err)
+		return Account{}, "", false, s.storeError("account by email", err)
 	}
 	ok, params, err := VerifyPassword(password, hash)
 	if err != nil {
 		s.log.ErrorContext(ctx, "accounts: stored password hash is malformed", "account", a.ID)
-		return Account{}, false, nil
+		return Account{}, "", false, nil
 	}
 	if ok && params != s.cfg.Password.Argon2id {
 		if fresh, err := HashPassword(password, s.cfg.Password.Argon2id, s.rand); err == nil {
-			if err := s.store.SetPasswordHash(ctx, a.ID, fresh); err != nil {
+			switch err := s.store.SetPasswordHash(ctx, a.ID, hash, fresh); {
+			case err == nil:
+				hash = fresh
+			case errors.Is(err, ErrNotFound):
+				// The hash changed since it was read: a password change or another sign-in's rehash won, and this one must not undo it.
+			default:
 				s.log.ErrorContext(ctx, "accounts: rehash failed", "account", a.ID, "err", err)
 			}
 		}
 	}
-	return a, ok, nil
+	return a, hash, ok, nil
 }
 
 // dummyVerify spends a password check's time on a hash of the configured cost, so an unknown address answers as slowly as a wrong password.
@@ -333,7 +348,7 @@ func (s *Service) SignInIdentity(ctx context.Context, provider, credential strin
 		a, err := s.store.AccountByIdentity(ctx, identity)
 		if err == nil {
 			s.log.InfoContext(ctx, "accounts: signed in", "account", a.ID, "method", "identity", "provider", provider)
-			return s.openSession(ctx, a.ID, false)
+			return s.openSession(ctx, a.ID, "", false)
 		}
 		if !errors.Is(err, ErrNotFound) {
 			return Credentials{}, s.storeError("account by identity", err)
@@ -345,7 +360,7 @@ func (s *Service) SignInIdentity(ctx context.Context, provider, credential strin
 		err = s.store.CreateAccount(ctx, a, "", identity)
 		if err == nil {
 			s.log.InfoContext(ctx, "accounts: account created", "account", a.ID, "method", "identity", "provider", provider)
-			return s.openSession(ctx, a.ID, true)
+			return s.openSession(ctx, a.ID, "", true)
 		}
 		if !errors.Is(err, ErrTaken) {
 			return Credentials{}, s.storeError("create account", err)
@@ -368,10 +383,21 @@ func (s *Service) LinkIdentity(ctx context.Context, accountID, provider, credent
 	return nil
 }
 
-// ChangePassword replaces an account's password after checking the current one. It refuses accounts without an email credential, and a new password outside the configured length with ErrWeakPassword.
-func (s *Service) ChangePassword(ctx context.Context, accountID, oldPassword, newPassword string) error {
+// ChangePassword replaces an account's password after checking the current one, and signs out every other device: every session of the account except keep stops refreshing. keep is the session of the device that asks, and must be the account's (ErrInvalidCredentials otherwise); with a zero keep every session ends, that device's too. Tokens already issued stay valid until they expire. It refuses accounts without an email credential, and a new password outside the configured length with ErrWeakPassword.
+func (s *Service) ChangePassword(ctx context.Context, accountID string, keep Secret, oldPassword, newPassword string) error {
 	if err := ValidatePassword(newPassword, s.cfg.Password.MinLength); err != nil {
 		return err
+	}
+	keepID := ""
+	if !keep.IsZero() {
+		sess, err := s.checkSession(ctx, keep)
+		if err != nil {
+			return err
+		}
+		if sess.AccountID != accountID {
+			return ErrInvalidCredentials
+		}
+		keepID = sess.ID
 	}
 	if err := s.acquireHash(ctx); err != nil {
 		return err
@@ -396,32 +422,15 @@ func (s *Service) ChangePassword(ctx context.Context, accountID, oldPassword, ne
 	if err != nil {
 		return err
 	}
-	if err := s.store.SetPasswordHash(ctx, accountID, fresh); err != nil {
-		return s.storeError("set password hash", err)
+	if err := s.store.ChangePasswordHash(ctx, accountID, fresh, keepID); err != nil {
+		return s.storeError("change password hash", err)
 	}
-	s.log.InfoContext(ctx, "accounts: password changed", "account", accountID)
+	s.log.InfoContext(ctx, "accounts: password changed", "account", accountID, "kept_session", keepID != "")
 	return nil
 }
 
-// UnlinkIdentity removes an identity after ensuring the account keeps an email credential or another identity.
+// UnlinkIdentity removes the account's identity of provider unless it is the account's last way to sign in: ErrNotFound when the account has none, ErrLastCredential when it has no email address and no other identity. The store checks and removes in one step, so concurrent unlinks cannot leave the account without a credential.
 func (s *Service) UnlinkIdentity(ctx context.Context, accountID, provider string) error {
-	p, err := s.Profile(ctx, accountID)
-	if err != nil {
-		return err
-	}
-	found := false
-	for _, identity := range p.Identities {
-		if identity.Provider == provider {
-			found = true
-			break
-		}
-	}
-	if !found {
-		return ErrNotFound
-	}
-	if p.Email == "" && len(p.Identities) <= 1 {
-		return ErrLastCredential
-	}
 	if err := s.store.UnlinkIdentity(ctx, accountID, provider); err != nil {
 		return s.storeError("unlink identity", err)
 	}
@@ -498,8 +507,8 @@ func NormalizeEmail(email string) (string, error) {
 // sessionIDLen is the length of a session ID: 16 random bytes in hex.
 const sessionIDLen = 32
 
-// openSession opens a session of the account and issues its first token.
-func (s *Service) openSession(ctx context.Context, accountID string, created bool) (Credentials, error) {
+// openSession opens a session of the account and issues its first token. passwordHash, when set, is the password hash the device's password was checked against: the store refuses the session with ErrInvalidCredentials when it has changed since.
+func (s *Service) openSession(ctx context.Context, accountID, passwordHash string, created bool) (Credentials, error) {
 	id, err := s.randomHex(16)
 	if err != nil {
 		return Credentials{}, err
@@ -509,8 +518,11 @@ func (s *Service) openSession(ctx context.Context, accountID string, created boo
 		return Credentials{}, fmt.Errorf("accounts: secret: %w", err)
 	}
 	encoded := base64.RawURLEncoding.EncodeToString(secret[:])
-	sess := Session{ID: id, AccountID: accountID, SecretHash: hashSecret(encoded), Created: s.timestamp()}
+	sess := Session{ID: id, AccountID: accountID, SecretHash: hashSecret(encoded), Created: s.timestamp(), PasswordHash: passwordHash}
 	if err := s.store.CreateSession(ctx, sess); err != nil {
+		if errors.Is(err, ErrInvalidCredentials) {
+			return Credentials{}, ErrInvalidCredentials
+		}
 		return Credentials{}, s.storeError("create session", err)
 	}
 	tok, claims, err := s.signer.Issue(accountID)

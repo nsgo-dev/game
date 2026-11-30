@@ -351,7 +351,7 @@ go tool nsgo build -target android_arm64
 
 ### 微信与抖音小游戏发布
 
-“构建与发布”界面的上传审核会把 `miniprogram_wechat` 和 `miniprogram_douyin` 预设映射到微信与抖音小程序目标（`PublishDestWeChat`、`PublishDestDouyin`）。在用户确认的上传开始前，`ValidateMiniProgramPreflight` 会检查 AppID（与钥匙串凭据一起保存的账号）、版本以及至少 16 字节的上传密钥；如果传入了来源 IP 和白名单，还会检查该地址是否落在某个白名单前缀内。上传会运行 `nsgo publish miniprogram -target <target> -version <version>`，并通过 `NSGO_MINIPROGRAM_UPLOAD_KEY` 传入密钥、通过 `NSGO_MINIPROGRAM_APP_ID` 传入 AppID；密钥始终保存在系统钥匙串中。`nsgo publish` 目前还没有小程序命令（[nsgo-dev/nsgo#2723](https://github.com/nsgo-dev/nsgo/issues/2723)），因此在它实现前上传会失败，界面也还不会显示手机预览二维码。
+“构建与发布”界面的上传审核提供微信与抖音小程序目标（`PublishDestWeChat`、`PublishDestDouyin`）。`miniprogram` 导出预设目前仍默认指向 itch.io，因此需要用 `SetReleaseUploadDestination` 把条目指向其中之一。小程序的 AppID 从 `nsgo.yaml` 的 `miniprogram.appid.wechat` 或 `miniprogram.appid.douyin` 读取，NSGo 生成开发者工具工程时用的也是这个键（见[在中国大陆发布](shipping-china.md)）；该行会显示 AppID，缺失时指出要设置的键。AppID 不是机密：在密钥表单的账号栏中输入的 AppID，或传给 `SetMiniProgramAppID` 的 AppID，会先经过校验（`wx` 或 `tt` 开头，后接字母和数字），再写入 `nsgo.yaml`，其他键和注释保持不变；上传密钥只保存在系统钥匙串中。在用户确认的上传开始前，`ValidateMiniProgramPreflight` 会检查 AppID、版本以及至少 16 字节的上传密钥；如果传入了来源 IP 和白名单，还会检查该地址是否落在某个白名单前缀内。上传会运行 `nsgo publish miniprogram -target <target> -version <version>`，并通过 `NSGO_MINIPROGRAM_UPLOAD_KEY` 传入密钥、通过 `NSGO_MINIPROGRAM_APP_ID` 传入 AppID。`nsgo publish` 目前还没有小程序命令（[nsgo-dev/nsgo#2723](https://github.com/nsgo-dev/nsgo/issues/2723)），因此在它实现前上传会失败。同样的原因也导致目前没有手机预览：预览二维码是厂商开发者工具生成的图片，在 `nsgo publish` 能调用该工具的预览之前，编辑器无法得到它，该行会注明预览暂不可用。
 
 ## 商店列表
 

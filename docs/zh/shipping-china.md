@@ -89,7 +89,6 @@ onDisagreePrivacy := func() {
 | `pkg/online/economy` | 可用 | 纯服务端幂等钱包（`pkg/online/economy`），无客户端或 Google 依赖。 |
 | `pkg/online/eos` | 不可用 | 面向桌面端 Epic Games Store 的 Epic Online Services 边界；暂未附带原生适配器，游戏需自行提供 `Driver`，没有时 `New` 返回 `ErrUnavailable`。Android 上不使用；无 Google 依赖。 |
 | `pkg/online/gameserver` | 可用 | 纯服务端无头固定步长对局运行器、房间、匹配、健康检查与指标，无 Google 依赖。 |
-| `pkg/online/inspect` | 可用 | 纯服务端只读管理检查处理器（`pkg/online/inspect`），提供比赛、房间、连接与运行时视图及可选的 pprof，无客户端或 Google 依赖。 |
 | `pkg/online/lan` | 可用 | 纯 Go 的局域网游戏广告元数据（`pkg/online/lan`），配合游戏提供的发现协议使用，无 Google 依赖。 |
 | `pkg/online/leaderboard` | 不可用 | `ProviderFor(core.OSAndroid)` 选择 `ProviderPlayGames`；缺少 Google Play 服务时 `Available()` 返回 `false`，`SignIn`/`Submit`/`Show`/`Scores` 返回 `ErrUnsupported`（iOS/macOS 上的 Game Center 仍正常）。请改用 [`pkg/online/leaderboard/selfhost`](leaderboard-selfhost.md)。 |
 | `pkg/online/leaderboard/selfhost` | 可用 | 自部署跨平台 HTTPS 排行榜服务（`cmd/leaderboardd`），由 `accounts/authtoken` 鉴权。推荐用于无 Google 服务 Android、鸿蒙、桌面端与 Web。 |

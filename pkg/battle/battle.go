@@ -21,6 +21,7 @@ package battle
 import (
 	"errors"
 	"fmt"
+	"math"
 	"sort"
 	"strconv"
 	"strings"
@@ -279,7 +280,8 @@ func (r *Runner) Resolve(commands []Command) []Event {
 			}
 			var active []State
 			for _, state := range f.States {
-				if state.Damage > 0 {
+				// A fighter a state has just defeated takes no further state damage this turn.
+				if state.Damage > 0 && f.Alive {
 					damage := min(state.Damage, f.HP)
 					f.HP -= damage
 					events = append(events, Event{Kind: StateDamage, Target: Ref{Side: side, Index: i}, Amount: damage, State: state.ID})
@@ -387,7 +389,7 @@ func (r *Runner) strike(events []Event, c Command, actor Fighter, target Ref) []
 	return events
 }
 
-// EvaluateFormula evaluates the small deterministic battle damage vocabulary against attacker a and defender b.
+// EvaluateFormula evaluates the small deterministic battle damage vocabulary against attacker a and defender b, truncating the result toward zero. It returns an error for an unknown value, a syntax error, a division by zero and a result that is not a finite number in the int32 range.
 func EvaluateFormula(formula string, a, b Fighter) (int, error) {
 	p := formulaParser{tokens: strings.Fields(strings.NewReplacer("(", " ( ", ")", " ) ", "+", " + ", "-", " - ", "*", " * ", "/", " / ").Replace(formula))}
 	value, err := p.expression(a, b)
@@ -396,6 +398,10 @@ func EvaluateFormula(formula string, a, b Fighter) (int, error) {
 	}
 	if p.index != len(p.tokens) {
 		return 0, fmt.Errorf("battle: formula %q: unexpected token %q", formula, p.tokens[p.index])
+	}
+	// Converting a NaN, an infinity or an out-of-range float to int gives a different result on each architecture, which would break seeded replays.
+	if math.IsNaN(value) || value < math.MinInt32 || value > math.MaxInt32 {
+		return 0, fmt.Errorf("battle: formula %q: result %v is out of range", formula, value)
 	}
 	return int(value), nil
 }
@@ -481,7 +487,7 @@ func (p *formulaParser) factor(a, b Fighter) (float64, error) {
 		return float64(b.Defense), nil
 	}
 	value, err := strconv.ParseFloat(token, 64)
-	if err != nil {
+	if err != nil || math.IsNaN(value) || math.IsInf(value, 0) {
 		return 0, fmt.Errorf("unknown value %q", token)
 	}
 	return value, nil

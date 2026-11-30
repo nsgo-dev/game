@@ -12,7 +12,7 @@ Tasks may declare a constrained `family` and an `mcp_servers` list of distinct n
 
 ## Alternatives considered
 
-Inferring families from task IDs would be brittle and would hide the classification from reviewers. Requiring the fields immediately would invalidate the existing catalog, so both remain optional during migration.
+Keeping the fields as unchecked strings would let a typo silently misclassify coverage. Inferring families from task IDs would be brittle and would hide the classification from reviewers. Requiring the fields immediately would invalidate the existing catalog, so both remain optional during migration.
 
 ## Consequences
 

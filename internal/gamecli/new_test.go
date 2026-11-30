@@ -566,12 +566,12 @@ func TestBuildVersion(t *testing.T) {
 	}{
 		{"go run @version", debug.BuildInfo{Main: *game("v0.4.0", nil)}, "v0.4.0"},
 		{"pseudo-version", debug.BuildInfo{Main: *game("v0.0.0-20261124000000-0123456789ab", nil)}, "v0.0.0-20261124000000-0123456789ab"},
-		{"checkout", debug.BuildInfo{Main: *game("(devel)", nil)}, "latest"},
-		{"modified checkout", debug.BuildInfo{Main: *game("v0.4.1-0.20261124000000-0123456789ab+dirty", nil)}, "latest"},
-		{"no version", debug.BuildInfo{Main: *game("", nil)}, "latest"},
+		{"checkout", debug.BuildInfo{Main: *game("(devel)", nil)}, devVersion},
+		{"modified checkout", debug.BuildInfo{Main: *game("v0.4.1-0.20261124000000-0123456789ab+dirty", nil)}, devVersion},
+		{"no version", debug.BuildInfo{Main: *game("", nil)}, devVersion},
 		{"go tool game", debug.BuildInfo{Main: other, Deps: []*debug.Module{{Path: "github.com/nsgo-dev/nsgo", Version: "v0.3.0"}, game("v0.4.0", nil)}}, "v0.4.0"},
-		{"replaced", debug.BuildInfo{Main: other, Deps: []*debug.Module{game("v0.4.0", &debug.Module{Path: "../game"})}}, "latest"},
-		{"absent", debug.BuildInfo{Main: other}, "latest"},
+		{"replaced", debug.BuildInfo{Main: other, Deps: []*debug.Module{game("v0.4.0", &debug.Module{Path: "../game"})}}, devVersion},
+		{"absent", debug.BuildInfo{Main: other}, devVersion},
 	}
 	for _, tc := range cases {
 		if got := buildVersion(&tc.info); got != tc.want {

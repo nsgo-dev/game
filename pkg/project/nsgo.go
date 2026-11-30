@@ -213,6 +213,72 @@ func (f *File) SyncNSGo(nsgoYAML []byte) ([]byte, error) {
 	return buf.Bytes(), nil
 }
 
+// SetNSGoMiniProgramAppID returns nsgoYAML, an nsgo.yaml's contents (empty for a new one), with miniprogram.appid.<platform> set to appID, or removed when appID is empty. platform is the name after miniprogram_ in an NSGo target (wechat, qq, alipay, douyin). Every other key and comment is kept. NSGo reads this AppID when it builds the mini program target.
+func SetNSGoMiniProgramAppID(nsgoYAML []byte, platform, appID string) ([]byte, error) {
+	if !slices.Contains(nsgoTargets, "miniprogram_"+platform) {
+		return nil, fmt.Errorf("project: unknown mini program platform %q", platform)
+	}
+	var doc yaml.Node
+	if len(bytes.TrimSpace(nsgoYAML)) > 0 {
+		if err := yaml.Unmarshal(nsgoYAML, &doc); err != nil {
+			return nil, fmt.Errorf("project: %s: %w", NSGoFileName, err)
+		}
+	}
+	if doc.Kind == 0 {
+		doc = yaml.Node{Kind: yaml.DocumentNode, Content: []*yaml.Node{{Kind: yaml.MappingNode, Tag: "!!map"}}}
+	}
+	if doc.Kind != yaml.DocumentNode || len(doc.Content) != 1 || doc.Content[0].Kind != yaml.MappingNode {
+		return nil, fmt.Errorf("project: %s is not a YAML mapping", NSGoFileName)
+	}
+	root := doc.Content[0]
+	mini := mappingValue(root, "miniprogram")
+	if isNull(mini) {
+		deleteKey(root, "miniprogram")
+		mini = nil
+	}
+	if mini == nil {
+		if appID == "" {
+			return nsgoYAML, nil
+		}
+		mini = &yaml.Node{Kind: yaml.MappingNode, Tag: "!!map"}
+		root.Content = append(root.Content, scalarNode("miniprogram"), mini)
+	}
+	if mini.Kind != yaml.MappingNode {
+		return nil, fmt.Errorf("project: %s miniprogram is not a mapping", NSGoFileName)
+	}
+	ids := mappingValue(mini, "appid")
+	if isNull(ids) {
+		deleteKey(mini, "appid")
+		ids = nil
+	}
+	if ids == nil {
+		ids = &yaml.Node{Kind: yaml.MappingNode, Tag: "!!map"}
+		mini.Content = append(mini.Content, scalarNode("appid"), ids)
+	}
+	if ids.Kind != yaml.MappingNode {
+		return nil, fmt.Errorf("project: %s miniprogram.appid is not a mapping", NSGoFileName)
+	}
+	setScalar(ids, platform, appID)
+	if len(ids.Content) == 0 {
+		deleteKey(mini, "appid")
+	}
+	if len(mini.Content) == 0 {
+		deleteKey(root, "miniprogram")
+	}
+
+	var buf bytes.Buffer
+	enc := yaml.NewEncoder(&buf)
+	enc.SetIndent(2)
+	if err := enc.Encode(&doc); err != nil {
+		_ = enc.Close()
+		return nil, fmt.Errorf("project: encode %s: %w", NSGoFileName, err)
+	}
+	if err := enc.Close(); err != nil {
+		return nil, fmt.Errorf("project: encode %s: %w", NSGoFileName, err)
+	}
+	return buf.Bytes(), nil
+}
+
 func scalarNode(v string) *yaml.Node {
 	return &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: v}
 }

@@ -46,9 +46,7 @@ func (e *CapExceededError) Error() string {
 	return fmt.Sprintf("assets: package caps exceeded: %s", strings.Join(e.Report.Violations, "; "))
 }
 
-// Layout places each measured group according to delivery. Unmentioned groups
-// stay in main. Files and subpackages are sorted by path and name so reports
-// are stable across filesystem traversal order.
+// Layout places each measured group according to delivery. Unmentioned groups stay in main. The files of each package and the remote files are sorted by path, and subpackages by name, so reports are stable across filesystem traversal order; the groups passed in are not modified. A subpackage may not be named main.
 func Layout(delivery *project.AssetDelivery, groups []Group) (Report, error) {
 	var out Report
 	placements := map[string]string{}
@@ -74,6 +72,9 @@ func Layout(delivery *project.AssetDelivery, groups []Group) (Report, error) {
 		}
 		sort.Strings(subpackageNames)
 		for _, name := range subpackageNames {
+			if name == "" || name == "main" {
+				return out, fmt.Errorf("assets: subpackage name %q is reserved or empty", name)
+			}
 			gs := delivery.Subpackages[name]
 			for _, g := range gs {
 				if err := claim(g, "subpackage:"+name); err != nil {
@@ -95,6 +96,8 @@ func Layout(delivery *project.AssetDelivery, groups []Group) (Report, error) {
 		if _, ok := byName[g.Name]; ok {
 			return out, fmt.Errorf("assets: duplicate group %q", g.Name)
 		}
+		// Copy the files so sorting them below leaves the caller's slices as they were.
+		g.Files = append([]File(nil), g.Files...)
 		byName[g.Name] = g
 	}
 	for name := range placements {
@@ -110,7 +113,6 @@ func Layout(delivery *project.AssetDelivery, groups []Group) (Report, error) {
 	packages := map[string]*Package{}
 	for _, name := range names {
 		g := byName[name]
-		sort.Slice(g.Files, func(i, j int) bool { return g.Files[i].Path < g.Files[j].Path })
 		where := placements[name]
 		if where == "" {
 			where = "main"
@@ -130,6 +132,9 @@ func Layout(delivery *project.AssetDelivery, groups []Group) (Report, error) {
 		}
 		p.Files = append(p.Files, g.Files...)
 	}
+	for _, p := range packages {
+		sortFiles(p.Files)
+	}
 	if mainPackage := packages["main"]; mainPackage != nil {
 		out.Main = *mainPackage
 	} else {
@@ -141,12 +146,7 @@ func Layout(delivery *project.AssetDelivery, groups []Group) (Report, error) {
 		}
 		out.Subpackages = append(out.Subpackages, *packages[name])
 	}
-	sort.Slice(out.Remote, func(i, j int) bool { return out.Remote[i].Path < out.Remote[j].Path })
-	all := append([]File{}, out.Main.Files...)
-	for i := range out.Subpackages {
-		all = append(all, out.Subpackages[i].Files...)
-	}
-	all = append(all, out.Remote...)
+	sortFiles(out.Remote)
 	for i := range out.Main.Files {
 		out.Main.Bytes += max(out.Main.Files[i].Bytes, 0)
 	}
@@ -175,6 +175,17 @@ func Layout(delivery *project.AssetDelivery, groups []Group) (Report, error) {
 	}
 	return out, nil
 }
+
+// sortFiles orders files by path, and files with the same path, which two groups may both list, by size, so the order never depends on the order of the groups or of their files.
+func sortFiles(files []File) {
+	sort.Slice(files, func(i, j int) bool {
+		if files[i].Path != files[j].Path {
+			return files[i].Path < files[j].Path
+		}
+		return files[i].Bytes < files[j].Bytes
+	})
+}
+
 func sortedPackageNames(m map[string]*Package) []string {
 	out := make([]string, 0, len(m))
 	for n := range m {

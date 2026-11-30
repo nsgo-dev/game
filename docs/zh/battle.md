@@ -35,7 +35,7 @@ events := r.Resolve([]battle.Command{
 
 ## 事件与结果
 
-`Resolve` 返回 `Missed`、`Damaged`、`Healed`、`Defeated` 和 `NoMP` 事件，带有行动者与受影响的战斗者，`Amount` 是实际失去或回复的 HP。敌群最后一名成员倒下时追加 `Won` 并停止；队伍最后一名成员倒下时追加 `Lost` 并停止。此后 `Resolve` 返回 nil。
+`Resolve` 返回 `Missed`、`Damaged`、`Healed`、`Defeated` 和 `NoMP` 事件以及下文的状态事件，带有行动者与受影响的战斗者，`Amount` 是实际失去或回复的 HP。敌群最后一名成员倒下时追加 `Won` 并停止；队伍最后一名成员倒下时追加 `Lost` 并停止。此后 `Resolve` 返回 nil。
 
 ## 存档与回放
 
@@ -43,12 +43,12 @@ events := r.Resolve([]battle.Command{
 
 ## 尚未覆盖
 
-这个运行器是 #1757 的第一部分。它还没有时间进度（gauge）模式、状态、属性倍率或自定义伤害公式、道具、逃跑、敌人 AI、敌群事件和奖励，rpg2d 模板也还没有使用它。
+这个运行器是 #1757 的第一部分。它还没有时间进度（gauge）模式、属性倍率、道具、逃跑、敌人 AI、敌群事件和奖励，rpg2d 模板也还没有使用它。
 
 ## 状态
 
-`battle.State` 为战斗者增加确定性的状态效果。动作可以通过 `AddState` 在敌对命中成功后附加状态。每回合开始时施加 `Damage`，`CannotAct` 会产生 `StateBlocked`，`Turns` 递减到零时产生 `StateExpired`。状态包含在 `Fighter` 与 `Snapshot` 中，因此带种子的回放和恢复的战斗会保留相同效果。
+`battle.State` 为战斗者增加确定性的状态效果。动作可以通过 `AddState` 在敌对命中成功后附加状态。每回合开始时施加 `Damage`，`CannotAct` 会产生 `StateBlocked`，`Turns` 递减到零时产生 `StateExpired`。每个状态事件都在 `Event.State` 中给出状态名。被状态伤害击倒的战斗者会产生 `Defeated` 事件，本回合不再受其他状态伤害；一方最后一名成员以这种方式倒下时，回合在任何指令执行前以 `Won` 或 `Lost` 结束。状态包含在 `Fighter` 与 `Snapshot` 中，因此带种子的回放和恢复的战斗会保留相同效果。
 
 ## 伤害公式
 
-`battle.EvaluateFormula` 求值 `Action.Formula` 使用的确定性公式语法。它支持数字字面量、`a.attack`、`a.defense`、`b.attack`、`b.defense`、算术运算符和括号。设置公式时，公式结果是应用至少为 1 的规则前的基础伤害。独立求值器会对非法公式返回错误，未设置公式的行动仍使用普通 `Power` 逻辑。
+`battle.EvaluateFormula` 求值 `Action.Formula` 使用的确定性公式语法。它支持数字字面量、`a.attack`、`a.defense`、`b.attack`、`b.defense`、算术运算符和括号。设置公式时，公式结果向零取整后就是全部基础伤害：不会再加 `Attack` 或减 `Defense`，至少为 1 的规则和暴击仍然适用。求值器会拒绝未知值、语法错误、除以零，以及不是 int32 范围内有限数的结果，因为把这些值转换为整数在不同架构上结果不同。公式求值失败的行动按普通的 `Power + Attack - Defense` 造成伤害，因此游戏加载行动时应先用 `EvaluateFormula` 检查每个公式。

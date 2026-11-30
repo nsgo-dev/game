@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/ed25519"
+	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -271,13 +272,13 @@ func TestChangePasswordAndUnlinkIdentityKeepACredential(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := f.svc.ChangePassword(ctx, creds.AccountID, "correct horse battery", "short"); !errors.Is(err, accounts.ErrWeakPassword) {
+	if err := f.svc.ChangePassword(ctx, creds.AccountID, creds.Session, "correct horse battery", "short"); !errors.Is(err, accounts.ErrWeakPassword) {
 		t.Fatalf("short new password = %v", err)
 	}
-	if err := f.svc.ChangePassword(ctx, creds.AccountID, "wrong password", "new correct password"); !errors.Is(err, accounts.ErrInvalidCredentials) {
+	if err := f.svc.ChangePassword(ctx, creds.AccountID, creds.Session, "wrong password", "new correct password"); !errors.Is(err, accounts.ErrInvalidCredentials) {
 		t.Fatalf("wrong old password = %v", err)
 	}
-	if err := f.svc.ChangePassword(ctx, creds.AccountID, "correct horse battery", "new correct password"); err != nil {
+	if err := f.svc.ChangePassword(ctx, creds.AccountID, creds.Session, "correct horse battery", "new correct password"); err != nil {
 		t.Fatalf("ChangePassword = %v", err)
 	}
 	if _, err := f.svc.SignInEmail(ctx, "ada@example.com", "correct horse battery"); !errors.Is(err, accounts.ErrInvalidCredentials) {
@@ -302,6 +303,127 @@ func TestChangePasswordAndUnlinkIdentityKeepACredential(t *testing.T) {
 	}
 	if err := f.svc.UnlinkIdentity(ctx, identityOnly.AccountID, "gamecenter"); !errors.Is(err, accounts.ErrLastCredential) {
 		t.Fatalf("last identity = %v", err)
+	}
+}
+
+func TestChangePasswordSignsOutOtherDevices(t *testing.T) {
+	ctx := context.Background()
+	f := newFixture(t, nil)
+	phone, err := f.svc.Register(ctx, "ada@example.com", "correct horse battery")
+	if err != nil {
+		t.Fatal(err)
+	}
+	laptop, err := f.svc.SignInEmail(ctx, "ada@example.com", "correct horse battery")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.svc.LinkIdentity(ctx, phone.AccountID, "gamecenter", "gc-signature-device-1"); err != nil {
+		t.Fatal(err)
+	}
+	console, err := f.svc.SignInIdentity(ctx, "gamecenter", "gc-signature-device-1")
+	if err != nil || console.AccountID != phone.AccountID {
+		t.Fatalf("identity sign-in = %+v, %v", console, err)
+	}
+	other, err := f.svc.CreateGuest(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Another account's session cannot be the one kept, and the password stays as it was.
+	if err := f.svc.ChangePassword(ctx, phone.AccountID, other.Session, "correct horse battery", "new correct password"); !errors.Is(err, accounts.ErrInvalidCredentials) {
+		t.Fatalf("keeping another account's session = %v", err)
+	}
+	if _, err := f.svc.Refresh(ctx, laptop.Session); err != nil {
+		t.Fatalf("refused change revoked a session: %v", err)
+	}
+
+	if err := f.svc.ChangePassword(ctx, phone.AccountID, phone.Session, "correct horse battery", "new correct password"); err != nil {
+		t.Fatalf("ChangePassword = %v", err)
+	}
+	if _, err := f.svc.Refresh(ctx, phone.Session); err != nil {
+		t.Fatalf("the changing device's session = %v, want kept", err)
+	}
+	for name, c := range map[string]accounts.Credentials{"password session": laptop, "identity session": console} {
+		if _, err := f.svc.Refresh(ctx, c.Session); !errors.Is(err, accounts.ErrInvalidCredentials) {
+			t.Fatalf("%s after the change = %v, want ErrInvalidCredentials", name, err)
+		}
+		if err := f.svc.SignOut(ctx, c.Session); !errors.Is(err, accounts.ErrInvalidCredentials) {
+			t.Fatalf("%s sign-out after the change = %v, want ErrInvalidCredentials", name, err)
+		}
+	}
+	if _, err := f.svc.Refresh(ctx, other.Session); err != nil {
+		t.Fatalf("another account's session = %v, want untouched", err)
+	}
+
+	// Without a session to keep, every session ends.
+	if err := f.svc.ChangePassword(ctx, phone.AccountID, accounts.Secret{}, "new correct password", "third correct password"); err != nil {
+		t.Fatalf("ChangePassword without a session = %v", err)
+	}
+	if _, err := f.svc.Refresh(ctx, phone.Session); !errors.Is(err, accounts.ErrInvalidCredentials) {
+		t.Fatalf("session after a change that kept none = %v, want ErrInvalidCredentials", err)
+	}
+}
+
+// changeOnLookup changes the account's password right after the first AccountByEmail returns, as a password change from another device that lands while a sign-in is checking the old password.
+type changeOnLookup struct {
+	accounts.Store
+	once   sync.Once
+	change func(ctx context.Context, id string) error
+	err    error
+}
+
+func (c *changeOnLookup) AccountByEmail(ctx context.Context, email string) (accounts.Account, string, error) {
+	a, hash, err := c.Store.AccountByEmail(ctx, email)
+	if err == nil {
+		c.once.Do(func() { c.err = c.change(ctx, a.ID) })
+	}
+	return a, hash, err
+}
+
+func TestSignInRacingPasswordChangeOpensNoSession(t *testing.T) {
+	ctx := context.Background()
+	f := newFixture(t, nil)
+	ada, err := f.svc.Register(ctx, "ada@example.com", "correct horse battery")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, oldHash, _ := f.store.AccountByEmail(ctx, "ada@example.com")
+	newHash, err := accounts.HashPassword("new correct password", accounts.Argon2Params{Time: 1, MemoryKiB: 64, Threads: 1}, rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name string
+		cost accounts.Argon2Params
+	}{
+		{"same cost", accounts.Argon2Params{}},
+		// A sign-in at a raised cost rehashes the old password; the rehash must not undo the change.
+		{"rehash", accounts.Argon2Params{Time: 2, MemoryKiB: 128, Threads: 1}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, current, _ := f.store.AccountByEmail(ctx, "ada@example.com")
+			if err := f.store.SetPasswordHash(ctx, ada.AccountID, current, oldHash); err != nil {
+				t.Fatal(err)
+			}
+			racing := &changeOnLookup{Store: f.store, change: func(ctx context.Context, id string) error {
+				return f.store.ChangePasswordHash(ctx, id, newHash, "")
+			}}
+			g := newFixture(t, func(c *accounts.Config, o *accounts.Options) {
+				if tc.cost != (accounts.Argon2Params{}) {
+					c.Password.Argon2id = tc.cost
+				}
+				o.Store = racing
+			})
+			if c, err := g.svc.SignInEmail(ctx, "ada@example.com", "correct horse battery"); !errors.Is(err, accounts.ErrInvalidCredentials) {
+				t.Fatalf("sign-in with the old password across the change = %+v, %v; want ErrInvalidCredentials", c, err)
+			}
+			if racing.err != nil {
+				t.Fatal(racing.err)
+			}
+			if _, hash, _ := f.store.AccountByEmail(ctx, "ada@example.com"); hash != newHash {
+				t.Fatalf("password hash after the race = %q, want the changed one", hash)
+			}
+		})
 	}
 }
 

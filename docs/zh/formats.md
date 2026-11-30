@@ -185,6 +185,43 @@ agent:
       sha256: 9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08
 ```
 
+<!-- format: editor#agents -->
+### 本地智能体表
+
+| 文件 | 版本 | 读写函数 | 字段 |
+| --- | --- | --- | --- |
+| 位于项目之外的用户配置目录中、`editor.yaml` 旁的 `agents.yaml`（`editor.DefaultAgentDefinitionsPath`） | `version: 1` | `editor.ParseAgentDefinitions`、`editor.EncodeAgentDefinitions` | [编辑器](editor.md#通过-agent-client-protocol-运行的本地智能体1935) |
+
+`agents` 的每一行是一个本地智能体：`id`（小写字母、数字、`-` 和 `_`）、`label`、`bin`（可执行文件名或绝对路径）、`aliases`（与已连接 MCP 客户端名称匹配的其他名称）、`adapter`（`acp`、`claude` 或 `codex`）、`acp_args`（`acp` 必填：让智能体作为 ACP 服务器启动的参数）、`acp_fallbacks`（智能体在提示发出之前失败时依次尝试的参数组）、`login_args` 和 `model_flag`（启动时选择模型的参数）。各行按书写顺序保存，这也是编辑器依次尝试它们的顺序；`id` 与内置行相同的行会替换该内置行。
+
+```yaml
+version: 1
+agents:
+  - id: gemini
+    label: Gemini CLI
+    bin: /opt/gemini/bin/gemini
+    aliases:
+      - gemini-cli
+    adapter: acp
+    acp_args:
+      - --acp
+    acp_fallbacks:
+      - - --experimental-acp
+    model_flag: --model
+  - id: goose
+    label: Goose
+    bin: goose
+    adapter: acp
+    acp_args:
+      - acp
+    login_args:
+      - configure
+  - id: claude
+    label: Claude Code
+    bin: /usr/local/bin/claude
+    adapter: claude
+```
+
 <!-- format: editor#permissions -->
 ### 编辑器 MCP 权限规则
 
@@ -909,7 +946,7 @@ devices:
       icon: key_space
       glyph: Space
   xbox:
-    A:
+    south:
       label: '[A]'
       icon: gamepad_xbox_a
       glyph: A
@@ -2790,7 +2827,7 @@ hidden:
 
 | 文件 | 版本 | 读写函数 | 字段 |
 | --- | --- | --- | --- |
-| “帮助 → 导出诊断”保存的 zip 中的 `manifest.yaml`（`diaglog.ManifestName`） | `version: 1` | `diaglog.ParseManifest`、`diaglog.EncodeManifest`、`diaglog.Export` | [编辑器](editor.md#问题面板与智能体修复建议9131036) |
+| “帮助 → 导出诊断”保存的 zip 中的 `manifest.yaml`（`diaglog.ManifestName`） | `version: 1` | `diaglog.ParseManifest`、`diaglog.EncodeManifest`、`diaglog.Export` | [编辑器](editor.md#编辑器诊断) |
 
 `editorVersion`、`goVersion` 与 `nsgoVersion` 是构建编辑器时的版本，构建未记录时省略；`os` 与 `arch` 是它的 `GOOS` 与 `GOARCH`；`projectVersion` 是已打开项目 `game.yaml` 的 `version`，未打开项目时省略。`entries` 按 `name` 排序列出 zip 中的每个日志文件，`size` 是脱敏后的字节数。未知字段、第二个 YAML 文档以及 1 以外的版本都会被拒绝。
 
