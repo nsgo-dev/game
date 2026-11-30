@@ -909,6 +909,7 @@ if err := editor.RegisterDataTableType[Enemy](ed, "data/enemies/*.yaml"); err !=
 - **无未保存修改时自动重载**：当打开的场景、动画片段或 `game.yaml` 在磁盘上被外部修改且编辑器内没有未保存更改时，编辑器会自动以一个可撤销的 `History` 步骤重载（多文件 git 分支切换会合并为一步，如 `Switched branch · main → boss-room · 2 files`），更新已保存快照以保持未修改状态，并显示可关闭的重载提示（`DiskReloadNotice`），场景重载还提供对象级差异详情（**查看差异**）。
 - **有未保存修改时绝不静默覆盖**：当带有未保存编辑的打开文件在磁盘上被修改时，编辑器保留内存中的编辑，并显示外部更改冲突条（`DiskConflicts`、`PrimaryDiskConflict`），提供**从磁盘重新加载**（`ReloadFromDisk`，把作者原有修改记入 `History` 的 `"Unsaved edits before reload"` 以便撤销找回）、**保留我的版本**（`KeepLocalVersion`，把磁盘版本记入 `History` 的 `"Changed outside the editor"` 并确认当前磁盘快照使后续保存可以通过），以及针对场景的**对比**合并器（`SetDiskCompareOpen`、`SetSceneConflictChoice`、`ApplySceneConflictMerge`），可对双端重叠修改的对象逐个选择**我的**或**磁盘**，仅单端修改的对象自动采纳该端结果。
 - **保存冲突保护**：`Save`、`SaveFile`、`SaveProject` 与 `SaveClipFile` 在写入前都会将当前磁盘内容与打开或上次保存时记录的 SHA-256 快照比对；若文件已在外部变更，则拒绝覆盖并返回 `ErrDiskConflict`（`*DiskConflictError`）。在 `EditorView` 中触发冲突会弹出确认对话框（**取消**、**从磁盘重新加载**，或通过 `ConfirmOverwriteSave` / `ForceSave` 确认**覆盖**）。
+- 在 Windows 上，如果替换文件时出现共享冲突或访问被拒绝，编辑器会短暂重试保存。如果仍无法替换文件，磁盘会保留原内容，编辑器会报告保存错误。
 - **文件浏览器自动刷新**：在项目目录中新增、删除或重命名文件时，文件浏览器（`FilesView`）会自动刷新列表，并同步失效项目索引、触发问题检查，无需手动点击刷新。
 
 ## 图层面板（#862）
