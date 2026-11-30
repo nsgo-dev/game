@@ -255,7 +255,7 @@ screen, err := gameui.BuildScreen(doc, gameui.ScreenBuildOptions{
 
 构建屏幕时，将游戏正在使用的 `*input.Actions`、`*input.DeviceTracker` 和配置了字形集的 `*input.PromptTable` 分别传给 `ScreenBuildOptions.Actions`、`DeviceTracker` 和 `Prompts`。每次布局或绘制都会重新读取设备、绑定和输入上下文。省略 `DeviceTracker` 时使用键盘。`PromptSprites` 可将字形的 `Icon` 键解析为图像与源矩形。若图标无法解析，则显示提示文字或字形文本。[占位资源包](placeholder.md)随附 CC0 字形集和对应的图集。
 
-完整的屏幕文件示例见[文件格式](formats.md#游戏界面hud-与菜单屏幕)。
+完整的屏幕文件示例见[文件格式](formats.md#游戏界面hud-与菜单屏幕)。在 macOS 上运行平台跳跃模板时，把跳跃改绑到 K 键后，提示显示 K。激活 PlayStation 手柄输入后，提示换成交叉键图标。[原 HUD](../screenshots/input-prompts/before.png)、[键盘 K](../screenshots/input-prompts/keyboard-k.png)、[PlayStation 交叉键](../screenshots/input-prompts/playstation-cross.png)。
 
 ### 静态检查（`game check`）与安全重构（`tooling/refs`、`game mv`）
 
