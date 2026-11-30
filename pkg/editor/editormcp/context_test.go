@@ -31,7 +31,7 @@ func TestMCPExposesBriefAndProjectRulesContext(t *testing.T) {
 		Feel: &project.BriefFeel{
 			Summary: "Snappy jumps; 2-4 deaths on floor 3.",
 			Targets: []project.BriefPlaytestTarget{
-				{Metric: "deaths", Scene: "floor_03", Min: project.Float64(2), Max: project.Float64(4)},
+				{Metric: "deaths", Scene: "floor_03", Basis: "locked", Min: project.Float64(2), Max: project.Float64(4)},
 			},
 		},
 	}
@@ -64,7 +64,7 @@ func TestMCPExposesBriefAndProjectRulesContext(t *testing.T) {
 	if !payload.Brief.Exists || !payload.Rules.Exists || payload.Rules.RuleCount != 2 {
 		t.Fatalf("payload = %+v", payload)
 	}
-	if len(payload.Brief.PlaytestTargets) != 1 || payload.Brief.PlaytestTargets[0].Metric != "deaths" {
+	if len(payload.Brief.PlaytestTargets) != 1 || payload.Brief.PlaytestTargets[0].Metric != "deaths" || payload.Brief.PlaytestTargets[0].Basis != "locked" {
 		t.Fatalf("playtest targets = %+v", payload.Brief.PlaytestTargets)
 	}
 	if len(payload.Brief.Gaps) != 1 || payload.Brief.Gaps[0] != project.BriefSectionToneAndAudio {

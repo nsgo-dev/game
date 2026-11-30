@@ -84,6 +84,7 @@ func TestPerfReadoutMatchesDebugOverlay(t *testing.T) {
 
 	var escapeSink [][]byte
 	app.Post(func() {
+		gamedebug.MarkPlayable()
 		for i, f := range frames {
 			prof.BeginFrame()
 			tPhys := prof.Begin("physics")
@@ -118,6 +119,14 @@ func TestPerfReadoutMatchesDebugOverlay(t *testing.T) {
 
 	// Read default readout (without history or zones).
 	res := callTool[mcp.PerfReadoutResult](t, app, cx, mcp.ToolPerfReadout, nil)
+
+	playableMs := ms(gamedebug.StartupTimings().Playable.Elapsed)
+	if res.Startup == nil || res.Startup.PlayableMs == nil || *res.Startup.PlayableMs != playableMs {
+		t.Fatalf("startup = %+v, want playable milestone %v ms", res.Startup, playableMs)
+	}
+	if got := app.Find("debug-startup").Text; !strings.Contains(got, fmt.Sprintf("playable %.2f ms", playableMs)) {
+		t.Fatalf("startup HUD = %q, want playable milestone %v ms", got, playableMs)
+	}
 
 	stats := overlay.Stats()
 	avg := stats.Average()

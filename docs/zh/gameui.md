@@ -165,6 +165,8 @@ menu.Draw(d, bounds)
 - 使用 `FormatBindingToken`、`ParseBindingToken`、`FormatBindingLabel`、`GamepadButtonToken` 与 `ApplyBindingsToActions` 在 `save.Settings.Bindings` 和 `input.Actions` 之间双向转换。
 - 为不能共用同一绑定的动作设置 `SettingsAction.Group`。`SettingsMenuConfig.OnConflict` 可选择 `ConflictSwap`（默认，将被替换的绑定移给冲突动作）、`ConflictClear`（从其他动作移除该绑定）或 `ConflictRefuse`（保持捕获状态并报告冲突）。状态行文字是 `SettingsText.ConflictStatus`，一个 `fmt` 格式字符串，其中的 `%s` 是另一个动作的标签。不同分组的动作可以共用绑定。
 - 传入 `SettingsMenuConfig.DeviceTracker`，即可在当前输入设备变化时更新手柄标签。Xbox、PlayStation、Nintendo 和通用手柄会显示各自熟悉的面按钮名称；传入 `SettingsMenuConfig.Scope` 后，`keycode:` 绑定的标签会按当前键盘布局解析。
+
+这组 macOS 截图模拟了 DualSense 手柄处于活动状态时，把已用于向左移动的 A 键绑定给跳跃。更新后的控制选项卡把向左移动换绑到空格键，显示冲突提示，并把跳跃的手柄按键标为 PlayStation Cross。[修复前](../screenshots/controls-conflict/before.png)、[修复后](../screenshots/controls-conflict/after.png)。
 - 在玩家切换语言后调用 `SetText` 传入翻译后的 `SettingsText`；未自定义 `Theme` 时（或调用 `HighContrastTheme()`），有效高对比度开启时会自动切换到高对比度配色。
 - 打开菜单时调用 `SyncGamepad`，避免用于打开设置界面的按键按住状态在菜单内立即触发。
 - 在 `SettingsMenuConfig` 中传入 `Env: cx.Env()`，可在无法进入全屏的平台（`screen.CanFullScreen`，如 iOS、Android 和手机浏览器）上隐藏“窗口模式”行，并在 Web 以及按 Escape 或系统控件切换全屏后使窗口模式与 `Env.FullScreen()` 保持一致。

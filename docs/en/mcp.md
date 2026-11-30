@@ -319,6 +319,8 @@ import "github.com/nsgo-dev/game/pkg/editor/editormcp"
 
 `go tool game editor .` serves the open project on a local endpoint of its own: a Unix domain socket that only the user can open, named after a hash of the project's path, in `nsgo-game/editor` under the user's cache directory (`$NSGO_GAME_EDITOR_ENDPOINTS` when set). It is never a network port. When the editor opens another project, the endpoint follows it; a second editor on the same project leaves the first serving and says so on stderr.
 
+Closing the editor disconnects its local clients, including those still connecting. For in-process transports, `editormcp.Server.Connect` and `ConnectTask` return `net.ErrClosed` if the server shuts down before the session is ready.
+
 Run `go tool game mcp install` once in the project folder to write the project-level MCP configurations that both Claude Code (`.mcp.json`) and Codex (`.codex/config.toml`) read automatically:
 
 ```sh

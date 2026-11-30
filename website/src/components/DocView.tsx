@@ -102,7 +102,7 @@ export function DocView({ doc }: { doc: DocPage }) {
         )}
         <h1 tabIndex={-1}>{doc.title}</h1>
         {doc.packages.length > 0 && <PackageStatuses lang={lang} packages={doc.packages} />}
-        <div className="prose" ref={prose} dangerouslySetInnerHTML={{ __html: doc.html }} />
+        <div className="prose" ref={prose} data-pagefind-weight="2" dangerouslySetInnerHTML={{ __html: doc.html }} />
 
         <a className="docs__edit" lang={htmlLang(lang)} href={`${GITHUB_URL}/edit/main/${doc.source}`} target="_blank" rel="noopener noreferrer">
           {copy.docs.edit}

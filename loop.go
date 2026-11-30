@@ -6,6 +6,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/nsgo-dev/game/internal/startuptime"
 	"github.com/nsgo-dev/game/internal/webmcpbridge"
 	"github.com/nsgo-dev/nsgo/core"
 	"github.com/nsgo-dev/nsgo/mobile"
@@ -521,9 +522,7 @@ func (r *loopRun) frame(at time.Time) {
 			for range n {
 				steps++
 				r.loop.recordStep(rate)
-				if r.loop.Update != nil {
-					r.loop.Update(step)
-				}
+				r.update(step)
 				// Update may have stopped the loop.
 				if r.cancel == nil {
 					return
@@ -542,9 +541,7 @@ func (r *loopRun) frame(at time.Time) {
 			r.acc = 0
 			steps++
 			r.loop.recordStep(rate)
-			if r.loop.Update != nil {
-				r.loop.Update(step)
-			}
+			r.update(step)
 			// Update may have stopped the loop.
 			if r.cancel == nil {
 				return
@@ -572,9 +569,7 @@ func (r *loopRun) frame(at time.Time) {
 			r.acc -= step
 			steps++
 			r.loop.recordStep(rate)
-			if r.loop.Update != nil {
-				r.loop.Update(step)
-			}
+			r.update(step)
 			// Update may have stopped, paused or idled the loop.
 			if r.cancel == nil {
 				return
@@ -613,12 +608,20 @@ func (r *loopRun) frame(at time.Time) {
 	r.loop.dirty = false
 	if r.loop.Draw != nil {
 		r.loop.Draw(float64(r.acc) / float64(step))
+		startuptime.MarkFirstDraw()
 	}
 	if r.cancel == nil {
 		return
 	}
 	r.syncFrameRate()
 	r.syncAwake(false)
+}
+
+func (r *loopRun) update(step time.Duration) {
+	if r.loop.Update != nil {
+		r.loop.Update(step)
+		startuptime.MarkFirstUpdate()
+	}
 }
 
 // canDraw advances the draw-rate pace by dt and reports whether Draw runs on this frame.

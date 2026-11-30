@@ -14,7 +14,7 @@ import (
 
 // Performance readout tool names registered by Bridge with github.com/nsgo-dev/nsgo/automation.
 const (
-	// ToolPerfReadout reads live frame timing, draw statistics, allocation/GC telemetry, and optional frame history or profiler zones.
+	// ToolPerfReadout reads startup and live frame timing, draw statistics, allocation/GC telemetry, and optional frame history or profiler zones.
 	ToolPerfReadout = "game_perf_readout"
 	// ToolPerfZones lists named profiler timing zones sorted by recent cost.
 	ToolPerfZones = "game_perf_zones"
@@ -123,6 +123,14 @@ type PerfReadoutResult struct {
 	History     []PerfFrameSample  `json:"history,omitempty"`
 	Zones       []PerfZoneInfo     `json:"zones,omitempty"`
 	Sources     PerfSources        `json:"sources"`
+	Startup     *PerfStartup       `json:"startup,omitempty"`
+}
+
+// PerfStartup lists startup milestones in milliseconds from Go package initialization. An unset milestone is omitted.
+type PerfStartup struct {
+	FirstUpdateMs *float64 `json:"first_update_ms,omitempty"`
+	FirstDrawMs   *float64 `json:"first_draw_ms,omitempty"`
+	PlayableMs    *float64 `json:"playable_ms,omitempty"`
 }
 
 // PerfZonesResult is the JSON result of game_perf_zones.
@@ -282,7 +290,7 @@ func (b *Bridge) handlePerfReadout(_ context.Context, raw json.RawMessage) (any,
 		return nil, errors.New("mcp: no performance telemetry configured")
 	}
 
-	var res PerfReadoutResult
+	res := PerfReadoutResult{Startup: perfStartup()}
 
 	if ov := b.cfg.Overlay; ov != nil {
 		res.Sources.Overlay = true
@@ -392,6 +400,21 @@ func (b *Bridge) handlePerfReadout(_ context.Context, raw json.RawMessage) (any,
 	}
 
 	return res, nil
+}
+
+func perfStartup() *PerfStartup {
+	timing := gamedebug.StartupTimings()
+	if !timing.FirstUpdate.Recorded && !timing.FirstDraw.Recorded && !timing.Playable.Recorded {
+		return nil
+	}
+	ms := func(mark gamedebug.StartupMark) *float64 {
+		if !mark.Recorded {
+			return nil
+		}
+		value := durationMs(mark.Elapsed)
+		return &value
+	}
+	return &PerfStartup{FirstUpdateMs: ms(timing.FirstUpdate), FirstDrawMs: ms(timing.FirstDraw), PlayableMs: ms(timing.Playable)}
 }
 
 type perfZonesArgs struct {

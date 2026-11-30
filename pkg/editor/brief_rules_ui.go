@@ -41,8 +41,11 @@ func briefSettingsPageView(cx *core.Scope, ed *Editor, rev *core.Signal[uint64])
 	}
 
 	pitchDraft := core.NewSignal(cx, "")
+	briefBasisDraft := core.NewSignal(cx, "")
 	artDraft := core.NewSignal(cx, "")
+	artBasisDraft := core.NewSignal(cx, "")
 	feelDraft := core.NewSignal(cx, "")
+	feelBasisDraft := core.NewSignal(cx, "")
 	toneDraft := core.NewSignal(cx, "")
 	tagsDraft := core.NewSignal(cx, "")
 	genreInput := core.NewSignal(cx, "")
@@ -53,12 +56,38 @@ func briefSettingsPageView(cx *core.Scope, ed *Editor, rev *core.Signal[uint64])
 	targetMax := core.NewSignal(cx, "")
 	targetUnit := core.NewSignal(cx, "")
 	targetSummary := core.NewSignal(cx, "")
+	targetBasis := core.NewSignal(cx, "target")
 	formErr := core.NewSignal(cx, "")
+	basisSelect := func(id, labelKey string, value func() string, change func(string)) core.Node {
+		return ui.Select[string]{
+			TestID: id,
+			LabelFunc: func() string {
+				_ = langMemo.Get()
+				return ed.T(labelKey)
+			},
+			OptionsFunc: func() []ui.Option[string] {
+				_ = langMemo.Get()
+				return []ui.Option[string]{
+					{Value: "", Label: ed.T("settings.briefBasisUnspecified")},
+					{Value: "locked", Label: ed.T("settings.briefBasisLocked")},
+					{Value: "target", Label: ed.T("settings.briefBasisTarget")},
+					{Value: "assumption", Label: ed.T("settings.briefBasisAssumption")},
+				}
+			},
+			Value:    value,
+			OnChange: change,
+			Disabled: actionsBlocked,
+			Style:    core.Style{Width: core.Pt(124), Height: core.Pt(28), FontSize: 11.5},
+		}
+	}
 
 	// Synchronize local field drafts ONLY when brief.yaml content itself changes
 	// (open project, demo reset, save, undo, redo, reload, or kept review).
 	syncDrafts := func() {
 		b := ed.Brief()
+		briefBasisDraft.Set("")
+		artBasisDraft.Set("")
+		feelBasisDraft.Set("")
 		if b == nil {
 			pitchDraft.Set("")
 			artDraft.Set("")
@@ -68,9 +97,14 @@ func briefSettingsPageView(cx *core.Scope, ed *Editor, rev *core.Signal[uint64])
 			return
 		}
 		pitchDraft.Set(b.Pitch)
+		briefBasisDraft.Set(b.Basis)
 		artDraft.Set(b.ArtDirection)
+		if b.Art != nil {
+			artBasisDraft.Set(b.Art.Basis)
+		}
 		if b.Feel != nil {
 			feelDraft.Set(b.Feel.Summary)
+			feelBasisDraft.Set(b.Feel.Basis)
 		} else {
 			feelDraft.Set("")
 		}
@@ -103,15 +137,23 @@ func briefSettingsPageView(cx *core.Scope, ed *Editor, rev *core.Signal[uint64])
 		}
 		err := ed.EditBrief(label, func(b *project.Brief) {
 			b.Pitch = strings.TrimSpace(pitchDraft.Get())
+			b.Basis = briefBasisDraft.Get()
 			b.ArtDirection = strings.TrimSpace(artDraft.Get())
+			if b.Art == nil && artBasisDraft.Get() != "" {
+				b.Art = &project.BriefArt{}
+			}
+			if b.Art != nil {
+				b.Art.Basis = artBasisDraft.Get()
+			}
 			b.ToneAndAudio = strings.TrimSpace(toneDraft.Get())
 			b.Tags = cleanBriefLabelList(tags)
-			feelSum := strings.TrimSpace(feelDraft.Get())
-			if feelSum != "" || (b.Feel != nil && len(b.Feel.Targets) > 0) {
+			feelSum, feelBasis := strings.TrimSpace(feelDraft.Get()), feelBasisDraft.Get()
+			if feelSum != "" || feelBasis != "" || (b.Feel != nil && len(b.Feel.Targets) > 0) {
 				if b.Feel == nil {
 					b.Feel = &project.BriefFeel{}
 				}
 				b.Feel.Summary = feelSum
+				b.Feel.Basis = feelBasis
 			} else {
 				b.Feel = nil
 			}
@@ -133,7 +175,7 @@ func briefSettingsPageView(cx *core.Scope, ed *Editor, rev *core.Signal[uint64])
 			Scene:   strings.TrimSpace(targetScene.Get()),
 			Unit:    strings.TrimSpace(targetUnit.Get()),
 			Summary: strings.TrimSpace(targetSummary.Get()),
-			Basis:   "target",
+			Basis:   targetBasis.Get(),
 		}
 		if s := strings.TrimSpace(targetMin.Get()); s != "" {
 			v, err := strconv.ParseFloat(s, 64)
@@ -161,6 +203,24 @@ func briefSettingsPageView(cx *core.Scope, ed *Editor, rev *core.Signal[uint64])
 		targetMax.Set("")
 		targetUnit.Set("")
 		targetSummary.Set("")
+		targetBasis.Set("target")
+	}
+	setTargetBasis := func(t project.BriefPlaytestTarget, basis string) {
+		formErr.Set("")
+		if err := ed.EditBrief("Change playtest target basis", func(b *project.Brief) {
+			if b.Feel == nil {
+				return
+			}
+			for i := range b.Feel.Targets {
+				target := &b.Feel.Targets[i]
+				if target.Scene == t.Scene && target.Metric == t.Metric {
+					target.Basis = basis
+					return
+				}
+			}
+		}); err != nil {
+			formErr.Set(err.Error())
+		}
 	}
 
 	isSectionMissing := func(sec project.BriefSection) bool {
@@ -173,10 +233,10 @@ func briefSettingsPageView(cx *core.Scope, ed *Editor, rev *core.Signal[uint64])
 		return false
 	}
 
-	sectionLabel := func(labelKey string, sec project.BriefSection) core.Node {
+	sectionLabel := func(labelKey string, sec project.BriefSection, controls ...core.Node) core.Node {
 		return core.View{
 			Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 8},
-			Children: []core.Node{
+			Children: append([]core.Node{
 				core.Text{
 					ContentFunc: func() string {
 						_ = langMemo.Get()
@@ -216,7 +276,7 @@ func briefSettingsPageView(cx *core.Scope, ed *Editor, rev *core.Signal[uint64])
 						}
 					},
 				},
-			},
+			}, controls...),
 		}
 	}
 
@@ -448,7 +508,8 @@ func briefSettingsPageView(cx *core.Scope, ed *Editor, rev *core.Signal[uint64])
 					core.View{
 						Style: core.Style{Gap: 6},
 						Children: []core.Node{
-							sectionLabel("settings.briefPitch", project.BriefSectionPitch),
+							sectionLabel("settings.briefPitch", project.BriefSectionPitch,
+								basisSelect("brief-basis", "settings.briefBasisLabel", briefBasisDraft.Get, briefBasisDraft.Set)),
 							ui.Input{
 								TestID:    "brief-pitch-input",
 								Multiline: true,
@@ -584,7 +645,8 @@ func briefSettingsPageView(cx *core.Scope, ed *Editor, rev *core.Signal[uint64])
 							core.View{
 								Style: core.Style{FlexGrow: 1, FlexShrink: 1, MinWidth: core.Pt(0), Gap: 6},
 								Children: []core.Node{
-									sectionLabel("settings.briefArtDirection", project.BriefSectionArtDirection),
+									sectionLabel("settings.briefArtDirection", project.BriefSectionArtDirection,
+										basisSelect("brief-art-basis", "settings.briefArtBasisLabel", artBasisDraft.Get, artBasisDraft.Set)),
 									ui.Input{
 										TestID:    "brief-art-input",
 										Multiline: true,
@@ -618,7 +680,8 @@ func briefSettingsPageView(cx *core.Scope, ed *Editor, rev *core.Signal[uint64])
 							core.View{
 								Style: core.Style{FlexGrow: 1, FlexShrink: 1, MinWidth: core.Pt(0), Gap: 6},
 								Children: []core.Node{
-									sectionLabel("settings.briefFeel", project.BriefSectionFeel),
+									sectionLabel("settings.briefFeel", project.BriefSectionFeel,
+										basisSelect("brief-feel-basis", "settings.briefFeelBasisLabel", feelBasisDraft.Get, feelBasisDraft.Set)),
 									ui.Input{
 										TestID:    "brief-feel-input",
 										Multiline: true,
@@ -728,6 +791,8 @@ func briefSettingsPageView(cx *core.Scope, ed *Editor, rev *core.Signal[uint64])
 													Content: desc,
 													Style:   core.Style{FontSize: 11.5, Color: p.TextSecondary, FlexGrow: 1, FlexShrink: 1},
 												},
+												basisSelect(fmt.Sprintf("brief-target-basis-%d", i), "settings.briefTargetBasisLabel",
+													func() string { return t.Basis }, func(basis string) { setTargetBasis(t, basis) }),
 												ui.Button{
 													TestID:   fmt.Sprintf("brief-target-remove-%d", i),
 													Text:     "×",
@@ -820,6 +885,7 @@ func briefSettingsPageView(cx *core.Scope, ed *Editor, rev *core.Signal[uint64])
 											return core.Style{Width: core.Pt(56), Height: core.Pt(28), Background: p.Raised, BorderWidth: 1, BorderColor: p.LineRaised, CornerRadius: 6, Color: p.TextSecondary, FontSize: 11.5, FocusVisible: p.FocusRing(2)}
 										},
 									},
+									basisSelect("brief-new-target-basis", "settings.briefTargetBasisLabel", targetBasis.Get, targetBasis.Set),
 									ui.Button{
 										TestID: "brief-target-add-btn",
 										TextFunc: func() string {
@@ -957,9 +1023,6 @@ func formatBriefTargetBadge(t project.BriefPlaytestTarget) string {
 		name = t.Scene + " · " + name
 	}
 	parts = append(parts, name)
-	if t.Basis != "" {
-		parts = append(parts, "["+t.Basis+"]")
-	}
 	switch {
 	case t.Equal != nil:
 		parts = append(parts, fmt.Sprintf("= %g%s", *t.Equal, unitSuffix(t.Unit)))

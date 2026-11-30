@@ -3922,11 +3922,18 @@ strings:
   settings.briefAgentTargetsAsk: 根据简报生成 playtest.yaml 目标
   settings.briefAgentTuneAsk: 按简报调整关卡难度
   settings.briefAgentTuneSceneAsk: 按简报调整 {scene}
+  settings.briefArtBasisLabel: 美术方向依据
   settings.briefArtDirection: 美术方向
   settings.briefArtPlaceholder: 像素规格、配色、描边与光照规则…
+  settings.briefBasisAssumption: 假设
+  settings.briefBasisLabel: 简报依据
+  settings.briefBasisLocked: 已锁定
+  settings.briefBasisTarget: 目标
+  settings.briefBasisUnspecified: 未指定
   settings.briefEmptyBadge: 未填写
   settings.briefEmptyState: 此项目还没有 brief.yaml。填写下方任意栏目并保存即可创建。
   settings.briefFeel: 手感与难度
+  settings.briefFeelBasisLabel: 手感与难度依据
   settings.briefFeelPlaceholder: 跳跃手感、节奏、通关时长与死亡次数目标…
   settings.briefGapTag: 待补充
   settings.briefGenre: 类型
@@ -3944,6 +3951,7 @@ strings:
   settings.briefSave: 保存简报
   settings.briefTags: 标签
   settings.briefTagsPlaceholder: 逗号分隔的标签（例如 dungeon, pixel-art）
+  settings.briefTargetBasisLabel: 测试目标依据
   settings.briefTargetMaxLabel: 最大值
   settings.briefTargetMaxNumErr: 目标最大值必须是数字。
   settings.briefTargetMaxPlaceholder: 最大值

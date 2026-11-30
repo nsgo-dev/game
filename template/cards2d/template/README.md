@@ -23,6 +23,7 @@ Deal *n* shuffles the same way for every player, so a deal can be shared and rep
 - `board.yaml` is the table's layout as a `cards.BoardDoc`: a ladder per suit, the draw pile, the discard pile and the hand, with the hand's capacity and the slots that pointers may take cards from.
 - `table.go` holds the rules on a `cards.Board`: dealing, drawing, climbing, throwing away, redealing, and the win and the loss. The board is the only record of where each card is.
 - `save.go` keeps the game in progress and the record of wins and losses with `save.Store`, after every move, so a game survives closing the app.
+- `notice.go` and `strings/` explain newer saves and failed writes. **Retry save** retries the affected slots. **Save details** displays and copies the game's version, build, and slot diagnostics.
 - `game.go` is `Root`: a fixed-step `game.Loop` that reads the input map and steps the cards' moves. `render.go` draws the cards by code on a `core.Canvas` through the `screen.Viewport` of `game.yaml`, and `hud.go` lays the native counts and buttons over it.
 - `playtest.yaml` and `playtest_test.go` hold the `card-ai` playtest configuration and `TestPlaytest` tournament adapter driven by `go tool game playtest`.
 - `*_test.go` play the game through `nsgotest` with the keyboard, a gamepad and touch to a win and a loss, check the rules, the saves and the data files, and fuzz the rules file.

@@ -250,15 +250,21 @@ func checkCompletions(t *testing.T, shell, out string, cases []completionCase) {
 // zshCapture drives an interactive zsh in a pseudo-terminal for each line it is given, presses Tab and prints the matches the completion system adds, under a "## line" header, finding each match by the byte \x01 it is printed after, which the echo of what was typed does not hold. It loads the script either from $fpath (mode fpath, followed by directories to put after it on $fpath), the way a saved _game file is found, or with source after compinit, as `source <(game completion zsh)` does. What it types into the terminal is indented with spaces, since a tab there would complete.
 const zshCapture = `
 zmodload zsh/zpty || exit 3
-script=$1 mode=$2
-shift 2
+script=$1 mode=$2 dump=$3
+shift 3
 for line in "$@"; do
 	zpty z zsh -f -i
 	zpty -w z 'PROMPT= RPROMPT= ; unsetopt zle_bracketed_paste 2>/dev/null; bindkey "^I" complete-word'
-	if [[ $mode == fpath* ]]; then
-		zpty -w z "fpath=(${script:h} \$fpath ${mode#fpath}); autoload -Uz compinit; compinit -D -u"
+	# Scan fpath once per setup. Each query still gets a clean interactive shell.
+	if [[ -f $dump ]]; then
+		init="compinit -C -d ${(q)dump}"
 	else
-		zpty -w z "autoload -Uz compinit; compinit -D -u; source $script"
+		init="compinit -u -d ${(q)dump}"
+	fi
+	if [[ $mode == fpath* ]]; then
+		zpty -w z "fpath=(${script:h} \$fpath ${mode#fpath}); autoload -Uz compinit; $init"
+	else
+		zpty -w z "autoload -Uz compinit; $init; source $script"
 	fi
 	zpty -w z 'zstyle ":completion:*" list-grouped false; zstyle ":completion:*" insert-tab false'
 	zpty -w z '__capture_null() { print -rn -- $'"'"'\0'"'"' }; compprefuncs=(__capture_null); comppostfuncs=(__capture_null exit)'
@@ -308,7 +314,8 @@ func TestZshCompletion(t *testing.T) {
 	for _, mode := range []string{"source", "fpath"} {
 		t.Run(mode, func(t *testing.T) {
 			t.Parallel()
-			out := runShell(t, dir, "zsh", append([]string{"-f", "-c", zshCapture, "zsh", script, mode}, completionLines(cases)...)...)
+			dump := filepath.Join(t.TempDir(), "zcompdump")
+			out := runShell(t, dir, "zsh", append([]string{"-f", "-c", zshCapture, "zsh", script, mode, dump}, completionLines(cases)...)...)
 			checkCompletions(t, "zsh "+mode, out, cases)
 		})
 	}
@@ -338,7 +345,8 @@ func TestZshCompletionKeepsOwnNsgo(t *testing.T) {
 		}
 	}
 	cases := []completionCase{{"nsgo ", []string{"own"}}, {"nsgo game pa", []string{"pack"}}}
-	out := runShell(t, dir, "zsh", append([]string{"-f", "-c", zshCapture, "zsh", script, "fpath " + ownDir}, completionLines(cases)...)...)
+	dump := filepath.Join(t.TempDir(), "zcompdump")
+	out := runShell(t, dir, "zsh", append([]string{"-f", "-c", zshCapture, "zsh", script, "fpath " + ownDir, dump}, completionLines(cases)...)...)
 	checkCompletions(t, "zsh fpath after", out, cases)
 }
 

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -116,7 +117,6 @@ func TestParallelScriptedAgentsHoldOnSlime02AndProduceSeparateReviews(t *testing
 	agent1Held := make(chan struct{})
 	releaseAgent1 := make(chan struct{})
 	agent2Blocked := make(chan struct{}, 1)
-	finishOrder := make(chan string, 2)
 
 	s.SetHoldBlockedHook(func(taskID, objectID, holderTaskID string) {
 		if taskID == "task-2" && objectID == "slime_02" && holderTaskID == "task-1" {
@@ -154,7 +154,6 @@ func TestParallelScriptedAgentsHoldOnSlime02AndProduceSeparateReviews(t *testing
 			errCh1 <- err
 			return
 		}
-		finishOrder <- "task-1"
 		errCh1 <- nil
 	}()
 
@@ -187,11 +186,22 @@ func TestParallelScriptedAgentsHoldOnSlime02AndProduceSeparateReviews(t *testing
 			errCh2 <- context.Canceled
 			return
 		}
+		// Check the editor state before completing Agent 2. The RPC caller
+		// goroutines can resume in either order after Agent 1 releases the hold.
+		if err := s.Editor(context.Background(), func(ed *editor.Editor) error {
+			first, ok := ed.Task("task-1")
+			if !ok || first.State != editor.TaskReadyToReview || first.Review == nil {
+				return fmt.Errorf("agent 2 edited slime_02 before agent 1 attached its review: %+v", first)
+			}
+			return nil
+		}); err != nil {
+			errCh2 <- err
+			return
+		}
 		if _, err := s.CompleteTaskTurn(context.Background(), "task-2", "Increased all slime speeds by 20%"); err != nil {
 			errCh2 <- err
 			return
 		}
-		finishOrder <- "task-2"
 		errCh2 <- nil
 	}()
 
@@ -242,12 +252,6 @@ func TestParallelScriptedAgentsHoldOnSlime02AndProduceSeparateReviews(t *testing
 	}
 	if err := <-errCh2; err != nil {
 		t.Fatalf("Agent 2 error: %v", err)
-	}
-
-	first := <-finishOrder
-	second := <-finishOrder
-	if first != "task-1" || second != "task-2" {
-		t.Fatalf("finish order = [%s, %s], want [task-1, task-2]", first, second)
 	}
 
 	// Verify both edits applied to slime_02 AND both turns are separate Ready to review entries.

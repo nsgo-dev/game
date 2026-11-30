@@ -4,7 +4,7 @@
   "type": "module",
   "scripts": {
     "dev": "vite dev",
-    "build": "vite build && tsc --noEmit && bun scripts/check-api.ts && bun scripts/check-pagefind-body.ts && pagefind --site dist/client",
+    "build": "vite build && tsc --noEmit && bun scripts/check-api.ts && bun scripts/check-pagefind-body.ts && pagefind --site dist/client && bun scripts/check-pagefind-results.ts",
     "preview": "vite preview",
     "test": "bun test",
     "typecheck": "tsc --noEmit",

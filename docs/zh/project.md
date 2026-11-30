@@ -299,6 +299,10 @@ go tool game project targets [dir]
 
 `Editor.OpenProject(path)` 打开一个 `game.yaml` 或包含它的目录，并打开其中指定的主场景，同时清空撤销历史。`EditProject(label, edit)` 修改项目的副本，校验通过后才采用，并作为一个可撤销的步骤。`SaveProject()` 以规范形式写入项目，并同步旁边的 `nsgo.yaml`。工具栏的“Save”按钮在项目被编辑过时会先于场景保存项目，即使场景没有可保存到的文件；未编辑的 `game.yaml` 保持原样，注释也会保留。`SetPluginEnabled(name, on)` 以同样的可撤销步骤把插件加入 `editor.plugins` 或从中移除。设置了 `Editor.ProjectAssets` 时，打开项目会把编辑器的解析器换成项目目录上的 `project.Resolver`，使项目的场景用它自己的图集绘制；`OpenProjectScene(path, scene)` 打开项目时用它的另一个场景代替主场景。在命令行中运行 `go tool game editor <dir>` 就是这样打开项目的，项目有自己的编辑器命令时则通过该命令打开（`game generate editor`，见[命令行](cli.md#generate)）。`MoveFile(from, to)` 移动项目中的文件并改写指向它的引用（见下文“稳定引用”）。
 
+## 游戏简报
+
+将 `brief.yaml` 放在 `game.yaml` 旁即可共享游戏的设计意图。简报记录简介、美术方向和手感目标，可为简报本身、美术和手感章节以及单个目标设置依据。在游戏简报页面编辑这些值。试玩报告会保留已保存的依据，并将未测量的目标标为 `pending`。[游戏简报设置](editor.md#游戏简报与项目规则1026) · [试玩报告](playtest.md#无头运行与回放)
+
 ## 稳定引用
 
 `refs.MergeIndex` 按路径对 `game.index.yaml` 做确定性的三方合并。独立新增和单边修改会合并；两条分支同时修改同一路径时返回 `IndexMergeConflict`，并暂时保留 ours 值，之后可运行 `game index` 重建索引。如果合并结果把同一个 UID 给了两个路径（例如两条分支把同一个文件移到不同位置），会保留 ours 中该 UID 的路径，并把另一个路径作为冲突报告，而不是直接失败。

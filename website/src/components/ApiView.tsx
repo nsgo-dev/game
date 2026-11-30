@@ -110,7 +110,7 @@ function ApiLayout({ children, toc, page }: { children: ReactNode; toc?: { id: s
         <script dangerouslySetInnerHTML={{ __html: FOLD_SCRIPT }} />
       </aside>
 
-      <article className="docs__main api" data-pagefind-body data-pagefind-meta="kind:api" data-pagefind-filter="kind:api">{children}</article>
+      <article className="docs__main api" data-pagefind-body data-pagefind-weight="0.5" data-pagefind-meta="kind:api" data-pagefind-filter={`kind:${copy.api.title}`}>{children}</article>
 
       {toc && toc.length > 0 && (
         <nav className="docs__toc" aria-label={copy.docs.onThisPage}>
@@ -204,7 +204,7 @@ export function ApiPackageView({ pkg }: { pkg: ApiPackage }) {
         </section>
       )}
 
-      <section className="api__section">
+      <section className="api__section" data-pagefind-ignore>
         <h2 id={SECTION.index}>{copy.index}</h2>
         <ul className="api__index" lang={htmlLang('en')}>
           {pkg.consts.length > 0 && (
@@ -305,9 +305,10 @@ function SourceLink({ lang, file, line }: { lang: Lang; file: string; line: numb
 
 function Heading({ level, anchor, children, lang, item }: { level: 3 | 4; anchor: string; children: ReactNode; lang: Lang; item: { file: string; line: number; platforms?: string[] } }) {
   const H = level === 3 ? 'h3' : 'h4'
+  const qualified = anchor.includes('.')
   return (
-    <div className="api__heading">
-      <H id={anchor} lang={htmlLang('en')}>
+    <div className="api__heading" data-pagefind-weight={qualified ? '0.1' : undefined}>
+      <H id={anchor} lang={htmlLang('en')} data-pagefind-weight="8" data-pagefind-index-attrs={qualified ? 'id' : undefined}>
         <a href={`#${anchor}`}>{children}</a>
       </H>
       <Platforms lang={lang} platforms={item.platforms} />
@@ -377,13 +378,27 @@ function declLines(decl: string, anchors: ApiIdent[]): { lines: { text: string; 
   return { lines, rest }
 }
 
+function DeclarationAnchor({ id, children }: { id: string; children?: string }) {
+  const className = children ? 'api__line' : undefined
+  if (!id.includes('.')) return <span id={id} className={className}>{children}</span>
+
+  // Pagefind uses the inherited weight for indexed attributes and the element's own weight for its text.
+  return (
+    <span data-pagefind-weight="6">
+      <span id={id} className={className} data-pagefind-title={id} data-pagefind-index-attrs="id" data-pagefind-weight="1">
+        {children}
+      </span>
+    </span>
+  )
+}
+
 // Decl shows a declaration's source with an element for each anchor in it: the line that declares the name, or an empty one before the source.
 function Decl({ decl, anchors }: { decl: string; anchors: ApiIdent[] }) {
   const { lines, rest } = declLines(decl, anchors)
   return (
     <pre className="api__decl" lang={htmlLang('en')}>
       {rest.map((id) => (
-        <span key={id} id={id} />
+        <DeclarationAnchor key={id} id={id} />
       ))}
       <code>
         {lines.map((line, i) => {
@@ -392,12 +407,10 @@ function Decl({ decl, anchors }: { decl: string; anchors: ApiIdent[] }) {
           return (
             <Fragment key={i}>
               {others.map((id) => (
-                <span key={id} id={id} />
+                <DeclarationAnchor key={id} id={id} />
               ))}
               {first ? (
-                <span id={first} className="api__line">
-                  {text}
-                </span>
+                <DeclarationAnchor id={first}>{text}</DeclarationAnchor>
               ) : (
                 text
               )}

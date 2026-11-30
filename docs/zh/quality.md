@@ -12,10 +12,11 @@ import "github.com/nsgo-dev/game/pkg/quality"
 
 | 字段 | Low | Medium | High | 含义 |
 | --- | --- | --- | --- | --- |
-| `ResolutionScale` | 0.5 | 0.75 | 1 | 缩放游戏自行渲染或光栅化的缓冲区，如 `render3d.OcclusionBuffer` 和程序生成的图像；通过 `Scale` 与 `ScaleSize` 读取 |
+| `ResolutionScale` | 0.5 | 0.75 | 1 | 设置画布的基础分辨率比例，也可通过 `Scale` 与 `ScaleSize` 缩放游戏自行分配的缓冲区 |
 | `ParticleScale` | 0.25 | 0.6 | 1 | 缩放粒子上限与爆发数量；通过 `Particles` 读取 |
 | `Effects` | 关 | 开 | 开 | 只起装饰作用的效果：闪屏、视差背景、后期效果、拖尾 |
 | `Shadows` | 关 | 关 | 开 | 阴影投射，如 `lights2d.Scene.DisableShadows` |
+| `Sampling` | smooth | smooth | smooth | 用 `smooth` 或 `nearest` 放大低分辨率画布 |
 
 `DefaultPreset(level)` 返回上表中的值。`Particles(n)` 与 `Scale(n)` 四舍五入，且 `n` 为正时结果至少为 1，所以缩放后的上限不会把发射器关掉：
 
@@ -27,7 +28,21 @@ lights.DisableShadows = !p.Shadows
 foliage := world3d.DefaultQualityProfile(world3d.QualityLevelFor(quality.Low))
 ```
 
-`ResolutionScale` 不会降低 `core.Canvas` 本身的分辨率：NSGo v0.3.0 总是按显示器的完整像素密度绘制画布，没有先以较小尺寸渲染再放大的设置。目前本仓库中还没有任何地方应用 `ResolutionScale`，Starburst 也不例外：它是留给游戏自己应用到其自行分配尺寸的缓冲区上的数值。
+在 NSGo v0.4.0 中，`Selector.CanvasScale()` 提供 `core.Canvas` 当前的分辨率比例。比例为 0.5 时，画布按每个方向一半的像素密度渲染，再将结果放大到布局尺寸。布局、触摸坐标及绘制回调的尺寸仍以点为单位。要让画布随画质变化，将信号接到 `ResolutionScaleFunc` 与 `SamplingFunc`。
+
+```go
+scale := core.NewSignal(cx, sel.CanvasScale())
+sampling := core.NewSignal(cx, sel.CanvasSampling())
+sel.OnCanvasChange = func(s float32, filter core.ImageSampling) {
+	scale.Set(s)
+	sampling.Set(filter)
+}
+canvas := core.Canvas{
+	ResolutionScaleFunc: scale.Get,
+	SamplingFunc:        sampling.Get,
+	Draw:                drawScene,
+}
+```
 
 ## 起始档位
 
@@ -49,11 +64,12 @@ foliage := world3d.DefaultQualityProfile(world3d.QualityLevelFor(quality.Low))
 
 ## 根据帧时间调整
 
-`Selector` 从配置给出的档位开始；设置为 `auto` 时，它每次启动或换档后先跳过 30 帧，然后按窗口（默认 90 帧）评估：
+`Selector` 从配置给出的档位开始。设置为 `auto` 时，它按窗口（默认 90 帧）评估。启动、切换档位或改变画布分辨率比例后，先跳过 30 帧。
 
-- 一个窗口中超过四分之一的帧慢于目标帧率（默认 30 fps）时降一档。
+- 一个窗口中超过四分之一的帧慢于目标帧率（默认 30 fps）时，选择器会在当前比例和下一档的基础比例之间尝试下一个已配置的比例。Low 可以使用低于当前比例的任意已配置比例。用完这些中间比例后，如果还有更低档位，就降低一档。
 - 连续若干个窗口（默认 4 个）中九成的帧都在目标帧时间的 60% 以内时升一档。
 - 降过档的档位不会再升回去，因此它会稳定下来，而不是在两档之间来回切换。
+- 降低画布分辨率后，选择器保持当前档位和已降低的比例。手动选定档位或重置为 Auto 时，恢复相应档位的基础比例。
 - 超过半秒的帧（如加载时或从后台回来的第一帧）不计入。
 
 通过 `Loop.FrameTime` 把循环未平滑的帧长交给它，并在 `OnChange` 中应用新的预设：
@@ -139,10 +155,13 @@ adapt:
 | `target_fps` | 3 到 240（低于 3 fps 时慢帧会超过选择器忽略的半秒上限） | 30 |
 | `window_frames` | 10 到 3600 | 90 |
 | `upgrade_windows` | 1 到 100 | 4 |
+| `resolution_steps` | 可选的严格递减比例列表，取值范围为 (0, 1]，例如 `[0.85, 0.65]` | 无中间比例 |
+
+在 Go 中可用 `cfg.Adapt.ResolutionSteps = &quality.ResolutionSteps{0.85, 0.65}` 配置同样的中间比例。
 
 ## Starburst 示例中的用法
 
-`examples/starburst` 让低端 Android 手机从低档开始：粒子只有四分之一，没有视差星空、地面网格和闪屏。HUD 上的画质按钮依次切换 auto、low、medium、high，并把选择保存到玩家设置里。`BenchmarkArenaPresets` 测量每个档位下压力模式一次步进加绘制的开销：
+`examples/starburst` 让 Android 手机从 Low 档开始。画布分辨率减半，粒子只有四分之一，并关闭视差星空、地面网格和闪屏。Auto 在 High 和 Medium 之间尝试 0.85，在 Medium 和 Low 之间尝试 0.65。HUD 上的画质按钮依次切换 Auto、Low、Medium 和 High，并把选择保存到玩家设置里。`BenchmarkArenaPresets` 测量各档压力模式的单步更新和绘制指令记录开销。
 
 ```sh
 cd examples/starburst

@@ -20,11 +20,14 @@ The scripts never replace a completion of `nsgo`'s own:
 
 `completion_test.go` runs every game case again prefixed with `nsgo `, plus `nsgo `, `nsgo g` and `nsgo dev `, in real zsh (sourced and from `$fpath`), bash (on `PATH` and macOS's `/bin/bash` 3.2) and fish. `TestZshCompletionKeepsOwnNsgo` and `TestBashCompletionKeepsOwnNsgo` check that an earlier registration, an earlier or later `_nsgo` on `$fpath`, and a completion bash-completion would load all keep completing `nsgo`.
 
+The first interactive zsh for each setup writes a private completion dump after scanning `$fpath`. The remaining queries reuse that dump in fresh shells. This retains the first load from `$fpath` and keeps shell state isolated between queries. Scanning all installed completions for every query made the macOS CI job reach the shell command's one-minute limit under load.
+
 ## Alternatives considered
 
 - **A wrapper `game` function in the docs, as before** — needs no change to the scripts, but every user writes it, and `nsgo game <TAB>`, the form the docs show, still completes nothing.
 - **Registering for `nsgo` unconditionally** — simpler, but silently replaces a completion NSGo or the user may add later; NSGo has none today, so the guard costs little.
 - **Completing `nsgo`'s own commands' flags too** — would duplicate `nsgo`'s flag definitions in the game layer and go stale with each NSGo release; plain command words are enough until NSGo writes its own completion.
+- **Allowing more time for the shell test** gives the full scan more time on loaded CI runners. Sharing the registration dump removes repeated scans while keeping the timeout for a shell that stops responding.
 
 ## Consequences
 

@@ -134,6 +134,10 @@ err := store.LoadChecked("slot1", &snap, func() error {
 
 `save.DiagnosticError` converts load and save outcomes into stable codes for template UI: `ok`, `not_found`, `storage_full`, `future_version`, `missing_migration`, `tampered`, `corrupt` and `unknown`. `Recoverable` is false for `future_version` and `missing_migration`, which only another build of the game can read; `Message` is the raw error for a details view, not a headline.
 
+The [cards2d template](template-cards2d.md) shows a localized notice when either slot returns `ErrFutureVersion`. Play can continue for the session. Both slots are protected from writes, and **Save details** keeps the slot diagnostic and `core.App()` version and build available to copy.
+
+For a failed write, **Retry save** retries the current progress for each affected slot. If storage is full, the notice tells the player to free up space first. A finished deal's last playable table remains on disk until its result is saved.
+
 ## Player settings (`SettingsStore` & `AccessibilitySettings`)
 
 `NewDefaultSettingsStore` (`NewFileSettingsStore` / `NewStorageSettingsStore`) persists `Settings` (`Audio`, `Bindings`, `Display`, `Controls`, `Camera`, `Locale`, `Accessibility`, `Custom`) outside save slots with the same versioned envelope and backup recovery. Call `store.Subscribe(fn)` to react whenever `Save`, `Reset`, or `Delete` succeeds (used by `a11y.NewAssistFromSettings` to keep captions, menus, and effects synchronized with `gameui.SettingsMenu`).

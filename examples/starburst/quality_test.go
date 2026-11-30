@@ -36,6 +36,9 @@ func TestLowEndAndroidStartsOnTheLowPreset(t *testing.T) {
 	if gc.Quality.Level() != quality.Low || !gc.Quality.Auto() || gc.Arena.Quality != low {
 		t.Fatalf("started at %v (auto %v) with preset %+v, want low", gc.Quality.Level(), gc.Quality.Auto(), gc.Arena.Quality)
 	}
+	if got := app.Find("arena-canvas").ResolutionScale; got != 0.5 {
+		t.Fatalf("canvas resolution scale = %v, want 0.5", got)
+	}
 	if gc.Arena.explosions.MaxParticles != 128 || gc.Arena.sparks.MaxParticles != 64 || gc.Arena.thruster.MaxParticles != 40 {
 		t.Fatalf("particle budgets %d/%d/%d, want 128/64/40", gc.Arena.explosions.MaxParticles, gc.Arena.sparks.MaxParticles, gc.Arena.thruster.MaxParticles)
 	}
@@ -52,17 +55,59 @@ func TestLowEndAndroidStartsOnTheLowPreset(t *testing.T) {
 }
 
 func TestRecentIPhoneStartsHighAndSlowFramesStepItDown(t *testing.T) {
-	_, gc := startStarburst(t, nsgotest.Environment(core.Environment{OS: core.OSIOS, Idiom: core.IdiomPhone, DeviceModel: "iPhone15,2"}))
+	app, gc := startStarburst(t, nsgotest.Environment(core.Environment{OS: core.OSIOS, Idiom: core.IdiomPhone, DeviceModel: "iPhone15,2"}))
 	if gc.Quality.Level() != quality.High || gc.Arena.Quality != quality.DefaultPreset(quality.High) {
 		t.Fatalf("an iPhone 14 Pro started at %v", gc.Quality.Level())
 	}
-	// Frames at 20 fps, past warm-up and a window, step down a level and apply its preset to the arena.
-	for range 30 + 90 {
-		gc.Quality.Observe(time.Second / 20)
+	slowWindow := func() {
+		app.Post(func() {
+			for range 30 + 90 {
+				gc.Quality.Observe(time.Second / 20)
+			}
+		})
+		app.Settle()
 	}
+	slowWindow()
+	if gc.Quality.Level() != quality.High || gc.Arena.Quality != quality.DefaultPreset(quality.High) {
+		t.Fatalf("first slow window changed the preset: level %v, arena preset %+v", gc.Quality.Level(), gc.Arena.Quality)
+	}
+	if got := app.Find("arena-canvas").ResolutionScale; got != 0.85 {
+		t.Fatalf("canvas resolution scale = %v, want 0.85", got)
+	}
+	slowWindow()
 	if gc.Quality.Level() != quality.Medium || gc.Arena.Quality != quality.DefaultPreset(quality.Medium) {
 		t.Fatalf("after slow frames: level %v, arena preset %+v", gc.Quality.Level(), gc.Arena.Quality)
 	}
+	if got := app.Find("arena-canvas").ResolutionScale; got != 0.75 {
+		t.Fatalf("canvas resolution scale = %v, want 0.75", got)
+	}
+}
+
+func TestLowCanvasResolutionScreenshots(t *testing.T) {
+	if nsgotest.Target() != "web" {
+		t.Skip("captures the browser canvas at phone size")
+	}
+	var gc *GameController
+	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
+		var node core.Node
+		gc, node = NewGameView(cx, 4242)
+		return node
+	}, nsgotest.Size(640, 360))
+	app.Post(func() {
+		if err := gc.Quality.SetSetting("low"); err != nil {
+			t.Fatal(err)
+		}
+		gc.Loop.SetPaused(true)
+		gc.canvasScale.Set(1)
+		gc.syncUI()
+	})
+	app.Screenshot("quality-low-full-resolution")
+	app.Post(func() { gc.canvasScale.Set(gc.Quality.CanvasScale()) })
+	app.Settle()
+	if got := app.Find("arena-canvas").ResolutionScale; got != 0.5 {
+		t.Fatalf("canvas resolution scale = %v, want 0.5", got)
+	}
+	app.Screenshot("quality-low-half-resolution")
 }
 
 func TestLoopFrameTimesReachTheSelector(t *testing.T) {

@@ -311,7 +311,7 @@ scenes/room.scene.yaml:10: material "materials/stone.material.yaml": not found; 
 When `game.yaml` records an [`origin`](project.md#the-file) of kind `template` naming a template this version of `game` embeds, `game check` also compares the project with that template, byte for byte, and prints what is still unchanged as warnings, `file:line: warning: message`, after the problems: the Go files holding the rules (other than `main.go` and tests) and the data files (YAML, JSON, CSV and Yarn files other than `game.yaml`, `nsgo.yaml`, `game.index.yaml`, `brief.yaml`, `template.yaml`, `playtest.yaml`, touch layouts and files under `.vscode`) still equal to the template's, listed together in one warning; a `name` or window title still the template's; and a `README.md` or `CREDITS.md` still the template's. Warnings do not fail the command: with no problems it exits with 0 and its summary counts them. For a deliberate as-is copy, list the warnings to leave out in `origin.keep`: `rules`, `data`, `name`, `readme` or `credits`.
 
 ```text
-game.yaml:20: warning: 9 rule and data files still equal template "cards2d": board.yaml, game.go, hud.go, project.go, render.go, rules.go, rules.yaml, save.go, table.go; change them, or add rules or data to origin.keep for a deliberate copy
+game.yaml:20: warning: 12 rule and data files still equal template "cards2d": board.yaml, game.go, hud.go, notice.go, project.go, render.go, rules.go, rules.yaml, save.go, strings/en.yaml, strings/zh.yaml, table.go; change them, or add rules or data to origin.keep for a deliberate copy
 README.md: warning: README.md is still template "cards2d"'s; rewrite it for this game, or add readme to origin.keep
 ```
 

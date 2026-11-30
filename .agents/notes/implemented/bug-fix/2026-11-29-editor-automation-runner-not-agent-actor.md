@@ -12,6 +12,7 @@ The race detector job failed on main in `pkg/editor/editormcp` (`TestTileMCPPain
 ## Decision
 
 - `startAutomationTask` calls `runner.Run` directly. Runners reach the editor only through MCP tool calls (the CLI runner through the project's MCP server, the built-in runner through `Editor.AgentTools`), and each tool call runs on the editor's goroutine under `editormcp.Server.asAgent`, which sets `WithAgentActor` and `RunAsAgent` for that call alone. The You-only refusals for an automation's edits still hold, and the person's calls during a run are the person's.
+- `ApplySettings` refuses both `RunAsAgent` and direct `WithAgentActor` calls. With the actor marker scoped to individual calls, an unrelated automation has no bearing on whether a caller may apply settings.
 - `Editor.Close` stops running automations (`stopAutomationRunsAndScheduler`), as it already stops background tasks, so a closed editor leaves no agent process behind.
 - Every project the editormcp tests open carries `automations.yaml` with `version: 1` and no rules (`writeNoAutomations` in `pkg/editor/editormcp/fixture_test.go`, called by `writeProject` and before each other `OpenProject` there). Tests that exercise automations configure their own rules and runner.
 - In-process test runners in `pkg/editor` reach the editor the way a tool call does (`asAutomationAgent` in `automations_test.go`: `RunHeadless` + `WithAgentActor` + `RunAsAgent`), instead of calling the editor from the runner goroutine.
@@ -21,6 +22,7 @@ The race detector job failed on main in `pkg/editor/editormcp` (`TestTileMCPPain
 - **Lock inside the editor so direct calls from the test goroutine are safe** — would let tests ignore background work, but the headless threading note already rejects a mutex in every exported method (reentrant calls deadlock, exported fields are read without methods). The race is in the test calling a scope-less editor while it does not own it.
 - **Wrap the tests' direct calls in `RunHeadless`** — fixes the races, but the tests would still start a real agent CLI on every developer machine, and the automation would still turn the person's calls into the agent's for the length of its run.
 - **Key every You-only check on `AgentMutating()`, as task decisions do** — would fix the person's calls one check at a time across about 40 call sites, while keeping a flag that means nothing for a runner on another goroutine. Removing the wrapper fixes all of them at the source.
+- **Keep the automation count exception in `ApplySettings`**. It accommodated a background runner that held the actor marker. With that wrapper removed, the exception lets a direct agent actor apply settings while an unrelated automation runs.
 
 ## Consequences
 
@@ -30,4 +32,5 @@ The race detector job failed on main in `pkg/editor/editormcp` (`TestTileMCPPain
 ## Verification
 
 - `TestAutomationsSaveLevelStartsTaskWithCheckpointFirstAndReadyToReview` checks that `AgentActorActive()` is false on the runner's goroutine and that the runner's tool-call path is still refused You-only actions; `TestTaskDecisionsStayThePersonsWhileAutomationRuns` changes a You-only automation setting as the person while an automation waits at an Ask step.
+- While the automation waits, `TestTaskDecisionsStayThePersonsWhileAutomationRuns` also applies the settings snapshot as the person and checks that the same call under `WithAgentActor` returns `ErrAgentSettingsYouOnly`.
 - `go tool nsgo test ./pkg/editor/editormcp/ -- -race -count=5 -run 'TestTileMCPPaintEraseAutotileAndReviewFlow|TestTurnAcrossTwoScenesRevertOneKeepUndoRedo|TestWorkingTurnUndoOnlyPersonEditAndStoppedTurnPending|TestMCPGameDeleteFileProposesAndKeepAllLeavesFile'` passes, and a `claude` shim first on `PATH` records no invocation.

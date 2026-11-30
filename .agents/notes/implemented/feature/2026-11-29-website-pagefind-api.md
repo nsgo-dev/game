@@ -23,5 +23,7 @@ reference anchors and the marker on every localized package page.
 ## Consequences
 
 API identifiers become searchable in every localized index and a missing marker
-fails the website build. Package catalog and tutorial pages remain follow-up
-indexing targets.
+fails the website build. The [body-marker check](2026-11-29-pagefind-body-1566.md)
+also covers the package catalog and tutorial. The
+[result check](../bug-fix/2026-11-30-pagefind-search-results.md) queries the
+generated index and checks declaration links and API facet counts.

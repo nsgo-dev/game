@@ -337,3 +337,61 @@ func TestAgentPanelTurnPinsTheSelectionItStartedWith(t *testing.T) {
 		t.Fatalf("wrote %q (slime_01.x=%v, slime_02.x=%v), want slime_01 only", out.Object, a.X, b.X)
 	}
 }
+
+func TestQueuedTaskPinsTheSceneAndSelectionItWasSentWith(t *testing.T) {
+	ed := newSlimesEditor(t)
+	ed.AgentTaskRunner = nil
+	started := make(chan editor.AgentRequest, 1)
+	ed.AgentRunner = editor.AgentRunnerFunc(func(ctx context.Context, req editor.AgentRequest, _ func(editor.AgentEvent)) error {
+		started <- req
+		<-ctx.Done()
+		return ctx.Err()
+	})
+	s := editormcp.New(ed, editormcp.Options{})
+	t.Cleanup(func() { ed.RunHeadless(func() { _ = s.Close() }) })
+	connect(t, s, nil)
+
+	const scene = "scenes/slimes.scene.yaml"
+	ed.RunHeadless(func() {
+		ed.ScenePath = scene
+		if _, err := ed.SubmitTask(editor.TaskRequest{ID: "blocker", Title: "Review", InitialState: editor.TaskReadyToReview}); err != nil {
+			t.Fatal(err)
+		}
+		ed.SelectObject("slime_01")
+		task, err := ed.SubmitTask(editor.TaskRequest{ID: "queued", Title: "Move this slime"})
+		if err != nil || task.State != editor.TaskQueued {
+			t.Fatalf("SubmitTask = %+v, %v; want a queued task", task, err)
+		}
+		ed.ScenePath = "scenes/other.scene.yaml"
+		ed.SelectObject("slime_02")
+		if err := ed.KeepTask("blocker"); err != nil {
+			t.Fatal(err)
+		}
+	})
+	select {
+	case req := <-started:
+		if req.SelectedID != "slime_01" || req.ScenePath != scene {
+			t.Fatalf("started request selected %q in %q, want slime_01 in %s", req.SelectedID, req.ScenePath, scene)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("queued task did not start")
+	}
+
+	cs := connectTaskClient(t, s, "queued")
+	args := map[string]any{"field": "x", "value": 77}
+	if res := call(t, cs, editormcp.ToolObjectSetField, args); !res.IsError || !strings.Contains(text(res), "no longer the open scene") {
+		t.Fatalf("wrong-scene edit returned %q, want a refusal naming the pinned scene", text(res))
+	}
+	ed.RunHeadless(func() { ed.ScenePath = scene })
+	res := call(t, cs, editormcp.ToolObjectSetField, args)
+	mustOK(t, res)
+	var out editormcp.ObjectFieldResult
+	structured(t, res, &out)
+	ed.RunHeadless(func() {
+		a, _, _ := ed.FindObject("slime_01")
+		b, _, _ := ed.FindObject("slime_02")
+		if out.Object != "slime_01" || a.X != 77 || b.X != 292 {
+			t.Fatalf("wrote %q (slime_01.x=%v, slime_02.x=%v), want slime_01 only", out.Object, a.X, b.X)
+		}
+	})
+}

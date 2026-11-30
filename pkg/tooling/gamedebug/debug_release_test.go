@@ -28,6 +28,10 @@ func TestReleaseBuildIsDisabledZeroCostStub(t *testing.T) {
 	if gamedebug.Enabled() {
 		t.Fatal("Enabled() = true in release build, want false")
 	}
+	gamedebug.MarkPlayable()
+	if got := gamedebug.StartupTimings(); got != (gamedebug.Startup{}) {
+		t.Fatalf("StartupTimings() = %+v in release build, want empty", got)
+	}
 
 	dbg := gamedebug.New(gamedebug.Options{
 		ToggleKey: "F3",

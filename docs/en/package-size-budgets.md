@@ -12,6 +12,8 @@ Mobile store download ceilings and cellular install thresholds directly affect w
 
 `game size` inspects each archive's exact compressed and uncompressed sizes, categorizes every entry, splits Android native libraries by ABI, and surfaces the largest files so regressions are immediately actionable.
 
+Use [startup timing](gamedebug.md#startup-timing) to measure the part of startup after Go package initialization in a development build. On the web, measuring the download and compilation before that point requires browser navigation timing.
+
 ## Default mobile budgets
 
 Built-in defaults in `tooling/sizecheck` target typical 2D NSGo games and can be overridden with `-budget`, `-budget-mb`, or `-abi-budget-mb`:

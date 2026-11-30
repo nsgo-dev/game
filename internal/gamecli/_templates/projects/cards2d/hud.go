@@ -36,7 +36,16 @@ func (g *cardGame) view() core.Node {
 		},
 	}
 	g.table.board.Attach(&table)
-	return table
+	return core.View{
+		Style: core.Style{FlexGrow: 1, Background: feltColor},
+		Children: []core.Node{
+			core.Show{
+				When: func() bool { return len(g.saveNotice().diagnostics) > 0 },
+				Then: func(cx *core.Scope) core.Node { return saveNoticeView(cx, g.saveNotice, g.retrySave) },
+			},
+			table,
+		},
+	}
 }
 
 // topBar shows the deal, the piles and the record; touches pass through it to the table.

@@ -16,4 +16,4 @@ A caller-side `Query` followed by a second filter would expose the cell-area app
 
 ## Consequences
 
-Targeting and pickup systems can avoid full scans while preserving deterministic result order. Nearest and k-nearest APIs, benchmark integration and moving the Starburst/RTS callers remain follow-up work for #1515.
+Targeting and pickup systems can avoid full scans while preserving deterministic result order. The [nearest-neighbor queries](2026-11-30-spatial-nearest-1515.md) cover the distance-ordered part of #1515 separately.

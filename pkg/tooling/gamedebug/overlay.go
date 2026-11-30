@@ -514,6 +514,7 @@ func (o *Overlay) View(cx *core.Scope) core.Node {
 					Style:       readoutTextStyle,
 					ContentFunc: o.frameReadout,
 				},
+				core.Dynamic(o.startupReadout),
 				core.Canvas{
 					TestID: "debug-frame-graph",
 					Style:  core.Style{Width: core.Pt(240), Height: core.Pt(64)},
@@ -580,6 +581,30 @@ func (o *Overlay) frameReadout() string {
 	fps := o.stats.FPS()
 	ms := func(d time.Duration) float64 { return float64(d) / float64(time.Millisecond) }
 	return fmt.Sprintf("%.1f fps · %.2f ms (upd %.2f / drw %.2f)", fps, ms(avg.Total), ms(avg.Update), ms(avg.Draw))
+}
+
+func (o *Overlay) startupReadout(*core.Scope) core.Node {
+	if o.frameSig != nil {
+		_ = o.frameSig.Get()
+	}
+	timing := StartupTimings()
+	var marks []string
+	for _, entry := range []struct {
+		label string
+		mark  StartupMark
+	}{
+		{"update", timing.FirstUpdate},
+		{"draw", timing.FirstDraw},
+		{"playable", timing.Playable},
+	} {
+		if entry.mark.Recorded {
+			marks = append(marks, fmt.Sprintf("%s %.2f ms", entry.label, float64(entry.mark.Elapsed)/float64(time.Millisecond)))
+		}
+	}
+	if len(marks) == 0 {
+		return nil
+	}
+	return core.Text{TestID: "debug-startup", Style: readoutTextStyle, Content: "Startup · " + strings.Join(marks, " · ")}
 }
 
 func (o *Overlay) currentScenes() []SceneSnapshot {

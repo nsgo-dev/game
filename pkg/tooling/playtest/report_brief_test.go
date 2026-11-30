@@ -1,6 +1,7 @@
 package playtest_test
 
 import (
+	"bytes"
 	"os"
 	"path/filepath"
 	"slices"
@@ -69,5 +70,22 @@ func TestRunTestListsBriefTargetsBesidePlaytestConfig(t *testing.T) {
 	}
 	if !slices.Equal(loaded.BriefTargets, want) {
 		t.Fatalf("report briefTargets = %+v, want %+v", loaded.BriefTargets, want)
+	}
+	raw, err := os.ReadFile(outPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const golden = `briefTargets:
+  - metric: finished
+    scene: level_01
+    basis: target
+    status: met
+  - metric: jumps_per_minute
+    scene: level_01
+    basis: assumption
+    status: pending
+`
+	if !bytes.Contains(raw, []byte(golden)) {
+		t.Fatalf("report missing expected briefTargets YAML:\n%s", raw)
 	}
 }

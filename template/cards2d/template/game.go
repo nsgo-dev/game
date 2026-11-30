@@ -65,8 +65,10 @@ type cardGame struct {
 
 	store   *save.Store
 	records records
-	// readOnly is set when a save slot was written by a newer version of the game, whose data this build must not save over.
-	readOnly bool
+	// A newer save prevents writes to both slots for this session.
+	newerSaves []save.LoadDiagnostic
+	// Each write failure stays visible until that slot is saved successfully.
+	recordsFailure, tableFailure save.LoadDiagnostic
 	// recorded is set once the current game's win or loss has been counted.
 	recorded bool
 
@@ -119,11 +121,16 @@ func newCardGame(cx *core.Scope, storage core.Storage) (*cardGame, error) {
 	}
 	t.board.OnTap = g.tap
 
-	var newer bool
-	g.records, newer = loadRecords(g.store)
+	var recordsErr error
+	g.records, recordsErr = loadRecords(g.store)
 	var saved tableSave
 	err = g.store.Load(tableSlot, &saved)
-	g.readOnly = newer || errors.Is(err, save.ErrFutureVersion)
+	if errors.Is(recordsErr, save.ErrFutureVersion) {
+		g.newerSaves = append(g.newerSaves, save.DiagnosticError(recordsSlot, recordsErr))
+	}
+	if errors.Is(err, save.ErrFutureVersion) {
+		g.newerSaves = append(g.newerSaves, save.DiagnosticError(tableSlot, err))
+	}
 	t.onMove = g.moved
 	if err != nil || t.restore(saved) != nil {
 		g.deal()
@@ -158,9 +165,7 @@ func (g *cardGame) moved() {
 	t := g.table
 	switch {
 	case t.result == playing:
-		if !g.readOnly {
-			_ = g.store.Save(tableSlot, t.snapshot())
-		}
+		g.saveTable()
 	case !g.recorded:
 		g.recorded = true
 		if t.result == won {
@@ -169,18 +174,39 @@ func (g *cardGame) moved() {
 			g.records.Losses++
 		}
 		g.saveRecords()
-		if !g.readOnly {
-			_ = g.store.Delete(tableSlot)
-		}
+		g.saveTable()
 	}
 	g.selected = min(max(g.selected, 0), max(t.hand.Len()-1, 0))
 	g.changed()
 }
 
 func (g *cardGame) saveRecords() {
-	if !g.readOnly {
-		_ = g.store.Save(recordsSlot, g.records)
+	if len(g.newerSaves) == 0 {
+		g.recordsFailure = failedSave(recordsSlot, g.store.Save(recordsSlot, g.records))
 	}
+}
+
+func (g *cardGame) saveTable() {
+	if len(g.newerSaves) > 0 {
+		return
+	}
+	if g.table.result == playing {
+		g.tableFailure = failedSave(tableSlot, g.store.Save(tableSlot, g.table.snapshot()))
+	} else if g.recordsFailure.Code == "" {
+		// Keep the last playable table until the result has been saved.
+		g.tableFailure = failedSave(tableSlot, g.store.Delete(tableSlot))
+	}
+}
+
+func (g *cardGame) retrySave() {
+	retryRecords := g.recordsFailure.Code != ""
+	if retryRecords {
+		g.saveRecords()
+	}
+	if g.tableFailure.Code != "" || (retryRecords && g.table.result != playing) {
+		g.saveTable()
+	}
+	g.changed()
 }
 
 // changed tells the native views that the table or the selection changed.

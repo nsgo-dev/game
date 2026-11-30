@@ -17,3 +17,5 @@ Sending every mark would inflate analytics and make retries duplicate sessions. 
 ## Consequences
 
 Hosts can forward loader marks into a stable event without sending data before consent. Loader bridge wiring and batched delivery remain follow-up work.
+
+The [development startup recorder](2026-11-30-game-startup-timing.md) exposes local loop and playable milestones in the debug overlay and MCP.
