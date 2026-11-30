@@ -183,7 +183,7 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
       # The tools module (changelog, agenteval, gameschema, gameapi) is its own module, which ./... from the root does not reach; go tool nsgo test takes one directory, so it tests the module root. The third Windows package shard runs it after its package share.
       - name: Test the tools module
-        if: needs.scope.outputs.full == 'true' && matrix.shard == 'packages 3/3'
+        if: needs.scope.outputs.full == 'true' && (matrix.shard == '' || matrix.shard == 'packages 3/3')
         working-directory: tools
         run: go tool nsgo test ./...
 
