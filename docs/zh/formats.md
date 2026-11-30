@@ -2630,7 +2630,7 @@ roles:
     - accounts.*
 ```
 
-`password` 是 PHC 字符串格式的 argon2id 哈希，从不是明文密码；只用持有者令牌的运维人员没有这一项。`totp` 为 `required` 或省略。`tokensNotBefore` 省略，或为带引号、精确到秒的 RFC 3339 UTC 时间，该运维人员在此之前签发的持有者令牌都被拒绝。`role` 是内置角色（`viewer`、`support`、`moderator`、`operator`、`owner`）或 `roles` 中的角色；`roles` 把角色名映射到权限模式，按名称排序写出。监听地址把接受过的 TOTP 验证码记录为它旁边 `<name>.totp-used` 目录中名为 `<operator>@<时间步>` 的空文件，`game admin` 从不编辑它们。同样的 `admin:` 块（`addr`、`operators`、`audit`、`allowedOrigins`、`sessionTTL`、`idleTimeout`）是账号、云存档和排行榜服务配置中可选的最后一个字段。
+`password` 是 PHC 字符串格式的 argon2id 哈希，从不是明文密码；只用持有者令牌的运维人员没有这一项。`totp` 为 `required` 或省略。`tokensNotBefore` 省略，或为带引号、精确到秒的 RFC 3339 UTC 时间，该运维人员在此之前签发的持有者令牌都被拒绝。`role` 是内置角色（`viewer`、`support`、`moderator`、`operator`、`owner`）或 `roles` 中的角色；`roles` 把角色名映射到权限模式，按名称排序写出。监听地址把接受过的 TOTP 验证码记录为它旁边 `<name>.totp-used` 目录中名为 `<operator>@<时间步>` 的空文件，`game admin` 从不编辑它们。同样的 `admin:` 块（`addr`、`operators`、`audit`、`allowedOrigins`、`sessionTTL`、`idleTimeout`、`console`）是账号、云存档和排行榜服务配置中可选的最后一个字段。
 
 <!-- format: online/admin#totp -->
 ### 运维人员 TOTP 密钥
@@ -2647,6 +2647,25 @@ secrets:
 ```
 
 `secret` 是验证器应用的共享密钥，为无填充的大写 base32（RFC 4648），解码后 16 到 64 字节；每个 `totp: required` 的运维人员一条，按运维人员排序。该文件以明文保存密钥，因此不放进版本控制。
+
+<!-- format: online/admin/console -->
+### 运维控制台
+
+| 文件 | 版本 | 读写函数 | 字段 |
+| --- | --- | --- | --- |
+| `console.yaml`，由提供控制台的服务守护进程的 `admin.console` 字段指定 | `version: 1` | `console.Parse`、`console.Config.Marshal` | [admin](admin.md#运维控制台) |
+
+```yaml
+version: 1
+title: Star Catcher
+services:
+  accounts: https://admin-accounts.example.com
+  cloudsave: https://admin-cloudsave.example.com
+  leaderboard: https://admin-leaderboard.example.com
+  server: https://admin-server.example.com
+```
+
+`title` 省略，或为 1 到 64 个可打印字符，是控制台的标题。`services` 的每一项（`accounts`、`cloudsave`、`leaderboard`、`server`）是该服务管理监听地址的源，`http` 或 `https`，不带路径；提供控制台的监听地址所属的服务不需要条目，没有条目的服务在控制台中没有页面。省略的条目不会写出。
 
 <!-- format: online/netplay/wire -->
 ### 网络线路消息 Schema

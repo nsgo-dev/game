@@ -21,6 +21,7 @@ admin:
     - https://console.example.com
   sessionTTL: 8h
   idleTimeout: 30m
+  console: console.yaml
 ```
 
 | 字段 | 含义 |
@@ -31,6 +32,7 @@ admin:
 | `allowedOrigins` | 允许在浏览器中使用会话的运维控制台的 Web 源。使用令牌的命令行工具不需要条目。 |
 | `sessionTTL` | 会话从登录起持续多久，1m 到 24h；省略时为 8h。 |
 | `idleTimeout` | 会话在没有请求时持续多久，1m 到会话 TTL；省略时为 30m（TTL 更短时取 TTL）。 |
+| `console` | [运维控制台](#运维控制台)的 `console.yaml`，用于各服务的管理监听地址位于不同源的部署。省略时，控制台只管理本监听地址所属的服务。 |
 
 相对路径相对于配置文件所在目录。没有这个块时，守护进程没有管理监听地址，对每个 `/admin/` 路径都回答 404。运维人员文件和密钥文件改动后几秒内，守护进程会重新加载；新文件加载失败时，它记录原因并沿用之前的文件。
 
@@ -108,6 +110,39 @@ accountsd admin-token -config accounts.yaml -key key.pem -operator ci -ttl 24h
 
 该运维人员必须在配置的 `admin:` 块所指定的运维人员文件中；`accounts.yaml` 没有这个块时，则须在 `-operators` 指定的文件中。令牌的主体是 `op:ci`；每个守护进程的管理监听地址都用它本来验证玩家所用的密钥集接受该令牌，有效期为 `-ttl`（1m 到 720h），且运维人员需仍在其运维人员文件中、令牌的签发时间不早于该运维人员的 `tokensNotBefore`。修改密码不会使令牌失效，`game admin operator revoke-tokens` 才会。带令牌的请求不需要 CSRF 令牌，因为浏览器从不自动附带它。账号服务从不为玩家签发 `admin` 受众的令牌：每个服务的配置都拒绝把 `admin` 作为自己的受众。
 
+## 运维控制台
+
+`accountsd`、`cloudsaved` 和 `leaderboardd` 的每个管理监听地址都在 `/admin/` 提供运维控制台，例如 `http://127.0.0.1:9090/admin/`：这是一个用 NSGo 编写的 Web 应用，其构建产物由 `console` 包（`github.com/nsgo-dev/game/pkg/online/admin/console`）嵌入，从监听地址自身的源提供，因此会话 Cookie 无需 CORS 即可使用。面向玩家的监听地址从不提供它；没有 `admin:` 块的守护进程什么也不提供。
+
+控制台用运维人员的密码和 TOTP 验证码登录每个服务的管理监听地址。每个监听地址只接受一次同一个 TOTP 验证码，所以当服务需要 TOTP 时，控制台先登录第一个服务，再为其余服务要求输入下一个验证码。每个页面都会询问 `whoami`，只显示运维人员角色允许的内容：
+
+| 页面 | 作用 | 权限 |
+| --- | --- | --- |
+| 仪表盘 | 每个服务的会话、就绪状态与指标汇总（`GET /admin/v1/health`）、云存档统计、排行榜，以及游戏服务器的运行时信息 | `health.read`、`cloudsave.read`、`leaderboard.read`、`server.read` |
+| 玩家 | 搜索账号；查看账号的身份、会话、封禁、存档和成绩；封禁与解封、解绑、吊销会话、导出和删除 | `accounts.*`、`cloudsave.read`、`leaderboard.read` |
+| 云存档 | 账号的存档槽及保留的版本；下载某个版本、恢复某个版本 | `cloudsave.read`、`cloudsave.read.payload`、`cloudsave.restore` |
+| 排行榜 | 各排行榜及其每个周期的条目；删除、隐藏和取消隐藏账号的条目，重置排行榜 | `leaderboard.*` |
+| 实时服务器 | 游戏服务器的运行时、对局、房间和对端（`gameserver.Inspector`） | `server.read` |
+| 审计日志 | 某个服务的审计日志，可按执行者、动作和时间筛选 | `audit.read` |
+| 运维人员 | 当前生效的运维人员文件中的运维人员和角色（`GET /admin/v1/operators`），只读：`operators.yaml` 仍是唯一的事实来源 | `operators.read` |
+
+破坏性操作会打开确认框，要求填写理由。控制台把理由放在 `X-Admin-Reason` 头中发送，并做百分号编码，因为浏览器只能以 Latin-1 发送头的值；监听地址把它作为 `reason` 写入这次调用的审计记录，除非路由自己记录了理由（如封禁和隐藏），并对超过 500 字节或含控制字符的理由回答 400。工具也可以发送这个头。
+
+当每个服务的管理监听地址各在自己的源上时，给提供控制台的监听地址一个 `console.yaml`（[格式](formats.md#运维控制台)），写明其他每个监听地址的源，并在其他每个监听地址的 `allowedOrigins` 中列出控制台的源：
+
+```yaml
+version: 1
+title: Star Catcher
+services:
+  cloudsave: https://admin-cloudsave.example.com
+  leaderboard: https://admin-leaderboard.example.com
+  server: https://admin-server.example.com
+```
+
+由于这些 Cookie 是 `SameSite=Strict`，只有当控制台与监听地址属于同一站点（同一个可注册域名，端口不限）时，浏览器才会把监听地址的会话 Cookie 发给它。游戏服务器要提供控制台，就在构建其 `admin.Server` 时把 `Options.Console` 设为 `console.Handler`。该页面拒绝被嵌入框架。
+
+控制台的 WebAssembly 模块为 23.2 MiB，gzip 后 5.5 MiB；浏览器首次加载下载的整个构建为 5.8 MiB（模块以 gzip 形式发送）。[`benchmarks/admin-console-budget.json`](../../benchmarks/admin-console-budget.json) 为它设定预算，超出时该包的测试失败。带哈希的文件缓存一年，所以之后的加载只获取页面及其配置。`go generate ./pkg/online/admin/console` 会重新构建它，并在 `dist.inputs` 中记录构建所用的输入；控制台的源码或依赖改变而未重新构建时，CI 失败。
+
 ## 审计日志
 
 每个改变状态的请求，无论是否被拒绝，都会写入一条 `audit.Record`：执行者 `op:<id>`、路由的动作（如 `accounts.suspend`）、作用对象，以及方法、路径、状态码和请求是凭会话还是令牌。缺少权限时，读取请求也会写入 `admin.denied`。登录写入 `admin.signin` 或 `admin.signin.failed`，退出写入 `admin.signout`。没有会话或令牌的请求被拒绝为 401；如果它本会改变状态，则以执行者 `anonymous` 记为 `admin.denied`。监听地址写入的每条记录都在 `remote` 中带有远端地址；在代理之后，这是代理的地址。
@@ -125,6 +160,8 @@ accountsd admin-token -config accounts.yaml -key key.pem -operator ci -ttl 24h
 | `cursor` | 从上一次响应的 `next` 处继续。 |
 
 响应为 `{"records": [{"time", "actor", "action", "subject", "data"}], "next", "corrupt"}`，按写入顺序排列；没有更多记录时不含 `next`，`corrupt` 在不为零时出现，统计因不是记录而被跳过的行，例如因崩溃而写了一半的行。仍在写入的最后一行留待以后读取。
+
+另有两个路由服务于控制台和工具。`GET /admin/v1/operators` 面向拥有 `operators.read` 的运维人员，回答 `{"operators": [{"id", "role", "password", "totp", "tokensNotBefore"}], "roles": {"<role>": ["<pattern>"]}}`：当前生效文件中的运维人员、每人是否有密码以及是否需要 TOTP（从不返回哈希），以及每个角色（包括内置角色）的权限模式。`GET /admin/v1/health` 面向拥有 `health.read` 的运维人员，回答 `{"service", "ready", "error", "metrics"}`：服务的就绪检查、失败原因，以及 Prometheus 文本格式的指标，与其指标监听地址提供的相同；守护进程通过 `ListenOptions.Health` 传入各自的 `servicehealth.Health`，没有它的监听地址回答 404。内置 `viewer` 角色的 `*.read` 同时授予这两项权限。
 
 ## 服务的路由
 

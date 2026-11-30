@@ -2630,7 +2630,7 @@ roles:
     - accounts.*
 ```
 
-`password` is an argon2id hash in the PHC string format, never a plaintext password, and is absent for an operator that uses bearer tokens only; `totp` is `required` or absent. `tokensNotBefore`, absent or a quoted RFC 3339 UTC time in whole seconds, refuses the operator's bearer tokens issued before it. `role` is a built-in role (`viewer`, `support`, `moderator`, `operator`, `owner`) or one under `roles`, a map of role names to permission patterns written sorted by name. The listeners record the TOTP codes they accept as empty files named `<operator>@<time step>` in the `<name>.totp-used` directory beside it, which `game admin` never edits. The same `admin:` block (`addr`, `operators`, `audit`, `allowedOrigins`, `sessionTTL`, `idleTimeout`) is an optional last field of the account, cloud save and leaderboard service configurations.
+`password` is an argon2id hash in the PHC string format, never a plaintext password, and is absent for an operator that uses bearer tokens only; `totp` is `required` or absent. `tokensNotBefore`, absent or a quoted RFC 3339 UTC time in whole seconds, refuses the operator's bearer tokens issued before it. `role` is a built-in role (`viewer`, `support`, `moderator`, `operator`, `owner`) or one under `roles`, a map of role names to permission patterns written sorted by name. The listeners record the TOTP codes they accept as empty files named `<operator>@<time step>` in the `<name>.totp-used` directory beside it, which `game admin` never edits. The same `admin:` block (`addr`, `operators`, `audit`, `allowedOrigins`, `sessionTTL`, `idleTimeout`, `console`) is an optional last field of the account, cloud save and leaderboard service configurations.
 
 <!-- format: online/admin#totp -->
 ### Operator TOTP secrets
@@ -2647,6 +2647,25 @@ secrets:
 ```
 
 `secret` is an authenticator app's shared key in unpadded upper-case base32 (RFC 4648), 16 to 64 bytes once decoded, one per operator with `totp: required`, sorted by operator. The file holds secrets in the clear, so it stays out of version control.
+
+<!-- format: online/admin/console -->
+### Operator console
+
+| Files | Version | Read and written by | Fields |
+| --- | --- | --- | --- |
+| `console.yaml`, named by the `admin.console` field of the service daemon whose admin listener serves the console | `version: 1` | `console.Parse`, `console.Config.Marshal` | [admin](admin.md#operator-console) |
+
+```yaml
+version: 1
+title: Star Catcher
+services:
+  accounts: https://admin-accounts.example.com
+  cloudsave: https://admin-cloudsave.example.com
+  leaderboard: https://admin-leaderboard.example.com
+  server: https://admin-server.example.com
+```
+
+`title`, absent or 1 to 64 printable characters, is the console's heading. Each `services` entry (`accounts`, `cloudsave`, `leaderboard`, `server`) is the origin of that service's admin listener, `http` or `https` with no path; the service whose listener serves the console needs none, and a service without an entry has no page there. Absent entries are not written.
 
 <!-- format: online/netplay/wire -->
 ### Netplay wire message schema

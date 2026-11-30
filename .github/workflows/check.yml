@@ -109,6 +109,10 @@ jobs:
           go tool nsgo test ./pkg/online/cloudsave -- -run TestOpenAPI
           go tool nsgo test ./pkg/online/leaderboard/selfhost -- -run TestOpenAPI
           go tool nsgo test ./internal/repocheck -- -run TestOpenAPI
+      - name: Check the embedded operator console matches its sources
+        if: needs.scope.outputs.full == 'true'
+        # Package console embeds the web build of pkg/online/admin/console/internal/web; this fails when dist.inputs, what the committed build was made from, differs from the sources.
+        run: go run ./pkg/online/admin/console/internal/consolebuild -check
       - name: Build and vet every target but iOS
         if: needs.scope.outputs.full == 'true'
         # Vetting all five targets in one go failed on the web target with "no space left on device" while the disk still had 80 GB free: the build cache's many small files use up the filesystem's inodes. Packages built for one GOOS are not reused for another, so the cache is dropped after each target, which costs almost no rebuilding; df prints blocks and inodes after each target.

@@ -21,6 +21,7 @@ admin:
     - https://console.example.com
   sessionTTL: 8h
   idleTimeout: 30m
+  console: console.yaml
 ```
 
 | Field | Meaning |
@@ -31,6 +32,7 @@ admin:
 | `allowedOrigins` | Web origins of an operator console allowed to use a session from a browser. Command-line tools that use tokens need no entry. |
 | `sessionTTL` | How long a session lasts from sign-in, 1m to 24h; 8h when omitted. |
 | `idleTimeout` | How long a session lasts without a request, 1m to the session TTL; 30m (or the TTL, when shorter) when omitted. |
+| `console` | The [operator console](#operator-console)'s `console.yaml`, for services whose admin listeners are on several origins. Without it the console manages this listener's service alone. |
 
 Relative paths are relative to the configuration file's directory. Without the block the daemon has no admin listener and answers 404 for every `/admin/` path. The daemon reloads the operators and secrets files within a few seconds of a change; if the new files do not load, it logs why and keeps the previous ones.
 
@@ -108,6 +110,39 @@ accountsd admin-token -config accounts.yaml -key key.pem -operator ci -ttl 24h
 
 The operator must be in the operators file the configuration's `admin:` block names, or the one `-operators` names when `accounts.yaml` has no such block. The token's subject is `op:ci`; every daemon's admin listener accepts it with the key set it already verifies players with, for as long as `-ttl` (1m to 720h), the operator stays in its operators file and the token was issued no earlier than the operator's `tokensNotBefore`. A password change does not end tokens: `game admin operator revoke-tokens` does. A request with a token needs no CSRF token, since a browser never attaches one by itself. The account service never issues a player a token for the `admin` audience: every service's configuration refuses `admin` as its audience.
 
+## Operator console
+
+Every admin listener of `accountsd`, `cloudsaved` and `leaderboardd` serves an operator console at `/admin/`, such as `http://127.0.0.1:9090/admin/`: a web app written with NSGo whose build package `console` (`github.com/nsgo-dev/game/pkg/online/admin/console`) embeds, served from the listener's own origin so the session cookie works without CORS. A player-facing listener never serves it, and a daemon without an `admin:` block serves nothing.
+
+The console signs in to each service's admin listener with the operator's password and TOTP code. Each listener accepts a TOTP code once, so when the services need TOTP the console signs in to the first one and asks for the next code for the rest. Each page asks `whoami` and shows only what the operator's role allows:
+
+| Page | What it does | Permissions |
+| --- | --- | --- |
+| Dashboard | Each service's session, readiness and metrics totals (`GET /admin/v1/health`), the cloud save totals, the boards and the game server's runtime | `health.read`, `cloudsave.read`, `leaderboard.read`, `server.read` |
+| Players | Search accounts; an account's identities, sessions, suspension, saves and scores; suspend and lift, unlink, revoke sessions, export and delete | `accounts.*`, `cloudsave.read`, `leaderboard.read` |
+| Cloud save | An account's slots and kept versions; download a version and restore one | `cloudsave.read`, `cloudsave.read.payload`, `cloudsave.restore` |
+| Leaderboards | Boards and their entries per period; delete, hide and unhide an account's entries and reset a board | `leaderboard.*` |
+| Live server | The game server's runtime, matches, rooms and peers (`gameserver.Inspector`) | `server.read` |
+| Audit log | One service's audit log, filtered by actor, action and time | `audit.read` |
+| Operators | The operators and roles of the operators file in force (`GET /admin/v1/operators`), read-only: `operators.yaml` stays the source of truth | `operators.read` |
+
+A destructive action opens a confirmation that asks for a reason. The console sends the reason in the `X-Admin-Reason` header, percent-encoded since browsers send header values as Latin-1; the listener writes it into the call's audit record as `reason` unless the route records a reason of its own, as suspensions and hidings do, and refuses with 400 a reason that is longer than 500 bytes or holds control characters. A tool may send the header too.
+
+When each service's admin listener is on an origin of its own, give the listener that serves the console a `console.yaml` ([format](formats.md#operator-console)) with the origin of each other listener, and list the console's origin in each other listener's `allowedOrigins`:
+
+```yaml
+version: 1
+title: Star Catcher
+services:
+  cloudsave: https://admin-cloudsave.example.com
+  leaderboard: https://admin-leaderboard.example.com
+  server: https://admin-server.example.com
+```
+
+The browser sends each listener's session cookie to it only when the console and the listener are on the same site (the same registrable domain, whatever the port), since the cookies are `SameSite=Strict`. A game server serves the console by building its `admin.Server` with `Options.Console` set to a `console.Handler`. The page refuses to be framed.
+
+The console's WebAssembly module is 23.2 MiB, 5.5 MiB gzipped, and the whole build a browser downloads on its first load is 5.8 MiB, the module sent gzipped; [`benchmarks/admin-console-budget.json`](../../benchmarks/admin-console-budget.json) budgets it and the package's tests fail beyond it. Hashed files are cached for a year, so a later load fetches only the page and its configuration. `go generate ./pkg/online/admin/console` rebuilds it and records what it was built from in `dist.inputs`, and CI fails when the console's sources or dependencies change without a rebuild.
+
 ## Audit log
 
 Every state-changing request, refused or not, writes an `audit.Record`: the actor `op:<id>`, the route's action (such as `accounts.suspend`), what it acted on, and the method, path, status and whether it came with a session or a token. A missing permission writes `admin.denied` for reads too. Sign-in writes `admin.signin` or `admin.signin.failed`, and sign-out `admin.signout`. A request with no session or token is refused with 401, and recorded as `admin.denied` by `anonymous` when it would have changed something. Every record the listener writes has the remote address in `remote`; behind a proxy that is the proxy's.
@@ -125,6 +160,8 @@ Anonymous requests cost their sender nothing, so their records (`admin.denied` b
 | `cursor` | Continue from the `next` of the previous answer. |
 
 The answer is `{"records": [{"time", "actor", "action", "subject", "data"}], "next", "corrupt"}` in the order the records were written; `next` is absent once there is nothing more, and `corrupt`, present when not zero, counts lines skipped because they are not records, such as one torn by a crash. A last line still being written is left for a later read.
+
+Two more routes serve the console and tools. `GET /admin/v1/operators`, for operators with `operators.read`, answers `{"operators": [{"id", "role", "password", "totp", "tokensNotBefore"}], "roles": {"<role>": ["<pattern>"]}}`: the operators of the file in force, whether each has a password and needs TOTP, never the hash, and the patterns of every role, built-in ones included. `GET /admin/v1/health`, for operators with `health.read`, answers `{"service", "ready", "error", "metrics"}`: the service's readiness check, why it failed, and its metrics in the Prometheus text format, the same ones its metrics listener serves; the daemons pass their `servicehealth.Health` in `ListenOptions.Health`, and a listener without one answers 404. The built-in `viewer` role's `*.read` grants both.
 
 ## Routes of a service
 
