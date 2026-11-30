@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -22,8 +23,8 @@ const (
 )
 
 // newSaveStore returns the store both slots are kept in. Raise saveVersion and give the store a save.WithMigration when either slot changes shape.
-func newSaveStore(store core.Storage) *save.Store {
-	return save.NewStorageStore(store, savePrefix, save.WithVersion(saveVersion))
+func newSaveStore(store core.Storage, opts ...save.Option) *save.Store {
+	return save.NewStorageStore(store, savePrefix, append([]save.Option{save.WithVersion(saveVersion)}, opts...)...)
 }
 
 // runSave is the run slot: everything a run holds, taken as the player arrives on a floor and after every turn. Resuming regenerates the floor's cells from the seed and restores the rest, so the run carries on exactly where it stood, with the same monsters, items and dice rolls to come. Permadeath is the slot's lifetime: it is deleted the moment the run is won or lost, so a dead run cannot be loaded again, and quitting before a blow lands does not undo it, because every turn the player took is already in the slot.
@@ -279,18 +280,51 @@ func (rec records) line() string {
 	return fmt.Sprintf("Runs %d · Wins %d · Deepest floor %d · Most shards %d", rec.Runs, rec.Wins, rec.Deepest, rec.BestShards)
 }
 
-// loadRecords reads the records slot; a missing or unreadable slot is no records, and a slot from a newer version of the game is reported, so it is left for that version rather than overwritten.
-func loadRecords(st *save.Store) (rec records, newer bool) {
-	if err := st.Load(recordsSlot, &rec); err != nil {
-		return records{}, errors.Is(err, save.ErrFutureVersion)
-	}
-	return rec, false
+type saveSlotState struct {
+	name       string
+	diagnostic save.LoadDiagnostic
+	recovered  bool
+	readOnly   bool
+	recovery   *save.Store
 }
 
-// loadRun reads the run slot, reporting ok false when there is no run to resume, and newer when the slot holds a run from a newer version of the game, which this one must leave alone.
-func loadRun(st *save.Store) (s runSave, ok, newer bool) {
-	if err := st.Load(runSlot, &s); err != nil {
-		return runSave{}, false, errors.Is(err, save.ErrFutureVersion)
+func startupSlot[T any](name string, storage core.Storage, info save.LoadResult, err error, check func(T) error) saveSlotState {
+	s := saveSlotState{name: name}
+	switch {
+	case err != nil && !errors.Is(err, save.ErrNotFound):
+		s.diagnostic = save.DiagnosticError(name, err)
+		s.readOnly = true
+	case info.FromBackup:
+		s.diagnostic = save.DiagnosticError(name, info.PrimaryErr)
+		s.recovered = true
+		// Keep a rejected primary out of backup rotation until the first successful save.
+		s.recovery = newSaveStore(storage, save.WithPayloadValidator(func(version int, data json.RawMessage) error {
+			if version != saveVersion {
+				return fmt.Errorf("unsupported save version %d", version)
+			}
+			var value T
+			if err := json.Unmarshal(data, &value); err != nil {
+				return err
+			}
+			if check != nil {
+				return check(value)
+			}
+			return nil
+		}))
 	}
-	return s, true, false
+	return s
+}
+
+func (s *saveSlotState) write(store *save.Store, value any) error {
+	if s.readOnly {
+		return nil
+	}
+	if s.recovery == nil {
+		return store.Save(s.name, value)
+	}
+	if err := s.recovery.Save(s.name, value); err != nil {
+		return err
+	}
+	s.recovery = nil
+	return nil
 }

@@ -1,0 +1,16 @@
+# yaml-language-server: $schema=https://game.nsgo.dev/schemas/l10n.v1.json
+version: 1
+locale: zh
+strings:
+  save.backup: 已从备份恢复{slot}
+  save.backupHelp: 最近的部分进度可能丢失。
+  save.copy: 复制详情
+  save.damaged: "{slot}存档已损坏"
+  save.details: 存档详情
+  save.kept: 已保留原有存档。本次游玩中对该槽位的更改仅在本次有效。
+  save.newer: "{slot}存档需要更新的游戏版本"
+  save.records: 战绩
+  save.run: 探险进度
+  save.unreadable: 无法打开{slot}存档
+  save.update: 请更新游戏以使用此存档。本次游玩中对该槽位的更改仅在本次有效。
+  save.version: 版本 {version} · 构建 {build}

@@ -1,0 +1,16 @@
+# yaml-language-server: $schema=https://game.nsgo.dev/schemas/l10n.v1.json
+version: 1
+locale: en
+strings:
+  save.backup: "{slot} restored from a backup"
+  save.backupHelp: Some recent progress may be missing.
+  save.copy: Copy details
+  save.damaged: "{slot} save is damaged"
+  save.details: Save details
+  save.kept: The original was kept. Changes to this slot will last for this session.
+  save.newer: "{slot} save needs a newer version"
+  save.records: Records
+  save.run: Run
+  save.unreadable: "{slot} save could not be opened"
+  save.update: Update the game to use this save. Changes to this slot will last for this session.
+  save.version: Version {version} · Build {build}

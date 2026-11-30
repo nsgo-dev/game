@@ -31,6 +31,12 @@ go run github.com/nsgo-dev/game/cmd/game project check
 
 Holding a direction keeps walking. The on-screen controls appear from the start on phones and tablets, stay hidden on desktop until the screen is touched, and hide again when a key or controller is used.
 
+## Recovering saved games
+
+The run and records slots load independently. If either loads from a backup, a notice explains that some recent progress may be missing. If there is no usable copy, the game keeps that slot intact and tracks new progress for it in memory for the session. A newer save prompts you to update the game.
+
+**Save details** lets you copy the slot error, game version and build for support. English and Chinese notices live in `strings/`.
+
 ## Running and Testing
 
 Run with hot reload on your host desktop (macOS, Windows, or Linux):

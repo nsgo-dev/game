@@ -359,27 +359,28 @@ func TestQuittingResumesWhereTheRunStood(t *testing.T) {
 	}
 }
 
-// TestUnreadableSlotsStartAfresh starts the app over a run slot that is not valid and one from a newer version of the game: both start a new run, and only the newer one is left alone.
-func TestUnreadableSlotsStartAfresh(t *testing.T) {
+// TestUnreadableRunStartsProtectedSession starts a new run while keeping both unreadable copies.
+func TestUnreadableRunStartsProtectedSession(t *testing.T) {
 	for _, tc := range []struct {
-		name, raw string
-		kept      bool
+		name, raw, title string
 	}{
-		{"corrupt", "{not json", false},
-		{"future", `{"version":99,"data":{"seed":1}}`, true},
-		{"mismatched", `{"version":1,"data":{"seed":1,"floor":42,"health":5,"level":1}}`, false},
-		{"huge-level", `{"version":1,"data":{"seed":1,"floor":0,"health":5,"level":1000000000000000000,"weapon":"rusty-pick"}}`, false},
-		{"negative-draughts", `{"version":1,"data":{"seed":1,"floor":0,"health":5,"level":1,"draughts":-3,"weapon":"rusty-pick"}}`, false},
+		{"corrupt", "{not json", "Run save is damaged"},
+		{"future", `{"version":99,"data":{"seed":1}}`, "Run save needs a newer version"},
+		{"mismatched", `{"version":1,"data":{"seed":1,"floor":42,"health":5,"level":1}}`, "Run save is damaged"},
+		{"huge-level", `{"version":1,"data":{"seed":1,"floor":0,"health":5,"level":1000000000000000000,"weapon":"rusty-pick"}}`, "Run save is damaged"},
+		{"negative-draughts", `{"version":1,"data":{"seed":1,"floor":0,"health":5,"level":1,"draughts":-3,"weapon":"rusty-pick"}}`, "Run save is damaged"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			app, g := startGame(t, []uint64{winSeed}, nsgotest.Storage(map[string]string{runKey: tc.raw}))
+			const backup = "unreadable backup"
+			app, g := startGame(t, []uint64{winSeed}, nsgotest.Storage(map[string]string{runKey: tc.raw, runBackupKey: backup}),
+				nsgotest.Environment(core.Environment{Locale: "en"}))
 			if g.run.seed != winSeed || g.run.floor.index != 0 {
 				t.Fatalf("started seed %d on floor %d, want a new run", g.run.seed, g.run.floor.index+1)
 			}
-			raw, _ := app.Storage().GetItem(runKey)
-			if (raw == tc.raw) != tc.kept {
-				t.Fatalf("run slot = %q, kept %v, want kept %v", raw, raw == tc.raw, tc.kept)
-			}
+			app.Find("text:" + tc.title)
+			keyboard{app}.perform(action{kind: actWait})
+			checkSlotBytes(t, app.Storage(), runKey, tc.raw)
+			checkSlotBytes(t, app.Storage(), runBackupKey, backup)
 		})
 	}
 }

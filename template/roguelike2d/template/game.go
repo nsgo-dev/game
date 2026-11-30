@@ -35,16 +35,15 @@ const moveThreshold = 0.5
 
 // roguelikeGame is the running app: the current run, the input it is played with, the virtual screen it is drawn on, the save slots and the signals the native HUD reads.
 type roguelikeGame struct {
-	data     *gameData
-	run      *run
-	actions  *input.Actions
-	touch    *input.TouchControls
-	viewport screen.Viewport
-	env      *core.Env
-	store    *save.Store
-	records  records
-	// keepRecords and keepRun are set when a slot was written by a newer version of the game, which this one leaves alone.
-	keepRecords, keepRun bool
+	data                 *gameData
+	run                  *run
+	actions              *input.Actions
+	touch                *input.TouchControls
+	viewport             screen.Viewport
+	env                  *core.Env
+	store                *save.Store
+	records              records
+	runSave, recordsSave saveSlotState
 	// newSeed picks each new run's seed.
 	newSeed func() uint64
 
@@ -85,13 +84,14 @@ func newRoot(cx *core.Scope, opts options) core.Node {
 		// controls.touch.yaml is embedded and checked by the tests, so this only happens after an invalid edit.
 		panic(err)
 	}
+	storage := cx.Storage()
 	g := &roguelikeGame{
 		data:     mustLoadData(),
 		actions:  input.NewActions(),
 		touch:    touch,
 		viewport: viewport,
 		env:      cx.Env(),
-		store:    newSaveStore(cx.Storage()),
+		store:    newSaveStore(storage),
 		newSeed:  opts.seed,
 		turn:     core.NewSignal(cx, 0),
 		state:    core.NewSignal(cx, playing),
@@ -107,8 +107,7 @@ func newRoot(cx *core.Scope, opts options) core.Node {
 	g.actions.WatchKeys(cx)
 	g.actions.WatchGamepads(cx)
 
-	g.records, g.keepRecords = loadRecords(g.store)
-	g.start()
+	g.start(storage)
 
 	loop := &game.Loop{
 		Rate:   60,
@@ -119,20 +118,34 @@ func newRoot(cx *core.Scope, opts options) core.Node {
 	if opts.hook != nil {
 		opts.hook(g)
 	}
-	return g.view()
+	return g.view(cx)
 }
 
-// start resumes the run in the run slot, or starts a new one when there is none.
-func (g *roguelikeGame) start() {
-	s, ok, newer := loadRun(g.store)
-	g.keepRun = newer
-	if ok {
-		if r, err := resumeRun(g.data, s, g.saveRun); err == nil {
-			g.setRun(r)
-			return
+// start loads both slots independently and resumes a usable run.
+func (g *roguelikeGame) start(storage core.Storage) {
+	info, err := g.store.LoadInfo(recordsSlot, &g.records, nil)
+	g.recordsSave = startupSlot[records](recordsSlot, storage, info, err, nil)
+
+	var saved runSave
+	var resumed *run
+	info, err = g.store.LoadInfo(runSlot, &saved, func() error {
+		r, err := resumeRun(g.data, saved, g.saveRun)
+		if err != nil {
+			return fmt.Errorf("%w: %v", save.ErrCorrupt, err)
 		}
-		// A slot that does not fit this game's data, such as one saved before an edit to it, cannot be resumed; a new run replaces it.
+		resumed = r
+		return nil
+	})
+	data := g.data
+	g.runSave = startupSlot(runSlot, storage, info, err, func(candidate runSave) error {
+		_, err := resumeRun(data, candidate, nil)
+		return err
+	})
+	if err == nil {
+		g.setRun(resumed)
+		return
 	}
+	// The new run saves as it enters the first floor, so the startup write guard is already set.
 	g.newRun()
 }
 
@@ -157,24 +170,19 @@ func (g *roguelikeGame) setRun(r *run) {
 
 // saveRun writes the run slot, which the run asks for as the player arrives on a floor and after every turn.
 func (g *roguelikeGame) saveRun(s runSave) error {
-	if g.keepRun {
-		return nil
-	}
-	return g.store.Save(runSlot, s)
+	return g.runSave.write(g.store, s)
 }
 
 // finish ends the run: permadeath deletes its slot whether it was won or lost, and the records count it.
 func (g *roguelikeGame) finish() {
-	if !g.keepRun {
+	if !g.runSave.readOnly {
 		if err := g.store.Delete(runSlot); err != nil {
 			g.run.say("The run slot could not be deleted: " + err.Error())
 		}
 	}
 	g.records.add(g.run.summarize())
-	if !g.keepRecords {
-		if err := g.store.Save(recordsSlot, g.records); err != nil {
-			g.run.say("The records could not be saved: " + err.Error())
-		}
+	if err := g.recordsSave.write(g.store, g.records); err != nil {
+		g.run.say("The records could not be saved: " + err.Error())
 	}
 	g.state.Set(g.run.state)
 }
@@ -256,7 +264,7 @@ func sign64(v float64) float64 {
 }
 
 // view lays out the game view, which hears the input and draws the run, under the HUD and the end-of-run panel.
-func (g *roguelikeGame) view() core.Node {
+func (g *roguelikeGame) view(cx *core.Scope) core.Node {
 	gameView := core.View{
 		TestID: "game-view",
 		Style: core.Style{
@@ -296,17 +304,18 @@ func (g *roguelikeGame) view() core.Node {
 	// After Actions.Attach so a touch shows the on-screen controls before they hear it.
 	g.touch.Attach(&gameView)
 
-	return core.View{
-		Style: core.Style{FlexGrow: 1, Background: core.RGB(colorVoid)},
-		Children: []core.Node{
-			gameView,
-			g.hud(),
-			core.Show{
-				When: func() bool { return g.state.Get() != playing },
-				Then: func(*core.Scope) core.Node { return g.endPanel() },
-			},
+	children := []core.Node{
+		gameView,
+		g.hud(),
+		core.Show{
+			When: func() bool { return g.state.Get() != playing },
+			Then: func(*core.Scope) core.Node { return g.endPanel() },
 		},
 	}
+	if g.runSave.diagnostic.Code != "" || g.recordsSave.diagnostic.Code != "" {
+		children = append(children, g.saveNoticeView(cx))
+	}
+	return core.View{Style: core.Style{FlexGrow: 1, Background: core.RGB(colorVoid)}, Children: children}
 }
 
 var (

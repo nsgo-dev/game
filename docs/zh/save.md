@@ -132,6 +132,8 @@ for slot, raw := range headers {
 - 保存成功后通过 `Damaged` 确认已保留损坏副本时，提示「存档已损坏。我们保留了一份副本，以便尝试恢复。」
 - 保存返回 `ErrStorageFull` 时，提示「存储空间不足。请释放一些空间后重试。」
 
+[roguelike2d 模板](template-roguelike2d.md#恢复存档)会提示哪个槽位从备份恢复，并分别保护无法恢复的槽位。从备份恢复后的首次写入使用游戏自带的校验，防止被拒绝的主存档覆盖可读取的备份。
+
 ## 读取错误与检查
 
 关于副本内容的错误是 `*loaderr.Error`（见[错误](errors.md)），它给出副本、在存储的 JSON 中的行号、字段（例如 `data.items[1]`）和修复方法。`FileBackend` 的副本以其文件表示，例如 `saves/slot1.json`，备份为 `saves/slot1.json.bak`；`StorageBackend` 的副本以其存储键表示；自定义 `Backend` 的副本以槽位名表示，备份为 `slot1 (backup)`。上文的哨兵错误仍可用 `errors.Is` 匹配它。

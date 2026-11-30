@@ -132,6 +132,8 @@ Use these messages for player-facing slot errors:
 - If a damaged save was kept aside, as confirmed by `Damaged` after a successful save, show “Your save was damaged. We kept a copy in case it can be recovered.”
 - If saving returns `ErrStorageFull`, show “Storage is full. Free up some space and try again.”
 
+The [roguelike2d template](template-roguelike2d.md#recovering-saved-games) shows which slot recovered from a backup. It protects each unrecoverable slot independently. The first replacement write after backup recovery uses the game's validator to keep the rejected primary from replacing the readable backup.
+
 ## Load errors and checks
 
 An error about a copy's contents is a `*loaderr.Error` (see [Errors](errors.md)) that names the copy, the line in the stored JSON, the field, such as `data.items[1]`, and a fix. A `FileBackend` copy is named by its file, such as `saves/slot1.json` or `saves/slot1.json.bak` for the backup, and a `StorageBackend` copy by its storage key; a custom `Backend`'s copy by its slot, `slot1 (backup)` for the backup. The sentinels above still match it with `errors.Is`.

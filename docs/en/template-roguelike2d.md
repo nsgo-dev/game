@@ -34,6 +34,12 @@ go tool nsgo dev
 
 Holding a direction keeps walking, one step and then one every few frames. The on-screen controls appear from the start on phones and tablets, stay hidden on desktop until the screen is touched, and hide again when a key or controller is used.
 
+## Recovering saved games
+
+The run and records slots load independently. If either loads from a backup, a notice explains that some recent progress may be missing. If there is no usable copy, the game keeps that slot intact and tracks new progress for it in memory for the session. A newer save prompts you to update the game.
+
+**Save details** lets you copy the slot error, game version and build for support. English and Chinese notices live in `strings/`.
+
 ## How it is organised
 
 | File | What it holds |
@@ -49,6 +55,7 @@ Holding a direction keeps walking, one step and then one every few frames. The o
 | `actors.go` | The components of the floor's monsters and items, and the notice and hunt systems that play the monsters' turn. |
 | `run.go` | One run's rules, one turn at a time, without knowing about devices or drawing. |
 | `records.go` | The run and records save slots, the checks a resumed run slot must pass, and the run summary. |
+| `notice.go`, `strings/` | Localized guidance and copyable details for startup save recovery. |
 | `game.go`, `draw.go` | The root component, the fixed-step loop, input, the HUD, the end-of-run panel and drawing. |
 | `*_test.go` | The playthroughs, the bots, the rules, floor generation and the data files. |
 
