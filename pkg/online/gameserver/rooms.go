@@ -314,6 +314,10 @@ type Rooms struct {
 
 	// HostPolicy decides who a room's host is when no peer was named at creation; the zero value is HostOldest.
 	HostPolicy HostPolicy
+	// Modes are the modes QuickJoin may place peers in, keyed by the mode name a room carries in its "mode" setting.
+	Modes map[string]ModeConfig
+	// quickMu serializes QuickJoin, so concurrent calls fill existing rooms instead of each opening one.
+	quickMu sync.Mutex
 
 	// lobbyMu guards the lobby events, which are appended while a room's mu is held and drained by the game.
 	lobbyMu     sync.Mutex

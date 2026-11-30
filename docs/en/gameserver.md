@@ -192,6 +192,7 @@ ready, err := rs.Find(gameserver.RoomFilter{Mode: "ctf", NotFull: true}) // priv
 - `Rooms.List` and `Find` report the name, host, ready count, whether a password is set and the settings beside the old fields; `Find` filters by mode, free seats, waiting state and private rooms.
 - `Rooms.LobbyEvents` drains the ready and host changes a game should broadcast.
 
+`Rooms.QuickJoin(mode, peer)` places a peer in the fullest public room of `mode` with a free seat and opens one when every room is full, so rooms fill before new ones appear; the fullest room wins and the lowest ID breaks ties, so the result is deterministic. `Rooms.Modes` configures each mode's capacity and whether QuickJoin may place a peer in a room whose match already runs (that peer receives the room's Snapshot). Concurrent calls are serialized, so a burst of players fills rooms instead of opening one room each. An unconfigured mode is `ErrUnknownMode`, and a server at `Capacity.MaxRooms` with no free seat is `ErrNoCapacity`.
 ### Capacity and load shedding
 
 The per-room capacity and inbox limits above protect one match. `SetCapacity` caps the whole process, so a host that is full or behind refuses new matches quickly and the matchmaker places them elsewhere, instead of every running match slowing down:
