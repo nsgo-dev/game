@@ -285,6 +285,22 @@ func countOpaque(img image.Image) int {
 	return n
 }
 
+func TestRenderOpsUnsupportedTextUsesTofuGlyphs(t *testing.T) {
+	d := (&core.Drawing{}).SetFillColor(core.RGB(0xffffff)).FillText("体力", 1, 8, core.Font{Size: 8})
+	img := gametest.RenderOps(16, 10, d)
+	n := 0
+	for y := 0; y < 10; y++ {
+		for x := 0; x < 16; x++ {
+			if _, _, _, a := img.At(x, y).RGBA(); a != 0 {
+				n++
+			}
+		}
+	}
+	if n == 0 {
+		t.Fatal("unsupported glyphs rendered as blank text")
+	}
+}
+
 func TestCompareGoldenPartialAlphaRoundTrip(t *testing.T) {
 	t.Run("premultiplied RGBA partial alpha pixels", func(t *testing.T) {
 		// Include the exact reproducer ({R:1, A:200}) plus a full 0..255 alpha ramp
