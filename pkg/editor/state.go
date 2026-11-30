@@ -804,6 +804,8 @@ type Editor struct {
 	selectedFileRev uint64
 	// problems holds the asynchronous assetcheck and project.Check state for the open project.
 	problems problemState
+	// projectReads is read-locked while the problem check or the disk watcher's scan reads the project's files and write-locked by holdProjectReads, so an operation that renames or removes directories runs while neither has a file open.
+	projectReads sync.RWMutex
 	// exportPanel holds the Export & Release panel state, credits pre-flight report, and build output stream.
 	exportPanel exportPanelState
 	// buildRelease holds the full-window Build and Release screen state, preflight checks, preset build steps, logs, failures, results, and readiness checks.

@@ -3,13 +3,13 @@ package editor
 import (
 	"bytes"
 	"cmp"
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
 	"io/fs"
-	"os"
 	"path"
 	"path/filepath"
 	"regexp"
@@ -65,6 +65,9 @@ type problemState struct {
 	timer       *time.Timer
 	scope       *core.Scope
 
+	// cancel cancels the context of the latest check, scheduled or in flight, so its reads stop at the next file once it is superseded, stopped or held off the project (holdProjectReads).
+	cancel context.CancelFunc
+
 	// ignored maps an ignored problem to the SHA-256 hex digest of its file's
 	// live content when ignored. Any subsequent edit to that file changes its
 	// digest and evicts its ignored entries so still-holding problems reappear.
@@ -89,8 +92,8 @@ type problemState struct {
 	objCacheScenePath string
 	objCache          map[string][]assetcheck.Problem
 
-	// checkFn overrides runProjectCheck in internal tests; nil uses runProjectCheckWithOverrides.
-	checkFn func(dir string, reg *sceneformat.ComponentRegistry) ([]assetcheck.Problem, error)
+	// checkFn overrides runProjectCheck in internal tests; nil uses runProjectCheckWithOverrides. Its context is done once the check is superseded, stopped or held off the project.
+	checkFn func(ctx context.Context, dir string, reg *sceneformat.ComponentRegistry) ([]assetcheck.Problem, error)
 }
 
 func (p *problemState) setScope(cx *core.Scope) {
@@ -123,8 +126,39 @@ func (e *Editor) stopProblemCheckTimer() {
 	oldRun := e.problems.run
 	e.problems.run = nil
 	e.problems.scope = nil
+	e.cancelProblemCheckLocked()
 	e.problems.mu.Unlock()
 	oldRun.finish()
+}
+
+// cancelProblemCheckLocked cancels the context of the latest check. The caller holds e.problems.mu.
+func (e *Editor) cancelProblemCheckLocked() {
+	if e.problems.cancel != nil {
+		e.problems.cancel()
+		e.problems.cancel = nil
+	}
+}
+
+// cancelProblemCheckForHold cancels a check scheduled or in flight for holdProjectReads and reports whether there was one, which the hold starts again once it is released. A check reading already still holds its files until it returns, which the hold waits for.
+func (e *Editor) cancelProblemCheckForHold() bool {
+	e.problems.mu.Lock()
+	if !e.problems.running && !e.problems.pending {
+		e.problems.mu.Unlock()
+		return false
+	}
+	if e.problems.timer != nil {
+		e.problems.timer.Stop()
+		e.problems.timer = nil
+	}
+	e.problems.gen++
+	e.problems.running = false
+	e.problems.pending = false
+	oldRun := e.problems.run
+	e.problems.run = nil
+	e.cancelProblemCheckLocked()
+	e.problems.mu.Unlock()
+	oldRun.finish()
+	return true
 }
 
 // resetProblemsForProject cancels any pending or in-flight check and clears all
@@ -158,6 +192,7 @@ func (e *Editor) resetProblemsForProject() {
 	e.problems.highlightedSnippet = ""
 	e.problems.agentPanelOpen = false
 	e.problems.questions = nil
+	e.cancelProblemCheckLocked()
 	e.problems.mu.Unlock()
 
 	e.problems.objCache = nil
@@ -210,6 +245,9 @@ func (e *Editor) startProblemCheck(delay time.Duration) {
 	}
 	e.problems.gen++
 	gen := e.problems.gen
+	e.cancelProblemCheckLocked()
+	ctx, cancel := context.WithCancel(context.Background())
+	e.problems.cancel = cancel
 	if e.problems.projectPath != projectPath {
 		e.problems.projectPath = projectPath
 		e.problems.rawProblems = nil
@@ -240,7 +278,7 @@ func (e *Editor) startProblemCheck(delay time.Duration) {
 			e.problems.timer = nil
 			e.problems.pending = false
 			e.problems.mu.Unlock()
-			e.runProblemCheckAsync(gen, dir, reg, overrides, fn, myRun)
+			e.runProblemCheckAsync(ctx, gen, dir, reg, overrides, fn, myRun)
 		})
 		e.problems.mu.Unlock()
 		oldPendingRun.finish()
@@ -250,25 +288,40 @@ func (e *Editor) startProblemCheck(delay time.Duration) {
 	oldPendingRun.finish()
 	e.notify()
 
-	go e.runProblemCheckAsync(gen, dir, reg, overrides, fn, myRun)
+	go e.runProblemCheckAsync(ctx, gen, dir, reg, overrides, fn, myRun)
 }
 
 func (e *Editor) runProblemCheckAsync(
+	ctx context.Context,
 	gen uint64,
 	dir string,
 	reg *sceneformat.ComponentRegistry,
 	overrides map[string][]byte,
-	fn func(dir string, reg *sceneformat.ComponentRegistry) ([]assetcheck.Problem, error),
+	fn func(ctx context.Context, dir string, reg *sceneformat.ComponentRegistry) ([]assetcheck.Problem, error),
 	myRun *problemCheckRun,
 ) {
 	defer myRun.finish()
 
+	// The check reads the project only while no operation holds it off (holdProjectReads), and one that the hold cancelled while it waited does not read at all.
+	e.projectReads.RLock()
+	reading := true
+	doneReading := func() {
+		if reading {
+			reading = false
+			e.projectReads.RUnlock()
+		}
+	}
+	defer doneReading()
+	if ctx.Err() != nil {
+		return
+	}
+
 	var probs []assetcheck.Problem
 	var err error
 	if fn != nil {
-		probs, err = fn(dir, reg)
+		probs, err = fn(ctx, dir, reg)
 	} else {
-		probs, err = runProjectCheckWithOverrides(dir, reg, overrides)
+		probs, err = runProjectCheckWithOverrides(ctx, dir, reg, overrides)
 	}
 
 	// Collect ignored file paths under mu, then compute their content hashes off the
@@ -297,6 +350,7 @@ func (e *Editor) runProblemCheckAsync(
 			fileHashes[f] = fileContentHash(dir, f, overrides)
 		}
 	}
+	doneReading()
 
 	e.problems.mu.Lock()
 	if e.problems.gen != gen {
@@ -391,7 +445,7 @@ func readProjectFileBounded(root, rel string, maxBytes int64) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	f, err := os.Open(abs)
+	f, err := openShared(abs)
 	if err != nil {
 		return nil, err
 	}
@@ -1145,15 +1199,15 @@ func (d *overlayDirFile) ReadDir(n int) ([]fs.DirEntry, error) {
 // runProjectCheck runs assetcheck.CheckWith (with reg) and project.Check over
 // dir on disk.
 func runProjectCheck(dir string, reg *sceneformat.ComponentRegistry) ([]assetcheck.Problem, error) {
-	return runProjectCheckWithOverrides(dir, reg, nil)
+	return runProjectCheckWithOverrides(context.Background(), dir, reg, nil)
 }
 
 // runProjectCheckWithOverrides runs assetcheck.CheckWith (with reg) and
 // project.Check over dir overlaid with any unsaved in-memory project files,
 // combining and sorting their problems without duplicating faults that
 // assetcheck already reported with file and line.
-func runProjectCheckWithOverrides(dir string, reg *sceneformat.ComponentRegistry, overrides map[string][]byte) ([]assetcheck.Problem, error) {
-	fsys := newOverlayFS(os.DirFS(dir), overrides)
+func runProjectCheckWithOverrides(ctx context.Context, dir string, reg *sceneformat.ComponentRegistry, overrides map[string][]byte) ([]assetcheck.Problem, error) {
+	fsys := newOverlayFS(cancelFS{FS: sharedDirFS(dir), ctx: ctx}, overrides)
 	report, err := assetcheck.CheckWith(fsys, assetcheck.Options{Components: reg})
 	if err != nil {
 		return nil, err

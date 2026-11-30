@@ -107,6 +107,8 @@ func (c *moveFileCmd) do() error {
 		made = append(made, d)
 	}
 	slices.Reverse(made)
+	release := c.ed.holdProjectReads()
+	defer release()
 	if err := plan.Apply(c.root); err != nil {
 		c.removeEmpty(made)
 		return err
@@ -155,6 +157,8 @@ func (c *moveFileCmd) undo() error {
 	for _, p := range slices.Sorted(maps.Keys(writes)) {
 		plan.Writes = append(plan.Writes, refs.Write{Path: p, Data: writes[p]})
 	}
+	release := c.ed.holdProjectReads()
+	defer release()
 	if err := plan.Apply(c.root); err != nil {
 		return err
 	}

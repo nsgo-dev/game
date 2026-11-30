@@ -539,8 +539,10 @@ func (e *Editor) diskWatchTick() {
 	var sceneTriggered, projectTriggered, clipTriggered, permTriggered bool
 	var sceneReverted, projectReverted, clipReverted, permReverted bool
 
+	// The scan reads the project only while no operation holds it off (holdProjectReads).
+	e.projectReads.RLock()
 	if m.sceneHas && m.scenePath != "" {
-		if data, err := os.ReadFile(m.scenePath); err == nil {
+		if data, err := readFileShared(m.scenePath); err == nil {
 			sum := sha256.Sum256(data)
 			if e.isInFlightAutoSaveHash(m.scenePath, sum) {
 				// Ignore the editor's own in-flight autosave write until commit updates sceneHash.
@@ -557,7 +559,7 @@ func (e *Editor) diskWatchTick() {
 		}
 	}
 	if m.projectHas && m.projectPath != "" {
-		if data, err := os.ReadFile(m.projectPath); err == nil {
+		if data, err := readFileShared(m.projectPath); err == nil {
 			sum := sha256.Sum256(data)
 			if e.isInFlightAutoSaveHash(m.projectPath, sum) {
 				// Ignore the editor's own in-flight autosave write until commit updates projectHash.
@@ -574,7 +576,7 @@ func (e *Editor) diskWatchTick() {
 		}
 	}
 	if m.clipHas && m.clipPath != "" {
-		if data, err := os.ReadFile(m.clipPath); err == nil {
+		if data, err := readFileShared(m.clipPath); err == nil {
 			sum := sha256.Sum256(data)
 			if sum == m.clipHash {
 				if m.notifiedClipHas {
@@ -613,6 +615,7 @@ func (e *Editor) diskWatchTick() {
 			}
 		}
 	}
+	e.projectReads.RUnlock()
 
 	if !changed {
 		return
@@ -655,7 +658,7 @@ func (e *Editor) diskWatchTick() {
 
 func listProjectTree(root string) ([]ProjectFile, error) {
 	var out []ProjectFile
-	err := fs.WalkDir(os.DirFS(root), ".", func(p string, d fs.DirEntry, err error) error {
+	err := fs.WalkDir(sharedDirFS(root), ".", func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
 			if p == "." {
 				return err

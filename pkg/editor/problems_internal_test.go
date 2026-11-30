@@ -1,6 +1,7 @@
 package editor
 
 import (
+	"context"
 	"errors"
 	"os"
 	"path/filepath"
@@ -42,7 +43,7 @@ func TestCheckProblemsStaleRunDoesNotOverwriteNewerAndNoGoroutineLeak(t *testing
 	staleProb := []assetcheck.Problem{{File: "stale.scene.yaml", Line: 1, Message: "stale result"}}
 	freshProb := []assetcheck.Problem{{File: "fresh.scene.yaml", Line: 7, Message: "fresh result"}}
 
-	ed.problems.checkFn = func(_ string, _ *sceneformat.ComponentRegistry) ([]assetcheck.Problem, error) {
+	ed.problems.checkFn = func(_ context.Context, _ string, _ *sceneformat.ComponentRegistry) ([]assetcheck.Problem, error) {
 		n := calls.Add(1)
 		if n == 1 {
 			close(firstStarted)
@@ -139,7 +140,7 @@ func TestProblemsPanelLoadingErrorEmptyAndWarningStates(t *testing.T) {
 	var mode atomic.Int32 // 0 = block then error, 1 = problem + warning, 2 = empty
 	started := make(chan struct{})
 
-	ed.problems.checkFn = func(_ string, _ *sceneformat.ComponentRegistry) ([]assetcheck.Problem, error) {
+	ed.problems.checkFn = func(_ context.Context, _ string, _ *sceneformat.ComponentRegistry) ([]assetcheck.Problem, error) {
 		switch mode.Load() {
 		case 0:
 			select {

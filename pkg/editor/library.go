@@ -68,6 +68,8 @@ func (e *Editor) applyPackChange(dir string, c *library.Change, done string) err
 		e.notify()
 		return nil
 	}
+	release := e.holdProjectReads()
+	defer release()
 	undo, err := c.ApplyFiles(dir)
 	if err != nil {
 		return err

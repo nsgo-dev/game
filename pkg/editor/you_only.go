@@ -560,7 +560,7 @@ func representativePatternTarget(action PermissionAction, pat string) string {
 }
 
 func readBoundedPermissionsFile(p string) ([]byte, error) {
-	f, err := os.Open(p)
+	f, err := openShared(p)
 	if err != nil {
 		return nil, err
 	}
