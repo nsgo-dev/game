@@ -216,8 +216,6 @@ func (g *Group) AddCustom(name, uri string, parse func([]byte) (any, error), rel
 	})
 }
 
-// AddCustomLoader is like AddCustom, passing the load's cancellable context to
-// load so long parses can stop promptly on Release or scope disposal.
 // AddCustomSized is like AddCustom, but parse also returns the decoded value's memory size in bytes for a Manager configured with WithMemoryTracker. A negative size is tracked as 0.
 func (g *Group) AddCustomSized(name, uri string, parse func([]byte) (any, int64, error), release func(any)) *Group {
 	var loader customSizedLoader
@@ -534,12 +532,13 @@ func (g *Group) startAtlas(gen uint64, loadCtx context.Context, readFn func(cont
 
 	if prefetch {
 		g.m.cx.Run(func() {
-			g.m.cx.PrefetchImage(spec.img, func(ok bool) {
+			prefetchImage(g.m.cx, spec.img, func(pixels core.Size, ok bool) {
 				if !ok {
 					finish(fmt.Errorf("assets: atlas %q: failed to prefetch image %q", spec.name, spec.img.URI))
 					return
 				}
 				imgOK = true
+				imgWidth, imgHeight = int(pixels.Width), int(pixels.Height)
 				finish(nil)
 			})
 		})

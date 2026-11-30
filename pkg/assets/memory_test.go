@@ -101,6 +101,29 @@ func TestMemoryTrackerTracksDecodedSizesAndRelease(t *testing.T) {
 	}
 }
 
+func TestMemoryTrackerAtlasWithoutPageSizeUsesImageSize(t *testing.T) {
+	mem := gamedebug.NewMemoryTracker()
+	var group *assets.Group
+	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
+		mgr := assets.NewManager(cx,
+			assets.WithMemoryTracker(mem),
+			assets.WithReadAsset(func(context.Context, string) ([]byte, error) {
+				return []byte(`{"frames":{"idle.png":{"frame":{"x":0,"y":0,"w":16,"h":16},"sourceSize":{"w":16,"h":16}}}}`), nil
+			}),
+		)
+		group = mgr.Group("level1").AddAtlas("hero", heroJSONURI, core.Src(heroPNGURI))
+		mgr.LoadGroup("level1", nil)
+		return core.View{}
+	}, envWithMedia()...)
+	app.WaitUntil(time.Second, func() bool { return group.Done() })
+	if got, want := mem.TotalBytes(), int64(32*16*4); got != want {
+		t.Fatalf("TotalBytes() for an atlas without meta.size = %d, want the prefetched 32x16 page, %d", got, want)
+	}
+	if atlas, ok := group.Atlas("hero"); !ok || atlas.PageWidth != 32 || atlas.PageHeight != 16 {
+		t.Fatalf("Atlas(hero) = %v, ok %v; want a 32x16 page from the image", atlas, ok)
+	}
+}
+
 func TestMemoryTrackerSetFSUntracksLoadedAssets(t *testing.T) {
 	mem := gamedebug.NewMemoryTracker()
 	var group *assets.Group
