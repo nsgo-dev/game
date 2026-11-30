@@ -152,6 +152,8 @@ err := store.LoadChecked("slot1", &snap, func() error {
 
 写入失败时，**重试保存**会将当前进度重新写入受影响的存档槽。如果存储空间已满，提示会让玩家先腾出空间。牌局结束后，最后一份可继续游玩的牌桌存档会保留，直到本局结果保存成功。
 
+[Pulse Lanes](template-rhythm.md#保存成绩)在启动时无法读取成绩槽位的情况下会保留原有存档，本次游玩仍可记录最佳成绩。如果写入失败，选择**重试保存**可写入目前的最佳通关成绩。提示显示在菜单和结算界面，闯关时保留完整的游玩区域。
+
 ## 玩家设置（`SettingsStore` 与 `AccessibilitySettings`）
 
 `NewDefaultSettingsStore`（`NewFileSettingsStore` / `NewStorageSettingsStore`）在存档槽之外独立保存 `Settings`（包含 `Audio`、`Bindings`、`Display`、`Controls`、`Camera`、`Locale`、`Accessibility`、`Custom`），同样具备版本信封与备份恢复。调用 `store.Subscribe(fn)` 可在每次 `Save`、`Reset` 或 `Delete` 成功时收到通知（`a11y.NewAssistFromSettings` 借此与 `gameui.SettingsMenu` 实时同步字幕、菜单与特效）。

@@ -34,6 +34,12 @@ go run github.com/nsgo-dev/game/cmd/game project sync
 go run github.com/nsgo-dev/game/cmd/game project check
 ```
 
+## Saving records
+
+Pulse Lanes keeps the best clear and its longest combo for each chart. If the record slot came from a newer game version or cannot be recovered, the game keeps the original save and tracks new results for the current session. Update the game to open a newer save.
+
+The menu and results show the notice. When a write fails, choose **Retry save** to write the best clears earned so far. Free up space first if the notice says storage is full. **Save details** lets you copy the slot error, game version and build for support. The English and Chinese notices live in `strings/`.
+
 ## Running and testing
 
 Run with hot reload on your desktop (macOS, Windows or Linux):
@@ -109,6 +115,7 @@ Every device delays sound and picture by its own amount, and Bluetooth headphone
 - `draw.go`: how the playfield is laid out and drawn on the Canvas.
 - `ui.go`: the native views: the menu, the score, combo and energy, the pause menu, the result and the calibration screen.
 - `records.go`: the saved best clears, and where the calibration is kept.
+- `notice.go`, `strings/`: player guidance and support details for record failures.
 - `project.go`, `main.go`: the parsed `game.yaml` and the entry point.
 - `*_test.go`: the tests. `game_test.go` plays the game through `nsgotest`; `run_test.go` tests the rules and benchmarks a chart; `songs_test.go` checks the songs and fuzzes their format.
 - `nsgo.yaml`: NSGo app metadata and dev settings; its name, id, version and build output and targets follow `game.yaml`.

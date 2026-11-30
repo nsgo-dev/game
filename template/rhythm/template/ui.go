@@ -29,6 +29,13 @@ func (g *rhythmGame) view() core.Node {
 	return core.View{
 		Style: core.Style{FlexGrow: 1, FlexShrink: 1, Background: colorBackground},
 		Children: []core.Node{
+			core.Show{
+				When: func() bool {
+					s := g.screen.Get()
+					return (s == screenMenu || s == screenResult) && g.saveNotice.Get().diagnostic.Code != ""
+				},
+				Then: g.saveNoticeView,
+			},
 			core.Dynamic(func(*core.Scope) core.Node {
 				switch g.screen.Get() {
 				case screenPlay:
@@ -132,12 +139,6 @@ func (g *rhythmGame) menuView() core.Node {
 			TestID:  "offsets",
 			Content: fmt.Sprintf("Audio offset %+d ms · Video offset %+d ms", g.offsets.Audio.Milliseconds(), g.offsets.Video.Milliseconds()),
 			Style:   core.Style{Color: colorTextDim, FontSize: 13, Margin: core.Edges{Top: 8}},
-		},
-		core.Show{
-			When: g.saveFail.Get,
-			Then: func(*core.Scope) core.Node {
-				return core.Text{Content: "Records could not be saved", Style: core.Style{Color: colorTextDim, FontSize: 13}}
-			},
 		},
 	)
 	return core.View{Style: screenStyle, Children: children}

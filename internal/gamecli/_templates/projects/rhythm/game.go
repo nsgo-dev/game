@@ -146,7 +146,7 @@ type rhythmGame struct {
 	result     *core.Signal[resultState]
 	frame      *core.Signal[uint64]
 	saved      *core.Signal[int]
-	saveFail   *core.Signal[bool]
+	saveNotice *core.Signal[saveNotice]
 	clickReady *core.Signal[bool]
 }
 
@@ -187,13 +187,13 @@ func newRhythmGame(cx *core.Scope) *rhythmGame {
 		result:      core.NewSignal(cx, resultState{}),
 		frame:       core.NewSignal(cx, uint64(0)),
 		saved:       core.NewSignal(cx, 0),
-		saveFail:    core.NewSignal(cx, false),
+		saveNotice:  core.NewSignal(cx, saveNotice{}),
 		clickReady:  core.NewSignal(cx, false),
 	}
 	g.offsets, _ = g.offsetStore.Get(g.device)
 	var err error
 	g.records, err = g.recordStore.Load()
-	g.saveFail.Set(err != nil)
+	g.saveNotice.Set(recordNotice(err, true))
 	for si, s := range g.lib.Songs {
 		for ci := range s.Charts {
 			g.items = append(g.items, menuItem{song: si, chart: ci})
@@ -483,7 +483,7 @@ func (g *rhythmGame) finish() {
 		song := &g.lib.Songs[g.song]
 		if g.records.Record(chartKey(song, &song.Charts[g.chart]), res.Score, res.MaxCombo) {
 			res.NewBest = true
-			g.saveFail.Set(g.recordStore.Save(g.records) != nil)
+			g.saveRecords()
 			g.saved.Update(func(n int) int { return n + 1 })
 		}
 	}
@@ -492,6 +492,14 @@ func (g *rhythmGame) finish() {
 	g.cursor.Set(resultRetry)
 	g.actions.Reset()
 	g.screen.Set(screenResult)
+}
+
+// saveRecords writes the best clears so far, including any from failed writes.
+func (g *rhythmGame) saveRecords() {
+	if g.saveNotice.Get().blocked {
+		return
+	}
+	g.saveNotice.Set(recordNotice(g.recordStore.Save(g.records), false))
 }
 
 // pause stops a chart being played, its clock and its music, and shows the pause menu.

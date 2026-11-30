@@ -152,6 +152,8 @@ The [cards2d template](template-cards2d.md) shows a localized notice when either
 
 For a failed write, **Retry save** retries the current progress for each affected slot. If storage is full, the notice tells the player to free up space first. A finished deal's last playable table remains on disk until its result is saved.
 
+[Pulse Lanes](template-rhythm.md#saving-records) keeps the record slot intact when startup cannot read it. New best clears are available for the session. If a write fails, **Retry save** saves the best clears earned so far. The notice appears on the menu and results, leaving the playfield available for the chart.
+
 ## Player settings (`SettingsStore` & `AccessibilitySettings`)
 
 `NewDefaultSettingsStore` (`NewFileSettingsStore` / `NewStorageSettingsStore`) persists `Settings` (`Audio`, `Bindings`, `Display`, `Controls`, `Camera`, `Locale`, `Accessibility`, `Custom`) outside save slots with the same versioned envelope and backup recovery. Call `store.Subscribe(fn)` to react whenever `Save`, `Reset`, or `Delete` succeeds (used by `a11y.NewAssistFromSettings` to keep captions, menus, and effects synchronized with `gameui.SettingsMenu`).
