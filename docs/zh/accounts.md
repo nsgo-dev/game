@@ -48,8 +48,8 @@ saves, _ := svc.RefreshFor(ctx, again.Session, "cloudsave")       // 云存档�
 | `SignInEmail` | 用邮箱和密码登录 |
 | `SignInIdentity` | 用身份提供方的凭据登录，身份是新的时会新建账号 |
 | `LinkIdentity` | 把身份提供方的身份绑定到账号 |
-| `ChangePassword` | 校验旧密码后替换邮箱账号的密码 |
-| `UnlinkIdentity` | 移除身份提供方，同时保留其他登录方式 |
+| `ChangePassword` | 校验旧密码后替换邮箱账号的密码，并让其他所有设备退出登录 |
+| `UnlinkIdentity` | 移除身份提供方，但不会移除账号最后一种登录方式 |
 | `Refresh` / `SignOut` | 为会话签发新的游戏服务器令牌 / 吊销会话 |
 | `RefreshFor` | 为会话签发给其他受众的新令牌：`ServiceAudience` 或 `audiences` 中的一项 |
 | `Profile` | 账号、邮箱及已绑定的身份；`Profile.Guest` 表示是否为游客 |
@@ -157,19 +157,21 @@ allowedOrigins:
 - 拒绝一个不存在的邮箱所花的时间与拒绝错误密码相同，所以登录不会暴露某个邮箱是否有账号。`Register` 和 `LinkEmail` 则会暴露：邮箱已属于某个账号时它们返回 `ErrTaken`（`409 taken`），任何人不需要密码就能在这里试探一个邮箱。请按客户端对这些请求限流。
 - `Register`、`LinkEmail` 与 `ChangePassword` 拒绝字符数少于 `password.minLength` 或字节数超过 `MaxPasswordBytes` 的密码，返回 `ErrWeakPassword`。`accounts.ValidatePassword` 不做哈希、按同一规则检查，客户端表单可以在提交前先校验密码。
 - 会话密钥是 256 位随机数，存储里只保存其 SHA-256。
+- `ChangePassword(ctx, account, keep, old, new)` 会结束账号除 `keep`（发起修改的设备的会话）之外的所有会话，用泄露的密码登录过的设备从此无法再刷新。`keep` 为零值时所有会话都会结束，包括调用方自己的；`keep` 属于其他账号时返回 `ErrInvalidCredentials`。在修改前一刻刚校验过旧密码的登录会得到 `ErrInvalidCredentials`，而不是一个在修改后仍然有效的会话；按新成本重新哈希旧密码也无法撤销修改。已签发的令牌在过期前仍然有效。
+- `UnlinkIdentity` 拒绝移除最后一种登录方式（`ErrLastCredential`）：存储在同一步里完成检查和移除，两台设备同时解绑账号的两个身份时不会都成功。
 - `Credentials.Session` 与 `Credentials.Token` 是 `Secret` 值，打印、写日志和序列化时都显示为 `[redacted]`；只有真正要发送它的地方才调用 `Reveal` 取值。服务只记录账号事件（创建、登录、绑定）及账号 ID 和提供方名称，从不记录密码、会话密钥、令牌或身份凭据。
 - 签名密钥是以 `0600` 权限写入的 PKCS #8 PEM 文件；Postgres DSN 从环境变量读取，不放在命令行上。
 
 ## 存储
 
-`Store` 是服务保存记录的接口。实现必须以原子方式保证唯一性，两台设备抢同一个邮箱或身份时不会都成功。
+`Store` 是服务保存记录的接口。实现必须以原子方式保证唯一性，两台设备抢同一个邮箱或身份时不会都成功。实现还要让 `UnlinkIdentity` 的最后凭据检查、`ChangePasswordHash` 对其他会话的撤销以及 `CreateSession` 的密码检查，分别与它们所保护的修改原子地完成。
 
 ```go
 store, err := sqlitestore.Open(ctx, "accounts.db")                  // 单个服务进程
 store, err := pgstore.Open(ctx, os.Getenv("ACCOUNTS_POSTGRES_DSN")) // 多个进程
 ```
 
-`sqlitestore` 使用纯 Go 的 `modernc.org/sqlite` 驱动，启用预写日志并只用一个连接；`pgstore` 使用 `github.com/jackc/pgx/v5`，建表时持有咨询锁。两者都会在表缺失时创建，并拒绝结构版本比自己新的数据库。`NewMemoryStore` 把一切保存在内存中，用于测试和原型。
+`sqlitestore` 使用纯 Go 的 `modernc.org/sqlite` 驱动，启用预写日志并只用一个连接；`pgstore` 使用 `github.com/jackc/pgx/v5`，建表时持有咨询锁，在修改账号凭据或为账号创建会话时锁住该账号的行（`Dialect.RowLock`）。两者都会在表缺失时创建，并拒绝结构版本比自己新的数据库。`NewMemoryStore` 把一切保存在内存中，用于测试和原型。
 
 自己实现的存储要通过 `storetest.Run`：
 
@@ -193,14 +195,14 @@ func TestContract(t *testing.T) {
 | `POST /v1/signout` | `{"session"}` | 204 |
 | `POST /v1/link/email` | `{"email", "password"}`，带 `accounts` bearer 令牌 | 204 |
 | `POST /v1/link/identity` | `{"provider", "credential"}`，带 `accounts` bearer 令牌 | 204 |
-| `POST /v1/password` | `{"oldPassword", "newPassword"}`，带 `accounts` bearer 令牌 | 204 |
+| `POST /v1/password` | `{"oldPassword", "newPassword", "session"}`，带 `accounts` bearer 令牌；结束账号的其他所有会话 | 204 |
 | `POST /v1/unlink/identity` | `{"provider"}`，带 `accounts` bearer 令牌 | 204 |
 | `GET /v1/me` | `accounts` bearer 令牌 | 账号资料 |
 | `GET /v1/me/export` | `accounts` bearer 令牌 | 账号数据导出 |
 | `DELETE /v1/me` | `accounts` bearer 令牌 | 204 |
 | `GET /v1/keys` | | YAML 格式的密钥集 |
 
-凭据为 `{"account", "session", "token", "expires", "created"}`，新建账号时状态码为 201。登录返回的令牌给游戏服务器用；带 `audience` 的 `refresh` 则返回该受众的令牌。需要 bearer 令牌的接口只接受 `accounts` 令牌，其他令牌一律返回 `invalid_token`。错误为 `{"error": code}`：`invalid_credentials` 和 `invalid_token` 为 401，`guests_disabled` 为 403，`not_found` 为 404，`taken`、`already_linked` 和 `last_credential` 为 409，`request_too_large` 为 413，`bad_request`、`invalid_email`、`weak_password`、`unknown_provider` 和 `unknown_audience` 为 400，请求被取消或超时（例如高负载下等待密码哈希槽位）时 `unavailable` 为 503，`internal` 为 500。请求体限制为 32 KiB，未知字段会被拒绝。对 `allowedOrigins` 中的 origin，处理器会应答 CORS 预检请求并允许 `Authorization` 和 `Content-Type`；其他 origin 不会收到 CORS 响应头。处理器本身不限制请求速率：请放在 TLS 和限流器之后运行。
+凭据为 `{"account", "session", "token", "expires", "created"}`，新建账号时状态码为 201。登录返回的令牌给游戏服务器用；带 `audience` 的 `refresh` 则返回该受众的令牌。需要 bearer 令牌的接口只接受 `accounts` 令牌，其他令牌一律返回 `invalid_token`。错误为 `{"error": code}`：`invalid_credentials` 和 `invalid_token` 为 401，`guests_disabled` 为 403，`not_found` 为 404，`taken`、`already_linked` 和 `last_credential` 为 409，`request_too_large` 为 413，`bad_request`、`invalid_email`、`weak_password`、`unknown_provider` 和 `unknown_audience` 为 400，请求被取消或超时（例如高负载下等待密码哈希槽位）时 `unavailable` 为 503，`internal` 为 500。`POST /v1/password` 只保留请求中的 `session`，它必须属于 bearer 令牌对应的账号（否则返回 `invalid_credentials`）；不带 `session` 时账号的所有会话都会结束，包括调用方自己的。请求体限制为 32 KiB，未知字段会被拒绝。对 `allowedOrigins` 中的 origin，处理器会应答 CORS 预检请求并允许 `Authorization` 和 `Content-Type`；其他 origin 不会收到 CORS 响应头。处理器本身不限制请求速率：请放在 TLS 和限流器之后运行。
 
 `GET /v1/me/export` 以 `{"account": {"id", "email", "created"}, "identities": [{"provider", "subject"}]}`（`accounts.Export`）返回账号数据，不含密码、密码哈希、会话密钥或令牌。`DELETE /v1/me` 永久删除账号及其邮箱、身份和全部会话，此后任何设备都无法再刷新或登录该账号；已签发的令牌在过期前仍然有效。删除账号不会擦除玩家的云存档和排行榜成绩：部署方必须先在其他服务中删除这些数据，才能对外提供完整的账号删除。
 

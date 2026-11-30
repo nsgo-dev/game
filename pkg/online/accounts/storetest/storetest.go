@@ -24,11 +24,15 @@ func Run(t *testing.T, open func(t *testing.T) accounts.Store) {
 		{"CreateIsAtomic", testCreateIsAtomic},
 		{"SetEmail", testSetEmail},
 		{"SetPasswordHash", testSetPasswordHash},
+		{"ChangePasswordHash", testChangePasswordHash},
 		{"LinkIdentity", testLinkIdentity},
 		{"UnlinkIdentity", testUnlinkIdentity},
+		{"UnlinkKeepsLastCredential", testUnlinkKeepsLastCredential},
 		{"Sessions", testSessions},
 		{"DeleteAccount", testDeleteAccount},
 		{"ConcurrentClaims", testConcurrentClaims},
+		{"ConcurrentUnlinks", testConcurrentUnlinks},
+		{"ConcurrentSignInAndPasswordChange", testConcurrentSignInAndPasswordChange},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) { tt.f(t, open(t)) })
@@ -145,14 +149,78 @@ func testSetPasswordHash(t *testing.T, s accounts.Store) {
 	ctx := context.Background()
 	mustCreate(t, s, account("a1", "ada@example.com"), "old")
 	mustCreate(t, s, account("guest", ""), "")
-	if err := s.SetPasswordHash(ctx, "a1", "new"); err != nil {
+	if err := s.CreateSession(ctx, accounts.Session{ID: "s1", AccountID: "a1", SecretHash: "x", Created: at}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetPasswordHash(ctx, "a1", "old", "new"); err != nil {
 		t.Fatalf("SetPasswordHash = %v", err)
 	}
 	if _, hash, _ := s.AccountByEmail(ctx, "ada@example.com"); hash != "new" {
 		t.Fatalf("hash = %q, want new", hash)
 	}
-	wantErr(t, "SetPasswordHash(guest)", s.SetPasswordHash(ctx, "guest", "h"), accounts.ErrNotFound)
-	wantErr(t, "SetPasswordHash(missing)", s.SetPasswordHash(ctx, "missing", "h"), accounts.ErrNotFound)
+	if _, err := s.Session(ctx, "s1"); err != nil {
+		t.Fatalf("session after SetPasswordHash = %v, want kept", err)
+	}
+	// A hash that changed since it was read is not replaced, so a rehash cannot undo a password change.
+	wantErr(t, "SetPasswordHash(stale old hash)", s.SetPasswordHash(ctx, "a1", "old", "rehashed"), accounts.ErrNotFound)
+	if _, hash, _ := s.AccountByEmail(ctx, "ada@example.com"); hash != "new" {
+		t.Fatalf("hash after a stale SetPasswordHash = %q, want new", hash)
+	}
+	wantErr(t, "SetPasswordHash(guest)", s.SetPasswordHash(ctx, "guest", "", "h"), accounts.ErrNotFound)
+	wantErr(t, "SetPasswordHash(missing)", s.SetPasswordHash(ctx, "missing", "", "h"), accounts.ErrNotFound)
+}
+
+func testChangePasswordHash(t *testing.T, s accounts.Store) {
+	ctx := context.Background()
+	mustCreate(t, s, account("a1", "ada@example.com"), "old")
+	mustCreate(t, s, account("a2", "bob@example.com"), "bob")
+	mustCreate(t, s, account("guest", ""), "")
+	for _, sess := range []accounts.Session{
+		{ID: "phone", AccountID: "a1"}, {ID: "laptop", AccountID: "a1"}, {ID: "console", AccountID: "a1"}, {ID: "bob", AccountID: "a2"},
+	} {
+		sess.SecretHash, sess.Created = "x", at
+		if err := s.CreateSession(ctx, sess); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := s.ChangePasswordHash(ctx, "a1", "new", "phone"); err != nil {
+		t.Fatalf("ChangePasswordHash = %v", err)
+	}
+	if _, hash, _ := s.AccountByEmail(ctx, "ada@example.com"); hash != "new" {
+		t.Fatalf("hash = %q, want new", hash)
+	}
+	if _, err := s.Session(ctx, "phone"); err != nil {
+		t.Fatalf("kept session = %v", err)
+	}
+	for _, id := range []string{"laptop", "console"} {
+		_, err := s.Session(ctx, id)
+		wantErr(t, "other session "+id+" after ChangePasswordHash", err, accounts.ErrNotFound)
+	}
+	if _, err := s.Session(ctx, "bob"); err != nil {
+		t.Fatalf("another account's session = %v, want untouched", err)
+	}
+	// Keeping another account's session keeps none of this one's, and leaves the other account's alone.
+	if err := s.ChangePasswordHash(ctx, "a1", "newer", "bob"); err != nil {
+		t.Fatalf("ChangePasswordHash(keep another account's) = %v", err)
+	}
+	_, err := s.Session(ctx, "phone")
+	wantErr(t, "session after ChangePasswordHash keeping none of the account's", err, accounts.ErrNotFound)
+	if _, err := s.Session(ctx, "bob"); err != nil {
+		t.Fatalf("another account's session = %v, want untouched", err)
+	}
+	wantErr(t, "ChangePasswordHash(guest)", s.ChangePasswordHash(ctx, "guest", "h", ""), accounts.ErrNotFound)
+	wantErr(t, "ChangePasswordHash(missing)", s.ChangePasswordHash(ctx, "missing", "h", ""), accounts.ErrNotFound)
+
+	// A session opened with a password hash is stored only while that is still the account's.
+	wantErr(t, "CreateSession(stale password hash)", s.CreateSession(ctx, accounts.Session{ID: "late", AccountID: "a1", SecretHash: "x", Created: at, PasswordHash: "new"}), accounts.ErrInvalidCredentials)
+	_, err = s.Session(ctx, "late")
+	wantErr(t, "session refused for a stale password hash", err, accounts.ErrNotFound)
+	if err := s.CreateSession(ctx, accounts.Session{ID: "fresh", AccountID: "a1", SecretHash: "x", Created: at, PasswordHash: "newer"}); err != nil {
+		t.Fatalf("CreateSession(current password hash) = %v", err)
+	}
+	if got, err := s.Session(ctx, "fresh"); err != nil || got.PasswordHash != "" {
+		t.Fatalf("Session = %+v, %v; want stored without its password hash", got, err)
+	}
 }
 
 func testLinkIdentity(t *testing.T, s accounts.Store) {
@@ -189,7 +257,8 @@ func testLinkIdentity(t *testing.T, s accounts.Store) {
 
 func testUnlinkIdentity(t *testing.T, s accounts.Store) {
 	ctx := context.Background()
-	mustCreate(t, s, account("a1", ""), "")
+	// The email address keeps a way to sign in once the identity is gone.
+	mustCreate(t, s, account("a1", "ada@example.com"), "hash")
 	mustCreate(t, s, account("a2", ""), "")
 	identity := accounts.Identity{Provider: "steam", Subject: "765"}
 	if err := s.LinkIdentity(ctx, "a1", identity, at); err != nil {
@@ -202,6 +271,106 @@ func testUnlinkIdentity(t *testing.T, s accounts.Store) {
 	wantErr(t, "identity after unlink", err, accounts.ErrNotFound)
 	wantErr(t, "UnlinkIdentity(again)", s.UnlinkIdentity(ctx, "a1", "steam"), accounts.ErrNotFound)
 	wantErr(t, "UnlinkIdentity(missing account)", s.UnlinkIdentity(ctx, "missing", "steam"), accounts.ErrNotFound)
+}
+
+func testUnlinkKeepsLastCredential(t *testing.T, s accounts.Store) {
+	ctx := context.Background()
+	steam := accounts.Identity{Provider: "steam", Subject: "765"}
+	gc := accounts.Identity{Provider: "gamecenter", Subject: "G:1"}
+	mustCreate(t, s, account("one", ""), "", steam)
+	wantErr(t, "UnlinkIdentity(only identity)", s.UnlinkIdentity(ctx, "one", "steam"), accounts.ErrLastCredential)
+	if a, err := s.AccountByIdentity(ctx, steam); err != nil || a.ID != "one" {
+		t.Fatalf("identity after a refused unlink = %+v, %v", a, err)
+	}
+	wantErr(t, "UnlinkIdentity(other provider)", s.UnlinkIdentity(ctx, "one", "gamecenter"), accounts.ErrNotFound)
+
+	mustCreate(t, s, account("two", ""), "", gc, accounts.Identity{Provider: "steam", Subject: "766"})
+	if err := s.UnlinkIdentity(ctx, "two", "steam"); err != nil {
+		t.Fatalf("UnlinkIdentity(one of two) = %v", err)
+	}
+	wantErr(t, "UnlinkIdentity(the remaining one)", s.UnlinkIdentity(ctx, "two", "gamecenter"), accounts.ErrLastCredential)
+
+	// An email address is a credential: an account with one can drop its only identity.
+	mustCreate(t, s, account("mail", "ada@example.com"), "hash", accounts.Identity{Provider: "steam", Subject: "767"})
+	if err := s.UnlinkIdentity(ctx, "mail", "steam"); err != nil {
+		t.Fatalf("UnlinkIdentity(only identity of an email account) = %v", err)
+	}
+}
+
+// testConcurrentUnlinks unlinks both identities of an account without an email address at once, many times: exactly one may succeed, or the account is left with no way to sign in.
+func testConcurrentUnlinks(t *testing.T, s accounts.Store) {
+	ctx := context.Background()
+	const rounds = 20
+	providers := []string{"gamecenter", "steam"}
+	for round := range rounds {
+		id := fmt.Sprintf("u%d", round)
+		mustCreate(t, s, account(id, ""), "",
+			accounts.Identity{Provider: "gamecenter", Subject: "G:" + id}, accounts.Identity{Provider: "steam", Subject: "S:" + id})
+		start := make(chan struct{})
+		errs := make([]error, len(providers))
+		var wg sync.WaitGroup
+		for i, p := range providers {
+			wg.Go(func() {
+				<-start
+				errs[i] = s.UnlinkIdentity(ctx, id, p)
+			})
+		}
+		close(start)
+		wg.Wait()
+		ok := 0
+		for i, err := range errs {
+			switch {
+			case err == nil:
+				ok++
+			case !errors.Is(err, accounts.ErrLastCredential):
+				t.Fatalf("round %d: UnlinkIdentity(%s) = %v, want nil or ErrLastCredential", round, providers[i], err)
+			}
+		}
+		left, err := s.Identities(ctx, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if ok != 1 || len(left) != 1 {
+			t.Fatalf("round %d: %d concurrent unlinks succeeded and %d identities are left (%v), want 1 and 1", round, ok, len(left), errs)
+		}
+	}
+}
+
+// testConcurrentSignInAndPasswordChange opens a session with the old password hash while the password changes, many times: the session must either be refused or be deleted by the change, never survive it.
+func testConcurrentSignInAndPasswordChange(t *testing.T, s accounts.Store) {
+	ctx := context.Background()
+	const rounds = 20
+	for round := range rounds {
+		id := fmt.Sprintf("p%d", round)
+		mustCreate(t, s, account(id, id+"@example.com"), "old")
+		if err := s.CreateSession(ctx, accounts.Session{ID: id + "-keep", AccountID: id, SecretHash: "x", Created: at}); err != nil {
+			t.Fatal(err)
+		}
+		start := make(chan struct{})
+		var createErr, changeErr error
+		var wg sync.WaitGroup
+		wg.Go(func() {
+			<-start
+			createErr = s.CreateSession(ctx, accounts.Session{ID: id + "-racer", AccountID: id, SecretHash: "x", Created: at, PasswordHash: "old"})
+		})
+		wg.Go(func() {
+			<-start
+			changeErr = s.ChangePasswordHash(ctx, id, "new", id+"-keep")
+		})
+		close(start)
+		wg.Wait()
+		if changeErr != nil {
+			t.Fatalf("round %d: ChangePasswordHash = %v", round, changeErr)
+		}
+		if createErr != nil && !errors.Is(createErr, accounts.ErrInvalidCredentials) {
+			t.Fatalf("round %d: CreateSession = %v, want nil or ErrInvalidCredentials", round, createErr)
+		}
+		_, err := s.Session(ctx, id+"-racer")
+		wantErr(t, fmt.Sprintf("round %d: session opened with the old password after the change", round), err, accounts.ErrNotFound)
+		if _, err := s.Session(ctx, id+"-keep"); err != nil {
+			t.Fatalf("round %d: kept session = %v", round, err)
+		}
+	}
 }
 
 func testSessions(t *testing.T, s accounts.Store) {
