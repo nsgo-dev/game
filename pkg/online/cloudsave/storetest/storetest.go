@@ -82,8 +82,8 @@ func testEmpty(t *testing.T, s cloudsave.Store) {
 	if _, err := s.Append(ctx, "a", "main", cloudsave.Write{Delete: true, Match: cloudsave.MatchAny, Created: epoch, Keep: 5, MaxSlots: 10}); !errors.Is(err, cloudsave.ErrNotFound) {
 		t.Fatalf("delete of a missing slot = %v", err)
 	}
-	if err := s.Purge(ctx, "a", "main"); err != nil {
-		t.Fatalf("Purge = %v", err)
+	if p, err := s.Purge(ctx, "a", "main"); err != nil || p != (cloudsave.Purged{}) {
+		t.Fatalf("Purge of a missing slot = %+v, %v", p, err)
 	}
 }
 
@@ -257,8 +257,9 @@ func testPurge(t *testing.T, s cloudsave.Store) {
 	if slots, err := s.Slots(ctx, "a"); err != nil || numbers(slots) != "a:1 main:2 z:1 " {
 		t.Fatalf("Slots = %q, %v", numbers(slots), err)
 	}
-	if err := s.Purge(ctx, "a", "main"); err != nil {
-		t.Fatal(err)
+	// Purge returns what it removed: the slot, its two kept versions and the head's hash.
+	if p, err := s.Purge(ctx, "a", "main"); err != nil || p != (cloudsave.Purged{Slots: 1, Versions: 2, Head: cloudsave.Hash([]byte("main2"))}) {
+		t.Fatalf("Purge = %+v, %v", p, err)
 	}
 	if _, err := s.Versions(ctx, "a", "main"); !errors.Is(err, cloudsave.ErrNotFound) {
 		t.Fatalf("purged Versions = %v", err)
@@ -271,8 +272,8 @@ func testPurge(t *testing.T, s cloudsave.Store) {
 
 func testPurgeAccount(t *testing.T, s cloudsave.Store) {
 	ctx := context.Background()
-	if err := s.PurgeAccount(ctx, "nobody"); err != nil {
-		t.Fatalf("PurgeAccount of an empty account = %v", err)
+	if p, err := s.PurgeAccount(ctx, "nobody"); err != nil || p != (cloudsave.Purged{}) {
+		t.Fatalf("PurgeAccount of an empty account = %+v, %v", p, err)
 	}
 	for _, slot := range []string{"main", "a", "gone"} {
 		mustAppend(t, s, "a", slot, write(slot, cloudsave.MatchAny, 0))
@@ -280,8 +281,9 @@ func testPurgeAccount(t *testing.T, s cloudsave.Store) {
 	mustAppend(t, s, "a", "main", write("main2", cloudsave.MatchAny, time.Second))
 	mustAppend(t, s, "a", "gone", cloudsave.Write{Delete: true, Match: cloudsave.MatchAny, Created: epoch.Add(2 * time.Second), Keep: 5, MaxSlots: 10})
 	mustAppend(t, s, "b", "main", write("b", cloudsave.MatchAny, 0))
-	if err := s.PurgeAccount(ctx, "a"); err != nil {
-		t.Fatal(err)
+	// PurgeAccount returns what it removed: three slots, the deleted one included, and their five versions, the deletion among them.
+	if p, err := s.PurgeAccount(ctx, "a"); err != nil || p != (cloudsave.Purged{Slots: 3, Versions: 5}) {
+		t.Fatalf("PurgeAccount = %+v, %v", p, err)
 	}
 	// Nothing of a remains: no slot, live or deleted, and no kept version of any.
 	if slots, err := s.Slots(ctx, "a"); err != nil || len(slots) != 0 {
@@ -334,8 +336,9 @@ func testStats(t *testing.T, s cloudsave.Store) {
 	// A deleted slot is no longer live, but its kept versions and its account still count.
 	mustAppend(t, s, "b", "main", cloudsave.Write{Delete: true, Match: cloudsave.MatchAny, Created: epoch, Keep: 2, MaxSlots: 10})
 	want(cloudsave.Stats{Accounts: 2, Slots: 1, Bytes: 11})
-	if err := s.Purge(ctx, "b", "main"); err != nil {
-		t.Fatal(err)
+	// The head of a deleted slot is a deletion, so Purge names no hash.
+	if p, err := s.Purge(ctx, "b", "main"); err != nil || p != (cloudsave.Purged{Slots: 1, Versions: 2}) {
+		t.Fatalf("Purge of a deleted slot = %+v, %v", p, err)
 	}
 	want(cloudsave.Stats{Accounts: 1, Slots: 1, Bytes: 4})
 }

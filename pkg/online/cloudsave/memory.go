@@ -133,22 +133,34 @@ func (m *MemoryStore) purgeDeleted(slots map[string][]Version, limit int) {
 }
 
 // Purge implements Store.
-func (m *MemoryStore) Purge(_ context.Context, account, slot string) error {
+func (m *MemoryStore) Purge(_ context.Context, account, slot string) (Purged, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	var p Purged
+	if vs := m.accounts[account][slot]; len(vs) > 0 {
+		p.Slots, p.Versions = 1, len(vs)
+		if head := vs[len(vs)-1]; !head.Deleted {
+			p.Head = head.Hash
+		}
+	}
 	delete(m.accounts[account], slot)
 	if len(m.accounts[account]) == 0 {
 		delete(m.accounts, account)
 	}
-	return nil
+	return p, nil
 }
 
 // PurgeAccount implements Store.
-func (m *MemoryStore) PurgeAccount(_ context.Context, account string) error {
+func (m *MemoryStore) PurgeAccount(_ context.Context, account string) (Purged, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	var p Purged
+	for _, vs := range m.accounts[account] {
+		p.Slots++
+		p.Versions += len(vs)
+	}
 	delete(m.accounts, account)
-	return nil
+	return p, nil
 }
 
 // Stats implements Store.

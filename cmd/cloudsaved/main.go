@@ -17,6 +17,7 @@ package main
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"flag"
 	"fmt"
@@ -138,9 +139,9 @@ func runServe(ctx context.Context, args []string, stderr io.Writer, ready func(s
 		return err
 	}
 	defer func() { _ = store.Close() }()
-	// The probes read through a handle of their own on SQLite, so a long write on the store's single connection neither fails /readyz nor waits behind a scrape's counts.
+	// The probes and the operators' statistics read through a handle of their own on SQLite, so a long write on the store's single connection neither fails /readyz nor waits behind a count, and no count holds the connection players wait for.
 	probe := store.DB()
-	if cfg.Metrics != "" && *sqlitePath != "" && *sqlitePath != ":memory:" {
+	if (cfg.Metrics != "" || cfg.Admin != nil) && *sqlitePath != "" && *sqlitePath != ":memory:" {
 		reader, err := sqlitestore.OpenReader(ctx, *sqlitePath)
 		if err != nil {
 			return fmt.Errorf("metrics: %w", err)
@@ -150,7 +151,7 @@ func runServe(ctx context.Context, args []string, stderr io.Writer, ready func(s
 	}
 
 	log := slog.New(slog.NewJSONHandler(stderr, nil))
-	svc, err := cloudsave.New(cfg, cloudsave.Options{Store: store, Tokens: verifier, Logger: log})
+	svc, err := newService(cfg, store, verifier, probe, log)
 	if err != nil {
 		return err
 	}
@@ -199,6 +200,13 @@ func runServe(ctx context.Context, args []string, stderr io.Writer, ready func(s
 		ready(ln.Addr().String())
 	}
 	return waitAndShutdown(ctx, srv, metrics, errc, adm)
+}
+
+// newService returns the cloud save service on store, whose operator statistics count through probe, a handle on the store's database other than the store's own on SQLite, so no count holds the connection players' requests wait for.
+func newService(cfg cloudsave.Config, store *sqlstore.Store, verifier *authtoken.Verifier, probe *sql.DB, log *slog.Logger) (*cloudsave.Service, error) {
+	return cloudsave.New(cfg, cloudsave.Options{Store: store, Tokens: verifier, Logger: log, Stats: func(ctx context.Context) (cloudsave.Stats, error) {
+		return sqlstore.ReadStats(ctx, probe)
+	}})
 }
 
 // startAdmin starts the admin listener of the configuration's admin: block with the service's operator routes, or returns nil when there is none.

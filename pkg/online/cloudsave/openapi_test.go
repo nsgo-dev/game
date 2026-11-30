@@ -371,11 +371,11 @@ func (f failingStore) Slots(context.Context, string) ([]Version, error) {
 func (f failingStore) Append(context.Context, string, string, Write) (Version, error) {
 	return Version{}, f.err
 }
-func (f failingStore) Purge(context.Context, string, string) error {
-	return f.err
+func (f failingStore) Purge(context.Context, string, string) (Purged, error) {
+	return Purged{}, f.err
 }
-func (f failingStore) PurgeAccount(context.Context, string) error {
-	return f.err
+func (f failingStore) PurgeAccount(context.Context, string) (Purged, error) {
+	return Purged{}, f.err
 }
 func (f failingStore) Stats(context.Context) (Stats, error) {
 	return Stats{}, f.err

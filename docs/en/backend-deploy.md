@@ -33,6 +33,7 @@ Point a load balancer's readiness probe at `/readyz`, so an instance that loses 
 | `nsgo_accounts_signins_total{method}` | `accountsd` | Sign-ins that returned credentials, `method` one of `guest`, `register`, `email` and `identity` |
 | `nsgo_accounts_signin_failures_total{method}` | `accountsd` | Sign-ins answered with an error status |
 | `nsgo_accounts_accounts`, `nsgo_accounts_sessions` | `accountsd` | Accounts, and device sessions signed in and not yet signed out |
+| `nsgo_cloudsave_accounts` | `cloudsaved` | Accounts with at least one slot, live or deleted |
 | `nsgo_cloudsave_slots` | `cloudsaved` | Slots whose newest version is a save, not a deletion |
 | `nsgo_cloudsave_stored_bytes` | `cloudsaved` | Payload bytes of every kept version of every slot |
 | `nsgo_leaderboard_entries{board}` | `leaderboardd` | Accounts with a score in the board's current period |

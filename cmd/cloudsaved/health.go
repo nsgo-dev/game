@@ -20,7 +20,7 @@ const statsTTL = 15 * time.Second
 // statsTimeout bounds one count of the store, under a scrape's default 10 s timeout.
 const statsTimeout = 5 * time.Second
 
-// newHealth returns serve's deployment endpoints: /readyz pings db, and /metrics exports the player listener's requests and the live slots and stored bytes db holds. db is a handle on the store's database other than the store's own on SQLite (sqlitestore.OpenReader), so neither waits behind the store's single connection. The metrics listener serves it; a listener that carries other routes too mounts it with Register.
+// newHealth returns serve's deployment endpoints: /readyz pings db, and /metrics exports the player listener's requests and the accounts, live slots and stored bytes db holds. db is a handle on the store's database other than the store's own on SQLite (sqlitestore.OpenReader), so neither waits behind the store's single connection. The metrics listener serves it; a listener that carries other routes too mounts it with Register.
 func newHealth(db *sql.DB, requests *servicehealth.Requests, log *slog.Logger) *servicehealth.Health {
 	h := servicehealth.New(db.PingContext)
 	h.AddCollector(requests.Collect)
@@ -32,6 +32,8 @@ func newHealth(db *sql.DB, requests *servicehealth.Requests, log *slog.Logger) *
 			log.Warn("cloudsaved: metrics", "err", err)
 			return
 		}
+		fmt.Fprintf(w, "# HELP nsgo_cloudsave_accounts Accounts with at least one slot, live or deleted.\n")
+		fmt.Fprintf(w, "# TYPE nsgo_cloudsave_accounts gauge\nnsgo_cloudsave_accounts %d\n", st.Accounts)
 		fmt.Fprintf(w, "# HELP nsgo_cloudsave_slots Slots whose newest version is a save, not a deletion.\n")
 		fmt.Fprintf(w, "# TYPE nsgo_cloudsave_slots gauge\nnsgo_cloudsave_slots %d\n", st.Slots)
 		fmt.Fprintf(w, "# HELP nsgo_cloudsave_stored_bytes Payload bytes of every kept version of every slot.\n")

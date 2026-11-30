@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 
 	"github.com/nsgo-dev/game/pkg/online/accounts/authtoken"
@@ -173,7 +174,8 @@ func TestAdminRestoreConflicts(t *testing.T) {
 	if w.Code != http.StatusPreconditionFailed {
 		t.Fatalf("stale ifMatch = %d %s", w.Code, w.Body)
 	}
-	if rec := f.audit.last(t); rec.Action != PermRestore || rec.Data["status"] != http.StatusPreconditionFailed || rec.Data["before"] != v1.Hash {
+	// The record names the operator's ifMatch, and no "before": the slot did not hold that copy.
+	if rec := f.audit.last(t); rec.Action != PermRestore || rec.Data["status"] != http.StatusPreconditionFailed || rec.Data["ifMatch"] != v1.Hash || rec.Data["before"] != nil {
 		t.Fatalf("audit record = %+v", rec)
 	}
 	if vs, _ := f.svc.Versions(context.Background(), "p1", "main"); len(vs) != 2 {
@@ -240,6 +242,13 @@ func TestAdminPayloadNeedsItsOwnPermission(t *testing.T) {
 	if w.Code != http.StatusOK || w.Body.String() != "secret progress" || w.Header().Get("ETag") != strconv.Quote(v.Hash) {
 		t.Fatalf("support payload = %d %q %v", w.Code, w.Body, w.Header())
 	}
+	// The player's bytes are served on the operator's origin: as a file to save, never sniffed into a page.
+	if got := w.Header().Get("Content-Disposition"); got != "attachment; filename=main-v1.bin" {
+		t.Errorf("Content-Disposition = %q", got)
+	}
+	if got := w.Header().Get("X-Content-Type-Options"); got != "nosniff" {
+		t.Errorf("X-Content-Type-Options = %q", got)
+	}
 	rec := f.audit.last(t)
 	if rec.Action != PermReadPayload || rec.Actor != "op:sue" || rec.Subject != "account:p1" || rec.Data["slot"] != "main" || rec.Data["version"] != int64(1) || rec.Data["hash"] != v.Hash {
 		t.Fatalf("download record = %+v", rec)
@@ -282,7 +291,7 @@ func TestAdminPurge(t *testing.T) {
 		t.Fatalf("account purge = %d %s", w.Code, w.Body)
 	}
 	rec = f.audit.last(t)
-	if rec.Action != ActionPurgeAccount || rec.Subject != "account:p1" || rec.Data["slots"] != 2 {
+	if rec.Action != ActionPurgeAccount || rec.Subject != "account:p1" || rec.Data["slots"] != 2 || rec.Data["versions"] != 3 {
 		t.Fatalf("account purge record = %+v", rec)
 	}
 	for _, slot := range []string{"alt", "gone"} {
@@ -454,5 +463,58 @@ func TestOpenAPIAdminContract(t *testing.T) {
 		if isAdminOp(op) && !covered[op] {
 			t.Errorf("openapi.yaml operator route %q was not exercised by TestOpenAPIAdminContract", op)
 		}
+	}
+}
+
+// countingStore counts the Stats calls that reach a MemoryStore.
+type countingStore struct {
+	*MemoryStore
+	stats atomic.Int32
+}
+
+func (c *countingStore) Stats(ctx context.Context) (Stats, error) {
+	c.stats.Add(1)
+	return c.MemoryStore.Stats(ctx)
+}
+
+// TestAdminStatsCountOncePerInterval checks that however often operators ask for the statistics, the store is counted once per interval, so a viewer cannot keep a full scan running on the connection players use.
+func TestAdminStatsCountOncePerInterval(t *testing.T) {
+	store := &countingStore{MemoryStore: NewMemoryStore()}
+	f := newAdminFixture(t, store)
+	f.save(t, "p1", "main", "a")
+	for range 5 {
+		if w := f.do(t, "vic", http.MethodGet, "/admin/v1/cloudsave/stats", ""); w.Code != http.StatusOK || strings.TrimSpace(w.Body.String()) != `{"accounts":1,"slots":1,"bytes":1}` {
+			t.Fatalf("stats = %d %s", w.Code, w.Body)
+		}
+	}
+	if n := store.stats.Load(); n != 1 {
+		t.Fatalf("store counted %d times for 5 requests, want 1", n)
+	}
+}
+
+// TestStatsUseTheirOwnCounter checks that Options.Stats replaces the store's count, under a deadline.
+func TestStatsUseTheirOwnCounter(t *testing.T) {
+	store := &countingStore{MemoryStore: NewMemoryStore()}
+	svc, signer := newContractService(t, store, nil)
+	verifier, err := authtoken.NewVerifierFor(signer.KeySet(), svc.Config().TokenAudience())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var deadline bool
+	svc, err = New(svc.Config(), Options{Store: store, Tokens: verifier, Stats: func(ctx context.Context) (Stats, error) {
+		_, deadline = ctx.Deadline()
+		return Stats{Accounts: 7}, nil
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st, err := svc.Stats(context.Background()); err != nil || st != (Stats{Accounts: 7}) {
+		t.Fatalf("Stats = %+v, %v", st, err)
+	}
+	if !deadline {
+		t.Error("the count ran without a deadline")
+	}
+	if n := store.stats.Load(); n != 0 {
+		t.Fatalf("the store was counted %d times", n)
 	}
 }

@@ -123,7 +123,7 @@ func checkStats(t *testing.T, s *sqlstore.Store) {
 	}
 	// b's deleted slot keeps its versions, so b still counts.
 	want(2, 1, 15)
-	if err := s.PurgeAccount(ctx, "b"); err != nil {
+	if _, err := s.PurgeAccount(ctx, "b"); err != nil {
 		t.Fatal(err)
 	}
 	want(1, 1, 8)

@@ -469,6 +469,10 @@ paths:
               $ref: "#/components/headers/LastModified"
             Cache-Control:
               $ref: "#/components/headers/CacheControl"
+            Content-Disposition:
+              $ref: "#/components/headers/ContentDisposition"
+            X-Content-Type-Options:
+              $ref: "#/components/headers/ContentTypeOptions"
           content:
             application/octet-stream:
               schema:
@@ -658,6 +662,26 @@ components:
       required: true
       schema:
         type: string
+
+    ContentDisposition:
+      description: >-
+        An attachment named after the slot and version, such as
+        attachment; filename=main-v3.bin, so a browser on the admin origin
+        saves the player's bytes as a file rather than showing them.
+      required: true
+      schema:
+        type: string
+        pattern: '^attachment(;.*)?$'
+
+    ContentTypeOptions:
+      description: >-
+        nosniff, so a browser never sniffs the player's bytes into a type it
+        renders.
+      required: true
+      schema:
+        type: string
+        enum:
+          - nosniff
 
     WWWAuthenticate:
       description: Bearer challenge returned when authentication fails.

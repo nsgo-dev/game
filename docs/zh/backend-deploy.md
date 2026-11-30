@@ -33,6 +33,7 @@ metrics: 127.0.0.1:9101
 | `nsgo_accounts_signins_total{method}` | `accountsd` | 返回了凭据的登录次数，`method` 为 `guest`、`register`、`email` 或 `identity` |
 | `nsgo_accounts_signin_failures_total{method}` | `accountsd` | 以错误状态码结束的登录次数 |
 | `nsgo_accounts_accounts`、`nsgo_accounts_sessions` | `accountsd` | 账号数，以及已登录且尚未登出的设备会话数 |
+| `nsgo_cloudsave_accounts` | `cloudsaved` | 至少有一个槽位（有效或已删除）的账号数 |
 | `nsgo_cloudsave_slots` | `cloudsaved` | 最新版本是存档而不是删除的槽位数 |
 | `nsgo_cloudsave_stored_bytes` | `cloudsaved` | 所有槽位所有保留版本的载荷字节数 |
 | `nsgo_leaderboard_entries{board}` | `leaderboardd` | 在排行榜当前周期有分数的账号数 |

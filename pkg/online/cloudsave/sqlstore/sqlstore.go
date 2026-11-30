@@ -324,58 +324,86 @@ func (s *Store) purgeDeleted(ctx context.Context, tx *sql.Tx, account string, li
 		return cmp.Compare(a.Slot, b.Slot)
 	})
 	for _, h := range deleted[:len(deleted)-limit] {
-		if err := s.purge(ctx, tx, account, h.Slot); err != nil {
+		if _, _, err := s.purge(ctx, tx, account, h.Slot); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-// Purge implements cloudsave.Store.
-func (s *Store) Purge(ctx context.Context, account, slot string) error {
+// Purge implements cloudsave.Store. It reads the slot's head and removes its versions and row in one transaction, under the account's lock on Postgres, so what it returns is what it removed.
+func (s *Store) Purge(ctx context.Context, account, slot string) (cloudsave.Purged, error) {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
-		return s.wrap("purge", err)
+		return cloudsave.Purged{}, s.wrap("purge", err)
 	}
 	defer func() { _ = tx.Rollback() }()
 	if s.d.LockAccount != "" {
 		if _, err := tx.ExecContext(ctx, s.q(s.d.LockAccount), account); err != nil {
-			return s.wrap("purge", err)
+			return cloudsave.Purged{}, s.wrap("purge", err)
 		}
 	}
-	if err := s.purge(ctx, tx, account, slot); err != nil {
-		return s.wrap("purge", err)
+	var p cloudsave.Purged
+	head, ok, err := s.head(ctx, tx, account, slot)
+	if err != nil {
+		return cloudsave.Purged{}, s.wrap("purge", err)
 	}
-	return s.wrap("purge", tx.Commit())
+	if ok && !head.Deleted {
+		p.Head = head.Hash
+	}
+	if p.Slots, p.Versions, err = s.purge(ctx, tx, account, slot); err != nil {
+		return cloudsave.Purged{}, s.wrap("purge", err)
+	}
+	if err := tx.Commit(); err != nil {
+		return cloudsave.Purged{}, s.wrap("purge", err)
+	}
+	return p, nil
 }
 
-// PurgeAccount implements cloudsave.Store. It removes the account's versions and slots in one transaction, under the account's lock on Postgres, so a write of the account committing at the same time either lands before and is removed or after and stays whole.
-func (s *Store) PurgeAccount(ctx context.Context, account string) error {
+// PurgeAccount implements cloudsave.Store. It removes the account's versions and slots in one transaction, under the account's lock on Postgres, so a write of the account committing at the same time either lands before and is removed and counted, or after and stays whole.
+func (s *Store) PurgeAccount(ctx context.Context, account string) (cloudsave.Purged, error) {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
-		return s.wrap("purge account", err)
+		return cloudsave.Purged{}, s.wrap("purge account", err)
 	}
 	defer func() { _ = tx.Rollback() }()
 	if s.d.LockAccount != "" {
 		if _, err := tx.ExecContext(ctx, s.q(s.d.LockAccount), account); err != nil {
-			return s.wrap("purge account", err)
+			return cloudsave.Purged{}, s.wrap("purge account", err)
 		}
 	}
-	if _, err := tx.ExecContext(ctx, s.q(`DELETE FROM cloudsave_versions WHERE account_id = ?`), account); err != nil {
-		return s.wrap("purge account", err)
+	var p cloudsave.Purged
+	if p.Versions, err = s.exec(ctx, tx, `DELETE FROM cloudsave_versions WHERE account_id = ?`, account); err != nil {
+		return cloudsave.Purged{}, s.wrap("purge account", err)
 	}
-	if _, err := tx.ExecContext(ctx, s.q(`DELETE FROM cloudsave_slots WHERE account_id = ?`), account); err != nil {
-		return s.wrap("purge account", err)
+	if p.Slots, err = s.exec(ctx, tx, `DELETE FROM cloudsave_slots WHERE account_id = ?`, account); err != nil {
+		return cloudsave.Purged{}, s.wrap("purge account", err)
 	}
-	return s.wrap("purge account", tx.Commit())
+	if err := tx.Commit(); err != nil {
+		return cloudsave.Purged{}, s.wrap("purge account", err)
+	}
+	return p, nil
 }
 
-func (s *Store) purge(ctx context.Context, tx *sql.Tx, account, slot string) error {
-	if _, err := tx.ExecContext(ctx, s.q(`DELETE FROM cloudsave_versions WHERE account_id = ? AND slot = ?`), account, slot); err != nil {
-		return err
+// purge removes slot's versions and row, returning how many of each went.
+func (s *Store) purge(ctx context.Context, tx *sql.Tx, account, slot string) (slots, versions int, err error) {
+	if versions, err = s.exec(ctx, tx, `DELETE FROM cloudsave_versions WHERE account_id = ? AND slot = ?`, account, slot); err != nil {
+		return 0, 0, err
 	}
-	_, err := tx.ExecContext(ctx, s.q(`DELETE FROM cloudsave_slots WHERE account_id = ? AND slot = ?`), account, slot)
-	return err
+	if slots, err = s.exec(ctx, tx, `DELETE FROM cloudsave_slots WHERE account_id = ? AND slot = ?`, account, slot); err != nil {
+		return 0, 0, err
+	}
+	return slots, versions, nil
+}
+
+// exec runs a statement in tx and returns how many rows it affected.
+func (s *Store) exec(ctx context.Context, tx *sql.Tx, query string, args ...any) (int, error) {
+	res, err := tx.ExecContext(ctx, s.q(query), args...)
+	if err != nil {
+		return 0, err
+	}
+	n, err := res.RowsAffected()
+	return int(n), err
 }
 
 type querier interface {

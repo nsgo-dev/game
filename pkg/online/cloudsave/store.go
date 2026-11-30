@@ -128,12 +128,22 @@ type Store interface {
 	Slots(ctx context.Context, account string) ([]Version, error)
 	// Append adds a version to slot when w.Match holds for its newest version, returning the new version without data. It returns ErrChanged when the precondition fails, ErrNotFound for a delete of a slot that does not exist (never written or already deleted), and ErrTooManySlots when the write would exceed w.MaxSlots live slots; in each case nothing is written. It drops all but the w.Keep newest versions of slot.
 	Append(ctx context.Context, account, slot string, w Write) (Version, error)
-	// Purge removes slot and every version of it; a slot with no versions is not an error.
-	Purge(ctx context.Context, account, slot string) error
-	// PurgeAccount removes every slot of account and every version of them, deleted slots included, so nothing of the account remains; an account with no slots is not an error.
-	PurgeAccount(ctx context.Context, account string) error
+	// Purge removes slot and every version of it, and returns what it removed, counted in the same atomic step as the removal; a slot with no versions is not an error and returns a zero Purged.
+	Purge(ctx context.Context, account, slot string) (Purged, error)
+	// PurgeAccount removes every slot of account and every version of them, deleted slots included, so nothing of the account remains, and returns what it removed, counted in the same atomic step as the removal; an account with no slots is not an error and returns a zero Purged.
+	PurgeAccount(ctx context.Context, account string) (Purged, error)
 	// Stats counts what the store holds. It may read every record, so call it at an operator's or a scrape's pace, not per request.
 	Stats(ctx context.Context) (Stats, error)
+}
+
+// Purged is what a purge removed. A store counts it in the same atomic step as the removal, so it names what went even when a player's write committed just before.
+type Purged struct {
+	// Slots is the number of slots removed, live or deleted.
+	Slots int
+	// Versions is the number of kept versions removed.
+	Versions int
+	// Head is the hash of the purged slot's newest version, empty when that version is a deletion. Only Purge sets it.
+	Head string
 }
 
 // Stats is how much a Store holds.

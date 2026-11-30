@@ -157,6 +157,7 @@ func TestServeExportsHealthAndMetrics(t *testing.T) {
 		`nsgo_http_requests_total{route="PUT /v1/saves/{slot}",code="200"} 2`,
 		`nsgo_http_requests_total{route="GET /v1/saves/{slot}",code="404"} 1`,
 		`nsgo_http_request_duration_seconds_count{route="PUT /v1/saves/{slot}"} 2`,
+		`nsgo_cloudsave_accounts 1`,
 		`nsgo_cloudsave_slots 2`,
 		`nsgo_cloudsave_stored_bytes 8`,
 	} {
@@ -219,5 +220,27 @@ func TestProbesDoNotWaitForTheStoreConnection(t *testing.T) {
 	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/metrics", nil))
 	if body := rec.Body.String(); !strings.Contains(body, "nsgo_cloudsave_slots 0\n") || !strings.Contains(body, "nsgo_cloudsave_stored_bytes 0\n") {
 		t.Fatalf("/metrics while the store's connection is held:\n%s", body)
+	}
+
+	// The operators' statistics count through the same handle, so a viewer asking for them does not wait for, or hold, the store's connection.
+	key, err := authtoken.GenerateKey(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	signer, err := authtoken.NewSigner(key, "https://accounts.example.com", "game", time.Minute)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := cloudsave.DefaultConfig()
+	verifier, err := authtoken.NewVerifierFor(signer.KeySet(), cfg.TokenAudience())
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc, err := newService(cfg, store, verifier, reader, slog.New(slog.DiscardHandler))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st, err := svc.Stats(ctx); err != nil || st != (cloudsave.Stats{}) {
+		t.Fatalf("operator statistics while the store's connection is held = %+v, %v", st, err)
 	}
 }

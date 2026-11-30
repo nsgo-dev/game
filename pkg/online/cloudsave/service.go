@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"slices"
+	"sync"
 	"time"
 
 	"github.com/nsgo-dev/game/pkg/online/accounts/authtoken"
@@ -21,6 +22,8 @@ type Options struct {
 	Logger *slog.Logger
 	// Now returns the current time, used to stamp versions; time.Now when nil.
 	Now func() time.Time
+	// Stats counts what the store holds for Service.Stats and the operator statistics route; Store.Stats when nil. Set it to count through a database handle other than the store's, such as sqlstore.ReadStats on a sqlitestore.OpenReader handle, so the count does not hold the connection players' requests use.
+	Stats func(ctx context.Context) (Stats, error)
 }
 
 // Service is the cloud save service. It is safe for concurrent use.
@@ -30,6 +33,11 @@ type Service struct {
 	tokens *authtoken.Verifier
 	log    *slog.Logger
 	now    func() time.Time
+
+	countStats func(ctx context.Context) (Stats, error)
+	statsMu    sync.Mutex
+	stats      Stats
+	statsAt    time.Time
 }
 
 // New returns a service with the configuration and options.
@@ -53,6 +61,10 @@ func New(cfg Config, opts Options) (*Service, error) {
 	}
 	if s.now == nil {
 		s.now = time.Now
+	}
+	s.countStats = opts.Stats
+	if s.countStats == nil {
+		s.countStats = s.store.Stats
 	}
 	return s, nil
 }
@@ -165,26 +177,54 @@ func (s *Service) Restore(ctx context.Context, account, slot string, number int6
 
 // Purge removes the slot and all its versions for good.
 func (s *Service) Purge(ctx context.Context, account, slot string) error {
+	_, err := s.purge(ctx, account, slot)
+	return err
+}
+
+// purge is Purge returning what the store removed.
+func (s *Service) purge(ctx context.Context, account, slot string) (Purged, error) {
 	if err := checkNames(account, slot); err != nil {
-		return err
+		return Purged{}, err
 	}
-	return s.storeErr("purge", s.store.Purge(ctx, account, slot))
+	p, err := s.store.Purge(ctx, account, slot)
+	if err != nil {
+		return Purged{}, s.storeErr("purge", err)
+	}
+	return p, nil
 }
 
-// PurgeAccount removes every slot of the account, deleted ones included, and all their versions for good. An account with no slots is not an error.
-func (s *Service) PurgeAccount(ctx context.Context, account string) error {
+// PurgeAccount removes every slot of the account, deleted ones included, and all their versions for good, and returns what it removed. An account with no slots is not an error.
+func (s *Service) PurgeAccount(ctx context.Context, account string) (Purged, error) {
 	if err := validateAccount(account); err != nil {
-		return err
+		return Purged{}, err
 	}
-	return s.storeErr("purge account", s.store.PurgeAccount(ctx, account))
+	p, err := s.store.PurgeAccount(ctx, account)
+	if err != nil {
+		return Purged{}, s.storeErr("purge account", err)
+	}
+	return p, nil
 }
 
-// Stats counts the accounts with a slot, the live slots and the bytes of every kept version in the store. It may read every record, so call it at an operator's pace.
+// statsTTL is how long one count of the store answers Service.Stats, Prometheus's usual scrape interval.
+const statsTTL = 15 * time.Second
+
+// statsTimeout bounds one count of the store.
+const statsTimeout = 5 * time.Second
+
+// Stats counts the accounts with a slot, the live slots and the bytes of every kept version, through Options.Stats or else the store's Stats. One count answers every call for 15 s, and concurrent calls share it, so callers that ask often cost one full read per 15 s; a count that has not finished in 5 s fails.
 func (s *Service) Stats(ctx context.Context) (Stats, error) {
-	st, err := s.store.Stats(ctx)
+	s.statsMu.Lock()
+	defer s.statsMu.Unlock()
+	if !s.statsAt.IsZero() && time.Since(s.statsAt) < statsTTL {
+		return s.stats, nil
+	}
+	ctx, cancel := context.WithTimeout(ctx, statsTimeout)
+	defer cancel()
+	st, err := s.countStats(ctx)
 	if err != nil {
 		return Stats{}, s.storeErr("stats", err)
 	}
+	s.stats, s.statsAt = st, time.Now()
 	return st, nil
 }
 
