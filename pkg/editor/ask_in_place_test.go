@@ -373,6 +373,40 @@ func TestAskInPlaceClearButtonAndRestoredDraftAnnouncement(t *testing.T) {
 	}
 }
 
+func TestAskInPlaceKeepsDraftWhenRetargetingAfterOutsidePress(t *testing.T) {
+	ed := newAskInPlaceProjectEditor(t)
+	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
+		return editor.EditorView(cx, ed)
+	}, nsgotest.Size(1440, 900), nsgotest.Environment(core.Environment{OS: core.OSMacOS, Idiom: core.IdiomDesktop, Locale: "en-US"}))
+
+	app.Press("id:scene-tree-label-slime_01")
+	app.Key("meta+l")
+	const draft = "make the first slime jump"
+	app.Type("id:ask-in-place-input", draft)
+	app.Press("id:scene-tree-label-slime_02")
+	if got := ed.SelectedIDs(); !slices.Equal(got, []string{"slime_02"}) {
+		t.Fatalf("outside press selected %v, want slime_02", got)
+	}
+	if snap := ed.AskInPlaceSnapshot(); snap.Draft != draft || !slices.Equal(snap.TargetIDs, []string{"slime_01"}) {
+		t.Fatalf("outside press changed composer draft to %q or targets to %v", snap.Draft, snap.TargetIDs)
+	}
+	app.Key("meta+l")
+	if snap := ed.AskInPlaceSnapshot(); snap.Draft != "" || !slices.Equal(snap.TargetIDs, []string{"slime_02"}) {
+		t.Fatalf("new target has draft %q and targets %v, want empty draft and slime_02", snap.Draft, snap.TargetIDs)
+	}
+	app.Key("escape")
+	app.Press("id:scene-tree-label-slime_01")
+	app.Key("meta+l")
+	if got := app.Find("id:ask-in-place-input").Text; got != draft {
+		t.Fatalf("original draft after retargeting = %q, want %q", got, draft)
+	}
+	app.Key("meta+enter")
+	turns := ed.AgentTurns()
+	if len(turns) != 1 || turns[0].Prompt != draft || !slices.Equal(turns[0].Context.SelectionIDs, []string{"slime_01"}) {
+		t.Fatalf("sent %d turns, want the restored draft for slime_01", len(turns))
+	}
+}
+
 func TestAskInPlaceContextTracksTargetsAndViewportPrivacy(t *testing.T) {
 	ed := newAskInPlaceProjectEditor(t)
 	var received editor.AgentTurn

@@ -162,6 +162,9 @@ func (e *Editor) openAskInPlaceForTargets(ids []string) error {
 		cleanIDs = append(cleanIDs, obj.ID)
 		names = append(names, contextObjectDisplayName(obj))
 	}
+	if e.askInPlace.open {
+		e.rememberAskInPlaceDraft()
+	}
 	restore := e.matchesSavedAskInPlaceDraft(cleanIDs)
 	e.askInPlace.open = true
 	e.askInPlace.seq++
@@ -193,16 +196,7 @@ func (e *Editor) CloseAskInPlace() {
 		return
 	}
 	ret := e.askInPlace.returnFocus
-	if strings.TrimSpace(e.askInPlace.draft) != "" {
-		e.askInPlace.savedDraft = e.askInPlace.draft
-		e.askInPlace.savedTargetIDs = slices.Clone(e.askInPlace.targetIDs)
-		e.askInPlace.savedScenePath = e.effectiveScenePath()
-	} else if e.matchesSavedAskInPlaceDraft(e.askInPlace.targetIDs) {
-		// The person emptied the restored draft for this target: do not bring the deleted text back on the next open.
-		e.askInPlace.savedDraft = ""
-		e.askInPlace.savedTargetIDs = nil
-		e.askInPlace.savedScenePath = ""
-	}
+	e.rememberAskInPlaceDraft()
 	e.askInPlace.open = false
 	e.askInPlace.draft = ""
 	e.askInPlace.selectedSuggestion = -1
@@ -211,6 +205,19 @@ func (e *Editor) CloseAskInPlace() {
 	e.notify()
 	if ret != nil && refMounted(ret) && !e.IsDragging() {
 		ret.Focus()
+	}
+}
+
+func (e *Editor) rememberAskInPlaceDraft() {
+	if strings.TrimSpace(e.askInPlace.draft) != "" {
+		e.askInPlace.savedDraft = e.askInPlace.draft
+		e.askInPlace.savedTargetIDs = slices.Clone(e.askInPlace.targetIDs)
+		e.askInPlace.savedScenePath = e.effectiveScenePath()
+	} else if e.matchesSavedAskInPlaceDraft(e.askInPlace.targetIDs) {
+		// An empty current draft also replaces that target's saved text.
+		e.askInPlace.savedDraft = ""
+		e.askInPlace.savedTargetIDs = nil
+		e.askInPlace.savedScenePath = ""
 	}
 }
 

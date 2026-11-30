@@ -5,3 +5,4 @@
 ### Fixed
 
 - The editor’s `⌘L` composer updates its outgoing context preview when a target is deleted or viewport sharing changes (#1937).
+- Opening the composer again for a different selection keeps the current draft with its original targets (#1937).
