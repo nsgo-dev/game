@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"unicode"
 
 	"go.yaml.in/yaml/v3"
 
@@ -51,6 +52,8 @@ type Baseline struct {
 	Version int
 	// Note is free text kept with the file, such as how to update it.
 	Note string
+	// CPU is the processor the times were measured on, as go test's "cpu:" header names it, or "" when the baseline does not say. When it is set, a run on another processor, or one that does not name its processor, does not compare ns/op; B/op and allocs/op, which do not depend on the processor, are compared on every run.
+	CPU string
 	// Limits are the allowed regressions.
 	Limits Limits
 	// Benchmarks are the baseline metrics by benchmark name.
@@ -66,13 +69,16 @@ func NewBaseline() *Baseline {
 	}
 }
 
-// Validate checks that b has the supported version, positive finite limits, and benchmark names starting with "Benchmark" whose metrics are finite and not negative.
+// Validate checks that b has the supported version, a CPU name on one line without surrounding spaces, positive finite limits, and benchmark names starting with "Benchmark" whose metrics are finite and not negative.
 func (b *Baseline) Validate() error {
 	if b == nil {
 		return loaderr.Errorf("", "pass a non-nil *bench.Baseline to Validate", "bench: baseline is nil")
 	}
 	if b.Version != FormatVersion {
 		return loaderr.Errorf("version", fmt.Sprintf("set version: %d at the top of the baseline (or regenerate with game bench -update)", FormatVersion), "bench: unsupported version %d (want %d)", b.Version, FormatVersion)
+	}
+	if b.CPU != strings.TrimSpace(b.CPU) || strings.ContainsFunc(b.CPU, unicode.IsControl) {
+		return loaderr.Errorf("cpu", `set cpu to the processor name go test prints after "cpu:", on one line, or remove it`, "bench: cpu %q is not a processor name on one line", b.CPU)
 	}
 	for _, l := range []struct {
 		name  string
@@ -104,20 +110,22 @@ func (b *Baseline) Validate() error {
 	return nil
 }
 
-// Update sets the baseline of every benchmark in measured to its measured metrics, leaving the others as they were.
-func (b *Baseline) Update(measured map[string]Metrics) {
+// Update sets the baseline of every benchmark in run to its measured metrics, leaving the others as they were, and records run's CPU as the baseline's, "" when run does not name one. Record every benchmark of a baseline on one machine, since the CPU stands for all of them.
+func (b *Baseline) Update(run Run) {
 	if b.Benchmarks == nil {
-		b.Benchmarks = make(map[string]Metrics, len(measured))
+		b.Benchmarks = make(map[string]Metrics, len(run.Benchmarks))
 	}
-	for name, m := range measured {
+	for name, m := range run.Benchmarks {
 		b.Benchmarks[name] = m
 	}
+	b.CPU = run.CPU
 }
 
 // baselineDoc is the YAML form of a Baseline. Field order is the key order Encode writes. Limits and every metric are pointers so a missing key is refused instead of read as 0.
 type baselineDoc struct {
 	Version    int                    `yaml:"version"`
 	Note       string                 `yaml:"note,omitempty"`
+	CPU        string                 `yaml:"cpu,omitempty"`
 	Limits     *metricsDoc            `yaml:"max_regression_pct"`
 	Benchmarks map[string]*metricsDoc `yaml:"benchmarks"`
 }
@@ -167,10 +175,11 @@ func (m *metricsDoc) metrics(fieldPrefix, where string) (Metrics, error) {
 	return Metrics{NsPerOp: *m.NsPerOp, BytesPerOp: *m.BytesPerOp, AllocsPerOp: *m.AllocsPerOp}, nil
 }
 
-// Encode validates b and writes it as deterministic YAML text: the version, the note, the limits, then one line per benchmark in name order.
+// Encode validates b and writes it as deterministic YAML text: the version, the note, the CPU, the limits, then one line per benchmark in name order. The note and the CPU are left out when empty.
 //
 //	version: 1
 //	note: Update with go tool game bench -update.
+//	cpu: AMD EPYC 9R45 96-Core Processor
 //	max_regression_pct: {ns_per_op: 25, bytes_per_op: 25, allocs_per_op: 25}
 //	benchmarks:
 //	  BenchmarkLoadAtlas: {ns_per_op: 300000, bytes_per_op: 7200, allocs_per_op: 59}
@@ -184,6 +193,7 @@ func (b *Baseline) Encode() ([]byte, error) {
 	doc := baselineDoc{
 		Version:    b.Version,
 		Note:       b.Note,
+		CPU:        b.CPU,
 		Limits:     docOf(Metrics(b.Limits)),
 		Benchmarks: make(map[string]*metricsDoc, len(b.Benchmarks)),
 	}
@@ -239,6 +249,7 @@ func Decode(data []byte) (*Baseline, error) {
 	b := &Baseline{
 		Version:    doc.Version,
 		Note:       doc.Note,
+		CPU:        doc.CPU,
 		Limits:     Limits(limits),
 		Benchmarks: make(map[string]Metrics, len(doc.Benchmarks)),
 	}
@@ -289,15 +300,24 @@ func SaveFile(path string, b *Baseline) error {
 	return nil
 }
 
-// ParseOutput reads benchmark result lines and returns the median metrics of each benchmark, by name without its trailing -GOMAXPROCS suffix.
+// Run is a benchmark run read by ParseOutput.
+type Run struct {
+	// CPU is the processor the run names in go test's "cpu:" header line, or "" when it names none or its header lines name different processors.
+	CPU string
+	// Benchmarks are the median metrics of each benchmark, by name without its trailing -GOMAXPROCS suffix.
+	Benchmarks map[string]Metrics
+}
+
+// ParseOutput reads benchmark result lines and returns the median metrics of each benchmark, by name without its trailing -GOMAXPROCS suffix, with the processor go test's "cpu:" header line names.
 //
 // It reads the lines `go test -bench -benchmem` prints, such as "BenchmarkRaycast-8  2000000  420.5 ns/op  0 B/op  0 allocs/op", and the same lines `nsgo test -bench` prints after a ✓ mark, and skips every other line. A line without ns/op is skipped; one without B/op or allocs/op counts them as 0.
 //
 // A trailing -N suffix (N >= 2, as Go's testing package formats GOMAXPROCS > 1) is stripped only when every parsed benchmark line in the input ends with the same -N suffix and verbose output does not declare those raw names verbatim. Lines with different full names are never merged.
-func ParseOutput(r io.Reader) (map[string]Metrics, error) {
+func ParseOutput(r io.Reader) (Run, error) {
 	type series struct{ ns, bytes, allocs []float64 }
 	grouped := make(map[string]*series)
 	var declared map[string]struct{}
+	cpu, cpuConflict := "", false
 
 	sc := bufio.NewScanner(r)
 	sc.Buffer(make([]byte, 0, 64*1024), 1024*1024)
@@ -305,6 +325,16 @@ func ParseOutput(r io.Reader) (map[string]Metrics, error) {
 		line := sc.Text()
 		fields := strings.Fields(line)
 		if len(fields) == 0 {
+			continue
+		}
+		// go test prints "cpu: <name>" before each package's benchmarks.
+		if name, ok := strings.CutPrefix(line, "cpu: "); ok {
+			name = strings.TrimSpace(name)
+			if cpu == "" && !cpuConflict {
+				cpu = name
+			} else if name != cpu {
+				cpu, cpuConflict = "", true
+			}
 			continue
 		}
 		if len(fields) == 1 && line == fields[0] && strings.HasPrefix(line, "Benchmark") {
@@ -360,7 +390,7 @@ func ParseOutput(r io.Reader) (map[string]Metrics, error) {
 		s.allocs = append(s.allocs, m.AllocsPerOp)
 	}
 	if err := sc.Err(); err != nil {
-		return nil, fmt.Errorf("bench: read results: %w", err)
+		return Run{}, fmt.Errorf("bench: read results: %w", err)
 	}
 
 	strip := commonCPUSuffix(grouped, declared)
@@ -372,7 +402,7 @@ func ParseOutput(r io.Reader) (map[string]Metrics, error) {
 		}
 		out[name] = Metrics{NsPerOp: median(s.ns), BytesPerOp: median(s.bytes), AllocsPerOp: median(s.allocs)}
 	}
-	return out, nil
+	return Run{CPU: cpu, Benchmarks: out}, nil
 }
 
 // commonCPUSuffix returns the uniform "-N" GOMAXPROCS suffix shared by every parsed benchmark name in grouped, or "" when no suffix should be stripped.
@@ -466,6 +496,10 @@ func (r Result) Passed() bool { return !r.Missing && !r.Unbaselined && len(r.Reg
 type Report struct {
 	// Limits are the limits the run was held to.
 	Limits Limits
+	// BaselineCPU and CPU are the processors the baseline and the run name; see [Baseline.CPU].
+	BaselineCPU, CPU string
+	// TimesNotCompared reports that ns/op was not held to its limit because the baseline names a CPU and the run names another one or none. ns/op and its change are still reported but never count as a regression.
+	TimesNotCompared bool
 	// Results are the baseline's benchmarks in name order; a strict report also lists each benchmark of New, as an unbaselined failure.
 	Results []Result
 	// New are the measured benchmarks the baseline does not hold, in name order; they neither pass nor fail unless Strict is set.
@@ -498,18 +532,19 @@ func (r Report) Failed() int {
 	return n
 }
 
-// Evaluate compares measured with b's benchmarks: a benchmark fails when it was not measured, when a measured metric is NaN, infinite or negative, or when a metric grew past b.Limits.
-func Evaluate(b *Baseline, measured map[string]Metrics) Report {
-	return evaluate(b, measured, false)
+// Evaluate compares run's benchmarks with b's: a benchmark fails when it was not measured, when a measured metric is NaN, infinite or negative, or when a metric grew past b.Limits. ns/op is held to its limit only when b names no CPU or run names the same one, since times measured on different processors are not comparable.
+func Evaluate(b *Baseline, run Run) Report {
+	return evaluate(b, run, false)
 }
 
 // EvaluateStrict is [Evaluate] that also fails every measured benchmark the baseline does not hold, listing each in Results as unbaselined, so a CI job that adds a benchmark must add its baseline in the same change.
-func EvaluateStrict(b *Baseline, measured map[string]Metrics) Report {
-	return evaluate(b, measured, true)
+func EvaluateStrict(b *Baseline, run Run) Report {
+	return evaluate(b, run, true)
 }
 
-func evaluate(b *Baseline, measured map[string]Metrics, strict bool) Report {
-	rep := Report{Limits: b.Limits, Strict: strict}
+func evaluate(b *Baseline, run Run, strict bool) Report {
+	measured := run.Benchmarks
+	rep := Report{Limits: b.Limits, BaselineCPU: b.CPU, CPU: run.CPU, TimesNotCompared: b.CPU != "" && b.CPU != run.CPU, Strict: strict}
 	names := make([]string, 0, len(b.Benchmarks))
 	for name := range b.Benchmarks {
 		names = append(names, name)
@@ -532,12 +567,16 @@ func evaluate(b *Baseline, measured map[string]Metrics, strict bool) Report {
 				AllocsPerOp: deltaPct(base.AllocsPerOp, got.AllocsPerOp),
 			},
 		}
+		nsLimit := b.Limits.NsPerOp
+		if rep.TimesNotCompared {
+			nsLimit = math.Inf(1)
+		}
 		for _, c := range []struct {
 			unit             string
 			delta, limit     float64
 			got, baselineVal float64
 		}{
-			{"ns/op", res.Delta.NsPerOp, b.Limits.NsPerOp, got.NsPerOp, base.NsPerOp},
+			{"ns/op", res.Delta.NsPerOp, nsLimit, got.NsPerOp, base.NsPerOp},
 			{"B/op", res.Delta.BytesPerOp, b.Limits.BytesPerOp, got.BytesPerOp, base.BytesPerOp},
 			{"allocs/op", res.Delta.AllocsPerOp, b.Limits.AllocsPerOp, got.AllocsPerOp, base.AllocsPerOp},
 		} {
@@ -589,11 +628,18 @@ func formatNum(v float64) string {
 	return strconv.FormatFloat(v, 'f', -1, 64)
 }
 
-// String renders r as a table with a PASS or FAIL line per baseline benchmark, the reason under each failure, and the measured benchmarks the baseline lacks.
+// String renders r as a table with a line saying when ns/op was not compared, a PASS or FAIL line per baseline benchmark, the reason under each failure, and the measured benchmarks the baseline lacks.
 func (r Report) String() string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "Benchmark baseline check (limits: ns/op +%s%%, B/op +%s%%, allocs/op +%s%%)\n",
 		formatNum(r.Limits.NsPerOp), formatNum(r.Limits.BytesPerOp), formatNum(r.Limits.AllocsPerOp))
+	if r.TimesNotCompared {
+		run := "an unnamed CPU"
+		if r.CPU != "" {
+			run = strconv.Quote(r.CPU)
+		}
+		fmt.Fprintf(&b, "  ns/op not compared: the baseline was measured on %q and this run on %s; B/op and allocs/op are still checked\n", r.BaselineCPU, run)
+	}
 	for _, res := range r.Results {
 		status := "PASS"
 		if !res.Passed() {

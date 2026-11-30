@@ -1,7 +1,9 @@
 package gamecli
 
 import (
+	"bufio"
 	"bytes"
+	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
@@ -50,18 +52,18 @@ func defineBench(a *app, fs *flag.FlagSet) func() error {
 			if len(dirs) == 0 {
 				dirs = []string{"./..."}
 			}
-			// nsgo test prints its results, a benchmark's included, on standard error, so both streams are read.
-			var out nsgoOutput
+			// nsgo test -json writes go test's own event stream on standard output and its summary, each benchmark's result included, on standard error. Only the stream carries the "cpu:" line the baseline's CPU is checked against, so the results are read from it and the summary is passed on to be watched.
+			var out bytes.Buffer
 			for _, dir := range dirs {
 				// nsgo test v0.3.0 prints only the first result of a benchmark run with -count above 1, because go test -json attributes the later results to the package rather than the benchmark, so each run is a process of its own with -count=1 (nsgo-dev/nsgo#2273).
 				for range *count {
-					args := []string{"test", "-bench", *pattern, dir, "-benchmem", "-benchtime=" + *benchtime, "-count=1"}
-					if err := out.run(a, args); err != nil {
+					args := []string{"test", "-json", "-bench", *pattern, dir, "-benchmem", "-benchtime=" + *benchtime, "-count=1"}
+					if err := a.nsgo(args, &out, a.stderr); err != nil {
 						return nil, fmt.Errorf("benchmarks in %s failed: %w", dir, err)
 					}
 				}
 			}
-			return out.bytes(), nil
+			return testOutput(out.Bytes())
 		}
 
 		var results []byte
@@ -83,7 +85,7 @@ func defineBench(a *app, fs *flag.FlagSet) func() error {
 		if err != nil {
 			return err
 		}
-		if len(measured) == 0 {
+		if len(measured.Benchmarks) == 0 {
 			if *inPath != "" {
 				return fmt.Errorf("no benchmark results in %s", *inPath)
 			}
@@ -102,7 +104,7 @@ func defineBench(a *app, fs *flag.FlagSet) func() error {
 			if err := bench.SaveFile(*baselinePath, b); err != nil {
 				return err
 			}
-			fmt.Fprintf(a.stdout, "game bench: updated %s with %d benchmarks\n", *baselinePath, len(measured))
+			fmt.Fprintf(a.stdout, "game bench: updated %s with %d benchmarks\n", *baselinePath, len(measured.Benchmarks))
 			return nil
 		}
 		if errors.Is(err, os.ErrNotExist) {
@@ -129,7 +131,7 @@ func defineBench(a *app, fs *flag.FlagSet) func() error {
 			if err != nil {
 				return err
 			}
-			if len(measured) == 0 {
+			if len(measured.Benchmarks) == 0 {
 				return fmt.Errorf("no benchmark results on retry: -bench %q matched no benchmark", *pattern)
 			}
 			rep = bench.Evaluate(b, measured)
@@ -161,4 +163,29 @@ func onlyTimingRegressions(rep bench.Report) bool {
 		found = true
 	}
 	return found
+}
+
+// testOutput returns the text go test printed, put back together from the output events of the go test -json stream in stream, the way go test prints it without -json. A line of stream that is not an event is kept as it is.
+func testOutput(stream []byte) ([]byte, error) {
+	var out bytes.Buffer
+	sc := bufio.NewScanner(bytes.NewReader(stream))
+	sc.Buffer(make([]byte, 0, 64*1024), 64<<20)
+	for sc.Scan() {
+		var ev struct {
+			Action string
+			Output string
+		}
+		if err := json.Unmarshal(sc.Bytes(), &ev); err != nil || ev.Action == "" {
+			out.Write(sc.Bytes())
+			out.WriteByte('\n')
+			continue
+		}
+		if ev.Action == "output" {
+			out.WriteString(ev.Output)
+		}
+	}
+	if err := sc.Err(); err != nil {
+		return nil, fmt.Errorf("read nsgo test -json output: %w", err)
+	}
+	return out.Bytes(), nil
 }

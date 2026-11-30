@@ -213,18 +213,19 @@ go tool game bench -in bench.txt
 
 用 `go tool nsgo test -bench` 无界面运行各目录下的基准测试，共运行 `-count` 次（默认 3 次），每次运行 `-benchtime`（默认 200ms），取每个基准测试每次操作的耗时、字节数和分配次数的中位数，与 `-baseline` 指定的基线文件比较，默认是 `benchmarks/baseline.yaml`。它为基线中的每个基准测试打印一行，有一项超过限度或者没有测到，或者基线中没有任何基准测试时失败；测到了但基线中没有的基准测试列为新增，不算失败。`-bench` 像 `go test -bench` 那样缩小运行的范围。`-in` 从一个 `go test -bench -benchmem` 输出文件读取结果，不运行任何东西。
 
-`-update` 改为把测得的中位数写入基线，基线不存在时创建它，并保留这次没有测到的基准测试。基线是 YAML 文本文件，可以像其他文件一样审阅和编辑：格式版本、一段备注、各项指标允许退化的百分比，以及按名字排序、每个基准测试一行。加载后再保存不会改变它，未知的键和缺少的指标会被拒绝。
+`-update` 改为把测得的中位数写入基线，基线不存在时创建它，保留这次没有测到的基准测试，并把这次运行在 go test 的 `cpu:` 行中给出的处理器记为基线的 `cpu`。基线是 YAML 文本文件，可以像其他文件一样审阅和编辑：格式版本、一段备注、可选的 `cpu`、各项指标允许退化的百分比，以及按名字排序、每个基准测试一行。加载后再保存不会改变它，未知的键和缺少的指标会被拒绝。
 
 ```yaml
 version: 1
 note: Update with go tool game bench -update ./sprite ./tilemap
+cpu: AMD EPYC 9R45 96-Core Processor
 max_regression_pct: {ns_per_op: 25, bytes_per_op: 25, allocs_per_op: 25}
 benchmarks:
   BenchmarkBatchDraw1000: {ns_per_op: 155412, bytes_per_op: 72232, allocs_per_op: 754}
   BenchmarkRaycast: {ns_per_op: 827.3, bytes_per_op: 0, allocs_per_op: 0}
 ```
 
-基准测试的名字不带 `-GOMAXPROCS` 后缀，因此在一台机器上记录的基线可以在另一台机器上读取，但每次操作的耗时取决于机器：请在 CI 检查基线所用的同类机器上记录它。这个格式由 `tooling/bench` 包读写。
+基准测试的名字不带 `-GOMAXPROCS` 后缀，因此在一台机器上记录的基线可以在另一台机器上读取，但每次操作的耗时取决于机器：请在 CI 检查基线所用的同类机器上、用一次运行记录它的全部基准测试。基线给出了 `cpu` 而一次运行在别的处理器上、或者没有给出处理器时，ns/op 连同它的变化照常打印，但不受限度约束，报告会写明这一点和两个处理器的名字；B/op 和 allocs/op 与处理器无关，每次运行都会检查。没有 `cpu` 的基线在任何机器上都比较耗时。这个格式由 `tooling/bench` 包读写。
 
 ### size
 

@@ -177,3 +177,5 @@ go tool nsgo test -run '^$' -bench 'Benchmark(AStar|HPA)1024$' ./pkg/pathfind
 ```
 
 `game bench` 默认将每个 benchmark 运行三次，并取中位数与基线比较。如果 ns/op 中位数发生回归，而 B/op 和 allocs/op 与基线完全一致，会重试一次完整测量。第一次失败但没有复现时只报告警告；复现的回归仍然失败。benchmark 缺失或分配指标回归会立即失败。`-in` 只评估提供的结果，无法重试。
+
+这个 runner 标签分到的机器处理器不止一种，同样的代码在其中一些机器上要慢 35% 到 85%，超过 25% 的限度。因此 `benchmarks/baseline.yaml` 和 `benchmarks/hpa-baseline.yaml` 在 `cpu` 中写明记录时的处理器，在其他处理器上 `game bench` 只打印 ns/op、不因它失败，并写明是哪两个处理器不同，B/op 和 allocs/op 仍受限度约束。要让 CI 在哪种处理器上比较耗时，就在那种处理器上用 `-update` 重新记录基线。

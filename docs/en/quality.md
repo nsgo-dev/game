@@ -177,3 +177,5 @@ go tool nsgo test -run '^$' -bench 'Benchmark(AStar|HPA)1024$' ./pkg/pathfind
 ```
 
 `game bench` runs each benchmark three times by default and compares the median with its baseline. If the median ns/op regresses while B/op and allocs/op are identical to the baseline, it retries the measurement once. A first failure that does not reproduce is reported as a warning; a reproduced regression still fails. Missing benchmarks and allocation regressions fail immediately. `-in` only evaluates the supplied results and cannot retry them.
+
+The runner label hands out machines with different processors, and the same code measures 35% to 85% slower on some of them, more than the 25% limit. So `benchmarks/baseline.yaml` and `benchmarks/hpa-baseline.yaml` name the processor they were recorded on in `cpu`, and on any other processor `game bench` prints ns/op without failing on it, saying which two processors differ, while B/op and allocs/op are still held to their limits. Record a baseline again with `-update` on the processor CI should compare times on.

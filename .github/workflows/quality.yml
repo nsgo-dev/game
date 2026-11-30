@@ -82,7 +82,7 @@ jobs:
           go-version-file: go.mod
           cache: true
           cache-dependency-path: go.sum
-      # The baselines are absolute times, and the same commit has measured about 1.5x slower on some runs of this runner label; the CPU line tells a slower machine apart from a regression.
+      # The baselines are absolute times, and this runner label hands out an AMD EPYC 9R45 and an Intel Xeon 6975P-C, on which the same commit measures 35-85% slower. The baselines name the EPYC in cpu, so game bench compares ns/op only on it and allocations everywhere; this line shows which one a run got.
       - name: Show the runner's CPU
         if: needs.scope.outputs.full == 'true'
         run: |

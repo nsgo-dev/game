@@ -19,6 +19,7 @@ func TestMain(m *testing.M) { nsgotest.Main(m) }
 
 const sampleFile = `version: 1
 note: Update with go tool game bench -update.
+cpu: AMD EPYC 9R45 96-Core Processor
 max_regression_pct: {ns_per_op: 25, bytes_per_op: 30, allocs_per_op: 12.5}
 benchmarks:
   BenchmarkBatchDraw1000: {ns_per_op: 3500000, bytes_per_op: 80128, allocs_per_op: 1000}
@@ -33,6 +34,7 @@ func TestDecodeReadsEveryField(t *testing.T) {
 	want := &bench.Baseline{
 		Version: 1,
 		Note:    "Update with go tool game bench -update.",
+		CPU:     "AMD EPYC 9R45 96-Core Processor",
 		Limits:  bench.Limits{NsPerOp: 25, BytesPerOp: 30, AllocsPerOp: 12.5},
 		Benchmarks: map[string]bench.Metrics{
 			"BenchmarkBatchDraw1000": {NsPerOp: 3500000, BytesPerOp: 80128, AllocsPerOp: 1000},
@@ -60,8 +62,8 @@ func TestEncodeRoundTripsByteForByte(t *testing.T) {
 
 func TestEvaluateStrictFailsUnbaselinedBenchmark(t *testing.T) {
 	b := bench.NewBaseline()
-	b.Update(map[string]bench.Metrics{"BenchmarkKnown": {NsPerOp: 10}})
-	measured := map[string]bench.Metrics{"BenchmarkKnown": {NsPerOp: 10}, "BenchmarkNew": {NsPerOp: 10}}
+	b.Update(bench.Run{Benchmarks: map[string]bench.Metrics{"BenchmarkKnown": {NsPerOp: 10}}})
+	measured := bench.Run{Benchmarks: map[string]bench.Metrics{"BenchmarkKnown": {NsPerOp: 10}, "BenchmarkNew": {NsPerOp: 10}}}
 	if report := bench.Evaluate(b, measured); !report.Passed() {
 		t.Fatal("non-strict report unexpectedly failed")
 	}
@@ -73,10 +75,10 @@ func TestEvaluateStrictFailsUnbaselinedBenchmark(t *testing.T) {
 
 func TestEncodeSortsBenchmarksAndWritesPlainNumbers(t *testing.T) {
 	b := bench.NewBaseline()
-	b.Update(map[string]bench.Metrics{
+	b.Update(bench.Run{Benchmarks: map[string]bench.Metrics{
 		"BenchmarkZ": {NsPerOp: 1e7, BytesPerOp: math.Copysign(0, -1), AllocsPerOp: 2},
 		"BenchmarkA": {NsPerOp: 0.25, BytesPerOp: 16, AllocsPerOp: 1},
-	})
+	}})
 	first, err := b.Encode()
 	if err != nil {
 		t.Fatal(err)
@@ -181,8 +183,8 @@ PASS
 		"BenchmarkNoMem":         {NsPerOp: 7},
 		"Benchmark/sub-case":     {NsPerOp: 9, BytesPerOp: 1, AllocsPerOp: 1},
 	}
-	if !reflect.DeepEqual(got, want) {
-		t.Fatalf("ParseOutput = %+v, want %+v", got, want)
+	if got.CPU != "" || !reflect.DeepEqual(got.Benchmarks, want) {
+		t.Fatalf("ParseOutput = %+v, want %+v and no CPU", got, want)
 	}
 }
 
@@ -342,8 +344,8 @@ BenchmarkFoo-8               100000     25 ns/op
 			if err != nil {
 				t.Fatal(err)
 			}
-			if !reflect.DeepEqual(got, tc.want) {
-				t.Fatalf("ParseOutput = %+v, want %+v", got, tc.want)
+			if !reflect.DeepEqual(got.Benchmarks, tc.want) {
+				t.Fatalf("ParseOutput = %+v, want %+v", got.Benchmarks, tc.want)
 			}
 		})
 	}
@@ -385,8 +387,11 @@ func TestParseOutputRealGoTest1CPUAnd8CPUKeysMatch(t *testing.T) {
 	if !reflect.DeepEqual(got1, got8) {
 		t.Fatalf("1-CPU and 8-CPU parsed outputs differ:\n1-CPU: %+v\n8-CPU: %+v", got1, got8)
 	}
-	if len(got1) != 5 {
-		t.Fatalf("got %d benchmarks, want 5: %+v", len(got1), got1)
+	if got1.CPU != "Apple M2 Max" {
+		t.Fatalf("CPU = %q, want the cpu: header's Apple M2 Max", got1.CPU)
+	}
+	if len(got1.Benchmarks) != 5 {
+		t.Fatalf("got %d benchmarks, want 5: %+v", len(got1.Benchmarks), got1.Benchmarks)
 	}
 	for _, key := range []string{
 		"BenchmarkDecode/size-64",
@@ -395,7 +400,7 @@ func TestParseOutputRealGoTest1CPUAnd8CPUKeysMatch(t *testing.T) {
 		"BenchmarkBar/step-1",
 		"BenchmarkPlain",
 	} {
-		if _, ok := got1[key]; !ok {
+		if _, ok := got1.Benchmarks[key]; !ok {
 			t.Errorf("missing expected key %q in %+v", key, got1)
 		}
 	}
@@ -403,16 +408,16 @@ func TestParseOutputRealGoTest1CPUAnd8CPUKeysMatch(t *testing.T) {
 
 func TestEvaluatePassesWithinLimitsAndFailsOnRegression(t *testing.T) {
 	b := bench.NewBaseline()
-	b.Update(map[string]bench.Metrics{
+	b.Update(bench.Run{Benchmarks: map[string]bench.Metrics{
 		"BenchmarkDraw":    {NsPerOp: 100000, BytesPerOp: 100, AllocsPerOp: 4},
 		"BenchmarkRaycast": {NsPerOp: 500},
-	})
+	}})
 
-	ok := bench.Evaluate(b, map[string]bench.Metrics{
+	ok := bench.Evaluate(b, bench.Run{Benchmarks: map[string]bench.Metrics{
 		"BenchmarkDraw":    {NsPerOp: 120000, BytesPerOp: 125, AllocsPerOp: 5},
 		"BenchmarkRaycast": {NsPerOp: 400},
 		"BenchmarkNew":     {NsPerOp: 1},
-	})
+	}})
 	if !ok.Passed() || ok.Failed() != 0 {
 		t.Fatalf("expected a pass within the limits:\n%s", ok)
 	}
@@ -423,10 +428,10 @@ func TestEvaluatePassesWithinLimitsAndFailsOnRegression(t *testing.T) {
 		t.Fatalf("report does not list the new benchmark:\n%s", ok)
 	}
 
-	slow := bench.Evaluate(b, map[string]bench.Metrics{
+	slow := bench.Evaluate(b, bench.Run{Benchmarks: map[string]bench.Metrics{
 		"BenchmarkDraw":    {NsPerOp: 160000, BytesPerOp: 100, AllocsPerOp: 4},
 		"BenchmarkRaycast": {NsPerOp: 500, AllocsPerOp: 1},
-	})
+	}})
 	if slow.Passed() || slow.Failed() != 2 {
 		t.Fatalf("expected two failures:\n%s", slow)
 	}
@@ -442,21 +447,99 @@ func TestEvaluatePassesWithinLimitsAndFailsOnRegression(t *testing.T) {
 	}
 }
 
+func TestParseOutputReadsTheCPUHeader(t *testing.T) {
+	for _, tc := range []struct {
+		name, raw, want string
+	}{
+		{"go test", "goos: linux\ngoarch: amd64\npkg: example.com/a\ncpu: Intel(R) Xeon(R) 6975P-C\nBenchmarkA-4 10 5 ns/op\n", "Intel(R) Xeon(R) 6975P-C"},
+		{"every package on one CPU", "cpu: AMD EPYC 9R45 96-Core Processor  \nBenchmarkA-4 10 5 ns/op\ncpu: AMD EPYC 9R45 96-Core Processor\nBenchmarkB-4 10 5 ns/op\n", "AMD EPYC 9R45 96-Core Processor"},
+		{"packages on different CPUs", "cpu: AMD EPYC 9R45 96-Core Processor\nBenchmarkA-4 10 5 ns/op\ncpu: Intel(R) Xeon(R) 6975P-C\nBenchmarkB-4 10 5 ns/op\ncpu: AMD EPYC 9R45 96-Core Processor\n", ""},
+		{"no header", "BenchmarkA-4 10 5 ns/op\n", ""},
+	} {
+		got, err := bench.ParseOutput(strings.NewReader(tc.raw))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got.CPU != tc.want {
+			t.Errorf("%s: CPU = %q, want %q", tc.name, got.CPU, tc.want)
+		}
+	}
+}
+
+func TestEvaluateComparesTimesOnlyOnTheBaselineCPU(t *testing.T) {
+	const epyc, xeon = "AMD EPYC 9R45 96-Core Processor", "Intel(R) Xeon(R) 6975P-C"
+	b := bench.NewBaseline()
+	b.Update(bench.Run{CPU: epyc, Benchmarks: map[string]bench.Metrics{"BenchmarkDraw": {NsPerOp: 1000, BytesPerOp: 64, AllocsPerOp: 2}}})
+	if b.CPU != epyc {
+		t.Fatalf("Update recorded CPU %q, want %q", b.CPU, epyc)
+	}
+	slower := map[string]bench.Metrics{"BenchmarkDraw": {NsPerOp: 1600, BytesPerOp: 64, AllocsPerOp: 2}}
+
+	// The same CPU 60% slower is a regression.
+	same := bench.Evaluate(b, bench.Run{CPU: epyc, Benchmarks: slower})
+	if same.Passed() || same.TimesNotCompared || !strings.Contains(same.String(), "ns/op regressed by +60.0%") || strings.Contains(same.String(), "not compared") {
+		t.Fatalf("60%% slower on the baseline's CPU:\n%s", same)
+	}
+
+	// Another CPU, or one the run does not name, reports the time without holding it to the limit.
+	for _, cpu := range []string{xeon, ""} {
+		other := bench.Evaluate(b, bench.Run{CPU: cpu, Benchmarks: slower})
+		if !other.Passed() || !other.TimesNotCompared || other.BaselineCPU != epyc || other.CPU != cpu {
+			t.Fatalf("60%% slower on CPU %q failed:\n%s", cpu, other)
+		}
+		if d := other.Results[0].Delta.NsPerOp; math.Abs(d-60) > 1e-9 {
+			t.Fatalf("ns/op delta = %v, want 60", d)
+		}
+		run := `"` + cpu + `"`
+		if cpu == "" {
+			run = "an unnamed CPU"
+		}
+		if want := `ns/op not compared: the baseline was measured on "` + epyc + `" and this run on ` + run; !strings.Contains(other.String(), want) || !strings.Contains(other.String(), "+60.0%") {
+			t.Fatalf("report does not say why times were not compared (%q):\n%s", want, other)
+		}
+
+		// Allocations do not depend on the CPU and still fail.
+		allocs := bench.Evaluate(b, bench.Run{CPU: cpu, Benchmarks: map[string]bench.Metrics{"BenchmarkDraw": {NsPerOp: 1600, BytesPerOp: 128, AllocsPerOp: 4}}})
+		if allocs.Passed() || len(allocs.Results[0].Regressions) != 2 || !strings.HasPrefix(allocs.Results[0].Regressions[0], "B/op regressed") || !strings.HasPrefix(allocs.Results[0].Regressions[1], "allocs/op regressed") {
+			t.Fatalf("B/op and allocs/op regressions on CPU %q: %q", cpu, allocs.Results[0].Regressions)
+		}
+	}
+
+	// A baseline that names no CPU compares times on every run, as before.
+	b.CPU = ""
+	if rep := bench.Evaluate(b, bench.Run{CPU: xeon, Benchmarks: slower}); rep.Passed() || rep.TimesNotCompared {
+		t.Fatalf("a baseline without a CPU did not compare times:\n%s", rep)
+	}
+}
+
+func TestValidateRefusesACPUThatIsNotOneLine(t *testing.T) {
+	for _, cpu := range []string{" AMD", "AMD ", "AMD\nEPYC", "AMD\tEPYC"} {
+		b := bench.NewBaseline()
+		b.CPU = cpu
+		if err := b.Validate(); err == nil || !strings.Contains(err.Error(), "cpu") {
+			t.Errorf("Validate with CPU %q = %v, want an error naming cpu", cpu, err)
+		}
+	}
+	if _, err := bench.Decode([]byte("version: 1\ncpu: \"AMD\\nEPYC\"\nmax_regression_pct: {ns_per_op: 1, bytes_per_op: 1, allocs_per_op: 1}\n")); err == nil {
+		t.Fatal("Decode accepted a cpu on two lines")
+	}
+}
+
 func TestEvaluateFailsOnMissingBenchmarkAndEmptyBaseline(t *testing.T) {
 	b := bench.NewBaseline()
-	b.Update(map[string]bench.Metrics{"BenchmarkGone": {NsPerOp: 1}})
-	rep := bench.Evaluate(b, map[string]bench.Metrics{})
+	b.Update(bench.Run{Benchmarks: map[string]bench.Metrics{"BenchmarkGone": {NsPerOp: 1}}})
+	rep := bench.Evaluate(b, bench.Run{Benchmarks: map[string]bench.Metrics{}})
 	if rep.Passed() || !rep.Results[0].Missing || !strings.Contains(rep.String(), "[FAIL] BenchmarkGone: not measured") {
 		t.Fatalf("missing benchmark passed:\n%s", rep)
 	}
-	if empty := bench.Evaluate(bench.NewBaseline(), map[string]bench.Metrics{"BenchmarkA": {NsPerOp: 1}}); empty.Passed() {
+	if empty := bench.Evaluate(bench.NewBaseline(), bench.Run{Benchmarks: map[string]bench.Metrics{"BenchmarkA": {NsPerOp: 1}}}); empty.Passed() {
 		t.Fatalf("an empty baseline passed:\n%s", empty)
 	}
 }
 
 func TestEvaluateFailsOnMetricsThatAreNotFiniteNumbers(t *testing.T) {
 	b := bench.NewBaseline()
-	b.Update(map[string]bench.Metrics{"BenchmarkDraw": {NsPerOp: 1000, BytesPerOp: 64, AllocsPerOp: 2}})
+	b.Update(bench.Run{Benchmarks: map[string]bench.Metrics{"BenchmarkDraw": {NsPerOp: 1000, BytesPerOp: 64, AllocsPerOp: 2}}})
 	for _, tc := range []struct {
 		got  bench.Metrics
 		want string
@@ -465,7 +548,7 @@ func TestEvaluateFailsOnMetricsThatAreNotFiniteNumbers(t *testing.T) {
 		{bench.Metrics{NsPerOp: 1000, BytesPerOp: math.Inf(1), AllocsPerOp: 2}, "B/op is not a finite, non-negative number (got +Inf)"},
 		{bench.Metrics{NsPerOp: 1000, BytesPerOp: 64, AllocsPerOp: -1}, "allocs/op is not a finite, non-negative number (got -1)"},
 	} {
-		rep := bench.Evaluate(b, map[string]bench.Metrics{"BenchmarkDraw": tc.got})
+		rep := bench.Evaluate(b, bench.Run{Benchmarks: map[string]bench.Metrics{"BenchmarkDraw": tc.got}})
 		if rep.Passed() || len(rep.Results[0].Regressions) != 1 || rep.Results[0].Regressions[0] != tc.want {
 			t.Errorf("%+v: regressions %q, want [%q]", tc.got, rep.Results[0].Regressions, tc.want)
 		}
@@ -474,8 +557,8 @@ func TestEvaluateFailsOnMetricsThatAreNotFiniteNumbers(t *testing.T) {
 
 func TestUpdateKeepsUnmeasuredBenchmarks(t *testing.T) {
 	b := bench.NewBaseline()
-	b.Update(map[string]bench.Metrics{"BenchmarkA": {NsPerOp: 1}, "BenchmarkB": {NsPerOp: 2}})
-	b.Update(map[string]bench.Metrics{"BenchmarkB": {NsPerOp: 3}})
+	b.Update(bench.Run{Benchmarks: map[string]bench.Metrics{"BenchmarkA": {NsPerOp: 1}, "BenchmarkB": {NsPerOp: 2}}})
+	b.Update(bench.Run{Benchmarks: map[string]bench.Metrics{"BenchmarkB": {NsPerOp: 3}}})
 	want := map[string]bench.Metrics{"BenchmarkA": {NsPerOp: 1}, "BenchmarkB": {NsPerOp: 3}}
 	if !reflect.DeepEqual(b.Benchmarks, want) {
 		t.Fatalf("Benchmarks = %+v, want %+v", b.Benchmarks, want)
@@ -487,6 +570,7 @@ func FuzzDecode(f *testing.F) {
 	f.Add([]byte("version: 1\nmax_regression_pct: {ns_per_op: 1, bytes_per_op: 1, allocs_per_op: 1}\n"))
 	f.Add([]byte("version: 1\nmax_regression_pct: {ns_per_op: 1e400, bytes_per_op: 1, allocs_per_op: 1}\n"))
 	f.Add([]byte("version: 1\nnote: \"a: b\\n\"\nmax_regression_pct: {ns_per_op: 1, bytes_per_op: 1, allocs_per_op: 1}\nbenchmarks:\n  Benchmark/x-y: {ns_per_op: 1e20, bytes_per_op: -0.0, allocs_per_op: 0x10}\n"))
+	f.Add([]byte("version: 1\ncpu: Intel(R) Xeon(R) 6975P-C\nmax_regression_pct: {ns_per_op: 1, bytes_per_op: 1, allocs_per_op: 1}\n"))
 	f.Add([]byte("{"))
 	f.Fuzz(func(t *testing.T, data []byte) {
 		b, err := bench.Decode(data)

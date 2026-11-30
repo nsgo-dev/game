@@ -213,18 +213,19 @@ go tool game bench -in bench.txt
 
 Runs the benchmarks under each directory headless with `go tool nsgo test -bench`, `-count` times (3 by default) for `-benchtime` each (200ms by default), takes each benchmark's median time, bytes and allocations per operation, and compares them with the baseline file named by `-baseline`, by default `benchmarks/baseline.yaml`. It prints a line per benchmark in the baseline and fails when one grew past its limit or was not measured, or when the baseline holds no benchmark; a measured benchmark the baseline lacks is listed as new and does not fail. `-bench` narrows the benchmarks run, as `go test -bench` does. `-in` reads the results from a file of `go test -bench -benchmem` output instead of running anything.
 
-`-update` writes the measured medians to the baseline instead, creating it when it does not exist, and keeps the benchmarks it did not measure. The baseline is a YAML text file to review and edit like any other: the format version, a note, the regression allowed for each metric in percent, and one line per benchmark in name order. Loading and saving it changes nothing, and unknown keys and missing metrics are refused.
+`-update` writes the measured medians to the baseline instead, creating it when it does not exist, keeps the benchmarks it did not measure, and records the processor the run names on go test's `cpu:` line as the baseline's `cpu`. The baseline is a YAML text file to review and edit like any other: the format version, a note, the optional `cpu`, the regression allowed for each metric in percent, and one line per benchmark in name order. Loading and saving it changes nothing, and unknown keys and missing metrics are refused.
 
 ```yaml
 version: 1
 note: Update with go tool game bench -update ./sprite ./tilemap
+cpu: AMD EPYC 9R45 96-Core Processor
 max_regression_pct: {ns_per_op: 25, bytes_per_op: 25, allocs_per_op: 25}
 benchmarks:
   BenchmarkBatchDraw1000: {ns_per_op: 155412, bytes_per_op: 72232, allocs_per_op: 754}
   BenchmarkRaycast: {ns_per_op: 827.3, bytes_per_op: 0, allocs_per_op: 0}
 ```
 
-Benchmarks are named without their `-GOMAXPROCS` suffix, so a baseline recorded on one machine is read on another, but time per operation depends on the machine: record the baseline on the kind of machine CI checks it on. The format is read and written by the `tooling/bench` package.
+Benchmarks are named without their `-GOMAXPROCS` suffix, so a baseline recorded on one machine is read on another, but time per operation depends on the machine: record the baseline on the kind of machine CI checks it on, all of its benchmarks in one run. When the baseline names a `cpu` and a run is on another processor, or does not name one, ns/op is printed with its change but not held to its limit, and the report says so with both processor names; B/op and allocs/op, which do not depend on the processor, are checked on every run. A baseline without `cpu` compares times on every machine. The format is read and written by the `tooling/bench` package.
 
 ### size
 
