@@ -1,6 +1,6 @@
 # idle
 
-`idle.Meter` provides deterministic wall-clock refill for lives, energy and stamina. Persist `ValueNow` with `Anchor`, pass saved timestamps explicitly, and call `Value`, `NextIn` or `FullIn` when the game resumes. `Add` permits rewards above `Max`, which pauses refill until the value falls below the cap. A rewound device clock never grants progress.
+`idle.Meter` provides deterministic wall-clock refill for lives, energy and stamina. Persist `ValueNow` with `Anchor`, pass saved timestamps explicitly, and call `Value`, `NextIn` or `FullIn` when the game resumes. `Add` permits rewards above `Max`, which pauses refill until the value falls below the cap. Spending or granting while the meter is refilling keeps the progress toward the next unit, so `NextIn` and `FullIn` count it, and spending from a full meter starts the next interval then. A rewound device clock never grants progress, including when the player spends at the rewound time and sets the clock forward again.
 
 `game/idle` holds what idle and incremental games need: a `Number` that reaches far past float64's 1.8e308, progress earned while the game was closed, and formatting of very large numbers as 1.23K, 1.23e45 or 1.23万.
 

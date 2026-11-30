@@ -16,11 +16,10 @@ type Meter struct {
 	Anchor time.Time
 }
 
-// Value returns the meter value at now and advances its saved anchor. A clock
-// rewind credits nothing and keeps the high-water anchor.
+// Value returns the meter value at now and advances its saved anchor. While the meter is not refilling (at or above Max) the anchor follows now, so refilling starts when the value drops below Max. A clock rewind credits nothing and keeps the high-water anchor.
 func (m *Meter) Value(now time.Time) int {
-	if m == nil || m.Interval <= 0 || m.ValueNow >= m.Max {
-		return m.ValueNow
+	if m == nil {
+		return 0
 	}
 	now = now.Round(0)
 	if m.Anchor.IsZero() {
@@ -30,40 +29,45 @@ func (m *Meter) Value(now time.Time) int {
 	if now.Before(m.Anchor) {
 		return m.ValueNow
 	}
+	if m.Interval <= 0 || m.ValueNow >= m.Max {
+		m.Anchor = now
+		return m.ValueNow
+	}
 	units := int(now.Sub(m.Anchor) / m.Interval)
 	if units > 0 {
 		m.ValueNow += units
-		if m.ValueNow > m.Max {
+		if m.ValueNow >= m.Max {
 			m.ValueNow = m.Max
+			m.Anchor = now
+		} else {
+			m.Anchor = m.Anchor.Add(time.Duration(units) * m.Interval)
 		}
-		m.Anchor = m.Anchor.Add(time.Duration(units) * m.Interval)
 	}
 	return m.ValueNow
 }
 
-// Spend removes n units after applying refill through now. It returns false
-// when n is negative or exceeds the current value.
+// Spend removes n units after applying refill through now. It returns false when n is negative or exceeds the current value. Progress toward the next unit is kept when the meter was already refilling.
 func (m *Meter) Spend(n int, now time.Time) bool {
-	if n < 0 || n > m.Value(now) {
+	if m == nil || n < 0 || n > m.Value(now) {
 		return false
 	}
 	m.ValueNow -= n
-	m.Anchor = now.Round(0)
 	return true
 }
 
-// Add grants n units after applying refill through now. It accepts values over
-// Max and returns the resulting value.
+// Add grants n units after applying refill through now. It accepts values over Max and returns the resulting value. Progress toward the next unit is kept while the value stays below Max.
 func (m *Meter) Add(n int, now time.Time) int {
+	if m == nil {
+		return 0
+	}
 	m.Value(now)
 	m.ValueNow += n
-	m.Anchor = now.Round(0)
 	return m.ValueNow
 }
 
-// NextIn reports the time until the next refill unit at now.
+// NextIn reports the time until the next refill unit at now, or zero when the meter is not refilling.
 func (m Meter) NextIn(now time.Time) time.Duration {
-	if m.Interval <= 0 || m.Value(now) >= m.Max || m.Anchor.IsZero() {
+	if m.Interval <= 0 || m.Value(now) >= m.Max {
 		return 0
 	}
 	rem := now.Round(0).Sub(m.Anchor) % m.Interval
@@ -73,11 +77,11 @@ func (m Meter) NextIn(now time.Time) time.Duration {
 	return m.Interval - rem
 }
 
-// FullIn reports the time until the meter reaches Max at now.
+// FullIn reports the time until the meter reaches Max at now, counting the progress already made toward the next unit.
 func (m Meter) FullIn(now time.Time) time.Duration {
 	v := m.Value(now)
 	if v >= m.Max || m.Interval <= 0 {
 		return 0
 	}
-	return time.Duration(m.Max-v) * m.Interval
+	return m.NextIn(now) + time.Duration(m.Max-v-1)*m.Interval
 }
