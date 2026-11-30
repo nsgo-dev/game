@@ -157,6 +157,7 @@ Every package starts experimental. An experimental row means its exported API, d
 | `game/pkg/online/economy` | Experimental | [economy](economy.md) |
 | `game/pkg/online/eos` | Experimental | [eos](epic.md) |
 | `game/pkg/online/gameserver` | Experimental | [gameserver](gameserver.md) |
+| `game/pkg/online/inspect` | Experimental | [gameserver](gameserver.md) |
 | `game/pkg/online/lan` | Experimental | [netplay](netplay.md) |
 | `game/pkg/online/leaderboard` | Experimental | [leaderboard](leaderboard.md) |
 | `game/pkg/online/leaderboard/selfhost` | Experimental | [leaderboard/selfhost](leaderboard-selfhost.md) |
@@ -238,11 +239,13 @@ Every package starts experimental. An experimental row means its exported API, d
 | `game/pkg/sprite` | Stable | [sprite](sprite.md) |
 | `game/pkg/statedump` | Experimental | [statedump](statedump.md) |
 | `game/pkg/stats` | Experimental | [stats](stats.md) |
+| `game/pkg/tags` | Experimental | [tags](tags.md) |
 | `game/pkg/text` | Experimental | [text](text.md) |
 | `game/pkg/tilemap` | Stable | [tilemap](tilemap.md) |
 | `game/pkg/tilemap/tileshape` | Experimental | [tileshape](tileshape.md) |
 | `game/pkg/tooling/assetbuild` | Experimental | [Command Line](cli.md) |
 | `game/pkg/tooling/assetcheck` | Experimental | [Command Line](cli.md) |
+| `game/pkg/tooling/assets` | Experimental | [assets](assets.md) |
 | `game/pkg/tooling/atlaspack` | Experimental | [Command Line](cli.md) |
 | `game/pkg/tooling/audioconv` | Experimental | [Command Line](cli.md) |
 | `game/pkg/tooling/bench` | Experimental | [Command Line](cli.md) |

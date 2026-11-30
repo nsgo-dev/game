@@ -1,0 +1,14 @@
+# yaml-language-server: $schema=https://game.nsgo.dev/schemas/ads.v1.json
+version: 1
+interstitialInterval: 30s
+interstitialCap: 3
+placements:
+    - name: revive
+      kind: rewarded
+      unitId: adunit-revive
+    - name: level-end
+      kind: interstitial
+      unitId: adunit-level-end
+    - name: menu
+      kind: banner
+      unitId: adunit-menu

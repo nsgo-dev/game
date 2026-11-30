@@ -50,6 +50,7 @@ func WrapDegraded(inner Bot, reactionScale, dropRate float64) Bot {
 	return DegradedBot{Inner: inner, ReactionScale: reactionScale, DropRate: min(max(dropRate, 0), 1)}
 }
 
+// Decide asks Inner for the step's input with dt scaled by ReactionScale (1 when it is not positive), then drops each action and axis with probability DropRate, drawing from rng. A nil Inner gives an empty input.
 func (b DegradedBot) Decide(step int, dt time.Duration, obs any, rng *random.Stream) InputState {
 	if b.Inner == nil {
 		return InputState{}
@@ -74,6 +75,7 @@ func (b DegradedBot) Decide(step int, dt time.Duration, obs any, rng *random.Str
 	return state
 }
 
+// Channels reports Inner's action and axis channels when Inner implements BotChannels, and none otherwise.
 func (b DegradedBot) Channels() (actions, axes []string) {
 	if ch, ok := b.Inner.(BotChannels); ok {
 		return ch.Channels()

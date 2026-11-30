@@ -37,7 +37,7 @@ var (
 	skillNamePattern       = regexp.MustCompile(`^[a-z0-9]+(-[a-z0-9]+)*$`)
 	markdownLinkPattern    = regexp.MustCompile(`!?\[[^\]]*\]\(([^)\s]+)(?:\s+"[^"]*")?\)`)
 	skillPackageRowRegexp  = regexp.MustCompile("^\\| `(game(?:/[a-z0-9_.-]+)*)` \\| (Stable|Experimental) \\|")
-	skillToolRowRegexp     = regexp.MustCompile("^\\| `(game_[a-z0-9_]+)` \\| (.*?) \\|")
+	skillToolRowRegexp     = regexp.MustCompile("^\\| `(game(?:3d)?_[a-z0-9_]+)` \\| (.*?) \\|")
 	skillArgumentNameRegex = regexp.MustCompile(`^[a-z][a-z0-9_]*$`)
 )
 

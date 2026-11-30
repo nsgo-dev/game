@@ -123,6 +123,7 @@ Every non-internal package under `github.com/nsgo-dev` (shown relative to that p
 | `game/pkg/fighting` | Experimental | Per-step input buffer, numpad motion inputs, charges, chords and combos from YAML |
 | `game/pkg/framedata` | Experimental | Fighting game per-frame hitboxes, hurtboxes, hitstun and cancel windows in YAML |
 | `game/pkg/stats` | Experimental | Base stats with sourced add/mul/override modifiers, timed modifiers and YAML configs |
+| `game/pkg/tags` | Experimental | Gameplay tags: versioned YAML `Registry` (`Parse`/`Encode`) of dotted hierarchical names, reference-counted `Container` matching parents and children, all/any/none `Query` |
 | `game/pkg/inventory` | Experimental | YAML item catalogs, stacking containers, typed equipment slots and snapshots |
 | `game/pkg/ability` | Experimental | YAML ability sets and per-step `Caster` (costs, cooldowns, charges, cast/channel times) |
 | `game/pkg/cues` | Experimental | YAML cue mappings from gameplay tags to particles, sounds, shake, flash and animation, and a rollback-safe client `Player` |
@@ -143,6 +144,7 @@ Every non-internal package under `github.com/nsgo-dev` (shown relative to that p
 | `game/pkg/online/netplay/wire` | Experimental | YAML wire message schemas (`*.wire.yaml`), integer-only `qfloat`/`fixed` quantization, bit packing and zero-allocation Go codec generation |
 | `game/pkg/online/wsclient` | Experimental | Plain RFC 6455 WebSocket client for third-party servers, same API on native and web |
 | `game/pkg/online/gameserver` | Experimental | Headless fixed-step `Runner` for dedicated game servers with multiple match loops |
+| `game/pkg/online/inspect` | Experimental | Standalone read-only admin `NewHandler` for servers without `gameserver`: match, room, peer and runtime JSON behind `Config.Authorize`, opt-in pprof |
 | `game/pkg/online/liveops` | Experimental | Cloud sync interfaces (`CloudSync`), conflict handling and liveops helpers |
 | `game/pkg/online/liveops/crashreport` | Experimental | NSGo-free crash report JSON schema (`CrashReport`, `StepRecord`) shared by `liveops` and `server` |
 | `game/pkg/online/economy` | Experimental | Server-owned wallets (`Wallet`): capped currencies from a versioned `Config`, grants, spends and exchanges applied once per idempotency key |
@@ -222,6 +224,7 @@ Every non-internal package under `github.com/nsgo-dev` (shown relative to that p
 | `game/pkg/ktx2` | Experimental | KTX2 texture encoder (BC1, BC3, ETC2, RGBA8, mipmaps, sRGB) |
 | `game/pkg/tooling/assetbuild` | Experimental | Incremental asset pipeline driven by `game.yaml` |
 | `game/pkg/tooling/assetcheck` | Experimental | Validator for scenes, Tiled/LDtk maps, atlases and file references |
+| `game/pkg/tooling/assets` | Experimental | Export-time `Layout` of measured asset groups into main, subpackages and remote per `project.AssetDelivery`, with byte-cap `CapExceededError` |
 | `game/pkg/tooling/atlaspack` | Experimental | PNG sprite atlas packer outputting PNG pages and TexturePacker JSON |
 | `game/pkg/tooling/audioconv` | Experimental | WAV normalization, resampling and WAV/AAC/MP3 conversion |
 | `game/pkg/tooling/bench` | Experimental | Headless benchmark runner and baseline regression checker |
