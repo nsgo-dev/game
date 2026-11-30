@@ -129,7 +129,7 @@ video.Attach(&gameView)
 | `Fullscreen` | Full screen on the chosen display, or windowed. |
 | `DisplayID` | The display, by its ID in `cx.Env().Displays()`; stays the same across launches and display changes, so a UI that offers displays sets it. |
 | `DisplayIndex` | The display by position in `Displays()` when `DisplayID` is empty or not connected; out of range keeps the window's current display. |
-| `FrameCap` | Most frames drawn a second (the loop's `DrawRate`), uncapped when 0. Updates keep to `Loop.Rate`. |
+| `FrameCap` | Most frames drawn a second (the loop's `DrawRate`), uncapped when 0. Updates keep to `Loop.Rate`. The loop also asks the display for that rate, so a capped game wakes less often where the platform honors it ([Loop](loop.md#matching-the-display-rate-matchdisplaytorate)). |
 | `AutoDropLowPower` | Lowers the cap to `Video.LowPowerCap` (30 when 0) while `cx.Env().LowPowerMode()` is on or `ThermalState()` is serious or critical, keeping a lower `FrameCap`, and restores it once the condition clears. |
 | `ApplyResolution(w, h)` | Sets the desktop windowed content size in points, centered on the current display's work area (`0, 0` restores `Video.NativeWindowSize`, falling back to the window's initial size captured on `Run`). Remembered while in full screen and applied when returning to windowed mode; render-size scaling in full screen awaits canvas resolution scaling. |
 

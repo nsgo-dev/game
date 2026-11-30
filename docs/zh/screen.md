@@ -129,7 +129,7 @@ video.Attach(&gameView)
 | `Fullscreen` | 在所选显示器上全屏，或使用窗口模式。 |
 | `DisplayID` | 显示器在 `cx.Env().Displays()` 中的 ID；跨启动和显示器变化保持不变，因此提供显示器选项的 UI 应设置它。 |
 | `DisplayIndex` | 当 `DisplayID` 为空或该显示器未连接时，按 `Displays()` 中的位置选择显示器；超出范围则保留窗口当前所在的显示器。 |
-| `FrameCap` | 每秒最多绘制的帧数（即循环的 `DrawRate`），为 0 时不限制。更新仍按 `Loop.Rate` 进行。 |
+| `FrameCap` | 每秒最多绘制的帧数（即循环的 `DrawRate`），为 0 时不限制。更新仍按 `Loop.Rate` 进行。循环也会请求显示器按该频率刷新，在平台支持时减少被上限限制的游戏的唤醒次数（[Loop](loop.md#让显示器匹配更新频率matchdisplaytorate)）。 |
 | `AutoDropLowPower` | 在 `cx.Env().LowPowerMode()` 开启或 `ThermalState()` 为严重、危急期间，把上限降到 `Video.LowPowerCap`（为 0 时取 30），更低的 `FrameCap` 保持不变；条件解除后恢复原上限。 |
 | `ApplyResolution(w, h)` | 在桌面端窗口模式下按所选尺寸（单位：点）调整窗口并在当前显示器工作区居中（`0, 0` 恢复 `Video.NativeWindowSize`，未设置时回退到 `Run` 启动时记录的初始窗口尺寸）。全屏期间记住该选择，退出全屏回到窗口模式时生效；全屏渲染分辨率缩放待画布分辨率缩放能力落地后接入。 |
 

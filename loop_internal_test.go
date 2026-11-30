@@ -28,9 +28,10 @@ func TestAFrameBeforeTheResumptionTakesNoTimeOff(t *testing.T) {
 	}
 }
 
+// TestDrawRateRetunesTheDisplayFrames checks that DrawRate lowers the display frames the loop asks for, which FrameTime sees once per frame, and not only how many of them draw: nsgotest's display runs at 60 Hz, so a loop that only skipped draws would still receive six frames in 100 ms.
 func TestDrawRateRetunesTheDisplayFrames(t *testing.T) {
-	draws := 0
-	l := &Loop{DrawRate: 30, Draw: func(float64) { draws++ }}
+	draws, frames := 0, 0
+	l := &Loop{DrawRate: 30, Draw: func(float64) { draws++ }, FrameTime: func(time.Duration) { frames++ }}
 	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
 		l.Run(cx)
 		return core.View{}
@@ -38,6 +39,40 @@ func TestDrawRateRetunesTheDisplayFrames(t *testing.T) {
 	app.Advance(100 * time.Millisecond)
 	if draws != 3 {
 		t.Fatalf("draws at 30 Hz after 100 ms = %d, want 3", draws)
+	}
+	if frames != 3 {
+		t.Fatalf("display frames at 30 Hz after 100 ms = %d, want 3", frames)
+	}
+}
+
+// TestStoppingTheLoopRestoresTheDisplayRate checks that stop gives the scope back the display's own rate: frames the scope asks for after the loop stops arrive at nsgotest's 60 Hz, not at the stopped loop's DrawRate.
+func TestStoppingTheLoopRestoresTheDisplayRate(t *testing.T) {
+	var (
+		scope *core.Scope
+		stop  func()
+	)
+	l := &Loop{DrawRate: 20}
+	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
+		scope = cx
+		stop = l.Run(cx)
+		return core.View{}
+	})
+	app.Advance(100 * time.Millisecond)
+	frames := 0
+	app.Post(func() {
+		stop()
+		var next func(time.Time)
+		next = func(time.Time) {
+			frames++
+			scope.RequestAnimationFrame(next)
+		}
+		scope.Run(func() { scope.RequestAnimationFrame(next) })
+	})
+	app.Settle()
+	frames = 0
+	app.Advance(100 * time.Millisecond)
+	if frames != 6 {
+		t.Fatalf("display frames in 100 ms after stop = %d, want 6 at the display's 60 Hz", frames)
 	}
 }
 

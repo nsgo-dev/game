@@ -242,11 +242,15 @@ func TestAutoDropLowersTheCapWhileConstrainedAndRestoresIt(t *testing.T) {
 		{"critical thermal", func(e *core.Environment) { e.ThermalState = core.ThermalCritical }},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			draws := 0
-			l := &game.Loop{Draw: func(float64) { draws++ }}
+			// frames counts the display frames the loop receives: the cap lowers the display rate it asks for (core.Scope.SetPreferredFrameRate), not only how many of those frames draw.
+			draws, frames := 0, 0
+			l := &game.Loop{Draw: func(float64) { draws++ }, FrameTime: func(time.Duration) { frames++ }}
 			v := &screen.Video{Loop: l}
 			app := startVideo(t, v, l)
 			apply(app, v, save.DefaultSettings().Display)
+			if got := drawsPerSecond(app, &frames); got != 60 {
+				t.Fatalf("%d display frames a second before, want 60", got)
+			}
 			if got := drawsPerSecond(app, &draws); got != 60 {
 				t.Fatalf("%d draws a second before, want 60", got)
 			}
@@ -261,6 +265,9 @@ func TestAutoDropLowersTheCapWhileConstrainedAndRestoresIt(t *testing.T) {
 			if got := drawsPerSecond(app, &draws); got != 30 {
 				t.Fatalf("%d draws a second while constrained, want 30", got)
 			}
+			if got := drawsPerSecond(app, &frames); got != 30 {
+				t.Fatalf("%d display frames a second while constrained, want 30", got)
+			}
 
 			app.SetEnvironment(twoDisplays)
 			if v.Dropped() || l.DrawRate != 0 {
@@ -269,6 +276,9 @@ func TestAutoDropLowersTheCapWhileConstrainedAndRestoresIt(t *testing.T) {
 			drawsPerSecond(app, &draws)
 			if got := drawsPerSecond(app, &draws); got != 60 {
 				t.Fatalf("%d draws a second after, want 60", got)
+			}
+			if got := drawsPerSecond(app, &frames); got != 60 {
+				t.Fatalf("%d display frames a second after, want 60", got)
 			}
 		})
 	}
