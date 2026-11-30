@@ -188,6 +188,25 @@ Stable entity references use `"entity:<index>:<generation>"` (`mcp.FormatEntityR
 | --- | --- | --- |
 | `game_log_read` | `since` (opt cursor), `level` (opt min level), `contains` (opt substring), `limit` (opt `1..1000`, default `100`) | Bounded ring-buffer `slog` entries (`seq`, `time`, `level`, `message`, `attrs`, `source`), `next_cursor`, `dropped`, `missed`, `has_more`/`truncated`, and `last_panic` recorded by `pkg/tooling/gamedebug` |
 
+### 11. Gameplay visual log
+
+| Tool | Arguments | Returns |
+| --- | --- | --- |
+| `game_vlog_read` | `entity` (opt stable id), `category` (opt), `from` (opt inclusive step, default `0`), `to` (opt inclusive step, `0` = no bound) | `configured`, the filters echoed, and the bounded `gamedebug` visual-log `entries` and debug `shapes` in the step range; `configured: false` when no `Config.VLog` or `Config.VLogFunc` log is set |
+
+### 12. 3D scene and game UI inspection
+
+These need a provider in `Config.ThreeD` or `Config.UI`; without one the call fails with "provider is not configured".
+
+| Tool | Arguments | Returns |
+| --- | --- | --- |
+| `game3d_nodes_list` | `{}` | `nodes` of the configured 3D scene graph with paths, transforms, bounds and assets |
+| `game3d_node_inspect` | `path` (req) | The one node at `path` |
+| `game3d_camera` | `{}` | The 3D camera pose and projection |
+| `game3d_raycast` | `origin` (req, `{x, y, z}`), `direction` (req, `{x, y, z}`) | `hit`, the nearest hit, omitted when the ray hits nothing |
+| `game_ui_tree` | `{}` | The game UI widget tree snapshot with labels, bounds, focus and values |
+| `game_ui_activate` | `target` (req, widget path or unique label), `action` (req, `{kind, value}`) | `activated` target, after running the widget's own handler |
+
 ## Recipe: check your change
 
 After editing gameplay code, scenes, or tunables, verify both intended and unintended side effects in five calls:

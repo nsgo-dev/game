@@ -1,0 +1,10 @@
+version: 1
+tags:
+  - name: ability.fire
+    description: Abilities that deal fire damage
+  - name: ability.ice
+  - name: status.debuff
+    description: Harmful effects an enemy applies
+  - name: status.debuff.stun
+    description: Cannot act until it wears off
+  - name: status.immune.stun

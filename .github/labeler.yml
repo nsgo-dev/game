@@ -392,6 +392,11 @@ pkg/stats:
       - any-glob-to-any-file:
           - pkg/stats/**
 
+pkg/tags:
+  - changed-files:
+      - any-glob-to-any-file:
+          - pkg/tags/**
+
 pkg/text:
   - changed-files:
       - any-glob-to-any-file:

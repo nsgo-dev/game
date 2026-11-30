@@ -1,4 +1,5 @@
-// Package assets contains deterministic export-time asset package reports.
+// Package assets is experimental: its API and documented formats may change in a minor release. See the API stability policy.
+// lays out a game's measured asset groups into the main package, named subpackages and remote files as a project's asset delivery settings place them, and checks the result against the delivery's byte caps, for deterministic export-time package reports.
 package assets
 
 import (
@@ -40,6 +41,7 @@ type Report struct {
 // CapExceededError reports package limits with a deterministic report attached.
 type CapExceededError struct{ Report Report }
 
+// Error lists the report's violations.
 func (e *CapExceededError) Error() string {
 	return fmt.Sprintf("assets: package caps exceeded: %s", strings.Join(e.Report.Violations, "; "))
 }

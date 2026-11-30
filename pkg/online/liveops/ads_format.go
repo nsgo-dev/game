@@ -2,11 +2,11 @@ package liveops
 
 import (
 	"bytes"
-	"errors"
 	"fmt"
 	"io"
 	"time"
 
+	"github.com/nsgo-dev/game/pkg/loaderr"
 	"go.yaml.in/yaml/v3"
 )
 
@@ -17,6 +17,12 @@ const AdsVersion = 1
 const AdsSchemaURL = "https://game.nsgo.dev/schemas/ads.v1.json"
 
 const adsSchemaComment = "# yaml-language-server: $schema=" + AdsSchemaURL
+
+const (
+	fixAds          = "write ads.yaml as version: 1 with an optional interstitialInterval and interstitialCap and a list of placements"
+	fixAdsVersion   = "set version: 1"
+	fixAdsPlacement = "give each placement a unique name, a kind of rewarded, interstitial or banner, and its unitId"
+)
 
 // AdPlacement declares a host placement and its platform unit ID.
 type AdPlacement struct {
@@ -40,8 +46,19 @@ type adsConfigWire struct {
 	Placements           []AdPlacement `yaml:"placements,omitempty"`
 }
 
-// ParseAds parses a strict versioned ads.yaml document.
+// ParseAds parses a strict versioned ads.yaml document. Unknown fields, trailing YAML documents, a missing or unsupported version, an invalid interval and invalid placements are refused with a *loaderr.Error that names the line and a fix.
 func ParseAds(data []byte) (*AdsConfig, error) {
+	cfg, err := parseAds(data)
+	if err != nil {
+		return nil, loaderr.Locate(err, "", data, fixAds)
+	}
+	return cfg, nil
+}
+
+func parseAds(data []byte) (*AdsConfig, error) {
+	if len(bytes.TrimSpace(data)) == 0 {
+		return nil, loaderr.Errorf("", fixAds, "liveops: empty ads.yaml")
+	}
 	dec := yaml.NewDecoder(bytes.NewReader(data))
 	dec.KnownFields(true)
 	var wire adsConfigWire
@@ -51,7 +68,7 @@ func ParseAds(data []byte) (*AdsConfig, error) {
 	var extra any
 	if err := dec.Decode(&extra); err != io.EOF {
 		if err == nil {
-			return nil, errors.New("liveops: ads.yaml has trailing YAML documents")
+			return nil, loaderr.Errorf("", "keep one YAML document in ads.yaml; remove the trailing --- document", "liveops: ads.yaml has trailing YAML documents")
 		}
 		return nil, fmt.Errorf("liveops: parse ads.yaml: %w", err)
 	}
@@ -60,7 +77,7 @@ func ParseAds(data []byte) (*AdsConfig, error) {
 		var err error
 		interval, err = time.ParseDuration(wire.InterstitialInterval)
 		if err != nil || interval < 0 {
-			return nil, fmt.Errorf("liveops: invalid interstitialInterval %q", wire.InterstitialInterval)
+			return nil, loaderr.Errorf("interstitialInterval", `write a non-negative Go duration such as "30s" or "2m0s"`, "liveops: invalid interstitialInterval %q", wire.InterstitialInterval)
 		}
 	}
 	cfg := &AdsConfig{Version: wire.Version, InterstitialInterval: interval, InterstitialCap: wire.InterstitialCap, Placements: wire.Placements}
@@ -88,22 +105,31 @@ func EncodeAds(cfg *AdsConfig) ([]byte, error) {
 
 // Validate checks the ads file's version, caps, durations and placement vocabulary.
 func (c *AdsConfig) Validate() error {
-	if c == nil || c.Version != AdsVersion {
-		return fmt.Errorf("liveops: ads version must be %d", AdsVersion)
+	if c == nil {
+		return loaderr.Errorf("", fixAds, "liveops: nil ads config")
 	}
-	if c.InterstitialInterval < 0 || c.InterstitialCap < 0 {
-		return errors.New("liveops: ad interval and cap cannot be negative")
+	if c.Version != AdsVersion {
+		return loaderr.Errorf("version", fixAdsVersion, "liveops: ads version must be %d", AdsVersion)
+	}
+	if c.InterstitialInterval < 0 {
+		return loaderr.Errorf("interstitialInterval", "write a non-negative interval", "liveops: ad interval cannot be negative")
+	}
+	if c.InterstitialCap < 0 {
+		return loaderr.Errorf("interstitialCap", "write a cap of 0 or more", "liveops: ad cap cannot be negative")
 	}
 	seen := make(map[string]struct{}, len(c.Placements))
-	for _, p := range c.Placements {
-		if p.Name == "" || p.UnitID == "" {
-			return errors.New("liveops: ad placement needs a name and unitId")
+	for i, p := range c.Placements {
+		if p.Name == "" {
+			return loaderr.Errorf(loaderr.Path("placements", i, "name"), fixAdsPlacement, "liveops: ad placement needs a name and unitId")
+		}
+		if p.UnitID == "" {
+			return loaderr.Errorf(loaderr.Path("placements", i, "unitId"), fixAdsPlacement, "liveops: ad placement needs a name and unitId")
 		}
 		if p.Kind != Rewarded && p.Kind != Interstitial && p.Kind != Banner {
-			return fmt.Errorf("liveops: unknown ad kind %q", p.Kind)
+			return loaderr.Errorf(loaderr.Path("placements", i, "kind"), fixAdsPlacement, "liveops: unknown ad kind %q", p.Kind)
 		}
 		if _, ok := seen[p.Name]; ok {
-			return fmt.Errorf("liveops: duplicate ad placement %q", p.Name)
+			return loaderr.Errorf(loaderr.Path("placements", i, "name"), fixAdsPlacement, "liveops: duplicate ad placement %q", p.Name)
 		}
 		seen[p.Name] = struct{}{}
 	}

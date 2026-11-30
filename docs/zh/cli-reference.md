@@ -117,8 +117,12 @@ go tool game tex [flags] [input.png|input.jpg]
 | `-format string` | `rgba8` | output format: bc1, bc3, bc7, etc2, etc2-rgba, astc4x4, uastc, or rgba8 |
 | `-in string` |  | input PNG/JPEG file path (alternative to the positional argument) |
 | `-mipmaps` |  | generate full mipmap chain down to 1x1 |
+| `-normal` |  | derive a tangent-space normal PNG from the input |
 | `-o string` |  | shorthand for -out |
 | `-out string` |  | output .ktx2 path (defaults to the input path with a .ktx2 extension) |
+| `-roughness` |  | derive a roughness PNG from the input |
+| `-seamless-check` |  | check wrap seams and fail when the edge ratio exceeds 1.3 |
+| `-seamless-fix` |  | repair wrap seams and write a PNG output |
 | `-srgb` |  | encode as sRGB with linear-light mipmap filtering |
 
 ## game editor

@@ -1551,6 +1551,26 @@ effects:
         value: 1.5
 ```
 
+<!-- format: tags -->
+### Gameplay 标签
+
+| 文件 | 版本 | 读写函数 | 字段 |
+| --- | --- | --- | --- |
+| 游戏加载的任意 `.yaml` 文件，如 `tags.yaml` | `version: 1` | `tags.Parse`、`tags.Encode` | [tags](tags.md) |
+
+```yaml
+version: 1
+tags:
+  - name: ability.fire
+    description: Abilities that deal fire damage
+  - name: ability.ice
+  - name: status.debuff
+    description: Harmful effects an enemy applies
+  - name: status.debuff.stun
+    description: Cannot act until it wears off
+  - name: status.immune.stun
+```
+
 <!-- format: ability -->
 ### 技能集
 
@@ -1821,6 +1841,30 @@ reminders:
     repeat: weekly
     onOpen: reschedule
     silent: true
+```
+
+<!-- format: online/liveops#ads -->
+### 小游戏广告
+
+| 文件 | 版本 | 读写函数 | 字段 |
+| --- | --- | --- | --- |
+| 游戏嵌入的任意 `.yaml` 文件，如 `ads.yaml` | `version: 1` | `liveops.ParseAds`、`liveops.EncodeAds` | [liveops](liveops.md#广告) |
+
+```yaml
+# yaml-language-server: $schema=https://game.nsgo.dev/schemas/ads.v1.json
+version: 1
+interstitialInterval: 30s
+interstitialCap: 3
+placements:
+    - name: revive
+      kind: rewarded
+      unitId: adunit-revive
+    - name: level-end
+      kind: interstitial
+      unitId: adunit-level-end
+    - name: menu
+      kind: banner
+      unitId: adunit-menu
 ```
 
 <!-- format: fighting -->

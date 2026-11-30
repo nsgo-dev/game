@@ -157,6 +157,7 @@
 | `game/pkg/online/economy` | 实验性 | [economy](economy.md) |
 | `game/pkg/online/eos` | 实验性 | [eos](epic.md) |
 | `game/pkg/online/gameserver` | 实验性 | [gameserver](gameserver.md) |
+| `game/pkg/online/inspect` | 实验性 | [gameserver](gameserver.md) |
 | `game/pkg/online/lan` | 实验性 | [netplay](netplay.md) |
 | `game/pkg/online/leaderboard` | 实验性 | [leaderboard](leaderboard.md) |
 | `game/pkg/online/leaderboard/selfhost` | 实验性 | [leaderboard/selfhost](leaderboard-selfhost.md) |
@@ -238,11 +239,13 @@
 | `game/pkg/sprite` | 稳定 | [sprite](sprite.md) |
 | `game/pkg/statedump` | 实验性 | [statedump](statedump.md) |
 | `game/pkg/stats` | 实验性 | [stats](stats.md) |
+| `game/pkg/tags` | 实验性 | [tags](tags.md) |
 | `game/pkg/text` | 实验性 | [text](text.md) |
 | `game/pkg/tilemap` | 稳定 | [tilemap](tilemap.md) |
 | `game/pkg/tilemap/tileshape` | 实验性 | [tileshape](tileshape.md) |
 | `game/pkg/tooling/assetbuild` | 实验性 | [命令行](cli.md) |
 | `game/pkg/tooling/assetcheck` | 实验性 | [命令行](cli.md) |
+| `game/pkg/tooling/assets` | 实验性 | [assets](assets.md) |
 | `game/pkg/tooling/atlaspack` | 实验性 | [命令行](cli.md) |
 | `game/pkg/tooling/audioconv` | 实验性 | [命令行](cli.md) |
 | `game/pkg/tooling/bench` | 实验性 | [命令行](cli.md) |

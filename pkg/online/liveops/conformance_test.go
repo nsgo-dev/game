@@ -15,3 +15,12 @@ func TestFormatConformance(t *testing.T) {
 		Doc:    "online/liveops#reminders",
 	})
 }
+
+func TestAdsFormatConformance(t *testing.T) {
+	formattest.Run(t, formattest.Format[*liveops.AdsConfig]{
+		Decode: liveops.ParseAds,
+		Encode: liveops.EncodeAds,
+		Files:  []string{"testdata/ads.yaml"},
+		Doc:    "online/liveops#ads",
+	})
+}

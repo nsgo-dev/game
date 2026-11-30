@@ -175,6 +175,7 @@ var formatVersions = map[string]string{
 	"online/leaderboard.CurrentVersion":             "online/leaderboard",
 	"online/leaderboard/selfhost.ConfigVersion":     "online/leaderboard/selfhost",
 	"online/liveops.CloudSaveVersion":               "online/liveops",
+	"online/liveops.AdsVersion":                     "online/liveops#ads",
 	"online/liveops.RemindersVersion":               "online/liveops#reminders",
 	"online/liveops.ReviewPromptStateVersion":       "online/liveops#review",
 	"loot.CurrentVersion":                           "loot",
@@ -209,6 +210,7 @@ var formatVersions = map[string]string{
 	"procgen.PlacementVersion":                      "procgen#placement",
 	"procgen.RoomTemplatesVersion":                  "procgen#rooms",
 	"procgen.RulesVersion":                          "procgen",
+	"project.AssetsPlanVersion":                     "project#assets-plan",
 	"project.BriefVersion":                          "project#brief",
 	"project.CurrentVersion":                        "project",
 	"quality.FormatVersion":                         "quality",
@@ -235,6 +237,7 @@ var formatVersions = map[string]string{
 	"skeletal.FormatVersion":                        "skeletal",
 	"statedump.FormatVersion":                       "statedump",
 	"stats.CurrentVersion":                          "stats",
+	"tags.Version":                                  "tags",
 	"tilemap.ChunkFormatVersion":                    "tilemap#chunk",
 	"tilemap.TilesetFormatVersion":                  "tilemap#tileset",
 	"internal/apiref.Version":                       "internal/apiref",
@@ -253,9 +256,6 @@ var formatVersions = map[string]string{
 	"world3d.TerrainFormatVersion":                  "world3d#terrain",
 	"worldmap.StateVersion":                         "worldmap#state",
 	"worldmap.Version":                              "worldmap",
-	"online/liveops.AdsVersion":                     "",
-	"project.AssetsPlanVersion":                     "",
-	"tags.Version":                                  "",
 
 	// Store schemas, versioned in the database rather than in a file.
 	"online/leaderboard/selfhost/sqlstore.SchemaVersion": "",
@@ -263,9 +263,6 @@ var formatVersions = map[string]string{
 
 // notFormatVersions are the version constants formatVersions maps to no entry, each with the reason.
 var notFormatVersions = map[string]string{
-	"online/liveops.AdsVersion":                     "in-memory advertising state, not a standalone file format",
-	"project.AssetsPlanVersion":                     "project asset planning data, documented with the project API",
-	"tags.Version":                                  "in-memory gameplay tag registry, not a standalone file format",
 	"mergegame.FormatVersion":                       "the version of the merge-game YAML format, documented with the package API",
 	"spawn.CurrentVersion":                          "the version of the spawn YAML format, documented with the package API",
 	"progression.FormatVersion":                     "the version of the progression YAML format, documented with the package API",
