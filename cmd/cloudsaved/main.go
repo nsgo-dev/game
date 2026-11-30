@@ -34,6 +34,7 @@ import (
 
 	"github.com/nsgo-dev/game/pkg/online/accounts/authtoken"
 	"github.com/nsgo-dev/game/pkg/online/admin"
+	"github.com/nsgo-dev/game/pkg/online/admin/console"
 	"github.com/nsgo-dev/game/pkg/online/cloudsave"
 	"github.com/nsgo-dev/game/pkg/online/cloudsave/pgstore"
 	"github.com/nsgo-dev/game/pkg/online/cloudsave/sqlitestore"
@@ -157,7 +158,8 @@ func runServe(ctx context.Context, args []string, stderr io.Writer, ready func(s
 	}
 	requests := new(servicehealth.Requests)
 	errorLog := slog.NewLogLogger(log.Handler(), slog.LevelWarn)
-	adm, err := startAdmin(ctx, cfg.Admin, *configPath, *addr, ks, svc.AdminRoutes(), log)
+	health := newHealth(probe, requests, log)
+	adm, err := startAdmin(ctx, cfg.Admin, *configPath, *addr, ks, svc.AdminRoutes(), health, log)
 	if err != nil {
 		return err
 	}
@@ -181,7 +183,7 @@ func runServe(ctx context.Context, args []string, stderr io.Writer, ready func(s
 	errc := make(chan error, 2)
 	var metrics *servicehealth.Server
 	if cfg.Metrics != "" {
-		if metrics, err = servicehealth.Listen(ctx, cfg.Metrics, newHealth(probe, requests, log), errorLog); err != nil {
+		if metrics, err = servicehealth.Listen(ctx, cfg.Metrics, health, errorLog); err != nil {
 			_ = ln.Close()
 			if adm != nil {
 				_ = adm.Shutdown(context.Background())
@@ -209,8 +211,8 @@ func newService(cfg cloudsave.Config, store *sqlstore.Store, verifier *authtoken
 	}})
 }
 
-// startAdmin starts the admin listener of the configuration's admin: block with the service's operator routes, or returns nil when there is none.
-func startAdmin(ctx context.Context, c *admin.Config, configPath, playerAddr string, ks *authtoken.KeySet, routes []admin.Route, log *slog.Logger) (*admin.Listener, error) {
+// startAdmin starts the admin listener of the configuration's admin: block with the service's operator routes, its health and the operator console, or returns nil when there is none.
+func startAdmin(ctx context.Context, c *admin.Config, configPath, playerAddr string, ks *authtoken.KeySet, routes []admin.Route, health admin.HealthSource, log *slog.Logger) (*admin.Listener, error) {
 	if c == nil {
 		return nil, nil
 	}
@@ -221,7 +223,7 @@ func startAdmin(ctx context.Context, c *admin.Config, configPath, playerAddr str
 	if err != nil {
 		return nil, err
 	}
-	l, err := admin.Listen(ctx, *c, filepath.Dir(configPath), admin.ListenOptions{Service: "cloudsave", Tokens: tokens, Routes: routes, Logger: log})
+	l, err := admin.Listen(ctx, *c, filepath.Dir(configPath), admin.ListenOptions{Service: "cloudsave", Tokens: tokens, Routes: routes, Logger: log, Health: health, Console: console.Serve})
 	if err != nil {
 		return nil, fmt.Errorf("%s: admin: %w", configPath, err)
 	}

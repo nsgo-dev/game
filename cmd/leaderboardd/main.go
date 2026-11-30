@@ -31,6 +31,7 @@ import (
 
 	"github.com/nsgo-dev/game/pkg/online/accounts/authtoken"
 	"github.com/nsgo-dev/game/pkg/online/admin"
+	"github.com/nsgo-dev/game/pkg/online/admin/console"
 	"github.com/nsgo-dev/game/pkg/online/leaderboard/selfhost"
 	"github.com/nsgo-dev/game/pkg/online/leaderboard/selfhost/pgstore"
 	"github.com/nsgo-dev/game/pkg/online/leaderboard/selfhost/sqlitestore"
@@ -248,6 +249,7 @@ func runServe(ctx context.Context, args []string, stderr io.Writer) error {
 	}
 	requests := new(servicehealth.Requests)
 	errorLog := slog.NewLogLogger(log.Handler(), slog.LevelWarn)
+	health := newHealth(svc, ready, requests, log)
 	var adm *admin.Listener
 	if cfg.Admin != nil {
 		ksData, err := os.ReadFile(*keySetPath)
@@ -258,7 +260,7 @@ func runServe(ctx context.Context, args []string, stderr io.Writer) error {
 		if err != nil {
 			return fmt.Errorf("%s: %w", *keySetPath, err)
 		}
-		if adm, err = startAdmin(ctx, cfg.Admin, *configPath, *addr, ks, svc.AdminRoutes(), log); err != nil {
+		if adm, err = startAdmin(ctx, cfg.Admin, *configPath, *addr, ks, svc.AdminRoutes(), health, log); err != nil {
 			return err
 		}
 	}
@@ -281,7 +283,7 @@ func runServe(ctx context.Context, args []string, stderr io.Writer) error {
 	errc := make(chan error, 2)
 	var metrics *servicehealth.Server
 	if cfg.Metrics != "" {
-		if metrics, err = servicehealth.Listen(ctx, cfg.Metrics, newHealth(svc, ready, requests, log), errorLog); err != nil {
+		if metrics, err = servicehealth.Listen(ctx, cfg.Metrics, health, errorLog); err != nil {
 			_ = ln.Close()
 			if adm != nil {
 				_ = adm.Shutdown(context.Background())
@@ -299,8 +301,8 @@ func runServe(ctx context.Context, args []string, stderr io.Writer) error {
 	return waitAndShutdown(ctx, srv, metrics, errc, adm)
 }
 
-// startAdmin starts the admin listener of the configuration's admin: block with the service's operator routes, or returns nil when there is none.
-func startAdmin(ctx context.Context, c *admin.Config, configPath, playerAddr string, ks *authtoken.KeySet, routes []admin.Route, log *slog.Logger) (*admin.Listener, error) {
+// startAdmin starts the admin listener of the configuration's admin: block with the service's operator routes, its health and the operator console, or returns nil when there is none.
+func startAdmin(ctx context.Context, c *admin.Config, configPath, playerAddr string, ks *authtoken.KeySet, routes []admin.Route, health admin.HealthSource, log *slog.Logger) (*admin.Listener, error) {
 	if c == nil {
 		return nil, nil
 	}
@@ -311,7 +313,7 @@ func startAdmin(ctx context.Context, c *admin.Config, configPath, playerAddr str
 	if err != nil {
 		return nil, err
 	}
-	l, err := admin.Listen(ctx, *c, filepath.Dir(configPath), admin.ListenOptions{Service: "leaderboard", Tokens: tokens, Routes: routes, Logger: log})
+	l, err := admin.Listen(ctx, *c, filepath.Dir(configPath), admin.ListenOptions{Service: "leaderboard", Tokens: tokens, Routes: routes, Logger: log, Health: health, Console: console.Serve})
 	if err != nil {
 		return nil, fmt.Errorf("%s: admin: %w", configPath, err)
 	}

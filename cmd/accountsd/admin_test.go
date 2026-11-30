@@ -93,7 +93,7 @@ func TestAdminTokenIsForTheAdminAudience(t *testing.T) {
 	}
 }
 
-// TestServeAdminListenerServesAccountRoutes checks that serve passes the account service's operator routes to the admin listener, and that the player listener does not answer them.
+// TestServeAdminListenerServesAccountRoutes checks that serve passes the account service's operator routes, its health and the operator console to the admin listener, and that the player listener answers none of them.
 func TestServeAdminListenerServesAccountRoutes(t *testing.T) {
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -112,8 +112,10 @@ func TestServeAdminListenerServesAccountRoutes(t *testing.T) {
 	}
 	tok := strings.TrimSpace(out.String())
 	s := startServe(t, args)
-	get := func(base string) int {
-		req, err := http.NewRequest(http.MethodGet, "http://"+base+"/admin/v1/accounts", nil)
+	var getPath func(base, path string) int
+	get := func(base string) int { return getPath(base, "/admin/v1/accounts") }
+	getPath = func(base, path string) int {
+		req, err := http.NewRequest(http.MethodGet, "http://"+base+path, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -130,5 +132,13 @@ func TestServeAdminListenerServesAccountRoutes(t *testing.T) {
 	}
 	if code := get(s.addr); code != http.StatusNotFound {
 		t.Errorf("GET /admin/v1/accounts on the player listener = %d, want 404", code)
+	}
+	for _, path := range []string{"/admin/", "/admin/console.json", "/admin/v1/health"} {
+		if code := getPath(adminAddr, path); code != http.StatusOK {
+			t.Errorf("GET %s on the admin listener = %d, want 200", path, code)
+		}
+		if code := getPath(s.addr, path); code != http.StatusNotFound {
+			t.Errorf("GET %s on the player listener = %d, want 404", path, code)
+		}
 	}
 }

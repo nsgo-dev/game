@@ -39,6 +39,7 @@ import (
 	"github.com/nsgo-dev/game/pkg/online/accounts/sqlitestore"
 	"github.com/nsgo-dev/game/pkg/online/accounts/sqlstore"
 	"github.com/nsgo-dev/game/pkg/online/admin"
+	"github.com/nsgo-dev/game/pkg/online/admin/console"
 	"github.com/nsgo-dev/game/pkg/online/servicehealth"
 )
 
@@ -213,6 +214,7 @@ func runServe(ctx context.Context, args []string, stderr io.Writer) error {
 	}
 	requests := new(servicehealth.Requests)
 	errorLog := slog.NewLogLogger(log.Handler(), slog.LevelWarn)
+	health := newHealth(probe, requests, log)
 	var adm *admin.Listener
 	if cfg.Admin != nil {
 		if cfg.Admin.Addr == *addr {
@@ -222,7 +224,7 @@ func runServe(ctx context.Context, args []string, stderr io.Writer) error {
 		if err != nil {
 			return err
 		}
-		adm, err = admin.Listen(ctx, *cfg.Admin, filepath.Dir(*configPath), admin.ListenOptions{Service: "accounts", Tokens: tokens, Routes: svc.AdminRoutes(), Logger: log})
+		adm, err = admin.Listen(ctx, *cfg.Admin, filepath.Dir(*configPath), admin.ListenOptions{Service: "accounts", Tokens: tokens, Routes: svc.AdminRoutes(), Logger: log, Health: health, Console: console.Serve})
 		if err != nil {
 			return fmt.Errorf("%s: admin: %w", *configPath, err)
 		}
@@ -249,7 +251,7 @@ func runServe(ctx context.Context, args []string, stderr io.Writer) error {
 	errc := make(chan error, 2)
 	var metrics *servicehealth.Server
 	if cfg.Metrics != "" {
-		if metrics, err = servicehealth.Listen(ctx, cfg.Metrics, newHealth(probe, requests, log), errorLog); err != nil {
+		if metrics, err = servicehealth.Listen(ctx, cfg.Metrics, health, errorLog); err != nil {
 			_ = ln.Close()
 			closeAdmin()
 			return fmt.Errorf("metrics: %w", err)
