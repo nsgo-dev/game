@@ -17,7 +17,7 @@ The template-pin job runs only for release tags and workflow uploads of an exist
 
 ## Consequences
 
-Pull requests can update release workflow and release-preparation code without a false template-pin failure. A release tag cannot bypass template pin validation, and an upload to an existing tag applies the same public-proxy check.
+Pull requests can update release workflow and release-preparation code without a false template-pin failure. A release tag cannot bypass template pin validation, and an upload to an existing tag checks the tag's own commit with the same public-proxy check.
 
 ## Verification
 
