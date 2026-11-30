@@ -289,14 +289,12 @@ app.Settle()
 
 ## UI 与 3D 契约
 
-可选的 `mcpui` 和 `mcp3d` 包已经覆盖提供者快照、按路径安全激活 UI、节点查找和射线命中记录的验收测试。它们仍是游戏连接自身运行时提供者的契约。工具注册和渲染器导入会留在后续桥接集成中，不进入 `pkg/mcp`。
-
 两个可选子包定义游戏为菜单和 3D 场景交给智能体的数据，`game/mcp` 本身不必导入 `gameui` 或任何 3D 包：
 
 - `game/mcp/mcpui`：`Widget` 和 `Snapshot` 描述 UI 树（路径、类型、标签、虚拟坐标中的矩形、是否启用、是否聚焦、值）。游戏基于自己的控件实现 `Provider`；`mcpui.Activate(provider, "Play", mcpui.Action{Kind: "press"})` 先按路径查找控件，找不到时再按只有一个控件使用的标签查找，对禁用的控件返回 `ErrDisabled`，对多个控件共用的标签返回 `ErrAmbiguous`，然后以控件路径调用 provider 的 `Activate`，让控件自己的处理函数执行。
 - `game/mcp/mcp3d`：`Node`、`Camera` 和 `Hit` 描述场景节点（路径、类型、变换、包围盒、模型、材质）、当前相机（位姿、投影、视场角）和射线命中（节点路径、命中点、法线、距离）。游戏基于自己的场景和物理实现带 `Nodes`、`Camera`、`Raycast` 的 `Provider`；`mcp3d.Find` 按路径查找节点。
 
-这两个包目前只包含契约，还不注册 MCP 工具，因此在后续改动加入工具之前，智能体无法通过 `nsgo mcp` 调用它们。
+这两个包只包含契约，由 `game/mcp` 把它们变成工具。把 `mcp.Config.UI` 设为一个 `mcpui.Provider` 会注册 `game_ui_tree` 和 `game_ui_activate`，把 `mcp.Config.ThreeD` 设为一个 `mcp3d.Provider` 会注册 `game3d_nodes_list`、`game3d_node_inspect`、`game3d_camera` 和 `game3d_raycast`，智能体随后可通过 `nsgo mcp` 调用。渲染、物理和控件处理函数仍由游戏负责。
 
 ```go
 import (

@@ -289,14 +289,12 @@ app.Settle()
 
 ## UI and 3D contracts
 
-The optional `mcpui` and `mcp3d` packages now have acceptance coverage for provider snapshots, path-safe UI activation, node lookup and raycast records. They remain contracts games attach to their own runtime providers. Tool registration and renderer imports stay outside `pkg/mcp` until a later bridge integration.
-
 Two optional subpackages define the data a game hands to an agent for its menus and its 3D scenes, without `game/mcp` importing `gameui` or any 3D package:
 
 - `game/mcp/mcpui`: `Widget` and `Snapshot` describe the UI tree (path, kind, label, rectangle in virtual coordinates, enabled, focused, value). The game implements `Provider` over its own widgets; `mcpui.Activate(provider, "Play", mcpui.Action{Kind: "press"})` finds the widget by path, or else by a label that only one widget carries, refuses a disabled widget with `ErrDisabled` and a shared label with `ErrAmbiguous`, and calls the provider's `Activate` with the widget's path so the widget's own handler runs.
 - `game/mcp/mcp3d`: `Node`, `Camera` and `Hit` describe scene nodes (path, kind, transform, bounds, model, material), the active camera (pose, projection, field of view) and a ray hit (node path, point, normal, distance). The game implements `Provider` with `Nodes`, `Camera` and `Raycast` over its own scene and physics; `mcp3d.Find` looks a node up by path.
 
-These packages hold the contracts only. They do not register MCP tools yet, so an agent cannot call them through `nsgo mcp` until a later change adds the tools.
+The packages hold the contracts; `game/mcp` turns them into tools. Set `mcp.Config.UI` to a `mcpui.Provider` to register `game_ui_tree` and `game_ui_activate`, and `mcp.Config.ThreeD` to a `mcp3d.Provider` to register `game3d_nodes_list`, `game3d_node_inspect`, `game3d_camera` and `game3d_raycast`, which an agent then calls through `nsgo mcp`. The game keeps ownership of rendering, physics and widget handlers.
 
 ```go
 import (
