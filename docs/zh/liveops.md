@@ -58,6 +58,10 @@ loop := reporter.WrapLoop(&game.Loop{
 loop.Run(cx)
 ```
 
+### 崩溃指纹
+
+`liveops.CrashReport.Fingerprint()` 返回稳定的 SHA-256 分组键，来自堆栈顶部的应用帧。它忽略文件路径、行号、goroutine ID 和 runtime 帧，因此移动代码行或在另一个 goroutine 中恢复同一个 panic 时仍使用相同的分组键。上传报告时应一并发送指纹，同时保留完整堆栈用于诊断。
+
 ## 统计分析
 
 `Analytics` 要求玩家显式同意（`ConsentGranted`）后才分发任何事件，且不内置任何第三方埋点后端。
@@ -261,6 +265,8 @@ showNoAds := !shop.Owned("com.example.noads")
 - `SignOrder(appKey, sessionKey, Order)` 返回 `signData` JSON、它的 `paySig`（以 AppKey 对 `requestMidasPaymentGameItem&` + `signData` 做 HMAC-SHA256）以及用户态 `signature`（以登录换取的玩家会话密钥做 HMAC-SHA256）。客户端把这三者原样交给平台。`GoodsPrice` 以分为单位；`OutTradeNo` 最多 32 个字母、数字或 `_-|*@`，且不能以 `_` 开头。
 - `Handler.Handle(ctx, event, payload, payEventSig)` 校验 `minigame_game_pay_goods_deliver_notify` 推送：事件名、`PayEventSig`（以 AppKey 对事件名 + `&` + `Payload` 做 HMAC-SHA256），以及负载的 `Env` 与处理器的 `Env` 一致，因此沙箱购买永远不会在正式环境发货。之后它对每个 `OutTradeNo` 只调用一次 `Deliver`，并把订单记录到 `DeliveryStore`；平台的重试（包括同一进程中首次发货尚未结束时到达的重试）返回 nil 而不再发货；`Deliver` 返回错误时不记录订单，下一次重试会重新发货。`Handle` 返回 nil 时应答 `{"ErrCode":0,"ErrMsg":"Success"}`，否则应答非零的 `ErrCode`。
 
+调用 `Deliver` 之前，`Handle` 会以 `ErrInvalid` 拒绝缺少 `OpenId`、`OutTradeNo` 不符合上述规则、缺少 `GoodsInfo.ProductId`、`GoodsInfo.Quantity` 小于 1 或价格为负的负载，因此格式错误的推送永远不会发货；`Delivery.Validate` 执行同样的检查。负载属于线上传输数据，平台新增的字段仍会被接受；[`delivery.v1.json`](../../pkg/online/storeverify/wechatpay/schema/delivery.v1.json) 是处理器所读字段的 JSON Schema。
+
 `MemoryStore` 在重启后会忘记已发货的订单；不使用持久存储的服务器，以及共用同一存储的多个进程，必须让 `Deliver` 自身对 `OutTradeNo` 幂等，例如在记录订单的同一个数据库事务中发放道具。HTTP 端点仍由游戏的服务器负责：推送 URL 的 token 校验和安全模式的 AES 解密尚未纳入本包，SQLite 与 Postgres 存储、用于对账的订单查询、客户端的 `Purchases` 模式以及未成年人保护错误 `-15009` 的映射也尚未提供（[#1740](https://github.com/nsgo-dev/game/issues/1740)）。
 
 ## 本地提醒
@@ -425,18 +431,21 @@ ads.ShowRewarded("revive", func(r liveops.AdResult) {
 - `ShowRewarded` 仅在宿主报告视频完整播放时返回 `AdRewarded`；提前关闭返回 `AdSkipped`；宿主错误包装了 `ErrAdNoFill` 时返回 `AdNoFill`；其他错误返回 `AdFailed`。即使宿主调用两次 `done`，回调每次展示也只执行一次。
 - `ShowInterstitial` 在 `Disabled` 返回 true、本次会话已展示 `InterstitialCap` 次，或距上次展示不足 `InterstitialInterval` 时直接返回 `AdCapped`，不会请求宿主；插屏关闭时返回 `AdShown`。`Disabled` 不影响激励视频，因为是否观看由玩家自己选择。
 - 同一时间只展示一个广告：已有广告展示时再次请求会返回 `AdFailed`，并返回错误 `ErrAdBusy`。
-- 广告展示前调用 `Pause(true)` 与 `ResetInput`，报告结果前调用 `Pause(false)`，因此广告遮住游戏期间循环与混音器保持暂停，也不会有按键一直处于按下状态。
+- `ShowBanner` 展示横幅广告位，生命周期与重叠检查和其他类型相同；`Disabled` 会以 `AdCapped` 抑制它，它也不计入插屏次数上限。
+- 广告展示前调用 `Pause(true)`、`Mute(true)` 与 `ResetInput`，报告结果前调用 `Pause(false)` 与 `Mute(false)`，因此广告遮住游戏期间循环与混音器保持暂停，也不会有按键一直处于按下状态。
 
-尚未提供：声明广告单元 ID 与广告位的 `ads.yaml`、横幅广告，以及小游戏 `AdHost`（等待 NSGo 的小游戏广告 API，[nsgo#2672](https://github.com/nsgo-dev/nsgo/issues/2672)）。发放货币类奖励请在服务端进行，并以你自己的展示 ID 作为幂等键，避免重复发放。
+把广告位、它们的平台广告单元 ID 以及插屏间隔与次数上限写入版本化的 `ads.yaml`（[文件格式](formats.md#小游戏广告)，Schema 为 `https://game.nsgo.dev/schemas/ads.v1.json`），用 `ParseAds` 读取后传给 `NewAds`：
+
+```go
+cfg, err := liveops.ParseAds(adsYAML)
+if err != nil {
+	return err
+}
+ads := liveops.NewAds(liveops.AdsOptions{Host: host, Config: cfg, Disabled: noAds, Pause: pauseLoop, Mute: muteMixer, ResetInput: resetHeldInput})
+```
+
+`ParseAds` 拒绝未知字段、缺失或不支持的版本、无效的间隔、未知的类型以及重复的广告位名称，`EncodeAds` 以规范形式写回文件。文件声明了广告位时，每次展示都要指定其中一个类型匹配的广告位，宿主收到的是它的广告单元 ID；其他名称会报告 `AdFailed` 并返回 `ErrAdPlacement`。
+
+尚未提供：小游戏 `AdHost`（等待 NSGo 的小游戏广告 API，[nsgo#2672](https://github.com/nsgo-dev/nsgo/issues/2672)）。发放货币类奖励请在服务端进行，并以你自己的展示 ID 作为幂等键，避免重复发放。
 
 服务端持有的余额见[经济系统](economy.md)。钱包核心支持并发和幂等，持久化 records、授权与购买通知集成由经济服务负责。
-
-### 崩溃指纹
-
-`liveops.CrashReport.Fingerprint()` 返回稳定的 SHA-256 分组键，来自堆栈顶部的应用帧。它忽略文件路径、行号、goroutine ID 和 runtime 帧，因此移动代码行或在另一个 goroutine 中恢复同一个 panic 时仍使用相同的分组键。上传报告时应一并发送指纹，同时保留完整堆栈用于诊断。
-
-微信发货 Payload 契约同时发布为 [`delivery.v1.json`](../pkg/online/storeverify/wechatpay/schema/delivery.v1.json)。`Handler.Handle` 在调用 `Deliver` 前验证身份、订单号、商品、数量和非负价格；平台扩展字段保持向前兼容。
-
-### 广告
-
-`liveops.Ads` 通过 `AdHost` 包装小游戏平台的广告桥接。把广告单元 ID、插屏间隔和次数上限写入版本化的 [`ads.yaml`](../pkg/online/liveops/schema/ads.v1.json)，用 `ParseAds` 加载后传给 `NewAds`。只有宿主确认视频播放完成时，激励广告回调才会报告 `AdRewarded`；跳过、无填充、失败、重叠和插屏受限会报告对应结果。每次展示前后都会调用 `Pause`、`Mute` 和 `ResetInput`，`Disabled` 会抑制插屏和横幅，同时保留玩家主动请求的激励广告。原生广告 SDK 不属于本包。
