@@ -14,6 +14,8 @@ A loop stopped explicitly before its scope was disposed could still call its qui
 
 `shmup2d` uses its game-owned pause on focus loss and backgrounding. This keeps its existing menu, input reset and music pause together, and the menu's Resume action lifts the same pause.
 
+The other templates and tutorial chapter that bind gameplay actions call `Actions.WatchLifecycle` directly. Their save and pause effects remain focused on their existing background behavior, while held input is released on both inactive and background transitions.
+
 ## Alternatives considered
 
 - Keep lifecycle handling in each game: rejected because copied effects differed between inactive and background states and left held input stuck.
@@ -30,3 +32,5 @@ The zero-value loop keeps the previous background-only behavior, while templates
 `TestOnLeaveAtQuitOnlyRunsForLiveLoop` drives real NSGo lifecycle state and runs the host's shutdown hooks. It checks active, inactive, and background quit ordering with a stopped run and its replacement sharing the same scope.
 
 `TestLifecycleLossPausesTheRun` checks that `shmup2d` shows the pause menu, stops stepping while inactive or backgrounded, stays paused on return, and resumes on the player's action.
+
+The template and tutorial source checks cover lifecycle watcher registration alongside their existing playthrough and pause tests.

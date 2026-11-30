@@ -1,3 +1,3 @@
 ### Changed
 
-- `game.Loop` can pause once on focus loss or backgrounding and notify a save callback, while `input.Actions.WatchLifecycle` releases held input on every inactive lifecycle transition (#1703).
+- `game.Loop` can pause once on focus loss or backgrounding and notify a save callback. All gameplay templates and the tutorial ship now use `input.Actions.WatchLifecycle` so held input is released on every inactive lifecycle transition (#1703).

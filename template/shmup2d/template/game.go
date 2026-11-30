@@ -111,6 +111,7 @@ func newShooter(cx *core.Scope) (*shooter, error) {
 	// Keys count wherever the keyboard focus is, such as on a menu button, and every connected controller plays.
 	g.actions.WatchKeys(cx)
 	g.actions.WatchGamepads(cx)
+	g.actions.WatchLifecycle(cx)
 	g.bombSpr = sprite.NewSprite(data.atlas.Frames["item_"+itemBomb])
 	g.bombSpr.ScaleX, g.bombSpr.ScaleY = 2.5, 2.5
 	g.bombSpr.Alpha = 0.7

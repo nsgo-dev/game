@@ -124,14 +124,7 @@ func newApp(cx *core.Scope, g *Game) *app {
 	a.touch.Haptics = input.NewHaptics(cx)
 	a.actions.WatchKeys(cx)
 	a.actions.WatchGamepads(cx)
-	cx.Effect(func() {
-		background := cx.Env().Lifecycle() == core.LifecycleBackground
-		cx.Untrack(func() {
-			if background {
-				a.actions.Reset()
-			}
-		})
-	})
+	a.actions.WatchLifecycle(cx)
 	a.shown = sceneOf(g.mode)
 	a.scenes.Switch(a.controller(a.shown), nil)
 	report := func(err error) { g.say(saveFailure(autosaveSlot, err)) }

@@ -114,6 +114,7 @@ func newStarCatcher(cx *core.Scope, seed uint64) *starCatcher {
 	s.actions.MapPoint = func(p core.Point) (core.Point, bool) { return viewport.ViewToGame(s.size, p) }
 	s.actions.Bind("left", input.TouchRegion(leftHalf), input.MouseRegion(leftHalf, core.MouseButtonLeft))
 	s.actions.Bind("right", input.TouchRegion(rightHalf), input.MouseRegion(rightHalf, core.MouseButtonLeft))
+	s.actions.WatchLifecycle(cx)
 
 	// A key latches its action for the next step; held, it repeats.
 	repeat := core.KeyOptions{Repeat: true}
