@@ -136,6 +136,7 @@ func LoadYAML[T any](filename string, data []byte) ([]T, error) {
 
 	rows := make([]T, 0, len(rowsNode.Content))
 	seen := make(map[int]string, len(plan.fields))
+	primaryKeys := newKeyIndex(plan.key)
 	for i, item := range rowsNode.Content {
 		rowNum := i + 1
 		node := resolveYAMLAlias(item, 0)
@@ -152,6 +153,7 @@ func LoadYAML[T any](filename string, data []byte) ([]T, error) {
 		clear(seen)
 		var elem T
 		rv := reflect.ValueOf(&elem).Elem()
+		keyNode := node
 		for j := 0; j+1 < len(node.Content); j += 2 {
 			kNode := resolveYAMLAlias(node.Content[j], 0)
 			vNode := resolveYAMLAlias(node.Content[j+1], 0)
@@ -194,6 +196,9 @@ func LoadYAML[T any](filename string, data []byte) ([]T, error) {
 				}).located(kNode.Line, kNode.Column, loaderr.Path(yamlRowsKey, i, fieldName), "set the column once in the row")
 			}
 			seen[fb.pos] = fieldName
+			if plan.key != nil && fb.pos == plan.key.pos {
+				keyNode = kNode
+			}
 			fv := rv.FieldByIndex(fb.index)
 			if err := assignFromYAMLNode(fv, vNode, 0); err != nil {
 				return nil, (&CellError{
@@ -204,6 +209,13 @@ func LoadYAML[T any](filename string, data []byte) ([]T, error) {
 					Err:   err,
 				}).located(kNode.Line, kNode.Column, loaderr.Path(yamlRowsKey, i, fieldName), fixCell(fb.typ))
 			}
+		}
+		if err := primaryKeys.add(filename, rowNum, rv); err != nil {
+			field := loaderr.Path(yamlRowsKey, i)
+			if keyNode != node {
+				field = loaderr.Path(yamlRowsKey, i, keyNode.Value)
+			}
+			return nil, err.located(keyNode.Line, keyNode.Column, field, fixPrimaryKey)
 		}
 		yamlzero.Normalize(&elem)
 		rows = append(rows, elem)
@@ -225,8 +237,12 @@ func MarshalYAML[T any](rows []T) ([]byte, error) {
 	if len(rows) == 0 {
 		rowsNode.Style = yaml.FlowStyle
 	}
+	primaryKeys := newKeyIndex(plan.key)
 	for i := range rows {
 		rv := reflect.ValueOf(&rows[i]).Elem()
+		if err := primaryKeys.add("", i+1, rv); err != nil {
+			return nil, err
+		}
 		rowNode := &yaml.Node{Kind: yaml.MappingNode, Tag: "!!map"}
 		if len(plan.fields) == 0 {
 			rowNode.Style = yaml.FlowStyle

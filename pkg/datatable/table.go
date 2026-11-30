@@ -1,6 +1,7 @@
 package datatable
 
 import (
+	"reflect"
 	"sync"
 	"sync/atomic"
 )
@@ -13,9 +14,11 @@ import (
 // preserves the last valid rows and records the error in LastError.
 type Table[T any] struct {
 	path string
+	key  *fieldBinding
 
 	mu      sync.RWMutex
 	rows    []T
+	keys    keyIndex
 	lastErr error
 	version atomic.Uint64
 }
@@ -25,6 +28,7 @@ type Table[T any] struct {
 // not change an existing View.
 type View[T any] struct {
 	rows    []T
+	keys    keyIndex
 	version uint64
 }
 
@@ -34,19 +38,39 @@ func (v View[T]) Rows() []T { return v.rows }
 // Version returns the table generation captured by this view.
 func (v View[T]) Version() uint64 { return v.version }
 
+// Get returns the row with key. The key must have the primary key field's Go
+// type. Mutable values referenced by the returned row are shared with the view.
+func (v View[T]) Get(key any) (T, bool) {
+	if i, ok := v.keys.lookup(key); ok {
+		return v.rows[i], true
+	}
+	var zero T
+	return zero, false
+}
+
 // NewTable loads the typed table at path immediately and initializes Version to 1.
 func NewTable[T any](path string) (*Table[T], error) {
 	rows, err := LoadFile[T](path)
 	if err != nil {
 		return nil, err
 	}
+	plan, err := buildStructPlan(reflect.TypeFor[T]())
+	if err != nil {
+		return nil, err
+	}
 	t := &Table[T]{
 		path: path,
+		key:  plan.key,
 		rows: rows,
+		keys: indexRows(plan.key, rows),
 	}
 	t.version.Store(1)
 	return t, nil
 }
+
+// Get returns the current row with key. Use View.Get when several reads
+// must use the same load generation.
+func (t *Table[T]) Get(key any) (T, bool) { return t.View().Get(key) }
 
 // Path returns the table's file path.
 func (t *Table[T]) Path() string {
@@ -76,9 +100,10 @@ func (t *Table[T]) View() View[T] {
 	}
 	t.mu.RLock()
 	rows := t.rows
+	keys := t.keys
 	version := t.version.Load()
 	t.mu.RUnlock()
-	return View[T]{rows: rows, version: version}
+	return View[T]{rows: rows, keys: keys, version: version}
 }
 
 // Version returns the monotonically increasing load generation (starting at 1).
@@ -115,6 +140,7 @@ func (t *Table[T]) ReloadBytes(data []byte) error {
 }
 
 func (t *Table[T]) applyReload(rows []T, err error) error {
+	keys := indexRows(t.key, rows)
 	t.mu.Lock()
 	if err != nil {
 		t.lastErr = err
@@ -122,6 +148,7 @@ func (t *Table[T]) applyReload(rows []T, err error) error {
 		return err
 	}
 	t.rows = rows
+	t.keys = keys
 	t.lastErr = nil
 	t.version.Add(1)
 	t.mu.Unlock()

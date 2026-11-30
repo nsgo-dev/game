@@ -97,6 +97,7 @@ type structPlan struct {
 	// fields lists each column once, in struct declaration order, under the name MarshalYAML writes.
 	fields []fieldBinding
 	n      int
+	key    *fieldBinding
 	// shadowed names the first column claimed by more than one field; CSV and JSON keep the first field, YAML refuses the type because the other field could never be saved or loaded.
 	shadowed string
 }
@@ -109,23 +110,34 @@ func buildStructPlan(t reflect.Type) (*structPlan, error) {
 		exact: make(map[string]fieldBinding),
 		lower: make(map[string]fieldBinding),
 	}
-	collectFields(t, nil, plan)
+	if err := collectFields(t, nil, plan); err != nil {
+		return nil, err
+	}
 	return plan, nil
 }
 
-func collectFields(t reflect.Type, prefix []int, plan *structPlan) {
+func collectFields(t reflect.Type, prefix []int, plan *structPlan) error {
 	for i := range t.NumField() {
 		f := t.Field(i)
 		idx := append(append([]int(nil), prefix...), i)
 		if f.Anonymous && f.Type.Kind() == reflect.Struct && f.Tag.Get("table") == "" && f.Tag.Get("json") == "" {
-			collectFields(f.Type, idx, plan)
+			if err := collectFields(f.Type, idx, plan); err != nil {
+				return err
+			}
 			continue
 		}
 		if !f.IsExported() {
 			continue
 		}
 		colName, skip := resolveColumnName(f)
+		key, err := primaryKeyOption(f)
+		if err != nil {
+			return fmt.Errorf("datatable: %v field %s: %w", t, f.Name, err)
+		}
 		if skip {
+			if key {
+				return fmt.Errorf("datatable: %v field %s: an ignored column cannot be a key", t, f.Name)
+			}
 			continue
 		}
 		fb := fieldBinding{
@@ -135,6 +147,15 @@ func collectFields(t reflect.Type, prefix []int, plan *structPlan) {
 			pos:   plan.n,
 		}
 		plan.n++
+		if key {
+			if plan.key != nil {
+				return fmt.Errorf("datatable: %v has two primary keys, %q and %q", t, plan.key.name, colName)
+			}
+			if _, exists := plan.exact[colName]; exists {
+				return fmt.Errorf("datatable: %v primary key %q is hidden by an earlier column", t, colName)
+			}
+			plan.key = &fb
+		}
 		if _, exists := plan.exact[colName]; !exists {
 			plan.exact[colName] = fb
 			plan.fields = append(plan.fields, fb)
@@ -151,6 +172,7 @@ func collectFields(t reflect.Type, prefix []int, plan *structPlan) {
 			plan.lower[fieldLow] = fb
 		}
 	}
+	return nil
 }
 
 func resolveColumnName(f reflect.StructField) (string, bool) {
@@ -233,14 +255,19 @@ func LoadCSV[T any](filename string, data []byte) ([]T, error) {
 	}
 
 	bindings := make([]*fieldBinding, len(header))
+	keyColumn := 0
 	for i, col := range header {
 		if fb, ok := plan.lookup(col); ok {
 			copyFB := fb
 			bindings[i] = &copyFB
+			if plan.key != nil && fb.pos == plan.key.pos {
+				keyColumn = i
+			}
 		}
 	}
 
 	var rows []T
+	primaryKeys := newKeyIndex(plan.key)
 	rowNum := 0
 	for {
 		rec, err := r.Read()
@@ -289,6 +316,10 @@ func LoadCSV[T any](filename string, data []byte) ([]T, error) {
 				}).located(line, col, "", fixCell(fb.typ))
 			}
 		}
+		if err := primaryKeys.add(filename, rowNum, rv); err != nil {
+			line, col := r.FieldPos(keyColumn)
+			return nil, err.located(line, col, "", fixPrimaryKey)
+		}
 		rows = append(rows, elem)
 	}
 	return rows, nil
@@ -322,6 +353,7 @@ func LoadJSON[T any](filename string, data []byte) ([]T, error) {
 	}
 
 	rows := make([]T, 0, len(rawRows))
+	primaryKeys := newKeyIndex(plan.key)
 	for i, rawRow := range rawRows {
 		rowNum := i + 1
 		rowDec := json.NewDecoder(bytes.NewReader(rawRow))
@@ -351,12 +383,16 @@ func LoadJSON[T any](filename string, data []byte) ([]T, error) {
 		}
 		sort.Strings(keys)
 
+		keyColumn := ""
 		for _, k := range keys {
 			fb, ok := plan.lookup(k)
 			if !ok {
 				continue
 			}
 			val := obj[k]
+			if plan.key != nil && fb.pos == plan.key.pos {
+				keyColumn = k
+			}
 			fv := rv.FieldByIndex(fb.index)
 			if err := assignFromAny(fv, val); err != nil {
 				field := loaderr.Path(i, k)
@@ -369,6 +405,14 @@ func LoadJSON[T any](filename string, data []byte) ([]T, error) {
 					Err:   err,
 				}).located(line, col, field, fixCell(fb.typ))
 			}
+		}
+		if err := primaryKeys.add(filename, rowNum, rv); err != nil {
+			field := loaderr.Path(i)
+			if keyColumn != "" {
+				field = loaderr.Path(i, keyColumn)
+			}
+			line, col := loaderr.FindField(data, field)
+			return nil, err.located(line, col, field, fixPrimaryKey)
 		}
 		rows = append(rows, elem)
 	}

@@ -153,9 +153,14 @@ func (rt *RowType) ValidateCell(filename string, row int, field string, val Valu
 			Err:   ErrUnknownField,
 		}
 	}
+	_, err := decodeCell(filename, row, field, val, fb.typ)
+	return err
+}
+
+func decodeCell(filename string, row int, field string, val Value, typ reflect.Type) (reflect.Value, error) {
 	node, err := yamlNodeFromCellValue(val)
 	if err != nil {
-		return &CellError{
+		return reflect.Value{}, &CellError{
 			File:  filename,
 			Row:   row + 1,
 			Field: field,
@@ -163,9 +168,9 @@ func (rt *RowType) ValidateCell(filename string, row int, field string, val Valu
 			Err:   err,
 		}
 	}
-	fv := reflect.New(fb.typ).Elem()
+	fv := reflect.New(typ).Elem()
 	if err := assignFromYAMLNode(fv, node, 0); err != nil {
-		return &CellError{
+		return reflect.Value{}, &CellError{
 			File:  filename,
 			Row:   row + 1,
 			Field: field,
@@ -173,7 +178,7 @@ func (rt *RowType) ValidateCell(filename string, row int, field string, val Valu
 			Err:   err,
 		}
 	}
-	return nil
+	return fv, nil
 }
 
 // ParseCellText parses raw grid text for field according to rt and validates it with
@@ -224,7 +229,15 @@ func (rt *RowType) ValidateRow(filename string, row int, r Row) error {
 	if rt == nil {
 		return nil
 	}
+	return rt.validateRow(filename, row, r, keyIndex{})
+}
+
+func (rt *RowType) validateRow(filename string, row int, r Row, keys keyIndex) error {
 	seen := make(map[int]string, len(r.Cells))
+	var key any
+	if keys.field != nil {
+		key = reflect.Zero(keys.field.typ).Interface()
+	}
 	for _, c := range r.Cells {
 		fb, ok := rt.plan.lookup(c.Key)
 		if !ok {
@@ -246,20 +259,30 @@ func (rt *RowType) ValidateRow(filename string, row int, r Row) error {
 			}
 		}
 		seen[fb.pos] = c.Key
-		if err := rt.ValidateCell(filename, row, c.Key, c.Value); err != nil {
+		value, err := decodeCell(filename, row, c.Key, c.Value, fb.typ)
+		if err != nil {
+			return err
+		}
+		if keys.field != nil && keys.field.pos == fb.pos {
+			key = value.Interface()
+		}
+	}
+	if keys.field != nil {
+		if err := keys.addKey(filename, row+1, key); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-// ValidateDocument validates every row of doc against rt.
+// ValidateDocument validates every row of doc and checks primary key uniqueness.
 func (rt *RowType) ValidateDocument(filename string, doc *Document) error {
 	if rt == nil || doc == nil {
 		return nil
 	}
+	keys := newKeyIndex(rt.plan.key)
 	for i, r := range doc.rows {
-		if err := rt.ValidateRow(filename, i, r); err != nil {
+		if err := rt.validateRow(filename, i, r, keys); err != nil {
 			return err
 		}
 	}

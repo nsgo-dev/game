@@ -12,7 +12,7 @@ A row type is a struct. Each field is a column named by its `table` tag, else it
 
 ```go
 type Enemy struct {
-	ID       string        `table:"id"`
+	ID       string        `table:"id,key"`
 	Name     string        `table:"name"`
 	HP       int           `table:"hp"`
 	Speed    float64       `table:"speed"`
@@ -48,6 +48,10 @@ rows:
 ```go
 enemies, err := datatable.LoadFile[Enemy]("data/enemies.yaml")
 ```
+
+Add `,key` to designate one string or integer column as the primary key. YAML, CSV, and JSON readers report duplicate keys with the offending cell and the first row that used the key. Unknown options in a `table` tag are an error.
+
+A loaded `Table[Enemy]` can find an enemy with `table.Get("goblin")`. The argument uses the key field's exact Go type. For several reads from the same generation, use `table.View().Get("goblin")`.
 
 ## What a YAML table refuses
 

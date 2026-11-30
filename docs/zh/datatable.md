@@ -12,7 +12,7 @@ import "github.com/nsgo-dev/game/pkg/datatable"
 
 ```go
 type Enemy struct {
-	ID       string        `table:"id"`
+	ID       string        `table:"id,key"`
 	Name     string        `table:"name"`
 	HP       int           `table:"hp"`
 	Speed    float64       `table:"speed"`
@@ -48,6 +48,10 @@ rows:
 ```go
 enemies, err := datatable.LoadFile[Enemy]("data/enemies.yaml")
 ```
+
+用 `,key` 将一个字符串或整数列指定为主键。YAML、CSV 和 JSON 读取器会报告重复键所在的单元格，以及首次使用该键的行。`table` 标签中的未知选项会报错。
+
+对于已加载的 `Table[Enemy]`，可用 `table.Get("goblin")` 查找敌人。参数类型必须与主键字段的 Go 类型一致。要从同一版本执行多次读取，可用 `table.View().Get("goblin")`。
 
 ## YAML 数据表拒绝的内容
 
