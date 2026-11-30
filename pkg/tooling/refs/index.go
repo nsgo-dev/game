@@ -41,21 +41,15 @@ type IndexEntry struct {
 	SHA256 string `yaml:"sha256,omitempty"`
 }
 
-// IndexMergeConflict describes a path whose two sides changed the project
-// index differently from the common base. The merged index keeps the ours
-// entry for the path so callers can present the conflict and let game index
-// rebuild the authoritative value.
+// IndexMergeConflict describes a path MergeIndex could not merge cleanly: both sides changed its entry differently from the common base, in which case the merged index keeps ours' entry, or the merge gave its UID to another path as well, in which case the merged index drops it. Callers present the conflict and let game index rebuild the authoritative value.
 type IndexMergeConflict struct {
-	Path   string
+	// Path is the slash-separated path of the conflicting entry.
+	Path string
+	// Reason says why the entry conflicts.
 	Reason string
 }
 
-// MergeIndex performs a deterministic three-way merge of project indexes.
-// Entries are matched by path. An entry changed on only one side wins, entries
-// added independently are joined, and a same-path add or edit on both sides
-// is reported as a conflict while retaining ours. A nil base represents an
-// empty index. The returned index is valid and sorted even when conflicts are
-// present.
+// MergeIndex performs a deterministic three-way merge of project indexes. Entries are matched by path. An entry changed on only one side wins, entries added independently are joined, and a same-path add or edit on both sides is reported as a conflict while retaining ours. When the joined entries give one UID to several paths, as when both sides move the same file to different places, the merged index keeps the path ours gives that UID (or the first such path when ours gives it to none of them) and reports every other path as a conflict. A nil base represents an empty index. The returned index is valid and sorted even when conflicts are present, and the conflicts are sorted by path.
 func MergeIndex(base, ours, theirs *Index) (*Index, []IndexMergeConflict, error) {
 	if base == nil {
 		base = &Index{Version: IndexVersion}
@@ -112,10 +106,40 @@ func MergeIndex(base, ours, theirs *Index) (*Index, []IndexMergeConflict, error)
 			merged.Files = append(merged.Files, chosen)
 		}
 	}
+	merged.Files, conflicts = dropDuplicateUIDs(merged.Files, ours, conflicts)
 	if err := merged.Validate(); err != nil {
 		return nil, conflicts, fmt.Errorf("refs: merge result: %w", err)
 	}
 	return merged, conflicts, nil
+}
+
+// dropDuplicateUIDs keeps one path for each UID the merged files give to several paths, preferring the path ours gives it, and adds a conflict for each path it drops. It returns the conflicts sorted by path.
+func dropDuplicateUIDs(files []IndexEntry, ours *Index, conflicts []IndexMergeConflict) ([]IndexEntry, []IndexMergeConflict) {
+	oursPath := make(map[string]string, len(ours.Files))
+	for _, e := range ours.Files {
+		if e.UID != "" {
+			oursPath[e.UID] = e.Path
+		}
+	}
+	keep := make(map[string]int, len(files))
+	for i, e := range files {
+		if e.UID == "" {
+			continue
+		}
+		if j, dup := keep[e.UID]; !dup || (files[j].Path != oursPath[e.UID] && e.Path == oursPath[e.UID]) {
+			keep[e.UID] = i
+		}
+	}
+	out := files[:0:0]
+	for i, e := range files {
+		if j, ok := keep[e.UID]; e.UID != "" && ok && j != i {
+			conflicts = append(conflicts, IndexMergeConflict{Path: e.Path, Reason: fmt.Sprintf("uid %s is also given to %s, which the merge keeps", e.UID, files[j].Path)})
+			continue
+		}
+		out = append(out, e)
+	}
+	slices.SortStableFunc(conflicts, func(a, b IndexMergeConflict) int { return strings.Compare(a.Path, b.Path) })
+	return out, conflicts
 }
 
 func indexEntries(ix *Index) map[string]IndexEntry {

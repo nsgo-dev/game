@@ -42,3 +42,23 @@ func TestMergeIndexRejectsInvalidInput(t *testing.T) {
 		t.Fatalf("error = %v, want unsupported index version", err)
 	}
 }
+
+func TestMergeIndexReportsOneUIDMovedToTwoPaths(t *testing.T) {
+	base := &refs.Index{Version: 1, Files: []refs.IndexEntry{{Path: "a.scene.yaml", UID: mergeUIDA}}}
+	ours := &refs.Index{Version: 1, Files: []refs.IndexEntry{{Path: "levels/a.scene.yaml", UID: mergeUIDA}}}
+	theirs := &refs.Index{Version: 1, Files: []refs.IndexEntry{{Path: "maps/a.scene.yaml", UID: mergeUIDA}, {Path: "z.scene.yaml", UID: mergeUIDB}}}
+	got, conflicts, err := refs.MergeIndex(base, ours, theirs)
+	if err != nil {
+		t.Fatalf("MergeIndex error = %v, want the duplicate uid reported as a conflict", err)
+	}
+	if len(conflicts) != 1 || conflicts[0].Path != "maps/a.scene.yaml" {
+		t.Fatalf("conflicts = %#v, want maps/a.scene.yaml", conflicts)
+	}
+	if len(got.Files) != 2 || got.Files[0].Path != "levels/a.scene.yaml" || got.Files[1].Path != "z.scene.yaml" {
+		t.Fatalf("merged files = %#v, want ours' path for the moved uid and theirs' independent add", got.Files)
+	}
+	again, againConflicts, err := refs.MergeIndex(base, ours, theirs)
+	if err != nil || len(again.Files) != len(got.Files) || len(againConflicts) != len(conflicts) || againConflicts[0] != conflicts[0] {
+		t.Fatalf("second merge = %#v, %#v, %v, want the same result", again, againConflicts, err)
+	}
+}

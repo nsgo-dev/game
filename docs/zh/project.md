@@ -301,7 +301,7 @@ go tool game project targets [dir]
 
 ## 稳定引用
 
-`refs.MergeIndex` 按路径对 `game.index.yaml` 做确定性的三方合并。独立新增和单边修改会合并；两条分支同时修改同一路径时返回 `IndexMergeConflict`，并暂时保留 ours 值，之后可运行 `game index` 重建索引。
+`refs.MergeIndex` 按路径对 `game.index.yaml` 做确定性的三方合并。独立新增和单边修改会合并；两条分支同时修改同一路径时返回 `IndexMergeConflict`，并暂时保留 ours 值，之后可运行 `game index` 重建索引。如果合并结果把同一个 UID 给了两个路径（例如两条分支把同一个文件移到不同位置），会保留 ours 中该 UID 的路径，并把另一个路径作为冲突报告，而不是直接失败。
 
 文件之间通过路径互相引用：`game.yaml` 自动加载场景和资源、从文件和文件夹构建资源，并记录已安装库包的目录（`packs[].dir`）；场景继承或实例化其他场景并引用材质、glTF 模型、Tiled 和 LDtk 地图以及 YAML 图块集，YAML 图块集引用它的图片，材质引用纹理，Tiled 和 LDtk 文件引用各自的图块集和图片（Tiled 图块集可以是 `.tsj` 或 `.json`），`.gltf` 模型引用它存放在单独文件中的缓冲区和图片（按 glTF 的写法做百分号编码），精灵图集在 `meta.image` 中引用它的页面图片。`game/tooling/refs` 包让这些引用在文件改名或移动后依然有效。它通过 `project` 包（`project.PathRefs`）读取 `game.yaml` 中的路径，因此无法通过校验的 `game.yaml` 会被报告，修好之前不会移动任何文件。
 

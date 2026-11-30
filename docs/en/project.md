@@ -301,7 +301,7 @@ go tool game project targets [dir]
 
 ## Stable references
 
-The `refs.MergeIndex` helper performs a deterministic three-way merge of `game.index.yaml` files by path. Independent additions and one-sided edits are joined, while a same-path edit on both branches is reported in `IndexMergeConflict` and keeps the ours value for `game index` to rebuild.
+The `refs.MergeIndex` helper performs a deterministic three-way merge of `game.index.yaml` files by path. Independent additions and one-sided edits are joined, while a same-path edit on both branches is reported in `IndexMergeConflict` and keeps the ours value for `game index` to rebuild. When the merge gives one UID to two paths, as when both branches move the same file to different places, it keeps the path ours gives that UID and reports the other path as a conflict instead of failing.
 
 Files refer to each other by path: `game.yaml` autoloads scenes and resources, builds assets from files and folders, and records installed library packs' folders (`packs[].dir`), a scene inherits or instances other scenes and names materials, glTF models, Tiled and LDtk maps and YAML tilesets, a YAML tileset names its image, a material names its texture, Tiled and LDtk files name their tilesets and images (a Tiled tileset may be `.tsj` or `.json`), a `.gltf` model names the buffers and images it keeps in separate files (percent-encoded, as glTF writes them), and a sprite atlas names its page image in `meta.image`. Package `game/tooling/refs` keeps those references working when files are renamed or moved. It reads `game.yaml`'s paths through package `project` (`project.PathRefs`), so a `game.yaml` that does not validate is reported and nothing is moved until it is fixed.
 
