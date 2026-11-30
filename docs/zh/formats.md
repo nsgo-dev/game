@@ -2670,6 +2670,38 @@ messages:
               type: string
 ```
 
+<!-- format: online/gameserver -->
+### 游戏服务器
+
+| 文件 | 版本 | 读写函数 | 字段 |
+| --- | --- | --- | --- |
+| `server.yaml`，由 `dedicatedserver init -config` 写出、`dedicatedserver serve -config` 读取 | `version: 1` | `gameserver.ParseConfig`、`gameserver.Config.Marshal` | [gameserver](gameserver.md) |
+
+```yaml
+version: 1
+listen:
+  websocket:
+    addr: :8443
+  udp:
+    addr: :8444
+auth:
+  gracePeriod: 15s
+  idleTimeout: 10s
+  maxPeers: 1024
+limits:
+  policy: disconnect
+  packetsPerSecond: 120
+  bytesPerSecond: 65536
+  maxMessageSize: 4096
+rooms:
+  defaultCapacity: 4
+  emptyTimeout: 2m0s
+match:
+  rate: 60
+health:
+  addr: :9090
+```
+
 ## 程序写出的 YAML 文件
 
 这些文件由程序写给自己用，但出于同样的理由也是 YAML：人能读懂它、在评审中看它的 diff，必要时还能编辑它。

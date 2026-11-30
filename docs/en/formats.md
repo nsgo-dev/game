@@ -2670,6 +2670,38 @@ messages:
               type: string
 ```
 
+<!-- format: online/gameserver -->
+### Game server
+
+| Files | Version | Read and written by | Fields |
+| --- | --- | --- | --- |
+| `server.yaml`, written by `dedicatedserver init -config` and read by `dedicatedserver serve -config` | `version: 1` | `gameserver.ParseConfig`, `gameserver.Config.Marshal` | [gameserver](gameserver.md) |
+
+```yaml
+version: 1
+listen:
+  websocket:
+    addr: :8443
+  udp:
+    addr: :8444
+auth:
+  gracePeriod: 15s
+  idleTimeout: 10s
+  maxPeers: 1024
+limits:
+  policy: disconnect
+  packetsPerSecond: 120
+  bytesPerSecond: 65536
+  maxMessageSize: 4096
+rooms:
+  defaultCapacity: 4
+  emptyTimeout: 2m0s
+match:
+  rate: 60
+health:
+  addr: :9090
+```
+
 ## Files programs write in YAML
 
 A program writes these for itself, but they are YAML for the same reasons: a person can read one, review its diff and, when needed, edit it.

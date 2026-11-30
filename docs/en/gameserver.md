@@ -4,6 +4,32 @@
 
 The `Update` function a game hands to [`game.Loop`](loop.md) runs unchanged on the server: both step it with the same fixed `1/Rate` duration, so a dedicated server and the client share one simulation.
 
+## server.yaml
+
+`dedicatedserver init -config server.yaml` writes the default configuration, and `dedicatedserver serve -config server.yaml` starts the listeners, the match and the health endpoint it names. `gameserver.ParseConfig` reads the file, `Config.Marshal` writes it back, `DefaultConfig` returns what `init` writes, and `Config.Validate` checks every value. The file is strict: unknown fields, a second YAML document and a version other than 1 are refused with a `*loaderr.Error` naming the field, and durations are strings such as `15s`.
+
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `listen.websocket.addr` | `:8443` | The WebSocket listener's host:port. |
+| `listen.websocket.origins` | none | Browser origins allowed to upgrade, such as `https://play.example.com`. Only the TLS listener filters origins, so naming any requires `tls`. |
+| `listen.udp.addr` | `:8444` | The plain UDP listener's host:port. An address outside `listen` is not read; set at least one listener. |
+| `tls.certFile`, `tls.keyFile` | none | The server's own certificate and key, so a page on HTTPS connects with `wss://` without a reverse proxy. Both or neither. |
+| `auth.gracePeriod` | `15s` | How long a dropped peer keeps its ID and session. |
+| `auth.idleTimeout` | `10s` | How long a peer may stay silent before it counts as dropped. |
+| `auth.maxPeers` | `1024` | The most sessions held at once, peers inside their grace period included. |
+| `limits.policy` | `disconnect` | What the guard does past a limit: `throttle`, `drop` or `disconnect`. |
+| `limits.packetsPerSecond`, `limits.bytesPerSecond` | `120`, `65536` | Per-peer sustained rates; zero disables that bound. |
+| `limits.burstPackets`, `limits.burstBytes` | none | A short burst on top of the sustained rate, one second's rate when omitted. |
+| `limits.maxMessageSize` | `4096` | The largest single message, in bytes. |
+| `limits.maxPendingReliable` | none | Reliable bytes reserved but not yet released per peer. |
+| `rooms.defaultCapacity` | `4` | The seats a room `serve` opens gets. |
+| `rooms.emptyTimeout` | `2m0s` | How long an empty room stays open before it is closed. |
+| `rooms.maxRooms`, `rooms.maxMembers` | none | Process-wide room and member caps; zero leaves that cap off. |
+| `match.rate` | `60` | Steps per second of the match `serve` runs. |
+| `health.addr` | `:9090` | The `/healthz`, `/readyz` and `/metrics` endpoint; empty serves none. |
+
+The file holds addresses and file paths, never credentials: a client is admitted by `netplay.Auth.Verify` in code, not by a secret in `server.yaml`. The example's serve loop seats each peer in a room, enforces the per-peer limits, relays accepted packets within the room and exposes health; a real server replaces the relay with its own packet handling.
+
 ## Runner
 
 ```go

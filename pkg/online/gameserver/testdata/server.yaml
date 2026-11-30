@@ -1,0 +1,22 @@
+version: 1
+listen:
+  websocket:
+    addr: :8443
+  udp:
+    addr: :8444
+auth:
+  gracePeriod: 15s
+  idleTimeout: 10s
+  maxPeers: 1024
+limits:
+  policy: disconnect
+  packetsPerSecond: 120
+  bytesPerSecond: 65536
+  maxMessageSize: 4096
+rooms:
+  defaultCapacity: 4
+  emptyTimeout: 2m0s
+match:
+  rate: 60
+health:
+  addr: :9090

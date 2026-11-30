@@ -1,0 +1,135 @@
+package gameserver_test
+
+import (
+	"bytes"
+	"math"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/nsgo-dev/game/internal/formattest"
+	"github.com/nsgo-dev/game/pkg/online/gameserver"
+)
+
+func TestFormatConformance(t *testing.T) {
+	formattest.Run(t, formattest.Format[*gameserver.Config]{
+		Decode: func(data []byte) (*gameserver.Config, error) { return gameserver.ParseConfig(data) },
+		Encode: func(c *gameserver.Config) ([]byte, error) { return c.Marshal() },
+		Files:  []string{"testdata/*.yaml"},
+		Doc:    "online/gameserver",
+	})
+}
+
+func TestDefaultConfigRoundTrips(t *testing.T) {
+	def := gameserver.DefaultConfig()
+	data, err := def.Marshal()
+	if err != nil {
+		t.Fatal(err)
+	}
+	back, err := gameserver.ParseConfig(data)
+	if err != nil {
+		t.Fatalf("ParseConfig of the default config: %v\n%s", err, data)
+	}
+	again, err := back.Marshal()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(data, again) {
+		t.Fatalf("the default config changed when parsed and written again\n%s\n%s", data, again)
+	}
+	if back.Auth.GracePeriod != 15*time.Second || back.Match.Rate != 60 || back.Rooms.DefaultCapacity != 4 {
+		t.Fatalf("parsed defaults = %+v", back)
+	}
+	if policy, ok := back.Limits.Policy.GuardPolicy(); !ok || policy != gameserver.LimitDisconnect {
+		t.Fatalf("default policy = %v (known %v), want disconnect", policy, ok)
+	}
+}
+
+func TestParseConfigRefusesBadDocuments(t *testing.T) {
+	good := "version: 1\nlisten:\n  websocket:\n    addr: \":8443\"\n"
+	for name, src := range map[string]string{
+		"no listener":           "version: 1\n",
+		"no port":               "version: 1\nlisten:\n  websocket:\n    addr: \"localhost\"\n",
+		"bad port":              "version: 1\nlisten:\n  websocket:\n    addr: \":99999\"\n",
+		"origin without scheme": good + "    origins: [play.example.com]\n",
+		"origin with path":      good + "    origins: [https://play.example.com/game]\n",
+		"origins without tls":   good + "    origins: [https://play.example.com]\n",
+		"half tls":              good + "tls:\n  certFile: cert.pem\n",
+		"tls without ws":        "version: 1\nlisten:\n  udp:\n    addr: \":8444\"\ntls:\n  certFile: a.pem\n  keyFile: b.pem\n",
+		"unknown policy":        good + "limits:\n  policy: ignore\n",
+		"negative rate":         good + "limits:\n  packetsPerSecond: -1\n",
+		"nan rate":              good + "limits:\n  bytesPerSecond: .nan\n",
+		"negative match":        good + "match:\n  rate: -1\n",
+		"rate above 1000":       good + "match:\n  rate: 2000\n",
+		"negative grace":        good + "auth:\n  gracePeriod: -1s\n",
+		"negative timeout":      good + "rooms:\n  emptyTimeout: -1s\n",
+		"unknown field":         good + "maxPlayers: 2\n",
+		"trailing document":     good + "---\n" + good,
+		"wrong version":         "version: 2\nlisten:\n  websocket:\n    addr: \":8443\"\n",
+		"missing version":       "listen:\n  websocket:\n    addr: \":8443\"\n",
+		"unknown room field":    good + "rooms:\n  seats: 4\n",
+	} {
+		if _, err := gameserver.ParseConfig([]byte(src)); err == nil {
+			t.Errorf("%s: ParseConfig accepted\n%s", name, src)
+		}
+	}
+}
+
+func TestParseConfigAcceptsOriginsWithTLS(t *testing.T) {
+	cfg, err := gameserver.ParseConfig([]byte("version: 1\nlisten:\n  websocket:\n    addr: \":8443\"\n    origins: [https://play.example.com]\ntls:\n  certFile: cert.pem\n  keyFile: key.pem\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(cfg.Listen.WebSocket.Origins) != 1 || cfg.TLS.CertFile != "cert.pem" {
+		t.Fatalf("parsed %+v", cfg)
+	}
+}
+
+func TestParseConfigAcceptsDefaultsWithoutOptionalSections(t *testing.T) {
+	cfg, err := gameserver.ParseConfig([]byte("version: 1\nlisten:\n  ws:\n"))
+	if err == nil {
+		t.Fatalf("an unknown listen field was accepted: %+v", cfg)
+	}
+	cfg, err = gameserver.ParseConfig([]byte("version: 1\nlisten:\n  udp:\n    addr: \":0\"\nauth:\n  idleTimeout: 3s\nlimits:\n  policy: drop\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Health.Addr != "" {
+		t.Fatalf("health.addr = %q, want empty", cfg.Health.Addr)
+	}
+	if policy, ok := cfg.Limits.Policy.GuardPolicy(); !ok || policy != gameserver.LimitDrop {
+		t.Fatalf("policy = %v (known %v), want drop", policy, ok)
+	}
+	if cfg.Auth.IdleTimeout != 3*time.Second {
+		t.Fatalf("idleTimeout = %v, want 3s", cfg.Auth.IdleTimeout)
+	}
+}
+
+func TestPolicyGuardPolicy(t *testing.T) {
+	for policy, want := range map[gameserver.Policy]gameserver.LimitPolicy{
+		"":                          gameserver.LimitThrottle,
+		gameserver.PolicyThrottle:   gameserver.LimitThrottle,
+		gameserver.PolicyDrop:       gameserver.LimitDrop,
+		gameserver.PolicyDisconnect: gameserver.LimitDisconnect,
+	} {
+		if got, ok := policy.GuardPolicy(); !ok || got != want {
+			t.Errorf("Policy(%q) = %v (known %v), want %v", policy, got, ok, want)
+		}
+	}
+	if _, ok := gameserver.Policy("ignore").GuardPolicy(); ok {
+		t.Error("the guard accepted an unknown policy")
+	}
+}
+
+func TestValidateRefusesNilAndNonFinite(t *testing.T) {
+	var nilConfig *gameserver.Config
+	if err := nilConfig.Validate(); err == nil {
+		t.Error("a nil config passed Validate")
+	}
+	cfg := gameserver.DefaultConfig()
+	cfg.Limits.BurstPackets = math.Inf(1)
+	err := cfg.Validate()
+	if err == nil || !strings.Contains(err.Error(), "limits.burstPackets") {
+		t.Fatalf("infinite burst = %v, want an error naming limits.burstPackets", err)
+	}
+}

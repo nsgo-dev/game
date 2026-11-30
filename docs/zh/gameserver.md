@@ -4,6 +4,32 @@
 
 游戏传给 [`game.Loop`](loop.md) 的 `Update` 函数在服务器上原样运行：两边都用相同的固定 `1/Rate` 步长，所以专用服务器与客户端共享同一套模拟。
 
+## server.yaml
+
+`dedicatedserver init -config server.yaml` 写出默认配置，`dedicatedserver serve -config server.yaml` 启动它写明的监听器、对局和健康检查端点。`gameserver.ParseConfig` 读取该文件，`Config.Marshal` 写回，`DefaultConfig` 返回 `init` 写出的内容，`Config.Validate` 校验每个值。文件是严格的：未知字段、第二个 YAML 文档和不是 1 的版本都会被拒绝，返回指明字段的 `*loaderr.Error`；时长写成 `15s` 这样的字符串。
+
+| 键 | 默认值 | 含义 |
+| --- | --- | --- |
+| `listen.websocket.addr` | `:8443` | WebSocket 监听器的 host:port。 |
+| `listen.websocket.origins` | 无 | 允许升级握手的浏览器 Origin，例如 `https://play.example.com`。只有 TLS 监听器会按 Origin 过滤，因此写它必须同时配置 `tls`。 |
+| `listen.udp.addr` | `:8444` | 普通 UDP 监听器的 host:port。至少要设置一个监听器。 |
+| `tls.certFile`、`tls.keyFile` | 无 | 服务器自己的证书和私钥，让 HTTPS 页面的浏览器直接连 `wss://`，不必前置反向代理。要么两者都写，要么都不写。 |
+| `auth.gracePeriod` | `15s` | 掉线的对端保留 ID 和会话的时长。 |
+| `auth.idleTimeout` | `10s` | 对端静默多久后算作掉线。 |
+| `auth.maxPeers` | `1024` | 同时保留的会话上限，宽限期内的对端也计入。 |
+| `limits.policy` | `disconnect` | 超过限制时守卫的动作：`throttle`、`drop` 或 `disconnect`。 |
+| `limits.packetsPerSecond`、`limits.bytesPerSecond` | `120`、`65536` | 每个对端的持续速率；0 表示不限制该项。 |
+| `limits.burstPackets`、`limits.burstBytes` | 无 | 在持续速率之上的短时突发，省略时取一秒的速率。 |
+| `limits.maxMessageSize` | `4096` | 单条消息的最大字节数。 |
+| `limits.maxPendingReliable` | 无 | 每个对端已预留但未释放的可靠字节。 |
+| `rooms.defaultCapacity` | `4` | `serve` 新开房间的座位数。 |
+| `rooms.emptyTimeout` | `2m0s` | 空房间关闭前保留的时长。 |
+| `rooms.maxRooms`、`rooms.maxMembers` | 无 | 整个进程的房间与成员上限；0 表示关闭该上限。 |
+| `match.rate` | `60` | `serve` 运行的对局每秒步数。 |
+| `health.addr` | `:9090` | `/healthz`、`/readyz` 和 `/metrics` 端点；留空则不提供服务。 |
+
+文件里只有地址和文件路径，没有凭据：客户端由代码里的 `netplay.Auth.Verify` 准入，而不是靠 `server.yaml` 里的密钥。示例的 serve 循环把每个对端放进房间、执行每对端限流、把通过检查的包在房间内转发，并暴露健康检查；真实服务器把这个转发换成自己的包处理。
+
 ## Runner
 
 ```go
