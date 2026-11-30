@@ -32,11 +32,12 @@ type platformerGame struct {
 	viewport screen.Viewport
 	env      *core.Env
 
-	sparks *core.Signal[int]
-	lives  *core.Signal[int]
-	state  *core.Signal[outcome]
-	paused *core.Signal[bool]
-	frame  *core.Signal[uint64]
+	sparks            *core.Signal[int]
+	lives             *core.Signal[int]
+	state             *core.Signal[outcome]
+	paused            *core.Signal[bool]
+	controllerWaiting *core.Signal[bool]
+	frame             *core.Signal[uint64]
 }
 
 // Root is the game's root NSGo component: the level drawn on a full-window Canvas by a fixed-step game.Loop, with a native HUD on top.
@@ -59,16 +60,17 @@ func newRoot(cx *core.Scope, hook func(*platformerGame)) core.Node {
 		panic(err)
 	}
 	g := &platformerGame{
-		data:     mustLoadData(),
-		actions:  input.NewActions(),
-		touch:    touch,
-		viewport: viewport,
-		env:      cx.Env(),
-		sparks:   core.NewSignal(cx, 0),
-		lives:    core.NewSignal(cx, 0),
-		state:    core.NewSignal(cx, running),
-		paused:   core.NewSignal(cx, false),
-		frame:    core.NewSignal(cx, uint64(0)),
+		data:              mustLoadData(),
+		actions:           input.NewActions(),
+		touch:             touch,
+		viewport:          viewport,
+		env:               cx.Env(),
+		sparks:            core.NewSignal(cx, 0),
+		lives:             core.NewSignal(cx, 0),
+		state:             core.NewSignal(cx, running),
+		paused:            core.NewSignal(cx, false),
+		controllerWaiting: core.NewSignal(cx, false),
+		frame:             core.NewSignal(cx, uint64(0)),
 	}
 	// Keyboard and controller bindings come from game.yaml's input map; touch drives the same actions through controls.touch.yaml.
 	Project.BindInput(g.actions)
@@ -76,6 +78,7 @@ func newRoot(cx *core.Scope, hook func(*platformerGame)) core.Node {
 	g.touch.Haptics = input.NewHaptics(cx)
 	g.actions.WatchKeys(cx)
 	g.actions.WatchGamepads(cx)
+	g.actions.SetControllerLossPolicy(input.ControllerLossPolicy{Pause: true, AcceptOtherController: true, AcceptKeyboard: true})
 	g.restart()
 
 	loop := &game.Loop{
@@ -87,7 +90,7 @@ func newRoot(cx *core.Scope, hook func(*platformerGame)) core.Node {
 	if hook != nil {
 		hook(g)
 	}
-	return g.view()
+	return g.view(cx)
 }
 
 // restart starts a new run of the level.
@@ -107,7 +110,14 @@ func (g *platformerGame) restart() {
 
 // update runs one fixed step: it samples the actions, steps the run and updates the HUD. Once the run has ended, restart starts another.
 func (g *platformerGame) update(dt time.Duration) {
+	wasWaiting := g.controllerWaiting.GetUntracked()
 	g.actions.Step()
+	waiting := g.world.state == running && g.actions.PausedByControllerLoss()
+	g.controllerWaiting.Set(waiting)
+	// The input that clears the reconnect alert also ends this step.
+	if waiting || wasWaiting {
+		return
+	}
 	g.touch.Update(dt)
 	if g.actions.JustPressed(actionPause) && g.world.state == running {
 		g.paused.Set(!g.paused.GetUntracked())
@@ -138,7 +148,7 @@ func (g *platformerGame) syncHUD() {
 }
 
 // view lays out the game view, which hears the input and draws the level, under the HUD and the end-of-run panel.
-func (g *platformerGame) view() core.Node {
+func (g *platformerGame) view(cx *core.Scope) core.Node {
 	gameView := core.View{
 		TestID: "game-view",
 		Style: core.Style{
@@ -188,6 +198,7 @@ func (g *platformerGame) view() core.Node {
 				When: func() bool { return g.state.Get() != running && !g.paused.Get() },
 				Then: func(*core.Scope) core.Node { return g.endPanel() },
 			},
+			reconnectPanel(cx, g.controllerWaiting),
 		},
 	}
 }

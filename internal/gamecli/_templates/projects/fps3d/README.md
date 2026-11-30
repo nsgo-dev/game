@@ -22,6 +22,8 @@ It shows:
 | Next weapon | Q, or 1 and 2 | North (Y) | Swap, W1 and W2 |
 | Pause, play again | P or Enter | Start | Play again |
 
+When the active controller disconnects and no other controller is connected, the match pauses and releases the pointer. Reconnect the original controller, press a button on another controller, or press a key to clear the alert. A manual pause stays active. Edit the alert's strings in `strings/`.
+
 Clear all three waves to win; reaching 0 health loses. Health and ammo pickups beside the start return 20 seconds after they are taken.
 
 ## Run and test

@@ -33,6 +33,8 @@ go tool game playtest
 
 The on-screen controls appear from the start on phones and tablets, stay hidden on desktop until the screen is touched, and hide again when a key or controller is used.
 
+If the active controller disconnects and no other controller is connected, the run pauses and displays a localized reconnect alert. Reconnect the original controller, press a button on another controller, or press a key. A manual pause stays active after the alert closes. The reconnect copy is in `strings/`.
+
 ## How it is organised
 
 | File | What it holds |

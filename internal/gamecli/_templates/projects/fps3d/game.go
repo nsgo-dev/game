@@ -19,16 +19,17 @@ import (
 
 // session is the running game: the match, the devices feeding it, the 60 Hz loop and the renderer. Play again replaces the match and keeps the rest.
 type session struct {
-	env      *core.Env
-	match    *match
-	actions  *input.Actions
-	touch    *input.TouchControls
-	loop     *game.Loop
-	renderer renderer
-	viewRef  core.Ref
-	alpha    float64
-	paused   bool
-	quit     core.Node
+	env               *core.Env
+	match             *match
+	actions           *input.Actions
+	touch             *input.TouchControls
+	loop              *game.Loop
+	renderer          renderer
+	viewRef           core.Ref
+	alpha             float64
+	paused            bool
+	controllerWaiting *core.Signal[bool]
+	quit              core.Node
 
 	hud    *core.Signal[hudState]
 	tick   *core.Signal[uint64]
@@ -65,19 +66,21 @@ func newSession(cx *core.Scope) *session {
 		panic(fmt.Sprintf("fps3d: controls.touch.yaml: %v", err))
 	}
 	s := &session{
-		env:     cx.Env(),
-		match:   newMatch(arena),
-		actions: newActions(),
-		touch:   touch,
-		hud:     core.NewSignal(cx, hudState{}),
-		tick:    core.NewSignal(cx, uint64(0)),
-		gpuErr:  core.NewSignal(cx, ""),
+		env:               cx.Env(),
+		match:             newMatch(arena),
+		actions:           newActions(),
+		touch:             touch,
+		controllerWaiting: core.NewSignal(cx, false),
+		hud:               core.NewSignal(cx, hudState{}),
+		tick:              core.NewSignal(cx, uint64(0)),
+		gpuErr:            core.NewSignal(cx, ""),
 	}
 	s.touch.BindActions(s.actions)
 	s.touch.Haptics = input.NewHaptics(cx)
 	// Keys count wherever the keyboard focus is, and every connected controller plays.
 	s.actions.WatchKeys(cx)
 	s.actions.WatchGamepads(cx)
+	s.actions.SetControllerLossPolicy(input.ControllerLossPolicy{Pause: true, AcceptOtherController: true, AcceptKeyboard: true})
 	s.publish()
 	// Immersive hides a phone's system bars while the game plays.
 	s.loop = &game.Loop{
@@ -125,6 +128,7 @@ func (s *session) view(cx *core.Scope) core.Node {
 			s.arenaView(cx),
 			s.hudView(),
 			s.endPanel(),
+			reconnectPanel(cx, s.controllerWaiting),
 			s.quit,
 		},
 	}
@@ -132,7 +136,15 @@ func (s *session) view(cx *core.Scope) core.Node {
 
 // update runs one fixed step: read the devices, handle pause and play again, then step the match.
 func (s *session) update(dt time.Duration) {
+	wasWaiting := s.controllerWaiting.GetUntracked()
 	s.actions.Step()
+	waiting := !s.match.over() && s.actions.PausedByControllerLoss()
+	s.controllerWaiting.Set(waiting)
+	// The input that clears the reconnect alert also ends this step.
+	if waiting || wasWaiting {
+		s.actions.UnlockPointer()
+		return
+	}
 	s.touch.Update(dt)
 	if s.actions.JustPressed(actionPause) {
 		if s.match.over() {

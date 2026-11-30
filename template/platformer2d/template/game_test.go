@@ -283,6 +283,78 @@ func TestPauseStopsTheRunAndResumesFromTheHUD(t *testing.T) {
 	}
 }
 
+func TestControllerReconnectPreservesPauseAndRecoveryInput(t *testing.T) {
+	app, g := startGame(t)
+	const alert = "id:controller-reconnect-panel"
+	useController := func(id int) {
+		app.ConnectGamepad(id, "Xbox Wireless Controller")
+		app.Advance(2 * frame)
+		app.SetGamepadButton(id, gamepad.ButtonSouth, 1)
+		app.Advance(2 * frame)
+		app.SetGamepadButton(id, gamepad.ButtonSouth, 0)
+		app.Advance(2 * frame)
+	}
+	disconnect := func(id int) {
+		app.DisconnectGamepad(id)
+		app.Advance(2 * frame)
+	}
+	pressEscape := func() {
+		app.KeyDown("escape")
+		app.Advance(2 * frame)
+		app.KeyUp("escape")
+	}
+
+	useController(1)
+	app.KeyDown("right")
+	app.Advance(2 * frame)
+	app.KeyUp("right")
+	disconnect(1)
+	if app.Exists(alert) {
+		t.Fatal("disconnect paused a player who switched to keyboard")
+	}
+
+	useController(1)
+	disconnect(1)
+	panel := app.Find(alert)
+	if panel.Props.Role != core.RoleAlert || panel.Props.Label != "Controller disconnected" {
+		t.Fatalf("unexpected reconnect alert: %+v", panel.Props)
+	}
+	steps := g.world.steps
+	app.Advance(250 * time.Millisecond)
+	if steps != g.world.steps {
+		t.Fatal("the run advanced during controller loss")
+	}
+	app.ConnectGamepad(1, "Xbox Wireless Controller")
+	app.Advance(2 * frame)
+	if app.Exists(alert) || g.world.steps <= steps {
+		t.Fatal("the original controller did not resume the run")
+	}
+
+	disconnect(1)
+	app.Find(alert)
+	app.ConnectGamepad(2, "Another Xbox Controller")
+	app.Advance(2 * frame)
+	app.Find(alert)
+	app.SetGamepadButton(2, gamepad.ButtonStart, 1)
+	app.Advance(2 * frame)
+	if app.Exists(alert) || g.paused.GetUntracked() {
+		t.Fatal("the replacement controller did not resume, or its Start press opened manual pause")
+	}
+	app.SetGamepadButton(2, gamepad.ButtonStart, 0)
+	app.Advance(2 * frame)
+
+	pressEscape()
+	app.Find("id:pause-menu")
+	useController(2)
+	disconnect(2)
+	app.Find(alert)
+	pressEscape()
+	if app.Exists(alert) || !g.paused.GetUntracked() {
+		t.Fatal("keyboard recovery did not clear the alert while preserving manual pause")
+	}
+	app.Find("id:pause-menu")
+}
+
 func TestTouchControlsStayInsideSafeAreaAndOutsideLetterbox(t *testing.T) {
 	t.Run("landscape phone", func(t *testing.T) {
 		safe := core.Edges{Left: 47, Right: 47, Bottom: 21}

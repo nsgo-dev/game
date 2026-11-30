@@ -27,6 +27,8 @@ go tool nsgo dev
 | Next weapon | Q, or 1 and 2 | North | Swap, W1 and W2 |
 | Pause, play again | P or Enter | Start | Play again |
 
+If the active controller disconnects and no other controller is connected, the match pauses, releases the pointer, and displays a localized reconnect alert. Reconnect the original controller, press a button on another controller, or press a key. A manual pause stays active after the alert closes. The reconnect copy is in `strings/`.
+
 ## How it is organised
 
 | File | What it holds |

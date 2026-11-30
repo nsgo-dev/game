@@ -22,6 +22,8 @@ It shows:
 
 The on-screen controls appear from the start on phones and tablets, stay hidden on desktop until the screen is touched, and hide again when a key or controller is used.
 
+When the active controller disconnects and no other controller is connected, the run pauses. Reconnect the original controller, press a button on another controller, or press a key to clear the alert. A manual pause stays active. Edit the alert's strings in `strings/`.
+
 ## Running and testing
 
 ```sh

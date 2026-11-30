@@ -233,6 +233,78 @@ func TestKeysWalkTurnSwitchReloadAndPause(t *testing.T) {
 	}
 }
 
+func TestControllerReconnectPreservesPauseAndRecoveryInput(t *testing.T) {
+	env := desktopEnv
+	env.Locale = "zh-CN"
+	app, s := start(t, nsgotest.Environment(env))
+	const alert = "id:controller-reconnect-panel"
+	useController := func(id int) {
+		app.ConnectGamepad(id, "Xbox Wireless Controller")
+		app.Advance(2 * step)
+		app.SetGamepadButton(id, gamepad.ButtonSouth, 1)
+		app.Advance(2 * step)
+		app.SetGamepadButton(id, gamepad.ButtonSouth, 0)
+		app.Advance(2 * step)
+	}
+	disconnect := func(id int) {
+		app.DisconnectGamepad(id)
+		app.Advance(2 * step)
+	}
+	pressPause := func() {
+		app.KeyCodeDown("KeyP")
+		app.Advance(2 * step)
+		app.KeyCodeUp("KeyP")
+	}
+
+	app.Press("arena")
+	if !s.actions.PointerLockRequested() {
+		t.Fatal("arena press did not request pointer lock")
+	}
+	useController(1)
+	disconnect(1)
+	panel := app.Find(alert)
+	if panel.Props.Role != core.RoleAlert || panel.Props.Label != "手柄已断开" || s.actions.PointerLockRequested() {
+		t.Fatalf("reconnect alert = %+v, pointer lock request = %v", panel.Props, s.actions.PointerLockRequested())
+	}
+	if glyph := app.Find("id:controller-reconnect-glyph").Text; glyph != "🎮" {
+		t.Fatalf("reconnect glyph = %q, want controller", glyph)
+	}
+	clock := s.match.clock
+	app.Advance(250 * time.Millisecond)
+	if s.match.clock != clock {
+		t.Fatal("the match advanced during controller loss")
+	}
+	app.ConnectGamepad(1, "Xbox Wireless Controller")
+	app.Advance(2 * step)
+	if app.Exists(alert) || s.match.clock <= clock {
+		t.Fatal("the original controller did not resume the match")
+	}
+
+	disconnect(1)
+	app.Find(alert)
+	app.ConnectGamepad(2, "Another Xbox Controller")
+	app.Advance(2 * step)
+	app.Find(alert)
+	app.SetGamepadButton(2, gamepad.ButtonStart, 1)
+	app.Advance(2 * step)
+	if app.Exists(alert) || s.paused {
+		t.Fatal("the replacement controller did not resume, or its Start press toggled manual pause")
+	}
+	app.SetGamepadButton(2, gamepad.ButtonStart, 0)
+	app.Advance(2 * step)
+
+	pressPause()
+	app.Find("text:Paused")
+	useController(2)
+	disconnect(2)
+	app.Find(alert)
+	pressPause()
+	if app.Exists(alert) || !s.paused {
+		t.Fatal("keyboard recovery did not clear the alert while preserving manual pause")
+	}
+	app.Find("text:Paused")
+}
+
 func controlFrame(t *testing.T, s *session, id string) core.Bounds {
 	t.Helper()
 	for _, c := range s.touch.Controls() {
