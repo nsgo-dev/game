@@ -1,6 +1,4 @@
-//go:build js && wasm
-
-package game
+package webmcpbridge
 
 import (
 	"bytes"
@@ -10,44 +8,56 @@ import (
 	"fmt"
 	"io"
 	"math"
-
-	"github.com/nsgo-dev/game/internal/webmcpbridge"
-	"github.com/nsgo-dev/nsgo/core"
 )
 
-func (l *Loop) attachWebBridge(cx *core.Scope) func() {
-	if l == nil || cx == nil {
-		return func() {}
+// LoopControl is the part of game.Loop the fallback Play-mode tools read and drive. game.Loop fills it with its own methods; it lives here so the tools build and test on every target, while Register stays a no-op outside js/wasm.
+type LoopControl struct {
+	Paused         func() bool
+	SetPaused      func(bool)
+	TimeScale      func() float64
+	SetTimeScale   func(float64)
+	StepSeconds    func() float64
+	StepRate       func() int
+	Steps          func() uint64
+	ElapsedSeconds func() float64
+	StepNow        func(int) int
+}
+
+// LoopTools lists the fallback tools RegisterLoop serves.
+func LoopTools() []ToolInfo {
+	return []ToolInfo{
+		{Name: "game_state_dump", Description: "Capture the running game's state dump (loop rate, steps and YAML)."},
+		{Name: "game_loop_status", Description: "Report the game loop's paused state, time scale, step rate, steps and elapsed seconds."},
+		{Name: "game_loop_pause", Description: "Pause the game loop's fixed updates."},
+		{Name: "game_loop_resume", Description: "Resume the game loop's fixed updates."},
+		{Name: "game_loop_step", Description: "Synchronously advance the game loop by count fixed updates."},
+		{Name: "game_loop_time_scale", Description: "Set the game loop's simulation time scale."},
 	}
-	return webmcpbridge.Register(webmcpbridge.Config{
-		Source:   "game.Loop",
-		Priority: webmcpbridge.PriorityLoop,
-		Post:     cx.Post,
-		ListTools: func() []webmcpbridge.ToolInfo {
-			return []webmcpbridge.ToolInfo{
-				{Name: "game_state_dump", Description: "Capture the running game's state dump (loop rate, steps and YAML)."},
-				{Name: "game_loop_status", Description: "Report the game loop's paused state, time scale, step rate, steps and elapsed seconds."},
-				{Name: "game_loop_pause", Description: "Pause the game loop's fixed updates."},
-				{Name: "game_loop_resume", Description: "Resume the game loop's fixed updates."},
-				{Name: "game_loop_step", Description: "Synchronously advance the game loop by count fixed updates."},
-				{Name: "game_loop_time_scale", Description: "Set the game loop's simulation time scale."},
-			}
-		},
+}
+
+// RegisterLoop registers the fallback loop tools at PriorityLoop, running each call through post on the loop's goroutine. It returns the unregister function, a no-op outside js/wasm.
+func RegisterLoop(post func(func()), c LoopControl) (unregister func()) {
+	return Register(Config{
+		Source:    "game.Loop",
+		Priority:  PriorityLoop,
+		Post:      post,
+		ListTools: LoopTools,
 		CallTool: func(_ context.Context, name string, args json.RawMessage) (json.RawMessage, error) {
-			return l.callWebTool(name, args)
+			return c.Call(name, args)
 		},
 	})
 }
 
-func (l *Loop) callWebTool(name string, raw json.RawMessage) (json.RawMessage, error) {
+// Call runs the fallback loop tool name with its JSON arguments and returns its JSON result.
+func (c LoopControl) Call(name string, raw json.RawMessage) (json.RawMessage, error) {
 	status := func() map[string]any {
 		return map[string]any{
-			"paused":            l.Paused,
-			"time_scale":        l.EffectiveTimeScale(),
-			"step_seconds":      l.StepDuration().Seconds(),
-			"step_hz":           l.StepRate(),
-			"steps":             l.Steps(),
-			"game_time_seconds": l.ElapsedSeconds(),
+			"paused":            c.Paused(),
+			"time_scale":        c.TimeScale(),
+			"step_seconds":      c.StepSeconds(),
+			"step_hz":           c.StepRate(),
+			"steps":             c.Steps(),
+			"game_time_seconds": c.ElapsedSeconds(),
 			"seed_configured":   false,
 		}
 	}
@@ -74,14 +84,14 @@ func (l *Loop) callWebTool(name string, raw json.RawMessage) (json.RawMessage, e
 		if err := decodeStrict(&in); err != nil {
 			return nil, err
 		}
-		rate := l.StepRate()
-		steps := l.Steps()
+		rate := c.StepRate()
+		steps := c.Steps()
 		yamlText := fmt.Sprintf("version: 1\nrate: %d\nsteps: %d\n", rate, steps)
 		return json.Marshal(map[string]any{
 			"version":           1,
 			"rate":              rate,
 			"steps":             steps,
-			"game_time_seconds": l.ElapsedSeconds(),
+			"game_time_seconds": c.ElapsedSeconds(),
 			"yaml":              yamlText,
 		})
 	case "game_loop_status":
@@ -95,14 +105,14 @@ func (l *Loop) callWebTool(name string, raw json.RawMessage) (json.RawMessage, e
 		if err := decodeStrict(&in); err != nil {
 			return nil, err
 		}
-		l.SetPaused(true)
+		c.SetPaused(true)
 		return json.Marshal(status())
 	case "game_loop_resume":
 		var in struct{}
 		if err := decodeStrict(&in); err != nil {
 			return nil, err
 		}
-		l.SetPaused(false)
+		c.SetPaused(false)
 		return json.Marshal(status())
 	case "game_loop_step":
 		var in struct {
@@ -118,15 +128,15 @@ func (l *Loop) callWebTool(name string, raw json.RawMessage) (json.RawMessage, e
 		if count < 1 || count > 3600 {
 			return nil, fmt.Errorf("game_loop_step: count must be between 1 and 3600, got %d", count)
 		}
-		before := l.ElapsedSeconds()
-		ran := l.StepNow(count)
-		after := l.ElapsedSeconds()
+		before := c.ElapsedSeconds()
+		ran := c.StepNow(count)
+		after := c.ElapsedSeconds()
 		return json.Marshal(map[string]any{
 			"steps_advanced":    ran,
-			"total_steps":       l.Steps(),
+			"total_steps":       c.Steps(),
 			"game_time_seconds": after,
 			"delta_seconds":     after - before,
-			"paused":            l.Paused,
+			"paused":            c.Paused(),
 		})
 	case "game_loop_time_scale":
 		var in struct {
@@ -138,7 +148,7 @@ func (l *Loop) callWebTool(name string, raw json.RawMessage) (json.RawMessage, e
 		if in.TimeScale == nil || math.IsNaN(*in.TimeScale) || math.IsInf(*in.TimeScale, 0) || *in.TimeScale < 0 {
 			return nil, errors.New("game_loop_time_scale: time_scale must be a finite number >= 0")
 		}
-		l.SetTimeScale(*in.TimeScale)
+		c.SetTimeScale(*in.TimeScale)
 		return json.Marshal(status())
 	default:
 		return nil, fmt.Errorf("game: tool %q is not available without mcp.Attach", name)
