@@ -61,11 +61,11 @@ func TestBuiltInProviderSettingsRoundTripAndModelOverrides(t *testing.T) {
 
 func TestBuiltInProviderSettingsRejectInvalidValues(t *testing.T) {
 	for _, doc := range []string{
-		"version: 1\nagent:\n  builtInFormat: llama\n",
-		"version: 1\nagent:\n  builtInEndpoint: http://models.example/v1\n",
-		"version: 1\nagent:\n  builtInModel: \"bad\\nmodel\"\n",
-		"version: 1\nagent:\n  builtInFormat: openai\n  builtInModel: local-main\n",
-		"version: 1\nagent:\n  builtInFormat: openai\n  builtInEndpoint: http://127.0.0.1:11434/v1\n",
+		"version: 1\nlanguage: system\nappearance: system\nagent:\n  builtInFormat: llama\n",
+		"version: 1\nlanguage: system\nappearance: system\nagent:\n  builtInEndpoint: http://models.example/v1\n",
+		"version: 1\nlanguage: system\nappearance: system\nagent:\n  builtInModel: \"bad\\nmodel\"\n",
+		"version: 1\nlanguage: system\nappearance: system\nagent:\n  builtInFormat: openai\n  builtInModel: local-main\n",
+		"version: 1\nlanguage: system\nappearance: system\nagent:\n  builtInFormat: openai\n  builtInEndpoint: http://127.0.0.1:11434/v1\n",
 	} {
 		if _, err := editor.ParseEditorSettings([]byte(doc)); err == nil {
 			t.Fatalf("ParseEditorSettings accepted %q", doc)
@@ -75,7 +75,7 @@ func TestBuiltInProviderSettingsRejectInvalidValues(t *testing.T) {
 
 // An OpenAI-compatible server serves none of the Anthropic default model IDs, so the fast route uses agent.builtInModel when agent.builtInFastModel is empty.
 func TestBuiltInOpenAIFastRouteFallsBackToConfiguredModel(t *testing.T) {
-	got, err := editor.ParseEditorSettings([]byte("version: 1\nagent:\n  builtInFormat: openai\n  builtInEndpoint: http://127.0.0.1:11434/v1\n  builtInModel: local-main\n"))
+	got, err := editor.ParseEditorSettings([]byte("version: 1\nlanguage: system\nappearance: system\nagent:\n  builtInFormat: openai\n  builtInEndpoint: http://127.0.0.1:11434/v1\n  builtInModel: local-main\n"))
 	if err != nil {
 		t.Fatal(err)
 	}
