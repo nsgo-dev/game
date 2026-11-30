@@ -7,3 +7,32 @@ Run `accountsd`, `cloudsaved` and `leaderboardd` behind one TLS-terminating prox
 Back up Postgres with managed snapshots or `pg_dump` and rehearse restores. Each daemon creates or migrates its schema when it opens the database, and on Postgres the migration takes an advisory lock, so several instances may start at once. A daemon refuses a database whose schema is newer than it knows, so roll forward instead of starting an older binary against a newer database.
 
 The file-backed leaderboard keeps boards in memory and is intended for a single process until a shared SQL store is configured. SQLite files require a durable volume and WAL files must be backed up together.
+
+## Health and metrics
+
+Each daemon serves its deployment endpoints when its configuration sets `metrics` to a listen address. They are absent otherwise, and they never share the listener players reach:
+
+```yaml
+metrics: 127.0.0.1:9101
+```
+
+| Endpoint | Answers |
+| --- | --- |
+| `GET /healthz` | `200` while the process runs |
+| `GET /readyz` | `200` while the database answers a ping within 2 seconds, else `503`; `leaderboardd -data` checks that its score directory is there |
+| `GET /metrics` | The series below, in the Prometheus text format |
+
+Point a load balancer's readiness probe at `/readyz`, so an instance that loses its database leaves rotation until the database is back, and a liveness probe at `/healthz`, which does not depend on the database, so the orchestrator does not restart every instance during a database outage. Bind `metrics` to a private interface or a port the proxy does not forward.
+
+| Series | Daemon | Meaning |
+| --- | --- | --- |
+| `nsgo_http_requests_total{route,code}` | all | Requests served, by route pattern (such as `POST /v1/guest`) and status code; requests no route matched count under `route="unmatched"` |
+| `nsgo_http_request_duration_seconds{route}` | all | Histogram of the time to serve a request, from 5 ms to 10 s |
+| `nsgo_accounts_signins_total{method}` | `accountsd` | Sign-ins that returned credentials, `method` one of `guest`, `register`, `email` and `identity` |
+| `nsgo_accounts_signin_failures_total{method}` | `accountsd` | Sign-ins answered with an error status |
+| `nsgo_accounts_accounts`, `nsgo_accounts_sessions` | `accountsd` | Accounts, and device sessions signed in and not yet signed out |
+| `nsgo_cloudsave_slots` | `cloudsaved` | Slots whose newest version is a save, not a deletion |
+| `nsgo_cloudsave_stored_bytes` | `cloudsaved` | Payload bytes of every kept version of every slot |
+| `nsgo_leaderboard_entries{board}` | `leaderboardd` | Accounts with a score in the board's current period |
+
+Each scrape counts the accounts, sessions or slots with a query on the database, so keep the scrape interval at Prometheus's usual 15 seconds or longer on a large database. A program that builds its own server around `accounts.New`, `cloudsave.New` or `selfhost.New` gets the same endpoints from package `servicehealth`: wrap the player handler in a `servicehealth.Requests`, add collectors to a `servicehealth.Health`, and serve it with `servicehealth.Listen` or mount it on another listener with `Register`. `servicehealth.AuditCollector` exports an `audit.Writer`'s dropped records as `nsgo_audit_dropped_total`.

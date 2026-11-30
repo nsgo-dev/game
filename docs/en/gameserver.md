@@ -324,6 +324,8 @@ Observe each server tick with `health.ObserveTick(time.Since(start))`. For per-m
 | `nsgo_server_guard_packets_total`, `nsgo_server_guard_bytes_total`, `nsgo_server_guard_dropped_total`, `nsgo_server_guard_violations_total` | counter | | Guard totals across all peers, including forgotten ones |
 | `nsgo_net_inbox_unreliable_dropped_total`, `nsgo_net_inbox_reliable_refused_total`, `nsgo_net_inbox_reliable_warnings_total` | counter | `transport` | Transport inbox drops, refusals and backlog warnings |
 
+`Health` answers the three endpoints through package `servicehealth`, which the account, cloud save and leaderboard daemons serve theirs with too (see [Health and metrics](backend-deploy.md#health-and-metrics)), so every service answers its probes, methods and unknown paths the same way.
+
 ### Container and draining
 
 Build the example as a static, cgo-free binary and run it as a small container:

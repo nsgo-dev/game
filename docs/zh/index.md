@@ -94,6 +94,7 @@ game 是用纯 Go 编写的 [NSGo](https://nsgo.dev/zh/) 应用 2D 与 3D 游戏
 | `wsclient` | `github.com/nsgo-dev/game/pkg/online/wsclient` | [wsclient](wsclient.md) | 连接第三方服务器的朴素 WebSocket 客户端，原生与 Web 平台同一套 API |
 | `gameserver` | `github.com/nsgo-dev/game/pkg/online/gameserver` | [gameserver](gameserver.md) | 专用服务器无头固定步长 `Runner`：多场比赛独立速率、超时报告与有界信号停止 |
 | `audit` | `github.com/nsgo-dev/game/pkg/online/audit` | [gameserver](gameserver.md) | 服务器管理事件的只追加 JSON Lines 审计日志：每个 UTC 日一个文件、不阻塞的队列与丢弃计数、按天保留 |
+| `servicehealth` | `github.com/nsgo-dev/game/pkg/online/servicehealth` | [backend-deploy](backend-deploy.md) | 在线服务的部署端点：`/healthz`、带数据库 ping 的 `/readyz` 和 Prometheus `/metrics`，按路由和状态码统计请求与耗时 |
 | `backend` | `github.com/nsgo-dev/game/pkg/online/backend` | [backend](backend.md) | 一个可嵌入的 `http.Handler`：把在线服务挂载到各自前缀下，并在 `POST /v1/rpc/{name}` 提供经过认证、编译进服务端的游戏 RPC |
 | `accounts` | `github.com/nsgo-dev/game/pkg/online/accounts` | [accounts](accounts.md) | 可自行部署的玩家账号：游客升级为邮箱或绑定平台/OAuth 身份、argon2id 密码、SQLite/Postgres 存储，以及游戏服务器离线校验的 Ed25519 令牌 |
 | `cloudsave` | `github.com/nsgo-dev/game/pkg/online/cloudsave` | [cloudsave](cloudsave.md) | 置于 `liveops.CloudSync` 之后的自部署云存档：经 HTTPS 按账号划分的槽位、把并发保存变成冲突的条件写入、大小上限、可恢复的历史版本，以及 SQLite（`cloudsave/sqlitestore`）和 Postgres（`cloudsave/pgstore`）存储 |

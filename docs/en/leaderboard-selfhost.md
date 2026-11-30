@@ -38,6 +38,7 @@ serverKeys:
     key: hze+0cYruVRddgjkbHzgCeWWJbEsBkn6K8JNHRDf6Wg=
 allowedOrigins:
   - https://play.example.com
+metrics: 127.0.0.1:9103
 ```
 
 | Field | Meaning |
@@ -55,8 +56,9 @@ allowedOrigins:
 | `min`, `max` | The scores the board accepts; at most 2^53-1 either way, so every score survives a JSON number in JavaScript |
 | `serverKeys` | The Ed25519 public keys game servers sign proofs with; a `signed` board needs at least one |
 | `allowedOrigins` | Web origins whose pages may call the service; omitted when empty |
+| `metrics` | The address `leaderboardd serve` serves `/healthz`, `/readyz` and `/metrics` on, such as `127.0.0.1:9103`, a listener of its own (see [Health and metrics](backend-deploy.md#health-and-metrics)); omitted when unset, and then none of them is served |
 
-`ParseConfig` refuses unknown fields, duplicate keys, other versions, a second YAML document and an origin that is duplicated or has a path, query, fragment, user, wildcard, port outside 1 to 65535 or scheme other than `http` and `https`. Optional fields keep what the file says, and `Config.Marshal` writes the fields in the order above, omitting `allowedOrigins` when empty, so a file in that form parses and marshals back byte for byte.
+`ParseConfig` refuses unknown fields, duplicate keys, other versions, a second YAML document, a `metrics` address without a port and an origin that is duplicated or has a path, query, fragment, user, wildcard, port outside 1 to 65535 or scheme other than `http` and `https`. Optional fields keep what the file says, and `Config.Marshal` writes the fields in the order above, omitting `allowedOrigins` when empty and `metrics` when unset, so a file in that form parses and marshals back byte for byte.
 
 ## Ranking
 
@@ -148,7 +150,7 @@ leaderboardd genkey -key server.pem
 leaderboardd serve  -config leaderboards.yaml -keyset keys.yaml -data scores -addr :8081
 ```
 
-`init` writes a configuration with one all-time `high-score` board and no `allowedOrigins` to edit; if a web build calls the service from another origin, add the game page's origin to `allowedOrigins` in `leaderboards.yaml` before `serve`. `genkey` writes a game server signing key and prints the `serverKeys` entry to paste into the configuration. `serve` verifies player tokens with the account service's key set file (`accountsd genkey` writes it), accepts only those for the configuration's `audience`, refuses to start when that is the key set's audience, which names the game's servers, keeps scores under `-data`, and stops on SIGINT or SIGTERM. `-sync` flushes every score to the disk before acknowledging it, for a machine that may lose power. In place of `-data`, `-sqlite <file>` keeps scores in an SQLite database and `-postgres <dsn>` (or `LEADERBOARD_POSTGRES_DSN`) in Postgres; `serve` refuses more than one of the three.
+`init` writes a configuration with one all-time `high-score` board and no `allowedOrigins` to edit; if a web build calls the service from another origin, add the game page's origin to `allowedOrigins` in `leaderboards.yaml` before `serve`. `genkey` writes a game server signing key and prints the `serverKeys` entry to paste into the configuration. `serve` verifies player tokens with the account service's key set file (`accountsd genkey` writes it), accepts only those for the configuration's `audience`, refuses to start when that is the key set's audience, which names the game's servers, keeps scores under `-data`, and stops on SIGINT or SIGTERM. `-sync` flushes every score to the disk before acknowledging it, for a machine that may lose power. In place of `-data`, `-sqlite <file>` keeps scores in an SQLite database and `-postgres <dsn>` (or `LEADERBOARD_POSTGRES_DSN`) in Postgres; `serve` refuses more than one of the three. With `metrics` set, `serve` also answers `/healthz`, `/readyz` and `/metrics` on that address, exporting requests and the entries of each board's current period (see [Health and metrics](backend-deploy.md#health-and-metrics)).
 
 ## Tournament lifecycle core
 

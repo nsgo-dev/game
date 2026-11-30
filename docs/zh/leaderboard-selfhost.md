@@ -38,6 +38,7 @@ serverKeys:
     key: hze+0cYruVRddgjkbHzgCeWWJbEsBkn6K8JNHRDf6Wg=
 allowedOrigins:
   - https://play.example.com
+metrics: 127.0.0.1:9103
 ```
 
 | 字段 | 含义 |
@@ -55,8 +56,9 @@ allowedOrigins:
 | `min`、`max` | 排行榜接受的分数范围；正负都不超过 2^53-1，保证每个分数在 JavaScript 的 JSON 数字里不失真 |
 | `serverKeys` | 游戏服务器签发证明所用的 Ed25519 公钥；`signed` 排行榜至少需要一个 |
 | `allowedOrigins` | 允许其页面调用服务的网页 origin；为空时省略 |
+| `metrics` | `leaderboardd serve` 在这个地址上提供 `/healthz`、`/readyz` 和 `/metrics`，例如 `127.0.0.1:9103`，使用独立的监听器（见[健康检查与指标](backend-deploy.md#健康检查与指标)）；未设置时省略，此时这些端点都不存在 |
 
-`ParseConfig` 拒绝未知字段、重复键、其他版本、第二个 YAML 文档，以及重复或带路径、查询、片段、用户信息、通配符、1 到 65535 以外端口或 `http`、`https` 以外协议的 origin。可选字段保留文件里写的内容，`Config.Marshal` 按上表的顺序写出字段并在为空时省略 `allowedOrigins`，所以这种形式的文件解析后再写出，逐字节不变。
+`ParseConfig` 拒绝未知字段、重复键、其他版本、第二个 YAML 文档、不带端口的 `metrics` 地址，以及重复或带路径、查询、片段、用户信息、通配符、1 到 65535 以外端口或 `http`、`https` 以外协议的 origin。可选字段保留文件里写的内容，`Config.Marshal` 按上表的顺序写出字段并在为空时省略 `allowedOrigins`、未设置时省略 `metrics`，所以这种形式的文件解析后再写出，逐字节不变。
 
 ## 排名
 
@@ -148,7 +150,7 @@ leaderboardd genkey -key server.pem
 leaderboardd serve  -config leaderboards.yaml -keyset keys.yaml -data scores -addr :8081
 ```
 
-`init` 写出一份只有一个总榜 `high-score` 且不含 `allowedOrigins` 的配置供修改；如果网页构建需要从其他 origin 调用该服务，请在 `serve` 之前把游戏页面的 origin 加入 `leaderboards.yaml` 的 `allowedOrigins`。`genkey` 写出一个游戏服务器签名密钥，并打印要粘贴进配置的 `serverKeys` 条目。`serve` 用账号服务的密钥集文件（由 `accountsd genkey` 写出）校验玩家令牌，只接受配置中 `audience` 的令牌，如果它等于密钥集的受众（即游戏服务器的受众）就拒绝启动，把成绩保存在 `-data` 下，收到 SIGINT 或 SIGTERM 时停止。`-sync` 在确认每条成绩之前先把它刷到磁盘，适用于可能断电的机器。也可以不用 `-data`，改用 `-sqlite <file>` 把成绩保存在 SQLite 数据库中，或用 `-postgres <dsn>`（或 `LEADERBOARD_POSTGRES_DSN`）保存在 Postgres 中；三者同时给出多个时 `serve` 会拒绝。
+`init` 写出一份只有一个总榜 `high-score` 且不含 `allowedOrigins` 的配置供修改；如果网页构建需要从其他 origin 调用该服务，请在 `serve` 之前把游戏页面的 origin 加入 `leaderboards.yaml` 的 `allowedOrigins`。`genkey` 写出一个游戏服务器签名密钥，并打印要粘贴进配置的 `serverKeys` 条目。`serve` 用账号服务的密钥集文件（由 `accountsd genkey` 写出）校验玩家令牌，只接受配置中 `audience` 的令牌，如果它等于密钥集的受众（即游戏服务器的受众）就拒绝启动，把成绩保存在 `-data` 下，收到 SIGINT 或 SIGTERM 时停止。`-sync` 在确认每条成绩之前先把它刷到磁盘，适用于可能断电的机器。也可以不用 `-data`，改用 `-sqlite <file>` 把成绩保存在 SQLite 数据库中，或用 `-postgres <dsn>`（或 `LEADERBOARD_POSTGRES_DSN`）保存在 Postgres 中；三者同时给出多个时 `serve` 会拒绝。设置了 `metrics` 时，`serve` 还会在该地址上响应 `/healthz`、`/readyz` 和 `/metrics`，导出请求和每个排行榜当前周期的条目数（见[健康检查与指标](backend-deploy.md#健康检查与指标)）。
 
 ## 锦标赛生命周期核心
 

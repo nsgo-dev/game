@@ -136,6 +136,7 @@ password:
     threads: 1
 allowedOrigins:
   - https://play.example.com
+metrics: 127.0.0.1:9101
 ```
 
 | 字段 | 含义 |
@@ -148,8 +149,9 @@ allowedOrigins:
 | `password.minLength` | 密码最少字符数，至少 8；密码最长 1024 字节 |
 | `password.argon2id` | argon2id 成本：迭代次数、以 KiB 计的内存和并行度 |
 | `allowedOrigins` | 允许其页面调用服务的网页 origin；为空时省略 |
+| `metrics` | `accountsd serve` 在这个地址上提供 `/healthz`、`/readyz` 和 `/metrics`，例如 `127.0.0.1:9101`，使用独立的监听器（见[健康检查与指标](backend-deploy.md#健康检查与指标)）；未设置时省略，此时这些端点都不存在 |
 
-`ParseConfig` 拒绝未知字段、多余的文档、越界的值，以及重复或带路径、查询、片段、用户信息、通配符、1 到 65535 以外端口或 `http`、`https` 以外协议的 origin。`Config.Marshal` 写出规范形式：按上表顺序写出字段，时长用最短写法（`15m` 而不是 `15m0s`），`disableGuests` 只在为 true 时写出，`audiences` 和 `allowedOrigins` 只在有条目时写出。规范形式的文件（例如 `Marshal` 或 `accountsd init` 写出的文件）读入再写出不会变化；手写的文件若顺序或写法不同，会被规范化。`DefaultConfig` 返回上面展示的设置，不含 origin。没有 `audiences` 的版本 1 文件仍可读入，但这样的服务只为游戏服务器和它自己签发令牌，所以要加上它所服务的云存档和排行榜服务的受众。
+`ParseConfig` 拒绝未知字段、多余的文档、越界的值、不带端口的 `metrics` 地址，以及重复或带路径、查询、片段、用户信息、通配符、1 到 65535 以外端口或 `http`、`https` 以外协议的 origin。`Config.Marshal` 写出规范形式：按上表顺序写出字段，时长用最短写法（`15m` 而不是 `15m0s`），`disableGuests` 只在为 true 时写出，`audiences` 和 `allowedOrigins` 只在有条目时写出，`metrics` 只在设置时写出。规范形式的文件（例如 `Marshal` 或 `accountsd init` 写出的文件）读入再写出不会变化；手写的文件若顺序或写法不同，会被规范化。`DefaultConfig` 返回上面展示的设置，不含 origin。没有 `audiences` 的版本 1 文件仍可读入，但这样的服务只为游戏服务器和它自己签发令牌，所以要加上它所服务的云存档和排行榜服务的受众。
 
 ## 密码与密钥
 
@@ -217,7 +219,7 @@ accountsd serve  -config accounts.yaml -key key.pem -keyset keys.yaml -sqlite ac
 ACCOUNTS_POSTGRES_DSN=postgres://... accountsd serve -config accounts.yaml -key key.pem -keyset keys.yaml -postgres
 ```
 
-`init` 从不覆盖已有配置，且不写入 `allowedOrigins`；如果网页构建需要从其他 origin 调用该服务，请在 `serve` 之前把游戏页面的 origin 加入 `accounts.yaml` 的 `allowedOrigins`。`genkey` 从不覆盖已有密钥，并把新公钥加进密钥集文件，这是轮换的第一步；它先写临时文件再改名替换，游戏服务器读取时不会读到写了一半的文件，密钥集写入失败时还会删掉刚生成的密钥。`serve -keyset` 接受并提供密钥集中的所有公钥，所以轮换后用旧密钥签名的令牌在服务上依然有效。`serve` 把 JSON 日志写到 stderr，收到 SIGINT 或 SIGTERM 时停止。需要绑定平台身份的游戏，用自己的校验器围绕 `accounts.New` 构建自己的命令。
+`init` 从不覆盖已有配置，且不写入 `allowedOrigins`；如果网页构建需要从其他 origin 调用该服务，请在 `serve` 之前把游戏页面的 origin 加入 `accounts.yaml` 的 `allowedOrigins`。`genkey` 从不覆盖已有密钥，并把新公钥加进密钥集文件，这是轮换的第一步；它先写临时文件再改名替换，游戏服务器读取时不会读到写了一半的文件，密钥集写入失败时还会删掉刚生成的密钥。`serve -keyset` 接受并提供密钥集中的所有公钥，所以轮换后用旧密钥签名的令牌在服务上依然有效。`serve` 把 JSON 日志写到 stderr，收到 SIGINT 或 SIGTERM 时停止。设置了 `metrics` 时，`serve` 还会在该地址上响应 `/healthz`、`/readyz` 和 `/metrics`，导出请求、登录及其失败次数、账号数和未结束的会话数（见[健康检查与指标](backend-deploy.md#健康检查与指标)）。需要绑定平台身份的游戏，用自己的校验器围绕 `accounts.New` 构建自己的命令。
 
 ## 会话生命周期核心
 

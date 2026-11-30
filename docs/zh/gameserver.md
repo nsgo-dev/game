@@ -324,6 +324,8 @@ http.ListenAndServe(":8080", health)
 | `nsgo_server_guard_packets_total`、`nsgo_server_guard_bytes_total`、`nsgo_server_guard_dropped_total`、`nsgo_server_guard_violations_total` | counter | | guard 在所有 peer（含已遗忘）上的合计 |
 | `nsgo_net_inbox_unreliable_dropped_total`、`nsgo_net_inbox_reliable_refused_total`、`nsgo_net_inbox_reliable_warnings_total` | counter | `transport` | 传输层收件箱的丢弃、拒绝与积压告警计数 |
 
+`Health` 通过 `servicehealth` 包响应这三个端点，账号、云存档和排行榜守护进程也用它提供各自的端点（见[健康检查与指标](backend-deploy.md#健康检查与指标)），因此每个服务对探针、请求方法和未知路径的响应都一致。
+
 ### 容器与优雅退出
 
 把示例构建成静态、无 cgo 的二进制并以小容器运行：

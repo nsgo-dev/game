@@ -110,7 +110,7 @@ func TestServeExportsHealthAndMetrics(t *testing.T) {
 	if s.metrics == "" {
 		t.Fatal("serve logged no metrics listener")
 	}
-	if code, body := call(t, http.MethodPost, "http://"+s.addr+"/v1/guest", "{}"); code != http.StatusOK {
+	if code, body := call(t, http.MethodPost, "http://"+s.addr+"/v1/guest", "{}"); code != http.StatusCreated {
 		t.Fatalf("guest sign-in = %d %s", code, body)
 	}
 	if code, body := call(t, http.MethodPost, "http://"+s.addr+"/v1/signin/email", `{"email":"nobody@example.com","password":"not-the-password"}`); code != http.StatusUnauthorized {
@@ -126,7 +126,7 @@ func TestServeExportsHealthAndMetrics(t *testing.T) {
 		t.Fatalf("GET /metrics = %d", code)
 	}
 	for _, line := range []string{
-		`nsgo_http_requests_total{route="POST /v1/guest",code="200"} 1`,
+		`nsgo_http_requests_total{route="POST /v1/guest",code="201"} 1`,
 		`nsgo_http_requests_total{route="POST /v1/signin/email",code="401"} 1`,
 		`nsgo_http_request_duration_seconds_count{route="POST /v1/guest"} 1`,
 		`nsgo_accounts_signins_total{method="guest"} 1`,

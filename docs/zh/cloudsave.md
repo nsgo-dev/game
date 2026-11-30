@@ -105,6 +105,7 @@ maxSlots: 32
 keepVersions: 5
 allowedOrigins:
   - https://play.example.com
+metrics: 127.0.0.1:9102
 ```
 
 | 字段 | 含义 |
@@ -115,8 +116,9 @@ allowedOrigins:
 | `maxSlots` | 每个账号的有效槽位数，1 到 10000 |
 | `keepVersions` | 每个槽位保留的版本数（含当前版本），1 到 100 |
 | `allowedOrigins` | 允许其页面调用服务的网页 origin；为空时省略 |
+| `metrics` | `cloudsaved serve` 在这个地址上提供 `/healthz`、`/readyz` 和 `/metrics`，例如 `127.0.0.1:9102`，使用独立的监听器（见[健康检查与指标](backend-deploy.md#健康检查与指标)）；未设置时省略，此时这些端点都不存在 |
 
-`ParseConfig` 拒绝未知字段、尾随文档、超出范围的值、`audience: accounts`（账号服务自身的受众），以及带路径、通配符、1 到 65535 以外端口或 `http`、`https` 以外协议的 origin。`Config.Marshal` 写出规范形式：字段按上表顺序，`audience` 只在设置时写出，`allowedOrigins` 只在有条目时写出。规范形式的文件（例如 `Marshal` 或 `cloudsaved init` 写出的）读回后再写出，内容不变。`DefaultConfig` 返回上面所示的设置，不含 origin。
+`ParseConfig` 拒绝未知字段、尾随文档、超出范围的值、不带端口的 `metrics` 地址、`audience: accounts`（账号服务自身的受众），以及带路径、通配符、1 到 65535 以外端口或 `http`、`https` 以外协议的 origin。`Config.Marshal` 写出规范形式：字段按上表顺序，`audience` 和 `metrics` 只在设置时写出，`allowedOrigins` 只在有条目时写出。规范形式的文件（例如 `Marshal` 或 `cloudsaved init` 写出的）读回后再写出，内容不变。`DefaultConfig` 返回上面所示的设置，不含 origin。
 
 ## 存储
 
@@ -160,7 +162,7 @@ cloudsaved serve -config cloudsave.yaml -keyset keys.yaml -sqlite saves.db -addr
 CLOUDSAVE_POSTGRES_DSN=postgres://... cloudsaved serve -config cloudsave.yaml -keyset keys.yaml -postgres
 ```
 
-`init` 从不覆盖已有配置。`-keyset` 是 `accountsd genkey` 维护的密钥集文件；`serve` 只在启动时读取一次，因此密钥轮换添加新密钥后需要重启它。`serve` 只接受配置中 `audience` 的令牌；如果它等于密钥集的受众（即游戏服务器的受众），`serve` 拒绝启动。`serve` 向 stderr 输出 JSON 日志，收到 SIGINT 或 SIGTERM 时停止。
+`init` 从不覆盖已有配置。`-keyset` 是 `accountsd genkey` 维护的密钥集文件；`serve` 只在启动时读取一次，因此密钥轮换添加新密钥后需要重启它。`serve` 只接受配置中 `audience` 的令牌；如果它等于密钥集的受众（即游戏服务器的受众），`serve` 拒绝启动。`serve` 向 stderr 输出 JSON 日志，收到 SIGINT 或 SIGTERM 时停止。设置了 `metrics` 时，它还会在该地址上响应 `/healthz`、`/readyz` 和 `/metrics`，导出请求、存活的槽位数和存储的字节数（见[健康检查与指标](backend-deploy.md#健康检查与指标)）。
 
 把 `Audience` 设为该服务受众的 [`liveops.Account`](accounts.md#游戏端客户端) 的 `Token` 方法传给 `CloudClientOptions.Token`，刷新会被共享，会话也保留在平台钥匙串中。
 

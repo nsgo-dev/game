@@ -105,6 +105,7 @@ maxSlots: 32
 keepVersions: 5
 allowedOrigins:
   - https://play.example.com
+metrics: 127.0.0.1:9102
 ```
 
 | Field | Meaning |
@@ -115,8 +116,9 @@ allowedOrigins:
 | `maxSlots` | Live slots per account, from 1 to 10000 |
 | `keepVersions` | Versions kept per slot, the current one included, from 1 to 100 |
 | `allowedOrigins` | Web origins whose pages may call the service; omitted when empty |
+| `metrics` | The address `cloudsaved serve` serves `/healthz`, `/readyz` and `/metrics` on, such as `127.0.0.1:9102`, a listener of its own (see [Health and metrics](backend-deploy.md#health-and-metrics)); omitted when unset, and then none of them is served |
 
-`ParseConfig` refuses unknown fields, trailing documents, out-of-range values, `audience: accounts` (the account service's own audience) and an origin with a path, a wildcard, a port outside 1 to 65535 or a scheme other than `http` and `https`. `Config.Marshal` writes the canonical form: the fields in the order above, `audience` only when set and `allowedOrigins` only when it has entries. A file in that form, such as one `Marshal` or `cloudsaved init` wrote, reads back and writes again unchanged. `DefaultConfig` returns the settings shown, without origins.
+`ParseConfig` refuses unknown fields, trailing documents, out-of-range values, a `metrics` address without a port, `audience: accounts` (the account service's own audience) and an origin with a path, a wildcard, a port outside 1 to 65535 or a scheme other than `http` and `https`. `Config.Marshal` writes the canonical form: the fields in the order above, `audience` and `metrics` only when set and `allowedOrigins` only when it has entries. A file in that form, such as one `Marshal` or `cloudsaved init` wrote, reads back and writes again unchanged. `DefaultConfig` returns the settings shown, without origins.
 
 ## Storage
 
@@ -160,7 +162,7 @@ cloudsaved serve -config cloudsave.yaml -keyset keys.yaml -sqlite saves.db -addr
 CLOUDSAVE_POSTGRES_DSN=postgres://... cloudsaved serve -config cloudsave.yaml -keyset keys.yaml -postgres
 ```
 
-`init` never overwrites a configuration. `-keyset` is the key set file `accountsd genkey` keeps; `serve` reads it once at start, so restart it after a key rotation adds a key. `serve` accepts only tokens for the configuration's `audience` and refuses to start when that is the key set's audience, which names the game's servers. `serve` logs JSON to stderr and stops on SIGINT or SIGTERM.
+`init` never overwrites a configuration. `-keyset` is the key set file `accountsd genkey` keeps; `serve` reads it once at start, so restart it after a key rotation adds a key. `serve` accepts only tokens for the configuration's `audience` and refuses to start when that is the key set's audience, which names the game's servers. `serve` logs JSON to stderr and stops on SIGINT or SIGTERM. With `metrics` set, it also answers `/healthz`, `/readyz` and `/metrics` on that address, exporting requests, live slots and stored bytes (see [Health and metrics](backend-deploy.md#health-and-metrics)).
 
 Use the `Token` method of a [`liveops.Account`](accounts.md#game-side-client) whose `Audience` is the service's audience as `CloudClientOptions.Token`, so refreshes are shared and the session stays in the platform keychain.
 

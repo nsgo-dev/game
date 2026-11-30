@@ -2547,6 +2547,7 @@ password:
     threads: 1
 allowedOrigins:
   - https://play.example.com
+metrics: 127.0.0.1:9101
 ```
 
 <!-- format: online/accounts/authtoken -->
@@ -2579,6 +2580,7 @@ maxSlots: 32
 keepVersions: 5
 allowedOrigins:
   - https://play.example.com
+metrics: 127.0.0.1:9102
 ```
 
 <!-- format: online/leaderboard/selfhost -->
@@ -2602,6 +2604,7 @@ boards:
     keep: 4
 allowedOrigins:
   - https://play.example.com
+metrics: 127.0.0.1:9103
 ```
 
 <!-- format: online/netplay/wire -->
