@@ -1937,7 +1937,39 @@ func (e *Editor) startReleaseBuildInternal(platforms []string, opt BuildReleaseO
 		var measuredArtifacts map[string]LastReleaseArtifact
 		e.buildRelease.mu.Lock()
 		active := e.buildRelease.run == run
-		if active {
+		if active && !wasStopped && !opt.DryRun {
+			for _, p := range e.buildRelease.presets {
+				if !slices.Contains(platforms, p.Platform) {
+					continue
+				}
+				if p.Status == BuildPresetDone && p.Result != nil && p.Result.SizeMeasured && p.Result.SizeBytes > 0 {
+					if measuredArtifacts == nil {
+						measuredArtifacts = make(map[string]LastReleaseArtifact)
+					}
+					measuredArtifacts[p.Platform] = LastReleaseArtifact{
+						SizeBytes: p.Result.SizeBytes,
+						Breakdown: BuildSizeBreakdown{
+							CodeBytes:     p.Result.Breakdown.CodeBytes,
+							TexturesBytes: p.Result.Breakdown.TexturesBytes,
+							AudioBytes:    p.Result.Breakdown.AudioBytes,
+							OtherBytes:    p.Result.Breakdown.OtherBytes,
+						},
+					}
+				}
+			}
+		}
+		e.buildRelease.mu.Unlock()
+		// The baseline is written before the run is cleared: WaitReleaseBuild returns as soon
+		// as it finds no run, and would otherwise see a finished build whose files are not there yet.
+		if active && !wasStopped && !opt.DryRun && len(measuredArtifacts) > 0 {
+			ver := ""
+			if projectClone != nil {
+				ver = strings.TrimSpace(projectClone.AppVersion)
+			}
+			_ = writeLastReleaseBaseline(dir, ver, measuredArtifacts)
+		}
+		e.buildRelease.mu.Lock()
+		if active && e.buildRelease.run == run {
 			e.buildRelease.run = nil
 			e.buildRelease.activePlatform = ""
 			if wasStopped {
@@ -1954,27 +1986,6 @@ func (e *Editor) startReleaseBuildInternal(platforms []string, opt BuildReleaseO
 			} else {
 				e.buildRelease.stopped = false
 				e.buildRelease.lastErr = firstFailure
-				if !opt.DryRun {
-					for _, p := range e.buildRelease.presets {
-						if !slices.Contains(platforms, p.Platform) {
-							continue
-						}
-						if p.Status == BuildPresetDone && p.Result != nil && p.Result.SizeMeasured && p.Result.SizeBytes > 0 {
-							if measuredArtifacts == nil {
-								measuredArtifacts = make(map[string]LastReleaseArtifact)
-							}
-							measuredArtifacts[p.Platform] = LastReleaseArtifact{
-								SizeBytes: p.Result.SizeBytes,
-								Breakdown: BuildSizeBreakdown{
-									CodeBytes:     p.Result.Breakdown.CodeBytes,
-									TexturesBytes: p.Result.Breakdown.TexturesBytes,
-									AudioBytes:    p.Result.Breakdown.AudioBytes,
-									OtherBytes:    p.Result.Breakdown.OtherBytes,
-								},
-							}
-						}
-					}
-				}
 			}
 			switch {
 			case wasStopped:
@@ -1990,13 +2001,6 @@ func (e *Editor) startReleaseBuildInternal(platforms []string, opt BuildReleaseO
 			e.buildRelease.rev++
 		}
 		e.buildRelease.mu.Unlock()
-		if active && !wasStopped && !opt.DryRun && len(measuredArtifacts) > 0 {
-			ver := ""
-			if projectClone != nil {
-				ver = strings.TrimSpace(projectClone.AppVersion)
-			}
-			_ = writeLastReleaseBaseline(dir, ver, measuredArtifacts)
-		}
 		if active {
 			e.notifyBuildReleaseUI(scope, run)
 		}
