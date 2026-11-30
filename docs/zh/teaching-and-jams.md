@@ -4,10 +4,10 @@
 
 ## 准备实验室镜像
 
-安装兼容性表中列出的 Go 版本和当前 NSGo 版本。联网时先创建一个项目，让 Go 把游戏模块和 `game` 工具下载到模块缓存：
+安装兼容性表中列出的 Go 版本和当前 NSGo 版本。联网时先创建一个项目，让 Go 把游戏模块和 `game` 工具下载到模块缓存；把 `latest` 换成课程固定的游戏层版本：
 
 ```sh
-go run github.com/nsgo-dev/game/cmd/game@v0.4.0 new -template starter starter-demo
+go run github.com/nsgo-dev/game/cmd/game@latest new -template starter starter-demo
 cd starter-demo
 go tool nsgo test ./...
 ```
@@ -31,12 +31,12 @@ go tool nsgo test ./...
 1. **第一小时**。创建项目、运行测试并启动 `go tool nsgo dev`。修改一个 YAML 数据值和一行 Go，让每位学生都看到编辑-运行循环。
 2. **第一天**。保持第一个可玩场景很小。使用占位精灵和声音，每次完成修改就提交，并在添加新机制前运行 `go tool nsgo test ./...`。
 3. **第二天**。加入菜单、一个完整关卡和确定性测试。用[测试游戏](testing.md)中的 `nsgotest`、回放和黄金图像检查。
-4. **发布**。构建 Web 导出，并先用本地静态服务器测试 zip，再上传 itch.io：
+4. **发布**。构建 Web 导出，用本地静态服务器打开导出目录；能正常运行后，把 `nsgo build` 写在发布目录中的 `.zip` 上传到 itch.io：
 
 ```sh
 go tool nsgo check
 go tool nsgo build -target web
-python3 -m http.server -d releases 8000
+python3 -m http.server -d dist/<name>-<version>-web 8000
 ```
 
 在 `http://localhost:8000` 打开导出页面，并在无痕窗口中试用。Web 游戏需要点击或触摸后才能播放声音。根据活动网络和 itch.io 上传限制控制首场景及下载资源的大小。

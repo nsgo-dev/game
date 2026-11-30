@@ -4,10 +4,10 @@ A class or a jam needs a path that works on a prepared machine and ends with a p
 
 ## Prepare a lab image
 
-Install the Go version listed by the repository's compatibility table and one current NSGo release. Create one project while the network is available so Go downloads the game module and the `game` tool into the module cache:
+Install the Go version listed by the repository's compatibility table and one current NSGo release. Create one project while the network is available so Go downloads the game module and the `game` tool into the module cache; replace `latest` with the game release the class pins:
 
 ```sh
-go run github.com/nsgo-dev/game/cmd/game@v0.4.0 new -template starter starter-demo
+go run github.com/nsgo-dev/game/cmd/game@latest new -template starter starter-demo
 cd starter-demo
 go tool nsgo test ./...
 ```
@@ -31,12 +31,12 @@ Start with `starter` for a one-session exercise. `platformer2d`, `puzzle2d`, `ca
 1. **First hour**. Create a project, run its tests, and start `go tool nsgo dev`. Change one value in a YAML data file and one line of Go so every student sees the edit-run loop.
 2. **First day**. Keep the first playable scene small. Use placeholder sprites and sounds, commit after each working change, and run `go tool nsgo test ./...` before adding a new mechanic.
 3. **Second day**. Add a menu, one complete level and a deterministic test. Use [Testing games](testing.md) for `nsgotest`, replay and golden-image checks.
-4. **Ship**. Build the web export and test the zip from a local static server before uploading it to itch.io:
+4. **Ship**. Build the web export and serve its directory from a local static server; once it plays, upload the `.zip` that `nsgo build` writes in the releases directory to itch.io:
 
 ```sh
 go tool nsgo check
 go tool nsgo build -target web
-python3 -m http.server -d releases 8000
+python3 -m http.server -d dist/<name>-<version>-web 8000
 ```
 
 Open the exported page from `http://localhost:8000` and try it in a private browser window. A web game needs a click or tap before audio can start. Keep the first scene and downloaded assets small enough for the jam's connection and itch.io's upload limit.
