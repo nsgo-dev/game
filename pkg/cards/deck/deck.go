@@ -1,6 +1,6 @@
-// Package deck is experimental: its API and documented formats may change in a minor release. See the API stability policy.
-// is experimental: its API and documented formats may change in a minor release. See the API stability policy.
 // Package deck provides deterministic draw, hand, discard, and exhaust piles.
+//
+// The package is experimental: its API and documented formats may change in a minor release. See the API stability policy.
 package deck
 
 import (
@@ -38,10 +38,10 @@ func (d *Deck) shuffle() {
 
 // Draw draws cards from the deck.
 func (d *Deck) Draw(n int) []Card {
-	if n < 0 {
+	if n <= 0 {
 		return nil
 	}
-	out := make([]Card, 0, n)
+	out := make([]Card, 0, min(n, len(d.draw)+len(d.discard)))
 	for len(out) < n && len(d.hand) < d.limit {
 		if len(d.draw) == 0 {
 			if len(d.discard) == 0 {
@@ -59,18 +59,17 @@ func (d *Deck) Draw(n int) []Card {
 	return out
 }
 
-// Discard moves a card to the discard pile.
-func (d *Deck) Discard(id string) error { return d.move(id, &d.discard, false) }
+// Discard moves the first card in hand with id to the discard pile.
+func (d *Deck) Discard(id string) error { return d.move(id, &d.discard) }
 
-// Exhaust removes a card from future draws.
-func (d *Deck) Exhaust(id string) error { return d.move(id, &d.exhaust, true) }
-func (d *Deck) move(id string, dst *[]Card, ethereal bool) error {
+// Exhaust moves the first card in hand with id to the exhaust pile, out of future draws.
+func (d *Deck) Exhaust(id string) error { return d.move(id, &d.exhaust) }
+
+func (d *Deck) move(id string, dst *[]Card) error {
 	for i, c := range d.hand {
 		if c.ID == id {
 			d.hand = append(d.hand[:i], d.hand[i+1:]...)
-			if !ethereal {
-				*dst = append(*dst, c)
-			}
+			*dst = append(*dst, c)
 			return nil
 		}
 	}
@@ -100,4 +99,5 @@ func (d *Deck) Piles() (draw, discard, exhaust []Card) {
 	return append([]Card(nil), d.draw...), append([]Card(nil), d.discard...), append([]Card(nil), d.exhaust...)
 }
 
+// ErrEmpty reports that neither the draw pile nor the discard pile has a card left. Draw does not return it: it returns fewer cards than asked for instead.
 var ErrEmpty = errors.New("deck: no cards available")

@@ -26,3 +26,28 @@ func TestSameSeedDrawsSameHand(t *testing.T) {
 		t.Fatal("seed changed draw")
 	}
 }
+
+func TestDiscardAndExhaustMoveTheCardToTheirPile(t *testing.T) {
+	d := deck.New([]deck.Card{{ID: "a"}, {ID: "b"}}, 3, 2)
+	d.Draw(2)
+	if err := d.Discard("a"); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.Exhaust("b"); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.Exhaust("b"); err == nil {
+		t.Fatal("Exhaust of a card no longer in hand succeeded")
+	}
+	_, discard, exhaust := d.Piles()
+	if len(d.Hand()) != 0 || len(discard) != 1 || discard[0].ID != "a" || len(exhaust) != 1 || exhaust[0].ID != "b" {
+		t.Fatalf("hand=%v discard=%v exhaust=%v", d.Hand(), discard, exhaust)
+	}
+}
+
+func TestDrawHugeCountDrawsWhatIsLeft(t *testing.T) {
+	d := deck.New([]deck.Card{{ID: "a"}, {ID: "b"}}, 1, 10)
+	if got := d.Draw(1 << 62); len(got) != 2 {
+		t.Fatalf("drew %d cards, want 2", len(got))
+	}
+}
