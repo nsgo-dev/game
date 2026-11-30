@@ -557,9 +557,11 @@ v := actions.Vector("move")
 
 ## 字形集与提示
 
-`GlyphSet` 是版本 1 的 YAML 文件，把设备族（`keyboard`、`mouse`、`xbox`、`playstation`、`nintendo`、`steam_deck`、`gamepad`）和输入标记映射到提示。标记就是 `game.yaml` 中写出的绑定名：`Key` 绑定的键名（`space`、`e`），`KeyCode` 绑定的键位码（`Space`、`KeyK`），或鼠标、手柄按键名（`left`、`south`）。`input.ParseGlyphSet` 会拒绝未知字段、尾随文档、缺失或不支持的版本以及空设备或空条目，并返回带字段与源行的 `*loaderr.Error`；`input.EncodeGlyphSet` 会先校验，再按排序键写出确定性的 YAML。
+`GlyphSet` 是版本 1 的 YAML 文件，把设备族（`keyboard`、`mouse`、`touch`、`xbox`、`playstation`、`nintendo`、`steam_deck`、`gamepad`）和输入标记映射到提示。标记就是 `game.yaml` 中写出的绑定名：`Key` 绑定的键名（`space`、`e`），`KeyCode` 绑定的键位码（`Space`、`KeyK`），或鼠标、手柄按键名（`left`、`south`）。触摸区域绑定使用输入标记 `tap`。`input.ParseGlyphSet` 会拒绝未知字段、尾随文档、缺失或不支持的版本以及空设备或空条目，并返回带字段与源行的 `*loaderr.Error`；`input.EncodeGlyphSet` 会先校验，再按排序键写出确定性的 YAML。
 
 用 `PromptTable.SetGlyphSet` 安装字形集后调用 `PromptForBindings(action, actions, tracker)`。它先返回为当前设备明确注册的表项，再沿设备回退链在字形集中查找动作当前绑定（包括启用的映射上下文）里第一个该设备能按下的绑定，最后才使用表的回退链和动作名。`DefaultPromptTable` 为常用动作提供回退提示。`PromptFor(action, tracker)` 只读取表。
+
+[占位资源包](placeholder.md)通过 `placeholder.PromptGlyphs()` 提供 CC0 字形集及其图集。手柄上没有专用字形的按钮使用通用手柄字形。
 
 ## 指针与触摸快照
 

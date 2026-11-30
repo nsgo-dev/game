@@ -15,6 +15,7 @@ import "github.com/nsgo-dev/game/pkg/placeholder"
 | 文件夹 | 文件 | 内容 |
 | --- | --- | --- |
 | `sprites/` | `player`、`slime`、`bat`、`coin`、`items`、`effects`、`ui`，各有 `.png`、`.json` 和 `.png.import.yaml` | 由 16×16 像素画帧排成的一行，每张的 Aseprite JSON 数组导出（动画为帧标签），以及按同一网格切分精灵表的旁车文件 |
+| `prompts/` | `glyphs.yaml`、`glyphs.json`、`glyphs.png`、`glyphs.png.import.yaml` | 键盘、鼠标、触控、Xbox、PlayStation、Nintendo 和通用手柄的输入映射与 16×16 字形图集 |
 | `tiles/` | `tileset.png`、`tileset.tsj`、`level.tmj`、`tileset.png.import.yaml` | 32 个 16×16 图块，记录每个图块类型、属性和动画的 Tiled 图块集，以及一个 40×15 的示例关卡 |
 | `fonts/` | `pixel.png`、`pixel.fnt`、`pixel.png.import.yaml` | Placeholder Pixel，覆盖可打印 ASCII 的比例字体，格式为 AngelCode BMFont |
 | `sounds/` | `jump`、`coin`、`hit`、`explosion`、`shoot`、`powerup`、`click`、`select`、`music_loop`，各有 `.wav` 和 `.wav.import.yaml` | 22050 Hz 单声道 WAV 音效和一段四小节的循环音乐 |
@@ -70,6 +71,8 @@ jump, err := placeholder.Sound("jump")       // core.AudioSource，可交给 aud
 - `License` 是 `"CC0-1.0"`，即每个文件的 SPDX 标识符。
 
 只有导入了这个包的游戏才会把素材包嵌入二进制文件，增加约 430 KB，其中三分之二是音乐。
+
+`placeholder.PromptGlyphs()` 一次加载默认的 `*input.GlyphSet` 及其 `*sprite.Atlas`。用 `PromptTable.SetGlyphSet` 安装字形集。提示的 `Icon` 是 `atlas.Frames` 中的帧名。在 `ScreenBuildOptions.PromptSprites` 中返回 `atlas.Image` 和 `frame.Rect().Bounds()`，即可在[屏幕文件](gameui.md#输入绑定提示)中绘制该图标。
 
 ## 复制到项目中
 

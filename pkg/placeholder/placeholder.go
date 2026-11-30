@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/nsgo-dev/game/pkg/gltf"
+	"github.com/nsgo-dev/game/pkg/input"
 	"github.com/nsgo-dev/game/pkg/loaderr"
 	"github.com/nsgo-dev/game/pkg/sprite"
 	"github.com/nsgo-dev/game/pkg/text"
@@ -55,6 +56,34 @@ func Sheet(name string) (*sprite.Atlas, error) {
 		return nil, loaderr.WithFile(err, file)
 	}
 	return a, nil
+}
+
+// PromptGlyphs loads the CC0 glyph mappings and their atlas. Install the set on an
+// input.PromptTable and use the atlas frame named by each prompt's Icon.
+func PromptGlyphs() (*input.GlyphSet, *sprite.Atlas, error) {
+	const glyphFile = "prompts/glyphs.yaml"
+	data, err := fs.ReadFile(pack, glyphFile)
+	if err != nil {
+		return nil, nil, err
+	}
+	set, err := input.ParseGlyphSet(data)
+	if err != nil {
+		return nil, nil, loaderr.WithFile(err, glyphFile)
+	}
+	const atlasFile = "prompts/glyphs.json"
+	data, err = fs.ReadFile(pack, atlasFile)
+	if err != nil {
+		return nil, nil, err
+	}
+	img, err := Image("prompts/glyphs.png")
+	if err != nil {
+		return nil, nil, err
+	}
+	atlas, err := sprite.LoadAtlas(img, data)
+	if err != nil {
+		return nil, nil, loaderr.WithFile(err, atlasFile)
+	}
+	return set, atlas, nil
 }
 
 // Font loads the pack's proportional pixel font, fonts/pixel.fnt and its page fonts/pixel.png: printable ASCII, 7 pixels tall above the baseline with descenders below it, lines 10 pixels apart.

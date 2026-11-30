@@ -14,10 +14,10 @@ The table stores its built-in prompts separately from explicit `Set` and `SetMan
 
 ## Alternatives considered
 
-Keeping every glyph in Go requires code changes for art metadata. Permissive maps allow misspelled keys to silently produce blank prompts.
+Keeping each project glyph in Go requires code changes for art metadata. Permissive maps allow misspelled keys to silently produce blank prompts. Generating the default atlas and its mapping together keeps frame names consistent while leaving the versioned YAML and PNG available as regular assets.
 
 Treating built-in prompts as explicit entries made them easy to initialize, but a prefilled action such as `jump` never showed a rebound key's glyph.
 
 ## Consequences
 
-Projects can version and review prompt glyph metadata independently from code. [Screen prompt nodes](2026-11-30-screen-input-prompts.md) consume the same lookup. The placeholder pack has yet to ship glyph art.
+Projects can version and review prompt glyph metadata independently from code. [Screen prompt nodes](2026-11-30-screen-input-prompts.md) consume the same lookup. The placeholder pack ships a CC0 glyph set and a matching atlas generated from the same input tokens. It draws original 16×16 glyphs using the rest of the pack’s palette and pixel font. Controller family entries override face buttons and menu buttons while the generic device supplies the remaining buttons.

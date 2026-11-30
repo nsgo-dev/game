@@ -444,6 +444,8 @@ func matchesPromptDevice(in Input, device DeviceKind) bool {
 
 func promptToken(in Input) string {
 	switch in.Kind {
+	case InputTouchRegion:
+		return "tap"
 	case InputKey:
 		return in.Key
 	case InputKeyCode:

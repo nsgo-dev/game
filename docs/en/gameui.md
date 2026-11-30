@@ -303,7 +303,7 @@ reconnectPanel := doc.ControllerReconnectPanel(gameui.ScreenReconnectOptions{
 
 A `prompt` displays the current binding of one `action`. Its optional `label` is a localization key for the caption beside the binding. An `action_bar` displays the screen's `actions` in authored order, with each binding beside its action name. Give each screen its own list of actions to display.
 
-Pass the game's live `*input.Actions`, `*input.DeviceTracker`, and `*input.PromptTable` with a glyph set through `ScreenBuildOptions.Actions`, `DeviceTracker`, and `Prompts`. Layout and drawing refresh the prompts from the current device, bindings, and input context. A nil `DeviceTracker` uses the keyboard. `PromptSprites` can resolve a glyph's `Icon` key to an image and source rectangle. A missing image falls back to text from the prompt.
+Pass the game's live `*input.Actions`, `*input.DeviceTracker`, and `*input.PromptTable` with a glyph set through `ScreenBuildOptions.Actions`, `DeviceTracker`, and `Prompts`. Layout and drawing refresh the prompts from the current device, bindings, and input context. A nil `DeviceTracker` uses the keyboard. `PromptSprites` can resolve a glyph's `Icon` key to an image and source rectangle. A missing image falls back to text from the prompt. The [placeholder pack](placeholder.md#loading-it-in-code) ships a CC0 glyph set and matching atlas.
 
 See [File Formats](formats.md#game-ui-screen) for a complete screen file.
 
