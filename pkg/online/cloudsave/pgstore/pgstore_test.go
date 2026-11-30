@@ -13,6 +13,7 @@ import (
 
 	"github.com/nsgo-dev/game/pkg/online/cloudsave"
 	"github.com/nsgo-dev/game/pkg/online/cloudsave/pgstore"
+	"github.com/nsgo-dev/game/pkg/online/cloudsave/sqlstore"
 	"github.com/nsgo-dev/game/pkg/online/cloudsave/storetest"
 )
 
@@ -65,5 +66,30 @@ func TestOpenHidesBadDSN(t *testing.T) {
 	_, err := pgstore.Open(context.Background(), "postgres://user:secret@[bad")
 	if err == nil || strings.Contains(err.Error(), "secret") {
 		t.Fatalf("Open with a bad DSN = %v", err)
+	}
+}
+
+func TestPostgresStats(t *testing.T) {
+	if os.Getenv(dsnEnv) == "" {
+		t.Skipf("set %s to a Postgres URL to run the Postgres store tests", dsnEnv)
+	}
+	s := openSchema(t).(*sqlstore.Store)
+	ctx := context.Background()
+	w := cloudsave.Write{Data: []byte("12345"), Match: cloudsave.MatchAny, Keep: 2, MaxSlots: 4}
+	if _, err := s.Append(ctx, "a", "main", w); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Append(ctx, "b", "main", w); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Append(ctx, "b", "main", cloudsave.Write{Delete: true, Match: cloudsave.MatchAny, Keep: 2, MaxSlots: 4}); err != nil {
+		t.Fatal(err)
+	}
+	st, err := s.Stats(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st != (sqlstore.Stats{Slots: 1, Bytes: 10}) {
+		t.Fatalf("Stats = %+v, want 1 slot and 10 bytes", st)
 	}
 }

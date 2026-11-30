@@ -120,6 +120,21 @@ func (s *Store) DB() *sql.DB { return s.db }
 // Close closes the store's database.
 func (s *Store) Close() error { return s.db.Close() }
 
+// Stats is how much a store holds, for a service's metrics.
+type Stats struct {
+	// Accounts is the number of accounts.
+	Accounts int64
+	// Sessions is the number of open device sessions: sessions signed in and not yet signed out, replaced or ended with their account.
+	Sessions int64
+}
+
+// Stats counts the store's accounts and sessions. It reads both tables in full, so call it at a scrape's pace, not per request.
+func (s *Store) Stats(ctx context.Context) (Stats, error) {
+	var st Stats
+	err := s.db.QueryRowContext(ctx, `SELECT (SELECT COUNT(*) FROM accounts), (SELECT COUNT(*) FROM account_sessions)`).Scan(&st.Accounts, &st.Sessions)
+	return st, s.wrap("stats", err)
+}
+
 // q rewrites "?" placeholders for the dialect.
 func (s *Store) q(query string) string {
 	if !s.d.Numbered {

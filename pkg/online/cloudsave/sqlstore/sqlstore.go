@@ -135,6 +135,21 @@ func (s *Store) DB() *sql.DB { return s.db }
 // Close closes the store's database.
 func (s *Store) Close() error { return s.db.Close() }
 
+// Stats is how much a store holds, for a service's metrics.
+type Stats struct {
+	// Slots is the number of slots whose newest version is a save, not a deletion.
+	Slots int64
+	// Bytes is the size of every payload the store keeps, of every slot's kept versions.
+	Bytes int64
+}
+
+// Stats counts the store's live slots and the bytes of its kept versions. It reads both tables in full, so call it at a scrape's pace, not per request.
+func (s *Store) Stats(ctx context.Context) (Stats, error) {
+	var st Stats
+	err := s.db.QueryRowContext(ctx, `SELECT (SELECT COUNT(*) FROM cloudsave_slots WHERE deleted = 0), (SELECT CAST(COALESCE(SUM(size), 0) AS BIGINT) FROM cloudsave_versions)`).Scan(&st.Slots, &st.Bytes)
+	return st, s.wrap("stats", err)
+}
+
 // Head implements cloudsave.Store. It reads the slot's head and its data in one statement, so an Append that commits in between and prunes that version cannot make a live slot look missing.
 func (s *Store) Head(ctx context.Context, account, slot string) (cloudsave.Version, error) {
 	row := s.db.QueryRowContext(ctx, s.q(`SELECT v.version, v.deleted, v.hash, v.size, v.created_at, v.data FROM cloudsave_slots s JOIN cloudsave_versions v ON v.account_id = s.account_id AND v.slot = s.slot AND v.version = s.version WHERE s.account_id = ? AND s.slot = ?`), account, slot)

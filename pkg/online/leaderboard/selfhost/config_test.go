@@ -34,6 +34,7 @@ boards:
 ` + serverKeyYAML + `allowedOrigins:
   - https://play.example.com
   - http://localhost:8080
+metrics: 127.0.0.1:9103
 `
 
 func TestConfigRoundTripsByteForByte(t *testing.T) {
@@ -43,6 +44,9 @@ func TestConfigRoundTripsByteForByte(t *testing.T) {
 	}
 	if len(cfg.AllowedOrigins) != 2 || cfg.AllowedOrigins[0] != "https://play.example.com" || cfg.AllowedOrigins[1] != "http://localhost:8080" {
 		t.Fatalf("AllowedOrigins = %v", cfg.AllowedOrigins)
+	}
+	if cfg.Metrics != "127.0.0.1:9103" {
+		t.Fatalf("Metrics = %q", cfg.Metrics)
 	}
 	out, err := cfg.Marshal()
 	if err != nil {
@@ -76,6 +80,8 @@ func TestConfigRefusesInvalidFiles(t *testing.T) {
 		"version":                   "version: 2\nboards:\n  - name: b\n    order: descending\n    reset: allTime\n",
 		"no boards":                 "version: 1\nboards: []\n",
 		"unknown field":             base + "colour: red\n",
+		"metrics without port":      base + "metrics: localhost\n",
+		"metrics port":              base + "metrics: localhost:http\n",
 		"unknown in board":          "version: 1\nboards:\n  - name: b\n    order: descending\n    reset: allTime\n    shiny: true\n",
 		"duplicate key":             "version: 1\nversion: 1\nboards:\n  - name: b\n    order: descending\n    reset: allTime\n",
 		"trailing doc":              base + "---\nversion: 1\n",

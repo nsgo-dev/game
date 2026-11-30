@@ -4,12 +4,14 @@ package sqlitestore_test
 
 import (
 	"context"
+	"fmt"
 	"path/filepath"
 	"testing"
 	"time"
 
 	"github.com/nsgo-dev/game/pkg/online/accounts"
 	"github.com/nsgo-dev/game/pkg/online/accounts/sqlitestore"
+	"github.com/nsgo-dev/game/pkg/online/accounts/sqlstore"
 	"github.com/nsgo-dev/game/pkg/online/accounts/storetest"
 )
 
@@ -83,4 +85,47 @@ func TestOpenRefusesBadPaths(t *testing.T) {
 			t.Errorf("Open(%q) succeeded", p)
 		}
 	}
+}
+
+// checkStats creates two accounts and three sessions, ends one and checks Stats after each step.
+func checkStats(t *testing.T, s *sqlstore.Store) {
+	t.Helper()
+	ctx := context.Background()
+	want := func(accts, sessions int64) {
+		t.Helper()
+		st, err := s.Stats(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if st != (sqlstore.Stats{Accounts: accts, Sessions: sessions}) {
+			t.Fatalf("Stats = %+v, want %d accounts and %d sessions", st, accts, sessions)
+		}
+	}
+	want(0, 0)
+	created := time.Date(2026, 11, 30, 9, 0, 0, 0, time.UTC)
+	for _, id := range []string{"a1", "a2"} {
+		if err := s.CreateAccount(ctx, accounts.Account{ID: id, Created: created}, ""); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for i, acct := range []string{"a1", "a1", "a2"} {
+		sess := accounts.Session{ID: fmt.Sprintf("s%d", i), AccountID: acct, SecretHash: "hash", Created: created}
+		if err := s.CreateSession(ctx, sess); err != nil {
+			t.Fatal(err)
+		}
+	}
+	want(2, 3)
+	if err := s.DeleteSession(ctx, "s1"); err != nil {
+		t.Fatal(err)
+	}
+	want(2, 2)
+}
+
+func TestStatsCountAccountsAndSessions(t *testing.T) {
+	s, err := sqlitestore.Open(t.Context(), ":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = s.Close() })
+	checkStats(t, s)
 }

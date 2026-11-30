@@ -4,13 +4,16 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"fmt"
 	"net/url"
 	"os"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/nsgo-dev/game/pkg/online/accounts"
 	"github.com/nsgo-dev/game/pkg/online/accounts/pgstore"
+	"github.com/nsgo-dev/game/pkg/online/accounts/sqlstore"
 	"github.com/nsgo-dev/game/pkg/online/accounts/storetest"
 )
 
@@ -68,4 +71,45 @@ func TestOpenRefusesBadDSNWithoutEchoingIt(t *testing.T) {
 	if strings.Contains(err.Error(), "s3cret-pass") {
 		t.Fatalf("error leaks the password: %v", err)
 	}
+}
+
+// checkStats creates two accounts and three sessions, ends one and checks Stats after each step.
+func checkStats(t *testing.T, s *sqlstore.Store) {
+	t.Helper()
+	ctx := context.Background()
+	want := func(accts, sessions int64) {
+		t.Helper()
+		st, err := s.Stats(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if st != (sqlstore.Stats{Accounts: accts, Sessions: sessions}) {
+			t.Fatalf("Stats = %+v, want %d accounts and %d sessions", st, accts, sessions)
+		}
+	}
+	want(0, 0)
+	created := time.Date(2026, 11, 30, 9, 0, 0, 0, time.UTC)
+	for _, id := range []string{"a1", "a2"} {
+		if err := s.CreateAccount(ctx, accounts.Account{ID: id, Created: created}, ""); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for i, acct := range []string{"a1", "a1", "a2"} {
+		sess := accounts.Session{ID: fmt.Sprintf("s%d", i), AccountID: acct, SecretHash: "hash", Created: created}
+		if err := s.CreateSession(ctx, sess); err != nil {
+			t.Fatal(err)
+		}
+	}
+	want(2, 3)
+	if err := s.DeleteSession(ctx, "s1"); err != nil {
+		t.Fatal(err)
+	}
+	want(2, 2)
+}
+
+func TestStats(t *testing.T) {
+	if os.Getenv(dsnEnv) == "" {
+		t.Skipf("set %s to a Postgres URL to run the Postgres store tests", dsnEnv)
+	}
+	checkStats(t, openSchema(t).(*sqlstore.Store))
 }

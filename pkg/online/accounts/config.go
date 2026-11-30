@@ -11,6 +11,7 @@ import (
 
 	"github.com/nsgo-dev/game/pkg/loaderr"
 	"github.com/nsgo-dev/game/pkg/online/internal/cors"
+	"github.com/nsgo-dev/game/pkg/online/servicehealth"
 )
 
 // ConfigVersion is the configuration file schema version this package reads and writes.
@@ -33,8 +34,9 @@ const ConfigVersion = 1
 //	    threads: 1
 //	allowedOrigins:
 //	  - https://play.example.com
+//	metrics: 127.0.0.1:9101
 //
-// Unknown fields are refused. Marshal writes the canonical form: the fields in this order, durations in their shortest text, disableGuests only when true and audiences and allowedOrigins only when they have entries. A file in that form, such as one Marshal wrote, reads back and writes again unchanged; a hand-written file in another order or spelling is normalized.
+// Unknown fields are refused. Marshal writes the canonical form: the fields in this order, durations in their shortest text, disableGuests only when true, audiences and allowedOrigins only when they have entries and metrics only when set. A file in that form, such as one Marshal wrote, reads back and writes again unchanged; a hand-written file in another order or spelling is normalized.
 type Config struct {
 	// Version is the schema version; it must be ConfigVersion.
 	Version int `yaml:"version"`
@@ -52,6 +54,8 @@ type Config struct {
 	Password PasswordConfig `yaml:"password"`
 	// AllowedOrigins lists the web origins ("https://play.example.com") whose pages may call the service from a browser. The handler answers their CORS preflight requests; other origins get no CORS headers, so browsers refuse their requests. Native clients send no origin and need no entry.
 	AllowedOrigins []string `yaml:"allowedOrigins,omitempty"`
+	// Metrics, when set, is the TCP address the service's daemon (accountsd serve) serves GET /healthz, /readyz and /metrics on, such as 127.0.0.1:9101, on a listener of its own apart from the one players reach. Empty serves none of them. Service ignores it: a program that builds its own server mounts a servicehealth.Health itself.
+	Metrics string `yaml:"metrics,omitempty"`
 }
 
 // PasswordConfig is the password rules and the argon2id cost.
@@ -118,6 +122,11 @@ func (c Config) Validate() error {
 	}
 	if err := cors.ValidateOrigins(c.AllowedOrigins); err != nil {
 		return loaderr.Errorf("allowedOrigins", "set each allowedOrigins entry to an origin such as https://play.example.com with no path, query or fragment", "accounts: %w", err)
+	}
+	if c.Metrics != "" {
+		if err := servicehealth.CheckAddr(c.Metrics); err != nil {
+			return loaderr.Errorf("metrics", "set metrics to a listen address with a port such as 127.0.0.1:9101, or remove it to serve no metrics", "accounts: metrics: %w", err)
+		}
 	}
 	return nil
 }

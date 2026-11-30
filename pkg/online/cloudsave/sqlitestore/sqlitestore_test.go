@@ -84,3 +84,42 @@ func TestOpenRefusesBadPaths(t *testing.T) {
 		t.Error("New without a database succeeded")
 	}
 }
+
+func TestSQLiteStatsCountLiveSlotsAndKeptBytes(t *testing.T) {
+	checkStats(t, openSQLite(t))
+}
+
+// checkStats writes two slots, one with two kept versions, deletes the other and checks Stats after each step.
+func checkStats(t *testing.T, s *sqlstore.Store) {
+	t.Helper()
+	ctx := context.Background()
+	want := func(slots, bytes int64) {
+		t.Helper()
+		st, err := s.Stats(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if st != (sqlstore.Stats{Slots: slots, Bytes: bytes}) {
+			t.Fatalf("Stats = %+v, want %d slots and %d bytes", st, slots, bytes)
+		}
+	}
+	want(0, 0)
+	w := cloudsave.Write{Match: cloudsave.MatchAny, Keep: 2, MaxSlots: 4}
+	w.Data = []byte("12345")
+	if _, err := s.Append(ctx, "a", "main", w); err != nil {
+		t.Fatal(err)
+	}
+	w.Data = []byte("123")
+	if _, err := s.Append(ctx, "a", "main", w); err != nil {
+		t.Fatal(err)
+	}
+	w.Data = []byte("1234567")
+	if _, err := s.Append(ctx, "b", "main", w); err != nil {
+		t.Fatal(err)
+	}
+	want(2, 15)
+	if _, err := s.Append(ctx, "b", "main", cloudsave.Write{Delete: true, Match: cloudsave.MatchAny, Keep: 2, MaxSlots: 4}); err != nil {
+		t.Fatal(err)
+	}
+	want(1, 15)
+}

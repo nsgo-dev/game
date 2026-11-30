@@ -10,6 +10,7 @@ import (
 	"github.com/nsgo-dev/game/pkg/loaderr"
 	"github.com/nsgo-dev/game/pkg/online/accounts/authtoken"
 	"github.com/nsgo-dev/game/pkg/online/internal/cors"
+	"github.com/nsgo-dev/game/pkg/online/servicehealth"
 )
 
 // ConfigVersion is the configuration file schema version this package reads and writes.
@@ -37,8 +38,9 @@ const (
 //	keepVersions: 5
 //	allowedOrigins:
 //	  - https://play.example.com
+//	metrics: 127.0.0.1:9102
 //
-// Unknown fields are refused. Marshal writes the canonical form: the fields in this order, audience only when set and allowedOrigins only when it has entries. A file in that form, such as one Marshal wrote, reads back and writes again unchanged.
+// Unknown fields are refused. Marshal writes the canonical form: the fields in this order, audience and metrics only when set and allowedOrigins only when it has entries. A file in that form, such as one Marshal wrote, reads back and writes again unchanged.
 type Config struct {
 	// Version is the schema version; it must be ConfigVersion.
 	Version int `yaml:"version"`
@@ -52,6 +54,8 @@ type Config struct {
 	KeepVersions int `yaml:"keepVersions"`
 	// AllowedOrigins lists the web origins ("https://play.example.com") whose pages may call the service from a browser. The handler answers their CORS preflight requests; other origins get no CORS headers, so browsers refuse their requests. Native clients send no origin and need no entry.
 	AllowedOrigins []string `yaml:"allowedOrigins,omitempty"`
+	// Metrics, when set, is the TCP address the service's daemon (cloudsaved serve) serves GET /healthz, /readyz and /metrics on, such as 127.0.0.1:9101, on a listener of its own apart from the one players reach. Empty serves none of them. Service ignores it: a program that builds its own server mounts a servicehealth.Health itself.
+	Metrics string `yaml:"metrics,omitempty"`
 }
 
 // DefaultConfig returns a configuration for DefaultAudience with 1 MiB slots, 32 slots per account and 5 versions kept per slot, and no web origins.
@@ -86,6 +90,11 @@ func (c Config) Validate() error {
 	}
 	if err := cors.ValidateOrigins(c.AllowedOrigins); err != nil {
 		return loaderr.Errorf("allowedOrigins", "set each allowedOrigins entry to an origin such as https://play.example.com with no path, query or fragment", "cloudsave: %w", err)
+	}
+	if c.Metrics != "" {
+		if err := servicehealth.CheckAddr(c.Metrics); err != nil {
+			return loaderr.Errorf("metrics", "set metrics to a listen address with a port such as 127.0.0.1:9101, or remove it to serve no metrics", "cloudsave: metrics: %w", err)
+		}
 	}
 	return nil
 }

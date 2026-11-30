@@ -19,7 +19,8 @@ func configsEqual(a, b accounts.Config) bool {
 		a.TokenTTL == b.TokenTTL &&
 		a.DisableGuests == b.DisableGuests &&
 		a.Password == b.Password &&
-		slices.Equal(a.AllowedOrigins, b.AllowedOrigins)
+		slices.Equal(a.AllowedOrigins, b.AllowedOrigins) &&
+		a.Metrics == b.Metrics
 }
 
 func TestConfigRoundTripIsLossless(t *testing.T) {
@@ -41,6 +42,7 @@ func TestConfigRoundTripIsLossless(t *testing.T) {
 	def.DisableGuests = true
 	def.TokenTTL = accounts.Duration(90*time.Minute + 30*time.Second)
 	def.AllowedOrigins = []string{"https://play.example.com", "http://localhost:8080"}
+	def.Metrics = "127.0.0.1:9101"
 	out, err = def.Marshal()
 	if err != nil {
 		t.Fatal(err)
@@ -62,6 +64,7 @@ password:
 allowedOrigins:
   - https://play.example.com
   - http://localhost:8080
+metrics: 127.0.0.1:9101
 `
 	if string(out) != want {
 		t.Fatalf("Marshal =\n%s\nwant\n%s", out, want)
@@ -130,6 +133,8 @@ func TestParseConfigRefuses(t *testing.T) {
 	cases := map[string]string{
 		"empty":                     "",
 		"unknown field":             testConfig + "extra: true\n",
+		"metrics without port":      testConfig + "metrics: 127.0.0.1\n",
+		"metrics bad port":          testConfig + "metrics: ':99999'\n",
 		"nested unknown":            strings.Replace(testConfig, "  minLength: 10\n", "  minLength: 10\n  maxLength: 99\n", 1),
 		"version":                   strings.Replace(testConfig, "version: 1", "version: 2", 1),
 		"no version":                strings.Replace(testConfig, "version: 1\n", "", 1),

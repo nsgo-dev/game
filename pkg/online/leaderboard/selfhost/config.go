@@ -14,6 +14,7 @@ import (
 	"github.com/nsgo-dev/game/pkg/loaderr"
 	"github.com/nsgo-dev/game/pkg/online/accounts/authtoken"
 	"github.com/nsgo-dev/game/pkg/online/internal/cors"
+	"github.com/nsgo-dev/game/pkg/online/servicehealth"
 )
 
 // ConfigVersion is the configuration file schema version this package reads and writes.
@@ -103,8 +104,9 @@ const SignedByServer Validation = "signed"
 //	    key: hze+0cYruVRddgjkbHzgCeWWJbEsBkn6K8JNHRDf6Wg=
 //	allowedOrigins:
 //	  - https://play.example.com
+//	metrics: 127.0.0.1:9103
 //
-// Unknown fields, duplicate keys and trailing documents are refused. Optional fields keep what the file says, so a parsed file marshals back to the same fields; Marshal writes them in the order above with 2-space indentation, omitting allowedOrigins when empty, and a file in that form reads back and writes again byte for byte.
+// Unknown fields, duplicate keys and trailing documents are refused. Optional fields keep what the file says, so a parsed file marshals back to the same fields; Marshal writes them in the order above with 2-space indentation, omitting allowedOrigins when empty and metrics when unset, and a file in that form reads back and writes again byte for byte.
 type Config struct {
 	// Version is the schema version; it must be ConfigVersion.
 	Version int `yaml:"version"`
@@ -118,6 +120,8 @@ type Config struct {
 	ServerKeys []authtoken.PublicKey `yaml:"serverKeys,omitempty"`
 	// AllowedOrigins lists the web origins ("https://play.example.com") whose pages may call the service from a browser. The handler answers their CORS preflight requests; other origins get no CORS headers, so browsers refuse their requests. Native clients send no origin and need no entry.
 	AllowedOrigins []string `yaml:"allowedOrigins,omitempty"`
+	// Metrics, when set, is the TCP address the service's daemon (leaderboardd serve) serves GET /healthz, /readyz and /metrics on, such as 127.0.0.1:9101, on a listener of its own apart from the one players reach. Empty serves none of them. Service ignores it: a program that builds its own server mounts a servicehealth.Health itself.
+	Metrics string `yaml:"metrics,omitempty"`
 }
 
 // TokenAudience is the token audience Handler accepts: Audience, or DefaultAudience when it is empty.
@@ -289,6 +293,11 @@ func (c Config) Validate() error {
 	}
 	if err := cors.ValidateOrigins(c.AllowedOrigins); err != nil {
 		return loaderr.Errorf("allowedOrigins", "set each allowedOrigins entry to an origin such as https://play.example.com with no path, query or fragment", "selfhost: %w", err)
+	}
+	if c.Metrics != "" {
+		if err := servicehealth.CheckAddr(c.Metrics); err != nil {
+			return loaderr.Errorf("metrics", "set metrics to a listen address with a port such as 127.0.0.1:9101, or remove it to serve no metrics", "selfhost: metrics: %w", err)
+		}
 	}
 	return nil
 }

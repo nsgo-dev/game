@@ -16,6 +16,7 @@ keepVersions: 5
 allowedOrigins:
   - https://play.example.com
   - http://localhost:8080
+metrics: 127.0.0.1:9102
 `
 
 func TestConfigRoundTrip(t *testing.T) {
@@ -23,7 +24,7 @@ func TestConfigRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if c.TokenAudience() != "saves" || c.MaxSlotBytes != 1<<20 || c.MaxSlots != 32 || c.KeepVersions != 5 || len(c.AllowedOrigins) != 2 {
+	if c.TokenAudience() != "saves" || c.MaxSlotBytes != 1<<20 || c.MaxSlots != 32 || c.KeepVersions != 5 || len(c.AllowedOrigins) != 2 || c.Metrics != "127.0.0.1:9102" {
 		t.Fatalf("parsed %+v", c)
 	}
 	out, err := c.Marshal()
@@ -53,6 +54,8 @@ func TestConfigRefusesInvalid(t *testing.T) {
 		"too many slots":            "version: 1\nmaxSlotBytes: 1\nmaxSlots: 10001\nkeepVersions: 1\n",
 		"keep none":                 "version: 1\nmaxSlotBytes: 1\nmaxSlots: 1\nkeepVersions: 0\n",
 		"keep too many":             "version: 1\nmaxSlotBytes: 1\nmaxSlots: 1\nkeepVersions: 101\n",
+		"metrics without port":      "version: 1\nmaxSlotBytes: 1\nmaxSlots: 1\nkeepVersions: 1\nmetrics: 127.0.0.1\n",
+		"metrics port too big":      "version: 1\nmaxSlotBytes: 1\nmaxSlots: 1\nkeepVersions: 1\nmetrics: ':70000'\n",
 		"origin path":               "version: 1\nmaxSlotBytes: 1\nmaxSlots: 1\nkeepVersions: 1\nallowedOrigins: [https://a.example/]\n",
 		"origin scheme":             "version: 1\nmaxSlotBytes: 1\nmaxSlots: 1\nkeepVersions: 1\nallowedOrigins: [ftp://a.example]\n",
 		"origin wildcard":           "version: 1\nmaxSlotBytes: 1\nmaxSlots: 1\nkeepVersions: 1\nallowedOrigins: ['*']\n",

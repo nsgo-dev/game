@@ -5,11 +5,10 @@ import (
 	"io"
 	"maps"
 	"slices"
-	"strconv"
-	"strings"
 	"time"
 
 	"github.com/nsgo-dev/game/pkg/online/netplay"
+	"github.com/nsgo-dev/game/pkg/online/servicehealth"
 )
 
 // tickBuckets bounds the nsgo_server_match_tick_seconds histogram, in seconds,
@@ -113,7 +112,7 @@ func InboxCollector(name string, r netplay.InboxReporter) func(io.Writer) {
 			return
 		}
 		s := r.InboxStats()
-		label := `transport="` + escapeLabel(name) + `"`
+		label := servicehealth.Label("transport", name)
 		fmt.Fprintf(w, "# HELP nsgo_net_inbox_unreliable_dropped_total Unreliable packets dropped over the inbox cap.\n")
 		fmt.Fprintf(w, "# TYPE nsgo_net_inbox_unreliable_dropped_total counter\nnsgo_net_inbox_unreliable_dropped_total{%s} %d\n", label, s.UnreliableDropped)
 		fmt.Fprintf(w, "# HELP nsgo_net_inbox_reliable_refused_total Reliable packets refused over the inbox cap.\n")
@@ -153,14 +152,14 @@ func (h *Health) writeMatchMetrics(w io.Writer) {
 	defer h.mu.Unlock()
 	for _, name := range slices.Sorted(maps.Keys(h.matches)) {
 		mm := h.matches[name]
-		label := `match="` + escapeLabel(name) + `"`
+		label := servicehealth.Label("match", name)
 		var cumulative uint64
 		for i, le := range tickBuckets {
 			cumulative += mm.buckets[i]
-			fmt.Fprintf(w, "nsgo_server_match_tick_seconds_bucket{le=%s,%s} %d\n", strconv.Quote(formatFloat(le)), label, cumulative)
+			fmt.Fprintf(w, "nsgo_server_match_tick_seconds_bucket{%s,%s} %d\n", servicehealth.Label("le", servicehealth.FormatFloat(le)), label, cumulative)
 		}
 		fmt.Fprintf(w, "nsgo_server_match_tick_seconds_bucket{le=\"+Inf\",%s} %d\n", label, mm.count)
-		fmt.Fprintf(w, "nsgo_server_match_tick_seconds_sum{%s} %s\n", label, formatFloat(mm.sum))
+		fmt.Fprintf(w, "nsgo_server_match_tick_seconds_sum{%s} %s\n", label, servicehealth.FormatFloat(mm.sum))
 		fmt.Fprintf(w, "nsgo_server_match_tick_seconds_count{%s} %d\n", label, mm.count)
 		fmt.Fprintf(w, "nsgo_server_match_overruns_total{%s} %d\n", label, mm.overruns)
 		fmt.Fprintf(w, "nsgo_server_match_missed_ticks_total{%s} %d\n", label, mm.missed)
@@ -178,17 +177,4 @@ func (h *Health) writeCollectors(w io.Writer) {
 	for _, c := range collectors {
 		c(w)
 	}
-}
-
-// formatFloat renders a metric value the way the exposition format expects:
-// the shortest decimal that round-trips.
-func formatFloat(v float64) string {
-	return strconv.FormatFloat(v, 'g', -1, 64)
-}
-
-var labelEscaper = strings.NewReplacer(`\`, `\\`, "\n", `\n`, `"`, `\"`)
-
-// escapeLabel escapes a Prometheus label value.
-func escapeLabel(s string) string {
-	return labelEscaper.Replace(s)
 }

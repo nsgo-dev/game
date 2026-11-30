@@ -1,12 +1,15 @@
 package gameserver
 
 import (
+	"context"
 	"fmt"
 	"io"
 	"net/http"
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/nsgo-dev/game/pkg/online/servicehealth"
 )
 
 // Metrics is the server state exposed to health and metrics endpoints.
@@ -53,50 +56,35 @@ func (h *Health) ObserveTick(d time.Duration) {
 	h.tickNanos.Store(int64(d))
 }
 
-// ServeHTTP handles GET and HEAD requests for /healthz, /readyz, and /metrics, rejecting other methods and paths.
+// ServeHTTP handles GET and HEAD requests for /healthz, /readyz, and /metrics, rejecting other methods and paths, the way servicehealth.Serve answers every service's probes.
 func (h *Health) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodGet && r.Method != http.MethodHead {
-		w.Header().Set("Allow", "GET, HEAD")
-		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
-		return
+	servicehealth.Serve(w, r, func(context.Context) bool {
+		return h == nil || h.Ready == nil || h.Ready()
+	}, func(_ context.Context, w io.Writer) {
+		h.writeMetrics(w)
+	})
+}
+
+// writeMetrics writes the /metrics body: the Metrics series, the per-match series and the collectors' series.
+func (h *Health) writeMetrics(w io.Writer) {
+	var m Metrics
+	if h != nil && h.Metrics != nil {
+		m = h.Metrics()
 	}
-	switch r.URL.Path {
-	case "/healthz":
-		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
-		w.WriteHeader(http.StatusOK)
-		_, _ = w.Write([]byte("ok\n"))
-	case "/readyz":
-		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
-		if h == nil || h.Ready == nil || h.Ready() {
-			w.WriteHeader(http.StatusOK)
-			_, _ = w.Write([]byte("ready\n"))
-			return
-		}
-		w.WriteHeader(http.StatusServiceUnavailable)
-		_, _ = w.Write([]byte("not ready\n"))
-	case "/metrics":
-		var m Metrics
-		if h != nil && h.Metrics != nil {
-			m = h.Metrics()
-		}
-		tick := int64(0)
-		if h != nil {
-			tick = h.tickNanos.Load()
-		}
-		w.Header().Set("Content-Type", "text/plain; version=0.0.4; charset=utf-8")
-		fmt.Fprintf(w, "# HELP nsgo_server_peers Peers connected to this server.\n")
-		fmt.Fprintf(w, "# TYPE nsgo_server_peers gauge\nnsgo_server_peers %d\n", m.Peers)
-		fmt.Fprintf(w, "# HELP nsgo_server_rooms Open rooms.\n")
-		fmt.Fprintf(w, "# TYPE nsgo_server_rooms gauge\nnsgo_server_rooms %d\n", m.Rooms)
-		fmt.Fprintf(w, "# HELP nsgo_server_tick_duration_seconds Last fixed-step duration.\n")
-		fmt.Fprintf(w, "# TYPE nsgo_server_tick_duration_seconds gauge\nnsgo_server_tick_duration_seconds %g\n", float64(tick)/1e9)
-		fmt.Fprintf(w, "# HELP nsgo_server_bytes_in_total Bytes received.\n")
-		fmt.Fprintf(w, "# TYPE nsgo_server_bytes_in_total counter\nnsgo_server_bytes_in_total %d\n", m.BytesIn)
-		fmt.Fprintf(w, "# HELP nsgo_server_bytes_out_total Bytes sent.\n")
-		fmt.Fprintf(w, "# TYPE nsgo_server_bytes_out_total counter\nnsgo_server_bytes_out_total %d\n", m.BytesOut)
-		h.writeMatchMetrics(w)
-		h.writeCollectors(w)
-	default:
-		http.NotFound(w, r)
+	tick := int64(0)
+	if h != nil {
+		tick = h.tickNanos.Load()
 	}
+	fmt.Fprintf(w, "# HELP nsgo_server_peers Peers connected to this server.\n")
+	fmt.Fprintf(w, "# TYPE nsgo_server_peers gauge\nnsgo_server_peers %d\n", m.Peers)
+	fmt.Fprintf(w, "# HELP nsgo_server_rooms Open rooms.\n")
+	fmt.Fprintf(w, "# TYPE nsgo_server_rooms gauge\nnsgo_server_rooms %d\n", m.Rooms)
+	fmt.Fprintf(w, "# HELP nsgo_server_tick_duration_seconds Last fixed-step duration.\n")
+	fmt.Fprintf(w, "# TYPE nsgo_server_tick_duration_seconds gauge\nnsgo_server_tick_duration_seconds %g\n", float64(tick)/1e9)
+	fmt.Fprintf(w, "# HELP nsgo_server_bytes_in_total Bytes received.\n")
+	fmt.Fprintf(w, "# TYPE nsgo_server_bytes_in_total counter\nnsgo_server_bytes_in_total %d\n", m.BytesIn)
+	fmt.Fprintf(w, "# HELP nsgo_server_bytes_out_total Bytes sent.\n")
+	fmt.Fprintf(w, "# TYPE nsgo_server_bytes_out_total counter\nnsgo_server_bytes_out_total %d\n", m.BytesOut)
+	h.writeMatchMetrics(w)
+	h.writeCollectors(w)
 }
