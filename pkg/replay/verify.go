@@ -6,11 +6,10 @@ import (
 	"strconv"
 )
 
+// ErrVerification is the error every Verify failure wraps, from a missing claim to a simulation that does not reproduce the claimed result; test for it with errors.Is.
 var ErrVerification = errors.New("replay: verification failed")
 
-// Verify replays rec through sim and compares the returned score and state hash
-// with rec.Result. The simulation receives the recording seed and a playback
-// ActionSource, and must advance it through every recorded step.
+// Verify replays rec through sim and compares the returned score and state hash with rec.Result's "score" (a base-10 integer) and "state_hash". The simulation receives the recording's seed and a playback ActionSource, and must advance it through every recorded step. An invalid recording returns its validation error; every other failure wraps ErrVerification.
 func Verify(rec *Recording, sim func(seed uint64, src ActionSource) (score int64, stateHash string)) error {
 	if rec == nil || sim == nil {
 		return fmt.Errorf("%w: missing recording or simulation", ErrVerification)
