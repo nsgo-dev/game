@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	"github.com/nsgo-dev/game/pkg/a11y"
+	"github.com/nsgo-dev/game/pkg/input"
 	"github.com/nsgo-dev/game/pkg/quality"
 	"github.com/nsgo-dev/game/pkg/save"
 	"github.com/nsgo-dev/game/pkg/screen"
@@ -89,12 +90,23 @@ type SettingsOptionItem struct {
 	Label string
 }
 
+// SettingsConflictPolicy controls how CaptureBinding resolves a binding used by another action in the same group.
+type SettingsConflictPolicy uint8
+
+const (
+	ConflictSwap SettingsConflictPolicy = iota
+	ConflictClear
+	ConflictRefuse
+)
+
 // SettingsAction describes a rebindable input action shown in the Controls tab.
 type SettingsAction struct {
 	// Name is the action key stored in save.Settings.Bindings (for example "jump", "left", "pause").
 	Name string
 	// Label is displayed in the Controls tab; defaults to Name when empty.
 	Label string
+	// Group identifies actions that may not share a binding. Different groups may share bindings.
+	Group string
 	// Defaults lists default binding tokens (for example "key:space", "gamepad:south") restored on Reset.
 	Defaults []string
 	// AllowToggle reports whether the Controls tab offers a per-action Hold to Toggle assist switch for this action.
@@ -145,6 +157,7 @@ type SettingsText struct {
 
 	ControlsHint     string
 	CapturePrompt    string
+	ConflictStatus   string
 	Unbound          string
 	ResetControls    string
 	ActionToggle     string
@@ -245,6 +258,7 @@ func DefaultSettingsText() SettingsText {
 
 		ControlsHint:     "Select an action, then press a key or gamepad button to rebind.",
 		CapturePrompt:    "Press key or button...",
+		ConflictStatus:   "Binding conflict with %s",
 		Unbound:          "Unbound",
 		ResetControls:    "Reset Controls to Defaults",
 		ActionToggle:     "Hold to Toggle",
@@ -346,6 +360,7 @@ func resolveSettingsText(in SettingsText) SettingsText {
 	fill(&in.Uncapped, def.Uncapped)
 	fill(&in.ControlsHint, def.ControlsHint)
 	fill(&in.CapturePrompt, def.CapturePrompt)
+	fill(&in.ConflictStatus, def.ConflictStatus)
 	fill(&in.Unbound, def.Unbound)
 	fill(&in.ResetControls, def.ResetControls)
 	fill(&in.ActionToggle, def.ActionToggle)
@@ -551,6 +566,8 @@ type SettingsMenuConfig struct {
 	Video *screen.Video
 	// Env optionally supplies the platform environment so the Video tab hides controls that cannot apply on the current platform (hiding Window Mode where screen.CanFullScreen is false and hiding Resolution where screen.SupportsWindowResolution is false) and keeps Window Mode synchronized with Env.FullScreen. When nil, desktop capabilities are assumed unless HideResolution is set.
 	Env *core.Env
+	// Scope optionally resolves physical key codes to labels in the active layout.
+	Scope *core.Scope
 	// Initial supplies starting settings when Store is nil (or if Store.Load fails).
 	Initial *save.Settings
 	// Defaults supplies baseline settings restored by Reset.
@@ -574,6 +591,10 @@ type SettingsMenuConfig struct {
 	FrameCaps []int
 	// Actions configures rebindable input actions in the Controls tab.
 	Actions []SettingsAction
+	// OnConflict selects how CaptureBinding resolves a binding used by another action in the same group.
+	OnConflict SettingsConflictPolicy
+	// DeviceTracker optionally supplies the active controller family for labels.
+	DeviceTracker *input.DeviceTracker
 	// Locales configures selectable languages in the Language tab.
 	Locales []SettingsLocale
 	// ColorBlindModes configures color-blind palette modes in the Accessibility tab.
@@ -635,6 +656,8 @@ type SettingsMenu struct {
 	qualityPresets     []SettingsOptionItem
 	frameCaps          []int
 	actions            []SettingsAction
+	onConflict         SettingsConflictPolicy
+	deviceTracker      *input.DeviceTracker
 	locales            []SettingsLocale
 	colorBlindModes    []SettingsOptionItem
 	captionSizes       []SettingsOptionItem
@@ -647,6 +670,7 @@ type SettingsMenu struct {
 	autoSave  bool
 
 	env                 *core.Env
+	scope               *core.Scope
 	canFullScreen       bool
 	lastEnvFull         bool
 	lastEnvReduceMotion bool
@@ -775,6 +799,9 @@ func NewSettingsMenu(cfg SettingsMenuConfig) *SettingsMenu {
 		autoApply:          cfg.AutoApply,
 		autoSave:           cfg.AutoSave,
 		env:                cfg.Env,
+		scope:              cfg.Scope,
+		onConflict:         cfg.OnConflict,
+		deviceTracker:      cfg.DeviceTracker,
 		canFullScreen:      screen.CanFullScreen(cfg.Env),
 		onChange:           cfg.OnChange,
 		onApply:            cfg.OnApply,
@@ -855,6 +882,9 @@ func NewSettingsMenu(cfg SettingsMenuConfig) *SettingsMenu {
 
 	m.buildTree(cfg.Viewport)
 	m.syncWidgets()
+	if m.deviceTracker != nil {
+		m.deviceTracker.OnChange(func(input.DeviceKind) { m.syncWidgets() })
+	}
 	m.applyTheme()
 	m.SetTab(SettingsTabAudio)
 	if len(m.tabControls[SettingsTabAudio]) > 0 {
@@ -978,6 +1008,7 @@ func defaultSettingsActions(in []SettingsAction, initialBindings, defaultBinding
 			out = append(out, SettingsAction{
 				Name:        name,
 				Label:       label,
+				Group:       strings.TrimSpace(act.Group),
 				Defaults:    defs,
 				AllowToggle: act.AllowToggle,
 				AllowMash:   act.AllowMash,
@@ -2648,7 +2679,11 @@ func (m *SettingsMenu) syncWidgets() {
 		}
 		labels := make([]string, 0, len(tokens))
 		for _, tok := range tokens {
-			if lbl := FormatBindingLabel(tok); lbl != "" {
+			device := input.DeviceUnknown
+			if m.deviceTracker != nil {
+				device = m.deviceTracker.LastDevice()
+			}
+			if lbl := FormatBindingLabelForDevice(m.scope, tok, device); lbl != "" {
 				labels = append(labels, lbl)
 			}
 		}
@@ -2990,13 +3025,55 @@ func (m *SettingsMenu) CaptureBinding(token string) bool {
 		return false
 	}
 	action := m.capturingAction
+	conflicts := m.conflictingActions(action, token)
+	if len(conflicts) > 0 && m.onConflict == ConflictRefuse {
+		m.statusLabel.Text = fmt.Sprintf(m.text.ConflictStatus, conflicts[0].Label)
+		m.syncWidgets()
+		return false
+	}
+	replaced := replacedBindingForClass(m.settings.Bindings[action], token)
 	m.capturingAction = ""
 	if m.settings.Bindings == nil {
 		m.settings.Bindings = make(map[string][]string)
 	}
 	m.settings.Bindings[action] = replaceBindingForClass(m.settings.Bindings[action], token)
+	swapped := false
+	for _, other := range conflicts {
+		replacement := ""
+		if m.onConflict == ConflictSwap && !swapped {
+			replacement = replaced
+			swapped = replacement != ""
+		}
+		m.settings.Bindings[other.Name] = replaceConflictingBinding(m.settings.Bindings[other.Name], token, replacement)
+	}
 	m.onSettingMutated()
+	if len(conflicts) > 0 {
+		m.statusLabel.Text = fmt.Sprintf(m.text.ConflictStatus, conflicts[0].Label)
+	}
 	return true
+}
+
+func (m *SettingsMenu) conflictingActions(action, token string) []SettingsAction {
+	group := ""
+	for _, act := range m.actions {
+		if act.Name == action {
+			group = act.Group
+			break
+		}
+	}
+	var conflicts []SettingsAction
+	for _, act := range m.actions {
+		if act.Name == action || act.Group != group {
+			continue
+		}
+		for _, existing := range m.settings.Bindings[act.Name] {
+			if bindingTokensEqual(existing, token) {
+				conflicts = append(conflicts, act)
+				break
+			}
+		}
+	}
+	return conflicts
 }
 
 // ResetControls restores all configured actions' bindings, motor assists, and control and camera preferences to their default values.
@@ -3363,6 +3440,19 @@ func (m *SettingsMenu) OnGamepadButton(btn gamepad.Button) bool {
 	}
 }
 
+func gamepadDeviceKind(p gamepad.Pad) input.DeviceKind {
+	switch p.Family {
+	case gamepad.FamilyXbox:
+		return input.DeviceGamepadXbox
+	case gamepad.FamilyPlayStation:
+		return input.DeviceGamepadPlayStation
+	case gamepad.FamilyNintendo:
+		return input.DeviceGamepadNintendo
+	default:
+		return input.DetectGamepadKind(p.Name)
+	}
+}
+
 // SyncGamepad records the currently held buttons and left-stick position on pads as the
 // baseline without triggering any actions. Call it when opening the menu so buttons held
 // to open the screen do not immediately fire inside it.
@@ -3401,7 +3491,6 @@ func (m *SettingsMenu) StepGamepad(pads []gamepad.Pad) bool {
 
 	sorted := slices.Clone(pads)
 	slices.SortStableFunc(sorted, func(a, b gamepad.Pad) int { return cmp.Compare(a.ID, b.ID) })
-
 	// Clean up disconnected pads.
 	for id := range m.prevPadButtons {
 		stillConnected := false
@@ -3418,6 +3507,7 @@ func (m *SettingsMenu) StepGamepad(pads []gamepad.Pad) bool {
 
 	var risingMask uint32
 	var stickX, stickY float32
+	activeDevice := input.DeviceUnknown
 	for i := range sorted {
 		p := &sorted[i]
 		var mask uint32
@@ -3427,8 +3517,12 @@ func (m *SettingsMenu) StepGamepad(pads []gamepad.Pad) bool {
 			}
 		}
 		prev := m.prevPadButtons[p.ID]
-		risingMask |= mask &^ prev
+		rising := mask &^ prev
+		risingMask |= rising
 		m.prevPadButtons[p.ID] = mask
+		if activeDevice == input.DeviceUnknown && (rising != 0 || absf(p.Axes[gamepad.AxisLeftX]) >= 0.5 || absf(p.Axes[gamepad.AxisLeftY]) >= 0.5) {
+			activeDevice = gamepadDeviceKind(*p)
+		}
 
 		if ax := p.Axes[gamepad.AxisLeftX]; absf(ax) > absf(stickX) {
 			stickX = ax
@@ -3436,6 +3530,9 @@ func (m *SettingsMenu) StepGamepad(pads []gamepad.Pad) bool {
 		if ay := p.Axes[gamepad.AxisLeftY]; absf(ay) > absf(stickY) {
 			stickY = ay
 		}
+	}
+	if m.deviceTracker != nil && activeDevice != input.DeviceUnknown {
+		m.deviceTracker.OnGamepad(activeDevice)
 	}
 
 	// Capture mode consumes the first newly pressed button and ignores stick drift.
