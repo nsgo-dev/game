@@ -19,6 +19,7 @@ agents:
       - acp
     login_args:
       - configure
+    explicit_only: true
   - id: claude
     label: Claude Code
     bin: /usr/local/bin/claude

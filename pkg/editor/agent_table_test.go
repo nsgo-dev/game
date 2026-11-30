@@ -71,6 +71,12 @@ func TestBuiltinAgentDefinitionsAreValid(t *testing.T) {
 			t.Errorf("%s acp_args = %v, want %v", def.ID, def.ACPArgs, want[def.ID])
 		}
 	}
+	// OpenCode does not ask before it edits files or runs commands, so only its row waits to be named.
+	for _, def := range defs {
+		if def.ExplicitOnly != (def.ID == "opencode") {
+			t.Errorf("%s explicit_only = %v", def.ID, def.ExplicitOnly)
+		}
+	}
 }
 
 func TestUserAgentDefinitionsMergeWithBuiltins(t *testing.T) {

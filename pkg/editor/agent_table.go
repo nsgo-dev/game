@@ -46,13 +46,15 @@ type AgentDefinition struct {
 	LoginArgs []string `yaml:"login_args,omitempty"`
 	// ModelFlag, when set, is the command-line flag that picks the model at launch (for example "--model"); without it an ACP agent's model is set through the session's model config option.
 	ModelFlag string `yaml:"model_flag,omitempty"`
+	// ExplicitOnly keeps the composer from choosing the row on its own: it runs only when a request names it (AgentRequest.AgentKind, as the connected MCP client's name or a route sets it), never as the first installed agent. The built-in opencode row sets it, because OpenCode's default permissions let it edit files and run commands without asking and it loads the project's own OpenCode configuration, so the editor's answers to its permission requests cannot hold it to the local agent launch policy.
+	ExplicitOnly bool `yaml:"explicit_only,omitempty"`
 }
 
 // AgentDefinitionsFile is the agents.yaml document.
 type AgentDefinitionsFile struct {
 	// Version is the format version, AgentDefinitionsVersion.
 	Version int `yaml:"version"`
-	// Agents are the rows, in the order the composer tries them when no agent is chosen.
+	// Agents are the rows, in the order the composer tries them when no agent is chosen (skipping ExplicitOnly rows).
 	Agents []AgentDefinition `yaml:"agents"`
 }
 
@@ -64,13 +66,13 @@ const (
 	maxAgentDefinitionsLen = 1 << 20
 )
 
-// BuiltinAgentDefinitions lists the native adapters and the ACP agents the composer knows without an agents.yaml. Each ACP row's arguments are the ones the agent's own documentation gives: `gemini --acp` (`--experimental-acp` before Gemini CLI renamed it), `opencode acp`, and `kimi acp` (`kimi --acp` before Kimi Code CLI made it a subcommand).
+// BuiltinAgentDefinitions lists the native adapters and the ACP agents the composer knows without an agents.yaml. Each ACP row's arguments are the ones the agent's own documentation gives: `gemini --acp` (`--experimental-acp` before Gemini CLI renamed it), `opencode acp`, and `kimi acp` (`kimi --acp` before Kimi Code CLI made it a subcommand). The opencode row is ExplicitOnly.
 func BuiltinAgentDefinitions() []AgentDefinition {
 	return []AgentDefinition{
 		{ID: "claude", Label: "Claude Code", Binary: "claude", Adapter: AgentAdapterClaude},
 		{ID: "codex", Label: "Codex", Binary: "codex", Adapter: AgentAdapterCodex},
 		{ID: "gemini", Label: "Gemini CLI", Binary: "gemini", Adapter: AgentAdapterACP, ACPArgs: []string{"--acp"}, ACPFallbacks: [][]string{{"--experimental-acp"}}},
-		{ID: "opencode", Label: "OpenCode", Binary: "opencode", Adapter: AgentAdapterACP, ACPArgs: []string{"acp"}, LoginArgs: []string{"auth", "login"}},
+		{ID: "opencode", Label: "OpenCode", Binary: "opencode", Adapter: AgentAdapterACP, ACPArgs: []string{"acp"}, LoginArgs: []string{"auth", "login"}, ExplicitOnly: true},
 		{ID: "kimi", Label: "Kimi Code", Binary: "kimi", Adapter: AgentAdapterACP, ACPArgs: []string{"acp"}, ACPFallbacks: [][]string{{"--acp"}}, LoginArgs: []string{"login"}},
 	}
 }

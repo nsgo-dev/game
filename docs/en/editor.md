@@ -1033,14 +1033,14 @@ All per-computer agent controls, project-level `game.yaml` settings, and editor 
 
 ### Local agents over the Agent Client Protocol (#1935)
 
-The composer's local route runs the agent the agent table names. The table is the built-in rows (`editor.BuiltinAgentDefinitions`) and the person's `agents.yaml` beside `editor.yaml` (`editor.DefaultAgentDefinitionsPath`, format in [File Formats](formats.md#local-agent-table)): the person's rows come first, in their order, then the built-in rows whose IDs they do not reuse. A project's files never add or change a row, and no agent may write `agents.yaml`. A request names a row with `AgentRequest.AgentKind`, set from the connected agent's MCP client name (`DetectExternalAgentKind` matches it against each row's ID and aliases); when it names none, the first row whose `bin` is installed runs.
+The composer's local route runs the agent the agent table names. The table is the built-in rows (`editor.BuiltinAgentDefinitions`) and the person's `agents.yaml` beside `editor.yaml` (`editor.DefaultAgentDefinitionsPath`, format in [File Formats](formats.md#local-agent-table)): the person's rows come first, in their order, then the built-in rows whose IDs they do not reuse. A project's files never add or change a row, and no agent may write `agents.yaml`. A request names a row with `AgentRequest.AgentKind`, set from the connected agent's MCP client name (`DetectExternalAgentKind` matches it against each row's ID and aliases); when it names none, the first row whose `bin` is installed runs, skipping rows with `explicit_only: true`.
 
 | Row | Adapter | Started as |
 | --- | --- | --- |
 | `claude` | `claude` | `claude --print --output-format=stream-json` under the local agent launch policy (below) |
 | `codex` | `codex` | `codex exec --json` under the local agent launch policy (below) |
 | `gemini` | `acp` | `gemini --acp`, then `gemini --experimental-acp` for releases from before the flag was renamed |
-| `opencode` | `acp` | `opencode acp` |
+| `opencode` | `acp` | `opencode acp`, only when a request names it (`explicit_only`, below) |
 | `kimi` | `acp` | `kimi acp`, then `kimi --acp` for releases from before the subcommand |
 
 `ACPAgentRunner` speaks ACP version 1 with the agent over its stdin and stdout (`pkg/editor/internal/acp`):
@@ -1053,7 +1053,7 @@ The composer's local route runs the agent the agent table names. The table is th
 - `session/request_permission` gets the agent's `allow_once` option only for a tool of the editor's own MCP server whose kind is not `edit`, `delete`, `move` or `execute`, and `reject_once` for everything else; a request that does not offer the option it needs ends the turn with an error, and the step of a rejected call shows as denied. ACP has no field for the server a tool belongs to, so the runner accepts the identifications agents send: Gemini CLI's `_meta["gemini-cli"].mcp.server_name`, or a tool name of the form `mcp__nsgo-game-editor__<tool>`, `nsgo-game-editor_<tool>` (OpenCode) or `nsgo-game-editor/<tool>`. The display title never counts.
 - When the agent fails before the prompt is sent (it does not start, refuses the arguments or fails the handshake), the row's next `acp_fallbacks` argument set is tried, then the next ACP row. A failure after the prompt is sent ends the turn, so a turn is never sent twice.
 
-The permission answer only refuses what the agent asks about. Gemini CLI and Kimi Code ask before they edit files or run commands by default; OpenCode's default permissions allow both without asking, and it loads the project's own OpenCode configuration, so the local agent launch policy below does not hold for an OpenCode row.
+The permission answer only refuses what the agent asks about. Gemini CLI and Kimi Code ask before they edit files or run commands by default; OpenCode's default permissions allow both without asking, and it loads the project's own OpenCode configuration, so the local agent launch policy below does not hold for an OpenCode row. The built-in `opencode` row is therefore `explicit_only`: the composer never runs it because it is the only agent installed. It runs when OpenCode is the connected MCP client, or when the person writes an `opencode` row in `agents.yaml` (a row they write is tried in order unless it sets `explicit_only: true` itself). With only OpenCode installed, a request the composer would route to the first installed agent fails, and the Agent panel's error says OpenCode was passed over and why. Gemini CLI and Kimi Code rows are tried in order as before.
 
 ### Agent pages: Models and connections, Tools, and Usage and privacy (#1028, #1030)
 

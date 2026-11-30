@@ -357,6 +357,81 @@ func TestLocalAgentRunnerRoutesByAgentTable(t *testing.T) {
 	}
 }
 
+// OpenCode's default permissions let it edit files and run commands without asking, so the composer never starts it as the first installed agent: only a request that names it, or a row the person wrote, runs it.
+func TestLocalAgentRunnerRunsOpenCodeOnlyWhenNamed(t *testing.T) {
+	fake := newFakeACP(t, "")
+	var launched []string
+	command := func(ctx context.Context, bin string, args ...string) *exec.Cmd {
+		launched = append(launched, bin)
+		return fake.command()(ctx, bin, args...)
+	}
+	installed := map[string]bool{"opencode": true}
+	runner := &localAgentRunner{
+		definitions: func() ([]AgentDefinition, error) { return BuiltinAgentDefinitions(), nil },
+		resolve:     func(name string) (string, bool) { return name, installed[name] },
+		acpCommand:  command,
+	}
+
+	// Installed alone, OpenCode is not chosen, and the error says why.
+	err := runner.Run(context.Background(), AgentRequest{ProjectRoot: t.TempDir(), Prompt: "hi"}, func(AgentEvent) {})
+	if err == nil || !strings.Contains(err.Error(), "OpenCode is installed but runs only when you name it") {
+		t.Fatalf("auto with only OpenCode installed: err = %v", err)
+	}
+	if len(launched) != 0 {
+		t.Fatalf("auto launched %v", launched)
+	}
+
+	// Kimi Code comes after OpenCode in the table and is still chosen on its own.
+	installed["kimi"] = true
+	var events []AgentEvent
+	if err := runner.Run(context.Background(), AgentRequest{ProjectRoot: t.TempDir(), Prompt: "hi"}, collectEvents(&events)); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(launched, []string{"kimi"}) || !strings.Contains(messageText(events), "hello from ACP") {
+		t.Fatalf("auto with Kimi Code and OpenCode installed launched %v, events %+v", launched, events)
+	}
+
+	// A request that names OpenCode, as its MCP client name does, runs it.
+	launched = nil
+	events = nil
+	kind := DetectExternalAgentKind("opencode")
+	if err := runner.Run(context.Background(), AgentRequest{ProjectRoot: t.TempDir(), Prompt: "hi", AgentKind: kind}, collectEvents(&events)); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(launched, []string{"opencode"}) || !strings.Contains(messageText(events), "hello from ACP") {
+		t.Fatalf("named OpenCode launched %v, events %+v", launched, events)
+	}
+
+	// A row the person wrote in agents.yaml is their choice and runs as the first installed agent.
+	delete(installed, "kimi")
+	launched = nil
+	runner.definitions = func() ([]AgentDefinition, error) {
+		return MergeAgentDefinitions([]AgentDefinition{{ID: "opencode", Label: "OpenCode", Binary: "opencode", Adapter: AgentAdapterACP, ACPArgs: []string{"acp"}}}), nil
+	}
+	if err := runner.Run(context.Background(), AgentRequest{ProjectRoot: t.TempDir(), Prompt: "hi"}, func(AgentEvent) {}); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(launched, []string{"opencode"}) {
+		t.Fatalf("person's OpenCode row launched %v", launched)
+	}
+}
+
+// Without Definitions, ACPAgentRunner tries the built-in ACP rows in order but passes over the ExplicitOnly ones.
+func TestACPAgentRunnerSkipsExplicitOnlyBuiltins(t *testing.T) {
+	var launched []string
+	missing := filepath.Join(t.TempDir(), "missing")
+	runner := &ACPAgentRunner{Command: func(ctx context.Context, bin string, _ ...string) *exec.Cmd {
+		launched = append(launched, bin)
+		return exec.CommandContext(ctx, missing)
+	}}
+	if err := runner.Run(context.Background(), AgentRequest{ProjectRoot: t.TempDir(), Prompt: "hi"}, func(AgentEvent) {}); err == nil {
+		t.Fatal("no agent started, but Run succeeded")
+	}
+	if slices.Contains(launched, "opencode") || !slices.Contains(launched, "gemini") || !slices.Contains(launched, "kimi") {
+		t.Fatalf("launched %v", launched)
+	}
+}
+
 func TestDetectExternalAgentKindUsesAgentTable(t *testing.T) {
 	for name, want := range map[string]ExternalAgentKind{
 		"claude-code":           ExternalAgentClaudeCode,

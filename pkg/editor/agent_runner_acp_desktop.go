@@ -29,7 +29,7 @@ const acpExitGrace = 3 * time.Second
 
 // ACPAgentRunner runs an Agent Client Protocol agent over JSON-RPC on stdio.
 type ACPAgentRunner struct {
-	// Definitions optionally replaces the built-in table; Run uses its acp rows in order.
+	// Definitions optionally replaces the built-in table; Run uses its acp rows in order. Without it Run tries the built-in acp rows that are not ExplicitOnly.
 	Definitions []AgentDefinition
 	// Command starts an agent with the row's binary as written. Nil looks the binary up like the claude and codex CLIs and uses exec.CommandContext. The context passed to it outlives a cancelled turn long enough for the agent to receive session/cancel.
 	Command func(context.Context, string, ...string) *exec.Cmd
@@ -42,7 +42,7 @@ type acpBootstrapError struct{ err error }
 func (e *acpBootstrapError) Error() string { return e.err.Error() }
 func (e *acpBootstrapError) Unwrap() error { return e.err }
 
-// Run sends req to the first agent of the runner's definitions (the built-in ones when Definitions is empty) that speaks the Agent Client Protocol and reports its progress to emit. An agent that fails before its prompt is sent is retried with its fallback arguments and then the next ACP definition; any other error ends the turn, so a turn is never sent twice.
+// Run sends req to the first agent of the runner's definitions (the built-in ones that are not ExplicitOnly when Definitions is empty) that speaks the Agent Client Protocol and reports its progress to emit. An agent that fails before its prompt is sent is retried with its fallback arguments and then the next ACP definition; any other error ends the turn, so a turn is never sent twice.
 func (r *ACPAgentRunner) Run(ctx context.Context, req AgentRequest, emit func(AgentEvent)) error {
 	if err := validateCLISessionID(req.SessionID); err != nil {
 		return err
@@ -55,7 +55,11 @@ func (r *ACPAgentRunner) Run(ctx context.Context, req AgentRequest, emit func(Ag
 	}
 	defs := r.Definitions
 	if len(defs) == 0 {
-		defs = BuiltinAgentDefinitions()
+		for _, def := range BuiltinAgentDefinitions() {
+			if !def.ExplicitOnly {
+				defs = append(defs, def)
+			}
+		}
 	}
 	var last error
 	for _, def := range defs {

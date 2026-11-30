@@ -71,7 +71,7 @@ func defaultCLIAgentRunner(stderrLog io.Writer) AgentRunner {
 	return &localAgentRunner{stderrLog: stderrLog, definitions: UserAgentDefinitions}
 }
 
-// localAgentRunner runs a request with the agent table row AgentRequest.AgentKind names, or with the first row whose binary is installed when it names none: CLIAgentRunner for the claude and codex adapters, ACPAgentRunner for the acp adapter.
+// localAgentRunner runs a request with the agent table row AgentRequest.AgentKind names, or with the first row that is not ExplicitOnly and whose binary is installed when it names none: CLIAgentRunner for the claude and codex adapters, ACPAgentRunner for the acp adapter.
 type localAgentRunner struct {
 	stderrLog io.Writer
 	// definitions returns the agent table.
@@ -106,7 +106,7 @@ func (r *localAgentRunner) Run(ctx context.Context, req AgentRequest, emit func(
 	return cli.Run(ctx, req, emit)
 }
 
-// pick returns the row kind names, or the first row whose binary resolves when kind is ExternalAgentAuto.
+// pick returns the row kind names, or, when kind is ExternalAgentAuto, the first row that is not ExplicitOnly and whose binary resolves. When nothing else is installed, the error names the installed ExplicitOnly rows and why they were passed over.
 func (r *localAgentRunner) pick(defs []AgentDefinition, kind ExternalAgentKind) (AgentDefinition, error) {
 	if kind != ExternalAgentAuto {
 		def, ok := findAgentDefinition(defs, string(kind))
@@ -120,13 +120,24 @@ func (r *localAgentRunner) pick(defs []AgentDefinition, kind ExternalAgentKind) 
 		resolve = resolveLocalAgentBinary
 	}
 	names := make([]string, 0, len(defs))
+	var passed []string
 	for _, def := range defs {
+		if def.ExplicitOnly {
+			if _, ok := resolve(def.Binary); ok {
+				passed = append(passed, def.Label)
+			}
+			continue
+		}
 		if _, ok := resolve(def.Binary); ok {
 			return def, nil
 		}
 		names = append(names, def.Binary)
 	}
-	return AgentDefinition{}, fmt.Errorf("no supported external agent CLI (%s) found in PATH or standard install locations", strings.Join(names, ", "))
+	err := fmt.Errorf("no supported external agent CLI (%s) found in PATH or standard install locations", strings.Join(names, ", "))
+	if len(passed) > 0 {
+		err = fmt.Errorf("%w; %s is installed but runs only when you name it (connect it as the MCP client, or add its row to agents.yaml), because its default permissions let it edit files and run commands without asking", err, strings.Join(passed, ", "))
+	}
+	return AgentDefinition{}, err
 }
 
 // teeWriter returns w wrapped with log, or w when log is nil.

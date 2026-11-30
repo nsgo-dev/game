@@ -192,7 +192,7 @@ agent:
 | --- | --- | --- | --- |
 | 位于项目之外的用户配置目录中、`editor.yaml` 旁的 `agents.yaml`（`editor.DefaultAgentDefinitionsPath`） | `version: 1` | `editor.ParseAgentDefinitions`、`editor.EncodeAgentDefinitions` | [编辑器](editor.md#通过-agent-client-protocol-运行的本地智能体1935) |
 
-`agents` 的每一行是一个本地智能体：`id`（小写字母、数字、`-` 和 `_`）、`label`、`bin`（可执行文件名或绝对路径）、`aliases`（与已连接 MCP 客户端名称匹配的其他名称）、`adapter`（`acp`、`claude` 或 `codex`）、`acp_args`（`acp` 必填：让智能体作为 ACP 服务器启动的参数）、`acp_fallbacks`（智能体在提示发出之前失败时依次尝试的参数组）、`login_args` 和 `model_flag`（启动时选择模型的参数）。各行按书写顺序保存，这也是编辑器依次尝试它们的顺序；`id` 与内置行相同的行会替换该内置行。
+`agents` 的每一行是一个本地智能体：`id`（小写字母、数字、`-` 和 `_`）、`label`、`bin`（可执行文件名或绝对路径）、`aliases`（与已连接 MCP 客户端名称匹配的其他名称）、`adapter`（`acp`、`claude` 或 `codex`）、`acp_args`（`acp` 必填：让智能体作为 ACP 服务器启动的参数）、`acp_fallbacks`（智能体在提示发出之前失败时依次尝试的参数组）、`login_args`、`model_flag`（启动时选择模型的参数）和 `explicit_only`（为 `true` 时，编辑器只在请求指名该行时运行它，从不把它当作第一个已安装的智能体来尝试）。各行按书写顺序保存，这也是编辑器依次尝试它们的顺序；`id` 与内置行相同的行会替换该内置行，`explicit_only` 也随之替换。
 
 ```yaml
 version: 1
@@ -216,6 +216,7 @@ agents:
       - acp
     login_args:
       - configure
+    explicit_only: true
   - id: claude
     label: Claude Code
     bin: /usr/local/bin/claude

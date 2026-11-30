@@ -192,7 +192,7 @@ agent:
 | --- | --- | --- | --- |
 | Per-user `agents.yaml` beside `editor.yaml` under the user config directory (`editor.DefaultAgentDefinitionsPath`), outside any project | `version: 1` | `editor.ParseAgentDefinitions`, `editor.EncodeAgentDefinitions` | [Editor](editor.md#local-agents-over-the-agent-client-protocol-1935) |
 
-Each row of `agents` is one local agent: `id` (lowercase letters, digits, `-` and `_`), `label`, `bin` (an executable name or absolute path), `aliases` (other names matched against a connected MCP client's name), `adapter` (`acp`, `claude` or `codex`), `acp_args` (required for `acp`: the arguments that start the agent as an ACP server), `acp_fallbacks` (argument sets tried in order when the agent fails before its prompt is sent), `login_args` and `model_flag` (a flag that picks the model at launch). The rows are saved in the order they are written, which is the order the composer tries them in; a row whose `id` is a built-in row's replaces it.
+Each row of `agents` is one local agent: `id` (lowercase letters, digits, `-` and `_`), `label`, `bin` (an executable name or absolute path), `aliases` (other names matched against a connected MCP client's name), `adapter` (`acp`, `claude` or `codex`), `acp_args` (required for `acp`: the arguments that start the agent as an ACP server), `acp_fallbacks` (argument sets tried in order when the agent fails before its prompt is sent), `login_args`, `model_flag` (a flag that picks the model at launch) and `explicit_only` (when `true`, the composer runs the row only when a request names it and never tries it as the first installed agent). The rows are saved in the order they are written, which is the order the composer tries them in; a row whose `id` is a built-in row's replaces it, `explicit_only` included.
 
 ```yaml
 version: 1
@@ -216,6 +216,7 @@ agents:
       - acp
     login_args:
       - configure
+    explicit_only: true
   - id: claude
     label: Claude Code
     bin: /usr/local/bin/claude

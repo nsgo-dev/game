@@ -1033,14 +1033,14 @@ func main() {
 
 ### 通过 Agent Client Protocol 运行的本地智能体（#1935）
 
-编辑器的本地路由运行智能体表指定的智能体。智能体表由内置行（`editor.BuiltinAgentDefinitions`）和用户放在 `editor.yaml` 旁的 `agents.yaml`（`editor.DefaultAgentDefinitionsPath`，格式见[文件格式](formats.md#本地智能体表)）组成：用户的行在前，保持其顺序，其后是 ID 未被用户行占用的内置行。项目中的文件永远不能新增或修改任何一行，任何智能体也不能写入 `agents.yaml`。请求通过 `AgentRequest.AgentKind` 指定一行，它取自已连接智能体的 MCP 客户端名称（`DetectExternalAgentKind` 将名称与每行的 ID 和别名匹配）；未指定时运行第一个已安装 `bin` 的行。
+编辑器的本地路由运行智能体表指定的智能体。智能体表由内置行（`editor.BuiltinAgentDefinitions`）和用户放在 `editor.yaml` 旁的 `agents.yaml`（`editor.DefaultAgentDefinitionsPath`，格式见[文件格式](formats.md#本地智能体表)）组成：用户的行在前，保持其顺序，其后是 ID 未被用户行占用的内置行。项目中的文件永远不能新增或修改任何一行，任何智能体也不能写入 `agents.yaml`。请求通过 `AgentRequest.AgentKind` 指定一行，它取自已连接智能体的 MCP 客户端名称（`DetectExternalAgentKind` 将名称与每行的 ID 和别名匹配）；未指定时运行第一个已安装 `bin` 的行，跳过设置了 `explicit_only: true` 的行。
 
 | 行 | 适配器 | 启动方式 |
 | --- | --- | --- |
 | `claude` | `claude` | `claude --print --output-format=stream-json`，使用本地智能体启动策略（见下文） |
 | `codex` | `codex` | `codex exec --json`，使用本地智能体启动策略（见下文） |
 | `gemini` | `acp` | `gemini --acp`；该参数改名之前的版本再尝试 `gemini --experimental-acp` |
-| `opencode` | `acp` | `opencode acp` |
+| `opencode` | `acp` | `opencode acp`，仅在请求指名时（`explicit_only`，见下文） |
 | `kimi` | `acp` | `kimi acp`；还没有该子命令的版本再尝试 `kimi --acp` |
 
 `ACPAgentRunner` 通过智能体的标准输入和标准输出使用 ACP 第 1 版通信（`pkg/editor/internal/acp`）：
@@ -1053,7 +1053,7 @@ func main() {
 - 对 `session/request_permission`，只有编辑器自己的 MCP 服务器中、类型不是 `edit`、`delete`、`move` 或 `execute` 的工具会得到智能体的 `allow_once` 选项，其余一律得到 `reject_once`；没有提供所需选项的请求会以错误结束本轮，被拒绝的调用对应的步骤显示为已拒绝。ACP 没有标明工具所属服务器的字段，因此运行器接受智能体发送的这些标识：Gemini CLI 的 `_meta["gemini-cli"].mcp.server_name`，或形如 `mcp__nsgo-game-editor__<工具>`、`nsgo-game-editor_<工具>`（OpenCode）或 `nsgo-game-editor/<工具>` 的工具名。显示标题从不算作标识。
 - 智能体在提示发出之前失败时（无法启动、拒绝参数或握手失败），依次尝试该行的下一组 `acp_fallbacks` 参数，然后是下一个 ACP 行。提示发出之后的失败会结束本轮，因此同一轮永远不会发送两次。
 
-权限应答只能拒绝智能体主动询问的操作。Gemini CLI 和 Kimi Code 默认会在编辑文件或运行命令之前询问；OpenCode 的默认权限无需询问即允许这两类操作，并且会加载项目自带的 OpenCode 配置，因此下文的本地智能体启动策略对 OpenCode 行不成立。
+权限应答只能拒绝智能体主动询问的操作。Gemini CLI 和 Kimi Code 默认会在编辑文件或运行命令之前询问；OpenCode 的默认权限无需询问即允许这两类操作，并且会加载项目自带的 OpenCode 配置，因此下文的本地智能体启动策略对 OpenCode 行不成立。所以内置的 `opencode` 行是 `explicit_only`：编辑器从不因为它是唯一安装的智能体就运行它。只有 OpenCode 是已连接的 MCP 客户端，或者用户自己在 `agents.yaml` 中写了 `opencode` 行时（用户自己写的行按顺序尝试，除非它自己设置了 `explicit_only: true`），它才会运行。只安装了 OpenCode 时，编辑器要交给第一个已安装智能体的请求会失败，智能体面板的错误会说明 OpenCode 被跳过及原因。Gemini CLI 和 Kimi Code 行仍按原来的顺序尝试。
 
 ### 智能体设置页：模型与连接、工具、用量与隐私（#1028、#1030）
 
