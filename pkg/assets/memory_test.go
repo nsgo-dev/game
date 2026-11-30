@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"image"
 	"image/png"
-	"io/fs"
 	"math"
 	"slices"
 	"testing"
@@ -124,7 +123,7 @@ func TestMemoryTrackerSetFSUntracksLoadedAssets(t *testing.T) {
 
 func TestMemoryTrackerSetFSSameFilesystemKeepsLoadedAssets(t *testing.T) {
 	mem := gamedebug.NewMemoryTracker()
-	fsys := &testFS{FS: fstest.MapFS{"data/value.txt": {Data: []byte("1234")}}}
+	fsys := fstest.MapFS{"data/value.txt": {Data: []byte("1234")}}
 	var group *assets.Group
 	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
 		mgr := assets.NewManager(cx, assets.WithMemoryTracker(mem))
@@ -139,8 +138,6 @@ func TestMemoryTrackerSetFSSameFilesystemKeepsLoadedAssets(t *testing.T) {
 		t.Fatalf("TotalBytes() after setting the same FS = %d, want 4", got)
 	}
 }
-
-type testFS struct{ fs.FS }
 
 func TestMemoryTrackerFailedLoadUntracksPartialAssets(t *testing.T) {
 	mem := gamedebug.NewMemoryTracker()

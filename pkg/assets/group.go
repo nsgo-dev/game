@@ -136,10 +136,16 @@ func sameFS(a, b fs.FS) bool {
 		return a == nil && b == nil
 	}
 	va, vb := reflect.ValueOf(a), reflect.ValueOf(b)
-	if va.Type() != vb.Type() || !va.Type().Comparable() {
+	if va.Type() != vb.Type() {
 		return false
 	}
-	return va.Interface() == vb.Interface()
+	if va.Type().Comparable() {
+		return va.Interface() == vb.Interface()
+	}
+	if va.Kind() == reflect.Map {
+		return va.Pointer() == vb.Pointer()
+	}
+	return false
 }
 
 // FS returns the file system mounted on this group via SetFS, or nil.
