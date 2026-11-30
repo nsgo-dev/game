@@ -1889,6 +1889,8 @@ func (e *Editor) startAutomationTask(rule AutomationRule, triggerDetail string) 
 		clientName = c.DisplayName
 		agentKind = DetectExternalAgentKind(c.Name)
 	}
+	scenePath := e.ScenePath
+	turnContext := e.captureAgentTurnContext(scenePath)
 
 	turn := AgentTurn{
 		ID:             turnID,
@@ -1904,6 +1906,7 @@ func (e *Editor) startAutomationTask(rule AutomationRule, triggerDetail string) 
 		TriggerSummary: triggerDetail,
 		CheckpointID:   cp.ID,
 		ReviewState:    AgentReviewRunning,
+		Context:        turnContext,
 	}
 	if cpErr != nil {
 		turn.Error = fmt.Sprintf("checkpoint failed before start: %v", cpErr)
@@ -1933,8 +1936,6 @@ func (e *Editor) startAutomationTask(rule AutomationRule, triggerDetail string) 
 		CheckpointID:   cp.ID,
 		MCPServers:     e.AgentMCPServers(),
 	}
-	scenePath := e.ScenePath
-
 	ctx, cancel := context.WithTimeout(context.Background(), automationRunTimeout)
 	e.automations.mu.Lock()
 	e.automations.ensureInitLocked()

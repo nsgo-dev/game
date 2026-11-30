@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -25,7 +26,7 @@ func writeAutomationsProjectFixture(t *testing.T) string {
 	if err := os.MkdirAll(scenesDir, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	levelYAML := "version: 1\nname: Level 01\nlayers:\n  - name: world\n    space: world\n    order: 0\n"
+	levelYAML := "version: 1\nname: Level 01\nlayers:\n  - name: world\n    space: world\n    order: 0\n    objects:\n      - id: target\n        name: Target\n"
 	if err := os.WriteFile(filepath.Join(scenesDir, "level_01.scene.yaml"), []byte(levelYAML), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -156,6 +157,9 @@ func TestAutomationsSaveLevelStartsTaskWithCheckpointFirstAndReadyToReview(t *te
 	if err := ed.OpenProject(dir); err != nil {
 		t.Fatal(err)
 	}
+	if !ed.SelectObjectsWithPrimary([]string{"target"}, "target") {
+		t.Fatal("failed to select automation target")
+	}
 
 	var (
 		mu                  sync.Mutex
@@ -245,6 +249,9 @@ func TestAutomationsSaveLevelStartsTaskWithCheckpointFirstAndReadyToReview(t *te
 	if reqCopy.Permissions != ed.AgentPermissions() {
 		t.Fatalf("automation runner received permissions %+v, want %+v", reqCopy.Permissions, ed.AgentPermissions())
 	}
+	if reqCopy.SelectedID != "target" {
+		t.Fatalf("automation runner SelectedID = %q, want target", reqCopy.SelectedID)
+	}
 	for name, gotErr := range map[string]error{
 		"KeepAgentTurnReview":    keepErrCopy,
 		"KeepAutomationDraft":    draftErrCopy,
@@ -266,6 +273,13 @@ func TestAutomationsSaveLevelStartsTaskWithCheckpointFirstAndReadyToReview(t *te
 	}
 	if !strings.Contains(turn.Summary, "level_01") {
 		t.Fatalf("turn summary = %q, want level_01 report", turn.Summary)
+	}
+	if !slices.Equal(turn.Context.SelectionIDs, []string{"target"}) || !slices.Equal(turn.Context.SelectionNames, []string{"Target"}) {
+		t.Fatalf("automation turn selection = %v %v, want [target] [Target]", turn.Context.SelectionIDs, turn.Context.SelectionNames)
+	}
+	task, ok := ed.Task("auto-turn-1")
+	if !ok || !slices.Equal(task.SelectionIDs, []string{"target"}) || !slices.Equal(task.SelectionNames, []string{"Target"}) || task.PrimarySelectionID != "target" {
+		t.Fatalf("automation task selection = (%v, %v, %q), want ([target], [Target], target)", task.SelectionIDs, task.SelectionNames, task.PrimarySelectionID)
 	}
 	if runs := ed.AutomationWeeklyRuns("level-check"); runs != 1 {
 		t.Fatalf("AutomationWeeklyRuns(level-check) = %d, want 1", runs)

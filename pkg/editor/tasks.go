@@ -1318,7 +1318,7 @@ func (e *Editor) SubmitTask(req TaskRequest) (AgentTask, error) {
 	}
 	var pin AgentTurnContext
 	var primarySelectionID string
-	if req.InitialState == "" && source != TaskSourceAutomation {
+	if req.InitialState == "" || (source == TaskSourceAutomation && req.InitialState == TaskRunning) {
 		pin = e.captureAgentTurnContext(scenePath)
 		if slices.Contains(pin.SelectionIDs, e.SelectedID) {
 			primarySelectionID = e.SelectedID
