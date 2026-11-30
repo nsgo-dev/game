@@ -20,4 +20,4 @@ Treating built-in prompts as explicit entries made them easy to initialize, but 
 
 ## Consequences
 
-Projects can version and review prompt glyph metadata independently from code. Screen prompt nodes and shipped placeholder art remain follow-up integrations.
+Projects can version and review prompt glyph metadata independently from code. [Screen prompt nodes](2026-11-30-screen-input-prompts.md) consume the same lookup. The placeholder pack has yet to ship glyph art.

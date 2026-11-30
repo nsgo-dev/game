@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"slices"
 
+	"github.com/nsgo-dev/game/pkg/input"
 	"github.com/nsgo-dev/game/pkg/l10n"
 	"github.com/nsgo-dev/nsgo/core"
 )
@@ -149,6 +150,15 @@ type ScreenBuildOptions struct {
 	OnClick map[string]func()
 	// Sprites optionally resolves a node's Sprite path (and optional SpriteFrame) into a core.ImageSource and source rectangle.
 	Sprites func(path, frame string) (core.ImageSource, core.Bounds, bool)
+	// Actions supplies the current input bindings for prompt and action_bar nodes.
+	Actions *input.Actions
+	// DeviceTracker supplies the active input device for prompts. Nil starts on the keyboard.
+	DeviceTracker *input.DeviceTracker
+	// Prompts resolves bindings through the project's glyph set and explicit prompt overrides.
+	Prompts *input.PromptTable
+	// PromptSprites resolves a prompt's Icon key into an image and source rectangle.
+	// When nil or the key is missing, the prompt displays text.
+	PromptSprites func(icon string) (core.ImageSource, core.Bounds, bool)
 }
 
 type builtNodeRecord struct {
@@ -176,6 +186,7 @@ type BuiltScreen struct {
 	FocusOrder []Widget
 
 	records []builtNodeRecord
+	prompts []*screenPrompt
 }
 
 // Widget returns the built Widget with id, or nil if no node has that ID.
@@ -227,6 +238,11 @@ func (s *BuiltScreen) SetTextLookup(fn func(key string) string) {
 			return fn(key)
 		}
 		return key
+	}
+	for _, prompt := range s.prompts {
+		if prompt.labelKey != "" {
+			prompt.caption = resolve(prompt.labelKey)
+		}
 	}
 	for i := range s.records {
 		rec := &s.records[i]
@@ -479,6 +495,42 @@ func buildScreen(doc *ScreenDoc, opts ScreenBuildOptions) (*BuiltScreen, error) 
 			}
 			w = btn
 
+		case NodePrompt, NodeActionBar:
+			box := &HBox{
+				Spacing: n.Spacing,
+				Padding: pad,
+				Width:   width,
+				Height:  n.Height,
+				Hidden:  hidden,
+				Align:   AlignCenter,
+			}
+			if bgColor != 0 {
+				box.DrawBackground = func(d *core.Drawing, b core.Bounds) {
+					d.SetFillColor(bgColor).FillPath(rectPath(float32(b.Origin.X), float32(b.Origin.Y), float32(b.Size.Width), float32(b.Size.Height), n.CornerRadius), core.NonZero)
+				}
+			}
+			addPrompt := func(row *HBox, action, key, caption string) {
+				prompt := &screenPrompt{
+					action:   action,
+					labelKey: key,
+					caption:  caption,
+					icon:     &SpriteRow{Width: 16, Height: 16},
+					text:     &Label{Font: font, Color: textColor},
+				}
+				row.Children = []Widget{prompt.icon, prompt.text}
+				built.prompts = append(built.prompts, prompt)
+			}
+			if n.Type == NodePrompt {
+				addPrompt(box, n.Action, n.Label, textFor(n.Label))
+			} else {
+				for _, action := range n.Actions {
+					item := &HBox{Spacing: 4, Align: AlignCenter}
+					addPrompt(item, action, "", action)
+					box.Children = append(box.Children, item)
+				}
+			}
+			w = box
+
 		case NodeSpriteRow:
 			sr := &SpriteRow{
 				SpritePath:  n.Sprite,
@@ -590,6 +642,18 @@ func buildScreen(doc *ScreenDoc, opts ScreenBuildOptions) (*BuiltScreen, error) 
 			return nil, err
 		}
 		canvas.Items = append(canvas.Items, makeAnchoredItem(node, w))
+	}
+
+	if len(built.prompts) > 0 {
+		tracker := opts.DeviceTracker
+		if tracker == nil {
+			tracker = input.NewDeviceTracker(nil, input.DeviceKeyboard)
+		}
+		canvas.beforeLayout = func() {
+			for _, prompt := range built.prompts {
+				prompt.refresh(opts, tracker)
+			}
+		}
 	}
 
 	root := NewRoot(canvas)
