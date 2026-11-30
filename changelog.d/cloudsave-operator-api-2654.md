@@ -5,4 +5,5 @@
 
 ### Changed
 
-- `game/pkg/online/cloudsave`: a `Store` of your own must now implement `PurgeAccount` and `Stats`; `sqlstore.Stats` is `cloudsave.Stats` and also counts accounts (#2654).
+- `game/pkg/online/cloudsave`: a `Store` of your own must now implement `PurgeAccount` and `Stats` (#2654).
+- `game/pkg/online/cloudsave/sqlstore`: `Stats` is an alias of `cloudsave.Stats` and also counts accounts (#2654).
