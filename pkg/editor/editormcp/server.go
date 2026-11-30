@@ -487,6 +487,9 @@ func (s *Server) asAgent(fn func(ed *editor.Editor) error) (err error) {
 			s.ed.LeaveAgentContext()
 		}
 		s.agent--
+		if s.agent == 0 {
+			s.flushNotices()
+		}
 		if failure := recover(); failure != nil {
 			err = fmt.Errorf("editormcp: %v", failure)
 		}
