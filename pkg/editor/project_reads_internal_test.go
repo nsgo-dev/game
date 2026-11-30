@@ -2,11 +2,13 @@ package editor
 
 import (
 	"context"
+	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"sync/atomic"
 	"testing"
-	"testing/fstest"
 	"time"
 
 	"github.com/nsgo-dev/game/pkg/project"
@@ -122,8 +124,34 @@ func TestSharedDirFSReadsAsDirFSDoes(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if err := fstest.TestFS(sharedDirFS(dir), "game.yaml", "scenes/level.scene.yaml", "scenes/deep/tiles.png", "scenes/deep/empty.material"); err != nil {
+	fsys := sharedDirFS(dir)
+	var walked []string
+	if err := fs.WalkDir(fsys, ".", func(p string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		walked = append(walked, fmt.Sprintf("%s dir=%v", p, d.IsDir()))
+		return nil
+	}); err != nil {
 		t.Fatal(err)
+	}
+	want := []string{
+		". dir=true",
+		"game.yaml dir=false",
+		"scenes dir=true",
+		"scenes/deep dir=true",
+		"scenes/deep/empty.material dir=false",
+		"scenes/deep/tiles.png dir=false",
+		"scenes/level.scene.yaml dir=false",
+	}
+	if !slices.Equal(walked, want) {
+		t.Fatalf("WalkDir = %q, want %q", walked, want)
+	}
+	if data, err := fs.ReadFile(fsys, "scenes/deep/tiles.png"); err != nil || string(data) != "png" {
+		t.Fatalf("ReadFile = %q, %v", data, err)
+	}
+	if info, err := fs.Stat(fsys, "scenes/level.scene.yaml"); err != nil || info.IsDir() || info.Size() != int64(len("version: 2\n")) || info.Name() != "level.scene.yaml" {
+		t.Fatalf("Stat = %v, %v", info, err)
 	}
 	if data, err := readFileShared(filepath.Join(dir, "game.yaml")); err != nil || string(data) != "name: Shared\n" {
 		t.Fatalf("readFileShared = %q, %v", data, err)

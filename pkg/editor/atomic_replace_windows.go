@@ -3,6 +3,7 @@ package editor
 import (
 	"errors"
 	"os"
+	"path/filepath"
 	"syscall"
 	"time"
 )
@@ -11,11 +12,19 @@ import (
 const errorSharingViolation syscall.Errno = 32
 
 func replaceAtomicFile(from, to string) error {
-	// MoveFileEx can return either of these errors while a reader holds the
-	// destination open. Retry the rename without deleting the old file.
+	// Both paths are in the destination directory. Root.Rename can replace a
+	// file open with delete sharing, as the editor's background readers use.
+	root, err := os.OpenRoot(filepath.Dir(to))
+	if err != nil {
+		return err
+	}
+	defer func() { _ = root.Close() }()
+	fromName, toName := filepath.Base(from), filepath.Base(to)
+
+	// A reader without delete sharing can still prevent replacement.
 	deadline := time.Now().Add(500 * time.Millisecond)
 	for {
-		err := os.Rename(from, to)
+		err := root.Rename(fromName, toName)
 		if !errors.Is(err, errorSharingViolation) && !errors.Is(err, syscall.ERROR_ACCESS_DENIED) {
 			return err
 		}
