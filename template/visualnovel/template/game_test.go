@@ -603,6 +603,20 @@ func TestSavingOverANewerSlotKeepsIt(t *testing.T) {
 	}
 }
 
+func TestSavingOverAnUnreadableSlotKeepsIt(t *testing.T) {
+	const raw = "{broken"
+	app, n := startNovel(t, nsgotest.Storage(map[string]string{storagePrefix + ".slot." + slotName(1): raw}))
+	app.Post(func() { n.saveTo(1) })
+	app.Advance(frame)
+	if !strings.Contains(n.status.Get(), "kept unchanged") {
+		t.Fatalf("status = %q, want protected-slot notice", n.status.Get())
+	}
+	got, ok := app.Storage().GetItem(storagePrefix + ".slot." + slotName(1))
+	if !ok || got != raw {
+		t.Fatalf("unreadable slot = %q, %t, want original bytes", got, ok)
+	}
+}
+
 // TestEscapeClosesTheTitleScreensLoadPanel opens Load on the title screen: Escape closes it as it does during the story.
 func TestEscapeClosesTheTitleScreensLoadPanel(t *testing.T) {
 	app, n := startNovel(t)
