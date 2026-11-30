@@ -252,3 +252,5 @@ cloud, err := liveops.NewCloudClient(liveops.CloudClientOptions{
 ## 中国防沉迷规则
 
 无核心依赖的 `online/antiaddiction` 包使用服务器提供的时钟和节假日日期集合，判断中国大陆未成年人的游戏时间窗口，并提供 8 岁以下、8–15 岁和 16–17 岁的单笔及月度消费上限。时钟和节假日日历必须由服务器维护，客户端时钟和年龄标记不能作为依据。其余发布要求见[在中国大陆发布](shipping-china.md)。
+
+另见[部署后端服务](backend-deploy.md)，了解生产存储和守护进程拓扑。

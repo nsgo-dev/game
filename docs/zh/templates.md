@@ -1,6 +1,8 @@
 # 项目模板
 
-新项目从一个模板开始：模板是一个小而完整的游戏，在你改动任何一行之前就能构建、运行并通过测试。`game new` 把模板写入一个新目录，NSGo 自带的 `nsgo init -template` 则从模板的 Go 模块写出同样的文件。课堂或 Game Jam 使用[教学与 Game Jam](teaching-and-jams.md)清单。将模板发展为可发布游戏时，可按[无障碍指南](accessibility-guide.md)端到端接入 `gameui.SettingsMenu`、`a11y.Assist`、字幕与特效控制（在每个模板中内置无障碍设置界面跟踪于 [#1783](https://github.com/nsgo-dev/game/issues/1783)）。
+新项目从一个模板开始：模板是一个小而完整的游戏，在你改动任何一行之前就能构建、运行并通过测试。`game new` 把模板写入一个新目录，NSGo 自带的 `nsgo init -template` 则从模板的 Go 模块写出同样的文件。课堂或 Game Jam 使用[教学与 Game Jam](teaching-and-jams.md)清单。将模板发展为可发布游戏时，可按[无障碍指南](accessibility-guide.md)端到端接入 `gameui.SettingsMenu`、`a11y.Assist`、字幕与特效控制（在每个模板中内置无障碍设置界面跟踪于 [#1783](https://github.com/nsgo-dev/game/issues/1783)）。模板使用的测试层次见[测试游戏](testing.md)。
+
+可以先查看[游戏类型指南](genres.md)，按类型选择起点，并了解每个模板使用的包和示例。
 
 每个生成的项目都包含 [`AGENTS.md`](../../template/AGENTS.md)，其中是项目规则，还包含供 Claude Code 使用、导入它的 [`CLAUDE.md`](../../template/CLAUDE.md)。编辑前先阅读这些文件。运行一次 `go tool game mcp install`，即可在项目级 Claude Code 和 Codex 配置文件中注册编辑器与运行中游戏的 MCP 服务器，然后使用 `go tool nsgo dev -automation` 在游戏运行时公开桥接。
 

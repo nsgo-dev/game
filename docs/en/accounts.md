@@ -252,3 +252,5 @@ Use one `Account` per audience: a token for `cloudsave` is refused by the game s
 ## China anti-addiction rules
 
 The core-free `online/antiaddiction` package evaluates the mainland China minor play window using a server-supplied clock and holiday date set. It also exposes the under-8, 8–15 and 16–17 per-payment and monthly spending caps. Keep the clock and holiday calendar on the server. Client clocks and age flags are not authoritative. [Releasing in Mainland China](shipping-china.md) covers the rest of the publishing requirements.
+
+See [Deploying backend services](backend-deploy.md) for production store and daemon topology.
