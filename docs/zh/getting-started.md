@@ -29,7 +29,7 @@ go tool nsgo dev
 
 NSGo 自带的命令也能从模板模块写出同一个起手模板，但不包含 `game` 工具：`nsgo init -template github.com/nsgo-dev/game/template -module example.com/mygame mygame`。这需要支持 [Go 模块模板](https://nsgo.dev/zh/docs/getting-started/#来自-go-模块的模板)的 NSGo 命令，例如安装好的 v0.4.0 或更新版本的 `nsgo`。它写出的 `game.yaml` 和 `nsgo.yaml` 把游戏命名为 `Starter Game`，需要你自己修改。
 
-如果你已经检出了本仓库，`go run ./cmd/game new ../mygame` 会用 `template/template/` 中的起手模板创建项目；从检出的仓库构建的命令没有自己的版本号，所以除非用 `-version` 指定，项目会依赖最新发布的游戏层。也可以在仓库根目录运行 `go tool nsgo dev ./template/template`，直接启动模板游戏。
+如果你已经检出了本仓库，`go run ./cmd/game new ../mygame` 会用 `template/template/` 中的起手模板创建项目；从检出的仓库构建的命令没有自己的版本号，所以除非用 `-version` 指定，项目会依赖 `main` 分支上的游戏层，它不会比检出的模板更旧。也可以在仓库根目录运行 `go tool nsgo dev ./template/template`，直接启动模板游戏。
 
 把游戏在运行时加载的文件放入 `resources/`，把应用图标等构建时需要的文件放入 `assets/`：
 
