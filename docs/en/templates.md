@@ -149,4 +149,4 @@ Every template ships a canonical `brief.yaml` (the game brief, `project.Brief`) 
 
 ## Guarding a run on desktop
 
-If closing the window ends a live match or discards manual progress, have the game report whether it has work to lose and present a confirmation through `gameui.GuardQuit`. Autosaving games can allow the adapter to save first. The adapter also handles a forced system quit. [Protecting unsaved progress](loop.md#guarding-unsaved-progress-on-quit).
+If closing the window ends a live match or discards manual progress, have the game report whether it has work to lose and use `gameui.GuardQuit` to handle the close request, and display `gameui.QuitConfirmation`. For a match without saves, describe the match the player is about to leave and omit the dialog's `Save` callback. Autosaving games can allow the adapter to save first. The adapter also handles a forced system quit. [Protecting unsaved progress](loop.md#guarding-unsaved-progress-on-quit).

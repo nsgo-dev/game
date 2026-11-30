@@ -325,6 +325,9 @@ func TestLoopSimulation(t *testing.T) {
 `save.QuitGuard` centralizes the decision used by close and quit adapters: a clean request closes, an ordinary request with unsaved progress saves first when the game can save now (`QuitSave`) and asks the player otherwise (`QuitAsk`), and a forced shutdown saves best effort with `SaveForced` and closes even when saving fails (`QuitSaveAndAllow`). See [Unsaved progress on close](save.md#unsaved-progress-on-close).
 
 Register `gameui.GuardQuit` once in the game's window scope with a `gameui.QuitGuardOptions`. The adapter handles both system Quit and the window close button, including the close button on macOS. `Ask` opens the game's confirmation UI. Call its answer with `true` to close or `false` to keep playing, on the same scope. Use `Pause` to suspend simulation while the question is open and combine that pause with the game's existing pause state. `Report` can display or log a save error. A failed ordinary save falls back to confirmation and a forced quit proceeds after a best-effort save.
+
+Mount `gameui.QuitConfirmation` alongside the game view. Give its `Open` the signal set by `Pause` and forward `OnAnswer` to the reply from `Ask`. The dialog initially focuses Cancel. Set `Save` to offer Save and quit, and optionally `CanSave` to control when the action is available. A failed save keeps the dialog open for retry. To use a controller, call `gamepad.EnableFocusNavigation` on the window scope and release any gameplay input capture while the question is open. For Restart or Quit to title, supply the action's own copy and handle `OnAnswer` directly.
+
 `Loop.PauseOnLeave` and `HandleLeave` provide a shared leave-policy hook for pausing and save callbacks when a game loses focus or backgrounds.
 
 ### Fixed-step interpolation

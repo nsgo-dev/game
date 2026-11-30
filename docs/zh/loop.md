@@ -325,6 +325,9 @@ func TestLoopSimulation(t *testing.T) {
 `save.QuitGuard` 集中处理关闭和退出适配器的判断：没有未保存进度时直接关闭；普通请求有未保存进度时，游戏此刻能保存就先保存（`QuitSave`），否则询问玩家（`QuitAsk`）；强制关闭用 `SaveForced` 尽力保存，即使保存失败也继续关闭（`QuitSaveAndAllow`）。参见[关闭时的未保存进度](save.md#关闭时的未保存进度)。
 
 在游戏窗口的作用域中调用一次 `gameui.GuardQuit`，并传入 `gameui.QuitGuardOptions`。适配器同时处理系统退出请求和窗口关闭按钮，包括 macOS 的关闭按钮。`Ask` 打开游戏自己的确认界面。在同一个作用域中用 `true` 回答表示关闭，用 `false` 回答表示继续游戏。用 `Pause` 在问题显示期间暂停模拟，并将该状态与游戏已有的暂停状态组合。`Report` 可显示或记录保存错误。普通请求保存失败时会打开确认界面，强制退出则在尽力保存后继续。
+
+将 `gameui.QuitConfirmation` 与游戏视图一同挂载。`Open` 读取由 `Pause` 设置的信号，`OnAnswer` 则将选择传给 `Ask` 的应答函数。对话框打开时焦点在「取消」。设置 `Save` 可提供「保存并退出」，也可用 `CanSave` 控制该按钮何时可用。保存失败时，对话框保持打开以便重试。要使用手柄，请在窗口作用域中调用 `gamepad.EnableFocusNavigation`，并在对话框打开期间释放游戏对手柄输入的捕获。用于重开或返回标题画面时，传入相应文案并直接处理 `OnAnswer`。
+
 `Loop.PauseOnLeave` 与 `HandleLeave` 为失去焦点或进入后台时的暂停和保存回调提供统一钩子。
 
 ### 固定步长插值

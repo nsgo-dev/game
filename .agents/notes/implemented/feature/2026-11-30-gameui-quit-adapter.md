@@ -4,7 +4,7 @@ Status: implemented
 
 ## Problem
 
-A [quit decision](../architecture/2026-11-30-save-quit-decision.md) describes what to do about unsaved progress. Games still need platform callbacks to honor the decision. On macOS the last window can close without an application quit request.
+A [quit decision](../architecture/2026-11-30-save-quit-decision.md) describes what to do about unsaved progress. Games still need platform callbacks to honor the decision. In the pinned NSGo version, macOS can close the last window without an application quit request. [nsgo-dev/nsgo#2697](https://github.com/nsgo-dev/nsgo/issues/2697)
 
 ## Decision
 
@@ -12,11 +12,15 @@ A [quit decision](../architecture/2026-11-30-save-quit-decision.md) describes wh
 
 The game supplies its confirmation view and optional pause callback on the owning scope. A forced quit makes a best-effort save and proceeds. An ordinary automatic save that fails reports the error and asks before closing.
 
+`QuitConfirmation` supplies the alert dialog. Cancel receives initial focus, and Escape and controller Back cancel the request. The optional save action leaves the dialog open and announces a failed save so the player can retry. The game controls when saving is available and can reuse the view and customize its copy for restarting or leaving a match.
+
 ## Alternatives considered
 
 Only register the platform's application quit callback. That is shorter, but it misses the window close button on macOS. Registering both handlers lets them share the same guard and pending state.
 
 Make the guard set the engine loop's pause flag directly. That makes simple examples shorter. Menus and lifecycle state also pause games, so an optional callback lets each game combine those conditions and avoid resuming an unrelated pause.
+
+Build on `ui.AlertDialog` to get default actions in a smaller declaration. It dismisses after any action. `ui.Dialog` supports the same alert role and lets the save button retain focus for a retry after a write fails.
 
 ## Consequences
 
@@ -24,4 +28,4 @@ Games use one adapter in the window scope and supply the confirmation and simula
 
 ## Verification
 
-The headless Mac window tests cover an unsaved application quit, duplicate window close, cancel, forced save failure, a clean quit, and a confirmed window close. A separate test verifies fallback to confirmation after an ordinary automatic save fails.
+The headless Mac window tests cover an unsaved application quit, duplicate window close, cancel, forced save failure, a clean quit, and a confirmed window close. The dialog tests exercise keyboard Cancel and Quit, controller Back and Save and quit, and retry after a save failure.

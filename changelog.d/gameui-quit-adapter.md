@@ -1,3 +1,3 @@
 ### Added
 
-- `game/gameui`: add `GuardQuit` to apply the save quit policy to desktop window close and application quit requests (#1574).
+- `game/gameui`: add `GuardQuit` and a keyboard- and controller-accessible `QuitConfirmation` for desktop close and quit requests (#1574).
