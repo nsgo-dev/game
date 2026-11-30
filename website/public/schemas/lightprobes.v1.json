@@ -1,6 +1,6 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
-  "$id": "https://game.nsgo.dev/schemas/lightprobes.v1.json",
+  "$id": "https://nsgo.games/schemas/lightprobes.v1.json",
   "title": "NSGo game baked light probe grid (version 1)",
   "description": "LightProbeGridDoc is the versioned YAML document storing a baked [LightProbeGrid]: its world-space axis-aligned bounds, [nx, ny, nz] lattice counts, and nx*ny*nz per-probe L2 spherical harmonic irradiance entries in (iz*ny + iy)*nx + ix order.",
   "type": "object",

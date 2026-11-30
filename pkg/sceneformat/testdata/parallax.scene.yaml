@@ -1,4 +1,4 @@
-# yaml-language-server: $schema=https://game.nsgo.dev/schemas/scene.v3.json
+# yaml-language-server: $schema=https://nsgo.games/schemas/scene.v3.json
 version: 3
 name: Parallax Valley
 virtualWidth: 320

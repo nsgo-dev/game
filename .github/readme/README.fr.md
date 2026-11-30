@@ -30,13 +30,13 @@
 </p>
 
 <p align="center">
-  <a href="https://game.nsgo.dev">Site web</a> ·
-  <a href="https://game.nsgo.dev/docs/">Documentation</a> ·
-  <a href="https://game.nsgo.dev/zh/docs/">中文文档</a> ·
-  <a href="https://game.nsgo.dev/playground/">Playground</a> ·
-  <a href="https://game.nsgo.dev/showcase/">Vitrine</a> ·
-  <a href="https://game.nsgo.dev/docs/api/">Référence de l'API</a> ·
-  <a href="https://game.nsgo.dev/llms.txt">llms.txt</a>
+  <a href="https://nsgo.games">Site web</a> ·
+  <a href="https://nsgo.games/docs/">Documentation</a> ·
+  <a href="https://nsgo.games/zh/docs/">中文文档</a> ·
+  <a href="https://nsgo.games/playground/">Playground</a> ·
+  <a href="https://nsgo.games/showcase/">Vitrine</a> ·
+  <a href="https://nsgo.games/docs/api/">Référence de l'API</a> ·
+  <a href="https://nsgo.games/llms.txt">llms.txt</a>
 </p>
 
 ---
@@ -88,7 +88,7 @@ Consultez [Prise en main](../../docs/en/getting-started.md) ([中文](../../docs
 
 ## Aperçu des paquets
 
-N'importez de `github.com/nsgo-dev/game` que ce dont vous avez besoin. Parcourez le catalogue interactif complet des 141 paquets sur [game.nsgo.dev/packages](https://game.nsgo.dev/packages/) ou consultez [Stabilité de l'API](../../docs/en/stability.md) ([中文](../../docs/zh/stability.md)).
+N'importez de `github.com/nsgo-dev/game` que ce dont vous avez besoin. Parcourez le catalogue interactif complet des 141 paquets sur [nsgo.games/packages](https://nsgo.games/packages/) ou consultez [Stabilité de l'API](../../docs/en/stability.md) ([中文](../../docs/zh/stability.md)).
 
 | Domaine | Paquets principaux |
 | --- | --- |
@@ -119,7 +119,7 @@ Générez un jeu fonctionnel et testé dans l'un des 17 genres avec `go run gith
 
 ## Exemples jouables
 
-Essayez les exemples directement dans votre navigateur dans le [Playground](https://game.nsgo.dev/playground/) ou lancez-les en local avec `go tool nsgo dev ./examples/<name>`.
+Essayez les exemples directement dans votre navigateur dans le [Playground](https://nsgo.games/playground/) ou lancez-les en local avec `go tool nsgo dev ./examples/<name>`.
 
 | Exemple | Genre / sujet | Source |
 | --- | --- | --- |
@@ -166,7 +166,7 @@ game/
 ├─ skills/              paquet Agent Skills (bunx skills add nsgo-dev/game)
 ├─ docs/                documentation bilingue du site (en/ et zh/)
 ├─ design/editor/       maquettes de conception de l'éditeur qu'implémente pkg/editor
-├─ website/             site officiel sur https://game.nsgo.dev (TanStack Start + React)
+├─ website/             site officiel sur https://nsgo.games (TanStack Start + React)
 ├─ benchmarks/          référence des benchmarks et budgets de taille des paquets
 ├─ tools/               module d'outils pour les contributeurs (changelog, agenteval, gameschema, gameapi, pixelfxref)
 └─ changelog.d/         fragments du changelog de version

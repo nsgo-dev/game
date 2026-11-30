@@ -174,7 +174,7 @@ layers:
       - id: keep_grid
         gridMap: levels/keep.gridmap.yaml
 `
-	gridYAML := `# yaml-language-server: $schema=https://game.nsgo.dev/schemas/gridmap.v1.json
+	gridYAML := `# yaml-language-server: $schema=https://nsgo.games/schemas/gridmap.v1.json
 version: 1
 name: Keep
 cellSize:

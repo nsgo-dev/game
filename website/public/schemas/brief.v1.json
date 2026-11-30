@@ -1,6 +1,6 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
-  "$id": "https://game.nsgo.dev/schemas/brief.v1.json",
+  "$id": "https://nsgo.games/schemas/brief.v1.json",
   "title": "NSGo game brief (version 1)",
   "description": "Brief is the root of a versioned brief.yaml file at a game project's root. The agent reads it before every request and checks its work against it, and playtests can read structured targets from Feel.Targets.",
   "type": "object",

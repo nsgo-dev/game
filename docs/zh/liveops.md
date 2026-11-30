@@ -273,7 +273,7 @@ showNoAds := !shop.Owned("com.example.noads")
 
 `Reminders` 基于 NSGo 的 `core.Scope.ShowNotification` 调度、取消和重排本地召回通知。只要 `cx.Env().CanScheduleNotifications()` 为 true，它就能工作：在 macOS、iOS、watchOS、Android 和 Windows 上由系统原生调度（应用关闭后依然生效），在 Linux 和 Web 上于应用或页面运行期间生效。
 
-- **带版本号的 YAML 声明**：在 `reminders.yaml`（Schema `https://game.nsgo.dev/schemas/reminders.v1.json`）中声明提醒，用 `ParseReminders` 或 `LoadRemindersFS` 加载，用 `EncodeReminders` 确定性写出。每条 `ReminderDef` 包含唯一 `id`、本地化键 `title` 和可选 `body`、正数延迟 `delay` 或 24 小时制本地挂钟时间 `at`（二者互斥；按周触发时可搭配 `weekday`）、可选 `repeat`（`daily` 或 `weekly`）、可选 `onOpen`（`cancel`、`reschedule` 或 `keep`，省略时默认为 `cancel`）以及可选 `silent`。未知键、重复键、YAML 锚点/别名和不支持的版本号都会被拒绝。
+- **带版本号的 YAML 声明**：在 `reminders.yaml`（Schema `https://nsgo.games/schemas/reminders.v1.json`）中声明提醒，用 `ParseReminders` 或 `LoadRemindersFS` 加载，用 `EncodeReminders` 确定性写出。每条 `ReminderDef` 包含唯一 `id`、本地化键 `title` 和可选 `body`、正数延迟 `delay` 或 24 小时制本地挂钟时间 `at`（二者互斥；按周触发时可搭配 `weekday`）、可选 `repeat`（`daily` 或 `weekly`）、可选 `onOpen`（`cancel`、`reschedule` 或 `keep`，省略时默认为 `cancel`）以及可选 `silent`。未知键、重复键、YAML 锚点/别名和不支持的版本号都会被拒绝。
 - **权限申请时机**：`NewReminders` 绝不在启动时查询或弹窗申请通知权限。只有在游戏首次调用 `Schedule` / `ScheduleWith`（且提醒处于开启状态并受平台支持）或显式调用 `RequestPermission` 时才会申请权限。并发调用会合并为一次系统请求，`Permission()` 以响应式方式暴露最近观察到的 `core.NotificationPermission`。
 - **玩家开关与免打扰时段**：`Enabled()` / `SetEnabled(bool)` 将玩家开关持久化到 `core.Storage`；关闭提醒会立即取消所有已调度的提醒，并阻止后续 `Schedule` 弹窗申请权限。`QuietHours` 定义每日本地时间窗口 `[Start, End)`（支持跨午夜，如 `"22:00"` 到 `"08:00"`），落在窗口内的提醒会自动顺延到 `End` 触发。`SetQuietHours` 会持久化玩家自定义设置（传入 `nil` 会保存 `"off"`，避免重启后回退到配置文件默认值），并在不弹窗申请权限的前提下顺延已落入新窗口的待触发提醒。
 - **回到前台时自动对账**：`Reminders` 监听 `cx.Env().Lifecycle()`，在启动和每次应用回到前台时对已调度提醒进行对账——取消 `onOpen: cancel`、按当前 `WallTime()` 无感重排 `onOpen: reschedule`，并保留 `onOpen: keep`。
@@ -434,7 +434,7 @@ ads.ShowRewarded("revive", func(r liveops.AdResult) {
 - `ShowBanner` 展示横幅广告位，生命周期与重叠检查和其他类型相同；`Disabled` 会以 `AdCapped` 抑制它，它也不计入插屏次数上限。
 - 广告展示前调用 `Pause(true)`、`Mute(true)` 与 `ResetInput`，报告结果前调用 `Pause(false)` 与 `Mute(false)`，因此广告遮住游戏期间循环与混音器保持暂停，也不会有按键一直处于按下状态。
 
-把广告位、它们的平台广告单元 ID 以及插屏间隔与次数上限写入版本化的 `ads.yaml`（[文件格式](formats.md#小游戏广告)，Schema 为 `https://game.nsgo.dev/schemas/ads.v1.json`），用 `ParseAds` 读取后传给 `NewAds`：
+把广告位、它们的平台广告单元 ID 以及插屏间隔与次数上限写入版本化的 `ads.yaml`（[文件格式](formats.md#小游戏广告)，Schema 为 `https://nsgo.games/schemas/ads.v1.json`），用 `ParseAds` 读取后传给 `NewAds`：
 
 ```go
 cfg, err := liveops.ParseAds(adsYAML)

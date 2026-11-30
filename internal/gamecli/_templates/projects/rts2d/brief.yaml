@@ -1,4 +1,4 @@
-# yaml-language-server: $schema=https://game.nsgo.dev/schemas/brief.v1.json
+# yaml-language-server: $schema=https://nsgo.games/schemas/brief.v1.json
 version: 1
 basis: assumption
 pitch: 'A 2D real-time strategy skirmish: gather crystals, build barracks, train three unit types and destroy a computer opponent''s base, with fog of war, box selection and control groups'

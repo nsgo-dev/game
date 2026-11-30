@@ -1,8 +1,8 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
-  "$id": "https://game.nsgo.dev/schemas/automations.v1.json",
+  "$id": "https://nsgo.games/schemas/automations.v1.json",
   "title": "NSGo game editor agent automations (version 1)",
-  "description": "AutomationsFile holds a project's shared agent automations in versioned YAML (automations.yaml beside game.yaml). A file looks like this:\n\n# yaml-language-server: $schema=https://game.nsgo.dev/schemas/automations.v1.json version: 1 automations: - id: level-check name: A level file changes enabled: true trigger: event: file_changed glob: scenes/level_*.scene.yaml instruction: runs game check and 5 playtests, reports only problems\n\nParseAutomations decodes it strictly and EncodeAutomations writes it back in canonical form, so a file EncodeAutomations wrote survives a load and save byte for byte.",
+  "description": "AutomationsFile holds a project's shared agent automations in versioned YAML (automations.yaml beside game.yaml). A file looks like this:\n\n# yaml-language-server: $schema=https://nsgo.games/schemas/automations.v1.json version: 1 automations: - id: level-check name: A level file changes enabled: true trigger: event: file_changed glob: scenes/level_*.scene.yaml instruction: runs game check and 5 playtests, reports only problems\n\nParseAutomations decodes it strictly and EncodeAutomations writes it back in canonical form, so a file EncodeAutomations wrote survives a load and save byte for byte.",
   "type": "object",
   "properties": {
     "version": {

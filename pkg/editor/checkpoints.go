@@ -27,7 +27,7 @@ import (
 const CheckpointVersion = 1
 
 // CheckpointSchemaURL is the published JSON Schema URL for checkpoint manifests.
-const CheckpointSchemaURL = "https://game.nsgo.dev/schemas/checkpoint.v1.json"
+const CheckpointSchemaURL = "https://nsgo.games/schemas/checkpoint.v1.json"
 
 // CheckpointsDir is the slash-separated path from a project root where persistent turn checkpoints are stored.
 const CheckpointsDir = ".nsgo/checkpoints"

@@ -1,6 +1,6 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
-  "$id": "https://game.nsgo.dev/schemas/import.v1.json",
+  "$id": "https://nsgo.games/schemas/import.v1.json",
   "title": "NSGo game import settings (version 1)",
   "description": "File is one asset's import settings and credit. It holds at least one section: at most one of Image, Audio, Font and Model, for how game assets imports the asset, and Credit for who made it and under what license.",
   "type": "object",

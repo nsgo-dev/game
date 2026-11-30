@@ -1,4 +1,4 @@
-# yaml-language-server: $schema=https://game.nsgo.dev/schemas/ads.v1.json
+# yaml-language-server: $schema=https://nsgo.games/schemas/ads.v1.json
 version: 1
 interstitialInterval: 30s
 interstitialCap: 3

@@ -219,7 +219,7 @@ overlay.Sync(proj)
 
 ## 界面屏幕文件（`*.screen.yaml`）
 
-可将 HUD 与菜单编写为带版本号的纯文本 YAML 文件（`*.screen.yaml`，已发布 Schema 为 `https://game.nsgo.dev/schemas/screen.v1.json`），而不必在 Go 代码中手写所有控件。`ParseScreen`、`LoadScreenFS` 与 `EncodeScreen` 会拒绝未知字段、重复的节点 ID 或焦点顺序、YAML 锚点/别名以及不支持的版本号，并以规范的 2 空格缩进 YAML 无损往返。
+可将 HUD 与菜单编写为带版本号的纯文本 YAML 文件（`*.screen.yaml`，已发布 Schema 为 `https://nsgo.games/schemas/screen.v1.json`），而不必在 Go 代码中手写所有控件。`ParseScreen`、`LoadScreenFS` 与 `EncodeScreen` 会拒绝未知字段、重复的节点 ID 或焦点顺序、YAML 锚点/别名以及不支持的版本号，并以规范的 2 空格缩进 YAML 无损往返。
 
 屏幕文件声明 `designWidth` × `designHeight` 设计画布尺寸（例如 `640 × 360`）、可选的 `scaleMode`（`fit`、`fill`、`stretch`、`integer`）以及节点树（`vbox`、`hbox`、`label`、`button`、`sprite_row`、`color_rect`、`touch_stick`、`touch_button`、`container`、`image_progress`）：
 

@@ -87,7 +87,7 @@ export function Footer() {
           <nav aria-label="llms.txt">
             <a href={`${base}${LLMS_INDEX}`}>{words.llms}</a>
             <a href={`${base}${LLMS_FULL}`}>{words.llmsFull}</a>
-            <span>game.nsgo.dev</span>
+            <span>nsgo.games</span>
           </nav>
         </div>
       </div>

@@ -153,7 +153,7 @@ m.SetTerrainRect(0, 6, 2, 3, 3, ws, water, rng)
 YAML 图块集（`*.tileset.yaml`，`TilesetDoc`）只说明一次每个瓦片是什么，使用它的地图只负责放置瓦片。场景文件可在分层网格或单层内联瓦片地图中放置它的瓦片（[编辑器与场景格式](editor.md#瓦片地图tilemaps)）。它的瓦片要么从网格图片中切出（`image`、`columns`、`tileCount`，以及可选的 `spacing` 和 `margin`），要么取自精灵图集的帧（`atlas`，以及按局部 ID 顺序排列的 `frames`）。瓦片的局部 ID 是它在网格中从左上角起逐行计数的序号，或在 `frames` 中的序号，从 0 开始。
 
 ```yaml
-# yaml-language-server: $schema=https://game.nsgo.dev/schemas/tileset.v1.json
+# yaml-language-server: $schema=https://nsgo.games/schemas/tileset.v1.json
 version: 1
 name: cave
 tileWidth: 16

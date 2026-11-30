@@ -30,13 +30,13 @@
 </p>
 
 <p align="center">
-  <a href="https://game.nsgo.dev">官網</a> ·
-  <a href="https://game.nsgo.dev/docs/">英文文件</a> ·
-  <a href="https://game.nsgo.dev/zh/docs/">中文文件</a> ·
-  <a href="https://game.nsgo.dev/playground/">Playground</a> ·
-  <a href="https://game.nsgo.dev/showcase/">作品展示</a> ·
-  <a href="https://game.nsgo.dev/docs/api/">API 參考</a> ·
-  <a href="https://game.nsgo.dev/llms.txt">llms.txt</a>
+  <a href="https://nsgo.games">官網</a> ·
+  <a href="https://nsgo.games/docs/">英文文件</a> ·
+  <a href="https://nsgo.games/zh/docs/">中文文件</a> ·
+  <a href="https://nsgo.games/playground/">Playground</a> ·
+  <a href="https://nsgo.games/showcase/">作品展示</a> ·
+  <a href="https://nsgo.games/docs/api/">API 參考</a> ·
+  <a href="https://nsgo.games/llms.txt">llms.txt</a>
 </p>
 
 ---
@@ -88,7 +88,7 @@ bunx skills add nsgo-dev/game
 
 ## 套件總覽
 
-從 `github.com/nsgo-dev/game` 中只匯入你需要的部分。在 [game.nsgo.dev/packages](https://game.nsgo.dev/packages/) 瀏覽全部 141 個套件的互動式目錄，或查看 [API 穩定性](../../docs/zh/stability.md)。
+從 `github.com/nsgo-dev/game` 中只匯入你需要的部分。在 [nsgo.games/packages](https://nsgo.games/packages/) 瀏覽全部 141 個套件的互動式目錄，或查看 [API 穩定性](../../docs/zh/stability.md)。
 
 | 領域 | 主要套件 |
 | --- | --- |
@@ -119,7 +119,7 @@ bunx skills add nsgo-dev/game
 
 ## 可遊玩範例
 
-在 [Playground](https://game.nsgo.dev/playground/) 中直接用瀏覽器試玩範例，或用 `go tool nsgo dev ./examples/<name>` 在本機執行。
+在 [Playground](https://nsgo.games/playground/) 中直接用瀏覽器試玩範例，或用 `go tool nsgo dev ./examples/<name>` 在本機執行。
 
 | 範例 | 類型 / 重點 | 原始碼 |
 | --- | --- | --- |
@@ -166,7 +166,7 @@ game/
 ├─ skills/              Agent Skills 套件（bunx skills add nsgo-dev/game）
 ├─ docs/                雙語網站文件（en/ 和 zh/）
 ├─ design/editor/       pkg/editor 所實作的編輯器設計畫板
-├─ website/             官網 https://game.nsgo.dev（TanStack Start + React）
+├─ website/             官網 https://nsgo.games（TanStack Start + React）
 ├─ benchmarks/          效能基準基線和套件大小預算
 ├─ tools/               貢獻者工具模組（changelog、agenteval、gameschema、gameapi、pixelfxref）
 └─ changelog.d/         發佈變更記錄片段

@@ -1,6 +1,6 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
-  "$id": "https://game.nsgo.dev/schemas/checkpoint.v1.json",
+  "$id": "https://nsgo.games/schemas/checkpoint.v1.json",
   "title": "NSGo game editor checkpoint manifest (version 1)",
   "description": "CheckpointManifest is the strict versioned YAML manifest stored at .nsgo/checkpoints/<id>/manifest.yaml.",
   "type": "object",

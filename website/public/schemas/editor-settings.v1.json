@@ -1,8 +1,8 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
-  "$id": "https://game.nsgo.dev/schemas/editor-settings.v1.json",
+  "$id": "https://nsgo.games/schemas/editor-settings.v1.json",
   "title": "NSGo game editor settings (version 1)",
-  "description": "EditorSettings holds per-user editor preferences saved outside any game project as versioned YAML. A file looks like this:\n\n# yaml-language-server: $schema=https://game.nsgo.dev/schemas/editor-settings.v1.json version: 1 language: system appearance: system\n\nParseEditorSettings decodes it strictly and EncodeEditorSettings writes it back in canonical form, so a file EncodeEditorSettings wrote survives a load and save byte for byte.",
+  "description": "EditorSettings holds per-user editor preferences saved outside any game project as versioned YAML. A file looks like this:\n\n# yaml-language-server: $schema=https://nsgo.games/schemas/editor-settings.v1.json version: 1 language: system appearance: system\n\nParseEditorSettings decodes it strictly and EncodeEditorSettings writes it back in canonical form, so a file EncodeEditorSettings wrote survives a load and save byte for byte.",
   "type": "object",
   "properties": {
     "version": {

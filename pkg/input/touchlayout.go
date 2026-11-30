@@ -15,7 +15,7 @@ import (
 const TouchLayoutVersion = 1
 
 // TouchLayoutSchemaURL is where the JSON Schema of version 1 touch layouts is published. EncodeTouchLayout writes it in a yaml-language-server comment on the first line so editors and AI tools validate and complete layout files as they are written.
-const TouchLayoutSchemaURL = "https://game.nsgo.dev/schemas/touchlayout.v1.json"
+const TouchLayoutSchemaURL = "https://nsgo.games/schemas/touchlayout.v1.json"
 
 // TouchLayoutSchemaComment is the first line EncodeTouchLayout writes: a YAML comment pointing a YAML language server at TouchLayoutSchemaURL. ParseTouchLayout ignores it like any other comment.
 const TouchLayoutSchemaComment = "# yaml-language-server: $schema=" + TouchLayoutSchemaURL
@@ -132,7 +132,7 @@ type TouchControlSpec struct {
 	Options map[string]string `yaml:"options,omitempty"`
 }
 
-const fixTouchLayout = "correct the field as the touch layout schema describes (version 1, at https://game.nsgo.dev/schemas/touchlayout.v1.json)"
+const fixTouchLayout = "correct the field as the touch layout schema describes (version 1, at https://nsgo.games/schemas/touchlayout.v1.json)"
 
 // ParseTouchLayout decodes a YAML touch layout and validates it with ValidateTouchLayout. Unknown fields, a second YAML document and any version other than TouchLayoutVersion are refused.
 //

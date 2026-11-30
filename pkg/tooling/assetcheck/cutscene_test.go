@@ -17,7 +17,7 @@ layers:
       - id: slime_01
 `
 
-const testCutsceneL10nEn = `# yaml-language-server: $schema=https://game.nsgo.dev/schemas/l10n.v1.json
+const testCutsceneL10nEn = `# yaml-language-server: $schema=https://nsgo.games/schemas/l10n.v1.json
 version: 1
 locale: en
 strings:
@@ -25,7 +25,7 @@ strings:
   intro.knight.02: The lever has to be down here somewhere.
 `
 
-const testCutsceneValid = `# yaml-language-server: $schema=https://game.nsgo.dev/schemas/cutscene.v2.json
+const testCutsceneValid = `# yaml-language-server: $schema=https://nsgo.games/schemas/cutscene.v2.json
 version: 2
 kind: timeline
 scene: scenes/level_01.scene.yaml

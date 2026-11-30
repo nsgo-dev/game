@@ -9,7 +9,7 @@ import (
 )
 
 func TestObjectGridMapValidationAndRoundTrip(t *testing.T) {
-	valid := []byte(`# yaml-language-server: $schema=https://game.nsgo.dev/schemas/scene.v2.json
+	valid := []byte(`# yaml-language-server: $schema=https://nsgo.games/schemas/scene.v2.json
 version: 2
 name: Dungeon
 layers:

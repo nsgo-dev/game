@@ -8,7 +8,7 @@ import "github.com/nsgo-dev/game/pkg/cutscene"
 
 ## Cutscene files
 
-A cutscene is a `Cutscene`, written in YAML as either version 1 (video only, `cutscene.MinVersion`) or version 2 (video or timeline, `cutscene.CurrentVersion`). Published JSON Schemas live at `https://game.nsgo.dev/schemas/cutscene.v1.json` and `https://game.nsgo.dev/schemas/cutscene.v2.json`.
+A cutscene is a `Cutscene`, written in YAML as either version 1 (video only, `cutscene.MinVersion`) or version 2 (video or timeline, `cutscene.CurrentVersion`). Published JSON Schemas live at `https://nsgo.games/schemas/cutscene.v1.json` and `https://nsgo.games/schemas/cutscene.v2.json`.
 
 ### Video cutscenes (version 1 and 2)
 
@@ -37,7 +37,7 @@ fit: cover
 A version 2 timeline cutscene (`*.cutscene.yaml`) sets `kind: timeline`, `length` and ordered `tracks` of clips, each with a `start`, `duration` and optional `easing` (`linear`, `easeIn`, `easeOut`, `easeInOut`, `hold`):
 
 ```yaml
-# yaml-language-server: $schema=https://game.nsgo.dev/schemas/cutscene.v2.json
+# yaml-language-server: $schema=https://nsgo.games/schemas/cutscene.v2.json
 version: 2
 kind: timeline
 scene: scenes/level_01.scene.yaml

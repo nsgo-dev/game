@@ -30,13 +30,13 @@
 </p>
 
 <p align="center">
-  <a href="https://game.nsgo.dev">Сайт</a> ·
-  <a href="https://game.nsgo.dev/docs/">Документация</a> ·
-  <a href="https://game.nsgo.dev/zh/docs/">中文文档</a> ·
-  <a href="https://game.nsgo.dev/playground/">Playground</a> ·
-  <a href="https://game.nsgo.dev/showcase/">Витрина</a> ·
-  <a href="https://game.nsgo.dev/docs/api/">Справочник API</a> ·
-  <a href="https://game.nsgo.dev/llms.txt">llms.txt</a>
+  <a href="https://nsgo.games">Сайт</a> ·
+  <a href="https://nsgo.games/docs/">Документация</a> ·
+  <a href="https://nsgo.games/zh/docs/">中文文档</a> ·
+  <a href="https://nsgo.games/playground/">Playground</a> ·
+  <a href="https://nsgo.games/showcase/">Витрина</a> ·
+  <a href="https://nsgo.games/docs/api/">Справочник API</a> ·
+  <a href="https://nsgo.games/llms.txt">llms.txt</a>
 </p>
 
 ---
@@ -88,7 +88,7 @@ bunx skills add nsgo-dev/game
 
 ## Обзор пакетов
 
-Импортируйте из `github.com/nsgo-dev/game` только то, что нужно. Полный интерактивный каталог всех 141 пакета — на [game.nsgo.dev/packages](https://game.nsgo.dev/packages/), см. также [Стабильность API](../../docs/en/stability.md) ([中文](../../docs/zh/stability.md)).
+Импортируйте из `github.com/nsgo-dev/game` только то, что нужно. Полный интерактивный каталог всех 141 пакета — на [nsgo.games/packages](https://nsgo.games/packages/), см. также [Стабильность API](../../docs/en/stability.md) ([中文](../../docs/zh/stability.md)).
 
 | Область | Основные пакеты |
 | --- | --- |
@@ -119,7 +119,7 @@ bunx skills add nsgo-dev/game
 
 ## Играбельные примеры
 
-Примеры можно запустить прямо в браузере в [Playground](https://game.nsgo.dev/playground/) или локально командой `go tool nsgo dev ./examples/<name>`.
+Примеры можно запустить прямо в браузере в [Playground](https://nsgo.games/playground/) или локально командой `go tool nsgo dev ./examples/<name>`.
 
 | Пример | Жанр / акцент | Исходный код |
 | --- | --- | --- |
@@ -166,7 +166,7 @@ game/
 ├─ skills/              пакет Agent Skills (bunx skills add nsgo-dev/game)
 ├─ docs/                двуязычная документация сайта (en/ и zh/)
 ├─ design/editor/       дизайн-макеты редактора, которые реализует pkg/editor
-├─ website/             официальный сайт https://game.nsgo.dev (TanStack Start + React)
+├─ website/             официальный сайт https://nsgo.games (TanStack Start + React)
 ├─ benchmarks/          базовые результаты бенчмарков и бюджеты размера пакетов
 ├─ tools/               модуль инструментов для контрибьюторов (changelog, agenteval, gameschema, gameapi, pixelfxref)
 └─ changelog.d/         фрагменты журнала изменений для релизов

@@ -26,11 +26,11 @@ const (
 	CurrentVersion = 2
 
 	// SchemaURL is where the JSON Schema of version 1 cutscene files is published.
-	SchemaURL = "https://game.nsgo.dev/schemas/cutscene.v1.json"
+	SchemaURL = "https://nsgo.games/schemas/cutscene.v1.json"
 	// SchemaComment is a YAML language server comment pointing at SchemaURL.
 	SchemaComment = "# yaml-language-server: $schema=" + SchemaURL
 	// SchemaURLV2 is where the JSON Schema of version 2 cutscene files is published.
-	SchemaURLV2 = "https://game.nsgo.dev/schemas/cutscene.v2.json"
+	SchemaURLV2 = "https://nsgo.games/schemas/cutscene.v2.json"
 	// SchemaCommentV2 is the first line Encode writes for a version 2 cutscene file, pointing a YAML language server at SchemaURLV2.
 	SchemaCommentV2 = "# yaml-language-server: $schema=" + SchemaURLV2
 )
@@ -232,7 +232,7 @@ type Clip struct {
 //
 // Version 2 holds either a video cutscene or an in-engine timeline cutscene with camera, actor, dialogue, sound and music tracks:
 //
-//	# yaml-language-server: $schema=https://game.nsgo.dev/schemas/cutscene.v2.json
+//	# yaml-language-server: $schema=https://nsgo.games/schemas/cutscene.v2.json
 //	version: 2
 //	kind: timeline
 //	scene: scenes/level_01.scene.yaml

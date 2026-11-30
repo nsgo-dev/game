@@ -12,7 +12,7 @@ import (
 	"github.com/nsgo-dev/nsgo/core"
 )
 
-const room = `# yaml-language-server: $schema=https://game.nsgo.dev/schemas/scene.v1.json
+const room = `# yaml-language-server: $schema=https://nsgo.games/schemas/scene.v1.json
 version: 1
 name: cave
 layers:

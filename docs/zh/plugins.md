@@ -186,8 +186,8 @@ if !m.SupportsPlatform("web") {
 
 ## JSON Schema
 
-`plugin.yaml` 的已发布 JSON Schema 位于 `https://game.nsgo.dev/schemas/plugin.v1.json`（`manifest.SchemaURL`）。可在 `plugin.yaml` 首行添加 Schema 注释（`manifest.Parse` 会忽略注释），或在编辑器的 YAML 设置中将 `plugin.yaml` 映射到该 Schema，以获得补全与即时校验：
+`plugin.yaml` 的已发布 JSON Schema 位于 `https://nsgo.games/schemas/plugin.v1.json`（`manifest.SchemaURL`）。可在 `plugin.yaml` 首行添加 Schema 注释（`manifest.Parse` 会忽略注释），或在编辑器的 YAML 设置中将 `plugin.yaml` 映射到该 Schema，以获得补全与即时校验：
 
 ```yaml
-# yaml-language-server: $schema=https://game.nsgo.dev/schemas/plugin.v1.json
+# yaml-language-server: $schema=https://nsgo.games/schemas/plugin.v1.json
 ```

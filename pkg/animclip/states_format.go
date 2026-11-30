@@ -25,7 +25,7 @@ const StateMachineVersion = 1
 const AnyState = "*"
 
 // StateMachineSchemaURL is where the JSON Schema of version 1 sprite state machine documents is published.
-const StateMachineSchemaURL = "https://game.nsgo.dev/schemas/states.v1.json"
+const StateMachineSchemaURL = "https://nsgo.games/schemas/states.v1.json"
 
 // StateMachineSchemaComment is the first line EncodeStateMachine writes, pointing YAML language servers at StateMachineSchemaURL.
 const StateMachineSchemaComment = "# yaml-language-server: $schema=" + StateMachineSchemaURL

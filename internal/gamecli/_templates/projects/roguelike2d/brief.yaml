@@ -1,4 +1,4 @@
-# yaml-language-server: $schema=https://game.nsgo.dev/schemas/brief.v1.json
+# yaml-language-server: $schema=https://nsgo.games/schemas/brief.v1.json
 version: 1
 basis: assumption
 pitch: 'A turn-based roguelike: floors generated from a seed, bump-to-attack combat, weighted loot, stats with equipment and tonics, two abilities, permadeath and a run summary'

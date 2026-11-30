@@ -10,35 +10,35 @@ import "github.com/nsgo-dev/game/pkg/jsonschema"
 
 | 格式 | Schema | 文件 |
 | --- | --- | --- |
-| 场景，版本 1 | `https://game.nsgo.dev/schemas/scene.v1.json` | `*.scene.yaml`，由 `sceneformat.Parse` 读取 |
-| 场景，版本 2 | `https://game.nsgo.dev/schemas/scene.v2.json` | 实例化或继承其他场景文件、引用 glTF 模型、放置粒子发射器，或含分层瓦片地图或 LDtk 关卡的 `*.scene.yaml`，由 `sceneformat.Parse` 读取 |
-| 场景，版本 3 | `https://game.nsgo.dev/schemas/scene.v3.json` | 使用视差或重复图层或瓦片地图偏移（及全部版本 2 特性）的 `*.scene.yaml`，由 `sceneformat.Parse` 读取 |
-| 场景，版本 4 | `https://game.nsgo.dev/schemas/scene.v4.json` | 包含 3D 光源、场景环境（天空、环境光/IBL、雾效、色调映射、曝光）、3D 相机、反射探针或光照探针网格（及全部版本 3 特性）的 `*.scene.yaml`，由 `sceneformat.Parse` 读取 |
-| 光照探针网格，版本 1 | `https://game.nsgo.dev/schemas/lightprobes.v1.json` | 由编辑器烘焙、场景 `lightProbeGrid.data` 指定的 `*.probes.yaml`，由 `render3d.ParseLightProbeGrid` 和 `render3d.LoadLightProbeGridFS` 读取 |
-| 图块集，版本 1 | `https://game.nsgo.dev/schemas/tileset.v1.json` | `*.tileset.yaml`，由 `tilemap.ParseTileset` 和 `tilemap.LoadTilesetFS` 读取 |
-| 导入设置，版本 1 | `https://game.nsgo.dev/schemas/import.v1.json` | 资源旁的 `*.import.yaml`，由 `importsettings.Parse` 和 `game assets` 读取，其中的署名由 `game release` 和 `game credits` 读取（见[命令行](cli.md#assets)） |
-| 生成资源来源，版本 1 | `https://game.nsgo.dev/schemas/source.v1.json` | 生成资源旁的 `*.source.yaml`，在编辑器中选定候选资源时写入并由 `credits` 与 `game release` 检查许可证，由 `importsettings.ParseAssetSource` 读取 |
-| 体素世界，版本 1 | `https://game.nsgo.dev/schemas/voxel.v1.json` | `*.voxel.yaml`，由 `voxel.Parse` 和 `voxel.LoadYAML` 读取 |
-| 本地化字符串表，版本 1 | `https://game.nsgo.dev/schemas/l10n.v1.json` | 每种语言一个 `*.yaml` 文件（如 `locales/en.yaml`），由 `l10n.ParseYAML` 和 `l10n.Catalog.LoadYAML` 读取 |
-| 地形定义，版本 1 | `https://game.nsgo.dev/schemas/terrain.v1.json` | `*.terrain.yaml`，由 `world3d.ParseTerrain` 和 `world3d.LoadTerrainFS` 读取 |
-| 3D 网格地图，版本 1 | `https://game.nsgo.dev/schemas/gridmap.v1.json` | `*.gridmap.yaml`，由 `world3d.ParseGridMap` 和 `world3d.LoadGridMapFS` 读取 |
-| 3D 植被层，版本 1 | `https://game.nsgo.dev/schemas/foliage.v1.json` | `*.foliage.yaml`，由 `world3d.ParseFoliage` 和 `world3d.LoadFoliageFS` 读取 |
-| 导航网格，版本 1 | `https://game.nsgo.dev/schemas/navmesh.v1.json` | `game navmesh` 烘焙、场景 `navMesh` 指定的 `*.navmesh.yaml`，由 `navbake3d.Parse` 和 `navbake3d.LoadFS` 读取（见 [navbake3d](navbake3d.md)） |
-| 项目文件，版本 1 | `https://game.nsgo.dev/schemas/game.v1.json` | 项目根目录的 `game.yaml`，由 `project.Parse` 读取 |
-| 插件清单，版本 1 | `https://game.nsgo.dev/schemas/plugin.v1.json` | Go 插件模块根目录的 `plugin.yaml`，由 `manifest.Parse` 和 `manifest.ParseFS` 读取（见[插件](plugins.md)） |
-| 行为树，版本 1 | `https://game.nsgo.dev/schemas/bt.v1.json` | `*.bt.yaml`，由 `ai.ParseBehaviorTree` 和 `ai.LoadBehaviorTreeFS` 读取 |
-| AI 状态树，版本 1 | `https://game.nsgo.dev/schemas/statetree.v1.json` | `*.statetree.yaml`，由 `ai.ParseStateTree` 和 `ai.LoadStateTreeFS` 读取 |
-| 过场动画，版本 1 | `https://game.nsgo.dev/schemas/cutscene.v1.json` | `*.cutscene.yaml` 视频过场动画，由 `cutscene.Parse` 读取 |
-| 过场动画，版本 2 | `https://game.nsgo.dev/schemas/cutscene.v2.json` | `*.cutscene.yaml` 视频或时间轴过场动画，由 `cutscene.Parse` 读取 |
-| 试玩配置，版本 1 | `https://game.nsgo.dev/schemas/playtest.v1.json` | `playtest.yaml`，由 `playtest.ParseConfig`、`go tool game playtest` 与 `game_playtest` 读取（见 [playtest](playtest.md)） |
-| 触屏控件布局，版本 1 | `https://game.nsgo.dev/schemas/touchlayout.v1.json` | `*.touch.yaml`，由 `input.ParseTouchLayout` 和 `input.TouchControls.Load` 读取（见 [input](input.md#屏幕触控控件)） |
-| 游戏界面屏幕，版本 1 | `https://game.nsgo.dev/schemas/screen.v1.json` | `*.screen.yaml`，由 `gameui.ParseScreen` 和 `gameui.LoadScreenFS` 读取 |
-| 精灵状态机，版本 1 | `https://game.nsgo.dev/schemas/states.v1.json` | `*.states.yaml`，由 `animclip.ParseStateMachine` 和 `animclip.FSStates` 读取 |
-| 粒子发射器（2D），版本 1 | `https://game.nsgo.dev/schemas/particles.v1.json` | `*.particles.yaml` / `*.emitter.yaml`，由 `particles.UnmarshalConfigYAML` 和 `particles.LoadConfigFS` 读取 |
-| 网络线路消息 Schema，版本 1 | `https://game.nsgo.dev/schemas/wire.v1.json` | `*.wire.yaml`，由 `wire.Parse` 和 `game wire` 读取（见 [netplay/wire](netplay-wire.md)） |
-| 模组清单，版本 1 | `https://game.nsgo.dev/schemas/mod.v1.json` | 模组目录根部的 `mod.yaml`（版本 1），由 `modding.ParseManifest` 读取（见 [modding](modding.md)） |
-| 模组清单，版本 2 | `https://game.nsgo.dev/schemas/mod.v2.json` | `mod.yaml`（版本 2，支持可选依赖、冲突声明、平台过滤与内容叠加），由 `modding.ParseManifest` 读取（见 [modding](modding.md)） |
-| 本地提醒，版本 1 | `https://game.nsgo.dev/schemas/reminders.v1.json` | `reminders.yaml`，由 `liveops.ParseReminders` 和 `liveops.LoadRemindersFS` 读取（见 [liveops](liveops.md#本地提醒)） |
+| 场景，版本 1 | `https://nsgo.games/schemas/scene.v1.json` | `*.scene.yaml`，由 `sceneformat.Parse` 读取 |
+| 场景，版本 2 | `https://nsgo.games/schemas/scene.v2.json` | 实例化或继承其他场景文件、引用 glTF 模型、放置粒子发射器，或含分层瓦片地图或 LDtk 关卡的 `*.scene.yaml`，由 `sceneformat.Parse` 读取 |
+| 场景，版本 3 | `https://nsgo.games/schemas/scene.v3.json` | 使用视差或重复图层或瓦片地图偏移（及全部版本 2 特性）的 `*.scene.yaml`，由 `sceneformat.Parse` 读取 |
+| 场景，版本 4 | `https://nsgo.games/schemas/scene.v4.json` | 包含 3D 光源、场景环境（天空、环境光/IBL、雾效、色调映射、曝光）、3D 相机、反射探针或光照探针网格（及全部版本 3 特性）的 `*.scene.yaml`，由 `sceneformat.Parse` 读取 |
+| 光照探针网格，版本 1 | `https://nsgo.games/schemas/lightprobes.v1.json` | 由编辑器烘焙、场景 `lightProbeGrid.data` 指定的 `*.probes.yaml`，由 `render3d.ParseLightProbeGrid` 和 `render3d.LoadLightProbeGridFS` 读取 |
+| 图块集，版本 1 | `https://nsgo.games/schemas/tileset.v1.json` | `*.tileset.yaml`，由 `tilemap.ParseTileset` 和 `tilemap.LoadTilesetFS` 读取 |
+| 导入设置，版本 1 | `https://nsgo.games/schemas/import.v1.json` | 资源旁的 `*.import.yaml`，由 `importsettings.Parse` 和 `game assets` 读取，其中的署名由 `game release` 和 `game credits` 读取（见[命令行](cli.md#assets)） |
+| 生成资源来源，版本 1 | `https://nsgo.games/schemas/source.v1.json` | 生成资源旁的 `*.source.yaml`，在编辑器中选定候选资源时写入并由 `credits` 与 `game release` 检查许可证，由 `importsettings.ParseAssetSource` 读取 |
+| 体素世界，版本 1 | `https://nsgo.games/schemas/voxel.v1.json` | `*.voxel.yaml`，由 `voxel.Parse` 和 `voxel.LoadYAML` 读取 |
+| 本地化字符串表，版本 1 | `https://nsgo.games/schemas/l10n.v1.json` | 每种语言一个 `*.yaml` 文件（如 `locales/en.yaml`），由 `l10n.ParseYAML` 和 `l10n.Catalog.LoadYAML` 读取 |
+| 地形定义，版本 1 | `https://nsgo.games/schemas/terrain.v1.json` | `*.terrain.yaml`，由 `world3d.ParseTerrain` 和 `world3d.LoadTerrainFS` 读取 |
+| 3D 网格地图，版本 1 | `https://nsgo.games/schemas/gridmap.v1.json` | `*.gridmap.yaml`，由 `world3d.ParseGridMap` 和 `world3d.LoadGridMapFS` 读取 |
+| 3D 植被层，版本 1 | `https://nsgo.games/schemas/foliage.v1.json` | `*.foliage.yaml`，由 `world3d.ParseFoliage` 和 `world3d.LoadFoliageFS` 读取 |
+| 导航网格，版本 1 | `https://nsgo.games/schemas/navmesh.v1.json` | `game navmesh` 烘焙、场景 `navMesh` 指定的 `*.navmesh.yaml`，由 `navbake3d.Parse` 和 `navbake3d.LoadFS` 读取（见 [navbake3d](navbake3d.md)） |
+| 项目文件，版本 1 | `https://nsgo.games/schemas/game.v1.json` | 项目根目录的 `game.yaml`，由 `project.Parse` 读取 |
+| 插件清单，版本 1 | `https://nsgo.games/schemas/plugin.v1.json` | Go 插件模块根目录的 `plugin.yaml`，由 `manifest.Parse` 和 `manifest.ParseFS` 读取（见[插件](plugins.md)） |
+| 行为树，版本 1 | `https://nsgo.games/schemas/bt.v1.json` | `*.bt.yaml`，由 `ai.ParseBehaviorTree` 和 `ai.LoadBehaviorTreeFS` 读取 |
+| AI 状态树，版本 1 | `https://nsgo.games/schemas/statetree.v1.json` | `*.statetree.yaml`，由 `ai.ParseStateTree` 和 `ai.LoadStateTreeFS` 读取 |
+| 过场动画，版本 1 | `https://nsgo.games/schemas/cutscene.v1.json` | `*.cutscene.yaml` 视频过场动画，由 `cutscene.Parse` 读取 |
+| 过场动画，版本 2 | `https://nsgo.games/schemas/cutscene.v2.json` | `*.cutscene.yaml` 视频或时间轴过场动画，由 `cutscene.Parse` 读取 |
+| 试玩配置，版本 1 | `https://nsgo.games/schemas/playtest.v1.json` | `playtest.yaml`，由 `playtest.ParseConfig`、`go tool game playtest` 与 `game_playtest` 读取（见 [playtest](playtest.md)） |
+| 触屏控件布局，版本 1 | `https://nsgo.games/schemas/touchlayout.v1.json` | `*.touch.yaml`，由 `input.ParseTouchLayout` 和 `input.TouchControls.Load` 读取（见 [input](input.md#屏幕触控控件)） |
+| 游戏界面屏幕，版本 1 | `https://nsgo.games/schemas/screen.v1.json` | `*.screen.yaml`，由 `gameui.ParseScreen` 和 `gameui.LoadScreenFS` 读取 |
+| 精灵状态机，版本 1 | `https://nsgo.games/schemas/states.v1.json` | `*.states.yaml`，由 `animclip.ParseStateMachine` 和 `animclip.FSStates` 读取 |
+| 粒子发射器（2D），版本 1 | `https://nsgo.games/schemas/particles.v1.json` | `*.particles.yaml` / `*.emitter.yaml`，由 `particles.UnmarshalConfigYAML` 和 `particles.LoadConfigFS` 读取 |
+| 网络线路消息 Schema，版本 1 | `https://nsgo.games/schemas/wire.v1.json` | `*.wire.yaml`，由 `wire.Parse` 和 `game wire` 读取（见 [netplay/wire](netplay-wire.md)） |
+| 模组清单，版本 1 | `https://nsgo.games/schemas/mod.v1.json` | 模组目录根部的 `mod.yaml`（版本 1），由 `modding.ParseManifest` 读取（见 [modding](modding.md)） |
+| 模组清单，版本 2 | `https://nsgo.games/schemas/mod.v2.json` | `mod.yaml`（版本 2，支持可选依赖、冲突声明、平台过滤与内容叠加），由 `modding.ParseManifest` 读取（见 [modding](modding.md)） |
+| 本地提醒，版本 1 | `https://nsgo.games/schemas/reminders.v1.json` | `reminders.yaml`，由 `liveops.ParseReminders` 和 `liveops.LoadRemindersFS` 读取（见 [liveops](liveops.md#本地提醒)） |
 | 数据表 | 用 `datatable.Schema[T]` 按行类型生成 | `*.yaml`，由 `datatable.LoadYAML` 读取 |
 
 其余格式在各自的 YAML 加载器落地时补上 Schema：模组清单（#474）、项目文件（#488）、共享资源（#485）、骨骼绑定（#475）和本地化表（#473）。
@@ -50,7 +50,7 @@ Schema 的 URL 带有格式版本号。`scene.v4.json` 已在 `scene.v1.json`、
 场景文件在第一行写明自己的 Schema，`sceneformat.Encode` 每次保存都会写入这一行：
 
 ```yaml
-# yaml-language-server: $schema=https://game.nsgo.dev/schemas/scene.v1.json
+# yaml-language-server: $schema=https://nsgo.games/schemas/scene.v1.json
 version: 1
 name: Cave Room
 ```
@@ -62,7 +62,7 @@ YAML 语言服务器（`yaml-language-server`）会读取这条注释，VS Code 
 ```json
 {
   "yaml.schemas": {
-    "https://game.nsgo.dev/schemas/scene.v1.json": "*.scene.yaml"
+    "https://nsgo.games/schemas/scene.v1.json": "*.scene.yaml"
   }
 }
 ```
@@ -83,7 +83,7 @@ Schema 一次只看一个文件，因此跨越整个文档的规则仍由 `Parse
 
 ## 在 CI 中检查 Schema
 
-`tools/gameschema` 把已发布的 Schema 写入 `website/public/schemas`，网站在 `https://game.nsgo.dev/schemas/` 提供这些文件。修改某种格式的 Go 类型或文档注释后，在仓库根目录重新生成：
+`tools/gameschema` 把已发布的 Schema 写入 `website/public/schemas`，网站在 `https://nsgo.games/schemas/` 提供这些文件。修改某种格式的 Go 类型或文档注释后，在仓库根目录重新生成：
 
 ```sh
 go run ./tools/gameschema

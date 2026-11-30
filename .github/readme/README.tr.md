@@ -30,13 +30,13 @@
 </p>
 
 <p align="center">
-  <a href="https://game.nsgo.dev">Web sitesi</a> ·
-  <a href="https://game.nsgo.dev/docs/">Belgeler</a> ·
-  <a href="https://game.nsgo.dev/zh/docs/">中文文档</a> ·
-  <a href="https://game.nsgo.dev/playground/">Playground</a> ·
-  <a href="https://game.nsgo.dev/showcase/">Vitrin</a> ·
-  <a href="https://game.nsgo.dev/docs/api/">API Başvurusu</a> ·
-  <a href="https://game.nsgo.dev/llms.txt">llms.txt</a>
+  <a href="https://nsgo.games">Web sitesi</a> ·
+  <a href="https://nsgo.games/docs/">Belgeler</a> ·
+  <a href="https://nsgo.games/zh/docs/">中文文档</a> ·
+  <a href="https://nsgo.games/playground/">Playground</a> ·
+  <a href="https://nsgo.games/showcase/">Vitrin</a> ·
+  <a href="https://nsgo.games/docs/api/">API Başvurusu</a> ·
+  <a href="https://nsgo.games/llms.txt">llms.txt</a>
 </p>
 
 ---
@@ -88,7 +88,7 @@ Adım adım anlatımın tamamı için [Başlarken](../../docs/en/getting-started
 
 ## Paketlere Genel Bakış
 
-`github.com/nsgo-dev/game` içinden yalnızca ihtiyacınız olanı içe aktarın. 141 paketin tamamını içeren etkileşimli kataloğa [game.nsgo.dev/packages](https://game.nsgo.dev/packages/) adresinden göz atın veya [API Kararlılığı](../../docs/en/stability.md) ([中文](../../docs/zh/stability.md)) sayfasına bakın.
+`github.com/nsgo-dev/game` içinden yalnızca ihtiyacınız olanı içe aktarın. 141 paketin tamamını içeren etkileşimli kataloğa [nsgo.games/packages](https://nsgo.games/packages/) adresinden göz atın veya [API Kararlılığı](../../docs/en/stability.md) ([中文](../../docs/zh/stability.md)) sayfasına bakın.
 
 | Alan | Temel Paketler |
 | --- | --- |
@@ -119,7 +119,7 @@ Adım adım anlatımın tamamı için [Başlarken](../../docs/en/getting-started
 
 ## Oynanabilir Örnekler
 
-Örnekleri doğrudan tarayıcınızda [Playground](https://game.nsgo.dev/playground/) üzerinde deneyin veya `go tool nsgo dev ./examples/<name>` ile yerel olarak çalıştırın.
+Örnekleri doğrudan tarayıcınızda [Playground](https://nsgo.games/playground/) üzerinde deneyin veya `go tool nsgo dev ./examples/<name>` ile yerel olarak çalıştırın.
 
 | Örnek | Tür / Odak | Kaynak |
 | --- | --- | --- |
@@ -166,7 +166,7 @@ game/
 ├─ skills/              Agent Skills paketi (bunx skills add nsgo-dev/game)
 ├─ docs/                iki dilli site belgeleri (en/ ve zh/)
 ├─ design/editor/       pkg/editor'ün uyguladığı düzenleyici tasarım çizim tahtaları
-├─ website/             https://game.nsgo.dev adresindeki resmi site (TanStack Start + React)
+├─ website/             https://nsgo.games adresindeki resmi site (TanStack Start + React)
 ├─ benchmarks/          kıyaslama referans değerleri ve paket boyutu bütçeleri
 ├─ tools/               katkıda bulunanlar için araç modülü (changelog, agenteval, gameschema, gameapi, pixelfxref)
 └─ changelog.d/         sürüm değişiklik günlüğü parçaları

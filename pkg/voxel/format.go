@@ -16,7 +16,7 @@ import (
 const FormatVersion = 1
 
 // SchemaURL is where the JSON Schema of version 1 voxel world documents is published.
-const SchemaURL = "https://game.nsgo.dev/schemas/voxel.v1.json"
+const SchemaURL = "https://nsgo.games/schemas/voxel.v1.json"
 
 // SchemaComment is the first line [Encode] writes so YAML language servers validate
 // and complete voxel world files automatically.

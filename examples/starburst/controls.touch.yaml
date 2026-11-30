@@ -1,4 +1,4 @@
-# yaml-language-server: $schema=https://game.nsgo.dev/schemas/touchlayout.v1.json
+# yaml-language-server: $schema=https://nsgo.games/schemas/touchlayout.v1.json
 version: 1
 reference: {width: 844, height: 390}
 maxScale: 1.5

@@ -30,13 +30,13 @@
 </p>
 
 <p align="center">
-  <a href="https://game.nsgo.dev">Website</a> ·
-  <a href="https://game.nsgo.dev/docs/">Docs</a> ·
-  <a href="https://game.nsgo.dev/zh/docs/">中文文档</a> ·
-  <a href="https://game.nsgo.dev/playground/">Playground</a> ·
-  <a href="https://game.nsgo.dev/showcase/">Showcase</a> ·
-  <a href="https://game.nsgo.dev/docs/api/">API Reference</a> ·
-  <a href="https://game.nsgo.dev/llms.txt">llms.txt</a>
+  <a href="https://nsgo.games">Website</a> ·
+  <a href="https://nsgo.games/docs/">Docs</a> ·
+  <a href="https://nsgo.games/zh/docs/">中文文档</a> ·
+  <a href="https://nsgo.games/playground/">Playground</a> ·
+  <a href="https://nsgo.games/showcase/">Showcase</a> ·
+  <a href="https://nsgo.games/docs/api/">API Reference</a> ·
+  <a href="https://nsgo.games/llms.txt">llms.txt</a>
 </p>
 
 ---
@@ -88,7 +88,7 @@ See [Getting Started](docs/en/getting-started.md) ([中文](docs/zh/getting-star
 
 ## Package Overview
 
-Import only what you need from `github.com/nsgo-dev/game`. Browse the full interactive catalog of all 141 packages at [game.nsgo.dev/packages](https://game.nsgo.dev/packages/) or check [API Stability](docs/en/stability.md) ([中文](docs/zh/stability.md)).
+Import only what you need from `github.com/nsgo-dev/game`. Browse the full interactive catalog of all 141 packages at [nsgo.games/packages](https://nsgo.games/packages/) or check [API Stability](docs/en/stability.md) ([中文](docs/zh/stability.md)).
 
 | Area | Key Packages |
 | --- | --- |
@@ -119,7 +119,7 @@ Scaffold a working, tested game in any of 17 genres with `go run github.com/nsgo
 
 ## Playable Examples
 
-Try the examples directly in your browser in the [Playground](https://game.nsgo.dev/playground/) or run them locally with `go tool nsgo dev ./examples/<name>`.
+Try the examples directly in your browser in the [Playground](https://nsgo.games/playground/) or run them locally with `go tool nsgo dev ./examples/<name>`.
 
 | Example | Genre / Focus | Source |
 | --- | --- | --- |
@@ -166,7 +166,7 @@ game/
 ├─ skills/              Agent Skills package (bunx skills add nsgo-dev/game)
 ├─ docs/                bilingual site documentation (en/ and zh/)
 ├─ design/editor/       editor design artboards that pkg/editor implements
-├─ website/             official site at https://game.nsgo.dev (TanStack Start + React)
+├─ website/             official site at https://nsgo.games (TanStack Start + React)
 ├─ benchmarks/          bench baseline and package size budgets
 ├─ tools/               contributor tooling module (changelog, agenteval, gameschema, gameapi, pixelfxref)
 └─ changelog.d/         release changelog fragments

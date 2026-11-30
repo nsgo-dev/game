@@ -1,6 +1,6 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
-  "$id": "https://game.nsgo.dev/schemas/touchlayout.v1.json",
+  "$id": "https://nsgo.games/schemas/touchlayout.v1.json",
   "title": "NSGo game touch layout (version 1)",
   "description": "TouchLayout is the root of a versioned YAML document that declares a game's on-screen touch controls, which NewTouchControls builds.\n\nLengths are in points on a screen of Reference size. TouchControls scales them by the smaller of the safe area's width and height over Reference's, so the layout keeps its proportions on any screen, and never makes a control smaller than MinTouchTarget.",
   "type": "object",

@@ -1,6 +1,6 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
-  "$id": "https://game.nsgo.dev/schemas/playtest.v1.json",
+  "$id": "https://nsgo.games/schemas/playtest.v1.json",
   "title": "NSGo game playtest (version 1)",
   "description": "Config is the root of a versioned playtest.yaml document describing the scope, seeded runs, bot profile and measured metrics with goals.",
   "type": "object",

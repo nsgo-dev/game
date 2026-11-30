@@ -24,7 +24,7 @@ const Suffix = ".import.yaml"
 const CurrentVersion = 1
 
 // SchemaURL is where the JSON Schema of version 1 sidecars is published. Encode names it in a yaml-language-server comment on a sidecar's first line, so editors that run the YAML language server validate and complete the file as it is written.
-const SchemaURL = "https://game.nsgo.dev/schemas/import.v1.json"
+const SchemaURL = "https://nsgo.games/schemas/import.v1.json"
 
 // SchemaComment is the first line Encode writes: a YAML comment that points a YAML language server at SchemaURL. Parse ignores it like any other comment.
 const SchemaComment = "# yaml-language-server: $schema=" + SchemaURL

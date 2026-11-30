@@ -186,8 +186,8 @@ if !m.SupportsPlatform("web") {
 
 ## JSON Schema
 
-The published JSON Schema for `plugin.yaml` is at `https://game.nsgo.dev/schemas/plugin.v1.json` (`manifest.SchemaURL`). Add a schema comment on the first line of `plugin.yaml` (ignored by `manifest.Parse`) or map `plugin.yaml` in your editor's YAML settings for completion and inline validation:
+The published JSON Schema for `plugin.yaml` is at `https://nsgo.games/schemas/plugin.v1.json` (`manifest.SchemaURL`). Add a schema comment on the first line of `plugin.yaml` (ignored by `manifest.Parse`) or map `plugin.yaml` in your editor's YAML settings for completion and inline validation:
 
 ```yaml
-# yaml-language-server: $schema=https://game.nsgo.dev/schemas/plugin.v1.json
+# yaml-language-server: $schema=https://nsgo.games/schemas/plugin.v1.json
 ```

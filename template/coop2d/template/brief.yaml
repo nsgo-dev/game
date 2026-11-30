@@ -1,4 +1,4 @@
-# yaml-language-server: $schema=https://game.nsgo.dev/schemas/brief.v1.json
+# yaml-language-server: $schema=https://nsgo.games/schemas/brief.v1.json
 version: 1
 basis: assumption
 pitch: 'The authoritative rules of a 2D co-op room: room codes and invite links, a fixed tick, rejoining within a grace period, teammate revival and solo respawn, with no network transport yet'

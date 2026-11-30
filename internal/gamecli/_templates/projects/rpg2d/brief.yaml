@@ -1,4 +1,4 @@
-# yaml-language-server: $schema=https://game.nsgo.dev/schemas/brief.v1.json
+# yaml-language-server: $schema=https://nsgo.games/schemas/brief.v1.json
 version: 1
 basis: assumption
 pitch: 'A top-down RPG: a town and a meadow, people with branching dialogue, an inventory with equipment, one quest, turn-based battles and three save slots'

@@ -1,6 +1,6 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
-  "$id": "https://game.nsgo.dev/schemas/scene.v4.json",
+  "$id": "https://nsgo.games/schemas/scene.v4.json",
   "title": "NSGo game scene (version 4)",
   "description": "SceneDoc is the root of a versioned YAML scene document.",
   "type": "object",

@@ -119,7 +119,7 @@ CI's `templates` job needs no edit for a new template: it lists `template/templa
 
 ## Template manifests
 
-Every template ships a `template.yaml` beside `game.yaml`, which describes it to the tools that offer it: `game new -list` prints its `summary`, `game new -list -json` prints the whole manifest, the editor Start Screen takes the card's title, summary and dimension from it, and the editor MCP tool `templates_list` returns it filtered by genre, dimension, orientation, input and player count. The format is read and written by `pkg/tooling/templatemeta` (`Parse`, `Validate`, `Encode`), and its JSON Schema is published at `https://game.nsgo.dev/schemas/template.v1.json`.
+Every template ships a `template.yaml` beside `game.yaml`, which describes it to the tools that offer it: `game new -list` prints its `summary`, `game new -list -json` prints the whole manifest, the editor Start Screen takes the card's title, summary and dimension from it, and the editor MCP tool `templates_list` returns it filtered by genre, dimension, orientation, input and player count. The format is read and written by `pkg/tooling/templatemeta` (`Parse`, `Validate`, `Encode`), and its JSON Schema is published at `https://nsgo.games/schemas/template.v1.json`.
 
 | Field | Meaning |
 | --- | --- |

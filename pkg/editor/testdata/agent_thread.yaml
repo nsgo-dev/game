@@ -1,4 +1,4 @@
-# yaml-language-server: $schema=https://game.nsgo.dev/schemas/agent-thread.v1.json
+# yaml-language-server: $schema=https://nsgo.games/schemas/agent-thread.v1.json
 version: 1
 id: door-lever-pulls
 title: Door opens after two lever pulls

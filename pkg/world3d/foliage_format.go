@@ -18,7 +18,7 @@ import (
 const FoliageFormatVersion = 1
 
 // FoliageSchemaURL is where the JSON Schema of version 1 foliage documents is published.
-const FoliageSchemaURL = "https://game.nsgo.dev/schemas/foliage.v1.json"
+const FoliageSchemaURL = "https://nsgo.games/schemas/foliage.v1.json"
 
 // FoliageSchemaComment is the first line [EncodeFoliage] writes so YAML language
 // servers validate and complete foliage definition files automatically.

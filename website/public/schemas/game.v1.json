@@ -1,6 +1,6 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
-  "$id": "https://game.nsgo.dev/schemas/game.v1.json",
+  "$id": "https://nsgo.games/schemas/game.v1.json",
   "title": "NSGo game project (version 1)",
   "description": "File is the root of a versioned game.yaml project file.",
   "type": "object",

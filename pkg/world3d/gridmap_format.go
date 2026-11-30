@@ -19,7 +19,7 @@ import (
 const GridMapFormatVersion = 1
 
 // GridMapSchemaURL is where the JSON Schema of version 1 grid map documents is published.
-const GridMapSchemaURL = "https://game.nsgo.dev/schemas/gridmap.v1.json"
+const GridMapSchemaURL = "https://nsgo.games/schemas/gridmap.v1.json"
 
 // GridMapSchemaComment is the first line [EncodeGridMap] writes so YAML language
 // servers validate and complete grid map files automatically.

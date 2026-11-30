@@ -10,7 +10,7 @@ import (
 )
 
 func TestCutsceneRefsAndMove(t *testing.T) {
-	const cut = `# yaml-language-server: $schema=https://game.nsgo.dev/schemas/cutscene.v2.json
+	const cut = `# yaml-language-server: $schema=https://nsgo.games/schemas/cutscene.v2.json
 version: 2
 kind: timeline
 scene: scenes/level_01.scene.yaml

@@ -17,7 +17,7 @@ import (
 	"github.com/nsgo-dev/nsgo/nsgotest"
 )
 
-const knightStatesFixtureYAML = `# yaml-language-server: $schema=https://game.nsgo.dev/schemas/states.v1.json
+const knightStatesFixtureYAML = `# yaml-language-server: $schema=https://nsgo.games/schemas/states.v1.json
 version: 1
 name: Knight
 entry: idle

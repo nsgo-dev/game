@@ -31,7 +31,7 @@ const FileName = "game.yaml"
 const CurrentVersion = 1
 
 // SchemaURL is where the JSON Schema of version 1 project files (game.yaml) is published.
-const SchemaURL = "https://game.nsgo.dev/schemas/game.v1.json"
+const SchemaURL = "https://nsgo.games/schemas/game.v1.json"
 
 // File is the root of a versioned game.yaml project file.
 type File struct {

@@ -22,7 +22,7 @@ const FileName = "playtest.yaml"
 const CurrentVersion = 1
 
 // SchemaURL is where the JSON Schema of version 1 playtest files (playtest.yaml) is published.
-const SchemaURL = "https://game.nsgo.dev/schemas/playtest.v1.json"
+const SchemaURL = "https://nsgo.games/schemas/playtest.v1.json"
 
 // SchemaComment is the yaml-language-server header line EncodeConfig writes at the top of playtest.yaml.
 const SchemaComment = "# yaml-language-server: $schema=" + SchemaURL

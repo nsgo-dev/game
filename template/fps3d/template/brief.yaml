@@ -1,4 +1,4 @@
-# yaml-language-server: $schema=https://game.nsgo.dev/schemas/brief.v1.json
+# yaml-language-server: $schema=https://nsgo.games/schemas/brief.v1.json
 version: 1
 basis: assumption
 pitch: 'A first-person shooter arena in 3D: hitscan and projectile weapons, enemies that patrol, hunt and shoot, health and ammo pickups and three waves to clear'

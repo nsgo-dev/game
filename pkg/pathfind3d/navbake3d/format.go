@@ -19,7 +19,7 @@ import (
 const FormatVersion = 1
 
 // SchemaURL is where the JSON Schema of version 1 navigation mesh files is published.
-const SchemaURL = "https://game.nsgo.dev/schemas/navmesh.v1.json"
+const SchemaURL = "https://nsgo.games/schemas/navmesh.v1.json"
 
 const fixNavMeshDoc = "correct the navigation mesh file to match its version 1 schema in docs/en/navbake3d.md, or bake it again with game navmesh"
 

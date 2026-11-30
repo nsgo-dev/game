@@ -594,7 +594,7 @@ func TestExportPanelExperimentalPresetsBadgeLinkAndNonBlockingBuild(t *testing.T
 		if !ok {
 			t.Fatalf("ExportPresetExperimental(%q) = false, want true", plat)
 		}
-		if info.DocsURL != "https://game.nsgo.dev/docs/platforms/#experimental-targets" {
+		if info.DocsURL != "https://nsgo.games/docs/platforms/#experimental-targets" {
 			t.Fatalf("DocsURL(%q) = %q", plat, info.DocsURL)
 		}
 		if info.Missing == "" || !strings.HasPrefix(info.IssueURL, "https://github.com/nsgo-dev/nsgo/issues/") {
@@ -619,7 +619,7 @@ func TestExportPanelExperimentalPresetsBadgeLinkAndNonBlockingBuild(t *testing.T
 			t.Fatalf("export-preset-experimental-%s text = %q, want Experimental", plat, got)
 		}
 		note := app.Find("id:export-preset-experimental-note-" + plat)
-		if got := allText(note); !strings.Contains(got, "https://game.nsgo.dev/docs/platforms/#experimental-targets") {
+		if got := allText(note); !strings.Contains(got, "https://nsgo.games/docs/platforms/#experimental-targets") {
 			t.Fatalf("export-preset-experimental-note-%s text = %q, want platform support URL", plat, got)
 		}
 	}
@@ -627,7 +627,7 @@ func TestExportPanelExperimentalPresetsBadgeLinkAndNonBlockingBuild(t *testing.T
 	// Clicking the Experimental badge opens the platform support page.
 	app.Press("id:export-preset-experimental-harmonyos")
 	app.Settle()
-	if want := []string{"https://game.nsgo.dev/docs/platforms/#experimental-targets"}; !reflect.DeepEqual(openedURLs, want) {
+	if want := []string{"https://nsgo.games/docs/platforms/#experimental-targets"}; !reflect.DeepEqual(openedURLs, want) {
 		t.Fatalf("openedURLs = %v, want %v", openedURLs, want)
 	}
 
@@ -644,7 +644,7 @@ func TestExportPanelExperimentalPresetsBadgeLinkAndNonBlockingBuild(t *testing.T
 	if len(runnerArgs) != 1 {
 		t.Fatalf("ExportCommandRunner calls = %d, want 1", len(runnerArgs))
 	}
-	if out := ed.ExportOutputText(); !strings.Contains(out, `target platform "harmonyos" is experimental`) || !strings.Contains(out, "https://game.nsgo.dev/docs/platforms/#experimental-targets") || !strings.Contains(out, "https://github.com/nsgo-dev/nsgo/issues/1521") {
+	if out := ed.ExportOutputText(); !strings.Contains(out, `target platform "harmonyos" is experimental`) || !strings.Contains(out, "https://nsgo.games/docs/platforms/#experimental-targets") || !strings.Contains(out, "https://github.com/nsgo-dev/nsgo/issues/1521") {
 		t.Fatalf("export output log missing experimental warning:\n%s", out)
 	}
 
@@ -666,7 +666,7 @@ func TestExportPanelExperimentalPresetsBadgeLinkAndNonBlockingBuild(t *testing.T
 	}
 	app.Press("id:build-detail-experimental-harmonyos")
 	app.Settle()
-	if len(openedURLs) != 2 || openedURLs[1] != "https://game.nsgo.dev/docs/platforms/#experimental-targets" {
+	if len(openedURLs) != 2 || openedURLs[1] != "https://nsgo.games/docs/platforms/#experimental-targets" {
 		t.Fatalf("build detail banner openedURLs = %v, want platform support URL", openedURLs)
 	}
 }

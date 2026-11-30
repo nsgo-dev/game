@@ -42,7 +42,7 @@ autoload:
       path: scenes/arena.scene.yaml
 `
 
-const editorPhysicsSceneYAML = `# yaml-language-server: $schema=https://game.nsgo.dev/schemas/scene.v2.json
+const editorPhysicsSceneYAML = `# yaml-language-server: $schema=https://nsgo.games/schemas/scene.v2.json
 version: 2
 name: Arena
 virtualWidth: 320

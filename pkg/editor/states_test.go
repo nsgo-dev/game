@@ -92,7 +92,7 @@ func knightClipMap(t *testing.T) animclip.ClipMap {
 	}
 }
 
-const knightStatesYAML = `# yaml-language-server: $schema=https://game.nsgo.dev/schemas/states.v1.json
+const knightStatesYAML = `# yaml-language-server: $schema=https://nsgo.games/schemas/states.v1.json
 version: 1
 name: Knight
 entry: idle

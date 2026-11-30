@@ -32,7 +32,7 @@ const FileName = "plugin.yaml"
 const ManifestVersion = 1
 
 // SchemaURL is where the JSON Schema of version 1 plugin manifests (plugin.yaml) is published.
-const SchemaURL = "https://game.nsgo.dev/schemas/plugin.v1.json"
+const SchemaURL = "https://nsgo.games/schemas/plugin.v1.json"
 
 // PlatformAll is the wildcard value in Manifest.Platforms meaning every target platform is supported.
 const PlatformAll = "all"

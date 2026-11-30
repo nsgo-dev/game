@@ -7,5 +7,5 @@ contact_links:
     url: https://github.com/nsgo-dev/game/discussions
     about: Ask questions, share ideas, or discuss game architecture with the community.
   - name: Documentation
-    url: https://game.nsgo.dev/docs/
+    url: https://nsgo.games/docs/
     about: Read the package overview, frame lifecycle, and API reference.

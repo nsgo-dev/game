@@ -177,7 +177,7 @@ tree := ai.Selector(
 
 ### Behavior trees in YAML
 
-Author behavior trees in versioned `*.bt.yaml` files (`version: 1`, JSON Schema `https://game.nsgo.dev/schemas/bt.v1.json`) with `ParseBehaviorTree` / `ParseBehaviorTreeWith`, `LoadBehaviorTreeFS`, `EncodeBehaviorTree`, `BuildBehaviorTree`, and `BuildBehaviorTreeFS`:
+Author behavior trees in versioned `*.bt.yaml` files (`version: 1`, JSON Schema `https://nsgo.games/schemas/bt.v1.json`) with `ParseBehaviorTree` / `ParseBehaviorTreeWith`, `LoadBehaviorTreeFS`, `EncodeBehaviorTree`, `BuildBehaviorTree`, and `BuildBehaviorTreeFS`:
 
 ```go
 doc, err := ai.LoadBehaviorTreeFS(assetsFS, "ai/guard.bt.yaml")
@@ -278,7 +278,7 @@ _ = pathBuf
 - **Live overlay & steering guides**: pass `gamedebug.BehaviorTreeSnapshot("guard", inspector)` to [`game/pkg/tooling/gamedebug`](gamedebug.md) to show the tree with its running path highlighted, and call `overlay.DrawSteering` to draw velocity, desired velocity, target, and path guides (all stripped under `-tags release`).
 ## State trees
 
-A state tree describes designer-authored states, such as a guard's patrol and combat with nested attack and reposition, in a strict version 1 `*.statetree.yaml` file over the same blackboard and actions behavior trees use (JSON Schema `https://game.nsgo.dev/schemas/statetree.v1.json`). `ParseStateTree` / `ParseStateTreeWith`, `LoadStateTreeFS`, `ValidateStateTree`, and `EncodeStateTree` read, check, and write it:
+A state tree describes designer-authored states, such as a guard's patrol and combat with nested attack and reposition, in a strict version 1 `*.statetree.yaml` file over the same blackboard and actions behavior trees use (JSON Schema `https://nsgo.games/schemas/statetree.v1.json`). `ParseStateTree` / `ParseStateTreeWith`, `LoadStateTreeFS`, `ValidateStateTree`, and `EncodeStateTree` read, check, and write it:
 
 ```go
 doc, err := ai.LoadStateTreeFS(assetsFS, "ai/guard.statetree.yaml")
@@ -288,7 +288,7 @@ if err != nil {
 ```
 
 ```yaml
-# yaml-language-server: $schema=https://game.nsgo.dev/schemas/statetree.v1.json
+# yaml-language-server: $schema=https://nsgo.games/schemas/statetree.v1.json
 version: 1
 name: guard
 blackboard:

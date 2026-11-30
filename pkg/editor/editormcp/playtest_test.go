@@ -11,7 +11,7 @@ import (
 	"github.com/nsgo-dev/game/pkg/tooling/playtest"
 )
 
-const fixturePlaytestYAML = `# yaml-language-server: $schema=https://game.nsgo.dev/schemas/playtest.v1.json
+const fixturePlaytestYAML = `# yaml-language-server: $schema=https://nsgo.games/schemas/playtest.v1.json
 version: 1
 scope:
   project: fixture

@@ -26,7 +26,7 @@ func testPhysicsLayers(t *testing.T) *sceneformat.PhysicsLayerTable {
 	})
 }
 
-const canonicalPhysicsSceneYAML = `# yaml-language-server: $schema=https://game.nsgo.dev/schemas/scene.v2.json
+const canonicalPhysicsSceneYAML = `# yaml-language-server: $schema=https://nsgo.games/schemas/scene.v2.json
 version: 2
 name: Physics Arena
 virtualWidth: 320

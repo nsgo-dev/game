@@ -58,7 +58,7 @@ func TestLoadYAMLMatchesEquivalentJSON(t *testing.T) {
 		}
 	}`)
 
-	enYAML := []byte(`# yaml-language-server: $schema=https://game.nsgo.dev/schemas/l10n.v1.json
+	enYAML := []byte(`# yaml-language-server: $schema=https://nsgo.games/schemas/l10n.v1.json
 version: 1
 locale: en
 strings:
@@ -76,7 +76,7 @@ plurals:
     one: "{count} item in {bag}"
     other: "{count} items in {bag}"
 `)
-	zhYAML := []byte(`# yaml-language-server: $schema=https://game.nsgo.dev/schemas/l10n.v1.json
+	zhYAML := []byte(`# yaml-language-server: $schema=https://nsgo.games/schemas/l10n.v1.json
 version: 1
 locale: zh-Hans
 strings:

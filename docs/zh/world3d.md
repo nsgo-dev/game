@@ -76,7 +76,7 @@ _ = inBounds
 
 - **双线性采样与边界钳制**：`TerrainSplatMap.SampleUV` 与 `Heightmap.LayerAt` 采用与 GPU 线性边缘钳制采样一致的纹素中心双线性插值；坐标超出高度图范围时，`Heightmap.LayerAt` 返回 `ok = false` 以及钳制到边缘的采样结果。
 - **基于高度图的锐利混合**：为各层附加灰度高度图（`LoadTerrainHeightLayer`）并将 `HeightBlendContrast` 设为 `(0, 1]` 后，可通过与 `render3d` 地形着色器完全一致的代数公式 `BlendTerrainWeights` 锐化层间过渡（如岩石从泥土中突出）。
-- **纯文本定义**：`ParseTerrain` / `EncodeTerrain` 读写第 1 版 YAML（`https://game.nsgo.dev/schemas/terrain.v1.json`），声明 `size`（`[cols, rows]`）、`heightmap`（16 位灰度 PNG）、`cellSize`、`heightScale`、`origin`、`chunkSize`（每个 LOD 区块边长的格数，默认 `64`）、打包 RGBA `splatMaps` 或逐层灰度 `weightMap` PNG（`PackLayerWeightMaps`、`LoadTerrainSplatMapFromWeights`）、`heightBlendContrast`、`triplanar`、1–8 个 `layers`（支持可选 `material` 材质资源路径、`weightMap`、`uvScale`、PBR 贴图与参数和 `heightBias`），以及可选内嵌的 `foliage` 植被散布层与灰度 `densityMap` PNG（`DensityMap.EncodePNG`、`Heightmap.FoliageDensityAt`、`TerrainDoc.ScatterFoliage`）。未知字段、重名层、混用 `splatMaps` 与逐层 `weightMap`、尺寸不匹配及权重图数量不足均会返回 `*loaderr.Error`。调用 `doc.BuildHeightmap(imgs)` / `doc.BuildLOD(hm)`（或 `world3d.LoadTerrainFS(fsys, path)`）可直接从 YAML 构建运行时 `*Heightmap`、关联的 `*TerrainSplatMap`、植被密度图与 `*TerrainLOD`。`game check` 会检查所有 `*.terrain.yaml` 文件及其引用的高度图、权重图、材质资源、各层贴图以及植被网格和密度图。
+- **纯文本定义**：`ParseTerrain` / `EncodeTerrain` 读写第 1 版 YAML（`https://nsgo.games/schemas/terrain.v1.json`），声明 `size`（`[cols, rows]`）、`heightmap`（16 位灰度 PNG）、`cellSize`、`heightScale`、`origin`、`chunkSize`（每个 LOD 区块边长的格数，默认 `64`）、打包 RGBA `splatMaps` 或逐层灰度 `weightMap` PNG（`PackLayerWeightMaps`、`LoadTerrainSplatMapFromWeights`）、`heightBlendContrast`、`triplanar`、1–8 个 `layers`（支持可选 `material` 材质资源路径、`weightMap`、`uvScale`、PBR 贴图与参数和 `heightBias`），以及可选内嵌的 `foliage` 植被散布层与灰度 `densityMap` PNG（`DensityMap.EncodePNG`、`Heightmap.FoliageDensityAt`、`TerrainDoc.ScatterFoliage`）。未知字段、重名层、混用 `splatMaps` 与逐层 `weightMap`、尺寸不匹配及权重图数量不足均会返回 `*loaderr.Error`。调用 `doc.BuildHeightmap(imgs)` / `doc.BuildLOD(hm)`（或 `world3d.LoadTerrainFS(fsys, path)`）可直接从 YAML 构建运行时 `*Heightmap`、关联的 `*TerrainSplatMap`、植被密度图与 `*TerrainLOD`。`game check` 会检查所有 `*.terrain.yaml` 文件及其引用的高度图、权重图、材质资源、各层贴图以及植被网格和密度图。
 
 ## 模块化 3D `GridMap`
 
@@ -99,7 +99,7 @@ _, _, _, _ = batches, colliders, hit, ok
 
 如需将 `GridMap` 中各瓦片的 `ColliderBoxes` 加入 [`physics3d.World`](physics3d.md)，调用 `grid.AddCollidersToWorld(world, opts)`（或 `grid.BuildStaticBodies(opts)` / `grid.MergedColliderBoxes()`）。该方法会通过 `physics3d.MergeBoxes` 按 X → Z → Y 顺序贪心合并相邻对齐的格子碰撞盒，在不改变碰撞结果的前提下大幅减少静态刚体数量并消除格子间内部接缝（如需逐格生成独立刚体，可设置 `GridColliderOptions{DisableMerge: true}`）。
 
-网格地图也可以用第 1 版 YAML 编写和保存（`*.gridmap.yaml`，Schema 为 `https://game.nsgo.dev/schemas/gridmap.v1.json`），声明 `origin`、`cellSize`、`meshLibrary`、互不重叠的填充盒游程（`boxes`）和单个格子（`cells`），均按规范的 `(y, z, x)` 顺序写出：
+网格地图也可以用第 1 版 YAML 编写和保存（`*.gridmap.yaml`，Schema 为 `https://nsgo.games/schemas/gridmap.v1.json`），声明 `origin`、`cellSize`、`meshLibrary`、互不重叠的填充盒游程（`boxes`）和单个格子（`cells`），均按规范的 `(y, z, x)` 顺序写出：
 
 ```go
 grid, doc, err := world3d.LoadGridMapFS(projectFS, "levels/dungeon.gridmap.yaml")
@@ -138,7 +138,7 @@ quality := world3d.DefaultQualityProfile(world3d.QualityHigh)
 visible = field.CollectVisible(camPos, frustum, quality, visible[:0])
 ```
 
-植被层也可以用第 1 版 YAML 定义（`*.foliage.yaml`，Schema 为 `https://game.nsgo.dev/schemas/foliage.v1.json`），声明每层的 `mesh`、可选的 `material` 与 `densityMap`、`density`（每平方米候选实例数）或 `spacing`（平均世界间距，等价于 `density = 1 / spacing²`，二者择一）、缩放范围（`minScale`、`maxScale`）、`alignToNormal`、坡度范围（`minSlopeDeg`、`maxSlopeDeg`）、海拔范围（`minHeight`、`maxHeight`）、`baseMaxDistance`、`boundingRadius` 和 `seed`：
+植被层也可以用第 1 版 YAML 定义（`*.foliage.yaml`，Schema 为 `https://nsgo.games/schemas/foliage.v1.json`），声明每层的 `mesh`、可选的 `material` 与 `densityMap`、`density`（每平方米候选实例数）或 `spacing`（平均世界间距，等价于 `density = 1 / spacing²`，二者择一）、缩放范围（`minScale`、`maxScale`）、`alignToNormal`、坡度范围（`minSlopeDeg`、`maxSlopeDeg`）、海拔范围（`minHeight`、`maxHeight`）、`baseMaxDistance`、`boundingRadius` 和 `seed`：
 
 ```go
 foliageDoc, err := world3d.LoadFoliageFS(projectFS, "terrain/meadow.foliage.yaml")

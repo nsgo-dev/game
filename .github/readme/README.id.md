@@ -30,13 +30,13 @@
 </p>
 
 <p align="center">
-  <a href="https://game.nsgo.dev">Situs Web</a> ·
-  <a href="https://game.nsgo.dev/docs/">Dokumentasi</a> ·
-  <a href="https://game.nsgo.dev/zh/docs/">中文文档</a> ·
-  <a href="https://game.nsgo.dev/playground/">Playground</a> ·
-  <a href="https://game.nsgo.dev/showcase/">Etalase</a> ·
-  <a href="https://game.nsgo.dev/docs/api/">Referensi API</a> ·
-  <a href="https://game.nsgo.dev/llms.txt">llms.txt</a>
+  <a href="https://nsgo.games">Situs Web</a> ·
+  <a href="https://nsgo.games/docs/">Dokumentasi</a> ·
+  <a href="https://nsgo.games/zh/docs/">中文文档</a> ·
+  <a href="https://nsgo.games/playground/">Playground</a> ·
+  <a href="https://nsgo.games/showcase/">Etalase</a> ·
+  <a href="https://nsgo.games/docs/api/">Referensi API</a> ·
+  <a href="https://nsgo.games/llms.txt">llms.txt</a>
 </p>
 
 ---
@@ -88,7 +88,7 @@ Lihat [Memulai](../../docs/en/getting-started.md) ([中文](../../docs/zh/gettin
 
 ## Ikhtisar Package
 
-Import hanya yang Anda butuhkan dari `github.com/nsgo-dev/game`. Jelajahi katalog interaktif lengkap untuk ke-141 package di [game.nsgo.dev/packages](https://game.nsgo.dev/packages/) atau lihat [Stabilitas API](../../docs/en/stability.md) ([中文](../../docs/zh/stability.md)).
+Import hanya yang Anda butuhkan dari `github.com/nsgo-dev/game`. Jelajahi katalog interaktif lengkap untuk ke-141 package di [nsgo.games/packages](https://nsgo.games/packages/) atau lihat [Stabilitas API](../../docs/en/stability.md) ([中文](../../docs/zh/stability.md)).
 
 | Area | Package Utama |
 | --- | --- |
@@ -119,7 +119,7 @@ Buat kerangka game yang berjalan dan sudah teruji dalam salah satu dari 17 genre
 
 ## Contoh yang Bisa Dimainkan
 
-Coba contoh-contohnya langsung di browser melalui [Playground](https://game.nsgo.dev/playground/) atau jalankan secara lokal dengan `go tool nsgo dev ./examples/<name>`.
+Coba contoh-contohnya langsung di browser melalui [Playground](https://nsgo.games/playground/) atau jalankan secara lokal dengan `go tool nsgo dev ./examples/<name>`.
 
 | Contoh | Genre / Fokus | Kode Sumber |
 | --- | --- | --- |
@@ -166,7 +166,7 @@ game/
 ├─ skills/              package Agent Skills (bunx skills add nsgo-dev/game)
 ├─ docs/                dokumentasi situs dwibahasa (en/ dan zh/)
 ├─ design/editor/       artboard desain editor yang diimplementasikan oleh pkg/editor
-├─ website/             situs resmi di https://game.nsgo.dev (TanStack Start + React)
+├─ website/             situs resmi di https://nsgo.games (TanStack Start + React)
 ├─ benchmarks/          baseline benchmark dan anggaran ukuran package
 ├─ tools/               module tooling untuk kontributor (changelog, agenteval, gameschema, gameapi, pixelfxref)
 └─ changelog.d/         fragmen changelog rilis

@@ -2,7 +2,7 @@
 
 A minimal 2D game template built with [NSGo](https://github.com/nsgo-dev/nsgo) and [`github.com/nsgo-dev/game`](https://github.com/nsgo-dev/game).
 
-For a shared project, read the [team workflow guide](https://game.nsgo.dev/docs/teams.html) before cloning and run `go tool game merge -setup` once in each clone.
+For a shared project, read the [team workflow guide](https://nsgo.games/docs/teams.html) before cloning and run `go tool game merge -setup` once in each clone.
 
 It demonstrates:
 

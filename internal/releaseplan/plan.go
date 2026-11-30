@@ -28,10 +28,10 @@ const ReleaseTag = "release"
 var DefaultPlatforms = []string{"macos", "windows", "linux", "web", "ios", "android"}
 
 // PlatformSupportURL is the English documentation anchor describing experimental targets and per-feature platform support.
-const PlatformSupportURL = "https://game.nsgo.dev/docs/platforms/#experimental-targets"
+const PlatformSupportURL = "https://nsgo.games/docs/platforms/#experimental-targets"
 
 // PlatformSupportURLZH is the Simplified Chinese documentation anchor describing experimental targets and per-feature platform support.
-const PlatformSupportURLZH = "https://game.nsgo.dev/zh/docs/platforms/#实验性目标平台"
+const PlatformSupportURLZH = "https://nsgo.games/zh/docs/platforms/#实验性目标平台"
 
 // ExperimentalInfo describes why an NSGo platform is marked experimental and where its support status and upstream tracking issue are documented.
 type ExperimentalInfo struct {

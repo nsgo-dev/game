@@ -153,4 +153,4 @@ initialMeshes := mesher.RemeshDirty(loaded, opts)
 _ = initialMeshes
 ```
 
-Saved files start with the schema comment `# yaml-language-server: $schema=https://game.nsgo.dev/schemas/voxel.v1.json`; see [Schemas for YAML files](schemas.md).
+Saved files start with the schema comment `# yaml-language-server: $schema=https://nsgo.games/schemas/voxel.v1.json`; see [Schemas for YAML files](schemas.md).

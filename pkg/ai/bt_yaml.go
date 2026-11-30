@@ -23,7 +23,7 @@ import (
 const BTFormatVersion = 1
 
 // BTSchemaURL is where the JSON Schema of version 1 behavior tree documents is published.
-const BTSchemaURL = "https://game.nsgo.dev/schemas/bt.v1.json"
+const BTSchemaURL = "https://nsgo.games/schemas/bt.v1.json"
 
 // BTSchemaComment is the first line [EncodeBehaviorTree] writes so YAML language
 // servers validate and complete behavior tree files automatically.

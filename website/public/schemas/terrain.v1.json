@@ -1,6 +1,6 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
-  "$id": "https://game.nsgo.dev/schemas/terrain.v1.json",
+  "$id": "https://nsgo.games/schemas/terrain.v1.json",
   "title": "NSGo game terrain definition (version 1)",
   "description": "TerrainDoc is the root of a versioned YAML terrain definition specifying heightmap dimensions, splat or per-layer weight-map asset paths, height-blending and triplanar settings, up to 8 PBR material layers, and optional procedural foliage scatter layers with density maps.",
   "type": "object",

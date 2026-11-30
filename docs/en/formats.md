@@ -18,7 +18,7 @@ The files a game's author writes are YAML, apart from those under JSON files and
 
 | Files | Version | Read and written by | Fields |
 | --- | --- | --- | --- |
-| `game.yaml` at the project's root | `version: 1` | `project.Parse`, `project.Encode` | [Project File](project.md); schema `https://game.nsgo.dev/schemas/game.v1.json` |
+| `game.yaml` at the project's root | `version: 1` | `project.Parse`, `project.Encode` | [Project File](project.md); schema `https://nsgo.games/schemas/game.v1.json` |
 
 ```yaml
 version: 1
@@ -45,10 +45,10 @@ autoload:
 
 | Files | Version | Read and written by | Fields |
 | --- | --- | --- | --- |
-| `brief.yaml` at the project's root | `version: 1` | `project.ParseBrief`, `project.EncodeBrief` | [Editor](editor.md#game-brief-and-project-rules-1026); schema `https://game.nsgo.dev/schemas/brief.v1.json` |
+| `brief.yaml` at the project's root | `version: 1` | `project.ParseBrief`, `project.EncodeBrief` | [Editor](editor.md#game-brief-and-project-rules-1026); schema `https://nsgo.games/schemas/brief.v1.json` |
 
 ```yaml
-# yaml-language-server: $schema=https://game.nsgo.dev/schemas/brief.v1.json
+# yaml-language-server: $schema=https://nsgo.games/schemas/brief.v1.json
 version: 1
 pitch: 'A short, tense dungeon platformer: a knight with one sword and three hearts dives through five floors, each ending in a door that only opens once its lever is found.'
 genre: [2D platformer, action]
@@ -77,10 +77,10 @@ The brief's art direction is also the shared style anchor for editor asset gener
 
 | Files | Version | Read and written by | Fields |
 | --- | --- | --- | --- |
-| `assets.plan.yaml` at the project's root | `version: 1` | `project.ParseAssetsPlan`, `project.EncodeAssetsPlan` | Approval-scoped batches of pending image, sound, model and animation work; schema `https://game.nsgo.dev/schemas/assets-plan.v1.json` |
+| `assets.plan.yaml` at the project's root | `version: 1` | `project.ParseAssetsPlan`, `project.EncodeAssetsPlan` | Approval-scoped batches of pending image, sound, model and animation work; schema `https://nsgo.games/schemas/assets-plan.v1.json` |
 
 ```yaml
-# yaml-language-server: $schema=https://game.nsgo.dev/schemas/assets-plan.v1.json
+# yaml-language-server: $schema=https://nsgo.games/schemas/assets-plan.v1.json
 version: 1
 batches:
   - id: characters
@@ -99,10 +99,10 @@ batches:
 
 | Files | Version | Read and written by | Fields |
 | --- | --- | --- | --- |
-| `template.yaml` in a project template's directory, read by `game new` and the editor | `version: 1` | `templatemeta.Parse`, `templatemeta.Encode` | [Templates](templates.md#template-manifests); schema `https://game.nsgo.dev/schemas/template.v1.json` |
+| `template.yaml` in a project template's directory, read by `game new` and the editor | `version: 1` | `templatemeta.Parse`, `templatemeta.Encode` | [Templates](templates.md#template-manifests); schema `https://nsgo.games/schemas/template.v1.json` |
 
 ```yaml
-# yaml-language-server: $schema=https://game.nsgo.dev/schemas/template.v1.json
+# yaml-language-server: $schema=https://nsgo.games/schemas/template.v1.json
 version: 1
 id: puzzle2d
 title:
@@ -129,10 +129,10 @@ tags: [puzzle, grid]
 
 | Files | Version | Read and written by | Fields |
 | --- | --- | --- | --- |
-| Per-user `editor.yaml` under the user config directory (`editor.DefaultSettingsPath`), outside any project | `version: 1` | `editor.ParseEditorSettings`, `editor.EncodeEditorSettings` | [Editor](editor.md#language-and-appearance-settings-921); schema `https://game.nsgo.dev/schemas/editor-settings.v1.json` |
+| Per-user `editor.yaml` under the user config directory (`editor.DefaultSettingsPath`), outside any project | `version: 1` | `editor.ParseEditorSettings`, `editor.EncodeEditorSettings` | [Editor](editor.md#language-and-appearance-settings-921); schema `https://nsgo.games/schemas/editor-settings.v1.json` |
 
 ```yaml
-# yaml-language-server: $schema=https://game.nsgo.dev/schemas/editor-settings.v1.json
+# yaml-language-server: $schema=https://nsgo.games/schemas/editor-settings.v1.json
 version: 1
 language: system
 appearance: system
@@ -228,10 +228,10 @@ agents:
 
 | Files | Version | Read and written by | Fields |
 | --- | --- | --- | --- |
-| `permissions.yaml` beside `game.yaml` (tracked in Git and shared across the team) | `version: 1` | `editor.ParsePermissions`, `editor.EncodePermissions` | [Editor](editor.md#permissions-and-mcp-enforcement-1010); schema `https://game.nsgo.dev/schemas/permissions.v1.json` |
+| `permissions.yaml` beside `game.yaml` (tracked in Git and shared across the team) | `version: 1` | `editor.ParsePermissions`, `editor.EncodePermissions` | [Editor](editor.md#permissions-and-mcp-enforcement-1010); schema `https://nsgo.games/schemas/permissions.v1.json` |
 
 ```yaml
-# yaml-language-server: $schema=https://game.nsgo.dev/schemas/permissions.v1.json
+# yaml-language-server: $schema=https://nsgo.games/schemas/permissions.v1.json
 version: 1
 profile: balanced
 rules:
@@ -312,10 +312,10 @@ tasks:
 
 | Files | Version | Read and written by | Fields |
 | --- | --- | --- | --- |
-| `automations.yaml` at the project's root beside `game.yaml` | `version: 1` | `editor.ParseAutomations`, `editor.EncodeAutomations` | [Editor](editor.md#agent-automations-1029); schema `https://game.nsgo.dev/schemas/automations.v1.json` |
+| `automations.yaml` at the project's root beside `game.yaml` | `version: 1` | `editor.ParseAutomations`, `editor.EncodeAutomations` | [Editor](editor.md#agent-automations-1029); schema `https://nsgo.games/schemas/automations.v1.json` |
 
 ```yaml
-# yaml-language-server: $schema=https://game.nsgo.dev/schemas/automations.v1.json
+# yaml-language-server: $schema=https://nsgo.games/schemas/automations.v1.json
 version: 1
 automations:
   - id: level-check
@@ -357,10 +357,10 @@ automations:
 
 | Files | Version | Read and written by | Fields |
 | --- | --- | --- | --- |
-| `<asset>.import.yaml` beside an image, sound, font or model, such as `hero.png.import.yaml` | `version: 1` | `importsettings.Parse`, `importsettings.Encode` | [Command Line](cli.md#assets); schema `https://game.nsgo.dev/schemas/import.v1.json` |
+| `<asset>.import.yaml` beside an image, sound, font or model, such as `hero.png.import.yaml` | `version: 1` | `importsettings.Parse`, `importsettings.Encode` | [Command Line](cli.md#assets); schema `https://nsgo.games/schemas/import.v1.json` |
 
 ```yaml
-# yaml-language-server: $schema=https://game.nsgo.dev/schemas/import.v1.json
+# yaml-language-server: $schema=https://nsgo.games/schemas/import.v1.json
 version: 1
 image:
   filter: nearest
@@ -386,10 +386,10 @@ An image's `format` is any of `project.TextureFormats` (`rgba8`, `bc1`, `bc3`, `
 
 | Files | Version | Read and written by | Fields |
 | --- | --- | --- | --- |
-| `<asset>.source.yaml` beside a generated image or sound, such as `slime_frost.png.source.yaml` | `version: 1` | `importsettings.ParseAssetSource`, `importsettings.EncodeAssetSource` | [Editor](editor.md); schema `https://game.nsgo.dev/schemas/source.v1.json` |
+| `<asset>.source.yaml` beside a generated image or sound, such as `slime_frost.png.source.yaml` | `version: 1` | `importsettings.ParseAssetSource`, `importsettings.EncodeAssetSource` | [Editor](editor.md); schema `https://nsgo.games/schemas/source.v1.json` |
 
 ```yaml
-# yaml-language-server: $schema=https://game.nsgo.dev/schemas/source.v1.json
+# yaml-language-server: $schema=https://nsgo.games/schemas/source.v1.json
 version: 1
 files:
   - slime_frost.png
@@ -503,7 +503,7 @@ groups:
 | One `.yaml` file per locale, such as `locales/en.yaml` | `version: 1` | `l10n.ParseYAML`, `l10n.EncodeYAML`, `l10n.Catalog.LoadYAML` | [l10n](l10n.md) |
 
 ```yaml
-# yaml-language-server: $schema=https://game.nsgo.dev/schemas/l10n.v1.json
+# yaml-language-server: $schema=https://nsgo.games/schemas/l10n.v1.json
 version: 1
 locale: en
 strings:
@@ -522,7 +522,7 @@ plurals:
 
 | Files | Version | Read and written by | Fields |
 | --- | --- | --- | --- |
-| `mod.yaml` at the root of a mod's directory | `manifestVersion: 1` or `manifestVersion: 2` | `modding.ParseManifest`, `modding.EncodeManifest` | [modding](modding.md); schemas `https://game.nsgo.dev/schemas/mod.v1.json`, `https://game.nsgo.dev/schemas/mod.v2.json` |
+| `mod.yaml` at the root of a mod's directory | `manifestVersion: 1` or `manifestVersion: 2` | `modding.ParseManifest`, `modding.EncodeManifest` | [modding](modding.md); schemas `https://nsgo.games/schemas/mod.v1.json`, `https://nsgo.games/schemas/mod.v2.json` |
 
 ```yaml
 manifestVersion: 1
@@ -640,10 +640,10 @@ textures:
 
 | Files | Version | Read and written by | Fields |
 | --- | --- | --- | --- |
-| `*.voxel.yaml` | `version: 1` | `voxel.Parse`, `voxel.Encode` | [voxel](voxel.md); schema `https://game.nsgo.dev/schemas/voxel.v1.json` |
+| `*.voxel.yaml` | `version: 1` | `voxel.Parse`, `voxel.Encode` | [voxel](voxel.md); schema `https://nsgo.games/schemas/voxel.v1.json` |
 
 ```yaml
-# yaml-language-server: $schema=https://game.nsgo.dev/schemas/voxel.v1.json
+# yaml-language-server: $schema=https://nsgo.games/schemas/voxel.v1.json
 version: 1
 name: hill
 chunkSize: 4
@@ -665,10 +665,10 @@ chunks:
 
 | Files | Version | Read and written by | Fields |
 | --- | --- | --- | --- |
-| `*.gridmap.yaml` | `version: 1` | `world3d.ParseGridMap`, `world3d.EncodeGridMap`, `world3d.LoadGridMapFS` | [world3d](world3d.md); schema `https://game.nsgo.dev/schemas/gridmap.v1.json` |
+| `*.gridmap.yaml` | `version: 1` | `world3d.ParseGridMap`, `world3d.EncodeGridMap`, `world3d.LoadGridMapFS` | [world3d](world3d.md); schema `https://nsgo.games/schemas/gridmap.v1.json` |
 
 ```yaml
-# yaml-language-server: $schema=https://game.nsgo.dev/schemas/gridmap.v1.json
+# yaml-language-server: $schema=https://nsgo.games/schemas/gridmap.v1.json
 version: 1
 name: Stone Keep
 cellSize:
@@ -705,10 +705,10 @@ cells:
 
 | Files | Version | Read and written by | Fields |
 | --- | --- | --- | --- |
-| `*.terrain.yaml` | `version: 1` | `world3d.ParseTerrain`, `world3d.EncodeTerrain`, `world3d.LoadTerrainFS` | [world3d](world3d.md); schema `https://game.nsgo.dev/schemas/terrain.v1.json` |
+| `*.terrain.yaml` | `version: 1` | `world3d.ParseTerrain`, `world3d.EncodeTerrain`, `world3d.LoadTerrainFS` | [world3d](world3d.md); schema `https://nsgo.games/schemas/terrain.v1.json` |
 
 ```yaml
-# yaml-language-server: $schema=https://game.nsgo.dev/schemas/terrain.v1.json
+# yaml-language-server: $schema=https://nsgo.games/schemas/terrain.v1.json
 version: 1
 name: Alpine Valley
 heightmap: terrain/alpine_height.png
@@ -765,10 +765,10 @@ layers:
 
 | Files | Version | Read and written by | Fields |
 | --- | --- | --- | --- |
-| `*.foliage.yaml` | `version: 1` | `world3d.ParseFoliage`, `world3d.EncodeFoliage`, `world3d.LoadFoliageFS` | [world3d](world3d.md); schema `https://game.nsgo.dev/schemas/foliage.v1.json` |
+| `*.foliage.yaml` | `version: 1` | `world3d.ParseFoliage`, `world3d.EncodeFoliage`, `world3d.LoadFoliageFS` | [world3d](world3d.md); schema `https://nsgo.games/schemas/foliage.v1.json` |
 
 ```yaml
-# yaml-language-server: $schema=https://game.nsgo.dev/schemas/foliage.v1.json
+# yaml-language-server: $schema=https://nsgo.games/schemas/foliage.v1.json
 version: 1
 name: Alpine Meadow
 terrain: terrain/alpine.terrain.yaml
@@ -832,10 +832,10 @@ shots:
 
 | Files | Version | Read and written by | Fields |
 | --- | --- | --- | --- |
-| `*.scene.yaml`, such as `scenes/cave_room.scene.yaml` | `version: 1`, `version: 2` (instancing, inheritance, glTF models, particle emitters, layered tilemaps, LDtk levels), `version: 3` (parallax and repeating layers, tilemap offsets), or `version: 4` (3D lights, scene environment, 3D cameras, reflection probes, light probe grids); built-in physics components `version: 1`; built-in 2D lighting components `version: 1`; built-in 2D navigation region component `version: 1` | `sceneformat.Parse`, `sceneformat.Encode` | [Editor & Scene Format](editor.md); schemas `https://game.nsgo.dev/schemas/scene.v1.json`, `scene.v2.json`, `scene.v3.json` and `scene.v4.json` |
+| `*.scene.yaml`, such as `scenes/cave_room.scene.yaml` | `version: 1`, `version: 2` (instancing, inheritance, glTF models, particle emitters, layered tilemaps, LDtk levels), `version: 3` (parallax and repeating layers, tilemap offsets), or `version: 4` (3D lights, scene environment, 3D cameras, reflection probes, light probe grids); built-in physics components `version: 1`; built-in 2D lighting components `version: 1`; built-in 2D navigation region component `version: 1` | `sceneformat.Parse`, `sceneformat.Encode` | [Editor & Scene Format](editor.md); schemas `https://nsgo.games/schemas/scene.v1.json`, `scene.v2.json`, `scene.v3.json` and `scene.v4.json` |
 
 ```yaml
-# yaml-language-server: $schema=https://game.nsgo.dev/schemas/scene.v1.json
+# yaml-language-server: $schema=https://nsgo.games/schemas/scene.v1.json
 version: 1
 name: Cave Room
 virtualWidth: 320
@@ -858,10 +858,10 @@ layers:
 
 | Files | Version | Read and written by | Fields |
 | --- | --- | --- | --- |
-| `*.screen.yaml`, such as `screens/hud.screen.yaml` and `screens/pause.screen.yaml` | `version: 1` | `gameui.ParseScreen`, `gameui.EncodeScreen`, `gameui.LoadScreenFS`, `gameui.BuildScreen` | [gameui](gameui.md); schema `https://game.nsgo.dev/schemas/screen.v1.json` |
+| `*.screen.yaml`, such as `screens/hud.screen.yaml` and `screens/pause.screen.yaml` | `version: 1` | `gameui.ParseScreen`, `gameui.EncodeScreen`, `gameui.LoadScreenFS`, `gameui.BuildScreen` | [gameui](gameui.md); schema `https://nsgo.games/schemas/screen.v1.json` |
 
 ```yaml
-# yaml-language-server: $schema=https://game.nsgo.dev/schemas/screen.v1.json
+# yaml-language-server: $schema=https://nsgo.games/schemas/screen.v1.json
 version: 1
 name: hud
 designWidth: 640
@@ -909,10 +909,10 @@ nodes:
 
 | Files | Version | Read and written by | Fields |
 | --- | --- | --- | --- |
-| `*.touch.yaml`, such as Cave Run's `controls.touch.yaml`, and a player's edited layout in a key of `core.Storage` | `version: 1` | `input.ParseTouchLayout`, `input.EncodeTouchLayout`, `input.TouchControls.Save`, `input.TouchControls.Load` | [input](input.md#on-screen-touch-controls); schema `https://game.nsgo.dev/schemas/touchlayout.v1.json` |
+| `*.touch.yaml`, such as Cave Run's `controls.touch.yaml`, and a player's edited layout in a key of `core.Storage` | `version: 1` | `input.ParseTouchLayout`, `input.EncodeTouchLayout`, `input.TouchControls.Save`, `input.TouchControls.Load` | [input](input.md#on-screen-touch-controls); schema `https://nsgo.games/schemas/touchlayout.v1.json` |
 
 ```yaml
-# yaml-language-server: $schema=https://game.nsgo.dev/schemas/touchlayout.v1.json
+# yaml-language-server: $schema=https://nsgo.games/schemas/touchlayout.v1.json
 version: 1
 reference: {width: 844, height: 390}
 maxScale: 1.5
@@ -1055,10 +1055,10 @@ meshes:
 
 | Files | Version | Read and written by | Fields |
 | --- | --- | --- | --- |
-| `*.probes.yaml`, such as `probes/room.probes.yaml`, which a scene object's `lightProbeGrid.data` names | `version: 1` | `render3d.ParseLightProbeGrid`, `render3d.EncodeLightProbeGrid`, `render3d.LoadLightProbeGridFS` | [render3d](render3d.md); schema `https://game.nsgo.dev/schemas/lightprobes.v1.json` |
+| `*.probes.yaml`, such as `probes/room.probes.yaml`, which a scene object's `lightProbeGrid.data` names | `version: 1` | `render3d.ParseLightProbeGrid`, `render3d.EncodeLightProbeGrid`, `render3d.LoadLightProbeGridFS` | [render3d](render3d.md); schema `https://nsgo.games/schemas/lightprobes.v1.json` |
 
 ```yaml
-# yaml-language-server: $schema=https://game.nsgo.dev/schemas/lightprobes.v1.json
+# yaml-language-server: $schema=https://nsgo.games/schemas/lightprobes.v1.json
 version: 1
 boundsMin: [-4, 0, -4]
 boundsMax: [4, 4, 4]
@@ -1091,10 +1091,10 @@ probes:
 
 | Files | Version | Read and written by | Fields |
 | --- | --- | --- | --- |
-| `*.tileset.yaml`, such as `tilesets/cave.tileset.yaml`, named by a scene's inline or layered tilemap (`tilesetFile`) | `version: 1` | `tilemap.ParseTileset`, `tilemap.EncodeTileset`, `tilemap.LoadTilesetFS`; `Tilemap.AddTilesetDoc` builds it | [tilemap](tilemap.md#yaml-tilesets); schema `https://game.nsgo.dev/schemas/tileset.v1.json` |
+| `*.tileset.yaml`, such as `tilesets/cave.tileset.yaml`, named by a scene's inline or layered tilemap (`tilesetFile`) | `version: 1` | `tilemap.ParseTileset`, `tilemap.EncodeTileset`, `tilemap.LoadTilesetFS`; `Tilemap.AddTilesetDoc` builds it | [tilemap](tilemap.md#yaml-tilesets); schema `https://nsgo.games/schemas/tileset.v1.json` |
 
 ```yaml
-# yaml-language-server: $schema=https://game.nsgo.dev/schemas/tileset.v1.json
+# yaml-language-server: $schema=https://nsgo.games/schemas/tileset.v1.json
 version: 1
 name: cave
 tileWidth: 16
@@ -1190,10 +1190,10 @@ events:
 
 | Files | Version | Read and written by | Fields |
 | --- | --- | --- | --- |
-| `*.states.yaml`, such as `anim/knight.states.yaml` | `version: 1` | `animclip.ParseStateMachine`, `animclip.EncodeStateMachine` | [animclip](animclip.md#sprite-state-machines); schema `https://game.nsgo.dev/schemas/states.v1.json` |
+| `*.states.yaml`, such as `anim/knight.states.yaml` | `version: 1` | `animclip.ParseStateMachine`, `animclip.EncodeStateMachine` | [animclip](animclip.md#sprite-state-machines); schema `https://nsgo.games/schemas/states.v1.json` |
 
 ```yaml
-# yaml-language-server: $schema=https://game.nsgo.dev/schemas/states.v1.json
+# yaml-language-server: $schema=https://nsgo.games/schemas/states.v1.json
 version: 1
 name: Knight
 entry: idle
@@ -1288,7 +1288,7 @@ transitions:
 
 | Files | Version | Read and written by | Fields |
 | --- | --- | --- | --- |
-| `*.particles.yaml` / `*.emitter.yaml` (or any `.yaml` file the game loads, such as `sparks.yaml`) | `version: 1` | `particles.UnmarshalConfigYAML`, `particles.MarshalConfigYAML`; the same fields as JSON with `UnmarshalConfigJSON` and `MarshalConfigJSON` | [particles](particles.md); schema `https://game.nsgo.dev/schemas/particles.v1.json` |
+| `*.particles.yaml` / `*.emitter.yaml` (or any `.yaml` file the game loads, such as `sparks.yaml`) | `version: 1` | `particles.UnmarshalConfigYAML`, `particles.MarshalConfigYAML`; the same fields as JSON with `UnmarshalConfigJSON` and `MarshalConfigJSON` | [particles](particles.md); schema `https://nsgo.games/schemas/particles.v1.json` |
 
 ```yaml
 version: 1
@@ -1391,7 +1391,7 @@ fit: cover
 ```
 
 ```yaml
-# yaml-language-server: $schema=https://game.nsgo.dev/schemas/cutscene.v2.json
+# yaml-language-server: $schema=https://nsgo.games/schemas/cutscene.v2.json
 version: 2
 kind: timeline
 scene: scenes/level_01.scene.yaml
@@ -1860,10 +1860,10 @@ leaderboards:
 
 | Files | Version | Read and written by | Fields |
 | --- | --- | --- | --- |
-| Any `.yaml` file the game embeds, such as `reminders.yaml` | `version: 1` | `liveops.ParseReminders`, `liveops.LoadRemindersFS`, `liveops.EncodeReminders` | [liveops](liveops.md#local-reminders); schema `https://game.nsgo.dev/schemas/reminders.v1.json` |
+| Any `.yaml` file the game embeds, such as `reminders.yaml` | `version: 1` | `liveops.ParseReminders`, `liveops.LoadRemindersFS`, `liveops.EncodeReminders` | [liveops](liveops.md#local-reminders); schema `https://nsgo.games/schemas/reminders.v1.json` |
 
 ```yaml
-# yaml-language-server: $schema=https://game.nsgo.dev/schemas/reminders.v1.json
+# yaml-language-server: $schema=https://nsgo.games/schemas/reminders.v1.json
 version: 1
 quietHours:
   start: "22:00"
@@ -1898,7 +1898,7 @@ reminders:
 | Any `.yaml` file the game embeds, such as `ads.yaml` | `version: 1` | `liveops.ParseAds`, `liveops.EncodeAds` | [liveops](liveops.md#mini-game-ads) |
 
 ```yaml
-# yaml-language-server: $schema=https://game.nsgo.dev/schemas/ads.v1.json
+# yaml-language-server: $schema=https://nsgo.games/schemas/ads.v1.json
 version: 1
 interstitialInterval: 30s
 interstitialCap: 3
@@ -2203,7 +2203,7 @@ goals:
 | `*.bt.yaml`, such as `guard.bt.yaml` | `version: 1` | `ai.ParseBehaviorTree`, `ai.EncodeBehaviorTree`, `ai.LoadBehaviorTreeFS`, `ai.BuildBehaviorTree` | [ai](ai.md#behavior-trees-in-yaml) · [schema](schemas.md) |
 
 ```yaml
-# yaml-language-server: $schema=https://game.nsgo.dev/schemas/bt.v1.json
+# yaml-language-server: $schema=https://nsgo.games/schemas/bt.v1.json
 version: 1
 name: guard
 blackboard:
@@ -2257,7 +2257,7 @@ root:
 | `*.statetree.yaml`, such as `boss.statetree.yaml` | `version: 1` | `ai.ParseStateTree`, `ai.EncodeStateTree`, `ai.LoadStateTreeFS` | [ai](ai.md#state-trees) · [schema](schemas.md) |
 
 ```yaml
-# yaml-language-server: $schema=https://game.nsgo.dev/schemas/statetree.v1.json
+# yaml-language-server: $schema=https://nsgo.games/schemas/statetree.v1.json
 version: 1
 name: guard
 blackboard:
@@ -2653,10 +2653,10 @@ secrets:
 
 | Files | Version | Read and written by | Fields |
 | --- | --- | --- | --- |
-| `*.wire.yaml` (under `pkg/online/netplay/wire/` or a game package) | `version: 1` | `wire.Parse`, `wire.Encode` | [netplay/wire](netplay-wire.md); schema `https://game.nsgo.dev/schemas/wire.v1.json` |
+| `*.wire.yaml` (under `pkg/online/netplay/wire/` or a game package) | `version: 1` | `wire.Parse`, `wire.Encode` | [netplay/wire](netplay-wire.md); schema `https://nsgo.games/schemas/wire.v1.json` |
 
 ```yaml
-# yaml-language-server: $schema=https://game.nsgo.dev/schemas/wire.v1.json
+# yaml-language-server: $schema=https://nsgo.games/schemas/wire.v1.json
 version: 1
 package: props
 order: le
@@ -2766,12 +2766,12 @@ projects:
 
 | Files | Version | Read and written by | Fields |
 | --- | --- | --- | --- |
-| `.nsgo/threads/<id>.yaml` (`editor.AgentThreadsDir`, ignored by `.nsgo/.gitignore`) | `version: 1` | `editor.ParseAgentThreadYAML`, `editor.EncodeAgentThreadYAML` | [Editor](editor.md#agent-threads-per-line-of-work-grouped-by-scene-1019); schema `https://game.nsgo.dev/schemas/agent-thread.v1.json` |
+| `.nsgo/threads/<id>.yaml` (`editor.AgentThreadsDir`, ignored by `.nsgo/.gitignore`) | `version: 1` | `editor.ParseAgentThreadYAML`, `editor.EncodeAgentThreadYAML` | [Editor](editor.md#agent-threads-per-line-of-work-grouped-by-scene-1019); schema `https://nsgo.games/schemas/agent-thread.v1.json` |
 
 Each line of work is one strict versioned YAML file storing its `id`, `title` (named from its first request), `scenePath` (empty for `Project · no scene` threads), `sessionId` (so follow-up requests continue the external agent's session), RFC3339 timestamps, and chronological `requests` with `steps`, review `outcome` (`pending`, `kept`, `reverted`), change counts, changed `objects` (driving the Inspector footer link), and `historyStep` references.
 
 ```yaml
-# yaml-language-server: $schema=https://game.nsgo.dev/schemas/agent-thread.v1.json
+# yaml-language-server: $schema=https://nsgo.games/schemas/agent-thread.v1.json
 version: 1
 id: door-lever-pulls
 title: Door opens after two lever pulls
@@ -3123,7 +3123,7 @@ entities:
 | `playtest.yaml`, read by `go tool game playtest` and `game_playtest` | `version: 1` | `playtest.ParseConfig`, `playtest.EncodeConfig` | [playtest](playtest.md) |
 
 ```yaml
-# yaml-language-server: $schema=https://game.nsgo.dev/schemas/playtest.v1.json
+# yaml-language-server: $schema=https://nsgo.games/schemas/playtest.v1.json
 version: 1
 scope:
   project: dungeon-run
@@ -3659,7 +3659,7 @@ entries:
 
 | Files | Version | Read and written by | Fields |
 | --- | --- | --- | --- |
-| `api.json`, published at `https://game.nsgo.dev/api.json` | `version: 1` | `apiref.Marshal`, `apiref.Unmarshal` | [Packages](packages.md) |
+| `api.json`, published at `https://nsgo.games/api.json` | `version: 1` | `apiref.Marshal`, `apiref.Unmarshal` | [Packages](packages.md) |
 
 ```json
 {

@@ -21,7 +21,7 @@ import (
 
 func TestAutoSaveSettingsRoundTripAndUI(t *testing.T) {
 	// Omitting autoSave defaults to enabled and round-trips without injecting the key.
-	omitted := []byte("# yaml-language-server: $schema=https://game.nsgo.dev/schemas/editor-settings.v1.json\nversion: 1\nlanguage: system\nappearance: system\n")
+	omitted := []byte("# yaml-language-server: $schema=https://nsgo.games/schemas/editor-settings.v1.json\nversion: 1\nlanguage: system\nappearance: system\n")
 	parsed, err := editor.ParseEditorSettings(omitted)
 	if err != nil {
 		t.Fatalf("ParseEditorSettings(omitted): %v", err)

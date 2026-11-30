@@ -206,7 +206,7 @@ Treat `Vars` as the authoritative project state. `SetFromExpr` accepts expressio
 Declare project-wide switches (`bool`) and typed variables (`int`, `float`, `string`) once in a versioned `vars.yaml` (or `*.vars.yaml`) file so dialogue scripts, quests, scene rules, saves, and the editor's remote inspector share a single source of truth:
 
 ```yaml
-# yaml-language-server: $schema=https://game.nsgo.dev/schemas/vars.v1.json
+# yaml-language-server: $schema=https://nsgo.games/schemas/vars.v1.json
 version: 1
 vars:
   - name: bridge_repaired

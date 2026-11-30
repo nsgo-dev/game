@@ -22,7 +22,7 @@ import (
 const TerrainFormatVersion = 1
 
 // TerrainSchemaURL is where the JSON Schema of version 1 terrain documents is published.
-const TerrainSchemaURL = "https://game.nsgo.dev/schemas/terrain.v1.json"
+const TerrainSchemaURL = "https://nsgo.games/schemas/terrain.v1.json"
 
 // TerrainSchemaComment is the first line [EncodeTerrain] writes so YAML language
 // servers validate and complete terrain definition files automatically.

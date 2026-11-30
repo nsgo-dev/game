@@ -119,7 +119,7 @@ internal/gamecli/
 
 ## 模板清单
 
-每个模板都在 `game.yaml` 旁边带有一份 `template.yaml`，向提供模板的工具描述它：`game new -list` 打印其中的 `summary`，`game new -list -json` 打印整份清单，编辑器开始界面从中取卡片的标题、简介和维度，编辑器 MCP 工具 `templates_list` 则按类型、维度、方向、输入方式和玩家数筛选后返回它。该格式由 `pkg/tooling/templatemeta`（`Parse`、`Validate`、`Encode`）读写，其 JSON Schema 发布在 `https://game.nsgo.dev/schemas/template.v1.json`。
+每个模板都在 `game.yaml` 旁边带有一份 `template.yaml`，向提供模板的工具描述它：`game new -list` 打印其中的 `summary`，`game new -list -json` 打印整份清单，编辑器开始界面从中取卡片的标题、简介和维度，编辑器 MCP 工具 `templates_list` 则按类型、维度、方向、输入方式和玩家数筛选后返回它。该格式由 `pkg/tooling/templatemeta`（`Parse`、`Validate`、`Encode`）读写，其 JSON Schema 发布在 `https://nsgo.games/schemas/template.v1.json`。
 
 | 字段 | 含义 |
 | --- | --- |

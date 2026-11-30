@@ -1,6 +1,6 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
-  "$id": "https://game.nsgo.dev/schemas/particles.v1.json",
+  "$id": "https://nsgo.games/schemas/particles.v1.json",
   "title": "NSGo game 2D particle emitter (version 1)",
   "description": "EmitterDoc describes the versioned YAML schema of a 2D particle emitter definition (version: 1) for JSON Schema generation.",
   "type": "object",

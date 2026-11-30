@@ -30,7 +30,7 @@ const AgentThreadsDir = ".nsgo/threads"
 const AgentThreadFileVersion = 1
 
 // AgentThreadSchemaURL is where the JSON Schema of version 1 agent thread files is published.
-const AgentThreadSchemaURL = "https://game.nsgo.dev/schemas/agent-thread.v1.json"
+const AgentThreadSchemaURL = "https://nsgo.games/schemas/agent-thread.v1.json"
 
 // AgentThreadSchemaComment is the first line EncodeAgentThreadYAML writes: a YAML comment pointing
 // a YAML language server at AgentThreadSchemaURL. ParseAgentThreadYAML ignores it like any other comment.
@@ -144,7 +144,7 @@ type AgentThreadRequest struct {
 // AgentThread is the strict versioned YAML document stored per line of work under .nsgo/threads/<id>.yaml.
 // A file looks like this:
 //
-//	# yaml-language-server: $schema=https://game.nsgo.dev/schemas/agent-thread.v1.json
+//	# yaml-language-server: $schema=https://nsgo.games/schemas/agent-thread.v1.json
 //	version: 1
 //	id: door-lever-pulls
 //	title: Door opens after two lever pulls

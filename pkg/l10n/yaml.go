@@ -20,14 +20,14 @@ const StringTableVersion = 1
 
 // SchemaURL is where the JSON Schema of version 1 YAML string tables is published.
 // EncodeYAML names it in a yaml-language-server comment on the first line so editors and AI tools validate and complete string table files as they are written.
-const SchemaURL = "https://game.nsgo.dev/schemas/l10n.v1.json"
+const SchemaURL = "https://nsgo.games/schemas/l10n.v1.json"
 
 // SchemaComment is the first line EncodeYAML writes: a YAML comment pointing a YAML language server at SchemaURL. ParseYAML ignores it like any other comment.
 const SchemaComment = "# yaml-language-server: $schema=" + SchemaURL
 
 // StringTable is a versioned YAML localization string table for one locale. A file looks like this:
 //
-//	# yaml-language-server: $schema=https://game.nsgo.dev/schemas/l10n.v1.json
+//	# yaml-language-server: $schema=https://nsgo.games/schemas/l10n.v1.json
 //	version: 1
 //	locale: en
 //	strings:

@@ -22,7 +22,7 @@ const RemindersVersion = 1
 
 // RemindersSchemaURL is where the JSON Schema of version 1 reminders files is published.
 // EncodeReminders writes it in a yaml-language-server comment on the first line so editors and AI tools validate and complete reminders files as they are written.
-const RemindersSchemaURL = "https://game.nsgo.dev/schemas/reminders.v1.json"
+const RemindersSchemaURL = "https://nsgo.games/schemas/reminders.v1.json"
 
 // RemindersSchemaComment is the first line EncodeReminders writes: a YAML comment pointing a YAML language server at RemindersSchemaURL. ParseReminders ignores it like any other comment.
 const RemindersSchemaComment = "# yaml-language-server: $schema=" + RemindersSchemaURL

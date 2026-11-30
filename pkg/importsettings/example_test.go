@@ -36,7 +36,7 @@ func ExampleEncode() {
 	}
 	fmt.Print(string(data))
 	// Output:
-	// # yaml-language-server: $schema=https://game.nsgo.dev/schemas/import.v1.json
+	// # yaml-language-server: $schema=https://nsgo.games/schemas/import.v1.json
 	// version: 1
 	// audio:
 	//   rate: 22050

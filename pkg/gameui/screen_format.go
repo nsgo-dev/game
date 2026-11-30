@@ -22,7 +22,7 @@ const ScreenFormatVersion = 1
 
 // ScreenSchemaURL is where the JSON Schema of version 1 screen documents is published.
 // EncodeScreen writes it in a yaml-language-server comment on the first line so editors and AI tools validate and complete screen files as they are written.
-const ScreenSchemaURL = "https://game.nsgo.dev/schemas/screen.v1.json"
+const ScreenSchemaURL = "https://nsgo.games/schemas/screen.v1.json"
 
 // ScreenSchemaComment is the first line EncodeScreen writes: a YAML comment pointing a YAML language server at ScreenSchemaURL. ParseScreen ignores it like any other comment.
 const ScreenSchemaComment = "# yaml-language-server: $schema=" + ScreenSchemaURL

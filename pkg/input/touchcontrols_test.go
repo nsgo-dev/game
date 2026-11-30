@@ -228,7 +228,7 @@ func TestVirtualStickUpPositive(t *testing.T) {
 	}
 }
 
-const testLayoutYAML = `# yaml-language-server: $schema=https://game.nsgo.dev/schemas/touchlayout.v1.json
+const testLayoutYAML = `# yaml-language-server: $schema=https://nsgo.games/schemas/touchlayout.v1.json
 version: 1
 reference: {width: 800, height: 400}
 maxScale: 2

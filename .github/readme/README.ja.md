@@ -30,13 +30,13 @@
 </p>
 
 <p align="center">
-  <a href="https://game.nsgo.dev">Web サイト</a> ·
-  <a href="https://game.nsgo.dev/docs/">ドキュメント</a> ·
-  <a href="https://game.nsgo.dev/zh/docs/">中国語ドキュメント</a> ·
-  <a href="https://game.nsgo.dev/playground/">Playground</a> ·
-  <a href="https://game.nsgo.dev/showcase/">ショーケース</a> ·
-  <a href="https://game.nsgo.dev/docs/api/">API リファレンス</a> ·
-  <a href="https://game.nsgo.dev/llms.txt">llms.txt</a>
+  <a href="https://nsgo.games">Web サイト</a> ·
+  <a href="https://nsgo.games/docs/">ドキュメント</a> ·
+  <a href="https://nsgo.games/zh/docs/">中国語ドキュメント</a> ·
+  <a href="https://nsgo.games/playground/">Playground</a> ·
+  <a href="https://nsgo.games/showcase/">ショーケース</a> ·
+  <a href="https://nsgo.games/docs/api/">API リファレンス</a> ·
+  <a href="https://nsgo.games/llms.txt">llms.txt</a>
 </p>
 
 ---
@@ -88,7 +88,7 @@ bunx skills add nsgo-dev/game
 
 ## パッケージ概要
 
-`github.com/nsgo-dev/game` から必要なものだけをインポートします。全 141 パッケージのインタラクティブなカタログは [game.nsgo.dev/packages](https://game.nsgo.dev/packages/) で閲覧できます。[API の安定性](../../docs/en/stability.md)（[中文](../../docs/zh/stability.md)）も参照してください。
+`github.com/nsgo-dev/game` から必要なものだけをインポートします。全 141 パッケージのインタラクティブなカタログは [nsgo.games/packages](https://nsgo.games/packages/) で閲覧できます。[API の安定性](../../docs/en/stability.md)（[中文](../../docs/zh/stability.md)）も参照してください。
 
 | 分野 | 主なパッケージ |
 | --- | --- |
@@ -119,7 +119,7 @@ bunx skills add nsgo-dev/game
 
 ## プレイ可能なサンプル
 
-サンプルは [Playground](https://game.nsgo.dev/playground/) でブラウザから直接試せるほか、`go tool nsgo dev ./examples/<name>` でローカル実行もできます。
+サンプルは [Playground](https://nsgo.games/playground/) でブラウザから直接試せるほか、`go tool nsgo dev ./examples/<name>` でローカル実行もできます。
 
 | サンプル | ジャンル / 主眼 | ソース |
 | --- | --- | --- |
@@ -166,7 +166,7 @@ game/
 ├─ skills/              Agent Skills パッケージ（bunx skills add nsgo-dev/game）
 ├─ docs/                2 言語のサイトドキュメント（en/ と zh/）
 ├─ design/editor/       pkg/editor が実装するエディタのデザインアートボード
-├─ website/             公式サイト https://game.nsgo.dev（TanStack Start + React）
+├─ website/             公式サイト https://nsgo.games（TanStack Start + React）
 ├─ benchmarks/          ベンチマークのベースラインとパッケージサイズの上限
 ├─ tools/               コントリビューター向けツールモジュール（changelog、agenteval、gameschema、gameapi、pixelfxref）
 └─ changelog.d/         リリース時の変更履歴フラグメント

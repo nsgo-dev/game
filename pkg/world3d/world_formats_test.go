@@ -250,7 +250,7 @@ func TestTerrainYAMLBuildAndChunkSizeEquivalentToCode(t *testing.T) {
 		}
 	}
 
-	terrainYAML := []byte(`# yaml-language-server: $schema=https://game.nsgo.dev/schemas/terrain.v1.json
+	terrainYAML := []byte(`# yaml-language-server: $schema=https://nsgo.games/schemas/terrain.v1.json
 version: 1
 name: Canyon
 heightmap: terrain/canyon_height.png

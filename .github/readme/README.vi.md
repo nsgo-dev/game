@@ -30,13 +30,13 @@
 </p>
 
 <p align="center">
-  <a href="https://game.nsgo.dev">Trang web</a> ·
-  <a href="https://game.nsgo.dev/docs/">Tài liệu</a> ·
-  <a href="https://game.nsgo.dev/zh/docs/">中文文档</a> ·
-  <a href="https://game.nsgo.dev/playground/">Playground</a> ·
-  <a href="https://game.nsgo.dev/showcase/">Giới thiệu dự án</a> ·
-  <a href="https://game.nsgo.dev/docs/api/">Tham chiếu API</a> ·
-  <a href="https://game.nsgo.dev/llms.txt">llms.txt</a>
+  <a href="https://nsgo.games">Trang web</a> ·
+  <a href="https://nsgo.games/docs/">Tài liệu</a> ·
+  <a href="https://nsgo.games/zh/docs/">中文文档</a> ·
+  <a href="https://nsgo.games/playground/">Playground</a> ·
+  <a href="https://nsgo.games/showcase/">Giới thiệu dự án</a> ·
+  <a href="https://nsgo.games/docs/api/">Tham chiếu API</a> ·
+  <a href="https://nsgo.games/llms.txt">llms.txt</a>
 </p>
 
 ---
@@ -88,7 +88,7 @@ Xem [Bắt đầu](../../docs/en/getting-started.md) ([中文](../../docs/zh/get
 
 ## Tổng quan package
 
-Chỉ import những gì bạn cần từ `github.com/nsgo-dev/game`. Xem danh mục tương tác đầy đủ của cả 141 package tại [game.nsgo.dev/packages](https://game.nsgo.dev/packages/) hoặc tham khảo [Độ ổn định API](../../docs/en/stability.md) ([中文](../../docs/zh/stability.md)).
+Chỉ import những gì bạn cần từ `github.com/nsgo-dev/game`. Xem danh mục tương tác đầy đủ của cả 141 package tại [nsgo.games/packages](https://nsgo.games/packages/) hoặc tham khảo [Độ ổn định API](../../docs/en/stability.md) ([中文](../../docs/zh/stability.md)).
 
 | Lĩnh vực | Package chính |
 | --- | --- |
@@ -119,7 +119,7 @@ Tạo khung một game chạy được, có sẵn test, thuộc bất kỳ thể
 
 ## Ví dụ chơi được
 
-Chơi thử các ví dụ ngay trong trình duyệt tại [Playground](https://game.nsgo.dev/playground/) hoặc chạy chúng cục bộ với `go tool nsgo dev ./examples/<name>`.
+Chơi thử các ví dụ ngay trong trình duyệt tại [Playground](https://nsgo.games/playground/) hoặc chạy chúng cục bộ với `go tool nsgo dev ./examples/<name>`.
 
 | Ví dụ | Thể loại / Trọng tâm | Mã nguồn |
 | --- | --- | --- |
@@ -166,7 +166,7 @@ game/
 ├─ skills/              package Agent Skills (bunx skills add nsgo-dev/game)
 ├─ docs/                tài liệu trang web song ngữ (en/ và zh/)
 ├─ design/editor/       artboard thiết kế editor mà pkg/editor hiện thực
-├─ website/             trang chính thức tại https://game.nsgo.dev (TanStack Start + React)
+├─ website/             trang chính thức tại https://nsgo.games (TanStack Start + React)
 ├─ benchmarks/          baseline benchmark và ngân sách kích thước package
 ├─ tools/               module công cụ cho người đóng góp (changelog, agenteval, gameschema, gameapi, pixelfxref)
 └─ changelog.d/         các mảnh changelog của bản phát hành

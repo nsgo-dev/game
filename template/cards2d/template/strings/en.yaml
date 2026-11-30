@@ -1,4 +1,4 @@
-# yaml-language-server: $schema=https://game.nsgo.dev/schemas/l10n.v1.json
+# yaml-language-server: $schema=https://nsgo.games/schemas/l10n.v1.json
 version: 1
 locale: en
 strings:

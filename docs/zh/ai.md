@@ -177,7 +177,7 @@ tree := ai.Selector(
 
 ### YAML 行为树
 
-可使用带版本号的 `*.bt.yaml` 文件（`version: 1`，JSON Schema `https://game.nsgo.dev/schemas/bt.v1.json`）编写行为树，并通过 `ParseBehaviorTree` / `ParseBehaviorTreeWith`、`LoadBehaviorTreeFS`、`EncodeBehaviorTree`、`BuildBehaviorTree` 与 `BuildBehaviorTreeFS` 解析、编码与构建：
+可使用带版本号的 `*.bt.yaml` 文件（`version: 1`，JSON Schema `https://nsgo.games/schemas/bt.v1.json`）编写行为树，并通过 `ParseBehaviorTree` / `ParseBehaviorTreeWith`、`LoadBehaviorTreeFS`、`EncodeBehaviorTree`、`BuildBehaviorTree` 与 `BuildBehaviorTreeFS` 解析、编码与构建：
 
 ```go
 doc, err := ai.LoadBehaviorTreeFS(assetsFS, "ai/guard.bt.yaml")
@@ -278,7 +278,7 @@ _ = pathBuf
 - **实时调试浮层与转向引导**：将 `gamedebug.BehaviorTreeSnapshot("guard", inspector)` 交给 [`game/pkg/tooling/gamedebug`](gamedebug.md) 即可在浮层中高亮显示当前运行路径，并用 `overlay.DrawSteering` 绘制速度、期望速度、目标与路径（`-tags release` 下全部裁剪）。
 ## 状态树
 
-状态树用严格的版本 1 `*.statetree.yaml` 文件描述设计者编写的状态，例如守卫的巡逻与战斗，以及战斗下嵌套的攻击与换位，使用的黑板与动作和行为树相同（JSON Schema `https://game.nsgo.dev/schemas/statetree.v1.json`）。`ParseStateTree` / `ParseStateTreeWith`、`LoadStateTreeFS`、`ValidateStateTree` 与 `EncodeStateTree` 负责读取、校验和写出：
+状态树用严格的版本 1 `*.statetree.yaml` 文件描述设计者编写的状态，例如守卫的巡逻与战斗，以及战斗下嵌套的攻击与换位，使用的黑板与动作和行为树相同（JSON Schema `https://nsgo.games/schemas/statetree.v1.json`）。`ParseStateTree` / `ParseStateTreeWith`、`LoadStateTreeFS`、`ValidateStateTree` 与 `EncodeStateTree` 负责读取、校验和写出：
 
 ```go
 doc, err := ai.LoadStateTreeFS(assetsFS, "ai/guard.statetree.yaml")
@@ -288,7 +288,7 @@ if err != nil {
 ```
 
 ```yaml
-# yaml-language-server: $schema=https://game.nsgo.dev/schemas/statetree.v1.json
+# yaml-language-server: $schema=https://nsgo.games/schemas/statetree.v1.json
 version: 1
 name: guard
 blackboard:

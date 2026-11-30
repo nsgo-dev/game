@@ -1,8 +1,8 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
-  "$id": "https://game.nsgo.dev/schemas/cutscene.v2.json",
+  "$id": "https://nsgo.games/schemas/cutscene.v2.json",
   "title": "NSGo game cutscene (version 2)",
-  "description": "Cutscene is one video or timeline cutscene, and the document a cutscene file holds.\n\nVersion 1 holds a video cutscene:\n\nversion: 1 source: asset:cutscenes/intro.mp4 group: cutscenes skippable: true skipAfter: 1.5s fit: cover\n\nVersion 2 holds either a video cutscene or an in-engine timeline cutscene with camera, actor, dialogue, sound and music tracks:\n\n# yaml-language-server: $schema=https://game.nsgo.dev/schemas/cutscene.v2.json version: 2 kind: timeline scene: scenes/level_01.scene.yaml length: 12s skippable: true tracks: - kind: camera clips: - start: 0s duration: 1.6s easing: hold action: hold target: door\n\nParse reads such a file and Encode writes one, keys in the order of the fields below and zero values left out, so a file Encode wrote reads back and writes again unchanged.",
+  "description": "Cutscene is one video or timeline cutscene, and the document a cutscene file holds.\n\nVersion 1 holds a video cutscene:\n\nversion: 1 source: asset:cutscenes/intro.mp4 group: cutscenes skippable: true skipAfter: 1.5s fit: cover\n\nVersion 2 holds either a video cutscene or an in-engine timeline cutscene with camera, actor, dialogue, sound and music tracks:\n\n# yaml-language-server: $schema=https://nsgo.games/schemas/cutscene.v2.json version: 2 kind: timeline scene: scenes/level_01.scene.yaml length: 12s skippable: true tracks: - kind: camera clips: - start: 0s duration: 1.6s easing: hold action: hold target: door\n\nParse reads such a file and Encode writes one, keys in the order of the fields below and zero values left out, so a file Encode wrote reads back and writes again unchanged.",
   "type": "object",
   "properties": {
     "version": {

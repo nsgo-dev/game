@@ -29,7 +29,7 @@ const PermissionsFileName = "permissions.yaml"
 
 // PermissionsSchemaURL is where the JSON Schema of version 1 project permission rules files is published.
 // EncodePermissions writes it in a yaml-language-server comment on the first line so editors and AI tools validate and complete permissions.yaml as it is edited.
-const PermissionsSchemaURL = "https://game.nsgo.dev/schemas/permissions.v1.json"
+const PermissionsSchemaURL = "https://nsgo.games/schemas/permissions.v1.json"
 
 // PermissionsSchemaComment is the first line EncodePermissions writes: a YAML comment pointing a YAML language server at PermissionsSchemaURL. ParsePermissions ignores it like any other comment.
 const PermissionsSchemaComment = "# yaml-language-server: $schema=" + PermissionsSchemaURL
@@ -229,7 +229,7 @@ func FormatPermissionPatterns(action PermissionAction, patterns []string) string
 // Rules are evaluated from top to bottom and the first matching rule decides.
 // A file looks like this:
 //
-//	# yaml-language-server: $schema=https://game.nsgo.dev/schemas/permissions.v1.json
+//	# yaml-language-server: $schema=https://nsgo.games/schemas/permissions.v1.json
 //	version: 1
 //	profile: balanced
 //	rules:

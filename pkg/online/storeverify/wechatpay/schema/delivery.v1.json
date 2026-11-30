@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://game.nsgo.dev/schemas/wechatpay-delivery.v1.json",
+  "$id": "https://nsgo.games/schemas/wechatpay-delivery.v1.json",
   "title": "WeChat mini game goods delivery notification",
   "type": "object",
   "required": ["OpenId", "Env", "OutTradeNo", "GoodsInfo"],

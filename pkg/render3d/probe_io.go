@@ -19,7 +19,7 @@ const (
 	LightProbeGridVersion = 1
 
 	// LightProbeGridSchemaURL is where the JSON Schema of version 1 baked light probe grid YAML files is published.
-	LightProbeGridSchemaURL = "https://game.nsgo.dev/schemas/lightprobes.v1.json"
+	LightProbeGridSchemaURL = "https://nsgo.games/schemas/lightprobes.v1.json"
 
 	// LightProbeGridSchemaComment is the first line [EncodeLightProbeGrid] writes so YAML editors and AI tools validate and complete baked light probe files.
 	LightProbeGridSchemaComment = "# yaml-language-server: $schema=" + LightProbeGridSchemaURL

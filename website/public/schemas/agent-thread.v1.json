@@ -1,8 +1,8 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
-  "$id": "https://game.nsgo.dev/schemas/agent-thread.v1.json",
+  "$id": "https://nsgo.games/schemas/agent-thread.v1.json",
   "title": "NSGo game editor agent thread (version 1)",
-  "description": "AgentThread is the strict versioned YAML document stored per line of work under .nsgo/threads/<id>.yaml. A file looks like this:\n\n# yaml-language-server: $schema=https://game.nsgo.dev/schemas/agent-thread.v1.json version: 1 id: door-lever-pulls title: Door opens after two lever pulls scenePath: scenes/level_01.scene.yaml sessionId: sess_claude_01 createdAt: \"2026-11-26T13:40:00Z\" updatedAt: \"2026-11-26T14:18:00Z\"\n\nParseAgentThreadYAML decodes it strictly and EncodeAgentThreadYAML writes it back in canonical form so loading and saving a thread file changes nothing.",
+  "description": "AgentThread is the strict versioned YAML document stored per line of work under .nsgo/threads/<id>.yaml. A file looks like this:\n\n# yaml-language-server: $schema=https://nsgo.games/schemas/agent-thread.v1.json version: 1 id: door-lever-pulls title: Door opens after two lever pulls scenePath: scenes/level_01.scene.yaml sessionId: sess_claude_01 createdAt: \"2026-11-26T13:40:00Z\" updatedAt: \"2026-11-26T14:18:00Z\"\n\nParseAgentThreadYAML decodes it strictly and EncodeAgentThreadYAML writes it back in canonical form so loading and saving a thread file changes nothing.",
   "type": "object",
   "properties": {
     "version": {

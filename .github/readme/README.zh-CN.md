@@ -30,13 +30,13 @@
 </p>
 
 <p align="center">
-  <a href="https://game.nsgo.dev">官网</a> ·
-  <a href="https://game.nsgo.dev/docs/">英文文档</a> ·
-  <a href="https://game.nsgo.dev/zh/docs/">中文文档</a> ·
-  <a href="https://game.nsgo.dev/playground/">Playground</a> ·
-  <a href="https://game.nsgo.dev/showcase/">作品展示</a> ·
-  <a href="https://game.nsgo.dev/docs/api/">API 参考</a> ·
-  <a href="https://game.nsgo.dev/llms.txt">llms.txt</a>
+  <a href="https://nsgo.games">官网</a> ·
+  <a href="https://nsgo.games/docs/">英文文档</a> ·
+  <a href="https://nsgo.games/zh/docs/">中文文档</a> ·
+  <a href="https://nsgo.games/playground/">Playground</a> ·
+  <a href="https://nsgo.games/showcase/">作品展示</a> ·
+  <a href="https://nsgo.games/docs/api/">API 参考</a> ·
+  <a href="https://nsgo.games/llms.txt">llms.txt</a>
 </p>
 
 ---
@@ -88,7 +88,7 @@ bunx skills add nsgo-dev/game
 
 ## 包概览
 
-从 `github.com/nsgo-dev/game` 中只导入你需要的部分。在 [game.nsgo.dev/packages](https://game.nsgo.dev/packages/) 浏览全部 141 个包的交互式目录，或者查看 [API 稳定性](../../docs/zh/stability.md)。
+从 `github.com/nsgo-dev/game` 中只导入你需要的部分。在 [nsgo.games/packages](https://nsgo.games/packages/) 浏览全部 141 个包的交互式目录，或者查看 [API 稳定性](../../docs/zh/stability.md)。
 
 | 领域 | 主要包 |
 | --- | --- |
@@ -119,7 +119,7 @@ bunx skills add nsgo-dev/game
 
 ## 可玩示例
 
-在 [Playground](https://game.nsgo.dev/playground/) 中直接在浏览器里试玩示例，或者用 `go tool nsgo dev ./examples/<name>` 在本地运行。
+在 [Playground](https://nsgo.games/playground/) 中直接在浏览器里试玩示例，或者用 `go tool nsgo dev ./examples/<name>` 在本地运行。
 
 | 示例 | 类型 / 重点 | 源码 |
 | --- | --- | --- |
@@ -166,7 +166,7 @@ game/
 ├─ skills/              Agent Skills 包（bunx skills add nsgo-dev/game）
 ├─ docs/                双语站点文档（en/ 和 zh/）
 ├─ design/editor/       pkg/editor 所实现的编辑器设计画板
-├─ website/             官网 https://game.nsgo.dev（TanStack Start + React）
+├─ website/             官网 https://nsgo.games（TanStack Start + React）
 ├─ benchmarks/          基准测试基线和包体积预算
 ├─ tools/               贡献者工具模块（changelog、agenteval、gameschema、gameapi、pixelfxref）
 └─ changelog.d/         发布变更日志片段

@@ -137,7 +137,7 @@ SQL 存储有两张表：`cloudsave_slots`（每个槽位的最新版本）和 `
 
 ## HTTP
 
-`Service.Handler` 提供该服务。除 `GET /v1/openapi.yaml` 外，每个请求都带有 `Authorization: Bearer <token>`，令牌由账号服务签给本服务的受众；其他受众的令牌（例如玩家发给游戏服务器的那个）返回 `invalid_token`。每个响应都带有 `Cache-Control: no-store`。负载为 `application/octet-stream`；版本是 `{"slot", "version", "deleted", "hash", "size", "created"}`，`created` 为带毫秒的 RFC 3339，`deleted` 和 `hash` 只在有值时出现。完整的机器可读契约以 [OpenAPI 3.1 描述文件](https://game.nsgo.dev/schemas/cloudsave-openapi.v1.yaml) 发布，也通过 `GET /v1/openapi.yaml` 在线提供。
+`Service.Handler` 提供该服务。除 `GET /v1/openapi.yaml` 外，每个请求都带有 `Authorization: Bearer <token>`，令牌由账号服务签给本服务的受众；其他受众的令牌（例如玩家发给游戏服务器的那个）返回 `invalid_token`。每个响应都带有 `Cache-Control: no-store`。负载为 `application/octet-stream`；版本是 `{"slot", "version", "deleted", "hash", "size", "created"}`，`created` 为带毫秒的 RFC 3339，`deleted` 和 `hash` 只在有值时出现。完整的机器可读契约以 [OpenAPI 3.1 描述文件](https://nsgo.games/schemas/cloudsave-openapi.v1.yaml) 发布，也通过 `GET /v1/openapi.yaml` 在线提供。
 
 | 请求 | 应答 |
 | --- | --- |
@@ -186,6 +186,6 @@ CLOUDSAVE_POSTGRES_DSN=postgres://... cloudsaved serve -config cloudsave.yaml -k
 
 恢复与 `Service.Restore` 一样，把保留版本的字节原样写成槽位的下一个版本，前提是槽位仍保存着哈希为 `ifMatch` 的负载；省略 `ifMatch` 时，前提是槽位仍保存着读取请求时的负载。槽位在此期间发生变化时返回 `412 changed`，不写入任何内容。玩家下一次同步会收到恢复后的副本：自上次同步后副本未改动的设备会下载它，在被替换的副本上写入的设备会得到 `412 changed`，由其冲突策略处理。恢复一个删除版本会删除该槽位。
 
-每个改变状态的请求都会写一条主题为 `account:<id>` 的审计记录：恢复带有 `slot`、`version`（被恢复的版本）和运维给出的 `ifMatch`（如有），成功时还带有 `before` 和 `after`（槽位前后的哈希，槽位已删除时 `before` 为空）以及 `written`（新版本号）；清除槽位带有 `slot`、`before`（槽位已删除时为空）和 `versions`，动作记为 `cloudsave.purge`；清除账号带有 `slots` 和 `versions`，动作记为 `cloudsave.purge.account`。清除记录的是存储在同一个事务中删除并统计的内容，所以恰好在清除之前落地的玩家写入既会被删除，也会被计入。下载负载会写一条 `cloudsave.read.payload` 记录，带有 `slot`、`version` 和 `hash`。清除一个什么都没有的槽位或账号返回 404。错误与玩家 API 相同，另外无效的账号 ID 或恢复请求体也返回 `bad_request`，监听地址自身还会返回 `401 unauthorized`、`403 forbidden`（带 `permission`）和 `403 csrf`。这些路由列在 [OpenAPI 描述](https://game.nsgo.dev/schemas/cloudsave-openapi.v1.yaml)的 `operator` 标签下。
+每个改变状态的请求都会写一条主题为 `account:<id>` 的审计记录：恢复带有 `slot`、`version`（被恢复的版本）和运维给出的 `ifMatch`（如有），成功时还带有 `before` 和 `after`（槽位前后的哈希，槽位已删除时 `before` 为空）以及 `written`（新版本号）；清除槽位带有 `slot`、`before`（槽位已删除时为空）和 `versions`，动作记为 `cloudsave.purge`；清除账号带有 `slots` 和 `versions`，动作记为 `cloudsave.purge.account`。清除记录的是存储在同一个事务中删除并统计的内容，所以恰好在清除之前落地的玩家写入既会被删除，也会被计入。下载负载会写一条 `cloudsave.read.payload` 记录，带有 `slot`、`version` 和 `hash`。清除一个什么都没有的槽位或账号返回 404。错误与玩家 API 相同，另外无效的账号 ID 或恢复请求体也返回 `bad_request`，监听地址自身还会返回 `401 unauthorized`、`403 forbidden`（带 `permission`）和 `403 csrf`。这些路由列在 [OpenAPI 描述](https://nsgo.games/schemas/cloudsave-openapi.v1.yaml)的 `operator` 标签下。
 
 `Store.Purge` 和 `Store.PurgeAccount` 在一个事务中删除一个槽位或账号的所有槽位和版本，并返回删除的内容（`cloudsave.Purged`），`Store.Stats` 统计账号数、有效槽位数和保留的字节数；自定义存储需要实现这些方法，`storetest.Run` 会检查它们。`Service.Stats` 的一次统计结果在 15 秒内复用，每次统计限时 5 秒；`Options.Stats` 可以替换存储自身的统计，`cloudsaved` 在 SQLite 上让它经由探针使用的只读句柄统计，所以运维查询统计数据时不会占用玩家请求等待的那个连接。

@@ -1,4 +1,4 @@
-# yaml-language-server: $schema=https://game.nsgo.dev/schemas/scene.v4.json
+# yaml-language-server: $schema=https://nsgo.games/schemas/scene.v4.json
 version: 4
 name: Sunlit Courtyard
 environment:

@@ -1,4 +1,4 @@
-# yaml-language-server: $schema=https://game.nsgo.dev/schemas/source.v1.json
+# yaml-language-server: $schema=https://nsgo.games/schemas/source.v1.json
 version: 1
 generator: pixel-gen
 model: pixflux-1

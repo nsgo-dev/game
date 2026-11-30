@@ -412,7 +412,7 @@ func TestShortcutsAPIAndSettingsValidation(t *testing.T) {
 	}
 
 	// EditorSettings YAML accepts valid shortcuts map and refuses invalid shortcut syntax or bad command ID.
-	validYAML := []byte("# yaml-language-server: $schema=https://game.nsgo.dev/schemas/editor-settings.v1.json\nversion: 1\nlanguage: en\nappearance: dark\nshortcuts:\n  view.frame: g\n")
+	validYAML := []byte("# yaml-language-server: $schema=https://nsgo.games/schemas/editor-settings.v1.json\nversion: 1\nlanguage: en\nappearance: dark\nshortcuts:\n  view.frame: g\n")
 	parsed, err := editor.ParseEditorSettings(validYAML)
 	if err != nil {
 		t.Fatalf("ParseEditorSettings(valid shortcuts): %v", err)
@@ -609,7 +609,7 @@ func TestShortcutsRejectWhitespaceReservedKeysAndRoundTripWithOverlays(t *testin
 	}
 
 	// 4. Combined ViewportOverlays + Shortcuts YAML round-trips byte-for-byte.
-	combined := []byte("# yaml-language-server: $schema=https://game.nsgo.dev/schemas/editor-settings.v1.json\nversion: 1\nlanguage: system\nappearance: system\nviewportOverlays:\n  - collision_shapes\n  - connections\n  - navigation\n  - triggers\nshortcuts:\n  view.frame: g\n")
+	combined := []byte("# yaml-language-server: $schema=https://nsgo.games/schemas/editor-settings.v1.json\nversion: 1\nlanguage: system\nappearance: system\nviewportOverlays:\n  - collision_shapes\n  - connections\n  - navigation\n  - triggers\nshortcuts:\n  view.frame: g\n")
 	parsed, err := editor.ParseEditorSettings(combined)
 	if err != nil {
 		t.Fatalf("ParseEditorSettings(combined): %v", err)

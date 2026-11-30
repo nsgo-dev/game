@@ -1,4 +1,4 @@
-# yaml-language-server: $schema=https://game.nsgo.dev/schemas/template.v1.json
+# yaml-language-server: $schema=https://nsgo.games/schemas/template.v1.json
 version: 1
 id: action3d
 title:

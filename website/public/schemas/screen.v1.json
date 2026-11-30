@@ -1,6 +1,6 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
-  "$id": "https://game.nsgo.dev/schemas/screen.v1.json",
+  "$id": "https://nsgo.games/schemas/screen.v1.json",
   "title": "NSGo game UI screen (version 1)",
   "description": "ScreenDoc is the root of a versioned *.screen.yaml HUD or menu screen definition.",
   "type": "object",

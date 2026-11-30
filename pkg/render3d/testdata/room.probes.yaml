@@ -1,4 +1,4 @@
-# yaml-language-server: $schema=https://game.nsgo.dev/schemas/lightprobes.v1.json
+# yaml-language-server: $schema=https://nsgo.games/schemas/lightprobes.v1.json
 version: 1
 boundsMin: [-4, 0, -4]
 boundsMax: [4, 4, 4]

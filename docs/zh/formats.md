@@ -18,7 +18,7 @@
 
 | 文件 | 版本 | 读写函数 | 字段 |
 | --- | --- | --- | --- |
-| 项目根目录的 `game.yaml` | `version: 1` | `project.Parse`、`project.Encode` | [项目文件](project.md)；Schema 为 `https://game.nsgo.dev/schemas/game.v1.json` |
+| 项目根目录的 `game.yaml` | `version: 1` | `project.Parse`、`project.Encode` | [项目文件](project.md)；Schema 为 `https://nsgo.games/schemas/game.v1.json` |
 
 ```yaml
 version: 1
@@ -45,10 +45,10 @@ autoload:
 
 | 文件 | 版本 | 读写函数 | 字段 |
 | --- | --- | --- | --- |
-| 项目根目录的 `brief.yaml` | `version: 1` | `project.ParseBrief`、`project.EncodeBrief` | [编辑器](editor.md#游戏简报与项目规则1026)；Schema 为 `https://game.nsgo.dev/schemas/brief.v1.json` |
+| 项目根目录的 `brief.yaml` | `version: 1` | `project.ParseBrief`、`project.EncodeBrief` | [编辑器](editor.md#游戏简报与项目规则1026)；Schema 为 `https://nsgo.games/schemas/brief.v1.json` |
 
 ```yaml
-# yaml-language-server: $schema=https://game.nsgo.dev/schemas/brief.v1.json
+# yaml-language-server: $schema=https://nsgo.games/schemas/brief.v1.json
 version: 1
 pitch: 'A short, tense dungeon platformer: a knight with one sword and three hearts dives through five floors, each ending in a door that only opens once its lever is found.'
 genre: [2D platformer, action]
@@ -77,10 +77,10 @@ feel:
 
 | 文件 | 版本 | 读写函数 | 字段 |
 | --- | --- | --- | --- |
-| 项目根目录的 `assets.plan.yaml` | `version: 1` | `project.ParseAssetsPlan`、`project.EncodeAssetsPlan` | 按审批批次记录待制作的图片、声音、模型和动画；schema `https://game.nsgo.dev/schemas/assets-plan.v1.json` |
+| 项目根目录的 `assets.plan.yaml` | `version: 1` | `project.ParseAssetsPlan`、`project.EncodeAssetsPlan` | 按审批批次记录待制作的图片、声音、模型和动画；schema `https://nsgo.games/schemas/assets-plan.v1.json` |
 
 ```yaml
-# yaml-language-server: $schema=https://game.nsgo.dev/schemas/assets-plan.v1.json
+# yaml-language-server: $schema=https://nsgo.games/schemas/assets-plan.v1.json
 version: 1
 batches:
   - id: characters
@@ -99,10 +99,10 @@ batches:
 
 | 文件 | 版本 | 读写函数 | 字段 |
 | --- | --- | --- | --- |
-| 项目模板目录中的 `template.yaml`，由 `game new` 与编辑器读取 | `version: 1` | `templatemeta.Parse`、`templatemeta.Encode` | [模板](templates.md#模板清单)；Schema 为 `https://game.nsgo.dev/schemas/template.v1.json` |
+| 项目模板目录中的 `template.yaml`，由 `game new` 与编辑器读取 | `version: 1` | `templatemeta.Parse`、`templatemeta.Encode` | [模板](templates.md#模板清单)；Schema 为 `https://nsgo.games/schemas/template.v1.json` |
 
 ```yaml
-# yaml-language-server: $schema=https://game.nsgo.dev/schemas/template.v1.json
+# yaml-language-server: $schema=https://nsgo.games/schemas/template.v1.json
 version: 1
 id: puzzle2d
 title:
@@ -129,10 +129,10 @@ tags: [puzzle, grid]
 
 | 文件 | 版本 | 读写函数 | 字段 |
 | --- | --- | --- | --- |
-| 位于项目之外的用户配置目录中的 `editor.yaml`（`editor.DefaultSettingsPath`） | `version: 1` | `editor.ParseEditorSettings`、`editor.EncodeEditorSettings` | [编辑器](editor.md#语言与外观设置921)；Schema 为 `https://game.nsgo.dev/schemas/editor-settings.v1.json` |
+| 位于项目之外的用户配置目录中的 `editor.yaml`（`editor.DefaultSettingsPath`） | `version: 1` | `editor.ParseEditorSettings`、`editor.EncodeEditorSettings` | [编辑器](editor.md#语言与外观设置921)；Schema 为 `https://nsgo.games/schemas/editor-settings.v1.json` |
 
 ```yaml
-# yaml-language-server: $schema=https://game.nsgo.dev/schemas/editor-settings.v1.json
+# yaml-language-server: $schema=https://nsgo.games/schemas/editor-settings.v1.json
 version: 1
 language: system
 appearance: system
@@ -228,10 +228,10 @@ agents:
 
 | 文件 | 版本 | 读写函数 | 字段 |
 | --- | --- | --- | --- |
-| 位于 `game.yaml` 旁的 `permissions.yaml`（纳入 Git 追踪并与团队共享） | `version: 1` | `editor.ParsePermissions`、`editor.EncodePermissions` | [编辑器](editor.md#权限方案与-mcp-规则强制执行1010)；Schema 为 `https://game.nsgo.dev/schemas/permissions.v1.json` |
+| 位于 `game.yaml` 旁的 `permissions.yaml`（纳入 Git 追踪并与团队共享） | `version: 1` | `editor.ParsePermissions`、`editor.EncodePermissions` | [编辑器](editor.md#权限方案与-mcp-规则强制执行1010)；Schema 为 `https://nsgo.games/schemas/permissions.v1.json` |
 
 ```yaml
-# yaml-language-server: $schema=https://game.nsgo.dev/schemas/permissions.v1.json
+# yaml-language-server: $schema=https://nsgo.games/schemas/permissions.v1.json
 version: 1
 profile: balanced
 rules:
@@ -312,10 +312,10 @@ tasks:
 
 | 文件 | 版本 | 读写函数 | 字段 |
 | --- | --- | --- | --- |
-| 位于项目根目录 `game.yaml` 旁的 `automations.yaml` | `version: 1` | `editor.ParseAutomations`、`editor.EncodeAutomations` | [编辑器](editor.md#智能体自动化1029)；Schema 为 `https://game.nsgo.dev/schemas/automations.v1.json` |
+| 位于项目根目录 `game.yaml` 旁的 `automations.yaml` | `version: 1` | `editor.ParseAutomations`、`editor.EncodeAutomations` | [编辑器](editor.md#智能体自动化1029)；Schema 为 `https://nsgo.games/schemas/automations.v1.json` |
 
 ```yaml
-# yaml-language-server: $schema=https://game.nsgo.dev/schemas/automations.v1.json
+# yaml-language-server: $schema=https://nsgo.games/schemas/automations.v1.json
 version: 1
 automations:
   - id: level-check
@@ -357,10 +357,10 @@ automations:
 
 | 文件 | 版本 | 读写函数 | 字段 |
 | --- | --- | --- | --- |
-| 图片、声音、字体或模型旁边的 `<资源>.import.yaml`，如 `hero.png.import.yaml` | `version: 1` | `importsettings.Parse`、`importsettings.Encode` | [命令行](cli.md#assets)；Schema 为 `https://game.nsgo.dev/schemas/import.v1.json` |
+| 图片、声音、字体或模型旁边的 `<资源>.import.yaml`，如 `hero.png.import.yaml` | `version: 1` | `importsettings.Parse`、`importsettings.Encode` | [命令行](cli.md#assets)；Schema 为 `https://nsgo.games/schemas/import.v1.json` |
 
 ```yaml
-# yaml-language-server: $schema=https://game.nsgo.dev/schemas/import.v1.json
+# yaml-language-server: $schema=https://nsgo.games/schemas/import.v1.json
 version: 1
 image:
   filter: nearest
@@ -386,10 +386,10 @@ credit:
 
 | 文件 | 版本 | 读写函数 | 字段 |
 | --- | --- | --- | --- |
-| 生成图片或声音旁边的 `<资源>.source.yaml`，如 `slime_frost.png.source.yaml` | `version: 1` | `importsettings.ParseAssetSource`、`importsettings.EncodeAssetSource` | [编辑器](editor.md)；Schema 为 `https://game.nsgo.dev/schemas/source.v1.json` |
+| 生成图片或声音旁边的 `<资源>.source.yaml`，如 `slime_frost.png.source.yaml` | `version: 1` | `importsettings.ParseAssetSource`、`importsettings.EncodeAssetSource` | [编辑器](editor.md)；Schema 为 `https://nsgo.games/schemas/source.v1.json` |
 
 ```yaml
-# yaml-language-server: $schema=https://game.nsgo.dev/schemas/source.v1.json
+# yaml-language-server: $schema=https://nsgo.games/schemas/source.v1.json
 version: 1
 files:
   - slime_frost.png
@@ -503,7 +503,7 @@ groups:
 | 每种语言一个 `.yaml` 文件，如 `locales/en.yaml` | `version: 1` | `l10n.ParseYAML`、`l10n.EncodeYAML`、`l10n.Catalog.LoadYAML` | [l10n](l10n.md) |
 
 ```yaml
-# yaml-language-server: $schema=https://game.nsgo.dev/schemas/l10n.v1.json
+# yaml-language-server: $schema=https://nsgo.games/schemas/l10n.v1.json
 version: 1
 locale: en
 strings:
@@ -522,7 +522,7 @@ plurals:
 
 | 文件 | 版本 | 读写函数 | 字段 |
 | --- | --- | --- | --- |
-| 模组目录根部的 `mod.yaml` | `manifestVersion: 1` 或 `manifestVersion: 2` | `modding.ParseManifest`、`modding.EncodeManifest` | [modding](modding.md)；Schema `https://game.nsgo.dev/schemas/mod.v1.json`、`https://game.nsgo.dev/schemas/mod.v2.json` |
+| 模组目录根部的 `mod.yaml` | `manifestVersion: 1` 或 `manifestVersion: 2` | `modding.ParseManifest`、`modding.EncodeManifest` | [modding](modding.md)；Schema `https://nsgo.games/schemas/mod.v1.json`、`https://nsgo.games/schemas/mod.v2.json` |
 
 ```yaml
 manifestVersion: 1
@@ -640,10 +640,10 @@ textures:
 
 | 文件 | 版本 | 读写函数 | 字段 |
 | --- | --- | --- | --- |
-| `*.voxel.yaml` | `version: 1` | `voxel.Parse`、`voxel.Encode` | [voxel](voxel.md)；Schema 为 `https://game.nsgo.dev/schemas/voxel.v1.json` |
+| `*.voxel.yaml` | `version: 1` | `voxel.Parse`、`voxel.Encode` | [voxel](voxel.md)；Schema 为 `https://nsgo.games/schemas/voxel.v1.json` |
 
 ```yaml
-# yaml-language-server: $schema=https://game.nsgo.dev/schemas/voxel.v1.json
+# yaml-language-server: $schema=https://nsgo.games/schemas/voxel.v1.json
 version: 1
 name: hill
 chunkSize: 4
@@ -665,10 +665,10 @@ chunks:
 
 | 文件 | 版本 | 读写函数 | 字段 |
 | --- | --- | --- | --- |
-| `*.gridmap.yaml` | `version: 1` | `world3d.ParseGridMap`、`world3d.EncodeGridMap`、`world3d.LoadGridMapFS` | [world3d](world3d.md)；Schema 为 `https://game.nsgo.dev/schemas/gridmap.v1.json` |
+| `*.gridmap.yaml` | `version: 1` | `world3d.ParseGridMap`、`world3d.EncodeGridMap`、`world3d.LoadGridMapFS` | [world3d](world3d.md)；Schema 为 `https://nsgo.games/schemas/gridmap.v1.json` |
 
 ```yaml
-# yaml-language-server: $schema=https://game.nsgo.dev/schemas/gridmap.v1.json
+# yaml-language-server: $schema=https://nsgo.games/schemas/gridmap.v1.json
 version: 1
 name: Stone Keep
 cellSize:
@@ -705,10 +705,10 @@ cells:
 
 | 文件 | 版本 | 读写函数 | 字段 |
 | --- | --- | --- | --- |
-| `*.terrain.yaml` | `version: 1` | `world3d.ParseTerrain`、`world3d.EncodeTerrain`、`world3d.LoadTerrainFS` | [world3d](world3d.md)；Schema 为 `https://game.nsgo.dev/schemas/terrain.v1.json` |
+| `*.terrain.yaml` | `version: 1` | `world3d.ParseTerrain`、`world3d.EncodeTerrain`、`world3d.LoadTerrainFS` | [world3d](world3d.md)；Schema 为 `https://nsgo.games/schemas/terrain.v1.json` |
 
 ```yaml
-# yaml-language-server: $schema=https://game.nsgo.dev/schemas/terrain.v1.json
+# yaml-language-server: $schema=https://nsgo.games/schemas/terrain.v1.json
 version: 1
 name: Alpine Valley
 heightmap: terrain/alpine_height.png
@@ -765,10 +765,10 @@ layers:
 
 | 文件 | 版本 | 读写函数 | 字段 |
 | --- | --- | --- | --- |
-| `*.foliage.yaml` | `version: 1` | `world3d.ParseFoliage`、`world3d.EncodeFoliage`、`world3d.LoadFoliageFS` | [world3d](world3d.md)；Schema 为 `https://game.nsgo.dev/schemas/foliage.v1.json` |
+| `*.foliage.yaml` | `version: 1` | `world3d.ParseFoliage`、`world3d.EncodeFoliage`、`world3d.LoadFoliageFS` | [world3d](world3d.md)；Schema 为 `https://nsgo.games/schemas/foliage.v1.json` |
 
 ```yaml
-# yaml-language-server: $schema=https://game.nsgo.dev/schemas/foliage.v1.json
+# yaml-language-server: $schema=https://nsgo.games/schemas/foliage.v1.json
 version: 1
 name: Alpine Meadow
 terrain: terrain/alpine.terrain.yaml
@@ -832,10 +832,10 @@ shots:
 
 | 文件 | 版本 | 读写函数 | 字段 |
 | --- | --- | --- | --- |
-| `*.scene.yaml`，如 `scenes/cave_room.scene.yaml` | `version: 1`、`version: 2`（实例化、继承、glTF 模型、粒子发射器、分层瓦片地图、LDtk 关卡）、`version: 3`（视差与重复图层、瓦片地图偏移）或 `version: 4`（3D 光源、场景环境、3D 相机、反射探针、光照探针网格）；内置物理组件 `version: 1`；内置 2D 光照组件 `version: 1`；内置 2D 导航区域组件 `version: 1` | `sceneformat.Parse`、`sceneformat.Encode` | [编辑器与场景格式](editor.md)；Schema 为 `https://game.nsgo.dev/schemas/scene.v1.json`、`scene.v2.json`、`scene.v3.json` 和 `scene.v4.json` |
+| `*.scene.yaml`，如 `scenes/cave_room.scene.yaml` | `version: 1`、`version: 2`（实例化、继承、glTF 模型、粒子发射器、分层瓦片地图、LDtk 关卡）、`version: 3`（视差与重复图层、瓦片地图偏移）或 `version: 4`（3D 光源、场景环境、3D 相机、反射探针、光照探针网格）；内置物理组件 `version: 1`；内置 2D 光照组件 `version: 1`；内置 2D 导航区域组件 `version: 1` | `sceneformat.Parse`、`sceneformat.Encode` | [编辑器与场景格式](editor.md)；Schema 为 `https://nsgo.games/schemas/scene.v1.json`、`scene.v2.json`、`scene.v3.json` 和 `scene.v4.json` |
 
 ```yaml
-# yaml-language-server: $schema=https://game.nsgo.dev/schemas/scene.v1.json
+# yaml-language-server: $schema=https://nsgo.games/schemas/scene.v1.json
 version: 1
 name: Cave Room
 virtualWidth: 320
@@ -858,10 +858,10 @@ layers:
 
 | 文件 | 版本 | 读写函数 | 字段 |
 | --- | --- | --- | --- |
-| `*.screen.yaml`，如 `screens/hud.screen.yaml` 和 `screens/pause.screen.yaml` | `version: 1` | `gameui.ParseScreen`、`gameui.EncodeScreen`、`gameui.LoadScreenFS`、`gameui.BuildScreen` | [gameui](gameui.md)；Schema 为 `https://game.nsgo.dev/schemas/screen.v1.json` |
+| `*.screen.yaml`，如 `screens/hud.screen.yaml` 和 `screens/pause.screen.yaml` | `version: 1` | `gameui.ParseScreen`、`gameui.EncodeScreen`、`gameui.LoadScreenFS`、`gameui.BuildScreen` | [gameui](gameui.md)；Schema 为 `https://nsgo.games/schemas/screen.v1.json` |
 
 ```yaml
-# yaml-language-server: $schema=https://game.nsgo.dev/schemas/screen.v1.json
+# yaml-language-server: $schema=https://nsgo.games/schemas/screen.v1.json
 version: 1
 name: hud
 designWidth: 640
@@ -909,10 +909,10 @@ nodes:
 
 | 文件 | 版本 | 读写函数 | 字段 |
 | --- | --- | --- | --- |
-| `*.touch.yaml`，如 Cave Run 的 `controls.touch.yaml`，以及玩家编辑后存在 `core.Storage` 某个键里的布局 | `version: 1` | `input.ParseTouchLayout`、`input.EncodeTouchLayout`、`input.TouchControls.Save`、`input.TouchControls.Load` | [input](input.md#屏幕触控控件)；Schema 为 `https://game.nsgo.dev/schemas/touchlayout.v1.json` |
+| `*.touch.yaml`，如 Cave Run 的 `controls.touch.yaml`，以及玩家编辑后存在 `core.Storage` 某个键里的布局 | `version: 1` | `input.ParseTouchLayout`、`input.EncodeTouchLayout`、`input.TouchControls.Save`、`input.TouchControls.Load` | [input](input.md#屏幕触控控件)；Schema 为 `https://nsgo.games/schemas/touchlayout.v1.json` |
 
 ```yaml
-# yaml-language-server: $schema=https://game.nsgo.dev/schemas/touchlayout.v1.json
+# yaml-language-server: $schema=https://nsgo.games/schemas/touchlayout.v1.json
 version: 1
 reference: {width: 844, height: 390}
 maxScale: 1.5
@@ -1055,10 +1055,10 @@ meshes:
 
 | 文件 | 版本 | 读写函数 | 字段 |
 | --- | --- | --- | --- |
-| `*.probes.yaml`，如 `probes/room.probes.yaml`，由场景对象的 `lightProbeGrid.data` 引用 | `version: 1` | `render3d.ParseLightProbeGrid`、`render3d.EncodeLightProbeGrid`、`render3d.LoadLightProbeGridFS` | [render3d](render3d.md)；Schema 为 `https://game.nsgo.dev/schemas/lightprobes.v1.json` |
+| `*.probes.yaml`，如 `probes/room.probes.yaml`，由场景对象的 `lightProbeGrid.data` 引用 | `version: 1` | `render3d.ParseLightProbeGrid`、`render3d.EncodeLightProbeGrid`、`render3d.LoadLightProbeGridFS` | [render3d](render3d.md)；Schema 为 `https://nsgo.games/schemas/lightprobes.v1.json` |
 
 ```yaml
-# yaml-language-server: $schema=https://game.nsgo.dev/schemas/lightprobes.v1.json
+# yaml-language-server: $schema=https://nsgo.games/schemas/lightprobes.v1.json
 version: 1
 boundsMin: [-4, 0, -4]
 boundsMax: [4, 4, 4]
@@ -1091,10 +1091,10 @@ probes:
 
 | 文件 | 版本 | 读写函数 | 字段 |
 | --- | --- | --- | --- |
-| `*.tileset.yaml`，如 `tilesets/cave.tileset.yaml`，由场景的内联或分层瓦片地图（`tilesetFile`）引用 | `version: 1` | `tilemap.ParseTileset`、`tilemap.EncodeTileset`、`tilemap.LoadTilesetFS`；由 `Tilemap.AddTilesetDoc` 构建 | [tilemap](tilemap.md#yaml-图块集)；Schema 为 `https://game.nsgo.dev/schemas/tileset.v1.json` |
+| `*.tileset.yaml`，如 `tilesets/cave.tileset.yaml`，由场景的内联或分层瓦片地图（`tilesetFile`）引用 | `version: 1` | `tilemap.ParseTileset`、`tilemap.EncodeTileset`、`tilemap.LoadTilesetFS`；由 `Tilemap.AddTilesetDoc` 构建 | [tilemap](tilemap.md#yaml-图块集)；Schema 为 `https://nsgo.games/schemas/tileset.v1.json` |
 
 ```yaml
-# yaml-language-server: $schema=https://game.nsgo.dev/schemas/tileset.v1.json
+# yaml-language-server: $schema=https://nsgo.games/schemas/tileset.v1.json
 version: 1
 name: cave
 tileWidth: 16
@@ -1190,10 +1190,10 @@ events:
 
 | 文件 | 版本 | 读写函数 | 字段 |
 | --- | --- | --- | --- |
-| `*.states.yaml`，如 `anim/knight.states.yaml` | `version: 1` | `animclip.ParseStateMachine`、`animclip.EncodeStateMachine` | [animclip](animclip.md#精灵状态机)；模式 `https://game.nsgo.dev/schemas/states.v1.json` |
+| `*.states.yaml`，如 `anim/knight.states.yaml` | `version: 1` | `animclip.ParseStateMachine`、`animclip.EncodeStateMachine` | [animclip](animclip.md#精灵状态机)；模式 `https://nsgo.games/schemas/states.v1.json` |
 
 ```yaml
-# yaml-language-server: $schema=https://game.nsgo.dev/schemas/states.v1.json
+# yaml-language-server: $schema=https://nsgo.games/schemas/states.v1.json
 version: 1
 name: Knight
 entry: idle
@@ -1288,7 +1288,7 @@ transitions:
 
 | 文件 | 版本 | 读写函数 | 字段 |
 | --- | --- | --- | --- |
-| `*.particles.yaml` / `*.emitter.yaml`（或游戏加载的任意 `.yaml` 文件，如 `sparks.yaml`） | `version: 1` | `particles.UnmarshalConfigYAML`、`particles.MarshalConfigYAML`；相同字段的 JSON 形式用 `UnmarshalConfigJSON` 和 `MarshalConfigJSON` | [particles](particles.md)；Schema 为 `https://game.nsgo.dev/schemas/particles.v1.json` |
+| `*.particles.yaml` / `*.emitter.yaml`（或游戏加载的任意 `.yaml` 文件，如 `sparks.yaml`） | `version: 1` | `particles.UnmarshalConfigYAML`、`particles.MarshalConfigYAML`；相同字段的 JSON 形式用 `UnmarshalConfigJSON` 和 `MarshalConfigJSON` | [particles](particles.md)；Schema 为 `https://nsgo.games/schemas/particles.v1.json` |
 
 ```yaml
 version: 1
@@ -1391,7 +1391,7 @@ fit: cover
 ```
 
 ```yaml
-# yaml-language-server: $schema=https://game.nsgo.dev/schemas/cutscene.v2.json
+# yaml-language-server: $schema=https://nsgo.games/schemas/cutscene.v2.json
 version: 2
 kind: timeline
 scene: scenes/level_01.scene.yaml
@@ -1860,10 +1860,10 @@ leaderboards:
 
 | 文件 | 版本 | 读写函数 | 字段 |
 | --- | --- | --- | --- |
-| 游戏嵌入的任意 `.yaml` 文件，如 `reminders.yaml` | `version: 1` | `liveops.ParseReminders`、`liveops.LoadRemindersFS`、`liveops.EncodeReminders` | [liveops](liveops.md#本地提醒)；Schema `https://game.nsgo.dev/schemas/reminders.v1.json` |
+| 游戏嵌入的任意 `.yaml` 文件，如 `reminders.yaml` | `version: 1` | `liveops.ParseReminders`、`liveops.LoadRemindersFS`、`liveops.EncodeReminders` | [liveops](liveops.md#本地提醒)；Schema `https://nsgo.games/schemas/reminders.v1.json` |
 
 ```yaml
-# yaml-language-server: $schema=https://game.nsgo.dev/schemas/reminders.v1.json
+# yaml-language-server: $schema=https://nsgo.games/schemas/reminders.v1.json
 version: 1
 quietHours:
   start: "22:00"
@@ -1898,7 +1898,7 @@ reminders:
 | 游戏嵌入的任意 `.yaml` 文件，如 `ads.yaml` | `version: 1` | `liveops.ParseAds`、`liveops.EncodeAds` | [liveops](liveops.md#小游戏广告) |
 
 ```yaml
-# yaml-language-server: $schema=https://game.nsgo.dev/schemas/ads.v1.json
+# yaml-language-server: $schema=https://nsgo.games/schemas/ads.v1.json
 version: 1
 interstitialInterval: 30s
 interstitialCap: 3
@@ -2203,7 +2203,7 @@ goals:
 | `*.bt.yaml`，如 `guard.bt.yaml` | `version: 1` | `ai.ParseBehaviorTree`、`ai.EncodeBehaviorTree`、`ai.LoadBehaviorTreeFS`、`ai.BuildBehaviorTree` | [ai](ai.md#yaml-行为树) · [schema](schemas.md) |
 
 ```yaml
-# yaml-language-server: $schema=https://game.nsgo.dev/schemas/bt.v1.json
+# yaml-language-server: $schema=https://nsgo.games/schemas/bt.v1.json
 version: 1
 name: guard
 blackboard:
@@ -2257,7 +2257,7 @@ root:
 | `*.statetree.yaml`，如 `boss.statetree.yaml` | `version: 1` | `ai.ParseStateTree`、`ai.EncodeStateTree`、`ai.LoadStateTreeFS` | [ai](ai.md#状态树) · [schema](schemas.md) |
 
 ```yaml
-# yaml-language-server: $schema=https://game.nsgo.dev/schemas/statetree.v1.json
+# yaml-language-server: $schema=https://nsgo.games/schemas/statetree.v1.json
 version: 1
 name: guard
 blackboard:
@@ -2653,10 +2653,10 @@ secrets:
 
 | 文件 | 版本 | 读写函数 | 字段 |
 | --- | --- | --- | --- |
-| `*.wire.yaml`（位于 `pkg/online/netplay/wire/` 或游戏包内） | `version: 1` | `wire.Parse`、`wire.Encode` | [netplay/wire](netplay-wire.md)；schema `https://game.nsgo.dev/schemas/wire.v1.json` |
+| `*.wire.yaml`（位于 `pkg/online/netplay/wire/` 或游戏包内） | `version: 1` | `wire.Parse`、`wire.Encode` | [netplay/wire](netplay-wire.md)；schema `https://nsgo.games/schemas/wire.v1.json` |
 
 ```yaml
-# yaml-language-server: $schema=https://game.nsgo.dev/schemas/wire.v1.json
+# yaml-language-server: $schema=https://nsgo.games/schemas/wire.v1.json
 version: 1
 package: props
 order: le
@@ -2766,12 +2766,12 @@ projects:
 
 | 文件 | 版本 | 读写函数 | 字段 |
 | --- | --- | --- | --- |
-| `.nsgo/threads/<id>.yaml`（`editor.AgentThreadsDir`，由 `.nsgo/.gitignore` 忽略） | `version: 1` | `editor.ParseAgentThreadYAML`、`editor.EncodeAgentThreadYAML` | [编辑器](editor.md#按工作线与场景分组的智能体线程1019)；Schema 为 `https://game.nsgo.dev/schemas/agent-thread.v1.json` |
+| `.nsgo/threads/<id>.yaml`（`editor.AgentThreadsDir`，由 `.nsgo/.gitignore` 忽略） | `version: 1` | `editor.ParseAgentThreadYAML`、`editor.EncodeAgentThreadYAML` | [编辑器](editor.md#按工作线与场景分组的智能体线程1019)；Schema 为 `https://nsgo.games/schemas/agent-thread.v1.json` |
 
 每条工作线对应一个严格版本化的 YAML 文件，记录 `id`、`title`（由首条请求自动命名）、`scenePath`（为空表示“项目 · 无场景”线程）、`sessionId`（便于后续请求延续同一外部智能体会话）、RFC3339 时间戳以及按时间顺序排列的 `requests`（包含 `steps`、审查结果 `outcome`（`pending`、`kept`、`reverted`）、修改计数、受影响的 `objects` 与 `historyStep` 引用）。
 
 ```yaml
-# yaml-language-server: $schema=https://game.nsgo.dev/schemas/agent-thread.v1.json
+# yaml-language-server: $schema=https://nsgo.games/schemas/agent-thread.v1.json
 version: 1
 id: door-lever-pulls
 title: Door opens after two lever pulls
@@ -3123,7 +3123,7 @@ entities:
 | `playtest.yaml`，由 `go tool game playtest` 与 `game_playtest` 读取 | `version: 1` | `playtest.ParseConfig`、`playtest.EncodeConfig` | [playtest](playtest.md) |
 
 ```yaml
-# yaml-language-server: $schema=https://game.nsgo.dev/schemas/playtest.v1.json
+# yaml-language-server: $schema=https://nsgo.games/schemas/playtest.v1.json
 version: 1
 scope:
   project: dungeon-run
@@ -3659,7 +3659,7 @@ entries:
 
 | 文件 | 版本 | 读写函数 | 字段 |
 | --- | --- | --- | --- |
-| `api.json`，发布在 `https://game.nsgo.dev/api.json` | `version: 1` | `apiref.Marshal`、`apiref.Unmarshal` | [包](packages.md) |
+| `api.json`，发布在 `https://nsgo.games/api.json` | `version: 1` | `apiref.Marshal`、`apiref.Unmarshal` | [包](packages.md) |
 
 ```json
 {

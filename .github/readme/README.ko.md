@@ -30,13 +30,13 @@
 </p>
 
 <p align="center">
-  <a href="https://game.nsgo.dev">웹사이트</a> ·
-  <a href="https://game.nsgo.dev/docs/">문서</a> ·
-  <a href="https://game.nsgo.dev/zh/docs/">中文文档</a> ·
-  <a href="https://game.nsgo.dev/playground/">플레이그라운드</a> ·
-  <a href="https://game.nsgo.dev/showcase/">쇼케이스</a> ·
-  <a href="https://game.nsgo.dev/docs/api/">API 레퍼런스</a> ·
-  <a href="https://game.nsgo.dev/llms.txt">llms.txt</a>
+  <a href="https://nsgo.games">웹사이트</a> ·
+  <a href="https://nsgo.games/docs/">문서</a> ·
+  <a href="https://nsgo.games/zh/docs/">中文文档</a> ·
+  <a href="https://nsgo.games/playground/">플레이그라운드</a> ·
+  <a href="https://nsgo.games/showcase/">쇼케이스</a> ·
+  <a href="https://nsgo.games/docs/api/">API 레퍼런스</a> ·
+  <a href="https://nsgo.games/llms.txt">llms.txt</a>
 </p>
 
 ---
@@ -88,7 +88,7 @@ bunx skills add nsgo-dev/game
 
 ## 패키지 개요
 
-`github.com/nsgo-dev/game`에서 필요한 것만 import하세요. 141개 패키지 전체의 인터랙티브 카탈로그는 [game.nsgo.dev/packages](https://game.nsgo.dev/packages/)에서 볼 수 있고, [API 안정성](../../docs/en/stability.md) ([中文](../../docs/zh/stability.md))도 확인할 수 있습니다.
+`github.com/nsgo-dev/game`에서 필요한 것만 import하세요. 141개 패키지 전체의 인터랙티브 카탈로그는 [nsgo.games/packages](https://nsgo.games/packages/)에서 볼 수 있고, [API 안정성](../../docs/en/stability.md) ([中文](../../docs/zh/stability.md))도 확인할 수 있습니다.
 
 | 영역 | 주요 패키지 |
 | --- | --- |
@@ -119,7 +119,7 @@ bunx skills add nsgo-dev/game
 
 ## 플레이 가능한 예제
 
-[플레이그라운드](https://game.nsgo.dev/playground/)에서 브라우저로 바로 예제를 실행해 보거나, `go tool nsgo dev ./examples/<name>`으로 로컬에서 실행하세요.
+[플레이그라운드](https://nsgo.games/playground/)에서 브라우저로 바로 예제를 실행해 보거나, `go tool nsgo dev ./examples/<name>`으로 로컬에서 실행하세요.
 
 | 예제 | 장르 / 초점 | 소스 |
 | --- | --- | --- |
@@ -166,7 +166,7 @@ game/
 ├─ skills/              Agent Skills 패키지 (bunx skills add nsgo-dev/game)
 ├─ docs/                이중 언어 사이트 문서 (en/ 및 zh/)
 ├─ design/editor/       pkg/editor가 구현하는 에디터 디자인 아트보드
-├─ website/             공식 사이트 https://game.nsgo.dev (TanStack Start + React)
+├─ website/             공식 사이트 https://nsgo.games (TanStack Start + React)
 ├─ benchmarks/          벤치마크 기준선과 패키지 크기 예산
 ├─ tools/               기여자용 도구 모듈 (changelog, agenteval, gameschema, gameapi, pixelfxref)
 └─ changelog.d/         릴리스 변경 로그 조각

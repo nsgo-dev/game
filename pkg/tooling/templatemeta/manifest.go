@@ -18,7 +18,7 @@ import (
 const Version = 1
 
 // SchemaURL is where the JSON Schema of version 1 is published.
-const SchemaURL = "https://game.nsgo.dev/schemas/template.v1.json"
+const SchemaURL = "https://nsgo.games/schemas/template.v1.json"
 
 // SchemaComment is the first line Encode writes, which points YAML editors at SchemaURL.
 const SchemaComment = "# yaml-language-server: $schema=" + SchemaURL

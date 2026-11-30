@@ -8,14 +8,14 @@ import "github.com/nsgo-dev/game/pkg/online/netplay/wire"
 
 ## Why YAML schemas with binary codecs
 
-`pkg/online/netplay` keeps compact binary formats on the wire for four reasons: presence-bitmask deltas, varints, bit-exact determinism across amd64, arm64, and WebAssembly ([Determinism](determinism.md)), and zero-allocation encode/decode hot paths ([GC and Frame Allocations](gc-and-allocations.md)). Describing each protocol in a versioned YAML schema adds machine-readable specifications, generated and checked codecs, editor validation via JSON Schema (`https://game.nsgo.dev/schemas/wire.v1.json`), and shared metadata for packet inspection and cross-language codegen—without adding per-field wire tags, runtime allocations, or external compiler toolchains.
+`pkg/online/netplay` keeps compact binary formats on the wire for four reasons: presence-bitmask deltas, varints, bit-exact determinism across amd64, arm64, and WebAssembly ([Determinism](determinism.md)), and zero-allocation encode/decode hot paths ([GC and Frame Allocations](gc-and-allocations.md)). Describing each protocol in a versioned YAML schema adds machine-readable specifications, generated and checked codecs, editor validation via JSON Schema (`https://nsgo.games/schemas/wire.v1.json`), and shared metadata for packet inspection and cross-language codegen—without adding per-field wire tags, runtime allocations, or external compiler toolchains.
 
 ## Schema file layout
 
 Every schema is a YAML file named `*.wire.yaml` with top-level `version: 1`. Unknown keys, duplicate keys, trailing YAML documents, and unsupported versions are refused by `wire.Parse`.
 
 ```yaml
-# yaml-language-server: $schema=https://game.nsgo.dev/schemas/wire.v1.json
+# yaml-language-server: $schema=https://nsgo.games/schemas/wire.v1.json
 version: 1
 package: props
 order: le

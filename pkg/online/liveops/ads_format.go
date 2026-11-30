@@ -14,7 +14,7 @@ import (
 const AdsVersion = 1
 
 // AdsSchemaURL is the JSON Schema URL emitted by EncodeAds.
-const AdsSchemaURL = "https://game.nsgo.dev/schemas/ads.v1.json"
+const AdsSchemaURL = "https://nsgo.games/schemas/ads.v1.json"
 
 const adsSchemaComment = "# yaml-language-server: $schema=" + AdsSchemaURL
 

@@ -33,7 +33,7 @@ Go 插件编译进程序而不是在运行时加载，是因为 Go 没有跨平�
 
 ## 模组清单（`mod.yaml`）与权限能力
 
-每个模组位于独立目录中，包含 `mod.yaml`（`ModManifest`）和入口脚本（`mod.tsx` 或 `mod.js`），或是版本 2 纯内容模组的一个或多个 `contributes` 目录。[`pkg/modding/testdata/mods/boss-rush/`](../../pkg/modding/testdata/mods/boss-rush/)（v1 脚本模组）和 [`pkg/modding/testdata/mods/slime-pack/`](../../pkg/modding/testdata/mods/slime-pack/)（v2 纯内容模组）中的示例模组均由包内测试加载。已发布的 JSON Schema 位于 `https://game.nsgo.dev/schemas/mod.v1.json` 和 `https://game.nsgo.dev/schemas/mod.v2.json`。
+每个模组位于独立目录中，包含 `mod.yaml`（`ModManifest`）和入口脚本（`mod.tsx` 或 `mod.js`），或是版本 2 纯内容模组的一个或多个 `contributes` 目录。[`pkg/modding/testdata/mods/boss-rush/`](../../pkg/modding/testdata/mods/boss-rush/)（v1 脚本模组）和 [`pkg/modding/testdata/mods/slime-pack/`](../../pkg/modding/testdata/mods/slime-pack/)（v2 纯内容模组）中的示例模组均由包内测试加载。已发布的 JSON Schema 位于 `https://nsgo.games/schemas/mod.v1.json` 和 `https://nsgo.games/schemas/mod.v2.json`。
 
 ```yaml
 manifestVersion: 2

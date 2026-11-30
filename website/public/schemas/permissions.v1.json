@@ -1,8 +1,8 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
-  "$id": "https://game.nsgo.dev/schemas/permissions.v1.json",
+  "$id": "https://nsgo.games/schemas/permissions.v1.json",
   "title": "NSGo game editor MCP permissions (version 1)",
-  "description": "PermissionsFile is the versioned YAML document stored in permissions.yaml beside game.yaml. Rules are evaluated from top to bottom and the first matching rule decides. A file looks like this:\n\n# yaml-language-server: $schema=https://game.nsgo.dev/schemas/permissions.v1.json version: 1 profile: balanced rules: - action: edit patterns: - scenes/** - prefabs/** - data/** decision: allow",
+  "description": "PermissionsFile is the versioned YAML document stored in permissions.yaml beside game.yaml. Rules are evaluated from top to bottom and the first matching rule decides. A file looks like this:\n\n# yaml-language-server: $schema=https://nsgo.games/schemas/permissions.v1.json version: 1 profile: balanced rules: - action: edit patterns: - scenes/** - prefabs/** - data/** decision: allow",
   "type": "object",
   "properties": {
     "version": {

@@ -172,7 +172,7 @@ Run the evaluation from the fixed-step update and use the same target order in r
 On a phone the player needs controls under their thumbs. `TouchControls` draws a layer of them from a `TouchLayout`, a YAML document, and drives the same named actions and axes the keyboard and game controllers do, so the game reads `Pressed("jump")` and `Axis("move")` whatever the player holds:
 
 ```yaml
-# yaml-language-server: $schema=https://game.nsgo.dev/schemas/touchlayout.v1.json
+# yaml-language-server: $schema=https://nsgo.games/schemas/touchlayout.v1.json
 version: 1
 reference: {width: 844, height: 390}
 maxScale: 1.5

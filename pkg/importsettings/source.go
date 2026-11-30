@@ -23,7 +23,7 @@ const AssetSourceVersion = 1
 
 // AssetSourceSchemaURL is where the JSON Schema of version 1 asset source sidecars is published.
 // EncodeAssetSource names it in a yaml-language-server comment on the first line so editors and AI tools validate and complete source files as they are written.
-const AssetSourceSchemaURL = "https://game.nsgo.dev/schemas/source.v1.json"
+const AssetSourceSchemaURL = "https://nsgo.games/schemas/source.v1.json"
 
 // AssetSourceSchemaComment is the first line EncodeAssetSource writes: a YAML comment pointing a YAML language server at AssetSourceSchemaURL. ParseAssetSource ignores it like any other comment.
 const AssetSourceSchemaComment = "# yaml-language-server: $schema=" + AssetSourceSchemaURL

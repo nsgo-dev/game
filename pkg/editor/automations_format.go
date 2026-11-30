@@ -26,7 +26,7 @@ const AutomationsFileName = "automations.yaml"
 
 // AutomationsSchemaURL is where the JSON Schema of version 1 automations files is published.
 // EncodeAutomations writes it in a yaml-language-server comment on the first line so editors and AI tools validate and complete automations.yaml as it is written.
-const AutomationsSchemaURL = "https://game.nsgo.dev/schemas/automations.v1.json"
+const AutomationsSchemaURL = "https://nsgo.games/schemas/automations.v1.json"
 
 // AutomationsSchemaComment is the first line EncodeAutomations writes: a YAML comment pointing a YAML language server at AutomationsSchemaURL. ParseAutomations ignores it like any other comment.
 const AutomationsSchemaComment = "# yaml-language-server: $schema=" + AutomationsSchemaURL
@@ -144,7 +144,7 @@ type AutomationRule struct {
 // AutomationsFile holds a project's shared agent automations in versioned YAML (automations.yaml beside game.yaml).
 // A file looks like this:
 //
-//	# yaml-language-server: $schema=https://game.nsgo.dev/schemas/automations.v1.json
+//	# yaml-language-server: $schema=https://nsgo.games/schemas/automations.v1.json
 //	version: 1
 //	automations:
 //	  - id: level-check

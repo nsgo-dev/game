@@ -8,7 +8,7 @@ import "github.com/nsgo-dev/game/pkg/cutscene"
 
 ## 过场动画文件
 
-一段过场动画是一个 `Cutscene`，以 YAML 文件编写，支持版本 1（仅视频，`cutscene.MinVersion`）和版本 2（视频或时间轴，`cutscene.CurrentVersion`）。已发布的 JSON Schema 位于 `https://game.nsgo.dev/schemas/cutscene.v1.json` 和 `https://game.nsgo.dev/schemas/cutscene.v2.json`。
+一段过场动画是一个 `Cutscene`，以 YAML 文件编写，支持版本 1（仅视频，`cutscene.MinVersion`）和版本 2（视频或时间轴，`cutscene.CurrentVersion`）。已发布的 JSON Schema 位于 `https://nsgo.games/schemas/cutscene.v1.json` 和 `https://nsgo.games/schemas/cutscene.v2.json`。
 
 ### 视频过场动画（版本 1 与版本 2）
 
@@ -37,7 +37,7 @@ fit: cover
 版本 2 时间轴过场动画（`*.cutscene.yaml`）设置 `kind: timeline`、总时长 `length` 和按顺序排列的轨道 `tracks`，每个片段包含 `start`、`duration` 和可选的缓动曲线 `easing`（`linear`、`easeIn`、`easeOut`、`easeInOut`、`hold`）：
 
 ```yaml
-# yaml-language-server: $schema=https://game.nsgo.dev/schemas/cutscene.v2.json
+# yaml-language-server: $schema=https://nsgo.games/schemas/cutscene.v2.json
 version: 2
 kind: timeline
 scene: scenes/level_01.scene.yaml

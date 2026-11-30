@@ -8,10 +8,10 @@ import "github.com/nsgo-dev/game/pkg/tooling/playtest"
 
 ## `playtest.yaml`
 
-`playtest.yaml` 是带版本号的纯文本 YAML 文件，并发布了 JSON Schema（`https://game.nsgo.dev/schemas/playtest.v1.json`）。未知字段、缺失或不支持的版本号、重复的指标名以及非法目标都会被拒绝；`EncodeConfig` 写出规范的确定性 YAML，加载后再保存字节完全一致。
+`playtest.yaml` 是带版本号的纯文本 YAML 文件，并发布了 JSON Schema（`https://nsgo.games/schemas/playtest.v1.json`）。未知字段、缺失或不支持的版本号、重复的指标名以及非法目标都会被拒绝；`EncodeConfig` 写出规范的确定性 YAML，加载后再保存字节完全一致。
 
 ```yaml
-# yaml-language-server: $schema=https://game.nsgo.dev/schemas/playtest.v1.json
+# yaml-language-server: $schema=https://nsgo.games/schemas/playtest.v1.json
 version: 1
 scope:
   project: dungeon-run

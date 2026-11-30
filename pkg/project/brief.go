@@ -26,7 +26,7 @@ const BriefFileName = "brief.yaml"
 const BriefVersion = 1
 
 // BriefSchemaURL is where the JSON Schema of version 1 game brief files (brief.yaml) is published.
-const BriefSchemaURL = "https://game.nsgo.dev/schemas/brief.v1.json"
+const BriefSchemaURL = "https://nsgo.games/schemas/brief.v1.json"
 
 // BriefSchemaComment is the first line EncodeBrief writes: a YAML comment pointing a YAML language server at BriefSchemaURL.
 const BriefSchemaComment = "# yaml-language-server: $schema=" + BriefSchemaURL

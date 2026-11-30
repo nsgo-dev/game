@@ -24,7 +24,7 @@ import (
 const FormatVersion = 1
 
 // SchemaURL is where the JSON Schema of version 1 2D particle emitter definitions is published.
-const SchemaURL = "https://game.nsgo.dev/schemas/particles.v1.json"
+const SchemaURL = "https://nsgo.games/schemas/particles.v1.json"
 
 const maxConfigSubDepth = 8
 

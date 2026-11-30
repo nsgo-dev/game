@@ -153,4 +153,4 @@ initialMeshes := mesher.RemeshDirty(loaded, opts)
 _ = initialMeshes
 ```
 
-保存出的文件以 `# yaml-language-server: $schema=https://game.nsgo.dev/schemas/voxel.v1.json` 开头；参见 [YAML 文件的 Schema](schemas.md)。
+保存出的文件以 `# yaml-language-server: $schema=https://nsgo.games/schemas/voxel.v1.json` 开头；参见 [YAML 文件的 Schema](schemas.md)。

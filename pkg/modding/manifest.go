@@ -210,9 +210,9 @@ const (
 	ManifestVersion = 2
 
 	// SchemaURL is where the JSON Schema of version 1 mod.yaml manifests is published.
-	SchemaURL = "https://game.nsgo.dev/schemas/mod.v1.json"
+	SchemaURL = "https://nsgo.games/schemas/mod.v1.json"
 	// SchemaURLV2 is where the JSON Schema of version 2 mod.yaml manifests is published.
-	SchemaURLV2 = "https://game.nsgo.dev/schemas/mod.v2.json"
+	SchemaURLV2 = "https://nsgo.games/schemas/mod.v2.json"
 )
 
 // validPlatforms are the canonical NSGo target platform names accepted in a v2 manifest's platforms field.

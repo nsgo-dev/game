@@ -1,6 +1,6 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
-  "$id": "https://game.nsgo.dev/schemas/source.v1.json",
+  "$id": "https://nsgo.games/schemas/source.v1.json",
   "title": "NSGo game generated asset source (version 1)",
   "description": "AssetSource records the provenance, generation parameters, license, and approval of an asset generated through an MCP generator server. It is written beside the picked asset as <file>.source.yaml in deterministic YAML.",
   "type": "object",

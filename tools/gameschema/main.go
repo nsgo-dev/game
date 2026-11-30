@@ -1,6 +1,6 @@
 // Command gameschema writes the JSON Schema of every YAML format the game packages define, for editors and AI tools to validate and complete the files a game's author writes, and with -check verifies that the committed schemas match the Go types.
 //
-// Run it from the repository root: with no flags it rewrites website/public/schemas, which the website publishes at https://game.nsgo.dev/schemas/; CI runs it with -check.
+// Run it from the repository root: with no flags it rewrites website/public/schemas, which the website publishes at https://nsgo.games/schemas/; CI runs it with -check.
 package main
 
 import (

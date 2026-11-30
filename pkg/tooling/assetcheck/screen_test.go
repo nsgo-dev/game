@@ -9,7 +9,7 @@ import (
 )
 
 func TestCheckScreenReportsOverflowTouchMissingKeyAndContrast(t *testing.T) {
-	hudScreen := `# yaml-language-server: $schema=https://game.nsgo.dev/schemas/screen.v1.json
+	hudScreen := `# yaml-language-server: $schema=https://nsgo.games/schemas/screen.v1.json
 version: 1
 name: hud
 designWidth: 640
@@ -125,7 +125,7 @@ strings:
 }
 
 func TestCheckScreenPassesWhenClean(t *testing.T) {
-	hudScreen := `# yaml-language-server: $schema=https://game.nsgo.dev/schemas/screen.v1.json
+	hudScreen := `# yaml-language-server: $schema=https://nsgo.games/schemas/screen.v1.json
 version: 1
 name: hud
 designWidth: 640

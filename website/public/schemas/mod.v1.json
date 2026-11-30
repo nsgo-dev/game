@@ -1,6 +1,6 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
-  "$id": "https://game.nsgo.dev/schemas/mod.v1.json",
+  "$id": "https://nsgo.games/schemas/mod.v1.json",
   "title": "NSGo game mod manifest (version 1)",
   "description": "ModManifest describes a mod. Mod authors write it as YAML in a [ManifestFile] (mod.yaml) in the mod's directory; [ParseManifest] reads it and [EncodeManifest] writes it.",
   "type": "object",

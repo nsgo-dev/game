@@ -24,7 +24,7 @@ const SettingsVersion = 1
 
 // SettingsSchemaURL is where the JSON Schema of version 1 editor settings files is published.
 // EncodeEditorSettings names it in a yaml-language-server comment on the first line so editors and AI tools validate and complete editor settings files as they are written.
-const SettingsSchemaURL = "https://game.nsgo.dev/schemas/editor-settings.v1.json"
+const SettingsSchemaURL = "https://nsgo.games/schemas/editor-settings.v1.json"
 
 // SettingsSchemaComment is the first line EncodeEditorSettings writes: a YAML comment pointing a YAML language server at SettingsSchemaURL. ParseEditorSettings ignores it like any other comment.
 const SettingsSchemaComment = "# yaml-language-server: $schema=" + SettingsSchemaURL
@@ -144,7 +144,7 @@ func (n Navigation3D) Valid() bool {
 // EditorSettings holds per-user editor preferences saved outside any game project as versioned YAML.
 // A file looks like this:
 //
-//	# yaml-language-server: $schema=https://game.nsgo.dev/schemas/editor-settings.v1.json
+//	# yaml-language-server: $schema=https://nsgo.games/schemas/editor-settings.v1.json
 //	version: 1
 //	language: system
 //	appearance: system

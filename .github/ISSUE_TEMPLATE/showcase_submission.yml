@@ -6,7 +6,7 @@ body:
   - type: markdown
     attributes:
       value: |
-        Share what you built with `nsgo-dev/game` to have it listed on [game.nsgo.dev/showcase](https://game.nsgo.dev/showcase/).
+        Share what you built with `nsgo-dev/game` to have it listed on [nsgo.games/showcase](https://nsgo.games/showcase/).
 
   - type: input
     id: title

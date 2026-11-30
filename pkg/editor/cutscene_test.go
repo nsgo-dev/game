@@ -22,7 +22,7 @@ import (
 	"github.com/nsgo-dev/nsgo/nsgotest"
 )
 
-const floor1IntroBeforeYAML = `# yaml-language-server: $schema=https://game.nsgo.dev/schemas/cutscene.v2.json
+const floor1IntroBeforeYAML = `# yaml-language-server: $schema=https://nsgo.games/schemas/cutscene.v2.json
 version: 2
 kind: timeline
 scene: scenes/level_01.scene.yaml
@@ -115,7 +115,7 @@ tracks:
         loop: true
 `
 
-const floor1IntroAfterYAML = `# yaml-language-server: $schema=https://game.nsgo.dev/schemas/cutscene.v2.json
+const floor1IntroAfterYAML = `# yaml-language-server: $schema=https://nsgo.games/schemas/cutscene.v2.json
 version: 2
 kind: timeline
 scene: scenes/level_01.scene.yaml
@@ -239,7 +239,7 @@ tracks:
         loop: true
 `
 
-const leverRevealYAML = `# yaml-language-server: $schema=https://game.nsgo.dev/schemas/cutscene.v2.json
+const leverRevealYAML = `# yaml-language-server: $schema=https://nsgo.games/schemas/cutscene.v2.json
 version: 2
 kind: timeline
 scene: scenes/level_01.scene.yaml

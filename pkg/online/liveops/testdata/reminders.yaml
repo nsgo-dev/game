@@ -1,4 +1,4 @@
-# yaml-language-server: $schema=https://game.nsgo.dev/schemas/reminders.v1.json
+# yaml-language-server: $schema=https://nsgo.games/schemas/reminders.v1.json
 version: 1
 quietHours:
   start: "22:00"

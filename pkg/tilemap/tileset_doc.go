@@ -24,7 +24,7 @@ import (
 const TilesetFormatVersion = 1
 
 // TilesetSchemaURL is where the JSON Schema of version 1 tileset documents is published. EncodeTileset names it in TilesetSchemaComment on the first line of every file.
-const TilesetSchemaURL = "https://game.nsgo.dev/schemas/tileset.v1.json"
+const TilesetSchemaURL = "https://nsgo.games/schemas/tileset.v1.json"
 
 // TilesetSchemaComment is the first line EncodeTileset writes: a YAML comment that points a YAML language server at TilesetSchemaURL. ParseTileset ignores it like any other comment.
 const TilesetSchemaComment = "# yaml-language-server: $schema=" + TilesetSchemaURL

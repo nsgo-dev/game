@@ -1,6 +1,6 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
-  "$id": "https://game.nsgo.dev/schemas/statetree.v1.json",
+  "$id": "https://nsgo.games/schemas/statetree.v1.json",
   "title": "NSGo game AI state tree (version 1)",
   "description": "StateTreeDoc is the root of a versioned YAML state tree document (*.statetree.yaml): designer-authored states such as idle, patrol and combat, selected by enter conditions over the behavior tree blackboard, each running behavior tree actions as tasks and leaving through prioritized transitions.",
   "type": "object",

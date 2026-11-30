@@ -2,7 +2,7 @@
 
 The playground starts each built example in an iframe. Its reload contract is deterministic: the first Run uses run 1, Restart increments the run key so the iframe is recreated, and a source-file fragment such as `#game.go` selects that tab. The page keeps the fragment in a shareable URL without changing browser history. Editing an example still happens through the local `go tool nsgo dev -target web` workflow described below.
 
-The [playground](https://game.nsgo.dev/playground/) runs this repository's examples in the browser, built for NSGo's web target, with each example's source beside it. To change an example, run it on your machine with the dev server, which rebuilds and reloads it each time you save.
+The [playground](https://nsgo.games/playground/) runs this repository's examples in the browser, built for NSGo's web target, with each example's source beside it. To change an example, run it on your machine with the dev server, which rebuilds and reloads it each time you save.
 
 ## In the browser
 

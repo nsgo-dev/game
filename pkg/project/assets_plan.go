@@ -18,7 +18,7 @@ const AssetsPlanFileName = "assets.plan.yaml"
 const AssetsPlanVersion = 1
 
 // AssetsPlanSchemaURL is the published JSON Schema for assets.plan.yaml.
-const AssetsPlanSchemaURL = "https://game.nsgo.dev/schemas/assets-plan.v1.json"
+const AssetsPlanSchemaURL = "https://nsgo.games/schemas/assets-plan.v1.json"
 
 // AssetsPlanSchemaComment is the YAML language-server header emitted by EncodeAssetsPlan.
 const AssetsPlanSchemaComment = "# yaml-language-server: $schema=" + AssetsPlanSchemaURL

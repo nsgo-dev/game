@@ -8,10 +8,10 @@ import "github.com/nsgo-dev/game/pkg/tooling/playtest"
 
 ## `playtest.yaml`
 
-`playtest.yaml` is a versioned plain-text YAML file with a published JSON Schema (`https://game.nsgo.dev/schemas/playtest.v1.json`). Unknown fields, missing or unsupported versions, duplicate metric names and invalid goals are refused; `EncodeConfig` writes canonical deterministic YAML that round-trips without changes.
+`playtest.yaml` is a versioned plain-text YAML file with a published JSON Schema (`https://nsgo.games/schemas/playtest.v1.json`). Unknown fields, missing or unsupported versions, duplicate metric names and invalid goals are refused; `EncodeConfig` writes canonical deterministic YAML that round-trips without changes.
 
 ```yaml
-# yaml-language-server: $schema=https://game.nsgo.dev/schemas/playtest.v1.json
+# yaml-language-server: $schema=https://nsgo.games/schemas/playtest.v1.json
 version: 1
 scope:
   project: dungeon-run

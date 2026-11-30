@@ -10,35 +10,35 @@ import "github.com/nsgo-dev/game/pkg/jsonschema"
 
 | Format | Schema | Files |
 | --- | --- | --- |
-| Scene, version 1 | `https://game.nsgo.dev/schemas/scene.v1.json` | `*.scene.yaml`, read by `sceneformat.Parse` |
-| Scene, version 2 | `https://game.nsgo.dev/schemas/scene.v2.json` | `*.scene.yaml` that instance or inherit other scene files, name glTF models, place particle emitters, or hold layered tilemaps or LDtk levels, read by `sceneformat.Parse` |
-| Scene, version 3 | `https://game.nsgo.dev/schemas/scene.v3.json` | `*.scene.yaml` with parallax or repeating layers or tilemap offsets (and all version 2 features), read by `sceneformat.Parse` |
-| Scene, version 4 | `https://game.nsgo.dev/schemas/scene.v4.json` | `*.scene.yaml` with 3D lights, scene environment (sky, ambient/IBL, fog, tonemapping, exposure), 3D cameras, reflection probes, or light probe grids (and all version 3 features), read by `sceneformat.Parse` |
-| Light probe grid, version 1 | `https://game.nsgo.dev/schemas/lightprobes.v1.json` | `*.probes.yaml` baked by the editor and named by `lightProbeGrid.data`, read by `render3d.ParseLightProbeGrid` and `render3d.LoadLightProbeGridFS` |
-| Tileset, version 1 | `https://game.nsgo.dev/schemas/tileset.v1.json` | `*.tileset.yaml`, read by `tilemap.ParseTileset` and `tilemap.LoadTilesetFS` |
-| Import settings, version 1 | `https://game.nsgo.dev/schemas/import.v1.json` | `*.import.yaml` beside an asset, read by `importsettings.Parse`, by `game assets` and, for its credit, by `game release` and `game credits` ([Command Line](cli.md#assets)) |
-| Generated asset source, version 1 | `https://game.nsgo.dev/schemas/source.v1.json` | `*.source.yaml` beside a generated asset, written when picking a candidate in the editor and checked for licenses by `credits` and `game release`, read by `importsettings.ParseAssetSource` |
-| Voxel world, version 1 | `https://game.nsgo.dev/schemas/voxel.v1.json` | `*.voxel.yaml`, read by `voxel.Parse` and `voxel.LoadYAML` |
-| Localization string table, version 1 | `https://game.nsgo.dev/schemas/l10n.v1.json` | per-locale `*.yaml` files such as `locales/en.yaml`, read by `l10n.ParseYAML` and `l10n.Catalog.LoadYAML` |
-| Terrain definition, version 1 | `https://game.nsgo.dev/schemas/terrain.v1.json` | `*.terrain.yaml`, read by `world3d.ParseTerrain` and `world3d.LoadTerrainFS` |
-| 3D grid map, version 1 | `https://game.nsgo.dev/schemas/gridmap.v1.json` | `*.gridmap.yaml`, read by `world3d.ParseGridMap` and `world3d.LoadGridMapFS` |
-| 3D foliage layers, version 1 | `https://game.nsgo.dev/schemas/foliage.v1.json` | `*.foliage.yaml`, read by `world3d.ParseFoliage` and `world3d.LoadFoliageFS` |
-| Navigation mesh, version 1 | `https://game.nsgo.dev/schemas/navmesh.v1.json` | `*.navmesh.yaml` that `game navmesh` bakes and a scene's `navMesh` names, read by `navbake3d.Parse` and `navbake3d.LoadFS` ([navbake3d](navbake3d.md)) |
-| Project file, version 1 | `https://game.nsgo.dev/schemas/game.v1.json` | `game.yaml` at the project's root, read by `project.Parse` |
-| Plugin manifest, version 1 | `https://game.nsgo.dev/schemas/plugin.v1.json` | `plugin.yaml` at the root of a Go plugin module, read by `manifest.Parse` and `manifest.ParseFS` ([Plugins](plugins.md)) |
-| Behavior tree, version 1 | `https://game.nsgo.dev/schemas/bt.v1.json` | `*.bt.yaml`, read by `ai.ParseBehaviorTree` and `ai.LoadBehaviorTreeFS` |
-| AI state tree, version 1 | `https://game.nsgo.dev/schemas/statetree.v1.json` | `*.statetree.yaml`, read by `ai.ParseStateTree` and `ai.LoadStateTreeFS` |
-| Cutscene, version 1 | `https://game.nsgo.dev/schemas/cutscene.v1.json` | `*.cutscene.yaml` video cutscenes, read by `cutscene.Parse` |
-| Cutscene, version 2 | `https://game.nsgo.dev/schemas/cutscene.v2.json` | `*.cutscene.yaml` video or timeline cutscenes, read by `cutscene.Parse` |
-| Playtest configuration, version 1 | `https://game.nsgo.dev/schemas/playtest.v1.json` | `playtest.yaml`, read by `playtest.ParseConfig`, `go tool game playtest` and `game_playtest` ([playtest](playtest.md)) |
-| Touch control layout, version 1 | `https://game.nsgo.dev/schemas/touchlayout.v1.json` | `*.touch.yaml`, read by `input.ParseTouchLayout` and `input.TouchControls.Load` ([input](input.md#on-screen-touch-controls)) |
-| Game UI screen, version 1 | `https://game.nsgo.dev/schemas/screen.v1.json` | `*.screen.yaml`, read by `gameui.ParseScreen` and `gameui.LoadScreenFS` |
-| Sprite state machine, version 1 | `https://game.nsgo.dev/schemas/states.v1.json` | `*.states.yaml`, read by `animclip.ParseStateMachine` and `animclip.FSStates` |
-| Particle emitter (2D), version 1 | `https://game.nsgo.dev/schemas/particles.v1.json` | `*.particles.yaml` / `*.emitter.yaml`, read by `particles.UnmarshalConfigYAML` and `particles.LoadConfigFS` |
-| Netplay wire message schema, version 1 | `https://game.nsgo.dev/schemas/wire.v1.json` | `*.wire.yaml`, read by `wire.Parse` and `game wire` ([netplay/wire](netplay-wire.md)) |
-| Mod manifest, version 1 | `https://game.nsgo.dev/schemas/mod.v1.json` | `mod.yaml` (version 1) at the root of a mod's directory, read by `modding.ParseManifest` ([modding](modding.md)) |
-| Mod manifest, version 2 | `https://game.nsgo.dev/schemas/mod.v2.json` | `mod.yaml` (version 2 with optional dependencies, conflicts, platforms and content overlay), read by `modding.ParseManifest` ([modding](modding.md)) |
-| Local reminders, version 1 | `https://game.nsgo.dev/schemas/reminders.v1.json` | `reminders.yaml`, read by `liveops.ParseReminders` and `liveops.LoadRemindersFS` ([liveops](liveops.md#local-reminders)) |
+| Scene, version 1 | `https://nsgo.games/schemas/scene.v1.json` | `*.scene.yaml`, read by `sceneformat.Parse` |
+| Scene, version 2 | `https://nsgo.games/schemas/scene.v2.json` | `*.scene.yaml` that instance or inherit other scene files, name glTF models, place particle emitters, or hold layered tilemaps or LDtk levels, read by `sceneformat.Parse` |
+| Scene, version 3 | `https://nsgo.games/schemas/scene.v3.json` | `*.scene.yaml` with parallax or repeating layers or tilemap offsets (and all version 2 features), read by `sceneformat.Parse` |
+| Scene, version 4 | `https://nsgo.games/schemas/scene.v4.json` | `*.scene.yaml` with 3D lights, scene environment (sky, ambient/IBL, fog, tonemapping, exposure), 3D cameras, reflection probes, or light probe grids (and all version 3 features), read by `sceneformat.Parse` |
+| Light probe grid, version 1 | `https://nsgo.games/schemas/lightprobes.v1.json` | `*.probes.yaml` baked by the editor and named by `lightProbeGrid.data`, read by `render3d.ParseLightProbeGrid` and `render3d.LoadLightProbeGridFS` |
+| Tileset, version 1 | `https://nsgo.games/schemas/tileset.v1.json` | `*.tileset.yaml`, read by `tilemap.ParseTileset` and `tilemap.LoadTilesetFS` |
+| Import settings, version 1 | `https://nsgo.games/schemas/import.v1.json` | `*.import.yaml` beside an asset, read by `importsettings.Parse`, by `game assets` and, for its credit, by `game release` and `game credits` ([Command Line](cli.md#assets)) |
+| Generated asset source, version 1 | `https://nsgo.games/schemas/source.v1.json` | `*.source.yaml` beside a generated asset, written when picking a candidate in the editor and checked for licenses by `credits` and `game release`, read by `importsettings.ParseAssetSource` |
+| Voxel world, version 1 | `https://nsgo.games/schemas/voxel.v1.json` | `*.voxel.yaml`, read by `voxel.Parse` and `voxel.LoadYAML` |
+| Localization string table, version 1 | `https://nsgo.games/schemas/l10n.v1.json` | per-locale `*.yaml` files such as `locales/en.yaml`, read by `l10n.ParseYAML` and `l10n.Catalog.LoadYAML` |
+| Terrain definition, version 1 | `https://nsgo.games/schemas/terrain.v1.json` | `*.terrain.yaml`, read by `world3d.ParseTerrain` and `world3d.LoadTerrainFS` |
+| 3D grid map, version 1 | `https://nsgo.games/schemas/gridmap.v1.json` | `*.gridmap.yaml`, read by `world3d.ParseGridMap` and `world3d.LoadGridMapFS` |
+| 3D foliage layers, version 1 | `https://nsgo.games/schemas/foliage.v1.json` | `*.foliage.yaml`, read by `world3d.ParseFoliage` and `world3d.LoadFoliageFS` |
+| Navigation mesh, version 1 | `https://nsgo.games/schemas/navmesh.v1.json` | `*.navmesh.yaml` that `game navmesh` bakes and a scene's `navMesh` names, read by `navbake3d.Parse` and `navbake3d.LoadFS` ([navbake3d](navbake3d.md)) |
+| Project file, version 1 | `https://nsgo.games/schemas/game.v1.json` | `game.yaml` at the project's root, read by `project.Parse` |
+| Plugin manifest, version 1 | `https://nsgo.games/schemas/plugin.v1.json` | `plugin.yaml` at the root of a Go plugin module, read by `manifest.Parse` and `manifest.ParseFS` ([Plugins](plugins.md)) |
+| Behavior tree, version 1 | `https://nsgo.games/schemas/bt.v1.json` | `*.bt.yaml`, read by `ai.ParseBehaviorTree` and `ai.LoadBehaviorTreeFS` |
+| AI state tree, version 1 | `https://nsgo.games/schemas/statetree.v1.json` | `*.statetree.yaml`, read by `ai.ParseStateTree` and `ai.LoadStateTreeFS` |
+| Cutscene, version 1 | `https://nsgo.games/schemas/cutscene.v1.json` | `*.cutscene.yaml` video cutscenes, read by `cutscene.Parse` |
+| Cutscene, version 2 | `https://nsgo.games/schemas/cutscene.v2.json` | `*.cutscene.yaml` video or timeline cutscenes, read by `cutscene.Parse` |
+| Playtest configuration, version 1 | `https://nsgo.games/schemas/playtest.v1.json` | `playtest.yaml`, read by `playtest.ParseConfig`, `go tool game playtest` and `game_playtest` ([playtest](playtest.md)) |
+| Touch control layout, version 1 | `https://nsgo.games/schemas/touchlayout.v1.json` | `*.touch.yaml`, read by `input.ParseTouchLayout` and `input.TouchControls.Load` ([input](input.md#on-screen-touch-controls)) |
+| Game UI screen, version 1 | `https://nsgo.games/schemas/screen.v1.json` | `*.screen.yaml`, read by `gameui.ParseScreen` and `gameui.LoadScreenFS` |
+| Sprite state machine, version 1 | `https://nsgo.games/schemas/states.v1.json` | `*.states.yaml`, read by `animclip.ParseStateMachine` and `animclip.FSStates` |
+| Particle emitter (2D), version 1 | `https://nsgo.games/schemas/particles.v1.json` | `*.particles.yaml` / `*.emitter.yaml`, read by `particles.UnmarshalConfigYAML` and `particles.LoadConfigFS` |
+| Netplay wire message schema, version 1 | `https://nsgo.games/schemas/wire.v1.json` | `*.wire.yaml`, read by `wire.Parse` and `game wire` ([netplay/wire](netplay-wire.md)) |
+| Mod manifest, version 1 | `https://nsgo.games/schemas/mod.v1.json` | `mod.yaml` (version 1) at the root of a mod's directory, read by `modding.ParseManifest` ([modding](modding.md)) |
+| Mod manifest, version 2 | `https://nsgo.games/schemas/mod.v2.json` | `mod.yaml` (version 2 with optional dependencies, conflicts, platforms and content overlay), read by `modding.ParseManifest` ([modding](modding.md)) |
+| Local reminders, version 1 | `https://nsgo.games/schemas/reminders.v1.json` | `reminders.yaml`, read by `liveops.ParseReminders` and `liveops.LoadRemindersFS` ([liveops](liveops.md#local-reminders)) |
 | Data table | generated per row type with `datatable.Schema[T]` | `*.yaml`, read by `datatable.LoadYAML` |
 
 The other formats get their schemas as their YAML loaders land: mod manifests (#474), the project file (#488), shared resources (#485), skeletal rigs (#475) and localization tables (#473).
@@ -50,7 +50,7 @@ A schema's URL names its format's version. A file that says `version: 1` keeps v
 A scene file names its schema on its first line, and `sceneformat.Encode` writes that line on every save:
 
 ```yaml
-# yaml-language-server: $schema=https://game.nsgo.dev/schemas/scene.v1.json
+# yaml-language-server: $schema=https://nsgo.games/schemas/scene.v1.json
 version: 1
 name: Cave Room
 ```
@@ -62,7 +62,7 @@ For files without the comment, map a pattern to the schema in the editor's setti
 ```json
 {
   "yaml.schemas": {
-    "https://game.nsgo.dev/schemas/scene.v1.json": "*.scene.yaml"
+    "https://nsgo.games/schemas/scene.v1.json": "*.scene.yaml"
   }
 }
 ```
@@ -83,7 +83,7 @@ The import settings schema likewise checks each field on its own: known keys, th
 
 ## Checking schemas in CI
 
-`tools/gameschema` writes the published schemas into `website/public/schemas`, which the website serves at `https://game.nsgo.dev/schemas/`. After changing a format's Go types or doc comments, regenerate them from the repository root:
+`tools/gameschema` writes the published schemas into `website/public/schemas`, which the website serves at `https://nsgo.games/schemas/`. After changing a format's Go types or doc comments, regenerate them from the repository root:
 
 ```sh
 go run ./tools/gameschema

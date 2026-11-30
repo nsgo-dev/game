@@ -1,8 +1,8 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
-  "$id": "https://game.nsgo.dev/schemas/l10n.v1.json",
+  "$id": "https://nsgo.games/schemas/l10n.v1.json",
   "title": "NSGo game localization string table (version 1)",
-  "description": "StringTable is a versioned YAML localization string table for one locale. A file looks like this:\n\n# yaml-language-server: $schema=https://game.nsgo.dev/schemas/l10n.v1.json version: 1 locale: en strings: hud.score: \"Score: {score}\" menu.play: Play plurals: coins: zero: No coins one: \"{count} coin\" other: \"{count} coins\"\n\nParseYAML decodes it strictly and EncodeYAML writes it back in canonical form with sorted keys, so a table EncodeYAML wrote survives a load and save byte for byte.",
+  "description": "StringTable is a versioned YAML localization string table for one locale. A file looks like this:\n\n# yaml-language-server: $schema=https://nsgo.games/schemas/l10n.v1.json version: 1 locale: en strings: hud.score: \"Score: {score}\" menu.play: Play plurals: coins: zero: No coins one: \"{count} coin\" other: \"{count} coins\"\n\nParseYAML decodes it strictly and EncodeYAML writes it back in canonical form with sorted keys, so a table EncodeYAML wrote survives a load and save byte for byte.",
   "type": "object",
   "properties": {
     "version": {

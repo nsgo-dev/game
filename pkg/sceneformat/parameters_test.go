@@ -10,7 +10,7 @@ import (
 )
 
 func TestSceneParametersRoundTripAndTypeValidation(t *testing.T) {
-	raw := []byte("# yaml-language-server: $schema=https://game.nsgo.dev/schemas/scene.v4.json\nversion: 4\nparameters:\n  - name: speed\n    type: float\n    default: 3.5\n    description: Move speed\n    bind:\n      - object: body\n        component: mover\n        field: speed\nlayers:\n  - name: main\n    objects:\n      - id: body\n        components:\n          mover:\n            speed: 3.5\n")
+	raw := []byte("# yaml-language-server: $schema=https://nsgo.games/schemas/scene.v4.json\nversion: 4\nparameters:\n  - name: speed\n    type: float\n    default: 3.5\n    description: Move speed\n    bind:\n      - object: body\n        component: mover\n        field: speed\nlayers:\n  - name: main\n    objects:\n      - id: body\n        components:\n          mover:\n            speed: 3.5\n")
 	doc, err := sceneformat.Parse(raw)
 	if err != nil {
 		t.Fatal(err)

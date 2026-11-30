@@ -1,6 +1,6 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
-  "$id": "https://game.nsgo.dev/schemas/foliage.v1.json",
+  "$id": "https://nsgo.games/schemas/foliage.v1.json",
   "title": "NSGo game 3D foliage layers (version 1)",
   "description": "FoliageDoc is the root of a versioned YAML foliage definition declaring one or more procedural foliage scatter layers over a terrain heightmap.",
   "type": "object",

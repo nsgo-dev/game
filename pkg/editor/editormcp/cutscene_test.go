@@ -10,7 +10,7 @@ import (
 	"github.com/nsgo-dev/game/pkg/editor/editormcp"
 )
 
-const mcpCutsceneBefore = `# yaml-language-server: $schema=https://game.nsgo.dev/schemas/cutscene.v2.json
+const mcpCutsceneBefore = `# yaml-language-server: $schema=https://nsgo.games/schemas/cutscene.v2.json
 version: 2
 kind: timeline
 scene: scenes/room.scene.yaml
@@ -40,7 +40,7 @@ tracks:
         toX: 200
 `
 
-const mcpCutsceneAfter = `# yaml-language-server: $schema=https://game.nsgo.dev/schemas/cutscene.v2.json
+const mcpCutsceneAfter = `# yaml-language-server: $schema=https://nsgo.games/schemas/cutscene.v2.json
 version: 2
 kind: timeline
 scene: scenes/room.scene.yaml

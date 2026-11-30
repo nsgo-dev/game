@@ -75,7 +75,7 @@ import "github.com/nsgo-dev/game/pkg/sceneformat"
 分层网格的图块集只定义一次每个瓦片的标志、属性、碰撞形状、动画和地形，地图只负责放置瓦片。每个瓦片图层有 `name`、可选的 `visible`（默认 `true`）和 `opacity`（默认 `1`），以及 `rows`：从上到下共 `height` 行，每行 `width` 个以空格分隔的单元格。单元格为空时写 `.`，否则写瓦片在图块集中的局部 ID（`0`、`1`……），后面可以跟 `h`、`v`、`d` 中的任意几个，分别表示水平、垂直和沿对角线翻转，与 Tiled 的翻转位相同，因此 `3hv` 是旋转了半圈的瓦片 3。一行可以用多余的空格对齐单元格，字母也可以任意顺序书写；`Encode` 统一写成单个空格、字母按 `h`、`v`、`d` 的顺序，于是每一行在 diff 中都是一行。
 
 ```yaml
-# yaml-language-server: $schema=https://game.nsgo.dev/schemas/scene.v2.json
+# yaml-language-server: $schema=https://nsgo.games/schemas/scene.v2.json
 version: 2
 name: Cave
 virtualWidth: 320
@@ -265,7 +265,7 @@ built, err := sceneformat.Build(level, assets{atlases, sceneformat.FSScenes{FS: 
 ### 示例
 
 ```yaml
-# yaml-language-server: $schema=https://game.nsgo.dev/schemas/scene.v2.json
+# yaml-language-server: $schema=https://nsgo.games/schemas/scene.v2.json
 version: 2
 name: Cave Room
 virtualWidth: 320
@@ -355,7 +355,7 @@ built.Draw(d)
 
 ### Schema
 
-场景格式的 JSON Schema 发布在 `https://game.nsgo.dev/schemas/scene.v1.json`（`sceneformat.SchemaURL`）、`https://game.nsgo.dev/schemas/scene.v2.json`（`sceneformat.SchemaURLV2`，用于实例化或继承其他场景文件、引用 glTF 模型、含分层网格或 LDtk 关卡的场景）、`https://game.nsgo.dev/schemas/scene.v3.json`（`sceneformat.SchemaURLV3`，用于支持视差和重复图层的版本 3 场景），以及支持 3D 光源、场景环境和 3D 相机的版本 4 Schema `https://game.nsgo.dev/schemas/scene.v4.json`（`sceneformat.SchemaURLV4`）。`Encode` 在每个文件开头写入与其版本对应的 `# yaml-language-server: $schema=…` 这一行（`sceneformat.SchemaCommentFor`），VS Code 的 YAML 扩展以及其他带 YAML 语言服务器的编辑器可借此在编写场景时校验和补全。参见 [YAML 文件的 Schema](schemas.md)。
+场景格式的 JSON Schema 发布在 `https://nsgo.games/schemas/scene.v1.json`（`sceneformat.SchemaURL`）、`https://nsgo.games/schemas/scene.v2.json`（`sceneformat.SchemaURLV2`，用于实例化或继承其他场景文件、引用 glTF 模型、含分层网格或 LDtk 关卡的场景）、`https://nsgo.games/schemas/scene.v3.json`（`sceneformat.SchemaURLV3`，用于支持视差和重复图层的版本 3 场景），以及支持 3D 光源、场景环境和 3D 相机的版本 4 Schema `https://nsgo.games/schemas/scene.v4.json`（`sceneformat.SchemaURLV4`）。`Encode` 在每个文件开头写入与其版本对应的 `# yaml-language-server: $schema=…` 这一行（`sceneformat.SchemaCommentFor`），VS Code 的 YAML 扩展以及其他带 YAML 语言服务器的编辑器可借此在编写场景时校验和补全。参见 [YAML 文件的 Schema](schemas.md)。
 
 ### 在 Git 中合并场景文件（#1058）
 
@@ -781,7 +781,7 @@ if err := editor.RegisterDataTableType[Enemy](ed, "data/enemies/*.yaml"); err !=
 
 - **放置与检查器**：通过 `AddReflectionProbe3D` / `AddLightProbeGrid3D`（或命令面板 `CmdAddReflectionProbe` / `CmdAddLightProbeGrid`）放置探针，并在检查器（`REFLECTION PROBE` 经由 `SetObjectReflectionProbe`，`LIGHT PROBE GRID` 经由 `SetObjectLightProbeGrid`）中以可撤销步骤编辑局部边界盒（`center`、`size`）、混合距离、强度、优先级、盒投影、立方体贴图分辨率、网格采样数与烘焙文件路径。
 - **视口图标、线框与 3D 边界手柄**：反射探针绘制青色镜面球图标、外层影响范围线框与内层混合线框；光照探针网格绘制琥珀色点阵图标、边界线框与采样点。选中探针后显示 6 个可拖拽的面中心边界手柄（`Handle3DProbeBoundsPosX`..`Handle3DProbeBoundsNegZ`），拖拽时固定对面调整边界并在松手时合并为单个可撤销步骤（`EndHandleDrag3D`），按 Escape 可取消恢复原值（`CancelHandleDrag3D`）。
-- **烘焙**：点击检查器中的 **Bake Cubemap** / **Bake Probes**、场景环境面板中的 **Bake Probes**，或执行 `CmdBakeProbes3D`（`BakeReflectionProbe3D`、`BakeLightProbeGrid3D`、`BakeAllProbes3D`）。反射探针从探针中心渲染 3D 场景并写出 6×1 Radiance `.hdr` 立方体贴图长条（`render3d.EncodeCubemapHDR`）；光照探针网格在每个采样点渲染并把 L2 球谐辐照度系数写出为确定性的带版本 YAML（`*.probes.yaml`，`render3d.EncodeLightProbeGrid`，Schema `https://game.nsgo.dev/schemas/lightprobes.v1.json`）。输出路径校验路径穿越、符号链接与保留文件名后原子写入，以可撤销步骤链接回探针对象，并由 `scenemodel.Build` 与 `scenemodel.Renderer` 加载，使游戏与编辑器着色完全一致。
+- **烘焙**：点击检查器中的 **Bake Cubemap** / **Bake Probes**、场景环境面板中的 **Bake Probes**，或执行 `CmdBakeProbes3D`（`BakeReflectionProbe3D`、`BakeLightProbeGrid3D`、`BakeAllProbes3D`）。反射探针从探针中心渲染 3D 场景并写出 6×1 Radiance `.hdr` 立方体贴图长条（`render3d.EncodeCubemapHDR`）；光照探针网格在每个采样点渲染并把 L2 球谐辐照度系数写出为确定性的带版本 YAML（`*.probes.yaml`，`render3d.EncodeLightProbeGrid`，Schema `https://nsgo.games/schemas/lightprobes.v1.json`）。输出路径校验路径穿越、符号链接与保留文件名后原子写入，以可撤销步骤链接回探针对象，并由 `scenemodel.Build` 与 `scenemodel.Renderer` 加载，使游戏与编辑器着色完全一致。
 
 ## 瓦片调色板（#874）
 
@@ -1263,9 +1263,9 @@ func main() {
 
 编辑器界面通过内嵌的带版本号 `l10n` YAML 字符串表（`editor/locales/en.yaml`、`editor/locales/zh.yaml`）同时提供英文（`en`）与简体中文（`zh`）界面，并将每名用户的编辑器偏好设置作为确定性的带版本号 YAML 保存在项目之外：
 
-- **用户级设置文件（`EditorSettings`、`SettingsVersion = 1`、#921、#1005、#1006、#1028）**：默认保存在 `DefaultSettingsPath()`（`os.UserConfigDir()` 下的 `nsgo-game/editor.yaml`，位于所有游戏项目之外），通过 `ParseEditorSettings`、`EncodeEditorSettings`、`LoadEditorSettings`、`SaveEditorSettings`、`Editor.LoadSettings`、`Editor.LoadUserSettings` 和 `Editor.SaveSettings` 读写。文件保存 `version`、`language`、`appearance`、可选的 `autoSave`（省略时默认为 `true`）、可选的 `interfaceSize`（`compact`、`default` 或 `large`）、可选的 `snap`（用户级默认吸附设置：`grid`、`gridSize`、`pixel`、`rotation`、`rotationStepDeg`、`scale`、`scaleStep` 与 `showGrid`，当项目未在 `.game/editor.yaml` 单独覆盖吸附设置时自动生效）、可选的 `showAgentChanges`（省略时默认为 `true`）、可选的 `navigation3D`（`default`、`blender` 或 `maya`）、可选的 `viewportOverlays`（按字典序排列的已启用 2D 视口叠加层 ID 列表；省略时使用默认组合，`[]` 表示全部关闭）、可选的 `overlayLegend`（按字典序排列的已启用 Spec 视口叠加图例类型：`selection`、`agent`、`added`、`changed`、`removed`、`problem`；省略时全部开启，`[]` 表示全部隐藏）、可选的 `shortcuts`、可选的 `seenTips` 以及可选的 `agent` 偏好（任务路由、MCP 工具开关、外部 MCP 服务器、每周请求限额、出站隐私开关与本地用量统计；API 密钥等机密绝不写入 `editor.yaml`）。未知字段、YAML 锚点/别名/合并键、多余文档、负数/非有限吸附步长和非法枚举值都会被拒绝并返回 `*loaderr.Error`。输出为带 `SettingsSchemaComment` 头的确定性 2 空格 YAML，加载后重新保存字节完全不变。已发布的 JSON Schema 为 `https://game.nsgo.dev/schemas/editor-settings.v1.json`（`SettingsSchemaURL`）。
+- **用户级设置文件（`EditorSettings`、`SettingsVersion = 1`、#921、#1005、#1006、#1028）**：默认保存在 `DefaultSettingsPath()`（`os.UserConfigDir()` 下的 `nsgo-game/editor.yaml`，位于所有游戏项目之外），通过 `ParseEditorSettings`、`EncodeEditorSettings`、`LoadEditorSettings`、`SaveEditorSettings`、`Editor.LoadSettings`、`Editor.LoadUserSettings` 和 `Editor.SaveSettings` 读写。文件保存 `version`、`language`、`appearance`、可选的 `autoSave`（省略时默认为 `true`）、可选的 `interfaceSize`（`compact`、`default` 或 `large`）、可选的 `snap`（用户级默认吸附设置：`grid`、`gridSize`、`pixel`、`rotation`、`rotationStepDeg`、`scale`、`scaleStep` 与 `showGrid`，当项目未在 `.game/editor.yaml` 单独覆盖吸附设置时自动生效）、可选的 `showAgentChanges`（省略时默认为 `true`）、可选的 `navigation3D`（`default`、`blender` 或 `maya`）、可选的 `viewportOverlays`（按字典序排列的已启用 2D 视口叠加层 ID 列表；省略时使用默认组合，`[]` 表示全部关闭）、可选的 `overlayLegend`（按字典序排列的已启用 Spec 视口叠加图例类型：`selection`、`agent`、`added`、`changed`、`removed`、`problem`；省略时全部开启，`[]` 表示全部隐藏）、可选的 `shortcuts`、可选的 `seenTips` 以及可选的 `agent` 偏好（任务路由、MCP 工具开关、外部 MCP 服务器、每周请求限额、出站隐私开关与本地用量统计；API 密钥等机密绝不写入 `editor.yaml`）。未知字段、YAML 锚点/别名/合并键、多余文档、负数/非有限吸附步长和非法枚举值都会被拒绝并返回 `*loaderr.Error`。输出为带 `SettingsSchemaComment` 头的确定性 2 空格 YAML，加载后重新保存字节完全不变。已发布的 JSON Schema 为 `https://nsgo.games/schemas/editor-settings.v1.json`（`SettingsSchemaURL`）。
   ```yaml
-  # yaml-language-server: $schema=https://game.nsgo.dev/schemas/editor-settings.v1.json
+  # yaml-language-server: $schema=https://nsgo.games/schemas/editor-settings.v1.json
   version: 1
   language: system
   appearance: system
@@ -1445,7 +1445,7 @@ func main() {
  生成器工具声明 `request_id` 或使用旧版私有参数集时，会收到稳定的 `request_id` 幂等键。服务器可返回 `remoteTask` 并配置 `statusTool`，编辑器使用相同请求 ID 轮询该任务直到候选项到达，每次轮询都有独立超时。关闭生成资源界面不会停止调用。明确点击 **Cancel** 才会取消调用并将任务记录为 cancelled。
 - **背景预览、`brief.yaml` 风格检查与音效试听**：图像候选与参考资源并排显示在可切换的背景上（`PREVIEW ON`：Floor 3、Floor 1、Checker，`SetAssetGenPreviewBackground`），逐项展示**调色板色数（Palette）**、**像素网格对齐（Pixel grid）**、**相对参考资源的尺寸（Size）**以及**相对关卡墙面的对比度（Contrast）**通过/失败结论与原因（`LoadAssetStyleBrief`、`SetAssetStyleBrief`）。音效候选展示波形、时长、RMS 响度（`dBFS`）、峰值与响度检查结果，并支持内存试听（`PlayGeneratedSoundCandidate`、`StopGeneratedSoundCandidate`）。
 - **由简报锚定的提示与参考身份**：生成请求通过 `ComposeAssetPrompt` 按固定顺序组合用户提示、从简报加载的确定性风格摘要和资源类型的构图后缀，发给生成器的只有组合后的文本。请求在 `AssetGenerationRequest.Prompt` 中保留用户原本的提示，**Vary this**、**Refine**、**Regenerate N** 与 `.source.yaml` 的 `prompt` 都使用它；实际发送的文本保存在 `AssetGenerationRequest.ComposedPrompt` 中。`AssetReferenceHash` 返回生成器集成捕获的参考字节的小写 SHA-256 摘要，使来源记录可以识别实际使用的字节内容。
-- **单步原子可撤销的选定与来源旁注文件（`<file>.source.yaml`）**：点击 **Pick**（`PickGeneratedCandidate`）在 `Editor.History` 的**单个可撤销步骤**中原子写出选定的媒体文件及其确定性的版本 1 `<file>.source.yaml` 旁注文件（`importsettings.AssetSource`、`AssetSourceVersion = 1`、Schema `https://game.nsgo.dev/schemas/source.v1.json`），记录 `version`、`generator`、`model`、`prompt`、`seed`、`references`、`license`、`commercialUse` 与 `approvedBy`；执行一次 `Editor.Undo()` 即可同时移除两个文件。旁注文件还会记录请求的 `kind`，并可用可选的 `files` 列表列出同一条记录覆盖的其他生成文件（例如模型及其材质草稿）；两个字段都是可选的，不含它们的版本 1 旁注文件依然有效。Pick 还会记录所选字节的来历，这些字段同样可选：`sha256` 是所选文件的小写十六进制 SHA-256，之后的工具可据此判断项目中的文件是否仍是生成时的那份；`parameters` 以有序映射记录除提示词与参考之外发送给生成器的参数（`count`、`kind`，以及设置时的 `model`、`seed`、`vary_seed` 与 `refine`），映射生成器的参数用规范键命名（例如 `aspectRatio`，而不是服务器的线名拼写），其余用私有参数自身的名字；`referenceHashes` 以 `references` 中的条目为键，记录请求发出时每个指向可读项目文件的参考的 SHA-256（`brief.yaml#art` 这样的参考对 `brief.yaml` 求哈希）；在 **Vary this** 或 **Refine** 之后，`derivedFrom` 记录请求起始候选的 `asset` 路径与 `sha256`（Vary 为被变化的候选；Refine 为已选定的候选，没有则为当前选中的候选）。**Vary this**（`VaryGeneratedCandidate`）、**Refine**（`RefineGeneratedAsset`）与 **Regenerate N**（`RegenerateAsset`）使用相同参考重新调用生成器，同样不写磁盘。
+- **单步原子可撤销的选定与来源旁注文件（`<file>.source.yaml`）**：点击 **Pick**（`PickGeneratedCandidate`）在 `Editor.History` 的**单个可撤销步骤**中原子写出选定的媒体文件及其确定性的版本 1 `<file>.source.yaml` 旁注文件（`importsettings.AssetSource`、`AssetSourceVersion = 1`、Schema `https://nsgo.games/schemas/source.v1.json`），记录 `version`、`generator`、`model`、`prompt`、`seed`、`references`、`license`、`commercialUse` 与 `approvedBy`；执行一次 `Editor.Undo()` 即可同时移除两个文件。旁注文件还会记录请求的 `kind`，并可用可选的 `files` 列表列出同一条记录覆盖的其他生成文件（例如模型及其材质草稿）；两个字段都是可选的，不含它们的版本 1 旁注文件依然有效。Pick 还会记录所选字节的来历，这些字段同样可选：`sha256` 是所选文件的小写十六进制 SHA-256，之后的工具可据此判断项目中的文件是否仍是生成时的那份；`parameters` 以有序映射记录除提示词与参考之外发送给生成器的参数（`count`、`kind`，以及设置时的 `model`、`seed`、`vary_seed` 与 `refine`），映射生成器的参数用规范键命名（例如 `aspectRatio`，而不是服务器的线名拼写），其余用私有参数自身的名字；`referenceHashes` 以 `references` 中的条目为键，记录请求发出时每个指向可读项目文件的参考的 SHA-256（`brief.yaml#art` 这样的参考对 `brief.yaml` 求哈希）；在 **Vary this** 或 **Refine** 之后，`derivedFrom` 记录请求起始候选的 `asset` 路径与 `sha256`（Vary 为被变化的候选；Refine 为已选定的候选，没有则为当前选中的候选）。**Vary this**（`VaryGeneratedCandidate`）、**Refine**（`RefineGeneratedAsset`）与 **Regenerate N**（`RegenerateAsset`）使用相同参考重新调用生成器，同样不写磁盘。
 - **导出许可证门禁（`LICENSES · CHECKED AT EXPORT`）**：`credits.ScanGeneratedLicenses`、`credits.CheckGeneratedLicenses`、`credits.Collect`、`releaseplan.Build`、`game release` 以及编辑器的导出面板（`CheckExportCredits`）会扫描项目中的所有 `*.source.yaml` 文件。任何许可证为空或未知（`license: ""` 或 `license: unknown`）的生成资源都会以 `*credits.UnknownLicenseError` 阻止发布构建并在错误信息中列出其路径，直到通过 `SetGeneratedAssetLicense` / **Set license** 设置合法许可证为止。 `credits.Collect`、`game check`、`game credits` 和发布检查也会把当前字节不同于记录的 `sha256` 的生成资源标为生成后编辑。
 ## 焦点环与 F6 键盘区域（#1003）
 
@@ -1524,7 +1524,7 @@ func main() {
 
 设置界面（`EditorSettingsDialogView`，对应 `design/editor/Settings.dc.html` 并严格使用 `Spec.dc.html` 设计令牌）在 **智能体（AGENT）** 分组下新增两个智能体每次请求前都会读取的共享项目页面：
 
-- **游戏简报（`brief.yaml`，`OpenBriefSettings`）**：以带标签的表单编辑项目根目录的版本化 `brief.yaml`（`project.Brief`、`project.ParseBrief`、`project.EncodeBrief`，JSON Schema 为 `https://game.nsgo.dev/schemas/brief.v1.json`），包含 **核心简介（Pitch）**、**类型（Genre）**、**标签（Tags）**、**平台（Platforms）**、**美术方向（Art direction）**、**手感与难度（Feel and difficulty）**（含可供 `playtest.TargetsFromBrief` / `playtest.ApplyBriefTargets` / `Editor.BriefPlaytestTargets` 直接读取的结构化试玩目标）以及 **氛围与音频（Tone and audio）**。缺少 `brief.yaml` 的项目显示空状态；填写保存后写出可按字节无损往返的规范 `brief.yaml`，未知字段会连同 1-based 行号被拒绝（`loaderr`），缺失栏目在侧栏显示 `"1 gap"` / `"N gaps"`（中文为 `"1 项缺口"` / `"{count} 项缺口"`），且每次编辑均为 `Editor.History` 中的可撤销步骤（`EditBrief`）。简报本身、其 `art` 与 `feel` 部分以及每个手感目标都可以带可选的 `basis`：`locked`（只能由人修改的决定）、`target`（体验目标）或 `assumption`（智能体可以调整的默认值），可以通过各章节和目标的选择器编辑。点击 **保存简报** 应用章节选择。更改已有目标的依据会立即保存该项编辑。新目标的默认依据为 `target`。每次新增、删除或修改手感目标的编辑都会在简报的 `changes` 列表中追加一条记录（`project.BriefChange`：UTC 日期 `date`、字段 `field`（例如 `feel.targets.floor_03.deaths`）、修改前后的上下限与 basis `from` 和 `to`，以及作为 `reason` 的编辑名称），撤销该编辑时这条记录也会一起移除。
+- **游戏简报（`brief.yaml`，`OpenBriefSettings`）**：以带标签的表单编辑项目根目录的版本化 `brief.yaml`（`project.Brief`、`project.ParseBrief`、`project.EncodeBrief`，JSON Schema 为 `https://nsgo.games/schemas/brief.v1.json`），包含 **核心简介（Pitch）**、**类型（Genre）**、**标签（Tags）**、**平台（Platforms）**、**美术方向（Art direction）**、**手感与难度（Feel and difficulty）**（含可供 `playtest.TargetsFromBrief` / `playtest.ApplyBriefTargets` / `Editor.BriefPlaytestTargets` 直接读取的结构化试玩目标）以及 **氛围与音频（Tone and audio）**。缺少 `brief.yaml` 的项目显示空状态；填写保存后写出可按字节无损往返的规范 `brief.yaml`，未知字段会连同 1-based 行号被拒绝（`loaderr`），缺失栏目在侧栏显示 `"1 gap"` / `"N gaps"`（中文为 `"1 项缺口"` / `"{count} 项缺口"`），且每次编辑均为 `Editor.History` 中的可撤销步骤（`EditBrief`）。简报本身、其 `art` 与 `feel` 部分以及每个手感目标都可以带可选的 `basis`：`locked`（只能由人修改的决定）、`target`（体验目标）或 `assumption`（智能体可以调整的默认值），可以通过各章节和目标的选择器编辑。点击 **保存简报** 应用章节选择。更改已有目标的依据会立即保存该项编辑。新目标的默认依据为 `target`。每次新增、删除或修改手感目标的编辑都会在简报的 `changes` 列表中追加一条记录（`project.BriefChange`：UTC 日期 `date`、字段 `field`（例如 `feel.targets.floor_03.deaths`）、修改前后的上下限与 basis `from` 和 `to`，以及作为 `reason` 的编辑名称），撤销该编辑时这条记录也会一起移除。
 - **项目规则（`AGENTS.md`，`OpenRulesSettings`）**：在等宽代码输入框中以纯 Markdown 编辑项目根目录的 `AGENTS.md`（Claude Code、Codex 与内置智能体共同读取的同一份文件），所有编辑均为可撤销步骤（`SetProjectRules`），并在侧栏显示规则条数（`ProjectRulesCount`）。根据近期审查中被反复撤销的模式（`RecordReviewOutcome` / `SuggestedProjectRules`）生成规则建议（例如 `"Suggested from your last 30 reviews: you reverted every change that moved the camera bounds."`）；点击 **添加为规则（Add as a rule）**（`ProposeSuggestedRule`）会以可审查差异卡片（**保留** / **撤销**）呈现，在确认保留前不会改写磁盘上的 `AGENTS.md`。
 - **智能体编辑走审查流**：智能体通过 `editormcp` 的 `brief_edit` 与 `rules_edit` 提出的修改会排队为待审阅的 `DocReview` 卡片（`ProposeBriefReview` / `ProposeProjectRulesReview`、`KeepDocReview` / `RevertDocReview`），确认保留前绝不改写磁盘；保留后会作为单个可撤销步骤记入 `Editor.History`。
 - **本页智能体卡片与设置搜索栏**：两个智能体页面右侧均显示 **本页智能体（Agent on this page）** 卡片，包含上下文提示、可点击的建议提问与内联输入框；点击建议提问或在顶部设置搜索栏提交需求会调用 `AskAgentFromSettings`，将带当前页面上下文的请求写入 `ComposerDraft` 并触发 `Editor.OnSettingsAgentRequest`（及 `Editor.OnComposerPrompt`）。
@@ -1544,7 +1544,7 @@ func main() {
 
 智能体回合、自主后台任务与自动化流程的检查点会持久化在项目的 `.nsgo/checkpoints/` 目录中，重启编辑器后仍可保留，并与当前会话编辑一同显示在统一历史面板（`⌘Y`，`CmdHistoryPanel`）中：
 
-- **首次写入前快照（`.nsgo/checkpoints/`）**：在智能体回合（`BeginCheckpointTurn` / `RunCheckpointTurn`，或任意会修改文件的 `editormcp` `ActionEdit` 工具调用）首次修改项目文件——包括场景、预制体、数据表、`game.yaml`、Go 代码及按原字节保存的二进制媒体——之前，编辑器会将其修改前的字节原样保存到 `.nsgo/checkpoints/<id>/files/<path>`，并写入严格版本化的 YAML 清单（`manifest.yaml`，`editor.CheckpointVersion = 1`，JSON Schema `https://game.nsgo.dev/schemas/checkpoint.v1.json`）。回合新建的文件记为 `existed: false`，恢复时会将其删除。编辑器会自动写入 `.nsgo/checkpoints/.gitignore` 与 `.nsgo/.gitignore` 以保持被 Git 忽略，并在总占用超过 `Editor.CheckpointMaxBytes`（默认 `128 MiB`）时自动清理最旧的已完成检查点。
+- **首次写入前快照（`.nsgo/checkpoints/`）**：在智能体回合（`BeginCheckpointTurn` / `RunCheckpointTurn`，或任意会修改文件的 `editormcp` `ActionEdit` 工具调用）首次修改项目文件——包括场景、预制体、数据表、`game.yaml`、Go 代码及按原字节保存的二进制媒体——之前，编辑器会将其修改前的字节原样保存到 `.nsgo/checkpoints/<id>/files/<path>`，并写入严格版本化的 YAML 清单（`manifest.yaml`，`editor.CheckpointVersion = 1`，JSON Schema `https://nsgo.games/schemas/checkpoint.v1.json`）。回合新建的文件记为 `existed: false`，恢复时会将其删除。编辑器会自动写入 `.nsgo/checkpoints/.gitignore` 与 `.nsgo/.gitignore` 以保持被 Git 忽略，并在总占用超过 `Editor.CheckpointMaxBytes`（默认 `128 MiB`）时自动清理最旧的已完成检查点。
 - **后台任务与自动化**：自主后台任务（`TakeCheckpointBeforeTask`、`RunTaskWithCheckpoint` 及 `SubmitTask` 启动的执行器）与自动化流程（`TakeCheckpointBeforeAutomation`、`RunAutomationWithCheckpoint`、`game_playtest` 及自动化模式下的 MCP 编辑）在开始前总会先持久化创建一个检查点。
 - **安全与完整性保护**：检查点的记录、写入与恢复严格排除 `.git/`、`.nsgo/` 以及全部仅限用户配置文件（`MatchYouOnlyPath` / `CheckYouOnlyTarget`），拒绝路径上任何层级的符号链接，限制清单与单文件大小上限（`2 MiB` / `32 MiB`），并在恢复写入前同时校验文件字节数与 SHA-256 摘要。
 - **统一历史预览与单步可撤销恢复**：`OpenProject` 会将已持久化的检查点重新载入 `HistoryPanelView`（`UnifiedHistoryEntries`）。点击任意检查点可只读预览该时刻的场景快照（`PreviewCheckpoint`），点击 **恢复（Restore）**（`RestoreCheckpoint`）会原子恢复所有受影响文件、同步打开的标签页与 `game.yaml`，并将其作为单个可撤销步骤（`checkpointRestoreCmd`）记入 `History`，按一次 `Undo`（`⌘Z`）即可逐字节还原整个回合。
@@ -1591,7 +1591,7 @@ func main() {
 | 编辑器在后台时智能体提问、完成或停止 | + System notification | 与编辑器内通道配合 |
 ## 智能体自动化（#1029）
 
-项目自动化（位于 `game.yaml` 旁的 `automations.yaml`，JSON Schema 为 `https://game.nsgo.dev/schemas/automations.v1.json`）允许智能体在更改发生后自动执行后续检查与任务，同时确保每项结果均经过人工审查（对应 `design/editor/Settings.dc.html`、`Tasks.dc.html`、`Checkpoints.dc.html`）：
+项目自动化（位于 `game.yaml` 旁的 `automations.yaml`，JSON Schema 为 `https://nsgo.games/schemas/automations.v1.json`）允许智能体在更改发生后自动执行后续检查与任务，同时确保每项结果均经过人工审查（对应 `design/editor/Settings.dc.html`、`Tasks.dc.html`、`Checkpoints.dc.html`）：
 
 - **带版本的 YAML 格式（`AutomationsFile`、`ParseAutomations`、`EncodeAutomations`）**：`version: 1` 及有序的 `automations` 列表（每项包含 `id`、`name`、`enabled`、`trigger`、`instruction`）。拒绝未知字段、多余 YAML 文档、重复键、YAML 锚点/别名、重复 ID 与无效触发器参数，并返回带行号与列号的 `*loaderr.Error`；编码输出确定且无损往返。
 - **五种触发器**：
@@ -1665,7 +1665,7 @@ func main() {
 
 右侧栏（`RightRailView`）可在**智能体**（`AgentPanelView` / `AgentThreadsView`）、**检查器**（`InspectorView`，默认标签）与**历史记录**（`AgentHistoryView`）之间切换，全部使用 `design/editor/Spec.dc.html` 的深浅双主题规范令牌并对应 `Threads.dc.html`：
 
-- **`.nsgo/threads/` 下每条线程一个 YAML 文件（`AgentThread`、`AgentThreadFileVersion = 1`）**：每条线程以严格版本化的 YAML 文档保存在 `.nsgo/threads/<id>.yaml`（同时自动写出 `.nsgo/.gitignore` 使其被 git 忽略），记录 `id`、`title`（自动取自首条请求）、`scenePath`、外部智能体会话 `sessionId`（`SetAgentThreadSessionID`）、时间戳以及按顺序排列的 `requests`（包含 `steps`、审查结果 `outcome`（`pending`、`kept`、`reverted`）、修改计数、受影响的 `objects` 与 `historyStep` 链接）。通过 `ParseAgentThreadYAML` 严格解析并以 `EncodeAgentThreadYAML` 写出规范形式（JSON Schema：`https://game.nsgo.dev/schemas/agent-thread.v1.json`）。
+- **`.nsgo/threads/` 下每条线程一个 YAML 文件（`AgentThread`、`AgentThreadFileVersion = 1`）**：每条线程以严格版本化的 YAML 文档保存在 `.nsgo/threads/<id>.yaml`（同时自动写出 `.nsgo/.gitignore` 使其被 git 忽略），记录 `id`、`title`（自动取自首条请求）、`scenePath`、外部智能体会话 `sessionId`（`SetAgentThreadSessionID`）、时间戳以及按顺序排列的 `requests`（包含 `steps`、审查结果 `outcome`（`pending`、`kept`、`reverted`）、修改计数、受影响的 `objects` 与 `historyStep` 链接）。通过 `ParseAgentThreadYAML` 严格解析并以 `EncodeAgentThreadYAML` 写出规范形式（JSON Schema：`https://nsgo.games/schemas/agent-thread.v1.json`）。
 - **分组线程切换器、搜索与 `⌘N`（`AgentThreadGroups`、`CmdNewAgentThread`）**：切换器按`<当前场景> · 当前场景`、其他场景以及`项目 · 无场景`分组展示线程，每行附带相对时间与状态（如“刚刚 · 3 项待审查修改”、“1 小时前 · 已保留 5/6 项”、“昨天 · 已还原”或涉及文件）。打开或切换场景会自动进入该场景最近使用的线程（或新的空白草稿），绝不把上一场景的线程带到新场景；当**智能体**标签页处于活动状态时，按 `mod+n` / `⌘N`（`ScopeAgent`）会新建空白线程而非触发 `File > New Project...`。
 - **折叠较早请求、跳转历史记录与跳到最新**：已审查的较早请求折叠为单行（`N 条较早请求`），点击展开显示完整提示词、变更明细、步骤列表以及**在历史记录中打开此步骤**（`OpenHistoryStep`）链接，点击后在统一历史时间线中高亮该步骤；展开较早请求时底部浮现**跳到最新**按钮（`JumpToLatestAgentRequest`）。
 - **空白线程视图（`AgentAlwaysReadItems`、`AgentBriefSuggestions`）**：空白线程会列出智能体每次请求必读的上下文（`<场景> · 整个场景`、`brief.yaml`、`AGENTS.md`、`视口图像`），并安全读取项目 `brief.yaml` 中的建议提示（`来自项目简报`）。

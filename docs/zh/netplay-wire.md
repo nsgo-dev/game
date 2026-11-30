@@ -8,14 +8,14 @@ import "github.com/nsgo-dev/game/pkg/online/netplay/wire"
 
 ## 为什么采用 YAML Schema 加二进制编解码器
 
-`pkg/online/netplay` 在网络线路上保留紧凑二进制格式，基于四个原因：存在位掩码增量、变长整数、跨 amd64/arm64/WebAssembly 的逐位确定性（见[确定性](determinism.md)），以及零分配编解码热路径（见[GC 与帧分配](gc-and-allocations.md)）。用带版本号的 YAML Schema 描述协议后，可以在不引入逐字段 tag、运行时堆分配或外部编译器工具链的前提下，获得机器可读规范、可校验的生成编解码器、基于 JSON Schema（`https://game.nsgo.dev/schemas/wire.v1.json`）的编辑器校验，以及面向抓包检查器与跨语言代码生成的共享元数据。
+`pkg/online/netplay` 在网络线路上保留紧凑二进制格式，基于四个原因：存在位掩码增量、变长整数、跨 amd64/arm64/WebAssembly 的逐位确定性（见[确定性](determinism.md)），以及零分配编解码热路径（见[GC 与帧分配](gc-and-allocations.md)）。用带版本号的 YAML Schema 描述协议后，可以在不引入逐字段 tag、运行时堆分配或外部编译器工具链的前提下，获得机器可读规范、可校验的生成编解码器、基于 JSON Schema（`https://nsgo.games/schemas/wire.v1.json`）的编辑器校验，以及面向抓包检查器与跨语言代码生成的共享元数据。
 
 ## Schema 文件结构
 
 每个 Schema 都是命名为 `*.wire.yaml`、顶层带有 `version: 1` 的 YAML 文件。`wire.Parse` 会拒绝未知键、重复键、尾随多文档以及不支持的版本号。
 
 ```yaml
-# yaml-language-server: $schema=https://game.nsgo.dev/schemas/wire.v1.json
+# yaml-language-server: $schema=https://nsgo.games/schemas/wire.v1.json
 version: 1
 package: props
 order: le

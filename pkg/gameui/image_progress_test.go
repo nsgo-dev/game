@@ -259,7 +259,7 @@ func TestParseFillModeRoundTrip(t *testing.T) {
 }
 
 func TestImageProgressScreenNode(t *testing.T) {
-	yamlDoc := `# yaml-language-server: $schema=https://game.nsgo.dev/schemas/screen.v1.json
+	yamlDoc := `# yaml-language-server: $schema=https://nsgo.games/schemas/screen.v1.json
 version: 1
 name: boss
 designWidth: 640

@@ -9,7 +9,7 @@ import (
 	"github.com/nsgo-dev/game/pkg/tooling/templatemeta"
 )
 
-const canonical = `# yaml-language-server: $schema=https://game.nsgo.dev/schemas/template.v1.json
+const canonical = `# yaml-language-server: $schema=https://nsgo.games/schemas/template.v1.json
 version: 1
 id: puzzle2d
 title:

@@ -18,7 +18,7 @@ go get -tool github.com/nsgo-dev/nsgo/cmd/nsgo@latest
 go list -m -f '{{.Dir}}' github.com/nsgo-dev/game
 ```
 
-Published English docs for agents live at <https://game.nsgo.dev/llms.txt> (index) and <https://game.nsgo.dev/llms-full.txt> (full Markdown).
+Published English docs for agents live at <https://nsgo.games/llms.txt> (index) and <https://nsgo.games/llms-full.txt> (full Markdown).
 
 ## Core rules
 

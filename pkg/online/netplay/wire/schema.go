@@ -21,7 +21,7 @@ import (
 const CurrentVersion = 1
 
 // SchemaURL is where the JSON Schema of version 1 wire schema files (*.wire.yaml) is published.
-const SchemaURL = "https://game.nsgo.dev/schemas/wire.v1.json"
+const SchemaURL = "https://nsgo.games/schemas/wire.v1.json"
 
 // SchemaComment is the yaml-language-server header line Encode writes at the top of a wire schema file.
 const SchemaComment = "# yaml-language-server: $schema=" + SchemaURL

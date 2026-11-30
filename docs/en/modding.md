@@ -33,7 +33,7 @@ A Go plugin is compiled into the binary rather than loaded at run time because G
 
 ## Mod manifest (`mod.yaml`) and capabilities
 
-Each mod lives in its own directory with a `mod.yaml` (`ModManifest`) and an entry script (`mod.tsx` or `mod.js`), or one or more `contributes` directories for a content-only version 2 mod. The sample mods in [`pkg/modding/testdata/mods/boss-rush/`](../../pkg/modding/testdata/mods/boss-rush/) (v1 script mod) and [`pkg/modding/testdata/mods/slime-pack/`](../../pkg/modding/testdata/mods/slime-pack/) (v2 content-only mod) are loaded by the package's tests. Published JSON Schemas live at `https://game.nsgo.dev/schemas/mod.v1.json` and `https://game.nsgo.dev/schemas/mod.v2.json`.
+Each mod lives in its own directory with a `mod.yaml` (`ModManifest`) and an entry script (`mod.tsx` or `mod.js`), or one or more `contributes` directories for a content-only version 2 mod. The sample mods in [`pkg/modding/testdata/mods/boss-rush/`](../../pkg/modding/testdata/mods/boss-rush/) (v1 script mod) and [`pkg/modding/testdata/mods/slime-pack/`](../../pkg/modding/testdata/mods/slime-pack/) (v2 content-only mod) are loaded by the package's tests. Published JSON Schemas live at `https://nsgo.games/schemas/mod.v1.json` and `https://nsgo.games/schemas/mod.v2.json`.
 
 ```yaml
 manifestVersion: 2

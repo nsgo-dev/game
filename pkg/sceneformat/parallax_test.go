@@ -345,7 +345,7 @@ layers:
 `,
 	})
 
-	derivedYAML := `# yaml-language-server: $schema=https://game.nsgo.dev/schemas/scene.v3.json
+	derivedYAML := `# yaml-language-server: $schema=https://nsgo.games/schemas/scene.v3.json
 version: 3
 inherits: base.yaml
 layerOverrides:

@@ -18,13 +18,13 @@ func TestOpenAPISpecsPublished(t *testing.T) {
 		{
 			source:    "pkg/online/cloudsave/openapi.yaml",
 			published: "website/public/schemas/cloudsave-openapi.v1.yaml",
-			url:       "https://game.nsgo.dev/schemas/cloudsave-openapi.v1.yaml",
+			url:       "https://nsgo.games/schemas/cloudsave-openapi.v1.yaml",
 			docs:      []string{"docs/en/cloudsave.md", "docs/zh/cloudsave.md"},
 		},
 		{
 			source:    "pkg/online/leaderboard/selfhost/openapi.yaml",
 			published: "website/public/schemas/leaderboard-selfhost-openapi.v1.yaml",
-			url:       "https://game.nsgo.dev/schemas/leaderboard-selfhost-openapi.v1.yaml",
+			url:       "https://nsgo.games/schemas/leaderboard-selfhost-openapi.v1.yaml",
 			docs:      []string{"docs/en/leaderboard-selfhost.md", "docs/zh/leaderboard-selfhost.md"},
 		},
 	}

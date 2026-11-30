@@ -1,6 +1,6 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
-  "$id": "https://game.nsgo.dev/schemas/gridmap.v1.json",
+  "$id": "https://nsgo.games/schemas/gridmap.v1.json",
   "title": "NSGo game 3D grid map (version 1)",
   "description": "GridMapDoc is the root of a versioned YAML modular 3D grid map document referencing a mesh library and placing tiles on an integer 3D lattice.",
   "type": "object",

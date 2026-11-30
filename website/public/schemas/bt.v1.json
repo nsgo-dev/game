@@ -1,6 +1,6 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
-  "$id": "https://game.nsgo.dev/schemas/bt.v1.json",
+  "$id": "https://nsgo.games/schemas/bt.v1.json",
   "title": "NSGo game behavior tree (version 1)",
   "description": "BehaviorTreeDoc is the root of a versioned YAML behavior tree document (*.bt.yaml).",
   "type": "object",

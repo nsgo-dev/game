@@ -1353,7 +1353,7 @@ func TestBehaviorTreeYAMLErrorsReportLineNumbers(t *testing.T) {
 
 func TestBehaviorTreeZeroValueRoundTrip(t *testing.T) {
 	// Ensure explicit zero values (false, 0, "") survive Encode(Parse(b)) == b.
-	raw := []byte(`# yaml-language-server: $schema=https://game.nsgo.dev/schemas/bt.v1.json
+	raw := []byte(`# yaml-language-server: $schema=https://nsgo.games/schemas/bt.v1.json
 version: 1
 blackboard:
   - key: active

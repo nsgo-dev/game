@@ -13,7 +13,7 @@ import (
 	"github.com/nsgo-dev/nsgo/nsgotest"
 )
 
-const litSceneYAML = `# yaml-language-server: $schema=https://game.nsgo.dev/schemas/scene.v2.json
+const litSceneYAML = `# yaml-language-server: $schema=https://nsgo.games/schemas/scene.v2.json
 version: 2
 name: Lit Crypt
 virtualWidth: 320

@@ -1,6 +1,6 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
-  "$id": "https://game.nsgo.dev/schemas/reminders.v1.json",
+  "$id": "https://nsgo.games/schemas/reminders.v1.json",
   "title": "NSGo game local reminders (version 1)",
   "description": "RemindersConfig is the root of a versioned YAML reminders file (reminders.yaml).",
   "type": "object",

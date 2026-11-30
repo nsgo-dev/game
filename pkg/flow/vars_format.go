@@ -23,7 +23,7 @@ const VarsFileName = "vars.yaml"
 const VarsFormatVersion = 1
 
 // VarsSchemaURL is where the JSON Schema of version 1 variable declaration files (vars.yaml) is published.
-const VarsSchemaURL = "https://game.nsgo.dev/schemas/vars.v1.json"
+const VarsSchemaURL = "https://nsgo.games/schemas/vars.v1.json"
 
 var (
 	// ErrInvalidVars reports that a vars.yaml document breaks the schema: a wrong version,

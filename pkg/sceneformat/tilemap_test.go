@@ -512,7 +512,7 @@ func TestFSAssets(t *testing.T) {
 }
 
 func TestTilemapOffsetsParseBuildValidateAndMerge(t *testing.T) {
-	const v3Single = `# yaml-language-server: $schema=https://game.nsgo.dev/schemas/scene.v3.json
+	const v3Single = `# yaml-language-server: $schema=https://nsgo.games/schemas/scene.v3.json
 version: 3
 name: Offset Map
 layers:

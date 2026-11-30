@@ -1,6 +1,6 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
-  "$id": "https://game.nsgo.dev/schemas/ads.v1.json",
+  "$id": "https://nsgo.games/schemas/ads.v1.json",
   "title": "NSGo game mini-game ads (version 1)",
   "description": "AdsConfig is the root of a versioned, platform-neutral ads.yaml file.",
   "type": "object",

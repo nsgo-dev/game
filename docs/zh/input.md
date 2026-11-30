@@ -172,7 +172,7 @@ actions.WatchGamepads(cx)
 在手机上，玩家需要拇指底下的控件。`TouchControls` 按 YAML 文档 `TouchLayout` 绘制一层控件，驱动的命名动作和轴与键盘、手柄相同，所以无论玩家拿的是什么，游戏都读 `Pressed("jump")` 和 `Axis("move")`：
 
 ```yaml
-# yaml-language-server: $schema=https://game.nsgo.dev/schemas/touchlayout.v1.json
+# yaml-language-server: $schema=https://nsgo.games/schemas/touchlayout.v1.json
 version: 1
 reference: {width: 844, height: 390}
 maxScale: 1.5

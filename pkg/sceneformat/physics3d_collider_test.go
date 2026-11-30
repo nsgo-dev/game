@@ -106,7 +106,7 @@ func TestBody3DTriggerLayerMaskAndPhysicsMaterial(t *testing.T) {
 	layers := testPhysicsLayers(t)
 	reg := sceneformat.PhysicsComponentRegistry()
 
-	const src = `# yaml-language-server: $schema=https://game.nsgo.dev/schemas/scene.v3.json
+	const src = `# yaml-language-server: $schema=https://nsgo.games/schemas/scene.v3.json
 version: 3
 name: 3D Trigger Body
 layers:

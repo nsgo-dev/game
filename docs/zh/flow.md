@@ -206,7 +206,7 @@ bus.Flush()
 在带版本号的 `vars.yaml`（或 `*.vars.yaml`）中统一声明项目全局开关（`bool`）与类型化变量（`int`、`float`、`string`），使对话脚本、任务、场景规则、存档和编辑器远程检查器共享同一份状态：
 
 ```yaml
-# yaml-language-server: $schema=https://game.nsgo.dev/schemas/vars.v1.json
+# yaml-language-server: $schema=https://nsgo.games/schemas/vars.v1.json
 version: 1
 vars:
   - name: bridge_repaired

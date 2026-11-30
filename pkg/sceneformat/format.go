@@ -29,25 +29,25 @@ const CurrentVersion = 4
 const MinVersion = 1
 
 // SchemaURL is where the JSON Schema of version 1 scene documents is published. Encode names it in a yaml-language-server comment on the first line of a version 1 document, so editors that run the YAML language server (such as VS Code's YAML extension) and AI tools validate and complete a scene file as it is written.
-const SchemaURL = "https://game.nsgo.dev/schemas/scene.v1.json"
+const SchemaURL = "https://nsgo.games/schemas/scene.v1.json"
 
 // SchemaComment is the first line Encode writes for a version 1 document: a YAML comment that points a YAML language server at SchemaURL. Parse ignores it like any other comment.
 const SchemaComment = "# yaml-language-server: $schema=" + SchemaURL
 
 // SchemaURLV2 is where the JSON Schema of version 2 scene documents is published, named by SchemaCommentV2 as SchemaURL is by SchemaComment.
-const SchemaURLV2 = "https://game.nsgo.dev/schemas/scene.v2.json"
+const SchemaURLV2 = "https://nsgo.games/schemas/scene.v2.json"
 
 // SchemaCommentV2 is the first line Encode writes for a version 2 document, pointing a YAML language server at SchemaURLV2.
 const SchemaCommentV2 = "# yaml-language-server: $schema=" + SchemaURLV2
 
 // SchemaURLV3 is where the JSON Schema of version 3 scene documents is published, named by SchemaCommentV3 as SchemaURL is by SchemaComment.
-const SchemaURLV3 = "https://game.nsgo.dev/schemas/scene.v3.json"
+const SchemaURLV3 = "https://nsgo.games/schemas/scene.v3.json"
 
 // SchemaCommentV3 is the first line Encode writes for a version 3 document, pointing a YAML language server at SchemaURLV3.
 const SchemaCommentV3 = "# yaml-language-server: $schema=" + SchemaURLV3
 
 // SchemaURLV4 is where the JSON Schema of version 4 scene documents is published, named by SchemaCommentV4 as SchemaURL is by SchemaComment.
-const SchemaURLV4 = "https://game.nsgo.dev/schemas/scene.v4.json"
+const SchemaURLV4 = "https://nsgo.games/schemas/scene.v4.json"
 
 // SchemaCommentV4 is the first line Encode writes for a version 4 document, pointing a YAML language server at SchemaURLV4.
 const SchemaCommentV4 = "# yaml-language-server: $schema=" + SchemaURLV4

@@ -1,6 +1,6 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
-  "$id": "https://game.nsgo.dev/schemas/plugin.v1.json",
+  "$id": "https://nsgo.games/schemas/plugin.v1.json",
   "title": "NSGo game plugin manifest (version 1)",
   "description": "Manifest describes a Go plugin module. Plugin authors write it as YAML in [FileName] (plugin.yaml) at the root of the plugin's Go module; [Parse] and [ParseFS] read it and [Encode] writes it.",
   "type": "object",

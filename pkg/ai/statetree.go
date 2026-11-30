@@ -15,7 +15,7 @@ import (
 const StateTreeFormatVersion = 1
 
 // StateTreeSchemaURL is where the JSON Schema of version 1 state tree documents is published.
-const StateTreeSchemaURL = "https://game.nsgo.dev/schemas/statetree.v1.json"
+const StateTreeSchemaURL = "https://nsgo.games/schemas/statetree.v1.json"
 
 // StateTreeSchemaComment is the first line [EncodeStateTree] writes so YAML language servers validate and complete state tree files automatically.
 const StateTreeSchemaComment = "# yaml-language-server: $schema=" + StateTreeSchemaURL
