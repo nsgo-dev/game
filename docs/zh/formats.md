@@ -238,6 +238,8 @@ rules:
 | --- | --- | --- | --- |
 | 项目根目录下的 `.nsgo/threads/<id>.thread.yaml`（默认 `default.thread.yaml`） | `version: 1` | `editor.ParseAgentThread`、`editor.EncodeAgentThread` | [编辑器](editor.md#后台任务列表排队与并行智能体请求1022) |
 
+任务可以保存发送时的选区。可选列表 `selectionIds` 和 `selectionNames` 按选中顺序记录对象，`primarySelectionId` 指定主选对象。固定的选区属于任务的 `scene`。
+
 ```yaml
 version: 1
 id: default
@@ -250,6 +252,11 @@ tasks:
     startMode: queue
     state: running
     scene: scenes/level_01.scene.yaml
+    selectionIds:
+      - slime_02
+    selectionNames:
+      - Slime 02
+    primarySelectionId: slime_02
     stepSummary: placing the jump arc
     editingObjects:
       - slime_02
