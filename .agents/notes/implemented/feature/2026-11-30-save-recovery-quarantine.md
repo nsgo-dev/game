@@ -22,7 +22,7 @@ The preservation write completes before the primary is replaced. The [storage ex
 
 ## Consequences
 
-A fresh save may require enough space for the staged replacement and the preserved primary. `Damaged` can retain a copy after its playable slot has been deleted. Custom backends may implement the optional metadata and quarantine methods without changing the required `Backend` interface. A structurally valid envelope refused during payload decoding, migration, validation, or seal verification needs a separate preservation policy.
+A fresh save may require enough space for the staged replacement and the preserved primary. `Damaged` can retain a copy after its playable slot has been deleted. Custom backends may implement the optional metadata and quarantine methods without changing the required `Backend` interface. A game can identify its own invalid data with the optional [payload validator](2026-11-30-save-payload-validation.md).
 
 ## Verification
 

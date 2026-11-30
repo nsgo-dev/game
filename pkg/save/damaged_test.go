@@ -1,7 +1,9 @@
 package save_test
 
 import (
+	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -143,4 +145,97 @@ func TestSaveKeepsPrimaryWhenQuarantineFails(t *testing.T) {
 			t.Fatalf("primary after failed save = (%q, %t)", got, ok)
 		}
 	})
+}
+
+func TestPayloadValidatorPreservesDamagedProgress(t *testing.T) {
+	const (
+		good     = `{"version":1,"data":{"name":"Earlier"}}`
+		bad      = `{"version":1,"data":{"name":""}}`
+		otherBad = `{"version":1,"data":{}}`
+	)
+	rejected := errors.New("player name is missing")
+	validate := save.WithPayloadValidator(func(version int, data json.RawMessage) error {
+		if version != 1 {
+			return fmt.Errorf("unexpected version %d", version)
+		}
+		var value playerState
+		if err := json.Unmarshal(data, &value); err != nil {
+			return err
+		}
+		if value.Name == "" {
+			return rejected
+		}
+		return nil
+	})
+	for _, mode := range []string{"file", "storage"} {
+		t.Run(mode, func(t *testing.T) {
+			const slot = "campaign"
+			var newBackend func() save.Backend
+			var damagedBytes func() string
+			if mode == "file" {
+				dir := t.TempDir()
+				newBackend = func() save.Backend { return save.FileBackend(dir) }
+				damagedBytes = func() string {
+					t.Helper()
+					raw, err := os.ReadFile(filepath.Join(dir, slot+".json.damaged"))
+					if err != nil {
+						t.Fatal(err)
+					}
+					return string(raw)
+				}
+			} else {
+				app, _, _ := startStorageApp(t)
+				storage := app.Storage()
+				newBackend = func() save.Backend { return save.StorageBackend(storage, "progress") }
+				damagedBytes = func() string {
+					raw, _ := storage.GetItem("progress.damaged." + slot)
+					return raw
+				}
+			}
+			seed := func(backup string) {
+				t.Helper()
+				backend := newBackend()
+				for _, raw := range []string{backup, bad} {
+					if err := backend.Write(slot, []byte(raw)); err != nil {
+						t.Fatal(err)
+					}
+				}
+			}
+			seed(good)
+			store := save.NewStore(newBackend(), validate)
+			var got playerState
+			result, err := store.LoadInfo(slot, &got, nil)
+			if err != nil || !result.FromBackup || !errors.Is(result.PrimaryErr, save.ErrCorrupt) || !errors.Is(result.PrimaryErr, rejected) || got.Name != "Earlier" {
+				t.Fatalf("LoadInfo = (%+v, %+v, %v), want accepted backup and rejected primary", got, result, err)
+			}
+			if err := store.Save(slot, playerState{}); !errors.Is(err, rejected) {
+				t.Fatalf("Save invalid progress = %v, want validator error", err)
+			}
+			if raw, err := newBackend().Read(slot); err != nil || string(raw) != bad {
+				t.Fatalf("primary after rejected Save = (%s, %v), want unchanged corrupt data", raw, err)
+			}
+			// A fresh store can honor the same policy without having called Load.
+			store = save.NewStore(newBackend(), validate)
+			next := playerState{Name: "Later"}
+			if mode == "file" {
+				done := make(chan error, 1)
+				if err := store.SaveAsync(slot, next, func(err error) { done <- err }); err != nil {
+					t.Fatal(err)
+				}
+				if err := <-done; err != nil {
+					t.Fatal(err)
+				}
+				store.Flush()
+			} else if err := store.Save(slot, next); err != nil {
+				t.Fatal(err)
+			}
+			if raw, err := newBackend().ReadBackup(slot); err != nil || string(raw) != good {
+				t.Fatalf("backup after save = (%s, %v), want original accepted copy", raw, err)
+			}
+
+			seed(otherBad)
+			store = save.NewStore(newBackend(), validate)
+			assertDamagedSave(t, store, slot, damagedBytes, bad, nil)
+		})
+	}
 }

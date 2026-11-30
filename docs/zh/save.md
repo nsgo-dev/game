@@ -77,6 +77,8 @@ store := save.NewFileStore(cx.DataDir(),
 | `ErrMissingMigration` | 缺少升级到 `Store.Version` 所需的迁移步骤。 |
 | `ErrCorrupt` | 存储内容无效，例如信封格式错误或数据的 JSON 类型不符。 |
 
+如果游戏能直接从 JSON 正文判断存档损坏，可使用 `save.WithPayloadValidator`。校验器在迁移前接收原始模式版本和 `data` 正文，对无效数据返回错误。主存档被拒绝时可回退到备份。内置后端在保存前也用这个校验器检查原有副本，避免游戏拒绝的主存档替换可用备份。如果两个副本都未通过校验，下次保存会先留存损坏的主档，再写入新副本。重新打开存储时请注册同一个校验器。校验器须支持并发调用，并保持输入内容原样。
+
 ## 槽位摘要
 
 读档界面要为每个槽位显示章节、地点或游戏时长。`SaveWithHeader(slot, header, value)` 把游戏自定义的小型摘要与数据写在同一个信封里，即 `{"version": N, "header": {...}, "data": ...}`；`Headers()` 以槽位名为键返回每个槽位的摘要原始 JSON，不会把任何槽位的数据反序列化为 Go 值：

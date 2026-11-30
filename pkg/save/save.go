@@ -109,6 +109,18 @@ func WithMigrations(m map[int]Migration) Option {
 	}
 }
 
+// PayloadValidator checks the original JSON data of a supported save version.
+// It must inspect only its arguments and must not modify data. Saves and loads
+// can run validation concurrently and on workers when using the async methods.
+type PayloadValidator func(version int, data json.RawMessage) error
+
+// WithPayloadValidator checks new and loaded data with validate. The built-in
+// backends also use it before rotating the primary or preserving a damaged
+// copy, so data refused by the game cannot replace a usable backup.
+func WithPayloadValidator(validate PayloadValidator) Option {
+	return func(s *Store) { s.payloadValidator = validate }
+}
+
 // Store saves and loads versioned JSON game state across named slots backed by a Backend.
 type Store struct {
 	// Version is the current save schema version written by Save and expected by Load; 1 when 0 or negative.
@@ -116,11 +128,12 @@ type Store struct {
 	// Migrations maps a version v to the Migration that upgrades a save's JSON data from v to v+1.
 	Migrations map[int]Migration
 
-	backend    Backend
-	seal       SealOptions
-	asyncMu    sync.Mutex
-	asyncSlots map[string]*asyncQueue
-	asyncWG    sync.WaitGroup
+	backend          Backend
+	seal             SealOptions
+	payloadValidator PayloadValidator
+	asyncMu          sync.Mutex
+	asyncSlots       map[string]*asyncQueue
+	asyncWG          sync.WaitGroup
 }
 
 type asyncJob struct {
@@ -145,12 +158,7 @@ func (s *Store) SaveAsync(slot string, value any, done func(error)) error {
 	if err != nil {
 		return err
 	}
-	s.enqueueAsync(slot, func() error {
-		if err := s.backend.Write(slot, raw); err != nil {
-			return normalizeStorageFull(err)
-		}
-		return nil
-	}, done)
+	s.enqueueAsync(slot, func() error { return s.writePayload(slot, raw) }, done)
 	return nil
 }
 
@@ -278,10 +286,24 @@ func (s *Store) write(slot string, header json.RawMessage, value any) error {
 	if err != nil {
 		return err
 	}
-	if err := s.backend.Write(slot, payload); err != nil {
-		return normalizeStorageFull(err)
+	return s.writePayload(slot, payload)
+}
+
+func (s *Store) writePayload(slot string, payload []byte) error {
+	if s.payloadValidator != nil {
+		if b, ok := s.backend.(checkedBackend); ok {
+			return normalizeStorageFull(b.writeChecked(slot, payload, s.validStoredPayload))
+		}
 	}
-	return nil
+	return normalizeStorageFull(s.backend.Write(slot, payload))
+}
+
+func (s *Store) validStoredPayload(raw []byte) bool {
+	env, err := parseEnvelope(raw)
+	if err != nil {
+		return false
+	}
+	return env.Version > s.version() || s.payloadValidator(env.Version, env.Data) == nil
 }
 
 func (s *Store) encodePayload(slot string, header json.RawMessage, value any) ([]byte, error) {
@@ -293,6 +315,9 @@ func (s *Store) encodePayload(slot string, header json.RawMessage, value any) ([
 		Version: s.version(),
 		Header:  header,
 		Data:    json.RawMessage(raw),
+	}
+	if err := validateStoredData(s.payloadValidator, env); err != nil {
+		return nil, fmt.Errorf("save: validate %q: %w", slot, err)
 	}
 	if s.seal.Key != nil {
 		if err := s.applySeal(&env); err != nil {
@@ -452,7 +477,7 @@ func snapshot(dst any) func() {
 
 // repair rewrites a missing or damaged primary copy from the backup Load just recovered, so the slot is whole again instead of depending on the backup until the next Save (#546). The backend keeps the backup, because Write preserves only a valid primary. Repair is best effort: Load has already succeeded, and a failed rewrite leaves the slot exactly as it was.
 func (s *Store) repair(slot string, backup []byte) {
-	_ = s.backend.Write(slot, backup)
+	_ = s.writePayload(slot, backup)
 }
 
 // Delete removes slot and its backup copy. Deleting a slot that does not exist returns nil. The backup goes first, so an interrupted Delete leaves either the whole slot or nothing that Load could resurrect.
@@ -570,14 +595,14 @@ func copyName(b any, slot string, backup bool) string {
 
 // decode decodes payload, the copy of a save named name, into dst.
 func (s *Store) decode(name string, payload []byte, dst any, check func() error) error {
-	return decodeEnvelope(name, payload, s.version(), s.Migrations, dst, check, s.seal)
+	return decodeEnvelope(name, payload, s.version(), s.Migrations, dst, check, s.seal, s.payloadValidator)
 }
 
 // decodeEnvelope decodes payload, the copy of a save named name, into dst. Its errors are *loaderr.Error values that name name and the line of the problem in payload, and match ErrCorrupt, ErrFutureVersion or ErrMissingMigration with errors.Is.
 //
 // When check is not nil, it runs after dst is decoded, and a *loaderr.Error it returns about a field of dst is reported at that field under "data".
-func decodeEnvelope(name string, payload []byte, target int, migrations map[int]Migration, dst any, check func() error, seal SealOptions) error {
-	return loaderr.Locate(decodeEnvelopeData(payload, target, migrations, dst, check, seal), name, payload, fixCorrupt)
+func decodeEnvelope(name string, payload []byte, target int, migrations map[int]Migration, dst any, check func() error, seal SealOptions, validator PayloadValidator) error {
+	return loaderr.Locate(decodeEnvelopeData(payload, target, migrations, dst, check, seal, validator), name, payload, fixCorrupt)
 }
 
 // futureVersion is the error for a save copy whose version, v, is newer than target, the version this build reads. It matches ErrFutureVersion with errors.Is.
@@ -588,7 +613,7 @@ func futureVersion(v, target int) error {
 // fixCorrupt is the fix for a save copy that cannot be read.
 const fixCorrupt = "the copy is damaged or was not written by this game; delete the slot to start over, or restore the file from a backup"
 
-func decodeEnvelopeData(payload []byte, target int, migrations map[int]Migration, dst any, check func() error, seal SealOptions) error {
+func decodeEnvelopeData(payload []byte, target int, migrations map[int]Migration, dst any, check func() error, seal SealOptions, validator PayloadValidator) error {
 	env, err := parseEnvelope(payload)
 	if err != nil {
 		// An envelope a newer build wrote may carry fields this one does not know; report it as a future version rather than as corrupt, so Load does not fall back to an older backup.
@@ -609,6 +634,9 @@ func decodeEnvelopeData(payload []byte, target int, migrations map[int]Migration
 	}
 	if env.Version > target {
 		return futureVersion(env.Version, target)
+	}
+	if err := validateStoredData(validator, env); err != nil {
+		return err
 	}
 	data := env.Data
 	migrated := env.Version < target
@@ -660,6 +688,16 @@ func decodeEnvelopeData(payload []byte, target int, migrations map[int]Migration
 			}
 			return &c
 		}
+	}
+	return nil
+}
+
+func validateStoredData(validator PayloadValidator, env envelope) error {
+	if validator == nil {
+		return nil
+	}
+	if err := validator(env.Version, env.Data); err != nil {
+		return loaderr.Errorf("data", fixCorrupt, "%w: %w", ErrCorrupt, err)
 	}
 	return nil
 }

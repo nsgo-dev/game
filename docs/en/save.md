@@ -77,6 +77,8 @@ Sentinel errors to check with `errors.Is`:
 | `ErrMissingMigration` | Store lacks a migration step needed to reach `Store.Version`. |
 | `ErrCorrupt` | Stored contents are invalid, for example a malformed envelope or data of the wrong JSON type. |
 
+Use `save.WithPayloadValidator` when your game can diagnose damage from the JSON data itself. The validator receives the original schema version and raw `data`, before migration, and returns an error for invalid contents. A refused primary can fall back to the backup. On built-in backends, the validator also checks the previous copies before saving so a game-invalid primary cannot replace a usable backup. If both copies fail, the next save keeps the damaged primary aside before writing the new copy. Register the same validator when reopening the store. The validator must be safe to call concurrently and must leave its input unchanged.
+
 ## Slot headers
 
 A load screen shows a chapter, a location or a play time for each slot. `SaveWithHeader(slot, header, value)` writes a small game-defined header in the same envelope as the data, `{"version": N, "header": {...}, "data": ...}`, and `Headers()` returns every slot's header as raw JSON keyed by slot name, without unmarshaling any slot's data into a Go value:

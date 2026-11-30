@@ -43,6 +43,12 @@ type Backend interface {
 	Slots() ([]string, error)
 }
 
+// checkedBackend classifies existing copies under the same lock as replacing the
+// primary. Custom backends retain their Backend.Write contract.
+type checkedBackend interface {
+	writeChecked(slot string, data []byte, valid func([]byte) bool) error
+}
+
 type damagedBackend interface {
 	Damaged() ([]string, error)
 	DiscardDamaged(string) error
@@ -125,17 +131,21 @@ func (b *storageBackend) ReadBackup(slot string) ([]byte, error) {
 }
 
 func (b *storageBackend) Write(slot string, data []byte) error {
+	return b.writeChecked(slot, data, isValidEnvelope)
+}
+
+func (b *storageBackend) writeChecked(slot string, data []byte, valid func([]byte) bool) error {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 
 	primary := b.primaryKey(slot)
 	backup := b.backupKey(slot)
 	if prev, ok := b.store.GetItem(primary); ok {
-		if isValidEnvelope([]byte(prev)) {
+		if valid([]byte(prev)) {
 			if err := b.store.SetItem(backup, prev); err != nil {
 				return normalizeStorageFull(fmt.Errorf("save: write backup for %q: %w", slot, err))
 			}
-		} else if bak, ok := b.store.GetItem(backup); !ok || !isValidEnvelope([]byte(bak)) {
+		} else if bak, ok := b.store.GetItem(backup); !ok || !valid([]byte(bak)) {
 			if err := b.store.SetItem(b.damagedKey(slot), prev); err != nil {
 				return normalizeStorageFull(fmt.Errorf("save: keep damaged copy for %q: %w", slot, err))
 			}
@@ -286,10 +296,10 @@ func (b *fileBackend) ReadBackupWithTime(slot string) ([]byte, time.Time, error)
 }
 
 func (b *fileBackend) Write(slot string, data []byte) error {
-	return normalizeStorageFull(b.write(slot, data))
+	return normalizeStorageFull(b.writeChecked(slot, data, isValidEnvelope))
 }
 
-func (b *fileBackend) write(slot string, data []byte) error {
+func (b *fileBackend) writeChecked(slot string, data []byte, valid func([]byte) bool) error {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 
@@ -316,7 +326,7 @@ func (b *fileBackend) write(slot string, data []byte) error {
 	}()
 
 	primary := b.primaryPath(slot)
-	if err := b.keepPrevious(slot); err != nil {
+	if err := b.keepPrevious(slot, valid); err != nil {
 		return err
 	}
 
@@ -330,7 +340,7 @@ func (b *fileBackend) write(slot string, data []byte) error {
 	return nil
 }
 
-func (b *fileBackend) keepPrevious(slot string) error {
+func (b *fileBackend) keepPrevious(slot string, valid func([]byte) bool) error {
 	prev, err := b.Read(slot)
 	if errors.Is(err, ErrNotFound) {
 		return nil
@@ -338,7 +348,7 @@ func (b *fileBackend) keepPrevious(slot string) error {
 	if err != nil {
 		return fmt.Errorf("save: read previous copy for %q: %w", slot, err)
 	}
-	if isValidEnvelope(prev) {
+	if valid(prev) {
 		if err := writeAtomicFile(b.dir, b.backupPath(slot), prev); err != nil {
 			return fmt.Errorf("save: write backup for %q: %w", slot, err)
 		}
@@ -348,7 +358,7 @@ func (b *fileBackend) keepPrevious(slot string) error {
 	if err != nil && !errors.Is(err, ErrNotFound) {
 		return fmt.Errorf("save: read backup for %q: %w", slot, err)
 	}
-	if err == nil && isValidEnvelope(backup) {
+	if err == nil && valid(backup) {
 		return nil
 	}
 	if err := writeAtomicFile(b.dir, b.damagedPath(slot), prev); err != nil {
