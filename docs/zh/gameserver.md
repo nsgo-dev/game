@@ -122,6 +122,8 @@ rs.Leave(room.ID(), peer)
 rs.Tick()                                 // 关闭空置超过 EmptyTimeout 的房间
 ```
 
+调用 `room.StartWithData(set.Current())` 可将数据表固定到房间中的比赛。用 `room.MatchData()` 一次取得 epoch 和快照，把快照赋给 `Match.Data`，并在回放或比赛结果中同时记录 epoch 和数据版本。房间在比赛结束后保留这两个值，直到下一场比赛开始。
+
 - 房间的 `Deliver`/`Recv` 只接受和暴露本房间成员的包，所以两个房间互不可见。
 - 对运行中房间 `Join` 会调用 `Snapshot`，连同当前 epoch 与 tick 返回；加入者先应用完整状态，再处理增量。
 - `End` 后 `Start` 会推进 epoch 并清零 tick，客户端无需等待计数器越过旧值即可丢弃上一场比赛的 tick 状态。
@@ -364,6 +366,8 @@ claims, err := v.Verify(tok) // claims.Subject 是账号 ID
 ## 幂等的比赛结果
 
 `gameserver.ResultsBackend` 为结束的比赛提供结果提交边界。`Commit` 先校验授予，再在 `MatchID` 键下用同一把锁应用记录授予、钱包授予和最佳分数授予。重复提交相同结果是空操作，返回 `Applied` 为 false 的回执；同一比赛 ID 的不同负载，或 `Version` 与已存记录版本不同（记录不存在时为 0）的记录授予，返回 `ErrResultConflict` 且不做任何修改。提交成功的记录授予以 `Version+1` 保存记录，因此读取了同一版本的第二场比赛会冲突。比赛 ID、记录键、钱包账号或货币、分数榜单或账号为空，或同一记录键授予两次，返回 `ErrResultInvalid`，在任何修改之前拒绝。分数授予留在 outbox 中，直到 `DeliverScores` 把它们交给 `ScoreSink`；某次交付失败时，该授予及其后的授予留在队列中等下次调用，因此排行榜服务中断后可以重试。`Record`、`Balance` 和 `BestScore` 读取已提交的状态，`PendingScores` 列出排队中的分数授予。该后端全部保存在内存中，进程崩溃会丢失 outbox；持久化适配器把同一契约映射为一个数据库事务。
+
+提交房间比赛结果时，用 `Room.MatchData()` 返回的配对值填写 `ResultCommit.Epoch` 和 `ResultCommit.DataVersion`。回执会带回这两个值。用同一比赛 ID 重试时，epoch、版本和授予内容都必须与首次提交一致。
 
 ## 对局邮箱与单写入者状态
 

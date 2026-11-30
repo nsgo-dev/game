@@ -9,6 +9,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/nsgo-dev/game/pkg/datatable"
 	"github.com/nsgo-dev/game/pkg/online/netplay"
 )
 
@@ -82,6 +83,7 @@ type Room struct {
 	emptyAt      time.Time // when the room became empty (created or last member left); zero while occupied
 	state        RoomState
 	epoch        uint64
+	matchData    *datatable.Snapshot
 	tick         uint64
 	members      map[netplay.PeerID]struct{}
 	reservations map[string]time.Time
@@ -180,6 +182,14 @@ func (r *Room) Epoch() uint64 {
 	return r.epoch
 }
 
+// MatchData returns the current epoch and its pinned data together. The
+// snapshot stays available after End until the next Start.
+func (r *Room) MatchData() (epoch uint64, data *datatable.Snapshot) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.epoch, r.matchData
+}
+
 // Tick returns the room's current fixed-step tick.
 func (r *Room) Tick() uint64 {
 	r.mu.Lock()
@@ -215,6 +225,13 @@ func (r *Room) Broadcast(tx netplay.Transport, ch netplay.Channel, payload []byt
 // and the tick resets to zero so every client can drop the previous match's
 // tick state without waiting for the counter to wrap past it.
 func (r *Room) Start() error {
+	return r.StartWithData(nil)
+}
+
+// StartWithData starts a match and pins data as part of the same epoch change.
+// Use a snapshot from the data set when starting a new match, or the original
+// snapshot when replaying one.
+func (r *Room) StartWithData(data *datatable.Snapshot) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if r.closed || len(r.members) == 0 {
@@ -222,6 +239,7 @@ func (r *Room) Start() error {
 	}
 	r.state = RoomRunning
 	r.epoch++
+	r.matchData = data
 	r.tick = 0
 	return nil
 }

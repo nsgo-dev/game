@@ -7,7 +7,7 @@ import (
 	"sync"
 )
 
-// ErrResultConflict reports a retry whose grants differ from the result already committed for its match, or a record grant whose version does not match the stored record.
+// ErrResultConflict reports a retry that differs from the result already committed for its match, or a record grant whose version does not match the stored record.
 var ErrResultConflict = errors.New("gameserver: match result conflict")
 
 // ErrResultInvalid reports a result with an empty match ID, record key, wallet account or currency, or score board or account, a record key granted twice, or a nil score sink.
@@ -16,9 +16,13 @@ var ErrResultInvalid = errors.New("gameserver: invalid match result")
 // ResultCommit is an idempotent match outcome with server-owned grants and scores.
 type ResultCommit struct {
 	MatchID string
-	Records []RecordGrant
-	Wallet  []WalletGrant
-	Scores  []ScoreGrant
+	// Epoch and DataVersion identify the room epoch and pinned data tables
+	// that produced this result. Zero leaves either value unspecified.
+	Epoch       uint64
+	DataVersion uint64
+	Records     []RecordGrant
+	Wallet      []WalletGrant
+	Scores      []ScoreGrant
 }
 
 // RecordGrant replaces the record at Key with Value. Version must equal the stored record's version, else the commit is a conflict.
@@ -40,10 +44,13 @@ type ScoreGrant struct {
 	Score          int64
 }
 
-// ResultReceipt identifies a committed result. Applied is false for an identical retry of a result already committed.
+// ResultReceipt identifies a committed result and repeats its match metadata.
+// Applied is false for an identical retry of a result already committed.
 type ResultReceipt struct {
-	MatchID string
-	Applied bool
+	MatchID     string
+	Epoch       uint64
+	DataVersion uint64
+	Applied     bool
 }
 
 // ScoreSink receives scores from the result outbox. Deliver may be retried after a transient failure and must be idempotent for a score grant.
@@ -66,7 +73,7 @@ func NewResultsBackend() *ResultsBackend {
 	return &ResultsBackend{committed: map[string]ResultCommit{}, records: map[string]RecordGrant{}, wallet: map[string]int64{}, scores: map[string]int64{}}
 }
 
-// Commit applies r's grants once per match ID and queues its score grants in the outbox. Retrying a committed match with the same grants returns a receipt with Applied false; a different result for the same match, or a record grant whose version does not match the stored record, is ErrResultConflict and applies nothing. An invalid result is ErrResultInvalid and applies nothing.
+// Commit applies r's grants once per match ID and queues its score grants in the outbox. An identical retry returns a receipt with Applied false. A different result for the same match, or a record grant whose version does not match the stored record, is ErrResultConflict and applies nothing. An invalid result is ErrResultInvalid and applies nothing.
 func (b *ResultsBackend) Commit(ctx context.Context, r ResultCommit) (ResultReceipt, error) {
 	if ctx == nil {
 		ctx = context.Background()
@@ -83,9 +90,10 @@ func (b *ResultsBackend) Commit(ctx context.Context, r ResultCommit) (ResultRece
 	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
+	receipt := ResultReceipt{MatchID: r.MatchID, Epoch: r.Epoch, DataVersion: r.DataVersion}
 	if old, ok := b.committed[r.MatchID]; ok {
 		if equalResult(old, r) {
-			return ResultReceipt{MatchID: r.MatchID}, nil
+			return receipt, nil
 		}
 		return ResultReceipt{}, ErrResultConflict
 	}
@@ -110,7 +118,8 @@ func (b *ResultsBackend) Commit(ctx context.Context, r ResultCommit) (ResultRece
 		b.outbox = append(b.outbox, g)
 	}
 	b.committed[r.MatchID] = r
-	return ResultReceipt{MatchID: r.MatchID, Applied: true}, nil
+	receipt.Applied = true
+	return receipt, nil
 }
 
 func validateResult(r ResultCommit) error {
@@ -137,7 +146,8 @@ func validateResult(r ResultCommit) error {
 	return nil
 }
 func equalResult(a, b ResultCommit) bool {
-	if a.MatchID != b.MatchID || len(a.Records) != len(b.Records) || len(a.Wallet) != len(b.Wallet) || len(a.Scores) != len(b.Scores) {
+	if a.MatchID != b.MatchID || a.Epoch != b.Epoch || a.DataVersion != b.DataVersion ||
+		len(a.Records) != len(b.Records) || len(a.Wallet) != len(b.Wallet) || len(a.Scores) != len(b.Scores) {
 		return false
 	}
 	for i := range a.Records {

@@ -122,6 +122,8 @@ rs.Leave(room.ID(), peer)
 rs.Tick()                                 // close rooms empty for EmptyTimeout
 ```
 
+To bind data tables to a room match, call `room.StartWithData(set.Current())`. Get the epoch and snapshot together with `room.MatchData()`, then give that snapshot to `Match.Data` and record its version with the epoch for replays or results. The ended room keeps the pair until the next start.
+
 - A room's `Deliver`/`Recv` only accept and expose packets of its own members, so two rooms never see each other's traffic.
 - `Join` on a running match calls `Snapshot` and returns it with the current epoch and tick; the joiner applies that full state before deltas.
 - `Start` after `End` advances the epoch and resets the tick, so clients can drop the old match's tick state without waiting for the counter to wrap.
@@ -364,6 +366,8 @@ The token a player sends is for the game's servers, the key set's audience, and 
 ## Idempotent match results
 
 `gameserver.ResultsBackend` provides the result-commit boundary for finished matches. `Commit` validates the grants, then applies record grants, wallet grants and best-score grants under one lock keyed by `MatchID`. Retrying the same result is a no-op that returns a receipt with `Applied` false, while a different payload for the same match ID, or a record grant whose `Version` is not the stored record's version (0 for a record that does not exist yet), is `ErrResultConflict` and applies nothing. A committed record grant stores the record at `Version+1`, so a second match that read the same version conflicts. An empty match ID, record key, wallet account or currency, score board or account, or a record key granted twice is `ErrResultInvalid`, refused before anything changes. Score grants stay in an outbox until `DeliverScores` hands them to a `ScoreSink`; a failed delivery leaves that grant and the ones after it queued for the next call, so a leaderboard outage is retried. `Record`, `Balance` and `BestScore` read the committed state, and `PendingScores` lists the queued score grants. The backend keeps everything in memory, so a process crash loses the outbox; a persistent adapter maps the same contract to one database transaction.
+
+For a room match, set `ResultCommit.Epoch` and `ResultCommit.DataVersion` from the pair returned by `Room.MatchData()`. Receipts repeat those values. A retry for the same match ID must use the original epoch and version along with the original grants.
 
 ## Match mailbox and one-writer state
 
