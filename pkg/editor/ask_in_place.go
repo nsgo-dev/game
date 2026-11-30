@@ -224,18 +224,16 @@ func (e *Editor) ClearAskInPlaceDraft() {
 }
 
 func (e *Editor) askInPlaceContextSummary() string {
-	if e == nil {
+	if e == nil || e.Doc == nil {
 		return ""
 	}
-	objectCount := fmt.Sprintf("%d", len(e.askInPlace.targetIDs))
-	scene := filepath.Base(e.effectiveScenePath())
-	if scene == "." || scene == "" {
-		scene = e.Doc.Name
-		if scene == "" {
-			scene = e.T("scene.untitledScene")
-		}
+	ctx, includeViewport := e.prepareAskInPlaceContext(e.askInPlace.targetIDs)
+	objectCount := fmt.Sprintf("%d", len(ctx.SelectionIDs))
+	scene := ctx.SceneName
+	if ctx.ScenePath != "" {
+		scene = filepath.Base(ctx.ScenePath)
 	}
-	if e.AgentPrivacy().ViewportImages {
+	if includeViewport {
 		return e.T("askInPlace.contextWithViewport", l10n.Param("count", objectCount), l10n.Param("scene", scene))
 	}
 	return e.T("askInPlace.contextWithoutViewport", l10n.Param("count", objectCount), l10n.Param("scene", scene))
@@ -341,6 +339,34 @@ func (e *Editor) SubmitAskInPlace() (AgentTurn, error) {
 	return e.submitAgentTurn(prompt, "in_place", true, e.askInPlace.targetIDs)
 }
 
+// prepareAskInPlaceContext resolves the metadata and viewport permission shared by the
+// preview and the turn. Submission captures the scene and viewport bytes on demand.
+func (e *Editor) prepareAskInPlaceContext(targetIDs []string) (AgentTurnContext, bool) {
+	ctx := AgentTurnContext{
+		ScenePath:      e.effectiveScenePath(),
+		SceneName:      e.Doc.Name,
+		SelectionIDs:   make([]string, 0, len(targetIDs)),
+		SelectionNames: make([]string, 0, len(targetIDs)),
+		Layer:          e.ActiveLayer,
+		ViewMode:       e.ViewMode.String(),
+	}
+	if ctx.SceneName == "" {
+		ctx.SceneName = e.T("scene.untitledScene")
+	}
+	for i, id := range targetIDs {
+		obj, lname, _, _ := e.resolveContextObject(id)
+		if obj == nil {
+			continue
+		}
+		ctx.SelectionIDs = append(ctx.SelectionIDs, obj.ID)
+		ctx.SelectionNames = append(ctx.SelectionNames, contextObjectDisplayName(obj))
+		if i == 0 && lname != "" {
+			ctx.Layer = lname
+		}
+	}
+	return ctx, e.AgentPrivacy().ViewportImages
+}
+
 func (e *Editor) submitAgentTurn(prompt, source string, skipPlan bool, targetIDs []string) (AgentTurn, error) {
 	if e == nil || e.Doc == nil {
 		return AgentTurn{}, errors.New("editor: no scene open")
@@ -350,35 +376,12 @@ func (e *Editor) submitAgentTurn(prompt, source string, skipPlan bool, targetIDs
 		return AgentTurn{}, errors.New("editor: prompt must not be empty")
 	}
 
-	selIDs := make([]string, 0, len(targetIDs))
-	selNames := make([]string, 0, len(targetIDs))
-	layerName := e.ActiveLayer
-	for i, id := range targetIDs {
-		obj, lname, _, _ := e.resolveContextObject(id)
-		if obj == nil {
-			continue
-		}
-		selIDs = append(selIDs, obj.ID)
-		selNames = append(selNames, contextObjectDisplayName(obj))
-		if i == 0 && lname != "" {
-			layerName = lname
-		}
-	}
-
-	scenePath := e.effectiveScenePath()
-	sceneName := e.Doc.Name
-	if sceneName == "" {
-		sceneName = e.T("scene.untitledScene")
-	}
-	var sceneYAML string
+	ctx, includeViewport := e.prepareAskInPlaceContext(targetIDs)
 	if data, err := e.SaveYAML(); err == nil {
-		sceneYAML = string(data)
+		ctx.SceneYAML = string(data)
 	}
-
-	var pngBytes []byte
-	var pw, ph int
-	if e.AgentPrivacy().ViewportImages {
-		pngBytes, pw, ph, _ = e.RenderViewportPNG(1)
+	if includeViewport {
+		ctx.ViewportPNG, ctx.ViewportWidth, ctx.ViewportHeight, _ = e.RenderViewportPNG(1)
 	}
 
 	now := e.nowTime()
@@ -392,18 +395,7 @@ func (e *Editor) submitAgentTurn(prompt, source string, skipPlan bool, targetIDs
 		Status:    "pending",
 		CreatedAt: now,
 		StartedAt: now,
-		Context: AgentTurnContext{
-			ScenePath:      scenePath,
-			SceneName:      sceneName,
-			SceneYAML:      sceneYAML,
-			SelectionIDs:   selIDs,
-			SelectionNames: selNames,
-			Layer:          layerName,
-			ViewportPNG:    pngBytes,
-			ViewportWidth:  pw,
-			ViewportHeight: ph,
-			ViewMode:       e.ViewMode.String(),
-		},
+		Context:   ctx,
 	}
 
 	e.agent.turns = append(e.agent.turns, cloneAgentTurn(turn))

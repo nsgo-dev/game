@@ -1499,8 +1499,9 @@ func main() {
 
 - **锚定定位与边界约束（`OpenAskInPlace`、`AskInPlacePlacement`、`ComputeAskInPlacePlacement`）**：默认锚定在选区视口包围盒下方（靠近底部时自动翻转到选区上方），并严格约束在视口容器内部，确保始终位于屏幕内且绝不遮挡右侧面板（检查器 / 智能体面板）。未选中任何对象时锚定在视口内询问当前打开的场景。按 `Esc`（`CloseAskInPlace`）会直接关闭而不发送，并将键盘焦点还原回打开前的控件。在检查器或任何文本框中输入时按 `⌘L` 不会误触发提问框。
 - **可播报选区标签、多行输入与上下文建议**：顶部以 `RoleStatus` / `LiveRegionPolite` 标签播报选区数量与对象名称（例如 `"已选中 2 项 · slime_01, slime_02"`）；主体为带无障碍标签的真实多行输入框（`⇧↵` 插入换行，`↵` 或 `⌘↵` 发送）；下方提供最多两条上下文建议（如多选时的“将它们做成预制体变体”与“均匀排列它们”），可用方向键与 `↵` 选取且绝不阻塞自由输入；视口左下角显示本地化提示 `"⌘L 询问选中内容 · ⌘K 搜索 · 右键“向智能体询问此项”"`。
+- **草稿与发送内容**。关闭提问框时会保留非空草稿。在同一选择和场景中重新打开可恢复草稿。发送后会清除草稿，也可用 `ClearAskInPlaceDraft` 显式丢弃。提问框的“将发送”一行及其无障碍描述会列出场景中仍存在的目标对象数量、场景文件，以及在 `ViewportImages` 隐私开关允许时附带的视口图像。这行内容会在提问框打开时更新，所用的对象与隐私检查和发送时一致。
 - **右键菜单联动**：视口右键菜单与场景树右键菜单中的**向智能体询问此项**（`AskAgentAboutObject`）都会打开同一个锚定就地提问框（目标对象属于多选时自动带入整个选区）。
-- **智能体面板与 MCP 上下文投递**：发送后会创建标记为 `SkipPlan: true` 的 `AgentTurn`（遵循 `Plan.dc.html`：“使用 ⌘L 发起的小修改会跳过计划”），附带选中对象 ID 与名称、打开的场景文件路径与 YAML 以及实时渲染的视口 PNG（`RenderViewportPNG`），将右侧栏（`RightRailView` / `RightRailTab`，可通过 `⌘1` / `⌘2` 切换）切至**智能体**标签页（`AgentPanelView`）展示该条对话与上下文标签，并通过 `editormcp` 的 `editor://agent/turn` 资源与 `agent_turn_get` / `agent_turn_reply` 工具推送给已连接的 MCP 客户端。
+- **智能体面板与 MCP 上下文投递**：发送后会创建标记为 `SkipPlan: true` 的 `AgentTurn`（遵循 `Plan.dc.html`：“使用 ⌘L 发起的小修改会跳过计划”），附带仍存在的目标对象 ID 与名称、打开的场景文件路径与 YAML，并在允许发送视口图像时附带实时渲染的视口 PNG（`RenderViewportPNG`）。右侧栏（`RightRailView` / `RightRailTab`，可通过 `⌘1` / `⌘2` 切换）切至**智能体**标签页（`AgentPanelView`）展示该条对话与上下文标签，并通过 `editormcp` 的 `editor://agent/turn` 资源与 `agent_turn_get` / `agent_turn_reply` 工具推送给已连接的 MCP 客户端。
 - **固定的选区才是智能体的编辑目标，实时选区只是上下文**：回合打开期间，省略 `id` 调用的 `object_set_field`、`object_duplicate`、`object_group`、`object_move_under` 与 `object_visibility` 会编辑该回合发送时固定的对象（`Editor.OpenAgentTurnPin`），因此智能体工作期间选中别的对象绝不会改变它写入的对象，并行任务持有的对象也就是它写入的对象。在回合之外这些工具必须传入 `id`；固定的对象已被删除或改名时会以单独的错误拒绝（[mcp](mcp.md#编辑目标)）。
 - **哪些回合会固定选区**：`⌘L` 提问框固定它打开时针对的对象；智能体面板请求、后台任务与自动化运行在回合开始时固定打开场景中选中的对象，没有选中对象或任务所属场景不是当前打开的场景时不固定任何对象。之后选中别的对象只改变编辑器的选区，绝不改变回合的选区；`agent_turn_get`（`selectionIds`、`selectionNames`）与智能体面板中该回合的选区标签会显示固定的内容。
 ## 后台任务列表：排队与并行智能体请求（#1022）
@@ -1677,8 +1678,6 @@ func main() {
 - **智能体解读卡片与 `scene_edit` 确认闸门**：发送草图后立即启用确认闸门（`SketchHoldActive() == true`），在用户确认前 `scene_edit` 等变更场景的 MCP 工具会被拒绝。智能体通过 `sketch_read` 读取草图，并通过 `sketch_reading`（`PostSketchReading`）提交复述卡片（`"I read your sketch as: …"` 与待确认假设）。点击 **Go ahead**（`ApproveSketchReading`、`⌘↵`）放行修改；点击 **Correct a mark**（`CorrectSketchMark`、`⇧M` 或点击任意编号条目）会重新进入草图模式并精确选中该标记，同时保持确认闸门生效；直接输入文字回复（`ReplyToSketchReading`）同样有效。
 - **审查叠加层与保留 / 撤销行为**：确认后智能体的场景修改会打开审查卡片（`SketchReviewOpen`），内置 **Sketch overlay** 开关（`O`、`ToggleSketchReviewOverlay`，瓦片审查 `TileReview` 中同样支持）将草图以半透明点线叠加在结果之上。**Keep**（`KeepSketchReview` / `KeepTileReview`）保留修改并清空草图层；**Revert**（`RevertSketchReview` / `RevertAllTileReview`）撤销修改但保留草图标记以便再次发送。
 ## 智能体输入框中的参考图与固定到简报（#1027）
-
-锚定的 `⌘L` 编辑器在按 `Esc` 或点击外部关闭时会保留非空草稿。在同一选择和场景上重新打开会恢复草稿，切换目标则从空白开始。卡片还会显示 `Sends:` 上下文行，列出选中对象数量、场景文件，以及在 `ViewportImages` 隐私开关允许图像离开本机时列出视口图像。`ClearAskInPlaceDraft` 可明确丢弃保存的草稿，发送后草稿会清除。
 
 在智能体输入框中为单次请求附加 PNG、JPEG 或 WebP 参考图，或将其固定到项目的游戏简报，界面严格遵循 `design/editor/Spec.dc.html` 设计令牌并对应 `design/editor/Sketch.dc.html`（*Paste or drop an image*、*Pin to brief*）：
 

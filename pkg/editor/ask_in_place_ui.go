@@ -141,6 +141,10 @@ func AskInPlaceComposerView(cx *core.Scope, ed *Editor, rev *core.Signal[uint64]
 					seq:  ed.askInPlace.seq,
 				}
 			})
+			contextSummary := core.NewMemo(cx, func() string {
+				_ = rev.Get()
+				return ed.askInPlaceContextSummary()
+			})
 
 			type suggestKey struct {
 				dark   bool
@@ -520,10 +524,11 @@ func AskInPlaceComposerView(cx *core.Scope, ed *Editor, rev *core.Signal[uint64]
 				)
 
 				composerCard := core.View{
-					TestID: "ask-in-place-composer",
-					Ref:    &cardRef,
-					Role:   core.RoleDialog,
-					Label:  snap.InputLabel + " · " + snap.ContextSummary,
+					TestID:                       "ask-in-place-composer",
+					Ref:                          &cardRef,
+					Role:                         core.RoleDialog,
+					Label:                        snap.InputLabel,
+					AccessibilityDescriptionFunc: contextSummary.Get,
 					OnLayout: func(b core.Bounds) {
 						ed.setAskInPlaceMeasuredSize(float32(b.Size.Width), float32(b.Size.Height))
 					},
@@ -551,10 +556,10 @@ func AskInPlaceComposerView(cx *core.Scope, ed *Editor, rev *core.Signal[uint64]
 					Children: []core.Node{
 						chipRow,
 						core.Text{
-							TestID:  "ask-in-place-context",
-							Content: snap.ContextSummary,
-							Role:    core.RoleStatus,
-							Style:   core.Style{FontSize: 11, Color: p.TextMuted},
+							TestID:      "ask-in-place-context",
+							ContentFunc: contextSummary.Get,
+							Role:        core.RoleStatus,
+							Style:       core.Style{FontSize: 11, Color: p.TextMuted},
 						},
 						inputNode,
 						suggestionsRow,

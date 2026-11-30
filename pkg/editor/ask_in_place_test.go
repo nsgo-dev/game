@@ -313,6 +313,60 @@ func TestAskInPlaceDraftRestoresOnlyForSameTargetAndPrivacyContext(t *testing.T)
 	}
 }
 
+func TestAskInPlaceContextTracksTargetsAndViewportPrivacy(t *testing.T) {
+	ed := newAskInPlaceProjectEditor(t)
+	var received editor.AgentTurn
+	ed.OnAgentTurn = func(turn editor.AgentTurn) { received = turn }
+	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
+		return editor.EditorView(cx, ed)
+	}, nsgotest.Size(1440, 900), nsgotest.Environment(core.Environment{OS: core.OSMacOS, Idiom: core.IdiomDesktop, Locale: "en-US"}))
+
+	app.Post(func() { ed.SelectObjects([]string{"slime_01", "slime_02"}) })
+	app.Settle()
+	app.Key("meta+l")
+	app.Type("id:ask-in-place-input", "tint the remaining slime green")
+	assertContext := func(want string) {
+		t.Helper()
+		if got := app.Find("id:ask-in-place-context").Text; got != want {
+			t.Errorf("context line = %q, want %q", got, want)
+		}
+		if got := app.Find("id:ask-in-place-composer").Props.Description; got != want {
+			t.Errorf("dialog description = %q, want %q", got, want)
+		}
+	}
+	assertContext("Sends: 2 object(s) · level_01.scene.yaml · viewport image")
+
+	var editErr error
+	app.Post(func() { editErr = ed.DeleteObject("slime_02") })
+	app.Settle()
+	if editErr != nil {
+		t.Fatal(editErr)
+	}
+	assertContext("Sends: 1 object(s) · level_01.scene.yaml · viewport image")
+
+	app.Post(func() { editErr = ed.SetAgentPrivacy(editor.PrivacyViewportImages, false) })
+	app.Settle()
+	if editErr != nil {
+		t.Fatal(editErr)
+	}
+	assertContext("Sends: 1 object(s) · level_01.scene.yaml")
+	if !app.Find("id:ask-in-place-input").Focused {
+		t.Fatal("updating the context moved focus out of the composer input")
+	}
+
+	app.Key("enter")
+	if received.Prompt != "tint the remaining slime green" {
+		t.Fatalf("sent prompt = %q", received.Prompt)
+	}
+	ctx := received.Context
+	if !slices.Equal(ctx.SelectionIDs, []string{"slime_01"}) || ctx.ScenePath != "scenes/level_01.scene.yaml" || ctx.SceneYAML == "" {
+		t.Fatalf("sent selection = %v, scene path = %q, scene YAML present = %t", ctx.SelectionIDs, ctx.ScenePath, ctx.SceneYAML != "")
+	}
+	if len(ctx.ViewportPNG) != 0 || ctx.ViewportWidth != 0 || ctx.ViewportHeight != 0 {
+		t.Fatal("privacy-off turn carried a viewport attachment")
+	}
+}
+
 // #1037: ⌘L while typing in the inspector does NOT open the composer;
 // Esc closes the composer without sending and returns focus to where it was.
 func TestAskInPlaceInspectorTextFieldGuardAndEscapeRestoresFocus(t *testing.T) {
