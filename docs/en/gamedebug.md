@@ -213,7 +213,7 @@ overlay := gamedebug.New(gamedebug.Options{
 
 When an overlay wraps a loop, `SetPaused`, `Step`, and `SetTimeScale` provide the same controls to a keyboard or touch panel. `Step` queues one fixed update while paused, and release builds compile these methods to no-ops.
 
-## Asset memory
+## Tracking asset memory
 
 `MemoryTracker.OnBudget` optionally receives one snapshot when a group or total crosses its configured budget. The callback fires again after usage returns below the limit and crosses it later, so overlays and telemetry can report each pressure episode without refusing the load.
 

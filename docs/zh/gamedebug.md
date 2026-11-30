@@ -213,7 +213,7 @@ overlay := gamedebug.New(gamedebug.Options{
 
 浮层包装循环后，`SetPaused`、`Step` 和 `SetTimeScale` 可供键盘或触摸面板使用相同的控制。暂停时 `Step` 排队一个固定更新，发布构建会将这些方法编译为空操作。
 
-## 资源内存
+## 跟踪资源内存
 
 `MemoryTracker.OnBudget` 可选地在组或总量首次越过配置预算时收到一次快照。使用量回到限制以下并再次越过时会再次回调，因此浮层和遥测可以报告每次内存压力，而不会拒绝加载。
 
