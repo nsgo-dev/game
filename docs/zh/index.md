@@ -93,7 +93,6 @@ game 是用纯 Go 编写的 [NSGo](https://nsgo.dev/zh/) 应用 2D 与 3D 游戏
 | `netplay` | `github.com/nsgo-dev/game/pkg/online/netplay` | [netplay](netplay.md) | 跨平台 WebSocket/UDP/回环传输、服务端权威增量复制与锁步/回滚同步 |
 | `wsclient` | `github.com/nsgo-dev/game/pkg/online/wsclient` | [wsclient](wsclient.md) | 连接第三方服务器的朴素 WebSocket 客户端，原生与 Web 平台同一套 API |
 | `gameserver` | `github.com/nsgo-dev/game/pkg/online/gameserver` | [gameserver](gameserver.md) | 专用服务器无头固定步长 `Runner`：多场比赛独立速率、超时报告与有界信号停止 |
-| `inspect` | `github.com/nsgo-dev/game/pkg/online/inspect` | [gameserver](gameserver.md#实时检查与-pprof) | 供不使用 `gameserver` 的服务器使用的独立只读管理 HTTP 处理器：由 `Authorize` 回调把关，提供比赛、房间、连接与运行时 JSON，pprof 需显式开启 |
 | `audit` | `github.com/nsgo-dev/game/pkg/online/audit` | [gameserver](gameserver.md) | 服务器管理事件的只追加 JSON Lines 审计日志：每个 UTC 日一个文件、不阻塞的队列与丢弃计数、按天保留 |
 | `backend` | `github.com/nsgo-dev/game/pkg/online/backend` | [backend](backend.md) | 一个可嵌入的 `http.Handler`：把在线服务挂载到各自前缀下，并在 `POST /v1/rpc/{name}` 提供经过认证、编译进服务端的游戏 RPC |
 | `accounts` | `github.com/nsgo-dev/game/pkg/online/accounts` | [accounts](accounts.md) | 可自行部署的玩家账号：游客升级为邮箱或绑定平台/OAuth 身份、argon2id 密码、SQLite/Postgres 存储，以及游戏服务器离线校验的 Ed25519 令牌 |
