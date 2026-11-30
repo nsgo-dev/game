@@ -15,17 +15,24 @@ import (
 	"go.yaml.in/yaml/v3"
 )
 
+// Version is the job record schema version Parse reads and Encode writes.
 const Version = 1
 
 // State is the lifecycle state of a generation job.
 type State string
 
+// The lifecycle states a job record holds.
 const (
-	StateQueued    State = "queued"
-	StateRunning   State = "running"
+	// StateQueued is a request accepted but not started.
+	StateQueued State = "queued"
+	// StateRunning is a request the generator is working on.
+	StateRunning State = "running"
+	// StateCompleted is a request whose candidates are stored beside job.yaml.
 	StateCompleted State = "completed"
+	// StateCancelled is a request the editor or the person cancelled.
 	StateCancelled State = "cancelled"
-	StateFailed    State = "failed"
+	// StateFailed is a request that failed; Error says why.
+	StateFailed State = "failed"
 )
 
 // Candidate records one validated output stored beside job.yaml.
