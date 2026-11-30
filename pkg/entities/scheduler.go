@@ -40,15 +40,44 @@ func After(other string) SystemOption {
 	}
 }
 
-// RunIf runs the system only when cond is true for the current world.
-func RunIf(cond func(*World) bool) SystemOption { return func(s *systemEntry) { s.cond = cond } }
+// RunIf runs the system only when cond is true for the current world. The condition is evaluated in Step immediately before the system, in resolved order; a nil condition always holds.
+func RunIf(cond WorldCondition) SystemOption { return func(s *systemEntry) { s.cond = cond } }
+
+// Not negates a world condition. A nil condition always holds, as it does for RunIf, so Not(nil) never holds.
+func Not(cond WorldCondition) WorldCondition {
+	return func(w *World) bool { return cond != nil && !cond(w) }
+}
+
+// And returns a condition that holds when every non-nil condition holds, evaluated in order and stopping at the first that does not. With no non-nil conditions it always holds.
+func And(conds ...WorldCondition) WorldCondition {
+	return func(w *World) bool {
+		for _, cond := range conds {
+			if cond != nil && !cond(w) {
+				return false
+			}
+		}
+		return true
+	}
+}
+
+// Or returns a condition that holds when any non-nil condition holds, evaluated in order and stopping at the first that does. With no non-nil conditions it never holds.
+func Or(conds ...WorldCondition) WorldCondition {
+	return func(w *World) bool {
+		for _, cond := range conds {
+			if cond != nil && cond(w) {
+				return true
+			}
+		}
+		return false
+	}
+}
 
 type systemEntry struct {
 	name   string
 	fn     func(w *World, dt time.Duration)
 	before []string
 	after  []string
-	cond   func(*World) bool
+	cond   WorldCondition
 }
 
 // Scheduler runs named systems over a World in a deterministic topological order derived from Before and After constraints.

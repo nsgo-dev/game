@@ -183,9 +183,11 @@ if err := entities.LoadWorld(store, "slot1", fresh); err != nil {
 	return err
 }
 ```
-# 条件系统
+## 条件系统
 
 向 `Scheduler.AddSystem` 传入 `RunIf(func(*World) bool)`，即可在不改变确定性顺序的情况下按条件运行系统。
+
+可以用 `Not`、`And` 与 `Or` 组合谓词。每个条件都会在对应系统执行前立即求值，因此跳过系统不会改变后续系统的顺序，`Step` 本身也仍然不分配内存。nil 条件始终成立，因此 `Not(nil)` 始终不成立；`And` 忽略 nil 条件，没有条件时成立；`Or` 同样忽略 nil 条件，没有条件时不成立。系统集合、状态进入/退出调度、状态作用域清理和 profiler 适配器留待后续工作。
 
 ## 排除过滤器
 

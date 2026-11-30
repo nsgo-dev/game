@@ -8,7 +8,7 @@ Every registered entity system ran every step, forcing state checks inside syste
 
 ## Decision
 
-`RunIf` is a scheduler option storing a world predicate. The predicate is evaluated immediately before the system in resolved order, and false predicates skip only that system.
+`RunIf` is a scheduler option storing a `WorldCondition`. Predicates compose with `Not`, `And` and `Or`, are evaluated immediately before the system in resolved order, and a false predicate skips only that system. A nil condition always holds, as it does for `RunIf`, so `Not(nil)` never holds, `And` skips nil entries and holds when empty, and `Or` skips nil entries and does not hold when empty.
 
 ## Alternatives considered
 
@@ -16,4 +16,4 @@ Removing systems at runtime would invalidate ordering and allocation guarantees.
 
 ## Consequences
 
-Existing systems remain unconditional. Conditional systems keep deterministic order and zero scheduler allocations per step.
+Existing systems remain unconditional. Conditional systems keep deterministic order and zero scheduler allocations per step. System sets, state enter and exit schedules, state-scoped cleanup and profiler adapters remain follow-up work.
