@@ -2,8 +2,9 @@ package skills_test
 
 import (
 	"bytes"
-	"path/filepath"
+	"path"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/nsgo-dev/game/skills"
@@ -25,7 +26,10 @@ func TestEmbeddedSkillInventoryIsCanonical(t *testing.T) {
 		t.Fatalf("skills.Files() contains duplicate paths: %v", files)
 	}
 	for _, rel := range files {
-		if filepath.IsAbs(rel) || filepath.Clean(rel) != rel {
+		// io/fs paths always use slash separators, including on Windows.
+		// filepath.Clean would turn nested paths into backslash-separated
+		// strings there and reject every reference file.
+		if path.IsAbs(rel) || path.Clean(rel) != rel || strings.ContainsRune(rel, '\\') {
 			t.Errorf("skill path %q is not a clean relative path", rel)
 		}
 		data, err := skills.ReadFile(rel)
@@ -35,6 +39,25 @@ func TestEmbeddedSkillInventoryIsCanonical(t *testing.T) {
 		}
 		if len(data) == 0 {
 			t.Errorf("ReadFile(%q) is empty", rel)
+		}
+	}
+}
+
+func TestEmbeddedSkillInventoryUsesSlashSeparatedPaths(t *testing.T) {
+	for _, rel := range []string{
+		"SKILL.md",
+		"references/cli-and-formats.md",
+		"references/gates.md",
+		"references/mcp-tools.md",
+		"references/packages.md",
+	} {
+		if path.IsAbs(rel) || path.Clean(rel) != rel || strings.ContainsRune(rel, '\\') {
+			t.Fatalf("test fixture path %q is not an io/fs path", rel)
+		}
+		if data, err := skills.ReadFile(rel); err != nil {
+			t.Fatalf("ReadFile(%q): %v", rel, err)
+		} else if len(data) == 0 {
+			t.Fatalf("ReadFile(%q) is empty", rel)
 		}
 	}
 }
