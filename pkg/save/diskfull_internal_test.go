@@ -26,6 +26,18 @@ func TestFileStoreSaveReportsENOSPCAsStorageFull(t *testing.T) {
 	}
 }
 
+func TestSaveAsyncReportsENOSPCAsStorageFull(t *testing.T) {
+	s := NewStore(fullBackend{FileBackend(t.TempDir())})
+	done := make(chan error, 1)
+	if err := s.SaveAsync("slot", map[string]int{"coins": 1}, func(err error) { done <- err }); err != nil {
+		t.Fatal(err)
+	}
+	s.Flush()
+	if err := <-done; !errors.Is(err, ErrStorageFull) {
+		t.Fatalf("SaveAsync done err = %v, want ErrStorageFull", err)
+	}
+}
+
 // fullBackend is a Backend whose writes fail as a full disk does.
 type fullBackend struct{ Backend }
 

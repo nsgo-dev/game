@@ -31,8 +31,8 @@ func TestAsyncSaveLoadAndFlushSerializeSlot(t *testing.T) {
 	}
 	mu.Lock()
 	defer mu.Unlock()
-	if len(order) != 3 {
-		t.Fatalf("callbacks=%v", order)
+	if len(order) != 3 || order[0] != 0 || order[1] != 1 || order[2] != 2 {
+		t.Fatalf("callbacks=%v, want [0 1 2]", order)
 	}
 }
 
