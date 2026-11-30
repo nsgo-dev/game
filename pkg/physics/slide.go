@@ -56,12 +56,8 @@ type MoveOptions struct {
 	RigidBodies []*RigidBody
 	// Exclude skips the listed Body pointers during movement in addition to the moving body itself.
 	Exclude []*Body
-	// FloorSnapLength snaps a body down this far when the step did not find a floor.
+	// FloorSnapLength keeps a grounded body on the floor when a step leaves it: when the body was Grounded before the call, is not moving along Up, and the step ends without a floor contact, the body is swept up to this far against Up from where the step ended and stays there if that sweep lands on a floor, such as walking down a slope or over a small step. Values <= 0, NaN or infinite disable snapping, as does MotionFloating.
 	FloorSnapLength float32
-	// FloorStopOnSlope prevents gravity-only sliding on a floor.
-	FloorStopOnSlope bool
-	// FloorConstantSpeed preserves tangential speed while climbing or descending a floor.
-	FloorConstantSpeed bool
 }
 
 // SlideCollision describes one contact encountered during World.MoveAndSlide or World.MoveAndSlideWith.
@@ -104,9 +100,9 @@ type SlideResult struct {
 	WallNormal core.Point
 	// CeilingNormal is the unit normal of the last ceiling contact, or zero when OnCeiling is false.
 	CeilingNormal core.Point
-	// RealVelocity is the velocity after collision projection.
+	// RealVelocity is the body's velocity after the step projected it onto the surfaces it hit, the same value the step writes to Body.VX and Body.VY.
 	RealVelocity core.Point
-	// LastMotion is the displacement made during this step.
+	// LastMotion is the displacement made during this step, floor snapping included; it equals Travel.
 	LastMotion core.Point
 }
 
@@ -167,6 +163,7 @@ func (w *World) moveAndSlideCore(body *Body, dt time.Duration, opts MoveOptions,
 	if body == nil {
 		return
 	}
+	wasGrounded := body.Grounded
 	body.Grounded = false
 	body.OnCeiling = false
 	body.OnLeftWall = false
@@ -214,11 +211,21 @@ func (w *World) moveAndSlideCore(body *Body, dt time.Duration, opts MoveOptions,
 		dst = &scratch
 	}
 	offX, offY, outVX, outVY, _ := w.sweepAndSlide(body, &baseHull, totalDX, totalDY, vx, vy, cfg, grid, opts.RigidBodies, opts.Exclude, dst, recordCollisions)
-	if opts.FloorSnapLength > 0 && !dst.OnFloor && opts.Mode != MotionFloating {
-		snapX, snapY, _, _, _ := w.sweepAndSlide(body, &baseHull, 0, float64(opts.FloorSnapLength), 0, float64(opts.FloorSnapLength), cfg, grid, opts.RigidBodies, opts.Exclude, dst, recordCollisions)
+	if snap := float64(opts.FloorSnapLength); snap > 0 && !math.IsInf(snap, 0) && wasGrounded && !dst.OnFloor && cfg.mode != MotionFloating && float64(vx*cfg.upX)+float64(vy*cfg.upY) <= 0 {
+		// Probe from where the step ended, straight against Up, without sliding along what it hits, and keep the probe's contact only when it is a floor.
+		moved := translateHull(&baseHull, offX, offY)
+		probeCfg := cfg
+		probeCfg.maxSlides = 1
+		before := *dst
+		n := len(dst.Collisions)
+		snapX, snapY, _, _, _ := w.sweepAndSlide(body, &moved, -cfg.upX*snap, -cfg.upY*snap, 0, 0, probeCfg, grid, opts.RigidBodies, opts.Exclude, dst, recordCollisions)
 		if dst.OnFloor {
 			offX += snapX
 			offY += snapY
+		} else {
+			clear(dst.Collisions[n:])
+			before.Collisions = dst.Collisions[:n]
+			*dst = before
 		}
 	}
 

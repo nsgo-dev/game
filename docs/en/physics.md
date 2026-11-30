@@ -275,4 +275,4 @@ Scene `collider2d` and `trigger2d` components accept `capsule` and `segment` sha
 
 ### Floor-aware sliding
 
-`physics.MoveOptions` accepts `FloorSnapLength` to keep a moving body attached to a nearby floor after a step. `FloorStopOnSlope` and `FloorConstantSpeed` are reserved for callers that choose slope policy, while `SlideResult.RealVelocity` and `LastMotion` expose the resolved motion without inspecting the body.
+`physics.MoveOptions.FloorSnapLength` keeps a walking body on the floor as it goes down a slope or over a small step: when the body was `Grounded` before the call, is not moving up, and the step ends without a floor contact, `World.MoveAndSlideWith` sweeps it up to that far down (against `UpX`/`UpY`) from where the step ended and leaves it on the floor it lands on. A jump is never snapped back, a floor farther than the length is left alone, and `MotionFloating` never snaps. `SlideResult.RealVelocity` and `LastMotion` expose the resolved velocity and the step's displacement, snap included, without inspecting the body.

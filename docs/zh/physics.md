@@ -275,4 +275,4 @@ _ = hashAtSave
 
 ### 地面滑动
 
-`physics.MoveOptions` 提供 `FloorSnapLength`，让移动体在一步后保持贴近附近地面。`FloorStopOnSlope` 与 `FloorConstantSpeed` 为调用方提供坡面策略，`SlideResult.RealVelocity` 与 `LastMotion` 返回碰撞解析后的运动结果。
+`physics.MoveOptions.FloorSnapLength` 让行走的物体在走下斜坡或小台阶时保持贴地：调用前物体处于 `Grounded`、没有向上运动，而这一步结束时没有地面接触，`World.MoveAndSlideWith` 就从这一步结束的位置沿 `UpX`/`UpY` 的反方向向下扫掠至多这个距离，让物体停在落到的地面上。跳跃不会被吸回地面，超出该距离的地面不受影响，`MotionFloating` 从不吸附。`SlideResult.RealVelocity` 与 `LastMotion` 给出碰撞解析后的速度和这一步的位移（含吸附），无需读取物体本身。
