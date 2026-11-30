@@ -55,14 +55,14 @@ func TestMenuOpens(t *testing.T) {
 
 ## 测试绘制结果
 
-`nsgotest` 的画布记录 `core.DrawOp`。用 `gametest.RenderOps` 做确定性软件渲染，再和 `testdata/golden/` 中的黄金 PNG 比较：
+`nsgotest` 的画布记录 `core.DrawOp`，画布视图的 `Drawing` 保存最近一帧的绘制。把这个 drawing 交给 `gametest.RenderOps` 做确定性软件渲染，再和 `testdata/golden/` 中的黄金 PNG 比较：
 
 ```go
 func TestHUDGolden(t *testing.T) {
 	app := nsgotest.Start(t, Root, nsgotest.Size(320, 180))
 	app.Advance(time.Second / 60)
-	ops := app.Find("game-canvas").Ops
-	frame := gametest.RenderOps(320, 180, ops)
+	drawing := app.Find("game-canvas").Drawing
+	frame := gametest.RenderOps(320, 180, drawing)
 	gametest.AssertGolden(t, "hud", frame)
 }
 ```
@@ -74,7 +74,7 @@ go tool nsgo test ./path/to/game -update-golden
 UPDATE_GOLDEN=1 go tool nsgo test ./path/to/game
 ```
 
-如果要测试精灵位置而不是精确像素，用 `gametest.ImageDraws(ops)` 和 `AssertSameImages`。它们同时读取 `DrawImageFrom` 和 `DrawAtlas`，比较源矩形、变换后的角点、透明度、混合、着色、采样和裁剪。`AssertOpsGolden` 适合直接从绘制操作开始的测试。完整 API 见 [gametest](gametest.md)。
+如果要测试精灵位置而不是精确像素，用 `gametest.ImageDraws(drawing)` 和 `AssertSameImages`。它们同时读取 `DrawImageFrom` 和 `DrawAtlas`，比较源矩形、变换后的角点、透明度、混合、着色、采样和裁剪。`AssertOpsGolden` 适合直接从绘制操作开始的测试。完整 API 见 [gametest](gametest.md)。
 
 ## 用回放测试输入运行
 

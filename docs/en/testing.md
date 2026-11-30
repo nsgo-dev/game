@@ -58,15 +58,14 @@ Drive an input action through the same `input.Actions` value the game uses. `Tri
 
 ## Test what is drawn
 
-A canvas records `core.DrawOp` values in `nsgotest`. Pass those operations to `gametest.RenderOps` for deterministic software rendering, then compare the result with a committed golden PNG. Keep goldens under `testdata/golden/` beside the test that owns them.
+A canvas records `core.DrawOp` values in `nsgotest`, and its view's `Drawing` holds the last frame's. Pass that drawing to `gametest.RenderOps` for deterministic software rendering, then compare the result with a committed golden PNG. Keep goldens under `testdata/golden/` beside the test that owns them.
 
 ```go
 func TestHUDGolden(t *testing.T) {
 	app := nsgotest.Start(t, Root, nsgotest.Size(320, 180))
 	app.Advance(time.Second / 60)
-	ops := app.Find("game-canvas").Ops
-	_ = ops
-	frame := gametest.RenderOps(320, 180, ops)
+	drawing := app.Find("game-canvas").Drawing
+	frame := gametest.RenderOps(320, 180, drawing)
 	gametest.AssertGolden(t, "hud", frame)
 }
 ```
@@ -81,7 +80,7 @@ go tool nsgo test ./path/to/game -update-golden
 UPDATE_GOLDEN=1 go tool nsgo test ./path/to/game
 ```
 
-Use a structural image assertion when pixels are too sensitive to test the behavior. `gametest.ImageDraws(ops)` sees images from both `DrawImageFrom` and `DrawAtlas`, and `gametest.AssertSameImages` compares their source rectangles, transformed corners, alpha, composite, tint, sampling and clip. Use `AssertOpsGolden` when starting from draw operations is more convenient than calling `RenderOps` yourself. See [gametest](gametest.md) for the complete helper reference.
+Use a structural image assertion when pixels are too sensitive to test the behavior. `gametest.ImageDraws(drawing)` sees images from both `DrawImageFrom` and `DrawAtlas`, and `gametest.AssertSameImages` compares their source rectangles, transformed corners, alpha, composite, tint, sampling and clip. Use `AssertOpsGolden` when starting from draw operations is more convenient than calling `RenderOps` yourself. See [gametest](gametest.md) for the complete helper reference.
 
 ## Test input runs with replays
 
