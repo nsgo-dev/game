@@ -230,7 +230,7 @@ overlay.Sync(proj)
 
 #### 各节点类型支持的字段
 
-所有节点均支持 `id`、`type`、`anchor`、`offset`、`safeArea`、`width`、`height` 与 `deviceClasses`；除 `image_progress` 外的节点类型均支持 `background`（盒容器/容器/标签/按钮/纯色矩形的填充色、`sprite_row` 的图标回退色、`touch_stick` 的底环颜色）。节点类型未使用的字段会在校验时被拒绝：
+画布节点均支持 `id`、`type`、`anchor`、`offset`、`safeArea`、`width`、`height` 与 `deviceClasses`。除 `image_progress` 外，画布节点也支持 `background`，用于填充盒容器、容器、标签、按钮、纯色矩形、回退图标或摇杆底环。下表列出各类型额外支持的字段。
 
 | 节点类型 | 额外支持的字段 |
 | --- | --- |
@@ -269,18 +269,46 @@ screen, err := gameui.BuildScreen(doc, gameui.ScreenBuildOptions{
 
 在 `Canvas.Draw` 中调用 `screen.Draw(d, bounds)`，并可通过 `screen.ApplyCatalog(catalog, locale)` 动态切换语言、通过 `screen.SetSafeArea(insets)` 更新安全区边距、通过 `screen.SetDeviceClass(class)` 切换设备类别过滤。
 
+### 屏幕文件中的重连浮层
+
+声明一个顶层 `controller_reconnect` 节点来配置原生[重连面板](#手柄重连面板)。该节点支持 `id`、`type` 以及下例中的三个可选字段。
+
+```yaml
+version: 1
+designWidth: 640
+designHeight: 360
+nodes:
+  - id: lost_controller
+    type: controller_reconnect
+    titleKey: controller.disconnected
+    messageKey: controller.reconnect
+    promptAction: reconnect
+```
+
+照常构建屏幕的画布控件。在要覆盖的视图内，将以下节点放在游戏画布和 HUD 之后。
+
+```go
+reconnectPanel := doc.ControllerReconnectPanel(gameui.ScreenReconnectOptions{
+    Visible: waiting.Get,
+    Text:    func(key string) string { return catalog.T(language.Get(), key) },
+    Prompt:  func(action string) input.Prompt { return prompts.PromptFor(action, devices) },
+})
+```
+
+`titleKey` 和 `messageKey` 指定本地化文案，省略时使用面板默认的英文标题和消息。`promptAction` 按动作查找提示表条目。游戏继续采样输入，并根据恢复策略更新 `waiting`。
+
 ### 静态检查（`game check`）与安全重构（`tooling/refs`、`game mv`）
 
 `game check`（及 `gameui.CheckScreen`）会检查项目中的所有 `*.screen.yaml` 文件，并按文件、行号和节点 ID 报告以下问题：
 
 - 手机和平板上的触控热区小于 `44 pt`；
 - 本地化文本（含全角中文字符宽度）在四个参考尺寸（`Phone 19.5:9 (notch)`、`Tablet 4:3`、`Desktop 16:9`、`Ultrawide 21:9`）下超出固定框或安全区；
-- `textKey` 在项目的任意语言字符串表中缺失；
+- `textKey`、`titleKey` 或 `messageKey` 在项目的任意语言字符串表中缺失；
 - 文本与其填充背景的 WCAG 对比度低于 `4.5:1`；
 - 引用的 `sprite` 图片或图集帧缺失；
 - `image_progress` 节点引用的 `under`、`progress` 或 `over` 图片缺失。
 
-`tooling/refs` 与 `game mv` 会追踪 `*.screen.yaml` 中的 `sprite` 路径、`image_progress` 图层路径和 `textKey` 引用：`game mv art/heart.png art/ui/heart.png` 会原地更新 `sprite:`，而 `game mv -text-key hud.hint.lever hud.tip.lever` 会同步重命名所有 `*.screen.yaml` 与 YAML 本地化字符串表中的键。
+`tooling/refs` 与 `game mv` 会追踪 `*.screen.yaml` 中的 `sprite` 路径、`image_progress` 图层路径和本地化键。`game mv art/heart.png art/ui/heart.png` 会原地更新 `sprite:`，而 `game mv -text-key hud.hint.lever hud.tip.lever` 会同步重命名所有 `*.screen.yaml` 与 YAML 本地化字符串表中的键。
 
 ## 文本缩放（`TextScale`）
 

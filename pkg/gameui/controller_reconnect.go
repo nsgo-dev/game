@@ -24,16 +24,20 @@ type ControllerReconnectConfig struct {
 // after the game canvas and drive Visible from the game's recovery state. The
 // game continues to sample input and decides when to hide the panel.
 func ControllerReconnectPanel(cfg ControllerReconnectConfig) core.Node {
+	return controllerReconnectPanel(cfg, "controller-reconnect-panel")
+}
+
+func controllerReconnectPanel(cfg ControllerReconnectConfig, id string) core.Node {
 	if cfg.Visible == nil {
-		return controllerReconnectView(cfg)
+		return controllerReconnectView(cfg, id)
 	}
 	return core.Show{
 		When: cfg.Visible,
-		Then: func(*core.Scope) core.Node { return controllerReconnectView(cfg) },
+		Then: func(*core.Scope) core.Node { return controllerReconnectView(cfg, id) },
 	}
 }
 
-func controllerReconnectView(cfg ControllerReconnectConfig) core.Node {
+func controllerReconnectView(cfg ControllerReconnectConfig, id string) core.Node {
 	theme := resolveTheme(cfg.Theme)
 	font := resolveFont(core.Font{}, theme.Font, theme.TextScale)
 	textStyle := core.Style{
@@ -76,7 +80,7 @@ func controllerReconnectView(cfg ControllerReconnectConfig) core.Node {
 			JustifyContent: core.JustifyCenter, AlignItems: core.AlignCenter,
 		},
 		Children: []core.Node{core.View{
-			TestID:                       "controller-reconnect-panel",
+			TestID:                       id,
 			Focusable:                    func() bool { return true },
 			Accessible:                   true,
 			Role:                         core.RoleAlert,

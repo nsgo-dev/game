@@ -941,7 +941,7 @@ func TestScreenSchemaShapeAndValidation(t *testing.T) {
 			}
 		}
 	}
-	for _, name := range []string{"hud.screen.yaml", "pause.screen.yaml"} {
+	for _, name := range []string{"hud.screen.yaml", "pause.screen.yaml", "reconnect.screen.yaml"} {
 		data, err := os.ReadFile(filepath.Join(root, "pkg", "gameui", "testdata", name))
 		if err != nil {
 			t.Fatal(err)

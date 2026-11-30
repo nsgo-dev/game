@@ -51,6 +51,8 @@ const (
 	NodeContainer ScreenNodeType = "container"
 	// NodeImageProgress displays a read-only progress meter built from layered under/progress/over images with a directional or radial fill.
 	NodeImageProgress ScreenNodeType = "image_progress"
+	// NodeControllerReconnect declares the screen's native controller-reconnect overlay.
+	NodeControllerReconnect ScreenNodeType = "controller_reconnect"
 )
 
 // ScreenAnchor positions a node against one of nine reference points or fills its parent bounds.
@@ -117,7 +119,7 @@ type ScreenDoc struct {
 	DesignHeight float32 `yaml:"designHeight" schema:"required,exclusiveMinimum=0"`
 	// ScaleMode controls how the screen scales to different window sizes: fit (default), fill, stretch, or integer.
 	ScaleMode ScreenScaleMode `yaml:"scaleMode,omitempty" schema:"enum=fit|fill|stretch|integer"`
-	// Nodes are the top-level UI nodes of the screen, rendered in slice order.
+	// Nodes are the top-level UI nodes of the screen. Canvas widgets render in slice order.
 	Nodes []ScreenNodeDoc `yaml:"nodes,omitempty"`
 }
 
@@ -160,7 +162,7 @@ type ScreenNodeDoc struct {
 	// ID uniquely identifies this node within the screen.
 	ID string `yaml:"id" schema:"required,minLength=1"`
 	// Type selects the widget or container kind.
-	Type ScreenNodeType `yaml:"type" schema:"required,enum=vbox|hbox|label|button|sprite_row|color_rect|touch_stick|touch_button|container|image_progress"`
+	Type ScreenNodeType `yaml:"type" schema:"required,enum=vbox|hbox|label|button|sprite_row|color_rect|touch_stick|touch_button|container|image_progress|controller_reconnect"`
 	// Anchor positions the node relative to the screen or safe area: one of the nine anchor points or fill.
 	Anchor ScreenAnchor `yaml:"anchor,omitempty" schema:"enum=top_left|top_center|top_right|center_left|center|center_right|bottom_left|bottom_center|bottom_right|fill"`
 	// Offset shifts the node from its anchor in virtual points. For right and bottom anchors, positive values inset inward from that edge.
@@ -179,6 +181,12 @@ type ScreenNodeDoc struct {
 	Spacing float32 `yaml:"spacing,omitempty" schema:"minimum=0"`
 	// TextKey names a localized string in the project's l10n tables (such as "hud.hint.lever") for label, button, and touch_button nodes. Screen files store localization keys rather than literal text.
 	TextKey string `yaml:"textKey,omitempty"`
+	// TitleKey names an optional localization string for the controller_reconnect title.
+	TitleKey string `yaml:"titleKey,omitempty"`
+	// MessageKey names an optional localization string for controller_reconnect recovery instructions.
+	MessageKey string `yaml:"messageKey,omitempty"`
+	// PromptAction selects an optional prompt-table action for the controller_reconnect glyph.
+	PromptAction string `yaml:"promptAction,omitempty"`
 	// FocusOrder sets the explicit keyboard/gamepad focus traversal order (1-based; 0 means not explicitly ordered) on button and touch_button nodes.
 	FocusOrder int `yaml:"focusOrder,omitempty" schema:"minimum=0"`
 	// TouchHitSize is the touch target diameter in virtual points for touch_stick, touch_button, or touch-interactive buttons.
@@ -213,7 +221,7 @@ type ScreenNodeDoc struct {
 	FontSize float32 `yaml:"fontSize,omitempty" schema:"minimum=0"`
 	// TextColor is an optional CSS color string parsed with core.ParseColor for text (label, button, touch_button) or the thumbstick knob (touch_stick).
 	TextColor string `yaml:"textColor,omitempty"`
-	// Background is an optional CSS color string parsed with core.ParseColor for the node's fill (all node types except image_progress; icon fallback tint on sprite_row and ring base on touch_stick).
+	// Background is an optional CSS color string parsed with core.ParseColor for canvas nodes other than image_progress. It tints fallback sprite_row icons and the touch_stick ring.
 	Background string `yaml:"background,omitempty"`
 	// CornerRadius is an optional corner radius in virtual points (vbox, hbox, container, label, button, color_rect).
 	CornerRadius float32 `yaml:"cornerRadius,omitempty" schema:"minimum=0"`
@@ -395,9 +403,17 @@ func ValidateScreen(doc *ScreenDoc) error {
 
 	seenIDs := make(map[string]bool)
 	seenFocus := make(map[int]string)
+	seenReconnect := false
 	for i := range doc.Nodes {
-		if err := validateScreenNode(&doc.Nodes[i], []any{"nodes", i}, 0, deviceClassFilter{}, seenIDs, seenFocus); err != nil {
+		node := &doc.Nodes[i]
+		if err := validateScreenNode(node, []any{"nodes", i}, 0, deviceClassFilter{}, seenIDs, seenFocus); err != nil {
 			return err
+		}
+		if node.Type == NodeControllerReconnect {
+			if seenReconnect {
+				return loaderr.Errorf(loaderr.Path("nodes", i, "type"), "keep one controller_reconnect overlay per screen", "gameui: node %q is a second controller_reconnect overlay", node.ID)
+			}
+			seenReconnect = true
 		}
 	}
 	return nil
@@ -423,7 +439,43 @@ func validateScreenNode(n *ScreenNodeDoc, path []any, depth int, parentClasses d
 	seenIDs[n.ID] = true
 
 	if !isValidNodeType(n.Type) {
-		return loaderr.Errorf(fieldPath("type"), "use one of vbox, hbox, label, button, sprite_row, color_rect, touch_stick, touch_button, container, or image_progress", "gameui: node %q has unknown type %q", n.ID, n.Type)
+		return loaderr.Errorf(fieldPath("type"), "use one of vbox, hbox, label, button, sprite_row, color_rect, touch_stick, touch_button, container, image_progress, or controller_reconnect", "gameui: node %q has unknown type %q", n.ID, n.Type)
+	}
+	if n.Type == NodeControllerReconnect {
+		if depth != 0 {
+			return loaderr.Errorf(fieldPath("type"), "move the controller_reconnect overlay to the top-level nodes list", "gameui: controller_reconnect node %q must be top-level", n.ID)
+		}
+		for _, field := range []struct {
+			name string
+			set  bool
+		}{
+			{"anchor", n.Anchor != ""},
+			{"offset", n.Offset != nil},
+			{"safeArea", n.SafeArea != nil},
+			{"width", n.Width != 0},
+			{"height", n.Height != 0},
+			{"deviceClasses", len(n.DeviceClasses) != 0},
+			{"background", n.Background != ""},
+		} {
+			if field.set {
+				return loaderr.Errorf(fieldPath(field.name), fmt.Sprintf("remove %s; the reconnect panel covers the host view", field.name), "gameui: controller_reconnect node %q does not support %s", n.ID, field.name)
+			}
+		}
+	}
+	for _, field := range []struct{ name, value string }{
+		{"titleKey", n.TitleKey},
+		{"messageKey", n.MessageKey},
+		{"promptAction", n.PromptAction},
+	} {
+		if field.value == "" {
+			continue
+		}
+		if n.Type != NodeControllerReconnect {
+			return loaderr.Errorf(fieldPath(field.name), fmt.Sprintf("remove %s; it belongs on controller_reconnect nodes", field.name), "gameui: node %q of type %q does not support %s", n.ID, n.Type, field.name)
+		}
+		if strings.TrimSpace(field.value) != field.value || strings.IndexFunc(field.value, unicode.IsControl) >= 0 {
+			return loaderr.Errorf(fieldPath(field.name), fmt.Sprintf("remove surrounding spaces and control characters from %s", field.name), "gameui: node %q has invalid %s %q", n.ID, field.name, field.value)
+		}
 	}
 	if n.Anchor != "" && !isValidAnchor(n.Anchor) {
 		return loaderr.Errorf(fieldPath("anchor"), "use one of top_left, top_center, top_right, center_left, center, center_right, bottom_left, bottom_center, bottom_right, or fill", "gameui: node %q has unknown anchor %q", n.ID, n.Anchor)
@@ -698,7 +750,7 @@ func (t ScreenNodeType) IsContainer() bool {
 
 func isValidNodeType(t ScreenNodeType) bool {
 	switch t {
-	case NodeVBox, NodeHBox, NodeLabel, NodeButton, NodeSpriteRow, NodeColorRect, NodeTouchStick, NodeTouchButton, NodeContainer, NodeImageProgress:
+	case NodeVBox, NodeHBox, NodeLabel, NodeButton, NodeSpriteRow, NodeColorRect, NodeTouchStick, NodeTouchButton, NodeContainer, NodeImageProgress, NodeControllerReconnect:
 		return true
 	default:
 		return false

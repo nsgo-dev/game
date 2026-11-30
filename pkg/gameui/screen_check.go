@@ -28,7 +28,7 @@ const (
 	IssueTouchAreaTooSmall ScreenIssueCode = "touch_area_too_small"
 	// IssueTextOverflow flags a text node whose localized string exceeds its laid-out box width at one or more reference sizes.
 	IssueTextOverflow ScreenIssueCode = "text_overflow"
-	// IssueMissingTextKey flags a textKey absent from a project locale table.
+	// IssueMissingTextKey flags a localization key absent from a project locale table.
 	IssueMissingTextKey ScreenIssueCode = "missing_text_key"
 	// IssueLowContrast flags text whose contrast ratio against its fill is under 4.5:1.
 	IssueLowContrast ScreenIssueCode = "low_contrast"
@@ -78,7 +78,7 @@ type flatScreenNode struct {
 // CheckScreen checks doc against the HUD/menu screen quality rules:
 //   - touch areas under 44 pt on phones and tablets;
 //   - localized text overflowing its box at any reference device size (Phone 19.5:9 with notch, Tablet 4:3, Desktop 16:9, Ultrawide 21:9);
-//   - textKey entries missing from any project locale;
+//   - localization keys missing from any project locale;
 //   - text under 4.5:1 WCAG contrast against its own fill.
 func CheckScreen(doc *ScreenDoc, opts ScreenCheckOptions) []ScreenIssue {
 	if doc == nil {
@@ -228,21 +228,27 @@ func CheckScreen(doc *ScreenDoc, opts ScreenCheckOptions) []ScreenIssue {
 			// Report missing keys for this locale first.
 			present := make(map[string]string)
 			for _, fn := range nodes {
-				if fn.doc.TextKey == "" {
-					continue
+				for _, field := range []struct{ name, key string }{
+					{"textKey", fn.doc.TextKey},
+					{"titleKey", fn.doc.TitleKey},
+					{"messageKey", fn.doc.MessageKey},
+				} {
+					if field.key == "" {
+						continue
+					}
+					txt, ok := lookup(field.key)
+					if !ok {
+						issues = append(issues, ScreenIssue{
+							Code:     IssueMissingTextKey,
+							NodeID:   fn.doc.ID,
+							NodePath: appendPath(fn.path, field.name),
+							Locale:   loc,
+							Message:  fmt.Sprintf("node %q (locale %q): %s %q is missing from locale %q", fn.doc.ID, loc, field.name, field.key, loc),
+						})
+					} else if field.name == "textKey" {
+						present[fn.doc.ID] = txt
+					}
 				}
-				txt, ok := lookup(fn.doc.TextKey)
-				if !ok {
-					issues = append(issues, ScreenIssue{
-						Code:     IssueMissingTextKey,
-						NodeID:   fn.doc.ID,
-						NodePath: appendPath(fn.path, "textKey"),
-						Locale:   loc,
-						Message:  fmt.Sprintf("node %q (locale %q): textKey %q is missing from locale %q", fn.doc.ID, loc, fn.doc.TextKey, loc),
-					})
-					continue
-				}
-				present[fn.doc.ID] = txt
 			}
 
 			// Lay out the screen at every reference device size for this locale to check box and safe-area overflows.

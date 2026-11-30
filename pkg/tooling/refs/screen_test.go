@@ -120,3 +120,27 @@ strings:
 		}
 	}
 }
+
+func TestRenameScreenReconnectLocalizationKeys(t *testing.T) {
+	const screen = `version: 1
+designWidth: 640
+designHeight: 360
+nodes:
+  - id: reconnect
+    type: controller_reconnect
+    titleKey: controller.disconnected
+    messageKey: controller.disconnected # Keep the author's comment.
+`
+	const path = "screens/reconnect.screen.yaml"
+	fsys := fstest.MapFS{path: {Data: []byte(screen)}}
+	plan, err := refs.PlanRenameTextKey(fsys, "controller.disconnected", "controller.waiting")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(plan.UpdatedTextKeys) != 2 || len(plan.Writes) != 1 {
+		t.Fatalf("rename updated %d keys across %d files, want two keys in one file", len(plan.UpdatedTextKeys), len(plan.Writes))
+	}
+	if got, want := string(plan.Writes[0].Data), strings.ReplaceAll(screen, "controller.disconnected", "controller.waiting"); got != want {
+		t.Fatalf("rewritten screen = %s, want %s", got, want)
+	}
+}

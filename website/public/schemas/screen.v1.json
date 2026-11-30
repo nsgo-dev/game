@@ -43,7 +43,7 @@
       ]
     },
     "nodes": {
-      "description": "Nodes are the top-level UI nodes of the screen, rendered in slice order.",
+      "description": "Nodes are the top-level UI nodes of the screen. Canvas widgets render in slice order.",
       "type": "array",
       "items": {
         "$ref": "#/definitions/ScreenNodeDoc"
@@ -79,7 +79,8 @@
             "touch_stick",
             "touch_button",
             "container",
-            "image_progress"
+            "image_progress",
+            "controller_reconnect"
           ]
         },
         "anchor": {
@@ -146,6 +147,18 @@
         },
         "textKey": {
           "description": "TextKey names a localized string in the project's l10n tables (such as \"hud.hint.lever\") for label, button, and touch_button nodes. Screen files store localization keys rather than literal text.",
+          "type": "string"
+        },
+        "titleKey": {
+          "description": "TitleKey names an optional localization string for the controller_reconnect title.",
+          "type": "string"
+        },
+        "messageKey": {
+          "description": "MessageKey names an optional localization string for controller_reconnect recovery instructions.",
+          "type": "string"
+        },
+        "promptAction": {
+          "description": "PromptAction selects an optional prompt-table action for the controller_reconnect glyph.",
           "type": "string"
         },
         "focusOrder": {
@@ -254,7 +267,7 @@
           "type": "string"
         },
         "background": {
-          "description": "Background is an optional CSS color string parsed with core.ParseColor for the node's fill (all node types except image_progress; icon fallback tint on sprite_row and ring base on touch_stick).",
+          "description": "Background is an optional CSS color string parsed with core.ParseColor for canvas nodes other than image_progress. It tints fallback sprite_row icons and the touch_stick ring.",
           "type": "string"
         },
         "cornerRadius": {

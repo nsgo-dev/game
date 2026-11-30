@@ -15,7 +15,7 @@ import (
 )
 
 func TestScreenParseValidationAndRoundTrip(t *testing.T) {
-	for _, name := range []string{"hud.screen.yaml", "pause.screen.yaml"} {
+	for _, name := range []string{"hud.screen.yaml", "pause.screen.yaml", "reconnect.screen.yaml"} {
 		data, err := os.ReadFile(filepath.Join("testdata", name))
 		if err != nil {
 			t.Fatal(err)
@@ -680,6 +680,7 @@ func TestScreenNodeTypeFieldValidationMatrix(t *testing.T) {
 		gameui.NodeTouchStick,
 		gameui.NodeTouchButton,
 		gameui.NodeImageProgress,
+		gameui.NodeControllerReconnect,
 	}
 
 	type fieldCase struct {
@@ -689,6 +690,21 @@ func TestScreenNodeTypeFieldValidationMatrix(t *testing.T) {
 	}
 
 	fields := []fieldCase{
+		{
+			field:   "titleKey",
+			snippet: "    titleKey: controller.disconnected\n",
+			allowed: map[gameui.ScreenNodeType]bool{gameui.NodeControllerReconnect: true},
+		},
+		{
+			field:   "messageKey",
+			snippet: "    messageKey: controller.reconnect\n",
+			allowed: map[gameui.ScreenNodeType]bool{gameui.NodeControllerReconnect: true},
+		},
+		{
+			field:   "promptAction",
+			snippet: "    promptAction: reconnect\n",
+			allowed: map[gameui.ScreenNodeType]bool{gameui.NodeControllerReconnect: true},
+		},
 		{
 			field:   "background",
 			snippet: "    background: '#112233'\n",

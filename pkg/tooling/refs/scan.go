@@ -109,7 +109,7 @@ const (
 	FieldTerrainDensity   = "terrain density map"
 )
 
-// TextKeyRef is one occurrence of a localization text key in a project file: either a screen node's textKey reference or a string table's key definition.
+// TextKeyRef is one occurrence of a localization text key in a project file: either a screen node's key reference or a string table's key definition.
 type TextKeyRef struct {
 	// File is the slash-separated path of the file that holds the key.
 	File string
@@ -990,7 +990,7 @@ func (p *Project) skeletalComponentRef(f *File, obj *yaml.Node) {
 	p.ref(f, field(skel, "rig"), FieldSkeletalRig)
 }
 
-// screenRefs records sprite path references and localization textKey usages in a *.screen.yaml node tree.
+// screenRefs records sprite path references and localization key usages in a *.screen.yaml node tree.
 func (p *Project) screenRefs(f *File, nodes *yaml.Node, depth int) {
 	if depth > maxDepth {
 		return
@@ -1005,6 +1005,8 @@ func (p *Project) screenRefs(f *File, nodes *yaml.Node, depth int) {
 			nodeID = idNode.Value
 		}
 		p.textKeyRef(f, field(n, "textKey"), FieldTextKey, nodeID)
+		p.textKeyRef(f, field(n, "titleKey"), FieldTextKey, nodeID)
+		p.textKeyRef(f, field(n, "messageKey"), FieldTextKey, nodeID)
 		p.screenRefs(f, field(n, "children"), depth+1)
 	}
 }

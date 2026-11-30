@@ -602,7 +602,7 @@ func PlanIndex(fsys fs.FS, opts IndexOptions) (*Plan, error) {
 	return pl.finish()
 }
 
-// PlanRenameTextKey plans renaming the localization text key from to to across every *.screen.yaml file (textKey fields) and YAML localization string table (strings and plurals keys) in fsys.
+// PlanRenameTextKey plans renaming a localization key across every *.screen.yaml file and YAML localization string table in fsys.
 // It rewrites each occurrence in place, preserving comments and formatting, and refuses empty keys, no-op renames, unknown keys, or a target key that already exists in a string table holding from.
 func PlanRenameTextKey(fsys fs.FS, from, to string) (*Plan, error) {
 	if from == "" || strings.TrimSpace(from) != from {

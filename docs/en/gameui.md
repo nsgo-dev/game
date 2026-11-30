@@ -230,7 +230,7 @@ A screen defines a `designWidth` × `designHeight` reference canvas (such as `64
 
 #### Supported fields by node type
 
-Every node supports `id`, `type`, `anchor`, `offset`, `safeArea`, `width`, `height`, and `deviceClasses`; every node type except `image_progress` also supports `background` (fill color on boxes/containers/labels/buttons/color rects, icon fallback color on `sprite_row`, ring base color on `touch_stick`). Type-specific fields are refused on node types that do not read them:
+Canvas nodes support `id`, `type`, `anchor`, `offset`, `safeArea`, `width`, `height`, and `deviceClasses`. Canvas nodes other than `image_progress` also support `background`, which fills boxes, containers, labels, buttons, color rects, fallback sprite icons, or the touch stick ring. Each type accepts the additional fields listed below.
 
 | Node type | Additional supported fields |
 | --- | --- |
@@ -269,18 +269,46 @@ screen, err := gameui.BuildScreen(doc, gameui.ScreenBuildOptions{
 
 Call `screen.Draw(d, bounds)` inside `Canvas.Draw`, switch languages dynamically with `screen.ApplyCatalog(catalog, locale)`, update safe-area insets with `screen.SetSafeArea(insets)`, or switch device filters with `screen.SetDeviceClass(class)`.
 
+### Screen-file reconnect overlay
+
+Declare one top-level `controller_reconnect` node to configure the native [reconnect panel](#controller-reconnect-panel). The node supports `id`, `type`, and the three optional fields shown here.
+
+```yaml
+version: 1
+designWidth: 640
+designHeight: 360
+nodes:
+  - id: lost_controller
+    type: controller_reconnect
+    titleKey: controller.disconnected
+    messageKey: controller.reconnect
+    promptAction: reconnect
+```
+
+Build the screen's canvas widgets as usual. Mount the following node after the game canvas and HUD in the view the overlay should cover.
+
+```go
+reconnectPanel := doc.ControllerReconnectPanel(gameui.ScreenReconnectOptions{
+    Visible: waiting.Get,
+    Text:    func(key string) string { return catalog.T(language.Get(), key) },
+    Prompt:  func(action string) input.Prompt { return prompts.PromptFor(action, devices) },
+})
+```
+
+`titleKey` and `messageKey` select localized copy and default to the panel's English title and message when omitted. `promptAction` selects a prompt-table entry by action. The game keeps stepping input and updates `waiting` according to its recovery policy.
+
 ### Validation (`game check`) and safe refactoring (`tooling/refs`, `game mv`)
 
 `game check` (and `gameui.CheckScreen`) checks every `*.screen.yaml` file in a project and reports the file, line, and node for:
 
 - touch areas under `44 pt` on phones and tablets;
 - localized text that overflows its box in any project locale at the four reference sizes (`Phone 19.5:9 (notch)`, `Tablet 4:3`, `Desktop 16:9`, `Ultrawide 21:9`), accounting for full-width CJK glyphs;
-- a `textKey` missing from any project locale string table;
+- a `textKey`, `titleKey`, or `messageKey` missing from any project locale string table;
 - text under `4.5:1` WCAG contrast against its fill;
 - missing `sprite` images or atlas frames;
 - missing `under`, `progress`, or `over` images on `image_progress` nodes.
 
-`tooling/refs` and `game mv` follow `sprite` paths, `image_progress` layer paths, and `textKey` references in `*.screen.yaml` files: `game mv art/heart.png art/ui/heart.png` rewrites `sprite:` in place, and `game mv -text-key hud.hint.lever hud.tip.lever` renames a localization key across both `*.screen.yaml` files and YAML string tables.
+`tooling/refs` and `game mv` follow `sprite` paths, `image_progress` layer paths, and localization keys in `*.screen.yaml` files. `game mv art/heart.png art/ui/heart.png` rewrites `sprite:` in place, and `game mv -text-key hud.hint.lever hud.tip.lever` renames a localization key across both `*.screen.yaml` files and YAML string tables.
 
 ## Text scale (`TextScale`)
 

@@ -167,7 +167,8 @@ type BuiltScreen struct {
 	Doc *ScreenDoc
 	// Canvas is the root ScreenCanvas child of Root.
 	Canvas *ScreenCanvas
-	// Nodes maps every node ID in the screen to its built Widget.
+	// Nodes maps canvas node IDs to their built widgets. Mount the native reconnect
+	// overlay separately with Doc.ControllerReconnectPanel.
 	Nodes map[string]Widget
 	// FocusOrder lists focusable widgets that declared an explicit focusOrder, sorted ascending.
 	FocusOrder []Widget
@@ -571,6 +572,9 @@ func buildScreen(doc *ScreenDoc, opts ScreenBuildOptions) (*BuiltScreen, error) 
 	}
 
 	for _, node := range doc.Nodes {
+		if node.Type == NodeControllerReconnect {
+			continue
+		}
 		w, err := buildNode(node, deviceClassFilter{}, true)
 		if err != nil {
 			return nil, err

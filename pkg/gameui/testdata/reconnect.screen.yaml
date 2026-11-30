@@ -1,0 +1,11 @@
+# yaml-language-server: $schema=https://game.nsgo.dev/schemas/screen.v1.json
+version: 1
+name: reconnect
+designWidth: 640
+designHeight: 360
+nodes:
+  - id: lost_controller
+    type: controller_reconnect
+    titleKey: controller.disconnected
+    messageKey: controller.reconnect
+    promptAction: reconnect
