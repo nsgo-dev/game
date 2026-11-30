@@ -1,3 +1,5 @@
+//go:build !js
+
 // Command dedicatedserver runs one fixed-step match in a plain Go process. Build it with `go build ./examples/dedicatedserver`; it needs no NSGo app, window or cgo.
 //
 //	dedicatedserver init -config server.yaml   # write the default configuration
