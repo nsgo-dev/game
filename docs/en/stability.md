@@ -146,6 +146,7 @@ Every package starts experimental. An experimental row means its exported API, d
 | `game/pkg/online/accounts/sqlstore` | Experimental | [accounts](accounts.md) |
 | `game/pkg/online/accounts/storetest` | Experimental | [accounts](accounts.md) |
 | `game/pkg/online/achievements` | Experimental | [achievements](achievements.md) |
+| `game/pkg/online/admin` | Experimental | [admin](admin.md) |
 | `game/pkg/online/antiaddiction` | Experimental | [Releasing in Mainland China](shipping-china.md) |
 | `game/pkg/online/audit` | Experimental | [gameserver](gameserver.md) |
 | `game/pkg/online/backend` | Experimental | [backend](backend.md) |

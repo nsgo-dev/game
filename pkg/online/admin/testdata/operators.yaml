@@ -1,0 +1,16 @@
+version: 1
+operators:
+  - id: ada
+    role: owner
+    password: $argon2id$v=19$m=19456,t=2,p=1$c2FsdHNhbHRzYWx0c2FsdA$aGFzaGhhc2hoYXNoaGFzaGhhc2hoYXNoaGFzaGhhc2g
+    totp: required
+  - id: grace
+    role: support-lead
+    password: $argon2id$v=19$m=19456,t=2,p=1$c2FsdHNhbHRzYWx0c2FsdA$aGFzaGhhc2hoYXNoaGFzaGhhc2hoYXNoaGFzaGhhc2g
+  - id: ci
+    role: viewer
+roles:
+  support-lead:
+    - '*.read'
+    - accounts.*
+    - cloudsave.restore

@@ -9,6 +9,7 @@ import (
 
 	"github.com/nsgo-dev/game/pkg/loaderr"
 	"github.com/nsgo-dev/game/pkg/online/accounts/authtoken"
+	"github.com/nsgo-dev/game/pkg/online/admin"
 	"github.com/nsgo-dev/game/pkg/online/internal/cors"
 	"github.com/nsgo-dev/game/pkg/online/servicehealth"
 )
@@ -40,6 +41,8 @@ const (
 //	  - https://play.example.com
 //	metrics: 127.0.0.1:9102
 //
+// An optional admin: block (admin.Config) at the end gives the daemon an admin listener for operators.
+//
 // Unknown fields are refused. Marshal writes the canonical form: the fields in this order, audience and metrics only when set and allowedOrigins only when it has entries. A file in that form, such as one Marshal wrote, reads back and writes again unchanged.
 type Config struct {
 	// Version is the schema version; it must be ConfigVersion.
@@ -56,6 +59,8 @@ type Config struct {
 	AllowedOrigins []string `yaml:"allowedOrigins,omitempty"`
 	// Metrics, when set, is the TCP address the service's daemon (cloudsaved serve) serves GET /healthz, /readyz and /metrics on, such as 127.0.0.1:9101, on a listener of its own apart from the one players reach. The endpoints have no authentication, so keep a non-loopback address such as :9101 on a private network the public proxy does not forward to; the daemon logs a warning for one. Empty serves none of them. Service ignores it: a program that builds its own server mounts a servicehealth.Health itself.
 	Metrics string `yaml:"metrics,omitempty"`
+	// Admin, when set, gives the daemon an admin listener of its own for operators (package admin); without it the daemon serves no admin route.
+	Admin *admin.Config `yaml:"admin,omitempty"`
 }
 
 // DefaultConfig returns a configuration for DefaultAudience with 1 MiB slots, 32 slots per account and 5 versions kept per slot, and no web origins.
@@ -79,6 +84,9 @@ func (c Config) Validate() error {
 	if c.Audience == authtoken.AccountServiceAudience {
 		return loaderr.Errorf("audience", fmt.Sprintf("set audience to the name the account service lists in its audiences for this service, such as %q, not %q, which names the account service itself", DefaultAudience, authtoken.AccountServiceAudience), "cloudsave: audience %q is reserved for the account service", authtoken.AccountServiceAudience)
 	}
+	if c.Audience == authtoken.AdminAudience {
+		return loaderr.Errorf("audience", fmt.Sprintf("set audience to the name the account service lists in its audiences for this service, such as %q, not %q, which names operator tokens", DefaultAudience, authtoken.AdminAudience), "cloudsave: audience %q is reserved for operator tokens", authtoken.AdminAudience)
+	}
 	if c.MaxSlotBytes < 1 || c.MaxSlotBytes > MaxSlotBytesLimit {
 		return loaderr.Errorf("maxSlotBytes", fmt.Sprintf("set maxSlotBytes to an integer from 1 to %d", MaxSlotBytesLimit), "cloudsave: maxSlotBytes %d must be from 1 to %d", c.MaxSlotBytes, MaxSlotBytesLimit)
 	}
@@ -96,7 +104,7 @@ func (c Config) Validate() error {
 			return loaderr.Errorf("metrics", "set metrics to a listen address with a port such as 127.0.0.1:9101, or remove it to serve no metrics", "cloudsave: metrics: %w", err)
 		}
 	}
-	return nil
+	return c.Admin.Validate("admin")
 }
 
 // ParseConfig decodes and validates a YAML configuration. Unknown fields and trailing documents are refused.
@@ -120,6 +128,7 @@ func ParseConfig(data []byte) (Config, error) {
 	if len(c.AllowedOrigins) == 0 {
 		c.AllowedOrigins = nil
 	}
+	c.Admin.Normalize()
 	if err := c.Validate(); err != nil {
 		return Config{}, loaderr.Locate(err, "", data, "")
 	}

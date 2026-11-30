@@ -1,17 +1,13 @@
 package accounts
 
 import (
-	"crypto/subtle"
-	"encoding/base64"
 	"errors"
 	"fmt"
 	"io"
-	"strconv"
-	"strings"
 	"unicode/utf8"
 
 	"github.com/nsgo-dev/game/pkg/loaderr"
-	"golang.org/x/crypto/argon2"
+	"github.com/nsgo-dev/game/pkg/online/internal/passhash"
 )
 
 // Argon2Params is the cost of an argon2id password hash.
@@ -25,11 +21,9 @@ type Argon2Params struct {
 }
 
 const (
-	maxArgon2Time      = 16
-	maxArgon2MemoryKiB = 4 << 20
-	maxArgon2Threads   = 16
-	argon2SaltLen      = 16
-	argon2KeyLen       = 32
+	maxArgon2Time      = passhash.MaxTime
+	maxArgon2MemoryKiB = passhash.MaxMemoryKiB
+	maxArgon2Threads   = passhash.MaxThreads
 )
 
 // DefaultArgon2Params returns OWASP's recommended argon2id cost: 19 MiB of memory, 2 passes, 1 lane.
@@ -63,6 +57,10 @@ func (p Argon2Params) validateAt(prefix string) error {
 
 var errHashFormat = errors.New("accounts: malformed password hash")
 
+func (p Argon2Params) internal() passhash.Params {
+	return passhash.Params{Time: p.Time, MemoryKiB: p.MemoryKiB, Threads: p.Threads}
+}
+
 // HashPassword returns the argon2id hash of password with a random salt from r, in the PHC string format "$argon2id$v=19$m=...,t=...,p=...$salt$hash".
 func HashPassword(password string, p Argon2Params, r io.Reader) (string, error) {
 	if err := p.Validate(); err != nil {
@@ -71,72 +69,27 @@ func HashPassword(password string, p Argon2Params, r io.Reader) (string, error) 
 	if len(password) > MaxPasswordBytes {
 		return "", ErrWeakPassword
 	}
-	salt := make([]byte, argon2SaltLen)
-	if _, err := io.ReadFull(r, salt); err != nil {
-		return "", fmt.Errorf("accounts: salt: %w", err)
+	h, err := passhash.Hash(password, p.internal(), r)
+	if err != nil {
+		return "", fmt.Errorf("accounts: %w", err)
 	}
-	key := argon2.IDKey([]byte(password), salt, p.Time, p.MemoryKiB, p.Threads, argon2KeyLen)
-	return fmt.Sprintf("$argon2id$v=%d$m=%d,t=%d,p=%d$%s$%s", argon2.Version, p.MemoryKiB, p.Time, p.Threads,
-		base64.RawStdEncoding.EncodeToString(salt), base64.RawStdEncoding.EncodeToString(key)), nil
+	return h, nil
 }
 
 // VerifyPassword reports whether password matches the PHC-format argon2id hash encoded, comparing in constant time, and returns the cost the hash was made with so a caller can rehash a password made with an outdated cost.
 func VerifyPassword(password, encoded string) (bool, Argon2Params, error) {
-	p, salt, want, err := parseHash(encoded)
+	cost, err := passhash.Cost(encoded)
 	if err != nil {
-		return false, Argon2Params{}, err
+		return false, Argon2Params{}, errHashFormat
 	}
 	if len(password) > MaxPasswordBytes {
-		return false, p, nil
+		return false, Argon2Params{Time: cost.Time, MemoryKiB: cost.MemoryKiB, Threads: cost.Threads}, nil
 	}
-	got := argon2.IDKey([]byte(password), salt, p.Time, p.MemoryKiB, p.Threads, uint32(len(want)))
-	return subtle.ConstantTimeCompare(got, want) == 1, p, nil
-}
-
-// parseHash splits a PHC-format argon2id hash, refusing costs outside Validate's bounds so a tampered record cannot make a check exhaust memory.
-func parseHash(encoded string) (Argon2Params, []byte, []byte, error) {
-	parts := strings.Split(encoded, "$")
-	if len(parts) != 6 || parts[0] != "" || parts[1] != "argon2id" || parts[2] != "v="+strconv.Itoa(argon2.Version) {
-		return Argon2Params{}, nil, nil, errHashFormat
+	ok, p, err := passhash.Verify(password, encoded)
+	if err != nil {
+		return false, Argon2Params{}, errHashFormat
 	}
-	var p Argon2Params
-	params := strings.Split(parts[3], ",")
-	if len(params) != 3 {
-		return Argon2Params{}, nil, nil, errHashFormat
-	}
-	for i, prefix := range []string{"m=", "t=", "p="} {
-		v, ok := strings.CutPrefix(params[i], prefix)
-		if !ok {
-			return Argon2Params{}, nil, nil, errHashFormat
-		}
-		n, err := strconv.ParseUint(v, 10, 32)
-		if err != nil || strconv.FormatUint(n, 10) != v {
-			return Argon2Params{}, nil, nil, errHashFormat
-		}
-		switch i {
-		case 0:
-			p.MemoryKiB = uint32(n)
-		case 1:
-			p.Time = uint32(n)
-		case 2:
-			if n > 255 {
-				return Argon2Params{}, nil, nil, errHashFormat
-			}
-			p.Threads = uint8(n)
-		}
-	}
-	if p.Validate() != nil {
-		return Argon2Params{}, nil, nil, errHashFormat
-	}
-	salt, err := base64.RawStdEncoding.Strict().DecodeString(parts[4])
-	if err != nil || len(salt) < 8 || len(salt) > 64 {
-		return Argon2Params{}, nil, nil, errHashFormat
-	}
-	key, err := base64.RawStdEncoding.Strict().DecodeString(parts[5])
-	if err != nil || len(key) < 16 || len(key) > 64 {
-		return Argon2Params{}, nil, nil, errHashFormat
-	}
-	return p, salt, key, nil
+	return ok, Argon2Params{Time: p.Time, MemoryKiB: p.MemoryKiB, Threads: p.Threads}, nil
 }
 
 // ValidatePassword applies the service's length policy without hashing: at least min characters (Unicode code points, at least 1) and at most MaxPasswordBytes bytes, else ErrWeakPassword.

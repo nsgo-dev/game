@@ -2607,6 +2607,46 @@ allowedOrigins:
 metrics: 127.0.0.1:9103
 ```
 
+<!-- format: online/admin -->
+### Operators
+
+| Files | Version | Read and written by | Fields |
+| --- | --- | --- | --- |
+| `operators.yaml`, named by the `admin.operators` field of a service daemon's configuration | `version: 1` | `admin.ParseOperators`, `admin.Operators.Marshal`, `game admin operator` | [admin](admin.md#operators-and-roles) |
+
+```yaml
+version: 1
+operators:
+  - id: ada
+    role: owner
+    password: $argon2id$v=19$m=19456,t=2,p=1$c2FsdHNhbHRzYWx0c2FsdA$aGFzaGhhc2hoYXNoaGFzaGhhc2hoYXNoaGFzaGhhc2g
+    totp: required
+  - id: ci
+    role: viewer
+roles:
+  support-lead:
+    - '*.read'
+    - accounts.*
+```
+
+`password` is an argon2id hash in the PHC string format, never a plaintext password, and is absent for an operator that uses bearer tokens only; `totp` is `required` or absent. `role` is a built-in role (`viewer`, `support`, `moderator`, `operator`, `owner`) or one under `roles`, a map of role names to permission patterns written sorted by name. The same `admin:` block (`addr`, `operators`, `audit`, `allowedOrigins`, `sessionTTL`, `idleTimeout`) is an optional last field of the account, cloud save and leaderboard service configurations.
+
+<!-- format: online/admin#totp -->
+### Operator TOTP secrets
+
+| Files | Version | Read and written by | Fields |
+| --- | --- | --- | --- |
+| `<name>.totp.yaml` beside `<name>.yaml`, the operators file, readable by the service alone | `version: 1` | `admin.ParseTOTPSecrets`, `admin.TOTPSecrets.Marshal`, `game admin operator totp` | [admin](admin.md#managing-operators) |
+
+```yaml
+version: 1
+secrets:
+  - operator: ada
+    secret: GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ
+```
+
+`secret` is an authenticator app's shared key in unpadded upper-case base32 (RFC 4648), 16 to 64 bytes once decoded, one per operator with `totp: required`, sorted by operator. The file holds secrets in the clear, so it stays out of version control.
+
 <!-- format: online/netplay/wire -->
 ### Netplay wire message schema
 

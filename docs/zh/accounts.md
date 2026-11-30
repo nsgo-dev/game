@@ -221,6 +221,10 @@ ACCOUNTS_POSTGRES_DSN=postgres://... accountsd serve -config accounts.yaml -key 
 
 `init` 从不覆盖已有配置，且不写入 `allowedOrigins`；如果网页构建需要从其他 origin 调用该服务，请在 `serve` 之前把游戏页面的 origin 加入 `accounts.yaml` 的 `allowedOrigins`。`genkey` 从不覆盖已有密钥，并把新公钥加进密钥集文件，这是轮换的第一步；它先写临时文件再改名替换，游戏服务器读取时不会读到写了一半的文件，密钥集写入失败时还会删掉刚生成的密钥。`serve -keyset` 接受并提供密钥集中的所有公钥，所以轮换后用旧密钥签名的令牌在服务上依然有效。`serve` 把 JSON 日志写到 stderr，收到 SIGINT 或 SIGTERM 时停止。设置了 `metrics` 时，`serve` 还会在该地址上响应 `/healthz`、`/readyz` 和 `/metrics`，导出请求、登录及其失败次数、账号数和未结束的会话数（见[健康检查与指标](backend-deploy.md#健康检查与指标)）。需要绑定平台身份的游戏，用自己的校验器围绕 `accounts.New` 构建自己的命令。
 
+### 运维人员访问
+
+`accounts.yaml` 末尾可选的 `admin:` 块让 `serve` 在单独的地址上运行[管理监听地址](admin.md)，供运维人员文件中的运维人员使用；没有该块时不存在任何管理路由。`accountsd admin-token -config accounts.yaml -key key.pem -operator ci -ttl 24h` 打印一个运维人员的持有者令牌，用服务的密钥为 `admin` 受众签名，每个服务的管理监听地址都接受它。配置拒绝把 `admin` 用作 `audience` 或列入 `audiences`，因此玩家拿不到这种令牌。
+
 ## 会话生命周期核心
 
 `accounts.SessionDirectory` 在内存中按 `SessionPolicy` 管理设备会话：空闲过期（`IdleTTL`）与绝对过期（`AbsoluteTTL`），设置 `Rotate` 时每次 `Refresh` 都换发新密钥。旧密钥在 `Overlap` 内仍然有效，丢失刷新响应后重试的客户端仍能进入；其他任何密钥都会撤销会话并返回 `ErrSessionReuse`。`List` 按最近使用时间倒序返回账号的会话，`RevokeAll` 注销除一个之外的全部会话，`Sweep` 清除已过期的会话。服务的 `Store`、配置与 HTTP 路由尚未使用该目录：它们的会话仍然永不过期。

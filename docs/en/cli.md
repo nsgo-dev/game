@@ -51,6 +51,7 @@ Running the command as `nsgo game` through NSGo's generic extension mechanism (a
 | `navmesh` | Bakes a scene's glTF level geometry into a navigation mesh for each agent type `game.yaml` declares, written to the file the scene's `navMesh` names |
 | `merge` | Merges scene YAML files object by object for Git, or sets up and checks the `nsgo-scene` Git merge driver in a project |
 | `schema` | Writes the project's scene JSON Schema, including its registered components and plugins, or the built-in scene schema when the project has no editor command of its own |
+| `admin` | Adds an operator to a service's operators file, sets its password, or enrolls it for TOTP sign-in |
 | `version` | Prints the game and NSGo module versions, Go toolchain, operating system and architecture; `-json` writes machine-readable JSON and `-version` is an alias |
 | `completion` | Writes a completion script for zsh, bash or fish |
 | `help` | Lists the commands, or shows one command's flags |
@@ -664,6 +665,15 @@ go tool game wire -in ./netmsg -out ./netmsg -check
 ```
 
 Generates deterministic, zero-allocation Go codecs, or with `-lang ts` dependency-free TypeScript codecs, from `*.wire.yaml` schemas ([netplay/wire](netplay-wire.md)): every schema in the `-in` directory, or the schema files named as arguments, together with the schemas they import. `-out` is a directory, or one `.go` or `.ts` file for a single schema, and defaults to the input directory; `-pkg` overrides the Go package name. `-check` writes nothing and fails when a generated file is missing or differs from what its schema produces, which is how CI keeps the committed codecs of `pkg/online/netplay/wire` current.
+
+### admin
+
+```sh
+printf '%s\n' "$PASSWORD" | go tool game admin operator add -role owner -totp ada
+go tool game admin -file ops/operators.yaml operator totp ada
+```
+
+Edits the operators file of a service's [admin listener](admin.md), `operators.yaml` by default (`-file`): `operator add` adds an operator with a role (`-role`), a password read from the first line of standard input (or none with `-no-password`, for a token-only operator such as a CI job) and, with `-totp`, a TOTP secret; `operator passwd` replaces an operator's password; `operator totp` enrolls an operator for TOTP sign-in, or with `-off` stops requiring it. A TOTP secret goes to the `.totp.yaml` file beside the operators file, readable by its owner alone, and is printed with the `otpauth://` URI to enroll an authenticator app with. The operators file only ever holds argon2id hashes.
 
 ### completion
 

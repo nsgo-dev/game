@@ -8,6 +8,8 @@
 //
 // init writes a configuration with the default settings. serve runs the service until SIGINT or SIGTERM. It verifies players' tokens with the key set file of the account service (the one accountsd genkey keeps), which it reads once at start, so restart it after adding a key to that file. It accepts only tokens for the configuration's audience ("cloudsave" by default), which devices get from the account service's refresh, and refuses to start when that audience is the key set's, which names the game's servers. With metrics set in the configuration, serve also answers GET /healthz, GET /readyz (200 while the database answers a ping, else 503) and GET /metrics (Prometheus text: requests by route and status with latency, live slots and stored bytes) on that address, a listener of its own.
 //
+// When the configuration has an admin: block, serve also runs the admin listener it describes (package admin) on its own address, accepting operator sessions and the account service's "admin" bearer tokens; without the block no admin route exists.
+//
 // Put the server behind TLS and a rate limiter, as for accountsd.
 // Package cloudsaved is experimental: its command-line interface may change in a minor release. See the API stability policy.
 
@@ -25,10 +27,12 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"syscall"
 	"time"
 
 	"github.com/nsgo-dev/game/pkg/online/accounts/authtoken"
+	"github.com/nsgo-dev/game/pkg/online/admin"
 	"github.com/nsgo-dev/game/pkg/online/cloudsave"
 	"github.com/nsgo-dev/game/pkg/online/cloudsave/pgstore"
 	"github.com/nsgo-dev/game/pkg/online/cloudsave/sqlitestore"
@@ -152,6 +156,10 @@ func runServe(ctx context.Context, args []string, stderr io.Writer, ready func(s
 	}
 	requests := new(servicehealth.Requests)
 	errorLog := slog.NewLogLogger(log.Handler(), slog.LevelWarn)
+	adm, err := startAdmin(ctx, cfg.Admin, *configPath, *addr, ks, log)
+	if err != nil {
+		return err
+	}
 	srv := &http.Server{
 		Handler:           requests.Wrap(svc.Handler()),
 		ReadHeaderTimeout: 5 * time.Second,
@@ -164,6 +172,9 @@ func runServe(ctx context.Context, args []string, stderr io.Writer, ready func(s
 	}
 	ln, err := new(net.ListenConfig).Listen(ctx, "tcp", *addr)
 	if err != nil {
+		if adm != nil {
+			_ = adm.Shutdown(context.Background())
+		}
 		return err
 	}
 	errc := make(chan error, 2)
@@ -171,6 +182,9 @@ func runServe(ctx context.Context, args []string, stderr io.Writer, ready func(s
 	if cfg.Metrics != "" {
 		if metrics, err = servicehealth.Listen(ctx, cfg.Metrics, newHealth(probe, requests, log), errorLog); err != nil {
 			_ = ln.Close()
+			if adm != nil {
+				_ = adm.Shutdown(context.Background())
+			}
 			return fmt.Errorf("metrics: %w", err)
 		}
 		go func() { errc <- metrics.Serve() }()
@@ -184,9 +198,38 @@ func runServe(ctx context.Context, args []string, stderr io.Writer, ready func(s
 	if ready != nil {
 		ready(ln.Addr().String())
 	}
+	return waitAndShutdown(ctx, srv, metrics, errc, adm)
+}
+
+// startAdmin starts the admin listener of the configuration's admin: block, or returns nil when there is none.
+func startAdmin(ctx context.Context, c *admin.Config, configPath, playerAddr string, ks *authtoken.KeySet, log *slog.Logger) (*admin.Listener, error) {
+	if c == nil {
+		return nil, nil
+	}
+	if c.Addr == playerAddr {
+		return nil, fmt.Errorf("%s: admin.addr %s is the player-facing -addr; give the admin listener an address of its own", configPath, playerAddr)
+	}
+	tokens, err := authtoken.NewVerifierFor(ks, authtoken.AdminAudience)
+	if err != nil {
+		return nil, err
+	}
+	l, err := admin.Listen(ctx, *c, filepath.Dir(configPath), admin.ListenOptions{Service: "cloudsave", Tokens: tokens, Logger: log})
+	if err != nil {
+		return nil, fmt.Errorf("%s: admin: %w", configPath, err)
+	}
+	return l, nil
+}
+
+// waitAndShutdown waits for the player or metrics listener (errc) or the admin listener to fail, or for ctx to end, then shuts them all down; metrics and adm may be nil.
+func waitAndShutdown(ctx context.Context, srv *http.Server, metrics *servicehealth.Server, errc <-chan error, adm *admin.Listener) error {
+	var adminErr <-chan error
+	if adm != nil {
+		adminErr = adm.Err()
+	}
+	var serveErr error
 	select {
-	case err := <-errc:
-		return err
+	case serveErr = <-errc:
+	case serveErr = <-adminErr:
 	case <-ctx.Done():
 	}
 	shutdown, cancel := context.WithTimeout(context.Background(), 10*time.Second)
@@ -194,7 +237,14 @@ func runServe(ctx context.Context, args []string, stderr io.Writer, ready func(s
 	if metrics != nil {
 		_ = metrics.Shutdown(shutdown)
 	}
-	return srv.Shutdown(shutdown)
+	err := srv.Shutdown(shutdown)
+	if adm != nil {
+		err = errors.Join(err, adm.Shutdown(shutdown))
+	}
+	if serveErr != nil {
+		return serveErr
+	}
+	return err
 }
 
 // writeNew writes a file that must not exist yet, so a configuration is never overwritten.

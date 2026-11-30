@@ -379,6 +379,8 @@ claims, err := v.Verify(tok) // claims.Subject 是账号 ID
 - `/admin/v1/matches`、`/admin/v1/rooms` 与 `/admin/v1/peers`（设置了 `Inspector.Provider` 时）：由应用基于自身状态实现的 `InspectProvider` 提供的 JSON 列表，分别是 `InspectMatch`（`name`、`rate`、`ticks`、`overruns`）、`InspectRoom`（`id`、`state`、`members`、`created`）和 `InspectPeer`（`id`、`room`、`inbox`）。应返回快照，不要在响应期间持有对局锁。
 - `/admin/v1/pprof/<name>`（`Inspector.Pprof` 为 true 时）：`runtime/pprof` 中按名称登记的任意 profile，例如 `goroutine`、`heap` 或 `mutex`；`/admin/v1/pprof/profile?seconds=N` 采集 N 秒 CPU profile（默认 30，最多 300；已有 CPU profile 在采集时返回 409）。profile 默认是 `go tool pprof` 读取的 protobuf 格式，加 `?debug=1` 则返回文本。profiling 默认关闭，因此只为 JSON 视图挂载的处理器不提供 profile。
 
+如果要让运维人员文件中的运维人员使用，用 [`admin.Server`](admin.md) 通过 `gameserver.NewOperatorInspector(srv)` 构建检查器，并用 `srv.Mount` 挂到该服务器上：没有会话或 `admin` 持有者令牌的请求得到 401，没有 `server.read`（性能剖析需要 `server.pprof`）的运维人员得到 403，并由服务器写入审计日志。
+
 单个对局的 `Inspect` 状态导出和 `game server inspect` 子命令尚待添加。
 
 另见[部署后端服务](backend-deploy.md)，了解生产存储和守护进程拓扑。

@@ -495,6 +495,18 @@ go tool game wire [flags] [schema.wire.yaml ...]
 | `-pkg name` |  | override the Go package name (defaults to each schema's package field) |
 | `-self` |  | omit the pkg/online/netplay/wire runtime import (used when generating Go inside pkg/online/netplay/wire) |
 
+## game admin
+
+Add an operator to an operators file, set its password, or enroll it for TOTP sign-in.
+
+```sh
+go tool game admin [flags] operator add|passwd|totp [flags] <id>
+```
+
+| Flag | Default | Description |
+| --- | --- | --- |
+| `-file file` | `operators.yaml` | the operators file to edit; its TOTP secrets are in the file of the same name ending in .totp.yaml |
+
 ## game version
 
 Show the game and Go versions.

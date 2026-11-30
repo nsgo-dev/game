@@ -6,7 +6,7 @@ import "github.com/nsgo-dev/game/pkg/online/leaderboard/selfhost"
 
 `leaderboard/selfhost` 是可自行部署的排行榜服务，面向跨多个平台运行、或运行在没有游戏服务的平台（Web、Windows、Linux）上的游戏。[`leaderboard`](leaderboard.md) 显示的是 Game Center 和 Play 游戏服务自己的排行榜；这个服务则为所有平台维护同一张榜，以[账号服务](accounts.md)登录的账号为键，所以浏览器里的成绩和手机上的成绩落在同一张榜上。
 
-它是服务端代码，只依赖标准库、YAML 包和 `accounts/authtoken`，不会链接账号服务的密码哈希或数据库驱动。
+它是服务端代码，只依赖标准库、YAML 包、`accounts/authtoken` 和 [`admin`](admin.md)（其配置带有 admin 的设置块），不会链接账号服务的数据库驱动。
 
 | 包 | 内容 |
 | --- | --- |
@@ -151,6 +151,8 @@ leaderboardd serve  -config leaderboards.yaml -keyset keys.yaml -data scores -ad
 ```
 
 `init` 写出一份只有一个总榜 `high-score` 且不含 `allowedOrigins` 的配置供修改；如果网页构建需要从其他 origin 调用该服务，请在 `serve` 之前把游戏页面的 origin 加入 `leaderboards.yaml` 的 `allowedOrigins`。`genkey` 写出一个游戏服务器签名密钥，并打印要粘贴进配置的 `serverKeys` 条目。`serve` 用账号服务的密钥集文件（由 `accountsd genkey` 写出）校验玩家令牌，只接受配置中 `audience` 的令牌，如果它等于密钥集的受众（即游戏服务器的受众）就拒绝启动，把成绩保存在 `-data` 下，收到 SIGINT 或 SIGTERM 时停止。`-sync` 在确认每条成绩之前先把它刷到磁盘，适用于可能断电的机器。也可以不用 `-data`，改用 `-sqlite <file>` 把成绩保存在 SQLite 数据库中，或用 `-postgres <dsn>`（或 `LEADERBOARD_POSTGRES_DSN`）保存在 Postgres 中；三者同时给出多个时 `serve` 会拒绝。设置了 `metrics` 时，`serve` 还会在该地址上响应 `/healthz`、`/readyz` 和 `/metrics`，导出请求和每个排行榜当前周期的条目数（见[健康检查与指标](backend-deploy.md#健康检查与指标)）。
+
+`leaderboards.yaml` 末尾可选的 `admin:` 块让 `serve` 在单独的地址上运行[管理监听地址](admin.md)，接受运维人员会话和账号服务签发的 `admin` 持有者令牌；没有该块时不存在任何管理路由。配置拒绝把 `admin` 用作 `audience`。
 
 ## 锦标赛生命周期核心
 

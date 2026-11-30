@@ -166,4 +166,6 @@ CLOUDSAVE_POSTGRES_DSN=postgres://... cloudsaved serve -config cloudsave.yaml -k
 
 Use the `Token` method of a [`liveops.Account`](accounts.md#game-side-client) whose `Audience` is the service's audience as `CloudClientOptions.Token`, so refreshes are shared and the session stays in the platform keychain.
 
+An optional `admin:` block at the end of `cloudsave.yaml` makes `serve` run an [admin listener](admin.md) on an address of its own, which accepts operator sessions and the account service's `admin` bearer tokens; without it no admin route exists. The configuration refuses `admin` as its `audience`.
+
 See [Deploying backend services](backend-deploy.md) for production store and daemon topology.

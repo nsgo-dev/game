@@ -9,11 +9,15 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/nsgo-dev/game/pkg/online/admin"
 )
 
-// Inspector serves authenticated, read-only runtime inspection on an admin listener. It is intentionally a separate handler so a player-facing server never exposes profiling endpoints by accident. Every route is refused with 401 unless Authorize allows the request.
+// Inspector serves authenticated, read-only runtime inspection on an admin listener. It is intentionally a separate handler so a player-facing server never exposes profiling endpoints by accident. With an Authorizer, the operators of an operators file use it: a request without a valid session or token is refused with 401, and an operator without admin.PermServerRead (admin.PermServerPprof for the profiles) with 403, recorded in the audit log when the Authorizer is an *admin.Server. Without one, every route is refused with 401 unless Authorize allows the request.
 type Inspector struct {
-	// Authorize decides whether an admin request may proceed. A nil authorizer denies every request.
+	// Authorizer authenticates operators, such as the *admin.Server of the game server's admin listener. When set, Authorize is not used.
+	Authorizer admin.Authorizer
+	// Authorize decides whether an admin request may proceed when Authorizer is nil. A nil Authorize denies every request.
 	Authorize func(*http.Request) bool
 	// Provider, when set, adds the /admin/v1/matches, /admin/v1/rooms and /admin/v1/peers views. Without it those routes answer 404.
 	Provider InspectProvider
@@ -69,6 +73,11 @@ func NewInspector(authorize func(*http.Request) bool) *Inspector {
 	return &Inspector{Authorize: authorize}
 }
 
+// NewOperatorInspector returns an inspection handler for the operators a, such as an *admin.Server, authenticates, with the runtime view only; set Provider for the match, room and peer views and Pprof for profiles.
+func NewOperatorInspector(a admin.Authorizer) *Inspector {
+	return &Inspector{Authorizer: a}
+}
+
 func (i *Inspector) allowed(r *http.Request) bool {
 	return i != nil && i.Authorize != nil && i.Authorize(r)
 }
@@ -80,7 +89,15 @@ func (i *Inspector) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
-	if !i.allowed(r) {
+	if i != nil && i.Authorizer != nil {
+		perm := admin.PermServerRead
+		if strings.HasPrefix(r.URL.Path, "/admin/v1/pprof/") {
+			perm = admin.PermServerPprof
+		}
+		if _, ok := admin.Require(i.Authorizer, w, r, perm); !ok {
+			return
+		}
+	} else if !i.allowed(r) {
 		http.Error(w, "unauthorized", http.StatusUnauthorized)
 		return
 	}

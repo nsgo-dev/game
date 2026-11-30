@@ -54,7 +54,7 @@ type command struct {
 }
 
 // commands are game's subcommands in the order game help lists them, help itself last.
-var commands = []*command{packCommand, dlcCommand, spriteCommand, audioCommand, manifestCommand, texCommand, editorCommand, mcpCommand, releaseCommand, captureCommand, replayCommand, playtestCommand, benchCommand, sizeCommand, newCommand, projectCommand, devCommand, checkCommand, doctorCommand, assetsCommand, generateCommand, mvCommand, indexCommand, libraryCommand, creditsCommand, pixelfxCommand, navmeshCommand, mergeCommand, schemaCommand, netCommand, wireCommand, versionCommand}
+var commands = []*command{packCommand, dlcCommand, spriteCommand, audioCommand, manifestCommand, texCommand, editorCommand, mcpCommand, releaseCommand, captureCommand, replayCommand, playtestCommand, benchCommand, sizeCommand, newCommand, projectCommand, devCommand, checkCommand, doctorCommand, assetsCommand, generateCommand, mvCommand, indexCommand, libraryCommand, creditsCommand, pixelfxCommand, navmeshCommand, mergeCommand, schemaCommand, netCommand, wireCommand, adminCommand, versionCommand}
 
 // helpSummary is the help subcommand's line in the listing.
 const helpSummary = "Show the commands, or one command's flags"

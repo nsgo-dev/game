@@ -6,7 +6,7 @@ import "github.com/nsgo-dev/game/pkg/online/leaderboard/selfhost"
 
 `leaderboard/selfhost` is a self-hostable leaderboard service for games that run on several platforms or on platforms without a game service (the web, Windows, Linux). Where [`leaderboard`](leaderboard.md) shows Game Center's and Play Games' own boards, this service keeps one board for every platform, keyed by the account the [account service](accounts.md) signs players in to, so a score from a browser and a score from a phone land on the same board.
 
-It is server-side code. It needs only the standard library, the YAML package and `accounts/authtoken`, so it links none of the account service's password hashing or database drivers.
+It is server-side code. It needs only the standard library, the YAML package, `accounts/authtoken` and [`admin`](admin.md), whose settings block its configuration carries, so it links none of the account service's database drivers.
 
 | Package | What it holds |
 | --- | --- |
@@ -151,6 +151,8 @@ leaderboardd serve  -config leaderboards.yaml -keyset keys.yaml -data scores -ad
 ```
 
 `init` writes a configuration with one all-time `high-score` board and no `allowedOrigins` to edit; if a web build calls the service from another origin, add the game page's origin to `allowedOrigins` in `leaderboards.yaml` before `serve`. `genkey` writes a game server signing key and prints the `serverKeys` entry to paste into the configuration. `serve` verifies player tokens with the account service's key set file (`accountsd genkey` writes it), accepts only those for the configuration's `audience`, refuses to start when that is the key set's audience, which names the game's servers, keeps scores under `-data`, and stops on SIGINT or SIGTERM. `-sync` flushes every score to the disk before acknowledging it, for a machine that may lose power. In place of `-data`, `-sqlite <file>` keeps scores in an SQLite database and `-postgres <dsn>` (or `LEADERBOARD_POSTGRES_DSN`) in Postgres; `serve` refuses more than one of the three. With `metrics` set, `serve` also answers `/healthz`, `/readyz` and `/metrics` on that address, exporting requests and the entries of each board's current period (see [Health and metrics](backend-deploy.md#health-and-metrics)).
+
+An optional `admin:` block at the end of `leaderboards.yaml` makes `serve` run an [admin listener](admin.md) on an address of its own, which accepts operator sessions and the account service's `admin` bearer tokens; without it no admin route exists. The configuration refuses `admin` as its `audience`.
 
 ## Tournament lifecycle core
 

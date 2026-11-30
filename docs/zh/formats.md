@@ -2607,6 +2607,46 @@ allowedOrigins:
 metrics: 127.0.0.1:9103
 ```
 
+<!-- format: online/admin -->
+### 运维人员
+
+| 文件 | 版本 | 读写函数 | 字段 |
+| --- | --- | --- | --- |
+| `operators.yaml`，由服务守护进程配置的 `admin.operators` 字段指定 | `version: 1` | `admin.ParseOperators`、`admin.Operators.Marshal`、`game admin operator` | [admin](admin.md#运维人员与角色) |
+
+```yaml
+version: 1
+operators:
+  - id: ada
+    role: owner
+    password: $argon2id$v=19$m=19456,t=2,p=1$c2FsdHNhbHRzYWx0c2FsdA$aGFzaGhhc2hoYXNoaGFzaGhhc2hoYXNoaGFzaGhhc2g
+    totp: required
+  - id: ci
+    role: viewer
+roles:
+  support-lead:
+    - '*.read'
+    - accounts.*
+```
+
+`password` 是 PHC 字符串格式的 argon2id 哈希，从不是明文密码；只用持有者令牌的运维人员没有这一项。`totp` 为 `required` 或省略。`role` 是内置角色（`viewer`、`support`、`moderator`、`operator`、`owner`）或 `roles` 中的角色；`roles` 把角色名映射到权限模式，按名称排序写出。同样的 `admin:` 块（`addr`、`operators`、`audit`、`allowedOrigins`、`sessionTTL`、`idleTimeout`）是账号、云存档和排行榜服务配置中可选的最后一个字段。
+
+<!-- format: online/admin#totp -->
+### 运维人员 TOTP 密钥
+
+| 文件 | 版本 | 读写函数 | 字段 |
+| --- | --- | --- | --- |
+| 运维人员文件 `<name>.yaml` 旁的 `<name>.totp.yaml`，只有服务自己可读 | `version: 1` | `admin.ParseTOTPSecrets`、`admin.TOTPSecrets.Marshal`、`game admin operator totp` | [admin](admin.md#管理运维人员) |
+
+```yaml
+version: 1
+secrets:
+  - operator: ada
+    secret: GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ
+```
+
+`secret` 是验证器应用的共享密钥，为无填充的大写 base32（RFC 4648），解码后 16 到 64 字节；每个 `totp: required` 的运维人员一条，按运维人员排序。该文件以明文保存密钥，因此不放进版本控制。
+
 <!-- format: online/netplay/wire -->
 ### 网络线路消息 Schema
 

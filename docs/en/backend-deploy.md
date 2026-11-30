@@ -8,6 +8,8 @@ Back up Postgres with managed snapshots or `pg_dump` and rehearse restores. Each
 
 The file-backed leaderboard keeps boards in memory and is intended for a single process until a shared SQL store is configured. SQLite files require a durable volume and WAL files must be backed up together.
 
+Give operators an [admin listener](admin.md) by adding an `admin:` block to each daemon's configuration. Bind it to a private address, never the public one the proxy forwards players to, and expose it only through a VPN or an access-controlled proxy that terminates TLS and sets `X-Forwarded-Proto: https`, so the session cookie is `Secure`. Keep each operators file in version control and its `.totp.yaml` secrets file and the audit directory on protected storage, and let every daemon that shares an operators file write the `.totp-used` directory beside it, where accepted TOTP codes are recorded; the audit directory is append-only text, so ship it to your log store like other logs.
+
 ## Health and metrics
 
 Each daemon serves its deployment endpoints when its configuration sets `metrics` to a listen address. They are absent otherwise, and they never share the listener players reach:

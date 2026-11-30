@@ -379,6 +379,8 @@ Mount `gameserver.NewInspector(authorize)` only on an authenticated admin listen
 - `/admin/v1/matches`, `/admin/v1/rooms` and `/admin/v1/peers`, when `Inspector.Provider` is set: JSON lists of `InspectMatch` (`name`, `rate`, `ticks`, `overruns`), `InspectRoom` (`id`, `state`, `members`, `created`) and `InspectPeer` (`id`, `room`, `inbox`) from an `InspectProvider` the application implements over its own state. Return snapshots; never hold a match lock across the response.
 - `/admin/v1/pprof/<name>`, when `Inspector.Pprof` is true: any profile `runtime/pprof` knows by name, such as `goroutine`, `heap` or `mutex`, and `/admin/v1/pprof/profile?seconds=N` for an N-second CPU profile (default 30, at most 300; 409 while another CPU profile runs). A profile comes in the protobuf form `go tool pprof` reads, or as text with `?debug=1`. Profiling is off by default, so a handler mounted for its JSON views serves no profiles.
 
+For operators listed in an operators file, build the inspector with `gameserver.NewOperatorInspector(srv)` from an [`admin.Server`](admin.md) and mount it on that server with `srv.Mount`: a request without a session or an `admin` bearer token gets 401, and an operator without `server.read` (`server.pprof` for the profiles) gets 403, which the server records in its audit log.
+
 The `Inspect` state dump of one match and a `game server inspect` subcommand remain to be added.
 
 See [Deploying backend services](backend-deploy.md) for production store and daemon topology.

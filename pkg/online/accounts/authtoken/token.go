@@ -228,6 +228,9 @@ func (v *Verifier) AcceptsGameServerTokens() bool { return v.audience == v.keySe
 // AccountServiceAudience is the audience of tokens for the account service's own bearer endpoints (accounts.ServiceAudience). Another service must not accept it, or whoever runs that service could replay a player's token to read or link the player's account.
 const AccountServiceAudience = "accounts"
 
+// AdminAudience is the audience of operator bearer tokens, which only the services' admin listeners accept (package admin). The account service never issues a player a token for it: its configuration refuses "admin" as the game's audience or as one of the audiences RefreshFor serves, and the cloud save and leaderboard services refuse it as theirs.
+const AdminAudience = "admin"
+
 // Verify checks tok and returns its claims. Errors wrap ErrMalformed, ErrUnknownKey, ErrSignature, ErrIssuer, ErrAudience, ErrExpired or ErrNotYetValid.
 func (v *Verifier) Verify(tok string) (Claims, error) {
 	if len(tok) > MaxLength {

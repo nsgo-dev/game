@@ -82,6 +82,7 @@ onDisagreePrivacy := func() {
 | --- | --- | --- |
 | `pkg/online/accounts` | 可用 | 自部署 HTTPS 账号服务（`cmd/accountsd`，含 `accounts/authtoken`、`sqlitestore`、`pgstore`、`sqlstore`、`storetest`）。支持游客、邮箱密码，以及通过自定义 `IdentityVerifier` 对接微信、华为、TapTap、Apple 或小程序身份，不依赖 Play 游戏服务。实名认证扩展规划见 [#1649](https://github.com/nsgo-dev/game/issues/1649)。 |
 | `pkg/online/achievements` | 部分可用 | 本地 `Tracker` 与 `Persist`（`core.Storage`）在所有平台均无 Google 依赖。`ServiceFor(core.OSAndroid)` 会选择 `PlayGames`，在无 Google Play 服务的 Android 设备（以及当前 NSGo `v0.3.4` 的 Android 整体；见[平台支持](platforms.md)）上 `SignIn` 会返回 `gameservices.ErrUnsupported`。可自行绘制游戏内成就界面，或通过 `Tracker.Connect` 挂载自定义 `Reporter`。 |
+| `pkg/online/admin` | 可用 | 纯服务端的运维人员登录、角色与带审计的管理路由，供自部署守护进程使用（`pkg/online/admin`），无客户端或 Google 依赖。 |
 | `pkg/online/antiaddiction` | 可用 | 纯服务端的中国大陆未成年人游戏时段与按年龄段消费上限（`pkg/online/antiaddiction`），使用服务器时钟和节假日历，无客户端或 Google 依赖。实名认证与 NPPA 上报仍由发行商或渠道集成负责。 |
 | `pkg/online/audit` | 可用 | 纯服务端只追加 JSON Lines 审计日志（`pkg/online/audit`），无客户端或 Google 依赖。 |
 | `pkg/online/backend` | 可用 | 纯服务端 HTTP 路由，组合自部署服务与游戏 RPC（`pkg/online/backend`），无客户端或 Google 依赖。 |

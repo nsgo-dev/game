@@ -13,6 +13,7 @@ import (
 
 	"github.com/nsgo-dev/game/pkg/loaderr"
 	"github.com/nsgo-dev/game/pkg/online/accounts/authtoken"
+	"github.com/nsgo-dev/game/pkg/online/admin"
 	"github.com/nsgo-dev/game/pkg/online/internal/cors"
 	"github.com/nsgo-dev/game/pkg/online/servicehealth"
 )
@@ -106,6 +107,8 @@ const SignedByServer Validation = "signed"
 //	  - https://play.example.com
 //	metrics: 127.0.0.1:9103
 //
+// An optional admin: block (admin.Config) at the end gives the daemon an admin listener for operators.
+//
 // Unknown fields, duplicate keys and trailing documents are refused. Optional fields keep what the file says, so a parsed file marshals back to the same fields; Marshal writes them in the order above with 2-space indentation, omitting allowedOrigins when empty and metrics when unset, and a file in that form reads back and writes again byte for byte.
 type Config struct {
 	// Version is the schema version; it must be ConfigVersion.
@@ -122,6 +125,8 @@ type Config struct {
 	AllowedOrigins []string `yaml:"allowedOrigins,omitempty"`
 	// Metrics, when set, is the TCP address the service's daemon (leaderboardd serve) serves GET /healthz, /readyz and /metrics on, such as 127.0.0.1:9101, on a listener of its own apart from the one players reach. The endpoints have no authentication, so keep a non-loopback address such as :9101 on a private network the public proxy does not forward to; the daemon logs a warning for one. Empty serves none of them. Service ignores it: a program that builds its own server mounts a servicehealth.Health itself.
 	Metrics string `yaml:"metrics,omitempty"`
+	// Admin, when set, gives the daemon an admin listener of its own for operators (package admin); without it the daemon serves no admin route.
+	Admin *admin.Config `yaml:"admin,omitempty"`
 }
 
 // TokenAudience is the token audience Handler accepts: Audience, or DefaultAudience when it is empty.
@@ -254,6 +259,9 @@ func (c Config) Validate() error {
 	if c.Audience == authtoken.AccountServiceAudience {
 		return loaderr.Errorf("audience", fmt.Sprintf("set audience to the name the account service lists in its audiences for this service, such as %q, not %q, which names the account service itself", DefaultAudience, authtoken.AccountServiceAudience), "selfhost: audience %q is reserved for the account service", authtoken.AccountServiceAudience)
 	}
+	if c.Audience == authtoken.AdminAudience {
+		return loaderr.Errorf("audience", fmt.Sprintf("set audience to the name the account service lists in its audiences for this service, such as %q, not %q, which names operator tokens", DefaultAudience, authtoken.AdminAudience), "selfhost: audience %q is reserved for operator tokens", authtoken.AdminAudience)
+	}
 	if ttl := time.Duration(c.ProofTTL); ttl != 0 && (ttl < time.Second || ttl > 24*time.Hour || ttl%time.Second != 0) {
 		return loaderr.Errorf("proofTTL", "set proofTTL to whole seconds from 1s to 24h such as 10m, or omit it for the default", "selfhost: proofTTL %v must be whole seconds from 1s to 24h", ttl)
 	}
@@ -299,7 +307,7 @@ func (c Config) Validate() error {
 			return loaderr.Errorf("metrics", "set metrics to a listen address with a port such as 127.0.0.1:9101, or remove it to serve no metrics", "selfhost: metrics: %w", err)
 		}
 	}
-	return nil
+	return c.Admin.Validate("admin")
 }
 
 func (b Board) validateAt(bPath string) error {
@@ -403,6 +411,7 @@ func ParseConfig(data []byte) (Config, error) {
 	if len(c.AllowedOrigins) == 0 {
 		c.AllowedOrigins = nil
 	}
+	c.Admin.Normalize()
 	if err := c.Validate(); err != nil {
 		return Config{}, loaderr.Locate(err, "", data, "")
 	}

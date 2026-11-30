@@ -20,7 +20,7 @@ The tests replace the clock and the file sync through an unexported `open` (`Fil
 - **Rolling on a timer at UTC midnight**: a timer would create empty files on quiet days and needs the process alive at midnight; keying the file to each record's own UTC day rolls exactly when the first record of a day arrives and lets replayed history land in the right files.
 - **An fsync per record**: durable but a kick burst would pay a disk flush per line; the drained-burst sync keeps one fsync per burst while `Close` still guarantees the rest.
 - **A blocking `Log` that applies backpressure**: an audit trail must never stall the simulation tick; bounded drop with a visible counter matches the relay queues' drop-and-count policy.
-- **Exporting a record reader**: plain `encoding/json` reads the lines, so a `ParseRecord` would be surface without a caller; the strictness check lives in the repocheck test instead.
+- **Exporting a record reader**: plain `encoding/json` reads the lines, so a `ParseRecord` would have been surface without a caller; the strictness check lives in the repocheck test. The admin listener's `GET /admin/v1/audit` is that caller now, and `audit.Read` serves it ([admin operators](2026-11-30-admin-operators.md)).
 
 ## Consequences
 

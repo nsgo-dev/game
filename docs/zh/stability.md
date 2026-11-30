@@ -146,6 +146,7 @@
 | `game/pkg/online/accounts/sqlstore` | 实验性 | [accounts](accounts.md) |
 | `game/pkg/online/accounts/storetest` | 实验性 | [accounts](accounts.md) |
 | `game/pkg/online/achievements` | 实验性 | [achievements](achievements.md) |
+| `game/pkg/online/admin` | 实验性 | [admin](admin.md) |
 | `game/pkg/online/antiaddiction` | 实验性 | [在中国大陆发布](shipping-china.md) |
 | `game/pkg/online/audit` | 实验性 | [gameserver](gameserver.md) |
 | `game/pkg/online/backend` | 实验性 | [backend](backend.md) |

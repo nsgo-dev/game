@@ -10,6 +10,8 @@ import (
 	"go.yaml.in/yaml/v3"
 
 	"github.com/nsgo-dev/game/pkg/loaderr"
+	"github.com/nsgo-dev/game/pkg/online/accounts/authtoken"
+	"github.com/nsgo-dev/game/pkg/online/admin"
 	"github.com/nsgo-dev/game/pkg/online/internal/cors"
 	"github.com/nsgo-dev/game/pkg/online/servicehealth"
 )
@@ -36,6 +38,8 @@ const ConfigVersion = 1
 //	  - https://play.example.com
 //	metrics: 127.0.0.1:9101
 //
+// An optional admin: block (admin.Config) at the end gives the daemon an admin listener for operators.
+//
 // Unknown fields are refused. Marshal writes the canonical form: the fields in this order, durations in their shortest text, disableGuests only when true, audiences and allowedOrigins only when they have entries and metrics only when set. A file in that form, such as one Marshal wrote, reads back and writes again unchanged; a hand-written file in another order or spelling is normalized.
 type Config struct {
 	// Version is the schema version; it must be ConfigVersion.
@@ -56,6 +60,8 @@ type Config struct {
 	AllowedOrigins []string `yaml:"allowedOrigins,omitempty"`
 	// Metrics, when set, is the TCP address the service's daemon (accountsd serve) serves GET /healthz, /readyz and /metrics on, such as 127.0.0.1:9101, on a listener of its own apart from the one players reach. The endpoints have no authentication, so keep a non-loopback address such as :9101 on a private network the public proxy does not forward to; the daemon logs a warning for one. Empty serves none of them. Service ignores it: a program that builds its own server mounts a servicehealth.Health itself.
 	Metrics string `yaml:"metrics,omitempty"`
+	// Admin, when set, gives the daemon an admin listener of its own for operators (package admin); without it the daemon serves no admin route.
+	Admin *admin.Config `yaml:"admin,omitempty"`
 }
 
 // PasswordConfig is the password rules and the argon2id cost.
@@ -95,6 +101,9 @@ func (c Config) Validate() error {
 	if c.Audience == ServiceAudience {
 		return loaderr.Errorf("audience", fmt.Sprintf("set audience to the game name, not %q, which names the account service itself", ServiceAudience), "accounts: audience %q is reserved for the account service", ServiceAudience)
 	}
+	if c.Audience == authtoken.AdminAudience {
+		return loaderr.Errorf("audience", fmt.Sprintf("set audience to the game name, not %q, which names operator tokens", authtoken.AdminAudience), "accounts: audience %q is reserved for operator tokens", authtoken.AdminAudience)
+	}
 	seen := make(map[string]bool, len(c.Audiences))
 	for i, a := range c.Audiences {
 		path := fmt.Sprintf("audiences[%d]", i)
@@ -105,6 +114,8 @@ func (c Config) Validate() error {
 			return loaderr.Errorf(path, "remove the game's audience from audiences: tokens for game servers must not reach other services", "accounts: audiences lists the game audience %q", a)
 		case a == ServiceAudience:
 			return loaderr.Errorf(path, fmt.Sprintf("remove %q from audiences: tokens for the account service are always available", ServiceAudience), "accounts: audiences lists the reserved audience %q", a)
+		case a == authtoken.AdminAudience:
+			return loaderr.Errorf(path, fmt.Sprintf("remove %q from audiences: operator tokens are never issued to players", authtoken.AdminAudience), "accounts: audiences lists the reserved audience %q", a)
 		case seen[a]:
 			return loaderr.Errorf(path, "remove the duplicate audiences entry", "accounts: audience %q listed twice", a)
 		}
@@ -128,7 +139,7 @@ func (c Config) Validate() error {
 			return loaderr.Errorf("metrics", "set metrics to a listen address with a port such as 127.0.0.1:9101, or remove it to serve no metrics", "accounts: metrics: %w", err)
 		}
 	}
-	return nil
+	return c.Admin.Validate("admin")
 }
 
 // ParseConfig decodes and validates a YAML configuration. Unknown fields and trailing documents are refused.
@@ -155,6 +166,7 @@ func ParseConfig(data []byte) (Config, error) {
 	if len(c.AllowedOrigins) == 0 {
 		c.AllowedOrigins = nil
 	}
+	c.Admin.Normalize()
 	if err := c.Validate(); err != nil {
 		return Config{}, loaderr.Locate(err, "", data, "")
 	}

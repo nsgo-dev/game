@@ -166,4 +166,6 @@ CLOUDSAVE_POSTGRES_DSN=postgres://... cloudsaved serve -config cloudsave.yaml -k
 
 把 `Audience` 设为该服务受众的 [`liveops.Account`](accounts.md#游戏端客户端) 的 `Token` 方法传给 `CloudClientOptions.Token`，刷新会被共享，会话也保留在平台钥匙串中。
 
+`cloudsave.yaml` 末尾可选的 `admin:` 块让 `serve` 在单独的地址上运行[管理监听地址](admin.md)，接受运维人员会话和账号服务签发的 `admin` 持有者令牌；没有该块时不存在任何管理路由。配置拒绝把 `admin` 用作 `audience`。
+
 另见[部署后端服务](backend-deploy.md)，了解生产存储和守护进程拓扑。
