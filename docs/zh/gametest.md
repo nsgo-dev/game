@@ -38,4 +38,4 @@ UPDATE_GOLDEN=1 go tool nsgo test ./pkg/gametest
 
 ## 光敏安全分析
 
-`AnalyzePhotosensitivity` 检查渲染帧序列，发现滚动一秒内超过三次的全屏亮度变化，以及覆盖至少 20% 画面的高对比条纹。若序列不是默认 60 Hz，请传入 `PhotosensitivityOptions{FrameRate: 60}`。报告会标出 `flash` 或 `pattern` 类型及受影响的帧范围。
+`AnalyzePhotosensitivity` 检查渲染帧序列，发现任意一秒内超过三次的闪烁，以及覆盖至少 20% 画面的高对比条纹。一次闪烁是画面平均相对亮度（sRGB 解码为线性光）一对方向相反、幅度至少 0.1 的变化，且较暗的状态低于 0.8；朝同一方向持续的渐变只算一次变化。3 Hz 的频闪通过，5 Hz 的不通过。若序列不是以默认的 60 Hz 采集，请设置 `PhotosensitivityOptions.FrameRate`，例如 `PhotosensitivityOptions{FrameRate: 30}`。报告把第一个不通过的一秒列为 `flash`，把每个有条纹的帧列为 `pattern`，并标出各自的帧范围。饱和红色闪烁目前还不检查。
