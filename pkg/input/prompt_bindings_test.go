@@ -16,7 +16,7 @@ func TestPromptForBindingsUsesCurrentBindingAndGlyphSet(t *testing.T) {
 	table := NewPromptTable()
 	table.SetGlyphSet(set)
 	tracker := NewDeviceTracker(nil, DeviceKeyboard)
-	if got := table.PromptFor("jump", actions, tracker); got != (Prompt{Label: "[K]", Icon: "key_k", Glyph: "K"}) {
+	if got := table.PromptForBindings("jump", actions, tracker); got != (Prompt{Label: "[K]", Icon: "key_k", Glyph: "K"}) {
 		t.Fatalf("keyboard prompt = %+v", got)
 	}
 	actions.Bind("jump", GamepadButton(gamepad.ButtonSouth))
@@ -48,5 +48,22 @@ func TestPromptForBindingsIncludesActiveContext(t *testing.T) {
 	}})
 	if got := table.PromptForBindings("confirm", actions, NewDeviceTracker(nil, DeviceKeyboard)); got.Glyph != "Enter" {
 		t.Fatalf("context prompt = %+v", got)
+	}
+}
+
+func TestPromptForBindingsPrefersGamepadBindingOverKeyboardEntry(t *testing.T) {
+	actions := NewActions()
+	actions.Bind("jump", Key("space"), GamepadButton(gamepad.ButtonSouth))
+	table := NewPromptTable()
+	table.Set("jump", DeviceKeyboard, Prompt{Label: "[Space]", Glyph: "Space"})
+	table.SetGlyphSet(&GlyphSet{Version: GlyphSetVersion, Devices: map[string]map[string]Prompt{
+		"xbox": {"south": {Label: "[A]", Glyph: "A"}},
+	}})
+	tracker := NewDeviceTracker(nil, DeviceGamepadXbox)
+	if got := table.PromptForBindings("jump", actions, tracker); got.Glyph != "A" {
+		t.Fatalf("xbox prompt = %+v, want the bound south button's glyph rather than the keyboard entry", got)
+	}
+	if got := table.PromptFor("jump", tracker); got.Glyph != "Space" {
+		t.Fatalf("table-only prompt = %+v, want the keyboard fallback", got)
 	}
 }

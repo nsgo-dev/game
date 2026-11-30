@@ -151,8 +151,6 @@ Controllers are polled once per step, so a press and release that both happen be
 
 For a project that should request fullscreen at startup, set `window.fullscreen: true` in `game.yaml` and use `File.Fullscreen()` when configuring the platform window. Leave it unset when the platform or player should choose the window mode.
 
-`GlyphSet` is a strict version 1 YAML map from device families and input tokens to prompts. Install one with `PromptTable.SetGlyphSet`, then call `PromptFor(action, actions, tracker)` to resolve explicit overrides first and the action's current binding, including active mapping contexts, through the glyph set. `ParseGlyphSet` and `EncodeGlyphSet` reject unknown fields, empty entries and trailing documents.
-
 ## Deterministic aim assist
 
 `AimAssist` applies the same target selection and correction on every fixed simulation step for mouse, stick, and touch aim. Supply an ordered snapshot of `AimTarget2D` or `AimTarget3D` values, each with a world position, radius, and priority. `Evaluate2D` and `Evaluate3D` select the highest-priority visible target inside `OuterRadius`, reduce look input inside `InnerRadius`, and pull the direction toward the target by `Magnetism`. Set `Snap` to snap inside `SnapAngle`; `Strength` in `[0, 1]` scales all effects and zero leaves the direction unchanged.
@@ -550,9 +548,12 @@ v := actions.Vector("move")
 ```
 
 A vector longer than 1, such as two digital axes held at once, is scaled back to length 1 so a diagonal is no faster than a straight line; a shorter one, such as a partly tilted stick, is returned as read. Set `Raw: true` to get the two axis values as read. `BindVector` with empty `X` and `Y` unbinds the vector, and `VectorBinding(name)` returns its binding.
+
 ## Glyph sets and prompts
 
-`input.ParseGlyphSet` reads versioned glyph-set YAML and refuses unknown fields, trailing documents, empty devices or entries, returning `*loaderr.Error` with field and source location. `input.EncodeGlyphSet` validates and writes deterministic sorted YAML. `PromptTable` remains the runtime override and fallback layer, while binding-aware prompt resolution remains a follow-up.
+A `GlyphSet` is a version 1 YAML file mapping device families (`keyboard`, `mouse`, `xbox`, `playstation`, `nintendo`, `steam_deck`, `gamepad`) and input tokens to prompts. A token is the binding's name as `game.yaml` writes it: the key name of a `Key` binding (`space`, `e`), the code of a `KeyCode` binding (`Space`, `KeyK`), or the mouse or gamepad button name (`left`, `south`). `input.ParseGlyphSet` refuses unknown fields, trailing documents, a missing or unsupported version and empty devices or entries, returning a `*loaderr.Error` with the field and source line; `input.EncodeGlyphSet` validates and writes deterministic YAML with sorted keys.
+
+Install a set with `PromptTable.SetGlyphSet` and call `PromptForBindings(action, actions, tracker)`. It returns a table entry registered for the active device itself first, then the glyph set's prompt for the first of the action's current bindings, including enabled mapping contexts, that the device can press, looked up along the device fallback chain, and finally the table's fallback chain and the action name. `DefaultPromptTable` has entries for every device for its common actions, so start from `NewPromptTable` when prompts should follow the player's bindings. `PromptFor(action, tracker)` reads the table only.
 
 ## Pointer and touch snapshots
 
@@ -560,7 +561,4 @@ A vector longer than 1, such as two digital axes held at once, is scaled back to
 
 ## Contexts, vectors and trigger descriptors
 
-`Actions.PushContext` installs prioritized binding layers with physical-input consumption, and `Vector` normalizes paired axes by default. `TriggerSpec` provides a strict, serializable vocabulary for hold, tap, double-tap, chord and repeat adapters; validate it before installing a fixed-step trigger implementation.
-## Glyph sets and prompts
-
-`input.ParseGlyphSet` reads versioned glyph-set YAML and refuses unknown fields, trailing documents, empty devices or entries, returning `*loaderr.Error` with field and source location. `input.EncodeGlyphSet` validates and writes deterministic sorted YAML. `PromptTable` remains the runtime override and fallback layer, while binding-aware prompt resolution remains a follow-up.
+`Actions.PushContext` installs prioritized binding layers with physical-input consumption, and `Vector` normalizes paired axes by default. `TriggerSpec` is a serializable descriptor for hold, tap, double-tap, chord and repeat triggers, and `TriggerSpec.Validate` checks its kind and durations. `Actions` does not evaluate triggers yet, so a game validates the descriptor and runs its own fixed-step adapter.
