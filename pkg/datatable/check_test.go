@@ -14,13 +14,13 @@ func TestRegistryCheckFS(t *testing.T) {
 		HP int    `table:"hp"`
 	}
 	reg := datatable.NewRegistry()
-	if err := datatable.RegisterRowType[item](reg, "data/**/*.yaml"); err != nil {
+	if err := datatable.RegisterRowType[item](reg, "data/**/*"); err != nil {
 		t.Fatal(err)
 	}
 	files := fstest.MapFS{
 		"data/a.yaml":            {Data: []byte("version: 1\nrows:\n  - id: wolf\n    hp: many\n")},
 		"data/forest/b.yaml":     {Data: []byte("version: 2\nrows: []\n")},
-		"data/forest/c.yaml":     {Data: []byte("version: 1\nrows: [{id: wolf, hp: 8, HP: 9}]\n")},
+		"data/forest/c.YML":      {Data: []byte("version: 1\nrows: [{id: wolf, hp: 8, HP: 9}]\n")},
 		"data/good.yaml":         {Data: []byte("version: 1\nrows: [{id: wolf, hp: 8}]\n")},
 		"data/testdata/bad.yaml": {Data: []byte("broken")},
 		"data/.hidden/bad.yaml":  {Data: []byte("broken")},
@@ -32,7 +32,7 @@ func TestRegistryCheckFS(t *testing.T) {
 	want := []datatable.Problem{
 		{File: "data/a.yaml", Line: 4, Column: 5, Message: `row 1, field "hp"`},
 		{File: "data/forest/b.yaml", Line: 1, Column: 10, Message: "unsupported version 2"},
-		{File: "data/forest/c.yaml", Line: 2, Column: 26, Message: "duplicate field"},
+		{File: "data/forest/c.YML", Line: 2, Column: 26, Message: "duplicate field"},
 	}
 	if len(got) != len(want) {
 		t.Fatalf("CheckFS = %+v, want %d problems", got, len(want))

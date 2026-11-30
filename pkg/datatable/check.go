@@ -3,6 +3,8 @@ package datatable
 import (
 	"errors"
 	"io/fs"
+	"path"
+	"strings"
 
 	"github.com/nsgo-dev/game/internal/projectwalk"
 	"github.com/nsgo-dev/game/pkg/loaderr"
@@ -18,8 +20,8 @@ type Problem struct {
 	Message string
 }
 
-// CheckFS checks the versioned YAML data tables matched by r, returning problems in
-// filesystem walk order. It reports the first problem per matching file and any
+// CheckFS checks the .yaml and .yml data tables matched by r, returning problems
+// in filesystem walk order. It reports the first problem per matching file and any
 // errors walking fsys. It skips directories whose names start with a dot or an
 // underscore, and directories named testdata. A nil or empty registry does no work.
 func (r *Registry) CheckFS(fsys fs.FS) []Problem {
@@ -36,6 +38,10 @@ func (r *Registry) CheckFS(fsys fs.FS) []Problem {
 			if file != "." && projectwalk.SkipDir(entry.Name()) {
 				return fs.SkipDir
 			}
+			return nil
+		}
+		ext := strings.ToLower(path.Ext(file))
+		if ext != ".yaml" && ext != ".yml" {
 			return nil
 		}
 		if rt := r.Match(file); rt != nil {

@@ -10,7 +10,7 @@ The [data table grid](2026-11-25-datatable-editor.md) checks registered Go row t
 
 `editorcmd.Options.DataTables` supplies the registry both to the grid and to the headless `-check` path. The grid copies the bindings so later editor registrations can be local to that editor. `game check` reuses the [project editor command delegation](../bug-fix/2026-11-28-cli-check-scene-connections.md) already used for registered components. When the checked directory is a project without a compatible editor command, it prints a note about skipped typed checks.
 
-`Registry.CheckFS` uses the same `ParseDocument` and `RowType.ValidateDocument` path as the grid. It reports the first problem per matching file, in walk order. A typed cell diagnostic uses the corresponding YAML key's position. An absent key or alias row uses the row's position. Parser diagnostics keep the loader's source position. The filesystem walk shares the existing project directory exclusion rule through a small internal package, keeping `datatable` [independent of NSGo](../architecture/2026-11-27-datatable-nsgo-free.md).
+`Registry.CheckFS` uses the same `ParseDocument` and `RowType.ValidateDocument` path as the grid. It checks matching `.yaml` and `.yml` files, the extensions the editor file browser offers to open in the grid, and reports the first problem per file in walk order. A typed cell diagnostic uses the corresponding YAML key's position. An absent key or alias row uses the row's position. Parser diagnostics keep the loader's source position. The filesystem walk shares the existing project directory exclusion rule through a small internal package, keeping `datatable` [independent of NSGo](../architecture/2026-11-27-datatable-nsgo-free.md).
 
 ## Alternatives considered
 
