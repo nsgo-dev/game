@@ -2790,7 +2790,7 @@ hidden:
 
 | 文件 | 版本 | 读写函数 | 字段 |
 | --- | --- | --- | --- |
-| “帮助 → 导出诊断”保存的 zip 中的 `manifest.yaml`（`diaglog.ManifestName`） | `version: 1` | `diaglog.ParseManifest`、`diaglog.EncodeManifest`、`diaglog.Export` | [编辑器](editor.md#问题面板与智能体修复建议9131036) |
+| “帮助 → 导出诊断”保存的 zip 中的 `manifest.yaml`（`diaglog.ManifestName`） | `version: 1` | `diaglog.ParseManifest`、`diaglog.EncodeManifest`、`diaglog.Export` | [编辑器](editor.md#编辑器诊断) |
 
 `editorVersion`、`goVersion` 与 `nsgoVersion` 是构建编辑器时的版本，构建未记录时省略；`os` 与 `arch` 是它的 `GOOS` 与 `GOARCH`；`projectVersion` 是已打开项目 `game.yaml` 的 `version`，未打开项目时省略。`entries` 按 `name` 排序列出 zip 中的每个日志文件，`size` 是脱敏后的字节数。未知字段、第二个 YAML 文档以及 1 以外的版本都会被拒绝。
 
