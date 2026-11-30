@@ -283,6 +283,9 @@ func (s *Service) SignInEmail(ctx context.Context, email, password string) (Cred
 			s.log.InfoContext(ctx, "accounts: sign-in refused", "method", "email")
 			return Credentials{}, ErrInvalidCredentials
 		}
+		if err := s.checkSuspension(ctx, a, "email"); err != nil {
+			return Credentials{}, err
+		}
 		creds, err := s.openSession(ctx, a.ID, hash, false)
 		if errors.Is(err, ErrInvalidCredentials) && attempt == 0 {
 			continue
@@ -347,8 +350,14 @@ func (s *Service) SignInIdentity(ctx context.Context, provider, credential strin
 	for attempt := 0; attempt < 2; attempt++ {
 		a, err := s.store.AccountByIdentity(ctx, identity)
 		if err == nil {
-			s.log.InfoContext(ctx, "accounts: signed in", "account", a.ID, "method", "identity", "provider", provider)
-			return s.openSession(ctx, a.ID, "", false)
+			if err := s.checkSuspension(ctx, a, "identity"); err != nil {
+				return Credentials{}, err
+			}
+			creds, err := s.openSession(ctx, a.ID, "", false)
+			if err == nil {
+				s.log.InfoContext(ctx, "accounts: signed in", "account", a.ID, "method", "identity", "provider", provider)
+			}
+			return creds, err
 		}
 		if !errors.Is(err, ErrNotFound) {
 			return Credentials{}, s.storeError("account by identity", err)
@@ -438,7 +447,7 @@ func (s *Service) UnlinkIdentity(ctx context.Context, accountID, provider string
 	return nil
 }
 
-// Refresh returns a new token for the game's servers for a device's session. The session stays the same.
+// Refresh returns a new token for the game's servers for a device's session. The session stays the same. A suspended account's session is refused with a *SuspendedError until the suspension ends or is lifted.
 func (s *Service) Refresh(ctx context.Context, session Secret) (Credentials, error) {
 	return s.RefreshFor(ctx, session, "")
 }
@@ -453,6 +462,17 @@ func (s *Service) RefreshFor(ctx context.Context, session Secret, audience strin
 	}
 	sess, err := s.checkSession(ctx, session)
 	if err != nil {
+		return Credentials{}, err
+	}
+	a, err := s.store.Account(ctx, sess.AccountID)
+	if errors.Is(err, ErrNotFound) {
+		// The account was deleted since the session was read.
+		return Credentials{}, ErrInvalidCredentials
+	}
+	if err != nil {
+		return Credentials{}, s.storeError("account", err)
+	}
+	if err := s.checkSuspension(ctx, a, "refresh"); err != nil {
 		return Credentials{}, err
 	}
 	tok, claims, err := s.signer.IssueFor(sess.AccountID, audience)
@@ -522,6 +542,14 @@ func (s *Service) openSession(ctx context.Context, accountID, passwordHash strin
 	if err := s.store.CreateSession(ctx, sess); err != nil {
 		if errors.Is(err, ErrInvalidCredentials) {
 			return Credentials{}, ErrInvalidCredentials
+		}
+		if errors.Is(err, ErrSuspended) {
+			// An operator suspended the account after the sign-in checked it.
+			a, aerr := s.store.Account(ctx, accountID)
+			if aerr != nil {
+				return Credentials{}, s.storeError("account", aerr)
+			}
+			return Credentials{}, suspendedError(a.Suspension)
 		}
 		return Credentials{}, s.storeError("create session", err)
 	}

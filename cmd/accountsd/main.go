@@ -222,7 +222,7 @@ func runServe(ctx context.Context, args []string, stderr io.Writer) error {
 		if err != nil {
 			return err
 		}
-		adm, err = admin.Listen(ctx, *cfg.Admin, filepath.Dir(*configPath), admin.ListenOptions{Service: "accounts", Tokens: tokens, Logger: log})
+		adm, err = admin.Listen(ctx, *cfg.Admin, filepath.Dir(*configPath), admin.ListenOptions{Service: "accounts", Tokens: tokens, Routes: svc.AdminRoutes(), Logger: log})
 		if err != nil {
 			return fmt.Errorf("%s: admin: %w", *configPath, err)
 		}

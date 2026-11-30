@@ -23,6 +23,17 @@ const dsnEnv = "ACCOUNTS_POSTGRES_DSN"
 // openSchema opens a store in a new schema of the test database and drops the schema when the test ends.
 func openSchema(t *testing.T) accounts.Store {
 	t.Helper()
+	s, err := pgstore.Open(context.Background(), schemaDSN(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = s.Close() })
+	return s
+}
+
+// schemaDSN creates a new schema in the test database, dropped when the test ends, and returns a DSN whose search path is that schema.
+func schemaDSN(t *testing.T) string {
+	t.Helper()
 	dsn := os.Getenv(dsnEnv)
 	if dsn == "" {
 		t.Skipf("set %s to a Postgres URL to run the Postgres store tests", dsnEnv)
@@ -47,12 +58,7 @@ func openSchema(t *testing.T) accounts.Store {
 	q := u.Query()
 	q.Set("search_path", schema)
 	u.RawQuery = q.Encode()
-	s, err := pgstore.Open(ctx, u.String())
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = s.Close() })
-	return s
+	return u.String()
 }
 
 func TestContract(t *testing.T) {
@@ -112,4 +118,45 @@ func TestStats(t *testing.T) {
 		t.Skipf("set %s to a Postgres URL to run the Postgres store tests", dsnEnv)
 	}
 	checkStats(t, openSchema(t).(*sqlstore.Store))
+}
+
+func TestOpenUpgradesVersion1Schema(t *testing.T) {
+	if os.Getenv(dsnEnv) == "" {
+		t.Skipf("set %s to a Postgres URL to run the Postgres store tests", dsnEnv)
+	}
+	ctx := context.Background()
+	dsn := schemaDSN(t)
+	s, err := pgstore.Open(ctx, dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	created := time.Date(2026, 11, 30, 9, 0, 0, 0, time.UTC)
+	if err := s.CreateAccount(ctx, accounts.Account{ID: "a1", Email: "ada@example.com", Created: created}, "hash"); err != nil {
+		t.Fatal(err)
+	}
+	// Turn the schema back into version 1, as a database written before suspensions existed.
+	for _, stmt := range []string{
+		`ALTER TABLE accounts DROP COLUMN suspended_at, DROP COLUMN suspended_until, DROP COLUMN suspension_reason, DROP COLUMN suspended_by`,
+		`UPDATE accounts_schema SET version = 1`,
+	} {
+		if _, err := s.DB().ExecContext(ctx, stmt); err != nil {
+			t.Fatalf("%s: %v", stmt, err)
+		}
+	}
+	_ = s.Close()
+	s, err = pgstore.Open(ctx, dsn)
+	if err != nil {
+		t.Fatalf("open a version 1 schema: %v", err)
+	}
+	defer s.Close()
+	var version int
+	if err := s.DB().QueryRowContext(ctx, `SELECT version FROM accounts_schema`).Scan(&version); err != nil || version != sqlstore.SchemaVersion {
+		t.Fatalf("schema version after the upgrade = %d, %v; want %d", version, err, sqlstore.SchemaVersion)
+	}
+	if err := s.SetSuspension(ctx, "a1", &accounts.Suspension{Since: created, Reason: "spam", Actor: "op:ada"}); err != nil {
+		t.Fatal(err)
+	}
+	if a, err := s.Account(ctx, "a1"); err != nil || a.Email != "ada@example.com" || a.Suspension == nil || a.Suspension.Reason != "spam" {
+		t.Fatalf("upgraded account = %+v, %v", a, err)
+	}
 }

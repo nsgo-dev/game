@@ -4,6 +4,7 @@ package sqlitestore_test
 
 import (
 	"context"
+	"database/sql"
 	"fmt"
 	"path/filepath"
 	"testing"
@@ -128,4 +129,61 @@ func TestStatsCountAccountsAndSessions(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = s.Close() })
 	checkStats(t, s)
+}
+
+// version1Schema is the schema sqlstore wrote at version 1, before accounts had suspensions.
+var version1Schema = []string{
+	`CREATE TABLE accounts_schema (version INTEGER NOT NULL)`,
+	`INSERT INTO accounts_schema (version) VALUES (1)`,
+	`CREATE TABLE accounts (id TEXT PRIMARY KEY, email TEXT UNIQUE, password_hash TEXT NOT NULL DEFAULT '', created_at BIGINT NOT NULL)`,
+	`CREATE TABLE account_identities (provider TEXT NOT NULL, subject TEXT NOT NULL, account_id TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE, created_at BIGINT NOT NULL, PRIMARY KEY (provider, subject), UNIQUE (account_id, provider))`,
+	`CREATE TABLE account_sessions (id TEXT PRIMARY KEY, account_id TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE, secret_hash TEXT NOT NULL, created_at BIGINT NOT NULL)`,
+	`CREATE INDEX account_sessions_account ON account_sessions (account_id)`,
+	`INSERT INTO accounts (id, email, password_hash, created_at) VALUES ('a1', 'ada@example.com', 'hash', 1795000000000)`,
+	`INSERT INTO account_sessions (id, account_id, secret_hash, created_at) VALUES ('s1', 'a1', 'secret', 1795000000000)`,
+}
+
+func TestOpenUpgradesVersion1Schema(t *testing.T) {
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "accounts.db")
+	db, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, stmt := range version1Schema {
+		if _, err := db.ExecContext(ctx, stmt); err != nil {
+			t.Fatalf("%s: %v", stmt, err)
+		}
+	}
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	s, err := sqlitestore.Open(ctx, path)
+	if err != nil {
+		t.Fatalf("open a version 1 database: %v", err)
+	}
+	defer s.Close()
+	var version int
+	if err := s.DB().QueryRowContext(ctx, `SELECT version FROM accounts_schema`).Scan(&version); err != nil || version != sqlstore.SchemaVersion {
+		t.Fatalf("schema version after the upgrade = %d, %v; want %d", version, err, sqlstore.SchemaVersion)
+	}
+	a, err := s.Account(ctx, "a1")
+	if err != nil || a.Email != "ada@example.com" || a.Suspension != nil {
+		t.Fatalf("upgraded account = %+v, %v", a, err)
+	}
+	if err := s.SetSuspension(ctx, "a1", &accounts.Suspension{Since: a.Created, Reason: "spam", Actor: "op:ada"}); err != nil {
+		t.Fatal(err)
+	}
+	if sessions, err := s.Sessions(ctx, "a1"); err != nil || len(sessions) != 1 {
+		t.Fatalf("upgraded sessions = %v, %v", sessions, err)
+	}
+	_ = s.Close()
+	// Opening it again leaves the upgraded schema alone.
+	s, err = sqlitestore.Open(ctx, path)
+	if err != nil {
+		t.Fatalf("reopen: %v", err)
+	}
+	if a, err := s.Account(ctx, "a1"); err != nil || a.Suspension == nil || a.Suspension.Reason != "spam" {
+		t.Fatalf("after reopening: %+v, %v", a, err)
+	}
 }

@@ -1,7 +1,9 @@
 package accounts
 
 import (
+	"cmp"
 	"context"
+	"errors"
 	"slices"
 	"strings"
 	"sync"
@@ -20,6 +22,21 @@ type MemoryStore struct {
 type memoryAccount struct {
 	a            Account
 	passwordHash string
+}
+
+// account returns a copy of the account that shares nothing with the store.
+func (r memoryAccount) account() Account {
+	a := r.a
+	a.Suspension = cloneSuspension(a.Suspension)
+	return a
+}
+
+func cloneSuspension(s *Suspension) *Suspension {
+	if s == nil {
+		return nil
+	}
+	c := *s
+	return &c
 }
 
 // NewMemoryStore returns an empty MemoryStore.
@@ -54,6 +71,7 @@ func (m *MemoryStore) CreateAccount(_ context.Context, a Account, passwordHash s
 		}
 		providers[id.Provider] = true
 	}
+	a.Suspension = cloneSuspension(a.Suspension)
 	m.accounts[a.ID] = memoryAccount{a: a, passwordHash: passwordHash}
 	if a.Email != "" {
 		m.emails[a.Email] = a.ID
@@ -72,7 +90,7 @@ func (m *MemoryStore) Account(_ context.Context, id string) (Account, error) {
 	if !ok {
 		return Account{}, ErrNotFound
 	}
-	return rec.a, nil
+	return rec.account(), nil
 }
 
 // AccountByEmail implements Store.
@@ -84,7 +102,7 @@ func (m *MemoryStore) AccountByEmail(_ context.Context, email string) (Account, 
 		return Account{}, "", ErrNotFound
 	}
 	rec := m.accounts[id]
-	return rec.a, rec.passwordHash, nil
+	return rec.account(), rec.passwordHash, nil
 }
 
 // SetEmail implements Store.
@@ -201,7 +219,7 @@ func (m *MemoryStore) AccountByIdentity(_ context.Context, identity Identity) (A
 	if !ok {
 		return Account{}, ErrNotFound
 	}
-	return m.accounts[id].a, nil
+	return m.accounts[id].account(), nil
 }
 
 // Identities implements Store.
@@ -228,6 +246,9 @@ func (m *MemoryStore) CreateSession(_ context.Context, s Session) error {
 	}
 	if s.PasswordHash != "" && s.PasswordHash != rec.passwordHash {
 		return ErrInvalidCredentials
+	}
+	if rec.a.Suspension.ActiveAt(s.Created) {
+		return ErrSuspended
 	}
 	if _, ok := m.sessions[s.ID]; ok {
 		return ErrTaken
@@ -283,3 +304,110 @@ func (m *MemoryStore) DeleteAccount(_ context.Context, id string) error {
 	}
 	return nil
 }
+
+// SearchAccounts implements Store.
+func (m *MemoryStore) SearchAccounts(_ context.Context, q AccountQuery, cursor string, limit int) (AccountPage, error) {
+	if limit < 1 {
+		return AccountPage{}, errInvalidLimit
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var page AccountPage
+	for _, rec := range m.accounts {
+		a := rec.a
+		if a.ID <= cursor || !m.matches(a, q) {
+			continue
+		}
+		page.Accounts = append(page.Accounts, rec.account())
+	}
+	slices.SortFunc(page.Accounts, func(a, b Account) int { return strings.Compare(a.ID, b.ID) })
+	if len(page.Accounts) > limit {
+		page.Accounts = page.Accounts[:limit]
+		page.Next = page.Accounts[limit-1].ID
+	}
+	return page, nil
+}
+
+// matches reports whether a matches q. The caller holds m.mu.
+func (m *MemoryStore) matches(a Account, q AccountQuery) bool {
+	if !strings.HasPrefix(a.ID, q.IDPrefix) || (q.EmailPrefix != "" && (a.Email == "" || !strings.HasPrefix(a.Email, q.EmailPrefix))) {
+		return false
+	}
+	if (!q.CreatedFrom.IsZero() && a.Created.Before(q.CreatedFrom)) || (!q.CreatedBefore.IsZero() && !a.Created.Before(q.CreatedBefore)) {
+		return false
+	}
+	if q.Provider == "" && q.Subject == "" {
+		return true
+	}
+	for identity, owner := range m.identities {
+		if owner == a.ID && (q.Provider == "" || identity.Provider == q.Provider) && (q.Subject == "" || identity.Subject == q.Subject) {
+			return true
+		}
+	}
+	return false
+}
+
+// SetSuspension implements Store.
+func (m *MemoryStore) SetSuspension(_ context.Context, id string, s *Suspension) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	rec, ok := m.accounts[id]
+	if !ok {
+		return ErrNotFound
+	}
+	rec.a.Suspension = cloneSuspension(s)
+	m.accounts[id] = rec
+	return nil
+}
+
+// RemoveIdentity implements Store.
+func (m *MemoryStore) RemoveIdentity(_ context.Context, id, provider string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if _, ok := m.accounts[id]; !ok {
+		return ErrNotFound
+	}
+	for identity, owner := range m.identities {
+		if owner == id && identity.Provider == provider {
+			delete(m.identities, identity)
+			return nil
+		}
+	}
+	return ErrNotFound
+}
+
+// Sessions implements Store.
+func (m *MemoryStore) Sessions(_ context.Context, id string) ([]Session, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var out []Session
+	for _, s := range m.sessions {
+		if s.AccountID == id {
+			out = append(out, s)
+		}
+	}
+	slices.SortFunc(out, func(a, b Session) int {
+		return cmp.Or(a.Created.Compare(b.Created), strings.Compare(a.ID, b.ID))
+	})
+	return out, nil
+}
+
+// DeleteSessions implements Store.
+func (m *MemoryStore) DeleteSessions(_ context.Context, id string) (int, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if _, ok := m.accounts[id]; !ok {
+		return 0, ErrNotFound
+	}
+	n := 0
+	for sid, s := range m.sessions {
+		if s.AccountID == id {
+			delete(m.sessions, sid)
+			n++
+		}
+	}
+	return n, nil
+}
+
+// errInvalidLimit reports a SearchAccounts limit below 1.
+var errInvalidLimit = errors.New("accounts: search limit must be at least 1")

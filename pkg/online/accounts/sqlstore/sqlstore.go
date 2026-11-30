@@ -2,7 +2,7 @@
 // is an accounts.Store over database/sql, shared by the SQLite (package sqlitestore) and Postgres (package pgstore) stores. Open a store with one of those; use this package directly only to add another SQL database through a Dialect.
 //
 // The schema is three tables, created by New when missing and versioned in accounts_schema:
-//   - accounts: id, email (unique, null for none), password_hash, created_at
+//   - accounts: id, email (unique, null for none), password_hash, created_at, and the suspension: suspended_at (null for none), suspended_until (null for no end), suspension_reason, suspended_by
 //   - account_identities: provider and subject (the key), account_id (unique per provider), created_at
 //   - account_sessions: id, account_id, secret_hash, created_at
 //
@@ -17,12 +17,13 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/nsgo-dev/game/pkg/online/accounts"
 )
 
-// SchemaVersion is the schema version New creates and accepts.
-const SchemaVersion = 1
+// SchemaVersion is the schema version New creates and accepts. Version 2 added the suspension columns of accounts; New adds them to a version 1 database.
+const SchemaVersion = 2
 
 // Dialect is what differs between SQL databases.
 type Dialect struct {
@@ -71,6 +72,19 @@ var schema = []string{
 	`CREATE INDEX IF NOT EXISTS account_sessions_account ON account_sessions (account_id)`,
 }
 
+// upgrades[v] takes a version v+1 schema to version v+2; schema creates version 1.
+var upgrades = [][]string{
+	{
+		`ALTER TABLE accounts ADD COLUMN suspended_at BIGINT`,
+		`ALTER TABLE accounts ADD COLUMN suspended_until BIGINT`,
+		`ALTER TABLE accounts ADD COLUMN suspension_reason TEXT NOT NULL DEFAULT ''`,
+		`ALTER TABLE accounts ADD COLUMN suspended_by TEXT NOT NULL DEFAULT ''`,
+	},
+}
+
+// accountColumns are the columns scanAccount reads, in its order.
+const accountColumns = `id, email, password_hash, created_at, suspended_at, suspended_until, suspension_reason, suspended_by`
+
 // New returns a store on db, creating the schema when it is missing. It refuses a database whose schema is newer than SchemaVersion.
 func New(ctx context.Context, db *sql.DB, d Dialect) (*Store, error) {
 	if db == nil || d.IsUnique == nil {
@@ -103,13 +117,30 @@ func (s *Store) migrate(ctx context.Context) error {
 	err = tx.QueryRowContext(ctx, `SELECT version FROM accounts_schema`).Scan(&version)
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
-		if _, err := tx.ExecContext(ctx, s.q(`INSERT INTO accounts_schema (version) VALUES (?)`), SchemaVersion); err != nil {
+		// A new database: schema has just created version 1.
+		version = 1
+		if _, err := tx.ExecContext(ctx, s.q(`INSERT INTO accounts_schema (version) VALUES (?)`), version); err != nil {
 			return s.wrap("migrate", err)
 		}
 	case err != nil:
 		return s.wrap("migrate", err)
 	case version > SchemaVersion:
 		return fmt.Errorf("sqlstore: %s schema version %d is newer than %d", s.d.Name, version, SchemaVersion)
+	case version < 1:
+		return fmt.Errorf("sqlstore: %s schema version %d is not a version this store wrote", s.d.Name, version)
+	}
+	if version == SchemaVersion {
+		return s.wrap("migrate", tx.Commit())
+	}
+	for _, step := range upgrades[version-1:] {
+		for _, stmt := range step {
+			if _, err := tx.ExecContext(ctx, stmt); err != nil {
+				return s.wrap("migrate", err)
+			}
+		}
+	}
+	if _, err := tx.ExecContext(ctx, s.q(`UPDATE accounts_schema SET version = ?`), SchemaVersion); err != nil {
+		return s.wrap("migrate", err)
 	}
 	return s.wrap("migrate", tx.Commit())
 }
@@ -192,8 +223,9 @@ func (s *Store) CreateAccount(ctx context.Context, a accounts.Account, passwordH
 		return s.wrap("create account", err)
 	}
 	defer func() { _ = tx.Rollback() }()
-	if _, err := tx.ExecContext(ctx, s.q(`INSERT INTO accounts (id, email, password_hash, created_at) VALUES (?, ?, ?, ?)`),
-		a.ID, nullable(a.Email), passwordHash, millis(a.Created)); err != nil {
+	since, until, reason, by := suspensionColumns(a.Suspension)
+	if _, err := tx.ExecContext(ctx, s.q(`INSERT INTO accounts (id, email, password_hash, created_at, suspended_at, suspended_until, suspension_reason, suspended_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`),
+		a.ID, nullable(a.Email), passwordHash, millis(a.Created), since, until, reason, by); err != nil {
 		if s.d.IsUnique(err) {
 			return accounts.ErrTaken
 		}
@@ -211,25 +243,55 @@ func (s *Store) CreateAccount(ctx context.Context, a accounts.Account, passwordH
 	return s.wrap("create account", tx.Commit())
 }
 
-func (s *Store) scanAccount(row *sql.Row) (accounts.Account, string, error) {
+// suspensionColumns are the values of the suspension columns for sp.
+func suspensionColumns(sp *accounts.Suspension) (since, until any, reason, by string) {
+	if sp == nil {
+		return nil, nil, "", ""
+	}
+	if !sp.Until.IsZero() {
+		until = millis(sp.Until)
+	}
+	return millis(sp.Since), until, sp.Reason, sp.Actor
+}
+
+// scanner is a *sql.Row or *sql.Rows.
+type scanner interface{ Scan(dest ...any) error }
+
+// scanAccountRow reads the accountColumns of one row.
+func scanAccountRow(row scanner) (accounts.Account, string, error) {
 	var a accounts.Account
-	var email sql.NullString
+	var email, reason, by sql.NullString
 	var hash string
 	var created int64
-	if err := row.Scan(&a.ID, &email, &hash, &created); err != nil {
-		if errors.Is(err, sql.ErrNoRows) {
-			return accounts.Account{}, "", accounts.ErrNotFound
-		}
-		return accounts.Account{}, "", s.wrap("read account", err)
+	var since, until sql.NullInt64
+	if err := row.Scan(&a.ID, &email, &hash, &created, &since, &until, &reason, &by); err != nil {
+		return accounts.Account{}, "", err
 	}
 	a.Email = email.String
 	a.Created = fromMillis(created)
+	if since.Valid {
+		a.Suspension = &accounts.Suspension{Since: fromMillis(since.Int64), Reason: reason.String, Actor: by.String}
+		if until.Valid {
+			a.Suspension.Until = fromMillis(until.Int64)
+		}
+	}
+	return a, hash, nil
+}
+
+func (s *Store) scanAccount(row *sql.Row) (accounts.Account, string, error) {
+	a, hash, err := scanAccountRow(row)
+	if errors.Is(err, sql.ErrNoRows) {
+		return accounts.Account{}, "", accounts.ErrNotFound
+	}
+	if err != nil {
+		return accounts.Account{}, "", s.wrap("read account", err)
+	}
 	return a, hash, nil
 }
 
 // Account implements accounts.Store.
 func (s *Store) Account(ctx context.Context, id string) (accounts.Account, error) {
-	a, _, err := s.scanAccount(s.db.QueryRowContext(ctx, s.q(`SELECT id, email, password_hash, created_at FROM accounts WHERE id = ?`), id))
+	a, _, err := s.scanAccount(s.db.QueryRowContext(ctx, s.q(`SELECT `+accountColumns+` FROM accounts WHERE id = ?`), id))
 	return a, err
 }
 
@@ -238,7 +300,7 @@ func (s *Store) AccountByEmail(ctx context.Context, email string) (accounts.Acco
 	if email == "" {
 		return accounts.Account{}, "", accounts.ErrNotFound
 	}
-	return s.scanAccount(s.db.QueryRowContext(ctx, s.q(`SELECT id, email, password_hash, created_at FROM accounts WHERE email = ?`), email))
+	return s.scanAccount(s.db.QueryRowContext(ctx, s.q(`SELECT `+accountColumns+` FROM accounts WHERE email = ?`), email))
 }
 
 // SetEmail implements accounts.Store.
@@ -264,13 +326,13 @@ func (s *Store) SetEmail(ctx context.Context, id, email, passwordHash string) er
 	return accounts.ErrAlreadyLinked
 }
 
-// lockAccount reads the email address and password hash of account id in tx, locking its row until tx ends (Dialect.RowLock), or returns accounts.ErrNotFound.
-func (s *Store) lockAccount(ctx context.Context, tx *sql.Tx, op, id string) (email sql.NullString, hash string, err error) {
-	err = tx.QueryRowContext(ctx, s.q(`SELECT email, password_hash FROM accounts WHERE id = ?`+s.d.RowLock), id).Scan(&email, &hash)
+// lockAccount reads account id and its password hash in tx, locking its row until tx ends (Dialect.RowLock), or returns accounts.ErrNotFound.
+func (s *Store) lockAccount(ctx context.Context, tx *sql.Tx, op, id string) (accounts.Account, string, error) {
+	a, hash, err := scanAccountRow(tx.QueryRowContext(ctx, s.q(`SELECT `+accountColumns+` FROM accounts WHERE id = ?`+s.d.RowLock), id))
 	if errors.Is(err, sql.ErrNoRows) {
-		return email, "", accounts.ErrNotFound
+		return accounts.Account{}, "", accounts.ErrNotFound
 	}
-	return email, hash, s.wrap(op, err)
+	return a, hash, s.wrap(op, err)
 }
 
 // SetPasswordHash implements accounts.Store.
@@ -296,11 +358,11 @@ func (s *Store) ChangePasswordHash(ctx context.Context, id, passwordHash, keepSe
 		return s.wrap("change password hash", err)
 	}
 	defer func() { _ = tx.Rollback() }()
-	email, _, err := s.lockAccount(ctx, tx, "change password hash", id)
+	a, _, err := s.lockAccount(ctx, tx, "change password hash", id)
 	if err != nil {
 		return err
 	}
-	if !email.Valid {
+	if a.Email == "" {
 		return accounts.ErrNotFound
 	}
 	if _, err := tx.ExecContext(ctx, s.q(`UPDATE accounts SET password_hash = ? WHERE id = ?`), passwordHash, id); err != nil {
@@ -346,7 +408,7 @@ func (s *Store) UnlinkIdentity(ctx context.Context, id, provider string) error {
 		return s.wrap("unlink identity", err)
 	}
 	defer func() { _ = tx.Rollback() }()
-	email, _, err := s.lockAccount(ctx, tx, "unlink identity", id)
+	a, _, err := s.lockAccount(ctx, tx, "unlink identity", id)
 	if err != nil {
 		return err
 	}
@@ -358,7 +420,7 @@ func (s *Store) UnlinkIdentity(ctx context.Context, id, provider string) error {
 	if found == 0 {
 		return accounts.ErrNotFound
 	}
-	if !email.Valid && others == 0 {
+	if a.Email == "" && others == 0 {
 		return accounts.ErrLastCredential
 	}
 	if _, err := tx.ExecContext(ctx, s.q(`DELETE FROM account_identities WHERE account_id = ? AND provider = ?`), id, provider); err != nil {
@@ -369,8 +431,8 @@ func (s *Store) UnlinkIdentity(ctx context.Context, id, provider string) error {
 
 // AccountByIdentity implements accounts.Store.
 func (s *Store) AccountByIdentity(ctx context.Context, identity accounts.Identity) (accounts.Account, error) {
-	a, _, err := s.scanAccount(s.db.QueryRowContext(ctx, s.q(`SELECT a.id, a.email, a.password_hash, a.created_at FROM accounts a
-		JOIN account_identities i ON i.account_id = a.id WHERE i.provider = ? AND i.subject = ?`), identity.Provider, identity.Subject))
+	a, _, err := s.scanAccount(s.db.QueryRowContext(ctx, s.q(`SELECT `+accountColumns+` FROM accounts
+		WHERE id = (SELECT account_id FROM account_identities WHERE provider = ? AND subject = ?)`), identity.Provider, identity.Subject))
 	return a, err
 }
 
@@ -392,19 +454,22 @@ func (s *Store) Identities(ctx context.Context, id string) ([]accounts.Identity,
 	return out, s.wrap("identities", rows.Err())
 }
 
-// CreateSession implements accounts.Store. It locks the account's row, so it runs either before a ChangePasswordHash of the account or after it, never in between.
+// CreateSession implements accounts.Store. It locks the account's row, so it runs either before a ChangePasswordHash or SetSuspension of the account or after it, never in between.
 func (s *Store) CreateSession(ctx context.Context, sess accounts.Session) error {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return s.wrap("create session", err)
 	}
 	defer func() { _ = tx.Rollback() }()
-	_, hash, err := s.lockAccount(ctx, tx, "create session", sess.AccountID)
+	a, hash, err := s.lockAccount(ctx, tx, "create session", sess.AccountID)
 	if err != nil {
 		return err
 	}
 	if sess.PasswordHash != "" && sess.PasswordHash != hash {
 		return accounts.ErrInvalidCredentials
+	}
+	if a.Suspension.ActiveAt(sess.Created) {
+		return accounts.ErrSuspended
 	}
 	if _, err := tx.ExecContext(ctx, s.q(`INSERT INTO account_sessions (id, account_id, secret_hash, created_at) VALUES (?, ?, ?, ?)`),
 		sess.ID, sess.AccountID, sess.SecretHash, millis(sess.Created)); err != nil {
@@ -462,4 +527,142 @@ func (s *Store) DeleteAccount(ctx context.Context, id string) error {
 		return accounts.ErrNotFound
 	}
 	return nil
+}
+
+// maxSearchLimit bounds SearchAccounts' limit, so one call cannot read the whole table into memory.
+const maxSearchLimit = 1000
+
+// SearchAccounts implements accounts.Store. A prefix is compared with substr rather than LIKE, so '%' and '_' in it match only themselves. Pages are ordered by the database's ordering of IDs, which for the service's lowercase hex IDs is their byte order.
+func (s *Store) SearchAccounts(ctx context.Context, q accounts.AccountQuery, cursor string, limit int) (accounts.AccountPage, error) {
+	if limit < 1 || limit > maxSearchLimit {
+		return accounts.AccountPage{}, fmt.Errorf("sqlstore: search limit %d is not from 1 to %d", limit, maxSearchLimit)
+	}
+	var where strings.Builder
+	where.WriteString(`id > ?`)
+	args := []any{cursor}
+	prefix := func(column, p string) {
+		if p != "" {
+			fmt.Fprintf(&where, ` AND substr(%s, 1, ?) = ?`, column)
+			args = append(args, utf8.RuneCountInString(p), p)
+		}
+	}
+	prefix("id", q.IDPrefix)
+	prefix("email", q.EmailPrefix)
+	if !q.CreatedFrom.IsZero() {
+		where.WriteString(` AND created_at >= ?`)
+		args = append(args, millis(q.CreatedFrom))
+	}
+	if !q.CreatedBefore.IsZero() {
+		where.WriteString(` AND created_at < ?`)
+		args = append(args, millis(q.CreatedBefore))
+	}
+	if q.Provider != "" || q.Subject != "" {
+		where.WriteString(` AND EXISTS (SELECT 1 FROM account_identities i WHERE i.account_id = accounts.id`)
+		if q.Provider != "" {
+			where.WriteString(` AND i.provider = ?`)
+			args = append(args, q.Provider)
+		}
+		if q.Subject != "" {
+			where.WriteString(` AND i.subject = ?`)
+			args = append(args, q.Subject)
+		}
+		where.WriteString(`)`)
+	}
+	args = append(args, limit+1)
+	rows, err := s.db.QueryContext(ctx, s.q(`SELECT `+accountColumns+` FROM accounts WHERE `+where.String()+` ORDER BY id LIMIT ?`), args...)
+	if err != nil {
+		return accounts.AccountPage{}, s.wrap("search accounts", err)
+	}
+	defer func() { _ = rows.Close() }()
+	var page accounts.AccountPage
+	for rows.Next() {
+		a, _, err := scanAccountRow(rows)
+		if err != nil {
+			return accounts.AccountPage{}, s.wrap("search accounts", err)
+		}
+		page.Accounts = append(page.Accounts, a)
+	}
+	if err := rows.Err(); err != nil {
+		return accounts.AccountPage{}, s.wrap("search accounts", err)
+	}
+	if len(page.Accounts) > limit {
+		page.Accounts = page.Accounts[:limit]
+		page.Next = page.Accounts[limit-1].ID
+	}
+	return page, nil
+}
+
+// SetSuspension implements accounts.Store. It locks the account's row, so a CreateSession of the account runs before it or after it.
+func (s *Store) SetSuspension(ctx context.Context, id string, sp *accounts.Suspension) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return s.wrap("set suspension", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	if _, _, err := s.lockAccount(ctx, tx, "set suspension", id); err != nil {
+		return err
+	}
+	since, until, reason, by := suspensionColumns(sp)
+	if _, err := tx.ExecContext(ctx, s.q(`UPDATE accounts SET suspended_at = ?, suspended_until = ?, suspension_reason = ?, suspended_by = ? WHERE id = ?`),
+		since, until, reason, by, id); err != nil {
+		return s.wrap("set suspension", err)
+	}
+	return s.wrap("set suspension", tx.Commit())
+}
+
+// RemoveIdentity implements accounts.Store.
+func (s *Store) RemoveIdentity(ctx context.Context, id, provider string) error {
+	res, err := s.db.ExecContext(ctx, s.q(`DELETE FROM account_identities WHERE account_id = ? AND provider = ?`), id, provider)
+	if err != nil {
+		return s.wrap("remove identity", err)
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return s.wrap("remove identity", err)
+	}
+	if n == 0 {
+		return accounts.ErrNotFound
+	}
+	return nil
+}
+
+// Sessions implements accounts.Store.
+func (s *Store) Sessions(ctx context.Context, id string) ([]accounts.Session, error) {
+	rows, err := s.db.QueryContext(ctx, s.q(`SELECT id, account_id, secret_hash, created_at FROM account_sessions WHERE account_id = ? ORDER BY created_at, id`), id)
+	if err != nil {
+		return nil, s.wrap("sessions", err)
+	}
+	defer func() { _ = rows.Close() }()
+	var out []accounts.Session
+	for rows.Next() {
+		var sess accounts.Session
+		var created int64
+		if err := rows.Scan(&sess.ID, &sess.AccountID, &sess.SecretHash, &created); err != nil {
+			return nil, s.wrap("sessions", err)
+		}
+		sess.Created = fromMillis(created)
+		out = append(out, sess)
+	}
+	return out, s.wrap("sessions", rows.Err())
+}
+
+// DeleteSessions implements accounts.Store. It locks the account's row, so a session the account opens at the same time is either deleted or created after it.
+func (s *Store) DeleteSessions(ctx context.Context, id string) (int, error) {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return 0, s.wrap("delete sessions", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	if _, _, err := s.lockAccount(ctx, tx, "delete sessions", id); err != nil {
+		return 0, err
+	}
+	res, err := tx.ExecContext(ctx, s.q(`DELETE FROM account_sessions WHERE account_id = ?`), id)
+	if err != nil {
+		return 0, s.wrap("delete sessions", err)
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return 0, s.wrap("delete sessions", err)
+	}
+	return int(n), s.wrap("delete sessions", tx.Commit())
 }

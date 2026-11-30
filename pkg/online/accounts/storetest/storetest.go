@@ -33,6 +33,12 @@ func Run(t *testing.T, open func(t *testing.T) accounts.Store) {
 		{"ConcurrentClaims", testConcurrentClaims},
 		{"ConcurrentUnlinks", testConcurrentUnlinks},
 		{"ConcurrentSignInAndPasswordChange", testConcurrentSignInAndPasswordChange},
+		{"SearchAccounts", testSearchAccounts},
+		{"SearchPagesAreStableAcrossInserts", testSearchPagesAreStable},
+		{"Suspension", testSuspension},
+		{"ConcurrentSuspendAndSignIn", testConcurrentSuspendAndSignIn},
+		{"RemoveIdentity", testRemoveIdentity},
+		{"ListAndDeleteSessions", testListAndDeleteSessions},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) { tt.f(t, open(t)) })

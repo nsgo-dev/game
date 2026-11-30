@@ -27,6 +27,8 @@ var (
 	ErrGuestsDisabled = errors.New("accounts: guest accounts are disabled")
 	// ErrLastCredential reports an attempt to remove the account's last way to sign in.
 	ErrLastCredential = errors.New("accounts: cannot remove the last sign-in method")
+	// ErrSuspended reports a sign-in or refresh of a suspended account. The service returns it as a *SuspendedError, which carries the suspension's end and public reason.
+	ErrSuspended = errors.New("accounts: account suspended")
 )
 
 // Account is one player's account.
@@ -37,6 +39,49 @@ type Account struct {
 	Email string `json:"email,omitempty"`
 	// Created is when the account was created, to the millisecond.
 	Created time.Time `json:"created"`
+	// Suspension is the account's suspension, nil for none. It is left out of the account's JSON, and so out of the player's data export.
+	Suspension *Suspension `json:"-"`
+}
+
+// Suspension keeps an account from signing in and refreshing its sessions until it ends. Its sessions are kept, so they refresh again once it is lifted or over; tokens issued before it began stay valid until they expire.
+type Suspension struct {
+	// Since is when the suspension was set, to the millisecond.
+	Since time.Time
+	// Until is when the suspension ends, to the millisecond; zero means it lasts until an operator lifts it.
+	Until time.Time
+	// Reason is the reason shown to the player, empty for none.
+	Reason string
+	// Actor names who set the suspension, such as "op:ada".
+	Actor string
+}
+
+// ActiveAt reports whether the suspension is in force at t: it has no end or ends after t. A nil suspension is never active.
+func (s *Suspension) ActiveAt(t time.Time) bool {
+	return s != nil && (s.Until.IsZero() || s.Until.After(t))
+}
+
+// AccountQuery selects the accounts SearchAccounts returns. Every field set must match; a zero query matches every account.
+type AccountQuery struct {
+	// IDPrefix matches accounts whose ID starts with it.
+	IDPrefix string
+	// EmailPrefix matches accounts whose normalized email address starts with it.
+	EmailPrefix string
+	// Provider matches accounts with an identity of the provider.
+	Provider string
+	// Subject matches accounts with an identity whose subject is exactly it, of Provider when that is set.
+	Subject string
+	// CreatedFrom, when set, matches accounts created at or after it.
+	CreatedFrom time.Time
+	// CreatedBefore, when set, matches accounts created before it.
+	CreatedBefore time.Time
+}
+
+// AccountPage is one page of SearchAccounts.
+type AccountPage struct {
+	// Accounts are the matching accounts, in ascending order of ID.
+	Accounts []Account
+	// Next is the cursor of the next page, empty when this is the last one.
+	Next string
 }
 
 // Identity is an account's identity at a provider, such as a Game Center player or a Steam user.
@@ -83,7 +128,7 @@ type Store interface {
 	AccountByIdentity(ctx context.Context, identity Identity) (Account, error)
 	// Identities returns the identities linked to an account, sorted by provider; none for an unknown account.
 	Identities(ctx context.Context, id string) ([]Identity, error)
-	// CreateSession stores a new session of an existing account. It returns ErrNotFound for no such account, ErrTaken when the session ID exists, and ErrInvalidCredentials when s.PasswordHash is set and is no longer the account's password hash.
+	// CreateSession stores a new session of an existing account. It returns ErrNotFound for no such account, ErrTaken when the session ID exists, ErrInvalidCredentials when s.PasswordHash is set and is no longer the account's password hash, and ErrSuspended when the account's suspension is in force at s.Created.
 	CreateSession(ctx context.Context, s Session) error
 	// Session returns the session with id, or ErrNotFound.
 	Session(ctx context.Context, id string) (Session, error)
@@ -91,4 +136,14 @@ type Store interface {
 	DeleteSession(ctx context.Context, id string) error
 	// DeleteAccount removes an account and all linked identities and sessions.
 	DeleteAccount(ctx context.Context, id string) error
+	// SearchAccounts returns up to limit (at least 1) accounts matching q with IDs after cursor ("" for the first page), in ascending order of ID, and the cursor of the next page. Paging by ID keeps the pages stable while accounts are created: an account that existed when the search began appears exactly once, wherever new ones land.
+	SearchAccounts(ctx context.Context, q AccountQuery, cursor string, limit int) (AccountPage, error)
+	// SetSuspension sets the suspension of an account, replacing any it has, or lifts it when s is nil. It returns ErrNotFound for no such account. It is atomic with CreateSession: a session of the account is created either before the suspension or after it, and CreateSession refuses one while it is in force.
+	SetSuspension(ctx context.Context, id string, s *Suspension) error
+	// RemoveIdentity removes the account's identity for provider even when it is the account's last way to sign in, for an operator who means to. It returns ErrNotFound for no such account or no identity of the provider.
+	RemoveIdentity(ctx context.Context, id, provider string) error
+	// Sessions returns the sessions of an account, in order of creation and then of ID; none for an unknown account.
+	Sessions(ctx context.Context, id string) ([]Session, error)
+	// DeleteSessions deletes every session of an account and returns how many there were. It returns ErrNotFound for no such account.
+	DeleteSessions(ctx context.Context, id string) (int, error)
 }
