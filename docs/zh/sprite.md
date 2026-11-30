@@ -315,3 +315,7 @@ if len(ops) == 0 {
 ```
 
 批次既会记录 `DrawImageFrom`，也会把精灵记录在 `DrawAtlas` 中，所以应当用 `gametest.ImageDraws(ops)` 检查绘制了什么，而不是统计 `DrawImage` 指令的数量。它返回每个绘制出的图片矩形，包括源矩形、在画布上的四个角、透明度、混合方式、着色、采样方式和裁剪，与记录方式无关。`gametest.AssertSameImages(t, got, want)` 用同样的方式比较两份记录，只比较图片（填充、描边和文字需要另外检查），例如把批次与手写的 `DrawImageFrom` 调用相比；`gametest.RenderOps` 也能渲染 `DrawAtlas`。
+
+### 可选绘制计数器
+
+`Batch.Stats` 可以接收开发诊断用的 `DrawCounter`。它记录 atlas 提交、单精灵提交和精灵级批次中断原因（`tint`、`blend`、`mask`、`effect`、`mirror`、`unevenScale`、`alphaChange`、`lone` 和 `imageChange`），未设置时不会改变渲染。`AtlasCalls` 统计提交次数，`AtlasSprites` 统计这些提交中的精灵数量。
