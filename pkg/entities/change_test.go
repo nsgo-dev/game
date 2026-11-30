@@ -89,3 +89,58 @@ func BenchmarkChangedSince(b *testing.B) {
 		ChangedSince(w, since, func(Entity, *changeHealth) bool { return true })
 	}
 }
+
+func TestChangeTickOrdersLaterChangesAfterIt(t *testing.T) {
+	w := NewWorld()
+	e := w.Spawn()
+	w.ChangeTick()
+	Set(w, e, changeHealth{HP: 1})
+	since := w.ChangeTick()
+	MarkChanged[changeHealth](w, e)
+	var added, changed int
+	AddedSince(w, since, func(Entity, *changeHealth) bool { added++; return true })
+	ChangedSince(w, since, func(Entity, *changeHealth) bool { changed++; return true })
+	if added != 0 || changed != 1 {
+		t.Fatalf("since a tick taken after Set: added=%d changed=%d, want 0 and 1", added, changed)
+	}
+	w.Reset()
+	f := w.Spawn()
+	Set(w, f, changeHealth{HP: 2})
+	added = 0
+	AddedSince(w, since, func(Entity, *changeHealth) bool { added++; return true })
+	if added != 1 {
+		t.Fatalf("after Reset: added=%d, want 1 (the clock must not go back)", added)
+	}
+}
+
+func TestChangeJournalSystemSeesLaterStepsChangesOnce(t *testing.T) {
+	w := NewWorld()
+	e := w.Spawn()
+	Set(w, e, changeHealth{HP: 1})
+	s := NewScheduler()
+	write := false
+	lastRun := w.ChangeTick()
+	var seen []int
+	_ = s.AddSystem("writer", func(w *World, _ time.Duration) {
+		if write {
+			if h, ok := Mut[changeHealth](w, e); ok {
+				h.HP++
+			}
+		}
+	})
+	_ = s.AddSystem("reader", func(w *World, _ time.Duration) {
+		n := 0
+		ChangedSince(w, lastRun, func(Entity, *changeHealth) bool { n++; return true })
+		seen = append(seen, n)
+		lastRun = w.ChangeTick()
+	})
+	for step := 0; step < 3; step++ {
+		write = step == 1
+		if err := s.Step(w, 0); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if len(seen) != 3 || seen[0] != 0 || seen[1] != 1 || seen[2] != 0 {
+		t.Fatalf("reader saw %v changes per step, want [0 1 0]", seen)
+	}
+}

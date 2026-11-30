@@ -183,6 +183,12 @@ if err := entities.LoadWorld(store, "slot1", fresh); err != nil {
 	return err
 }
 ```
+## 组件变更检测
+
+`World.ChangeTick` 返回一个观察点并开启变更日志；每次调用以及 `Scheduler.Step` 运行每个系统之前，时钟都会前进且从不回退，因此取得 tick 之后记录的变更总是带有更晚的 tick。`Store.Set` 为新组件记录 `ChangeAdded`，替换记录 `ChangeChanged`；`Mut` 会在返回指针前标记变更，`MarkChanged` 用于标记通过 `Get` 得到的指针写入。`AddedSince`、`ChangedSince`、`RemovedSince` 和底层的 `EachChange` 会按确定性顺序读取指定 tick 之后的日志。移除记录保留失效的实体句柄，组件指针为 nil。需要独立观察的系统应各自保存一个 tick，并在每次运行结束时重新取得。
+
+日志是增量观察边界。现有 `Each*` 查询保持不变。日志只会被 `Clear` 和 `Reset` 清空；日志裁剪、快照、系统集合和由调度器自动维护的 last-run 游标留待后续工作。
+
 ## 条件系统
 
 向 `Scheduler.AddSystem` 传入 `RunIf(func(*World) bool)`，即可在不改变确定性顺序的情况下按条件运行系统。

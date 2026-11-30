@@ -183,6 +183,12 @@ if err := entities.LoadWorld(store, "slot1", fresh); err != nil {
 	return err
 }
 ```
+## Component change detection
+
+`World.ChangeTick` returns an observation point and turns the change journal on; the clock advances on every call and before every system `Scheduler.Step` runs, and never goes back, so changes recorded after a tick was taken always carry a later one. `Store.Set` records `ChangeAdded` for a new component and `ChangeChanged` for replacement, `Mut` marks a pointer write before returning it, and `MarkChanged` covers writes through a pointer returned by `Get`. `AddedSince`, `ChangedSince`, `RemovedSince` and the lower-level `EachChange` read the journal after a saved tick in deterministic order. A removal record carries the stale entity handle and a nil component pointer. Callers keep one tick per system when they need independent observations, taking a new one at the end of each run.
+
+The journal is an additive observer boundary. Existing `Each*` queries remain unchanged. The journal is only emptied by `Clear` and `Reset`; trimming it, snapshots, system sets and automatic scheduler-owned last-run cursors remain follow-up work.
+
 ## Conditional systems
 
 Pass `RunIf(func(*World) bool)` to `Scheduler.AddSystem` to gate a system without changing its deterministic resolved order.

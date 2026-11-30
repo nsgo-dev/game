@@ -8,7 +8,7 @@ Component stores exposed values but did not tell systems which values were added
 
 ## Decision
 
-`World` keeps a monotonic change tick and an ordered journal keyed by component type and entity. `Set`, `Mut`, `MarkChanged` and `Remove` record changes. `AddedSince`, `ChangedSince`, `RemovedSince` and `EachChange` expose deterministic callbacks without changing existing `Each*` queries.
+`World` keeps a monotonic change tick and an ordered journal keyed by component type and entity. `Set`, `Mut`, `MarkChanged` and `Remove` record changes. `AddedSince`, `ChangedSince`, `RemovedSince` and `EachChange` expose deterministic callbacks without changing existing `Each*` queries. `World.ChangeTick` advances the clock when it hands out an observation point, and `Scheduler.Step` advances it before each system, so a change recorded after a tick was taken always carries a later tick; neither `Clear` nor `Reset` moves the clock back, or a reader holding an older tick would miss the changes that follow. The merge of this branch first dropped the `Step` increment while `ChangeTick` only read the clock, which froze it at 1 after the first change and made every later `ChangedSince` empty; `TestChangeTickOrdersLaterChangesAfterIt` and `TestChangeJournalSystemSeesLaterStepsChangesOnce` cover it.
 
 ## Alternatives considered
 

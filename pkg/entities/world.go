@@ -82,8 +82,11 @@ type World struct {
 type ChangeKind uint8
 
 const (
+	// ChangeAdded records a component set on an entity that did not carry one.
 	ChangeAdded ChangeKind = iota + 1
+	// ChangeChanged records a replaced component or a write marked by Mut or MarkChanged.
 	ChangeChanged
+	// ChangeRemoved records a removed component.
 	ChangeRemoved
 )
 
@@ -94,14 +97,15 @@ type changeRecord struct {
 	tick    uint64
 }
 
-// ChangeTick returns the world's current change clock. Pass a previously saved
-// value to EachChange to observe changes since that point.
+// ChangeTick returns an observation point on the world's change clock and turns change recording on. It advances the clock, so every change recorded after the call carries a later tick: passing the returned value to EachChange, AddedSince, ChangedSince or RemovedSince visits exactly the changes made since the call. Scheduler.Step also advances the clock before each system. The clock never goes back, not even on Clear or Reset.
 func (w *World) ChangeTick() uint64 {
 	if w == nil {
 		return 0
 	}
 	w.changeTracking = true
-	return w.changeTick
+	t := w.changeTick
+	w.changeTick++
+	return t
 }
 
 func (w *World) recordChange(k typeKey, e Entity, kind ChangeKind) {
@@ -404,6 +408,5 @@ func (w *World) Reset() {
 	w.free = nil
 	w.floorGens = nil
 	w.count = 0
-	w.changeTick = 0
 	w.changes = w.changes[:0]
 }

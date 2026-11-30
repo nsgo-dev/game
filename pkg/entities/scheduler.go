@@ -253,6 +253,10 @@ func (s *Scheduler) Step(w *World, dt time.Duration) error {
 		}
 	}
 	for _, idx := range s.order {
+		if w != nil {
+			// Each system run starts a new change tick, so a tick saved by one system orders every change made by later systems after it.
+			w.changeTick++
+		}
 		if s.systems[idx].cond == nil || s.systems[idx].cond(w) {
 			s.systems[idx].fn(w, dt)
 		}
