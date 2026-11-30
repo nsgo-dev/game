@@ -64,6 +64,8 @@ type ScreenCheckOptions struct {
 	Theme *Theme
 	// FallbackBackdrop is the backdrop color used to composite translucent fills when no opaque ancestor fill exists (defaults to #101216).
 	FallbackBackdrop core.Color
+	// PromptFallback returns the readable binding prefix rendered before a prompt's localized label when no prompt icon is available. It is called with the prompt action name. A nil function checks only the localized label.
+	PromptFallback func(action string) string
 }
 
 type flatScreenNode struct {
@@ -299,6 +301,9 @@ func CheckScreen(doc *ScreenDoc, opts ScreenCheckOptions) []ScreenIssue {
 							fontSize = float32(th.Font.Size)
 						}
 						tw, _ := MeasureScreenText(txt, fontSize*scale)
+						if fn.doc.Type == NodePrompt && opts.PromptFallback != nil {
+							tw += measurePromptFallback(opts.PromptFallback(fn.doc.Action), fontSize*scale)
+						}
 						var padX float32
 						if fn.doc.Padding != nil {
 							padX = fn.doc.Padding.Left + fn.doc.Padding.Right
@@ -425,6 +430,14 @@ func CheckScreen(doc *ScreenDoc, opts ScreenCheckOptions) []ScreenIssue {
 	}
 
 	return issues
+}
+
+func measurePromptFallback(prefix string, fontSize float32) float32 {
+	if prefix == "" {
+		return 0
+	}
+	width, _ := MeasureScreenText(prefix, fontSize)
+	return width
 }
 
 func widestPluralForm(pf l10n.PluralForms, fontSize float32) string {

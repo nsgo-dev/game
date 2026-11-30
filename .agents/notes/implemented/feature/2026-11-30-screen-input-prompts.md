@@ -12,6 +12,8 @@ Screen version 1 accepts `prompt` with one `action` and an optional localized `l
 
 The screen canvas refreshes the rendered prompts before it measures its widgets. It reads the live `Actions` and `DeviceTracker` through the existing [glyph-set lookup](2026-11-29-input-glyph-sets.md). The sprite resolver takes a glyph icon key and can return a frame from any atlas. When the frame is unavailable, the screen uses the readable prompt text. The regular UI boxes, labels and sprite rows provide layout and drawing. [Screen files](2026-11-25-gameui-screen-files-yaml.md) defines the surrounding document and validation rules.
 
+`ScreenCheckOptions.PromptFallback` lets a caller supply the runtime binding prefix used when a prompt has no icon. The checker adds that measured prefix to fixed-width prompt overflow checks and leaves icon-backed prompts unchanged.
+
 ## Alternatives considered
 
 Deriving the bar from all project bindings saves authors from writing an action list. A project also declares actions for other screens and contexts, so that approach would produce irrelevant entries and give authors no control of their order.
