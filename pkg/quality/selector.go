@@ -30,6 +30,7 @@ type Selector struct {
 	auto   bool
 	failed [levelCount]bool
 	scale  float32 // 0 uses the level's preset scale.
+	steps  ResolutionSteps
 
 	target, fast       time.Duration
 	window, upgrades   int
@@ -44,10 +45,10 @@ func NewSelector(cfg Config, d Device) (*Selector, error) {
 		return nil, err
 	}
 	start := cfg.StartLevel(d)
-	cfg.Adapt.ResolutionSteps = slices.Clone(cfg.Adapt.ResolutionSteps)
 	target := time.Second / time.Duration(cfg.Adapt.targetFPS())
 	s := &Selector{
 		cfg:      cfg,
+		steps:    slices.Clone(cfg.Adapt.resolutionSteps()),
 		start:    start,
 		level:    start,
 		auto:     true,
@@ -147,7 +148,7 @@ func (s *Selector) Observe(dt time.Duration) bool {
 			floor = s.cfg.Presets.For(s.level - 1).ResolutionScale
 		}
 		current := s.CanvasScale()
-		for _, scale := range s.cfg.Adapt.ResolutionSteps {
+		for _, scale := range s.steps {
 			if scale < current && scale > floor {
 				s.restart()
 				return s.set(s.level, scale)

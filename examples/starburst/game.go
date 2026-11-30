@@ -69,7 +69,7 @@ func NewGameView(cx *core.Scope, seed uint64) (*GameController, core.Node) {
 
 	// The device places the starting preset: a low-end Android phone starts on low. A stored player setting other than auto holds its level instead.
 	config := quality.DefaultConfig()
-	config.Adapt.ResolutionSteps = []float32{0.85, 0.65}
+	config.Adapt.ResolutionSteps = &quality.ResolutionSteps{0.85, 0.65}
 	sel, err := quality.NewSelector(config, quality.DeviceFromEnv(cx.Env()))
 	if err != nil {
 		panic(err) // This example's fixed config is validated by its tests.

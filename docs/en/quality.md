@@ -157,6 +157,8 @@ adapt:
 | `upgrade_windows` | 1 to 100 | 4 |
 | `resolution_steps` | Optional list of strictly descending scales in (0, 1], such as `[0.85, 0.65]` | No intermediate steps |
 
+To configure the same steps in Go, set `cfg.Adapt.ResolutionSteps = &quality.ResolutionSteps{0.85, 0.65}`.
+
 ## In the Starburst example
 
 `examples/starburst` starts Android phones on Low at half canvas resolution with a quarter of the particles and without parallax, floor grid or screen flashes. Auto tries 0.85 between High and Medium and 0.65 between Medium and Low. The HUD's quality button steps through Auto, Low, Medium and High and stores the choice in the player's settings. `BenchmarkArenaPresets` measures one stress-mode step and the cost of recording its draw operations at each level.

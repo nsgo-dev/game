@@ -157,6 +157,8 @@ adapt:
 | `upgrade_windows` | 1 到 100 | 4 |
 | `resolution_steps` | 可选的严格递减比例列表，取值范围为 (0, 1]，例如 `[0.85, 0.65]` | 无中间比例 |
 
+在 Go 中可用 `cfg.Adapt.ResolutionSteps = &quality.ResolutionSteps{0.85, 0.65}` 配置同样的中间比例。
+
 ## Starburst 示例中的用法
 
 `examples/starburst` 让 Android 手机从 Low 档开始。画布分辨率减半，粒子只有四分之一，并关闭视差星空、地面网格和闪屏。Auto 在 High 和 Medium 之间尝试 0.85，在 Medium 和 Low 之间尝试 0.65。HUD 上的画质按钮依次切换 Auto、Low、Medium 和 High，并把选择保存到玩家设置里。`BenchmarkArenaPresets` 测量各档压力模式的单步更新和绘制指令记录开销。

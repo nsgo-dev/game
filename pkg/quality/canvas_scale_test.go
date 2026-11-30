@@ -13,11 +13,12 @@ func TestSelectorReducesCanvasScaleBeforeChangingPreset(t *testing.T) {
 	cfg := quality.DefaultConfig()
 	cfg.Presets.Medium.Sampling = "nearest"
 	cfg.Devices = []quality.DeviceRule{{Model: "test", Level: quality.High}}
-	cfg.Adapt = quality.Adapt{WindowFrames: 10, UpgradeWindows: 1, ResolutionSteps: []float32{1, 0.9, 0.85, 0.7, 0.4}}
+	cfg.Adapt = quality.Adapt{WindowFrames: 10, UpgradeWindows: 1, ResolutionSteps: &quality.ResolutionSteps{1, 0.9, 0.85, 0.7, 0.4}}
 	sel, err := quality.NewSelector(cfg, quality.Device{Model: "test"})
 	if err != nil {
 		t.Fatal(err)
 	}
+	(*cfg.Adapt.ResolutionSteps)[1] = 0.99
 	var levels []quality.Level
 	var scales []float32
 	var samplings []core.ImageSampling

@@ -94,7 +94,17 @@ type Adapt struct {
 	// UpgradeWindows is how many windows in a row must run with nine in ten frames inside 60% of the target frame time before the level steps up, in [1, 100]; DefaultUpgradeWindows when 0.
 	UpgradeWindows int `yaml:"upgrade_windows,omitempty"`
 	// ResolutionSteps lists optional intermediate canvas scales in strictly descending order. Auto tries steps between the current scale and the next lower preset before changing level.
-	ResolutionSteps []float32 `yaml:"resolution_steps,omitempty"`
+	ResolutionSteps *ResolutionSteps `yaml:"resolution_steps,omitempty"`
+}
+
+// ResolutionSteps is a sequence of strictly descending canvas scales in (0, 1].
+type ResolutionSteps []float32
+
+func (a Adapt) resolutionSteps() ResolutionSteps {
+	if a.ResolutionSteps == nil {
+		return nil
+	}
+	return *a.ResolutionSteps
 }
 
 func (a Adapt) targetFPS() int {
@@ -179,8 +189,9 @@ func (c Config) Validate() error {
 	if a.UpgradeWindows != 0 && (a.UpgradeWindows < 1 || a.UpgradeWindows > 100) {
 		return loaderr.Errorf("adapt.upgrade_windows", fmt.Sprintf("set adapt.upgrade_windows to an integer in [1, 100] or omit it for the default (%d)", DefaultUpgradeWindows), "quality: adapt.upgrade_windows %d outside [1, 100]", a.UpgradeWindows)
 	}
-	for i, scale := range a.ResolutionSteps {
-		if !unitScale(scale) || (i > 0 && scale >= a.ResolutionSteps[i-1]) {
+	steps := a.resolutionSteps()
+	for i, scale := range steps {
+		if !unitScale(scale) || (i > 0 && scale >= steps[i-1]) {
 			return loaderr.Errorf(fmt.Sprintf("adapt.resolution_steps[%d]", i), "list scales in (0, 1] from highest to lowest without duplicates", "quality: adapt.resolution_steps[%d] %v is outside (0, 1] or not strictly descending", i, scale)
 		}
 	}
