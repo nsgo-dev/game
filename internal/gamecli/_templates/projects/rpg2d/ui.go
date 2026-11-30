@@ -121,7 +121,14 @@ func newApp(cx *core.Scope, g *Game) *app {
 	a.touch.Haptics = input.NewHaptics(cx)
 	a.actions.WatchKeys(cx)
 	a.actions.WatchGamepads(cx)
-	a.actions.WatchLifecycle(cx)
+	cx.Effect(func() {
+		background := cx.Env().Lifecycle() == core.LifecycleBackground
+		cx.Untrack(func() {
+			if background {
+				a.actions.Reset()
+			}
+		})
+	})
 	a.shown = sceneOf(g.mode)
 	a.scenes.Switch(a.controller(a.shown), nil)
 	loop := &game.Loop{Rate: 60, Update: a.update, Draw: a.draw}
