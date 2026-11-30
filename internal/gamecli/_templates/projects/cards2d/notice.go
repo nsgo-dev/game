@@ -64,7 +64,8 @@ func (g *cardGame) saveNotice() saveNotice {
 }
 
 // saveNoticeView displays player guidance above the table and keeps technical details collapsed.
-func saveNoticeView(cx *core.Scope, current func() saveNotice, retry func()) core.Node {
+func (g *cardGame) saveNoticeView(cx *core.Scope) core.Node {
+	current := g.saveNotice
 	locale := l10n.TemplateLocale(cx.Env().Locale(), []string{"en", "zh"})
 	text := func(key string, args ...l10n.Arg) string { return noticeStrings.T(locale, key, args...) }
 	app := core.App()
@@ -84,6 +85,18 @@ func saveNoticeView(cx *core.Scope, current func() saveNotice, retry func()) cor
 		return details.String()
 	}
 	open := core.NewSignal(cx, false)
+	noticeButton := func(id, key string, onPress func()) core.Node {
+		label := text(key)
+		b := buttonWith(id, label, onPress, func() string { return label })
+		b.OnPress = func(ev core.PressEvent) {
+			// Enter and Space also bind the table's play and draw actions.
+			if ev.Keyboard {
+				g.actions.Reset()
+			}
+			onPress()
+		}
+		return b
+	}
 	return core.View{
 		TestID: "save-notice",
 		Style: core.Style{
@@ -96,10 +109,10 @@ func saveNoticeView(cx *core.Scope, current func() saveNotice, retry func()) cor
 			core.Text{TestID: "save-notice-title", ContentFunc: func() string { return text(current().title) }, Style: core.Style{Color: textColor, FontSize: 16, FontWeight: core.FontWeightBold}},
 			core.Text{TestID: "save-notice-message", ContentFunc: func() string { return text(current().message) }, Style: core.Style{Color: textColor, FontSize: 14}},
 			core.View{Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 8}, Children: []core.Node{
-				buttonWith("save-details-toggle", text("save.details"), func() { open.Set(!open.Get()) }, func() string { return text("save.details") }),
+				noticeButton("save-details-toggle", "save.details", func() { open.Set(!open.Get()) }),
 				core.Show{
 					When: func() bool { return current().canRetry },
-					Then: func(*core.Scope) core.Node { return button(text("save.retry"), retry) },
+					Then: func(*core.Scope) core.Node { return noticeButton("", "save.retry", g.retrySave) },
 				},
 			}},
 			core.Show{
@@ -107,7 +120,7 @@ func saveNoticeView(cx *core.Scope, current func() saveNotice, retry func()) cor
 				Then: func(*core.Scope) core.Node {
 					return core.View{Style: core.Style{Gap: 6, AlignItems: core.AlignStart}, Children: []core.Node{
 						core.Text{TestID: "save-diagnostics", ContentFunc: payload, Style: core.Style{Color: textColor, FontSize: 13}},
-						button(text("save.copy"), func() { cx.SetClipboard(payload()) }),
+						noticeButton("", "save.copy", func() { cx.SetClipboard(payload()) }),
 					}}
 				},
 			},

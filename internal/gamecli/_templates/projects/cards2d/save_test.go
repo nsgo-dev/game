@@ -218,6 +218,52 @@ func TestNewerSaveIsNotOverwritten(t *testing.T) {
 	}
 }
 
+func TestSaveDetailsKeyboardDoesNotPlayOrDrawACard(t *testing.T) {
+	// Resume a table where playing the selected card and drawing are both legal.
+	tb := newTestTable(t, winDeal)
+	selected := -1
+	for range 100 {
+		m, ok := nextMove(tb)
+		if !ok {
+			break
+		}
+		if m.kind == movePlay && tb.canDraw() {
+			selected = slices.Index(tb.hand.Cards(), m.card)
+			break
+		}
+		apply(tb, m)
+	}
+	if selected < 0 {
+		t.Fatal("fixture has no hand that can play and draw")
+	}
+	fixture := tb.snapshot()
+	fixture.Hand[0], fixture.Hand[selected] = fixture.Hand[selected], fixture.Hand[0]
+	data, err := json.Marshal(fixture)
+	if err != nil {
+		t.Fatal(err)
+	}
+	app, g := startGame(t, map[string]string{
+		recordsKey: `{"version":2,"data":{}}`, tableKey: `{"version":1,"data":` + string(data) + `}`,
+	}, nsgotest.Environment(core.Environment{OS: core.OSMacOS, Locale: "en"}))
+	if card := g.selectedCard(); card == nil || !g.table.fits(card) || !g.table.canDraw() {
+		t.Fatal("fixture did not restore the playable hand")
+	}
+	keys := keyControls{app: app, g: g}
+	app.Focus("role:button Save details")
+	before := g.table.snapshot()
+	keys.press("enter")
+	payload := app.Find("save-diagnostics").Text
+	if !reflect.DeepEqual(g.table.snapshot(), before) {
+		t.Fatal("opening Save details played the selected card")
+	}
+
+	app.Focus("role:button Copy details")
+	keys.press("space")
+	if app.Clipboard != payload || !reflect.DeepEqual(g.table.snapshot(), before) {
+		t.Fatal("copying details failed or changed the table")
+	}
+}
+
 const storageFiller = "test-fill-storage"
 
 func fillSaveStorage(t *testing.T, storage core.Storage) {

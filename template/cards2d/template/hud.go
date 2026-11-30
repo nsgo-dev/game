@@ -41,7 +41,7 @@ func (g *cardGame) view() core.Node {
 		Children: []core.Node{
 			core.Show{
 				When: func() bool { return len(g.saveNotice().diagnostics) > 0 },
-				Then: func(cx *core.Scope) core.Node { return saveNoticeView(cx, g.saveNotice, g.retrySave) },
+				Then: g.saveNoticeView,
 			},
 			table,
 		},
@@ -133,7 +133,7 @@ func button(label string, onPress func()) core.Node {
 }
 
 // buttonWith is a native button called label that runs onPress and shows the text text returns, in a view called id when it is set.
-func buttonWith(id, label string, onPress func(), text func() string) core.Node {
+func buttonWith(id, label string, onPress func(), text func() string) base.Button {
 	return base.Button{
 		Label:   label,
 		OnPress: func(core.PressEvent) { onPress() },

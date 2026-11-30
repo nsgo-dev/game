@@ -15,7 +15,7 @@ go tool game playtest
 
 - [`game/cards`](cards.md)：从 `board.yaml` 加载的 `Board`，用鼠标或手指拖动卡牌，规则允许的地方放下，其余的飞回原处；棋盘的 `Accept` 是每一次放下、每一次把手牌接上梯子或扔掉都要经过的规则，无论来自按键、按钮、点按还是拖动；摸牌和把弃牌堆翻过来则经过 `canDraw`。
 - [`game/random`](determinism.md)：第 *n* 局用以 *n* 为种子的 `random.Stream` 洗牌，所以每位玩家的第 *n* 局都是同一局，测试也能指明它们赢下和输掉的是哪几局。
-- [`game/save`](save.md)：每次操作后，进行中的牌局和胜负记录都会存入 `core.Storage`。存档损坏或牌局状态无效时会重新发牌。如果任一存档槽由更新版本写入，游戏会暂停写入两个存档槽，并提示如何恢复保存。写入失败时提供**重试保存**，空间已满时会提示先腾出空间。玩家可打开**存档详情**查看并复制版本、构建号和诊断信息。
+- [`game/save`](save.md)：每次操作后，进行中的牌局和胜负记录都会存入 `core.Storage`。存档损坏或牌局状态无效时会重新发牌。如果任一存档槽由更新版本写入，游戏会暂停写入两个存档槽，并提示如何恢复保存。写入失败时提供**重试保存**，空间已满时会提示先腾出空间。玩家可打开**存档详情**查看并复制版本、构建号和诊断信息。键盘焦点在存档提示按钮上时，回车键和空格键会激活该按钮，牌桌保持原样。
 - [`game/project`](project.md) 和 [`game/input`](input.md)：`game.yaml` 的输入映射把按键和手柄按钮绑定到动作 `left`、`right`、`play`、`discard`、`draw` 和 `deal`，`Project.BindInput` 把它读进 `input.Actions`。
 - [`game/screen`](screen.md)：牌桌在 360×640 点的虚拟分辨率中布局，缩放到任意窗口，在手机上请求竖屏方向（`cx.RequestOrientation(core.OrientationPortrait)`），指针通过同一个视口映射回来。
 - 固定步长的 `game.Loop`、在 `core.Canvas` 上用代码绘制的卡牌，以及显示计数和按钮的原生视图。
