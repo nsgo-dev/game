@@ -195,7 +195,7 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
         run: |
           go tool nsgo test ./internal/repocheck
-          go tool nsgo test ./internal/gamecli -- -run '^(TestReference|TestTemplatesListedInDocs)$'
+          go tool nsgo test ./internal/gamecli -- -run '^(TestReference|TestTemplatesListedInDocs|TestTroubleshootingDocumentsGameErrors)$'
           go tool nsgo test ./pkg/editor -- -run '^(TestShortcutDocsMatchRegistry)$'
           go tool nsgo test ./pkg/editor/editormcp -- -run '^(TestEditorToolReferenceMatchesServer)$'
           go tool nsgo test ./pkg/loot -- -run '^(TestGuideExamplesParse)$'

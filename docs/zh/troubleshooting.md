@@ -12,9 +12,9 @@
 
 项目来自 `nsgo init -template`，它只安装 NSGo 工具，没有安装 game 工具。运行 `go get -tool github.com/nsgo-dev/game/cmd/game@latest`，或使用本仓库的 `game new`，再在该模块中运行 `go tool game`。
 
-### `project: nsgo.yaml disagrees with game.yaml: id is ...`
+### `game project: project: nsgo.yaml disagrees with game.yaml: id is "dev.example.test", game.yaml has "dev.example.updated"`
 
-只编辑了其中一个项目文件。编辑 `game.yaml` 后运行 `go run github.com/nsgo-dev/game/cmd/game project sync`，让镜像字段同步到 `nsgo.yaml`。
+`go tool game project check` 会输出两个文件各自的 ID。在 `game.yaml` 中设定正确的 ID，再运行 `go tool game project sync`，让 `nsgo.yaml` 中的镜像字段与之同步。
 
 ## 平台与发布错误
 
