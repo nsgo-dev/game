@@ -217,11 +217,11 @@ func newNovel(cx *core.Scope) *novel {
 	// Keys count wherever the keyboard focus is, and every connected controller plays.
 	n.actions.WatchKeys(cx)
 	n.actions.WatchGamepads(cx)
+	n.actions.WatchLifecycle(cx)
 	cx.Effect(func() {
 		background := cx.Env().Lifecycle() == core.LifecycleBackground
 		cx.Untrack(func() {
 			if background {
-				n.actions.Reset()
 				n.saveSettings()
 			}
 		})

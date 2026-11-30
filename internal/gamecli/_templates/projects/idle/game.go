@@ -113,14 +113,7 @@ func newHearthGame(cx *core.Scope, data *hearthData) *hearthGame {
 	Project.BindInput(g.actions)
 	g.actions.WatchKeys(cx)
 	g.actions.WatchGamepads(cx)
-	cx.Effect(func() {
-		background := cx.Env().Lifecycle() == core.LifecycleBackground
-		cx.Untrack(func() {
-			if background {
-				g.actions.Reset()
-			}
-		})
-	})
+	g.actions.WatchLifecycle(cx)
 
 	loop := &game.Loop{Rate: 60, Update: g.update, Draw: func(float64) { g.tick.Update(func(n uint64) uint64 { return n + 1 }) }}
 	loop.Run(cx)

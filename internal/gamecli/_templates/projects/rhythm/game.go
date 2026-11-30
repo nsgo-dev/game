@@ -207,6 +207,7 @@ func newRhythmGame(cx *core.Scope) *rhythmGame {
 	}
 	g.actions.WatchKeys(cx)
 	g.actions.WatchGamepads(cx)
+	g.actions.WatchLifecycle(cx)
 	cx.Effect(func() {
 		background := cx.Env().Lifecycle() == core.LifecycleBackground
 		cx.Untrack(func() {
