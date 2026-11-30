@@ -12,7 +12,7 @@ A dedicated server builds without NSGo (`docs/en/server.md` promises the plain G
 
 `pkg/datatable/datatablewatch` sits under its companion package rather than `pkg/tooling` because it is the optional dev-time half of `datatable` itself; the [repository layout](2026-11-27-repository-layout-2.md) rules cover top-level placement, and nested packages share their parent's label.
 
-A dependency-boundary test at the repository root (`deps_test.go`) runs `go list -deps` on the headless packages and fails when any of them pulls in `github.com/nsgo-dev/nsgo`. The package list is one variable, so another headless package joins it later by appending a pattern.
+A dependency-boundary test (`internal/repocheck/headless_deps_test.go`, at the repository root until 2026-11-30) runs `go list -deps` on the headless packages and fails when any of them pulls in `github.com/nsgo-dev/nsgo`. The package list is one variable, so another headless package joins it later by appending a pattern.
 
 ## Alternatives considered
 

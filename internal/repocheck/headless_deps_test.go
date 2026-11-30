@@ -1,4 +1,4 @@
-package game_test
+package repocheck_test
 
 import (
 	"os/exec"
@@ -6,10 +6,7 @@ import (
 	"testing"
 )
 
-// headlessPackages are the importable packages a headless build, such as a
-// dedicated server (docs/en/gameserver.md), links. None of them may depend on
-// NSGo, the platform and windowing layer. Add a package here when another
-// package gets the same headless guarantee.
+// headlessPackages are the importable packages a headless build, such as a dedicated server (docs/en/gameserver.md), links. None of them may depend on NSGo, the platform and windowing layer. Add a package here when another package gets the same headless guarantee. The patterns are relative to the repository root, where TestMain runs the tests.
 var headlessPackages = []string{
 	"./pkg/online/gameserver/...",
 	"./pkg/online/liveops/crashreport",
@@ -17,8 +14,7 @@ var headlessPackages = []string{
 	"./pkg/jsonschema",
 }
 
-// TestHeadlessPackagesDoNotDependOnNSGo fails when a headless package pulls
-// NSGo back in, for example through an import of tooling/hotreload.
+// TestHeadlessPackagesDoNotDependOnNSGo fails when a headless package pulls NSGo back in, for example through an import of tooling/hotreload.
 func TestHeadlessPackagesDoNotDependOnNSGo(t *testing.T) {
 	for _, pattern := range headlessPackages {
 		out, err := exec.Command("go", "list", "-deps", pattern).CombinedOutput()

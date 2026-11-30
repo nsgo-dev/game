@@ -15,7 +15,7 @@ Status: implemented
 - `Crash` stores the first recovered value in a `panicState`, cancels a `context.WithCancel` derived inside `Run`, and after every match's `OnStop` has run `Run` re-panics with that value.
 - A panic inside `OnStop` goes through the same `handlePanic` path, so a failing shutdown hook can no longer kill the process either.
 
-The crash report JSON shape (`CrashReport`, `StepRecord`, the custom `MarshalJSON`) moves to a new package `pkg/online/liveops/crashreport` that imports neither NSGo nor the root `game` package; `liveops` keeps type aliases so existing client code compiles unchanged. The root dependency-boundary test (`deps_test.go`, shared with the datatable work) gains `./pkg/online/liveops/crashreport` so the server and the schema package stay NSGo-free.
+The crash report JSON shape (`CrashReport`, `StepRecord`, the custom `MarshalJSON`) moves to a new package `pkg/online/liveops/crashreport` that imports neither NSGo nor the root `game` package; `liveops` keeps type aliases so existing client code compiles unchanged. The dependency-boundary test (`internal/repocheck/headless_deps_test.go`, shared with the datatable work) gains `./pkg/online/liveops/crashreport` so the server and the schema package stay NSGo-free.
 
 ## Alternatives considered
 

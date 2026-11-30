@@ -286,12 +286,7 @@ func (l *Loop) Run(cx *core.Scope) (stop func()) {
 		leave := lc != core.LifecycleActive
 		if leave && !r.left {
 			r.left = true
-			if l.OnLeave != nil {
-				l.OnLeave(background)
-			}
-			if (l.PauseOnLeave == LeaveInactive) || (l.PauseOnLeave == LeaveBackground && background) {
-				l.SetPaused(true)
-			}
+			l.HandleLeave(background)
 		}
 		if background {
 			r.pause()
@@ -699,4 +694,17 @@ func scaleDuration(d time.Duration, scale float64) time.Duration {
 		return math.MaxInt64
 	}
 	return time.Duration(math.Round(scaled))
+}
+
+// HandleLeave applies leave policy and invokes OnLeave once for a transition away from active.
+func (l *Loop) HandleLeave(background bool) {
+	if l == nil {
+		return
+	}
+	if l.OnLeave != nil {
+		l.OnLeave(background)
+	}
+	if (background && l.PauseOnLeave >= LeaveBackground) || (!background && l.PauseOnLeave == LeaveInactive) {
+		l.SetPaused(true)
+	}
 }

@@ -322,8 +322,7 @@ func TestLoopSimulation(t *testing.T) {
 ```
 ## 退出时保护未保存进度
 
-`game.QuitGuard` 集中处理桌面关闭和退出适配器的判断。没有未保存进度或请求被强制时可以继续，普通请求在存在未保存进度时返回 `QuitAsk`。强制关闭路径可以调用 `SaveForced` 尝试保存，即使保存失败也必须继续退出。
-`Loop.PauseOnLeave` 与 `HandleLeave` 为失去焦点或进入后台时的暂停和保存回调提供统一钩子。
+`save.QuitGuard` 集中处理桌面关闭和退出适配器的判断。没有未保存进度或请求被强制时可以继续，普通请求在存在未保存进度时返回 `QuitAsk`。强制关闭路径可以调用 `SaveForced` 尝试保存，即使保存失败也必须继续退出。
 `Loop.PauseOnLeave` 与 `HandleLeave` 为失去焦点或进入后台时的暂停和保存回调提供统一钩子。
 
 ### 固定步长插值

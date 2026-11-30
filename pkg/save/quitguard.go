@@ -1,4 +1,4 @@
-package game
+package save
 
 // QuitDecision is the result of evaluating an application quit request.
 type QuitDecision uint8
@@ -12,17 +12,13 @@ const (
 	QuitSaveAndAllow
 )
 
-// QuitGuard evaluates whether a quit request needs a user decision. It keeps
-// platform wiring out of game logic so desktop and mobile adapters can share
-// the same fail-safe policy.
+// QuitGuard evaluates whether a quit request needs a user decision. It keeps platform wiring out of game logic so desktop and mobile adapters can share the same fail-safe policy; DirtyState.Decide answers the same question for a close that can save on the spot.
 type QuitGuard struct {
 	Unsaved func() bool
 	Save    func() error
 }
 
-// Decide returns QuitAsk only for non-forced requests with unsaved progress.
-// A forced request returns QuitSaveAndAllow. The caller should invoke SaveForced
-// before continuing, and continue even when that save fails.
+// Decide returns QuitAsk only for non-forced requests with unsaved progress. A forced request returns QuitSaveAndAllow. The caller should invoke SaveForced before continuing, and continue even when that save fails.
 func (g QuitGuard) Decide(forced bool) QuitDecision {
 	if forced {
 		return QuitSaveAndAllow
