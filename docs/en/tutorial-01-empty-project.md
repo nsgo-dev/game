@@ -1,6 +1,6 @@
 # Tutorial 1: An Empty Project
 
-This page is self-contained. Copy the complete `game.go` and `game_test.go` blocks into a new module before running the commands below.
+This page is self-contained: the commands, `nsgo.yaml` and `main.go` below and the complete `game.go` and `game_test.go` at the end of the page are everything chapter 1 needs in a new module.
 
 Create the Go module for Star Catcher, describe the app in `nsgo.yaml`, open a window that paints the playfield in a `Canvas`, and test it without a window.
 
