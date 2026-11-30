@@ -21,7 +21,7 @@ type Caller struct{ AccountID string }
 // RPCFunc handles one game-defined JSON RPC.
 type RPCFunc func(context.Context, Caller, json.RawMessage) (any, error)
 
-// BeforeHook runs after RPC authentication and JSON decoding, before the game RPC. It may return a replacement JSON value or an error. A StatusError exposes a safe 4xx or 5xx response to the caller.
+// BeforeHook runs after RPC authentication and JSON decoding, before the game RPC. It returns a replacement JSON value, nil to keep the body unchanged, or an error. A StatusError exposes a safe 4xx or 5xx response to the caller; a replacement that is not valid JSON is answered with 500, as any other error is.
 type BeforeHook func(context.Context, Caller, string, json.RawMessage) (json.RawMessage, error)
 
 // AfterHook runs after a game RPC returns a result and before that result is encoded. It cannot change the response or reject the call.
@@ -137,6 +137,13 @@ func (b *Backend) RPC(name string, fn RPCFunc) error {
 			rewritten, err := hook(r.Context(), caller, name, raw)
 			if err != nil {
 				writeRPCError(w, err)
+				return
+			}
+			if rewritten == nil {
+				continue
+			}
+			if !json.Valid(rewritten) {
+				http.Error(w, "internal error", http.StatusInternalServerError)
 				return
 			}
 			raw = rewritten

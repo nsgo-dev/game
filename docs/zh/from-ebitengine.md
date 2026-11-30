@@ -26,21 +26,19 @@
 
 Ebitengine 默认每秒调用 60 次 `Update`，每个显示帧调用一次 `Draw`。`game.Loop` 保持同样的分工：`Update` 得到固定的 `dt`，即 `1/Rate` 秒（默认每秒 60 次更新），`Draw` 每个显示帧运行一次，并带上 `alpha`，表示这一帧落在下一次更新之前的多远处。通过 `core.Signal` 把 `alpha` 传给画布，在最近两个状态之间插值，这样在 120 Hz 显示器上运动依然平滑，而更新频率不变。`Loop` 还会在应用进入后台时暂停，并在卡顿后限制单帧补跑的更新次数。见 [Loop](loop.md)。
 
-`ebiten.ActualTPS` 和 `ActualFPS` 没有直接对应物；[gamedebug](gamedebug.md) 叠加层会绘制帧时间曲线，`nsgo dev -fps` 会显示 NSGo 的性能监视器。
-
-代码可以使用 `debug.FrameStats.FPS` 读取实测帧率，使用 `Loop.Steps` 和 `Loop.Elapsed` 读取固定步进进度。诊断时使用这些值，不要用它们改变模拟频率。
+`ebiten.ActualFPS` 对应 [gamedebug](gamedebug.md) 叠加层 `Stats()` 上的 `FPS`，即它记录的各帧的平均帧率（`-tags release` 下为 0）；叠加层还会绘制帧时间曲线，`nsgo dev -fps` 会显示 NSGo 的性能监视器。代替 `ebiten.ActualTPS` 的是 `Loop.Steps()`，它统计已运行的固定更新次数，`Loop.Elapsed()` 则是这些更新推进的模拟时间。诊断时使用这些值，不要用它们改变模拟频率。
 
 ## 着色器、混合模式和遮罩
 
-Kage 着色器对应 `postfx` 包和 `sprite.EffectShader`。精灵的混合行为通过 `sprite.Sprite.Blend` 设置，`sprite.Mask` 提供绘制时的遮罩关系。画布后处理可以用 `postfx.Over` 作用于子树，或用 `postfx.OverScreen` 作用于整个表面。`postfx.Chain` 仍是 Kage 路径，当前 core 桥接层接受 WGSL。
+这里的着色器和 Ebitengine 一样用 Kage 编写：`postfx.Compile` 把多个 Kage 效果串成一条链，`sprite.EffectShader` 用内置的 Kage 精灵效果（调色板替换、着色、溶解、闪白和描边）绘制精灵。`DrawImageOptions.Blend` 对应 `sprite.Sprite.Blend`，`sprite.Sprite.Mask` 用 `sprite.RectMask`、`CircleMask`、`EllipseMask` 或 `PolygonMask` 裁剪精灵。离屏图像加 `DrawRectShader` 的后处理做法对应 `postfx.Over`（作用于画布子树）和 `postfx.OverScreen`（作用于整个表面）；在 NSGo 的 core 着色器效果支持 Kage 之前（目前只接受 WGSL），两者都不改变它们覆盖的内容，真正生效的是在像素缓冲上运行效果链的 `postfx.View`。见 [postfx](postfx.md) 和 [sprite](sprite.md)。
 
 ## 窗口和光标
 
-`ebiten.SetFullscreen`、`SetWindowSize` 和 `SetTPS` 分别对应 `screen.Video` 的窗口与全屏策略，以及 `Loop.Rate` 或 `Loop.DrawRate` 的计时设置。指针捕获对应 `input.Actions.LockPointer` 和 `CursorModeCaptured`，平台限制见输入指南。
+`ebiten.SetFullscreen`、`SetWindowSize` 和 `SetTPS` 分别对应 `screen.Video` 的窗口与全屏策略，以及 `Loop.Rate` 或 `Loop.DrawRate` 的计时设置。`ebiten.SetCursorMode(ebiten.CursorModeCaptured)` 对应在游戏视图上按下时调用的 `input.Actions.LockPointer`，平台限制见 [input](input.md#通过指针锁定实现鼠标视角)。
 
 ## 生命周期和音频
 
-应用进入后台时，`Loop` 会暂停更新。`sound.Mixer` 跟随宿主生命周期，而菜单或断线时是否停止游戏音频仍由游戏控制。需要一起暂停游戏音频时，把游戏的暂停状态连接到 mixer。短音效使用 `sound.Effect`，音乐使用支持前奏和循环段的 `sound.Music`。流式和生成音频仍由对应的开放 issue 跟踪。
+应用进入后台时，`Loop` 会暂停更新。应用在后台时，`sound.Mixer` 不播放任何声音；暂停菜单或断线时是否暂停游戏音频由游戏决定，调用 `Mixer.SetPaused` 即可。短音效使用 `sound.Effect`，`sound.Music` 通过 `PlayWithIntro` 或 `PlaySections` 播放带前奏段和循环段的音乐。流式和生成音频仍由对应的开放 issue 跟踪。
 
 ## 离屏绘制和文本
 
@@ -83,7 +81,7 @@ Ebitengine 直接查询设备（`ebiten.IsKeyPressed`、`inpututil.IsMouseButton
 | `ebiten.IsKeyPressed(ebiten.KeySpace)` | `actions.Bind("jump", input.Key("space"))`，然后 `actions.Pressed("jump")` |
 | `ebiten.IsMouseButtonPressed(ebiten.MouseButtonLeft)` | `actions.Bind("fire", input.MouseButton(core.MouseButtonLeft))`，然后 `actions.Pressed("fire")` |
 | `ebiten.IsStandardGamepadButtonPressed` | 在 `actions.Bind` 中使用 `input.GamepadButton(gamepad.ButtonSouth)`，并调用 `actions.WatchGamepads(cx)` |
-| `ebiten.IsKeyPressed`、`inpututil.IsKeyJustPressed` | 使用 `input.Key` 或 `input.KeyCode`，再调用 `actions.Pressed` 或 `actions.JustPressed` |
+| `inpututil.IsKeyJustPressed(ebiten.KeySpace)` | 在 `Key` 或 `KeyCode` 绑定上调用 `actions.JustPressed("jump")` |
 | `inpututil.IsMouseButtonJustPressed` | `actions.JustPressed` |
 | `inpututil.IsMouseButtonJustReleased` | `actions.JustReleased` |
 | 检查触控位置是否落在按钮矩形内 | `input.TouchRegion(rect)`，或使用 YAML `TouchLayout` 的 `input.TouchControls` |

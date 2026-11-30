@@ -25,7 +25,7 @@ Built-in defaults in `tooling/sizecheck` target typical 2D NSGo games and can be
 For this repository's minimal `./internal/sizeprobe` CI probe, tighter baseline files live in [`benchmarks/`](../../benchmarks/):
 
 - [`benchmarks/web-budget.json`](../../benchmarks/web-budget.json): 8.01 MiB raw / 2.16 MiB gzipped `.wasm` for the four-package probe
-- [`benchmarks/caverun-web-budget.json`](../../benchmarks/caverun-web-budget.json): 27.67 MiB raw / 6.72 MiB gzipped Cave Run `.wasm`
+- [`benchmarks/caverun-web-budget.json`](../../benchmarks/caverun-web-budget.json): 27.67 MiB raw / 6.71 MiB gzipped Cave Run `.wasm`
 - [`benchmarks/caverun-android-aab-budget.json`](../../benchmarks/caverun-android-aab-budget.json): 20 MiB total / 12 MiB per ABI Cave Run `.aab`
 - [`benchmarks/android-aab-budget.json`](../../benchmarks/android-aab-budget.json): 6 MiB total `.aab` / 4 MiB per ABI
 - [`benchmarks/ios-ipa-budget.json`](../../benchmarks/ios-ipa-budget.json): 6 MiB total `.ipa` / 4 MiB executable
@@ -137,9 +137,9 @@ When a budget fails, `game size` still renders the full violation list, category
 - Ship `.aab` bundles to Google Play so users download only their device's ABI instead of every architecture.
 - Prefer compressed audio (`.m4a` / `.ogg`) for music and packed sprite atlases over loose uncompressed PNGs or WAVs.
 - Watch the `Largest Files` table in CI summaries whenever adding new dependencies or assets.
+
 ## Cave Run budgets
 
-Quality checks also track the Cave Run web bundle and Android arm64 package using `benchmarks/caverun-web-budget.json` and `benchmarks/caverun-android-aab-budget.json`. CI runs on Depot runners.
-Cave Run's release budget is tracked separately in [`benchmarks/caverun-web-budget.json`](../../benchmarks/caverun-web-budget.json). CI runners use Depot labels `depot-ubuntu-24.04-4` and `depot-macos-15`.
+Besides the probe, the quality workflow builds Cave Run, a real game, and checks its WebAssembly binary against [`benchmarks/caverun-web-budget.json`](../../benchmarks/caverun-web-budget.json) and its store AAB against [`benchmarks/caverun-android-aab-budget.json`](../../benchmarks/caverun-android-aab-budget.json), both on `depot-ubuntu-24.04-4`.
 
-Release tooling can consume the importable `pkg/tooling/sizereport` report contract. A report carries package byte entries, a total and a budget, and fails through `OverBudget` when the total exceeds the configured threshold.
+Release tooling and the editor's Build and Release screen use the same `tooling/sizecheck` package as `game size`: `MeasureBuiltArtifact` measures a built package by category, `EvaluateBudget` checks a WebAssembly measurement against a budget file, and `CheckMobilePackage` checks a mobile archive, returning a `*BudgetExceededError` when it is over budget.

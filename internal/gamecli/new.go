@@ -93,7 +93,7 @@ func defineNew(a *app, fs *flag.FlagSet) func() error {
 	module := fs.String("module", "", "the module path in go.mod (default: the name in lower case with its words joined by -)")
 	tmpl := fs.String("template", projectTemplates[0].name, "the template to start from: "+strings.Join(names, ", ")+"; -list describes each")
 	from := fs.String("from", "", "copy the game project in this directory, such as an example, an existing project or a template pack, instead of starting from -template; machine-local files are left out")
-	version := fs.String("version", "", "the version of "+gameModule+" to require, such as v0.4.0, a commit or latest (default: this command's own version, or latest for a development build)")
+	version := fs.String("version", "", "the version of "+gameModule+" to require, such as v0.4.0, a commit or latest (default: this command's own version, or main for a development build)")
 
 	return func() error {
 		if *list {
@@ -484,27 +484,30 @@ func checkModulePath(path string) error {
 	return nil
 }
 
-// toolVersion is the version of the game module this command was built from, which a new project then requires, or latest when it was built from a local checkout and so has no version another module can require.
+// devVersion is the version a new project requires when this command has no version of its own, such as a build from a local checkout: the main branch, which is never older than the templates a checkout of it embeds. The latest release can be older than them and fail to build against the NSGo version they require (nsgo-dev/game#2609).
+const devVersion = "main"
+
+// toolVersion is the version of the game module this command was built from, which a new project then requires, or devVersion when it was built from a local checkout and so has no version another module can require.
 func toolVersion() string {
 	info, ok := debug.ReadBuildInfo()
 	if !ok {
-		return "latest"
+		return devVersion
 	}
 	return buildVersion(info)
 }
 
-// buildVersion returns the version of the game module that info records, as the main module (go run …@version, go install) or a dependency (go tool game in another module), or latest when it has none or it is replaced or modified.
+// buildVersion returns the version of the game module that info records, as the main module (go run …@version, go install) or a dependency (go tool game in another module), or devVersion when it has none or it is replaced or modified.
 func buildVersion(info *debug.BuildInfo) string {
 	m := &info.Main
 	if m.Path != gameModule {
 		i := slices.IndexFunc(info.Deps, func(d *debug.Module) bool { return d.Path == gameModule })
 		if i < 0 {
-			return "latest"
+			return devVersion
 		}
 		m = info.Deps[i]
 	}
 	if m.Replace != nil || m.Version == "" || m.Version == "(devel)" || strings.HasSuffix(m.Version, "+dirty") {
-		return "latest"
+		return devVersion
 	}
 	return m.Version
 }

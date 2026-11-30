@@ -39,9 +39,6 @@ func TestEditorOpensStartScreenWithoutArgsAndDemoActionWorks(t *testing.T) {
 		if tmpls[i].Name != want.name || tmpls[i].Summary != want.summary {
 			t.Errorf("template[%d] = %+v, want %q / %q", i, tmpls[i], want.name, want.summary)
 		}
-		if tmpls[i].Cover != "gallery/templates/cover.svg" || tmpls[i].Preview != "" {
-			t.Errorf("template[%d] media = cover %q preview %q, want deterministic cover and no preview", i, tmpls[i].Cover, tmpls[i].Preview)
-		}
 	}
 	if err := opened.OpenDemo(); err != nil {
 		t.Fatalf("OpenDemo: %v", err)

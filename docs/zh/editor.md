@@ -1087,8 +1087,6 @@ func main() {
 
 ## 问题面板与智能体修复建议（#913、#1036）
 
-## 问题面板与智能体修复建议 #913 #1036
-
 打开项目后，视口下方的问题面板（`ProblemsView`）会在 UI 协程之外对项目目录叠加所有已打开且未保存的编辑器文档运行 `assetcheck.CheckWith`（使用编辑器的组件注册表）和 `project.Check`，并在状态栏实时显示问题总数（`Problems: N`）。无论是用户还是智能体在编辑器中完成编辑，都会自动防抖重检（`ProblemCheckDebounce`，默认 80 毫秒），无需先保存即可立即发现问题；打开项目（`OpenProject`）、保存文件（`SaveFile`、`SaveProject`、`SaveClipFile`）、移动文件（`MoveFile`，包括撤销与重做）以及更换组件注册表（`SetComponentRegistry`）后也会自动重检。在编辑器之外修改了文件后，可点击面板上的 Check 按钮（`CheckProblems`）手动触发检查。
 
 每行显示一条问题的 `file:line:column` 位置（`assetcheck.Problem.Location`，场景或 YAML 格式能定位时附带从 1 开始的列号）、Spec 告警图标和错误信息，与在同一项目上运行 `go tool game check` 报告的问题一致，并补充 `project.Check` 发现的项目级问题（例如 `nsgo.yaml` 与 `game.yaml` 不一致、已安装包的文件缺失，或非 `.scene.yaml` 扩展名的自动加载场景无效）。点击某一行（`OpenProblem`）时，会在新标签页中打开对应场景而不会丢失其他标签页的未保存修改，或在文件浏览器中选中非场景文件（`SelectedFile`、`SelectFile`）。归属于当前打开场景对象的活动问题还会直接通过 Spec Problem 叠加层绘制在 2D 视口的活动对象上（2 px 实线问题外框加带告警图标和消息的实心胶囊，可通过 `SetProblemOverlayVisible` 切换），并在场景树对应行显示问题计数徽章（`ObjectProblems`、`ObjectProblemCount`）。
@@ -1805,7 +1803,7 @@ func main() {
 
 `editor.yaml` 可以设置 `agent.builtInEndpoint`、`agent.builtInModel` 与 `agent.builtInFastModel`，让内置 Agent 改连另一个 Anthropic Messages 或 OpenAI 兼容 Chat Completions 服务（网关，或回环地址上的本地服务），并为默认与快速两条路由选择模型 ID（`AgentBuiltInEndpointForSettings`、`AgentBuiltInModelForRoute`）。端点与 `Editor.BuiltInAgentEndpoint` 遵循同一策略，且优先于它：必须是 `https://`，`http://` 只允许回环主机。字段留空时沿用 `DefaultBuiltInAgentEndpoint`、`DefaultBuiltInModel` 与 `DefaultBuiltInFastModel`。在开始界面粘贴 API key 时，会用已配置的端点与快速模型来验证。
 
-`agent.builtInFormat` 接受 `anthropic`（默认）或 `openai`，其他值在加载 `editor.yaml` 时被拒绝。设为 `openai` 时，内置运行器会发送 OpenAI 兼容 Chat Completions 请求，支持函数工具、工具结果、Bearer 认证与重试。`/v1` 端点会解析为 `/v1/chat/completions`，Anthropic 端点继续使用 Messages 路径。这些是仅限本人的设置：代表 Agent 发起的 `ApplySettings` 修改会被拒绝。API key 保存在系统钥匙串中，不会写入 `editor.yaml`。
+`agent.builtInFormat` 接受 `anthropic`（默认）或 `openai`，其他值在加载 `editor.yaml` 时被拒绝。默认值指向 Anthropic 的端点和模型，因此 `openai` 还需要设置 `agent.builtInEndpoint` 与 `agent.builtInModel`，缺少它们的 `editor.yaml` 会被拒绝；`agent.builtInFastModel` 为空时，快速路由使用 `agent.builtInModel`。设为 `openai` 时，内置运行器会发送 OpenAI 兼容 Chat Completions 请求，支持函数工具、工具结果、Bearer 认证与重试。`/v1` 端点会解析为 `/v1/chat/completions`，Anthropic 端点继续使用 Messages 路径。这些是仅限本人的设置：代表 Agent 发起的 `ApplySettings` 修改会被拒绝。API key 保存在系统钥匙串中，不会写入 `editor.yaml`。
 
 `pkg/editor/agentdir`（实验性）把本地代理发现结果记录在版本化的 `agents-cache.yaml` 中：每个代理的路径、`--version` 调用输出的版本、登录状态，以及模型 ID 与推理力度，不会读取代理凭据。`agentdir.Probe` 只查询版本，因此登录状态保持 `unknown`。模型 ID 与推理力度在加载和保存时都必须符合固定的字符集与长度，因此从缓存读出的值可以安全地传回代理的命令行。
 
@@ -1818,4 +1816,5 @@ func main() {
 每一行在写入前脱敏，导出时再脱敏一次（`diaglog.Redactor`）。主目录、已打开项目的根目录与编辑器数据目录分别替换为 `<home>`、`<project>` 与 `<data>`，内置 Agent 已保存的 API key 替换为 `<redacted>`。PEM 私钥、Bearer 令牌、`Authorization` 与 `Cookie` 头的值、名称含 `KEY`、`SECRET`、`TOKEN` 或 `PASSWORD` 的环境变量值、常见 API key 前缀（`sk-`、`ghp_`、`github_pat_`、`xox…-`、`AKIA`、`AIza`）以及电子邮件地址都会被遮盖。URL 只保留协议与主机。
 
 “帮助 → 导出诊断”（`help.exportDiagnostics`）会打开系统保存对话框，保存 `nsgo-game-editor-diagnostics-<UTC 日期与时间>.zip`，其中包含脱敏后的日志文件与版本化的 `manifest.yaml`（[格式](formats.md#编辑器诊断清单)）。不会上传任何内容。`Editor.WriteDiagnostics` 把同样的 zip 写入任意 `io.Writer`。
+
 智能体用量记录本地每周状态中的输入、缓存输入、输出令牌和预估费用计数。模型专属价格表仍由配置的提供商路由决定。

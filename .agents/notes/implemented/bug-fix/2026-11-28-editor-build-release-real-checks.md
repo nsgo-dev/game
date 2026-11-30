@@ -28,7 +28,7 @@ The editor's Build and Release screen (`pkg/editor/build_release.go`) previously
 ## Alternatives considered
 
 - **Running an in-process scene step on every target (including Web, Android, and iOS)**: gives a frame-time number on every platform without needing a browser or emulator. Rejected because host Go CPU timing of an editor scene does not measure WebAssembly/Chromium or mobile GPU/CPU performance and would falsely mark mobile/web frame budgets as met on an unrun target.
-- **A separate `pkg/tooling/sizereport` package**: the first version of this change moved the measuring code into a new package. Rejected after main moved the same code to `pkg/tooling/sizecheck` for `game size`: two packages would hold the same budget and archive code, and `game release` (`nsgo-dev/game#1619`) can share `pkg/tooling/sizecheck` with the editor as it is.
+- **A separate `pkg/tooling/sizereport` package**: the first version of this change moved the measuring code into a new package. Rejected after main moved the same code to `pkg/tooling/sizecheck` for `game size`: two packages would hold the same budget and archive code, and `game release` (`nsgo-dev/game#1619`) can share `pkg/tooling/sizecheck` with the editor as it is. A parallel change for #1619 still added a `sizereport` package (a `Report` of named package sizes, a total and a budget, with `Passed`, `Validate` and `OverBudget`); nothing imported it, and `sizecheck.BudgetReport`, `MobilePackageReport` and `BudgetExceededError` already cover the same pass/fail contract over real measurements, so it was removed and `pkg/tooling/sizecheck` is the only size budget package.
 
 ## Consequences
 

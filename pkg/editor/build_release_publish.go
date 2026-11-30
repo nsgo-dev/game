@@ -304,6 +304,8 @@ type ReleaseUploadItem struct {
 	StatusMessage     string              `json:"statusMessage,omitempty"`
 	ResultURL         string              `json:"resultUrl,omitempty"`
 	Err               string              `json:"err,omitempty"`
+	// AppID is the mini program AppID from nsgo.yaml's miniprogram.appid for a WeChat or Douyin destination, empty for other destinations or when nsgo.yaml sets none. It is not a secret.
+	AppID string `json:"appId,omitempty"`
 }
 
 // ReleaseUploadReviewSnapshot is a thread-safe value copy of the Review uploads confirmation dialog state.
@@ -336,6 +338,8 @@ type ReleaseUploadRequest struct {
 	SizeBytes        int64
 	ReleaseNotesPath string
 	Credential       PublishCredential
+	// AppID is the mini program AppID from nsgo.yaml for a WeChat or Douyin destination, empty otherwise.
+	AppID string
 }
 
 // ReleaseUploadProgress reports incremental upload progress for one artifact.
@@ -994,6 +998,12 @@ func (e *Editor) StorePublishCredential(dest PublishDestination, account, secret
 	if secret == "" {
 		return errors.New("editor: credential secret must not be empty")
 	}
+	if _, mini := miniProgramProvider(dest); mini && strings.TrimSpace(account) != "" {
+		// For a mini program the account field is its AppID, which is project data kept in nsgo.yaml, not in the keychain.
+		if err := e.SetMiniProgramAppID(dest, account); err != nil {
+			return err
+		}
+	}
 	kcAccount := e.publishKeychainAccount(dest)
 	if err := e.activeKeychain().Set(PublishKeychainService, kcAccount, secret); err != nil {
 		return err
@@ -1171,6 +1181,7 @@ func (e *Editor) SetReleaseUploadDestination(platform string, dest PublishDestin
 	}
 	hasCred := e.HasPublishCredential(dest)
 	acc := e.PublishCredentialAccount(dest)
+	appID := e.miniProgramAppID(dest)
 
 	e.buildRelease.mu.Lock()
 	if e.buildRelease.uploadReview.run != nil {
@@ -1185,6 +1196,7 @@ func (e *Editor) SetReleaseUploadDestination(platform string, dest PublishDestin
 			e.buildRelease.uploadReview.items[i].ManualOnly = false
 			e.buildRelease.uploadReview.items[i].HasCredential = hasCred
 			e.buildRelease.uploadReview.items[i].CredentialAccount = acc
+			e.buildRelease.uploadReview.items[i].AppID = appID
 			found = true
 			break
 		}
@@ -1384,6 +1396,10 @@ func (e *Editor) buildReviewUploadItems() []ReleaseUploadItem {
 			track = itchChannelsLabel(p.Platform, p.Targets, nsgoCfg.ItchChannels)
 		}
 		cred := lookupCred(dest)
+		var appID string
+		if provider, ok := miniProgramProvider(dest); ok {
+			appID = nsgoCfg.MiniProgramAppID[provider]
+		}
 		items = append(items, ReleaseUploadItem{
 			Platform:          p.Platform,
 			PlatformName:      p.Name,
@@ -1400,6 +1416,7 @@ func (e *Editor) buildReviewUploadItems() []ReleaseUploadItem {
 			Included:          p.Status == BuildPresetDone || p.Result != nil,
 			HasCredential:     cred.hasCred,
 			CredentialAccount: cred.account,
+			AppID:             appID,
 			Status:            UploadStatusPending,
 		})
 	}
@@ -1607,14 +1624,10 @@ func (e *Editor) executeConfirmedReleaseUploads(
 			notifyUI()
 			continue
 		}
-		if item.Destination == PublishDestWeChat || item.Destination == PublishDestDouyin {
-			provider := "wechat"
-			if item.Destination == PublishDestDouyin {
-				provider = "douyin"
-			}
+		if provider, ok := miniProgramProvider(item.Destination); ok {
 			if err := ValidateMiniProgramPreflight(MiniProgramPreflight{
 				Provider:  provider,
-				AppID:     item.CredentialAccount,
+				AppID:     item.AppID,
 				Version:   item.Version,
 				UploadKey: secret,
 			}); err != nil {
@@ -1644,6 +1657,7 @@ func (e *Editor) executeConfirmedReleaseUploads(
 			ArtifactName:     item.ArtifactName,
 			SizeBytes:        item.SizeBytes,
 			ReleaseNotesPath: notesAbs,
+			AppID:            item.AppID,
 			Credential: PublishCredential{
 				Destination: item.Destination,
 				Account:     item.CredentialAccount,
@@ -2157,8 +2171,9 @@ func buildNSGoPublishEnv(baseEnv []string, req ReleaseUploadRequest) ([]string, 
 	case PublishDestWeChat, PublishDestDouyin:
 		env = unsetEnvVars(env, "BUTLER_API_KEY", "NSGO_PLAY_SERVICE_ACCOUNT", "NSGO_APP_STORE_KEY", "NSGO_APP_STORE_KEY_ID", "NSGO_APP_STORE_ISSUER", "NSGO_MINIPROGRAM_UPLOAD_KEY")
 		env = setEnvVar(env, "NSGO_MINIPROGRAM_UPLOAD_KEY", secret)
-		if account := strings.TrimSpace(req.Credential.Account); account != "" {
-			env = setEnvVar(env, "NSGO_MINIPROGRAM_APP_ID", account)
+		env = unsetEnvVars(env, "NSGO_MINIPROGRAM_APP_ID")
+		if appID := strings.TrimSpace(req.AppID); appID != "" {
+			env = setEnvVar(env, "NSGO_MINIPROGRAM_APP_ID", appID)
 		}
 	default:
 		return nil, nil, fmt.Errorf("%w: %q", ErrInvalidPublishDestination, req.Destination)

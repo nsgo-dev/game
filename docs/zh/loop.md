@@ -200,7 +200,7 @@ loop.Run(cx)
 
 - **`core.LifecycleBackground`**（桌面端窗口最小化、隐藏或被完全遮挡；iOS/Android 应用退到后台）：循环取消挂起的帧请求，不再运行任何更新。
 - **`core.LifecycleActive` 或 `core.LifecycleInactive`**（窗口可见，包括桌面端失焦但可见）：循环照常运行。从后台切回前台时，它会把时钟锚点重置为 `cx.Now()`，离开期间不会触发任何补帧更新。
-- 将 `PauseOnLeave` 设为 `LeaveInactive` 可在失去焦点时暂停一次，设为 `LeaveBackground` 则只在进入后台时暂停。暂停状态会一直保留，直到调用 `SetPaused(false)`。每次离开 active 生命周期时，`OnLeave` 会调用一次，并接收一个表示是否进入后台的参数，适合在这里保存进度。
+- 将 `PauseOnLeave` 设为 `LeaveInactive` 可在失去焦点时暂停一次，设为 `LeaveBackground` 则只在进入后台时暂停。暂停状态会一直保留，直到调用 `SetPaused(false)`。每次离开 active 生命周期时，`OnLeave` 会调用一次，并接收一个表示是否进入后台的参数，适合在这里保存进度。它读取的信号不会让循环订阅，因此这些信号之后变化也不会再次调用它。
 
 以下任一情况发生时，循环会永久结束：
 

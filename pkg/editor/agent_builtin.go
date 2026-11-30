@@ -357,12 +357,15 @@ func (e *Editor) agentRouteDisplayLabel(route AgentModelRoute) string {
 	}
 }
 
-// AgentBuiltInModelForRoute returns the model ID for route: agent.builtInModel or agent.builtInFastModel from editor settings when set, otherwise DefaultBuiltInModel or DefaultBuiltInFastModel.
+// AgentBuiltInModelForRoute returns the model ID for route: agent.builtInModel or agent.builtInFastModel from editor settings when set, otherwise DefaultBuiltInModel or DefaultBuiltInFastModel. With agent.builtInFormat openai the fast route falls back to agent.builtInModel, since the Anthropic defaults name no model an OpenAI-compatible server serves.
 func (e *Editor) AgentBuiltInModelForRoute(route AgentModelRoute) string {
 	cfg := e.builtInProviderSettings()
 	if route == AgentRouteBuiltInFast {
 		if cfg.fastModel != "" {
 			return cfg.fastModel
+		}
+		if cfg.format == BuiltInFormatOpenAI && cfg.model != "" {
+			return cfg.model
 		}
 		return DefaultBuiltInFastModel
 	}

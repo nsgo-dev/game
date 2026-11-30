@@ -74,3 +74,35 @@ func TestCompareReportsPackageRemovedFromBaseStability(t *testing.T) {
 		t.Fatalf("report = %q, breaking = %v", report, breaking)
 	}
 }
+
+func TestHasChangelogNeedsAChangedOrRemovedFragmentBullet(t *testing.T) {
+	root := t.TempDir()
+	write := func(name, body string) {
+		t.Helper()
+		if err := os.MkdirAll(filepath.Join(root, "changelog.d"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(root, "changelog.d", name), []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// A released CHANGELOG.md names packages under Changed, which must not excuse a new break.
+	if err := os.WriteFile(filepath.Join(root, "CHANGELOG.md"), []byte("## 0.1.0\n\n### Changed\n\n- `editor`: moved (#1).\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if hasChangelog(root, "game/pkg/editor") {
+		t.Fatal("CHANGELOG.md excused an unreleased break")
+	}
+	write("README.md", "### Changed\n\n- `game/editor`: example.\n")
+	write("added.md", "### Added\n\n- `editor`: a new panel (#2).\n\n### Changed\n\n- `editorkit`: renamed (#2).\n")
+	if hasChangelog(root, "game/pkg/editor") {
+		t.Fatal("a bullet under Added, a longer package name or the fragments README excused the break")
+	}
+	write("changed.md", "### Removed\n\n- `game/editor`: `Old` is gone (#3).\n")
+	if !hasChangelog(root, "game/pkg/editor") {
+		t.Fatal("a Removed bullet naming the package was not found")
+	}
+	if !hasChangelog(root, "game/pkg/editor") || hasChangelog(root, "game/pkg/sprite") {
+		t.Fatal("the bullet was credited to another package")
+	}
+}

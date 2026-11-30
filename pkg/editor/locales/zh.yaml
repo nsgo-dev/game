@@ -903,6 +903,9 @@ strings:
   buildRelease.logPaused: 已暂停
   buildRelease.mcpBridgeDevice: MCP 桥接 · {device}
   buildRelease.metaLine: 基于 {branch} 分支的 {commit} · 上次发布 {lastRelease}
+  buildRelease.miniAppID: AppID {appid} · {track}
+  buildRelease.miniAppIDMissing: 缺少 AppID：请在 nsgo.yaml 中设置 miniprogram.appid.{provider}
+  buildRelease.miniPreviewUnavailable: 手机预览二维码暂不可用：nsgo publish 还不能调用 {dest} 开发者工具的预览（nsgo-dev/nsgo#2723）
   buildRelease.neverInProjectFiles: 绝不写入项目文件
   buildRelease.noBuiltPackage: 没有构建产物
   buildRelease.noPresets: 尚未配置任何导出预设。

@@ -30,7 +30,7 @@ log.Fatal(http.ListenAndServe(":8080", b))
 
 ## RPCs
 
-`RPC` serves `POST /v1/rpc/{name}`. A name is letters, digits, `-`, `_` and `.`, and each name is registered once. Every call runs the authentication function given to `New`, which returns the `Caller` passed to the handler together with the raw JSON body; without an authentication function every RPC answers 401. `AddBeforeHook` callbacks run in registration order after authentication and may rewrite the JSON body or return a client-visible `StatusError`. `AddAfterHook` callbacks run in registration order after a successful RPC, observe the authenticated caller, final request body and result, and cannot change the response.
+`RPC` serves `POST /v1/rpc/{name}`. A name is letters, digits, `-`, `_` and `.`, and each name is registered once. Every call runs the authentication function given to `New`, which returns the `Caller` passed to the handler together with the raw JSON body; without an authentication function every RPC answers 401. `AddBeforeHook` callbacks run in registration order after authentication and may rewrite the JSON body (returning nil keeps it; a replacement that is not valid JSON answers 500) or return a client-visible `StatusError`. `AddAfterHook` callbacks run in registration order after a successful RPC, observe the authenticated caller, final request body and result, and cannot change the response.
 
 | Case | Status |
 | --- | --- |

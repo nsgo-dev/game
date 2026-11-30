@@ -25,7 +25,7 @@
 针对本仓库最小的 `./internal/sizeprobe` CI 探针，[`benchmarks/`](../../benchmarks/) 目录维护了更严格的基线预算文件：
 
 - [`benchmarks/web-budget.json`](../../benchmarks/web-budget.json)：四包探针原始 `.wasm` 8.01 MiB / gzip 后 2.16 MiB
-- [`benchmarks/caverun-web-budget.json`](../../benchmarks/caverun-web-budget.json)：Cave Run 原始 `.wasm` 27.67 MiB / gzip 后 6.72 MiB
+- [`benchmarks/caverun-web-budget.json`](../../benchmarks/caverun-web-budget.json)：Cave Run 原始 `.wasm` 27.67 MiB / gzip 后 6.71 MiB
 - [`benchmarks/caverun-android-aab-budget.json`](../../benchmarks/caverun-android-aab-budget.json)：Cave Run `.aab` 总计 20 MiB / 每 ABI 12 MiB
 - [`benchmarks/android-aab-budget.json`](../../benchmarks/android-aab-budget.json)：`.aab` 总计 6 MiB / 单 ABI 4 MiB
 - [`benchmarks/ios-ipa-budget.json`](../../benchmarks/ios-ipa-budget.json)：`.ipa` 总计 6 MiB / 主程序 4 MiB
@@ -137,9 +137,9 @@ go run github.com/nsgo-dev/game/cmd/game size -kind aab release/MyGame.aab
 - 面向 Google Play 发布 `.aab`，让商店只下发目标设备对应的 ABI，避免用户下载多余架构的原生库。
 - 背景音乐优先使用压缩格式（`.m4a` / `.ogg`），精灵图片尽量打包为图集，避免散落大量未压缩资源。
 - 引入新依赖或新资源后，留意 CI 摘要中的 `Largest Files` 表格变化。
+
 ## Cave Run 预算
 
-质量检查还会使用 `benchmarks/caverun-web-budget.json` 与 `benchmarks/caverun-android-aab-budget.json` 跟踪 Cave Run Web 和 Android arm64 包。CI 在 Depot runner 上运行。
-Cave Run 的发布预算单独记录在 [`benchmarks/caverun-web-budget.json`](../../benchmarks/caverun-web-budget.json)。CI runner 使用 Depot 标签 `depot-ubuntu-24.04-4` 与 `depot-macos-15`。
+除探针外，质量工作流还会构建真实游戏 Cave Run，在 `depot-ubuntu-24.04-4` 上对照 [`benchmarks/caverun-web-budget.json`](../../benchmarks/caverun-web-budget.json) 检查其 WebAssembly 二进制，对照 [`benchmarks/caverun-android-aab-budget.json`](../../benchmarks/caverun-android-aab-budget.json) 检查其商店 AAB。
 
-发布工具可以使用可导入的 `pkg/tooling/sizereport` 报告契约。报告包含包字节条目、总大小和预算，超过配置上限时 `OverBudget` 返回失败。
+发布工具和编辑器的 Build and Release 界面与 `game size` 共用 `tooling/sizecheck` 包：`MeasureBuiltArtifact` 按类别测量已构建的包，`EvaluateBudget` 对照预算文件检查 WebAssembly 测量结果，`CheckMobilePackage` 检查移动端归档，超出预算时返回 `*BudgetExceededError`。

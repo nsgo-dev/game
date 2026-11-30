@@ -909,7 +909,7 @@ devices:
       icon: key_space
       glyph: Space
   xbox:
-    A:
+    south:
       label: '[A]'
       icon: gamepad_xbox_a
       glyph: A
@@ -1850,7 +1850,7 @@ reminders:
 
 | Files | Version | Read and written by | Fields |
 | --- | --- | --- | --- |
-| Any `.yaml` file the game embeds, such as `ads.yaml` | `version: 1` | `liveops.ParseAds`, `liveops.EncodeAds` | [liveops](liveops.md#ads) |
+| Any `.yaml` file the game embeds, such as `ads.yaml` | `version: 1` | `liveops.ParseAds`, `liveops.EncodeAds` | [liveops](liveops.md#mini-game-ads) |
 
 ```yaml
 # yaml-language-server: $schema=https://game.nsgo.dev/schemas/ads.v1.json
@@ -2790,7 +2790,7 @@ hidden:
 
 | Files | Version | Read and written by | Fields |
 | --- | --- | --- | --- |
-| `manifest.yaml` inside the zip that Help → Export Diagnostics saves (`diaglog.ManifestName`) | `version: 1` | `diaglog.ParseManifest`, `diaglog.EncodeManifest`, `diaglog.Export` | [Editor](editor.md#problems-panel-and-live-agent-proposed-fixes-913-1036) |
+| `manifest.yaml` inside the zip that Help → Export Diagnostics saves (`diaglog.ManifestName`) | `version: 1` | `diaglog.ParseManifest`, `diaglog.EncodeManifest`, `diaglog.Export` | [Editor](editor.md#editor-diagnostics) |
 
 `editorVersion`, `goVersion` and `nsgoVersion` are the versions the editor was built with, omitted when the build records none; `os` and `arch` are its `GOOS` and `GOARCH`; `projectVersion` is the `version` of the open project's `game.yaml`, omitted without a project. `entries` lists every log file in the zip, sorted by `name`, with its `size` in bytes after redaction. Unknown fields, a second YAML document and any version other than 1 are refused.
 

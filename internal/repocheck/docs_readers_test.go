@@ -45,6 +45,7 @@ var docsNonReaders = map[string]string{
 	"tools/agenteval/agent_test.go":                "checks the prompt names the staged docs; the staged docs are the tasks' context_docs, which TestAgentEvalContextDocsExist checks",
 	"tools/agenteval/agenteval_test.go":            "fixture tasks, and the tasks' context_docs, which TestAgentEvalContextDocsExist checks",
 	"tools/agenteval/compare_test.go":              "a criterion named docs",
+	"tools/apidiffcheck/main_test.go":              "writes CHANGELOG.md and changelog.d fragments in a temporary directory",
 	"tools/changelog/main_test.go":                 "reads CHANGELOG.md, which internal/ciscope classifies as full, and writes changelog.d fragments in a temporary directory",
 }
 

@@ -31,7 +31,7 @@ The starter includes an animated sprite, tap-to-score input, and tests. Its sett
 
 NSGo's own command writes the same starter from the template module, without the `game` tool: `nsgo init -template github.com/nsgo-dev/game/template -module example.com/mygame mygame`, with an NSGo command that supports [Go module templates](https://nsgo.dev/docs/getting-started/#templates-from-go-modules), such as the installed `nsgo` of v0.4.0 or later. Its `game.yaml` and `nsgo.yaml` name the game `Starter Game` until you edit them.
 
-From a checkout of this repository, `go run ./cmd/game new ../mygame` creates a project from the starter in `template/template/`; a command built from a checkout has no version of its own, so the project requires the latest published game layer unless `-version` names another. From the checkout itself, run the original starter with `go tool nsgo dev ./template/template`.
+From a checkout of this repository, `go run ./cmd/game new ../mygame` creates a project from the starter in `template/template/`; a command built from a checkout has no version of its own, so the project requires the game layer on the `main` branch, which is never older than the templates in the checkout, unless `-version` names another. From the checkout itself, run the original starter with `go tool nsgo dev ./template/template`.
 
 Add `resources/` for files your game loads at runtime and `assets/` for files the tool uses to build the app, such as app icons:
 

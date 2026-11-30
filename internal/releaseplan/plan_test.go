@@ -294,6 +294,21 @@ itch:
 	}
 }
 
+func TestReadNSGoSettingsMiniProgramAppID(t *testing.T) {
+	dir := t.TempDir()
+	yamlText := "name: Demo\nid: dev.example.demo\nversion: 1.0.0\nminiprogram:\n  appid:\n    wechat: ' wxd678efh567hg6787 '\n    douyin: ''\n"
+	if err := os.WriteFile(filepath.Join(dir, project.NSGoFileName), []byte(yamlText), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	got, err := ReadNSGoSettings(dir)
+	if err != nil {
+		t.Fatalf("ReadNSGoSettings: %v", err)
+	}
+	if want := map[string]string{"wechat": "wxd678efh567hg6787"}; !reflect.DeepEqual(got.MiniProgramAppID, want) {
+		t.Fatalf("MiniProgramAppID = %v, want %v", got.MiniProgramAppID, want)
+	}
+}
+
 func TestBuildHostFilteringAndUnsignedIOS(t *testing.T) {
 	dir := t.TempDir()
 	if err := os.WriteFile(filepath.Join(dir, project.NSGoFileName), []byte("name: Demo\nid: dev.example.demo\nversion: 1.0.0\n"), 0o644); err != nil {
