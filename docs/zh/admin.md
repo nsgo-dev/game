@@ -126,7 +126,7 @@ accountsd admin-token -config accounts.yaml -key key.pem -operator ci -ttl 24h
 | 审计日志 | 某个服务的审计日志，可按执行者、动作和时间筛选 | `audit.read` |
 | 运维人员 | 当前生效的运维人员文件中的运维人员和角色（`GET /admin/v1/operators`），只读：`operators.yaml` 仍是唯一的事实来源 | `operators.read` |
 
-破坏性操作会打开确认框，要求填写理由。控制台把理由放在 `X-Admin-Reason` 头中发送，并做百分号编码，因为浏览器只能以 Latin-1 发送头的值；监听地址把它作为 `reason` 写入这次调用的审计记录，除非路由自己记录了理由（如封禁和隐藏），并对超过 500 字节或含控制字符的理由回答 400。工具也可以发送这个头。
+破坏性操作会打开确认框，要求填写理由。控制台把理由放在 `X-Admin-Reason` 头中发送，并做百分号编码，因为浏览器只能以 Latin-1 发送头的值；监听地址把它作为 `reason` 写入这次调用的审计记录，除非路由自己记录了理由（如封禁和隐藏），并对超过 500 字节或含控制字符的理由回答 400；确认框不允许运维人员提交更长的理由。工具也可以发送这个头。理由在 API 层面是可选的：监听地址从不要求理由，工具或持 bearer 令牌的调用方可以不带理由执行破坏性调用，只有控制台强制要求填写。
 
 当每个服务的管理监听地址各在自己的源上时，给提供控制台的监听地址一个 `console.yaml`（[格式](formats.md#运维控制台)），写明其他每个监听地址的源，并在其他每个监听地址的 `allowedOrigins` 中列出控制台的源：
 
@@ -139,7 +139,7 @@ services:
   server: https://admin-server.example.com
 ```
 
-由于这些 Cookie 是 `SameSite=Strict`，只有当控制台与监听地址属于同一站点（同一个可注册域名，端口不限）时，浏览器才会把监听地址的会话 Cookie 发给它。游戏服务器要提供控制台，就在构建其 `admin.Server` 时把 `Options.Console` 设为 `console.Handler`。该页面拒绝被嵌入框架。
+由于这些 Cookie 是 `SameSite=Strict`，只有当控制台与监听地址属于同一站点时，浏览器才会把监听地址的会话 Cookie 发给它。因此 `console.yaml` 中的每个源都必须与控制台自身的源使用相同的协议，并共享同一个可注册域名（公共后缀下一级的部分，端口不限）：`admin-accounts.example.com` 和 `admin-cloudsave.example.com` 是同一站点，但 `admin-accounts.internal` 和 `admin-cloudsave.internal` 是两个站点，因为 `.internal` 不是公共后缀，每个名字各自算作一个域名；`http://` 与 `https://` 的源也永远不属于同一站点。源不满足这一点时，登录看似成功，但之后对其他监听地址的每次调用都会回答 401。当服务需要 TOTP 时，登录每个监听地址都要一个新的验证码，因为共享同一运维人员文件的监听地址对每个验证码只接受一次。游戏服务器要提供控制台，就在构建其 `admin.Server` 时把 `Options.Console` 设为 `console.Handler`。该页面拒绝被嵌入框架，其 `Content-Security-Policy` 只允许从自身的源加载脚本，只允许连接自身的源和 `console.yaml` 列出的源。
 
 控制台的 WebAssembly 模块为 23.2 MiB，gzip 后 5.5 MiB；浏览器首次加载下载的整个构建为 5.8 MiB（模块以 gzip 形式发送）。[`benchmarks/admin-console-budget.json`](../../benchmarks/admin-console-budget.json) 为它设定预算，超出时该包的测试失败。带哈希的文件缓存一年，所以之后的加载只获取页面及其配置。`go generate ./pkg/online/admin/console` 会重新构建它，并在 `dist.inputs` 中记录构建所用的输入；控制台的源码或依赖改变而未重新构建时，CI 失败。
 
@@ -161,7 +161,7 @@ services:
 
 响应为 `{"records": [{"time", "actor", "action", "subject", "data"}], "next", "corrupt"}`，按写入顺序排列；没有更多记录时不含 `next`，`corrupt` 在不为零时出现，统计因不是记录而被跳过的行，例如因崩溃而写了一半的行。仍在写入的最后一行留待以后读取。
 
-另有两个路由服务于控制台和工具。`GET /admin/v1/operators` 面向拥有 `operators.read` 的运维人员，回答 `{"operators": [{"id", "role", "password", "totp", "tokensNotBefore"}], "roles": {"<role>": ["<pattern>"]}}`：当前生效文件中的运维人员、每人是否有密码以及是否需要 TOTP（从不返回哈希），以及每个角色（包括内置角色）的权限模式。`GET /admin/v1/health` 面向拥有 `health.read` 的运维人员，回答 `{"service", "ready", "error", "metrics"}`：服务的就绪检查、失败原因，以及 Prometheus 文本格式的指标，与其指标监听地址提供的相同；守护进程通过 `ListenOptions.Health` 传入各自的 `servicehealth.Health`，没有它的监听地址回答 404。内置 `viewer` 角色的 `*.read` 同时授予这两项权限。
+另有两个路由服务于控制台和工具。`GET /admin/v1/operators` 面向拥有 `operators.read` 的运维人员，回答 `{"operators": [{"id", "role", "password", "totp", "tokensNotBefore"}], "roles": {"<role>": ["<pattern>"]}}`：当前生效文件中的运维人员（从不返回哈希），以及每个角色（包括内置角色）的权限模式。每人是否有密码以及是否需要 TOTP 只列给同时拥有 `operators.read.auth` 的运维人员，因为它能看出哪些账号没有第二因素；否则没有 `password` 和 `totp`。`GET /admin/v1/health` 面向拥有 `health.read` 的运维人员，回答 `{"service", "ready", "error", "metrics"}`：服务的就绪检查、失败原因（只给同时拥有 `health.read.detail` 的运维人员，因为错误可能含有内部主机名；对其他人，守护进程把它写进日志），以及 Prometheus 文本格式的指标，与其指标监听地址提供的相同；守护进程通过 `ListenOptions.Health` 传入各自的 `servicehealth.Health`，没有它的监听地址回答 404。内置 `viewer` 角色的 `*.read` 授予 `operators.read` 和 `health.read`，但不授予 `operators.read.auth` 和 `health.read.detail`，内置角色中只有 `owner` 拥有后两者。
 
 ## 服务的路由
 

@@ -3,6 +3,9 @@
 .nsgo/
 /examples/*/dist/
 /examples/tutorial/*/dist/
+# The operator console's web build is committed: package console embeds it (go generate ./pkg/online/admin/console). The negation keeps it tracked when a contributor's global excludes list dist/.
+!/pkg/online/admin/console/dist/
+!/pkg/online/admin/console/dist/**
 
 # The website's dependencies and build output
 node_modules/

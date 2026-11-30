@@ -1,0 +1,13 @@
+{
+  "version": "0.1.0",
+  "release": true,
+  "base": "/admin/",
+  "wasm": "app.83be0967d2.wasm",
+  "wasmSize": 24312557,
+  "exec": "wasm_exec.0c949f4996.js",
+  "worker": "nsgo-worker.1ccbddb1a2.js",
+  "loader": "nsgo.455f930283.js",
+  "resources": {
+    "THIRD_PARTY_NOTICES.txt": "THIRD_PARTY_NOTICES.c825f8710a.txt"
+  }
+}

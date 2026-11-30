@@ -1,0 +1,7 @@
+{
+  "id": "dev.nsgo.game.console",
+  "name": "Operator Console",
+  "short_name": "Operator Console",
+  "start_url": ".",
+  "display": "standalone"
+}

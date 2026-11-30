@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"net/http"
+	"strconv"
 
 	"github.com/nsgo-dev/nsgo/base"
 	"github.com/nsgo-dev/nsgo/core"
@@ -10,6 +11,9 @@ import (
 
 	"github.com/nsgo-dev/game/pkg/online/admin/console/internal/web/locales"
 )
+
+// maxReasonBytes is the longest reason the admin listeners accept in the reason header, in UTF-8 bytes once decoded (admin.MaxReasonBytes); the dialog refuses a longer one rather than let the call fail.
+const maxReasonBytes = 500
 
 // confirmation is a destructive action waiting for the operator to confirm it and give a reason, which goes into the audit record.
 type confirmation struct {
@@ -55,7 +59,13 @@ func (a *app) confirmDialog() core.Node {
 		},
 		TestID: "confirm-dialog",
 		Children: []core.Node{
-			ui.Input{Value: reason.Get, OnChange: reason.Set, Placeholder: locales.ReasonPlaceholder(cx), Label: locales.Reason(cx), TestID: "confirm-reason"},
+			ui.Input{Value: reason.Get, OnChange: reason.Set, Placeholder: locales.ReasonPlaceholder(cx), Label: locales.Reason(cx), TestID: "confirm-reason", Invalid: func() bool { return len(trimmed(reason.Get())) > maxReasonBytes }},
+			core.Show{
+				When: func() bool { return len(trimmed(reason.Get())) > maxReasonBytes },
+				Then: func(cx *core.Scope) core.Node {
+					return core.Text{Content: locales.ReasonTooLong(cx, strconv.Itoa(maxReasonBytes)), Style: ui.TypeCaption, TestID: "confirm-reason-too-long"}
+				},
+			},
 			core.Show{
 				When: func() bool { c := a.confirm.Get(); return c != nil && c.until },
 				Then: func(cx *core.Scope) core.Node {
@@ -73,13 +83,13 @@ func (a *app) confirmDialog() core.Node {
 					return ""
 				},
 				Variant:  ui.ButtonDanger,
-				Disabled: func() bool { return len(trimmed(reason.Get())) == 0 },
+				Disabled: func() bool { n := len(trimmed(reason.Get())); return n == 0 || n > maxReasonBytes },
 				TestID:   "confirm",
 				OnPress: func() {
 					c := a.confirm.GetUntracked()
 					r, u := trimmed(reason.GetUntracked()), trimmed(until.GetUntracked())
 					closeDialog()
-					if c != nil && r != "" {
+					if c != nil && r != "" && len(r) <= maxReasonBytes {
 						c.run(r, u)
 					}
 				},

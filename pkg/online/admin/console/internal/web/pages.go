@@ -84,8 +84,12 @@ func (a *app) healthView(cx *core.Scope, name string) core.Node {
 			return core.Group{}
 		}
 		state := locales.Ready(cx)
-		if !h.Ready {
+		switch {
+		case !h.Ready && h.Error != "":
 			state = locales.NotReady(cx, h.Error)
+		case !h.Ready:
+			// The error is only for operators with health.read.detail.
+			state = locales.NotReadyPlain(cx)
 		}
 		nodes := []core.Node{core.Text{Content: state, TestID: "ready-" + name}}
 		for _, m := range metricTotals(h.Metrics) {
@@ -345,9 +349,19 @@ func (a *app) operatorsPage(cx *core.Scope) core.Node {
 			if p == nil {
 				return muted(cx, locales.Loading(cx))
 			}
-			ops := []core.Node{header(cx, locales.Operator(cx), locales.ColRole(cx), locales.Password(cx), locales.ColTotp(cx))}
+			// How each operator signs in is listed only to an operator with operators.read.auth; without it the columns are left out.
+			auth := len(p.Operators) > 0 && p.Operators[0].Password != nil
+			cols := []string{locales.Operator(cx), locales.ColRole(cx)}
+			if auth {
+				cols = append(cols, locales.Password(cx), locales.ColTotp(cx))
+			}
+			ops := []core.Node{header(cx, cols...)}
 			for _, op := range p.Operators {
-				ops = append(ops, cells(cx, []string{op.ID, op.Role, yesNo(cx, op.Password), yesNo(cx, op.TOTP)}))
+				texts := []string{op.ID, op.Role}
+				if auth {
+					texts = append(texts, yesNo(cx, op.Password != nil && *op.Password), yesNo(cx, op.TOTP != nil && *op.TOTP))
+				}
+				ops = append(ops, cells(cx, texts))
 			}
 			names := make([]string, 0, len(p.Roles))
 			for r := range p.Roles {

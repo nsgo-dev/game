@@ -22,14 +22,16 @@ import (
 	"github.com/nsgo-dev/game/pkg/online/admin/console"
 	"github.com/nsgo-dev/game/pkg/online/audit"
 	"github.com/nsgo-dev/game/pkg/online/cloudsave"
+	"github.com/nsgo-dev/game/pkg/online/leaderboard/selfhost"
 )
 
 func TestMain(m *testing.M) { nsgotest.Main(m) }
 
-// The origins of the two admin listeners the smoke test runs: the account service's, which serves the console, and the cloud save service's, which the console calls across origins.
+// The origins of the admin listeners the smoke test runs: the account service's, which serves the console, and the cloud save and leaderboard services', which the console calls across origins.
 const (
-	accountsOrigin  = "http://accounts.admin.test"
-	cloudsaveOrigin = "http://cloudsave.admin.test"
+	accountsOrigin    = "http://accounts.admin.test"
+	cloudsaveOrigin   = "http://cloudsave.admin.test"
+	leaderboardOrigin = "http://leaderboard.admin.test"
 )
 
 const (
@@ -60,7 +62,7 @@ func (l listeners) RoundTrip(req *http.Request) (*http.Response, error) {
 	return resp, nil
 }
 
-// smokeBackend is the account and cloud save services with their admin servers, an operator, a player with an account and two versions of a save, and the audit directories.
+// smokeBackend is the account, cloud save and leaderboard services with their admin servers, two operators (ada, an owner, and vic, a viewer), a player with an account, two versions of a save and a score, and the audit directories.
 type smokeBackend struct {
 	accounts     *accounts.MemoryStore
 	saves        *cloudsave.Service
@@ -77,7 +79,7 @@ func newSmokeBackend(t *testing.T) (*smokeBackend, listeners) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	ops, err := admin.ParseOperators([]byte("version: 1\noperators:\n  - id: ada\n    role: owner\n    password: " + hash + "\n"))
+	ops, err := admin.ParseOperators([]byte("version: 1\noperators:\n  - id: ada\n    role: owner\n    password: " + hash + "\n  - id: vic\n    role: viewer\n    password: " + hash + "\n"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -114,8 +116,20 @@ func newSmokeBackend(t *testing.T) (*smokeBackend, listeners) {
 		}
 	}
 
+	boardCfg, err := selfhost.ParseConfig([]byte("version: 1\nboards:\n  - name: high-score\n    order: descending\n    reset: allTime\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	boards, err := selfhost.New(ctx, boardCfg, selfhost.Options{Store: selfhost.NewMemoryStore()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := boards.Submit(ctx, selfhost.Submission{Board: "high-score", Account: creds.AccountID, Score: 4200}); err != nil {
+		t.Fatal(err)
+	}
+
 	b := &smokeBackend{accounts: accountStore, saves: saves, accountAudit: filepath.Join(dir, "audit-accounts"), saveAudit: filepath.Join(dir, "audit-cloudsave"), player: creds.AccountID}
-	consoleHandler, err := console.Handler(console.Options{Service: console.ServiceAccounts, Config: &console.Config{Version: console.Version, Title: "Smoke Test", Services: console.Services{Cloudsave: cloudsaveOrigin}}})
+	consoleHandler, err := console.Handler(console.Options{Service: console.ServiceAccounts, Config: &console.Config{Version: console.Version, Title: "Smoke Test", Services: console.Services{Cloudsave: cloudsaveOrigin, Leaderboard: leaderboardOrigin}}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -137,8 +151,9 @@ func newSmokeBackend(t *testing.T) (*smokeBackend, listeners) {
 		return srv
 	}
 	return b, listeners{
-		"accounts.admin.test":  newServer("accounts", b.accountAudit, acc.AdminRoutes(), nil, consoleHandler),
-		"cloudsave.admin.test": newServer("cloudsave", b.saveAudit, saves.AdminRoutes(), []string{accountsOrigin}, nil),
+		"accounts.admin.test":    newServer("accounts", b.accountAudit, acc.AdminRoutes(), nil, consoleHandler),
+		"cloudsave.admin.test":   newServer("cloudsave", b.saveAudit, saves.AdminRoutes(), []string{accountsOrigin}, nil),
+		"leaderboard.admin.test": newServer("leaderboard", filepath.Join(dir, "audit-leaderboard"), boards.AdminRoutes(), []string{accountsOrigin}, nil),
 	}
 }
 
@@ -163,9 +178,11 @@ func auditHolds(dir string, parts ...string) bool {
 	return false
 }
 
-// TestSmokeSignInSuspendAuditRestore drives the console as an operator does against the real admin servers of the account and cloud save services: it signs in to both, finds the seeded player, suspends it with a reason, sees the suspension's audit record, and restores an earlier version of the player's save.
-func TestSmokeSignInSuspendAuditRestore(t *testing.T) {
-	b, routes := newSmokeBackend(t)
+const wait = 20 * time.Second
+
+// signIn starts the console against routes and signs in as operator, waiting until the pages of the cloud save and leaderboard services show, which happens once their sessions are open too.
+func signIn(t *testing.T, routes listeners, operator string) *nsgotest.App {
+	t.Helper()
 	jar, err := cookiejar.New(nil)
 	if err != nil {
 		t.Fatal(err)
@@ -176,25 +193,49 @@ func TestSmokeSignInSuspendAuditRestore(t *testing.T) {
 		httpClient = &http.Client{Timeout: requestTimeout}
 		pageOrigin = ""
 	})
-	const wait = 20 * time.Second
-
 	app := nsgotest.Start(t, Root, nsgotest.Size(1280, 900))
 	app.WaitFor("id:operator", wait)
-	app.Type("id:operator", "ada")
+	app.Type("id:operator", operator)
 	app.Type("id:password", operatorPassword)
 	app.Press("id:signin")
-	// The console signs in to both listeners; the cloud save page shows once the second session is open.
 	app.WaitFor("id:nav-saves", wait)
+	app.WaitFor("id:nav-boards", wait)
+	return app
+}
 
-	// Search for the seeded player and suspend it.
+// TestSmokeSignInSuspendAuditRestore drives the console as an operator does against the real admin servers of the account, cloud save and leaderboard services: it signs in to all three, finds the seeded player, revokes its sessions and suspends it with a reason, sees the suspension's audit record, and restores an earlier version of the player's save.
+func TestSmokeSignInSuspendAuditRestore(t *testing.T) {
+	b, routes := newSmokeBackend(t)
+	app := signIn(t, routes, "ada")
+
+	// Search for the seeded player.
 	app.Press("id:nav-players")
 	app.Type("id:search", "player@")
 	app.Press("id:search-button")
 	app.WaitFor("id:open-"+b.player, wait)
 	app.Press("id:open-" + b.player)
+
+	// Revoke its sessions. The revoke route takes no reason of its own, so the one in the audit record came in the reason header.
+	app.WaitFor("id:revoke", wait)
+	app.Press("id:revoke")
+	app.WaitFor("id:confirm-reason", wait)
+	app.Type("id:confirm-reason", "lost device, ticket 9")
+	app.Press("id:confirm")
+	app.WaitUntil(wait, func() bool {
+		return auditHolds(b.accountAudit, `"accounts.revoke"`, `"reason":"lost device, ticket 9"`)
+	})
+
+	// Suspend it. A reason longer than the listeners accept is refused in the dialog rather than sent.
 	app.WaitFor("id:suspend", wait)
 	app.Press("id:suspend")
 	app.WaitFor("id:confirm-reason", wait)
+	app.Type("id:confirm-reason", strings.Repeat("語", maxReasonBytes/3+1))
+	app.WaitFor("id:confirm-reason-too-long", wait)
+	if app.Enabled("id:confirm") {
+		t.Fatal("the confirmation takes a reason longer than the listeners accept")
+	}
+	app.Clear("id:confirm-reason")
+	app.WaitForGone("id:confirm-reason-too-long", wait)
 	app.Type("id:confirm-reason", "chargeback fraud report 42")
 	app.Press("id:confirm")
 	app.WaitFor("id:unsuspend", wait)
@@ -228,4 +269,47 @@ func TestSmokeSignInSuspendAuditRestore(t *testing.T) {
 	app.WaitUntil(wait, func() bool {
 		return auditHolds(b.saveAudit, `"cloudsave.restore"`, "player lost progress, ticket 7")
 	})
+}
+
+// TestSmokeViewerSeesNoActions signs in as a viewer, whose role grants only "*.read", and checks that every page still shows what it reads but leaves out the actions the role lacks: suspend, revoke, export and delete on a player, restore and download on a save, delete, hide and reset on a board, and how the operators sign in.
+func TestSmokeViewerSeesNoActions(t *testing.T) {
+	b, routes := newSmokeBackend(t)
+	app := signIn(t, routes, "vic")
+	absent := func(where string, ids ...string) {
+		t.Helper()
+		for _, id := range ids {
+			if app.Exists("id:" + id) {
+				t.Errorf("%s shows %s to a viewer", where, id)
+			}
+		}
+	}
+
+	app.Press("id:nav-players")
+	app.Type("id:search", "player@")
+	app.Press("id:search-button")
+	app.WaitFor("id:open-"+b.player, wait)
+	app.Press("id:open-" + b.player)
+	app.WaitFor("id:suspension", wait)
+	app.WaitFor("id:open-saves", wait)
+	absent("the player page", "suspend", "unsuspend", "revoke", "export", "delete-account")
+
+	app.Press("id:nav-saves")
+	app.Type("id:save-account", b.player)
+	app.Press("id:save-open")
+	app.WaitFor("id:slot-main", wait)
+	app.Press("id:slot-main")
+	app.WaitFor("text:Hash", wait)
+	absent("the save page", "restore-1", "restore-2", "download-1", "download-2")
+
+	app.Press("id:nav-boards")
+	app.WaitFor("id:board-high-score", wait)
+	app.Press("id:board-high-score")
+	app.WaitFor("text:4200", wait)
+	absent("the boards page", "reset-high-score", "delete-entry-"+b.player, "hide-"+b.player, "unhide-"+b.player)
+
+	app.Press("id:nav-operators")
+	app.WaitFor("text:Permissions", wait)
+	if app.Exists("text:Password") {
+		t.Error("the operators page tells a viewer which operators sign in with a password")
+	}
 }

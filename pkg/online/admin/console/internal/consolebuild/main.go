@@ -1,4 +1,4 @@
-// Command consolebuild builds the operator console, the NSGo web app in pkg/online/admin/console/internal/web, and writes the files the console package embeds to pkg/online/admin/console/dist: the site nsgo build -target web writes, with its WebAssembly module kept only gzipped. It also writes pkg/online/admin/console/dist.inputs, the inputs the build was made from: the Go version, the version of every module the app links, and a hash of every file but tests in the directories of the repository's packages it links and under the app's directory. With -check it builds nothing and fails when the sources' inputs differ from dist.inputs, as CI does.
+// Command consolebuild builds the operator console, the NSGo web app in pkg/online/admin/console/internal/web, and writes the files the console package embeds to pkg/online/admin/console/dist: the site nsgo build -target web writes, with its WebAssembly module kept only gzipped. It also writes pkg/online/admin/console/dist.inputs, the inputs the build was made from: the Go version, the version of every module the app links, and a hash of every file but tests in the directories of the repository's packages it links and under the app's directory; and then the build itself, the SHA-256 of every file it wrote to dist. With -check it builds nothing and fails when the sources' inputs differ from dist.inputs, or when dist is not the build dist.inputs records: a file missing (the page, the gzipped WebAssembly module or any other), one more, or one whose bytes differ. CI runs the check.
 //
 // The check compares inputs rather than rebuilding and comparing bytes because an NSGo web build is not the same on every host: the license notices it links name the Go standard library's license files by paths that follow the GOROOT layout (a Homebrew Go adds libexec/), and the notices file's name in the module differs between hosts.
 //
@@ -50,10 +50,11 @@ func run(check bool) error {
 		if err != nil {
 			return err
 		}
-		if !bytes.Equal(have, want) {
-			return fmt.Errorf("%s was built from other sources than these; run go generate ./pkg/online/admin/console and commit %s and %s:\n%s", distDir, distDir, inputsFile, lineDiff(string(have), string(want)))
+		sources, built := splitBuilt(have)
+		if !bytes.Equal(sources, want) {
+			return fmt.Errorf("%s was built from other sources than these; run go generate ./pkg/online/admin/console and commit %s and %s:\n%s", distDir, distDir, inputsFile, lineDiff(string(sources), string(want)))
 		}
-		return nil
+		return checkBuild(distDir, built)
 	}
 	tmp, err := os.MkdirTemp("", "consolebuild-")
 	if err != nil {
@@ -74,6 +75,9 @@ func run(check bool) error {
 	if err != nil {
 		return err
 	}
+	if err := complete(built); err != nil {
+		return err
+	}
 	if err := os.RemoveAll(distDir); err != nil {
 		return err
 	}
@@ -90,7 +94,60 @@ func run(check bool) error {
 	if want, err = inputs(); err != nil {
 		return err
 	}
-	return os.WriteFile(inputsFile, want, 0o644)
+	return os.WriteFile(inputsFile, append(want, builtLines(built)...), 0o644)
+}
+
+// builtPrefix starts each line of dist.inputs that records a file of the build.
+const builtPrefix = "built "
+
+// builtLines lists files, the build's files by their slash-separated paths under dist, one "built <name> <SHA-256>" line each in the order of the names.
+func builtLines(files map[string][]byte) []byte {
+	var b strings.Builder
+	for _, name := range slices.Sorted(maps.Keys(files)) {
+		sum := sha256.Sum256(files[name])
+		b.WriteString(builtPrefix + name + " " + hex.EncodeToString(sum[:]) + "\n")
+	}
+	return []byte(b.String())
+}
+
+// splitBuilt splits dist.inputs into the lines of the sources' inputs and the lines that record the build.
+func splitBuilt(data []byte) (sources, built []byte) {
+	for line := range strings.SplitAfterSeq(string(data), "\n") {
+		if strings.HasPrefix(line, builtPrefix) {
+			built = append(built, line...)
+		} else {
+			sources = append(sources, line...)
+		}
+	}
+	return sources, built
+}
+
+// checkBuild reports an error unless dir holds exactly the build that built, the "built" lines of dist.inputs, records, and that build is complete.
+func checkBuild(dir string, built []byte) error {
+	files, err := readDir(dir)
+	if err != nil {
+		return fmt.Errorf("%s: %w; run go generate ./pkg/online/admin/console and commit it (git add -f %s if a global excludes file lists dist/)", dir, err, dir)
+	}
+	if err := complete(files); err != nil {
+		return err
+	}
+	if got := builtLines(files); !bytes.Equal(got, built) {
+		return fmt.Errorf("%s is not the build %s records; run go generate ./pkg/online/admin/console and commit both:\n%s", dir, inputsFile, lineDiff(string(built), string(got)))
+	}
+	return nil
+}
+
+// complete reports an error unless files, the build's files by their paths under dist, hold what package console serves: the page and the gzipped WebAssembly module.
+func complete(files map[string][]byte) error {
+	if _, ok := files["index.html"]; !ok {
+		return errors.New(distDir + " has no index.html; run go generate ./pkg/online/admin/console")
+	}
+	for name := range files {
+		if strings.HasSuffix(name, ".wasm.gz") {
+			return nil
+		}
+	}
+	return errors.New(distDir + " has no gzipped WebAssembly module; run go generate ./pkg/online/admin/console")
 }
 
 // inputs lists what the console's build is made from, one line each in a fixed order: the Go version go.mod names, every module the app links with its version, and the SHA-256 of every file but tests in the directories of the repository's packages it links and under the app's directory.

@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -71,6 +72,12 @@ func TestHandlerServesTheBuild(t *testing.T) {
 	}
 	if page.Header.Get("X-Frame-Options") != "DENY" || page.Header.Get("Cache-Control") != "no-cache" || !strings.Contains(page.Header.Get("Content-Security-Policy"), "frame-ancestors 'none'") {
 		t.Fatalf("page headers = %v", page.Header)
+	}
+	// The page loads no inline script, so a script-src without 'unsafe-inline' holds.
+	for _, tag := range regexp.MustCompile(`<script[^>]*>`).FindAll(body(t, serve(t, h, "GET", "/admin/", nil)), -1) {
+		if !bytes.Contains(tag, []byte(" src=")) {
+			t.Fatalf("the page has an inline script %s, which its Content-Security-Policy refuses", tag)
+		}
 	}
 	if r := serve(t, h, "GET", "/admin", nil); r.StatusCode != http.StatusPermanentRedirect || r.Header.Get("Location") != "/admin/" {
 		t.Fatalf("GET /admin = %d %q", r.StatusCode, r.Header.Get("Location"))
@@ -291,5 +298,32 @@ func TestBuildWithinBudget(t *testing.T) {
 	t.Logf("console: %d bytes of WebAssembly, %d gzipped; %d bytes embedded in all", m.RawBytes, m.GzipBytes, transfer)
 	if !rep.Passed() {
 		t.Fatal(sizecheck.FormatBudgetReport(rep))
+	}
+}
+
+func TestContentSecurityPolicyListsTheConfiguredOrigins(t *testing.T) {
+	h, err := console.Handler(console.Options{Service: console.ServiceAccounts, Config: &console.Config{Version: console.Version, Services: console.Services{Cloudsave: "https://admin-cloudsave.example.com", Leaderboard: "https://admin-leaderboard.example.com"}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	csp := serve(t, h, "GET", "/admin/", nil).Header.Get("Content-Security-Policy")
+	for _, want := range []string{
+		"default-src 'self'",
+		"script-src 'self' 'wasm-unsafe-eval';",
+		"connect-src 'self' https://admin-cloudsave.example.com https://admin-leaderboard.example.com;",
+		"frame-ancestors 'none'",
+		"form-action 'none'",
+	} {
+		if !strings.Contains(csp, want) {
+			t.Errorf("Content-Security-Policy %q lacks %q", csp, want)
+		}
+	}
+	// Without console.yaml the page connects to its own origin only.
+	h, err = console.Handler(console.Options{Service: console.ServiceAccounts})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if csp := serve(t, h, "GET", "/admin/", nil).Header.Get("Content-Security-Policy"); !strings.Contains(csp, "connect-src 'self';") {
+		t.Errorf("Content-Security-Policy without console.yaml = %q", csp)
 	}
 }

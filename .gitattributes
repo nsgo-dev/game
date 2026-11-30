@@ -3,3 +3,6 @@
 
 # The library index and packs are pinned by the SHA-256 of their exact bytes, so Git must never change their line endings.
 library/** -text
+
+# The operator console's embedded build is pinned by the SHA-256 of each file in dist.inputs, so Git must never change its line endings.
+pkg/online/admin/console/dist/** -text

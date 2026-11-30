@@ -49,6 +49,7 @@ var Parameters = map[string][]string{
 	"SignedInAs":          {"operator"},
 	"SignInFailed":        {"services"},
 	"ServiceSignedIn":     {"operator", "role"},
+	"ReasonTooLong":       {"max_"},
 	"SuspendedUntil":      {"until"},
 	"PlayerTitle":         {"id"},
 	"DeleteAccountDetail": {"id"},
@@ -96,6 +97,7 @@ type Translation struct {
 	SignedInAs          func(operator string) string
 	SignInFailed        func(services string) string
 	ServiceSignedIn     func(operator string, role string) string
+	ReasonTooLong       func(max_ string) string
 	SuspendedUntil      func(until string) string
 	PlayerTitle         func(id string) string
 	DeleteAccountDetail func(id string) string
@@ -243,6 +245,7 @@ const (
 	textUnhide
 	textHiddenState
 	textReady
+	textNotReadyPlain
 	textGoroutines
 	textHeap
 	textGcCount
@@ -373,6 +376,7 @@ var keyOfText = [numTexts]string{
 	"unhide",
 	"hiddenState",
 	"ready",
+	"notReadyPlain",
 	"goroutines",
 	"heap",
 	"gcCount",
@@ -501,6 +505,7 @@ var textsEn = i18n.NewTexts(""+
 	"Unhide"+
 	"Hidden"+
 	"Ready"+
+	"Not ready"+
 	"Goroutines"+
 	"Heap in use"+
 	"Garbage collections"+
@@ -626,6 +631,7 @@ var textsEn = i18n.NewTexts(""+
 		6,
 		6,
 		5,
+		9,
 		10,
 		11,
 		19,
@@ -711,6 +717,9 @@ func Supply(lang string, t Translation) {
 	}
 	if t.ServiceSignedIn != nil {
 		s.ServiceSignedIn = t.ServiceSignedIn
+	}
+	if t.ReasonTooLong != nil {
+		s.ReasonTooLong = t.ReasonTooLong
 	}
 	if t.SuspendedUntil != nil {
 		s.SuspendedUntil = t.SuspendedUntil
@@ -1137,6 +1146,26 @@ func ReasonPlaceholder(cx *core.Scope) string { return For(cx).ReasonPlaceholder
 
 // ReasonPlaceholder is the package's ReasonPlaceholder in the language of msgs.
 func (msgs Messages) ReasonPlaceholder() string { return msgs.text(textReasonPlaceholder) }
+
+// ReasonTooLong says "The reason is too long: at most {max} bytes."
+// in the language the app shows under cx.
+func ReasonTooLong(cx *core.Scope, max_ string) string { return For(cx).ReasonTooLong(max_) }
+
+// ReasonTooLong is the package's ReasonTooLong in the language of msgs.
+func (msgs Messages) ReasonTooLong(max_ string) string {
+	if i18n.IsPseudo(msgs.lang) {
+		return i18n.Pseudo(msgs.lang, Messages{lang: Source, mark: true}.ReasonTooLong(max_))
+	}
+	for lang := msgs.lang; ; lang = i18n.Parent(lang) {
+		if f := supplied[lang].ReasonTooLong; f != nil {
+			return f(max_)
+		}
+		switch lang {
+		case "", "en":
+			return "The reason is too long: at most " + msgs.arg(max_) + " bytes."
+		}
+	}
+}
 
 // Until says "Until"
 // in the language the app shows under cx.
@@ -2396,6 +2425,13 @@ func (msgs Messages) NotReady(error_ string) string {
 		}
 	}
 }
+
+// NotReadyPlain says "Not ready"
+// in the language the app shows under cx.
+func NotReadyPlain(cx *core.Scope) string { return For(cx).NotReadyPlain() }
+
+// NotReadyPlain is the package's NotReadyPlain in the language of msgs.
+func (msgs Messages) NotReadyPlain() string { return msgs.text(textNotReadyPlain) }
 
 // Goroutines says "Goroutines"
 // in the language the app shows under cx.

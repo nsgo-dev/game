@@ -60,9 +60,19 @@ type appConfig struct {
 type handler struct {
 	files  fs.FS
 	config []byte
+	csp    string
 }
 
-// Handler returns the handler of the operator console: GET and HEAD of Prefix and the build's files under it, and ConfigPath; an admin listener serves it for every path under Prefix outside /admin/v1/. It answers "/admin" with a redirect to Prefix, any other method with 405 and a file the build does not have with 404. The WebAssembly module is sent gzipped, decompressed for a client that does not accept gzip. Files whose names carry a content hash may be cached for a year; the page, nsgo.json and ConfigPath are revalidated on every load. Every response forbids framing and sniffing.
+// contentSecurityPolicy is the policy of every response: scripts and the WebAssembly module only from the console's own origin, connections only to it and to the other services' admin listeners in origins, and no framing, plugins, form posts or base URL changes.
+func contentSecurityPolicy(origins []string) string {
+	connect := "'self'"
+	for _, o := range origins {
+		connect += " " + o
+	}
+	return "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src " + connect + "; worker-src 'self' blob:; frame-ancestors 'none'; base-uri 'self'; object-src 'none'; form-action 'none'"
+}
+
+// Handler returns the handler of the operator console: GET and HEAD of Prefix and the build's files under it, and ConfigPath; an admin listener serves it for every path under Prefix outside /admin/v1/. It answers "/admin" with a redirect to Prefix, any other method with 405 and a file the build does not have with 404. The WebAssembly module is sent gzipped, decompressed for a client that does not accept gzip. Files whose names carry a content hash may be cached for a year; the page, nsgo.json and ConfigPath are revalidated on every load. Every response forbids framing and sniffing, and its Content-Security-Policy lets the page run scripts only from its own origin and connect only to it and the origins Options.Config lists.
 func Handler(o Options) (http.Handler, error) {
 	if o.Config != nil {
 		if err := o.Config.Validate(); err != nil {
@@ -95,14 +105,20 @@ func Handler(o Options) (http.Handler, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &handler{files: files, config: data}, nil
+	var origins []string
+	for _, name := range ServiceNames() {
+		if origin := ac.Services[name]; origin != "" {
+			origins = append(origins, origin)
+		}
+	}
+	return &handler{files: files, config: data, csp: contentSecurityPolicy(origins)}, nil
 }
 
 func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	hd := w.Header()
 	hd.Set("X-Content-Type-Options", "nosniff")
 	hd.Set("X-Frame-Options", "DENY")
-	hd.Set("Content-Security-Policy", "frame-ancestors 'none'; base-uri 'self'; object-src 'none'; form-action 'none'")
+	hd.Set("Content-Security-Policy", h.csp)
 	hd.Set("Referrer-Policy", "no-referrer")
 	if r.Method != http.MethodGet && r.Method != http.MethodHead {
 		hd.Set("Allow", "GET, HEAD")

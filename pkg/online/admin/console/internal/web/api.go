@@ -356,10 +356,11 @@ type auditPage struct {
 }
 
 type operatorInfo struct {
-	ID              string `json:"id"`
-	Role            string `json:"role"`
-	Password        bool   `json:"password"`
-	TOTP            bool   `json:"totp"`
+	ID   string `json:"id"`
+	Role string `json:"role"`
+	// Password and TOTP are absent unless the operator reading them has operators.read.auth.
+	Password        *bool  `json:"password"`
+	TOTP            *bool  `json:"totp"`
 	TokensNotBefore string `json:"tokensNotBefore"`
 }
 

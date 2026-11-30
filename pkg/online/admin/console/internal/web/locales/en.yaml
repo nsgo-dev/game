@@ -38,6 +38,7 @@ navAudit: Audit log
 navOperators: Operators
 reason: Reason
 reasonPlaceholder: Why, for the audit log
+reasonTooLong: "The reason is too long: at most {max} bytes."
 until: Until
 untilPlaceholder: RFC 3339 time such as 2026-12-31T00:00:00Z, or empty for no end
 cancel: Cancel
@@ -151,6 +152,7 @@ unhidden: "{account} shows on {board} again."
 hiddenState: Hidden
 ready: Ready
 notReady: "Not ready: {error}"
+notReadyPlain: Not ready
 goroutines: Goroutines
 heap: Heap in use
 gcCount: Garbage collections
