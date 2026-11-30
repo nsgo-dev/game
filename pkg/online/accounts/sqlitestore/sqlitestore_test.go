@@ -162,7 +162,8 @@ func TestOpenUpgradesVersion1Schema(t *testing.T) {
 	if err != nil {
 		t.Fatalf("open a version 1 database: %v", err)
 	}
-	defer s.Close()
+	// Close whichever store s is at the end, the reopened one included: Windows cannot remove a database file that is still open.
+	defer func() { _ = s.Close() }()
 	var version int
 	if err := s.DB().QueryRowContext(ctx, `SELECT version FROM accounts_schema`).Scan(&version); err != nil || version != sqlstore.SchemaVersion {
 		t.Fatalf("schema version after the upgrade = %d, %v; want %d", version, err, sqlstore.SchemaVersion)
