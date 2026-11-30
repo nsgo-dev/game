@@ -442,7 +442,3 @@ go tool game net stats session.capture.jsonl
 ## 每个对等端的复制带宽预算
 
 `ServerWorld.SetPeerBudget` 使用每个对等端的令牌桶限制平均每秒字节数，在预算可用前延迟完整快照，并通过 `ReplicationStats` 报告累计延迟字节。`PeerBudget` 可返回配置的速率供诊断使用。
-
-## 房间状态增量
-
-`pkg/online/netplay/roomstate` 计算确定性的 JSON 字段增量，并在客户端应用增量；视图谓词可控制每个玩家可见的字段。变更会复制，删除路径排序后输出，保证线格式稳定。

@@ -442,7 +442,3 @@ Rates are bytes per second. `Acked(bytes)` raises the rate by an eighth of the a
 ## Per-peer replication budgets
 
 `ServerWorld.SetPeerBudget` limits average bytes per second with a per-peer token bucket, deferring whole snapshots until budget is available and exposing cumulative deferred bytes in `ReplicationStats`. `PeerBudget` reports the configured rate for diagnostics.
-
-## Room state deltas
-
-`pkg/online/netplay/roomstate` computes deterministic JSON field deltas, applies them on clients, and accepts a view predicate for per-player field visibility. Changes are copied and deleted paths are sorted for stable wire output.
