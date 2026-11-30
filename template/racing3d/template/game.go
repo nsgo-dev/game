@@ -40,6 +40,7 @@ type racingGame struct {
 	lap, place, lapTime, best, countdown *core.Signal[string]
 	over                                 *core.Signal[bool]
 	errText                              *core.Signal[string]
+	ghostReadOnly                        bool
 	padTick                              *core.Signal[int]
 
 	wasTouchVisible bool
@@ -151,15 +152,31 @@ func (g *racingGame) loadGhost() *vehicle3d.Ghost {
 	if !ok {
 		return nil
 	}
-	ghost, err := vehicle3d.ParseGhost([]byte(data))
-	if err != nil || ghost.Name != trackID(g.track) || ghost.Rate != stepRate {
+	ghost, err := parseGhostForTrack([]byte(data), trackID(g.track), stepRate)
+	if err != nil {
+		g.ghostReadOnly = true
+		g.errText.Set(err.Error())
 		return nil
 	}
 	return ghost
 }
 
+func parseGhostForTrack(data []byte, track string, rate int) (*vehicle3d.Ghost, error) {
+	ghost, err := vehicle3d.ParseGhost(data)
+	if err != nil {
+		return nil, fmt.Errorf("The saved best lap could not be opened: %v", err)
+	}
+	if ghost.Name != track || ghost.Rate != rate {
+		return nil, fmt.Errorf("The saved best lap belongs to another track or build")
+	}
+	return ghost, nil
+}
+
 // saveGhost keeps a new best lap for the next race and the next launch.
 func (g *racingGame) saveGhost(ghost *vehicle3d.Ghost) {
+	if !ghostSaveAllowed(g.ghostReadOnly) {
+		return
+	}
 	data, err := vehicle3d.EncodeGhost(ghost)
 	if err == nil {
 		err = g.store.SetItem(ghostKey, string(data))
@@ -168,6 +185,8 @@ func (g *racingGame) saveGhost(ghost *vehicle3d.Ghost) {
 		g.errText.Set(fmt.Sprintf("Could not save the best lap: %v", err))
 	}
 }
+
+func ghostSaveAllowed(readOnly bool) bool { return !readOnly }
 
 // restart lines the cars up on the grid for a new race, keeping the best lap's ghost.
 func (g *racingGame) restart() error {

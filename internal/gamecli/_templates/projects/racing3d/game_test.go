@@ -152,6 +152,23 @@ func TestGamepadPlaythroughWins(t *testing.T) {
 	}
 }
 
+func TestGhostLoadValidationIsGPUIndependent(t *testing.T) {
+	if ghostSaveAllowed(true) || !ghostSaveAllowed(false) {
+		t.Fatal("read-only ghost policy is inverted")
+	}
+	if _, err := parseGhostForTrack([]byte("broken"), "track", stepRate); err == nil {
+		t.Fatal("malformed ghost was accepted")
+	}
+	ghost := &vehicle3d.Ghost{Version: vehicle3d.GhostVersion, Name: "other", Rate: stepRate, Interval: 1, Frames: []vehicle3d.GhostFrame{{R: [4]float32{0, 0, 0, 1}}}}
+	data, err := vehicle3d.EncodeGhost(ghost)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := parseGhostForTrack(data, "track", stepRate); err == nil {
+		t.Fatal("mismatched ghost was accepted")
+	}
+}
+
 // TestKeyboardPlaythroughLoses drives the race with the arrow keys at a slow pace: both rivals finish first and the race ends with the player beaten. Enter starts the race again.
 func TestKeyboardPlaythroughLoses(t *testing.T) {
 	app, g := startGame(t, nsgotest.NoGPU())
