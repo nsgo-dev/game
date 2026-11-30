@@ -322,7 +322,7 @@ func TestLoopSimulation(t *testing.T) {
 ```
 ## Guarding unsaved progress on quit
 
-`save.QuitGuard` centralizes the decision used by desktop close and quit adapters. Clean or forced requests can proceed, while an ordinary request with unsaved progress returns `QuitAsk`. Forced shutdown paths may call `SaveForced` for a best-effort save and must continue even when saving fails.
+`save.QuitGuard` centralizes the decision used by close and quit adapters: a clean request closes, an ordinary request with unsaved progress saves first when the game can save now (`QuitSave`) and asks the player otherwise (`QuitAsk`), and a forced shutdown saves best effort with `SaveForced` and closes even when saving fails (`QuitSaveAndAllow`). See [Unsaved progress on close](save.md#unsaved-progress-on-close).
 `Loop.PauseOnLeave` and `HandleLeave` provide a shared leave-policy hook for pausing and save callbacks when a game loses focus or backgrounds.
 
 ### Fixed-step interpolation
