@@ -98,7 +98,7 @@ func NormalizeSetting(s string) (string, error) {
 
 // Preset is what one quality level turns on and how far it scales the game's costs.
 type Preset struct {
-	// ResolutionScale scales the resolution of buffers the game renders or rasterizes itself, such as render3d.OcclusionBuffer and procedurally drawn images, in (0, 1]. Read it through Scale and ScaleSize. It does not lower the resolution of a core.Canvas itself: NSGo v0.3.0 draws a canvas at the display's full pixel density and has no setting to render it smaller and upscale it. Nothing in this module applies it for the game; the game sizes its own buffers with it.
+	// ResolutionScale is the preset's render scale in (0, 1]. Use Scale or ScaleSize for game-owned buffers and Selector.CanvasScale for an NSGo canvas.
 	ResolutionScale float32 `yaml:"resolution_scale"`
 	// ParticleScale scales particle budgets and burst counts, in (0, 1]. Read it through Particles.
 	ParticleScale float32 `yaml:"particle_scale"`
@@ -106,6 +106,8 @@ type Preset struct {
 	Effects bool `yaml:"effects"`
 	// Shadows turns on shadow casting, such as lights2d's occluder clipping (lights2d.Scene.DisableShadows is its inverse).
 	Shadows bool `yaml:"shadows"`
+	// Sampling is how a reduced-resolution canvas is enlarged. It is "smooth" (also the default when omitted) or "nearest" for pixel art.
+	Sampling string `yaml:"sampling,omitempty"`
 }
 
 // DefaultPreset returns the built-in preset for l: Low renders at half resolution with a quarter of the particles and no effects or shadows, Medium at three quarters with 60% of the particles and effects, and High at full resolution with everything on. It returns the Medium preset for an invalid level.
@@ -137,6 +139,11 @@ func (p Preset) validateAt(prefix string) error {
 	}
 	if !unitScale(p.ParticleScale) {
 		return loaderr.Errorf(field("particle_scale"), "set particle_scale to a number in (0, 1] such as 0.6 or 1", "quality: %s %v outside (0, 1]", field("particle_scale"), p.ParticleScale)
+	}
+	switch p.Sampling {
+	case "", "smooth", "nearest":
+	default:
+		return loaderr.Errorf(field("sampling"), "set sampling to smooth or nearest", "quality: %s %q is not smooth or nearest", field("sampling"), p.Sampling)
 	}
 	return nil
 }

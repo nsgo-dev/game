@@ -98,15 +98,10 @@ func targetObjectIDs(edits []editArgs) []string {
 // ConnectTask serves one dedicated MCP session on t bound to background task taskID.
 // Edits performed on this session automatically hold their target objects for the duration
 // of the task's turn and release those holds when the session closes. Sessions are tracked
-// by Server.wg and Server.Clients() alongside ordinary Connect sessions.
+// by Server.wg and Server.Clients() alongside ordinary Connect sessions. Like Connect,
+// it returns net.ErrClosed if the server closes before the session is ready.
 func (s *Server) ConnectTask(ctx context.Context, t mcp.Transport, taskID string) (*mcp.ServerSession, error) {
-	ss, err := s.sdk.Connect(ctx, t, nil)
-	if err != nil {
-		return nil, err
-	}
-	s.BindSessionTask(ss, taskID)
-	s.trackSession(ss, "in-memory")
-	return ss, nil
+	return s.connect(ctx, t, taskID)
 }
 
 // BindSessionTask associates an existing MCP ServerSession with background task taskID.

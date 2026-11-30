@@ -8,7 +8,7 @@ Since [the edit-target fix](../bug-fix/2026-11-28-editor-mcp-edit-target.md), an
 
 ## Decision
 
-Those three turn constructors fill `AgentTurn.Context` with `Editor.captureAgentTurnContext(scenePath)` (`pkg/editor/agent.go`): the scene path the turn is about, the open scene's name, `SelectedIDs()` with the display names of `SelectedObjects()`, the active layer and the view mode, taken once when the turn starts. A turn started with nothing selected pins nothing, so id-less edits stay refused there, as before.
+The Agent panel and default task runner populate `AgentTurn.Context` with `Editor.captureAgentTurnContext(scenePath)` (`pkg/editor/agent.go`). It records the scene path, the open scene's name, `SelectedIDs()` with the display names of `SelectedObjects()`, the active layer and the view mode. The Agent panel captures that context at send time. The default task runner initially captured it at launch. [Task selection at submission](2026-11-30-task-selection-at-submission-1983.md) supersedes the task's selection timing. A turn with an empty pin requires an explicit ID.
 
 When `scenePath` names a scene other than the open one (`effectiveScenePath`), which a background task queued from another scene can do, only the scene path is recorded and no selection: the open scene's selection is not about the task's scene, and pinning its IDs would make an id-less edit hit a same-named object once that scene opens.
 
@@ -16,9 +16,9 @@ The capture deliberately leaves out the scene YAML and the viewport PNG that the
 
 ## Alternatives considered
 
-- **Record the selection when a background task is queued rather than when it starts**: closer to the person's intent for a task that waits in the queue. Rejected for now because `AgentTask` stores no selection, and the request the runner sends already reads `e.SelectedID` at launch (`req.SelectedID`), so pinning at launch keeps the pin and the request text consistent. Storing a selection on the task is a separate format change.
+- **Record the selection when a background task is queued**. This preserves the person's original intent. The initial change kept capture at launch because `AgentTask` had no selection fields and the runner also built its selection hint at launch. [Task selection at submission](2026-11-30-task-selection-at-submission-1983.md) updates that format and both consumers together.
 - **Have the agent copy the selected ID out of the request text**: works without a pin, but relies on the agent copying it correctly and leaves the target invisible in the turn's context chips.
 
 ## Consequences
 
-Selection changes stay free for the person while an agent works. `agent_turn_get` (`selectionIds`, `selectionNames`) and the Agent panel's selection chip (`agentTurnContextChips` in `pkg/editor/agent_ui.go`) show the pin for these turns too. The background task list does not show a selection chip; that part of #1983 is not done here. `TestAgentPanelTurnPinsTheSelectionItStartedWith` (`pkg/editor/editormcp/selection_target_test.go`) covers an Agent panel turn, and `TestCaptureAgentTurnContextSkipsTheSelectionOfAnotherScene` (`pkg/editor/agent_turn_context_test.go`) covers the other-scene guard.
+Selection changes stay free for the person while an agent works. `agent_turn_get` (`selectionIds`, `selectionNames`) and the Agent panel's selection chip (`agentTurnContextChips` in `pkg/editor/agent_ui.go`) show the pin. `TestAgentPanelTurnPinsTheSelectionItStartedWith` (`pkg/editor/editormcp/selection_target_test.go`) covers an Agent panel turn, and `TestCaptureAgentTurnContextSkipsTheSelectionOfAnotherScene` (`pkg/editor/agent_turn_context_test.go`) covers the scene guard.

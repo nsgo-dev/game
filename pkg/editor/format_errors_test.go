@@ -26,6 +26,24 @@ func TestEditorYAMLLoadErrors(t *testing.T) {
 		loaderrtest.ExpectField(t, err, "", data, "center.axis")
 	})
 
+	t.Run("agents unknown field", func(t *testing.T) {
+		data := []byte("version: 1\nagents:\n  - id: x\n    label: X\n    bin: x\n    adapter: acp\n    acp_args: [acp]\n    unknown: true\n")
+		_, err := editor.ParseAgentDefinitions(data)
+		loaderrtest.Expect(t, err, "", 8)
+	})
+
+	t.Run("agents acp row without acp_args", func(t *testing.T) {
+		data := []byte("version: 1\nagents:\n  - id: gemini\n    label: Gemini CLI\n    bin: gemini\n    adapter: acp\n")
+		_, err := editor.ParseAgentDefinitions(data)
+		loaderrtest.ExpectField(t, err, "", data, "agents[0].acp_args")
+	})
+
+	t.Run("agents unknown adapter", func(t *testing.T) {
+		data := []byte("version: 1\nagents:\n  - id: a\n    label: A\n    bin: a\n    adapter: acp\n    acp_args: [acp]\n  - id: b\n    label: B\n    bin: b\n    adapter: lsp\n")
+		_, err := editor.ParseAgentDefinitions(data)
+		loaderrtest.ExpectField(t, err, "", data, "agents[1].adapter")
+	})
+
 	t.Run("agent thread invalid id", func(t *testing.T) {
 		data := []byte("version: 1\nid: ../bad\ntasks: []\n")
 		_, err := editor.ParseAgentThread(data)

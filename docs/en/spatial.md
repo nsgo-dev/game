@@ -49,3 +49,14 @@ hits = grid.QueryCircle(playerPos, 96, hits[:0])
 ```
 
 The broad-phase first visits the circle's bounding cells or quadrants, then checks the closest point on each entry's bounds. Negative, non-finite and empty circles return the output unchanged.
+
+## Nearest entries
+
+`Hash` and `Quadtree` measure distance from the query point to the closest point on each entry's bounds. `Nearest` returns the ID, distance in points, and whether it found a match. `KNearest` appends up to `k` IDs in distance order. The filter may be `nil` to accept every ID. `maxDist` is inclusive, `0` finds entries that touch the point, and positive infinity removes the distance limit.
+
+```go
+target, distance, ok := grid.Nearest(playerPos, 96, isEnemy)
+allies = grid.KNearest(playerPos, 4, 64, isAlly, allies[:0])
+```
+
+Equal distances favor earlier insertions. Updating an entry keeps its place in that order. Removing and reinserting it gives it a new place. Reuse the output buffer for zero-allocation queries after warm-up. A filter must leave the queried index alone during the call.

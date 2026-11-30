@@ -367,8 +367,12 @@ A `Match` owns its game state on its runner goroutine. Use `Post` for bounded FI
 
 ## Live inspection and pprof
 
-Mount `gameserver.NewInspector(authorize)` only on an authenticated admin listener; a nil callback refuses every request with 401, and the handler answers only `GET`. It serves a point-in-time JSON runtime view at `/admin/v1/runtime` (`goroutines`, `heapBytes`, `heapInUse`, `numGC`, `gcPauseTotalNs`), plus any profile `runtime/pprof` knows by name under `/admin/v1/pprof/<name>`, such as `goroutine`, `heap` or `mutex`. A profile comes in the protobuf form `go tool pprof` reads, or as text with `?debug=1`. It never registers on `http.DefaultServeMux`, and a player-facing listener has no profiling endpoint unless you mount the handler there yourself. The callback owns authentication and should not hold a match lock while it runs. Match, room and peer detail remain application-owned extension points.
+Mount `gameserver.NewInspector(authorize)` only on an authenticated admin listener; a nil callback refuses every request with 401, and the handler answers only `GET`. It never registers on `http.DefaultServeMux`, and a player-facing listener has no inspection endpoint unless you mount the handler there yourself. The callback owns authentication and should not hold a match lock while it runs. Each request reads its view afresh:
 
-`pkg/online/inspect` is a standalone form of the same contract for servers that do not use `gameserver`: a read-only admin handler for match, room, peer and runtime snapshots that requires an `Authorize` callback and mounts pprof routes only when `EnablePprof` is true.
+- `/admin/v1/runtime`: the process's JSON runtime view (`goroutines`, `heapBytes`, `heapInUse`, `numGC`, `gcPauseTotalNs`).
+- `/admin/v1/matches`, `/admin/v1/rooms` and `/admin/v1/peers`, when `Inspector.Provider` is set: JSON lists of `InspectMatch` (`name`, `rate`, `ticks`, `overruns`), `InspectRoom` (`id`, `state`, `members`, `created`) and `InspectPeer` (`id`, `room`, `inbox`) from an `InspectProvider` the application implements over its own state. Return snapshots; never hold a match lock across the response.
+- `/admin/v1/pprof/<name>`, when `Inspector.Pprof` is true: any profile `runtime/pprof` knows by name, such as `goroutine`, `heap` or `mutex`, and `/admin/v1/pprof/profile?seconds=N` for an N-second CPU profile (default 30, at most 300; 409 while another CPU profile runs). A profile comes in the protobuf form `go tool pprof` reads, or as text with `?debug=1`. Profiling is off by default, so a handler mounted for its JSON views serves no profiles.
+
+The `Inspect` state dump of one match and a `game server inspect` subcommand remain to be added.
 
 See [Deploying backend services](backend-deploy.md) for production store and daemon topology.

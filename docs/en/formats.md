@@ -185,6 +185,43 @@ agent:
       sha256: 9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08
 ```
 
+<!-- format: editor#agents -->
+### Local agent table
+
+| Files | Version | Read and written by | Fields |
+| --- | --- | --- | --- |
+| Per-user `agents.yaml` beside `editor.yaml` under the user config directory (`editor.DefaultAgentDefinitionsPath`), outside any project | `version: 1` | `editor.ParseAgentDefinitions`, `editor.EncodeAgentDefinitions` | [Editor](editor.md#local-agents-over-the-agent-client-protocol-1935) |
+
+Each row of `agents` is one local agent: `id` (lowercase letters, digits, `-` and `_`), `label`, `bin` (an executable name or absolute path), `aliases` (other names matched against a connected MCP client's name), `adapter` (`acp`, `claude` or `codex`), `acp_args` (required for `acp`: the arguments that start the agent as an ACP server), `acp_fallbacks` (argument sets tried in order when the agent fails before its prompt is sent), `login_args` and `model_flag` (a flag that picks the model at launch). The rows are saved in the order they are written, which is the order the composer tries them in; a row whose `id` is a built-in row's replaces it.
+
+```yaml
+version: 1
+agents:
+  - id: gemini
+    label: Gemini CLI
+    bin: /opt/gemini/bin/gemini
+    aliases:
+      - gemini-cli
+    adapter: acp
+    acp_args:
+      - --acp
+    acp_fallbacks:
+      - - --experimental-acp
+    model_flag: --model
+  - id: goose
+    label: Goose
+    bin: goose
+    adapter: acp
+    acp_args:
+      - acp
+    login_args:
+      - configure
+  - id: claude
+    label: Claude Code
+    bin: /usr/local/bin/claude
+    adapter: claude
+```
+
 <!-- format: editor#permissions -->
 ### Editor MCP permissions
 
@@ -238,6 +275,8 @@ rules:
 | --- | --- | --- | --- |
 | `.nsgo/threads/<id>.thread.yaml` under a project root (default `default.thread.yaml`) | `version: 1` | `editor.ParseAgentThread`, `editor.EncodeAgentThread` | [Editor](editor.md#background-task-list-with-queued-and-parallel-agent-requests-1022) |
 
+A task can store the selection from the moment it was sent. The optional lists `selectionIds` and `selectionNames` are in selection order, and `primarySelectionId` identifies the primary object. The pin belongs to the task's `scene`.
+
 ```yaml
 version: 1
 id: default
@@ -250,6 +289,11 @@ tasks:
     startMode: queue
     state: running
     scene: scenes/level_01.scene.yaml
+    selectionIds:
+      - slime_02
+    selectionNames:
+      - Slime 02
+    primarySelectionId: slime_02
     stepSummary: placing the jump arc
     editingObjects:
       - slime_02
@@ -2455,6 +2499,7 @@ presets:
     particle_scale: 0.25
     effects: false
     shadows: false
+    sampling: nearest
   medium:
     resolution_scale: 0.75
     particle_scale: 0.6
@@ -2473,6 +2518,9 @@ adapt:
   target_fps: 30
   window_frames: 120
   upgrade_windows: 3
+  resolution_steps:
+    - 0.85
+    - 0.65
 ```
 
 ## Servers

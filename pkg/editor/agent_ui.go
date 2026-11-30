@@ -2004,15 +2004,8 @@ func agentTurnView(ed *Editor, rev *core.Signal[uint64], turnIdx int, turn Agent
 
 func agentTurnContextChips(ed *Editor, t AgentTurn, p theme.Palette) []core.Node {
 	var chips []core.Node
-	if len(t.Context.SelectionIDs) > 0 {
-		selLabel := strings.Join(t.Context.SelectionNames, ", ")
-		if selLabel == "" {
-			selLabel = strings.Join(t.Context.SelectionIDs, ", ")
-		}
-		if len(t.Context.SelectionIDs) > 1 {
-			selLabel = fmt.Sprintf("%d · %s", len(t.Context.SelectionIDs), selLabel)
-		}
-		chips = append(chips, agentContextChip(p, "agent-turn-selection-"+t.ID, p.Added.Fg, selLabel))
+	if chip := agentSelectionChip(p, "agent-turn-selection-"+t.ID, t.Context.SelectionIDs, t.Context.SelectionNames); chip != nil {
+		chips = append(chips, chip)
 	}
 	sceneChip := t.Context.ScenePath
 	if sceneChip == "" {
@@ -2055,6 +2048,20 @@ func agentTurnContextChips(ed *Editor, t AgentTurn, p theme.Palette) []core.Node
 		})
 	}
 	return chips
+}
+
+func agentSelectionChip(p theme.Palette, testID string, ids, names []string) core.Node {
+	if len(ids) == 0 {
+		return nil
+	}
+	label := strings.Join(names, ", ")
+	if label == "" {
+		label = strings.Join(ids, ", ")
+	}
+	if len(ids) > 1 {
+		label = fmt.Sprintf("%d · %s", len(ids), label)
+	}
+	return agentContextChip(p, testID, p.Added.Fg, label)
 }
 
 func agentContextChip(p theme.Palette, testID string, dotColor core.Color, label string) core.Node {

@@ -229,7 +229,14 @@ Use `errors.Is(err, save.ErrStorageFull)` to show one “free space and try agai
 
 ## Unsaved progress on close
 
-`DirtyState` provides a deterministic close decision contract for templates: `Decide` returns `CloseAllow` for a clean state, `CloseSave` when there is unsaved progress and the game can save now, and `ClosePrompt` when it cannot.
+`QuitGuard` decides what a window close, quit or forced shutdown does with unsaved progress, so desktop, mobile and template adapters share one policy. Set `Unsaved` to report progress a quit would lose, `Save` to write it, and `CanSave` to report whether an ordinary request may save it now without asking (leave it nil for a game that always asks, such as one where quitting may mean discarding a run). `Decide(forced)` returns:
+
+- `QuitAllow` when there is no unsaved progress, or for a forced request without `Save`: close at once.
+- `QuitSave` for an ordinary request when `Save` is set and `CanSave` reports true: call `Save` and close; if it fails, ask the player as for `QuitAsk`.
+- `QuitAsk` for an ordinary request otherwise: ask the player to save, discard or cancel.
+- `QuitSaveAndAllow` for a forced request (the platform is terminating the app and cannot wait for a dialog) with `Save` set: call `SaveForced` for a best-effort save, then close even when it fails.
+
+`DirtyState` and its `CloseDecision` are deprecated: `QuitGuard{Unsaved: ..., CanSave: ..., Save: ...}.Decide(false)` returns `QuitAllow`, `QuitAsk` and `QuitSave` where `DirtyState.Decide(saveAvailable)` returned `CloseAllow`, `ClosePrompt` and `CloseSave`.
 
 ## Migration registries
 
