@@ -128,9 +128,13 @@ func (g *Game) checkSaveSlot(slot string) error {
 	if err == nil || errors.Is(err, save.ErrNotFound) {
 		return nil
 	}
+	g.blockSave(slot, err)
+	return err
+}
+
+func (g *Game) blockSave(slot string, err error) {
 	g.blockedSaves[slot] = save.DiagnosticError(slot, err)
 	g.blockedErrors[slot] = err
-	return err
 }
 
 func saveFailure(slot string, err error) string {
@@ -173,7 +177,8 @@ func (g *Game) loadFrom(slot string) {
 		err = g.restore(s)
 	}
 	if err != nil {
-		g.say("Could not load " + slotName(slot) + ": " + err.Error())
+		g.blockSave(slot, err)
+		g.say(saveFailure(slot, err))
 		return
 	}
 	g.mode = modeField
