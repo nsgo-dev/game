@@ -796,16 +796,31 @@ strings:
   audioMixer.del: Del
   audioMixer.deleteBusLabel: Delete Bus {bus}
   audioMixer.down: Down
+  audioMixer.effect.bandPass: Band Pass
   audioMixer.effect.bitcrush: Bitcrush
+  audioMixer.effect.chorus: Chorus
+  audioMixer.effect.compressor: Compressor
   audioMixer.effect.delay: Delay
+  audioMixer.effect.distortion: Distortion
+  audioMixer.effect.eq: EQ
   audioMixer.effect.gain: Gain
   audioMixer.effect.highPass: HighPass
+  audioMixer.effect.highShelf: High Shelf
+  audioMixer.effect.limiter: Limiter
   audioMixer.effect.lowPass: LowPass
+  audioMixer.effect.lowShelf: Low Shelf
+  audioMixer.effect.notch: Notch
+  audioMixer.effect.panner: Panner
+  audioMixer.effect.peakingEq: Peaking EQ
+  audioMixer.effect.phaser: Phaser
+  audioMixer.effect.pitchShift: Pitch Shift
   audioMixer.effect.reverb: Reverb
+  audioMixer.effect.stereoWidth: Stereo Width
   audioMixer.effectParamLabel: Effect {index} {param}
   audioMixer.effectTypeLabel: Effect Type
   audioMixer.emptyBuses: No audio buses yet. Add a bus to mix and audition.
   audioMixer.emptyEffects: No effects on this bus. Choose an effect type and press Add Effect.
+  audioMixer.eqBands: 'EQ bands: {count}; edit the bands in game.yaml'
   audioMixer.intoMaster: Into Master
   audioMixer.intoMasterFx: Into Master · {count} fx
   audioMixer.loop: Loop
@@ -818,17 +833,32 @@ strings:
   audioMixer.newBusNameLabel: New Bus Name
   audioMixer.newBusNamePlaceholder: Bus name (e.g. music, effects, voice)
   audioMixer.output: Output
+  audioMixer.param.attackMs: Attack ms
   audioMixer.param.bits: Bits
+  audioMixer.param.ceilingDb: Ceiling dB
   audioMixer.param.cutoffHz: Cutoff Hz
   audioMixer.param.damping: Damping
+  audioMixer.param.depthMs: Depth ms
   audioMixer.param.downsample: Downsample
+  audioMixer.param.driveDb: Drive dB
   audioMixer.param.factor: Factor
   audioMixer.param.feedback: Feedback
+  audioMixer.param.gainDb: Gain dB
+  audioMixer.param.hz: Hz
+  audioMixer.param.mix: Mix
+  audioMixer.param.pan: Pan
   audioMixer.param.q: Q
+  audioMixer.param.rateHz: Rate Hz
+  audioMixer.param.ratio: Ratio
+  audioMixer.param.releaseMs: Release ms
   audioMixer.param.room: Room
   audioMixer.param.roomSize: Room Size
+  audioMixer.param.semitones: Semitones
+  audioMixer.param.shape: Shape
+  audioMixer.param.thresholdDb: Threshold dB
   audioMixer.param.timeMs: Time ms
   audioMixer.param.wet: Wet
+  audioMixer.param.width: Width
   audioMixer.remove: Remove
   audioMixer.removeEffectLabel: Remove Effect {index}
   audioMixer.rename: Rename

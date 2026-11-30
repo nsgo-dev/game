@@ -331,12 +331,12 @@ func TestAudioMixerBusAndEffectChainOperationsAndValidation(t *testing.T) {
 	if err := ed.RemoveAudioBusEffect("sfx", 0); err != nil {
 		t.Fatal(err)
 	}
-	if got := len(ed.AudioBuses()[2].Effects); got != 5 {
-		t.Fatalf("effects after remove = %d, want 5", got)
+	if got := len(ed.AudioBuses()[2].Effects); got != len(editor.AudioEffectKinds)-1 {
+		t.Fatalf("effects after remove = %d, want %d", got, len(editor.AudioEffectKinds)-1)
 	}
 	ed.Undo()
-	if got := len(ed.AudioBuses()[2].Effects); got != 6 {
-		t.Fatalf("effects after undo remove = %d, want 6", got)
+	if got := len(ed.AudioBuses()[2].Effects); got != len(editor.AudioEffectKinds) {
+		t.Fatalf("effects after undo remove = %d, want %d", got, len(editor.AudioEffectKinds))
 	}
 
 	// Delete buses and verify UI reorder/rename/delete buttons too.

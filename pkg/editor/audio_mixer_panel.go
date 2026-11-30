@@ -32,6 +32,21 @@ const (
 	AudioEffectReverb   AudioEffectKind = "reverb"
 	AudioEffectGain     AudioEffectKind = "gain"
 	AudioEffectBitcrush AudioEffectKind = "bitcrush"
+
+	AudioEffectBandPass    AudioEffectKind = "bandPass"
+	AudioEffectNotch       AudioEffectKind = "notch"
+	AudioEffectPeakingEQ   AudioEffectKind = "peakingEq"
+	AudioEffectLowShelf    AudioEffectKind = "lowShelf"
+	AudioEffectHighShelf   AudioEffectKind = "highShelf"
+	AudioEffectEQ          AudioEffectKind = "eq"
+	AudioEffectCompressor  AudioEffectKind = "compressor"
+	AudioEffectLimiter     AudioEffectKind = "limiter"
+	AudioEffectDistortion  AudioEffectKind = "distortion"
+	AudioEffectChorus      AudioEffectKind = "chorus"
+	AudioEffectPhaser      AudioEffectKind = "phaser"
+	AudioEffectPitchShift  AudioEffectKind = "pitchShift"
+	AudioEffectPanner      AudioEffectKind = "panner"
+	AudioEffectStereoWidth AudioEffectKind = "stereoWidth"
 )
 
 // AudioEffectKinds lists every effect kind supported by the audio bus mixer in display order.
@@ -42,6 +57,20 @@ var AudioEffectKinds = []AudioEffectKind{
 	AudioEffectReverb,
 	AudioEffectGain,
 	AudioEffectBitcrush,
+	AudioEffectBandPass,
+	AudioEffectNotch,
+	AudioEffectPeakingEQ,
+	AudioEffectLowShelf,
+	AudioEffectHighShelf,
+	AudioEffectEQ,
+	AudioEffectCompressor,
+	AudioEffectLimiter,
+	AudioEffectDistortion,
+	AudioEffectChorus,
+	AudioEffectPhaser,
+	AudioEffectPitchShift,
+	AudioEffectPanner,
+	AudioEffectStereoWidth,
 }
 
 // Label returns a human-readable display name for kind.
@@ -59,6 +88,34 @@ func (k AudioEffectKind) Label() string {
 		return "Gain"
 	case AudioEffectBitcrush:
 		return "Bitcrush"
+	case AudioEffectBandPass:
+		return "BandPass"
+	case AudioEffectNotch:
+		return "Notch"
+	case AudioEffectPeakingEQ:
+		return "Peaking EQ"
+	case AudioEffectLowShelf:
+		return "Low Shelf"
+	case AudioEffectHighShelf:
+		return "High Shelf"
+	case AudioEffectEQ:
+		return "EQ"
+	case AudioEffectCompressor:
+		return "Compressor"
+	case AudioEffectLimiter:
+		return "Limiter"
+	case AudioEffectDistortion:
+		return "Distortion"
+	case AudioEffectChorus:
+		return "Chorus"
+	case AudioEffectPhaser:
+		return "Phaser"
+	case AudioEffectPitchShift:
+		return "Pitch Shift"
+	case AudioEffectPanner:
+		return "Panner"
+	case AudioEffectStereoWidth:
+		return "Stereo Width"
 	default:
 		return string(k)
 	}
@@ -78,6 +135,34 @@ func (e *Editor) localizedAudioEffectKind(k AudioEffectKind) string {
 		return e.T("audioMixer.effect.gain")
 	case AudioEffectBitcrush:
 		return e.T("audioMixer.effect.bitcrush")
+	case AudioEffectBandPass:
+		return e.T("audioMixer.effect.bandPass")
+	case AudioEffectNotch:
+		return e.T("audioMixer.effect.notch")
+	case AudioEffectPeakingEQ:
+		return e.T("audioMixer.effect.peakingEq")
+	case AudioEffectLowShelf:
+		return e.T("audioMixer.effect.lowShelf")
+	case AudioEffectHighShelf:
+		return e.T("audioMixer.effect.highShelf")
+	case AudioEffectEQ:
+		return e.T("audioMixer.effect.eq")
+	case AudioEffectCompressor:
+		return e.T("audioMixer.effect.compressor")
+	case AudioEffectLimiter:
+		return e.T("audioMixer.effect.limiter")
+	case AudioEffectDistortion:
+		return e.T("audioMixer.effect.distortion")
+	case AudioEffectChorus:
+		return e.T("audioMixer.effect.chorus")
+	case AudioEffectPhaser:
+		return e.T("audioMixer.effect.phaser")
+	case AudioEffectPitchShift:
+		return e.T("audioMixer.effect.pitchShift")
+	case AudioEffectPanner:
+		return e.T("audioMixer.effect.panner")
+	case AudioEffectStereoWidth:
+		return e.T("audioMixer.effect.stereoWidth")
 	default:
 		return k.Label()
 	}
@@ -98,6 +183,34 @@ func DefaultAudioEffect(kind AudioEffectKind) (project.Effect, error) {
 		return project.Effect{Gain: &project.Gain{Factor: 1}}, nil
 	case AudioEffectBitcrush:
 		return project.Effect{Bitcrush: &project.Bitcrush{Bits: 8, Downsample: 2}}, nil
+	case AudioEffectBandPass:
+		return project.Effect{BandPass: &project.BandFilter{Hz: 1000, Q: 1}}, nil
+	case AudioEffectNotch:
+		return project.Effect{Notch: &project.BandFilter{Hz: 1000, Q: 2}}, nil
+	case AudioEffectPeakingEQ:
+		return project.Effect{PeakingEQ: &project.GainFilter{Hz: 1000, GainDB: 6, Q: 1}}, nil
+	case AudioEffectLowShelf:
+		return project.Effect{LowShelf: &project.GainFilter{Hz: 400, GainDB: 3, Q: 0.7}}, nil
+	case AudioEffectHighShelf:
+		return project.Effect{HighShelf: &project.GainFilter{Hz: 6000, GainDB: -3, Q: 0.7}}, nil
+	case AudioEffectEQ:
+		return project.Effect{EQ: &project.EQ{Bands: []project.EQBand{{Hz: 200, GainDB: 3}, {Hz: 4000, GainDB: -3}}}}, nil
+	case AudioEffectCompressor:
+		return project.Effect{Compressor: &project.Compressor{ThresholdDB: -18, Ratio: 3, AttackMs: 5, ReleaseMs: 120}}, nil
+	case AudioEffectLimiter:
+		return project.Effect{Limiter: &project.Limiter{CeilingDB: -0.5}}, nil
+	case AudioEffectDistortion:
+		return project.Effect{Distortion: &project.Distortion{Shape: "tanh", DriveDB: 12, Mix: 0.8}}, nil
+	case AudioEffectChorus:
+		return project.Effect{Chorus: &project.Chorus{RateHz: 0.5, DepthMs: 3, Mix: 0.5}}, nil
+	case AudioEffectPhaser:
+		return project.Effect{Phaser: &project.Phaser{RateHz: 0.4, Mix: 1, Feedback: 0.2}}, nil
+	case AudioEffectPitchShift:
+		return project.Effect{PitchShift: &project.PitchShift{Semitones: 0}}, nil
+	case AudioEffectPanner:
+		return project.Effect{Panner: &project.Panner{Pan: 0}}, nil
+	case AudioEffectStereoWidth:
+		return project.Effect{StereoWidth: &project.StereoWidth{Width: 1}}, nil
 	default:
 		return project.Effect{}, fmt.Errorf("editor: unknown audio effect kind %q", kind)
 	}
@@ -129,6 +242,62 @@ func AudioEffectKindOf(fx project.Effect) AudioEffectKind {
 	}
 	if fx.Bitcrush != nil {
 		kind = AudioEffectBitcrush
+		count++
+	}
+	if fx.BandPass != nil {
+		kind = AudioEffectBandPass
+		count++
+	}
+	if fx.Notch != nil {
+		kind = AudioEffectNotch
+		count++
+	}
+	if fx.PeakingEQ != nil {
+		kind = AudioEffectPeakingEQ
+		count++
+	}
+	if fx.LowShelf != nil {
+		kind = AudioEffectLowShelf
+		count++
+	}
+	if fx.HighShelf != nil {
+		kind = AudioEffectHighShelf
+		count++
+	}
+	if fx.EQ != nil {
+		kind = AudioEffectEQ
+		count++
+	}
+	if fx.Compressor != nil {
+		kind = AudioEffectCompressor
+		count++
+	}
+	if fx.Limiter != nil {
+		kind = AudioEffectLimiter
+		count++
+	}
+	if fx.Distortion != nil {
+		kind = AudioEffectDistortion
+		count++
+	}
+	if fx.Chorus != nil {
+		kind = AudioEffectChorus
+		count++
+	}
+	if fx.Phaser != nil {
+		kind = AudioEffectPhaser
+		count++
+	}
+	if fx.PitchShift != nil {
+		kind = AudioEffectPitchShift
+		count++
+	}
+	if fx.Panner != nil {
+		kind = AudioEffectPanner
+		count++
+	}
+	if fx.StereoWidth != nil {
+		kind = AudioEffectStereoWidth
 		count++
 	}
 	if count != 1 {
@@ -168,8 +337,88 @@ func ClampAudioEffect(fx project.Effect) project.Effect {
 		if out.Bitcrush.Downsample < 0 {
 			out.Bitcrush.Downsample = 0
 		}
+	case out.BandPass != nil:
+		clampBandFilter(out.BandPass)
+	case out.Notch != nil:
+		clampBandFilter(out.Notch)
+	case out.PeakingEQ != nil:
+		clampGainFilter(out.PeakingEQ)
+	case out.LowShelf != nil:
+		clampGainFilter(out.LowShelf)
+	case out.HighShelf != nil:
+		clampGainFilter(out.HighShelf)
+	case out.EQ != nil:
+		for i := range out.EQ.Bands {
+			b := &out.EQ.Bands[i]
+			if !isFinite64(b.Hz) || b.Hz <= 0 {
+				b.Hz = 1
+			}
+			if !isFinite64(b.GainDB) {
+				b.GainDB = 0
+			}
+			if !isFinite64(b.Q) || b.Q < 0 {
+				b.Q = 0
+			}
+		}
+	case out.Compressor != nil:
+		c := out.Compressor
+		if !isFinite64(c.ThresholdDB) {
+			c.ThresholdDB = 0
+		}
+		c.Ratio = clampFiniteRange(c.Ratio, 1.0001, 100)
+		c.AttackMs = clampFiniteRange(c.AttackMs, 0, 1000)
+		c.ReleaseMs = clampFiniteRange(c.ReleaseMs, 0, 5000)
+	case out.Limiter != nil:
+		if !isFinite64(out.Limiter.CeilingDB) {
+			out.Limiter.CeilingDB = 0
+		}
+	case out.Distortion != nil:
+		shape := out.Distortion.Shape
+		if shape != "clip" && shape != "tanh" && shape != "fold" {
+			out.Distortion.Shape = "clip"
+		}
+		if !isFinite64(out.Distortion.DriveDB) {
+			out.Distortion.DriveDB = 0
+		}
+		out.Distortion.Mix = clampFiniteRange(out.Distortion.Mix, 0, 1)
+	case out.Chorus != nil:
+		out.Chorus.RateHz = clampFiniteRange(out.Chorus.RateHz, 0.01, 100)
+		out.Chorus.DepthMs = clampFiniteRange(out.Chorus.DepthMs, 0, 100)
+		out.Chorus.Mix = clampFiniteRange(out.Chorus.Mix, 0, 1)
+	case out.Phaser != nil:
+		out.Phaser.RateHz = clampFiniteRange(out.Phaser.RateHz, 0.01, 100)
+		out.Phaser.Mix = clampFiniteRange(out.Phaser.Mix, 0, 1)
+		out.Phaser.Feedback = clampFiniteRange(out.Phaser.Feedback, 0, 0.9)
+	case out.PitchShift != nil:
+		out.PitchShift.Semitones = clampFiniteRange(out.PitchShift.Semitones, -48, 48)
+	case out.Panner != nil:
+		out.Panner.Pan = clampFiniteRange(out.Panner.Pan, -1, 1)
+	case out.StereoWidth != nil:
+		out.StereoWidth.Width = clampFiniteRange(out.StereoWidth.Width, 0, 4)
 	}
 	return out
+}
+
+func clampBandFilter(f *project.BandFilter) {
+	if !isFinite64(f.Hz) || f.Hz <= 0 {
+		f.Hz = 1
+	}
+	if !isFinite64(f.Q) || f.Q < 0 {
+		f.Q = 0
+	}
+}
+
+func clampGainFilter(f *project.GainFilter) {
+	clampBandFilter(&project.BandFilter{Hz: f.Hz, Q: f.Q})
+	if !isFinite64(f.Hz) || f.Hz <= 0 {
+		f.Hz = 1
+	}
+	if !isFinite64(f.GainDB) {
+		f.GainDB = 0
+	}
+	if !isFinite64(f.Q) || f.Q < 0 {
+		f.Q = 0
+	}
 }
 
 func clampFilter(f *project.Filter) {
@@ -217,6 +466,63 @@ func cloneAudioEffect(e project.Effect) project.Effect {
 	if e.Bitcrush != nil {
 		v := *e.Bitcrush
 		out.Bitcrush = &v
+	}
+	if e.BandPass != nil {
+		v := *e.BandPass
+		out.BandPass = &v
+	}
+	if e.Notch != nil {
+		v := *e.Notch
+		out.Notch = &v
+	}
+	if e.PeakingEQ != nil {
+		v := *e.PeakingEQ
+		out.PeakingEQ = &v
+	}
+	if e.LowShelf != nil {
+		v := *e.LowShelf
+		out.LowShelf = &v
+	}
+	if e.HighShelf != nil {
+		v := *e.HighShelf
+		out.HighShelf = &v
+	}
+	if e.EQ != nil {
+		v := *e.EQ
+		v.Bands = append([]project.EQBand(nil), e.EQ.Bands...)
+		out.EQ = &v
+	}
+	if e.Compressor != nil {
+		v := *e.Compressor
+		out.Compressor = &v
+	}
+	if e.Limiter != nil {
+		v := *e.Limiter
+		out.Limiter = &v
+	}
+	if e.Distortion != nil {
+		v := *e.Distortion
+		out.Distortion = &v
+	}
+	if e.Chorus != nil {
+		v := *e.Chorus
+		out.Chorus = &v
+	}
+	if e.Phaser != nil {
+		v := *e.Phaser
+		out.Phaser = &v
+	}
+	if e.PitchShift != nil {
+		v := *e.PitchShift
+		out.PitchShift = &v
+	}
+	if e.Panner != nil {
+		v := *e.Panner
+		out.Panner = &v
+	}
+	if e.StereoWidth != nil {
+		v := *e.StereoWidth
+		out.StereoWidth = &v
 	}
 	return out
 }
@@ -1529,6 +1835,11 @@ func mixerEffectRow(cx *core.Scope, ed *Editor, rev *core.Signal[uint64], pal th
 		}
 	}
 
+	// num is one numeric parameter row, named after its locale key under audioMixer.param.
+	num := func(name string, minV, maxV, step float64, read func(project.Effect) float64, write func(*project.Effect, float64)) core.Node {
+		key := "audioMixer.param." + name
+		return paramField(fmt.Sprintf("mixer-effect-%d-%s", ei, name), ed.T("audioMixer.effectParamLabel", l10n.Param("index", ei), l10n.Param("param", ed.T(key))), ed.T(key), minV, maxV, step, read, write)
+	}
 	var params []core.Node
 	switch kind {
 	case AudioEffectLowPass:
@@ -1717,6 +2028,438 @@ func mixerEffectRow(cx *core.Scope, ed *Editor, rev *core.Signal[uint64], pal th
 					}
 				},
 			),
+		}
+	case AudioEffectBandPass:
+		params = []core.Node{
+			num("hz", 1, 48000, 10,
+				func(fx project.Effect) float64 {
+					if fx.BandPass == nil {
+						return 1000
+					}
+					return fx.BandPass.Hz
+				},
+				func(fx *project.Effect, v float64) {
+					if fx.BandPass != nil {
+						fx.BandPass.Hz = v
+					}
+				}),
+			num("q", 0, 100, 0.05,
+				func(fx project.Effect) float64 {
+					if fx.BandPass == nil {
+						return 1
+					}
+					return fx.BandPass.Q
+				},
+				func(fx *project.Effect, v float64) {
+					if fx.BandPass != nil {
+						fx.BandPass.Q = v
+					}
+				}),
+		}
+	case AudioEffectNotch:
+		params = []core.Node{
+			num("hz", 1, 48000, 10,
+				func(fx project.Effect) float64 {
+					if fx.Notch == nil {
+						return 1000
+					}
+					return fx.Notch.Hz
+				},
+				func(fx *project.Effect, v float64) {
+					if fx.Notch != nil {
+						fx.Notch.Hz = v
+					}
+				}),
+			num("q", 0, 100, 0.05,
+				func(fx project.Effect) float64 {
+					if fx.Notch == nil {
+						return 2
+					}
+					return fx.Notch.Q
+				},
+				func(fx *project.Effect, v float64) {
+					if fx.Notch != nil {
+						fx.Notch.Q = v
+					}
+				}),
+		}
+	case AudioEffectPeakingEQ:
+		params = []core.Node{
+			num("hz", 1, 48000, 10,
+				func(fx project.Effect) float64 {
+					if fx.PeakingEQ == nil {
+						return 1000
+					}
+					return fx.PeakingEQ.Hz
+				},
+				func(fx *project.Effect, v float64) {
+					if fx.PeakingEQ != nil {
+						fx.PeakingEQ.Hz = v
+					}
+				}),
+			num("gainDb", -24, 24, 0.5,
+				func(fx project.Effect) float64 {
+					if fx.PeakingEQ == nil {
+						return 6
+					}
+					return fx.PeakingEQ.GainDB
+				},
+				func(fx *project.Effect, v float64) {
+					if fx.PeakingEQ != nil {
+						fx.PeakingEQ.GainDB = v
+					}
+				}),
+			num("q", 0, 100, 0.05,
+				func(fx project.Effect) float64 {
+					if fx.PeakingEQ == nil {
+						return 1
+					}
+					return fx.PeakingEQ.Q
+				},
+				func(fx *project.Effect, v float64) {
+					if fx.PeakingEQ != nil {
+						fx.PeakingEQ.Q = v
+					}
+				}),
+		}
+	case AudioEffectLowShelf:
+		params = []core.Node{
+			num("hz", 1, 48000, 10,
+				func(fx project.Effect) float64 {
+					if fx.LowShelf == nil {
+						return 400
+					}
+					return fx.LowShelf.Hz
+				},
+				func(fx *project.Effect, v float64) {
+					if fx.LowShelf != nil {
+						fx.LowShelf.Hz = v
+					}
+				}),
+			num("gainDb", -24, 24, 0.5,
+				func(fx project.Effect) float64 {
+					if fx.LowShelf == nil {
+						return 3
+					}
+					return fx.LowShelf.GainDB
+				},
+				func(fx *project.Effect, v float64) {
+					if fx.LowShelf != nil {
+						fx.LowShelf.GainDB = v
+					}
+				}),
+			num("q", 0, 100, 0.05,
+				func(fx project.Effect) float64 {
+					if fx.LowShelf == nil {
+						return 0.7
+					}
+					return fx.LowShelf.Q
+				},
+				func(fx *project.Effect, v float64) {
+					if fx.LowShelf != nil {
+						fx.LowShelf.Q = v
+					}
+				}),
+		}
+	case AudioEffectHighShelf:
+		params = []core.Node{
+			num("hz", 1, 48000, 10,
+				func(fx project.Effect) float64 {
+					if fx.HighShelf == nil {
+						return 6000
+					}
+					return fx.HighShelf.Hz
+				},
+				func(fx *project.Effect, v float64) {
+					if fx.HighShelf != nil {
+						fx.HighShelf.Hz = v
+					}
+				}),
+			num("gainDb", -24, 24, 0.5,
+				func(fx project.Effect) float64 {
+					if fx.HighShelf == nil {
+						return -3
+					}
+					return fx.HighShelf.GainDB
+				},
+				func(fx *project.Effect, v float64) {
+					if fx.HighShelf != nil {
+						fx.HighShelf.GainDB = v
+					}
+				}),
+			num("q", 0, 100, 0.05,
+				func(fx project.Effect) float64 {
+					if fx.HighShelf == nil {
+						return 0.7
+					}
+					return fx.HighShelf.Q
+				},
+				func(fx *project.Effect, v float64) {
+					if fx.HighShelf != nil {
+						fx.HighShelf.Q = v
+					}
+				}),
+		}
+	case AudioEffectEQ:
+		params = []core.Node{
+			core.Text{
+				TestID: fmt.Sprintf("mixer-effect-%d-bands", ei),
+				ContentFunc: func() string {
+					fx, ok := readEffect()
+					n := 0
+					if ok && fx.EQ != nil {
+						n = len(fx.EQ.Bands)
+					}
+					return ed.T("audioMixer.eqBands", l10n.Param("count", n))
+				},
+				Style: core.Style{FontSize: 11, Color: pal.TextFaint},
+			},
+		}
+	case AudioEffectCompressor:
+		params = []core.Node{
+			num("thresholdDb", -60, 0, 0.5,
+				func(fx project.Effect) float64 {
+					if fx.Compressor == nil {
+						return -18
+					}
+					return fx.Compressor.ThresholdDB
+				},
+				func(fx *project.Effect, v float64) {
+					if fx.Compressor != nil {
+						fx.Compressor.ThresholdDB = v
+					}
+				}),
+			num("ratio", 1.0001, 20, 0.1,
+				func(fx project.Effect) float64 {
+					if fx.Compressor == nil {
+						return 3
+					}
+					return fx.Compressor.Ratio
+				},
+				func(fx *project.Effect, v float64) {
+					if fx.Compressor != nil {
+						fx.Compressor.Ratio = v
+					}
+				}),
+			num("attackMs", 0, 200, 1,
+				func(fx project.Effect) float64 {
+					if fx.Compressor == nil {
+						return 5
+					}
+					return fx.Compressor.AttackMs
+				},
+				func(fx *project.Effect, v float64) {
+					if fx.Compressor != nil {
+						fx.Compressor.AttackMs = v
+					}
+				}),
+			num("releaseMs", 0, 1000, 5,
+				func(fx project.Effect) float64 {
+					if fx.Compressor == nil {
+						return 120
+					}
+					return fx.Compressor.ReleaseMs
+				},
+				func(fx *project.Effect, v float64) {
+					if fx.Compressor != nil {
+						fx.Compressor.ReleaseMs = v
+					}
+				}),
+		}
+	case AudioEffectLimiter:
+		params = []core.Node{
+			num("ceilingDb", -24, 0, 0.1,
+				func(fx project.Effect) float64 {
+					if fx.Limiter == nil {
+						return -0.5
+					}
+					return fx.Limiter.CeilingDB
+				},
+				func(fx *project.Effect, v float64) {
+					if fx.Limiter != nil {
+						fx.Limiter.CeilingDB = v
+					}
+				}),
+		}
+	case AudioEffectDistortion:
+		shapeOpts := []ui.Option[string]{
+			{Value: "clip", Label: "clip"},
+			{Value: "tanh", Label: "tanh"},
+			{Value: "fold", Label: "fold"},
+		}
+		params = []core.Node{
+			core.View{
+				Style: core.Style{Width: core.Pt(96)},
+				Children: []core.Node{
+					ui.Select[string]{
+						TestID:   fmt.Sprintf("mixer-effect-%d-shape", ei),
+						Label:    ed.T("audioMixer.param.shape"),
+						Disabled: disabled,
+						Options:  shapeOpts,
+						Value: func() string {
+							fx, ok := readEffect()
+							if !ok || fx.Distortion == nil {
+								return "clip"
+							}
+							return fx.Distortion.Shape
+						},
+						OnChange: func(v string) {
+							updateEffect(func(fx *project.Effect) {
+								if fx.Distortion != nil {
+									fx.Distortion.Shape = v
+								}
+							})
+						},
+					},
+				},
+			},
+			num("driveDb", 0, 48, 0.5,
+				func(fx project.Effect) float64 {
+					if fx.Distortion == nil {
+						return 12
+					}
+					return fx.Distortion.DriveDB
+				},
+				func(fx *project.Effect, v float64) {
+					if fx.Distortion != nil {
+						fx.Distortion.DriveDB = v
+					}
+				}),
+			num("mix", 0, 1, 0.01,
+				func(fx project.Effect) float64 {
+					if fx.Distortion == nil {
+						return 0.8
+					}
+					return fx.Distortion.Mix
+				},
+				func(fx *project.Effect, v float64) {
+					if fx.Distortion != nil {
+						fx.Distortion.Mix = v
+					}
+				}),
+		}
+	case AudioEffectChorus:
+		params = []core.Node{
+			num("rateHz", 0.01, 10, 0.01,
+				func(fx project.Effect) float64 {
+					if fx.Chorus == nil {
+						return 0.5
+					}
+					return fx.Chorus.RateHz
+				},
+				func(fx *project.Effect, v float64) {
+					if fx.Chorus != nil {
+						fx.Chorus.RateHz = v
+					}
+				}),
+			num("depthMs", 0, 20, 0.1,
+				func(fx project.Effect) float64 {
+					if fx.Chorus == nil {
+						return 3
+					}
+					return fx.Chorus.DepthMs
+				},
+				func(fx *project.Effect, v float64) {
+					if fx.Chorus != nil {
+						fx.Chorus.DepthMs = v
+					}
+				}),
+			num("mix", 0, 1, 0.01,
+				func(fx project.Effect) float64 {
+					if fx.Chorus == nil {
+						return 0.5
+					}
+					return fx.Chorus.Mix
+				},
+				func(fx *project.Effect, v float64) {
+					if fx.Chorus != nil {
+						fx.Chorus.Mix = v
+					}
+				}),
+		}
+	case AudioEffectPhaser:
+		params = []core.Node{
+			num("rateHz", 0.01, 10, 0.01,
+				func(fx project.Effect) float64 {
+					if fx.Phaser == nil {
+						return 0.4
+					}
+					return fx.Phaser.RateHz
+				},
+				func(fx *project.Effect, v float64) {
+					if fx.Phaser != nil {
+						fx.Phaser.RateHz = v
+					}
+				}),
+			num("mix", 0, 1, 0.01,
+				func(fx project.Effect) float64 {
+					if fx.Phaser == nil {
+						return 1
+					}
+					return fx.Phaser.Mix
+				},
+				func(fx *project.Effect, v float64) {
+					if fx.Phaser != nil {
+						fx.Phaser.Mix = v
+					}
+				}),
+			num("feedback", 0, 0.9, 0.01,
+				func(fx project.Effect) float64 {
+					if fx.Phaser == nil {
+						return 0.2
+					}
+					return fx.Phaser.Feedback
+				},
+				func(fx *project.Effect, v float64) {
+					if fx.Phaser != nil {
+						fx.Phaser.Feedback = v
+					}
+				}),
+		}
+	case AudioEffectPitchShift:
+		params = []core.Node{
+			num("semitones", -24, 24, 1,
+				func(fx project.Effect) float64 {
+					if fx.PitchShift == nil {
+						return 0
+					}
+					return fx.PitchShift.Semitones
+				},
+				func(fx *project.Effect, v float64) {
+					if fx.PitchShift != nil {
+						fx.PitchShift.Semitones = v
+					}
+				}),
+		}
+	case AudioEffectPanner:
+		params = []core.Node{
+			num("pan", -1, 1, 0.01,
+				func(fx project.Effect) float64 {
+					if fx.Panner == nil {
+						return 0
+					}
+					return fx.Panner.Pan
+				},
+				func(fx *project.Effect, v float64) {
+					if fx.Panner != nil {
+						fx.Panner.Pan = v
+					}
+				}),
+		}
+	case AudioEffectStereoWidth:
+		params = []core.Node{
+			num("width", 0, 4, 0.01,
+				func(fx project.Effect) float64 {
+					if fx.StereoWidth == nil {
+						return 1
+					}
+					return fx.StereoWidth.Width
+				},
+				func(fx *project.Effect, v float64) {
+					if fx.StereoWidth != nil {
+						fx.StereoWidth.Width = v
+					}
+				}),
 		}
 	}
 

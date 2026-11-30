@@ -796,16 +796,31 @@ strings:
   audioMixer.del: 删除
   audioMixer.deleteBusLabel: 删除总线 {bus}
   audioMixer.down: 下移
+  audioMixer.effect.bandPass: 带通
   audioMixer.effect.bitcrush: 位深压碎
+  audioMixer.effect.chorus: 合唱
+  audioMixer.effect.compressor: 压缩器
   audioMixer.effect.delay: 延迟
+  audioMixer.effect.distortion: 失真
+  audioMixer.effect.eq: 均衡
   audioMixer.effect.gain: 增益
   audioMixer.effect.highPass: 高通
+  audioMixer.effect.highShelf: 高架
+  audioMixer.effect.limiter: 限制器
   audioMixer.effect.lowPass: 低通
+  audioMixer.effect.lowShelf: 低架
+  audioMixer.effect.notch: 陷波
+  audioMixer.effect.panner: 声像
+  audioMixer.effect.peakingEq: 峰值均衡
+  audioMixer.effect.phaser: 移相
+  audioMixer.effect.pitchShift: 移调
   audioMixer.effect.reverb: 混响
+  audioMixer.effect.stereoWidth: 立体声宽度
   audioMixer.effectParamLabel: 效果 {index} {param}
   audioMixer.effectTypeLabel: 效果类型
   audioMixer.emptyBuses: 暂无音频总线。添加一条总线即可混音和试听。
   audioMixer.emptyEffects: 此总线上暂无效果。请选择效果类型并点击“添加效果”。
+  audioMixer.eqBands: EQ 频带：{count}，频带请在 game.yaml 中编辑
   audioMixer.intoMaster: 输出至主总线
   audioMixer.intoMasterFx: 输出至主总线 · {count} 个效果
   audioMixer.loop: 循环
@@ -818,17 +833,32 @@ strings:
   audioMixer.newBusNameLabel: 新总线名称
   audioMixer.newBusNamePlaceholder: 总线名称（例如 music、effects、voice）
   audioMixer.output: 输出
+  audioMixer.param.attackMs: 起音 ms
   audioMixer.param.bits: 位数
+  audioMixer.param.ceilingDb: 上限 dB
   audioMixer.param.cutoffHz: 截止频率 Hz
   audioMixer.param.damping: 阻尼
+  audioMixer.param.depthMs: 深度 ms
   audioMixer.param.downsample: 降采样
+  audioMixer.param.driveDb: 驱动 dB
   audioMixer.param.factor: 倍率
   audioMixer.param.feedback: 反馈
+  audioMixer.param.gainDb: 增益 dB
+  audioMixer.param.hz: 频率 Hz
+  audioMixer.param.mix: 干湿比
+  audioMixer.param.pan: 声像
   audioMixer.param.q: Q 值
+  audioMixer.param.rateHz: 速率 Hz
+  audioMixer.param.ratio: 比率
+  audioMixer.param.releaseMs: 释放 ms
   audioMixer.param.room: 空间
   audioMixer.param.roomSize: 空间大小
+  audioMixer.param.semitones: 半音
+  audioMixer.param.shape: 曲线
+  audioMixer.param.thresholdDb: 阈值 dB
   audioMixer.param.timeMs: 时间 ms
   audioMixer.param.wet: 湿声
+  audioMixer.param.width: 宽度
   audioMixer.remove: 移除
   audioMixer.removeEffectLabel: 移除效果 {index}
   audioMixer.rename: 重命名
