@@ -194,6 +194,43 @@ func TestHostIdleStopDoesNotRestartUntilRoomStartsNewEpoch(t *testing.T) {
 	}
 }
 
+func TestHostDoesNotRetryANilMatchWithinOneRoomEpoch(t *testing.T) {
+	tr := &hostStubTransport{}
+	rooms := NewRooms()
+	room, err := rooms.Create(2, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := rooms.Join(room.ID(), 1); err != nil {
+		t.Fatal(err)
+	}
+	if err := room.Start(); err != nil {
+		t.Fatal(err)
+	}
+	var attempts atomic.Int64
+	h := &Host{Transport: tr, Rooms: rooms, Runner: &Runner{}, Step: time.Millisecond, NewMatch: func(*Room) *Match {
+		attempts.Add(1)
+		return nil
+	}}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- h.Run(ctx) }()
+	waitFor(t, func() bool { return attempts.Load() == 1 }, "the host never attempted the room match")
+	time.Sleep(20 * time.Millisecond)
+	if got := attempts.Load(); got != 1 {
+		t.Fatalf("NewMatch attempts in one epoch = %d, want 1", got)
+	}
+	room.End()
+	if err := room.Start(); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, func() bool { return attempts.Load() == 2 }, "a new epoch did not permit a new match attempt")
+	cancel()
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestHostKicksAnOverLimitPeerAndLeavesItsRooms(t *testing.T) {
 	tr := &hostStubTransport{}
 	rooms := NewRooms()
