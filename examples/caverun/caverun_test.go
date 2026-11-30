@@ -579,6 +579,29 @@ func TestHUDAndPauseMenu(t *testing.T) {
 	}
 }
 
+// TestImmersiveBarsOnlyWhilePlaying checks that Cave Run asks its loop to hide the phone's system bars (Loop.Immersive) only while a run plays, and shows them on the title screen and under the pause menu, where the player needs the system's own controls.
+func TestImmersiveBarsOnlyWhilePlaying(t *testing.T) {
+	app, g := startCaveRun(t)
+	if g.loop.Immersive {
+		t.Fatal("Immersive on the title screen, want the system bars shown")
+	}
+	startPlaying(t, app, g)
+	if !g.loop.Immersive {
+		t.Fatal("Immersive off while playing, want the system bars hidden")
+	}
+
+	app.Press("id:pause-btn")
+	app.Settle()
+	if !g.paused.Get() || g.loop.Immersive {
+		t.Fatalf("paused %v, Immersive %v; want paused with the system bars shown", g.paused.Get(), g.loop.Immersive)
+	}
+	app.Press("id:resume-btn")
+	app.Advance(2 * testFrame)
+	if g.paused.Get() || !g.loop.Immersive {
+		t.Fatalf("paused %v, Immersive %v after resuming; want playing with the system bars hidden", g.paused.Get(), g.loop.Immersive)
+	}
+}
+
 func TestHazardDamageAndGameOver(t *testing.T) {
 	t.Run("lava_damage_shake_and_gameover", func(t *testing.T) {
 		app, g := startCaveRun(t)
