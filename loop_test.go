@@ -125,6 +125,51 @@ func TestOnLeaveRunsForBackground(t *testing.T) {
 	}
 }
 
+func TestOnLeaveRunsOnceOnLeavingAndOnceOnBackgroundingButNotOnReturn(t *testing.T) {
+	var leaves []bool
+	l := &game.Loop{PauseOnLeave: game.LeaveBackground, OnLeave: func(bg bool) { leaves = append(leaves, bg) }}
+	app := start(t, l)
+	app.SetEnvironment(core.Environment{Lifecycle: core.LifecycleInactive})
+	app.Advance(time.Second / 60)
+	if l.Paused {
+		t.Fatal("LeaveBackground paused on an inactive scope")
+	}
+	app.SetEnvironment(core.Environment{Lifecycle: core.LifecycleBackground})
+	app.Advance(time.Second / 60)
+	if !l.Paused {
+		t.Fatal("LeaveBackground did not pause on going from inactive to the background")
+	}
+	app.SetEnvironment(core.Environment{Lifecycle: core.LifecycleInactive})
+	app.Advance(time.Second / 60)
+	app.SetEnvironment(core.Environment{Lifecycle: core.LifecycleActive})
+	app.Advance(time.Second / 60)
+	if fmt.Sprint(leaves) != "[false true]" {
+		t.Fatalf("OnLeave got %v, want [false true]: once on leaving, once on backgrounding, none on the way back", leaves)
+	}
+}
+
+func TestOnLeaveReadsDoNotSubscribeTheLoop(t *testing.T) {
+	leaves := 0
+	var saved *core.Signal[int]
+	l := &game.Loop{PauseOnLeave: game.LeaveInactive}
+	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
+		saved = core.NewSignal(cx, 0)
+		l.OnLeave = func(bool) {
+			leaves++
+			_ = saved.Get()
+		}
+		l.Run(cx)
+		return core.View{}
+	})
+	app.SetEnvironment(core.Environment{Lifecycle: core.LifecycleInactive})
+	app.Advance(time.Second / 60)
+	app.Post(func() { saved.Set(1) })
+	app.Advance(time.Second / 60)
+	if leaves != 1 {
+		t.Fatalf("OnLeave ran %d times for one leave, want 1: a signal it read reran the loop's lifecycle effect", leaves)
+	}
+}
+
 func TestDrawGetsHowFarTheFrameFallsIntoTheNextStep(t *testing.T) {
 	var alphas []float64
 	l := &game.Loop{Rate: 40, Draw: func(alpha float64) { alphas = append(alphas, alpha) }}
