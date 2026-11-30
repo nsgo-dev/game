@@ -77,10 +77,10 @@ type adminSession struct {
 }
 
 type adminAccount struct {
-	ID         string             `json:"id"`
-	Email      string             `json:"email,omitempty"`
-	Created    string             `json:"created"`
-	Suspension *adminSuspension   `json:"suspension,omitempty"`
+	ID         string           `json:"id"`
+	Email      string           `json:"email,omitempty"`
+	Created    string           `json:"created"`
+	Suspension *adminSuspension `json:"suspension,omitempty"`
 }
 
 // adminAccountDetail is an account with what GET /admin/v1/accounts/{id} adds to a search result.
