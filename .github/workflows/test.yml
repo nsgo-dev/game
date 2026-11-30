@@ -113,16 +113,20 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # Windows runs the suite about twice as slowly as Linux (20 minutes against 9), so it is split into two jobs by package, which brings the workflow's slowest job down to about ten minutes.
+        # Windows runs the suite several times more slowly than Linux (one of two package halves took 24 minutes against 8.5 for all of Linux), mostly in pkg/editor, one package whose tests run one at a time. So Windows splits like the race detector: pkg/editor by test name, and the other packages dealt alternately into two halves.
         include:
           - os: depot-ubuntu-24.04-4
             shard: ""
           - os: depot-macos-15
             shard: ""
           - os: depot-windows-2025-4
-            shard: 1/2
+            shard: editor A-L
           - os: depot-windows-2025-4
-            shard: 2/2
+            shard: editor M-Z
+          - os: depot-windows-2025-4
+            shard: packages 1/2
+          - os: depot-windows-2025-4
+            shard: packages 2/2
     runs-on: ${{ matrix.os }}
     timeout-minutes: 25
     steps:
@@ -159,19 +163,24 @@ jobs:
             go tool nsgo test ./... -- -timeout=25m
             exit
           fi
-          # Deal the packages alternately into the shards, the same split the race detector's package shards use.
-          index=${SHARD%/*}
-          count=${SHARD#*/}
-          pkgs=$(go list ./... | awk -v i="$index" -v n="$count" 'NR % n == i % n')
+          case "$SHARD" in
+            "editor A-L") exec go tool nsgo test ./pkg/editor -- -timeout=25m '-run=^Test([0-9]|[A-L])' ;;
+            # The second half skips what the first runs, so a test whose name fits neither range, and every example, still runs.
+            "editor M-Z") exec go tool nsgo test ./pkg/editor -- -timeout=25m '-skip=^Test([0-9]|[A-L])' ;;
+          esac
+          # Every other package, dealt alternately into the two package shards.
+          index=${SHARD##* }
+          index=${index%/*}
+          pkgs=$(go list ./... | grep -vx 'github.com/nsgo-dev/game/pkg/editor' | awk -v i="$index" 'NR % 2 == i % 2')
           # shellcheck disable=SC2086 # one argument per package
           go tool nsgo test $pkgs -- -timeout=25m
         env:
           SHARD: ${{ matrix.shard }}
           GAME_CHECK_ISSUE_LINKS: "1"
           GITHUB_TOKEN: ${{ github.token }}
-      # The tools module (changelog, agenteval, gameschema, gameapi) is its own module, which ./... from the root does not reach; go tool nsgo test takes one directory, so it tests the module root. One Windows shard runs it.
+      # The tools module (changelog, agenteval, gameschema, gameapi) is its own module, which ./... from the root does not reach; go tool nsgo test takes one directory, so it tests the module root. One Windows package shard runs it.
       - name: Test the tools module
-        if: needs.scope.outputs.full == 'true' && matrix.shard != '2/2'
+        if: needs.scope.outputs.full == 'true' && (matrix.shard == '' || matrix.shard == 'packages 1/2')
         working-directory: tools
         run: go tool nsgo test ./...
 
