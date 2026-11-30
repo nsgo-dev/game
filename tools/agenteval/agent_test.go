@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -135,13 +136,14 @@ func TestSkipIfUnconfigured(t *testing.T) {
 }
 
 func TestCommandModeUsesEnvFallback(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		// Depot's external cache can fail to replace an entry while the fixture vets its app.
+		t.Setenv("GOCACHEPROG", "")
+	}
 	root := testRepoRoot(t)
 	ref := filepath.Join(root, "tools", "agenteval", "testdata", "fixtures", "add-menu", "reference")
 
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
-	defer cancel()
-
-	report, err := RunSuite(ctx, RunOptions{
+	report, err := RunSuite(t.Context(), RunOptions{
 		RepoRoot: root,
 		TasksDir: filepath.Join(root, "tools", "agenteval", "tasks"),
 		Mode:     ModeCommand,
@@ -150,7 +152,7 @@ func TestCommandModeUsesEnvFallback(t *testing.T) {
 		}),
 		TaskFilter:       []string{"add-menu"},
 		MinScoreOverride: 100,
-		Timeout:          2 * time.Minute,
+		AgentTimeout:     2 * time.Minute,
 	})
 	if err != nil {
 		t.Fatalf("RunSuite(command env fallback): %v", err)
