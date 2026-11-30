@@ -47,6 +47,33 @@ if err := r.Run(ctx); err != nil { ... }
 
 `Runner.Run` 会阻塞到 context 取消，然后等待每场比赛当前 tick 完成并调用其 `OnStop` 后返回。每场比赛在自己的 goroutine 上按各自速率运行。
 
+## 每个房间跑一局比赛的 Host
+
+`Host` 是房间制游戏唯一需要的入口：它按服务器要求的顺序排空传输层、执行守卫、把通过检查的包投递到发送者所在房间，并为每个处于运行状态的房间启动和停止一局比赛，游戏不必再自己安排 `NextEvent`、`Recv`、`Guard.Check`、`Room.Deliver` 和 `Runner.Start` 的调用顺序。
+
+```go
+h := &gameserver.Host{
+	Transport:   ws,                       // *netplay.WebSocketServer 或 *netplay.UDPServer
+	Guard:       guard,
+	Rooms:       rooms,
+	Runner:      runner,
+	NewMatch:    func(room *gameserver.Room) *gameserver.Match { return newMatch(room) },
+	IdleTimeout: 2 * time.Minute,
+}
+if err := h.Run(ctx); err != nil { ... }
+```
+
+每次 `Step`（默认 5ms）按这个顺序执行：
+
+1. `Transport.NextEvent`：`PeerLeft` 或 `PeerDropped` 会让该对端退出所有房间并重置它的守卫状态。
+2. `Transport.Recv`：每个包都经 `Guard.Check`；`GuardDisconnect` 会踢掉对端并让它退出房间，被限流丢弃的包直接跳过。
+3. 包经 `Room.Deliver` 进入发送者所在房间；设置了 `Route` 时由它决定去向。
+4. `Rooms.Tick` 关闭空房间，然后检查每个房间的生命周期。
+
+进入 `RoomRunning` 的房间会通过 `Runner.Start` 启动 `NewMatch(room)`；离开运行状态、或超过 `IdleTimeout` 没有成员的房间会停止它的比赛；一个房间不会同时跑两局，`Host.Run` 返回时会停止所有它启动的比赛。`Route` 可以返回另一个房间以把包跨房间转发（大厅把新加入的对端转进房间时就是这样），返回 nil 则丢弃。
+
+`Runner` 同时新增了 `Start`，可以在 `Run` 运行期间加入比赛：它返回的停止函数只结束那一局并等待当前 tick 完成，在 `Run` 之前或返回之后调用它不做任何事。`Runner.Run` 不再拒绝空的 `Matches`，因为 Host 可能在运行期间才启动全部比赛。
+
 ## 异步任务
 
 对于需要回报比赛状态的阻塞工作，请使用 `gameserver.Go`。函数在 worker goroutine 上运行，回调在比赛 goroutine 上、下一次 `Update` 之前运行，因此回调可以安全地修改比赛状态。worker 的 panic 会恢复为 `*gameserver.PanicError`。

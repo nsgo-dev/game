@@ -1,0 +1,222 @@
+package gameserver
+
+import (
+	"context"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/nsgo-dev/game/pkg/online/netplay"
+)
+
+// hostStubTransport is a test transport that holds queued events, packets and sent packets, so a Host test drives the loop without a socket.
+type hostStubTransport struct {
+	mu      sync.Mutex
+	events  []netplay.PeerEvent
+	packets []netplay.Packet
+	sent    []netplay.Packet
+	kicked  []netplay.PeerID
+	peers   []netplay.PeerID
+}
+
+func (s *hostStubTransport) Send(to netplay.PeerID, ch netplay.Channel, payload []byte) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.sent = append(s.sent, netplay.Packet{From: to, Channel: ch, Payload: payload})
+	return nil
+}
+
+func (s *hostStubTransport) Recv() (netplay.Packet, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if len(s.packets) == 0 {
+		return netplay.Packet{}, false
+	}
+	p := s.packets[0]
+	s.packets = s.packets[1:]
+	return p, true
+}
+
+func (s *hostStubTransport) LocalID() netplay.PeerID { return 0 }
+
+func (s *hostStubTransport) Peers() []netplay.PeerID {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return append([]netplay.PeerID(nil), s.peers...)
+}
+
+func (s *hostStubTransport) Close() error { return nil }
+
+func (s *hostStubTransport) NextEvent() (netplay.PeerEvent, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if len(s.events) == 0 {
+		return netplay.PeerEvent{}, false
+	}
+	ev := s.events[0]
+	s.events = s.events[1:]
+	return ev, true
+}
+
+func (s *hostStubTransport) Kick(peer netplay.PeerID, _ string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.kicked = append(s.kicked, peer)
+	return nil
+}
+
+func (s *hostStubTransport) pushPacket(from netplay.PeerID, payload []byte) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.packets = append(s.packets, netplay.Packet{From: from, Payload: payload})
+}
+
+func (s *hostStubTransport) pushEvent(kind netplay.PeerEventKind, peer netplay.PeerID) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.events = append(s.events, netplay.PeerEvent{Kind: kind, Peer: peer})
+}
+
+func (s *hostStubTransport) kickedPeers() []netplay.PeerID {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return append([]netplay.PeerID(nil), s.kicked...)
+}
+
+func TestHostStartsAndStopsOneMatchPerRoom(t *testing.T) {
+	tr := &hostStubTransport{}
+	rooms := NewRooms()
+	runner := &Runner{}
+	var ticks, stops atomic.Int64
+	h := &Host{Transport: tr, Rooms: rooms, Runner: runner, Step: 2 * time.Millisecond, NewMatch: func(*Room) *Match {
+		return &Match{Rate: 200, Update: func(time.Duration) { ticks.Add(1) }, OnStop: func() { stops.Add(1) }}
+	}}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- h.Run(ctx) }()
+
+	room, err := rooms.Create(2, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := rooms.Join(room.ID(), 7); err != nil {
+		t.Fatal(err)
+	}
+	if err := room.Start(); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, func() bool { return ticks.Load() > 0 }, "the room's match never ticked")
+	if got := stops.Load(); got != 0 {
+		t.Fatalf("a running room stopped %d matches", got)
+	}
+	room.End()
+	waitFor(t, func() bool { return stops.Load() == 1 }, "the room's match never stopped")
+
+	cancel()
+	if err := <-done; err != nil {
+		t.Fatalf("Host.Run: %v", err)
+	}
+}
+
+func TestHostStopsAnIdleMatch(t *testing.T) {
+	tr := &hostStubTransport{}
+	rooms := NewRooms()
+	// Keep the empty room open long enough for the host's own idle timeout to be what stops the match.
+	rooms.EmptyTimeout = time.Hour
+	runner := &Runner{}
+	var stops atomic.Int64
+	h := &Host{Transport: tr, Rooms: rooms, Runner: runner, Step: time.Millisecond, IdleTimeout: 3 * time.Millisecond, NewMatch: func(*Room) *Match {
+		return &Match{Rate: 200, Update: func(time.Duration) {}, OnStop: func() { stops.Add(1) }}
+	}}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- h.Run(ctx) }()
+	room, err := rooms.Create(2, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := rooms.Join(room.ID(), 5); err != nil {
+		t.Fatal(err)
+	}
+	if err := room.Start(); err != nil {
+		t.Fatal(err)
+	}
+	if !rooms.Leave(room.ID(), 5) {
+		t.Fatal("leaving the room failed")
+	}
+	waitFor(t, func() bool { return stops.Load() == 1 }, "an empty room's match never stopped")
+	cancel()
+	<-done
+}
+
+func TestHostKicksAnOverLimitPeerAndLeavesItsRooms(t *testing.T) {
+	tr := &hostStubTransport{}
+	rooms := NewRooms()
+	runner := &Runner{}
+	h := &Host{Transport: tr, Rooms: rooms, Runner: runner, Guard: &Guard{Policy: LimitDisconnect, Limits: Limits{MaxMessageSize: 2}}}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- h.Run(ctx) }()
+	room, err := rooms.Create(2, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := rooms.Join(room.ID(), 9); err != nil {
+		t.Fatal(err)
+	}
+	tr.pushPacket(9, []byte("too large"))
+	waitFor(t, func() bool { return len(tr.kickedPeers()) == 1 }, "the guard never kicked the peer")
+	if tr.kickedPeers()[0] != 9 {
+		t.Fatalf("kicked %v, want peer 9", tr.kickedPeers())
+	}
+	waitFor(t, func() bool { return len(room.Members()) == 0 }, "the kicked peer stayed in its room")
+	cancel()
+	<-done
+}
+
+func TestHostKeepsPacketsInsideTheirRoom(t *testing.T) {
+	tr := &hostStubTransport{}
+	rooms := NewRooms()
+	runner := &Runner{}
+	h := &Host{Transport: tr, Rooms: rooms, Runner: runner}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- h.Run(ctx) }()
+
+	one, _ := rooms.Create(2, false)
+	two, _ := rooms.Create(2, false)
+	for _, pair := range []struct {
+		room *Room
+		peer netplay.PeerID
+	}{{one, 1}, {one, 2}, {two, 3}} {
+		if _, err := rooms.Join(pair.room.ID(), pair.peer); err != nil {
+			t.Fatal(err)
+		}
+	}
+	tr.pushPacket(1, []byte("hello"))
+	waitFor(t, func() bool {
+		_, ok := one.Recv(1)
+		return ok
+	}, "the packet never reached its room")
+	if _, ok := two.Recv(1); ok {
+		t.Fatal("a packet crossed into another room")
+	}
+	if _, ok := two.Recv(3); ok {
+		t.Fatal("a packet crossed into another room")
+	}
+	cancel()
+	<-done
+}
+
+func waitFor(t *testing.T, cond func() bool, message string) {
+	t.Helper()
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		if cond() {
+			return
+		}
+		time.Sleep(time.Millisecond)
+	}
+	t.Fatal(message)
+}

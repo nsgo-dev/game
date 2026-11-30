@@ -203,6 +203,18 @@ type Runner struct {
 	// With Crash every match stops, every OnStop runs, and Run re-panics
 	// with the recovered value.
 	OnPanic func(p Panic) PanicAction
+
+	mu        sync.Mutex
+	running   bool
+	runCtx    context.Context
+	runCancel context.CancelFunc
+	ps        *panicState
+	// runs maps a running match to a channel closed when its goroutine ends; cancels ends one match without the others.
+	runs    map[*Match]chan struct{}
+	cancels map[*Match]context.CancelFunc
+	data    *datatable.Snapshot
+	wg      sync.WaitGroup
+	nextIdx int
 }
 
 // interval returns the match's fixed step, defaulting to 60 Hz.
@@ -231,9 +243,6 @@ func (m *Match) ensureJobs() *jobManager {
 // finished its current tick and run OnStop. It returns an error without
 // starting anything when a match has no Update.
 func (r *Runner) Run(ctx context.Context) error {
-	if len(r.Matches) == 0 {
-		return errors.New("gameserver: no matches to run")
-	}
 	for _, m := range r.Matches {
 		if m == nil || m.Update == nil {
 			return errors.New("gameserver: a match has no Update function")
@@ -246,38 +255,110 @@ func (r *Runner) Run(ctx context.Context) error {
 			return errors.New("gameserver: the data table set has not loaded")
 		}
 	}
+
+	runCtx, cancel := context.WithCancel(ctx)
+	r.mu.Lock()
+	if r.running {
+		r.mu.Unlock()
+		cancel()
+		return errors.New("gameserver: Runner.Run is already running")
+	}
+	r.running = true
+	r.runCtx = runCtx
+	r.runCancel = cancel
+	r.ps = &panicState{}
+	r.data = data
+	r.runs = make(map[*Match]chan struct{}, len(r.Matches))
+	r.cancels = make(map[*Match]context.CancelFunc, len(r.Matches))
 	for i, m := range r.Matches {
 		if m.Name == "" {
 			m.Name = "match_" + strconv.Itoa(i)
 		}
-		if m.Data == nil {
-			m.Data = data
-		}
+		r.startMatchLocked(m)
 	}
+	r.mu.Unlock()
 
-	ctx, cancel := context.WithCancel(ctx)
-	defer cancel()
-	ps := &panicState{}
-	done := make(chan struct{}, len(r.Matches))
-	for _, m := range r.Matches {
-		go func(m *Match) {
-			defer func() {
-				r.runOnStop(m, cancel, ps)
-				done <- struct{}{}
-			}()
-			r.runMatch(ctx, m, cancel, ps)
-		}(m)
-	}
-	for range r.Matches {
-		<-done
-	}
-	if v := ps.crashValue(); v != nil {
+	defer func() {
+		cancel()
+		r.wg.Wait()
+		r.mu.Lock()
+		r.runCtx = nil
+		r.runCancel = nil
+		r.runs = nil
+		r.cancels = nil
+		r.mu.Unlock()
+	}()
+
+	<-runCtx.Done()
+	// Refuse new matches before waiting, so a concurrent Start cannot add to a WaitGroup Run is waiting on.
+	r.mu.Lock()
+	r.running = false
+	r.mu.Unlock()
+	cancel()
+	r.wg.Wait()
+	if v := r.ps.crashValue(); v != nil {
 		panic(v)
 	}
 	return nil
 }
 
-func (r *Runner) runMatch(ctx context.Context, m *Match, cancel context.CancelFunc, ps *panicState) {
+// Start runs m in an already running Runner and returns a stop function that ends it and waits for its current tick to finish. After Run returns, or before it starts, Start returns a no-op stop and runs nothing. A match runs once: start a new Match to run it again. A nil Update makes Start a no-op. Do not call the returned stop from m.Update or a callback it queued, which would wait for itself.
+func (r *Runner) Start(m *Match) (stop func()) {
+	r.mu.Lock()
+	if !r.running || m == nil || m.Update == nil || r.runs[m] != nil {
+		r.mu.Unlock()
+		return func() {}
+	}
+	done := r.startMatchLocked(m)
+	r.mu.Unlock()
+	var once sync.Once
+	return func() {
+		once.Do(func() { r.stopStartedMatch(m, done) })
+	}
+}
+
+// startMatchLocked starts m and registers it with the running Run; the caller holds r.mu.
+func (r *Runner) startMatchLocked(m *Match) chan struct{} {
+	r.nextIdx++
+	if m.Name == "" {
+		m.Name = "match_" + strconv.Itoa(r.nextIdx)
+	}
+	if m.Data == nil {
+		m.Data = r.data
+	}
+	matchCtx, matchCancel := context.WithCancel(r.runCtx)
+	done := make(chan struct{})
+	r.runs[m] = done
+	r.cancels[m] = matchCancel
+	ps := r.ps
+	r.wg.Add(1)
+	go func() {
+		defer func() {
+			r.runOnStop(m, ps)
+			r.mu.Lock()
+			delete(r.runs, m)
+			delete(r.cancels, m)
+			r.mu.Unlock()
+			matchCancel()
+			close(done)
+			r.wg.Done()
+		}()
+		r.runMatch(matchCtx, m, ps)
+	}()
+	return done
+}
+
+// stopStartedMatch ends m through its own context, without the other matches, and waits for its goroutine to report done.
+func (r *Runner) stopStartedMatch(m *Match, done chan struct{}) {
+	r.mu.Lock()
+	if cancel, ok := r.cancels[m]; ok {
+		cancel()
+	}
+	r.mu.Unlock()
+	<-done
+}
+
+func (r *Runner) runMatch(ctx context.Context, m *Match, ps *panicState) {
 	defer m.stopMailbox()
 	jobs := m.ensureJobs()
 	// Deferred after stopMailbox so it runs first: pending job callbacks run on this goroutine before the mailbox closes and before Run calls OnStop.
@@ -308,10 +389,10 @@ func (r *Runner) runMatch(ctx context.Context, m *Match, cancel context.CancelFu
 			return
 		}
 		start := time.Now()
-		if !r.guardMailbox(m, tick, cancel, ps) {
+		if !r.guardMailbox(m, tick, ps) {
 			return
 		}
-		if !r.guardUpdate(m, step, tick, cancel, ps) {
+		if !r.guardUpdate(m, step, tick, ps) {
 			return
 		}
 		if r.Health != nil {
@@ -345,10 +426,10 @@ func (r *Runner) runMatch(ctx context.Context, m *Match, cancel context.CancelFu
 
 // guardUpdate runs one tick of m.Update, recovering a panic into handlePanic.
 // It reports whether the match may keep ticking.
-func (r *Runner) guardUpdate(m *Match, dt time.Duration, tick uint64, cancel context.CancelFunc, ps *panicState) (ok bool) {
+func (r *Runner) guardUpdate(m *Match, dt time.Duration, tick uint64, ps *panicState) (ok bool) {
 	defer func() {
 		if v := recover(); v != nil {
-			r.handlePanic(m, v, tick, cancel, ps)
+			r.handlePanic(m, v, tick, ps)
 			ok = false
 		}
 	}()
@@ -359,10 +440,10 @@ func (r *Runner) guardUpdate(m *Match, dt time.Duration, tick uint64, cancel con
 // guardMailbox runs up to mailboxBudget posted callbacks before a tick's
 // Update, recovering a panic into handlePanic like guardUpdate. It reports
 // whether the match may keep ticking.
-func (r *Runner) guardMailbox(m *Match, tick uint64, cancel context.CancelFunc, ps *panicState) (ok bool) {
+func (r *Runner) guardMailbox(m *Match, tick uint64, ps *panicState) (ok bool) {
 	defer func() {
 		if v := recover(); v != nil {
-			r.handlePanic(m, v, tick, cancel, ps)
+			r.handlePanic(m, v, tick, ps)
 			ok = false
 		}
 	}()
@@ -376,15 +457,25 @@ func (r *Runner) guardMailbox(m *Match, tick uint64, cancel context.CancelFunc, 
 	return true
 }
 
+// crash stops every match of the running Run, which Run reports by re-panicking after their OnStop callbacks.
+func (r *Runner) crash() {
+	r.mu.Lock()
+	cancel := r.runCancel
+	r.mu.Unlock()
+	if cancel != nil {
+		cancel()
+	}
+}
+
 // runOnStop runs m.OnStop once, recovering and reporting a panic the same way
 // a panicking Update is, so a failing OnStop never kills the process.
-func (r *Runner) runOnStop(m *Match, cancel context.CancelFunc, ps *panicState) {
+func (r *Runner) runOnStop(m *Match, ps *panicState) {
 	if m.OnStop == nil {
 		return
 	}
 	defer func() {
 		if v := recover(); v != nil {
-			r.handlePanic(m, v, 0, cancel, ps)
+			r.handlePanic(m, v, 0, ps)
 		}
 	}()
 	m.OnStop()
@@ -393,13 +484,13 @@ func (r *Runner) runOnStop(m *Match, cancel context.CancelFunc, ps *panicState) 
 // handlePanic reports a recovered panic through OnPanic and applies the chosen
 // action: StopMatch ends only this match, Crash stops every match and makes
 // Run re-panic once all OnStop callbacks have run.
-func (r *Runner) handlePanic(m *Match, v any, tick uint64, cancel context.CancelFunc, ps *panicState) {
+func (r *Runner) handlePanic(m *Match, v any, tick uint64, ps *panicState) {
 	action := StopMatch
 	if r.OnPanic != nil {
 		action = r.OnPanic(Panic{Match: m, Value: v, Stack: debug.Stack(), Tick: tick, Time: time.Now()})
 	}
 	if action == Crash {
 		ps.set(v)
-		cancel()
+		r.crash()
 	}
 }

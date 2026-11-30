@@ -335,6 +335,17 @@ func NewRooms() *Rooms {
 	return &Rooms{rooms: make(map[uint64]*Room), codes: make(map[string]*Room)}
 }
 
+// Get returns the open room with id, or false once it is closed or was never opened.
+func (rs *Rooms) Get(id uint64) (*Room, bool) {
+	if rs == nil {
+		return nil, false
+	}
+	rs.mu.Lock()
+	defer rs.mu.Unlock()
+	r, ok := rs.rooms[id]
+	return r, ok
+}
+
 // Create opens a room. capacity <= 0 uses four players. A private room gets a
 // code that JoinCode accepts.
 func (rs *Rooms) Create(capacity int, private bool) (*Room, error) {

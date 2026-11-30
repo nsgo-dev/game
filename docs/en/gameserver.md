@@ -47,6 +47,33 @@ if err := r.Run(ctx); err != nil { ... }
 
 `Runner.Run` blocks until its context is canceled, then waits for each match's in-flight tick and runs its `OnStop` before returning. Each match runs on its own goroutine at its own rate.
 
+## A host that runs a match per room
+
+`Host` is the one entry point a room-based game needs. It drains the transport in the order the server requires, enforces the guard, routes an accepted packet inside its sender's room, and starts and stops one match for every room that runs, so a game no longer has to order `NextEvent`, `Recv`, `Guard.Check`, `Room.Deliver` and `Runner.Start` itself.
+
+```go
+h := &gameserver.Host{
+	Transport:   ws,                       // *netplay.WebSocketServer or *netplay.UDPServer
+	Guard:       guard,
+	Rooms:       rooms,
+	Runner:      runner,
+	NewMatch:    func(room *gameserver.Room) *gameserver.Match { return newMatch(room) },
+	IdleTimeout: 2 * time.Minute,
+}
+if err := h.Run(ctx); err != nil { ... }
+```
+
+The loop each `Step` (5ms by default) applies this order:
+
+1. `Transport.NextEvent`: a `PeerLeft` or `PeerDropped` leaves every room and resets the peer's guard state.
+2. `Transport.Recv`: each packet goes through `Guard.Check`; `GuardDisconnect` kicks the peer and leaves its rooms, and a throttled packet is dropped.
+3. The packet is delivered into `Room.Deliver` for the room its sender is in, or through `Route` when that is set.
+4. `Rooms.Tick` closes empty rooms, then each room's lifecycle is checked.
+
+A room that enters `RoomRunning` gets `NewMatch(room)` started through `Runner.Start`, and a room that leaves it, or holds no members for `IdleTimeout`, has its match stopped; a room never runs two matches, and `Host.Run` stops every hosted match when it returns. `Route` may return another room to move a packet across rooms, which is how a lobby forwards a joining peer; a nil return drops it.
+
+`Runner` also gained `Start`, so a match can be added while `Run` is running: it returns a stop function that ends that match alone and waits for its current tick, and it is a no-op before `Run` and after it returns. `Runner.Run` no longer refuses an empty `Matches` list, since a host may start every match at run time.
+
 ## Asynchronous jobs
 
 Use `gameserver.Go` for blocking work that must report back to a match. The function runs on a worker goroutine, while its callback runs on the match goroutine before a later `Update`, so the callback can safely mutate match state. A worker panic is recovered as `*gameserver.PanicError`.
