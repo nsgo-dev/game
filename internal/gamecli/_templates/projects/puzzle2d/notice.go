@@ -74,6 +74,13 @@ func (g *sparkGame) saveNoticeView(cx *core.Scope) core.Node {
 	noticeButton := func(id, label string, onPress func()) core.Node {
 		b := button(text(label), false, nil, onPress)
 		b.TestID = id
+		b.OnPress = func(ev core.PressEvent) {
+			// A focused notice button owns Enter and Space, which also bind level confirm.
+			if ev.Keyboard {
+				g.actions.Reset()
+			}
+			onPress()
+		}
 		return b
 	}
 	return core.View{

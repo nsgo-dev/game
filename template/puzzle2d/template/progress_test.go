@@ -88,6 +88,28 @@ func TestProgressCanStillSaveAfterBackupRecovery(t *testing.T) {
 	}
 }
 
+func TestKeyboardCanOpenAndCopySaveDetails(t *testing.T) {
+	app, g := startGame(t, nsgotest.Storage(map[string]string{progressKey: newerProgress}),
+		nsgotest.Environment(core.Environment{OS: core.OSMacOS}))
+	key(app, "tab")
+	if !app.Find("save-details-toggle").Focused {
+		t.Fatal("Tab did not focus Save details")
+	}
+	key(app, "enter")
+	if g.screen.Get() != screenLevels {
+		t.Fatal("activating Save details started a level")
+	}
+	payload := app.Find("save-diagnostics").Text
+	key(app, "tab")
+	if !app.Find("save-details-copy").Focused {
+		t.Fatal("Tab did not focus Copy details")
+	}
+	key(app, "space")
+	if got := app.Clipboard; g.screen.Get() != screenLevels || got != payload {
+		t.Fatalf("copy left screen %v and clipboard %q, want level select and %q", g.screen.Get(), got, payload)
+	}
+}
+
 func TestStorageFullKeepsSavedProgressUntilRetry(t *testing.T) {
 	app, g := startGame(t, nsgotest.Storage(map[string]string{progressKey: olderProgress}),
 		nsgotest.Environment(core.Environment{Locale: "en"}))

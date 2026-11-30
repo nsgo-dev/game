@@ -10,7 +10,7 @@ Spark Slide starts with an empty star map when it cannot read progress. The next
 
 The [Spark Slide template](../feature/2026-11-25-template-puzzle2d.md) keeps the slot read-only for the session after an unsuccessful startup load. `ErrNotFound` still starts a saveable first session. A successful load from a backup still allows ordinary play and writes. Every win continues to update stars and unlock levels in memory.
 
-The root shows the notice on both screens. The template reads [save diagnostics](../feature/2026-11-29-save-diagnostics-1570.md) from its pinned game module and checks NSGo's typed quota error, which that pin leaves wrapped. The player guidance uses the embedded English and Chinese catalogs. Details expose the raw diagnostic, slot, game version and build for support. For write failures, retry sends the current star map through the same path as autosaving.
+The root shows the notice on both screens. The template reads [save diagnostics](../feature/2026-11-29-save-diagnostics-1570.md) from its pinned game module and checks NSGo's typed quota error, which that pin leaves wrapped. The player guidance uses the embedded English and Chinese catalogs. Details expose the raw diagnostic, slot, game version and build for support. Keyboard activation of a notice button clears the pending game action so a focused button can open or copy details without starting a level. For write failures, retry sends the current star map through the same path as autosaving.
 
 ## Alternatives considered
 
