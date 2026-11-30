@@ -156,6 +156,7 @@ type builtNodeRecord struct {
 	widget         Widget
 	effectiveClass deviceClassFilter
 	deviceHidden   bool
+	appHidden      bool
 }
 
 // BuiltScreen is the runtime UI tree constructed from a *.screen.yaml document.
@@ -205,9 +206,11 @@ func (s *BuiltScreen) SetDeviceClass(class DeviceClass) {
 			continue
 		}
 		visible := rec.effectiveClass.matches(class)
-		appHidden := widgetHidden(rec.widget) && !rec.deviceHidden
+		if !rec.deviceHidden {
+			rec.appHidden = widgetHidden(rec.widget)
+		}
 		rec.deviceHidden = !visible
-		setWidgetHidden(rec.widget, appHidden || rec.deviceHidden)
+		setWidgetHidden(rec.widget, rec.appHidden || rec.deviceHidden)
 	}
 }
 

@@ -176,7 +176,13 @@ func TestSetDeviceClassPreservesApplicationHiddenState(t *testing.T) {
 		t.Fatal("device-hidden restricted node became visible")
 	}
 
+	built.SetDeviceClass(DevicePhone)
+	if !phone.spec().Hidden {
+		t.Fatal("SetDeviceClass cleared application-hidden restricted node after a class round trip")
+	}
+
 	phone.Hidden = false
+	built.SetDeviceClass(DeviceDesktop)
 	built.SetDeviceClass(DevicePhone)
 	if phone.spec().Hidden {
 		t.Fatal("SetDeviceClass kept a restricted node hidden after its application state was cleared")

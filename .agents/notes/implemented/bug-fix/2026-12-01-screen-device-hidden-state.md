@@ -8,7 +8,7 @@ Status: implemented
 
 ## Decision
 
-`builtNodeRecord` stores the previous device-filter result independently from the widget's public `Hidden` state. `SetDeviceClass` only updates restricted records. Before changing a restricted record, it treats a public hidden value that was not supplied by the previous device filter as application state, then combines that state with the new filter result. Unrestricted widgets are never touched by device-class updates.
+`builtNodeRecord` stores the device-filter result and application visibility independently. `SetDeviceClass` only updates restricted records. When a restricted record is currently device-visible, it snapshots the widget's public `Hidden` value as application state, then combines that state with the new filter result. Unrestricted widgets are never touched by device-class updates.
 
 ## Alternatives considered
 
@@ -17,4 +17,4 @@ Status: implemented
 
 ## Consequences
 
-Application code can continue assigning `Hidden` directly, while device-class changes preserve that state for unrestricted and restricted nodes. The record tracks one additional boolean per built node. An application change made while a restricted node is already device-hidden cannot be observed until the node becomes eligible, matching the existing direct-field API limitation.
+Application code can continue assigning `Hidden` directly, while device-class changes preserve that state for unrestricted and restricted nodes. Each restricted record tracks one boolean for each visibility source. An application change made while a restricted node is already device-hidden is picked up when the node next becomes eligible.
