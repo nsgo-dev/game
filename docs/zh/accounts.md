@@ -166,14 +166,16 @@ metrics: 127.0.0.1:9101
 
 ## 存储
 
-`Store` 是服务保存记录的接口。实现必须以原子方式保证唯一性，两台设备抢同一个邮箱或身份时不会都成功。实现还要让 `UnlinkIdentity` 的最后凭据检查、`ChangePasswordHash` 对其他会话的撤销以及 `CreateSession` 的密码检查，分别与它们所保护的修改原子地完成。
+`Store` 是服务保存记录的接口。实现必须以原子方式保证唯一性，两台设备抢同一个邮箱或身份时不会都成功。实现还要让 `UnlinkIdentity` 的最后凭据检查、`ChangePasswordHash` 对其他会话的撤销以及 `CreateSession` 的密码和封禁检查，分别与它们所保护的修改原子地完成。
+
+为运维人员，存储还要能搜索账号（`SearchAccounts`，按 ID 或邮箱前缀、身份和创建时间，按 ID 排序分页）、设置和解除封禁（`SetSuspension`）、不做最后凭据检查地移除身份（`RemoveIdentity`），以及列出和删除账号的会话（`Sessions`、`DeleteSessions`）。`Account`、`AccountByEmail`、`AccountByIdentity` 和 `SearchAccounts` 会返回账号的 `Suspension`，账号的 JSON 和数据导出都不包含它。
 
 ```go
 store, err := sqlitestore.Open(ctx, "accounts.db")                  // 单个服务进程
 store, err := pgstore.Open(ctx, os.Getenv("ACCOUNTS_POSTGRES_DSN")) // 多个进程
 ```
 
-`sqlitestore` 使用纯 Go 的 `modernc.org/sqlite` 驱动，启用预写日志并只用一个连接；`pgstore` 使用 `github.com/jackc/pgx/v5`，建表时持有咨询锁，在修改账号凭据或为账号创建会话时锁住该账号的行（`Dialect.RowLock`）。两者都会在表缺失时创建，并拒绝结构版本比自己新的数据库。`NewMemoryStore` 把一切保存在内存中，用于测试和原型。
+`sqlitestore` 使用纯 Go 的 `modernc.org/sqlite` 驱动，启用预写日志并只用一个连接；`pgstore` 使用 `github.com/jackc/pgx/v5`，建表时持有咨询锁，在修改账号凭据或为账号创建会话时锁住该账号的行（`Dialect.RowLock`）。两者都会在表缺失时创建，并拒绝结构版本比自己新的数据库。表结构版本为 2，这一版给 `accounts` 加了封禁相关的列；打开版本 1 的数据库时，会在记录新版本的同一个事务里加上这些列。`NewMemoryStore` 把一切保存在内存中，用于测试和原型。
 
 自己实现的存储要通过 `storetest.Run`：
 
@@ -204,7 +206,7 @@ func TestContract(t *testing.T) {
 | `DELETE /v1/me` | `accounts` bearer 令牌 | 204 |
 | `GET /v1/keys` | | YAML 格式的密钥集 |
 
-凭据为 `{"account", "session", "token", "expires", "created"}`，新建账号时状态码为 201。登录返回的令牌给游戏服务器用；带 `audience` 的 `refresh` 则返回该受众的令牌。需要 bearer 令牌的接口只接受 `accounts` 令牌，其他令牌一律返回 `invalid_token`。错误为 `{"error": code}`：`invalid_credentials` 和 `invalid_token` 为 401，`guests_disabled` 为 403，`not_found` 为 404，`taken`、`already_linked` 和 `last_credential` 为 409，`request_too_large` 为 413，`bad_request`、`invalid_email`、`weak_password`、`unknown_provider` 和 `unknown_audience` 为 400，请求被取消或超时（例如高负载下等待密码哈希槽位）时 `unavailable` 为 503，`internal` 为 500。`POST /v1/password` 只保留请求中的 `session`，它必须属于 bearer 令牌对应的账号（否则返回 `invalid_credentials`）；不带 `session` 时账号的所有会话都会结束，包括调用方自己的。请求体限制为 32 KiB，未知字段会被拒绝。对 `allowedOrigins` 中的 origin，处理器会应答 CORS 预检请求并允许 `Authorization` 和 `Content-Type`；其他 origin 不会收到 CORS 响应头。处理器本身不限制请求速率：请放在 TLS 和限流器之后运行。
+凭据为 `{"account", "session", "token", "expires", "created"}`，新建账号时状态码为 201。登录返回的令牌给游戏服务器用；带 `audience` 的 `refresh` 则返回该受众的令牌。需要 bearer 令牌的接口只接受 `accounts` 令牌，其他令牌一律返回 `invalid_token`。错误为 `{"error": code}`：`invalid_credentials` 和 `invalid_token` 为 401，`guests_disabled` 为 403，`suspended` 为 403（见[封禁](#封禁)），`not_found` 为 404，`taken`、`already_linked` 和 `last_credential` 为 409，`request_too_large` 为 413，`bad_request`、`invalid_email`、`weak_password`、`unknown_provider` 和 `unknown_audience` 为 400，请求被取消或超时（例如高负载下等待密码哈希槽位）时 `unavailable` 为 503，`internal` 为 500。`POST /v1/password` 只保留请求中的 `session`，它必须属于 bearer 令牌对应的账号（否则返回 `invalid_credentials`）；不带 `session` 时账号的所有会话都会结束，包括调用方自己的。请求体限制为 32 KiB，未知字段会被拒绝。对 `allowedOrigins` 中的 origin，处理器会应答 CORS 预检请求并允许 `Authorization` 和 `Content-Type`；其他 origin 不会收到 CORS 响应头。处理器本身不限制请求速率：请放在 TLS 和限流器之后运行。
 
 `GET /v1/me/export` 以 `{"account": {"id", "email", "created"}, "identities": [{"provider", "subject"}]}`（`accounts.Export`）返回账号数据，不含密码、密码哈希、会话密钥或令牌。`DELETE /v1/me` 永久删除账号及其邮箱、身份和全部会话，此后任何设备都无法再刷新或登录该账号；已签发的令牌在过期前仍然有效。删除账号不会擦除玩家的云存档和排行榜成绩：部署方必须先在其他服务中删除这些数据，才能对外提供完整的账号删除。
 
@@ -224,6 +226,31 @@ ACCOUNTS_POSTGRES_DSN=postgres://... accountsd serve -config accounts.yaml -key 
 ### 运维人员访问
 
 `accounts.yaml` 末尾可选的 `admin:` 块让 `serve` 在单独的地址上运行[管理监听地址](admin.md)，供运维人员文件中的运维人员使用；没有该块时不存在任何管理路由。`accountsd admin-token -config accounts.yaml -key key.pem -operator ci -ttl 24h` 为 `admin:` 块所指定的运维人员文件（没有该块时为 `-operators` 指定的文件）中的一个运维人员打印持有者令牌，用服务的密钥为 `admin` 受众签名，每个服务的管理监听地址都接受它。配置拒绝把 `admin` 用作 `audience` 或列入 `audiences`，因此玩家拿不到这种令牌。
+
+### 运维路由
+
+`serve` 把服务的运维路由（`Service.AdminRoutes`）加到管理监听地址上。每条路由要求一项权限；对每次修改账号的调用以及每次导出，监听地址都写一条审计记录，记下运维人员、动作和 `account:<id>`：
+
+| 请求 | 权限 | 应答 |
+| --- | --- | --- |
+| `GET /admin/v1/accounts?q=&cursor=` | `accounts.read` | `{"accounts": [...], "next"}` |
+| `GET /admin/v1/accounts/{id}` | `accounts.read` | 账号及其 `guest`、`identities`、`sessions` 和 `suspension` |
+| `POST /admin/v1/accounts/{id}/suspend` `{"until", "reason"}` | `accounts.suspend` | 封禁信息 |
+| `DELETE /admin/v1/accounts/{id}/suspend` | `accounts.suspend`（审计动作为 `accounts.unsuspend`） | 204 |
+| `POST /admin/v1/accounts/{id}/unlink` `{"provider", "force"}` | `accounts.unlink` | 204 |
+| `POST /admin/v1/accounts/{id}/sessions/revoke` | `accounts.revoke` | `{"revoked": n}` |
+| `GET /admin/v1/accounts/{id}/export` | `accounts.export` | 账号的数据导出 |
+| `DELETE /admin/v1/accounts/{id}` | `accounts.delete` | 204 |
+
+搜索接受 `q`：含 `@` 时为邮箱前缀，含 `:` 时为 `provider:subject`（例如 `steam:76561198000000000`），否则为 ID 前缀；也可以不用 `q`，改用 `id`（ID 前缀）、`email`（邮箱前缀）、`provider` 和 `subject` 这些字段。`from` 和 `to` 以 RFC 3339 限定创建时间（`from` 包含，`to` 不包含），`limit` 为 1 到 100，默认 50；未知或重复的参数返回 `bad_request`。分页按账号 ID 排序，`next` 从上一页最后一个账号之后继续，所以运维人员翻页期间新建的账号既不会让已有账号重复出现，也不会把它们挤出页面。账号为 `{"id", "email", "created", "suspension"}`，封禁为 `{"since", "until", "reason", "by", "active"}`，没有结束时间的封禁不含 `until`；会话为 `{"id", "created"}`，从不包含其密钥或哈希。
+
+移除账号最后一种登录方式时返回 `last_credential` 409，除非请求设置了 `"force": true`；此后只能通过账号仍有的会话进入该账号。撤销会话会结束账号的所有会话，就像 `ChangePassword` 结束其他会话那样。错误与玩家路由相同，另有 `invalid_suspension` 400：`until` 不是 RFC 3339 或不在未来，或原因超过 500 字节。内置角色中，`viewer` 只读，`support` 还能封禁、撤销会话和导出，`moderator` 能封禁和撤销会话，`operator` 和 `owner` 可以做所有操作。
+
+### 封禁
+
+`Service.Suspend(ctx, id, until, reason, actor)` 封禁账号直到 `until`；`until` 为零值时一直封禁到被解除。`Unsuspend` 解除封禁。封禁生效期间，`SignInEmail`、`SignInIdentity`、`Refresh` 和 `RefreshFor` 返回带 `Until` 和公开原因 `Reason` 的 `*SuspendedError`（`errors.Is(err, ErrSuspended)`），HTTP 路由返回 403 `{"error": "suspended", "until", "reason"}`：没有结束时间的封禁不含 `until`，没有原因时不含 `reason`。密码错误的登录仍然得到 `invalid_credentials`，所以不知道密码的人无从得知账号被封禁。存储在创建会话的同一步里拒绝被封禁账号的会话，所以在运维人员封禁之前一刻读到账号的登录也打不开会话。
+
+封禁会保留账号的会话：封禁结束或被解除后，它们又能刷新。封禁开始前签发的令牌在过期前仍然有效（`tokenTTL`，默认 15 分钟）；需要立即让玩家下线的游戏服务器要自己处理，例如关闭该玩家的连接。
 
 ## 会话生命周期核心
 

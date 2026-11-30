@@ -128,7 +128,7 @@ accountsd admin-token -config accounts.yaml -key key.pem -operator ci -ttl 24h
 
 ## 服务的路由
 
-服务在监听地址的 `Server` 上注册自己的运维路由，每条路由要求一个权限：
+服务在监听地址的 `Server` 上注册自己的运维路由，每条路由要求一个权限（账号服务的路由见 [accounts](accounts.md#运维路由)）：
 
 ```go
 err := srv.Handle(admin.Route{

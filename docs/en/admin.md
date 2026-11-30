@@ -128,7 +128,7 @@ The answer is `{"records": [{"time", "actor", "action", "subject", "data"}], "ne
 
 ## Routes of a service
 
-A service registers its operator routes on the listener's `Server`, each with the one permission it requires:
+A service registers its operator routes on the listener's `Server`, each with the one permission it requires (the account service's are listed in [accounts](accounts.md#operator-routes)):
 
 ```go
 err := srv.Handle(admin.Route{

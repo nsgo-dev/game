@@ -166,14 +166,16 @@ metrics: 127.0.0.1:9101
 
 ## Storage
 
-`Store` is the interface the service keeps its records in. Implementations enforce uniqueness atomically, so two devices racing to claim one email address or identity cannot both succeed. They also make `UnlinkIdentity`'s last-credential check, `ChangePasswordHash`'s revocation of the other sessions and `CreateSession`'s password check each atomic with the change they guard.
+`Store` is the interface the service keeps its records in. Implementations enforce uniqueness atomically, so two devices racing to claim one email address or identity cannot both succeed. They also make `UnlinkIdentity`'s last-credential check, `ChangePasswordHash`'s revocation of the other sessions and `CreateSession`'s password and suspension checks each atomic with the change they guard.
+
+For operators, a store also searches accounts (`SearchAccounts` by ID or email prefix, identity and creation time, in pages ordered by ID), sets and lifts a suspension (`SetSuspension`), removes an identity without the last-credential check (`RemoveIdentity`), and lists and deletes an account's sessions (`Sessions`, `DeleteSessions`). `Account`, `AccountByEmail`, `AccountByIdentity` and `SearchAccounts` return the account's `Suspension`, which the account's JSON and its data export leave out.
 
 ```go
 store, err := sqlitestore.Open(ctx, "accounts.db")                  // one service process
 store, err := pgstore.Open(ctx, os.Getenv("ACCOUNTS_POSTGRES_DSN")) // several processes
 ```
 
-`sqlitestore` uses the pure-Go `modernc.org/sqlite` driver with write-ahead logging and one connection; `pgstore` uses `github.com/jackc/pgx/v5`, takes an advisory lock while it creates the schema, and locks an account's row (`Dialect.RowLock`) while it changes the account's credentials or opens a session of it. Both create their tables when missing and refuse a database whose schema is newer than they know. `NewMemoryStore` keeps everything in memory for tests and prototypes.
+`sqlitestore` uses the pure-Go `modernc.org/sqlite` driver with write-ahead logging and one connection; `pgstore` uses `github.com/jackc/pgx/v5`, takes an advisory lock while it creates the schema, and locks an account's row (`Dialect.RowLock`) while it changes the account's credentials or opens a session of it. Both create their tables when missing and refuse a database whose schema is newer than they know. The schema is at version 2, which added the suspension columns of `accounts`; opening a version 1 database adds them in the same transaction that records the new version. `NewMemoryStore` keeps everything in memory for tests and prototypes.
 
 A store of your own passes `storetest.Run`:
 
@@ -204,7 +206,7 @@ func TestContract(t *testing.T) {
 | `DELETE /v1/me` | `accounts` bearer token | 204 |
 | `GET /v1/keys` | | the key set as YAML |
 
-Credentials are `{"account", "session", "token", "expires", "created"}`, with status 201 when the account is new. A sign-in's token is for game servers; `refresh` with `audience` returns one for that audience instead. The bearer endpoints accept only a token for `accounts` and answer `invalid_token` to any other. Errors are `{"error": code}`: `invalid_credentials` and `invalid_token` 401, `guests_disabled` 403, `not_found` 404, `taken`, `already_linked` and `last_credential` 409, `request_too_large` 413, `bad_request`, `invalid_email`, `weak_password`, `unknown_provider` and `unknown_audience` 400, `unavailable` 503 when the request was cancelled or timed out (for example while waiting for a password hash slot under load), and `internal` 500. `POST /v1/password` keeps only the request's `session`, which must belong to the bearer token's account (`invalid_credentials` otherwise); without `session` every session of the account ends, the caller's too. Request bodies are limited to 32 KiB and unknown fields are refused. For `allowedOrigins` the handler answers CORS preflight requests and allows `Authorization` and `Content-Type`; other origins receive no CORS headers. The handler does not limit request rates: run it behind TLS and a rate limiter.
+Credentials are `{"account", "session", "token", "expires", "created"}`, with status 201 when the account is new. A sign-in's token is for game servers; `refresh` with `audience` returns one for that audience instead. The bearer endpoints accept only a token for `accounts` and answer `invalid_token` to any other. Errors are `{"error": code}`: `invalid_credentials` and `invalid_token` 401, `guests_disabled` 403, `suspended` 403 (see [Suspensions](#suspensions)), `not_found` 404, `taken`, `already_linked` and `last_credential` 409, `request_too_large` 413, `bad_request`, `invalid_email`, `weak_password`, `unknown_provider` and `unknown_audience` 400, `unavailable` 503 when the request was cancelled or timed out (for example while waiting for a password hash slot under load), and `internal` 500. `POST /v1/password` keeps only the request's `session`, which must belong to the bearer token's account (`invalid_credentials` otherwise); without `session` every session of the account ends, the caller's too. Request bodies are limited to 32 KiB and unknown fields are refused. For `allowedOrigins` the handler answers CORS preflight requests and allows `Authorization` and `Content-Type`; other origins receive no CORS headers. The handler does not limit request rates: run it behind TLS and a rate limiter.
 
 `GET /v1/me/export` returns the account's data as `{"account": {"id", "email", "created"}, "identities": [{"provider", "subject"}]}` (`accounts.Export`), without passwords, password hashes, session secrets or tokens. `DELETE /v1/me` permanently deletes the account with its email address, identities and sessions, so no device can refresh or sign in to it again; tokens already issued stay valid until they expire. Deleting the account does not erase the player's cloud saves or leaderboard scores: the deployment has to remove those from its other services before it offers full account erasure.
 
@@ -224,6 +226,31 @@ ACCOUNTS_POSTGRES_DSN=postgres://... accountsd serve -config accounts.yaml -key 
 ### Operator access
 
 An optional `admin:` block at the end of `accounts.yaml` makes `serve` run an [admin listener](admin.md) on an address of its own, for the operators in its operators file; without it no admin route exists. `accountsd admin-token -config accounts.yaml -key key.pem -operator ci -ttl 24h` prints a bearer token for an operator of the operators file the `admin:` block names (or `-operators` names, without the block), signed with the service's key for the `admin` audience, which every service's admin listener accepts. The configuration refuses `admin` as `audience` or in `audiences`, so no player can get such a token.
+
+### Operator routes
+
+`serve` adds the service's operator routes (`Service.AdminRoutes`) to the admin listener. Each requires one permission; the listener writes one audit record of every call that changes an account, and of every export, with the operator, the action and `account:<id>`:
+
+| Request | Permission | Answer |
+| --- | --- | --- |
+| `GET /admin/v1/accounts?q=&cursor=` | `accounts.read` | `{"accounts": [...], "next"}` |
+| `GET /admin/v1/accounts/{id}` | `accounts.read` | the account with `guest`, `identities`, `sessions` and `suspension` |
+| `POST /admin/v1/accounts/{id}/suspend` `{"until", "reason"}` | `accounts.suspend` | the suspension |
+| `DELETE /admin/v1/accounts/{id}/suspend` | `accounts.suspend` (audited as `accounts.unsuspend`) | 204 |
+| `POST /admin/v1/accounts/{id}/unlink` `{"provider", "force"}` | `accounts.unlink` | 204 |
+| `POST /admin/v1/accounts/{id}/sessions/revoke` | `accounts.revoke` | `{"revoked": n}` |
+| `GET /admin/v1/accounts/{id}/export` | `accounts.export` | the account's data export |
+| `DELETE /admin/v1/accounts/{id}` | `accounts.delete` | 204 |
+
+Search takes `q`, which is an email prefix when it contains `@`, `provider:subject` when it contains `:` (such as `steam:76561198000000000`), and an ID prefix otherwise, or instead of `q` the fields `id` (ID prefix), `email` (email prefix), `provider` and `subject`. `from` and `to` bound the creation time in RFC 3339 (`from` inclusive, `to` exclusive) and `limit` is 1 to 100, 50 by default; an unknown or repeated parameter is `bad_request`. Pages are ordered by account ID and `next` continues after the last account of a page, so accounts created while an operator pages neither repeat nor push others off a page. An account is `{"id", "email", "created", "suspension"}`, the suspension `{"since", "until", "reason", "by", "active"}` with `until` absent for one without an end; a session is `{"id", "created"}`, never its secret or hash.
+
+Unlinking an account's last way to sign in answers `last_credential` 409 unless the request sets `"force": true`; the account is then reachable only through the sessions it still has. Revoking sessions ends every session of the account, as `ChangePassword` does for the others. Errors are those of the player routes, plus `invalid_suspension` 400 for an `until` that is not RFC 3339 or not in the future, or a reason over 500 bytes. Of the built-in roles, `viewer` reads, `support` also suspends, revokes and exports, `moderator` suspends and revokes, and `operator` and `owner` may do everything.
+
+### Suspensions
+
+`Service.Suspend(ctx, id, until, reason, actor)` suspends an account until `until`, or until it is lifted when `until` is zero, and `Unsuspend` lifts it. While it is in force, `SignInEmail`, `SignInIdentity`, `Refresh` and `RefreshFor` return a `*SuspendedError` (`errors.Is(err, ErrSuspended)`) carrying `Until` and the public `Reason`, and the HTTP routes answer 403 `{"error": "suspended", "until", "reason"}`, `until` absent for a suspension without an end and `reason` absent for none. A sign-in with a wrong password still gets `invalid_credentials`, so a suspension tells nothing to someone without the password. The store refuses a session of a suspended account in the same step it creates it, so a sign-in that read the account a moment before an operator suspended it opens no session either.
+
+A suspension keeps the account's sessions: they refresh again once it ends or is lifted. Tokens issued before it began stay valid until they expire (`tokenTTL`, 15 minutes by default); a game server that must drop a player at once does so itself, for example by closing the player's connection.
 
 ## Session lifecycle core
 

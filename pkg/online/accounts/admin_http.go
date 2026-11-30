@@ -81,9 +81,14 @@ type adminAccount struct {
 	Email      string             `json:"email,omitempty"`
 	Created    string             `json:"created"`
 	Suspension *adminSuspension   `json:"suspension,omitempty"`
-	Guest      *bool              `json:"guest,omitempty"`
-	Identities []identityResponse `json:"identities,omitempty"`
-	Sessions   []adminSession     `json:"sessions,omitempty"`
+}
+
+// adminAccountDetail is an account with what GET /admin/v1/accounts/{id} adds to a search result.
+type adminAccountDetail struct {
+	adminAccount
+	Guest      bool               `json:"guest"`
+	Identities []identityResponse `json:"identities"`
+	Sessions   []adminSession     `json:"sessions"`
 }
 
 type adminSearchResponse struct {
@@ -199,9 +204,7 @@ func (s *Service) adminAccount(w http.ResponseWriter, r *http.Request, _ *admin.
 		writeError(w, err)
 		return
 	}
-	resp := s.accountJSON(p.Account)
-	guest := p.Guest()
-	resp.Guest = &guest
+	resp := adminAccountDetail{adminAccount: s.accountJSON(p.Account), Guest: p.Guest()}
 	resp.Identities = make([]identityResponse, 0, len(p.Identities))
 	for _, i := range p.Identities {
 		resp.Identities = append(resp.Identities, identityResponse{Provider: i.Provider, Subject: i.Subject})
