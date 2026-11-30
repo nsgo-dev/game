@@ -192,6 +192,7 @@ ready, err := rs.Find(gameserver.RoomFilter{Mode: "ctf", NotFull: true}) // 私�
 - `Rooms.List` 与 `Find` 在原有字段之外报告名称、房主、就绪人数、是否设置密码与设置内容；`Find` 可按 mode、是否还有空位、是否等待中、是否包含私有房间过滤。
 - `Rooms.LobbyEvents` 排空应当广播的就绪与房主变更。
 
+`Rooms.QuickJoin(mode, peer)` 把对端放进 `mode` 下有免费座位且人最多的公开房间，所有房间都满时新开一间，因此先填满再开新房间；人最多者优先、ID 最小者破同，结果是确定性的。`Rooms.Modes` 配置每个 mode 的容量，以及 QuickJoin 是否可以把对端放进已经开始比赛的房间（此时对端会拿到该房间的 Snapshot）。并发调用是串行的，一波玩家会把已有房间填满，而不是各自开一间。未配置的 mode 返回 `ErrUnknownMode`，在 `Capacity.MaxRooms` 上限且没有空位时返回 `ErrNoCapacity`。
 ### 容量与负载削减
 
 上面的房间容量和收件箱上限保护的是单场比赛。`SetCapacity` 给整个进程设上限，主机已满或跟不上时会很快拒绝新的比赛，让匹配服务把它放到别的主机上，而不是让所有正在进行的比赛一起变慢：
