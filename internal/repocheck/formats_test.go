@@ -178,6 +178,7 @@ var formatVersions = map[string]string{
 	"l10n.StringTableVersion":                       "l10n#strings",
 	"online/leaderboard.CurrentVersion":             "online/leaderboard",
 	"online/leaderboard/selfhost.ConfigVersion":     "online/leaderboard/selfhost",
+	"online/leaderboard/selfhost.AdminStateVersion": "online/leaderboard/selfhost#admin",
 	"online/liveops.CloudSaveVersion":               "online/liveops",
 	"online/liveops.AdsVersion":                     "online/liveops#ads",
 	"online/liveops.RemindersVersion":               "online/liveops#reminders",

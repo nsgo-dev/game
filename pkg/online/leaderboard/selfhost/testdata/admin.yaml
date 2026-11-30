@@ -1,0 +1,11 @@
+version: 1
+hidden:
+  - board: weekly-sprint
+    account: acct-9
+    until: 2026-12-07T00:00:00Z
+    reason: under review
+    by: op:ada
+    at: 2026-11-30T10:00:00Z
+resets:
+  - board: weekly-sprint
+    at: 2026-11-25T10:00:00Z

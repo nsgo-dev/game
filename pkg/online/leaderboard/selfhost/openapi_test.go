@@ -134,12 +134,22 @@ func (f *contractFixture) token(t *testing.T, account string) string {
 	return tok
 }
 
-func specRoutes(model *v3.Document) []string {
+// The path prefixes of the player routes (Handler) and the operator routes (AdminRoutes) in openapi.yaml.
+const (
+	playerPrefix = "/v1/"
+	adminPrefix  = "/admin/v1/"
+)
+
+// specRoutes returns the operations of openapi.yaml whose paths start with prefix, as "METHOD path", sorted.
+func specRoutes(model *v3.Document, prefix string) []string {
 	var routes []string
 	if model.Paths == nil || model.Paths.PathItems == nil {
 		return routes
 	}
 	for pathStr, item := range model.Paths.PathItems.FromOldest() {
+		if !strings.HasPrefix(pathStr, prefix) {
+			continue
+		}
 		for method := range item.GetOperations().FromOldest() {
 			routes = append(routes, strings.ToUpper(method)+" "+pathStr)
 		}
@@ -153,7 +163,7 @@ func TestOpenAPIRoutesMatchHandler(t *testing.T) {
 	f := newContractFixture(t, nil)
 	_, handlerRoutes := f.svc.newMux()
 	slices.Sort(handlerRoutes)
-	wantRoutes := specRoutes(model)
+	wantRoutes := specRoutes(model, playerPrefix)
 	if !slices.Equal(handlerRoutes, wantRoutes) {
 		t.Fatalf("handler routes != openapi.yaml routes\nhandler: %v\nspec:    %v", handlerRoutes, wantRoutes)
 	}
@@ -184,12 +194,16 @@ func TestOpenAPIRoutesMatchHandler(t *testing.T) {
 	}
 }
 
-func specErrorCodes(model *v3.Document) map[int]map[string]bool {
+// specErrorCodes returns the error codes openapi.yaml documents by status for the paths that start with prefix.
+func specErrorCodes(model *v3.Document, prefix string) map[int]map[string]bool {
 	out := map[int]map[string]bool{}
 	if model.Paths == nil || model.Paths.PathItems == nil {
 		return out
 	}
-	for _, item := range model.Paths.PathItems.FromOldest() {
+	for pathStr, item := range model.Paths.PathItems.FromOldest() {
+		if !strings.HasPrefix(pathStr, prefix) {
+			continue
+		}
 		for _, op := range item.GetOperations().FromOldest() {
 			if op.Responses == nil || op.Responses.Codes == nil {
 				continue
@@ -229,7 +243,7 @@ func specErrorCodes(model *v3.Document) map[int]map[string]bool {
 
 func TestOpenAPIErrorCodesMatchHandler(t *testing.T) {
 	_, model, _ := loadOpenAPI(t)
-	documented := specErrorCodes(model)
+	documented := specErrorCodes(model, playerPrefix)
 
 	handlerCodes := map[int]map[string]bool{
 		http.StatusInternalServerError: {"internal": true},
@@ -343,6 +357,15 @@ type failingSaveStore struct {
 func (f failingSaveStore) Load(context.Context, func(Record) error) error { return nil }
 func (f failingSaveStore) Save(context.Context, Record) error             { return f.err }
 func (f failingSaveStore) Drop(context.Context, string, string) error     { return nil }
+func (f failingSaveStore) DeleteAccount(context.Context, string, string, string) error {
+	return f.err
+}
+func (f failingSaveStore) LoadAdmin(context.Context) (AdminState, error) {
+	return AdminState{Version: AdminStateVersion}, nil
+}
+func (f failingSaveStore) SaveHidden(context.Context, Hidden) error           { return f.err }
+func (f failingSaveStore) DeleteHidden(context.Context, string, string) error { return f.err }
+func (f failingSaveStore) SaveReset(context.Context, BoardReset) error        { return f.err }
 
 func findSpecResponse(model *v3.Document, opKey string, status int) (*v3.Response, error) {
 	method, pathStr, ok := strings.Cut(opKey, " ")
@@ -871,7 +894,7 @@ func TestOpenAPIContract(t *testing.T) {
 		})
 	}
 
-	for _, op := range specRoutes(model) {
+	for _, op := range specRoutes(model, playerPrefix) {
 		if !coveredOps[op] {
 			t.Errorf("openapi.yaml operation %q was not exercised by TestOpenAPIContract", op)
 		}

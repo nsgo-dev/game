@@ -3411,6 +3411,29 @@ runs:
 
 它记录当前应用版本、首次启动时间、累计会话次数、当前版本的正向时刻数，以及上次请求商店评分的时间与版本。遇到任何未知字段、非法时间戳或不支持的版本号时一律默认关闭且不覆写该键。
 
+<!-- format: online/leaderboard/selfhost#admin -->
+### 排行榜运维状态
+
+| 文件 | 版本 | 读写函数 | 字段 |
+| --- | --- | --- | --- |
+| `leaderboardd -data` 目录中的 `<目录>/admin.yaml` | `version: 1` | `selfhost.ParseAdminState`、`selfhost.AdminState.Marshal`、`selfhost.FileStore` | [leaderboard/selfhost](leaderboard-selfhost.md#运维路由) |
+
+```yaml
+version: 1
+hidden:
+  - board: weekly-sprint
+    account: acct-9
+    until: 2026-12-07T00:00:00Z
+    reason: under review
+    by: op:ada
+    at: 2026-11-30T10:00:00Z
+resets:
+  - board: weekly-sprint
+    at: 2026-11-25T10:00:00Z
+```
+
+`hidden` 列出运维人员隐藏的账号，每个榜单和账号最多一项，按榜单和账号排序：`until` 是隐藏结束的时间，一直隐藏到被取消时省略；`reason`（最多 256 字节）和 `by`（运维人员）只供运维查看；`at` 是开始隐藏的时间。`resets` 列出每日、每周和每月榜的手动重置，按榜单和时间排序，每个 `at` 精确到秒；重置开始的周期 ID 形如 `20261125T100000Z`。时间以 UTC 写出。SQL 存储把同样的内容保存在 `leaderboard_hidden` 和 `leaderboard_resets` 表中。
+
 <!-- format: online/leaderboard/selfhost#records -->
 ### 排行榜记录
 

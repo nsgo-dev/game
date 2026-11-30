@@ -3,6 +3,7 @@ package selfhost
 import (
 	"context"
 	"encoding/json"
+	"slices"
 	"sort"
 	"sync"
 	"time"
@@ -32,12 +33,24 @@ type Store interface {
 	Save(ctx context.Context, rec Record) error
 	// Drop removes every record of a board's period, once the board no longer keeps it.
 	Drop(ctx context.Context, board, period string) error
+	// DeleteAccount removes the account's record from a board's period, or from every period of the board the store holds when period is empty. Removing a record that is not there is not an error.
+	DeleteAccount(ctx context.Context, board, period, account string) error
+	// LoadAdmin returns what operators changed on the boards: the hidden accounts and the manual resets. A store that has none returns an AdminState with only its Version set.
+	LoadAdmin(ctx context.Context) (AdminState, error)
+	// SaveHidden keeps h, replacing an earlier hiding of the same board and account.
+	SaveHidden(ctx context.Context, h Hidden) error
+	// DeleteHidden removes the hiding of the account on the board; removing one that is not there is not an error.
+	DeleteHidden(ctx context.Context, board, account string) error
+	// SaveReset keeps a manual reset of a board.
+	SaveReset(ctx context.Context, r BoardReset) error
 }
 
 // MemoryStore is a Store in memory, for tests and prototypes: its records last as long as the process. It is safe for concurrent use.
 type MemoryStore struct {
 	mu      sync.Mutex
 	records []Record
+	hidden  []Hidden
+	resets  []BoardReset
 }
 
 // NewMemoryStore returns an empty MemoryStore.
@@ -85,6 +98,68 @@ func (m *MemoryStore) Drop(ctx context.Context, board, period string) error {
 	}
 	clear(m.records[len(kept):])
 	m.records = kept
+	return nil
+}
+
+// DeleteAccount removes the account's records from a board's period, or from all of the board's periods when period is empty.
+func (m *MemoryStore) DeleteAccount(ctx context.Context, board, period, account string) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	kept := m.records[:0]
+	for _, r := range m.records {
+		if r.Board != board || r.Account != account || period != "" && r.Period != period {
+			kept = append(kept, r)
+		}
+	}
+	clear(m.records[len(kept):])
+	m.records = kept
+	return nil
+}
+
+// LoadAdmin returns the hidden accounts and manual resets kept.
+func (m *MemoryStore) LoadAdmin(ctx context.Context) (AdminState, error) {
+	if err := ctx.Err(); err != nil {
+		return AdminState{}, err
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return AdminState{Version: AdminStateVersion, Hidden: slices.Clone(m.hidden), Resets: slices.Clone(m.resets)}, nil
+}
+
+// SaveHidden keeps h, replacing an earlier hiding of the same board and account.
+func (m *MemoryStore) SaveHidden(ctx context.Context, h Hidden) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.hidden = slices.DeleteFunc(m.hidden, func(o Hidden) bool { return o.Board == h.Board && o.Account == h.Account })
+	m.hidden = append(m.hidden, h)
+	return nil
+}
+
+// DeleteHidden removes the hiding of the account on the board.
+func (m *MemoryStore) DeleteHidden(ctx context.Context, board, account string) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.hidden = slices.DeleteFunc(m.hidden, func(o Hidden) bool { return o.Board == board && o.Account == account })
+	return nil
+}
+
+// SaveReset keeps a manual reset.
+func (m *MemoryStore) SaveReset(ctx context.Context, r BoardReset) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.resets = append(m.resets, r)
 	return nil
 }
 

@@ -18,4 +18,8 @@
 // # Storage
 //
 // The service keeps its records in a Store: NewMemoryStore for tests, or OpenFileStore, which writes one JSON Lines file per board period. New loads them and drops the periods boards no longer keep; a reset drops them as it happens.
+//
+// # Operators
+//
+// DeleteAccount removes an account's entries, Hide leaves an account out of every other player's pages while it still sees its own, and ResetBoard starts a board over before its time. Each change shows at once and the Store keeps it. AdminRoutes serves them, with board listings, on the admin listener of package admin, behind the permissions PermRead, PermDelete, PermHide and PermReset.
 package selfhost

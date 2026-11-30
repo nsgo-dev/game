@@ -5,12 +5,14 @@ import (
 	"database/sql"
 	"encoding/json"
 	"path/filepath"
+	"slices"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/nsgo-dev/game/pkg/online/leaderboard/selfhost"
 	"github.com/nsgo-dev/game/pkg/online/leaderboard/selfhost/sqlitestore"
+	"github.com/nsgo-dev/game/pkg/online/leaderboard/selfhost/sqlstore"
 )
 
 func TestConcurrentBestScore(t *testing.T) {
@@ -121,7 +123,130 @@ func TestOpenMigratesVersion1Schema(t *testing.T) {
 		t.Fatalf("rows=%+v err=%v", rows, err)
 	}
 	var v int
-	if err := s.DB().QueryRowContext(ctx, `SELECT version FROM leaderboard_schema`).Scan(&v); err != nil || v != 2 {
-		t.Fatalf("schema version = %d, %v; want 2", v, err)
+	if err := s.DB().QueryRowContext(ctx, `SELECT version FROM leaderboard_schema`).Scan(&v); err != nil || v != sqlstore.SchemaVersion {
+		t.Fatalf("schema version = %d, %v; want %d", v, err, sqlstore.SchemaVersion)
+	}
+	if err := s.SaveReset(ctx, selfhost.BoardReset{Board: "scores", At: time.Unix(60, 0)}); err != nil {
+		t.Fatalf("a migrated database has no resets table: %v", err)
+	}
+}
+
+func TestOpenMigratesVersion2Schema(t *testing.T) {
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "lb.db")
+	db, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, st := range []string{
+		`CREATE TABLE leaderboard_schema (version INTEGER NOT NULL)`,
+		`INSERT INTO leaderboard_schema(version) VALUES (2)`,
+		`CREATE TABLE leaderboard_records (board TEXT NOT NULL, period TEXT NOT NULL, account TEXT NOT NULL, score BIGINT NOT NULL, achieved BIGINT NOT NULL, subscore BIGINT NOT NULL DEFAULT 0, metadata TEXT NOT NULL DEFAULT '', PRIMARY KEY(board,period,account))`,
+		`INSERT INTO leaderboard_records VALUES ('scores','all','ada',7,5,1,'')`,
+	} {
+		if _, err := db.ExecContext(ctx, st); err != nil {
+			t.Fatal(err)
+		}
+	}
+	db.Close()
+	s, err := sqlitestore.Open(ctx, path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	h := selfhost.Hidden{Board: "scores", Account: "ada", At: time.Unix(10, 0).UTC()}
+	if err := s.SaveHidden(ctx, h); err != nil {
+		t.Fatal(err)
+	}
+	st, err := s.LoadAdmin(ctx)
+	if err != nil || len(st.Hidden) != 1 || st.Hidden[0] != h {
+		t.Fatalf("admin state after migrating = %+v, %v", st, err)
+	}
+	rows, err := s.Records(ctx, "scores", "all")
+	if err != nil || len(rows) != 1 || rows[0].Subscore != 1 {
+		t.Fatalf("rows = %+v, %v", rows, err)
+	}
+}
+
+func TestOperatorChangesSurviveARestart(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "lb.db")
+	checkOperatorChanges(t, func() *sqlstore.Store {
+		s, err := sqlitestore.Open(context.Background(), path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return s
+	})
+}
+
+// checkOperatorChanges deletes, hides and resets through one service on a store from open, closes the store, and checks that a service on a store open returns again finds every change. pgstore's tests run the same steps.
+func checkOperatorChanges(t *testing.T, open func() *sqlstore.Store) {
+	t.Helper()
+	ctx := context.Background()
+	cfg, err := selfhost.ParseConfig([]byte("version: 1\nboards:\n  - name: high-score\n    order: descending\n    reset: allTime\n  - name: weekly\n    order: descending\n    reset: weekly\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Date(2026, 11, 25, 15, 30, 0, 0, time.UTC)
+	clock := func() time.Time { return now }
+	newService := func(s *sqlstore.Store) *selfhost.Service {
+		svc, err := selfhost.New(ctx, cfg, selfhost.Options{Store: s, Now: clock})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return svc
+	}
+	first := open()
+	svc := newService(first)
+	for _, sub := range []selfhost.Submission{{Board: "high-score", Account: "ada", Score: 30}, {Board: "high-score", Account: "bob", Score: 20}, {Board: "high-score", Account: "cy", Score: 10}, {Board: "weekly", Account: "ada", Score: 5}} {
+		if _, err := svc.Submit(ctx, sub); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := svc.DeleteAccount(ctx, "high-score", selfhost.AllPeriods, "bob"); err != nil {
+		t.Fatal(err)
+	}
+	until := now.Add(48 * time.Hour)
+	if _, err := svc.Hide(ctx, selfhost.Hidden{Board: "high-score", Account: "cy", Until: until, Reason: "review", By: "op:ada"}); err != nil {
+		t.Fatal(err)
+	}
+	now = now.Add(time.Hour)
+	cur, err := svc.ResetBoard(ctx, "weekly")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := first.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	second := open()
+	defer second.Close()
+	svc = newService(second)
+	names := func(p selfhost.Page, err error) []string {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+		var out []string
+		for _, e := range p.Entries {
+			out = append(out, e.Account)
+		}
+		return out
+	}
+	if got := names(svc.Top(ctx, "high-score", "", 0, 10)); !slices.Equal(got, []string{"ada"}) {
+		t.Fatalf("top after a restart = %v, want bob deleted and cy hidden", got)
+	}
+	if got := names(svc.TopAs(ctx, "cy", "high-score", "", 0, 10)); !slices.Equal(got, []string{"ada", "cy"}) {
+		t.Fatalf("cy's top after a restart = %v", got)
+	}
+	if got := svc.Boards(ctx)[1].Current; got.ID != cur.ID || !got.Start.Equal(cur.Start) || !got.End.Equal(cur.End) {
+		t.Fatalf("weekly period after a restart = %+v, want %+v", got, cur)
+	}
+	if got := names(svc.Top(ctx, "weekly", "previous", 0, 10)); !slices.Equal(got, []string{"ada"}) {
+		t.Fatalf("the period the reset ended = %v", got)
+	}
+	hidden, err := svc.HiddenAccounts(ctx, "high-score")
+	if err != nil || len(hidden) != 1 || !hidden[0].Until.Equal(until) || hidden[0].Reason != "review" || hidden[0].By != "op:ada" {
+		t.Fatalf("hidden after a restart = %+v, %v", hidden, err)
 	}
 }

@@ -14,4 +14,10 @@ func TestFormatConformance(t *testing.T) {
 		Files:  []string{"testdata/selfhost.yaml"},
 		Doc:    "online/leaderboard/selfhost",
 	})
+	formattest.Run(t, formattest.Format[selfhost.AdminState]{
+		Decode: selfhost.ParseAdminState,
+		Encode: selfhost.AdminState.Marshal,
+		Files:  []string{"testdata/admin.yaml"},
+		Doc:    "online/leaderboard/selfhost#admin",
+	})
 }

@@ -3411,6 +3411,29 @@ It records the cloud revision and content hash both sides held after the last sy
 
 It records the current app version, first-launch timestamp, lifetime session count, per-version positive moments, and the timestamp and version of the last store rating request. Any unrecognised field, invalid timestamp or unsupported version fails closed without overwriting the key.
 
+<!-- format: online/leaderboard/selfhost#admin -->
+### Leaderboard operator state
+
+| Files | Version | Read and written by | Fields |
+| --- | --- | --- | --- |
+| `<dir>/admin.yaml` in a `leaderboardd -data` directory | `version: 1` | `selfhost.ParseAdminState`, `selfhost.AdminState.Marshal`, `selfhost.FileStore` | [leaderboard/selfhost](leaderboard-selfhost.md#operator-routes) |
+
+```yaml
+version: 1
+hidden:
+  - board: weekly-sprint
+    account: acct-9
+    until: 2026-12-07T00:00:00Z
+    reason: under review
+    by: op:ada
+    at: 2026-11-30T10:00:00Z
+resets:
+  - board: weekly-sprint
+    at: 2026-11-25T10:00:00Z
+```
+
+`hidden` lists the accounts an operator hid, at most one per board and account, sorted by board and account: `until` is when the hiding ends and is absent for one that lasts until unhidden, `reason` (up to 256 bytes) and `by` (the operator) are for operators only, and `at` is when it began. `resets` lists the manual resets of daily, weekly and monthly boards, sorted by board and time, each `at` in whole seconds; the period a reset began has the ID `20261125T100000Z`. Times are written in UTC. The SQL stores keep the same in the `leaderboard_hidden` and `leaderboard_resets` tables.
+
 <!-- format: online/leaderboard/selfhost#records -->
 ### Leaderboard records
 

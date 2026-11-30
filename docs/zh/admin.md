@@ -143,6 +143,8 @@ err := srv.Handle(admin.Route{
 })
 ```
 
+`leaderboardd` 就以这种方式提供排行榜的路由：列出榜单和条目、删除和隐藏账号的条目以及重置榜单（见 [leaderboard/selfhost](leaderboard-selfhost.md#运维路由)）。
+
 `Server` 负责认证请求、检查 CSRF 令牌和权限、运行处理函数，并用处理函数给出的作用对象、细节和它回答的状态码写入审计记录；`AuditReads` 让 `GET` 路由也被审计，用于读取个人数据。守护进程通过 `ListenOptions.Routes` 把路由交给 `admin.Listen`。自行授权请求的处理器（如 `gameserver.Inspector`）用 `Server.Mount` 挂载；`admin.Require(authorizer, w, r, permission)` 为任意处理器提供同样的检查，而 `*admin.Server` 就是它接受的 `Authorizer`。传入 `*admin.Server` 时，`Require` 会像路由一样记录拒绝；挂载的处理器若改变状态，需自行为每次调用写入审计记录：
 
 ```go

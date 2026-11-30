@@ -143,6 +143,8 @@ err := srv.Handle(admin.Route{
 })
 ```
 
+`leaderboardd` serves the leaderboard's routes this way: listing boards and entries, deleting and hiding an account's entries and resetting a board (see [leaderboard/selfhost](leaderboard-selfhost.md#operator-routes)).
+
 The `Server` authenticates the request, checks the CSRF token and the permission, runs the handler and writes the audit record with the handler's subject and details and the status it answered; `AuditReads` audits a `GET` route too, for reads of personal data. A daemon passes its routes to `admin.Listen` in `ListenOptions.Routes`. A handler that authorizes requests itself, such as `gameserver.Inspector`, mounts with `Server.Mount`; `admin.Require(authorizer, w, r, permission)` is the same check for any handler, and `*admin.Server` is the `Authorizer` it takes. With a `*admin.Server`, `Require` records the refusals a route records; a mounted handler that changes state writes the audit record of each call it makes itself:
 
 ```go

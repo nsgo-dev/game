@@ -14,8 +14,8 @@ import (
 	"github.com/nsgo-dev/game/pkg/online/leaderboard/selfhost"
 )
 
-// SchemaVersion is the version of the leaderboard schema New migrates a database to. Version 2 adds each record's subscore and metadata.
-const SchemaVersion = 2
+// SchemaVersion is the version of the leaderboard schema New migrates a database to. Version 2 adds each record's subscore and metadata; version 3 adds the tables of hidden accounts and manual resets.
+const SchemaVersion = 3
 
 // Dialect is what differs between the SQL databases a Store supports: the name, the column type of blobs, whether placeholders are numbered ($1) rather than ?, and the statements, if any, that lock the migration and one record in a transaction.
 type Dialect struct {
@@ -30,7 +30,7 @@ var SQLite = Dialect{Name: "sqlite", Blob: "BLOB"}
 // Postgres is the dialect of Postgres databases.
 var Postgres = Dialect{Name: "postgres", Blob: "BIGINT", Numbered: true, MigrateLock: `SELECT pg_advisory_xact_lock(16801680)`, LockRecord: `SELECT pg_advisory_xact_lock(16801680, hashtext(?))`}
 
-// Store is a selfhost.Store in an SQL database: one row per board, period and account, with the account's score, subscore and metadata.
+// Store is a selfhost.Store in an SQL database: one row per board, period and account in leaderboard_records, with the account's score, subscore and metadata, one row per hidden account in leaderboard_hidden and one per manual reset in leaderboard_resets.
 type Store struct {
 	db     *sql.DB
 	d      Dialect
@@ -104,11 +104,22 @@ func (s *Store) migrate(ctx context.Context) error {
 		return fmt.Errorf("leaderboard sqlstore: schema version %d is newer than %d", v, SchemaVersion)
 	}
 	var stmts []string
-	if fresh {
-		stmts = []string{`CREATE TABLE IF NOT EXISTS leaderboard_records (board TEXT NOT NULL, period TEXT NOT NULL, account TEXT NOT NULL, score BIGINT NOT NULL, achieved BIGINT NOT NULL, subscore BIGINT NOT NULL DEFAULT 0, metadata TEXT NOT NULL DEFAULT '', PRIMARY KEY(board,period,account))`, `CREATE INDEX IF NOT EXISTS leaderboard_order ON leaderboard_records(board,period,score,achieved,account)`, s.q(`INSERT INTO leaderboard_schema(version) VALUES (?)`)}
-	} else if v < 2 {
+	switch {
+	case fresh:
+		stmts = []string{`CREATE TABLE IF NOT EXISTS leaderboard_records (board TEXT NOT NULL, period TEXT NOT NULL, account TEXT NOT NULL, score BIGINT NOT NULL, achieved BIGINT NOT NULL, subscore BIGINT NOT NULL DEFAULT 0, metadata TEXT NOT NULL DEFAULT '', PRIMARY KEY(board,period,account))`, `CREATE INDEX IF NOT EXISTS leaderboard_order ON leaderboard_records(board,period,score,achieved,account)`}
+	case v < 2:
 		// Version 1 rows have no subscore or metadata; they read as zero and none.
-		stmts = []string{`ALTER TABLE leaderboard_records ADD COLUMN subscore BIGINT NOT NULL DEFAULT 0`, `ALTER TABLE leaderboard_records ADD COLUMN metadata TEXT NOT NULL DEFAULT ''`, s.q(`UPDATE leaderboard_schema SET version=?`)}
+		stmts = []string{`ALTER TABLE leaderboard_records ADD COLUMN subscore BIGINT NOT NULL DEFAULT 0`, `ALTER TABLE leaderboard_records ADD COLUMN metadata TEXT NOT NULL DEFAULT ''`}
+	}
+	if fresh || v < 3 {
+		// hidden_until is 0 for a hiding without an end; times are Unix nanoseconds.
+		stmts = append(stmts, `CREATE TABLE IF NOT EXISTS leaderboard_hidden (board TEXT NOT NULL, account TEXT NOT NULL, hidden_until BIGINT NOT NULL, reason TEXT NOT NULL, actor TEXT NOT NULL, hidden_at BIGINT NOT NULL, PRIMARY KEY(board,account))`, `CREATE TABLE IF NOT EXISTS leaderboard_resets (board TEXT NOT NULL, reset_at BIGINT NOT NULL, PRIMARY KEY(board,reset_at))`)
+	}
+	switch {
+	case fresh:
+		stmts = append(stmts, s.q(`INSERT INTO leaderboard_schema(version) VALUES (?)`))
+	case v < SchemaVersion:
+		stmts = append(stmts, s.q(`UPDATE leaderboard_schema SET version=?`))
 	}
 	for i, st := range stmts {
 		if i == len(stmts)-1 {
@@ -199,6 +210,92 @@ func (s *Store) Drop(ctx context.Context, board, period string) error {
 	_, err := s.db.ExecContext(ctx, s.q(`DELETE FROM leaderboard_records WHERE board=? AND period=?`), board, period)
 	if err != nil {
 		return fmt.Errorf("leaderboard sqlstore: drop: %w", err)
+	}
+	return nil
+}
+
+// DeleteAccount deletes the account's record in board's period, or in every period of board when period is empty.
+func (s *Store) DeleteAccount(ctx context.Context, board, period, account string) error {
+	var err error
+	if period == "" {
+		_, err = s.db.ExecContext(ctx, s.q(`DELETE FROM leaderboard_records WHERE board=? AND account=?`), board, account)
+	} else {
+		_, err = s.db.ExecContext(ctx, s.q(`DELETE FROM leaderboard_records WHERE board=? AND period=? AND account=?`), board, period, account)
+	}
+	if err != nil {
+		return fmt.Errorf("leaderboard sqlstore: delete account: %w", err)
+	}
+	return nil
+}
+
+// LoadAdmin returns the hidden accounts, ordered by board and account, and the manual resets, ordered by board and time.
+func (s *Store) LoadAdmin(ctx context.Context) (selfhost.AdminState, error) {
+	st := selfhost.AdminState{Version: selfhost.AdminStateVersion}
+	rows, err := s.db.QueryContext(ctx, `SELECT board,account,hidden_until,reason,actor,hidden_at FROM leaderboard_hidden ORDER BY board,account`)
+	if err != nil {
+		return st, fmt.Errorf("leaderboard sqlstore: load hidden: %w", err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var h selfhost.Hidden
+		var until, at int64
+		if err := rows.Scan(&h.Board, &h.Account, &until, &h.Reason, &h.By, &at); err != nil {
+			return st, fmt.Errorf("leaderboard sqlstore: load hidden: %w", err)
+		}
+		if until != 0 {
+			h.Until = time.Unix(0, until).UTC()
+		}
+		h.At = time.Unix(0, at).UTC()
+		st.Hidden = append(st.Hidden, h)
+	}
+	if err := rows.Err(); err != nil {
+		return st, fmt.Errorf("leaderboard sqlstore: load hidden: %w", err)
+	}
+	resets, err := s.db.QueryContext(ctx, `SELECT board,reset_at FROM leaderboard_resets ORDER BY board,reset_at`)
+	if err != nil {
+		return st, fmt.Errorf("leaderboard sqlstore: load resets: %w", err)
+	}
+	defer resets.Close()
+	for resets.Next() {
+		var r selfhost.BoardReset
+		var at int64
+		if err := resets.Scan(&r.Board, &at); err != nil {
+			return st, fmt.Errorf("leaderboard sqlstore: load resets: %w", err)
+		}
+		r.At = time.Unix(0, at).UTC()
+		st.Resets = append(st.Resets, r)
+	}
+	if err := resets.Err(); err != nil {
+		return st, fmt.Errorf("leaderboard sqlstore: load resets: %w", err)
+	}
+	return st, nil
+}
+
+// SaveHidden stores h, replacing an earlier hiding of the same board and account.
+func (s *Store) SaveHidden(ctx context.Context, h selfhost.Hidden) error {
+	var until int64
+	if !h.Until.IsZero() {
+		until = h.Until.UnixNano()
+	}
+	_, err := s.db.ExecContext(ctx, s.q(`INSERT INTO leaderboard_hidden(board,account,hidden_until,reason,actor,hidden_at) VALUES (?,?,?,?,?,?) ON CONFLICT(board,account) DO UPDATE SET hidden_until=excluded.hidden_until,reason=excluded.reason,actor=excluded.actor,hidden_at=excluded.hidden_at`), h.Board, h.Account, until, h.Reason, h.By, h.At.UnixNano())
+	if err != nil {
+		return fmt.Errorf("leaderboard sqlstore: hide: %w", err)
+	}
+	return nil
+}
+
+// DeleteHidden deletes the hiding of the account on board.
+func (s *Store) DeleteHidden(ctx context.Context, board, account string) error {
+	if _, err := s.db.ExecContext(ctx, s.q(`DELETE FROM leaderboard_hidden WHERE board=? AND account=?`), board, account); err != nil {
+		return fmt.Errorf("leaderboard sqlstore: unhide: %w", err)
+	}
+	return nil
+}
+
+// SaveReset stores a manual reset; storing the same board and time again changes nothing.
+func (s *Store) SaveReset(ctx context.Context, r selfhost.BoardReset) error {
+	if _, err := s.db.ExecContext(ctx, s.q(`INSERT INTO leaderboard_resets(board,reset_at) VALUES (?,?) ON CONFLICT(board,reset_at) DO NOTHING`), r.Board, r.At.UnixNano()); err != nil {
+		return fmt.Errorf("leaderboard sqlstore: reset: %w", err)
 	}
 	return nil
 }

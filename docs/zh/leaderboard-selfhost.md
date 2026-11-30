@@ -124,7 +124,7 @@ proof, err := prover.Sign("weekly-sprint", claims.Subject, result.TimeMillis)
 | `GET /v1/boards/{board}/around?period=&radius=` | 令牌所属账号附近的一页条目；缺省 `radius` 为 5 |
 | `POST /v1/boards/{board}/friends?period=` `{"accounts": [id]}` | 这些账号的一页条目 |
 
-一页是 `{"board", "period", "total", "entries"}`，周期是 `{"id", "start", "end"}`（总榜没有 `start` 和 `end`），条目是 `{"rank", "account", "score", "subscore", "metadata", "achieved"}`。错误是 `{"error": code}`：`invalid_token` 401；`proof_required`、`invalid_proof` 和 `proof_expired` 403；`unknown_board`、`unknown_period` 和 `not_ranked` 404；`bad_request`、`invalid_account`、`invalid_metadata` 和 `score_out_of_range` 400；`request_too_large` 413；`unavailable` 503；`internal` 500。
+页面会去掉运维人员隐藏的账号（见[运维路由](#运维路由)），令牌自己的账号除外，被隐藏账号之下的名次随之前移。一页是 `{"board", "period", "total", "entries"}`，周期是 `{"id", "start", "end"}`（总榜没有 `start` 和 `end`），条目是 `{"rank", "account", "score", "subscore", "metadata", "achieved"}`。错误是 `{"error": code}`：`invalid_token` 401；`proof_required`、`invalid_proof` 和 `proof_expired` 403；`unknown_board`、`unknown_period` 和 `not_ranked` 404；`bad_request`、`invalid_account`、`invalid_metadata` 和 `score_out_of_range` 400；`request_too_large` 413；`unavailable` 503；`internal` 500。
 
 条目里是账号 ID；要显示名字的游戏到自己的玩家资料里查找。对 `allowedOrigins` 中的 origin，处理器会应答 CORS 预检请求并允许 `Authorization` 和 `Content-Type`；其他 origin 不会收到 CORS 响应头。处理器要放在 TLS 和限流器之后。
 
@@ -136,11 +136,11 @@ proof, err := prover.Sign("weekly-sprint", claims.Subject, result.TimeMillis)
 {"account":"3f9a...","score":4200,"achieved":"2026-11-24T09:15:02.5Z"}
 ```
 
-`New` 读取这些文件。它截掉崩溃时写了一半的最后一行，把大多是已被超越的成绩的文件改写为每个账号一行，并删除比排行榜保留的周期更早的周期；重置发生时也会随即删除。写入失败时会撤回已写的部分，所以文件里不会留下已告知客户端丢失的成绩。`New` 只删除它能归位的周期：从配置里移除的排行榜的成绩，以及在排行榜修改 `reset` 或 `weekStart` 之前保存的周期，都留在磁盘上，不再提供，并记录一条警告。比当前周期更晚的周期（开机时时钟落后的机器会看到这种情况）会保留下来，等时钟走到它时再提供。`FileStoreOptions.Sync` 让每次写入都刷到磁盘，适用于可能断电的机器。自己实现的 `Store` 需要提供 `Load`、`Save` 和 `Drop`。
+`New` 读取这些文件。它截掉崩溃时写了一半的最后一行，把大多是已被超越的成绩的文件改写为每个账号一行，并删除比排行榜保留的周期更早的周期；重置发生时也会随即删除。写入失败时会撤回已写的部分，所以文件里不会留下已告知客户端丢失的成绩。`New` 只删除它能归位的周期：从配置里移除的排行榜的成绩，以及在排行榜修改 `reset` 或 `weekStart` 之前保存的周期，都留在磁盘上，不再提供，并记录一条警告。比当前周期更晚的周期（开机时时钟落后的机器会看到这种情况）会保留下来，等时钟走到它时再提供。`FileStoreOptions.Sync` 让每次写入都刷到磁盘，适用于可能断电的机器。成绩之外的运维改动，即被隐藏的账号和手动重置，保存在 `<dir>/admin.yaml` 中，这是一个带版本的 YAML 文件（见[文件格式](formats.md)），通过临时文件加重命名改写；删除账号的条目时也以同样方式改写其周期文件。自己实现的 `Store` 需要提供 `Load`、`Save`、`Drop`、`DeleteAccount`、`LoadAdmin`、`SaveHidden`、`DeleteHidden` 和 `SaveReset`。
 
 ## SQL 持久化
 
-`selfhost/sqlitestore.Open` 打开纯 Go 的 SQLite 数据库，`selfhost/pgstore.Open` 打开 Postgres；把任一存储传给 `selfhost.New` 即可。两者都会创建 `leaderboard_records` 表（每个榜单、周期和账号一行，含分数、达成时间、子分数和元数据），并在 `leaderboard_schema` 中记录其版本（2）；版本 1 的数据库会加上子分数和元数据两列，原有行读作子分数 0、没有元数据；更新的版本会被拒绝。每次写入都是一个事务：在 best 榜上保留更好的分数，其次是更高的子分数，因此重试和并发写入不会用较差成绩覆盖最佳成绩；在 set、increment 或 decrement 榜上保存服务计算出的结果。服务仍在内存中排名，所以一个榜单只能由一个进程提供服务。SQLite 使用单写连接和 WAL 模式；Postgres 在迁移和每条记录的写入时获取事务级 advisory lock。
+`selfhost/sqlitestore.Open` 打开纯 Go 的 SQLite 数据库，`selfhost/pgstore.Open` 打开 Postgres；把任一存储传给 `selfhost.New` 即可。两者都会创建 `leaderboard_records` 表（每个榜单、周期和账号一行，含分数、达成时间、子分数和元数据），以及 `leaderboard_hidden`（每个被隐藏的账号一行）和 `leaderboard_resets`（每次手动重置一行），并在 `leaderboard_schema` 中记录结构版本（3）；版本 1 的数据库会加上子分数和元数据两列，原有行读作子分数 0、没有元数据；版本 2 的数据库会加上这两张新表；更新的版本会被拒绝。每次写入都是一个事务：在 best 榜上保留更好的分数，其次是更高的子分数，因此重试和并发写入不会用较差成绩覆盖最佳成绩；在 set、increment 或 decrement 榜上保存服务计算出的结果。服务仍在内存中排名，所以一个榜单只能由一个进程提供服务。SQLite 使用单写连接和 WAL 模式；Postgres 在迁移和每条记录的写入时获取事务级 advisory lock。
 
 ## leaderboardd
 
@@ -152,7 +152,25 @@ leaderboardd serve  -config leaderboards.yaml -keyset keys.yaml -data scores -ad
 
 `init` 写出一份只有一个总榜 `high-score` 且不含 `allowedOrigins` 的配置供修改；如果网页构建需要从其他 origin 调用该服务，请在 `serve` 之前把游戏页面的 origin 加入 `leaderboards.yaml` 的 `allowedOrigins`。`genkey` 写出一个游戏服务器签名密钥，并打印要粘贴进配置的 `serverKeys` 条目。`serve` 用账号服务的密钥集文件（由 `accountsd genkey` 写出）校验玩家令牌，只接受配置中 `audience` 的令牌，如果它等于密钥集的受众（即游戏服务器的受众）就拒绝启动，把成绩保存在 `-data` 下，收到 SIGINT 或 SIGTERM 时停止。`-sync` 在确认每条成绩之前先把它刷到磁盘，适用于可能断电的机器。也可以不用 `-data`，改用 `-sqlite <file>` 把成绩保存在 SQLite 数据库中，或用 `-postgres <dsn>`（或 `LEADERBOARD_POSTGRES_DSN`）保存在 Postgres 中；三者同时给出多个时 `serve` 会拒绝。设置了 `metrics` 时，`serve` 还会在该地址上响应 `/healthz`、`/readyz` 和 `/metrics`，导出请求和每个排行榜当前周期的条目数（见[健康检查与指标](backend-deploy.md#健康检查与指标)）。
 
-`leaderboards.yaml` 末尾可选的 `admin:` 块让 `serve` 在单独的地址上运行[管理监听地址](admin.md)，接受运维人员会话和账号服务签发的 `admin` 持有者令牌；没有该块时不存在任何管理路由。配置拒绝把 `admin` 用作 `audience`。
+`leaderboards.yaml` 末尾可选的 `admin:` 块让 `serve` 在单独的地址上运行[管理监听地址](admin.md)，接受运维人员会话和账号服务签发的 `admin` 持有者令牌，并提供[运维路由](#运维路由)；没有该块时不存在任何管理路由。配置拒绝把 `admin` 用作 `audience`。
+
+## 运维路由
+
+`Service.AdminRoutes` 返回排行榜的运维路由；配置中有 `admin:` 块时，`leaderboardd serve` 把它们加到自己的[管理监听地址](admin.md)上。每条路由要求一个权限，每次改变状态的调用都会写入一条审计记录，记下运维人员，作用对象为 `board:<board>/<account>` 或 `board:<board>`。内置的 `moderator` 角色可以读取、删除和隐藏；`operator` 和 `owner` 还可以重置。
+
+| 请求 | 权限 | 响应 |
+| --- | --- | --- |
+| `GET /admin/v1/leaderboard/boards` | `leaderboard.read` | `{"boards": [{"name", "reset", "current", "previous", "hidden"}]}`，每个周期带有条目数 `entries`，`hidden` 是该榜上被隐藏的账号数 |
+| `GET /admin/v1/leaderboard/boards/{board}/entries?period=&account=&offset=&limit=` | `leaderboard.read` | 一页条目，排名包括被隐藏的条目，每条带 `"hidden"`；给出 `account` 时只返回该账号的条目 |
+| `DELETE /admin/v1/leaderboard/boards/{board}/entries/{account}?period=` | `leaderboard.delete` | `{"board", "account", "periods"}`；`period` 必填：`current`、`previous`、仍保留的周期 ID，或表示全部周期的 `all` |
+| `GET /admin/v1/leaderboard/boards/{board}/hidden` | `leaderboard.read` | `{"hidden": [{"account", "until", "reason", "by", "at"}]}` |
+| `POST /admin/v1/leaderboard/boards/{board}/hide` `{"account", "until", "reason"}` | `leaderboard.hide` | 当前生效的隐藏 |
+| `POST /admin/v1/leaderboard/boards/{board}/unhide` `{"account"}` | `leaderboard.hide` | 204；审计动作为 `leaderboard.unhide` |
+| `POST /admin/v1/leaderboard/boards/{board}/reset` | `leaderboard.reset` | `{"board", "current", "previous"}` |
+
+每项改动都经过内存中的排名，所以下一次查询就能看到；同时写入存储，所以重启后依然有效。删除的条目从 `top`、`around` 和 `friends` 中消失，其下的名次随之前移。被隐藏的账号不出现在其他玩家的任何页面中，对他们而言其下的名次也随之前移；而该账号自己的 `top`、`around`、`friends` 和提交结果仍会显示它，名次按它在未被隐藏账号中的位置计算。`until` 是未来的 RFC 3339 时间，到时隐藏结束；不给出时账号一直隐藏到被取消隐藏。`reason`（最多 256 字节）和运维人员只供运维查看，从不展示给玩家。重置每日、每周或每月榜时，当前周期在当前这一秒结束，并开始一个 ID 为该 UTC 时间（`20261125T163000Z`）的新周期，一直持续到被截断的周期原本的结束时间；结束的周期成为 `previous`，排行榜按 `keep` 保留更早的周期，自身的定期重置照常进行。总榜不保留更早的周期，所以重置会删除全部条目。同一秒内再次重置返回 `reset_too_soon`（409）。错误是 `{"error": code}`：`bad_request` 和 `invalid_account` 400，`unauthorized` 401，`forbidden` 和 `csrf` 403，`unknown_board`、`unknown_period`、`not_ranked` 和 `not_hidden` 404，`request_too_large` 413，`unavailable` 503，`internal` 500。这些路由与玩家路由一起列在 [OpenAPI 描述文件](https://game.nsgo.dev/schemas/leaderboard-selfhost-openapi.v1.yaml)中。
+
+在 Go 中，`Service.DeleteAccount`、`Hide`、`Unhide`、`HiddenAccounts` 和 `ResetBoard` 完成同样的操作；`DeleteAccount(ctx, board, selfhost.AllPeriods, account)` 还会在服务不提供的周期中删除该账号，用于清除账号数据。`Top` 和 `Friends` 显示任何玩家看到的内容；`TopAs` 和 `FriendsAs` 接受查看的账号，HTTP 处理器从令牌中取得它。与其他进程共享 Postgres 存储时，在一个进程中所做的改动和成绩一样，要等其他进程重启后才能看到。
 
 ## 锦标赛生命周期核心
 

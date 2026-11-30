@@ -281,6 +281,11 @@ jobs:
         env:
           CLOUDSAVE_POSTGRES_DSN: postgres://postgres:accounts-ci@127.0.0.1:5432/postgres?sslmode=disable
         run: go tool nsgo test ./pkg/online/cloudsave/pgstore/...
+      - name: Test the leaderboard Postgres store
+        if: needs.scope.outputs.full == 'true'
+        env:
+          LEADERBOARD_POSTGRES_DSN: postgres://postgres:accounts-ci@127.0.0.1:5432/postgres?sslmode=disable
+        run: go tool nsgo test ./pkg/online/leaderboard/selfhost/pgstore/...
 
   # Lists one matrix entry per template game new offers, from the template directories on disk: starter in template/template and every other template in template/<name>/template, which TestTemplatesMatchTemplateModules keeps the same as the registry in internal/gamecli/templates.go. Adding a template therefore needs no edit here.
   template-list:

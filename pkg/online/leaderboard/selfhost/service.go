@@ -50,6 +50,12 @@ var (
 	ErrProofExpired = errors.New("selfhost: score proof expired")
 	// ErrInvalidQuery means a limit, offset or radius is out of range, or a Friends query names too many accounts.
 	ErrInvalidQuery = errors.New("selfhost: invalid query")
+	// ErrNotHidden means the account is not hidden on the board.
+	ErrNotHidden = errors.New("selfhost: account is not hidden on the board")
+	// ErrInvalidHide means a hiding's reason is too long or holds a control character, or its end is not in the future.
+	ErrInvalidHide = errors.New("selfhost: invalid hiding")
+	// ErrResetTooSoon means a board's current period began less than a second before a manual reset, so the reset would begin no new period.
+	ErrResetTooSoon = errors.New("selfhost: the current period began less than a second ago")
 )
 
 // Options are what a Service needs besides its Config.
@@ -78,12 +84,16 @@ type Service struct {
 	leeway time.Duration
 }
 
-// board is one board's state. mu guards current and periods.
+// board is one board's state. mu guards current, periods, hidden and resets.
 type board struct {
 	def     Board
 	mu      sync.RWMutex
 	current Period
 	periods map[string]*index
+	// hidden are the accounts operators hid on the board, by account.
+	hidden map[string]Hidden
+	// resets are the times of the board's manual resets, ascending.
+	resets []time.Time
 }
 
 // Entry is an account's place on a board.
@@ -196,24 +206,33 @@ func New(ctx context.Context, cfg Config, opts Options) (*Service, error) {
 	}
 	now := s.now()
 	for _, def := range cfg.Boards {
-		s.boards[def.Name] = &board{def: def, current: def.periodAt(now), periods: map[string]*index{}}
+		s.boards[def.Name] = &board{def: def, periods: map[string]*index{}, hidden: map[string]Hidden{}}
+	}
+	lapsed, err := s.loadAdmin(ctx, now)
+	if err != nil {
+		return nil, err
+	}
+	oldest := map[string]time.Time{}
+	for name, b := range s.boards {
+		b.current = b.periodAt(now)
+		oldest[name] = b.oldestKept(b.current)
 	}
 	stale := map[[2]string]bool{}
 	misaligned := map[string]bool{}
 	ahead := map[string]bool{}
 	unknown := map[string]bool{}
-	err := s.store.Load(ctx, func(rec Record) error {
+	err = s.store.Load(ctx, func(rec Record) error {
 		b := s.boards[rec.Board]
 		if b == nil {
 			unknown[rec.Board] = true
 			return nil
 		}
-		p, ok := b.def.aligned(rec.Period)
+		p, ok := b.aligned(rec.Period)
 		if !ok {
 			misaligned[rec.Board+"/"+rec.Period] = true
 			return nil
 		}
-		if b.def.expired(rec.Period, b.current) {
+		if b.expired(rec.Period, oldest[rec.Board]) {
 			stale[[2]string{rec.Board, rec.Period}] = true
 			return nil
 		}
@@ -254,7 +273,51 @@ func New(ctx context.Context, cfg Config, opts Options) (*Service, error) {
 		}
 		s.log.Info("selfhost: dropped a period the board no longer keeps", "board", k[0], "period", k[1])
 	}
+	for _, h := range lapsed {
+		if err := s.store.DeleteHidden(ctx, h.Board, h.Account); err != nil {
+			return nil, fmt.Errorf("selfhost: remove a lapsed hiding of %s on %s: %w", h.Account, h.Board, err)
+		}
+	}
 	return s, nil
+}
+
+// loadAdmin places the store's hidden accounts and manual resets on their boards and returns the hidings that ended before now, for New to remove. Those of a board the configuration does not declare, and resets of an all-time board, are left in the store and logged.
+func (s *Service) loadAdmin(ctx context.Context, now time.Time) ([]Hidden, error) {
+	st, err := s.store.LoadAdmin(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("selfhost: load the operator state: %w", err)
+	}
+	if err := st.Validate(); err != nil {
+		return nil, fmt.Errorf("selfhost: load the operator state: %w", err)
+	}
+	ignored := map[string]bool{}
+	for _, r := range st.Resets {
+		b := s.boards[r.Board]
+		if b == nil || b.def.Reset == AllTime {
+			ignored[r.Board] = true
+			continue
+		}
+		b.resets = append(b.resets, r.At.UTC())
+	}
+	for _, b := range s.boards {
+		slices.SortFunc(b.resets, time.Time.Compare)
+	}
+	var lapsed []Hidden
+	for _, h := range st.Hidden {
+		b := s.boards[h.Board]
+		switch {
+		case b == nil:
+			ignored[h.Board] = true
+		case !h.Active(now):
+			lapsed = append(lapsed, h)
+		default:
+			b.hidden[h.Account] = h
+		}
+	}
+	for _, name := range sortedKeys(ignored) {
+		s.log.Warn("selfhost: the store holds hidden accounts or manual resets of a board the configuration does not declare, or resets of an all-time board; they are kept but not applied", "board", name)
+	}
+	return lapsed, nil
 }
 
 // Config returns the service's configuration.
@@ -273,13 +336,14 @@ func (s *Service) board(ctx context.Context, name string) (*board, error) {
 	if b.def.Reset == AllTime {
 		return b, nil
 	}
-	cur := b.def.periodAt(s.now())
+	now := s.now()
 	b.mu.RLock()
+	cur := b.periodAt(now)
 	stale := cur.Start.After(b.current.Start)
 	b.mu.RUnlock()
 	if stale {
 		b.mu.Lock()
-		s.rotate(ctx, b, cur)
+		s.rotate(ctx, b, b.periodAt(now))
 		b.mu.Unlock()
 	}
 	return b, nil
@@ -292,8 +356,9 @@ func (s *Service) rotate(ctx context.Context, b *board, cur Period) {
 	}
 	s.log.Info("selfhost: board reset", "board", b.def.Name, "period", cur.ID, "previous", b.current.ID)
 	b.current = cur
+	oldest := b.oldestKept(cur)
 	for _, id := range sortedKeys(b.periods) {
-		if !b.def.expired(id, cur) {
+		if !b.expired(id, oldest) {
 			continue
 		}
 		delete(b.periods, id)
@@ -354,7 +419,7 @@ func (s *Service) Submit(ctx context.Context, sub Submission) (Result, error) {
 
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	s.rotate(ctx, b, b.def.periodAt(now))
+	s.rotate(ctx, b, b.periodAt(now))
 	cur := b.current
 	if b.def.Validation == SignedByServer && b.def.Reset != AllTime && issued.Before(cur.Start) {
 		// A proof signed before the reset is for a score of the previous period, which is closed.
@@ -374,7 +439,9 @@ func (s *Service) Submit(ctx context.Context, sub Submission) (Result, error) {
 		return Result{}, ErrScoreOutOfRange
 	}
 	if ok && !b.def.replaces(newScore, sub.Subscore, old) {
-		return Result{Period: cur, Entry: old.public(idx.rank(sub.Account)), Total: idx.n}, nil
+		v := b.view(idx, sub.Account, now, false)
+		e, _ := v.get(sub.Account)
+		return Result{Period: cur, Entry: e, Total: v.total()}, nil
 	}
 	e := entry{account: sub.Account, score: newScore, subscore: sub.Subscore, metadata: string(sub.Metadata), achieved: now.UnixNano()}
 	if err := s.store.Save(ctx, Record{Board: sub.Board, Period: cur.ID, Account: sub.Account, Score: newScore, Subscore: sub.Subscore, Metadata: append(json.RawMessage(nil), sub.Metadata...), Achieved: time.Unix(0, e.achieved).UTC()}); err != nil {
@@ -383,45 +450,54 @@ func (s *Service) Submit(ctx context.Context, sub Submission) (Result, error) {
 	}
 	b.periods[cur.ID] = idx
 	idx.set(e)
-	return Result{Period: cur, Entry: e.public(idx.rank(sub.Account)), Total: idx.n, Improved: true}, nil
+	v := b.view(idx, sub.Account, now, false)
+	pub, _ := v.get(sub.Account)
+	return Result{Period: cur, Entry: pub, Total: v.total(), Improved: true}, nil
 }
 
-// read resolves the board and period a query names and calls fn with the period's index, nil when it has no scores, under the board's read lock.
-func (s *Service) read(ctx context.Context, name, period string, fn func(p Period, idx *index) error) error {
+// read resolves the board and period a query names and calls fn with the period as viewer sees it (every entry when all is set), under the board's read lock.
+func (s *Service) read(ctx context.Context, name, period, viewer string, all bool, fn func(p Period, v view) error) error {
 	b, err := s.board(ctx, name)
 	if err != nil {
 		return err
 	}
+	now := s.now()
 	b.mu.RLock()
 	defer b.mu.RUnlock()
-	p, ok := b.def.readable(period, b.current)
+	p, ok := b.readable(period, b.current)
 	if !ok {
 		return ErrUnknownPeriod
 	}
-	return fn(p, b.periods[p.ID])
+	return fn(p, b.view(b.periods[p.ID], viewer, now, all))
 }
 
-// Top returns up to limit entries (1 to MaxPage) of a period from rank offset+1 on. The period is "" or "current" for the current period, "previous" for the one before, or the ID of an earlier period the board still keeps.
+// Top returns up to limit entries (1 to MaxPage) of a period from rank offset+1 on, as any player sees them: without the accounts operators hid (Hide), whose places the entries below them close up. The period is "" or "current" for the current period, "previous" for the one before, or the ID of an earlier period the board still keeps.
 func (s *Service) Top(ctx context.Context, board, period string, offset, limit int) (Page, error) {
+	return s.TopAs(ctx, "", board, period, offset, limit)
+}
+
+// TopAs is Top as the account viewer sees it: a hidden viewer still sees its own entry, at the rank it holds among the accounts not hidden.
+func (s *Service) TopAs(ctx context.Context, viewer, board, period string, offset, limit int) (Page, error) {
+	return s.top(ctx, viewer, false, board, period, offset, limit)
+}
+
+func (s *Service) top(ctx context.Context, viewer string, all bool, board, period string, offset, limit int) (Page, error) {
 	if offset < 0 || limit < 1 || limit > MaxPage {
 		return Page{}, ErrInvalidQuery
 	}
 	var page Page
-	err := s.read(ctx, board, period, func(p Period, idx *index) error {
-		page = Page{Board: board, Period: p, Entries: []Entry{}}
-		if idx != nil {
-			page.Total = idx.n
-			// An offset at or past the end is an empty page; checking first also keeps offset+1 from overflowing.
-			if offset < idx.n {
-				page.Entries = idx.window(offset+1, limit)
-			}
+	err := s.read(ctx, board, period, viewer, all, func(p Period, v view) error {
+		page = Page{Board: board, Period: p, Total: v.total(), Entries: []Entry{}}
+		// An offset at or past the end is an empty page; checking first also keeps offset+1 from overflowing.
+		if offset < page.Total {
+			page.Entries = v.window(offset+1, limit)
 		}
 		return nil
 	})
 	return page, err
 }
 
-// Around returns the account's entry with up to radius entries (0 to MaxRadius) on each side of it. Near either end of the board the window shifts so it still holds 2*radius+1 entries when the board has that many. It returns ErrNotRanked when the account has no score in the period.
+// Around returns the account's entry with up to radius entries (0 to MaxRadius) on each side of it, as the account sees the board: without the other accounts operators hid, and with its own entry even when it is hidden. Near either end of the board the window shifts so it still holds 2*radius+1 entries when the board has that many. It returns ErrNotRanked when the account has no score in the period.
 func (s *Service) Around(ctx context.Context, board, period, account string, radius int) (Page, error) {
 	if radius < 0 || radius > MaxRadius {
 		return Page{}, ErrInvalidQuery
@@ -430,23 +506,26 @@ func (s *Service) Around(ctx context.Context, board, period, account string, rad
 		return Page{}, ErrInvalidAccount
 	}
 	var page Page
-	err := s.read(ctx, board, period, func(p Period, idx *index) error {
-		if idx == nil {
+	err := s.read(ctx, board, period, account, false, func(p Period, v view) error {
+		e, ok := v.get(account)
+		if !ok {
 			return ErrNotRanked
 		}
-		r := idx.rank(account)
-		if r == 0 {
-			return ErrNotRanked
-		}
-		first := max(1, min(r-radius, idx.n-2*radius))
-		page = Page{Board: board, Period: p, Total: idx.n, Entries: idx.window(first, 2*radius+1)}
+		n := v.total()
+		first := max(1, min(e.Rank-radius, n-2*radius))
+		page = Page{Board: board, Period: p, Total: n, Entries: v.window(first, 2*radius+1)}
 		return nil
 	})
 	return page, err
 }
 
-// Friends returns the entries of the given accounts that have a score in the period, in rank order, each with its rank on the whole board. A game passes the player's friends from wherever it keeps them (a platform's friend list, its own social graph), usually with the player's own account; duplicates are ignored. At most MaxFriends accounts are looked up at once.
+// Friends returns the entries of the given accounts that have a score in the period, in rank order, each with its rank on the whole board, as any player sees it: an account operators hid is left out. A game passes the player's friends from wherever it keeps them (a platform's friend list, its own social graph), usually with the player's own account; duplicates are ignored. At most MaxFriends accounts are looked up at once.
 func (s *Service) Friends(ctx context.Context, board, period string, accounts []string) (Page, error) {
+	return s.FriendsAs(ctx, "", board, period, accounts)
+}
+
+// FriendsAs is Friends as the account viewer sees the board: a hidden viewer still finds its own entry.
+func (s *Service) FriendsAs(ctx context.Context, viewer, board, period string, accounts []string) (Page, error) {
 	if len(accounts) > MaxFriends {
 		return Page{}, ErrInvalidQuery
 	}
@@ -456,20 +535,16 @@ func (s *Service) Friends(ctx context.Context, board, period string, accounts []
 		}
 	}
 	var page Page
-	err := s.read(ctx, board, period, func(p Period, idx *index) error {
-		page = Page{Board: board, Period: p, Entries: []Entry{}}
-		if idx == nil {
-			return nil
-		}
-		page.Total = idx.n
+	err := s.read(ctx, board, period, viewer, false, func(p Period, v view) error {
+		page = Page{Board: board, Period: p, Total: v.total(), Entries: []Entry{}}
 		seen := make(map[string]bool, len(accounts))
 		for _, a := range accounts {
 			if seen[a] {
 				continue
 			}
 			seen[a] = true
-			if e, ok := idx.get(a); ok {
-				page.Entries = append(page.Entries, e.public(idx.rank(a)))
+			if e, ok := v.get(a); ok {
+				page.Entries = append(page.Entries, e)
 			}
 		}
 		sort.Slice(page.Entries, func(i, j int) bool { return page.Entries[i].Rank < page.Entries[j].Rank })
@@ -478,7 +553,7 @@ func (s *Service) Friends(ctx context.Context, board, period string, accounts []
 	return page, err
 }
 
-// Rank returns the account's entry in a period, or ErrNotRanked when it has none.
+// Rank returns the account's entry in a period as the account sees it (Around), or ErrNotRanked when it has none.
 func (s *Service) Rank(ctx context.Context, board, period, account string) (Entry, error) {
 	page, err := s.Around(ctx, board, period, account, 0)
 	if err != nil {
@@ -494,10 +569,11 @@ func (s *Service) Boards(ctx context.Context) []BoardInfo {
 		b, _ := s.board(ctx, def.Name)
 		b.mu.RLock()
 		info := BoardInfo{Board: def, Current: b.current, Previous: []Period{}}
-		b.mu.RUnlock()
-		for k := 1; k <= def.keep(); k++ {
-			info.Previous = append(info.Previous, def.previous(info.Current, k))
+		for p, k := b.current, 1; k <= def.keep(); k++ {
+			p = b.previous(p, 1)
+			info.Previous = append(info.Previous, p)
 		}
+		b.mu.RUnlock()
 		out = append(out, info)
 	}
 	return out

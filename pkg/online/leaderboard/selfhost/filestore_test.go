@@ -167,3 +167,23 @@ func TestFileStoreIgnoresForeignFiles(t *testing.T) {
 		t.Fatal("dropped a path outside the store")
 	}
 }
+
+func TestFileStoreKeepsMonthlyPeriods(t *testing.T) {
+	cfg, err := selfhost.ParseConfig([]byte("version: 1\nboards:\n  - name: monthly\n    order: descending\n    reset: monthly\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	c := &clock{t0}
+	open := func() *selfhost.Service {
+		svc, err := selfhost.New(context.Background(), cfg, selfhost.Options{Store: openFileStore(t, dir), Now: c.Now})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return svc
+	}
+	submit(t, open(), "monthly", "ada", 7)
+	if got := top(t, open(), "monthly", "2026-11"); len(got) != 1 || got[0] != "ada:7" {
+		t.Fatalf("monthly period after a restart = %v", got)
+	}
+}

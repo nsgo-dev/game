@@ -125,6 +125,16 @@ func (x *index) set(e entry) {
 	x.byAccount[e.account] = nd
 }
 
+// delete removes the account's entry and reports whether it had one.
+func (x *index) delete(account string) bool {
+	nd, ok := x.byAccount[account]
+	if !ok {
+		return false
+	}
+	x.remove(&nd.e)
+	return true
+}
+
 // remove takes the node holding e out of the list and the map.
 func (x *index) remove(e *entry) {
 	var update [maxLevel]*node

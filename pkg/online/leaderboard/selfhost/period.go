@@ -1,14 +1,19 @@
 package selfhost
 
 import (
+	"slices"
+	"sort"
 	"time"
 )
 
 // AllTimePeriod is the ID of an all-time board's only period.
 const AllTimePeriod = "all"
 
-// periodLayout is the form of a resetting board's period ID: the UTC date the period starts on.
+// periodLayout is the form of a daily or weekly board's period ID: the UTC date the period starts on.
 const periodLayout = "2006-01-02"
+
+// monthLayout is the form of a monthly board's period ID: the UTC month.
+const monthLayout = "2006-01"
 
 // Period is one stretch of a board between resets.
 type Period struct {
@@ -41,7 +46,7 @@ func (b Board) periodAt(t time.Time) Period {
 	t = t.UTC()
 	if b.Reset == Monthly {
 		start := time.Date(t.Year(), t.Month(), 1, 0, 0, 0, 0, time.UTC)
-		return Period{ID: start.Format("2006-01"), Start: start, End: start.AddDate(0, 1, 0)}
+		return Period{ID: start.Format(monthLayout), Start: start, End: start.AddDate(0, 1, 0)}
 	}
 	start := time.Date(t.Year(), t.Month(), t.Day(), 0, 0, 0, 0, time.UTC)
 	if b.Reset == Weekly {
@@ -64,27 +69,6 @@ func (b Board) previous(p Period, k int) Period {
 	return b.periodStarting(p.Start.Add(-time.Duration(k) * b.length()))
 }
 
-// readable returns the period of the board that query names, given the current period: "" or "current", "previous", or a period ID still kept. It reports false when the board has no such period, or no longer keeps it.
-func (b Board) readable(query string, cur Period) (Period, bool) {
-	switch query {
-	case "", "current", cur.ID:
-		return cur, true
-	case "previous":
-		if b.Reset == AllTime {
-			return Period{}, false
-		}
-		return b.previous(cur, 1), true
-	}
-	if b.Reset == AllTime {
-		return Period{}, false
-	}
-	p, ok := b.aligned(query)
-	if !ok || !p.Start.Before(cur.Start) || p.Start.Before(b.previous(cur, b.keep()).Start) {
-		return Period{}, false
-	}
-	return p, true
-}
-
 // aligned returns the board's period with ID id, and reports whether id names one: AllTimePeriod on an all-time board, otherwise a date a period starts on under the board's reset and weekStart. A period stored under another reset or weekStart does not align.
 func (b Board) aligned(id string) (Period, bool) {
 	if b.Reset == AllTime {
@@ -92,7 +76,7 @@ func (b Board) aligned(id string) (Period, bool) {
 	}
 	layout := periodLayout
 	if b.Reset == Monthly {
-		layout = "2006-01"
+		layout = monthLayout
 	}
 	start, err := time.Parse(layout, id)
 	if err != nil {
@@ -102,11 +86,87 @@ func (b Board) aligned(id string) (Period, bool) {
 	return p, p.ID == id
 }
 
-// expired reports whether id names a period of the board, aligned to its reset and weekStart, that starts before the earliest period the board keeps given the current period cur. Only such a period may be dropped from the store: one that does not align, or one later than cur because the clock was behind, is left alone.
-func (b Board) expired(id string, cur Period) bool {
-	if b.Reset == AllTime {
+// The methods below are the board's periods with its manual resets: a reset at r ends the period in force at r and begins one with ID resetPeriodID(r) that runs to the end of the period the board's reset would have ended anyway. All-time boards have no manual resets. b.mu must be held.
+
+// periodAt returns the board's period that holds t.
+func (b *board) periodAt(t time.Time) Period {
+	p := b.def.periodAt(t)
+	if len(b.resets) == 0 || b.def.Reset == AllTime {
+		return p
+	}
+	// i is the first reset after t.
+	i := sort.Search(len(b.resets), func(i int) bool { return b.resets[i].After(t) })
+	if i > 0 && !b.resets[i-1].Before(p.Start) {
+		r := b.resets[i-1]
+		p = Period{ID: resetPeriodID(r), Start: r, End: p.End}
+	}
+	if i < len(b.resets) && b.resets[i].Before(p.End) {
+		p.End = b.resets[i]
+	}
+	return p
+}
+
+// previous returns the period k periods before p.
+func (b *board) previous(p Period, k int) Period {
+	if len(b.resets) == 0 {
+		return b.def.previous(p, k)
+	}
+	for ; k > 0; k-- {
+		p = b.periodAt(p.Start.Add(-time.Nanosecond))
+	}
+	return p
+}
+
+// oldestKept returns the start of the earliest period the board keeps readable while cur is its current period.
+func (b *board) oldestKept(cur Period) time.Time {
+	return b.previous(cur, b.def.keep()).Start
+}
+
+// aligned returns the board's period with ID id, and reports whether id names one: one the board's reset and weekStart begin, or one a manual reset of the board began.
+func (b *board) aligned(id string) (Period, bool) {
+	if b.def.Reset != AllTime {
+		if r, ok := parseResetPeriodID(id); ok {
+			if _, found := slices.BinarySearchFunc(b.resets, r, time.Time.Compare); found {
+				return b.periodAt(r), true
+			}
+			return Period{}, false
+		}
+	}
+	p, ok := b.def.aligned(id)
+	if !ok || len(b.resets) == 0 || b.def.Reset == AllTime {
+		return p, ok
+	}
+	// A manual reset may have cut the period short, or, at its very start, replaced it.
+	q := b.periodAt(p.Start)
+	return q, q.ID == id
+}
+
+// readable returns the period of the board that query names, given the current period: "" or "current", "previous", or a period ID still kept. It reports false when the board has no such period, or no longer keeps it.
+func (b *board) readable(query string, cur Period) (Period, bool) {
+	switch query {
+	case "", "current", cur.ID:
+		return cur, true
+	case "previous":
+		if b.def.Reset == AllTime {
+			return Period{}, false
+		}
+		return b.previous(cur, 1), true
+	}
+	if b.def.Reset == AllTime {
+		return Period{}, false
+	}
+	p, ok := b.aligned(query)
+	if !ok || !p.Start.Before(cur.Start) || p.Start.Before(b.oldestKept(cur)) {
+		return Period{}, false
+	}
+	return p, true
+}
+
+// expired reports whether id names a period of the board that starts before oldest, the start of the earliest period the board keeps. Only such a period may be dropped from the store: one that does not align, or one later than the current period because the clock was behind, is left alone.
+func (b *board) expired(id string, oldest time.Time) bool {
+	if b.def.Reset == AllTime {
 		return false
 	}
 	p, ok := b.aligned(id)
-	return ok && p.Start.Before(b.previous(cur, b.keep()).Start)
+	return ok && p.Start.Before(oldest)
 }

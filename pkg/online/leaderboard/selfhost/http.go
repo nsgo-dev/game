@@ -38,6 +38,8 @@ const (
 //	GET  /v1/boards/{board}/around?period=&radius=               -> page around the token's account
 //	POST /v1/boards/{board}/friends?period=   {"accounts": [id]} -> page of those accounts
 //
+// Pages leave out the accounts operators hid (Service.Hide), except the token's own account, which still sees its entry; the ranks below a hidden account close up.
+//
 // A board is {"name", "order", "reset", "validation", "current", "previous"}; a period is {"id", "start", "end"}, start and end in RFC 3339 and absent for an all-time board; a page is {"board", "period", "total", "entries"}; an entry is {"rank", "account", "score", "achieved"}. period is "current" (the default), "previous" or an earlier period's ID; limit defaults to DefaultLimit and radius to DefaultRadius.
 //
 // Errors are {"error": code} with the status the code implies: invalid_token 401; proof_required, invalid_proof and proof_expired 403; unknown_board, unknown_period and not_ranked 404; bad_request, invalid_account and score_out_of_range 400; request_too_large 413; unavailable 503 when the request was cancelled or timed out; internal 500.
@@ -100,7 +102,8 @@ func (s *Service) newMux() (*http.ServeMux, []string) {
 		writeJSON(w, http.StatusOK, resultResponse{Period: periodJSON(res.Period), Entry: entryJSON(res.Entry), Total: res.Total, Improved: res.Improved})
 	})
 	handle("GET /v1/boards/{board}/top", func(w http.ResponseWriter, r *http.Request) {
-		if _, ok := s.bearer(w, r); !ok {
+		account, ok := s.bearer(w, r)
+		if !ok {
 			return
 		}
 		q := r.URL.Query()
@@ -110,7 +113,9 @@ func (s *Service) newMux() (*http.ServeMux, []string) {
 			writeJSON(w, http.StatusBadRequest, errorResponse{"bad_request"})
 			return
 		}
-		writePage(w, func() (Page, error) { return s.Top(r.Context(), r.PathValue("board"), q.Get("period"), offset, limit) })
+		writePage(w, func() (Page, error) {
+			return s.TopAs(r.Context(), account, r.PathValue("board"), q.Get("period"), offset, limit)
+		})
 	})
 	handle("GET /v1/boards/{board}/around", func(w http.ResponseWriter, r *http.Request) {
 		account, ok := s.bearer(w, r)
@@ -128,7 +133,8 @@ func (s *Service) newMux() (*http.ServeMux, []string) {
 		})
 	})
 	handle("POST /v1/boards/{board}/friends", func(w http.ResponseWriter, r *http.Request) {
-		if _, ok := s.bearer(w, r); !ok {
+		account, ok := s.bearer(w, r)
+		if !ok {
 			return
 		}
 		var req friendsRequest
@@ -136,7 +142,7 @@ func (s *Service) newMux() (*http.ServeMux, []string) {
 			return
 		}
 		writePage(w, func() (Page, error) {
-			return s.Friends(r.Context(), r.PathValue("board"), r.URL.Query().Get("period"), req.Accounts)
+			return s.FriendsAs(r.Context(), account, r.PathValue("board"), r.URL.Query().Get("period"), req.Accounts)
 		})
 	})
 	return mux, routes

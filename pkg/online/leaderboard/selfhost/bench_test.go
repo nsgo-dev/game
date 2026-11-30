@@ -23,6 +23,15 @@ type nopStore struct{}
 func (nopStore) Load(context.Context, func(selfhost.Record) error) error { return nil }
 func (nopStore) Save(context.Context, selfhost.Record) error             { return nil }
 func (nopStore) Drop(context.Context, string, string) error              { return nil }
+func (nopStore) DeleteAccount(context.Context, string, string, string) error {
+	return nil
+}
+func (nopStore) LoadAdmin(context.Context) (selfhost.AdminState, error) {
+	return selfhost.AdminState{Version: selfhost.AdminStateVersion}, nil
+}
+func (nopStore) SaveHidden(context.Context, selfhost.Hidden) error    { return nil }
+func (nopStore) DeleteHidden(context.Context, string, string) error   { return nil }
+func (nopStore) SaveReset(context.Context, selfhost.BoardReset) error { return nil }
 
 var million struct {
 	once     sync.Once
