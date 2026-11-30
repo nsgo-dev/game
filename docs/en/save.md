@@ -75,7 +75,7 @@ Sentinel errors to check with `errors.Is`:
 | `ErrInvalidSlot` | Slot name is empty or unsafe for keys/file paths. |
 | `ErrFutureVersion` | Save was written by a newer schema version than `Store.Version`. |
 | `ErrMissingMigration` | Store lacks a migration step needed to reach `Store.Version`. |
-| `ErrCorrupt` | Stored payload is not a valid save envelope. |
+| `ErrCorrupt` | Stored contents are invalid, for example a malformed envelope or data of the wrong JSON type. |
 
 ## Slot headers
 
@@ -115,6 +115,18 @@ A build older than headers reads an envelope with a header as `ErrCorrupt` and f
 - **`StorageBackend`**: writes the backup key before updating the primary key, so a `*core.StorageFullError` leaves the last good save intact.
 
 On `Load`, if the primary copy is missing, unreadable, or corrupt, `Store` automatically falls back to the backup copy. It rewrites the primary from the backup only when the primary is missing or is not a JSON object at all (empty, truncated or garbage). A primary that failed to read for another reason, such as a permission or I/O error, or that is a JSON object `Load` cannot use, is left in place, since it may be newer than the backup. If the primary carries a version newer than `Store.Version`, even with envelope fields this build does not know, `Load` returns `ErrFutureVersion` without silently downgrading to an older backup.
+
+`store.LoadInfo(slot, &progress, check)` runs the same load and optional check as `LoadChecked`. On a successful recovery, `LoadResult.FromBackup` is true and `PrimaryErr` holds the reason the primary could not be used. `BackupTime` is the backup file's modification time on disk, or the zero time when the backend has no timestamp.
+
+Before a save replaces a malformed primary envelope whose backup is missing or also malformed, the built-in backends preserve the primary byte for byte. The file backend uses `<slot>.json.damaged` and the storage backend uses `<prefix>.damaged.<escaped slot>` (or `damaged.<escaped slot>` with no prefix). Quarantine checks the envelope structure. A game-specific payload or seal can fail to load even if its envelope is structurally valid.
+
+`store.Damaged()` lists the sorted slot names with quarantined copies. Each slot keeps its most recent quarantined copy until another damaged primary replaces it or `store.DiscardDamaged(slot)` removes it. Quarantined copies are separate from `Slots`, `Exists`, `Delete`, and `DeleteAll`. If preserving the damaged copy fails, the save returns an error and keeps the primary.
+
+Use these messages for player-facing slot errors:
+
+- If `LoadInfo` succeeds with `FromBackup`, show “We restored an earlier save. Some recent progress may be missing.”
+- If a damaged save was kept aside, as confirmed by `Damaged` after a successful save, show “Your save was damaged. We kept a copy in case it can be recovered.”
+- If saving returns `ErrStorageFull`, show “Storage is full. Free up some space and try again.”
 
 ## Load errors and checks
 

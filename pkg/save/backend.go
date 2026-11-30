@@ -3,6 +3,7 @@ package save
 import (
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -22,6 +23,11 @@ var errEmptyDir = errors.New("save: file backend requires a non-empty directory"
 // Backend stores and retrieves raw save payloads and their backup copies by validated slot name.
 //
 // A Backend that wraps another, such as one that records each write, can expose it with an Unwrap() Backend method. A SettingsStore built on the wrapper then keeps settings exactly where it would on the wrapped backend, without passing them through the wrapper.
+//
+// A Backend can provide ReadBackupWithTime(string) ([]byte, time.Time, error)
+// to return the backup's modification time along with its contents for LoadInfo.
+// Backends that quarantine damaged saves can expose their copies to Store with
+// Damaged() ([]string, error) and DiscardDamaged(string) error.
 type Backend interface {
 	// Read returns the primary payload for slot, or an error wrapping ErrNotFound if absent.
 	Read(slot string) ([]byte, error)
@@ -37,9 +43,15 @@ type Backend interface {
 	Slots() ([]string, error)
 }
 
+type damagedBackend interface {
+	Damaged() ([]string, error)
+	DiscardDamaged(string) error
+}
+
 type storageBackend struct {
 	store  core.Storage
 	prefix string
+	mu     sync.Mutex
 }
 
 // StorageBackend returns a Backend that keeps saves in store under keys starting with prefix.
@@ -63,6 +75,13 @@ func (b *storageBackend) backupPrefix() string {
 	return b.prefix + ".bak."
 }
 
+func (b *storageBackend) damagedPrefix() string {
+	if b.prefix == "" {
+		return "damaged."
+	}
+	return b.prefix + ".damaged."
+}
+
 // escapeSlotKey keeps a slot name from colliding with a prefix boundary or a backup key: a dot, the separator between a prefix and the slot kind, is encoded, so prefix "save" with slot "slot.x" cannot share a key with prefix "save.slot" and slot "x" (#546).
 func escapeSlotKey(slot string) string {
 	return strings.NewReplacer(".", "%2E", "%", "%25").Replace(slot)
@@ -78,6 +97,9 @@ func (b *storageBackend) primaryKey(slot string) string {
 	return b.primaryPrefix() + escapeSlotKey(slot)
 }
 func (b *storageBackend) backupKey(slot string) string { return b.backupPrefix() + escapeSlotKey(slot) }
+func (b *storageBackend) damagedKey(slot string) string {
+	return b.damagedPrefix() + escapeSlotKey(slot)
+}
 
 func (b *storageBackend) copyName(slot string, backup bool) string {
 	if backup {
@@ -103,11 +125,20 @@ func (b *storageBackend) ReadBackup(slot string) ([]byte, error) {
 }
 
 func (b *storageBackend) Write(slot string, data []byte) error {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+
 	primary := b.primaryKey(slot)
 	backup := b.backupKey(slot)
-	if prev, ok := b.store.GetItem(primary); ok && isValidEnvelope([]byte(prev)) {
-		if err := b.store.SetItem(backup, prev); err != nil {
-			return normalizeStorageFull(fmt.Errorf("save: write backup for %q: %w", slot, err))
+	if prev, ok := b.store.GetItem(primary); ok {
+		if isValidEnvelope([]byte(prev)) {
+			if err := b.store.SetItem(backup, prev); err != nil {
+				return normalizeStorageFull(fmt.Errorf("save: write backup for %q: %w", slot, err))
+			}
+		} else if bak, ok := b.store.GetItem(backup); !ok || !isValidEnvelope([]byte(bak)) {
+			if err := b.store.SetItem(b.damagedKey(slot), prev); err != nil {
+				return normalizeStorageFull(fmt.Errorf("save: keep damaged copy for %q: %w", slot, err))
+			}
 		}
 	}
 	if err := b.store.SetItem(primary, string(data)); err != nil {
@@ -117,6 +148,9 @@ func (b *storageBackend) Write(slot string, data []byte) error {
 }
 
 func (b *storageBackend) Delete(slot string) error {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+
 	b.store.RemoveItem(b.backupKey(slot))
 	b.store.RemoveItem(b.primaryKey(slot))
 	return nil
@@ -159,9 +193,32 @@ func (b *storageBackend) Slots() ([]string, error) {
 	return slots, nil
 }
 
+func (b *storageBackend) Damaged() ([]string, error) {
+	var slots []string
+	prefix := b.damagedPrefix()
+	for _, key := range b.store.Keys() {
+		if escaped, ok := strings.CutPrefix(key, prefix); ok {
+			if slot, ok := unescapeSlotKey(escaped); ok && validateSlot(slot) == nil {
+				slots = append(slots, slot)
+			}
+		}
+	}
+	slices.Sort(slots)
+	return slots, nil
+}
+
+func (b *storageBackend) DiscardDamaged(slot string) error {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+
+	b.store.RemoveItem(b.damagedKey(slot))
+	return nil
+}
+
 type fileBackend struct {
 	dir       string
 	sweepOnce sync.Once
+	mu        sync.Mutex
 }
 
 // FileBackend returns a Backend that keeps each slot as <slot>.json and its backup as <slot>.json.bak inside dir (such as cx.DataDir()).
@@ -173,6 +230,9 @@ func FileBackend(dir string) Backend {
 
 func (b *fileBackend) primaryPath(slot string) string { return filepath.Join(b.dir, slot+".json") }
 func (b *fileBackend) backupPath(slot string) string  { return filepath.Join(b.dir, slot+".json.bak") }
+func (b *fileBackend) damagedPath(slot string) string {
+	return filepath.Join(b.dir, slot+".json.damaged")
+}
 
 func (b *fileBackend) copyName(slot string, backup bool) string {
 	if backup {
@@ -203,7 +263,36 @@ func (b *fileBackend) ReadBackup(slot string) ([]byte, error) {
 	return data, err
 }
 
+func (b *fileBackend) ReadBackupWithTime(slot string) ([]byte, time.Time, error) {
+	if b.dir == "" {
+		return nil, time.Time{}, errEmptyDir
+	}
+	f, err := os.Open(b.backupPath(slot))
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, time.Time{}, ErrNotFound
+	}
+	if err != nil {
+		return nil, time.Time{}, err
+	}
+	defer f.Close()
+	data, err := io.ReadAll(f)
+	if err != nil {
+		return nil, time.Time{}, err
+	}
+	if info, err := f.Stat(); err == nil {
+		return data, info.ModTime(), nil
+	}
+	return data, time.Time{}, nil
+}
+
 func (b *fileBackend) Write(slot string, data []byte) error {
+	return normalizeStorageFull(b.write(slot, data))
+}
+
+func (b *fileBackend) write(slot string, data []byte) error {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+
 	if b.dir == "" {
 		return errEmptyDir
 	}
@@ -227,11 +316,8 @@ func (b *fileBackend) Write(slot string, data []byte) error {
 	}()
 
 	primary := b.primaryPath(slot)
-	backup := b.backupPath(slot)
-	if prev, err := os.ReadFile(primary); err == nil && isValidEnvelope(prev) {
-		if err := writeAtomicFile(b.dir, backup, prev); err != nil {
-			return fmt.Errorf("save: write backup for %q: %w", slot, err)
-		}
+	if err := b.keepPrevious(slot); err != nil {
+		return err
 	}
 
 	if err := os.Rename(tmpName, primary); err != nil {
@@ -244,7 +330,37 @@ func (b *fileBackend) Write(slot string, data []byte) error {
 	return nil
 }
 
+func (b *fileBackend) keepPrevious(slot string) error {
+	prev, err := b.Read(slot)
+	if errors.Is(err, ErrNotFound) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("save: read previous copy for %q: %w", slot, err)
+	}
+	if isValidEnvelope(prev) {
+		if err := writeAtomicFile(b.dir, b.backupPath(slot), prev); err != nil {
+			return fmt.Errorf("save: write backup for %q: %w", slot, err)
+		}
+		return nil
+	}
+	backup, err := b.ReadBackup(slot)
+	if err != nil && !errors.Is(err, ErrNotFound) {
+		return fmt.Errorf("save: read backup for %q: %w", slot, err)
+	}
+	if err == nil && isValidEnvelope(backup) {
+		return nil
+	}
+	if err := writeAtomicFile(b.dir, b.damagedPath(slot), prev); err != nil {
+		return fmt.Errorf("save: keep damaged copy for %q: %w", slot, err)
+	}
+	return nil
+}
+
 func (b *fileBackend) Delete(slot string) error {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+
 	if b.dir == "" {
 		return errEmptyDir
 	}
@@ -264,7 +380,7 @@ func (b *fileBackend) Delete(slot string) error {
 // name equals slot's, which would address the same file on a case-insensitive
 // file system (Autosave/autosave) or after normalization (#546).
 func (b *fileBackend) caseCollision(slot string) (string, bool) {
-	slots, err := b.Slots()
+	slots, err := b.listSlots(".json", ".json.bak", ".json.damaged")
 	if err != nil {
 		return "", false
 	}
@@ -289,6 +405,33 @@ func (b *fileBackend) Exists(slot string) bool {
 }
 
 func (b *fileBackend) Slots() ([]string, error) {
+	return b.listSlots(".json", ".json.bak")
+}
+
+func (b *fileBackend) Damaged() ([]string, error) {
+	return b.listSlots(".json.damaged")
+}
+
+func (b *fileBackend) DiscardDamaged(slot string) error {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+
+	if b.dir == "" {
+		return errEmptyDir
+	}
+	if existing, collides := b.caseCollision(slot); collides {
+		return fmt.Errorf("%w: %q collides with existing slot %q on a case-insensitive file system", ErrInvalidSlot, slot, existing)
+	}
+	if err := os.Remove(b.damagedPath(slot)); err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return nil
+		}
+		return fmt.Errorf("save: discard damaged copy for %q: %w", slot, err)
+	}
+	return syncDir(b.dir)
+}
+
+func (b *fileBackend) listSlots(suffixes ...string) ([]string, error) {
 	if b.dir == "" {
 		return nil, errEmptyDir
 	}
@@ -305,16 +448,11 @@ func (b *fileBackend) Slots() ([]string, error) {
 			continue
 		}
 		name := entry.Name()
-		var slot string
-		if s, ok := strings.CutSuffix(name, ".json.bak"); ok {
-			slot = s
-		} else if s, ok := strings.CutSuffix(name, ".json"); ok {
-			slot = s
-		} else {
-			continue
-		}
-		if validateSlot(slot) == nil {
-			seen[slot] = struct{}{}
+		for _, suffix := range suffixes {
+			if slot, ok := strings.CutSuffix(name, suffix); ok && validateSlot(slot) == nil {
+				seen[slot] = struct{}{}
+				break
+			}
 		}
 	}
 	if len(seen) == 0 {

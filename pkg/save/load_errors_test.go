@@ -24,7 +24,7 @@ func TestLoadErrorsNameSlotLineAndFix(t *testing.T) {
 		{"missing migration", `{"version": 1, "data": {"level": 1}}`, "version", save.ErrMissingMigration},
 		{"null data", `{"version": 2, "data": null}`, "data", save.ErrCorrupt},
 		{"zero version", `{"version": 0, "data": {}}`, "version", save.ErrCorrupt},
-		{"wrong type", `{"version": 2, "data": {"level": 1, "items": ["a", 3]}}`, "data.items[1]", nil},
+		{"wrong type", `{"version": 2, "data": {"level": 1, "items": ["a", 3]}}`, "data.items[1]", save.ErrCorrupt},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

@@ -75,7 +75,7 @@ store := save.NewFileStore(cx.DataDir(),
 | `ErrInvalidSlot` | 槽位名为空或包含不安全的路径/键字符。 |
 | `ErrFutureVersion` | 存档版本号高于当前 `Store.Version`。 |
 | `ErrMissingMigration` | 缺少升级到 `Store.Version` 所需的迁移步骤。 |
-| `ErrCorrupt` | 存储内容不是合法的存档信封。 |
+| `ErrCorrupt` | 存储内容无效，例如信封格式错误或数据的 JSON 类型不符。 |
 
 ## 槽位摘要
 
@@ -115,6 +115,18 @@ for slot, raw := range headers {
 - **`StorageBackend`**：先写入备份键再更新主键，即便遇到 `*core.StorageFullError` 也能保住上一次完好存档。
 
 调用 `Load` 时，若主存档缺失、不可读或损坏，会自动回退到备份恢复。只有主存档缺失、或根本不是 JSON 对象（为空、被截断或是乱码）时，才会用备份重写主存档。主存档因其他原因读取失败（如权限或 I/O 错误），或者是 `Load` 无法使用的 JSON 对象时，保持原样不动，因为它可能比备份更新。若主存档的版本号高于 `Store.Version`，即使信封里有当前版本不认识的字段，也会直接返回 `ErrFutureVersion`，不会静默回退到旧版本备份。
+
+`store.LoadInfo(slot, &progress, check)` 执行与 `LoadChecked` 相同的读取和可选检查。从备份恢复成功时，`LoadResult.FromBackup` 为 true，`PrimaryErr` 记录主存档无法使用的原因。`BackupTime` 是磁盘备份文件的修改时间，后端无法提供时间戳时为零值。
+
+保存时，如果即将替换的主存档信封格式错误，且备份缺失或格式也错误，内置后端会逐字节保留旧主存档。文件后端使用 `<slot>.json.damaged`，键值后端使用 `<prefix>.damaged.<escaped slot>`（无前缀时为 `damaged.<escaped slot>`）。隔离检查基于信封结构。即使信封结构有效，游戏数据或签名校验仍可能导致读取失败。
+
+`store.Damaged()` 按名称排序列出留有隔离副本的槽位。每个槽位保留最近一次隔离的副本，直到新的损坏主存档替换它，或调用 `store.DiscardDamaged(slot)` 删除它。`Slots`、`Exists`、`Delete` 和 `DeleteAll` 只处理普通存档及备份。若无法保留隔离副本，保存会返回错误并保留主存档。
+
+可以向玩家显示以下提示：
+
+- `LoadInfo` 成功且 `FromBackup` 为 true 时，提示「已恢复较早的存档，部分近期进度可能丢失。」
+- 保存成功后通过 `Damaged` 确认已保留损坏副本时，提示「存档已损坏。我们保留了一份副本，以便尝试恢复。」
+- 保存返回 `ErrStorageFull` 时，提示「存储空间不足。请释放一些空间后重试。」
 
 ## 读取错误与检查
 

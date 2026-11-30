@@ -18,6 +18,7 @@ import (
 	"reflect"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/nsgo-dev/game/pkg/loaderr"
 	"github.com/nsgo-dev/nsgo/core"
@@ -32,7 +33,7 @@ var (
 	ErrFutureVersion = errors.New("save: version newer than supported")
 	// ErrMissingMigration reports that a store lacks a migration step needed to bring a save up to its current version.
 	ErrMissingMigration = errors.New("save: missing migration")
-	// ErrCorrupt reports that a save's stored payload is not a valid save envelope.
+	// ErrCorrupt reports invalid save contents, including a malformed envelope or data of the wrong JSON type.
 	ErrCorrupt = errors.New("save: corrupt data")
 	// ErrStorageFull reports that the backend could not persist the save because storage is full.
 	ErrStorageFull = errors.New("save: storage full")
@@ -355,11 +356,27 @@ func (s *Store) Load(slot string, dst any) error {
 //
 // When check returns a *loaderr.Error whose Field is a path in dst's JSON, the error LoadChecked returns gives that field's line in the stored copy, under "data". A nil check checks nothing.
 func (s *Store) LoadChecked(slot string, dst any, check func() error) error {
+	_, err := s.LoadInfo(slot, dst, check)
+	return err
+}
+
+// LoadResult describes a successfully loaded save.
+type LoadResult struct {
+	// FromBackup reports whether LoadInfo used the slot's backup copy.
+	FromBackup bool
+	// PrimaryErr explains why LoadInfo could not use the primary copy.
+	PrimaryErr error
+	// BackupTime is the backup copy's modification time, or zero when unavailable.
+	BackupTime time.Time
+}
+
+// LoadInfo loads and checks a save like LoadChecked and reports whether it recovered from the backup.
+func (s *Store) LoadInfo(slot string, dst any, check func() error) (LoadResult, error) {
 	if err := validateSlot(slot); err != nil {
-		return err
+		return LoadResult{}, err
 	}
 	if s.backend == nil {
-		return errors.New("save: store has no backend")
+		return LoadResult{}, errors.New("save: store has no backend")
 	}
 	restore := snapshot(dst)
 	decode := func(backup bool, payload []byte) error {
@@ -369,44 +386,46 @@ func (s *Store) LoadChecked(slot string, dst any, check func() error) error {
 		}
 		return err
 	}
-	primary, primaryErr := s.backend.Read(slot)
-	if primaryErr == nil {
-		err := decode(false, primary)
+	primary, readErr := s.backend.Read(slot)
+	primaryErr := readErr
+	if readErr == nil {
+		primaryErr = decode(false, primary)
+		if primaryErr == nil || refusesFallback(primaryErr) {
+			return LoadResult{}, primaryErr
+		}
+	}
+	backup, backupTime, err := readBackup(s.backend, slot)
+	if err == nil {
+		err = decode(true, backup)
 		if err == nil {
-			return nil
-		}
-		if errors.Is(err, ErrFutureVersion) || errors.Is(err, ErrMissingMigration) {
-			return err
-		}
-		if backup, bakErr := s.backend.ReadBackup(slot); bakErr == nil {
-			recErr := decode(true, backup)
-			if recErr == nil {
-				if isDamagedPayload(primary) {
-					s.repair(slot, backup)
-				}
-				return nil
+			// A failed read may hide a valid primary newer than the backup.
+			if errors.Is(readErr, ErrNotFound) || (readErr == nil && isDamagedPayload(primary)) {
+				s.repair(slot, backup)
 			}
-			if errors.Is(recErr, ErrFutureVersion) || errors.Is(recErr, ErrMissingMigration) {
-				return recErr
-			}
+			return LoadResult{FromBackup: true, PrimaryErr: primaryErr, BackupTime: backupTime}, nil
 		}
-		return err
-	}
-	backup, bakErr := s.backend.ReadBackup(slot)
-	if bakErr != nil {
-		if errors.Is(primaryErr, ErrNotFound) && errors.Is(bakErr, ErrNotFound) {
-			return fmt.Errorf("save: load %q: %w", slot, ErrNotFound)
+		if readErr != nil || refusesFallback(err) {
+			return LoadResult{}, err
 		}
-		return fmt.Errorf("save: load %q: %w", slot, primaryErr)
 	}
-	if err := decode(true, backup); err != nil {
-		return err
+	if readErr != nil {
+		return LoadResult{}, fmt.Errorf("save: load %q: %w", slot, primaryErr)
 	}
-	// Only a primary that is really gone is rewritten: a read that failed for another reason (permissions, I/O, too many open files) may be hiding a valid primary newer than this backup (#546).
-	if errors.Is(primaryErr, ErrNotFound) {
-		s.repair(slot, backup)
+	return LoadResult{}, primaryErr
+}
+
+func refusesFallback(err error) bool {
+	return errors.Is(err, ErrFutureVersion) || errors.Is(err, ErrMissingMigration)
+}
+
+func readBackup(b Backend, slot string) ([]byte, time.Time, error) {
+	if timed, ok := b.(interface {
+		ReadBackupWithTime(string) ([]byte, time.Time, error)
+	}); ok {
+		return timed.ReadBackupWithTime(slot)
 	}
-	return nil
+	payload, err := b.ReadBackup(slot)
+	return payload, time.Time{}, err
 }
 
 // snapshot records the value dst points at and returns a func that puts a copy of that value back into dst. The copy is deep, as unmarshalClean's base is, so decoding into dst again cannot change what is put back. For a dst that is not a non-nil pointer it returns a func that does nothing.
@@ -495,6 +514,32 @@ func (s *Store) Slots() ([]string, error) {
 		return nil, nil
 	}
 	return slots, nil
+}
+
+// Damaged returns the sorted names of slots whose damaged primaries were kept
+// aside during a save. Backends without quarantine support return an empty list.
+func (s *Store) Damaged() ([]string, error) {
+	if s.backend == nil {
+		return nil, errors.New("save: store has no backend")
+	}
+	if b, ok := s.backend.(damagedBackend); ok {
+		return b.Damaged()
+	}
+	return nil, nil
+}
+
+// DiscardDamaged removes the quarantined copy for slot, if any.
+func (s *Store) DiscardDamaged(slot string) error {
+	if err := validateSlot(slot); err != nil {
+		return err
+	}
+	if s.backend == nil {
+		return errors.New("save: store has no backend")
+	}
+	if b, ok := s.backend.(damagedBackend); ok {
+		return b.DiscardDamaged(slot)
+	}
+	return nil
 }
 
 func (s *Store) version() int {
@@ -587,10 +632,13 @@ func decodeEnvelopeData(payload []byte, target int, migrations map[int]Migration
 	if err := unmarshalClean(data, dst); err != nil {
 		field := "data"
 		var typ *json.UnmarshalTypeError
-		if !migrated && errors.As(err, &typ) && typ.Field != "" {
-			if e, ok := loaderr.As(loaderr.Locate(err, "", data, "")); ok {
-				field = underData(e.Field)
+		if errors.As(err, &typ) {
+			if !migrated && typ.Field != "" {
+				if e, ok := loaderr.As(loaderr.Locate(err, "", data, "")); ok {
+					field = underData(e.Field)
+				}
 			}
+			err = fmt.Errorf("%w: %w", ErrCorrupt, err)
 		}
 		return loaderr.Errorf(field, "write the value the game's save type expects here, or delete the slot to start over", "unmarshal: %w", err)
 	}

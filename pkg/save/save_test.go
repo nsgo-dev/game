@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/nsgo-dev/game/pkg/save"
 	"github.com/nsgo-dev/nsgo/core"
@@ -427,6 +428,11 @@ func TestFileBackendCorruptPrimaryRecoversFromBackup(t *testing.T) {
 			}
 
 			tc.corrupt(t, filepath.Join(dir, "slot1.json"))
+			bakPath := filepath.Join(dir, "slot1.json.bak")
+			bakTime := time.Unix(1234567890, 0)
+			if err := os.Chtimes(bakPath, bakTime, bakTime); err != nil {
+				t.Fatal(err)
+			}
 
 			if !store.Exists("slot1") {
 				t.Fatal("Exists returned false when backup is available")
@@ -437,8 +443,12 @@ func TestFileBackendCorruptPrimaryRecoversFromBackup(t *testing.T) {
 			}
 
 			var got playerState
-			if err := store.Load("slot1", &got); err != nil {
+			result, err := store.LoadInfo("slot1", &got, nil)
+			if err != nil {
 				t.Fatalf("Load failed to recover from backup: %v", err)
+			}
+			if !result.FromBackup || result.PrimaryErr == nil || !result.BackupTime.Equal(bakTime) {
+				t.Fatalf("LoadInfo = %+v, want fallback metadata and backup time %v", result, bakTime)
 			}
 			if !equalPlayer(got, first) {
 				t.Fatalf("recovered = %+v, want %+v", got, first)
@@ -533,8 +543,12 @@ func TestStorageBackendCorruptPrimaryRecoversFromBackup(t *testing.T) {
 	}
 
 	var got playerState
-	if err := store.Load("slot1", &got); err != nil {
+	result, err := store.LoadInfo("slot1", &got, nil)
+	if err != nil {
 		t.Fatalf("Load failed to recover from storage backup: %v", err)
+	}
+	if !result.FromBackup || !errors.Is(result.PrimaryErr, save.ErrCorrupt) || !result.BackupTime.IsZero() {
+		t.Fatalf("LoadInfo = %+v, want fallback from ErrCorrupt and no backup timestamp", result)
 	}
 	if !equalPlayer(got, first) {
 		t.Fatalf("recovered = %+v, want %+v", got, first)

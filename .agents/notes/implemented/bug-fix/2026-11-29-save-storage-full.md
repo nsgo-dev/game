@@ -8,7 +8,7 @@ Storage-backed saves exposed platform-specific full-disk errors, so games could 
 
 ## Decision
 
-`save.ErrStorageFull` wraps `core.StorageFullError` at the store boundary while preserving the underlying error for callers that need details. Existing backup and corruption behavior remains unchanged.
+`save.ErrStorageFull` wraps `core.StorageFullError` and operating-system disk-full errors while preserving the underlying error for callers that need details. The same sentinel applies when writing a [damaged copy](../feature/2026-11-30-save-recovery-quarantine.md).
 
 ## Alternatives considered
 
