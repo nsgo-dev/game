@@ -163,7 +163,7 @@ menu.Draw(d, bounds)
 - 带 3D 相机的游戏设置 `ShowCameraSettings: true` 以显示 `save.CameraSettings` 各行，并把 `SettingsTargets.ApplyControls` 接到 `input.ApplyControlSettings` 与 `input.ApplyControlSettingsToHaptics`、把 `SettingsTargets.ApplyCamera` 接到 `scene3d.Camera.ApplyCameraSettings` 及相机控制器的同名方法。`ResetControls`（**Reset Controls to Defaults** 一行）也会还原这些偏好。
 - 传入 `Env: cx.Env()` 后，未手动修改过的“减少动态效果”、“高对比度”和“文本缩放”会跟随系统无障碍设置（`Env.ReduceMotion()`、`Env.IncreaseContrast()`、`Env.FontScale()`），点击重置后再次恢复跟随系统。关于无障碍设置的完整端到端串联（包括 `postfx.Flash`/`Shake`、字幕、触控热区与发布前核查清单），见[无障碍指南](accessibility-guide.md)。
 - 使用 `FormatBindingToken`、`ParseBindingToken`、`FormatBindingLabel`、`GamepadButtonToken` 与 `ApplyBindingsToActions` 在 `save.Settings.Bindings` 和 `input.Actions` 之间双向转换。
-- 为不能共用同一绑定的动作设置 `SettingsAction.Group`。`SettingsMenuConfig.OnConflict` 可选择 `ConflictSwap`（默认，将被替换的绑定移给冲突动作）、`ConflictClear`（从其他动作移除该绑定）或 `ConflictRefuse`（保持捕获状态并报告冲突）。不同分组的动作可以共用绑定。
+- 为不能共用同一绑定的动作设置 `SettingsAction.Group`。`SettingsMenuConfig.OnConflict` 可选择 `ConflictSwap`（默认，将被替换的绑定移给冲突动作）、`ConflictClear`（从其他动作移除该绑定）或 `ConflictRefuse`（保持捕获状态并报告冲突）。状态行文字是 `SettingsText.ConflictStatus`，一个 `fmt` 格式字符串，其中的 `%s` 是另一个动作的标签。不同分组的动作可以共用绑定。
 - 传入 `SettingsMenuConfig.DeviceTracker`，即可在当前输入设备变化时更新手柄标签。Xbox、PlayStation、Nintendo 和通用手柄会显示各自熟悉的面按钮名称；传入 `SettingsMenuConfig.Scope` 后，`keycode:` 绑定的标签会按当前键盘布局解析。
 - 在玩家切换语言后调用 `SetText` 传入翻译后的 `SettingsText`；未自定义 `Theme` 时（或调用 `HighContrastTheme()`），有效高对比度开启时会自动切换到高对比度配色。
 - 打开菜单时调用 `SyncGamepad`，避免用于打开设置界面的按键按住状态在菜单内立即触发。

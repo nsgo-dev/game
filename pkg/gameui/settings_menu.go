@@ -94,8 +94,11 @@ type SettingsOptionItem struct {
 type SettingsConflictPolicy uint8
 
 const (
+	// ConflictSwap, the default, binds the token to the capturing action and gives the other action the binding of the same device class the capturing action had, or clears the token from the other action when it had none.
 	ConflictSwap SettingsConflictPolicy = iota
+	// ConflictClear binds the token to the capturing action and removes it from the other action.
 	ConflictClear
+	// ConflictRefuse leaves every binding unchanged, keeps capturing, and shows SettingsText.ConflictStatus.
 	ConflictRefuse
 )
 
