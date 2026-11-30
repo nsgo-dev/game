@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"reflect"
 
 	"github.com/nsgo-dev/game/pkg/loaderr"
 	"github.com/nsgo-dev/game/pkg/sprite"
@@ -119,12 +120,26 @@ func (g *Group) Evictable() bool { return g != nil && g.evictable }
 //
 // Replacing the pack DLCManager.FetchGroup mounted on the group releases that pack, as Reset does; setting that same pack again keeps it.
 func (g *Group) SetFS(fsys fs.FS) *Group {
+	if sameFS(g.fs, fsys) {
+		return g
+	}
 	g.m.releaseGroupMemory(g.name)
 	if g.pack == nil || fsys != fs.FS(g.pack) {
 		g.releasePack()
 	}
 	g.fs = fsys
 	return g
+}
+
+func sameFS(a, b fs.FS) bool {
+	if a == nil || b == nil {
+		return a == nil && b == nil
+	}
+	va, vb := reflect.ValueOf(a), reflect.ValueOf(b)
+	if va.Type() != vb.Type() || !va.Type().Comparable() {
+		return false
+	}
+	return va.Interface() == vb.Interface()
 }
 
 // FS returns the file system mounted on this group via SetFS, or nil.
