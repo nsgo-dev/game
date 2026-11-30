@@ -20,20 +20,26 @@ const FormatVersion = 1
 
 // Document is a versioned collection of merge chains.
 type Document struct {
-	Version int     `yaml:"version"`
-	Chains  []Chain `yaml:"chains"`
+	// Version is the format version and must be FormatVersion.
+	Version int `yaml:"version"`
+	// Chains lists at least one chain, each with a unique ID.
+	Chains []Chain `yaml:"chains"`
 }
 
 // Chain describes the ordered tiers in one progression path.
 type Chain struct {
-	ID    string `yaml:"id"`
+	// ID is the chain's non-empty identifier without surrounding spaces, unique within the document.
+	ID string `yaml:"id"`
+	// Tiers lists at least two tiers from lowest to highest, each with an ID unique within the chain.
 	Tiers []Tier `yaml:"tiers"`
 }
 
 // Tier is one merge progression level and its value.
 type Tier struct {
-	ID    string `yaml:"id"`
-	Value int    `yaml:"value"`
+	// ID is the tier's non-empty identifier without surrounding spaces.
+	ID string `yaml:"id"`
+	// Value is the tier's non-negative sell value.
+	Value int `yaml:"value"`
 }
 
 // Parse decodes and validates one canonical merge-chain YAML document.
