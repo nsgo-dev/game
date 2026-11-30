@@ -985,7 +985,8 @@ func setObjectFields(ed *editor.Editor, id string, fields map[string]json.RawMes
 		},
 	}
 	for _, step := range steps {
-		if obj, _, _ = ed.FindObject(id); obj == nil {
+		// An instanced or inherited object is found in the resolved scene; the editor's setters record its change in the overrides.
+		if obj, _ = ed.FindResolvedObject(id); obj == nil {
 			return refuse("", "the open scene has no object "+quote(id), "use an ID scene_read or selection_get shows")
 		}
 		if err := step(); err != nil {
