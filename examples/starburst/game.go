@@ -11,6 +11,7 @@ import (
 	"github.com/nsgo-dev/game/pkg/quality"
 	"github.com/nsgo-dev/game/pkg/save"
 	"github.com/nsgo-dev/game/pkg/sessionstats"
+	"github.com/nsgo-dev/game/pkg/tooling/gamedebug"
 	"github.com/nsgo-dev/nsgo/core"
 	"github.com/nsgo-dev/nsgo/desktop"
 )
@@ -49,6 +50,7 @@ type GameController struct {
 func Root(cx *core.Scope) core.Node {
 	desktop.SetTitle(cx, gameProject.Title())
 	_, node := NewGameView(cx, DefaultSeed)
+	gamedebug.MarkPlayable()
 	return node
 }
 

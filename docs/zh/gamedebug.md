@@ -53,6 +53,14 @@ return core.View{
 - **`overlay.Stats()`** 暴露 `FPS()`、`Average()`、`Latest()`、`MaxTotal()`、`Len()`、`At(i)`、`Samples(dst)`、`Reset()` 及 `DrawGraph(d, size, targetFPS)`，方便在其他位置复用统计数据。
 - **显示切换**：按下 `ToggleKey`（默认 `"F3"`）或调用 `overlay.Toggle()` / `overlay.SetVisible(true)`。在响应式视图或 `Canvas.Draw` 中读取 `overlay.Visible()` 会自动订阅开关状态。
 
+## 启动计时
+
+在开发构建中，`game.Loop` 记录首次更新和绘制回调完成的时间。玩家输入首次能够改变游戏状态时，调用 `gamedebug.MarkPlayable()`。每个里程碑在每个进程中只记录一次，从 Go 包初始化开始计时。Web 端在 Wasm 下载和编译完成后开始计时。
+
+调用 `gamedebug.StartupTimings()` 可读取各里程碑的耗时与记录状态。调试浮层以毫秒显示相同的耗时，`game_perf_readout` 在 `startup` 字段中返回这些数据。绘制回调衡量游戏提交绘制工作的时间，测量实际呈现在屏幕上的时间需要宿主提供的计时数据。
+
+使用 `-tags release` 构建时，启动计时为空操作。
+
 ## 绘制碰撞体与精灵包围盒线框
 
 在 `core.Canvas.Draw` 中保持相机/视口变换生效时绘制调试线框。`ShapeOverlay` 会自动将 `LineWidth` 除以当前绘制变换的缩放比例，确保任意相机缩放下线宽始终均匀：
