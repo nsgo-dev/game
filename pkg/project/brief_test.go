@@ -224,6 +224,24 @@ func TestBriefBasisAndChangesRoundTripAndRejectUnknownBasis(t *testing.T) {
 	}
 }
 
+func TestBriefKeepsSectionsThatOnlyHaveABasis(t *testing.T) {
+	const raw = "version: 1\nart:\n  basis: locked\nfeel:\n  basis: assumption\n"
+	got, err := project.ParseBrief([]byte(raw))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Art == nil || got.Art.Basis != "locked" || got.Feel == nil || got.Feel.Basis != "assumption" {
+		t.Fatalf("decoded brief lost the section bases: %+v", got)
+	}
+	encoded, err := project.EncodeBrief(got)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasSuffix(string(encoded), raw) {
+		t.Fatalf("encoded brief lost the section bases:\n%s", encoded)
+	}
+}
+
 func TestBriefLoadRejectsOversizedFile(t *testing.T) {
 	dir := t.TempDir()
 	p := filepath.Join(dir, project.BriefFileName)

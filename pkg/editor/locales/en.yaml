@@ -3922,11 +3922,18 @@ strings:
   settings.briefAgentTargetsAsk: Derive playtest.yaml goals from the brief
   settings.briefAgentTuneAsk: Tune levels toward the brief
   settings.briefAgentTuneSceneAsk: Tune {scene} toward the brief
+  settings.briefArtBasisLabel: Art direction basis
   settings.briefArtDirection: Art direction
   settings.briefArtPlaceholder: Pixel size, palette, outlines, lighting rules…
+  settings.briefBasisAssumption: Assumption
+  settings.briefBasisLabel: Brief basis
+  settings.briefBasisLocked: Locked
+  settings.briefBasisTarget: Target
+  settings.briefBasisUnspecified: Unspecified
   settings.briefEmptyBadge: Empty
   settings.briefEmptyState: This project has no brief.yaml yet. Fill in any section below and save to create it.
   settings.briefFeel: Feel and difficulty
+  settings.briefFeelBasisLabel: Feel and difficulty basis
   settings.briefFeelPlaceholder: Jump feel, pacing, clear time and death targets…
   settings.briefGapTag: Missing
   settings.briefGenre: Genre
@@ -3944,6 +3951,7 @@ strings:
   settings.briefSave: Save brief
   settings.briefTags: Tags
   settings.briefTagsPlaceholder: Comma-separated tags (e.g. dungeon, pixel-art)
+  settings.briefTargetBasisLabel: Playtest target basis
   settings.briefTargetMaxLabel: Max
   settings.briefTargetMaxNumErr: Target max must be a number.
   settings.briefTargetMaxPlaceholder: max

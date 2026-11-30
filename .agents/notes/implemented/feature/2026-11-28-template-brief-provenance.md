@@ -14,6 +14,8 @@ Every registered template ships a canonical version 1 `brief.yaml`, byte-identic
 
 `Editor.EditBrief` compares the feel targets before and after each edit, keyed by scene and metric, and appends one `BriefChange` per added, removed or changed target, with `describeBriefTarget`'s one-line bounds and basis as `from` and `to` and the edit's label as `reason`. The entry is part of the same undoable step, so undo removes it.
 
+Game brief settings use the same localized selector for the brief, art and feel sections and every playtest target. Section choices save with the other brief fields. Existing targets commit through `EditBrief` when their basis changes. The target's scene and metric identify it in the current brief. The delivered agent skill explains that locked values belong to the person.
+
 The verification record is the playtest report's `briefTargets` list, not a second file. `playtest.RunTest` loads the `brief.yaml` beside the playtest config (the project root) and calls `ApplyBriefTargetStatuses`: a target whose metric the report does not contain is `pending`; a measured one is `met` or `missed` by the brief target's own bounds (`GoalFromBriefTarget(...).Evaluate`), not by the metric's status, because `playtest.yaml` may give the metric a different goal that `ApplyBriefTargets` deliberately leaves alone. `playtest.Run` itself does not read files, since `scope.project` is a project name, not a path.
 
 ## Alternatives considered
@@ -22,7 +24,12 @@ The verification record is the playtest report's `briefTargets` list, not a seco
 - Provenance in YAML comments. It needs no schema change, but comments do not survive `EncodeBrief` and are invisible to the editor and `project_context`, so the basis is a typed field.
 - Deriving `briefTargets` status from the metric's `met`/`missed` status. Simpler, but wrong whenever `playtest.yaml` keeps its own goal for a metric the brief also targets, so the report evaluates the brief bounds directly.
 - Recording one change entry per edit with a fingerprint of all targets. It captures everything, but the `from`/`to` strings become unreadable as targets grow; per-target entries say what changed.
+- Free-text basis inputs would accept pasted values, but the format admits three fixed values. A shared selector presents the valid choices and preserves an unset basis for older files.
 
 ## Consequences
 
-New projects open with a filled Game brief and an honest list of which targets were measured. The brief schema and report gain optional fields only, so existing files load unchanged. Each template carries one more text file whose embedded copy must stay byte-identical, and a template's `playtest.yaml` goal and brief target now have to change together. Templates pin a released game layer, so their own playtest reports gain `briefTargets` only once the pin moves past this change. `changes` entries carry the UTC day of the edit, the one value in a saved brief that depends on when it was written; it changes only when a target is edited, never on a plain save. Editing the basis of an existing target on the Game brief page, and agent instructions that `locked` values are changed only by the person, are not part of this change.
+New projects open with a filled Game brief and a report that identifies measured targets. The brief schema and report gain optional fields only, so existing files load unchanged. Each template carries one more text file whose embedded copy must stay byte-identical, and a template's `playtest.yaml` goal and brief target have to change together. Templates pin a released game layer, so their own playtest reports gain `briefTargets` only once the pin moves past this change. Changes entries record the UTC day of each target edit. Game brief settings make the provenance visible and editable, and the target list now spends part of each row on the selector.
+
+## Verification
+
+The Game brief UI test selects section and target bases, captures the target menu, checks the saved YAML, and verifies undo restores the basis and change history. The MCP context test checks a locked target's basis. The playtest report test compares the met and pending entries in the written YAML.

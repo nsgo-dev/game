@@ -536,7 +536,7 @@ func normalizeBrief(b *Brief) {
 		if len(b.Art.References) == 0 {
 			b.Art.References = nil
 		}
-		if b.Art.Direction == "" && len(b.Art.References) == 0 {
+		if b.Art.Basis == "" && b.Art.Direction == "" && len(b.Art.References) == 0 {
 			b.Art = nil
 		}
 	}
@@ -560,7 +560,7 @@ func normalizeBrief(b *Brief) {
 		if len(b.Feel.Targets) == 0 {
 			b.Feel.Targets = nil
 		}
-		if b.Feel.Summary == "" && len(b.Feel.Targets) == 0 {
+		if b.Feel.Basis == "" && b.Feel.Summary == "" && len(b.Feel.Targets) == 0 {
 			b.Feel = nil
 		}
 	}

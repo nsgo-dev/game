@@ -70,6 +70,15 @@ func TestSettingsGameBriefEmptyFillRoundTripUndoAndGaps(t *testing.T) {
 	app.Type("id:brief-pitch-input", "A short, tense dungeon platformer.")
 	app.Type("id:brief-art-input", "16 px pixel art, 4-colour shading.")
 	app.Type("id:brief-feel-input", "Snappy jumps. Clear floor 1 under a minute; 2-4 deaths on floor 3.")
+	chooseBasis := func(id string, option string) {
+		app.Press("id:" + id)
+		app.Settle()
+		app.Press("id:" + id + "-" + option)
+		app.Settle()
+	}
+	chooseBasis("brief-basis", "3")
+	chooseBasis("brief-art-basis", "1")
+	chooseBasis("brief-feel-basis", "2")
 	app.Press("id:brief-save-btn")
 
 	app.Type("id:brief-genre-add-input", "2D platformer")
@@ -82,6 +91,7 @@ func TestSettingsGameBriefEmptyFillRoundTripUndoAndGaps(t *testing.T) {
 	app.Type("id:brief-target-scene-input", "floor_03")
 	app.Type("id:brief-target-min-input", "2")
 	app.Type("id:brief-target-max-input", "4")
+	chooseBasis("brief-new-target-basis", "3")
 	app.Press("id:brief-target-add-btn")
 
 	if !ed.BriefExists() {
@@ -105,6 +115,9 @@ func TestSettingsGameBriefEmptyFillRoundTripUndoAndGaps(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ParseBrief: %v", err)
 	}
+	if parsed.Basis != "assumption" || parsed.Art == nil || parsed.Art.Basis != "locked" || parsed.Feel == nil || parsed.Feel.Basis != "target" {
+		t.Fatalf("brief basis values were not saved: %+v", parsed)
+	}
 	reEncoded, err := project.EncodeBrief(parsed)
 	if err != nil {
 		t.Fatalf("EncodeBrief: %v", err)
@@ -115,7 +128,7 @@ func TestSettingsGameBriefEmptyFillRoundTripUndoAndGaps(t *testing.T) {
 
 	// Playtest targets are readable from the editor.
 	targets := ed.BriefPlaytestTargets("floor_03")
-	if len(targets) != 1 || targets[0].Metric != "deaths" || *targets[0].Min != 2 || *targets[0].Max != 4 {
+	if len(targets) != 1 || targets[0].Metric != "deaths" || *targets[0].Min != 2 || *targets[0].Max != 4 || targets[0].Basis != "assumption" {
 		t.Fatalf("BriefPlaytestTargets(floor_03) = %+v", targets)
 	}
 
@@ -129,6 +142,26 @@ func TestSettingsGameBriefEmptyFillRoundTripUndoAndGaps(t *testing.T) {
 	app.Settle()
 	if got := ed.BriefPlaytestTargets("floor_03"); len(got) != 1 {
 		t.Fatalf("expected 1 target after redo, got %+v", got)
+	}
+
+	app.Press("id:brief-target-basis-0")
+	app.Settle()
+	app.Screenshot("settings-brief-target-basis")
+	app.Press("id:brief-target-basis-0-1")
+	app.Settle()
+	brief := ed.Brief()
+	if brief.Feel.Targets[0].Basis != "locked" || len(brief.Changes) != len(parsed.Changes)+1 {
+		t.Fatalf("target basis edit did not update the target and log: %+v", brief)
+	}
+	change := brief.Changes[len(brief.Changes)-1]
+	if !strings.Contains(change.From, "(assumption)") || !strings.Contains(change.To, "(locked)") {
+		t.Fatalf("target basis change = %+v", change)
+	}
+	app.Post(func() { _ = ed.Undo() })
+	app.Settle()
+	brief = ed.Brief()
+	if brief.Feel.Targets[0].Basis != "assumption" || len(brief.Changes) != len(parsed.Changes) {
+		t.Fatalf("undo did not restore the target basis and change log: %+v", brief)
 	}
 }
 
