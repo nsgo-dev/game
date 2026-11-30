@@ -27,7 +27,7 @@ const maxRequestBytes = 32 << 10
 //	POST /v1/signout           {"session"}                 -> 204
 //	POST /v1/link/email        {"email", "password"}       -> 204, with a bearer token for "accounts"
 //	POST /v1/link/identity     {"provider", "credential"}  -> 204, with a bearer token for "accounts"
-//	POST /v1/password          {"oldPassword", "newPassword"} -> 204, with a bearer token for "accounts"
+//	POST /v1/password          {"oldPassword", "newPassword", "session"} -> 204, with a bearer token for "accounts"
 //	POST /v1/unlink/identity   {"provider"}                 -> 204, with a bearer token for "accounts"
 //	GET  /v1/me                                            -> profile, with a bearer token for "accounts"
 //	GET  /v1/me/export                                     -> the account's data export, with a bearer token for "accounts"
@@ -35,6 +35,8 @@ const maxRequestBytes = 32 << 10
 //	GET  /v1/keys                                          -> the key set as YAML
 //
 // Credentials are {"account", "session", "token", "expires", "created"}, expires in RFC 3339. The token of a sign-in is for the game's servers (Config.Audience); refresh's optional "audience" asks for one for another audience instead, ServiceAudience ("accounts") or one of Config.Audiences. A bearer token goes in "Authorization: Bearer <token>"; the endpoints that take one accept only a token for ServiceAudience, so the token a game server receives cannot read or change the account. Errors are {"error": code} with the status the code implies: invalid_credentials and invalid_token 401, guests_disabled 403, not_found 404, taken, already_linked and last_credential 409, request_too_large 413, bad_request, invalid_email, weak_password, unknown_provider and unknown_audience 400, unavailable 503 when the request was cancelled or timed out (for example waiting for a password hash slot under load), and internal 500.
+//
+// A password change signs out every other device: every session of the account except the request's "session" stops refreshing, and without "session" every session ends, the caller's too. The session must be the bearer token's account's (invalid_credentials otherwise). Tokens already issued stay valid until they expire.
 //
 // Browsers may call the handler from Config.AllowedOrigins: it answers their CORS preflight requests and allows Authorization and Content-Type.
 //
@@ -117,7 +119,7 @@ func (s *Service) Handler() http.Handler {
 		if !readBody(w, r, &req) {
 			return
 		}
-		writeDone(w, s.ChangePassword(r.Context(), claims.Subject, req.OldPassword, req.NewPassword))
+		writeDone(w, s.ChangePassword(r.Context(), claims.Subject, NewSecret(req.Session), req.OldPassword, req.NewPassword))
 	})
 	mux.HandleFunc("POST /v1/unlink/identity", func(w http.ResponseWriter, r *http.Request) {
 		claims, ok := s.bearer(w, r)
@@ -199,6 +201,7 @@ type providerRequest struct {
 type passwordChangeRequest struct {
 	OldPassword string `json:"oldPassword"`
 	NewPassword string `json:"newPassword"`
+	Session     string `json:"session"`
 }
 
 type sessionRequest struct {

@@ -34,6 +34,8 @@ type Dialect struct {
 	IsUnique func(err error) bool
 	// MigrateLock, when set, runs first in the migration's transaction to serialize migrations of several processes, such as Postgres's pg_advisory_xact_lock.
 	MigrateLock string
+	// RowLock is appended to a SELECT of one account in a transaction to lock its row until the transaction ends, such as Postgres's " FOR UPDATE". The store reads the account this way before it checks and changes its credentials and sessions, so that UnlinkIdentity, ChangePasswordHash and CreateSession on one account run one at a time. Leave it empty only for a database whose write transactions already run one at a time, such as SQLite with _txlock=immediate.
+	RowLock string
 }
 
 // Store is an accounts.Store in a SQL database.
@@ -234,9 +236,18 @@ func (s *Store) SetEmail(ctx context.Context, id, email, passwordHash string) er
 	return accounts.ErrAlreadyLinked
 }
 
+// lockAccount reads the email address and password hash of account id in tx, locking its row until tx ends (Dialect.RowLock), or returns accounts.ErrNotFound.
+func (s *Store) lockAccount(ctx context.Context, tx *sql.Tx, op, id string) (email sql.NullString, hash string, err error) {
+	err = tx.QueryRowContext(ctx, s.q(`SELECT email, password_hash FROM accounts WHERE id = ?`+s.d.RowLock), id).Scan(&email, &hash)
+	if errors.Is(err, sql.ErrNoRows) {
+		return email, "", accounts.ErrNotFound
+	}
+	return email, hash, s.wrap(op, err)
+}
+
 // SetPasswordHash implements accounts.Store.
-func (s *Store) SetPasswordHash(ctx context.Context, id, passwordHash string) error {
-	res, err := s.db.ExecContext(ctx, s.q(`UPDATE accounts SET password_hash = ? WHERE id = ? AND email IS NOT NULL`), passwordHash, id)
+func (s *Store) SetPasswordHash(ctx context.Context, id, oldHash, newHash string) error {
+	res, err := s.db.ExecContext(ctx, s.q(`UPDATE accounts SET password_hash = ? WHERE id = ? AND email IS NOT NULL AND password_hash = ?`), newHash, id, oldHash)
 	if err != nil {
 		return s.wrap("set password hash", err)
 	}
@@ -248,6 +259,29 @@ func (s *Store) SetPasswordHash(ctx context.Context, id, passwordHash string) er
 		return accounts.ErrNotFound
 	}
 	return nil
+}
+
+// ChangePasswordHash implements accounts.Store. It locks the account's row, so a CreateSession of the account waits for it or runs before it.
+func (s *Store) ChangePasswordHash(ctx context.Context, id, passwordHash, keepSession string) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return s.wrap("change password hash", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	email, _, err := s.lockAccount(ctx, tx, "change password hash", id)
+	if err != nil {
+		return err
+	}
+	if !email.Valid {
+		return accounts.ErrNotFound
+	}
+	if _, err := tx.ExecContext(ctx, s.q(`UPDATE accounts SET password_hash = ? WHERE id = ?`), passwordHash, id); err != nil {
+		return s.wrap("change password hash", err)
+	}
+	if _, err := tx.ExecContext(ctx, s.q(`DELETE FROM account_sessions WHERE account_id = ? AND id <> ?`), id, keepSession); err != nil {
+		return s.wrap("change password hash", err)
+	}
+	return s.wrap("change password hash", tx.Commit())
 }
 
 // LinkIdentity implements accounts.Store.
@@ -277,23 +311,32 @@ func (s *Store) LinkIdentity(ctx context.Context, id string, identity accounts.I
 	}
 }
 
-// UnlinkIdentity implements accounts.Store.
+// UnlinkIdentity implements accounts.Store. It locks the account's row before it counts the account's credentials, so two unlinks of one account run one at a time and the second sees what the first removed.
 func (s *Store) UnlinkIdentity(ctx context.Context, id, provider string) error {
-	if _, err := s.Account(ctx, id); err != nil {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return s.wrap("unlink identity", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	email, _, err := s.lockAccount(ctx, tx, "unlink identity", id)
+	if err != nil {
 		return err
 	}
-	res, err := s.db.ExecContext(ctx, s.q(`DELETE FROM account_identities WHERE account_id = ? AND provider = ?`), id, provider)
-	if err != nil {
+	var found, others int
+	if err := tx.QueryRowContext(ctx, s.q(`SELECT COUNT(CASE WHEN provider = ? THEN 1 END), COUNT(CASE WHEN provider <> ? THEN 1 END) FROM account_identities WHERE account_id = ?`),
+		provider, provider, id).Scan(&found, &others); err != nil {
 		return s.wrap("unlink identity", err)
 	}
-	n, err := res.RowsAffected()
-	if err != nil {
-		return s.wrap("unlink identity", err)
-	}
-	if n == 0 {
+	if found == 0 {
 		return accounts.ErrNotFound
 	}
-	return nil
+	if !email.Valid && others == 0 {
+		return accounts.ErrLastCredential
+	}
+	if _, err := tx.ExecContext(ctx, s.q(`DELETE FROM account_identities WHERE account_id = ? AND provider = ?`), id, provider); err != nil {
+		return s.wrap("unlink identity", err)
+	}
+	return s.wrap("unlink identity", tx.Commit())
 }
 
 // AccountByIdentity implements accounts.Store.
@@ -321,20 +364,28 @@ func (s *Store) Identities(ctx context.Context, id string) ([]accounts.Identity,
 	return out, s.wrap("identities", rows.Err())
 }
 
-// CreateSession implements accounts.Store.
+// CreateSession implements accounts.Store. It locks the account's row, so it runs either before a ChangePasswordHash of the account or after it, never in between.
 func (s *Store) CreateSession(ctx context.Context, sess accounts.Session) error {
-	if _, err := s.Account(ctx, sess.AccountID); err != nil {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return s.wrap("create session", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	_, hash, err := s.lockAccount(ctx, tx, "create session", sess.AccountID)
+	if err != nil {
 		return err
 	}
-	_, err := s.db.ExecContext(ctx, s.q(`INSERT INTO account_sessions (id, account_id, secret_hash, created_at) VALUES (?, ?, ?, ?)`),
-		sess.ID, sess.AccountID, sess.SecretHash, millis(sess.Created))
-	if err != nil {
+	if sess.PasswordHash != "" && sess.PasswordHash != hash {
+		return accounts.ErrInvalidCredentials
+	}
+	if _, err := tx.ExecContext(ctx, s.q(`INSERT INTO account_sessions (id, account_id, secret_hash, created_at) VALUES (?, ?, ?, ?)`),
+		sess.ID, sess.AccountID, sess.SecretHash, millis(sess.Created)); err != nil {
 		if s.d.IsUnique(err) {
 			return accounts.ErrTaken
 		}
 		return s.wrap("create session", err)
 	}
-	return nil
+	return s.wrap("create session", tx.Commit())
 }
 
 // Session implements accounts.Store.

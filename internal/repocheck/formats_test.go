@@ -146,6 +146,7 @@ var formatVersions = map[string]string{
 	"progression.FormatVersion":                     "",
 	"spawn.CurrentVersion":                          "",
 	"editor/diaglog.ManifestVersion":                "editor/diaglog",
+	"editor.AgentDefinitionsVersion":                "editor#agents",
 	"editor.AgentThreadFileVersion":                 "editor#agent-thread",
 	"editor.AgentThreadVersion":                     "editor#thread",
 	"editor.AutomationsVersion":                     "editor#automations",

@@ -157,7 +157,6 @@
 | `game/pkg/online/economy` | 实验性 | [economy](economy.md) |
 | `game/pkg/online/eos` | 实验性 | [eos](epic.md) |
 | `game/pkg/online/gameserver` | 实验性 | [gameserver](gameserver.md) |
-| `game/pkg/online/inspect` | 实验性 | [gameserver](gameserver.md) |
 | `game/pkg/online/lan` | 实验性 | [netplay](netplay.md) |
 | `game/pkg/online/leaderboard` | 实验性 | [leaderboard](leaderboard.md) |
 | `game/pkg/online/leaderboard/selfhost` | 实验性 | [leaderboard/selfhost](leaderboard-selfhost.md) |
@@ -262,7 +261,6 @@
 | `game/pkg/tooling/playtest` | 实验性 | [playtest](playtest.md) |
 | `game/pkg/tooling/refs` | 实验性 | [核心包](packages.md) |
 | `game/pkg/tooling/sizecheck` | 实验性 | [Package Size Budgets](package-size-budgets.md) |
-| `game/pkg/tooling/sizereport` | 实验性 | [Package Size Budgets](package-size-budgets.md) |
 | `game/pkg/tooling/spriteframes` | 实验性 | [assets](assets.md) |
 | `game/pkg/tooling/storecapture` | 实验性 | [构建与发布](shipping.md) |
 | `game/pkg/tooling/templatemeta` | 实验性 | [项目模板](templates.md) |

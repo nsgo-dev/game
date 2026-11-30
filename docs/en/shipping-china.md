@@ -89,7 +89,6 @@ Android devices sold in mainland China ship without Google Play Services (GMS), 
 | `pkg/online/economy` | Works | Pure server-side idempotent wallets (`pkg/online/economy`); no client or Google dependency. |
 | `pkg/online/eos` | Unavailable | Epic Online Services boundary for the Epic Games Store on desktop PCs; it ships no native adapter yet, so a game supplies its own `Driver`, and `New` returns `ErrUnavailable` without one. Not used on Android; no Google dependency. |
 | `pkg/online/gameserver` | Works | Server-side headless fixed-step match runner, rooms, matchmaking, health, and metrics; no Google dependency. |
-| `pkg/online/inspect` | Works | Server-side read-only admin inspection handler (`pkg/online/inspect`) for match, room, peer and runtime views and optional pprof; no client or Google dependency. |
 | `pkg/online/lan` | Works | Pure-Go LAN game advertisement metadata (`pkg/online/lan`) for a discovery protocol the game supplies; no Google dependency. |
 | `pkg/online/leaderboard` | Unavailable | `ProviderFor(core.OSAndroid)` selects `ProviderPlayGames`; without Google Play Services `Available()` is `false` and `SignIn`/`Submit`/`Show`/`Scores` return `ErrUnsupported` (Game Center still works on iOS/macOS). Use [`pkg/online/leaderboard/selfhost`](leaderboard-selfhost.md) instead. |
 | `pkg/online/leaderboard/selfhost` | Works | Self-hosted cross-platform leaderboards over HTTPS (`cmd/leaderboardd`), authenticated by `accounts/authtoken`. Recommended fallback on Google-free Android, HarmonyOS, Windows, Linux, and the web. |

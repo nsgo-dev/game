@@ -24,7 +24,7 @@ const (
 	constraintUnique     = 2067
 )
 
-// Dialect is SQLite's sqlstore dialect.
+// Dialect is SQLite's sqlstore dialect. It has no RowLock: Open takes every transaction's write lock when it begins (_txlock=immediate) on a single connection, so the store's transactions already run one at a time.
 var Dialect = sqlstore.Dialect{
 	Name: "sqlite",
 	IsUnique: func(err error) bool {

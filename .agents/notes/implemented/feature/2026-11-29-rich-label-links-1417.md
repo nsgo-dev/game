@@ -18,3 +18,5 @@ Add `ParseRichLinks` for `[link=id]...[/link]` spans with plain-text rune offset
 ## Consequences
 
 Widgets can expose link activation while the existing parser remains compatible. Wrapped line-box hit testing, hover/focus integration and screen-node schema remain follow-up work.
+
+`ParseRichLinks` is now `ParseRich(src).Links` instead of a separate scanner, because the scanner's offsets drifted from `ParseRich`'s plain text; see `.agents/notes/implemented/bug-fix/2026-11-30-rich-link-offsets-one-parser.md`.

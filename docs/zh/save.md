@@ -229,7 +229,14 @@ seal 能让随手编辑和复制存档被发现，但挡不住从设备或游戏
 
 ## 关闭时的未保存进度
 
-`DirtyState` 为模板提供确定性的退出决策契约：`Decide` 在没有未保存进度时返回 `CloseAllow`，有未保存进度且游戏此时能保存时返回 `CloseSave`，不能保存时返回 `ClosePrompt`。
+`QuitGuard` 决定关闭窗口、退出或强制关闭时如何处理未保存进度，让桌面、移动端和模板的适配器共用一套策略。`Unsaved` 报告退出会丢失的进度，`Save` 负责写入，`CanSave` 报告普通请求此刻能否不经询问直接保存（总是询问玩家的游戏留空即可，例如退出可能意味着放弃本局的游戏）。`Decide(forced)` 返回：
+
+- `QuitAllow`：没有未保存进度，或强制请求但没有 `Save`，直接关闭。
+- `QuitSave`：普通请求，设置了 `Save` 且 `CanSave` 返回 true，先调用 `Save` 再关闭；保存失败时按 `QuitAsk` 询问玩家。
+- `QuitAsk`：其余普通请求，询问玩家保存、放弃还是取消。
+- `QuitSaveAndAllow`：强制请求（平台正在终止应用，无法等待对话框）且设置了 `Save`，调用 `SaveForced` 尽力保存，即使失败也继续关闭。
+
+`DirtyState` 及其 `CloseDecision` 已弃用：`QuitGuard{Unsaved: ..., CanSave: ..., Save: ...}.Decide(false)` 在 `DirtyState.Decide(saveAvailable)` 返回 `CloseAllow`、`ClosePrompt` 和 `CloseSave` 的情况下分别返回 `QuitAllow`、`QuitAsk` 和 `QuitSave`。
 
 ## 迁移注册表
 
