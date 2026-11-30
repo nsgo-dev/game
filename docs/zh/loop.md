@@ -323,6 +323,8 @@ func TestLoopSimulation(t *testing.T) {
 ## 退出时保护未保存进度
 
 `save.QuitGuard` 集中处理关闭和退出适配器的判断：没有未保存进度时直接关闭；普通请求有未保存进度时，游戏此刻能保存就先保存（`QuitSave`），否则询问玩家（`QuitAsk`）；强制关闭用 `SaveForced` 尽力保存，即使保存失败也继续关闭（`QuitSaveAndAllow`）。参见[关闭时的未保存进度](save.md#关闭时的未保存进度)。
+
+在游戏窗口的作用域中调用一次 `gameui.GuardQuit`，并传入 `gameui.QuitGuardOptions`。适配器同时处理系统退出请求和窗口关闭按钮，包括 macOS 的关闭按钮。`Ask` 打开游戏自己的确认界面。在同一个作用域中用 `true` 回答表示关闭，用 `false` 回答表示继续游戏。用 `Pause` 在问题显示期间暂停模拟，并将该状态与游戏已有的暂停状态组合。`Report` 可显示或记录保存错误。普通请求保存失败时会打开确认界面，强制退出则在尽力保存后继续。
 `Loop.PauseOnLeave` 与 `HandleLeave` 为失去焦点或进入后台时的暂停和保存回调提供统一钩子。
 
 ### 固定步长插值

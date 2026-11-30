@@ -146,3 +146,7 @@ internal/gamecli/
 ## 模板简报
 
 每个模板都带有规范化的 `brief.yaml`（游戏简报，`project.Brief`），记录简介、类型、平台、美术方向、基调与音频；对于 `playtest.yaml` 从简报取目标的模板，还以手感目标的形式记录这些目标，上下限与 `playtest.yaml` 相同。每项内容都带有 `basis`：`locked` 是只能由人修改的决定，`target` 是要达成的体验目标，`assumption` 是智能体可以调整的默认值。模板把简报标为 `assumption`，把体验目标（包括 `playtest.yaml` 引用的目标）标为 `target`。模板的 `brief.yaml` 缺失、不是规范形式或溯源标记错误，或者 `source: brief.yaml` 的 `playtest.yaml` 目标在简报中找不到对应场景的目标、溯源标记错误或与之不一致时，`internal/gamecli` 的测试都会失败；`playtest.RunTest` 会在 `playtest.report.yaml` 中列出每个简报目标，尚未测量的目标保持 `pending`（[试玩](playtest.md#无头运行与回放)）。
+
+## 在桌面端保护游戏进度
+
+如果关闭窗口会结束进行中的比赛，或丢弃只能手动保存的进度，让游戏报告是否有未保存进度，并用 `gameui.GuardQuit` 接入确认界面。自动保存的游戏可让适配器先完成保存。适配器也会处理系统强制退出。[退出时保护未保存进度](loop.md#退出时保护未保存进度)。

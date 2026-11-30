@@ -32,4 +32,4 @@ The type started in the root package and moved to `pkg/save` when the root was n
 
 ## Consequences
 
-Desktop, mobile lifecycle and template adapters share one deterministic policy and test it without platform bindings (`pkg/save/quitguard_test.go` covers every combination of the callbacks and `forced`). A forced request with nothing unsaved now returns `QuitAllow` instead of `QuitSaveAndAllow`, so the adapter skips a pointless save. Wiring concrete dialogs and template state remains follow-up work under #1574.
+Desktop, mobile lifecycle and template adapters share one deterministic policy and test it without platform bindings (`pkg/save/quitguard_test.go` covers every combination of the callbacks and `forced`). A forced request with nothing unsaved now returns `QuitAllow` instead of `QuitSaveAndAllow`, so the adapter skips a pointless save. The [desktop adapter](../feature/2026-11-30-gameui-quit-adapter.md) uses this policy to run the game’s confirmation. Concrete dialogs and template state remain follow-up work.
