@@ -227,12 +227,18 @@ type biquadKind int
 const (
 	biquadLowPass biquadKind = iota
 	biquadHighPass
+	biquadBandPass
+	biquadNotch
+	biquadPeaking
+	biquadLowShelf
+	biquadHighShelf
 )
 
 type biquadEffect struct {
 	kind     biquadKind
 	cutoffHz float64
 	q        float64
+	gainDB   float64
 }
 
 // LowPass returns a 2nd-order RBJ biquad low-pass filter attenuating frequencies above cutoffHz. A non-positive q defaults to Butterworth (1/sqrt(2)).
@@ -243,6 +249,50 @@ func LowPass(cutoffHz, q float64) BusEffect {
 // HighPass returns a 2nd-order RBJ biquad high-pass filter attenuating frequencies below cutoffHz. A non-positive q defaults to Butterworth (1/sqrt(2)).
 func HighPass(cutoffHz, q float64) BusEffect {
 	return biquadEffect{kind: biquadHighPass, cutoffHz: cutoffHz, q: q}
+}
+
+// BandPass returns a 2nd-order RBJ band-pass filter keeping the octave around hz and attenuating both sides. A non-positive q defaults to Butterworth (1/sqrt(2)).
+func BandPass(hz, q float64) BusEffect {
+	return biquadEffect{kind: biquadBandPass, cutoffHz: hz, q: q}
+}
+
+// Notch returns a 2nd-order RBJ notch filter cutting the band around hz, for hum, feedback and narrow resonances. A non-positive q defaults to Butterworth (1/sqrt(2)).
+func Notch(hz, q float64) BusEffect {
+	return biquadEffect{kind: biquadNotch, cutoffHz: hz, q: q}
+}
+
+// PeakingEQ returns a 2nd-order RBJ peaking equalizer band at hz, boosting or cutting by gainDB. A non-positive q defaults to Butterworth (1/sqrt(2)).
+func PeakingEQ(hz, gainDB, q float64) BusEffect {
+	return biquadEffect{kind: biquadPeaking, cutoffHz: hz, q: q, gainDB: gainDB}
+}
+
+// LowShelf returns a 2nd-order RBJ low-shelf filter that raises or lowers everything below hz by gainDB. A non-positive q defaults to Butterworth (1/sqrt(2)).
+func LowShelf(hz, gainDB, q float64) BusEffect {
+	return biquadEffect{kind: biquadLowShelf, cutoffHz: hz, q: q, gainDB: gainDB}
+}
+
+// HighShelf returns a 2nd-order RBJ high-shelf filter that raises or lowers everything above hz by gainDB. A non-positive q defaults to Butterworth (1/sqrt(2)).
+func HighShelf(hz, gainDB, q float64) BusEffect {
+	return biquadEffect{kind: biquadHighShelf, cutoffHz: hz, q: q, gainDB: gainDB}
+}
+
+// EQBand is one peaking band of EQ: the center frequency in hertz, the gain in dB and the resonance, where 0 is Butterworth (1/sqrt(2)).
+type EQBand struct{ Hz, GainDB, Q float64 }
+
+// EQ returns a chain of peaking equalizer bands applied in order, so one bus effect shapes several frequencies at once. A band with a zero gain is skipped.
+func EQ(bands ...EQBand) BusEffect {
+	return eqEffect{bands: append([]EQBand(nil), bands...)}
+}
+
+type eqEffect struct{ bands []EQBand }
+
+func (e eqEffect) ProcessSamples(samples []float64, sampleRate, channels int) {
+	for _, b := range e.bands {
+		if b.GainDB == 0 || math.IsNaN(b.GainDB) {
+			continue
+		}
+		PeakingEQ(b.Hz, b.GainDB, b.Q).ProcessSamples(samples, sampleRate, channels)
+	}
 }
 
 func (b biquadEffect) ProcessSamples(samples []float64, sampleRate, channels int) {
@@ -273,20 +323,63 @@ func (b biquadEffect) ProcessSamples(samples []float64, sampleRate, channels int
 	sinW0 := math.Sin(w0)
 	alpha := sinW0 / (2 * q)
 
-	var b0, b1, b2 float64
+	var b0, b1, b2, a0, a1, a2 float64
 	switch b.kind {
 	case biquadLowPass:
 		b0 = (1 - cosW0) / 2
 		b1 = 1 - cosW0
 		b2 = b0
+		a0 = 1 + alpha
+		a1 = -2 * cosW0
+		a2 = 1 - alpha
 	case biquadHighPass:
 		b0 = (1 + cosW0) / 2
 		b1 = -(1 + cosW0)
 		b2 = b0
+		a0 = 1 + alpha
+		a1 = -2 * cosW0
+		a2 = 1 - alpha
+	case biquadBandPass:
+		b0 = alpha
+		b1 = 0
+		b2 = -alpha
+		a0 = 1 + alpha
+		a1 = -2 * cosW0
+		a2 = 1 - alpha
+	case biquadNotch:
+		b0 = 1
+		b1 = -2 * cosW0
+		b2 = 1
+		a0 = 1 + alpha
+		a1 = -2 * cosW0
+		a2 = 1 - alpha
+	case biquadPeaking:
+		a := math.Pow(10, b.gainDB/40)
+		b0 = 1 + alpha*a
+		b1 = -2 * cosW0
+		b2 = 1 - alpha*a
+		a0 = 1 + alpha/a
+		a1 = -2 * cosW0
+		a2 = 1 - alpha/a
+	case biquadLowShelf:
+		a := math.Pow(10, b.gainDB/40)
+		twoSqrtAAlpha := 2 * math.Sqrt(a) * alpha
+		b0 = a * ((a + 1) - (a-1)*cosW0 + twoSqrtAAlpha)
+		b1 = 2 * a * ((a - 1) - (a+1)*cosW0)
+		b2 = a * ((a + 1) - (a-1)*cosW0 - twoSqrtAAlpha)
+		a0 = (a + 1) + (a-1)*cosW0 + twoSqrtAAlpha
+		a1 = -2 * ((a - 1) + (a+1)*cosW0)
+		a2 = (a + 1) + (a-1)*cosW0 - twoSqrtAAlpha
+	case biquadHighShelf:
+		a := math.Pow(10, b.gainDB/40)
+		twoSqrtAAlpha := 2 * math.Sqrt(a) * alpha
+		b0 = a * ((a + 1) + (a-1)*cosW0 + twoSqrtAAlpha)
+		b1 = -2 * a * ((a - 1) + (a+1)*cosW0)
+		b2 = a * ((a + 1) + (a-1)*cosW0 - twoSqrtAAlpha)
+		a0 = (a + 1) - (a-1)*cosW0 + twoSqrtAAlpha
+		a1 = 2 * ((a - 1) - (a+1)*cosW0)
+		a2 = (a + 1) - (a-1)*cosW0 - twoSqrtAAlpha
 	}
-	a0 := 1 + alpha
-	a1 := -2 * cosW0
-	a2 := 1 - alpha
 
 	b0 /= a0
 	b1 /= a0

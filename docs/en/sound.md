@@ -110,7 +110,17 @@ hit.PlayWith(audio.Voice{Volume: 0.9}, sound.PlayOptions{Owner: enemyID})
 
 ## Bus effect chains
 
-`mixer.SetGroupEffects(group, ...)` gives a group a DSP chain of bus effects — `sound.LowPass`, `sound.HighPass`, `sound.Delay`, `sound.Reverb`, `sound.Gain` and `sound.Bitcrush` — run in order, and `mixer.GroupEffects(group)` reads it back. A project's `game.yaml` `audio.buses` `effects` install the same chains through [`project.File.ConfigureMixer`](project.md).
+`mixer.SetGroupEffects(group, ...)` gives a group a DSP chain of bus effects, run in order, and `mixer.GroupEffects(group)` reads it back. The list is `sound.LowPass`, `sound.HighPass`, `sound.BandPass`, `sound.Notch`, `sound.PeakingEQ`, `sound.EQ`, `sound.LowShelf`, `sound.HighShelf`, `sound.Delay`, `sound.Reverb`, `sound.Chorus`, `sound.Phaser`, `sound.Distortion`, `sound.PitchShift`, `sound.Panner`, `sound.StereoWidth`, `sound.Compressor`, `sound.Limiter`, `sound.Gain` and `sound.Bitcrush`.
+ A project's `game.yaml` `audio.buses` `effects` install the same chains through [`project.File.ConfigureMixer`](project.md).
+
+The families split by what they do to a bus:
+
+- **Filters** are 2nd-order RBJ biquads: `LowPass` and `HighPass` keep one side, `BandPass` and `Notch` work around one frequency, `PeakingEQ`, `LowShelf` and `HighShelf` change a band by dB, and `EQ` applies a list of peaking bands in order, so one entry shapes several frequencies. `Q` defaults to Butterworth when it is not positive.
+- **Dynamics** are `Compressor` (threshold, ratio, attack and release) and `Limiter` (a ceiling no sample passes).
+- **Modulation and drive**: `Chorus` reads a wet copy from a delay sweeping around 20ms by `depthMs` at `rateHz`, `Phaser` sweeps four all-pass stages between 400 Hz and 1600 Hz with feedback and a dry/wet mix, `Distortion` drives a sample by dB and shapes it with `DistortionClip`, `DistortionTanh` or `DistortionFold`, and `PitchShift` retunes by semitones with overlapping 40ms Hann grains, so the duration and the timing of the buffer stay the same.
+- **Placement**: `Panner` moves a stereo signal between the channels with an equal-power law (`pan` -1 to 1, and a mono stream is unchanged), and `StereoWidth` narrows a stereo signal to mono at 0 and widens it at 2.
+
+Every effect follows the same contract as the originals: `ProcessSamples` works in place on interleaved samples, keeps its state inside the call, and returns samples unchanged for a parameter it cannot use, such as a NaN rate.
 
 The chain applies where a source is still in memory before it reaches the player:
 
