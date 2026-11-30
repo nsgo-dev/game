@@ -760,6 +760,34 @@ func taskRowView(ed *Editor, p theme.Palette, t AgentTask, focused bool) core.No
 	}
 
 	elapsed := ed.TaskElapsedString(t)
+	details := []core.Node{
+		core.Text{
+			Content:  t.Title,
+			MaxLines: 1,
+			Style: core.Style{
+				FontSize:   12.5,
+				FontWeight: 500,
+				Color:      p.TextPrimary,
+			},
+		},
+		core.Text{
+			TestID:   "task-meta-" + id,
+			Content:  ed.FormatTaskMeta(t),
+			MaxLines: 1,
+			Style: core.Style{
+				FontSize: 11.5,
+				Color:    metaColor,
+			},
+		},
+	}
+	rowHeight := core.Pt(40)
+	if chip := agentSelectionChip(p, "task-selection-"+id, t.SelectionIDs, t.SelectionNames); chip != nil {
+		rowHeight = core.Pt(62)
+		details = append(details, core.View{
+			Style:    core.Style{Direction: core.Row},
+			Children: []core.Node{chip},
+		})
+	}
 	mainKids := []core.Node{
 		taskStateIcon(p, t),
 		core.View{
@@ -769,26 +797,7 @@ func taskRowView(ed *Editor, p theme.Palette, t AgentTask, focused bool) core.No
 				MinWidth:  core.Pt(0),
 				Gap:       2,
 			},
-			Children: []core.Node{
-				core.Text{
-					Content:  t.Title,
-					MaxLines: 1,
-					Style: core.Style{
-						FontSize:   12.5,
-						FontWeight: 500,
-						Color:      p.TextPrimary,
-					},
-				},
-				core.Text{
-					TestID:   "task-meta-" + id,
-					Content:  ed.FormatTaskMeta(t),
-					MaxLines: 1,
-					Style: core.Style{
-						FontSize: 11.5,
-						Color:    metaColor,
-					},
-				},
-			},
+			Children: details,
 		},
 	}
 	if elapsed != "" {
@@ -815,7 +824,7 @@ func taskRowView(ed *Editor, p theme.Palette, t AgentTask, focused bool) core.No
 			FlexGrow:     1,
 			FlexBasis:    core.Pt(0),
 			MinWidth:     core.Pt(0),
-			Height:       core.Pt(40),
+			Height:       rowHeight,
 			Gap:          8,
 			FocusVisible: p.FocusRing(-2),
 		},

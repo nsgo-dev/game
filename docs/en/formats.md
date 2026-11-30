@@ -275,6 +275,8 @@ rules:
 | --- | --- | --- | --- |
 | `.nsgo/threads/<id>.thread.yaml` under a project root (default `default.thread.yaml`) | `version: 1` | `editor.ParseAgentThread`, `editor.EncodeAgentThread` | [Editor](editor.md#background-task-list-with-queued-and-parallel-agent-requests-1022) |
 
+A task can store the selection from the moment it was sent. The optional lists `selectionIds` and `selectionNames` are in selection order, and `primarySelectionId` identifies the primary object. The pin belongs to the task's `scene`.
+
 ```yaml
 version: 1
 id: default
@@ -287,6 +289,11 @@ tasks:
     startMode: queue
     state: running
     scene: scenes/level_01.scene.yaml
+    selectionIds:
+      - slime_02
+    selectionNames:
+      - Slime 02
+    primarySelectionId: slime_02
     stepSummary: placing the jump arc
     editingObjects:
       - slime_02
@@ -2492,6 +2499,7 @@ presets:
     particle_scale: 0.25
     effects: false
     shadows: false
+    sampling: nearest
   medium:
     resolution_scale: 0.75
     particle_scale: 0.6
@@ -2510,6 +2518,9 @@ adapt:
   target_fps: 30
   window_frames: 120
   upgrade_windows: 3
+  resolution_steps:
+    - 0.85
+    - 0.65
 ```
 
 ## Servers

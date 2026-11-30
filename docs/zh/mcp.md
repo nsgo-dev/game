@@ -319,6 +319,8 @@ import "github.com/nsgo-dev/game/pkg/editor/editormcp"
 
 `go tool game editor .` 会在项目自己的本地端点上提供所打开的项目：一个只有当前用户能打开的 Unix 域套接字，以项目路径的哈希命名，位于用户缓存目录下的 `nsgo-game/editor` 中（设置了 `$NSGO_GAME_EDITOR_ENDPOINTS` 时位于该目录）。它从不是网络端口。编辑器打开另一个项目时，端点随之切换；在同一项目上再开一个编辑器，第一个编辑器继续提供服务，第二个会在 stderr 上说明原因。
 
+关闭编辑器时，本地客户端会断开连接，包括仍在连接中的客户端。对于进程内传输，如果服务器在会话就绪前关闭，`editormcp.Server.Connect` 和 `ConnectTask` 会返回 `net.ErrClosed`。
+
 在项目目录中运行一次 `go tool game mcp install`，即可写出 Claude Code（`.mcp.json`）与 Codex（`.codex/config.toml`）自动读取的项目级 MCP 配置：
 
 ```sh

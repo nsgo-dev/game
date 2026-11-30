@@ -1,0 +1,3 @@
+### Added
+
+- Runnable examples for `game/battle`, `game/cards/deck`, `game/cues`, `game/farming`, `game/gametime`, `game/match3`, `game/mergegame`, `game/placement`, `game/progression`, `game/rpgdata`, `game/sessionstats`, `game/spawn`, `game/tags`, `game/online/antiaddiction`, `game/online/backend`, `game/online/economy`, `game/online/lan`, `game/online/liveops/crashreport`, `game/online/netplay/roomstate`, `game/online/realtime`, `game/online/records`, `game/online/social`, `game/editor/keychain`, `game/mcp/mcp3d`, `game/mcp/mcpui`, `game/tooling/genjob`, `game/tooling/godebug`, `game/tooling/templatemeta` and `game/skills`, shown with their Go docs (#1559).

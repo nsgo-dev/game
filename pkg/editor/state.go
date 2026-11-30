@@ -1932,7 +1932,7 @@ func writeFileAtomic(path string, data []byte) error {
 	if err := f.Close(); err != nil {
 		return err
 	}
-	return os.Rename(tmp, path)
+	return replaceAtomicFile(tmp, path)
 }
 
 func (e *Editor) canUndo() bool {

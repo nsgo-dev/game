@@ -184,6 +184,8 @@ type Server struct {
 	root     string
 	openErr  error
 	conns    map[net.Conn]struct{}
+	// directSessions holds sessions opened by Connect or ConnectTask after the SDK finishes binding them.
+	directSessions map[*mcp.ServerSession]struct{}
 	// sessions tracks active MCP client sessions for Connect dialog & status chip reporting.
 	sessions      map[*mcp.ServerSession]trackedSession
 	nextSessionID int
@@ -235,6 +237,7 @@ func New(ed *editor.Editor, opts Options) *Server {
 		disabled:       map[string]bool{},
 		subs:           map[*mcp.ServerSession]map[string]bool{},
 		conns:          map[net.Conn]struct{}{},
+		directSessions: map[*mcp.ServerSession]struct{}{},
 		sessions:       map[*mcp.ServerSession]trackedSession{},
 		done:           make(chan struct{}),
 		ctx:            srvCtx,
@@ -541,13 +544,39 @@ func (s *Server) endBackgroundWork(ed *editor.Editor) {
 	}
 }
 
-// Connect serves one MCP session on t until the client disconnects or the server closes, as Open does for each client of the endpoint and as a test or an in-process agent does with mcp.NewInMemoryTransports.
+// Connect serves one MCP session on t until the client disconnects or the server closes, as Open does for each client of the endpoint and as a test or an in-process agent does with mcp.NewInMemoryTransports. It returns net.ErrClosed if shutdown wins the connection race.
 func (s *Server) Connect(ctx context.Context, t mcp.Transport) (*mcp.ServerSession, error) {
+	return s.connect(ctx, t, "")
+}
+
+func (s *Server) connect(ctx context.Context, t mcp.Transport, taskID string) (*mcp.ServerSession, error) {
+	if s.isClosed() {
+		return nil, net.ErrClosed
+	}
 	ss, err := s.sdk.Connect(ctx, t, nil)
 	if err != nil {
 		return nil, err
 	}
-	s.trackSession(ss, "in-memory")
+	s.mu.Lock()
+	if s.closed {
+		s.mu.Unlock()
+		_ = ss.Close()
+		s.dropSession(ss)
+		return nil, net.ErrClosed
+	}
+	s.directSessions[ss] = struct{}{}
+	s.wg.Add(1)
+	s.mu.Unlock()
+	s.BindSessionTask(ss, taskID)
+	info := s.registerOrUpdateSession(ss, "in-memory", false)
+	s.notifyEditor(func(ed *editor.Editor) {
+		ed.NotifyAgentMCPConnected(info)
+	})
+	go func() {
+		defer s.wg.Done()
+		_ = ss.Wait()
+		s.dropSession(ss)
+	}()
 	return ss, nil
 }
 
@@ -570,22 +599,6 @@ func (s *Server) initialized(_ context.Context, req *mcp.InitializedRequest) {
 	s.notifyEditor(func(ed *editor.Editor) {
 		ed.NotifyAgentMCPConnected(info)
 	})
-}
-
-func (s *Server) trackSession(ss *mcp.ServerSession, defaultTransport string) {
-	if ss == nil {
-		return
-	}
-	info := s.registerOrUpdateSession(ss, defaultTransport, false)
-	s.notifyEditor(func(ed *editor.Editor) {
-		ed.NotifyAgentMCPConnected(info)
-	})
-	s.wg.Add(1)
-	go func() {
-		defer s.wg.Done()
-		_ = ss.Wait()
-		s.dropSession(ss)
-	}()
 }
 
 func (s *Server) registerOrUpdateSession(ss *mcp.ServerSession, defaultTransport string, fromEndpoint bool) editor.AgentClientInfo {
@@ -661,6 +674,7 @@ func (s *Server) dropSession(ss *mcp.ServerSession) {
 	s.mu.Lock()
 	ts, ok := s.sessions[ss]
 	delete(s.sessions, ss)
+	delete(s.directSessions, ss)
 	closed := s.closed
 	staleProject := ts.fromEndpoint && ts.gen != s.projectGen
 	s.mu.Unlock()
@@ -853,6 +867,9 @@ func (s *Server) Close() error {
 	l := s.listener
 	s.listener = nil
 	conns := slices.Collect(maps.Keys(s.conns))
+	// The SDK publishes sessions before Connect finishes binding them. Close
+	// endpoint sockets directly and close only fully bound direct sessions.
+	direct := slices.Collect(maps.Keys(s.directSessions))
 	close(s.done)
 	s.cancel()
 	s.mu.Unlock()
@@ -862,7 +879,7 @@ func (s *Server) Close() error {
 	for _, c := range conns {
 		_ = c.Close()
 	}
-	for ss := range s.sdk.Sessions() {
+	for _, ss := range direct {
 		_ = ss.Close()
 	}
 	s.wg.Wait()

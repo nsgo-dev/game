@@ -9,7 +9,7 @@ import (
 	"github.com/nsgo-dev/game/pkg/editor"
 )
 
-// A running automation's runner works on a background goroutine and reaches the editor only through tool calls, so while it runs the editor treats the person's calls as the person's. The person's own task decisions go through meanwhile: answering the automation's Ask step, keeping a separate parallel task, dismissing a Ready to review task, and changing a You-only automation setting.
+// A running automation reaches the editor through tool calls. While the automation waits, the person can change settings, answer its Ask step, keep another task and dismiss a task that is Ready to review.
 func TestTaskDecisionsStayThePersonsWhileAutomationRuns(t *testing.T) {
 	dir := writeAutomationsProjectFixture(t)
 	ed, err := editor.New(nil, testResolver())
@@ -90,6 +90,16 @@ func TestTaskDecisionsStayThePersonsWhileAutomationRuns(t *testing.T) {
 	var resolveErr, keepErr, toggleErr error
 	var dismissed int
 	ed.RunHeadless(func() {
+		if ed.AutomationRunningCount() == 0 {
+			t.Fatal("expected the automation to be running during ApplySettings")
+		}
+		settings := ed.Settings()
+		if err := ed.ApplySettings(settings); err != nil {
+			t.Errorf("person ApplySettings while an automation runs = %v, want nil", err)
+		}
+		if err := ed.WithAgentActor(func() error { return ed.ApplySettings(settings) }); !errors.Is(err, editor.ErrAgentSettingsYouOnly) {
+			t.Errorf("agent ApplySettings while an automation runs = %v, want ErrAgentSettingsYouOnly", err)
+		}
 		toggleErr = ed.SetAutomationEnabled("level-check", false)
 		resolveErr = ed.ResolveTaskPermission(autoID, true)
 		keepErr = ed.KeepTask("p1")

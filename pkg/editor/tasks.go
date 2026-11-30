@@ -182,6 +182,9 @@ type AgentTask struct {
 	StartMode           TaskStartMode `yaml:"startMode" json:"startMode"`
 	State               TaskState     `yaml:"state" json:"state"`
 	ScenePath           string        `yaml:"scene,omitempty" json:"scene,omitempty"`
+	SelectionIDs        []string      `yaml:"selectionIds,omitempty" json:"-"`
+	SelectionNames      []string      `yaml:"selectionNames,omitempty" json:"-"`
+	PrimarySelectionID  string        `yaml:"primarySelectionId,omitempty" json:"-"`
 	StepSummary         string        `yaml:"stepSummary,omitempty" json:"stepSummary,omitempty"`
 	StepIndex           int           `yaml:"stepIndex,omitempty" json:"stepIndex,omitempty"`
 	StepTotal           int           `yaml:"stepTotal,omitempty" json:"stepTotal,omitempty"`
@@ -208,6 +211,8 @@ type AgentTask struct {
 
 func (t AgentTask) clone() AgentTask {
 	out := t
+	out.SelectionIDs = slices.Clone(t.SelectionIDs)
+	out.SelectionNames = slices.Clone(t.SelectionNames)
 	out.Steps = slices.Clone(t.Steps)
 	out.EditingObjects = slices.Clone(t.EditingObjects)
 	out.HoldingObjects = slices.Clone(t.HoldingObjects)
@@ -1311,6 +1316,14 @@ func (e *Editor) SubmitTask(req TaskRequest) (AgentTask, error) {
 			scenePath = e.Doc.Name
 		}
 	}
+	var pin AgentTurnContext
+	var primarySelectionID string
+	if req.InitialState == "" && source != TaskSourceAutomation {
+		pin = e.captureAgentTurnContext(scenePath)
+		if slices.Contains(pin.SelectionIDs, e.SelectedID) {
+			primarySelectionID = e.SelectedID
+		}
+	}
 	now := e.nowTime()
 
 	e.tasks.mu.Lock()
@@ -1385,6 +1398,10 @@ func (e *Editor) SubmitTask(req TaskRequest) (AgentTask, error) {
 		TimeLabel:        req.TimeLabel,
 		ElapsedSeconds:   req.ElapsedSeconds,
 		CreatedAt:        now.UTC().Format(time.RFC3339),
+
+		SelectionIDs:       pin.SelectionIDs,
+		SelectionNames:     pin.SelectionNames,
+		PrimarySelectionID: primarySelectionID,
 	}
 	if task.BlockedByTaskID != "" {
 		if holderIdx := e.findTaskIndexLocked(task.BlockedByTaskID); holderIdx >= 0 {
@@ -1718,7 +1735,7 @@ func (e *Editor) launchDefaultTaskRunner(task AgentTask) {
 	req.TaskID = task.ID
 	req.ProjectRoot = e.agentProjectRoot()
 	req.ScenePath = scenePath
-	req.SelectedID = e.SelectedID
+	req.SelectedID = task.PrimarySelectionID
 	req.AgentKind = agentKind
 	req.Permissions = e.agent.permissions
 	req.Task = taskKind
@@ -1748,6 +1765,9 @@ func (e *Editor) launchDefaultTaskRunner(task AgentTask) {
 		cp.Data = nil
 		turnImages[i] = cp
 	}
+	turnContext := e.captureAgentTurnContext(scenePath)
+	turnContext.SelectionIDs = slices.Clone(task.SelectionIDs)
+	turnContext.SelectionNames = slices.Clone(task.SelectionNames)
 	e.agent.turns = append(e.agent.turns, AgentTurn{
 		ID:        turnID,
 		Prompt:    prompt,
@@ -1767,7 +1787,7 @@ func (e *Editor) launchDefaultTaskRunner(task AgentTask) {
 		CreatedAt:           now,
 		StartedAt:           now,
 		ThreadID:            taskThreadID,
-		Context:             e.captureAgentTurnContext(scenePath),
+		Context:             turnContext,
 		ReviewState:         AgentReviewRunning,
 		turnStartHistoryIdx: startHist,
 	})

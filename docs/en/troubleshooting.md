@@ -12,9 +12,9 @@ The module proxy cannot find the requested game-layer version or the network is 
 
 The project came from `nsgo init -template`, which installs the NSGo tool but not the game tool. Add the game tool with `go get -tool github.com/nsgo-dev/game/cmd/game@latest`, or run the repository's `game new` command and use `go tool game` from that module.
 
-### `project: nsgo.yaml disagrees with game.yaml: id is ...`
+### `game project: project: nsgo.yaml disagrees with game.yaml: id is "dev.example.test", game.yaml has "dev.example.updated"`
 
-The project metadata was edited in one file only. Edit `game.yaml`, then run `go run github.com/nsgo-dev/game/cmd/game project sync` so the mirrored `nsgo.yaml` fields match.
+`go tool game project check` prints the IDs from your files. Set the intended ID in `game.yaml`, then run `go tool game project sync` so the mirrored `nsgo.yaml` fields match.
 
 ## Platform and release errors
 

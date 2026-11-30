@@ -909,6 +909,7 @@ if err := editor.RegisterDataTableType[Enemy](ed, "data/enemies/*.yaml"); err !=
 - **无未保存修改时自动重载**：当打开的场景、动画片段或 `game.yaml` 在磁盘上被外部修改且编辑器内没有未保存更改时，编辑器会自动以一个可撤销的 `History` 步骤重载（多文件 git 分支切换会合并为一步，如 `Switched branch · main → boss-room · 2 files`），更新已保存快照以保持未修改状态，并显示可关闭的重载提示（`DiskReloadNotice`），场景重载还提供对象级差异详情（**查看差异**）。
 - **有未保存修改时绝不静默覆盖**：当带有未保存编辑的打开文件在磁盘上被修改时，编辑器保留内存中的编辑，并显示外部更改冲突条（`DiskConflicts`、`PrimaryDiskConflict`），提供**从磁盘重新加载**（`ReloadFromDisk`，把作者原有修改记入 `History` 的 `"Unsaved edits before reload"` 以便撤销找回）、**保留我的版本**（`KeepLocalVersion`，把磁盘版本记入 `History` 的 `"Changed outside the editor"` 并确认当前磁盘快照使后续保存可以通过），以及针对场景的**对比**合并器（`SetDiskCompareOpen`、`SetSceneConflictChoice`、`ApplySceneConflictMerge`），可对双端重叠修改的对象逐个选择**我的**或**磁盘**，仅单端修改的对象自动采纳该端结果。
 - **保存冲突保护**：`Save`、`SaveFile`、`SaveProject` 与 `SaveClipFile` 在写入前都会将当前磁盘内容与打开或上次保存时记录的 SHA-256 快照比对；若文件已在外部变更，则拒绝覆盖并返回 `ErrDiskConflict`（`*DiskConflictError`）。在 `EditorView` 中触发冲突会弹出确认对话框（**取消**、**从磁盘重新加载**，或通过 `ConfirmOverwriteSave` / `ForceSave` 确认**覆盖**）。
+- 在 Windows 上，如果替换文件时出现共享冲突或访问被拒绝，编辑器会短暂重试保存。如果仍无法替换文件，磁盘会保留原内容，编辑器会报告保存错误。
 - **文件浏览器自动刷新**：在项目目录中新增、删除或重命名文件时，文件浏览器（`FilesView`）会自动刷新列表，并同步失效项目索引、触发问题检查，无需手动点击刷新。
 
 ## 图层面板（#862）
@@ -1503,12 +1504,13 @@ func main() {
 - **右键菜单联动**：视口右键菜单与场景树右键菜单中的**向智能体询问此项**（`AskAgentAboutObject`）都会打开同一个锚定就地提问框（目标对象属于多选时自动带入整个选区）。
 - **智能体面板与 MCP 上下文投递**：发送后会创建标记为 `SkipPlan: true` 的 `AgentTurn`（遵循 `Plan.dc.html`：“使用 ⌘L 发起的小修改会跳过计划”），附带仍存在的目标对象 ID 与名称、打开的场景文件路径与 YAML，并在允许发送视口图像时附带实时渲染的视口 PNG（`RenderViewportPNG`）。右侧栏（`RightRailView` / `RightRailTab`，可通过 `⌘1` / `⌘2` 切换）切至**智能体**标签页（`AgentPanelView`）展示该条对话与上下文标签，并通过 `editormcp` 的 `editor://agent/turn` 资源与 `agent_turn_get` / `agent_turn_reply` 工具推送给已连接的 MCP 客户端。
 - **固定的选区才是智能体的编辑目标，实时选区只是上下文**：回合打开期间，省略 `id` 调用的 `object_set_field`、`object_duplicate`、`object_group`、`object_move_under` 与 `object_visibility` 会编辑该回合发送时固定的对象（`Editor.OpenAgentTurnPin`），因此智能体工作期间选中别的对象绝不会改变它写入的对象，并行任务持有的对象也就是它写入的对象。在回合之外这些工具必须传入 `id`；固定的对象已被删除或改名时会以单独的错误拒绝（[mcp](mcp.md#编辑目标)）。
-- **哪些回合会固定选区**：`⌘L` 提问框固定它打开时针对的对象；智能体面板请求、后台任务与自动化运行在回合开始时固定打开场景中选中的对象，没有选中对象或任务所属场景不是当前打开的场景时不固定任何对象。之后选中别的对象只改变编辑器的选区，绝不改变回合的选区；`agent_turn_get`（`selectionIds`、`selectionNames`）与智能体面板中该回合的选区标签会显示固定的内容。
+- **哪些回合会固定选区**。`⌘L` 提问框固定它打开时针对的对象。智能体面板请求与后台任务在发送时固定选区，排队中的任务也如此。选区为空或请求指向另一个场景时，不会固定任何对象。智能体面板的选区标签与 `agent_turn_get`（`selectionIds`、`selectionNames`）会显示已固定的选区。文件、审查、导出和定时自动化触发事件不携带对象目标，因此编辑时需要显式提供 ID。
 ## 后台任务列表：排队与并行智能体请求（#1022）
 
 请求、计划步骤与自动化任务共享智能体面板中的同一个后台任务列表（`TasksPanelView`，严格使用 `design/editor/Spec.dc.html` 令牌并对应 `Tasks.dc.html`），可通过状态栏任务指示器（`status-tasks`）、`View > 后台任务` 菜单或 `CmdToggleTasks`（`mod+shift+t`）打开：
 
 - **任务模型与纯文本线程持久化（`AgentTask`、`AgentThreadDoc`）**：任务在五个可见分组之间流转——**需要确认**（`TaskNeedsYou`）、**运行中**（`TaskRunning`）、**待审查**（`TaskReadyToReview`）、**排队中**（`TaskQueued`）与**失败**（`TaskFailed`），并记录已完成（`TaskDone`）与已停止/已还原（`TaskStopped`）状态。项目将任务列表以纯文本 YAML 持久化在 `.nsgo/threads/<id>.thread.yaml`（`AgentThreadVersion = 1`，确定性键序输出，`ParseAgentThread` / `EncodeAgentThread` 拒绝未知字段与重复键，读写往返逐字节无损）。
+- **任务选区标签**。请求记录了选区时，任务行显示固定的对象名称。线程 YAML 在任务所属场景旁保存可选的 `selectionIds`、`selectionNames` 和 `primarySelectionId`。从缺少这些字段的旧文件载入的任务没有固定选区。
 - **排队（Queue）与并行运行（Run in parallel，`SubmitTask`）**：
   - **排队**（`TaskStartQueue`）：排在当前运行中或未审查的请求之后，**仅在**前一个回合被保留（`KeepTask`）或还原（`RevertTask`）之后才自动启动，确保后续请求始终建立在已审查的场景之上。
   - **并行运行**（`TaskStartParallel`）：立即作为独立的智能体会话启动，并在视口与场景树中拥有自己的编号叠加层（`1`、`2`……）。
@@ -1517,7 +1519,7 @@ func main() {
 - **视口与场景树编号叠加层**：运行中任务会在正在编辑的对象周围绘制实线紫色（`theme.Palette.Agent`）描边与编号胶囊（如 `1 placing the jump arc`），在等待持有的对象周围绘制 45% 不透明度的虚线描边、时钟图标与 `"2 waiting on slime_02"` 胶囊，并在视口左下角显示紧凑图例，在场景树行右侧显示 `"1 · editing"` / `"2 · holding"` 标记（`ObjectTaskBadge`、`SceneTaskOverlays`）。
 - **批量忽略与摘要徽章计数**：可在 **待审查** 分组中勾选多项任务（`ToggleTaskDismissSelection`）并一键批量忽略（`DismissSelectedTasks` / `DismissTasks`），绝不还原任何已保留的修改。`TaskSummary` 与 `TaskDockBadgeCount` 提供 `NeedsYou`、`Running`、`Blocked`、`ReadyToReview`、`Queued`、`Failed`、`MostUrgent` 及 `DockBadge = NeedsYou + ReadyToReview + Failed`（运行中与排队中绝不计入徽章），供状态栏（`No tasks`、`1 running · 0:38`、按紧急程度排序的混合计数与持久化的 `Failed`）及后续系统通知/程序坞徽章（#1023）直接复用。
 - **配套 MCP 工具（`editormcp`）**：提供 `tasks_list`（查询任务、对象持有锁与摘要计数）、`tasks_submit`（排队或并行提交任务）与 `tasks_control`（执行 `retry`、`open`、`focus`，停止或还原调用会话自己的任务（`stop`、`revert`），以及忽略失败任务（`dismiss`））。
-- **仅限用户本人的决定**：保留任务（`KeepTask`）、响应任务的权限请求（`ResolveTaskPermission`，允许或拒绝）以及忽略待审查任务都由用户本人决定。由智能体的 MCP 工具调用发起时（`RunAsAgent`，每次 MCP 工具调用都在编辑器协程上于其中运行；正在运行的自动化在后台持有的 `WithAgentActor` 不会拒绝用户本人的点击），`KeepTask` 与 `ResolveTaskPermission` 返回 `ErrTaskDecisionYouOnly`（自动化任务的保留返回 `ErrAutomationYouOnly`），`DismissTasks` 跳过待审查任务，`tasks_control` 拒绝 `keep`、`allow`、`deny`、还原或停止绑定在其他会话上的任务（`revert`、`stop`），以及停止或忽略待审查任务（`stop`、`dismiss`）。`StopTask` 对任何调用方都拒绝停止待审查任务，因为停止会在不还原修改的情况下结束其审查。
+- **仅限用户本人的决定**。保留任务（`KeepTask`）、响应任务的权限请求（`ResolveTaskPermission`，允许或拒绝）以及忽略待审查任务都由用户本人决定。由智能体的 MCP 工具调用发起时（`RunAsAgent` 在编辑器协程上标记每次 MCP 工具调用），`KeepTask` 与 `ResolveTaskPermission` 返回 `ErrTaskDecisionYouOnly`（自动化任务的保留返回 `ErrAutomationYouOnly`），`DismissTasks` 跳过待审查任务，`tasks_control` 拒绝 `keep`、`allow`、`deny`、还原或停止绑定在其他会话上的任务（`revert`、`stop`），以及停止或忽略待审查任务（`stop`、`dismiss`）。`StopTask` 对任何调用方都拒绝停止待审查任务，因为停止会在不还原修改的情况下结束其审查。
 ## 游戏简报与项目规则（#1026）
 
 设置界面（`EditorSettingsDialogView`，对应 `design/editor/Settings.dc.html` 并严格使用 `Spec.dc.html` 设计令牌）在 **智能体（AGENT）** 分组下新增两个智能体每次请求前都会读取的共享项目页面：
@@ -1556,7 +1558,7 @@ func main() {
 - **权限草案卡片（`permissions_draft` / `PermissionsDraftCardView`）**：智能体只能通过 `permissions_draft`（`Editor.SubmitPermissionsDraft`）提交草案。草案以带焦点限制与关闭恢复的独立模态 `ui.Dialog` 打开，展示每条规则的 `NOW → DRAFT` 决策、实时 `permissions.yaml · if applied` YAML 差异预览、**默认全部不勾选**的逐条复选框、**丢弃草案**与**应用 n 条规则**按钮。`⌘↵`、**全部保留**、自动化流程及任意配置档（含 `Autonomous`）都无法应用该草案；已应用的规则在历史记录（`History`）中归属于用户本人（`HistoryActorPerson`），且可用 `⌘Z` 逐字节撤销。
 - **外部磁盘变更的收紧生效与放宽暂挂（`ReconcileExternalPermissions`）**：当 `permissions.yaml` 在编辑器外部被修改（如克隆仓库、`git pull` 或其他工具编辑）时，**收紧的配置档与规则会立即生效**；而**放宽的配置档或规则**（例如将 `Balanced` 改为 `Autonomous`、将 `Deny` 改为 `Allow`，或删掉一条 `Deny` 规则）会被暂挂且不会启用，直到用户在 **设置 › 权限** 中逐条确认（`ConfirmHeldPermissionLoosening`）或保持更严格规则（`RejectHeldPermissionLoosening`）。
 - **“全部保留”永不自动执行的提议删除（`game_delete_file` / `AgentReviewPanelView`）**：`game_delete_file` 默认关闭（`Editor.ToolEnabled("game_delete_file") == false`），调用后始终只在**审查更改**面板中提议删除（`Editor.ProposeFileDeletion`），展示文件精确行数（或二进制摘要）、红色差异预览以及是否有场景引用该文件（基于 `Editor.FindUsages`），并拒绝符号链接、`.git/**`、`game.yaml`、已打开的场景标签页及大于 1 MiB 的文件。执行**全部保留**（`Editor.KeepAllReviewChanges` / `⌘↵`）会保留其他改动并将待确认删除的文件原样留在磁盘上；用户就地点击**删除此文件**（`Editor.ConfirmProposedDeletion`）后会通过带检查点的可逆命令（`deleteFileCmd`）删除文件，按 **`⌘Z`（`Editor.Undo`）** 可从检查点逐字节恢复原文件。
-- **自动化运行期间的用户操作**：仅限用户检查使用每次调用的 `Editor.AgentMutating` 标记，因此后台自动化持有 `AgentActorActive` 时，用户仍可确认提议删除、调整设置或执行其他审查操作；`Editor.RunAsAgent` 内的调用仍会被拒绝。
+- **自动化运行期间的用户操作**。后台自动化运行时，用户仍可确认提议删除、调整设置或执行其他审查操作。智能体工具调用仅在调用期间带有 `Editor.RunAsAgent` 标记。在 `Editor.RunAsAgent` 或 `Editor.WithAgentActor` 内调用 `ApplySettings` 会返回 `ErrAgentSettingsYouOnly`。
 ## 轻提示 Toast 与反馈通道（#1004）
 
 编辑器中的瞬时反馈统一使用同一个符合 Spec 规范的 Toast 组件（`ToastView`、`WindowToastView` 与 `SpecToastCard`，对应 `design/editor/Toasts.dc.html` 与 `Spec.dc.html`，严格仅使用 `theme.Palette` 令牌）。需要用户做决定的事项绝不放入 Toast：权限请求与提问留在智能体面板卡片中，检查失败进入 Problems 面板，完成的智能体回合打开审查流。
@@ -1599,7 +1601,7 @@ func main() {
   - `before_export`（可选 `platform`）：在 `StartExportBuild` 或 `StartReleaseBuild` 开始前触发。
   - `daily`（24 小时制 `HH:MM` 的 `time`）：编辑器打开期间每天到达或超过指定时间后最多触发一次（由 UI 调度器定期检查，也可通过 `Editor.StepAutomations` 确定性驱动）。
 - **随项目而来的自动化在你允许之前保持关闭**：如果 `automations.yaml` 含有已启用的规则，并且是随克隆、模板或资源包而来，或在编辑器之外被修改过（例如 `git pull` 之后），它不会在这台电脑上启动任何运行。**设置 › 自动化** 会列出这些规则及其指令，并提供 **允许自动化** 按钮（`Editor.AllowProjectAutomations`）；允许后，项目文件夹与该文件的 SHA-256 会记录在你的 `editor.yaml` 的 `agent.approvedAutomations` 下，绝不写进项目。你在编辑器中所做的修改会让已允许的文件保持允许，而在别处被改动的文件会再次被暂挂（`Editor.AutomationsHeld`）。
-- **运行前检查点、权限、后台任务与待审查机制**：每次自动化运行开始前，编辑器都会先将受追踪的项目文本/YAML/Go 文件快照（跳过符号链接、内部状态与仅限用户文件，并受文件数与总字节上限约束）写入 `.nsgo/checkpoints/<id>/`（已被 git 忽略，可通过 `AutomationCheckpoints` 查看、通过 `RestoreAutomationCheckpoint` 在路径与符号链接隔离校验下恢复）。任务在有界并发与超时保护下运行于 `WithAgentActor` 与项目权限规则（`Editor.Permissions` / `CheckAutomationActionPermission`）约束内，同步登记到共享后台任务列表（`TaskSourceAutomation`）并以 `AgentTurn` 落入智能体面板的 **待审查**（`AgentReviewReady`），提供 **保留**、**忽略** 与 **恢复检查点** 按钮。`automations.yaml` 与 `.nsgo/automations-state.yaml` 受“仅限用户”边界（`YouOnlyAutomations`）保护，自动化永远无法直接应用“仅限用户”草案（`PermissionsDraft`、`AutomationDraft`）、确认暂挂的权限放宽或提议删除，或自行保留审查（返回 `ErrAutomationYouOnly`）。
+- **运行前检查点、权限、后台任务与待审查机制**。每次自动化运行开始前，编辑器都会先将受追踪的项目文本/YAML/Go 文件快照（跳过符号链接、内部状态与仅限用户文件，并受文件数与总字节上限约束）写入 `.nsgo/checkpoints/<id>/`（已被 git 忽略，可通过 `AutomationCheckpoints` 查看、通过 `RestoreAutomationCheckpoint` 在路径与符号链接隔离校验下恢复）。任务受并发数与超时限制。每次工具调用都遵循 `WithAgentActor` 与项目权限规则（`Editor.Permissions` / `CheckAutomationActionPermission`）。任务登记到共享后台任务列表（`TaskSourceAutomation`）并以 `AgentTurn` 落入智能体面板的 **待审查**（`AgentReviewReady`），提供 **保留**、**忽略** 与 **恢复检查点** 按钮。`automations.yaml` 与 `.nsgo/automations-state.yaml` 受“仅限用户”边界（`YouOnlyAutomations`）保护，自动化永远无法直接应用“仅限用户”草案（`PermissionsDraft`、`AutomationDraft`）、确认暂挂的权限放宽或提议删除，或自行保留审查（返回 `ErrAutomationYouOnly`）。
 - **设置 › 自动化页面（`SettingsPageAutomations`）**：以 `WHEN → THE AGENT` 卡片展示每项自动化、本周运行次数（`AutomationWeeklyRuns`，保存在被 git 忽略的 `.nsgo/automations-state.yaml` 中）及 `SpecSwitch`（`core.RoleSwitch`）开关，支持 **+ 用一句话新建自动化**（`DraftAutomationFromWords` 生成草稿卡片并由用户点击 `KeepAutomationDraft` 保留）、**今天暂停全部自动化**（`PauseAutomationsForToday` / `ResumeAutomations`，暂停所有触发直至次日自动恢复）以及 **本页智能体** 卡片，深浅色外观均严格使用 `theme.Palette` 令牌。
 ## 逐项审核智能体回合改动（#1014）
 

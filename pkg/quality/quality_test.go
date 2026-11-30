@@ -177,6 +177,10 @@ func TestParseConfigRefusesBadDocuments(t *testing.T) {
 		"padded model":    defaultYAML + "devices:\n  - model: \" Google Pixel 8\"\n    level: low\n",
 		"window":          defaultYAML + "adapt:\n  window_frames: 3\n",
 		"upgrades":        defaultYAML + "adapt:\n  upgrade_windows: -1\n",
+		"sampling":        strings.Replace(defaultYAML, "shadows: false", "shadows: false\n    sampling: cubic", 1),
+		"unordered steps": defaultYAML + "adapt:\n  resolution_steps: [0.8, 1]\n",
+		"duplicate steps": defaultYAML + "adapt:\n  resolution_steps: [0.8, 0.8]\n",
+		"invalid step":    defaultYAML + "adapt:\n  resolution_steps: [0.8, 0]\n",
 	}
 	for name, doc := range cases {
 		t.Run(name, func(t *testing.T) {

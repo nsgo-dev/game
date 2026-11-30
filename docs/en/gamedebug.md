@@ -53,6 +53,14 @@ return core.View{
 - **`overlay.Stats()`** exposes `FPS()`, `Average()`, `Latest()`, `MaxTotal()`, `Len()`, `At(i)`, `Samples(dst)`, `Reset()`, and `DrawGraph(d, size, targetFPS)` if you want to embed metrics elsewhere.
 - **Toggling**: press `ToggleKey` (default `"F3"`) or call `overlay.Toggle()` / `overlay.SetVisible(true)`. Reading `overlay.Visible()` inside a reactive view or `Canvas.Draw` subscribes automatically.
 
+## Startup timing
+
+In development builds, `game.Loop` records when its first update and draw callbacks complete. Call `gamedebug.MarkPlayable()` when the player's inputs can first change the game. Each milestone is recorded once per process and measured from Go package initialization. On the web this point follows Wasm download and compilation.
+
+Read the durations and whether each milestone has been recorded with `gamedebug.StartupTimings()`. The debug overlay displays the same durations in milliseconds, and `game_perf_readout` includes them under `startup`. A draw callback measures submission of the game's draw work. Measuring when that work appears on screen requires a host timing source.
+
+Startup timing compiles to no-ops under `-tags release`.
+
 ## Drawing collision and sprite-bounds wireframes
 
 Draw world-space debug wireframes inside `core.Canvas.Draw` while your camera/viewport transform is active. `ShapeOverlay` automatically divides `LineWidth` by the drawing's active scale so wireframes stay crisp at any camera zoom:

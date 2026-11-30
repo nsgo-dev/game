@@ -567,18 +567,15 @@ func TestDLCResumesInterruptedDownloadViaRange(t *testing.T) {
 	cutAt := len(packBytes) / 3
 
 	var (
-		mu             sync.Mutex
-		rangeHeaders   []string
-		bytesSentTotal int64
-		attempt        int
+		mu           sync.Mutex
+		rangeHeaders []string
 	)
 
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		mu.Lock()
-		attempt++
-		curAttempt := attempt
 		rangeHdr := r.Header.Get("Range")
 		rangeHeaders = append(rangeHeaders, rangeHdr)
+		curAttempt := len(rangeHeaders)
 		mu.Unlock()
 
 		total := int64(len(packBytes))
@@ -597,13 +594,9 @@ func TestDLCResumesInterruptedDownloadViaRange(t *testing.T) {
 				return
 			}
 			_, _ = fmt.Fprintf(rw, "HTTP/1.1 200 OK\r\nContent-Length: %d\r\nAccept-Ranges: bytes\r\n\r\n", total)
-			n, _ := rw.Write(packBytes[:cutAt])
+			_, _ = rw.Write(packBytes[:cutAt])
 			_ = rw.Flush()
 			_ = conn.Close()
-
-			mu.Lock()
-			bytesSentTotal += int64(n)
-			mu.Unlock()
 			return
 		}
 
@@ -625,11 +618,7 @@ func TestDLCResumesInterruptedDownloadViaRange(t *testing.T) {
 		w.Header().Set("Content-Range", fmt.Sprintf("bytes %d-%d/%d", start, total-1, total))
 		w.Header().Set("Content-Length", strconv.FormatInt(int64(len(rest)), 10))
 		w.WriteHeader(http.StatusPartialContent)
-		n, _ := w.Write(rest)
-
-		mu.Lock()
-		bytesSentTotal += int64(n)
-		mu.Unlock()
+		_, _ = w.Write(rest)
 	}))
 	defer srv.Close()
 
@@ -695,16 +684,12 @@ func TestDLCResumesInterruptedDownloadViaRange(t *testing.T) {
 		t.Fatalf("resumed final progress = %d, want %d", lastProgress, len(packBytes))
 	}
 
-	// Total bytes sent across both launches must equal pack size (no prior bytes re-sent).
+	// The exact Range checks that the client requested only the remaining bytes.
 	mu.Lock()
 	gotRanges := append([]string(nil), rangeHeaders...)
-	gotSent := bytesSentTotal
 	mu.Unlock()
 	if len(gotRanges) != 2 || gotRanges[0] != "" || gotRanges[1] != fmt.Sprintf("bytes=%d-", cutAt) {
 		t.Fatalf("Range headers = %v, want [\"\" \"bytes=%d-\"]", gotRanges, cutAt)
-	}
-	if gotSent != int64(len(packBytes)) {
-		t.Fatalf("total bytes sent = %d, want %d (prior bytes were re-downloaded)", gotSent, len(packBytes))
 	}
 
 	// Verify mounted ZIP contents and cache cleanliness.

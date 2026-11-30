@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -347,6 +348,47 @@ func TestAgentThreadYAMLPersistenceRoundTrip(t *testing.T) {
 		t.Fatal("expected unsupported version in thread yaml to be refused")
 	}
 	_ = filepath.Base(threadPath)
+}
+
+func TestTaskListShowsThePersistedSelectionPin(t *testing.T) {
+	ed, err := editor.New(newTasksTestScene(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { ed.RunHeadless(func() { _ = ed.Close() }) })
+	ed.ThreadsDir = t.TempDir()
+	ed.ScenePath = "scenes/level_01.scene.yaml"
+	ed.AgentTaskRunner = holdTaskUntilCanceled
+	if _, err := ed.SubmitTask(editor.TaskRequest{ID: "blocker", Title: "Review", InitialState: editor.TaskReadyToReview}); err != nil {
+		t.Fatal(err)
+	}
+	ed.SelectObjects([]string{"player", "slime_01"})
+	if _, err := ed.SubmitTask(editor.TaskRequest{ID: "pin", Title: "Move these together"}); err != nil {
+		t.Fatal(err)
+	}
+	ed.SelectObject("slime_02")
+	if err := ed.LoadAgentThread(ed.AgentThreadFilePath()); err != nil {
+		t.Fatal(err)
+	}
+	task, ok := ed.Task("pin")
+	if !ok || !slices.Equal(task.SelectionIDs, []string{"player", "slime_01"}) || task.PrimarySelectionID != "slime_01" {
+		t.Fatalf("reloaded task = %+v, want the ordered pin and primary selection", task)
+	}
+
+	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
+		return editor.EditorView(cx, ed)
+	}, nsgotest.Size(1440, 900))
+	app.Press("id:status-tasks")
+	app.Settle()
+	chip := app.Find("id:task-selection-pin")
+	if chip == nil || !slices.ContainsFunc(chip.Children, func(child *nsgotest.View) bool {
+		return child.Text == "2 · Player, slime_01"
+	}) {
+		t.Fatalf("queued task chip = %+v, want the saved names in selection order", chip)
+	}
+	if app.Exists("id:task-selection-blocker") {
+		t.Fatal("task without a saved pin should have no selection chip")
+	}
 }
 
 // #1022: Status bar indicator states, DockBadge counts (for #1023), and deterministic elapsed clock.
