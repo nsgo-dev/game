@@ -860,8 +860,8 @@ func (e *Editor) ApplySettings(s EditorSettings) error {
 	if e == nil {
 		return nil
 	}
-	// Background automations hold the process-wide actor marker for their whole run, while the person can still edit Settings concurrently. Agent calls are marked by RunAsAgent and remain refused.
-	if e.AgentMutating() || (e.AgentActorActive() && e.AutomationRunningCount() == 0) {
+	// Automation tool calls hold the actor marker for the duration of the call.
+	if e.AgentMutating() || e.AgentActorActive() {
 		return ErrAgentSettingsYouOnly
 	}
 	if err := ValidateEditorSettings(&s); err != nil {
