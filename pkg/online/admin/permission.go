@@ -13,6 +13,10 @@ const (
 	PermServerRead = "server.read"
 	// PermServerPprof lets an operator take runtime profiles of a game server (gameserver.Inspector's /admin/v1/pprof/ routes).
 	PermServerPprof = "server.pprof"
+	// PermOperatorsRead lets an operator list the operators and roles of the operators file in force (GET /admin/v1/operators), without their password hashes.
+	PermOperatorsRead = "operators.read"
+	// PermHealthRead lets an operator read the service's readiness and metrics (GET /admin/v1/health).
+	PermHealthRead = "health.read"
 )
 
 // The built-in roles. operators.yaml may use them without defining them and may not redefine them.

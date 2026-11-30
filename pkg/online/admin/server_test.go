@@ -391,7 +391,7 @@ func TestPreflight(t *testing.T) {
 		if w.Code != want {
 			t.Errorf("%s: %d", origin, w.Code)
 		}
-		if want == http.StatusNoContent && !strings.Contains(w.Header().Get("Access-Control-Allow-Headers"), admin.CSRFHeader) {
+		if want == http.StatusNoContent && (!strings.Contains(w.Header().Get("Access-Control-Allow-Headers"), admin.CSRFHeader) || !strings.Contains(w.Header().Get("Access-Control-Allow-Headers"), admin.ReasonHeader)) {
 			t.Errorf("allow headers %q", w.Header().Get("Access-Control-Allow-Headers"))
 		}
 	}

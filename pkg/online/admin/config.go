@@ -31,8 +31,9 @@ const (
 //	    - https://console.example.com
 //	  sessionTTL: 8h
 //	  idleTimeout: 30m
+//	  console: console.yaml
 //
-// Relative paths are relative to the directory of the configuration file. Marshal writes the fields in this order, allowedOrigins only when it has entries and the durations only when set.
+// Relative paths are relative to the directory of the configuration file. Marshal writes the fields in this order, allowedOrigins only when it has entries and the durations and console only when set.
 type Config struct {
 	// Addr is the address the admin listener listens on, such as 127.0.0.1:9090. It must differ from the player-facing address; keep it on a private network or behind a proxy that only operators reach.
 	Addr string `yaml:"addr"`
@@ -46,6 +47,8 @@ type Config struct {
 	SessionTTL Duration `yaml:"sessionTTL,omitempty"`
 	// IdleTimeout ends a session that makes no request for this long, from 1m to the session TTL; zero means DefaultIdleTimeout or the session TTL, whichever is shorter.
 	IdleTimeout Duration `yaml:"idleTimeout,omitempty"`
+	// Console is the path of console.yaml (package console), for the operator console the listener serves at /admin/ when the services' admin listeners are on several origins: its title and the origin of each other service's admin listener. Empty serves the console with this listener's service alone.
+	Console string `yaml:"console,omitempty"`
 }
 
 // Validate checks c, naming fields under prefix (such as "admin") in its errors.

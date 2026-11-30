@@ -67,6 +67,10 @@ type ListenOptions struct {
 	Routes []Route
 	// Logger receives the listener's operational messages; nil discards them.
 	Logger *slog.Logger
+	// Health is the service's readiness check and metrics, which GET /admin/v1/health reports; see Options.Health. Nil answers that route with 404.
+	Health HealthSource
+	// Console builds the operator console the listener serves at /admin/ (Options.Console) from the path of Config.Console, empty when it is not set, and Service; console.Serve is one. Nil serves no console, and refuses a Config with a console field. The admin package leaves it to the daemon, so only binaries that serve the console link its build.
+	Console func(configPath, service string) (http.Handler, error)
 }
 
 // Listener is a running admin listener: a Server on its own address, with the audit log it writes and the operators file it reloads.
@@ -121,6 +125,19 @@ func Listen(ctx context.Context, c Config, base string, o ListenOptions) (*Liste
 	if err != nil {
 		return nil, err
 	}
+	var consoleHandler http.Handler
+	switch {
+	case o.Console != nil:
+		consolePath := ""
+		if c.Console != "" {
+			consolePath = resolve(c.Console)
+		}
+		if consoleHandler, err = o.Console(consolePath, o.Service); err != nil {
+			return nil, err
+		}
+	case c.Console != "":
+		return nil, loaderr.Errorf("admin.console", "remove console: this listener serves no operator console", "admin: this listener serves no operator console")
+	}
 	w, err := audit.Open(audit.Options{Dir: auditDir})
 	if err != nil {
 		return nil, err
@@ -137,6 +154,8 @@ func Listen(ctx context.Context, c Config, base string, o ListenOptions) (*Liste
 		SessionTTL:     time.Duration(c.SessionTTL),
 		IdleTimeout:    time.Duration(c.IdleTimeout),
 		Logger:         log,
+		Health:         o.Health,
+		Console:        consoleHandler,
 	})
 	if err == nil {
 		for _, rt := range o.Routes {

@@ -22,6 +22,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/nsgo-dev/game/pkg/online/accounts/authtoken"
 	"github.com/nsgo-dev/game/pkg/online/audit"
@@ -36,14 +38,22 @@ const (
 	WhoamiPath = "/admin/v1/whoami"
 	// AuditPath answers GET with audit records, for operators with PermAuditRead.
 	AuditPath = "/admin/v1/audit"
+	// OperatorsPath answers GET with the operators file's operators and roles, without their password hashes, for operators with PermOperatorsRead.
+	OperatorsPath = "/admin/v1/operators"
+	// HealthPath answers GET with the service's readiness and metrics, for operators with PermHealthRead, when Options.Health is set.
+	HealthPath = "/admin/v1/health"
 	// RoutePrefix is the prefix of every admin route.
 	RoutePrefix = "/admin/v1/"
+	// ConsolePrefix is where the operator console is served (Options.Console): every path under it outside RoutePrefix.
+	ConsolePrefix = "/admin/"
 )
 
 // Header and cookie names.
 const (
 	// CSRFHeader carries the session's CSRF token on every state-changing request made with a session cookie.
 	CSRFHeader = "X-CSRF-Token"
+	// ReasonHeader carries why the operator makes a state-changing request, as the operator console asks for before a destructive action; the Server writes it into the call's audit record as "reason" unless the route's handler names one of its own. Its value is UTF-8 text percent-encoded as url.QueryEscape writes it, since a browser sends header values as Latin-1 only, of at most MaxReasonBytes once decoded and without control characters.
+	ReasonHeader = "X-Admin-Reason"
 	// CookieName is the session cookie's name for a Server without a Service; a Server with one names its cookie CookieName + "_" + Service, such as nsgo_admin_accounts, so the listeners of several services on one host keep their sessions apart.
 	CookieName = "nsgo_admin"
 )
@@ -72,6 +82,9 @@ const (
 	// maxSignInBody is the largest sign-in request body.
 	maxSignInBody = 4 << 10
 )
+
+// MaxReasonBytes is the longest ReasonHeader value.
+const MaxReasonBytes = 500
 
 // Audit throttling. Records of anonymous requests (refusals and failed sign-ins) cost the sender nothing, so one remote host writes at most anonPerWindow of them per anonWindow; the next one it writes after that counts the ones left out in its data's "suppressed". Operators' records wait up to auditWait for room in the audit log's queue instead of being dropped.
 const (
@@ -181,6 +194,16 @@ type Options struct {
 	Rand io.Reader
 	// Logger receives operational errors; nil discards them.
 	Logger *slog.Logger
+	// Health, when set, answers GET HealthPath with the service's readiness and metrics; *servicehealth.Health is one. Nil answers that route with 404.
+	Health HealthSource
+	// Console, when set, serves every request under ConsolePrefix outside RoutePrefix, and ConsolePrefix without its slash: the operator console, console.Handler. Listen sets it. Nil answers those paths with 404.
+	Console http.Handler
+}
+
+// HealthSource is what HealthPath reports: whether the service can serve requests and its metrics in the Prometheus text format. *servicehealth.Health is one.
+type HealthSource interface {
+	CheckReady(ctx context.Context) error
+	WriteMetrics(ctx context.Context, w io.Writer)
 }
 
 // Route is an operator route a service adds with Handle.
@@ -268,6 +291,8 @@ type Server struct {
 	dummy    string
 	cookie   string
 	totpUsed string
+	health   HealthSource
+	console  http.Handler
 
 	mu       sync.Mutex
 	sessions map[[32]byte]*session
@@ -317,6 +342,8 @@ func New(o Options) (*Server, error) {
 		anon:     make(map[string]*anonBudget),
 		cookie:   CookieName,
 		totpUsed: o.TOTPUsed,
+		health:   o.Health,
+		console:  o.Console,
 	}
 	if o.Service != "" {
 		s.cookie = CookieName + "_" + o.Service
@@ -342,7 +369,9 @@ func New(o Options) (*Server, error) {
 	s.mux.HandleFunc("DELETE "+SessionPath, s.signOut)
 	s.mux.HandleFunc("GET "+WhoamiPath, s.whoami)
 	s.mux.HandleFunc("GET "+AuditPath, s.readAudit)
-	for _, p := range []string{SessionPath, WhoamiPath, AuditPath} {
+	s.mux.HandleFunc("GET "+OperatorsPath, s.listOperators)
+	s.mux.HandleFunc("GET "+HealthPath, s.readHealth)
+	for _, p := range []string{SessionPath, WhoamiPath, AuditPath, OperatorsPath, HealthPath} {
 		s.paths[p] = true
 	}
 	return s, nil
@@ -423,6 +452,11 @@ func (s *Server) route(rt Route) http.Handler {
 	}
 	audited := rt.Method != http.MethodGet || rt.AuditReads
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		reason, ok := requestReason(r)
+		if !ok {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "bad_request", "field": ReasonHeader})
+			return
+		}
 		p, ok := s.require(w, r, rt.Permission)
 		if !ok {
 			return
@@ -434,6 +468,9 @@ func (s *Server) route(rt Route) http.Handler {
 			data := c.data
 			if data == nil {
 				data = make(map[string]any, 4)
+			}
+			if _, named := data["reason"]; !named && reason != "" {
+				data["reason"] = reason
 			}
 			data["method"], data["path"], data["status"], data["via"], data["remote"] = r.Method, r.URL.Path, sw.code(), p.Via, remoteHost(r)
 			rec := audit.Record{Actor: p.Actor(), Action: action, Subject: c.subject, Data: data}
@@ -481,7 +518,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			h.Set("Access-Control-Allow-Origin", origin)
 			h.Set("Access-Control-Allow-Credentials", "true")
 			h.Set("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE")
-			h.Set("Access-Control-Allow-Headers", "Authorization, Content-Type, "+CSRFHeader)
+			h.Set("Access-Control-Allow-Headers", "Authorization, Content-Type, "+CSRFHeader+", "+ReasonHeader)
 			h.Set("Access-Control-Max-Age", "600")
 			w.WriteHeader(http.StatusNoContent)
 			return
@@ -492,6 +529,10 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if !strings.HasPrefix(r.URL.Path, RoutePrefix) {
+		if s.console != nil && (r.URL.Path == strings.TrimSuffix(ConsolePrefix, "/") || strings.HasPrefix(r.URL.Path, ConsolePrefix)) {
+			s.console.ServeHTTP(w, r)
+			return
+		}
 		writeError(w, http.StatusNotFound, "not_found")
 		return
 	}
@@ -1022,6 +1063,89 @@ func (s *Server) readAudit(w http.ResponseWriter, r *http.Request) {
 		out.Records = append(out.Records, auditRecord{Time: rec.Time.UTC().Format("2006-01-02T15:04:05.000Z"), Actor: rec.Actor, Action: rec.Action, Subject: rec.Subject, Data: rec.Data})
 	}
 	writeJSON(w, http.StatusOK, out)
+}
+
+// operatorInfo is one operator as GET /admin/v1/operators lists it: never its password hash.
+type operatorInfo struct {
+	ID              string `json:"id"`
+	Role            string `json:"role"`
+	Password        bool   `json:"password"`
+	TOTP            bool   `json:"totp"`
+	TokensNotBefore string `json:"tokensNotBefore,omitempty"`
+}
+
+// operatorsPage is what GET /admin/v1/operators answers.
+type operatorsPage struct {
+	Operators []operatorInfo      `json:"operators"`
+	Roles     map[string][]string `json:"roles"`
+}
+
+// listOperators serves GET /admin/v1/operators: the operators of the file in force, in its order, whether each signs in with a password and with TOTP, and the permission patterns of every role, the built-in ones included.
+func (s *Server) listOperators(w http.ResponseWriter, r *http.Request) {
+	if _, ok := s.require(w, r, PermOperatorsRead); !ok {
+		return
+	}
+	dir := s.dir.Load()
+	out := operatorsPage{Operators: make([]operatorInfo, 0, len(dir.ops.Operators)), Roles: map[string][]string{}}
+	for _, op := range dir.ops.Operators {
+		out.Operators = append(out.Operators, operatorInfo{ID: op.ID, Role: op.Role, Password: op.Password != "", TOTP: op.TOTP == TOTPRequired, TokensNotBefore: op.TokensNotBefore})
+	}
+	for _, name := range BuiltinRoles() {
+		out.Roles[name], _ = BuiltinRole(name)
+	}
+	for name, perms := range dir.ops.Roles {
+		out.Roles[name] = slices.Clone(perms)
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
+// healthReport is what GET /admin/v1/health answers.
+type healthReport struct {
+	Service string `json:"service,omitempty"`
+	Ready   bool   `json:"ready"`
+	Error   string `json:"error,omitempty"`
+	Metrics string `json:"metrics"`
+}
+
+// readHealth serves GET /admin/v1/health from Options.Health: whether the service is ready, why not, and its metrics in the Prometheus text format.
+func (s *Server) readHealth(w http.ResponseWriter, r *http.Request) {
+	if _, ok := s.require(w, r, PermHealthRead); !ok {
+		return
+	}
+	if s.health == nil {
+		writeError(w, http.StatusNotFound, "not_found")
+		return
+	}
+	out := healthReport{Service: s.service, Ready: true}
+	if err := s.health.CheckReady(r.Context()); err != nil {
+		out.Ready, out.Error = false, err.Error()
+	}
+	var b strings.Builder
+	s.health.WriteMetrics(r.Context(), &b)
+	out.Metrics = b.String()
+	writeJSON(w, http.StatusOK, out)
+}
+
+// requestReason returns r's ReasonHeader decoded, and false when it is not percent-encoded UTF-8 or, decoded, is longer than MaxReasonBytes or holds a control character.
+func requestReason(r *http.Request) (string, bool) {
+	raw := r.Header.Get(ReasonHeader)
+	if len(raw) > 3*MaxReasonBytes {
+		return "", false
+	}
+	v, err := url.QueryUnescape(raw)
+	if err != nil {
+		return "", false
+	}
+	v = strings.TrimSpace(v)
+	if len(v) > MaxReasonBytes || !utf8.ValidString(v) {
+		return "", false
+	}
+	for _, c := range v {
+		if unicode.IsControl(c) {
+			return "", false
+		}
+	}
+	return v, true
 }
 
 func parseLimit(v string) (int, error) {
