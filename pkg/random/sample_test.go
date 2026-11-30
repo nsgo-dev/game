@@ -1,17 +1,17 @@
 package random_test
 
 import (
-	"github.com/nsgo-dev/game/pkg/random"
 	"slices"
 	"testing"
+
+	"github.com/nsgo-dev/game/pkg/random"
 )
 
 func TestSampleWeightedDistinctAndDeterministic(t *testing.T) {
-	a := random.New(42)
-	b := random.New(42)
-	got := random.SampleWeighted(a, []float64{1, 2, 3, 4}, 3, nil)
-	want := random.SampleWeighted(b, []float64{1, 2, 3, 4}, 3, nil)
-	if !slices.Equal(got, want) {
+	a, b := random.New(42), random.New(42)
+	got := a.SampleWeighted([]float64{1, 2, 3, 4}, 3)
+	want := b.SampleWeighted([]float64{1, 2, 3, 4}, 3)
+	if len(got) != 3 || !slices.Equal(got, want) {
 		t.Fatalf("same seed: %v != %v", got, want)
 	}
 	seen := map[int]bool{}
@@ -22,9 +22,22 @@ func TestSampleWeightedDistinctAndDeterministic(t *testing.T) {
 		seen[i] = true
 	}
 }
+
 func TestSampleWeightedStopsWhenWeightsExhausted(t *testing.T) {
 	s := random.New(1)
-	if got := random.SampleWeighted(s, []float64{0, 0}, 3, nil); got != nil {
-		t.Fatalf("got %v", got)
+	if got := s.SampleWeighted([]float64{0, 0}, 3); len(got) != 0 {
+		t.Fatalf("all-zero weights = %v", got)
 	}
+	if got := s.SampleWeighted([]float64{0, 5, 0}, 3); !slices.Equal(got, []int{1}) {
+		t.Fatalf("one positive weight = %v, want [1]", got)
+	}
+}
+
+func TestSampleWeightedRejectsInvalidWeightsEvenWhenEmpty(t *testing.T) {
+	defer func() {
+		if recover() == nil {
+			t.Fatal("SampleWeighted accepted a negative weight with k=0")
+		}
+	}()
+	random.New(1).SampleWeighted([]float64{-1}, 0)
 }

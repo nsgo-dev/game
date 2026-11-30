@@ -350,9 +350,9 @@ func (s *Stream) WeightedIndex(weights []float64) int {
 	return lastPositive
 }
 
-// SampleWeighted returns up to k distinct indexes sampled without replacement
-// with probability proportional to each remaining weight. Invalid weights are
-// rejected like WeightedIndex. The returned order is draw order.
+// SampleWeighted returns up to k distinct indexes into weights, sampled without replacement with probability proportional to each remaining weight, in draw order. It never returns an index whose weight is 0, so it returns fewer than k indexes when fewer weights are positive, and nil when k <= 0 or weights is empty. It consumes one WeightedIndex draw per returned index and leaves weights unchanged.
+//
+// Like WeightedIndex, it panics if any weight is negative, NaN or infinite, even when k is 0.
 func (s *Stream) SampleWeighted(weights []float64, k int) []int {
 	for _, w := range weights {
 		if w < 0 || math.IsNaN(w) || math.IsInf(w, 0) {
@@ -473,31 +473,4 @@ func (m *Streams) Restore(states map[string]State) {
 			m.streams[name] = s
 		}
 	}
-}
-
-// SampleWeighted selects up to k distinct indices without replacement. Each
-// pick is weighted by the remaining weights, making repeated offers
-// deterministic for a stream and never returning a zero-weight index.
-// The returned slice reuses dst when it has enough capacity.
-func SampleWeighted(s *Stream, weights []float64, k int, dst []int) []int {
-	if s == nil {
-		panic("random: SampleWeighted needs a stream")
-	}
-	if k < 0 {
-		panic("random: SampleWeighted requires k >= 0")
-	}
-	if k > len(weights) {
-		k = len(weights)
-	}
-	work := append([]float64(nil), weights...)
-	out := dst[:0]
-	for len(out) < k {
-		i := s.WeightedIndex(work)
-		if i < 0 {
-			break
-		}
-		out = append(out, i)
-		work[i] = 0
-	}
-	return out
 }

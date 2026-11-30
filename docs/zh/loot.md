@@ -107,11 +107,9 @@ if err := roller.SetState(save.Pity); err != nil { ... }
 
 `State` 只列出非零计数，按表名和规则名分组，序列化时键有序。`SetState` 忽略文档中已不存在的表或规则的计数，所以修改掉落文件不会让旧存档失效；负数计数会被拒绝。
 
-`random.Stream.SampleWeighted` 按剩余权重比例返回最多 `k` 个不重复索引，并保持种子抽取顺序，适合战利品选项。
-
 ## 不重复的加权选项
 
-`random.SampleWeighted` 从权重列表中无放回地选择最多 `k` 个不同索引。它使用与 `loot.Roller` 相同的确定性 `random.Stream`，因此升级选项可以避免重复并保持可回放。权重为零的条目会跳过，候选不足 `k` 个时返回较少结果。
+`random.Stream.SampleWeighted(weights, k)` 从权重列表中无放回地选择最多 `k` 个不同索引，按抽取顺序返回。它使用与 `loot.Roller` 相同的确定性 `random.Stream`，因此升级选项可以避免重复并保持可回放。权重为零的条目会跳过，候选不足 `k` 个时返回较少结果。
 
 ## 生成导演
 
