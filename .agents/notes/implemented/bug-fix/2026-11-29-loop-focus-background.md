@@ -8,7 +8,7 @@ Status: implemented
 
 ## Decision
 
-`Loop` exposes `PauseOnLeave` with `LeaveNone`, `LeaveBackground`, and `LeaveInactive`. A matching transition calls `OnLeave` once and sets `Paused`; returning to active leaves the pause set until `SetPaused(false)`. `OnLeave` also runs once during scope quit when it has not already run for the current leave. `Actions.WatchLifecycle` observes the scope lifecycle and calls `Reset` whenever it is inactive or backgrounded.
+`Loop` exposes `PauseOnLeave` with `LeaveNone`, `LeaveBackground`, and `LeaveInactive`. A matching transition calls `OnLeave` once and sets `Paused`; returning to active leaves the pause set until `SetPaused(false)`. `OnLeave` also runs once during scope quit when it has not already run for the current leave. The exported `Loop.HandleLeave` applies the same policy for a caller that tracks lifecycle itself, and the run calls it untracked so the callbacks' signal reads do not subscribe the lifecycle effect. `Actions.WatchLifecycle` observes the scope lifecycle and calls `Reset` whenever it is inactive or backgrounded.
 
 ## Alternatives considered
 
