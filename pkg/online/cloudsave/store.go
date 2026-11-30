@@ -130,4 +130,18 @@ type Store interface {
 	Append(ctx context.Context, account, slot string, w Write) (Version, error)
 	// Purge removes slot and every version of it; a slot with no versions is not an error.
 	Purge(ctx context.Context, account, slot string) error
+	// PurgeAccount removes every slot of account and every version of them, deleted slots included, so nothing of the account remains; an account with no slots is not an error.
+	PurgeAccount(ctx context.Context, account string) error
+	// Stats counts what the store holds. It may read every record, so call it at an operator's or a scrape's pace, not per request.
+	Stats(ctx context.Context) (Stats, error)
+}
+
+// Stats is how much a Store holds.
+type Stats struct {
+	// Accounts is the number of accounts with at least one slot, live or deleted.
+	Accounts int64
+	// Slots is the number of slots whose newest version is a save, not a deletion.
+	Slots int64
+	// Bytes is the size of every payload the store keeps, of every slot's kept versions.
+	Bytes int64
 }

@@ -143,6 +143,35 @@ func (m *MemoryStore) Purge(_ context.Context, account, slot string) error {
 	return nil
 }
 
+// PurgeAccount implements Store.
+func (m *MemoryStore) PurgeAccount(_ context.Context, account string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	delete(m.accounts, account)
+	return nil
+}
+
+// Stats implements Store.
+func (m *MemoryStore) Stats(context.Context) (Stats, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var st Stats
+	for _, slots := range m.accounts {
+		if len(slots) > 0 {
+			st.Accounts++
+		}
+		for _, vs := range slots {
+			if !vs[len(vs)-1].Deleted {
+				st.Slots++
+			}
+			for _, v := range vs {
+				st.Bytes += v.Size
+			}
+		}
+	}
+	return st, nil
+}
+
 // compareAge orders versions oldest first, by time and then by slot name, the order deleted slots are purged in.
 func compareAge(a, b Version) int {
 	if c := a.Created.Compare(b.Created); c != 0 {

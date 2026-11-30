@@ -123,10 +123,13 @@ func TestOpenAPIRoutesMatchHandler(t *testing.T) {
 	_, model, _ := loadOpenAPI(t)
 	svc, _ := newContractService(t, nil, nil)
 	_, handlerRoutes := svc.newMux()
+	for _, rt := range svc.AdminRoutes() {
+		handlerRoutes = append(handlerRoutes, rt.Method+" "+rt.Path)
+	}
 	slices.Sort(handlerRoutes)
 	wantRoutes := specRoutes(model)
 	if !slices.Equal(handlerRoutes, wantRoutes) {
-		t.Fatalf("handler routes != openapi.yaml routes\nhandler: %v\nspec:    %v", handlerRoutes, wantRoutes)
+		t.Fatalf("handler and admin routes != openapi.yaml routes\nhandler: %v\nspec:    %v", handlerRoutes, wantRoutes)
 	}
 
 	// Ensure http.go registers routes only through the recording handle helper.
@@ -213,13 +216,61 @@ func TestOpenAPIErrorCodesMatchHandler(t *testing.T) {
 		handlerCodes[m.status][m.code] = true
 	}
 
-	// Also extract every errorResponse literal written anywhere in http.go so direct writes cannot drift.
-	fset := token.NewFileSet()
-	f, err := parser.ParseFile(fset, "http.go", nil, 0)
-	if err != nil {
-		t.Fatal(err)
-	}
+	// Also extract every errorResponse literal written anywhere in http.go and admin.go so direct writes cannot drift.
 	literalCodes := map[string]bool{}
+	for _, file := range []string{"http.go", "admin.go"} {
+		f, err := parser.ParseFile(token.NewFileSet(), file, nil, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		collectErrorLiterals(f, literalCodes)
+	}
+
+	for status, codes := range handlerCodes {
+		for code := range codes {
+			if !documented[status][code] {
+				t.Errorf("writeError maps %d %q, which is missing from openapi.yaml", status, code)
+			}
+		}
+	}
+	allDocumented := map[string]bool{}
+	for _, codes := range documented {
+		for code := range codes {
+			allDocumented[code] = true
+		}
+	}
+	for code := range literalCodes {
+		if !allDocumented[code] {
+			t.Errorf("http.go or admin.go writes errorResponse %q, which is missing from openapi.yaml", code)
+		}
+	}
+	allHandler := map[string]bool{}
+	for _, codes := range handlerCodes {
+		for code := range codes {
+			allHandler[code] = true
+		}
+	}
+	for code := range literalCodes {
+		allHandler[code] = true
+	}
+	// The admin server answers these on the operator routes itself (admin.Require's refusals).
+	for _, code := range []string{"unauthorized", "forbidden", "csrf"} {
+		if !allDocumented[code] {
+			t.Errorf("the admin server writes %q, which is missing from openapi.yaml", code)
+		}
+		allHandler[code] = true
+	}
+	for status, codes := range documented {
+		for code := range codes {
+			if !allHandler[code] {
+				t.Errorf("openapi.yaml documents %d %q, which neither http.go, admin.go nor the admin server writes", status, code)
+			}
+		}
+	}
+}
+
+// collectErrorLiterals adds the Error of every errorResponse literal in f to literalCodes.
+func collectErrorLiterals(f *ast.File, literalCodes map[string]bool) {
 	ast.Inspect(f, func(n ast.Node) bool {
 		lit, ok := n.(*ast.CompositeLit)
 		if !ok {
@@ -249,41 +300,6 @@ func TestOpenAPIErrorCodesMatchHandler(t *testing.T) {
 		}
 		return true
 	})
-
-	for status, codes := range handlerCodes {
-		for code := range codes {
-			if !documented[status][code] {
-				t.Errorf("writeError maps %d %q, which is missing from openapi.yaml", status, code)
-			}
-		}
-	}
-	allDocumented := map[string]bool{}
-	for _, codes := range documented {
-		for code := range codes {
-			allDocumented[code] = true
-		}
-	}
-	for code := range literalCodes {
-		if !allDocumented[code] {
-			t.Errorf("http.go writes errorResponse %q, which is missing from openapi.yaml", code)
-		}
-	}
-	allHandler := map[string]bool{}
-	for _, codes := range handlerCodes {
-		for code := range codes {
-			allHandler[code] = true
-		}
-	}
-	for code := range literalCodes {
-		allHandler[code] = true
-	}
-	for status, codes := range documented {
-		for code := range codes {
-			if !allHandler[code] {
-				t.Errorf("openapi.yaml documents %d %q, which http.go never writes", status, code)
-			}
-		}
-	}
 }
 
 func TestOpenAPIServed(t *testing.T) {
@@ -357,6 +373,12 @@ func (f failingStore) Append(context.Context, string, string, Write) (Version, e
 }
 func (f failingStore) Purge(context.Context, string, string) error {
 	return f.err
+}
+func (f failingStore) PurgeAccount(context.Context, string) error {
+	return f.err
+}
+func (f failingStore) Stats(context.Context) (Stats, error) {
+	return Stats{}, f.err
 }
 
 func findSpecResponse(model *v3.Document, opKey string, status int) (*v3.Response, error) {
@@ -1057,7 +1079,8 @@ func TestOpenAPIContract(t *testing.T) {
 	}
 
 	for _, op := range specRoutes(model) {
-		if !coveredOps[op] {
+		// The operator routes are exercised through the admin server by TestOpenAPIAdminContract.
+		if !coveredOps[op] && !isAdminOp(op) {
 			t.Errorf("openapi.yaml operation %q was not exercised by TestOpenAPIContract", op)
 		}
 	}

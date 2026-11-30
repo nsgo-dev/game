@@ -8,7 +8,7 @@
 //
 // init writes a configuration with the default settings. serve runs the service until SIGINT or SIGTERM. It verifies players' tokens with the key set file of the account service (the one accountsd genkey keeps), which it reads once at start, so restart it after adding a key to that file. It accepts only tokens for the configuration's audience ("cloudsave" by default), which devices get from the account service's refresh, and refuses to start when that audience is the key set's, which names the game's servers. With metrics set in the configuration, serve also answers GET /healthz, GET /readyz (200 while the database answers a ping, else 503) and GET /metrics (Prometheus text: requests by route and status with latency, live slots and stored bytes) on that address, a listener of its own.
 //
-// When the configuration has an admin: block, serve also runs the admin listener it describes (package admin) on its own address, accepting operator sessions and the account service's "admin" bearer tokens; without the block no admin route exists.
+// When the configuration has an admin: block, serve also runs the admin listener it describes (package admin) on its own address, accepting operator sessions and the account service's "admin" bearer tokens, with the operator routes of cloudsave.Service.AdminRoutes to browse, download, restore and purge players' slots; without the block no admin route exists.
 //
 // Put the server behind TLS and a rate limiter, as for accountsd.
 // Package cloudsaved is experimental: its command-line interface may change in a minor release. See the API stability policy.
@@ -156,7 +156,7 @@ func runServe(ctx context.Context, args []string, stderr io.Writer, ready func(s
 	}
 	requests := new(servicehealth.Requests)
 	errorLog := slog.NewLogLogger(log.Handler(), slog.LevelWarn)
-	adm, err := startAdmin(ctx, cfg.Admin, *configPath, *addr, ks, log)
+	adm, err := startAdmin(ctx, cfg.Admin, *configPath, *addr, ks, svc.AdminRoutes(), log)
 	if err != nil {
 		return err
 	}
@@ -201,8 +201,8 @@ func runServe(ctx context.Context, args []string, stderr io.Writer, ready func(s
 	return waitAndShutdown(ctx, srv, metrics, errc, adm)
 }
 
-// startAdmin starts the admin listener of the configuration's admin: block, or returns nil when there is none.
-func startAdmin(ctx context.Context, c *admin.Config, configPath, playerAddr string, ks *authtoken.KeySet, log *slog.Logger) (*admin.Listener, error) {
+// startAdmin starts the admin listener of the configuration's admin: block with the service's operator routes, or returns nil when there is none.
+func startAdmin(ctx context.Context, c *admin.Config, configPath, playerAddr string, ks *authtoken.KeySet, routes []admin.Route, log *slog.Logger) (*admin.Listener, error) {
 	if c == nil {
 		return nil, nil
 	}
@@ -213,7 +213,7 @@ func startAdmin(ctx context.Context, c *admin.Config, configPath, playerAddr str
 	if err != nil {
 		return nil, err
 	}
-	l, err := admin.Listen(ctx, *c, filepath.Dir(configPath), admin.ListenOptions{Service: "cloudsave", Tokens: tokens, Logger: log})
+	l, err := admin.Listen(ctx, *c, filepath.Dir(configPath), admin.ListenOptions{Service: "cloudsave", Tokens: tokens, Routes: routes, Logger: log})
 	if err != nil {
 		return nil, fmt.Errorf("%s: admin: %w", configPath, err)
 	}

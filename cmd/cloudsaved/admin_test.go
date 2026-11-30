@@ -73,8 +73,8 @@ func TestServeAdminListener(t *testing.T) {
 	case err := <-done:
 		t.Fatalf("serve stopped: %v", err)
 	}
-	get := func(base, bearer string) int {
-		req, _ := http.NewRequest(http.MethodGet, "http://"+base+admin.WhoamiPath, nil)
+	get := func(base, path, bearer string) int {
+		req, _ := http.NewRequest(http.MethodGet, "http://"+base+path, nil)
 		if bearer != "" {
 			req.Header.Set("Authorization", "Bearer "+bearer)
 		}
@@ -85,14 +85,25 @@ func TestServeAdminListener(t *testing.T) {
 		_ = resp.Body.Close()
 		return resp.StatusCode
 	}
-	if code := get(addr, tok); code != http.StatusNotFound {
+	if code := get(addr, admin.WhoamiPath, tok); code != http.StatusNotFound {
 		t.Errorf("whoami on the player listener = %d", code)
 	}
-	if code := get(adminAddr, ""); code != http.StatusUnauthorized {
+	if code := get(adminAddr, admin.WhoamiPath, ""); code != http.StatusUnauthorized {
 		t.Errorf("whoami without a token = %d", code)
 	}
-	if code := get(adminAddr, tok); code != http.StatusOK {
+	if code := get(adminAddr, admin.WhoamiPath, tok); code != http.StatusOK {
 		t.Errorf("whoami with an operator token = %d", code)
+	}
+	// The cloud save operator routes are on the admin listener only, and a viewer may read statistics but not payloads.
+	const stats, payload = "/admin/v1/cloudsave/stats", "/admin/v1/cloudsave/accounts/p1/slots/main/versions/1"
+	if code := get(addr, stats, tok); code != http.StatusNotFound {
+		t.Errorf("cloud save stats on the player listener = %d", code)
+	}
+	if code := get(adminAddr, stats, tok); code != http.StatusOK {
+		t.Errorf("cloud save stats for a viewer = %d", code)
+	}
+	if code := get(adminAddr, payload, tok); code != http.StatusForbidden {
+		t.Errorf("payload for a viewer = %d", code)
 	}
 	cancel()
 	if err := <-done; err != nil {

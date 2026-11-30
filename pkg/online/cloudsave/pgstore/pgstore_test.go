@@ -89,7 +89,7 @@ func TestPostgresStats(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if st != (sqlstore.Stats{Slots: 1, Bytes: 10}) {
-		t.Fatalf("Stats = %+v, want 1 slot and 10 bytes", st)
+	if st != (sqlstore.Stats{Accounts: 2, Slots: 1, Bytes: 10}) {
+		t.Fatalf("Stats = %+v, want 2 accounts, 1 slot and 10 bytes", st)
 	}
 }

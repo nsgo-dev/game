@@ -135,15 +135,10 @@ func (s *Store) DB() *sql.DB { return s.db }
 // Close closes the store's database.
 func (s *Store) Close() error { return s.db.Close() }
 
-// Stats is how much a store holds, for a service's metrics.
-type Stats struct {
-	// Slots is the number of slots whose newest version is a save, not a deletion.
-	Slots int64
-	// Bytes is the size of every payload the store keeps, of every slot's kept versions.
-	Bytes int64
-}
+// Stats is how much a store holds: cloudsave.Stats, under the name a service's metrics already use.
+type Stats = cloudsave.Stats
 
-// Stats counts the store's live slots and the bytes of its kept versions. It reads both tables in full, so call it at a scrape's pace, not per request.
+// Stats implements cloudsave.Store: it counts the accounts with a slot, the live slots and the bytes of the kept versions. It reads both tables in full, so call it at a scrape's pace, not per request.
 func (s *Store) Stats(ctx context.Context) (Stats, error) {
 	var st Stats
 	err := scanStats(ctx, s.db, &st)
@@ -160,7 +155,7 @@ func ReadStats(ctx context.Context, db *sql.DB) (Stats, error) {
 }
 
 func scanStats(ctx context.Context, db *sql.DB, st *Stats) error {
-	return db.QueryRowContext(ctx, `SELECT (SELECT COUNT(*) FROM cloudsave_slots WHERE deleted = 0), (SELECT CAST(COALESCE(SUM(size), 0) AS BIGINT) FROM cloudsave_versions)`).Scan(&st.Slots, &st.Bytes)
+	return db.QueryRowContext(ctx, `SELECT (SELECT COUNT(DISTINCT account_id) FROM cloudsave_slots), (SELECT COUNT(*) FROM cloudsave_slots WHERE deleted = 0), (SELECT CAST(COALESCE(SUM(size), 0) AS BIGINT) FROM cloudsave_versions)`).Scan(&st.Accounts, &st.Slots, &st.Bytes)
 }
 
 // Head implements cloudsave.Store. It reads the slot's head and its data in one statement, so an Append that commits in between and prunes that version cannot make a live slot look missing.
@@ -352,6 +347,27 @@ func (s *Store) Purge(ctx context.Context, account, slot string) error {
 		return s.wrap("purge", err)
 	}
 	return s.wrap("purge", tx.Commit())
+}
+
+// PurgeAccount implements cloudsave.Store. It removes the account's versions and slots in one transaction, under the account's lock on Postgres, so a write of the account committing at the same time either lands before and is removed or after and stays whole.
+func (s *Store) PurgeAccount(ctx context.Context, account string) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return s.wrap("purge account", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	if s.d.LockAccount != "" {
+		if _, err := tx.ExecContext(ctx, s.q(s.d.LockAccount), account); err != nil {
+			return s.wrap("purge account", err)
+		}
+	}
+	if _, err := tx.ExecContext(ctx, s.q(`DELETE FROM cloudsave_versions WHERE account_id = ?`), account); err != nil {
+		return s.wrap("purge account", err)
+	}
+	if _, err := tx.ExecContext(ctx, s.q(`DELETE FROM cloudsave_slots WHERE account_id = ?`), account); err != nil {
+		return s.wrap("purge account", err)
+	}
+	return s.wrap("purge account", tx.Commit())
 }
 
 func (s *Store) purge(ctx context.Context, tx *sql.Tx, account, slot string) error {

@@ -171,6 +171,23 @@ func (s *Service) Purge(ctx context.Context, account, slot string) error {
 	return s.storeErr("purge", s.store.Purge(ctx, account, slot))
 }
 
+// PurgeAccount removes every slot of the account, deleted ones included, and all their versions for good. An account with no slots is not an error.
+func (s *Service) PurgeAccount(ctx context.Context, account string) error {
+	if err := validateAccount(account); err != nil {
+		return err
+	}
+	return s.storeErr("purge account", s.store.PurgeAccount(ctx, account))
+}
+
+// Stats counts the accounts with a slot, the live slots and the bytes of every kept version in the store. It may read every record, so call it at an operator's pace.
+func (s *Service) Stats(ctx context.Context) (Stats, error) {
+	st, err := s.store.Stats(ctx)
+	if err != nil {
+		return Stats{}, s.storeErr("stats", err)
+	}
+	return st, nil
+}
+
 func (s *Service) headMeta(ctx context.Context, account, slot string) (Version, error) {
 	v, err := s.store.Head(ctx, account, slot)
 	if err != nil {

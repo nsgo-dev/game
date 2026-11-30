@@ -89,21 +89,21 @@ func TestSQLiteStatsCountLiveSlotsAndKeptBytes(t *testing.T) {
 	checkStats(t, openSQLite(t))
 }
 
-// checkStats writes two slots, one with two kept versions, deletes the other and checks Stats after each step.
+// checkStats writes two slots, one with two kept versions, deletes the other, purges its account and checks Stats after each step.
 func checkStats(t *testing.T, s *sqlstore.Store) {
 	t.Helper()
 	ctx := context.Background()
-	want := func(slots, bytes int64) {
+	want := func(accounts, slots, bytes int64) {
 		t.Helper()
 		st, err := s.Stats(ctx)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if st != (sqlstore.Stats{Slots: slots, Bytes: bytes}) {
-			t.Fatalf("Stats = %+v, want %d slots and %d bytes", st, slots, bytes)
+		if st != (sqlstore.Stats{Accounts: accounts, Slots: slots, Bytes: bytes}) {
+			t.Fatalf("Stats = %+v, want %d accounts, %d slots and %d bytes", st, accounts, slots, bytes)
 		}
 	}
-	want(0, 0)
+	want(0, 0, 0)
 	w := cloudsave.Write{Match: cloudsave.MatchAny, Keep: 2, MaxSlots: 4}
 	w.Data = []byte("12345")
 	if _, err := s.Append(ctx, "a", "main", w); err != nil {
@@ -117,9 +117,14 @@ func checkStats(t *testing.T, s *sqlstore.Store) {
 	if _, err := s.Append(ctx, "b", "main", w); err != nil {
 		t.Fatal(err)
 	}
-	want(2, 15)
+	want(2, 2, 15)
 	if _, err := s.Append(ctx, "b", "main", cloudsave.Write{Delete: true, Match: cloudsave.MatchAny, Keep: 2, MaxSlots: 4}); err != nil {
 		t.Fatal(err)
 	}
-	want(1, 15)
+	// b's deleted slot keeps its versions, so b still counts.
+	want(2, 1, 15)
+	if err := s.PurgeAccount(ctx, "b"); err != nil {
+		t.Fatal(err)
+	}
+	want(1, 1, 8)
 }
