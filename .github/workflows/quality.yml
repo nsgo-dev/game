@@ -82,6 +82,12 @@ jobs:
           go-version-file: go.mod
           cache: true
           cache-dependency-path: go.sum
+      # The baselines are absolute times, and the same commit has measured about 1.5x slower on some runs of this runner label; the CPU line tells a slower machine apart from a regression.
+      - name: Show the runner's CPU
+        if: needs.scope.outputs.full == 'true'
+        run: |
+          grep -m1 'model name' /proc/cpuinfo
+          nproc
       - name: Run benchmarks and check baselines
         if: needs.scope.outputs.full == 'true'
         run: go tool game bench -baseline benchmarks/baseline.yaml ./pkg/sprite ./pkg/tilemap ./pkg/bullets ./pkg/rts ./pkg/pathfind3d/navbake3d ./pkg/physics
