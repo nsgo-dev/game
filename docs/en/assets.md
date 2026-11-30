@@ -33,10 +33,11 @@ Chainable builders on `*Group`:
 | --- | --- |
 | `AddAtlas(name, jsonURI, img)` | Reads & parses `sprite.LoadAtlas` off-thread, and prefetches `img` when URI-backed. |
 | `AddSound(name, src)` | Decodes a short sound via `audio.LoadSound`. |
-| `AddImage(name, src)` | Prefetches a URI-backed `core.ImageSource` via `core.Scope.PrefetchImage`. |
+| `AddImage(name, src)` | Prefetches a URI-backed `core.ImageSource` through `core.Scope`'s image loader. |
 | `AddBytes(name, uri)` | Reads raw bytes from `uri` off-thread. |
 | `AddCustom(name, uri, parse, release)` | Reads `uri` and parses it off-thread; invokes `release(val)` on group release or cancellation. |
 | `AddCustomLoader(name, uri, load, release)` | Same as `AddCustom`, passing a cancellable `context.Context` to `load`. |
+| `AddCustomSized(name, uri, parse, release)` | Same as `AddCustom`, with `parse` also returning the decoded value's memory size in bytes for `WithMemoryTracker`. |
 
 For one-off loads outside a group, `Manager` also exposes `LoadAtlas`, `LoadSound`, `LoadBytes`, and `LoadCustom`.
 
@@ -70,6 +71,33 @@ mgr.ReleaseGroup("level1")
 Releasing closes every loaded `*audio.Sound`, calls custom `release` hooks, drops atlas/image/byte references for garbage collection, cancels any in-flight load, and resets progress to `0` so the group can be loaded again later. Disposing `Manager`'s `cx` scope releases all groups automatically and discards late completions without leaking.
 
 > Keeping decoded atlas images pinned outside NSGo's 64-source canvas cache is tracked in [nsgo#1127](https://github.com/nsgo-dev/nsgo/issues/1127).
+
+## Tracking decoded asset memory
+
+Pass a [`gamedebug.MemoryTracker`](gamedebug.md#tracking-asset-memory) to the manager to account for every successfully loaded group asset automatically, and optionally set an `OnBudget` callback:
+
+```go
+mem := debug.NewMemoryTracker()
+mem.SetBudget("level1", 64<<20)
+mem.SetTotalBudget(256 << 20)
+
+mgr := assets.NewManager(cx,
+	assets.WithMemoryTracker(mem),
+	assets.WithOnBudget(func(group string, err error) {
+		if group == "" {
+			log.Printf("total asset memory budget: %v", err)
+			return
+		}
+		log.Printf("%s asset memory budget: %v", group, err)
+	}),
+)
+```
+
+Atlases and images are tracked as decoded RGBA pixels (`width × height × 4`), using the atlas's `meta.size` (`PageWidth` and `PageHeight`) or the image header read during loading. Sounds use the decoded PCM estimate exposed by the current NSGo API (duration at 44.1 kHz, 16-bit stereo). Raw bytes use their exact length. Ordinary custom assets use `MemoryBytes() int64` when implemented, byte or string length when applicable, and otherwise the source length; use `AddCustomSized` when the parser knows the decoded size. Negative custom sizes are clamped to zero.
+
+Repeated loads replace same-name entries rather than adding them again. `Reload`, `ReloadAsset`, and `ReloadGroup` update sizes after successful replacements. Failed group loads remove partial accounting; failed reloads preserve the previous assets and their accounting. `Release`, `Reset`, manager disposal, and failed group loads untrack their assets. Calling `SetFS` also untracks the group's currently loaded assets; call `Release` and `Load` to load and account for assets from the new file system.
+
+The budget callback fires once when a load or reload crosses a group budget or the total budget, and fires again only after usage returns within that budget and crosses it again. An empty group argument identifies the total budget. Crossing a budget never refuses a load; the debug overlay highlights the over-budget group and total. Tracking and callbacks compile to no-ops under `-tags release`.
 
 ## LoadingScreen
 

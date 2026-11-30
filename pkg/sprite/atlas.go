@@ -20,6 +20,8 @@ import (
 type Atlas struct {
 	// Image is the packed image, which sprites draw parts of.
 	Image core.ImageSource
+	// PageWidth and PageHeight are the packed image's pixel dimensions from meta.size, or 0 when the export omits them.
+	PageWidth, PageHeight int
 	// Frames are the atlas's pictures by name.
 	Frames map[string]Frame
 	// Animations are the atlas's animations by name: an Aseprite export's frame tags. Copy one to play it.
@@ -89,7 +91,11 @@ func loadAtlas(img core.ImageSource, data []byte) (*Atlas, error) {
 	var file struct {
 		Frames json.RawMessage `json:"frames"`
 		Meta   struct {
-			Scale     json.RawMessage `json:"scale"`
+			Scale json.RawMessage `json:"scale"`
+			Size  struct {
+				W int `json:"w"`
+				H int `json:"h"`
+			} `json:"size"`
 			FrameTags []struct {
 				Name      string          `json:"name"`
 				From      int             `json:"from"`
@@ -124,7 +130,7 @@ func loadAtlas(img core.ImageSource, data []byte) (*Atlas, error) {
 		scale = float32(s)
 	}
 
-	a := &Atlas{Image: img, Frames: make(map[string]Frame, len(frames))}
+	a := &Atlas{Image: img, PageWidth: file.Meta.Size.W, PageHeight: file.Meta.Size.H, Frames: make(map[string]Frame, len(frames))}
 	ordered := make([]Frame, len(frames))
 	for i, f := range frames {
 		if f.Rotated {
