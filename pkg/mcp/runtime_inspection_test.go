@@ -75,4 +75,17 @@ func TestRuntimeInspectionTools(t *testing.T) {
 	if _, err := b.CallTool(ctx, mcp.ToolUIActivate, json.RawMessage(`{"target":"Missing","action":{"kind":"press"}}`)); !errors.Is(err, mcpui.ErrNotFound) {
 		t.Fatalf("missing activation err=%v", err)
 	}
+	for _, bad := range []struct{ tool, args string }{
+		{mcp.Tool3DNodeInspect, `{"path":"world/player"} {"path":"world/other"}`},
+		{mcp.Tool3DNodeInspect, `{"path":"world/player"} x`},
+		{mcp.Tool3DRaycast, `{"origin":{"x":0,"y":0,"z":0,"w":1},"direction":{"x":0,"y":0,"z":1}}`},
+		{mcp.ToolUITree, `{"depth":1}`},
+	} {
+		if _, err := b.CallTool(ctx, bad.tool, json.RawMessage(bad.args)); err == nil {
+			t.Errorf("%s accepted %s", bad.tool, bad.args)
+		}
+	}
+	if _, err := b.CallTool(ctx, mcp.ToolUITree, nil); err != nil {
+		t.Errorf("%s without arguments: %v", mcp.ToolUITree, err)
+	}
 }

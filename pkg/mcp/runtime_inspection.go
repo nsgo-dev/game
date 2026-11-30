@@ -1,7 +1,6 @@
 package mcp
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -11,13 +10,20 @@ import (
 	"github.com/nsgo-dev/nsgo/automation"
 )
 
+// Names of the runtime inspection tools that Config.ThreeD and Config.UI back.
 const (
-	Tool3DNodesList   = "game3d_nodes_list"
+	// Tool3DNodesList lists the nodes of the configured mcp3d.Provider's scene graph.
+	Tool3DNodesList = "game3d_nodes_list"
+	// Tool3DNodeInspect reads one node of the configured mcp3d.Provider by path.
 	Tool3DNodeInspect = "game3d_node_inspect"
-	Tool3DCamera      = "game3d_camera"
-	Tool3DRaycast     = "game3d_raycast"
-	ToolUITree        = "game_ui_tree"
-	ToolUIActivate    = "game_ui_activate"
+	// Tool3DCamera reads the configured mcp3d.Provider's active camera.
+	Tool3DCamera = "game3d_camera"
+	// Tool3DRaycast casts a ray through the configured mcp3d.Provider's scene and reports the nearest hit.
+	Tool3DRaycast = "game3d_raycast"
+	// ToolUITree reads the configured mcpui.Provider's widget tree.
+	ToolUITree = "game_ui_tree"
+	// ToolUIActivate activates a widget of the configured mcpui.Provider by path or unique label.
+	ToolUIActivate = "game_ui_activate"
 )
 
 var (
@@ -37,22 +43,8 @@ func (b *Bridge) runtimeInspectionTools() []automation.Tool {
 	}
 }
 
-func decodeInspectionArgs(raw []byte, dst any) error {
-	dec := json.NewDecoder(bytes.NewReader(raw))
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(dst); err != nil {
-		return err
-	}
-	var extra any
-	if err := dec.Decode(&extra); err == nil {
-		return fmt.Errorf("trailing JSON")
-	}
-	return nil
-}
-
 func (b *Bridge) handle3DNodesList(_ context.Context, raw json.RawMessage) (any, error) {
-	var args struct{}
-	if err := decodeInspectionArgs(raw, &args); err != nil {
+	if _, err := decodeArgs[struct{}](raw); err != nil {
 		return nil, fmt.Errorf("%s: %w", Tool3DNodesList, err)
 	}
 	if b.cfg.ThreeD == nil {
@@ -64,10 +56,10 @@ func (b *Bridge) handle3DNodesList(_ context.Context, raw json.RawMessage) (any,
 }
 
 func (b *Bridge) handle3DNodeInspect(_ context.Context, raw json.RawMessage) (any, error) {
-	var args struct {
+	args, err := decodeArgs[struct {
 		Path string `json:"path"`
-	}
-	if err := decodeInspectionArgs(raw, &args); err != nil {
+	}](raw)
+	if err != nil {
 		return nil, fmt.Errorf("%s: %w", Tool3DNodeInspect, err)
 	}
 	if b.cfg.ThreeD == nil {
@@ -81,8 +73,7 @@ func (b *Bridge) handle3DNodeInspect(_ context.Context, raw json.RawMessage) (an
 }
 
 func (b *Bridge) handle3DCamera(_ context.Context, raw json.RawMessage) (any, error) {
-	var args struct{}
-	if err := decodeInspectionArgs(raw, &args); err != nil {
+	if _, err := decodeArgs[struct{}](raw); err != nil {
 		return nil, fmt.Errorf("%s: %w", Tool3DCamera, err)
 	}
 	if b.cfg.ThreeD == nil {
@@ -92,11 +83,11 @@ func (b *Bridge) handle3DCamera(_ context.Context, raw json.RawMessage) (any, er
 }
 
 func (b *Bridge) handle3DRaycast(_ context.Context, raw json.RawMessage) (any, error) {
-	var args struct {
+	args, err := decodeArgs[struct {
 		Origin    mcp3d.Vec3 `json:"origin"`
 		Direction mcp3d.Vec3 `json:"direction"`
-	}
-	if err := decodeInspectionArgs(raw, &args); err != nil {
+	}](raw)
+	if err != nil {
 		return nil, fmt.Errorf("%s: %w", Tool3DRaycast, err)
 	}
 	if b.cfg.ThreeD == nil {
@@ -114,8 +105,7 @@ func (b *Bridge) handle3DRaycast(_ context.Context, raw json.RawMessage) (any, e
 }
 
 func (b *Bridge) handleUITree(_ context.Context, raw json.RawMessage) (any, error) {
-	var args struct{}
-	if err := decodeInspectionArgs(raw, &args); err != nil {
+	if _, err := decodeArgs[struct{}](raw); err != nil {
 		return nil, fmt.Errorf("%s: %w", ToolUITree, err)
 	}
 	if b.cfg.UI == nil {
@@ -125,11 +115,11 @@ func (b *Bridge) handleUITree(_ context.Context, raw json.RawMessage) (any, erro
 }
 
 func (b *Bridge) handleUIActivate(_ context.Context, raw json.RawMessage) (any, error) {
-	var args struct {
+	args, err := decodeArgs[struct {
 		Target string       `json:"target"`
 		Action mcpui.Action `json:"action"`
-	}
-	if err := decodeInspectionArgs(raw, &args); err != nil {
+	}](raw)
+	if err != nil {
 		return nil, fmt.Errorf("%s: %w", ToolUIActivate, err)
 	}
 	if b.cfg.UI == nil {

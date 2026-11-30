@@ -1,5 +1,6 @@
 // Package mcpui is experimental: its API and documented formats may change in a minor release. See the API stability policy.
-// defines the optional runtime MCP contract for game UI trees: serializable widget records, a provider the game implements over its own widgets, and a lookup by widget path or label. It imports neither gameui nor pkg/mcp, so a game links it only when it opts in. Registering MCP tools on top of it is not part of this package yet.
+//
+// Package mcpui defines the optional runtime MCP contract for game UI trees: serializable widget records, a provider the game implements over its own widgets, and a lookup by widget path or label. It imports neither gameui nor pkg/mcp, so a game links it only when it opts in. Package game/mcp registers game_ui_tree and game_ui_activate over a Provider set as mcp.Config.UI.
 package mcpui
 
 import (
