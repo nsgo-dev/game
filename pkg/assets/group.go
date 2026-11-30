@@ -32,13 +32,14 @@ const (
 )
 
 type assetSpec struct {
-	name    string
-	kind    assetKind
-	uri     string
-	img     core.ImageSource
-	sound   audio.Source
-	loader  CustomLoader
-	release func(any)
+	name        string
+	kind        assetKind
+	uri         string
+	img         core.ImageSource
+	sound       audio.Source
+	loader      CustomLoader
+	sizedLoader customSizedLoader
+	release     func(any)
 }
 
 type customEntry struct {
@@ -118,6 +119,7 @@ func (g *Group) Evictable() bool { return g != nil && g.evictable }
 //
 // Replacing the pack DLCManager.FetchGroup mounted on the group releases that pack, as Reset does; setting that same pack again keeps it.
 func (g *Group) SetFS(fsys fs.FS) *Group {
+	g.m.releaseGroupMemory(g.name)
 	if g.pack == nil || fsys != fs.FS(g.pack) {
 		g.releasePack()
 	}
@@ -191,6 +193,17 @@ func (g *Group) AddCustom(name, uri string, parse func([]byte) (any, error), rel
 		loader:  loader,
 		release: release,
 	})
+}
+
+// AddCustomLoader is like AddCustom, passing the load's cancellable context to
+// load so long parses can stop promptly on Release or scope disposal.
+// AddCustomSized is like AddCustom, but parse also returns the decoded value's memory size in bytes for a Manager configured with WithMemoryTracker. A negative size is tracked as 0.
+func (g *Group) AddCustomSized(name, uri string, parse func([]byte) (any, int64, error), release func(any)) *Group {
+	var loader customSizedLoader
+	if parse != nil {
+		loader = func(_ context.Context, data []byte) (any, int64, error) { return parse(data) }
+	}
+	return g.addSpec(assetSpec{name: name, kind: kindCustom, uri: uri, sizedLoader: loader, release: release})
 }
 
 // AddCustomLoader is like AddCustom, passing the load's cancellable context to
@@ -471,11 +484,12 @@ func (g *Group) startAtlas(gen uint64, loadCtx context.Context, readFn func(cont
 	remoteImgURI, _, remoteImg := g.m.remote.resolveImageURI(spec.img, ratio)
 	prefetch := needsPrefetch(spec.img) && !remoteImg
 	var (
-		parsed    *sprite.Atlas
-		parsedLen int64
-		parsedOK  bool
-		imgOK     = !prefetch
-		failed    bool
+		parsed              *sprite.Atlas
+		parsedLen           int64
+		parsedOK            bool
+		imgOK               = !prefetch
+		imgWidth, imgHeight int
+		failed              bool
 	)
 	finish := func(err error) {
 		if failed || !g.isActive(gen) {
@@ -487,8 +501,12 @@ func (g *Group) startAtlas(gen uint64, loadCtx context.Context, readFn func(cont
 			return
 		}
 		if parsedOK && imgOK {
+			if parsed.PageWidth <= 0 || parsed.PageHeight <= 0 {
+				parsed.PageWidth, parsed.PageHeight = imgWidth, imgHeight
+			}
 			g.atlases[spec.name] = parsed
 			g.rawBytes[spec.name] = parsedLen
+			g.m.trackAtlasMemory(g, spec)
 			g.completeItem(gen)
 		}
 	}
@@ -585,6 +603,7 @@ func (g *Group) loadSoundSpec(gen uint64, name string, src audio.Source) {
 				return
 			}
 			g.sounds[name] = s
+			g.m.trackSoundMemory(g, assetSpec{name: name})
 			g.completeItem(gen)
 		})
 	})
@@ -611,6 +630,7 @@ func (g *Group) startImage(gen uint64, loadCtx context.Context, ratio float32, s
 				}
 				g.images[spec.name] = resolved
 				g.rawBytes[spec.name] = int64(len(data))
+				g.m.trackImageMemory(g, spec, core.Size{})
 				g.completeItem(gen)
 			})
 		}()
@@ -618,15 +638,16 @@ func (g *Group) startImage(gen uint64, loadCtx context.Context, ratio float32, s
 	}
 	if needsPrefetch(spec.img) {
 		g.m.cx.Run(func() {
-			g.m.cx.PrefetchImage(spec.img, func(ok bool) {
+			g.m.cx.ImageSize(spec.img, func(size core.Size, err error) {
 				if !g.isActive(gen) {
 					return
 				}
-				if !ok {
-					g.failLoad(gen, fmt.Errorf("assets: image %q (%s): failed to prefetch", spec.name, spec.img.URI))
+				if err != nil {
+					g.failLoad(gen, fmt.Errorf("assets: image %q (%s): failed to read size: %w", spec.name, spec.img.URI, err))
 					return
 				}
 				g.images[spec.name] = spec.img
+				g.m.trackImageMemory(g, spec, size)
 				g.completeItem(gen)
 			})
 		})
@@ -637,6 +658,7 @@ func (g *Group) startImage(gen uint64, loadCtx context.Context, ratio float32, s
 			return
 		}
 		g.images[spec.name] = spec.img
+		g.m.trackImageMemory(g, spec, core.Size{})
 		g.completeItem(gen)
 	})
 }
@@ -658,6 +680,7 @@ func (g *Group) startBytes(gen uint64, loadCtx context.Context, readFn func(cont
 				return
 			}
 			g.bytes[spec.name] = data
+			g.m.trackBytesMemory(g, spec)
 			g.completeItem(gen)
 		})
 	}()
@@ -676,7 +699,10 @@ func (g *Group) startCustom(gen uint64, loadCtx context.Context, readFn func(con
 			return
 		}
 		var val any = data
-		if spec.loader != nil {
+		var sizedBytes int64
+		if spec.sizedLoader != nil {
+			val, sizedBytes, err = spec.sizedLoader(loadCtx, data)
+		} else if spec.loader != nil {
 			val, err = spec.loader(loadCtx, data)
 			if err != nil {
 				g.m.postWithCleanup(nil, func() {
@@ -703,6 +729,7 @@ func (g *Group) startCustom(gen uint64, loadCtx context.Context, readFn func(con
 			}
 			g.custom[spec.name] = customEntry{value: val, release: spec.release}
 			g.rawBytes[spec.name] = dataLen
+			g.m.trackCustomMemory(g, spec, val, dataLen, sizedBytes, spec.sizedLoader != nil)
 			g.completeItem(gen)
 		})
 	}()
@@ -764,6 +791,7 @@ func (g *Group) failLoad(gen uint64, err error) {
 	waiters := g.waiters
 	g.waiters = nil
 	g.unpinRemote()
+	g.m.releaseGroupMemory(g.name)
 	g.releaseLoadedValues()
 	g.state = stateFailed
 	g.loaded = 0
@@ -805,6 +833,7 @@ func (g *Group) Release() {
 }
 
 func (g *Group) releaseResources(updateSignals bool) {
+	g.m.releaseGroupMemory(g.name)
 	g.gen++
 	if g.loadCancel != nil {
 		g.loadCancel()

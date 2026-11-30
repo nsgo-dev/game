@@ -78,6 +78,16 @@ func TestAnAsepriteExportLoadsWithItsTagsAsAnimations(t *testing.T) {
 	}
 }
 
+func TestLoadAtlasRecordsPageSize(t *testing.T) {
+	a, err := sprite.LoadAtlas(heroImage, []byte(`{"frames":{"idle":{"frame":{"x":0,"y":0,"w":8,"h":8}}},"meta":{"size":{"w":64,"h":32}}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if a.PageWidth != 64 || a.PageHeight != 32 {
+		t.Fatalf("atlas page size = %dx%d, want 64x32", a.PageWidth, a.PageHeight)
+	}
+}
+
 func TestATexturePackerExportLoadsInTheImagesPoints(t *testing.T) {
 	// meta.scale is 2: the 2x image's pixels are halved into points, and pivots scale with the untrimmed size in points.
 	want := map[string]sprite.Frame{

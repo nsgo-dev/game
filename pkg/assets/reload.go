@@ -84,6 +84,7 @@ func (m *Manager) Reload(uri string, data []byte) ([]string, error) {
 			default:
 				continue
 			}
+			g.m.trackReloadedMemory(g, spec)
 			names = append(names, spec.name)
 		}
 	}
@@ -300,13 +301,14 @@ type reloadJob struct {
 	imgOnly  bool
 	curImage core.ImageSource
 
-	data    []byte
-	img     core.ImageSource
-	imgOK   bool
-	atlas   *sprite.Atlas
-	custom  any
-	readErr error
-	err     error
+	data        []byte
+	img         core.ImageSource
+	imgOK       bool
+	atlas       *sprite.Atlas
+	custom      any
+	customBytes int64
+	readErr     error
+	err         error
 }
 
 func (g *Group) reloadReadAssetFunc() func(context.Context, string) ([]byte, error) {
@@ -447,12 +449,15 @@ func (j *reloadJob) fetch(ctx context.Context) {
 		j.atlas = atlas
 	case kindCustom:
 		var val any = data
-		if j.spec.loader != nil {
+		switch {
+		case j.spec.sizedLoader != nil:
+			val, j.customBytes, err = j.spec.sizedLoader(ctx, data)
+		case j.spec.loader != nil:
 			val, err = j.spec.loader(ctx, data)
-			if err != nil {
-				j.err = fmt.Errorf("assets: custom %q: %w", name, err)
-				return
-			}
+		}
+		if err != nil {
+			j.err = fmt.Errorf("assets: custom %q: %w", name, err)
+			return
 		}
 		j.custom = val
 	}
@@ -552,6 +557,7 @@ func (j *reloadJob) apply(m *Manager) bool {
 				return false
 			}
 			cur.Image = j.img
+			m.trackReloadedMemory(g, spec)
 			return true
 		}
 		*cur = *j.atlas
@@ -575,6 +581,11 @@ func (j *reloadJob) apply(m *Manager) bool {
 		j.custom = nil
 	default:
 		return false
+	}
+	if spec.kind == kindCustom {
+		m.trackCustomMemory(g, spec, g.custom[spec.name].value, int64(len(j.data)), j.customBytes, spec.sizedLoader != nil)
+	} else {
+		m.trackReloadedMemory(g, spec)
 	}
 	return true
 }

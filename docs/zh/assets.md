@@ -33,10 +33,11 @@ level1 := mgr.Group("level1").
 | --- | --- |
 | `AddAtlas(name, jsonURI, img)` | 后台读取并用 `sprite.LoadAtlas` 解析，若 `img` 为 URI 则同时预取图片。 |
 | `AddSound(name, src)` | 通过 `audio.LoadSound` 解码短音效。 |
-| `AddImage(name, src)` | 通过 `core.Scope.PrefetchImage` 预取 URI 图片源。 |
+| `AddImage(name, src)` | 通过 `core.Scope` 的图片加载器预取 URI 图片源。 |
 | `AddBytes(name, uri)` | 后台读取 `uri` 的原始字节。 |
 | `AddCustom(name, uri, parse, release)` | 后台读取并调用 `parse` 解析；释放资源组或取消加载时调用 `release(val)`。 |
 | `AddCustomLoader(name, uri, load, release)` | 与 `AddCustom` 相同，并向 `load` 传入可取消的 `context.Context`。 |
+| `AddCustomSized(name, uri, parse, release)` | 与 `AddCustom` 相同，但 `parse` 还会返回解码值的内存字节数，供 `WithMemoryTracker` 统计。 |
 
 对于不需要分组的单次加载，`Manager` 也提供 `LoadAtlas`、`LoadSound`、`LoadBytes` 和 `LoadCustom`。
 
@@ -70,6 +71,33 @@ mgr.ReleaseGroup("level1")
 释放操作会关闭组内所有已加载的 `*audio.Sound`，执行自定义 `release` 回调，丢弃图集、图片与字节引用供 GC 回收，取消尚未完成的加载，并将进度重置为 `0` 以便日后重新加载。当 `Manager` 所属的 `cx` 作用域销毁时，所有资源组也会自动释放，延迟返回的结果会被安全丢弃而不会泄漏。
 
 > 将解码后的图集图片固定在 NSGo 的 64 源画布缓存之外由 [nsgo#1127](https://github.com/nsgo-dev/nsgo/issues/1127) 跟踪。
+
+## 跟踪解码后的资源内存
+
+向 Manager 传入 [`gamedebug.MemoryTracker`](gamedebug.md#跟踪资源内存)，即可自动统计资源组中每个成功加载的资源，并可选择设置 `OnBudget` 回调：
+
+```go
+mem := debug.NewMemoryTracker()
+mem.SetBudget("level1", 64<<20)
+mem.SetTotalBudget(256 << 20)
+
+mgr := assets.NewManager(cx,
+	assets.WithMemoryTracker(mem),
+	assets.WithOnBudget(func(group string, err error) {
+		if group == "" {
+			log.Printf("总资源内存预算：%v", err)
+			return
+		}
+		log.Printf("%s 资源组内存预算：%v", group, err)
+	}),
+)
+```
+
+图集与图片按解码后的 RGBA 像素（`宽 × 高 × 4`）统计，尺寸取自图集的 `meta.size`（`PageWidth` 与 `PageHeight`）或加载时读取的图片头。音效使用当前 NSGo API 可得的解码 PCM 估算值（按时长以 44.1 kHz、16-bit 双声道计算）。原始字节使用实际长度。普通自定义资源在实现 `MemoryBytes() int64` 时使用该值，字节切片或字符串使用其长度，其他情况使用源数据长度；解析器知道解码后的实际大小时，应使用 `AddCustomSized`。负的自定义大小按零统计。
+
+重复加载会替换同名条目，不会重复累加。`Reload`、`ReloadAsset` 与 `ReloadGroup` 在成功替换后更新大小；资源组加载失败会清除已统计的部分资源，重载失败则保留原资源及其统计。`Release`、`Reset`、Manager 销毁和资源组加载失败都会取消对应统计。调用 `SetFS` 也会取消该组当前已加载资源的统计；随后调用 `Release` 和 `Load`，即可从新文件系统重新加载并统计。
+
+加载或重载使某个资源组或总用量越过预算时，预算回调触发一次；只有用量回到预算内并再次越界时才会再次触发。空资源组名表示总预算。越过预算不会阻止加载；调试浮层会高亮超出预算的资源组与总用量。在 `-tags release` 构建下，统计与回调均编译为空操作。
 
 ## LoadingScreen
 
