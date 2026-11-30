@@ -72,25 +72,33 @@ func TestJointChainsDefaultSettings(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			w, chain := makeRigidChain3D(tc.links, tc.horizontal, tc.endMass)
 			rest := float32(tc.links) * 0.2
-			for range 600 {
-				w.Step(time.Second / 60)
-			}
-			var length float32
-			for i, joint := range chain.joints {
-				near := joint.BodyB.Pos.Add(joint.BodyB.Rot.RotateVec(joint.LocalAnchorB))
-				far := near
-				if i+1 < len(chain.joints) {
-					next := chain.joints[i+1]
-					far = next.BodyA.Pos.Add(next.BodyA.Rot.RotateVec(next.LocalAnchorA))
+			measure := func() float32 {
+				var length float32
+				for i, joint := range chain.joints {
+					near := joint.BodyB.Pos.Add(joint.BodyB.Rot.RotateVec(joint.LocalAnchorB))
+					far := near
+					if i+1 < len(chain.joints) {
+						next := chain.joints[i+1]
+						far = next.BodyA.Pos.Add(next.BodyA.Rot.RotateVec(next.LocalAnchorA))
+					}
+					length += near.Dist(far)
 				}
-				length += near.Dist(far)
+				last := chain.joints[len(chain.joints)-1]
+				near := last.BodyB.Pos.Add(last.BodyB.Rot.RotateVec(last.LocalAnchorB))
+				far := chain.bodies[len(chain.bodies)-1].Pos.Add(chain.bodies[len(chain.bodies)-1].Rot.RotateVec(chain.tail))
+				return length + near.Dist(far)
 			}
-			last := chain.joints[len(chain.joints)-1]
-			near := last.BodyB.Pos.Add(last.BodyB.Rot.RotateVec(last.LocalAnchorB))
-			far := chain.bodies[len(chain.bodies)-1].Pos.Add(chain.bodies[len(chain.bodies)-1].Rot.RotateVec(chain.tail))
-			length += near.Dist(far)
-			if stretch := float32(math.Abs(float64(length-rest))) / rest; stretch >= tc.tolerance {
-				t.Fatalf("chain length = %.5f, rest = %.2f, stretch = %.3f%% (want < %.1f%%)", length, rest, stretch*100, tc.tolerance*100)
+			maxStretch := float32(0)
+			for step := 0; step < 600; step++ {
+				w.Step(time.Second / 60)
+				stretch := float32(math.Abs(float64(measure()-rest))) / rest
+				if stretch > maxStretch {
+					maxStretch = stretch
+				}
+			}
+			length := measure()
+			if stretch := float32(math.Abs(float64(length-rest))) / rest; stretch >= tc.tolerance || maxStretch >= tc.tolerance {
+				t.Fatalf("chain length = %.5f, rest = %.2f, final stretch = %.3f%%, max stretch = %.3f%% (want < %.1f%%)", length, rest, stretch*100, maxStretch*100, tc.tolerance*100)
 			}
 		})
 	}

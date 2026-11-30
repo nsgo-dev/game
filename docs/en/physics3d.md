@@ -6,7 +6,7 @@ import "github.com/nsgo-dev/game/pkg/physics3d"
 
 Compact, deterministic 3D collision detection, raycasting, rigid-body dynamics, and a kinematic character controller written in pure Go.
 
-`World.Substeps` defaults to 4 and advances gravity, contacts, joints, and positions in smaller deterministic steps, each running `SolverIterations` solver passes. Set it to a positive value to choose another count. Breakable joints are checked once after the last substep against the largest per-substep reaction, so `ReactionForce` and `ReactionTorque` stay in Newtons and N*m. `World.EnablePositionCleanup` (off by default) adds four non-linear joint position passes after the last substep. Both settings are stored in `WorldSnapshot` version 5; older snapshots restore with the default substep count and cleanup off.
+`World.Substeps` defaults to 4 and advances gravity, contacts, joints, and positions in smaller deterministic steps, each running `SolverIterations` solver passes. Set it to a positive value to choose another count. Breakable joints are checked once after the last substep against the largest per-substep reaction, so `ReactionForce` and `ReactionTorque` stay in Newtons and N*m. `World.EnablePositionCleanup` (off by default) adds four non-linear joint position passes after the last substep. The deterministic long-chain checks cover 20- and 40-link hanging and swinging chains plus a 100:1 end-mass chain, and measure peak stretch throughout the run so transient drift cannot hide behind a stable final pose. Both settings are stored in `WorldSnapshot` version 5; older snapshots restore with the default substep count and cleanup off.
 
 ## Architectural Decision (#180)
 

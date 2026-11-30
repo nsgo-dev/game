@@ -77,8 +77,29 @@ func TestRigidJointChainsDefaultSettings(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			rw, chain := makeRigidChain2D(tc.links, tc.horizontal, tc.endMass)
 			rest := float64(tc.links * 10)
-			for range 600 {
+			measure := func() float64 {
+				var length float64
+				for i, joint := range chain.joints {
+					near := joint.B.LocalToWorld(joint.AnchorB)
+					far := near
+					if i+1 < len(chain.joints) {
+						next := chain.joints[i+1]
+						far = next.A.LocalToWorld(next.AnchorA)
+					}
+					length += math.Hypot(float64(far.X-near.X), float64(far.Y-near.Y))
+				}
+				last := chain.joints[len(chain.joints)-1]
+				near := last.B.LocalToWorld(last.AnchorB)
+				far := chain.bodies[len(chain.bodies)-1].LocalToWorld(chain.tail)
+				return length + math.Hypot(float64(far.X-near.X), float64(far.Y-near.Y))
+			}
+			maxStretch := 0.0
+			for step := 0; step < 600; step++ {
 				rw.Step(time.Second / 60)
+				stretch := math.Abs(measure()-rest) / rest
+				if stretch > maxStretch {
+					maxStretch = stretch
+				}
 			}
 			for i, joint := range chain.joints {
 				pa := joint.A.LocalToWorld(joint.AnchorA)
@@ -87,21 +108,9 @@ func TestRigidJointChainsDefaultSettings(t *testing.T) {
 					t.Fatalf("joint %d separation = %.4f px", i, separation)
 				}
 			}
-			var got float64
-			for i, joint := range chain.joints {
-				near := joint.B.LocalToWorld(joint.AnchorB)
-				far := near
-				if i+1 < len(chain.joints) {
-					far = chain.joints[i+1].A.LocalToWorld(chain.joints[i+1].AnchorA)
-				}
-				got += math.Hypot(float64(far.X-near.X), float64(far.Y-near.Y))
-			}
-			last := chain.joints[len(chain.joints)-1]
-			near := last.B.LocalToWorld(last.AnchorB)
-			far := chain.bodies[len(chain.bodies)-1].LocalToWorld(chain.tail)
-			got += math.Hypot(float64(far.X-near.X), float64(far.Y-near.Y))
-			if stretch := math.Abs(got-rest) / rest; stretch >= tc.tolerance {
-				t.Fatalf("chain length = %.4f, rest = %.1f, stretch = %.3f%% (want < %.1f%%), sleeping=%v", got, rest, stretch*100, tc.tolerance*100, chain.bodies[tc.links-1].Sleeping())
+			got := measure()
+			if stretch := math.Abs(got-rest) / rest; stretch >= tc.tolerance || maxStretch >= tc.tolerance {
+				t.Fatalf("chain length = %.4f, rest = %.1f, final stretch = %.3f%%, max stretch = %.3f%% (want < %.1f%%), sleeping=%v", got, rest, stretch*100, maxStretch*100, tc.tolerance*100, chain.bodies[tc.links-1].Sleeping())
 			}
 		})
 	}
