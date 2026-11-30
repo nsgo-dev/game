@@ -318,14 +318,33 @@ func TestRestartFromThePauseMenuResumesTheSound(t *testing.T) {
 	}
 }
 
-func TestBackgroundPausesTheRun(t *testing.T) {
-	app, g := startPlaying(t)
-	app.SetEnvironment(core.Environment{Lifecycle: core.LifecycleBackground})
-	app.Advance(time.Second)
-	app.SetEnvironment(core.Environment{Lifecycle: core.LifecycleActive})
-	app.Advance(2 * step)
-	if !g.paused.GetUntracked() || !app.Exists("id:pause-menu") {
-		t.Fatal("the run did not pause as the app went to the background")
+func TestLifecycleLossPausesTheRun(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		lifecycle core.Lifecycle
+	}{
+		{"inactive", core.LifecycleInactive},
+		{"background", core.LifecycleBackground},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			app, g := startPlaying(t)
+			elapsed := g.run.elapsed
+			app.SetEnvironment(core.Environment{Lifecycle: tc.lifecycle})
+			app.Advance(time.Second)
+			if !g.paused.GetUntracked() || !app.Exists("id:pause-menu") || g.run.elapsed != elapsed {
+				t.Fatal("the run did not stop and show the pause menu on lifecycle loss")
+			}
+			app.SetEnvironment(core.Environment{Lifecycle: core.LifecycleActive})
+			app.Advance(2 * step)
+			if !g.paused.GetUntracked() || !app.Exists("id:pause-menu") || g.run.elapsed != elapsed {
+				t.Fatal("the run resumed on return to active")
+			}
+			app.Press("id:resume")
+			app.Advance(2 * step)
+			if g.paused.GetUntracked() || g.run.elapsed <= elapsed {
+				t.Fatal("the Resume button did not restart the run")
+			}
+		})
 	}
 }
 

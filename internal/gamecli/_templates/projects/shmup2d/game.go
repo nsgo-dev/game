@@ -116,9 +116,9 @@ func newShooter(cx *core.Scope) (*shooter, error) {
 	g.bombSpr.Alpha = 0.7
 	g.bombIcon = sprite.Batch{Atlas: data.atlas, Sprites: []*sprite.Sprite{&g.bombSpr}}
 
-	// A run pauses as the app goes to the background, so the player comes back to the pause menu rather than straight into the bullets. The run's own pause shows the menu and the menu's Resume lifts it; the loop's sticky PauseOnLeave would never be lifted.
+	// The run's pause stops gameplay on focus loss or backgrounding. Resume in the pause menu lifts it when the player returns.
 	cx.Effect(func() {
-		if cx.Env().Lifecycle() == core.LifecycleBackground {
+		if cx.Env().Lifecycle() != core.LifecycleActive {
 			g.setPaused(true)
 		}
 	})

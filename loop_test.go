@@ -1,8 +1,10 @@
 package game_test
 
 import (
+	"context"
 	"fmt"
 	"math"
+	"slices"
 	"testing"
 	"time"
 
@@ -145,6 +147,46 @@ func TestOnLeaveRunsOnceOnLeavingAndOnceOnBackgroundingButNotOnReturn(t *testing
 	app.Advance(time.Second / 60)
 	if fmt.Sprint(leaves) != "[false true]" {
 		t.Fatalf("OnLeave got %v, want [false true]: once on leaving, once on backgrounding, none on the way back", leaves)
+	}
+}
+
+func TestOnLeaveAtQuitOnlyRunsForLiveLoop(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		lifecycle core.Lifecycle
+		before    []string
+		after     []string
+	}{
+		{"active", core.LifecycleActive, nil, []string{"leave false", "other quit hook"}},
+		{"inactive", core.LifecycleInactive, []string{"leave false"}, []string{"leave false", "leave false", "other quit hook"}},
+		{"background", core.LifecycleBackground, []string{"leave true"}, []string{"leave true", "other quit hook"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var events []string
+			var root *core.Scope
+			stopped := &game.Loop{OnLeave: func(bool) { events = append(events, "stopped loop") }}
+			live := &game.Loop{OnLeave: func(background bool) {
+				events = append(events, fmt.Sprintf("leave %t", background))
+			}}
+			app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
+				root = cx
+				stop := stopped.Run(cx)
+				stop()
+				live.Run(cx)
+				cx.OnQuit(func(context.Context) { events = append(events, "other quit hook") })
+				return core.View{}
+			})
+			app.SetEnvironment(core.Environment{Lifecycle: tc.lifecycle})
+			if !slices.Equal(events, tc.before) {
+				t.Fatalf("before quit: events = %q, want %q", events, tc.before)
+			}
+			// Run the same shutdown hooks the host runs when the graph quits.
+			app.Post(func() { root.Quitting() })
+			app.Settle()
+			if !slices.Equal(events, tc.after) {
+				t.Fatalf("after quit: events = %q, want %q", events, tc.after)
+			}
+		})
 	}
 }
 
