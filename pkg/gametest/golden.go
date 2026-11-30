@@ -296,7 +296,7 @@ func RenderOps(width, height int, d *core.Drawing, opts ...RenderOptions) *image
 			}
 			px, py := cur.m.apply(float64(op.X+op.X1), float64(op.Y+op.Y1))
 			scale := max(1, int(math.Round(cur.m.scale())))
-			drawBitmapText(dst, int(math.Round(px)), int(math.Round(py))-7*scale, op.Text, sr, sg, sb, sa, scale)
+			drawBitmapText(dst, int(math.Round(px)), int(math.Round(py))-7*scale, op.Text, sr, sg, sb, sa, scale, cur.composite)
 		case core.DrawClear:
 			clearTransformedRect(dst, cur.m, float64(op.X), float64(op.Y), float64(op.W), float64(op.H))
 		case core.DrawImage:
