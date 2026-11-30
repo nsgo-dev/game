@@ -296,8 +296,23 @@ func (r *Report) Summary() string {
 			fmt.Fprintf(&b, "  [%s] %s = %s\n", status, name, val)
 		}
 	}
+	failedBaselines := 0
+	for _, bl := range r.Baselines {
+		status := "MET"
+		if !bl.Passed {
+			status = "MISSED"
+			failedBaselines++
+		}
+		fmt.Fprintf(&b, "  [%s] Baseline %s", status, bl.Name)
+		if bl.Note != "" {
+			fmt.Fprintf(&b, " (%s)", bl.Note)
+		}
+		b.WriteString("\n")
+	}
 	if missed := r.MissedMetrics(); len(missed) > 0 {
 		fmt.Fprintf(&b, "Result: FAILED (%d of %d goals missed)\n", len(missed), countGoalMetrics(r.Metrics))
+	} else if failedBaselines > 0 {
+		fmt.Fprintf(&b, "Result: FAILED (%d of %d baselines missed)\n", failedBaselines, len(r.Baselines))
 	} else {
 		fmt.Fprintf(&b, "Result: PASSED (%d runs)\n", r.SeedCount)
 	}

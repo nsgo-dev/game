@@ -188,3 +188,20 @@ func TestEnteringARoomSlidesTheCameraAndFreezesThePlayer(t *testing.T) {
 		t.Fatalf("camera bounds %+v after the slide, want the ravine's", bounds)
 	}
 }
+
+func TestSceneMarkersDriveRuntimeStart(t *testing.T) {
+	d := mustLoadData()
+	if d.scene == nil {
+		t.Fatal("loadData did not load the editor scene")
+	}
+	w, err := newWorld(d, 320, 180)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := w.start; got.X != 32 || got.Y != 146 {
+		t.Fatalf("scene-backed start = (%v,%v), want (32,146)", got.X, got.Y)
+	}
+	if w.goal != [2]int{65, 9} {
+		t.Fatalf("scene-backed goal = %v, want [65 9]", w.goal)
+	}
+}

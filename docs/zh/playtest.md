@@ -100,7 +100,7 @@ metrics:
   - `reference.winRate` 是所配置机器人在各种子运行中必须达到的最低胜率，取值 `0` 到 `1`。
   - `degraded` 用 `reactionScale`（`reactionMin` / `reactionMax` 的倍率）、`dropRate`（丢弃其动作的比例，取值 `0` 到 `1`）或两者削弱同一个机器人，并用 `maxWinRate`、`margin`（低于参考胜率的最小差值）或两者限制它的胜率。
 
-  `playtest.report.yaml` 有对应的可选 `baselines` 列表，每项策略一条，包含 `name`（`idle`、`reference` 或 `degraded`）、`passed`，以及测得的 `outcome` 或 `winRate`。`playtest.Run` 使用相同的种子执行声明的 idle 与 degraded 策略并填写报告；策略失败时报告也会失败。`Collector.Win` 与 `Collector.Lose` 可为基线检查标记明确结果。
+  `playtest.report.yaml` 有对应的可选 `baselines` 列表，每项策略一条，包含 `name`（`idle`、`reference` 或 `degraded`）、`passed`，以及测得的 `outcome` 或 `winRate`。`playtest.Run` 使用相同的种子执行声明的 idle 与 degraded 策略并填写报告；策略失败时报告也会失败；报告摘要把每条策略列为 `[MET]` 或 `[MISSED]` 并附说明，例如有多少次 idle 运行按时达到了结果。`Collector.Win` 与 `Collector.Lose` 可为基线检查标记明确结果。
 
 ## 在 Go 代码中上报指标
 

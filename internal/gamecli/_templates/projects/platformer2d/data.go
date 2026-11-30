@@ -6,6 +6,7 @@ import (
 
 	"github.com/nsgo-dev/game/pkg/platformer"
 	"github.com/nsgo-dev/game/pkg/rooms"
+	"github.com/nsgo-dev/game/pkg/sceneformat"
 )
 
 // The game's data files, embedded so the game runs the same on every target without reading files at run time. Edit them and rebuild; the tests check that each one is valid and canonical.
@@ -22,6 +23,8 @@ var (
 	//
 	//go:embed data/player.yaml
 	playerYAML []byte
+	//go:embed scenes/level1.scene.yaml
+	runtimeLevelSceneYAML []byte
 )
 
 // gameData is the parsed contents of the data files.
@@ -29,6 +32,7 @@ type gameData struct {
 	level  *Level
 	rooms  *rooms.Map
 	player platformer.Config
+	scene  *sceneformat.SceneDoc
 }
 
 // loadData parses the embedded data files.
@@ -45,7 +49,11 @@ func loadData() (gameData, error) {
 	if err != nil {
 		return gameData{}, fmt.Errorf("data/player.yaml: %w", err)
 	}
-	return gameData{level: lvl, rooms: rm, player: cfg}, nil
+	scene, err := sceneformat.Parse(runtimeLevelSceneYAML)
+	if err != nil {
+		return gameData{}, fmt.Errorf("scenes/level1.scene.yaml: %w", err)
+	}
+	return gameData{level: lvl, rooms: rm, player: cfg, scene: scene}, nil
 }
 
 // mustLoadData is loadData for data embedded in the binary, which the tests keep valid.
