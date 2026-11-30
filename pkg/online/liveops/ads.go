@@ -2,6 +2,7 @@ package liveops
 
 import (
 	"errors"
+	"fmt"
 	"sync"
 	"time"
 )
@@ -33,17 +34,18 @@ var (
 	// ErrAdNoFill is the error an AdHost returns or passes to done when the platform has no ad to show; Ads reports it as AdNoFill.
 	ErrAdNoFill = errors.New("liveops: no ad fill")
 	// ErrAdBusy is returned when a show is requested while another ad is still showing.
-	ErrAdBusy    = errors.New("liveops: an ad is already showing")
+	ErrAdBusy = errors.New("liveops: an ad is already showing")
+	// ErrAdPlacement is returned when Ads was built from an AdsConfig with placements and a show names a placement the config does not declare, or one declared with another kind.
+	ErrAdPlacement = errors.New("liveops: unknown ad placement")
 	errNilAdHost = errors.New("liveops: nil ad host")
 )
 
-// AdHost is the host platform bridge. Show must invoke done at most once, with ended true only when a rewarded video played to the end; Ads ignores any further calls. An error wrapping ErrAdNoFill means the platform had no ad to show.
+// AdHost is the host platform bridge. placement is the placement's unitId when Ads was built by NewAds from an AdsConfig that declares placements, and the name the game passed otherwise. Show must invoke done at most once, with ended true only when a rewarded video played to the end; Ads ignores any further calls. An error wrapping ErrAdNoFill means the platform had no ad to show.
 type AdHost interface {
 	Show(kind AdKind, placement string, done func(ended bool, err error)) error
 }
 
-// AdsOptions wires an AdHost to the game lifecycle. Config supplies the
-// interstitial cap and interval declared in ads.yaml.
+// AdsOptions wires an AdHost to the game lifecycle. Config supplies the interstitial cap, interval and placements declared in ads.yaml.
 type AdsOptions struct {
 	Host       AdHost
 	Config     *AdsConfig
@@ -54,12 +56,18 @@ type AdsOptions struct {
 	ResetInput func()
 }
 
-// NewAds constructs an Ads lifecycle wrapper from a validated configuration.
+// NewAds constructs an Ads lifecycle wrapper from a validated configuration. When Config declares placements, every show must name one of them with the matching kind, and the host receives its unitId.
 func NewAds(options AdsOptions) *Ads {
 	a := &Ads{Host: options.Host, Disabled: options.Disabled, Now: options.Now, Pause: options.Pause, Mute: options.Mute, ResetInput: options.ResetInput}
 	if options.Config != nil {
 		a.InterstitialInterval = options.Config.InterstitialInterval
 		a.InterstitialCap = options.Config.InterstitialCap
+		if len(options.Config.Placements) > 0 {
+			a.placements = make(map[string]AdPlacement, len(options.Config.Placements))
+			for _, p := range options.Config.Placements {
+				a.placements[p.Name] = p
+			}
+		}
 	}
 	return a
 }
@@ -78,6 +86,20 @@ type Ads struct {
 	shown                int
 	last                 time.Time
 	active               bool
+	// placements maps the placement names NewAds read from an AdsConfig to their declarations; nil passes the game's placement name to the host unchanged.
+	placements map[string]AdPlacement
+}
+
+// unit returns the name the host is asked to show for placement: its unitId when NewAds read placements from an AdsConfig, and placement itself otherwise.
+func (a *Ads) unit(kind AdKind, placement string) (string, error) {
+	if a.placements == nil {
+		return placement, nil
+	}
+	p, ok := a.placements[placement]
+	if !ok || p.Kind != kind {
+		return "", fmt.Errorf("%w: %q is not a declared %s placement", ErrAdPlacement, placement, kind)
+	}
+	return p.UnitID, nil
 }
 
 func (a *Ads) now() time.Time {
@@ -95,6 +117,11 @@ func (a *Ads) ShowRewarded(placement string, done func(AdResult)) error {
 	if done == nil {
 		done = func(AdResult) {}
 	}
+	unit, err := a.unit(Rewarded, placement)
+	if err != nil {
+		done(AdFailed)
+		return err
+	}
 	a.mu.Lock()
 	if a.active {
 		a.mu.Unlock()
@@ -103,7 +130,7 @@ func (a *Ads) ShowRewarded(placement string, done func(AdResult)) error {
 	}
 	a.active = true
 	a.mu.Unlock()
-	return a.show(Rewarded, placement, done)
+	return a.show(Rewarded, unit, done)
 }
 
 // ShowInterstitial enforces Disabled, the per-session cap and the minimum interval, reporting AdCapped when any of them blocks the show.
@@ -113,6 +140,11 @@ func (a *Ads) ShowInterstitial(placement string, done func(AdResult)) error {
 	}
 	if done == nil {
 		done = func(AdResult) {}
+	}
+	unit, err := a.unit(Interstitial, placement)
+	if err != nil {
+		done(AdFailed)
+		return err
 	}
 	if a.Disabled != nil && a.Disabled() {
 		done(AdCapped)
@@ -136,7 +168,7 @@ func (a *Ads) ShowInterstitial(placement string, done func(AdResult)) error {
 		done(AdCapped)
 		return nil
 	}
-	return a.show(Interstitial, placement, done)
+	return a.show(Interstitial, unit, done)
 }
 
 // ShowBanner asks the host to show a banner placement. Banners do not consume
@@ -148,6 +180,11 @@ func (a *Ads) ShowBanner(placement string, done func(AdResult)) error {
 	}
 	if done == nil {
 		done = func(AdResult) {}
+	}
+	unit, err := a.unit(Banner, placement)
+	if err != nil {
+		done(AdFailed)
+		return err
 	}
 	if a.Disabled != nil && a.Disabled() {
 		done(AdCapped)
@@ -161,7 +198,7 @@ func (a *Ads) ShowBanner(placement string, done func(AdResult)) error {
 	}
 	a.active = true
 	a.mu.Unlock()
-	return a.show(Banner, placement, done)
+	return a.show(Banner, unit, done)
 }
 
 // show runs one host show with a.active already set, pausing the game and resetting input around it and reporting exactly one result.

@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/nsgo-dev/game/pkg/ai"
 	"github.com/nsgo-dev/game/pkg/animclip"
@@ -1197,6 +1198,42 @@ func TestRemindersSchemaShapeAndValidation(t *testing.T) {
 	} {
 		if err := s.ValidateYAML([]byte(bad)); err == nil {
 			t.Fatalf("reminders schema accepted invalid YAML:\n%s", bad)
+		}
+	}
+}
+
+func TestAdsSchemaShapeAndValidation(t *testing.T) {
+	s := schemaAt(t, liveops.AdsSchemaURL)
+	if s.Schema != jsonschema.Draft07 || s.ID != liveops.AdsSchemaURL {
+		t.Fatalf("$schema %q, $id %q", s.Schema, s.ID)
+	}
+	if version := s.Property("version"); version == nil || version.Const != int64(liveops.AdsVersion) {
+		t.Fatalf("version property = %+v", version)
+	}
+	data, err := os.ReadFile(filepath.Join(root, "pkg", "online", "liveops", "testdata", "ads.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.ValidateYAML(data); err != nil {
+		t.Fatalf("ads schema refused testdata/ads.yaml: %v", err)
+	}
+	encoded, err := liveops.EncodeAds(&liveops.AdsConfig{Version: liveops.AdsVersion, InterstitialInterval: 90 * time.Second})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.ValidateYAML(encoded); err != nil {
+		t.Fatalf("ads schema refused EncodeAds output %q: %v", encoded, err)
+	}
+	for _, bad := range []string{
+		"version: 1\nunknownKey: true\n",
+		"version: 2\n",
+		"version: 1\ninterstitialCap: -1\n",
+		"version: 1\ninterstitialInterval: 30\n",
+		"version: 1\nplacements:\n  - name: revive\n    kind: popup\n    unitId: u\n",
+		"version: 1\nplacements:\n  - name: revive\n    kind: rewarded\n",
+	} {
+		if err := s.ValidateYAML([]byte(bad)); err == nil {
+			t.Fatalf("ads schema accepted invalid YAML:\n%s", bad)
 		}
 	}
 }
