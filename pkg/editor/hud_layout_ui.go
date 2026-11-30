@@ -2529,6 +2529,21 @@ func drawHUDNodeVisual(d *core.Drawing, p theme.Palette, ed *Editor, n *gameui.S
 			drawHUDNodeText(d, p, ed, n, txt, fg, x, y, w, h, sc, overflow)
 		}
 
+	case gameui.NodePrompt, gameui.NodeActionBar:
+		if bg != 0 {
+			d.SetFillColor(bg).BeginPath().RoundRect(x, y, w, h, radius).Fill()
+		}
+		txt := n.Action
+		if n.Type == gameui.NodeActionBar {
+			txt = strings.Join(n.Actions, "   ")
+		} else if n.Label != "" {
+			txt = n.Label
+			if caption, ok := ed.hudLookupText(loc, n.Label); ok {
+				txt = caption
+			}
+		}
+		drawHUDNodeText(d, p, ed, n, txt, fg, x, y, w, h, sc, overflow)
+
 	case gameui.NodeLabel:
 		if bg != 0 {
 			if radius == 0 {

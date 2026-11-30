@@ -308,6 +308,8 @@ type checker struct {
 	sceneObjs map[string]map[string]bool
 	// l10nByRoot caches discovered l10n string table keys per project root.
 	l10nByRoot map[string]*l10nIndex
+	// actionsByRoot caches declared input actions from game.yaml per project root.
+	actionsByRoot map[string]map[string]bool
 	// audioByRoot caches declared audio concurrency groups from game.yaml per project root.
 	audioByRoot map[string]*soundProjectAudio
 	// varsByRoot caches declared flow variables per project root for validating dialogue scripts.

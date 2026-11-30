@@ -18,6 +18,8 @@ Add a versioned `*.screen.yaml` format (`ScreenFormatVersion = 1`, published sch
 - `EncodeScreen` writes canonical 2-space YAML prefixed with `# yaml-language-server: $schema=https://game.nsgo.dev/schemas/screen.v1.json`, dropping zero `offset`/`padding` structs and sorting `deviceClasses` in canonical order (`phone`, `tablet`, `desktop`, `ultrawide`) for deterministic lossless round-trips checked by `formattest.Run`.
 - `validScreenUID` validates 13-character lowercase Crockford base-32 UIDs inline in `gameui` rather than importing `packages/game/resource`, because `resource/theme.go` imports `gameui`.
 
+The [input prompts note](2026-11-30-screen-input-prompts.md) describes the `prompt` and `action_bar` nodes and their runtime input sources.
+
 ### Runtime building, layout, and focus
 
 - New `gameui` widgets (`ColorRect`, `SpriteRow`, `TouchStick`, `TouchButton`, and `ScreenCanvas`) implement `Widget` directly so `BuildScreen` returns a standard `*Root` and `*SpatialNavigator` (wrapped in `*BuiltScreen`).

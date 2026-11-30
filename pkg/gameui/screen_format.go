@@ -51,6 +51,10 @@ const (
 	NodeContainer ScreenNodeType = "container"
 	// NodeImageProgress displays a read-only progress meter built from layered under/progress/over images with a directional or radial fill.
 	NodeImageProgress ScreenNodeType = "image_progress"
+	// NodePrompt displays the current binding for an input action.
+	NodePrompt ScreenNodeType = "prompt"
+	// NodeActionBar displays an ordered row of prompts for this screen's actions.
+	NodeActionBar ScreenNodeType = "action_bar"
 )
 
 // ScreenAnchor positions a node against one of nine reference points or fills its parent bounds.
@@ -160,7 +164,7 @@ type ScreenNodeDoc struct {
 	// ID uniquely identifies this node within the screen.
 	ID string `yaml:"id" schema:"required,minLength=1"`
 	// Type selects the widget or container kind.
-	Type ScreenNodeType `yaml:"type" schema:"required,enum=vbox|hbox|label|button|sprite_row|color_rect|touch_stick|touch_button|container|image_progress"`
+	Type ScreenNodeType `yaml:"type" schema:"required,enum=vbox|hbox|label|button|sprite_row|color_rect|touch_stick|touch_button|container|image_progress|prompt|action_bar"`
 	// Anchor positions the node relative to the screen or safe area: one of the nine anchor points or fill.
 	Anchor ScreenAnchor `yaml:"anchor,omitempty" schema:"enum=top_left|top_center|top_right|center_left|center|center_right|bottom_left|bottom_center|bottom_right|fill"`
 	// Offset shifts the node from its anchor in virtual points. For right and bottom anchors, positive values inset inward from that edge.
@@ -173,12 +177,18 @@ type ScreenNodeDoc struct {
 	Width float32 `yaml:"width,omitempty" schema:"minimum=0"`
 	// Height is the node's fixed height in virtual points (0 uses intrinsic or container-determined height).
 	Height float32 `yaml:"height,omitempty" schema:"minimum=0"`
-	// Padding is the node's inner padding in virtual points (vbox, hbox, label, button).
+	// Padding is the node's inner padding in virtual points (vbox, hbox, label, button, prompt, action_bar).
 	Padding *ScreenPaddingDoc `yaml:"padding,omitempty"`
-	// Spacing is the gap between children of a vbox, hbox, or sprite_row in virtual points.
+	// Spacing is the gap between children of a vbox, hbox, sprite_row, prompt, or action_bar in virtual points.
 	Spacing float32 `yaml:"spacing,omitempty" schema:"minimum=0"`
 	// TextKey names a localized string in the project's l10n tables (such as "hud.hint.lever") for label, button, and touch_button nodes. Screen files store localization keys rather than literal text.
 	TextKey string `yaml:"textKey,omitempty"`
+	// Action names the input action displayed by a prompt node.
+	Action string `yaml:"action,omitempty" schema:"minLength=1"`
+	// Label names an optional localized caption displayed alongside a prompt.
+	Label string `yaml:"label,omitempty" schema:"minLength=1"`
+	// Actions lists the input actions displayed by an action_bar in authored order.
+	Actions []string `yaml:"actions,omitempty" schema:"minItems=1"`
 	// FocusOrder sets the explicit keyboard/gamepad focus traversal order (1-based; 0 means not explicitly ordered) on button and touch_button nodes.
 	FocusOrder int `yaml:"focusOrder,omitempty" schema:"minimum=0"`
 	// TouchHitSize is the touch target diameter in virtual points for touch_stick, touch_button, or touch-interactive buttons.
@@ -209,13 +219,13 @@ type ScreenNodeDoc struct {
 	Max float32 `yaml:"max,omitempty"`
 	// Value is the image_progress node's initial value; game code updates the widget's Value at runtime.
 	Value float32 `yaml:"value,omitempty"`
-	// FontSize overrides the text font size in virtual points for label, button, and touch_button nodes.
+	// FontSize overrides the text font size in virtual points for label, button, touch_button, prompt, and action_bar nodes.
 	FontSize float32 `yaml:"fontSize,omitempty" schema:"minimum=0"`
-	// TextColor is an optional CSS color string parsed with core.ParseColor for text (label, button, touch_button) or the thumbstick knob (touch_stick).
+	// TextColor is an optional CSS color string parsed with core.ParseColor for text (label, button, touch_button, prompt, action_bar) or the thumbstick knob (touch_stick).
 	TextColor string `yaml:"textColor,omitempty"`
 	// Background is an optional CSS color string parsed with core.ParseColor for the node's fill (all node types except image_progress; icon fallback tint on sprite_row and ring base on touch_stick).
 	Background string `yaml:"background,omitempty"`
-	// CornerRadius is an optional corner radius in virtual points (vbox, hbox, container, label, button, color_rect).
+	// CornerRadius is an optional corner radius in virtual points (vbox, hbox, container, label, button, color_rect, prompt, action_bar).
 	CornerRadius float32 `yaml:"cornerRadius,omitempty" schema:"minimum=0"`
 	// Children are nested child nodes for container types (vbox, hbox, container).
 	Children []ScreenNodeDoc `yaml:"children,omitempty"`
@@ -423,7 +433,7 @@ func validateScreenNode(n *ScreenNodeDoc, path []any, depth int, parentClasses d
 	seenIDs[n.ID] = true
 
 	if !isValidNodeType(n.Type) {
-		return loaderr.Errorf(fieldPath("type"), "use one of vbox, hbox, label, button, sprite_row, color_rect, touch_stick, touch_button, container, or image_progress", "gameui: node %q has unknown type %q", n.ID, n.Type)
+		return loaderr.Errorf(fieldPath("type"), "use one of vbox, hbox, label, button, sprite_row, color_rect, touch_stick, touch_button, container, image_progress, prompt, or action_bar", "gameui: node %q has unknown type %q", n.ID, n.Type)
 	}
 	if n.Anchor != "" && !isValidAnchor(n.Anchor) {
 		return loaderr.Errorf(fieldPath("anchor"), "use one of top_left, top_center, top_right, center_left, center, center_right, bottom_left, bottom_center, bottom_right, or fill", "gameui: node %q has unknown anchor %q", n.ID, n.Anchor)
@@ -452,7 +462,7 @@ func validateScreenNode(n *ScreenNodeDoc, path []any, depth int, parentClasses d
 	}
 	if n.Padding != nil {
 		if !nodeSupportsPadding(n.Type) {
-			return loaderr.Errorf(fieldPath("padding"), "remove padding; only vbox, hbox, label, and button nodes support padding", "gameui: node %q of type %q does not support padding", n.ID, n.Type)
+			return loaderr.Errorf(fieldPath("padding"), "remove padding; only vbox, hbox, label, button, prompt, and action_bar nodes support padding", "gameui: node %q of type %q does not support padding", n.ID, n.Type)
 		}
 		for _, side := range []struct {
 			name string
@@ -469,7 +479,7 @@ func validateScreenNode(n *ScreenNodeDoc, path []any, depth int, parentClasses d
 		}
 	}
 	if n.Spacing != 0 && !nodeSupportsSpacing(n.Type) {
-		return loaderr.Errorf(fieldPath("spacing"), "remove spacing; only vbox, hbox, and sprite_row nodes support spacing", "gameui: node %q of type %q does not support spacing", n.ID, n.Type)
+		return loaderr.Errorf(fieldPath("spacing"), "remove spacing; only vbox, hbox, sprite_row, prompt, and action_bar nodes support spacing", "gameui: node %q of type %q does not support spacing", n.ID, n.Type)
 	}
 	if !isNonNegFinite32(n.Spacing) {
 		return loaderr.Errorf(fieldPath("spacing"), "set spacing to a non-negative number", "gameui: node %q spacing must be non-negative, got %v", n.ID, n.Spacing)
@@ -481,6 +491,34 @@ func validateScreenNode(n *ScreenNodeDoc, path []any, depth int, parentClasses d
 		if strings.TrimSpace(n.TextKey) != n.TextKey || strings.IndexFunc(n.TextKey, unicode.IsControl) >= 0 {
 			return loaderr.Errorf(fieldPath("textKey"), "set textKey to a localization key without surrounding spaces or control characters", "gameui: node %q has invalid textKey %q", n.ID, n.TextKey)
 		}
+	}
+	if n.Type == NodePrompt {
+		if !validPromptAction(n.Action) {
+			return loaderr.Errorf(fieldPath("action"), "name an input action declared in game.yaml", "gameui: node %q has invalid or missing action %q", n.ID, n.Action)
+		}
+	} else if n.Action != "" || n.Label != "" {
+		field := "action"
+		if n.Action == "" {
+			field = "label"
+		}
+		return loaderr.Errorf(fieldPath(field), "use action and label on prompt nodes", "gameui: node %q of type %q does not support %s", n.ID, n.Type, field)
+	}
+	if n.Label != "" && (strings.TrimSpace(n.Label) != n.Label || strings.IndexFunc(n.Label, unicode.IsControl) >= 0) {
+		return loaderr.Errorf(fieldPath("label"), "set label to a localization key without surrounding spaces or control characters", "gameui: node %q has invalid label %q", n.ID, n.Label)
+	}
+	if n.Type == NodeActionBar {
+		if len(n.Actions) == 0 {
+			return loaderr.Errorf(fieldPath("actions"), "list the actions this screen displays", "gameui: node %q requires a non-empty actions list", n.ID)
+		}
+		seen := make(map[string]bool, len(n.Actions))
+		for i, action := range n.Actions {
+			if !validPromptAction(action) || seen[action] {
+				return loaderr.Errorf(fieldPath("actions", i), "list distinct input actions declared in game.yaml", "gameui: node %q lists an invalid or repeated action %q", n.ID, action)
+			}
+			seen[action] = true
+		}
+	} else if len(n.Actions) > 0 {
+		return loaderr.Errorf(fieldPath("actions"), "use actions on action_bar nodes", "gameui: node %q of type %q does not support actions", n.ID, n.Type)
 	}
 	if n.FocusOrder != 0 && !nodeSupportsFocusOrder(n.Type) {
 		return loaderr.Errorf(fieldPath("focusOrder"), "remove focusOrder; only button and touch_button nodes support focusOrder", "gameui: node %q of type %q does not support focusOrder", n.ID, n.Type)
@@ -597,15 +635,15 @@ func validateScreenNode(n *ScreenNodeDoc, path []any, depth int, parentClasses d
 	if !isFinite32(n.Value) {
 		return loaderr.Errorf(fieldPath("value"), "set value to a finite number", "gameui: node %q value must be finite, got %v", n.ID, n.Value)
 	}
-	if n.FontSize != 0 && !nodeSupportsText(n.Type) {
-		return loaderr.Errorf(fieldPath("fontSize"), "remove fontSize; only label, button, and touch_button nodes support fontSize", "gameui: node %q of type %q does not support fontSize", n.ID, n.Type)
+	if n.FontSize != 0 && !nodeSupportsTextStyle(n.Type) {
+		return loaderr.Errorf(fieldPath("fontSize"), "remove fontSize; this node does not display styled text", "gameui: node %q of type %q does not support fontSize", n.ID, n.Type)
 	}
 	if !isNonNegFinite32(n.FontSize) {
 		return loaderr.Errorf(fieldPath("fontSize"), "set fontSize to a non-negative number", "gameui: node %q fontSize must be non-negative, got %v", n.ID, n.FontSize)
 	}
 	if n.TextColor != "" {
 		if !nodeSupportsTextColor(n.Type) {
-			return loaderr.Errorf(fieldPath("textColor"), "remove textColor; only label, button, touch_button, and touch_stick nodes support textColor", "gameui: node %q of type %q does not support textColor", n.ID, n.Type)
+			return loaderr.Errorf(fieldPath("textColor"), "remove textColor; this node does not display styled text or a thumbstick", "gameui: node %q of type %q does not support textColor", n.ID, n.Type)
 		}
 		if _, err := core.ParseColor(n.TextColor); err != nil {
 			return loaderr.Errorf(fieldPath("textColor"), "write textColor as a CSS color such as #ffffff or rgba(255,255,255,0.9)", "gameui: node %q invalid textColor %q: %v", n.ID, n.TextColor, err)
@@ -620,7 +658,7 @@ func validateScreenNode(n *ScreenNodeDoc, path []any, depth int, parentClasses d
 		}
 	}
 	if n.CornerRadius != 0 && !nodeSupportsCornerRadius(n.Type) {
-		return loaderr.Errorf(fieldPath("cornerRadius"), "remove cornerRadius; only vbox, hbox, container, label, button, and color_rect nodes support cornerRadius", "gameui: node %q of type %q does not support cornerRadius", n.ID, n.Type)
+		return loaderr.Errorf(fieldPath("cornerRadius"), "remove cornerRadius; this node does not draw a rounded background", "gameui: node %q of type %q does not support cornerRadius", n.ID, n.Type)
 	}
 	if !isNonNegFinite32(n.CornerRadius) {
 		return loaderr.Errorf(fieldPath("cornerRadius"), "set cornerRadius to a non-negative number", "gameui: node %q cornerRadius must be non-negative, got %v", n.ID, n.CornerRadius)
@@ -639,24 +677,41 @@ func validateScreenNode(n *ScreenNodeDoc, path []any, depth int, parentClasses d
 	return nil
 }
 
+func validPromptAction(name string) bool {
+	return name != "" && strings.IndexFunc(name, func(r rune) bool {
+		return unicode.IsSpace(r) || unicode.IsControl(r)
+	}) < 0
+}
+
+func (n ScreenNodeDoc) localizationKey() (field, key string) {
+	if n.Type == NodePrompt {
+		return "label", n.Label
+	}
+	return "textKey", n.TextKey
+}
+
 func nodeSupportsSizeMode(t ScreenNodeType) bool {
 	return t == NodeLabel || t == NodeButton
 }
 
 func nodeSupportsPadding(t ScreenNodeType) bool {
-	return t == NodeVBox || t == NodeHBox || t == NodeLabel || t == NodeButton
+	return t == NodeVBox || t == NodeHBox || t == NodeLabel || t == NodeButton || t == NodePrompt || t == NodeActionBar
 }
 
 func nodeSupportsSpacing(t ScreenNodeType) bool {
-	return t == NodeVBox || t == NodeHBox || t == NodeSpriteRow
+	return t == NodeVBox || t == NodeHBox || t == NodeSpriteRow || t == NodePrompt || t == NodeActionBar
 }
 
 func nodeSupportsText(t ScreenNodeType) bool {
 	return t == NodeLabel || t == NodeButton || t == NodeTouchButton
 }
 
+func nodeSupportsTextStyle(t ScreenNodeType) bool {
+	return nodeSupportsText(t) || t == NodePrompt || t == NodeActionBar
+}
+
 func nodeSupportsTextColor(t ScreenNodeType) bool {
-	return t == NodeLabel || t == NodeButton || t == NodeTouchButton || t == NodeTouchStick
+	return nodeSupportsTextStyle(t) || t == NodeTouchStick
 }
 
 func nodeSupportsFocusOrder(t ScreenNodeType) bool {
@@ -680,7 +735,7 @@ func nodeSupportsBackground(t ScreenNodeType) bool {
 }
 
 func nodeSupportsCornerRadius(t ScreenNodeType) bool {
-	return t == NodeVBox || t == NodeHBox || t == NodeContainer || t == NodeLabel || t == NodeButton || t == NodeColorRect
+	return t == NodeVBox || t == NodeHBox || t == NodeContainer || t == NodeLabel || t == NodeButton || t == NodeColorRect || t == NodePrompt || t == NodeActionBar
 }
 
 func formatDeviceClasses(classes []DeviceClass) string {
@@ -698,7 +753,7 @@ func (t ScreenNodeType) IsContainer() bool {
 
 func isValidNodeType(t ScreenNodeType) bool {
 	switch t {
-	case NodeVBox, NodeHBox, NodeLabel, NodeButton, NodeSpriteRow, NodeColorRect, NodeTouchStick, NodeTouchButton, NodeContainer, NodeImageProgress:
+	case NodeVBox, NodeHBox, NodeLabel, NodeButton, NodeSpriteRow, NodeColorRect, NodeTouchStick, NodeTouchButton, NodeContainer, NodeImageProgress, NodePrompt, NodeActionBar:
 		return true
 	default:
 		return false
@@ -793,6 +848,7 @@ func (doc *ScreenDoc) Clone() *ScreenDoc {
 
 func cloneScreenNode(n ScreenNodeDoc) ScreenNodeDoc {
 	out := n
+	out.Actions = slices.Clone(n.Actions)
 	if n.Offset != nil {
 		off := *n.Offset
 		out.Offset = &off

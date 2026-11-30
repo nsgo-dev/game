@@ -26,8 +26,9 @@ nodes:
         sprite: art/heart.png
         spriteCount: 3
       - id: hint
-        type: label
-        textKey: hud.hint.lever
+        type: prompt
+        action: jump
+        label: hud.hint.lever
 `
 	enYAML := `version: 1
 locale: en

@@ -78,7 +78,7 @@ type flatScreenNode struct {
 // CheckScreen checks doc against the HUD/menu screen quality rules:
 //   - touch areas under 44 pt on phones and tablets;
 //   - localized text overflowing its box at any reference device size (Phone 19.5:9 with notch, Tablet 4:3, Desktop 16:9, Ultrawide 21:9);
-//   - textKey entries missing from any project locale;
+//   - textKey and prompt label entries missing from any project locale;
 //   - text under 4.5:1 WCAG contrast against its own fill.
 func CheckScreen(doc *ScreenDoc, opts ScreenCheckOptions) []ScreenIssue {
 	if doc == nil {
@@ -228,17 +228,18 @@ func CheckScreen(doc *ScreenDoc, opts ScreenCheckOptions) []ScreenIssue {
 			// Report missing keys for this locale first.
 			present := make(map[string]string)
 			for _, fn := range nodes {
-				if fn.doc.TextKey == "" {
+				field, key := fn.doc.localizationKey()
+				if key == "" {
 					continue
 				}
-				txt, ok := lookup(fn.doc.TextKey)
+				txt, ok := lookup(key)
 				if !ok {
 					issues = append(issues, ScreenIssue{
 						Code:     IssueMissingTextKey,
 						NodeID:   fn.doc.ID,
-						NodePath: appendPath(fn.path, "textKey"),
+						NodePath: appendPath(fn.path, field),
 						Locale:   loc,
-						Message:  fmt.Sprintf("node %q (locale %q): textKey %q is missing from locale %q", fn.doc.ID, loc, fn.doc.TextKey, loc),
+						Message:  fmt.Sprintf("node %q (locale %q): %s %q is missing from locale %q", fn.doc.ID, loc, field, key, loc),
 					})
 					continue
 				}
@@ -343,7 +344,7 @@ func CheckScreen(doc *ScreenDoc, opts ScreenCheckOptions) []ScreenIssue {
 				if rec == nil {
 					continue
 				}
-				field := "textKey"
+				field, key := fn.doc.localizationKey()
 				if fn.doc.SizeMode != SizeFitText && fn.doc.Width > 0 {
 					field = "width"
 				}
@@ -359,7 +360,7 @@ func CheckScreen(doc *ScreenDoc, opts ScreenCheckOptions) []ScreenIssue {
 					Devices:  rec.devices,
 					Message: fmt.Sprintf(
 						"node %q (locale %q): text for key %q overflows %s pt box by %s pt%s (needs %s pt; %s)",
-						fn.doc.ID, loc, fn.doc.TextKey,
+						fn.doc.ID, loc, key,
 						formatPoints(rec.boxW), formatPoints(rec.maxOver), atScale, formatPoints(rec.neededW),
 						strings.Join(rec.devices, ", "),
 					),
@@ -371,7 +372,7 @@ func CheckScreen(doc *ScreenDoc, opts ScreenCheckOptions) []ScreenIssue {
 	// 4. Text contrast check (< 4.5:1 against its own fill).
 	for _, fn := range nodes {
 		n := fn.doc
-		if n.TextKey == "" {
+		if _, key := n.localizationKey(); key == "" && n.Type != NodePrompt && n.Type != NodeActionBar {
 			continue
 		}
 		var bg core.Color

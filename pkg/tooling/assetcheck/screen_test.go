@@ -1,6 +1,7 @@
 package assetcheck_test
 
 import (
+	"slices"
 	"strings"
 	"testing"
 	"testing/fstest"
@@ -235,5 +236,46 @@ plurals:
 		if !strings.Contains(got, sub) {
 			t.Errorf("missing expected problem %q in:\n%s", sub, got)
 		}
+	}
+}
+
+func TestCheckScreenValidatesPromptActionsAgainstOwningProject(t *testing.T) {
+	const hud = `version: 1
+designWidth: 640
+designHeight: 360
+nodes:
+  - id: hint
+    type: prompt
+    action: leap
+  - id: shortcuts
+    type: action_bar
+    actions:
+      - jump
+      - pause
+`
+	fsys := fstest.MapFS{
+		"game.yaml":               {Data: []byte(gameHead + "input:\n  actions:\n    - name: leap\n    - name: pause\n")},
+		"demo/game.yaml":          {Data: []byte(gameHead + "input:\n  actions:\n    - name: jump\n")},
+		"demo/ui/hud.screen.yaml": {Data: []byte(hud)},
+	}
+	report, err := assetcheck.Check(fsys)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, problem := range report.Problems {
+		got = append(got, problem.String())
+	}
+	want := []string{
+		`demo/ui/hud.screen.yaml:7: node "hint": input action "leap" is not declared in game.yaml input.actions`,
+		`demo/ui/hud.screen.yaml:12: node "shortcuts": input action "pause" is not declared in game.yaml input.actions`,
+	}
+	for _, issue := range want {
+		if !slices.Contains(got, issue) {
+			t.Errorf("missing %q in %v", issue, got)
+		}
+	}
+	if len(got) != len(want) {
+		t.Errorf("problems = %v, want %d", got, len(want))
 	}
 }

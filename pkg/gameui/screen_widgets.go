@@ -412,7 +412,8 @@ type ScreenCanvas struct {
 	Align        Align
 	Hidden       bool
 
-	bounds core.Bounds
+	bounds       core.Bounds
+	beforeLayout func()
 }
 
 // Bounds returns the canvas's laid-out rectangle.
@@ -526,6 +527,9 @@ func anchorRect(bounds, safeBounds core.Bounds, useSafe bool, anchor ScreenAncho
 }
 
 func (c *ScreenCanvas) layout(bounds core.Bounds, theme *Theme) {
+	if c.beforeLayout != nil {
+		c.beforeLayout()
+	}
 	c.bounds = bounds
 	safeBounds := insetSafeBounds(bounds, c.SafeArea)
 
