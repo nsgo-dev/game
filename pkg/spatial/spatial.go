@@ -22,6 +22,7 @@ type spatialEntry[ID comparable] struct {
 	minY, maxY int32
 	queryVisit uint64
 	pairVisit  uint64
+	order      uint64
 	empty      bool
 	alive      bool
 }
@@ -45,8 +46,10 @@ type Hash[ID comparable] struct {
 	freeEntries []int32
 	count       int
 
-	queryGen uint64
-	pairGen  uint64
+	queryGen       uint64
+	pairGen        uint64
+	nextOrder      uint64
+	nearestScratch []nearestCandidate
 }
 
 // NewHash returns a Hash with uniform square cells of cellSize
@@ -85,6 +88,7 @@ func (sh *Hash[ID]) Clear() {
 	sh.entries = sh.entries[:0]
 	sh.freeEntries = sh.freeEntries[:0]
 	sh.count = 0
+	sh.nextOrder = 0
 }
 
 // Insert adds id with bounds to the spatial hash. If id is already present,
@@ -112,11 +116,13 @@ func (sh *Hash[ID]) Insert(id ID, bounds core.Bounds) {
 		maxX:   maxX,
 		minY:   minY,
 		maxY:   maxY,
+		order:  sh.nextOrder,
 		empty:  !ok,
 		alive:  true,
 	}
 	sh.idToIndex[id] = eIdx
 	sh.count++
+	sh.nextOrder++
 
 	if ok {
 		sh.addToCells(eIdx, minX, maxX, minY, maxY)

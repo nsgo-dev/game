@@ -49,3 +49,14 @@ hits = grid.QueryCircle(playerPos, 96, hits[:0])
 ```
 
 宽相阶段先访问圆的包围单元格或象限，再检查每个实体包围盒上距离圆心最近的点。负数、非有限或空圆会原样返回输出切片。
+
+## 最近邻查询
+
+`Hash` 和 `Quadtree` 按查询点到各实体包围盒最近点的距离查找。`Nearest` 返回 ID、以点为单位的距离，以及是否找到匹配项。`KNearest` 按距离顺序追加最多 `k` 个 ID。过滤函数可以为 `nil`，表示接受所有 ID。距离上限 `maxDist` 包含边界。`0` 只查找接触查询点的实体，正无穷表示无距离限制。
+
+```go
+target, distance, ok := grid.Nearest(playerPos, 96, isEnemy)
+allies = grid.KNearest(playerPos, 4, 64, isAlly, allies[:0])
+```
+
+距离相同时按较早的插入顺序优先。更新实体保留其顺序，删除后重新插入会获得新的顺序。复用输出缓冲区可在预热后做到查询零分配。过滤函数执行期间须避免访问正在查询的索引。

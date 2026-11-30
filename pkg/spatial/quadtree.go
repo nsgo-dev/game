@@ -20,6 +20,7 @@ type qtEntry[ID comparable] struct {
 	bounds  core.Bounds
 	nodeIdx int32
 	pos     int32
+	order   uint64
 	alive   bool
 }
 
@@ -38,10 +39,12 @@ type Quadtree[ID comparable] struct {
 	nodes     []qtNode
 	usedNodes int
 
-	idToIndex   map[ID]int32
-	entries     []qtEntry[ID]
-	freeEntries []int32
-	count       int
+	idToIndex      map[ID]int32
+	entries        []qtEntry[ID]
+	freeEntries    []int32
+	count          int
+	nextOrder      uint64
+	nearestScratch []nearestCandidate
 }
 
 // NewQuadtree returns a Quadtree covering world. When a leaf exceeds maxItems
@@ -91,15 +94,23 @@ func (qt *Quadtree[ID]) Clear() {
 	qt.entries = qt.entries[:0]
 	qt.freeEntries = qt.freeEntries[:0]
 	qt.count = 0
+	qt.nextOrder = 0
 }
 
 // Insert adds id with bounds to the quadtree. If id is already present, its
 // bounds are replaced.
 func (qt *Quadtree[ID]) Insert(id ID, bounds core.Bounds) {
-	if _, exists := qt.idToIndex[id]; exists {
+	order := qt.nextOrder
+	if eIdx, exists := qt.idToIndex[id]; exists {
+		order = qt.entries[eIdx].order
 		qt.Remove(id)
+	} else {
+		qt.nextOrder++
 	}
+	qt.insert(id, bounds, order)
+}
 
+func (qt *Quadtree[ID]) insert(id ID, bounds core.Bounds, order uint64) {
 	var eIdx int32
 	if n := len(qt.freeEntries); n > 0 {
 		eIdx = qt.freeEntries[n-1]
@@ -114,6 +125,7 @@ func (qt *Quadtree[ID]) Insert(id ID, bounds core.Bounds) {
 		bounds:  bounds,
 		nodeIdx: -1,
 		pos:     -1,
+		order:   order,
 		alive:   true,
 	}
 	qt.idToIndex[id] = eIdx
@@ -166,8 +178,9 @@ func (qt *Quadtree[ID]) Update(id ID, bounds core.Bounds) {
 		e.bounds = bounds
 		return
 	}
+	order := e.order
 	qt.Remove(id)
-	qt.Insert(id, bounds)
+	qt.insert(id, bounds, order)
 }
 
 // Query appends all IDs whose bounds intersect area to out and returns the
