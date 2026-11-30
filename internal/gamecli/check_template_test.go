@@ -59,8 +59,12 @@ func TestCheckWarnsAboutTemplateResidueWithoutFailing(t *testing.T) {
 	}
 	originLine, _ := loaderr.FindField(b, "origin")
 	nameLine, _ := loaderr.FindField(b, "name")
+	ruleAndDataFiles := []string{
+		"board.yaml", "game.go", "hud.go", "notice.go", "project.go", "render.go", "rules.go",
+		"rules.yaml", "save.go", "strings/en.yaml", "strings/zh.yaml", "table.go",
+	}
 	want := []string{
-		gameYAML + ":" + strconv.Itoa(originLine) + `: warning: 9 rule and data files still equal template "cards2d": board.yaml, game.go, hud.go, project.go, render.go, rules.go, rules.yaml, save.go, table.go; change them, or add rules or data to origin.keep for a deliberate copy`,
+		gameYAML + ":" + strconv.Itoa(originLine) + ": warning: " + strconv.Itoa(len(ruleAndDataFiles)) + ` rule and data files still equal template "cards2d": ` + strings.Join(ruleAndDataFiles, ", ") + "; change them, or add rules or data to origin.keep for a deliberate copy",
 		gameYAML + ":" + strconv.Itoa(nameLine) + `: warning: name "Suit Ladders" is still template "cards2d"'s; name the game, or add name to origin.keep`,
 		filepath.Join(dir, "README.md") + `: warning: README.md is still template "cards2d"'s; rewrite it for this game, or add readme to origin.keep`,
 	}
@@ -72,11 +76,12 @@ func TestCheckWarnsAboutTemplateResidueWithoutFailing(t *testing.T) {
 	}
 
 	// Editing every rule and data file, renaming the game and rewriting the README clears every warning.
-	for _, name := range []string{"board.yaml", "rules.yaml"} {
-		appendFile(t, filepath.Join(dir, name), "# edited\n")
-	}
-	for _, name := range []string{"game.go", "hud.go", "project.go", "render.go", "rules.go", "save.go", "table.go"} {
-		appendFile(t, filepath.Join(dir, name), "// edited\n")
+	for _, name := range ruleAndDataFiles {
+		comment := "// edited\n"
+		if filepath.Ext(name) == ".yaml" {
+			comment = "# edited\n"
+		}
+		appendFile(t, filepath.Join(dir, name), comment)
 	}
 	for _, name := range []string{project.FileName, project.NSGoFileName} {
 		p := filepath.Join(dir, name)
