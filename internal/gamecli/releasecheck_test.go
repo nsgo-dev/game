@@ -70,3 +70,49 @@ func TestMCPReleaseSelftestFailsAndReportsMissingTool(t *testing.T) {
 		t.Fatalf("documented-tools check = %+v, want a failure naming the missing tool\n%s", got.Checks, data)
 	}
 }
+
+func TestMCPReleaseSelftestWritesReportWhenProjectRootFails(t *testing.T) {
+	out := filepath.Join(t.TempDir(), "release-check.yaml")
+	a, stdout, stderr := newTestApp(t)
+	if code := run([]string{"mcp", "selftest", "-project", filepath.Join(t.TempDir(), "missing"), "-output", out}, a); code == 0 {
+		t.Fatalf("selftest passed for a missing project (stdout %s, stderr %s)", stdout, stderr)
+	}
+	data, err := os.ReadFile(out)
+	if err != nil {
+		t.Fatalf("a missing project wrote no report: %v", err)
+	}
+	report, err := decodeReleaseCheckReport(data)
+	if err != nil {
+		t.Fatalf("decode report: %v\n%s", err, data)
+	}
+	if report.Passed || len(report.Checks) != 1 || report.Checks[0].Name != "project" || report.Checks[0].Status != "fail" {
+		t.Fatalf("report = %+v, want one failed project check", report)
+	}
+}
+
+func TestMCPReleaseSelftestWritesReportWhenEndpointTempDirectoryFails(t *testing.T) {
+	dir := writeMCPFixture(t)
+	blocked := filepath.Join(t.TempDir(), "not-a-directory")
+	if err := os.WriteFile(blocked, []byte("file"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("TMPDIR", blocked)
+	t.Setenv("TMP", blocked)
+	t.Setenv("TEMP", blocked)
+	out := filepath.Join(t.TempDir(), "release-check.yaml")
+	a, stdout, stderr := newTestApp(t)
+	if code := run([]string{"mcp", "selftest", "-project", dir, "-output", out}, a); code == 0 {
+		t.Fatalf("selftest passed when its endpoint temp directory was unavailable (stdout %s, stderr %s)", stdout, stderr)
+	}
+	data, err := os.ReadFile(out)
+	if err != nil {
+		t.Fatalf("an endpoint setup failure wrote no report: %v", err)
+	}
+	report, err := decodeReleaseCheckReport(data)
+	if err != nil {
+		t.Fatalf("decode report: %v\n%s", err, data)
+	}
+	if report.Passed || len(report.Checks) != 1 || report.Checks[0].Name != "endpoint" || report.Checks[0].Status != "fail" {
+		t.Fatalf("report = %+v, want one failed endpoint check", report)
+	}
+}

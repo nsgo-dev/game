@@ -3,6 +3,7 @@ package gamecli
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"image"
 	_ "image/png"
@@ -55,20 +56,42 @@ var documentedMCPTools = []string{
 }
 
 func runMCPReleaseSelftest(a *app, dir, out string) error {
+	if out == "" {
+		out = "release-check.yaml"
+	}
+	template := filepath.Base(filepath.Clean(dir))
+	if abs, absErr := filepath.Abs(dir); absErr == nil {
+		template = filepath.Base(abs)
+	}
+	rep := releaseCheckReport{Version: releaseCheckVersion, Tag: buildTag(), OS: runtime.GOOS, Template: template, Passed: true}
+	writeEarlyFailure := func(name string, began time.Time, runErr error) error {
+		rep.Passed = false
+		rep.Checks = append(rep.Checks, releaseCheck{Name: name, Status: "fail", DurationMS: time.Since(began).Milliseconds(), Error: runErr.Error()})
+		data, reportErr := yaml.Marshal(rep)
+		if reportErr == nil {
+			reportErr = os.WriteFile(out, data, 0o644)
+		}
+		if reportErr != nil {
+			return errors.Join(runErr, fmt.Errorf("write release-check report: %w", reportErr))
+		}
+		return runErr
+	}
+	began := time.Now()
 	root, err := editormcp.ProjectRoot(dir)
 	if err != nil {
-		return err
+		return writeEarlyFailure("project", began, err)
 	}
 	// Keep the endpoint private to this invocation. A short temporary path also
 	// works on platforms with a small Unix-domain socket path limit.
+	began = time.Now()
 	endpointDir, err := os.MkdirTemp("", "gmcp")
 	if err != nil {
-		return err
+		return writeEarlyFailure("endpoint", began, err)
 	}
 	previousEndpointDir, hadEndpointDir := os.LookupEnv(editormcp.EndpointDirEnv)
 	if err := os.Setenv(editormcp.EndpointDirEnv, endpointDir); err != nil {
 		_ = os.RemoveAll(endpointDir)
-		return err
+		return writeEarlyFailure("endpoint", began, err)
 	}
 	defer func() {
 		if hadEndpointDir {
@@ -78,7 +101,6 @@ func runMCPReleaseSelftest(a *app, dir, out string) error {
 		}
 		_ = os.RemoveAll(endpointDir)
 	}()
-	rep := releaseCheckReport{Version: releaseCheckVersion, Tag: buildTag(), OS: runtime.GOOS, Template: filepath.Base(root), Passed: true}
 	check := func(name string, fn func() error) {
 		began := time.Now()
 		item := releaseCheck{Name: name, Status: "pass"}
