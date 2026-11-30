@@ -230,7 +230,7 @@ var bitmapGlyph5x7 = map[rune][7]uint8{
 	'·': {0x00, 0x00, 0x00, 0x04, 0x00, 0x00, 0x00},
 }
 
-func drawBitmapText(dst *image.RGBA, x, y int, text string, sr, sg, sb, sa float64, scale int) {
+func drawBitmapText(dst *image.RGBA, x, y int, text string, sr, sg, sb, sa float64, scale int, composite core.CompositeOp) {
 	b := dst.Bounds()
 	w, h := b.Dx(), b.Dy()
 	cx := x
@@ -259,7 +259,7 @@ func drawBitmapText(dst *image.RGBA, x, y int, text string, sr, sg, sb, sa float
 						if px < 0 || px >= w {
 							continue
 						}
-						blend(dst, px, py, sr, sg, sb, sa, core.CompositeSourceOver)
+						blend(dst, px, py, sr, sg, sb, sa, composite)
 					}
 				}
 			}
