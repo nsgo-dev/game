@@ -1,8 +1,12 @@
 # Effects chain feature example
 
-This feature sample demonstrates composing `effects.Chain` stages over a frame and using its CPU `Reference` path in tests. It is intentionally asset-free so it can be built in desktop and web smoke jobs.
+This sample composes `postfx` effects into one chain and draws it on the CPU with `Chain.Reference`, which is what a headless test compares with a golden picture. It needs no assets. The [postfx guide](../../../docs/en/postfx.md) describes the chain, its uniforms and drawing it over the game view.
 
 ```go
-chain := effects.Chain{effects.Vignette{Radius: 0.8}, effects.Flash{Amount: 0.2}}
-frame := chain.Reference(input)
+chain := postfx.MustCompile(postfx.VignetteEffect(), postfx.FlashEffect())
+frame := image.NewRGBA(image.Rect(0, 0, 64, 36)) // the game's pixels
+got, err := chain.Reference(frame, 64, 36, []core.Uniforms{
+	{"Strength": 0.8, "Radius": 0.5, "Softness": 0.4},
+	{"Amount": 0.2},
+})
 ```
