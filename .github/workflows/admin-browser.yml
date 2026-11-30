@@ -1,0 +1,51 @@
+name: Admin browser smoke
+
+on:
+  pull_request:
+    paths:
+      - "pkg/online/admin/**"
+      - "pkg/online/accounts/**"
+      - "pkg/online/cloudsave/**"
+      - "pkg/online/leaderboard/**"
+      - "pkg/online/audit/**"
+      - "tools/adminconsole-smoke/**"
+      - ".github/workflows/admin-browser.yml"
+  push:
+    branches:
+      - main
+    paths:
+      - "pkg/online/admin/**"
+      - "pkg/online/accounts/**"
+      - "pkg/online/cloudsave/**"
+      - "pkg/online/leaderboard/**"
+      - "pkg/online/audit/**"
+      - "tools/adminconsole-smoke/**"
+      - ".github/workflows/admin-browser.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  smoke:
+    name: Chromium console smoke test
+    runs-on: depot-ubuntu-24.04-4
+    timeout-minutes: 20
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: true
+          cache-dependency-path: go.sum
+      - name: Set up Bun
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: "1.4.4"
+      - name: Install Chromium
+        run: bunx --bun --package=playwright@1.60.0 playwright install --with-deps chromium
+      - name: Run browser smoke test
+        run: bunx --bun --package=playwright@1.60.0 node tools/adminconsole-smoke/browser-smoke.mjs
