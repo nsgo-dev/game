@@ -70,7 +70,6 @@ metrics:
       key: tile_visit
       aggregate: sum
       heatMap: true
-
 baselines:
   idle:
     outcome: stall

@@ -263,13 +263,16 @@ func applyBaselines(cfg *Config, makeSim SimFactory, opts RunOptions, rep *Repor
 		if err != nil {
 			return err
 		}
-		passed := true
+		held := 0
 		for _, r := range idle.Report.Runs {
 			within := r.DurationSeconds <= b.Within.Seconds()+1e-9
 			got := (b.Outcome == IdleOutcomeLose && (r.Outcome == OutcomeFailed || r.Outcome == "lose")) || (b.Outcome == IdleOutcomeStall && r.Outcome == OutcomeTimeout)
-			passed = passed && got && within
+			if got && within {
+				held++
+			}
 		}
-		rep.Baselines = append(rep.Baselines, BaselineReport{Name: BaselineIdle, Passed: passed, Outcome: b.Outcome, Note: "idle policy"})
+		passed := held == len(idle.Report.Runs)
+		rep.Baselines = append(rep.Baselines, BaselineReport{Name: BaselineIdle, Passed: passed, Outcome: b.Outcome, Note: fmt.Sprintf("%d of %d idle runs reached %s within %v", held, len(idle.Report.Runs), b.Outcome, b.Within)})
 		rep.Passed = rep.Passed && passed
 	}
 	if b := cfg.Baselines.Degraded; b != nil {

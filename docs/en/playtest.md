@@ -100,7 +100,7 @@ metrics:
   - `reference.winRate` is the minimum share of seeded runs, from `0` to `1`, the configured bot must win.
   - `degraded` weakens the same bot with `reactionScale` (a multiplier on `reactionMin` / `reactionMax`), `dropRate` (the share of its actions discarded, from `0` to `1`), or both, and limits its win rate with `maxWinRate`, `margin` (the minimum gap below the reference win rate), or both.
 
-  `playtest.report.yaml` has a matching optional `baselines` list, one entry per policy with its `name` (`idle`, `reference` or `degraded`), `passed`, and the measured `outcome` or `winRate`. `playtest.Run` executes the declared idle and degraded policies with the same seeds, fills the report, and fails the report when a policy fails. `Collector.Win` and `Collector.Lose` mark explicit outcomes for baseline checks.
+  `playtest.report.yaml` has a matching optional `baselines` list, one entry per policy with its `name` (`idle`, `reference` or `degraded`), `passed`, and the measured `outcome` or `winRate`. `playtest.Run` executes the declared idle and degraded policies with the same seeds, fills the report, and fails the report when a policy fails; the report summary lists each policy as `[MET]` or `[MISSED]` with its note, such as how many idle runs reached the outcome in time. `Collector.Win` and `Collector.Lose` mark explicit outcomes for baseline checks.
 
 ## Reporting metrics from Go
 

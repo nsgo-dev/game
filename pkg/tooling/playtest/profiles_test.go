@@ -334,6 +334,8 @@ func TestTopDownExplorerFixtureDeterminism(t *testing.T) {
 	}
 	cfg.Runs.Count = 6
 	cfg.Runs.MaxDuration = 30 * time.Second
+	// The template's baselines describe its own game, not this fixture world, and its idle.within follows the template's maxDuration, which this fixture shortens; baseline execution is covered by baseline_execution_test.go.
+	cfg.Baselines = nil
 
 	var lastWorlds []*fixtureExplorerWorld
 	makeSim := func(_ uint64, src replay.ActionSource, metrics *playtest.Collector) (playtest.Sim, error) {
@@ -602,6 +604,8 @@ func TestShooterBotFixtureDeterminismAndReactionTime(t *testing.T) {
 	}
 	cfg.Runs.Count = 8
 	cfg.Runs.MaxDuration = 10 * time.Second
+	// The template's baselines describe its own game, not this fixture world, and its idle.within follows the template's maxDuration, which this fixture shortens; baseline execution is covered by baseline_execution_test.go.
+	cfg.Baselines = nil
 
 	makeSim := func(seed uint64, src replay.ActionSource, metrics *playtest.Collector) (playtest.Sim, error) {
 		s := newFixtureShooter(seed)
@@ -878,6 +882,8 @@ func TestPuzzleSolverFindsKnownShorterSolutionAndIsDeterministic(t *testing.T) {
 	}
 	cfg.Runs.Count = 6
 	cfg.Runs.MaxDuration = 30 * time.Second
+	// The template's baselines describe its own game, not this fixture world, and its idle.within follows the template's maxDuration, which this fixture shortens; baseline execution is covered by baseline_execution_test.go.
+	cfg.Baselines = nil
 	cfg.Bot.Params["mistakeRate"] = 0.45
 
 	makeSim := playtest.NewPuzzlePackSim(levels, cfg.Bot)
@@ -1147,6 +1153,8 @@ func TestCardAIFixtureTournamentDeterminismAndMatrix(t *testing.T) {
 	}
 	cfg.Runs.Count = 2
 	cfg.Runs.MaxDuration = 3 * time.Minute
+	// The template's baselines describe its own game, not this fixture world, and its idle.within follows the template's maxDuration, which this fixture shortens; baseline execution is covered by baseline_execution_test.go.
+	cfg.Baselines = nil
 	cfg.Bot.Params["matchesPerPair"] = 12
 
 	decks := []string{"Ember", "Frost", "Thorn"}

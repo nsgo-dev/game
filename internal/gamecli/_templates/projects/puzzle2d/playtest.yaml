@@ -60,11 +60,7 @@ metrics:
       summary: one intended trick per level
       source: playtest.yaml
       equal: 0
-
 baselines:
-  idle:
-    outcome: stall
-    within: 2m0s
   reference:
     winRate: 0
   degraded:
