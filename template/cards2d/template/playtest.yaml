@@ -66,9 +66,3 @@ metrics:
       summary: answers in under 50 ms
       source: playtest.yaml
       max: 50
-baselines:
-  reference:
-    winRate: 0
-  degraded:
-    reactionScale: 2
-    maxWinRate: 1

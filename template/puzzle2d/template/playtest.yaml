@@ -60,9 +60,3 @@ metrics:
       summary: one intended trick per level
       source: playtest.yaml
       equal: 0
-baselines:
-  reference:
-    winRate: 0
-  degraded:
-    reactionScale: 2
-    maxWinRate: 1
