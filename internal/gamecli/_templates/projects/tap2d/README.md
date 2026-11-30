@@ -9,12 +9,19 @@ Tap2D is a portrait one-touch endless game for phones, browsers and mini-game sh
 - Press the south face button on a gamepad.
 - After a run ends, tap, press Space, Enter or the south button, or select Retry to start the next one.
 
+## Saving the best score
+
+Tap2D preserves the stored score if the save came from a newer version or cannot be recovered. New scores are tracked for the current session. Update the game to open a newer save.
+
+If a write fails, choose **Retry save** to write the current best score. Free up space first if the notice says storage is full. **Save details** lets you copy the slot error, game version and build for support.
+
 ## Files
 
 - `data/difficulty.yaml` is versioned, strict YAML for the starting speed, score ramp, obstacle gap and obstacle width.
 - `difficulty.go` loads and validates that data with unknown fields refused.
 - `run.go` contains deterministic, clock-driven run rules that can be tested without a window.
-- `game.go` binds the run to a fixed-step `game.Loop`, a full-screen touch canvas, a native score HUD and `save.Store`.
+- `game.go` binds the run to a fixed-step `game.Loop`, a touch canvas, a native score HUD and `save.Store`.
+- `notice.go` and `strings/` show English or Chinese save guidance and copyable details.
 - `game_test.go` tests score and retry behavior, difficulty ramping, obstacle motion and canvas output.
 
 Debug the game's Go code with [Delve](https://github.com/go-delve/delve) (`dlv` on `PATH`):

@@ -156,6 +156,8 @@ For a failed write, **Retry save** retries the current progress for each affecte
 
 [Pulse Lanes](template-rhythm.md#saving-records) keeps the record slot intact when startup cannot read it. New best clears are available for the session. If a write fails, **Retry save** saves the best clears earned so far. The notice appears on the menu and results, leaving the playfield available for the chart.
 
+[Tap2D](template-tap2d.md#saving-the-best-score) preserves a newer or unreadable best-score slot for the session. Its startup check treats a negative score as damaged, so the store can try the backup. Failed writes display a retry for the latest in-memory best score.
+
 ## Player settings (`SettingsStore` & `AccessibilitySettings`)
 
 `NewDefaultSettingsStore` (`NewFileSettingsStore` / `NewStorageSettingsStore`) persists `Settings` (`Audio`, `Bindings`, `Display`, `Controls`, `Camera`, `Locale`, `Accessibility`, `Custom`) outside save slots with the same versioned envelope and backup recovery. Call `store.Subscribe(fn)` to react whenever `Save`, `Reset`, or `Delete` succeeds (used by `a11y.NewAssistFromSettings` to keep captions, menus, and effects synchronized with `gameui.SettingsMenu`).

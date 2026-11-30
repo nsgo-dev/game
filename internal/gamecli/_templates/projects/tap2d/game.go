@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"time"
 
@@ -13,17 +14,23 @@ import (
 )
 
 const (
-	actionTap = "tap"
-	bestKey   = "best"
+	actionTap  = "tap"
+	bestKey    = "best"
+	bestPrefix = "tap2d"
 )
 
+type bestScore struct {
+	Best int `json:"best"`
+}
+
 type tapGame struct {
-	run     *run
-	actions *input.Actions
-	store   *save.Store
-	score   *core.Signal[int]
-	best    *core.Signal[int]
-	frame   *core.Signal[uint64]
+	run        *run
+	actions    *input.Actions
+	store      *save.Store
+	score      *core.Signal[int]
+	best       *core.Signal[int]
+	frame      *core.Signal[uint64]
+	saveNotice *core.Signal[saveNotice]
 }
 
 func Root(cx *core.Scope) core.Node {
@@ -34,12 +41,13 @@ func Root(cx *core.Scope) core.Node {
 		panic(err)
 	}
 	g := &tapGame{
-		run:     newRun(difficulty),
-		actions: input.NewActions(),
-		store:   save.NewStorageStore(cx.Storage(), "tap2d", save.WithVersion(1)),
-		score:   core.NewSignal(cx, 0),
-		best:    core.NewSignal(cx, 0),
-		frame:   core.NewSignal(cx, uint64(0)),
+		run:        newRun(difficulty),
+		actions:    input.NewActions(),
+		store:      save.NewStorageStore(cx.Storage(), bestPrefix, save.WithVersion(1)),
+		score:      core.NewSignal(cx, 0),
+		best:       core.NewSignal(cx, 0),
+		frame:      core.NewSignal(cx, uint64(0)),
+		saveNotice: core.NewSignal(cx, saveNotice{}),
 	}
 	g.loadBest()
 	Project.BindInput(g.actions)
@@ -48,6 +56,16 @@ func Root(cx *core.Scope) core.Node {
 	loop := &game.Loop{Rate: 60, Update: g.update, Draw: func(float64) { g.frame.Update(func(n uint64) uint64 { return n + 1 }) }}
 	loop.Run(cx)
 	return core.View{Style: core.Style{FlexGrow: 1, Background: core.RGB(0x111827)}, Children: []core.Node{
+		core.Show{
+			When: func() bool { return g.saveNotice.Get().diagnostic.Code != "" },
+			Then: g.saveNoticeView,
+		},
+		g.arenaView(),
+	}}
+}
+
+func (g *tapGame) arenaView() core.Node {
+	return core.View{Style: core.Style{FlexGrow: 1, FlexShrink: 1}, Children: []core.Node{
 		core.Canvas{TestID: "game-canvas", Label: "Tap arena", Style: core.Style{Position: core.Absolute, Top: core.Pt(0), Right: core.Pt(0), Bottom: core.Pt(0), Left: core.Pt(0)}, OnPress: func(core.PressEvent) { g.tap() }, Draw: func(d *core.Drawing, size core.Size) { g.draw(d, size) }},
 		hud(g.score, g.best, g.run, g.reset),
 	}}
@@ -64,20 +82,25 @@ func hud(score, best *core.Signal[int], r *run, reset func()) core.Node {
 }
 
 func (g *tapGame) loadBest() {
-	var s struct {
-		Best int `json:"best"`
-	}
-	if err := g.store.Load("best", &s); err == nil && s.Best >= 0 {
+	var s bestScore
+	err := g.store.LoadChecked(bestKey, &s, func() error {
+		if s.Best < 0 {
+			return fmt.Errorf("best score %d is below zero: %w", s.Best, save.ErrCorrupt)
+		}
+		return nil
+	})
+	if err == nil {
 		g.best.Set(s.Best)
+	} else if !errors.Is(err, save.ErrNotFound) {
+		g.saveNotice.Set(bestNotice(err, true))
 	}
 }
 
 func (g *tapGame) saveBest() {
-	if g.store != nil {
-		_ = g.store.Save("best", struct {
-			Best int `json:"best"`
-		}{g.best.Get()})
+	if g.store == nil || g.saveNotice.Get().blocked {
+		return
 	}
+	g.saveNotice.Set(bestNotice(g.store.Save(bestKey, bestScore{Best: g.best.Get()}), false))
 }
 
 // tap scores a tap, or starts the next run once the current one is over, so a player on a keyboard or gamepad can retry without reaching for the Retry button.

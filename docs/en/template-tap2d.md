@@ -10,4 +10,10 @@ Tap2D is a portrait-first one-touch endless game for phones, web portals and min
 - `save.Store` persists the best score between sessions.
 - Headless `nsgotest` tests cover tapping, retry, difficulty, obstacle motion and canvas output.
 
+## Saving the best score
+
+Tap2D preserves the stored score if the save came from a newer version or cannot be recovered. New scores are tracked for the current session. Update the game to open a newer save.
+
+If a write fails, choose **Retry save** to write the current best score. Free up space first if the notice says storage is full. **Save details** lets you copy the slot error, game version and build for support. The English and Chinese notices live in `strings/`.
+
 Run it from `template/tap2d/template` with `go tool nsgo dev`, or run `go tool nsgo test ./...`. Replace the procedural rectangles in `game.go` with the game's art and add platform services at the save and game-over hooks.

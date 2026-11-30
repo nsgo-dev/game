@@ -156,6 +156,8 @@ err := store.LoadChecked("slot1", &snap, func() error {
 
 [Pulse Lanes](template-rhythm.md#保存成绩)在启动时无法读取成绩槽位的情况下会保留原有存档，本次游玩仍可记录最佳成绩。如果写入失败，选择**重试保存**可写入目前的最佳通关成绩。提示显示在菜单和结算界面，闯关时保留完整的游玩区域。
 
+[Tap2D](template-tap2d.md#保存最高分)会在本次游玩中保留较新或无法读取的最高分槽位。启动时会把负分视为损坏，以便存储尝试读取备份。写入失败时，玩家可以重试保存内存中最新的最高分。
+
 ## 玩家设置（`SettingsStore` 与 `AccessibilitySettings`）
 
 `NewDefaultSettingsStore`（`NewFileSettingsStore` / `NewStorageSettingsStore`）在存档槽之外独立保存 `Settings`（包含 `Audio`、`Bindings`、`Display`、`Controls`、`Camera`、`Locale`、`Accessibility`、`Custom`），同样具备版本信封与备份恢复。调用 `store.Subscribe(fn)` 可在每次 `Save`、`Reset` 或 `Delete` 成功时收到通知（`a11y.NewAssistFromSettings` 借此与 `gameui.SettingsMenu` 实时同步字幕、菜单与特效）。
