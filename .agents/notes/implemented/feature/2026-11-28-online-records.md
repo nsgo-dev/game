@@ -14,6 +14,7 @@ Cloud saves are client-owned opaque slots, so server economies and progression h
 
 - Reuse cloud-save slots. Cloud saves are private and client-authoritative, so they cannot support public records or server-only writes.
 - Apply each record independently. Independent writes permit partial grants and lost updates when a match result retries.
+- Let each game add its own database for server-owned state. Every game would then repeat the transaction and version-conflict rules.
 
 ## Consequences
 
