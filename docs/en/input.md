@@ -151,7 +151,7 @@ Controllers are polled once per step, so a press and release that both happen be
 
 For a project that should request fullscreen at startup, set `window.fullscreen: true` in `game.yaml` and use `File.Fullscreen()` when configuring the platform window. Leave it unset when the platform or player should choose the window mode.
 
-`GlyphSet` is a strict version 1 YAML map from device families and input tokens to prompts. Install one with `PromptTable.SetGlyphSet`, then call `PromptFor(action, actions, tracker)` to resolve explicit overrides first and the action's current binding, including active mapping contexts, through the glyph set. `ParseGlyphSet` and `EncodeGlyphSet` reject unknown fields, empty entries and trailing documents.
+`GlyphSet` is a strict version 1 YAML map from device families and input tokens to prompts. Install one with `PromptTable.SetGlyphSet`, then call `PromptFor(action, actions, tracker)` to display the glyph for the current binding, including active mapping contexts. Prompts registered with `Set` or `SetMany` take priority. `DefaultPromptTable` supplies fallback prompts when the glyph set cannot resolve a binding. `ParseGlyphSet` and `EncodeGlyphSet` reject unknown fields, empty entries and trailing documents.
 
 ## Deterministic aim assist
 
@@ -550,9 +550,10 @@ v := actions.Vector("move")
 ```
 
 A vector longer than 1, such as two digital axes held at once, is scaled back to length 1 so a diagonal is no faster than a straight line; a shorter one, such as a partly tilted stick, is returned as read. Set `Raw: true` to get the two axis values as read. `BindVector` with empty `X` and `Y` unbinds the vector, and `VectorBinding(name)` returns its binding.
+
 ## Glyph sets and prompts
 
-`input.ParseGlyphSet` reads versioned glyph-set YAML and refuses unknown fields, trailing documents, empty devices or entries, returning `*loaderr.Error` with field and source location. `input.EncodeGlyphSet` validates and writes deterministic sorted YAML. `PromptTable` remains the runtime override and fallback layer, while binding-aware prompt resolution remains a follow-up.
+`input.ParseGlyphSet` reads versioned glyph-set YAML and refuses unknown fields, trailing documents, empty devices or entries, returning `*loaderr.Error` with field and source location. `input.EncodeGlyphSet` validates and writes deterministic sorted YAML.
 
 ## Pointer and touch snapshots
 
@@ -561,6 +562,3 @@ A vector longer than 1, such as two digital axes held at once, is scaled back to
 ## Contexts, vectors and trigger descriptors
 
 `Actions.PushContext` installs prioritized binding layers with physical-input consumption, and `Vector` normalizes paired axes by default. `TriggerSpec` provides a strict, serializable vocabulary for hold, tap, double-tap, chord and repeat adapters; validate it before installing a fixed-step trigger implementation.
-## Glyph sets and prompts
-
-`input.ParseGlyphSet` reads versioned glyph-set YAML and refuses unknown fields, trailing documents, empty devices or entries, returning `*loaderr.Error` with field and source location. `input.EncodeGlyphSet` validates and writes deterministic sorted YAML. `PromptTable` remains the runtime override and fallback layer, while binding-aware prompt resolution remains a follow-up.
