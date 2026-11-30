@@ -98,6 +98,7 @@ onDisagreePrivacy := func() {
 | `pkg/online/presence` | 不可用 | 仅限桌面端的丰富状态集成（Steam `ISteamFriends` 与 Discord 本地 IPC）；在 Android、iOS 与 Web 上返回 `ErrUnavailable`。无 Google 依赖（中国大陆桌面端 Steam 可用，Discord 通常不可达）。 |
 | `pkg/online/realtime` | 可用 | 纯服务端通知存储，向在线订阅者实时投递（`pkg/online/realtime`），无客户端或 Google 依赖。通过游戏自己的连接把通知送达设备，而不是 Firebase Cloud Messaging。 |
 | `pkg/online/records` | 可用 | 纯服务端版本化 JSON 记录（`pkg/online/records`），无客户端或 Google 依赖。 |
+| `pkg/online/servicehealth` | 可用 | 自托管守护进程和游戏服务器的纯服务端部署端点（`/healthz`、`/readyz`、Prometheus `/metrics`，`pkg/online/servicehealth`），无客户端或 Google 依赖。 |
 | `pkg/online/social` | 可用 | 纯服务端好友、屏蔽、群组、队伍与聊天（`pkg/online/social`），无客户端或 Google 依赖。 |
 | `pkg/online/steam` | 不可用 | Steam 成就、统计、排行榜与丰富状态的 Steamworks 边界；需要游戏提供桌面端 Steamworks `Driver`，没有时返回 `ErrUnavailable`。无 Google 依赖（中国大陆桌面端 Steam 可用）。 |
 | `pkg/online/steamworks` | 不可用 | 仅限桌面端的 Steamworks 客户端（purego）；在 Android、iOS 与 Web 上返回 `ErrUnavailable`。无 Google 依赖（中国大陆桌面端 Steam 可用）。 |
