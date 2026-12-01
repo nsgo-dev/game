@@ -819,7 +819,14 @@ func (e *Editor) HUDNodeOverride(nodeID string) (gameui.ScreenNodeOverride, bool
 	if !ok {
 		return gameui.ScreenNodeOverride{}, false
 	}
-	return ov, true
+	return cloneHUDNodeOverride(ov), true
+}
+
+func cloneHUDNodeOverride(ov gameui.ScreenNodeOverride) gameui.ScreenNodeOverride {
+	doc := (&gameui.ScreenDoc{
+		Nodes: []gameui.ScreenNodeDoc{{Overrides: map[string]gameui.ScreenNodeOverride{"_": ov}}},
+	}).Clone()
+	return doc.Nodes[0].Overrides["_"]
 }
 
 type hudOverlayFS struct {
@@ -1996,7 +2003,7 @@ func (e *Editor) SetHUDNodeOverride(nodeID string, ov gameui.ScreenNodeOverride)
 			if owner.Overrides == nil {
 				owner.Overrides = make(map[string]gameui.ScreenNodeOverride)
 			}
-			owner.Overrides[targetID] = ov
+			owner.Overrides[targetID] = cloneHUDNodeOverride(ov)
 		}
 		if _, err := gameui.ResolveScreen(doc, fsys); err != nil {
 			return err

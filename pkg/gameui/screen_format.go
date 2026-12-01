@@ -878,7 +878,7 @@ func validateScreenOverrides(nodeID string, overrides map[string]ScreenNodeOverr
 		if ov.SpriteFrame != nil && *ov.SpriteFrame != "" && (strings.TrimSpace(*ov.SpriteFrame) != *ov.SpriteFrame || strings.IndexFunc(*ov.SpriteFrame, unicode.IsControl) >= 0) {
 			return loaderr.Errorf(ovPath("spriteFrame"), "set spriteFrame to an atlas frame name without surrounding spaces or control characters", "gameui: node %q override %q has invalid spriteFrame %q", nodeID, targetID, *ov.SpriteFrame)
 		}
-		if ov.Scale != nil && *ov.Scale != "" && !isValidImageScale(*ov.Scale) {
+		if ov.Scale != nil && !isValidImageScale(*ov.Scale) {
 			return loaderr.Errorf(ovPath("scale"), "use one of simple, nine_slice, or tile", "gameui: node %q override %q has unknown scale %q", nodeID, targetID, *ov.Scale)
 		}
 		if ov.SpriteCount != nil && *ov.SpriteCount < 0 {

@@ -123,6 +123,11 @@ nodes:
 			want: "invalid textColor",
 		},
 		{
+			name: "empty override scale refused",
+			yaml: "version: 2\ndesignWidth: 640\ndesignHeight: 360\nnodes:\n  - id: play\n    screen: screens/parts/btn.screen.yaml\n    overrides:\n      img:\n        scale: \"\"\n",
+			want: "unknown scale",
+		},
+		{
 			name: "negative override width",
 			yaml: "version: 2\ndesignWidth: 640\ndesignHeight: 360\nnodes:\n  - id: play\n    screen: screens/parts/btn.screen.yaml\n    overrides:\n      frame:\n        width: -10\n",
 			want: "width must be non-negative",
@@ -439,6 +444,40 @@ func TestResolveScreenErrors(t *testing.T) {
 		le, ok := loaderr.As(err)
 		if !ok || le.Field != "nodes[0].overrides.bg.textKey" {
 			t.Fatalf("loaderr = %+v, want Field=nodes[0].overrides.bg.textKey", le)
+		}
+	})
+
+	t.Run("incompatible zero-value override field for target type", func(t *testing.T) {
+		fragYAML := "version: 1\ndesignWidth: 100\ndesignHeight: 40\nnodes:\n  - id: bg\n    type: color_rect\n"
+		cases := []struct {
+			name      string
+			override  string
+			wantField string
+			wantMsg   string
+		}{
+			{"empty textKey", "textKey: \"\"", "nodes[0].overrides.bg.textKey", "does not support textKey"},
+			{"zero fontSize", "fontSize: 0", "nodes[0].overrides.bg.fontSize", "does not support fontSize"},
+			{"false underline", "underline: false", "nodes[0].overrides.bg.underline", "does not support underline"},
+			{"zero value", "value: 0", "nodes[0].overrides.bg.value", "does not support value"},
+			{"empty titleKey", "titleKey: \"\"", "nodes[0].overrides.bg.titleKey", "does not support titleKey"},
+		}
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				mainYAML := "version: 2\ndesignWidth: 640\ndesignHeight: 360\nnodes:\n  - id: play\n    screen: screens/parts/btn.screen.yaml\n    overrides:\n      bg:\n        " + tc.override + "\n"
+				fsys := fstest.MapFS{"screens/parts/btn.screen.yaml": {Data: []byte(fragYAML)}}
+				doc, err := gameui.ParseScreen([]byte(mainYAML))
+				if err != nil {
+					t.Fatal(err)
+				}
+				_, err = gameui.ResolveScreen(doc, fsys)
+				if err == nil || !strings.Contains(err.Error(), tc.wantMsg) {
+					t.Fatalf("err = %v, want %q", err, tc.wantMsg)
+				}
+				le, ok := loaderr.As(err)
+				if !ok || le.Field != tc.wantField {
+					t.Fatalf("loaderr = %+v, want Field=%s", le, tc.wantField)
+				}
+			})
 		}
 	})
 

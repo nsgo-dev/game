@@ -1262,7 +1262,10 @@ func hudInspectorRailView(cx *core.Scope, p theme.Palette, ed *Editor, rev *core
 							}
 							n := findHUDNode(display.Nodes, selID)
 							if _, isInst := ed.HUDNodeIsInstanced(selID); isInst {
-								return hudNodeTypeLabel(n) + " · " + ed.T("hudLayout.instancedTag")
+								if lbl := hudNodeTypeLabel(n); lbl != "" {
+									return lbl + " · " + ed.T("hudLayout.instancedTag")
+								}
+								return ed.T("hudLayout.instancedTag")
 							}
 							return hudNodeTypeLabel(n)
 						},

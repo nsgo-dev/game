@@ -1009,18 +1009,18 @@ display:
 		}
 	}
 	writeLocale("en.yaml", "en", map[string]string{
-		"menu.title":   "Dungeon Run",
-		"menu.default": "Button",
-		"menu.play":    "Play",
+		"menu.title":    "Dungeon Run",
+		"menu.default":  "Button",
+		"menu.play":     "Play",
 		"menu.continue": "Continue Run",
-		"menu.quit":    "Quit",
+		"menu.quit":     "Quit",
 	})
 	writeLocale("zh-Hans.yaml", "zh-Hans", map[string]string{
-		"menu.title":   "地牢奔跑",
-		"menu.default": "按钮",
-		"menu.play":    "开始游戏",
+		"menu.title":    "地牢奔跑",
+		"menu.default":  "按钮",
+		"menu.play":     "开始游戏",
 		"menu.continue": "继续冒险",
-		"menu.quit":    "退出",
+		"menu.quit":     "退出",
 	})
 
 	fragmentYAML := `version: 1
@@ -1237,6 +1237,21 @@ func TestHUDLayoutScreenFragmentsReadOnlyAndOverrides(t *testing.T) {
 	ov, ok = ed.HUDNodeOverride("play/label")
 	if !ok || ov.SizeMode == nil || *ov.SizeMode != gameui.SizeFitText {
 		t.Fatalf("after Redo, expected play/label SizeMode=fit_text, got %+v (ok=%v)", ov, ok)
+	}
+
+	// Mutating an existing pointer field inside UpdateHUDNodeOverride must not corrupt Undo.
+	if err := ed.UpdateHUDNodeOverride("play/frame", func(ov *gameui.ScreenNodeOverride) {
+		if ov.Width == nil {
+			t.Fatal("expected play/frame Width override to be set")
+		}
+		*ov.Width = 240
+	}); err != nil {
+		t.Fatalf("UpdateHUDNodeOverride in-place pointer edit: %v", err)
+	}
+	ed.Undo()
+	ov, ok = ed.HUDNodeOverride("play/frame")
+	if !ok || ov.Width == nil || *ov.Width != 220 {
+		t.Fatalf("after Undo of in-place pointer edit, expected play/frame Width=220, got %+v (ok=%v)", ov, ok)
 	}
 
 	// Invalid override on instanced node (e.g. negative width) is refused.
