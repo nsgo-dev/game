@@ -478,20 +478,17 @@ func TestUDPReliableResumeAfterGraceDropAndDialUDPResume(t *testing.T) {
 	})
 
 	// 1. Trigger server IdleTimeout so session enters grace period (sess.link cleared -> PeerDropped), then cli.Reconnect() resumes it.
-	advance(5 * time.Second)
-	var sawDrop bool
-	for {
-		ev, ok := srv.NextEvent()
-		if !ok {
-			break
+	// The client keeps sending pings and late acks on the wall clock, and the server stamps each one with the fake clock's current time, so a datagram read between advance and NextEvent makes the client fresh again. Advance until NextEvent sees the client silent for longer than IdleTimeout.
+	awaitUDPCheck(t, 5*time.Second, "PeerDropped before Reconnect", func() bool {
+		advance(5 * time.Second)
+		sawDrop := false
+		for ev, ok := srv.NextEvent(); ok; ev, ok = srv.NextEvent() {
+			if ev.Kind == PeerDropped && ev.Peer == cli.LocalID() {
+				sawDrop = true
+			}
 		}
-		if ev.Kind == PeerDropped && ev.Peer == cli.LocalID() {
-			sawDrop = true
-		}
-	}
-	if !sawDrop {
-		t.Fatal("expected PeerDropped before Reconnect")
-	}
+		return sawDrop
+	})
 
 	oldID := cli.LocalID()
 	if err := cli.Reconnect(); err != nil {
