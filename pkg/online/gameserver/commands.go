@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"runtime"
 	"runtime/debug"
 	"strconv"
@@ -110,8 +111,8 @@ func RegisterAdminCommands(r *admin.Registry, cfg AdminCommands) error {
 			if len(args) == 0 {
 				return "", errors.New("usage: kick <peer> [reason]")
 			}
-			id, err := strconv.ParseUint(args[0], 10, 64)
-			if err != nil || id == 0 {
+			id, err := strconv.ParseUint(args[0], 10, 32)
+			if err != nil || id == 0 || id > math.MaxUint32 {
 				return "", fmt.Errorf("invalid peer id %q", args[0])
 			}
 			reason := strings.TrimSpace(strings.Join(args[1:], " "))
