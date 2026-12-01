@@ -83,16 +83,16 @@ func (a *AppStore) SignPromotionalOffer(key OfferKey, productID, offerID, appAcc
 	if strings.Contains(a.BundleID, invisibleSeparator) {
 		return PromotionalOffer{}, fmt.Errorf("%w: BundleID contains separator character", ErrInvalidConfig)
 	}
-	if key.KeyID == "" || strings.Contains(key.KeyID, invisibleSeparator) {
+	if strings.TrimSpace(key.KeyID) == "" || strings.Contains(key.KeyID, invisibleSeparator) {
 		return PromotionalOffer{}, fmt.Errorf("%w: KeyID is required", ErrInvalidOffer)
 	}
-	if key.PrivateKey == nil || key.PrivateKey.Curve != elliptic.P256() {
+	if key.PrivateKey == nil || key.PrivateKey.Curve != elliptic.P256() || key.PrivateKey.D == nil || key.PrivateKey.D.Sign() <= 0 {
 		return PromotionalOffer{}, fmt.Errorf("%w: PrivateKey must be ECDSA P-256", ErrInvalidOffer)
 	}
-	if productID == "" || strings.Contains(productID, invisibleSeparator) {
+	if strings.TrimSpace(productID) == "" || strings.Contains(productID, invisibleSeparator) {
 		return PromotionalOffer{}, fmt.Errorf("%w: productID is required", ErrInvalidOffer)
 	}
-	if offerID == "" || strings.Contains(offerID, invisibleSeparator) {
+	if strings.TrimSpace(offerID) == "" || strings.Contains(offerID, invisibleSeparator) {
 		return PromotionalOffer{}, fmt.Errorf("%w: offerID is required", ErrInvalidOffer)
 	}
 

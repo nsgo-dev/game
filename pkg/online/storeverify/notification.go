@@ -151,6 +151,8 @@ func (a *AppStore) VerifyNotification(signedPayload string) (Notification, error
 	}
 
 	switch {
+	case raw.Data != nil && raw.Summary != nil:
+		return Notification{}, fmt.Errorf("%w: notification has both data and summary", ErrInvalidJWS)
 	case raw.Data != nil:
 		n.Environment = Environment(raw.Data.Environment)
 		n.BundleID = raw.Data.BundleID
@@ -240,6 +242,11 @@ func (a *AppStore) NotificationHandler(onNotification func(context.Context, Noti
 			return
 		}
 
+		if r.Body == nil {
+			http.Error(w, "missing request body", http.StatusBadRequest)
+			return
+		}
+
 		body := http.MaxBytesReader(w, r.Body, maxNotificationBodyBytes)
 		defer body.Close()
 
@@ -247,6 +254,7 @@ func (a *AppStore) NotificationHandler(onNotification func(context.Context, Noti
 			SignedPayload string `json:"signedPayload"`
 		}
 		dec := json.NewDecoder(body)
+		dec.DisallowUnknownFields()
 		if err := dec.Decode(&req); err != nil {
 			var maxErr *http.MaxBytesError
 			if errors.As(err, &maxErr) {
@@ -257,6 +265,11 @@ func (a *AppStore) NotificationHandler(onNotification func(context.Context, Noti
 			return
 		}
 		if err := dec.Decode(&struct{}{}); err != io.EOF {
+			var maxErr *http.MaxBytesError
+			if errors.As(err, &maxErr) {
+				http.Error(w, "request body too large", http.StatusRequestEntityTooLarge)
+				return
+			}
 			http.Error(w, "unexpected trailing data", http.StatusBadRequest)
 			return
 		}

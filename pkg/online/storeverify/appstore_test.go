@@ -667,6 +667,24 @@ func TestVerifyTransactionChainAndAlgorithmFailures(t *testing.T) {
 			wantErr: storeverify.ErrInvalidJWS,
 		},
 		{
+			name:    "critical header extension rejected",
+			roots:   validPKI.rootPool,
+			jws:     signJWS(t, validPKI.leafKey, map[string]any{"alg": "ES256", "x5c": validPKI.x5c(), "crit": []string{"exp"}}, payload),
+			wantErr: storeverify.ErrInvalidJWS,
+		},
+		{
+			name:    "unexpected b64 header rejected",
+			roots:   validPKI.rootPool,
+			jws:     signJWS(t, validPKI.leafKey, map[string]any{"alg": "ES256", "x5c": validPKI.x5c(), "b64": false}, payload),
+			wantErr: storeverify.ErrInvalidJWS,
+		},
+		{
+			name:    "unexpected jwk header rejected",
+			roots:   validPKI.rootPool,
+			jws:     signJWS(t, validPKI.leafKey, map[string]any{"alg": "ES256", "x5c": validPKI.x5c(), "jwk": map[string]any{"kty": "EC"}}, payload),
+			wantErr: storeverify.ErrInvalidJWS,
+		},
+		{
 			name:    "malformed JWS (2 parts)",
 			roots:   validPKI.rootPool,
 			jws:     "abc.def",
@@ -706,6 +724,61 @@ func TestVerifyTransactionChainAndAlgorithmFailures(t *testing.T) {
 		v := &storeverify.AppStore{BundleID: testBundleID, Environments: []storeverify.Environment{storeverify.EnvSandbox}, Roots: validPKI.rootPool}
 		if _, err := v.VerifyTransaction(input + "." + base64.RawURLEncoding.EncodeToString(derSig)); !errors.Is(err, storeverify.ErrInvalidJWS) {
 			t.Fatalf("got %v, want ErrInvalidJWS", err)
+		}
+	})
+
+	// When signedDate is absent, certificate validity is checked against AppStore.Now.
+	t.Run("AppStore.Now fallback without signedDate", func(t *testing.T) {
+		noSignedDate := map[string]any{
+			"transactionId":         "90002",
+			"originalTransactionId": "90002",
+			"bundleId":              testBundleID,
+			"productId":             "com.example.coins.100",
+			"purchaseDate":          signedMs,
+			"quantity":              1,
+			"type":                  "Consumable",
+			"environment":           "Sandbox",
+		}
+		jws := expiredLeaf.sign(t, noSignedDate)
+		inWindow := &storeverify.AppStore{
+			BundleID:     testBundleID,
+			Environments: []storeverify.Environment{storeverify.EnvSandbox},
+			Roots:        expiredLeaf.rootPool,
+			Now:          func() time.Time { return time.Date(2025, 6, 1, 0, 0, 0, 0, time.UTC) },
+		}
+		if _, err := inWindow.VerifyTransaction(jws); err != nil {
+			t.Fatalf("valid at Now: unexpected error %v", err)
+		}
+		pastExpiry := *inWindow
+		pastExpiry.Now = func() time.Time { return time.Date(2026, 6, 1, 0, 0, 0, 0, time.UTC) }
+		if _, err := pastExpiry.VerifyTransaction(jws); !errors.Is(err, storeverify.ErrInvalidChain) {
+			t.Fatalf("expired at Now: got %v, want ErrInvalidChain", err)
+		}
+	})
+
+	// AppAppleID mismatch on Transaction is rejected when both verifier and payload set it.
+	t.Run("AppAppleID mismatch on transaction", func(t *testing.T) {
+		withAppID := map[string]any{
+			"transactionId":         "90003",
+			"originalTransactionId": "90003",
+			"bundleId":              testBundleID,
+			"productId":             "com.example.coins.100",
+			"purchaseDate":          signedMs,
+			"signedDate":            signedMs,
+			"quantity":              1,
+			"type":                  "Consumable",
+			"environment":           "Sandbox",
+			"appAppleId":            testAppAppleID,
+		}
+		jws := validPKI.sign(t, withAppID)
+		v := &storeverify.AppStore{
+			BundleID:     testBundleID,
+			AppAppleID:   9999,
+			Environments: []storeverify.Environment{storeverify.EnvSandbox},
+			Roots:        validPKI.rootPool,
+		}
+		if _, err := v.VerifyTransaction(jws); !errors.Is(err, storeverify.ErrAppAppleIDMismatch) {
+			t.Fatalf("got %v, want ErrAppAppleIDMismatch", err)
 		}
 	})
 }
@@ -888,6 +961,27 @@ func TestVerifyNotificationEdgeCasesAndProductionAppAppleID(t *testing.T) {
 		t.Fatalf("bad inner renewal: got %v, want ErrInvalidJWS", err)
 	}
 
+	// Payload carrying both data and summary must be rejected.
+	bothDataAndSummary := pki.sign(t, map[string]any{
+		"notificationType": "TEST",
+		"notificationUUID": "00000000-0000-4000-8000-000000000007",
+		"version":          "2.0",
+		"signedDate":       signedMs,
+		"data": map[string]any{
+			"appAppleId":  testAppAppleID,
+			"bundleId":    testBundleID,
+			"environment": "Production",
+		},
+		"summary": map[string]any{
+			"appAppleId":  testAppAppleID,
+			"bundleId":    testBundleID,
+			"environment": "Production",
+		},
+	})
+	if _, err := prod.VerifyNotification(bothDataAndSummary); !errors.Is(err, storeverify.ErrInvalidJWS) {
+		t.Fatalf("both data and summary: got %v, want ErrInvalidJWS", err)
+	}
+
 	// Inner transaction with different environment than outer notification must fail even when both environments are enabled.
 	mixed := &storeverify.AppStore{
 		BundleID:     testBundleID,
@@ -974,15 +1068,22 @@ func TestNotificationHandlerRetrySemantics(t *testing.T) {
 		}
 	})
 
-	t.Run("400 on bad JSON or empty signedPayload", func(t *testing.T) {
+	t.Run("400 on bad JSON, unknown fields, nil body or empty signedPayload", func(t *testing.T) {
 		h := v.NotificationHandler(func(_ context.Context, _ storeverify.Notification) error { return nil })
-		for _, body := range []string{`{`, `{}`, `{"signedPayload":""}`, `{"signedPayload":"a"}{"extra":1}`} {
+		unknownFieldBody := fmt.Sprintf(`{"signedPayload":%q,"extra":true}`, refundJWS)
+		for _, body := range []string{`{`, `{}`, `{"signedPayload":""}`, `{"signedPayload":"a"}{"extra":1}`, unknownFieldBody} {
 			rec := httptest.NewRecorder()
 			req := httptest.NewRequest(http.MethodPost, "/webhooks/apple", strings.NewReader(body))
 			h.ServeHTTP(rec, req)
 			if rec.Code != http.StatusBadRequest {
 				t.Fatalf("body %q: status=%d, want 400", body, rec.Code)
 			}
+		}
+		rec := httptest.NewRecorder()
+		req := &http.Request{Method: http.MethodPost, Body: nil}
+		h.ServeHTTP(rec, req)
+		if rec.Code != http.StatusBadRequest {
+			t.Fatalf("nil body: status=%d, want 400", rec.Code)
 		}
 	})
 
@@ -1134,6 +1235,16 @@ func TestSignPromotionalOfferAndParseOfferKey(t *testing.T) {
 	}
 	if _, err := app.SignPromotionalOffer(key, "prod\u2063inject", "winback", token); !errors.Is(err, storeverify.ErrInvalidOffer) {
 		t.Fatalf("separator injection in productID: %v", err)
+	}
+	if _, err := app.SignPromotionalOffer(storeverify.OfferKey{KeyID: "   ", PrivateKey: priv}, "prod", "winback", token); !errors.Is(err, storeverify.ErrInvalidOffer) {
+		t.Fatalf("whitespace KeyID accepted: %v", err)
+	}
+	zeroDKey := storeverify.OfferKey{
+		KeyID:      "ABC123DEF4",
+		PrivateKey: &ecdsa.PrivateKey{PublicKey: ecdsa.PublicKey{Curve: elliptic.P256()}},
+	}
+	if _, err := app.SignPromotionalOffer(zeroDKey, "prod", "winback", token); !errors.Is(err, storeverify.ErrInvalidOffer) {
+		t.Fatalf("nil-D P-256 key accepted: %v", err)
 	}
 	rsaKey, err := rsa.GenerateKey(rand.Reader, 2048)
 	if err != nil {

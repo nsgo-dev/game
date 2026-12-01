@@ -146,9 +146,7 @@ func TestCompareReportsPackageRemovedFromBaseStability(t *testing.T) {
 	head := t.TempDir()
 	mustWrite(t, filepath.Join(base, "go.mod"), "module github.com/nsgo-dev/game\n")
 	mustWrite(t, filepath.Join(head, "go.mod"), "module github.com/nsgo-dev/game\n")
-	if err := os.MkdirAll(filepath.Join(base, "pkg", "old"), 0o755); err != nil {
-		t.Fatal(err)
-	}
+	mustWrite(t, filepath.Join(base, "pkg", "old", "old.go"), "package old\n")
 
 	res, err := compare(
 		[]packageStatus{{path: "game/pkg/old", status: "experimental"}},
@@ -204,6 +202,40 @@ func TestCompareReportsPackageRemovedFromBaseStability(t *testing.T) {
 	}
 	if !res.breaking || res.disallowed || !strings.Contains(res.report, labelAllowedDeprecat) {
 		t.Fatalf("deprecated stable forwarding package removal failed: %+v", res)
+	}
+}
+
+func TestCompareSkipsNewParentPackageAboveExistingSubpackage(t *testing.T) {
+	tool := fakeApidiffTool(t)
+	base := t.TempDir()
+	head := t.TempDir()
+	mustWrite(t, filepath.Join(base, "go.mod"), "module github.com/nsgo-dev/game\n")
+	mustWrite(t, filepath.Join(head, "go.mod"), "module github.com/nsgo-dev/game\n")
+	// On base, pkg/online/storeverify exists only as a parent directory for a subpackage (no .go files).
+	mustWrite(t, filepath.Join(base, "pkg", "online", "storeverify", "wechatpay", "a.go"), "package wechatpay\n")
+	mustWrite(t, filepath.Join(head, "pkg", "online", "storeverify", "wechatpay", "a.go"), "package wechatpay\n")
+	mustWrite(t, filepath.Join(head, "pkg", "online", "storeverify", "appstore.go"), "package storeverify\n")
+
+	if packagePresent(base, "game/pkg/online/storeverify") {
+		t.Fatal("packagePresent returned true for a directory containing only a subpackage")
+	}
+	if !packagePresent(head, "game/pkg/online/storeverify") {
+		t.Fatal("packagePresent returned false for a directory containing Go files")
+	}
+
+	res, err := compare(
+		[]packageStatus{{path: "game/pkg/online/storeverify/wechatpay", status: "experimental"}},
+		[]packageStatus{
+			{path: "game/pkg/online/storeverify", status: "experimental"},
+			{path: "game/pkg/online/storeverify/wechatpay", status: "experimental"},
+		},
+		nil, base, head, "", tool,
+	)
+	if err != nil {
+		t.Fatalf("compare failed for new parent package: %v", err)
+	}
+	if res.breaking || res.disallowed {
+		t.Fatalf("unexpected breaking/disallowed result: %+v", res)
 	}
 }
 

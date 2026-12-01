@@ -8,6 +8,7 @@
 package storeverify
 
 import (
+	"bytes"
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/sha256"
@@ -17,6 +18,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"math/big"
 	"slices"
 	"strings"
@@ -322,8 +324,13 @@ func (a *AppStore) verifyJWS(jws string, dst any, meta func() (Environment, int6
 		return fmt.Errorf("%w: header base64: %v", ErrInvalidJWS, err)
 	}
 	var hdr jwsHeader
-	if err := json.Unmarshal(headerBytes, &hdr); err != nil {
+	hdrDec := json.NewDecoder(bytes.NewReader(headerBytes))
+	hdrDec.DisallowUnknownFields()
+	if err := hdrDec.Decode(&hdr); err != nil {
 		return fmt.Errorf("%w: header JSON: %v", ErrInvalidJWS, err)
+	}
+	if err := hdrDec.Decode(&struct{}{}); err != io.EOF {
+		return fmt.Errorf("%w: unexpected trailing data in header JSON", ErrInvalidJWS)
 	}
 	if hdr.Alg != "ES256" {
 		return fmt.Errorf("%w: unsupported algorithm %q (want ES256)", ErrInvalidJWS, hdr.Alg)

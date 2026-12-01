@@ -419,8 +419,20 @@ func packagePresent(root, packagePath string) bool {
 		_, err := os.Stat(filepath.Join(root, "go.mod"))
 		return err == nil
 	}
-	_, err := os.Stat(packageDir(root, packagePath))
-	return err == nil
+	entries, err := os.ReadDir(packageDir(root, packagePath))
+	if err != nil {
+		return false
+	}
+	for _, entry := range entries {
+		if entry.IsDir() {
+			continue
+		}
+		name := entry.Name()
+		if strings.HasSuffix(name, ".go") && !strings.HasSuffix(name, "_test.go") {
+			return true
+		}
+	}
+	return false
 }
 
 // hasChangelog reports whether a changelog.d fragment under root has a bullet under "### Changed" or "### Removed" naming pkg in backticks, by its stability-table path (`game/pkg/editor`), its path without the game/pkg/ prefix (`editor`) or the form the fragments README uses (`game/editor`). CHANGELOG.md does not count: it names every package an earlier release changed, so it would excuse any new break.
