@@ -3525,6 +3525,19 @@ runs:
 
 它记录当前应用版本、首次启动时间、累计会话次数、当前版本的正向时刻数，以及上次请求商店评分的时间与版本。遇到任何未知字段、非法时间戳或不支持的版本号时一律默认关闭且不覆写该键。
 
+<!-- format: online/liveops#consent -->
+### 隐私同意记录
+
+| 文件 | 版本 | 读写函数 | 字段 |
+| --- | --- | --- | --- |
+| `core.Storage` 中的一个键 `Key`（默认 `liveops.consent`） | `version: 1` | `liveops.Consent`，仅供其自身使用 | [liveops](liveops.md#隐私与同意1647) |
+
+```json
+{"version":1,"records":{"analytics":{"choice":"denied","at":"2026-11-30T10:00:00Z","policy":"2026-11","source":"prompt"},"crash":{"choice":"granted","at":"2026-11-30T10:00:00Z","policy":"2026-11","source":"prompt"}}}
+```
+
+它记录每个已声明用途的选择（`"unknown"`、`"granted"` 或 `"denied"`）、UTC 时间戳、隐私政策版本和来源（`"prompt"`、`"settings"`、`"default"`、`"gpc"` 或 `"migration"`）。遇到任何未知字段、尾随数据、无法识别的选择或不支持的版本号时，所有模式下都会安全关闭且不覆写该键，直到玩家重新保存有效选择。
+
 <!-- format: online/leaderboard/selfhost#admin -->
 ### 排行榜运维状态
 

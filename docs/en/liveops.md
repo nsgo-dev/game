@@ -94,9 +94,60 @@ analytics.Track("level_complete", map[string]any{"level": 1})
 
 `liveops.LoadFunnel` records named startup stages and emits one consent-gated `load` event with stage durations when the first playable stage finishes.
 
-### Purpose-based consent
+## Privacy and consent ([#1647](https://github.com/nsgo-dev/game/issues/1647))
 
-`liveops.Consent` stores a versioned record independently for analytics, crash diagnostics, personalization and marketing. Each record has a choice, policy version, timestamp and source. `OptIn` fails closed until an explicit grant. `OptOut` allows a purpose until the player denies it. A policy-version change makes `RequiresPrompt` true.
+`liveops.Consent` is a shared, per-purpose consent manager persisted over `core.Storage` (or any `ConsentStorage` text adapter) as strict versioned JSON text (`DefaultConsentManagerKey` = `"liveops.consent"`). Analytics, crash diagnostics and game-specific features can all query the same manager so players can, for example, allow crash reports while refusing analytics.
+
+- **Declared purposes**: built-in purposes are `AnalyticsPurpose` (`"analytics"`), `CrashPurpose` (`"crash"`), `PersonalizationPurpose` (`"personalization"`) and `MarketingPurpose` (`"marketing"`), returned by `DefaultPurposes()`. Pass `ConsentOptions.Purposes` to restrict or add game-specific `PurposeSpec` entries; undeclared purposes always fail closed.
+- **Consent records & strict decoding**: each purpose stores a `ConsentRecord` with `Choice` (`UnknownChoice`, `GrantedChoice`, `DeniedChoice`, encoded as `"unknown"`, `"granted"`, `"denied"`), UTC timestamp `At`, privacy policy version `Policy`, and `Source` (`ConsentSourcePrompt`, `ConsentSourceSettings`, `ConsentSourceDefault`, `ConsentSourceGPC`, `ConsentSourceMigration`). Malformed JSON, unknown fields, trailing tokens, unsupported schema versions or unrecognised values fail closed across every regime without overwriting the stored payload until the player saves fresh choices.
+- **Regimes, policy bumps and Global Privacy Control**:
+  - `OptIn` (default) denies collection until explicitly granted, fitting GDPR, UK GDPR, ePrivacy and LGPD.
+  - `OptOut` allows collection until denied or opted out, fitting CCPA/CPRA. Set `ConsentOptions.GPC: true` (or call `ApplyGPC()`) when a web browser reports Global Privacy Control (`navigator.globalPrivacyControl`) to opt out every purpose marked `RespectsGPC` with source `ConsentSourceGPC`.
+  - Bumping `ConsentOptions.Policy` invalidates answers recorded under older policy versions: `RequiresPrompt(p)`, `RequiresPromptForPolicy(v)` and `NeedsPrompt()` report `true`, while `Record(p)` still exposes the previous timestamp and policy version for audit display.
+- **Legacy analytics migration**: when the consent manager key is absent (or holds a bare `"granted"`/`"denied"` string), `NewConsentWithOptions` automatically migrates an existing bare value from `DefaultConsentKey` (`"liveops.analytics.consent"`) into `AnalyticsPurpose` with `ConsentSourceMigration`. Unrecognised legacy values fail closed.
+- **Shared gating for `Analytics` and `CrashReporter`**:
+  - `NewAnalyticsWithConsent(consent, purpose, provider)` gates `Track` and `Flush` on `consent.Allowed(purpose)` (defaulting to `AnalyticsPurpose`) and invokes `ConsentRevoker.Purge()` whenever consent is revoked through `SetConsent`, `consent.Set`, `DenyAll`, or `ApplyGPC`. Existing `NewAnalytics(store, key, provider)` remains unchanged and maps to `AnalyticsPurpose`.
+  - Setting `CrashOptions.Consent` (with optional `ConsentPurpose`, defaulting to `CrashPurpose`) gates `CrashReporter`: panics are still recovered (and rethrown if `Rethrow` is true), but without consent `CaptureState` is never called, nothing is written to `QueueDir`, and `Reporter` is not invoked. Wire `CrashUploader.Consent` to `func() bool { return consent.Allowed(liveops.CrashPurpose) }`.
+- **Consent screen and settings UI (`gameui`)**:
+  - `gameui.NewConsentScreen` builds a first-launch and policy-update prompt directly from `consent.Purposes()` with equal-prominence **Reject all**, **Save choices** and **Accept all** actions, optional GPC notice, and reactive auto-dismissal via `View(cx)`.
+  - `gameui.NewConsentSettingsSection` builds an embeddable Settings privacy section (`View(cx)` for native overlays, or `Widgets()` for canvas-only `gameui.VBox` menus) displaying each purpose's last recorded timestamp, policy version and source and persisting updates with `ConsentSourceSettings`.
+  - Both localize every string through `*l10n.Catalog` (`privacy.consent.*`, `privacy.settings.*`, `privacy.purpose.<id>.{title,description}`) and can be restyled with `*gameui.Theme` or replaced entirely using the `Consent` methods directly.
+
+```go
+consent := liveops.NewConsentWithOptions(liveops.ConsentOptions{
+	Storage: cx.Storage(),
+	Policy:  "2026-11",
+	Regime:  liveops.OptIn,
+	Now:     cx.Now,
+})
+
+analytics := liveops.NewAnalyticsWithConsent(consent, liveops.AnalyticsPurpose, myProvider)
+reporter := liveops.NewCrashReporter(liveops.CrashOptions{
+	Consent:      consent,
+	CaptureState: func() any { return world.Snapshot() },
+	Reporter:     func(r liveops.CrashReport) { uploadOrSave(r) },
+	QueueDir:     filepath.Join(cx.DataDir(), "crashes"),
+	Now:          cx.Now,
+})
+screen := gameui.NewConsentScreen(gameui.ConsentScreenConfig{
+	Consent: consent,
+	Catalog: catalog,
+	Locale:  activeLocale,
+})
+```
+
+### Mapping purposes to store privacy declarations
+
+When preparing App Store Connect and Google Play submissions, declare only the purposes your game actually collects and link each purpose to your privacy policy:
+
+| `liveops.Purpose` | Typical data collected | Apple Privacy Manifest (`PrivacyInfo.xcprivacy`) | Google Play Data safety form |
+| --- | --- | --- | --- |
+| `AnalyticsPurpose` (`"analytics"`) | Gameplay progression, session duration, funnel timings, feature usage | `NSPrivacyCollectedDataTypeProductInteraction` / `NSPrivacyCollectedDataTypePerformanceData` · Purpose: `NSPrivacyCollectedDataTypePurposeAnalytics` | **App activity** (App interactions) & **App info and performance** (Other app performance data) · Purpose: **Analytics** |
+| `CrashPurpose` (`"crash"`) | Stack traces, step ring buffer, device/build metadata, optional `CaptureState` snapshot | `NSPrivacyCollectedDataTypeCrashData` · Purpose: `NSPrivacyCollectedDataTypePurposeAppFunctionality` or `Analytics` (omit `CaptureState` PII or declare it) | **App info and performance** (Crash logs, Diagnostics) · Purpose: **Analytics** / **App functionality** |
+| `PersonalizationPurpose` (`"personalization"`) | Player segment, offer preferences, gameplay style profile | `NSPrivacyCollectedDataTypeProductInteraction` / `NSPrivacyCollectedDataTypeOtherUsageData` · Purpose: `NSPrivacyCollectedDataTypePurposeProductPersonalization` | **App activity** (In-app search / interactions) · Purpose: **Personalization** |
+| `MarketingPurpose` (`"marketing"`) | Campaign attribution, referral codes, promotional engagement, third-party sharing | `NSPrivacyCollectedDataTypeAdvertisingData` · Purpose: `NSPrivacyCollectedDataTypePurposeThirdPartyAdvertising` or `DeveloperAdvertising` (`NSPrivacyTracking: true` when tracking across apps/sites) | **Device or other IDs** / **App activity** · Purpose: **Advertising or marketing** (mark **Shared** when sent to third parties) |
+
+Apple's App Tracking Transparency (ATT) prompt is separate from in-app consent and waits on an NSGo platform API; do not claim `NSPrivacyTracking` without requesting ATT where Apple requires it.
 
 ### Age gate and child mode
 

@@ -94,9 +94,60 @@ analytics.Track("level_complete", map[string]any{"level": 1})
 
 `liveops.LoadFunnel` 记录命名的启动阶段，并在首个可游玩阶段完成时发送一次经过同意门控、包含阶段时长的 `load` 事件。
 
-### 按用途管理同意
+## 隐私与同意（[#1647](https://github.com/nsgo-dev/game/issues/1647)）
 
-`liveops.Consent` 分别为分析、崩溃诊断、个性化和营销保存带版本的记录。每条记录包含选择、隐私政策版本、时间和来源。`OptIn` 在明确同意前安全关闭，`OptOut` 在玩家拒绝前允许该用途。隐私政策版本变化会让 `RequiresPrompt` 返回 true。
+`liveops.Consent` 是基于 `core.Storage`（或任意 `ConsentStorage` 文本适配器）的共享按用途同意管理器，以带严格校验的版本化 JSON 文本持久化（默认键 `DefaultConsentManagerKey` = `"liveops.consent"`）。统计分析、崩溃诊断和游戏自定义功能均可共用同一个管理器，让玩家能够分别授权——例如允许崩溃诊断，同时拒绝统计分析。
+
+- **声明用途**：内置用途为 `AnalyticsPurpose`（`"analytics"`）、`CrashPurpose`（`"crash"`）、`PersonalizationPurpose`（`"personalization"`）和 `MarketingPurpose`（`"marketing"`），由 `DefaultPurposes()` 返回。可通过 `ConsentOptions.Purposes` 裁剪或追加游戏自定义的 `PurposeSpec`；未声明的用途一律按安全关闭（拒绝）处理。
+- **同意记录与严格解码**：每个用途保存一条 `ConsentRecord`，包含选择 `Choice`（`UnknownChoice`、`GrantedChoice`、`DeniedChoice`，编码为 `"unknown"`、`"granted"`、`"denied"`）、UTC 时间戳 `At`、隐私政策版本 `Policy` 以及来源 `Source`（`ConsentSourcePrompt`、`ConsentSourceSettings`、`ConsentSourceDefault`、`ConsentSourceGPC`、`ConsentSourceMigration`）。损坏的 JSON、未知字段、尾随数据、不支持的版本号或无法识别的取值在所有模式下都会安全关闭，且不会静默覆盖原数据，直到玩家重新保存有效选择。
+- **合规模式、政策版本更新与 Global Privacy Control**：
+  - `OptIn`（默认）在玩家显式同意前拒绝收集，适用于 GDPR、英国 GDPR、ePrivacy 与 LGPD。
+  - `OptOut` 在玩家拒绝或退出前允许收集，适用于 CCPA/CPRA。当浏览器发送 Global Privacy Control（`navigator.globalPrivacyControl`）信号时，设置 `ConsentOptions.GPC: true`（或调用 `ApplyGPC()`）会将所有标记 `RespectsGPC` 的用途记录为 `ConsentSourceGPC` 退出。
+  - 递增 `ConsentOptions.Policy` 会使旧版本政策下的回答失效：`RequiresPrompt(p)`、`RequiresPromptForPolicy(v)` 与 `NeedsPrompt()` 返回 `true`，而 `Record(p)` 仍保留上次授权的时间戳和政策版本供设置页展示。
+- **兼容迁移旧版分析同意**：当管理器存储键不存在（或该键保存着旧版裸字符串 `"granted"`/`"denied"`）时，`NewConsentWithOptions` 会自动把 `DefaultConsentKey`（`"liveops.analytics.consent"`）中的旧值迁移到 `AnalyticsPurpose`（来源记为 `ConsentSourceMigration`）。无法识别的旧值会安全关闭。
+- **`Analytics` 与 `CrashReporter` 共享门控**：
+  - `NewAnalyticsWithConsent(consent, purpose, provider)` 按 `consent.Allowed(purpose)`（默认 `AnalyticsPurpose`）门控 `Track` 和 `Flush`，并在通过 `SetConsent`、`consent.Set`、`DenyAll` 或 `ApplyGPC` 撤销同意时调用 `ConsentRevoker.Purge()`。原有的 `NewAnalytics(store, key, provider)` 保持兼容并映射到 `AnalyticsPurpose`。
+  - 配置 `CrashOptions.Consent`（及可选 `ConsentPurpose`，默认 `CrashPurpose`）即可门控 `CrashReporter`：panic 依然会被恢复（`Rethrow` 为 true 时照常重新抛出），但在未获同意时不会调用 `CaptureState`，不会写入 `QueueDir`，也不会回调 `Reporter`。`CrashUploader.Consent` 可直接绑定为 `func() bool { return consent.Allowed(liveops.CrashPurpose) }`。
+- **同意弹窗与设置分区（`gameui`）**：
+  - `gameui.NewConsentScreen` 根据 `consent.Purposes()` 自动生成首次启动与政策变更同意弹窗，提供同等醒目的 **Reject all**、**Save choices** 与 **Accept all** 操作、可选 GPC 提示横幅，并通过 `View(cx)` 在保存后自动隐藏。
+  - `gameui.NewConsentSettingsSection` 提供可嵌入设置界面的隐私分区（原生界面用 `View(cx)`，纯画布菜单用 `Widgets()` 生成 `*gameui.VBox`），展示每个用途上次记录的时间、政策版本与来源，并以 `ConsentSourceSettings` 保存修改。
+  - 二者均通过 `*l10n.Catalog` 本地化全部文案（`privacy.consent.*`、`privacy.settings.*`、`privacy.purpose.<id>.{title,description}`），支持通过 `*gameui.Theme` 调整样式，也可直接调用 `Consent` 方法自行替换界面。
+
+```go
+consent := liveops.NewConsentWithOptions(liveops.ConsentOptions{
+	Storage: cx.Storage(),
+	Policy:  "2026-11",
+	Regime:  liveops.OptIn,
+	Now:     cx.Now,
+})
+
+analytics := liveops.NewAnalyticsWithConsent(consent, liveops.AnalyticsPurpose, myProvider)
+reporter := liveops.NewCrashReporter(liveops.CrashOptions{
+	Consent:      consent,
+	CaptureState: func() any { return world.Snapshot() },
+	Reporter:     func(r liveops.CrashReport) { uploadOrSave(r) },
+	QueueDir:     filepath.Join(cx.DataDir(), "crashes"),
+	Now:          cx.Now,
+})
+screen := gameui.NewConsentScreen(gameui.ConsentScreenConfig{
+	Consent: consent,
+	Catalog: catalog,
+	Locale:  activeLocale,
+})
+```
+
+### 用途与商店隐私声明对照
+
+在 App Store Connect 与 Google Play 提交审核时，只声明游戏实际收集的用途，并将各用途与隐私政策说明保持一致：
+
+| `liveops.Purpose` | 常见收集数据 | Apple 隐私清单（`PrivacyInfo.xcprivacy`） | Google Play 数据安全表单（Data safety） |
+| --- | --- | --- | --- |
+| `AnalyticsPurpose`（`"analytics"`） | 关卡进度、会话时长、加载漏斗耗时、功能使用情况 | `NSPrivacyCollectedDataTypeProductInteraction` / `NSPrivacyCollectedDataTypePerformanceData` · 用途：`NSPrivacyCollectedDataTypePurposeAnalytics` | **应用活动**（应用交互）与**应用信息和性能**（其他应用性能数据）· 用途：**分析** |
+| `CrashPurpose`（`"crash"`） | 堆栈跟踪、步长环形缓冲区、设备/构建元数据、可选 `CaptureState` 快照 | `NSPrivacyCollectedDataTypeCrashData` · 用途：`NSPrivacyCollectedDataTypePurposeAppFunctionality` 或 `Analytics`（避免在 `CaptureState` 中夹带个人信息或按实声明） | **应用信息和性能**（崩溃日志、诊断信息）· 用途：**分析** / **应用功能** |
+| `PersonalizationPurpose`（`"personalization"`） | 玩家分群、优惠偏好、玩法画像 | `NSPrivacyCollectedDataTypeProductInteraction` / `NSPrivacyCollectedDataTypeOtherUsageData` · 用途：`NSPrivacyCollectedDataTypePurposeProductPersonalization` | **应用活动**（应用内搜索/交互）· 用途：**个性化** |
+| `MarketingPurpose`（`"marketing"`） | 渠道归因、邀请码、促销活动转化、第三方共享 | `NSPrivacyCollectedDataTypeAdvertisingData` · 用途：`NSPrivacyCollectedDataTypePurposeThirdPartyAdvertising` 或 `DeveloperAdvertising`（跨应用/网站追踪时设置 `NSPrivacyTracking: true`） | **设备或其他 ID** / **应用活动** · 用途：**广告或营销**（发往第三方时勾选**已共享**） |
+
+Apple 的应用跟踪透明度（ATT）弹窗独立于应用内同意管理器，仍在等待 NSGo 平台 API；在 Apple 要求请求 ATT 的场景下，未完成 ATT 授权前不应开启跨应用追踪。
 
 ### 年龄门与儿童模式
 

@@ -40,3 +40,23 @@ func TestReviewStateExamplesOnFormatsPage(t *testing.T) {
 		}
 	}
 }
+
+// TestConsentRecordExamplesOnFormatsPage decodes each example of the consent records entry on the File Formats page through Consent's strict loader.
+func TestConsentRecordExamplesOnFormatsPage(t *testing.T) {
+	for _, ex := range formattest.Examples(t, "online/liveops#consent", "json") {
+		mem := &consentFormatStore{v: map[string]string{DefaultConsentManagerKey: string(ex.Data)}}
+		c := NewConsent(mem, "", "2026-11", OptIn)
+		if c.Corrupt() {
+			t.Errorf("%s:%d: the example failed strict Consent decoding", ex.Page, ex.Line)
+			continue
+		}
+		if len(c.Snapshot()) == 0 {
+			t.Errorf("%s:%d: the example decoded zero consent records", ex.Page, ex.Line)
+		}
+	}
+}
+
+type consentFormatStore struct{ v map[string]string }
+
+func (s *consentFormatStore) Get(k string) (string, bool) { v, ok := s.v[k]; return v, ok }
+func (s *consentFormatStore) Set(k, v string) error       { s.v[k] = v; return nil }

@@ -3525,6 +3525,19 @@ It records the cloud revision and content hash both sides held after the last sy
 
 It records the current app version, first-launch timestamp, lifetime session count, per-version positive moments, and the timestamp and version of the last store rating request. Any unrecognised field, invalid timestamp or unsupported version fails closed without overwriting the key.
 
+<!-- format: online/liveops#consent -->
+### Consent records
+
+| Files | Version | Read and written by | Fields |
+| --- | --- | --- | --- |
+| A key in `core.Storage`, `Key` (default `liveops.consent`) | `version: 1` | `liveops.Consent`, which keeps it for itself | [liveops](liveops.md#privacy-and-consent-1647) |
+
+```json
+{"version":1,"records":{"analytics":{"choice":"denied","at":"2026-11-30T10:00:00Z","policy":"2026-11","source":"prompt"},"crash":{"choice":"granted","at":"2026-11-30T10:00:00Z","policy":"2026-11","source":"prompt"}}}
+```
+
+It records each declared purpose's choice (`"unknown"`, `"granted"`, or `"denied"`), UTC timestamp, privacy policy version, and source (`"prompt"`, `"settings"`, `"default"`, `"gpc"`, or `"migration"`). Any unknown field, trailing data, unrecognised choice or unsupported version fails closed across every regime without overwriting the key until the player saves new choices.
+
 <!-- format: online/leaderboard/selfhost#admin -->
 ### Leaderboard operator state
 

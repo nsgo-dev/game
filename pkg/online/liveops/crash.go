@@ -30,6 +30,7 @@ type CrashOptions struct {
 	// Reporter receives every CrashReport produced by a recovered panic.
 	Reporter func(CrashReport)
 	// CaptureState optionally returns a JSON-marshalable snapshot of the game's state when a panic is caught.
+	// When Consent is set and does not allow ConsentPurpose, CaptureState is never invoked.
 	CaptureState func() any
 	// Metadata holds initial key-value pairs copied into every CrashReport (such as app version, target OS or scene name).
 	Metadata map[string]string
@@ -39,21 +40,29 @@ type CrashOptions struct {
 	QueueDir string
 	// Now returns the clock time for CrashReport.Timestamp; time.Now when nil.
 	Now func() time.Time
+	// Consent optionally gates crash diagnostics on player consent. When non-nil and
+	// Consent.Allowed(ConsentPurpose) is false, panics are still recovered (and rethrown when Rethrow is true),
+	// but CaptureState is not called, no report is persisted to QueueDir, and Reporter is not invoked.
+	Consent *Consent
+	// ConsentPurpose is the purpose checked on Consent; CrashPurpose when empty.
+	ConsentPurpose Purpose
 }
 
 // CrashReporter records recent simulation steps in a fixed-size ring buffer and catches panics in guarded callbacks or game.Loop runs, building a CrashReport for the app's Reporter.
 type CrashReporter struct {
-	mu           sync.Mutex
-	ring         []StepRecord
-	head         int
-	count        int
-	step         uint64
-	report       func(CrashReport)
-	captureState func() any
-	metadata     map[string]string
-	rethrow      bool
-	queueDir     string
-	now          func() time.Time
+	mu             sync.Mutex
+	ring           []StepRecord
+	head           int
+	count          int
+	step           uint64
+	report         func(CrashReport)
+	captureState   func() any
+	metadata       map[string]string
+	rethrow        bool
+	queueDir       string
+	now            func() time.Time
+	consent        *Consent
+	consentPurpose Purpose
 }
 
 // CrashUploader delivers queued reports after the game starts again. Consent
@@ -114,14 +123,20 @@ func NewCrashReporter(opts CrashOptions) *CrashReporter {
 	if size <= 0 {
 		size = DefaultHistorySize
 	}
+	purpose := opts.ConsentPurpose
+	if purpose == "" {
+		purpose = CrashPurpose
+	}
 	return &CrashReporter{
-		ring:         make([]StepRecord, size),
-		report:       opts.Reporter,
-		captureState: opts.CaptureState,
-		metadata:     copyStringMap(opts.Metadata),
-		rethrow:      opts.Rethrow,
-		queueDir:     opts.QueueDir,
-		now:          opts.Now,
+		ring:           make([]StepRecord, size),
+		report:         opts.Reporter,
+		captureState:   opts.CaptureState,
+		metadata:       copyStringMap(opts.Metadata),
+		rethrow:        opts.Rethrow,
+		queueDir:       opts.QueueDir,
+		now:            opts.Now,
+		consent:        opts.Consent,
+		consentPurpose: purpose,
 	}
 }
 
@@ -289,6 +304,14 @@ func (c *CrashReporter) runUpdateStep(dt time.Duration, fn func(time.Duration)) 
 }
 
 func (c *CrashReporter) reportPanic(r any) any {
+	c.mu.Lock()
+	consent := c.consent
+	consentPurpose := c.consentPurpose
+	c.mu.Unlock()
+	if consent != nil && !consent.Allowed(consentPurpose) {
+		return r
+	}
+
 	stack := string(debug.Stack())
 	c.mu.Lock()
 	nowFn := c.now

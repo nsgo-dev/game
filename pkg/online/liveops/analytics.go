@@ -73,21 +73,28 @@ type ConsentRevoker interface {
 	Purge() error
 }
 
-// Analytics gates event tracking on explicit player consent and optionally persists the consent choice in core.Storage.
+// Analytics gates event tracking on explicit player consent and optionally persists the consent choice in core.Storage
+// or delegates consent checks to a shared Consent manager for a chosen Purpose.
 //
-// Events tracked while Consent is ConsentUnknown or ConsentDenied are dropped immediately — they are never sent and never buffered for later replay.
+// Events tracked while consent is not allowed are dropped immediately — they are never sent and never buffered for later replay.
 type Analytics struct {
-	mu       sync.RWMutex
-	store    core.Storage
-	hasStore bool
-	key      string
-	consent  ConsentState
-	provider AnalyticsProvider
-	now      func() time.Time
+	mu           sync.RWMutex
+	store        core.Storage
+	hasStore     bool
+	key          string
+	consent      ConsentState
+	manager      *Consent
+	nilManager   bool
+	purpose      Purpose
+	wasAllowed   bool
+	inSetConsent bool
+	unsub        func()
+	provider     AnalyticsProvider
+	now          func() time.Time
 }
 
 // NewAnalytics returns an Analytics gate backed by store under key (DefaultConsentKey when empty) and dispatching consented events to provider.
-// It loads any previously persisted consent choice from store immediately, failing closed to ConsentUnknown when absent or unrecognized.
+// It maps to AnalyticsPurpose and loads any previously persisted consent choice from store immediately, failing closed to ConsentUnknown when absent or unrecognized.
 func NewAnalytics(store core.Storage, key string, provider AnalyticsProvider) *Analytics {
 	if key == "" {
 		key = DefaultConsentKey
@@ -100,17 +107,85 @@ func NewAnalytics(store core.Storage, key string, provider AnalyticsProvider) *A
 		store:    store,
 		hasStore: true,
 		key:      key,
+		purpose:  AnalyticsPurpose,
 		consent:  initial,
 		provider: provider,
 	}
 }
 
+// NewAnalyticsWithConsent returns an Analytics gate backed by a shared Consent manager for purpose
+// (AnalyticsPurpose when empty). Track and Flush proceed only while consent.Allowed(purpose) is true.
+// Revoking consent through SetConsent or directly on consent purges any provider implementing ConsentRevoker.
+// A nil consent manager fails closed.
+func NewAnalyticsWithConsent(consent *Consent, purpose Purpose, provider AnalyticsProvider) *Analytics {
+	if purpose == "" {
+		purpose = AnalyticsPurpose
+	}
+	if consent == nil {
+		return &Analytics{
+			nilManager: true,
+			purpose:    purpose,
+			provider:   provider,
+		}
+	}
+	a := &Analytics{
+		manager:    consent,
+		purpose:    purpose,
+		wasAllowed: consent.Allowed(purpose),
+		provider:   provider,
+	}
+	a.unsub = consent.OnChange(func(p Purpose, _ ConsentChoice) {
+		if p != a.purpose {
+			return
+		}
+		nowAllowed := consent.Allowed(a.purpose)
+		a.mu.Lock()
+		if a.inSetConsent {
+			a.mu.Unlock()
+			return
+		}
+		prev := a.wasAllowed
+		a.wasAllowed = nowAllowed
+		prov := a.provider
+		a.mu.Unlock()
+		if prev && !nowAllowed {
+			if revoker, ok := prov.(ConsentRevoker); ok && revoker != nil {
+				_ = revoker.Purge()
+			}
+		}
+	})
+	return a
+}
+
 // NewMemoryAnalytics returns an Analytics gate that keeps its consent state in memory only, starting in ConsentUnknown.
 func NewMemoryAnalytics(provider AnalyticsProvider) *Analytics {
 	return &Analytics{
+		purpose:  AnalyticsPurpose,
 		consent:  ConsentUnknown,
 		provider: provider,
 	}
+}
+
+// Close releases any listener registered on a shared Consent manager.
+func (a *Analytics) Close() {
+	if a == nil {
+		return
+	}
+	a.mu.Lock()
+	unsub := a.unsub
+	a.unsub = nil
+	a.mu.Unlock()
+	if unsub != nil {
+		unsub()
+	}
+}
+
+// Purpose returns the consent purpose gated by this Analytics instance (AnalyticsPurpose by default).
+func (a *Analytics) Purpose() Purpose {
+	if a == nil || a.purpose == "" {
+		return AnalyticsPurpose
+	}
+	return a.purpose
 }
 
 // SetClock sets the clock function used for Event.Time; time.Now is used when nil.
@@ -128,19 +203,50 @@ func (a *Analytics) SetProvider(provider AnalyticsProvider) {
 }
 
 // Consent returns the current ConsentState.
-// When backed by core.Storage, reading Consent inside a reactive computation subscribes it to storage changes.
+// When backed by core.Storage or a storage-backed Consent manager, reading Consent inside a reactive computation subscribes it to storage changes.
 func (a *Analytics) Consent() ConsentState { return a.consentState() }
 
-// consentState resolves consent from storage when one backs the instance, so
-// Track and Flush see a revocation or grant made through another instance or
-// by clearing storage, not a stale in-memory cache.
+func consentChoiceToState(c ConsentChoice) ConsentState {
+	switch c {
+	case GrantedChoice:
+		return ConsentGranted
+	case DeniedChoice:
+		return ConsentDenied
+	default:
+		return ConsentUnknown
+	}
+}
+
+func consentStateToChoice(s ConsentState) ConsentChoice {
+	switch s {
+	case ConsentGranted:
+		return GrantedChoice
+	case ConsentDenied:
+		return DeniedChoice
+	default:
+		return UnknownChoice
+	}
+}
+
+// consentState resolves consent from storage or a shared Consent manager when one backs the instance,
+// so Track and Flush see a revocation or grant made through another instance or by clearing storage,
+// not a stale in-memory cache.
 func (a *Analytics) consentState() ConsentState {
 	a.mu.RLock()
+	nilManager := a.nilManager
+	manager := a.manager
+	purpose := a.purpose
 	hasStore := a.hasStore
 	store := a.store
 	key := a.key
 	cached := a.consent
 	a.mu.RUnlock()
+	if nilManager {
+		return ConsentUnknown
+	}
+	if manager != nil {
+		return consentChoiceToState(manager.Choice(purpose))
+	}
 	if !hasStore {
 		return cached
 	}
@@ -150,13 +256,61 @@ func (a *Analytics) consentState() ConsentState {
 	return ConsentUnknown
 }
 
-// SetConsent updates the consent choice and persists it when backed by core.Storage.
+func (a *Analytics) allowed() bool {
+	a.mu.RLock()
+	nilManager := a.nilManager
+	manager := a.manager
+	purpose := a.purpose
+	a.mu.RUnlock()
+	if nilManager {
+		return false
+	}
+	if manager != nil {
+		ok := manager.Allowed(purpose)
+		a.mu.Lock()
+		a.wasAllowed = ok
+		a.mu.Unlock()
+		return ok
+	}
+	return a.consentState() == ConsentGranted
+}
+
+// SetConsent updates the consent choice and persists it when backed by core.Storage or a Consent manager.
 // Revoking consent (ConsentDenied or ConsentUnknown) immediately stops all subsequent Track calls.
 func (a *Analytics) SetConsent(state ConsentState) error {
 	if !validConsent(state) {
 		return ErrInvalidConsent
 	}
 	a.mu.Lock()
+	if a.nilManager {
+		a.mu.Unlock()
+		return ErrInvalidConsentRecord
+	}
+	if a.manager != nil {
+		manager := a.manager
+		purpose := a.purpose
+		prevAllowed := a.wasAllowed || manager.Allowed(purpose)
+		a.inSetConsent = true
+		a.mu.Unlock()
+
+		setErr := manager.Set(purpose, consentStateToChoice(state), ConsentSourceSettings)
+		nowAllowed := manager.Allowed(purpose)
+
+		a.mu.Lock()
+		a.inSetConsent = false
+		a.wasAllowed = nowAllowed
+		provider := a.provider
+		a.mu.Unlock()
+
+		if prevAllowed && !nowAllowed {
+			if revoker, ok := provider.(ConsentRevoker); ok && revoker != nil {
+				if purgeErr := revoker.Purge(); purgeErr != nil {
+					return errors.Join(setErr, purgeErr)
+				}
+			}
+		}
+		return setErr
+	}
 	previous := a.consentStateLocked()
 	if a.hasStore {
 		if state == ConsentUnknown {
@@ -199,17 +353,19 @@ func (a *Analytics) consentStateLocked() ConsentState {
 	return a.consent
 }
 
-// Track dispatches an event to the configured provider only when Consent is ConsentGranted.
-// When consent is ConsentUnknown or ConsentDenied, or when no provider is configured, Track drops the event immediately without buffering and returns false.
-// When consent is granted, props is defensively copied before dispatch and Track returns whether provider.Send succeeded.
+// Track dispatches an event to the configured provider only when consent allows collection.
+// When consent is not allowed, or when no provider is configured, Track drops the event immediately without buffering and returns false.
+// When consent is allowed, props is defensively copied before dispatch and Track returns whether provider.Send succeeded.
 func (a *Analytics) Track(name string, props map[string]any) bool {
-	consent := a.consentState()
+	if !a.allowed() {
+		return false
+	}
 	a.mu.RLock()
 	provider := a.provider
 	nowFn := a.now
 	a.mu.RUnlock()
 
-	if consent != ConsentGranted || provider == nil {
+	if provider == nil {
 		return false
 	}
 
@@ -228,15 +384,17 @@ func (a *Analytics) Track(name string, props map[string]any) bool {
 	return provider.Send(ev) == nil
 }
 
-// Flush flushes the configured provider when Consent is ConsentGranted.
-// When consent is not granted or no provider is set, Flush is a no-op returning nil.
+// Flush flushes the configured provider when consent allows collection.
+// When consent is not allowed or no provider is set, Flush is a no-op returning nil.
 func (a *Analytics) Flush() error {
-	consent := a.consentState()
+	if !a.allowed() {
+		return nil
+	}
 	a.mu.RLock()
 	provider := a.provider
 	a.mu.RUnlock()
 
-	if consent != ConsentGranted || provider == nil {
+	if provider == nil {
 		return nil
 	}
 	return provider.Flush()
