@@ -655,6 +655,36 @@ func (h *History) topUndoCmd() Command {
 	return h.commands[h.cursor-1]
 }
 
+// replaceLastCommand executes next (via do() when fallible) and replaces expected at the top
+// of the undo stack so both actions collapse into one undo step.
+func (h *History) replaceLastCommand(expected, next Command) error {
+	if h == nil || h.group != nil || h.cursor == 0 || h.cursor != len(h.commands) || h.commands[h.cursor-1] != expected {
+		return h.execute(next)
+	}
+	if h.beforeExecute != nil {
+		if err := h.beforeExecute(); err != nil {
+			return err
+		}
+	}
+	if h.beforeCommand != nil {
+		h.beforeCommand(next)
+	}
+	if fc, ok := next.(fallibleCommand); ok {
+		if err := fc.do(); err != nil {
+			return err
+		}
+	} else {
+		next.Do()
+	}
+	h.commands[h.cursor-1] = next
+	h.truncateRecordsAfterCommand(h.cursor - 1)
+	h.recordCommand(next, h.cursor)
+	if h.onChange != nil {
+		h.onChange()
+	}
+	return nil
+}
+
 // CanRedo reports whether Redo has a command to re-apply.
 func (h *History) CanRedo() bool {
 	return h != nil && h.cursor < len(h.commands)

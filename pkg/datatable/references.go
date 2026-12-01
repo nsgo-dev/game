@@ -38,23 +38,8 @@ func (source tableSource) checkReferences(snapshot *Snapshot) error {
 }
 
 func (source tableSource) checkReference(row int, field fieldBinding, value reflect.Value, target keyIndex) error {
-	check := func(value reflect.Value) error {
-		key := value.Interface()
-		if _, ok := target.lookup(key); ok {
-			return nil
-		}
-		return &CellError{
-			File: source.path, Row: row + 1, Field: field.name, Value: fmt.Sprint(key),
-			Err: fmt.Errorf("%w in table %q", ErrDanglingReference, field.ref),
-		}
-	}
-	if value.Kind() != reflect.Slice {
-		return check(value)
-	}
-	for i := range value.Len() {
-		if err := check(value.Index(i)); err != nil {
-			return err
-		}
+	if ce := checkRefValue(source.path, row, field.name, field.ref, value, target); ce != nil {
+		return ce
 	}
 	return nil
 }

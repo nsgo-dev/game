@@ -19,7 +19,7 @@ The [data table grid](2026-11-25-datatable-editor.md) checks registered Go row t
 
 ## Consequences
 
-A project's editor and CI can share one set of row-type bindings. A nonempty registry adds a filesystem walk to the headless command. The command prints table problem columns when known while the existing asset diagnostics keep their established output format. Patterns are relative to the directory supplied to the checker. Cross-table references are resolved by named table sets, whose bindings are independent of this file-pattern registry.
+A project's editor and CI can share one set of row-type bindings. A nonempty registry adds a filesystem walk to the headless command. The command prints table problem columns when known while the existing asset diagnostics keep their established output format. Patterns are relative to the directory supplied to the checker. Cross-table `ref=<table>` columns are resolved across the matched tables by explicit name (`RegisterNamedRowType`/`RegisterNamed`) or filename stem (`Registry.TableName`) and checked in a second pass after per-file validation; see [editor reference editing and cross-table check](2026-12-01-datatable-ref-editor-1334.md).
 
 ## Verification
 

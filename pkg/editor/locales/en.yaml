@@ -1734,6 +1734,8 @@ strings:
   cutscene.videoKind: video
   cutscene.videoMeta: video · {duration}
   datatable.addFirstRow: Add first row
+  datatable.addRefLabel: Add {col} reference
+  datatable.addRefPlaceholder: Add…
   datatable.addRow: Add Row
   datatable.addRowTooltip: Add a new row to the data table
   datatable.cellLabel: Row {row} {col}
@@ -1744,15 +1746,21 @@ strings:
   datatable.deleteRow: Delete row {row}
   datatable.dismissError: Dismiss error
   datatable.dismissErrorLabel: Dismiss data table error
+  datatable.dismissRenameRefs: Dismiss reference rewrite offer
   datatable.emptyDesc: Add a row to begin editing this data table.
   datatable.emptyFilteredDesc: Clear the filter to show all rows.
   datatable.emptyFilteredTitle: No matching rows
   datatable.emptyTitle: No rows yet
   datatable.filterLabel: Filter rows
   datatable.filterPlaceholder: Filter rows…
+  datatable.jumpToRef: Jump to {table} ({key})
   datatable.loading: Loading data table…
+  datatable.missingRefOption: '{key} (missing)'
   datatable.moveRowDown: Move row {row} down
   datatable.moveRowUp: Move row {row} up
+  datatable.pickRefPlaceholder: Select {table}…
+  datatable.renameRefsAction: Rewrite References
+  datatable.renameRefsBanner: Renamed "{old}" → "{new}". Update {count} reference(s) across {files} table(s)?
   datatable.saveTable: Save Table
   datatable.sortAsc: asc
   datatable.sortBy: Sort by {col}

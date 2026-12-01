@@ -63,6 +63,18 @@ func dataTablePanel(cx *core.Scope, ed *Editor, rev *core.Signal[uint64]) core.N
 			b.WriteString(c.Name)
 			b.WriteByte(':')
 			b.WriteString(c.Kind.String())
+			if c.IsKey {
+				b.WriteString(":key")
+			}
+			if c.RefTable != "" {
+				b.WriteString(":ref=")
+				b.WriteString(c.RefTable)
+				if len(ed.DataTableRefTargets(c.RefTable)) > 0 {
+					b.WriteString(":1")
+				} else {
+					b.WriteString(":0")
+				}
+			}
 			b.WriteByte(',')
 		}
 		b.WriteByte('|')
@@ -183,6 +195,60 @@ func dataTablePanel(cx *core.Scope, ed *Editor, rev *core.Signal[uint64]) core.N
 		},
 	}
 
+	renameBanner := core.Show{
+		When: func() bool {
+			_ = rev.Get()
+			_, ok := ed.DataTableKeyRenameOffer()
+			return ok
+		},
+		Then: func(cx *core.Scope) core.Node {
+			p := ed.Palette(cx)
+			actions := core.View{
+				Style: core.Style{Direction: core.Row, Gap: specSpace4, AlignItems: core.AlignCenter},
+				Children: []core.Node{
+					specPanelButton(p, specPanelButtonSpec{
+						TestID:   "datatable-rename-refs-apply",
+						Text:     ed.T("datatable.renameRefsAction"),
+						Label:    ed.T("datatable.renameRefsAction"),
+						Variant:  specBtnSecondary,
+						Compact:  true,
+						Disabled: disabled,
+						OnPress: func() {
+							ed.report(ed.ApplyDataTableKeyRenameRefs())
+						},
+					}),
+					specPanelButton(p, specPanelButtonSpec{
+						TestID:  "datatable-rename-refs-dismiss",
+						Icon:    lucide.X,
+						Label:   ed.T("datatable.dismissRenameRefs"),
+						Tooltip: ed.T("datatable.dismissRenameRefs"),
+						Variant: specBtnGhost,
+						Compact: true,
+						OnPress: ed.DismissDataTableKeyRenameOffer,
+					}),
+				},
+			}
+			return core.View{
+				Style: core.Style{Padding: core.Edges{Top: specSpace8, Left: specSpace16, Right: specSpace16}, FlexShrink: core.NoShrink},
+				Children: []core.Node{
+					specStatusBanner(p, "datatable-rename-refs-banner", true, "", func() string {
+						_ = rev.Get()
+						offer, ok := ed.DataTableKeyRenameOffer()
+						if !ok {
+							return ""
+						}
+						return ed.T("datatable.renameRefsBanner",
+							l10n.Param("old", offer.OldKey),
+							l10n.Param("new", offer.NewKey),
+							l10n.Param("count", offer.RefCount),
+							l10n.Param("files", len(offer.Files)),
+						)
+					}, actions),
+				},
+			}
+		},
+	}
+
 	grid := ui.ScrollView{
 		Style: core.Style{FlexGrow: 1, FlexBasis: core.Pt(0)},
 		ContentStyle: core.Style{
@@ -243,7 +309,7 @@ func dataTablePanel(cx *core.Scope, ed *Editor, rev *core.Signal[uint64]) core.N
 		})},
 	}
 
-	return specPanelContainer(cx, p, "datatable-panel", ed.T("datatable.title"), 256, header, errorBanner, grid)
+	return specPanelContainer(cx, p, "datatable-panel", ed.T("datatable.title"), 256, header, errorBanner, renameBanner, grid)
 }
 
 func dataTableSortOrderLabel(ed *Editor, order SortOrder) string {
@@ -257,6 +323,13 @@ func dataTableSortOrderLabel(ed *Editor, order SortOrder) string {
 	}
 }
 
+func dataTableColWidth(col DataTableColumn) core.Points {
+	if col.RefTable != "" {
+		return 208
+	}
+	return 144
+}
+
 func dataTableHeaderRow(cx *core.Scope, p theme.Palette, ed *Editor, rev *core.Signal[uint64], cols []DataTableColumn) core.Node {
 	cells := make([]core.Node, 0, len(cols)+1)
 	cells = append(cells, core.View{
@@ -268,7 +341,12 @@ func dataTableHeaderRow(cx *core.Scope, p theme.Palette, ed *Editor, rev *core.S
 	for _, col := range cols {
 		c := col
 		kindTag := ""
-		if c.Kind != datatable.KindNull {
+		switch {
+		case c.IsKey:
+			kindTag = " [key]"
+		case c.RefTable != "":
+			kindTag = " [→ " + c.RefTable + "]"
+		case c.Kind != datatable.KindNull:
 			kindTag = " [" + c.Kind.String() + "]"
 		}
 		// Memoize this column's sort order so unrelated rev ticks do not remount its icon.
@@ -281,7 +359,7 @@ func dataTableHeaderRow(cx *core.Scope, p theme.Palette, ed *Editor, rev *core.S
 			return SortNone
 		})
 		cells = append(cells, core.View{
-			Style: core.Style{Width: core.Pt(144)},
+			Style: core.Style{Width: core.Pt(dataTableColWidth(c))},
 			Children: []core.Node{
 				specPanelButton(p, specPanelButtonSpec{
 					TestID: "datatable-col-" + c.Name,
@@ -426,17 +504,27 @@ func dataTableDataRow(cx *core.Scope, p theme.Palette, ed *Editor, rev *core.Sig
 	cells = append(cells, controls)
 	for _, col := range cols {
 		cells = append(cells, core.View{
-			Style:    core.Style{Width: core.Pt(144)},
+			Style:    core.Style{Width: core.Pt(dataTableColWidth(col))},
 			Children: []core.Node{dataTableCellControl(cx, p, ed, rev, docRow, col, disabled)},
 		})
 	}
 	return core.View{
 		TestID: fmt.Sprintf("datatable-row-%d", docRow),
-		Style: core.Style{
-			Direction:  core.Row,
-			MinHeight:  core.Pt(specRowHeight),
-			Gap:        specSpace8,
-			AlignItems: core.AlignCenter,
+		StyleFunc: func() core.Style {
+			_ = rev.Get()
+			s := core.Style{
+				Direction:    core.Row,
+				MinHeight:    core.Pt(specRowHeight),
+				Gap:          specSpace8,
+				AlignItems:   core.AlignCenter,
+				CornerRadius: specRadiusButton,
+			}
+			if ed.DataTableSelectedRow() == docRow {
+				s.Background = p.Accent.Fill
+				s.BorderWidth = 1
+				s.BorderColor = p.Accent.Edge
+			}
+			return s
 		},
 		Children: cells,
 	}
@@ -453,9 +541,122 @@ func currentCellText(ed *Editor, docRow int, col string) string {
 	return v.Display()
 }
 
+func firstListRefKey(ed *Editor, docRow int, col, refTable string) string {
+	if ed == nil || ed.table == nil || ed.table.doc == nil {
+		return ""
+	}
+	v, ok := ed.table.doc.Cell(docRow, col)
+	if !ok || v.Kind != datatable.KindList || len(v.List) == 0 {
+		return ""
+	}
+	targets := ed.DataTableRefTargets(refTable)
+	valid := make(map[string]bool, len(targets))
+	for _, t := range targets {
+		valid[t.Key] = true
+	}
+	for _, item := range v.List {
+		k := item.Display()
+		if valid[k] {
+			return k
+		}
+	}
+	return ""
+}
+
+func dataTableRefTargetExists(targets []DataTableRefTarget, key string) bool {
+	if key == "" {
+		return false
+	}
+	for _, t := range targets {
+		if t.Key == key {
+			return true
+		}
+	}
+	return false
+}
+
 func dataTableCellControl(cx *core.Scope, p theme.Palette, ed *Editor, rev *core.Signal[uint64], docRow int, col DataTableColumn, disabled func() bool) core.Node {
 	testID := fmt.Sprintf("datatable-cell-%d-%s", docRow, col.Name)
 	label := ed.T("datatable.cellLabel", l10n.Param("row", docRow+1), l10n.Param("col", col.Name))
+
+	if col.RefTable != "" && col.Kind != datatable.KindList && len(ed.DataTableRefTargets(col.RefTable)) > 0 {
+		refTable := col.RefTable
+		optionsFunc := func() []ui.Option[string] {
+			_ = rev.Get()
+			targets := ed.DataTableRefTargets(refTable)
+			cur := currentCellText(ed, docRow, col.Name)
+			opts := make([]ui.Option[string], 0, len(targets)+1)
+			if cur != "" && !dataTableRefTargetExists(targets, cur) {
+				opts = append(opts, ui.Option[string]{
+					Value: cur,
+					Label: ed.T("datatable.missingRefOption", l10n.Param("key", cur)),
+				})
+			}
+			for _, t := range targets {
+				opts = append(opts, ui.Option[string]{Value: t.Key, Label: t.Key})
+			}
+			return opts
+		}
+		picker := ui.Select[string]{
+			TestID:      testID,
+			Label:       label,
+			OptionsFunc: optionsFunc,
+			Disabled:    disabled,
+			Invalid: func() bool {
+				_ = rev.Get()
+				cur := currentCellText(ed, docRow, col.Name)
+				if cur == "" {
+					return false
+				}
+				return !dataTableRefTargetExists(ed.DataTableRefTargets(refTable), cur)
+			},
+			Value: func() string {
+				_ = rev.Get()
+				return currentCellText(ed, docRow, col.Name)
+			},
+			OnChange: func(v string) {
+				_ = ed.SetDataTableCellText(docRow, col.Name, v)
+			},
+		}
+		jumpBtn := specPanelButton(p, specPanelButtonSpec{
+			TestID: testID + "-jump",
+			Icon:   lucide.ArrowUpRight,
+			LabelFunc: func() string {
+				_ = rev.Get()
+				return ed.T("datatable.jumpToRef", l10n.Param("table", refTable), l10n.Param("key", currentCellText(ed, docRow, col.Name)))
+			},
+			Tooltip:    ed.T("datatable.jumpToRef", l10n.Param("table", refTable), l10n.Param("key", currentCellText(ed, docRow, col.Name))),
+			Variant:    specBtnGhost,
+			Compact:    true,
+			InsetFocus: true,
+			Disabled: func() bool {
+				_ = rev.Get()
+				if disabled() {
+					return true
+				}
+				cur := currentCellText(ed, docRow, col.Name)
+				return !dataTableRefTargetExists(ed.DataTableRefTargets(refTable), cur)
+			},
+			OnPress: func() {
+				ed.report(ed.JumpToDataTableRef(refTable, currentCellText(ed, docRow, col.Name)))
+			},
+		})
+		return core.View{
+			Style: core.Style{
+				Direction:  core.Row,
+				Gap:        specSpace4,
+				AlignItems: core.AlignCenter,
+				Width:      core.Pct(100),
+			},
+			Children: []core.Node{
+				core.View{
+					Style:    core.Style{FlexGrow: 1, FlexBasis: core.Pt(0)},
+					Children: []core.Node{picker},
+				},
+				jumpBtn,
+			},
+		}
+	}
 
 	if col.Kind == datatable.KindBool {
 		return ui.Checkbox{
@@ -509,7 +710,7 @@ func dataTableCellControl(cx *core.Scope, p theme.Palette, ed *Editor, rev *core
 		draft.Set(currentCellText(ed, docRow, col.Name))
 	}
 
-	return ui.Input{
+	input := ui.Input{
 		TestID:   testID,
 		Label:    label,
 		Disabled: disabled,
@@ -544,4 +745,73 @@ func dataTableCellControl(cx *core.Scope, p theme.Palette, ed *Editor, rev *core
 			}
 		},
 	}
+
+	if col.RefTable != "" && col.Kind == datatable.KindList && len(ed.DataTableRefTargets(col.RefTable)) > 0 {
+		refTable := col.RefTable
+		addPicker := ui.Select[string]{
+			TestID: testID + "-add",
+			Label:  ed.T("datatable.addRefLabel", l10n.Param("col", col.Name)),
+			OptionsFunc: func() []ui.Option[string] {
+				_ = rev.Get()
+				targets := ed.DataTableRefTargets(refTable)
+				opts := make([]ui.Option[string], 0, len(targets)+1)
+				opts = append(opts, ui.Option[string]{Value: "", Label: ed.T("datatable.addRefPlaceholder")})
+				for _, t := range targets {
+					opts = append(opts, ui.Option[string]{Value: t.Key, Label: t.Key})
+				}
+				return opts
+			},
+			Disabled: disabled,
+			Value: func() string {
+				return ""
+			},
+			OnChange: func(v string) {
+				if v != "" {
+					_ = ed.AppendDataTableListRef(docRow, col.Name, v)
+				}
+			},
+		}
+		jumpBtn := specPanelButton(p, specPanelButtonSpec{
+			TestID: testID + "-jump",
+			Icon:   lucide.ArrowUpRight,
+			LabelFunc: func() string {
+				_ = rev.Get()
+				return ed.T("datatable.jumpToRef", l10n.Param("table", refTable), l10n.Param("key", firstListRefKey(ed, docRow, col.Name, refTable)))
+			},
+			Tooltip:    ed.T("datatable.jumpToRef", l10n.Param("table", refTable), l10n.Param("key", firstListRefKey(ed, docRow, col.Name, refTable))),
+			Variant:    specBtnGhost,
+			Compact:    true,
+			InsetFocus: true,
+			Disabled: func() bool {
+				_ = rev.Get()
+				return disabled() || firstListRefKey(ed, docRow, col.Name, refTable) == ""
+			},
+			OnPress: func() {
+				if key := firstListRefKey(ed, docRow, col.Name, refTable); key != "" {
+					ed.report(ed.JumpToDataTableRef(refTable, key))
+				}
+			},
+		})
+		return core.View{
+			Style: core.Style{
+				Direction:  core.Row,
+				Gap:        specSpace4,
+				AlignItems: core.AlignCenter,
+				Width:      core.Pct(100),
+			},
+			Children: []core.Node{
+				core.View{
+					Style:    core.Style{FlexGrow: 1, FlexBasis: core.Pt(0)},
+					Children: []core.Node{input},
+				},
+				core.View{
+					Style:    core.Style{Width: core.Pt(64)},
+					Children: []core.Node{addPicker},
+				},
+				jumpBtn,
+			},
+		}
+	}
+
+	return input
 }

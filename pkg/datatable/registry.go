@@ -17,6 +17,8 @@ type ColumnSpec struct {
 	ElemKind ValueKind
 	Nullable bool
 	Type     reflect.Type
+	Key      bool
+	Ref      string
 }
 
 // RowType describes a Go struct row type so an untyped Document or editor grid can
@@ -52,6 +54,8 @@ func RowTypeOf(t reflect.Type) (*RowType, error) {
 			ElemKind: elemKind,
 			Nullable: nullable,
 			Type:     fb.typ,
+			Key:      plan.key != nil && plan.key.pos == fb.pos,
+			Ref:      fb.ref,
 		}
 	}
 	return &RowType{
@@ -124,6 +128,33 @@ func (rt *RowType) Columns() []ColumnSpec {
 	}
 	out := make([]ColumnSpec, len(rt.specs))
 	copy(out, rt.specs)
+	return out
+}
+
+// KeyColumn returns the primary key column declared with `,key`, if any.
+func (rt *RowType) KeyColumn() (ColumnSpec, bool) {
+	if rt == nil || rt.plan == nil || rt.plan.key == nil {
+		return ColumnSpec{}, false
+	}
+	for _, s := range rt.specs {
+		if s.Key {
+			return s, true
+		}
+	}
+	return ColumnSpec{}, false
+}
+
+// RefColumns returns the columns declared with `,ref=<table>` in struct declaration order.
+func (rt *RowType) RefColumns() []ColumnSpec {
+	if rt == nil {
+		return nil
+	}
+	var out []ColumnSpec
+	for _, s := range rt.specs {
+		if s.Ref != "" {
+			out = append(out, s)
+		}
+	}
 	return out
 }
 
@@ -327,6 +358,7 @@ type Registry struct {
 }
 
 type registryEntry struct {
+	name    string
 	pattern string
 	rowType *RowType
 }
@@ -356,10 +388,37 @@ func RegisterRowType[T any](r *Registry, pattern string) error {
 	return r.Register(pattern, rt)
 }
 
+// RegisterNamedRowType registers Go struct row type T for files matching pattern under logical table name.
+// Cross-table references (`ref=<name>`) in Registry.CheckFS and the editor resolve to this binding.
+func RegisterNamedRowType[T any](r *Registry, name, pattern string) error {
+	if r == nil {
+		return errors.New("datatable: nil registry")
+	}
+	rt, err := RowTypeFor[T]()
+	if err != nil {
+		return err
+	}
+	return r.RegisterNamed(name, pattern, rt)
+}
+
 // Register binds pattern to rt. If pattern is already registered, its binding is replaced.
 // Patterns are matched in registration order; a pattern without '/' matches the file's
 // basename, and "**" matches zero or more path segments.
 func (r *Registry) Register(pattern string, rt *RowType) error {
+	return r.register("", pattern, rt)
+}
+
+// RegisterNamed binds pattern to rt under logical table name so cross-table `ref=<name>`
+// checks and editor pickers resolve matched files to name regardless of their file stem.
+func (r *Registry) RegisterNamed(name, pattern string, rt *RowType) error {
+	name = strings.TrimSpace(name)
+	if name == "" {
+		return errors.New("datatable: table name must not be empty")
+	}
+	return r.register(name, pattern, rt)
+}
+
+func (r *Registry) register(name, pattern string, rt *RowType) error {
 	if r == nil {
 		return errors.New("datatable: nil registry")
 	}
@@ -373,13 +432,21 @@ func (r *Registry) Register(pattern string, rt *RowType) error {
 	if err := validatePattern(norm); err != nil {
 		return fmt.Errorf("datatable: invalid file pattern %q: %w", pattern, err)
 	}
+	if name != "" {
+		for _, e := range r.entries {
+			if e.name == name && e.pattern != norm {
+				return fmt.Errorf("datatable: table name %q is already registered for %q", name, e.pattern)
+			}
+		}
+	}
 	for i := range r.entries {
 		if r.entries[i].pattern == norm {
+			r.entries[i].name = name
 			r.entries[i].rowType = rt
 			return nil
 		}
 	}
-	r.entries = append(r.entries, registryEntry{pattern: norm, rowType: rt})
+	r.entries = append(r.entries, registryEntry{name: name, pattern: norm, rowType: rt})
 	return nil
 }
 
@@ -402,8 +469,27 @@ func (r *Registry) Lookup(pattern string) (*RowType, bool) {
 
 // Match returns the first registered RowType whose pattern matches filePath, or nil.
 func (r *Registry) Match(filePath string) *RowType {
+	rt, _ := r.matchEntry(filePath)
+	return rt
+}
+
+// TableName returns the logical table name for filePath when matched by r: the explicit name
+// passed to RegisterNamed/RegisterNamedRowType, or the file's basename without its .yaml/.yml
+// extension otherwise. Returns "" when filePath does not match any entry in r.
+func (r *Registry) TableName(filePath string) string {
+	rt, name := r.matchEntry(filePath)
+	if rt == nil {
+		return ""
+	}
+	if name != "" {
+		return name
+	}
+	return defaultTableName(filePath)
+}
+
+func (r *Registry) matchEntry(filePath string) (*RowType, string) {
 	if r == nil || filePath == "" {
-		return nil
+		return nil, ""
 	}
 	for _, e := range r.entries {
 		ok, err := MatchPattern(e.pattern, filePath)
@@ -411,10 +497,19 @@ func (r *Registry) Match(filePath string) *RowType {
 			panic(fmt.Sprintf("datatable: registered pattern %q failed to match %q: %v", e.pattern, filePath, err))
 		}
 		if ok {
-			return e.rowType
+			return e.rowType, e.name
 		}
 	}
-	return nil
+	return nil, ""
+}
+
+func defaultTableName(filePath string) string {
+	base := path.Base(normalizePattern(filePath))
+	ext := path.Ext(base)
+	if strings.EqualFold(ext, ".yaml") || strings.EqualFold(ext, ".yml") {
+		return strings.TrimSuffix(base, ext)
+	}
+	return base
 }
 
 // MatchPattern reports whether filePath matches pattern.

@@ -109,9 +109,9 @@ if err := datatable.SaveYAML("data/enemies.yaml", enemies); err != nil {
 
 - 每个 `Row` 按有序切片保存 `Cell{Key, Value}`，从而保留每一行自己的键顺序；`Columns()` 按首次出现顺序返回所有行键名的并集，`ColumnKind(col)` 推断 `KindString`、`KindNumber`、`KindBool`、`KindDuration` 或 `KindList`。
 - 未做编辑时 `Marshal` 和 `Save` 返回与输入逐字节完全一致的内容；修改单个标量或内联列表单元格时只改动那一行；在结构变更（`AddRow`、`DeleteRow`、`MoveRow`）后则从保留注释与格式的 YAML AST 确定性地编码。
-- `RowTypeFor[T]()` 与 `Registry`（`RegisterRowType[T](reg, pattern)`）按与 `LoadYAML` 完全相同的规则对无类型单元格、行和文档做 Go 结构体类型校验（`ValidateCell`、`ValidateRow`、`ValidateDocument`、`ParseCellText`），将 `encoding.TextUnmarshaler` 列归类为 `KindString`，并以 `*datatable.CellError` 拒绝未知字段、重复字段、类型转换失败以及 `schema` 标签约束违规（`datatable.ErrConstraint`）。
+- `RowTypeFor[T]()` 与 `Registry`（`RegisterRowType[T](reg, pattern)` 或 `RegisterNamedRowType[T](reg, name, pattern)`）按与 `LoadYAML` 完全相同的规则对无类型单元格、行和文档做 Go 结构体类型校验（`ValidateCell`、`ValidateRow`、`ValidateDocument`、`ParseCellText`），将 `encoding.TextUnmarshaler` 列归类为 `KindString`，公开主键与引用元数据（`ColumnSpec.Key`、`ColumnSpec.Ref`、`RowType.KeyColumn`、`RowType.RefColumns`），并以 `*datatable.CellError` 拒绝未知字段、重复字段、重复主键、类型转换失败以及 `schema` 标签约束违规（`datatable.ErrConstraint`）。
 
-注册表也可以直接检查文件。`reg.CheckFS(os.DirFS(projectDir))` 读取注册模式匹配的 `.yaml` 和 `.yml` 文件，按文件系统的遍历顺序返回每个文件的首个问题。每条问题包含相对于所传目录的文件路径、可定位时从 1 开始的行号和列号，以及错误信息。通过 `editorcmd.Options.DataTables` 将注册表传给[项目编辑器命令](editor.md)，即可用 `game check` 运行同样的检查。
+注册表也可以直接检查文件。`reg.CheckFS(os.DirFS(projectDir))` 读取注册模式匹配的 `.yaml` 和 `.yml` 文件，先校验每个文件的行与主键，再按每个条目的逻辑表名（来自 `RegisterNamedRowType` / `RegisterNamed`，未显式命名时取去掉 `.yaml`/`.yml` 扩展名的文件名，见 `Registry.TableName`）跨表检查每个标量和列表 `ref=<table>` 列，按文件系统的遍历顺序返回每个文件的首个问题。每条问题包含相对于所传目录的文件路径、可定位时从 1 开始的行号和列号，以及错误信息。通过 `editorcmd.Options.DataTables` 将注册表传给[项目编辑器命令](editor.md)，即可用 `game check` 运行同样的检查。
 
 ## 热重载
 

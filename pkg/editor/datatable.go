@@ -40,20 +40,25 @@ func (s SortOrder) String() string {
 
 // DataTableColumn describes a column shown in the Data Table panel grid.
 type DataTableColumn struct {
-	Name string
-	Kind datatable.ValueKind
+	Name     string
+	Kind     datatable.ValueKind
+	ElemKind datatable.ValueKind
+	IsKey    bool
+	RefTable string
 }
 
 type dataTableState struct {
-	doc       *datatable.Document
-	path      string
-	fromDisk  bool
-	rowType   *datatable.RowType
-	sortCol   string
-	sortOrder SortOrder
-	filter    string
-	loading   bool
-	lastErr   error
+	doc         *datatable.Document
+	path        string
+	fromDisk    bool
+	rowType     *datatable.RowType
+	sortCol     string
+	sortOrder   SortOrder
+	filter      string
+	selectedRow int
+	renameOffer *pendingKeyRename
+	loading     bool
+	lastErr     error
 }
 
 func (s *dataTableState) clone() *dataTableState {
@@ -62,6 +67,7 @@ func (s *dataTableState) clone() *dataTableState {
 	}
 	cp := *s
 	cp.doc = s.doc.Clone()
+	cp.renameOffer = nil
 	return &cp
 }
 
@@ -78,6 +84,51 @@ func RegisterDataTableType[T any](e *Editor, pattern string) error {
 		return err
 	}
 	return e.RegisterDataTableRowType(pattern, rt)
+}
+
+// RegisterNamedDataTableType registers Go struct row type T for datatable YAML files matching
+// pattern under logical table name so cross-table `ref=<name>` pickers, jumps, and key-rename
+// rewrites resolve matched files to name regardless of their file stem.
+func RegisterNamedDataTableType[T any](e *Editor, name, pattern string) error {
+	if e == nil {
+		return errors.New("editor: nil editor")
+	}
+	rt, err := datatable.RowTypeFor[T]()
+	if err != nil {
+		return err
+	}
+	return e.RegisterNamedDataTableRowType(name, pattern, rt)
+}
+
+// RegisterNamedDataTableRowType registers rt for datatable YAML files matching pattern under
+// logical table name. If a matching table is already open, it is validated against rt first.
+func (e *Editor) RegisterNamedDataTableRowType(name, pattern string, rt *datatable.RowType) error {
+	if e == nil {
+		return errors.New("editor: nil editor")
+	}
+	if rt == nil {
+		return errors.New("editor: nil data table row type")
+	}
+	if e.table != nil {
+		target := e.dataTableMatchPath(e.table.path)
+		if ok, err := datatable.MatchPattern(pattern, target); err == nil && ok {
+			if err := rt.ValidateDocument(e.table.path, e.table.doc); err != nil {
+				return err
+			}
+		}
+	}
+	if e.tableTypes == nil {
+		e.tableTypes = datatable.NewRegistry()
+	}
+	if err := e.tableTypes.RegisterNamed(name, pattern, rt); err != nil {
+		return err
+	}
+	if e.table != nil {
+		e.table.rowType = e.DataTableRowTypeFor(e.table.path)
+		e.table.lastErr = nil
+		e.notify()
+	}
+	return nil
 }
 
 // RegisterDataTableRowType registers rt for datatable YAML files matching pattern.
@@ -256,10 +307,11 @@ func (e *Editor) openDataTable(path string, data []byte, fromDisk bool) error {
 		}
 	}
 	next := &dataTableState{
-		doc:      doc,
-		path:     path,
-		fromDisk: fromDisk,
-		rowType:  rt,
+		doc:         doc,
+		path:        path,
+		fromDisk:    fromDisk,
+		rowType:     rt,
+		selectedRow: -1,
 	}
 	label := "Open data table"
 	if path != "" {
@@ -361,22 +413,31 @@ func (e *Editor) DataTableColumns() []DataTableColumn {
 	cols := make([]DataTableColumn, 0, len(keys))
 	seen := make(map[string]struct{}, len(keys))
 	for _, k := range keys {
-		kind := doc.ColumnKind(k)
+		col := DataTableColumn{Name: k, Kind: doc.ColumnKind(k)}
 		if rt != nil {
 			if spec, ok := rt.Column(k); ok {
-				kind = spec.Kind
+				col.Kind = spec.Kind
+				col.ElemKind = spec.ElemKind
+				col.IsKey = spec.Key
+				col.RefTable = spec.Ref
 				seen[spec.Name] = struct{}{}
 			}
 		}
 		seen[k] = struct{}{}
-		cols = append(cols, DataTableColumn{Name: k, Kind: kind})
+		cols = append(cols, col)
 	}
 	if rt != nil {
 		for _, spec := range rt.Columns() {
 			if _, ok := seen[spec.Name]; ok {
 				continue
 			}
-			cols = append(cols, DataTableColumn{Name: spec.Name, Kind: spec.Kind})
+			cols = append(cols, DataTableColumn{
+				Name:     spec.Name,
+				Kind:     spec.Kind,
+				ElemKind: spec.ElemKind,
+				IsKey:    spec.Key,
+				RefTable: spec.Ref,
+			})
 		}
 	}
 	return cols
@@ -397,6 +458,8 @@ func (e *Editor) SetDataTableCell(row int, col string, val datatable.Value) erro
 		e.failDataTable(err)
 		return err
 	}
+	beforeDoc := e.table.doc.Clone()
+	oldKeyText, isKeyEdit, keySpec := e.keyEditBefore(row, col)
 	next := e.table.doc.Clone()
 	if err := next.SetCell(row, col, val); err != nil {
 		e.failDataTable(err)
@@ -406,6 +469,12 @@ func (e *Editor) SetDataTableCell(row int, col string, val datatable.Value) erro
 		if err := e.table.rowType.ValidateRow(e.table.path, row, next.Row(row)); err != nil {
 			e.failDataTable(err)
 			return err
+		}
+		if _, hasKey := e.table.rowType.KeyColumn(); hasKey {
+			if err := e.table.rowType.ValidateDocument(e.table.path, next); err != nil {
+				e.failDataTable(err)
+				return err
+			}
 		}
 	}
 	// If the cell did not change at all, clear any prior error without adding a no-op undo entry.
@@ -418,12 +487,19 @@ func (e *Editor) SetDataTableCell(row int, col string, val datatable.Value) erro
 		}
 		return nil
 	}
-	e.History.Execute(&dataTableEditCmd{
+	cmd := &dataTableEditCmd{
 		ed:     e,
 		label:  fmt.Sprintf("Edit row %d %s", row+1, col),
-		before: e.table.doc.Clone(),
+		before: beforeDoc,
 		after:  next,
-	})
+	}
+	e.History.Execute(cmd)
+	if isKeyEdit {
+		newKeyText := val.Display()
+		if oldKeyText != "" && newKeyText != oldKeyText {
+			e.prepareKeyRenameOffer(cmd, beforeDoc, next, row, keySpec, oldKeyText, newKeyText)
+		}
+	}
 	return nil
 }
 
@@ -496,8 +572,12 @@ func (e *Editor) AddDataTableRow(cells ...datatable.Cell) (int, error) {
 		for _, c := range cols {
 			val := datatable.ZeroValue(c.Kind)
 			if e.table.rowType != nil {
-				if spec, ok := e.table.rowType.Column(c.Name); ok && spec.Nullable {
-					val = datatable.NullValue()
+				if spec, ok := e.table.rowType.Column(c.Name); ok {
+					if spec.Nullable {
+						val = datatable.NullValue()
+					} else if spec.Key {
+						val = nextUniqueDefaultKey(e.table.doc, e.table.rowType, spec)
+					}
 				}
 			}
 			cells = append(cells, datatable.Cell{Key: c.Name, Value: val})
@@ -513,6 +593,12 @@ func (e *Editor) AddDataTableRow(cells ...datatable.Cell) (int, error) {
 		if err := e.table.rowType.ValidateRow(e.table.path, idx, next.Row(idx)); err != nil {
 			e.failDataTable(err)
 			return -1, err
+		}
+		if _, hasKey := e.table.rowType.KeyColumn(); hasKey {
+			if err := e.table.rowType.ValidateDocument(e.table.path, next); err != nil {
+				e.failDataTable(err)
+				return -1, err
+			}
 		}
 	}
 	e.History.Execute(&dataTableEditCmd{
@@ -856,6 +942,7 @@ func (c *dataTableEditCmd) Do() {
 	}
 	c.ed.table.doc = c.after.Clone()
 	c.ed.table.lastErr = nil
+	c.ed.table.renameOffer = nil
 	c.ed.Status = c.label
 }
 
@@ -865,5 +952,6 @@ func (c *dataTableEditCmd) Undo() {
 	}
 	c.ed.table.doc = c.before.Clone()
 	c.ed.table.lastErr = nil
+	c.ed.table.renameOffer = nil
 	c.ed.Status = "Undo " + c.label
 }

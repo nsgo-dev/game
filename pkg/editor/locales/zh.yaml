@@ -1734,6 +1734,8 @@ strings:
   cutscene.videoKind: 视频
   cutscene.videoMeta: 视频 · {duration}
   datatable.addFirstRow: 添加第一行
+  datatable.addRefLabel: 添加 {col} 引用
+  datatable.addRefPlaceholder: 添加…
   datatable.addRow: 添加行
   datatable.addRowTooltip: 向数据表添加新行
   datatable.cellLabel: 第 {row} 行 {col}
@@ -1744,15 +1746,21 @@ strings:
   datatable.deleteRow: 删除第 {row} 行
   datatable.dismissError: 关闭错误提示
   datatable.dismissErrorLabel: 关闭数据表错误提示
+  datatable.dismissRenameRefs: 忽略引用更新提示
   datatable.emptyDesc: 添加一行即可开始编辑此数据表。
   datatable.emptyFilteredDesc: 清除筛选以显示所有行。
   datatable.emptyFilteredTitle: 没有匹配的行
   datatable.emptyTitle: 暂无数据行
   datatable.filterLabel: 筛选行
   datatable.filterPlaceholder: 筛选行…
+  datatable.jumpToRef: 跳转到 {table}（{key}）
   datatable.loading: 正在加载数据表…
+  datatable.missingRefOption: '{key}（缺失）'
   datatable.moveRowDown: 下移第 {row} 行
   datatable.moveRowUp: 上移第 {row} 行
+  datatable.pickRefPlaceholder: 选择 {table}…
+  datatable.renameRefsAction: 更新引用
+  datatable.renameRefsBanner: 已将“{old}”重命名为“{new}”。是否更新 {files} 张表中的 {count} 处引用？
   datatable.saveTable: 保存数据表
   datatable.sortAsc: 升序
   datatable.sortBy: 按 {col} 排序
