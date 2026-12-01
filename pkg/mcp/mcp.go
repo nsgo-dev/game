@@ -312,11 +312,11 @@ type Bridge struct {
 	stateCaptures       *stateCaptureStore
 	screenshotBaselines *screenshotBaselineStore
 	logBuf              *LogBuffer
-	movieSess   *gamedebug.MovieSession
-	movieRelDir string
-	lastSeed    uint64
-	hasLastSeed bool
-	camOverride cameraOverrideState
+	movieSess           *gamedebug.MovieSession
+	movieRelDir         string
+	lastSeed            uint64
+	hasLastSeed         bool
+	camOverride         cameraOverrideState
 }
 
 // New constructs a Bridge for cfg without registering its tools yet.
