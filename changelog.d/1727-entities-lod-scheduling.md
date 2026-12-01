@@ -1,0 +1,3 @@
+### Added
+
+- `game/pkg/entities`: add `Each2Without` and `Each3Without` exclusion queries, `LODSystem` with per-level distance caps (farthest first, larger `Entity` handle breaking distance ties) and level-cadenced `Simulate` updates that carry the accumulated `dt` across level changes, and the `Slices(k)` scheduler option with `SliceOf` plus `Each1Slice`/`Each2Slice`/`Each3Slice`, so a crowd spreads over k steps and each visit receives the summed `dt`; `LOD` state survives world snapshots once registered as a codec, and 5,000-agent benchmarks compare full-rate and LOD-scheduled updates (#1727).
