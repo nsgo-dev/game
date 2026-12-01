@@ -1028,6 +1028,7 @@ basis, _ := render3d.NewCameraBasis(cam.ViewMatrix(), cam.ProjMatrix())
 | `BillboardViewPlane` (default) | the view plane, along the camera's right and up | particles, sprites, impostors |
 | `BillboardViewPoint` | the camera's position, rolled by the camera's up | large quads near the screen edge |
 | `BillboardAxial` | the camera, rotating only about `Axis` (+Y when zero) | trees, grass, flames, beams |
+| `BillboardFixed` | a fixed world-space plane (`Orientation` on GPU batches, +Z on `Billboard`) | signs, decals, world-oriented sprites |
 
 The view-plane and view-point modes face the camera at every angle, including looking straight up and down; an axial quad faces it as far as its axis allows and turns edge-on when the camera looks along the axis. `Pivot` places the quad relative to `Center` (`{Y: -0.5}` stands it on its bottom edge) and `Rotation` rolls it counter-clockwise on screen.
 
@@ -1039,14 +1040,14 @@ quad, ok := smoke.Quad(basis)                                   // corners BL, B
 item := quad.DrawItem(render3d.DrawItem{ID: 7, MeshID: unitQuad}) // Transform maps the unit quad; Blend defaults to BlendAlphaBlend
 ```
 
-Until GPU submission lands, `BillboardRenderer` fills billboards into a `*core.Drawing` back to front, clipping them against the near plane. Textured quads are mapped with an affine transform, which is exact under an orthographic camera and close for quads that are small on screen; a textured quad that crosses the near plane is skipped.
+For depth-tested GPU rendering of billboards, sprites, 3D labels, and trails, use `GPUBillboardBatch`, `Sprite3D`, `AnimatedSprite3D`, `Label3D` / `GPUSDFTextBatch`, and `TrailRenderer` below. The 2D canvas `BillboardRenderer` stays available for `*core.Drawing` overlays (drawing back to front with near-plane clipping and affine texture mapping, skipping textured quads that cross the near plane):
 
 ```go
 var billboards render3d.BillboardRenderer // reuse across frames
 billboards.Draw(d, []render3d.Billboard{smoke, tree}, basis, cam.ViewProj(), viewportBounds)
 ```
 
-`Trail` mirrors the point-recording, lifetime, width and color options of `particles.Trail` in world units and reuses its `particles.Curve` and `particles.ColorCurve` for width and color from head (`u = 0`) to tail (`u = 1`). It has no `Texture` and no `Attach`, `Detach` or `Follow`: call `AddPoint` with the object's position each frame. Each point's edge runs along `tangent × toCamera`, and a trail heading straight at the camera keeps its previous edge direction instead of collapsing:
+`Trail` mirrors the point-recording, lifetime, width and color options of `particles.Trail` in world units and reuses its `particles.Curve` and `particles.ColorCurve` for width and color from head (`u = 0`) to tail (`u = 1`). Call `AddPoint` with the object's position each frame. Each point's edge runs along `tangent × toCamera`, and a trail heading straight at the camera keeps its previous edge direction instead of collapsing. Use `TrailRenderer` (`TrailBlendAlpha` or `TrailBlendAdditive`, optional `Texture` and `Sampler`, depth-tested by default with `NoDepthTest` opt-out) to upload `Trail.Build`'s strip into a dynamic GPU vertex buffer with perspective-correct near-plane clipping, or `Trail.Draw` for 2D canvas overlays:
 
 ```go
 sword := render3d.NewTrail(render3d.TrailConfig{
@@ -1060,12 +1061,15 @@ sword := render3d.NewTrail(render3d.TrailConfig{
 sword.AddPoint(bladeTip)
 sword.Update(dt)
 
-// In Draw, or hand Build's triangle strip (two vertices per point, tail to head) to a GPU:
-verts := sword.Build(basis)
+// GPU depth-tested ribbon (supports optional texture and near-plane crossing):
+_ = trailRenderer.UploadTrail(sword, basis)
+trailRenderer.Draw(pass, camBuf.BindGroup())
+
+// Or 2D canvas overlay:
 sword.Draw(d, basis, cam.ViewProj(), viewportBounds)
 ```
 
-`Build` reuses its storage and does not allocate; `Bounds` and `DrawItem` give the transparent queue a camera-independent box for sorting.
+`Build` and `TrailRenderer.AppendTrail` reuse their storage and do not allocate in steady state; `Bounds` and `DrawItem` give the transparent queue a camera-independent box for sorting.
 
 ## Render stats, profiler, and GPU budgets
 
@@ -1424,9 +1428,46 @@ terrainMesh.Draw(pass)
 - **Live updates & CPU reference**: call `UpdateUniforms` to tweak transforms, blend contrast, triplanar settings, or per-layer factors/tiling without reallocating textures, `UpdateSplatMaps` to upload repainted splat maps in place, and `EvaluateTerrainMaterial` as the pure-Go CPU reference matching the WGSL shader.
 - **Loading directly from `*.terrain.yaml`**: `TerrainMaterialFromDoc(fsys, doc)` decodes either packed RGBA `splatMaps` or per-layer grayscale `weightMap` PNGs, resolves optional `resource.Material` files alongside explicit PBR overrides, and validates a `TerrainMaterial` ready for `NewGPUTerrainMaterial`; `MeshFromTerrainMesh` converts `world3d.TerrainMesh` chunks directly into `render3d.Mesh` geometry.
 
-## Depth-tested billboard batch contract
+## Depth-tested GPU billboards, Sprite3D, AnimatedSprite3D, and Label3D
 
-`BillboardBatch` groups camera-facing `BillboardInstance` values with size, pivot, UV rectangle, color, alpha mode (`BillboardBlend`, `BillboardCutout` with `AlphaCutoff`, `BillboardHash`) and the `Shaded`, `DepthTest`, `DoubleSided` and `FixedSize` flags. `Validate` refuses non-finite geometry and UV rectangles outside `[0, 1]`, and `AppendBillboardData` packs each instance into a deterministic `BillboardInstanceStride` (64-byte) record for a GPU batch. No pipeline draws these records yet; the canvas `BillboardRenderer` path above remains the way to draw billboards.
+`BillboardBatch`, `GPUBillboardBatch`, and `NewBillboardPipeline` draw camera-facing and fixed-plane quads through the 3D depth buffer in a single instanced draw call (`BillboardQuadVertexLayout` at slot 0, `BillboardInstanceVertexLayout` at slot 1). Orientation (`BillboardViewPlane`, `BillboardViewPoint`, `BillboardAxial` with `Axis`, and `BillboardFixed` with `Orientation`), `Pivot`, `Rotation`, UV flipping (`FlipH`, `FlipV`), and constant screen size (`FixedSize`) all run in the vertex shader (`BillboardWGSL` or `BillboardLitWGSL`):
+
+- **Alpha modes & queue routing**: `BillboardCutout` (discard below `AlphaCutoff`), `BillboardHash` (deterministic screen-space dither discard), and two-pass `OpaquePrePass` (opaque depth-writing core pass + depth-tested translucent fringe pass) write depth and route through `Queue` as `BlendAlphaMask` alongside opaque draws; `BillboardBlend` routes as `BlendAlphaBlend` and can be depth- and priority-sorted via `GPUBillboardBatch.UploadSorted`.
+- **Lighting & depth controls**: set `Shaded: true` in `BillboardPipelineOptions` and bind a `GPULightBuffer` at group 2 to shade billboards, sprites, and labels with the scene's `LightRig`. Depth testing is enabled by default (`NoDepthTest: true` opts out for always-on-top markers); `DoubleSided: true` disables back-face culling.
+- **Zero steady-state allocations**: `GPUBillboardBatch.Stage`, `StageSorted`, `AppendBillboardGPUData`, and `Sprite3D.AppendInstance` reuse internal buffers with zero allocations even at 5,000 billboards. `AppendBillboardData` remains available for compact 64-byte record packing.
+
+`Sprite3D` converts a GPU texture, frame grid (`HFrames`, `VFrames`, `FrameIndex`), pixel sub-rectangle (`Region`), or trimmed `sprite.Atlas` frame (`Atlas`, `FrameName`, or `Frame`) with `PixelSize` (default `0.01`), centering (`Uncentered` opt-out), pixel `Offset`, `FlipH`/`FlipV`, and all shared billboard/alpha/depth/lighting flags into a `BillboardInstance` via `Instance()` or `AppendInstance(dst)`. `AnimatedSprite3D` wraps a `Sprite3D` and drives its frame from `animclip` flipbook clips (`animclip.FromFrames`, `animclip.FromAsepriteTag`, `animclip.FromSpriteAnimation`) with `AddClip`, `Play`, `PlayClip`, `Seek`, `Update`, and `OnEvent`:
+
+```go
+anim := render3d.NewAnimatedSprite3D(render3d.Sprite3D{
+	Texture:   sheetTex,
+	Atlas:     atlas,
+	Position:  pos,
+	PixelSize: 0.02,
+	AlphaMode: render3d.BillboardCutout,
+})
+anim.AddClip("walk", walkClip)
+_ = anim.Play("walk")
+anim.Update(dt)
+instances = anim.AppendInstance(instances[:0])
+_ = batch.Upload(instances)
+```
+
+`Label3D`, `GPUSDFTextAtlas`, `GPUSDFTextBatch`, and `NewSDFTextPipeline` render `text.SDFFont` labels (`FieldSDF`, `FieldPSDF`, `FieldMSDF`, `FieldMTSDF`) directly in 3D with screen-space derivative antialiasing, outlines, drop shadows, `ScreenSize` / `FixedSize` constant screen height, optional `LightRig` shading, and depth testing. `Label3D.AppendQuads` delegates to `text.SDFFont.AppendWorldQuads`, and `NewGPUSDFTextAtlas` uploads `font.PageImage(page)` as a linear non-sRGB GPU texture with a linear clamp sampler.
+
+```go
+atlas, _ := render3d.NewGPUSDFTextAtlas(cx, dev, sdfFont, 0, render3d.GPUSDFTextAtlasOptions{})
+textPipe, _ := render3d.NewSDFTextPipeline(cx, dev, camBuf.Layout(), atlas.Layout(), nil, render3d.SDFTextPipelineOptions{
+	DepthFormat: gpu.FormatDepth24Plus,
+	AlphaMode:   render3d.BillboardBlend,
+})
+quads = label.AppendQuads(quads[:0], cam)
+_ = textBatch.UploadQuads(quads, render3d.SDFTextUploadOptions{ViewportHeight: float32(viewportH)})
+pass.SetPipeline(textPipe)
+pass.SetBindGroup(render3d.CameraGroup, camBuf.BindGroup())
+atlas.Bind(pass)
+textBatch.Draw(pass)
+```
 
 ## Code-built mesh attributes
 

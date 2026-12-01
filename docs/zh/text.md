@@ -149,7 +149,9 @@ font.DrawWorld(d, cam, viewport, text.WorldText{
 
 广告牌文字的锚点在镜头后方或远裁剪面之外时整体隐藏。固定文字按字形逐个隐藏，所以镜头站在长标牌旁边时，视野内的字形仍会绘制。每个固定字形都用在其中心最接近透视的仿射变换绘制，并且每个字形都按它在屏幕上覆盖的比例解析，所以文字从近到远都保持清晰。
 
-要从后往前绘制互相重叠的标签，先用 `font.LayoutWorld` 布局每个标签，按 `Depth` 从大到小排序 `WorldLayout`，再用 `font.DrawLayout` 绘制。`Depth` 取锚点的深度；固定文字的锚点在镜头后方或远裁剪面之外时，取其可见字形中心深度的平均值。
+要在 2D 叠层中从后往前绘制互相重叠的标签，先用 `font.LayoutWorld` 布局每个标签，按 `Depth` 从大到小排序 `WorldLayout`，再用 `font.DrawLayout` 绘制。`Depth` 取锚点的深度；固定文字的锚点在镜头后方或远裁剪面之外时，取其可见字形中心深度的平均值。
+
+需要与 3D 场景深度缓冲协同绘制（例如被墙体正确遮挡）时，调用 `font.AppendWorldQuads(dst, cam, t)` 输出 `WorldQuad` 记录（包含每个字形的锚点、尺寸、相对枢轴、图集 UV 矩形、填充色、描边色、归一化描边宽度、投影、朝向与 `FixedSize` 标志），并通过 `font.PageCount`、`font.PageSize`、`font.PageImage` 将距离场图集页上传到 `render3d.GPUSDFTextAtlas` 与 `render3d.GPUSDFTextBatch`（或直接使用 `render3d.Label3D`）。原有的 `DrawWorld` 仍保留用于 2D 叠层。
 
 ## 使用 DrawPlatform 绘制平台文本
 

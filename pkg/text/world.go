@@ -219,6 +219,181 @@ func (f *SDFFont) DrawWorld(d *core.Drawing, cam *scene3d.Camera, viewport core.
 	}
 }
 
+// WorldQuad is one SDF glyph quad in 3D space emitted by [SDFFont.AppendWorldQuads]
+// for depth-tested GPU SDF text batching.
+type WorldQuad struct {
+	// Center is the text anchor's world-space position.
+	Center math3d.Vec3
+	// Size is the glyph quad's width and height: in world units when FixedSize is false,
+	// or in screen points when FixedSize is true (from WorldText.ScreenSize).
+	Size math2d.Vec2
+	// Pivot is the quad-relative pivot placing this glyph relative to Center:
+	// quadCenter = Center - right*(Size.X*Pivot.X) - up*(Size.Y*Pivot.Y).
+	Pivot math2d.Vec2
+	// UVRect is the normalized [u0, v0, u1, v1] rectangle in the font's SDF atlas page (top-left origin).
+	UVRect [4]float32
+	// Page is the SDF atlas texture page index.
+	Page int
+	// Facing selects billboard or fixed-plane orientation.
+	Facing Facing
+	// Rot is the normalized world orientation when Facing is FacingFixed.
+	Rot math3d.Quat
+	// Color is the glyph fill color (with Options.Alpha applied).
+	Color core.Color
+	// OutlineColor is the outline color (with Options.Alpha applied), or 0 when no outline is drawn.
+	OutlineColor core.Color
+	// Outline is the outline width in normalized distance-field units (atlas outline pixels / DistanceRange),
+	// clamped to the font's outer distance band.
+	Outline float32
+	// FixedSize is true when the text uses WorldText.ScreenSize (constant screen size in points).
+	FixedSize bool
+	// CullBackFace is true when FacingFixed text should cull back faces.
+	CullBackFace bool
+}
+
+// AppendWorldQuads lays out t and appends one [WorldQuad] per visible glyph (plus drop-shadow quads when Options.Effects.Shadow is set) to dst for depth-tested GPU SDF rendering, returning the extended slice.
+//
+// FacingFixed text with CullBackFace set and a non-nil cam is skipped when seen from behind, matching [SDFFont.LayoutWorld].
+// The existing [SDFFont.DrawWorld] remains available for 2D overlays.
+func (f *SDFFont) AppendWorldQuads(dst []WorldQuad, cam *scene3d.Camera, t WorldText) []WorldQuad {
+	if f == nil || t.Text == "" || t.Options.Alpha < 0 || !(f.Size > 0) || !finite32(f.Size) || !(f.DistanceRange > 0) || !finite32(f.DistanceRange) || !t.Pos.IsFinite() {
+		return dst
+	}
+	screenSized := t.Facing == FacingBillboard && t.ScreenSize > 0
+	em := t.Size
+	if screenSized {
+		em = t.ScreenSize
+	}
+	if !(em > 0) || !finite32(em) {
+		return dst
+	}
+	rot := math3d.QuatIdentity()
+	if t.Facing == FacingFixed {
+		if t.Rot != (math3d.Quat{}) {
+			rot = t.Rot.Norm()
+		}
+		if t.CullBackFace && cam != nil {
+			normal := rot.RotateVec3(math3d.Vec3UnitZ())
+			toCam := cam.Pos.Sub(t.Pos)
+			if cam.Projection.Kind == scene3d.ProjectionOrthographic {
+				toCam = cam.Forward().Scale(-1)
+			}
+			if normal.Dot(toCam) <= 0 {
+				return dst
+			}
+		}
+	}
+
+	unit := em / f.Size
+	opts := t.Options
+	opts.MaxWidth = t.Options.MaxWidth / unit
+	lo := f.layoutOptions(opts, 1)
+	lf := f.layoutFont()
+	size := lf.Measure(t.Text, lo)
+	boxW := float32(size.Width)
+	boxLeft := alignedX(0, boxW, 0, opts.Align)
+	if opts.MaxWidth > 0 {
+		boxW, boxLeft = opts.MaxWidth, 0
+	}
+	ox := -(boxLeft + t.AnchorX*boxW)
+	oy := -t.AnchorY * float32(size.Height)
+	placements := lf.Layout(t.Text, ox, oy, lo)
+	if len(placements) == 0 {
+		return dst
+	}
+
+	st := t.Options.styleForEm(em)
+	alpha := t.Options.Alpha
+	if alpha == 0 {
+		alpha = 1
+	} else if alpha > 1 {
+		alpha = 1
+	}
+	fillCol := scaleColorAlpha(st.color, alpha)
+	outlineCol := scaleColorAlpha(st.outlineColor, alpha)
+	var outlineField float32
+	if st.outline > 0 && outlineCol&0xff != 0 {
+		on := float32(0.5) - f.DistanceRangeMiddle/f.DistanceRange
+		if on > 0 {
+			outlineField = min(st.outline*f.Size/f.DistanceRange, on)
+		}
+	}
+
+	appendPass := func(dxUnits, dyUnits float32, col, olCol core.Color, ol float32) {
+		for _, p := range placements {
+			if !(p.W > 0) || !(p.H > 0) {
+				continue
+			}
+			fp := f.pages[p.Glyph.Page]
+			if fp == nil || fp.w <= 0 || fp.h <= 0 {
+				continue
+			}
+			gw := p.W * unit
+			gh := p.H * unit
+			if !(gw > 0) || !(gh > 0) {
+				continue
+			}
+			// Layout coordinates have +Y downward; world quad axes have +Y upward.
+			cx := (p.X+p.W*0.5)*unit + dxUnits
+			cy := -(p.Y+p.H*0.5)*unit - dyUnits
+			invW := 1 / float32(fp.w)
+			invH := 1 / float32(fp.h)
+			dst = append(dst, WorldQuad{
+				Center: t.Pos,
+				Size:   math2d.Vec2{X: gw, Y: gh},
+				Pivot:  math2d.Vec2{X: -cx / gw, Y: -cy / gh},
+				UVRect: [4]float32{
+					p.Glyph.Frame.X * invW,
+					p.Glyph.Frame.Y * invH,
+					(p.Glyph.Frame.X + p.Glyph.Frame.W) * invW,
+					(p.Glyph.Frame.Y + p.Glyph.Frame.H) * invH,
+				},
+				Page:         p.Glyph.Page,
+				Facing:       t.Facing,
+				Rot:          rot,
+				Color:        col,
+				OutlineColor: olCol,
+				Outline:      ol,
+				FixedSize:    screenSized,
+				CullBackFace: t.Facing == FacingFixed && t.CullBackFace,
+			})
+		}
+	}
+
+	if fx := t.Options.Effects; fx.hasShadow() {
+		shadowCol := scaleColorAlpha(fx.ShadowColor, alpha)
+		var shadowOlCol core.Color
+		var shadowOl float32
+		if outlineField > 0 {
+			shadowOlCol = shadowCol
+			shadowOl = outlineField
+		}
+		sdx, sdy := float32(fx.Shadow.X), float32(fx.Shadow.Y)
+		if !screenSized {
+			// For world-sized text, interpret shadow offset in the same em-scaled space as layout points.
+			sdx *= unit
+			sdy *= unit
+		}
+		appendPass(sdx, sdy, shadowCol, shadowOlCol, shadowOl)
+	}
+	appendPass(0, 0, fillCol, outlineCol, outlineField)
+	return dst
+}
+
+func scaleColorAlpha(c core.Color, alpha float32) core.Color {
+	if c == 0 || alpha >= 1 {
+		return c
+	}
+	if alpha <= 0 {
+		return c & 0xffffff00
+	}
+	a := uint32(float32(c&0xff)*alpha + 0.5)
+	if a > 0xff {
+		a = 0xff
+	}
+	return (c & 0xffffff00) | core.Color(a)
+}
+
 type viewRect struct{ x, y, w, h float32 }
 
 // project returns where p falls in the viewport and its depth from the near plane (0) to the far plane (1), and false when it is behind the near plane or, if far is set, past the far plane.

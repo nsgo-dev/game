@@ -1028,6 +1028,7 @@ basis, _ := render3d.NewCameraBasis(cam.ViewMatrix(), cam.ProjMatrix())
 | `BillboardViewPlane`（默认） | 视平面，沿相机的右轴与上轴 | 粒子、精灵、替身 |
 | `BillboardViewPoint` | 相机位置，以相机上轴为滚转参考 | 靠近屏幕边缘的大四边形 |
 | `BillboardAxial` | 相机，但只绕 `Axis` 旋转（为零时取 +Y） | 树木、草、火焰、光束 |
+| `BillboardFixed` | 固定世界平面（GPU 批次用 `Orientation`，`Billboard` 默认朝 +Z） | 标牌、贴花、世界定向精灵 |
 
 视平面与视点两种模式在任何角度都面向相机，包括正上方和正下方俯仰；轴向四边形在轴允许的范围内面向相机，当相机沿轴向观看时呈侧面。`Pivot` 决定四边形相对 `Center` 的位置（`{Y: -0.5}` 使其立在底边上），`Rotation` 使其在屏幕上逆时针滚转。
 
@@ -1039,14 +1040,14 @@ quad, ok := smoke.Quad(basis)                                   // 角点依次�
 item := quad.DrawItem(render3d.DrawItem{ID: 7, MeshID: unitQuad}) // Transform 映射单位四边形；Blend 默认为 BlendAlphaBlend
 ```
 
-在 GPU 提交落地之前，`BillboardRenderer` 将公告板从后到前填充到 `*core.Drawing`，并按近裁剪面裁剪。带纹理的四边形用仿射变换贴图，在正交相机下精确，对屏幕上较小的四边形也足够接近；跨越近裁剪面的带纹理四边形会被跳过。
+需要与 3D 深度缓冲协同绘制公告板、精灵、3D 标签和拖尾时，请使用下文的 `GPUBillboardBatch`、`Sprite3D`、`AnimatedSprite3D`、`Label3D` / `GPUSDFTextBatch` 和 `TrailRenderer`。2D 画布路径 `BillboardRenderer` 仍保留用于 `*core.Drawing` 叠层（按从后到前排序并做近平面裁剪与仿射贴图，跨越近平面的带纹理四边形会被跳过）：
 
 ```go
 var billboards render3d.BillboardRenderer // 跨帧复用
 billboards.Draw(d, []render3d.Billboard{smoke, tree}, basis, cam.ViewProj(), viewportBounds)
 ```
 
-`Trail` 以世界单位对应 `particles.Trail` 的记录点、寿命、宽度与颜色选项，复用 `particles.Curve` 和 `particles.ColorCurve` 从头部（`u = 0`）到尾部（`u = 1`）计算宽度与颜色。它没有 `Texture`，也没有 `Attach`、`Detach` 或 `Follow`：每帧用物体位置调用 `AddPoint`。每个点的边沿 `tangent × toCamera` 展开；朝相机正面直冲的拖尾会沿用上一点的边方向，而不会塌缩：
+`Trail` 以世界单位对应 `particles.Trail` 的记录点、寿命、宽度与颜色选项，复用 `particles.Curve` 和 `particles.ColorCurve` 从头部（`u = 0`）到尾部（`u = 1`）计算宽度与颜色。每帧用物体位置调用 `AddPoint`。每个点的边沿 `tangent × toCamera` 展开；朝相机正面直冲的拖尾会沿用上一点的边方向而不会塌缩。使用 `TrailRenderer`（支持 `TrailBlendAlpha` 与 `TrailBlendAdditive`、可选 `Texture` 与 `Sampler`，默认开启深度测试并可用 `NoDepthTest` 关闭）可将 `Trail.Build` 的条带上传到动态 GPU 顶点缓冲，实现透视正确的近平面裁剪与深度遮挡；`Trail.Draw` 则继续服务于 2D 画布叠层：
 
 ```go
 sword := render3d.NewTrail(render3d.TrailConfig{
@@ -1060,12 +1061,15 @@ sword := render3d.NewTrail(render3d.TrailConfig{
 sword.AddPoint(bladeTip)
 sword.Update(dt)
 
-// 在 Draw 中绘制，或把 Build 返回的三角形带（每点两个顶点，从尾到头）交给 GPU：
-verts := sword.Build(basis)
+// GPU 深度测试条带（支持纹理与跨越近平面）：
+_ = trailRenderer.UploadTrail(sword, basis)
+trailRenderer.Draw(pass, camBuf.BindGroup())
+
+// 或 2D 画布叠层：
 sword.Draw(d, basis, cam.ViewProj(), viewportBounds)
 ```
 
-`Build` 复用内部存储，不产生分配；`Bounds` 与 `DrawItem` 为透明队列提供与相机无关的包围盒用于排序。
+`Build` 与 `TrailRenderer.AppendTrail` 复用内部存储，在稳态下不产生分配；`Bounds` 与 `DrawItem` 为透明队列提供与相机无关的包围盒用于排序。
 
 ## 渲染统计、分析器与 GPU 预算
 
@@ -1424,9 +1428,46 @@ terrainMesh.Draw(pass)
 - **动态更新与 CPU 参考**：调用 `UpdateUniforms` 可原地更新变换矩阵、高度混合对比度、三平面参数或各层因子与平铺比例而不重建纹理；调用 `UpdateSplatMaps` 可原地上传重新绘制的权重图；`EvaluateTerrainMaterial` 提供与 WGSL 着色器一致的纯 Go CPU 参考求值器。
 - **直接从 `*.terrain.yaml` 加载**：`TerrainMaterialFromDoc(fsys, doc)` 自动解码打包 RGBA `splatMaps` 或逐层灰度 `weightMap` PNG，解析可选的 `resource.Material` 材质资源及显式 PBR 覆盖项，并返回可直接交给 `NewGPUTerrainMaterial` 的已校验 `TerrainMaterial`；`MeshFromTerrainMesh` 可将 `world3d.TerrainMesh` 区块直接转换为 `render3d.Mesh`。
 
-## 深度测试广告牌批次契约
+## 深度测试 GPU 公告板、Sprite3D、AnimatedSprite3D 与 Label3D
 
-`BillboardBatch` 将摄像机朝向的 `BillboardInstance` 分组，每个实例带尺寸、枢轴、UV 矩形、颜色、透明模式（`BillboardBlend`、配合 `AlphaCutoff` 的 `BillboardCutout`、`BillboardHash`）以及 `Shaded`、`DepthTest`、`DoubleSided`、`FixedSize` 标志。`Validate` 拒绝非有限的几何数据和超出 `[0, 1]` 的 UV 矩形，`AppendBillboardData` 把每个实例打包成确定性的 `BillboardInstanceStride`（64 字节）记录，供 GPU 批次使用。目前还没有管线绘制这些记录，绘制广告牌仍使用上文的画布 `BillboardRenderer` 路径。
+`BillboardBatch`、`GPUBillboardBatch` 与 `NewBillboardPipeline` 通过单次实例化绘制（slot 0 为 `BillboardQuadVertexLayout`，slot 1 为 `BillboardInstanceVertexLayout`）将朝向相机或固定平面的四边形接入 3D 深度缓冲。朝向计算（`BillboardViewPlane`、`BillboardViewPoint`、带 `Axis` 的 `BillboardAxial`、带 `Orientation` 的 `BillboardFixed`）、`Pivot`、`Rotation`、UV 翻转（`FlipH`、`FlipV`）以及固定屏幕尺寸（`FixedSize`）均在顶点着色器（`BillboardWGSL` 或 `BillboardLitWGSL`）中完成：
+
+- **透明模式与队列分组**：`BillboardCutout`（低于 `AlphaCutoff` 丢弃）、`BillboardHash`（确定性屏幕空间哈希抖动丢弃）以及双阶段 `OpaquePrePass`（不透明核心写入深度 + 半透明边缘深度测试混合）写入深度并作为 `BlendAlphaMask` 进入 `Queue` 的不透明通道；`BillboardBlend` 进入 `BlendAlphaBlend` 透明通道，可用 `GPUBillboardBatch.UploadSorted` 按优先级与深度从后到前排序。
+- **光照与深度控制**：在 `BillboardPipelineOptions` 中设置 `Shaded: true` 并在 group 2 绑定 `GPULightBuffer`，即可使用场景的 `LightRig` 为公告板、精灵和 3D 标签着色。默认开启深度测试（`NoDepthTest: true` 可关闭以绘制始终置顶的标记）；`DoubleSided: true` 关闭背面剔除。
+- **稳态零分配**：`GPUBillboardBatch.Stage`、`StageSorted`、`AppendBillboardGPUData` 与 `Sprite3D.AppendInstance` 均复用内部缓冲，5,000 个公告板在稳态下零分配。`AppendBillboardData` 仍保留用于紧凑的 64 字节记录打包。
+
+`Sprite3D` 将 GPU 纹理、均匀帧网格（`HFrames`、`VFrames`、`FrameIndex`）、像素子区域（`Region`）或裁剪后的 `sprite.Atlas` 帧（`Atlas`、`FrameName` 或 `Frame`）结合 `PixelSize`（默认 `0.01`）、居中控制（`Uncentered` 关闭居中）、像素 `Offset`、`FlipH`/`FlipV` 以及所有共享的公告板/透明/深度/光照选项，通过 `Instance()` 或 `AppendInstance(dst)` 转换为 `BillboardInstance`。`AnimatedSprite3D` 包装 `Sprite3D`，由 `animclip` 翻页动画剪辑（`animclip.FromFrames`、`animclip.FromAsepriteTag`、`animclip.FromSpriteAnimation`）驱动，提供 `AddClip`、`Play`、`PlayClip`、`Seek`、`Update` 与 `OnEvent`：
+
+```go
+anim := render3d.NewAnimatedSprite3D(render3d.Sprite3D{
+	Texture:   sheetTex,
+	Atlas:     atlas,
+	Position:  pos,
+	PixelSize: 0.02,
+	AlphaMode: render3d.BillboardCutout,
+})
+anim.AddClip("walk", walkClip)
+_ = anim.Play("walk")
+anim.Update(dt)
+instances = anim.AppendInstance(instances[:0])
+_ = batch.Upload(instances)
+```
+
+`Label3D`、`GPUSDFTextAtlas`、`GPUSDFTextBatch` 与 `NewSDFTextPipeline` 直接在 3D 渲染通道中绘制 `text.SDFFont`（支持 `FieldSDF`、`FieldPSDF`、`FieldMSDF`、`FieldMTSDF`），基于屏幕空间导数保持任意缩放下的锐利边缘，支持描边、投影、`ScreenSize` / `FixedSize` 固定屏幕字号、可选 `LightRig` 光照以及深度测试。`Label3D.AppendQuads` 调用 `text.SDFFont.AppendWorldQuads`，`NewGPUSDFTextAtlas` 将 `font.PageImage(page)` 上传为线性非 sRGB GPU 纹理并配线性钳位采样器。
+
+```go
+atlas, _ := render3d.NewGPUSDFTextAtlas(cx, dev, sdfFont, 0, render3d.GPUSDFTextAtlasOptions{})
+textPipe, _ := render3d.NewSDFTextPipeline(cx, dev, camBuf.Layout(), atlas.Layout(), nil, render3d.SDFTextPipelineOptions{
+	DepthFormat: gpu.FormatDepth24Plus,
+	AlphaMode:   render3d.BillboardBlend,
+})
+quads = label.AppendQuads(quads[:0], cam)
+_ = textBatch.UploadQuads(quads, render3d.SDFTextUploadOptions{ViewportHeight: float32(viewportH)})
+pass.SetPipeline(textPipe)
+pass.SetBindGroup(render3d.CameraGroup, camBuf.BindGroup())
+atlas.Bind(pass)
+textBatch.Draw(pass)
+```
 
 ## 代码生成的网格属性
 

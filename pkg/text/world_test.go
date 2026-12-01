@@ -342,3 +342,143 @@ func ExampleSDFFont_DrawWorld() {
 	fmt.Println(len(glyphImages(d)), "glyphs drawn")
 	// Output: 4 glyphs drawn
 }
+
+func TestSDFFontPageInspection(t *testing.T) {
+	f := loadTestSDF(t)
+	if got := f.PageCount(); got != 1 {
+		t.Fatalf("PageCount() = %d, want 1", got)
+	}
+	w, h, ok := f.PageSize(0)
+	if !ok || w != 64 || h != 32 {
+		t.Fatalf("PageSize(0) = (%d, %d, %v), want (64, 32, true)", w, h, ok)
+	}
+	if _, _, ok := f.PageSize(99); ok {
+		t.Fatal("PageSize(99) succeeded, want false")
+	}
+	img := f.PageImage(0)
+	if img == nil || img.Bounds().Dx() != 64 || img.Bounds().Dy() != 32 {
+		t.Fatalf("PageImage(0) = %v, want 64x32 NRGBA", img)
+	}
+	// Center of 'I' bar at (6, 12) is inside the glyph -> high distance value (> 128).
+	if px := img.NRGBAAt(6, 12); px.R <= 128 || px.A != 255 {
+		t.Fatalf("PageImage(0) at (6,12) = %+v, want R > 128, A == 255", px)
+	}
+	if f.PageImage(99) != nil {
+		t.Fatal("PageImage(99) != nil, want nil")
+	}
+	var nilFont *text.SDFFont
+	if nilFont.PageCount() != 0 || nilFont.PageImage(0) != nil {
+		t.Fatal("nil SDFFont page accessors returned non-zero")
+	}
+}
+
+func TestAppendWorldQuadsMatchesWorldTextOptions(t *testing.T) {
+	f := loadTestSDF(t)
+	cam := cameraAt(math3d.Vec3{Z: 10})
+
+	// World-sized billboard with outline and alpha.
+	wt := text.WorldText{
+		Text:    "IO",
+		Pos:     math3d.Vec3{X: 1, Y: 2, Z: -3},
+		Size:    2,
+		AnchorX: 0.5,
+		AnchorY: 0.5,
+		Options: text.SDFOptions{
+			Color:        core.RGB(0xff8040),
+			Alpha:        0.5,
+			Outline:      0.1,
+			OutlineColor: core.RGB(0x102030),
+		},
+	}
+	quads := f.AppendWorldQuads(nil, cam, wt)
+	if len(quads) != 2 {
+		t.Fatalf("len(quads) = %d, want 2", len(quads))
+	}
+	for i, q := range quads {
+		if q.Center != wt.Pos {
+			t.Errorf("quad[%d].Center = %+v, want %+v", i, q.Center, wt.Pos)
+		}
+		if q.FixedSize {
+			t.Errorf("quad[%d].FixedSize = true, want false", i)
+		}
+		if q.Size.X <= 0 || q.Size.Y <= 0 {
+			t.Errorf("quad[%d].Size = %+v, want positive", i, q.Size)
+		}
+		if q.UVRect[2] <= q.UVRect[0] || q.UVRect[3] <= q.UVRect[1] {
+			t.Errorf("quad[%d].UVRect = %+v, want valid non-empty rect", i, q.UVRect)
+		}
+		if q.Outline <= 0 || q.OutlineColor&0xff == 0 {
+			t.Errorf("quad[%d] outline = %v color = %#x, want active outline", i, q.Outline, q.OutlineColor)
+		}
+		if a := uint8(q.Color & 0xff); a < 126 || a > 129 {
+			t.Errorf("quad[%d] alpha = %d, want ~128 for Alpha=0.5", i, a)
+		}
+	}
+
+	// Screen-sized fixed label sets FixedSize=true and sizes in points.
+	fixed := f.AppendWorldQuads(nil, cam, text.WorldText{
+		Text:       "I",
+		Pos:        math3d.Vec3{Z: -5},
+		ScreenSize: 24,
+		AnchorX:    0.5,
+		AnchorY:    0.5,
+	})
+	if len(fixed) != 1 || !fixed[0].FixedSize {
+		t.Fatalf("fixed quads = %+v, want 1 FixedSize quad", fixed)
+	}
+	// 'I' frame is 12x24 atlas px at font.Size=16; at ScreenSize=24, unit=1.5 -> 18x36 points.
+	if !near(fixed[0].Size.X, 18, 1e-3) || !near(fixed[0].Size.Y, 36, 1e-3) {
+		t.Fatalf("fixed quad Size = %+v, want (18, 36)", fixed[0].Size)
+	}
+
+	// FacingFixed + CullBackFace skips quads when viewed from behind.
+	backCam := cameraAt(math3d.Vec3{Z: -10})
+	culled := f.AppendWorldQuads(nil, backCam, text.WorldText{
+		Text:         "I",
+		Size:         2,
+		Facing:       text.FacingFixed,
+		CullBackFace: true,
+	})
+	if len(culled) != 0 {
+		t.Fatalf("culled fixed quads = %d, want 0", len(culled))
+	}
+	uncull := f.AppendWorldQuads(nil, backCam, text.WorldText{
+		Text:         "I",
+		Size:         2,
+		Facing:       text.FacingFixed,
+		CullBackFace: false,
+	})
+	if len(uncull) != 1 || uncull[0].Facing != text.FacingFixed {
+		t.Fatalf("uncull fixed quads = %+v, want 1 FacingFixed quad", uncull)
+	}
+
+	// Shadow effect prepends shadow quads before foreground quads.
+	shadowed := f.AppendWorldQuads(nil, cam, text.WorldText{
+		Text: "IO",
+		Size: 2,
+		Options: text.SDFOptions{
+			Color: core.RGB(0xffffff),
+			Effects: text.TextEffects{
+				Shadow:      core.Point{X: 2, Y: 2},
+				ShadowColor: core.RGBA(0x000000, 0.75),
+			},
+		},
+	})
+	if len(shadowed) != 4 {
+		t.Fatalf("shadowed len(quads) = %d, want 4 (2 shadow + 2 fill)", len(shadowed))
+	}
+	if shadowed[0].Color == shadowed[2].Color {
+		t.Fatalf("expected shadow quad color %#x to differ from fill color %#x", shadowed[0].Color, shadowed[2].Color)
+	}
+
+	// Invalid inputs append nothing.
+	if got := f.AppendWorldQuads(nil, cam, text.WorldText{Text: "", Size: 2}); len(got) != 0 {
+		t.Fatalf("empty text emitted %d quads", len(got))
+	}
+	if got := f.AppendWorldQuads(nil, cam, text.WorldText{Text: "I", Size: -1}); len(got) != 0 {
+		t.Fatalf("negative size emitted %d quads", len(got))
+	}
+	if got := f.AppendWorldQuads(nil, cam, text.WorldText{Text: "I", Size: 2, Options: text.SDFOptions{Alpha: -0.1}}); len(got) != 0 {
+		t.Fatalf("negative alpha emitted %d quads", len(got))
+	}
+}

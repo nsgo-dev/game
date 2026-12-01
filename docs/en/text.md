@@ -149,7 +149,9 @@ font.DrawWorld(d, cam, viewport, text.WorldText{
 
 A billboard is hidden when its anchor is behind the camera or past the far plane. Fixed text is hidden glyph by glyph, so a long sign the camera stands beside keeps the glyphs in view. Each fixed glyph is drawn with the affine transform closest to the perspective at its center, and every glyph is resolved at the scale it covers on the screen, so text stays sharp from up close to far away.
 
-To draw overlapping labels back to front, lay each out with `font.LayoutWorld`, sort the `WorldLayout`s by `Depth` (highest first) and draw them with `font.DrawLayout`. `Depth` is the anchor's, or, for fixed text whose anchor is behind the camera or past the far plane, the mean of its visible glyphs' centers.
+To draw overlapping labels back to front in a 2D overlay, lay each out with `font.LayoutWorld`, sort the `WorldLayout`s by `Depth` (highest first) and draw them with `font.DrawLayout`. `Depth` is the anchor's, or, for fixed text whose anchor is behind the camera or past the far plane, the mean of its visible glyphs' centers.
+
+For depth-tested 3D GPU text (occluded cleanly behind walls and geometry), call `font.AppendWorldQuads(dst, cam, t)` to emit `WorldQuad` records carrying each glyph's anchor, size, quad-relative pivot, atlas UV rectangle, fill color, outline color, normalized outline width, drop shadow, facing, and `FixedSize` flag, and upload the font's distance-field pages via `font.PageCount`, `font.PageSize`, and `font.PageImage` into `render3d.GPUSDFTextAtlas` and `render3d.GPUSDFTextBatch` (or wrap them with `render3d.Label3D`). `DrawWorld` remains available for 2D overlays.
 
 ## Platform text with DrawPlatform
 

@@ -115,6 +115,63 @@ func (f *SDFFont) Kerning(first, second rune) float32 {
 	return f.Kernings[KerningPair{First: first, Second: second}]
 }
 
+// PageCount returns the number of distance-field texture pages in f.
+func (f *SDFFont) PageCount() int {
+	if f == nil {
+		return 0
+	}
+	return len(f.pages)
+}
+
+// PageSize returns the pixel dimensions of the distance-field atlas page with ID page,
+// or (0, 0, false) when f is nil or has no such page.
+func (f *SDFFont) PageSize(page int) (w, h int, ok bool) {
+	if f == nil {
+		return 0, 0, false
+	}
+	fp, ok := f.pages[page]
+	if !ok || fp == nil || fp.w <= 0 || fp.h <= 0 {
+		return 0, 0, false
+	}
+	return fp.w, fp.h, true
+}
+
+// PageImage returns an uncompressed straight-alpha *image.NRGBA copy of page's
+// distance field, ready to upload to a linear (SRGB: false) GPU texture.
+// Single-channel fields (FieldSDF, FieldPSDF) replicate the distance across RGB
+// with alpha 255; three-channel fields (FieldMSDF) store RGB with alpha 255;
+// four-channel fields (FieldMTSDF) preserve all four RGBA channels verbatim.
+// It returns nil when f is nil or has no such page.
+func (f *SDFFont) PageImage(page int) *image.NRGBA {
+	if f == nil {
+		return nil
+	}
+	fp, ok := f.pages[page]
+	if !ok || fp == nil || fp.w <= 0 || fp.h <= 0 {
+		return nil
+	}
+	img := image.NewNRGBA(image.Rect(0, 0, fp.w, fp.h))
+	ch := fp.channels
+	for y := range fp.h {
+		rowDst := y * img.Stride
+		rowSrc := y * fp.w * ch
+		for x := range fp.w {
+			d := rowDst + x*4
+			s := rowSrc + x*ch
+			switch ch {
+			case 1:
+				v := fp.pix[s]
+				img.Pix[d], img.Pix[d+1], img.Pix[d+2], img.Pix[d+3] = v, v, v, 0xff
+			case 3:
+				img.Pix[d], img.Pix[d+1], img.Pix[d+2], img.Pix[d+3] = fp.pix[s], fp.pix[s+1], fp.pix[s+2], 0xff
+			default:
+				img.Pix[d], img.Pix[d+1], img.Pix[d+2], img.Pix[d+3] = fp.pix[s], fp.pix[s+1], fp.pix[s+2], fp.pix[s+3]
+			}
+		}
+	}
+	return img
+}
+
 // LoadSDFFont parses a signed-distance-field font in any of the forms the common generators write:
 //
 //   - msdf-atlas-gen's JSON (-json), whose glyphs are named by Unicode code point (-charset or the default, not -glyphset);

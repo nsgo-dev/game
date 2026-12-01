@@ -75,6 +75,8 @@ const (
 	BillboardViewPoint
 	// BillboardAxial rotates only about [Billboard.Axis] (cylindrical billboarding), for trees, grass, flames and beams that must stay upright. Its normal is the direction to the camera with the axis component removed, so a camera looking straight along the axis sees the quad edge-on.
 	BillboardAxial
+	// BillboardFixed keeps a fixed world-space orientation (identity XY plane facing +Z on [Billboard], or [BillboardInstance.Orientation] on GPU batches) instead of turning toward the camera.
+	BillboardFixed
 )
 
 // String returns a human-readable billboard mode name.
@@ -86,6 +88,8 @@ func (m BillboardMode) String() string {
 		return "view_point"
 	case BillboardAxial:
 		return "axial"
+	case BillboardFixed:
+		return "fixed"
 	default:
 		return "unknown"
 	}
@@ -180,6 +184,8 @@ func (b Billboard) axes(cam CameraBasis) (right, up, normal math3d.Vec3) {
 			}
 		}
 		right, up, normal = r, n.Cross(r), n
+	case BillboardFixed:
+		right, up, normal = math3d.Vec3Right(), math3d.Vec3Up(), math3d.Vec3UnitZ()
 	default:
 		right, up, normal = camRight, camUp, back
 	}
