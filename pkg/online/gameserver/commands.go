@@ -27,6 +27,10 @@ type PeerKicker interface {
 type AdminCommands struct {
 	// Rooms supplies the "rooms" command (admin.PermServerRead).
 	Rooms *Rooms
+	// Load, when set (typically runner.Load), appends the runner's load
+	// summary (busy state, overrun ratio, tick p50/p99, and per-match load)
+	// to the "rooms" command output.
+	Load func() Load
 	// Kick handles "kick <peer> [reason]" (admin.PermServerKick).
 	// When nil and Transports has at least one non-nil entry, "kick" calls
 	// Kick on each transport in order until one succeeds (ignoring
@@ -57,25 +61,44 @@ func RegisterAdminCommands(r *admin.Registry, cfg AdminCommands) error {
 	}
 	if cfg.Rooms != nil {
 		rooms := cfg.Rooms
+		loadFn := cfg.Load
 		if err := r.Register("rooms", "rooms - list open rooms", admin.PermServerRead, func(_ context.Context, args []string) (string, error) {
 			if len(args) != 0 {
 				return "", errors.New("usage: rooms")
 			}
 			list := rooms.List()
+			lines := make([]string, 0, len(list)+1)
 			if len(list) == 0 {
-				return "no rooms", nil
-			}
-			lines := make([]string, 0, len(list))
-			for _, info := range list {
-				var b strings.Builder
-				fmt.Fprintf(&b, "room %d state=%s members=%d/%d epoch=%d tick=%d", info.ID, info.State, info.Members, info.Capacity, info.Epoch, info.Tick)
-				if info.Private {
-					b.WriteString(" private")
+				lines = append(lines, "no rooms")
+			} else {
+				for _, info := range list {
+					var b strings.Builder
+					fmt.Fprintf(&b, "room %d state=%s members=%d/%d epoch=%d tick=%d", info.ID, info.State, info.Members, info.Capacity, info.Epoch, info.Tick)
+					if info.Private {
+						b.WriteString(" private")
+					}
+					if info.Name != "" {
+						fmt.Fprintf(&b, " name=%q", info.Name)
+					}
+					lines = append(lines, b.String())
 				}
-				if info.Name != "" {
-					fmt.Fprintf(&b, " name=%q", info.Name)
+			}
+			if loadFn != nil {
+				l := loadFn()
+				var b strings.Builder
+				fmt.Fprintf(&b, "load busy=%t overrun=%.2f%% p50=%s p99=%s window=%s", l.Busy, l.OverrunRatio*100, l.P50, l.P99, l.Window)
+				if l.MailboxWarning {
+					b.WriteString(" mailbox_warning=true")
 				}
 				lines = append(lines, b.String())
+				for _, m := range l.Matches {
+					var mb strings.Builder
+					fmt.Fprintf(&mb, "match %s ticks=%d overruns=%d overrun=%.2f%% p50=%s p99=%s mailbox=%d/%d", m.Name, m.Ticks, m.Overruns, m.OverrunRatio*100, m.P50, m.P99, m.MailboxLen, m.MailboxCap)
+					if m.MailboxWarning {
+						mb.WriteString(" warning")
+					}
+					lines = append(lines, mb.String())
+				}
 			}
 			return strings.Join(lines, "\n"), nil
 		}); err != nil {

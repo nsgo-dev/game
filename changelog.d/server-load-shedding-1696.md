@@ -1,0 +1,4 @@
+### Added
+
+- `pkg/online/gameserver`: `Runner.Load`, `Runner.Busy`, `Load`, `MatchLoad`, `LoadPolicy`, `Match.MailboxWarning`, and `Match.MailboxBacklog` measure per-match tick p50/p99, sliding-window overrun ratios, and mailbox backlog warnings, flipping `Busy` with ratio and cooldown hysteresis when matches fall behind (#1696).
+- `pkg/online/gameserver`: `Rooms.SetLoad` (with `Capacity.OverrunRatio` and `Capacity.Window`), `NewHealthWith` / `WithLoadReadiness` / `WithBusyReadiness` / `Health.SetBusyReadiness` (automatic `/readyz` 503 with hold hysteresis), `LoadCollector` for `/metrics`, `RefuseWhenBusy` / `RefuseHelloWhenBusy` / `RefuseIdentifyWhenBusy` (structured `RejectServerFull` `"busy"` handshake refusals while allowing resumes), and `AdminCommands.Load` for the `rooms` command, wired into `examples/dedicatedserver` (#1696).

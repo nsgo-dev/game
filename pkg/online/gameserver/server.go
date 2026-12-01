@@ -32,6 +32,11 @@ type Match struct {
 	// Mailbox bounds the callbacks queued by Post and Call that have not run
 	// yet, 1024 when 0 or negative.
 	Mailbox int
+	// MailboxWarning is the queued callback count at which MailboxBacklog
+	// reports a backlog warning (and Runner.Load marks the runner busy).
+	// Zero defaults to three-quarters of Mailbox capacity (768 for 1024);
+	// a negative value disables the warning for this match.
+	MailboxWarning int
 	// PendingTimeout bounds how long Runner.Run waits for asynchronous jobs submitted through Go or Serial after the context ends. Five seconds when zero. Jobs that remain at the deadline receive context.DeadlineExceeded.
 	PendingTimeout time.Duration
 	// MaxPending caps asynchronous jobs submitted through Go or Serial. The default is DefaultMaxPending.
@@ -41,10 +46,11 @@ type Match struct {
 	// first tick. Leave it unchanged once the match starts.
 	Data *datatable.Snapshot
 
-	mailboxMu sync.Mutex
-	mailbox   []func()
-	stopped   bool
-	stopc     chan struct{}
+	mailboxMu      sync.Mutex
+	mailbox        []func()
+	mailboxBacklog bool
+	stopped        bool
+	stopc          chan struct{}
 
 	jobsMu sync.Mutex
 	jobs   *jobManager
@@ -79,6 +85,37 @@ func (m *Match) mailboxCapacity() int {
 	return defaultMatchMailbox
 }
 
+func (m *Match) mailboxWarnThreshold() int {
+	if m.MailboxWarning < 0 {
+		return 0
+	}
+	if m.MailboxWarning > 0 {
+		return m.MailboxWarning
+	}
+	warn := m.mailboxCapacity() * 3 / 4
+	if warn < 1 {
+		warn = 1
+	}
+	return warn
+}
+
+// updateMailboxBacklogLocked updates m.mailboxBacklog with half-threshold
+// hysteresis. The caller holds m.mailboxMu.
+func (m *Match) updateMailboxBacklogLocked() {
+	warn := m.mailboxWarnThreshold()
+	if warn == 0 || m.stopped {
+		m.mailboxBacklog = false
+		return
+	}
+	n := len(m.mailbox)
+	switch {
+	case !m.mailboxBacklog && n >= warn:
+		m.mailboxBacklog = true
+	case m.mailboxBacklog && n <= warn/2:
+		m.mailboxBacklog = false
+	}
+}
+
 // stopChan returns the channel closed when the match stops. The caller holds
 // mailboxMu.
 func (m *Match) stopChan() chan struct{} {
@@ -105,6 +142,7 @@ func (m *Match) Post(fn func()) error {
 		return ErrMailboxFull
 	}
 	m.mailbox = append(m.mailbox, fn)
+	m.updateMailboxBacklogLocked()
 	return nil
 }
 
@@ -157,17 +195,42 @@ func (m *Match) MailboxLen() int {
 	return len(m.mailbox)
 }
 
+// MailboxBacklog reports whether the match's mailbox has crossed its warning
+// threshold (MailboxWarning, defaulting to three-quarters of capacity) and has
+// not yet drained to half of that threshold.
+func (m *Match) MailboxBacklog() bool {
+	if m == nil {
+		return false
+	}
+	m.mailboxMu.Lock()
+	defer m.mailboxMu.Unlock()
+	m.updateMailboxBacklogLocked()
+	return m.mailboxBacklog
+}
+
+func (m *Match) mailboxSnapshot() (length, capacity int, backlog bool) {
+	if m == nil {
+		return 0, 0, false
+	}
+	m.mailboxMu.Lock()
+	defer m.mailboxMu.Unlock()
+	m.updateMailboxBacklogLocked()
+	return len(m.mailbox), m.mailboxCapacity(), m.mailboxBacklog
+}
+
 // nextPosted pops the oldest queued callback, or returns nil when the mailbox
 // is empty.
 func (m *Match) nextPosted() func() {
 	m.mailboxMu.Lock()
 	defer m.mailboxMu.Unlock()
 	if len(m.mailbox) == 0 {
+		m.updateMailboxBacklogLocked()
 		return nil
 	}
 	fn := m.mailbox[0]
 	m.mailbox[0] = nil
 	m.mailbox = m.mailbox[1:]
+	m.updateMailboxBacklogLocked()
 	return fn
 }
 
@@ -181,6 +244,7 @@ func (m *Match) stopMailbox() {
 	}
 	m.stopped = true
 	m.mailbox = nil
+	m.mailboxBacklog = false
 	close(m.stopChan())
 }
 
@@ -210,6 +274,13 @@ type Runner struct {
 	// With Crash every match stops, every OnStop runs, and Run re-panics
 	// with the recovered value.
 	OnPanic func(p Panic) PanicAction
+	// LoadPolicy configures the sliding window, overrun ratio threshold, and
+	// recovery hysteresis used by Load and Busy. Zero values select defaults
+	// (10s window, 0.05 overrun ratio, 0.025 clear ratio, 5s cooldown).
+	LoadPolicy LoadPolicy
+	// Now is the clock used by Load for sliding-window expiration and
+	// recovery cooldowns; nil uses time.Now.
+	Now func() time.Time
 
 	mu        sync.Mutex
 	running   bool
@@ -221,6 +292,10 @@ type Runner struct {
 	cancels map[*Match]context.CancelFunc
 	wg      sync.WaitGroup
 	nextIdx int
+
+	// loadMu is a leaf lock (never takes r.mu) guarding sliding-window load tracking.
+	loadMu sync.Mutex
+	load   *loadTracker
 }
 
 // isRunning reports whether Run has completed its setup and accepts runtime matches. Host uses this gate because Run starts in another goroutine; a lifecycle tick that arrives before setup must be retried rather than recording a match that Start could not run.
@@ -287,6 +362,7 @@ func (r *Runner) Run(ctx context.Context) error {
 	r.ps = &panicState{}
 	r.runs = make(map[*Match]chan struct{}, len(r.Matches))
 	r.cancels = make(map[*Match]context.CancelFunc, len(r.Matches))
+	r.resetLoad(r.now())
 	// Name every initial match and pin its data before any of them starts, so a callback of one never sees another half prepared.
 	for i, m := range r.Matches {
 		if m.Name == "" {
@@ -354,11 +430,13 @@ func (r *Runner) startMatchLocked(m *Match) chan struct{} {
 	done := make(chan struct{})
 	r.runs[m] = done
 	r.cancels[m] = matchCancel
+	r.registerMatchLoad(m, r.now())
 	ps := r.ps
 	r.wg.Add(1)
 	go func() {
 		defer func() {
 			r.runOnStop(m, ps)
+			r.unregisterMatchLoad(m)
 			r.mu.Lock()
 			delete(r.runs, m)
 			delete(r.cancels, m)
@@ -440,12 +518,19 @@ func (r *Runner) runMatch(ctx context.Context, m *Match, ps *panicState) {
 			panicked = true
 			return
 		}
+		dur := time.Since(start)
 		if r.Health != nil {
-			r.Health.ObserveMatchTick(m.Name, time.Since(start))
+			r.Health.ObserveMatchTick(m.Name, dur)
 		}
 		now := time.Now()
 		next = next.Add(step)
-		if now.After(next) {
+		overran := now.After(next)
+		ts := now
+		if r.Now != nil {
+			ts = r.Now()
+		}
+		r.recordTick(m, ts, dur, overran)
+		if overran {
 			if r.OnOverrun != nil {
 				lag := now.Sub(next)
 				missed := int(lag / step)

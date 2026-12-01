@@ -18,12 +18,12 @@ The busy callback runs before any `Rooms` or `Room` lock is taken, so a callback
 
 - Reject every operation while busy: rejected because matches already running must keep resuming and drain.
 - Infer load from the room count alone: rejected because tick overruns and external signals also have to refuse admission, hence the callback.
-- Build the issue's `Runner.Load`, overrun-ratio window, readiness hysteresis and handshake refusal into this change: deferred. The callback is the seam those plug into, and the docs show feeding the same flag into `Health`'s `Ready`.
+- Build the issue's `Runner.Load`, overrun-ratio window, readiness hysteresis and handshake refusal into this change: deferred to [Sliding-window load shedding, readiness hysteresis and handshake busy refusals](2026-12-01-server-load-shedding-hysteresis-1696.md), which plugs into this seam via `Rooms.SetLoad`, `NewHealthWith` and `RefuseWhenBusy`.
 - Guard the counter with `rs.mu`: rejected for the lock-order reason above.
 
 ## Consequences
 
-Matchmakers can route new work away from a full or overloaded host while its running rooms continue. The policy that decides "busy" stays with the game until a library rule with hysteresis lands. Members are only added in `join` and only removed in `Leave`, and `Tick` closes only empty rooms, so the counter stays exact without a reconciliation pass.
+Matchmakers can route new work away from a full or overloaded host while its running rooms continue. Games may supply a custom `busy` callback through `SetCapacity` or wire `Runner.Load` through `SetLoad` ([Sliding-window load shedding, readiness hysteresis and handshake busy refusals](2026-12-01-server-load-shedding-hysteresis-1696.md)). Members are only added in `join` and only removed in `Leave`, and `Tick` closes only empty rooms, so the counter stays exact without a reconciliation pass.
 
 ## Verification
 

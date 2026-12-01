@@ -383,6 +383,13 @@ type Capacity struct {
 	MaxRooms int
 	// MaxMembers caps the number of members across all rooms; a join of a new member past it returns ErrServerBusy.
 	MaxMembers int
+	// OverrunRatio, when positive with SetLoad, also marks admission busy when
+	// Load.OverrunRatio passes it even if Load.Busy is false (for example 0.05
+	// for 5%). Zero relies on Load.Busy and Load.MailboxWarning.
+	OverrunRatio float64
+	// Window is the load measurement window associated with OverrunRatio.
+	// Configure Runner.LoadPolicy.Window to control the window Runner.Load aggregates.
+	Window time.Duration
 }
 
 // SetCapacity sets the process-wide admission limits and an optional busy callback. While busy reports true, Create and the join of a new member return ErrServerBusy; members already in a room keep resuming and leaving. busy runs without any Rooms or Room lock held, so it may call back into Rooms; a nil busy is never busy.
@@ -390,6 +397,24 @@ func (rs *Rooms) SetCapacity(c Capacity, busy func() bool) {
 	rs.admitMu.Lock()
 	rs.capacity, rs.busy = c, busy
 	rs.admitMu.Unlock()
+}
+
+// SetLoad sets the process-wide admission limits and a Runner.Load callback.
+// While load reports Busy, MailboxWarning, or an OverrunRatio past
+// c.OverrunRatio (when positive), Create and the join of a new member return
+// ErrServerBusy; members already in a room keep resuming and leaving. load
+// runs without any Rooms or Room lock held; a nil load checks only room and
+// member caps.
+func (rs *Rooms) SetLoad(c Capacity, load func() Load) {
+	var busy func() bool
+	if load != nil {
+		overrunRatio := c.OverrunRatio
+		busy = func() bool {
+			l := load()
+			return l.Busy || l.MailboxWarning || (overrunRatio > 0 && l.OverrunRatio > overrunRatio)
+		}
+	}
+	rs.SetCapacity(c, busy)
 }
 
 // MemberCount returns the number of members across all open rooms, the count MaxMembers caps.

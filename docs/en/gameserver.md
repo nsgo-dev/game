@@ -296,20 +296,44 @@ ready, err := rs.Find(gameserver.RoomFilter{Mode: "ctf", NotFull: true}) // priv
 `Rooms.QuickJoin(mode, peer)` places a peer in the fullest public room of `mode` with a free seat and opens one when every room is full, so rooms fill before new ones appear; the fullest room wins and the lowest ID breaks ties, so the result is deterministic. `Rooms.Modes` configures each mode's capacity and whether QuickJoin may place a peer in a room whose match already runs (that peer receives the room's Snapshot). Concurrent calls are serialized, so a burst of players fills rooms instead of opening one room each. An unconfigured mode is `ErrUnknownMode`, and a server at `Capacity.MaxRooms` with no free seat is `ErrNoCapacity`.
 ### Capacity and load shedding
 
-The per-room capacity and inbox limits above protect one match. `SetCapacity` caps the whole process, so a host that is full or behind refuses new matches quickly and the matchmaker places them elsewhere, instead of every running match slowing down:
+The per-room capacity and inbox limits above protect one match. Process-wide load shedding caps rooms and members and flips the host busy when ticks fall behind or a match mailbox backs up, so new matches and handshakes are refused quickly and placed elsewhere instead of slowing down every match already running:
 
 ```go
-var overloaded atomic.Bool // set by the game's own load policy, for example from runner overruns
-rs.SetCapacity(gameserver.Capacity{MaxRooms: 200, MaxMembers: 800}, overloaded.Load)
+runner := &gameserver.Runner{
+	Matches: matches,
+	LoadPolicy: gameserver.LoadPolicy{
+		OverrunRatio: 0.05,             // busy past 5% overrunning ticks in Window (default)
+		Window:       10 * time.Second, // sliding window for p50/p99 and overrun ratio (default)
+		// ClearRatio defaults to OverrunRatio/2 (0.025); Cooldown defaults to Window/2 (5s).
+	},
+}
+
+rs.SetLoad(gameserver.Capacity{
+	MaxRooms:     200,
+	MaxMembers:   800,
+	OverrunRatio: 0.05,
+	Window:       10 * time.Second,
+}, runner.Load)
 if _, err := rs.Create(4, false); errors.Is(err, gameserver.ErrServerBusy) {
 	// tell the matchmaker to place this match on another host
 }
-health := gameserver.NewHealth(func() bool { return worldReady() && !overloaded.Load() }, metrics)
+
+auth := netplay.Auth{
+	Verify:      gameserver.RefuseWhenBusy(runner.Busy, verifyToken),
+	GracePeriod: 15 * time.Second,
+}
+
+health := gameserver.NewHealthWith(worldReady, metrics,
+	gameserver.WithLoadReadiness(runner.Load, 5*time.Second),
+)
 ```
 
-- `Create` past `MaxRooms`, and the join of a new member past `MaxMembers` (counted across every room, `MemberCount`), return `ErrServerBusy`; a zero field leaves that limit off.
-- While the busy callback returns true, `Create` and the join of a new member return `ErrServerBusy` too. A member already in the room keeps resuming with `Join`, and `Leave` and `Tick` work as before, so running matches drain normally.
-- The callback runs with no `Rooms` or `Room` lock held, so it may call `List` or `MemberCount`. The rule deciding when the host is busy (an overrun ratio over a window, hysteresis so it does not flap) is the game's; feed the same flag to `/readyz` so a load balancer stops sending players while it is set.
+- `Runner.Load()` computes per-match and overall tick `P50`, `P99` and `OverrunRatio` over `LoadPolicy.Window` (10s by default), checks every active match's mailbox backlog (`Match.MailboxWarning`, defaulting to three-quarters of `Match.Mailbox` capacity with half-threshold hysteresis; negative disables it), and exposes a hysteresis-filtered `Busy` flag (`Runner.Busy()`).
+- Once the runner has run for `Window`, `Busy` flips true when the overrun share passes `OverrunRatio` (default `0.05`, negative disables overrun triggers) or immediately when any match mailbox enters backlog warning. To avoid flapping, `Busy` stays true until every mailbox warning clears, the overrun share falls to `ClearRatio` (default `OverrunRatio/2`) or below, and that healthy state holds for `Cooldown` (default `Window/2`, negative disables time cooldown).
+- `Rooms.SetLoad` (or `Rooms.SetCapacity` with a custom `busy func() bool`) enforces `MaxRooms` on `Create`, `MaxMembers` (`MemberCount`) on new joins, and the busy/load check on both, returning `ErrServerBusy`. Members already in a room keep resuming through `Join`, and `Leave` and `Tick` work unchanged so running matches drain normally. Both callbacks run with no `Rooms` or `Room` lock held, so they may call `List` or `MemberCount`.
+- `gameserver.RefuseWhenBusy`, `RefuseHelloWhenBusy` and `RefuseIdentifyWhenBusy` wrap `netplay.Auth.Verify`, `VerifyHello` and `Identify` so new handshakes fail fast with `*netplay.RejectError{Code: netplay.RejectServerFull, Reason: "busy"}` before token verification runs. Resuming peers bypass `Verify` in `netplay` and keep reconnecting within their grace period.
+- `gameserver.NewHealthWith` with `WithLoadReadiness(runner.Load, hold)` (or `WithBusyReadiness` / `Health.SetBusyReadiness`) ANDs `!busy` into `/readyz` while keeping `/healthz` at `200`: `/readyz` flips to `503` immediately on busy and returns to `200` only after busy stays false for `hold` (`DefaultReadyHold`, 5s when zero). `WithLoadReadiness` also registers `LoadCollector(runner.Load)` on `/metrics`.
+- Passing `Load: runner.Load` to `AdminCommands` appends the runner's busy state, overrun ratio, tick p50/p99 and per-match mailbox counts to the `rooms` operator command.
 
 ### Broadcast groups
 
@@ -460,7 +484,7 @@ http.ListenAndServe(":8080", health)
 - `GET /readyz` — 200 while `Ready` returns true, else 503;
 - `GET /metrics` — Prometheus text metrics (see the table below).
 
-Observe each server tick with `health.ObserveTick(time.Since(start))`. For per-match detail, set the runner's `Health` field and it records every match's tick durations itself, and wrap its overrun callback with `health.OnOverrun` to count overruns and missed ticks per match; an unnamed match is reported as `match_<index>`. `health.AddCollector` appends more series on every scrape: `gameserver.GuardCollector(guard)` exports a guard's totals across every peer it has seen (`Guard.Totals` keeps a peer's counters after `Reset`), `gameserver.InboxCollector(name, transport)` exports a transport's inbox drops and refusals, and any `func(io.Writer)` adds the game's own series.
+Observe each server tick with `health.ObserveTick(time.Since(start))`. For per-match detail, set the runner's `Health` field and it records every match's tick durations itself, and wrap its overrun callback with `health.OnOverrun` to count overruns and missed ticks per match; an unnamed match is reported as `match_<index>`. `health.AddCollector` appends more series on every scrape: `gameserver.GuardCollector(guard)` exports a guard's totals across every peer it has seen (`Guard.Totals` keeps a peer's counters after `Reset`), `gameserver.InboxCollector(name, transport)` exports a transport's inbox drops and refusals, `gameserver.LoadCollector(runner.Load)` (also added automatically by `WithLoadReadiness`) exports sliding-window load, per-match tick p50/p99 and mailbox backlog gauges, and any `func(io.Writer)` adds the game's own series.
 
 | Series | Type | Labels | Meaning |
 | --- | --- | --- | --- |
@@ -471,6 +495,8 @@ Observe each server tick with `health.ObserveTick(time.Since(start))`. For per-m
 | `nsgo_server_match_tick_seconds` | histogram | `match` | Per-match tick durations, 0.5 ms to 100 ms buckets |
 | `nsgo_server_match_overruns_total` | counter | `match` | Ticks that finished past the next tick's deadline |
 | `nsgo_server_match_missed_ticks_total` | counter | `match` | Whole tick intervals those overruns covered |
+| `nsgo_server_load_busy`, `nsgo_server_load_overrun_ratio`, `nsgo_server_load_mailbox_warning` | gauge | | Runner load shedding flag, sliding-window overrun share and mailbox warning flag (`LoadCollector`) |
+| `nsgo_server_match_tick_p50_seconds`, `nsgo_server_match_tick_p99_seconds`, `nsgo_server_match_overrun_ratio`, `nsgo_server_match_mailbox_len`, `nsgo_server_match_mailbox_warning` | gauge | `match` | Per-match sliding-window tick p50/p99, overrun share and mailbox backlog (`LoadCollector`) |
 | `nsgo_server_guard_packets_total`, `nsgo_server_guard_bytes_total`, `nsgo_server_guard_dropped_total`, `nsgo_server_guard_violations_total` | counter | | Guard totals across all peers, including forgotten ones |
 | `nsgo_net_inbox_unreliable_dropped_total`, `nsgo_net_inbox_reliable_refused_total`, `nsgo_net_inbox_reliable_warnings_total` | counter | `transport` | Transport inbox drops, refusals and backlog warnings |
 
@@ -568,7 +594,7 @@ Use `gameserver.RegisterAdminCommands` to register a dedicated server's built-in
 
 | Command | Permission | Behavior |
 | --- | --- | --- |
-| `rooms` | `server.read` | Lists open rooms sorted by ID (`state`, `members/capacity`, `epoch`, `tick`, `private`, `name`). |
+| `rooms` | `server.read` | Lists open rooms sorted by ID (`state`, `members/capacity`, `epoch`, `tick`, `private`, `name`) and, when `AdminCommands.Load` is set, the runner's load summary and per-match tick/mailbox metrics. |
 | `kick <peer> [reason]` | `server.kick` | Disconnects a peer via `AdminCommands.Kick` or `AdminCommands.Transports` (`*netplay.WebSocketServer`, `*netplay.UDPServer`). |
 | `broadcast <text>` | `server.broadcast` | Sends an operator message through `AdminCommands.Broadcast`. |
 | `drain` | `server.drain` | Starts an ordered server drain through `AdminCommands.Drain`. |

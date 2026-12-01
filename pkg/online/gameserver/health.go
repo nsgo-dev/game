@@ -35,18 +35,136 @@ type Metrics struct {
 type Health struct {
 	Ready   func() bool
 	Metrics func() Metrics
+	// Now is the clock used for readiness hysteresis; nil uses time.Now.
+	Now func() time.Time
 
 	draining  atomic.Bool
 	tickNanos atomic.Int64
 
-	mu         sync.Mutex
-	matches    map[string]*matchMetrics
-	collectors []func(io.Writer)
+	mu           sync.Mutex
+	matches      map[string]*matchMetrics
+	collectors   []func(io.Writer)
+	busyFn       func() bool
+	busyHold     time.Duration
+	busyShedding bool
+	busyClearAt  time.Time
+}
+
+// HealthOption configures optional Health behavior when passed to NewHealthWith.
+type HealthOption func(*Health)
+
+// WithBusyReadiness ANDs !busy() into /readyz with hysteresis so a host
+// shedding load stops receiving new traffic from load balancers without
+// flapping. Once busy reports true, /readyz returns 503 immediately while
+// /healthz stays 200; /readyz returns to 200 only after busy has reported
+// false continuously for hold (DefaultReadyHold, 5s, when hold == 0; negative
+// disables extra hold beyond busy itself). A nil busy disables busy shedding.
+func WithBusyReadiness(busy func() bool, hold time.Duration) HealthOption {
+	return func(h *Health) {
+		h.SetBusyReadiness(busy, hold)
+	}
+}
+
+// WithLoadReadiness wires a Runner.Load callback into both /readyz (with hold
+// hysteresis, like WithBusyReadiness) and /metrics (via LoadCollector).
+func WithLoadReadiness(load func() Load, hold time.Duration) HealthOption {
+	return func(h *Health) {
+		if load == nil {
+			h.SetBusyReadiness(nil, hold)
+			return
+		}
+		h.SetBusyReadiness(func() bool { return load().Busy }, hold)
+		h.AddCollector(LoadCollector(load))
+	}
 }
 
 // NewHealth returns deployment endpoints.
 func NewHealth(ready func() bool, metrics func() Metrics) *Health {
 	return &Health{Ready: ready, Metrics: metrics}
+}
+
+// NewHealthWith returns deployment endpoints configured with opts.
+func NewHealthWith(ready func() bool, metrics func() Metrics, opts ...HealthOption) *Health {
+	h := NewHealth(ready, metrics)
+	for _, opt := range opts {
+		if opt != nil {
+			opt(h)
+		}
+	}
+	return h
+}
+
+// SetBusyReadiness ANDs !busy() into /readyz with hysteresis (see
+// WithBusyReadiness). Safe to call while Health is serving.
+func (h *Health) SetBusyReadiness(busy func() bool, hold time.Duration) {
+	if h == nil {
+		return
+	}
+	switch {
+	case hold == 0:
+		hold = DefaultReadyHold
+	case hold < 0:
+		hold = 0
+	}
+	h.mu.Lock()
+	h.busyFn = busy
+	h.busyHold = hold
+	if busy == nil {
+		h.busyShedding = false
+		h.busyClearAt = time.Time{}
+	}
+	h.mu.Unlock()
+}
+
+func (h *Health) now() time.Time {
+	if h != nil && h.Now != nil {
+		return h.Now()
+	}
+	return time.Now()
+}
+
+// readyForLoad evaluates the configured busy callback outside h.mu and applies
+// hold hysteresis so /readyz does not flap on a borderline host.
+func (h *Health) readyForLoad() bool {
+	if h == nil {
+		return true
+	}
+	h.mu.Lock()
+	fn := h.busyFn
+	h.mu.Unlock()
+	if fn == nil {
+		return true
+	}
+	busy := fn()
+	now := h.now()
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.busyFn == nil {
+		return true
+	}
+	if busy {
+		h.busyShedding = true
+		h.busyClearAt = time.Time{}
+		return false
+	}
+	if !h.busyShedding {
+		return true
+	}
+	if h.busyHold <= 0 {
+		h.busyShedding = false
+		h.busyClearAt = time.Time{}
+		return true
+	}
+	if h.busyClearAt.IsZero() {
+		h.busyClearAt = now
+		return false
+	}
+	if now.Sub(h.busyClearAt) >= h.busyHold {
+		h.busyShedding = false
+		h.busyClearAt = time.Time{}
+		return true
+	}
+	return false
 }
 
 // SetDraining overrides the /readyz probe: while draining is true, /readyz
@@ -76,7 +194,11 @@ func (h *Health) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if h.draining.Load() {
 			return false
 		}
-		return h.Ready == nil || h.Ready()
+		loadOK := h.readyForLoad()
+		if h.Ready != nil && !h.Ready() {
+			return false
+		}
+		return loadOK
 	}, func(_ context.Context, w io.Writer) {
 		h.writeMetrics(w)
 	})

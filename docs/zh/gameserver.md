@@ -296,20 +296,44 @@ ready, err := rs.Find(gameserver.RoomFilter{Mode: "ctf", NotFull: true}) // 私�
 `Rooms.QuickJoin(mode, peer)` 把对端放进 `mode` 下有免费座位且人最多的公开房间，所有房间都满时新开一间，因此先填满再开新房间；人最多者优先、ID 最小者破同，结果是确定性的。`Rooms.Modes` 配置每个 mode 的容量，以及 QuickJoin 是否可以把对端放进已经开始比赛的房间（此时对端会拿到该房间的 Snapshot）。并发调用是串行的，一波玩家会把已有房间填满，而不是各自开一间。未配置的 mode 返回 `ErrUnknownMode`，在 `Capacity.MaxRooms` 上限且没有空位时返回 `ErrNoCapacity`。
 ### 容量与负载削减
 
-上面的房间容量和收件箱上限保护的是单场比赛。`SetCapacity` 给整个进程设上限，主机已满或跟不上时会很快拒绝新的比赛，让匹配服务把它放到别的主机上，而不是让所有正在进行的比赛一起变慢：
+上面的房间容量和收件箱上限保护的是单场比赛。进程级负载削减同时限制房间数与成员数，并在 tick 超时过多或对局邮箱积压时把主机标记为繁忙，让新的对局与握手被快速拒绝并调度到其他主机，而不是拖慢所有正在运行的对局：
 
 ```go
-var overloaded atomic.Bool // 由游戏自己的负载策略设置，例如根据 runner 的超时
-rs.SetCapacity(gameserver.Capacity{MaxRooms: 200, MaxMembers: 800}, overloaded.Load)
+runner := &gameserver.Runner{
+	Matches: matches,
+	LoadPolicy: gameserver.LoadPolicy{
+		OverrunRatio: 0.05,             // Window 内超时比例超过 5% 判定繁忙（默认）
+		Window:       10 * time.Second, // 统计 p50/p99 与超时比例的滑动窗口（默认）
+		// ClearRatio 默认为 OverrunRatio/2（0.025）；Cooldown 默认为 Window/2（5s）。
+	},
+}
+
+rs.SetLoad(gameserver.Capacity{
+	MaxRooms:     200,
+	MaxMembers:   800,
+	OverrunRatio: 0.05,
+	Window:       10 * time.Second,
+}, runner.Load)
 if _, err := rs.Create(4, false); errors.Is(err, gameserver.ErrServerBusy) {
 	// 通知匹配服务把这场比赛放到另一台主机
 }
-health := gameserver.NewHealth(func() bool { return worldReady() && !overloaded.Load() }, metrics)
+
+auth := netplay.Auth{
+	Verify:      gameserver.RefuseWhenBusy(runner.Busy, verifyToken),
+	GracePeriod: 15 * time.Second,
+}
+
+health := gameserver.NewHealthWith(worldReady, metrics,
+	gameserver.WithLoadReadiness(runner.Load, 5*time.Second),
+)
 ```
 
-- 超过 `MaxRooms` 的 `Create`，以及超过 `MaxMembers`（按所有房间合计，见 `MemberCount`）的新成员加入，都返回 `ErrServerBusy`；字段为零表示不设该上限。
-- busy 回调返回 true 期间，`Create` 和新成员加入同样返回 `ErrServerBusy`。已在房间里的成员仍可用 `Join` 恢复，`Leave` 和 `Tick` 照常工作，所以进行中的比赛会正常收尾。
-- 回调运行时不持有任何 `Rooms` 或 `Room` 的锁，可以调用 `List` 或 `MemberCount`。何时判定主机繁忙（某个时间窗内的超时比例、防止抖动的滞回）由游戏决定；把同一个标志接到 `/readyz`，它为 true 时负载均衡就不再把玩家发过来。
+- `Runner.Load()` 在 `LoadPolicy.Window`（默认 10s）滑动窗口内计算每个对局与整体的 tick `P50`、`P99` 与 `OverrunRatio`，检查每个活跃对局的邮箱积压状态（`Match.MailboxWarning`，默认为 `Match.Mailbox` 容量的四分之三并带半阈值滞回；负值关闭），并给出带滞回滤波的 `Busy` 标志（`Runner.Busy()`）。
+- 在 runner 至少运行满一个 `Window` 后，若超时比例超过 `OverrunRatio`（默认 `0.05`，负值关闭超时判定），或者任意活跃对局的邮箱进入积压告警，`Busy` 立刻置为 true。为避免抖动，`Busy` 会保持到所有邮箱告警消除、超时比例降到 `ClearRatio`（默认 `OverrunRatio/2`）及以下、且健康状态连续维持 `Cooldown`（默认 `Window/2`，负值关闭冷却时间）之后才恢复为 false。
+- `Rooms.SetLoad`（或带自定义 `busy func() bool` 的 `Rooms.SetCapacity`）在 `Create` 上强制 `MaxRooms`、在新成员加入上强制 `MaxMembers`（`MemberCount`），并在两者上检查繁忙/负载状态，超限时返回 `ErrServerBusy`。已在房间内的成员仍可通过 `Join` 恢复，`Leave` 与 `Tick` 行为不变，进行中的比赛可以正常结束。两个回调执行时都不持有任何 `Rooms` 或 `Room` 锁，可以安全调用 `List` 或 `MemberCount`。
+- `gameserver.RefuseWhenBusy`、`RefuseHelloWhenBusy` 与 `RefuseIdentifyWhenBusy` 分别包装 `netplay.Auth.Verify`、`VerifyHello` 与 `Identify`，在繁忙时先于令牌校验以结构化错误 `*netplay.RejectError{Code: netplay.RejectServerFull, Reason: "busy"}` 快速拒绝新握手。宽限期内断线重连的对端在 `netplay` 中直接恢复会话，不经过 `Verify`，不会被拒绝。
+- `gameserver.NewHealthWith` 搭配 `WithLoadReadiness(runner.Load, hold)`（或 `WithBusyReadiness` / `Health.SetBusyReadiness`）把 `!busy` 与 `/readyz` 做逻辑与，同时保持 `/healthz` 为 `200`：一旦繁忙，`/readyz` 立刻返回 `503`，直到繁忙状态连续保持 false 满 `hold`（零值默认 `DefaultReadyHold` 即 5s）才恢复 `200`。`WithLoadReadiness` 还会自动在 `/metrics` 上注册 `LoadCollector(runner.Load)`。
+- 在 `AdminCommands` 中提供 `Load: runner.Load` 后，`rooms` 管理命令会在房间列表后附加 runner 的繁忙状态、超时比例、tick p50/p99 与各对局邮箱计数。
 
 ### 广播组
 
@@ -460,7 +484,7 @@ http.ListenAndServe(":8080", health)
 - `GET /readyz`：`Ready` 为 true 时 200，否则 503；
 - `GET /metrics`：Prometheus 文本格式指标（见下表）。
 
-每次服务器 tick 用 `health.ObserveTick(time.Since(start))` 记录耗时。需要按对局（match）统计时，给 runner 设置 `Health` 字段，它就会自动记录每个对局的 tick 耗时；再用 `health.OnOverrun` 包装 runner 的 overrun 回调，即可按对局统计超时与错过的 tick 数；未命名的对局以 `match_<index>` 上报。`health.AddCollector` 在每次抓取时追加更多序列：`gameserver.GuardCollector(guard)` 导出 guard 在所有见过的 peer 上的合计（`Guard.Totals` 在 `Reset` 后仍保留该 peer 的计数），`gameserver.InboxCollector(name, transport)` 导出传输层收件箱的丢弃与拒绝计数，任意 `func(io.Writer)` 都可以追加游戏自己的序列。
+每次服务器 tick 用 `health.ObserveTick(time.Since(start))` 记录耗时。需要按对局（match）统计时，给 runner 设置 `Health` 字段，它就会自动记录每个对局的 tick 耗时；再用 `health.OnOverrun` 包装 runner 的 overrun 回调，即可按对局统计超时与错过的 tick 数；未命名的对局以 `match_<index>` 上报。`health.AddCollector` 在每次抓取时追加更多序列：`gameserver.GuardCollector(guard)` 导出 guard 在所有见过的 peer 上的合计（`Guard.Totals` 在 `Reset` 后仍保留该 peer 的计数），`gameserver.InboxCollector(name, transport)` 导出传输层收件箱的丢弃与拒绝计数，`gameserver.LoadCollector(runner.Load)`（`WithLoadReadiness` 也会自动注册）导出滑动窗口负载、按对局 tick p50/p99 与邮箱积压指标，任意 `func(io.Writer)` 都可以追加游戏自己的序列。
 
 | 序列 | 类型 | 标签 | 含义 |
 | --- | --- | --- | --- |
@@ -471,6 +495,8 @@ http.ListenAndServe(":8080", health)
 | `nsgo_server_match_tick_seconds` | histogram | `match` | 每个对局的 tick 耗时，桶从 0.5 ms 到 100 ms |
 | `nsgo_server_match_overruns_total` | counter | `match` | 超过下一个 tick 截止时间才完成的 tick 数 |
 | `nsgo_server_match_missed_ticks_total` | counter | `match` | 这些超时总共覆盖的完整 tick 间隔数 |
+| `nsgo_server_load_busy`、`nsgo_server_load_overrun_ratio`、`nsgo_server_load_mailbox_warning` | gauge | | runner 负载削减标志、滑动窗口超时比例与邮箱告警标志（`LoadCollector`） |
+| `nsgo_server_match_tick_p50_seconds`、`nsgo_server_match_tick_p99_seconds`、`nsgo_server_match_overrun_ratio`、`nsgo_server_match_mailbox_len`、`nsgo_server_match_mailbox_warning` | gauge | `match` | 按对局滑动窗口 tick p50/p99、超时比例与邮箱积压（`LoadCollector`） |
 | `nsgo_server_guard_packets_total`、`nsgo_server_guard_bytes_total`、`nsgo_server_guard_dropped_total`、`nsgo_server_guard_violations_total` | counter | | guard 在所有 peer（含已遗忘）上的合计 |
 | `nsgo_net_inbox_unreliable_dropped_total`、`nsgo_net_inbox_reliable_refused_total`、`nsgo_net_inbox_reliable_warnings_total` | counter | `transport` | 传输层收件箱的丢弃、拒绝与积压告警计数 |
 
@@ -568,7 +594,7 @@ srv, err := netplay.ListenWebSocket(":8080", 1, auth)
 
 | 命令 | 权限 | 行为 |
 | --- | --- | --- |
-| `rooms` | `server.read` | 按 ID 排序列出当前开放的房间（`state`、`members/capacity`、`epoch`、`tick`、`private`、`name`）。 |
+| `rooms` | `server.read` | 按 ID 排序列出当前开放的房间（`state`、`members/capacity`、`epoch`、`tick`、`private`、`name`）；配置 `AdminCommands.Load` 时还会附加 runner 的负载摘要与各对局 tick/邮箱指标。 |
 | `kick <peer> [reason]` | `server.kick` | 通过 `AdminCommands.Kick` 或 `AdminCommands.Transports`（`*netplay.WebSocketServer`、`*netplay.UDPServer`）踢出指定对端。 |
 | `broadcast <text>` | `server.broadcast` | 通过 `AdminCommands.Broadcast` 向在线对端广播运维消息。 |
 | `drain` | `server.drain` | 通过 `AdminCommands.Drain` 启动有序停机排空。 |

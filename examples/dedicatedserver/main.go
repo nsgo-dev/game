@@ -161,8 +161,31 @@ func serveWithOptions(ctx, drainCtx context.Context, cfg *gameserver.Config, opt
 		logger = log.New(os.Stderr, "dedicatedserver: ", 0)
 	}
 	policy, _ := cfg.Limits.Policy.GuardPolicy()
-	auth := netplay.Auth{GracePeriod: cfg.Auth.GracePeriod, IdleTimeout: cfg.Auth.IdleTimeout, MaxPeers: cfg.Auth.MaxPeers}
+	rooms := gameserver.NewRooms()
+	rooms.EmptyTimeout = cfg.Rooms.EmptyTimeout
+
 	var transports []*listener
+	var ticks, relayed atomic.Uint64
+	match := &gameserver.Match{
+		Name: "example",
+		Rate: cfg.Match.Rate,
+		Update: func(time.Duration) {
+			for _, t := range transports {
+				t.step(rooms, cfg.Rooms.DefaultCapacity, logger, &relayed)
+			}
+			rooms.Tick()
+			ticks.Add(1)
+		},
+	}
+	runner := &gameserver.Runner{Matches: []*gameserver.Match{match}}
+	rooms.SetLoad(gameserver.Capacity{MaxRooms: cfg.Rooms.MaxRooms, MaxMembers: cfg.Rooms.MaxMembers}, runner.Load)
+
+	auth := netplay.Auth{
+		Verify:      gameserver.RefuseWhenBusy(runner.Busy, nil),
+		GracePeriod: cfg.Auth.GracePeriod,
+		IdleTimeout: cfg.Auth.IdleTimeout,
+		MaxPeers:    cfg.Auth.MaxPeers,
+	}
 	var wsAddr, udpAddr, healthAddr string
 	defer func() {
 		for _, t := range transports {
@@ -192,10 +215,6 @@ func serveWithOptions(ctx, drainCtx context.Context, cfg *gameserver.Config, opt
 		transports = append(transports, &listener{name: "udp", srv: srv, guard: guardFor(cfg, policy), rooms: map[netplay.PeerID]*gameserver.Room{}})
 	}
 
-	rooms := gameserver.NewRooms()
-	rooms.EmptyTimeout = cfg.Rooms.EmptyTimeout
-	rooms.SetCapacity(gameserver.Capacity{MaxRooms: cfg.Rooms.MaxRooms, MaxMembers: cfg.Rooms.MaxMembers}, nil)
-
 	var healthHandler *gameserver.Health
 	var healthServer *http.Server
 	if addr := cfg.Health.Addr; addr != "" {
@@ -204,9 +223,11 @@ func serveWithOptions(ctx, drainCtx context.Context, cfg *gameserver.Config, opt
 			return fmt.Errorf("listen health on %s: %w", addr, err)
 		}
 		healthAddr = healthLn.Addr().String()
-		healthHandler = gameserver.NewHealth(nil, func() gameserver.Metrics {
+		healthHandler = gameserver.NewHealthWith(nil, func() gameserver.Metrics {
 			return gameserver.Metrics{Peers: peerCount(transports), Rooms: len(rooms.List())}
-		})
+		}, gameserver.WithLoadReadiness(runner.Load, 0))
+		runner.Health = healthHandler
+		runner.OnOverrun = healthHandler.OnOverrun(nil)
 		healthServer = &http.Server{Handler: healthHandler, ReadHeaderTimeout: 5 * time.Second}
 		go func() {
 			if err := healthServer.Serve(healthLn); err != nil && !errors.Is(err, http.ErrServerClosed) {
@@ -230,6 +251,7 @@ func serveWithOptions(ctx, drainCtx context.Context, cfg *gameserver.Config, opt
 		}
 		if err := gameserver.RegisterAdminCommands(reg, gameserver.AdminCommands{
 			Rooms:      rooms,
+			Load:       runner.Load,
 			Transports: kickers,
 			Broadcast: func(_ context.Context, text string) error {
 				payload := []byte(text)
@@ -275,24 +297,11 @@ func serveWithOptions(ctx, drainCtx context.Context, cfg *gameserver.Config, opt
 		}
 	}
 
-	var ticks, relayed atomic.Uint64
-	match := &gameserver.Match{
-		Name: "example",
-		Rate: cfg.Match.Rate,
-		Update: func(time.Duration) {
-			for _, t := range transports {
-				t.step(rooms, cfg.Rooms.DefaultCapacity, logger, &relayed)
-			}
-			rooms.Tick()
-			ticks.Add(1)
-		},
-	}
-
 	runCtx, cancelRun := context.WithCancel(context.Background())
 	defer cancelRun()
 	runDone := make(chan error, 1)
 	go func() {
-		runDone <- (&gameserver.Runner{Matches: []*gameserver.Match{match}}).Run(runCtx)
+		runDone <- runner.Run(runCtx)
 	}()
 
 	var runErr, drainErr error
