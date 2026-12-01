@@ -37,6 +37,7 @@ const maxRequestBytes = 32 << 10
 //	GET  /v1/me/export                                     -> the account's data export, with a bearer token for "accounts"
 //	DELETE /v1/me                                          -> 204, deletes the account, with a bearer token for "accounts"
 //	GET  /v1/keys                                          -> the key set as YAML
+//	GET  /v1/openapi.yaml                                  -> this service's OpenAPI 3.1 description as YAML
 //
 // Credentials are {"account", "session", "token", "expires", "created"}, expires in RFC 3339. The token of a sign-in is for the game's servers (Config.Audience); refresh's optional "audience" asks for one for another audience instead, ServiceAudience ("accounts") or one of Config.Audiences. A bearer token goes in "Authorization: Bearer <token>"; the endpoints that take one accept only a token for ServiceAudience, so the token a game server receives cannot read or change the account. Errors are {"error": code} with the status the code implies: invalid_credentials and invalid_token 401, guests_disabled 403, suspended 403 for a sign-in, refresh or change of a suspended account (with "until" in RFC 3339, absent when the suspension has no end, and "reason", absent for none), not_found 404, taken, already_linked and last_credential 409, request_too_large 413, bad_request, invalid_email, weak_password, unknown_provider and unknown_audience 400, unavailable 503 when the request was cancelled or timed out (for example waiting for a password hash slot under load), and internal 500.
 //
@@ -353,6 +354,29 @@ func writeDone(w http.ResponseWriter, err error) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
+// errorMappings maps service errors to their HTTP status and wire error code.
+var errorMappings = []struct {
+	err    error
+	status int
+	code   string
+}{
+	{ErrInvalidCredentials, http.StatusUnauthorized, "invalid_credentials"},
+	{ErrGuestsDisabled, http.StatusForbidden, "guests_disabled"},
+	{ErrLastCredential, http.StatusConflict, "last_credential"},
+	{ErrNotFound, http.StatusNotFound, "not_found"},
+	{ErrTaken, http.StatusConflict, "taken"},
+	{ErrAlreadyLinked, http.StatusConflict, "already_linked"},
+	{ErrInvalidEmail, http.StatusBadRequest, "invalid_email"},
+	{ErrWeakPassword, http.StatusBadRequest, "weak_password"},
+	{ErrUnknownProvider, http.StatusBadRequest, "unknown_provider"},
+	{ErrUnknownAudience, http.StatusBadRequest, "unknown_audience"},
+	{errInvalidSuspension, http.StatusBadRequest, "invalid_suspension"},
+	{ErrInvalidSearchLimit, http.StatusBadRequest, "bad_request"},
+	{ErrSuspended, http.StatusForbidden, "suspended"},
+	{context.DeadlineExceeded, http.StatusServiceUnavailable, "unavailable"},
+	{context.Canceled, http.StatusServiceUnavailable, "unavailable"},
+}
+
 // writeError writes the response for err. A cancelled or timed-out request becomes 503 unavailable, which the service does not log; any other error outside the service's contract becomes a bare 500, and the service has logged it.
 func writeError(w http.ResponseWriter, err error) {
 	if sus, ok := errors.AsType[*SuspendedError](err); ok {
@@ -363,28 +387,7 @@ func writeError(w http.ResponseWriter, err error) {
 		writeJSON(w, http.StatusForbidden, resp)
 		return
 	}
-	codes := []struct {
-		err    error
-		status int
-		code   string
-	}{
-		{ErrInvalidCredentials, http.StatusUnauthorized, "invalid_credentials"},
-		{ErrGuestsDisabled, http.StatusForbidden, "guests_disabled"},
-		{ErrLastCredential, http.StatusConflict, "last_credential"},
-		{ErrNotFound, http.StatusNotFound, "not_found"},
-		{ErrTaken, http.StatusConflict, "taken"},
-		{ErrAlreadyLinked, http.StatusConflict, "already_linked"},
-		{ErrInvalidEmail, http.StatusBadRequest, "invalid_email"},
-		{ErrWeakPassword, http.StatusBadRequest, "weak_password"},
-		{ErrUnknownProvider, http.StatusBadRequest, "unknown_provider"},
-		{ErrUnknownAudience, http.StatusBadRequest, "unknown_audience"},
-		{errInvalidSuspension, http.StatusBadRequest, "invalid_suspension"},
-		{ErrInvalidSearchLimit, http.StatusBadRequest, "bad_request"},
-		{ErrSuspended, http.StatusForbidden, "suspended"},
-		{context.DeadlineExceeded, http.StatusServiceUnavailable, "unavailable"},
-		{context.Canceled, http.StatusServiceUnavailable, "unavailable"},
-	}
-	for _, c := range codes {
+	for _, c := range errorMappings {
 		if errors.Is(err, c.err) {
 			writeJSON(w, c.status, errorResponse{c.code})
 			return

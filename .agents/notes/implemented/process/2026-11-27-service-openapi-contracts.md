@@ -28,4 +28,4 @@ When changing a service's HTTP API, update `openapi.yaml` first, copy it to `app
 ## Consequences
 
 - **Benefits**: third-party clients can fetch `GET /v1/openapi.yaml` from a running deployment or download the published spec from `https://game.nsgo.dev/schemas/`, reviewers see every HTTP contract change in `openapi.yaml` diffs, and CI fails immediately if a route, JSON field, header, or error code drifts.
-- **Costs and known limits**: editing `openapi.yaml` requires keeping its published copy under `apps/website/public/schemas/` in sync (enforced by `internal/repocheck`). `pkg/online/accounts/http.go` is not covered yet and remains a follow-up using the same pattern.
+- **Costs and known limits**: editing `openapi.yaml` requires keeping its published copy under `website/public/schemas/` in sync (enforced by `internal/repocheck`). `pkg/online/accounts` now follows the same pattern; see [accounts-openapi](../feature/2026-12-01-accounts-openapi.md).
