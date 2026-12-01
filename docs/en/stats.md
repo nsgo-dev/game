@@ -238,6 +238,7 @@ hero.Apply("spider", poison)
 | `effects[].period` | int, optional | Fixed steps between periodic base-value ticks (`0` for non-periodic) |
 | `effects[].tickOnApply` | bool, optional (v2) | Run one periodic tick immediately on apply (`period > 0` required) |
 | `effects[].chance` | number in `[0, 1]`, optional (v2) | Probability rolled from `Sheet.Random` after immunity, require and stacking |
+| `effects[].cue` | tag, optional (v2) | Gameplay cue tag (such as `cue.status.burning`) fired by `EffectEvent.CueEvents` and tracked in `Sheet.ActiveCues` |
 | `effects[].tags` | list of tags, optional (v2) | Gameplay tags identifying the effect itself (matched by `immuneTo` and cues) |
 | `effects[].grantTags` | list of tags, optional | Gameplay tags granted to the sheet while active and not suppressed |
 | `effects[].require` | tag query, optional (v2) | `{all, any, none}` tag query checked once on apply |

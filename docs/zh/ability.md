@@ -143,4 +143,4 @@ loop := &game.Loop{Rate: 60, Update: func(dt time.Duration) {
 
 ## 外观提示
 
-技能与 [`stats`](stats.md) 效果均不包含渲染和音频代码。可在 [cues](cues.md) 文件中把玩法标签映射到粒子、声音和镜头震动，并在客户端通过 `cues.Player` 分发 `stats.EffectEvent.CueEvents`。
+技能与 [`stats`](stats.md) 效果均不包含渲染和音频代码。可在版本 2 技能集（`cues: [cue.hit.fire]`）和属性效果（`cue: cue.status.burning`）中声明提示标签，在 [cues](cues.md) 文件中将其映射到粒子、声音、镜头震动、闪烁和动画，并在客户端使用 `cuefx.Runner.WatchCaster` / `WatchSheet` 订阅（或通过 `Caster.CueEvents`、`Caster.ActiveCues` 与 `stats.EffectEvent.CueEvents` 手动分发）。

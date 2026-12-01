@@ -100,6 +100,8 @@ type Report struct {
 	Vars int
 	// Tags counts the gameplay tag registry files (tags.yaml / *.tags.yaml or game.yaml tags.file) that were checked.
 	Tags int
+	// Cues counts the gameplay cue mapping files (cues.yaml / *.cues.yaml) that were checked.
+	Cues int
 	// Schedules counts the liveops schedule files (schedule.yaml / *.schedule.yaml) that were checked.
 	Schedules int
 	// WireSchemas counts the netplay wire schema files (*.wire.yaml / *.wire.yml) that were checked.
@@ -154,7 +156,7 @@ func CheckWith(fsys fs.FS, opts Options) (*Report, error) {
 		tagsByRoot:      make(map[string]*projectTags),
 		schedulesByRoot: make(map[string]*projectSchedules),
 	}
-	var scenes, cutscenes, screens, statesFiles, animGraphFiles, soundFiles, varsFiles, tagsFiles, scheduleFiles, wireFiles, spawnFiles, yarnFiles, gridMaps, terrains, foliages, tiledMaps, tilesets, yamlTilesets, ldtks, jsons, otherYAMLs, gameYAMLs []string
+	var scenes, cutscenes, screens, statesFiles, animGraphFiles, soundFiles, varsFiles, tagsFiles, cuesFiles, scheduleFiles, wireFiles, spawnFiles, yarnFiles, gridMaps, terrains, foliages, tiledMaps, tilesets, yamlTilesets, ldtks, jsons, otherYAMLs, gameYAMLs []string
 	err := fs.WalkDir(fsys, ".", func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
 			if p == "." {
@@ -189,6 +191,8 @@ func CheckWith(fsys fs.FS, opts Options) (*Report, error) {
 			varsFiles = append(varsFiles, p)
 		case name == "tags.yaml", name == "tags.yml", strings.HasSuffix(name, ".tags.yaml"), strings.HasSuffix(name, ".tags.yml"):
 			tagsFiles = append(tagsFiles, p)
+		case name == "cues.yaml", name == "cues.yml", strings.HasSuffix(name, ".cues.yaml"), strings.HasSuffix(name, ".cues.yml"):
+			cuesFiles = append(cuesFiles, p)
 		case name == "schedule.yaml", name == "schedule.yml", strings.HasSuffix(name, ".schedule.yaml"), strings.HasSuffix(name, ".schedule.yml"):
 			scheduleFiles = append(scheduleFiles, p)
 		case strings.HasSuffix(name, ".wire.yaml"), strings.HasSuffix(name, ".wire.yml"):
@@ -283,7 +287,8 @@ func CheckWith(fsys fs.FS, opts Options) (*Report, error) {
 	for _, p := range varsFiles {
 		c.checkVars(p)
 	}
-	c.checkTags(tagsFiles, gameYAMLs, otherYAMLs)
+	c.checkCuesFiles(cuesFiles, otherYAMLs)
+	c.checkTags(tagsFiles, gameYAMLs, append(slices.Clone(otherYAMLs), cuesFiles...))
 	for _, p := range scheduleFiles {
 		c.checkSchedule(p)
 	}
@@ -631,6 +636,9 @@ func (r *Report) Summary() string {
 	}
 	if r.Tags > 0 {
 		counts += ", " + plural(r.Tags, "tag registry", "tag registries")
+	}
+	if r.Cues > 0 {
+		counts += ", " + plural(r.Cues, "cue file", "cue files")
 	}
 	if r.Schedules > 0 {
 		counts += ", " + plural(r.Schedules, "schedule", "schedules")

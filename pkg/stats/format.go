@@ -241,6 +241,8 @@ type Effect struct {
 	TickOnApply bool `json:"tickOnApply,omitempty" yaml:"tickOnApply,omitempty"`
 	// Chance, when set (in [0, 1]), is the probability the effect applies, drawn from Sheet.Random after immunity, require and stacking checks pass.
 	Chance *float64 `json:"chance,omitempty" yaml:"chance,omitempty"`
+	// Cue (version 2) names a gameplay cue tag (such as "cue.status.burning") fired while this effect is active or when it triggers.
+	Cue string `json:"cue,omitempty" yaml:"cue,omitempty"`
 	// Tags identify the effect itself (for example for immunity matching on instant effects and cue dispatch).
 	Tags []string `json:"tags,omitempty" yaml:"tags,omitempty"`
 	// GrantTags are gameplay tags granted to the target Sheet while the effect is active and not suppressed.
@@ -569,6 +571,9 @@ func validateEffectAt(ePath, where string, version int, e Effect, defined map[st
 		if e.Chance != nil {
 			return loaderr.Errorf(loaderr.Join(ePath, "chance"), "set version to 2 to use chance, or remove it", "%s (%s): version 1 does not support chance", where, e.Name)
 		}
+		if e.Cue != "" {
+			return loaderr.Errorf(loaderr.Join(ePath, "cue"), "set version to 2 to use cue, or remove it", "%s (%s): version 1 does not support cue", where, e.Name)
+		}
 		if len(e.Tags) > 0 {
 			return loaderr.Errorf(loaderr.Join(ePath, "tags"), "set version to 2 to use tags, or remove it", "%s (%s): version 1 does not support tags", where, e.Name)
 		}
@@ -613,6 +618,9 @@ func validateEffectAt(ePath, where string, version int, e Effect, defined map[st
 			if !finite(c) || c < 0 || c > 1 {
 				return loaderr.Errorf(loaderr.Join(ePath, "chance"), "set chance to a finite number between 0 and 1", "%s (%s): chance %v is outside 0..1", where, e.Name, c)
 			}
+		}
+		if e.Cue != "" && !tags.ValidName(e.Cue) {
+			return loaderr.Errorf(loaderr.Join(ePath, "cue"), "set cue to a valid dotted gameplay tag name such as cue.status.burning", "%s (%s): invalid cue tag %q", where, e.Name, e.Cue)
 		}
 		for _, list := range []struct {
 			field string
@@ -682,8 +690,8 @@ func validateEffectAt(ePath, where string, version int, e Effect, defined map[st
 				}
 			}
 		}
-		if len(e.Modifiers) == 0 && len(e.GrantTags) == 0 && e.ImmuneTo == nil && e.Period == 0 && len(e.Tags) == 0 {
-			return loaderr.Errorf(loaderr.Join(ePath, "modifiers"), "add at least one modifier, grantTags, immuneTo, tags or period to the effect", "%s (%s): empty effect", where, e.Name)
+		if len(e.Modifiers) == 0 && len(e.GrantTags) == 0 && e.ImmuneTo == nil && e.Period == 0 && len(e.Tags) == 0 && e.Cue == "" {
+			return loaderr.Errorf(loaderr.Join(ePath, "modifiers"), "add at least one modifier, grantTags, immuneTo, tags, cue or period to the effect", "%s (%s): empty effect", where, e.Name)
 		}
 	}
 

@@ -107,21 +107,40 @@ type EffectEvent struct {
 	Reason RefuseReason
 	// Instant reports whether the effect's kind is EffectInstant.
 	Instant bool
+	// Cue holds the effect's declared cue tag (such as "cue.status.burning"), when set.
+	Cue string
 	// Tags holds the effect's combined Tags and GrantTags for cue dispatch.
 	Tags []string
+}
+
+func (e EffectEvent) cueTags() []string {
+	if e.Cue == "" {
+		return e.Tags
+	}
+	if len(e.Tags) == 0 {
+		return []string{e.Cue}
+	}
+	if slices.Contains(e.Tags, e.Cue) {
+		return e.Tags
+	}
+	out := make([]string, 0, len(e.Tags)+1)
+	out = append(out, e.Cue)
+	out = append(out, e.Tags...)
+	return out
 }
 
 // CueEvents converts e into deterministic cues.Event values for a target identifier.
 // One-shot cues are keyed by (effect handle, step) so rollback re-simulation does not replay them.
 func (e EffectEvent) CueEvents(target string) []cues.Event {
-	if len(e.Tags) == 0 {
+	cueTags := e.cueTags()
+	if len(cueTags) == 0 {
 		return nil
 	}
 	inst := strconv.FormatUint(uint64(e.Handle), 10)
 	var out []cues.Event
 	switch e.Kind {
 	case EventEffectApplied:
-		for _, tag := range e.Tags {
+		for _, tag := range cueTags {
 			out = append(out, cues.Event{
 				Tag:      tag,
 				Target:   target,
@@ -141,7 +160,7 @@ func (e EffectEvent) CueEvents(target string) []cues.Event {
 		}
 	case EventEffectTicked:
 		tickInst := inst + ":" + strconv.Itoa(e.Tick)
-		for _, tag := range e.Tags {
+		for _, tag := range cueTags {
 			out = append(out, cues.Event{
 				Tag:      tag,
 				Target:   target,
@@ -151,7 +170,7 @@ func (e EffectEvent) CueEvents(target string) []cues.Event {
 			})
 		}
 	case EventEffectSuppressed:
-		for _, tag := range e.Tags {
+		for _, tag := range cueTags {
 			out = append(out, cues.Event{
 				Tag:    tag,
 				Target: target,
@@ -160,7 +179,7 @@ func (e EffectEvent) CueEvents(target string) []cues.Event {
 			})
 		}
 	case EventEffectResumed:
-		for _, tag := range e.Tags {
+		for _, tag := range cueTags {
 			out = append(out, cues.Event{
 				Tag:    tag,
 				Target: target,
@@ -170,7 +189,7 @@ func (e EffectEvent) CueEvents(target string) []cues.Event {
 		}
 	case EventEffectExpired:
 		if e.Stacks == 0 {
-			for _, tag := range e.Tags {
+			for _, tag := range cueTags {
 				out = append(out, cues.Event{
 					Tag:    tag,
 					Target: target,
@@ -198,6 +217,7 @@ type ActiveEffect struct {
 	PeriodLeft int
 	Ticks      int
 	Suppressed bool
+	Cue        string
 	GrantTags  []string
 }
 
@@ -312,6 +332,9 @@ func (s *Sheet) ActiveCues(target string) []cues.Active {
 		if inst.suppressed {
 			continue
 		}
+		if inst.effect.Cue != "" {
+			set[inst.effect.Cue] = struct{}{}
+		}
 		for _, tag := range inst.tags {
 			set[tag] = struct{}{}
 		}
@@ -368,6 +391,7 @@ func (inst *effectInstance) status() ActiveEffect {
 		PeriodLeft: inst.periodLeft,
 		Ticks:      inst.ticks,
 		Suppressed: inst.suppressed,
+		Cue:        inst.effect.Cue,
 		GrantTags:  append([]string(nil), inst.effect.GrantTags...),
 	}
 }
@@ -464,6 +488,7 @@ func (s *Sheet) applyValidatedNoFlush(targets []*stat, source string, e Effect) 
 			Step:    s.steps,
 			Reason:  RefuseImmune,
 			Instant: isInstant,
+			Cue:     eff.Cue,
 			Tags:    incomingTags,
 		})
 		return 0, nil
@@ -478,6 +503,7 @@ func (s *Sheet) applyValidatedNoFlush(targets []*stat, source string, e Effect) 
 			Step:    s.steps,
 			Reason:  RefuseRequirement,
 			Instant: isInstant,
+			Cue:     eff.Cue,
 			Tags:    incomingTags,
 		})
 		return 0, nil
@@ -503,6 +529,7 @@ func (s *Sheet) applyValidatedNoFlush(targets []*stat, source string, e Effect) 
 					Source: source,
 					Step:   s.steps,
 					Reason: RefuseStackLimit,
+					Cue:    eff.Cue,
 					Tags:   incomingTags,
 				})
 				return 0, nil
@@ -521,6 +548,7 @@ func (s *Sheet) applyValidatedNoFlush(targets []*stat, source string, e Effect) 
 					Source: source,
 					Step:   s.steps,
 					Reason: RefuseStackLimit,
+					Cue:    eff.Cue,
 					Tags:   incomingTags,
 				})
 				return 0, nil
@@ -538,6 +566,7 @@ func (s *Sheet) applyValidatedNoFlush(targets []*stat, source string, e Effect) 
 				Step:    s.steps,
 				Reason:  RefuseChance,
 				Instant: isInstant,
+				Cue:     eff.Cue,
 				Tags:    incomingTags,
 			})
 			return 0, nil
@@ -553,6 +582,7 @@ func (s *Sheet) applyValidatedNoFlush(targets []*stat, source string, e Effect) 
 				Step:    s.steps,
 				Reason:  RefuseChance,
 				Instant: isInstant,
+				Cue:     eff.Cue,
 				Tags:    incomingTags,
 			})
 			return 0, nil
@@ -574,6 +604,7 @@ func (s *Sheet) applyValidatedNoFlush(targets []*stat, source string, e Effect) 
 			Step:    s.steps,
 			Stacks:  1,
 			Instant: true,
+			Cue:     eff.Cue,
 			Tags:    incomingTags,
 		})
 		return handle, nil
@@ -609,6 +640,7 @@ func (s *Sheet) applyValidatedNoFlush(targets []*stat, source string, e Effect) 
 			Source: source,
 			Step:   s.steps,
 			Stacks: mergeTarget.stacks,
+			Cue:    mergeTarget.effect.Cue,
 			Tags:   mergeTarget.tags,
 		})
 		return mergeTarget.handle, nil
@@ -644,6 +676,7 @@ func (s *Sheet) applyValidatedNoFlush(targets []*stat, source string, e Effect) 
 		Source: source,
 		Step:   s.steps,
 		Stacks: 1,
+		Cue:    inst.effect.Cue,
 		Tags:   inst.tags,
 	})
 	if inst.suppressed {
@@ -654,6 +687,7 @@ func (s *Sheet) applyValidatedNoFlush(targets []*stat, source string, e Effect) 
 			Source: source,
 			Step:   s.steps,
 			Stacks: 1,
+			Cue:    inst.effect.Cue,
 			Tags:   inst.tags,
 		})
 	} else if eff.Period > 0 && eff.TickOnApply {
@@ -669,6 +703,7 @@ func (s *Sheet) applyValidatedNoFlush(targets []*stat, source string, e Effect) 
 			Step:   s.steps,
 			Stacks: inst.stacks,
 			Tick:   inst.ticks,
+			Cue:    inst.effect.Cue,
 			Tags:   inst.tags,
 		})
 	}
@@ -734,6 +769,7 @@ func (s *Sheet) Step() {
 							Step:   s.steps,
 							Stacks: inst.stacks,
 							Tick:   inst.ticks,
+							Cue:    inst.effect.Cue,
 							Tags:   inst.tags,
 						})
 					}
@@ -756,6 +792,7 @@ func (s *Sheet) Step() {
 					Source: inst.source,
 					Step:   s.steps,
 					Stacks: inst.stacks,
+					Cue:    inst.effect.Cue,
 					Tags:   inst.tags,
 				})
 				continue
@@ -773,6 +810,7 @@ func (s *Sheet) Step() {
 				Source: inst.source,
 				Step:   s.steps,
 				Stacks: 0,
+				Cue:    inst.effect.Cue,
 				Tags:   inst.tags,
 			})
 		}
@@ -799,6 +837,7 @@ func (s *Sheet) Step() {
 				Source: inst.source,
 				Step:   s.steps,
 				Stacks: inst.stacks,
+				Cue:    inst.effect.Cue,
 				Tags:   inst.tags,
 			})
 		case holds && inst.suppressed:
@@ -818,6 +857,7 @@ func (s *Sheet) Step() {
 				Source: inst.source,
 				Step:   s.steps,
 				Stacks: inst.stacks,
+				Cue:    inst.effect.Cue,
 				Tags:   inst.tags,
 			})
 		}
@@ -841,6 +881,7 @@ func (s *Sheet) Step() {
 				Step:   s.steps,
 				Stacks: inst.stacks,
 				Tick:   inst.ticks,
+				Cue:    inst.effect.Cue,
 				Tags:   inst.tags,
 			})
 		}
@@ -876,6 +917,9 @@ func (s *Sheet) checkRuntimeEffect(e Effect) ([]*stat, error) {
 		if !finite(c) || c < 0 || c > 1 {
 			return nil, fmt.Errorf("stats: effect %q: chance %w: %v", e.Name, ErrInvalidValue, c)
 		}
+	}
+	if e.Cue != "" && !tags.ValidName(e.Cue) {
+		return nil, fmt.Errorf("stats: effect %q: invalid cue tag %q", e.Name, e.Cue)
 	}
 	if e.Stacking != nil {
 		if e.EffectiveKind() == EffectInstant {
@@ -977,6 +1021,7 @@ func (s *Sheet) detachEffectsWhere(match func(*effectInstance) bool) int {
 			Source: inst.source,
 			Step:   s.steps,
 			Stacks: 0,
+			Cue:    inst.effect.Cue,
 			Tags:   inst.tags,
 		})
 		n++

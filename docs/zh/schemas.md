@@ -42,6 +42,7 @@ import "github.com/nsgo-dev/game/pkg/jsonschema"
 | 本地提醒，版本 1 | `https://nsgo.games/schemas/reminders.v1.json` | `reminders.yaml`，由 `liveops.ParseReminders` 和 `liveops.LoadRemindersFS` 读取（见 [liveops](liveops.md#本地提醒)） |
 | 刷怪计划表，版本 1 | `https://nsgo.games/schemas/spawn.v1.json` | `*.spawn.yaml`，由 `spawn.Parse` 和 `spawn.LoadFS` 读取，并由 `game check` 检查（见 [spawn](spawn.md)） |
 | 三消关卡，版本 1 | `https://nsgo.games/schemas/match3.v1.json` | `*.yaml` 关卡文件，由 `match3.ParseLevel` 和 `match3.LoadLevelFS` 读取（见 [match3](match3-levels.md)） |
+| 玩法提示映射，版本 1 | `https://nsgo.games/schemas/cues.v1.json` | `cues.yaml` / `*.cues.yaml`，由 `cues.Parse` 和 `cues.Encode` 读取，并由 `game check` 检查（见 [cues](cues.md)） |
 | 数据表 | 用 `datatable.Schema[T]` 按行类型生成 | `*.yaml`，由 `datatable.LoadYAML` 读取 |
 
 其余格式在各自的 YAML 加载器落地时补上 Schema：模组清单（#474）、项目文件（#488）、共享资源（#485）、骨骼绑定（#475）和本地化表（#473）。

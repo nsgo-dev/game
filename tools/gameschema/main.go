@@ -19,6 +19,7 @@ import (
 
 	"github.com/nsgo-dev/game/pkg/ai"
 	"github.com/nsgo-dev/game/pkg/animclip"
+	"github.com/nsgo-dev/game/pkg/cues"
 	"github.com/nsgo-dev/game/pkg/cutscene"
 	"github.com/nsgo-dev/game/pkg/editor"
 	"github.com/nsgo-dev/game/pkg/flow"
@@ -484,6 +485,13 @@ var formats = []format{
 		// ParseLevel decodes timeLimit directly into time.Duration, which go.yaml.in/yaml/v3 reads only from a string.
 		types: durationStringTypes,
 	},
+	{
+		url:     cues.SchemaURL,
+		title:   "NSGo game gameplay cue mappings (version 1)",
+		typ:     reflect.TypeFor[cues.Set](),
+		pkg:     "cues",
+		version: cues.CurrentVersion,
+	},
 }
 
 // modManifestTypes maps modding.Capability (a Go bitmask) to its YAML sequence form of built-in and dotted host capability names.
@@ -494,10 +502,11 @@ var modManifestTypes = map[reflect.Type]*jsonschema.Schema{
 	},
 }
 
-// durationTypes maps duration types to their YAML schema forms: time.Duration accepts a Go duration string or integer nanoseconds; cutscene.Duration accepts only Go duration strings such as "1.5s".
+// durationTypes maps duration types to their YAML schema forms: time.Duration accepts a Go duration string or integer nanoseconds; cutscene.Duration and cues.Duration accept only Go duration strings such as "1.5s".
 var durationTypes = map[reflect.Type]*jsonschema.Schema{
 	reflect.TypeFor[time.Duration]():     {Types: []jsonschema.Type{jsonschema.TypeString, jsonschema.TypeInteger}},
 	reflect.TypeFor[cutscene.Duration](): {Types: []jsonschema.Type{jsonschema.TypeString}},
+	reflect.TypeFor[cues.Duration]():     {Types: []jsonschema.Type{jsonschema.TypeString}},
 }
 
 // durationStringTypes allows a time.Duration written only as a Go duration string such as "250ms", for formats whose loader decodes it with no integer fallback.

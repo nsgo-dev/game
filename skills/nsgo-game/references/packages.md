@@ -130,6 +130,7 @@ Every non-internal package under `github.com/nsgo-dev` (shown relative to that p
 | `game/pkg/inventory` | Experimental | YAML item catalogs, stacking containers, typed equipment slots and snapshots |
 | `game/pkg/ability` | Experimental | YAML ability sets and per-step `Caster` (costs, cooldowns, charges, cast/channel times) |
 | `game/pkg/cues` | Experimental | YAML cue mappings from gameplay tags to particles, sounds, shake, flash and animation, and a rollback-safe client `Player` |
+| `game/pkg/cues/cuefx` | Experimental | Client-side cue runner subscribing to `ability.Caster` and `stats.Sheet`, pooling `particles.Emitter` instances, and managing looping sounds, shake and flash |
 | `game/pkg/quest` | Experimental | YAML quest books with objectives, prerequisites, rewards and event-bus progression |
 | `game/pkg/loot` | Experimental | Nested weighted drop tables in YAML with guaranteed drops and hard/soft pity |
 | `game/pkg/rpgdata` | Experimental | Versioned RPG database YAML (single file or per-category files for classes, actors, skills, enemies, troops) with formula/table curves, cross-package ref validation, and `stats.Sheet`-backed `Progression` with `Snapshot`/`Restore` |

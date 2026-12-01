@@ -122,8 +122,12 @@ const (
 	FieldEffectGrantTag = "effect grant tag"
 	// FieldEffectImmuneTag is a gameplay tag a stats effect grants immunity to.
 	FieldEffectImmuneTag = "effect immune tag"
+	// FieldEffectCue is a gameplay cue tag fired by a stats effect.
+	FieldEffectCue = "effect cue"
 	// FieldAbilityTag is a gameplay tag on an ability definition.
 	FieldAbilityTag = "ability tag"
+	// FieldAbilityCue is a gameplay cue tag fired by an ability definition.
+	FieldAbilityCue = "ability cue"
 	// FieldTagQuery is a gameplay tag referenced inside a tag query YAML document.
 	FieldTagQuery         = "tag query"
 	FieldTerrainHeightmap = "terrain heightmap"

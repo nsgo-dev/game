@@ -1907,7 +1907,7 @@ abilities:
 
 | 文件 | 版本 | 读写函数 | 字段 |
 | --- | --- | --- | --- |
-| 游戏加载的任意 `.yaml` 文件，如 `combat.cues.yaml` | `version: 1` | `cues.Parse`、`cues.Encode` | [cues](cues.md) |
+| `cues.yaml` / `*.cues.yaml`（由 `game check` 检查） | `version: 1` | `cues.Parse`、`cues.Encode` | [cues](cues.md)；schema `https://nsgo.games/schemas/cues.v1.json` |
 
 ```yaml
 version: 1

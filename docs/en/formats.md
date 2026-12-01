@@ -1907,7 +1907,7 @@ abilities:
 
 | Files | Version | Read and written by | Fields |
 | --- | --- | --- | --- |
-| Any `.yaml` file the game loads, such as `combat.cues.yaml` | `version: 1` | `cues.Parse`, `cues.Encode` | [cues](cues.md) |
+| `cues.yaml` / `*.cues.yaml` (checked by `game check`) | `version: 1` | `cues.Parse`, `cues.Encode` | [cues](cues.md); schema `https://nsgo.games/schemas/cues.v1.json` |
 
 ```yaml
 version: 1

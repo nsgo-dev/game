@@ -42,6 +42,7 @@ import "github.com/nsgo-dev/game/pkg/jsonschema"
 | Local reminders, version 1 | `https://nsgo.games/schemas/reminders.v1.json` | `reminders.yaml`, read by `liveops.ParseReminders` and `liveops.LoadRemindersFS` ([liveops](liveops.md#local-reminders)) |
 | Spawn schedule, version 1 | `https://nsgo.games/schemas/spawn.v1.json` | `*.spawn.yaml`, read by `spawn.Parse` and `spawn.LoadFS`, checked by `game check` ([spawn](spawn.md)) |
 | Match-3 level, version 1 | `https://nsgo.games/schemas/match3.v1.json` | `*.yaml` level files, read by `match3.ParseLevel` and `match3.LoadLevelFS` ([match3](match3-levels.md)) |
+| Gameplay cue mappings, version 1 | `https://nsgo.games/schemas/cues.v1.json` | `cues.yaml` / `*.cues.yaml`, read by `cues.Parse` and `cues.Encode`, checked by `game check` ([cues](cues.md)) |
 | Data table | generated per row type with `datatable.Schema[T]` | `*.yaml`, read by `datatable.LoadYAML` |
 
 The other formats get their schemas as their YAML loaders land: mod manifests (#474), the project file (#488), shared resources (#485), skeletal rigs (#475) and localization tables (#473).

@@ -143,4 +143,4 @@ The same inputs on the same steps therefore give the same events on the same ste
 
 ## Cosmetic cues
 
-Abilities and [`stats`](stats.md) effects stay free of rendering and audio code. Map gameplay tags to particles, sounds and camera shake in a [cues](cues.md) file and dispatch `stats.EffectEvent.CueEvents` through `cues.Player` on the client.
+Abilities and [`stats`](stats.md) effects stay free of rendering and audio code. Declare cue tags in version 2 ability sets (`cues: [cue.hit.fire]`) and stats effects (`cue: cue.status.burning`), map those tags to particles, sounds, camera shake, flashes and animations in a [cues](cues.md) file, and subscribe on the client with `cuefx.Runner.WatchCaster` / `WatchSheet` (or translate events manually via `Caster.CueEvents`, `Caster.ActiveCues` and `stats.EffectEvent.CueEvents`).

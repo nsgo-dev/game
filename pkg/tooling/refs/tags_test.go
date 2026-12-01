@@ -294,3 +294,78 @@ abilities:
 		t.Fatalf("abilities.yaml not fully renamed:\n%s", abilOut)
 	}
 }
+
+func TestPlanRenameCueTagsInStatsAbilitiesAndCues(t *testing.T) {
+	dir := t.TempDir()
+	files := map[string]string{
+		"tags.yaml": `version: 1
+tags:
+  - name: cue.hit.fire
+  - name: cue.status.burning
+`,
+		"data/cues.yaml": `version: 1
+cues:
+  - tag: cue.hit.fire
+    once: true
+    animation: hit
+  - tag: cue.status.burning
+    whileActive: true
+    animation: burn
+`,
+		"data/stats.yaml": `version: 2
+stats:
+  - name: hp
+    base: 100
+effects:
+  - name: burn
+    kind: timed
+    steps: 4
+    cue: cue.status.burning
+`,
+		"data/abilities.yaml": `version: 2
+abilities:
+  - id: fireball
+    cues: [cue.hit.fire]
+`,
+	}
+	for rel, content := range files {
+		full := filepath.Join(dir, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(full, []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	plan, err := refs.PlanRenameTag(os.DirFS(dir), "cue.hit.fire", "cue.impact.flame")
+	if err != nil {
+		t.Fatalf("PlanRenameTag fire: %v", err)
+	}
+	if len(plan.Writes) != 3 {
+		t.Fatalf("writes = %d, want 3 (tags.yaml, cues.yaml, abilities.yaml)", len(plan.Writes))
+	}
+	if err := plan.Apply(dir); err != nil {
+		t.Fatalf("Apply fire: %v", err)
+	}
+
+	plan2, err := refs.PlanRenameTag(os.DirFS(dir), "cue.status.burning", "cue.status.ignite")
+	if err != nil {
+		t.Fatalf("PlanRenameTag burning: %v", err)
+	}
+	if len(plan2.Writes) != 3 {
+		t.Fatalf("writes = %d, want 3 (tags.yaml, cues.yaml, stats.yaml)", len(plan2.Writes))
+	}
+	if err := plan2.Apply(dir); err != nil {
+		t.Fatalf("Apply burning: %v", err)
+	}
+
+	abilOut, _ := os.ReadFile(filepath.Join(dir, "data/abilities.yaml"))
+	if !strings.Contains(string(abilOut), "cues: [cue.impact.flame]") {
+		t.Fatalf("abilities.yaml not rewritten:\n%s", abilOut)
+	}
+	statsOut, _ := os.ReadFile(filepath.Join(dir, "data/stats.yaml"))
+	if !strings.Contains(string(statsOut), "cue: cue.status.ignite") {
+		t.Fatalf("stats.yaml not rewritten:\n%s", statsOut)
+	}
+}

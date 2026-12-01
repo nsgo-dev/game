@@ -4,9 +4,12 @@ import (
 	"fmt"
 	"math"
 	"math/bits"
+	"slices"
+	"strconv"
 	"time"
 
 	"github.com/nsgo-dev/game/internal/tagmatch"
+	"github.com/nsgo-dev/game/pkg/cues"
 	"github.com/nsgo-dev/game/pkg/stats"
 	"github.com/nsgo-dev/game/pkg/tags"
 )
@@ -164,6 +167,7 @@ type slot struct {
 	blockedBy  *tags.QueryDoc
 	cancels    *tags.QueryDoc
 	effects    []EffectRef
+	cues       []string
 	group      int
 
 	maxCharges    int
@@ -255,6 +259,9 @@ func NewCaster(set *Set, rate int) (*Caster, error) {
 		s.cancels = cloneQueryDoc(d.Cancels)
 		if len(d.Effects) > 0 {
 			s.effects = append([]EffectRef(nil), d.Effects...)
+		}
+		if len(d.Cues) > 0 {
+			s.cues = append([]string(nil), d.Cues...)
 		}
 		s.group = -1
 		if d.Action != "" {
@@ -606,6 +613,116 @@ func (c *Caster) Reset() {
 		s.cooldown = 0
 		s.recharge = 0
 	}
+}
+
+// Cues returns a copy of the gameplay cue tags declared on ability id, or nil if id is unknown or declares no cues.
+func (c *Caster) Cues(id string) []string {
+	if c == nil {
+		return nil
+	}
+	i, ok := c.index[id]
+	if !ok || len(c.slots[i].cues) == 0 {
+		return nil
+	}
+	return append([]string(nil), c.slots[i].cues...)
+}
+
+// CueEvents translates an ability Event emitted by c into deterministic cues.Event values for target.
+//
+// Instant abilities fire EventExecuted on EventActivated; cast-time and channeling abilities also emit EventAdded while active and EventRemoved when they end, cancel or are interrupted; channel ticks emit EventExecuted keyed by (ability, tick, step) so rollback re-simulation does not double them.
+func (c *Caster) CueEvents(e Event, target string) []cues.Event {
+	if c == nil {
+		return nil
+	}
+	i, ok := c.index[e.Ability]
+	if !ok {
+		return nil
+	}
+	s := &c.slots[i]
+	if len(s.cues) == 0 {
+		return nil
+	}
+	var out []cues.Event
+	switch e.Kind {
+	case EventStarted:
+		if s.castSteps > 0 {
+			for _, tag := range s.cues {
+				out = append(out, cues.Event{
+					Tag:      tag,
+					Target:   target,
+					Instance: s.id,
+					Kind:     cues.EventAdded,
+					Step:     e.Step,
+				})
+			}
+		}
+	case EventActivated:
+		for _, tag := range s.cues {
+			out = append(out, cues.Event{
+				Tag:      tag,
+				Target:   target,
+				Instance: s.id,
+				Kind:     cues.EventExecuted,
+				Step:     e.Step,
+			})
+			if s.channelSteps > 0 && s.castSteps == 0 {
+				out = append(out, cues.Event{
+					Tag:      tag,
+					Target:   target,
+					Instance: s.id,
+					Kind:     cues.EventAdded,
+					Step:     e.Step,
+				})
+			} else if s.castSteps > 0 && s.channelSteps == 0 {
+				out = append(out, cues.Event{
+					Tag:    tag,
+					Target: target,
+					Kind:   cues.EventRemoved,
+					Step:   e.Step,
+				})
+			}
+		}
+	case EventChannelTick:
+		tickInst := s.id + ":" + strconv.Itoa(e.Tick)
+		for _, tag := range s.cues {
+			out = append(out, cues.Event{
+				Tag:      tag,
+				Target:   target,
+				Instance: tickInst,
+				Kind:     cues.EventExecuted,
+				Step:     e.Step,
+			})
+		}
+	case EventChannelEnded, EventCanceled, EventInterrupted:
+		for _, tag := range s.cues {
+			out = append(out, cues.Event{
+				Tag:    tag,
+				Target: target,
+				Kind:   cues.EventRemoved,
+				Step:   e.Step,
+			})
+		}
+	}
+	return out
+}
+
+// ActiveCues returns the while-active cues of the ability currently casting or channeling on c,
+// sorted deterministically by tag for cues.Player.Reconcile after rollback.
+func (c *Caster) ActiveCues(target string) []cues.Active {
+	if c == nil || c.active < 0 {
+		return nil
+	}
+	s := &c.slots[c.active]
+	if len(s.cues) == 0 {
+		return nil
+	}
+	names := slices.Clone(s.cues)
+	slices.Sort(names)
+	out := make([]cues.Active, len(names))
+	for i, name := range names {
+		out[i] = cues.Active{Tag: name, Target: target}
+	}
+	return out
 }
 
 func (c *Caster) canCancelActive(s *slot, idx int) bool {

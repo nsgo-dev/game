@@ -1150,3 +1150,74 @@ func TestRestoreRejectsMalformedEffectSnapshots(t *testing.T) {
 		})
 	}
 }
+
+func TestEffectCueFieldRoundTripValidationAndEvents(t *testing.T) {
+	src := `version: 2
+stats:
+  - name: health
+    base: 100
+effects:
+  - name: burning
+    kind: timed
+    steps: 4
+    cue: cue.status.burning
+`
+	f, err := stats.Parse([]byte(src))
+	if err != nil {
+		t.Fatalf("Parse: %v", err)
+	}
+	encoded, err := stats.Encode(f)
+	if err != nil {
+		t.Fatalf("Encode: %v", err)
+	}
+	if string(encoded) != src {
+		t.Fatalf("round-trip mismatch:\ngot:\n%s\nwant:\n%s", encoded, src)
+	}
+
+	// Version 1 refuses cue; version 2 refuses invalid cue tag.
+	for name, bad := range map[string]string{
+		"v1 with cue": "version: 1\nstats:\n  - name: health\n    base: 100\neffects:\n  - name: b\n    steps: 2\n    cue: cue.status.burning\n    modifiers:\n      - stat: health\n        op: add\n        value: -1\n",
+		"v2 bad cue":  "version: 2\nstats:\n  - name: health\n    base: 100\neffects:\n  - name: b\n    kind: timed\n    steps: 2\n    cue: 123bad\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			if _, err := stats.Parse([]byte(bad)); err == nil {
+				t.Fatalf("Parse accepted %q", name)
+			}
+		})
+	}
+
+	s, err := f.NewSheet()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []cues.Event
+	s.OnEffect = func(ev stats.EffectEvent) {
+		if ev.Cue != "cue.status.burning" {
+			t.Errorf("EffectEvent.Cue = %q, want cue.status.burning", ev.Cue)
+		}
+		got = append(got, ev.CueEvents("hero")...)
+	}
+	burn, _ := f.Effect("burning")
+	if _, err := s.Apply("trap", burn); err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 2 || got[0].Tag != "cue.status.burning" || got[0].Kind != cues.EventExecuted || got[1].Kind != cues.EventAdded {
+		t.Fatalf("apply cue events = %+v", got)
+	}
+	if active := s.ActiveCues("hero"); len(active) != 1 || active[0] != (cues.Active{Tag: "cue.status.burning", Target: "hero"}) {
+		t.Fatalf("ActiveCues = %+v", active)
+	}
+	if activeEffs := s.ActiveEffects(); len(activeEffs) != 1 || activeEffs[0].Cue != "cue.status.burning" {
+		t.Fatalf("ActiveEffects = %+v", activeEffs)
+	}
+
+	// Snapshot/Restore preserves Cue.
+	snap := s.Snapshot()
+	s2, _ := f.NewSheet()
+	if err := s2.Restore(snap); err != nil {
+		t.Fatal(err)
+	}
+	if active := s2.ActiveCues("hero"); len(active) != 1 || active[0].Tag != "cue.status.burning" {
+		t.Fatalf("restored ActiveCues = %+v", active)
+	}
+}

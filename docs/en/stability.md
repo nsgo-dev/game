@@ -95,6 +95,7 @@ Every package starts experimental. An experimental row means its exported API, d
 | `game/pkg/cards` | Experimental | [cards](cards.md) |
 | `game/pkg/cards/deck` | Experimental | [cards](cards.md) |
 | `game/pkg/cues` | Experimental | [cues](cues.md) |
+| `game/pkg/cues/cuefx` | Experimental | [cues](cues.md) |
 | `game/pkg/cutscene` | Experimental | [cutscene](cutscene.md) |
 | `game/pkg/datatable` | Experimental | [datatable](datatable.md) |
 | `game/pkg/datatable/datatablewatch` | Experimental | [datatable](datatable.md) |
