@@ -314,8 +314,7 @@ type BuiltObject struct {
 	// VisibilityLayers is the 32-bit visibility bitmask resolved from Doc.VisibilityLayers; 0 matches every cull mask.
 	VisibilityLayers uint32
 
-	materialSource    *resource.Material
-	materialBase      *resource.Material
+	syncLocalMat      func()
 	inheritedModulate core.Color
 	hasInheritedMod   bool
 	emitterBaseRot    float32
@@ -672,9 +671,12 @@ func buildObject(built *BuiltScene, bl *BuiltLayer, parent *BuiltObject, od *Obj
 			return nil, fmt.Errorf("sceneformat: layer %q object %q: %w", bl.Name, od.ID, err)
 		}
 		if od.LocalMaterial {
-			bo.Material = resource.Clone(mat)
-			bo.materialSource = mat
-			bo.materialBase = resource.Clone(mat)
+			bo.Material = cloneMaterialCopy(mat)
+			baseMat := cloneMaterialCopy(mat)
+			srcMat := mat
+			bo.syncLocalMat = func() {
+				syncLocalMaterial(bo.Material, srcMat, &baseMat)
+			}
 		} else {
 			bo.Material = mat
 		}
@@ -1276,8 +1278,8 @@ func (bo *BuiltObject) syncMaterial() {
 	if bo.Material == nil {
 		return
 	}
-	if bo.materialSource != nil && bo.materialBase != nil {
-		syncLocalMaterial(bo.Material, bo.materialSource, &bo.materialBase)
+	if bo.syncLocalMat != nil {
+		bo.syncLocalMat()
 	}
 	if bo.Sprite == nil {
 		return

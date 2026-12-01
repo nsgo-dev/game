@@ -258,3 +258,66 @@ func TestLibraryConcurrentLoadRetainReleaseStress(t *testing.T) {
 	}
 	wg.Wait()
 }
+
+type panicOnceFS struct {
+	base    fs.FS
+	entered chan struct{}
+	gate    chan struct{}
+	once    sync.Once
+}
+
+func (p *panicOnceFS) Open(name string) (fs.File, error) {
+	shouldPanic := false
+	p.once.Do(func() {
+		shouldPanic = true
+		close(p.entered)
+		<-p.gate
+	})
+	if shouldPanic {
+		panic("boom in fs.Open")
+	}
+	return p.base.Open(name)
+}
+
+func TestLibraryLoadPanicCleansUpInflightAndUnblocksWaiters(t *testing.T) {
+	pfs := &panicOnceFS{
+		base: fstest.MapFS{
+			"materials/stone.material.yaml": &fstest.MapFile{Data: []byte("type: material\nversion: 1\nname: Stone\n")},
+		},
+		entered: make(chan struct{}),
+		gate:    make(chan struct{}),
+	}
+	lib := resource.NewLibrary(pfs)
+
+	panicked := make(chan any, 1)
+	go func() {
+		defer func() {
+			panicked <- recover()
+		}()
+		_, _ = lib.Load("materials/stone.material.yaml")
+	}()
+
+	<-pfs.entered
+	waiterErr := make(chan error, 1)
+	go func() {
+		_, err := lib.Load("materials/stone.material.yaml")
+		waiterErr <- err
+	}()
+
+	// Wait briefly for the waiter to attach to inflight, then release the panicking leader.
+	close(pfs.gate)
+	if r := <-panicked; r == nil {
+		t.Fatal("leader did not panic")
+	}
+	// Waiter either observed the leader panic error or retried cleanly after cleanup; it must not deadlock.
+	<-waiterErr
+
+	// Subsequent Load must succeed instead of hanging on a stale inflight entry.
+	mat, err := lib.Material("materials/stone.material.yaml")
+	if err != nil {
+		t.Fatalf("Material after panic recovery: %v", err)
+	}
+	if mat.Name != "Stone" {
+		t.Fatalf("mat.Name = %q, want Stone", mat.Name)
+	}
+}

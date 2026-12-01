@@ -50,7 +50,30 @@ func syncLocalMaterial(local, src *resource.Material, base **resource.Material) 
 	mergeLocalScalar(&local.Toon.Bands, b.Toon.Bands, src.Toon.Bands)
 	mergeLocalScalar(&local.Toon.Rim, b.Toon.Rim, src.Toon.Rim)
 
-	*base = resource.Clone(src)
+	*base = cloneMaterialCopy(src)
+}
+
+func cloneMaterialCopy(m *resource.Material) *resource.Material {
+	if m == nil {
+		return nil
+	}
+	out := *m
+	out.Opacity = clonePtr(m.Opacity)
+	out.Roughness = clonePtr(m.Roughness)
+	out.Params = resource.ShaderParams{
+		Scalars:  maps.Clone(m.Params.Scalars),
+		Vec2:     maps.Clone(m.Params.Vec2),
+		Vec3:     maps.Clone(m.Params.Vec3),
+		Vec4:     maps.Clone(m.Params.Vec4),
+		Colors:   maps.Clone(m.Params.Colors),
+		Textures: maps.Clone(m.Params.Textures),
+	}
+	out.NormalMap = cloneTextureMapCopy(m.NormalMap)
+	out.EmissiveMap = cloneTextureMapCopy(m.EmissiveMap)
+	out.Alpha.Cutoff = clonePtr(m.Alpha.Cutoff)
+	out.Depth.Test = clonePtr(m.Depth.Test)
+	out.Repeat = clonePtr(m.Repeat)
+	return &out
 }
 
 func mergeLocalScalar[T comparable](local *T, base, src T) {

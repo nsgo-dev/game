@@ -110,6 +110,18 @@ func (l *Library) Load(path string) (Resource, error) {
 	l.inflight[path] = call
 	l.mu.Unlock()
 
+	finished := false
+	defer func() {
+		if finished {
+			return
+		}
+		l.mu.Lock()
+		delete(l.inflight, path)
+		call.err = fmt.Errorf("resource: load %s: loader panicked", path)
+		close(call.done)
+		l.mu.Unlock()
+	}()
+
 	var (
 		r   Resource
 		err error
@@ -146,6 +158,7 @@ func (l *Library) Load(path string) (Resource, error) {
 		call.err = err
 	}
 	close(call.done)
+	finished = true
 	l.mu.Unlock()
 
 	return call.res, call.err
