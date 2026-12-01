@@ -353,4 +353,11 @@ func TestLocalizationPanelMessagePreviewWithSampleArgs(t *testing.T) {
 	if got, want := app.Find("id:l10n-preview-en-quest.reward").Text, "Bram earned 3 coins and Iron Sword for his bag"; got != want {
 		t.Errorf("updated en preview = %q, want %q", got, want)
 	}
+
+	// Quoted sample arguments containing commas, equals, and numeric strings preserve their values.
+	app.Post(func() { ed.SetLocalizationPreviewArgs(`name="Ada, Jr.", g='female', n=0, malformed, =empty`) })
+	app.Settle()
+	if got, want := app.Find("id:l10n-preview-en-quest.reward").Text, "Ada, Jr. earned no coins and Iron Sword for her bag"; got != want {
+		t.Errorf("quoted args preview = %q, want %q", got, want)
+	}
 }

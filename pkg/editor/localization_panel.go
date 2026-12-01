@@ -317,9 +317,7 @@ func parseLocalizationPreviewArgs(raw string) []l10n.Arg {
 	if strings.TrimSpace(raw) == "" {
 		return nil
 	}
-	parts := strings.FieldsFunc(raw, func(r rune) bool {
-		return r == ',' || r == ';'
-	})
+	parts := splitLocalizationPreviewArgs(raw)
 	args := make([]l10n.Arg, 0, len(parts))
 	for _, part := range parts {
 		name, val, ok := strings.Cut(part, "=")
@@ -329,6 +327,10 @@ func parseLocalizationPreviewArgs(raw string) []l10n.Arg {
 		name = strings.TrimSpace(name)
 		val = strings.TrimSpace(val)
 		if name == "" {
+			continue
+		}
+		if unquoted, quoted := unquotePreviewArg(val); quoted {
+			args = append(args, l10n.Param(name, unquoted))
 			continue
 		}
 		if iv, err := strconv.ParseInt(val, 10, 64); err == nil {
@@ -342,6 +344,69 @@ func parseLocalizationPreviewArgs(raw string) []l10n.Arg {
 		args = append(args, l10n.Param(name, val))
 	}
 	return args
+}
+
+// splitLocalizationPreviewArgs splits raw on commas and semicolons outside
+// single- or double-quoted strings, honoring backslash escapes inside quotes.
+func splitLocalizationPreviewArgs(raw string) []string {
+	var parts []string
+	var quote byte
+	escaped := false
+	start := 0
+	for i := 0; i < len(raw); i++ {
+		ch := raw[i]
+		if quote != 0 {
+			if escaped {
+				escaped = false
+				continue
+			}
+			if ch == '\\' {
+				escaped = true
+				continue
+			}
+			if ch == quote {
+				quote = 0
+			}
+			continue
+		}
+		switch ch {
+		case '"', '\'':
+			quote = ch
+		case ',', ';':
+			parts = append(parts, raw[start:i])
+			start = i + 1
+		}
+	}
+	parts = append(parts, raw[start:])
+	return parts
+}
+
+func unquotePreviewArg(val string) (string, bool) {
+	if len(val) < 2 {
+		return val, false
+	}
+	q := val[0]
+	if (q != '"' && q != '\'') || val[len(val)-1] != q {
+		return val, false
+	}
+	inner := val[1 : len(val)-1]
+	if !strings.ContainsRune(inner, '\\') {
+		return inner, true
+	}
+	var b strings.Builder
+	b.Grow(len(inner))
+	for i := 0; i < len(inner); i++ {
+		if inner[i] == '\\' && i+1 < len(inner) {
+			next := inner[i+1]
+			if next == q || next == '\\' {
+				b.WriteByte(next)
+				i++
+				continue
+			}
+		}
+		b.WriteByte(inner[i])
+	}
+	return b.String(), true
 }
 
 func (e *Editor) reportLocalizationError(err error) {

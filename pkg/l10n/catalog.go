@@ -267,7 +267,8 @@ func (c *Catalog) formatLocked(locale, key string, explicitCount *int, args []Ar
 	var b strings.Builder
 	b.Grow(len(raw))
 	refStack := [1]string{key}
-	c.evalPartsLocked(locale, matchedLoc, fmtLoc, pm.parts, args, c.latinDigits, false, nil, refStack[:], &b)
+	state := evalState{refStack: refStack[:]}
+	c.evalPartsLocked(locale, matchedLoc, fmtLoc, pm.parts, args, c.latinDigits, false, nil, &state, &b)
 	return b.String()
 }
 

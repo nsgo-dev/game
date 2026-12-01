@@ -18,6 +18,15 @@ const (
 	maxMessageDepth = 32
 	// maxRefDepth caps transitive {@key} expansion depth at runtime.
 	maxRefDepth = 16
+	// maxRefExpansions caps total {@key} expansions in a single Format call to
+	// prevent exponential DAG amplification (billion-laughs) without cycles.
+	maxRefExpansions = 1024
+	// maxRefOutputBytes stops expanding further {@key} references once the
+	// formatted output reaches 1 MiB.
+	maxRefOutputBytes = 1 << 20
+	// maxSafeFloatInt64 is 2^63, the exact upper bound for int64 conversion
+	// (float64(math.MaxInt64) rounds up to 2^63, so valid values satisfy < 2^63).
+	maxSafeFloatInt64 = float64(1 << 63)
 )
 
 // TemplateError reports a syntax error in a localization message template at a
@@ -56,7 +65,7 @@ type msgPart struct {
 	text        string // literal text (partText), target key (partRef), or arg name (partPlural/partSelect)
 	raw         string // original source token for partPlaceholder (preserves whitespace in PseudoLocale)
 	placeholder Placeholder
-	offset      int
+	offset      int64
 	branches    []msgBranch
 	column      int
 }
@@ -64,7 +73,7 @@ type msgPart struct {
 type msgBranch struct {
 	selector string // "=0", "one", "other", "female", ...
 	exact    bool   // true for =N branches in plural
-	exactVal int    // N for =N branches in plural
+	exactVal int64  // N for =N branches in plural
 	parts    []msgPart
 	column   int
 }
@@ -335,6 +344,9 @@ func (p *msgParser) parseBraceExpr(inPlural bool, depth int) (msgPart, error) {
 		}
 		return msgPart{}, p.errAt(p.col, "invalid character %q in placeholder", p.peek())
 	}
+	if strings.HasPrefix(name, "@") {
+		return msgPart{}, p.errAt(nameCol, "unexpected whitespace before '@' in key reference (write {@key})")
+	}
 	if strings.IndexFunc(name, unicode.IsControl) >= 0 {
 		return msgPart{}, p.errAt(nameCol, "placeholder name %q must not contain control characters", name)
 	}
@@ -476,7 +488,7 @@ func (p *msgParser) parsePluralBody(name string, openCol, depth int) (msgPart, e
 	}
 	p.skipSpace()
 
-	offset := 0
+	var offset int64
 	if strings.HasPrefix(p.src[p.pos:], "offset:") {
 		offCol := p.col
 		tok := p.readToken()
@@ -484,7 +496,7 @@ func (p *msgParser) parsePluralBody(name string, openCol, depth int) (msgPart, e
 		if numStr == "" || !isASCIIDigits(numStr) {
 			return msgPart{}, p.errAt(offCol, "invalid plural offset %q (want non-negative integer like offset:1)", tok)
 		}
-		n, err := strconv.Atoi(numStr)
+		n, err := strconv.ParseInt(numStr, 10, 64)
 		if err != nil || n < 0 {
 			return msgPart{}, p.errAt(offCol, "invalid plural offset %q", tok)
 		}
@@ -494,7 +506,7 @@ func (p *msgParser) parsePluralBody(name string, openCol, depth int) (msgPart, e
 
 	var branches []msgBranch
 	seenCat := make(map[string]bool)
-	seenExact := make(map[int]bool)
+	seenExact := make(map[int64]bool)
 	hasOther := false
 
 	for {
@@ -520,7 +532,7 @@ func (p *msgParser) parsePluralBody(name string, openCol, depth int) (msgPart, e
 			if numStr == "" || !isASCIIDigits(numStr) {
 				return msgPart{}, p.errAt(selCol, "invalid exact plural selector %q (want =N with non-negative integer)", sel)
 			}
-			n, err := strconv.Atoi(numStr)
+			n, err := strconv.ParseInt(numStr, 10, 64)
 			if err != nil || n < 0 {
 				return msgPart{}, p.errAt(selCol, "invalid exact plural selector %q", sel)
 			}
@@ -653,6 +665,11 @@ func (p *msgParser) readToken() string {
 
 // --- Evaluation ---
 
+type evalState struct {
+	refStack      []string
+	refExpansions int
+}
+
 func (c *Catalog) evalPartsLocked(
 	locale, matchedLoc, fmtLoc string,
 	parts []msgPart,
@@ -660,7 +677,7 @@ func (c *Catalog) evalPartsLocked(
 	defaultLatin bool,
 	hasPlural bool,
 	pluralVal any,
-	refStack []string,
+	state *evalState,
 	out *strings.Builder,
 ) {
 	for i := range parts {
@@ -685,7 +702,10 @@ func (c *Catalog) evalPartsLocked(
 
 		case partRef:
 			target := pt.text
-			if len(refStack) >= maxRefDepth || slices.Contains(refStack, target) {
+			if len(state.refStack) >= maxRefDepth ||
+				state.refExpansions >= maxRefExpansions ||
+				out.Len() >= maxRefOutputBytes ||
+				slices.Contains(state.refStack, target) {
 				out.WriteString("{@")
 				out.WriteString(target)
 				out.WriteByte('}')
@@ -699,23 +719,25 @@ func (c *Catalog) evalPartsLocked(
 				continue
 			}
 			pm, raw := selectEntryTemplate(refMatchedLoc, refEntry, nil, args)
-			nextStack := append(refStack, target)
+			state.refExpansions++
+			state.refStack = append(state.refStack, target)
 			if pm != nil {
-				c.evalPartsLocked(locale, refMatchedLoc, fmtLoc, pm.parts, args, defaultLatin, false, nil, nextStack, out)
+				c.evalPartsLocked(locale, refMatchedLoc, fmtLoc, pm.parts, args, defaultLatin, false, nil, state, out)
 			} else {
 				out.WriteString(interpolateLocale(fmtLoc, raw, args, defaultLatin))
 			}
+			state.refStack = state.refStack[:len(state.refStack)-1]
 
 		case partPlural:
 			br, adjVal, okNum := selectInlinePluralBranch(matchedLoc, pt, args)
 			if br != nil {
-				c.evalPartsLocked(locale, matchedLoc, fmtLoc, br.parts, args, defaultLatin, okNum, adjVal, refStack, out)
+				c.evalPartsLocked(locale, matchedLoc, fmtLoc, br.parts, args, defaultLatin, okNum, adjVal, state, out)
 			}
 
 		case partSelect:
 			br := selectInlineSelectBranch(pt, args)
 			if br != nil {
-				c.evalPartsLocked(locale, matchedLoc, fmtLoc, br.parts, args, defaultLatin, hasPlural, pluralVal, refStack, out)
+				c.evalPartsLocked(locale, matchedLoc, fmtLoc, br.parts, args, defaultLatin, hasPlural, pluralVal, state, out)
 			}
 		}
 	}
@@ -737,34 +759,47 @@ func selectInlinePluralBranch(matchedLoc string, pt *msgPart, args []Arg) (*msgB
 
 	if iv, isInt := asInt64(val); isInt {
 		// Exact matches (=N) test against the raw value before subtracting offset.
+		var adjVal any
+		var adjInt int64
+		underflow := pt.offset > 0 && iv < math.MinInt64+pt.offset
+		if underflow {
+			adjVal = float64(iv) - float64(pt.offset)
+		} else {
+			adjInt = iv - pt.offset
+			adjVal = adjInt
+		}
 		for i := range pt.branches {
-			if pt.branches[i].exact && int64(pt.branches[i].exactVal) == iv {
-				return &pt.branches[i], iv - int64(pt.offset), true
+			if pt.branches[i].exact && pt.branches[i].exactVal == iv {
+				return &pt.branches[i], adjVal, true
 			}
 		}
-		adj := iv - int64(pt.offset)
-		catName := pluralCategoryForInt64(matchedLoc, adj).String()
+		var catName string
+		if underflow {
+			catName = PluralOther.String()
+		} else {
+			catName = pluralCategoryForInt64(matchedLoc, adjInt).String()
+		}
 		for i := range pt.branches {
 			if !pt.branches[i].exact && pt.branches[i].selector == catName {
-				return &pt.branches[i], adj, true
+				return &pt.branches[i], adjVal, true
 			}
 		}
-		return otherBr, adj, true
+		return otherBr, adjVal, true
 	}
 
 	if fv, isFloat := asFloat64(val); isFloat && !math.IsNaN(fv) && !math.IsInf(fv, 0) {
-		if fv == math.Trunc(fv) && fv >= math.MinInt64 && fv <= math.MaxInt64 {
+		if fv == math.Trunc(fv) && fv >= -maxSafeFloatInt64 && fv < maxSafeFloatInt64 {
 			iv := int64(fv)
 			for i := range pt.branches {
-				if pt.branches[i].exact && int64(pt.branches[i].exactVal) == iv {
+				if pt.branches[i].exact && pt.branches[i].exactVal == iv {
 					return &pt.branches[i], fv - float64(pt.offset), true
 				}
 			}
 		}
 		adj := fv - float64(pt.offset)
 		var catName string
-		if adj >= math.MinInt64 && adj <= math.MaxInt64 {
-			catName = pluralCategoryForInt64(matchedLoc, int64(math.Trunc(adj))).String()
+		if !math.IsInf(adj, 0) && adj == math.Trunc(adj) && adj >= -maxSafeFloatInt64 && adj < maxSafeFloatInt64 {
+			catName = pluralCategoryForInt64(matchedLoc, int64(adj)).String()
 		} else {
 			catName = PluralOther.String()
 		}
@@ -938,7 +973,7 @@ func pseudoMessageParts(parts []msgPart, inBranch bool, b *strings.Builder) {
 			b.WriteString(", plural,")
 			if pt.offset > 0 {
 				b.WriteString(" offset:")
-				b.WriteString(strconv.Itoa(pt.offset))
+				b.WriteString(strconv.FormatInt(pt.offset, 10))
 			}
 			for j := range pt.branches {
 				br := &pt.branches[j]
@@ -1195,9 +1230,11 @@ func CheckMessages(tables ...*StringTable) []MessageMismatch {
 		}
 		for k, v := range t.Strings {
 			ml.strings[k] = v
+			delete(ml.plurals, k)
 		}
 		for k, pf := range t.Plurals {
 			ml.plurals[k] = pf
+			delete(ml.strings, k)
 		}
 	}
 	if len(byLocale) < 2 {

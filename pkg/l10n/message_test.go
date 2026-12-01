@@ -3,6 +3,8 @@ package l10n_test
 import (
 	"bytes"
 	"errors"
+	"fmt"
+	"math"
 	"strings"
 	"testing"
 
@@ -619,5 +621,76 @@ func TestCheckMessagesAndCheckMessageRefs(t *testing.T) {
 	}
 	if refIssues[0].Kind != l10n.RefIssueMissingTarget || refIssues[0].Locale != "fr" || refIssues[0].Key != "req" || refIssues[0].Target != "item.missing" {
 		t.Errorf("refIssues[0] = %+v", refIssues[0])
+	}
+}
+
+func TestCatalogFormatRefDAGAmplificationBounded(t *testing.T) {
+	// Acyclic DAG with 4^14 (>268M) potential expansions must stay bounded in
+	// both expansion count and output size without hanging or OOMing.
+	var sb strings.Builder
+	sb.WriteString("version: 1\nlocale: en\nstrings:\n  k0: \"XXXXXXXXXX\"\n")
+	for i := 1; i <= 14; i++ {
+		fmt.Fprintf(&sb, "  k%d: \"{@k%d}{@k%d}{@k%d}{@k%d}\"\n", i, i-1, i-1, i-1, i-1)
+	}
+	cat := l10n.NewCatalog("en")
+	if err := cat.LoadYAML([]byte(sb.String())); err != nil {
+		t.Fatalf("LoadYAML DAG: %v", err)
+	}
+	got := cat.Format("en", "k14")
+	if len(got) == 0 {
+		t.Fatal("Format(k14) returned empty output")
+	}
+	if len(got) > 2<<20 {
+		t.Fatalf("Format(k14) output length = %d, exceeded safety bound", len(got))
+	}
+	if !strings.Contains(got, "{@k") {
+		t.Errorf("Format(k14) did not stop expanding after reaching expansion budget")
+	}
+}
+
+func TestInlinePluralNumericAndSyntaxEdgeCases(t *testing.T) {
+	cat := l10n.NewCatalog("en")
+	if err := cat.LoadYAML([]byte(`version: 1
+locale: en
+strings:
+  coins: "{n, plural, =0 {no coins} one {# coin} other {# coins}}"
+  guests: "{n, plural, offset:2 =0 {none} =1 {one} one {# extra} other {# extras}}"
+  pound_outside: "Item #1: {n, plural, one {# unit} other {# units}}"
+`)); err != nil {
+		t.Fatalf("LoadYAML: %v", err)
+	}
+
+	cases := []struct {
+		name string
+		key  string
+		args []l10n.Arg
+		want string
+	}{
+		{"fractional 1.5 uses other", "coins", []l10n.Arg{l10n.Param("n", 1.5)}, "1.5 coins"},
+		{"exact float 1.0 matches one", "coins", []l10n.Arg{l10n.Param("n", 1.0)}, "1 coin"},
+		{"exact float 0.0 matches =0", "coins", []l10n.Arg{l10n.Param("n", 0.0)}, "no coins"},
+		{"negative count with offset", "guests", []l10n.Arg{l10n.Param("n", -1)}, "-3 extras"},
+		{"count less than offset matches =1 before offset", "guests", []l10n.Arg{l10n.Param("n", 1)}, "one"},
+		{"count equal offset gives 0 extras", "guests", []l10n.Arg{l10n.Param("n", 2)}, "0 extras"},
+		{"count offset+1 gives 1 extra", "guests", []l10n.Arg{l10n.Param("n", 3)}, "1 extra"},
+		{"NaN falls back to other", "coins", []l10n.Arg{l10n.Param("n", math.NaN())}, "NaN coins"},
+		{"+Inf falls back to other", "coins", []l10n.Arg{l10n.Param("n", math.Inf(1))}, "∞ coins"},
+		{"-Inf falls back to other", "coins", []l10n.Arg{l10n.Param("n", math.Inf(-1))}, "-∞ coins"},
+		{"2^63 float avoids int64 overflow", "coins", []l10n.Arg{l10n.Param("n", float64(math.MaxInt64))}, "9,223,372,036,854,775,808 coins"},
+		{"MinInt64 with offset avoids int64 underflow wrap", "guests", []l10n.Arg{l10n.Param("n", int64(math.MinInt64))}, "-9,223,372,036,854,775,808 extras"},
+		{"literal # outside plural preserved", "pound_outside", []l10n.Arg{l10n.Param("n", 1)}, "Item #1: 1 unit"},
+		{"non-numeric string falls back to other", "coins", []l10n.Arg{l10n.Param("n", "many")}, "many coins"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := cat.Format("en", tc.key, tc.args...); got != tc.want {
+				t.Errorf("Format(%q) = %q, want %q", tc.key, got, tc.want)
+			}
+		})
+	}
+
+	// Whitespace before '@' in key reference must be rejected instead of treated as a placeholder named "@key".
+	if err := l10n.ValidateTemplate("Need { @item.sword }"); err == nil {
+		t.Fatal("ValidateTemplate accepted leading whitespace before '@' in key reference")
 	}
 }
