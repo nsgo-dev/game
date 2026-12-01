@@ -122,6 +122,10 @@ func TestCloneKeepsNewAudioEffects(t *testing.T) {
 	if clone.Audio.Buses[0].Effects[3].EQ.Bands[0].Kind != "lowShelf" {
 		t.Fatalf("clone lost eq band kind: %+v", clone.Audio.Buses[0].Effects[3].EQ.Bands)
 	}
+	clone.Audio.Buses[0].Effects[3].EQ.Bands[0].Kind = "highShelf"
+	if f.Audio.Buses[0].Effects[3].EQ.Bands[0].Kind != "lowShelf" {
+		t.Fatal("clone shared EQ.Bands backing slice")
+	}
 }
 
 func TestProjectAudioEffectsRoundTripSidechainAndUnknownFields(t *testing.T) {

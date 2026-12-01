@@ -467,8 +467,9 @@ func Delay(delay time.Duration, feedback, wet float64) BusEffect {
 }
 
 const (
+	maxAudioChannels       = 64
 	maxDelaySeconds        = 60.0
-	maxDelayFrames         = 60 * 192000
+	maxDelaySamples        = 4 * 1024 * 1024
 	maxEffectiveSampleRate = 384000
 	maxLookaheadFrames     = 4096
 )
@@ -480,15 +481,16 @@ func flushDenormal(v float64) float64 {
 	return v
 }
 
-func delayFramesFor(d time.Duration, sampleRate int) int {
-	if d <= 0 || sampleRate <= 0 {
+func delayFramesFor(d time.Duration, sampleRate, channels int) int {
+	if d <= 0 || sampleRate <= 0 || channels <= 0 {
 		return 0
 	}
 	secs := min(d.Seconds(), maxDelaySeconds)
 	sr := min(sampleRate, maxEffectiveSampleRate)
 	frames := int(math.Round(secs * float64(sr)))
-	if frames > maxDelayFrames {
-		frames = maxDelayFrames
+	maxFrames := max(1, maxDelaySamples/channels)
+	if frames > maxFrames {
+		frames = maxFrames
 	}
 	return frames
 }
@@ -502,7 +504,7 @@ func (d delayEffect) ProcessSamples(samples []float64, sampleRate, channels int)
 		return
 	}
 	feedback := clampRange(d.feedback, 0, 0.99)
-	delayFrames := delayFramesFor(d.delay, sampleRate)
+	delayFrames := delayFramesFor(d.delay, sampleRate, channels)
 	if delayFrames <= 0 {
 		return
 	}
@@ -728,7 +730,7 @@ func compressorSmoothing(ms float64, sampleRate int) float64 {
 }
 
 func (c compressorEffect) ProcessSamples(s []float64, sampleRate, channels int) {
-	if sampleRate <= 0 || channels <= 0 || !finite(c.thresholdDB) || !finite(c.ratio) || c.ratio <= 1 || !finite(c.attackMs) || !finite(c.releaseMs) {
+	if sampleRate <= 0 || channels <= 0 || len(s) < channels || !finite(c.thresholdDB) || !finite(c.ratio) || c.ratio <= 1 || !finite(c.attackMs) || !finite(c.releaseMs) {
 		return
 	}
 	if c.sidechain != "" {

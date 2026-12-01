@@ -113,7 +113,7 @@ func (m *SoftwareMixer) MixBuses(dst []float32, inputs map[string][]float32) {
 	}
 	for _, bus := range m.order {
 		src := inputs[bus]
-		if len(src) == 0 {
+		if len(src) == 0 || len(src) > len(dst) || len(src)%m.channels != 0 {
 			if tap, ok := m.taps[bus]; ok {
 				m.taps[bus] = tap[:0]
 			}

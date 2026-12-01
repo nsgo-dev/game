@@ -133,13 +133,16 @@ func (c chorusEffect) ProcessSamples(samples []float64, sampleRate, channels int
 	base := 0.02 * float64(sampleRate)
 	depth := clampRange(c.depthMs, 0, maxChorusDepthMs) / 1000 * float64(sampleRate)
 	wet := clampUnit(c.mix)
+	phaseInc := c.rateHz / float64(sampleRate)
+	var phase float64
 	for f := range frames {
-		t := float64(f) / float64(sampleRate)
-		d := base + depth*(0.5+0.5*math.Sin(2*math.Pi*c.rateHz*t))
+		d := base + depth*(0.5+0.5*math.Sin(2*math.Pi*phase))
 		for c := range channels {
 			idx := f*channels + c
 			samples[idx] = dry[idx]*(1-wet) + interpSample(dry, frames, channels, c, float64(f)-d)*wet
 		}
+		phase += phaseInc
+		phase -= math.Floor(phase)
 	}
 }
 
@@ -181,9 +184,10 @@ func (p phaserEffect) ProcessSamples(samples []float64, sampleRate, channels int
 	feedback := clampRange(p.feedback, 0, 0.9)
 	wet := clampUnit(p.mix)
 	frames := len(samples) / channels
+	phaseInc := p.rateHz / float64(sampleRate)
+	var phase float64
 	for f := range frames {
-		t := float64(f) / float64(sampleRate)
-		fc := 400 + 1200*(0.5+0.5*math.Sin(2*math.Pi*p.rateHz*t))
+		fc := 400 + 1200*(0.5+0.5*math.Sin(2*math.Pi*phase))
 		tan := math.Tan(math.Pi * min(fc, 0.499*float64(sampleRate)) / float64(sampleRate))
 		a := (1 - tan) / (1 + tan)
 		for c := range channels {
@@ -198,6 +202,8 @@ func (p phaserEffect) ProcessSamples(samples []float64, sampleRate, channels int
 			last[c] = x
 			samples[idx] = dry[idx]*(1-wet) + x*wet
 		}
+		phase += phaseInc
+		phase -= math.Floor(phase)
 	}
 }
 

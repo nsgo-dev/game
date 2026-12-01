@@ -21,9 +21,13 @@ type zeroEffectInstance struct{}
 
 func (zeroEffectInstance) Process(block []float32) { clear(block) }
 
+func validStreamConfig(sampleRate, channels int) bool {
+	return sampleRate > 0 && channels > 0 && channels <= maxAudioChannels
+}
+
 // Instance creates a stateful biquad filter processor that retains filter memory across blocks.
 func (b biquadEffect) Instance(sampleRate, channels int) EffectInstance {
-	if sampleRate <= 0 || channels <= 0 {
+	if !validStreamConfig(sampleRate, channels) {
 		return noopEffectInstance{}
 	}
 	coeffs := computeBiquadCoeffs(b, sampleRate)
@@ -63,7 +67,7 @@ func (b *biquadInstance) Process(block []float32) {
 
 // Instance creates a stateful multi-band EQ processor that retains per-band filter memory across blocks.
 func (e eqEffect) Instance(sampleRate, channels int) EffectInstance {
-	if sampleRate <= 0 || channels <= 0 {
+	if !validStreamConfig(sampleRate, channels) {
 		return noopEffectInstance{}
 	}
 	bands := make([]EffectInstance, 0, len(e.bands))
@@ -94,14 +98,14 @@ func (e *eqInstance) Process(block []float32) {
 
 // Instance creates a stateful feedback delay line processor that retains its delay buffer across blocks.
 func (d delayEffect) Instance(sampleRate, channels int) EffectInstance {
-	if sampleRate <= 0 || channels <= 0 || d.delay <= 0 {
+	if !validStreamConfig(sampleRate, channels) || d.delay <= 0 {
 		return noopEffectInstance{}
 	}
 	wet := clampUnit(d.wet)
 	if wet <= 0 {
 		return noopEffectInstance{}
 	}
-	delayFrames := delayFramesFor(d.delay, sampleRate)
+	delayFrames := delayFramesFor(d.delay, sampleRate, channels)
 	if delayFrames <= 0 {
 		return noopEffectInstance{}
 	}
@@ -144,7 +148,7 @@ func (d *delayInstance) Process(block []float32) {
 
 // Instance creates a stateful Freeverb-style reverb processor that retains its comb and allpass state across blocks.
 func (r reverbEffect) Instance(sampleRate, channels int) EffectInstance {
-	if sampleRate <= 0 || channels <= 0 {
+	if !validStreamConfig(sampleRate, channels) {
 		return noopEffectInstance{}
 	}
 	wet := clampUnit(r.wet)
@@ -231,10 +235,14 @@ func (r *reverbInstance) Process(block []float32) {
 
 // Instance creates a stateful gain processor.
 func (g gainEffect) Instance(sampleRate, channels int) EffectInstance {
-	if sampleRate <= 0 || channels <= 0 || !finite(g.factor) {
+	if !validStreamConfig(sampleRate, channels) || !finite(g.factor) {
 		return noopEffectInstance{}
 	}
-	return gainInstance{factor: float32(g.factor)}
+	f32 := float32(g.factor)
+	if math.IsNaN(float64(f32)) || math.IsInf(float64(f32), 0) {
+		return noopEffectInstance{}
+	}
+	return gainInstance{factor: f32}
 }
 
 type gainInstance struct {
@@ -249,7 +257,7 @@ func (g gainInstance) Process(block []float32) {
 
 // Instance creates a stateful bitcrush processor that retains its downsample hold state across blocks.
 func (b bitcrushEffect) Instance(sampleRate, channels int) EffectInstance {
-	if sampleRate <= 0 || channels <= 0 {
+	if !validStreamConfig(sampleRate, channels) {
 		return noopEffectInstance{}
 	}
 	quantize := b.bits >= 1 && b.bits < 16
@@ -257,10 +265,14 @@ func (b bitcrushEffect) Instance(sampleRate, channels int) EffectInstance {
 	if !quantize && hold <= 1 {
 		return noopEffectInstance{}
 	}
+	levels := 1.0
+	if quantize {
+		levels = math.Exp2(float64(b.bits - 1))
+	}
 	return &bitcrushInstance{
 		channels: channels,
 		quantize: quantize,
-		levels:   math.Exp2(float64(b.bits - 1)),
+		levels:   levels,
 		hold:     hold,
 		held:     make([]float64, channels),
 	}
@@ -299,7 +311,7 @@ func (b *bitcrushInstance) Process(block []float32) {
 
 // Instance creates a stateful peak compressor (supporting SidechainEffectInstance when sidechain is set).
 func (c compressorEffect) Instance(sampleRate, channels int) EffectInstance {
-	if sampleRate <= 0 || channels <= 0 || !finite(c.thresholdDB) || !finite(c.ratio) || c.ratio <= 1 || !finite(c.attackMs) || !finite(c.releaseMs) {
+	if !validStreamConfig(sampleRate, channels) || !finite(c.thresholdDB) || !finite(c.ratio) || c.ratio <= 1 || !finite(c.attackMs) || !finite(c.releaseMs) {
 		return noopEffectInstance{}
 	}
 	return &compressorInstance{
@@ -382,7 +394,7 @@ func (c *compressorInstance) ProcessSidechain(block, key []float32) {
 
 // Instance creates a stateful limiter processor (hard-clipping for Limiter, true-peak lookahead for LookaheadLimiter).
 func (l limiterEffect) Instance(sampleRate, channels int) EffectInstance {
-	if sampleRate <= 0 || channels <= 0 {
+	if !validStreamConfig(sampleRate, channels) {
 		return noopEffectInstance{}
 	}
 	if !l.lookahead {
@@ -449,7 +461,7 @@ func (l *lookaheadLimiterInstance) Process(block []float32) {
 
 // Instance creates a stateful distortion processor.
 func (d distortionEffect) Instance(sampleRate, channels int) EffectInstance {
-	if sampleRate <= 0 || channels <= 0 || !finite(d.driveDB) || !finite(d.mix) {
+	if !validStreamConfig(sampleRate, channels) || !finite(d.driveDB) || !finite(d.mix) {
 		return noopEffectInstance{}
 	}
 	wet := clampUnit(d.mix)
@@ -531,7 +543,7 @@ func (w stereoWidthInstance) Process(block []float32) {
 
 // Instance creates a stateful modulated-delay chorus processor that retains its delay ring and LFO phase across blocks.
 func (c chorusEffect) Instance(sampleRate, channels int) EffectInstance {
-	if sampleRate <= 0 || channels <= 0 || !finite(c.rateHz) || c.rateHz <= 0 || !finite(c.depthMs) || !finite(c.mix) {
+	if !validStreamConfig(sampleRate, channels) || !finite(c.rateHz) || c.rateHz <= 0 || !finite(c.depthMs) || !finite(c.mix) {
 		return noopEffectInstance{}
 	}
 	wet := clampUnit(c.mix)
@@ -541,7 +553,10 @@ func (c chorusEffect) Instance(sampleRate, channels int) EffectInstance {
 	sr := float64(min(sampleRate, maxEffectiveSampleRate))
 	baseDelay := 0.02 * sr
 	depth := clampRange(c.depthMs, 0, maxChorusDepthMs) / 1000.0 * sr
-	ringFrames := int(math.Ceil(baseDelay+depth)) + 4
+	ringFrames := min(int(math.Ceil(baseDelay+depth))+4, max(8, maxDelaySamples/channels))
+	if maxDelay := float64(ringFrames - 2); baseDelay > maxDelay {
+		baseDelay = maxDelay
+	}
 	return &chorusInstance{
 		channels:   channels,
 		ringFrames: ringFrames,
@@ -610,7 +625,7 @@ func (c *chorusInstance) Process(block []float32) {
 
 // Instance creates a stateful four-stage all-pass phaser processor that retains filter memory and LFO phase across blocks.
 func (p phaserEffect) Instance(sampleRate, channels int) EffectInstance {
-	if sampleRate <= 0 || channels <= 0 || !finite(p.rateHz) || p.rateHz <= 0 || !finite(p.mix) || !finite(p.feedback) {
+	if !validStreamConfig(sampleRate, channels) || !finite(p.rateHz) || p.rateHz <= 0 || !finite(p.mix) || !finite(p.feedback) {
 		return noopEffectInstance{}
 	}
 	wet := clampUnit(p.mix)
@@ -674,7 +689,7 @@ func (p *phaserInstance) Process(block []float32) {
 
 // Instance creates a stateful duration-preserving granular pitch shifter using two complementary Hann-windowed delay taps.
 func (p pitchShiftEffect) Instance(sampleRate, channels int) EffectInstance {
-	if sampleRate <= 0 || channels <= 0 || !finite(p.semitones) || p.semitones == 0 {
+	if !validStreamConfig(sampleRate, channels) || !finite(p.semitones) || p.semitones == 0 {
 		return noopEffectInstance{}
 	}
 	semitones := clampRange(p.semitones, -48, 48)

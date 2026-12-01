@@ -331,6 +331,8 @@ func TestSoftwareMixerSidechainSequentialMixAndMultiHop(t *testing.T) {
 	}
 
 	// Verify multi-hop chain: ambience <- music <- dialogue in MixBuses.
+	// When dialogue ducks music, music becomes quieter, so ambience is ducked LESS
+	// (proving dialogue -> music -> ambience topological evaluation order).
 	m2 := sound.NewSoftwareMixer(sound.SoftwareOptions{SampleRate: rate, Channels: channels})
 	m2.SetBusEffects("ambience", sound.EffectChain{
 		sound.SidechainCompressor(-24, 4, 0, 0, "music"),
@@ -341,20 +343,49 @@ func TestSoftwareMixerSidechainSequentialMixAndMultiHop(t *testing.T) {
 	ambIn := sineFloat32(110, blockFrames, rate, channels)
 	dstNoDlg := make([]float32, blockSamples)
 	m2.MixBuses(dstNoDlg, map[string][]float32{"ambience": ambIn, "music": musicIn})
-	dstWithDlg := make([]float32, blockSamples)
-	m2.MixBuses(dstWithDlg, map[string][]float32{"ambience": ambIn, "music": musicIn, "dialogue": dialogueIn})
-	// When dialogue ducks music, ambience sees a quieter music key (order dialogue -> music -> ambience).
 	ambNoDlg := make([]float32, blockSamples)
-	ambWithDlg := make([]float32, blockSamples)
 	for i := range ambNoDlg {
 		ambNoDlg[i] = dstNoDlg[i] - musicIn[i]
 	}
-	// Just ensure outputs are finite and deterministic across repeated runs.
+
+	// Measure music's ducked contribution alone first, then the full 3-bus mix.
+	mMusic := sound.NewSoftwareMixer(sound.SoftwareOptions{SampleRate: rate, Channels: channels})
+	mMusic.SetBusEffects("music", sound.EffectChain{
+		sound.SidechainCompressor(-24, 8, 0, 0, "dialogue"),
+	})
+	dstMusicDlg := make([]float32, blockSamples)
+	mMusic.MixBuses(dstMusicDlg, map[string][]float32{"music": musicIn, "dialogue": dialogueIn})
+
+	dstWithDlg := make([]float32, blockSamples)
+	m2.MixBuses(dstWithDlg, map[string][]float32{"ambience": ambIn, "music": musicIn, "dialogue": dialogueIn})
+	ambWithDlg := make([]float32, blockSamples)
 	for i := range dstWithDlg {
 		if math.IsNaN(float64(dstWithDlg[i])) || math.IsInf(float64(dstWithDlg[i]), 0) {
 			t.Fatalf("non-finite output at %d: %v", i, dstWithDlg[i])
 		}
-		_ = ambWithDlg
+		ambWithDlg[i] = dstWithDlg[i] - dstMusicDlg[i]
+	}
+	if rmsFloat32(ambWithDlg) <= rmsFloat32(ambNoDlg)*1.1 {
+		t.Fatalf("multi-hop sidechain order failed: ambience RMS without dialogue=%v, with dialogue=%v (expected louder when music is ducked)", rmsFloat32(ambNoDlg), rmsFloat32(ambWithDlg))
+	}
+
+	// Verify MixBuses handles empty map, unknown bus, odd-length src, and manual cycles deterministically without panic.
+	mCycle := sound.NewSoftwareMixer(sound.SoftwareOptions{SampleRate: rate, Channels: channels})
+	mCycle.SetBusEffects("a", sound.EffectChain{sound.SidechainCompressor(-20, 4, 0, 0, "b")})
+	mCycle.SetBusEffects("b", sound.EffectChain{sound.SidechainCompressor(-20, 4, 0, 0, "a")})
+	mCycle.MixBuses(nil, nil)
+	mCycle.MixBuses(make([]float32, blockSamples), map[string][]float32{})
+	dstCycle1 := make([]float32, blockSamples)
+	dstCycle2 := make([]float32, blockSamples)
+	mCycle.MixBuses(dstCycle1, map[string][]float32{"a": musicIn, "b": dialogueIn, "unknown": ambIn, "odd": musicIn[:3]})
+	mCycle2 := sound.NewSoftwareMixer(sound.SoftwareOptions{SampleRate: rate, Channels: channels})
+	mCycle2.SetBusEffects("a", sound.EffectChain{sound.SidechainCompressor(-20, 4, 0, 0, "b")})
+	mCycle2.SetBusEffects("b", sound.EffectChain{sound.SidechainCompressor(-20, 4, 0, 0, "a")})
+	mCycle2.MixBuses(dstCycle2, map[string][]float32{"a": musicIn, "b": dialogueIn, "unknown": ambIn, "odd": musicIn[:3]})
+	for i := range dstCycle1 {
+		if dstCycle1[i] != dstCycle2[i] || math.IsNaN(float64(dstCycle1[i])) || math.IsInf(float64(dstCycle1[i]), 0) {
+			t.Fatalf("manual cycle MixBuses mismatch/non-finite at %d: %v vs %v", i, dstCycle1[i], dstCycle2[i])
+		}
 	}
 }
 
@@ -457,6 +488,7 @@ func TestAllBuiltinEffectsNumericalStabilityExtremeParams(t *testing.T) {
 		{"delay NaN", sound.Delay(10*time.Millisecond, nan, nan)},
 		{"reverb extreme", sound.Reverb(posInf, negInf, nan)},
 		{"gain Inf", sound.Gain(posInf)},
+		{"gain float32 overflow", sound.Gain(1e40)},
 		{"bitcrush extreme", sound.Bitcrush(999, -5)},
 		{"compressor extreme dB", sound.Compressor(-10000, 100, 0, 0)},
 		{"compressor huge dB", sound.Compressor(10000, 100, 0, 0)},
@@ -477,9 +509,11 @@ func TestAllBuiltinEffectsNumericalStabilityExtremeParams(t *testing.T) {
 		{"width NaN", sound.StereoWidth(nan)},
 		{"width Inf", sound.StereoWidth(negInf)},
 		{"chorus huge depth", sound.Chorus(10, 1e9, 1)},
+		{"chorus huge rate", sound.Chorus(1e308, 4, 1)},
 		{"chorus NaN", sound.Chorus(nan, nan, nan)},
 		{"phaser NaN fb", sound.Phaser(1, 1, nan)},
 		{"phaser high rate", sound.Phaser(1e6, 1, 0.9)},
+		{"phaser huge rate", sound.Phaser(1e308, 1, 0.5)},
 		{"pitchShift huge", sound.PitchShift(10000)},
 		{"pitchShift neg huge", sound.PitchShift(-10000)},
 		{"pitchShift Inf", sound.PitchShift(posInf)},
@@ -535,6 +569,40 @@ func TestAllBuiltinEffectsNumericalStabilityExtremeParams(t *testing.T) {
 				}
 				if v != st2[i] {
 					t.Fatalf("stateful %s on %s non-deterministic at %d: %v vs %v", tc.name, inName, i, v, st2[i])
+				}
+			}
+		}
+	}
+
+	// Verify extreme stream configs (0/negative sampleRate, 0/negative/huge channels) and empty/odd buffers never OOM or panic.
+	streamEffects := []sound.BusEffect{
+		sound.LowPass(1000, 0.707),
+		sound.EQ(sound.EQBand{Hz: 200, GainDB: 3, Kind: sound.EQBandLowShelf}),
+		sound.Delay(time.Hour, 0.5, 0.5),
+		sound.Reverb(0.7, 0.5, 0.5),
+		sound.Gain(0.5),
+		sound.Bitcrush(8, 2),
+		sound.Compressor(-18, 4, 10, 100),
+		sound.SidechainCompressor(-18, 4, 10, 100, "dlg"),
+		sound.Limiter(-1),
+		sound.LookaheadLimiter(-1, 50),
+		sound.Distortion(sound.DistortionTanh, 6, 0.5),
+		sound.Panner(0.25),
+		sound.StereoWidth(1.5),
+		sound.Chorus(1, 1000, 0.5),
+		sound.Phaser(1, 0.5, 0.3),
+		sound.PitchShift(4),
+	}
+	for _, fx := range streamEffects {
+		for _, cfg := range [][2]int{{0, 2}, {-48000, 2}, {48000, 0}, {48000, -2}, {48000, 1_000_000}, {48000, 3}} {
+			fx.ProcessSamples(nil, cfg[0], cfg[1])
+			fx.ProcessSamples([]float64{0.5}, cfg[0], cfg[1])
+			if sfx, ok := fx.(sound.StatefulBusEffect); ok {
+				inst := sfx.Instance(cfg[0], cfg[1])
+				inst.Process(nil)
+				inst.Process([]float32{0.5})
+				if sc, ok := inst.(sound.SidechainEffectInstance); ok {
+					sc.ProcessSidechain([]float32{0.5}, []float32{0.5})
 				}
 			}
 		}

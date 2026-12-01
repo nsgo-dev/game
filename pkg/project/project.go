@@ -544,6 +544,13 @@ func sortYAMLMappings(n *yaml.Node) {
 	}
 }
 
+func cloneEQ(eq *EQ) *EQ {
+	if eq == nil {
+		return nil
+	}
+	return &EQ{Bands: slices.Clone(eq.Bands)}
+}
+
 func cloneCustomEffect(c *CustomEffect) *CustomEffect {
 	if c == nil {
 		return nil
@@ -1176,7 +1183,7 @@ func (f *File) Clone() *File {
 							PeakingEQ:   clonePtr(e.PeakingEQ),
 							LowShelf:    clonePtr(e.LowShelf),
 							HighShelf:   clonePtr(e.HighShelf),
-							EQ:          clonePtr(e.EQ),
+							EQ:          cloneEQ(e.EQ),
 							Compressor:  clonePtr(e.Compressor),
 							Limiter:     clonePtr(e.Limiter),
 							Distortion:  clonePtr(e.Distortion),
