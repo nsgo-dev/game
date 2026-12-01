@@ -387,7 +387,7 @@ func emitUncoveredBoundarySegments3D(dst []NavBoundarySegment, v0, v1, center ma
 
 func (nm *NavMesh) collectBoundarySegments(startRef NavPolyRef, center math3d.Vec3, radius float64, filter NavFilter, scratch *navBoundaryScratch, dst []NavBoundarySegment) []NavBoundarySegment {
 	dst = dst[:0]
-	if !nm.validRef(startRef) || !(radius > 0) {
+	if !nm.validRef(startRef) || !(radius > 0) || math.IsInf(radius, 0) || !isFiniteVec3(center) {
 		return dst
 	}
 	radiusSq := radius * radius
@@ -690,7 +690,7 @@ func (tm *TiledNavMesh) unwatchCorridor(id NavPathWatchID) {
 
 func (tm *TiledNavMesh) collectBoundarySegments(startRef NavPolyRef, center math3d.Vec3, radius float64, filter NavFilter, scratch *navBoundaryScratch, dst []NavBoundarySegment) []NavBoundarySegment {
 	dst = dst[:0]
-	if tm == nil || !(radius > 0) {
+	if tm == nil || !(radius > 0) || math.IsInf(radius, 0) || !isFiniteVec3(center) {
 		return dst
 	}
 	if _, poly := tm.resolveRef(startRef); poly == nil {

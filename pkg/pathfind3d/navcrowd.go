@@ -9,7 +9,12 @@ import (
 	"github.com/nsgo-dev/game/pkg/math3d"
 )
 
-const defaultNavCrowdSeparationIterations3D = 4
+const (
+	defaultNavCrowdSeparationIterations3D = 4
+	// sepMaxGridCoord3D caps scaled cell coordinates so floor((pos +/- radius) * invCell)
+	// and maxC - minC + 1 never overflow signed 32-bit or 64-bit int on any architecture.
+	sepMaxGridCoord3D = 5e8
+)
 
 // NavCrowdConfig configures a 3D NavCrowd that drives pathfind3d.NavAgent corridors through
 // cached local navmesh boundary obstacles, XZ-plane ORCA local avoidance, and surface-constrained
@@ -91,17 +96,18 @@ type NavCrowd struct {
 	obstScratch []ai.ORCAObstacle3D
 
 	// Separation spatial hash and displacement buffers.
-	sepCellSize   float64
-	sepInvCell    float64
-	sepMask       uint32
-	sepBuckets    []int32
-	sepNext       []int32
-	sepTouched    []int32
-	sepStamp      []uint32
-	sepQueryStamp uint32
-	sepPos        []math3d.Vec3
-	sepRadii      []float64
-	sepDisp       [][2]float64
+	sepCellSize     float64
+	sepInvCell      float64
+	sepMask         uint32
+	sepGridOverflow bool
+	sepBuckets      []int32
+	sepNext         []int32
+	sepTouched      []int32
+	sepStamp        []uint32
+	sepQueryStamp   uint32
+	sepPos          []math3d.Vec3
+	sepRadii        []float64
+	sepDisp         [][2]float64
 }
 
 func sanitizeNavCrowdConfig(cfg NavCrowdConfig) NavCrowdConfig {
@@ -326,6 +332,7 @@ func (c *NavCrowd) Close() {
 		c.group.Remove(a)
 		a.Close()
 	}
+	clear(c.entries)
 	c.entries = c.entries[:0]
 }
 
@@ -391,8 +398,14 @@ func (c *NavCrowd) Step(dt time.Duration) {
 		dx := float64(pos.X - e.boundaryPos.X)
 		dz := float64(pos.Z - e.boundaryPos.Z)
 		dy := math.Abs(float64(pos.Y - e.boundaryPos.Y))
-		if !e.boundaryValid || e.boundaryRev != rev || dx*dx+dz*dz > refreshDist*refreshDist || dy > float64(c.cfg.VerticalSeparation)*0.5 {
-			collectRadius := bRadius + float32(refreshDist)
+		if !e.boundaryValid || e.boundaryRev != rev || !(dx*dx+dz*dz <= refreshDist*refreshDist) || !(dy <= float64(c.cfg.VerticalSeparation)*0.5) {
+			collectRadius64 := float64(bRadius) + refreshDist
+			var collectRadius float32
+			if collectRadius64 >= math.MaxFloat32 {
+				collectRadius = math.MaxFloat32
+			} else {
+				collectRadius = float32(collectRadius64)
+			}
 			c.segScratch = a.CollectBoundarySegments(c.segScratch, collectRadius)
 			e.boundary = e.boundary[:0]
 			for j := range c.segScratch {
@@ -529,6 +542,7 @@ func (c *NavCrowd) initSepBuckets(minBuckets int) {
 func (c *NavCrowd) rebuildSepGrid(n int, cellSize float64) {
 	c.sepCellSize = cellSize
 	c.sepInvCell = 1.0 / cellSize
+	c.sepGridOverflow = false
 	needBuckets := n * 2
 	if len(c.sepBuckets) == 0 || needBuckets > len(c.sepBuckets) {
 		c.initSepBuckets(needBuckets)
@@ -548,8 +562,18 @@ func (c *NavCrowd) rebuildSepGrid(n int, cellSize float64) {
 	}
 	for i := n - 1; i >= 0; i-- {
 		p := c.sepPos[i]
-		cx := int(math.Floor(float64(p.X) * c.sepInvCell))
-		cz := int(math.Floor(float64(p.Z) * c.sepInvCell))
+		if !isFiniteVec3(p) {
+			continue
+		}
+		fx := float64(p.X) * c.sepInvCell
+		fz := float64(p.Z) * c.sepInvCell
+		if math.IsNaN(fx) || math.IsInf(fx, 0) || math.IsNaN(fz) || math.IsInf(fz, 0) ||
+			math.Abs(fx) > sepMaxGridCoord3D || math.Abs(fz) > sepMaxGridCoord3D {
+			c.sepGridOverflow = true
+			return
+		}
+		cx := int(math.Floor(fx))
+		cz := int(math.Floor(fz))
 		b := hashCellCrowd3D(cx, cz, c.sepMask)
 		head := c.sepBuckets[b]
 		if head == -1 {
@@ -558,6 +582,70 @@ func (c *NavCrowd) rebuildSepGrid(n int, cellSize float64) {
 		c.sepNext[i] = head
 		c.sepBuckets[b] = int32(i)
 	}
+}
+
+func (c *NavCrowd) accumulateSeparationPair(i, j int, posI math3d.Vec3, px, pz, rI, maxVert float64, ei *navCrowdEntry, layerI, maskI uint32) bool {
+	rJ := c.sepRadii[j]
+	if rJ <= 0 {
+		return false
+	}
+	posJ := c.sepPos[j]
+	if !isFiniteVec3(posJ) {
+		return false
+	}
+	ej := &c.entries[j]
+	if _, trav := ej.agent.TraversingLink(); trav {
+		return false
+	}
+	layerJ := effectiveCrowdLayer3D(ej.opts.Layer)
+	maskJ := effectiveCrowdMask3D(ej.opts.Mask)
+	iAvoidsJ := (maskI & layerJ) != 0
+	jAvoidsI := (maskJ & layerI) != 0
+	if !iAvoidsJ && !jAvoidsI {
+		return false
+	}
+
+	if maxVert > 0 && math.Abs(float64(posJ.Y-posI.Y)) > maxVert {
+		return false
+	}
+	dx := float64(posJ.X) - px
+	dz := float64(posJ.Z) - pz
+	minDist := rI + rJ
+	dSq := dx*dx + dz*dz
+	if !(dSq < minDist*minDist) {
+		return false
+	}
+
+	var nx, nz, pen float64
+	if dSq > 1e-12 {
+		d := math.Sqrt(dSq)
+		nx, nz = dx/d, dz/d
+		pen = minDist - d
+	} else {
+		nx, nz = coincidentDirCrowd3D(ei.id, ej.id)
+		pen = minDist
+	}
+
+	iMov := !ei.opts.Stationary && iAvoidsJ
+	jMov := !ej.opts.Stationary && jAvoidsI
+	if !iMov && !jMov {
+		return true
+	}
+	var wI, wJ float64
+	if !iMov {
+		wJ = 1
+	} else if !jMov {
+		wI = 1
+	} else {
+		wI = crowdResponsibility3D(ei.opts.Priority, ej.opts.Priority)
+		wJ = 1 - wI
+	}
+
+	c.sepDisp[i][0] -= nx * pen * wI
+	c.sepDisp[i][1] -= nz * pen * wI
+	c.sepDisp[j][0] += nx * pen * wJ
+	c.sepDisp[j][1] += nz * pen * wJ
+	return true
 }
 
 func (c *NavCrowd) separateAgents() {
@@ -614,18 +702,28 @@ func (c *NavCrowd) separateAgents() {
 				continue
 			}
 			posI := c.sepPos[i]
+			if !isFiniteVec3(posI) {
+				continue
+			}
 			px, pz := float64(posI.X), float64(posI.Z)
+			layerI := effectiveCrowdLayer3D(ei.opts.Layer)
+			maskI := effectiveCrowdMask3D(ei.opts.Mask)
 			searchR := rI + maxRadius
-			if math.Abs(px)*c.sepInvCell > 1e15 || math.Abs(pz)*c.sepInvCell > 1e15 || searchR*c.sepInvCell > 1e15 {
+			if c.sepGridOverflow ||
+				math.Abs(px)*c.sepInvCell > sepMaxGridCoord3D ||
+				math.Abs(pz)*c.sepInvCell > sepMaxGridCoord3D ||
+				searchR*c.sepInvCell > sepMaxGridCoord3D {
+				for j := i + 1; j < n; j++ {
+					if c.accumulateSeparationPair(i, j, posI, px, pz, rI, maxVert, ei, layerI, maskI) {
+						anyOverlap = true
+					}
+				}
 				continue
 			}
 			minCX := int(math.Floor((px - searchR) * c.sepInvCell))
 			maxCX := int(math.Floor((px + searchR) * c.sepInvCell))
 			minCZ := int(math.Floor((pz - searchR) * c.sepInvCell))
 			maxCZ := int(math.Floor((pz + searchR) * c.sepInvCell))
-
-			layerI := effectiveCrowdLayer3D(ei.opts.Layer)
-			maskI := effectiveCrowdMask3D(ei.opts.Mask)
 
 			c.sepQueryStamp++
 			if c.sepQueryStamp == 0 {
@@ -646,64 +744,9 @@ func (c *NavCrowd) separateAgents() {
 						if j <= i {
 							continue
 						}
-						rJ := c.sepRadii[j]
-						if rJ <= 0 {
-							continue
+						if c.accumulateSeparationPair(i, j, posI, px, pz, rI, maxVert, ei, layerI, maskI) {
+							anyOverlap = true
 						}
-						ej := &c.entries[j]
-						if _, trav := ej.agent.TraversingLink(); trav {
-							continue
-						}
-						layerJ := effectiveCrowdLayer3D(ej.opts.Layer)
-						maskJ := effectiveCrowdMask3D(ej.opts.Mask)
-						iAvoidsJ := (maskI & layerJ) != 0
-						jAvoidsI := (maskJ & layerI) != 0
-						if !iAvoidsJ && !jAvoidsI {
-							continue
-						}
-
-						posJ := c.sepPos[j]
-						if maxVert > 0 && math.Abs(float64(posJ.Y-posI.Y)) > maxVert {
-							continue
-						}
-						dx := float64(posJ.X) - px
-						dz := float64(posJ.Z) - pz
-						minDist := rI + rJ
-						dSq := dx*dx + dz*dz
-						if dSq >= minDist*minDist || math.IsNaN(dSq) {
-							continue
-						}
-						anyOverlap = true
-
-						var nx, nz, pen float64
-						if dSq > 1e-12 {
-							d := math.Sqrt(dSq)
-							nx, nz = dx/d, dz/d
-							pen = minDist - d
-						} else {
-							nx, nz = coincidentDirCrowd3D(ei.id, ej.id)
-							pen = minDist
-						}
-
-						iMov := !ei.opts.Stationary && iAvoidsJ
-						jMov := !ej.opts.Stationary && jAvoidsI
-						if !iMov && !jMov {
-							continue
-						}
-						var wI, wJ float64
-						if !iMov {
-							wJ = 1
-						} else if !jMov {
-							wI = 1
-						} else {
-							wI = crowdResponsibility3D(ei.opts.Priority, ej.opts.Priority)
-							wJ = 1 - wI
-						}
-
-						c.sepDisp[i][0] -= nx * pen * wI
-						c.sepDisp[i][1] -= nz * pen * wI
-						c.sepDisp[j][0] += nx * pen * wJ
-						c.sepDisp[j][1] += nz * pen * wJ
 					}
 				}
 			}
@@ -714,7 +757,7 @@ func (c *NavCrowd) separateAgents() {
 		}
 		for i := range c.entries {
 			dx, dz := c.sepDisp[i][0], c.sepDisp[i][1]
-			if dx == 0 && dz == 0 {
+			if (dx == 0 && dz == 0) || math.IsNaN(dx) || math.IsInf(dx, 0) || math.IsNaN(dz) || math.IsInf(dz, 0) {
 				continue
 			}
 			maxStep := max(c.sepRadii[i], 0.5)

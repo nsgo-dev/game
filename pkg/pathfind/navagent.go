@@ -356,7 +356,7 @@ func (a *NavAgent) MeshRevision() uint64 {
 // for zero heap allocations after warm-up.
 func (a *NavAgent) CollectBoundarySegments(dst []NavBoundarySegment, radius float32) []NavBoundarySegment {
 	dst = dst[:0]
-	if a == nil || a.mesh == nil || a.mesh.isEmpty() || !isFinite32(radius) || radius <= 0 {
+	if a == nil || a.mesh == nil || a.mesh.isEmpty() || !isFinite32(radius) || radius <= 0 || !isFiniteVec2(a.pos) {
 		return dst
 	}
 	filter := a.navFilter()

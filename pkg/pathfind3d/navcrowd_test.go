@@ -465,6 +465,52 @@ func TestNavCrowd3DEdgeCasesAndLifecycle(t *testing.T) {
 	if crowd.Len() != 0 {
 		t.Fatalf("Len after Close = %d, want 0", crowd.Len())
 	}
+	crowd.Step(time.Second / 60)
+	reAdded := crowd.Add(mesh, math3d.Vec3{X: 5, Y: 0, Z: 5}, pathfind3d.NavAgentConfig{MaxSpeed: 4, Radius: 0.5})
+	reAdded.SetTarget(math3d.Vec3{X: 15, Y: 0, Z: 5})
+	crowd.Step(time.Second / 60)
+	if crowd.Len() != 1 {
+		t.Fatalf("Len after re-add = %d, want 1", crowd.Len())
+	}
+}
+
+func TestNavCrowd3DCoincidentSeparationAndMaxBoundaryRadius(t *testing.T) {
+	// Include a far island at 1e10 alongside a local room so cellSize=1 triggers
+	// sepGridOverflow -> linear fallback, and verify BoundaryRadius = math.MaxFloat32.
+	const far = float32(1e10)
+	mesh := pathfind3d.BuildNavMesh([][]math3d.Vec3{
+		{{X: 0, Y: 0, Z: 0}, {X: 0, Y: 0, Z: 20}, {X: 20, Y: 0, Z: 20}, {X: 20, Y: 0, Z: 0}},
+		{
+			{X: far, Y: 0, Z: 0},
+			{X: far, Y: 0, Z: 1e5},
+			{X: far + 1e5, Y: 0, Z: 1e5},
+			{X: far + 1e5, Y: 0, Z: 0},
+		},
+	}, math3d.DegToRad(45))
+	crowd := pathfind3d.NewNavCrowd(pathfind3d.NavCrowdConfig{
+		BoundaryRadius: math.MaxFloat32,
+	})
+	defer crowd.Close()
+
+	cfg := pathfind3d.NavAgentConfig{MaxSpeed: 4, MaxAcceleration: 20, Radius: 0.5}
+	start := math3d.Vec3{X: 10, Y: 0, Z: 10}
+	a := crowd.Add(mesh, start, cfg)
+	b := crowd.Add(mesh, start, cfg)
+	farAgent := crowd.Add(mesh, math3d.Vec3{X: far + 5e4, Y: 0, Z: 5e4}, cfg)
+
+	crowd.Step(time.Second / 60)
+	if _, ok := mesh.FindPolygon(a.Pos()); !ok {
+		t.Fatalf("3D agent a left mesh after separation: %v", a.Pos())
+	}
+	if _, ok := mesh.FindPolygon(b.Pos()); !ok {
+		t.Fatalf("3D agent b left mesh after separation: %v", b.Pos())
+	}
+	if _, ok := mesh.FindPolygon(farAgent.Pos()); !ok {
+		t.Fatalf("3D far agent left mesh: %v", farAgent.Pos())
+	}
+	if d := distXZ3D(a.Pos(), b.Pos()); d < float64(2*cfg.Radius)-0.10*float64(cfg.Radius) {
+		t.Fatalf("coincident 3D agents did not separate under grid-overflow fallback: d=%.4f (a=%v b=%v)", d, a.Pos(), b.Pos())
+	}
 }
 
 func TestNavCrowd3DZeroAllocsAfterWarmup(t *testing.T) {

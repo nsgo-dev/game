@@ -86,17 +86,18 @@ type NavCrowd struct {
 	obstScratch []ORCAObstacle
 
 	// Separation spatial hash and displacement buffers.
-	sepCellSize   float64
-	sepInvCell    float64
-	sepMask       uint32
-	sepBuckets    []int32
-	sepNext       []int32
-	sepTouched    []int32
-	sepStamp      []uint32
-	sepQueryStamp uint32
-	sepPos        []vec2
-	sepRadii      []float64
-	sepDisp       []vec2
+	sepCellSize     float64
+	sepInvCell      float64
+	sepMask         uint32
+	sepGridOverflow bool
+	sepBuckets      []int32
+	sepNext         []int32
+	sepTouched      []int32
+	sepStamp        []uint32
+	sepQueryStamp   uint32
+	sepPos          []vec2
+	sepRadii        []float64
+	sepDisp         []vec2
 }
 
 func sanitizeNavCrowdConfig(cfg NavCrowdConfig) NavCrowdConfig {
@@ -313,6 +314,7 @@ func (c *NavCrowd) Close() {
 		c.group.Remove(a)
 		a.Close()
 	}
+	clear(c.entries)
 	c.entries = c.entries[:0]
 }
 
@@ -376,8 +378,14 @@ func (c *NavCrowd) Step(dt time.Duration) {
 		bRadius := c.effectiveBoundaryRadius(acfg)
 		refreshDist := c.effectiveRefreshDist(bRadius)
 		rev := a.MeshRevision()
-		if !e.boundaryValid || e.boundaryRev != rev || distSq(posV, e.boundaryPos) > refreshDist*refreshDist {
-			collectRadius := bRadius + float32(refreshDist)
+		if !e.boundaryValid || e.boundaryRev != rev || !(distSq(posV, e.boundaryPos) <= refreshDist*refreshDist) {
+			collectRadius64 := float64(bRadius) + refreshDist
+			var collectRadius float32
+			if collectRadius64 >= math.MaxFloat32 {
+				collectRadius = math.MaxFloat32
+			} else {
+				collectRadius = float32(collectRadius64)
+			}
 			c.segScratch = a.CollectBoundarySegments(c.segScratch, collectRadius)
 			e.boundary = e.boundary[:0]
 			for j := range c.segScratch {
@@ -451,6 +459,7 @@ func (c *NavCrowd) initSepBuckets(minBuckets int) {
 func (c *NavCrowd) rebuildSepGrid(n int, cellSize float64) {
 	c.sepCellSize = cellSize
 	c.sepInvCell = 1.0 / cellSize
+	c.sepGridOverflow = false
 	needBuckets := n * 2
 	if len(c.sepBuckets) == 0 || needBuckets > len(c.sepBuckets) {
 		c.initSepBuckets(needBuckets)
@@ -470,8 +479,17 @@ func (c *NavCrowd) rebuildSepGrid(n int, cellSize float64) {
 	}
 	for i := n - 1; i >= 0; i-- {
 		p := c.sepPos[i]
-		cx := int(math.Floor(p.x * c.sepInvCell))
-		cy := int(math.Floor(p.y * c.sepInvCell))
+		if !isFinite64(p.x) || !isFinite64(p.y) {
+			continue
+		}
+		fx := p.x * c.sepInvCell
+		fy := p.y * c.sepInvCell
+		if !isFinite64(fx) || !isFinite64(fy) || math.Abs(fx) > orcaMaxGridCoord || math.Abs(fy) > orcaMaxGridCoord {
+			c.sepGridOverflow = true
+			return
+		}
+		cx := int(math.Floor(fx))
+		cy := int(math.Floor(fy))
 		b := hashCell2D(cx, cy, c.sepMask)
 		head := c.sepBuckets[b]
 		if head == -1 {
@@ -480,6 +498,68 @@ func (c *NavCrowd) rebuildSepGrid(n int, cellSize float64) {
 		c.sepNext[i] = head
 		c.sepBuckets[b] = int32(i)
 	}
+}
+
+func (c *NavCrowd) accumulateSeparationPair(i, j int, posI vec2, rI float64, ei *navCrowdEntry, layerI, maskI uint32) bool {
+	rJ := c.sepRadii[j]
+	if rJ <= 0 {
+		return false
+	}
+	posJ := c.sepPos[j]
+	if !isFinite64(posJ.x) || !isFinite64(posJ.y) {
+		return false
+	}
+	ej := &c.entries[j]
+	if _, trav := ej.agent.TraversingLink(); trav {
+		return false
+	}
+	layerJ := effectiveAgentLayer(ej.opts.Layer)
+	maskJ := effectiveAgentMask(ej.opts.Mask)
+	iAvoidsJ := (maskI & layerJ) != 0
+	jAvoidsI := (maskJ & layerI) != 0
+	if !iAvoidsJ && !jAvoidsI {
+		return false
+	}
+
+	dx := posJ.x - posI.x
+	dy := posJ.y - posI.y
+	minDist := rI + rJ
+	dSq := dx*dx + dy*dy
+	if !(dSq < minDist*minDist) {
+		return false
+	}
+
+	var nx, ny, pen float64
+	if dSq > 1e-12 {
+		d := math.Sqrt(dSq)
+		nx, ny = dx/d, dy/d
+		pen = minDist - d
+	} else {
+		dir := coincidentSeparationDir(c.orcaAgents[i], c.orcaAgents[j])
+		nx, ny = -dir.x, -dir.y
+		pen = minDist
+	}
+
+	iMov := !ei.opts.Stationary && iAvoidsJ
+	jMov := !ej.opts.Stationary && jAvoidsI
+	if !iMov && !jMov {
+		return true
+	}
+	var wI, wJ float64
+	if !iMov {
+		wJ = 1
+	} else if !jMov {
+		wI = 1
+	} else {
+		wI = orcaResponsibility(ei.opts.Priority, ej.opts.Priority)
+		wJ = 1 - wI
+	}
+
+	c.sepDisp[i].x -= nx * pen * wI
+	c.sepDisp[i].y -= ny * pen * wI
+	c.sepDisp[j].x += nx * pen * wJ
+	c.sepDisp[j].y += ny * pen * wJ
+	return true
 }
 
 func (c *NavCrowd) separateAgents() {
@@ -533,17 +613,27 @@ func (c *NavCrowd) separateAgents() {
 				continue
 			}
 			posI := c.sepPos[i]
+			if !isFinite64(posI.x) || !isFinite64(posI.y) {
+				continue
+			}
+			layerI := effectiveAgentLayer(ei.opts.Layer)
+			maskI := effectiveAgentMask(ei.opts.Mask)
 			searchR := rI + maxRadius
-			if math.Abs(posI.x)*c.sepInvCell > 1e15 || math.Abs(posI.y)*c.sepInvCell > 1e15 || searchR*c.sepInvCell > 1e15 {
+			if c.sepGridOverflow ||
+				math.Abs(posI.x)*c.sepInvCell > orcaMaxGridCoord ||
+				math.Abs(posI.y)*c.sepInvCell > orcaMaxGridCoord ||
+				searchR*c.sepInvCell > orcaMaxGridCoord {
+				for j := i + 1; j < n; j++ {
+					if c.accumulateSeparationPair(i, j, posI, rI, ei, layerI, maskI) {
+						anyOverlap = true
+					}
+				}
 				continue
 			}
 			minCX := int(math.Floor((posI.x - searchR) * c.sepInvCell))
 			maxCX := int(math.Floor((posI.x + searchR) * c.sepInvCell))
 			minCY := int(math.Floor((posI.y - searchR) * c.sepInvCell))
 			maxCY := int(math.Floor((posI.y + searchR) * c.sepInvCell))
-
-			layerI := effectiveAgentLayer(ei.opts.Layer)
-			maskI := effectiveAgentMask(ei.opts.Mask)
 
 			c.sepQueryStamp++
 			if c.sepQueryStamp == 0 {
@@ -564,62 +654,9 @@ func (c *NavCrowd) separateAgents() {
 						if j <= i {
 							continue
 						}
-						rJ := c.sepRadii[j]
-						if rJ <= 0 {
-							continue
+						if c.accumulateSeparationPair(i, j, posI, rI, ei, layerI, maskI) {
+							anyOverlap = true
 						}
-						ej := &c.entries[j]
-						if _, trav := ej.agent.TraversingLink(); trav {
-							continue
-						}
-						layerJ := effectiveAgentLayer(ej.opts.Layer)
-						maskJ := effectiveAgentMask(ej.opts.Mask)
-						iAvoidsJ := (maskI & layerJ) != 0
-						jAvoidsI := (maskJ & layerI) != 0
-						if !iAvoidsJ && !jAvoidsI {
-							continue
-						}
-
-						posJ := c.sepPos[j]
-						dx := posJ.x - posI.x
-						dy := posJ.y - posI.y
-						minDist := rI + rJ
-						dSq := dx*dx + dy*dy
-						if dSq >= minDist*minDist || math.IsNaN(dSq) {
-							continue
-						}
-						anyOverlap = true
-
-						var nx, ny, pen float64
-						if dSq > 1e-12 {
-							d := math.Sqrt(dSq)
-							nx, ny = dx/d, dy/d
-							pen = minDist - d
-						} else {
-							dir := coincidentSeparationDir(c.orcaAgents[i], c.orcaAgents[j])
-							nx, ny = -dir.x, -dir.y
-							pen = minDist
-						}
-
-						iMov := !ei.opts.Stationary && iAvoidsJ
-						jMov := !ej.opts.Stationary && jAvoidsI
-						if !iMov && !jMov {
-							continue
-						}
-						var wI, wJ float64
-						if !iMov {
-							wJ = 1
-						} else if !jMov {
-							wI = 1
-						} else {
-							wI = orcaResponsibility(ei.opts.Priority, ej.opts.Priority)
-							wJ = 1 - wI
-						}
-
-						c.sepDisp[i].x -= nx * pen * wI
-						c.sepDisp[i].y -= ny * pen * wI
-						c.sepDisp[j].x += nx * pen * wJ
-						c.sepDisp[j].y += ny * pen * wJ
 					}
 				}
 			}
@@ -630,7 +667,7 @@ func (c *NavCrowd) separateAgents() {
 		}
 		for i := range c.entries {
 			d := c.sepDisp[i]
-			if d.x == 0 && d.y == 0 {
+			if (d.x == 0 && d.y == 0) || !isFinite64(d.x) || !isFinite64(d.y) {
 				continue
 			}
 			maxStep := max(c.sepRadii[i], 0.5)

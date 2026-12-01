@@ -421,6 +421,88 @@ func TestNavCrowd2DEdgeCasesAndLifecycle(t *testing.T) {
 	if crowd.Len() != 0 {
 		t.Fatalf("Len after Close = %d, want 0", crowd.Len())
 	}
+	// Stepping after Close is safe and re-adding after Remove/Close works cleanly.
+	crowd.Step(time.Second / 60)
+	reAdded := crowd.Add(mesh, core.Point{X: 5, Y: 5}, pathfind.NavAgentConfig{MaxSpeed: 4, Radius: 0.5})
+	reAdded.SetTarget(core.Point{X: 15, Y: 5})
+	crowd.Step(time.Second / 60)
+	if crowd.Len() != 1 {
+		t.Fatalf("Len after re-add = %d, want 1", crowd.Len())
+	}
+}
+
+func TestORCAPrepareSolveIndexEdgeCasesAndLargeCoords(t *testing.T) {
+	solver := ai.NewORCASolver(ai.ORCAConfig{CellSize: 1.0})
+	dt := time.Second / 60
+
+	agents3D := []ai.ORCAAgent3D{
+		{ID: 1, Pos: ai.Vec3{X: 0, Z: 0}, PrefVel: ai.Vec3{X: 2, Z: 0}, Radius: 0.5, MaxSpeed: 4},
+		{ID: 2, Pos: ai.Vec3{X: 2, Z: 0}, PrefVel: ai.Vec3{X: -2, Z: 0}, Radius: 0.5, MaxSpeed: 4},
+	}
+	solver.PrepareXZ(agents3D)
+	if v := solver.SolveIndexXZ(-1, nil, dt); v != (ai.Vec3{}) {
+		t.Fatalf("out-of-range SolveIndexXZ(-1) = %v, want zero", v)
+	}
+	if v := solver.SolveIndexXZ(2, nil, dt); v != (ai.Vec3{}) {
+		t.Fatalf("out-of-range SolveIndexXZ(2) = %v, want zero", v)
+	}
+
+	// Calling 2D Prepare of the same length must invalidate prior PrepareXZ state.
+	agents2D := []ai.ORCAAgent{
+		{ID: 1, Pos: math2d.Vec2{X: 1e12, Y: 0}, PrefVel: math2d.Vec2{X: 2, Y: 0}, Radius: 0.5, MaxSpeed: 4},
+		{ID: 2, Pos: math2d.Vec2{X: 1e12 + 1.5, Y: 0}, PrefVel: math2d.Vec2{X: -2, Y: 0}, Radius: 0.5, MaxSpeed: 4},
+	}
+	solver.Prepare(agents2D)
+	if v := solver.SolveIndexXZ(0, nil, dt); v != (ai.Vec3{}) {
+		t.Fatalf("stale SolveIndexXZ after 2D Prepare = %v, want zero", v)
+	}
+	if v := solver.SolveIndex(-1, agents2D, nil, dt); v != (math2d.Vec2{}) {
+		t.Fatalf("out-of-range SolveIndex(-1) = %v, want zero", v)
+	}
+	if v := solver.SolveIndex(0, agents2D[:1], nil, dt); v != (math2d.Vec2{}) {
+		t.Fatalf("length-mismatched SolveIndex = %v, want zero", v)
+	}
+
+	// Huge coordinates that exceed spatial hash cell range must fall back to linear scan
+	// deterministically without integer overflow and still produce finite velocities.
+	v0 := solver.SolveIndex(0, agents2D, nil, dt)
+	v1 := solver.SolveIndex(1, agents2D, nil, dt)
+	if math.IsNaN(float64(v0.X)) || math.IsNaN(float64(v0.Y)) || math.IsNaN(float64(v1.X)) || math.IsNaN(float64(v1.Y)) {
+		t.Fatalf("non-finite ORCA velocity at large coords: v0=%v v1=%v", v0, v1)
+	}
+}
+
+func TestNavCrowd2DCoincidentSeparationAndMaxBoundaryRadius(t *testing.T) {
+	// Include a far island at 1e10 alongside a local room so cellSize=1 triggers
+	// sepGridOverflow -> linear fallback, and test BoundaryRadius = math.MaxFloat32.
+	const far = float32(1e10)
+	mesh := pathfind.BuildNavMesh([][]core.Point{
+		{{X: 0, Y: 0}, {X: 20, Y: 0}, {X: 20, Y: 20}, {X: 0, Y: 20}},
+		{
+			{X: core.Points(far), Y: 0},
+			{X: core.Points(far + 1e5), Y: 0},
+			{X: core.Points(far + 1e5), Y: 1e5},
+			{X: core.Points(far), Y: 1e5},
+		},
+	})
+	crowd := ai.NewNavCrowd(ai.NavCrowdConfig{
+		BoundaryRadius: math.MaxFloat32,
+	})
+	defer crowd.Close()
+
+	cfg := pathfind.NavAgentConfig{MaxSpeed: 4, MaxAcceleration: 20, Radius: 0.5}
+	start := core.Point{X: 10, Y: 10}
+	a := crowd.Add(mesh, start, cfg)
+	b := crowd.Add(mesh, start, cfg)
+	farAgent := crowd.Add(mesh, core.Point{X: core.Points(far + 5e4), Y: 5e4}, cfg)
+
+	crowd.Step(time.Second / 60)
+	if mesh.FindPolygon(a.Pos()) < 0 || mesh.FindPolygon(b.Pos()) < 0 || mesh.FindPolygon(farAgent.Pos()) < 0 {
+		t.Fatalf("agents left mesh after separation: a=%v b=%v far=%v", a.Pos(), b.Pos(), farAgent.Pos())
+	}
+	if d := distPoint2D(a.Pos(), b.Pos()); d < float64(2*cfg.Radius)-0.10*float64(cfg.Radius) {
+		t.Fatalf("coincident agents did not separate under grid-overflow fallback: d=%.4f (a=%v b=%v)", d, a.Pos(), b.Pos())
+	}
 }
 
 func TestNavCrowd2DZeroAllocsAfterWarmup(t *testing.T) {
