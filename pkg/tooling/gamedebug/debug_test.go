@@ -258,7 +258,7 @@ func TestStepKeyRunsExactlyOneUpdateWhilePaused(t *testing.T) {
 	}
 }
 
-// TestLoopControlKeysDrivePauseAndTimeScale checks the default pause, slower and faster keys: pause toggles the wrapped loop, and the scale keys halve and double it within [1/8, 4].
+// TestLoopControlKeysDrivePauseAndTimeScale checks the default pause, slower and faster keys: F8 and the Pause/Break key toggle the wrapped loop, and the scale keys halve and double it within [1/8, 4].
 func TestLoopControlKeysDrivePauseAndTimeScale(t *testing.T) {
 	dbg := gamedebug.New(gamedebug.Options{})
 	loop := &game.Loop{Rate: 60, Update: func(time.Duration) {}}
@@ -271,13 +271,22 @@ func TestLoopControlKeysDrivePauseAndTimeScale(t *testing.T) {
 		}
 	})
 
+	app.Key("f8")
+	if !loop.Paused {
+		t.Fatal("F8 did not pause the loop")
+	}
+	app.Key("f8")
+	if loop.Paused {
+		t.Fatal("F8 did not resume the loop")
+	}
+
 	app.Key("pause")
 	if !loop.Paused {
-		t.Fatal("pause key did not pause the loop")
+		t.Fatal("the Pause/Break key did not pause the loop")
 	}
 	app.Key("pause")
 	if loop.Paused {
-		t.Fatal("pause key did not resume the loop")
+		t.Fatal("the Pause/Break key did not resume the loop")
 	}
 
 	const step = 0.125
@@ -288,10 +297,52 @@ func TestLoopControlKeysDrivePauseAndTimeScale(t *testing.T) {
 		t.Fatalf("TimeScale after four slower keys = %v, want the 1/8 floor %v", loop.TimeScale, step)
 	}
 	for range 6 {
-		app.Key("shift+=")
+		app.Key("=")
 	}
 	if loop.TimeScale != 4 {
-		t.Fatalf("TimeScale after six faster keys = %v, want the 4x ceiling", loop.TimeScale)
+		t.Fatalf("TimeScale after six '=' keys = %v, want the 4x ceiling", loop.TimeScale)
+	}
+	loop.SetTimeScale(1)
+	app.Key("shift+=")
+	if loop.TimeScale != 2 {
+		t.Fatalf("TimeScale after Shift+= = %v, want 2", loop.TimeScale)
+	}
+}
+
+// TestReboundLoopKeysReplaceDefaults checks that a key passed through Options replaces the defaults instead of adding to them.
+func TestReboundLoopKeysReplaceDefaults(t *testing.T) {
+	dbg := gamedebug.New(gamedebug.Options{PauseKey: "f9", FasterKey: "ctrl+="})
+	loop := &game.Loop{Rate: 60, Update: func(time.Duration) {}}
+	dbg.WrapLoop(loop)
+	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
+		loop.Run(cx)
+		return core.View{
+			Style:    core.Style{Width: core.Pt(400), Height: core.Pt(300)},
+			Children: []core.Node{dbg.View(cx)},
+		}
+	})
+
+	app.Key("f9")
+	if !loop.Paused {
+		t.Fatal("the rebound F9 key did not pause the loop")
+	}
+	app.Key("f8")
+	app.Key("pause")
+	if !loop.Paused {
+		t.Fatal("a default pause key fired after Options.PauseKey rebound the control")
+	}
+	app.Key("f9")
+	if loop.Paused {
+		t.Fatal("the rebound F9 key did not resume the loop")
+	}
+
+	app.Key("=")
+	if loop.TimeScale != 0 {
+		t.Fatalf("the default '=' key changed TimeScale to %v after Options.FasterKey rebound the control", loop.TimeScale)
+	}
+	app.Key("ctrl+=")
+	if loop.TimeScale != 2 {
+		t.Fatalf("TimeScale after the rebound ctrl+= key = %v, want 2", loop.TimeScale)
 	}
 }
 

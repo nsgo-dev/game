@@ -17,13 +17,17 @@ import (
 
 // The overlay's default loop control keys and the time scale limits its slower and faster controls clamp to.
 const (
-	defaultPauseKey  = "pause"
 	defaultStepKey   = "f10"
 	defaultSlowerKey = "-"
-	defaultFasterKey = "shift+="
 	minLoopTimeScale = 1.0 / 8
 	maxLoopTimeScale = 4
 )
+
+// The pause control binds a key named on every target alongside "pause": NSGo names the Pause/Break key "pause" only in a browser, and the macOS, Windows and Linux keymaps leave it unnamed, so "pause" alone never fires there. F8 is named on every target.
+var defaultPauseKeys = []string{"f8", "pause"}
+
+// The faster control binds "=" alongside "shift+=": desktop keymaps report Shift+Equal as "shift+=", while a browser reports it as the "+" key with Shift held, whose name becomes "shift++" and which no binding can express. The unshifted "=" is named on every target.
+var defaultFasterKeys = []string{"=", "shift+="}
 
 // Enabled reports whether debug overlays are compiled into this build. It is true in default builds and false with -tags release.
 func Enabled() bool { return true }
@@ -146,17 +150,21 @@ func (o *Overlay) bindLoopKeys(cx *core.Scope) {
 		return
 	}
 	o.keysBound = true
-	cx.OnKey(bindingKey(o.opts.PauseKey, defaultPauseKey), o.TogglePause)
-	cx.OnKey(bindingKey(o.opts.StepKey, defaultStepKey), o.stepWhilePaused)
-	cx.OnKey(bindingKey(o.opts.SlowerKey, defaultSlowerKey), o.slower)
-	cx.OnKey(bindingKey(o.opts.FasterKey, defaultFasterKey), o.faster)
+	bindKeys(cx, o.opts.PauseKey, defaultPauseKeys, o.TogglePause)
+	bindKeys(cx, o.opts.StepKey, []string{defaultStepKey}, o.stepWhilePaused)
+	bindKeys(cx, o.opts.SlowerKey, []string{defaultSlowerKey}, o.slower)
+	bindKeys(cx, o.opts.FasterKey, defaultFasterKeys, o.faster)
 }
 
-func bindingKey(given, fallback string) string {
+// bindKeys binds fn to the key given through Options, or to every default key when it is empty.
+func bindKeys(cx *core.Scope, given string, defaults []string, fn func()) {
+	keys := defaults
 	if key := strings.TrimSpace(given); key != "" {
-		return key
+		keys = []string{key}
 	}
-	return fallback
+	for _, key := range keys {
+		cx.OnKey(key, fn)
+	}
 }
 
 // Paused reports whether the wrapped loop is paused, and false when no loop is wrapped.

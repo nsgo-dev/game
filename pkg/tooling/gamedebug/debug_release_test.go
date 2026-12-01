@@ -136,12 +136,16 @@ func TestReleaseBuildIsDisabledZeroCostStub(t *testing.T) {
 		t.Fatal("debug-overlay exists in release build")
 	}
 
+	if dbg.Paused() {
+		t.Fatal("Paused() = true in release build, want false")
+	}
+	dbg.TogglePause()
 	app.Key("F3")
 	if dbg.Visible() || app.Exists("debug-overlay") {
 		t.Fatal("pressing F3 showed overlay in release build")
 	}
 	// The loop control keys and panel are stripped too: nothing pauses, steps or rescales the loop.
-	for _, key := range []string{"pause", "F10", "-", "shift+="} {
+	for _, key := range []string{"f8", "pause", "F10", "-", "=", "shift+="} {
 		app.Key(key)
 	}
 	if loop.Paused || loop.TimeScale != 0 {

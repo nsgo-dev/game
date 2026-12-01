@@ -60,12 +60,12 @@ return core.View{
 
 | Key | Action |
 | --- | --- |
-| `Pause`/`Break` | Pause or resume the wrapped loop |
+| `F8`, or `Pause`/`Break` in a browser | Pause or resume the wrapped loop |
 | `F10` | Run one fixed update while the loop is paused |
 | `-` | Halve `TimeScale`, down to 1/8 |
-| `Shift+=` (the `+` key) | Double `TimeScale`, up to 4 |
+| `=` or `Shift+=` | Double `TimeScale`, up to 4 |
 
-Pass `Options.PauseKey`, `StepKey`, `SlowerKey` and `FasterKey` to rebind any of them. The keys wait for a wrapped loop: an overlay mounted before `WrapLoop` takes none of the game's keys, and the step key never queues a step while the loop runs. Keyboards without a Pause/Break key, such as most laptop keyboards, and the `F10` media key on some Macs use the panel buttons or the console commands instead. The panel shows `Paused` or `Running` with the current scale and carries `Pause`/`Resume`, `Step`, `Slower` and `Faster` buttons, so a touch screen or the mouse drives the same controls; its rest accepts presses through to the game.
+Pass `Options.PauseKey`, `StepKey`, `SlowerKey` and `FasterKey` to rebind any of them. The keys wait for a wrapped loop: an overlay mounted before `WrapLoop` takes none of the game's keys, and the step key never queues a step while the loop runs. The pause control binds both `F8` and `Pause`/`Break` because NSGo names the Pause/Break key `pause` only in a browser; native macOS, Windows and Linux keymaps leave it unnamed, while `F8` is named on every target (on Macs whose top row acts as media keys, hold `Fn` or enable standard function keys). The faster control binds both `=` and `Shift+=` because a browser reports Shift+Equal as the `+` key with Shift held, which no binding can express, while the unshifted `=` is named on every target. Keyboards without a Pause/Break key, and Macs where `F10` is a media key, use the panel buttons or the console commands instead. The panel shows `Paused` or `Running` with the current scale and carries `Pause`/`Resume`, `Step`, `Slower` and `Faster` buttons, so a touch screen or the mouse drives the same controls; its rest accepts presses through to the game.
 
 The console gets `pause`, `step` and `timescale` built-ins from the same `WrapLoop`:
 

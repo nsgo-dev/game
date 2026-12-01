@@ -47,6 +47,12 @@ func (*Overlay) NoteFrameCause(string) {}
 // WrapLoop is a no-op in release builds.
 func (*Overlay) WrapLoop(*game.Loop) {}
 
+// Paused always reports false in release builds, where no loop is wrapped.
+func (*Overlay) Paused() bool { return false }
+
+// TogglePause is a no-op in release builds.
+func (*Overlay) TogglePause() {}
+
 // SetPaused is a no-op in release builds.
 func (*Overlay) SetPaused(bool) {}
 
