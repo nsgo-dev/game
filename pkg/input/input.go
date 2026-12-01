@@ -123,11 +123,25 @@ type Actions struct {
 
 	controllerLoss controllerLossState
 
-	// Mapping contexts pushed with PushContext, highest precedence first, the bindings evaluated while any is pushed (see liveBindings), and the vectors bound with BindVector.
-	contexts []pushedContext
-	ctxSeq   uint64
-	live     map[string][]Input
-	vectors  map[string]VectorBinding
+	// Mapping contexts pushed with PushContext, highest precedence first, the bindings evaluated while any is pushed (see liveBindings), fixed-step trigger/modifier state, and the vectors bound with BindVector / BindVectorSpec.
+	contexts            []pushedContext
+	ctxSeq              uint64
+	live                map[string][]Input
+	bindingMeta         map[string][]ActionBinding
+	liveActionBindings  map[string][]ActionBinding
+	hasTriggers         bool
+	hasModifiers        bool
+	triggerOrder        []string
+	chordCycle          map[string]bool
+	triggerState        map[string][]bindingTriggerState
+	phases              map[string]ActionPhase
+	bindingRaw          map[string][]bool
+	bindingLatched      map[string][]bool
+	actionDirectLatched map[string]bool
+	vectors             map[string]VectorBinding
+	vectorSpecs         map[string]VectorSpec
+	vectorMods          map[string][]Modifier
+	unboundVectors      map[string]bool
 
 	// look is the player's look preferences set with ApplyControlSettings, applied to stick, pointer and motion axes as they are read.
 	look lookPrefs
@@ -200,6 +214,7 @@ func (a *Actions) Bind(name string, inputs ...Input) {
 		list[i] = normalizeInput(in)
 	}
 	a.bindings[name] = list
+	delete(a.bindingMeta, name)
 	delete(a.unboundActions, name)
 	a.rebuildLive()
 	if a.rawActive == nil {
@@ -212,6 +227,7 @@ func (a *Actions) Bind(name string, inputs ...Input) {
 // Unbind removes all inputs bound to name. Save records the unbinding so a later Load keeps name unbound rather than restoring a default.
 func (a *Actions) Unbind(name string) {
 	delete(a.bindings, name)
+	delete(a.bindingMeta, name)
 	a.rebuildLive()
 	if _, live := a.liveBindings()[name]; live {
 		a.rawActive[name] = a.activeNow(name)
@@ -275,6 +291,12 @@ func (a *Actions) Trigger(name string) {
 		a.latched = make(map[string]bool)
 	}
 	a.latched[name] = true
+	if a.hasTriggers || a.hasModifiers {
+		if a.actionDirectLatched == nil {
+			a.actionDirectLatched = make(map[string]bool)
+		}
+		a.actionDirectLatched[name] = true
+	}
 	a.wake()
 }
 
@@ -294,6 +316,12 @@ func (a *Actions) Press(name string) {
 			a.latched = make(map[string]bool)
 		}
 		a.latched[name] = true
+		if a.hasTriggers || a.hasModifiers {
+			if a.actionDirectLatched == nil {
+				a.actionDirectLatched = make(map[string]bool)
+			}
+			a.actionDirectLatched[name] = true
+		}
 	}
 	if a.rawActive == nil {
 		a.rawActive = make(map[string]bool)
@@ -360,6 +388,12 @@ func (a *Actions) ActionNames() []string {
 	for _, ax := range a.axes {
 		add(ax.negative)
 		add(ax.positive)
+	}
+	for _, vs := range a.vectorSpecs {
+		add(vs.Left)
+		add(vs.Right)
+		add(vs.Up)
+		add(vs.Down)
 	}
 	for _, pad := range a.pads {
 		pad.eachAction(add)
@@ -506,6 +540,8 @@ func (a *Actions) Step() {
 
 	if a.hasAssists() || len(a.assistState) > 0 {
 		a.stepWithAssists()
+	} else if a.hasTriggers || a.hasModifiers {
+		a.stepTriggers()
 	} else {
 		bindings := a.liveBindings()
 		if (len(bindings) > 0 || len(a.latched) > 0 || len(a.pads) > 0 || len(a.injectedHeld) > 0) && a.curr == nil {
@@ -578,64 +614,96 @@ func (a *Actions) stepWithAssists() {
 	minPressSteps := durationToSteps(a.assists.MinPress, rate)
 	acceptDelaySteps := durationToSteps(a.assists.AcceptDelay, rate)
 
-	// Collect every action that has a binding, virtual pad button, injected hold,
-	// pending latch, or live assist state.
-	bindings := a.liveBindings()
-	rawHeld := make(map[string]bool, len(bindings)+len(a.injectedHeld)+len(a.latched)+len(a.assistState))
-	for name := range bindings {
-		now := a.activeNow(name)
-		if a.rawActive != nil {
-			a.rawActive[name] = now
+	var rawHeld map[string]bool
+	var rawLatched map[string]bool
+	if a.hasTriggers || a.hasModifiers {
+		a.stepTriggers()
+		rawHeld = make(map[string]bool, len(a.curr)+len(a.assistState)+len(a.triggerOrder))
+		rawLatched = make(map[string]bool, len(a.stepLatched))
+		for _, name := range a.triggerOrder {
+			rawHeld[name] = a.curr[name]
 		}
-		rawHeld[name] = now
-	}
-	for _, pad := range a.pads {
-		pad.eachAction(func(name string) {
-			if name == "" {
-				return
+		for name, pressed := range a.curr {
+			if pressed {
+				rawHeld[name] = true
 			}
-			if _, bound := bindings[name]; !bound {
-				now := a.padPressed(name)
-				if a.rawActive != nil {
-					a.rawActive[name] = now
-				}
-				if now {
-					rawHeld[name] = true
-				} else if _, exists := rawHeld[name]; !exists {
+		}
+		for name, ok := range a.stepLatched {
+			if ok {
+				rawLatched[name] = true
+				if _, exists := rawHeld[name]; !exists {
 					rawHeld[name] = false
 				}
 			}
-		})
-		pad.eachAxis(a.recordPadAxis)
-	}
-	for _, pad := range a.pads {
-		pad.endStep()
-	}
-	for name, held := range a.injectedHeld {
-		if held {
-			rawHeld[name] = true
-		} else if _, exists := rawHeld[name]; !exists {
-			rawHeld[name] = false
 		}
-	}
-	for name, ok := range a.latched {
-		if ok {
+		for name := range a.assistState {
 			if _, exists := rawHeld[name]; !exists {
 				rawHeld[name] = false
 			}
 		}
-	}
-	for name := range a.assistState {
-		if _, exists := rawHeld[name]; !exists {
-			rawHeld[name] = false
+		clear(a.curr)
+		clear(a.stepLatched)
+	} else {
+		// Collect every action that has a binding, virtual pad button, injected hold,
+		// pending latch, or live assist state.
+		bindings := a.liveBindings()
+		rawHeld = make(map[string]bool, len(bindings)+len(a.injectedHeld)+len(a.latched)+len(a.assistState))
+		for name := range bindings {
+			now := a.activeNow(name)
+			if a.rawActive != nil {
+				a.rawActive[name] = now
+			}
+			rawHeld[name] = now
 		}
+		for _, pad := range a.pads {
+			pad.eachAction(func(name string) {
+				if name == "" {
+					return
+				}
+				if _, bound := bindings[name]; !bound {
+					now := a.padPressed(name)
+					if a.rawActive != nil {
+						a.rawActive[name] = now
+					}
+					if now {
+						rawHeld[name] = true
+					} else if _, exists := rawHeld[name]; !exists {
+						rawHeld[name] = false
+					}
+				}
+			})
+			pad.eachAxis(a.recordPadAxis)
+		}
+		for _, pad := range a.pads {
+			pad.endStep()
+		}
+		for name, held := range a.injectedHeld {
+			if held {
+				rawHeld[name] = true
+			} else if _, exists := rawHeld[name]; !exists {
+				rawHeld[name] = false
+			}
+		}
+		for name, ok := range a.latched {
+			if ok {
+				if _, exists := rawHeld[name]; !exists {
+					rawHeld[name] = false
+				}
+			}
+		}
+		for name := range a.assistState {
+			if _, exists := rawHeld[name]; !exists {
+				rawHeld[name] = false
+			}
+		}
+		rawLatched = a.latched
 	}
 
 	if len(rawHeld) > 0 && a.curr == nil {
 		a.curr = make(map[string]bool, len(rawHeld))
 	}
 	for name, held := range rawHeld {
-		outPressed, outRising := a.evaluateAssistAction(name, held, a.latched[name], minPressSteps, acceptDelaySteps, rate)
+		outPressed, outRising := a.evaluateAssistAction(name, held, rawLatched[name], minPressSteps, acceptDelaySteps, rate)
 		if outPressed {
 			a.curr[name] = true
 		}
@@ -684,6 +752,8 @@ func (a *Actions) Reset() {
 	clear(a.injectedAxes)
 	clear(a.injectedAxisSnap)
 	clear(a.assistState)
+	a.resetTriggerState()
+	clear(a.actionDirectLatched)
 	for _, pad := range a.pads {
 		pad.Reset()
 	}
@@ -719,10 +789,18 @@ func (a *Actions) Axis(name string) float64 {
 	if ax, ok := a.axes[name]; ok {
 		hasAxis = true
 		if ax.negative != "" && a.Pressed(ax.negative) {
-			v -= 1
+			if a.hasModifiers {
+				v -= a.actionScalar(ax.negative)
+			} else {
+				v -= 1
+			}
 		}
 		if ax.positive != "" && a.Pressed(ax.positive) {
-			v += 1
+			if a.hasModifiers {
+				v += a.actionScalar(ax.positive)
+			} else {
+				v += 1
+			}
 		}
 	}
 	if _, ok := a.motionAxes[name]; ok {
@@ -749,6 +827,9 @@ func (a *Actions) Axis(name string) float64 {
 		return clampUnit(v)
 	}
 	if a.Pressed(name) {
+		if a.hasModifiers {
+			return a.actionScalar(name)
+		}
 		return 1
 	}
 	return 0
@@ -987,6 +1068,11 @@ func (a *Actions) syncRaw() bool {
 			}
 			a.rawActive[name] = now
 		})
+	}
+	if a.hasTriggers || a.hasModifiers {
+		if a.syncBindingRaw() {
+			changed = true
+		}
 	}
 	return changed
 }

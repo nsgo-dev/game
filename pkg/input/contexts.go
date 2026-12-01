@@ -3,10 +3,7 @@ package input
 import (
 	"cmp"
 	"maps"
-	"math"
 	"slices"
-
-	"github.com/nsgo-dev/game/pkg/math2d"
 )
 
 // InputContext is a named set of action bindings for one mode of play, such as walking, driving or a menu, pushed onto an Actions with PushContext.
@@ -19,37 +16,97 @@ type InputContext struct {
 	Priority int
 	// Bindings maps action names to the physical inputs that drive them while the context is enabled.
 	Bindings map[string][]Input
+	// ActionBindings maps action names to bindings with optional fixed-step triggers and value modifiers while the context is enabled.
+	// When an action appears in both Bindings and ActionBindings, Bindings entries are evaluated first followed by ActionBindings entries.
+	ActionBindings map[string][]ActionBinding
 }
 
 type pushedContext struct {
-	name     string
-	priority int
-	seq      uint64
-	enabled  bool
-	bindings map[string][]Input
+	name           string
+	priority       int
+	seq            uint64
+	enabled        bool
+	bindings       map[string][]Input
+	actionBindings map[string][]ActionBinding
+	unboundActions map[string]bool
 }
 
-// PushContext adds c to a, enabled, replacing any context already pushed under c.Name. A context with an empty name is ignored. a keeps its own copy of c.Bindings.
+func buildContextLayer(plain map[string][]Input, rich map[string][]ActionBinding) (map[string][]Input, map[string][]ActionBinding) {
+	names := make(map[string]struct{}, len(plain)+len(rich))
+	for name, inputs := range plain {
+		if name != "" && len(inputs) > 0 {
+			names[name] = struct{}{}
+		}
+	}
+	for name, list := range rich {
+		if name != "" && len(list) > 0 {
+			names[name] = struct{}{}
+		}
+	}
+	if len(names) == 0 {
+		return nil, nil
+	}
+	outPlain := make(map[string][]Input, len(names))
+	var outRich map[string][]ActionBinding
+	for name := range names {
+		p := plain[name]
+		r := rich[name]
+		inputs := make([]Input, 0, len(p)+len(r))
+		var combined []ActionBinding
+		hasMeta := actionBindingHasMeta(r)
+		if hasMeta {
+			combined = make([]ActionBinding, 0, len(p)+len(r))
+		}
+		for _, in := range p {
+			n := normalizeInput(in)
+			inputs = append(inputs, n)
+			if hasMeta {
+				combined = append(combined, ActionBinding{Input: n})
+			}
+		}
+		for _, ab := range r {
+			cp := cloneActionBinding(ab)
+			inputs = append(inputs, cp.Input)
+			if hasMeta {
+				combined = append(combined, cp)
+			}
+		}
+		if len(inputs) > 0 {
+			outPlain[name] = inputs
+		}
+		if hasMeta && len(combined) > 0 {
+			if outRich == nil {
+				outRich = make(map[string][]ActionBinding)
+			}
+			outRich[name] = combined
+		}
+	}
+	return outPlain, outRich
+}
+
+// PushContext adds c to a, enabled, replacing any context already pushed under c.Name. A context with an empty name is ignored. a keeps its own copy of c.Bindings and c.ActionBindings.
 func (a *Actions) PushContext(c InputContext) {
 	if a == nil || c.Name == "" {
 		return
 	}
-	bindings := make(map[string][]Input, len(c.Bindings))
-	for name, inputs := range c.Bindings {
-		if name == "" || len(inputs) == 0 {
-			continue
-		}
-		list := make([]Input, len(inputs))
-		for i, in := range inputs {
-			list[i] = normalizeInput(in)
-		}
-		bindings[name] = list
-	}
+	bindings, actionBindings := buildContextLayer(c.Bindings, c.ActionBindings)
 	before := a.liveBindings()
 	a.ctxSeq++
-	pc := pushedContext{name: c.Name, priority: c.Priority, seq: a.ctxSeq, enabled: true, bindings: bindings}
+	pc := pushedContext{
+		name:           c.Name,
+		priority:       c.Priority,
+		seq:            a.ctxSeq,
+		enabled:        true,
+		bindings:       bindings,
+		actionBindings: actionBindings,
+	}
 	a.contexts = slices.DeleteFunc(a.contexts, func(p pushedContext) bool { return p.name == c.Name })
 	a.contexts = append(a.contexts, pc)
+	a.sortContexts()
+	a.contextsChanged(before)
+}
+
+func (a *Actions) sortContexts() {
 	// Highest priority first; among equal priorities the latest push first.
 	slices.SortStableFunc(a.contexts, func(x, y pushedContext) int {
 		if x.priority != y.priority {
@@ -57,7 +114,6 @@ func (a *Actions) PushContext(c InputContext) {
 		}
 		return cmp.Compare(y.seq, x.seq)
 	})
-	a.contextsChanged(before)
 }
 
 // PopContext removes the context pushed under name and reports whether there was one.
@@ -106,6 +162,143 @@ func (a *Actions) Contexts() []string {
 	return out
 }
 
+// AllContexts returns the names of all pushed contexts (enabled and disabled), highest precedence first.
+func (a *Actions) AllContexts() []string {
+	if a == nil || len(a.contexts) == 0 {
+		return nil
+	}
+	out := make([]string, len(a.contexts))
+	for i, c := range a.contexts {
+		out[i] = c.name
+	}
+	return out
+}
+
+// BindInContext replaces action's bindings inside the pushed context contextName with inputs, and reports whether contextName exists. Calling with no inputs unbinds action inside that context.
+func (a *Actions) BindInContext(contextName, action string, inputs ...Input) bool {
+	if a == nil || contextName == "" || action == "" {
+		return false
+	}
+	i := slices.IndexFunc(a.contexts, func(p pushedContext) bool { return p.name == contextName })
+	if i < 0 {
+		return false
+	}
+	if len(inputs) == 0 {
+		return a.UnbindInContext(contextName, action)
+	}
+	before := a.liveBindings()
+	c := &a.contexts[i]
+	if c.bindings == nil {
+		c.bindings = make(map[string][]Input)
+	}
+	list := make([]Input, len(inputs))
+	for j, in := range inputs {
+		list[j] = normalizeInput(in)
+	}
+	c.bindings[action] = list
+	delete(c.actionBindings, action)
+	delete(c.unboundActions, action)
+	a.contextsChanged(before)
+	return true
+}
+
+// BindActionInContext replaces action's bindings (with triggers and modifiers) inside the pushed context contextName, and reports whether contextName exists. Calling with no bindings unbinds action inside that context.
+func (a *Actions) BindActionInContext(contextName, action string, bindings ...ActionBinding) bool {
+	if a == nil || contextName == "" || action == "" {
+		return false
+	}
+	i := slices.IndexFunc(a.contexts, func(p pushedContext) bool { return p.name == contextName })
+	if i < 0 {
+		return false
+	}
+	if len(bindings) == 0 {
+		return a.UnbindInContext(contextName, action)
+	}
+	before := a.liveBindings()
+	c := &a.contexts[i]
+	cloned := cloneActionBindings(bindings)
+	inputs := make([]Input, len(cloned))
+	for j, b := range cloned {
+		inputs[j] = b.Input
+	}
+	if c.bindings == nil {
+		c.bindings = make(map[string][]Input)
+	}
+	c.bindings[action] = inputs
+	if actionBindingHasMeta(cloned) {
+		if c.actionBindings == nil {
+			c.actionBindings = make(map[string][]ActionBinding)
+		}
+		c.actionBindings[action] = cloned
+	} else {
+		delete(c.actionBindings, action)
+	}
+	delete(c.unboundActions, action)
+	a.contextsChanged(before)
+	return true
+}
+
+// UnbindInContext removes action from the pushed context contextName and records the unbinding so Save and Load keep action unbound in that context. It reports whether contextName exists.
+func (a *Actions) UnbindInContext(contextName, action string) bool {
+	if a == nil || contextName == "" || action == "" {
+		return false
+	}
+	i := slices.IndexFunc(a.contexts, func(p pushedContext) bool { return p.name == contextName })
+	if i < 0 {
+		return false
+	}
+	before := a.liveBindings()
+	c := &a.contexts[i]
+	delete(c.bindings, action)
+	delete(c.actionBindings, action)
+	if c.unboundActions == nil {
+		c.unboundActions = make(map[string]bool)
+	}
+	c.unboundActions[action] = true
+	a.contextsChanged(before)
+	return true
+}
+
+// ContextBindings returns a copy of action's physical Inputs in the pushed context contextName, or nil if the context or action is absent.
+func (a *Actions) ContextBindings(contextName, action string) []Input {
+	if a == nil {
+		return nil
+	}
+	i := slices.IndexFunc(a.contexts, func(p pushedContext) bool { return p.name == contextName })
+	if i < 0 {
+		return nil
+	}
+	in := a.contexts[i].bindings[action]
+	if len(in) == 0 {
+		return nil
+	}
+	return slices.Clone(in)
+}
+
+// ContextActionBindings returns a deep copy of action's ActionBindings (including triggers and modifiers) in the pushed context contextName, or nil if the context or action is absent.
+func (a *Actions) ContextActionBindings(contextName, action string) []ActionBinding {
+	if a == nil {
+		return nil
+	}
+	i := slices.IndexFunc(a.contexts, func(p pushedContext) bool { return p.name == contextName })
+	if i < 0 {
+		return nil
+	}
+	c := &a.contexts[i]
+	if meta := c.actionBindings[action]; len(meta) > 0 {
+		return cloneActionBindings(meta)
+	}
+	in := c.bindings[action]
+	if len(in) == 0 {
+		return nil
+	}
+	out := make([]ActionBinding, len(in))
+	for j, v := range in {
+		out[j] = ActionBinding{Input: v}
+	}
+	return out
+}
+
 // liveBindings returns the bindings a evaluates: those made with Bind while no context is pushed, and otherwise the merge of the enabled contexts and those made with Bind after consumption.
 func (a *Actions) liveBindings() map[string][]Input {
 	if len(a.contexts) == 0 {
@@ -114,22 +307,87 @@ func (a *Actions) liveBindings() map[string][]Input {
 	return a.live
 }
 
+func (a *Actions) anyLayerHasMeta() bool {
+	if len(a.bindingMeta) > 0 {
+		return true
+	}
+	for _, c := range a.contexts {
+		if c.enabled && len(c.actionBindings) > 0 {
+			return true
+		}
+	}
+	return false
+}
+
 // rebuildLive recomputes a.live from the enabled contexts, in precedence order, and then the bindings made with Bind, dropping every Input that a layer of higher precedence binds.
 func (a *Actions) rebuildLive() {
+	hasMeta := a.anyLayerHasMeta()
 	if len(a.contexts) == 0 {
 		a.live = nil
+		if !hasMeta {
+			a.rebuildTriggerState(nil)
+			return
+		}
+		liveMeta := make(map[string][]ActionBinding, len(a.bindings))
+		for _, name := range slices.Sorted(maps.Keys(a.bindings)) {
+			if meta := a.bindingMeta[name]; len(meta) > 0 {
+				liveMeta[name] = cloneActionBindings(meta)
+			} else {
+				list := a.bindings[name]
+				out := make([]ActionBinding, len(list))
+				for i, in := range list {
+					out[i] = ActionBinding{Input: in}
+				}
+				liveMeta[name] = out
+			}
+		}
+		a.rebuildTriggerState(liveMeta)
 		return
 	}
+
 	live := make(map[string][]Input)
+	var liveMeta map[string][]ActionBinding
+	if hasMeta {
+		liveMeta = make(map[string][]ActionBinding)
+	}
 	var claimed []Input
-	layer := func(b map[string][]Input) {
+	layer := func(b map[string][]Input, meta map[string][]ActionBinding) {
 		var added []Input
 		for _, name := range slices.Sorted(maps.Keys(b)) {
-			for _, in := range b[name] {
+			rich := meta[name]
+			inputs := b[name]
+			if len(rich) > 0 {
+				for _, ab := range rich {
+					if slices.Contains(claimed, ab.Input) {
+						continue
+					}
+					if !slices.Contains(live[name], ab.Input) {
+						live[name] = append(live[name], ab.Input)
+					}
+					if hasMeta {
+						dup := false
+						for _, existing := range liveMeta[name] {
+							if equalActionBinding(existing, ab) {
+								dup = true
+								break
+							}
+						}
+						if !dup {
+							liveMeta[name] = append(liveMeta[name], cloneActionBinding(ab))
+						}
+					}
+					added = append(added, ab.Input)
+				}
+				continue
+			}
+			for _, in := range inputs {
 				if slices.Contains(claimed, in) || slices.Contains(live[name], in) {
 					continue
 				}
 				live[name] = append(live[name], in)
+				if hasMeta {
+					liveMeta[name] = append(liveMeta[name], ActionBinding{Input: in})
+				}
 				added = append(added, in)
 			}
 		}
@@ -138,11 +396,12 @@ func (a *Actions) rebuildLive() {
 	}
 	for _, c := range a.contexts {
 		if c.enabled {
-			layer(c.bindings)
+			layer(c.bindings, c.actionBindings)
 		}
 	}
-	layer(a.bindings)
+	layer(a.bindings, a.bindingMeta)
 	a.live = live
+	a.rebuildTriggerState(liveMeta)
 }
 
 // contextsChanged rebuilds the live bindings after a context change, given the live bindings from before it, and resamples every action without latching a press, as Bind does, forgetting the state of actions that are no longer bound.
@@ -162,61 +421,4 @@ func (a *Actions) contextsChanged(before map[string][]Input) {
 		a.rawActive[name] = a.activeNow(name)
 	}
 	a.wake()
-}
-
-// VectorBinding reads a two-dimensional action from two axes, such as axes bound with BindAxis over four movement actions or with BindGamepadAxis over one stick.
-type VectorBinding struct {
-	// X and Y name the axes, read with Axis, for the vector's components.
-	X, Y string
-	// Raw, when true, returns the two axis values as read. By default a vector longer than 1, such as two digital axes held at once, is scaled back to length 1, so a diagonal is no faster than a straight line; a shorter vector, such as a partly tilted stick, is returned as read.
-	Raw bool
-}
-
-// BindVector binds vector name to b, replacing any previous binding for name. Calling BindVector with empty X and Y unbinds name.
-func (a *Actions) BindVector(name string, b VectorBinding) {
-	if a == nil || name == "" {
-		return
-	}
-	if b.X == "" && b.Y == "" {
-		delete(a.vectors, name)
-		return
-	}
-	if a.vectors == nil {
-		a.vectors = make(map[string]VectorBinding)
-	}
-	a.vectors[name] = b
-}
-
-// VectorBinding returns the binding of vector name.
-func (a *Actions) VectorBinding(name string) (VectorBinding, bool) {
-	if a == nil {
-		return VectorBinding{}, false
-	}
-	b, ok := a.vectors[name]
-	return b, ok
-}
-
-// Vector returns the value of vector name for the current step, as VectorBinding describes, or the zero vector if name is unbound.
-func (a *Actions) Vector(name string) math2d.Vec2 {
-	if a == nil {
-		return math2d.Vec2{}
-	}
-	b, ok := a.vectors[name]
-	if !ok {
-		return math2d.Vec2{}
-	}
-	var x, y float64
-	if b.X != "" {
-		x = a.Axis(b.X)
-	}
-	if b.Y != "" {
-		y = a.Axis(b.Y)
-	}
-	if !b.Raw {
-		if l := math.Hypot(x, y); l > 1 {
-			x /= l
-			y /= l
-		}
-	}
-	return math2d.Vec2{X: float32(x), Y: float32(y)}
 }

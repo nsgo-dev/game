@@ -2273,6 +2273,8 @@ strings:
   inputMap.addAxisLabel: 添加轴
   inputMap.addBinding: 添加绑定
   inputMap.addBindingLabel: 添加输入绑定
+  inputMap.addContext: 添加上下文
+  inputMap.addContextLabel: 添加映射上下文
   inputMap.addGamepadLabel: 添加手柄轴
   inputMap.addMotionLabel: 添加体感轴
   inputMap.axial: 轴向
@@ -2290,15 +2292,23 @@ strings:
   inputMap.cancelKeyCaptureLabel: 取消按键捕获
   inputMap.close: 关闭
   inputMap.closeLabel: 关闭输入映射
+  inputMap.contextActionCount: '{count} 个动作'
+  inputMap.contextEnabled: 启用
+  inputMap.contextEnabledLabel: 启用上下文 {context}
+  inputMap.contextPriority: 优先级
+  inputMap.contextPriorityLabel: 上下文 {context} 优先级
+  inputMap.contextsHeading: 映射上下文
   inputMap.deadZone: 死区
   inputMap.deleteActionLabel: 删除动作 {action}
   inputMap.deleteAxisLabel: 删除轴 {axis}
+  inputMap.deleteContextLabel: 删除上下文 {context}
   inputMap.deleteGamepadLabel: 删除手柄轴 {axis}
   inputMap.deleteMotionLabel: 删除体感轴 {axis}
   inputMap.editTriggersLabel: 编辑 {action} 的触发器
   inputMap.emptyActions: 暂无动作。添加一个动作即可绑定按键、手柄或区域。
   inputMap.emptyAxes: 暂无动作轴。
   inputMap.emptyBindings: 暂无绑定。点击“按下按键”或添加一条绑定。
+  inputMap.emptyContexts: 暂无映射上下文。添加一个上下文以按优先级分层管理绑定。
   inputMap.emptyGamepadAxes: 暂无手柄摇杆轴。
   inputMap.emptyMotion: 暂无体感轴。
   inputMap.gamepadFieldLabel: 手柄轴 {index} {field}
@@ -2325,6 +2335,8 @@ strings:
   inputMap.newAxisNamePlaceholder: 轴名称
   inputMap.newAxisNegLabel: 新轴负向动作
   inputMap.newAxisPosLabel: 新轴正向动作
+  inputMap.newContextNameLabel: 新上下文名称
+  inputMap.newContextNamePlaceholder: 上下文名称
   inputMap.newGamepadNameLabel: 新手柄轴名称
   inputMap.newGamepadNamePlaceholder: 摇杆
   inputMap.newGamepadStickLabel: 新手柄摇杆轴
@@ -2361,6 +2373,7 @@ strings:
   inputMap.statusCapturePrompt: 请按下任意键以绑定到“{action}”...
   inputMap.tab.actions: 动作
   inputMap.tab.axes: 轴
+  inputMap.tab.contexts: 上下文
   inputMap.triggerMouseButton: 鼠标 {button}
   inputMap.triggerMouseRegion: 鼠标区域
   inputMap.triggerTouchRegion: 触屏区域

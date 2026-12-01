@@ -2273,6 +2273,8 @@ strings:
   inputMap.addAxisLabel: Add Axis
   inputMap.addBinding: Add Binding
   inputMap.addBindingLabel: Add input binding
+  inputMap.addContext: Add Context
+  inputMap.addContextLabel: Add Mapping Context
   inputMap.addGamepadLabel: Add Gamepad Axis
   inputMap.addMotionLabel: Add Motion Axis
   inputMap.axial: Axial
@@ -2290,15 +2292,23 @@ strings:
   inputMap.cancelKeyCaptureLabel: Cancel key capture
   inputMap.close: Close
   inputMap.closeLabel: Close Input map
+  inputMap.contextActionCount: '{count} action(s)'
+  inputMap.contextEnabled: Enabled
+  inputMap.contextEnabledLabel: Enable Context {context}
+  inputMap.contextPriority: Priority
+  inputMap.contextPriorityLabel: Context {context} Priority
+  inputMap.contextsHeading: MAPPING CONTEXTS
   inputMap.deadZone: DeadZone
   inputMap.deleteActionLabel: Delete Action {action}
   inputMap.deleteAxisLabel: Delete Axis {axis}
+  inputMap.deleteContextLabel: Delete Context {context}
   inputMap.deleteGamepadLabel: Delete Gamepad Axis {axis}
   inputMap.deleteMotionLabel: Delete Motion Axis {axis}
   inputMap.editTriggersLabel: Edit triggers for {action}
   inputMap.emptyActions: No actions yet. Add an action to bind keys, gamepad or regions.
   inputMap.emptyAxes: No action axes.
   inputMap.emptyBindings: No bindings yet. Press "Press a key" or add a binding.
+  inputMap.emptyContexts: No mapping contexts yet. Add a context to layer prioritized bindings.
   inputMap.emptyGamepadAxes: No gamepad stick axes.
   inputMap.emptyMotion: No motion axes.
   inputMap.gamepadFieldLabel: Gamepad Axis {index} {field}
@@ -2325,6 +2335,8 @@ strings:
   inputMap.newAxisNamePlaceholder: Axis
   inputMap.newAxisNegLabel: New Axis Negative Action
   inputMap.newAxisPosLabel: New Axis Positive Action
+  inputMap.newContextNameLabel: New Context Name
+  inputMap.newContextNamePlaceholder: Context name
   inputMap.newGamepadNameLabel: New Gamepad Axis Name
   inputMap.newGamepadNamePlaceholder: Stick
   inputMap.newGamepadStickLabel: New Gamepad Stick Axis
@@ -2361,6 +2373,7 @@ strings:
   inputMap.statusCapturePrompt: Press a key to bind to "{action}"...
   inputMap.tab.actions: Actions
   inputMap.tab.axes: Axes
+  inputMap.tab.contexts: Contexts
   inputMap.triggerMouseButton: mouse {button}
   inputMap.triggerMouseRegion: mouse region
   inputMap.triggerTouchRegion: touch region

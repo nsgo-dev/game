@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"maps"
+	"math"
 	"slices"
 	"strings"
 	"time"
@@ -18,11 +19,50 @@ const storageVersion = 1
 type savedBindings struct {
 	Version     int                         `json:"version"`
 	Actions     map[string][]savedInput     `json:"actions,omitempty"`
+	Contexts    map[string]savedContext     `json:"contexts,omitempty"`
 	Axes        map[string]savedAxis        `json:"axes,omitempty"`
 	MotionAxes  map[string]savedMotionAxis  `json:"motion_axes,omitempty"`
 	PointerAxes map[string]savedPointerAxis `json:"pointer_axes,omitempty"`
 	GamepadAxes map[string]savedGamepadAxis `json:"gamepad_axes,omitempty"`
+	Vectors     map[string]savedVector      `json:"vectors,omitempty"`
 	Assists     *savedAssists               `json:"assists,omitempty"`
+}
+
+type savedContext struct {
+	Priority int                     `json:"priority,omitempty"`
+	Enabled  *bool                   `json:"enabled,omitempty"`
+	Actions  map[string][]savedInput `json:"actions,omitempty"`
+}
+
+type savedVector struct {
+	X           string          `json:"x,omitempty"`
+	Y           string          `json:"y,omitempty"`
+	Left        string          `json:"left,omitempty"`
+	Right       string          `json:"right,omitempty"`
+	Up          string          `json:"up,omitempty"`
+	Down        string          `json:"down,omitempty"`
+	Stick       string          `json:"stick,omitempty"`
+	DeadZone    float64         `json:"dead_zone,omitempty"`
+	Axial       bool            `json:"axial,omitempty"`
+	Sensitivity float64         `json:"sensitivity,omitempty"`
+	InvertX     bool            `json:"invert_x,omitempty"`
+	InvertY     bool            `json:"invert_y,omitempty"`
+	Raw         bool            `json:"raw,omitempty"`
+	Modifiers   []savedModifier `json:"modifiers,omitempty"`
+}
+
+type savedTrigger struct {
+	Kind     string `json:"kind"`
+	Time     int    `json:"time,omitempty"`
+	Interval int    `json:"interval,omitempty"`
+	With     string `json:"with,omitempty"`
+}
+
+type savedModifier struct {
+	Kind  string  `json:"kind"`
+	Scale float64 `json:"scale,omitempty"`
+	X     float64 `json:"x,omitempty"`
+	Y     float64 `json:"y,omitempty"`
 }
 
 type savedAssists struct {
@@ -56,11 +96,13 @@ type savedMotionAxis struct {
 }
 
 type savedInput struct {
-	Kind   string       `json:"kind"`
-	Bounds *savedBounds `json:"bounds,omitempty"`
-	Button string       `json:"button,omitempty"`
-	Key    string       `json:"key,omitempty"`
-	Code   string       `json:"code,omitempty"`
+	Kind      string          `json:"kind"`
+	Bounds    *savedBounds    `json:"bounds,omitempty"`
+	Button    string          `json:"button,omitempty"`
+	Key       string          `json:"key,omitempty"`
+	Code      string          `json:"code,omitempty"`
+	Trigger   *savedTrigger   `json:"trigger,omitempty"`
+	Modifiers []savedModifier `json:"modifiers,omitempty"`
 }
 
 type savedBounds struct {
@@ -75,27 +117,32 @@ type savedAxis struct {
 	Positive string `json:"positive,omitempty"`
 }
 
-// Save writes all of a's action, axis, motion axis, pointer axis and game controller stick axis bindings as JSON into store under key, including explicit unbindings made with Unbind, UnbindAxis, UnbindMotionAxis, UnbindPointerAxis or UnbindGamepadAxis so a later Load keeps them unbound rather than restoring defaults. It fails with *core.StorageFullError when the storage is full.
+// Save writes all of a's action, context, axis, motion axis, pointer axis, game controller stick axis, vector and motor-assist bindings as JSON into store under key, including explicit unbindings made with Unbind, UnbindInContext, UnbindAxis, UnbindMotionAxis, UnbindPointerAxis, UnbindGamepadAxis or UnbindVector so a later Load keeps them unbound rather than restoring defaults. It fails with *core.StorageFullError when the storage is full.
 func (a *Actions) Save(store core.Storage, key string) error {
 	doc := savedBindings{Version: storageVersion}
 	if len(a.bindings) > 0 || len(a.unboundActions) > 0 {
-		doc.Actions = make(map[string][]savedInput, len(a.bindings)+len(a.unboundActions))
-		for name, list := range a.bindings {
-			out := make([]savedInput, len(list))
-			for i, in := range list {
-				enc, err := encodeInput(in)
-				if err != nil {
-					return fmt.Errorf("input: save %q: action %q: %w", key, name, err)
-				}
-				out[i] = enc
-			}
-			doc.Actions[name] = out
+		actions, err := encodeActionMap(key, "", a.bindings, a.bindingMeta, a.unboundActions)
+		if err != nil {
+			return err
 		}
-		for name := range a.unboundActions {
-			if _, bound := a.bindings[name]; bound {
-				continue
+		doc.Actions = actions
+	}
+	if len(a.contexts) > 0 {
+		doc.Contexts = make(map[string]savedContext, len(a.contexts))
+		for _, c := range a.contexts {
+			sc := savedContext{Priority: c.priority}
+			if !c.enabled {
+				disabled := false
+				sc.Enabled = &disabled
 			}
-			doc.Actions[name] = []savedInput{{Kind: "none"}}
+			if len(c.bindings) > 0 || len(c.unboundActions) > 0 {
+				actions, err := encodeActionMap(key, c.name, c.bindings, c.actionBindings, c.unboundActions)
+				if err != nil {
+					return err
+				}
+				sc.Actions = actions
+			}
+			doc.Contexts[c.name] = sc
 		}
 	}
 	if len(a.axes) > 0 || len(a.unboundAxes) > 0 {
@@ -171,6 +218,23 @@ func (a *Actions) Save(store core.Storage, key string) error {
 			doc.GamepadAxes[name] = savedGamepadAxis{Axis: "none"}
 		}
 	}
+	if len(a.vectors) > 0 || len(a.vectorSpecs) > 0 || len(a.unboundVectors) > 0 {
+		doc.Vectors = make(map[string]savedVector, len(a.vectors)+len(a.vectorSpecs)+len(a.unboundVectors))
+		for _, name := range a.VectorNames() {
+			spec, _ := a.VectorSpec(name)
+			sv, err := encodeVector(spec)
+			if err != nil {
+				return fmt.Errorf("input: save %q: vector %q: %w", key, name, err)
+			}
+			doc.Vectors[name] = sv
+		}
+		for name := range a.unboundVectors {
+			if _, ok := doc.Vectors[name]; ok {
+				continue
+			}
+			doc.Vectors[name] = savedVector{}
+		}
+	}
 	if !a.assists.IsZero() {
 		doc.Assists = &savedAssists{
 			Toggle:        slices.Clone(a.assists.Toggle),
@@ -211,9 +275,19 @@ func (a *Actions) loadKey(store core.Storage, key string, replace bool) (bool, e
 	return loaded, loaderr.Locate(err, key, []byte(raw), "save the bindings again with Actions.Save, or remove the key so the defaults apply")
 }
 
+type decodedContext struct {
+	priority       int
+	enabled        *bool
+	actions        map[string][]Input
+	actionBindings map[string][]ActionBinding
+	unboundActions map[string]bool
+}
+
 type decodedBindings struct {
 	actions            map[string][]Input
+	actionBindings     map[string][]ActionBinding
 	unboundActions     map[string]bool
+	contexts           map[string]decodedContext
 	axes               map[string]axisBinding
 	unboundAxes        map[string]bool
 	motionAxes         map[string]motionAxisBinding
@@ -222,6 +296,8 @@ type decodedBindings struct {
 	unboundPointerAxes map[string]bool
 	gpAxes             map[string]gamepadAxisBinding
 	unboundGpAxes      map[string]bool
+	vectors            map[string]VectorSpec
+	unboundVectors     map[string]bool
 	hasAssists         bool
 	assists            Assists
 }
@@ -250,30 +326,32 @@ func decodeBindings(raw string) (decodedBindings, error) {
 	}
 	var out decodedBindings
 	if len(doc.Actions) > 0 {
-		// Sorted, so the first bad binding reported is the same on every load.
-		for _, name := range slices.Sorted(maps.Keys(doc.Actions)) {
-			list := doc.Actions[name]
-			decoded := make([]Input, len(list))
-			for i, item := range list {
-				in, err := decodeInput(item)
-				if err != nil {
-					return decodedBindings{}, loaderr.Errorf(loaderr.Path("actions", name, i), `use kind "none", "touch_region" or "mouse_region" with bounds, "mouse_button" with button left, right, middle, back or forward, "key" with key, "key_code" with code, or "gamepad_button" with button`, "action %q: %w", name, err)
-				}
-				decoded[i] = in
+		acts, rich, unbound, err := decodeActionMap(doc.Actions, "actions")
+		if err != nil {
+			return decodedBindings{}, err
+		}
+		out.actions = acts
+		out.actionBindings = rich
+		out.unboundActions = unbound
+	}
+	if len(doc.Contexts) > 0 {
+		out.contexts = make(map[string]decodedContext, len(doc.Contexts))
+		for _, ctxName := range slices.Sorted(maps.Keys(doc.Contexts)) {
+			sc := doc.Contexts[ctxName]
+			if ctxName == "" {
+				return decodedBindings{}, loaderr.Errorf(loaderr.Path("contexts", ctxName), "give each saved context a non-empty name", "context name must not be empty")
 			}
-			if allNoneInputs(decoded) {
-				if name != "" {
-					if out.unboundActions == nil {
-						out.unboundActions = make(map[string]bool)
-					}
-					out.unboundActions[name] = true
-				}
-				continue
+			acts, rich, unbound, err := decodeActionMap(sc.Actions, "contexts", ctxName, "actions")
+			if err != nil {
+				return decodedBindings{}, err
 			}
-			if out.actions == nil {
-				out.actions = make(map[string][]Input, len(doc.Actions))
+			out.contexts[ctxName] = decodedContext{
+				priority:       sc.Priority,
+				enabled:        sc.Enabled,
+				actions:        acts,
+				actionBindings: rich,
+				unboundActions: unbound,
 			}
-			out.actions[name] = decoded
 		}
 	}
 	if len(doc.Axes) > 0 {
@@ -379,6 +457,28 @@ func decodeBindings(raw string) (decodedBindings, error) {
 			}
 		}
 	}
+	if len(doc.Vectors) > 0 {
+		for _, name := range slices.Sorted(maps.Keys(doc.Vectors)) {
+			sv := doc.Vectors[name]
+			spec, err := decodeVector(name, sv)
+			if err != nil {
+				return decodedBindings{}, err
+			}
+			if spec.empty() {
+				if name != "" {
+					if out.unboundVectors == nil {
+						out.unboundVectors = make(map[string]bool)
+					}
+					out.unboundVectors[name] = true
+				}
+				continue
+			}
+			if out.vectors == nil {
+				out.vectors = make(map[string]VectorSpec, len(doc.Vectors))
+			}
+			out.vectors[name] = spec
+		}
+	}
 	if doc.Assists != nil {
 		if doc.Assists.MinPressMs < 0 {
 			return decodedBindings{}, loaderr.Errorf(loaderr.Path("assists", "min_press_ms"), "use 0 or a positive number of milliseconds", "assists min_press_ms %d must not be negative", doc.Assists.MinPressMs)
@@ -404,7 +504,29 @@ func (a *Actions) load(raw string, replace bool) (bool, error) {
 	}
 	if replace {
 		a.bindings = d.actions
+		a.bindingMeta = d.actionBindings
 		a.unboundActions = d.unboundActions
+		a.contexts = nil
+		if len(d.contexts) > 0 {
+			for _, ctxName := range slices.Sorted(maps.Keys(d.contexts)) {
+				dc := d.contexts[ctxName]
+				a.ctxSeq++
+				enabled := true
+				if dc.enabled != nil {
+					enabled = *dc.enabled
+				}
+				a.contexts = append(a.contexts, pushedContext{
+					name:           ctxName,
+					priority:       dc.priority,
+					seq:            a.ctxSeq,
+					enabled:        enabled,
+					bindings:       dc.actions,
+					actionBindings: dc.actionBindings,
+					unboundActions: dc.unboundActions,
+				})
+			}
+			a.sortContexts()
+		}
 		a.axes = d.axes
 		a.unboundAxes = d.unboundAxes
 		a.motionAxes = d.motionAxes
@@ -413,6 +535,13 @@ func (a *Actions) load(raw string, replace bool) (bool, error) {
 		a.unboundPointerAxes = d.unboundPointerAxes
 		a.gpAxes = d.gpAxes
 		a.unboundGpAxes = d.unboundGpAxes
+		a.vectors = nil
+		a.vectorSpecs = nil
+		a.vectorMods = nil
+		a.unboundVectors = d.unboundVectors
+		for name, spec := range d.vectors {
+			a.applyLoadedVector(name, spec)
+		}
 		if d.hasAssists {
 			a.SetAssists(d.assists)
 		} else {
@@ -420,10 +549,51 @@ func (a *Actions) load(raw string, replace bool) (bool, error) {
 		}
 	} else {
 		mergeBindings(&a.bindings, &a.unboundActions, d.actions, d.unboundActions)
+		mergeActionMeta(&a.bindingMeta, d.actions, d.actionBindings, d.unboundActions)
+		for _, ctxName := range slices.Sorted(maps.Keys(d.contexts)) {
+			dc := d.contexts[ctxName]
+			idx := slices.IndexFunc(a.contexts, func(p pushedContext) bool { return p.name == ctxName })
+			if idx >= 0 {
+				c := &a.contexts[idx]
+				mergeBindings(&c.bindings, &c.unboundActions, dc.actions, dc.unboundActions)
+				mergeActionMeta(&c.actionBindings, dc.actions, dc.actionBindings, dc.unboundActions)
+			} else {
+				a.ctxSeq++
+				enabled := true
+				if dc.enabled != nil {
+					enabled = *dc.enabled
+				}
+				a.contexts = append(a.contexts, pushedContext{
+					name:           ctxName,
+					priority:       dc.priority,
+					seq:            a.ctxSeq,
+					enabled:        enabled,
+					bindings:       dc.actions,
+					actionBindings: dc.actionBindings,
+					unboundActions: dc.unboundActions,
+				})
+				a.sortContexts()
+			}
+		}
 		mergeBindings(&a.axes, &a.unboundAxes, d.axes, d.unboundAxes)
 		mergeBindings(&a.motionAxes, &a.unboundMotionAxes, d.motionAxes, d.unboundMotionAxes)
 		mergeBindings(&a.pointerAxes, &a.unboundPointerAxes, d.pointerAxes, d.unboundPointerAxes)
 		mergeBindings(&a.gpAxes, &a.unboundGpAxes, d.gpAxes, d.unboundGpAxes)
+		for name, spec := range d.vectors {
+			a.applyLoadedVector(name, spec)
+			delete(a.unboundVectors, name)
+		}
+		if len(d.unboundVectors) > 0 {
+			if a.unboundVectors == nil {
+				a.unboundVectors = make(map[string]bool, len(d.unboundVectors))
+			}
+			for name := range d.unboundVectors {
+				delete(a.vectors, name)
+				delete(a.vectorSpecs, name)
+				delete(a.vectorMods, name)
+				a.unboundVectors[name] = true
+			}
+		}
 		if d.hasAssists {
 			a.SetAssists(d.assists)
 		}
@@ -602,4 +772,272 @@ func decodeMouseButton(s string) (core.MouseButton, error) {
 	default:
 		return core.MouseButtonNone, fmt.Errorf("unknown mouse button %q", s)
 	}
+}
+
+func encodeActionMap(key, ctxName string, bindings map[string][]Input, meta map[string][]ActionBinding, unbound map[string]bool) (map[string][]savedInput, error) {
+	out := make(map[string][]savedInput, len(bindings)+len(unbound))
+	for name, list := range bindings {
+		rich := meta[name]
+		encList := make([]savedInput, len(list))
+		for i, in := range list {
+			enc, err := encodeInput(in)
+			if err != nil {
+				if ctxName != "" {
+					return nil, fmt.Errorf("input: save %q: context %q: action %q: %w", key, ctxName, name, err)
+				}
+				return nil, fmt.Errorf("input: save %q: action %q: %w", key, name, err)
+			}
+			if i < len(rich) {
+				if rich[i].Trigger != nil {
+					if err := rich[i].Trigger.Validate(); err != nil {
+						if ctxName != "" {
+							return nil, fmt.Errorf("input: save %q: context %q: action %q: %w", key, ctxName, name, err)
+						}
+						return nil, fmt.Errorf("input: save %q: action %q: %w", key, name, err)
+					}
+					enc.Trigger = &savedTrigger{
+						Kind:     string(rich[i].Trigger.Kind),
+						Time:     rich[i].Trigger.TimeMillis,
+						Interval: rich[i].Trigger.IntervalMillis,
+						With:     rich[i].Trigger.With,
+					}
+				}
+				if len(rich[i].Modifiers) > 0 {
+					mods, err := encodeModifiers(rich[i].Modifiers)
+					if err != nil {
+						if ctxName != "" {
+							return nil, fmt.Errorf("input: save %q: context %q: action %q: %w", key, ctxName, name, err)
+						}
+						return nil, fmt.Errorf("input: save %q: action %q: %w", key, name, err)
+					}
+					enc.Modifiers = mods
+				}
+			}
+			encList[i] = enc
+		}
+		out[name] = encList
+	}
+	for name := range unbound {
+		if _, bound := bindings[name]; bound {
+			continue
+		}
+		out[name] = []savedInput{{Kind: "none"}}
+	}
+	return out, nil
+}
+
+func decodeActionMap(src map[string][]savedInput, pathPrefix ...any) (map[string][]Input, map[string][]ActionBinding, map[string]bool, error) {
+	if len(src) == 0 {
+		return nil, nil, nil, nil
+	}
+	var actions map[string][]Input
+	var rich map[string][]ActionBinding
+	var unbound map[string]bool
+	// Sorted, so the first bad binding reported is the same on every load.
+	for _, name := range slices.Sorted(maps.Keys(src)) {
+		list := src[name]
+		decoded := make([]Input, len(list))
+		decodedRich := make([]ActionBinding, len(list))
+		hasMeta := false
+		for i, item := range list {
+			basePath := append(append([]any(nil), pathPrefix...), name, i)
+			in, err := decodeInput(item)
+			if err != nil {
+				return nil, nil, nil, loaderr.Errorf(loaderr.Path(basePath...), `use kind "none", "touch_region" or "mouse_region" with bounds, "mouse_button" with button left, right, middle, back or forward, "key" with key, "key_code" with code, or "gamepad_button" with button`, "action %q: %w", name, err)
+			}
+			var trig *TriggerSpec
+			if item.Trigger != nil {
+				if in.Kind == InputNone {
+					return nil, nil, nil, loaderr.Errorf(loaderr.Path(append(basePath, "trigger")...), "remove trigger from an unbound (none) binding", "action %q: trigger is not allowed on kind \"none\"", name)
+				}
+				t := TriggerSpec{
+					Kind:           TriggerKind(item.Trigger.Kind),
+					TimeMillis:     item.Trigger.Time,
+					IntervalMillis: item.Trigger.Interval,
+					With:           item.Trigger.With,
+				}
+				if err := t.Validate(); err != nil {
+					return nil, nil, nil, loaderr.Errorf(loaderr.Path(append(basePath, "trigger")...), `use kind "hold", "tap", "doubleTap", "chord" (with "with") or "repeat" (with positive "interval") and non-negative durations`, "action %q: %w", name, err)
+				}
+				trig = &t
+				hasMeta = true
+			}
+			var mods []Modifier
+			if len(item.Modifiers) > 0 {
+				if in.Kind == InputNone {
+					return nil, nil, nil, loaderr.Errorf(loaderr.Path(append(basePath, "modifiers")...), "remove modifiers from an unbound (none) binding", "action %q: modifiers are not allowed on kind \"none\"", name)
+				}
+				var err error
+				mods, err = decodeModifiers(item.Modifiers, append(basePath, "modifiers"))
+				if err != nil {
+					return nil, nil, nil, err
+				}
+				hasMeta = true
+			}
+			decoded[i] = in
+			decodedRich[i] = ActionBinding{Input: in, Trigger: trig, Modifiers: mods}
+		}
+		if allNoneInputs(decoded) {
+			if name != "" {
+				if unbound == nil {
+					unbound = make(map[string]bool)
+				}
+				unbound[name] = true
+			}
+			continue
+		}
+		if actions == nil {
+			actions = make(map[string][]Input, len(src))
+		}
+		actions[name] = decoded
+		if hasMeta {
+			if rich == nil {
+				rich = make(map[string][]ActionBinding)
+			}
+			rich[name] = decodedRich
+		}
+	}
+	return actions, rich, unbound, nil
+}
+
+func mergeActionMeta(dst *map[string][]ActionBinding, srcActions map[string][]Input, srcMeta map[string][]ActionBinding, srcUnbound map[string]bool) {
+	for name := range srcActions {
+		if m, ok := srcMeta[name]; ok {
+			if *dst == nil {
+				*dst = make(map[string][]ActionBinding)
+			}
+			(*dst)[name] = m
+		} else if *dst != nil {
+			delete(*dst, name)
+		}
+	}
+	for name := range srcUnbound {
+		if *dst != nil {
+			delete(*dst, name)
+		}
+	}
+}
+
+func encodeModifiers(mods []Modifier) ([]savedModifier, error) {
+	out := make([]savedModifier, len(mods))
+	for i, m := range mods {
+		if err := m.Validate(); err != nil {
+			return nil, err
+		}
+		out[i] = savedModifier{Kind: string(m.Kind), Scale: m.Scale, X: m.X, Y: m.Y}
+	}
+	return out, nil
+}
+
+func decodeModifiers(src []savedModifier, pathPrefix []any) ([]Modifier, error) {
+	out := make([]Modifier, len(src))
+	for i, sm := range src {
+		m := Modifier{Kind: ModifierKind(sm.Kind), Scale: sm.Scale, X: sm.X, Y: sm.Y}
+		if err := m.Validate(); err != nil {
+			p := append(append([]any(nil), pathPrefix...), i)
+			return nil, loaderr.Errorf(loaderr.Path(p...), `use kind "negate", "swizzle" or "scale" with finite non-negative scale/x/y`, "%w", err)
+		}
+		out[i] = m
+	}
+	return out, nil
+}
+
+func encodeVector(spec VectorSpec) (savedVector, error) {
+	sv := savedVector{
+		X:           spec.X,
+		Y:           spec.Y,
+		Left:        spec.Left,
+		Right:       spec.Right,
+		Up:          spec.Up,
+		Down:        spec.Down,
+		DeadZone:    spec.StickOptions.DeadZone,
+		Axial:       spec.StickOptions.Axial,
+		Sensitivity: spec.StickOptions.Sensitivity,
+		InvertX:     spec.InvertX,
+		InvertY:     spec.InvertY,
+		Raw:         spec.Raw,
+	}
+	switch spec.Stick {
+	case GamepadStickNone:
+	case GamepadStickLeft:
+		sv.Stick = "left"
+	case GamepadStickRight:
+		sv.Stick = "right"
+	default:
+		return savedVector{}, fmt.Errorf("unknown gamepad stick %d", spec.Stick)
+	}
+	if len(spec.Modifiers) > 0 {
+		mods, err := encodeModifiers(spec.Modifiers)
+		if err != nil {
+			return savedVector{}, err
+		}
+		sv.Modifiers = mods
+	}
+	return sv, nil
+}
+
+func decodeVector(name string, sv savedVector) (VectorSpec, error) {
+	var stick GamepadStick
+	switch sv.Stick {
+	case "", "none":
+		stick = GamepadStickNone
+	case "left":
+		stick = GamepadStickLeft
+	case "right":
+		stick = GamepadStickRight
+	default:
+		return VectorSpec{}, loaderr.Errorf(loaderr.Path("vectors", name, "stick"), `use "left", "right" or omit stick`, "vector %q: unknown stick %q", name, sv.Stick)
+	}
+	if math.IsNaN(sv.DeadZone) || math.IsInf(sv.DeadZone, 0) || sv.DeadZone >= 1 {
+		return VectorSpec{}, loaderr.Errorf(loaderr.Path("vectors", name, "dead_zone"), "use a finite number less than 1", "vector %q: invalid dead_zone %v", name, sv.DeadZone)
+	}
+	if math.IsNaN(sv.Sensitivity) || math.IsInf(sv.Sensitivity, 0) || sv.Sensitivity < 0 {
+		return VectorSpec{}, loaderr.Errorf(loaderr.Path("vectors", name, "sensitivity"), "use a finite number >= 0", "vector %q: invalid sensitivity %v", name, sv.Sensitivity)
+	}
+	var mods []Modifier
+	if len(sv.Modifiers) > 0 {
+		var err error
+		mods, err = decodeModifiers(sv.Modifiers, []any{"vectors", name, "modifiers"})
+		if err != nil {
+			return VectorSpec{}, err
+		}
+	}
+	return VectorSpec{
+		X:     sv.X,
+		Y:     sv.Y,
+		Left:  sv.Left,
+		Right: sv.Right,
+		Up:    sv.Up,
+		Down:  sv.Down,
+		Stick: stick,
+		StickOptions: GamepadAxisOptions{
+			DeadZone:    sv.DeadZone,
+			Axial:       sv.Axial,
+			Sensitivity: sv.Sensitivity,
+		},
+		InvertX:   sv.InvertX,
+		InvertY:   sv.InvertY,
+		Raw:       sv.Raw,
+		Modifiers: mods,
+	}, nil
+}
+
+func (a *Actions) applyLoadedVector(name string, spec VectorSpec) {
+	if spec.Left == "" && spec.Right == "" && spec.Up == "" && spec.Down == "" && spec.Stick == GamepadStickNone {
+		if a.vectors == nil {
+			a.vectors = make(map[string]VectorBinding)
+		}
+		a.vectors[name] = VectorBinding{X: spec.X, Y: spec.Y, Raw: spec.Raw}
+		delete(a.vectorSpecs, name)
+		if len(spec.Modifiers) > 0 {
+			if a.vectorMods == nil {
+				a.vectorMods = make(map[string][]Modifier)
+			}
+			a.vectorMods[name] = slices.Clone(spec.Modifiers)
+		} else {
+			delete(a.vectorMods, name)
+		}
+		return
+	}
+	a.BindVectorSpec(name, spec)
 }

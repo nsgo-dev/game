@@ -23,6 +23,8 @@ const (
 	InputMapTabActions InputMapTab = "actions"
 	// InputMapTabAxes shows action axes, motion axes and gamepad stick axes.
 	InputMapTabAxes InputMapTab = "axes"
+	// InputMapTabContexts shows prioritized mapping contexts and their bindings.
+	InputMapTabContexts InputMapTab = "contexts"
 )
 
 type regionDragMode uint8
@@ -102,7 +104,7 @@ func (e *Editor) SetInputMapTab(tab InputMapTab) {
 	if e == nil {
 		return
 	}
-	if tab != InputMapTabActions && tab != InputMapTabAxes {
+	if tab != InputMapTabActions && tab != InputMapTabAxes && tab != InputMapTabContexts {
 		tab = InputMapTabActions
 	}
 	if e.InputMapTab() == tab {
@@ -190,6 +192,22 @@ func (e *Editor) InputGamepadAxes() []project.GamepadAxis {
 		return nil
 	}
 	return slices.Clone(e.Project.Input.GamepadAxes)
+}
+
+// InputContexts returns a deep copy of the open project's declared input mapping contexts in order.
+func (e *Editor) InputContexts() []project.InputContext {
+	if e == nil || e.Project == nil || e.Project.Input == nil || len(e.Project.Input.Contexts) == 0 {
+		return nil
+	}
+	return e.Project.Clone().Input.Contexts
+}
+
+// InputVectors returns a deep copy of the open project's declared 2D input vectors in order.
+func (e *Editor) InputVectors() []project.Vector {
+	if e == nil || e.Project == nil || e.Project.Input == nil || len(e.Project.Input.Vectors) == 0 {
+		return nil
+	}
+	return e.Project.Clone().Input.Vectors
 }
 
 // SelectedInputAction returns the selected action name in the Input Map panel, falling back to the first declared action when unset or missing.
@@ -743,6 +761,107 @@ func (e *Editor) DeleteInputGamepadAxis(index int) error {
 	})
 }
 
+// AddInputContext appends a mapping context to input.contexts through EditProject.
+func (e *Editor) AddInputContext(c project.InputContext) error {
+	if e == nil {
+		return errors.New("editor: nil editor")
+	}
+	if e.playing {
+		return ErrPlaying
+	}
+	if e.Project == nil {
+		return ErrNoProject
+	}
+	c.Name = strings.TrimSpace(c.Name)
+	return e.EditProject("Add Input Context "+c.Name, func(f *project.File) {
+		if f.Input == nil {
+			f.Input = &project.Input{}
+		}
+		f.Input.Contexts = append(f.Input.Contexts, c)
+	})
+}
+
+// SetInputContext replaces input.contexts[index] through EditProject.
+func (e *Editor) SetInputContext(index int, c project.InputContext) error {
+	if e == nil {
+		return errors.New("editor: nil editor")
+	}
+	if e.playing {
+		return ErrPlaying
+	}
+	if e.Project == nil {
+		return ErrNoProject
+	}
+	if e.Project.Input == nil || index < 0 || index >= len(e.Project.Input.Contexts) {
+		return fmt.Errorf("editor: input context index %d out of range", index)
+	}
+	return e.EditProject("Edit Input Context "+c.Name, func(f *project.File) {
+		f.Input.Contexts[index] = c
+	})
+}
+
+// DeleteInputContext removes input.contexts[index] through EditProject.
+func (e *Editor) DeleteInputContext(index int) error {
+	if e == nil {
+		return errors.New("editor: nil editor")
+	}
+	if e.playing {
+		return ErrPlaying
+	}
+	if e.Project == nil {
+		return ErrNoProject
+	}
+	if e.Project.Input == nil || index < 0 || index >= len(e.Project.Input.Contexts) {
+		return fmt.Errorf("editor: input context index %d out of range", index)
+	}
+	name := e.Project.Input.Contexts[index].Name
+	return e.EditProject("Delete Input Context "+name, func(f *project.File) {
+		f.Input.Contexts = slices.Delete(f.Input.Contexts, index, index+1)
+		pruneEmptyInput(f)
+	})
+}
+
+// AddInputVector appends a 2D vector action to input.vectors through EditProject.
+func (e *Editor) AddInputVector(v project.Vector) error {
+	if e == nil {
+		return errors.New("editor: nil editor")
+	}
+	if e.playing {
+		return ErrPlaying
+	}
+	if e.Project == nil {
+		return ErrNoProject
+	}
+	v.Name = strings.TrimSpace(v.Name)
+	return e.EditProject("Add Input Vector "+v.Name, func(f *project.File) {
+		if f.Input == nil {
+			f.Input = &project.Input{}
+		}
+		f.Input.Vectors = append(f.Input.Vectors, v)
+	})
+}
+
+// DeleteInputVector removes input.vectors[index] through EditProject.
+func (e *Editor) DeleteInputVector(index int) error {
+	if e == nil {
+		return errors.New("editor: nil editor")
+	}
+	if e.playing {
+		return ErrPlaying
+	}
+	if e.Project == nil {
+		return ErrNoProject
+	}
+	if e.Project.Input == nil || index < 0 || index >= len(e.Project.Input.Vectors) {
+		return fmt.Errorf("editor: input vector index %d out of range", index)
+	}
+	name := e.Project.Input.Vectors[index].Name
+	return e.EditProject("Delete Input Vector "+name, func(f *project.File) {
+		f.Input.Vectors = slices.Delete(f.Input.Vectors, index, index+1)
+		pruneEmptyInput(f)
+	})
+}
+
 // BeginRegionDrag begins dragging, resizing, or drawing a touch/mouse region at virtual display coordinates (x, y).
 func (e *Editor) BeginRegionDrag(x, y float32) {
 	if e == nil || e.playing || e.Project == nil {
@@ -1035,9 +1154,11 @@ func (e *Editor) nextDefaultAxisName(prefix string, used []string) string {
 func pruneEmptyInput(f *project.File) {
 	if f.Input != nil &&
 		len(f.Input.Actions) == 0 &&
+		len(f.Input.Contexts) == 0 &&
 		len(f.Input.Axes) == 0 &&
 		len(f.Input.MotionAxes) == 0 &&
-		len(f.Input.GamepadAxes) == 0 {
+		len(f.Input.GamepadAxes) == 0 &&
+		len(f.Input.Vectors) == 0 {
 		f.Input = nil
 	}
 }
@@ -1047,6 +1168,13 @@ func cloneBinding(b project.Binding) project.Binding {
 	if b.Region != nil {
 		r := *b.Region
 		out.Region = &r
+	}
+	if b.Trigger != nil {
+		t := *b.Trigger
+		out.Trigger = &t
+	}
+	if b.Modifiers != nil {
+		out.Modifiers = slices.Clone(b.Modifiers)
 	}
 	return out
 }
@@ -1226,6 +1354,19 @@ func inputMapPanel(cx *core.Scope, ed *Editor, rev *core.Signal[uint64]) core.No
 					}
 				},
 			},
+			ui.ToggleButton{
+				TestID: "input-tab-contexts",
+				Text:   ed.T("inputMap.tab.contexts"),
+				On: func() bool {
+					_ = rev.Get()
+					return ed.InputMapTab() == InputMapTabContexts
+				},
+				OnChange: func(on bool) {
+					if on {
+						ed.SetInputMapTab(InputMapTabContexts)
+					}
+				},
+			},
 			core.View{Style: core.Style{FlexGrow: 1}},
 			settingsSpecButton(pal, "input-map-close", ed.T("inputMap.close"), ed.T("inputMap.closeLabel"), false, nil, func() {
 				ed.SetInputMapOpen(false)
@@ -1322,7 +1463,18 @@ func inputMapPanel(cx *core.Scope, ed *Editor, rev *core.Signal[uint64]) core.No
 					return inputActionsTab(cx, ed, rev, newActionName, addBindingKind, renameText, selectedAction, actionListKey, bindingListKey, disabled)
 				},
 				Else: func(cx *core.Scope) core.Node {
-					return inputAxesTab(cx, ed, rev, disabled)
+					return core.Show{
+						When: func() bool {
+							_ = rev.Get()
+							return ed.InputMapTab() == InputMapTabContexts
+						},
+						Then: func(cx *core.Scope) core.Node {
+							return inputContextsTab(cx, ed, rev, disabled)
+						},
+						Else: func(cx *core.Scope) core.Node {
+							return inputAxesTab(cx, ed, rev, disabled)
+						},
+					}
 				},
 			},
 		},
@@ -2803,6 +2955,199 @@ func gamepadAxisNumberInput(
 					if next != ed.Project.Input.GamepadAxes[idx] {
 						ed.report(ed.SetInputGamepadAxis(idx, next))
 					}
+				},
+			},
+		},
+	}
+}
+
+func inputContextsTab(cx *core.Scope, ed *Editor, rev *core.Signal[uint64], disabled func() bool) core.Node {
+	newContextName := core.NewSignal(cx, "")
+	contextsKey := core.NewMemo(cx, func() string {
+		_ = rev.Get()
+		if ed.Project == nil || ed.Project.Input == nil {
+			return ""
+		}
+		var b strings.Builder
+		for i, c := range ed.Project.Input.Contexts {
+			enabled := c.Enabled == nil || *c.Enabled
+			fmt.Fprintf(&b, "%d:%s:%d:%t:%d|", i, c.Name, c.Priority, enabled, len(c.Actions))
+		}
+		return b.String()
+	})
+	pal := ed.Palette(cx)
+
+	return core.View{
+		TestID: "input-contexts-tab",
+		Style: core.Style{
+			FlexGrow:  1,
+			FlexBasis: core.Pt(0),
+			Gap:       8,
+			Overflow:  core.Hidden,
+		},
+		Children: []core.Node{
+			core.Text{
+				Content: ed.T("inputMap.contextsHeading"),
+				Style:   core.Style{FontSize: 11, FontWeight: 600, LetterSpacing: 0.66, Color: pal.TextFaint},
+			},
+			ui.HStack{
+				Gap: 6,
+				Children: []core.Node{
+					core.View{
+						Style: core.Style{Width: core.Pt(180)},
+						Children: []core.Node{
+							ui.Input{
+								TestID:      "input-new-context-name",
+								Label:       ed.T("inputMap.newContextNameLabel"),
+								Placeholder: ed.T("inputMap.newContextNamePlaceholder"),
+								Disabled:    disabled,
+								Value:       newContextName.Get,
+								OnChange:    newContextName.Set,
+							},
+						},
+					},
+					settingsSpecButton(pal, "input-add-context", ed.T("inputMap.addContext"), ed.T("inputMap.addContextLabel"), false, disabled, func() {
+						name := strings.TrimSpace(newContextName.Get())
+						if name == "" {
+							used := make([]string, 0)
+							for _, c := range ed.InputContexts() {
+								used = append(used, c.Name)
+							}
+							name = ed.nextDefaultAxisName("context", used)
+						}
+						if err := ed.AddInputContext(project.InputContext{Name: name}); err != nil {
+							ed.report(err)
+							return
+						}
+						newContextName.Set("")
+					}),
+				},
+			},
+			ui.ScrollView{
+				Style:        core.Style{FlexGrow: 1},
+				ContentStyle: core.Style{Gap: 6},
+				Children: []core.Node{
+					core.Dynamic(func(cx *core.Scope) core.Node {
+						if contextsKey.Get() == "" {
+							return core.Text{
+								TestID:  "input-empty-contexts",
+								Content: ed.T("inputMap.emptyContexts"),
+								Style:   core.Style{FontSize: 11.5, Color: pal.TextFaint},
+							}
+						}
+						ctxs := ed.Project.Input.Contexts
+						rows := make([]core.Node, 0, len(ctxs))
+						for i, c := range ctxs {
+							idx := i
+							ctxName := c.Name
+							actionSummaries := make([]core.Node, 0, len(c.Actions))
+							for _, act := range c.Actions {
+								actionSummaries = append(actionSummaries, core.Text{
+									Content: fmt.Sprintf("%s: %s", act.Name, formatInputActionTriggers(ed, act)),
+									Style:   core.Style{FontSize: 11, Color: pal.TextMuted},
+								})
+							}
+							rows = append(rows, core.View{
+								TestID: fmt.Sprintf("input-context-%d", idx),
+								Style: core.Style{
+									Padding:      core.Edges{Top: 6, Right: 8, Bottom: 6, Left: 8},
+									CornerRadius: 6,
+									Background:   pal.Raised,
+									BorderWidth:  1,
+									BorderColor:  pal.Line,
+									Gap:          4,
+								},
+								Children: []core.Node{
+									ui.HStack{
+										Gap: 8,
+										Children: []core.Node{
+											core.Text{
+												Content: ctxName,
+												Style:   core.Style{FontSize: 12, FontWeight: 600, Color: pal.TextPrimary},
+											},
+											core.Text{
+												Content: ed.T("inputMap.contextActionCount", l10n.Param("count", len(c.Actions))),
+												Style:   core.Style{FontSize: 11, Color: pal.TextFaint},
+											},
+											core.View{Style: core.Style{FlexGrow: 1}},
+											core.Text{
+												Content: ed.T("inputMap.contextPriority"),
+												Style:   core.Style{FontSize: 11, Color: pal.TextFaint},
+											},
+											core.View{
+												Style: core.Style{Width: core.Pt(72)},
+												Children: []core.Node{
+													ui.NumberInput{
+														TestID:   fmt.Sprintf("input-context-%d-priority", idx),
+														Label:    ed.T("inputMap.contextPriorityLabel", l10n.Param("context", ctxName)),
+														Min:      -1000,
+														Max:      1000,
+														Step:     1,
+														Disabled: disabled,
+														Value: func() float64 {
+															_ = rev.Get()
+															if ed.Project == nil || ed.Project.Input == nil || idx >= len(ed.Project.Input.Contexts) {
+																return 0
+															}
+															return float64(ed.Project.Input.Contexts[idx].Priority)
+														},
+														OnChange: func(v float64) {
+															if ed.Project == nil || ed.Project.Input == nil || idx >= len(ed.Project.Input.Contexts) || !isFinite64(v) {
+																return
+															}
+															next := ed.Project.Clone().Input.Contexts[idx]
+															next.Priority = int(math.Round(v))
+															if next.Priority != ed.Project.Input.Contexts[idx].Priority {
+																ed.report(ed.SetInputContext(idx, next))
+															}
+														},
+													},
+												},
+											},
+											ui.ToggleButton{
+												TestID:   fmt.Sprintf("input-context-%d-enabled", idx),
+												Text:     ed.T("inputMap.contextEnabled"),
+												Label:    ed.T("inputMap.contextEnabledLabel", l10n.Param("context", ctxName)),
+												Disabled: disabled,
+												On: func() bool {
+													_ = rev.Get()
+													if ed.Project == nil || ed.Project.Input == nil || idx >= len(ed.Project.Input.Contexts) {
+														return false
+													}
+													en := ed.Project.Input.Contexts[idx].Enabled
+													return en == nil || *en
+												},
+												OnChange: func(on bool) {
+													if ed.Project == nil || ed.Project.Input == nil || idx >= len(ed.Project.Input.Contexts) {
+														return
+													}
+													next := ed.Project.Clone().Input.Contexts[idx]
+													if on {
+														next.Enabled = nil
+													} else {
+														v := false
+														next.Enabled = &v
+													}
+													ed.report(ed.SetInputContext(idx, next))
+												},
+											},
+											settingsSpecButton(pal, fmt.Sprintf("input-context-%d-delete", idx), ed.T("inputMap.remove"), ed.T("inputMap.deleteContextLabel", l10n.Param("context", ctxName)), false, disabled, func() {
+												ed.report(ed.DeleteInputContext(idx))
+											}),
+										},
+									},
+									core.View{
+										Style:    core.Style{Gap: 2},
+										Children: actionSummaries,
+									},
+								},
+							})
+						}
+						return core.View{
+							Style:    core.Style{Gap: 6},
+							Children: rows,
+						}
+					}),
 				},
 			},
 		},

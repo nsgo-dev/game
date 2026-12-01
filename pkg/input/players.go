@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"slices"
 
+	"github.com/nsgo-dev/game/pkg/math2d"
 	"github.com/nsgo-dev/nsgo/core"
 	"github.com/nsgo-dev/nsgo/gamepad"
 )
@@ -92,6 +93,54 @@ func (p *Player) Delta(name string) float64 {
 		return 0
 	}
 	return p.actions.Delta(name)
+}
+
+// Vector returns the 2D value of vector action name for p on the current step.
+func (p *Player) Vector(name string) math2d.Vec2 {
+	if p == nil {
+		return math2d.Vec2{}
+	}
+	return p.actions.Vector(name)
+}
+
+// Phase returns the trigger lifecycle phase of action name for p on the current step.
+func (p *Player) Phase(name string) ActionPhase {
+	if p == nil {
+		return PhaseNone
+	}
+	return p.actions.Phase(name)
+}
+
+// PushContext pushes a mapping context onto p's Actions, replacing any context already pushed under c.Name.
+func (p *Player) PushContext(c InputContext) {
+	if p == nil {
+		return
+	}
+	p.actions.PushContext(c)
+}
+
+// PopContext removes the mapping context named name from p's Actions and reports whether there was one.
+func (p *Player) PopContext(name string) bool {
+	if p == nil {
+		return false
+	}
+	return p.actions.PopContext(name)
+}
+
+// SetContextEnabled enables or disables the mapping context named name on p's Actions and reports whether there was one.
+func (p *Player) SetContextEnabled(name string, enabled bool) bool {
+	if p == nil {
+		return false
+	}
+	return p.actions.SetContextEnabled(name, enabled)
+}
+
+// Contexts returns the names of the enabled mapping contexts on p's Actions, highest precedence first.
+func (p *Player) Contexts() []string {
+	if p == nil {
+		return nil
+	}
+	return p.actions.Contexts()
 }
 
 // GamepadID returns the controller ID assigned to p and true, or (0, false) when p has no assigned controller.
