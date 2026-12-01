@@ -19,4 +19,4 @@ The implementation uses the existing `TiledNavMesh.FindPathWithFilterAndOptions`
 
 ## Consequences
 
-Tiled navigation now has a reusable deterministic movement boundary and targeted invalidation. Tests cover unload-to-unreachable, recovery after reload, watcher lifecycle, deterministic fixed-step movement and a 1000-agent step benchmark. The first version provides a focused 3D agent and does not yet add the matching 2D tiled agent or group scheduler integration, so games with thousands of agents should still coordinate budgets at a higher layer.
+Tiled navigation now has a reusable deterministic movement boundary and targeted invalidation. Tests cover unload-to-unreachable, recovery after reload, watcher lifecycle, deterministic fixed-step movement and a 1000-agent step benchmark. Full 2D/3D `NavAgent` and `NavAgentGroup` integration over `TiledNavMesh` (local corridor repair, carved-polygon recovery, edge stopping on streamed unloads, and budgeted group replanning) is implemented in [unified tiled NavAgent](./2026-12-01-navagent-tiled-navmesh.md), while `TiledNavAgent` stays intact as a lightweight standalone 3D waypoint follower.

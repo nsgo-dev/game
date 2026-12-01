@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/nsgo-dev/game/pkg/math3d"
+	"github.com/nsgo-dev/game/pkg/world3d"
 )
 
 // NavAgentState reports the navigation status of a 3D NavAgent.
@@ -42,6 +43,8 @@ func (s NavAgentState) String() string {
 type NavLinkEvent struct {
 	FromPoly int
 	ToPoly   int
+	FromRef  NavPolyRef
+	ToRef    NavPolyRef
 	Start    math3d.Vec3
 	End      math3d.Vec3
 	Radius   float32
@@ -67,11 +70,16 @@ type NavAgentConfig struct {
 	// ArrivalRadius is the distance from the goal inside which the agent slows down smoothly.
 	// Defaults to max(StoppingDistance*3, MaxSpeed*MaxSpeed/(2*MaxAcceleration)*2) when <= 0.
 	ArrivalRadius float32
+	// RecoveryRadius is the maximum horizontal distance to move an agent onto the nearest valid
+	// walkable point when its current polygon on a TiledNavMesh is carved away or unloaded; if no
+	// valid polygon lies within RecoveryRadius the agent reports NavAgentUnreachable.
+	// Defaults to max(Radius*4, ArrivalRadius, 2) when <= 0.
+	RecoveryRadius float32
 	// ReplanInterval is the minimum simulation duration between automatic full A* replans.
 	// Zero allows immediate replanning whenever the corridor becomes invalid.
 	ReplanInterval time.Duration
 	// MaxRepairDepth is the maximum number of adjacent bridge polygons searched locally when
-	// repairing a displaced corridor start or moved target before falling back to a full A* replan.
+	// repairing a displaced corridor start, stale gap, or moved target before falling back to a full A* replan.
 	// Defaults to 2 when <= 0.
 	MaxRepairDepth int
 	// Filter optionally restricts which 3D polygons this agent may traverse and sets per-area costs.
@@ -104,6 +112,9 @@ func sanitizeNavAgentConfig(cfg NavAgentConfig) NavAgentConfig {
 	if cfg.ArrivalRadius < cfg.StoppingDistance {
 		cfg.ArrivalRadius = cfg.StoppingDistance
 	}
+	if !isFinite32(cfg.RecoveryRadius) || cfg.RecoveryRadius <= 0 {
+		cfg.RecoveryRadius = max(cfg.Radius*4, cfg.ArrivalRadius, 2)
+	}
 	if cfg.ReplanInterval < 0 {
 		cfg.ReplanInterval = 0
 	}
@@ -122,14 +133,15 @@ func isFiniteVec3(v math3d.Vec3) bool {
 	return isFinite32(v.X) && isFinite32(v.Y) && isFinite32(v.Z)
 }
 
-// NavAgent navigates a 3D NavMesh by maintaining an active polygon corridor,
-// steering smoothly along XZ toward the next funnel corner while tracking exact 3D surface
-// height across sloped ramps and multi-level bridges, repairing its corridor locally when pushed
-// or when the target shifts, and invoking callbacks for off-mesh or flagged links.
+// NavAgent navigates a 3D NavMesh or TiledNavMesh by maintaining an active corridor of NavPolyRef
+// references, steering smoothly along XZ toward the next funnel corner while tracking exact 3D
+// surface height across sloped ramps and multi-level bridges, repairing its corridor locally when
+// pushed, when the target shifts, or when watched tiles change, and invoking callbacks for
+// off-mesh or flagged links.
 //
 // NavAgent is deterministic on fixed game.Loop steps and is not safe for concurrent use.
 type NavAgent struct {
-	mesh         *NavMesh
+	mesh         navAgentMesh
 	meshRevision uint64
 	cfg          NavAgentConfig
 
@@ -139,8 +151,8 @@ type NavAgent struct {
 	hasTarget bool
 	state     NavAgentState
 
-	corridor       []int
-	portals        []NavLink
+	corridor       []NavPolyRef
+	portals        []navAgentPortal
 	tailExtensions int
 
 	needsReplan    bool
@@ -150,6 +162,18 @@ type NavAgent struct {
 
 	traversingLink bool
 	activeLink     NavLinkEvent
+	activeLinkTo   NavPolyRef
+
+	watch              NavPathWatchID
+	watchFn            func(NavTileChange)
+	watchedTiles       []world3d.ChunkCoord
+	detourTiles        []world3d.ChunkCoord
+	corridorDirty      bool
+	lastTileChange     NavTileChange
+	partialCorridor    bool
+	partialGoal        math3d.Vec3
+	allowPartialOnFail bool
+	failedRev          uint64
 
 	group *NavAgentGroup
 	id    uint64
@@ -158,23 +182,42 @@ type NavAgent struct {
 // NewNavAgent constructs a 3D navigation agent placed at pos on mesh.
 // If pos lies over a walkable polygon within VerticalTolerance, its Y coordinate is snapped to the surface.
 func NewNavAgent(mesh *NavMesh, pos math3d.Vec3, cfg NavAgentConfig) *NavAgent {
+	var m navAgentMesh
+	if mesh != nil {
+		m = mesh
+	}
+	return newNavAgentWithMesh(m, pos, cfg)
+}
+
+// NewNavAgentTiled constructs a 3D navigation agent placed at pos on a dynamic TiledNavMesh.
+// If pos lies over a walkable polygon within VerticalTolerance, its Y coordinate is snapped to the surface.
+// Call Close when discarding an agent attached to a long-lived TiledNavMesh to release its tile watcher.
+func NewNavAgentTiled(mesh *TiledNavMesh, pos math3d.Vec3, cfg NavAgentConfig) *NavAgent {
+	var m navAgentMesh
+	if mesh != nil {
+		m = mesh
+	}
+	return newNavAgentWithMesh(m, pos, cfg)
+}
+
+func newNavAgentWithMesh(mesh navAgentMesh, pos math3d.Vec3, cfg NavAgentConfig) *NavAgent {
 	if !isFiniteVec3(pos) {
 		pos = math3d.Vec3{}
 	}
-	var rev uint64
+	cfg = sanitizeNavAgentConfig(cfg)
+	a := &NavAgent{
+		mesh:  mesh,
+		cfg:   cfg,
+		pos:   pos,
+		state: NavAgentIdle,
+	}
 	if mesh != nil {
-		rev = mesh.Revision()
-		if idx, ok := mesh.FindPolygon(pos); ok {
-			pos.Y = mesh.Polys[idx].HeightAt(pos.X, pos.Z)
+		a.meshRevision = mesh.Revision()
+		if ref, ok := mesh.findPolyRef(pos, a.navFilter()); ok {
+			a.pos.Y = mesh.heightAtRef(ref, pos.X, pos.Z, pos.Y)
 		}
 	}
-	return &NavAgent{
-		mesh:         mesh,
-		meshRevision: rev,
-		cfg:          sanitizeNavAgentConfig(cfg),
-		pos:          pos,
-		state:        NavAgentIdle,
-	}
+	return a
 }
 
 // Config returns the sanitized configuration of the agent.
@@ -213,13 +256,35 @@ func (a *NavAgent) TraversingLink() (NavLinkEvent, bool) {
 }
 
 // Corridor returns a copy of the agent's active polygon index corridor.
+// On a TiledNavMesh, each entry is the tile-local polygon index; use CorridorRefs for full salted NavPolyRefs.
 func (a *NavAgent) Corridor() []int {
 	if len(a.corridor) == 0 {
 		return nil
 	}
 	out := make([]int, len(a.corridor))
+	for i, ref := range a.corridor {
+		out[i] = int(ref.Poly)
+	}
+	return out
+}
+
+// CorridorRefs returns a copy of the agent's active polygon reference corridor.
+// On a plain NavMesh, each reference has Tile (0,0), Salt 1, and Poly set to the polygon index.
+func (a *NavAgent) CorridorRefs() []NavPolyRef {
+	if len(a.corridor) == 0 {
+		return nil
+	}
+	out := make([]NavPolyRef, len(a.corridor))
 	copy(out, a.corridor)
 	return out
+}
+
+// Close releases any tile watcher registered on a TiledNavMesh. It is safe to call more than once.
+func (a *NavAgent) Close() {
+	if a == nil {
+		return
+	}
+	a.unwatch()
 }
 
 // SetVelocity overrides the agent's current velocity. Non-finite values are ignored.
@@ -241,6 +306,10 @@ func (a *NavAgent) SetPosition(pos math3d.Vec3) {
 	if !a.hasTarget || a.traversingLink {
 		return
 	}
+	if a.mesh != nil && a.mesh.isTiled() && a.corridorDirty {
+		a.validateTiledCorridor()
+		return
+	}
 	if a.state == NavAgentArrived && a.pos.Dist(a.target) > a.cfg.StoppingDistance {
 		a.state = NavAgentMoving
 	}
@@ -251,8 +320,28 @@ func (a *NavAgent) SetPosition(pos math3d.Vec3) {
 	}
 }
 
-// SetMesh attaches a new 3D NavMesh to the agent, invalidating any existing corridor so the agent replans.
+// SetMesh attaches a new 3D NavMesh to the agent, releasing any previous watcher and invalidating
+// any existing corridor so the agent replans.
 func (a *NavAgent) SetMesh(mesh *NavMesh) {
+	var m navAgentMesh
+	if mesh != nil {
+		m = mesh
+	}
+	a.setNavMesh(m)
+}
+
+// SetTiledMesh attaches a new 3D TiledNavMesh to the agent, releasing any previous watcher and
+// invalidating any existing corridor so the agent replans.
+func (a *NavAgent) SetTiledMesh(mesh *TiledNavMesh) {
+	var m navAgentMesh
+	if mesh != nil {
+		m = mesh
+	}
+	a.setNavMesh(m)
+}
+
+func (a *NavAgent) setNavMesh(mesh navAgentMesh) {
+	a.unwatch()
 	a.mesh = mesh
 	if mesh != nil {
 		a.meshRevision = mesh.Revision()
@@ -263,6 +352,11 @@ func (a *NavAgent) SetMesh(mesh *NavMesh) {
 	a.portals = a.portals[:0]
 	a.tailExtensions = 0
 	a.traversingLink = false
+	a.corridorDirty = false
+	a.partialCorridor = false
+	a.allowPartialOnFail = false
+	a.detourTiles = a.detourTiles[:0]
+	a.failedRev = 0
 	if a.hasTarget {
 		if mesh == nil {
 			a.state = NavAgentUnreachable
@@ -274,8 +368,9 @@ func (a *NavAgent) SetMesh(mesh *NavMesh) {
 	}
 }
 
-// ClearTarget clears the agent's goal, resets its corridor, stops velocity, and sets state to NavAgentIdle.
+// ClearTarget clears the agent's goal, resets its corridor, releases any tile watcher, stops velocity, and sets state to NavAgentIdle.
 func (a *NavAgent) ClearTarget() {
+	a.unwatch()
 	a.hasTarget = false
 	a.target = math3d.Vec3{}
 	a.vel = math3d.Vec3{}
@@ -284,6 +379,11 @@ func (a *NavAgent) ClearTarget() {
 	a.tailExtensions = 0
 	a.needsReplan = false
 	a.traversingLink = false
+	a.corridorDirty = false
+	a.partialCorridor = false
+	a.allowPartialOnFail = false
+	a.detourTiles = a.detourTiles[:0]
+	a.failedRev = 0
 	a.state = NavAgentIdle
 }
 
@@ -294,12 +394,92 @@ func (a *NavAgent) navFilter() NavFilter {
 	return DefaultNavFilter()
 }
 
-func (a *NavAgent) allowsPoly(polyIdx int) bool {
-	if a.mesh == nil || polyIdx < 0 || polyIdx >= len(a.mesh.Polys) {
-		return false
+func (a *NavAgent) allowsRef(ref NavPolyRef) bool {
+	return a.mesh != nil && a.mesh.allowsRef(ref, a.navFilter())
+}
+
+func (a *NavAgent) effectiveTarget() math3d.Vec3 {
+	if a.partialCorridor {
+		return a.partialGoal
 	}
-	p := &a.mesh.Polys[polyIdx]
-	return a.navFilter().Allows(p.Area, p.Flags)
+	return a.target
+}
+
+func (a *NavAgent) unwatch() {
+	if a.mesh != nil && a.watch != 0 {
+		a.mesh.unwatchCorridor(a.watch)
+	}
+	a.watch = 0
+	a.watchedTiles = a.watchedTiles[:0]
+}
+
+func (a *NavAgent) ensureWatchFn() func(NavTileChange) {
+	if a.watchFn == nil {
+		a.watchFn = func(ch NavTileChange) {
+			a.watch = 0
+			a.corridorDirty = true
+			a.lastTileChange = ch
+		}
+	}
+	return a.watchFn
+}
+
+func (a *NavAgent) recordDetourTile(coord world3d.ChunkCoord) {
+	if slices.Contains(a.detourTiles, coord) {
+		return
+	}
+	const maxDetourTiles = 8
+	if len(a.detourTiles) >= maxDetourTiles {
+		copy(a.detourTiles, a.detourTiles[1:])
+		a.detourTiles[len(a.detourTiles)-1] = coord
+		return
+	}
+	a.detourTiles = append(a.detourTiles, coord)
+}
+
+func (a *NavAgent) collectWatchTiles() []world3d.ChunkCoord {
+	a.watchedTiles = a.watchedTiles[:0]
+	for _, ref := range a.corridor {
+		a.watchedTiles = append(a.watchedTiles, ref.Tile)
+	}
+	a.watchedTiles = append(a.watchedTiles, a.detourTiles...)
+	if len(a.watchedTiles) <= 1 {
+		return a.watchedTiles
+	}
+	slices.SortFunc(a.watchedTiles, compareChunkCoord)
+	a.watchedTiles = slices.Compact(a.watchedTiles)
+	return a.watchedTiles
+}
+
+func (a *NavAgent) rewatchTiledCorridor() {
+	if a.mesh == nil || !a.mesh.isTiled() {
+		return
+	}
+	if a.watch != 0 {
+		a.mesh.unwatchCorridor(a.watch)
+		a.watch = 0
+	}
+	tiles := a.collectWatchTiles()
+	if len(tiles) == 0 {
+		return
+	}
+	a.watch = a.mesh.watchCorridor(tiles, a.ensureWatchFn())
+}
+
+func (a *NavAgent) rewatchTiledCorridorIfNeeded() {
+	if a.mesh == nil || !a.mesh.isTiled() {
+		return
+	}
+	if a.watch == 0 {
+		a.rewatchTiledCorridor()
+		return
+	}
+	for _, ref := range a.corridor {
+		if _, found := slices.BinarySearchFunc(a.watchedTiles, ref.Tile, compareChunkCoord); !found {
+			a.rewatchTiledCorridor()
+			return
+		}
+	}
 }
 
 // SetTarget sets or updates the agent's 3D destination.
@@ -314,31 +494,48 @@ func (a *NavAgent) SetTarget(target math3d.Vec3) {
 	}
 	a.target = target
 	a.hasTarget = true
+	a.detourTiles = a.detourTiles[:0]
+	a.allowPartialOnFail = false
 
-	if a.mesh == nil || len(a.mesh.Polys) == 0 {
+	if a.mesh == nil || a.mesh.isEmpty() {
+		a.unwatch()
 		a.corridor = a.corridor[:0]
 		a.portals = a.portals[:0]
+		a.partialCorridor = false
 		a.needsReplan = false
 		a.state = NavAgentUnreachable
+		if a.mesh != nil {
+			a.failedRev = a.mesh.Revision()
+		}
 		return
 	}
 
-	a.checkMeshRevision()
+	if a.mesh.isTiled() {
+		if a.corridorDirty {
+			a.validateTiledCorridor()
+		}
+	} else {
+		a.checkMeshRevision()
+	}
 
-	goalPoly, ok := a.mesh.FindPolygonWithFilter(target, a.navFilter())
+	goalRef, ok := a.mesh.findPolyRef(target, a.navFilter())
 	if !ok {
+		a.unwatch()
 		a.corridor = a.corridor[:0]
 		a.portals = a.portals[:0]
 		a.tailExtensions = 0
 		a.traversingLink = false
+		a.partialCorridor = false
 		a.needsReplan = false
 		a.state = NavAgentUnreachable
+		a.failedRev = a.mesh.Revision()
 		return
 	}
-	a.target.Y = a.mesh.Polys[goalPoly].HeightAt(target.X, target.Z)
+	a.target.Y = a.mesh.heightAtRef(goalRef, target.X, target.Z, target.Y)
 
-	if len(a.corridor) > 0 && !a.needsReplan {
-		if a.repairCorridorEnd(goalPoly) {
+	if len(a.corridor) > 0 && !a.needsReplan && !a.partialCorridor {
+		if a.repairCorridorEnd(goalRef) {
+			a.rewatchTiledCorridorIfNeeded()
 			if len(a.corridor) == 1 && a.pos.Dist(a.target) <= a.cfg.StoppingDistance {
 				a.state = NavAgentArrived
 				a.vel = math3d.Vec3{}
@@ -352,6 +549,7 @@ func (a *NavAgent) SetTarget(target math3d.Vec3) {
 		}
 	}
 
+	a.partialCorridor = false
 	a.needsReplan = true
 	if a.state == NavAgentIdle || a.state == NavAgentArrived || a.state == NavAgentUnreachable {
 		a.state = NavAgentMoving
@@ -379,7 +577,7 @@ func (a *NavAgent) NextCorner() (math3d.Vec3, bool) {
 	if a.traversingLink {
 		return a.activeLink.End, true
 	}
-	corner, _, _ := a.mesh.nextFunnelCorner(a.pos, a.target, a.portals)
+	corner, _, _ := nextAgentFunnelCorner(a.pos, a.effectiveTarget(), a.portals)
 	return corner, true
 }
 
@@ -389,17 +587,17 @@ func (a *NavAgent) Path() []math3d.Vec3 {
 	if a.mesh == nil || !a.hasTarget || len(a.corridor) == 0 {
 		return nil
 	}
+	goal := a.effectiveTarget()
 	if len(a.corridor) == 1 {
-		if a.pos.ApproxEqual(a.target, 1e-5) {
+		if a.pos.ApproxEqual(goal, 1e-5) {
 			return []math3d.Vec3{a.pos}
 		}
-		return []math3d.Vec3{a.pos, a.target}
+		return []math3d.Vec3{a.pos, goal}
 	}
-	path, _ := a.mesh.smoothCorridorWithLinks(a.corridor, a.portals, a.pos, a.target)
-	return path
+	return a.mesh.finalizeAgentCorridor(a.pos, goal, a.corridor, a.portals, a.navFilter())
 }
 
-// Step advances the 3D agent by fixed duration dt: ticks replan cooldown, detects mesh changes,
+// Step advances the 3D agent by fixed duration dt: ticks replan cooldown, detects mesh or watched-tile changes,
 // repairs the corridor locally or replans if needed, steers toward the next funnel corner while
 // tracking surface elevation, traverses off-mesh/flagged links, and settles cleanly on arrival.
 func (a *NavAgent) Step(dt time.Duration) {
@@ -421,8 +619,9 @@ func (a *NavAgent) DesiredVelocity() math3d.Vec3 {
 	if a.state == NavAgentIdle || a.state == NavAgentUnreachable {
 		return math3d.Vec3{}
 	}
-	corner, isGoal, offMeshIdx := a.mesh.nextFunnelCorner(a.pos, a.target, a.portals)
-	if isGoal && a.pos.Dist(a.target) <= a.cfg.StoppingDistance {
+	goal := a.effectiveTarget()
+	corner, isGoal, offMeshIdx := nextAgentFunnelCorner(a.pos, goal, a.portals)
+	if isGoal && a.pos.Dist(goal) <= a.cfg.StoppingDistance {
 		return math3d.Vec3{}
 	}
 	vx, vz := a.steerVelocity(corner, isGoal, offMeshIdx, 0)
@@ -455,7 +654,7 @@ func (a *NavAgent) steerVelocity(corner math3d.Vec3, isGoal bool, offMeshIdx int
 	}
 	speed := float64(a.cfg.MaxSpeed)
 	if isGoal {
-		d3 := float64(a.pos.Dist(a.target))
+		d3 := float64(a.pos.Dist(a.effectiveTarget()))
 		if slow := float64(a.cfg.ArrivalRadius); slow > 0 && d3 < slow {
 			speed *= d3 / slow
 		}
@@ -479,8 +678,49 @@ func (a *NavAgent) tickPreStep(dt time.Duration) {
 	if !a.hasTarget {
 		return
 	}
+	if a.mesh == nil {
+		a.corridor = a.corridor[:0]
+		a.portals = a.portals[:0]
+		a.state = NavAgentUnreachable
+		a.needsReplan = false
+		return
+	}
+	if a.mesh.isTiled() {
+		if a.state == NavAgentUnreachable {
+			if !a.mesh.isEmpty() && a.mesh.Revision() != a.failedRev {
+				a.needsReplan = true
+				a.partialCorridor = false
+				a.allowPartialOnFail = false
+				a.state = NavAgentMoving
+			}
+			return
+		}
+		if a.corridorDirty {
+			a.validateTiledCorridor()
+		} else if a.partialCorridor && a.mesh.Revision() != a.failedRev {
+			a.needsReplan = true
+			a.allowPartialOnFail = true
+		}
+		if a.mesh.isEmpty() {
+			a.unwatch()
+			a.corridor = a.corridor[:0]
+			a.portals = a.portals[:0]
+			a.partialCorridor = false
+			a.state = NavAgentUnreachable
+			a.needsReplan = false
+			a.failedRev = a.mesh.Revision()
+			return
+		}
+		if !a.traversingLink && len(a.corridor) > 0 && a.state != NavAgentUnreachable {
+			if !a.syncStartPolygon(true) {
+				a.needsReplan = true
+			}
+		}
+		return
+	}
+
 	a.checkMeshRevision()
-	if a.mesh == nil || len(a.mesh.Polys) == 0 {
+	if a.mesh.isEmpty() {
 		a.corridor = a.corridor[:0]
 		a.portals = a.portals[:0]
 		a.state = NavAgentUnreachable
@@ -495,7 +735,7 @@ func (a *NavAgent) tickPreStep(dt time.Duration) {
 }
 
 func (a *NavAgent) checkMeshRevision() {
-	if a.mesh == nil {
+	if a.mesh == nil || a.mesh.isTiled() {
 		return
 	}
 	rev := a.mesh.Revision()
@@ -514,53 +754,259 @@ func (a *NavAgent) checkMeshRevision() {
 	}
 }
 
+func (a *NavAgent) recoverToNearestValid(filter NavFilter) (NavPolyRef, math3d.Vec3, bool) {
+	r := a.cfg.RecoveryRadius
+	if r <= 0 || a.mesh == nil {
+		return NavPolyRef{}, math3d.Vec3{}, false
+	}
+	extY := a.mesh.verticalTol()
+	if extY <= 0 {
+		extY = defaultVerticalTolerance
+	}
+	ref, clamped, ok := a.mesh.nearestPointRef(a.pos, math3d.Vec3{X: r, Y: extY, Z: r}, filter)
+	if !ok {
+		return NavPolyRef{}, math3d.Vec3{}, false
+	}
+	dx := float64(clamped.X - a.pos.X)
+	dz := float64(clamped.Z - a.pos.Z)
+	if math.Hypot(dx, dz) > float64(r)+1e-4 {
+		return NavPolyRef{}, math3d.Vec3{}, false
+	}
+	return ref, clamped, true
+}
+
+func (a *NavAgent) validateTiledCorridor() {
+	a.corridorDirty = false
+	ch := a.lastTileChange
+	a.watch = 0
+
+	if a.mesh == nil || a.mesh.isEmpty() {
+		a.corridor = a.corridor[:0]
+		a.portals = a.portals[:0]
+		a.tailExtensions = 0
+		a.traversingLink = false
+		a.partialCorridor = false
+		a.allowPartialOnFail = false
+		a.needsReplan = false
+		a.vel = math3d.Vec3{}
+		a.state = NavAgentUnreachable
+		if a.mesh != nil {
+			a.failedRev = a.mesh.Revision()
+		}
+		return
+	}
+
+	if len(a.corridor) == 0 {
+		if a.hasTarget {
+			a.needsReplan = true
+		}
+		return
+	}
+
+	filter := a.navFilter()
+	firstStale := -1
+	lastStale := -1
+	tileUnloaded := false
+	for i, ref := range a.corridor {
+		if !a.mesh.allowsRef(ref, filter) {
+			if firstStale < 0 {
+				firstStale = i
+			}
+			lastStale = i
+			if !a.mesh.hasTile(ref.Tile) {
+				tileUnloaded = true
+			}
+		}
+	}
+
+	if firstStale < 0 {
+		if idx := slices.Index(a.detourTiles, ch.Coord); idx >= 0 {
+			a.detourTiles = slices.Delete(a.detourTiles, idx, idx+1)
+			a.needsReplan = true
+			a.allowPartialOnFail = false
+		}
+		a.rewatchTiledCorridor()
+		return
+	}
+
+	for i := firstStale; i <= lastStale; i++ {
+		if !a.mesh.allowsRef(a.corridor[i], filter) {
+			a.recordDetourTile(a.corridor[i].Tile)
+		}
+	}
+
+	if firstStale == 0 {
+		a.traversingLink = false
+		newStart, ok := a.mesh.findPolyRef(a.pos, filter)
+		if !ok {
+			var clamped math3d.Vec3
+			newStart, clamped, ok = a.recoverToNearestValid(filter)
+			if !ok {
+				a.corridor = a.corridor[:0]
+				a.portals = a.portals[:0]
+				a.tailExtensions = 0
+				a.partialCorridor = false
+				a.allowPartialOnFail = false
+				a.needsReplan = false
+				a.vel = math3d.Vec3{}
+				a.state = NavAgentUnreachable
+				a.failedRev = a.mesh.Revision()
+				return
+			}
+			a.pos = clamped
+		} else {
+			a.pos.Y = a.mesh.heightAtRef(newStart, a.pos.X, a.pos.Z, a.pos.Y)
+		}
+
+		tailStart := lastStale + 1
+		if tailStart < len(a.corridor) && !a.partialCorridor {
+			a.corridor = a.corridor[tailStart:]
+			a.portals = a.portals[tailStart:]
+			if a.repairCorridorStart(newStart, true) {
+				if a.state == NavAgentArrived && a.pos.Dist(a.target) > a.cfg.StoppingDistance {
+					a.state = NavAgentMoving
+				}
+				a.rewatchTiledCorridor()
+				return
+			}
+		}
+
+		a.corridor = append(a.corridor[:0], newStart)
+		a.portals = a.portals[:0]
+		a.tailExtensions = 0
+		a.partialCorridor = false
+		a.allowPartialOnFail = tileUnloaded
+		a.needsReplan = true
+		if a.state == NavAgentArrived || a.state == NavAgentUnreachable {
+			a.state = NavAgentMoving
+		}
+		a.rewatchTiledCorridor()
+		return
+	}
+
+	if a.traversingLink && firstStale == 1 {
+		a.traversingLink = false
+	}
+
+	tailStart := lastStale + 1
+	if tailStart < len(a.corridor) && !a.partialCorridor {
+		if a.repairCorridorGap(firstStale, tailStart) {
+			a.rewatchTiledCorridor()
+			return
+		}
+	}
+
+	a.corridor = a.corridor[:firstStale]
+	a.portals = a.portals[:firstStale-1]
+	a.tailExtensions = 0
+
+	if !tileUnloaded && !a.partialCorridor {
+		if goalRef, ok := a.mesh.findPolyRef(a.target, filter); ok {
+			if a.repairCorridorEnd(goalRef) {
+				a.rewatchTiledCorridor()
+				return
+			}
+		}
+	}
+
+	a.partialCorridor = false
+	a.allowPartialOnFail = tileUnloaded
+	a.needsReplan = true
+	a.rewatchTiledCorridor()
+}
+
 func (a *NavAgent) replanNow() bool {
 	a.needsReplan = false
 	a.replanCount++
 	a.replanCooldown = a.cfg.ReplanInterval
 	a.tailExtensions = 0
 	a.traversingLink = false
+	a.corridorDirty = false
 
-	if a.mesh == nil || len(a.mesh.Polys) == 0 {
+	allowPartial := a.allowPartialOnFail
+	a.allowPartialOnFail = false
+
+	if a.mesh == nil || a.mesh.isEmpty() {
+		a.unwatch()
 		a.corridor = a.corridor[:0]
 		a.portals = a.portals[:0]
+		a.partialCorridor = false
 		a.state = NavAgentUnreachable
+		if a.mesh != nil {
+			a.failedRev = a.mesh.Revision()
+		}
 		return false
 	}
 	a.meshRevision = a.mesh.Revision()
 
 	filter := a.navFilter()
 	start := a.pos
-	if _, ok := a.mesh.FindPolygonWithFilter(start, filter); !ok {
-		if _, clamped, found := a.mesh.NearestPolygonWithFilter(start, filter); found {
-			start = clamped
+	if _, ok := a.mesh.findPolyRef(start, filter); !ok {
+		if a.mesh.isTiled() {
+			if _, clamped, found := a.recoverToNearestValid(filter); found {
+				a.pos = clamped
+				start = clamped
+			} else {
+				a.unwatch()
+				a.corridor = a.corridor[:0]
+				a.portals = a.portals[:0]
+				a.partialCorridor = false
+				a.vel = math3d.Vec3{}
+				a.state = NavAgentUnreachable
+				a.failedRev = a.mesh.Revision()
+				return false
+			}
 		} else {
-			a.corridor = a.corridor[:0]
-			a.portals = a.portals[:0]
-			a.state = NavAgentUnreachable
-			return false
+			if _, clamped, found := a.mesh.nearestPolyRef(start, filter); found {
+				start = clamped
+			} else {
+				a.corridor = a.corridor[:0]
+				a.portals = a.portals[:0]
+				a.state = NavAgentUnreachable
+				return false
+			}
 		}
 	}
 
-	polys, portals, ok := a.mesh.findCorridorWithFilter(start, a.target, filter)
+	polys, portals, endPt, partial, ok := a.mesh.findCorridorRefs(start, a.target, filter, allowPartial)
 	if !ok {
+		a.unwatch()
 		a.corridor = a.corridor[:0]
 		a.portals = a.portals[:0]
+		a.partialCorridor = false
 		a.vel = math3d.Vec3{}
 		a.state = NavAgentUnreachable
+		a.failedRev = a.mesh.Revision()
 		return false
 	}
 
 	a.corridor = append(a.corridor[:0], polys...)
 	a.portals = append(a.portals[:0], portals...)
-	goalPoly := a.corridor[len(a.corridor)-1]
-	a.target.Y = a.mesh.Polys[goalPoly].HeightAt(a.target.X, a.target.Z)
+	a.partialCorridor = partial
+	if partial {
+		a.partialGoal = endPt
+		a.failedRev = a.mesh.Revision()
+		if len(a.corridor) == 1 && a.pos.Dist(a.partialGoal) <= a.cfg.StoppingDistance {
+			a.state = NavAgentUnreachable
+			a.vel = math3d.Vec3{}
+		} else {
+			a.state = NavAgentMoving
+		}
+		a.rewatchTiledCorridor()
+		return true
+	}
+
+	a.failedRev = 0
+	goalRef := a.corridor[len(a.corridor)-1]
+	a.target.Y = a.mesh.heightAtRef(goalRef, a.target.X, a.target.Z, a.target.Y)
 	if len(a.corridor) == 1 && a.pos.Dist(a.target) <= a.cfg.StoppingDistance {
 		a.state = NavAgentArrived
 		a.vel = math3d.Vec3{}
+		a.detourTiles = a.detourTiles[:0]
 	} else {
 		a.state = NavAgentMoving
 	}
+	a.rewatchTiledCorridor()
 	return true
 }
 
@@ -570,7 +1016,7 @@ func (a *NavAgent) stepMovement(dt time.Duration) {
 
 // stepMovementWith moves the agent one step, steering toward the horizontal velocity override when it is non-nil and toward the corridor's desired velocity otherwise.
 func (a *NavAgent) stepMovementWith(dt time.Duration, override *[2]float64) {
-	if !a.hasTarget || a.mesh == nil || len(a.mesh.Polys) == 0 {
+	if !a.hasTarget || a.mesh == nil || a.mesh.isEmpty() {
 		return
 	}
 	if a.state == NavAgentIdle || a.state == NavAgentUnreachable {
@@ -594,23 +1040,25 @@ func (a *NavAgent) stepMovementWith(dt time.Duration, override *[2]float64) {
 	}
 
 	secs := dt.Seconds()
-	corner, isGoal, offMeshIdx := a.mesh.nextFunnelCorner(a.pos, a.target, a.portals)
+	goal := a.effectiveTarget()
+	corner, isGoal, offMeshIdx := nextAgentFunnelCorner(a.pos, goal, a.portals)
 
 	if offMeshIdx == 0 && len(a.portals) > 0 {
 		link := a.portals[0]
-		radius, area, _, userData := a.mesh.offMeshMeta(link)
-		entryRadius := max(float64(a.cfg.StoppingDistance), float64(a.cfg.MaxSpeed)*secs*0.5, float64(radius))
-		if float64(a.pos.Dist(link.Left)) <= entryRadius {
+		entryRadius := max(float64(a.cfg.StoppingDistance), float64(a.cfg.MaxSpeed)*secs*0.5, float64(link.radius))
+		if float64(a.pos.Dist(link.left)) <= entryRadius {
 			a.beginLinkTraversal(NavLinkEvent{
-				FromPoly: a.corridor[0],
-				ToPoly:   link.Neighbor,
-				Start:    link.Left,
-				End:      link.End,
-				Radius:   radius,
-				Area:     area,
-				Flags:    link.Flags,
-				LinkID:   link.LinkID,
-				UserData: userData,
+				FromPoly: int(link.from.Poly),
+				ToPoly:   int(link.to.Poly),
+				FromRef:  link.from,
+				ToRef:    link.to,
+				Start:    link.left,
+				End:      link.endPos,
+				Radius:   link.radius,
+				Area:     link.area,
+				Flags:    link.flags,
+				LinkID:   link.linkID,
+				UserData: link.userData,
 				OffMesh:  true,
 			})
 			a.stepLinkTraversal(dt)
@@ -618,10 +1066,19 @@ func (a *NavAgent) stepMovementWith(dt time.Duration, override *[2]float64) {
 		}
 	}
 
-	if isGoal && a.pos.Dist(a.target) <= a.cfg.StoppingDistance {
-		a.state = NavAgentArrived
-		a.vel = math3d.Vec3{}
-		return
+	if isGoal && a.pos.Dist(goal) <= a.cfg.StoppingDistance {
+		if a.partialCorridor {
+			a.state = NavAgentUnreachable
+			a.vel = math3d.Vec3{}
+			a.failedRev = a.mesh.Revision()
+			return
+		}
+		if !a.needsReplan {
+			a.state = NavAgentArrived
+			a.vel = math3d.Vec3{}
+			a.detourTiles = a.detourTiles[:0]
+			return
+		}
 	}
 
 	// Horizontal XZ steering; Y is driven by the walked polygon surface.
@@ -653,10 +1110,18 @@ func (a *NavAgent) stepMovementWith(dt time.Duration, override *[2]float64) {
 	a.advancePosition(nextPos, nextVel, dt)
 
 	if !a.traversingLink && len(a.corridor) > 0 {
-		_, nowGoal, _ := a.mesh.nextFunnelCorner(a.pos, a.target, a.portals)
-		if nowGoal && a.pos.Dist(a.target) <= a.cfg.StoppingDistance {
-			a.state = NavAgentArrived
-			a.vel = math3d.Vec3{}
+		goal = a.effectiveTarget()
+		_, nowGoal, _ := nextAgentFunnelCorner(a.pos, goal, a.portals)
+		if nowGoal && a.pos.Dist(goal) <= a.cfg.StoppingDistance {
+			if a.partialCorridor {
+				a.state = NavAgentUnreachable
+				a.vel = math3d.Vec3{}
+				a.failedRev = a.mesh.Revision()
+			} else if !a.needsReplan {
+				a.state = NavAgentArrived
+				a.vel = math3d.Vec3{}
+				a.detourTiles = a.detourTiles[:0]
+			}
 		}
 	}
 }
@@ -677,8 +1142,8 @@ func (a *NavAgent) advancePosition(nextPos, nextVel math3d.Vec3, dt time.Duratio
 	curPoly := a.corridor[0]
 
 	// 1. Stayed inside current polygon on XZ.
-	if a.mesh.Polys[curPoly].ContainsXZ(nextPos.X, nextPos.Z) {
-		nextPos.Y = a.mesh.Polys[curPoly].HeightAt(nextPos.X, nextPos.Z)
+	if a.mesh.containsRefXZ(curPoly, nextPos.X, nextPos.Z) {
+		nextPos.Y = a.mesh.heightAtRef(curPoly, nextPos.X, nextPos.Z, nextPos.Y)
 		a.pos = nextPos
 		a.vel = nextVel
 		return
@@ -687,18 +1152,20 @@ func (a *NavAgent) advancePosition(nextPos, nextVel math3d.Vec3, dt time.Duratio
 	// 2. Crossed into the next polygon in the corridor (shared-edge surface continuity preserves multi-level separation).
 	if len(a.corridor) > 1 {
 		link := a.portals[0]
-		if !link.OffMesh && a.mesh.Polys[a.corridor[1]].ContainsXZ(nextPos.X, nextPos.Z) {
-			if link.Flags != 0 && a.cfg.OnLink != nil {
-				cross := closestPointOnSegment3D(a.pos, link.Left, link.Right)
+		if !link.offMesh && a.mesh.containsRefXZ(a.corridor[1], nextPos.X, nextPos.Z) {
+			if link.flags != 0 && a.cfg.OnLink != nil {
+				cross := closestPointOnSegment3D(a.pos, link.left, link.right)
 				endPt := nextPos
-				endPt.Y = a.mesh.Polys[a.corridor[1]].HeightAt(endPt.X, endPt.Z)
+				endPt.Y = a.mesh.heightAtRef(a.corridor[1], endPt.X, endPt.Z, endPt.Y)
 				a.beginLinkTraversal(NavLinkEvent{
-					FromPoly: curPoly,
-					ToPoly:   link.Neighbor,
+					FromPoly: int(curPoly.Poly),
+					ToPoly:   int(link.to.Poly),
+					FromRef:  curPoly,
+					ToRef:    link.to,
 					Start:    cross,
 					End:      endPt,
-					Flags:    link.Flags,
-					LinkID:   link.LinkID,
+					Flags:    link.flags,
+					LinkID:   link.linkID,
 					OffMesh:  false,
 				})
 				a.stepLinkTraversal(dt)
@@ -707,7 +1174,7 @@ func (a *NavAgent) advancePosition(nextPos, nextVel math3d.Vec3, dt time.Duratio
 			nextPoly := a.corridor[1]
 			a.corridor = a.corridor[1:]
 			a.portals = a.portals[1:]
-			nextPos.Y = a.mesh.Polys[nextPoly].HeightAt(nextPos.X, nextPos.Z)
+			nextPos.Y = a.mesh.heightAtRef(nextPoly, nextPos.X, nextPos.Z, nextPos.Y)
 			a.pos = nextPos
 			a.vel = nextVel
 			return
@@ -717,43 +1184,59 @@ func (a *NavAgent) advancePosition(nextPos, nextVel math3d.Vec3, dt time.Duratio
 	// 3. Crossed multiple thin polygons in one step along the corridor (up to first off-mesh or flagged link).
 	for k := 2; k < len(a.corridor); k++ {
 		prevLink := a.portals[k-1]
-		if prevLink.OffMesh || (prevLink.Flags != 0 && a.cfg.OnLink != nil) {
+		if prevLink.offMesh || (prevLink.flags != 0 && a.cfg.OnLink != nil) {
 			break
 		}
-		if a.mesh.Polys[a.corridor[k]].ContainsXZ(nextPos.X, nextPos.Z) {
+		if a.mesh.containsRefXZ(a.corridor[k], nextPos.X, nextPos.Z) {
 			nextPoly := a.corridor[k]
 			a.corridor = a.corridor[k:]
 			a.portals = a.portals[k:]
-			nextPos.Y = a.mesh.Polys[nextPoly].HeightAt(nextPos.X, nextPos.Z)
+			nextPos.Y = a.mesh.heightAtRef(nextPoly, nextPos.X, nextPos.Z, nextPos.Y)
 			a.pos = nextPos
 			a.vel = nextVel
 			return
 		}
 	}
 
+	a.advancePositionOffCorridor(curPoly, nextPos, nextVel)
+}
+
+func (a *NavAgent) advancePositionOffCorridor(curPoly NavPolyRef, nextPos, nextVel math3d.Vec3) {
 	// 4. Stepped into an adjacent non-corridor shared-edge neighbor polygon.
-	for _, link := range a.mesh.Polys[curPoly].Links {
-		if link.OffMesh || !a.allowsPoly(link.Neighbor) {
-			continue
+	var enteredRef NavPolyRef
+	entered := false
+	a.mesh.forEachNeighborPortal(curPoly, func(link navAgentPortal) bool {
+		if link.offMesh || !a.allowsRef(link.to) {
+			return true
 		}
-		if a.mesh.Polys[link.Neighbor].ContainsXZ(nextPos.X, nextPos.Z) {
-			nextPos.Y = a.mesh.Polys[link.Neighbor].HeightAt(nextPos.X, nextPos.Z)
-			a.pos = nextPos
-			a.vel = nextVel
-			if !a.repairCorridorStart(link.Neighbor, true) {
-				a.needsReplan = true
-			}
-			return
+		if a.mesh.containsRefXZ(link.to, nextPos.X, nextPos.Z) {
+			enteredRef = link.to
+			entered = true
+			return false
 		}
+		return true
+	})
+	if entered {
+		nextPos.Y = a.mesh.heightAtRef(enteredRef, nextPos.X, nextPos.Z, nextPos.Y)
+		a.pos = nextPos
+		a.vel = nextVel
+		if !a.repairCorridorStart(enteredRef, true) {
+			a.needsReplan = true
+		} else {
+			a.rewatchTiledCorridorIfNeeded()
+		}
+		return
 	}
 
 	// 5. Stepped into another polygon within VerticalTolerance (e.g. across a thin triangle).
-	if fp, ok := a.mesh.FindPolygonWithFilter(nextPos, a.navFilter()); ok {
-		nextPos.Y = a.mesh.Polys[fp].HeightAt(nextPos.X, nextPos.Z)
+	if fp, ok := a.mesh.findPolyRef(nextPos, a.navFilter()); ok {
+		nextPos.Y = a.mesh.heightAtRef(fp, nextPos.X, nextPos.Z, nextPos.Y)
 		a.pos = nextPos
 		a.vel = nextVel
 		if !a.repairCorridorStart(fp, true) {
 			a.needsReplan = true
+		} else {
+			a.rewatchTiledCorridorIfNeeded()
 		}
 		return
 	}
@@ -761,25 +1244,26 @@ func (a *NavAgent) advancePosition(nextPos, nextVel math3d.Vec3, dt time.Duratio
 	// 6. Stepped slightly outside the navmesh boundary: clamp to closest point on curPoly or its
 	// connected non-off-mesh neighbors and slide XZ velocity tangentially along the wall edge.
 	bestPoly := curPoly
-	bestPt := a.mesh.polyClosestPoint(curPoly, nextPos)
+	bestPt := a.mesh.closestPointOnRef(curPoly, nextPos)
 	bestDistSq := distXZSq(nextPos, bestPt)
 
-	for _, link := range a.mesh.Polys[curPoly].Links {
-		if link.OffMesh || !a.allowsPoly(link.Neighbor) {
-			continue
+	a.mesh.forEachNeighborPortal(curPoly, func(link navAgentPortal) bool {
+		if link.offMesh || !a.allowsRef(link.to) {
+			return true
 		}
-		cp := a.mesh.polyClosestPoint(link.Neighbor, nextPos)
+		cp := a.mesh.closestPointOnRef(link.to, nextPos)
 		d2 := distXZSq(nextPos, cp)
 		better := d2 < bestDistSq-1e-10
-		if !better && len(a.corridor) > 1 && link.Neighbor == a.corridor[1] && math.Abs(float64(d2-bestDistSq)) <= 1e-10 {
+		if !better && len(a.corridor) > 1 && link.to == a.corridor[1] && math.Abs(float64(d2-bestDistSq)) <= 1e-10 {
 			better = true
 		}
 		if better {
 			bestDistSq = d2
-			bestPoly = link.Neighbor
+			bestPoly = link.to
 			bestPt = cp
 		}
-	}
+		return true
+	})
 
 	pushX := float64(bestPt.X - nextPos.X)
 	pushZ := float64(bestPt.Z - nextPos.Z)
@@ -791,12 +1275,14 @@ func (a *NavAgent) advancePosition(nextPos, nextVel math3d.Vec3, dt time.Duratio
 			nextVel.Z -= float32(vn * nz)
 		}
 	}
-	bestPt.Y = a.mesh.Polys[bestPoly].HeightAt(bestPt.X, bestPt.Z)
+	bestPt.Y = a.mesh.heightAtRef(bestPoly, bestPt.X, bestPt.Z, bestPt.Y)
 	a.pos = bestPt
 	a.vel = nextVel
 	if bestPoly != curPoly {
 		if !a.repairCorridorStart(bestPoly, false) {
 			a.needsReplan = true
+		} else {
+			a.rewatchTiledCorridorIfNeeded()
 		}
 	}
 }
@@ -804,26 +1290,32 @@ func (a *NavAgent) advancePosition(nextPos, nextVel math3d.Vec3, dt time.Duratio
 func (a *NavAgent) beginLinkTraversal(ev NavLinkEvent) {
 	a.traversingLink = true
 	a.activeLink = ev
+	a.activeLinkTo = ev.ToRef
 	a.vel = math3d.Vec3{}
 }
 
 func (a *NavAgent) stepLinkTraversal(dt time.Duration) {
 	ev := a.activeLink
+	toRef := a.activeLinkTo
 	if a.cfg.OnLink != nil {
 		if !a.cfg.OnLink(a, ev, dt) {
 			return
 		}
 		a.traversingLink = false
-		if ev.ToPoly >= 0 && ev.ToPoly < len(a.mesh.Polys) && !a.polyContains3D(ev.ToPoly, a.pos) {
+		if a.mesh.validRef(toRef) && !a.mesh.containsRef3D(toRef, a.pos) {
 			a.pos = ev.End
 		}
-		if len(a.corridor) > 1 && a.corridor[1] == ev.ToPoly {
+		if len(a.corridor) > 1 && a.corridor[1] == toRef {
 			a.corridor = a.corridor[1:]
 			a.portals = a.portals[1:]
-		} else if ev.ToPoly >= 0 {
-			if !a.repairCorridorStart(ev.ToPoly, false) {
+		} else if a.mesh.validRef(toRef) {
+			if !a.repairCorridorStart(toRef, false) {
 				a.needsReplan = true
+			} else {
+				a.rewatchTiledCorridorIfNeeded()
 			}
+		} else {
+			a.needsReplan = true
 		}
 		return
 	}
@@ -836,7 +1328,7 @@ func (a *NavAgent) stepLinkTraversal(dt time.Duration) {
 		a.pos = ev.End
 		a.vel = math3d.Vec3{}
 		a.traversingLink = false
-		if len(a.corridor) > 1 && a.corridor[1] == ev.ToPoly {
+		if len(a.corridor) > 1 && a.corridor[1] == toRef {
 			a.corridor = a.corridor[1:]
 			a.portals = a.portals[1:]
 		}
@@ -847,25 +1339,6 @@ func (a *NavAgent) stepLinkTraversal(dt time.Duration) {
 	a.pos = a.pos.Add(diff.Scale(float32(stepDist) * inv))
 }
 
-func (a *NavAgent) verticalTol() float32 {
-	if a.mesh != nil && a.mesh.VerticalTolerance > 0 {
-		return a.mesh.VerticalTolerance
-	}
-	return defaultVerticalTolerance
-}
-
-func (a *NavAgent) polyContains3D(polyIdx int, p math3d.Vec3) bool {
-	if a.mesh == nil || polyIdx < 0 || polyIdx >= len(a.mesh.Polys) {
-		return false
-	}
-	poly := &a.mesh.Polys[polyIdx]
-	if !poly.ContainsXZ(p.X, p.Z) {
-		return false
-	}
-	dy := float32(math.Abs(float64(p.Y - poly.HeightAt(p.X, p.Z))))
-	return dy <= a.verticalTol()
-}
-
 // syncStartPolygon resolves the polygon currently containing a.pos (respecting vertical separation)
 // and repairs the corridor start locally without running a full A* replan.
 func (a *NavAgent) syncStartPolygon(countRepair bool) bool {
@@ -873,46 +1346,59 @@ func (a *NavAgent) syncStartPolygon(countRepair bool) bool {
 		return false
 	}
 	cur := a.corridor[0]
-	if a.polyContains3D(cur, a.pos) {
-		a.pos.Y = a.mesh.Polys[cur].HeightAt(a.pos.X, a.pos.Z)
+	if a.mesh.containsRef3D(cur, a.pos) {
+		a.pos.Y = a.mesh.heightAtRef(cur, a.pos.X, a.pos.Z, a.pos.Y)
 		return true
 	}
 
 	// Check connected shared-edge neighbors of corridor[0] first so multi-level surfaces stay locked to their floor.
-	foundPoly := -1
-	if cur >= 0 && cur < len(a.mesh.Polys) {
-		for _, link := range a.mesh.Polys[cur].Links {
-			if !link.OffMesh && a.allowsPoly(link.Neighbor) && a.polyContains3D(link.Neighbor, a.pos) {
-				foundPoly = link.Neighbor
-				break
+	var foundPoly NavPolyRef
+	found := false
+	if a.mesh.validRef(cur) {
+		a.mesh.forEachNeighborPortal(cur, func(link navAgentPortal) bool {
+			if !link.offMesh && a.allowsRef(link.to) && a.mesh.containsRef3D(link.to, a.pos) {
+				foundPoly = link.to
+				found = true
+				return false
+			}
+			return true
+		})
+	}
+	filter := a.navFilter()
+	if !found {
+		foundPoly, found = a.mesh.findPolyRef(a.pos, filter)
+	}
+	if !found {
+		if a.mesh.isTiled() {
+			if ref, clamped, ok := a.recoverToNearestValid(filter); ok {
+				a.pos = clamped
+				foundPoly = ref
+				found = true
+			} else {
+				return false
+			}
+		} else {
+			if ref, _, ok := a.mesh.nearestPolyRef(a.pos, filter); ok {
+				foundPoly = ref
+				found = true
+			} else {
+				return false
 			}
 		}
 	}
-	filter := a.navFilter()
-	if foundPoly < 0 {
-		if idx, ok := a.mesh.FindPolygonWithFilter(a.pos, filter); ok {
-			foundPoly = idx
-		}
-	}
-	if foundPoly < 0 {
-		if idx, _, ok := a.mesh.NearestPolygonWithFilter(a.pos, filter); ok {
-			foundPoly = idx
-		} else {
-			return false
-		}
-	}
 	if a.repairCorridorStart(foundPoly, countRepair) {
-		if a.mesh.Polys[foundPoly].ContainsXZ(a.pos.X, a.pos.Z) {
-			a.pos.Y = a.mesh.Polys[foundPoly].HeightAt(a.pos.X, a.pos.Z)
+		if a.mesh.containsRefXZ(foundPoly, a.pos.X, a.pos.Z) {
+			a.pos.Y = a.mesh.heightAtRef(foundPoly, a.pos.X, a.pos.Z, a.pos.Y)
 		}
+		a.rewatchTiledCorridorIfNeeded()
 		return true
 	}
 	return false
 }
 
 // repairCorridorStart updates a.corridor so it begins at curPoly without running a full A* replan.
-func (a *NavAgent) repairCorridorStart(curPoly int, countRepair bool) bool {
-	if len(a.corridor) == 0 || curPoly < 0 || curPoly >= len(a.mesh.Polys) {
+func (a *NavAgent) repairCorridorStart(curPoly NavPolyRef, countRepair bool) bool {
+	if len(a.corridor) == 0 || !a.mesh.validRef(curPoly) {
 		return false
 	}
 	if a.corridor[0] == curPoly {
@@ -930,21 +1416,21 @@ func (a *NavAgent) repairCorridorStart(curPoly int, countRepair bool) bool {
 		}
 	}
 
-	corridorIdx := make(map[int]int, len(a.corridor))
+	corridorIdx := make(map[NavPolyRef]int, len(a.corridor))
 	for i, p := range a.corridor {
 		corridorIdx[p] = i
 	}
 
 	type bfsNode struct {
-		poly      int
+		poly      NavPolyRef
 		parentIdx int
-		link      NavLink
+		portal    navAgentPortal
 		depth     int
 	}
 	maxDepth := a.cfg.MaxRepairDepth
 	queue := make([]bfsNode, 0, 16)
 	queue = append(queue, bfsNode{poly: curPoly, parentIdx: -1, depth: 0})
-	visited := make([]int, 0, 16)
+	visited := make([]NavPolyRef, 0, 16)
 	visited = append(visited, curPoly)
 
 	bestFound := false
@@ -958,11 +1444,11 @@ func (a *NavAgent) repairCorridorStart(curPoly int, countRepair bool) bool {
 		if node.depth >= maxDepth {
 			continue
 		}
-		for _, link := range a.mesh.Polys[node.poly].Links {
-			if link.OffMesh || !a.allowsPoly(link.Neighbor) {
-				continue
+		a.mesh.forEachNeighborPortal(node.poly, func(link navAgentPortal) bool {
+			if link.offMesh || !a.allowsRef(link.to) {
+				return true
 			}
-			nb := link.Neighbor
+			nb := link.to
 			if k, ok := corridorIdx[nb]; ok {
 				bridgeDepth := node.depth + 1
 				totalLen := bridgeDepth + (len(a.corridor) - 1 - k)
@@ -978,35 +1464,36 @@ func (a *NavAgent) repairCorridorStart(curPoly int, countRepair bool) bool {
 					queue = append(queue, bfsNode{
 						poly:      nb,
 						parentIdx: head,
-						link:      link,
+						portal:    link,
 						depth:     bridgeDepth,
 					})
 				}
-				continue
+				return true
 			}
 			if slices.Contains(visited, nb) {
-				continue
+				return true
 			}
 			visited = append(visited, nb)
 			queue = append(queue, bfsNode{
 				poly:      nb,
 				parentIdx: head,
-				link:      link,
+				portal:    link,
 				depth:     node.depth + 1,
 			})
-		}
+			return true
+		})
 	}
 
 	if !bestFound {
 		return false
 	}
 
-	var bridgePolys []int
-	var bridgeLinks []NavLink
+	var bridgePolys []NavPolyRef
+	var bridgeLinks []navAgentPortal
 	for idx := bestNodeIdx; idx >= 0; idx = queue[idx].parentIdx {
 		n := queue[idx]
 		if n.parentIdx >= 0 {
-			bridgeLinks = append(bridgeLinks, n.link)
+			bridgeLinks = append(bridgeLinks, n.portal)
 		}
 		if idx != bestNodeIdx {
 			bridgePolys = append(bridgePolys, n.poly)
@@ -1015,11 +1502,11 @@ func (a *NavAgent) repairCorridorStart(curPoly int, countRepair bool) bool {
 	slices.Reverse(bridgePolys)
 	slices.Reverse(bridgeLinks)
 
-	newCorridor := make([]int, 0, len(bridgePolys)+len(a.corridor)-bestCorridorK)
+	newCorridor := make([]NavPolyRef, 0, len(bridgePolys)+len(a.corridor)-bestCorridorK)
 	newCorridor = append(newCorridor, bridgePolys...)
 	newCorridor = append(newCorridor, a.corridor[bestCorridorK:]...)
 
-	newPortals := make([]NavLink, 0, len(bridgeLinks)+len(a.portals)-bestCorridorK)
+	newPortals := make([]navAgentPortal, 0, len(bridgeLinks)+len(a.portals)-bestCorridorK)
 	newPortals = append(newPortals, bridgeLinks...)
 	newPortals = append(newPortals, a.portals[bestCorridorK:]...)
 
@@ -1031,10 +1518,128 @@ func (a *NavAgent) repairCorridorStart(curPoly int, countRepair bool) bool {
 	return true
 }
 
+// repairCorridorGap bridges the valid prefix a.corridor[:prefixLen] across a stale gap to the
+// valid suffix a.corridor[tailStart:] using a bounded BFS up to cfg.MaxRepairDepth hops.
+func (a *NavAgent) repairCorridorGap(prefixLen, tailStart int) bool {
+	if prefixLen <= 0 || tailStart >= len(a.corridor) {
+		return false
+	}
+	startRef := a.corridor[prefixLen-1]
+	if !a.mesh.validRef(startRef) {
+		return false
+	}
+	tail := a.corridor[tailStart:]
+	tailIdx := make(map[NavPolyRef]int, len(tail))
+	for i, ref := range tail {
+		tailIdx[ref] = i
+	}
+	prefixSet := make(map[NavPolyRef]bool, prefixLen)
+	for _, ref := range a.corridor[:prefixLen] {
+		prefixSet[ref] = true
+	}
+
+	type bfsNode struct {
+		poly      NavPolyRef
+		parentIdx int
+		portal    navAgentPortal
+		depth     int
+	}
+	maxDepth := a.cfg.MaxRepairDepth
+	queue := make([]bfsNode, 0, 16)
+	queue = append(queue, bfsNode{poly: startRef, parentIdx: -1, depth: 0})
+	visited := make([]NavPolyRef, 0, 16)
+	visited = append(visited, startRef)
+
+	bestFound := false
+	bestNodeIdx := -1
+	bestTailK := -1
+	bestTotalLen := math.MaxInt
+	bestBridgeDepth := math.MaxInt
+
+	for head := 0; head < len(queue); head++ {
+		node := queue[head]
+		if node.depth >= maxDepth {
+			continue
+		}
+		a.mesh.forEachNeighborPortal(node.poly, func(link navAgentPortal) bool {
+			if link.offMesh || !a.allowsRef(link.to) {
+				return true
+			}
+			nb := link.to
+			if k, ok := tailIdx[nb]; ok {
+				bridgeDepth := node.depth + 1
+				totalLen := bridgeDepth + (len(tail) - 1 - k)
+				if !bestFound ||
+					totalLen < bestTotalLen ||
+					(totalLen == bestTotalLen && bridgeDepth < bestBridgeDepth) ||
+					(totalLen == bestTotalLen && bridgeDepth == bestBridgeDepth && k > bestTailK) {
+					bestFound = true
+					bestTotalLen = totalLen
+					bestBridgeDepth = bridgeDepth
+					bestTailK = k
+					bestNodeIdx = len(queue)
+					queue = append(queue, bfsNode{
+						poly:      nb,
+						parentIdx: head,
+						portal:    link,
+						depth:     bridgeDepth,
+					})
+				}
+				return true
+			}
+			if prefixSet[nb] || slices.Contains(visited, nb) {
+				return true
+			}
+			visited = append(visited, nb)
+			queue = append(queue, bfsNode{
+				poly:      nb,
+				parentIdx: head,
+				portal:    link,
+				depth:     node.depth + 1,
+			})
+			return true
+		})
+	}
+
+	if !bestFound {
+		return false
+	}
+
+	var bridgeInterior []NavPolyRef
+	var bridgeLinks []navAgentPortal
+	for idx := bestNodeIdx; idx > 0; idx = queue[idx].parentIdx {
+		n := queue[idx]
+		bridgeLinks = append(bridgeLinks, n.portal)
+		if idx != bestNodeIdx {
+			bridgeInterior = append(bridgeInterior, n.poly)
+		}
+	}
+	slices.Reverse(bridgeInterior)
+	slices.Reverse(bridgeLinks)
+
+	tailRem := tail[bestTailK:]
+	tailPortalsRem := a.portals[tailStart+bestTailK:]
+
+	newCorridor := make([]NavPolyRef, 0, prefixLen+len(bridgeInterior)+len(tailRem))
+	newCorridor = append(newCorridor, a.corridor[:prefixLen]...)
+	newCorridor = append(newCorridor, bridgeInterior...)
+	newCorridor = append(newCorridor, tailRem...)
+
+	newPortals := make([]navAgentPortal, 0, (prefixLen-1)+len(bridgeLinks)+len(tailPortalsRem))
+	newPortals = append(newPortals, a.portals[:prefixLen-1]...)
+	newPortals = append(newPortals, bridgeLinks...)
+	newPortals = append(newPortals, tailPortalsRem...)
+
+	a.corridor = newCorridor
+	a.portals = newPortals
+	a.localRepairs++
+	return true
+}
+
 // repairCorridorEnd updates the tail of a.corridor to reach goalPoly without a full A* replan.
-func (a *NavAgent) repairCorridorEnd(goalPoly int) bool {
+func (a *NavAgent) repairCorridorEnd(goalPoly NavPolyRef) bool {
 	n := len(a.corridor)
-	if n == 0 || goalPoly < 0 || goalPoly >= len(a.mesh.Polys) {
+	if n == 0 || !a.mesh.validRef(goalPoly) {
 		return false
 	}
 	lastPoly := a.corridor[n-1]
@@ -1053,15 +1658,15 @@ func (a *NavAgent) repairCorridorEnd(goalPoly int) bool {
 	}
 
 	type bfsNode struct {
-		poly      int
+		poly      NavPolyRef
 		parentIdx int
-		link      NavLink
+		portal    navAgentPortal
 		depth     int
 	}
 	maxDepth := a.cfg.MaxRepairDepth
 	queue := make([]bfsNode, 0, 16)
 	queue = append(queue, bfsNode{poly: lastPoly, parentIdx: -1, depth: 0})
-	visited := make([]int, 0, 16)
+	visited := make([]NavPolyRef, 0, 16)
 	visited = append(visited, lastPoly)
 
 	foundIdx := -1
@@ -1070,43 +1675,44 @@ func (a *NavAgent) repairCorridorEnd(goalPoly int) bool {
 		if node.depth >= maxDepth {
 			continue
 		}
-		for _, link := range a.mesh.Polys[node.poly].Links {
-			if link.OffMesh || !a.allowsPoly(link.Neighbor) {
-				continue
+		a.mesh.forEachNeighborPortal(node.poly, func(link navAgentPortal) bool {
+			if link.offMesh || !a.allowsRef(link.to) {
+				return true
 			}
-			nb := link.Neighbor
+			nb := link.to
 			if nb == goalPoly {
 				foundIdx = len(queue)
 				queue = append(queue, bfsNode{
 					poly:      nb,
 					parentIdx: head,
-					link:      link,
+					portal:    link,
 					depth:     node.depth + 1,
 				})
-				break
+				return false
 			}
 			if slices.Contains(visited, nb) {
-				continue
+				return true
 			}
 			visited = append(visited, nb)
 			queue = append(queue, bfsNode{
 				poly:      nb,
 				parentIdx: head,
-				link:      link,
+				portal:    link,
 				depth:     node.depth + 1,
 			})
-		}
+			return true
+		})
 	}
 
 	if foundIdx < 0 {
 		return false
 	}
 
-	var extPolys []int
-	var extLinks []NavLink
+	var extPolys []NavPolyRef
+	var extLinks []navAgentPortal
 	for idx := foundIdx; idx > 0; idx = queue[idx].parentIdx {
 		extPolys = append(extPolys, queue[idx].poly)
-		extLinks = append(extLinks, queue[idx].link)
+		extLinks = append(extLinks, queue[idx].portal)
 	}
 	slices.Reverse(extPolys)
 	slices.Reverse(extLinks)
@@ -1169,9 +1775,16 @@ func NewNavAgentGroup(cfg NavAgentGroupConfig) *NavAgentGroup {
 	return &NavAgentGroup{cfg: cfg}
 }
 
-// Add creates a new 3D NavAgent, registers it in the group, and returns it.
+// Add creates a new 3D NavAgent on mesh, registers it in the group, and returns it.
 func (g *NavAgentGroup) Add(mesh *NavMesh, pos math3d.Vec3, cfg NavAgentConfig) *NavAgent {
 	a := NewNavAgent(mesh, pos, cfg)
+	g.AddAgent(a)
+	return a
+}
+
+// AddTiled creates a new 3D NavAgent on a dynamic TiledNavMesh, registers it in the group, and returns it.
+func (g *NavAgentGroup) AddTiled(mesh *TiledNavMesh, pos math3d.Vec3, cfg NavAgentConfig) *NavAgent {
+	a := NewNavAgentTiled(mesh, pos, cfg)
 	g.AddAgent(a)
 	return a
 }

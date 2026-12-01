@@ -238,7 +238,7 @@ if res.Found {
 
 ### 导航智能体与路径走廊（`NavAgent`、`NavAgentGroup`）
 
-`NavAgent` 在 `pathfind.NavMesh` 上维护当前有效的多边形走廊，直接从当前位置沿剩余走廊计算下一个漏斗拐角（`NextCorner`），平滑转向并在 `ArrivalRadius` 内减速直至停稳于 `StoppingDistance` 内，同时暴露明确的导航状态（`NavAgentIdle`、`NavAgentMoving`、`NavAgentArrived`、`NavAgentUnreachable`）：
+`NavAgent` 维护由 `NavPolyRef` 组成的多边形走廊，既支持单片 `pathfind.NavMesh`（`NewNavAgent` / `SetMesh` / `group.Add`），也支持动态 `pathfind.TiledNavMesh`（`NewNavAgentTiled` / `SetTiledMesh` / `group.AddTiled`），直接从当前位置沿剩余走廊计算下一个漏斗拐角（`NextCorner`），平滑转向并在 `ArrivalRadius` 内减速直至停稳于 `StoppingDistance` 内，同时暴露明确的导航状态（`NavAgentIdle`、`NavAgentMoving`、`NavAgentArrived`、`NavAgentUnreachable`）：
 
 ```go
 agent := pathfind.NewNavAgent(mesh, core.Point{X: 16, Y: 16}, pathfind.NavAgentConfig{
@@ -255,12 +255,18 @@ agent := pathfind.NewNavAgent(mesh, core.Point{X: 16, Y: 16}, pathfind.NavAgentC
 })
 agent.SetTarget(playerPos)
 
+// 或在支持动态障碍与分块重建/流式更新的 TiledNavMesh 上创建智能体：
+tiledAgent := pathfind.NewNavAgentTiled(tm, startPos, pathfind.NavAgentConfig{MaxSpeed: 120})
+defer tiledAgent.Close()
+tiledAgent.SetTarget(playerPos)
+
 // 在 game.Loop.Update 中：
 agent.SetTarget(playerPos)
 agent.Step(dt)
 ```
 
-- **廉价局部走廊修复**：当智能体正常前进、被外力推离原走廊落到相邻多边形（`SetPosition`），或追逐的目标移入相邻多边形时，`NavAgent` 通过有界邻接桥接（最多 `MaxRepairDepth` 跳，默认 2）与环路裁剪在局部修复走廊，无需触发完整 A* 重规划。仅当走廊断裂超过 `MaxRepairDepth`、目标持续漂移或网格 `Revision()` 变化（`AddOffMeshLink`、`SetEdgeFlags`、`BumpRevision` 或 `SetMesh`）时才执行完整重规划。
+- **廉价局部走廊修复**：当智能体正常前进、被外力推离原走廊落到相邻多边形（`SetPosition`）、追逐的目标移入相邻多边形，或所经瓦片重建时，`NavAgent` 通过有界邻接桥接（最多 `MaxRepairDepth` 跳，默认 2）与环路裁剪在局部修复走廊，无需触发完整 A* 重规划。仅当走廊断裂超过 `MaxRepairDepth`、目标持续漂移或网格 `Revision()` 变化（`AddOffMeshLink`、`SetEdgeFlags`、`BumpRevision` 或 `SetMesh`）时才执行完整重规划。
+- **动态 `TiledNavMesh` 感知**：`NewNavAgentTiled`、`SetTiledMesh` 与 `NavAgentGroup.AddTiled` 保存带盐值的 `NavPolyRef` 走廊（`CorridorRefs`），并仅为走廊经过的瓦片（以及此前因阻挡而绕行的瓦片，以便障碍物移除后重新缩短路径）注册按瓦片索引的 `WatchPath`。瓦片变更时只校验经过该瓦片的智能体：在首个失效引用处截断，先尝试在 `MaxRepairDepth` 跳内局部桥接，失败时再交由 `NavAgentGroup` 预算排队重规划。当障碍物挖空智能体脚下多边形时，会在 `RecoveryRadius`（默认 `max(Radius*4, ArrivalRadius, 2)`）内移动到最近的可行走点，超出半径则报告 `NavAgentUnreachable`；前方瓦片卸载时，智能体会平稳停在已加载瓦片边缘并在瓦片重新载入后自动恢复。智能体离开长期存在的 `TiledNavMesh` 时调用 `Close` 释放监听器。
 - **节流与错峰群体规划**：使用 `NewNavAgentGroup(NavAgentGroupConfig{MaxReplansPerStep: 4, ReplanInterval: 100 * time.Millisecond, StaggerStride: 1})` 并在固定步长中调用 `group.Step(dt)`，按确定性轮询顺序（可选配合 `StaggerStride` 错峰）严格将每步完整 A* 重规划次数限制在 `MaxReplansPerStep` 以内，避免大量追击智能体在同一帧造成卡顿尖峰。
 - **外部避障速度**：做局部避障时，先读取 `DesiredVelocity()`（`Step` 本步要转向的速度；空闲、不可达、已到达或正在穿越连接时为零），交给 `ai.ORCASolver` 等求解器，再用 `StepWithVelocity(v, dt)` 代替 `Step(dt)`。智能体在 `MaxAcceleration` 限制下趋近 `v`，速度上限为 `MaxSpeed`，并与 `Step` 一样进行走廊修复、沿墙滑动、连接穿越与到达判定；原样传回 `DesiredVelocity()` 时的移动与 `Step` 相同。该接口用于独立智能体：`NavAgentGroup` 中的智能体由 `group.Step` 移动。
 - **离网连接与标记边回调**：经过离网连接（`NavLinkOffMesh`）或带标记共享边（`SetEdgeFlags`）时每步调用 `OnLink`；返回 `false` 表示由回调接管跳跃、开门等自定义过渡，返回 `true` 后恢复走廊转向。未设置 `OnLink` 时，离网连接按 `MaxSpeed` 线性穿越。

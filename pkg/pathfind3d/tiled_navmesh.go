@@ -2745,14 +2745,19 @@ func tiledSiftDown3D(s []tiledAStarNode3D, heapPos []int, i int) {
 // Sparse portal-graph A* touches only visited portals and runs 3D XZ-funnel smoothing with exact
 // plane-transition crossings so paths across tile borders match an untiled NavMesh.
 func (tm *TiledNavMesh) FindPathWithFilterAndOptions(start, goal math3d.Vec3, filter NavFilter, opts pathfind.PathOptions) TiledNavPathResult {
+	res, _, _ := tm.findPathRaw(start, goal, filter, opts, true)
+	return res
+}
+
+func (tm *TiledNavMesh) findPathRaw(start, goal math3d.Vec3, filter NavFilter, opts pathfind.PathOptions, needFinalPath bool) (TiledNavPathResult, []tiledLink3D, math3d.Vec3) {
 	var res TiledNavPathResult
 	if tm == nil || len(tm.tiles) == 0 || !isFiniteVec3(start) || !isFiniteVec3(goal) {
-		return res
+		return res, nil, math3d.Vec3{}
 	}
 
 	startLocs := tm.findPolyLocsAt(start, filter, true)
 	if len(startLocs) == 0 {
-		return res
+		return res, nil, math3d.Vec3{}
 	}
 	start.Y = tm.slots[startLocs[0].slot].polys[startLocs[0].poly].HeightAt(start.X, start.Z)
 
@@ -2761,7 +2766,7 @@ func (tm *TiledNavMesh) FindPathWithFilterAndOptions(start, goal math3d.Vec3, fi
 	if hasGoal {
 		goal.Y = tm.slots[goalLocs[0].slot].polys[goalLocs[0].poly].HeightAt(goal.X, goal.Z)
 	} else if !opts.AllowPartial {
-		return res
+		return res, nil, math3d.Vec3{}
 	}
 
 	goalSet := make(map[polyLoc3D]bool, len(goalLocs))
@@ -2785,7 +2790,7 @@ func (tm *TiledNavMesh) FindPathWithFilterAndOptions(start, goal math3d.Vec3, fi
 						Corridor: []NavPolyRef{ref},
 						Tiles:    []NavTileVersion{{Coord: slot.coord, Version: tm.tileVersions[slot.coord]}},
 						Found:    true,
-					}
+					}, nil, goal
 				}
 				c := filter.AreaCost(tm.slots[sl.slot].polys[sl.poly].Area)
 				dc := dist3D(start, goal) * c
@@ -2804,7 +2809,7 @@ func (tm *TiledNavMesh) FindPathWithFilterAndOptions(start, goal math3d.Vec3, fi
 				Corridor: []NavPolyRef{ref},
 				Tiles:    []NavTileVersion{{Coord: slot.coord, Version: tm.tileVersions[slot.coord]}},
 				Found:    true,
-			}
+			}, nil, goal
 		}
 	}
 
@@ -3039,7 +3044,7 @@ func (tm *TiledNavMesh) FindPathWithFilterAndOptions(start, goal math3d.Vec3, fi
 	res.Expansions = expansions
 	res.Exhausted = exhausted
 
-	buildChainResult := func(lastIdx int, endPt math3d.Vec3) {
+	buildChainResult := func(lastIdx int, endPt math3d.Vec3) []tiledLink3D {
 		var chain []tiledLink3D
 		for id := lastIdx; id != -1; id = nodes[id].parent {
 			vl := nodes[id]
@@ -3061,9 +3066,12 @@ func (tm *TiledNavMesh) FindPathWithFilterAndOptions(start, goal math3d.Vec3, fi
 			polyPtrs[i+1] = &dst.polys[tl.toPoly]
 		}
 		res.Corridor = corridor
-		tightPath, extraTiles := tm.tightenTiledPath3D(smoothCorridorTiled3D(polyPtrs, chain, start, endPt), corridor, polyPtrs, filter)
-		res.Path = tightPath
-		res.Tiles = tm.collectTileVersions(corridor, extraTiles)
+		if needFinalPath {
+			tightPath, extraTiles := tm.tightenTiledPath3D(smoothCorridorTiled3D(polyPtrs, chain, start, endPt), corridor, polyPtrs, filter)
+			res.Path = tightPath
+			res.Tiles = tm.collectTileVersions(corridor, extraTiles)
+		}
+		return chain
 	}
 
 	if foundComplete {
@@ -3078,10 +3086,10 @@ func (tm *TiledNavMesh) FindPathWithFilterAndOptions(start, goal math3d.Vec3, fi
 			} else {
 				res.Path = []math3d.Vec3{start, goal}
 			}
-			return res
+			return res, nil, goal
 		}
-		buildChainResult(nodes[0].parent, goal)
-		return res
+		chain := buildChainResult(nodes[0].parent, goal)
+		return res, chain, goal
 	}
 
 	if opts.AllowPartial && hasBest {
@@ -3097,13 +3105,13 @@ func (tm *TiledNavMesh) FindPathWithFilterAndOptions(start, goal math3d.Vec3, fi
 			} else {
 				res.Path = []math3d.Vec3{start, bestPt}
 			}
-			return res
+			return res, nil, bestPt
 		}
-		buildChainResult(bestNodeIdx, bestPt)
-		return res
+		chain := buildChainResult(bestNodeIdx, bestPt)
+		return res, chain, bestPt
 	}
 
-	return res
+	return res, nil, math3d.Vec3{}
 }
 
 func (tm *TiledNavMesh) collectTileVersions(corridor []NavPolyRef, extra []world3d.ChunkCoord) []NavTileVersion {

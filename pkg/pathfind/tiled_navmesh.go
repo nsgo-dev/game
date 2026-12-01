@@ -3148,24 +3148,29 @@ func tiledSiftDown2D(s []tiledAStarNode2D, heapPos []int, i int) {
 // runs Simple Stupid Funnel Algorithm string-pulling across tile borders so paths match
 // an untiled NavMesh for the same geometry.
 func (tm *TiledNavMesh) FindPathWithFilterAndOptions(start, goal core.Point, filter NavFilter, opts PathOptions) TiledNavPathResult {
+	res, _, _ := tm.findPathRaw(start, goal, filter, opts, true)
+	return res
+}
+
+func (tm *TiledNavMesh) findPathRaw(start, goal core.Point, filter NavFilter, opts PathOptions, needFinalPath bool) (TiledNavPathResult, []tiledPortal2D, vec2) {
 	var res TiledNavPathResult
 	if tm == nil || len(tm.tiles) == 0 {
-		return res
+		return res, nil, vec2{}
 	}
 	sVec := toVec2(start)
 	gVec := toVec2(goal)
 	if !isFiniteVec2(sVec) || !isFiniteVec2(gVec) {
-		return res
+		return res, nil, vec2{}
 	}
 
 	startLocs := tm.findPolyLocsAt(sVec, filter, true)
 	if len(startLocs) == 0 {
-		return res
+		return res, nil, vec2{}
 	}
 	goalLocs := tm.findPolyLocsAt(gVec, filter, true)
 	hasGoal := len(goalLocs) > 0
 	if !hasGoal && !opts.AllowPartial {
-		return res
+		return res, nil, vec2{}
 	}
 
 	goalSet := make(map[polyLoc2D]bool, len(goalLocs))
@@ -3190,7 +3195,7 @@ func (tm *TiledNavMesh) FindPathWithFilterAndOptions(start, goal core.Point, fil
 					Corridor: []NavPolyRef{ref},
 					Tiles:    []NavTileVersion{{Coord: slot.coord, Version: tm.tileVersions[slot.coord]}},
 					Found:    true,
-				}
+				}, nil, gVec
 			}
 			c := filter.AreaCost(tm.slots[sl.slot].polys[sl.poly].area)
 			dc := dist(sVec, gVec) * c
@@ -3209,7 +3214,7 @@ func (tm *TiledNavMesh) FindPathWithFilterAndOptions(start, goal core.Point, fil
 			Corridor: []NavPolyRef{ref},
 			Tiles:    []NavTileVersion{{Coord: slot.coord, Version: tm.tileVersions[slot.coord]}},
 			Found:    true,
-		}
+		}, nil, gVec
 	}
 
 	// Sparse portal-graph A* state (index 0 is the virtual goal node) with
@@ -3490,7 +3495,7 @@ func (tm *TiledNavMesh) FindPathWithFilterAndOptions(start, goal core.Point, fil
 			} else {
 				res.Path = []core.Point{start, goal}
 			}
-			return res
+			return res, nil, gVec
 		}
 		var chain []tiledPortal2D
 		var corridor []NavPolyRef
@@ -3512,11 +3517,13 @@ func (tm *TiledNavMesh) FindPathWithFilterAndOptions(start, goal core.Point, fil
 			corridor[i+1] = NavPolyRef{Tile: dst.coord, Poly: tp.toPoly, Salt: dst.salt}
 		}
 		res.Corridor = corridor
-		tightPath, pathLinks, extraTiles := tm.finalizeTiledCorridor2D(sVec, gVec, chain, corridor, filter)
-		res.Path = tightPath
-		res.Links = pathLinks
-		res.Tiles = tm.collectTileVersions(corridor, extraTiles)
-		return res
+		if needFinalPath {
+			tightPath, pathLinks, extraTiles := tm.finalizeTiledCorridor2D(sVec, gVec, chain, corridor, filter)
+			res.Path = tightPath
+			res.Links = pathLinks
+			res.Tiles = tm.collectTileVersions(corridor, extraTiles)
+		}
+		return res, chain, gVec
 	}
 
 	if opts.AllowPartial && hasBest {
@@ -3532,7 +3539,7 @@ func (tm *TiledNavMesh) FindPathWithFilterAndOptions(start, goal core.Point, fil
 			} else {
 				res.Path = []core.Point{start, toPoint(bestPt)}
 			}
-			return res
+			return res, nil, bestPt
 		}
 		var chain []tiledPortal2D
 		for id := bestNodeIdx; id != -1; id = nodes[id].parent {
@@ -3552,14 +3559,16 @@ func (tm *TiledNavMesh) FindPathWithFilterAndOptions(start, goal core.Point, fil
 			corridor[i+1] = NavPolyRef{Tile: dst.coord, Poly: tp.toPoly, Salt: dst.salt}
 		}
 		res.Corridor = corridor
-		tightPath, pathLinks, extraTiles := tm.finalizeTiledCorridor2D(sVec, bestPt, chain, corridor, filter)
-		res.Path = tightPath
-		res.Links = pathLinks
-		res.Tiles = tm.collectTileVersions(corridor, extraTiles)
-		return res
+		if needFinalPath {
+			tightPath, pathLinks, extraTiles := tm.finalizeTiledCorridor2D(sVec, bestPt, chain, corridor, filter)
+			res.Path = tightPath
+			res.Links = pathLinks
+			res.Tiles = tm.collectTileVersions(corridor, extraTiles)
+		}
+		return res, chain, bestPt
 	}
 
-	return res
+	return res, nil, vec2{}
 }
 
 func (tm *TiledNavMesh) finalizeTiledCorridor2D(start, end vec2, chain []tiledPortal2D, corridor []NavPolyRef, filter NavFilter) ([]core.Point, []TiledNavPathLink, []NavTileCoord) {

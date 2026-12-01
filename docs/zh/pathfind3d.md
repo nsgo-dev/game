@@ -134,7 +134,7 @@ queue.Submit(search, 0, func(_ pathfind.PathRequestID, _ pathfind.SearchStatus) 
 
 ## 3D 导航智能体（`NavAgent`、`NavAgentGroup`）
 
-`pathfind3d.NavAgent` 在 `pathfind3d.NavMesh` 上维护并局部修复 3D 多边形走廊，在水平 XZ 平面朝下一个漏斗拐角平滑转向，同时沿斜坡与多层桥梁精确跟踪地表高度（`NavPoly.HeightAt`），进入 `ArrivalRadius` 后平滑减速直至停稳于 `StoppingDistance` 内，并暴露明确的导航状态（`NavAgentIdle`、`NavAgentMoving`、`NavAgentArrived`、`NavAgentUnreachable`）：
+`pathfind3d.NavAgent` 维护并局部修复 3D `NavPolyRef` 多边形走廊，既支持单片 `pathfind3d.NavMesh`（`NewNavAgent` / `SetMesh` / `group.Add`），也支持动态 `pathfind3d.TiledNavMesh`（`NewNavAgentTiled` / `SetTiledMesh` / `group.AddTiled`），在水平 XZ 平面朝下一个漏斗拐角平滑转向，同时沿斜坡与多层桥梁精确跟踪地表高度（`NavPoly.HeightAt`），进入 `ArrivalRadius` 后平滑减速直至停稳于 `StoppingDistance` 内，并暴露明确的导航状态（`NavAgentIdle`、`NavAgentMoving`、`NavAgentArrived`、`NavAgentUnreachable`）：
 
 ```go
 group := pathfind3d.NewNavAgentGroup(pathfind3d.NavAgentGroupConfig{
@@ -154,13 +154,19 @@ agent := group.Add(nav, startPos, pathfind3d.NavAgentConfig{
 })
 agent.SetTarget(goalPos)
 
+// 或挂载到动态/流式 TiledNavMesh 并接入群组重规划预算：
+tiledAgent := group.AddTiled(tm, startPos, pathfind3d.NavAgentConfig{MaxSpeed: 6})
+defer tiledAgent.Close()
+tiledAgent.SetTarget(goalPos)
+
 // 在 game.Loop.Update 中：
 agent.SetTarget(movingTargetPos)
 group.Step(dt)
 ```
 
-- **局部走廊修复与多层高度隔离**：`NavAgent` 优先检查通过共享边相连的邻居，确保桥面上的智能体不会误吸到下方地面；被推离走廊（`SetPosition`）或目标移至邻近多边形时，在 `MaxRepairDepth`（默认 2）跳范围内局部修复走廊，无需执行完整 A* 重规划。
-- **节流与错峰规划**：`NavAgentGroup.Step(dt)` 按确定性轮询顺序（可选配合 `StaggerStride` 错峰）严格将每步完整 A* 重规划次数限制在 `MaxReplansPerStep` 以内，并通过 `NavMesh.Revision()` 自动感知导航网格变更（包含运行时区域/标志修改与离网连接）。
+- **局部走廊修复与多层高度隔离**：`NavAgent` 优先检查通过共享边相连的邻居，确保桥面上的智能体不会误吸到下方地面；被推离走廊（`SetPosition`）、目标移至邻近多边形或所经瓦片重建时，在 `MaxRepairDepth`（默认 2）跳范围内局部修复走廊，无需执行完整 A* 重规划。
+- **动态与流式 `TiledNavMesh` 集成**：`NewNavAgentTiled`、`SetTiledMesh` 与 `NavAgentGroup.AddTiled` 保存带盐值的 `NavPolyRef` 走廊（`CorridorRefs`），并仅为走廊经过的瓦片（以及此前因阻挡而绕行的瓦片，以便障碍物移除后重新缩短路径）注册按瓦片索引的 `WatchPath`。仅经过变更瓦片的智能体会校验走廊：在首个失效引用处截断，先尝试在 `MaxRepairDepth` 跳内局部修复，无法修复时再交由 `NavAgentGroup` 的预算排队重规划。脚下多边形被挖空时，智能体会在 `RecoveryRadius`（默认 `max(Radius*4, ArrivalRadius, 2)`）内吸附到最近的可行走表面，超出半径则报告 `NavAgentUnreachable`；前方瓦片卸载时，智能体会停在已加载瓦片边缘，瓦片重新流式载入后自动恢复。离开长期存在的 `TiledNavMesh` 时调用 `Close` 释放监听器。
+- **节流与错峰规划**：`NavAgentGroup.Step(dt)` 按确定性轮询顺序（可选配合 `StaggerStride` 错峰）严格将每步完整 A* 重规划次数限制在 `MaxReplansPerStep` 以内，并自动感知导航网格变更（包含运行时区域/标志修改、离网连接以及被监听瓦片的更新）。
 - **外部避障速度**：`DesiredVelocity()` 返回 `Step` 本步要转向的 XZ 速度（空闲、不可达、已到达或正在穿越连接时为零），供 `ai.ORCASolver` 的 XZ 求解使用；`StepWithVelocity(v, dt)` 则让独立智能体改用选定的速度移动：`v.Y` 被忽略，因为高度跟随所走的表面；速度在 `MaxAcceleration` 限制下趋近、上限为 `MaxSpeed`，走廊修复、表面高度跟踪、连接穿越与到达判定与 `Step` 一致。`NavAgentGroup` 中的智能体由 `group.Step` 移动。
 - **确定性固定步长重放**：重放相同输入序列时，每一步 3D 坐标均按位完全一致。
 
@@ -201,7 +207,7 @@ _, _ = detour, obsID
 
 ### TiledNavAgent
 
-`NewTiledNavAgent` 沿 `TiledNavMesh` 中由带盐 `NavPolyRef` 组成的走廊移动。它为路径经过的瓦片注册一次性的 `WatchPath`，所以开门挖空或流式卸载时，只会标记经过该瓦片的智能体重规划。`Step` 在固定时长上执行搜索和移动，`Corridor`、`Path`、`NeedsReplan` 与 `ReplanCount` 可用于确定性测试和重放。`Close` 会释放监听器。因卸载或挖空而进入 `TiledNavAgentUnreachable` 的智能体没有监听器，`tm.Revision()` 变化后的下一次 `Step` 会重新搜索，瓦片重新流入时即恢复移动。
+若只需要轻量级的独立航点跟随器（无需加减速转向、局部走廊修复或 `NavAgentGroup` 预算调度），可使用 `NewTiledNavAgent` 在 `TiledNavMesh` 上通过一次性 `WatchPath` 与 `Close` 生命周期跟随带盐 `NavPolyRef` 走廊。若需要完整的走廊转向、局部修复、挖空脱困、卸载边缘停靠、`StepWithVelocity` 与 `NavAgentGroup` 预算控制，请使用上方的 `NewNavAgentTiled` / `NavAgentGroup.AddTiled`。
 
 ```go
 agent := pathfind3d.NewTiledNavAgent(tm, start, pathfind3d.TiledNavAgentConfig{MaxSpeed: 4})
@@ -209,4 +215,4 @@ agent.SetTarget(goal)
 agent.Step(16 * time.Millisecond)
 ```
 
-当前集成提供独立的 3D 智能体。现有 2D `NavAgent`、群组调度器和更高层的流式管理保持不变，大规模人群仍应在游戏层控制每步预算。智能体离开世界时调用 `Close` 释放瓦片监听器。
+智能体离开世界时调用 `Close` 释放瓦片监听器。

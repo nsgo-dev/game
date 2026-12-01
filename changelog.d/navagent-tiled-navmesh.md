@@ -1,0 +1,3 @@
+### Added
+
+- `game/pathfind` and `game/pathfind3d`: `NavAgent` and `NavAgentGroup` now support dynamic and streamed `TiledNavMesh` meshes via `NewNavAgentTiled`, `SetTiledMesh`, `NavAgentGroup.AddTiled`, `CorridorRefs`, `NavAgentConfig.RecoveryRadius`, and `Close`, storing salted `NavPolyRef` corridors, watching only crossed (and previously blocked detour) tiles via `WatchPath`, repairing corridors locally within `MaxRepairDepth` before queuing budgeted group replans, recovering carved-under-foot positions within `RecoveryRadius`, and stopping cleanly at loaded tile edges when a tile ahead is unloaded (#1717).

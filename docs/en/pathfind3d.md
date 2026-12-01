@@ -134,7 +134,7 @@ To bake the polygons from the level's geometry instead of writing them by hand, 
 
 ## 3D navigation agents (`NavAgent`, `NavAgentGroup`)
 
-`pathfind3d.NavAgent` follows and locally repairs 3D polygon corridors over a `pathfind3d.NavMesh`, steering smoothly on XZ toward the next funnel corner while tracking exact 3D surface elevation (`NavPoly.HeightAt`) across sloped ramps and multi-level bridges, slowing inside `ArrivalRadius` to stop within `StoppingDistance`, and exposing explicit state (`NavAgentIdle`, `NavAgentMoving`, `NavAgentArrived`, `NavAgentUnreachable`):
+`pathfind3d.NavAgent` follows and locally repairs 3D `NavPolyRef` corridors over either a single-piece `pathfind3d.NavMesh` (`NewNavAgent` / `SetMesh` / `group.Add`) or a dynamic `pathfind3d.TiledNavMesh` (`NewNavAgentTiled` / `SetTiledMesh` / `group.AddTiled`), steering smoothly on XZ toward the next funnel corner while tracking exact 3D surface elevation (`NavPoly.HeightAt`) across sloped ramps and multi-level bridges, slowing inside `ArrivalRadius` to stop within `StoppingDistance`, and exposing explicit state (`NavAgentIdle`, `NavAgentMoving`, `NavAgentArrived`, `NavAgentUnreachable`):
 
 ```go
 group := pathfind3d.NewNavAgentGroup(pathfind3d.NavAgentGroupConfig{
@@ -154,13 +154,19 @@ agent := group.Add(nav, startPos, pathfind3d.NavAgentConfig{
 })
 agent.SetTarget(goalPos)
 
+// Or attach to a dynamic/streamed TiledNavMesh with budgeted group replanning:
+tiledAgent := group.AddTiled(tm, startPos, pathfind3d.NavAgentConfig{MaxSpeed: 6})
+defer tiledAgent.Close()
+tiledAgent.SetTarget(goalPos)
+
 // Inside game.Loop.Update:
 agent.SetTarget(movingTargetPos)
 group.Step(dt)
 ```
 
-- **Local corridor repair & vertical separation**: `NavAgent` checks connected shared-edge neighbors first so agents on upper bridges never snap down to floors underneath, and repairs pushed start positions (`SetPosition`) or shifted targets locally within `MaxRepairDepth` (default 2) without a full A* replan.
-- **Throttled & staggered replanning**: `NavAgentGroup.Step(dt)` strictly bounds full A* replans to `MaxReplansPerStep` per fixed step in deterministic round-robin order (optionally staggered by `StaggerStride`), and automatically detects mesh changes (including runtime area/flag updates and off-mesh links) via `NavMesh.Revision()`.
+- **Local corridor repair & vertical separation**: `NavAgent` checks connected shared-edge neighbors first so agents on upper bridges never snap down to floors underneath, and repairs pushed start positions (`SetPosition`), shifted targets, or watched-tile rebuilds locally within `MaxRepairDepth` (default 2) without a full A* replan.
+- **Dynamic & streamed `TiledNavMesh` integration**: `NewNavAgentTiled`, `SetTiledMesh`, and `NavAgentGroup.AddTiled` store salted `NavPolyRef` corridors (`CorridorRefs`) and register per-tile `WatchPath` callbacks on the corridor's tile footprint (plus previously blocked detour tiles so removing an obstacle shortens the path again). Only agents crossing a modified tile validate their corridor—trimming at the first stale reference, attempting local repair within `MaxRepairDepth`, and falling back to `NavAgentGroup`'s replan budget. Agents whose current polygon is carved away snap to the nearest valid surface point within `RecoveryRadius` (default `max(Radius*4, ArrivalRadius, 2)`) or report `NavAgentUnreachable`; unloading a tile ahead stops the agent at the loaded tile's edge and resumes automatically once the tile streams back in. Call `Close` when removing an agent from a long-lived `TiledNavMesh`.
+- **Throttled & staggered replanning**: `NavAgentGroup.Step(dt)` strictly bounds full A* replans to `MaxReplansPerStep` per fixed step in deterministic round-robin order (optionally staggered by `StaggerStride`), and automatically detects mesh changes (including runtime area/flag updates, off-mesh links, and watched tile mutations).
 - **External avoidance velocity**: `DesiredVelocity()` returns the XZ velocity `Step` would steer toward (zero when idle, unreachable, arrived or traversing a link) for a solver such as `ai.ORCASolver`'s XZ step, and `StepWithVelocity(v, dt)` moves a standalone agent with the chosen velocity instead: `v.Y` is ignored because elevation follows the walked surface, the velocity is reached under `MaxAcceleration` and clamped to `MaxSpeed`, and corridor repair, surface tracking, link traversal and arrival work as in `Step`. A `NavAgentGroup` moves its agents in `group.Step`.
 - **Deterministic fixed-step replay**: replaying the same inputs produces bit-identical 3D positions every step.
 
@@ -201,7 +207,7 @@ _, _ = detour, obsID
 
 ### TiledNavAgent
 
-`NewTiledNavAgent` follows a `TiledNavMesh` corridor of salted `NavPolyRef` values. It registers a one-shot `WatchPath` for the tiles in its result, so a door carve or streamed unload marks only agents crossing that tile for replan. `Step` runs the search and movement at fixed durations, while `Corridor`, `Path`, `NeedsReplan` and `ReplanCount` expose deterministic state for tests and replays. `Close` releases the watcher. An agent left `TiledNavAgentUnreachable` by an unload or carve has no watcher, so its next `Step` after any change to `tm.Revision()` searches again and resumes when the tile streams back in.
+For a minimal standalone waypoint follower on `TiledNavMesh` without acceleration, local corridor repair, or `NavAgentGroup` budgeting, `NewTiledNavAgent` follows a `TiledNavMesh` corridor of salted `NavPolyRef` values with a one-shot `WatchPath` and `Close` lifecycle. For full corridor steering, local repair, carved-polygon recovery, edge stopping on streamed unloads, `StepWithVelocity`, and `NavAgentGroup` replan budgets, use `NewNavAgentTiled` / `NavAgentGroup.AddTiled` above.
 
 ```go
 agent := pathfind3d.NewTiledNavAgent(tm, start, pathfind3d.TiledNavAgentConfig{MaxSpeed: 4})
@@ -209,4 +215,4 @@ agent.SetTarget(goal)
 agent.Step(16 * time.Millisecond)
 ```
 
-The first integration is 3D and standalone. The existing 2D `NavAgent`, group scheduler and higher-level streaming ownership remain unchanged, so a large crowd should still budget its agents at the game layer. Call `Close` when an agent leaves the world to release its tile watcher.
+Call `Close` when an agent leaves the world to release its tile watcher.

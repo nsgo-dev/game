@@ -238,7 +238,7 @@ if res.Found {
 
 ### Navigation agents and path corridors (`NavAgent`, `NavAgentGroup`)
 
-`NavAgent` maintains an active polygon corridor over a `pathfind.NavMesh`, computes the next funnel corner (`NextCorner`) directly from its current position, steers smoothly toward it, slows inside `ArrivalRadius` to stop cleanly within `StoppingDistance`, and exposes explicit state (`NavAgentIdle`, `NavAgentMoving`, `NavAgentArrived`, `NavAgentUnreachable`):
+`NavAgent` maintains an active corridor of `NavPolyRef` values over either a `pathfind.NavMesh` (`NewNavAgent` / `SetMesh` / `group.Add`) or a dynamic `pathfind.TiledNavMesh` (`NewNavAgentTiled` / `SetTiledMesh` / `group.AddTiled`), computes the next funnel corner (`NextCorner`) directly from its current position, steers smoothly toward it, slows inside `ArrivalRadius` to stop cleanly within `StoppingDistance`, and exposes explicit state (`NavAgentIdle`, `NavAgentMoving`, `NavAgentArrived`, `NavAgentUnreachable`):
 
 ```go
 agent := pathfind.NewNavAgent(mesh, core.Point{X: 16, Y: 16}, pathfind.NavAgentConfig{
@@ -255,12 +255,18 @@ agent := pathfind.NewNavAgent(mesh, core.Point{X: 16, Y: 16}, pathfind.NavAgentC
 })
 agent.SetTarget(playerPos)
 
+// Or follow dynamic obstacles and rebuilt/streamed tiles on a TiledNavMesh:
+tiledAgent := pathfind.NewNavAgentTiled(tm, startPos, pathfind.NavAgentConfig{MaxSpeed: 120})
+defer tiledAgent.Close()
+tiledAgent.SetTarget(playerPos)
+
 // Inside game.Loop.Update:
 agent.SetTarget(playerPos)
 agent.Step(dt)
 ```
 
-- **Cheap local corridor repair**: when the agent advances, gets pushed off its corridor onto an adjacent polygon (`SetPosition`), or chases a target moving onto a neighboring polygon, `NavAgent` repairs its corridor locally via bounded adjacency bridging (up to `MaxRepairDepth`, default 2) and loop truncation without running a full A* replan. A full replan runs only when the corridor breaks beyond `MaxRepairDepth`, after sustained tail drift, or when the mesh's `Revision()` changes (`AddOffMeshLink`, `SetEdgeFlags`, `BumpRevision`, or `SetMesh`).
+- **Cheap local corridor repair**: when the agent advances, gets pushed off its corridor onto an adjacent polygon (`SetPosition`), chases a target moving onto a neighboring polygon, or sees a watched tile rebuild, `NavAgent` repairs its corridor locally via bounded adjacency bridging (up to `MaxRepairDepth`, default 2) and loop truncation without running a full A* replan. A full replan runs only when the corridor breaks beyond `MaxRepairDepth`, after sustained tail drift, or when the mesh's `Revision()` changes (`AddOffMeshLink`, `SetEdgeFlags`, `BumpRevision`, or `SetMesh`).
+- **Dynamic `TiledNavMesh` awareness**: `NewNavAgentTiled`, `SetTiledMesh`, and `NavAgentGroup.AddTiled` store salted `NavPolyRef` corridors (`CorridorRefs`) and register per-tile `WatchPath` hooks on the tiles the corridor crosses (plus previously blocked detour tiles so removing a door obstacle shortens the path again). A tile mutation validates only agents crossing that tile—trimming at the first stale reference, attempting local bridge repair within `MaxRepairDepth`, and queuing a full replan through `NavAgentGroup`'s budget only when needed. When an obstacle carves away the agent's current polygon, the agent snaps to the nearest valid point within `RecoveryRadius` (default `max(Radius*4, ArrivalRadius, 2)`) or reports `NavAgentUnreachable`; when a tile ahead is unloaded, the agent stops cleanly at the loaded tile's edge and resumes automatically when the tile reloads. Call `Close` when removing an agent from a long-lived `TiledNavMesh` to release its watcher.
 - **Throttled and staggered group replanning**: manage many chasing agents with `NewNavAgentGroup(NavAgentGroupConfig{MaxReplansPerStep: 4, ReplanInterval: 100 * time.Millisecond, StaggerStride: 1})` and call `group.Step(dt)`. Full A* replans are strictly bounded to `MaxReplansPerStep` per step in deterministic round-robin order (optionally staggered by `StaggerStride`) so large crowds never spike a single frame.
 - **External avoidance velocity**: for local avoidance, read `DesiredVelocity()` (the velocity `Step` would steer toward, zero when idle, unreachable, arrived or traversing a link), pass it through a solver such as `ai.ORCASolver`, and call `StepWithVelocity(v, dt)` instead of `Step(dt)`. The agent reaches `v` under `MaxAcceleration`, clamped to `MaxSpeed`, and moves with the same corridor repair, wall sliding, link traversal and arrival handling as `Step`; feeding `DesiredVelocity()` back unchanged moves it as `Step` would. It is meant for standalone agents: a `NavAgentGroup` moves its agents in `group.Step`.
 - **Off-mesh and flagged link callbacks**: `OnLink` is invoked each step while traversing an off-mesh link (`NavLinkOffMesh`) or crossing a flagged shared-edge portal (`SetEdgeFlags`); return `false` while driving a custom jump/door transition and `true` to resume normal corridor steering. When `OnLink` is `nil`, off-mesh links traverse linearly at `MaxSpeed`.

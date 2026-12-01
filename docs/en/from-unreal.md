@@ -102,7 +102,7 @@ Package `ai` covers Unreal's AI toolset on the fixed step with zero background g
 - **AI Perception**: `ai.Perception` / `PerceptionSystem` (2D) and `ai/perception3d` (3D) combine sight cones (with peripheral range and budgeted line-of-sight adapters), hearing (`PostNoise`), team attitudes (`Hostile`, `Neutral`, `Friendly`) and decaying memory (`EventGained`, `EventUpdated`, `EventLost`, `EventForgotten`). See [ai](ai.md) and [3D perception](ai.md#3d).
 - **Navigation**: 2D `pathfind.NavMesh` / `TiledNavMesh` (baked with [navbake](navbake.md)) and multi-level 3D `pathfind3d.NavMesh` / `TiledNavMesh` / `NavTileStreamer` (baked with [navbake3d](navbake3d.md) and `go tool game navmesh`) support polygon areas, runtime flags, off-mesh links, `NavAgent` / `NavAgentGroup`, and `ORCASolver` local avoidance.
 
-Tracked AI gaps: `NavAgent` following dynamic `TiledNavMesh` updates ([#1717](https://github.com/nsgo-dev/game/issues/1717)), a combined NavMesh + ORCA crowd controller ([#1718](https://github.com/nsgo-dev/game/issues/1718)), and Smart Objects with claimable interaction slots ([#1726](https://github.com/nsgo-dev/game/issues/1726)).
+Tracked AI gaps: a combined NavMesh + ORCA crowd controller ([#1718](https://github.com/nsgo-dev/game/issues/1718)) and Smart Objects with claimable interaction slots ([#1726](https://github.com/nsgo-dev/game/issues/1726)).
 
 ## Particles and audio
 
