@@ -58,7 +58,7 @@ type Dungeon struct {
 	Items []ItemDef `yaml:"items"`
 }
 
-// PlayerDef is how the player starts a run and grows during it. Health, attack and defense are stats in data/stats.yaml.
+// PlayerDef is how the player starts a run and grows during it. Health, attack and defense are stats in data/stats.yaml, and the level experience rule lives on the player class in data/rpg.yaml.
 type PlayerDef struct {
 	// Weapon is the item the player starts with, a weapon from Items.
 	Weapon string `yaml:"weapon"`
@@ -66,8 +66,6 @@ type PlayerDef struct {
 	Draughts int `yaml:"draughts"`
 	// DraughtHeal is how much health quaffing a draught restores.
 	DraughtHeal int `yaml:"draughtHeal"`
-	// LevelXP is the experience each level costs: level n needs n times LevelXP more to reach level n+1.
-	LevelXP int `yaml:"levelXP"`
 	// LevelHealth is how much a level raises the maxHealth stat's base, and heals.
 	LevelHealth int `yaml:"levelHealth"`
 	// LevelAttack is how much a level raises the attack stat's base.
@@ -95,22 +93,14 @@ type FloorDef struct {
 	Guardian string `yaml:"guardian,omitempty"`
 }
 
-// MonsterDef is one kind of monster.
+// MonsterDef is one kind of monster's floor-spawn and rendering settings; its display name, HP, attack, defense and XP live in data/rpg.yaml under the same ID.
 type MonsterDef struct {
-	// ID names the monster to floors' Guardian; lower-case letters, digits and '-'.
+	// ID names the monster in data/rpg.yaml and to floors' Guardian; lower-case letters, digits and '-'.
 	ID string `yaml:"id"`
-	// Name is its display name, used in the message log and the run summary.
-	Name string `yaml:"name"`
 	// Glyph is the letter it is drawn as.
 	Glyph string `yaml:"glyph"`
 	// Color is its colour, as #rrggbb.
 	Color string `yaml:"color"`
-	// Health, Attack and Defense are its combat numbers.
-	Health  int `yaml:"health"`
-	Attack  int `yaml:"attack"`
-	Defense int `yaml:"defense"`
-	// XP is the experience defeating it gives.
-	XP int `yaml:"xp"`
 	// Sense is the walking distance, in cells, at which it notices the player and starts to hunt; once hunting it does not stop.
 	Sense int `yaml:"sense"`
 	// Drops, when set, is the loot table rolled where it falls.
@@ -246,8 +236,6 @@ func (p *PlayerDef) validate() error {
 		return fmt.Errorf("draughts %d is outside 0 to 99", p.Draughts)
 	case p.DraughtHeal < 1 || p.DraughtHeal > 999:
 		return fmt.Errorf("draughtHeal %d is outside 1 to 999", p.DraughtHeal)
-	case p.LevelXP < 1 || p.LevelXP > 9999:
-		return fmt.Errorf("levelXP %d is outside 1 to 9999", p.LevelXP)
 	case p.LevelHealth < 0 || p.LevelHealth > 999:
 		return fmt.Errorf("levelHealth %d is outside 0 to 999", p.LevelHealth)
 	case p.LevelAttack < 0 || p.LevelAttack > 99:
@@ -281,16 +269,8 @@ func (m *MonsterDef) validate(floors int) error {
 		return err
 	}
 	switch {
-	case strings.TrimSpace(m.Name) == "":
-		return errors.New("name is empty")
 	case len(m.Glyph) != 1 || !isLetter(m.Glyph[0]):
 		return fmt.Errorf("glyph %q is not one ASCII letter", m.Glyph)
-	case m.Health < 1 || m.Health > 9999:
-		return fmt.Errorf("health %d is outside 1 to 9999", m.Health)
-	case m.Attack < 0 || m.Attack > 999 || m.Defense < 0 || m.Defense > 999:
-		return errors.New("attack and defense must be 0 to 999")
-	case m.XP < 0 || m.XP > 9999:
-		return fmt.Errorf("xp %d is outside 0 to 9999", m.XP)
 	case m.Sense < 1 || m.Sense > maxFloorSide:
 		return fmt.Errorf("sense %d is outside 1 to %d", m.Sense, maxFloorSide)
 	}

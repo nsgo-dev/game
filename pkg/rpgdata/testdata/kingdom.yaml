@@ -1,0 +1,165 @@
+version: 1
+classes:
+  - id: knight
+    name: Knight
+    maxLevel: 20
+    expCurve:
+      formula: level * level * 50
+    stats:
+      hp:
+        - 30
+        - 38
+        - 47
+    statCurves:
+      attack: 6 + (level - 1) * 2
+      defense: floor(4 + level * 1.5)
+    skills:
+      - id: slash
+        level: 1
+      - id: whirlwind
+        level: 3
+      - id: rally
+        level: 5
+    traits:
+      - iron_will
+  - id: mage
+    name: Mage
+    maxLevel: 20
+    expCurve:
+      table:
+        - 50
+        - 120
+        - 220
+    statCurves:
+      hp: 18 + (level - 1) * 4
+      mp: 20 + (level - 1) * 5
+    skills:
+      - id: spark
+        level: 1
+actors:
+  - id: alaric
+    name: Alaric
+    class: knight
+    level: 1
+    maxLevel: 15
+    equipment:
+      armor: iron_mail
+      weapon: broadsword
+skills:
+  - id: slash
+    name: Slash
+    scope: one_enemy
+    formula: a.attack * 2 - b.defense
+    hitType: physical
+    damageType: hp_damage
+    element: physical
+    variance: 15
+    critical: true
+  - id: whirlwind
+    name: Whirlwind
+    scope: 'random_enemies: 3'
+    formula: a.attack * 1.5 - b.defense
+    costs:
+      - resource: mp
+        amount: 6
+      - resource: tp
+        amount: 20
+    hitType: physical
+    damageType: hp_damage
+    variance: 20
+  - id: rally
+    name: Rally
+    scope: all_allies
+    costs:
+      - resource: mp
+        amount: 8
+    hitType: certain
+    damageType: none
+    effects:
+      - kind: heal
+        stat: hp
+        amount: 12
+        ratio: 0.1
+      - kind: stat_change
+        stat: attack
+        amount: 4
+        turns: 3
+  - id: spark
+    name: Spark
+    scope: one_enemy
+    formula: a.magic * 2.5 - b.defense
+    costs:
+      - resource: mp
+        amount: 5
+    hitType: magical
+    damageType: hp_damage
+    element: lightning
+    variance: 10
+    effects:
+      - kind: add_state
+        state: shocked
+        chance: 0.35
+        turns: 2
+  - id: cleanse
+    name: Cleanse
+    scope: one_ally
+    costs:
+      - resource: mp
+        amount: 4
+    hitType: certain
+    damageType: none
+    effects:
+      - kind: remove_state
+        state: shocked
+enemies:
+  - id: goblin
+    name: Goblin
+    hp: 22
+    attack: 7
+    defense: 2
+    stats:
+      agility: 6
+      magic: 2
+    experience: 45
+    gold: 12
+    drops: goblin_pouch
+    traits:
+      - nimble
+    actions:
+      - skill: slash
+        weight: 5
+        condition:
+          kind: always
+      - skill: rally
+        weight: 3
+        condition:
+          kind: hp_ratio
+          maxRatio: 0.4
+      - skill: whirlwind
+        weight: 4
+        condition:
+          kind: turn
+          turnA: 3
+          turnB: 3
+      - skill: cleanse
+        weight: 6
+        condition:
+          kind: state
+          state: shocked
+troops:
+  - id: ambush
+    name: Road Ambush
+    members:
+      - enemy: goblin
+        x: -24
+        "y": 0
+      - enemy: goblin
+        x: 24
+        "y": 0
+    events:
+      - id: taunt
+        condition:
+          kind: turn
+          turnA: 1
+        script: battle.ambush.taunt
+        once: true

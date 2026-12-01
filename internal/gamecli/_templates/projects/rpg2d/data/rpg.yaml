@@ -1,0 +1,20 @@
+version: 1
+classes:
+  - id: hero
+    name: Hero
+actors:
+  - id: hero
+    name: Hero
+    class: hero
+    level: 1
+enemies:
+  - id: slime
+    name: Moss Slime
+    hp: 6
+    attack: 4
+    gold: 5
+  - id: thornhide
+    name: Thornhide
+    hp: 24
+    attack: 8
+    defense: 2

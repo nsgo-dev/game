@@ -134,7 +134,7 @@ type progress struct {
 // foeState is a foe walking the current map.
 type foeState struct {
 	*Foe
-	kind FoeDef
+	kind foeKind
 	at   Cell
 	from Cell
 	// walk is how much of a step is left, 0 standing; wait counts down to the next step.
@@ -382,7 +382,7 @@ func (g *Game) enter(p Place) {
 		if g.defeated[f.ID] {
 			continue
 		}
-		kind, _ := g.c.world.Foe(f.Kind)
+		kind, _ := g.c.foeKind(f.Kind)
 		g.foes = append(g.foes, &foeState{Foe: f, kind: kind, at: f.At, from: f.At, wait: foeWait})
 	}
 	if g.tiles[p.Map] == nil {

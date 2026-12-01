@@ -4,7 +4,6 @@ player:
   weapon: rusty-pick
   draughts: 2
   draughtHeal: 15
-  levelXP: 10
   levelHealth: 5
   levelAttack: 1
   regenTurns: 5
@@ -47,76 +46,46 @@ floors:
     guardian: vault-warden
 monsters:
   - id: moss-rat
-    name: Moss Rat
     glyph: r
     color: '#84cc16'
-    health: 5
-    attack: 3
-    defense: 0
-    xp: 2
     sense: 5
     drops: rat
     from: 1
     to: 2
     weight: 3
   - id: gloom-bat
-    name: Gloom Bat
     glyph: b
     color: '#a78bfa'
-    health: 4
-    attack: 4
-    defense: 0
-    xp: 3
     sense: 8
     from: 1
     to: 3
     weight: 2
   - id: rust-crawler
-    name: Rust Crawler
     glyph: c
     color: '#f97316'
-    health: 10
-    attack: 5
-    defense: 1
-    xp: 6
     sense: 6
     drops: crawler
     from: 2
     to: 4
     weight: 3
   - id: cinder-wisp
-    name: Cinder Wisp
     glyph: w
     color: '#fb7185'
-    health: 9
-    attack: 7
-    defense: 1
-    xp: 8
     sense: 9
     from: 3
     to: 5
     weight: 2
   - id: deep-stalker
-    name: Deep Stalker
     glyph: s
     color: '#22d3ee'
-    health: 16
-    attack: 8
-    defense: 2
-    xp: 12
     sense: 7
     drops: stalker
     from: 4
     to: 5
     weight: 2
   - id: vault-warden
-    name: Vault Warden
     glyph: W
     color: '#facc15'
-    health: 40
-    attack: 9
-    defense: 3
-    xp: 40
     sense: 4
 items:
   - id: rusty-pick

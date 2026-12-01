@@ -57,21 +57,12 @@ type TileDef struct {
 	Solid bool `yaml:"solid,omitempty"`
 }
 
-// FoeDef is a kind of enemy and its battle stats.
+// FoeDef is a kind of enemy placed in the world; its battle stats live in data/rpg.yaml under the same ID.
 type FoeDef struct {
-	// ID names the kind; a quest's defeat objective targets it.
+	// ID names the kind in data/rpg.yaml and in quests' defeat objectives.
 	ID string `yaml:"id"`
-	// Name is what the battle screen calls it.
-	Name string `yaml:"name"`
 	// Art is the name of its picture in the game's atlas.
 	Art string `yaml:"art"`
-	// HP is how much damage it takes to defeat.
-	HP int `yaml:"hp"`
-	// Attack and Defense set the damage it deals and takes: an attack deals the attacker's attack less the target's defense, at least 1.
-	Attack  int `yaml:"attack"`
-	Defense int `yaml:"defense"`
-	// Coins is what defeating it pays.
-	Coins int `yaml:"coins,omitempty"`
 	// Boss foes cannot be fled from.
 	Boss bool `yaml:"boss,omitempty"`
 }
@@ -245,16 +236,13 @@ func (w *World) Validate() error {
 	}
 	foes := map[string]bool{}
 	for i, f := range w.Foes {
-		if f.ID == "" || f.Name == "" || f.Art == "" {
-			return fmt.Errorf("world: foe %d needs an id, a name and art", i)
+		if f.ID == "" || f.Art == "" {
+			return fmt.Errorf("world: foe %d needs an id and art", i)
 		}
 		if foes[f.ID] {
 			return fmt.Errorf("world: foe kind %q is defined twice", f.ID)
 		}
 		foes[f.ID] = true
-		if f.HP <= 0 || f.Attack < 0 || f.Defense < 0 || f.Coins < 0 {
-			return fmt.Errorf("world: foe %q needs positive hp and no negative attack, defense or coins", f.ID)
-		}
 	}
 	if len(w.Maps) == 0 {
 		return errors.New("world: no maps")

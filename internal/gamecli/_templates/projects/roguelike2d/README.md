@@ -77,7 +77,8 @@ go tool nsgo check -target macos,windows,linux,android,web
 
 - `game.yaml`: the project file, with the window, the 320 by 180 virtual screen, the input map and the export presets.
 - `controls.touch.yaml`: the on-screen touch layout (a 4-way d-pad and WAIT, QUAFF and CLEAVE buttons) read by `input.TouchControls`.
-- `data/dungeon.yaml`: the player's progression, the floors, the monsters and the items, in the format `dungeon.go` describes.
+- `data/dungeon.yaml`: the player's starting gear and stat growth, the floors, monster spawn rules and the items, in the format `dungeon.go` describes.
+- `data/rpg.yaml`: the player class's experience curve and every monster's display name, HP, attack, defense and experience, in `pkg/rpgdata`'s format.
 - `data/stats.yaml`, `data/loot.yaml`, `data/abilities.yaml`: the player's stats and item effects, the drop tables, and the abilities, in the formats of `stats`, `loot` and `ability`.
 - `data.go`, `dungeon.go`: loading the data files and checking the names they use from each other.
 - `floor.go`: generating a floor, the distance map and line of sight.

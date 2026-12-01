@@ -7,6 +7,7 @@ import (
 	"github.com/nsgo-dev/game/pkg/dialogue"
 	"github.com/nsgo-dev/game/pkg/inventory"
 	"github.com/nsgo-dev/game/pkg/quest"
+	"github.com/nsgo-dev/game/pkg/rpgdata"
 	"github.com/nsgo-dev/game/pkg/sprite"
 	"github.com/nsgo-dev/game/pkg/stats"
 	"github.com/nsgo-dev/game/pkg/vn"
@@ -20,6 +21,7 @@ var dataFS embed.FS
 // The data files under data/.
 const (
 	worldFile    = "data/world.yaml"
+	rpgFile      = "data/rpg.yaml"
 	itemsFile    = "data/items.yaml"
 	statsFile    = "data/stats.yaml"
 	questsFile   = "data/quests.yaml"
@@ -30,9 +32,20 @@ const (
 // mainQuest is the quest whose completion wins the game.
 const mainQuest = "glowcaps"
 
+// foeKind combines a foe's map presentation from data/world.yaml with its combat stats from data/rpg.yaml.
+type foeKind struct {
+	FoeDef
+	Name    string
+	HP      int
+	Attack  int
+	Defense int
+	Coins   int
+}
+
 // content is everything the data files and the art define, read once when the game starts and never changed.
 type content struct {
 	world    *World
+	rpg      *rpgdata.Database
 	items    *inventory.Catalog
 	stats    *stats.File
 	quests   *quest.Book
@@ -51,6 +64,12 @@ func loadContent() (*content, error) {
 	}
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", worldFile, err)
+	}
+	if data, err = dataFS.ReadFile(rpgFile); err == nil {
+		c.rpg, err = rpgdata.Parse(data)
+	}
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", rpgFile, err)
 	}
 	if data, err = dataFS.ReadFile(itemsFile); err == nil {
 		c.items, err = inventory.Parse(data)
@@ -112,6 +131,9 @@ func (c *content) check() error {
 		foes[f.ID] = true
 		if err := art(f.Art, "foe "+f.ID); err != nil {
 			return err
+		}
+		if c.rpg.Enemy(f.ID) == nil {
+			return fmt.Errorf("%s: foe %q is not defined in %s", worldFile, f.ID, rpgFile)
 		}
 	}
 	people := map[string]bool{}
@@ -187,6 +209,26 @@ func statDefined(f *stats.File, name string) bool {
 		}
 	}
 	return false
+}
+
+// foeKind resolves a foe's presentation from data/world.yaml and its battle stats from data/rpg.yaml.
+func (c *content) foeKind(id string) (foeKind, bool) {
+	def, ok := c.world.Foe(id)
+	if !ok {
+		return foeKind{}, false
+	}
+	en := c.rpg.Enemy(id)
+	if en == nil {
+		return foeKind{}, false
+	}
+	return foeKind{
+		FoeDef:  def,
+		Name:    en.Name,
+		HP:      en.HP,
+		Attack:  en.Attack,
+		Defense: en.Defense,
+		Coins:   en.Gold,
+	}, true
 }
 
 // itemArt returns the atlas frame that draws item id on a map: the frame of the same name, or "bundle".

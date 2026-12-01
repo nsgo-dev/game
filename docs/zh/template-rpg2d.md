@@ -40,7 +40,8 @@ Hollowbrook 神龛里的灯熄灭了。治疗师 Mira 需要从 Whisper Meadow �
 | --- | --- |
 | `game.yaml` | 项目文件：窗口、480×270 的虚拟分辨率、输入映射和导出预设 |
 | `controls.touch.yaml` | 屏幕触控布局：驱动 `moveX`/`moveY` 的浮动摇杆以及 A、B 按钮，由 `input.TouchControls` 读取 |
-| `data/world.yaml` | 图块、敌人的属性、新游戏的起点，以及每张地图的字符行、出口、人物、带巡逻路线的敌人和物品。格式定义在 `world.go` 中：带版本号，拒绝未知字段，读入再写回不会有任何改变 |
+| `data/world.yaml` | 图块、敌人的站位与美术/头目标记、新游戏的起点，以及每张地图的字符行、出口、人物、带巡逻路线的敌人和物品。格式定义在 `world.go` 中：带版本号，拒绝未知字段，读入再写回不会有任何改变 |
+| `data/rpg.yaml` | 主角职业与角色，以及每种敌人的显示名称、生命、攻击、防御和金币奖励，由 [`rpgdata`](rpgdata.md) 读取 |
 | `data/items.yaml`、`data/stats.yaml`、`data/quests.yaml` | 物品目录、玩家属性与装备效果，以及任务书 |
 | `data/cast.yaml`、`data/dialogue.yarn` | 人物的名字、颜色和立绘，以及他们说的话 |
 | `data.go` | 读入数据文件并检查它们彼此一致：它们提到的每个物品、敌人、人物、对话节点、效果和图片都存在 |
@@ -58,6 +59,6 @@ Hollowbrook 神龛里的灯熄灭了。治疗师 Mira 需要从 Whisper Meadow �
 - **人物**：加到某张地图的 `people` 中，在 `data/cast.yaml` 中加上其立绘，并在 `data/dialogue.yarn` 中给他一个节点。
 - **物品**：加到 `data/items.yaml`。装备还需要在 `data/stats.yaml` 中有一个同名效果。
 - **任务**：加到 `data/quests.yaml`，并在对话中用 `<<start id>>` 开始它。`data.go` 中的 `mainQuest` 是完成即获胜的任务。
-- **平衡**：敌人的属性在 `data/world.yaml` 中，玩家的在 `data/stats.yaml` 中。`TestThornhideNeedsTheIronSword` 检查整个游戏围绕的那场战斗。
+- **平衡**：敌人的属性在 `data/rpg.yaml` 中，玩家的在 `data/stats.yaml` 中。`TestThornhideNeedsTheIronSword` 检查整个游戏围绕的那场战斗。
 - **操作**：键盘和手柄编辑 `game.yaml` 中的输入映射，屏幕触控控件编辑 `controls.touch.yaml`。
 - **美术**：把 `art.go` 中的 `newAtlas` 换成 `sprite.LoadAtlas`，保留数据文件使用的帧名。

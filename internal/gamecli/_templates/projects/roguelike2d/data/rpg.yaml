@@ -1,0 +1,46 @@
+version: 1
+classes:
+  - id: delver
+    name: Delver
+    maxLevel: 999
+    levelXP: 10
+actors:
+  - id: player
+    name: Delver
+    class: delver
+    level: 1
+enemies:
+  - id: moss-rat
+    name: Moss Rat
+    hp: 5
+    attack: 3
+    experience: 2
+  - id: gloom-bat
+    name: Gloom Bat
+    hp: 4
+    attack: 4
+    experience: 3
+  - id: rust-crawler
+    name: Rust Crawler
+    hp: 10
+    attack: 5
+    defense: 1
+    experience: 6
+  - id: cinder-wisp
+    name: Cinder Wisp
+    hp: 9
+    attack: 7
+    defense: 1
+    experience: 8
+  - id: deep-stalker
+    name: Deep Stalker
+    hp: 16
+    attack: 8
+    defense: 2
+    experience: 12
+  - id: vault-warden
+    name: Vault Warden
+    hp: 40
+    attack: 9
+    defense: 3
+    experience: 40

@@ -92,13 +92,14 @@ func drawRun(d *core.Drawing, r *run, size core.Size) {
 		}
 		foe := f.foe(e)
 		def := r.foeDef(foe)
+		en := r.data.enemy(foe.Kind)
 		cx, cy := center(at)
 		c, _ := parseColor(def.Color)
 		d.SetFillColor(core.RGB(c)).FillText(def.Glyph, cx, cy, glyphFont)
-		if foe.Health < def.Health {
+		if foe.Health < en.HP {
 			px, py := float32(at.X*tileSize+1), float32(at.Y*tileSize)
 			d.SetFillColor(core.RGB(colorFloorSeen)).FillRect(px, py, tileSize-2, 1.5)
-			d.SetFillColor(core.RGB(colorHealth)).FillRect(px, py, (tileSize-2)*float32(foe.Health)/float32(def.Health), 1.5)
+			d.SetFillColor(core.RGB(colorHealth)).FillRect(px, py, (tileSize-2)*float32(foe.Health)/float32(en.HP), 1.5)
 		}
 	}
 	cx, cy := center(r.pos)

@@ -72,11 +72,11 @@ func newActors() *entities.World {
 	return w
 }
 
-// spawnFoe puts a monster of def on at, a guardian when guard is set.
-func (f *floor) spawnFoe(def *MonsterDef, at cell, guard bool) entities.Entity {
+// spawnFoe puts a monster of kind id with starting health hp on at, a guardian when guard is set.
+func (f *floor) spawnFoe(id string, hp int, at cell, guard bool) entities.Entity {
 	e := f.actors.Spawn()
 	entities.Set(f.actors, e, positionOf(at))
-	entities.Set(f.actors, e, Foe{Kind: def.ID, Health: def.Health})
+	entities.Set(f.actors, e, Foe{Kind: id, Health: hp})
 	if guard {
 		entities.Set(f.actors, e, Guard{})
 	}
@@ -152,8 +152,8 @@ func (f *floor) lootOf(e entities.Entity) *Loot {
 // guards reports whether e is a guardian.
 func (f *floor) guards(e entities.Entity) bool { return entities.Has[Guard](f.actors, e) }
 
-// checkActors reports the first actor of a restored world that the rules could not play: one off the floor's cells, of a kind data/dungeon.yaml does not define, with health or a count out of range, or with neither a Foe nor a Loot.
-func (f *floor) checkActors(d *Dungeon) error {
+// checkActors reports the first actor of a restored world that the rules could not play: one off the floor's cells, of a kind data/dungeon.yaml or data/rpg.yaml does not define, with health or a count out of range, or with neither a Foe nor a Loot.
+func (f *floor) checkActors(g *gameData) error {
 	var err error
 	f.actors.Each(func(e entities.Entity) bool {
 		p, ok := entities.Get[Position](f.actors, e)
@@ -167,12 +167,13 @@ func (f *floor) checkActors(d *Dungeon) error {
 		case isFoe == isLoot:
 			err = fmt.Errorf("actor %s is not one monster or one item", e)
 		case isFoe:
-			def, ok := d.monster(foe.Kind)
-			if !ok || foe.Health < 1 || foe.Health > def.Health {
+			_, ok := g.dungeon.monster(foe.Kind)
+			en := g.enemy(foe.Kind)
+			if !ok || en == nil || foe.Health < 1 || foe.Health > en.HP {
 				err = fmt.Errorf("actor %s: monster %q with %d health", e, foe.Kind, foe.Health)
 			}
 		default:
-			if _, ok := d.item(it.Item); !ok || it.Count < 1 || it.Count > maxSaved || f.guards(e) {
+			if _, ok := g.dungeon.item(it.Item); !ok || it.Count < 1 || it.Count > maxSaved || f.guards(e) {
 				err = fmt.Errorf("actor %s: item %q, %d of it", e, it.Item, it.Count)
 			}
 		}

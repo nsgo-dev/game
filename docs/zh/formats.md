@@ -1799,7 +1799,7 @@ tables:
 
 | 文件 | 版本 | 读写函数 | 字段 |
 | --- | --- | --- | --- |
-| 游戏加载的任意 `.yaml` 文件，如 `rpg.yaml` | `version: 1` | `rpgdata.Parse`、`rpgdata.Encode` | [rpgdata](rpgdata.md) |
+| 单个合并 `.yaml` 文件（如 `rpg.yaml`）或按类别拆分的文件（`classes.yaml`、`actors.yaml`、`skills.yaml`、`enemies.yaml`、`troops.yaml`） | `version: 1` | `rpgdata.Parse`、`rpgdata.Encode`、`rpgdata.LoadDir`、`rpgdata.LoadFS`、`rpgdata.SaveDir` | [rpgdata](rpgdata.md) |
 
 ```yaml
 version: 1

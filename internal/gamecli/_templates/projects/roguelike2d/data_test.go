@@ -7,6 +7,7 @@ import (
 
 	"github.com/nsgo-dev/game/pkg/ability"
 	"github.com/nsgo-dev/game/pkg/loot"
+	"github.com/nsgo-dev/game/pkg/rpgdata"
 	"github.com/nsgo-dev/game/pkg/stats"
 )
 
@@ -17,6 +18,10 @@ func TestDataFilesAreCanonical(t *testing.T) {
 		t.Fatal(err)
 	}
 	dungeon, err := encodeDungeon(d.dungeon)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rpgFile, err := rpgdata.Encode(d.rpg)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -37,6 +42,7 @@ func TestDataFilesAreCanonical(t *testing.T) {
 		got, want []byte
 	}{
 		{"data/dungeon.yaml", dungeon, dungeonYAML},
+		{"data/rpg.yaml", rpgFile, rpgYAML},
 		{"data/stats.yaml", statsFile, statsYAML},
 		{"data/loot.yaml", lootFile, lootYAML},
 		{"data/abilities.yaml", abilities, abilitiesYAML},
@@ -80,10 +86,12 @@ func TestParseDungeonRefusesInvalidFiles(t *testing.T) {
 // TestDataFilesAgree checks that loadData refuses a name one data file uses that another does not define.
 func TestDataFilesAgree(t *testing.T) {
 	for _, tc := range []struct {
-		name                                            string
-		dungeonFile, statsFile, lootFile, abilitiesFile string
-		want                                            string
+		name                                                     string
+		dungeonFile, rpgFile, statsFile, lootFile, abilitiesFile string
+		want                                                     string
 	}{
+		{name: "missing rpg enemy", rpgFile: strings.Replace(string(rpgYAML), "id: moss-rat", "id: cave-rat", 1), want: `no enemy "moss-rat" in data/rpg.yaml`},
+		{name: "missing delver class", rpgFile: strings.ReplaceAll(string(rpgYAML), "delver", "hero"), want: "no delver class"},
 		{name: "item effect", statsFile: strings.Replace(string(statsYAML), "name: iron-spike", "name: iron-pike", 1), want: `no effect "iron-spike"`},
 		{name: "untimed tonic", statsFile: strings.Replace(string(statsYAML), "    steps: 20\n", "", 1), want: "would never wear off"},
 		{name: "floor loot", dungeonFile: strings.Replace(string(dungeonYAML), "loot: floor-deep", "loot: floor-abyss", 1), want: `no loot table "floor-abyss"`},
@@ -96,7 +104,7 @@ func TestDataFilesAgree(t *testing.T) {
 		{name: "stat", statsFile: strings.Replace(string(statsYAML), "name: maxHealth", "name: health", 1), want: "no maxHealth stat"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			_, err := parseData(or(tc.dungeonFile, dungeonYAML), or(tc.statsFile, statsYAML), or(tc.lootFile, lootYAML), or(tc.abilitiesFile, abilitiesYAML))
+			_, err := parseData(or(tc.dungeonFile, dungeonYAML), or(tc.rpgFile, rpgYAML), or(tc.statsFile, statsYAML), or(tc.lootFile, lootYAML), or(tc.abilitiesFile, abilitiesYAML))
 			if err == nil || !strings.Contains(err.Error(), tc.want) {
 				t.Fatalf("parseData = %v, want an error containing %q", err, tc.want)
 			}

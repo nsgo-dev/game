@@ -46,11 +46,12 @@ The run and records slots load independently. If either loads from a backup, a n
 | --- | --- |
 | `game.yaml` | The project file: the window, the 320 by 180 virtual screen, the input map and the export presets. |
 | `controls.touch.yaml` | The on-screen touch layout: a 4-way d-pad and WAIT, QUAFF and CLEAVE buttons, read by `input.TouchControls`. |
-| `data/dungeon.yaml` | The player's progression, the floors, the monsters and the items, in the format below. |
+| `data/dungeon.yaml` | The player's starting gear and stat growth, the floors, monster spawn rules and the items, in the format below. |
+| `data/rpg.yaml` | The player class's experience curve (`levelXP` and `maxLevel`) and every monster's display name, HP, attack, defense and experience, in the format of [`rpgdata`](rpgdata.md). |
 | `data/stats.yaml` | The player's stats and the effects weapons, armor and tonics apply, in the format of [`stats`](stats.md). |
 | `data/loot.yaml` | The drop tables floors and monsters roll, in the format of [`loot`](loot.md). |
 | `data/abilities.yaml` | The quaff and the cleave, in the format of [`ability`](ability.md). |
-| `dungeon.go`, `data.go` | The dungeon format, and loading the four files with a check of every name one uses from another. |
+| `dungeon.go`, `data.go` | The dungeon format, and loading the five files with a check of every name one uses from another. |
 | `floor.go` | Generating a floor: its cells, start, exit, monsters and items, the distance map and line of sight. |
 | `actors.go` | The components of the floor's monsters and items, and the notice and hunt systems that play the monsters' turn. |
 | `run.go` | One run's rules, one turn at a time, without knowing about devices or drawing. |
@@ -68,7 +69,6 @@ player:
   weapon: rusty-pick
   draughts: 2
   draughtHeal: 15
-  levelXP: 10
   levelHealth: 5
   levelAttack: 1
   regenTurns: 5
@@ -82,13 +82,8 @@ floors:
     loot: floor-shallow
 monsters:
   - id: moss-rat
-    name: Moss Rat
     glyph: r
     color: '#84cc16'
-    health: 5
-    attack: 3
-    defense: 0
-    xp: 2
     sense: 5
     drops: rat
     from: 1
@@ -105,12 +100,12 @@ items:
 
 | Field | Meaning |
 | --- | --- |
-| `player` | The starting weapon and draughts, the health a draught restores, the experience each level costs (level n needs n times `levelXP`), what a level adds to the `maxHealth` and `attack` bases, and how many turns recover 1 health (0 for none). |
+| `player` | The starting weapon and draughts, the health a draught restores, what a level adds to the `maxHealth` and `attack` bases, and how many turns recover 1 health (0 for none). Level-up XP thresholds live on the `delver` class in `data/rpg.yaml` and run through `rpgdata.Progression`. |
 | `floors` | Each floor's `generator` (`bsp` or `cave`), size in cells (16 to 96 a side), how many monsters it spawns, how many times it rolls its `loot` table, and an optional `guardian`, a monster that stands on the exit and never leaves it. |
-| `monsters` | Each monster's display name, the letter and `#rrggbb` colour it is drawn in, its combat numbers, the experience it gives, the walking distance at which it starts to hunt, an optional `drops` table, and the floors it spawns on with its weight among them; a monster without `from` and `to` spawns only as a guardian. |
+| `monsters` | Each monster's ID (matching an enemy in `data/rpg.yaml` for its name, HP, attack, defense and experience), the letter and `#rrggbb` colour it is drawn in, the walking distance at which it starts to hunt, an optional `drops` table, and the floors it spawns on with its weight among them; a monster without `from` and `to` spawns only as a guardian. |
 | `items` | Each item's `kind`: a `weapon` or `armor` is equipped when its `rank` beats the one held and applies its stats `effect`, a `draught` adds to the draughts, a `tonic` applies its timed `effect`, and `shards` are the run's score. Loot drop counts are how many draughts or shards one drop gives. |
 
-Unknown fields, unknown kinds and generators, names that are not defined, and a version other than 1 are refused. The file is kept canonical: `TestDataFilesAreCanonical` fails when it is not in the form `encodeDungeon` writes, and loading a file and encoding it again changes nothing, so a review shows only real edits. `TestDataFilesAgree` checks the names the four files use from each other, including every condition and resource in `data/abilities.yaml`, which must be ones `run.condition` and `draughtPool` answer.
+Unknown fields, unknown kinds and generators, names that are not defined, and a version other than 1 are refused. The file is kept canonical: `TestDataFilesAreCanonical` fails when it is not in the form `encodeDungeon` writes, and loading a file and encoding it again changes nothing, so a review shows only real edits. `TestDataFilesAgree` checks the names the five files use from each other, including every condition and resource in `data/abilities.yaml`, which must be ones `run.condition` and `draughtPool` answer.
 
 ## Where to change it
 

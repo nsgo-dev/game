@@ -10,6 +10,7 @@ import (
 	"github.com/nsgo-dev/game/pkg/entities"
 	"github.com/nsgo-dev/game/pkg/loot"
 	"github.com/nsgo-dev/game/pkg/random"
+	"github.com/nsgo-dev/game/pkg/rpgdata"
 	"github.com/nsgo-dev/game/pkg/save"
 	"github.com/nsgo-dev/nsgo/core"
 )
@@ -72,7 +73,7 @@ type tonicSave struct {
 // save returns the run's state as the run slot holds it.
 func (r *run) save() runSave {
 	s := runSave{
-		Seed: r.seed, Floor: r.floor.index, Health: r.health, Level: r.level, XP: r.xp,
+		Seed: r.seed, Floor: r.floor.index, Health: r.health, Level: r.prog.Level, XP: r.prog.Experience,
 		Draughts: r.draughts, Shards: r.shards, Kills: r.kills, Turns: r.turns,
 		Weapon: r.weapon.ID, Abilities: r.caster.Snapshot(), Loot: r.roller.State(),
 		Position: positionOf(r.pos), Seen: packBits(r.floor.seen),
@@ -98,8 +99,13 @@ func (r *run) save() runSave {
 }
 
 // check reports the first number of s outside what a run can reach.
-func (s runSave) check(d *Dungeon) error {
-	p := d.Player
+func (s runSave) check(data *gameData) error {
+	d := data.dungeon
+	cls := data.playerClass()
+	maxXP := s.Level*cls.LevelXP - 1
+	if cls.MaxLevel > 0 && s.Level >= cls.MaxLevel {
+		maxXP = maxSaved
+	}
 	for _, v := range []struct {
 		name     string
 		got, max int
@@ -108,7 +114,7 @@ func (s runSave) check(d *Dungeon) error {
 		{"floor", s.Floor, len(d.Floors) - 1, 0},
 		{"level", s.Level, maxLevel, 1},
 		{"health", s.Health, maxSaved, 1},
-		{"xp", s.XP, s.Level*p.LevelXP - 1, 0},
+		{"xp", s.XP, maxXP, 0},
 		{"draughts", s.Draughts, maxSaved, 0},
 		{"shards", s.Shards, maxSaved, 0},
 		{"kills", s.Kills, maxSaved, 0},
@@ -124,14 +130,17 @@ func (s runSave) check(d *Dungeon) error {
 // resumeRun rebuilds the run s was saved from, where it stood when it was saved.
 func resumeRun(data *gameData, s runSave, persist func(runSave) error) (*run, error) {
 	d := data.dungeon
-	if err := s.check(d); err != nil {
+	if err := s.check(data); err != nil {
 		return nil, err
 	}
 	r, err := newRunState(data, s.Seed, persist)
 	if err != nil {
 		return nil, err
 	}
-	r.level, r.xp, r.draughts, r.shards, r.kills, r.turns = s.Level, s.XP, s.Draughts, s.Shards, s.Kills, s.Turns
+	cls := data.playerClass()
+	r.prog = rpgdata.NewProgression(s.Level, cls.MaxLevel, cls.LevelXP)
+	r.prog.Experience = s.XP
+	r.draughts, r.shards, r.kills, r.turns = s.Draughts, s.Shards, s.Kills, s.Turns
 	r.applyLevel()
 	for _, slot := range []struct {
 		id, kind string
@@ -164,14 +173,14 @@ func resumeRun(data *gameData, s runSave, persist func(runSave) error) (*run, er
 	r.health = min(s.Health, r.maxHealth())
 
 	// The floor's cells come from the seed; its actors, what the player has seen and where the dice have got to come from the slot. The roller generation spends is a scratch one, since the slot's world replaces the items it lays out.
-	f, err := generateFloor(d, s.Floor, s.Seed, loot.NewRoller(data.loot, floorStream(s.Seed, s.Floor, "loot")))
+	f, err := generateFloor(data, s.Floor, s.Seed, loot.NewRoller(data.loot, floorStream(s.Seed, s.Floor, "loot")))
 	if err != nil {
 		return nil, err
 	}
 	if err := f.actors.Restore(s.Actors); err != nil {
 		return nil, fmt.Errorf("run slot: %w", err)
 	}
-	if err := f.checkActors(d); err != nil {
+	if err := f.checkActors(data); err != nil {
 		return nil, fmt.Errorf("run slot: %w", err)
 	}
 	if !unpackBits(s.Seen, f.seen) {
@@ -230,7 +239,7 @@ type summary struct {
 func (r *run) summarize() summary {
 	return summary{
 		Won: r.state == won, Floor: r.floor.index + 1, Floors: len(r.data.dungeon.Floors),
-		Turns: r.turns, Kills: r.kills, Level: r.level, Shards: r.shards, Killer: r.killer, Seed: r.seed,
+		Turns: r.turns, Kills: r.kills, Level: r.prog.Level, Shards: r.shards, Killer: r.killer, Seed: r.seed,
 	}
 }
 

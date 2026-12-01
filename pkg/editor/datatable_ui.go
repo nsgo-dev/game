@@ -45,6 +45,10 @@ func dataTablePanel(cx *core.Scope, ed *Editor, rev *core.Signal[uint64]) core.N
 		}
 		var b strings.Builder
 		b.WriteString(ed.table.path)
+		if cat := ed.DataTableRPGCategory(); cat != "" {
+			b.WriteByte('#')
+			b.WriteString(cat)
+		}
 		if cx.Dark() {
 			b.WriteString("|D")
 		} else {
@@ -96,6 +100,9 @@ func dataTablePanel(cx *core.Scope, ed *Editor, rev *core.Signal[uint64]) core.N
 					return ed.T("datatable.untitled")
 				}
 				name := filepath.Base(path)
+				if cat := ed.DataTableRPGCategory(); cat != "" {
+					return name + " [" + cat + "]"
+				}
 				if rt := ed.DataTableRowType(); rt != nil {
 					return name + " (" + rt.Name() + ")"
 				}
@@ -309,7 +316,52 @@ func dataTablePanel(cx *core.Scope, ed *Editor, rev *core.Signal[uint64]) core.N
 		})},
 	}
 
-	return specPanelContainer(cx, p, "datatable-panel", ed.T("datatable.title"), 256, header, errorBanner, renameBanner, grid)
+	rpgCategoryBar := core.Show{
+		When: func() bool {
+			_ = rev.Get()
+			return len(ed.DataTableRPGCategories()) > 1
+		},
+		Then: func(cx *core.Scope) core.Node {
+			return core.Dynamic(func(cx *core.Scope) core.Node {
+				_ = rev.Get()
+				p := ed.Palette(cx)
+				cats := ed.DataTableRPGCategories()
+				active := ed.DataTableRPGCategory()
+				tabs := make([]core.Node, 0, len(cats))
+				for _, cat := range cats {
+					cat := cat
+					variant := specBtnQuiet
+					if cat == active {
+						variant = specBtnSecondary
+					}
+					tabs = append(tabs, specPanelButton(p, specPanelButtonSpec{
+						TestID:   "datatable-rpg-cat-" + cat,
+						Text:     cat,
+						Label:    cat,
+						Variant:  variant,
+						Compact:  true,
+						Disabled: disabled,
+						OnPress: func() {
+							ed.report(ed.SetDataTableRPGCategory(cat))
+						},
+					}))
+				}
+				return core.View{
+					TestID: "datatable-rpg-categories",
+					Style: core.Style{
+						Direction:   core.Row,
+						AlignItems:  core.AlignCenter,
+						Gap:         specSpace4,
+						Padding:     core.Edges{Top: specSpace4, Left: specSpace16, Right: specSpace16},
+						FlexShrink:  core.NoShrink,
+					},
+					Children: tabs,
+				}
+			})
+		},
+	}
+
+	return specPanelContainer(cx, p, "datatable-panel", ed.T("datatable.title"), 256, header, rpgCategoryBar, errorBanner, renameBanner, grid)
 }
 
 func dataTableSortOrderLabel(ed *Editor, order SortOrder) string {

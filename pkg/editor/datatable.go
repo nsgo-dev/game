@@ -49,6 +49,7 @@ type DataTableColumn struct {
 
 type dataTableState struct {
 	doc         *datatable.Document
+	rpg         *rpgDataTableState
 	path        string
 	fromDisk    bool
 	rowType     *datatable.RowType
@@ -67,6 +68,7 @@ func (s *dataTableState) clone() *dataTableState {
 	}
 	cp := *s
 	cp.doc = s.doc.Clone()
+	cp.rpg = s.rpg.clone()
 	cp.renameOffer = nil
 	return &cp
 }
@@ -296,18 +298,35 @@ func (e *Editor) openDataTable(path string, data []byte, fromDisk bool) error {
 	if e.playing {
 		return ErrPlaying
 	}
-	doc, err := datatable.ParseDocument(path, data)
+	var (
+		doc *datatable.Document
+		rpg *rpgDataTableState
+		rt  *datatable.RowType
+	)
+	parsed, err := datatable.ParseDocument(path, data)
 	if err != nil {
-		return err
-	}
-	rt := e.DataTableRowTypeFor(path)
-	if rt != nil {
-		if err := rt.ValidateDocument(path, doc); err != nil {
+		rpgState, matched, rpgErr := parseRPGDataTableFile(path, data)
+		if matched {
+			if rpgErr != nil {
+				return rpgErr
+			}
+			rpg = rpgState
+			doc = projectRPGDocument(rpg.db, rpg.category)
+		} else {
 			return err
+		}
+	} else {
+		doc = parsed
+		rt = e.DataTableRowTypeFor(path)
+		if rt != nil {
+			if err := rt.ValidateDocument(path, doc); err != nil {
+				return err
+			}
 		}
 	}
 	next := &dataTableState{
 		doc:         doc,
+		rpg:         rpg,
 		path:        path,
 		fromDisk:    fromDisk,
 		rowType:     rt,
@@ -323,7 +342,9 @@ func (e *Editor) openDataTable(path string, data []byte, fromDisk bool) error {
 		before: e.table.clone(),
 		after:  next,
 	})
-	if saved, err := doc.Marshal(); err == nil {
+	if rpg != nil {
+		e.tableSaved = bytes.Clone(data)
+	} else if saved, err := doc.Marshal(); err == nil {
 		e.tableSaved = saved
 	}
 	return nil
@@ -351,6 +372,9 @@ func (e *Editor) CloseDataTable() error {
 func (e *Editor) SaveDataTableYAML() ([]byte, error) {
 	if e == nil || e.table == nil || e.table.doc == nil {
 		return nil, ErrNoDataTable
+	}
+	if e.table.rpg != nil {
+		return e.table.rpg.encode()
 	}
 	return e.table.doc.Marshal()
 }
@@ -461,6 +485,26 @@ func (e *Editor) SetDataTableCell(row int, col string, val datatable.Value) erro
 		e.failDataTable(err)
 		return err
 	}
+	if e.table.rpg != nil {
+		beforeRPG := e.table.rpg.clone()
+		beforeDoc := e.table.doc.Clone()
+		nextRPG := e.table.rpg.clone()
+		if err := nextRPG.applyCell(row, col, val); err != nil {
+			e.failDataTable(err)
+			return err
+		}
+		nextRPG.dirty = true
+		nextDoc := projectRPGDocument(nextRPG.db, nextRPG.category)
+		e.History.Execute(&rpgDataTableEditCmd{
+			ed:        e,
+			label:     fmt.Sprintf("Edit RPG %s row %d %s", nextRPG.category, row+1, col),
+			beforeRPG: beforeRPG,
+			afterRPG:  nextRPG,
+			beforeDoc: beforeDoc,
+			afterDoc:  nextDoc,
+		})
+		return nil
+	}
 	beforeDoc := e.table.doc.Clone()
 	oldKeyText, isKeyEdit, keySpec := e.keyEditBefore(row, col)
 	next := e.table.doc.Clone()
@@ -569,6 +613,27 @@ func (e *Editor) AddDataTableRow(cells ...datatable.Cell) (int, error) {
 	if e.table == nil || e.table.doc == nil {
 		return -1, ErrNoDataTable
 	}
+	if e.table.rpg != nil {
+		beforeRPG := e.table.rpg.clone()
+		beforeDoc := e.table.doc.Clone()
+		nextRPG := e.table.rpg.clone()
+		idx, err := nextRPG.addRow()
+		if err != nil {
+			e.failDataTable(err)
+			return -1, err
+		}
+		nextRPG.dirty = true
+		nextDoc := projectRPGDocument(nextRPG.db, nextRPG.category)
+		e.History.Execute(&rpgDataTableEditCmd{
+			ed:        e,
+			label:     "Add RPG " + nextRPG.category + " row",
+			beforeRPG: beforeRPG,
+			afterRPG:  nextRPG,
+			beforeDoc: beforeDoc,
+			afterDoc:  nextDoc,
+		})
+		return idx, nil
+	}
 	if len(cells) == 0 {
 		cols := e.DataTableColumns()
 		cells = make([]datatable.Cell, 0, len(cols))
@@ -621,6 +686,26 @@ func (e *Editor) DeleteDataTableRow(row int) error {
 	if e.table == nil || e.table.doc == nil {
 		return ErrNoDataTable
 	}
+	if e.table.rpg != nil {
+		beforeRPG := e.table.rpg.clone()
+		beforeDoc := e.table.doc.Clone()
+		nextRPG := e.table.rpg.clone()
+		if err := nextRPG.deleteRow(row); err != nil {
+			e.failDataTable(err)
+			return err
+		}
+		nextRPG.dirty = true
+		nextDoc := projectRPGDocument(nextRPG.db, nextRPG.category)
+		e.History.Execute(&rpgDataTableEditCmd{
+			ed:        e,
+			label:     fmt.Sprintf("Delete RPG %s row %d", nextRPG.category, row+1),
+			beforeRPG: beforeRPG,
+			afterRPG:  nextRPG,
+			beforeDoc: beforeDoc,
+			afterDoc:  nextDoc,
+		})
+		return nil
+	}
 	next := e.table.doc.Clone()
 	if err := next.DeleteRow(row); err != nil {
 		e.failDataTable(err)
@@ -654,6 +739,26 @@ func (e *Editor) MoveDataTableRow(from, to int) error {
 		return err
 	}
 	if from == to {
+		return nil
+	}
+	if e.table.rpg != nil {
+		beforeRPG := e.table.rpg.clone()
+		beforeDoc := e.table.doc.Clone()
+		nextRPG := e.table.rpg.clone()
+		if err := nextRPG.moveRow(from, to); err != nil {
+			e.failDataTable(err)
+			return err
+		}
+		nextRPG.dirty = true
+		nextDoc := projectRPGDocument(nextRPG.db, nextRPG.category)
+		e.History.Execute(&rpgDataTableEditCmd{
+			ed:        e,
+			label:     fmt.Sprintf("Move RPG %s row %d to %d", nextRPG.category, from+1, to+1),
+			beforeRPG: beforeRPG,
+			afterRPG:  nextRPG,
+			beforeDoc: beforeDoc,
+			afterDoc:  nextDoc,
+		})
 		return nil
 	}
 	next := e.table.doc.Clone()

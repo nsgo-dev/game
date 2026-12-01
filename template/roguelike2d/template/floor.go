@@ -43,7 +43,8 @@ func floorStream(seed uint64, index int, purpose string) *random.Stream {
 }
 
 // generateFloor builds floor index of the run with seed: it carves the cells with the floor's generator, puts the exit as far from the start as the floor allows, spawns monsters by weight away from the start, and lays out the drops of the floor's loot table, rolled on roller.
-func generateFloor(d *Dungeon, index int, seed uint64, roller *loot.Roller) (*floor, error) {
+func generateFloor(g *gameData, index int, seed uint64, roller *loot.Roller) (*floor, error) {
+	d := g.dungeon
 	def := &d.Floors[index]
 	s := floorStream(seed, index, "floor")
 	f := &floor{index: index, def: def, relic: index == len(d.Floors)-1, actors: newActors()}
@@ -89,8 +90,8 @@ func generateFloor(d *Dungeon, index int, seed uint64, roller *loot.Roller) (*fl
 	taken := map[cell]bool{}
 
 	if def.Guardian != "" {
-		m, _ := d.monster(def.Guardian)
-		f.spawnFoe(m, f.exit, true)
+		en := g.enemy(def.Guardian)
+		f.spawnFoe(def.Guardian, en.HP, f.exit, true)
 	}
 	kinds := d.spawnable(index + 1)
 	weights := make([]float64, len(kinds))
@@ -102,7 +103,8 @@ func generateFloor(d *Dungeon, index int, seed uint64, roller *loot.Roller) (*fl
 		if !ok {
 			break
 		}
-		f.spawnFoe(&d.Monsters[kinds[s.WeightedIndex(weights)]], at, false)
+		id := d.Monsters[kinds[s.WeightedIndex(weights)]].ID
+		f.spawnFoe(id, g.enemy(id).HP, at, false)
 	}
 
 	var drops []loot.Drop

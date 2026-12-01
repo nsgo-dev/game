@@ -1799,7 +1799,7 @@ tables:
 
 | Files | Version | Read and written by | Fields |
 | --- | --- | --- | --- |
-| Any `.yaml` file the game loads, such as `rpg.yaml` | `version: 1` | `rpgdata.Parse`, `rpgdata.Encode` | [rpgdata](rpgdata.md) |
+| Combined `.yaml` file (such as `rpg.yaml`) or per-category files (`classes.yaml`, `actors.yaml`, `skills.yaml`, `enemies.yaml`, `troops.yaml`) | `version: 1` | `rpgdata.Parse`, `rpgdata.Encode`, `rpgdata.LoadDir`, `rpgdata.LoadFS`, `rpgdata.SaveDir` | [rpgdata](rpgdata.md) |
 
 ```yaml
 version: 1

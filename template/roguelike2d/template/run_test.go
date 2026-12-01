@@ -27,7 +27,7 @@ func TestFloorsAreSound(t *testing.T) {
 	data := mustLoadData()
 	for seed := uint64(1); seed <= testSeeds; seed++ {
 		for i := range data.dungeon.Floors {
-			f, err := generateFloor(data.dungeon, i, seed, loot.NewRoller(data.loot, floorStream(seed, i, "loot")))
+			f, err := generateFloor(data, i, seed, loot.NewRoller(data.loot, floorStream(seed, i, "loot")))
 			if err != nil {
 				t.Fatalf("seed %d floor %d: %v", seed, i+1, err)
 			}
@@ -54,7 +54,7 @@ func TestFloorsAreSound(t *testing.T) {
 					t.Errorf("seed %d floor %d: the %s is on a wall, the start or the exit", seed, i+1, f.lootOf(e).Item)
 				}
 			}
-			if err := f.checkActors(data.dungeon); err != nil {
+			if err := f.checkActors(data); err != nil {
 				t.Errorf("seed %d floor %d: %v", seed, i+1, err)
 			}
 			last := i == len(data.dungeon.Floors)-1
@@ -66,7 +66,7 @@ func TestFloorsAreSound(t *testing.T) {
 					t.Errorf("seed %d floor %d: the exit is not guarded by the %s", seed, i+1, g)
 				}
 			}
-			again, _ := generateFloor(data.dungeon, i, seed, loot.NewRoller(data.loot, floorStream(seed, i, "loot")))
+			again, _ := generateFloor(data, i, seed, loot.NewRoller(data.loot, floorStream(seed, i, "loot")))
 			a, _ := again.actors.Snapshot()
 			b, _ := f.actors.Snapshot()
 			if !again.grid.Equal(f.grid) || !reflect.DeepEqual(a, b) {
@@ -107,14 +107,14 @@ func emptyRun(t *testing.T, seed uint64) *run {
 // place puts a monster of kind id next to the player, in the first open direction, and returns it.
 func place(t *testing.T, r *run, id string) entities.Entity {
 	t.Helper()
-	def, ok := r.data.dungeon.monster(id)
-	if !ok {
+	en := r.data.enemy(id)
+	if en == nil {
 		t.Fatalf("no monster %q", id)
 	}
 	for _, st := range steps {
 		at := cell{X: r.pos.X + st.X, Y: r.pos.Y + st.Y}
 		if _, taken := r.floor.foeAt(at); r.floor.walkable(at) && !taken {
-			e := r.floor.spawnFoe(def, at, false)
+			e := r.floor.spawnFoe(id, en.HP, at, false)
 			r.look()
 			return e
 		}
@@ -143,14 +143,14 @@ func TestWallsTakeNoTurn(t *testing.T) {
 func TestBumpingAttacksAndDefeatingGivesXP(t *testing.T) {
 	r := emptyRun(t, 3)
 	m := place(t, r, "moss-rat")
-	at, def := r.floor.at(m), r.foeDef(r.floor.foe(m))
+	at, en := r.floor.at(m), r.data.enemy(r.floor.foe(m).Kind)
 	for n := 0; n < 10 && len(r.floor.foes()) > 0; n++ {
 		if !r.act(action{kind: actMove, dir: dirTo(r, at)}) {
 			t.Fatal("attacking took no turn")
 		}
 	}
-	if len(r.floor.foes()) != 0 || r.kills != 1 || r.xp != def.XP {
-		t.Fatalf("after the fight: %d monsters, %d kills, %d xp; want 0, 1, %d", len(r.floor.foes()), r.kills, r.xp, def.XP)
+	if len(r.floor.foes()) != 0 || r.kills != 1 || r.prog.Experience != en.Experience {
+		t.Fatalf("after the fight: %d monsters, %d kills, %d xp; want 0, 1, %d", len(r.floor.foes()), r.kills, r.prog.Experience, en.Experience)
 	}
 }
 
@@ -169,10 +169,11 @@ func TestDamageIsNeverBelowOne(t *testing.T) {
 func TestLevelsRaiseStats(t *testing.T) {
 	r := emptyRun(t, 3)
 	p := r.data.dungeon.Player
+	cls := r.data.playerClass()
 	health, attack := r.maxHealth(), r.attack()
-	r.gainXP(p.LevelXP + 2*p.LevelXP)
-	if r.level != 3 || r.xp != 0 {
-		t.Fatalf("level %d with %d xp, want 3 with 0", r.level, r.xp)
+	r.gainXP(cls.LevelXP + 2*cls.LevelXP)
+	if r.prog.Level != 3 || r.prog.Experience != 0 {
+		t.Fatalf("level %d with %d xp, want 3 with 0", r.prog.Level, r.prog.Experience)
 	}
 	if r.maxHealth() != health+2*p.LevelHealth || r.attack() != attack+2*p.LevelAttack {
 		t.Fatalf("maxHealth %d attack %d, want %d and %d", r.maxHealth(), r.attack(), health+2*p.LevelHealth, attack+2*p.LevelAttack)
@@ -248,9 +249,9 @@ func TestCleaveHitsEveryNeighbour(t *testing.T) {
 	if !r.act(action{kind: actAbility, ability: abilityCleave}) {
 		t.Fatalf("cleaving two crawlers was refused: %q", r.lastMessage())
 	}
-	full, _ := r.data.dungeon.monster("rust-crawler")
+	full := r.data.enemy("rust-crawler")
 	for _, e := range []entities.Entity{a, b} {
-		if foe, alive := entities.Get[Foe](r.floor.actors, e); alive && foe.Health == full.Health {
+		if foe, alive := entities.Get[Foe](r.floor.actors, e); alive && foe.Health == full.HP {
 			t.Fatalf("the cleave missed a crawler: %d health left", foe.Health)
 		}
 	}
@@ -326,7 +327,7 @@ func TestResumeRefusesBadSlots(t *testing.T) {
 	}{
 		{"huge level", func(s *runSave) { s.Level = 1 << 60 }},
 		{"negative xp", func(s *runSave) { s.XP = -1 }},
-		{"xp past the level", func(s *runSave) { s.XP = s.Level * r.data.dungeon.Player.LevelXP }},
+		{"xp past the level", func(s *runSave) { s.XP = s.Level * r.data.playerClass().LevelXP }},
 		{"negative draughts", func(s *runSave) { s.Draughts = -1 }},
 		{"huge shards", func(s *runSave) { s.Shards = 1 << 40 }},
 		{"negative turns", func(s *runSave) { s.Turns = -5 }},

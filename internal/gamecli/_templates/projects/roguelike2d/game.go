@@ -387,7 +387,7 @@ func (g *roguelikeGame) hud() core.Node {
 							line("floor", hudText, func(r *run) string {
 								return fmt.Sprintf("Floor %d/%d", r.floor.index+1, len(r.data.dungeon.Floors))
 							}),
-							line("level", hudText, func(r *run) string { return fmt.Sprintf("Lv %d", r.level) }),
+							line("level", hudText, func(r *run) string { return fmt.Sprintf("Lv %d", r.prog.Level) }),
 							line("shards", hudText, func(r *run) string { return fmt.Sprintf("Shards %d", r.shards) }),
 						},
 					},

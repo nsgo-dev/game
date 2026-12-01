@@ -8,6 +8,7 @@ import (
 
 	"github.com/nsgo-dev/game/pkg/inventory"
 	"github.com/nsgo-dev/game/pkg/quest"
+	"github.com/nsgo-dev/game/pkg/rpgdata"
 	"github.com/nsgo-dev/game/pkg/stats"
 	"github.com/nsgo-dev/game/pkg/vn"
 )
@@ -28,6 +29,13 @@ func TestDataFilesAreCanonical(t *testing.T) {
 				return nil, err
 			}
 			return EncodeWorld(w)
+		},
+		rpgFile: func(b []byte) ([]byte, error) {
+			db, err := rpgdata.Parse(b)
+			if err != nil {
+				return nil, err
+			}
+			return rpgdata.Encode(db)
 		},
 		itemsFile: func(b []byte) ([]byte, error) {
 			c, err := inventory.Parse(b)
@@ -88,11 +96,7 @@ tiles:
     solid: true
 foes:
   - id: slime
-    name: Slime
     art: slime
-    hp: 3
-    attack: 1
-    defense: 0
 maps:
   - id: a
     name: A
@@ -144,7 +148,7 @@ func TestParseWorldRefusesBrokenWorlds(t *testing.T) {
 		{"foe outside", "at: [2, 1]", "at: [9, 1]", "outside"},
 		{"unknown foe", "kind: slime", "kind: ghost", `"ghost"`},
 		{"patrol on a tree", "[[2, 2]]", "[[0, 2]]", "solid"},
-		{"foe without hp", "hp: 3", "hp: 0", "positive hp"},
+		{"foe without art", "art: slime", "art: \"\"", "needs an id and art"},
 		{"second document", "patrol: [[2, 2]]", "patrol: [[2, 2]]\n---\nversion: 1", "second"},
 		{"patrol through a tree", "patrol: [[2, 2]]", "patrol: [[3, 2]]", "the patrol of foe s at [3 1] is on a solid tile"},
 		{"patrol through a still foe", "patrol: [[2, 2]]\n", "patrol: [[2, 2]]\n      - {id: t, kind: slime, at: [2, 2]}\n", `foe "t" stands still`},
@@ -172,7 +176,7 @@ func TestParseWorldRefusesBrokenWorlds(t *testing.T) {
 func emptyListWorlds() []string {
 	mapFoes := "    foes:\n      - id: s\n        kind: slime\n        at: [2, 1]\n        patrol: [[2, 2]]\n"
 	exits := "    exits:\n      - at: [3, 2]\n        to:\n          map: a\n          at: [1, 1]\n"
-	kinds := "foes:\n  - id: slime\n    name: Slime\n    art: slime\n    hp: 3\n    attack: 1\n    defense: 0\n"
+	kinds := "foes:\n  - id: slime\n    art: slime\n"
 	return []string{
 		strings.Replace(validWorld(), mapFoes, "    people: []\n    foes: []\n    items: []\n", 1),
 		strings.Replace(validWorld(), "patrol: [[2, 2]]", "patrol: []", 1),

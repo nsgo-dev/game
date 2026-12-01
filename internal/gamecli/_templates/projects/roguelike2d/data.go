@@ -7,15 +7,20 @@ import (
 
 	"github.com/nsgo-dev/game/pkg/ability"
 	"github.com/nsgo-dev/game/pkg/loot"
+	"github.com/nsgo-dev/game/pkg/rpgdata"
 	"github.com/nsgo-dev/game/pkg/stats"
 )
 
 // The game's data files, embedded so the game runs the same on every target without reading files at run time. Edit them and rebuild; the tests check that each one is valid and canonical and that they agree with each other.
 var (
-	// dungeonYAML is the dungeon: the player's progression, the floors, the monsters and the items, in the format Dungeon describes.
+	// dungeonYAML is the dungeon: the player's starting gear and stat growth, the floors, the monster spawn rules and the items, in the format Dungeon describes.
 	//
 	//go:embed data/dungeon.yaml
 	dungeonYAML []byte
+	// rpgYAML holds the player class's experience curve and every monster's combat stats and XP, in package rpgdata's format.
+	//
+	//go:embed data/rpg.yaml
+	rpgYAML []byte
 	// statsYAML defines the player's stats and the effects items apply to them, in package stats' format.
 	//
 	//go:embed data/stats.yaml
@@ -50,25 +55,39 @@ const (
 	statDefense   = "defense"
 )
 
+// The player class ID in data/rpg.yaml that supplies levelXP and maxLevel.
+const classDelver = "delver"
+
 // gameData is the parsed contents of the data files.
 type gameData struct {
 	dungeon   *Dungeon
+	rpg       *rpgdata.Database
 	stats     *stats.File
 	lootDoc   *loot.Document
 	loot      *loot.Library
 	abilities *ability.Set
 }
 
+// playerClass returns the player's class from data/rpg.yaml, which check guarantees exists.
+func (g *gameData) playerClass() *rpgdata.Class { return g.rpg.Class(classDelver) }
+
+// enemy returns the monster's combat record from data/rpg.yaml, or nil if absent.
+func (g *gameData) enemy(id string) *rpgdata.Enemy { return g.rpg.Enemy(id) }
+
 // loadData parses the embedded data files and checks the names each one uses from the others.
 func loadData() (*gameData, error) {
-	return parseData(dungeonYAML, statsYAML, lootYAML, abilitiesYAML)
+	return parseData(dungeonYAML, rpgYAML, statsYAML, lootYAML, abilitiesYAML)
 }
 
-// parseData parses the four data files and checks the references between them.
-func parseData(dungeonFile, statsFile, lootFile, abilitiesFile []byte) (*gameData, error) {
+// parseData parses the five data files and checks the references between them.
+func parseData(dungeonFile, rpgFile, statsFile, lootFile, abilitiesFile []byte) (*gameData, error) {
 	d, err := parseDungeon(dungeonFile)
 	if err != nil {
 		return nil, fmt.Errorf("data/dungeon.yaml: %w", err)
+	}
+	rdb, err := rpgdata.Parse(rpgFile)
+	if err != nil {
+		return nil, fmt.Errorf("data/rpg.yaml: %w", err)
 	}
 	sf, err := stats.Parse(statsFile)
 	if err != nil {
@@ -86,7 +105,7 @@ func parseData(dungeonFile, statsFile, lootFile, abilitiesFile []byte) (*gameDat
 	if err != nil {
 		return nil, fmt.Errorf("data/abilities.yaml: %w", err)
 	}
-	g := &gameData{dungeon: d, stats: sf, lootDoc: doc, loot: lib, abilities: set}
+	g := &gameData{dungeon: d, rpg: rdb, stats: sf, lootDoc: doc, loot: lib, abilities: set}
 	if err := g.check(); err != nil {
 		return nil, err
 	}
@@ -124,7 +143,17 @@ func (g *gameData) check() error {
 			return fmt.Errorf("data/dungeon.yaml: floors[%d]: no loot table %q in data/loot.yaml", i, f.Loot)
 		}
 	}
+	cls := g.rpg.Class(classDelver)
+	if cls == nil {
+		return fmt.Errorf("data/rpg.yaml: no %s class", classDelver)
+	}
+	if cls.LevelXP < 1 || cls.LevelXP > 9999 {
+		return fmt.Errorf("data/rpg.yaml: class %q levelXP %d is outside 1 to 9999", classDelver, cls.LevelXP)
+	}
 	for _, m := range g.dungeon.Monsters {
+		if g.rpg.Enemy(m.ID) == nil {
+			return fmt.Errorf("data/dungeon.yaml: monster %q: no enemy %q in data/rpg.yaml", m.ID, m.ID)
+		}
 		if m.Drops != "" && !g.loot.Has(m.Drops) {
 			return fmt.Errorf("data/dungeon.yaml: monster %q: no loot table %q in data/loot.yaml", m.ID, m.Drops)
 		}

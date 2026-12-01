@@ -40,7 +40,8 @@ An unreadable slot or one written by a newer game build stays protected from rep
 | --- | --- |
 | `game.yaml` | The project file: the window, the 480×270 virtual resolution, the input map and the export presets |
 | `controls.touch.yaml` | The on-screen touch layout: a floating stick on `moveX`/`moveY` and A and B buttons, read by `input.TouchControls` |
-| `data/world.yaml` | The tiles, the foes' stats, where a new game starts, and each map's rows, exits, people, foes with their patrols, and items. The format is defined in `world.go`: it has a version, refuses unknown fields and is written back unchanged |
+| `data/world.yaml` | The tiles, foe placement and art/boss flags, where a new game starts, and each map's rows, exits, people, foes with their patrols, and items. The format is defined in `world.go`: it has a version, refuses unknown fields and is written back unchanged |
+| `data/rpg.yaml` | The hero class and actor and every foe's display name, HP, attack, defense and gold reward, read by [`rpgdata`](rpgdata.md) |
 | `data/items.yaml`, `data/stats.yaml`, `data/quests.yaml` | The item catalog, the player's stats and the equipment's effects, and the quest book |
 | `data/cast.yaml`, `data/dialogue.yarn` | The people's names, colors and portraits, and what they say |
 | `data.go` | Loads the data files and checks that they agree: that every item, foe, person, dialogue node, effect and picture they name exists |
@@ -58,6 +59,6 @@ The editor opens `scenes/town.scene.yaml` as the `town` autoloaded main scene. I
 - **A person**: add them to a map's `people`, to `data/cast.yaml` with their portraits, and give them a node in `data/dialogue.yarn`.
 - **An item**: add it to `data/items.yaml`. A piece of equipment also needs an effect of the same name in `data/stats.yaml`.
 - **A quest**: add it to `data/quests.yaml` and start it from a conversation with `<<start id>>`. `mainQuest` in `data.go` is the quest whose completion wins the game.
-- **Balance**: the foes' stats are in `data/world.yaml`, the player's in `data/stats.yaml`. `TestThornhideNeedsTheIronSword` checks the fight the game is built around.
+- **Balance**: the foes' stats are in `data/rpg.yaml`, the player's in `data/stats.yaml`. `TestThornhideNeedsTheIronSword` checks the fight the game is built around.
 - **Controls**: edit the `input` map in `game.yaml` for keyboard and gamepad, and `controls.touch.yaml` for the on-screen touch controls.
 - **Art**: replace `newAtlas` in `art.go` with `sprite.LoadAtlas`, keeping the frame names the data files use.

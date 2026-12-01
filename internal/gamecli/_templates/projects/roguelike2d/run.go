@@ -9,6 +9,7 @@ import (
 	"github.com/nsgo-dev/game/pkg/entities"
 	"github.com/nsgo-dev/game/pkg/loot"
 	"github.com/nsgo-dev/game/pkg/random"
+	"github.com/nsgo-dev/game/pkg/rpgdata"
 	"github.com/nsgo-dev/game/pkg/stats"
 )
 
@@ -72,8 +73,7 @@ type run struct {
 
 	sheet    *stats.Sheet
 	health   int
-	level    int
-	xp       int
+	prog     rpgdata.Progression
 	draughts int
 	shards   int
 	kills    int
@@ -127,7 +127,15 @@ func newRunState(data *gameData, seed uint64, persist func(runSave) error) (*run
 	if err != nil {
 		return nil, err
 	}
-	r := &run{data: data, seed: seed, sheet: sheet, caster: caster, level: 1, persist: persist}
+	cls := data.playerClass()
+	r := &run{
+		data:    data,
+		seed:    seed,
+		sheet:   sheet,
+		caster:  caster,
+		prog:    rpgdata.NewProgression(1, cls.MaxLevel, cls.LevelXP),
+		persist: persist,
+	}
 	r.monsterTurn = r.newMonsterTurn()
 	r.roller = loot.NewRoller(data.loot, floorStream(seed, 0, "loot"))
 	caster.Resources = draughtPool{r}
@@ -143,7 +151,7 @@ func (r *run) enterFloor(index int) error {
 	if err := r.roller.SetState(pity); err != nil {
 		return err
 	}
-	f, err := generateFloor(r.data.dungeon, index, r.seed, r.roller)
+	f, err := generateFloor(r.data, index, r.seed, r.roller)
 	if err != nil {
 		return err
 	}
@@ -266,13 +274,14 @@ func (r *run) damage(attack, defense int) int {
 func (r *run) strike(e entities.Entity, attack int) {
 	foe := r.floor.foe(e)
 	def := r.foeDef(foe)
-	n := r.damage(attack, def.Defense)
+	en := r.data.enemy(foe.Kind)
+	n := r.damage(attack, en.Defense)
 	foe.Health -= n
 	if foe.Health > 0 {
-		r.say(fmt.Sprintf("You hit the %s for %d.", def.Name, n))
+		r.say(fmt.Sprintf("You hit the %s for %d.", en.Name, n))
 		return
 	}
-	r.say(fmt.Sprintf("You defeat the %s.", def.Name))
+	r.say(fmt.Sprintf("You defeat the %s.", en.Name))
 	r.kills++
 	at := r.floor.at(e)
 	r.floor.actors.Destroy(e)
@@ -285,34 +294,31 @@ func (r *run) strike(e entities.Entity, attack int) {
 			r.floor.spawnLoot(dr.Item, dr.Count, at)
 		}
 	}
-	r.gainXP(def.XP)
+	r.gainXP(en.Experience)
 }
 
 // hurt has the monster e strike the player, which ends the run when the player's health runs out.
 func (r *run) hurt(e entities.Entity) {
-	def := r.foeDef(r.floor.foe(e))
-	n := r.damage(def.Attack, r.defense())
+	en := r.data.enemy(r.floor.foe(e).Kind)
+	n := r.damage(en.Attack, r.defense())
 	r.health -= n
 	if r.health > 0 {
-		r.say(fmt.Sprintf("The %s hits you for %d.", def.Name, n))
+		r.say(fmt.Sprintf("The %s hits you for %d.", en.Name, n))
 		return
 	}
 	r.health = 0
 	r.state = lost
-	r.killer = def.Name
-	r.say(fmt.Sprintf("The %s strikes you down.", def.Name))
+	r.killer = en.Name
+	r.say(fmt.Sprintf("The %s strikes you down.", en.Name))
 }
 
-// gainXP adds xp and raises the player's level for every LevelXP times the current level it reaches, raising the maxHealth and attack bases and healing by the level's health.
+// gainXP adds xp through rpgdata.Progression and raises the maxHealth and attack bases on each level gained, healing by the level's health.
 func (r *run) gainXP(xp int) {
 	p := r.data.dungeon.Player
-	r.xp += xp
-	for r.xp >= r.level*p.LevelXP {
-		r.xp -= r.level * p.LevelXP
-		r.level++
+	for _, lvl := range r.prog.AddExperience(xp) {
 		r.applyLevel()
 		r.health += p.LevelHealth
-		r.say(fmt.Sprintf("You reach level %d.", r.level))
+		r.say(fmt.Sprintf("You reach level %d.", lvl))
 	}
 }
 
@@ -324,7 +330,7 @@ func (r *run) applyLevel() {
 		per  int
 	}{{statMaxHealth, p.LevelHealth}, {statAttack, p.LevelAttack}} {
 		def := r.baseOf(s.stat)
-		if err := r.sheet.SetBase(s.stat, def+float64((r.level-1)*s.per)); err != nil {
+		if err := r.sheet.SetBase(s.stat, def+float64((r.prog.Level-1)*s.per)); err != nil {
 			panic(err)
 		}
 	}

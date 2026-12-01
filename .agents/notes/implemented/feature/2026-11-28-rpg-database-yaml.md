@@ -24,4 +24,4 @@ RPG templates each invent their own records for classes, levels, enemies and gro
 
 ## Consequences
 
-This delivers the records, validation and progression only. Skill scopes and formulas are uninterpreted strings, there are no equipment, traits, drops or enemy action patterns, `Progression` has no `Snapshot`/`Restore`, there is no formula-based experience curve (#1364), and rpg2d, roguelike2d and the data table editor do not use the package yet; those remain open on #1756.
+This initial slice delivered the single-file records, validation and linear progression. Per-category files, formula/table curves, traits, starting equipment, full skill/enemy/troop records, `stats.Sheet`-backed `Progression` with `Snapshot`/`Restore`, `rpg2d`/`roguelike2d` adoption and Data Table editor support landed in [RPG database per-category files, formula curves, sheet progression and editor table support](2026-12-01-rpg-database-full-schema.md).

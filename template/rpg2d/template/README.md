@@ -48,7 +48,8 @@ The desktop quit dialog protects progress that changed after the last save. **Sa
 | --- | --- |
 | `game.yaml` | The project file: name, window, the 480×270 virtual resolution, the input map and the export presets. |
 | `controls.touch.yaml` | The on-screen touch layout (a floating stick on `moveX`/`moveY` and A and B buttons) read by `input.TouchControls`. |
-| `data/world.yaml` | The maps, drawn as rows of characters, with their exits, people, foes, patrols and items, and the foes' stats. Its format is defined in `world.go`. |
+| `data/world.yaml` | The maps, drawn as rows of characters, with their exits, people, foes, patrols and items. Its format is defined in `world.go`. |
+| `data/rpg.yaml` | The RPG database, read by `rpgdata`: the hero class and actor, and every foe's battle stats and gold reward. |
 | `data/items.yaml` | The items, read by `inventory`: coins, potions, glowcaps and equipment. |
 | `data/stats.yaml` | The player's stats and each piece of equipment's bonuses, read by `stats`. |
 | `data/quests.yaml` | The quest and its objectives and rewards, read by `quest`. |
@@ -68,7 +69,7 @@ The desktop quit dialog protects progress that changed after the last save. **Sa
 - A new person: add them to a map's `people`, to `data/cast.yaml`, and a node to `data/dialogue.yarn`.
 - A new item or piece of equipment: add it to `data/items.yaml`; equipment also needs an effect of the same name in `data/stats.yaml`.
 - A new quest: add it to `data/quests.yaml` and start it from a conversation with `<<start id>>`. `mainQuest` in `data.go` names the quest that wins the game.
-- Balance: the foes' stats are in `data/world.yaml` and the player's in `data/stats.yaml`; `TestThornhideNeedsTheIronSword` checks the fight the game is built around.
+- Balance: the foes' stats are in `data/rpg.yaml` and the player's in `data/stats.yaml`; `TestThornhideNeedsTheIronSword` checks the fight the game is built around.
 - Real art: replace `newAtlas` in `art.go` with `sprite.LoadAtlas`, keeping the frame names.
 
 The game's settings live in `game.yaml`. Edit its name and identifier before shipping, then write them into `nsgo.yaml` and check the project:

@@ -46,11 +46,12 @@ go tool nsgo dev
 | --- | --- |
 | `game.yaml` | 项目文件：窗口、320×180 的虚拟屏幕、输入映射和导出预设。 |
 | `controls.touch.yaml` | 屏幕触控布局：四向方向盘以及 WAIT、QUAFF、CLEAVE 按钮，由 `input.TouchControls` 读取。 |
-| `data/dungeon.yaml` | 玩家的成长、楼层、怪物和物品，格式见下文。 |
+| `data/dungeon.yaml` | 玩家的初始装备和升级属性增量、楼层、怪物生成规则和物品，格式见下文。 |
+| `data/rpg.yaml` | 玩家职业的经验曲线（`levelXP` 和 `maxLevel`）以及每种怪物的显示名称、生命、攻击、防御和经验，格式见 [`rpgdata`](rpgdata.md)。 |
 | `data/stats.yaml` | 玩家的属性，以及武器、护甲和药剂施加的效果，格式见 [`stats`](stats.md)。 |
 | `data/loot.yaml` | 楼层和怪物掷的掉落表，格式见 [`loot`](loot.md)。 |
 | `data/abilities.yaml` | 饮药和横扫，格式见 [`ability`](ability.md)。 |
-| `dungeon.go`、`data.go` | 地牢格式，以及加载四个文件并检查每个文件引用其他文件的名称。 |
+| `dungeon.go`、`data.go` | 地牢格式，以及加载五个文件并检查每个文件引用其他文件的名称。 |
 | `floor.go` | 生成一层：格子、起点、出口、怪物和物品，以及距离图和视线。 |
 | `actors.go` | 楼层上怪物和物品的组件，以及执行怪物回合的察觉和追猎系统。 |
 | `run.go` | 一局的规则，一次一个回合，不涉及设备和绘制。 |
@@ -68,7 +69,6 @@ player:
   weapon: rusty-pick
   draughts: 2
   draughtHeal: 15
-  levelXP: 10
   levelHealth: 5
   levelAttack: 1
   regenTurns: 5
@@ -82,13 +82,8 @@ floors:
     loot: floor-shallow
 monsters:
   - id: moss-rat
-    name: Moss Rat
     glyph: r
     color: '#84cc16'
-    health: 5
-    attack: 3
-    defense: 0
-    xp: 2
     sense: 5
     drops: rat
     from: 1
@@ -105,12 +100,12 @@ items:
 
 | 字段 | 含义 |
 | --- | --- |
-| `player` | 起始武器和药水数、一瓶药水恢复的生命、每级所需的经验（第 n 级升级需要 n 乘以 `levelXP`）、每级给 `maxHealth` 和 `attack` 基础值增加多少，以及每恢复 1 点生命需要几回合（0 表示不恢复）。 |
+| `player` | 起始武器和药水数、一瓶药水恢复的生命、每级给 `maxHealth` 和 `attack` 基础值增加多少，以及每恢复 1 点生命需要几回合（0 表示不恢复）。升级所需经验定义在 `data/rpg.yaml` 的 `delver` 职业上，并通过 `rpgdata.Progression` 计算。 |
 | `floors` | 每层的 `generator`（`bsp` 或 `cave`）、以格计的尺寸（每边 16 到 96）、生成多少怪物、掷几次 `loot` 表，以及可选的 `guardian`：一个站在出口上、从不离开的怪物。 |
-| `monsters` | 每种怪物的显示名称、绘制用的字母和 `#rrggbb` 颜色、战斗数值、给的经验、开始追猎的步行距离、可选的 `drops` 掉落表，以及它出现的楼层和在其中的权重；没有 `from` 和 `to` 的怪物只作为守卫出现。 |
+| `monsters` | 每种怪物的 ID（对应 `data/rpg.yaml` 中提供名称、生命、攻击、防御和经验的敌人记录）、绘制用的字母和 `#rrggbb` 颜色、开始追猎的步行距离、可选的 `drops` 掉落表，以及它出现的楼层和在其中的权重；没有 `from` 和 `to` 的怪物只作为守卫出现。 |
 | `items` | 每种物品的 `kind`：`weapon` 或 `armor` 在 `rank` 高于当前装备时装上并施加其属性 `effect`，`draught` 增加药水，`tonic` 施加其限时 `effect`，`shards` 是本局得分。掉落的数量就是一次掉落给多少药水或碎晶。 |
 
-未知字段、未知的物品种类和生成器、未定义的名称以及 1 以外的版本都会被拒绝。这个文件保持规范格式：它不是 `encodeDungeon` 写出的形式时 `TestDataFilesAreCanonical` 会失败，加载一个文件再重新编码不会改变任何内容，所以评审只看到真正的改动。`TestDataFilesAgree` 检查四个文件之间互相引用的名称，包括 `data/abilities.yaml` 里的每个条件和资源，它们必须是 `run.condition` 和 `draughtPool` 能回答的。
+未知字段、未知的物品种类和生成器、未定义的名称以及 1 以外的版本都会被拒绝。这个文件保持规范格式：它不是 `encodeDungeon` 写出的形式时 `TestDataFilesAreCanonical` 会失败，加载一个文件再重新编码不会改变任何内容，所以评审只看到真正的改动。`TestDataFilesAgree` 检查五个文件之间互相引用的名称，包括 `data/abilities.yaml` 里的每个条件和资源，它们必须是 `run.condition` 和 `draughtPool` 能回答的。
 
 ## 从哪里改
 

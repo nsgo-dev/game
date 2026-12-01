@@ -350,7 +350,7 @@ func TestQuittingResumesWhereTheRunStood(t *testing.T) {
 		t.Fatalf("resumed run = %s, want %s", got, want)
 	}
 	again.Find("text:Floor 2/5")
-	again.Find(fmt.Sprintf("text:Lv %d", r.level))
+	again.Find(fmt.Sprintf("text:Lv %d", r.prog.Level))
 
 	playRun(r, botClear, 20000)
 	playRun(r2, botClear, 20000)
