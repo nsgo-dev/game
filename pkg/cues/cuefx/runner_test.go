@@ -1,6 +1,7 @@
 package cuefx_test
 
 import (
+	"math"
 	"os/exec"
 	"strings"
 	"testing"
@@ -428,4 +429,207 @@ func TestHeadlessBuildsLinkNoCueHandlers(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestRunnerEdgeCasesNilOverflowReentrancyPanicAndPoolCap(t *testing.T) {
+	t.Run("nil runner and nil player guards", func(t *testing.T) {
+		var r *cuefx.Runner
+		if r.Player() != nil {
+			t.Fatal("nil Runner.Player() != nil")
+		}
+		r.Dispatch(cues.Event{})
+		r.DispatchAll(nil)
+		r.Forget(10)
+		unwatchC := r.WatchCaster(nil, "hero")
+		unwatchC()
+		unwatchS := r.WatchSheet(nil, "hero")
+		unwatchS()
+		r.Reconcile(1)
+		r.Reset(1)
+		r.Update(16 * time.Millisecond)
+		r.Draw(nil)
+		r.ForEachEmitter(func(*particles.Emitter) { t.Fatal("unexpected emitter on nil runner") })
+		if sx, sy := r.ShakeOffset(); sx != 0 || sy != 0 {
+			t.Fatalf("nil ShakeOffset = (%v, %v)", sx, sy)
+		}
+		if _, _, ok := r.FlashState("hero"); ok {
+			t.Fatal("nil FlashState ok = true")
+		}
+		if ps := r.PoolStats(); ps != (cuefx.PoolStats{}) {
+			t.Fatalf("nil PoolStats = %+v", ps)
+		}
+
+		var p *cues.Player
+		p.DispatchAll([]cues.Event{{Tag: "cue.hit.fire", Kind: cues.EventExecuted}})
+		if p.IsActive("cue.status.burning", "hero") {
+			t.Fatal("nil Player.IsActive = true")
+		}
+		if p.Active() != nil {
+			t.Fatal("nil Player.Active != nil")
+		}
+	})
+
+	t.Run("non-positive and huge dt do not overflow shake flash or emitters", func(t *testing.T) {
+		set, err := cues.Parse([]byte(testCueSetYAML))
+		if err != nil {
+			t.Fatal(err)
+		}
+		runner, err := cuefx.NewRunner(set, cuefx.Config{FS: testFS()})
+		if err != nil {
+			t.Fatal(err)
+		}
+		runner.Dispatch(cues.Event{Tag: "cue.hit.fire", Target: "hero", Kind: cues.EventExecuted, Step: 1})
+		runner.Update(0)
+		runner.Update(-50 * time.Millisecond)
+		if _, alpha, ok := runner.FlashState("hero"); !ok || alpha != 1 {
+			t.Fatalf("FlashState after non-positive dt = (%v, %v), want (1, true)", alpha, ok)
+		}
+		runner.Update(time.Duration(math.MaxInt64))
+		if sx, sy := runner.ShakeOffset(); sx != 0 || sy != 0 || math.IsNaN(float64(sx)) || math.IsNaN(float64(sy)) {
+			t.Fatalf("ShakeOffset after max dt = (%v, %v), want (0, 0)", sx, sy)
+		}
+		if _, _, ok := runner.FlashState("hero"); ok {
+			t.Fatal("expected flash to expire after max dt")
+		}
+		// Second update drains particles spawned by the t=0 burst on the first update.
+		runner.Update(200 * time.Millisecond)
+		if ps := runner.PoolStats(); ps.OneShots != 0 || ps.Pooled != 1 {
+			t.Fatalf("pool after max dt + drain = %+v, want OneShots=0 Pooled=1", ps)
+		}
+	})
+
+	t.Run("stopSound panic still drains emitters and calls OnAnimationStop", func(t *testing.T) {
+		set, err := cues.Parse([]byte(testCueSetYAML))
+		if err != nil {
+			t.Fatal(err)
+		}
+		animStopped := 0
+		runner, err := cuefx.NewRunner(set, cuefx.Config{
+			FS: testFS(),
+			PlaySound: func(cues.Sound, cues.Event) func() {
+				return func() { panic("audio device lost") }
+			},
+			OnAnimationStop: func(state string, _ cues.Event) {
+				if state == "burning" {
+					animStopped++
+				}
+			},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		runner.Dispatch(cues.Event{Tag: "cue.status.burning", Target: "hero", Kind: cues.EventAdded, Step: 1})
+		runner.Update(50 * time.Millisecond)
+
+		var panicked any
+		func() {
+			defer func() { panicked = recover() }()
+			runner.Dispatch(cues.Event{Tag: "cue.status.burning", Target: "hero", Kind: cues.EventRemoved, Step: 2})
+		}()
+		if panicked == nil {
+			t.Fatal("expected stopSound panic to propagate")
+		}
+		if animStopped != 1 {
+			t.Fatalf("animStopped = %d, want 1", animStopped)
+		}
+		runner.Update(200 * time.Millisecond)
+		if ps := runner.PoolStats(); ps.Active != 0 || ps.Draining != 0 || ps.Pooled != 1 {
+			t.Fatalf("pool after stopSound panic = %+v, want Active=0 Draining=0 Pooled=1", ps)
+		}
+	})
+
+	t.Run("re-entrant Reset inside ResolveAttach and idempotent unwatch", func(t *testing.T) {
+		set, err := cues.Parse([]byte(testCueSetYAML))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var runner *cuefx.Runner
+		resetOnce := false
+		runner, err = cuefx.NewRunner(set, cuefx.Config{
+			FS: testFS(),
+			ResolveAttach: func(target, attach string) (float32, float32, bool) {
+				if !resetOnce && runner != nil && runner.Player().IsActive("cue.status.burning", "hero") {
+					resetOnce = true
+					runner.Reset(99)
+				}
+				return 10, 20, true
+			},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		runner.Dispatch(cues.Event{Tag: "cue.status.burning", Target: "hero", Kind: cues.EventAdded, Step: 1})
+		runner.Update(16 * time.Millisecond)
+		if runner.Player().IsActive("cue.status.burning", "hero") {
+			t.Fatal("expected re-entrant Reset to clear active cue")
+		}
+	})
+
+	t.Run("pool cap and path traversal confinement", func(t *testing.T) {
+		set, err := cues.Parse([]byte(`version: 1
+cues:
+  - tag: cue.hit.fire
+    once: true
+    particles:
+      file: fx/hit.particles.yaml
+  - tag: cue.hit.escape
+    once: true
+    particles:
+      file: ../escape.particles.yaml
+`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var gotErr error
+		runner, err := cuefx.NewRunner(set, cuefx.Config{
+			FS:                testFS(),
+			MaxPooledEmitters: 2,
+			OnError: func(_ cues.Event, err error) {
+				gotErr = err
+			},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for i := range 4 {
+			runner.Dispatch(cues.Event{Tag: "cue.hit.fire", Target: "foe", Instance: string(rune('a' + i)), Kind: cues.EventExecuted, Step: 1})
+		}
+		runner.Update(20 * time.Millisecond)
+		runner.Update(200 * time.Millisecond)
+		if ps := runner.PoolStats(); ps.OneShots != 0 || ps.Pooled != 2 || ps.Created != 4 {
+			t.Fatalf("capped pool = %+v, want OneShots=0 Pooled=2 Created=4", ps)
+		}
+
+		runner.Dispatch(cues.Event{Tag: "cue.hit.escape", Target: "foe", Kind: cues.EventExecuted, Step: 2})
+		if gotErr == nil {
+			t.Fatal("expected invalid path traversal particles.file to report error")
+		}
+	})
+
+	t.Run("steady-state Update allocates zero times with active cues", func(t *testing.T) {
+		set, err := cues.Parse([]byte(testCueSetYAML))
+		if err != nil {
+			t.Fatal(err)
+		}
+		runner, err := cuefx.NewRunner(set, cuefx.Config{
+			FS: testFS(),
+			ResolveAttach: func(string, string) (float32, float32, bool) {
+				return 10, 20, true
+			},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		runner.Dispatch(cues.Event{Tag: "cue.status.burning", Target: "hero", Kind: cues.EventAdded, Step: 1})
+		// Warm up internal emitter particle buffers.
+		for range 10 {
+			runner.Update(16 * time.Millisecond)
+		}
+		allocs := testing.AllocsPerRun(20, func() {
+			runner.Update(16 * time.Millisecond)
+		})
+		if allocs != 0 {
+			t.Fatalf("steady-state Update allocs = %v, want 0", allocs)
+		}
+	})
 }

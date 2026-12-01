@@ -179,4 +179,25 @@ effects:
 			}
 		}
 	})
+
+	t.Run("path traversal in cue particle and sound paths is refused", func(t *testing.T) {
+		fsys := fstest.MapFS{
+			"data/cues.yaml": {Data: []byte(`version: 1
+cues:
+  - tag: cue.hit.escape
+    once: true
+    particles:
+      file: ../../etc/passwd
+    sound:
+      file: /etc/passwd
+`)},
+		}
+		rep, err := assetcheck.Check(fsys)
+		if err != nil {
+			t.Fatalf("Check: %v", err)
+		}
+		if len(rep.Problems) != 2 {
+			t.Fatalf("Problems = %+v, want 2", rep.Problems)
+		}
+	})
 }

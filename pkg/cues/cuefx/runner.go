@@ -132,12 +132,14 @@ type Runner struct {
 
 	particleCache map[string][]ParticleSpec
 
-	activeCues map[activeKey]*activeCueState
-	oneShots   []*activeEmitter
-	draining   []*activeEmitter
-	pool       []*particles.Emitter
-	created    int
-	reused     int
+	activeCues      map[activeKey]*activeCueState
+	activeKeys      []activeKey
+	activeKeysDirty bool
+	oneShots        []*activeEmitter
+	draining        []*activeEmitter
+	pool            []*particles.Emitter
+	created         int
+	reused          int
 
 	shakes  []activeShake
 	flashes map[string]activeFlash
@@ -175,33 +177,54 @@ func NewRunner(set *cues.Set, cfg Config) (*Runner, error) {
 }
 
 // Player returns the underlying deterministic cues.Player.
-func (r *Runner) Player() *cues.Player { return r.player }
+func (r *Runner) Player() *cues.Player {
+	if r == nil {
+		return nil
+	}
+	return r.player
+}
 
 // Dispatch delivers one cue event directly to the underlying player.
-func (r *Runner) Dispatch(ev cues.Event) { r.player.Dispatch(ev) }
+func (r *Runner) Dispatch(ev cues.Event) {
+	if r == nil {
+		return
+	}
+	r.player.Dispatch(ev)
+}
 
 // DispatchAll delivers each cue event in order to the underlying player.
-func (r *Runner) DispatchAll(events []cues.Event) { r.player.DispatchAll(events) }
+func (r *Runner) DispatchAll(events []cues.Event) {
+	if r == nil {
+		return
+	}
+	r.player.DispatchAll(events)
+}
 
 // Forget drops one-shot deduplication records strictly older than before.
-func (r *Runner) Forget(before uint64) { r.player.Forget(before) }
+func (r *Runner) Forget(before uint64) {
+	if r == nil {
+		return
+	}
+	r.player.Forget(before)
+}
 
 // WatchCaster subscribes r to caster's ability events for target and registers caster for Reconcile.
 // Any existing caster.OnEvent callback is preserved and called before cue dispatch.
 // Call the returned function to stop watching caster.
 func (r *Runner) WatchCaster(caster *ability.Caster, target string) func() {
-	if caster == nil {
+	if r == nil || caster == nil {
 		return func() {}
 	}
 	active := new(bool)
 	*active = true
+	runner := r
 	prev := caster.OnEvent
 	caster.OnEvent = func(ev ability.Event) {
 		if prev != nil {
 			prev(ev)
 		}
-		if *active {
-			r.player.DispatchAll(caster.CueEvents(ev, target))
+		if *active && runner != nil {
+			runner.player.DispatchAll(caster.CueEvents(ev, target))
 		}
 	}
 	r.casters = append(r.casters, watchedCaster{caster: caster, target: target, active: active})
@@ -210,7 +233,10 @@ func (r *Runner) WatchCaster(caster *ability.Caster, target string) func() {
 			return
 		}
 		*active = false
-		r.casters = slices.DeleteFunc(r.casters, func(w watchedCaster) bool { return w.active == active })
+		if runner != nil {
+			runner.casters = slices.DeleteFunc(runner.casters, func(w watchedCaster) bool { return w.active == active })
+			runner = nil
+		}
 	}
 }
 
@@ -218,18 +244,19 @@ func (r *Runner) WatchCaster(caster *ability.Caster, target string) func() {
 // Any existing sheet.OnEffect callback is preserved and called before cue dispatch.
 // Call the returned function to stop watching sheet.
 func (r *Runner) WatchSheet(sheet *stats.Sheet, target string) func() {
-	if sheet == nil {
+	if r == nil || sheet == nil {
 		return func() {}
 	}
 	active := new(bool)
 	*active = true
+	runner := r
 	prev := sheet.OnEffect
 	sheet.OnEffect = func(ev stats.EffectEvent) {
 		if prev != nil {
 			prev(ev)
 		}
-		if *active {
-			r.player.DispatchAll(ev.CueEvents(target))
+		if *active && runner != nil {
+			runner.player.DispatchAll(ev.CueEvents(target))
 		}
 	}
 	r.sheets = append(r.sheets, watchedSheet{sheet: sheet, target: target, active: active})
@@ -238,12 +265,18 @@ func (r *Runner) WatchSheet(sheet *stats.Sheet, target string) func() {
 			return
 		}
 		*active = false
-		r.sheets = slices.DeleteFunc(r.sheets, func(w watchedSheet) bool { return w.active == active })
+		if runner != nil {
+			runner.sheets = slices.DeleteFunc(runner.sheets, func(w watchedSheet) bool { return w.active == active })
+			runner = nil
+		}
 	}
 }
 
 // Reconcile gathers the active while-active cues from every watched Caster and Sheet (plus any extra active cues) and reconciles the player at step without restarting cues that remain active.
 func (r *Runner) Reconcile(step uint64, extra ...cues.Active) {
+	if r == nil {
+		return
+	}
 	var want []cues.Active
 	for _, w := range r.casters {
 		if *w.active {
@@ -261,14 +294,19 @@ func (r *Runner) Reconcile(step uint64, extra ...cues.Active) {
 
 // Reset stops every active cue, releases all active/one-shot/draining emitters back to the pool, clears shakes and flashes, and clears one-shot records.
 func (r *Runner) Reset(step uint64) {
+	if r == nil {
+		return
+	}
 	r.player.Reset(step)
 	for _, ae := range r.oneShots {
 		r.releaseEmitter(ae.emitter)
 	}
+	clear(r.oneShots)
 	r.oneShots = r.oneShots[:0]
 	for _, ae := range r.draining {
 		r.releaseEmitter(ae.emitter)
 	}
+	clear(r.draining)
 	r.draining = r.draining[:0]
 	r.shakes = r.shakes[:0]
 	clear(r.flashes)
@@ -277,11 +315,14 @@ func (r *Runner) Reset(step uint64) {
 // Update advances all active, one-shot and draining particle emitters, camera shakes, and sprite flashes by dt.
 // Non-positive dt does nothing.
 func (r *Runner) Update(dt time.Duration) {
-	if dt <= 0 {
+	if r == nil || dt <= 0 {
 		return
 	}
 	for _, k := range r.sortedActiveKeys() {
-		st := r.activeCues[k]
+		st, ok := r.activeCues[k]
+		if !ok {
+			continue
+		}
 		for _, ae := range st.emitters {
 			r.syncEmitterPos(ae)
 			ae.emitter.Update(dt)
@@ -292,7 +333,7 @@ func (r *Runner) Update(dt time.Duration) {
 	for _, ae := range r.oneShots {
 		r.syncEmitterPos(ae)
 		ae.emitter.Update(dt)
-		ae.elapsed += dt
+		ae.elapsed = addDurationSat(ae.elapsed, dt)
 		if ae.elapsed > ae.stopEmitAfter {
 			ae.emitter.Rate = 0
 			ae.emitter.Bursts = nil
@@ -322,7 +363,7 @@ func (r *Runner) Update(dt time.Duration) {
 
 	sw := 0
 	for _, sh := range r.shakes {
-		sh.elapsed += dt
+		sh.elapsed = addDurationSat(sh.elapsed, dt)
 		if sh.elapsed < sh.duration {
 			r.shakes[sw] = sh
 			sw++
@@ -331,7 +372,7 @@ func (r *Runner) Update(dt time.Duration) {
 	r.shakes = r.shakes[:sw]
 
 	for target, fl := range r.flashes {
-		fl.elapsed += dt
+		fl.elapsed = addDurationSat(fl.elapsed, dt)
 		if fl.elapsed >= fl.duration {
 			delete(r.flashes, target)
 		} else {
@@ -342,6 +383,9 @@ func (r *Runner) Update(dt time.Duration) {
 
 // Draw draws every active, one-shot and draining particle emitter onto d in deterministic order.
 func (r *Runner) Draw(d *core.Drawing) {
+	if r == nil || d == nil {
+		return
+	}
 	r.ForEachEmitter(func(e *particles.Emitter) {
 		e.Draw(d)
 	})
@@ -349,11 +393,15 @@ func (r *Runner) Draw(d *core.Drawing) {
 
 // ForEachEmitter calls fn for every live emitter (active while-active cues in tag/target order, then one-shots, then draining emitters).
 func (r *Runner) ForEachEmitter(fn func(*particles.Emitter)) {
-	if fn == nil {
+	if r == nil || fn == nil {
 		return
 	}
 	for _, k := range r.sortedActiveKeys() {
-		for _, ae := range r.activeCues[k].emitters {
+		st, ok := r.activeCues[k]
+		if !ok {
+			continue
+		}
+		for _, ae := range st.emitters {
 			fn(ae.emitter)
 		}
 	}
@@ -367,13 +415,16 @@ func (r *Runner) ForEachEmitter(fn func(*particles.Emitter)) {
 
 // ShakeOffset returns the combined deterministic 2D camera shake offset at the current time, or (0, 0) when no shake is active.
 func (r *Runner) ShakeOffset() (x, y float32) {
+	if r == nil {
+		return 0, 0
+	}
 	var sx, sy float64
 	for _, sh := range r.shakes {
-		if sh.duration <= 0 || sh.amplitude <= 0 {
+		if sh.duration <= 0 || sh.elapsed < 0 || sh.elapsed >= sh.duration || !finiteFloat(sh.amplitude) || sh.amplitude <= 0 {
 			continue
 		}
 		decay := 1 - float64(sh.elapsed)/float64(sh.duration)
-		if decay <= 0 {
+		if decay <= 0 || decay > 1 {
 			continue
 		}
 		t := sh.elapsed.Seconds() * 2 * math.Pi * 24
@@ -385,16 +436,28 @@ func (r *Runner) ShakeOffset() (x, y float32) {
 
 // FlashState reports whether target currently has an active sprite flash, returning its color and linear remaining alpha in (0, 1].
 func (r *Runner) FlashState(target string) (color core.Color, alpha float32, ok bool) {
+	if r == nil {
+		return 0, 0, false
+	}
 	fl, exists := r.flashes[target]
-	if !exists || fl.duration <= 0 || fl.elapsed >= fl.duration {
+	if !exists || fl.duration <= 0 || fl.elapsed < 0 || fl.elapsed >= fl.duration {
 		return 0, 0, false
 	}
 	rem := 1 - float32(fl.elapsed)/float32(fl.duration)
+	if rem <= 0 {
+		return 0, 0, false
+	}
+	if rem > 1 {
+		rem = 1
+	}
 	return fl.color, rem, true
 }
 
 // PoolStats returns current particle emitter counts and pool allocation statistics.
 func (r *Runner) PoolStats() PoolStats {
+	if r == nil {
+		return PoolStats{}
+	}
 	active := 0
 	for _, st := range r.activeCues {
 		active += len(st.emitters)
@@ -410,6 +473,14 @@ func (r *Runner) PoolStats() PoolStats {
 }
 
 func (r *Runner) sortedActiveKeys() []activeKey {
+	if !r.activeKeysDirty {
+		return r.activeKeys
+	}
+	if len(r.activeCues) == 0 {
+		r.activeKeys = nil
+		r.activeKeysDirty = false
+		return nil
+	}
 	keys := make([]activeKey, 0, len(r.activeCues))
 	for k := range r.activeCues {
 		keys = append(keys, k)
@@ -417,6 +488,8 @@ func (r *Runner) sortedActiveKeys() []activeKey {
 	slices.SortFunc(keys, func(a, b activeKey) int {
 		return cmp.Or(cmp.Compare(a.tag, b.tag), cmp.Compare(a.target, b.target))
 	})
+	r.activeKeys = keys
+	r.activeKeysDirty = false
 	return keys
 }
 
@@ -426,6 +499,7 @@ func (r *Runner) ensureActiveState(ev cues.Event) *activeCueState {
 	if !ok {
 		st = &activeCueState{}
 		r.activeCues[k] = st
+		r.activeKeysDirty = true
 	}
 	return st
 }
@@ -449,8 +523,12 @@ func (r *Runner) handleParticles(p cues.Particles, ev cues.Event) {
 	}
 	var cueOffX, cueOffY float32
 	if p.Offset != nil {
-		cueOffX = float32(p.Offset.X)
-		cueOffY = float32(p.Offset.Y)
+		if finiteFloat(p.Offset.X) {
+			cueOffX = float32(p.Offset.X)
+		}
+		if finiteFloat(p.Offset.Y) {
+			cueOffY = float32(p.Offset.Y)
+		}
 	}
 	oneShot := ev.Kind == cues.EventExecuted
 	for _, spec := range specs {
@@ -487,7 +565,7 @@ func (r *Runner) handleSound(s cues.Sound, ev cues.Event) {
 
 func (r *Runner) handleShake(s cues.Shake, ev cues.Event) {
 	dur := time.Duration(s.Duration)
-	if s.Amplitude > 0 && dur > 0 {
+	if finiteFloat(s.Amplitude) && s.Amplitude > 0 && dur > 0 {
 		h := fnv.New64a()
 		_, _ = h.Write([]byte(ev.Tag))
 		_, _ = h.Write([]byte{0})
@@ -540,14 +618,15 @@ func (r *Runner) handleAnimation(state string, ev cues.Event) {
 
 func (r *Runner) handleStop(c cues.Cue, ev cues.Event) {
 	k := activeKey{tag: c.Tag, target: ev.Target}
-	st, ok := r.activeCues[k]
-	if ok {
+	var stopSound func()
+	if st, ok := r.activeCues[k]; ok {
 		delete(r.activeCues, k)
-		if st.stopSound != nil {
-			st.stopSound()
-			st.stopSound = nil
-		}
-		for _, ae := range st.emitters {
+		r.activeKeysDirty = true
+		stopSound = st.stopSound
+		st.stopSound = nil
+		emitters := st.emitters
+		st.emitters = nil
+		for _, ae := range emitters {
 			ae.emitter.Rate = 0
 			ae.emitter.Bursts = nil
 			if ae.emitter.Count() == 0 {
@@ -558,7 +637,10 @@ func (r *Runner) handleStop(c cues.Cue, ev cues.Event) {
 		}
 	}
 	if c.Animation != "" && r.cfg.OnAnimationStop != nil {
-		r.cfg.OnAnimationStop(c.Animation, ev)
+		defer r.cfg.OnAnimationStop(c.Animation, ev)
+	}
+	if stopSound != nil {
+		stopSound()
 	}
 }
 
@@ -597,7 +679,7 @@ func (r *Runner) acquireEmitter(cfg particles.Config, x, y float32, oneShot bool
 			for _, b := range em.Bursts {
 				end := b.Time
 				if b.Cycles > 1 && b.Interval > 0 {
-					end += time.Duration(b.Cycles-1) * b.Interval
+					end = addDurationSat(end, mulDurationSat(b.Cycles-1, b.Interval))
 				}
 				if end > stopAfter {
 					stopAfter = end
@@ -630,6 +712,9 @@ func (r *Runner) releaseEmitter(em *particles.Emitter) {
 
 func (r *Runner) loadParticleSpecs(file string) ([]ParticleSpec, error) {
 	clean := path.Clean(strings.TrimSpace(file))
+	if !fs.ValidPath(clean) || clean == "." {
+		return nil, fmt.Errorf("cuefx: invalid particles path %q", file)
+	}
 	if specs, ok := r.particleCache[clean]; ok {
 		return specs, nil
 	}
@@ -650,6 +735,28 @@ func (r *Runner) loadParticleSpecs(file string) ([]ParticleSpec, error) {
 	}
 	r.particleCache[clean] = specs
 	return specs, nil
+}
+
+func finiteFloat(v float64) bool { return !math.IsNaN(v) && !math.IsInf(v, 0) }
+
+func addDurationSat(a, b time.Duration) time.Duration {
+	if b > 0 && a > math.MaxInt64-b {
+		return math.MaxInt64
+	}
+	if b < 0 && a < math.MinInt64-b {
+		return math.MinInt64
+	}
+	return a + b
+}
+
+func mulDurationSat(n int, d time.Duration) time.Duration {
+	if n <= 0 || d <= 0 {
+		return 0
+	}
+	if int64(n) > math.MaxInt64/int64(d) {
+		return math.MaxInt64
+	}
+	return time.Duration(n) * d
 }
 
 func loadParticleSpecsFS(fsys fs.FS, name string) ([]ParticleSpec, error) {

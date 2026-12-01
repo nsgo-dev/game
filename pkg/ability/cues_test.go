@@ -131,4 +131,10 @@ abilities:
 	if emitted[0].Instance == emitted[1].Instance {
 		t.Fatalf("channel tick instances collided: %q", emitted[0].Instance)
 	}
+
+	// Verify ability.Event remains comparable.
+	var evA, evB ability.Event
+	if evA != evB {
+		t.Fatal("zero ability.Event values should compare equal")
+	}
 }
