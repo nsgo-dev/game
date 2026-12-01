@@ -361,4 +361,21 @@ reconnectPanel := doc.ControllerReconnectPanel(gameui.ScreenReconnectOptions{
 
 ## 无障碍语义
 
-`AccessibleNode` 提供稳定的角色、名称、描述、值、勾选与选中状态以及隐藏标记，供未来将画布映射到屏幕阅读器使用。`RequiresName` 标出除标签和分组外、没有名称的可见控件。
+`AccessibleNode` 提供稳定的角色、名称、描述、值、勾选与选中状态以及隐藏标记。BuiltScreen.CanvasNodes 会把可见的标签、按钮、切换、滑块和进度条映射为 core.CanvasNode，HandleCanvasAccessibilityAction 会把屏幕阅读器的激活和调整转发到控件回调。`RequiresName` 标出除标签和分组外、没有名称的可见控件。
+
+### 画布无障碍节点
+
+在游戏画布中绘制的屏幕可以直接把 gameui 控件提供给屏幕阅读器，无需游戏再次遍历控件树。在 `Layout` 或 `Draw` 之后调用 `BuiltScreen.CanvasNodes`，并用 `d.Node(node)` 把返回的节点加入绘图。节点按从上到下、再从左到右排序，带有标签、按钮、切换、滑块和进度条的角色、边界、名称、值、勾选状态与禁用状态。将画布的 `OnAccessibilityAction` 事件转发给 `BuiltScreen.HandleCanvasAccessibilityAction`，即可让激活和滑块调整使用与指针、键盘相同的控件回调。
+
+```go
+screen.Layout(bounds)
+canvas := core.Canvas{
+    Draw: func(d *core.Drawing, size core.Size) {
+        screen.Draw(d, core.Bounds{Size: size})
+        for _, node := range screen.CanvasNodes() {
+            d.Node(node)
+        }
+    },
+    OnAccessibilityAction: screen.HandleCanvasAccessibilityAction,
+}
+```

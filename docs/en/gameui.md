@@ -361,4 +361,21 @@ Games can implement `CustomWidget` and place it in `gameui.Custom` to take part 
 
 ## Accessibility semantics
 
-`AccessibleNode` provides stable roles, names, descriptions, values, checked and selected state, and hidden markers for future canvas-to-screen-reader mappings. `RequiresName` flags a visible control other than a label or a group that has no name.
+`AccessibleNode` provides stable roles, names, descriptions, values, checked and selected state, and hidden markers. BuiltScreen.CanvasNodes maps visible labels, buttons, toggles, sliders and progress bars to core.CanvasNode values, and HandleCanvasAccessibilityAction forwards screen-reader activation and adjustment to the widget callbacks. `RequiresName` flags a visible control other than a label or a group that has no name.
+
+### Canvas accessibility nodes
+
+A screen drawn inside a game canvas can expose its gameui widgets to screen readers without walking the widget tree itself. After `Layout` or `Draw`, call `BuiltScreen.CanvasNodes` and add the returned nodes to the drawing with `d.Node(node)`. Nodes are ordered top-to-bottom and then left-to-right and carry roles, bounds, labels, values, checked state, and disabled state for labels, buttons, toggles, sliders, and progress bars. Forward the canvas's `OnAccessibilityAction` event to `BuiltScreen.HandleCanvasAccessibilityAction` so activation and slider adjustments use the same widget callbacks as pointer and keyboard input.
+
+```go
+screen.Layout(bounds)
+canvas := core.Canvas{
+    Draw: func(d *core.Drawing, size core.Size) {
+        screen.Draw(d, core.Bounds{Size: size})
+        for _, node := range screen.CanvasNodes() {
+            d.Node(node)
+        }
+    },
+    OnAccessibilityAction: screen.HandleCanvasAccessibilityAction,
+}
+```
