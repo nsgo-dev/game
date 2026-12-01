@@ -8,7 +8,7 @@ The editor rig, GridMap, and tileset tooling adds files to the root module zip. 
 
 ## Decision
 
-Set the root module zip limit to 37,359,432 bytes, which is the measured archive rounded upward with five percent headroom. Keep the existing 7,100-file limit because the measured archive contains 7,025 files and does not need a file-count change.
+Set the root module zip limit to 37,359,432 bytes, which is the measured archive rounded upward with five percent headroom. Set the file-count limit to 7,400, which gives the 7,025-file baseline the same five-percent headroom policy as the byte limit.
 
 ## Alternatives considered
 
