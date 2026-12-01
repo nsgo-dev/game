@@ -52,7 +52,7 @@ type RenderOptions struct {
 
 // RenderOps deterministically rasterizes the operations a core.Drawing records into an RGBA image of size width by height pixels. It supports source-over and additive CompositeLighter blending, and bitmap FillText and StrokeText with recorded alignment and baseline offsets. Other composite modes currently follow source-over.
 //
-// Supported operations include Save, Restore, Translate, Scale, Rotate, Transform, SetTransform, SetAlpha, SetFillColor, SetStrokeColor, SetLineWidth, Clear, Rect + Fill/Stroke (including FillRect and StrokeRect), polygon paths (MoveTo, LineTo, ClosePath + Fill/Stroke), DrawImage / DrawImageIn / DrawImageFrom and DrawAtlas. Images and atlas sprites resolve against the drawing's own buffers, as the DrawOp.ImageIndex and DrawOp.SpriteStart indexes require.
+// Supported operations include Save, Restore, Translate, Scale, Rotate, Transform, SetTransform, SetAlpha, SetFillColor, SetStrokeColor, SetLineWidth, Clear, Rect + Fill/Stroke (including FillRect and StrokeRect), polygon paths (MoveTo, LineTo, ClosePath + Fill/Stroke), DrawImage / DrawImageIn / DrawImageFrom, DrawAtlas, and DrawVertices. Images and atlas sprites resolve against the drawing's own buffers, as the DrawOp.ImageIndex and DrawOp.SpriteStart indexes require.
 func RenderOps(width, height int, d *core.Drawing, opts ...RenderOptions) *image.RGBA {
 	if width <= 0 || height <= 0 {
 		return image.NewRGBA(image.Rectangle{})
@@ -465,7 +465,7 @@ func renderOps(width, height int, d *core.Drawing, opt RenderOptions, initScale 
 				ptsW = float64(src.Size.Width)
 				ptsH = float64(src.Size.Height)
 			}
-			if ptsW <= 0 || ptsH <= 0 {
+			if !(ptsW > 0) || !(ptsH > 0) || math.IsInf(ptsW, 0) || math.IsInf(ptsH, 0) {
 				continue
 			}
 			drawVerticesMesh(dst, cur.m, img, ptsW, ptsH, op.Mesh.Vertices, cur.alpha, op.Sampling == core.ImageSamplingNearest, cur.composite)
@@ -910,7 +910,7 @@ func drawVerticesMesh(dst *image.RGBA, m affine, src image.Image, ptsW, ptsH flo
 	vScale := float64(sh) / ptsH
 
 	edgeFunc := func(ax, ay, bx, by, px, py float64) float64 {
-		return -(by-ay)*(px-ax) + (bx-ax)*(py-ay)
+		return float64(-(by-ay)*(px-ax)) + float64((bx-ax)*(py-ay))
 	}
 	edgeTie := func(ax, ay, bx, by float64) bool {
 		dy := by - ay
@@ -921,6 +921,14 @@ func drawVerticesMesh(dst *image.RGBA, m affine, src image.Image, ptsW, ptsH flo
 	}
 
 	sampleTex := func(u, v float64) (r, g, b, a float64) {
+		if math.IsNaN(u) || math.IsInf(u, 0) {
+			u = 0
+		}
+		if math.IsNaN(v) || math.IsInf(v, 0) {
+			v = 0
+		}
+		u = min(max(u, 0), float64(sw-1))
+		v = min(max(v, 0), float64(sh-1))
 		if nearest {
 			ix := sb.Min.X + int(math.Floor(u+0.5))
 			iy := sb.Min.Y + int(math.Floor(v+0.5))
@@ -929,8 +937,6 @@ func drawVerticesMesh(dst *image.RGBA, m affine, src image.Image, ptsW, ptsH flo
 			r16, g16, b16, a16 := src.At(ix, iy).RGBA()
 			return float64(r16) / 65535, float64(g16) / 65535, float64(b16) / 65535, float64(a16) / 65535
 		}
-		u = min(max(u, 0), float64(sw-1))
-		v = min(max(v, 0), float64(sh-1))
 		x0 := int(math.Floor(u))
 		y0 := int(math.Floor(v))
 		x1 := min(x0+1, sw-1)
@@ -946,9 +952,9 @@ func drawVerticesMesh(dst *image.RGBA, m affine, src image.Image, ptsW, ptsH flo
 		r01, g01, b01, a01 := sampleAt(x0, y1)
 		r11, g11, b11, a11 := sampleAt(x1, y1)
 		lerp := func(p00, p10, p01, p11 float64) float64 {
-			top := p00 + (p10-p00)*fx
-			bot := p01 + (p11-p01)*fx
-			return top + (bot-top)*fy
+			top := p00 + float64((p10-p00)*fx)
+			bot := p01 + float64((p11-p01)*fx)
+			return top + float64((bot-top)*fy)
 		}
 		return lerp(r00, r10, r01, r11), lerp(g00, g10, g01, g11), lerp(b00, b10, b01, b11), lerp(a00, a10, a01, a11)
 	}
@@ -966,8 +972,8 @@ func drawVerticesMesh(dst *image.RGBA, m affine, src image.Image, ptsW, ptsH flo
 			}
 			tri[j] = meshVert{
 				x: px, y: py,
-				u: float64(cv.TexCoord.X)*uScale - 0.5,
-				v: float64(cv.TexCoord.Y)*vScale - 0.5,
+				u: float64(float64(cv.TexCoord.X)*uScale) - 0.5,
+				v: float64(float64(cv.TexCoord.Y)*vScale) - 0.5,
 				r: cr, g: cg, b: cb, a: ca,
 			}
 		}
@@ -981,13 +987,15 @@ func drawVerticesMesh(dst *image.RGBA, m affine, src image.Image, ptsW, ptsH flo
 			area = -area
 		}
 		invArea := 1 / area
-		minX := max(int(math.Floor(min(a.x, b.x, c.x))), 0)
-		maxX := min(int(math.Ceil(max(a.x, b.x, c.x))), dw)
-		minY := max(int(math.Floor(min(a.y, b.y, c.y))), 0)
-		maxY := min(int(math.Ceil(max(a.y, b.y, c.y))), dh)
-		if minX >= maxX || minY >= maxY {
+		loX := math.Max(0, math.Floor(min(a.x, b.x, c.x)))
+		hiX := math.Min(float64(dw), math.Ceil(max(a.x, b.x, c.x)))
+		loY := math.Max(0, math.Floor(min(a.y, b.y, c.y)))
+		hiY := math.Min(float64(dh), math.Ceil(max(a.y, b.y, c.y)))
+		if !(loX < hiX) || !(loY < hiY) {
 			continue
 		}
+		minX, maxX := int(loX), int(hiX)
+		minY, maxY := int(loY), int(hiY)
 		t0 := edgeTie(b.x, b.y, c.x, c.y)
 		t1 := edgeTie(c.x, c.y, a.x, a.y)
 		t2 := edgeTie(a.x, a.y, b.x, b.y)
@@ -1008,13 +1016,13 @@ func drawVerticesMesh(dst *image.RGBA, m affine, src image.Image, ptsW, ptsH flo
 					continue
 				}
 				l0, l1, l2 := w0*invArea, w1*invArea, w2*invArea
-				tu := l0*a.u + l1*b.u + l2*c.u
-				tv := l0*a.v + l1*b.v + l2*c.v
+				tu := float64(l0*a.u) + float64(l1*b.u) + float64(l2*c.u)
+				tv := float64(l0*a.v) + float64(l1*b.v) + float64(l2*c.v)
 				tr, tg, tb, ta := sampleTex(tu, tv)
-				vr := l0*a.r + l1*b.r + l2*c.r
-				vg := l0*a.g + l1*b.g + l2*c.g
-				vb := l0*a.b + l1*b.b + l2*c.b
-				va := l0*a.a + l1*b.a + l2*c.a
+				vr := float64(l0*a.r) + float64(l1*b.r) + float64(l2*c.r)
+				vg := float64(l0*a.g) + float64(l1*b.g) + float64(l2*c.g)
+				vb := float64(l0*a.b) + float64(l1*b.b) + float64(l2*c.b)
+				va := float64(l0*a.a) + float64(l1*b.a) + float64(l2*c.a)
 				sa := ta * va * alpha
 				if sa <= 0 {
 					continue

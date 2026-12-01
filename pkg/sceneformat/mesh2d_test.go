@@ -266,6 +266,28 @@ layers:
 			}
 		})
 	}
+
+	// Dependencies must also refuse path-traversal texture paths.
+	escapeDoc := &sceneformat.SceneDoc{
+		Version: 1,
+		Name:    "BadDeps",
+		Layers: []sceneformat.LayerDoc{{
+			Name: "world",
+			Objects: []sceneformat.ObjectDoc{{
+				ID: "p",
+				Components: map[string]any{
+					sceneformat.Polygon2DComponentName: map[string]any{
+						"version": 1,
+						"points":  [][2]float64{{0, 0}, {10, 0}, {10, 10}},
+						"texture": "../escape.png",
+					},
+				},
+			}},
+		}},
+	}
+	if _, err := sceneformat.Dependencies(escapeDoc, nil); err == nil {
+		t.Fatal("expected Dependencies to refuse path-traversal texture")
+	}
 }
 
 func TestSceneSchemaIncludesMesh2DComponents(t *testing.T) {

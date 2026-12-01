@@ -213,6 +213,12 @@ func (l *Line) ensureMesh() {
 func (l *Line) rebuildMesh() {
 	c := &l.cache
 	c.rebuilds++
+	c.vertices = c.vertices[:0]
+	c.bounds = core.Bounds{}
+	if len(l.Points) > maxMeshPoints || len(l.WidthCurve) > maxMeshStops || len(l.Gradient) > maxMeshStops {
+		c.valid = false
+		return
+	}
 	c.points = append(c.points[:0], l.Points...)
 	c.width = l.Width
 	c.widthCurve = append(c.widthCurve[:0], l.WidthCurve...)
@@ -226,11 +232,9 @@ func (l *Line) rebuildMesh() {
 	c.closed = l.Closed
 	c.miterLimit = l.MiterLimit
 	c.roundPrecision = l.RoundPrecision
-	c.vertices = c.vertices[:0]
-	c.bounds = core.Bounds{}
 	c.valid = true
 
-	if !(l.Width > 0) || !finite(l.Width) || len(l.Points) < 2 || len(l.Points) > maxMeshPoints {
+	if !(l.Width > 0) || !finite(l.Width) || len(l.Points) < 2 {
 		return
 	}
 	for _, p := range l.Points {
@@ -244,8 +248,8 @@ func (l *Line) rebuildMesh() {
 	const dupEps2 = 1e-10
 	for _, p := range l.Points {
 		if len(pts) > 0 {
-			dx := float64(p.X - pts[len(pts)-1].X)
-			dy := float64(p.Y - pts[len(pts)-1].Y)
+			dx := float64(p.X) - float64(pts[len(pts)-1].X)
+			dy := float64(p.Y) - float64(pts[len(pts)-1].Y)
 			if dx*dx+dy*dy <= dupEps2 {
 				continue
 			}
@@ -253,8 +257,8 @@ func (l *Line) rebuildMesh() {
 		pts = append(pts, p)
 	}
 	if l.Closed && len(pts) >= 2 {
-		dx := float64(pts[0].X - pts[len(pts)-1].X)
-		dy := float64(pts[0].Y - pts[len(pts)-1].Y)
+		dx := float64(pts[0].X) - float64(pts[len(pts)-1].X)
+		dy := float64(pts[0].Y) - float64(pts[len(pts)-1].Y)
 		if dx*dx+dy*dy <= dupEps2 {
 			pts = pts[:len(pts)-1]
 		}
@@ -275,7 +279,7 @@ func (l *Line) rebuildMesh() {
 	for i := 0; i < segCount; i++ {
 		a := pts[i]
 		b := pts[(i+1)%len(pts)]
-		segLen := math.Hypot(float64(b.X-a.X), float64(b.Y-a.Y))
+		segLen := math.Hypot(float64(b.X)-float64(a.X), float64(b.Y)-float64(a.Y))
 		if !math.IsNaN(segLen) && !math.IsInf(segLen, 0) && segLen > 0 {
 			totalLen += segLen
 		}
@@ -357,6 +361,11 @@ func (l *Line) rebuildMesh() {
 		if len(verts)+3 > maxMeshVertices {
 			return
 		}
+		if !finite(float32(a.Position.X)) || !finite(float32(a.Position.Y)) ||
+			!finite(float32(b.Position.X)) || !finite(float32(b.Position.Y)) ||
+			!finite(float32(cv.Position.X)) || !finite(float32(cv.Position.Y)) {
+			return
+		}
 		verts = append(verts, a, b, cv)
 	}
 	makeV := func(x, y, u, v float32, col core.Color) core.CanvasVertex {
@@ -370,10 +379,10 @@ func (l *Line) rebuildMesh() {
 	segDir := func(i int) (dirX, dirY, segLen float64) {
 		a := pts[i]
 		b := pts[(i+1)%len(pts)]
-		dx := float64(b.X - a.X)
-		dy := float64(b.Y - a.Y)
+		dx := float64(b.X) - float64(a.X)
+		dy := float64(b.Y) - float64(a.Y)
 		segLen = math.Hypot(dx, dy)
-		if segLen <= 0 {
+		if segLen <= 0 || math.IsInf(segLen, 0) || math.IsNaN(segLen) {
 			return 1, 0, 0
 		}
 		return dx / segLen, dy / segLen, segLen
@@ -382,6 +391,8 @@ func (l *Line) rebuildMesh() {
 	// 1. Emit segment ribbons, subdividing at curve/gradient stops and (for Tile)
 	// at every texture tile boundary so TexCoord stays in [0, texW] on every platform.
 	splits := c.splitScratch[:0]
+	curveCursor := 0
+	gradCursor := 0
 	for i := 0; i < segCount && len(verts) < maxMeshVertices; i++ {
 		d0 := cumDist[i]
 		d1 := cumDist[i+1]
@@ -399,28 +410,39 @@ func (l *Line) rebuildMesh() {
 
 		// Include interior width-curve and gradient stop distances so even a 2-point
 		// line reflects multi-stop curves and gradients faithfully.
-		for _, s := range curve {
-			sd := float64(s.T) * totalLen
-			if sd > d0+1e-6 && sd < d1-1e-6 {
-				splits = append(splits, sd)
-			}
+		// Because curve and grad are sorted and cumDist is monotonically non-decreasing,
+		// advancing cursors visits each stop O(1) times across the entire polyline.
+		for curveCursor < len(curve) && float64(curve[curveCursor].T)*totalLen <= d0+1e-6 {
+			curveCursor++
 		}
-		for _, s := range grad {
-			sd := float64(s.T) * totalLen
-			if sd > d0+1e-6 && sd < d1-1e-6 {
-				splits = append(splits, sd)
+		for idx := curveCursor; idx < len(curve); idx++ {
+			sd := float64(curve[idx].T) * totalLen
+			if sd >= d1-1e-6 {
+				break
 			}
+			splits = append(splits, sd)
+		}
+		for gradCursor < len(grad) && float64(grad[gradCursor].T)*totalLen <= d0+1e-6 {
+			gradCursor++
+		}
+		for idx := gradCursor; idx < len(grad); idx++ {
+			sd := float64(grad[idx].T) * totalLen
+			if sd >= d1-1e-6 {
+				break
+			}
+			splits = append(splits, sd)
 		}
 		if useTex && l.TextureMode == LineTextureTile {
 			firstTile := math.Floor(d0/tileLen) + 1
 			lastTile := math.Ceil(d1/tileLen) - 1
-			count := int(lastTile - firstTile + 1)
-			if count > 0 {
-				if count > maxLineTileSplits {
-					lastTile = firstTile + maxLineTileSplits - 1
+			span := lastTile - firstTile + 1
+			if span > 0 && !math.IsInf(span, 0) && !math.IsNaN(span) && math.Abs(firstTile) < (1<<50) {
+				nSplits := maxLineTileSplits
+				if span < float64(nSplits) {
+					nSplits = int(span)
 				}
-				for k := firstTile; k <= lastTile; k++ {
-					td := k * tileLen
+				for j := 0; j < nSplits; j++ {
+					td := (firstTile + float64(j)) * tileLen
 					if td > d0+1e-6 && td < d1-1e-6 {
 						splits = append(splits, td)
 					}
@@ -442,7 +464,7 @@ func (l *Line) rebuildMesh() {
 			continue
 		}
 
-		for k := 0; k+1 < len(splits); k++ {
+		for k := 0; k+1 < len(splits) && len(verts) < maxMeshVertices; k++ {
 			s0, s1 := splits[k], splits[k+1]
 			if s1-s0 <= 1e-7 {
 				continue
@@ -469,14 +491,18 @@ func (l *Line) rebuildMesh() {
 			case l.TextureMode == LineTextureStretch:
 				u0, u1 = uStretch(s0), uStretch(s1)
 			case l.TextureMode == LineTextureTile:
-				tileIdx := math.Floor((s0 + 1e-7) / tileLen)
+				tileIdx := math.Floor((s0 + min(tileLen, s1-s0)*0.5) / tileLen)
 				base := tileIdx * tileLen
 				u0 = float32((s0-base)/tileLen) * texW
 				u1 = float32((s1-base)/tileLen) * texW
-				if u0 < 0 {
+				if !finite(u0) || u0 < 0 {
 					u0 = 0
+				} else if u0 > texW {
+					u0 = texW
 				}
-				if u1 > texW {
+				if !finite(u1) || u1 < 0 {
+					u1 = 0
+				} else if u1 > texW {
 					u1 = texW
 				}
 			}

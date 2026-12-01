@@ -130,6 +130,12 @@ func (p *Polygon) ensureMesh() {
 func (p *Polygon) rebuildMesh() {
 	c := &p.cache
 	c.rebuilds++
+	c.vertices = c.vertices[:0]
+	c.bounds = core.Bounds{}
+	if len(p.Points) > maxMeshPoints || len(p.VertexColors) > maxMeshPoints || len(p.UV) > maxMeshPoints {
+		c.valid = false
+		return
+	}
 	c.points = append(c.points[:0], p.Points...)
 	c.color = p.Color
 	c.vertexColors = append(c.vertexColors[:0], p.VertexColors...)
@@ -140,11 +146,9 @@ func (p *Polygon) rebuildMesh() {
 	c.textureScale = p.TextureScale
 	c.invert = p.Invert
 	c.invertBorder = p.InvertBorder
-	c.vertices = c.vertices[:0]
-	c.bounds = core.Bounds{}
 	c.valid = true
 
-	if len(p.Points) < 3 || len(p.Points) > maxMeshPoints {
+	if len(p.Points) < 3 {
 		return
 	}
 	for _, pt := range p.Points {
@@ -193,12 +197,17 @@ func (p *Polygon) rebuildMesh() {
 		}
 		x := float64(pt.X)
 		y := float64(pt.Y)
-		rx := x*cosR - y*sinR
-		ry := x*sinR + y*cosR
-		return math2d.Vec2{
-			X: float32(rx*invScale + offX),
-			Y: float32(ry*invScale + offY),
+		rx := float64(x*cosR) - float64(y*sinR)
+		ry := float64(x*sinR) + float64(y*cosR)
+		u := float32(float64(rx*invScale) + offX)
+		v := float32(float64(ry*invScale) + offY)
+		if !finite(u) {
+			u = 0
 		}
+		if !finite(v) {
+			v = 0
+		}
+		return math2d.Vec2{X: u, Y: v}
 	}
 
 	baseColor := normalizeVertexColor(p.Color)

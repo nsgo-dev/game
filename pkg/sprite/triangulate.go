@@ -149,9 +149,9 @@ func earcutRing(nodes []earNode, ear int, dst []int, pass int) []int {
 	if rem < 3 {
 		return dst
 	}
-	maxSteps := rem*4 + 32
+	noClipSteps := 0
 
-	for step := 0; step < maxSteps && rem >= 3 && len(dst)/3 < maxMeshTriangles; step++ {
+	for rem >= 3 && len(dst)/3 < maxMeshTriangles {
 		prev := nodes[ear].prev
 		next := nodes[ear].next
 		if prev == next {
@@ -168,6 +168,7 @@ func earcutRing(nodes []earNode, ear int, dst []int, pass int) []int {
 			dst = append(dst, nodes[prev].idx, nodes[ear].idx, nodes[next].idx)
 			removeEarNode(nodes, ear)
 			rem--
+			noClipSteps = 0
 			// Advance to next.next to distribute triangles cleanly across the polygon.
 			ear = nodes[next].next
 			stop = nodes[next].next
@@ -175,7 +176,8 @@ func earcutRing(nodes []earNode, ear int, dst []int, pass int) []int {
 		}
 
 		ear = next
-		if ear == stop {
+		noClipSteps++
+		if ear == stop || noClipSteps > rem {
 			// Completed a full lap with no strict ear found.
 			switch pass {
 			case 0:
@@ -290,10 +292,16 @@ func splitEarRing(nodes []earNode, start int, dst []int) ([]int, bool) {
 	if rem < 4 {
 		return dst, false
 	}
+	const maxDiagonalChecks = 4096
+	checks := 0
 	a := start
 	for i := 0; i < rem; i++ {
 		b := nodes[nodes[a].next].next
 		for b != nodes[a].prev {
+			checks++
+			if checks > maxDiagonalChecks {
+				return dst, false
+			}
 			if nodes[a].idx != nodes[b].idx && isValidDiagonal(nodes, a, b, rem) {
 				// Copy both sub-rings into fresh node slices so each ring is independent.
 				ring1 := extractSubRing(nodes, a, b, rem)
@@ -364,12 +372,12 @@ func isValidDiagonal(nodes []earNode, a, b, rem int) bool {
 func locallyInsideCW(nodes []earNode, a, b int) bool {
 	prev := nodes[a].prev
 	next := nodes[a].next
-	if earArea(nodes[prev], nodes[a], nodes[next]) < 0 {
-		// Reflex vertex at a.
-		return earArea(nodes[a], nodes[b], nodes[next]) >= 0 && earArea(nodes[a], nodes[prev], nodes[b]) >= 0
+	if earArea(nodes[prev], nodes[a], nodes[next]) >= 0 {
+		// Convex (or straight) vertex at a in CW Y-down ring.
+		return earArea(nodes[a], nodes[next], nodes[b]) >= 0 && earArea(nodes[a], nodes[b], nodes[prev]) >= 0
 	}
-	// Convex vertex at a.
-	return earArea(nodes[a], nodes[b], nodes[prev]) < 0 || earArea(nodes[a], nodes[next], nodes[b]) < 0
+	// Reflex vertex at a.
+	return earArea(nodes[a], nodes[next], nodes[b]) > 0 || earArea(nodes[a], nodes[b], nodes[prev]) > 0
 }
 
 func middleInsideCW(nodes []earNode, a, b, rem int) bool {
@@ -549,6 +557,9 @@ func buildInvertedRing(pts []math2d.Vec2, border float32) ([]math2d.Vec2, []int)
 	if !finite(b0.X) || !finite(b0.Y) || !finite(b2.X) || !finite(b2.Y) {
 		return nil, nil
 	}
+	if !(b0.X < float32(minX) && b1.X > float32(maxX) && b0.Y < float32(minY) && b2.Y > float32(maxY)) {
+		return nil, nil
+	}
 
 	// Splice hole CCW into outer CW box at B1:
 	// B0 -> B1 -> M -> hole[m+1..] -> M -> B1 -> B2 -> B3
@@ -630,14 +641,14 @@ func intersectPolyPlane(a, b polyVert, axis int, bound float64) polyVert {
 	}
 	t := (bound - ac) / denom
 	out := polyVert{
-		x: a.x + (b.x-a.x)*t,
-		y: a.y + (b.y-a.y)*t,
-		u: a.u + (b.u-a.u)*t,
-		v: a.v + (b.v-a.v)*t,
-		r: a.r + (b.r-a.r)*t,
-		g: a.g + (b.g-a.g)*t,
-		b: a.b + (b.b-a.b)*t,
-		a: a.a + (b.a-a.a)*t,
+		x: a.x + float64((b.x-a.x)*t),
+		y: a.y + float64((b.y-a.y)*t),
+		u: a.u + float64((b.u-a.u)*t),
+		v: a.v + float64((b.v-a.v)*t),
+		r: a.r + float64((b.r-a.r)*t),
+		g: a.g + float64((b.g-a.g)*t),
+		b: a.b + float64((b.b-a.b)*t),
+		a: a.a + float64((b.a-a.a)*t),
 	}
 	if axis == 0 {
 		out.u = bound
@@ -673,23 +684,29 @@ func appendTiledTriangle(dst []core.CanvasVertex, v0, v1, v2 polyVert, texW, tex
 		return append(dst, v0.toCanvasVertex(0, 0), v1.toCanvasVertex(0, 0), v2.toCanvasVertex(0, 0))
 	}
 
-	ixMin := int(math.Floor(minU / tw))
-	ixMax := int(math.Ceil(maxU/tw)) - 1
-	iyMin := int(math.Floor(minV / th))
-	iyMax := int(math.Ceil(maxV/th)) - 1
-	if ixMax < ixMin {
-		ixMax = ixMin
+	ixMinF := math.Floor(minU / tw)
+	ixMaxF := math.Ceil(maxU/tw) - 1
+	iyMinF := math.Floor(minV / th)
+	iyMaxF := math.Ceil(maxV/th) - 1
+	if ixMaxF < ixMinF {
+		ixMaxF = ixMinF
 	}
-	if iyMax < iyMin {
-		iyMax = iyMin
+	if iyMaxF < iyMinF {
+		iyMaxF = iyMinF
 	}
-	// Guard against pathological tiny scale producing millions of tile cells.
+	// Guard against pathological tiny scale or huge UV offsets overflowing int
+	// or producing millions of tile cells.
+	const maxTileCoord = 1 << 30
 	const maxCellsPerTri = 4096
-	cols := ixMax - ixMin + 1
-	rows := iyMax - iyMin + 1
-	if cols <= 0 || rows <= 0 || cols > maxCellsPerTri || rows > maxCellsPerTri || cols*rows > maxCellsPerTri {
+	colsF := ixMaxF - ixMinF + 1
+	rowsF := iyMaxF - iyMinF + 1
+	if math.Abs(ixMinF) > maxTileCoord || math.Abs(ixMaxF) > maxTileCoord ||
+		math.Abs(iyMinF) > maxTileCoord || math.Abs(iyMaxF) > maxTileCoord ||
+		colsF <= 0 || rowsF <= 0 || colsF > maxCellsPerTri || rowsF > maxCellsPerTri || colsF*rowsF > maxCellsPerTri {
 		return append(dst, v0.toCanvasVertex(0, 0), v1.toCanvasVertex(0, 0), v2.toCanvasVertex(0, 0))
 	}
+	ixMin, ixMax := int(ixMinF), int(ixMaxF)
+	iyMin, iyMax := int(iyMinF), int(iyMaxF)
 
 	var bufA, bufB [10]polyVert
 	for iy := iyMin; iy <= iyMax; iy++ {

@@ -3,6 +3,7 @@ package gametest_test
 import (
 	"image"
 	"image/color"
+	"math"
 	"testing"
 
 	"github.com/nsgo-dev/game/pkg/gametest"
@@ -41,5 +42,29 @@ func TestRenderOpsDrawVerticesTexturedAndTinted(t *testing.T) {
 	}
 	if got := img.RGBAAt(0, 0); got.A != 0 {
 		t.Fatalf("outside pixel = %v, want transparent", got)
+	}
+}
+
+func TestRenderOpsDrawVerticesGuardsHugeAndNaNInputs(t *testing.T) {
+	tex := image.NewRGBA(image.Rect(0, 0, 2, 2))
+	tex.SetRGBA(0, 0, color.RGBA{R: 120, G: 200, B: 80, A: 255})
+	src := core.ImageSource{Pixels: tex}
+
+	d := core.NewDrawing(nil)
+	// Huge triangle covering the entire 8x8 canvas must clamp in float64 without overflow.
+	d.DrawVertices(src, []core.CanvasVertex{
+		{Position: core.Point{X: -10, Y: -10}, TexCoord: core.Point{X: 0, Y: 0}},
+		{Position: core.Point{X: 1e25, Y: -10}, TexCoord: core.Point{X: 0, Y: 0}},
+		{Position: core.Point{X: -10, Y: 1e25}, TexCoord: core.Point{X: 0, Y: 0}},
+	})
+	// NaN/Inf texcoords and degenerate triangles must not panic.
+	d.DrawVertices(src, []core.CanvasVertex{
+		{Position: core.Point{X: 0, Y: 0}, TexCoord: core.Point{X: core.Points(math.NaN()), Y: 0}},
+		{Position: core.Point{X: 8, Y: 0}, TexCoord: core.Point{X: core.Points(math.Inf(1)), Y: 0}},
+		{Position: core.Point{X: 0, Y: 8}, TexCoord: core.Point{X: 0, Y: core.Points(math.Inf(-1))}},
+	})
+	img := gametest.RenderOps(8, 8, d)
+	if got := img.RGBAAt(4, 4); got.A == 0 {
+		t.Fatalf("center pixel of huge triangle = %v, want opaque", got)
 	}
 }

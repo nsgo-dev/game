@@ -153,6 +153,9 @@ func resolveMesh2DComponent(objID, compName string, raw any) (map[string]any, er
 		}
 		return nil, err
 	}
+	if tex, _ := res["texture"].(string); tex != "" && !validFilePath(tex) {
+		return nil, fmt.Errorf("sceneformat: object %q component %q field \"texture\" %q must be a slash-separated path relative to the project root", objID, compName, tex)
+	}
 	return res, nil
 }
 

@@ -19,6 +19,8 @@ const (
 	maxMeshTriangles = 65536
 	// maxMeshVertices is the vertex cap corresponding to maxMeshTriangles.
 	maxMeshVertices = maxMeshTriangles * 3
+	// maxMeshStops caps WidthCurve and Gradient stop counts on Line.
+	maxMeshStops = 1024
 	// maxLineTileSplits caps tile subdivisions along a single line segment.
 	maxLineTileSplits = 4096
 )
@@ -87,7 +89,10 @@ func meshTextureSize(src core.ImageSource) (w, h float32, ok bool) {
 			if !(density > 0) || !finite(density) {
 				density = 1
 			}
-			return float32(cfg.Width) / density, float32(cfg.Height) / density, true
+			w, h = float32(cfg.Width)/density, float32(cfg.Height)/density
+			if finite(w) && finite(h) && w > 0 && h > 0 {
+				return w, h, true
+			}
 		}
 	}
 	return 0, 0, false
@@ -148,17 +153,21 @@ func sampleCurveStops(stops []CurveStop, t float32) float32 {
 	if t >= last.T {
 		return last.Value
 	}
-	for i := 1; i < len(stops); i++ {
-		if t <= stops[i].T {
-			a, b := stops[i-1], stops[i]
-			span := b.T - a.T
-			if span <= 0 {
-				return b.Value
-			}
-			return a.Value + (b.Value-a.Value)*((t-a.T)/span)
+	lo, hi := 1, len(stops)-1
+	for lo < hi {
+		mid := lo + (hi-lo)/2
+		if stops[mid].T < t {
+			lo = mid + 1
+		} else {
+			hi = mid
 		}
 	}
-	return last.Value
+	a, b := stops[lo-1], stops[lo]
+	span := b.T - a.T
+	if span <= 0 {
+		return b.Value
+	}
+	return a.Value + (b.Value-a.Value)*((t-a.T)/span)
 }
 
 func prepareColorStops(src, scratch []ColorStop) []ColorStop {
@@ -205,17 +214,21 @@ func sampleColorStops(stops []ColorStop, fallback core.Color, t float32) core.Co
 	if t >= last.T {
 		return normalizeVertexColor(last.Color)
 	}
-	for i := 1; i < len(stops); i++ {
-		if t <= stops[i].T {
-			a, b := stops[i-1], stops[i]
-			span := b.T - a.T
-			if span <= 0 {
-				return normalizeVertexColor(b.Color)
-			}
-			return lerpMeshColor(normalizeVertexColor(a.Color), normalizeVertexColor(b.Color), (t-a.T)/span)
+	lo, hi := 1, len(stops)-1
+	for lo < hi {
+		mid := lo + (hi-lo)/2
+		if stops[mid].T < t {
+			lo = mid + 1
+		} else {
+			hi = mid
 		}
 	}
-	return normalizeVertexColor(last.Color)
+	a, b := stops[lo-1], stops[lo]
+	span := b.T - a.T
+	if span <= 0 {
+		return normalizeVertexColor(b.Color)
+	}
+	return lerpMeshColor(normalizeVertexColor(a.Color), normalizeVertexColor(b.Color), (t-a.T)/span)
 }
 
 // normalizeVertexColor converts core.Color(0) (which Drawing.DrawVertices treats as
@@ -261,7 +274,7 @@ func lerpMeshColor(a, b core.Color, t float32) core.Color {
 	)
 	if c == 0 {
 		// Distinguish transparent black from DrawVertices' zero-means-white sentinel.
-		return core.RGBA(0xffffff, 0)
+		return core.Transparent
 	}
 	return c
 }
@@ -285,21 +298,22 @@ func multiplyMeshColor(a, b core.Color) core.Color {
 		aa*ba/255,
 	)
 	if c == 0 {
-		return core.RGBA(0xffffff, 0)
+		return core.Transparent
 	}
 	return c
 }
 
 func meshBounds(verts []core.CanvasVertex) core.Bounds {
-	if len(verts) == 0 {
-		return core.Bounds{}
-	}
-	minX := float64(verts[0].Position.X)
-	minY := float64(verts[0].Position.Y)
-	maxX, maxY := minX, minY
-	for _, v := range verts[1:] {
+	var minX, minY, maxX, maxY float64
+	have := false
+	for _, v := range verts {
 		x, y := float64(v.Position.X), float64(v.Position.Y)
-		if math.IsNaN(x) || math.IsNaN(y) {
+		if math.IsNaN(x) || math.IsNaN(y) || math.IsInf(x, 0) || math.IsInf(y, 0) {
+			continue
+		}
+		if !have {
+			minX, minY, maxX, maxY = x, y, x, y
+			have = true
 			continue
 		}
 		if x < minX {
@@ -314,6 +328,9 @@ func meshBounds(verts []core.CanvasVertex) core.Bounds {
 		if y > maxY {
 			maxY = y
 		}
+	}
+	if !have {
+		return core.Bounds{}
 	}
 	return core.Bounds{
 		Origin: core.Point{X: core.Points(minX), Y: core.Points(minY)},

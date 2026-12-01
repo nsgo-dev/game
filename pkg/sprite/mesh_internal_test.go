@@ -106,6 +106,25 @@ func TestTriangulateConcaveAndSelfTouching(t *testing.T) {
 			},
 			wantArea: 10000,
 		},
+		{
+			name: "concave_crescent_many_reflex_vertices",
+			// 50 reflex vertices along an inner concave arc: regresses earcutRing's
+			// former global step cap that stopped before finishing the ring.
+			pts: func() []math2d.Vec2 {
+				out := []math2d.Vec2{{X: 0, Y: 0}, {X: 200, Y: 0}, {X: 200, Y: 100}}
+				const steps = 50
+				for i := 0; i <= steps; i++ {
+					ang := float64(i) * math.Pi / float64(steps)
+					out = append(out, math2d.Vec2{
+						X: float32(100 + 80*math.Cos(ang)),
+						Y: float32(100 - 60*math.Sin(ang)),
+					})
+				}
+				out = append(out, math2d.Vec2{X: 0, Y: 100})
+				return out
+			}(),
+			wantArea: -1,
+		},
 	}
 
 	for _, tc := range cases {
@@ -203,5 +222,98 @@ func TestLineAndPolygonCacheInvalidationCounts(t *testing.T) {
 	p.Draw(d)
 	if p.cache.rebuilds != 3 {
 		t.Fatalf("polygon after invert toggle rebuilds = %d, want 3", p.cache.rebuilds)
+	}
+}
+
+func TestLocallyInsideCWConvexAndReflex(t *testing.T) {
+	// CW square (0,0) -> (10,0) -> (10,10) -> (0,10) in Y-down coordinates.
+	sq := []earNode{
+		{idx: 0, x: 0, y: 0, prev: 3, next: 1},
+		{idx: 1, x: 10, y: 0, prev: 0, next: 2},
+		{idx: 2, x: 10, y: 10, prev: 1, next: 3},
+		{idx: 3, x: 0, y: 10, prev: 2, next: 0},
+		{idx: 4, x: 5, y: 5},   // interior
+		{idx: 5, x: -5, y: -5}, // exterior
+	}
+	if !locallyInsideCW(sq, 0, 4) {
+		t.Fatal("expected interior point (5,5) to be locally inside convex corner (0,0)")
+	}
+	if locallyInsideCW(sq, 0, 5) {
+		t.Fatal("expected exterior point (-5,-5) NOT to be locally inside convex corner (0,0)")
+	}
+
+	// Reflex corner at node 1: (10,0) -> (10,10) -> (20,10) in CW Y-down ring
+	// (exterior notch is x>10, y<10; interior is everywhere else).
+	reflex := []earNode{
+		{idx: 0, x: 10, y: 0, prev: 2, next: 1},
+		{idx: 1, x: 10, y: 10, prev: 0, next: 2},
+		{idx: 2, x: 20, y: 10, prev: 1, next: 0},
+		{idx: 3, x: 15, y: 5},  // exterior notch
+		{idx: 4, x: 5, y: 15},  // interior
+		{idx: 5, x: 15, y: 15}, // interior below
+	}
+	if locallyInsideCW(reflex, 1, 3) {
+		t.Fatal("expected exterior notch (15,5) NOT to be locally inside reflex corner (10,10)")
+	}
+	if !locallyInsideCW(reflex, 1, 4) || !locallyInsideCW(reflex, 1, 5) {
+		t.Fatal("expected interior points to be locally inside reflex corner (10,10)")
+	}
+}
+
+func TestTiledLineAndPolygonAdversarialCoordinatesTerminate(t *testing.T) {
+	tex := core.ImageSource{URI: "test.png", Size: core.Size{Width: 16, Height: 16}}
+
+	// Large coordinates where d0/tileLen > 2^53 previously looped forever in float64 k++.
+	hugeLine := &Line{
+		Points:      []math2d.Vec2{{X: 0, Y: 0}, {X: 1e17, Y: 0}, {X: 1e17, Y: 1e17}},
+		Width:       10,
+		Texture:     tex,
+		TextureMode: LineTextureTile,
+	}
+	if v := hugeLine.Vertices(); len(v) == 0 || len(v) > maxMeshVertices {
+		t.Fatalf("huge tiled line verts = %d, want in (0, %d]", len(v), maxMeshVertices)
+	}
+
+	// Huge UV offset / tiny scale on Polygon previously overflowed int and looped on arm64.
+	hugePoly := &Polygon{
+		Points:        []math2d.Vec2{{X: 0, Y: 0}, {X: 20, Y: 0}, {X: 20, Y: 20}},
+		Texture:       tex,
+		TextureOffset: math2d.Vec2{X: 1e25, Y: 1e25},
+		TextureScale:  1e-30,
+	}
+	if v := hugePoly.Vertices(); len(v) == 0 || len(v) > maxMeshVertices {
+		t.Fatalf("huge tiled polygon verts = %d, want in (0, %d]", len(v), maxMeshVertices)
+	}
+
+	// WidthCurve stop within dedup epsilon of a tile boundary must not streak the next tile.
+	nearBoundary := &Line{
+		Points:      []math2d.Vec2{{X: 0, Y: 10}, {X: 32, Y: 10}},
+		Width:       16,
+		WidthCurve:  []CurveStop{{T: 0, Value: 1}, {T: float32((16.0 - 5e-7) / 32.0), Value: 1}, {T: 1, Value: 1}},
+		Texture:     tex,
+		TextureMode: LineTextureTile,
+	}
+	nbVerts := nearBoundary.Vertices()
+	if len(nbVerts) != 12 {
+		t.Fatalf("nearBoundary verts = %d, want 12 (2 tiles)", len(nbVerts))
+	}
+	// Second tile quad (verts 6..11) should span U from ~0 to 16, not 16 to 16.
+	minU2, maxU2 := float32(1e9), float32(-1e9)
+	for _, v := range nbVerts[6:] {
+		minU2 = min(minU2, float32(v.TexCoord.X))
+		maxU2 = max(maxU2, float32(v.TexCoord.X))
+	}
+	if minU2 > 1e-2 || maxU2 < 15.99 {
+		t.Fatalf("second tile U range = [%v, %v], want [0, 16]", minU2, maxU2)
+	}
+
+	// Over-cap stop slices must return empty without panic or caching unbounded copies.
+	overStops := &Line{
+		Points:     []math2d.Vec2{{X: 0, Y: 0}, {X: 100, Y: 0}},
+		Width:      10,
+		WidthCurve: make([]CurveStop, maxMeshStops+1),
+	}
+	if len(overStops.Vertices()) != 0 {
+		t.Fatal("expected over-cap WidthCurve to emit 0 vertices")
 	}
 }
