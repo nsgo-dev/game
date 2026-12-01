@@ -599,6 +599,7 @@ func (a *Actions) load(raw string, replace bool) (bool, error) {
 		}
 	}
 	clear(a.gpSnap)
+	clear(a.vectorStickSnap)
 	clear(a.motionSnap)
 	clear(a.motionInit)
 	clear(a.latched)

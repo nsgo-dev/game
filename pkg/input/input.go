@@ -141,6 +141,7 @@ type Actions struct {
 	vectors             map[string]VectorBinding
 	vectorSpecs         map[string]VectorSpec
 	vectorMods          map[string][]Modifier
+	vectorStickSnap     map[string][2]float64
 	unboundVectors      map[string]bool
 
 	// look is the player's look preferences set with ApplyControlSettings, applied to stick, pointer and motion axes as they are read.
@@ -747,6 +748,7 @@ func (a *Actions) Reset() {
 	a.muteHeldButtons()
 	a.gpPads = a.gpPads[:0]
 	clear(a.gpSnap)
+	clear(a.vectorStickSnap)
 	clear(a.padAxes)
 	clear(a.injectedHeld)
 	clear(a.injectedAxes)
@@ -1044,6 +1046,12 @@ func (a *Actions) syncRaw() bool {
 				a.latched = make(map[string]bool)
 			}
 			a.latched[name] = true
+			if (a.hasTriggers || a.hasModifiers) && a.padPressed(name) {
+				if a.actionDirectLatched == nil {
+					a.actionDirectLatched = make(map[string]bool)
+				}
+				a.actionDirectLatched[name] = true
+			}
 		}
 		a.rawActive[name] = now
 	}

@@ -62,12 +62,34 @@ func isFiniteNonNegative(v float64) bool {
 	return !math.IsNaN(v) && !math.IsInf(v, 0) && v >= 0
 }
 
-// ApplyModifiers transforms v through mods in order. Non-finite or negative scale parameters are ignored as identity.
-func ApplyModifiers(v math2d.Vec2, mods []Modifier) math2d.Vec2 {
-	if len(mods) == 0 {
-		return v
+func sanitizeFloat32(v float64) float32 {
+	if math.IsNaN(v) || math.IsInf(v, 0) {
+		return 0
 	}
+	if v > math.MaxFloat32 {
+		return math.MaxFloat32
+	}
+	if v < -math.MaxFloat32 {
+		return -math.MaxFloat32
+	}
+	if v == 0 {
+		return 0
+	}
+	return float32(v)
+}
+
+// ApplyModifiers transforms v through mods in order. Non-finite inputs are treated as 0, non-finite or negative scale parameters are ignored as identity, and results are clamped to finite float32 range.
+func ApplyModifiers(v math2d.Vec2, mods []Modifier) math2d.Vec2 {
 	x, y := float64(v.X), float64(v.Y)
+	if math.IsNaN(x) || math.IsInf(x, 0) {
+		x = 0
+	}
+	if math.IsNaN(y) || math.IsInf(y, 0) {
+		y = 0
+	}
+	if len(mods) == 0 {
+		return math2d.Vec2{X: sanitizeFloat32(x), Y: sanitizeFloat32(y)}
+	}
 	for _, m := range mods {
 		switch m.Kind {
 		case ModifierNegate:
@@ -89,13 +111,7 @@ func ApplyModifiers(v math2d.Vec2, mods []Modifier) math2d.Vec2 {
 			}
 		}
 	}
-	if x == 0 {
-		x = 0
-	}
-	if y == 0 {
-		y = 0
-	}
-	return math2d.Vec2{X: float32(x), Y: float32(y)}
+	return math2d.Vec2{X: sanitizeFloat32(x), Y: sanitizeFloat32(y)}
 }
 
 // GamepadStick identifies a pair of stick axes on a standard game controller.
@@ -167,6 +183,7 @@ func (a *Actions) BindVector(name string, b VectorBinding) {
 	a.vectors[name] = b
 	delete(a.vectorSpecs, name)
 	delete(a.vectorMods, name)
+	delete(a.vectorStickSnap, name)
 	delete(a.unboundVectors, name)
 }
 
@@ -193,6 +210,7 @@ func (a *Actions) BindVectorSpec(name string, spec VectorSpec) {
 		delete(a.vectors, name)
 	}
 	delete(a.vectorMods, name)
+	delete(a.vectorStickSnap, name)
 	delete(a.unboundVectors, name)
 }
 
@@ -204,6 +222,7 @@ func (a *Actions) UnbindVector(name string) {
 	delete(a.vectors, name)
 	delete(a.vectorSpecs, name)
 	delete(a.vectorMods, name)
+	delete(a.vectorStickSnap, name)
 	if a.unboundVectors == nil {
 		a.unboundVectors = make(map[string]bool)
 	}
@@ -300,7 +319,7 @@ func (a *Actions) Vector(name string) math2d.Vec2 {
 		return math2d.Vec2{}
 	}
 	if spec, ok := a.vectorSpecs[name]; ok {
-		return a.evalVectorSpec(spec)
+		return a.evalVectorSpec(name, spec)
 	}
 	if b, ok := a.vectors[name]; ok {
 		var x, y float64
@@ -328,7 +347,7 @@ func (a *Actions) Vector(name string) math2d.Vec2 {
 	return math2d.Vec2{}
 }
 
-func (a *Actions) evalVectorSpec(spec VectorSpec) math2d.Vec2 {
+func (a *Actions) evalVectorSpec(name string, spec VectorSpec) math2d.Vec2 {
 	var x, y float64
 	if spec.X != "" {
 		x += a.Axis(spec.X)
@@ -349,9 +368,9 @@ func (a *Actions) evalVectorSpec(spec VectorSpec) math2d.Vec2 {
 		y += a.actionScalar(spec.Down)
 	}
 	if spec.Stick != GamepadStickNone {
-		sx, sy := a.stickVector(spec.Stick, spec.StickOptions, spec.InvertX, spec.InvertY)
-		x += sx
-		y += sy
+		snap := a.vectorStickSnap[name]
+		x += snap[0]
+		y += snap[1]
 	}
 	x = clampUnit(x)
 	y = clampUnit(y)

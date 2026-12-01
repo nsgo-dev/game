@@ -277,6 +277,13 @@ func mergePhase(a, b ActionPhase) ActionPhase {
 	return a
 }
 
+func satAdd(a, b int) int {
+	if b > 0 && a > math.MaxInt-b {
+		return math.MaxInt
+	}
+	return a + b
+}
+
 func millisToSteps(ms, rate int) int {
 	if ms <= 0 {
 		return 0
@@ -344,11 +351,9 @@ func (a *Actions) rebuildTriggerState(liveMeta map[string][]ActionBinding) {
 			return
 		}
 		visited[name] = 1
-		if !a.chordCycle[name] {
-			for _, dep := range deps[name] {
-				if _, exists := liveMeta[dep]; exists && !a.chordCycle[dep] {
-					visit(dep)
-				}
+		for _, dep := range deps[name] {
+			if _, exists := liveMeta[dep]; exists {
+				visit(dep)
 			}
 		}
 		visited[name] = 2
@@ -460,10 +465,60 @@ func (a *Actions) stepTriggers() {
 	if a.curr == nil && (len(a.triggerOrder) > 0 || len(a.latched) > 0 || len(a.pads) > 0 || len(a.injectedHeld) > 0) {
 		a.curr = make(map[string]bool, len(a.triggerOrder)+len(a.latched)+len(a.injectedHeld))
 	}
-	if a.phases == nil && len(a.triggerOrder) > 0 {
-		a.phases = make(map[string]ActionPhase, len(a.triggerOrder))
+	if a.phases == nil && (len(a.triggerOrder) > 0 || len(a.latched) > 0 || len(a.pads) > 0 || len(a.injectedHeld) > 0) {
+		a.phases = make(map[string]ActionPhase, len(a.triggerOrder)+len(a.latched)+len(a.injectedHeld))
 	}
 	clear(a.phases)
+
+	// Populate unbound virtual pad actions, injected holds and direct latches before Pass 1 so chord triggers targeting unbound actions see their state on the same step.
+	for _, pad := range a.pads {
+		pad.eachAction(func(name string) {
+			if name == "" {
+				return
+			}
+			if _, bound := a.liveActionBindings[name]; bound {
+				return
+			}
+			now := a.padPressed(name)
+			if a.rawActive != nil {
+				a.rawActive[name] = now
+			}
+			if now || a.latched[name] {
+				a.curr[name] = true
+				a.phases[name] = PhaseTriggered
+			} else if a.prev[name] {
+				a.phases[name] = PhaseCompleted
+			}
+		})
+		pad.eachAxis(a.recordPadAxis)
+	}
+	for name, held := range a.injectedHeld {
+		if _, bound := a.liveActionBindings[name]; bound {
+			continue
+		}
+		if held {
+			a.curr[name] = true
+			a.phases[name] = PhaseTriggered
+		} else if a.prev[name] && a.phases[name] == PhaseNone {
+			a.phases[name] = PhaseCompleted
+		}
+	}
+	if len(a.latched) > 0 {
+		for name, ok := range a.latched {
+			if !ok {
+				continue
+			}
+			if _, bound := a.liveActionBindings[name]; bound {
+				continue
+			}
+			if a.stepLatched == nil {
+				a.stepLatched = make(map[string]bool, len(a.latched))
+			}
+			a.curr[name] = true
+			a.stepLatched[name] = true
+			a.phases[name] = PhaseTriggered
+		}
+	}
 
 	// Pass 1: evaluate actions in topological order so chord targets are resolved before dependents.
 	for _, name := range a.triggerOrder {
@@ -540,57 +595,10 @@ func (a *Actions) stepTriggers() {
 		a.phases[name] = actionPhase
 	}
 
-	// Virtual pad actions and axes not in liveActionBindings.
-	for _, pad := range a.pads {
-		pad.eachAction(func(name string) {
-			if name == "" {
-				return
-			}
-			if _, bound := a.liveActionBindings[name]; bound {
-				return
-			}
-			now := a.padPressed(name)
-			if a.rawActive != nil {
-				a.rawActive[name] = now
-			}
-			if now || a.latched[name] {
-				a.curr[name] = true
-				a.phases[name] = PhaseTriggered
-			} else if a.prev[name] {
-				a.phases[name] = PhaseCompleted
-			}
-		})
-		pad.eachAxis(a.recordPadAxis)
-	}
 	for _, pad := range a.pads {
 		pad.endStep()
 	}
-
-	// Unbound injected holds and direct latches.
-	for name, held := range a.injectedHeld {
-		if _, bound := a.liveActionBindings[name]; bound {
-			continue
-		}
-		if held {
-			a.curr[name] = true
-			a.phases[name] = PhaseTriggered
-		}
-	}
 	if len(a.latched) > 0 {
-		for name, ok := range a.latched {
-			if !ok {
-				continue
-			}
-			if _, bound := a.liveActionBindings[name]; bound {
-				continue
-			}
-			if a.stepLatched == nil {
-				a.stepLatched = make(map[string]bool, len(a.latched))
-			}
-			a.curr[name] = true
-			a.stepLatched[name] = true
-			a.phases[name] = PhaseTriggered
-		}
 		clear(a.latched)
 	}
 	clear(a.actionDirectLatched)
@@ -632,7 +640,7 @@ func (a *Actions) evaluateBindingTrigger(actionName string, spec *TriggerSpec, s
 				}
 				return false, PhaseStarted, false
 			}
-			st.heldSteps++
+			st.heldSteps = satAdd(st.heldSteps, 1)
 			if st.heldSteps >= holdSteps {
 				st.triggered = true
 				return true, PhaseTriggered, false
@@ -685,7 +693,7 @@ func (a *Actions) evaluateBindingTrigger(actionName string, spec *TriggerSpec, s
 				}
 				return false, PhaseStarted, false
 			}
-			st.heldSteps++
+			st.heldSteps = satAdd(st.heldSteps, 1)
 			if st.exceeded {
 				return false, PhaseNone, false
 			}
@@ -752,7 +760,7 @@ func (a *Actions) evaluateBindingTrigger(actionName string, spec *TriggerSpec, s
 
 		case dtFirstHold:
 			if held {
-				st.heldSteps++
+				st.heldSteps = satAdd(st.heldSteps, 1)
 				if st.heldSteps > maxTapSteps {
 					st.dtState = dtCanceledHold
 					st.heldSteps = 0
@@ -777,7 +785,7 @@ func (a *Actions) evaluateBindingTrigger(actionName string, spec *TriggerSpec, s
 				st.waitSteps = 0
 				return true, PhaseTriggered, true
 			}
-			st.waitSteps++
+			st.waitSteps = satAdd(st.waitSteps, 1)
 			if st.waitSteps > windowSteps {
 				st.dtState = dtIdle
 				st.waitSteps = 0
@@ -787,7 +795,7 @@ func (a *Actions) evaluateBindingTrigger(actionName string, spec *TriggerSpec, s
 
 		case dtSecondHold:
 			if held {
-				st.heldSteps++
+				st.heldSteps = satAdd(st.heldSteps, 1)
 				if st.heldSteps > maxTapSteps {
 					st.dtState = dtCanceledHold
 					st.heldSteps = 0
@@ -880,12 +888,12 @@ func (a *Actions) evaluateBindingTrigger(actionName string, spec *TriggerSpec, s
 				st.wasHeld = true
 				st.heldSteps = 1
 				st.triggered = true
-				st.repeatNext = 1 + delaySteps
+				st.repeatNext = satAdd(1, delaySteps)
 				return true, PhaseTriggered, true
 			}
-			st.heldSteps++
+			st.heldSteps = satAdd(st.heldSteps, 1)
 			if st.heldSteps >= st.repeatNext {
-				st.repeatNext = st.heldSteps + intervalSteps
+				st.repeatNext = satAdd(st.heldSteps, intervalSteps)
 				return true, PhaseTriggered, true
 			}
 			return false, PhaseOngoing, false

@@ -761,6 +761,16 @@ func (e *Editor) DeleteInputGamepadAxis(index int) error {
 	})
 }
 
+func cloneProjectInputContext(c project.InputContext) project.InputContext {
+	f := &project.File{Input: &project.Input{Contexts: []project.InputContext{c}}}
+	return f.Clone().Input.Contexts[0]
+}
+
+func cloneProjectInputVector(v project.Vector) project.Vector {
+	f := &project.File{Input: &project.Input{Vectors: []project.Vector{v}}}
+	return f.Clone().Input.Vectors[0]
+}
+
 // AddInputContext appends a mapping context to input.contexts through EditProject.
 func (e *Editor) AddInputContext(c project.InputContext) error {
 	if e == nil {
@@ -772,12 +782,13 @@ func (e *Editor) AddInputContext(c project.InputContext) error {
 	if e.Project == nil {
 		return ErrNoProject
 	}
-	c.Name = strings.TrimSpace(c.Name)
-	return e.EditProject("Add Input Context "+c.Name, func(f *project.File) {
+	cp := cloneProjectInputContext(c)
+	cp.Name = strings.TrimSpace(cp.Name)
+	return e.EditProject("Add Input Context "+cp.Name, func(f *project.File) {
 		if f.Input == nil {
 			f.Input = &project.Input{}
 		}
-		f.Input.Contexts = append(f.Input.Contexts, c)
+		f.Input.Contexts = append(f.Input.Contexts, cp)
 	})
 }
 
@@ -795,8 +806,9 @@ func (e *Editor) SetInputContext(index int, c project.InputContext) error {
 	if e.Project.Input == nil || index < 0 || index >= len(e.Project.Input.Contexts) {
 		return fmt.Errorf("editor: input context index %d out of range", index)
 	}
-	return e.EditProject("Edit Input Context "+c.Name, func(f *project.File) {
-		f.Input.Contexts[index] = c
+	cp := cloneProjectInputContext(c)
+	return e.EditProject("Edit Input Context "+cp.Name, func(f *project.File) {
+		f.Input.Contexts[index] = cp
 	})
 }
 
@@ -832,12 +844,13 @@ func (e *Editor) AddInputVector(v project.Vector) error {
 	if e.Project == nil {
 		return ErrNoProject
 	}
-	v.Name = strings.TrimSpace(v.Name)
-	return e.EditProject("Add Input Vector "+v.Name, func(f *project.File) {
+	cp := cloneProjectInputVector(v)
+	cp.Name = strings.TrimSpace(cp.Name)
+	return e.EditProject("Add Input Vector "+cp.Name, func(f *project.File) {
 		if f.Input == nil {
 			f.Input = &project.Input{}
 		}
-		f.Input.Vectors = append(f.Input.Vectors, v)
+		f.Input.Vectors = append(f.Input.Vectors, cp)
 	})
 }
 

@@ -144,9 +144,14 @@ func (f *File) BindInput(a *input.Actions) {
 		}
 	}
 	if hasAssistDecls {
+		hasExplicitAssist := make(map[string]bool)
 		applyAssist := func(act Action) {
+			if act.Assist == nil && hasExplicitAssist[act.Name] {
+				return
+			}
 			var spec input.ActionAssist
 			if act.Assist != nil {
+				hasExplicitAssist[act.Name] = true
 				spec = input.ActionAssist{
 					Toggle:   act.Assist.Toggle,
 					Mash:     act.Assist.Mash,

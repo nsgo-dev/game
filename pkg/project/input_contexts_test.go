@@ -423,3 +423,36 @@ input:
 		})
 	}
 }
+
+func TestBindInputPreservesActionAssistAcrossTopLevelAndContext(t *testing.T) {
+	raw := `version: 1
+name: Assist Context
+id: dev.nsgo.assistctx
+appVersion: 0.1.0
+window: {width: 320, height: 180}
+input:
+  actions:
+    - name: sprint
+      bindings:
+        - kind: key
+          key: shift
+      assist: {toggle: true}
+  contexts:
+    - name: driving
+      priority: 1
+      actions:
+        - name: sprint
+          bindings:
+            - kind: key
+              key: w
+`
+	f, err := project.Parse([]byte(raw))
+	if err != nil {
+		t.Fatalf("Parse: %v", err)
+	}
+	a := input.NewActions()
+	f.BindInput(a)
+	if got := a.ActionAssist("sprint"); !got.Toggle {
+		t.Fatalf("ActionAssist(sprint) = %+v, want Toggle: true preserved across context action", got)
+	}
+}

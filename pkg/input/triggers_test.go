@@ -86,6 +86,15 @@ func TestModifierValidationAndApply(t *testing.T) {
 	if safe.X != 1 || safe.Y != 2 {
 		t.Fatalf("ApplyModifiers unsafe scale = %+v, want {1 2}", safe)
 	}
+	// Non-finite inputs and float32-overflowing scales must stay finite.
+	nanIn := input.ApplyModifiers(math2d.Vec2{X: float32(math.NaN()), Y: float32(math.Inf(1))}, nil)
+	if nanIn.X != 0 || nanIn.Y != 0 {
+		t.Fatalf("ApplyModifiers non-finite input = %+v, want {0 0}", nanIn)
+	}
+	huge := input.ApplyModifiers(math2d.Vec2{X: 1, Y: -1}, []input.Modifier{{Kind: input.ModifierScale, Scale: 1e40}})
+	if math.IsInf(float64(huge.X), 0) || math.IsNaN(float64(huge.X)) || huge.X != math.MaxFloat32 || huge.Y != -math.MaxFloat32 {
+		t.Fatalf("ApplyModifiers huge scale = %+v, want finite clamped MaxFloat32", huge)
+	}
 }
 
 func TestTriggerHoldPhasesAndCancel(t *testing.T) {
@@ -627,7 +636,7 @@ func TestStepZeroAllocsWithContextsTriggersAndVectors(t *testing.T) {
 			"repeat":    {{Input: input.Key("r"), Trigger: &input.TriggerSpec{Kind: input.TriggerRepeat, IntervalMillis: 100}}},
 		},
 	})
-	a.BindVectorSpec("move", input.VectorSpec{Left: "left", Right: "right", Up: "up", Down: "down"})
+	a.BindVectorSpec("move", input.VectorSpec{Left: "left", Right: "right", Up: "up", Down: "down", Stick: input.GamepadStickLeft})
 	a.OnKeyDown(keyEv("e", "KeyE"))
 	a.OnKeyDown(keyEv("r", "KeyR"))
 	a.OnKeyDown(keyEv("d", "KeyD"))
@@ -643,5 +652,79 @@ func TestStepZeroAllocsWithContextsTriggersAndVectors(t *testing.T) {
 	})
 	if allocs > 0 {
 		t.Fatalf("steady-state Step() + Phase + Vector allocated %v times per run, want 0", allocs)
+	}
+}
+
+func TestTriggerRepeatHugeDurationDoesNotOverflow(t *testing.T) {
+	a := input.NewActions()
+	a.SetStepRate(60)
+	a.BindAction("hugeDelay", input.ActionBinding{
+		Input:   input.Key("a"),
+		Trigger: &input.TriggerSpec{Kind: input.TriggerRepeat, TimeMillis: math.MaxInt, IntervalMillis: 100},
+	})
+	a.BindAction("hugeInterval", input.ActionBinding{
+		Input:   input.Key("b"),
+		Trigger: &input.TriggerSpec{Kind: input.TriggerRepeat, IntervalMillis: math.MaxInt},
+	})
+	a.OnKeyDown(keyEv("a", "KeyA"))
+	a.OnKeyDown(keyEv("b", "KeyB"))
+	a.Step() // step 1: initial pulse
+	if !a.Pressed("hugeDelay") || !a.Pressed("hugeInterval") {
+		t.Fatalf("step 1: hugeDelay=%v hugeInterval=%v, want true/true", a.Pressed("hugeDelay"), a.Pressed("hugeInterval"))
+	}
+	for step := 2; step <= 10; step++ {
+		a.Step()
+		if a.Pressed("hugeDelay") || a.Phase("hugeDelay") != input.PhaseOngoing {
+			t.Fatalf("step %d: hugeDelay pressed=%v phase=%v, want false/ongoing", step, a.Pressed("hugeDelay"), a.Phase("hugeDelay"))
+		}
+		if a.Pressed("hugeInterval") || a.Phase("hugeInterval") != input.PhaseOngoing {
+			t.Fatalf("step %d: hugeInterval pressed=%v phase=%v, want false/ongoing", step, a.Pressed("hugeInterval"), a.Phase("hugeInterval"))
+		}
+	}
+}
+
+func TestVectorSpecStickSnapshotsOnStep(t *testing.T) {
+	a := input.NewActions()
+	a.BindVectorSpec("move", input.VectorSpec{Stick: input.GamepadStickLeft})
+	var pad gamepad.Pad
+	pad.ID = 1
+	pad.Axes[gamepad.AxisLeftX] = 1
+	// Before Step(), stick vector must remain zero.
+	a.OnGamepads([]gamepad.Pad{pad})
+	if v := a.Vector("move"); v != (math2d.Vec2{}) {
+		t.Fatalf("Vector before Step() = %+v, want {0 0}", v)
+	}
+	a.Step()
+	if v := a.Vector("move"); math.Abs(float64(v.X)-1) > 1e-5 || v.Y != 0 {
+		t.Fatalf("Vector after Step() = %+v, want {1 0}", v)
+	}
+	// Mid-step OnGamepads update must not mutate current step's snapshot.
+	a.OnGamepads(nil)
+	if v := a.Vector("move"); math.Abs(float64(v.X)-1) > 1e-5 || v.Y != 0 {
+		t.Fatalf("Vector mid-step after OnGamepads(nil) = %+v, want {1 0}", v)
+	}
+	a.Step()
+	if v := a.Vector("move"); v != (math2d.Vec2{}) {
+		t.Fatalf("Vector next Step() = %+v, want {0 0}", v)
+	}
+}
+
+func TestTriggerChordWithUnboundInjectedTarget(t *testing.T) {
+	a := input.NewActions()
+	a.SetStepRate(60)
+	a.BindAction("heavy", input.ActionBinding{
+		Input:   input.Key("f"),
+		Trigger: &input.TriggerSpec{Kind: input.TriggerChord, With: "mod"},
+	})
+	a.Press("mod")
+	a.OnKeyDown(keyEv("f", "KeyF"))
+	a.Step()
+	if !a.Pressed("heavy") || a.Phase("heavy") != input.PhaseTriggered {
+		t.Fatalf("chord with unbound Press(mod): pressed=%v phase=%v, want true/triggered", a.Pressed("heavy"), a.Phase("heavy"))
+	}
+	a.Release("mod")
+	a.Step()
+	if a.Pressed("heavy") || a.Phase("heavy") != input.PhaseCompleted {
+		t.Fatalf("chord after Release(mod): pressed=%v phase=%v, want false/completed", a.Pressed("heavy"), a.Phase("heavy"))
 	}
 }
