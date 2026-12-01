@@ -680,9 +680,7 @@ func New(width, height int, tileWidth, tileHeight float32, tilesets ...*Tileset)
 	}
 }
 
-// SetAtlasBatching enables DrawAtlas batching for plain orthogonal tiles. It is
-// opt-in so existing draw-operation ordering remains stable for callers that
-// inspect operations; tinted, flipped and projected tiles retain their paths.
+// SetAtlasBatching enables DrawAtlas batching for compatible tiles in orthogonal, projected and chunked layers. It is opt-in so existing draw-operation ordering remains stable for callers that inspect operations; tinted and flipped tiles retain their per-tile paths, while animated tiles use their current frame.
 func (m *Tilemap) SetAtlasBatching(enabled bool) {
 	if m != nil {
 		m.atlasBatching = enabled
