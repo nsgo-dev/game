@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"math"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -384,6 +385,9 @@ func stringSliceFromValue(v datatable.Value) []string {
 
 func intFromValue(v datatable.Value) (int, error) {
 	if n, ok := v.Int64(); ok {
+		if n < math.MinInt || n > math.MaxInt {
+			return 0, fmt.Errorf("integer out of range: %d", n)
+		}
 		return int(n), nil
 	}
 	n, err := strconv.Atoi(strings.TrimSpace(v.Display()))
