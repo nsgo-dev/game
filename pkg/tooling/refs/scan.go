@@ -91,19 +91,22 @@ const (
 	FieldTilemapSource       = "tilemap source"
 	FieldTilesetFile         = "tileset file"
 	// FieldSceneTile is a scene file path referenced by a YAML tileset's scenes[*].scene entry.
-	FieldSceneTile       = "scene tile"
-	FieldTexture         = "texture"
-	FieldExternalTileset = "external tileset"
-	FieldTilesetImage    = "tileset image"
-	FieldTileImage       = "tile image"
-	FieldImageLayer      = "image layer"
-	FieldLevelBackground = "level background"
-	FieldExternalLevel   = "external level"
-	FieldAtlasImage      = "atlas image"
-	FieldModelBuffer     = "model buffer"
-	FieldModelImage      = "model image"
-	FieldCutsceneSource  = "cutscene source"
-	FieldCutsceneAudio   = "cutscene audio"
+	FieldSceneTile         = "scene tile"
+	FieldTexture           = "texture"
+	FieldExternalTileset   = "external tileset"
+	FieldTilesetImage      = "tileset image"
+	FieldTileImage         = "tile image"
+	FieldImageLayer        = "image layer"
+	FieldLevelBackground   = "level background"
+	FieldExternalLevel     = "external level"
+	FieldAtlasImage        = "atlas image"
+	FieldModelBuffer       = "model buffer"
+	FieldModelImage        = "model image"
+	FieldCutsceneSource    = "cutscene source"
+	FieldCutsceneAudio     = "cutscene audio"
+	FieldCutsceneAnimation = "cutscene animation"
+	FieldCutsceneNested    = "cutscene nested"
+	FieldCutsceneParticles = "cutscene particles"
 	// FieldSkeletalRig is a .skel.yaml rig path referenced by an object's "skeletal" component.
 	FieldSkeletalRig = "skeletal rig"
 	// FieldSound is a sound resource or audio path referenced by an object's sound emitter or "sound" component.
@@ -1218,7 +1221,7 @@ func isCutsceneName(name string) bool {
 	return strings.HasSuffix(lower, ".cutscene.yaml") || strings.HasSuffix(lower, ".cutscene.yml")
 }
 
-// cutsceneRefs records the scene, video source and timeline audio references of a cutscene document. URI sources such as asset: or https: name no project-relative file and are skipped.
+// cutsceneRefs records the scene, video source, audio, animation, nested cutscene and particle references of a cutscene document. URI sources such as asset: or https: name no project-relative file and are skipped.
 func (p *Project) cutsceneRefs(f *File, doc *yaml.Node) {
 	p.ref(f, field(doc, "scene"), FieldScene)
 	if src := field(doc, "source"); src != nil && !hasScheme(src.Value) {
@@ -1226,12 +1229,30 @@ func (p *Project) cutsceneRefs(f *File, doc *yaml.Node) {
 	}
 	for _, tr := range items(field(doc, "tracks")) {
 		kind := field(tr, "kind")
-		if kind == nil || (kind.Value != "sound" && kind.Value != "music") {
+		if kind == nil {
 			continue
 		}
-		for _, cl := range items(field(tr, "clips")) {
-			if src := field(cl, "source"); src != nil && !hasScheme(src.Value) {
-				p.ref(f, src, FieldCutsceneAudio)
+		switch kind.Value {
+		case "sound", "music":
+			for _, cl := range items(field(tr, "clips")) {
+				if src := field(cl, "source"); src != nil && !hasScheme(src.Value) {
+					p.ref(f, src, FieldCutsceneAudio)
+				}
+			}
+		case "animation":
+			for _, cl := range items(field(tr, "clips")) {
+				if anim := field(cl, "animation"); anim != nil {
+					p.ref(f, anim, FieldCutsceneAnimation)
+				}
+			}
+		case "control":
+			for _, cl := range items(field(tr, "clips")) {
+				if nested := field(cl, "cutscene"); nested != nil {
+					p.ref(f, nested, FieldCutsceneNested)
+				}
+				if part := field(cl, "particles"); part != nil {
+					p.ref(f, part, FieldCutsceneParticles)
+				}
 			}
 		}
 	}

@@ -1768,6 +1768,45 @@ tracks:
         duration: 10s
         source: audio/cellar_theme.ogg
         fadeIn: 2s
+  - id: signals
+    name: Signals
+    kind: signal
+    markers:
+      - id: sig1
+        at: 4.2s
+        name: gate_open
+        args:
+          gate: north
+        onSkip: fire
+  - id: door_vis
+    kind: activation
+    target: door
+    clips:
+      - id: act1
+        start: 4.2s
+        duration: 7.8s
+  - id: knight_wave
+    kind: animation
+    target: knight
+    clips:
+      - id: an1
+        start: 5s
+        duration: 2s
+        animation: anims/knight_wave.anim.yaml
+        easeIn: 200ms
+        easeOut: 200ms
+  - id: fx
+    kind: control
+    target: door
+    clips:
+      - id: fx1
+        start: 4.2s
+        duration: 2s
+        particles: particles/sparks.particles.yaml
+      - id: sub1
+        start: 6.2s
+        duration: 3s
+        cutscene: cutscenes/door_reveal.cutscene.yaml
 ```
 
 ```yaml

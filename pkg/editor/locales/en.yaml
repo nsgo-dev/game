@@ -1723,13 +1723,21 @@ strings:
   contextMenu.subtitle: '{kind} · layer {layer}'
   contextMenu.topLevelNote: top level
   contextMenu.unlock: Unlock
+  cutscene.activationTarget: 'Target: {target}'
   cutscene.after: After
+  cutscene.animationFile: 'Animation: {path}'
+  cutscene.animationHold: Hold final pose
+  cutscene.animationRestore: Restore values after clip
   cutscene.before: Before
   cutscene.beforeBanner: Showing the cutscene before this request
+  cutscene.blendRamps: Ease in {easeIn} · Ease out {easeOut}
   cutscene.breadcrumbCutscenes: cutscenes
   cutscene.changeToggleLabel: '{action}: {title}'
   cutscene.clipLabel: '{name}, {start} to {end}'
   cutscene.close: Close
+  cutscene.controlCutscene: 'Nested cutscene: {path}'
+  cutscene.controlParticles: 'Particles: {path}'
+  cutscene.customKind: 'Track kind: {kind}'
   cutscene.defaultProject: project
   cutscene.duration: Duration
   cutscene.durationLonger: 0.1 s longer
@@ -1748,6 +1756,10 @@ strings:
   cutscene.lineNote: Text lives in {enPath} and {zhPath}; the cutscene stores only the id.
   cutscene.linesHeader: LINES · {path}
   cutscene.listItemLabel: Cutscene {name} ({meta})
+  cutscene.markerAt: At {time}
+  cutscene.markerLabel: '{name} at {time}'
+  cutscene.markerOnSkipFire: 'On skip: fire'
+  cutscene.markerOnSkipIgnore: 'On skip: ignore'
   cutscene.missingChinese: (missing Chinese text)
   cutscene.missingEnglish: (missing English text)
   cutscene.noDialogueLines: No dialogue lines in this cutscene
@@ -1769,6 +1781,15 @@ strings:
   cutscene.start: Start
   cutscene.startEarlier: Start 0.1 s earlier
   cutscene.startLater: Start 0.1 s later
+  cutscene.trackActivation: Activation
+  cutscene.trackActor: Actor
+  cutscene.trackAnimation: Animation
+  cutscene.trackCamera: Camera
+  cutscene.trackControl: Control
+  cutscene.trackDialogue: Dialogue
+  cutscene.trackMusic: Music
+  cutscene.trackSignal: Signals
+  cutscene.trackSound: Sound
   cutscene.videoInfoMeta: 'Fit: {fit} · Skippable: {skippable}'
   cutscene.videoInfoTitle: Video cutscene · {source}
   cutscene.videoKind: video

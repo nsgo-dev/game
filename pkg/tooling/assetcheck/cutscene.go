@@ -4,10 +4,14 @@ import (
 	"fmt"
 	"io/fs"
 	"path"
+	"slices"
 	"strconv"
+	"strings"
 
 	"github.com/nsgo-dev/game/pkg/cutscene"
 	"github.com/nsgo-dev/game/pkg/l10n"
+	"github.com/nsgo-dev/game/pkg/particles"
+	"github.com/nsgo-dev/game/pkg/resource"
 	"github.com/nsgo-dev/game/pkg/sceneformat"
 	"go.yaml.in/yaml/v3"
 )
@@ -159,6 +163,119 @@ func (c *checker) checkCutscene(p string) {
 					c.fileRef(p, lineAt("tracks", tIdx, "clips", strconv.Itoa(ci), "source"), proj, cl.Source, "cutscene audio")
 				}
 			}
+		case cutscene.TrackActivation:
+			if sInfo != nil {
+				if _, ok := sInfo.objects[tr.Target]; !ok {
+					c.problem(p, lineAt("tracks", tIdx, "target"), "cutscene activation target %q: scene %q has no object %q", tr.Target, doc.Scene, tr.Target)
+				}
+			}
+		case cutscene.TrackAnimation:
+			if sInfo != nil {
+				if _, ok := sInfo.objects[tr.Target]; !ok {
+					c.problem(p, lineAt("tracks", tIdx, "target"), "cutscene animation target %q: scene %q has no object %q", tr.Target, doc.Scene, tr.Target)
+				}
+			}
+			for ci := range tr.Clips {
+				cl := &tr.Clips[ci]
+				line := lineAt("tracks", tIdx, "clips", strconv.Itoa(ci), "animation")
+				if animPath, ok := c.fileRef(p, line, proj, cl.Animation, "cutscene animation"); ok {
+					if raw, rerr := fs.ReadFile(c.fsys, animPath); rerr == nil {
+						anim, perr := resource.ParseAs[*resource.Animation](raw)
+						if perr != nil {
+							c.problem(p, line, "cutscene animation %q: %v", cl.Animation, perr)
+						} else if sInfo != nil {
+							for _, atr := range anim.Tracks {
+								if atr.Target != "" {
+									if _, exists := sInfo.objects[atr.Target]; !exists {
+										c.problem(p, line, "cutscene animation %q target %q: scene %q has no object %q", cl.Animation, atr.Target, doc.Scene, atr.Target)
+									}
+								}
+							}
+						}
+					}
+				}
+			}
+		case cutscene.TrackControl:
+			if tr.Target != "" && sInfo != nil {
+				if _, ok := sInfo.objects[tr.Target]; !ok {
+					c.problem(p, lineAt("tracks", tIdx, "target"), "cutscene control target %q: scene %q has no object %q", tr.Target, doc.Scene, tr.Target)
+				}
+			}
+			for ci := range tr.Clips {
+				cl := &tr.Clips[ci]
+				cIdx := strconv.Itoa(ci)
+				if cl.Target != "" && sInfo != nil {
+					if _, ok := sInfo.objects[cl.Target]; !ok {
+						c.problem(p, lineAt("tracks", tIdx, "clips", cIdx, "target"), "cutscene control target %q: scene %q has no object %q", cl.Target, doc.Scene, cl.Target)
+					}
+				}
+				if cl.Cutscene != "" {
+					line := lineAt("tracks", tIdx, "clips", cIdx, "cutscene")
+					if nestedPath, ok := c.fileRef(p, line, proj, cl.Cutscene, "cutscene nested"); ok {
+						c.checkNestedCutsceneCycle(p, line, proj, nestedPath, []string{p}, 1)
+					}
+				}
+				if cl.Particles != "" {
+					line := lineAt("tracks", tIdx, "clips", cIdx, "particles")
+					if partPath, ok := c.fileRef(p, line, proj, cl.Particles, "cutscene particles"); ok {
+						if raw, rerr := fs.ReadFile(c.fsys, partPath); rerr == nil {
+							if _, perr := particles.UnmarshalConfigYAML(raw); perr != nil {
+								c.problem(p, line, "cutscene particles %q: %v", cl.Particles, perr)
+							}
+						}
+					}
+				}
+			}
+		default:
+			if !cutscene.IsBuiltinTrackKind(tr.Kind) && tr.Target != "" && sInfo != nil {
+				if _, ok := sInfo.objects[tr.Target]; !ok {
+					c.problem(p, lineAt("tracks", tIdx, "target"), "cutscene %s target %q: scene %q has no object %q", tr.Kind, tr.Target, doc.Scene, tr.Target)
+				}
+			}
+		}
+	}
+}
+
+// checkNestedCutsceneCycle statically checks a control track's nested cutscene chain for non-timeline targets, cycles and excessive depth.
+func (c *checker) checkNestedCutsceneCycle(originFile string, originLine int, proj, targetPath string, chain []string, depth int) {
+	if slices.Contains(chain, targetPath) {
+		full := append(slices.Clone(chain), targetPath)
+		c.problem(originFile, originLine, "nested cutscene cycle detected: %s", strings.Join(full, " -> "))
+		return
+	}
+	if depth > cutscene.MaxNestingDepth {
+		c.problem(originFile, originLine, "nested cutscene %q exceeds maximum nesting depth %d", targetPath, cutscene.MaxNestingDepth)
+		return
+	}
+	raw, err := fs.ReadFile(c.fsys, targetPath)
+	if err != nil {
+		return
+	}
+	doc, err := cutscene.Parse(raw)
+	if err != nil {
+		return
+	}
+	if doc.EffectiveKind() != cutscene.KindTimeline {
+		c.problem(originFile, originLine, "nested cutscene %q must be a timeline cutscene, not video", targetPath)
+		return
+	}
+	nextChain := append(slices.Clone(chain), targetPath)
+	nextProj := c.projectRoot(path.Dir(targetPath))
+	for ti := range doc.Tracks {
+		tr := &doc.Tracks[ti]
+		if tr.Kind != cutscene.TrackControl {
+			continue
+		}
+		for ci := range tr.Clips {
+			cl := &tr.Clips[ci]
+			if cl.Cutscene == "" {
+				continue
+			}
+			resolved, rerr := resolve(nextProj, cl.Cutscene)
+			if rerr != nil {
+				continue
+			}
+			c.checkNestedCutsceneCycle(originFile, originLine, nextProj, resolved, nextChain, depth+1)
 		}
 	}
 }

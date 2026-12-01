@@ -1,6 +1,6 @@
 # cutscene
 
-`game/cutscene` plays both pre-rendered video cutscenes and in-engine timeline cutscenes in a game, in a scene or between scenes. Video cutscenes play in NSGo's own video view (`core.Video`) over the game's view while pausing `Loop` and `Mixer`. Timeline cutscenes run deterministically on `game.Loop` fixed steps against a 2D `sceneformat.BuiltScene` / `sceneformat.SceneDoc` or a 3D `scenemodel.Built` / `scene3d.Node` scene (`TimelineTarget.Scene3D`), driving camera, actor, skeletal animation state (`anim3d`), localized dialogue, sound effect and music tracks. Both kinds are skippable and call the game back when they end.
+`game/cutscene` plays both pre-rendered video cutscenes and in-engine timeline cutscenes in a game, in a scene or between scenes. Video cutscenes play in NSGo's own video view (`core.Video`) over the game's view while pausing `Loop` and `Mixer`. Timeline cutscenes run deterministically on `game.Loop` fixed steps against a 2D `sceneformat.BuiltScene` / `sceneformat.SceneDoc` or a 3D `scenemodel.Built` / `scene3d.Node` scene (`TimelineTarget.Scene3D`), driving camera, actor, skeletal animation state (`anim3d`), localized dialogue, sound effect, music, signal marker, activation, animation-clip, control (nested cutscenes and particles), and game-registered custom tracks. Both kinds are skippable and call the game back when they end.
 
 ```go
 import "github.com/nsgo-dev/game/pkg/cutscene"
@@ -140,6 +140,11 @@ tracks:
 | `dialogue` | `id`, `name`, `kind`, `clips` | `line` (required l10n key — text lives in the localization tables, never inline), optional `speaker`. |
 | `sound` | `id`, `name`, `kind`, optional `group` (default `sfx`), `clips` | `source` (audio path or URI), optional `group`, `volume` (`[0, 1]`). |
 | `music` | `id`, `name`, `kind`, optional `group` (default `music`), `clips` | `source`, optional `group`, `volume` (`[0, 1]`), `fadeIn`, `fadeOut`, `loop`. |
+| `signal` | `id`, `name`, `kind`, `markers` | Markers with `at`, `name`, optional scalar `args` (deterministic key order), and optional `onSkip` (`ignore` default, or `fire`). |
+| `activation` | `id`, `name`, `kind`, `target` (scene object ID), `clips` | Timing-only clips (`start`, `duration`); target object is visible only during clips. |
+| `animation` | `id`, `name`, `kind`, `target` (scene object ID), `clips` | `animation` (path to a `resource.Animation` file), optional `easeIn`, `easeOut`, `easing`, and `hold` (when false, pre-clip values are restored after the clip). |
+| `control` | `id`, `name`, `kind`, optional `target`, `clips` | Exactly one of `cutscene` (nested timeline cutscene path, guarded against cycles and capped at `MaxNestingDepth`) or `particles` (2D particle definition path, optional clip `target`, `offsetX`, `offsetY`). |
+| `<namespace>.<name>` | `id`, `name`, `kind`, optional `target`, `clips` | Registered via `cutscene.RegisterTrackKind(spec)`; clip parameters live under `custom:` (deterministic key order) with optional `easeIn`, `easeOut`, `easing` and `hold`. |
 
 ### 3D timeline cutscenes (version 4+ scenes)
 
@@ -195,7 +200,73 @@ tracks:
         crossfade: 200ms
 ```
 
-`cutscene.Parse(data)` reads both versions strictly, refusing unknown keys, a second YAML document, unsupported versions, timeline fields in version 1, mixing video and timeline fields, mixing 2D-only and 3D-only actions in one cutscene, overlapping clips on non-sound tracks, non-finite numbers and negative or non-string durations. `cutscene.Encode(c)` writes canonical 2-space YAML (prefixing version 2 files with `SchemaCommentV2` and keeping version 1 output unchanged) so files round-trip byte for byte. A cutscene constructed in code may leave `Version` at 0.
+`cutscene.Parse(data)` reads both versions strictly, refusing unknown keys, a second YAML document, unsupported versions, timeline fields in version 1, mixing video and timeline fields, mixing 2D-only and 3D-only actions in one cutscene, overlapping clips on non-sound tracks (unless a custom track sets `AllowOverlap`), unregistered custom track kinds (naming the kind and namespace prefix), non-finite numbers and negative or non-string durations. `cutscene.Encode(c)` writes canonical 2-space YAML (prefixing version 2 files with `SchemaCommentV2` and keeping version 1 output unchanged) so files round-trip byte for byte. A cutscene constructed in code may leave `Version` at 0.
+
+### Signal markers, activation, animation, control and custom tracks
+
+```yaml
+# yaml-language-server: $schema=https://nsgo.games/schemas/cutscene.v2.json
+version: 2
+kind: timeline
+scene: scenes/level_01.scene.yaml
+length: 6s
+skippable: true
+tracks:
+  - id: signals
+    kind: signal
+    markers:
+      - at: 1.5s
+        name: gate_open
+        args:
+          gate: north
+          loud: true
+        onSkip: fire
+  - id: door_vis
+    kind: activation
+    target: door
+    clips:
+      - start: 1.5s
+        duration: 4.5s
+  - id: knight_wave
+    kind: animation
+    target: knight
+    clips:
+      - start: 2s
+        duration: 2.5s
+        animation: anims/knight_wave.anim.yaml
+        easeIn: 250ms
+        easeOut: 250ms
+        hold: false
+  - id: fx
+    kind: control
+    target: door
+    clips:
+      - start: 1.5s
+        duration: 2s
+        particles: particles/sparks.particles.yaml
+      - start: 3.5s
+        duration: 2.5s
+        cutscene: cutscenes/door_reveal.cutscene.yaml
+```
+
+- **Signals (`kind: signal`)**: `TimelineTarget.OnSignal(name, args)` fires once in global timeline order when `Update` crosses each marker. `Seek` never fires signals. When the player skips (`TimelinePlayer.Skip` or `Player.Skip`), any unfired markers marked `onSkip: fire` (including inside nested cutscenes) fire in timeline order so world-state changes still apply; `Stop` does not fire them.
+- **Activation (`kind: activation`)**: the target object is visible only while playback lies inside a clip on the track, restoring its initial alpha on `Reset`. Set `TimelineTarget.OnActivation(target, active)` or query `tl.ObjectActive(target)` to mirror visibility on non-sprite nodes.
+- **Animation (`kind: animation`)**: plays an authored `resource.Animation` (loaded through `TimelineTarget.LoadAnimation` or `TimelineTarget.FS`) using clip-local time with `easeIn` / `easeOut` blend weights. Object properties are restored after the clip unless `hold: true`.
+- **Control (`kind: control`)**: plays a nested timeline cutscene (`cutscene:`) or deterministic 2D particle definition (`particles:`), time-synced with full `Seek` support. Nested cutscenes enforce static and runtime cycle detection plus `cutscene.MaxNestingDepth`. Call `tl.DrawParticles(d)` or inspect `tl.ActiveParticleEmitters()` to render active particle clips.
+- **Game-registered track kinds (`cutscene.RegisterTrackKind`)**: register a namespaced kind such as `"mygame.lights"` with a `TrackKindSpec` whose `New(ctx)` factory validates `ctx.Clip.Custom` at `Parse`/`Validate` time and returns a `TrackEvaluator` (`Evaluate(t, weight)`, plus optional `TrackResetter`). Files naming an unregistered namespaced kind fail with an error identifying the kind and its namespace.
+
+```go
+err := cutscene.RegisterTrackKind(cutscene.TrackKindSpec{
+	Kind:  "mygame.lights",
+	Label: "Lights",
+	New: func(ctx cutscene.TrackClipContext) (cutscene.TrackEvaluator, error) {
+		intensity, _ := ctx.Clip.Custom["intensity"].(float64)
+		return cutscene.TrackEvaluatorFunc(func(t time.Duration, weight float64) {
+			setStageLight(intensity * weight)
+		}), nil
+	},
+})
+```
 
 ## Playing a timeline cutscene
 
@@ -260,12 +331,13 @@ Unlike video cutscenes, `PlayTimeline` leaves `Options.Loop` and `Options.Mixer`
 `game check` (package `tooling/assetcheck`) validates every `*.cutscene.yaml` / `*.cutscene.yml` file in a project:
 
 - Parses and validates the cutscene schema.
-- Verifies that `scene` (when set) and every project-relative video or audio `source` exists.
-- Verifies that every actor track `target`, camera clip `target` and `path` names an object in the referenced scene (including inherited and instanced scenes), that `useCamera` targets a 3D camera object, and that `dolly` / `move3d` `path` names a `Path3D` object.
+- Verifies that `scene` (when set) and every project-relative video, audio, animation, nested cutscene or particle file exists and parses cleanly.
+- Verifies that every actor, camera, activation, animation, control and custom track `target` (and `path` on `dolly` / `move3d`) names an object in the referenced scene (including inherited and instanced scenes), that `useCamera` targets a 3D camera object, and that `dolly` / `move3d` `path` names a `Path3D` object.
 - Refuses 2D-only actions (`hold`, `pan`, `follow`, `walk`, `drop`, `patrol`) in a 3D scene and 3D-only actions (`shot`, `move`, `orbit`, `dolly`, `useCamera`, `move3d`) in a 2D or pre-v4 scene, naming the clip.
+- Detects recursive nested cutscene cycles and nesting beyond `cutscene.MaxNestingDepth`.
 - Verifies that every dialogue clip `line` ID exists in the project's YAML localization string tables (`l10n.ParseYAML`), reporting missing IDs with file and line.
 
-`tooling/refs` (`game mv` and `game index`) tracks `scene`, project-relative video `source` and timeline audio `source` paths in `*.cutscene.yaml` files so moving a scene or audio asset rewrites cutscene references in place.
+`tooling/refs` (`game mv` and `game index`) tracks `scene`, project-relative video `source`, timeline audio `source`, animation `animation`, nested `cutscene`, and `particles` paths in `*.cutscene.yaml` files so moving an asset rewrites cutscene references in place.
 
 ## Playing a video cutscene
 

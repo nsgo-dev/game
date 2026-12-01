@@ -144,7 +144,6 @@ tracks:
 		t.Fatalf("problems:\n%v\nwant:\n%v", got, want)
 	}
 }
-
 const testCutsceneScene3D = `version: 4
 layers:
   - name: world
@@ -308,4 +307,170 @@ tracks:
 	if !slices.Equal(got, want) {
 		t.Fatalf("problems:\n%v\nwant:\n%v", got, want)
 	}
+}
+
+func TestCheckCutsceneExtendedTracksAndCycles(t *testing.T) {
+	const animOK = `type: animation
+version: 1
+length: 1
+tracks:
+  - property: x
+    keys:
+      - {time: 0, value: 0}
+      - {time: 1, value: 100}
+`
+	const partOK = `version: 1
+rate: 10
+lifetimeMin: 1s
+lifetimeMax: 1s
+`
+	const childOK = `version: 2
+kind: timeline
+scene: scenes/level_01.scene.yaml
+length: 2s
+tracks:
+  - kind: signal
+    markers:
+      - at: 1s
+        name: sub_done
+`
+	const mainOK = `version: 2
+kind: timeline
+scene: scenes/level_01.scene.yaml
+length: 6s
+tracks:
+  - kind: signal
+    markers:
+      - at: 1s
+        name: gate_open
+        args:
+          open: true
+        onSkip: fire
+  - kind: activation
+    target: door
+    clips:
+      - start: 0s
+        duration: 3s
+  - kind: animation
+    target: knight
+    clips:
+      - start: 1s
+        duration: 2s
+        animation: anims/wave.anim.yaml
+        easeIn: 200ms
+        easeOut: 200ms
+  - kind: control
+    target: door
+    clips:
+      - start: 0s
+        duration: 2s
+        cutscene: cutscenes/child.cutscene.yaml
+      - start: 2s
+        duration: 2s
+        particles: particles/sparks.particles.yaml
+`
+	fsys := fstest.MapFS{
+		"nsgo.yaml":                       {Data: []byte("name: test\n")},
+		"scenes/level_01.scene.yaml":      {Data: []byte(testCutsceneScene)},
+		"anims/wave.anim.yaml":            {Data: []byte(animOK)},
+		"particles/sparks.particles.yaml": {Data: []byte(partOK)},
+		"cutscenes/child.cutscene.yaml":   {Data: []byte(childOK)},
+		"cutscenes/main.cutscene.yaml":    {Data: []byte(mainOK)},
+	}
+	rep, err := assetcheck.Check(fsys)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !rep.OK() {
+		t.Fatalf("unexpected problems for valid extended cutscene: %v", rep.Problems)
+	}
+
+	// Broken targets, missing files, and cycle detection.
+	const brokenExt = `version: 2
+kind: timeline
+scene: scenes/level_01.scene.yaml
+length: 6s
+tracks:
+  - kind: activation
+    target: missing_door
+    clips:
+      - start: 0s
+        duration: 2s
+  - kind: animation
+    target: missing_knight
+    clips:
+      - start: 0s
+        duration: 2s
+        animation: anims/missing.anim.yaml
+  - kind: control
+    clips:
+      - start: 0s
+        duration: 2s
+        cutscene: cutscenes/cycle_a.cutscene.yaml
+      - start: 2s
+        duration: 2s
+        particles: particles/missing.particles.yaml
+`
+	const cycleA = `version: 2
+kind: timeline
+length: 2s
+tracks:
+  - kind: control
+    clips:
+      - start: 0s
+        duration: 1s
+        cutscene: cutscenes/cycle_b.cutscene.yaml
+`
+	const cycleB = `version: 2
+kind: timeline
+length: 2s
+tracks:
+  - kind: control
+    clips:
+      - start: 0s
+        duration: 1s
+        cutscene: cutscenes/cycle_a.cutscene.yaml
+`
+	brokenFS := fstest.MapFS{
+		"nsgo.yaml":                       {Data: []byte("name: test\n")},
+		"scenes/level_01.scene.yaml":      {Data: []byte(testCutsceneScene)},
+		"cutscenes/broken.cutscene.yaml":  {Data: []byte(brokenExt)},
+		"cutscenes/cycle_a.cutscene.yaml": {Data: []byte(cycleA)},
+		"cutscenes/cycle_b.cutscene.yaml": {Data: []byte(cycleB)},
+	}
+	rep2, err := assetcheck.Check(brokenFS)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var probs []string
+	for _, p := range rep2.Problems {
+		probs = append(probs, p.String())
+	}
+	for _, wantSub := range []string{
+		`cutscene activation target "missing_door"`,
+		`cutscene animation target "missing_knight"`,
+		`cutscene animation "anims/missing.anim.yaml": not found`,
+		`cutscene particles "particles/missing.particles.yaml": not found`,
+		`nested cutscene cycle detected`,
+	} {
+		found := false
+		for _, pr := range probs {
+			if len(pr) >= len(wantSub) && containsSub(pr, wantSub) {
+				found = true
+				break
+			}
+		}
+		if !found {
+			t.Errorf("missing expected problem containing %q in:\n%v", wantSub, probs)
+		}
+	}
+}
+
+func containsSub(s, sub string) bool {
+	for i := 0; i+len(sub) <= len(s); i++ {
+		if s[i:i+len(sub)] == sub {
+			return true
+		}
+	}
+	return false
 }

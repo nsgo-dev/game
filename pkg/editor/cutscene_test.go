@@ -1115,3 +1115,136 @@ tracks:
 		t.Fatalf("dl1 start = %v, want 2.9s", dl1Start)
 	}
 }
+
+func TestCutsceneEditorExtendedTracksAndMarkers(t *testing.T) {
+	dir, ed := writeDungeonCutsceneProject(t)
+	_ = cutscene.RegisterTrackKind(cutscene.TrackKindSpec{
+		Kind:  "editortest.lights",
+		Label: "Lights",
+		New: func(ctx cutscene.TrackClipContext) (cutscene.TrackEvaluator, error) {
+			return cutscene.TrackEvaluatorFunc(func(time.Duration, float64) {}), nil
+		},
+	})
+	if err := os.MkdirAll(filepath.Join(dir, "anims"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "anims", "wave.anim.yaml"), []byte("type: animation\nversion: 1\nlength: 1\ntracks:\n  - property: rotation\n    keys:\n      - {time: 0, value: 0}\n      - {time: 1, value: 0.5}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(dir, "particles"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "particles", "sparks.particles.yaml"), []byte("version: 1\nrate: 12\nlifetimeMin: 1s\nlifetimeMax: 1s\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "cutscenes", "sub.cutscene.yaml"), []byte("version: 2\nkind: timeline\nscene: scenes/dungeon.scene.yaml\nlength: 2s\ntracks:\n  - kind: signal\n    markers:\n      - at: 500ms\n        name: sub_cue\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	extYAML := `# yaml-language-server: $schema=https://nsgo.games/schemas/cutscene.v2.json
+version: 2
+kind: timeline
+scene: scenes/dungeon.scene.yaml
+length: 6s
+tracks:
+  - id: sig
+    kind: signal
+    markers:
+      - id: m_gate
+        at: 1.5s
+        name: gate_open
+        args:
+          gate: north
+        onSkip: fire
+  - id: act
+    kind: activation
+    target: door
+    clips:
+      - id: c_act
+        start: 1s
+        duration: 3s
+  - id: anim
+    kind: animation
+    target: knight
+    clips:
+      - id: c_anim
+        start: 1s
+        duration: 2s
+        animation: anims/wave.anim.yaml
+        easeIn: 200ms
+        easeOut: 200ms
+        hold: true
+  - id: ctrl
+    kind: control
+    clips:
+      - id: c_sub
+        start: 0s
+        duration: 2s
+        cutscene: cutscenes/sub.cutscene.yaml
+      - id: c_fx
+        start: 2.5s
+        duration: 2s
+        particles: particles/sparks.particles.yaml
+  - id: lights
+    kind: editortest.lights
+    clips:
+      - id: c_light
+        start: 0s
+        duration: 4s
+        custom:
+          intensity: 0.8
+`
+	if err := os.WriteFile(filepath.Join(dir, "cutscenes", "extended.cutscene.yaml"), []byte(extYAML), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := ed.OpenCutsceneProjectFile("cutscenes/extended.cutscene.yaml"); err != nil {
+		t.Fatalf("OpenCutsceneProjectFile: %v", err)
+	}
+	if err := ed.CutsceneError(); err != nil {
+		t.Fatalf("CutsceneError() = %v, want nil", err)
+	}
+
+	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
+		rev := core.NewSignal[uint64](cx, 0)
+		unsub := ed.Subscribe(func() { rev.Set(rev.GetUntracked() + 1) })
+		cx.Cleanup(unsub)
+		return editor.CutscenePanelView(cx, ed, rev)
+	}, nsgotest.Size(1440, 900))
+	app.Settle()
+
+	for _, id := range []string{
+		"cutscene-marker-m_gate",
+		"cutscene-clip-c_act",
+		"cutscene-clip-c_anim",
+		"cutscene-clip-c_sub",
+		"cutscene-clip-c_fx",
+		"cutscene-clip-c_light",
+	} {
+		if !app.Exists("id:" + id) {
+			t.Errorf("timeline missing node %q", id)
+		}
+	}
+
+	// Click the signal marker and verify the marker inspector appears and playhead seeks to 1.5s.
+	app.Press("id:cutscene-marker-m_gate")
+	app.Settle()
+	if ed.CutsceneTime() != 1500*time.Millisecond {
+		t.Fatalf("CutsceneTime after marker press = %v, want 1.5s", ed.CutsceneTime())
+	}
+	if !app.Exists("id:cutscene-marker-inspector") || !app.Exists("id:cutscene-marker-args") {
+		t.Fatal("expected marker inspector and args card after selecting signal marker")
+	}
+
+	// Click the animation clip and verify extended card and easing row appear.
+	app.Press("id:cutscene-clip-c_anim")
+	app.Settle()
+	if !app.Exists("id:cutscene-ext-card") || !app.Exists("id:cutscene-easing-row") {
+		t.Fatal("expected extended clip card and easing row for animation clip")
+	}
+
+	// Click the custom track clip and verify extended card appears.
+	app.Press("id:cutscene-clip-c_light")
+	app.Settle()
+	if !app.Exists("id:cutscene-ext-card") {
+		t.Fatal("expected extended clip card for custom track clip")
+	}
+}

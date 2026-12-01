@@ -1723,13 +1723,21 @@ strings:
   contextMenu.subtitle: '{kind} · 图层 {layer}'
   contextMenu.topLevelNote: 顶层
   contextMenu.unlock: 解锁
+  cutscene.activationTarget: 目标：{target}
   cutscene.after: 修改后
+  cutscene.animationFile: 动画：{path}
+  cutscene.animationHold: 保持最终姿态
+  cutscene.animationRestore: 片段结束后恢复数值
   cutscene.before: 修改前
   cutscene.beforeBanner: 当前显示本次请求前的过场动画
+  cutscene.blendRamps: 缓入 {easeIn} · 缓出 {easeOut}
   cutscene.breadcrumbCutscenes: 过场动画
   cutscene.changeToggleLabel: '{action}：{title}'
   cutscene.clipLabel: '{name}，{start} 至 {end}'
   cutscene.close: 关闭
+  cutscene.controlCutscene: 嵌套过场动画：{path}
+  cutscene.controlParticles: 粒子：{path}
+  cutscene.customKind: 轨道类型：{kind}
   cutscene.defaultProject: 项目
   cutscene.duration: 时长
   cutscene.durationLonger: 延长 0.1 秒
@@ -1748,6 +1756,10 @@ strings:
   cutscene.lineNote: 文本保存在 {enPath} 和 {zhPath} 中；过场动画仅存储 ID。
   cutscene.linesHeader: 台词 · {path}
   cutscene.listItemLabel: 过场动画 {name}（{meta}）
+  cutscene.markerAt: 时间点 {time}
+  cutscene.markerLabel: '{name}（{time}）'
+  cutscene.markerOnSkipFire: 跳过时：触发
+  cutscene.markerOnSkipIgnore: 跳过时：忽略
   cutscene.missingChinese: （缺少中文文本）
   cutscene.missingEnglish: （缺少英文文本）
   cutscene.noDialogueLines: 此过场动画中无对话台词
@@ -1769,6 +1781,15 @@ strings:
   cutscene.start: 开始
   cutscene.startEarlier: 开始时间提前 0.1 秒
   cutscene.startLater: 开始时间延后 0.1 秒
+  cutscene.trackActivation: 激活
+  cutscene.trackActor: 角色
+  cutscene.trackAnimation: 动画
+  cutscene.trackCamera: 相机
+  cutscene.trackControl: 控制
+  cutscene.trackDialogue: 对话
+  cutscene.trackMusic: 音乐
+  cutscene.trackSignal: 信号
+  cutscene.trackSound: 音效
   cutscene.videoInfoMeta: 适配：{fit} · 可跳过：{skippable}
   cutscene.videoInfoTitle: 视频过场动画 · {source}
   cutscene.videoKind: 视频

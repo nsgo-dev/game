@@ -2,8 +2,10 @@ package editor
 
 import (
 	"fmt"
+	"maps"
 	"math"
 	"path"
+	"slices"
 	"strings"
 	"time"
 
@@ -933,79 +935,140 @@ func cutsceneTimelineDrawer(cx *core.Scope, p theme.Palette, ed *Editor, rev *co
 			},
 		}
 
-		// Track rows with positioned clips
+		// Track rows with positioned clips and signal markers
 		trackRows := make([]core.Node, 0, len(doc.Tracks))
 		for ti, tr := range doc.Tracks {
 			trackIdx := ti
 			track := tr
-			clipNodes := make([]core.Node, 0, len(track.Clips))
-			for ci, cl := range track.Clips {
-				clipIdx := ci
-				clip := cl
-				startSec := time.Duration(clip.Start).Seconds()
-				durSec := time.Duration(clip.Duration).Seconds()
-				cxPos := float32(startSec) * pxPerSec
-				cw := max(float32(20), float32(durSec)*pxPerSec-3)
-				clipLabel := cutsceneClipDisplayLabel(track.Kind, clip)
-				testID := fmt.Sprintf("cutscene-clip-%d-%d", trackIdx, clipIdx)
-				if clip.ID != "" {
-					testID = "cutscene-clip-" + clip.ID
-				}
-				clipNodes = append(clipNodes, core.View{
-					TestID: testID,
-					Role:   core.RoleButton,
-					Label: ed.T("cutscene.clipLabel",
-						l10n.Param("name", clipLabel),
-						l10n.Param("start", formatCutsceneSec(time.Duration(clip.Start))),
-						l10n.Param("end", formatCutsceneSec(time.Duration(clip.Start)+time.Duration(clip.Duration))),
-					),
-					OnPress: func(core.PressEvent) {
-						ed.SelectCutsceneClip(trackIdx, clipIdx)
-					},
-					Style: core.Style{
-						Position:     core.Absolute,
-						Left:         core.Pt(core.Points(cxPos)),
-						Top:          core.Pt(4),
-						Width:        core.Pt(core.Points(cw)),
-						Height:       core.Pt(28),
-						CornerRadius: 6,
-						Overflow:     core.Hidden,
-						FocusVisible: p.FocusRing(2),
-					},
-					Children: []core.Node{
-						// Canvas background with dashed (added/changed) or solid (selected/normal) border per Spec legend.
-						core.Canvas{
-							Style: core.Style{
-								Position: core.Absolute,
-								Top:      core.Pt(0),
-								Left:     core.Pt(0),
-								Right:    core.Pt(0),
-								Bottom:   core.Pt(0),
+			laneItems := make([]core.Node, 0, len(track.Clips)+len(track.Markers))
+			if track.Kind == cutscene.TrackSignal {
+				for mi, mk := range track.Markers {
+					markerIdx := mi
+					marker := mk
+					mxPos := float32(time.Duration(marker.At).Seconds()) * pxPerSec
+					if mxPos > cutsceneLaneW-24 {
+						mxPos = cutsceneLaneW - 24
+					}
+					testID := fmt.Sprintf("cutscene-marker-%d-%d", trackIdx, markerIdx)
+					if marker.ID != "" {
+						testID = "cutscene-marker-" + marker.ID
+					}
+					onSkipFire := marker.OnSkip == cutscene.SkipFire
+					laneItems = append(laneItems, core.View{
+						TestID: testID,
+						Role:   core.RoleButton,
+						Label: ed.T("cutscene.markerLabel",
+							l10n.Param("name", marker.Name),
+							l10n.Param("time", formatCutsceneSec(time.Duration(marker.At))),
+						),
+						OnPress: func(core.PressEvent) {
+							ed.SelectCutsceneMarker(trackIdx, markerIdx)
+						},
+						Style: core.Style{
+							Position:     core.Absolute,
+							Left:         core.Pt(core.Points(mxPos)),
+							Top:          core.Pt(6),
+							Height:       core.Pt(24),
+							Direction:    core.Row,
+							AlignItems:   core.AlignCenter,
+							Gap:          5,
+							Padding:      core.Symmetric(0, 7),
+							CornerRadius: 12,
+							Background:   ui.Alpha(p.Changed.Fg, 0.14),
+							BorderWidth:  1,
+							BorderColor:  p.Changed.Fg,
+							FocusVisible: p.FocusRing(2),
+						},
+						Children: []core.Node{
+							core.Canvas{
+								Style: core.Style{
+									Width:      core.Pt(8),
+									Height:     core.Pt(8),
+									FlexShrink: core.NoShrink,
+								},
+								Draw: func(d *core.Drawing, size core.Size) {
+									_ = rev.Get()
+									selT, selM, _, _, hasSel := ed.SelectedCutsceneMarker()
+									selected := hasSel && selT == trackIdx && selM == markerIdx
+									drawCutsceneSignalDiamond(d, size, p, onSkipFire, selected)
+								},
 							},
-							Draw: func(d *core.Drawing, size core.Size) {
-								_ = rev.Get()
-								selT, selC, _, _, hasSel := ed.SelectedCutsceneClip()
-								selected := hasSel && selT == trackIdx && selC == clipIdx
-								status := ed.CutsceneClipReviewStatus(trackIdx, clipIdx)
-								drawCutsceneClipBox(d, size, p, track.Kind, status, selected)
+							core.Text{
+								Content: marker.Name,
+								Style:   core.Style{FontSize: 10.5, FontWeight: 500, Color: p.TextPrimary},
 							},
 						},
-						core.View{
-							Style: core.Style{
-								Width:          core.Pct(100),
-								Height:         core.Pct(100),
-								Padding:        core.Symmetric(0, 7),
-								JustifyContent: core.JustifyCenter,
+					})
+				}
+			} else {
+				for ci, cl := range track.Clips {
+					clipIdx := ci
+					clip := cl
+					startSec := time.Duration(clip.Start).Seconds()
+					durSec := time.Duration(clip.Duration).Seconds()
+					cxPos := float32(startSec) * pxPerSec
+					cw := max(float32(20), float32(durSec)*pxPerSec-3)
+					clipLabel := cutsceneClipDisplayLabel(track.Kind, clip)
+					testID := fmt.Sprintf("cutscene-clip-%d-%d", trackIdx, clipIdx)
+					if clip.ID != "" {
+						testID = "cutscene-clip-" + clip.ID
+					}
+					laneItems = append(laneItems, core.View{
+						TestID: testID,
+						Role:   core.RoleButton,
+						Label: ed.T("cutscene.clipLabel",
+							l10n.Param("name", clipLabel),
+							l10n.Param("start", formatCutsceneSec(time.Duration(clip.Start))),
+							l10n.Param("end", formatCutsceneSec(time.Duration(clip.Start)+time.Duration(clip.Duration))),
+						),
+						OnPress: func(core.PressEvent) {
+							ed.SelectCutsceneClip(trackIdx, clipIdx)
+						},
+						Style: core.Style{
+							Position:     core.Absolute,
+							Left:         core.Pt(core.Points(cxPos)),
+							Top:          core.Pt(4),
+							Width:        core.Pt(core.Points(cw)),
+							Height:       core.Pt(28),
+							CornerRadius: 6,
+							Overflow:     core.Hidden,
+							FocusVisible: p.FocusRing(2),
+						},
+						Children: []core.Node{
+							// Canvas background with dashed (added/changed) or solid (selected/normal) border per Spec legend.
+							core.Canvas{
+								Style: core.Style{
+									Position: core.Absolute,
+									Top:      core.Pt(0),
+									Left:     core.Pt(0),
+									Right:    core.Pt(0),
+									Bottom:   core.Pt(0),
+								},
+								Draw: func(d *core.Drawing, size core.Size) {
+									_ = rev.Get()
+									selT, selC, _, _, hasSel := ed.SelectedCutsceneClip()
+									selected := hasSel && selT == trackIdx && selC == clipIdx
+									status := ed.CutsceneClipReviewStatus(trackIdx, clipIdx)
+									drawCutsceneClipBox(d, size, p, track.Kind, clip, status, selected)
+								},
 							},
-							Children: []core.Node{
-								core.Text{
-									Content: clipLabel,
-									Style:   core.Style{FontSize: 11, Color: p.TextSecondary},
+							core.View{
+								Style: core.Style{
+									Width:          core.Pct(100),
+									Height:         core.Pct(100),
+									Padding:        core.Symmetric(0, 7),
+									JustifyContent: core.JustifyCenter,
+								},
+								Children: []core.Node{
+									core.Text{
+										Content: clipLabel,
+										Style:   core.Style{FontSize: 11, Color: p.TextSecondary},
+									},
 								},
 							},
 						},
-					},
-				})
+					})
+				}
 			}
 
 			trackRows = append(trackRows, core.View{
@@ -1025,7 +1088,7 @@ func cutsceneTimelineDrawer(cx *core.Scope, p theme.Palette, ed *Editor, rev *co
 						},
 						Children: []core.Node{
 							core.Text{
-								Content: trackDisplayName(track),
+								Content: localizedTrackDisplayName(ed, track),
 								Style:   core.Style{FontSize: 12, Color: p.TextMuted},
 							},
 						},
@@ -1036,7 +1099,7 @@ func cutsceneTimelineDrawer(cx *core.Scope, p theme.Palette, ed *Editor, rev *co
 							Width:    core.Pt(core.Points(cutsceneLaneW)),
 							Height:   core.Pt(core.Points(cutsceneTrackH)),
 						},
-						Children: clipNodes,
+						Children: laneItems,
 					},
 				},
 			})
@@ -1386,7 +1449,7 @@ func cutsceneClipInspector(cx *core.Scope, p theme.Palette, ed *Editor, rev *cor
 									if !ok {
 										return ""
 									}
-									return trackDisplayName(tr)
+									return localizedTrackDisplayName(ed, tr)
 								},
 								Style: core.Style{FontSize: 12, Color: p.TextFaint},
 							},
@@ -1420,12 +1483,12 @@ func cutsceneClipInspector(cx *core.Scope, p theme.Palette, ed *Editor, rev *cor
 						func() { ed.report(ed.AdjustCutsceneClipDuration(-100 * time.Millisecond)) },
 						func() { ed.report(ed.AdjustCutsceneClipDuration(100 * time.Millisecond)) },
 					),
-					// Easing row (Camera and Actor tracks)
+					// Easing row (Camera, Actor, Animation and Custom tracks)
 					core.Show{
 						When: func() bool {
 							_ = rev.Get()
 							_, _, _, tr, ok := ed.SelectedCutsceneClip()
-							return ok && (tr.Kind == cutscene.TrackCamera || tr.Kind == cutscene.TrackActor)
+							return ok && cutsceneTrackSupportsEasing(tr.Kind)
 						},
 						Then: func(cx *core.Scope) core.Node {
 							return core.View{
@@ -1523,6 +1586,86 @@ func cutsceneClipInspector(cx *core.Scope, p theme.Palette, ed *Editor, rev *cor
 							}
 						},
 					},
+					// Extended clip details card (Activation, Animation, Control, Custom tracks)
+					core.Show{
+						When: func() bool {
+							_ = rev.Get()
+							_, _, _, tr, ok := ed.SelectedCutsceneClip()
+							if !ok {
+								return false
+							}
+							return tr.Kind == cutscene.TrackActivation || tr.Kind == cutscene.TrackAnimation || tr.Kind == cutscene.TrackControl || !cutscene.IsBuiltinTrackKind(tr.Kind)
+						},
+						Then: func(cx *core.Scope) core.Node {
+							return core.Dynamic(func(cx *core.Scope) core.Node {
+								_ = rev.Get()
+								_, _, cl, tr, ok := ed.SelectedCutsceneClip()
+								if !ok {
+									return nil
+								}
+								var lines []string
+								switch tr.Kind {
+								case cutscene.TrackActivation:
+									lines = append(lines, ed.T("cutscene.activationTarget", l10n.Param("target", tr.Target)))
+								case cutscene.TrackAnimation:
+									lines = append(lines, ed.T("cutscene.activationTarget", l10n.Param("target", tr.Target)))
+									lines = append(lines, ed.T("cutscene.animationFile", l10n.Param("path", cl.Animation)))
+									if cl.EaseIn > 0 || cl.EaseOut > 0 {
+										lines = append(lines, ed.T("cutscene.blendRamps",
+											l10n.Param("easeIn", formatCutsceneSecCompact(time.Duration(cl.EaseIn))),
+											l10n.Param("easeOut", formatCutsceneSecCompact(time.Duration(cl.EaseOut))),
+										))
+									}
+									if cl.Hold {
+										lines = append(lines, ed.T("cutscene.animationHold"))
+									} else {
+										lines = append(lines, ed.T("cutscene.animationRestore"))
+									}
+								case cutscene.TrackControl:
+									if cl.Cutscene != "" {
+										lines = append(lines, ed.T("cutscene.controlCutscene", l10n.Param("path", cl.Cutscene)))
+									}
+									if cl.Particles != "" {
+										lines = append(lines, ed.T("cutscene.controlParticles", l10n.Param("path", cl.Particles)))
+									}
+									effTarget := cl.Target
+									if effTarget == "" {
+										effTarget = tr.Target
+									}
+									if effTarget != "" {
+										lines = append(lines, ed.T("cutscene.activationTarget", l10n.Param("target", effTarget)))
+									}
+								default:
+									lines = append(lines, ed.T("cutscene.customKind", l10n.Param("kind", string(tr.Kind))))
+									if tr.Target != "" {
+										lines = append(lines, ed.T("cutscene.activationTarget", l10n.Param("target", tr.Target)))
+									}
+									for _, k := range slices.Sorted(maps.Keys(cl.Custom)) {
+										lines = append(lines, fmt.Sprintf("%s: %v", k, cl.Custom[k]))
+									}
+								}
+								nodes := make([]core.Node, 0, len(lines))
+								for _, l := range lines {
+									nodes = append(nodes, core.Text{
+										Content: l,
+										Style:   core.Style{FontSize: 11.5, Color: p.TextSecondary},
+									})
+								}
+								return core.View{
+									TestID: "cutscene-ext-card",
+									Style: core.Style{
+										Padding:      core.All(12),
+										Gap:          5,
+										CornerRadius: 12,
+										Background:   p.Raised,
+										BorderWidth:  1,
+										BorderColor:  p.LineRaised,
+									},
+									Children: nodes,
+								}
+							})
+						},
+					},
 					// Review-joined edit hint
 					core.Show{
 						When: func() bool {
@@ -1545,13 +1688,88 @@ func cutsceneClipInspector(cx *core.Scope, p theme.Palette, ed *Editor, rev *cor
 			}
 		},
 		Else: func(cx *core.Scope) core.Node {
-			return core.View{
-				Style: core.Style{Padding: core.All(16)},
-				Children: []core.Node{
-					core.Text{
-						Content: ed.T("cutscene.emptyInspector"),
-						Style:   core.Style{FontSize: 12, Color: p.TextFaint},
-					},
+			return core.Show{
+				When: func() bool {
+					_ = rev.Get()
+					_, _, _, _, ok := ed.SelectedCutsceneMarker()
+					return ok
+				},
+				Then: func(cx *core.Scope) core.Node {
+					return core.Dynamic(func(cx *core.Scope) core.Node {
+						_ = rev.Get()
+						_, _, m, tr, ok := ed.SelectedCutsceneMarker()
+						if !ok {
+							return nil
+						}
+						skipText := ed.T("cutscene.markerOnSkipIgnore")
+						if m.OnSkip == cutscene.SkipFire {
+							skipText = ed.T("cutscene.markerOnSkipFire")
+						}
+						children := []core.Node{
+							ui.HStack{
+								Gap: 8,
+								Children: []core.Node{
+									core.Text{
+										TestID:  "cutscene-sel-marker-title",
+										Content: m.Name,
+										Style:   core.Style{FontSize: 14, FontWeight: 600, Color: p.TextPrimary},
+									},
+									core.Text{
+										TestID:  "cutscene-sel-marker-track",
+										Content: localizedTrackDisplayName(ed, tr),
+										Style:   core.Style{FontSize: 12, Color: p.TextFaint},
+									},
+								},
+							},
+							core.Text{
+								TestID:  "cutscene-sel-marker-at",
+								Content: ed.T("cutscene.markerAt", l10n.Param("time", formatCutsceneSec(time.Duration(m.At)))),
+								Style:   core.Style{FontSize: 12, Color: p.TextSecondary},
+							},
+							core.Text{
+								TestID:  "cutscene-sel-marker-skip",
+								Content: skipText,
+								Style:   core.Style{FontSize: 12, Color: p.TextSecondary},
+							},
+						}
+						if len(m.Args) > 0 {
+							argNodes := make([]core.Node, 0, len(m.Args))
+							for _, k := range slices.Sorted(maps.Keys(m.Args)) {
+								argNodes = append(argNodes, core.Text{
+									Content: fmt.Sprintf("%s: %v", k, m.Args[k]),
+									Style:   core.Style{FontSize: 11.5, Color: p.TextSecondary},
+								})
+							}
+							children = append(children, core.View{
+								TestID: "cutscene-marker-args",
+								Style: core.Style{
+									Padding:      core.All(10),
+									Gap:          4,
+									CornerRadius: 10,
+									Background:   p.Raised,
+									BorderWidth:  1,
+									BorderColor:  p.LineRaised,
+								},
+								Children: argNodes,
+							})
+						}
+						return core.View{
+							TestID:   "cutscene-marker-inspector",
+							Style:    core.Style{Padding: core.All(14), Gap: 8},
+							Children: children,
+						}
+					})
+				},
+				Else: func(cx *core.Scope) core.Node {
+					return core.View{
+						Style: core.Style{Padding: core.All(16)},
+						Children: []core.Node{
+							core.Text{
+								Content: ed.T("cutscene.emptyInspector"),
+								Style:   core.Style{FontSize: 12, Color: p.TextFaint},
+							},
+						},
+					}
 				},
 			}
 		},
@@ -1824,7 +2042,31 @@ func drawCutsceneThumb(d *core.Drawing, size core.Size, p theme.Palette, sample 
 	}
 }
 
-func drawCutsceneClipBox(d *core.Drawing, size core.Size, p theme.Palette, kind cutscene.TrackKind, status CutsceneChangeKind, selected bool) {
+func drawCutsceneSignalDiamond(d *core.Drawing, size core.Size, p theme.Palette, onSkipFire, selected bool) {
+	w, h := float32(size.Width), float32(size.Height)
+	if w <= 0 || h <= 0 {
+		return
+	}
+	cx, cy := w*0.5, h*0.5
+	r := min(cx, cy) - 0.5
+	col := p.Changed.Fg
+	if selected {
+		col = p.Accent.Fg
+	} else if onSkipFire {
+		col = p.Added.Fg
+	}
+	d.Save()
+	d.SetFillColor(col).BeginPath().
+		MoveTo(cx, cy-r).
+		LineTo(cx+r, cy).
+		LineTo(cx, cy+r).
+		LineTo(cx-r, cy).
+		ClosePath().
+		Fill()
+	d.Restore()
+}
+
+func drawCutsceneClipBox(d *core.Drawing, size core.Size, p theme.Palette, kind cutscene.TrackKind, cl cutscene.Clip, status CutsceneChangeKind, selected bool) {
 	w, h := float32(size.Width), float32(size.Height)
 	if w <= 0 || h <= 0 {
 		return
@@ -1835,12 +2077,48 @@ func drawCutsceneClipBox(d *core.Drawing, size core.Size, p theme.Palette, kind 
 		fill = ui.Alpha(p.Accent.Fg, 0.10)
 	case cutscene.TrackSound, cutscene.TrackMusic:
 		fill = ui.Alpha(p.Added.Fg, 0.10)
+	case cutscene.TrackActivation:
+		fill = ui.Alpha(p.Added.Fg, 0.16)
+	case cutscene.TrackAnimation:
+		fill = ui.Alpha(p.Changed.Fg, 0.14)
+	case cutscene.TrackControl:
+		fill = ui.Alpha(p.Accent.Fg, 0.15)
+	default:
+		if !cutscene.IsBuiltinTrackKind(kind) {
+			fill = ui.Alpha(p.Accent.Fg, 0.08)
+		}
 	}
 	if status == CutsceneChangeAdded {
 		fill = ui.Alpha(p.Added.Fg, 0.12)
 	}
 	d.Save()
 	d.SetFillColor(fill).BeginPath().RoundRect(0, 0, w, h, 6).Fill()
+
+	// Draw subtle ease-in / ease-out blend wedges on animation and custom clips.
+	if (kind == cutscene.TrackAnimation || !cutscene.IsBuiltinTrackKind(kind)) && cl.Duration > 0 {
+		durSec := time.Duration(cl.Duration).Seconds()
+		if cl.EaseIn > 0 {
+			inW := min(w*0.45, float32(time.Duration(cl.EaseIn).Seconds()/durSec)*w)
+			if inW > 2 {
+				d.SetStrokeColor(ui.Alpha(p.Changed.Fg, 0.55)).SetLineWidth(1).
+					BeginPath().MoveTo(1, h-2).LineTo(inW, 2).Stroke()
+			}
+		}
+		if cl.EaseOut > 0 {
+			outW := min(w*0.45, float32(time.Duration(cl.EaseOut).Seconds()/durSec)*w)
+			if outW > 2 {
+				d.SetStrokeColor(ui.Alpha(p.Changed.Fg, 0.55)).SetLineWidth(1).
+					BeginPath().MoveTo(w-outW, 2).LineTo(w-1, h-2).Stroke()
+			}
+		}
+	}
+	// Draw a crisp top accent bar for control clips and left accent bar for custom tracks.
+	if kind == cutscene.TrackControl {
+		d.SetFillColor(ui.Alpha(p.Accent.Fg, 0.45)).FillRect(4, 1, max(0, w-8), 2)
+	} else if !cutscene.IsBuiltinTrackKind(kind) {
+		d.SetFillColor(ui.Alpha(p.Accent.Fg, 0.65)).FillRect(1, 4, 2.5, max(0, h-8))
+	}
+
 	switch {
 	case selected:
 		d.SetStrokeColor(p.Accent.Fg).SetLineWidth(1.5).BeginPath().RoundRect(0.75, 0.75, w-1.5, h-1.5, 6).Stroke()

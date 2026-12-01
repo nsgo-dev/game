@@ -367,11 +367,7 @@ func (p *Player) end(reason Reason, err error, notify bool) {
 		pb.tl.onStateHook = nil
 		pb.tl.target.OnDone = nil
 		if reason == Skipped {
-			pb.tl.playing = false
-			pb.tl.started = false
-			pb.tl.done = true
-			pb.tl.applyFinalForSkip()
-			pb.tl.finish(Skipped, false)
+			pb.tl.skipQuiet()
 		} else {
 			pb.tl.stopQuiet()
 		}

@@ -163,6 +163,7 @@ type cutsceneEditorState struct {
 	err             error
 	selTrack        int
 	selClip         int
+	selMarker       int
 	thumbs          []CutsceneThumbSample
 	review          *cutsceneReviewState
 	locEnPath       string
@@ -690,8 +691,38 @@ func (e *Editor) SelectCutsceneClip(trackIdx, clipIdx int) {
 	}
 	e.cutscene.selTrack = trackIdx
 	e.cutscene.selClip = clipIdx
+	e.cutscene.selMarker = -1
 	e.cutscene.structRev++
 	e.notify()
+}
+
+// SelectedCutsceneMarker returns the currently selected track index, marker index, marker and track on a signal track.
+func (e *Editor) SelectedCutsceneMarker() (trackIdx, markerIdx int, marker cutscene.Marker, track cutscene.Track, ok bool) {
+	doc := e.effectiveCutsceneDoc()
+	if doc == nil {
+		return -1, -1, cutscene.Marker{}, cutscene.Track{}, false
+	}
+	ti, mi := e.cutscene.selTrack, e.cutscene.selMarker
+	if ti < 0 || ti >= len(doc.Tracks) || mi < 0 || mi >= len(doc.Tracks[ti].Markers) {
+		return -1, -1, cutscene.Marker{}, cutscene.Track{}, false
+	}
+	return ti, mi, doc.Tracks[ti].Markers[mi], doc.Tracks[ti], true
+}
+
+// SelectCutsceneMarker selects the signal marker at (trackIdx, markerIdx) on the displayed cutscene timeline and seeks the playhead to its timestamp.
+func (e *Editor) SelectCutsceneMarker(trackIdx, markerIdx int) {
+	doc := e.effectiveCutsceneDoc()
+	if doc == nil {
+		return
+	}
+	if trackIdx < 0 || trackIdx >= len(doc.Tracks) || markerIdx < 0 || markerIdx >= len(doc.Tracks[trackIdx].Markers) {
+		return
+	}
+	e.cutscene.selTrack = trackIdx
+	e.cutscene.selClip = -1
+	e.cutscene.selMarker = markerIdx
+	e.cutscene.structRev++
+	e.SeekCutscene(time.Duration(doc.Tracks[trackIdx].Markers[markerIdx].At))
 }
 
 // SelectCutsceneClipByID selects the clip with the given clip ID on the displayed cutscene timeline.
@@ -705,6 +736,7 @@ func (e *Editor) SelectCutsceneClipByID(clipID string) bool {
 			if doc.Tracks[ti].Clips[ci].ID == clipID {
 				e.cutscene.selTrack = ti
 				e.cutscene.selClip = ci
+				e.cutscene.selMarker = -1
 				e.cutscene.structRev++
 				e.notify()
 				return true
@@ -897,7 +929,11 @@ func (e *Editor) SetCutsceneClipTiming(trackIdx, clipIdx int, start, dur time.Du
 	return nil
 }
 
-// SetCutsceneClipEasing updates the Easing of the clip at (trackIdx, clipIdx) on a camera or actor track.
+func cutsceneTrackSupportsEasing(kind cutscene.TrackKind) bool {
+	return kind == cutscene.TrackCamera || kind == cutscene.TrackActor || kind == cutscene.TrackAnimation || !cutscene.IsBuiltinTrackKind(kind)
+}
+
+// SetCutsceneClipEasing updates the Easing of the clip at (trackIdx, clipIdx) on a camera, actor, animation or custom track.
 func (e *Editor) SetCutsceneClipEasing(trackIdx, clipIdx int, easing cutscene.Easing) error {
 	if e == nil {
 		return errors.New("editor: nil editor")
@@ -913,8 +949,8 @@ func (e *Editor) SetCutsceneClipEasing(trackIdx, clipIdx int, easing cutscene.Ea
 		return fmt.Errorf("editor: cutscene clip (%d, %d) out of range", trackIdx, clipIdx)
 	}
 	tr := doc.Tracks[trackIdx]
-	if tr.Kind != cutscene.TrackCamera && tr.Kind != cutscene.TrackActor {
-		return fmt.Errorf("editor: easing is only valid on camera and actor tracks, not %s", tr.Kind)
+	if !cutsceneTrackSupportsEasing(tr.Kind) {
+		return fmt.Errorf("editor: easing is not valid on %s tracks", tr.Kind)
 	}
 	if e.cutscene.review != nil {
 		tk := trackIdentity(doc.Tracks, trackIdx)
@@ -925,8 +961,8 @@ func (e *Editor) SetCutsceneClipEasing(trackIdx, clipIdx int, easing cutscene.Ea
 			return fmt.Errorf("editor: cutscene clip (%d, %d) not present in After view", trackIdx, clipIdx)
 		}
 		atr := afterDoc.Tracks[ati]
-		if atr.Kind != cutscene.TrackCamera && atr.Kind != cutscene.TrackActor {
-			return fmt.Errorf("editor: easing is only valid on camera and actor tracks, not %s", atr.Kind)
+		if !cutsceneTrackSupportsEasing(atr.Kind) {
+			return fmt.Errorf("editor: easing is not valid on %s tracks", atr.Kind)
 		}
 		cl := atr.Clips[aci]
 		key := tk + "\x00" + ck
@@ -1904,10 +1940,14 @@ func (e *Editor) refreshCutscenePreview() {
 		return
 	}
 	cat := e.effectiveCutsceneCatalog()
+	projFS := e.cutsceneProjectFS()
+	relPath := e.cutsceneRelPath()
 	player, err := cutscene.NewTimelinePlayer(*doc, cutscene.TimelineTarget{
-		Scene:   built,
-		Catalog: cat,
-		Locale:  "en",
+		Scene:        built,
+		Catalog:      cat,
+		Locale:       "en",
+		FS:           projFS,
+		CutscenePath: relPath,
 	})
 	if err != nil {
 		e.cutscene.err = err
@@ -1927,7 +1967,11 @@ func (e *Editor) refreshCutscenePreview() {
 				}
 			}
 		}
-		if thumbPlayer, err := cutscene.NewTimelinePlayer(*doc, cutscene.TimelineTarget{Doc: thumbScene}); err == nil {
+		if thumbPlayer, err := cutscene.NewTimelinePlayer(*doc, cutscene.TimelineTarget{
+			Doc:          thumbScene,
+			FS:           projFS,
+			CutscenePath: relPath,
+		}); err == nil {
 			var actorIDs []string
 			for _, tr := range doc.Tracks {
 				if tr.Kind == cutscene.TrackActor && tr.Target != "" {
@@ -1984,6 +2028,25 @@ func (e *Editor) cutsceneTargetSceneDoc(c *cutscene.Cutscene) (*sceneformat.Scen
 	return e.Doc, nil
 }
 
+func (e *Editor) cutsceneProjectFS() fs.FS {
+	if e == nil || e.ProjectPath == "" {
+		return nil
+	}
+	return os.DirFS(filepath.Dir(e.ProjectPath))
+}
+
+func (e *Editor) cutsceneRelPath() string {
+	if e == nil || e.cutscene.meta.path == "" {
+		return ""
+	}
+	if e.ProjectPath != "" {
+		if rel, err := filepath.Rel(filepath.Dir(e.ProjectPath), e.cutscene.meta.path); err == nil && !strings.HasPrefix(rel, "..") {
+			return filepath.ToSlash(rel)
+		}
+	}
+	return filepath.ToSlash(e.cutscene.meta.path)
+}
+
 func sceneHasCutsceneTargets(doc *sceneformat.SceneDoc, c *cutscene.Cutscene) bool {
 	if doc == nil || c == nil {
 		return false
@@ -1996,10 +2059,10 @@ func sceneHasCutsceneTargets(doc *sceneformat.SceneDoc, c *cutscene.Cutscene) bo
 		})
 	}
 	for _, tr := range c.Tracks {
-		if tr.Kind == cutscene.TrackActor && !ids[tr.Target] {
+		if tr.Target != "" && !ids[tr.Target] {
 			return false
 		}
-		if tr.Kind == cutscene.TrackCamera {
+		if tr.Kind == cutscene.TrackCamera || tr.Kind == cutscene.TrackControl {
 			for _, cl := range tr.Clips {
 				if cl.Target != "" && !ids[cl.Target] {
 					return false
@@ -2011,7 +2074,7 @@ func sceneHasCutsceneTargets(doc *sceneformat.SceneDoc, c *cutscene.Cutscene) bo
 }
 
 func (e *Editor) selectFirstCutsceneClip(doc *cutscene.Cutscene) {
-	e.cutscene.selTrack, e.cutscene.selClip = -1, -1
+	e.cutscene.selTrack, e.cutscene.selClip, e.cutscene.selMarker = -1, -1, -1
 	if doc == nil {
 		return
 	}
@@ -2019,6 +2082,13 @@ func (e *Editor) selectFirstCutsceneClip(doc *cutscene.Cutscene) {
 		if len(doc.Tracks[ti].Clips) > 0 {
 			e.cutscene.selTrack = ti
 			e.cutscene.selClip = 0
+			return
+		}
+	}
+	for ti := range doc.Tracks {
+		if len(doc.Tracks[ti].Markers) > 0 {
+			e.cutscene.selTrack = ti
+			e.cutscene.selMarker = 0
 			return
 		}
 	}
@@ -2538,7 +2608,7 @@ func applyManualClipEdits(tr *cutscene.Track, tk string, edits map[string]cutsce
 		if ed, ok := edits[tk+"\x00"+ck]; ok {
 			tr.Clips[ci].Start = ed.start
 			tr.Clips[ci].Duration = ed.duration
-			if tr.Kind == cutscene.TrackCamera || tr.Kind == cutscene.TrackActor {
+			if cutsceneTrackSupportsEasing(tr.Kind) {
 				tr.Clips[ci].Easing = ed.easing
 			}
 			changed = true
@@ -2565,6 +2635,9 @@ func trackIdentity(tracks []cutscene.Track, idx int) string {
 	if tr.Kind == cutscene.TrackActor && tr.Target != "" {
 		return "actor:" + tr.Target
 	}
+	if tr.Kind == cutscene.TrackActivation && tr.Target != "" {
+		return "activation:" + tr.Target
+	}
 	occ := 0
 	for i := range idx {
 		if tracks[i].ID == "" && tracks[i].Kind == tr.Kind {
@@ -2586,6 +2659,13 @@ func clipIdentity(tr cutscene.Track, cl cutscene.Clip, idx int) string {
 		return "line:" + cl.Line
 	case cutscene.TrackSound, cutscene.TrackMusic:
 		return fmt.Sprintf("audio:%s:%d", cl.Source, idx)
+	case cutscene.TrackAnimation:
+		return fmt.Sprintf("anim:%s:%d", cl.Animation, idx)
+	case cutscene.TrackControl:
+		if cl.Cutscene != "" {
+			return fmt.Sprintf("cutscene:%s:%d", cl.Cutscene, idx)
+		}
+		return fmt.Sprintf("particles:%s:%d", cl.Particles, idx)
 	default:
 		return fmt.Sprintf("idx:%d", idx)
 	}
@@ -2595,7 +2675,7 @@ func trackDisplayName(tr cutscene.Track) string {
 	if tr.Name != "" {
 		return tr.Name
 	}
-	if tr.Kind == cutscene.TrackActor && tr.Target != "" {
+	if (tr.Kind == cutscene.TrackActor || tr.Kind == cutscene.TrackActivation || tr.Kind == cutscene.TrackAnimation) && tr.Target != "" {
 		return tr.Target
 	}
 	switch tr.Kind {
@@ -2609,7 +2689,52 @@ func trackDisplayName(tr cutscene.Track) string {
 		return "Sound"
 	case cutscene.TrackMusic:
 		return "Music"
+	case cutscene.TrackSignal:
+		return "Signals"
+	case cutscene.TrackActivation:
+		return "Activation"
+	case cutscene.TrackAnimation:
+		return "Animation"
+	case cutscene.TrackControl:
+		return "Control"
 	default:
+		if spec, ok := cutscene.LookupTrackKind(tr.Kind); ok && spec.Label != "" {
+			return spec.Label
+		}
+		return string(tr.Kind)
+	}
+}
+
+func localizedTrackDisplayName(ed *Editor, tr cutscene.Track) string {
+	if tr.Name != "" {
+		return tr.Name
+	}
+	if (tr.Kind == cutscene.TrackActor || tr.Kind == cutscene.TrackActivation || tr.Kind == cutscene.TrackAnimation) && tr.Target != "" {
+		return tr.Target
+	}
+	switch tr.Kind {
+	case cutscene.TrackCamera:
+		return ed.T("cutscene.trackCamera")
+	case cutscene.TrackActor:
+		return ed.T("cutscene.trackActor")
+	case cutscene.TrackDialogue:
+		return ed.T("cutscene.trackDialogue")
+	case cutscene.TrackSound:
+		return ed.T("cutscene.trackSound")
+	case cutscene.TrackMusic:
+		return ed.T("cutscene.trackMusic")
+	case cutscene.TrackSignal:
+		return ed.T("cutscene.trackSignal")
+	case cutscene.TrackActivation:
+		return ed.T("cutscene.trackActivation")
+	case cutscene.TrackAnimation:
+		return ed.T("cutscene.trackAnimation")
+	case cutscene.TrackControl:
+		return ed.T("cutscene.trackControl")
+	default:
+		if spec, ok := cutscene.LookupTrackKind(tr.Kind); ok && spec.Label != "" {
+			return spec.Label
+		}
 		return string(tr.Kind)
 	}
 }
@@ -2704,6 +2829,24 @@ func cutsceneClipDisplayLabel(kind cutscene.TrackKind, cl cutscene.Clip) string 
 			return fmt.Sprintf("%s · fade in %s", base, formatCutsceneSecCompact(time.Duration(cl.FadeIn)))
 		}
 		return base
+	case cutscene.TrackActivation:
+		return "Active"
+	case cutscene.TrackAnimation:
+		base := strings.TrimSuffix(path.Base(cl.Animation), path.Ext(cl.Animation))
+		if cl.Hold {
+			return base + " · hold"
+		}
+		return base
+	case cutscene.TrackControl:
+		if cl.Cutscene != "" {
+			return strings.TrimSuffix(path.Base(cl.Cutscene), path.Ext(cl.Cutscene))
+		}
+		return strings.TrimSuffix(path.Base(cl.Particles), path.Ext(cl.Particles))
+	default:
+		if cl.ID != "" {
+			return cl.ID
+		}
+		return string(kind)
 	}
 	return cl.ID
 }
@@ -2742,6 +2885,20 @@ func cloneCutsceneTrack(tr cutscene.Track) cutscene.Track {
 			cp.Clips[i] = cloneCutsceneClip(tr.Clips[i])
 		}
 	}
+	if tr.Markers != nil {
+		cp.Markers = make([]cutscene.Marker, len(tr.Markers))
+		for i := range tr.Markers {
+			cp.Markers[i] = cloneCutsceneMarker(tr.Markers[i])
+		}
+	}
+	return cp
+}
+
+func cloneCutsceneMarker(m cutscene.Marker) cutscene.Marker {
+	cp := m
+	if m.Args != nil {
+		cp.Args = cloneCutsceneAnyMap(m.Args)
+	}
 	return cp
 }
 
@@ -2754,7 +2911,33 @@ func cloneCutsceneClip(cl cutscene.Clip) cutscene.Clip {
 	cp.Zoom = cloneFloat32Ptr(cl.Zoom)
 	cp.Speed = cloneFloat32Ptr(cl.Speed)
 	cp.Volume = cloneFloat32Ptr(cl.Volume)
+	if cl.Custom != nil {
+		cp.Custom = cloneCutsceneAnyMap(cl.Custom)
+	}
 	return cp
+}
+
+func cloneCutsceneAnyMap(m map[string]any) map[string]any {
+	out := make(map[string]any, len(m))
+	for k, v := range m {
+		out[k] = cloneCutsceneAny(v)
+	}
+	return out
+}
+
+func cloneCutsceneAny(v any) any {
+	switch val := v.(type) {
+	case map[string]any:
+		return cloneCutsceneAnyMap(val)
+	case []any:
+		out := make([]any, len(val))
+		for i, item := range val {
+			out[i] = cloneCutsceneAny(item)
+		}
+		return out
+	default:
+		return v
+	}
 }
 
 func cloneClipEdits(m map[string]cutsceneClipEdit) map[string]cutsceneClipEdit {

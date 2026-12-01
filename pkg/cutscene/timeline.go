@@ -3,12 +3,15 @@ package cutscene
 import (
 	"errors"
 	"fmt"
+	"io/fs"
 	"math"
 	"time"
 
 	"github.com/nsgo-dev/game/pkg/camera"
 	"github.com/nsgo-dev/game/pkg/l10n"
 	"github.com/nsgo-dev/game/pkg/math3d"
+	"github.com/nsgo-dev/game/pkg/particles"
+	"github.com/nsgo-dev/game/pkg/resource"
 	"github.com/nsgo-dev/game/pkg/scene3d"
 	"github.com/nsgo-dev/game/pkg/sceneformat"
 	"github.com/nsgo-dev/game/pkg/scenemodel"
@@ -45,6 +48,16 @@ type TimelineTarget struct {
 	Mixer *sound.Mixer
 	// AudioSource maps a clip's Source path to an audio.Source when playing through Mixer; when nil, audio.Source{URI: source} is used.
 	AudioSource func(source string) audio.Source
+	// FS, when non-nil, reads animation resources, nested cutscene files and particle definitions referenced by animation and control tracks when their dedicated loader callback is nil.
+	FS fs.FS
+	// CutscenePath optionally records this cutscene's project-relative path so self-referential nested cutscenes are detected as cycles immediately.
+	CutscenePath string
+	// LoadAnimation, when non-nil, loads a *resource.Animation for an "animation" track clip; when nil, FS is read and parsed with resource.ParseAs[*resource.Animation].
+	LoadAnimation func(path string) (*resource.Animation, error)
+	// LoadCutscene, when non-nil, loads a nested Cutscene for a "control" track cutscene clip; when nil, FS is read and parsed with Parse.
+	LoadCutscene func(path string) (Cutscene, error)
+	// LoadParticles, when non-nil, loads a particles.Config for a "control" track particle clip; when nil, FS is read and parsed with particles.UnmarshalConfigYAML.
+	LoadParticles func(path string) (particles.Config, error)
 	// OnActorState is called whenever an actor track's active state changes (and with "" when leaving a state clip).
 	OnActorState func(actorID, state string)
 	// OnDialogue is called whenever the active dialogue line changes.
@@ -55,6 +68,12 @@ type TimelineTarget struct {
 	OnMusic func(clip Clip, group string, volume float32)
 	// OnMusicStop is called when an active music clip ends or the cutscene ends, skips or stops.
 	OnMusicStop func(clip Clip, fadeOut time.Duration)
+	// OnSignal is called once when Update crosses a signal track marker (never during Seek), and in timeline order when Skip is called for unfired markers with onSkip: fire.
+	OnSignal func(name string, args map[string]any)
+	// OnActivation is called whenever an activation track's target visibility changes.
+	OnActivation func(target string, active bool)
+	// OnControlParticles is called when a control track's particle emitter becomes active or inactive (allowing the game to bind an atlas/frames or observe lifecycle).
+	OnControlParticles func(clip Clip, emitter *particles.Emitter, active bool)
 	// OnDone is called once when the cutscene finishes, is skipped or is stopped.
 	OnDone func(Result)
 	// Director, when non-nil, automatically receives a cutscene VirtualCamera while the timeline plays and disables it on finish, skip, stop, or reset so the Director blends back to gameplay.
@@ -91,14 +110,23 @@ type TimelinePlayer struct {
 	docObjects   map[string]*sceneformat.ObjectDoc
 
 	// Initial scene state captured at construction so Seek and Reset are exact and repeatable.
-	initActors map[string]vec2
-	initCam    camPose
-	hadCam     bool
+	initActors  map[string]vec2
+	initObjects map[string]*objectSnapshot
+	initCam     camPose
+	hadCam      bool
 
 	// Tracks grouped by kind for fast evaluation.
-	actorTracks map[string]*Track
-	actorOrder  []string
-	camTracks   []*Track
+	actorTracks      map[string]*Track
+	actorOrder       []string
+	camTracks        []*Track
+	activationTracks map[string]*Track
+	activationOrder  []string
+	animCache        map[string]*resource.Animation
+	animClips        []animClipRuntime
+	nestedCutscenes  []nestedCutsceneRuntime
+	controlParticles []*particleControlRuntime
+	customClips      []*customClipRuntime
+	touchedOrder     []string
 
 	// Live playback state.
 	playing     bool
@@ -108,14 +136,16 @@ type TimelinePlayer struct {
 	elapsed     time.Duration
 	skippable   bool
 
-	curActors   map[string]vec2
-	actorStates map[string]string
-	curCam      camPose
-	hasCamPose  bool
-	dialogue    DialogueLine
+	curActors        map[string]vec2
+	actorStates      map[string]string
+	activationActive map[string]bool
+	curCam           camPose
+	hasCamPose       bool
+	dialogue         DialogueLine
 
-	// Audio trigger tracking indexed by [trackIndex][clipIndex].
+	// Audio and signal trigger tracking indexed by [trackIndex][itemIndex].
 	fired       [][]bool
+	markerFired [][]bool
 	playingMus  []*activeMusic
 	onStateHook func()
 	// poseGen increments on every applyPose, Reset and finish so a re-entrant callback (Skip/Stop/Seek/Reset) aborts the stale outer applyPose without overwriting the newer state.
@@ -144,6 +174,17 @@ type TimelinePlayer struct {
 
 // NewTimelinePlayer validates c as a timeline cutscene, resolves its scene objects against target.Scene, target.Scene3D or target.Doc (when provided), snapshots initial poses and returns a player positioned at time 0.
 func NewTimelinePlayer(c Cutscene, target TimelineTarget) (*TimelinePlayer, error) {
+	nesting := &nestingState{
+		visited: make(map[string]bool),
+	}
+	if root := cleanNestedPath(target.CutscenePath); root != "" {
+		nesting.visited[root] = true
+		nesting.chain = []string{root}
+	}
+	return newTimelinePlayer(c, target, nesting)
+}
+
+func newTimelinePlayer(c Cutscene, target TimelineTarget, nesting *nestingState) (*TimelinePlayer, error) {
 	if err := check(c); err != nil {
 		return nil, err
 	}
@@ -158,6 +199,7 @@ func NewTimelinePlayer(c Cutscene, target TimelineTarget) (*TimelinePlayer, erro
 		builtObjects: make(map[string]*sceneformat.BuiltObject),
 		docObjects:   make(map[string]*sceneformat.ObjectDoc),
 		initActors:   make(map[string]vec2),
+		initObjects:  make(map[string]*objectSnapshot),
 		actorTracks:  make(map[string]*Track),
 		curActors:    make(map[string]vec2),
 		actorStates:  make(map[string]string),
@@ -179,6 +221,7 @@ func NewTimelinePlayer(c Cutscene, target TimelineTarget) (*TimelinePlayer, erro
 					p.docObjects[id] = bo.Doc
 					p.initActors[id] = vec2{x: bo.Doc.X, y: bo.Doc.Y}
 					p.curActors[id] = vec2{x: bo.Doc.X, y: bo.Doc.Y}
+					p.initObjects[id] = snapshotObjectDoc(bo.Doc)
 				}
 			}
 			if target.Scene.Camera != nil {
@@ -198,6 +241,7 @@ func NewTimelinePlayer(c Cutscene, target TimelineTarget) (*TimelinePlayer, erro
 					p.docObjects[o.ID] = o
 					p.initActors[o.ID] = vec2{x: o.X, y: o.Y}
 					p.curActors[o.ID] = vec2{x: o.X, y: o.Y}
+					p.initObjects[o.ID] = snapshotObjectDoc(o)
 					return true
 				})
 			}
@@ -217,6 +261,8 @@ func NewTimelinePlayer(c Cutscene, target TimelineTarget) (*TimelinePlayer, erro
 		}
 		p.curCam = p.initCam
 	}
+
+	hasScene := hasScene2D || (p.mode3D && (target.Doc != nil || (target.Scene3D != nil && (target.Scene3D.Built != nil || target.Scene3D.Node != nil || target.Scene3D.Doc != nil))))
 
 	// Validate 2D object targets against the scene and group tracks.
 	for ti := range p.c.Tracks {
@@ -243,6 +289,9 @@ func NewTimelinePlayer(c Cutscene, target TimelineTarget) (*TimelinePlayer, erro
 			}
 			p.camTracks = append(p.camTracks, tr)
 		}
+	}
+	if err := p.initExtendedTracks(hasScene, nesting); err != nil {
+		return nil, err
 	}
 	if target.Director != nil {
 		pri := target.CutscenePriority
@@ -337,7 +386,7 @@ func (p *TimelinePlayer) Play() {
 		}
 		p.dirVCam.SetEnabled(true)
 	}
-	p.applyPose(p.elapsed, true)
+	p.applyPose(p.elapsed, true, true)
 	p.notifyHook()
 }
 
@@ -350,10 +399,11 @@ func (p *TimelinePlayer) Pause() {
 	p.notifyHook()
 }
 
-// Reset rewinds to time 0, restores initial actor and camera poses, stops active cutscene music and clears done state.
+// Reset rewinds to time 0, restores initial actor, object and camera poses, stops active cutscene music and clears done state.
 func (p *TimelinePlayer) Reset() {
 	p.poseGen++
 	p.stopAllMusic(0)
+	p.stopAllNestedMusic(0)
 	p.playing = false
 	p.started = false
 	p.done = false
@@ -366,6 +416,7 @@ func (p *TimelinePlayer) Reset() {
 	for ti := range p.fired {
 		clear(p.fired[ti])
 	}
+	p.resetExtendedTracks()
 	if p.mode3D {
 		p.reset3D()
 	} else {
@@ -412,11 +463,23 @@ func (p *TimelinePlayer) Update(dt time.Duration) {
 		p.skippable = true
 	}
 
-	p.applyPose(p.elapsed, true)
+	p.applyPose(p.elapsed, true, false)
+	if !p.playing || p.done {
+		return
+	}
+	p.stepNestedCutscenes(prev, p.elapsed, firstStep)
+	if !p.playing || p.done {
+		return
+	}
+	p.syncDialogue(p.elapsed, true)
 	if !p.playing || p.done {
 		return
 	}
 	p.fireAudio(prev, p.elapsed, firstStep)
+	if !p.playing || p.done {
+		return
+	}
+	p.fireSignals(prev, p.elapsed, firstStep)
 	if !p.playing || p.done {
 		return
 	}
@@ -427,7 +490,7 @@ func (p *TimelinePlayer) Update(dt time.Duration) {
 	}
 }
 
-// Seek jumps directly to timestamp at (clamped to [0, Length]) and applies all actor, camera and dialogue states deterministically without firing sound, music or completion callbacks.
+// Seek jumps directly to timestamp at (clamped to [0, Length]) and applies all actor, animation, activation, control, camera, dialogue and custom track states deterministically without firing signals, sound, music or completion callbacks.
 func (p *TimelinePlayer) Seek(at time.Duration) {
 	if at < 0 {
 		at = 0
@@ -437,11 +500,12 @@ func (p *TimelinePlayer) Seek(at time.Duration) {
 	}
 	p.elapsed = at
 	p.skippable = p.c.Skippable && at >= time.Duration(p.c.SkipAfter)
-	p.applyPose(at, true)
+	p.applyPose(at, true, true)
 	p.notifyHook()
 }
 
 // Skip ends playback with Skipped if the cutscene is playing and CanSkip reports true, applying the timeline's final poses deterministically (including BlendOut) while reporting the timestamp at which the player skipped.
+// Any unfired signal markers with onSkip: fire (including those in nested cutscenes) fire in timeline order before OnDone.
 func (p *TimelinePlayer) Skip() bool {
 	if !p.CanSkip() {
 		return false
@@ -457,7 +521,7 @@ func (p *TimelinePlayer) Skip() bool {
 
 // applyFinalForSkip applies the timeline's final poses at p.length without firing audio or changing p.elapsed.
 func (p *TimelinePlayer) applyFinalForSkip() {
-	p.applyPose(p.length, true)
+	p.applyPose(p.length, true, true)
 }
 
 // Stop ends playback with Stopped regardless of Skippable, reporting whether the cutscene was active (playing or paused mid-cutscene).
@@ -477,6 +541,18 @@ func (p *TimelinePlayer) stopQuiet() {
 	p.finish(Stopped, false)
 }
 
+// skipQuiet ends playback with Skipped without invoking OnDone, applying final poses and firing any unfired onSkip: fire markers.
+func (p *TimelinePlayer) skipQuiet() {
+	if !p.playing && p.done {
+		return
+	}
+	p.playing = false
+	p.started = false
+	p.done = true
+	p.applyFinalForSkip()
+	p.finish(Skipped, false)
+}
+
 func (p *TimelinePlayer) finish(reason Reason, notify bool) {
 	p.poseGen++
 	p.playing = false
@@ -488,7 +564,11 @@ func (p *TimelinePlayer) finish(reason Reason, notify bool) {
 		}
 		p.dirVCam.SetEnabled(false)
 	}
+	if reason == Skipped {
+		p.fireSkipSignals()
+	}
 	p.stopAllMusic(0)
+	p.stopAllNestedMusic(0)
 	if p.dialogue.Active {
 		p.dialogue = DialogueLine{}
 		if p.target.OnDialogue != nil {
@@ -507,15 +587,34 @@ func (p *TimelinePlayer) notifyHook() {
 	}
 }
 
-// applyPose evaluates all actor, camera and dialogue tracks purely at timestamp at.
-func (p *TimelinePlayer) applyPose(at time.Duration, notify bool) {
+// applyPose evaluates all pose tracks purely at timestamp at.
+func (p *TimelinePlayer) applyPose(at time.Duration, notify, fromSeek bool) {
 	p.poseGen++
 	gen := p.poseGen
 	if p.mode3D {
 		p.applyPose3D(at, notify, gen)
+		if p.poseGen != gen {
+			return
+		}
+		p.evalControlParticles(at, notify)
+		if p.poseGen != gen {
+			return
+		}
+		if fromSeek {
+			p.seekNestedCutscenes(at)
+			if p.poseGen != gen {
+				return
+			}
+		}
+		p.evalCustomTracks(at)
 		return
 	}
-	// 1. Evaluate actors first so camera tracks can follow/pan to their live positions.
+	// 0. Restore base snapshots for objects touched by animation or activation tracks.
+	for _, id := range p.touchedOrder {
+		p.restoreObjectSnapshot(id)
+	}
+
+	// 1. Evaluate actors first so animations and camera tracks see live actor positions.
 	for _, id := range p.actorOrder {
 		pos, state := p.evalActor(id, at)
 		p.curActors[id] = pos
@@ -531,7 +630,19 @@ func (p *TimelinePlayer) applyPose(at time.Duration, notify bool) {
 		}
 	}
 
-	// 2. Evaluate camera tracks.
+	// 2. Evaluate animation tracks (blending over base/actor poses with easeIn/easeOut weights).
+	alphaWritten := p.evalAnimations(at)
+
+	// 3. Evaluate activation tracks (controlling visibility during clips).
+	p.evalActivations(at, notify, alphaWritten)
+
+	// 4. Evaluate control tracks (particles always sync here; nested cutscenes seek here when fromSeek is true, and step in stepNestedCutscenes during Update).
+	p.evalControlParticles(at, notify)
+	if fromSeek {
+		p.seekNestedCutscenes(at)
+	}
+
+	// 5. Evaluate camera tracks.
 	if len(p.camTracks) > 0 {
 		cam := p.evalCamera(at)
 		p.curCam = cam
@@ -539,7 +650,16 @@ func (p *TimelinePlayer) applyPose(at time.Duration, notify bool) {
 		p.writeCamera(cam)
 	}
 
-	// 3. Evaluate dialogue tracks.
+	// 6. Evaluate dialogue tracks (when fromSeek is true; during Update, syncDialogue runs after stepNestedCutscenes so nested dialogue is visible too).
+	if fromSeek {
+		p.syncDialogue(at, notify)
+	}
+
+	// 7. Evaluate custom registered tracks.
+	p.evalCustomTracks(at)
+}
+
+func (p *TimelinePlayer) syncDialogue(at time.Duration, notify bool) {
 	dl := p.evalDialogue(at)
 	if dl != p.dialogue {
 		p.dialogue = dl
@@ -751,6 +871,16 @@ func (p *TimelinePlayer) evalDialogue(at time.Duration) DialogueLine {
 					Text:    text,
 					Active:  true,
 				}
+			}
+		}
+	}
+	for i := range p.nestedCutscenes {
+		nc := &p.nestedCutscenes[i]
+		start := time.Duration(nc.clip.Start)
+		end := start + time.Duration(nc.clip.Duration)
+		if at >= start && (at < end || (at == p.length && end == p.length)) {
+			if dl := nc.player.ActiveDialogue(); dl.Active {
+				return dl
 			}
 		}
 	}

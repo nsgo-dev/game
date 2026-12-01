@@ -93,7 +93,7 @@
           "type": "string"
         },
         "easing": {
-          "description": "Easing is the interpolation curve for motion and camera pans: \"linear\" (default), \"easeIn\", \"easeOut\", \"easeInOut\" or \"hold\".",
+          "description": "Easing is the interpolation curve for motion, camera pans and blend ramps: \"linear\" (default), \"easeIn\", \"easeOut\", \"easeInOut\" or \"hold\".",
           "type": "string",
           "enum": [
             "linear",
@@ -123,7 +123,7 @@
           ]
         },
         "target": {
-          "description": "Target is the scene object ID a camera clip holds on, pans to, follows, looks at, orbits or activates (\"useCamera\").",
+          "description": "Target is the scene object ID a camera clip holds on, pans to, follows, looks at, orbits or activates (\"useCamera\"), or an optional target object ID for a particle control clip.",
           "type": "string"
         },
         "fromX": {
@@ -151,13 +151,13 @@
           "maximum": 3.4028234663852886e+38
         },
         "offsetX": {
-          "description": "OffsetX is an optional horizontal 2D camera offset applied when holding on, panning to or following a target object.",
+          "description": "OffsetX is an optional horizontal 2D offset applied on camera clips or particle control clips.",
           "type": "number",
           "minimum": -3.4028234663852886e+38,
           "maximum": 3.4028234663852886e+38
         },
         "offsetY": {
-          "description": "OffsetY is an optional vertical 2D camera offset applied when holding on, panning to or following a target object.",
+          "description": "OffsetY is an optional vertical 2D offset applied on camera clips or particle control clips.",
           "type": "number",
           "minimum": -3.4028234663852886e+38,
           "maximum": 3.4028234663852886e+38
@@ -364,6 +364,35 @@
         "loop": {
           "description": "Loop repeats a music clip until its duration ends.",
           "type": "boolean"
+        },
+        "animation": {
+          "description": "Animation is the project-relative path to a resource.Animation file played by an \"animation\" track clip.",
+          "type": "string"
+        },
+        "easeIn": {
+          "description": "EaseIn is the blend-in duration at the start of an \"animation\" or custom track clip, as a Go duration string such as \"200ms\".",
+          "type": "string"
+        },
+        "easeOut": {
+          "description": "EaseOut is the blend-out duration at the end of an \"animation\" or custom track clip, as a Go duration string such as \"200ms\".",
+          "type": "string"
+        },
+        "hold": {
+          "description": "Hold keeps the clip's final pose after an \"animation\" or custom track clip ends instead of restoring the pre-clip values.",
+          "type": "boolean"
+        },
+        "cutscene": {
+          "description": "Cutscene is the project-relative path to a nested timeline cutscene file played by a \"control\" track clip.",
+          "type": "string"
+        },
+        "particles": {
+          "description": "Particles is the project-relative path to a 2D particle emitter YAML definition played by a \"control\" track clip.",
+          "type": "string"
+        },
+        "custom": {
+          "description": "Custom holds arbitrary structured fields validated and consumed by a game-registered custom track kind, encoded in deterministic sorted key order.",
+          "type": "object",
+          "additionalProperties": {}
         }
       },
       "required": [
@@ -372,8 +401,51 @@
       ],
       "additionalProperties": false
     },
+    "Marker": {
+      "description": "Marker is one timed signal cue on a \"signal\" timeline track.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "description": "ID optionally identifies the marker for tools and editors; non-empty marker IDs must be unique within the cutscene.",
+          "type": "string"
+        },
+        "at": {
+          "description": "At is when the marker fires on the timeline, as a Go duration string such as \"4.2s\".",
+          "type": "string"
+        },
+        "name": {
+          "description": "Name is the signal name delivered to TimelineTarget.OnSignal, such as \"gate_open\".",
+          "type": "string",
+          "minLength": 1
+        },
+        "args": {
+          "description": "Args are optional named scalar arguments (string, finite number or boolean) passed to OnSignal, encoded in sorted key order.",
+          "type": "object",
+          "additionalProperties": {
+            "type": [
+              "boolean",
+              "number",
+              "string"
+            ]
+          }
+        },
+        "onSkip": {
+          "description": "OnSkip controls whether an unfired marker fires when the player skips the cutscene: \"ignore\" (default) or \"fire\".",
+          "type": "string",
+          "enum": [
+            "ignore",
+            "fire"
+          ]
+        }
+      },
+      "required": [
+        "at",
+        "name"
+      ],
+      "additionalProperties": false
+    },
     "Track": {
-      "description": "Track is one lane on a timeline cutscene (camera, actor, dialogue, sound or music) holding timed clips.",
+      "description": "Track is one lane on a timeline cutscene (camera, actor, dialogue, sound, music, signal, activation, animation, control or a registered custom kind) holding timed clips or signal markers.",
       "type": "object",
       "properties": {
         "id": {
@@ -385,18 +457,12 @@
           "type": "string"
         },
         "kind": {
-          "description": "Kind selects what the track's clips drive: \"camera\", \"actor\", \"dialogue\", \"sound\" or \"music\".",
+          "description": "Kind selects what the track drives: \"camera\", \"actor\", \"dialogue\", \"sound\", \"music\", \"signal\", \"activation\", \"animation\", \"control\" or a registered \"<namespace>.<name>\" track kind.",
           "type": "string",
-          "enum": [
-            "camera",
-            "actor",
-            "dialogue",
-            "sound",
-            "music"
-          ]
+          "minLength": 1
         },
         "target": {
-          "description": "Target is the scene object ID an actor track drives; required for \"actor\" tracks and omitted on other track kinds.",
+          "description": "Target is the scene object ID driven by an \"actor\", \"activation\" or \"animation\" track (required for those kinds), or an optional target object ID on a \"control\" or custom track.",
           "type": "string"
         },
         "group": {
@@ -404,10 +470,17 @@
           "type": "string"
         },
         "clips": {
-          "description": "Clips are the timed clips on this track, in non-decreasing start order.",
+          "description": "Clips are the timed clips on this track, in non-decreasing start order. Omitted on \"signal\" tracks.",
           "type": "array",
           "items": {
             "$ref": "#/definitions/Clip"
+          }
+        },
+        "markers": {
+          "description": "Markers are the timed signal cues on a \"signal\" track, in non-decreasing time order. Omitted on non-signal tracks.",
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/Marker"
           }
         }
       },

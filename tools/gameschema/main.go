@@ -942,6 +942,16 @@ func generate(root string) ([]schemaFile, error) {
 				s.Required = append(s.Required, "source")
 			}
 		}
+		if f.url == cutscene.SchemaURLV2 {
+			if marker := s.Definitions["Marker"]; marker != nil {
+				if args := marker.Property("args"); args != nil {
+					// Args is a map[string]any, which Reflect allows any value in, but cutscene.Validate accepts only scalars.
+					args.AdditionalProperties = &jsonschema.Schema{
+						Types: []jsonschema.Type{jsonschema.TypeBoolean, jsonschema.TypeNumber, jsonschema.TypeString},
+					}
+				}
+			}
+		}
 		if f.url == modding.SchemaURL {
 			if !slices.Contains(s.Required, "entry") {
 				s.Required = append(s.Required, "entry")

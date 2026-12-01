@@ -1,6 +1,6 @@
 # cutscene
 
-`game/cutscene` 在游戏里播放预渲染的视频过场动画与引擎内时间轴过场动画，既可以放在场景之中，也可以放在两个场景之间。视频过场动画在 NSGo 自带的视频视图（`core.Video`）中覆盖播放，播放期间暂停 `Loop` 和 `Mixer`。时间轴过场动画在 `game.Loop` 固定步长上针对 2D `sceneformat.BuiltScene` / `sceneformat.SceneDoc` 或 3D `scenemodel.Built` / `scene3d.Node` 场景（`TimelineTarget.Scene3D`）确定性地运行，驱动相机、角色、骨骼动画状态（`anim3d`）、本地化对白、音效和音乐轨道。两种过场动画均可跳过，并在结束时回调游戏。
+`game/cutscene` 在游戏里播放预渲染的视频过场动画与引擎内时间轴过场动画，既可以放在场景之中，也可以放在两个场景之间。视频过场动画在 NSGo 自带的视频视图（`core.Video`）中覆盖播放，播放期间暂停 `Loop` 和 `Mixer`。时间轴过场动画在 `game.Loop` 固定步长上针对 2D `sceneformat.BuiltScene` / `sceneformat.SceneDoc` 或 3D `scenemodel.Built` / `scene3d.Node` 场景（`TimelineTarget.Scene3D`）确定性地运行，驱动相机、角色、骨骼动画状态（`anim3d`）、本地化对白、音效、音乐、信号标记、激活开关、动画片段、控制轨道（嵌套过场动画与粒子）以及游戏注册的自定义轨道。两种过场动画均可跳过，并在结束时回调游戏。
 
 ```go
 import "github.com/nsgo-dev/game/pkg/cutscene"
@@ -140,6 +140,11 @@ tracks:
 | `dialogue` | `id`、`name`、`kind`、`clips` | `line`（必填的本地化键——文本只存放在 l10n 表中，不内联），可选 `speaker`。 |
 | `sound` | `id`、`name`、`kind`，可选 `group`（默认 `sfx`）、`clips` | `source`（音频路径或 URI），可选 `group`、`volume`（`[0, 1]`）。 |
 | `music` | `id`、`name`、`kind`，可选 `group`（默认 `music`）、`clips` | `source`，可选 `group`、`volume`（`[0, 1]`）、`fadeIn`、`fadeOut`、`loop`。 |
+| `signal` | `id`、`name`、`kind`、`markers` | 信号标记包含 `at`、`name`、可选标量 `args`（确定性键序）与可选 `onSkip`（默认 `ignore`，或 `fire`）。 |
+| `activation` | `id`、`name`、`kind`、`target`（场景对象 ID）、`clips` | 仅包含时间字段（`start`、`duration`）；目标对象仅在片段期间可见。 |
+| `animation` | `id`、`name`、`kind`、`target`（场景对象 ID）、`clips` | `animation`（`resource.Animation` 文件路径），可选 `easeIn`、`easeOut`、`easing` 与 `hold`（为 `false` 时在片段结束后恢复原值）。 |
+| `control` | `id`、`name`、`kind`，可选 `target`、`clips` | 在 `cutscene`（嵌套时间轴过场动画路径，防循环且上限为 `MaxNestingDepth`）与 `particles`（2D 粒子定义路径，可选片段 `target`、`offsetX`、`offsetY`）中二选一。 |
+| `<namespace>.<name>` | `id`、`name`、`kind`，可选 `target`、`clips` | 通过 `cutscene.RegisterTrackKind(spec)` 注册；片段参数写在 `custom:` 下（确定性键序），可选 `easeIn`、`easeOut`、`easing` 与 `hold`。 |
 
 ### 3D 时间轴过场动画（版本 4+ 场景）
 
@@ -195,7 +200,73 @@ tracks:
         crossfade: 200ms
 ```
 
-`cutscene.Parse(data)` 严格读取两个版本的文件，拒绝未知键、第二个 YAML 文档、不支持的版本、版本 1 中的时间轴字段、混用视频与时间轴字段、在同一过场动画中混用 2D 与 3D 专属动作、非音效轨道上重叠的片段、非有限数值以及为负数或非字符串的时长。`cutscene.Encode(c)` 输出规范的 2 空格 YAML（版本 2 文件首行写入 `SchemaCommentV2`，版本 1 输出保持不变），读入再写回逐字节一致。在代码中构造的过场动画可以把 `Version` 留为 0。
+`cutscene.Parse(data)` 严格读取两个版本的文件，拒绝未知键、第二个 YAML 文档、不支持的版本、版本 1 中的时间轴字段、混用视频与时间轴字段、在同一过场动画中混用 2D 与 3D 专属动作、非音效轨道上重叠的片段（除非自定义轨道声明了 `AllowOverlap`）、未注册的自定义轨道类型（错误信息指明类型名与命名空间前缀）、非有限数值以及为负数或非字符串的时长。`cutscene.Encode(c)` 输出规范的 2 空格 YAML（版本 2 文件首行写入 `SchemaCommentV2`，版本 1 输出保持不变），读入再写回逐字节一致。在代码中构造的过场动画可以把 `Version` 留为 0。
+
+### 信号标记、激活、动画片段、控制与自定义轨道
+
+```yaml
+# yaml-language-server: $schema=https://nsgo.games/schemas/cutscene.v2.json
+version: 2
+kind: timeline
+scene: scenes/level_01.scene.yaml
+length: 6s
+skippable: true
+tracks:
+  - id: signals
+    kind: signal
+    markers:
+      - at: 1.5s
+        name: gate_open
+        args:
+          gate: north
+          loud: true
+        onSkip: fire
+  - id: door_vis
+    kind: activation
+    target: door
+    clips:
+      - start: 1.5s
+        duration: 4.5s
+  - id: knight_wave
+    kind: animation
+    target: knight
+    clips:
+      - start: 2s
+        duration: 2.5s
+        animation: anims/knight_wave.anim.yaml
+        easeIn: 250ms
+        easeOut: 250ms
+        hold: false
+  - id: fx
+    kind: control
+    target: door
+    clips:
+      - start: 1.5s
+        duration: 2s
+        particles: particles/sparks.particles.yaml
+      - start: 3.5s
+        duration: 2.5s
+        cutscene: cutscenes/door_reveal.cutscene.yaml
+```
+
+- **信号轨道（`kind: signal`）**：`Update` 跨过每个标记时按全局时间顺序触发一次 `TimelineTarget.OnSignal(name, args)`；`Seek` 不会触发信号。玩家跳过过场动画（`TimelinePlayer.Skip` 或 `Player.Skip`）时，尚未触发且设置了 `onSkip: fire` 的标记（包含嵌套过场动画中的标记）会按时间顺序补发，确保世界状态变更依然生效；`Stop` 不会触发它们。
+- **激活轨道（`kind: activation`）**：目标对象仅在播放时间位于片段内时可见，调用 `Reset` 会恢复初始透明度。可通过 `TimelineTarget.OnActivation(target, active)` 或 `tl.ObjectActive(target)` 同步非精灵节点的可见性。
+- **动画轨道（`kind: animation`）**：以片段局部时间播放由 `TimelineTarget.LoadAnimation` 或 `TimelineTarget.FS` 加载的 `resource.Animation`，支持 `easeIn` / `easeOut` 权重混合；除非设置 `hold: true`，片段结束后自动恢复对象原值。
+- **控制轨道（`kind: control`）**：按时间同步播放嵌套的时间轴过场动画（`cutscene:`）或确定性 2D 粒子定义（`particles:`），并完整支持 `Seek` 拖动。嵌套过场动画在静态检查与运行时均禁止循环引用并限制最大深度为 `cutscene.MaxNestingDepth`。调用 `tl.DrawParticles(d)` 或 `tl.ActiveParticleEmitters()` 渲染当前活跃的粒子片段。
+- **游戏注册轨道（`cutscene.RegisterTrackKind`）**：注册带命名空间的自定义轨道（如 `"mygame.lights"`），其 `TrackKindSpec.New(ctx)` 工厂会在 `Parse`/`Validate` 阶段校验 `ctx.Clip.Custom`，并返回实现 `TrackEvaluator`（`Evaluate(t, weight)`，可选 `TrackResetter`）的求值器。加载包含未注册命名空间轨道的文件时，会明确报错并指出缺失的轨道类型与命名空间。
+
+```go
+err := cutscene.RegisterTrackKind(cutscene.TrackKindSpec{
+	Kind:  "mygame.lights",
+	Label: "Lights",
+	New: func(ctx cutscene.TrackClipContext) (cutscene.TrackEvaluator, error) {
+		intensity, _ := ctx.Clip.Custom["intensity"].(float64)
+		return cutscene.TrackEvaluatorFunc(func(t time.Duration, weight float64) {
+			setStageLight(intensity * weight)
+		}), nil
+	},
+})
+```
 
 ## 播放时间轴过场动画
 
@@ -260,12 +331,13 @@ player.Step(dt)
 `game check`（`tooling/assetcheck` 包）会检查项目中的每个 `*.cutscene.yaml` / `*.cutscene.yml` 文件：
 
 - 解析并校验过场动画格式。
-- 校验 `scene`（如有）及每个项目相对路径的视频或音频 `source` 文件是否存在。
-- 校验每个角色轨道的 `target`、相机片段的 `target` 与 `path` 是否存在于引用场景（含继承和实例化的场景）中，且 `useCamera` 指向 3D 相机对象、`dolly` / `move3d` 的 `path` 指向 `Path3D` 对象。
+- 校验 `scene`（如有）及每个项目相对路径的视频、音频、动画、嵌套过场动画与粒子文件是否存在且解析合法。
+- 校验每个角色、相机、激活、动画、控制与自定义轨道的 `target`（以及 `dolly` / `move3d` 的 `path`）是否存在于引用场景（含继承和实例化的场景）中，且 `useCamera` 指向 3D 相机对象、`dolly` / `move3d` 的 `path` 指向 `Path3D` 对象。
 - 拒绝在 3D 场景中使用 2D 专属动作（`hold`、`pan`、`follow`、`walk`、`drop`、`patrol`），以及在 2D 或版本低于 4 的场景中使用 3D 专属动作（`shot`、`move`、`orbit`、`dolly`、`useCamera`、`move3d`），并在报错中指明片段。
+- 检测嵌套过场动画的递归循环引用及超过 `cutscene.MaxNestingDepth` 的嵌套深度。
 - 校验每个对白片段的 `line` ID 是否存在于项目的 YAML 本地化字符串表（`l10n.ParseYAML`）中，缺失时报告精确的文件与行号。
 
-`tooling/refs`（`game mv` 与 `game index`）会跟踪 `*.cutscene.yaml` 中的 `scene`、项目相对路径的视频 `source` 与时间轴音频 `source`，在移动场景或音频资源时原地重写过场动画中的路径引用。
+`tooling/refs`（`game mv` 与 `game index`）会跟踪 `*.cutscene.yaml` 中的 `scene`、项目相对路径的视频 `source`、时间轴音频 `source`、动画 `animation`、嵌套 `cutscene` 与粒子 `particles` 路径，在移动资源时原地重写过场动画中的路径引用。
 
 ## 播放视频过场动画
 

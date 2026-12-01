@@ -840,7 +840,7 @@ func TestCutsceneSchemasShapeAndValidation(t *testing.T) {
 			t.Errorf("Cutscene.%s has no description", p.Name)
 		}
 	}
-	for _, name := range []string{"Track", "Clip"} {
+	for _, name := range []string{"Track", "Clip", "Marker"} {
 		def := s2.Definitions[name]
 		if def == nil || def.Description == "" {
 			t.Fatalf("definition %s = %+v, want one with a description", name, def)
@@ -877,10 +877,57 @@ func TestCutsceneSchemasShapeAndValidation(t *testing.T) {
 	if err := s1.ValidateYAML([]byte("version: 1\nsource: asset:a.mp4\nblendOut: 500ms\n")); err == nil {
 		t.Fatal("v1 cutscene schema accepted blendOut")
 	}
+	extendedV2 := `version: 2
+kind: timeline
+length: 6s
+tracks:
+  - kind: signal
+    markers:
+      - at: 1s
+        name: gate_open
+        args:
+          open: true
+          count: 2
+        onSkip: fire
+  - kind: activation
+    target: door
+    clips:
+      - start: 0s
+        duration: 2s
+  - kind: animation
+    target: knight
+    clips:
+      - start: 1s
+        duration: 2s
+        animation: anims/wave.anim.yaml
+        easeIn: 200ms
+        easeOut: 200ms
+        hold: true
+  - kind: control
+    clips:
+      - start: 2s
+        duration: 2s
+        cutscene: cutscenes/sub.cutscene.yaml
+      - start: 4s
+        duration: 2s
+        particles: particles/sparks.particles.yaml
+  - kind: mygame.lights
+    clips:
+      - start: 0s
+        duration: 3s
+        custom:
+          intensity: 0.8
+          color: '#ffcc88'
+`
+	if err := s2.ValidateYAML([]byte(extendedV2)); err != nil {
+		t.Fatalf("v2 schema refused extended cutscene YAML: %v", err)
+	}
 	for _, bad := range []string{
 		"version: 2\nkind: audio\nlength: 5s\n",
 		"version: 2\nkind: timeline\nlength: 5s\nunknownKey: true\n",
-		"version: 2\nkind: timeline\nlength: 5s\ntracks:\n  - kind: lights\n",
+		"version: 2\nkind: timeline\nlength: 5s\ntracks:\n  - kind: \"\"\n",
+		"version: 2\nkind: timeline\nlength: 5s\ntracks:\n  - kind: signal\n    markers:\n      - at: 1s\n        name: gate_open\n        onSkip: maybe\n",
+		"version: 2\nkind: timeline\nlength: 5s\ntracks:\n  - kind: signal\n    markers:\n      - at: 1s\n        name: gate_open\n        args:\n          list: [1, 2]\n",
 		"version: 2\nkind: timeline\nlength: 5s\ntracks:\n  - kind: dialogue\n    clips:\n      - start: 0s\n        duration: 1s\n        line: intro.01\n        text: inline\n",
 		"version: 2\nkind: timeline\nlength: 5\n",
 	} {
