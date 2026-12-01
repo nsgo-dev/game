@@ -207,7 +207,7 @@ func TestJobsClockRewindAndSetBackForwardAbuse(t *testing.T) {
 
 func TestJobsTrustedClockAndStartErrors(t *testing.T) {
 	now := time.Date(2026, 3, 14, 10, 0, 0, 0, time.UTC)
-	jobs := Jobs{Clock: func() time.Time { return now }}
+	jobs := Jobs{Clock: TimeFunc(func() time.Time { return now })}
 
 	if err := jobs.Start("", time.Minute, time.Time{}); !errors.Is(err, ErrInvalidJob) {
 		t.Fatalf("empty id err = %v, want ErrInvalidJob", err)
@@ -227,6 +227,10 @@ func TestJobsTrustedClockAndStartErrors(t *testing.T) {
 		t.Fatalf("Remaining via Clock = %v, want 10m", got)
 	}
 	now = now.Add(10 * time.Minute)
+	// SpeedUp consults Clock and rejects a job that has already finished.
+	if jobs.SpeedUp("forge", time.Minute) {
+		t.Fatal("SpeedUp succeeded on job already finished according to Clock")
+	}
 	done := jobs.Collect(time.Time{})
 	if len(done) != 1 || done[0].ID != "forge" {
 		t.Fatalf("Collect via Clock = %+v, want [forge]", done)
@@ -348,6 +352,8 @@ func TestJobsStateRejectsInvalidInputs(t *testing.T) {
 		{"wrong version", "version: 2\n"},
 		{"unknown field", "version: 1\nextra: true\n"},
 		{"unknown job field", "version: 1\njobs:\n  - id: a\n    start: 2026-03-14T10:00:00Z\n    duration: 5m\n    extra: 1\n"},
+		{"missing duration", "version: 1\njobs:\n  - id: a\n    start: 2026-03-14T10:00:00Z\n"},
+		{"null duration", "version: 1\njobs:\n  - id: a\n    start: 2026-03-14T10:00:00Z\n    duration: null\n"},
 		{"duplicate id", "version: 1\njobs:\n  - id: a\n    start: 2026-03-14T10:00:00Z\n    duration: 5m\n  - id: a\n    start: 2026-03-14T10:00:00Z\n    duration: 10m\n"},
 	}
 	for _, tc := range badYAML {

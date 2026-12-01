@@ -119,11 +119,11 @@ var clock idle.SyncedClock
 clock.Local = cx.WallTime
 clock.Sync(serverTime, cx.WallTime())
 
-lives := idle.Meter{Max: 5, Interval: 30 * time.Minute, Clock: clock.Now}
-jobs := idle.Jobs{Clock: clock.Now}
+lives := idle.Meter{Max: 5, Interval: 30 * time.Minute, Clock: &clock}
+jobs := idle.Jobs{Clock: &clock}
 ```
 
-When `Clock` is set, passing a zero `time.Time{}` reads from `Clock`, while passing an explicit non-zero `now` still overrides it. `SyncedClock` applies the synced offset and clamps to its own `Seen` high-water mark so local clock rewinds never move time backwards.
+When `Clock` is set, passing a zero `time.Time{}` reads from `Clock`, while passing an explicit non-zero `now` still overrides it. `*SyncedClock` implements `TimeSource` directly; adapt plain functions such as `cx.WallTime` with `idle.TimeFunc(cx.WallTime)`. `SyncedClock` applies the synced offset and clamps to its own `Seen` high-water mark so local clock rewinds never move time backwards.
 
 ## Formatting large numbers
 

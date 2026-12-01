@@ -119,11 +119,11 @@ var clock idle.SyncedClock
 clock.Local = cx.WallTime
 clock.Sync(serverTime, cx.WallTime())
 
-lives := idle.Meter{Max: 5, Interval: 30 * time.Minute, Clock: clock.Now}
-jobs := idle.Jobs{Clock: clock.Now}
+lives := idle.Meter{Max: 5, Interval: 30 * time.Minute, Clock: &clock}
+jobs := idle.Jobs{Clock: &clock}
 ```
 
-设置 `Clock` 后，传入零值 `time.Time{}` 会从 `Clock` 读取时间，而传入显式非零 `now` 仍会覆盖它。`SyncedClock` 在本地时钟上叠加同步偏移并受自身 `Seen` 高水位保护，本地时钟回拨不会使可信时间倒退。
+设置 `Clock` 后，传入零值 `time.Time{}` 会从 `Clock` 读取时间，而传入显式非零 `now` 仍会覆盖它。`*SyncedClock` 直接实现 `TimeSource` 接口；普通时间函数（如 `cx.WallTime`）可用 `idle.TimeFunc(cx.WallTime)` 适配。`SyncedClock` 在本地时钟上叠加同步偏移并受自身 `Seen` 高水位保护，本地时钟回拨不会使可信时间倒退。
 
 ## 格式化超大数字
 

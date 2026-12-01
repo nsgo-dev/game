@@ -37,12 +37,12 @@ func TestSyncedClockOffsetAndRewindGuard(t *testing.T) {
 	}
 
 	// Plug SyncedClock into Meter and Jobs.
-	meter := Meter{Max: 5, Interval: 10 * time.Minute, ValueNow: 1, Anchor: server, Clock: clk.Now}
+	meter := Meter{Max: 5, Interval: 10 * time.Minute, ValueNow: 1, Anchor: server, Clock: &clk}
 	if got := meter.Value(time.Time{}); got != 3 {
 		t.Fatalf("Meter via SyncedClock = %d, want 3", got)
 	}
 
-	jobs := Jobs{Clock: clk.Now}
+	jobs := Jobs{Clock: &clk}
 	if err := jobs.Start("craft", 15*time.Minute, time.Time{}); err != nil {
 		t.Fatalf("Jobs.Start via SyncedClock: %v", err)
 	}
@@ -56,5 +56,18 @@ func TestSyncedClockOffsetAndRewindGuard(t *testing.T) {
 	done := jobs.Collect(time.Time{})
 	if len(done) != 1 || done[0].ID != "craft" {
 		t.Fatalf("Jobs.Collect = %+v, want [craft]", done)
+	}
+}
+
+func TestTimeFuncNilAndMeterComparable(t *testing.T) {
+	var fn TimeFunc
+	if got := fn.Now(); !got.IsZero() {
+		t.Fatalf("nil TimeFunc.Now() = %v, want zero", got)
+	}
+	var clk SyncedClock
+	a := Meter{Max: 5, Interval: time.Minute, ValueNow: 2, Clock: &clk}
+	b := Meter{Max: 5, Interval: time.Minute, ValueNow: 2, Clock: &clk}
+	if a != b {
+		t.Fatal("identical Meters with SyncedClock compared unequal")
 	}
 }

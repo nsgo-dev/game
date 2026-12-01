@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"math"
 	"testing"
 	"time"
 
@@ -245,7 +246,7 @@ func TestMeterTrustedClockAndMonotonicDrop(t *testing.T) {
 		Interval: 10 * time.Minute,
 		ValueNow: 1,
 		Anchor:   now,
-		Clock:    func() time.Time { return now },
+		Clock:    TimeFunc(func() time.Time { return now }),
 	}
 	// Passing zero time uses Clock.
 	now = now.Add(25 * time.Minute)
@@ -271,13 +272,13 @@ func TestMeterTrustedClockAndMonotonicDrop(t *testing.T) {
 		Interval: 10 * time.Minute,
 		ValueNow: 2,
 		Anchor:   t0,
-		Clock: func() time.Time {
+		Clock: TimeFunc(func() time.Time {
 			calls++
 			if calls == 1 {
 				return t0.Add(9*time.Minute + 59*time.Second)
 			}
 			return t0.Add(10*time.Minute + time.Second)
-		},
+		}),
 	}
 	if got, want := mClock.FullIn(time.Time{}), 20*time.Minute+time.Second; got != want {
 		t.Fatalf("FullIn with advancing Clock = %v, want %v (calls=%d)", got, want, calls)
@@ -292,6 +293,35 @@ func TestMeterTrustedClockAndMonotonicDrop(t *testing.T) {
 	m2 := Meter{Max: 5, Interval: time.Minute, ValueNow: 1, Anchor: saved}
 	if got := m2.Value(realNow); got != 3 {
 		t.Fatalf("Value with monotonic reading = %d, want 3", got)
+	}
+}
+
+func TestMeterRewindConsistencyAfterIntervalShortenAndOverflowGuards(t *testing.T) {
+	t0 := time.Date(2026, 3, 14, 10, 0, 0, 0, time.UTC)
+	// State saved when Interval was 1h (Anchor 10:00, Seen 10:45), restored after
+	// Interval was shortened to 30m, then queried on a rewound clock (10:05).
+	m := Meter{Max: 5, Interval: 30 * time.Minute, ValueNow: 2, Anchor: t0, Seen: t0.Add(45 * time.Minute)}
+	rewound := t0.Add(5 * time.Minute)
+	if got := m.Value(rewound); got != 3 {
+		t.Fatalf("Value on rewind with Seen-Anchor >= Interval = %d, want 3", got)
+	}
+	if got := m.NextIn(rewound); got != 15*time.Minute {
+		t.Fatalf("NextIn = %v, want 15m", got)
+	}
+	if got := m.FullIn(rewound); got != 45*time.Minute {
+		t.Fatalf("FullIn = %v, want 45m", got)
+	}
+
+	// FullIn saturates at math.MaxInt64 instead of overflowing negative.
+	huge := Meter{Max: 1_000_000_000, Interval: 24 * time.Hour, ValueNow: 0, Anchor: t0}
+	if got := huge.FullIn(t0); got != math.MaxInt64 {
+		t.Fatalf("FullIn overflow = %v, want MaxInt64", got)
+	}
+
+	// Add saturates at math.MaxInt instead of wrapping negative.
+	maxed := Meter{Max: 5, Interval: time.Minute, ValueNow: math.MaxInt - 1, Anchor: t0}
+	if got := maxed.Add(10, t0); got != math.MaxInt {
+		t.Fatalf("Add overflow = %d, want MaxInt", got)
 	}
 }
 

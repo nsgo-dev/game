@@ -76,9 +76,9 @@ type jobJSON struct {
 }
 
 type jobYAML struct {
-	ID       string        `yaml:"id"`
-	Start    time.Time     `yaml:"start"`
-	Duration time.Duration `yaml:"duration"`
+	ID       string    `yaml:"id"`
+	Start    time.Time `yaml:"start"`
+	Duration string    `yaml:"duration"`
 }
 
 // MarshalJSON encodes j as JSON with a UTC Start timestamp and a human-readable
@@ -117,8 +117,8 @@ func (j *Job) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
-// MarshalYAML encodes j deterministically with fixed field order and a UTC
-// Start timestamp.
+// MarshalYAML encodes j deterministically with fixed field order, a UTC
+// Start timestamp and a human-readable Go duration string.
 func (j Job) MarshalYAML() (any, error) {
 	if err := j.Validate(); err != nil {
 		return nil, err
@@ -126,21 +126,25 @@ func (j Job) MarshalYAML() (any, error) {
 	return jobYAML{
 		ID:       j.ID,
 		Start:    normalizeTime(j.Start),
-		Duration: j.Duration,
+		Duration: j.Duration.String(),
 	}, nil
 }
 
 // UnmarshalYAML decodes j strictly from YAML, refusing unknown fields, null
-// values and invalid fields.
+// values, missing or invalid durations and invalid fields.
 func (j *Job) UnmarshalYAML(n *yaml.Node) error {
 	var raw jobYAML
 	if err := decodeStrictYAMLNode(n, &raw); err != nil {
 		return err
 	}
+	d, err := time.ParseDuration(raw.Duration)
+	if err != nil {
+		return fmt.Errorf("%w: job %q duration %q: %v", ErrInvalidState, raw.ID, raw.Duration, err)
+	}
 	next := Job{
 		ID:       raw.ID,
 		Start:    normalizeTime(raw.Start),
-		Duration: raw.Duration,
+		Duration: d,
 	}
 	if err := next.Validate(); err != nil {
 		return err
@@ -370,12 +374,15 @@ func (j *Jobs) Remaining(id string, now time.Time) time.Duration {
 
 // SpeedUp reduces job id's duration by d and reports whether the job was
 // shortened. It returns false when id does not exist, d is non-positive, or
-// the job has already finished at j.Seen. A speedup that finishes the job
-// clamps its completion time to at least j.Seen so jobs that finished earlier
-// keep their finish order.
+// the job has already finished at j.Seen (advancing j.Seen from j.Clock when
+// Clock is configured). A speedup that finishes the job clamps its completion
+// time to at least j.Seen so jobs that finished earlier keep their finish order.
 func (j *Jobs) SpeedUp(id string, d time.Duration) bool {
 	if j == nil || d <= 0 || j.jobs == nil {
 		return false
+	}
+	if j.Clock != nil {
+		j.observe(time.Time{})
 	}
 	job, ok := j.jobs[id]
 	if !ok {
@@ -448,6 +455,9 @@ func (j *Jobs) State() JobsState {
 	s.Jobs = make([]Job, 0, len(j.jobs))
 	for _, job := range j.jobs {
 		job.Start = normalizeTime(job.Start)
+		if s.Seen.IsZero() || job.Start.After(s.Seen) {
+			s.Seen = job.Start
+		}
 		s.Jobs = append(s.Jobs, job)
 	}
 	slices.SortFunc(s.Jobs, func(a, b Job) int {

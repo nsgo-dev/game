@@ -25,10 +25,27 @@ var ErrInvalidJob = errors.New("idle: invalid job")
 // an active (uncollected) job.
 var ErrJobExists = errors.New("idle: job already exists")
 
-// TimeSource returns a wall-clock instant, such as a trusted server time from
+// TimeSource supplies a wall-clock instant, such as a trusted server time from
 // the game's backend, cx.WallTime in an NSGo app, or a fake clock in tests.
 // Monotonic clock readings are stripped whenever idle reads from a TimeSource.
-type TimeSource func() time.Time
+//
+// *SyncedClock implements TimeSource directly; adapt plain functions such as
+// cx.WallTime with TimeFunc.
+type TimeSource interface {
+	Now() time.Time
+}
+
+// TimeFunc adapts a func() time.Time (such as cx.WallTime or a test closure)
+// to TimeSource.
+type TimeFunc func() time.Time
+
+// Now calls f, or returns the zero time when f is nil.
+func (f TimeFunc) Now() time.Time {
+	if f == nil {
+		return time.Time{}
+	}
+	return f()
+}
 
 // SyncedClock turns a server timestamp synced against a local clock into a
 // rewind-safe wall-clock TimeSource. It applies the synced offset to local
@@ -39,7 +56,7 @@ type TimeSource func() time.Time
 type SyncedClock struct {
 	// Local supplies local wall-clock readings for Now. When nil, Now reads
 	// time.Now.
-	Local TimeSource
+	Local func() time.Time
 	// Offset is the trusted server time minus the local time at the last Sync.
 	Offset time.Duration
 	// Seen is the latest UTC wall-clock timestamp returned so far.
@@ -90,7 +107,7 @@ func (c *SyncedClock) At(localNow time.Time) time.Time {
 }
 
 // Now reads Local (or time.Now when Local is nil) and returns At of that
-// reading. Its method value (clock.Now) can be plugged directly into
+// reading. *SyncedClock implements TimeSource directly and can be assigned to
 // Meter.Clock and Jobs.Clock.
 func (c *SyncedClock) Now() time.Time {
 	var local time.Time
@@ -102,11 +119,11 @@ func (c *SyncedClock) Now() time.Time {
 	return c.At(local)
 }
 
-// resolveNow returns now when non-zero, otherwise calls clock if non-nil, and
-// drops any monotonic reading so wall-clock arithmetic matches saved times.
+// resolveNow returns now when non-zero, otherwise calls clock.Now() if non-nil,
+// and drops any monotonic reading so wall-clock arithmetic matches saved times.
 func resolveNow(now time.Time, clock TimeSource) time.Time {
 	if now.IsZero() && clock != nil {
-		now = clock()
+		now = clock.Now()
 	}
 	return now.Round(0)
 }

@@ -3,6 +3,7 @@ package idle
 import (
 	"encoding/json"
 	"fmt"
+	"math"
 	"time"
 
 	"go.yaml.in/yaml/v3"
@@ -197,19 +198,21 @@ func (m *Meter) Value(now time.Time) int {
 		m.Seen = now
 		return m.ValueNow
 	}
-	if now.Before(m.Seen) {
-		return m.ValueNow
+	eff := now
+	if eff.Before(m.Seen) {
+		eff = m.Seen
+	} else {
+		m.Seen = eff
 	}
-	m.Seen = now
 	if m.Interval <= 0 || m.ValueNow >= m.Max {
-		m.Anchor = now
+		m.Anchor = eff
 		return m.ValueNow
 	}
 	need := int64(m.Max - m.ValueNow)
-	units := int64(now.Sub(m.Anchor) / m.Interval)
+	units := int64(eff.Sub(m.Anchor) / m.Interval)
 	if units >= need {
 		m.ValueNow = m.Max
-		m.Anchor = now
+		m.Anchor = eff
 	} else if units > 0 {
 		m.ValueNow += int(units)
 		m.Anchor = m.Anchor.Add(time.Duration(units) * m.Interval)
@@ -245,7 +248,11 @@ func (m *Meter) Add(n int, now time.Time) int {
 	if n <= 0 {
 		return m.ValueNow
 	}
-	m.ValueNow += n
+	if m.ValueNow > 0 && n > math.MaxInt-m.ValueNow {
+		m.ValueNow = math.MaxInt
+	} else {
+		m.ValueNow += n
+	}
 	if m.ValueNow >= m.Max && !m.Seen.IsZero() {
 		m.Anchor = m.Seen
 	}
@@ -269,7 +276,16 @@ func (m Meter) FullIn(now time.Time) time.Duration {
 	if v >= m.Max || m.Interval <= 0 {
 		return 0
 	}
-	return m.nextInAfterValue() + time.Duration(m.Max-v-1)*m.Interval
+	next := m.nextInAfterValue()
+	remUnits := int64(m.Max - v - 1)
+	if remUnits <= 0 {
+		return next
+	}
+	maxRest := math.MaxInt64 - int64(next)
+	if remUnits > maxRest/int64(m.Interval) {
+		return math.MaxInt64
+	}
+	return next + time.Duration(remUnits)*m.Interval
 }
 
 func (m Meter) nextInAfterValue() time.Duration {
