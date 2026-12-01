@@ -1,5 +1,6 @@
-// Package index provides a headless, float64 spatial index. It has no dependency
-// on NSGo's UI runtime, so simulations and servers can use it directly.
+// Package index is experimental: it provides a headless, float64 spatial index.
+// It has no dependency on NSGo's UI runtime, so simulations and servers can use
+// it directly.
 package index
 
 import "math"
