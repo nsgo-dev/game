@@ -173,8 +173,20 @@ func verifyPayload(domain string, payload []byte, signature string, keys []ed255
 	return nil
 }
 
+const (
+	maxSignedDomainBytes  = 1024
+	maxSignedPayloadBytes = 64 << 20
+)
+
 func domainMessage(domain string, payload []byte) []byte {
-	msg := make([]byte, 0, len(domain)+1+len(payload))
+	if len(domain) <= maxSignedDomainBytes && len(payload) <= maxSignedPayloadBytes {
+		msg := make([]byte, 0, len(domain)+1+len(payload))
+		msg = append(msg, domain...)
+		msg = append(msg, 0)
+		msg = append(msg, payload...)
+		return msg
+	}
+	var msg []byte
 	msg = append(msg, domain...)
 	msg = append(msg, 0)
 	msg = append(msg, payload...)
