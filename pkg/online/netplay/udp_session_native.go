@@ -23,6 +23,7 @@ const (
 	udpHelloRetry       = 250 * time.Millisecond
 	udpKeepAlive        = time.Second
 	udpClientIdle       = 10 * time.Second
+	udpRetransmitTick   = 10 * time.Millisecond
 	// udpKickCopies is how many times a kick datagram is sent, since UDP may drop one; each copy uses a fresh sequence number so the client's replay window does not refuse it.
 	udpKickCopies = 3
 	// udpCookieWindow is how long the server issues the same cookie for one address and nonce. A cookie is accepted in the window that issued it and the next one, so it lives between one and two windows.
@@ -43,11 +44,14 @@ type udpLink struct {
 	sendCipher   udpCipher
 	recvCipher   udpCipher
 	recv         replayWindow
+	state        *udpPeerState
 }
 
 // UDPServer is a native UDP Transport for a server whose clients connect with DialUDP. Each client first echoes a stateless cookie the server sent to its address, proving it receives there, and then runs a Noise NK key exchange (handshake version 3) against the server's static X25519 key before its packets reach Recv; a hello without a valid cookie gets only the cookie, smaller than the hello, and takes no session slot and no Auth.Verify call. Then the token and resume secret travel encrypted, Auth.Verify checks the token, and the server assigns the client's ID in an encrypted welcome.
 //
 // After the handshake every datagram is encrypted and authenticated with ChaCha20-Poly1305 using directional keys from the Noise split, a 10-byte cleartext header authenticated as associated data, an implicit direction||peer||seq nonce, and a 64-entry replay window that also refuses wrapped sequence numbers. A datagram from another address, with a bad tag, reflected from the opposite direction, or replayed is dropped.
+//
+// UDPServer supports ChannelReliableOrdered (plus extra independent reliable lanes declared via Auth.Channels or SetChannelConfig), ChannelUnreliable, and ChannelUnreliableSequenced, automatically fragmenting payloads above ChannelConfig.MTU (default 1200 bytes) into numbered datagrams.
 //
 // UDP has no connection, so a client that stays silent for Auth.IdleTimeout counts as dropped; DialUDP clients ping every second while idle.
 type UDPServer struct {
@@ -56,10 +60,12 @@ type UDPServer struct {
 	staticKey *ecdh.PrivateKey
 	// cookieKey is the random key of the HMAC that makes hello cookies, so the server can check a cookie without remembering it.
 	cookieKey [32]byte
+	stop      chan struct{}
 
-	mu      sync.Mutex
-	table   *sessionTable
-	byNonce map[[hsNonceSize]byte]PeerID
+	mu       sync.Mutex
+	table    *sessionTable
+	channels ChannelConfig
+	byNonce  map[[hsNonceSize]byte]PeerID
 	// admitted maps the nonce of every hello bound in the last two cookie windows to when it stops counting, so an exact replay of an admitted hello, still carrying a valid cookie after its session has gone, does not join again.
 	admitted map[[hsNonceSize]byte]time.Time
 	inbox    packetQueue
@@ -113,14 +119,88 @@ func newUDPServerWithKey(conn stdnet.PacketConn, serverID PeerID, auth Auth, sta
 		conn:      conn,
 		serverID:  serverID,
 		staticKey: staticKey,
+		stop:      make(chan struct{}),
 		table:     newSessionTable(auth, serverID, true),
+		channels:  auth.Channels,
 		byNonce:   make(map[[hsNonceSize]byte]PeerID),
 		admitted:  make(map[[hsNonceSize]byte]time.Time),
 		changed:   make(chan struct{}, 1),
 	}
 	_, _ = rand.Read(s.cookieKey[:]) // crypto/rand.Read never fails since Go 1.24
 	go s.readLoop()
+	go s.retransmitLoop()
 	return s
+}
+
+// SetChannelConfig updates the server's reliable lane count, UDP MTU, and per-peer reassembly cap.
+func (s *UDPServer) SetChannelConfig(cfg ChannelConfig) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.channels = cfg
+}
+
+// ChannelConfig returns the server's active channel and fragmentation configuration.
+func (s *UDPServer) ChannelConfig() ChannelConfig {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.channels
+}
+
+func (s *UDPServer) retransmitLoop() {
+	ticker := time.NewTicker(udpRetransmitTick)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-s.stop:
+			return
+		case <-ticker.C:
+			s.pumpPeers()
+		}
+	}
+}
+
+func (s *UDPServer) pumpPeers() {
+	type outbound struct {
+		addr  stdnet.Addr
+		dgram []byte
+	}
+	s.mu.Lock()
+	if s.closed {
+		s.mu.Unlock()
+		return
+	}
+	now := s.table.now()
+	var out []outbound
+	for _, sess := range s.table.sessions {
+		if !sess.connected {
+			continue
+		}
+		link, ok := linkOf(sess)
+		if !ok || link.state == nil {
+			continue
+		}
+		peerID := sess.id
+		dgrams := link.state.pump(
+			peerID,
+			s.channels,
+			now,
+			udpDirServerToClient,
+			peerID,
+			udpServerReliable,
+			udpServerAck,
+			&link.sendSeq,
+			&link.sendCipher,
+			func() bool { return s.inbox.hasReliableRoom(peerID) },
+			s.inbox.admit,
+		)
+		for _, dg := range dgrams {
+			out = append(out, outbound{addr: link.addr, dgram: dg})
+		}
+	}
+	s.mu.Unlock()
+	for _, item := range out {
+		_, _ = s.conn.WriteTo(item.dgram, item.addr)
+	}
 }
 
 // Addr returns the local bound UDP address.
@@ -157,7 +237,7 @@ func (s *UDPServer) readLoop() {
 		switch b[0] {
 		case hsHello:
 			s.handleHello(b, from)
-		case udpData, udpPing, udpBye:
+		case udpData, udpReliable, udpAck, udpFragment, udpPing, udpBye:
 			s.handleSealed(b, from, plainBuf)
 		}
 	}
@@ -347,8 +427,16 @@ func (s *UDPServer) admit(resp *noiseNKResponder, h hello, helloHash [sha256.Siz
 
 // bindLocked completes the Noise NK handshake for sess, binds it to from with fresh directional AEAD ciphers and a fresh replay window, and records its welcome for retransmits.
 func (s *UDPServer) bindLocked(resp *noiseNKResponder, sess *session, nonce [hsNonceSize]byte, helloHash [sha256.Size]byte, window int64, body [sha256.Size]byte, from stdnet.Addr, resumed bool) []byte {
+	var state *udpPeerState
 	if old, ok := sess.link.(*udpLink); ok {
 		delete(s.byNonce, old.nonce)
+		if resumed && old.state != nil {
+			state = old.state
+			state.resetForResume()
+		}
+	}
+	if state == nil {
+		state = &udpPeerState{}
 	}
 	reply, c2sKey, s2cKey, err := encodeUDPWelcomeV2(resp, s.table.welcomeFor(sess, nonce, resumed))
 	if err != nil {
@@ -368,6 +456,7 @@ func (s *UDPServer) bindLocked(resp *noiseNKResponder, sess *session, nonce [hsN
 		welcome:      reply,
 		sendCipher:   sendCipher,
 		recvCipher:   recvCipher,
+		state:        state,
 	}
 	s.byNonce[nonce] = sess.id
 	s.pruneNoncesLocked()
@@ -427,18 +516,34 @@ func (s *UDPServer) handleSealed(b []byte, from stdnet.Addr, plainBuf []byte) {
 		return
 	}
 	link.recv.accept(hdr.seq)
-	sess.lastSeen = s.table.now()
+	now := s.table.now()
+	sess.lastSeen = now
+	if link.state == nil {
+		link.state = &udpPeerState{}
+	}
 	var reply []byte
 	switch hdr.typ {
 	case udpData:
-		if hdr.ch == ChannelUnreliable {
-			s.inbox.push(Packet{
-				From:    hdr.peer,
-				Channel: hdr.ch,
-				Payload: slices.Clone(pt),
-				Seq:     hdr.seq,
-			})
-		}
+		link.state.handleData(hdr.ch, hdr.seq, pt, hdr.peer, s.channels, s.inbox.push)
+	case udpFragment:
+		link.state.handleFragment(hdr.ch, pt, hdr.peer, s.channels, now, s.inbox.push)
+	case udpReliable:
+		peerID := hdr.peer
+		reply = link.state.handleReliable(
+			hdr.ch,
+			pt,
+			peerID,
+			s.channels,
+			udpDirServerToClient,
+			sess.id,
+			udpServerAck,
+			&link.sendSeq,
+			&link.sendCipher,
+			func() bool { return s.inbox.hasReliableRoom(peerID) },
+			s.inbox.admit,
+		)
+	case udpAck:
+		link.state.handleAck(hdr.ch, pt, s.channels, now)
 	case udpPing:
 		if seq, ok := nextSeq(&link.sendSeq); ok {
 			reply = link.sendCipher.seal(nil, udpDirServerToClient, udpPong, sess.id, seq, ChannelUnreliable, nil)
@@ -462,20 +567,14 @@ func (s *UDPServer) notify() {
 	}
 }
 
-// Send encrypts and authenticates payload with the client's server-to-client ChaCha20-Poly1305 key and sends it in one datagram to the client (or all connected clients when to == PeerBroadcast). It refuses ChannelReliableOrdered with ErrUnsupportedChannel, returns ErrDisconnected for a client inside its grace period, ErrUnknownPeer for an ID with no session, and ErrSequenceExhausted if the session's 32-bit sequence counter would wrap.
+// Send encrypts and authenticates payload with the client's server-to-client ChaCha20-Poly1305 key and sends it to the client (or all connected clients when to == PeerBroadcast). It supports ChannelReliableOrdered (and extra reliable lanes configured via Auth.Channels or SetChannelConfig), ChannelUnreliable, and ChannelUnreliableSequenced, splitting payloads larger than ChannelConfig.MTU into numbered fragments. It returns ErrInvalidPacket for an undeclared channel, ErrPayloadTooLarge above maxUDPPayloadSize, ErrReliableBacklog when a client's reliable window is full, ErrDisconnected for a client inside its grace period, ErrUnknownPeer for an ID with no session, and ErrSequenceExhausted if the session's 32-bit sequence counter would wrap.
 func (s *UDPServer) Send(to PeerID, ch Channel, payload []byte) error {
-	if ch == ChannelReliableOrdered {
-		return ErrUnsupportedChannel
-	}
-	if ch != ChannelUnreliable {
-		return ErrInvalidPacket
-	}
 	if len(payload) > maxUDPPayloadSize {
 		return ErrPayloadTooLarge
 	}
 	type target struct {
-		addr  stdnet.Addr
-		dgram []byte
+		addr   stdnet.Addr
+		dgrams [][]byte
 	}
 	s.mu.Lock()
 	if s.closed {
@@ -487,6 +586,10 @@ func (s *UDPServer) Send(to PeerID, ch Channel, payload []byte) error {
 		s.mu.Unlock()
 		return err
 	}
+	if !s.channels.allowsChannel(ch) {
+		s.mu.Unlock()
+		return ErrInvalidPacket
+	}
 	var ids []PeerID
 	if to == PeerBroadcast {
 		ids = s.table.connectedIDs()
@@ -497,29 +600,47 @@ func (s *UDPServer) Send(to PeerID, ch Channel, payload []byte) error {
 		}
 		ids = []PeerID{to}
 	}
+	now := s.table.now()
 	var firstErr error
 	targets := make([]target, 0, len(ids))
 	for _, id := range ids {
 		sess := s.table.sessions[id]
 		link := sess.link.(*udpLink)
-		seq, ok := nextSeq(&link.sendSeq)
-		if !ok {
+		if link.state == nil {
+			link.state = &udpPeerState{}
+		}
+		dgrams, err := link.state.prepareSend(
+			ch,
+			payload,
+			s.channels,
+			now,
+			udpDirServerToClient,
+			id,
+			udpServerData,
+			udpServerReliable,
+			udpServerFragment,
+			&link.sendSeq,
+			&link.sendCipher,
+		)
+		if err != nil {
 			if to != PeerBroadcast {
 				s.mu.Unlock()
-				return ErrSequenceExhausted
+				return err
 			}
 			if firstErr == nil {
-				firstErr = ErrSequenceExhausted
+				firstErr = err
 			}
 			continue
 		}
-		targets = append(targets, target{addr: link.addr, dgram: link.sendCipher.seal(nil, udpDirServerToClient, udpServerData, id, seq, ch, payload)})
+		targets = append(targets, target{addr: link.addr, dgrams: dgrams})
 	}
 	s.mu.Unlock()
 
 	for _, t := range targets {
-		if _, err := s.conn.WriteTo(t.dgram, t.addr); err != nil && firstErr == nil {
-			firstErr = err
+		for _, dg := range t.dgrams {
+			if _, err := s.conn.WriteTo(dg, t.addr); err != nil && firstErr == nil {
+				firstErr = err
+			}
 		}
 	}
 	return firstErr
@@ -597,8 +718,33 @@ func (s *UDPServer) InboxStats() InboxStats {
 // Recv pops the next authenticated and decrypted packet without blocking.
 func (s *UDPServer) Recv() (Packet, bool) {
 	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.inbox.pop()
+	pkt, ok := s.inbox.pop()
+	var ackAddr stdnet.Addr
+	var ackDgrams [][]byte
+	if ok && pkt.Channel.isReliable() && !s.closed {
+		if sess := s.table.sessions[pkt.From]; sess != nil && sess.connected {
+			if link, linked := linkOf(sess); linked && link.state != nil {
+				if ln := link.state.lanes[pkt.Channel]; ln != nil && len(ln.stream.ooo) > 0 {
+					peerID := pkt.From
+					maxBytes := s.channels.maxReassemblyBytes()
+					ln.stream.drainBuffered(func(_ uint32, segBody []byte, fromOOO bool) bool {
+						return link.state.deliverReliableSegment(pkt.Channel, ln, peerID, segBody, fromOOO, maxBytes, func() bool { return s.inbox.hasReliableRoom(peerID) }, s.inbox.admit)
+					})
+					if next, mask, ready := ln.stream.takeAck(); ready {
+						if seq, seqOK := nextSeq(&link.sendSeq); seqOK {
+							ackAddr = link.addr
+							ackDgrams = append(ackDgrams, link.sendCipher.seal(nil, udpDirServerToClient, udpServerAck, peerID, seq, pkt.Channel, encodeUDPAckPayload(next, mask)))
+						}
+					}
+				}
+			}
+		}
+	}
+	s.mu.Unlock()
+	for _, dg := range ackDgrams {
+		_, _ = s.conn.WriteTo(dg, ackAddr)
+	}
+	return pkt, ok
 }
 
 // NextEvent pops the next join, drop, resume or leave without blocking, after dropping clients silent for Auth.IdleTimeout and ending sessions whose grace period has passed.
@@ -660,11 +806,14 @@ func (s *UDPServer) Close() error {
 	}
 	s.closed = true
 	s.err = nil
+	if s.stop != nil {
+		close(s.stop)
+	}
 	s.mu.Unlock()
 	return s.conn.Close()
 }
 
-// UDPClient is a native UDP Transport connected to a UDPServer. DialUDP authenticates the server and derives directional ChaCha20-Poly1305 session keys using a Noise NK handshake against the server's static X25519 public key. The client pings the server while idle and reports itself disconnected when the server stays silent for 10 seconds; Reconnect runs a fresh Noise NK handshake to rekey the session and resume with the same ID within the server's grace period. DialUDPResume does the same from a stored ResumeToken after the client object is gone.
+// UDPClient is a native UDP Transport connected to a UDPServer. DialUDP authenticates the server and derives directional ChaCha20-Poly1305 session keys using a Noise NK handshake against the server's static X25519 public key. It supports ChannelReliableOrdered (plus extra reliable lanes via DialOptions.Channels or SetChannelConfig), ChannelUnreliable, and ChannelUnreliableSequenced, fragmenting payloads above ChannelConfig.MTU (default 1200 bytes) into numbered datagrams. The client pings the server while idle and reports itself disconnected when the server stays silent for 10 seconds; Reconnect runs a fresh Noise NK handshake to rekey the session and resume with the same ID within the server's grace period. DialUDPResume does the same from a stored ResumeToken after the client object is gone.
 type UDPClient struct {
 	addr             string
 	serverKey        *ecdh.PublicKey
@@ -679,10 +828,12 @@ type UDPClient struct {
 	stop       chan struct{}
 	localID    PeerID
 	serverID   PeerID
+	channels   ChannelConfig
 	sendCipher udpCipher
 	recvCipher udpCipher
 	sendSeq    uint32
 	recv       replayWindow
+	peer       *udpPeerState
 	lastSend   time.Time
 	lastRecv   time.Time
 	state      ConnState
@@ -743,6 +894,7 @@ func dialUDPResume(addr string, serverKey *ecdh.PublicKey, o DialOptions, resume
 		token:            slices.Clone(o.Token),
 		clientVersion:    o.ClientVersion,
 		handshakeTimeout: timeout,
+		channels:         o.Channels,
 		resume:           resume,
 		changed:          make(chan struct{}, 1),
 	}
@@ -750,6 +902,20 @@ func dialUDPResume(addr string, serverKey *ecdh.PublicKey, o DialOptions, resume
 		return nil, err
 	}
 	return c, nil
+}
+
+// SetChannelConfig updates the client's reliable lane count, UDP MTU, and per-peer reassembly cap.
+func (c *UDPClient) SetChannelConfig(cfg ChannelConfig) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.channels = cfg
+}
+
+// ChannelConfig returns the client's active channel and fragmentation configuration.
+func (c *UDPClient) ChannelConfig() ChannelConfig {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.channels
 }
 
 // ResumeToken returns an opaque credential for the current session, empty before the first welcome on a fresh join. A client created with DialUDPResume reports the stored token until the first welcome replaces it. Store it after every handshake, because each one replaces the secret it carries, treat it like a password, and clear it after Close. DialUDPResume presents it.
@@ -831,6 +997,11 @@ func (c *UDPClient) connect() error {
 	c.localID, c.serverID = w.peer, w.server
 	c.sendCipher, c.recvCipher = sendCipher, recvCipher
 	c.sendSeq, c.recv = 0, replayWindow{}
+	if !w.resumed || c.peer == nil {
+		c.peer = &udpPeerState{}
+	} else {
+		c.peer.resetForResume()
+	}
 	c.lastSend, c.lastRecv = now, now
 	c.resume = resumeState{peer: w.peer, secret: w.secret}
 	c.resumed = w.resumed
@@ -937,7 +1108,7 @@ func (c *UDPClient) readLoop(conn stdnet.Conn) {
 		}
 		b := buf[:n]
 		hdr, ok := parseSealed(b)
-		if !ok || (hdr.typ != udpServerData && hdr.typ != udpPong && hdr.typ != udpKick) {
+		if !ok || (hdr.typ != udpServerData && hdr.typ != udpServerReliable && hdr.typ != udpServerAck && hdr.typ != udpServerFragment && hdr.typ != udpPong && hdr.typ != udpKick) {
 			continue
 		}
 		c.mu.Lock()
@@ -951,23 +1122,48 @@ func (c *UDPClient) readLoop(conn stdnet.Conn) {
 			continue
 		}
 		c.recv.accept(hdr.seq)
-		c.lastRecv = time.Now()
+		now := time.Now()
+		c.lastRecv = now
 		if hdr.typ == udpKick {
 			c.mu.Unlock()
 			// The server removed the session: the kick's reason replaces the idle timeout as the cause.
 			c.lost(conn, &KickError{Reason: string(pt)})
 			return
 		}
-		if hdr.typ == udpServerData && hdr.ch == ChannelUnreliable {
-			c.inbox.push(Packet{
-				From:    c.serverID,
-				Channel: hdr.ch,
-				Payload: slices.Clone(pt),
-				Seq:     hdr.seq,
-			})
+		if c.peer == nil {
+			c.peer = &udpPeerState{}
+		}
+		var reply []byte
+		switch hdr.typ {
+		case udpServerData:
+			c.peer.handleData(hdr.ch, hdr.seq, pt, c.serverID, c.channels, c.inbox.push)
+		case udpServerFragment:
+			c.peer.handleFragment(hdr.ch, pt, c.serverID, c.channels, now, c.inbox.push)
+		case udpServerReliable:
+			reply = c.peer.handleReliable(
+				hdr.ch,
+				pt,
+				c.serverID,
+				c.channels,
+				udpDirClientToServer,
+				c.localID,
+				udpAck,
+				&c.sendSeq,
+				&c.sendCipher,
+				nil,
+				func(p Packet) bool { c.inbox.push(p); return true },
+			)
+			if reply != nil {
+				c.lastSend = now
+			}
+		case udpServerAck:
+			c.peer.handleAck(hdr.ch, pt, c.channels, now)
 		}
 		c.mu.Unlock()
 		c.notify()
+		if reply != nil {
+			_, _ = conn.Write(reply)
+		}
 	}
 }
 
@@ -988,9 +1184,9 @@ func (c *UDPClient) lost(conn stdnet.Conn, cause error) {
 	c.notify()
 }
 
-// keepAlive pings the server while the client is idle and gives up on a server that stays silent.
+// keepAlive drives reliable retransmissions, pings the server while the client is idle, and gives up on a server that stays silent.
 func (c *UDPClient) keepAlive(conn stdnet.Conn, stop chan struct{}) {
-	ticker := time.NewTicker(udpKeepAlive)
+	ticker := time.NewTicker(udpRetransmitTick)
 	defer ticker.Stop()
 	for {
 		select {
@@ -1007,16 +1203,34 @@ func (c *UDPClient) keepAlive(conn stdnet.Conn, stop chan struct{}) {
 				c.lost(conn, fmt.Errorf("%w: server silent for %v", ErrDisconnected, udpClientIdle))
 				return
 			}
-			var ping []byte
+			var out [][]byte
+			if c.peer != nil {
+				out = c.peer.pump(
+					c.serverID,
+					c.channels,
+					now,
+					udpDirClientToServer,
+					c.localID,
+					udpReliable,
+					udpAck,
+					&c.sendSeq,
+					&c.sendCipher,
+					nil,
+					func(p Packet) bool { c.inbox.push(p); return true },
+				)
+				if len(out) > 0 {
+					c.lastSend = now
+				}
+			}
 			if now.Sub(c.lastSend) >= udpKeepAlive {
 				if seq, ok := nextSeq(&c.sendSeq); ok {
 					c.lastSend = now
-					ping = c.sendCipher.seal(nil, udpDirClientToServer, udpPing, c.localID, seq, ChannelUnreliable, nil)
+					out = append(out, c.sendCipher.seal(nil, udpDirClientToServer, udpPing, c.localID, seq, ChannelUnreliable, nil))
 				}
 			}
 			c.mu.Unlock()
-			if ping != nil {
-				_, _ = conn.Write(ping)
+			for _, dg := range out {
+				_, _ = conn.Write(dg)
 			}
 		}
 	}
@@ -1030,14 +1244,8 @@ func (c *UDPClient) notify() {
 	}
 }
 
-// Send encrypts and authenticates payload with the client-to-server ChaCha20-Poly1305 key and sends it to the server in one datagram. It refuses ChannelReliableOrdered with ErrUnsupportedChannel, returns ErrDisconnected while the connection is down, and returns ErrSequenceExhausted once the 32-bit sequence counter would wrap (call Reconnect to rekey).
+// Send encrypts and authenticates payload with the client-to-server ChaCha20-Poly1305 key and sends it to the server. It supports ChannelReliableOrdered (and extra reliable lanes configured via DialOptions.Channels or SetChannelConfig), ChannelUnreliable, and ChannelUnreliableSequenced, splitting payloads above ChannelConfig.MTU into numbered fragments. It returns ErrInvalidPacket for an undeclared channel, ErrPayloadTooLarge above maxUDPPayloadSize, ErrReliableBacklog when the channel's reliable window is full, ErrDisconnected while the connection is down, and ErrSequenceExhausted once the 32-bit sequence counter would wrap (call Reconnect to rekey).
 func (c *UDPClient) Send(to PeerID, ch Channel, payload []byte) error {
-	if ch == ChannelReliableOrdered {
-		return ErrUnsupportedChannel
-	}
-	if ch != ChannelUnreliable {
-		return ErrInvalidPacket
-	}
 	if len(payload) > maxUDPPayloadSize {
 		return ErrPayloadTooLarge
 	}
@@ -1053,17 +1261,40 @@ func (c *UDPClient) Send(to PeerID, ch Channel, payload []byte) error {
 		c.mu.Unlock()
 		return ErrUnknownPeer
 	}
-	seq, ok := nextSeq(&c.sendSeq)
-	if !ok {
+	if !c.channels.allowsChannel(ch) {
 		c.mu.Unlock()
-		return ErrSequenceExhausted
+		return ErrInvalidPacket
 	}
-	c.lastSend = time.Now()
-	dgram := c.sendCipher.seal(nil, udpDirClientToServer, udpData, c.localID, seq, ch, payload)
+	if c.peer == nil {
+		c.peer = &udpPeerState{}
+	}
+	now := time.Now()
+	dgrams, err := c.peer.prepareSend(
+		ch,
+		payload,
+		c.channels,
+		now,
+		udpDirClientToServer,
+		c.localID,
+		udpData,
+		udpReliable,
+		udpFragment,
+		&c.sendSeq,
+		&c.sendCipher,
+	)
+	if err != nil {
+		c.mu.Unlock()
+		return err
+	}
+	c.lastSend = now
 	conn := c.conn
 	c.mu.Unlock()
-	_, err := conn.Write(dgram)
-	return err
+	for _, dg := range dgrams {
+		if _, err := conn.Write(dg); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // SetInboxLimits bounds the packets the client keeps until Recv takes them (see InboxLimits).

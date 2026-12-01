@@ -13,18 +13,23 @@ type LoopbackConfig struct {
 	Latency time.Duration
 	// Jitter adds a uniform random offset in [-Jitter, +Jitter] to Latency (clamped to >= 0).
 	Jitter time.Duration
-	// LossRate is the drop probability in [0, 1] applied to ChannelUnreliable packets only.
-	// ChannelReliableOrdered packets are never dropped and always arrive in send order.
+	// LossRate is the drop probability in [0, 1] applied to unreliable channels (ChannelUnreliable and ChannelUnreliableSequenced) only.
+	// Reliable channels are never dropped and always arrive in send order per lane.
 	LossRate float64
-	// Seed initializes the deterministic PRNG used for jitter and packet loss.
+	// DuplicateRate is the probability in [0, 1] of delivering a duplicate copy of an unreliable or unreliable-sequenced packet with an independently sampled delay.
+	DuplicateRate float64
+	// Seed initializes the deterministic PRNG used for jitter, packet loss, and duplication.
 	Seed int64
 	// Inbox bounds the inbox of each peer AddPeer adds from then on (see InboxLimits); the zero value uses the defaults. SetConfig leaves it unchanged; LoopbackTransport.SetInboxLimits changes one peer's.
 	Inbox InboxLimits
+	// Channels declares extra independent reliable ordered lanes accepted by peers on the hub.
+	Channels ChannelConfig
 }
 
 type linkKey struct {
 	from PeerID
 	to   PeerID
+	ch   Channel
 }
 
 type inFlightPacket struct {
@@ -65,13 +70,21 @@ func (h *LoopbackHub) Config() LoopbackConfig {
 	return h.cfg
 }
 
-// SetConfig updates Latency, Jitter, and LossRate at runtime without resetting the PRNG or clock.
+// SetConfig updates Latency, Jitter, LossRate, and DuplicateRate at runtime without resetting the PRNG or clock.
 func (h *LoopbackHub) SetConfig(cfg LoopbackConfig) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	h.cfg.Latency = cfg.Latency
 	h.cfg.Jitter = cfg.Jitter
 	h.cfg.LossRate = cfg.LossRate
+	h.cfg.DuplicateRate = cfg.DuplicateRate
+}
+
+// SetChannelConfig updates the hub's accepted channel configuration.
+func (h *LoopbackHub) SetChannelConfig(cfg ChannelConfig) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.cfg.Channels = cfg
 }
 
 // Now returns the hub's current virtual clock time.
@@ -97,6 +110,7 @@ func (h *LoopbackHub) AddPeer(id PeerID) *LoopbackTransport {
 		hub:     h,
 		localID: id,
 		seq:     make(map[seqKey]uint32),
+		seqHigh: make(map[seqKey]uint32),
 	}
 	t.inbox.setLimits(h.cfg.Inbox)
 	h.peers[id] = t
@@ -158,9 +172,20 @@ func (h *LoopbackHub) flushLocked() {
 	})
 	for _, item := range ready {
 		if dst, ok := h.peers[item.to]; ok && !dst.closed {
-			dst.inbox.push(item.pkt)
+			dst.deliverLocked(item.pkt)
 		}
 	}
+}
+
+func (t *LoopbackTransport) deliverLocked(pkt Packet) {
+	if pkt.Channel == ChannelUnreliableSequenced {
+		k := seqKey{to: pkt.From, ch: pkt.Channel}
+		if pkt.Seq <= t.seqHigh[k] {
+			return
+		}
+		t.seqHigh[k] = pkt.Seq
+	}
+	t.inbox.push(pkt)
 }
 
 func (h *LoopbackHub) sampleDelayLocked() time.Duration {
@@ -180,6 +205,9 @@ func (h *LoopbackHub) sendLocked(from *LoopbackTransport, to PeerID, ch Channel,
 	if from.closed {
 		return ErrClosed
 	}
+	if !h.cfg.Channels.allowsChannel(ch) {
+		return ErrInvalidPacket
+	}
 	var targets []PeerID
 	if to == PeerBroadcast {
 		targets = make([]PeerID, 0, len(h.peers))
@@ -196,21 +224,11 @@ func (h *LoopbackHub) sendLocked(from *LoopbackTransport, to PeerID, ch Channel,
 		targets = []PeerID{to}
 	}
 
-	for _, dstID := range targets {
-		sk := seqKey{to: dstID, ch: ch}
-		from.seq[sk]++
-		seq := from.seq[sk]
-
-		if ch == ChannelUnreliable && h.cfg.LossRate > 0 {
-			if h.cfg.LossRate >= 1 || h.rng.Float64() < h.cfg.LossRate {
-				continue
-			}
-		}
-
+	enqueueOne := func(dstID PeerID, seq uint32) {
 		delay := h.sampleDelayLocked()
 		deliverAt := h.now + delay
-		lk := linkKey{from: from.localID, to: dstID}
-		if ch == ChannelReliableOrdered {
+		if ch.isReliable() {
+			lk := linkKey{from: from.localID, to: dstID, ch: ch}
 			if prev, ok := h.lastRelDeliv[lk]; ok && deliverAt < prev {
 				deliverAt = prev
 			}
@@ -228,9 +246,9 @@ func (h *LoopbackHub) sendLocked(from *LoopbackTransport, to PeerID, ch Channel,
 		h.nextOrder++
 		if deliverAt <= h.now {
 			if dst, ok := h.peers[dstID]; ok && !dst.closed {
-				dst.inbox.push(pkt)
+				dst.deliverLocked(pkt)
 			}
-			continue
+			return
 		}
 		h.inFlight = append(h.inFlight, inFlightPacket{
 			to:        dstID,
@@ -238,6 +256,25 @@ func (h *LoopbackHub) sendLocked(from *LoopbackTransport, to PeerID, ch Channel,
 			deliverAt: deliverAt,
 			order:     h.nextOrder,
 		})
+	}
+
+	for _, dstID := range targets {
+		sk := seqKey{to: dstID, ch: ch}
+		from.seq[sk]++
+		seq := from.seq[sk]
+
+		if ch.isUnreliable() && h.cfg.LossRate > 0 {
+			if h.cfg.LossRate >= 1 || h.rng.Float64() < h.cfg.LossRate {
+				continue
+			}
+		}
+
+		enqueueOne(dstID, seq)
+		if ch.isUnreliable() && h.cfg.DuplicateRate > 0 {
+			if h.cfg.DuplicateRate >= 1 || h.rng.Float64() < h.cfg.DuplicateRate {
+				enqueueOne(dstID, seq)
+			}
+		}
 	}
 	return nil
 }
@@ -253,6 +290,7 @@ type LoopbackTransport struct {
 	localID PeerID
 	closed  bool
 	seq     map[seqKey]uint32
+	seqHigh map[seqKey]uint32
 	inbox   packetQueue
 }
 

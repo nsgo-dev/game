@@ -15,6 +15,20 @@ vectors:
       channel: 1
       seq: 4294967295
       payload: "deadbeef"
+  - name: transport_sequenced
+    type: TransportFrame
+    hex: "0200000007736e6170"
+    value:
+      channel: 2
+      seq: 7
+      payload: "736e6170"
+  - name: transport_reliable_lane
+    type: TransportFrame
+    hex: "030000000c63686174"
+    value:
+      channel: 3
+      seq: 12
+      payload: "63686174"
   - name: udp_peer_empty
     type: UDPPeerFrame
     hex: "00000001000000002a"
@@ -36,7 +50,7 @@ invalid:
     type: TransportFrame
     hex: "00000001"
     error: short_buffer
-  - name: transport_invalid_channel
-    type: TransportFrame
-    hex: "0200000001"
+  - name: udp_peer_invalid_channel
+    type: UDPPeerFrame
+    hex: "000000010900000001"
     error: invalid_enum

@@ -14,6 +14,7 @@ package netplay
 import (
 	"encoding/binary"
 	"errors"
+	"strconv"
 
 	"github.com/nsgo-dev/game/pkg/online/internal/wsproto"
 )
@@ -22,12 +23,90 @@ import (
 type Channel uint8
 
 const (
-	// ChannelReliableOrdered guarantees delivery in send order. A transport that cannot provide that guarantee refuses it with ErrUnsupportedChannel rather than silently dropping packets; UDP has no retransmission, so lockstep and rollback need WebSocket, loopback or a RelayTransport, which retransmits end to end over either protocol.
+	// ChannelReliableOrdered guarantees delivery in send order. A transport that cannot provide that guarantee refuses it with ErrUnsupportedChannel rather than silently dropping packets; UDPServer and UDPClient implement end-to-end reliability with selective acknowledgements, while raw peer-to-peer UDPTransport still refuses reliable channels.
 	ChannelReliableOrdered Channel = 0
 	// ChannelUnreliable delivers best-effort packets that may be dropped or reordered.
-	ChannelUnreliable          Channel = 1
+	ChannelUnreliable Channel = 1
+	// ChannelUnreliableSequenced delivers best-effort packets at most once and drops any packet older than the newest already delivered from that peer on this channel. Over ordered stream transports such as WebSocket it delivers in send order like a reliable channel while remaining droppable under inbox or outbox pressure.
 	ChannelUnreliableSequenced Channel = 2
+
+	// FirstReliableLane is the first Channel value reserved for extra independent reliable ordered lanes configured via ChannelConfig.Lanes.
+	FirstReliableLane Channel = 3
+	// MaxReliableLanes is the maximum number of extra independent reliable ordered lanes ChannelConfig.Lanes accepts.
+	MaxReliableLanes = 64
+
+	// DefaultMTU is the default UDP datagram size ceiling in bytes (including headers and AEAD tag) above which UDPServer and UDPClient split payloads into numbered fragments. 1200 bytes fits below the 1280-byte IPv6 minimum path MTU after IP and UDP headers.
+	DefaultMTU = 1200
+	// MinMTU is the smallest UDP datagram MTU ChannelConfig.MTU accepts.
+	MinMTU = 256
+	// DefaultMaxReassemblyBytes is the default per-peer limit on payload bytes held in incomplete fragmented messages (1 MiB).
+	DefaultMaxReassemblyBytes = 1 << 20
 )
+
+// ReliableLane returns the Channel for the zero-based extra reliable ordered lane index (FirstReliableLane + index). Callers declare how many extra lanes a transport accepts with ChannelConfig{Lanes: n}.
+func ReliableLane(index int) Channel {
+	if index < 0 {
+		return ChannelReliableOrdered
+	}
+	if index >= MaxReliableLanes {
+		return FirstReliableLane + Channel(MaxReliableLanes-1)
+	}
+	return FirstReliableLane + Channel(index)
+}
+
+// isReliable reports whether c requests reliable ordered delivery (ChannelReliableOrdered or an extra reliable lane).
+func (c Channel) isReliable() bool {
+	return c == ChannelReliableOrdered || (c >= FirstReliableLane && int(c-FirstReliableLane) < MaxReliableLanes)
+}
+
+// isUnreliable reports whether c is a best-effort channel (ChannelUnreliable or ChannelUnreliableSequenced).
+func (c Channel) isUnreliable() bool {
+	return c == ChannelUnreliable || c == ChannelUnreliableSequenced
+}
+
+// ChannelConfig declares extra independent reliable ordered lanes and below-MTU fragmentation limits for a transport.
+type ChannelConfig struct {
+	// Lanes is the number of extra independent reliable ordered channels beyond ChannelReliableOrdered (0), numbered FirstReliableLane (3) through FirstReliableLane+Channel(Lanes-1) up to MaxReliableLanes (64). Each lane orders and retransmits independently so a burst or lost packet on one lane never delays another.
+	Lanes int
+	// MTU is the maximum UDP datagram size in bytes (including the 26-byte AEAD header and tag) before UDPServer and UDPClient fragment payloads. Zero uses DefaultMTU (1200); values below MinMTU (256) are raised to MinMTU.
+	MTU int
+	// MaxReassemblyBytes caps the total payload bytes held in incomplete fragmented messages from one peer. Zero uses DefaultMaxReassemblyBytes (1 MiB); a negative value removes the cap.
+	MaxReassemblyBytes int
+}
+
+func (c ChannelConfig) lanes() int {
+	if c.Lanes <= 0 {
+		return 0
+	}
+	if c.Lanes > MaxReliableLanes {
+		return MaxReliableLanes
+	}
+	return c.Lanes
+}
+
+func (c ChannelConfig) mtu() int {
+	if c.MTU <= 0 {
+		return DefaultMTU
+	}
+	if c.MTU < MinMTU {
+		return MinMTU
+	}
+	if maxWire := maxUDPPayloadSize + udpSealedHeader; c.MTU > maxWire {
+		return maxWire
+	}
+	return c.MTU
+}
+
+func (c ChannelConfig) maxReassemblyBytes() int {
+	return resolveLimit(c.MaxReassemblyBytes, DefaultMaxReassemblyBytes)
+}
+
+func (c ChannelConfig) allowsChannel(ch Channel) bool {
+	if ch == ChannelReliableOrdered || ch == ChannelUnreliable || ch == ChannelUnreliableSequenced {
+		return true
+	}
+	return ch >= FirstReliableLane && int(ch-FirstReliableLane) < c.lanes()
+}
 
 // String returns a human-readable channel name.
 func (c Channel) String() string {
@@ -39,6 +118,9 @@ func (c Channel) String() string {
 	case ChannelUnreliableSequenced:
 		return "unreliable-sequenced"
 	default:
+		if c >= FirstReliableLane && int(c-FirstReliableLane) < MaxReliableLanes {
+			return "reliable-lane-" + strconv.Itoa(int(c-FirstReliableLane))
+		}
 		return "unknown"
 	}
 }
@@ -107,11 +189,16 @@ var (
 	ErrPayloadTooLarge = wsproto.ErrPayloadTooLarge
 	// ErrUnsupportedChannel is returned when a transport cannot provide the delivery guarantees the requested channel asks for.
 	ErrUnsupportedChannel = errors.New("net: channel not supported by transport")
+	// ErrReliableBacklog is returned when a peer has too many unacknowledged reliable segments in flight on a channel, so Send stops instead of buffering without bound.
+	ErrReliableBacklog = errors.New("net: reliable backlog full")
 	// ErrReceiveFailed is returned, wrapping the socket's error, by a transport whose socket failed so that it can no longer receive.
 	ErrReceiveFailed = errors.New("net: receive failed")
 )
 
-const wireHeaderSize = 5
+const (
+	wireHeaderSize    = 5
+	maxUDPPayloadSize = 65000
+)
 
 // encodeWireFrame prepends the compact 5-byte transport header (channel + seq)
 // to payload, allocating a fresh slice safe for asynchronous transmission.
@@ -130,7 +217,7 @@ func decodeWireFrame(frame []byte) (ch Channel, seq uint32, payload []byte, err 
 		return 0, 0, nil, ErrInvalidPacket
 	}
 	ch = Channel(frame[0])
-	if ch != ChannelReliableOrdered && ch != ChannelUnreliable {
+	if !ch.isReliable() && !ch.isUnreliable() {
 		return 0, 0, nil, ErrInvalidPacket
 	}
 	seq = binary.BigEndian.Uint32(frame[1:5])
@@ -289,18 +376,18 @@ type packetQueue struct {
 	backlog bool
 }
 
-// push queues p and never refuses it: a peer past its unreliable cap loses its oldest unreliable packet instead, and the reliable channel is not capped. A channel other than ChannelUnreliable is kept as reliable, so a packet is never dropped on a channel that may promise delivery.
+// push queues p and never refuses it: a peer past its unreliable cap loses its oldest unreliable packet instead, and the reliable channel is not capped. A channel other than ChannelUnreliable or ChannelUnreliableSequenced is kept as reliable, so a packet is never dropped on a channel that may promise delivery.
 func (q *packetQueue) push(p Packet) {
-	if p.Channel == ChannelUnreliable {
+	if p.Channel.isUnreliable() {
 		q.pushUnreliable(p)
 		return
 	}
 	q.pushReliable(p)
 }
 
-// admit queues p like push, except that it refuses a reliable packet, and returns false, when p's peer already has InboxLimits.Reliable reliable packets queued. The transports whose peers cannot be trusted (WebSocketServer and RelayTransport) use it.
+// admit queues p like push, except that it refuses a reliable packet, and returns false, when p's peer already has InboxLimits.Reliable reliable packets queued. The transports whose peers cannot be trusted (WebSocketServer, WebTransportServer, UDPServer, and RelayTransport) use it.
 func (q *packetQueue) admit(p Packet) bool {
-	if p.Channel == ChannelUnreliable {
+	if p.Channel.isUnreliable() {
 		q.pushUnreliable(p)
 		return true
 	}

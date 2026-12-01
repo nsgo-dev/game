@@ -28,7 +28,7 @@ func TestDynamicCodecRoundTripAllBuiltins(t *testing.T) {
 		{
 			name:   "TransportFrame",
 			target: "TransportFrame",
-			raw:    wire.AppendTransportFrame(nil, &wire.TransportFrame{Channel: wire.ChannelUnreliable, Seq: 42, Payload: []byte{1, 2, 3, 4}}),
+			raw:    wire.AppendTransportFrame(nil, &wire.TransportFrame{Channel: uint8(wire.ChannelUnreliable), Seq: 42, Payload: []byte{1, 2, 3, 4}}),
 		},
 		{
 			name:   "UDPPeerFrame",
@@ -42,7 +42,7 @@ func TestDynamicCodecRoundTripAllBuiltins(t *testing.T) {
 				Type:    wire.UDPDatagramTypeData,
 				Peer:    3,
 				Seq:     11,
-				Channel: wire.ChannelUnreliable,
+				Channel: uint8(wire.ChannelUnreliable),
 				Sealed:  []byte{0xAA, 0xBB, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16},
 			}),
 		},
@@ -343,7 +343,7 @@ func TestDecodeRawFrameTextHexAndBase64(t *testing.T) {
 		Ack: wire.SnapshotAck{Epoch: 7, Tick: 99},
 	})
 	tf := wire.AppendTransportFrame(nil, &wire.TransportFrame{
-		Channel: wire.ChannelReliableOrdered,
+		Channel: uint8(wire.ChannelReliableOrdered),
 		Seq:     5,
 		Payload: payload,
 	})

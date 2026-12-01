@@ -24,12 +24,24 @@ const (
 	UDPDatagramTypePeerData UDPDatagramType = 182
 	// Server-to-client session removal whose payload is the reason (0xB7).
 	UDPDatagramTypeKick UDPDatagramType = 183
+	// Client-to-server reliable ordered segment or fragment (0xB8).
+	UDPDatagramTypeReliable UDPDatagramType = 184
+	// Server-to-client reliable ordered segment or fragment (0xB9).
+	UDPDatagramTypeServerReliable UDPDatagramType = 185
+	// Client-to-server reliable cumulative plus 64-bit SACK acknowledgement (0xBA).
+	UDPDatagramTypeAck UDPDatagramType = 186
+	// Server-to-client reliable cumulative plus 64-bit SACK acknowledgement (0xBB).
+	UDPDatagramTypeServerAck UDPDatagramType = 187
+	// Client-to-server fragmented unreliable or sequenced datagram (0xBC).
+	UDPDatagramTypeFragment UDPDatagramType = 188
+	// Server-to-client fragmented unreliable or sequenced datagram (0xBD).
+	UDPDatagramTypeServerFragment UDPDatagramType = 189
 )
 
 // Valid reports whether v is a declared UDPDatagramType value.
 func (v UDPDatagramType) Valid() bool {
 	switch v {
-	case UDPDatagramTypeData, UDPDatagramTypeServerData, UDPDatagramTypePing, UDPDatagramTypePong, UDPDatagramTypeBye, UDPDatagramTypePeerData, UDPDatagramTypeKick:
+	case UDPDatagramTypeData, UDPDatagramTypeServerData, UDPDatagramTypePing, UDPDatagramTypePong, UDPDatagramTypeBye, UDPDatagramTypePeerData, UDPDatagramTypeKick, UDPDatagramTypeReliable, UDPDatagramTypeServerReliable, UDPDatagramTypeAck, UDPDatagramTypeServerAck, UDPDatagramTypeFragment, UDPDatagramTypeServerFragment:
 		return true
 	default:
 		return false
@@ -61,10 +73,11 @@ func DecodeUDPDatagramType(src []byte, v *UDPDatagramType) (int, error) {
 
 // UDPSealedDatagram is a ChaCha20-Poly1305 AEAD UDP datagram with a 10-byte cleartext header (type, peer, seq, channel) authenticated as associated data followed by ciphertext and a 16-byte Poly1305 tag.
 type UDPSealedDatagram struct {
-	Type    UDPDatagramType
-	Peer    uint32
-	Seq     uint32
-	Channel Channel
+	Type UDPDatagramType
+	Peer uint32
+	Seq  uint32
+	// Channel ID (0=reliable_ordered, 1=unreliable, 2=unreliable_sequenced, 3..66=independent reliable lanes).
+	Channel uint8
 	// ChaCha20-Poly1305 ciphertext followed by the 16-byte Poly1305 authentication tag.
 	Sealed []byte
 }
@@ -74,7 +87,7 @@ func AppendUDPSealedDatagram(dst []byte, m *UDPSealedDatagram) []byte {
 	dst = AppendUDPDatagramType(dst, m.Type)
 	dst = binary.BigEndian.AppendUint32(dst, uint32(m.Peer))
 	dst = binary.BigEndian.AppendUint32(dst, uint32(m.Seq))
-	dst = AppendChannel(dst, m.Channel)
+	dst = append(dst, byte(m.Channel))
 	dst = append(dst, m.Sealed...)
 	return dst
 }
@@ -99,19 +112,140 @@ func DecodeUDPSealedDatagram(src []byte, m *UDPSealedDatagram) (int, error) {
 	}
 	m.Seq = binary.BigEndian.Uint32(src[off : off+4])
 	off += 4
-	{
-		n, err := DecodeChannel(src[off:], &m.Channel)
-		if err != nil {
-			return 0, err
-		}
-		off += n
+	if len(src)-off < 1 {
+		return 0, ErrShortBuffer
 	}
+	m.Channel = src[off]
+	off++
 	{
 		blen := len(src) - off
 		if blen == 0 {
 			m.Sealed = m.Sealed[:0]
 		} else {
 			m.Sealed = append(m.Sealed[:0], src[off:off+blen]...)
+		}
+		off += blen
+	}
+	return off, nil
+}
+
+// UDPReliablePayload is the decrypted payload of a UDP reliable or server_reliable datagram (0xB8 / 0xB9).
+type UDPReliablePayload struct {
+	RelSeq    uint32
+	FragIndex uint16
+	FragCount uint16
+	Data      []byte
+}
+
+// AppendUDPReliablePayload encodes m onto dst in wire format without allocating when dst has capacity.
+func AppendUDPReliablePayload(dst []byte, m *UDPReliablePayload) []byte {
+	dst = binary.BigEndian.AppendUint32(dst, uint32(m.RelSeq))
+	dst = binary.BigEndian.AppendUint16(dst, uint16(m.FragIndex))
+	dst = binary.BigEndian.AppendUint16(dst, uint16(m.FragCount))
+	dst = append(dst, m.Data...)
+	return dst
+}
+
+// DecodeUDPReliablePayload decodes one UDPReliablePayload from src into caller-owned storage m without heap allocations once slices have capacity.
+func DecodeUDPReliablePayload(src []byte, m *UDPReliablePayload) (int, error) {
+	off := 0
+	if len(src)-off < 4 {
+		return 0, ErrShortBuffer
+	}
+	m.RelSeq = binary.BigEndian.Uint32(src[off : off+4])
+	off += 4
+	if len(src)-off < 2 {
+		return 0, ErrShortBuffer
+	}
+	m.FragIndex = binary.BigEndian.Uint16(src[off : off+2])
+	off += 2
+	if len(src)-off < 2 {
+		return 0, ErrShortBuffer
+	}
+	m.FragCount = binary.BigEndian.Uint16(src[off : off+2])
+	off += 2
+	{
+		blen := len(src) - off
+		if blen == 0 {
+			m.Data = m.Data[:0]
+		} else {
+			m.Data = append(m.Data[:0], src[off:off+blen]...)
+		}
+		off += blen
+	}
+	return off, nil
+}
+
+// UDPAckPayload is the decrypted 12-byte payload of a UDP ack or server_ack datagram (0xBA / 0xBB).
+type UDPAckPayload struct {
+	Next uint32
+	Mask uint64
+}
+
+// AppendUDPAckPayload encodes m onto dst in wire format without allocating when dst has capacity.
+func AppendUDPAckPayload(dst []byte, m *UDPAckPayload) []byte {
+	dst = binary.BigEndian.AppendUint32(dst, uint32(m.Next))
+	dst = binary.BigEndian.AppendUint64(dst, uint64(m.Mask))
+	return dst
+}
+
+// DecodeUDPAckPayload decodes one UDPAckPayload from src into caller-owned storage m without heap allocations once slices have capacity.
+func DecodeUDPAckPayload(src []byte, m *UDPAckPayload) (int, error) {
+	off := 0
+	if len(src)-off < 4 {
+		return 0, ErrShortBuffer
+	}
+	m.Next = binary.BigEndian.Uint32(src[off : off+4])
+	off += 4
+	if len(src)-off < 8 {
+		return 0, ErrShortBuffer
+	}
+	m.Mask = binary.BigEndian.Uint64(src[off : off+8])
+	off += 8
+	return off, nil
+}
+
+// UDPFragmentPayload is the decrypted payload of a UDP fragment or server_fragment datagram (0xBC / 0xBD).
+type UDPFragmentPayload struct {
+	MsgID     uint32
+	FragIndex uint16
+	FragCount uint16
+	Data      []byte
+}
+
+// AppendUDPFragmentPayload encodes m onto dst in wire format without allocating when dst has capacity.
+func AppendUDPFragmentPayload(dst []byte, m *UDPFragmentPayload) []byte {
+	dst = binary.BigEndian.AppendUint32(dst, uint32(m.MsgID))
+	dst = binary.BigEndian.AppendUint16(dst, uint16(m.FragIndex))
+	dst = binary.BigEndian.AppendUint16(dst, uint16(m.FragCount))
+	dst = append(dst, m.Data...)
+	return dst
+}
+
+// DecodeUDPFragmentPayload decodes one UDPFragmentPayload from src into caller-owned storage m without heap allocations once slices have capacity.
+func DecodeUDPFragmentPayload(src []byte, m *UDPFragmentPayload) (int, error) {
+	off := 0
+	if len(src)-off < 4 {
+		return 0, ErrShortBuffer
+	}
+	m.MsgID = binary.BigEndian.Uint32(src[off : off+4])
+	off += 4
+	if len(src)-off < 2 {
+		return 0, ErrShortBuffer
+	}
+	m.FragIndex = binary.BigEndian.Uint16(src[off : off+2])
+	off += 2
+	if len(src)-off < 2 {
+		return 0, ErrShortBuffer
+	}
+	m.FragCount = binary.BigEndian.Uint16(src[off : off+2])
+	off += 2
+	{
+		blen := len(src) - off
+		if blen == 0 {
+			m.Data = m.Data[:0]
+		} else {
+			m.Data = append(m.Data[:0], src[off:off+blen]...)
 		}
 		off += blen
 	}

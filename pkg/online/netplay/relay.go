@@ -40,17 +40,17 @@ const (
 	relayAckSize    = 13
 
 	// relayWindow is how many reliable messages may be in flight to one peer, and how far ahead of the next expected one a receiver buffers.
-	relayWindow = 1024
+	relayWindow = reliableWindow
 
-	relayInitialRTO = 200 * time.Millisecond
-	relayMinRTO     = 20 * time.Millisecond
-	relayMaxRTO     = 2 * time.Second
+	relayInitialRTO = reliableInitialRTO
+	relayMinRTO     = reliableMinRTO
+	relayMaxRTO     = reliableMaxRTO
 
 	// relayMaxBuffered is how many payload bytes a receiver holds for one peer's reliable messages that arrived ahead of a missing one. A frame past it is dropped and the sender resends it after a timeout, so a peer that never sends the missing message cannot make the receiver hold relayWindow full payloads.
-	relayMaxBuffered = 4 << 20
+	relayMaxBuffered = reliableMaxBuffered
 
 	// relayMaxRetransmits bounds the retransmissions one Recv call sends to one peer, so a long outage does not turn into a burst.
-	relayMaxRetransmits = 64
+	relayMaxRetransmits = reliableMaxRetransmits
 
 	// MaxRelayPayload is the largest payload RelayTransport.Send accepts: what fits in one UDP datagram after the relay's and the transport's headers.
 	MaxRelayPayload = 64000
@@ -153,29 +153,7 @@ type RelayTransport struct {
 // relayPeer is the end-to-end state for one remote peer.
 type relayPeer struct {
 	unrelSeq uint32
-
-	// Sending reliable messages.
-	sendSeq uint32
-	unacked []*relaySegment // in seq order
-	sampled bool
-	srtt    time.Duration
-	rttvar  time.Duration
-	rto     time.Duration
-
-	// Receiving reliable messages.
-	recvNext uint32
-	ooo      map[uint32][]byte
-	oooBytes int
-	ackDue   bool
-}
-
-type relaySegment struct {
-	seq     uint32
-	body    []byte
-	sentAt  time.Time
-	due     time.Time
-	retries int
-	sacked  bool
+	reliableStream
 }
 
 // NewRelayTransport wraps inner, a client transport whose handshake with a Relay has succeeded. Closing the RelayTransport closes inner. To reconnect after a drop, call the inner transport's Reconnect: within the relay's grace period the client keeps its ID and its messages, and unacknowledged reliable ones are sent again.
@@ -246,7 +224,7 @@ func (rt *RelayTransport) Send(to PeerID, ch Channel, payload []byte) error {
 	}
 	if ch == ChannelReliableOrdered {
 		for _, id := range targets {
-			if len(rt.peerLocked(id).unacked) >= relayWindow {
+			if !rt.peerLocked(id).canSend(1) {
 				return ErrRelayBacklog
 			}
 		}
@@ -263,10 +241,10 @@ func (rt *RelayTransport) Send(to PeerID, ch Channel, payload []byte) error {
 			}
 			continue
 		}
-		p.sendSeq++
-		seg := &relaySegment{seq: p.sendSeq, body: encodeRelayData(relayBodyReliable, p.sendSeq, payload), sentAt: now, due: now.Add(p.rto)}
-		p.unacked = append(p.unacked, seg)
-		if err := rt.inner.Send(PeerBroadcast, ChannelUnreliable, encodeRelayFrame(id, seg.body)); errors.Is(err, ErrClosed) && firstErr == nil {
+		seg := p.enqueue(now, func(seq uint32) []byte {
+			return encodeRelayData(relayBodyReliable, seq, payload)
+		})
+		if err := rt.inner.Send(PeerBroadcast, ChannelUnreliable, encodeRelayFrame(id, seg.payload)); errors.Is(err, ErrClosed) && firstErr == nil {
 			firstErr = err
 		}
 	}
@@ -315,7 +293,8 @@ func (rt *RelayTransport) syncLocalLocked() {
 func (rt *RelayTransport) peerLocked(id PeerID) *relayPeer {
 	p := rt.peers[id]
 	if p == nil {
-		p = &relayPeer{rto: relayInitialRTO, recvNext: 1, ooo: make(map[uint32][]byte)}
+		p = &relayPeer{}
+		p.init(relayMaxBuffered)
 		rt.peers[id] = p
 	}
 	return p
@@ -340,24 +319,13 @@ func (rt *RelayTransport) pumpLocked() {
 	for _, id := range ids {
 		p := rt.peers[id]
 		rt.deliverBufferedLocked(id, p)
-		if p.ackDue {
-			p.ackDue = false
-			_ = rt.inner.Send(PeerBroadcast, ChannelUnreliable, encodeRelayFrame(id, encodeRelayAck(p.recvNext, p.sackMask())))
+		if next, mask, ok := p.takeAck(); ok {
+			_ = rt.inner.Send(PeerBroadcast, ChannelUnreliable, encodeRelayFrame(id, encodeRelayAck(next, mask)))
 		}
-		sent := 0
-		for _, seg := range p.unacked {
-			if sent == relayMaxRetransmits {
-				break
-			}
-			if seg.sacked || now.Before(seg.due) {
-				continue
-			}
-			seg.retries++
-			seg.sentAt = now
-			seg.due = now.Add(min(p.rto<<min(seg.retries, 6), relayMaxRTO))
-			sent++
-			_ = rt.inner.Send(PeerBroadcast, ChannelUnreliable, encodeRelayFrame(id, seg.body))
-		}
+		p.forEachRetransmit(now, relayMaxRetransmits, func(seg *reliableSegment) bool {
+			_ = rt.inner.Send(PeerBroadcast, ChannelUnreliable, encodeRelayFrame(id, seg.payload))
+			return true
+		})
 	}
 }
 
@@ -411,91 +379,26 @@ func (rt *RelayTransport) membersLocked(body []byte) {
 
 // reliableLocked accepts a reliable message, delivering it and any buffered successors in order.
 func (rt *RelayTransport) reliableLocked(from PeerID, p *relayPeer, seq uint32, payload []byte) {
-	p.ackDue = true
-	switch {
-	case seq < p.recvNext || seq-p.recvNext >= relayWindow:
-		return // a duplicate, or too far ahead; the ack tells the sender where we are
-	case seq > p.recvNext:
-		if _, dup := p.ooo[seq]; !dup && p.oooBytes+len(payload) <= relayMaxBuffered {
-			p.ooo[seq] = slices.Clone(payload)
-			p.oooBytes += len(payload)
+	p.receive(seq, payload, relayMaxBuffered, func(s uint32, data []byte, fromOOO bool) bool {
+		if fromOOO {
+			if !rt.inbox.hasReliableRoom(from) {
+				return false
+			}
+			rt.inbox.push(Packet{From: from, Channel: ChannelReliableOrdered, Payload: data, Seq: s})
+			return true
 		}
-		return
-	}
-	// A peer past its reliable inbox cap is not acknowledged further, so it resends once Recv has made room instead of growing the inbox without bound (#546).
-	if !rt.inbox.admit(Packet{From: from, Channel: ChannelReliableOrdered, Payload: slices.Clone(payload), Seq: seq}) {
-		return
-	}
-	p.recvNext++
-	rt.deliverBufferedLocked(from, p)
+		// A peer past its reliable inbox cap is not acknowledged further, so it resends once Recv has made room instead of growing the inbox without bound (#546).
+		return rt.inbox.admit(Packet{From: from, Channel: ChannelReliableOrdered, Payload: slices.Clone(data), Seq: s})
+	})
 }
 
 // deliverBufferedLocked delivers a peer's buffered messages that follow the last one delivered, while its reliable inbox has room. A sender never resends a message the receiver reported as buffered, so pumpLocked calls it again after Recv has made room, and a message held back by the cap is still delivered.
 func (rt *RelayTransport) deliverBufferedLocked(from PeerID, p *relayPeer) {
-	for {
-		next, ok := p.ooo[p.recvNext]
-		if !ok || !rt.inbox.hasReliableRoom(from) {
-			return
+	p.drainBuffered(func(s uint32, data []byte, _ bool) bool {
+		if !rt.inbox.hasReliableRoom(from) {
+			return false
 		}
-		rt.inbox.push(Packet{From: from, Channel: ChannelReliableOrdered, Payload: next, Seq: p.recvNext})
-		delete(p.ooo, p.recvNext)
-		p.oooBytes -= len(next)
-		p.recvNext++
-		p.ackDue = true
-	}
-}
-
-// sackMask reports which of the 64 messages after recvNext have been buffered.
-func (p *relayPeer) sackMask() uint64 {
-	var mask uint64
-	for seq := range p.ooo {
-		if d := seq - p.recvNext - 1; d < 64 {
-			mask |= 1 << d
-		}
-	}
-	return mask
-}
-
-// ack drops acknowledged segments, marks selectively acknowledged ones and updates the retransmission timeout from segments sent once (Karn's rule). A segment is timed when it is first acknowledged, cumulatively or selectively, so a segment held back behind a lost one does not count the wait for that one's retransmission.
-func (p *relayPeer) ack(next uint32, mask uint64, now time.Time) {
-	if next > p.sendSeq+1 {
-		return // acknowledges messages never sent
-	}
-	keep := p.unacked[:0]
-	for _, seg := range p.unacked {
-		if seg.seq < next {
-			if seg.retries == 0 && !seg.sacked {
-				p.sample(now.Sub(seg.sentAt))
-			}
-			continue
-		}
-		if d := seg.seq - next - 1; !seg.sacked && seg.seq > next && d < 64 && mask&(1<<d) != 0 {
-			seg.sacked = true
-			if seg.retries == 0 {
-				p.sample(now.Sub(seg.sentAt))
-			}
-		}
-		keep = append(keep, seg)
-	}
-	clear(p.unacked[len(keep):])
-	p.unacked = keep
-}
-
-// sample folds a round-trip time into the retransmission timeout as RFC 6298 does.
-func (p *relayPeer) sample(rtt time.Duration) {
-	if rtt < 0 {
-		return
-	}
-	if !p.sampled {
-		p.sampled = true
-		p.srtt, p.rttvar = rtt, rtt/2
-	} else {
-		diff := p.srtt - rtt
-		if diff < 0 {
-			diff = -diff
-		}
-		p.rttvar = (3*p.rttvar + diff) / 4
-		p.srtt = (7*p.srtt + rtt) / 8
-	}
-	p.rto = min(max(p.srtt+4*p.rttvar, relayMinRTO), relayMaxRTO)
+		rt.inbox.push(Packet{From: from, Channel: ChannelReliableOrdered, Payload: data, Seq: s})
+		return true
+	})
 }

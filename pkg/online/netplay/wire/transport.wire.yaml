@@ -13,12 +13,16 @@ enums:
       - name: unreliable
         value: 1
         doc: Best-effort, unordered delivery.
+      - name: unreliable_sequenced
+        value: 2
+        doc: Best-effort newest-only delivery that drops packets older than the newest delivered.
 messages:
   - name: TransportFrame
     doc: TransportFrame is the 5-byte channel and sequence header followed by raw payload bytes used by pkg/net transports.
     fields:
       - name: channel
-        type: Channel
+        doc: Channel ID (0=reliable_ordered, 1=unreliable, 2=unreliable_sequenced, 3..66=independent reliable lanes).
+        type: u8
       - name: seq
         type: u32
       - name: payload

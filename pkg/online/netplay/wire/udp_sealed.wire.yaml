@@ -2,8 +2,6 @@
 version: 1
 package: wire
 order: be
-imports:
-  - transport.wire.yaml
 enums:
   - name: UDPDatagramType
     doc: UDPDatagramType identifies the direction and purpose of a sealed UDP session datagram.
@@ -30,6 +28,24 @@ enums:
       - name: kick
         value: 183
         doc: Server-to-client session removal whose payload is the reason (0xB7).
+      - name: reliable
+        value: 184
+        doc: Client-to-server reliable ordered segment or fragment (0xB8).
+      - name: server_reliable
+        value: 185
+        doc: Server-to-client reliable ordered segment or fragment (0xB9).
+      - name: ack
+        value: 186
+        doc: Client-to-server reliable cumulative plus 64-bit SACK acknowledgement (0xBA).
+      - name: server_ack
+        value: 187
+        doc: Server-to-client reliable cumulative plus 64-bit SACK acknowledgement (0xBB).
+      - name: fragment
+        value: 188
+        doc: Client-to-server fragmented unreliable or sequenced datagram (0xBC).
+      - name: server_fragment
+        value: 189
+        doc: Server-to-client fragmented unreliable or sequenced datagram (0xBD).
 messages:
   - name: UDPSealedDatagram
     doc: UDPSealedDatagram is a ChaCha20-Poly1305 AEAD UDP datagram with a 10-byte cleartext header (type, peer, seq, channel) authenticated as associated data followed by ciphertext and a 16-byte Poly1305 tag.
@@ -41,8 +57,40 @@ messages:
       - name: seq
         type: u32
       - name: channel
-        type: Channel
+        doc: Channel ID (0=reliable_ordered, 1=unreliable, 2=unreliable_sequenced, 3..66=independent reliable lanes).
+        type: u8
       - name: sealed
         doc: ChaCha20-Poly1305 ciphertext followed by the 16-byte Poly1305 authentication tag.
+        type: bytes
+        length: rest
+  - name: UDPReliablePayload
+    doc: UDPReliablePayload is the decrypted payload of a UDP reliable or server_reliable datagram (0xB8 / 0xB9).
+    fields:
+      - name: rel_seq
+        type: u32
+      - name: frag_index
+        type: u16
+      - name: frag_count
+        type: u16
+      - name: data
+        type: bytes
+        length: rest
+  - name: UDPAckPayload
+    doc: UDPAckPayload is the decrypted 12-byte payload of a UDP ack or server_ack datagram (0xBA / 0xBB).
+    fields:
+      - name: next
+        type: u32
+      - name: mask
+        type: u64
+  - name: UDPFragmentPayload
+    doc: UDPFragmentPayload is the decrypted payload of a UDP fragment or server_fragment datagram (0xBC / 0xBD).
+    fields:
+      - name: msg_id
+        type: u32
+      - name: frag_index
+        type: u16
+      - name: frag_count
+        type: u16
+      - name: data
         type: bytes
         length: rest

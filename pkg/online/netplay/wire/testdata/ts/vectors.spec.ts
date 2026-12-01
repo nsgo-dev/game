@@ -222,7 +222,7 @@ function assertQuantizedPacketEqual(want: td.QuantizedPacket, got: td.QuantizedP
 const codecs: Record<string, VectorCodec<any>> = {
   TransportFrame: {
     fromYAML: (raw): wire.TransportFrame => ({
-      channel: asNum(raw.channel) as wire.Channel,
+      channel: asNum(raw.channel),
       seq: asNum(raw.seq),
       payload: asBytes(raw.payload),
     }),
@@ -257,7 +257,7 @@ const codecs: Record<string, VectorCodec<any>> = {
       type: asNum(raw.type) as wire.UDPDatagramType,
       peer: asNum(raw.peer),
       seq: asNum(raw.seq),
-      channel: asNum(raw.channel) as wire.Channel,
+      channel: asNum(raw.channel),
       sealed: asBytes(raw.sealed),
     }),
     create: wire.createUDPSealedDatagram,
@@ -269,6 +269,53 @@ const codecs: Record<string, VectorCodec<any>> = {
       expect(got.seq, `${label}.seq`).toBe(want.seq);
       expect(got.channel, `${label}.channel`).toBe(want.channel);
       assertBytesEq(want.sealed, got.sealed, `${label}.sealed`);
+    },
+  },
+  UDPReliablePayload: {
+    fromYAML: (raw): wire.UDPReliablePayload => ({
+      relSeq: asNum(raw.relSeq),
+      fragIndex: asNum(raw.fragIndex),
+      fragCount: asNum(raw.fragCount),
+      data: asBytes(raw.data),
+    }),
+    create: wire.createUDPReliablePayload,
+    encode: wire.encodeUDPReliablePayload,
+    decode: wire.decodeUDPReliablePayload,
+    assertEqual: (want, got, label) => {
+      expect(got.relSeq, `${label}.relSeq`).toBe(want.relSeq);
+      expect(got.fragIndex, `${label}.fragIndex`).toBe(want.fragIndex);
+      expect(got.fragCount, `${label}.fragCount`).toBe(want.fragCount);
+      assertBytesEq(want.data, got.data, `${label}.data`);
+    },
+  },
+  UDPAckPayload: {
+    fromYAML: (raw): wire.UDPAckPayload => ({
+      next: asNum(raw.next),
+      mask: asBigInt(raw.mask),
+    }),
+    create: wire.createUDPAckPayload,
+    encode: wire.encodeUDPAckPayload,
+    decode: wire.decodeUDPAckPayload,
+    assertEqual: (want, got, label) => {
+      expect(got.next, `${label}.next`).toBe(want.next);
+      expect(got.mask, `${label}.mask`).toBe(want.mask);
+    },
+  },
+  UDPFragmentPayload: {
+    fromYAML: (raw): wire.UDPFragmentPayload => ({
+      msgId: asNum(raw.msgID),
+      fragIndex: asNum(raw.fragIndex),
+      fragCount: asNum(raw.fragCount),
+      data: asBytes(raw.data),
+    }),
+    create: wire.createUDPFragmentPayload,
+    encode: wire.encodeUDPFragmentPayload,
+    decode: wire.decodeUDPFragmentPayload,
+    assertEqual: (want, got, label) => {
+      expect(got.msgId, `${label}.msgId`).toBe(want.msgId);
+      expect(got.fragIndex, `${label}.fragIndex`).toBe(want.fragIndex);
+      expect(got.fragCount, `${label}.fragCount`).toBe(want.fragCount);
+      assertBytesEq(want.data, got.data, `${label}.data`);
     },
   },
   HandshakeMessage: {

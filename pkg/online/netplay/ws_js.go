@@ -23,12 +23,13 @@ type WebSocketTransport struct {
 	ws       js.Value
 	localID  PeerID
 	serverID PeerID
+	channels ChannelConfig
 	state    ConnState
 	err      error
 	resume   resumeState
 	resumed  bool
 	nonce    [hsNonceSize]byte
-	seq      [2]uint32
+	seq      map[Channel]uint32
 	inbox    packetQueue
 	pending  [][]byte
 	funcs    []js.Func
@@ -62,7 +63,7 @@ func dialWebSocket(rawURL string, o DialOptions, resume resumeState) (*WebSocket
 	if !js.Global().Get("WebSocket").Truthy() {
 		return nil, errors.New("net: browser WebSocket API unavailable")
 	}
-	wt := &WebSocketTransport{rawURL: rawURL, token: slices.Clone(o.Token), clientVersion: o.ClientVersion, resume: resume, ws: js.Null()}
+	wt := &WebSocketTransport{rawURL: rawURL, token: slices.Clone(o.Token), clientVersion: o.ClientVersion, channels: o.Channels, resume: resume, ws: js.Null()}
 	wt.mu.Lock()
 	err := wt.openLocked()
 	wt.mu.Unlock()
@@ -70,6 +71,13 @@ func dialWebSocket(rawURL string, o DialOptions, resume resumeState) (*WebSocket
 		return nil, err
 	}
 	return wt, nil
+}
+
+// SetChannelConfig updates the extra reliable lanes accepted by this transport.
+func (wt *WebSocketTransport) SetChannelConfig(cfg ChannelConfig) {
+	wt.mu.Lock()
+	defer wt.mu.Unlock()
+	wt.channels = cfg
 }
 
 // DialWebSocketResume is DialWebSocket for a page that stored a ResumeToken, for example in core.Storage across a reload: within the server's grace period it resumes the session, keeping the peer ID, and Resumed reports true once State is ConnOpen. Past it, or when the server replaced the token's secret, the handshake is a fresh join that Auth.Verify checks as usual. A malformed token returns ErrInvalidResumeToken without dialing.
@@ -200,7 +208,7 @@ func (wt *WebSocketTransport) onMessage(ws js.Value, buf []byte) {
 		}
 	case ConnOpen:
 		ch, seq, payload, err := decodeWireFrame(buf)
-		if err == nil {
+		if err == nil && wt.channels.allowsChannel(ch) {
 			wt.inbox.push(Packet{
 				From:    wt.serverID,
 				Channel: ch,
@@ -244,11 +252,11 @@ func (wt *WebSocketTransport) releaseLocked(reconnect bool) {
 
 // Send transmits payload framed with the 5-byte channel+seq header over the browser WebSocket. Frames sent before the server's welcome are queued and flushed when it arrives; Send returns ErrDisconnected while the connection is down.
 func (wt *WebSocketTransport) Send(to PeerID, ch Channel, payload []byte) error {
-	if ch != ChannelReliableOrdered && ch != ChannelUnreliable {
+	wt.mu.Lock()
+	if !wt.channels.allowsChannel(ch) {
+		wt.mu.Unlock()
 		return ErrInvalidPacket
 	}
-
-	wt.mu.Lock()
 	switch wt.state {
 	case ConnClosed:
 		wt.mu.Unlock()
@@ -260,6 +268,9 @@ func (wt *WebSocketTransport) Send(to PeerID, ch Channel, payload []byte) error 
 	if wt.state == ConnOpen && to != PeerBroadcast && to != wt.serverID {
 		wt.mu.Unlock()
 		return ErrUnknownPeer
+	}
+	if wt.seq == nil {
+		wt.seq = make(map[Channel]uint32)
 	}
 	wt.seq[ch]++
 	frame := encodeWireFrame(ch, wt.seq[ch], payload)

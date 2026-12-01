@@ -1,0 +1,222 @@
+package netplay
+
+import (
+	"math"
+	"slices"
+	"time"
+)
+
+const (
+	// reliableWindow is how many reliable segments may be in flight on one stream, and how far ahead of recvNext a receiver buffers.
+	reliableWindow = 1024
+
+	reliableInitialRTO = 200 * time.Millisecond
+	reliableMinRTO     = 20 * time.Millisecond
+	reliableMaxRTO     = 2 * time.Second
+
+	// reliableMaxBuffered is the default byte cap on out-of-order reliable payloads held ahead of a missing segment on one stream.
+	reliableMaxBuffered = 4 << 20
+
+	// reliableMaxRetransmits bounds the retransmissions one pump sends on a stream, so a long outage does not turn into a burst.
+	reliableMaxRetransmits = 64
+)
+
+type reliableSegment struct {
+	seq     uint32
+	payload []byte
+	sentAt  time.Time
+	due     time.Time
+	retries int
+	sacked  bool
+}
+
+// reliableStream implements end-to-end reliable, ordered delivery over an unreliable datagram link with a 1024-segment window, cumulative plus 64-bit selective acknowledgements, bounded out-of-order buffering, and RFC 6298 SRTT/RTTVAR/RTO estimation with Karn's rule. It is shared by RelayTransport, UDPServer, and UDPClient.
+type reliableStream struct {
+	// Sending side.
+	sendSeq uint32
+	unacked []*reliableSegment // in seq order
+
+	// RFC 6298 RTT/RTO estimator.
+	sampled bool
+	srtt    time.Duration
+	rttvar  time.Duration
+	rto     time.Duration
+
+	// Receiving side.
+	recvNext uint32
+	ooo      map[uint32][]byte
+	oooBytes int
+	maxBuf   int
+	ackDue   bool
+}
+
+func (s *reliableStream) init(maxBuf int) {
+	if maxBuf <= 0 {
+		maxBuf = reliableMaxBuffered
+	}
+	s.rto = reliableInitialRTO
+	s.recvNext = 1
+	s.ooo = make(map[uint32][]byte)
+	s.maxBuf = maxBuf
+}
+
+func (s *reliableStream) canSend(segments int) bool {
+	return len(s.unacked)+segments <= reliableWindow
+}
+
+// enqueue allocates the next reliable sequence number, builds its segment body via build(seq), records it in unacked with its initial retransmission deadline, and returns the segment.
+func (s *reliableStream) enqueue(now time.Time, build func(seq uint32) []byte) *reliableSegment {
+	s.sendSeq++
+	rto := s.rto
+	if rto <= 0 {
+		rto = reliableInitialRTO
+	}
+	seg := &reliableSegment{
+		seq:     s.sendSeq,
+		payload: build(s.sendSeq),
+		sentAt:  now,
+		due:     now.Add(rto),
+	}
+	s.unacked = append(s.unacked, seg)
+	return seg
+}
+
+// receive processes an incoming reliable segment. If seq matches recvNext, deliver is called with fromOOO=false; returning false leaves recvNext unadvanced (backpressure) so the sender retransmits once room opens up. Out-of-order segments within the window are buffered up to maxBuf bytes (or s.maxBuf when maxBuf <= 0).
+func (s *reliableStream) receive(seq uint32, payload []byte, maxBuf int, deliver func(seq uint32, payload []byte, fromOOO bool) bool) {
+	if seq == 0 {
+		return
+	}
+	s.ackDue = true
+	if maxBuf <= 0 {
+		maxBuf = s.maxBuf
+		if maxBuf <= 0 {
+			maxBuf = reliableMaxBuffered
+		}
+	}
+	switch {
+	case seq < s.recvNext || seq-s.recvNext >= reliableWindow:
+		return // a duplicate, or too far ahead; the ack tells the sender where we are
+	case seq > s.recvNext:
+		if _, dup := s.ooo[seq]; !dup && s.oooBytes+len(payload) <= maxBuf {
+			if s.ooo == nil {
+				s.ooo = make(map[uint32][]byte)
+			}
+			s.ooo[seq] = slices.Clone(payload)
+			s.oooBytes += len(payload)
+		}
+		return
+	}
+	if !deliver(seq, payload, false) {
+		return
+	}
+	s.recvNext++
+	s.drainBuffered(deliver)
+}
+
+// drainBuffered delivers buffered out-of-order segments that follow recvNext while deliver accepts them.
+func (s *reliableStream) drainBuffered(deliver func(seq uint32, payload []byte, fromOOO bool) bool) {
+	for {
+		next, ok := s.ooo[s.recvNext]
+		if !ok {
+			return
+		}
+		if !deliver(s.recvNext, next, true) {
+			return
+		}
+		delete(s.ooo, s.recvNext)
+		s.oooBytes -= len(next)
+		s.recvNext++
+		s.ackDue = true
+	}
+}
+
+// sackMask reports which of the 64 segments after recvNext have been buffered.
+func (s *reliableStream) sackMask() uint64 {
+	var mask uint64
+	for seq := range s.ooo {
+		if d := seq - s.recvNext - 1; d < 64 {
+			mask |= 1 << d
+		}
+	}
+	return mask
+}
+
+// takeAck clears ackDue and returns the current cumulative ack and 64-bit SACK mask if an acknowledgement is due.
+func (s *reliableStream) takeAck() (next uint32, mask uint64, ok bool) {
+	if !s.ackDue {
+		return 0, 0, false
+	}
+	s.ackDue = false
+	return s.recvNext, s.sackMask(), true
+}
+
+// ack drops acknowledged segments, marks selectively acknowledged ones and updates the retransmission timeout from segments sent once (Karn's rule). A segment is timed when it is first acknowledged, cumulatively or selectively, so a segment held back behind a lost one does not count the wait for that one's retransmission.
+func (s *reliableStream) ack(next uint32, mask uint64, now time.Time) {
+	if next == 0 || (s.sendSeq < math.MaxUint32 && next > s.sendSeq+1) {
+		return // acknowledges messages never sent
+	}
+	keep := s.unacked[:0]
+	for _, seg := range s.unacked {
+		if seg.seq < next {
+			if seg.retries == 0 && !seg.sacked {
+				s.sample(now.Sub(seg.sentAt))
+			}
+			continue
+		}
+		if d := seg.seq - next - 1; !seg.sacked && seg.seq > next && d < 64 && mask&(1<<d) != 0 {
+			seg.sacked = true
+			if seg.retries == 0 {
+				s.sample(now.Sub(seg.sentAt))
+			}
+		}
+		keep = append(keep, seg)
+	}
+	clear(s.unacked[len(keep):])
+	s.unacked = keep
+}
+
+// sample folds a round-trip time into the retransmission timeout as RFC 6298 does.
+func (s *reliableStream) sample(rtt time.Duration) {
+	if rtt < 0 {
+		return
+	}
+	if !s.sampled {
+		s.sampled = true
+		s.srtt, s.rttvar = rtt, rtt/2
+	} else {
+		diff := s.srtt - rtt
+		if diff < 0 {
+			diff = -diff
+		}
+		s.rttvar = (3*s.rttvar + diff) / 4
+		s.srtt = (7*s.srtt + rtt) / 8
+	}
+	s.rto = min(max(s.srtt+4*s.rttvar, reliableMinRTO), reliableMaxRTO)
+}
+
+// forEachRetransmit invokes send for up to maxCount unacknowledged, unsacked segments whose retransmission deadline has elapsed at now. If send returns false (for example, sequence space exhausted), iteration stops immediately without advancing that segment's timer.
+func (s *reliableStream) forEachRetransmit(now time.Time, maxCount int, send func(seg *reliableSegment) bool) {
+	if maxCount <= 0 {
+		maxCount = reliableMaxRetransmits
+	}
+	rto := s.rto
+	if rto <= 0 {
+		rto = reliableInitialRTO
+	}
+	sent := 0
+	for _, seg := range s.unacked {
+		if sent == maxCount {
+			return
+		}
+		if seg.sacked || now.Before(seg.due) {
+			continue
+		}
+		if !send(seg) {
+			return
+		}
+		seg.retries++
+		seg.sentAt = now
+		seg.due = now.Add(min(rto<<min(seg.retries, 6), reliableMaxRTO))
+		sent++
+	}
+}

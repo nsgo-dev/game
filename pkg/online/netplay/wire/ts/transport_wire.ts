@@ -8,6 +8,8 @@ export const Channel = {
   ReliableOrdered: 0,
   // Best-effort, unordered delivery.
   Unreliable: 1,
+  // Best-effort newest-only delivery that drops packets older than the newest delivered.
+  UnreliableSequenced: 2,
 } as const;
 export type Channel = (typeof Channel)[keyof typeof Channel];
 
@@ -15,6 +17,7 @@ export function isValidChannel(v: number): v is Channel {
   switch (v) {
     case Channel.ReliableOrdered:
     case Channel.Unreliable:
+    case Channel.UnreliableSequenced:
       return true;
     default:
       return false;
@@ -35,27 +38,28 @@ export function decodeChannel(r: Reader): Channel {
 
 // TransportFrame is the 5-byte channel and sequence header followed by raw payload bytes used by pkg/net transports.
 export interface TransportFrame {
-  channel: Channel;
+  // Channel ID (0=reliable_ordered, 1=unreliable, 2=unreliable_sequenced, 3..66=independent reliable lanes).
+  channel: number;
   seq: number;
   payload: Uint8Array;
 }
 
 export function createTransportFrame(): TransportFrame {
   return {
-    channel: Channel.ReliableOrdered,
+    channel: 0,
     seq: 0,
     payload: EMPTY_BYTES,
   };
 }
 
 export function encodeTransportFrame(m: TransportFrame, w: Writer): void {
-  encodeChannel(m.channel, w);
+  w.writeU8(m.channel);
   w.writeU32(m.seq, false);
   w.writeBytes(m.payload);
 }
 
 export function decodeTransportFrame(r: Reader, m: TransportFrame): void {
-  m.channel = decodeChannel(r);
+  m.channel = r.readU8();
   m.seq = r.readU32(false);
   {
     const blen = r.remaining();

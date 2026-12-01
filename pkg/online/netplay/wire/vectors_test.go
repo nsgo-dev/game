@@ -376,7 +376,7 @@ func toYAMLTransportFrame(m wire.TransportFrame) yaml.Node {
 }
 func fromYAMLTransportFrame(t *testing.T, n *yaml.Node) wire.TransportFrame {
 	f := asFieldMap(t, n)
-	return wire.TransportFrame{Channel: wire.Channel(f.u64(t, "channel")), Seq: uint32(f.u64(t, "seq")), Payload: f.hexBytes(t, "payload")}
+	return wire.TransportFrame{Channel: uint8(f.u64(t, "channel")), Seq: uint32(f.u64(t, "seq")), Payload: f.hexBytes(t, "payload")}
 }
 
 func toYAMLUDPPeerFrame(m wire.UDPPeerFrame) yaml.Node {
@@ -402,9 +402,59 @@ func fromYAMLUDPSealedDatagram(t *testing.T, n *yaml.Node) wire.UDPSealedDatagra
 	m.Type = wire.UDPDatagramType(f.u64(t, "type"))
 	m.Peer = uint32(f.u64(t, "peer"))
 	m.Seq = uint32(f.u64(t, "seq"))
-	m.Channel = wire.Channel(f.u64(t, "channel"))
+	m.Channel = uint8(f.u64(t, "channel"))
 	m.Sealed = f.hexBytes(t, "sealed")
 	return m
+}
+
+func toYAMLUDPReliablePayload(m wire.UDPReliablePayload) yaml.Node {
+	return yamlMap(
+		"relSeq", yamlUint(uint64(m.RelSeq)),
+		"fragIndex", yamlUint(uint64(m.FragIndex)),
+		"fragCount", yamlUint(uint64(m.FragCount)),
+		"data", yamlHex(m.Data),
+	)
+}
+func fromYAMLUDPReliablePayload(t *testing.T, n *yaml.Node) wire.UDPReliablePayload {
+	f := asFieldMap(t, n)
+	return wire.UDPReliablePayload{
+		RelSeq:    uint32(f.u64(t, "relSeq")),
+		FragIndex: uint16(f.u64(t, "fragIndex")),
+		FragCount: uint16(f.u64(t, "fragCount")),
+		Data:      f.hexBytes(t, "data"),
+	}
+}
+
+func toYAMLUDPAckPayload(m wire.UDPAckPayload) yaml.Node {
+	return yamlMap(
+		"next", yamlUint(uint64(m.Next)),
+		"mask", yamlBigUint(m.Mask),
+	)
+}
+func fromYAMLUDPAckPayload(t *testing.T, n *yaml.Node) wire.UDPAckPayload {
+	f := asFieldMap(t, n)
+	return wire.UDPAckPayload{
+		Next: uint32(f.u64(t, "next")),
+		Mask: f.u64(t, "mask"),
+	}
+}
+
+func toYAMLUDPFragmentPayload(m wire.UDPFragmentPayload) yaml.Node {
+	return yamlMap(
+		"msgID", yamlUint(uint64(m.MsgID)),
+		"fragIndex", yamlUint(uint64(m.FragIndex)),
+		"fragCount", yamlUint(uint64(m.FragCount)),
+		"data", yamlHex(m.Data),
+	)
+}
+func fromYAMLUDPFragmentPayload(t *testing.T, n *yaml.Node) wire.UDPFragmentPayload {
+	f := asFieldMap(t, n)
+	return wire.UDPFragmentPayload{
+		MsgID:     uint32(f.u64(t, "msgID")),
+		FragIndex: uint16(f.u64(t, "fragIndex")),
+		FragCount: uint16(f.u64(t, "fragCount")),
+		Data:      f.hexBytes(t, "data"),
+	}
 }
 
 func toYAMLHandshakeMessage(m wire.HandshakeMessage) yaml.Node {
@@ -992,6 +1042,39 @@ func vectorCodecs() map[string]vectorCodec {
 				return n, toYAMLUDPSealedDatagram(m), err
 			},
 		},
+		"UDPReliablePayload": {
+			encode: func(t *testing.T, n *yaml.Node) []byte {
+				m := fromYAMLUDPReliablePayload(t, n)
+				return wire.AppendUDPReliablePayload(nil, &m)
+			},
+			decode: func(t *testing.T, raw []byte) (int, yaml.Node, error) {
+				var m wire.UDPReliablePayload
+				n, err := wire.DecodeUDPReliablePayload(raw, &m)
+				return n, toYAMLUDPReliablePayload(m), err
+			},
+		},
+		"UDPAckPayload": {
+			encode: func(t *testing.T, n *yaml.Node) []byte {
+				m := fromYAMLUDPAckPayload(t, n)
+				return wire.AppendUDPAckPayload(nil, &m)
+			},
+			decode: func(t *testing.T, raw []byte) (int, yaml.Node, error) {
+				var m wire.UDPAckPayload
+				n, err := wire.DecodeUDPAckPayload(raw, &m)
+				return n, toYAMLUDPAckPayload(m), err
+			},
+		},
+		"UDPFragmentPayload": {
+			encode: func(t *testing.T, n *yaml.Node) []byte {
+				m := fromYAMLUDPFragmentPayload(t, n)
+				return wire.AppendUDPFragmentPayload(nil, &m)
+			},
+			decode: func(t *testing.T, raw []byte) (int, yaml.Node, error) {
+				var m wire.UDPFragmentPayload
+				n, err := wire.DecodeUDPFragmentPayload(raw, &m)
+				return n, toYAMLUDPFragmentPayload(m), err
+			},
+		},
 		"HandshakeMessage": {
 			encode: func(t *testing.T, n *yaml.Node) []byte {
 				m := fromYAMLHandshakeMessage(t, n)
@@ -1480,34 +1563,58 @@ func generateAllGoldenVectors(t *testing.T) {
 	// 2. transport.yaml
 	transportVec := vectorFile{Version: 1, Schema: "transport.wire.yaml"}
 	transportVec.Vectors = append(transportVec.Vectors,
-		makeVector(t, codecs, "transport_empty", "TransportFrame", toYAMLTransportFrame(wire.TransportFrame{Channel: wire.ChannelReliableOrdered, Seq: 0})),
-		makeVector(t, codecs, "transport_unreliable_max_seq", "TransportFrame", toYAMLTransportFrame(wire.TransportFrame{Channel: wire.ChannelUnreliable, Seq: math.MaxUint32, Payload: []byte{0xde, 0xad, 0xbe, 0xef}})),
+		makeVector(t, codecs, "transport_empty", "TransportFrame", toYAMLTransportFrame(wire.TransportFrame{Channel: uint8(wire.ChannelReliableOrdered), Seq: 0})),
+		makeVector(t, codecs, "transport_unreliable_max_seq", "TransportFrame", toYAMLTransportFrame(wire.TransportFrame{Channel: uint8(wire.ChannelUnreliable), Seq: math.MaxUint32, Payload: []byte{0xde, 0xad, 0xbe, 0xef}})),
+		makeVector(t, codecs, "transport_sequenced", "TransportFrame", toYAMLTransportFrame(wire.TransportFrame{Channel: uint8(wire.ChannelUnreliableSequenced), Seq: 7, Payload: []byte("snap")})),
+		makeVector(t, codecs, "transport_reliable_lane", "TransportFrame", toYAMLTransportFrame(wire.TransportFrame{Channel: 3, Seq: 12, Payload: []byte("chat")})),
 		makeVector(t, codecs, "udp_peer_empty", "UDPPeerFrame", toYAMLUDPPeerFrame(wire.UDPPeerFrame{From: 1, Channel: wire.ChannelReliableOrdered, Seq: 42})),
 		makeVector(t, codecs, "udp_peer_fuzz", "UDPPeerFrame", toYAMLUDPPeerFrame(wire.UDPPeerFrame{From: rng.Uint32(), Channel: wire.ChannelUnreliable, Seq: rng.Uint32(), Payload: randBytes(24)})),
 	)
 	transportVec.Invalid = []invalidVector{
 		{Name: "transport_short_buffer", Type: "TransportFrame", Hex: "00000001", Error: "short_buffer"},
-		{Name: "transport_invalid_channel", Type: "TransportFrame", Hex: "0200000001", Error: "invalid_enum"},
+		{Name: "udp_peer_invalid_channel", Type: "UDPPeerFrame", Hex: "000000010900000001", Error: "invalid_enum"},
 	}
 	writeYAMLFile(t, filepath.Join(vecDir, "transport.yaml"), transportVec)
 
 	// 3. udp_sealed.yaml
 	udpVec := vectorFile{Version: 1, Schema: "udp_sealed.wire.yaml"}
-	for i, dt := range []wire.UDPDatagramType{wire.UDPDatagramTypeData, wire.UDPDatagramTypeServerData, wire.UDPDatagramTypePing, wire.UDPDatagramTypePong, wire.UDPDatagramTypeBye, wire.UDPDatagramTypePeerData} {
+	for i, dt := range []wire.UDPDatagramType{
+		wire.UDPDatagramTypeData,
+		wire.UDPDatagramTypeServerData,
+		wire.UDPDatagramTypePing,
+		wire.UDPDatagramTypePong,
+		wire.UDPDatagramTypeBye,
+		wire.UDPDatagramTypePeerData,
+		wire.UDPDatagramTypeKick,
+		wire.UDPDatagramTypeReliable,
+		wire.UDPDatagramTypeServerReliable,
+		wire.UDPDatagramTypeAck,
+		wire.UDPDatagramTypeServerAck,
+		wire.UDPDatagramTypeFragment,
+		wire.UDPDatagramTypeServerFragment,
+	} {
 		var m wire.UDPSealedDatagram
 		m.Type = dt
 		m.Peer = uint32(100 + i)
 		m.Seq = uint32(0x10203040 + i)
-		m.Channel = wire.Channel(i % 2)
+		m.Channel = uint8(i % 4)
 		if i > 0 {
 			m.Sealed = randBytes(16 + i*4)
 		}
 		udpVec.Vectors = append(udpVec.Vectors, makeVector(t, codecs, fmt.Sprintf("sealed_type_%d", dt), "UDPSealedDatagram", toYAMLUDPSealedDatagram(m)))
 	}
+	udpVec.Vectors = append(udpVec.Vectors,
+		makeVector(t, codecs, "udp_reliable_single", "UDPReliablePayload", toYAMLUDPReliablePayload(wire.UDPReliablePayload{RelSeq: 1, FragIndex: 0, FragCount: 1, Data: []byte("hello")})),
+		makeVector(t, codecs, "udp_reliable_fragment", "UDPReliablePayload", toYAMLUDPReliablePayload(wire.UDPReliablePayload{RelSeq: 42, FragIndex: 2, FragCount: 5, Data: randBytes(16)})),
+		makeVector(t, codecs, "udp_ack_sample", "UDPAckPayload", toYAMLUDPAckPayload(wire.UDPAckPayload{Next: 100, Mask: 0x0102030405060708})),
+		makeVector(t, codecs, "udp_fragment_sample", "UDPFragmentPayload", toYAMLUDPFragmentPayload(wire.UDPFragmentPayload{MsgID: 77, FragIndex: 1, FragCount: 3, Data: randBytes(20)})),
+	)
 	udpVec.Invalid = []invalidVector{
 		{Name: "sealed_short", Type: "UDPSealedDatagram", Hex: "b100000001", Error: "short_buffer"},
 		{Name: "sealed_invalid_type", Type: "UDPSealedDatagram", Hex: "ff0000000100000002000102030405060708", Error: "invalid_enum"},
-		{Name: "sealed_invalid_channel", Type: "UDPSealedDatagram", Hex: "b10000000100000002090102030405060708", Error: "invalid_enum"},
+		{Name: "reliable_short", Type: "UDPReliablePayload", Hex: "000000010000", Error: "short_buffer"},
+		{Name: "ack_short", Type: "UDPAckPayload", Hex: "0000000100000000", Error: "short_buffer"},
+		{Name: "fragment_short", Type: "UDPFragmentPayload", Hex: "000000010000", Error: "short_buffer"},
 	}
 	writeYAMLFile(t, filepath.Join(vecDir, "udp_sealed.yaml"), udpVec)
 

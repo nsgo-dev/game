@@ -145,13 +145,14 @@ type WebSocketTransport struct {
 	dialMu  sync.Mutex // serializes Reconnect
 	writeMu sync.Mutex
 	closing atomic.Bool // set by Close, see writeWSFrameDeadline
-	seq     [2]uint32
+	seq     map[Channel]uint32
 
 	mu       sync.Mutex
 	conn     stdnet.Conn
 	br       *bufio.Reader
 	localID  PeerID
 	serverID PeerID
+	channels ChannelConfig
 	state    ConnState
 	err      error
 	resume   resumeState
@@ -215,6 +216,7 @@ func dialWebSocket(rawURL string, o DialOptions, ka wsKeepAlive, resume resumeSt
 		token:         slices.Clone(o.Token),
 		clientVersion: o.ClientVersion,
 		ka:            ka,
+		channels:      o.Channels,
 		resume:        resume,
 		changed:       make(chan struct{}, 1),
 	}
@@ -222,6 +224,13 @@ func dialWebSocket(rawURL string, o DialOptions, ka wsKeepAlive, resume resumeSt
 		return nil, err
 	}
 	return wt, nil
+}
+
+// SetChannelConfig updates the extra reliable lanes accepted by this transport.
+func (wt *WebSocketTransport) SetChannelConfig(cfg ChannelConfig) {
+	wt.mu.Lock()
+	defer wt.mu.Unlock()
+	wt.channels = cfg
 }
 
 // Reconnect drops the current connection, if any, without a goodbye, dials the server again and resumes the session: within the server's grace period the client keeps its ID, and Resumed reports true. Past it, the server admits the client as a new peer when its token is still valid, and LocalID changes.
@@ -435,7 +444,7 @@ func (wt *WebSocketTransport) deliverBinary(conn stdnet.Conn, frame []byte) {
 	cp := make([]byte, len(payload))
 	copy(cp, payload)
 	wt.mu.Lock()
-	if wt.conn == conn && wt.state == ConnOpen {
+	if wt.conn == conn && wt.state == ConnOpen && wt.channels.allowsChannel(ch) {
 		wt.inbox.push(Packet{
 			From:    wt.serverID,
 			Channel: ch,
@@ -458,7 +467,7 @@ func (wt *WebSocketTransport) notify() {
 // Send frames payload with the 5-byte channel+seq header and sends it as a masked RFC 6455 binary WebSocket frame to the server. It returns ErrDisconnected while the connection is down.
 func (wt *WebSocketTransport) Send(to PeerID, ch Channel, payload []byte) error {
 	wt.mu.Lock()
-	state, conn, serverID := wt.state, wt.conn, wt.serverID
+	state, conn, serverID, channels := wt.state, wt.conn, wt.serverID, wt.channels
 	wt.mu.Unlock()
 	switch {
 	case state == ConnClosed:
@@ -469,12 +478,15 @@ func (wt *WebSocketTransport) Send(to PeerID, ch Channel, payload []byte) error 
 	if to != PeerBroadcast && to != serverID {
 		return ErrUnknownPeer
 	}
-	if ch != ChannelReliableOrdered && ch != ChannelUnreliable {
+	if !channels.allowsChannel(ch) {
 		return ErrInvalidPacket
 	}
 
 	wt.writeMu.Lock()
 	defer wt.writeMu.Unlock()
+	if wt.seq == nil {
+		wt.seq = make(map[Channel]uint32)
+	}
 	wt.seq[ch]++
 	frame := encodeWireFrame(ch, wt.seq[ch], payload)
 	return writeWSFrameDeadline(conn, &wt.closing, wsOpBinary, true, frame)
@@ -627,6 +639,7 @@ type WebSocketServer struct {
 
 	mu           sync.Mutex
 	table        *sessionTable
+	channels     ChannelConfig
 	inbox        packetQueue
 	outLimits    OutboxLimits
 	writeTimeout time.Duration // wsWriteTimeout; tests shorten it under mu before clients connect
@@ -697,11 +710,19 @@ func newWebSocketServer(ln stdnet.Listener, serverID PeerID, auth Auth, origins 
 		origins:      origins,
 		ka:           ka,
 		table:        newSessionTable(auth, serverID, false),
+		channels:     auth.Channels,
 		writeTimeout: wsWriteTimeout,
 		changed:      make(chan struct{}, 1),
 	}
 	go s.acceptLoop()
 	return s
+}
+
+// SetChannelConfig updates the extra reliable lanes accepted by this server.
+func (s *WebSocketServer) SetChannelConfig(cfg ChannelConfig) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.channels = cfg
 }
 
 // normalizeOrigins checks every allowed Origin and stores it as scheme://host, so an entry that names more than an Origin is refused at start-up instead of silently denying every upgrade.
@@ -1075,7 +1096,7 @@ func (s *WebSocketServer) deliverFromClient(c *wsClientConn, frame []byte) bool 
 	copy(cp, payload)
 	ok := true
 	s.mu.Lock()
-	if sess := s.table.sessions[c.id]; !s.closed && sess != nil && sess.link == c {
+	if sess := s.table.sessions[c.id]; !s.closed && sess != nil && sess.link == c && s.channels.allowsChannel(ch) {
 		ok = s.inbox.admit(Packet{
 			From:    c.id,
 			Channel: ch,
@@ -1098,9 +1119,6 @@ func (s *WebSocketServer) notify() {
 
 // Send queues payload for a connected client (or all clients when to == PeerBroadcast) and returns without waiting for the connection: each client's own goroutine writes its frames in order (see OutboxLimits). It returns ErrDisconnected for a client inside its grace period or whose session a full outbox has just ended, ErrUnknownPeer for an ID with no session, and ErrPayloadTooLarge for a payload that does not fit a WebSocket message. A write that later fails or times out is not returned by any Send: NextEvent reports it as PeerDropped.
 func (s *WebSocketServer) Send(to PeerID, ch Channel, payload []byte) error {
-	if ch != ChannelReliableOrdered && ch != ChannelUnreliable {
-		return ErrInvalidPacket
-	}
 	if wireHeaderSize+len(payload) > maxWSMessageSize {
 		return ErrPayloadTooLarge
 	}
@@ -1108,6 +1126,10 @@ func (s *WebSocketServer) Send(to PeerID, ch Channel, payload []byte) error {
 	if s.closed {
 		s.mu.Unlock()
 		return ErrClosed
+	}
+	if !s.channels.allowsChannel(ch) {
+		s.mu.Unlock()
+		return ErrInvalidPacket
 	}
 	var targets []*wsClientConn
 	if to == PeerBroadcast {

@@ -21,21 +21,21 @@ vectors:
       sealed: "ff700d87ad11b5dec67b1ae69c5a75e11351e267"
   - name: sealed_type_179
     type: UDPSealedDatagram
-    hex: "b3000000661020304200f1bc743038ae2cda13b4d0e0a2ce722e8cb146bfb04f0df8"
+    hex: "b3000000661020304202f1bc743038ae2cda13b4d0e0a2ce722e8cb146bfb04f0df8"
     value:
       type: 179
       peer: 102
       seq: 270544962
-      channel: 0
+      channel: 2
       sealed: "f1bc743038ae2cda13b4d0e0a2ce722e8cb146bfb04f0df8"
   - name: sealed_type_180
     type: UDPSealedDatagram
-    hex: "b40000006710203043010ff6edcfa301e7f454f6220ec6e12ea4ea7cf74e70c9b91f7d39c811"
+    hex: "b40000006710203043030ff6edcfa301e7f454f6220ec6e12ea4ea7cf74e70c9b91f7d39c811"
     value:
       type: 180
       peer: 103
       seq: 270544963
-      channel: 1
+      channel: 3
       sealed: "0ff6edcfa301e7f454f6220ec6e12ea4ea7cf74e70c9b91f7d39c811"
   - name: sealed_type_181
     type: UDPSealedDatagram
@@ -55,6 +55,99 @@ vectors:
       seq: 270544965
       channel: 1
       sealed: "24f6a4a4bc169006c21bb04d5f3ef836dfa0c1f35a507d7c77f2c730a9fa7972030e0676"
+  - name: sealed_type_183
+    type: UDPSealedDatagram
+    hex: "b70000006a10203046029ccc1c76659bc86707f58b9bab68707606ad73436ad2e2639b76cd52ae0d8323d207b74886bda68a"
+    value:
+      type: 183
+      peer: 106
+      seq: 270544966
+      channel: 2
+      sealed: "9ccc1c76659bc86707f58b9bab68707606ad73436ad2e2639b76cd52ae0d8323d207b74886bda68a"
+  - name: sealed_type_184
+    type: UDPSealedDatagram
+    hex: "b80000006b1020304703dbb4549cac061651e1337bec6b5270eb9ca1b2d5d12e6b04fbba961e11ae6e0d370c16c90ac361de6299abf8"
+    value:
+      type: 184
+      peer: 107
+      seq: 270544967
+      channel: 3
+      sealed: "dbb4549cac061651e1337bec6b5270eb9ca1b2d5d12e6b04fbba961e11ae6e0d370c16c90ac361de6299abf8"
+  - name: sealed_type_185
+    type: UDPSealedDatagram
+    hex: "b90000006c1020304800e6d1228b0b435543926eead60b3cf9a6cfb858b6ba28bd10dddbb48aa6b2b292abfbb590c2df5f6ec2a20b9538871a2c"
+    value:
+      type: 185
+      peer: 108
+      seq: 270544968
+      channel: 0
+      sealed: "e6d1228b0b435543926eead60b3cf9a6cfb858b6ba28bd10dddbb48aa6b2b292abfbb590c2df5f6ec2a20b9538871a2c"
+  - name: sealed_type_186
+    type: UDPSealedDatagram
+    hex: "ba0000006d1020304901da307fd668348c431b75befc5effc6256af9ca9975bac6c03ae25b5a258e09165627f0b528e3e08c972aafb8a06102b2ed5b344d"
+    value:
+      type: 186
+      peer: 109
+      seq: 270544969
+      channel: 1
+      sealed: "da307fd668348c431b75befc5effc6256af9ca9975bac6c03ae25b5a258e09165627f0b528e3e08c972aafb8a06102b2ed5b344d"
+  - name: sealed_type_187
+    type: UDPSealedDatagram
+    hex: "bb0000006e1020304a02facbe261ad07ab9eeb4d62429b12a17fc233e815001db8f7314a9b441892120d246e84a44127997123784303ca5d34bb7fe1a2fc77b90e1d"
+    value:
+      type: 187
+      peer: 110
+      seq: 270544970
+      channel: 2
+      sealed: "facbe261ad07ab9eeb4d62429b12a17fc233e815001db8f7314a9b441892120d246e84a44127997123784303ca5d34bb7fe1a2fc77b90e1d"
+  - name: sealed_type_188
+    type: UDPSealedDatagram
+    hex: "bc0000006f1020304b03c18c4ab540d8c9de456f1a52de5092647fe7d76c5c217a661dc51daed2267bef1f49e2d7dbe2b742e0338bb0d1ce1ef045722d2027deadccf3f6b4e0"
+    value:
+      type: 188
+      peer: 111
+      seq: 270544971
+      channel: 3
+      sealed: "c18c4ab540d8c9de456f1a52de5092647fe7d76c5c217a661dc51daed2267bef1f49e2d7dbe2b742e0338bb0d1ce1ef045722d2027deadccf3f6b4e0"
+  - name: sealed_type_189
+    type: UDPSealedDatagram
+    hex: "bd000000701020304c00a51354f155c53f6c545ad4a77e3b796e28314da5804c4ccc1efca2ceb46aa6f3d24582b076fd11dda120fc2bf356174e04b26efd22c3e74fa7ab0b2744fa7370"
+    value:
+      type: 189
+      peer: 112
+      seq: 270544972
+      channel: 0
+      sealed: "a51354f155c53f6c545ad4a77e3b796e28314da5804c4ccc1efca2ceb46aa6f3d24582b076fd11dda120fc2bf356174e04b26efd22c3e74fa7ab0b2744fa7370"
+  - name: udp_reliable_single
+    type: UDPReliablePayload
+    hex: "000000010000000168656c6c6f"
+    value:
+      relSeq: 1
+      fragIndex: 0
+      fragCount: 1
+      data: "68656c6c6f"
+  - name: udp_reliable_fragment
+    type: UDPReliablePayload
+    hex: "0000002a000200050914e647b269aca2929f1d4940154bb8"
+    value:
+      relSeq: 42
+      fragIndex: 2
+      fragCount: 5
+      data: "0914e647b269aca2929f1d4940154bb8"
+  - name: udp_ack_sample
+    type: UDPAckPayload
+    hex: "000000640102030405060708"
+    value:
+      next: 100
+      mask: "72623859790382856"
+  - name: udp_fragment_sample
+    type: UDPFragmentPayload
+    hex: "0000004d00010003c95292cbe5aa4988f8235e4bfe0982b319978e88"
+    value:
+      msgID: 77
+      fragIndex: 1
+      fragCount: 3
+      data: "c95292cbe5aa4988f8235e4bfe0982b319978e88"
 invalid:
   - name: sealed_short
     type: UDPSealedDatagram
@@ -64,7 +157,15 @@ invalid:
     type: UDPSealedDatagram
     hex: "ff0000000100000002000102030405060708"
     error: invalid_enum
-  - name: sealed_invalid_channel
-    type: UDPSealedDatagram
-    hex: "b10000000100000002090102030405060708"
-    error: invalid_enum
+  - name: reliable_short
+    type: UDPReliablePayload
+    hex: "000000010000"
+    error: short_buffer
+  - name: ack_short
+    type: UDPAckPayload
+    hex: "0000000100000000"
+    error: short_buffer
+  - name: fragment_short
+    type: UDPFragmentPayload
+    hex: "000000010000"
+    error: short_buffer

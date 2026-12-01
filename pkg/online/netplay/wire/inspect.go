@@ -166,8 +166,8 @@ func (ins *Inspector) decodeRawLayers(raw []byte) []DecodedLayer {
 	if len(raw) == 0 {
 		return []DecodedLayer{{Layer: "raw", Raw: WireBytes{}}}
 	}
-	// 1. UDPSealedDatagram (leading byte 0xB1..0xB6); ciphertext stays opaque without session keys.
-	if raw[0] >= 0xB1 && raw[0] <= 0xB6 {
+	// 1. UDPSealedDatagram (leading byte 0xB1..0xBD); ciphertext stays opaque without session keys.
+	if raw[0] >= 0xB1 && raw[0] <= 0xBD {
 		if fields, n, err := ins.reg.DecodeMessage("UDPSealedDatagram", raw); err == nil && n == len(raw) {
 			return []DecodedLayer{{
 				Layer:   "udp_sealed",
@@ -177,13 +177,13 @@ func (ins *Inspector) decodeRawLayers(raw []byte) []DecodedLayer {
 		}
 	}
 
-	// 2. Disambiguate RelayFrame (leading byte 0x01) vs TransportFrame (leading byte 0x00 or 0x01).
+	// 2. Disambiguate RelayFrame (leading byte 0x01) vs TransportFrame (leading byte 0x00..0x02).
 	if raw[0] == 1 {
 		if relayLayers, ok := ins.tryDecodeRelay(raw, true); ok {
 			return relayLayers
 		}
 	}
-	if (raw[0] == 0 || raw[0] == 1) && len(raw) >= 5 {
+	if raw[0] <= 2 && len(raw) >= 5 {
 		if fields, n, err := ins.reg.DecodeMessage("TransportFrame", raw); err == nil && n == len(raw) {
 			pl, _ := fields.Get("payload")
 			plBytes, _ := pl.(WireBytes)

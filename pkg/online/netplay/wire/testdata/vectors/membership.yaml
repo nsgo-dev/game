@@ -63,13 +63,13 @@ vectors:
               - 32767
   - name: msg_join_state_part
     type: MembershipMessage
-    hex: "0e00000002165627f0b528e3e08c972aafb8a06102"
+    hex: "0e000000021edfa7ba4459adca53a5952adf06989d"
     value:
       tag: 14
       joinStatePart:
         part: 0
         parts: 2
-        data: "165627f0b528e3e08c972aafb8a06102"
+        data: "1edfa7ba4459adca53a5952adf06989d"
 invalid:
   - name: member_bad_bool
     type: MatchMember

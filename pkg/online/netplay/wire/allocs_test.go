@@ -10,7 +10,7 @@ import (
 func TestGeneratedCodecsZeroAllocs(t *testing.T) {
 	t.Run("TransportFrame", func(t *testing.T) {
 		in := wire.TransportFrame{
-			Channel: wire.ChannelUnreliable,
+			Channel: uint8(wire.ChannelUnreliable),
 			Seq:     42,
 			Payload: []byte("hello world"),
 		}
@@ -60,7 +60,7 @@ func TestGeneratedCodecsZeroAllocs(t *testing.T) {
 			Type:    wire.UDPDatagramTypeData,
 			Peer:    5,
 			Seq:     1234,
-			Channel: wire.ChannelUnreliable,
+			Channel: uint8(wire.ChannelUnreliable),
 			Sealed:  []byte("sealed ciphertext + 16B poly tag"),
 		}
 		buf := make([]byte, 0, 128)
@@ -74,6 +74,69 @@ func TestGeneratedCodecsZeroAllocs(t *testing.T) {
 		gamedebug.AssertZeroAllocs(t, 100, func() {
 			buf = wire.AppendUDPSealedDatagram(buf[:0], &in)
 			if _, err := wire.DecodeUDPSealedDatagram(buf, &out); err != nil {
+				t.Fatal(err)
+			}
+		})
+	})
+
+	t.Run("UDPReliablePayload", func(t *testing.T) {
+		in := wire.UDPReliablePayload{
+			RelSeq:    7,
+			FragIndex: 1,
+			FragCount: 3,
+			Data:      []byte("reliable fragment bytes"),
+		}
+		buf := make([]byte, 0, 128)
+		var out wire.UDPReliablePayload
+		out.Data = make([]byte, 0, 128)
+
+		buf = wire.AppendUDPReliablePayload(buf[:0], &in)
+		if _, err := wire.DecodeUDPReliablePayload(buf, &out); err != nil {
+			t.Fatal(err)
+		}
+		gamedebug.AssertZeroAllocs(t, 100, func() {
+			buf = wire.AppendUDPReliablePayload(buf[:0], &in)
+			if _, err := wire.DecodeUDPReliablePayload(buf, &out); err != nil {
+				t.Fatal(err)
+			}
+		})
+	})
+
+	t.Run("UDPAckPayload", func(t *testing.T) {
+		in := wire.UDPAckPayload{Next: 42, Mask: 0x0102030405060708}
+		buf := make([]byte, 0, 32)
+		var out wire.UDPAckPayload
+
+		buf = wire.AppendUDPAckPayload(buf[:0], &in)
+		if _, err := wire.DecodeUDPAckPayload(buf, &out); err != nil {
+			t.Fatal(err)
+		}
+		gamedebug.AssertZeroAllocs(t, 100, func() {
+			buf = wire.AppendUDPAckPayload(buf[:0], &in)
+			if _, err := wire.DecodeUDPAckPayload(buf, &out); err != nil {
+				t.Fatal(err)
+			}
+		})
+	})
+
+	t.Run("UDPFragmentPayload", func(t *testing.T) {
+		in := wire.UDPFragmentPayload{
+			MsgID:     99,
+			FragIndex: 2,
+			FragCount: 5,
+			Data:      []byte("unreliable fragment bytes"),
+		}
+		buf := make([]byte, 0, 128)
+		var out wire.UDPFragmentPayload
+		out.Data = make([]byte, 0, 128)
+
+		buf = wire.AppendUDPFragmentPayload(buf[:0], &in)
+		if _, err := wire.DecodeUDPFragmentPayload(buf, &out); err != nil {
+			t.Fatal(err)
+		}
+		gamedebug.AssertZeroAllocs(t, 100, func() {
+			buf = wire.AppendUDPFragmentPayload(buf[:0], &in)
+			if _, err := wire.DecodeUDPFragmentPayload(buf, &out); err != nil {
 				t.Fatal(err)
 			}
 		})

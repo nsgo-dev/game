@@ -260,76 +260,76 @@ vectors:
         fxU64: 42.5
   - name: fuzz_varint_0
     type: VarintEdge
-    hex: "b201edcb03dbfad2ee0df6fdb2d9c4c6eecc9201b301fac903caaff7b704b4e3b8d2d7b89fcbfc01"
+    hex: "8301b847f8b8cfab08f4b888e4ff88899bfd01f101d56bd8afefe109b2b490b1cb85e7a648"
     value:
-      u8V: 178
-      u16V: 58861
-      u32V: 3721706843
-      u64V: "10563679134736498422"
-      s8V: -90
-      s16V: 29309
-      s32V: 595520485
-      s64V: "9100436615589206234"
+      u8V: 131
+      u16V: 9144
+      u32V: 2238962808
+      u64V: "18245810831935806580"
+      s8V: -121
+      s16V: -6891
+      s32V: 1310583788
+      s64V: "2604996029892922649"
   - name: fuzz_varint_1
     type: VarintEdge
-    hex: "61addf0387e8b39b03d5bcfbbfb2b5c0bc7f61ea3fcca2ffb409acf5f3a9cf98bc903e"
+    hex: "20e1f202dec287a90d95c88d8ba382b7f8f1016bbb9301a6cb89cf06b6e0caf283f6dfe7ca01"
     value:
-      u8V: 97
-      u16V: 61357
-      u32V: 862778375
-      u64V: "9185374749620887125"
-      s8V: -49
-      s16V: 4085
-      s32V: 1263528102
-      s64V: "2238421379162471766"
+      u8V: 32
+      u16V: 47457
+      u32V: 3575767390
+      u64V: "17433676128247309333"
+      s8V: -54
+      s16V: -9438
+      s32V: 888222419
+      s64V: "7307019855388563483"
   - name: fuzz_varint_2
     type: VarintEdge
-    hex: "429bd30392fab0f10ecea0cba79d9482aff2018101bdb003b2f6bfbb0f90d4ffe689faad991a"
+    hex: "3e848902c3cdd2d30cb3f9ba969bc3a3ee1dd901cfe901bee688e308ce83b7bdbbf9d6deee01"
     value:
-      u8V: 66
-      u16V: 59803
-      u32V: 3995876626
-      u64V: "17464405896144801870"
-      s8V: -65
-      s16V: -27679
-      s32V: 2075655577
-      s64V: "943886650217329928"
+      u8V: 62
+      u16V: 33924
+      u32V: 3396642499
+      u64V: "2151750963001474227"
+      s8V: -109
+      s16V: -14952
+      s32V: 1177622943
+      s64V: "8601503541071634663"
   - name: fuzz_varint_3
     type: VarintEdge
-    hex: "158090039dcae4fb068edca7d38ef7f0d79d01f601b0d203ca88f2a801ae93a7ebe7e6e2c86f"
+    hex: "60d8d403f687d7fe01aab281c9cfd3d395d701088c8703e6cde8a20baad1e5abe195fcb270"
     value:
-      u8V: 21
-      u16V: 51200
-      u32V: 1870210333
-      u64V: "11362515583853260302"
-      s8V: 123
-      s16V: 29848
-      s32V: 177095205
-      s64V: "4019679937990812887"
+      u8V: 96
+      u16V: 59992
+      u32V: 534103030
+      u64V: "15504572578254575914"
+      s8V: 4
+      s16V: 25030
+      s32V: 1512903539
+      s64V: "4049572067685479509"
   - name: fuzz_varint_4
     type: VarintEdge
-    hex: "44982a92efcab70f8ec1a08ba982fea8400ca4fe03ee84c9ce0baca0ffda91e1de8110"
+    hex: "9b01cd0aeeecbbe004ff82bc9dd781a8ddc1016b9abd01e2edd48207bed7b6bfefd9b9fcb901"
     value:
-      u8V: 68
-      u16V: 5400
-      u32V: 4143101842
-      u64V: "4634758250173571214"
-      s8V: 6
-      s16V: 32658
-      s32V: 1558782263
-      s64V: "576950604290582550"
+      u8V: 155
+      u16V: 1357
+      u32V: 1276049006
+      u64V: "13959645974624141695"
+      s8V: -54
+      s16V: 12109
+      s32V: 942316401
+      s64V: "6700357233919055327"
   - name: fuzz_varint_5
     type: VarintEdge
-    hex: "a401c162a7e6fc549dcceae29cd3e5bd6b70a2aa03f8cccaf208eecee5e7f3d0f6e042"
+    hex: "df019a8e03f5a0f4ce06cb88ca9c85ba8b963928f65398d48fd901c8a9fcd0d5a481adc601"
     value:
-      u8V: 164
-      u16V: 12609
-      u32V: 178205479
-      u64V: "7744949571496355357"
-      s8V: 56
-      s16V: 27281
-      s32V: 1193890620
-      s64V: "2405183075693409207"
+      u8V: 223
+      u16V: 50970
+      u32V: 1776095349
+      u64V: "4119718131915719755"
+      s8V: 20
+      s16V: 5371
+      s32V: 227669260
+      s64V: "7146371012698802788"
 deltas:
   - name: delta_edge_u16_le_mask
     type: DeltaEdge

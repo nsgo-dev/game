@@ -53,13 +53,19 @@ const (
 	udpWelcomeSize      = udpHelloPrefixSize + udpNoiseMsgOverhead + udpWelcomeBodySize
 	udpRejectOverhead   = udpHelloPrefixSize + udpNoiseMsgOverhead + udpRejectBodyHeader
 
-	udpData       = 0xB1 // client to server
-	udpServerData = 0xB2 // server to client
-	udpPing       = 0xB3 // client to server keepalive
-	udpPong       = 0xB4 // server to client keepalive reply
-	udpBye        = 0xB5 // client to server goodbye
-	udpPeerData   = 0xB6 // UDPTransport pre-shared key peer datagram
-	udpKick       = 0xB7 // server to client session removal, payload is the reason
+	udpData           = 0xB1 // client to server unreliable/sequenced datagram
+	udpServerData     = 0xB2 // server to client unreliable/sequenced datagram
+	udpPing           = 0xB3 // client to server keepalive
+	udpPong           = 0xB4 // server to client keepalive reply
+	udpBye            = 0xB5 // client to server goodbye
+	udpPeerData       = 0xB6 // UDPTransport pre-shared key peer datagram
+	udpKick           = 0xB7 // server to client session removal, payload is the reason
+	udpReliable       = 0xB8 // client to server reliable ordered segment or fragment
+	udpServerReliable = 0xB9 // server to client reliable ordered segment or fragment
+	udpAck            = 0xBA // client to server reliable cumulative + 64-bit SACK acknowledgement
+	udpServerAck      = 0xBB // server to client reliable cumulative + 64-bit SACK acknowledgement
+	udpFragment       = 0xBC // client to server fragmented unreliable/sequenced datagram
+	udpServerFragment = 0xBD // server to client fragmented unreliable/sequenced datagram
 
 	udpDirClientToServer uint32 = 1
 	udpDirServerToClient uint32 = 2

@@ -12,14 +12,16 @@ import (
 func FuzzWireTransportFrame(f *testing.F) {
 	f.Add(uint8(ChannelReliableOrdered), uint32(0), []byte(nil))
 	f.Add(uint8(ChannelUnreliable), uint32(42), []byte("hello"))
+	f.Add(uint8(ChannelUnreliableSequenced), uint32(7), []byte("snap"))
+	f.Add(uint8(ReliableLane(0)), uint32(12), []byte("chat"))
 	f.Add(uint8(ChannelReliableOrdered), uint32(math.MaxUint32), []byte{0, 1, 2, 255})
-	f.Add(uint8(9), uint32(1), []byte("bad-ch"))
+	f.Add(uint8(99), uint32(1), []byte("bad-ch"))
 
 	f.Fuzz(func(t *testing.T, rawCh uint8, seq uint32, payload []byte) {
-		ch := Channel(rawCh % 2)
+		ch := Channel(rawCh % uint8(FirstReliableLane+MaxReliableLanes))
 		want := encodeWireFrame(ch, seq, payload)
 		msg := wire.TransportFrame{
-			Channel: wire.Channel(ch),
+			Channel: uint8(ch),
 			Seq:     seq,
 			Payload: payload,
 		}
@@ -39,12 +41,16 @@ func FuzzWireTransportFrame(f *testing.F) {
 			t.Fatalf("decode mismatch: got %+v, want ch=%d seq=%d payload=%x", dec, wantCh, wantSeq, wantPayload)
 		}
 
-		// Differential decode on arbitrary bytes (rawCh + seq + payload).
+		// Arbitrary channel byte: generated TransportFrame carries u8 while decodeWireFrame enforces built-in + MaxReliableLanes.
 		raw := encodeWireFrame(Channel(rawCh), seq, payload)
 		_, _, _, handErr := decodeWireFrame(raw)
-		_, genErr := wire.DecodeTransportFrame(raw, &dec)
-		if (handErr == nil) != (genErr == nil) {
-			t.Fatalf("invalid frame error agreement failed for rawCh=%d: handErr=%v genErr=%v", rawCh, handErr, genErr)
+		n, genErr := wire.DecodeTransportFrame(raw, &dec)
+		if genErr != nil || n != len(raw) || dec.Channel != rawCh {
+			t.Fatalf("generated decode failed for rawCh=%d: err=%v n=%d/%d", rawCh, genErr, n, len(raw))
+		}
+		wantValid := Channel(rawCh).isReliable() || Channel(rawCh).isUnreliable()
+		if (handErr == nil) != wantValid {
+			t.Fatalf("decodeWireFrame validity mismatch for rawCh=%d: err=%v wantValid=%v", rawCh, handErr, wantValid)
 		}
 	})
 }

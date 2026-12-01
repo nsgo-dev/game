@@ -14,8 +14,7 @@ import (
 )
 
 const (
-	udpHeaderSize     = 9 // from(4) + channel(1) + seq(4)
-	maxUDPPayloadSize = 65000
+	udpHeaderSize = 9 // from(4) + channel(1) + seq(4)
 )
 
 type udpPeer struct {
@@ -25,6 +24,7 @@ type udpPeer struct {
 	sendCipher udpCipher
 	recvCipher udpCipher
 	recv       replayWindow
+	seqHigh    uint32
 }
 
 // UDPTransport is an unreliable/sequenced native UDP Transport between peers that know each other's addresses in advance.
@@ -136,6 +136,7 @@ func (u *UDPTransport) RemovePeer(id PeerID) {
 	defer u.mu.Unlock()
 	delete(u.peers, id)
 	delete(u.seq, seqKey{to: id, ch: ChannelUnreliable})
+	delete(u.seq, seqKey{to: id, ch: ChannelUnreliableSequenced})
 }
 
 func (u *UDPTransport) readLoop() {
@@ -162,15 +163,20 @@ func (u *UDPTransport) readLoop() {
 				u.mu.Lock()
 				p := u.peers[hdr.peer]
 				if !u.closed && p != nil && p.keyed {
-					if hdr.ch == ChannelUnreliable && sameUDPAddr(p.addr, remoteAddr) && p.recv.wouldAccept(hdr.seq) {
+					if hdr.ch.isUnreliable() && sameUDPAddr(p.addr, remoteAddr) && p.recv.wouldAccept(hdr.seq) {
 						if pt, valid := p.recvCipher.open(plainBuf, uint32(u.localID), b); valid {
 							p.recv.accept(hdr.seq)
-							u.inbox.push(Packet{
-								From:    hdr.peer,
-								Channel: hdr.ch,
-								Payload: slices.Clone(pt),
-								Seq:     hdr.seq,
-							})
+							if hdr.ch != ChannelUnreliableSequenced || hdr.seq > p.seqHigh {
+								if hdr.ch == ChannelUnreliableSequenced {
+									p.seqHigh = hdr.seq
+								}
+								u.inbox.push(Packet{
+									From:    hdr.peer,
+									Channel: hdr.ch,
+									Payload: slices.Clone(pt),
+									Seq:     hdr.seq,
+								})
+							}
 						}
 					}
 					u.mu.Unlock()
@@ -185,19 +191,24 @@ func (u *UDPTransport) readLoop() {
 		}
 		from := PeerID(binary.BigEndian.Uint32(b[0:4]))
 		ch, seq, payload, decErr := decodeWireFrame(b[4:n])
-		if decErr != nil || ch != ChannelUnreliable {
-			continue // UDPTransport never sends ChannelReliableOrdered, so a datagram claiming it is forged and would otherwise sit in the inbox's uncapped reliable FIFO (#546)
+		if decErr != nil || !ch.isUnreliable() {
+			continue // UDPTransport never sends reliable channels, so a datagram claiming one is forged and would otherwise sit in the inbox's uncapped reliable FIFO (#546)
 		}
 
 		u.mu.Lock()
 		// Only a registered unkeyed peer's own address may speak for it in plaintext: keyed peers reject plaintext, and the From header never registers or moves a peer.
 		if p := u.peers[from]; p != nil && !p.keyed && !u.closed && sameUDPAddr(p.addr, remoteAddr) {
-			u.inbox.push(Packet{
-				From:    from,
-				Channel: ch,
-				Payload: slices.Clone(payload),
-				Seq:     seq,
-			})
+			if ch != ChannelUnreliableSequenced || seq > p.seqHigh {
+				if ch == ChannelUnreliableSequenced {
+					p.seqHigh = seq
+				}
+				u.inbox.push(Packet{
+					From:    from,
+					Channel: ch,
+					Payload: slices.Clone(payload),
+					Seq:     seq,
+				})
+			}
 		}
 		u.mu.Unlock()
 	}
@@ -205,12 +216,12 @@ func (u *UDPTransport) readLoop() {
 
 // Send transmits payload in a single UDP datagram to the target peer (or all registered peers when to == PeerBroadcast). Keyed peers registered with AddPeerKey receive AEAD-sealed datagrams and return ErrSequenceExhausted once their 32-bit sequence counter would wrap.
 //
-// UDP has no acknowledgement or retransmission, so ChannelReliableOrdered is refused with ErrUnsupportedChannel instead of quietly losing packets. Use a WebSocket or loopback transport, or a RelayTransport, for lockstep and rollback sessions.
+// UDPTransport has no acknowledgement or retransmission, so reliable channels are refused with ErrUnsupportedChannel instead of quietly losing packets. Use UDPServer/UDPClient, WebTransport, WebSocket, loopback, or a RelayTransport for reliable delivery.
 func (u *UDPTransport) Send(to PeerID, ch Channel, payload []byte) error {
-	if ch == ChannelReliableOrdered {
+	if ch.isReliable() {
 		return ErrUnsupportedChannel
 	}
-	if ch != ChannelUnreliable {
+	if !ch.isUnreliable() {
 		return ErrInvalidPacket
 	}
 	if len(payload) > maxUDPPayloadSize {

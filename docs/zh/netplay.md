@@ -8,18 +8,41 @@ import "github.com/nsgo-dev/game/pkg/online/netplay"
 
 ## 跨平台传输层（`Transport`）
 
-所有传输实现共用同一套非阻塞 `Transport` 接口（`Send`、`Recv`、`LocalID`、`Peers`、`Close`），支持 `ChannelReliableOrdered` 与 `ChannelUnreliable` 通道以及广播地址 `PeerBroadcast`（`PeerID(0)`）：
+所有传输实现共用同一套非阻塞 `Transport` 接口（`Send`、`Recv`、`LocalID`、`Peers`、`Close`），支持 `ChannelReliableOrdered`、`ChannelUnreliable`、`ChannelUnreliableSequenced`、可选的独立可靠车道（`ChannelConfig{Lanes: n}`）以及广播地址 `PeerBroadcast`（`PeerID(0)`）：
 
 | 传输实现 | 构造函数 | 适用平台与场景 |
 | --- | --- | --- |
-| `WebTransportServer` / `WebTransportTransport` | `ListenWebTransport`、`ListenWebTransportFiles`、`DialWebTransport` | 原生 + 浏览器（`js/wasm`）；用 QUIC 数据报发送 `ChannelUnreliable`（无 TCP 队头阻塞），用一条双向 QUIC 流发送 `ChannelReliableOrdered`，全程 TLS 1.3 加密。 |
-| `WebSocketServer` / `WebSocketTransport` | `ListenWebSocket`、`ListenWebSocketTLS`、`DialWebSocket` | 原生 + 浏览器（`js/wasm`），适合 Web 构建、仅允许 TCP 的网络及旧版浏览器。两条通道共用同一条有序 TCP 流。客户端用令牌认证，ID 由服务端分配（见下文）。 |
-| `UDPServer` / `UDPClient` | `ListenUDPServer`、`DialUDP` | 原生平台（桌面/移动）与服务端之间的低延迟加密数据报通信，使用校验地址的 cookie 往返、Noise NK 密钥交换（第 3 版握手）与 ChaCha20-Poly1305 AEAD。 |
-| `UDPTransport` | `ListenUDP` + `AddPeerKey` / `AddPeer` | 原生平台点对点数据报，双方事先知道彼此地址：`AddPeerKey` 使用预共享密钥做认证加密，普通 `AddPeer` 不加密、不认证，仅用于局域网与测试。 |
+| `WebTransportServer` / `WebTransportTransport` | `ListenWebTransport`、`ListenWebTransportFiles`、`DialWebTransport` | 原生 + 浏览器（`js/wasm`）；用 QUIC 数据报发送 `ChannelUnreliable` 与 `ChannelUnreliableSequenced`（无 TCP 队头阻塞），用一条双向 QUIC 流发送可靠通道，全程 TLS 1.3 加密。 |
+| `WebSocketServer` / `WebSocketTransport` | `ListenWebSocket`、`ListenWebSocketTLS`、`DialWebSocket` | 原生 + 浏览器（`js/wasm`），适合 Web 构建、仅允许 TCP 的网络及旧版浏览器。所有通道共用同一条有序 TCP 流（`ChannelUnreliableSequenced` 按发送顺序到达，但在收/发件队列承压时仍可丢弃）。客户端用令牌认证，ID 由服务端分配（见下文）。 |
+| `UDPServer` / `UDPClient` | `ListenUDPServer`、`DialUDP`、`DialUDPWith` | 原生平台（桌面/移动）与服务端之间的低延迟加密数据报通信，使用校验地址的 cookie 往返、Noise NK 密钥交换（第 3 版握手）、ChaCha20-Poly1305 AEAD、端到端可靠有序传输（支持选择性确认与独立可靠车道）、按序丢旧交付以及低于路径 MTU 的分片重组。 |
+| `UDPTransport` | `ListenUDP` + `AddPeerKey` / `AddPeer` | 原生平台点对点不可靠与按序丢旧数据报，双方事先知道彼此地址：`AddPeerKey` 使用预共享密钥做认证加密，普通 `AddPeer` 不加密、不认证，仅用于局域网与测试。以 `ErrUnsupportedChannel` 拒绝可靠通道。 |
 | `Relay` / `RelayTransport` | `NewRelay`、`NewRelayTransport` | 彼此无法直连的玩家之间的点对点会话：每人通过 WebTransport、WebSocket 或 UDP 连接中继，中继只在同一会话的成员之间转发（见[服务端指南](gameserver.md#点对点中继)）。 |
-| `LoopbackHub` / `LoopbackTransport` | `NewLoopbackHub` + `AddPeer` | 内存内确定性测试，可配置 `Latency`、`Jitter`、`LossRate` 与 `Seed`。 |
+| `LoopbackHub` / `LoopbackTransport` | `NewLoopbackHub` + `AddPeer` | 内存内确定性测试，可配置 `Latency`、`Jitter`、`LossRate`、`DuplicateRate`、`Channels` 与 `Seed`。 |
 
-UDP 没有重传与排序保证，因此两种 UDP 传输都会以 `ErrUnsupportedChannel` 拒绝 `ChannelReliableOrdered`；锁步与回滚需要 WebTransport、WebSocket 或回环传输，或者 `RelayTransport`：它做端到端重传，因此在 UDP 上也能运行锁步与回滚。UDP 传输和 relay 的可靠层目前都不做节流或合并：每条可靠消息都立即作为单独的数据报发出，只受 relay 的窗口和收件箱限制约束。[`Pacer`](#拥塞节流与捎带确认) 是这项工作的基础组件。
+`UDPServer` 与 `UDPClient` 已在 UDP 上原生实现端到端可靠有序通道（`ChannelReliableOrdered` 及额外可靠车道），采用累计确认 + 64 位选择性确认（SACK）与 RFC 6298 重传超时，因此 `LockstepSession` 与 `RollbackSession` 可以直接运行在 `UDPServer`/`UDPClient` 上而无需经过中继。原始点对点 `UDPTransport` 不做重传，仍会以 `ErrUnsupportedChannel` 拒绝可靠通道。UDP 会话和 relay 的可靠层目前都不做节流或合并：每个数据报都会立即发出，只受可靠窗口、MTU 分片与收件箱上限约束。[`Pacer`](#拥塞节流与捎带确认) 是这项工作的基础组件。
+
+### 通道、独立车道与 UDP MTU 分片
+
+- **`ChannelReliableOrdered`（0）**：保证按发送顺序可靠送达。在 `UDPServer`/`UDPClient` 上，每条可靠车道各自维护 1024 段滑动窗口、64 位 SACK 位图和 RFC 6298 RTO，并在服务端恢复会话的 `UDPClient.Reconnect` 中保持不断流。当对端可靠窗口已满时，`Send` 返回 `ErrReliableBacklog`。
+- **`ChannelUnreliable`（1）**：尽力而为的数据报，可能丢包或乱序。
+- **`ChannelUnreliableSequenced`（2）**：至多送达一次；任何早于该对端在该通道上已交付最新包的旧包或重复包都会被丢弃。`UDPServer`、`UDPClient`、`UDPTransport`、`WebTransportServer`/`WebTransportTransport`、`WebSocketServer`/`WebSocketTransport`（TCP 本身保序）以及 `LoopbackTransport` 均支持该通道。
+- **独立可靠车道（`ChannelConfig{Lanes: n}`）**：可在内置通道之上声明最多 `MaxReliableLanes`（64）条独立的可靠有序车道，编号从 `FirstReliableLane`（`3`，可通过 `ReliableLane(0)` .. `ReliableLane(n-1)` 获取）开始。可通过 `Auth.Channels`、`DialOptions.Channels`、`LoopbackConfig.Channels` 或 `SetChannelConfig` 配置。每条车道独立编号与重传，因此某条车道（如聊天）的突发流量或丢包不会阻塞另一条车道（如玩家输入）。向未声明的车道发送会返回 `ErrInvalidPacket`。
+- **低于 MTU 的分片与重组（`ChannelConfig.MTU`）**：`UDPServer` 与 `UDPClient` 会将封装后超过 `MTU`（默认 `DefaultMTU` = `1200` 字节，最小 `MinMTU` = `256` 字节）的负载拆分为带编号的分片，避免大快照或可靠消息依赖容易被移动网络和路由器丢弃的 IP 分片。可靠消息的每个分片独立确认与重传；不可靠或按序消息只要丢失任意一个分片即整条丢弃。单个对端持有的未完成分片字节总数受 `ChannelConfig.MaxReassemblyBytes`（默认 `DefaultMaxReassemblyBytes` = `1 MiB`）严格限制，未完成的不可靠分片会在 5 秒后过期释放。`ServerWorld` 无需任何修改即可继续工作，底层数据报自动保持在 `MTU` 以内。
+
+```go
+chCfg := netplay.ChannelConfig{
+	Lanes:              2,    // ReliableLane(0) 用于聊天，ReliableLane(1) 用于控制 RPC
+	MTU:                1200, // 默认 1200 字节（低于 IPv6 1280 最小路径 MTU）
+	MaxReassemblyBytes: 1 << 20,
+}
+srv, _ := netplay.ListenUDPServer(":7777", 1, netplay.Auth{Channels: chCfg})
+cli, _ := netplay.DialUDPWith(srv.Addr().String(), srv.PublicKey(), netplay.DialOptions{
+	Token:    token,
+	Channels: chCfg,
+})
+_ = cli.Send(srv.LocalID(), netplay.ReliableLane(0), []byte("glhf"))
+_ = cli.Send(srv.LocalID(), netplay.ChannelUnreliableSequenced, snapshotBytes)
+```
 
 `DialWebSocket` 说 netplay 自己的握手与分帧协议，只能连接 `WebSocketServer`。要连接不属于本仓库的 WebSocket 服务器——第三方后端、聊天服务、自定义协议——请改用 [wsclient](wsclient.md)。
 
@@ -103,7 +126,7 @@ tx, err := netplay.DialWebTransportWithFallback(
 
 传输会保留每一个到达的包，直到 `Recv` 取走它，并按通道和对端限制保留的数量。每个对端的 `ChannelUnreliable` 包最多保留 `DefaultUnreliableInbox`（4096）个：某个对端已排队这么多不可靠包时再到达一个，就丢弃该对端最旧的不可靠包，因此落后的游戏保留的是最新的状态，向服务端狂发包的对端只会挤掉自己的包，`InboxStats().UnreliableDropped` 记录丢弃的数量。
 
-`ChannelReliableOrdered` 的包从不丢弃，否则会破坏这个通道的保证。对端不可信任的传输改为把每个对端的可靠包限制在 `DefaultReliableInbox`（16384）个，并拒收超出的那个包，记入 `InboxStats().ReliableRefused`：`WebSocketServer` 或 `WebTransportServer` 会结束该客户端的会话，如同它主动离开，因此它已送达的包仍保持顺序；`RelayTransport` 则不再确认该对端的消息，对端会在 `Recv` 腾出空间后重发。其他传输只从自己的服务端或同一进程接收可靠包，会全部保留。每个传输在全部可靠包的积压每次超过 `DefaultReliableInboxWarning`（4096）时，`InboxStats().ReliableWarnings` 记一次，`ReliableBacklog` 一直为 true，直到积压降到阈值的一半，所以在阈值附近徘徊的队列不会每个包都告警一次。`Recv` 仍按所有通道和对端合起来的到达顺序返回包。`UDPTransport` 从不发送可靠包，因此会丢弃自称可靠的数据报。
+`ChannelReliableOrdered`（以及额外可靠车道）的包从不丢弃，否则会破坏这个通道的保证。对端不可信任的传输改为把每个对端的可靠包限制在 `DefaultReliableInbox`（16384）个，并拒收超出的那个包，记入 `InboxStats().ReliableRefused`：`WebSocketServer` 或 `WebTransportServer` 会结束该客户端的会话，如同它主动离开，因此它已送达的包仍保持顺序；`UDPServer` 与 `RelayTransport` 则不再确认该对端的消息，对端会在 `Recv` 腾出空间后重发。其他传输只从自己的服务端或同一进程接收可靠包，会全部保留。每个传输在全部可靠包的积压每次超过 `DefaultReliableInboxWarning`（4096）时，`InboxStats().ReliableWarnings` 记一次，`ReliableBacklog` 一直为 true，直到积压降到阈值的一半，所以在阈值附近徘徊的队列不会每个包都告警一次。`Recv` 仍按所有通道和对端合起来的到达顺序返回包。`UDPTransport` 从不发送可靠包，因此会丢弃自称可靠的数据报。
 
 每个传输都实现 `InboxReporter`：`SetInboxLimits` 随时修改上限（调低不可靠包上限会立即丢弃每个对端最旧的不可靠包），`InboxStats` 读取计数器。计数器只增不减，游戏或调试叠加层把它们与上一帧的值比较即可。`LoopbackConfig.Inbox` 设置集线器之后添加的对端的上限，`RelayTransportConfig.Inbox` 设置 `RelayTransport` 的上限。`InboxLimits` 中零表示使用默认值，负值表示取消上限或关闭告警。`RelayTransport` 的内层传输有自己的上限，所有经中继转发的对端都从中继到达内层传输，因此共用它的单个对端上限；在那里被丢弃的可靠消息会被重发。
 

@@ -66,9 +66,11 @@ type Auth struct {
 	Now func() time.Time
 	// StaticKey is the server's static X25519 private key for ListenUDPServer's Noise NK handshake. When nil, ListenUDPServer generates a fresh X25519 key pair (available via UDPServer.PublicKey); set a persistent key when clients know it from configuration rather than a matchmaking ticket, or must reconnect across server restarts. A non-X25519 key makes ListenUDPServer return ErrInvalidKey. Ignored by WebSocket servers, which use TLS.
 	StaticKey *ecdh.PrivateKey
+	// Channels declares extra independent reliable ordered lanes and below-MTU fragmentation limits for the server transport. Zero uses the defaults (no extra lanes, 1200-byte MTU, 1 MiB per-peer reassembly cap).
+	Channels ChannelConfig
 }
 
-// DialOptions is what a client presents in the connection handshake: its credential, the build string the server may gate on, and an optional resume token.
+// DialOptions is what a client presents in the connection handshake: its credential, the build string the server may gate on, an optional resume token, and channel configuration.
 type DialOptions struct {
 	// Token is the credential Auth.Verify or Auth.VerifyHello checks.
 	Token []byte
@@ -76,6 +78,8 @@ type DialOptions struct {
 	ClientVersion string
 	// Resume is a ResumeToken from an earlier session, so a dial within the server's grace period resumes it instead of joining again. A malformed token returns ErrInvalidResumeToken without dialing.
 	Resume string
+	// Channels declares extra independent reliable ordered lanes and below-MTU fragmentation limits for the client transport. Zero uses the defaults (no extra lanes, 1200-byte MTU, 1 MiB per-peer reassembly cap).
+	Channels ChannelConfig
 }
 
 // PeerEventKind is what happened to a peer's session.

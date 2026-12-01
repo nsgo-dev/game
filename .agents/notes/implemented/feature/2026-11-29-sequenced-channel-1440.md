@@ -17,4 +17,4 @@ Add `ChannelUnreliableSequenced` with a stable string name. Transports can map i
 
 ## Consequences
 
-Snapshot and telemetry paths can request newest-only semantics. UDP reliability, fragmentation and transport implementations remain follow-up work.
+Snapshot and telemetry paths can request newest-only semantics. The transport implementations, UDP reliability, independent reliable lanes, and below-MTU fragmentation landed in [2026-12-01-udp-reliable-channels-mtu-1440.md](../architecture/2026-12-01-udp-reliable-channels-mtu-1440.md).

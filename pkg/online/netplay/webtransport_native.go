@@ -138,8 +138,9 @@ type WebTransportTransport struct {
 	dialMu   sync.Mutex // serializes Reconnect
 	writeMu  sync.Mutex // serializes reliable stream writes
 	closing  atomic.Bool
-	relSeq   uint32
+	relSeq   map[Channel]uint32
 	unrelSeq atomic.Uint32
+	seqSeq   atomic.Uint32
 
 	mu       sync.Mutex
 	tr       *webtransport.Transport
@@ -147,6 +148,8 @@ type WebTransportTransport struct {
 	stream   *webtransport.Stream
 	localID  PeerID
 	serverID PeerID
+	channels ChannelConfig
+	seqHigh  uint32
 	state    ConnState
 	err      error
 	resume   resumeState
@@ -203,6 +206,7 @@ func dialWebTransport(rawURL string, o DialOptions, opts WebTransportOptions, cf
 		clientVersion: o.ClientVersion,
 		hashes:        hashes,
 		dialCfg:       cfg,
+		channels:      o.Channels,
 		changed:       make(chan struct{}, 1),
 		resume:        res,
 	}
@@ -210,6 +214,13 @@ func dialWebTransport(rawURL string, o DialOptions, opts WebTransportOptions, cf
 		return nil, err
 	}
 	return wt, nil
+}
+
+// SetChannelConfig updates the extra reliable lanes accepted by this transport.
+func (wt *WebTransportTransport) SetChannelConfig(cfg ChannelConfig) {
+	wt.mu.Lock()
+	defer wt.mu.Unlock()
+	wt.channels = cfg
 }
 
 // DialWebTransportWithFallback dials rawURL over WebTransport and falls back to DialWebSocket(wsURL, token) when WebTransport cannot connect. Handshake rejections (ErrRejected) and ErrTokenTooLarge are returned directly without falling back.
@@ -373,7 +384,7 @@ func (wt *WebTransportTransport) readReliableLoop(sess *webtransport.Session, st
 			return
 		}
 		ch, seq, payload, err := decodeWireFrame(frame)
-		if err != nil || ch != ChannelReliableOrdered {
+		if err != nil || !ch.isReliable() {
 			continue
 		}
 		wt.deliver(sess, ch, seq, payload)
@@ -388,7 +399,7 @@ func (wt *WebTransportTransport) readDatagramLoop(sess *webtransport.Session) {
 			return
 		}
 		ch, seq, payload, err := decodeWireFrame(dgram)
-		if err != nil || ch != ChannelUnreliable {
+		if err != nil || !ch.isUnreliable() {
 			continue
 		}
 		wt.deliver(sess, ch, seq, payload)
@@ -398,13 +409,18 @@ func (wt *WebTransportTransport) readDatagramLoop(sess *webtransport.Session) {
 func (wt *WebTransportTransport) deliver(sess *webtransport.Session, ch Channel, seq uint32, payload []byte) {
 	cp := slices.Clone(payload)
 	wt.mu.Lock()
-	if wt.sess == sess && wt.state == ConnOpen {
-		wt.inbox.push(Packet{
-			From:    wt.serverID,
-			Channel: ch,
-			Payload: cp,
-			Seq:     seq,
-		})
+	if wt.sess == sess && wt.state == ConnOpen && wt.channels.allowsChannel(ch) {
+		if ch != ChannelUnreliableSequenced || seq > wt.seqHigh {
+			if ch == ChannelUnreliableSequenced {
+				wt.seqHigh = seq
+			}
+			wt.inbox.push(Packet{
+				From:    wt.serverID,
+				Channel: ch,
+				Payload: cp,
+				Seq:     seq,
+			})
+		}
 	}
 	wt.mu.Unlock()
 	wt.notify()
@@ -417,10 +433,10 @@ func (wt *WebTransportTransport) notify() {
 	}
 }
 
-// Send transmits payload to the server. ChannelReliableOrdered frames travel on the bidirectional QUIC stream; ChannelUnreliable frames travel as independent QUIC datagrams (returning ErrPayloadTooLarge if payload exceeds the QUIC datagram MTU).
+// Send transmits payload to the server. Reliable frames travel on the bidirectional QUIC stream; ChannelUnreliable and ChannelUnreliableSequenced frames travel as independent QUIC datagrams (returning ErrPayloadTooLarge if payload exceeds the QUIC datagram MTU).
 func (wt *WebTransportTransport) Send(to PeerID, ch Channel, payload []byte) error {
 	wt.mu.Lock()
-	state, sess, stream, serverID := wt.state, wt.sess, wt.stream, wt.serverID
+	state, sess, stream, serverID, channels := wt.state, wt.sess, wt.stream, wt.serverID, wt.channels
 	wt.mu.Unlock()
 	switch {
 	case state == ConnClosed:
@@ -431,20 +447,27 @@ func (wt *WebTransportTransport) Send(to PeerID, ch Channel, payload []byte) err
 	if to != PeerBroadcast && to != serverID {
 		return ErrUnknownPeer
 	}
-	switch ch {
-	case ChannelReliableOrdered:
-		wt.writeMu.Lock()
-		defer wt.writeMu.Unlock()
-		wt.relSeq++
-		frame := encodeWireFrame(ch, wt.relSeq, payload)
-		return writeWTStreamFrame(stream, &wt.closing, frame)
-	case ChannelUnreliable:
-		seq := wt.unrelSeq.Add(1)
-		frame := encodeWireFrame(ch, seq, payload)
-		return wrapDatagramErr(sess.SendDatagram(frame))
-	default:
+	if !channels.allowsChannel(ch) {
 		return ErrInvalidPacket
 	}
+	if ch.isReliable() {
+		wt.writeMu.Lock()
+		defer wt.writeMu.Unlock()
+		if wt.relSeq == nil {
+			wt.relSeq = make(map[Channel]uint32)
+		}
+		wt.relSeq[ch]++
+		frame := encodeWireFrame(ch, wt.relSeq[ch], payload)
+		return writeWTStreamFrame(stream, &wt.closing, frame)
+	}
+	var seq uint32
+	if ch == ChannelUnreliableSequenced {
+		seq = wt.seqSeq.Add(1)
+	} else {
+		seq = wt.unrelSeq.Add(1)
+	}
+	frame := encodeWireFrame(ch, seq, payload)
+	return wrapDatagramErr(sess.SendDatagram(frame))
 }
 
 // SetInboxLimits bounds the packets the transport keeps until Recv takes them (see InboxLimits).
@@ -561,6 +584,7 @@ type wtClientConn struct {
 	closing atomic.Bool // set by WebTransportServer.Close and an outbox overflow
 	out     *outbox     // the reliable frames Send queued and writeClientLoop has not written yet
 	dgrams  *outbox     // the unreliable frames Send queued and writeDatagramLoop has not handed to QUIC yet
+	seqHigh uint32      // highest delivered ChannelUnreliableSequenced seq from this client (guarded by server.mu)
 	// dgramPrefix is the length of the session ID that HTTP/3 puts before each datagram, and dgramMax the largest frame Send last learned QUIC would take as one datagram, zero until it first checks.
 	dgramPrefix int
 	dgramMax    atomic.Int64
@@ -608,6 +632,7 @@ type WebTransportServer struct {
 
 	mu        sync.Mutex
 	table     *sessionTable
+	channels  ChannelConfig
 	inbox     packetQueue
 	outLimits OutboxLimits
 	closed    bool
@@ -669,6 +694,7 @@ func listenWebTransportConn(pc stdnet.PacketConn, serverID PeerID, auth Auth, cf
 		serveDone: make(chan struct{}),
 		closeCh:   make(chan struct{}),
 		table:     newSessionTable(auth, serverID, false),
+		channels:  auth.Channels,
 		changed:   make(chan struct{}, 1),
 	}
 
@@ -930,7 +956,7 @@ func (s *WebTransportServer) readReliableLoop(c *wtClientConn) {
 			return
 		}
 		ch, seq, payload, err := decodeWireFrame(frame)
-		if err != nil || ch != ChannelReliableOrdered {
+		if err != nil || !ch.isReliable() {
 			continue
 		}
 		if !s.deliverFromClient(c, ch, seq, payload) {
@@ -948,7 +974,7 @@ func (s *WebTransportServer) readDatagramLoop(c *wtClientConn) {
 			return
 		}
 		ch, seq, payload, err := decodeWireFrame(dgram)
-		if err != nil || ch != ChannelUnreliable {
+		if err != nil || !ch.isUnreliable() {
 			continue
 		}
 		s.deliverFromClient(c, ch, seq, payload)
@@ -959,17 +985,29 @@ func (s *WebTransportServer) deliverFromClient(c *wtClientConn, ch Channel, seq 
 	cp := slices.Clone(payload)
 	ok := true
 	s.mu.Lock()
-	if sess := s.table.sessions[c.id]; !s.closed && sess != nil && sess.link == c {
-		ok = s.inbox.admit(Packet{
-			From:    c.id,
-			Channel: ch,
-			Payload: cp,
-			Seq:     seq,
-		})
+	if sess := s.table.sessions[c.id]; !s.closed && sess != nil && sess.link == c && s.channels.allowsChannel(ch) {
+		if ch != ChannelUnreliableSequenced || seq > c.seqHigh {
+			if ch == ChannelUnreliableSequenced {
+				c.seqHigh = seq
+			}
+			ok = s.inbox.admit(Packet{
+				From:    c.id,
+				Channel: ch,
+				Payload: cp,
+				Seq:     seq,
+			})
+		}
 	}
 	s.mu.Unlock()
 	s.notify()
 	return ok
+}
+
+// SetChannelConfig updates the extra reliable lanes accepted by this server.
+func (s *WebTransportServer) SetChannelConfig(cfg ChannelConfig) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.channels = cfg
 }
 
 func (s *WebTransportServer) notify() {
@@ -979,18 +1017,19 @@ func (s *WebTransportServer) notify() {
 	}
 }
 
-// Send queues payload for a connected client (or all clients when to == PeerBroadcast) and returns without waiting for the connection: each client's own goroutines write its frames in order (see OutboxLimits). ChannelReliableOrdered frames travel on each client's bidirectional stream; ChannelUnreliable frames travel as independent QUIC datagrams (returning ErrPayloadTooLarge if payload exceeds the QUIC datagram MTU). It returns ErrDisconnected for a client inside its grace period or whose session a full outbox has just ended, and ErrUnknownPeer for an ID with no session. A write that later fails or times out is not returned by any Send: NextEvent reports it as PeerDropped.
+// Send queues payload for a connected client (or all clients when to == PeerBroadcast) and returns without waiting for the connection: each client's own goroutines write its frames in order (see OutboxLimits). Reliable frames travel on each client's bidirectional stream; ChannelUnreliable and ChannelUnreliableSequenced frames travel as independent QUIC datagrams (returning ErrPayloadTooLarge if payload exceeds the QUIC datagram MTU). It returns ErrDisconnected for a client inside its grace period or whose session a full outbox has just ended, and ErrUnknownPeer for an ID with no session. A write that later fails or times out is not returned by any Send: NextEvent reports it as PeerDropped.
 func (s *WebTransportServer) Send(to PeerID, ch Channel, payload []byte) error {
-	if ch != ChannelReliableOrdered && ch != ChannelUnreliable {
-		return ErrInvalidPacket
-	}
-	if ch == ChannelReliableOrdered && wireHeaderSize+len(payload) > wtMaxStreamMessageSize {
+	if ch.isReliable() && wireHeaderSize+len(payload) > wtMaxStreamMessageSize {
 		return ErrPayloadTooLarge
 	}
 	s.mu.Lock()
 	if s.closed {
 		s.mu.Unlock()
 		return ErrClosed
+	}
+	if !s.channels.allowsChannel(ch) {
+		s.mu.Unlock()
+		return ErrInvalidPacket
 	}
 	var targets []*wtClientConn
 	if to == PeerBroadcast {
@@ -1010,7 +1049,7 @@ func (s *WebTransportServer) Send(to PeerID, ch Channel, payload []byte) error {
 	var firstErr error
 	for _, c := range targets {
 		var err error
-		if ch == ChannelReliableOrdered {
+		if ch.isReliable() {
 			switch c.out.push(ch, payload, limits, encodeWireFrame) {
 			case pushOverflow:
 				s.endOverflowed(c)

@@ -43,7 +43,7 @@ type outbox struct {
 	q          fifo[outboxFrame]
 	unreliable int // unreliable frames in q
 	bytes      int // bytes of the frames in q
-	seq        [2]uint32
+	seq        map[Channel]uint32
 	closed     bool
 	finishing  bool          // finish was called: push refuses frames, and next returns final once q is empty
 	final      []byte        // the frame next returns after the queue, set by finish
@@ -63,8 +63,11 @@ func (o *outbox) push(ch Channel, payload []byte, limits OutboxLimits, encode fu
 	if o.closed || o.finishing {
 		return pushClosed
 	}
+	if o.seq == nil {
+		o.seq = make(map[Channel]uint32)
+	}
 	o.seq[ch]++
-	f := outboxFrame{reliable: ch == ChannelReliableOrdered, data: encode(ch, o.seq[ch], payload)}
+	f := outboxFrame{reliable: ch.isReliable(), data: encode(ch, o.seq[ch], payload)}
 	for !o.fits(len(f.data), limits) {
 		if o.dropOldestUnreliable() {
 			continue

@@ -14,12 +14,14 @@ const (
 	ChannelReliableOrdered Channel = 0
 	// Best-effort, unordered delivery.
 	ChannelUnreliable Channel = 1
+	// Best-effort newest-only delivery that drops packets older than the newest delivered.
+	ChannelUnreliableSequenced Channel = 2
 )
 
 // Valid reports whether v is a declared Channel value.
 func (v Channel) Valid() bool {
 	switch v {
-	case ChannelReliableOrdered, ChannelUnreliable:
+	case ChannelReliableOrdered, ChannelUnreliable, ChannelUnreliableSequenced:
 		return true
 	default:
 		return false
@@ -51,14 +53,15 @@ func DecodeChannel(src []byte, v *Channel) (int, error) {
 
 // TransportFrame is the 5-byte channel and sequence header followed by raw payload bytes used by pkg/net transports.
 type TransportFrame struct {
-	Channel Channel
+	// Channel ID (0=reliable_ordered, 1=unreliable, 2=unreliable_sequenced, 3..66=independent reliable lanes).
+	Channel uint8
 	Seq     uint32
 	Payload []byte
 }
 
 // AppendTransportFrame encodes m onto dst in wire format without allocating when dst has capacity.
 func AppendTransportFrame(dst []byte, m *TransportFrame) []byte {
-	dst = AppendChannel(dst, m.Channel)
+	dst = append(dst, byte(m.Channel))
 	dst = binary.BigEndian.AppendUint32(dst, uint32(m.Seq))
 	dst = append(dst, m.Payload...)
 	return dst
@@ -67,13 +70,11 @@ func AppendTransportFrame(dst []byte, m *TransportFrame) []byte {
 // DecodeTransportFrame decodes one TransportFrame from src into caller-owned storage m without heap allocations once slices have capacity.
 func DecodeTransportFrame(src []byte, m *TransportFrame) (int, error) {
 	off := 0
-	{
-		n, err := DecodeChannel(src[off:], &m.Channel)
-		if err != nil {
-			return 0, err
-		}
-		off += n
+	if len(src)-off < 1 {
+		return 0, ErrShortBuffer
 	}
+	m.Channel = src[off]
+	off++
 	if len(src)-off < 4 {
 		return 0, ErrShortBuffer
 	}
