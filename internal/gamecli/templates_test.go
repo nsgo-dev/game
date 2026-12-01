@@ -500,6 +500,100 @@ func TestTemplateCIWorkflow(t *testing.T) {
 			t.Fatalf("actionlint failed on %s: %v\n%s", ciWorkflowPath, err, out)
 		}
 	})
+
+	t.Run("release publish script", func(t *testing.T) {
+		if runtime.GOOS == "windows" {
+			t.Skip("release job runs on macOS bash")
+		}
+		bash := "/bin/bash"
+		if _, err := os.Stat(bash); err != nil {
+			bash, err = exec.LookPath("bash")
+			if err != nil {
+				t.Skipf("bash not found: %v", err)
+			}
+		}
+		var script string
+		for _, step := range releaseJob.Steps {
+			if step.Name == "Publish GitHub Release" {
+				script = step.Run
+				break
+			}
+		}
+		if script == "" {
+			t.Fatalf("release job missing Publish GitHub Release step")
+		}
+
+		runPublish := func(t *testing.T, tag string, existing bool, files []string, dirs []string) string {
+			t.Helper()
+			dir := t.TempDir()
+			binDir := filepath.Join(dir, "bin")
+			if err := os.MkdirAll(binDir, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			logPath := filepath.Join(dir, "gh.log")
+			ghStub := "#!/bin/sh\n" +
+				"if [ \"$1\" = \"release\" ] && [ \"$2\" = \"view\" ]; then\n" +
+				"  [ \"${GH_EXISTING:-0}\" = \"1\" ] && exit 0 || exit 1\n" +
+				"fi\n" +
+				"printf '%s\\n' \"$*\" >> \"$GH_LOG\"\n"
+			if err := os.WriteFile(filepath.Join(binDir, "gh"), []byte(ghStub), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			for _, d := range dirs {
+				if err := os.MkdirAll(filepath.Join(dir, filepath.FromSlash(d)), 0o755); err != nil {
+					t.Fatal(err)
+				}
+			}
+			for _, f := range files {
+				p := filepath.Join(dir, filepath.FromSlash(f))
+				if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(p, []byte("artifact"), 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			cmd := exec.Command(bash, "-c", script)
+			cmd.Dir = dir
+			existingFlag := "0"
+			if existing {
+				existingFlag = "1"
+			}
+			cmd.Env = append(os.Environ(),
+				"PATH="+binDir+string(os.PathListSeparator)+os.Getenv("PATH"),
+				"GH_TOKEN=test-token",
+				"TAG="+tag,
+				"GH_LOG="+logPath,
+				"GH_EXISTING="+existingFlag,
+			)
+			if out, err := cmd.CombinedOutput(); err != nil {
+				t.Fatalf("publish script failed for tag %q: %v\n%s", tag, err, out)
+			}
+			got, err := os.ReadFile(logPath)
+			if err != nil {
+				t.Fatalf("read gh log: %v", err)
+			}
+			return strings.TrimSpace(string(got))
+		}
+
+		// Stable tag (no hyphen) exercises bash 3.2 set -u with no --prerelease flag.
+		got := runPublish(t, "v1.0.0", false, []string{"dist/releases/game-macos.dmg", "dist/CREDITS.md"}, []string{"dist/releases/subdir"})
+		if want := "release create v1.0.0 --verify-tag --generate-notes dist/releases/game-macos.dmg dist/CREDITS.md"; got != want {
+			t.Errorf("stable release:\n got: %q\nwant: %q", got, want)
+		}
+
+		// Prerelease tag falling back to top-level dist/* even when dist/CREDITS.md is present.
+		got = runPublish(t, "v1.0.0-rc.1", false, []string{"dist/game-web.zip", "dist/CREDITS.md"}, []string{"dist/web"})
+		if want := "release create v1.0.0-rc.1 --verify-tag --generate-notes --prerelease dist/CREDITS.md dist/game-web.zip"; got != want {
+			t.Errorf("prerelease fallback:\n got: %q\nwant: %q", got, want)
+		}
+
+		// Existing release uploads with --clobber.
+		got = runPublish(t, "v1.0.0", true, []string{"dist/releases/game-macos.dmg"}, nil)
+		if want := "release upload v1.0.0 --clobber dist/releases/game-macos.dmg"; got != want {
+			t.Errorf("existing release upload:\n got: %q\nwant: %q", got, want)
+		}
+	})
 }
 
 // TestGeneratedProjectCIWorkflowRuns creates a project from platformer2d with game new, parses its generated .github/workflows/ci.yml, and executes the workflow's check steps (on Unix) and test steps (on every OS) against this checkout of the game module.

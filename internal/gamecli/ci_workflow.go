@@ -129,29 +129,34 @@ jobs:
           assets=()
           if [ -d dist/releases ]; then
             for f in dist/releases/*; do
-              [ -f "$f" ] && assets+=("$f")
+              if [ -f "$f" ]; then
+                assets+=("$f")
+              fi
             done
           fi
-          if [ -f dist/CREDITS.md ]; then
-            assets+=(dist/CREDITS.md)
-          fi
-          if [ "${#assets[@]}" -eq 0 ]; then
+          if [ "${#assets[@]}" -gt 0 ]; then
+            if [ -f dist/CREDITS.md ]; then
+              assets+=(dist/CREDITS.md)
+            fi
+          else
             for f in dist/*; do
-              [ -f "$f" ] && assets+=("$f")
+              if [ -f "$f" ]; then
+                assets+=("$f")
+              fi
             done
           fi
           if [ "${#assets[@]}" -eq 0 ]; then
             echo "No release artifacts found in dist/" >&2
             exit 1
           fi
-          prerelease=()
-          if [[ "$TAG" == *-* ]]; then
-            prerelease=(--prerelease)
-          fi
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" --clobber "${assets[@]}"
           else
-            gh release create "$TAG" --verify-tag --generate-notes "${prerelease[@]}" "${assets[@]}"
+            args=(release create "$TAG" --verify-tag --generate-notes)
+            if [[ "$TAG" == *-* ]]; then
+              args+=(--prerelease)
+            fi
+            gh "${args[@]}" "${assets[@]}"
           fi
 `
 }
