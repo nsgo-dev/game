@@ -49,6 +49,7 @@ function cloneEntityRecord(src: EntityRecord): EntityRecord {
     rotation: src.rotation,
     flags: src.flags,
     props: src.props.byteLength === 0 ? EMPTY_BYTES : src.props.slice(),
+    owner: src.owner,
   };
 }
 

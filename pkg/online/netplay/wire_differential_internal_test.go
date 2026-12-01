@@ -276,11 +276,11 @@ func FuzzWireRelay(f *testing.F) {
 }
 
 func FuzzWireReplication(f *testing.F) {
-	f.Add(uint32(0xdeadbeef), uint32(10), uint32(9), uint32(1), uint16(2), uint32(0x3f800000), uint32(0xbf800000), uint32(0), uint32(0x80000000), uint32(0x40490fdb), uint32(7), []byte{1, 2, 3})
-	f.Add(uint32(0), uint32(0), uint32(0), uint32(1), uint16(0), uint32(0), uint32(0), uint32(0), uint32(0), uint32(0), uint32(0), []byte(nil))
-	f.Add(uint32(1), uint32(math.MaxUint32), uint32(math.MaxUint32-1), uint32(42), uint16(math.MaxUint16), uint32(0x7fc00001), uint32(0x80000000), uint32(0x3f000000), uint32(0xbf000000), uint32(0x42c80000), uint32(math.MaxUint32), []byte("props"))
+	f.Add(uint32(0xdeadbeef), uint32(10), uint32(9), uint32(1), uint16(2), uint32(0x3f800000), uint32(0xbf800000), uint32(0), uint32(0x80000000), uint32(0x40490fdb), uint32(7), []byte{1, 2, 3}, uint32(2))
+	f.Add(uint32(0), uint32(0), uint32(0), uint32(1), uint16(0), uint32(0), uint32(0), uint32(0), uint32(0), uint32(0), uint32(0), []byte(nil), uint32(0))
+	f.Add(uint32(1), uint32(math.MaxUint32), uint32(math.MaxUint32-1), uint32(42), uint16(math.MaxUint16), uint32(0x7fc00001), uint32(0x80000000), uint32(0x3f000000), uint32(0xbf000000), uint32(0x42c80000), uint32(math.MaxUint32), []byte("props"), uint32(99))
 
-	f.Fuzz(func(t *testing.T, epoch, tick, baseTick, id uint32, kind uint16, xBits, yBits, vxBits, vyBits, rotBits, flags uint32, props []byte) {
+	f.Fuzz(func(t *testing.T, epoch, tick, baseTick, id uint32, kind uint16, xBits, yBits, vxBits, vyBits, rotBits, flags uint32, props []byte, owner uint32) {
 		if id == 0 {
 			id = 1
 		}
@@ -294,8 +294,9 @@ func FuzzWireReplication(f *testing.F) {
 			Flags:    flags,
 			Props:    props,
 		}
-		var zeroComp ComponentState
-		handMask := diffComponentMask(zeroComp, comp)
+		ent := EntityState{ID: EntityID(id), Owner: PeerID(owner), ComponentState: comp}
+		var zeroEnt EntityState
+		handMask := diffEntityMask(zeroEnt, ent)
 
 		var zeroRec wire.EntityRecord
 		rec := wire.EntityRecord{
@@ -308,15 +309,16 @@ func FuzzWireReplication(f *testing.F) {
 			Rotation: comp.Rotation,
 			Flags:    flags,
 			Props:    props,
+			Owner:    owner,
 		}
 		genMask := wire.DiffEntityRecord(&zeroRec, &rec)
 		if genMask != handMask {
-			t.Fatalf("DiffEntityRecord mismatch: got 0x%02x, want 0x%02x", genMask, handMask)
+			t.Fatalf("DiffEntityRecord mismatch: got 0x%04x, want 0x%04x", genMask, handMask)
 		}
 		rec.FieldsMask = genMask
 
 		// Full snapshot.
-		ents := map[EntityID]EntityState{EntityID(id): {ID: EntityID(id), ComponentState: comp}}
+		ents := map[EntityID]EntityState{EntityID(id): ent}
 		wantFull := encodeFullSnapshot(epoch, tick, ents)
 		gotFull := wire.AppendReplicationMessage(nil, &wire.ReplicationMessage{
 			Tag:     wire.ReplicationMessageTagFull,
@@ -347,20 +349,21 @@ func FuzzWireReplication(f *testing.F) {
 		// Skip tick and count varints from body to reach entity bytes.
 		_, tn := decodeUvarintForTest(body)
 		_, cn := decodeUvarintForTest(body[tn:])
-		handID, handComp, rest, ok := readEntityFields(body[tn+cn:], zeroComp)
+		handID, handEnt, _, rest, ok := readEntityFields(body[tn+cn:], zeroEnt)
 		if !ok || len(rest) != 0 {
 			t.Fatalf("readEntityFields failed")
 		}
 		de := decMsg.Full.Entities[0]
 		if EntityID(de.ID) != handID ||
-			de.Kind != handComp.Kind ||
-			math.Float32bits(de.X) != math.Float32bits(handComp.X) ||
-			math.Float32bits(de.Y) != math.Float32bits(handComp.Y) ||
-			math.Float32bits(de.VX) != math.Float32bits(handComp.VX) ||
-			math.Float32bits(de.VY) != math.Float32bits(handComp.VY) ||
-			math.Float32bits(de.Rotation) != math.Float32bits(handComp.Rotation) ||
-			de.Flags != handComp.Flags ||
-			!bytes.Equal(de.Props, handComp.Props) {
+			de.Kind != handEnt.Kind ||
+			math.Float32bits(de.X) != math.Float32bits(handEnt.X) ||
+			math.Float32bits(de.Y) != math.Float32bits(handEnt.Y) ||
+			math.Float32bits(de.VX) != math.Float32bits(handEnt.VX) ||
+			math.Float32bits(de.VY) != math.Float32bits(handEnt.VY) ||
+			math.Float32bits(de.Rotation) != math.Float32bits(handEnt.Rotation) ||
+			de.Flags != handEnt.Flags ||
+			!bytes.Equal(de.Props, handEnt.Props) ||
+			PeerID(de.Owner) != handEnt.Owner {
 			t.Fatalf("EntityRecord decode mismatch")
 		}
 
@@ -371,10 +374,10 @@ func FuzzWireReplication(f *testing.F) {
 		}
 		baseEnts := map[EntityID]EntityState{
 			EntityID(despawnID): {ID: EntityID(despawnID)},
-			EntityID(id):        {ID: EntityID(id), ComponentState: ComponentState{Kind: kind ^ 1, X: comp.X}},
+			EntityID(id):        {ID: EntityID(id), Owner: PeerID(owner ^ 1), ComponentState: ComponentState{Kind: kind ^ 1, X: comp.X}},
 		}
 		wantDelta := encodeDeltaSnapshot(epoch, tick, baseTick, baseEnts, ents)
-		baseRec := wire.EntityRecord{ID: id, Kind: kind ^ 1, X: comp.X}
+		baseRec := wire.EntityRecord{ID: id, Kind: kind ^ 1, X: comp.X, Owner: owner ^ 1}
 		deltaRec := rec
 		deltaRec.FieldsMask = wire.DiffEntityRecord(&baseRec, &rec)
 		var updates []wire.EntityRecord
@@ -408,8 +411,9 @@ func FuzzWireReplication(f *testing.F) {
 				math.Float32bits(applied.VY) != math.Float32bits(comp.VY) ||
 				math.Float32bits(applied.Rotation) != math.Float32bits(comp.Rotation) ||
 				applied.Flags != comp.Flags ||
-				!bytes.Equal(applied.Props, comp.Props) {
-				t.Fatalf("ApplyEntityRecord did not reproduce target ComponentState")
+				!bytes.Equal(applied.Props, comp.Props) ||
+				applied.Owner != owner {
+				t.Fatalf("ApplyEntityRecord did not reproduce target EntityState")
 			}
 		}
 
@@ -461,6 +465,31 @@ func FuzzWireReplication(f *testing.F) {
 			if n, err := wire.DecodeReplicationMessage(parts[0], &decMsg); err != nil || n != len(parts[0]) || decMsg.FullPart.Total != 1 {
 				t.Fatalf("SnapshotFullPart decode mismatch")
 			}
+		}
+
+		// OwnerUpdate.
+		ownerRec := rec
+		ownerRec.Owner = 0
+		ownerRec.FieldsMask &^= wire.EntityRecordFieldOwner
+		wantOwnerUpd := encodeOwnerUpdate(epoch, baseTick, tick, EntityID(id), ownerRec.FieldsMask, ent)
+		gotOwnerUpd := wire.AppendReplicationMessage(nil, &wire.ReplicationMessage{
+			Tag:     wire.ReplicationMessageTagOwnerUpdate,
+			Version: ReplicationVersion,
+			OwnerUpdate: wire.OwnerUpdate{
+				Epoch:     epoch,
+				AckedTick: baseTick,
+				Seq:       tick,
+				Entity:    ownerRec,
+			},
+		})
+		if !bytes.Equal(gotOwnerUpd, wantOwnerUpd) {
+			t.Fatalf("OwnerUpdate encode mismatch:\ngot:  %x\nwant: %x", gotOwnerUpd, wantOwnerUpd)
+		}
+		if n, err := wire.DecodeReplicationMessage(wantOwnerUpd, &decMsg); err != nil || n != len(wantOwnerUpd) ||
+			decMsg.Tag != wire.ReplicationMessageTagOwnerUpdate ||
+			decMsg.OwnerUpdate.Epoch != epoch || decMsg.OwnerUpdate.AckedTick != baseTick || decMsg.OwnerUpdate.Seq != tick ||
+			decMsg.OwnerUpdate.Entity.ID != id {
+			t.Fatalf("OwnerUpdate decode mismatch: err=%v n=%d/%d msg=%+v", err, n, len(wantOwnerUpd), decMsg)
 		}
 	})
 }

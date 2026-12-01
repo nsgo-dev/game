@@ -52,6 +52,7 @@ function serializeEntities(client: ReplicationStreamClient) {
       rotBits: float32Bits(e.rotation),
       flags: e.flags,
       propsHex: bytesToHex(e.props),
+      owner: e.owner,
     };
   });
 }

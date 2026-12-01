@@ -399,6 +399,43 @@ Inspect bandwidth and reconciliation behavior with `server.Stats()`, `client.Pre
 - `Step` never passes `Transport.Send` a payload larger than `DefaultMaxSnapshotSize` (60000 bytes, which fits UDP, relay and WebSocket packets), or the size set with `server.SetMaxSnapshotSize(n)`. A larger full snapshot is split into parts that `ClientWorld` reassembles before applying, and a delta larger than the limit is replaced by a split full snapshot. A lost part costs that snapshot only: the client does not acknowledge it, so the next `Step` sends a whole one again. `Stats().PacketsSent` counts parts, `SnapshotsSent` whole snapshots. An entity that does not fit in a part on its own makes `Step` return `ErrPayloadTooLarge` naming it.
 - Ticks are `uint32` and compared in serial-number order, so replication keeps working when the counter wraps after 2^32 ticks (about 2.27 years at 60 Hz). `Interpolate` reads `renderTick` relative to the latest snapshot's tick, modulo 2^32, so `float64(latest) - delay` works on either side of the wrap. A server that starts its ticks over in the same epoch sends ticks the client takes as stale: call `client.Reset()`, which forgets every snapshot, prediction and the epoch and reports each known entity through `OnDespawn`, before the new match's first snapshot, or start the match with `server.SetEpoch` so clients follow on their own.
 
+### Client-owned entities and authority transfer
+
+Not every replicated entity needs a full server simulation: a player's cosmetic state, aim direction, camera target, or vehicle in a co-op or casual game can be authored by its owning client while the server validates and relays it over the same delta-compressed snapshot stream.
+
+```go
+// Server: spawn with initial client ownership, validate updates, transfer at runtime.
+id := server.Spawn(state, netplay.Owner(peerA)) // default owner is 0 (server)
+server.OnOwnerUpdate = func(peer netplay.PeerID, id netplay.EntityID, next *netplay.EntityState) bool {
+	prev, ok := server.Entity(id)
+	return ok && validMove(prev, *next) // false: server's copy wins and the owner is corrected
+}
+server.SetOwner(id, peerB) // authority transfer, replicated at the next Step
+
+// Client: publish only while this client owns the entity.
+client.OnOwnerChanged = func(id netplay.EntityID, prev, next netplay.PeerID) {
+	// React to gaining or losing authority.
+}
+if client.Owns(id) {
+	client.Publish(id, localState) // sent unreliable, newest wins
+}
+```
+
+- **Ownership lifecycle**: every `EntityState` carries `Owner` (`PeerID(0)` for server-owned, or a client's `PeerID`), replicated in full, delta, and split snapshots so `ClientWorld.Owns` and `ClientWorld.OnOwnerChanged` work on every client. `ServerWorld.Update` preserves `Owner` (use `SetOwner` to transfer authority) and sends the new state back to the owner if the server overrode a client-owned field. When an owning peer disconnects (no longer in `Transport.Peers()`), the next `Step` returns its entities to the server (`Owner = 0`) even if no other peers remain connected.
+- **Unreliable, newest-wins, echo-free**: `ClientWorld.Publish` sends an unreliable `OwnerUpdate` carrying the client's latest acknowledged tick and a per-entity sequence number. `ServerWorld.Step` refuses updates from any peer other than the current owner, drops stale or reordered packets, and runs `OnOwnerUpdate` at most once per tick per entity with the newest packet. Accepted updates replicate to other peers in the next delta, while client-owned fields are omitted from the owner's own delta so the owner does not see its own echo.
+- **Validation and correction**: if `OnOwnerUpdate` returns `false`, the server keeps its copy; if `OnOwnerUpdate` clamps fields on `*next` and returns `true`, the server keeps the clamped copy. In both cases the server forces the client-owned fields into the owner's subsequent deltas until the owner acknowledges a tick at or after the correction, resetting the client even across packet loss or bandwidth deferral.
+- **Reconnects**: when a peer disconnects and reconnects, its peer tracking is pruned so the server sends a fresh full snapshot. Any stale `OwnerUpdate` sent before that snapshot arrives is refused if ownership moved away, and applying the snapshot updates `Owns` and fires `OnOwnerChanged`.
+- **Per-field ownership with entity layouts**: attach a `LayoutDocument` via `ServerWorld.SetLayouts` and `ClientWorld.SetLayouts`. Fields marked `owner: client` in the entity's layout may be updated by the owning client; all other fields (default `owner: server`, plus `ID`, `Kind`, and `Owner`) remain strictly server-only and are never accepted from a client.
+- **Rate limiting**: wrap the server transport with `gameserver.Guard.WrapTransport` and set `gameserver.Limits.OwnerUpdatesPerSecond` (and optional `BurstOwnerUpdates`) to rate-limit `OwnerUpdate` packets per peer without throttling snapshot acknowledgments.
+
+#### Trust model
+
+Client ownership trades strict server simulation for responsiveness and simpler gameplay code—it does **not** make the client trusted:
+
+1. **Identity and authority gate**: `ServerWorld` checks `pkt.From == entity.Owner` (with `Owner != 0`) and the replication epoch on every `OwnerUpdate`. Non-owners, former owners after `SetOwner`, and disconnected peers cannot mutate an entity.
+2. **Server-only fields are immutable from clients**: `ID`, `Kind`, `Owner`, and every field not marked `owner: client` in the entity's layout are never copied from a client packet, preventing clients from spoofing entity kinds, escalating privileges, or editing server-authoritative fields such as health or score.
+3. **Server validation is mandatory for gameplay invariants**: a nil `OnOwnerUpdate` accepts any value in client-owned fields from the current owner. Any game with competitive rules, physics bounds, or anti-cheat requirements must set `OnOwnerUpdate` to validate or clamp deltas (speed, teleport distance, NaN/Inf, bounds) and use `gameserver.Guard` (`OwnerUpdatesPerSecond` and `MaxMessageSize`) to bound per-peer packet and CPU load.
+
 ### Per-peer bandwidth budget
 
 By default `Step` sends every peer a snapshot every tick, so a peer that has not acknowledged yet gets the whole world each time. `server.SetPeerBudget(bytesPerSecond, ticksPerSecond)` caps what each peer receives on average: every peer has a bucket that fills by `bytesPerSecond/ticksPerSecond` on each `Step` and holds at most one second's worth. A snapshot is sent whole when the bucket covers it; otherwise it is held back and the next `Step` sends a newer one, so the client sees fewer, still complete, snapshots. A snapshot larger than one second's worth is sent once the bucket is full and leaves the bucket in debt, so a large world still reaches a joining peer, and a new peer starts with a full bucket so its first snapshot goes out at once. `Stats().SnapshotsDeferred` and `Stats().BytesDeferred` count the snapshots held back, once per tick. A `ticksPerSecond` of 0 means 60, and a `bytesPerSecond` of 0 removes the limit.
@@ -416,7 +453,7 @@ Every snapshot carries the server's replication epoch, a number `NewServerWorld`
 
 ### Wire format
 
-Replication speaks version 2 of its wire protocol (`ReplicationVersion`); version 2 added the epoch. Every message starts with one byte holding the protocol version in its high four bits and the message type in its low four, then the epoch as 4 little-endian bytes. `uv` is an unsigned varint as `encoding/binary` writes it.
+Replication speaks version 3 of its wire protocol (`ReplicationVersion`); version 2 added the epoch, and version 3 widened the entity presence mask to 16 bits, added `EntityState.Owner`, and added client-to-server `OwnerUpdate` messages. Every message starts with one byte holding the protocol version in its high four bits and the message type in its low four, then the epoch as 4 little-endian bytes. `uv` is an unsigned varint as `encoding/binary` writes it.
 
 | Message | Type | Direction | Layout after the 5-byte header |
 | --- | --- | --- | --- |
@@ -425,12 +462,13 @@ Replication speaks version 2 of its wire protocol (`ReplicationVersion`); versio
 | Acknowledgment | 3 | client to server | `tick(uv)` |
 | Resync request | 4 | client to server | nothing |
 | Full snapshot part | 5 | server to client | `tick(uv) index(uv) total(uv) count(uv) entity...` |
+| Owner update | 6 | client to server | `ackedTick(uv) seq(uv) entity` |
 
-An entity is `id(uv) mask(1)` followed by the fields whose mask bit is set, in bit order: kind (uv), x, y, vx, vy and rotation (4-byte little-endian floats), flags (uv), and props (a uv length, then the bytes). A full snapshot sets the bit of every field that is not zero; a delta sets the bits of the fields that changed since the baseline, and of every non-zero field of an entity the baseline did not have.
+An entity is `id(uv) mask(2 LE)` followed by the fields whose mask bit is set, in bit order: kind (uv), x, y, vx, vy and rotation (4-byte little-endian floats), flags (uv), props (a uv length, then the bytes), and owner (uv, bit 8). A full snapshot sets the bit of every field that is not zero; a delta sets the bits of the fields that changed since the baseline, and of every non-zero field of an entity the baseline did not have.
 
-Version 1, from releases before the epoch, had no header: its messages start with the bare type 1 to 5, which reads as version 1. Peers of different versions cannot replicate to each other, and neither misreads the other's messages. A client refuses snapshots of another version and reports it through `client.Err()`, a server refuses acknowledgments and resync requests of another version and reports it through `server.PeerErr(peer)`; both errors wrap `ErrReplicationVersion` and name the two versions, so a game can tell the player to update instead of waiting for a world that never arrives.
+Version 1 (before the epoch) had bare types 1 to 5 with no version nibble, and version 2 used a 1-byte mask without owner fields or type 6. Peers of different versions cannot replicate to each other, and neither misreads the other's messages. A client refuses snapshots of another version and reports it through `client.Err()`, a server refuses acknowledgments, resync requests, and owner updates of another version and reports it through `server.PeerErr(peer)`; both errors wrap `ErrReplicationVersion` and name the two versions, so a game can tell the player to update instead of waiting for a world that never arrives.
 
-Every `pkg/online/netplay` wire format—transport frames, UDP sealed datagrams, connection handshake, relay frames and control bodies, replication v2, lockstep/rollback inputs, and mid-match membership—is also specified as a versioned YAML schema under `pkg/online/netplay/wire/` (`*.wire.yaml`), with zero-allocation Go codecs (`AppendX` / `DecodeX`, plus `DiffX` / `ApplyX` for delta masks) and dependency-free TypeScript codecs (`encodeX` / `decodeX`, plus `diffX` / `applyX`) generated by `game wire`. Games can define their own schemas for typed `EntityState.Props` or custom messages with bit packing and integer-only `qfloat`/`fixed` quantization; see [netplay/wire](netplay-wire.md).
+Every `pkg/online/netplay` wire format—transport frames, UDP sealed datagrams, connection handshake, relay frames and control bodies, replication v3, lockstep/rollback inputs, and mid-match membership—is also specified as a versioned YAML schema under `pkg/online/netplay/wire/` (`*.wire.yaml`), with zero-allocation Go codecs (`AppendX` / `DecodeX`, plus `DiffX` / `ApplyX` for delta masks) and dependency-free TypeScript codecs (`encodeX` / `decodeX`, plus `diffX` / `applyX`) generated by `game wire`. Games can define their own schemas for typed `EntityState.Props` or custom messages with bit packing and integer-only `qfloat`/`fixed` quantization; see [netplay/wire](netplay-wire.md).
 
 ## Cross-language clients
 
@@ -594,7 +632,7 @@ LAN discovery integrations can use `lan.Game` advertisements with deterministic 
 
 ## Replication entity layout files
 
-`pkg/online/netplay` validates version 1 `LayoutDocument` YAML files with named entity layouts and per-field `sync`, `every`, `interpolate`, and optional quantization settings. `ParseLayoutYAML` rejects unknown fields, duplicate names or kinds, and invalid quantization ranges before a future codec generator consumes the document, reporting the field and line at fault; [File Formats](formats.md) shows an example.
+`pkg/online/netplay` validates version 1 `LayoutDocument` YAML files with named entity layouts and per-field `sync`, `every`, `interpolate`, `owner` (`server` by default, or `client`), and optional quantization settings. `ParseLayoutYAML` rejects unknown fields, duplicate names or kinds, invalid owners, and invalid quantization ranges, reporting the field and line at fault; attach a document with `ServerWorld.SetLayouts` and `ClientWorld.SetLayouts` to enforce which fields a client owner may update. [File Formats](formats.md) shows an example.
 
 ### Congestion pacing and piggyback acknowledgements
 

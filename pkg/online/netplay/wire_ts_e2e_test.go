@@ -28,6 +28,7 @@ type tsE2EEntity struct {
 	RotBits  uint32 `json:"rotBits"`
 	Flags    uint32 `json:"flags"`
 	PropsHex string `json:"propsHex"`
+	Owner    uint32 `json:"owner"`
 }
 
 type tsE2EReply struct {
@@ -104,9 +105,10 @@ func TestServerWorldTypeScriptE2E(t *testing.T) {
 				g.VYBits != math.Float32bits(w.VY) ||
 				g.RotBits != math.Float32bits(w.Rotation) ||
 				g.Flags != w.Flags ||
-				g.PropsHex != hex.EncodeToString(w.Props) {
-				t.Fatalf("%s: entity %d mismatch:\nwant %+v (x=0x%08x y=0x%08x props=%x)\ngot  %+v",
-					label, g.ID, w, math.Float32bits(w.X), math.Float32bits(w.Y), w.Props, g)
+				g.PropsHex != hex.EncodeToString(w.Props) ||
+				netplay.PeerID(g.Owner) != w.Owner {
+				t.Fatalf("%s: entity %d mismatch:\nwant %+v (x=0x%08x y=0x%08x props=%x owner=%d)\ngot  %+v",
+					label, g.ID, w, math.Float32bits(w.X), math.Float32bits(w.Y), w.Props, w.Owner, g)
 			}
 		}
 	}

@@ -10,9 +10,10 @@ export const EntityRecordFieldVY = 0x10;
 export const EntityRecordFieldRotation = 0x20;
 export const EntityRecordFieldFlags = 0x40;
 export const EntityRecordFieldProps = 0x80;
-export const EntityRecordMaskValid = 0xff;
+export const EntityRecordFieldOwner = 0x100;
+export const EntityRecordMaskValid = 0x1ff;
 
-// EntityRecord encodes one entity ID and its presence-masked ComponentState fields in replication v2.
+// EntityRecord encodes one entity ID and its presence-masked ComponentState and Owner fields in replication v3.
 export interface EntityRecord {
   id: number;
   fieldsMask: number;
@@ -24,6 +25,7 @@ export interface EntityRecord {
   rotation: number;
   flags: number;
   props: Uint8Array;
+  owner: number;
 }
 
 export function createEntityRecord(): EntityRecord {
@@ -38,12 +40,13 @@ export function createEntityRecord(): EntityRecord {
     rotation: 0,
     flags: 0,
     props: EMPTY_BYTES,
+    owner: 0,
   };
 }
 
 export function encodeEntityRecord(m: EntityRecord, w: Writer): void {
   w.writeUvarint(m.id);
-  w.writeU8(m.fieldsMask);
+  w.writeU16(m.fieldsMask, true);
   if ((m.fieldsMask & EntityRecordFieldKind) !== 0) {
     w.writeUvarint(m.kind);
   }
@@ -69,11 +72,17 @@ export function encodeEntityRecord(m: EntityRecord, w: Writer): void {
     w.writeUvarint(m.props.byteLength);
     w.writeBytes(m.props);
   }
+  if ((m.fieldsMask & EntityRecordFieldOwner) !== 0) {
+    w.writeUvarint(m.owner);
+  }
 }
 
 export function decodeEntityRecord(r: Reader, m: EntityRecord): void {
   m.id = r.readUvarint(32);
-  m.fieldsMask = r.readU8();
+  m.fieldsMask = r.readU16(true);
+  if (((m.fieldsMask & ~EntityRecordMaskValid) >>> 0) !== 0) {
+    throw new WireError("invalid_mask", "wire: unknown presence mask bit");
+  }
   if ((m.fieldsMask & EntityRecordFieldKind) !== 0) {
     m.kind = r.readUvarint(16);
   } else {
@@ -121,6 +130,11 @@ export function decodeEntityRecord(r: Reader, m: EntityRecord): void {
   } else {
     m.props = EMPTY_BYTES;
   }
+  if ((m.fieldsMask & EntityRecordFieldOwner) !== 0) {
+    m.owner = r.readUvarint(32);
+  } else {
+    m.owner = 0;
+  }
 }
 
 export function diffEntityRecord(base: EntityRecord, cur: EntityRecord): number {
@@ -148,6 +162,9 @@ export function diffEntityRecord(base: EntityRecord, cur: EntityRecord): number 
   }
   if (!bytesEqual(cur.props, base.props)) {
     mask |= EntityRecordFieldProps;
+  }
+  if (cur.owner !== base.owner) {
+    mask |= EntityRecordFieldOwner;
   }
   return mask >>> 0;
 }
@@ -177,9 +194,12 @@ export function applyEntityRecord(base: EntityRecord, delta: EntityRecord): void
   if ((delta.fieldsMask & EntityRecordFieldProps) !== 0) {
     base.props = delta.props.byteLength === 0 ? EMPTY_BYTES : delta.props.slice();
   }
+  if ((delta.fieldsMask & EntityRecordFieldOwner) !== 0) {
+    base.owner = delta.owner;
+  }
 }
 
-// SnapshotFull is a full replication v2 world snapshot following the nibble header byte.
+// SnapshotFull is a full replication v3 world snapshot following the nibble header byte.
 export interface SnapshotFull {
   epoch: number;
   tick: number;
@@ -208,7 +228,7 @@ export function decodeSnapshotFull(r: Reader, m: SnapshotFull): void {
   m.tick = r.readUvarint(32);
   {
     const rawLen = r.readUvarintBig();
-    if (rawLen > BigInt(Math.floor(r.remaining() / 2))) {
+    if (rawLen > BigInt(Math.floor(r.remaining() / 3))) {
       throw new WireError("short_buffer", "wire: short buffer");
     }
     const count = Number(rawLen);
@@ -224,7 +244,7 @@ export function decodeSnapshotFull(r: Reader, m: SnapshotFull): void {
   }
 }
 
-// SnapshotDelta is a delta replication v2 world snapshot relative to baseline_tick.
+// SnapshotDelta is a delta replication v3 world snapshot relative to baseline_tick.
 export interface SnapshotDelta {
   epoch: number;
   tick: number;
@@ -274,7 +294,7 @@ export function decodeSnapshotDelta(r: Reader, m: SnapshotDelta): void {
   }
   {
     const rawLen = r.readUvarintBig();
-    if (rawLen > BigInt(Math.floor(r.remaining() / 2))) {
+    if (rawLen > BigInt(Math.floor(r.remaining() / 3))) {
       throw new WireError("short_buffer", "wire: short buffer");
     }
     const count = Number(rawLen);
@@ -290,7 +310,7 @@ export function decodeSnapshotDelta(r: Reader, m: SnapshotDelta): void {
   }
 }
 
-// SnapshotAck acknowledges receipt of a replication v2 snapshot tick for epoch.
+// SnapshotAck acknowledges receipt of a replication v3 snapshot tick for epoch.
 export interface SnapshotAck {
   epoch: number;
   tick: number;
@@ -313,7 +333,7 @@ export function decodeSnapshotAck(r: Reader, m: SnapshotAck): void {
   m.tick = r.readUvarint(32);
 }
 
-// ResyncRequest asks the server for a full replication v2 snapshot in epoch.
+// ResyncRequest asks the server for a full replication v3 snapshot in epoch.
 export interface ResyncRequest {
   epoch: number;
 }
@@ -332,7 +352,7 @@ export function decodeResyncRequest(r: Reader, m: ResyncRequest): void {
   m.epoch = r.readU32(true);
 }
 
-// SnapshotFullPart carries one fragment of a split full replication v2 snapshot.
+// SnapshotFullPart carries one fragment of a split full replication v3 snapshot.
 export interface SnapshotFullPart {
   epoch: number;
   tick: number;
@@ -369,7 +389,7 @@ export function decodeSnapshotFullPart(r: Reader, m: SnapshotFullPart): void {
   m.total = r.readUvarint(32);
   {
     const rawLen = r.readUvarintBig();
-    if (rawLen > BigInt(Math.floor(r.remaining() / 2))) {
+    if (rawLen > BigInt(Math.floor(r.remaining() / 3))) {
       throw new WireError("short_buffer", "wire: short buffer");
     }
     const count = Number(rawLen);
@@ -385,7 +405,38 @@ export function decodeSnapshotFullPart(r: Reader, m: SnapshotFullPart): void {
   }
 }
 
-export const ReplicationMessageVersion = 2;
+// OwnerUpdate sends a client-owned entity's state from its owning peer to the server in replication v3.
+export interface OwnerUpdate {
+  epoch: number;
+  ackedTick: number;
+  seq: number;
+  entity: EntityRecord;
+}
+
+export function createOwnerUpdate(): OwnerUpdate {
+  return {
+    epoch: 0,
+    ackedTick: 0,
+    seq: 0,
+    entity: createEntityRecord(),
+  };
+}
+
+export function encodeOwnerUpdate(m: OwnerUpdate, w: Writer): void {
+  w.writeU32(m.epoch, true);
+  w.writeUvarint(m.ackedTick);
+  w.writeUvarint(m.seq);
+  encodeEntityRecord(m.entity, w);
+}
+
+export function decodeOwnerUpdate(r: Reader, m: OwnerUpdate): void {
+  m.epoch = r.readU32(true);
+  m.ackedTick = r.readUvarint(32);
+  m.seq = r.readUvarint(32);
+  decodeEntityRecord(r, m.entity);
+}
+
+export const ReplicationMessageVersion = 3;
 // Full snapshot (type 1).
 export const ReplicationMessageTagFull = 1;
 // Delta snapshot (type 2).
@@ -396,8 +447,10 @@ export const ReplicationMessageTagAck = 3;
 export const ReplicationMessageTagResync = 4;
 // Split full snapshot part (type 5).
 export const ReplicationMessageTagFullPart = 5;
+// Client-owned entity update (type 6).
+export const ReplicationMessageTagOwnerUpdate = 6;
 
-// ReplicationMessage is a version 2 replication packet whose leading byte packs protocol version (high nibble = 2) and message type (low nibble = 1..5).
+// ReplicationMessage is a version 3 replication packet whose leading byte packs protocol version (high nibble = 3) and message type (low nibble = 1..6).
 export interface ReplicationMessage {
   tag: number;
   version: number;
@@ -406,6 +459,7 @@ export interface ReplicationMessage {
   ack: SnapshotAck;
   resync: ResyncRequest;
   fullPart: SnapshotFullPart;
+  ownerUpdate: OwnerUpdate;
 }
 
 export function createReplicationMessage(): ReplicationMessage {
@@ -417,6 +471,7 @@ export function createReplicationMessage(): ReplicationMessage {
     ack: createSnapshotAck(),
     resync: createResyncRequest(),
     fullPart: createSnapshotFullPart(),
+    ownerUpdate: createOwnerUpdate(),
   };
 }
 
@@ -442,6 +497,9 @@ export function encodeReplicationMessage(m: ReplicationMessage, w: Writer): void
     case ReplicationMessageTagFullPart:
       encodeSnapshotFullPart(m.fullPart, w);
       break;
+    case ReplicationMessageTagOwnerUpdate:
+      encodeOwnerUpdate(m.ownerUpdate, w);
+      break;
   }
 }
 
@@ -457,6 +515,7 @@ export function decodeReplicationMessage(r: Reader, m: ReplicationMessage): void
     case ReplicationMessageTagAck:
     case ReplicationMessageTagResync:
     case ReplicationMessageTagFullPart:
+    case ReplicationMessageTagOwnerUpdate:
       break;
     default:
       throw new WireError("invalid_tag", "wire: unknown message tag");
@@ -479,6 +538,9 @@ export function decodeReplicationMessage(r: Reader, m: ReplicationMessage): void
       break;
     case ReplicationMessageTagFullPart:
       decodeSnapshotFullPart(r, m.fullPart);
+      break;
+    case ReplicationMessageTagOwnerUpdate:
+      decodeOwnerUpdate(r, m.ownerUpdate);
       break;
     default:
       throw new WireError("invalid_tag", "wire: unknown message tag");

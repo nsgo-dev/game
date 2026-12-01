@@ -3,7 +3,7 @@ schema: replication.wire.yaml
 vectors:
   - name: entity_zero_mask
     type: EntityRecord
-    hex: "0100"
+    hex: "010000"
     value:
       id: 1
       fieldsMask: 0
@@ -15,12 +15,13 @@ vectors:
       rotation: 0
       flags: 0
       props: ""
+      owner: 0
   - name: entity_all_fields_special_f32
     type: EntityRecord
-    hex: "808001ffac02000000800000c07f0000807f000080ffdb0f4940ffffffff0f0400ff1020"
+    hex: "808001ff01ac02000000800000c07f0000807f000080ffdb0f4940ffffffff0f0400ff102007"
     value:
       id: 16384
-      fieldsMask: 255
+      fieldsMask: 511
       kind: 300
       x: -0.0
       y: .nan
@@ -29,9 +30,10 @@ vectors:
       rotation: 3.1415927
       flags: 4294967295
       props: "00ff1020"
+      owner: 7
   - name: entity_empty_props_bit_set
     type: EntityRecord
-    hex: "7f8000"
+    hex: "7f800000"
     value:
       id: 127
       fieldsMask: 128
@@ -43,12 +45,13 @@ vectors:
       rotation: 0
       flags: 0
       props: ""
+      owner: 0
   - name: msg_full
     type: ReplicationMessage
-    hex: "21efcdab898001020100808001ffac02000000800000c07f0000807f000080ffdb0f4940ffffffff0f0400ff1020"
+    hex: "31efcdab89800102010000808001ff01ac02000000800000c07f0000807f000080ffdb0f4940ffffffff0f0400ff102007"
     value:
       tag: 1
-      version: 2
+      version: 3
       full:
         epoch: 2309737967
         tick: 128
@@ -63,8 +66,9 @@ vectors:
             rotation: 0
             flags: 0
             props: ""
+            owner: 0
           - id: 16384
-            fieldsMask: 255
+            fieldsMask: 511
             kind: 300
             x: -0.0
             y: .nan
@@ -73,12 +77,13 @@ vectors:
             rotation: 3.1415927
             flags: 4294967295
             props: "00ff1020"
+            owner: 7
   - name: msg_delta
     type: ReplicationMessage
-    hex: "222a000000c801c70102038080010107820080c6420142"
+    hex: "322a000000c801c7010203808001010782010080c642014204"
     value:
       tag: 2
-      version: 2
+      version: 3
       delta:
         epoch: 42
         tick: 200
@@ -88,7 +93,7 @@ vectors:
           - 16384
         updates:
           - id: 7
-            fieldsMask: 130
+            fieldsMask: 386
             kind: 0
             x: 99.25
             y: 0
@@ -97,29 +102,30 @@ vectors:
             rotation: 0
             flags: 0
             props: "42"
+            owner: 4
   - name: msg_ack
     type: ReplicationMessage
-    hex: "232a000000ffffffff0f"
+    hex: "332a000000ffffffff0f"
     value:
       tag: 3
-      version: 2
+      version: 3
       ack:
         epoch: 42
         tick: 4294967295
   - name: msg_resync
     type: ReplicationMessage
-    hex: "2404030201"
+    hex: "3404030201"
     value:
       tag: 4
-      version: 2
+      version: 3
       resync:
         epoch: 16909060
   - name: msg_full_part
     type: ReplicationMessage
-    hex: "2507000000f403010301090105"
+    hex: "3507000000f40301030109010005"
     value:
       tag: 5
-      version: 2
+      version: 3
       fullPart:
         epoch: 7
         tick: 500
@@ -136,12 +142,35 @@ vectors:
             rotation: 0
             flags: 0
             props: ""
+            owner: 0
+  - name: msg_owner_update
+    type: ReplicationMessage
+    hex: "362a000000c8010907060000004841000050c0"
+    value:
+      tag: 6
+      version: 3
+      ownerUpdate:
+        epoch: 42
+        ackedTick: 200
+        seq: 9
+        entity:
+          id: 7
+          fieldsMask: 6
+          kind: 0
+          x: 12.5
+          y: -3.25
+          vx: 0
+          vy: 0
+          rotation: 0
+          flags: 0
+          props: ""
+          owner: 0
 deltas:
   - name: entity_neg_zero_and_nan_and_clear_props
     type: EntityRecord
     base:
       id: 10
-      fieldsMask: 255
+      fieldsMask: 511
       kind: 1
       x: 0
       y: .nan
@@ -150,9 +179,10 @@ deltas:
       rotation: 0.5
       flags: 4
       props: "0102"
+      owner: 2
     cur:
       id: 10
-      fieldsMask: 255
+      fieldsMask: 511
       kind: 1
       x: -0.0
       y: .nan
@@ -161,11 +191,12 @@ deltas:
       rotation: 0.5
       flags: 4
       props: ""
+      owner: 2
     diffMask: 130
-    deltaHex: "0a820000008000"
+    deltaHex: "0a82000000008000"
     expected:
       id: 10
-      fieldsMask: 255
+      fieldsMask: 511
       kind: 1
       x: -0.0
       y: .nan
@@ -174,11 +205,12 @@ deltas:
       rotation: 0.5
       flags: 4
       props: ""
+      owner: 2
   - name: entity_identical_noop
     type: EntityRecord
     base:
       id: 10
-      fieldsMask: 255
+      fieldsMask: 511
       kind: 1
       x: 0
       y: .nan
@@ -187,9 +219,10 @@ deltas:
       rotation: 0.5
       flags: 4
       props: "0102"
+      owner: 2
     cur:
       id: 10
-      fieldsMask: 255
+      fieldsMask: 511
       kind: 1
       x: 0
       y: .nan
@@ -198,11 +231,12 @@ deltas:
       rotation: 0.5
       flags: 4
       props: "0102"
+      owner: 2
     diffMask: 0
-    deltaHex: "0a00"
+    deltaHex: "0a0000"
     expected:
       id: 10
-      fieldsMask: 255
+      fieldsMask: 511
       kind: 1
       x: 0
       y: .nan
@@ -211,11 +245,12 @@ deltas:
       rotation: 0.5
       flags: 4
       props: "0102"
+      owner: 2
   - name: entity_all_changed
     type: EntityRecord
     base:
       id: 10
-      fieldsMask: 255
+      fieldsMask: 511
       kind: 1
       x: 0
       y: .nan
@@ -224,9 +259,10 @@ deltas:
       rotation: 0.5
       flags: 4
       props: "0102"
+      owner: 2
     cur:
       id: 10
-      fieldsMask: 255
+      fieldsMask: 511
       kind: 2
       x: !!float 10
       y: !!float 20
@@ -235,11 +271,12 @@ deltas:
       rotation: !!float 1
       flags: 8
       props: "090807"
-    diffMask: 255
-    deltaHex: "0aff02000020410000a04100004040000080400000803f0803090807"
+      owner: 3
+    diffMask: 511
+    deltaHex: "0aff0102000020410000a04100004040000080400000803f080309080703"
     expected:
       id: 10
-      fieldsMask: 255
+      fieldsMask: 511
       kind: 2
       x: !!float 10
       y: !!float 20
@@ -248,20 +285,25 @@ deltas:
       rotation: !!float 1
       flags: 8
       props: "090807"
+      owner: 3
 invalid:
   - name: repl_invalid_tag
     type: ReplicationMessage
-    hex: "2601000000"
+    hex: "3701000000"
     error: invalid_tag
   - name: repl_wrong_version_v1
     type: ReplicationMessage
     hex: "0101000000"
     error: invalid_version
-  - name: repl_wrong_version_v3
+  - name: repl_wrong_version_v2
     type: ReplicationMessage
-    hex: "3101000000"
+    hex: "2101000000"
+    error: invalid_version
+  - name: repl_wrong_version_v4
+    type: ReplicationMessage
+    hex: "4101000000"
     error: invalid_version
   - name: repl_short_buffer
     type: ReplicationMessage
-    hex: "210100"
+    hex: "310100"
     error: short_buffer

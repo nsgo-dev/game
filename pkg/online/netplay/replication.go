@@ -38,10 +38,23 @@ func (c ComponentState) Clone() ComponentState {
 	return c
 }
 
-// EntityState pairs an EntityID with its replicated ComponentState.
+// EntityState pairs an EntityID with its owner and replicated ComponentState.
+// Owner is 0 (PeerBroadcast) when owned by the server, or a client PeerID when client-owned.
 type EntityState struct {
-	ID EntityID
+	ID    EntityID
+	Owner PeerID
 	ComponentState
+}
+
+// SpawnOption configures an entity created by ServerWorld.Spawn.
+type SpawnOption func(*EntityState)
+
+// Owner assigns initial client authority for an entity spawned with ServerWorld.Spawn.
+// PeerID(0) (the default) leaves authority with the server.
+func Owner(peer PeerID) SpawnOption {
+	return func(e *EntityState) {
+		e.Owner = peer
+	}
 }
 
 // Clone returns a deep copy of EntityState.
@@ -50,17 +63,18 @@ func (e EntityState) Clone() EntityState {
 	return e
 }
 
-// Replication wire format, version 2. Every message starts with one byte that holds the protocol version in its high four bits and the message type in its low four, followed by the server's replication epoch as 4 little-endian bytes. uv is an unsigned varint (encoding/binary):
+// Replication wire format, version 3. Every message starts with one byte that holds the protocol version in its high four bits and the message type in its low four, followed by the server's replication epoch as 4 little-endian bytes. uv is an unsigned varint (encoding/binary):
 //
-//	header:  versionType(1) epoch(4)
-//	full:    header tick(uv) count(uv) entity...
-//	delta:   header tick(uv) baselineTick(uv) despawnCount(uv) id(uv)... updateCount(uv) entity...
-//	ack:     header tick(uv)
-//	resync:  header
-//	part:    header tick(uv) index(uv) total(uv) count(uv) entity...
-//	entity:  id(uv) mask(1) kind(uv) x(4) y(4) vx(4) vy(4) rotation(4) flags(uv) propsLen(uv) props, each field present only when its mask bit is set
+//	header:       versionType(1) epoch(4)
+//	full:         header tick(uv) count(uv) entity...
+//	delta:        header tick(uv) baselineTick(uv) despawnCount(uv) id(uv)... updateCount(uv) entity...
+//	ack:          header tick(uv)
+//	resync:       header
+//	part:         header tick(uv) index(uv) total(uv) count(uv) entity...
+//	owner_update: header ackedTick(uv) seq(uv) entity
+//	entity:       id(uv) mask(2 LE) kind(uv) x(4) y(4) vx(4) vy(4) rotation(4) flags(uv) propsLen(uv) props owner(uv), each field present only when its mask bit is set
 //
-// Version 1 had no epoch and no version bits: its messages start with the bare type 1 to 5, so a zero high nibble reads as version 1. A peer of another version is refused, never misparsed (ErrReplicationVersion).
+// Version 1 had no epoch and no version bits (bare type 1 to 5, reading as version 1); version 2 had a 1-byte mask without owner or owner updates. A peer of another version is refused, never misparsed (ErrReplicationVersion).
 const (
 	replMsgSnapshotFull  byte = 1
 	replMsgSnapshotDelta byte = 2
@@ -70,13 +84,15 @@ const (
 	replMsgResync byte = 4
 	// replMsgSnapshotFullPart carries one part of a full snapshot too large for one packet: tick, part index, part count, then the entity count and entities of a full snapshot.
 	replMsgSnapshotFullPart byte = 5
+	// replMsgOwnerUpdate carries a client-owned entity's state from its owning peer to the server: client's latest acked tick, per-entity publish sequence, and encoded entity fields.
+	replMsgOwnerUpdate byte = 6
 
 	// replHeaderSize is the version and type byte plus the 4-byte epoch.
 	replHeaderSize = 1 + 4
 )
 
-// ReplicationVersion is the version of the replication wire protocol that ServerWorld and ClientWorld speak. Version 2 added the replication epoch; peers of other versions cannot exchange snapshots and are refused with ErrReplicationVersion.
-const ReplicationVersion = 2
+// ReplicationVersion is the version of the replication wire protocol that ServerWorld and ClientWorld speak. Version 2 added the replication epoch; version 3 widened the entity mask to 16 bits, added EntityState.Owner, and added client-to-server OwnerUpdate messages. Peers of other versions cannot exchange snapshots and are refused with ErrReplicationVersion.
+const ReplicationVersion = 3
 
 // ErrReplicationVersion reports a replication message from a peer that speaks another version of the replication wire protocol than ReplicationVersion, such as a client or server built with an older release of this package. ClientWorld.Err and ServerWorld.PeerErr return it wrapped, with both versions.
 var ErrReplicationVersion = errors.New("net: unsupported replication protocol version")
@@ -99,13 +115,13 @@ const (
 	replCurrent
 )
 
-// readReplHeader splits a packet into its message type, protocol version, epoch and body. Only the low nibbles 1 to 5 are replication messages; anything else is left alone, so a peer of another version is reported only for packets that are replication messages in its own version.
+// readReplHeader splits a packet into its message type, protocol version, epoch and body. Only the low nibbles 1 to 6 are replication messages; anything else is left alone, so a peer of another version is reported only for packets that are replication messages in its own version.
 func readReplHeader(b []byte) (typ byte, version int, epoch uint32, body []byte, status replHeaderStatus) {
 	if len(b) == 0 {
 		return 0, 0, 0, nil, replNotReplication
 	}
 	typ, version = b[0]&0x0f, int(b[0]>>4)
-	if typ < replMsgSnapshotFull || typ > replMsgSnapshotFullPart {
+	if typ < replMsgSnapshotFull || typ > replMsgOwnerUpdate {
 		return 0, 0, 0, nil, replNotReplication
 	}
 	if version == 0 {
@@ -118,6 +134,18 @@ func readReplHeader(b []byte) (typ byte, version int, epoch uint32, body []byte,
 		return 0, 0, 0, nil, replNotReplication
 	}
 	return typ, version, binary.LittleEndian.Uint32(b[1:replHeaderSize]), b[replHeaderSize:], replCurrent
+}
+
+// IsOwnerUpdatePacket reports whether payload is a client-to-server replication owner-update message, either raw or wrapped in a Router KindReplication envelope.
+func IsOwnerUpdatePacket(payload []byte) bool {
+	if typ, _, _, _, status := readReplHeader(payload); status == replCurrent && typ == replMsgOwnerUpdate {
+		return true
+	}
+	if id, body, err := DecodeEnvelope(payload); err == nil && id == KindReplication {
+		typ, _, _, _, status := readReplHeader(body)
+		return status == replCurrent && typ == replMsgOwnerUpdate
+	}
+	return false
 }
 
 // replVersionError describes a message from peer in protocol version got.
@@ -187,15 +215,101 @@ func tickMin(a, b uint32) uint32 {
 }
 
 const (
-	fieldKind     uint8 = 1 << 0
-	fieldX        uint8 = 1 << 1
-	fieldY        uint8 = 1 << 2
-	fieldVX       uint8 = 1 << 3
-	fieldVY       uint8 = 1 << 4
-	fieldRotation uint8 = 1 << 5
-	fieldFlags    uint8 = 1 << 6
-	fieldProps    uint8 = 1 << 7
+	fieldKind     uint16 = 1 << 0
+	fieldX        uint16 = 1 << 1
+	fieldY        uint16 = 1 << 2
+	fieldVX       uint16 = 1 << 3
+	fieldVY       uint16 = 1 << 4
+	fieldRotation uint16 = 1 << 5
+	fieldFlags    uint16 = 1 << 6
+	fieldProps    uint16 = 1 << 7
+	fieldOwner    uint16 = 1 << 8
+
+	fieldMaskValid uint16 = fieldKind | fieldX | fieldY | fieldVX | fieldVY | fieldRotation | fieldFlags | fieldProps | fieldOwner
+
+	// defaultClientOwnedMask is the set of ComponentState fields an owning client
+	// may update when no LayoutDocument restricts that entity's kind. Kind and
+	// Owner remain server-only.
+	defaultClientOwnedMask uint16 = fieldX | fieldY | fieldVX | fieldVY | fieldRotation | fieldFlags | fieldProps
 )
+
+func layoutFieldComponentMask(name string) uint16 {
+	switch name {
+	case "x":
+		return fieldX
+	case "y":
+		return fieldY
+	case "pos", "position":
+		return fieldX | fieldY
+	case "vx":
+		return fieldVX
+	case "vy":
+		return fieldVY
+	case "vel", "velocity":
+		return fieldVX | fieldVY
+	case "rotation", "rot":
+		return fieldRotation
+	case "flags":
+		return fieldFlags
+	case "props":
+		return fieldProps
+	default:
+		return 0
+	}
+}
+
+func clientOwnedMaskFor(doc *LayoutDocument, kind uint16) uint16 {
+	if doc == nil {
+		return defaultClientOwnedMask
+	}
+	layout, ok := doc.Layout(uint32(kind))
+	if !ok {
+		return defaultClientOwnedMask
+	}
+	var mask uint16
+	for _, f := range layout.Fields {
+		if f.Owner == OwnerClient {
+			mask |= layoutFieldComponentMask(f.Name)
+		}
+	}
+	return mask
+}
+
+func applyMaskedFields(dst *EntityState, src EntityState, mask uint16) {
+	if mask&fieldKind != 0 {
+		dst.Kind = src.Kind
+	}
+	if mask&fieldX != 0 {
+		dst.X = src.X
+	}
+	if mask&fieldY != 0 {
+		dst.Y = src.Y
+	}
+	if mask&fieldVX != 0 {
+		dst.VX = src.VX
+	}
+	if mask&fieldVY != 0 {
+		dst.VY = src.VY
+	}
+	if mask&fieldRotation != 0 {
+		dst.Rotation = src.Rotation
+	}
+	if mask&fieldFlags != 0 {
+		dst.Flags = src.Flags
+	}
+	if mask&fieldProps != 0 {
+		if len(src.Props) > 0 {
+			cp := make([]byte, len(src.Props))
+			copy(cp, src.Props)
+			dst.Props = cp
+		} else {
+			dst.Props = nil
+		}
+	}
+	if mask&fieldOwner != 0 {
+		dst.Owner = src.Owner
+	}
+}
 
 const defaultSnapshotHistory = 128
 
@@ -228,7 +342,17 @@ type peerReplState struct {
 	budget float64
 }
 
+type entityReplMeta struct {
+	hasOwnerSeq       bool
+	lastOwnerSeq      uint32
+	pendingCorrection bool
+	hasCorrection     bool
+	correctionTick    uint32
+}
+
 // ServerWorld owns authoritative entity state and replicates compact full and bitmask-delta snapshots to connected peers over a Transport.
+//
+// Entities may be server-owned (Owner == 0, the default) or owned by a connected client (Spawn with Owner(peer), or SetOwner). The owning client publishes unreliable updates via ClientWorld.Publish, which ServerWorld validates with OnOwnerUpdate before applying and replicating to other peers.
 //
 // Every snapshot carries the server's replication epoch, a number NewServerWorld picks at random, so a ClientWorld notices that a restarted server's snapshots come from a new run and starts over on its own.
 type ServerWorld struct {
@@ -236,6 +360,18 @@ type ServerWorld struct {
 	epoch     uint32
 	nextID    EntityID
 	entities  map[EntityID]EntityState
+	meta      map[EntityID]*entityReplMeta
+
+	// OnOwnerUpdate validates an incoming state update from the current owner of id.
+	// next starts as the server's current state with only the client-owned fields
+	// replaced from the owner's packet (server-only fields stay untouched). Returning
+	// true accepts next (including any clamping OnOwnerUpdate applied to next);
+	// returning false rejects the update so the server's copy wins and the owning
+	// client is corrected in the next snapshot. A nil callback accepts every
+	// update from the current owner.
+	OnOwnerUpdate func(peer PeerID, id EntityID, next *EntityState) bool
+
+	layouts *LayoutDocument
 
 	historyCap   int
 	historyOrder []uint32
@@ -282,11 +418,43 @@ func NewServerWorld(transport Transport) *ServerWorld {
 		epoch:      rand.Uint32(),
 		nextID:     1,
 		entities:   make(map[EntityID]EntityState),
+		meta:       make(map[EntityID]*entityReplMeta),
 		historyCap: defaultSnapshotHistory,
 		history:    make(map[uint32]map[EntityID]EntityState),
 		peers:      make(map[PeerID]*peerReplState),
 		maxSize:    DefaultMaxSnapshotSize,
 	}
+}
+
+// SetLayouts attaches a validated LayoutDocument whose per-field owner settings
+// ("client" vs "server") govern which ComponentState fields a client-owned
+// entity's owner may update; all other fields stay server-only and are never
+// accepted from a client. Passing nil clears the layouts so all mutable
+// ComponentState fields (except Kind and Owner) may be updated by the owner.
+func (w *ServerWorld) SetLayouts(doc *LayoutDocument) error {
+	if doc != nil {
+		if err := doc.Validate(); err != nil {
+			return err
+		}
+	}
+	w.layouts = doc
+	return nil
+}
+
+func (w *ServerWorld) clientOwnedMask(kind uint16) uint16 {
+	return clientOwnedMaskFor(w.layouts, kind)
+}
+
+func (w *ServerWorld) entityMeta(id EntityID) *entityReplMeta {
+	if w.meta == nil {
+		w.meta = make(map[EntityID]*entityReplMeta)
+	}
+	m := w.meta[id]
+	if m == nil {
+		m = &entityReplMeta{}
+		w.meta[id] = m
+	}
+	return m
 }
 
 // SetMaxSnapshotSize sets the largest payload Step passes to Transport.Send. A full snapshot larger than n is split into parts of at most n bytes, which ClientWorld reassembles before applying, and a delta larger than n is replaced by a full snapshot split the same way. Without the split, a world that outgrew the transport's packet limit could never reach a new peer again (#546). Zero restores DefaultMaxSnapshotSize, and a value below 256 is raised to 256.
@@ -310,6 +478,7 @@ func (w *ServerWorld) SetEpoch(epoch uint32) {
 	w.epoch = epoch
 	w.historyOrder = nil
 	w.history = make(map[uint32]map[EntityID]EntityState)
+	w.meta = make(map[EntityID]*entityReplMeta)
 	for _, ps := range w.peers {
 		ps.ackedTick, ps.hasAck = 0, false
 	}
@@ -323,23 +492,47 @@ func (w *ServerWorld) PeerErr(peer PeerID) error {
 	return nil
 }
 
-// Spawn creates a new entity with the given initial state and returns its assigned EntityID.
-func (w *ServerWorld) Spawn(state EntityState) EntityID {
+// Spawn creates a new entity with the given initial state and optional SpawnOptions (such as Owner(peer)) and returns its assigned EntityID. By default the server owns the entity (Owner == 0).
+func (w *ServerWorld) Spawn(state EntityState, opts ...SpawnOption) EntityID {
 	id := w.nextID
 	w.nextID++
 	cp := state.Clone()
 	cp.ID = id
+	for _, opt := range opts {
+		if opt != nil {
+			opt(&cp)
+		}
+	}
 	w.entities[id] = cp
 	return id
 }
 
-// Update replaces the state of an existing entity. Returns false if id does not exist.
+// SetOwner transfers authority over id to owner (PeerID(0) returns authority to the server). The new owner is replicated on the next Step, immediately stops accepting updates from the previous owner, and resets sequence tracking for the new owner. Returns false if id does not exist.
+func (w *ServerWorld) SetOwner(id EntityID, owner PeerID) bool {
+	e, ok := w.entities[id]
+	if !ok {
+		return false
+	}
+	if e.Owner != owner {
+		e.Owner = owner
+		w.entities[id] = e
+		delete(w.meta, id)
+	}
+	return true
+}
+
+// Update replaces the ComponentState of an existing entity while preserving its Owner (use SetOwner to transfer authority). If the entity is client-owned and Update modifies any client-owned field, the owning client is sent the authoritative state on the next Step. Returns false if id does not exist.
 func (w *ServerWorld) Update(id EntityID, state EntityState) bool {
-	if _, ok := w.entities[id]; !ok {
+	prev, ok := w.entities[id]
+	if !ok {
 		return false
 	}
 	cp := state.Clone()
 	cp.ID = id
+	cp.Owner = prev.Owner
+	if prev.Owner != 0 && diffEntityMask(prev, cp)&w.clientOwnedMask(prev.Kind) != 0 {
+		w.entityMeta(id).pendingCorrection = true
+	}
 	w.entities[id] = cp
 	return true
 }
@@ -350,6 +543,7 @@ func (w *ServerWorld) Despawn(id EntityID) bool {
 		return false
 	}
 	delete(w.entities, id)
+	delete(w.meta, id)
 	return true
 }
 
@@ -385,27 +579,65 @@ func (w *ServerWorld) Stats() ReplicationStats {
 	return s
 }
 
-// Step processes incoming client acknowledgments, records the world snapshot for tick,
-// and transmits either a full snapshot (for new peers) or a bitmask delta snapshot
-// (for acknowledged peers) over the Transport.
-func (w *ServerWorld) Step(tick uint32) error {
-	w.drainAcks()
-	w.recordSnapshot(tick)
-
-	connected := w.transport.Peers()
-	if len(connected) == 0 {
-		return nil
+// releasePeerOwnership returns every entity owned by peer back to the server.
+func (w *ServerWorld) releasePeerOwnership(peer PeerID) {
+	if peer == 0 {
+		return
 	}
+	for id, e := range w.entities {
+		if e.Owner == peer {
+			e.Owner = 0
+			w.entities[id] = e
+			delete(w.meta, id)
+		}
+	}
+}
 
-	// Prune disconnected peer tracking.
+func (w *ServerWorld) stampCorrections(tick uint32) {
+	for _, m := range w.meta {
+		if m.pendingCorrection {
+			m.pendingCorrection = false
+			m.hasCorrection = true
+			m.correctionTick = tick
+		}
+	}
+}
+
+// Step processes disconnected peers (returning their client-owned entities to the
+// server), incoming client acknowledgments and validated owner updates, records
+// the world snapshot for tick, and transmits either a full snapshot (for new or
+// resyncing peers) or a bitmask delta snapshot (for acknowledged peers, skipping
+// echoed client-owned fields unless corrected) over the Transport.
+func (w *ServerWorld) Step(tick uint32) error {
+	connected := w.transport.Peers()
 	connSet := make(map[PeerID]struct{}, len(connected))
 	for _, p := range connected {
 		connSet[p] = struct{}{}
 	}
+	// Prune disconnected peers before draining incoming packets so departing
+	// owners lose authority immediately and any late owner updates are refused.
 	for p := range w.peers {
 		if _, ok := connSet[p]; !ok {
 			delete(w.peers, p)
+			w.releasePeerOwnership(p)
 		}
+	}
+
+	w.drainAcks()
+
+	// Prune any peer entry created by a stale packet from a peer not in connected.
+	for p := range w.peers {
+		if _, ok := connSet[p]; !ok {
+			delete(w.peers, p)
+			w.releasePeerOwnership(p)
+		}
+	}
+
+	w.stampCorrections(tick)
+	w.recordSnapshot(tick)
+
+	if len(connected) == 0 {
+		return nil
 	}
 
 	w.stepTicks++
@@ -427,7 +659,7 @@ func (w *ServerWorld) Step(tick uint32) error {
 		if ps.hasAck && tickAfter(tick, ps.ackedTick) {
 			if base, ok := w.history[ps.ackedTick]; ok {
 				// A delta that outgrew the packet limit falls back to a split full snapshot.
-				if delta := encodeDeltaSnapshot(w.epoch, tick, ps.ackedTick, base, w.entities); len(delta) <= w.maxSize {
+				if delta := w.encodeDeltaForPeer(tick, ps.ackedTick, base, peerID); len(delta) <= w.maxSize {
 					parts = [][]byte{delta}
 					isDelta = true
 				}
@@ -499,18 +731,26 @@ func (w *ServerWorld) encodeFull(tick uint32) ([][]byte, error) {
 	return encodeFullSnapshotParts(w.epoch, tick, w.entities, maxSize)
 }
 
+type pendingOwnerUpdate struct {
+	peer  PeerID
+	seq   uint32
+	mask  uint16
+	state EntityState
+}
+
 func (w *ServerWorld) drainAcks() {
+	var ownerUpdates map[EntityID]pendingOwnerUpdate
 	for {
 		pkt, ok := w.transport.Recv()
 		if !ok {
-			return
+			break
 		}
 		typ, version, epoch, body, status := readReplHeader(pkt.Payload)
 		switch status {
 		case replNotReplication:
 			continue
 		case replOtherVersion:
-			if typ == replMsgSnapshotAck || typ == replMsgResync {
+			if typ == replMsgSnapshotAck || typ == replMsgResync || typ == replMsgOwnerUpdate {
 				w.peerState(pkt.From).err = replVersionError(pkt.From, version)
 			}
 			continue
@@ -540,7 +780,83 @@ func (w *ServerWorld) drainAcks() {
 			ps := w.peerState(pkt.From)
 			ps.err = nil
 			ps.hasAck = false
+		case replMsgOwnerUpdate:
+			if epoch != w.epoch {
+				continue
+			}
+			_, seq, id, state, mask, ok := decodeOwnerUpdateBody(body)
+			if !ok {
+				continue
+			}
+			cur, exists := w.entities[id]
+			if !exists || cur.Owner == 0 || cur.Owner != pkt.From {
+				continue
+			}
+			w.peerState(pkt.From).err = nil
+			if m := w.meta[id]; m != nil && m.hasOwnerSeq && !tickAfter(seq, m.lastOwnerSeq) {
+				continue
+			}
+			if ownerUpdates == nil {
+				ownerUpdates = make(map[EntityID]pendingOwnerUpdate)
+			}
+			if prev, dup := ownerUpdates[id]; dup && !tickAfter(seq, prev.seq) {
+				continue
+			}
+			ownerUpdates[id] = pendingOwnerUpdate{
+				peer:  pkt.From,
+				seq:   seq,
+				mask:  mask,
+				state: state,
+			}
 		}
+	}
+
+	if len(ownerUpdates) == 0 {
+		return
+	}
+	ids := make([]EntityID, 0, len(ownerUpdates))
+	for id := range ownerUpdates {
+		ids = append(ids, id)
+	}
+	slices.Sort(ids)
+	for _, id := range ids {
+		upd := ownerUpdates[id]
+		cur, exists := w.entities[id]
+		if !exists || cur.Owner == 0 || cur.Owner != upd.peer {
+			continue
+		}
+		m := w.entityMeta(id)
+		m.hasOwnerSeq = true
+		m.lastOwnerSeq = upd.seq
+
+		ownedMask := w.clientOwnedMask(cur.Kind)
+		if ownedMask == 0 {
+			m.pendingCorrection = true
+			continue
+		}
+
+		candidate := cur.Clone()
+		applyMaskedFields(&candidate, upd.state, ownedMask)
+		sent := candidate.Clone()
+
+		accepted := true
+		if w.OnOwnerUpdate != nil {
+			accepted = w.OnOwnerUpdate(upd.peer, id, &candidate)
+		}
+		after, stillExists := w.entities[id]
+		if !stillExists || after.Owner != upd.peer {
+			continue
+		}
+		if !accepted {
+			m.pendingCorrection = true
+			continue
+		}
+		if diffEntityMask(sent, candidate)&ownedMask != 0 {
+			m.pendingCorrection = true
+		}
+		candidate.ID = id
+		candidate.Owner = after.Owner
+		w.entities[id] = candidate
 	}
 }
 
@@ -571,8 +887,8 @@ func (w *ServerWorld) recordSnapshot(tick uint32) {
 	}
 }
 
-func diffComponentMask(base, cur ComponentState) uint8 {
-	var mask uint8
+func diffComponentMask(base, cur ComponentState) uint16 {
+	var mask uint16
 	if cur.Kind != base.Kind {
 		mask |= fieldKind
 	}
@@ -600,94 +916,109 @@ func diffComponentMask(base, cur ComponentState) uint8 {
 	return mask
 }
 
-func appendEntityFields(dst []byte, id EntityID, mask uint8, c ComponentState) []byte {
+func diffEntityMask(base, cur EntityState) uint16 {
+	mask := diffComponentMask(base.ComponentState, cur.ComponentState)
+	if cur.Owner != base.Owner {
+		mask |= fieldOwner
+	}
+	return mask
+}
+
+func appendEntityFields(dst []byte, id EntityID, mask uint16, e EntityState) []byte {
 	dst = binary.AppendUvarint(dst, uint64(id))
-	dst = append(dst, mask)
+	dst = binary.LittleEndian.AppendUint16(dst, mask)
 	if mask&fieldKind != 0 {
-		dst = binary.AppendUvarint(dst, uint64(c.Kind))
+		dst = binary.AppendUvarint(dst, uint64(e.Kind))
 	}
 	if mask&fieldX != 0 {
-		dst = binary.LittleEndian.AppendUint32(dst, math.Float32bits(c.X))
+		dst = binary.LittleEndian.AppendUint32(dst, math.Float32bits(e.X))
 	}
 	if mask&fieldY != 0 {
-		dst = binary.LittleEndian.AppendUint32(dst, math.Float32bits(c.Y))
+		dst = binary.LittleEndian.AppendUint32(dst, math.Float32bits(e.Y))
 	}
 	if mask&fieldVX != 0 {
-		dst = binary.LittleEndian.AppendUint32(dst, math.Float32bits(c.VX))
+		dst = binary.LittleEndian.AppendUint32(dst, math.Float32bits(e.VX))
 	}
 	if mask&fieldVY != 0 {
-		dst = binary.LittleEndian.AppendUint32(dst, math.Float32bits(c.VY))
+		dst = binary.LittleEndian.AppendUint32(dst, math.Float32bits(e.VY))
 	}
 	if mask&fieldRotation != 0 {
-		dst = binary.LittleEndian.AppendUint32(dst, math.Float32bits(c.Rotation))
+		dst = binary.LittleEndian.AppendUint32(dst, math.Float32bits(e.Rotation))
 	}
 	if mask&fieldFlags != 0 {
-		dst = binary.AppendUvarint(dst, uint64(c.Flags))
+		dst = binary.AppendUvarint(dst, uint64(e.Flags))
 	}
 	if mask&fieldProps != 0 {
-		dst = binary.AppendUvarint(dst, uint64(len(c.Props)))
-		dst = append(dst, c.Props...)
+		dst = binary.AppendUvarint(dst, uint64(len(e.Props)))
+		dst = append(dst, e.Props...)
+	}
+	if mask&fieldOwner != 0 {
+		dst = binary.AppendUvarint(dst, uint64(e.Owner))
 	}
 	return dst
 }
 
-func readEntityFields(src []byte, base ComponentState) (EntityID, ComponentState, []byte, bool) {
+func readEntityFields(src []byte, base EntityState) (EntityID, EntityState, uint16, []byte, bool) {
 	idVal, n := binary.Uvarint(src)
-	if n <= 0 || len(src) <= n {
-		return 0, ComponentState{}, nil, false
+	if n <= 0 || idVal > math.MaxUint32 || len(src) < n+2 {
+		return 0, EntityState{}, 0, nil, false
 	}
 	src = src[n:]
-	mask := src[0]
-	src = src[1:]
+	mask := binary.LittleEndian.Uint16(src[:2])
+	src = src[2:]
+	if mask&^fieldMaskValid != 0 {
+		return 0, EntityState{}, 0, nil, false
+	}
 
 	cur := base.Clone()
+	cur.ID = EntityID(idVal)
 	if mask&fieldKind != 0 {
 		v, m := binary.Uvarint(src)
-		if m <= 0 {
-			return 0, ComponentState{}, nil, false
+		if m <= 0 || v > math.MaxUint16 {
+			return 0, EntityState{}, 0, nil, false
 		}
 		cur.Kind = uint16(v)
 		src = src[m:]
 	}
 	if mask&fieldX != 0 {
 		if len(src) < 4 {
-			return 0, ComponentState{}, nil, false
+			return 0, EntityState{}, 0, nil, false
 		}
 		cur.X = math.Float32frombits(binary.LittleEndian.Uint32(src[:4]))
 		src = src[4:]
 	}
 	if mask&fieldY != 0 {
 		if len(src) < 4 {
-			return 0, ComponentState{}, nil, false
+			return 0, EntityState{}, 0, nil, false
 		}
 		cur.Y = math.Float32frombits(binary.LittleEndian.Uint32(src[:4]))
 		src = src[4:]
 	}
 	if mask&fieldVX != 0 {
 		if len(src) < 4 {
-			return 0, ComponentState{}, nil, false
+			return 0, EntityState{}, 0, nil, false
 		}
 		cur.VX = math.Float32frombits(binary.LittleEndian.Uint32(src[:4]))
 		src = src[4:]
 	}
 	if mask&fieldVY != 0 {
 		if len(src) < 4 {
-			return 0, ComponentState{}, nil, false
+			return 0, EntityState{}, 0, nil, false
 		}
 		cur.VY = math.Float32frombits(binary.LittleEndian.Uint32(src[:4]))
 		src = src[4:]
 	}
 	if mask&fieldRotation != 0 {
 		if len(src) < 4 {
-			return 0, ComponentState{}, nil, false
+			return 0, EntityState{}, 0, nil, false
 		}
 		cur.Rotation = math.Float32frombits(binary.LittleEndian.Uint32(src[:4]))
 		src = src[4:]
 	}
 	if mask&fieldFlags != 0 {
 		v, m := binary.Uvarint(src)
-		if m <= 0 {
-			return 0, ComponentState{}, nil, false
+		if m <= 0 || v > math.MaxUint32 {
+			return 0, EntityState{}, 0, nil, false
 		}
 		cur.Flags = uint32(v)
 		src = src[m:]
@@ -695,7 +1026,7 @@ func readEntityFields(src []byte, base ComponentState) (EntityID, ComponentState
 	if mask&fieldProps != 0 {
 		plen, m := binary.Uvarint(src)
 		if m <= 0 || uint64(len(src)-m) < plen {
-			return 0, ComponentState{}, nil, false
+			return 0, EntityState{}, 0, nil, false
 		}
 		src = src[m:]
 		if plen > 0 {
@@ -707,7 +1038,15 @@ func readEntityFields(src []byte, base ComponentState) (EntityID, ComponentState
 		}
 		src = src[plen:]
 	}
-	return EntityID(idVal), cur, src, true
+	if mask&fieldOwner != 0 {
+		v, m := binary.Uvarint(src)
+		if m <= 0 || v > math.MaxUint32 {
+			return 0, EntityState{}, 0, nil, false
+		}
+		cur.Owner = PeerID(v)
+		src = src[m:]
+	}
+	return EntityID(idVal), cur, mask, src, true
 }
 
 func encodeFullSnapshot(epoch, tick uint32, entities map[EntityID]EntityState) []byte {
@@ -721,11 +1060,11 @@ func encodeFullSnapshot(epoch, tick uint32, entities map[EntityID]EntityState) [
 	buf = appendReplHeader(buf, replMsgSnapshotFull, epoch)
 	buf = binary.AppendUvarint(buf, uint64(tick))
 	buf = binary.AppendUvarint(buf, uint64(len(ids)))
-	var zero ComponentState
+	var zero EntityState
 	for _, id := range ids {
 		e := entities[id]
-		mask := diffComponentMask(zero, e.ComponentState)
-		buf = appendEntityFields(buf, id, mask, e.ComponentState)
+		mask := diffEntityMask(zero, e)
+		buf = appendEntityFields(buf, id, mask, e)
 	}
 	return buf
 }
@@ -745,11 +1084,11 @@ func encodeFullSnapshotParts(epoch, tick uint32, entities map[EntityID]EntitySta
 	}
 	var groups []group
 	var cur group
-	var zero ComponentState
+	var zero EntityState
 	var scratch []byte
 	for _, id := range ids {
 		e := entities[id]
-		scratch = appendEntityFields(scratch[:0], id, diffComponentMask(zero, e.ComponentState), e.ComponentState)
+		scratch = appendEntityFields(scratch[:0], id, diffEntityMask(zero, e), e)
 		if len(scratch) > budget {
 			return nil, fmt.Errorf("%w: entity %d needs %d bytes, more than a %d-byte snapshot part holds", ErrPayloadTooLarge, id, len(scratch), maxSize)
 		}
@@ -780,7 +1119,15 @@ func encodeFullSnapshotParts(epoch, tick uint32, entities map[EntityID]EntitySta
 	return parts, nil
 }
 
+func (w *ServerWorld) encodeDeltaForPeer(tick, baselineTick uint32, baseline map[EntityID]EntityState, peerID PeerID) []byte {
+	return encodeDeltaSnapshotFiltered(w.epoch, tick, baselineTick, baseline, w.entities, peerID, w.layouts, w.meta)
+}
+
 func encodeDeltaSnapshot(epoch, tick, baselineTick uint32, baseline, current map[EntityID]EntityState) []byte {
+	return encodeDeltaSnapshotFiltered(epoch, tick, baselineTick, baseline, current, 0, nil, nil)
+}
+
+func encodeDeltaSnapshotFiltered(epoch, tick, baselineTick uint32, baseline, current map[EntityID]EntityState, peerID PeerID, layouts *LayoutDocument, meta map[EntityID]*entityReplMeta) []byte {
 	var despawns []EntityID
 	for id := range baseline {
 		if _, ok := current[id]; !ok {
@@ -791,21 +1138,29 @@ func encodeDeltaSnapshot(epoch, tick, baselineTick uint32, baseline, current map
 
 	type encodedUpdate struct {
 		id   EntityID
-		mask uint8
-		comp ComponentState
+		mask uint16
+		ent  EntityState
 	}
 	var updates []encodedUpdate
-	var zero ComponentState
+	var zero EntityState
 	for id, cur := range current {
 		base, existed := baseline[id]
 		if !existed {
-			mask := diffComponentMask(zero, cur.ComponentState)
-			updates = append(updates, encodedUpdate{id: id, mask: mask, comp: cur.ComponentState})
+			mask := diffEntityMask(zero, cur)
+			updates = append(updates, encodedUpdate{id: id, mask: mask, ent: cur})
 			continue
 		}
-		mask := diffComponentMask(base.ComponentState, cur.ComponentState)
+		mask := diffEntityMask(base, cur)
+		if peerID != 0 && cur.Owner == peerID && base.Owner == peerID {
+			ownedMask := clientOwnedMaskFor(layouts, cur.Kind)
+			if m := meta[id]; m != nil && m.hasCorrection && tickAfter(m.correctionTick, baselineTick) {
+				mask |= ownedMask
+			} else {
+				mask &^= ownedMask
+			}
+		}
 		if mask != 0 {
-			updates = append(updates, encodedUpdate{id: id, mask: mask, comp: cur.ComponentState})
+			updates = append(updates, encodedUpdate{id: id, mask: mask, ent: cur})
 		}
 	}
 	slices.SortFunc(updates, func(a, b encodedUpdate) int {
@@ -828,7 +1183,7 @@ func encodeDeltaSnapshot(epoch, tick, baselineTick uint32, baseline, current map
 	}
 	buf = binary.AppendUvarint(buf, uint64(len(updates)))
 	for _, u := range updates {
-		buf = appendEntityFields(buf, u.id, u.mask, u.comp)
+		buf = appendEntityFields(buf, u.id, u.mask, u.ent)
 	}
 	return buf
 }
@@ -838,6 +1193,35 @@ func encodeSnapshotAck(epoch, tick uint32) []byte {
 	buf = appendReplHeader(buf, replMsgSnapshotAck, epoch)
 	buf = binary.AppendUvarint(buf, uint64(tick))
 	return buf
+}
+
+func encodeOwnerUpdate(epoch, ackedTick, seq uint32, id EntityID, mask uint16, e EntityState) []byte {
+	mask &^= fieldOwner
+	buf := make([]byte, 0, replHeaderSize+3*binary.MaxVarintLen32+24+len(e.Props))
+	buf = appendReplHeader(buf, replMsgOwnerUpdate, epoch)
+	buf = binary.AppendUvarint(buf, uint64(ackedTick))
+	buf = binary.AppendUvarint(buf, uint64(seq))
+	return appendEntityFields(buf, id, mask, e)
+}
+
+func decodeOwnerUpdateBody(src []byte) (ackedTick, seq uint32, id EntityID, state EntityState, mask uint16, ok bool) {
+	ackVal, n := binary.Uvarint(src)
+	if n <= 0 || ackVal > math.MaxUint32 {
+		return 0, 0, 0, EntityState{}, 0, false
+	}
+	src = src[n:]
+	seqVal, m := binary.Uvarint(src)
+	if m <= 0 || seqVal > math.MaxUint32 {
+		return 0, 0, 0, EntityState{}, 0, false
+	}
+	src = src[m:]
+	var zero EntityState
+	entID, ent, entMask, rest, valid := readEntityFields(src, zero)
+	if !valid || len(rest) != 0 {
+		return 0, 0, 0, EntityState{}, 0, false
+	}
+	ent.Owner = 0
+	return uint32(ackVal), uint32(seqVal), entID, ent, entMask &^ fieldOwner, true
 }
 
 type pendingPrediction struct {
@@ -863,6 +1247,13 @@ type ClientWorld struct {
 	OnSpawn func(EntityState)
 	// OnDespawn is invoked when an entity disappears from an authoritative snapshot.
 	OnDespawn func(EntityID)
+	// OnOwnerChanged is invoked when an existing entity's Owner changes between
+	// authoritative snapshots, in deterministic EntityID order.
+	OnOwnerChanged func(id EntityID, prev, next PeerID)
+
+	layouts    *LayoutDocument
+	localOwned map[EntityID]EntityState
+	publishSeq map[EntityID]uint32
 
 	historyCap int
 	snapshots  []worldSnapshot // ordered ascending by tick
@@ -911,10 +1302,84 @@ func NewClientWorld(transport Transport, serverID PeerID) *ClientWorld {
 	return &ClientWorld{
 		transport:  transport,
 		serverID:   serverID,
+		localOwned: make(map[EntityID]EntityState),
+		publishSeq: make(map[EntityID]uint32),
 		historyCap: defaultSnapshotHistory,
 		byTick:     make(map[uint32]map[EntityID]EntityState),
 		predicted:  make(map[EntityID]*predictedTracker),
 	}
+}
+
+// SetLayouts attaches a validated LayoutDocument so ClientWorld knows which
+// ComponentState fields are client-owned when merging local published state
+// with incoming server deltas. Passing nil clears the layouts.
+func (c *ClientWorld) SetLayouts(doc *LayoutDocument) error {
+	if doc != nil {
+		if err := doc.Validate(); err != nil {
+			return err
+		}
+	}
+	c.layouts = doc
+	return nil
+}
+
+func (c *ClientWorld) clientOwnedMask(kind uint16) uint16 {
+	return clientOwnedMaskFor(c.layouts, kind)
+}
+
+// Owns reports whether this client is the current authoritative owner of id.
+func (c *ClientWorld) Owns(id EntityID) bool {
+	if !c.hasLatest || c.transport == nil {
+		return false
+	}
+	local := c.transport.LocalID()
+	if local == 0 {
+		return false
+	}
+	e, ok := c.byTick[c.latestTick][id]
+	return ok && e.Owner == local
+}
+
+// Publish sends localState for a client-owned entity to the server on
+// ChannelUnreliable with the client's latest acknowledged tick and a monotonic
+// sequence number (newest wins on the server). Returns false without sending if
+// this client does not currently own id, has not received a snapshot yet, or
+// the transport send fails.
+func (c *ClientWorld) Publish(id EntityID, localState EntityState) bool {
+	if !c.hasEpoch || !c.Owns(id) {
+		return false
+	}
+	cur, ok := c.localOwned[id]
+	if !ok {
+		cur = c.byTick[c.latestTick][id]
+	}
+	ownedMask := c.clientOwnedMask(cur.Kind)
+	next := cur.Clone()
+	applyMaskedFields(&next, localState, ownedMask)
+	next.ID = id
+	next.Owner = cur.Owner
+
+	if c.publishSeq == nil {
+		c.publishSeq = make(map[EntityID]uint32)
+	}
+	seq := c.publishSeq[id] + 1
+	c.publishSeq[id] = seq
+
+	var zero ComponentState
+	wireState := localState.Clone()
+	wireState.ID = id
+	wireState.Owner = 0
+	sendMask := diffComponentMask(zero, wireState.ComponentState)
+	payload := encodeOwnerUpdate(c.epoch, c.latestTick, seq, id, sendMask, wireState)
+	if err := c.transport.Send(c.serverID, ChannelUnreliable, payload); err != nil {
+		return false
+	}
+	if c.localOwned == nil {
+		c.localOwned = make(map[EntityID]EntityState)
+	}
+	c.localOwned[id] = next
+	delete(c.predicted, id)
+	return true
 }
 
 // LatestTick returns the highest authoritative snapshot tick received so far.
@@ -986,6 +1451,8 @@ func (c *ClientWorld) forget() {
 	c.byTick = make(map[uint32]map[EntityID]EntityState)
 	c.hasLatest, c.latestTick = false, 0
 	c.predicted = make(map[EntityID]*predictedTracker)
+	c.localOwned = make(map[EntityID]EntityState)
+	c.publishSeq = make(map[EntityID]uint32)
 	c.lastResyncTick, c.hasResync = 0, false
 	c.assembly = nil
 	if c.OnDespawn != nil {
@@ -996,10 +1463,16 @@ func (c *ClientWorld) forget() {
 	}
 }
 
-// Entity returns the latest authoritative state of id.
+// Entity returns the latest state of id: for an entity this client owns and has
+// published locally, it returns the locally authored state merged with any
+// server updates or corrections; otherwise it returns the latest authoritative
+// snapshot state.
 func (c *ClientWorld) Entity(id EntityID) (EntityState, bool) {
 	if !c.hasLatest {
 		return EntityState{}, false
+	}
+	if loc, ok := c.localOwned[id]; ok && c.Owns(id) {
+		return loc.Clone(), true
 	}
 	latest := c.byTick[c.latestTick]
 	e, ok := latest[id]
@@ -1009,7 +1482,7 @@ func (c *ClientWorld) Entity(id EntityID) (EntityState, bool) {
 	return e.Clone(), true
 }
 
-// Poll drains all pending snapshots from Transport, updates the ring buffer, triggers OnSpawn/OnDespawn callbacks, sends acknowledgments back to the server, and reconciles locally predicted entities. Returns the number of snapshots applied.
+// Poll drains all pending snapshots from Transport, updates the ring buffer, triggers OnSpawn/OnOwnerChanged/OnDespawn callbacks, sends acknowledgments back to the server, and reconciles locally predicted entities. Returns the number of snapshots applied.
 //
 // A complete full snapshot of a new epoch makes the client follow the server into it, reporting every entity of the old epoch through OnDespawn first; a delta of a new epoch makes it ask the server for a full snapshot. Snapshots of epochs the client has left are ignored, as described on ClientWorld. A message of another version of the replication protocol sets Err, and the next snapshot that applies clears it.
 func (c *ClientWorld) Poll() int {
@@ -1029,7 +1502,7 @@ func (c *ClientWorld) Poll() int {
 		case replNotReplication:
 			continue
 		case replOtherVersion:
-			if typ != replMsgSnapshotAck && typ != replMsgResync {
+			if typ != replMsgSnapshotAck && typ != replMsgResync && typ != replMsgOwnerUpdate {
 				c.err = replVersionError(pkt.From, version)
 			}
 			continue
@@ -1087,7 +1560,7 @@ func (c *ClientWorld) applyFull(epoch uint32, src []byte) bool {
 	if !current {
 		c.switchEpoch(epoch)
 	}
-	c.commitSnapshot(tick, entities)
+	c.commitSnapshot(tick, entities, nil)
 	return true
 }
 
@@ -1098,20 +1571,20 @@ func readFullEntities(src []byte, limit int) (map[EntityID]EntityState, bool) {
 		return nil, false
 	}
 	src = src[n:]
-	// Every entity needs at least one byte of id and one of mask, so a count beyond the payload is a corrupt packet, not a reason to allocate a huge map.
-	if count > uint64(len(src)/2) || count > uint64(limit) {
+	// Every entity needs at least one byte of id and two of mask, so a count beyond the payload is a corrupt packet, not a reason to allocate a huge map.
+	if count > uint64(len(src)/3) || count > uint64(limit) {
 		return nil, false
 	}
 
 	entities := make(map[EntityID]EntityState, count)
-	var zero ComponentState
+	var zero EntityState
 	for range count {
-		id, comp, rest, ok := readEntityFields(src, zero)
+		id, ent, _, rest, ok := readEntityFields(src, zero)
 		if !ok {
 			return nil, false
 		}
 		src = rest
-		entities[id] = EntityState{ID: id, ComponentState: comp}
+		entities[id] = ent
 	}
 	return entities, true
 }
@@ -1170,7 +1643,7 @@ func (c *ClientWorld) applyFullPart(epoch uint32, src []byte) bool {
 	if !current {
 		c.switchEpoch(epoch)
 	}
-	c.commitSnapshot(tick, a.entities)
+	c.commitSnapshot(tick, a.entities, nil)
 	return true
 }
 
@@ -1237,34 +1710,59 @@ func (c *ClientWorld) applyDelta(epoch uint32, src []byte) bool {
 	}
 	src = src[n:]
 
-	var zero ComponentState
+	deltaMasks := make(map[EntityID]uint16, min(int(numUpdates), len(src)/3))
+	var zero EntityState
 	for range numUpdates {
-		// Peek entity ID first to locate baseline component state.
+		// Peek entity ID first to locate baseline entity state.
 		idVal, m := binary.Uvarint(src)
 		if m <= 0 {
 			return false
 		}
 		id := EntityID(idVal)
-		baseComp := zero
+		baseEnt := zero
 		if existing, exists := entities[id]; exists {
-			baseComp = existing.ComponentState
+			baseEnt = existing
 		}
-		parsedID, comp, rest, ok := readEntityFields(src, baseComp)
+		parsedID, ent, mask, rest, ok := readEntityFields(src, baseEnt)
 		if !ok {
 			return false
 		}
 		src = rest
-		entities[parsedID] = EntityState{ID: parsedID, ComponentState: comp}
+		entities[parsedID] = ent
+		deltaMasks[parsedID] = mask
 	}
 
-	c.commitSnapshot(tick, entities)
+	c.commitSnapshot(tick, entities, deltaMasks)
 	return true
 }
 
-func (c *ClientWorld) commitSnapshot(tick uint32, entities map[EntityID]EntityState) {
+func (c *ClientWorld) commitSnapshot(tick uint32, entities map[EntityID]EntityState, deltaMasks map[EntityID]uint16) {
 	var prev map[EntityID]EntityState
 	if c.hasLatest {
 		prev = c.byTick[c.latestTick]
+	}
+
+	// Reconcile locally published owned entities: preserve echo-skipped owned
+	// fields on deltas, apply any server corrections or server-only updates, and
+	// clear local state on full snapshots, despawns, or lost ownership.
+	var localID PeerID
+	if c.transport != nil {
+		localID = c.transport.LocalID()
+	}
+	for id, loc := range c.localOwned {
+		auth, exists := entities[id]
+		if !exists || localID == 0 || auth.Owner != localID || deltaMasks == nil {
+			delete(c.localOwned, id)
+			continue
+		}
+		dm := deltaMasks[id]
+		ownedMask := c.clientOwnedMask(auth.Kind)
+		keepMask := ownedMask &^ dm
+		if keepMask != 0 {
+			applyMaskedFields(&auth, loc, keepMask)
+			entities[id] = auth
+		}
+		c.localOwned[id] = auth.Clone()
 	}
 
 	ext := int64(tick)
@@ -1287,7 +1785,7 @@ func (c *ClientWorld) commitSnapshot(tick uint32, entities map[EntityID]EntitySt
 		delete(c.byTick, oldest.tick)
 	}
 
-	// Fire OnSpawn / OnDespawn in deterministic EntityID order.
+	// Fire OnSpawn / OnOwnerChanged / OnDespawn in deterministic EntityID order.
 	if c.OnSpawn != nil {
 		var spawned []EntityID
 		for id := range entities {
@@ -1298,6 +1796,18 @@ func (c *ClientWorld) commitSnapshot(tick uint32, entities map[EntityID]EntitySt
 		slices.Sort(spawned)
 		for _, id := range spawned {
 			c.OnSpawn(entities[id].Clone())
+		}
+	}
+	if c.OnOwnerChanged != nil && prev != nil {
+		var changed []EntityID
+		for id, cur := range entities {
+			if old, existed := prev[id]; existed && old.Owner != cur.Owner {
+				changed = append(changed, id)
+			}
+		}
+		slices.Sort(changed)
+		for _, id := range changed {
+			c.OnOwnerChanged(id, prev[id].Owner, entities[id].Owner)
 		}
 	}
 	if c.OnDespawn != nil && prev != nil {
@@ -1466,6 +1976,7 @@ func (c *ClientWorld) Interpolate(renderTick float64) []EntityState {
 		}
 		interp := e1.Clone()
 		if alpha < 0.5 {
+			interp.Owner = e0.Owner
 			interp.Kind = e0.Kind
 			interp.Flags = e0.Flags
 			if len(e0.Props) > 0 {

@@ -9,21 +9,22 @@ import (
 )
 
 const (
-	EntityRecordFieldKind     uint8 = 1 << 0
-	EntityRecordFieldX        uint8 = 1 << 1
-	EntityRecordFieldY        uint8 = 1 << 2
-	EntityRecordFieldVX       uint8 = 1 << 3
-	EntityRecordFieldVY       uint8 = 1 << 4
-	EntityRecordFieldRotation uint8 = 1 << 5
-	EntityRecordFieldFlags    uint8 = 1 << 6
-	EntityRecordFieldProps    uint8 = 1 << 7
-	EntityRecordMaskValid     uint8 = 0xff
+	EntityRecordFieldKind     uint16 = 1 << 0
+	EntityRecordFieldX        uint16 = 1 << 1
+	EntityRecordFieldY        uint16 = 1 << 2
+	EntityRecordFieldVX       uint16 = 1 << 3
+	EntityRecordFieldVY       uint16 = 1 << 4
+	EntityRecordFieldRotation uint16 = 1 << 5
+	EntityRecordFieldFlags    uint16 = 1 << 6
+	EntityRecordFieldProps    uint16 = 1 << 7
+	EntityRecordFieldOwner    uint16 = 1 << 8
+	EntityRecordMaskValid     uint16 = 0x1ff
 )
 
-// EntityRecord encodes one entity ID and its presence-masked ComponentState fields in replication v2.
+// EntityRecord encodes one entity ID and its presence-masked ComponentState and Owner fields in replication v3.
 type EntityRecord struct {
 	ID         uint32
-	FieldsMask uint8
+	FieldsMask uint16
 	Kind       uint16
 	X          float32
 	Y          float32
@@ -32,12 +33,13 @@ type EntityRecord struct {
 	Rotation   float32
 	Flags      uint32
 	Props      []byte
+	Owner      uint32
 }
 
 // AppendEntityRecord encodes m onto dst in wire format without allocating when dst has capacity.
 func AppendEntityRecord(dst []byte, m *EntityRecord) []byte {
 	dst = binary.AppendUvarint(dst, uint64(m.ID))
-	dst = append(dst, byte(m.FieldsMask))
+	dst = binary.LittleEndian.AppendUint16(dst, uint16(m.FieldsMask))
 	if m.FieldsMask&EntityRecordFieldKind != 0 {
 		dst = binary.AppendUvarint(dst, uint64(m.Kind))
 	}
@@ -63,6 +65,9 @@ func AppendEntityRecord(dst []byte, m *EntityRecord) []byte {
 		dst = binary.AppendUvarint(dst, uint64(len(m.Props)))
 		dst = append(dst, m.Props...)
 	}
+	if m.FieldsMask&EntityRecordFieldOwner != 0 {
+		dst = binary.AppendUvarint(dst, uint64(m.Owner))
+	}
 	return dst
 }
 
@@ -83,11 +88,14 @@ func DecodeEntityRecord(src []byte, m *EntityRecord) (int, error) {
 		m.ID = uint32(v)
 		off += n
 	}
-	if len(src)-off < 1 {
+	if len(src)-off < 2 {
 		return 0, ErrShortBuffer
 	}
-	m.FieldsMask = src[off]
-	off++
+	m.FieldsMask = binary.LittleEndian.Uint16(src[off : off+2])
+	off += 2
+	if m.FieldsMask&^EntityRecordMaskValid != 0 {
+		return 0, ErrInvalidMask
+	}
 	if m.FieldsMask&EntityRecordFieldKind != 0 {
 		{
 			v, n := binary.Uvarint(src[off:])
@@ -195,6 +203,24 @@ func DecodeEntityRecord(src []byte, m *EntityRecord) (int, error) {
 	} else {
 		m.Props = m.Props[:0]
 	}
+	if m.FieldsMask&EntityRecordFieldOwner != 0 {
+		{
+			v, n := binary.Uvarint(src[off:])
+			if n == 0 {
+				return 0, ErrShortBuffer
+			}
+			if n < 0 {
+				return 0, ErrOverflow
+			}
+			if v > math.MaxUint32 {
+				return 0, ErrOverflow
+			}
+			m.Owner = uint32(v)
+			off += n
+		}
+	} else {
+		m.Owner = 0
+	}
 	return off, nil
 }
 
@@ -205,8 +231,8 @@ func (m *EntityRecord) AppendWire(dst []byte) []byte { return AppendEntityRecord
 func (m *EntityRecord) DecodeWire(src []byte) (int, error) { return DecodeEntityRecord(src, m) }
 
 // DiffEntityRecord returns the presence mask of fields in cur that differ from base, comparing float bit patterns and byte slices directly.
-func DiffEntityRecord(base, cur *EntityRecord) uint8 {
-	var mask uint8
+func DiffEntityRecord(base, cur *EntityRecord) uint16 {
+	var mask uint16
 	if cur.Kind != base.Kind {
 		mask |= EntityRecordFieldKind
 	}
@@ -230,6 +256,9 @@ func DiffEntityRecord(base, cur *EntityRecord) uint8 {
 	}
 	if !bytes.Equal(cur.Props, base.Props) {
 		mask |= EntityRecordFieldProps
+	}
+	if cur.Owner != base.Owner {
+		mask |= EntityRecordFieldOwner
 	}
 	return mask
 }
@@ -264,9 +293,12 @@ func ApplyEntityRecord(dst, delta *EntityRecord) {
 			dst.Props = append(dst.Props[:0], delta.Props...)
 		}
 	}
+	if delta.FieldsMask&EntityRecordFieldOwner != 0 {
+		dst.Owner = delta.Owner
+	}
 }
 
-// SnapshotFull is a full replication v2 world snapshot following the nibble header byte.
+// SnapshotFull is a full replication v3 world snapshot following the nibble header byte.
 type SnapshotFull struct {
 	Epoch    uint32
 	Tick     uint32
@@ -317,7 +349,7 @@ func DecodeSnapshotFull(src []byte, m *SnapshotFull) (int, error) {
 		}
 		rawCount = v
 		off += vn
-		if rawCount > uint64(len(src)-off)/2 {
+		if rawCount > uint64(len(src)-off)/3 {
 			return 0, ErrShortBuffer
 		}
 		count := int(rawCount)
@@ -347,7 +379,7 @@ func (m *SnapshotFull) AppendWire(dst []byte) []byte { return AppendSnapshotFull
 // DecodeWire decodes one SnapshotFull from src into m without heap allocations once slices have capacity.
 func (m *SnapshotFull) DecodeWire(src []byte) (int, error) { return DecodeSnapshotFull(src, m) }
 
-// SnapshotDelta is a delta replication v2 world snapshot relative to baseline_tick.
+// SnapshotDelta is a delta replication v3 world snapshot relative to baseline_tick.
 type SnapshotDelta struct {
 	Epoch        uint32
 	Tick         uint32
@@ -460,7 +492,7 @@ func DecodeSnapshotDelta(src []byte, m *SnapshotDelta) (int, error) {
 		}
 		rawCount = v
 		off += vn
-		if rawCount > uint64(len(src)-off)/2 {
+		if rawCount > uint64(len(src)-off)/3 {
 			return 0, ErrShortBuffer
 		}
 		count := int(rawCount)
@@ -490,7 +522,7 @@ func (m *SnapshotDelta) AppendWire(dst []byte) []byte { return AppendSnapshotDel
 // DecodeWire decodes one SnapshotDelta from src into m without heap allocations once slices have capacity.
 func (m *SnapshotDelta) DecodeWire(src []byte) (int, error) { return DecodeSnapshotDelta(src, m) }
 
-// SnapshotAck acknowledges receipt of a replication v2 snapshot tick for epoch.
+// SnapshotAck acknowledges receipt of a replication v3 snapshot tick for epoch.
 type SnapshotAck struct {
 	Epoch uint32
 	Tick  uint32
@@ -534,7 +566,7 @@ func (m *SnapshotAck) AppendWire(dst []byte) []byte { return AppendSnapshotAck(d
 // DecodeWire decodes one SnapshotAck from src into m without heap allocations once slices have capacity.
 func (m *SnapshotAck) DecodeWire(src []byte) (int, error) { return DecodeSnapshotAck(src, m) }
 
-// ResyncRequest asks the server for a full replication v2 snapshot in epoch.
+// ResyncRequest asks the server for a full replication v3 snapshot in epoch.
 type ResyncRequest struct {
 	Epoch uint32
 }
@@ -562,7 +594,7 @@ func (m *ResyncRequest) AppendWire(dst []byte) []byte { return AppendResyncReque
 // DecodeWire decodes one ResyncRequest from src into m without heap allocations once slices have capacity.
 func (m *ResyncRequest) DecodeWire(src []byte) (int, error) { return DecodeResyncRequest(src, m) }
 
-// SnapshotFullPart carries one fragment of a split full replication v2 snapshot.
+// SnapshotFullPart carries one fragment of a split full replication v3 snapshot.
 type SnapshotFullPart struct {
 	Epoch    uint32
 	Tick     uint32
@@ -645,7 +677,7 @@ func DecodeSnapshotFullPart(src []byte, m *SnapshotFullPart) (int, error) {
 		}
 		rawCount = v
 		off += vn
-		if rawCount > uint64(len(src)-off)/2 {
+		if rawCount > uint64(len(src)-off)/3 {
 			return 0, ErrShortBuffer
 		}
 		count := int(rawCount)
@@ -675,8 +707,77 @@ func (m *SnapshotFullPart) AppendWire(dst []byte) []byte { return AppendSnapshot
 // DecodeWire decodes one SnapshotFullPart from src into m without heap allocations once slices have capacity.
 func (m *SnapshotFullPart) DecodeWire(src []byte) (int, error) { return DecodeSnapshotFullPart(src, m) }
 
+// OwnerUpdate sends a client-owned entity's state from its owning peer to the server in replication v3.
+type OwnerUpdate struct {
+	Epoch     uint32
+	AckedTick uint32
+	Seq       uint32
+	Entity    EntityRecord
+}
+
+// AppendOwnerUpdate encodes m onto dst in wire format without allocating when dst has capacity.
+func AppendOwnerUpdate(dst []byte, m *OwnerUpdate) []byte {
+	dst = binary.LittleEndian.AppendUint32(dst, uint32(m.Epoch))
+	dst = binary.AppendUvarint(dst, uint64(m.AckedTick))
+	dst = binary.AppendUvarint(dst, uint64(m.Seq))
+	dst = AppendEntityRecord(dst, &m.Entity)
+	return dst
+}
+
+// DecodeOwnerUpdate decodes one OwnerUpdate from src into caller-owned storage m without heap allocations once slices have capacity.
+func DecodeOwnerUpdate(src []byte, m *OwnerUpdate) (int, error) {
+	off := 0
+	if len(src)-off < 4 {
+		return 0, ErrShortBuffer
+	}
+	m.Epoch = binary.LittleEndian.Uint32(src[off : off+4])
+	off += 4
+	{
+		v, n := binary.Uvarint(src[off:])
+		if n == 0 {
+			return 0, ErrShortBuffer
+		}
+		if n < 0 {
+			return 0, ErrOverflow
+		}
+		if v > math.MaxUint32 {
+			return 0, ErrOverflow
+		}
+		m.AckedTick = uint32(v)
+		off += n
+	}
+	{
+		v, n := binary.Uvarint(src[off:])
+		if n == 0 {
+			return 0, ErrShortBuffer
+		}
+		if n < 0 {
+			return 0, ErrOverflow
+		}
+		if v > math.MaxUint32 {
+			return 0, ErrOverflow
+		}
+		m.Seq = uint32(v)
+		off += n
+	}
+	{
+		n, err := DecodeEntityRecord(src[off:], &m.Entity)
+		if err != nil {
+			return 0, err
+		}
+		off += n
+	}
+	return off, nil
+}
+
+// AppendWire encodes m onto dst in wire format without allocating when dst has capacity.
+func (m *OwnerUpdate) AppendWire(dst []byte) []byte { return AppendOwnerUpdate(dst, m) }
+
+// DecodeWire decodes one OwnerUpdate from src into m without heap allocations once slices have capacity.
+func (m *OwnerUpdate) DecodeWire(src []byte) (int, error) { return DecodeOwnerUpdate(src, m) }
+
 const (
-	ReplicationMessageVersion uint8 = 2
+	ReplicationMessageVersion uint8 = 3
 	// Full snapshot (type 1).
 	ReplicationMessageTagFull uint8 = 1
 	// Delta snapshot (type 2).
@@ -687,17 +788,20 @@ const (
 	ReplicationMessageTagResync uint8 = 4
 	// Split full snapshot part (type 5).
 	ReplicationMessageTagFullPart uint8 = 5
+	// Client-owned entity update (type 6).
+	ReplicationMessageTagOwnerUpdate uint8 = 6
 )
 
-// ReplicationMessage is a version 2 replication packet whose leading byte packs protocol version (high nibble = 2) and message type (low nibble = 1..5).
+// ReplicationMessage is a version 3 replication packet whose leading byte packs protocol version (high nibble = 3) and message type (low nibble = 1..6).
 type ReplicationMessage struct {
-	Tag      uint8
-	Version  uint8
-	Full     SnapshotFull
-	Delta    SnapshotDelta
-	Ack      SnapshotAck
-	Resync   ResyncRequest
-	FullPart SnapshotFullPart
+	Tag         uint8
+	Version     uint8
+	Full        SnapshotFull
+	Delta       SnapshotDelta
+	Ack         SnapshotAck
+	Resync      ResyncRequest
+	FullPart    SnapshotFullPart
+	OwnerUpdate OwnerUpdate
 }
 
 // AppendReplicationMessage encodes the active case of m onto dst in wire format without allocating when dst has capacity.
@@ -718,6 +822,8 @@ func AppendReplicationMessage(dst []byte, m *ReplicationMessage) []byte {
 		dst = AppendResyncRequest(dst, &m.Resync)
 	case ReplicationMessageTagFullPart:
 		dst = AppendSnapshotFullPart(dst, &m.FullPart)
+	case ReplicationMessageTagOwnerUpdate:
+		dst = AppendOwnerUpdate(dst, &m.OwnerUpdate)
 	}
 	return dst
 }
@@ -734,7 +840,7 @@ func DecodeReplicationMessage(src []byte, m *ReplicationMessage) (int, error) {
 	m.Tag = tag
 	off = 1
 	switch tag {
-	case ReplicationMessageTagFull, ReplicationMessageTagDelta, ReplicationMessageTagAck, ReplicationMessageTagResync, ReplicationMessageTagFullPart:
+	case ReplicationMessageTagFull, ReplicationMessageTagDelta, ReplicationMessageTagAck, ReplicationMessageTagResync, ReplicationMessageTagFullPart, ReplicationMessageTagOwnerUpdate:
 	default:
 		return 0, ErrInvalidTag
 	}
@@ -768,6 +874,12 @@ func DecodeReplicationMessage(src []byte, m *ReplicationMessage) (int, error) {
 		return off + n, nil
 	case ReplicationMessageTagFullPart:
 		n, err := DecodeSnapshotFullPart(src[off:], &m.FullPart)
+		if err != nil {
+			return 0, err
+		}
+		return off + n, nil
+	case ReplicationMessageTagOwnerUpdate:
+		n, err := DecodeOwnerUpdate(src[off:], &m.OwnerUpdate)
 		if err != nil {
 			return 0, err
 		}

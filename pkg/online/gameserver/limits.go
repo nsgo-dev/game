@@ -17,6 +17,8 @@ var (
 	ErrInvalidInput = errors.New("gameserver: invalid input")
 	// ErrPeerDisconnected reports a peer the guard has disconnected.
 	ErrPeerDisconnected = errors.New("gameserver: peer disconnected")
+	// ErrOwnerUpdateRateLimited reports a replication owner-update packet past Limits.OwnerUpdatesPerSecond.
+	ErrOwnerUpdateRateLimited = errors.New("gameserver: owner update rate limited")
 )
 
 // LimitPolicy is what a guard does with a peer that exceeds its limits.
@@ -39,6 +41,12 @@ type Limits struct {
 	BytesPerSecond   float64
 	BurstPackets     float64
 	BurstBytes       float64
+	// OwnerUpdatesPerSecond bounds replication owner-update packets
+	// (ClientWorld.Publish) from one peer; BurstOwnerUpdates allows a short
+	// burst on top, defaulting to one second's rate. Other replication packets
+	// such as acknowledgments do not consume this bucket.
+	OwnerUpdatesPerSecond float64
+	BurstOwnerUpdates     float64
 	// MaxMessageSize rejects a single packet before it is buffered.
 	MaxMessageSize int
 	// MaxPendingReliable bounds reliable bytes reserved but not yet released.
@@ -81,12 +89,13 @@ type Guard struct {
 }
 
 type peerGuard struct {
-	stats     PeerStats
-	last      time.Time
-	packets   float64
-	bytes     float64
-	connected bool
-	initial   bool
+	stats        PeerStats
+	last         time.Time
+	packets      float64
+	bytes        float64
+	ownerUpdates float64
+	connected    bool
+	initial      bool
 }
 
 // NewGuard returns a guard with limits and a policy.
@@ -141,6 +150,21 @@ func (g *Guard) Check(peer netplay.PeerID, packet netplay.Packet) (GuardAction, 
 			return g.reject(pg, errors.New("gameserver: byte rate limited"))
 		}
 	}
+	isOwnerUpdate := false
+	if g.Limits.OwnerUpdatesPerSecond > 0 {
+		pg.ownerUpdates += g.Limits.OwnerUpdatesPerSecond * elapsed
+		burst := g.burstOwnerUpdates()
+		if pg.ownerUpdates > burst {
+			pg.ownerUpdates = burst
+		}
+		if netplay.IsOwnerUpdatePacket(packet.Payload) {
+			isOwnerUpdate = true
+			if pg.ownerUpdates < 1 {
+				pg.stats.Dropped++
+				return g.reject(pg, ErrOwnerUpdateRateLimited)
+			}
+		}
+	}
 	if g.Validate != nil {
 		if err := g.Validate(peer, packet); err != nil {
 			pg.stats.Dropped++
@@ -153,6 +177,9 @@ func (g *Guard) Check(peer netplay.PeerID, packet netplay.Packet) (GuardAction, 
 	}
 	if g.Limits.BytesPerSecond > 0 {
 		pg.bytes -= float64(size)
+	}
+	if isOwnerUpdate {
+		pg.ownerUpdates--
 	}
 	pg.stats.Packets++
 	pg.stats.Bytes += uint64(size)
@@ -260,6 +287,9 @@ func (g *Guard) peer(peer netplay.PeerID) *peerGuard {
 		if g.Limits.BytesPerSecond > 0 {
 			pg.bytes = g.burstBytes()
 		}
+		if g.Limits.OwnerUpdatesPerSecond > 0 {
+			pg.ownerUpdates = g.burstOwnerUpdates()
+		}
 		g.peers[peer] = pg
 	}
 	return pg
@@ -285,9 +315,54 @@ func (g *Guard) burstBytes() float64 {
 	return 0
 }
 
+func (g *Guard) burstOwnerUpdates() float64 {
+	if g.Limits.BurstOwnerUpdates > 0 {
+		return g.Limits.BurstOwnerUpdates
+	}
+	if g.Limits.OwnerUpdatesPerSecond > 0 {
+		return g.Limits.OwnerUpdatesPerSecond
+	}
+	return 0
+}
+
 func (g *Guard) now() time.Time {
 	if g.Now != nil {
 		return g.Now()
 	}
 	return time.Now()
 }
+
+// WrapTransport returns a netplay.Transport that filters every incoming packet
+// from inner through g.Check before handing it to callers such as
+// netplay.ServerWorld. Packets that do not pass GuardAllow are dropped.
+func (g *Guard) WrapTransport(inner netplay.Transport) netplay.Transport {
+	if g == nil || inner == nil {
+		return inner
+	}
+	return &guardedTransport{inner: inner, guard: g}
+}
+
+type guardedTransport struct {
+	inner netplay.Transport
+	guard *Guard
+}
+
+func (t *guardedTransport) Send(to netplay.PeerID, ch netplay.Channel, payload []byte) error {
+	return t.inner.Send(to, ch, payload)
+}
+
+func (t *guardedTransport) Recv() (netplay.Packet, bool) {
+	for {
+		pkt, ok := t.inner.Recv()
+		if !ok {
+			return netplay.Packet{}, false
+		}
+		if action, _ := t.guard.Check(pkt.From, pkt); action == GuardAllow {
+			return pkt, true
+		}
+	}
+}
+
+func (t *guardedTransport) LocalID() netplay.PeerID { return t.inner.LocalID() }
+func (t *guardedTransport) Peers() []netplay.PeerID { return t.inner.Peers() }
+func (t *guardedTransport) Close() error            { return t.inner.Close() }

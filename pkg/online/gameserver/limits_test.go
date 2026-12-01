@@ -101,3 +101,66 @@ func TestGuardRandomPacketsDoNotPanic(t *testing.T) {
 		_, _ = g.Check(peer, netplay.Packet{Payload: make([]byte, (i*37)%200)})
 	}
 }
+
+func TestGuardRateLimitsOwnerUpdates(t *testing.T) {
+	now := time.Unix(1000, 0)
+	guard := gameserver.NewGuard(gameserver.Limits{
+		OwnerUpdatesPerSecond: 2,
+		BurstOwnerUpdates:     2,
+	}, gameserver.LimitThrottle)
+	guard.Now = func() time.Time { return now }
+
+	hub := netplay.NewLoopbackHub(netplay.LoopbackConfig{})
+	srvT := guard.WrapTransport(hub.AddPeer(1))
+	cli2T := hub.AddPeer(2)
+	cli3T := hub.AddPeer(3)
+
+	srv := netplay.NewServerWorld(srvT)
+	cli2 := netplay.NewClientWorld(cli2T, 1)
+	cli3 := netplay.NewClientWorld(cli3T, 1)
+
+	e2 := srv.Spawn(netplay.EntityState{ComponentState: netplay.ComponentState{Kind: 1, X: 0}}, netplay.Owner(2))
+	e3 := srv.Spawn(netplay.EntityState{ComponentState: netplay.ComponentState{Kind: 1, X: 0}}, netplay.Owner(3))
+
+	if err := srv.Step(1); err != nil {
+		t.Fatal(err)
+	}
+	cli2.Poll()
+	cli3.Poll()
+
+	// Peer 2 sends 4 owner updates at the same timestamp; burst is 2 so the 3rd and 4th are rate-limited.
+	// SnapshotAcks from cli2.Poll() do not consume the owner-update bucket.
+	cli2.Publish(e2, netplay.EntityState{ComponentState: netplay.ComponentState{Kind: 1, X: 10}})
+	cli2.Publish(e2, netplay.EntityState{ComponentState: netplay.ComponentState{Kind: 1, X: 20}})
+	cli2.Publish(e2, netplay.EntityState{ComponentState: netplay.ComponentState{Kind: 1, X: 30}})
+	cli2.Publish(e2, netplay.EntityState{ComponentState: netplay.ComponentState{Kind: 1, X: 40}})
+
+	// Peer 3's owner update uses its own bucket and is unaffected.
+	cli3.Publish(e3, netplay.EntityState{ComponentState: netplay.ComponentState{Kind: 1, X: 77}})
+
+	if err := srv.Step(2); err != nil {
+		t.Fatal(err)
+	}
+	if e, _ := srv.Entity(e2); e.X != 20 {
+		t.Fatalf("peer 2 entity X = %v, want 20 (3rd and 4th owner updates rate-limited)", e.X)
+	}
+	if e, _ := srv.Entity(e3); e.X != 77 {
+		t.Fatalf("peer 3 entity X = %v, want 77", e.X)
+	}
+	if st := guard.Stats(2); st.Dropped != 2 {
+		t.Fatalf("peer 2 dropped = %d, want 2", st.Dropped)
+	}
+	if st := guard.Stats(3); st.Dropped != 0 {
+		t.Fatalf("peer 3 dropped = %d, want 0", st.Dropped)
+	}
+
+	// Advancing the clock by 1 second refills peer 2's bucket so the next owner update goes through.
+	now = now.Add(time.Second)
+	cli2.Publish(e2, netplay.EntityState{ComponentState: netplay.ComponentState{Kind: 1, X: 55}})
+	if err := srv.Step(3); err != nil {
+		t.Fatal(err)
+	}
+	if e, _ := srv.Entity(e2); e.X != 55 {
+		t.Fatalf("peer 2 entity X after refill = %v, want 55", e.X)
+	}
+}

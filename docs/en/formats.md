@@ -3825,7 +3825,7 @@ Each line records one plaintext transport packet (`t` elapsed nanoseconds since 
 | --- | --- | --- | --- |
 | A `.layout.yaml` file describing a game's replicated entity kinds | `version: 1` (`netplay.LayoutVersion`) | `netplay.ParseLayoutYAML`, `netplay.EncodeLayoutYAML` | [netplay](netplay.md#replication-entity-layout-files) |
 
-Each layout has a unique non-zero `kind` and `name` and at least one field. A field has a unique `name` and a wire `type`, and optionally `quant` (`bits` from 1 to 32 over `min` to `max`), `sync` (`always`, `on_change`, `spawn` or `never`), `interpolate` (`none`, `linear`, `slerp`, `angle` or `step`) and `every`, the snapshot interval at which it is sent. Unknown fields, a second YAML document and any version other than 1 are refused.
+Each layout has a unique non-zero `kind` and `name` and at least one field. A field has a unique `name` and a wire `type`, and optionally `quant` (`bits` from 1 to 32 over `min` to `max`), `sync` (`always`, `on_change`, `spawn` or `never`), `interpolate` (`none`, `linear`, `slerp`, `angle` or `step`), `every` (the snapshot interval at which it is sent), and `owner` (`server` by default, or `client` to allow a client-owned entity's owner to update the field). Unknown fields, a second YAML document and any version other than 1 are refused.
 
 ```yaml
 version: 1

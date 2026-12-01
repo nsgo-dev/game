@@ -466,11 +466,44 @@ func (ins *Inspector) decodeReplicationProps(layer *DecodedLayer) {
 			}
 		}
 	}
+	decodeSingleEntity := func(fieldName string) {
+		raw, ok := layer.Fields.Get(fieldName)
+		if !ok {
+			return
+		}
+		entObj, ok := raw.(DecodedObject)
+		if !ok {
+			return
+		}
+		fv, ok := entObj.Get("fields")
+		if !ok {
+			return
+		}
+		dm, ok := fv.(DecodedMask)
+		if !ok {
+			return
+		}
+		pv, ok := dm.Fields.Get("props")
+		if !ok {
+			return
+		}
+		wb, ok := pv.(WireBytes)
+		if !ok || len(wb) == 0 {
+			return
+		}
+		if dp, ok := ins.tryDecodeCustomPayload(wb); ok {
+			dm.Fields.Set("props", dp)
+			entObj.Set("fields", dm)
+			layer.Fields.Set(fieldName, entObj)
+		}
+	}
 	switch layer.Message {
 	case "SnapshotFull", "SnapshotFullPart":
 		decodeEntitySlice("entities")
 	case "SnapshotDelta":
 		decodeEntitySlice("updates")
+	case "OwnerUpdate":
+		decodeSingleEntity("entity")
 	}
 }
 
@@ -588,6 +621,7 @@ func (ins *Inspector) formatResolvedEntities(world map[uint32]EntityRecord) []De
 			{Name: "rotation", Value: e.Rotation},
 			{Name: "flags", Value: uint64(e.Flags)},
 			{Name: "props", Value: propsVal},
+			{Name: "owner", Value: uint64(e.Owner)},
 		}
 		out = append(out, obj)
 	}
@@ -623,7 +657,7 @@ func extractEntityRecords(obj DecodedObject, fieldName string) []EntityRecord {
 		}
 		if fv, ok := eo.Get("fields"); ok {
 			if dm, ok := fv.(DecodedMask); ok {
-				rec.FieldsMask = uint8(dm.Mask)
+				rec.FieldsMask = uint16(dm.Mask)
 				if v, ok := dm.Fields.Get("kind"); ok {
 					if u, err := asUint64(v); err == nil {
 						rec.Kind = uint16(u)
@@ -662,6 +696,11 @@ func extractEntityRecords(obj DecodedObject, fieldName string) []EntityRecord {
 				if v, ok := dm.Fields.Get("props"); ok {
 					if wb, ok := v.(WireBytes); ok {
 						rec.Props = slices.Clone([]byte(wb))
+					}
+				}
+				if v, ok := dm.Fields.Get("owner"); ok {
+					if u, err := asUint64(v); err == nil {
+						rec.Owner = uint32(u)
 					}
 				}
 			}

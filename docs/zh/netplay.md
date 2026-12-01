@@ -399,6 +399,43 @@ _ = renderEntities
 - `Step` 交给 `Transport.Send` 的负载永远不超过 `DefaultMaxSnapshotSize`（60000 字节，UDP、中继和 WebSocket 都能容纳），或通过 `server.SetMaxSnapshotSize(n)` 设置的大小。更大的完整快照会被拆成若干分片，`ClientWorld` 在全部到齐后重新组装再应用；超出上限的增量快照会改为发送拆分后的完整快照。丢失一个分片只损失这一份快照：客户端不会确认它，下一次 `Step` 会重新发送一份完整快照。`Stats().PacketsSent` 按分片计数，`SnapshotsSent` 按整份快照计数。单个实体自身就放不进一个分片时，`Step` 返回指明该实体的 `ErrPayloadTooLarge`。
 - tick 为 `uint32`，按序列号算术（serial number arithmetic）比较先后，因此计数器在 2^32 个 tick 后回绕（60 Hz 下约 2.27 年）时复制仍能继续工作。`Interpolate` 以最新快照的 tick 为基准、按模 2^32 解读 `renderTick`，所以 `float64(latest) - delay` 在回绕前后都能正常工作。服务端在同一 epoch 内从头计数 tick 时，客户端会把这些 tick 当作过期快照：请在新一局的第一份快照之前调用 `client.Reset()`，它会丢弃所有快照、预测与 epoch，并通过 `OnDespawn` 报告每个已知实体；也可以用 `server.SetEpoch` 开始新一局，让客户端自行跟上。
 
+### 客户端所有权实体与权威转移
+
+并非所有需要复制的实体都要在服务端做完整模拟：合作或休闲游戏中的外观状态、瞄准方向、镜头目标或载具可以由拥有该实体的客户端直接更新，由服务端校验后沿同一套增量压缩快照流同步给其他对等端。
+
+```go
+// 服务端：生成时指定初始客户端所有权、校验更新、运行时转移权威。
+id := server.Spawn(state, netplay.Owner(peerA)) // 默认所有者为 0（服务端）
+server.OnOwnerUpdate = func(peer netplay.PeerID, id netplay.EntityID, next *netplay.EntityState) bool {
+	prev, ok := server.Entity(id)
+	return ok && validMove(prev, *next) // 返回 false：保留服务端副本并纠偏客户端
+}
+server.SetOwner(id, peerB) // 权威转移，在下一次 Step 时生效并同步
+
+// 客户端：仅在拥有实体时发布本地状态。
+client.OnOwnerChanged = func(id netplay.EntityID, prev, next netplay.PeerID) {
+	// 响应获得或失去所有权。
+}
+if client.Owns(id) {
+	client.Publish(id, localState) // 不可靠发送，最新者胜出
+}
+```
+
+- **所有权生命周期**：每个 `EntityState` 都携带 `Owner`（`PeerID(0)` 表示服务端拥有，非零为客户端的 `PeerID`），随完整、增量与分片快照一起复制，因此每个客户端上的 `ClientWorld.Owns` 与 `ClientWorld.OnOwnerChanged` 都能准确工作。`ServerWorld.Update` 会保留实体的 `Owner`（转移权威请调用 `SetOwner`），当服务端覆盖了客户端拥有的字段时会自动把权威值发回给所有者。拥有该实体的对等端断开连接（不再出现在 `Transport.Peers()` 中）后，下一次 `Step` 会将其拥有的实体归还给服务端（`Owner = 0`），即使当时已无其他在线对等端也是如此。
+- **不可靠、最新者胜出、无回声**：`ClientWorld.Publish` 通过不可靠通道发送 `OwnerUpdate`，携带客户端最新确认的 tick 与按实体递增的序号。`ServerWorld.Step` 会拒绝非当前所有者发来的更新、丢弃过期或乱序的数据包，并在每个 tick 对每个实体最多调用一次 `OnOwnerUpdate`（取最新序号）。被接受的更新会在下一次增量快照中同步给其他对等端，而发送给所有者自身的增量快照会跳过其拥有的字段，避免看到自己的回声。
+- **校验与纠偏**：`OnOwnerUpdate` 返回 `false` 时服务端保留原有副本；若 `OnOwnerUpdate` 裁剪了 `*next` 中的字段并返回 `true`，服务端保留裁剪后的副本。两种情况下，服务端都会在后续发送给所有者的增量快照中强制带上客户端拥有的字段，直到所有者确认了该纠偏所在或之后的 tick，即使发生丢包或带宽预算延迟也能把客户端重置回服务端状态。
+- **重连期间的转移**：对等端断线重连后，服务端会清除其旧的对等端状态并发送一份完整快照。所有权在断线期间已转移时，重连客户端在收到完整快照前发出的过期 `OwnerUpdate` 会被拒绝，应用完整快照后会更新 `Owns` 并触发 `OnOwnerChanged`。
+- **结合实体布局的按字段所有权**：通过 `ServerWorld.SetLayouts` 与 `ClientWorld.SetLayouts` 绑定 `LayoutDocument`。布局中标记 `owner: client` 的字段允许由实体所有者更新；其余字段（默认 `owner: server`，以及 `ID`、`Kind`、`Owner`）始终仅限服务端修改，永远不会接受来自客户端的改动。
+- **限流**：使用 `gameserver.Guard.WrapTransport` 包装服务端传输，并配置 `gameserver.Limits.OwnerUpdatesPerSecond`（以及可选的 `BurstOwnerUpdates`），可按对等端限制 `OwnerUpdate` 速率而不影响快照确认包。
+
+#### 信任模型
+
+客户端所有权是为了换取低延迟响应和更简洁的玩法代码，**并不**意味着客户端可信：
+
+1. **身份与权威门禁**：`ServerWorld` 对每条 `OwnerUpdate` 都会校验 `pkt.From == entity.Owner`（且 `Owner != 0`）以及当前复制 epoch。非所有者、调用 `SetOwner` 后的前所有者以及已断开的对等端都无法修改实体。
+2. **仅服务端字段对客户端不可写**：`ID`、`Kind`、`Owner` 以及布局中未标记 `owner: client` 的全部字段永远不会从客户端数据包中复制，防止客户端伪造实体类型、绕过布局约束或篡改生命值、分数等服务端权威字段。
+3. **玩法不变量必须由服务端校验**：`OnOwnerUpdate` 为 `nil` 时会接受当前所有者对客户端字段的任意值。凡涉及竞技规则、物理边界或反作弊的游戏，都必须设置 `OnOwnerUpdate` 校验或裁剪变化量（速度、瞬移距离、`NaN`/`Inf`、地图边界），并配合 `gameserver.Guard`（`OwnerUpdatesPerSecond` 与 `MaxMessageSize`）限制单个对等端的发包与 CPU 消耗。
+
 ### 每个对等端的带宽预算
 
 默认情况下 `Step` 每个 tick 都给每个对等端发一份快照，还没有确认的对等端每次都会收到整个世界。`server.SetPeerBudget(bytesPerSecond, ticksPerSecond)` 限制每个对等端平均收到的字节数：每个对等端有一个桶，每次 `Step` 补充 `bytesPerSecond/ticksPerSecond`，最多存一秒的量。桶里的量够时快照整份发出，不够时这一份不发，下一次 `Step` 发更新的一份，所以客户端收到的快照变少，但每份仍然完整。大于一秒额度的快照在桶满时发出，桶随之欠账，因此再大的世界也能送到新加入的对等端；新对等端从满桶开始，第一份快照立即发出。`Stats().SnapshotsDeferred` 和 `Stats().BytesDeferred` 统计被压下的快照，每个 tick 计一次。`ticksPerSecond` 为 0 时按 60 计，`bytesPerSecond` 为 0 时取消限制。
@@ -416,7 +453,7 @@ _ = renderEntities
 
 ### 线路格式
 
-复制使用其线路协议的第 2 版（`ReplicationVersion`）；第 2 版加入了 epoch。每条消息以一个字节开头，高 4 位是协议版本，低 4 位是消息类型，随后是 4 字节小端序的 epoch。`uv` 指 `encoding/binary` 写出的无符号 varint。
+复制使用其线路协议的第 3 版（`ReplicationVersion`）；第 2 版加入了 epoch，第 3 版把实体字段存在掩码扩展到 16 位、新增了 `EntityState.Owner` 字段，并新增了客户端到服务端的 `OwnerUpdate` 消息。每条消息以一个字节开头，高 4 位是协议版本，低 4 位是消息类型，随后是 4 字节小端序的 epoch。`uv` 指 `encoding/binary` 写出的无符号 varint。
 
 | 消息 | 类型 | 方向 | 5 字节头之后的布局 |
 | --- | --- | --- | --- |
@@ -425,12 +462,13 @@ _ = renderEntities
 | 确认 | 3 | 客户端到服务端 | `tick(uv)` |
 | 重新同步请求 | 4 | 客户端到服务端 | 无 |
 | 完整快照分片 | 5 | 服务端到客户端 | `tick(uv) index(uv) total(uv) count(uv) entity...` |
+| 所有者更新 | 6 | 客户端到服务端 | `ackedTick(uv) seq(uv) entity` |
 
-实体为 `id(uv) mask(1)`，后面按位序跟随掩码中置位的字段：kind（uv），x、y、vx、vy 与 rotation（4 字节小端序浮点数），flags（uv），以及 props（uv 长度加字节）。完整快照为每个非零字段置位；增量快照为相对基线发生变化的字段置位，对基线中没有的实体则为其每个非零字段置位。
+实体为 `id(uv) mask(2 LE)`，后面按位序跟随掩码中置位的字段：kind（uv），x、y、vx、vy 与 rotation（4 字节小端序浮点数），flags（uv），props（uv 长度加字节），以及 owner（uv，第 8 位）。完整快照为每个非零字段置位；增量快照为相对基线发生变化的字段置位，对基线中没有的实体则为其每个非零字段置位。
 
-第 1 版来自加入 epoch 之前的版本，没有消息头：其消息直接以类型 1 到 5 开头，按第 1 版解读。不同版本的对端之间无法复制，且双方都不会误读对方的消息。客户端拒绝其他版本的快照并通过 `client.Err()` 报告，服务端拒绝其他版本的确认与重新同步请求并通过 `server.PeerErr(peer)` 报告；两种错误都包装了 `ErrReplicationVersion` 并写明双方版本，游戏可以据此提示玩家更新，而不是一直等待永远不会到来的世界。
+第 1 版来自加入 epoch 之前，直接以类型 1 到 5 开头且没有版本高半字节；第 2 版使用 1 字节掩码且不含所有者字段与类型 6。不同版本的对端之间无法复制，且双方都不会误读对方的消息。客户端拒绝其他版本的快照并通过 `client.Err()` 报告，服务端拒绝其他版本的确认、重新同步请求与所有者更新并通过 `server.PeerErr(peer)` 报告；两种错误都包装了 `ErrReplicationVersion` 并写明双方版本，游戏可以据此提示玩家更新，而不是一直等待永远不会到来的世界。
 
-`pkg/online/netplay` 的每一种线路格式——传输帧、UDP 认证封包、连接握手、中继帧与控制体、复制协议 v2、锁步/回滚输入以及对局中途成员变更——都在 `pkg/online/netplay/wire/` 下以带版本的 YAML Schema（`*.wire.yaml`）描述，并由 `game wire` 生成零分配 Go 编解码器（`AppendX` / `DecodeX`，以及增量掩码的 `DiffX` / `ApplyX`）和零依赖 TypeScript 编解码器（`encodeX` / `decodeX`，以及 `diffX` / `applyX`）。游戏也可以用同一套 Schema 工具配合位打包和纯整数 `qfloat`/`fixed` 量化为 `EntityState.Props` 或自定义消息生成编解码器，详见 [netplay/wire](netplay-wire.md)。
+`pkg/online/netplay` 的每一种线路格式——传输帧、UDP 认证封包、连接握手、中继帧与控制体、复制协议 v3、锁步/回滚输入以及对局中途成员变更——都在 `pkg/online/netplay/wire/` 下以带版本的 YAML Schema（`*.wire.yaml`）描述，并由 `game wire` 生成零分配 Go 编解码器（`AppendX` / `DecodeX`，以及增量掩码的 `DiffX` / `ApplyX`）和零依赖 TypeScript 编解码器（`encodeX` / `decodeX`，以及 `diffX` / `applyX`）。游戏也可以用同一套 Schema 工具配合位打包和纯整数 `qfloat`/`fixed` 量化为 `EntityState.Props` 或自定义消息生成编解码器，详见 [netplay/wire](netplay-wire.md)。
 
 ## 跨语言客户端
 
@@ -594,7 +632,7 @@ go tool game net stats session.capture.jsonl
 
 ## 复制实体布局文件
 
-`pkg/online/netplay` 会校验版本 1 的 `LayoutDocument` YAML 文件，其中包含命名实体布局以及每个字段的 `sync`、`every`、`interpolate` 和可选量化设置。`ParseLayoutYAML` 在未来的编解码器生成器读取文件前拒绝未知字段、重复名称或类型编号以及无效量化范围，并指出出错的字段和行；示例见[文件格式](formats.md)。
+`pkg/online/netplay` 会校验版本 1 的 `LayoutDocument` YAML 文件，其中包含命名实体布局以及每个字段的 `sync`、`every`、`interpolate`、`owner`（默认为 `server`，或设为 `client`）和可选量化设置。`ParseLayoutYAML` 会拒绝未知字段、重复名称或类型编号、非法 `owner` 值以及无效量化范围，并指出出错的字段和行；可通过 `ServerWorld.SetLayouts` 与 `ClientWorld.SetLayouts` 绑定文档以限制客户端所有者可修改的字段。示例见[文件格式](formats.md)。
 
 ### 拥塞节流与捎带确认
 

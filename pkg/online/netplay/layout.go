@@ -41,6 +41,17 @@ const (
 	InterpolateStep   LayoutInterpolation = "step"
 )
 
+// LayoutFieldOwner specifies which side may author a layout field: the server (default) or the entity's owning client.
+type LayoutFieldOwner string
+
+// FieldOwner is the short public name used by layout metadata.
+type FieldOwner = LayoutFieldOwner
+
+const (
+	OwnerServer LayoutFieldOwner = "server"
+	OwnerClient LayoutFieldOwner = "client"
+)
+
 // LayoutQuantization packs a number field into Bits bits (1 to 32) over the range from Min to Max.
 type LayoutQuantization struct {
 	Min  *float64 `yaml:"min,omitempty"`
@@ -48,7 +59,7 @@ type LayoutQuantization struct {
 	Bits int      `yaml:"bits,omitempty"`
 }
 
-// LayoutField is one replicated field of an entity layout: its name and wire type, its quantization, when it is sent, how it is interpolated and, when Every is non-zero, the snapshot interval at which it is sent.
+// LayoutField is one replicated field of an entity layout: its name and wire type, its quantization, when it is sent, how it is interpolated, the snapshot interval at which it is sent when Every is non-zero, and which side may author it (server by default, or client).
 type LayoutField struct {
 	Name        string              `yaml:"name"`
 	Type        string              `yaml:"type"`
@@ -56,6 +67,7 @@ type LayoutField struct {
 	Sync        LayoutSyncMode      `yaml:"sync,omitempty"`
 	Interpolate LayoutInterpolation `yaml:"interpolate,omitempty"`
 	Every       uint32              `yaml:"every,omitempty"`
+	Owner       LayoutFieldOwner    `yaml:"owner,omitempty"`
 }
 
 // FieldLayout is the public name used by generated layout metadata.
@@ -130,6 +142,11 @@ func (d *LayoutDocument) Validate() error {
 			default:
 				return loaderr.Errorf(loaderr.Join(fat, "interpolate"), "set interpolate to none, linear, slerp, angle or step", "netplay: field %q has unknown interpolation %q", field.Name, field.Interpolate)
 			}
+			switch field.Owner {
+			case "", OwnerServer, OwnerClient:
+			default:
+				return loaderr.Errorf(loaderr.Join(fat, "owner"), "set owner to server or client", "netplay: field %q has unknown owner %q", field.Name, field.Owner)
+			}
 		}
 	}
 	return nil
@@ -194,4 +211,15 @@ func (d *LayoutDocument) Layout(kind uint32) (EntityLayout, bool) {
 		return EntityLayout{}, false
 	}
 	return d.Layouts[i], true
+}
+
+// ClientOwnedFields returns the names of fields marked owner: client in declaration order.
+func (l EntityLayout) ClientOwnedFields() []string {
+	var out []string
+	for _, f := range l.Fields {
+		if f.Owner == OwnerClient {
+			out = append(out, f.Name)
+		}
+	}
+	return out
 }

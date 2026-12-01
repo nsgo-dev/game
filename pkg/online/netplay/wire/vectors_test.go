@@ -596,13 +596,14 @@ func toYAMLEntityRecord(m wire.EntityRecord) yaml.Node {
 		"rotation", yamlF32(m.Rotation),
 		"flags", yamlUint(uint64(m.Flags)),
 		"props", yamlHex(m.Props),
+		"owner", yamlUint(uint64(m.Owner)),
 	)
 }
 func fromYAMLEntityRecord(t *testing.T, n *yaml.Node) wire.EntityRecord {
 	f := asFieldMap(t, n)
 	return wire.EntityRecord{
 		ID:         uint32(f.u64(t, "id")),
-		FieldsMask: uint8(f.u64(t, "fieldsMask")),
+		FieldsMask: uint16(f.u64(t, "fieldsMask")),
 		Kind:       uint16(f.u64(t, "kind")),
 		X:          f.f32(t, "x"),
 		Y:          f.f32(t, "y"),
@@ -611,12 +612,13 @@ func fromYAMLEntityRecord(t *testing.T, n *yaml.Node) wire.EntityRecord {
 		Rotation:   f.f32(t, "rotation"),
 		Flags:      uint32(f.u64(t, "flags")),
 		Props:      f.hexBytes(t, "props"),
+		Owner:      uint32(f.u64(t, "owner")),
 	}
 }
 func eqEntityRecord(a, b wire.EntityRecord) error {
 	if a.ID != b.ID || a.FieldsMask != b.FieldsMask || a.Kind != b.Kind ||
 		!eqF32(a.X, b.X) || !eqF32(a.Y, b.Y) || !eqF32(a.VX, b.VX) || !eqF32(a.VY, b.VY) || !eqF32(a.Rotation, b.Rotation) ||
-		a.Flags != b.Flags || !bytes.Equal(a.Props, b.Props) {
+		a.Flags != b.Flags || !bytes.Equal(a.Props, b.Props) || a.Owner != b.Owner {
 		return fmt.Errorf("EntityRecord mismatch:\nwant %+v\ngot  %+v", a, b)
 	}
 	return nil
@@ -644,12 +646,14 @@ func toYAMLReplicationMessage(m wire.ReplicationMessage) yaml.Node {
 		return yamlMap("tag", yamlUint(uint64(m.Tag)), "version", yamlUint(uint64(m.Version)), "ack", nodePtr(yamlMap("epoch", yamlUint(uint64(m.Ack.Epoch)), "tick", yamlUint(uint64(m.Ack.Tick)))))
 	case wire.ReplicationMessageTagResync:
 		return yamlMap("tag", yamlUint(uint64(m.Tag)), "version", yamlUint(uint64(m.Version)), "resync", nodePtr(yamlMap("epoch", yamlUint(uint64(m.Resync.Epoch)))))
-	default:
+	case wire.ReplicationMessageTagFullPart:
 		ents := make([]*yaml.Node, len(m.FullPart.Entities))
 		for i, e := range m.FullPart.Entities {
 			ents[i] = nodePtr(toYAMLEntityRecord(e))
 		}
 		return yamlMap("tag", yamlUint(uint64(m.Tag)), "version", yamlUint(uint64(m.Version)), "fullPart", nodePtr(yamlMap("epoch", yamlUint(uint64(m.FullPart.Epoch)), "tick", yamlUint(uint64(m.FullPart.Tick)), "index", yamlUint(uint64(m.FullPart.Index)), "total", yamlUint(uint64(m.FullPart.Total)), "entities", yamlSeq(ents...))))
+	default:
+		return yamlMap("tag", yamlUint(uint64(m.Tag)), "version", yamlUint(uint64(m.Version)), "ownerUpdate", nodePtr(yamlMap("epoch", yamlUint(uint64(m.OwnerUpdate.Epoch)), "ackedTick", yamlUint(uint64(m.OwnerUpdate.AckedTick)), "seq", yamlUint(uint64(m.OwnerUpdate.Seq)), "entity", nodePtr(toYAMLEntityRecord(m.OwnerUpdate.Entity)))))
 	}
 }
 func fromYAMLReplicationMessage(t *testing.T, n *yaml.Node) wire.ReplicationMessage {
@@ -693,6 +697,12 @@ func fromYAMLReplicationMessage(t *testing.T, n *yaml.Node) wire.ReplicationMess
 		for _, item := range sub.seq(t, "entities") {
 			m.FullPart.Entities = append(m.FullPart.Entities, fromYAMLEntityRecord(t, item))
 		}
+	case wire.ReplicationMessageTagOwnerUpdate:
+		sub := f.obj(t, "ownerUpdate")
+		m.OwnerUpdate.Epoch = uint32(sub.u64(t, "epoch"))
+		m.OwnerUpdate.AckedTick = uint32(sub.u64(t, "ackedTick"))
+		m.OwnerUpdate.Seq = uint32(sub.u64(t, "seq"))
+		m.OwnerUpdate.Entity = fromYAMLEntityRecord(t, sub["entity"])
 	}
 	return m
 }
@@ -1714,6 +1724,7 @@ func generateAllGoldenVectors(t *testing.T) {
 		Rotation:   3.1415927,
 		Flags:      0xffffffff,
 		Props:      []byte{0x00, 0xff, 0x10, 0x20},
+		Owner:      7,
 	}
 	entZeroMask := wire.EntityRecord{ID: 1, FieldsMask: 0}
 	replVec.Vectors = append(replVec.Vectors,
@@ -1737,7 +1748,7 @@ func generateAllGoldenVectors(t *testing.T) {
 				Tick:         200,
 				BaselineTick: 199,
 				Despawns:     []uint32{3, 16384},
-				Updates:      []wire.EntityRecord{{ID: 7, FieldsMask: wire.EntityRecordFieldX | wire.EntityRecordFieldProps, X: 99.25, Props: []byte{0x42}}},
+				Updates:      []wire.EntityRecord{{ID: 7, FieldsMask: wire.EntityRecordFieldX | wire.EntityRecordFieldProps | wire.EntityRecordFieldOwner, X: 99.25, Props: []byte{0x42}, Owner: 4}},
 			},
 		})),
 		makeVector(t, codecs, "msg_ack", "ReplicationMessage", toYAMLReplicationMessage(wire.ReplicationMessage{
@@ -1750,8 +1761,12 @@ func generateAllGoldenVectors(t *testing.T) {
 			Tag: wire.ReplicationMessageTagFullPart, Version: wire.ReplicationMessageVersion,
 			FullPart: wire.SnapshotFullPart{Epoch: 7, Tick: 500, Index: 1, Total: 3, Entities: []wire.EntityRecord{{ID: 9, FieldsMask: wire.EntityRecordFieldKind, Kind: 5}}},
 		})),
+		makeVector(t, codecs, "msg_owner_update", "ReplicationMessage", toYAMLReplicationMessage(wire.ReplicationMessage{
+			Tag: wire.ReplicationMessageTagOwnerUpdate, Version: wire.ReplicationMessageVersion,
+			OwnerUpdate: wire.OwnerUpdate{Epoch: 42, AckedTick: 200, Seq: 9, Entity: wire.EntityRecord{ID: 7, FieldsMask: wire.EntityRecordFieldX | wire.EntityRecordFieldY, X: 12.5, Y: -3.25}},
+		})),
 	)
-	baseEnt := wire.EntityRecord{ID: 10, FieldsMask: wire.EntityRecordMaskValid, Kind: 1, X: 0, Y: nan32, VX: 1.5, VY: -2.5, Rotation: 0.5, Flags: 4, Props: []byte{1, 2}}
+	baseEnt := wire.EntityRecord{ID: 10, FieldsMask: wire.EntityRecordMaskValid, Kind: 1, X: 0, Y: nan32, VX: 1.5, VY: -2.5, Rotation: 0.5, Flags: 4, Props: []byte{1, 2}, Owner: 2}
 	curEntNegZero := baseEnt
 	curEntNegZero.X = negZero32 // +0 -> -0 MUST trigger FieldX diff!
 	curEntNegZero.Y = nan32     // NaN -> NaN MUST NOT trigger FieldY diff!
@@ -1760,14 +1775,15 @@ func generateAllGoldenVectors(t *testing.T) {
 		makeDeltaVector(t, codecs, "entity_neg_zero_and_nan_and_clear_props", "EntityRecord", toYAMLEntityRecord(baseEnt), toYAMLEntityRecord(curEntNegZero)),
 		makeDeltaVector(t, codecs, "entity_identical_noop", "EntityRecord", toYAMLEntityRecord(baseEnt), toYAMLEntityRecord(baseEnt)),
 		makeDeltaVector(t, codecs, "entity_all_changed", "EntityRecord", toYAMLEntityRecord(baseEnt), toYAMLEntityRecord(wire.EntityRecord{
-			ID: 10, FieldsMask: wire.EntityRecordMaskValid, Kind: 2, X: 10, Y: 20, VX: 3, VY: 4, Rotation: 1, Flags: 8, Props: []byte{9, 8, 7},
+			ID: 10, FieldsMask: wire.EntityRecordMaskValid, Kind: 2, X: 10, Y: 20, VX: 3, VY: 4, Rotation: 1, Flags: 8, Props: []byte{9, 8, 7}, Owner: 3,
 		})),
 	)
 	replVec.Invalid = []invalidVector{
-		{Name: "repl_invalid_tag", Type: "ReplicationMessage", Hex: "2601000000", Error: "invalid_tag"},
+		{Name: "repl_invalid_tag", Type: "ReplicationMessage", Hex: "3701000000", Error: "invalid_tag"},
 		{Name: "repl_wrong_version_v1", Type: "ReplicationMessage", Hex: "0101000000", Error: "invalid_version"},
-		{Name: "repl_wrong_version_v3", Type: "ReplicationMessage", Hex: "3101000000", Error: "invalid_version"},
-		{Name: "repl_short_buffer", Type: "ReplicationMessage", Hex: "210100", Error: "short_buffer"},
+		{Name: "repl_wrong_version_v2", Type: "ReplicationMessage", Hex: "2101000000", Error: "invalid_version"},
+		{Name: "repl_wrong_version_v4", Type: "ReplicationMessage", Hex: "4101000000", Error: "invalid_version"},
+		{Name: "repl_short_buffer", Type: "ReplicationMessage", Hex: "310100", Error: "short_buffer"},
 	}
 	writeYAMLFile(t, filepath.Join(vecDir, "replication.yaml"), replVec)
 

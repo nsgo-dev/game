@@ -90,6 +90,7 @@ function fromYAMLEntityRecord(raw: RawObj): wire.EntityRecord {
     rotation: asNum(raw.rotation),
     flags: asNum(raw.flags),
     props: asBytes(raw.props),
+    owner: asNum(raw.owner),
   };
 }
 
@@ -104,6 +105,7 @@ function assertEntityRecordEqual(want: wire.EntityRecord, got: wire.EntityRecord
   assertF32Equal(want.rotation, got.rotation, `${label}.rotation`);
   expect(got.flags, `${label}.flags`).toBe(want.flags);
   assertBytesEq(want.props, got.props, `${label}.props`);
+  expect(got.owner, `${label}.owner`).toBe(want.owner);
 }
 
 function fromYAMLInputFrame(raw: RawObj): wire.InputFrame {
@@ -480,6 +482,14 @@ const codecs: Record<string, VectorCodec<any>> = {
           total: asNum(sub.total),
           entities: ((sub.entities as RawObj[]) ?? []).map(fromYAMLEntityRecord),
         };
+      } else if (m.tag === wire.ReplicationMessageTagOwnerUpdate) {
+        const sub = raw.ownerUpdate as RawObj;
+        m.ownerUpdate = {
+          epoch: asNum(sub.epoch),
+          ackedTick: asNum(sub.ackedTick),
+          seq: asNum(sub.seq),
+          entity: fromYAMLEntityRecord(sub.entity as RawObj),
+        };
       }
       return m;
     },
@@ -518,6 +528,11 @@ const codecs: Record<string, VectorCodec<any>> = {
         for (let i = 0; i < want.fullPart.entities.length; i++) {
           assertEntityRecordEqual(want.fullPart.entities[i]!, got.fullPart.entities[i]!, `${label}.fullPart.entities[${i}]`);
         }
+      } else if (want.tag === wire.ReplicationMessageTagOwnerUpdate) {
+        expect(got.ownerUpdate.epoch).toBe(want.ownerUpdate.epoch);
+        expect(got.ownerUpdate.ackedTick).toBe(want.ownerUpdate.ackedTick);
+        expect(got.ownerUpdate.seq).toBe(want.ownerUpdate.seq);
+        assertEntityRecordEqual(want.ownerUpdate.entity, got.ownerUpdate.entity, `${label}.ownerUpdate.entity`);
       }
     },
   },

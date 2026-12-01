@@ -33,7 +33,7 @@ func ExampleDiffEntityRecord() {
 	wire.ApplyEntityRecord(&base, &decoded)
 	fmt.Printf("bytes=%d mask=0x%02x x=%.1f y=%.1f props=%x\n", n, decoded.FieldsMask, base.X, base.Y, base.Props)
 	// Output:
-	// bytes=9 mask=0x82 x=14.5 y=20.0 props=0102
+	// bytes=10 mask=0x82 x=14.5 y=20.0 props=0102
 }
 
 // Parse reads a *.wire.yaml schema strictly and GenerateGo writes deterministic Go codecs for it.

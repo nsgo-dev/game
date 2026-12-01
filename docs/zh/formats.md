@@ -3825,7 +3825,7 @@ resets:
 | --- | --- | --- | --- |
 | 描述游戏中需要复制的实体类型的 `.layout.yaml` 文件 | `version: 1`（`netplay.LayoutVersion`） | `netplay.ParseLayoutYAML`、`netplay.EncodeLayoutYAML` | [netplay](netplay.md#复制实体布局文件) |
 
-每个布局都有唯一的非零 `kind` 和 `name`，并至少包含一个字段。字段有唯一的 `name` 和线上类型 `type`，还可以设置 `quant`（在 `min` 到 `max` 之间用 1 到 32 位的 `bits` 量化）、`sync`（`always`、`on_change`、`spawn` 或 `never`）、`interpolate`（`none`、`linear`、`slerp`、`angle` 或 `step`）以及发送它的快照间隔 `every`。未知字段、第二个 YAML 文档以及 1 以外的版本都会被拒绝。
+每个布局都有唯一的非零 `kind` 和 `name`，并至少包含一个字段。字段有唯一的 `name` 和线上类型 `type`，还可以设置 `quant`（在 `min` 到 `max` 之间用 1 到 32 位的 `bits` 量化）、`sync`（`always`、`on_change`、`spawn` 或 `never`）、`interpolate`（`none`、`linear`、`slerp`、`angle` 或 `step`）、发送它的快照间隔 `every`，以及字段所有权 `owner`（默认为 `server`，设为 `client` 时允许由客户端所有实体更新该字段）。未知字段、第二个 YAML 文档以及 1 以外的版本都会被拒绝。
 
 ```yaml
 version: 1

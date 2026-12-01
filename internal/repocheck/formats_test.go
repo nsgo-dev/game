@@ -310,7 +310,7 @@ var notFormatVersions = map[string]string{
 	"online/netplay/wire.HandshakeRejectVersion":    "the version of the connection handshake reject message on the wire, generated from pkg/online/netplay/wire/handshake.wire.yaml; docs/en/netplay-wire.md documents it",
 	"online/netplay/wire.HandshakeWelcomeVersion":   "the version of the connection handshake welcome message on the wire, generated from pkg/online/netplay/wire/handshake.wire.yaml; docs/en/netplay-wire.md documents it",
 	"online/netplay/wire.RelayFrameVersion":         "the version of the relay outer frame on the wire, generated from pkg/online/netplay/wire/relay.wire.yaml; docs/en/netplay-wire.md documents it",
-	"online/netplay/wire.ReplicationMessageVersion": "the version of the replication v2 nibble header on the wire, generated from pkg/online/netplay/wire/replication.wire.yaml; docs/en/netplay-wire.md documents it",
+	"online/netplay/wire.ReplicationMessageVersion": "the version of the replication v3 nibble header on the wire, generated from pkg/online/netplay/wire/replication.wire.yaml; docs/en/netplay-wire.md documents it",
 	"physics.SnapshotVersion":                       "the version of in-memory/JSON 2D physics world snapshots used by Save/Restore and rollback netcode rather than a standalone file format; docs/en/physics.md documents it",
 	"physics3d.SnapshotVersion":                     "the version of in-memory/JSON 3D physics world snapshots used by Save/Restore and rollback netcode rather than a standalone file format; docs/en/physics3d.md documents it",
 	"gameplugin.APIVersion":                         "the Go API contract version of runtime and editor plugins rather than a standalone file format; docs/en/plugins.md documents it",
