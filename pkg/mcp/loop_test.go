@@ -41,6 +41,7 @@ func TestLoopStep60AdvancesExactlyOneSecond(t *testing.T) {
 			updates++
 			gotDTs = append(gotDTs, dt)
 			// Move 60 units per second -> 1 unit per 60 Hz step.
+			//lint:ignore SA4000 60 units/sec divided by 60 Hz step rate
 			posX += 60.0 / 60.0
 			if p, ok := entities.Get[posComp](world, player); ok {
 				p.X = float32(posX)

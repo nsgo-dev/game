@@ -79,7 +79,7 @@ func (s *Service) adminStats(w http.ResponseWriter, r *http.Request, _ *admin.Ca
 		s.writeAdminError(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, statsResponse{Accounts: st.Accounts, Slots: st.Slots, Bytes: st.Bytes})
+	writeJSON(w, http.StatusOK, statsResponse(st))
 }
 
 // adminCall names the call's account in its audit record and returns it with the slot, empty for a route without one.

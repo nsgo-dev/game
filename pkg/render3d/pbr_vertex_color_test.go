@@ -1342,7 +1342,7 @@ func TestPBRVertexColorGLTFVec3AndVec4Fixtures(t *testing.T) {
 			}
 			if tc.tex != nil {
 				c := tc.tex.NRGBAAt(0, 0)
-				evalIn.BaseColorSample = pbrVertexColorLinearFromSRGBPixel(color.RGBA{R: c.R, G: c.G, B: c.B, A: c.A})
+				evalIn.BaseColorSample = pbrVertexColorLinearFromSRGBPixel(color.RGBA(c))
 				evalIn.HasBaseColorSample = true
 			}
 			want := render3d.EvaluateMaterial(evalIn)

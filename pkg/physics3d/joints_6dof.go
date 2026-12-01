@@ -350,8 +350,9 @@ func (j *SwingTwistJoint) SolveVelocity(dt float32) {
 		return
 	}
 
-	_, _, _, angA, _, invTA := bodyKinematics(j.BodyA)
-	_, _, _, angB, _, invTB := bodyKinematics(j.BodyB)
+	var angA, angB Vec3
+	_, _, _, _, _, invTA := bodyKinematics(j.BodyA)
+	_, _, _, _, _, invTB := bodyKinematics(j.BodyB)
 	if invTA.IsZero() && invTB.IsZero() {
 		return
 	}

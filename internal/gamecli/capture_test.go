@@ -39,7 +39,7 @@ func TestCaptureChecksPlanAndShot(t *testing.T) {
 	writeCaptureFile(t, dir, "play.scene.yaml", []byte("version: 1\n"))
 	writeCaptureFile(t, dir, "store/media/title-8x4.png", capturePNG(t, 8, 4))
 
-	a, stdout, stderr := newTestApp(t)
+	a, _, stderr := newTestApp(t)
 	if code := run([]string{"capture", dir}, a); code != 1 {
 		t.Fatalf("capture with a missing image exited %d, want 1; stderr:\n%s", code, stderr)
 	}
@@ -47,6 +47,7 @@ func TestCaptureChecksPlanAndShot(t *testing.T) {
 		t.Errorf("stderr does not name the missing image:\n%s", stderr)
 	}
 
+	var stdout *bytes.Buffer
 	a, stdout, stderr = newTestApp(t)
 	if code := run([]string{"capture", "-shot", "title", dir}, a); code != 0 {
 		t.Fatalf("capture -shot title exited %d; stderr:\n%s", code, stderr)

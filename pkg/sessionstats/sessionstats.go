@@ -140,5 +140,5 @@ func (s Summary) MarshalJSON() ([]byte, error) {
 		GCCycles    uint64        `json:"gcCycles"`
 		MaxPause    time.Duration `json:"maxPause"`
 	}
-	return json.Marshal(wire{Version: s.Version, Frames: s.Frames, P50: s.P50, P95: s.P95, P99: s.P99, Longest: s.Longest, Jank2x: s.Jank2x, HeapPeak: s.HeapPeak, TotalMemory: s.TotalMemory, GCCycles: s.GCCycles, MaxPause: s.MaxPause})
+	return json.Marshal(wire(s))
 }

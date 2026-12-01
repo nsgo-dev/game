@@ -53,7 +53,7 @@ type camera3DState struct {
 }
 
 func camera3DStateOf(c OrbitCamera3D) camera3DState {
-	return camera3DState{Target: c.Target, Yaw: c.Yaw, Pitch: c.Pitch, Distance: c.Distance, FOV: c.FOV, Near: c.Near, Far: c.Far, Orthographic: c.Orthographic}
+	return camera3DState(c)
 }
 
 // finite reports whether every number of the camera is finite, as parseViewState requires.
@@ -67,7 +67,7 @@ func (s camera3DState) finite() bool {
 }
 
 func (s camera3DState) camera() OrbitCamera3D {
-	return OrbitCamera3D{Target: s.Target, Yaw: s.Yaw, Pitch: s.Pitch, Distance: s.Distance, FOV: s.FOV, Near: s.Near, Far: s.Far, Orthographic: s.Orthographic}
+	return OrbitCamera3D(s)
 }
 
 // parseViewState decodes ViewStateFile, refusing unknown fields, trailing documents, a version other than viewStateVersion (with errViewStateNewer for a newer one, whatever fields it holds), a scene without a path or listed twice, and a camera value that is not finite.

@@ -81,14 +81,10 @@ func TestCheckProblemsStaleRunDoesNotOverwriteNewerAndNoGoroutineLeak(t *testing
 		t.Fatal("run #1 goroutine did not exit")
 	}
 	// Give the stale goroutine a moment to pass the generation check and return.
-	deadline := time.Now().Add(2 * time.Second)
-	for time.Now().Before(deadline) {
-		if got := ed.Problems(); !slices.Equal(got, freshProb) {
-			t.Fatalf("stale run #1 overwrote run #2: got %+v, want %+v", got, freshProb)
-		}
-		time.Sleep(5 * time.Millisecond)
-		break
+	if got := ed.Problems(); !slices.Equal(got, freshProb) {
+		t.Fatalf("stale run #1 overwrote run #2: got %+v, want %+v", got, freshProb)
 	}
+	time.Sleep(5 * time.Millisecond)
 	if got := ed.Problems(); !slices.Equal(got, freshProb) {
 		t.Fatalf("after stale run #1 finished: Problems = %+v, want %+v", got, freshProb)
 	}

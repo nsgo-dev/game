@@ -61,8 +61,7 @@ func PackDir(src, dst string) error {
 		if e != nil {
 			return e
 		}
-		h := &zip.FileHeader{Name: name, Method: zip.Deflate}
-		h.SetModTime(zeroTime)
+		h := &zip.FileHeader{Name: name, Method: zip.Deflate, Modified: zeroTime}
 		w, e := zw.CreateHeader(h)
 		if e != nil {
 			return e

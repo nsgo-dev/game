@@ -212,7 +212,7 @@ func (s *Service) adminAccount(w http.ResponseWriter, r *http.Request, c *admin.
 	resp := adminAccountDetail{adminAccount: s.accountJSON(p.Account), Guest: p.Guest()}
 	resp.Identities = make([]identityResponse, 0, len(p.Identities))
 	for _, i := range p.Identities {
-		resp.Identities = append(resp.Identities, identityResponse{Provider: i.Provider, Subject: i.Subject})
+		resp.Identities = append(resp.Identities, identityResponse(i))
 	}
 	resp.Sessions = make([]adminSession, 0, len(sessions))
 	for _, sess := range sessions {

@@ -1129,8 +1129,7 @@ func TestOnPauseFromUpdateAndStopInsideOnPause(t *testing.T) {
 	t.Run("stop_in_on_pause", func(t *testing.T) {
 		var stop func()
 		draws := 0
-		var l *game.Loop
-		l = &game.Loop{
+		l := &game.Loop{
 			Rate: 60,
 			Draw: func(float64) { draws++ },
 			OnPause: func(paused bool) {

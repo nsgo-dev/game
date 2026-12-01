@@ -11,6 +11,7 @@ import (
 	"image/png"
 	"math"
 	"slices"
+	"strings"
 	"testing"
 	"testing/fstest"
 	"time"
@@ -322,6 +323,34 @@ func TestMemoryTrackerReloadCustomSized(t *testing.T) {
 	}
 	if got := mem.TotalBytes(); got != 64 {
 		t.Fatalf("TotalBytes() after failed custom reload = %d, want unchanged 64", got)
+	}
+}
+
+func TestCustomSizedInitialLoadErrorFailsGroup(t *testing.T) {
+	fsys := fstest.MapFS{"maps/bad.txt": {Data: []byte("bad")}}
+	var (
+		mgr     *assets.Manager
+		group   *assets.Group
+		loadErr error
+		done    bool
+	)
+	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
+		mgr = assets.NewManager(cx, assets.WithFS(fsys))
+		group = mgr.Group("level1").AddCustomSized("map", "asset:maps/bad.txt", func([]byte) (any, int64, error) {
+			return nil, 0, errors.New("corrupt map")
+		}, nil)
+		mgr.LoadGroup("level1", func(err error) {
+			loadErr = err
+			done = true
+		})
+		return core.View{}
+	})
+	app.WaitUntil(time.Second, func() bool { return done })
+	if loadErr == nil || !strings.Contains(loadErr.Error(), "corrupt map") {
+		t.Fatalf("LoadGroup err = %v, want corrupt map error", loadErr)
+	}
+	if group.Err() == nil {
+		t.Fatal("group.Err() = nil, want load error")
 	}
 }
 

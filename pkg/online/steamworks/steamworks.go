@@ -37,10 +37,9 @@ const (
 	CallbackItemInstalled int32 = 3405
 )
 
-const (
-	steamResultOK          int32 = 1
-	maxCachedAPICallResult       = 64
-)
+const steamResultOK int32 = 1
+
+const maxCachedAPICallResult = 64
 
 var (
 	// ErrUnavailable is returned when Steamworks is not available on the current

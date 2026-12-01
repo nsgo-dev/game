@@ -61,7 +61,7 @@ func TestStepEightDirectionUsesLinearRatesAlongTheDiagonal(t *testing.T) {
 	// Two half steps reach the same velocity as one full step while the speed is below MaxSpeed.
 	halves := sceneformat.EightDirectionState{}
 	for range 2 {
-		if step, err = sceneformat.StepEightDirection(&halves, 1, 1, 50*time.Millisecond, cfg); err != nil {
+		if _, err = sceneformat.StepEightDirection(&halves, 1, 1, 50*time.Millisecond, cfg); err != nil {
 			t.Fatal(err)
 		}
 	}

@@ -3500,7 +3500,7 @@ func reviewYAMLDiffLinesView(ed *Editor, p theme.Palette, lines []ReviewYAMLLine
 	nodes := make([]core.Node, 0, len(lines))
 	for _, l := range lines {
 		bg := core.Transparent
-		fg := p.TextFaint
+		var fg core.Color
 		signColor := p.TextFaint
 		switch l.Sign {
 		case "+":

@@ -105,7 +105,7 @@ func (t ParameterType) valid() bool {
 func validateParameterValue(t ParameterType, value any) error {
 	switch t {
 	case ParameterFloat:
-		if n, ok := number(value); ok && math.IsNaN(n) == false && math.IsInf(n, 0) == false {
+		if n, ok := number(value); ok && !math.IsNaN(n) && !math.IsInf(n, 0) {
 			return nil
 		}
 	case ParameterInt:

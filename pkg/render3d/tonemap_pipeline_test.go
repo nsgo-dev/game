@@ -146,7 +146,7 @@ func TestLitPBRLinearOutputThroughToneMap(t *testing.T) {
 		if opts.Operator == render3d.ToneMapNone && !nearRGB(got, ldr, 3) {
 			t.Errorf("ToneMapNone HDR path pixel %v differs from LitPBRWGSL's own output %v", got, ldr)
 		}
-		if opts.Operator == render3d.ToneMapACES && got.B >= 255 {
+		if opts.Operator == render3d.ToneMapACES && got.B == 255 {
 			t.Errorf("ACES clipped the HDR blue channel: %v", got)
 		}
 	}

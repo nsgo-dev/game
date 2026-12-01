@@ -91,6 +91,7 @@ func TestBlendSpace1DFootPhaseSyncAndInterpolation(t *testing.T) {
 
 	// Midpoint between jog (dur 0.8s, offset 0.25, Y=2) and run (dur 0.5s, offset 0.5, Y=4).
 	fastParam := float32(4.5)
+	//lint:ignore SA4000 weight 0.5 divided by 0.5s run duration
 	fastRate := float32(0.5/0.8 + 0.5/0.5) // 1.625 cycles/sec
 	if got := bs.CycleSpeed(fastParam); !math3d.ApproxEqual(got, fastRate, eps) {
 		t.Fatalf("CycleSpeed(%v) = %v, want %v", fastParam, got, fastRate)

@@ -165,7 +165,7 @@ func (s *Service) newMux() (*http.ServeMux, []string) {
 		}
 		resp := profileResponse{Account: p.ID, Email: p.Email, Created: p.Created.Format(time.RFC3339Nano), Guest: p.Guest(), Identities: []identityResponse{}}
 		for _, id := range p.Identities {
-			resp.Identities = append(resp.Identities, identityResponse{Provider: id.Provider, Subject: id.Subject})
+			resp.Identities = append(resp.Identities, identityResponse(id))
 		}
 		writeJSON(w, http.StatusOK, resp)
 	})

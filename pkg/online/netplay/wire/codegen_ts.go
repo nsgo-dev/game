@@ -208,9 +208,7 @@ func (g *tsGen) emitRuntimeImport(out *bytes.Buffer) {
 		vals = append(vals, s)
 	}
 	slices.Sort(vals)
-	for _, s := range vals {
-		specs = append(specs, s)
-	}
+	specs = append(specs, vals...)
 	var types []string
 	for s := range g.rtTypes {
 		if !g.rtValues[s] {
@@ -250,9 +248,7 @@ func (g *tsGen) emitExternalImports(out *bytes.Buffer) {
 			vals = append(vals, s)
 		}
 		slices.Sort(vals)
-		for _, s := range vals {
-			specs = append(specs, s)
-		}
+		specs = append(specs, vals...)
 		var types []string
 		for s := range g.extTypes[mod] {
 			if !g.extValues[mod][s] {

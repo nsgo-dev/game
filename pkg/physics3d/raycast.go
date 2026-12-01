@@ -252,7 +252,6 @@ func RaycastCapsule(ray Ray, c Capsule) (RaycastHit, bool) {
 	}
 	if hB, ok := RaycastSphere(ray, Sphere{Center: c.B, Radius: c.Radius}); ok && (!hit || hB.Distance < bestDist) {
 		best = hB
-		bestDist = hB.Distance
 		hit = true
 	}
 

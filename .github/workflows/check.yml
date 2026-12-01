@@ -195,11 +195,98 @@ jobs:
           git worktree remove --force "$base"
           exit "$status"
 
+  # Scans the root and tools modules for known reachable vulnerabilities using a pinned govulncheck via go run (no go.mod change); vulncheck.yml repeats this on a weekly schedule.
+  govulncheck:
+    name: Vulnerability scan (govulncheck)
+    needs: scope
+    runs-on: depot-ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Check out
+        if: needs.scope.outputs.full == 'true'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Set up Go
+        if: needs.scope.outputs.full == 'true'
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: true
+          cache-dependency-path: |
+            go.sum
+            tools/go.sum
+      - name: Run govulncheck on the root and tools modules
+        if: needs.scope.outputs.full == 'true'
+        env:
+          GOVULNCHECK_VERSION: v1.10.0
+        run: |
+          go run "golang.org/x/vuln/cmd/govulncheck@$GOVULNCHECK_VERSION" ./...
+          (cd tools && go run "golang.org/x/vuln/cmd/govulncheck@$GOVULNCHECK_VERSION" ./...)
+
+  # Runs pinned staticcheck over the root and tools modules using the repository root staticcheck.conf (no go.mod change).
+  staticcheck:
+    name: Static analysis (staticcheck)
+    needs: scope
+    runs-on: depot-ubuntu-24.04-4
+    timeout-minutes: 20
+    steps:
+      - name: Check out
+        if: needs.scope.outputs.full == 'true'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Set up Go
+        if: needs.scope.outputs.full == 'true'
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: true
+          cache-dependency-path: |
+            go.sum
+            tools/go.sum
+      - name: Run staticcheck on the root and tools modules
+        if: needs.scope.outputs.full == 'true'
+        env:
+          STATICCHECK_VERSION: v0.8.2
+        run: |
+          go run "honnef.co/go/tools/cmd/staticcheck@$STATICCHECK_VERSION" ./...
+          (cd tools && go run "honnef.co/go/tools/cmd/staticcheck@$STATICCHECK_VERSION" ./...)
+
+  # Runs pinned nilness over the root and tools modules (no go.mod change).
+  nilness:
+    name: Static analysis (nilness)
+    needs: scope
+    runs-on: depot-ubuntu-24.04-4
+    timeout-minutes: 20
+    steps:
+      - name: Check out
+        if: needs.scope.outputs.full == 'true'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Set up Go
+        if: needs.scope.outputs.full == 'true'
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: true
+          cache-dependency-path: |
+            go.sum
+            tools/go.sum
+      - name: Run nilness on the root and tools modules
+        if: needs.scope.outputs.full == 'true'
+        env:
+          NILNESS_VERSION: v0.53.0
+        run: |
+          go run "golang.org/x/tools/go/analysis/passes/nilness/cmd/nilness@$NILNESS_VERSION" ./...
+          (cd tools && go run "golang.org/x/tools/go/analysis/passes/nilness/cmd/nilness@$NILNESS_VERSION" ./...)
+
   # The one check to require in branch protection: it fails unless the privacy scan and the classifier succeeded and every lane passed.
   required:
     name: Required CI
     if: always()
-    needs: [secrets, scope, check, apple, api]
+    needs: [secrets, scope, check, apple, api, govulncheck, staticcheck, nilness]
     runs-on: depot-ubuntu-24.04
     timeout-minutes: 5
     steps:
@@ -210,9 +297,12 @@ jobs:
           CHECK: ${{ needs.check.result }}
           APPLE: ${{ needs.apple.result }}
           API: ${{ needs.api.result }}
+          GOVULNCHECK: ${{ needs.govulncheck.result }}
+          STATICCHECK: ${{ needs.staticcheck.result }}
+          NILNESS: ${{ needs.nilness.result }}
         run: |
           status=0
-          for lane in "secrets=$SECRETS" "scope=$SCOPE" "check=$CHECK" "apple=$APPLE" "api=$API"; do
+          for lane in "secrets=$SECRETS" "scope=$SCOPE" "check=$CHECK" "apple=$APPLE" "api=$API" "govulncheck=$GOVULNCHECK" "staticcheck=$STATICCHECK" "nilness=$NILNESS"; do
             echo "$lane"
             [ "${lane#*=}" = success ] || status=1
           done

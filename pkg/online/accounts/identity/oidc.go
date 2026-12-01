@@ -245,7 +245,18 @@ func parseJWK(raw []byte) (crypto.PublicKey, string, error) {
 		if err != nil {
 			return nil, "", err
 		}
-		return &ecdsa.PublicKey{Curve: elliptic.P256(), X: new(big.Int).SetBytes(x), Y: new(big.Int).SetBytes(y)}, kid, nil
+		if len(x) == 0 || len(x) > 32 || len(y) == 0 || len(y) > 32 {
+			return nil, "", errors.New("identity: invalid EC key")
+		}
+		var uncompressed [65]byte
+		uncompressed[0] = 0x04
+		copy(uncompressed[33-len(x):33], x)
+		copy(uncompressed[65-len(y):65], y)
+		pub, err := ecdsa.ParseUncompressedPublicKey(elliptic.P256(), uncompressed[:])
+		if err != nil {
+			return nil, "", errors.New("identity: invalid EC key")
+		}
+		return pub, kid, nil
 	case "OKP":
 		if v.Crv != "Ed25519" {
 			return nil, "", errors.New("identity: unsupported curve")

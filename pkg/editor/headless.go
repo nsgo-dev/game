@@ -300,7 +300,7 @@ func (e *Editor) RunHeadless(fn func()) {
 	if e == nil || fn == nil {
 		return
 	}
-	_ = e.headless.runHeadlessContext(nil, fn)
+	_ = e.headless.runHeadlessContext(context.Background(), fn)
 }
 
 // RunHeadlessContext behaves like RunHeadless, returning ctx.Err() without running fn if ctx ends

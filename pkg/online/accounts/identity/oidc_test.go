@@ -3,6 +3,8 @@ package identity
 import (
 	"context"
 	"crypto"
+	"crypto/ecdsa"
+	"crypto/elliptic"
 	"crypto/rand"
 	"crypto/rsa"
 	"crypto/sha256"
@@ -104,6 +106,46 @@ func TestOIDCRefusesBadTokensAndFollowsKeyRotation(t *testing.T) {
 	}
 	if fetches != before+1 {
 		t.Fatalf("JWKS fetched %d times for the rotated key, want 1", fetches-before)
+	}
+}
+
+func TestOIDCVerifyES256(t *testing.T) {
+	k, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := k.PublicKey.Bytes()
+	if err != nil {
+		t.Fatal(err)
+	}
+	x := base64.RawURLEncoding.EncodeToString(raw[1:33])
+	y := base64.RawURLEncoding.EncodeToString(raw[33:65])
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		json.NewEncoder(w).Encode(map[string]any{"keys": []any{map[string]string{
+			"kid": "ec1", "kty": "EC", "crv": "P-256", "alg": "ES256", "x": x, "y": y,
+		}}})
+	}))
+	defer srv.Close()
+	head := b64(map[string]string{"alg": "ES256", "kid": "ec1"})
+	pay := b64(map[string]any{"iss": "https://issuer.example", "sub": "ec-acct", "aud": "app", "exp": time.Now().Add(time.Hour).Unix()})
+	digest := sha256.Sum256([]byte(head + "." + pay))
+	r, s, err := ecdsa.Sign(rand.Reader, k, digest[:])
+	if err != nil {
+		t.Fatal(err)
+	}
+	var sig [64]byte
+	r.FillBytes(sig[:32])
+	s.FillBytes(sig[32:])
+	tok := fmt.Sprintf("%s.%s.%s", head, pay, base64.RawURLEncoding.EncodeToString(sig[:]))
+	v := OIDC{Issuer: "https://issuer.example", JWKSURL: srv.URL, ClientIDs: []string{"app"}}
+	if got, err := v.VerifyIdentity(context.Background(), tok); err != nil || got != "ec-acct" {
+		t.Fatalf("got=%q err=%v", got, err)
+	}
+	// Off-curve P-256 coordinates must be rejected during JWK parsing.
+	bad := make([]byte, 32)
+	if _, _, err := parseJWK(json.RawMessage(fmt.Sprintf(`{"kid":"bad","kty":"EC","crv":"P-256","x":%q,"y":%q}`,
+		base64.RawURLEncoding.EncodeToString(bad), base64.RawURLEncoding.EncodeToString(bad)))); err == nil {
+		t.Fatal("parseJWK accepted off-curve EC coordinates")
 	}
 }
 

@@ -662,6 +662,7 @@ func TestGlobalVoiceBudgetStealsByPriorityAcrossGroups(t *testing.T) {
 	}
 
 	// Medium-priority gunfire steals the remaining two chaff voices.
+	//lint:ignore SA4000 intentional repeated stateful Play call
 	if !h.hitA.Play(audio.Voice{}) || !h.hitA.Play(audio.Voice{}) {
 		t.Fatal("medium-priority gunfire should steal chaff")
 	}
@@ -697,6 +698,7 @@ func TestConcurrencyLimitInteractionAndSanitization(t *testing.T) {
 	})
 	h.hitA.Limit = 2
 	h.hitA.Concurrency = "strict"
+	//lint:ignore SA4000 intentional repeated stateful Play call
 	if !h.hitA.Play(audio.Voice{}) || !h.hitA.Play(audio.Voice{}) {
 		t.Fatal("first two plays failed")
 	}

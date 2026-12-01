@@ -404,8 +404,7 @@ func TestHSMEventsDeterministicSendOrderAndOncePerStep(t *testing.T) {
 	})
 
 	t.Run("EventsSentDuringCallbacksWaitForNextStep", func(t *testing.T) {
-		var hsm *flow.HSM[string]
-		hsm = flow.NewHSM("a")
+		hsm := flow.NewHSM("a")
 		hsm.AddState("a", flow.State{})
 		hsm.AddState("b", flow.State{
 			Enter: func() {
@@ -861,8 +860,7 @@ func TestHSMEdgeCases(t *testing.T) {
 
 	t.Run("ReentrantSetStateInEnterDefersCleanly", func(t *testing.T) {
 		var log []string
-		var root *flow.HSM[string]
-		root = flow.NewHSM("a")
+		root := flow.NewHSM("a")
 		root.AddState("a", flow.State{
 			Enter: func() { log = append(log, "enter:a") },
 			Exit:  func() { log = append(log, "exit:a") },

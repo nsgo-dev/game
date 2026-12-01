@@ -480,6 +480,7 @@ root:
 
 	dt := 20 * time.Millisecond
 	// 2 ticks = 40ms into the 60ms wait; selector runningChild = 0!
+	//lint:ignore SA4000 intentional repeated stateful Tick call
 	if orig.Tick(dt) != ai.StatusRunning || orig.Tick(dt) != ai.StatusRunning {
 		t.Fatal("expected Running on first two ticks")
 	}
@@ -657,13 +658,7 @@ func TestBehaviorTreeRestoreAtomicityAndRollback(t *testing.T) {
 	w := ai.Wait(100 * time.Millisecond)
 	c1 := &customCounterNode{kind: "first", target: 5}
 	c2 := &customCounterNode{kind: "second", target: 5}
-	tree := ai.Sequence(w, c1, c2)
-
-	// Advance tree: wait elapsed=40ms (still at index 0), and advance c1 separately? No, use Parallel!
-	w = ai.Wait(100 * time.Millisecond)
-	c1 = &customCounterNode{kind: "first", target: 5}
-	c2 = &customCounterNode{kind: "second", target: 5}
-	tree = ai.Parallel(ai.RequireAll, w, c1, c2)
+	tree := ai.Parallel(ai.RequireAll, w, c1, c2)
 
 	tree.Tick(40 * time.Millisecond) // w=40ms, c1=1, c2=1
 	beforeSnap, err := ai.SnapshotBehaviorTree(tree)

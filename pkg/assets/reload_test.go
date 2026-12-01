@@ -300,7 +300,7 @@ func TestReloadFollowsTheDensityTheScreenShows(t *testing.T) {
 	}
 
 	// A 2x screen does not show the 1x file: saving it changes nothing.
-	names, img, sheet := reload(heroImage, "1x")
+	names, img, _ := reload(heroImage, "1x")
 	if len(names) != 0 || string(img.Data) != "embedded" || img.Scales != core.ScalesOf(1, 2) {
 		t.Fatalf("saving the 1x file replaced %v: %+v", names, img)
 	}
@@ -310,6 +310,7 @@ func TestReloadFollowsTheDensityTheScreenShows(t *testing.T) {
 			t.Fatalf("save %d of the 2x file: %v, %+v (density %v)", i+1, names, img, img.Density())
 		}
 	}
+	var sheet *sprite.Atlas
 	names, _, sheet = reload(sheet2x, "sheet 2x")
 	if !slices.Equal(names, []string{"sheet"}) || string(sheet.Image.Data) != "sheet 2x" || sheet.Image.Density() != 2 || len(sheet.Frames) != 2 {
 		t.Fatalf("saving the atlas's 2x image: %v, %+v", names, sheet.Image)

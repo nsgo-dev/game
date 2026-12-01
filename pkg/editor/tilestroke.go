@@ -192,7 +192,7 @@ func (e *Editor) BeginTileStroke(mode TileStrokeMode, x, y float32) bool {
 	}
 	if mode == TileStrokeTerrain || mode == TileStrokeEraseTerrain {
 		var rErr error
-		_, tileLayer, g, terrainName, terrain, rErr = e.resolveTerrainForLayer(layer, e.ActiveTerrain)
+		_, tileLayer, _, terrainName, terrain, rErr = e.resolveTerrainForLayer(layer, e.ActiveTerrain)
 		if rErr != nil {
 			e.report(rErr)
 			return false

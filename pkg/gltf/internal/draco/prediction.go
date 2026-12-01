@@ -774,19 +774,16 @@ func (s *texCoordsScheme) predict(ps *positionSource, corner int32, data []int32
 			return nil
 		}
 	}
-	offset := 0
-	if prevData < dataID {
-		offset = prevData * 2
-	}
+	// Match Draco's C++ portable tex-coord predictor, where the nextData/dataID-1
+	// fallback unconditionally overrides prevData.
+	var offset int
 	if nextData < dataID {
 		offset = nextData * 2
+	} else if dataID > 0 {
+		offset = (dataID - 1) * 2
 	} else {
-		if dataID > 0 {
-			offset = (dataID - 1) * 2
-		} else {
-			pred[0], pred[1] = 0, 0
-			return nil
-		}
+		pred[0], pred[1] = 0, 0
+		return nil
 	}
 	if offset < 0 || offset+2 > len(data) {
 		return errPrediction

@@ -1307,10 +1307,7 @@ func (e *Editor) deleteRootObjects(roots []string, label, status string) error {
 		entries:         make([]deleteObjectEntry, len(entries)),
 	}
 	for i, en := range entries {
-		cmd.entries[i] = deleteObjectEntry{
-			slot: en.slot,
-			obj:  en.obj,
-		}
+		cmd.entries[i] = deleteObjectEntry(en)
 	}
 	e.History.Execute(cmd)
 	return nil

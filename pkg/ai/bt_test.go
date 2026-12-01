@@ -233,6 +233,7 @@ func TestBehaviorTreeDecoratorsAndLeaves(t *testing.T) {
 		runs++
 		return ai.StatusSuccess
 	}))
+	//lint:ignore SA4000 intentional repeated stateful Tick call
 	if rep.Tick(dt) != ai.StatusRunning || rep.Tick(dt) != ai.StatusRunning || rep.Tick(dt) != ai.StatusSuccess {
 		t.Fatal("Repeater(3) should return Running, Running, Success")
 	}
@@ -249,6 +250,7 @@ func TestBehaviorTreeDecoratorsAndLeaves(t *testing.T) {
 		}
 		return ai.StatusFailure
 	}))
+	//lint:ignore SA4000 intentional repeated stateful Tick call
 	if uf.Tick(dt) != ai.StatusRunning || uf.Tick(dt) != ai.StatusRunning || uf.Tick(dt) != ai.StatusSuccess {
 		t.Fatal("UntilFail should return Running until child fails, then Success")
 	}
@@ -540,6 +542,7 @@ func TestBehaviorTreeResetCooldownsAndZeroAllocs(t *testing.T) {
 	// ResetCooldowns clears active cooldowns without resetting the running Wait.
 	bt.ResetCooldowns()
 	// Wait should still only need 60ms (3 ticks), not 100ms.
+	//lint:ignore SA4000 intentional repeated stateful Tick call
 	if bt.Tick(dt) != ai.StatusRunning || bt.Tick(dt) != ai.StatusRunning || bt.Tick(dt) != ai.StatusSuccess {
 		t.Fatal("ResetCooldowns should not have reset the running Wait branch")
 	}

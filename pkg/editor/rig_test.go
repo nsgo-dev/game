@@ -85,7 +85,7 @@ func TestRigBuiltInEditorMatchesRuntimeSkeletalPlaybackAndCrossfade(t *testing.T
 
 	// Interactive bone handles: move, rotate, and set length of "arm".
 	ed.SelectRigBone("arm")
-	origin, tip, ring, ok := ed.RigBoneHandlePos("arm")
+	origin, tip, _, ok := ed.RigBoneHandlePos("arm")
 	if !ok {
 		t.Fatal("RigBoneHandlePos(arm) = false")
 	}
@@ -99,7 +99,7 @@ func TestRigBuiltInEditorMatchesRuntimeSkeletalPlaybackAndCrossfade(t *testing.T
 	}
 
 	// Drag length tip handle to lengthen bone from 10 to 14 world units (28 canvas points).
-	origin, tip, ring, _ = ed.RigBoneHandlePos("arm")
+	origin, tip, _, _ = ed.RigBoneHandlePos("arm")
 	if h := ed.BeginRigDrag(tip.X, tip.Y); h != editor.RigHandleBoneLength {
 		t.Fatalf("BeginRigDrag(tip) = %v, want RigHandleBoneLength", h)
 	}
@@ -109,7 +109,7 @@ func TestRigBuiltInEditorMatchesRuntimeSkeletalPlaybackAndCrossfade(t *testing.T
 	}
 
 	// Drag rotate ring handle by +45 degrees.
-	origin, _, ring, _ = ed.RigBoneHandlePos("arm")
+	origin, _, ring, _ := ed.RigBoneHandlePos("arm")
 	if h := ed.BeginRigDrag(origin.X+ring, origin.Y); h != editor.RigHandleBoneRotate {
 		t.Fatalf("BeginRigDrag(ring) = %v, want RigHandleBoneRotate", h)
 	}
@@ -780,7 +780,7 @@ func TestRigHandlePriorityAndCurvePreservation(t *testing.T) {
 	}
 	ed.SeekRig(500 * time.Millisecond)
 
-	origin, _, ring, _ := ed.RigBoneHandlePos("arm")
+	origin, _, _, _ = ed.RigBoneHandlePos("arm")
 	if h := ed.BeginRigDrag(origin.X, origin.Y); h != editor.RigHandleBoneMove {
 		t.Fatalf("BeginRigDrag translate = %v", h)
 	}
@@ -788,7 +788,7 @@ func TestRigHandlePriorityAndCurvePreservation(t *testing.T) {
 	if !ed.EndRigDrag() {
 		t.Fatal("EndRigDrag translate = false")
 	}
-	origin, _, ring, _ = ed.RigBoneHandlePos("arm")
+	origin, _, ring, _ := ed.RigBoneHandlePos("arm")
 	if h := ed.BeginRigDrag(origin.X+ring, origin.Y); h != editor.RigHandleBoneRotate {
 		t.Fatalf("BeginRigDrag rotate = %v", h)
 	}

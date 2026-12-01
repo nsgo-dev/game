@@ -902,7 +902,7 @@ func floatCurveToDoc(c FloatCurve) []floatStopDoc {
 	}
 	out := make([]floatStopDoc, len(c))
 	for i, s := range c {
-		out[i] = floatStopDoc{T: s.T, Value: s.Value}
+		out[i] = floatStopDoc(s)
 	}
 	return out
 }
@@ -913,7 +913,7 @@ func floatCurveFromDoc(stops []floatStopDoc) FloatCurve {
 	}
 	out := make(FloatCurve, len(stops))
 	for i, s := range stops {
-		out[i] = FloatStop{T: s.T, Value: s.Value}
+		out[i] = FloatStop(s)
 	}
 	return out
 }

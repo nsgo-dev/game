@@ -168,13 +168,7 @@ func parseTiledWorld(data []byte) (*TiledWorld, error) {
 		if rm.Height < 0 {
 			return nil, loaderr.Errorf(loaderr.Path("maps", i, "height"), "set height to 0 or a positive pixel height", "world map %q has negative height %d", rm.FileName, rm.Height)
 		}
-		maps[i] = TiledWorldMap{
-			FileName: rm.FileName,
-			X:        rm.X,
-			Y:        rm.Y,
-			Width:    rm.Width,
-			Height:   rm.Height,
-		}
+		maps[i] = TiledWorldMap(rm)
 	}
 
 	patterns := make([]TiledWorldPattern, len(raw.Patterns))

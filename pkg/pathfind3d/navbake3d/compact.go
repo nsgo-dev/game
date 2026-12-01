@@ -218,8 +218,7 @@ func (chf *compactHeightfield) removeSmallIslands(minArea int) {
 	for i := range parent {
 		parent[i] = int32(i)
 	}
-	var find func(int32) int32
-	find = func(r int32) int32 {
+	find := func(r int32) int32 {
 		for parent[r] != r {
 			parent[r] = parent[parent[r]]
 			r = parent[r]

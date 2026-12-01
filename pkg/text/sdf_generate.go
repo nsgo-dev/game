@@ -27,7 +27,7 @@ func GenerateSDF(alpha []uint8, width, height, distanceRange int) []uint8 {
 					}
 				}
 			}
-			v := 128 + int((best/float64(distanceRange))*127)
+			var v int
 			if inside {
 				v = 128 + int((best/float64(distanceRange))*127)
 			} else {

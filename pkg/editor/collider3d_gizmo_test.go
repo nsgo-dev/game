@@ -317,6 +317,7 @@ func TestCollider3DGizmoSizeHandlesDragAndSingleUndoStep(t *testing.T) {
 		assertNear32(t, "height after cancel", float32(gotH), 2.0, 1e-4)
 
 		// Undo both steps and verify byte-for-byte YAML equality.
+		//lint:ignore SA4000 intentional two consecutive Undo calls
 		if !ed.Undo() || !ed.Undo() {
 			t.Fatal("expected two Undo steps")
 		}

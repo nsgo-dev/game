@@ -388,7 +388,7 @@ func TestMergeSetupAndNewInGitRepo(t *testing.T) {
 		}
 
 		// Second run does not duplicate lines.
-		a, stdout, stderr = newTestApp(t)
+		a, _, stderr = newTestApp(t)
 		if code := run([]string{"merge", "-setup", dir}, a); code != 0 {
 			t.Fatalf("second merge -setup exit %d: %s", code, stderr)
 		}

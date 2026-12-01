@@ -153,3 +153,26 @@ func TestSceneEditReportsOverrideLocationAndNoOpHistory(t *testing.T) {
 		t.Fatalf("no-op override receipt/history = %+v/%d", noop.Changes, ed.History.Index())
 	}
 }
+
+func TestSceneEditReportsRemoveComponentChange(t *testing.T) {
+	f := openFixture(t)
+	s := editormcp.New(f.ed, editormcp.Options{})
+	t.Cleanup(func() { _ = s.Close() })
+	cs := connect(t, s, nil)
+
+	res := call(t, cs, editormcp.ToolSceneEdit, map[string]any{"edits": []any{
+		map[string]any{"op": "remove_component", "id": "hero", "component": "body"},
+	}})
+	mustOK(t, res)
+	var out editormcp.EditResult
+	structured(t, res, &out)
+	want := []editormcp.FieldChange{
+		{Object: "hero", Component: "body", Field: "component", Before: true, After: nil, Changed: true},
+	}
+	if !reflect.DeepEqual(out.Changes, want) {
+		t.Fatalf("remove_component changes =\n%#v\nwant\n%#v", out.Changes, want)
+	}
+	if !out.Changed {
+		t.Fatal("remove_component reported changed=false")
+	}
+}

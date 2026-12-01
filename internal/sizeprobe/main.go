@@ -30,10 +30,7 @@ func main() {
 		_, _ = m.Raycast(core.Point{}, core.Point{X: 32, Y: 32}, tilemap.TileSolid)
 	}
 
-	var mixer *sound.Mixer
-	if mixer != nil {
-		_ = mixer.SetMaster(1)
-	}
+	_ = (*sound.Mixer).SetMaster
 	_ = sound.NewMixer
 
 	loop := &game.Loop{

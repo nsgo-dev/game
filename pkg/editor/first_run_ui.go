@@ -2564,7 +2564,7 @@ func firstRunReviewTipPopover(cx *core.Scope, p theme.Palette, ed *Editor, tipId
 }
 
 func firstRunPreviewShapeNode(p theme.Palette, sh FirstRunPreviewShape) core.Node {
-	bg := p.LineRaised
+	var bg core.Color
 	radius := core.Points(2)
 	switch sh.Kind {
 	case "room":

@@ -29,7 +29,7 @@ func TestAdvancedStateFieldsValidation(t *testing.T) {
 	}
 	for name, replacement := range cases {
 		t.Run(name, func(t *testing.T) {
-			data := []byte(base)
+			var data []byte
 			if name == "invalid switch" {
 				data = []byte(strings.Replace(base, "  - {from: idle, to: walk, switch: atEnd}", replacement, 1))
 			} else {

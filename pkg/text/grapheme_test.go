@@ -33,7 +33,7 @@ func TestTypewriterRevealsGraphemeClusters(t *testing.T) {
 
 func TestRichLayoutReordersRTLLineByClusters(t *testing.T) {
 	font := &text.Font{LineHeight: 10, Base: 8, Glyphs: map[rune]text.Glyph{}}
-	for _, r := range []rune("abc אבג") {
+	for _, r := range "abc אבג" {
 		font.Glyphs[r] = text.Glyph{ID: r, Frame: sprite.Frame{W: 1, H: 1}, XAdvance: 1}
 	}
 	layout := text.LayoutRich(font, text.ParseRich("abc אבג"), text.RichOptions{Direction: text.DirectionRTL})
@@ -49,7 +49,7 @@ func TestRichLayoutReordersRTLLineByClusters(t *testing.T) {
 
 func TestRichLayoutRTLKeepsEachTokensIndexStyleAndMirrorsBrackets(t *testing.T) {
 	font := &text.Font{LineHeight: 10, Base: 8, Glyphs: map[rune]text.Glyph{}}
-	for _, r := range []rune("אב ()abc") {
+	for _, r := range "אב ()abc" {
 		font.Glyphs[r] = text.Glyph{ID: r, Frame: sprite.Frame{W: 1, H: 1}, XAdvance: 1}
 	}
 	// Logical "אבא": the first alef is red, so the rightmost glyph must be red and carry reveal index 0.

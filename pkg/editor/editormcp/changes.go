@@ -118,21 +118,14 @@ func editorFieldValue(ed *editor.Editor, objectID, component string, property bo
 	var v any
 	switch {
 	case field == "object":
-		v, _ = ed.FindResolvedObject(objectID)
-		if v != nil {
-			v = objectID
-		}
+		v = objectID
 	case field == "parent":
 		v = ed.ObjectParentID(objectID)
 	case field == "layer":
 		_, v = ed.FindResolvedObject(objectID)
 	case component != "" && field == "component":
-		obj, _ := ed.FindResolvedObject(objectID)
-		if obj != nil {
-			_, v = obj.Components[component]
-			if v != nil {
-				v = true
-			}
+		if _, ok := obj.Components[component]; ok {
+			v = true
 		}
 	case property:
 		v = obj.Properties[field]

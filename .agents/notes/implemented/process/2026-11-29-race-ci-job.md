@@ -18,4 +18,4 @@ Raising `-timeout` to about an hour on the single job is the one-line fix, but e
 
 ## Consequences
 
-Race failures become required pull-request feedback for the root module. Tools, templates, and platform-specific jobs remain covered by their existing workflows.
+Race failures become required pull-request feedback for the root module. Tools, templates, and platform-specific jobs remain covered by their existing workflows. Static analysis and vulnerability scanning are covered alongside this in [CI static analysis and vulnerability scanning](../testing/2026-12-01-ci-static-analysis-and-vulncheck.md).

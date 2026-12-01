@@ -724,15 +724,15 @@ func (g *Group) startCustom(gen uint64, loadCtx context.Context, readFn func(con
 			val, sizedBytes, err = spec.sizedLoader(loadCtx, data)
 		} else if spec.loader != nil {
 			val, err = spec.loader(loadCtx, data)
-			if err != nil {
-				g.m.postWithCleanup(nil, func() {
-					if !g.isActive(gen) {
-						return
-					}
-					g.failLoad(gen, fmt.Errorf("assets: custom %q: %w", spec.name, err))
-				})
-				return
-			}
+		}
+		if err != nil {
+			g.m.postWithCleanup(nil, func() {
+				if !g.isActive(gen) {
+					return
+				}
+				g.failLoad(gen, fmt.Errorf("assets: custom %q: %w", spec.name, err))
+			})
+			return
 		}
 		var release func()
 		if spec.release != nil && val != nil {

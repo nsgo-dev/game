@@ -43,7 +43,7 @@ func (v ExchangeVerifier) VerifyIdentity(ctx context.Context, credential string)
 		}
 		return "", fmt.Errorf("identity: %s exchange failed", v.Provider)
 	}
-	if strings.TrimSpace(subject) == "" || strings.IndexAny(subject, "\r\n") >= 0 {
+	if strings.TrimSpace(subject) == "" || strings.ContainsAny(subject, "\r\n") {
 		return "", ErrInvalidSubject
 	}
 	return subject, nil

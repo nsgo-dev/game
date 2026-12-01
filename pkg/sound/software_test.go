@@ -8,7 +8,7 @@ import (
 type gain struct{ v float32 }
 
 func (g gain) ProcessSamples([]float64, int, int)     {}
-func (g gain) Instance(int, int) sound.EffectInstance { return gainInst{g.v} }
+func (g gain) Instance(int, int) sound.EffectInstance { return gainInst(g) }
 
 type gainInst struct{ v float32 }
 

@@ -461,6 +461,7 @@ func TestBehaviorTreeRandomSelector(t *testing.T) {
 		}
 		// Next full run completes in 3 ticks on a single child.
 		log = nil
+		//lint:ignore SA4000 intentional repeated stateful Tick call
 		if sel.Tick(dt) != ai.StatusRunning || sel.Tick(dt) != ai.StatusRunning || sel.Tick(dt) != ai.StatusSuccess {
 			t.Fatalf("expected 3-tick completion after Reset, log=%v", log)
 		}

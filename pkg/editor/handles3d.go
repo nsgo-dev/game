@@ -263,7 +263,6 @@ func (e *Editor) objectWorldFrame3D(o *sceneformat.ObjectDoc) (pos, right, up, f
 	world := e.parentWorld3D(o.ID).mul(local3(posed))
 	pos = world.point([3]float64{0, 0, 0})
 	r := normalize64(world.vector([3]float64{1, 0, 0}))
-	u := normalize64(world.vector([3]float64{0, 1, 0}))
 	f := normalize64(world.vector([3]float64{0, 0, -1}))
 	if len64(f) < 1e-6 {
 		f = [3]float64{0, 0, -1}
@@ -271,7 +270,7 @@ func (e *Editor) objectWorldFrame3D(o *sceneformat.ObjectDoc) (pos, right, up, f
 	if len64(r) < 1e-6 {
 		r = [3]float64{1, 0, 0}
 	}
-	u = normalize64(cross64(r, f))
+	u := normalize64(cross64(r, f))
 	if len64(u) < 1e-6 {
 		u = [3]float64{0, 1, 0}
 	}

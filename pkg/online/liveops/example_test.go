@@ -50,7 +50,7 @@ func ExampleCrashReporter() {
 		c.RecordStep(time.Second/60, fmt.Sprint("wave ", i))
 	}
 	panicked := c.RunSafe(func() {
-		var enemies []string
+		enemies := []string{}
 		_ = enemies[3]
 	})
 	fmt.Println("panicked:", panicked)

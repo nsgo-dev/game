@@ -330,15 +330,7 @@ func (w *World) ToDoc(name string) *WorldDoc {
 	if len(defs) > 0 {
 		doc.Palette = make([]BlockDoc, len(defs))
 		for i, d := range defs {
-			doc.Palette[i] = BlockDoc{
-				ID:           d.ID,
-				Name:         d.Name,
-				Transparent:  d.Transparent,
-				NonSolid:     d.NonSolid,
-				MaterialID:   d.MaterialID,
-				Emissive:     d.Emissive,
-				LightOpacity: d.LightOpacity,
-			}
+			doc.Palette[i] = BlockDoc(d)
 		}
 	}
 
@@ -367,15 +359,7 @@ func FromDoc(doc *WorldDoc) (*World, error) {
 	}
 	reg := NewRegistry()
 	for _, b := range doc.Palette {
-		if _, err := reg.Register(BlockDef{
-			ID:           b.ID,
-			Name:         b.Name,
-			Transparent:  b.Transparent,
-			NonSolid:     b.NonSolid,
-			MaterialID:   b.MaterialID,
-			Emissive:     b.Emissive,
-			LightOpacity: b.LightOpacity,
-		}); err != nil {
+		if _, err := reg.Register(BlockDef(b)); err != nil {
 			return nil, err
 		}
 	}

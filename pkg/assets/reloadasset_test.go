@@ -38,7 +38,7 @@ func TestReloadAssetSkipsDensitiesTheScreenDoesNotShowAndImagesWithoutFiles(t *t
 	}, nsgotest.Environment(core.Environment{PixelRatio: 2}))
 	app.WaitUntil(time.Second, func() bool { return mgr.Group("ui").Done() })
 
-	reload := func(key string) ([]assets.ReloadedAsset, error, core.ImageSource, int) {
+	reload := func(key string) ([]assets.ReloadedAsset, core.ImageSource, int, error) {
 		t.Helper()
 		var (
 			got []assets.ReloadedAsset
@@ -52,11 +52,11 @@ func TestReloadAssetSkipsDensitiesTheScreenDoesNotShowAndImagesWithoutFiles(t *t
 			rev = mgr.Revision()
 		})
 		app.Settle()
-		return got, err, img, rev
+		return got, img, rev, err
 	}
 
 	// A 2x screen does not show the 1x file: reloading it leaves the multi-scale source alone.
-	got, err, img, rev := reload("images/hero.png")
+	got, img, rev, err := reload("images/hero.png")
 	if err != nil || len(got) != 1 || got[0].Skipped != assets.SkippedDensity || got[0].Err != nil {
 		t.Fatalf("reload 1x = (%+v, %v), want skipped for density", got, err)
 	}
@@ -64,7 +64,7 @@ func TestReloadAssetSkipsDensitiesTheScreenDoesNotShowAndImagesWithoutFiles(t *t
 		t.Fatalf("reloading the 1x file changed the image: %+v (revision %d)", img, rev)
 	}
 
-	got, err, img, rev = reload("images/hero@2x.png")
+	got, img, rev, err = reload("images/hero@2x.png")
 	if err != nil || len(got) != 1 || got[0].Skipped != "" || got[0].Err != nil {
 		t.Fatalf("reload 2x = (%+v, %v)", got, err)
 	}

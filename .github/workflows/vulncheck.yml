@@ -1,0 +1,40 @@
+name: Vulnerability scan
+
+# Runs govulncheck on a weekly schedule and on demand so new advisories against an unchanged main branch are noticed. Pull requests and pushes run the same check in check.yml.
+on:
+  schedule:
+    # Every Monday at 00:00 Asia/Tokyo (UTC+09:00).
+    - cron: '0 15 * * 0'
+  workflow_dispatch:
+
+concurrency:
+  group: vulncheck-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  govulncheck:
+    name: Vulnerability scan (govulncheck)
+    runs-on: depot-ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: true
+          cache-dependency-path: |
+            go.sum
+            tools/go.sum
+      - name: Run govulncheck on the root and tools modules
+        env:
+          GOVULNCHECK_VERSION: v1.10.0
+        run: |
+          go run "golang.org/x/vuln/cmd/govulncheck@$GOVULNCHECK_VERSION" ./...
+          (cd tools && go run "golang.org/x/vuln/cmd/govulncheck@$GOVULNCHECK_VERSION" ./...)

@@ -1042,13 +1042,12 @@ func formatMCPCallSummary(toolName string, rawArgs json.RawMessage, fallback str
 		}
 	case "set":
 		if e.ID != "" && len(e.Fields) > 0 {
-			for _, k := range sortedKeys(e.Fields) {
-				v := strings.TrimSpace(string(e.Fields[k]))
-				if e.Component != "" {
-					return truncateMCPSummary(fmt.Sprintf("set %s.%s.%s: %s", e.ID, e.Component, k, v), 200)
-				}
-				return truncateMCPSummary(fmt.Sprintf("set %s.%s: %s", e.ID, k, v), 200)
+			k := sortedKeys(e.Fields)[0]
+			v := strings.TrimSpace(string(e.Fields[k]))
+			if e.Component != "" {
+				return truncateMCPSummary(fmt.Sprintf("set %s.%s.%s: %s", e.ID, e.Component, k, v), 200)
 			}
+			return truncateMCPSummary(fmt.Sprintf("set %s.%s: %s", e.ID, k, v), 200)
 		}
 	case "move":
 		if e.ID != "" && e.X != nil && e.Y != nil {

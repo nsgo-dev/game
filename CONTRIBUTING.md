@@ -43,14 +43,27 @@ gofmt -w .
 # Run the headless test suite
 go tool nsgo test ./...
 
+# Run tests under the race detector (flags after -- are forwarded to go test)
+go tool nsgo test ./... -- -race
+
 # Build and vet all non-iOS targets (macOS, Windows, Linux, Android, Web)
 go tool nsgo check -target macos,windows,linux,android,web
 
 # Build and vet iOS targets (macOS with Xcode only)
 go tool nsgo check -target ios,ios_simulator
+
+# Vulnerability scan (root and tools modules)
+go run golang.org/x/vuln/cmd/govulncheck@v1.10.0 ./...
+(cd tools && go run golang.org/x/vuln/cmd/govulncheck@v1.10.0 ./...)
+
+# Static analysis with staticcheck (uses root staticcheck.conf) and nilness
+go run honnef.co/go/tools/cmd/staticcheck@v0.8.2 ./...
+(cd tools && go run honnef.co/go/tools/cmd/staticcheck@v0.8.2 ./...)
+go run golang.org/x/tools/go/analysis/passes/nilness/cmd/nilness@v0.53.0 ./...
+(cd tools && go run golang.org/x/tools/go/analysis/passes/nilness/cmd/nilness@v0.53.0 ./...)
 ```
 
-CI runs `gofmt -l`, `go tool nsgo test ./...` on Linux, macOS and Windows, `go tool nsgo check -target macos,windows,linux,android,web` on Linux, and `go tool nsgo check -target ios,ios_simulator` on macOS.
+CI runs `gofmt -l`, `go tool nsgo test ./...` on Linux, macOS and Windows, sharded `go tool nsgo test ... -- -race` on Linux, `go tool nsgo check -target macos,windows,linux,android,web` on Linux, `go tool nsgo check -target ios,ios_simulator` on macOS, and pinned `govulncheck`, `staticcheck` (with the root `staticcheck.conf`), and `nilness` over both the root and `tools` modules on Linux (`vulncheck.yml` also runs `govulncheck` on a weekly schedule).
 
 ### Running the website
 

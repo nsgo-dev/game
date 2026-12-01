@@ -166,8 +166,7 @@ func Build(d *Definition, opts BuildOptions) (BuildResult, error) {
 		if err != nil {
 			return BuildResult{}, fmt.Errorf("read %s: %w", name, err)
 		}
-		h := &zip.FileHeader{Name: name, Method: zip.Deflate}
-		h.SetModTime(epoch())
+		h := &zip.FileHeader{Name: name, Method: zip.Deflate, Modified: epoch()}
 		w, err := zw.CreateHeader(h)
 		if err != nil {
 			return BuildResult{}, err
