@@ -27,6 +27,7 @@ const DefaultAutosaveInterval = 30 * time.Second
 var (
 	errAutosaveNoStore    = errors.New("gameserver: autosave has no Store")
 	errAutosaveNoSnapshot = errors.New("gameserver: autosave has no Snapshot function")
+	errAutosaveAborted    = errors.New("gameserver: autosave snapshot aborted")
 	errFileStoreEmptyDir  = errors.New("gameserver: file store requires a non-empty directory")
 	errFileStoreInvalid   = errors.New("gameserver: invalid snapshot key")
 	errFileStoreNotText   = errors.New("gameserver: snapshot must be valid YAML or JSON text")
@@ -66,6 +67,11 @@ type Autosave struct {
 	OnError func(key string, err error)
 
 	now func() time.Time // defaults to time.Now; overridden in internal tests
+
+	// snapMu serializes snapshotAndQueue calls so concurrent Flushes wait for
+	// an in-progress Snapshot to enqueue its write and never invoke Snapshot
+	// concurrently. Lock order: snapMu -> mu (never mu -> snapMu).
+	snapMu sync.Mutex
 
 	mu             sync.Mutex
 	match          *Match
@@ -274,20 +280,21 @@ func (a *Autosave) Flush(ctx context.Context) error {
 			select {
 			case <-req.done:
 				if req.aborted {
-					targets, errs = a.snapshotAndQueue(true, ctx)
-				} else {
-					targets, errs = req.targets, req.errs
+					return errAutosaveAborted
 				}
+				targets, errs = req.targets, req.errs
 			case <-tickDone:
 				select {
 				case <-req.done:
 					if req.aborted {
-						targets, errs = a.snapshotAndQueue(true, ctx)
-					} else {
-						targets, errs = req.targets, req.errs
+						return errAutosaveAborted
 					}
+					targets, errs = req.targets, req.errs
 				default:
 					a.cancelFlushReq(req)
+					if err := ctx.Err(); err != nil {
+						return err
+					}
 					targets, errs = a.snapshotAndQueue(true, ctx)
 				}
 			case <-ctx.Done():
@@ -412,80 +419,103 @@ func (a *Autosave) stepMatch(flushOnly bool) {
 // background writing. When all is true, it returns the target sequence numbers
 // for every dirty, pending, or in-flight key plus any immediate snapshot errors.
 func (a *Autosave) snapshotAndQueue(all bool, flushCtx context.Context) (map[string]uint64, []error) {
-	now := a.clock()
-	a.mu.Lock()
-	var keys []string
-	for key, ks := range a.keys {
-		if !ks.dirty {
-			continue
-		}
-		if all || !now.Before(ks.dueAt) {
-			keys = append(keys, key)
-			ks.dirty = false
-		}
+	type snapshotErr struct {
+		key string
+		err error
 	}
-	if len(keys) > 0 {
-		a.recomputeNextDueLocked()
-	}
-	snapshotFn := a.Snapshot
-	onError := a.OnError
+	var (
+		targets  map[string]uint64
+		errs     []error
+		onError  func(string, error)
+		reported []snapshotErr
+	)
 
-	var targets map[string]uint64
-	if all {
-		targets = make(map[string]uint64, len(keys)+len(a.pending)+len(a.inFlight))
-		for k, seq := range a.inFlight {
-			targets[k] = seq
-		}
-		for k, pw := range a.pending {
-			targets[k] = pw.seq
-		}
-	}
-	a.mu.Unlock()
+	func() {
+		a.snapMu.Lock()
+		defer a.snapMu.Unlock()
 
-	if len(keys) == 0 {
-		return targets, nil
-	}
-	slices.Sort(keys)
-
-	var errs []error
-	for _, key := range keys {
-		var data []byte
-		var err error
-		if snapshotFn == nil {
-			err = errAutosaveNoSnapshot
-		} else {
-			data, err = snapshotFn(key)
-		}
-		if err != nil {
-			a.mu.Lock()
-			ks := a.ensureKeyLocked(key)
-			ks.dirty = true
-			ks.failures++
-			delay := a.backoff(ks.failures)
-			ks.retryAt = a.clock().Add(delay)
-			ks.dueAt = ks.retryAt
-			if a.nextDue.IsZero() || ks.dueAt.Before(a.nextDue) {
-				a.nextDue = ks.dueAt
-			}
-			a.mu.Unlock()
-			if onError != nil {
-				onError(key, err)
-			}
-			if all {
-				errs = append(errs, fmt.Errorf("gameserver: snapshot %q: %w", key, err))
-			}
-			continue
-		}
-
-		cloned := bytes.Clone(data)
+		now := a.clock()
 		a.mu.Lock()
-		a.nextSeq++
-		seq := a.nextSeq
-		if all {
-			targets[key] = seq
+		var keys []string
+		for key, ks := range a.keys {
+			if !ks.dirty {
+				continue
+			}
+			if all || !now.Before(ks.dueAt) {
+				keys = append(keys, key)
+				ks.dirty = false
+			}
 		}
-		a.enqueueWriteLocked(key, cloned, seq, flushCtx)
+		if len(keys) > 0 || !all {
+			a.recomputeNextDueLocked()
+		}
+		snapshotFn := a.Snapshot
+		onError = a.OnError
+
+		if all {
+			targets = make(map[string]uint64, len(keys)+len(a.pending)+len(a.inFlight))
+			for k, seq := range a.inFlight {
+				targets[k] = seq
+			}
+			for k, pw := range a.pending {
+				targets[k] = pw.seq
+				if pw.ctx != nil && pw.ctx != flushCtx {
+					if pw.ctx.Err() != nil {
+						pw.ctx = flushCtx
+					} else {
+						pw.ctx = nil
+					}
+				}
+			}
+		}
 		a.mu.Unlock()
+
+		if len(keys) == 0 {
+			return
+		}
+		slices.Sort(keys)
+
+		for _, key := range keys {
+			var data []byte
+			var err error
+			if snapshotFn == nil {
+				err = errAutosaveNoSnapshot
+			} else {
+				data, err = snapshotFn(key)
+			}
+			if err != nil {
+				a.mu.Lock()
+				ks := a.ensureKeyLocked(key)
+				ks.dirty = true
+				ks.failures++
+				delay := a.backoff(ks.failures)
+				ks.retryAt = a.clock().Add(delay)
+				ks.dueAt = ks.retryAt
+				a.recomputeNextDueLocked()
+				a.mu.Unlock()
+				reported = append(reported, snapshotErr{key: key, err: err})
+				if all {
+					errs = append(errs, fmt.Errorf("gameserver: snapshot %q: %w", key, err))
+				}
+				continue
+			}
+
+			cloned := bytes.Clone(data)
+			a.mu.Lock()
+			a.nextSeq++
+			seq := a.nextSeq
+			if all {
+				targets[key] = seq
+			}
+			a.enqueueWriteLocked(key, cloned, seq, flushCtx)
+			a.mu.Unlock()
+		}
+	}()
+
+	if onError != nil {
+		for _, se := range reported {
+			onError(se.key, se.err)
+		}
 	}
 	return targets, errs
 }
@@ -497,11 +527,15 @@ func (a *Autosave) enqueueWriteLocked(key string, data []byte, seq uint64, flush
 	if existing, ok := a.pending[key]; ok {
 		existing.data = data
 		existing.seq = seq
-		// Keep a flush context only if no background periodic write also wants this key.
+		// Keep a flush context only if it is the sole live flush waiting on this key.
 		if flushCtx == nil {
 			existing.ctx = nil
-		} else if existing.ctx != nil {
-			existing.ctx = flushCtx
+		} else if existing.ctx != nil && existing.ctx != flushCtx {
+			if existing.ctx.Err() != nil {
+				existing.ctx = flushCtx
+			} else {
+				existing.ctx = nil
+			}
 		}
 	} else {
 		a.pending[key] = &pendingWrite{data: data, seq: seq, ctx: flushCtx}
@@ -517,6 +551,7 @@ func (a *Autosave) runWriter() {
 	for {
 		a.mu.Lock()
 		if len(a.queue) == 0 {
+			a.queue = nil
 			a.writerRunning = false
 			a.mu.Unlock()
 			return
@@ -570,9 +605,7 @@ func (a *Autosave) runWriter() {
 				delay := a.backoff(ks.failures)
 				ks.retryAt = a.clock().Add(delay)
 				ks.dueAt = ks.retryAt
-				if a.nextDue.IsZero() || ks.dueAt.Before(a.nextDue) {
-					a.nextDue = ks.dueAt
-				}
+				a.recomputeNextDueLocked()
 			}
 			a.notifyWaitersLocked(key, pw.seq, err)
 		}
@@ -831,8 +864,14 @@ func (f *fileStore) Read(ctx context.Context, key string) ([]byte, error) {
 	if bakErr == nil && isValidSnapshotText(bak) {
 		return bak, nil
 	}
-	if errors.Is(err, os.ErrNotExist) && errors.Is(bakErr, os.ErrNotExist) {
-		return nil, fmt.Errorf("gameserver: read snapshot %q: %w", key, os.ErrNotExist)
+	if errors.Is(err, os.ErrNotExist) {
+		if errors.Is(bakErr, os.ErrNotExist) {
+			return nil, fmt.Errorf("gameserver: read snapshot %q: %w", key, os.ErrNotExist)
+		}
+		if bakErr != nil {
+			return nil, fmt.Errorf("gameserver: read backup snapshot %q: %w", key, bakErr)
+		}
+		return nil, fmt.Errorf("gameserver: read backup snapshot %q: %w", key, validateSnapshotText(bak))
 	}
 	if err != nil {
 		return nil, fmt.Errorf("gameserver: read snapshot %q: %w", key, err)

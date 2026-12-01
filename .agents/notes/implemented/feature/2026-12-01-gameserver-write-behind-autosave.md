@@ -24,7 +24,7 @@ Add `gameserver.Autosave`, `gameserver.Store`, and `gameserver.FileStore` in `pk
 - `pkg/save`'s `FileBackend` delegates staging, atomic backup/damaged writes, directory sync, stale temp cleanup, and slot-name validation to `internal/savefile`, keeping all `pkg/save` behavior and tests unchanged.
 - `gameserver.FileStore(dir)` writes each key as plain-text YAML or JSON via `savefile.WriteWithBackup`, keeping the previous valid copy as `<key>.bak`. `Write` refuses empty, binary (such as `encoding/gob`), or syntactically invalid YAML/JSON payloads before touching disk, and refuses invalid names, `.bak`/`.tmp` suffixes, and case-insensitive collisions. `Read` falls back to `<key>.bak` when the primary copy is missing, unreadable, or corrupt.
 
-Related: [Match async jobs return on the tick](2026-11-29-gameserver-async-jobs.md) provides general one-shot background jobs (`gameserver.Go` / `Match.Serial`) without dirty coalescing, backoff, or periodic snapshots; `Autosave` complements it for persistent world state and exposes `Flush(ctx)` for `OnStop` and future ordered drain hooks.
+Related: [Match async jobs return on the tick](2026-11-29-gameserver-async-jobs.md) provides general one-shot background jobs (`gameserver.Go` / `Match.Serial`) without dirty coalescing, backoff, or periodic snapshots; `Autosave` complements it for persistent world state and exposes `Flush(ctx)` for `OnStop` and [ordered server drain](2026-12-01-server-ordered-drain-1327.md).
 
 ## Alternatives considered
 

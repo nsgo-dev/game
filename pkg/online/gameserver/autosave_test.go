@@ -213,7 +213,7 @@ func TestAutosaveSnapshotBetweenTicksRace(t *testing.T) {
 	store := gameserver.FileStore(dir)
 	var snapCount atomic.Int32
 	as := &gameserver.Autosave{
-		Every: 15 * time.Millisecond,
+		Every: 25 * time.Millisecond,
 		Store: store,
 		Snapshot: func(_ string) ([]byte, error) {
 			snapCount.Add(1)
@@ -377,7 +377,7 @@ func TestAutosaveRetriesFailingStoreWithBackoffAndLatestWins(t *testing.T) {
 	state.Store(1)
 
 	as := &gameserver.Autosave{
-		Every: 15 * time.Millisecond,
+		Every: 25 * time.Millisecond,
 		Store: store,
 		Snapshot: func(_ string) ([]byte, error) {
 			return fmt.Appendf(nil, `{"state":%d}`, state.Load()), nil
@@ -431,8 +431,8 @@ func TestAutosaveRetriesFailingStoreWithBackoffAndLatestWins(t *testing.T) {
 	if len(attemptTimes) != 3 {
 		t.Fatalf("attempts = %d, want 3", len(attemptTimes))
 	}
-	// Second retry backoff (2*Every = 30ms) should be longer than first retry (Every = 15ms),
-	// allowing small scheduling slack.
+	// Second retry backoff (2*Every = 50ms) should be longer than first retry (Every = 25ms),
+	// well above Windows' 15.6ms timer granularity.
 	firstGap := attemptTimes[1].Sub(attemptTimes[0])
 	secondGap := attemptTimes[2].Sub(attemptTimes[1])
 	if secondGap < firstGap {
@@ -684,5 +684,237 @@ func TestFileStoreRefusesBinaryGobAndInvalidKeys(t *testing.T) {
 	}
 	if err := gameserver.FileStore("").Write(ctx, "world.yaml", validJSON); err == nil {
 		t.Error("FileStore(\"\").Write = nil, want error")
+	}
+}
+
+func TestAutosaveConcurrentFlushWaitsForInProgressSnapshot(t *testing.T) {
+	store := newMemoryStore()
+	snapStarted := make(chan struct{})
+	releaseSnap := make(chan struct{})
+	var inSnap atomic.Int32
+	var snapOnce sync.Once
+
+	as := &gameserver.Autosave{
+		Every: time.Hour,
+		Store: store,
+		Snapshot: func(key string) ([]byte, error) {
+			if inSnap.Add(1) > 1 {
+				t.Errorf("Snapshot invoked concurrently for %q", key)
+			}
+			defer inSnap.Add(-1)
+			snapOnce.Do(func() {
+				close(snapStarted)
+				<-releaseSnap
+			})
+			return []byte("version: 1\nworld: ok\n"), nil
+		},
+	}
+
+	as.MarkDirty("world.yaml")
+	flush1Done := make(chan error, 1)
+	go func() { flush1Done <- as.Flush(context.Background()) }()
+	<-snapStarted
+
+	// Second Flush arrives while Flush #1 is inside Snapshot (after clearing dirty
+	// and before enqueueing the write). It must NOT return nil before the write completes.
+	flush2Done := make(chan error, 1)
+	go func() { flush2Done <- as.Flush(context.Background()) }()
+
+	select {
+	case err := <-flush2Done:
+		close(releaseSnap)
+		t.Fatalf("second Flush returned prematurely (%v) while first Snapshot was still running", err)
+	case <-time.After(30 * time.Millisecond):
+	}
+
+	close(releaseSnap)
+	if err := <-flush1Done; err != nil {
+		t.Fatalf("flush1: %v", err)
+	}
+	if err := <-flush2Done; err != nil {
+		t.Fatalf("flush2: %v", err)
+	}
+	if _, err := store.Read(context.Background(), "world.yaml"); err != nil {
+		t.Fatalf("Read after concurrent flushes: %v", err)
+	}
+}
+
+func TestAutosaveCanceledFirstFlushDoesNotPoisonSecondFlush(t *testing.T) {
+	blockA := make(chan struct{})
+	aStarted := make(chan struct{}, 1)
+	store := newMemoryStore()
+	store.writeFn = func(ctx context.Context, key string, _ []byte) error {
+		if key == "a.yaml" {
+			select {
+			case aStarted <- struct{}{}:
+			default:
+			}
+			<-blockA
+			return nil
+		}
+		return ctx.Err()
+	}
+
+	as := &gameserver.Autosave{
+		Every: time.Hour,
+		Store: store,
+		Snapshot: func(key string) ([]byte, error) {
+			return fmt.Appendf(nil, "version: 1\nkey: %s\n", key), nil
+		},
+	}
+
+	// Queue a.yaml (blocks writer) and b.yaml (waits in pending) under a short-lived Flush #1.
+	as.MarkDirty("a.yaml")
+	as.MarkDirty("b.yaml")
+	ctx1, cancel1 := context.WithTimeout(context.Background(), 30*time.Millisecond)
+	defer cancel1()
+	if err := as.Flush(ctx1); !errors.Is(err, context.DeadlineExceeded) {
+		close(blockA)
+		t.Fatalf("flush1 err = %v, want context.DeadlineExceeded", err)
+	}
+	<-aStarted
+
+	// Flush #2 has a live context and waits for the still-pending b.yaml.
+	ctx2, cancel2 := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel2()
+	flush2Done := make(chan error, 1)
+	go func() { flush2Done <- as.Flush(ctx2) }()
+	time.Sleep(20 * time.Millisecond)
+
+	close(blockA)
+	if err := <-flush2Done; err != nil {
+		t.Fatalf("flush2 poisoned by expired flush1 context: %v", err)
+	}
+	if _, err := store.Read(context.Background(), "b.yaml"); err != nil {
+		t.Fatalf("b.yaml missing after flush2: %v", err)
+	}
+}
+
+func TestAutosaveFlushAbortedOnSnapshotPanic(t *testing.T) {
+	store := newMemoryStore()
+	var panicCount atomic.Int32
+	as := &gameserver.Autosave{
+		Every: time.Hour,
+		Store: store,
+		Snapshot: func(_ string) ([]byte, error) {
+			panic("snapshot boom")
+		},
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	started := make(chan struct{}, 1)
+	m := &gameserver.Match{
+		Name: "panic-snap",
+		Rate: 60,
+		Update: func(_ time.Duration) {
+			as.MarkDirty("world.yaml")
+			select {
+			case started <- struct{}{}:
+			default:
+			}
+		},
+	}
+	as.Attach(m)
+
+	runner := &gameserver.Runner{
+		Matches: []*gameserver.Match{m},
+		OnPanic: func(_ gameserver.Panic) gameserver.PanicAction {
+			panicCount.Add(1)
+			return gameserver.StopMatch
+		},
+	}
+	runDone := make(chan error, 1)
+	go func() { runDone <- runner.Run(ctx) }()
+	<-started
+
+	flushCtx, flushCancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer flushCancel()
+	err := as.Flush(flushCtx)
+	if err == nil {
+		t.Fatal("Flush returned nil when Snapshot panicked, want error")
+	}
+
+	cancel()
+	if err := <-runDone; err != nil {
+		t.Fatalf("Runner.Run: %v", err)
+	}
+	if got := panicCount.Load(); got != 1 {
+		t.Fatalf("OnPanic count = %d, want 1", got)
+	}
+}
+
+func TestAutosaveDrainIntegration(t *testing.T) {
+	dir := t.TempDir()
+	store := gameserver.FileStore(dir)
+	var tick atomic.Int32
+	as := &gameserver.Autosave{
+		Every: time.Hour,
+		Store: store,
+		Snapshot: func(_ string) ([]byte, error) {
+			return fmt.Appendf(nil, "version: 1\ntick: %d\n", tick.Load()), nil
+		},
+	}
+
+	runCtx, cancelRunner := context.WithCancel(context.Background())
+	ticked := make(chan struct{}, 1)
+	m := &gameserver.Match{
+		Name: "drain-world",
+		Rate: 100,
+		Update: func(_ time.Duration) {
+			tick.Add(1)
+			as.MarkDirty("world.yaml")
+			select {
+			case ticked <- struct{}{}:
+			default:
+			}
+		},
+		OnStop: func() {
+			flushCtx, flushCancel := context.WithTimeout(context.Background(), 2*time.Second)
+			defer flushCancel()
+			if err := as.Flush(flushCtx); err != nil {
+				t.Errorf("OnStop Flush: %v", err)
+			}
+		},
+	}
+	as.Attach(m)
+
+	runnerDone := make(chan error, 1)
+	go func() { runnerDone <- (&gameserver.Runner{Matches: []*gameserver.Match{m}}).Run(runCtx) }()
+	<-ticked
+
+	drain := &gameserver.Drain{Deadline: 2 * time.Second}
+	if err := drain.Run(context.Background(), func() {
+		cancelRunner()
+		if err := <-runnerDone; err != nil {
+			t.Errorf("Runner.Run: %v", err)
+		}
+	}); err != nil {
+		t.Fatalf("Drain.Run: %v", err)
+	}
+
+	raw, err := store.Read(context.Background(), "world.yaml")
+	if err != nil {
+		t.Fatalf("FileStore.Read after drain: %v", err)
+	}
+	want := fmt.Sprintf("version: 1\ntick: %d\n", tick.Load())
+	if string(raw) != want {
+		t.Fatalf("persisted snapshot = %q, want %q", raw, want)
+	}
+}
+
+func TestFileStoreReadMissingPrimaryWithCorruptBackupReturnsError(t *testing.T) {
+	dir := t.TempDir()
+	store := gameserver.FileStore(dir)
+	if err := os.WriteFile(filepath.Join(dir, "world.json.bak"), []byte(`{"corrupt`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	_, err := store.Read(context.Background(), "world.json")
+	if err == nil {
+		t.Fatal("Read returned nil for missing primary + corrupt backup, want error")
+	}
+	if errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("Read returned os.ErrNotExist (%v) when corrupt backup exists, want corruption error", err)
 	}
 }
