@@ -97,13 +97,13 @@ func TestRegistryRegisterLookupCommandsRunAndConcurrency(t *testing.T) {
 	reg := admin.NewRegistry()
 	noop := func(context.Context, []string) (string, error) { return "", nil }
 	for name, err := range map[string]error{
-		"empty name":      reg.Register("  ", "h", admin.PermServerRead, noop),
-		"space in name":   reg.Register("tables reload", "h", admin.PermServerRead, noop),
-		"nil fn":          reg.Register("ok", "h", admin.PermServerRead, nil),
-		"bad permission":  reg.Register("ok", "h", "not_a_permission", noop),
-		"wildcard perm":   reg.Register("ok", "h", "server.*", noop),
-		"uppercase perm":  reg.Register("ok", "h", "Server.read", noop),
-		"trailing dot":    reg.Register("ok", "h", "server.read.", noop),
+		"empty name":     reg.Register("  ", "h", admin.PermServerRead, noop),
+		"space in name":  reg.Register("tables reload", "h", admin.PermServerRead, noop),
+		"nil fn":         reg.Register("ok", "h", admin.PermServerRead, nil),
+		"bad permission": reg.Register("ok", "h", "not_a_permission", noop),
+		"wildcard perm":  reg.Register("ok", "h", "server.*", noop),
+		"uppercase perm": reg.Register("ok", "h", "Server.read", noop),
+		"trailing dot":   reg.Register("ok", "h", "server.read.", noop),
 	} {
 		if err == nil {
 			t.Errorf("%s: Register succeeded, want error", name)

@@ -236,6 +236,11 @@ func (h *commandHTTP) serveRun(w http.ResponseWriter, r *http.Request) {
 	}
 	var extra any
 	if err := dec.Decode(&extra); err != io.EOF {
+		if _, tooLarge := errors.AsType[*http.MaxBytesError](err); tooLarge {
+			h.recordRun(r, p, r.URL.Path, "", "", nil, "", http.StatusRequestEntityTooLarge, errors.New("request body too large"))
+			writeError(w, http.StatusRequestEntityTooLarge, "request_too_large")
+			return
+		}
 		h.recordRun(r, p, r.URL.Path, "", "", nil, "", http.StatusBadRequest, errors.New("unexpected trailing data"))
 		writeError(w, http.StatusBadRequest, "bad_request")
 		return

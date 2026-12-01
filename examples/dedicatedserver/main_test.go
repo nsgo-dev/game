@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/nsgo-dev/game/pkg/online/admin"
+	"github.com/nsgo-dev/game/pkg/online/audit"
 	"github.com/nsgo-dev/game/pkg/online/gameserver"
 	"github.com/nsgo-dev/game/pkg/online/netplay"
 )
@@ -309,5 +310,21 @@ func TestServeWithAdminListenerRunsBuiltInCommandsAndDrain(t *testing.T) {
 		}
 	case <-time.After(5 * time.Second):
 		t.Fatal("server did not stop after drain command")
+	}
+
+	// Verify the admin listener flushed shutdown audit records before returning.
+	page, err := audit.Read(filepath.Join(dir, "audit"), audit.Query{Action: admin.ActionCommandRun})
+	if err != nil {
+		t.Fatalf("audit.Read: %v", err)
+	}
+	var sawDrain bool
+	for _, rec := range page.Records {
+		if rec.Actor == "op:ops" && rec.Subject == "command:drain" {
+			sawDrain = true
+			break
+		}
+	}
+	if !sawDrain {
+		t.Fatalf("flushed audit log missing command:drain record: %+v", page.Records)
 	}
 }
