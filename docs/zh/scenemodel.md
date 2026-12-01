@@ -71,7 +71,14 @@ if err != nil {
 }
 ```
 
-`Build` 像 `sceneformat.BuildNodes3D` 一样构建图层和对象，然后为每个对象补上外观、光源、相机与场景环境。它通过 `ModelResolver` 加载模型，就像 `sceneformat.Build` 通过 `MaterialResolver` 加载材质；有对象指定 `gridMap` 文件时，解析器还必须是 `GridMapResolver`；有对象指定材质文件时，还必须是 `sceneformat.MaterialResolver`；材质文件指定纹理时还必须是 `ImageResolver`；读取模型 LOD 边车时还可使用 `ImportSettingsResolver`；当 `environment.sky.kind` 为 `hdr` 时还必须是 `HDRResolver`。`Assets` 基于项目的文件同时实现这六者：模型用 `gltf.LoadFS` 加载，网格地图用 `world3d.ParseGridMapWith` 加载，材质文件通过 `resource.Library` 加载，图片按 PNG 或 JPEG 解码，边车用 `importsettings.Parse` 解析，Radiance HDR 天空通过 `render3d.DecodeHDR` 解码，每个只加载一次。实例化或继承了其他场景的场景必须先经过 `sceneformat.Resolve`。出现任何错误时（例如模型无法加载、HDR 天空解码失败、模型里没有 `modelNode` 指定的节点，或网格地图引用了不存在的瓦片），`Build` 返回带有图层和对象的错误，并且不改动父节点。
+`Build` 像 `sceneformat.BuildNodes3D` 一样构建图层和对象，然后为每个对象补上外观、光源、相机与场景环境。它通过 `ModelResolver` 加载模型，就像 `sceneformat.Build` 通过 `MaterialResolver` 加载材质；有对象指定 `gridMap` 文件时，解析器还必须是 `GridMapResolver`；有对象指定材质文件时，还必须是 `sceneformat.MaterialResolver`；材质文件指定纹理时还必须是 `ImageResolver`；读取模型 LOD 边车时还可使用 `ImportSettingsResolver`；当 `environment.sky.kind` 为 `hdr` 时还必须是 `HDRResolver`；加载烘焙光照探针网格时需实现 `LightProbeGridResolver`；构建预制体或实例化其他场景的对象时还需实现 `sceneformat.SceneResolver`。`Assets` 基于项目的文件同时实现这八者：模型用 `gltf.LoadFS` 加载，场景与预制体用 `sceneformat.ParseWith` 解析，网格地图用 `world3d.ParseGridMapWith` 加载，材质文件通过 `resource.Library` 加载，图片按 PNG 或 JPEG 解码，边车用 `importsettings.Parse` 解析，Radiance HDR 天空通过 `render3d.DecodeHDR` 解码，光照探针网格通过 `render3d.LoadLightProbeGridFS` 加载，每个只加载一次，并在多次构建间共享已解码的 glTF 与材质 `*Texture`。传给 `Build` 的场景如果实例化或继承了其他场景，必须先经过 `sceneformat.Resolve`。出现任何错误时（例如模型无法加载、HDR 天空解码失败、模型里没有 `modelNode` 指定的节点，或网格地图引用了不存在的瓦片），`Build` 返回带有图层和对象的错误，并且不改动父节点。
+
+若要在运行时复用同一个 `Assets` 缓存构建单个对象或预制体子树：
+
+- `BuildObject(o *sceneformat.ObjectDoc, parent *scene3d.Node, models ModelResolver) (*Built, error)` 将单个对象（及其 `Children`，当 `models` 实现 `sceneformat.SceneResolver` 时自动解析 `ObjectDoc.Scene`）直接挂接到 `parent` 下，不额外包裹图层节点。
+- `BuildPrefab(path string, parent *scene3d.Node, models ModelResolver) (*Built, error)` 通过 `sceneformat.SceneResolver`（`Assets` 已实现）读取预制体场景 YAML 文件（例如 `"prefabs/projectile.scene.yaml"`），自动解析嵌套场景实例与继承关系，并将子树构建在 `parent` 下。
+
+两者在失败时都不会改动 `parent`，并会在构建出的部件上记录规范的网格、材质与纹理键，供 `Renderer.Add` 复用已经常驻的 GPU 资源。
 
 结果 `Built` 包含图层和对象的节点（`Layers`、`Objects`）、按对象 ID 索引的已构建 `*world3d.GridMap`（`GridMaps`）、已构建的遮挡体（`Occluders`）、`Drawables`，以及 3D 光源（`Lights`）、3D 相机（`Cameras`）和构建好的场景环境（`Environment`：天空立方体贴图或清屏色、预滤波 IBL 与球谐辐照度、雾效、曝光与色调映射）：每个会绘制内容的节点，可能是对象的节点、为其模型的某个节点创建的节点，或为其网格地图的瓦片实例创建的子节点。`Built.ActiveCamera(aspect)` 为当前可见的 3D 相机（`current: true`，或第一个可见 3D 相机）生成 `scene3d.Camera`，`Built.SceneLights()` 将可见光源拆分为 `render3d.LightRig`（环境光、方向光以及位于 0 号槽位的阴影点光/聚光）与其余所有可见点光/聚光的 `[]render3d.ClusterLight` 切片，`Built.LightRig()` 与 `Built.LightRigNear(cameraPos)` 将可见光源打包进单个 `render3d.LightRig`（保留 0 号阴影光源，超出上限时优先选取距离相机最近的光源），`Built.HasSceneLighting()` 报告场景是否定义了自己的光源或环境。每个 drawable 列出它的 `Parts`，每个 glTF 三角形图元一个，基本形体则只有一个，包含节点空间中的三角形 `Mesh` 和它的 `Material`。绘制相同几何体的部件共用一个 `MeshID`，材质相同的部件共用一个 `MaterialID`，因此渲染器只需上传一次。每个绘制节点的 `LocalBounds` 由它的几何体设置，它的 `*Drawable` 存放在附件 `scenemodel.AttachmentKey` 下，拾取或编辑器可以借此找到节点画的是什么。
 
@@ -110,6 +117,34 @@ pass.End()
 `SetShading` 切换 `Draw` 对部件的着色方式：默认的 `ShadingLit`，或 `ShadingUnlit`，后者以每个表面带纹理的基础色加自发光色绘制、不考虑光源，就像编辑器的无光照视图那样；它的管线在第一次切换到它时创建。
 
 `SetGPUTimer(timer)` 为渲染器挂接 [`*render3d.GPUTimer`](render3d.md#渲染统计gpu-计时与-gpu-预算)：`PrepareScene` / `Prepare` 会推进计时器并用最近完成的 GPU 帧填充 `RenderStats.GPUMs` 与 `RenderStats.Passes`，`RecordShadows` 将阴影通道标注为 `"shadows"`，而 `RecordScene(frame, desc)` 会依次录制阴影及 `"sky"`、`"opaque"`、`"transparent"` 通道（未挂接计时器时则保持单主通道）。若需自行管理渲染通道边界，也可分别调用 `DrawOpaque` 与 `DrawTransparent`。
+
+### 运行时动态添加与移除 3D 对象
+
+`Renderer.Add(b *Built) (Handle, error)` 将运行时构建的对象或预制体（来自 `BuildObject`、`BuildPrefab` 或 `Build`）注册到正在运行的渲染器中，`Renderer.Remove(h Handle)` 将其移除：
+
+```go
+// 在运行中的世界里生成一个投射物预制体：
+projNode := scene3d.NewNode("bolt_1")
+projNode.Local.Pos = muzzlePos
+_ = world.Root().AddChild(projNode)
+projBuilt, err := scenemodel.BuildPrefab("prefabs/projectile.scene.yaml", projNode, assets)
+if err != nil {
+	return err
+}
+handle, err := r.Add(projBuilt)
+if err != nil {
+	world.Root().RemoveChild(projNode)
+	return err
+}
+
+// 命中或过期后移除：
+r.Remove(handle)
+world.Root().RemoveChild(projNode)
+```
+
+- **共享 GPU 资源与引用计数**：`Renderer` 跨初始 `Built` 与所有动态 `Add` 的 `Handle` 对网格、纹理、采样器和材质绑定组去重，键与 `Build` 分配 `MeshID`、`MaterialID` 所用的基本形体、模型路径、材质与纹理键一致。再生成一个已常驻模型的实例不会重复上传网格或纹理；调用 `Remove` 会立即释放该实例的每部件 uniform 缓冲与绑定组，并在最后一个使用者离开时释放共享网格、纹理、采样器与材质绑定组。
+- **配合 `render3d.Uploader` 非阻塞上传**：设置 `RendererOptions.Uploader` 可将新出现的网格和纹理按每帧字节预算分帧流式上传，避免生成大型预制体时卡顿。`Add` 会立即返回，待 `Uploader.Step()` 完成全部必需上传后 `Handle.Ready()` 变为 `true`（未配置上传器或所需资源已常驻时立刻为 `true`）。`Handle.Err()` 返回异步上传错误；在完成前调用 `Remove` 会取消不再被其他句柄等待的在途上传。
+- **句柄安全与实时统计**：对零值、已移除、来自其他渲染器或渲染器已关闭后的 `Handle` 调用 `Remove` 均安全且幂等。`Renderer.DrawableCount()` 与 `RenderStats`（`TotalItems`、`BufferBytes`、`TextureBytes`）实时反映存活绘制对象与常驻 GPU 内存，且在没有增删对象的稳态帧中零分配。
 
 ### 各目标平台光源上限
 

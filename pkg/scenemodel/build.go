@@ -62,6 +62,10 @@ type Texture struct {
 	Sampler render3d.SamplerOptions
 	// Mipmaps reports whether the sampler filters between mip levels, so the image needs a mip chain.
 	Mipmaps bool
+
+	// key is the canonical texture cache key set by Build/BuildObject/BuildPrefab
+	// so Renderer shares GPU textures across dynamically added Built instances.
+	key textureKey
 }
 
 // Part is one piece of geometry a node draws with one material.
@@ -79,6 +83,11 @@ type Part struct {
 
 	// lodLevels is the prebuilt render3d.LODLevel slice for AppendDrawItems so frame submission does not allocate.
 	lodLevels []render3d.LODLevel
+	// meshKey and materialKey carry the canonical resource keys assigned by
+	// Build/BuildObject/BuildPrefab so Renderer shares GPU meshes and materials
+	// across dynamically added Built instances.
+	meshKey     meshKey
+	materialKey materialKey
 }
 
 // Drawable is a node that draws geometry: an object's node, or a node Build made for a node of the object's model.
@@ -143,20 +152,7 @@ func Build(doc *sceneformat.SceneDoc, parent *scene3d.Node, models ModelResolver
 	if err != nil {
 		return nil, err
 	}
-	b := &builder{
-		built:         &Built{Nodes3D: *nodes, GridMaps: make(map[string]*world3d.GridMap), CSGColliders: make(map[string]*physics3d.TriMeshCollider), Environment: env},
-		models:        models,
-		docs:          make(map[string]*gltf.Document),
-		gridMaps:      make(map[string]*world3d.GridMapDoc),
-		sidecars:      make(map[string]*importsettings.File),
-		sidecarLoaded: make(map[string]bool),
-		meshIDs:       make(map[meshKey]uint32),
-		matIDs:        make(map[materialKey]uint32),
-		gltfMats:      make(map[materialKey]Material),
-		fileMats:      make(map[string]Material),
-		textures:      make(map[textureKey]*Texture),
-		fileTexts:     make(map[string]*Texture),
-	}
+	b := newBuilder(&Built{Nodes3D: *nodes, GridMaps: make(map[string]*world3d.GridMap), CSGColliders: make(map[string]*physics3d.TriMeshCollider), Environment: env}, models)
 	b.initCSGIndex(doc)
 	for li := range doc.Layers {
 		l := &doc.Layers[li]
@@ -187,9 +183,155 @@ func Build(doc *sceneformat.SceneDoc, parent *scene3d.Node, models ModelResolver
 	return b.built, nil
 }
 
-// meshKey identifies a mesh's geometry: a primitive shape by name, or a glTF primitive by its document, mesh and primitive index and the UV set its base color texture reads.
+// BuildObject builds one scene object o (and any child objects in o.Children) into a 3D node subtree attached directly under parent, sharing the model, material and texture caches of models (such as an *Assets).
+//
+// Like Build, it resolves primitives (ObjectDoc.Mesh), glTF models (ObjectDoc.Model, ModelNode, ModelMesh), grid maps (ObjectDoc.GridMap), material overrides (ObjectDoc.Material), LODs, occluders, lights, cameras and probes. When o (or a descendant) instances another scene file via ObjectDoc.Scene, models must implement sceneformat.SceneResolver (as Assets does) and BuildObject resolves it automatically.
+//
+// Unlike Build, BuildObject attaches o's node directly as a child of parent without a wrapper layer node; Built.Objects maps o.ID and each descendant object ID to its node. On any error, BuildObject leaves parent unchanged.
+func BuildObject(o *sceneformat.ObjectDoc, parent *scene3d.Node, models ModelResolver) (*Built, error) {
+	if parent == nil {
+		return nil, scene3d.ErrNilNode
+	}
+	if o == nil {
+		return nil, errors.New("scenemodel: nil ObjectDoc")
+	}
+	wrapper := &sceneformat.SceneDoc{
+		Version: sceneformat.CurrentVersion,
+		Layers: []sceneformat.LayerDoc{{
+			Name:    "object",
+			Objects: []sceneformat.ObjectDoc{*o},
+		}},
+	}
+	if err := sceneformat.Validate(wrapper); err != nil {
+		return nil, err
+	}
+	resolved := wrapper.RefersToScenes()
+	if resolved {
+		sr, ok := models.(sceneformat.SceneResolver)
+		if !ok {
+			return nil, fmt.Errorf("scenemodel: object %q instances a scene and requires a ModelResolver that is also a sceneformat.SceneResolver", o.ID)
+		}
+		var err error
+		wrapper, err = sceneformat.Resolve(wrapper, sr)
+		if err != nil {
+			return nil, err
+		}
+	}
+	rootObj := &wrapper.Layers[0].Objects[0]
+	staging := scene3d.NewNode("")
+	nodes := sceneformat.Nodes3D{
+		Layers:  make(map[string]*scene3d.Node),
+		Objects: make(map[string]*scene3d.Node),
+	}
+	var linkErr error
+	sceneformat.WalkObjects(wrapper.Layers[0].Objects, func(obj, po *sceneformat.ObjectDoc) bool {
+		n := scene3d.NewNode(obj.ID)
+		n.Local = sceneformat.ObjectLocalTransform3D(obj)
+		if obj == rootObj && !resolved {
+			// Preserve the caller's *ObjectDoc pointer as UserData when not rewritten by Resolve.
+			n.UserData = o
+		} else {
+			n.UserData = obj
+		}
+		nodes.Objects[obj.ID] = n
+		under := staging
+		if po != nil {
+			under = nodes.Objects[po.ID]
+		}
+		if err := under.AddChild(n); err != nil {
+			linkErr = fmt.Errorf("scenemodel: object %q: %w", obj.ID, err)
+			return false
+		}
+		return true
+	})
+	if linkErr != nil {
+		return nil, linkErr
+	}
+	b := newBuilder(&Built{Nodes3D: nodes, GridMaps: make(map[string]*world3d.GridMap), CSGColliders: make(map[string]*physics3d.TriMeshCollider)}, models)
+	b.initCSGIndex(wrapper)
+	var objErr error
+	sceneformat.WalkObjects(wrapper.Layers[0].Objects, func(obj, po *sceneformat.ObjectDoc) bool {
+		if err := b.object(obj, po, nodes.Objects[obj.ID]); err != nil {
+			objErr = fmt.Errorf("scenemodel: object %q: %w", obj.ID, err)
+			return false
+		}
+		return true
+	})
+	if objErr != nil {
+		return nil, objErr
+	}
+	// Move the finished object subtree under parent last, so a failure above leaves parent untouched.
+	roots := staging.Children()
+	for i, rn := range roots {
+		if err := parent.AddChild(rn); err != nil {
+			for _, moved := range roots[:i] {
+				parent.RemoveChild(moved)
+			}
+			return nil, fmt.Errorf("scenemodel: object %q: %w", rn.Name, err)
+		}
+	}
+	b.finalizeCSGColliders()
+	b.built.Meshes, b.built.Materials = len(b.meshIDs), len(b.matIDs)
+	return b.built, nil
+}
+
+// BuildPrefab loads the prefab scene file at path through models (which must implement sceneformat.SceneResolver, as Assets does), resolves any nested scene instances or inheritance, and builds its 3D node subtree under parent while sharing models' caches (models, materials, textures, scenes).
+//
+// Pass the returned *Built to Renderer.Add to draw the spawned prefab instance on the next frame (reusing already-uploaded GPU meshes and textures) and pass the returned Handle to Renderer.Remove when freeing it. On any error, BuildPrefab leaves parent unchanged.
+func BuildPrefab(path string, parent *scene3d.Node, models ModelResolver) (*Built, error) {
+	if parent == nil {
+		return nil, scene3d.ErrNilNode
+	}
+	if path == "" {
+		return nil, errors.New("scenemodel: empty prefab path")
+	}
+	sr, ok := models.(sceneformat.SceneResolver)
+	if !ok {
+		return nil, fmt.Errorf("scenemodel: prefab %q requires a ModelResolver that is also a sceneformat.SceneResolver", path)
+	}
+	doc, err := sr.Scene(path)
+	if err != nil {
+		return nil, fmt.Errorf("scenemodel: prefab %q: %w", path, err)
+	}
+	if doc == nil {
+		return nil, fmt.Errorf("scenemodel: prefab %q: the SceneResolver returned no document", path)
+	}
+	if doc.RefersToScenes() {
+		doc, err = sceneformat.Resolve(doc, sr)
+		if err != nil {
+			return nil, fmt.Errorf("scenemodel: prefab %q: %w", path, err)
+		}
+	}
+	built, err := Build(doc, parent, models)
+	if err != nil {
+		return nil, fmt.Errorf("scenemodel: prefab %q: %w", path, err)
+	}
+	return built, nil
+}
+
+func newBuilder(built *Built, models ModelResolver) *builder {
+	assets, _ := models.(*Assets)
+	return &builder{
+		built:         built,
+		models:        models,
+		assets:        assets,
+		docs:          make(map[string]*gltf.Document),
+		gridMaps:      make(map[string]*world3d.GridMapDoc),
+		sidecars:      make(map[string]*importsettings.File),
+		sidecarLoaded: make(map[string]bool),
+		meshIDs:       make(map[meshKey]uint32),
+		matIDs:        make(map[materialKey]uint32),
+		gltfMats:      make(map[materialKey]Material),
+		fileMats:      make(map[string]Material),
+		textures:      make(map[textureKey]*Texture),
+		fileTexts:     make(map[string]*Texture),
+	}
+}
+
+// meshKey identifies a mesh's geometry: a primitive shape by name, or a glTF primitive by its model path (or document when path is empty), mesh and primitive index, morph weights and the UV set its base color texture reads.
 type meshKey struct {
 	primitive string
+	modelPath string
 	doc       *gltf.Document
 	mesh      int
 	prim      int
@@ -199,26 +341,54 @@ type meshKey struct {
 	weights string
 	// csgHash identifies a baked CSG submesh by its subtree hash and prim (material ID).
 	csgHash [32]byte
+	valid   bool
 }
 
-// materialKey identifies a material: a glTF material by document and index (-1 for the glTF default), a material file by path, or the primitives' default.
+// materialKey identifies a material: a glTF material by model path (or document) and index (-1 for the glTF default), a material file by path, or the primitives' default.
 type materialKey struct {
-	doc   *gltf.Document
-	index int
-	file  string
+	modelPath string
+	doc       *gltf.Document
+	index     int
+	file      string
+	valid     bool
 }
 
-// textureKey identifies a glTF image sampled with one sampler.
+// textureKey identifies a glTF image sampled with one sampler, or a material file's texture image by path.
 type textureKey struct {
-	doc     *gltf.Document
-	image   int
-	sampler int
+	modelPath string
+	doc       *gltf.Document
+	image     int
+	sampler   int
+	file      string
+	valid     bool
+}
+
+func makeGLTFTextureKey(modelPath string, doc *gltf.Document, imgIdx, sampIdx int) textureKey {
+	if modelPath != "" {
+		return textureKey{modelPath: modelPath, image: imgIdx, sampler: sampIdx, valid: true}
+	}
+	return textureKey{doc: doc, image: imgIdx, sampler: sampIdx, valid: true}
+}
+
+func makeGLTFMeshKey(modelPath string, doc *gltf.Document, meshIdx, primIdx, uvFrom int, weights string) meshKey {
+	if modelPath != "" {
+		return meshKey{modelPath: modelPath, mesh: meshIdx, prim: primIdx, uvFrom: uvFrom, weights: weights, valid: true}
+	}
+	return meshKey{doc: doc, mesh: meshIdx, prim: primIdx, uvFrom: uvFrom, weights: weights, valid: true}
+}
+
+func makeGLTFMaterialKey(modelPath string, doc *gltf.Document, matIdx int) materialKey {
+	if modelPath != "" {
+		return materialKey{modelPath: modelPath, index: matIdx, valid: true}
+	}
+	return materialKey{doc: doc, index: matIdx, valid: true}
 }
 
 // builder holds what one Build has loaded so far.
 type builder struct {
 	built         *Built
 	models        ModelResolver
+	assets        *Assets
 	docs          map[string]*gltf.Document
 	gridMaps      map[string]*world3d.GridMapDoc
 	sidecars      map[string]*importsettings.File
@@ -265,11 +435,12 @@ func (b *builder) object(o, parentObj *sceneformat.ObjectDoc, n *scene3d.Node) e
 		if err != nil {
 			return err
 		}
-		mat, matID, err := b.primitiveMaterial(o.Material)
+		mat, matID, matKey, err := b.primitiveMaterial(o.Material)
 		if err != nil {
 			return err
 		}
-		b.attach(o.ID, n, []Part{{Mesh: mesh, MeshID: b.meshID(meshKey{primitive: o.Mesh, uvFrom: -1}), Material: mat, MaterialID: matID}})
+		mk := meshKey{primitive: o.Mesh, uvFrom: -1, valid: true}
+		b.attach(o.ID, n, []Part{{Mesh: mesh, MeshID: b.meshID(mk), Material: mat, MaterialID: matID, meshKey: mk, materialKey: matKey}})
 	case o.Model != "":
 		if err := b.model(o, n); err != nil {
 			return err
@@ -303,9 +474,10 @@ func (b *builder) shape(name string) (render3d.Mesh, error) {
 var defaultPrimitiveMaterial = Material{BaseColor: math3d.Vec4{X: 1, Y: 1, Z: 1, W: 1}, Roughness: 1, AlphaMode: render3d.AlphaOpaque, AlphaCutoff: 0.5}
 
 // primitiveMaterial returns the material of a primitive shape whose object names the material file path, or "" for none.
-func (b *builder) primitiveMaterial(path string) (Material, uint32, error) {
+func (b *builder) primitiveMaterial(path string) (Material, uint32, materialKey, error) {
 	if path == "" {
-		return defaultPrimitiveMaterial, b.materialID(materialKey{index: -1}), nil
+		k := materialKey{index: -1, valid: true}
+		return defaultPrimitiveMaterial, b.materialID(k), k, nil
 	}
 	return b.fileMaterial(path)
 }
@@ -365,7 +537,7 @@ func (b *builder) model(o *sceneformat.ObjectDoc, n *scene3d.Node) error {
 			b.built.LODHysteresis = sidecar.Model.LODHysteresis
 		}
 	}
-	g := gltfObject{builder: b, doc: doc, object: o.ID, override: o.Material, sidecarLODs: sidecarLODs}
+	g := gltfObject{builder: b, doc: doc, modelPath: o.Model, object: o.ID, override: o.Material, sidecarLODs: sidecarLODs}
 	if len(sidecarLODs) > 0 && hasExplicitLODTargets(sidecarLODs) {
 		return g.buildExplicitSidecarLODs(o, n, sidecarLODs)
 	}
@@ -485,7 +657,7 @@ func (b *builder) gridMap(o *sceneformat.ObjectDoc, n *scene3d.Node) error {
 	}
 
 	batches := gm.BuildInstances(nil, nil)
-	g := gltfObject{builder: b, doc: gltfDoc, object: o.ID, override: o.Material}
+	g := gltfObject{builder: b, doc: gltfDoc, modelPath: gdoc.MeshLibrary, object: o.ID, override: o.Material}
 	for _, batch := range batches {
 		mi := int(batch.MeshID)
 		if mi < 0 || mi >= len(gltfDoc.Meshes) {
@@ -646,8 +818,9 @@ func sceneRoots(doc *gltf.Document) []int {
 // gltfObject builds the glTF nodes of one object's model.
 type gltfObject struct {
 	*builder
-	doc    *gltf.Document
-	object string
+	doc       *gltf.Document
+	modelPath string
+	object    string
 	// override is the material file that replaces the model's materials, or "".
 	override string
 	// sidecarLODs holds threshold-only LOD entries from the model's *.import.yaml sidecar, if any.
@@ -714,11 +887,12 @@ func (g *gltfObject) meshParts(mi int, weights []float32) ([]Part, error) {
 		}
 		var mat Material
 		var matID uint32
+		var matKey materialKey
 		var err error
 		if g.override != "" {
-			mat, matID, err = g.fileMaterial(g.override)
+			mat, matID, matKey, err = g.fileMaterial(g.override)
 		} else {
-			mat, matID, err = g.gltfMaterial(prim.Material)
+			mat, matID, matKey, err = g.gltfMaterial(prim.Material)
 		}
 		if err != nil {
 			return nil, fmt.Errorf("mesh %d (%q) primitive %d: %w", mi, gm.Name, pi, err)
@@ -731,15 +905,16 @@ func (g *gltfObject) meshParts(mi int, weights []float32) ([]Part, error) {
 				uvRef, uvFrom = ref, prim.Material
 			}
 		}
-		key := meshKey{doc: g.doc, mesh: mi, prim: pi, uvFrom: uvFrom}
+		var weightKey string
 		if len(prim.Targets) > 0 && anyNonZero(weights) {
-			key.weights = fmt.Sprint(weights)
+			weightKey = fmt.Sprint(weights)
 		}
+		key := makeGLTFMeshKey(g.modelPath, g.doc, mi, pi, uvFrom, weightKey)
 		mesh, err := g.primitiveMesh(prim, uvRef, weights)
 		if err != nil {
 			return nil, fmt.Errorf("mesh %d (%q) primitive %d: %w", mi, gm.Name, pi, err)
 		}
-		parts = append(parts, Part{Mesh: mesh, MeshID: g.meshID(key), Material: mat, MaterialID: matID})
+		parts = append(parts, Part{Mesh: mesh, MeshID: g.meshID(key), Material: mat, MaterialID: matID, meshKey: key, materialKey: matKey})
 	}
 	return parts, nil
 }
@@ -853,24 +1028,24 @@ func flatShaded(m render3d.Mesh) render3d.Mesh {
 }
 
 // gltfMaterial returns the glTF material mi of the model, or glTF's default material for -1.
-func (g *gltfObject) gltfMaterial(mi int) (Material, uint32, error) {
+func (g *gltfObject) gltfMaterial(mi int) (Material, uint32, materialKey, error) {
 	if mi < 0 || mi >= len(g.doc.Materials) {
 		mi = -1
 	}
-	key := materialKey{doc: g.doc, index: mi}
+	key := makeGLTFMaterialKey(g.modelPath, g.doc, mi)
 	if m, ok := g.gltfMats[key]; ok {
-		return m, g.materialID(key), nil
+		return m, g.materialID(key), key, nil
 	}
 	m := Material{BaseColor: math3d.Vec4{X: 1, Y: 1, Z: 1, W: 1}, Metallic: 1, Roughness: 1, AlphaMode: render3d.AlphaOpaque, AlphaCutoff: 0.5}
 	if mi >= 0 {
 		gm := &g.doc.Materials[mi]
 		mode, err := render3d.AlphaModeFromGLTF(gm.AlphaMode)
 		if err != nil {
-			return Material{}, 0, err
+			return Material{}, 0, materialKey{}, err
 		}
 		strength, err := gm.EmissiveStrength()
 		if err != nil {
-			return Material{}, 0, err
+			return Material{}, 0, materialKey{}, err
 		}
 		m = Material{
 			BaseColor:   gm.BaseColorFactor,
@@ -884,43 +1059,67 @@ func (g *gltfObject) gltfMaterial(mi int) (Material, uint32, error) {
 		if gm.BaseColorTexture != nil {
 			tex, err := g.gltfTexture(gm.BaseColorTexture.TextureIndex)
 			if err != nil {
-				return Material{}, 0, fmt.Errorf("material %d (%q) base color texture: %w", mi, gm.Name, err)
+				return Material{}, 0, materialKey{}, fmt.Errorf("material %d (%q) base color texture: %w", mi, gm.Name, err)
 			}
 			m.BaseColorTexture = tex
 		}
 		if gm.MetallicRoughnessTexture != nil {
 			m.MetallicRoughnessTexture, err = g.gltfTexture(gm.MetallicRoughnessTexture.TextureIndex)
 			if err != nil {
-				return Material{}, 0, fmt.Errorf("material %d (%q) metallic-roughness texture: %w", mi, gm.Name, err)
+				return Material{}, 0, materialKey{}, fmt.Errorf("material %d (%q) metallic-roughness texture: %w", mi, gm.Name, err)
 			}
 		}
 		if gm.NormalTexture != nil {
 			m.NormalTexture, err = g.gltfTexture(gm.NormalTexture.TextureIndex)
 			if err != nil {
-				return Material{}, 0, fmt.Errorf("material %d (%q) normal texture: %w", mi, gm.Name, err)
+				return Material{}, 0, materialKey{}, fmt.Errorf("material %d (%q) normal texture: %w", mi, gm.Name, err)
 			}
 			m.NormalScale = gm.NormalTexture.Scale
 		}
 		if gm.OcclusionTexture != nil {
 			m.OcclusionTexture, err = g.gltfTexture(gm.OcclusionTexture.TextureIndex)
 			if err != nil {
-				return Material{}, 0, fmt.Errorf("material %d (%q) occlusion texture: %w", mi, gm.Name, err)
+				return Material{}, 0, materialKey{}, fmt.Errorf("material %d (%q) occlusion texture: %w", mi, gm.Name, err)
 			}
 			m.OcclusionStrength = gm.OcclusionTexture.Strength
 		}
 		if gm.EmissiveTexture != nil {
 			m.EmissiveTexture, err = g.gltfTexture(gm.EmissiveTexture.TextureIndex)
 			if err != nil {
-				return Material{}, 0, fmt.Errorf("material %d (%q) emissive texture: %w", mi, gm.Name, err)
+				return Material{}, 0, materialKey{}, fmt.Errorf("material %d (%q) emissive texture: %w", mi, gm.Name, err)
 			}
 		}
 	}
 	g.gltfMats[key] = m
-	return m, g.materialID(key), nil
+	return m, g.materialID(key), key, nil
+}
+
+// decodeGLTFTexture decodes the image and sampler of one glTF texture entry.
+func decodeGLTFTexture(doc *gltf.Document, t *gltf.Texture, key textureKey) (*Texture, error) {
+	var s gltf.Sampler
+	if t.Sampler >= 0 && t.Sampler < len(doc.Samplers) {
+		s = doc.Samplers[t.Sampler]
+	}
+	opts, mips, err := render3d.SamplerOptionsFromGLTF(s)
+	if err != nil {
+		return nil, err
+	}
+	img, err := doc.DecodeImage(t.Source)
+	if err != nil {
+		return nil, err
+	}
+	name := fmt.Sprintf("image %d", t.Source)
+	if n := doc.Images[t.Source].Name; n != "" {
+		name = fmt.Sprintf("image %d (%s)", t.Source, n)
+	}
+	return &Texture{Name: name, Image: img, Sampler: opts, Mipmaps: mips, key: key}, nil
 }
 
 // gltfTexture returns the decoded image and sampler of the model's texture ti, or nil for a texture without an image.
 func (g *gltfObject) gltfTexture(ti int) (*Texture, error) {
+	if g.assets != nil {
+		return g.assets.gltfTexture(g.modelPath, g.doc, ti)
+	}
 	if ti < 0 || ti >= len(g.doc.Textures) {
 		return nil, fmt.Errorf("texture %d is out of range", ti)
 	}
@@ -928,51 +1127,38 @@ func (g *gltfObject) gltfTexture(ti int) (*Texture, error) {
 	if t.Source < 0 {
 		return nil, nil
 	}
-	key := textureKey{doc: g.doc, image: t.Source, sampler: t.Sampler}
+	key := makeGLTFTextureKey(g.modelPath, g.doc, t.Source, t.Sampler)
 	if tex, ok := g.textures[key]; ok {
 		return tex, nil
 	}
-	var s gltf.Sampler
-	if t.Sampler >= 0 && t.Sampler < len(g.doc.Samplers) {
-		s = g.doc.Samplers[t.Sampler]
-	}
-	opts, mips, err := render3d.SamplerOptionsFromGLTF(s)
+	tex, err := decodeGLTFTexture(g.doc, t, key)
 	if err != nil {
 		return nil, err
 	}
-	img, err := g.doc.DecodeImage(t.Source)
-	if err != nil {
-		return nil, err
-	}
-	name := fmt.Sprintf("image %d", t.Source)
-	if n := g.doc.Images[t.Source].Name; n != "" {
-		name = fmt.Sprintf("image %d (%s)", t.Source, n)
-	}
-	tex := &Texture{Name: name, Image: img, Sampler: opts, Mipmaps: mips}
 	g.textures[key] = tex
 	return tex, nil
 }
 
 // fileMaterial returns the material of the material file at path, loaded through the ModelResolver's sceneformat.MaterialResolver.
-func (b *builder) fileMaterial(path string) (Material, uint32, error) {
-	key := materialKey{file: path, index: -1}
+func (b *builder) fileMaterial(path string) (Material, uint32, materialKey, error) {
+	key := materialKey{file: path, index: -1, valid: true}
 	if m, ok := b.fileMats[path]; ok {
-		return m, b.materialID(key), nil
+		return m, b.materialID(key), key, nil
 	}
 	mr, ok := b.models.(sceneformat.MaterialResolver)
 	if !ok {
-		return Material{}, 0, fmt.Errorf("material %q requires a ModelResolver that is also a sceneformat.MaterialResolver", path)
+		return Material{}, 0, materialKey{}, fmt.Errorf("material %q requires a ModelResolver that is also a sceneformat.MaterialResolver", path)
 	}
 	rm, err := mr.Material(path)
 	if err != nil {
-		return Material{}, 0, fmt.Errorf("material %q: %w", path, err)
+		return Material{}, 0, materialKey{}, fmt.Errorf("material %q: %w", path, err)
 	}
 	m, err := b.materialFromFile(rm)
 	if err != nil {
-		return Material{}, 0, fmt.Errorf("material %q: %w", path, err)
+		return Material{}, 0, materialKey{}, fmt.Errorf("material %q: %w", path, err)
 	}
 	b.fileMats[path] = m
-	return m, b.materialID(key), nil
+	return m, b.materialID(key), key, nil
 }
 
 // MaterialFromFile converts a material file into a Material without its texture: the base color and emissive CSS colors converted from sRGB to linear light, the base color's alpha times the opacity, render3d.AlphaBlend when that alpha is below 1, the metalness, roughness and double-sidedness as written. Its 2D blend mode does not apply in 3D, and a 3D surface is always lit, so Unlit is not used either.
@@ -1005,6 +1191,14 @@ func (b *builder) materialFromFile(rm *resource.Material) (Material, error) {
 	if rm.Texture == "" {
 		return m, nil
 	}
+	if b.assets != nil {
+		tex, err := b.assets.fileTexture(rm.Texture)
+		if err != nil {
+			return Material{}, fmt.Errorf("texture %q: %w", rm.Texture, err)
+		}
+		m.BaseColorTexture = tex
+		return m, nil
+	}
 	if tex, ok := b.fileTexts[rm.Texture]; ok {
 		m.BaseColorTexture = tex
 		return m, nil
@@ -1018,7 +1212,7 @@ func (b *builder) materialFromFile(rm *resource.Material) (Material, error) {
 		return Material{}, fmt.Errorf("texture %q: %w", rm.Texture, err)
 	}
 	opts := render3d.SamplerLinearRepeat()
-	tex := &Texture{Name: rm.Texture, Image: img, Sampler: opts, Mipmaps: true}
+	tex := &Texture{Name: rm.Texture, Image: img, Sampler: opts, Mipmaps: true, key: textureKey{file: rm.Texture, valid: true}}
 	b.fileTexts[rm.Texture] = tex
 	m.BaseColorTexture = tex
 	return m, nil

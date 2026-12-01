@@ -127,15 +127,18 @@ func (b *builder) csgObject(o *sceneformat.ObjectDoc, n *scene3d.Node) error {
 			if sm.MaterialID >= 0 && sm.MaterialID < len(entry.materials) {
 				matPath = entry.materials[sm.MaterialID]
 			}
-			mat, matID, err := b.primitiveMaterial(matPath)
+			mat, matID, matKey, err := b.primitiveMaterial(matPath)
 			if err != nil {
 				return err
 			}
+			mk := meshKey{csgHash: key, prim: sm.MaterialID, uvFrom: -1, valid: true}
 			parts = append(parts, Part{
-				Mesh:       sm.Mesh,
-				MeshID:     b.meshID(meshKey{csgHash: key, prim: sm.MaterialID, uvFrom: -1}),
-				Material:   mat,
-				MaterialID: matID,
+				Mesh:        sm.Mesh,
+				MeshID:      b.meshID(mk),
+				Material:    mat,
+				MaterialID:  matID,
+				meshKey:     mk,
+				materialKey: matKey,
 			})
 		}
 		b.attach(o.ID, n, parts)
@@ -597,7 +600,7 @@ func BakeCSG(doc *sceneformat.SceneDoc, objectID string, models ModelResolver) (
 
 	mats := make([]csg.GLBMaterial, len(entry.materials))
 	for i, mp := range entry.materials {
-		m, _, err := b.primitiveMaterial(mp)
+		m, _, _, err := b.primitiveMaterial(mp)
 		if err != nil {
 			return nil, 0, err
 		}

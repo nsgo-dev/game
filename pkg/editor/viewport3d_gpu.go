@@ -186,16 +186,22 @@ func (r *viewport3DRenderer) render(enc renderPassEncoder, w, h int) (bool, erro
 			return fail(err)
 		}
 		r.scene.SetViewport(float32(w), float32(h))
+		var stats render3d.RenderStats
+		var err error
 		if useSceneLighting {
-			if _, err := r.scene.PrepareScene(cam); err != nil {
+			if stats, err = r.scene.PrepareScene(cam); err != nil {
 				return fail(err)
 			}
 			r.scene.RecordShadows(enc)
 		} else {
-			if _, err := r.scene.Prepare(cam, lights); err != nil {
+			if stats, err = r.scene.Prepare(cam, lights); err != nil {
 				return fail(err)
 			}
 		}
+		ed.vp3d.gpuStats = stats
+		ed.vp3d.gpuStatsValid = true
+		ed.vp3d.gpuStatsGen = s.gen
+		ed.vp3d.gpuStatsRev = ed.revision
 	}
 	if defaultSky {
 		r.sky.WriteCamera(cam)

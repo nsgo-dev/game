@@ -43,6 +43,10 @@ type viewport3DState struct {
 	planPlaying   bool
 
 	stats            render3d.RenderStats
+	gpuStats         render3d.RenderStats
+	gpuStatsValid    bool
+	gpuStatsGen      uint64
+	gpuStatsRev      uint64
 	lodByObject      map[string]int
 	lodCountByObject map[string]int
 	occludedObjects  map[string]bool
@@ -263,7 +267,14 @@ func (e *Editor) RenderStats3D() render3d.RenderStats {
 	}
 	w, h := e.CanvasSize()
 	e.ensureViewport3DPlan(w, h)
-	return e.vp3d.stats
+	stats := e.vp3d.stats
+	if e.vp3d.gpuStatsValid && e.vp3d.gpuStatsGen == e.vp3d.planGen && e.vp3d.gpuStatsRev == e.vp3d.planDocRev {
+		stats.TextureBytes = e.vp3d.gpuStats.TextureBytes
+		stats.BufferBytes = e.vp3d.gpuStats.BufferBytes
+		stats.GPUMs = e.vp3d.gpuStats.GPUMs
+		stats.Passes = e.vp3d.gpuStats.Passes
+	}
+	return stats
 }
 
 // ObjectLOD3D returns the currently selected LOD index (0 for finest, 1 for

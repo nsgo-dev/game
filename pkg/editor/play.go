@@ -484,6 +484,36 @@ func (e *Editor) startPlaySession(cx *core.Scope, playback *replay.Recording, st
 			Profiler:   playProf,
 			GC:         playGC,
 			ProfileDir: profileDir,
+			RenderStatsFunc: func() mcp.PerfRender3DStats {
+				if e.ViewMode != ViewMode3D {
+					return mcp.PerfRender3DStats{}
+				}
+				rs := e.RenderStats3D()
+				out := mcp.PerfRender3DStats{
+					TotalItems:       rs.TotalItems,
+					CulledItems:      rs.CulledItems,
+					Occluded:         rs.Occluded,
+					VisibleItems:     rs.VisibleItems,
+					OpaqueDraws:      rs.OpaqueDraws,
+					TransparentDraws: rs.TransparentDraws,
+					InstancedBatches: rs.InstancedBatches,
+					TotalDrawCalls:   rs.TotalDrawCalls,
+					Triangles:        rs.Triangles,
+					Vertices:         rs.Vertices,
+					MaterialSwitches: rs.MaterialSwitches,
+					PipelineSwitches: rs.PipelineSwitches,
+					TextureBytes:     rs.TextureBytes,
+					BufferBytes:      rs.BufferBytes,
+					GPUMs:            rs.GPUMs,
+				}
+				if len(rs.Passes) > 0 {
+					out.Passes = make([]mcp.PerfPassTime, len(rs.Passes))
+					for i, pt := range rs.Passes {
+						out.Passes[i] = mcp.PerfPassTime{Label: pt.Label, DurationMs: pt.Ms(), Frame: pt.Frame}
+					}
+				}
+				return out
+			},
 		})
 		e.profiler.Attach(profiler.NewBridgeClient(bridge), true, "Play · live")
 	}

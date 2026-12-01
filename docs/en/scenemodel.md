@@ -71,7 +71,14 @@ if err != nil {
 }
 ```
 
-`Build` builds the layers and objects as `sceneformat.BuildNodes3D` does and then gives each object its look, lights, cameras and scene environment. It loads models through a `ModelResolver`, as `sceneformat.Build` loads materials through a `MaterialResolver`; the resolver must also be a `GridMapResolver` when an object names a `gridMap` file, a `sceneformat.MaterialResolver` when an object names a material file, an `ImageResolver` when that file names a texture, an `ImportSettingsResolver` for model LOD sidecars, and an `HDRResolver` when `environment.sky.kind` is `hdr`. `Assets` implements all six over a project's files: models load with `gltf.LoadFS`, grid maps with `world3d.ParseGridMapWith`, material files through a `resource.Library`, images decode as PNG or JPEG, sidecars parse with `importsettings.Parse`, and Radiance HDR skies decode with `render3d.DecodeHDR`, each once. A scene that instances or inherits others must go through `sceneformat.Resolve` first. On any error, such as a model that does not load, an HDR sky that fails to decode, a `modelNode` it does not have, or a grid map referencing an unknown tile, `Build` returns it with the layer and object and leaves the parent untouched.
+`Build` builds the layers and objects as `sceneformat.BuildNodes3D` does and then gives each object its look, lights, cameras and scene environment. It loads models through a `ModelResolver`, as `sceneformat.Build` loads materials through a `MaterialResolver`; the resolver must also be a `GridMapResolver` when an object names a `gridMap` file, a `sceneformat.MaterialResolver` when an object names a material file, an `ImageResolver` when that file names a texture, an `ImportSettingsResolver` for model LOD sidecars, an `HDRResolver` when `environment.sky.kind` is `hdr`, a `LightProbeGridResolver` for baked light probe grids, and a `sceneformat.SceneResolver` when building prefabs or objects that instance another scene. `Assets` implements all eight over a project's files: models load with `gltf.LoadFS`, scenes and prefabs with `sceneformat.ParseWith`, grid maps with `world3d.ParseGridMapWith`, material files through a `resource.Library`, images decode as PNG or JPEG, sidecars parse with `importsettings.Parse`, Radiance HDR skies decode with `render3d.DecodeHDR`, and light probe grids load with `render3d.LoadLightProbeGridFS`, each once, while also caching decoded glTF and material `*Texture` values across repeated builds. A scene passed to `Build` that instances or inherits others must go through `sceneformat.Resolve` first. On any error, such as a model that does not load, an HDR sky that fails to decode, a `modelNode` it does not have, or a grid map referencing an unknown tile, `Build` returns it with the layer and object and leaves the parent untouched.
+
+To build one object or prefab subtree at run time while reusing the same `Assets` caches:
+
+- `BuildObject(o *sceneformat.ObjectDoc, parent *scene3d.Node, models ModelResolver) (*Built, error)` builds one object (and any `Children`, automatically resolving `ObjectDoc.Scene` when `models` implements `sceneformat.SceneResolver`) directly under `parent` with no wrapper layer node.
+- `BuildPrefab(path string, parent *scene3d.Node, models ModelResolver) (*Built, error)` loads a prefab scene YAML file (such as `"prefabs/projectile.scene.yaml"`) via `sceneformat.SceneResolver` (which `Assets` implements), resolves any nested scene instances or inheritance, and builds its subtree under `parent`.
+
+Both leave `parent` untouched on error and stamp canonical mesh, material and texture keys onto the built parts so `Renderer.Add` shares already-resident GPU resources.
 
 The result, a `Built`, holds the layer and object nodes (`Layers`, `Objects`), any built `*world3d.GridMap` instances keyed by object ID (`GridMaps`), any built `Occluders`, the `Drawables`, any 3D `Lights`, any 3D `Cameras`, and the built `Environment` (sky cubemap or clear color, prefiltered IBL and spherical harmonics, fog, exposure and tone mapping): every node that draws is an object's node, a node made for a node of its model, or an instanced tile of its grid map. `Built.ActiveCamera(aspect)` builds the `scene3d.Camera` for the active visible 3D camera (`current: true`, or the first visible 3D camera), `Built.SceneLights()` splits the visible lights into a `render3d.LightRig` (ambient, directional lights, and the shadow-casting point/spot light in slot 0) plus a `[]render3d.ClusterLight` slice for every other visible point and spot light, `Built.LightRig()` and `Built.LightRigNear(cameraPos)` pack visible lights into a single `render3d.LightRig` (keeping slot 0's shadow caster and picking the lights nearest the camera when a category exceeds its cap), and `Built.HasSceneLighting()` reports whether the scene defines its own lights or environment. Each drawable lists its `Parts`, one per glTF triangle primitive or one for a primitive shape, with the triangle `Mesh` in the node's space and its `Material`. Parts that draw the same geometry share a `MeshID` and parts with the same material a `MaterialID`, so a renderer uploads each once. Each drawing node's `LocalBounds` is set from its geometry, and its `*Drawable` is stored as the attachment `scenemodel.AttachmentKey`, so picking or an editor can find what a node draws.
 
@@ -110,6 +117,34 @@ Its shader (`ShaderWGSL`) combines render3d's metallic-roughness direct lighting
 `SetShading` switches how `Draw` shades the parts: `ShadingLit`, the default, or `ShadingUnlit`, which draws each surface at its textured base color plus its emissive color and ignores the lights, as an editor's unlit view does; its pipelines are created on the first switch to it.
 
 `SetGPUTimer(timer)` attaches a [`*render3d.GPUTimer`](render3d.md#render-stats-gpu-timing-and-gpu-budgets) to the renderer: `PrepareScene` / `Prepare` advance the timer and populate `RenderStats.GPUMs` and `RenderStats.Passes` from the most recently completed GPU frame, `RecordShadows` labels shadow passes as `"shadows"`, and `RecordScene(frame, desc)` records shadows followed by `"sky"`, `"opaque"`, and `"transparent"` passes (or a single combined main pass when no timer is attached). Call `DrawOpaque` and `DrawTransparent` directly when managing custom render pass boundaries.
+
+### Spawning and removing 3D objects at run time
+
+`Renderer.Add(b *Built) (Handle, error)` registers a dynamically built object or prefab (from `BuildObject`, `BuildPrefab` or `Build`) with a running renderer, and `Renderer.Remove(h Handle)` removes it again:
+
+```go
+// Spawn a projectile prefab into the running world:
+projNode := scene3d.NewNode("bolt_1")
+projNode.Local.Pos = muzzlePos
+_ = world.Root().AddChild(projNode)
+projBuilt, err := scenemodel.BuildPrefab("prefabs/projectile.scene.yaml", projNode, assets)
+if err != nil {
+	return err
+}
+handle, err := r.Add(projBuilt)
+if err != nil {
+	world.Root().RemoveChild(projNode)
+	return err
+}
+
+// Later, when the projectile hits or expires:
+r.Remove(handle)
+world.Root().RemoveChild(projNode)
+```
+
+- **Shared GPU resources with reference counting**: `Renderer` deduplicates meshes, textures, samplers and material bind groups across the initial `Built` and every dynamically added `Handle`, keyed by the same primitive, model path, material and texture keys `Build` uses. Spawning another instance of an already-resident model uploads no mesh or texture bytes; removing a handle immediately closes its per-part uniform buffers and bind groups, and frees any shared mesh, texture, sampler or material bind group once its last user is removed.
+- **Non-blocking uploads with `render3d.Uploader`**: set `RendererOptions.Uploader` to stream newly seen meshes and textures across frames within the uploader's byte budget so spawning a large prefab does not stall a frame. `Add` returns immediately; `Handle.Ready()` becomes `true` once all required uploads finish via `Uploader.Step()` (and is already `true` immediately when no uploader is set or every resource is already resident). `Handle.Err()` reports any asynchronous upload failure, and `Remove` before completion cancels in-flight uploads that no other handle waits on.
+- **Safe handles and live stats**: `Remove` is safe and idempotent on zero, already-removed, foreign or closed-renderer handles. `Renderer.DrawableCount()` and `RenderStats` (`TotalItems`, `BufferBytes`, `TextureBytes`) reflect live drawables and resident GPU memory on every frame, with zero allocations in steady-state frames that do not add or remove objects.
 
 ### Light limits per target
 
