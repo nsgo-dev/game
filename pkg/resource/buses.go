@@ -167,7 +167,10 @@ func sortYAMLMappings(n *yaml.Node) {
 			pairs = append(pairs, [2]*yaml.Node{n.Content[i], n.Content[i+1]})
 		}
 		slices.SortFunc(pairs, func(a, b [2]*yaml.Node) int {
-			return strings.Compare(a[0].Value, b[0].Value)
+			if c := strings.Compare(a[0].Value, b[0].Value); c != 0 {
+				return c
+			}
+			return strings.Compare(a[0].Tag, b[0].Tag)
 		})
 		n.Content = n.Content[:0]
 		for _, p := range pairs {

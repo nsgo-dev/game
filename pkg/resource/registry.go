@@ -123,12 +123,13 @@ func kindForType(t reflect.Type) Kind {
 	}
 	kindRegistryMu.RLock()
 	defer kindRegistryMu.RUnlock()
+	var match Kind
 	for k, entry := range kindRegistry {
-		if entry.typ == t {
-			return k
+		if entry.typ == t && (match == "" || k < match) {
+			match = k
 		}
 	}
-	return ""
+	return match
 }
 
 func pluginPrefixOf(kind Kind) (string, bool) {

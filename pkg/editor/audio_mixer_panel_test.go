@@ -649,3 +649,27 @@ func TestAudioMixerAuditionAppliesBusVolumeAndEffectsLikeRuntime(t *testing.T) {
 	})
 	app.Settle()
 }
+
+func TestAudioMixerClampCustomEffectDeepClonesParams(t *testing.T) {
+	src := project.Effect{
+		Custom: &project.CustomEffect{
+			Type: "dynakit.multiband",
+			Params: map[string]any{
+				"bands": []any{
+					map[string]any{"hz": 200, "gainDb": 3},
+				},
+			},
+		},
+	}
+	if got := editor.AudioEffectKindOf(src); got != editor.AudioEffectKind("custom") {
+		t.Fatalf("AudioEffectKindOf = %q, want custom", got)
+	}
+	cloned := editor.ClampAudioEffect(src)
+	if cloned.Custom == nil {
+		t.Fatal("ClampAudioEffect dropped Custom effect")
+	}
+	cloned.Custom.Params["bands"].([]any)[0].(map[string]any)["gainDb"] = 99
+	if got := src.Custom.Params["bands"].([]any)[0].(map[string]any)["gainDb"]; got != 3 {
+		t.Fatalf("ClampAudioEffect shared nested map inside slice: src gainDb = %v, want 3", got)
+	}
+}

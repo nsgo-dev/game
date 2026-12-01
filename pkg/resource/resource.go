@@ -229,6 +229,9 @@ func Encode(r Resource) ([]byte, error) {
 	if err := r.Validate(); err != nil {
 		return nil, err
 	}
+	if r.header() == nil {
+		return nil, errors.New("resource: nil header")
+	}
 	if err := r.header().validate(r.Kind()); err != nil {
 		return nil, err
 	}

@@ -543,18 +543,24 @@ func cloneCustomParams(m map[string]any) map[string]any {
 	}
 	out := make(map[string]any, len(m))
 	for k, v := range m {
-		switch tv := v.(type) {
-		case map[string]any:
-			out[k] = cloneCustomParams(tv)
-		case []any:
-			cp := make([]any, len(tv))
-			copy(cp, tv)
-			out[k] = cp
-		default:
-			out[k] = v
-		}
+		out[k] = cloneCustomParamValue(v)
 	}
 	return out
+}
+
+func cloneCustomParamValue(v any) any {
+	switch tv := v.(type) {
+	case map[string]any:
+		return cloneCustomParams(tv)
+	case []any:
+		cp := make([]any, len(tv))
+		for i, elem := range tv {
+			cp[i] = cloneCustomParamValue(elem)
+		}
+		return cp
+	default:
+		return v
+	}
 }
 
 // audioMixerState holds the audio bus mixer's transient UI state and live audition sound.Mixer.

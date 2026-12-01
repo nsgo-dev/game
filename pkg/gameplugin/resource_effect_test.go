@@ -152,20 +152,22 @@ func TestInstallResourceKindAndBusEffectConflictsAndAtomicity(t *testing.T) {
 			Module: "example.com/rival-res",
 			API:    APIVersion,
 			ResourceKinds: []resource.KindSpec{
-				{Kind: "rival-res.unique", New: func(h resource.Header) resource.Resource { return &testLootTable{Header: h} }},
+				{Kind: "rival-res.unique", New: func(h resource.Header) resource.Resource { return &rivalUniqueRes{Header: h} }},
 				{Kind: testLootTableKind, New: func(h resource.Header) resource.Resource { return &testLootTable{Header: h} }},
 			},
 			BusEffects: map[string]sound.EffectFactory{
 				"rival-res.unique": func(map[string]any) (sound.BusEffect, error) { return sound.Gain(1), nil },
 			},
 		}
-		// rival-res.unique returns wrong Kind(), so use a valid unique kind in a separate conflict test below.
-		if err := Install(h, p); err == nil {
-			t.Fatal("Install succeeded despite conflict")
+		if err := Install(h, p); !errors.Is(err, ErrConflict) {
+			t.Fatalf("Install = %v, want ErrConflict", err)
 		}
 		assertHostEmpty(t, h)
+		if _, exists := resource.LookupKind("rival-res.unique"); exists {
+			t.Fatal("rival-res.unique resource kind registered despite conflict")
+		}
 		if _, exists := sound.LookupEffect("rival-res.unique"); exists {
-			t.Fatal("rival-res.unique bus effect registered despite failure")
+			t.Fatal("rival-res.unique bus effect registered despite conflict")
 		}
 	})
 
@@ -261,3 +263,10 @@ type atomicPluginRes struct {
 
 func (a *atomicPluginRes) Kind() resource.Kind { return "atomickit.res" }
 func (a *atomicPluginRes) Validate() error     { return a.Header.Validate("atomickit.res") }
+
+type rivalUniqueRes struct {
+	resource.Header `yaml:",inline"`
+}
+
+func (r *rivalUniqueRes) Kind() resource.Kind { return "rival-res.unique" }
+func (r *rivalUniqueRes) Validate() error     { return r.Header.Validate("rival-res.unique") }
