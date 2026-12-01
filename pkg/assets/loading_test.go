@@ -401,8 +401,11 @@ func TestLoadingScreenRetryLoadsOnlyMissingItemsAndShowsDetails(t *testing.T) {
 		errCount   atomic.Int32
 	)
 	failSecond.Store(true)
-	firstDone := make(chan struct{})
-	var firstOnce sync.Once
+	// releaseSecond holds second.dat's first read until the group has recorded first.dat as loaded. A failing item cancels the load and drops completions posted after it, so letting second.dat fail as soon as first.dat's read returns would race first.dat's completion on the engine goroutine.
+	releaseSecond := make(chan struct{})
+	var releaseOnce sync.Once
+	release := func() { releaseOnce.Do(func() { close(releaseSecond) }) }
+	t.Cleanup(release)
 
 	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
 		ready = core.NewSignal(cx, false)
@@ -416,11 +419,10 @@ func TestLoadingScreenRetryLoadsOnlyMissingItemsAndShowsDetails(t *testing.T) {
 				switch uri {
 				case "asset:first.dat":
 					readsFirst.Add(1)
-					firstOnce.Do(func() { close(firstDone) })
 					return make([]byte, 3000), nil
 				case "asset:second.dat":
 					readsSec.Add(1)
-					<-firstDone
+					<-releaseSecond
 					if failSecond.Load() {
 						return nil, fakeNetError{msg: "dial tcp 198.51.100.1:443: connect: network is unreachable"}
 					}
@@ -456,6 +458,10 @@ func TestLoadingScreenRetryLoadsOnlyMissingItemsAndShowsDetails(t *testing.T) {
 			},
 		}
 	})
+
+	// Let second.dat fail only once first.dat is recorded as loaded.
+	app.WaitUntil(time.Second, func() bool { return group.Loaded() == 1 })
+	release()
 
 	// Error appears immediately (even before ShowDelay) with the localized
 	// offline message, NOT the raw Go network error string.
