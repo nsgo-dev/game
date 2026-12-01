@@ -36,6 +36,30 @@ import (
 // value such as a tilemap, bitmap font or JSON table.
 type CustomLoader func(ctx context.Context, data []byte) (any, error)
 
+// Stepper advances an incremental asset parse or transcode for up to budget
+// per step so single-threaded targets such as js/wasm keep painting while
+// loading (for example, ktx2.Transcoder or render3d.KTX2Loader). Step returns
+// true once the work has finished or failed, after which Result returns the
+// loaded value and any error.
+//
+// A Stepper may optionally also implement Progress() float64 (returning a
+// fraction in [0, 1]) to update Group.Progress smoothly while stepping, and
+// Close() error to release partial state if loading is cancelled.
+type Stepper interface {
+	Step(budget time.Duration) bool
+	Result() (any, error)
+}
+
+// SteppedLoader constructs an incremental Stepper from the raw bytes read for
+// an asset URI. It is called on the engine goroutine so loaders that create GPU
+// resources (such as render3d.StartLoadKTX2) can run safely without extra
+// synchronization.
+type SteppedLoader func(ctx context.Context, data []byte) (Stepper, error)
+
+// DefaultStepBudget is the per-step time budget Group.AddStepped gives each
+// incremental loader before yielding back to the event loop.
+const DefaultStepBudget = 4 * time.Millisecond
+
 // customSizedLoader parses raw asset bytes and returns the decoded value and its memory size in bytes.
 type customSizedLoader func(ctx context.Context, data []byte) (value any, bytes int64, err error)
 
@@ -93,6 +117,20 @@ func WithRetry(retries int, backoff time.Duration) Option {
 	}
 }
 
+// WithStepBudget sets the per-step time budget passed to Stepper.Step for
+// assets registered with Group.AddStepped. Passing budget <= 0 passes 0 to
+// Step (one work chunk per step). When WithStepBudget is not passed, Manager
+// uses DefaultStepBudget.
+func WithStepBudget(budget time.Duration) Option {
+	return func(m *Manager) {
+		if budget < 0 {
+			budget = 0
+		}
+		m.stepBudget = budget
+		m.hasStepBudget = true
+	}
+}
+
 // Manager loads game assets asynchronously under a scope, groups them by scene
 // with reactive progress, and releases them when a group or the scope ends.
 //
@@ -114,6 +152,8 @@ type Manager struct {
 	sizes            map[string]int64
 	itemRetries      int
 	itemRetryBackoff time.Duration
+	stepBudget       time.Duration
+	hasStepBudget    bool
 	ctx              context.Context
 	cancel           context.CancelFunc
 	now              func() time.Time

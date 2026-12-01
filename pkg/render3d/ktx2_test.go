@@ -1,6 +1,7 @@
 package render3d_test
 
 import (
+	"context"
 	"encoding/binary"
 	"errors"
 	"image"
@@ -8,12 +9,15 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
+	"github.com/nsgo-dev/game/pkg/assets"
 	"github.com/nsgo-dev/game/pkg/importsettings"
 	"github.com/nsgo-dev/game/pkg/ktx2"
 	"github.com/nsgo-dev/game/pkg/render3d"
 	"github.com/nsgo-dev/nsgo/core"
 	"github.com/nsgo-dev/nsgo/gpu"
+	"github.com/nsgo-dev/nsgo/nsgotest"
 )
 
 // encodeKTX2 encodes img as game assets does, with filter under the filter key unless it is empty.
@@ -442,6 +446,106 @@ func TestLoadKTX2AstcencOnNonASTCDevice(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestStartLoadKTX2IncrementalAndAssetsGroup(t *testing.T) {
+	// 128x128 UASTC has 1024 blocks in mip 0, requiring multiple incremental steps when budget=0.
+	data := encodeKTX2(t, quadrantImage(128, 255), ktx2.FormatUASTC, true, false, "nearest")
+
+	t.Run("stepped loader matches LoadKTX2", func(t *testing.T) {
+		sr := gpu.NewSoftwareRendererWithFeatures(32, 32, gpu.FormatUndefined, features(true, false, false))
+		t.Cleanup(sr.Close)
+		dev := sr.Device()
+
+		loader, err := render3d.StartLoadKTX2(nil, dev, data, render3d.KTX2Upload{
+			Label:   "stepped",
+			Sampler: render3d.SamplerLinearClamp(),
+		})
+		if err != nil {
+			t.Fatalf("StartLoadKTX2: %v", err)
+		}
+		if _, _, err := loader.Texture(); err == nil {
+			t.Fatal("Texture() succeeded before Step completed")
+		}
+		steps := 0
+		prevProg := -1.0
+		for {
+			done := loader.Step(0)
+			steps++
+			p := loader.Progress()
+			if p < prevProg || p < 0 || p > 1 {
+				t.Fatalf("step %d: invalid progress %v (prev %v)", steps, p, prevProg)
+			}
+			prevProg = p
+			if done {
+				break
+			}
+			if steps > 1000 {
+				t.Fatal("KTX2Loader did not finish")
+			}
+		}
+		if steps < 5 {
+			t.Fatalf("expected >= 5 incremental steps on 128x128 UASTC, got %d", steps)
+		}
+		tex, samp, err := loader.Texture()
+		if err != nil {
+			t.Fatalf("Texture(): %v", err)
+		}
+		defer tex.Close()
+		if tex.Format() != gpu.FormatBC7RGBAUnorm || tex.Width() != 128 || tex.MipLevels() != 8 {
+			t.Fatalf("loaded %s %dx%d %d mips, want BC7 128x128 8 mips", tex.Format(), tex.Width(), tex.Height(), tex.MipLevels())
+		}
+		if samp.MinFilter != gpu.FilterNearest {
+			t.Fatalf("sampler filter = %v, want nearest", samp.MinFilter)
+		}
+	})
+
+	t.Run("assets.Group AddStepped loads KTX2 incrementally", func(t *testing.T) {
+		sr := gpu.NewSoftwareRendererWithFeatures(16, 16, gpu.FormatUndefined, features(false, false, true))
+		t.Cleanup(sr.Close)
+		dev := sr.Device()
+
+		var grp *assets.Group
+		app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
+			mgr := assets.NewManager(cx,
+				assets.WithStepBudget(0),
+				assets.WithReadAsset(func(_ context.Context, _ string) ([]byte, error) {
+					return data, nil
+				}),
+			)
+			grp = mgr.Group("scene").AddStepped("albedo", "asset:albedo.ktx2", func(_ context.Context, raw []byte) (assets.Stepper, error) {
+				return render3d.StartLoadKTX2(cx, dev, raw, render3d.KTX2Upload{
+					Label:   "albedo",
+					Sampler: render3d.SamplerLinearRepeat(),
+				})
+			}, func(v any) {
+				if a, ok := v.(*render3d.KTX2Asset); ok && a.Texture != nil {
+					_ = a.Texture.Close()
+				}
+			})
+			grp.Load(nil)
+			return core.View{}
+		})
+
+		app.WaitUntil(3*time.Second, func() bool { return grp.Done() })
+		if err := grp.Err(); err != nil {
+			t.Fatalf("group load error: %v", err)
+		}
+		rawVal, ok := grp.Get("albedo")
+		if !ok {
+			t.Fatal("albedo missing from group")
+		}
+		asset, ok := rawVal.(*render3d.KTX2Asset)
+		if !ok || asset.Texture == nil {
+			t.Fatalf("unexpected asset %T", rawVal)
+		}
+		if asset.Texture.Format() != gpu.FormatASTC4x4Unorm {
+			t.Fatalf("format = %s, want ASTC4x4Unorm", asset.Texture.Format())
+		}
+		if asset.Sampler.MinFilter != gpu.FilterNearest {
+			t.Fatalf("sampler filter = %v, want nearest", asset.Sampler.MinFilter)
+		}
+	})
 }
 
 func FuzzLoadKTX2(f *testing.F) {

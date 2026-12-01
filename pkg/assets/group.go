@@ -37,16 +37,17 @@ const (
 )
 
 type assetSpec struct {
-	name        string
-	kind        assetKind
-	uri         string
-	img         core.ImageSource
-	sound       audio.Source
-	loader      CustomLoader
-	sizedLoader customSizedLoader
-	release     func(any)
-	generated   bool
-	sceneData   any
+	name          string
+	kind          assetKind
+	uri           string
+	img           core.ImageSource
+	sound         audio.Source
+	loader        CustomLoader
+	sizedLoader   customSizedLoader
+	steppedLoader SteppedLoader
+	release       func(any)
+	generated     bool
+	sceneData     any
 }
 
 // sceneHook decouples AddScene from Group's core load, lookup, stats, and
@@ -103,6 +104,7 @@ type Group struct {
 	expectedBytes map[string]int64
 	specWeight    map[string]float64
 	specProgress  map[string]int64
+	specFrac      map[string]float64
 	totalWeight   float64
 	bytesTotal    int64
 	bytesLoaded   int64
@@ -270,6 +272,22 @@ func (g *Group) AddCustomLoader(name, uri string, load CustomLoader, release fun
 		uri:     uri,
 		loader:  load,
 		release: release,
+	})
+}
+
+// AddStepped adds an asset read from uri whose parsing or transcoding runs
+// incrementally across frames through load's [Stepper], yielding back to the
+// event loop between time-budgeted steps so single-threaded targets such as
+// js/wasm keep painting loading UI. The loaded value is retrieved with
+// [Group.Get] (or [Manager.Get]) and released with release when the group
+// is released.
+func (g *Group) AddStepped(name, uri string, load SteppedLoader, release func(any)) *Group {
+	return g.addSpec(assetSpec{
+		name:          name,
+		kind:          kindCustom,
+		uri:           uri,
+		steppedLoader: load,
+		release:       release,
 	})
 }
 
@@ -517,6 +535,7 @@ func (g *Group) Load(onDone func(error)) {
 		g.scene.resetOnLoad(retrying)
 	}
 	g.specProgress = map[string]int64{}
+	g.specFrac = map[string]float64{}
 
 	ratio := core.Untracked(g.m.cx, func() float32 { return g.m.cx.Env().PixelRatio() })
 	g.prepareWeights(ratio)
@@ -732,6 +751,8 @@ func (g *Group) computeProgress(monotonic bool) (int64, float64) {
 				bytesLoaded += clamped
 				loadedWeight += float64(clamped)
 			}
+		} else if frac := g.specFrac[spec.name]; frac > 0 {
+			loadedWeight += g.specWeight[spec.name] * min(frac, 1)
 		}
 	}
 	var progress float64
@@ -778,6 +799,28 @@ func (g *Group) reportSpecBytes(gen uint64, name string, loaded int64) {
 			g.bytesLoadedSig.Set(bytesLoaded)
 			g.progressSig.Set(progress)
 		})
+	})
+}
+
+func (g *Group) reportSpecFraction(gen uint64, name string, frac float64) {
+	if frac <= 0 || !g.isActive(gen) || g.loadedSpecs[name] {
+		return
+	}
+	if frac > 1 {
+		frac = 1
+	}
+	if g.specFrac == nil {
+		g.specFrac = map[string]float64{}
+	}
+	if frac <= g.specFrac[name] {
+		return
+	}
+	g.specFrac[name] = frac
+	bytesLoaded, progress := g.computeProgress(true)
+	g.bytesLoaded = bytesLoaded
+	g.m.cx.Batch(func() {
+		g.bytesLoadedSig.Set(bytesLoaded)
+		g.progressSig.Set(progress)
 	})
 }
 
@@ -897,7 +940,11 @@ func (g *Group) startSpec(gen uint64, loadCtx context.Context, readFn func(conte
 	case kindBytes:
 		g.startBytes(gen, loadCtx, readFn, spec)
 	case kindCustom:
-		g.startCustom(gen, loadCtx, readFn, spec)
+		if spec.steppedLoader != nil {
+			g.startStepped(gen, loadCtx, readFn, spec)
+		} else {
+			g.startCustom(gen, loadCtx, readFn, spec)
+		}
 	case kindScene:
 		if g.scene != nil {
 			g.scene.startScene(gen, loadCtx, readFn, ratio, spec)
@@ -1133,6 +1180,84 @@ func (g *Group) startBytes(gen uint64, loadCtx context.Context, readFn func(cont
 	}()
 }
 
+func (g *Group) startStepped(gen uint64, loadCtx context.Context, readFn func(context.Context, string) ([]byte, error), spec assetSpec) {
+	budget := DefaultStepBudget
+	if g.m.hasStepBudget {
+		budget = g.m.stepBudget
+	}
+	go func() {
+		data, err := g.readSpecBytes(loadCtx, gen, readFn, spec.name, spec.uri, 0)
+		if err != nil {
+			g.m.postWithCleanup(nil, func() {
+				if !g.isActive(gen) {
+					return
+				}
+				g.failLoad(gen, fmt.Errorf("assets: custom %q: read %q: %w", spec.name, spec.uri, err))
+			})
+			return
+		}
+		dataLen := int64(len(data))
+		var stepper Stepper
+		closeStepper := func() {
+			if stepper == nil {
+				return
+			}
+			if c, ok := stepper.(interface{ Close() error }); ok {
+				_ = c.Close()
+			}
+			stepper = nil
+		}
+
+		var stepFn func()
+		stepFn = func() {
+			if !g.isActive(gen) {
+				closeStepper()
+				return
+			}
+			if stepper == nil {
+				s, err := spec.steppedLoader(loadCtx, data)
+				if err != nil {
+					g.failLoad(gen, fmt.Errorf("assets: custom %q: %w", spec.name, err))
+					return
+				}
+				if s == nil {
+					g.failLoad(gen, fmt.Errorf("assets: custom %q: stepped loader returned nil stepper", spec.name))
+					return
+				}
+				stepper = s
+			}
+			if !stepper.Step(budget) {
+				if pr, ok := stepper.(interface{ Progress() float64 }); ok {
+					g.reportSpecFraction(gen, spec.name, pr.Progress())
+				}
+				go func() {
+					timer := time.NewTimer(time.Millisecond)
+					defer timer.Stop()
+					select {
+					case <-timer.C:
+						g.m.postWithCleanup(closeStepper, stepFn)
+					case <-loadCtx.Done():
+						g.m.postWithCleanup(closeStepper, func() { closeStepper() })
+					}
+				}()
+				return
+			}
+			val, err := stepper.Result()
+			stepper = nil
+			if err != nil {
+				g.failLoad(gen, fmt.Errorf("assets: custom %q: %w", spec.name, err))
+				return
+			}
+			g.custom[spec.name] = customEntry{value: val, release: spec.release}
+			g.rawBytes[spec.name] = dataLen
+			g.m.trackCustomMemory(g, spec, val, dataLen, 0, false)
+			g.completeItem(gen, spec.name)
+		}
+
+		g.m.postWithCleanup(nil, stepFn)
+	}()
+}
+
 func (g *Group) startCustom(gen uint64, loadCtx context.Context, readFn func(context.Context, string) ([]byte, error), spec assetSpec) {
 	go func() {
 		data, err := g.readSpecBytes(loadCtx, gen, readFn, spec.name, spec.uri, 0)
@@ -1195,6 +1320,7 @@ func (g *Group) completeItem(gen uint64, name string) {
 		g.loaded++
 	}
 	delete(g.specProgress, name)
+	delete(g.specFrac, name)
 	total := g.totalSig.GetUntracked()
 	if err := g.m.checkBudget(g); err != nil {
 		g.failLoad(gen, err)
@@ -1256,6 +1382,7 @@ func (g *Group) failLoad(gen uint64, err error) {
 	g.waiters = nil
 	g.unpinRemote()
 	g.specProgress = nil
+	g.specFrac = nil
 	g.loadDuration = 0
 	g.subpkgWeight = 0
 
@@ -1337,6 +1464,7 @@ func (g *Group) releaseResources(updateSignals bool) {
 	g.expectedBytes = nil
 	g.specWeight = nil
 	g.specProgress = nil
+	g.specFrac = nil
 	g.totalWeight = 0
 	g.bytesLoaded = 0
 	g.bytesTotal = 0

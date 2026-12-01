@@ -39,6 +39,7 @@ Chainable builders on `*Group`:
 | `AddCustomLoader(name, uri, load, release)` | Same as `AddCustom`, passing a cancellable `context.Context` to `load`. |
 | `AddCustomSized(name, uri, parse, release)` | Same as `AddCustom`, with `parse` also returning the decoded value's memory size in bytes for `WithMemoryTracker`. |
 | `AddScene(name, path, scenes)` | Parses and resolves a YAML scene file off-thread, adds all of its dependencies (`sceneformat.Dependencies`) to the group so progress counts them, loads them off-thread, and builds the `*sceneformat.BuiltScene` on the engine goroutine with no synchronous file reads. |
+| `AddStepped(name, uri, load, release)` | Reads `uri` and advances `load`'s incremental `Stepper` across time-budgeted steps (`WithStepBudget`, default `DefaultStepBudget`) so single-threaded targets such as `js/wasm` keep painting loading UI (for example, `render3d.StartLoadKTX2`). |
 
 For one-off loads outside a group, `Manager` also exposes `LoadAtlas`, `LoadSound`, `LoadBytes`, and `LoadCustom`.
 

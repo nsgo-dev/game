@@ -39,6 +39,7 @@ level1 := mgr.Group("level1").
 | `AddCustomLoader(name, uri, load, release)` | 与 `AddCustom` 相同，并向 `load` 传入可取消的 `context.Context`。 |
 | `AddCustomSized(name, uri, parse, release)` | 与 `AddCustom` 相同，但 `parse` 还会返回解码值的内存字节数，供 `WithMemoryTracker` 统计。 |
 | `AddScene(name, path, scenes)` | 在后台解析并展开 YAML 场景文件，将其全部依赖（`sceneformat.Dependencies`）加入资源组计入进度并在后台加载，全部就绪后在引擎 goroutine 上构建 `*sceneformat.BuiltScene`，全程不进行同步文件读取。 |
+| `AddStepped(name, uri, load, release)` | 读取 `uri` 后在时间预算内（`WithStepBudget`，默认 `DefaultStepBudget`）分步推进 `load` 返回的增量 `Stepper`，使 `js/wasm` 等单线程目标在加载期间持续绘制界面（例如配合 `render3d.StartLoadKTX2`）。 |
 
 对于不需要分组的单次加载，`Manager` 也提供 `LoadAtlas`、`LoadSound`、`LoadBytes` 和 `LoadCustom`。
 

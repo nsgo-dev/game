@@ -901,16 +901,14 @@ func (t *Texture) DecodeLevelRGBA(level int) (*image.NRGBA, error) {
 	return decodeLevelToRGBA(t.Format, lvl.Data, lvl.Width, lvl.Height, t.SRGB)
 }
 
-// Transcode converts every mip level of t to target format. When t.Format already equals target (and target is a concrete GPU/pixel format), level payloads are cloned directly without pixel decoding or re-encoding. Transcoding to another format refuses a texture whose levels would total more than 256 MiB in target, or any level larger than 8192x8192, before decoding anything.
+// Transcode converts every mip level of t to target format. When t.Format already equals target (and target is a concrete GPU/pixel format), level payloads are cloned directly without pixel decoding or re-encoding. For Basis Universal sources (UASTC and BasisLZ/ETC1S), block targets (ASTC 4x4, BC7, ETC2 RGB8/RGBA8, BC1, BC3) use direct block-to-block transcoders; other combinations fall back to decoding and re-encoding. Transcoding to another format refuses a texture whose levels would total more than 256 MiB in target, or any level larger than 8192x8192, before decoding anything.
 func (t *Texture) Transcode(target Format) ([]Level, error) {
 	if t == nil {
 		return nil, errors.New("ktx2: nil texture")
 	}
-	if target == "" {
-		target = FormatRGBA8
-	}
-	if target == FormatETC1S {
-		return nil, errors.New("ktx2: transcoding to FormatETC1S is not supported")
+	target, err := validateTargetFormat(target)
+	if err != nil {
+		return nil, err
 	}
 	if t.Format == target {
 		out := make([]Level, len(t.Levels))
@@ -947,7 +945,8 @@ func (t *Texture) Transcode(target Format) ([]Level, error) {
 
 // TranscodeLevel converts one mip level, allowing callers without parallel
 // workers to spread a texture across several frames. It applies the same
-// format and bounds checks as Transcode.
+// format and bounds checks as Transcode and uses the direct block-to-block
+// transcoders for UASTC and BasisLZ/ETC1S when target allows.
 func (t *Texture) TranscodeLevel(level int, target Format) (Level, error) {
 	if t == nil {
 		return Level{}, errors.New("ktx2: nil texture")
@@ -955,11 +954,9 @@ func (t *Texture) TranscodeLevel(level int, target Format) (Level, error) {
 	if level < 0 || level >= len(t.Levels) {
 		return Level{}, fmt.Errorf("ktx2: transcode level %d out of range", level)
 	}
-	if target == "" {
-		target = FormatRGBA8
-	}
-	if target == FormatETC1S {
-		return Level{}, errors.New("ktx2: transcoding to FormatETC1S is not supported")
+	target, err := validateTargetFormat(target)
+	if err != nil {
+		return Level{}, err
 	}
 	lvl := t.Levels[level]
 	if t.Format == target {
@@ -970,6 +967,9 @@ func (t *Texture) TranscodeLevel(level int, target Format) (Level, error) {
 	}
 	if uint64(target.LevelByteSize(lvl.Width, lvl.Height)) > maxDecodedTextureBytes {
 		return Level{}, fmt.Errorf("ktx2: transcode level %d exceeds texture limit", level)
+	}
+	if canDirectTranscode(t.Format, target) {
+		return t.transcodeLevelDirect(level, target)
 	}
 	rgba, err := t.DecodeLevelRGBA(level)
 	if err != nil {

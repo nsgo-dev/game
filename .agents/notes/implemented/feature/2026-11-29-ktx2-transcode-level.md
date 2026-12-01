@@ -16,4 +16,4 @@ Changing `Transcode` to return a stateful iterator would break existing callers.
 
 ## Consequences
 
-Asset loaders can schedule one level per frame or budget without duplicating format checks. Direct UASTC and ETC1S block transcoders remain follow-up work.
+Asset loaders can schedule one level per frame or budget without duplicating format checks. Direct UASTC/ETC1S block transcoders and sub-level stepped loading landed in [Direct UASTC/ETC1S KTX2 transcoding and stepped loading](2026-12-02-ktx2-direct-transcoding-and-stepped-loading.md).

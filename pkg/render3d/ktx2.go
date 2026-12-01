@@ -1,7 +1,9 @@
 package render3d
 
 import (
+	"errors"
 	"fmt"
+	"time"
 
 	"github.com/nsgo-dev/game/pkg/ktx2"
 	"github.com/nsgo-dev/nsgo/core"
@@ -25,7 +27,7 @@ type KTX2Upload struct {
 
 // LoadKTX2 uploads the 2D texture in data, a KTX2 file such as game assets and game tex write or a Basis Universal UASTC or BasisLZ/ETC1S file, to dev, scoped to cx, and returns it with the sampler to draw it with: opts.Sampler with its filters set from the file's [KTX2FilterKey], as [KTX2Sampler] sets them, so an image's import settings decide whether it is drawn sharp or smooth.
 //
-// Every mip level the file holds is uploaded, in its sRGB or linear format, after undoing the file's BasisLZ, Zstandard or ZLIB supercompression. A block-compressed level (BC1, BC3, BC7, ETC2 RGB8 or RGBA8, or ASTC 4x4) is uploaded compressed when dev supports its format ([gpu.Device.SupportsCompressedFormat]) and otherwise decoded to RGBA8 on the CPU, so the texture loads on every backend. A UASTC or BasisLZ/ETC1S level is transcoded to the best block format dev supports, in the order BC7, BC1 for an opaque texture, BC3, ETC2 (linear only) and ASTC 4x4, and decoded to RGBA8 when dev supports none of them or the base level's width or height is not a multiple of 4. Transcoding decodes each level and encodes it again on the calling goroutine, which costs time at load for a large texture.
+// Every mip level the file holds is uploaded, in its sRGB or linear format, after undoing the file's BasisLZ, Zstandard or ZLIB supercompression. A block-compressed level (BC1, BC3, BC7, ETC2 RGB8 or RGBA8, or ASTC 4x4) is uploaded compressed when dev supports its format ([gpu.Device.SupportsCompressedFormat]) and otherwise decoded to RGBA8 on the CPU, so the texture loads on every backend. A UASTC or BasisLZ/ETC1S level is transcoded directly to the best block format dev supports, in the order BC7, BC1 for an opaque texture, BC3, ETC2 (linear only) and ASTC 4x4, and decoded to RGBA8 when dev supports none of them or the base level's width or height is not a multiple of 4. To spread transcoding across several frames on single-threaded targets such as js/wasm, use [StartLoadKTX2] (or pass it to assets.Group.AddStepped).
 //
 // A file that is not a valid 2D KTX2 texture in one of those formats, or whose filter is unknown, returns an error wrapping [ErrInvalidTexture] before anything is created; a device error is returned as the [gpu.Error] NSGo reports.
 func LoadKTX2(cx *core.Scope, dev *gpu.Device, data []byte, opts KTX2Upload) (*GPUTexture, SamplerOptions, error) {
@@ -48,7 +50,172 @@ func LoadKTX2(cx *core.Scope, dev *gpu.Device, data []byte, opts KTX2Upload) (*G
 			return nil, SamplerOptions{}, fmt.Errorf("%w: %w", ErrInvalidTexture, err)
 		}
 	}
-	w, ht := uint32(t.Width), uint32(t.Height)
+	gt, err := uploadKTX2Levels(cx, dev, t.Width, t.Height, levels, format, opts)
+	if err != nil {
+		return nil, SamplerOptions{}, err
+	}
+	return gt, sampler, nil
+}
+
+// KTX2Asset pairs the uploaded [*GPUTexture] and resolved [SamplerOptions]
+// returned by [KTX2Loader.Result] when loading incrementally through
+// assets.Group.AddStepped.
+type KTX2Asset struct {
+	Texture *GPUTexture
+	Sampler SamplerOptions
+}
+
+// KTX2Loader incrementally transcodes and uploads a KTX2 texture across
+// multiple time-budgeted [KTX2Loader.Step] calls so single-threaded targets
+// such as js/wasm keep painting while loading. It satisfies assets.Stepper.
+type KTX2Loader struct {
+	cx      *core.Scope
+	dev     *gpu.Device
+	opts    KTX2Upload
+	sampler SamplerOptions
+	ktxTex  *ktx2.Texture
+	format  gpu.TextureFormat
+	tr      *ktx2.Transcoder
+
+	done    bool
+	closed  bool
+	claimed bool
+	gpuTex  *GPUTexture
+	err     error
+}
+
+// StartLoadKTX2 validates and decodes the KTX2 container in data and prepares
+// an incremental [KTX2Loader] for dev under cx. Call [KTX2Loader.Step] each
+// frame with a time budget until it returns true, then retrieve the uploaded
+// texture and sampler from [KTX2Loader.Texture] or [KTX2Loader.Result].
+func StartLoadKTX2(cx *core.Scope, dev *gpu.Device, data []byte, opts KTX2Upload) (*KTX2Loader, error) {
+	sampler, err := KTX2Sampler(data, opts.Sampler)
+	if err != nil {
+		return nil, err
+	}
+	t, err := ktx2.Decode(data)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %w", ErrInvalidTexture, err)
+	}
+	if dev == nil {
+		return nil, gpu.Error{Code: gpu.ErrDeviceLost, Message: "render3d: nil device"}
+	}
+	target, format := ktx2Target(dev, t, opts.ForceRGBA8)
+	var tr *ktx2.Transcoder
+	if target != t.Format {
+		tr, err = t.NewTranscoder(target)
+		if err != nil {
+			return nil, fmt.Errorf("%w: %w", ErrInvalidTexture, err)
+		}
+	}
+	return &KTX2Loader{
+		cx:      cx,
+		dev:     dev,
+		opts:    opts,
+		sampler: sampler,
+		ktxTex:  t,
+		format:  format,
+		tr:      tr,
+	}, nil
+}
+
+// Step advances any pending transcoding for up to budget, uploads the mip
+// levels to the GPU once ready, and returns true when loading has finished or
+// failed.
+func (l *KTX2Loader) Step(budget time.Duration) bool {
+	if l == nil || l.done || l.closed {
+		return true
+	}
+	var levels []ktx2.Level
+	if l.tr != nil {
+		if !l.tr.Step(budget) {
+			return false
+		}
+		var err error
+		levels, err = l.tr.Levels()
+		if err != nil {
+			l.err = fmt.Errorf("%w: %w", ErrInvalidTexture, err)
+			l.done = true
+			l.ktxTex = nil
+			l.tr = nil
+			return true
+		}
+	} else {
+		levels = l.ktxTex.Levels
+	}
+	gt, err := uploadKTX2Levels(l.cx, l.dev, l.ktxTex.Width, l.ktxTex.Height, levels, l.format, l.opts)
+	l.ktxTex = nil
+	l.tr = nil
+	l.done = true
+	if err != nil {
+		l.err = err
+		return true
+	}
+	l.gpuTex = gt
+	return true
+}
+
+// Progress returns the fraction of transcoding/upload work completed in [0, 1].
+func (l *KTX2Loader) Progress() float64 {
+	if l == nil {
+		return 1
+	}
+	if l.done {
+		return 1
+	}
+	if l.tr == nil {
+		return 0
+	}
+	return l.tr.Progress() * 0.95
+}
+
+// Texture returns the uploaded [*GPUTexture] and [SamplerOptions] once
+// [KTX2Loader.Step] has returned true without error.
+func (l *KTX2Loader) Texture() (*GPUTexture, SamplerOptions, error) {
+	if l == nil {
+		return nil, SamplerOptions{}, errors.New("render3d: nil KTX2Loader")
+	}
+	if l.err != nil {
+		return nil, SamplerOptions{}, l.err
+	}
+	if !l.done {
+		return nil, SamplerOptions{}, errors.New("render3d: KTX2 load not finished")
+	}
+	if l.closed {
+		return nil, SamplerOptions{}, errors.New("render3d: KTX2Loader closed")
+	}
+	l.claimed = true
+	return l.gpuTex, l.sampler, nil
+}
+
+// Result returns *KTX2Asset and any error so *KTX2Loader satisfies assets.Stepper.
+func (l *KTX2Loader) Result() (any, error) {
+	tex, samp, err := l.Texture()
+	if err != nil {
+		return nil, err
+	}
+	return &KTX2Asset{Texture: tex, Sampler: samp}, nil
+}
+
+// Close cancels an unfinished load and releases any uploaded texture that was
+// not claimed via [KTX2Loader.Texture] or [KTX2Loader.Result].
+func (l *KTX2Loader) Close() error {
+	if l == nil || l.closed {
+		return nil
+	}
+	l.closed = true
+	l.ktxTex = nil
+	l.tr = nil
+	if l.gpuTex != nil && !l.claimed {
+		err := l.gpuTex.Close()
+		l.gpuTex = nil
+		return err
+	}
+	return nil
+}
+
+func uploadKTX2Levels(cx *core.Scope, dev *gpu.Device, width, height int, levels []ktx2.Level, format gpu.TextureFormat, opts KTX2Upload) (*GPUTexture, error) {
+	w, ht := uint32(width), uint32(height)
 	label := opts.Label
 	if label == "" {
 		label = "render3d.ktx2"
@@ -64,7 +231,7 @@ func LoadKTX2(cx *core.Scope, dev *gpu.Device, data []byte, opts KTX2Upload) (*G
 		Retained:  opts.Retained,
 	})
 	if err != nil {
-		return nil, SamplerOptions{}, err
+		return nil, err
 	}
 	for lvl, l := range levels {
 		bytesPerRow := uint32(l.Width) * 4
@@ -74,7 +241,7 @@ func LoadKTX2(cx *core.Scope, dev *gpu.Device, data []byte, opts KTX2Upload) (*G
 		}
 		dev.WriteTextureMip(tex, uint32(lvl), 0, l.Data, bytesPerRow)
 	}
-	return &GPUTexture{tex: tex, width: w, height: ht, mipLevels: uint32(len(levels)), format: format}, sampler, nil
+	return &GPUTexture{tex: tex, width: w, height: ht, mipLevels: uint32(len(levels)), format: format}, nil
 }
 
 // KTX2Sampler returns base with its filters set from the [KTX2FilterKey] of the KTX2 file in data: "nearest" sets the min, mag and mipmap filters to [gpu.FilterNearest] and turns anisotropic filtering off, which keeps pixel art sharp, and "linear" sets them to [gpu.FilterLinear]. A file without the key returns base unchanged. A file whose key/value data cannot be read, or whose filter is neither, returns an error wrapping [ErrInvalidTexture].

@@ -108,6 +108,17 @@ jobs:
       - name: Check the self-hosted leaderboard's 50 ms query budget on a million entries
         if: needs.scope.outputs.full == 'true'
         run: go test -run='^$' -bench='Top|Around|Friends' -benchtime=50x ./pkg/online/leaderboard/selfhost
+      - name: Check KTX2 UASTC 1024x1024 transcoding budget (native and js/wasm)
+        if: needs.scope.outputs.full == 'true'
+        run: |
+          go test -run='^$' -bench='BenchmarkTranscodeUASTC/.*/1024$' -benchtime=3x ./pkg/ktx2
+          goroot="$(go env GOROOT)"
+          wasm_exec="$goroot/lib/wasm/go_js_wasm_exec"
+          if [ ! -x "$wasm_exec" ]; then
+            wasm_exec="$goroot/misc/wasm/go_js_wasm_exec"
+          fi
+          env -i PATH="$PATH" HOME="$HOME" GOCACHE="$(go env GOCACHE)" GOMODCACHE="$(go env GOMODCACHE)" GOOS=js GOARCH=wasm \
+            go test -exec="$wasm_exec" -run='^$' -bench='BenchmarkTranscodeUASTC/.*/1024$' -benchtime=2x ./pkg/ktx2
 
   replays:
     name: Input recordings

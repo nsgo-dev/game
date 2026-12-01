@@ -454,6 +454,23 @@ func (j *reloadJob) fetch(ctx context.Context) {
 			val, j.customBytes, err = j.spec.sizedLoader(ctx, data)
 		case j.spec.loader != nil:
 			val, err = j.spec.loader(ctx, data)
+		case j.spec.steppedLoader != nil:
+			var s Stepper
+			s, err = j.spec.steppedLoader(ctx, data)
+			if err == nil && s != nil {
+				for !s.Step(DefaultStepBudget) {
+					if ctx.Err() != nil {
+						if c, ok := s.(interface{ Close() error }); ok {
+							_ = c.Close()
+						}
+						err = ctx.Err()
+						break
+					}
+				}
+				if err == nil {
+					val, err = s.Result()
+				}
+			}
 		}
 		if err != nil {
 			j.err = fmt.Errorf("assets: custom %q: %w", name, err)
