@@ -3,6 +3,8 @@ package random
 import (
 	"math"
 	"math/bits"
+
+	"github.com/nsgo-dev/game/internal/detmath"
 )
 
 const (
@@ -203,7 +205,7 @@ func (s *Stream) Range(min, max float64) float64 {
 	if min == max {
 		return min
 	}
-	v := min + s.Float64()*(max-min)
+	v := detmath.MulAdd64(s.Float64(), max-min, min)
 	if v >= max {
 		v = math.Nextafter(max, min)
 	}
@@ -219,7 +221,7 @@ func (s *Stream) Range32(min, max float32) float32 {
 	if min == max {
 		return min
 	}
-	v := min + s.Float32()*(max-min)
+	v := detmath.MulAdd32(s.Float32(), max-min, min)
 	if v >= max {
 		v = math.Nextafter32(max, min)
 	}

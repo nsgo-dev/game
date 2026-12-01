@@ -3,6 +3,7 @@ package loot
 import (
 	"fmt"
 
+	"github.com/nsgo-dev/game/internal/detmath"
 	"github.com/nsgo-dev/game/pkg/random"
 )
 
@@ -100,7 +101,7 @@ func (r *Roller) pick(t *compiledTable) int {
 					continue
 				}
 				if n := r.misses[p.counter] + 1; n >= p.softFrom {
-					ws[p.target] += float64(n-p.softFrom+1) * p.softStep
+					ws[p.target] = detmath.MulAdd64(float64(n-p.softFrom+1), p.softStep, ws[p.target])
 				}
 			}
 		}

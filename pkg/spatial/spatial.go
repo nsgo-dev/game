@@ -3,6 +3,7 @@ package spatial
 import (
 	"math"
 
+	"github.com/nsgo-dev/game/internal/detmath"
 	"github.com/nsgo-dev/nsgo/core"
 )
 
@@ -276,7 +277,7 @@ func circleIntersectsBounds(center core.Point, radiusSquared float64, b core.Bou
 		y = maxY
 	}
 	dx, dy := x-float64(center.X), y-float64(center.Y)
-	return dx*dx+dy*dy <= radiusSquared
+	return detmath.MulAdd64(dx, dx, float64(dy*dy)) <= radiusSquared
 }
 
 func isFiniteFloat(v float32) bool { return !math.IsNaN(float64(v)) && !math.IsInf(float64(v), 0) }

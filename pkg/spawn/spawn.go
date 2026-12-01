@@ -9,6 +9,7 @@ import (
 	"math"
 	"sort"
 
+	"github.com/nsgo-dev/game/internal/detmath"
 	"github.com/nsgo-dev/game/pkg/loaderr"
 	"github.com/nsgo-dev/game/pkg/random"
 	"go.yaml.in/yaml/v3"
@@ -286,9 +287,9 @@ func RingPosition(s *random.Stream, target Vec2, view Rect, margin float64) Vec2
 	}
 	far := math.Max(math.Abs(view.Min.X-target.X), math.Abs(view.Max.X-target.X))
 	farY := math.Max(math.Abs(view.Min.Y-target.Y), math.Abs(view.Max.Y-target.Y))
-	r := math.Hypot(far, farY) + margin
+	r := detmath.Hypot(far, farY) + margin
 	a := s.Range(0, 2*math.Pi)
-	return Vec2{target.X + math.Cos(a)*r, target.Y + math.Sin(a)*r}
+	return Vec2{detmath.MulAdd64(detmath.Cos(a), r, target.X), detmath.MulAdd64(detmath.Sin(a), r, target.Y)}
 }
 
 // State returns replay-safe director state.
