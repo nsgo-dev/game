@@ -294,13 +294,13 @@ func (qt *Quadtree[ID]) insertInto(nodeIdx, eIdx int32) {
 
 func (qt *Quadtree[ID]) subdivide(nodeIdx int32) {
 	b := qt.nodes[nodeIdx].bounds
-	hw := b.Size.Width * 0.5
-	hh := b.Size.Height * 0.5
+	hw := core.Points(float32(b.Size.Width) * 0.5)
+	hh := core.Points(float32(b.Size.Height) * 0.5)
 	if hw <= 0 || hh <= 0 {
 		return
 	}
-	midX := b.Origin.X + hw
-	midY := b.Origin.Y + hh
+	midX := core.Points(float32(b.Origin.X) + float32(hw))
+	midY := core.Points(float32(b.Origin.Y) + float32(hh))
 	rightW := (b.Origin.X + b.Size.Width) - midX
 	bottomH := (b.Origin.Y + b.Size.Height) - midY
 	if rightW <= 0 || bottomH <= 0 {

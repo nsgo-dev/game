@@ -17,24 +17,35 @@ import (
 	"github.com/nsgo-dev/game/pkg/loot"
 	"github.com/nsgo-dev/game/pkg/random"
 	"github.com/nsgo-dev/game/pkg/spatial"
+	spatialindex "github.com/nsgo-dev/game/pkg/spatial/index"
 	"github.com/nsgo-dev/game/pkg/spawn"
 	"github.com/nsgo-dev/nsgo/core"
 )
 
-// TestSimulationHelpersGolden keeps the small deterministic helpers used by
-// gameplay simulations stable across amd64 and arm64. The same inputs and
-// seed must produce the same bits on both CI architectures.
+// TestSimulationHelpersGolden keeps the deterministic gameplay helpers stable
+// across amd64 and arm64. The same inputs and seed must produce the same bits
+// on both CI architectures.
 func TestSimulationHelpersGolden(t *testing.T) {
 	h := fnv.New64a()
 	put64 := func(v uint64) { var b [8]byte; binary.LittleEndian.PutUint64(b[:], v); _, _ = h.Write(b[:]) }
 	putFloat := func(v float64) { put64(math.Float64bits(v)) }
+	putString := func(s string) {
+		put64(uint64(len(s)))
+		for i := range s {
+			put64(uint64(s[i]))
+		}
+	}
 
 	s := random.New(0x2732)
-	putFloat(s.Range(-17.25, 91.5))
-	putFloat(float64(s.Range32(-3.5, 7.25)))
-	p := spawn.RingPosition(s, spawn.Vec2{X: 3.25, Y: -8.5}, spawn.Rect{Min: spawn.Vec2{X: -20, Y: -10}, Max: spawn.Vec2{X: 40, Y: 30}}, 1.75)
-	putFloat(p.X)
-	putFloat(p.Y)
+	for range 8 {
+		putFloat(s.Range(-17.25, 91.5))
+		putFloat(float64(s.Range32(-3.5, 7.25)))
+	}
+	for range 4 {
+		p := spawn.RingPosition(s, spawn.Vec2{X: 3.25, Y: -8.5}, spawn.Rect{Min: spawn.Vec2{X: -20, Y: -10}, Max: spawn.Vec2{X: 40, Y: 30}}, 1.75)
+		putFloat(p.X)
+		putFloat(p.Y)
+	}
 
 	doc, err := loot.Parse([]byte(`version: 1
 tables:
@@ -64,94 +75,179 @@ tables:
 			t.Fatal(err)
 		}
 		for _, d := range drops {
-			put64(uint64(len(d.Item)))
+			putString(d.Item)
 			put64(uint64(d.Count))
-			for i := range d.Item {
-				put64(uint64(d.Item[i]))
-			}
 		}
 	}
 
 	hash := spatial.NewHash[string](8)
-	hash.Insert("a", core.Bounds{Origin: core.Point{X: -2, Y: -1}, Size: core.Size{Width: 3, Height: 4}})
-	hash.Insert("b", core.Bounds{Origin: core.Point{X: 5, Y: 2}, Size: core.Size{Width: 2, Height: 2}})
-	for _, id := range hash.QueryCircle(core.Point{X: 1, Y: 1}, 7, nil) {
-		for i := range id {
-			put64(uint64(id[i]))
-		}
+	qt := spatial.NewQuadtree[string](core.Bounds{Origin: core.Point{X: -32, Y: -32}, Size: core.Size{Width: 64, Height: 64}}, 1, 4)
+	for _, item := range []struct {
+		id string
+		b  core.Bounds
+	}{
+		{"a", core.Bounds{Origin: core.Point{X: -2, Y: -1}, Size: core.Size{Width: 3, Height: 4}}},
+		{"b", core.Bounds{Origin: core.Point{X: 5, Y: 2}, Size: core.Size{Width: 2, Height: 2}}},
+		{"c", core.Bounds{Origin: core.Point{X: 12, Y: -4}, Size: core.Size{Width: 3, Height: 3}}},
+	} {
+		hash.Insert(item.id, item.b)
+		qt.Insert(item.id, item.b)
 	}
-	const want = uint64(0xd87633f5dd4a5caf)
+	for _, id := range hash.QueryCircle(core.Point{X: 1, Y: 1}, 7, nil) {
+		putString(id)
+	}
+	for _, id := range qt.QueryCircle(core.Point{X: 1, Y: 1}, 7, nil) {
+		putString(id)
+	}
+	if id, dist, ok := hash.Nearest(core.Point{X: 4, Y: 0}, 20, nil); ok {
+		putString(id)
+		putFloat(float64(dist))
+	}
+
+	fhash := spatialindex.NewHash[string](8)
+	fqt := spatialindex.NewQuadtree[string](spatialindex.Bounds{Origin: spatialindex.Point{X: -32, Y: -32}, Size: spatialindex.Size{Width: 64, Height: 64}}, 1, 4)
+	for _, item := range []struct {
+		id string
+		b  spatialindex.Bounds
+	}{
+		{"a", spatialindex.Bounds{Origin: spatialindex.Point{X: -2, Y: -1}, Size: spatialindex.Size{Width: 3, Height: 4}}},
+		{"b", spatialindex.Bounds{Origin: spatialindex.Point{X: 5, Y: 2}, Size: spatialindex.Size{Width: 2, Height: 2}}},
+		{"c", spatialindex.Bounds{Origin: spatialindex.Point{X: 12, Y: -4}, Size: spatialindex.Size{Width: 3, Height: 3}}},
+	} {
+		fhash.Insert(item.id, item.b)
+		fqt.Insert(item.id, item.b)
+	}
+	for _, id := range fhash.QueryCircle(spatialindex.Point{X: 1, Y: 1}, 7, nil) {
+		putString(id)
+	}
+	for _, id := range fqt.QueryCircle(spatialindex.Point{X: 1, Y: 1}, 7, nil) {
+		putString(id)
+	}
+	if id, dist, ok := fhash.Nearest(spatialindex.Point{X: 4, Y: 0}, 20, nil); ok {
+		putString(id)
+		putFloat(dist)
+	}
+
+	const want = uint64(0xbc800a01bb427834)
 	if h.Sum64() != want {
 		t.Fatalf("golden=%x, want %x", h.Sum64(), want)
 	}
 }
 
 var fmaInstruction = regexp.MustCompile(`\sFN?M(ADD|SUB)[DS]\s`)
-var objdumpHeader = regexp.MustCompile(`^TEXT (\S+)\(SB\) (\S+\.go)$`)
+var objdumpHeader = regexp.MustCompile(`^TEXT (.+)\(SB\) (.+\.go)$`)
 var objdumpLine = regexp.MustCompile(`^\s+\S+\.go:\d+\s`)
 
-// TestNoFusedMultiplyAddOnArm64 checks the four gameplay helper packages and
-// the shared deterministic math package in the architecture that contracts
-// multiply-add expressions. It is skipped on amd64, where no contraction is
-// emitted by the compiler.
+// TestNoFusedMultiplyAddOnArm64 disassembles the gameplay helper packages and
+// internal/detmath on arm64, where the compiler may contract multiply-add
+// expressions into FMADD/FMSUB instructions, and fails on any contraction in
+// non-test code or in this golden driver.
 func TestNoFusedMultiplyAddOnArm64(t *testing.T) {
 	if runtime.GOARCH != "arm64" {
 		t.Skipf("FMA contraction is checked on arm64, not %s", runtime.GOARCH)
 	}
-	goTool, err := exec.LookPath("go")
-	if err != nil {
-		t.Fatal(err)
-	}
+	goTool := testGoTool(t)
 	root, err := os.Getwd()
 	if err != nil {
 		t.Fatal(err)
 	}
 	root = filepath.Dir(filepath.Dir(root))
 	if gomod, err := exec.Command(goTool, "env", "GOMOD").Output(); err == nil {
-		root = filepath.Dir(strings.TrimSpace(string(gomod)))
+		if trimmed := strings.TrimSpace(string(gomod)); trimmed != "" && trimmed != os.DevNull {
+			root = filepath.Dir(trimmed)
+		}
 	}
 	checks := []struct {
-		pkg, symbols string
+		pkg      string
+		symbols  string
+		sentinel string
 	}{
-		{"internal/detmath", `^github\.com/nsgo-dev/game/internal/detmath\.(Mul(Add|Sub)|Hypot|Sin|Cos|Sincos)\(SB\)`},
-		{"pkg/random", `^github\.com/nsgo-dev/game/pkg/random\.\(\*Stream\)\.(Range|Range32)\(SB\)`},
-		{"pkg/spawn", `^github\.com/nsgo-dev/game/pkg/spawn\.RingPosition\(SB\)`},
-		{"pkg/loot", `^github\.com/nsgo-dev/game/pkg/loot\.\(\*Roller\)\.pick\(SB\)`},
-		{"pkg/spatial", `^github\.com/nsgo-dev/game/pkg/spatial\.circleIntersectsBounds\(SB\)`},
+		{"internal/detmath", `^github\.com/nsgo-dev/game/internal/detmath(_test)?\.`, "detmath.Sincos(SB)"},
+		{"pkg/random", `^github\.com/nsgo-dev/game/pkg/random\.`, "random.(*Stream).Range(SB)"},
+		{"pkg/spawn", `^github\.com/nsgo-dev/game/pkg/spawn\.`, "spawn.RingPosition(SB)"},
+		{"pkg/loot", `^github\.com/nsgo-dev/game/pkg/loot\.`, "loot.(*Roller).pick(SB)"},
+		{"pkg/spatial", `^github\.com/nsgo-dev/game/pkg/spatial\.`, "spatial.circleIntersectsBounds(SB)"},
+		{"pkg/spatial/index", `^github\.com/nsgo-dev/game/pkg/spatial/index\.`, "index.circleIntersectsBounds(SB)"},
 	}
 	for _, check := range checks {
-		pkg, symbols := check.pkg, check.symbols
+		pkg := check.pkg
 		exe := filepath.Join(t.TempDir(), strings.ReplaceAll(pkg, "/", "_")+".test")
 		build := exec.Command(goTool, "test", "-c", "-o", exe, "./"+pkg)
 		build.Dir = root
 		if out, err := build.CombinedOutput(); err != nil {
 			t.Fatalf("go test -c %s: %v\n%s", pkg, err, out)
 		}
-		out, err := exec.Command(goTool, "tool", "objdump", "-s", symbols, exe).Output()
+		cmd := exec.Command(goTool, "tool", "objdump", "-s", check.symbols, exe)
+		var stderr bytes.Buffer
+		cmd.Stderr = &stderr
+		out, err := cmd.Output()
 		if err != nil {
-			t.Fatalf("objdump %s: %v", pkg, err)
+			t.Fatalf("go tool objdump %s: %v\n%s", pkg, err, stderr.String())
 		}
+
+		instructions := 0
 		var fn string
+		checked := false
 		var found []string
 		sc := bufio.NewScanner(bytes.NewReader(out))
+		sc.Buffer(make([]byte, 0, 1<<16), 1<<20)
 		for sc.Scan() {
 			line := sc.Text()
 			if m := objdumpHeader.FindStringSubmatch(line); m != nil {
 				fn = m[1]
+				file := filepath.Base(m[2])
+				checked = !strings.HasSuffix(file, "_test.go") || file == "determinism_test.go"
 				continue
 			}
 			if !objdumpLine.MatchString(line) {
 				continue
 			}
+			if !checked {
+				continue
+			}
+			instructions++
 			if fmaInstruction.MatchString(line) {
 				found = append(found, fn+": "+strings.Join(strings.Fields(line), " "))
 			}
 		}
 		if err := sc.Err(); err != nil {
-			t.Fatal(err)
+			t.Fatalf("reading go tool objdump output for %s: %v", pkg, err)
+		}
+		if instructions == 0 || !bytes.Contains(out, []byte(check.sentinel)) {
+			t.Fatalf("go tool objdump %s listed %d instructions without %s; the symbol filter no longer matches", pkg, instructions, check.sentinel)
 		}
 		if len(found) > 0 {
 			t.Fatalf("fused multiply-add instructions found in %s:\n%s", pkg, strings.Join(found, "\n"))
 		}
 	}
+}
+
+func testGoTool(t *testing.T) string {
+	t.Helper()
+	goTool := ""
+	if root := os.Getenv("GOROOT"); root != "" {
+		if p := filepath.Join(root, "bin", "go"); fileExists(p) {
+			goTool = p
+		}
+	}
+	if goTool == "" {
+		p, err := exec.LookPath("go")
+		if err != nil {
+			t.Fatalf("go command not found, so the arm64 fused multiply-add check cannot run: %v", err)
+		}
+		goTool = p
+	}
+	out, err := exec.Command(goTool, "env", "GOVERSION").Output()
+	if err != nil {
+		t.Fatalf("%s env GOVERSION: %v", goTool, err)
+	}
+	if v := strings.TrimSpace(string(out)); !strings.HasPrefix(runtime.Version(), v) {
+		t.Fatalf("%s is %s but this test was built with %s; run it with the toolchain that builds it", goTool, v, runtime.Version())
+	}
+	return goTool
+}
+
+func fileExists(path string) bool {
+	fi, err := os.Stat(path)
+	return err == nil && fi.Mode().IsRegular()
 }

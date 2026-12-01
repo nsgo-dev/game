@@ -2,6 +2,8 @@ package index
 
 import (
 	"math"
+
+	"github.com/nsgo-dev/game/internal/detmath"
 )
 
 const (
@@ -274,7 +276,7 @@ func circleIntersectsBounds(center Point, radiusSquared float64, b Bounds) bool 
 		y = maxY
 	}
 	dx, dy := x-float64(center.X), y-float64(center.Y)
-	return dx*dx+dy*dy <= radiusSquared
+	return detmath.MulAdd64(dx, dx, float64(dy*dy)) <= radiusSquared
 }
 
 // QueryPairs invokes fn once for every unordered pair (a, b) of distinct

@@ -188,12 +188,12 @@ func (s *Stream) IntRange(min, max int) int {
 
 // Float64 returns a uniformly distributed float64 in [0, 1) with 53 bits of precision.
 func (s *Stream) Float64() float64 {
-	return float64(s.Uint64()>>11) * 0x1p-53
+	return float64(float64(s.Uint64()>>11) * 0x1p-53)
 }
 
 // Float32 returns a uniformly distributed float32 in [0, 1) with 24 bits of precision.
 func (s *Stream) Float32() float32 {
-	return float32(s.Uint64()>>40) * 0x1p-24
+	return float32(float32(s.Uint64()>>40) * 0x1p-24)
 }
 
 // Range returns a uniformly distributed float64 in [min, max).

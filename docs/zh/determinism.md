@@ -73,7 +73,7 @@ IEEE-754 浮点加法和乘法不满足结合律：`(a + b) + c` 与 `a + (b + c
 - 累加力、速度、得分等浮点值时，始终按固定、确定的实体顺序执行。
 - 在要求跨 amd64 与 arm64 比特完全一致的自定义模拟代码中，用显式类型转换包裹乘积（`float32(a*b) + c` 或 `float64(a*b) + c`）——Go 规范保证显式转换会禁止 FMA 收缩——并避免在步进路径中直接调用在 arm64 上会生成 FMA 的标准库超越函数（`math.Sin`、`math.Cos`、`math.Atan2`、`math.Hypot`），以及 `math.Pow`、`math.Exp` 和 `math.Log`——它们在两种架构上走不同的实现（`math.Exp` 在 amd64 与 arm64 上各有一份汇编，`math.Log` 只在 amd64 上是汇编），舍入结果不同。
 - `pkg/physics`、`pkg/physics3d` 和 `pkg/vehicle3d` 已在步进模拟路径中全面消除 arm64 FMA 指令，并在 CI 中同时于 Ubuntu amd64 与 macOS arm64 上验证跨架构黄金轨迹哈希。在 `pkg/physics` 中，这覆盖刚体世界、XPBD `SoftWorld`、角色控制器与瓦片碰撞；在 arm64 上，它的测试还会用 `go tool objdump` 反汇编整个包，只要调试绘制代码之外出现任何 `FMADD`、`FMSUB`、`FNMADD` 或 `FNMSUB` 就会失败。
-- `random`、`spawn`、`loot` 和 `spatial` 的辅助函数也遵循同一规则：`random.Range`/`Range32`、`spawn.RingPosition`、loot 软保底权重和 spatial 圆查询都使用 `internal/detmath` 的无 FMA 辅助函数；固定种子的黄金值由 `internal/detmath` 中共享的 arm64 反汇编测试检查。
+- `pkg/random`、`pkg/spawn`、`pkg/loot`、`pkg/spatial` 和 `pkg/spatial/index` 也遵循同一规则：`random.Range`/`Range32`/`Normal`、`spawn.RingPosition`、loot 软保底权重以及 spatial 的圆查询、最近邻、四叉树和精灵包围盒计算都通过 `internal/detmath` 消除 arm64 FMA 与架构相关的超越函数。它们的固定种子黄金哈希在 Ubuntu amd64 与 macOS arm64 CI 上共同校验；在 arm64 上，`internal/detmath` 的测试还会用 `go tool objdump` 反汇编这五个包，只要出现任何 `FMADD`、`FMSUB`、`FNMADD` 或 `FNMSUB` 就会失败。
 - 避免在不同路径中混用 `float32` 和 `float64`。
 - 计数器、计时器、网格坐标和资源数量优先使用整数或定点表示。
 

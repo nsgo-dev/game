@@ -39,4 +39,23 @@ func TestFloat64Coordinates(t *testing.T) {
 	if len(got) != 1 || got[0] != "large" {
 		t.Fatalf("query = %v", got)
 	}
+	circle := idx.QueryCircle(Point{X: 1e12 + 1, Y: -1e12 + 1}, 2, nil)
+	if len(circle) != 1 || circle[0] != "large" {
+		t.Fatalf("circle = %v", circle)
+	}
+	nearestID, _, ok := idx.Nearest(Point{X: 1e12 + 3, Y: -1e12 + 1}, 10, nil)
+	if !ok || nearestID != "large" {
+		t.Fatalf("nearest = (%q, %v)", nearestID, ok)
+	}
+	qt := NewQuadtree[string](Bounds{Origin: Point{X: -64, Y: -64}, Size: Size{Width: 128, Height: 128}}, 1, 4)
+	qt.Insert("a", Bounds{Origin: Point{X: 1, Y: 1}, Size: Size{Width: 2, Height: 2}})
+	qt.Insert("b", Bounds{Origin: Point{X: 20, Y: 20}, Size: Size{Width: 2, Height: 2}})
+	qcircle := qt.QueryCircle(Point{X: 2, Y: 2}, 4, nil)
+	if len(qcircle) != 1 || qcircle[0] != "a" {
+		t.Fatalf("quadtree circle = %v", qcircle)
+	}
+	qnearest, _, ok := qt.Nearest(Point{X: 19, Y: 19}, 10, nil)
+	if !ok || qnearest != "b" {
+		t.Fatalf("quadtree nearest = (%q, %v)", qnearest, ok)
+	}
 }

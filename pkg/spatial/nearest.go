@@ -4,6 +4,7 @@ import (
 	"math"
 	"sort"
 
+	"github.com/nsgo-dev/game/internal/detmath"
 	"github.com/nsgo-dev/nsgo/core"
 )
 
@@ -40,7 +41,7 @@ func (s *nearestSearch[ID]) maxSquared() float64 {
 func (s *nearestSearch[ID]) boundsDistanceSquared(b core.Bounds) float64 {
 	dx := max(float64(b.Origin.X)-s.x, s.x-float64(b.Origin.X+b.Size.Width), 0)
 	dy := max(float64(b.Origin.Y)-s.y, s.y-float64(b.Origin.Y+b.Size.Height), 0)
-	return dx*dx + dy*dy
+	return detmath.MulAdd64(dx, dx, float64(dy*dy))
 }
 
 func (s *nearestSearch[ID]) consider(index int32, order uint64, id ID, bounds core.Bounds) {
@@ -118,7 +119,12 @@ func (sh *Hash[ID]) searchNearest(s *nearestSearch[ID]) {
 		for ring := int64(0); ; ring++ {
 			left, right := cx-ring, cx+ring
 			top, bottom := cy-ring, cy+ring
-			edge := min(s.x-float64(left)*cellSize, float64(right+1)*cellSize-s.x, s.y-float64(top)*cellSize, float64(bottom+1)*cellSize-s.y)
+			edge := min(
+				s.x-float64(float64(left)*cellSize),
+				float64(float64(right+1)*cellSize)-s.x,
+				s.y-float64(float64(top)*cellSize),
+				float64(float64(bottom+1)*cellSize)-s.y,
+			)
 			if edge > 0 && edge*edge > s.maxSquared() {
 				return
 			}

@@ -4,16 +4,17 @@ Status: implemented
 
 ## Problem
 
-The random range, spawn ring, loot soft-pity, and spatial circle helpers used
-multiply-add expressions or architecture-dependent math functions in simulation
-paths. On arm64 these can contract to FMA instructions and round differently
-from amd64.
+The random, spawn, loot, and spatial packages (`pkg/random`, `pkg/spawn`,
+`pkg/loot`, `pkg/spatial`, and `pkg/spatial/index`) contained multiply-add
+expressions or architecture-dependent math functions in simulation paths. On
+arm64 these can contract to FMA instructions and round differently from amd64.
 
 ## Decision
 
-Route the affected operations through `internal/detmath`, add a fixed-seed
-golden covering all four packages, and disassemble the linked helper code on
-arm64 to reject fused multiply-add instructions.
+Route the affected operations through `internal/detmath` or explicit float
+conversions, add a fixed-seed golden covering these packages, and disassemble
+all five packages plus `internal/detmath` on arm64 (with non-vacuous sentinel
+checks) to reject any fused multiply-add instructions.
 
 ## Consequences
 

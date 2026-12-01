@@ -1,8 +1,7 @@
 package spatial
 
 import (
-	"math"
-
+	"github.com/nsgo-dev/game/internal/detmath"
 	"github.com/nsgo-dev/game/pkg/sprite"
 	"github.com/nsgo-dev/nsgo/core"
 )
@@ -43,17 +42,17 @@ func SpriteBounds(s *sprite.Sprite) core.Bounds {
 	if s.FlipY {
 		sy, ty = -sy, f.Height
 	}
-	u0 := s.ScaleX * (tx - s.OriginX)
-	v0 := s.ScaleY * (ty - s.OriginY)
+	u0 := float32(s.ScaleX * (tx - s.OriginX))
+	v0 := float32(s.ScaleY * (ty - s.OriginY))
 
 	if s.Rotation == 0 {
-		x0 := s.X + u0 + sx*f.OffsetX
-		x1 := x0 + sx*f.W
+		x0 := s.X + u0 + float32(sx*f.OffsetX)
+		x1 := x0 + float32(sx*f.W)
 		if x0 > x1 {
 			x0, x1 = x1, x0
 		}
-		y0 := s.Y + v0 + sy*f.OffsetY
-		y1 := y0 + sy*f.H
+		y0 := s.Y + v0 + float32(sy*f.OffsetY)
+		y1 := y0 + float32(sy*f.H)
 		if y0 > y1 {
 			y0, y1 = y1, y0
 		}
@@ -63,21 +62,21 @@ func SpriteBounds(s *sprite.Sprite) core.Bounds {
 		}
 	}
 
-	sn, cs := math.Sincos(float64(s.Rotation))
+	sn, cs := detmath.Sincos(float64(s.Rotation))
 	sin, cos := float32(sn), float32(cs)
 	a, b := cos*sx, sin*sx
 	c, dd := -sin*sy, cos*sy
-	e := s.X + cos*u0 - sin*v0
-	ff := s.Y + sin*u0 + cos*v0
+	e := s.X + float32(cos*u0) - float32(sin*v0)
+	ff := s.Y + float32(sin*u0) + float32(cos*v0)
 
-	hx := f.W * 0.5
-	hy := f.H * 0.5
+	hx := float32(f.W * 0.5)
+	hy := float32(f.H * 0.5)
 	cx := f.OffsetX + hx
 	cy := f.OffsetY + hy
-	wcx := a*cx + c*cy + e
-	wcy := b*cx + dd*cy + ff
-	whx := abs32(a)*hx + abs32(c)*hy
-	why := abs32(b)*hx + abs32(dd)*hy
+	wcx := float32(a*cx) + float32(c*cy) + e
+	wcy := float32(b*cx) + float32(dd*cy) + ff
+	whx := float32(abs32(a)*hx) + float32(abs32(c)*hy)
+	why := float32(abs32(b)*hx) + float32(abs32(dd)*hy)
 	return core.Bounds{
 		Origin: core.Point{X: core.Points(wcx - whx), Y: core.Points(wcy - why)},
 		Size:   core.Size{Width: core.Points(2 * whx), Height: core.Points(2 * why)},

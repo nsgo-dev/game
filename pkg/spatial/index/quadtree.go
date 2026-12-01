@@ -292,8 +292,8 @@ func (qt *Quadtree[ID]) insertInto(nodeIdx, eIdx int32) {
 
 func (qt *Quadtree[ID]) subdivide(nodeIdx int32) {
 	b := qt.nodes[nodeIdx].bounds
-	hw := b.Size.Width * 0.5
-	hh := b.Size.Height * 0.5
+	hw := float64(b.Size.Width * 0.5)
+	hh := float64(b.Size.Height * 0.5)
 	if hw <= 0 || hh <= 0 {
 		return
 	}
