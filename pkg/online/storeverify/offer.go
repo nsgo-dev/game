@@ -86,10 +86,7 @@ func (a *AppStore) SignPromotionalOffer(key OfferKey, productID, offerID, appAcc
 	if strings.TrimSpace(key.KeyID) == "" || strings.Contains(key.KeyID, invisibleSeparator) {
 		return PromotionalOffer{}, fmt.Errorf("%w: KeyID is required", ErrInvalidOffer)
 	}
-	if key.PrivateKey == nil || key.PrivateKey.Curve != elliptic.P256() || key.PrivateKey.PublicKey.X == nil || key.PrivateKey.PublicKey.Y == nil {
-		return PromotionalOffer{}, fmt.Errorf("%w: PrivateKey must be ECDSA P-256", ErrInvalidOffer)
-	}
-	if _, err := x509.MarshalECPrivateKey(key.PrivateKey); err != nil {
+	if !validP256PrivateKey(key.PrivateKey) {
 		return PromotionalOffer{}, fmt.Errorf("%w: PrivateKey must be ECDSA P-256", ErrInvalidOffer)
 	}
 	if strings.TrimSpace(productID) == "" || strings.Contains(productID, invisibleSeparator) {
@@ -124,6 +121,22 @@ func (a *AppStore) SignPromotionalOffer(key OfferKey, productID, offerID, appAcc
 		Signature: sig,
 		Timestamp: timestamp,
 	}, nil
+}
+
+func validP256PrivateKey(k *ecdsa.PrivateKey) (ok bool) {
+	if k == nil || k.Curve != elliptic.P256() {
+		return false
+	}
+	// crypto/ecdsa.(*PrivateKey).Bytes validates the curve, public point, and scalar
+	// without reading the deprecated D/X/Y fields, but panics if a caller passes a
+	// half-initialized PrivateKey with nil big.Int fields.
+	defer func() {
+		if recover() != nil {
+			ok = false
+		}
+	}()
+	_, err := k.Bytes()
+	return err == nil
 }
 
 // promotionalOfferPayload constructs the exact U+2063-delimited UTF-8 string Apple specifies
