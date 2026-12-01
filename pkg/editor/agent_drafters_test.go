@@ -975,6 +975,8 @@ func TestAgentDraftersHardeningAndHookPreservation(t *testing.T) {
 
 type unavailableKeychainStub struct{}
 
-func (unavailableKeychainStub) Set(string, string, string) error   { return keychain.ErrUnavailable }
-func (unavailableKeychainStub) Get(string, string) (string, error) { return "", keychain.ErrUnavailable }
-func (unavailableKeychainStub) Delete(string, string) error        { return keychain.ErrUnavailable }
+func (unavailableKeychainStub) Set(string, string, string) error { return keychain.ErrUnavailable }
+func (unavailableKeychainStub) Get(string, string) (string, error) {
+	return "", keychain.ErrUnavailable
+}
+func (unavailableKeychainStub) Delete(string, string) error { return keychain.ErrUnavailable }
