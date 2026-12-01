@@ -150,61 +150,69 @@ func (c *Catalog) Validate() error {
 }
 
 func (c *Catalog) compile() error {
+	byName, err := c.compileMap()
+	if err != nil {
+		return err
+	}
+	c.byName = byName
+	return nil
+}
+
+func (c *Catalog) compileMap() (map[string]compiledEvent, error) {
 	if c.Version != CatalogVersion {
-		return loaderr.Errorf("version", fixCatalogVersion, "analytics: catalog version must be %d, got %d", CatalogVersion, c.Version)
+		return nil, loaderr.Errorf("version", fixCatalogVersion, "analytics: catalog version must be %d, got %d", CatalogVersion, c.Version)
 	}
 	switch c.UnknownEvents {
 	case "", UnknownEventsAccept, UnknownEventsRefuse:
 	default:
-		return loaderr.Errorf("unknownEvents", `set unknownEvents to "accept" or "refuse"`, "analytics: invalid unknownEvents %q", c.UnknownEvents)
+		return nil, loaderr.Errorf("unknownEvents", `set unknownEvents to "accept" or "refuse"`, "analytics: invalid unknownEvents %q", c.UnknownEvents)
 	}
 	if c.MaxProperties < 0 {
-		return loaderr.Errorf("maxProperties", "set maxProperties to a non-negative integer", "analytics: negative maxProperties %d", c.MaxProperties)
+		return nil, loaderr.Errorf("maxProperties", "set maxProperties to a non-negative integer", "analytics: negative maxProperties %d", c.MaxProperties)
 	}
 	if c.MaxPropertyLength < 0 {
-		return loaderr.Errorf("maxPropertyLength", "set maxPropertyLength to a non-negative integer", "analytics: negative maxPropertyLength %d", c.MaxPropertyLength)
+		return nil, loaderr.Errorf("maxPropertyLength", "set maxPropertyLength to a non-negative integer", "analytics: negative maxPropertyLength %d", c.MaxPropertyLength)
 	}
 	if c.MaxEventBytes < 0 {
-		return loaderr.Errorf("maxEventBytes", "set maxEventBytes to a non-negative integer", "analytics: negative maxEventBytes %d", c.MaxEventBytes)
+		return nil, loaderr.Errorf("maxEventBytes", "set maxEventBytes to a non-negative integer", "analytics: negative maxEventBytes %d", c.MaxEventBytes)
 	}
 	byName := make(map[string]compiledEvent, len(c.Events))
 	for i, ev := range c.Events {
 		field := fmt.Sprintf("events[%d]", i)
 		if err := ValidateEventName(ev.Name, DefaultMaxEventNameLength); err != nil {
-			return loaderr.Errorf(field+".name", "use an ASCII identifier starting with a letter (letters, digits, '_', '.' or '-')", "analytics: %v", err)
+			return nil, loaderr.Errorf(field+".name", "use an ASCII identifier starting with a letter (letters, digits, '_', '.' or '-')", "analytics: %v", err)
 		}
 		if _, dup := byName[ev.Name]; dup {
-			return loaderr.Errorf(field+".name", "give each event in the catalog a unique name", "analytics: duplicate event %q", ev.Name)
+			return nil, loaderr.Errorf(field+".name", "give each event in the catalog a unique name", "analytics: duplicate event %q", ev.Name)
 		}
 		if ev.MaxProperties < 0 {
-			return loaderr.Errorf(field+".maxProperties", "set maxProperties to a non-negative integer", "analytics: event %q has negative maxProperties %d", ev.Name, ev.MaxProperties)
+			return nil, loaderr.Errorf(field+".maxProperties", "set maxProperties to a non-negative integer", "analytics: event %q has negative maxProperties %d", ev.Name, ev.MaxProperties)
 		}
 		if ev.MaxBytes < 0 {
-			return loaderr.Errorf(field+".maxBytes", "set maxBytes to a non-negative integer", "analytics: event %q has negative maxBytes %d", ev.Name, ev.MaxBytes)
+			return nil, loaderr.Errorf(field+".maxBytes", "set maxBytes to a non-negative integer", "analytics: event %q has negative maxBytes %d", ev.Name, ev.MaxBytes)
 		}
 		propMap := make(map[string]PropertySpec, len(ev.Properties))
 		for j, p := range ev.Properties {
 			pfield := fmt.Sprintf("%s.properties[%d]", field, j)
 			if err := ValidatePropertyKey(p.Name, DefaultMaxPropertyKeyLength); err != nil {
-				return loaderr.Errorf(pfield+".name", "use a non-PII ASCII identifier starting with a letter", "analytics: event %q: %v", ev.Name, err)
+				return nil, loaderr.Errorf(pfield+".name", "use a non-PII ASCII identifier starting with a letter", "analytics: event %q: %v", ev.Name, err)
 			}
 			if _, dup := propMap[p.Name]; dup {
-				return loaderr.Errorf(pfield+".name", "declare each property name once per event", "analytics: event %q has duplicate property %q", ev.Name, p.Name)
+				return nil, loaderr.Errorf(pfield+".name", "declare each property name once per event", "analytics: event %q has duplicate property %q", ev.Name, p.Name)
 			}
 			switch p.Type {
 			case "", PropertyAny, PropertyString, PropertyNumber, PropertyBool:
 			default:
-				return loaderr.Errorf(pfield+".type", `set property type to "any", "string", "number" or "bool"`, "analytics: event %q property %q has invalid type %q", ev.Name, p.Name, p.Type)
+				return nil, loaderr.Errorf(pfield+".type", `set property type to "any", "string", "number" or "bool"`, "analytics: event %q property %q has invalid type %q", ev.Name, p.Name, p.Type)
 			}
 			if p.MaxLength < 0 {
-				return loaderr.Errorf(pfield+".maxLength", "set maxLength to a non-negative integer", "analytics: event %q property %q has negative maxLength %d", ev.Name, p.Name, p.MaxLength)
+				return nil, loaderr.Errorf(pfield+".maxLength", "set maxLength to a non-negative integer", "analytics: event %q property %q has negative maxLength %d", ev.Name, p.Name, p.MaxLength)
 			}
 			propMap[p.Name] = p
 		}
 		byName[ev.Name] = compiledEvent{spec: ev, props: propMap}
 	}
-	c.byName = byName
-	return nil
+	return byName, nil
 }
 
 // Limits returns the global event Limits derived from the catalog.
@@ -225,8 +233,11 @@ func (c *Catalog) ValidateEvent(ev Event) error {
 	if c == nil {
 		return ValidateEvent(ev, DefaultLimits())
 	}
-	if c.byName == nil && len(c.Events) > 0 {
-		if err := c.compile(); err != nil {
+	byName := c.byName
+	if byName == nil && len(c.Events) > 0 {
+		var err error
+		byName, err = c.compileMap()
+		if err != nil {
 			return err
 		}
 	}
@@ -234,7 +245,7 @@ func (c *Catalog) ValidateEvent(ev Event) error {
 	if err := ValidateEvent(ev, lim); err != nil {
 		return err
 	}
-	compiled, known := c.byName[ev.Name]
+	compiled, known := byName[ev.Name]
 	if !known {
 		if c.UnknownEvents == UnknownEventsRefuse {
 			return fmt.Errorf("%w: %q", ErrUnknownEvent, ev.Name)

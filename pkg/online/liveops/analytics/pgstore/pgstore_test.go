@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"io"
 	"maps"
+	"math"
 	"net/url"
 	"os"
 	"strings"
@@ -147,6 +148,16 @@ func TestPostgresSinkContractWithFakeDriver(t *testing.T) {
 	}
 	if !gotProfile.FirstSeen.Equal(t0) || !gotProfile.LastSeen.Equal(t1) || gotProfile.Properties["tier"] != "gold" {
 		t.Fatalf("Profile() = %+v", gotProfile)
+	}
+
+	// Seq overflowing int64 must be refused rather than wrapping negative and bypassing ON CONFLICT.
+	if _, err := sink.WriteEvents(ctx, []analytics.Record{{
+		V:          analytics.RecordVersion,
+		ReceivedAt: t0,
+		Source:     analytics.SourceClient,
+		Event:      analytics.Event{Name: "overflow", Time: t0, Install: "inst-a", Seq: math.MaxInt64 + 1},
+	}}); !errors.Is(err, analytics.ErrInvalidContext) {
+		t.Fatalf("overflow Seq error = %v, want ErrInvalidContext", err)
 	}
 }
 

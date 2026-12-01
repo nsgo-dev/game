@@ -207,6 +207,7 @@ func (f *FileSink) WriteEvents(ctx context.Context, records []Record) (int, erro
 	byDay := make(map[string]*dayBatch)
 	var dayOrder []string
 	batchSeen := make(map[dedupKey]struct{})
+	var newestReceivedDay string
 
 	for _, r := range records {
 		var dk dedupKey
@@ -225,6 +226,13 @@ func (f *FileSink) WriteEvents(ctx context.Context, records []Record) (int, erro
 			return 0, err
 		}
 		day := r.Time.UTC().Format(dayLayout)
+		refTime := r.ReceivedAt
+		if refTime.IsZero() {
+			refTime = r.Time
+		}
+		if refDay := refTime.UTC().Format(dayLayout); refDay > newestReceivedDay {
+			newestReceivedDay = refDay
+		}
 		db, ok := byDay[day]
 		if !ok {
 			db = &dayBatch{day: day}
@@ -241,12 +249,8 @@ func (f *FileSink) WriteEvents(ctx context.Context, records []Record) (int, erro
 	}
 
 	accepted := 0
-	var newestDay string
 	for _, day := range dayOrder {
 		db := byDay[day]
-		if day > newestDay {
-			newestDay = day
-		}
 		p := filepath.Join(f.dir, day+".jsonl")
 		file, err := os.OpenFile(p, os.O_WRONLY|os.O_CREATE|os.O_APPEND, 0o644)
 		if err != nil {
@@ -270,8 +274,8 @@ func (f *FileSink) WriteEvents(ctx context.Context, records []Record) (int, erro
 		}
 		accepted += db.count
 	}
-	if newestDay != "" && f.retain > 0 {
-		f.expireLocked(newestDay)
+	if newestReceivedDay != "" && f.retain > 0 {
+		f.expireLocked(newestReceivedDay)
 	}
 	return accepted, nil
 }

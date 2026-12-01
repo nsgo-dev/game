@@ -299,6 +299,9 @@ func ValidateEvent(ev Event, limits Limits) error {
 	if err := validateContextField("locale", ev.Locale); err != nil {
 		return err
 	}
+	if ev.Seq > math.MaxInt64 {
+		return fmt.Errorf("%w: seq exceeds max int64", ErrInvalidContext)
+	}
 	if err := ValidateProperties(ev.Properties, lim); err != nil {
 		return err
 	}

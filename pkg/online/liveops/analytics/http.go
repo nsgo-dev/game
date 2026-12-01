@@ -60,7 +60,8 @@ func (s *Service) handleEvents(w http.ResponseWriter, r *http.Request) {
 
 	var events []Event
 	sc := bufio.NewScanner(bytes.NewReader(raw))
-	sc.Buffer(make([]byte, 0, 64<<10), s.maxBatchBytes)
+	initCap := min(64<<10, s.maxBatchBytes+1)
+	sc.Buffer(make([]byte, 0, initCap), s.maxBatchBytes+1)
 	for sc.Scan() {
 		line := bytes.TrimSpace(sc.Bytes())
 		if len(line) == 0 {
@@ -154,14 +155,19 @@ func (s *Service) authenticate(w http.ResponseWriter, r *http.Request, required 
 }
 
 func (s *Service) readBatchBody(r *http.Request) ([]byte, int, string) {
-	// Cap compressed wire bytes as well to protect against degenerate gzip streams.
-	wireLimit := int64(s.maxBatchBytes) + 1
-	var reader io.Reader = io.LimitReader(r.Body, wireLimit)
 	enc := strings.TrimSpace(r.Header.Get("Content-Encoding"))
+	wireLimit := int64(s.maxBatchBytes) + 1
+	if strings.EqualFold(enc, "gzip") {
+		// Allow modest framing overhead for valid incompressible batches near maxBatchBytes
+		// while still bounding compressed wire bytes against degenerate gzip streams.
+		wireLimit += 64 << 10
+	}
+	wireLR := &io.LimitedReader{R: r.Body, N: wireLimit}
+	var reader io.Reader = wireLR
 	switch {
 	case enc == "" || strings.EqualFold(enc, "identity"):
 	case strings.EqualFold(enc, "gzip"):
-		gz, err := gzip.NewReader(reader)
+		gz, err := gzip.NewReader(wireLR)
 		if err != nil {
 			return nil, http.StatusBadRequest, "invalid_gzip"
 		}
@@ -172,6 +178,9 @@ func (s *Service) readBatchBody(r *http.Request) ([]byte, int, string) {
 	}
 	data, err := io.ReadAll(reader)
 	if err != nil {
+		if wireLR.N == 0 {
+			return nil, http.StatusRequestEntityTooLarge, "request_too_large"
+		}
 		return nil, http.StatusBadRequest, "invalid_body"
 	}
 	if len(data) > s.maxBatchBytes {

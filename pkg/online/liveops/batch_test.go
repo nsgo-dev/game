@@ -575,3 +575,204 @@ func TestBatchProviderAttachLifecycle(t *testing.T) {
 		t.Fatal("timed out waiting for lifecycle background flush")
 	}
 }
+
+func TestBatchProviderPurgeDuringInFlightUploadThenFlush(t *testing.T) {
+	dir := t.TempDir()
+	inFirstUpload := make(chan struct{}, 1)
+	releaseFirst := make(chan struct{})
+	var mu sync.Mutex
+	var delivered []Event
+	var calls int
+
+	b, err := NewBatchProviderWithOptions(BatchOptions{
+		Path:          filepath.Join(dir, "queue.jsonl"),
+		FlushInterval: -1,
+		Sink: func(data []byte) error {
+			mu.Lock()
+			calls++
+			c := calls
+			mu.Unlock()
+			if c == 1 {
+				inFirstUpload <- struct{}{}
+				<-releaseFirst
+				return nil
+			}
+			for _, line := range strings.Split(strings.TrimSpace(string(data)), "\n") {
+				if line == "" {
+					continue
+				}
+				var ev Event
+				if err := json.Unmarshal([]byte(line), &ev); err != nil {
+					return err
+				}
+				mu.Lock()
+				delivered = append(delivered, ev)
+				mu.Unlock()
+			}
+			return nil
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = b.Close() }()
+
+	if err := b.Send(Event{Name: "pre_purge"}); err != nil {
+		t.Fatal(err)
+	}
+	b.OnBackground()
+	<-inFirstUpload
+
+	// Purge while first upload is still blocked in flight.
+	if err := b.Purge(); err != nil {
+		t.Fatalf("Purge: %v", err)
+	}
+	rotatedInstall := b.InstallID()
+
+	// Re-grant and queue a new event, then call Flush BEFORE the cancelled upload returns.
+	if err := b.Send(Event{Name: "post_purge"}); err != nil {
+		t.Fatalf("Send post_purge: %v", err)
+	}
+	flushErr := make(chan error, 1)
+	go func() {
+		flushErr <- b.Flush()
+	}()
+	// Give cmdFlush a moment to register while b.uploading is still true, then release first upload.
+	time.Sleep(20 * time.Millisecond)
+	close(releaseFirst)
+
+	select {
+	case err := <-flushErr:
+		if err != nil {
+			t.Fatalf("post-purge Flush failed: %v", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("post-purge Flush deadlocked waiting for cancelled upload")
+	}
+
+	mu.Lock()
+	got := append([]Event(nil), delivered...)
+	mu.Unlock()
+	if len(got) != 1 || got[0].Name != "post_purge" || got[0].Install != rotatedInstall || got[0].Seq != 1 {
+		t.Fatalf("post-purge delivered = %+v, want single post_purge event with install %q seq 1", got, rotatedInstall)
+	}
+}
+
+func TestBatchProviderCompactionDuringInFlightUploadPreservesNewerEvents(t *testing.T) {
+	dir := t.TempDir()
+	now := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
+
+	// Measure one stamped event line so MaxBytes holds exactly 2 events.
+	sample, err := json.Marshal(Event{
+		Name:       "ev1",
+		Time:       now,
+		Install:    strings.Repeat("a", 32),
+		Session:    strings.Repeat("b", 32),
+		Seq:        1,
+		AppVersion: "1.0.0",
+		Platform:   "linux",
+		Locale:     "en-US",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	maxBytes := 2*(len(sample)+1) + 8
+
+	inFirstUpload := make(chan struct{}, 1)
+	releaseFirst := make(chan struct{})
+	var mu sync.Mutex
+	var delivered []string
+	var calls int
+
+	b, err := NewBatchProviderWithOptions(BatchOptions{
+		Path:           filepath.Join(dir, "queue.jsonl"),
+		MaxBytes:       maxBytes,
+		MaxBatchEvents: 1,
+		FlushInterval:  -1,
+		AppVersion:     "1.0.0",
+		Platform:       "linux",
+		Locale:         "en-US",
+		Now:            func() time.Time { return now },
+		Sink: func(data []byte) error {
+			mu.Lock()
+			calls++
+			c := calls
+			mu.Unlock()
+			if c == 1 {
+				inFirstUpload <- struct{}{}
+				<-releaseFirst
+			}
+			for _, line := range strings.Split(strings.TrimSpace(string(data)), "\n") {
+				if line == "" {
+					continue
+				}
+				var ev Event
+				if err := json.Unmarshal([]byte(line), &ev); err != nil {
+					return err
+				}
+				mu.Lock()
+				delivered = append(delivered, ev.Name)
+				mu.Unlock()
+			}
+			return nil
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = b.Close() }()
+
+	if err := b.Send(Event{Name: "ev1"}); err != nil {
+		t.Fatal(err)
+	}
+	<-inFirstUpload
+
+	// While ev1 is uploading, queue ev2 and ev3 so MaxBytes compaction drops ev1 from disk.
+	if err := b.Send(Event{Name: "ev2"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.Send(Event{Name: "ev3"}); err != nil {
+		t.Fatal(err)
+	}
+	if got := b.Pending(); got != 2 {
+		t.Fatalf("pending after compaction = %d, want 2 (ev2, ev3)", got)
+	}
+
+	close(releaseFirst)
+	if err := b.Flush(); err != nil {
+		t.Fatalf("Flush: %v", err)
+	}
+
+	mu.Lock()
+	got := append([]string(nil), delivered...)
+	mu.Unlock()
+	if len(got) != 3 || got[0] != "ev1" || got[1] != "ev2" || got[2] != "ev3" {
+		t.Fatalf("delivered = %v, want [ev1 ev2 ev3]", got)
+	}
+}
+
+func TestBatchProviderSendClonesPropertiesMap(t *testing.T) {
+	dir := t.TempDir()
+	b, err := NewBatchProviderWithOptions(BatchOptions{
+		Path:          filepath.Join(dir, "queue.jsonl"),
+		FlushInterval: -1,
+		Sink:          func([]byte) error { return nil },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = b.Close() }()
+
+	props := map[string]any{"level": 1, "mode": "arcade"}
+	for i := 0; i < 64; i++ {
+		props["level"] = i
+		if err := b.Send(Event{Name: "step", Properties: props}); err != nil {
+			t.Fatalf("Send[%d]: %v", i, err)
+		}
+		// Immediately mutate caller map while worker marshals previously queued events.
+		props["extra"] = i
+	}
+	if err := b.Flush(); err != nil {
+		t.Fatalf("Flush: %v", err)
+	}
+}

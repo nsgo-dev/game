@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -124,9 +125,13 @@ type batchCmd struct {
 }
 
 type uploadResult struct {
-	gen      uint64
-	uploaded int
-	err      error
+	gen uint64
+	err error
+}
+
+type queuedEvent struct {
+	gen uint64
+	ev  Event
 }
 
 // BatchProvider is an AnalyticsProvider backed by a bounded JSON-lines queue.
@@ -166,19 +171,21 @@ type BatchProvider struct {
 
 	metaMu         sync.Mutex
 	closed         bool
+	sendGen        uint64
 	installID      string
 	sessionID      string
 	seq            uint64
 	lastActive     time.Time
 	backgroundedAt time.Time
 
-	inbox   chan Event
+	inbox   chan queuedEvent
 	cmdCh   chan batchCmd
 	done    chan struct{}
 	dropped atomic.Uint64
 
 	// Worker-owned state (accessed only on run goroutine).
 	pendingOnDisk int
+	inFlightCount int
 	purgeGen      uint64
 	failures      int
 	uploading     bool
@@ -311,7 +318,7 @@ func NewBatchProviderWithOptions(opts BatchOptions) (*BatchProvider, error) {
 		now:            nowFn,
 		rand:           rnd,
 		onError:        opts.OnError,
-		inbox:          make(chan Event, bufSize),
+		inbox:          make(chan queuedEvent, bufSize),
 		cmdCh:          make(chan batchCmd, 16),
 		done:           make(chan struct{}),
 		uploadDone:     make(chan uploadResult, 1),
@@ -493,12 +500,18 @@ func (b *BatchProvider) Send(ev Event) error {
 	if err := analytics.ValidateEvent(ev, b.limits); err != nil {
 		return err
 	}
+	if len(ev.Properties) > 0 {
+		ev.Properties = maps.Clone(ev.Properties)
+	} else {
+		ev.Properties = nil
+	}
 
 	b.metaMu.Lock()
 	if b.closed {
 		b.metaMu.Unlock()
 		return ErrBatchClosed
 	}
+	gen := b.sendGen
 	now := ev.Time
 	if now.IsZero() {
 		now = b.now()
@@ -535,7 +548,7 @@ func (b *BatchProvider) Send(ev Event) error {
 	b.metaMu.Unlock()
 
 	select {
-	case b.inbox <- ev:
+	case b.inbox <- queuedEvent{gen: gen, ev: ev}:
 		return nil
 	default:
 		b.dropped.Add(1)
@@ -759,8 +772,10 @@ func (b *BatchProvider) run() {
 		var batch []Event
 		for {
 			select {
-			case ev := <-b.inbox:
-				batch = append(batch, ev)
+			case qe := <-b.inbox:
+				if qe.gen == b.purgeGen {
+					batch = append(batch, qe.ev)
+				}
 			default:
 				goto doneDrain
 			}
@@ -799,29 +814,38 @@ func (b *BatchProvider) run() {
 			return
 		}
 		b.uploading = true
+		b.inFlightCount = count
 		gen := b.purgeGen
 		ctx, cancel := context.WithCancel(context.Background())
 		b.uploadCancel = cancel
-		go func(payload []byte, n int, g uint64) {
+		go func(payload []byte, g uint64) {
 			err := b.deliverBatch(ctx, payload)
 			cancel()
-			b.uploadDone <- uploadResult{gen: g, uploaded: n, err: err}
-		}(data, count, gen)
+			b.uploadDone <- uploadResult{gen: g, err: err}
+		}(data, gen)
 	}
 
 	for {
 		select {
-		case ev := <-b.inbox:
-			batch := []Event{ev}
+		case qe := <-b.inbox:
+			var batch []Event
+			if qe.gen == b.purgeGen {
+				batch = append(batch, qe.ev)
+			}
 			for len(batch) < b.maxBatchEvents {
 				select {
 				case next := <-b.inbox:
-					batch = append(batch, next)
+					if next.gen == b.purgeGen {
+						batch = append(batch, next.ev)
+					}
 				default:
 					goto persist
 				}
 			}
 		persist:
+			if len(batch) == 0 {
+				continue
+			}
 			if err := b.appendEventsToDisk(batch); err != nil {
 				b.reportErr(err)
 			}
@@ -844,10 +868,19 @@ func (b *BatchProvider) run() {
 			}
 
 		case res := <-b.uploadDone:
+			inFlight := b.inFlightCount
+			b.inFlightCount = 0
 			b.uploading = false
 			b.uploadCancel = nil
 			if res.gen != b.purgeGen {
-				// Queue was purged while upload was in flight; ignore stale result.
+				// Queue was purged while upload was in flight; ignore stale result,
+				// but wake any post-purge Flush waiters or pending full batches.
+				drainInboxToDisk()
+				if len(b.flushWaiters) > 0 {
+					startUpload(true)
+				} else if b.pendingOnDisk >= b.maxBatchEvents && retryCh == nil {
+					startUpload(false)
+				}
 				continue
 			}
 			if res.err != nil {
@@ -859,7 +892,7 @@ func (b *BatchProvider) run() {
 			}
 			b.failures = 0
 			stopRetry()
-			if err := b.removePrefixLines(res.uploaded); err != nil {
+			if err := b.removePrefixLines(inFlight); err != nil {
 				b.reportErr(err)
 				replyFlushWaiters(err)
 				continue
@@ -893,7 +926,7 @@ func (b *BatchProvider) run() {
 				cmd.pending <- b.pendingOnDisk
 
 			case cmdPurge:
-				// Discard any events still sitting in inbox.
+				// Discard any events already sitting in inbox before bumping sendGen.
 				for {
 					select {
 					case <-b.inbox:
@@ -903,12 +936,14 @@ func (b *BatchProvider) run() {
 				}
 			drainedPurge:
 				b.purgeGen++
+				b.inFlightCount = 0
 				b.failures = 0
 				stopRetry()
 				if b.uploadCancel != nil {
 					b.uploadCancel()
 				}
 				b.metaMu.Lock()
+				b.sendGen = b.purgeGen
 				b.installID = b.randomID()
 				b.sessionID = ""
 				b.seq = 0
@@ -927,11 +962,13 @@ func (b *BatchProvider) run() {
 					b.uploadCancel()
 				}
 				if b.uploading {
+					inFlight := b.inFlightCount
+					b.inFlightCount = 0
 					res := <-b.uploadDone
 					b.uploading = false
 					b.uploadCancel = nil
-					if res.gen == b.purgeGen && res.err == nil && res.uploaded > 0 {
-						_ = b.removePrefixLines(res.uploaded)
+					if res.gen == b.purgeGen && res.err == nil && inFlight > 0 {
+						_ = b.removePrefixLines(inFlight)
 					}
 				}
 				drainInboxToDisk()
@@ -989,18 +1026,24 @@ func (b *BatchProvider) compactQueue() error {
 	data, err := os.ReadFile(b.path)
 	if os.IsNotExist(err) {
 		b.pendingOnDisk = 0
+		b.inFlightCount = 0
 		return nil
 	}
 	if err != nil {
 		return err
 	}
-	var kept [][]byte
+	type keptLine struct {
+		raw      []byte
+		inFlight bool
+	}
+	var kept []keptLine
 	totalBytes := 0
 	var cutoff time.Time
 	if b.maxAge > 0 {
 		cutoff = b.now().UTC().Add(-b.maxAge)
 	}
 	changed := false
+	origIdx := 0
 	sc := bufio.NewScanner(bytes.NewReader(data))
 	sc.Buffer(make([]byte, 0, 64<<10), len(data)+64<<10)
 	for sc.Scan() {
@@ -1009,6 +1052,8 @@ func (b *BatchProvider) compactQueue() error {
 			changed = true
 			continue
 		}
+		wasInFlight := origIdx < b.inFlightCount
+		origIdx++
 		if b.maxAge > 0 {
 			var ev struct {
 				Time time.Time `json:"time"`
@@ -1025,27 +1070,41 @@ func (b *BatchProvider) compactQueue() error {
 		line := make([]byte, len(raw)+1)
 		copy(line, raw)
 		line[len(raw)] = '\n'
-		kept = append(kept, line)
+		kept = append(kept, keptLine{raw: line, inFlight: wasInFlight})
 		totalBytes += len(line)
+	}
+	if err := sc.Err(); err != nil {
+		return err
 	}
 	// Drop oldest whole events until totalBytes <= maxBytes.
 	dropIdx := 0
 	for totalBytes > b.maxBytes && dropIdx < len(kept) {
-		totalBytes -= len(kept[dropIdx])
+		totalBytes -= len(kept[dropIdx].raw)
 		dropIdx++
 		changed = true
 	}
 	kept = kept[dropIdx:]
+	survivingInFlight := 0
+	for _, line := range kept {
+		if line.inFlight {
+			survivingInFlight++
+		}
+	}
 	b.pendingOnDisk = len(kept)
 	if !changed {
+		b.inFlightCount = survivingInFlight
 		return nil
 	}
 	var out bytes.Buffer
 	out.Grow(totalBytes)
 	for _, line := range kept {
-		out.Write(line)
+		out.Write(line.raw)
 	}
-	return writeFileAtomic(b.path, out.Bytes(), 0o600)
+	if err := writeFileAtomic(b.path, out.Bytes(), 0o600); err != nil {
+		return err
+	}
+	b.inFlightCount = survivingInFlight
+	return nil
 }
 
 func (b *BatchProvider) readUploadBatch() ([]byte, int, error) {

@@ -11,6 +11,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -60,6 +61,7 @@ func TestValidationScalarsCapsAndForbiddenKeys(t *testing.T) {
 		{"forbidden email", analytics.Event{Name: "e", Properties: map[string]any{"email": "a@b.c"}}, analytics.ErrForbiddenPropertyKey},
 		{"forbidden free_text", analytics.Event{Name: "e", Properties: map[string]any{"free_text": "hello"}}, analytics.ErrForbiddenPropertyKey},
 		{"string too long", analytics.Event{Name: "e", Properties: map[string]any{"s": strings.Repeat("x", 300)}}, analytics.ErrPropertyTooLarge},
+		{"seq exceeds int64", analytics.Event{Name: "e", Seq: math.MaxInt64 + 1}, analytics.ErrInvalidContext},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -395,5 +397,64 @@ events:
 	_ = bombResp.Body.Close()
 	if bombResp.StatusCode != http.StatusRequestEntityTooLarge {
 		t.Fatalf("oversized gzip status = %d, want 413", bombResp.StatusCode)
+	}
+}
+
+func TestCatalogValidateEventConcurrentUncompiled(t *testing.T) {
+	cat := &analytics.Catalog{
+		Version:       analytics.CatalogVersion,
+		UnknownEvents: analytics.UnknownEventsRefuse,
+		Events: []analytics.EventSpec{
+			{
+				Name: "level_complete",
+				Properties: []analytics.PropertySpec{
+					{Name: "level", Type: analytics.PropertyNumber, Required: true},
+				},
+			},
+		},
+	}
+	var wg sync.WaitGroup
+	for i := 0; i < 8; i++ {
+		wg.Add(1)
+		go func(level int) {
+			defer wg.Done()
+			for j := 0; j < 20; j++ {
+				if err := cat.ValidateEvent(analytics.Event{
+					Name:       "level_complete",
+					Properties: map[string]any{"level": level + j},
+				}); err != nil {
+					t.Errorf("ValidateEvent failed: %v", err)
+				}
+			}
+		}(i)
+	}
+	wg.Wait()
+}
+
+func TestFileSinkRetentionUsesReceivedAtNotFutureClientTime(t *testing.T) {
+	dir := t.TempDir()
+	sink, err := analytics.OpenFileSink(analytics.FileSinkOptions{Dir: dir, Retain: 2})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = sink.Close() }()
+
+	ctx := context.Background()
+	today := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
+	futureClientTime := time.Date(2099, 1, 1, 0, 0, 0, 0, time.UTC)
+
+	if _, err := sink.WriteEvents(ctx, []analytics.Record{
+		{V: 1, ReceivedAt: today, Source: analytics.SourceClient, Event: analytics.Event{Name: "normal", Time: today, Install: "i1", Seq: 1}},
+		{V: 1, ReceivedAt: today, Source: analytics.SourceClient, Event: analytics.Event{Name: "clock_skew", Time: futureClientTime, Install: "i1", Seq: 2}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	days, err := analytics.Days(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(days) != 2 || days[0] != "2026-12-01" || days[1] != "2099-01-01" {
+		t.Fatalf("days = %v, want [2026-12-01 2099-01-01] (future client clock must not expire today's file)", days)
 	}
 }

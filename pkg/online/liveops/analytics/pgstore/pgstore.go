@@ -17,6 +17,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -192,6 +193,9 @@ func (s *Sink) WriteEvents(ctx context.Context, records []analytics.Record) (int
 
 	accepted := 0
 	for _, r := range records {
+		if r.Seq > math.MaxInt64 {
+			return 0, fmt.Errorf("analytics pgstore: %w: seq exceeds max int64", analytics.ErrInvalidContext)
+		}
 		v := r.V
 		if v == 0 {
 			v = analytics.RecordVersion
