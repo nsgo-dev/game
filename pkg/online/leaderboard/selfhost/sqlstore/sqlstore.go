@@ -144,7 +144,7 @@ func (s *Store) migrate(ctx context.Context) error {
 			`CREATE OR REPLACE FUNCTION leaderboard_records_count_ins() RETURNS TRIGGER AS $$ BEGIN INSERT INTO leaderboard_period_counts(board,period,total) SELECT board,period,COUNT(*) FROM new_rows GROUP BY board,period ON CONFLICT(board,period) DO UPDATE SET total=leaderboard_period_counts.total+excluded.total; RETURN NULL; END; $$ LANGUAGE plpgsql`,
 			`DROP TRIGGER IF EXISTS leaderboard_records_ai ON leaderboard_records`,
 			`CREATE TRIGGER leaderboard_records_ai AFTER INSERT ON leaderboard_records REFERENCING NEW TABLE AS new_rows FOR EACH STATEMENT EXECUTE FUNCTION leaderboard_records_count_ins()`,
-			`CREATE OR REPLACE FUNCTION leaderboard_records_count_del() RETURNS TRIGGER AS $$ BEGIN UPDATE leaderboard_period_counts c SET total=c.total-d.cnt FROM (SELECT board,period,COUNT(*) AS cnt FROM old_rows GROUP BY board,period) d WHERE c.board=d.board AND c.period=d.period; DELETE FROM leaderboard_period_counts WHERE total<=0; RETURN NULL; END; $$ LANGUAGE plpgsql`,
+			`CREATE OR REPLACE FUNCTION leaderboard_records_count_del() RETURNS TRIGGER AS $$ BEGIN UPDATE leaderboard_period_counts c SET total=c.total-d.cnt FROM (SELECT board,period,COUNT(*) AS cnt FROM old_rows GROUP BY board,period) d WHERE c.board=d.board AND c.period=d.period; DELETE FROM leaderboard_period_counts c USING (SELECT DISTINCT board,period FROM old_rows) d WHERE c.board=d.board AND c.period=d.period AND c.total<=0; RETURN NULL; END; $$ LANGUAGE plpgsql`,
 			`DROP TRIGGER IF EXISTS leaderboard_records_ad ON leaderboard_records`,
 			`CREATE TRIGGER leaderboard_records_ad AFTER DELETE ON leaderboard_records REFERENCING OLD TABLE AS old_rows FOR EACH STATEMENT EXECUTE FUNCTION leaderboard_records_count_del()`,
 		}

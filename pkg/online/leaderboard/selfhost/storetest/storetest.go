@@ -38,6 +38,7 @@ func Run(t *testing.T, open func(t *testing.T) selfhost.Ranker) {
 		{"DropPeriod", testDropPeriod},
 		{"ConcurrentBestScore", testConcurrentBestScore},
 		{"ConcurrentIncrement", testConcurrentIncrement},
+		{"ConcurrentReadsAndWrites", testConcurrentReadsAndWrites},
 		{"HiddenVisibility", testHiddenVisibility},
 	}
 	for _, tc := range tests {
@@ -285,6 +286,15 @@ func testOperators(t *testing.T, r selfhost.Ranker) {
 	}
 
 	incB := selfhost.Board{Name: "inc-b", Order: selfhost.Descending, Operator: selfhost.OperatorIncrement}
+	if _, err := r.Submit(ctx, selfhost.RankSubmission{Board: incB, Period: "all", Account: "fresh-inc", Score: -1, Achieved: epoch}); !errors.Is(err, selfhost.ErrScoreOutOfRange) {
+		t.Fatalf("inc negative on fresh = %v, want ErrScoreOutOfRange", err)
+	}
+	if _, err := r.Submit(ctx, selfhost.RankSubmission{Board: incB, Period: "all", Account: "fresh-inc", Score: selfhost.MaxSafeScore + 1, Achieved: epoch}); !errors.Is(err, selfhost.ErrScoreOutOfRange) {
+		t.Fatalf("inc >MaxSafeScore on fresh = %v, want ErrScoreOutOfRange", err)
+	}
+	if _, err := r.Rank(ctx, incB, "all", "fresh-inc", selfhost.RankFilter{}); !errors.Is(err, selfhost.ErrNotRanked) {
+		t.Fatalf("fresh-inc should remain unranked after rejected submits, got err=%v", err)
+	}
 	res = mustSubmit(t, r, selfhost.RankSubmission{Board: incB, Period: "all", Account: "ada", Score: 10, Achieved: epoch})
 	if !res.Improved || res.Entry.Score != 10 {
 		t.Fatalf("inc first = %+v", res)
@@ -301,6 +311,15 @@ func testOperators(t *testing.T, r selfhost.Ranker) {
 	}
 
 	decB := selfhost.Board{Name: "dec-b", Order: selfhost.Ascending, Operator: selfhost.OperatorDecrement}
+	if _, err := r.Submit(ctx, selfhost.RankSubmission{Board: decB, Period: "all", Account: "fresh-dec", Score: -1, Achieved: epoch}); !errors.Is(err, selfhost.ErrScoreOutOfRange) {
+		t.Fatalf("dec negative on fresh = %v, want ErrScoreOutOfRange", err)
+	}
+	if _, err := r.Submit(ctx, selfhost.RankSubmission{Board: decB, Period: "all", Account: "fresh-dec", Score: selfhost.MaxSafeScore + 1, Achieved: epoch}); !errors.Is(err, selfhost.ErrScoreOutOfRange) {
+		t.Fatalf("dec >MaxSafeScore on fresh = %v, want ErrScoreOutOfRange", err)
+	}
+	if _, err := r.Rank(ctx, decB, "all", "fresh-dec", selfhost.RankFilter{}); !errors.Is(err, selfhost.ErrNotRanked) {
+		t.Fatalf("fresh-dec should remain unranked after rejected submits, got err=%v", err)
+	}
 	res = mustSubmit(t, r, selfhost.RankSubmission{Board: decB, Period: "all", Account: "ada", Score: 100, Achieved: epoch})
 	if !res.Improved || res.Entry.Score != 100 {
 		t.Fatalf("dec first = %+v", res)
@@ -381,6 +400,11 @@ func testAroundWindow(t *testing.T, r selfhost.Ranker) {
 	got, total, err = r.Around(ctx, b, "all", "p4", 0, f)
 	if err != nil || total != 7 || !slices.Equal(accountsOf(got), []string{"p4"}) || !slices.Equal(ranksOf(got), []int{4}) {
 		t.Fatalf("Around(p4, 0) = %v %v total=%d err=%v", accountsOf(got), ranksOf(got), total, err)
+	}
+	// Negative radius -> empty window with valid total.
+	got, total, err = r.Around(ctx, b, "all", "p4", -1, f)
+	if err != nil || total != 7 || len(got) != 0 {
+		t.Fatalf("Around(p4, -1) = %v total=%d err=%v", got, total, err)
 	}
 	// Radius larger than board -> whole board.
 	got, total, err = r.Around(ctx, b, "all", "p4", 20, f)
@@ -504,6 +528,93 @@ func testConcurrentIncrement(t *testing.T, r selfhost.Ranker) {
 	if err != nil || got.Score != workers*delta {
 		t.Fatalf("after concurrent increments = %+v, %v; want %d", got, err, workers*delta)
 	}
+}
+
+func testConcurrentReadsAndWrites(t *testing.T, r selfhost.Ranker) {
+	ctx := context.Background()
+	b := descBoard("conc-rw")
+	accounts := []string{"p1", "p2", "p3", "p4", "p5", "p6"}
+	for i, a := range accounts {
+		mustSubmit(t, r, selfhost.RankSubmission{Board: b, Period: "all", Account: a, Score: int64((i + 1) * 10), Achieved: epoch})
+	}
+
+	var wg sync.WaitGroup
+	// Writers continuously improve scores across accounts.
+	for wi, acct := range accounts[:4] {
+		wg.Add(1)
+		go func(wi int, acct string) {
+			defer wg.Done()
+			for step := int64(1); step <= 20; step++ {
+				if _, err := r.Submit(ctx, selfhost.RankSubmission{
+					Board: b, Period: "all", Account: acct, Score: 100 + step*10 + int64(wi), Achieved: epoch.Add(time.Duration(step) * time.Millisecond),
+				}); err != nil {
+					t.Errorf("Submit(%s, %d): %v", acct, step, err)
+					return
+				}
+			}
+		}(wi, acct)
+	}
+	// Readers hammer Around, Top, Friends and Total concurrently and check snapshot invariants.
+	f := selfhost.RankFilter{Now: epoch}
+	for range 4 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for step := range 20 {
+				target := accounts[step%len(accounts)]
+				around, total, err := r.Around(ctx, b, "all", target, 2, f)
+				if err != nil {
+					t.Errorf("Around(%s): %v", target, err)
+					return
+				}
+				if total < len(around) || len(around) == 0 {
+					t.Errorf("Around(%s) invalid total=%d len=%d", target, total, len(around))
+					return
+				}
+				seen := make(map[string]bool, len(around))
+				for i, e := range around {
+					if e.Rank < 1 || e.Rank > total {
+						t.Errorf("Around(%s)[%d].Rank=%d out of [1,%d]", target, i, e.Rank, total)
+						return
+					}
+					if i > 0 && e.Rank != around[i-1].Rank+1 {
+						t.Errorf("Around(%s) non-consecutive ranks %v", target, ranksOf(around))
+						return
+					}
+					if seen[e.Account] {
+						t.Errorf("Around(%s) returned duplicate account %q in %+v", target, e.Account, around)
+						return
+					}
+					seen[e.Account] = true
+				}
+				top, topTotal, err := r.Top(ctx, b, "all", 0, 5, f)
+				if err != nil {
+					t.Errorf("Top: %v", err)
+					return
+				}
+				if topTotal < len(top) {
+					t.Errorf("Top invalid total=%d len=%d", topTotal, len(top))
+					return
+				}
+				friends, fTotal, err := r.Friends(ctx, b, "all", accounts, f)
+				if err != nil {
+					t.Errorf("Friends: %v", err)
+					return
+				}
+				if fTotal < len(friends) {
+					t.Errorf("Friends invalid total=%d len=%d", fTotal, len(friends))
+					return
+				}
+				for i, e := range friends {
+					if e.Rank < 1 || e.Rank > fTotal || (i > 0 && e.Rank <= friends[i-1].Rank) {
+						t.Errorf("Friends invalid ranks %v (total=%d)", ranksOf(friends), fTotal)
+						return
+					}
+				}
+			}
+		}()
+	}
+	wg.Wait()
 }
 
 type hiddenStore interface {

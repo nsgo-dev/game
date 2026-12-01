@@ -189,7 +189,7 @@ func (r *MemoryRanker) Submit(ctx context.Context, sub RankSubmission) (RankResu
 	if err := ctx.Err(); err != nil {
 		return RankResult{}, err
 	}
-	if (sub.Board.Operator == OperatorIncrement || sub.Board.Operator == OperatorDecrement) && sub.Score < 0 {
+	if (sub.Board.Operator == OperatorIncrement || sub.Board.Operator == OperatorDecrement) && (sub.Score < 0 || sub.Score > MaxSafeScore) {
 		return RankResult{}, ErrScoreOutOfRange
 	}
 	mb := r.board(sub.Board.Name)

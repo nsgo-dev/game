@@ -77,9 +77,31 @@ func isInHidden(hidden []rankKey, account string) bool {
 	return false
 }
 
+type querier interface {
+	QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error)
+	QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row
+}
+
+// beginReadTx opens a read-only snapshot transaction so multi-statement ranking
+// queries observe one consistent view of leaderboard_records, leaderboard_period_counts
+// and leaderboard_hidden. On Postgres REPEATABLE READ READ ONLY pins one MVCC snapshot
+// without write locks or serialization errors; on SQLite a read-only transaction pins
+// one WAL snapshot.
+func (s *Store) beginReadTx(ctx context.Context) (*sql.Tx, error) {
+	opts := &sql.TxOptions{ReadOnly: true}
+	if s.d.Name == "postgres" {
+		opts.Isolation = sql.LevelRepeatableRead
+	}
+	tx, err := s.db.BeginTx(ctx, opts)
+	if err != nil {
+		return nil, fmt.Errorf("leaderboard sqlstore: read tx: %w", err)
+	}
+	return tx, nil
+}
+
 // hiddenEntries returns the active hidden accounts that have an entry in (board, period)
 // and are excluded for filter. Returns nil without querying when filter.IncludeHidden is true.
-func (s *Store) hiddenEntries(ctx context.Context, board, period string, filter selfhost.RankFilter) ([]rankKey, error) {
+func (s *Store) hiddenEntries(ctx context.Context, q querier, board, period string, filter selfhost.RankFilter) ([]rankKey, error) {
 	if filter.IncludeHidden {
 		return nil, nil
 	}
@@ -94,7 +116,7 @@ func (s *Store) hiddenEntries(ctx context.Context, board, period string, filter 
 		b.WriteString(` AND h.account!=?`)
 		args = append(args, filter.Viewer)
 	}
-	rows, err := s.db.QueryContext(ctx, s.q(b.String()), args...)
+	rows, err := q.QueryContext(ctx, s.q(b.String()), args...)
 	if err != nil {
 		return nil, fmt.Errorf("leaderboard sqlstore: hidden entries: %w", err)
 	}
@@ -128,9 +150,9 @@ func appendHiddenNotExists(b *strings.Builder, filter selfhost.RankFilter, args 
 	b.WriteByte(')')
 }
 
-func (s *Store) rawTotal(ctx context.Context, board, period string) (int, error) {
+func (s *Store) rawTotal(ctx context.Context, q querier, board, period string) (int, error) {
 	var total int
-	err := s.db.QueryRowContext(ctx, s.q(`SELECT total FROM leaderboard_period_counts WHERE board=? AND period=?`), board, period).Scan(&total)
+	err := q.QueryRowContext(ctx, s.q(`SELECT total FROM leaderboard_period_counts WHERE board=? AND period=?`), board, period).Scan(&total)
 	if errors.Is(err, sql.ErrNoRows) {
 		return 0, nil
 	}
@@ -142,7 +164,7 @@ func (s *Store) rawTotal(ctx context.Context, board, period string) (int, error)
 
 // countBetter returns the number of rows in (board, period) strictly ahead of target
 // in order, using four pure index-only range scans on leaderboard_rank_desc / leaderboard_rank_asc.
-func (s *Store) countBetter(ctx context.Context, board, period string, order selfhost.Order, target rankKey) (int, error) {
+func (s *Store) countBetter(ctx context.Context, q querier, board, period string, order selfhost.Order, target rankKey) (int, error) {
 	scoreOp := ">"
 	if order == selfhost.Ascending {
 		scoreOp = "<"
@@ -154,7 +176,7 @@ func (s *Store) countBetter(ctx context.Context, board, period string, order sel
 		`(SELECT COUNT(*) FROM leaderboard_records WHERE board=? AND period=? AND score=? AND subscore=? AND achieved<?) + ` +
 		`(SELECT COUNT(*) FROM leaderboard_records WHERE board=? AND period=? AND score=? AND subscore=? AND achieved=? AND account` + col + `<?)`
 	var n int
-	err := s.db.QueryRowContext(ctx, s.q(query),
+	err := q.QueryRowContext(ctx, s.q(query),
 		board, period, target.score,
 		board, period, target.score, target.subscore,
 		board, period, target.score, target.subscore, target.achieved,
@@ -168,14 +190,14 @@ func (s *Store) countBetter(ctx context.Context, board, period string, order sel
 
 // countBetween returns the number of rows in (board, period) strictly between a and b,
 // where keyBefore(order, a, b) is true.
-func (s *Store) countBetween(ctx context.Context, board, period string, order selfhost.Order, a, b rankKey) (int, error) {
+func (s *Store) countBetween(ctx context.Context, q querier, board, period string, order selfhost.Order, a, b rankKey) (int, error) {
 	col := s.accountCollate()
 	if a.score == b.score {
 		query := `SELECT COUNT(*) FROM leaderboard_records WHERE board=? AND period=? AND score=?` +
 			` AND (subscore<? OR (subscore=? AND achieved>?) OR (subscore=? AND achieved=? AND account` + col + `>?))` +
 			` AND (subscore>? OR (subscore=? AND achieved<?) OR (subscore=? AND achieved=? AND account` + col + `<?))`
 		var n int
-		err := s.db.QueryRowContext(ctx, s.q(query),
+		err := q.QueryRowContext(ctx, s.q(query),
 			board, period, a.score,
 			a.subscore, a.subscore, a.achieved, a.subscore, a.achieved, a.account,
 			b.subscore, b.subscore, b.achieved, b.subscore, b.achieved, b.account,
@@ -200,7 +222,7 @@ func (s *Store) countBetween(ctx context.Context, board, period string, order se
 		`(SELECT COUNT(*) FROM leaderboard_records WHERE board=? AND period=? AND score=? AND subscore=? AND achieved<?) + ` +
 		`(SELECT COUNT(*) FROM leaderboard_records WHERE board=? AND period=? AND score=? AND subscore=? AND achieved=? AND account` + col + `<?)`
 	var n int
-	err := s.db.QueryRowContext(ctx, s.q(query),
+	err := q.QueryRowContext(ctx, s.q(query),
 		board, period, a.score, a.subscore,
 		board, period, a.score, a.subscore, a.achieved,
 		board, period, a.score, a.subscore, a.achieved, a.account,
@@ -215,10 +237,10 @@ func (s *Store) countBetween(ctx context.Context, board, period string, order se
 	return n, nil
 }
 
-func (s *Store) lookupEntry(ctx context.Context, board, period, account string) (selfhost.Entry, bool, error) {
+func (s *Store) lookupEntry(ctx context.Context, q querier, board, period, account string) (selfhost.Entry, bool, error) {
 	var score, sub, ach int64
 	var meta string
-	err := s.db.QueryRowContext(ctx, s.q(`SELECT score,subscore,achieved,metadata FROM leaderboard_records WHERE board=? AND period=? AND account=?`), board, period, account).Scan(&score, &sub, &ach, &meta)
+	err := q.QueryRowContext(ctx, s.q(`SELECT score,subscore,achieved,metadata FROM leaderboard_records WHERE board=? AND period=? AND account=?`), board, period, account).Scan(&score, &sub, &ach, &meta)
 	if errors.Is(err, sql.ErrNoRows) {
 		return selfhost.Entry{}, false, nil
 	}
@@ -241,6 +263,7 @@ func (s *Store) Submit(ctx context.Context, sub selfhost.RankSubmission) (selfho
 	var (
 		entry    selfhost.Entry
 		improved bool
+		needRead bool
 	)
 
 	switch sub.Board.Operator {
@@ -262,14 +285,7 @@ func (s *Store) Submit(ctx context.Context, sub selfhost.RankSubmission) (selfho
 		if improved {
 			entry = scanEntry(sub.Account, sub.Score, sub.Subscore, achievedNS, metaStr)
 		} else {
-			var ok bool
-			entry, ok, err = s.lookupEntry(ctx, sub.Board.Name, sub.Period, sub.Account)
-			if err != nil {
-				return selfhost.RankResult{}, err
-			}
-			if !ok {
-				return selfhost.RankResult{}, selfhost.ErrNotRanked
-			}
+			needRead = true
 		}
 
 	case selfhost.OperatorSet:
@@ -281,7 +297,7 @@ func (s *Store) Submit(ctx context.Context, sub selfhost.RankSubmission) (selfho
 		entry = scanEntry(sub.Account, sub.Score, sub.Subscore, achievedNS, metaStr)
 
 	case selfhost.OperatorIncrement:
-		if sub.Score < 0 {
+		if sub.Score < 0 || sub.Score > selfhost.MaxSafeScore {
 			return selfhost.RankResult{}, selfhost.ErrScoreOutOfRange
 		}
 		maxOld := selfhost.MaxSafeScore - sub.Score
@@ -298,7 +314,7 @@ func (s *Store) Submit(ctx context.Context, sub selfhost.RankSubmission) (selfho
 		entry = scanEntry(sub.Account, finalScore, sub.Subscore, achievedNS, metaStr)
 
 	case selfhost.OperatorDecrement:
-		if sub.Score < 0 {
+		if sub.Score < 0 || sub.Score > selfhost.MaxSafeScore {
 			return selfhost.RankResult{}, selfhost.ErrScoreOutOfRange
 		}
 		minOld := -selfhost.MaxSafeScore + sub.Score
@@ -318,16 +334,33 @@ func (s *Store) Submit(ctx context.Context, sub selfhost.RankSubmission) (selfho
 		return selfhost.RankResult{}, fmt.Errorf("leaderboard sqlstore: unknown operator %q", sub.Board.Operator)
 	}
 
+	tx, err := s.beginReadTx(ctx)
+	if err != nil {
+		return selfhost.RankResult{}, err
+	}
+	defer tx.Rollback()
+
+	if needRead {
+		var ok bool
+		entry, ok, err = s.lookupEntry(ctx, tx, sub.Board.Name, sub.Period, sub.Account)
+		if err != nil {
+			return selfhost.RankResult{}, err
+		}
+		if !ok {
+			return selfhost.RankResult{}, selfhost.ErrNotRanked
+		}
+	}
+
 	filter := selfhost.RankFilter{Viewer: sub.Account, Now: achieved}
-	hidden, err := s.hiddenEntries(ctx, sub.Board.Name, sub.Period, filter)
+	hidden, err := s.hiddenEntries(ctx, tx, sub.Board.Name, sub.Period, filter)
 	if err != nil {
 		return selfhost.RankResult{}, err
 	}
-	rawBetter, err := s.countBetter(ctx, sub.Board.Name, sub.Period, sub.Board.Order, entryKey(entry))
+	rawBetter, err := s.countBetter(ctx, tx, sub.Board.Name, sub.Period, sub.Board.Order, entryKey(entry))
 	if err != nil {
 		return selfhost.RankResult{}, err
 	}
-	rawTotal, err := s.rawTotal(ctx, sub.Board.Name, sub.Period)
+	rawTotal, err := s.rawTotal(ctx, tx, sub.Board.Name, sub.Period)
 	if err != nil {
 		return selfhost.RankResult{}, err
 	}
@@ -340,14 +373,23 @@ func (s *Store) Total(ctx context.Context, board selfhost.Board, period string, 
 	if err := ctx.Err(); err != nil {
 		return 0, err
 	}
-	rawTotal, err := s.rawTotal(ctx, board.Name, period)
+	if filter.IncludeHidden {
+		return s.rawTotal(ctx, s.db, board.Name, period)
+	}
+	tx, err := s.beginReadTx(ctx)
 	if err != nil {
 		return 0, err
 	}
-	if filter.IncludeHidden || rawTotal == 0 {
-		return rawTotal, nil
+	defer tx.Rollback()
+
+	rawTotal, err := s.rawTotal(ctx, tx, board.Name, period)
+	if err != nil {
+		return 0, err
 	}
-	hidden, err := s.hiddenEntries(ctx, board.Name, period, filter)
+	if rawTotal == 0 {
+		return 0, nil
+	}
+	hidden, err := s.hiddenEntries(ctx, tx, board.Name, period, filter)
 	if err != nil {
 		return 0, err
 	}
@@ -359,13 +401,19 @@ func (s *Store) Top(ctx context.Context, board selfhost.Board, period string, of
 	if err := ctx.Err(); err != nil {
 		return nil, 0, err
 	}
-	rawTotal, err := s.rawTotal(ctx, board.Name, period)
+	tx, err := s.beginReadTx(ctx)
+	if err != nil {
+		return nil, 0, err
+	}
+	defer tx.Rollback()
+
+	rawTotal, err := s.rawTotal(ctx, tx, board.Name, period)
 	if err != nil {
 		return nil, 0, err
 	}
 	var hidden []rankKey
 	if !filter.IncludeHidden && rawTotal > 0 {
-		hidden, err = s.hiddenEntries(ctx, board.Name, period, filter)
+		hidden, err = s.hiddenEntries(ctx, tx, board.Name, period, filter)
 		if err != nil {
 			return nil, 0, err
 		}
@@ -389,7 +437,7 @@ func (s *Store) Top(ctx context.Context, board selfhost.Board, period string, of
 	qb.WriteString(` ORDER BY r.score ` + scoreDir + `,r.subscore DESC,r.achieved ASC,r.account` + col + ` ASC LIMIT ? OFFSET ?`)
 	args = append(args, limit, offset)
 
-	rows, err := s.db.QueryContext(ctx, s.q(qb.String()), args...)
+	rows, err := tx.QueryContext(ctx, s.q(qb.String()), args...)
 	if err != nil {
 		return nil, 0, fmt.Errorf("leaderboard sqlstore: top: %w", err)
 	}
@@ -418,21 +466,27 @@ func (s *Store) Rank(ctx context.Context, board selfhost.Board, period, account 
 	if err := ctx.Err(); err != nil {
 		return selfhost.Entry{}, err
 	}
-	entry, ok, err := s.lookupEntry(ctx, board.Name, period, account)
+	tx, err := s.beginReadTx(ctx)
+	if err != nil {
+		return selfhost.Entry{}, err
+	}
+	defer tx.Rollback()
+
+	entry, ok, err := s.lookupEntry(ctx, tx, board.Name, period, account)
 	if err != nil {
 		return selfhost.Entry{}, err
 	}
 	if !ok {
 		return selfhost.Entry{}, selfhost.ErrNotRanked
 	}
-	hidden, err := s.hiddenEntries(ctx, board.Name, period, filter)
+	hidden, err := s.hiddenEntries(ctx, tx, board.Name, period, filter)
 	if err != nil {
 		return selfhost.Entry{}, err
 	}
 	if isInHidden(hidden, account) {
 		return selfhost.Entry{}, selfhost.ErrNotRanked
 	}
-	rawBetter, err := s.countBetter(ctx, board.Name, period, board.Order, entryKey(entry))
+	rawBetter, err := s.countBetter(ctx, tx, board.Name, period, board.Order, entryKey(entry))
 	if err != nil {
 		return selfhost.Entry{}, err
 	}
@@ -446,14 +500,20 @@ func (s *Store) Around(ctx context.Context, board selfhost.Board, period, accoun
 	if err := ctx.Err(); err != nil {
 		return nil, 0, err
 	}
-	entry, ok, err := s.lookupEntry(ctx, board.Name, period, account)
+	tx, err := s.beginReadTx(ctx)
+	if err != nil {
+		return nil, 0, err
+	}
+	defer tx.Rollback()
+
+	entry, ok, err := s.lookupEntry(ctx, tx, board.Name, period, account)
 	if err != nil {
 		return nil, 0, err
 	}
 	if !ok {
 		return nil, 0, selfhost.ErrNotRanked
 	}
-	hidden, err := s.hiddenEntries(ctx, board.Name, period, filter)
+	hidden, err := s.hiddenEntries(ctx, tx, board.Name, period, filter)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -461,16 +521,19 @@ func (s *Store) Around(ctx context.Context, board selfhost.Board, period, accoun
 		return nil, 0, selfhost.ErrNotRanked
 	}
 	target := entryKey(entry)
-	rawBetter, err := s.countBetter(ctx, board.Name, period, board.Order, target)
+	rawBetter, err := s.countBetter(ctx, tx, board.Name, period, board.Order, target)
 	if err != nil {
 		return nil, 0, err
 	}
-	rawTotal, err := s.rawTotal(ctx, board.Name, period)
+	rawTotal, err := s.rawTotal(ctx, tx, board.Name, period)
 	if err != nil {
 		return nil, 0, err
 	}
 	total := rawTotal - len(hidden)
 	entry.Rank = 1 + rawBetter - countHiddenBetter(board.Order, hidden, target)
+	if radius < 0 {
+		return []selfhost.Entry{}, total, nil
+	}
 	if radius == 0 {
 		return []selfhost.Entry{entry}, total, nil
 	}
@@ -483,14 +546,14 @@ func (s *Store) Around(ctx context.Context, board selfhost.Board, period, accoun
 	useHidden := len(hidden) > 0
 	var before, after []selfhost.Entry
 	if beforeCount > 0 {
-		before, err = s.keysetNeighbors(ctx, board, period, target, beforeCount, true, useHidden, filter)
+		before, err = s.keysetNeighbors(ctx, tx, board, period, target, beforeCount, true, useHidden, filter)
 		if err != nil {
 			return nil, 0, err
 		}
 		slices.Reverse(before)
 	}
 	if afterCount > 0 {
-		after, err = s.keysetNeighbors(ctx, board, period, target, afterCount, false, useHidden, filter)
+		after, err = s.keysetNeighbors(ctx, tx, board, period, target, afterCount, false, useHidden, filter)
 		if err != nil {
 			return nil, 0, err
 		}
@@ -514,7 +577,7 @@ func (s *Store) Around(ctx context.Context, board selfhost.Board, period, accoun
 // returned in reverse rank order closest-first) or strictly behind target (when before is
 // false, returned in rank order closest-first) using four exact index-range seeks combined
 // into one round trip.
-func (s *Store) keysetNeighbors(ctx context.Context, board selfhost.Board, period string, target rankKey, limit int, before, useHidden bool, filter selfhost.RankFilter) ([]selfhost.Entry, error) {
+func (s *Store) keysetNeighbors(ctx context.Context, q querier, board selfhost.Board, period string, target rankKey, limit int, before, useHidden bool, filter selfhost.RankFilter) ([]selfhost.Entry, error) {
 	col := s.accountCollate()
 	var (
 		acctOp, acctDir string
@@ -584,7 +647,7 @@ func (s *Store) keysetNeighbors(ctx context.Context, board selfhost.Board, perio
 	qb.WriteString(`) AS combined ORDER BY bucket ASC,score ` + scoreDir + `,subscore ` + subDir + `,achieved ` + achDir + `,account` + col + ` ` + acctDir + ` LIMIT ?`)
 	args = append(args, limit)
 
-	rows, err := s.db.QueryContext(ctx, s.q(qb.String()), args...)
+	rows, err := q.QueryContext(ctx, s.q(qb.String()), args...)
 	if err != nil {
 		return nil, fmt.Errorf("leaderboard sqlstore: around: %w", err)
 	}
@@ -611,13 +674,19 @@ func (s *Store) Friends(ctx context.Context, board selfhost.Board, period string
 	if err := ctx.Err(); err != nil {
 		return nil, 0, err
 	}
-	rawTotal, err := s.rawTotal(ctx, board.Name, period)
+	tx, err := s.beginReadTx(ctx)
+	if err != nil {
+		return nil, 0, err
+	}
+	defer tx.Rollback()
+
+	rawTotal, err := s.rawTotal(ctx, tx, board.Name, period)
 	if err != nil {
 		return nil, 0, err
 	}
 	var hidden []rankKey
 	if !filter.IncludeHidden && rawTotal > 0 {
-		hidden, err = s.hiddenEntries(ctx, board.Name, period, filter)
+		hidden, err = s.hiddenEntries(ctx, tx, board.Name, period, filter)
 		if err != nil {
 			return nil, 0, err
 		}
@@ -656,7 +725,7 @@ func (s *Store) Friends(ctx context.Context, board selfhost.Board, period string
 			args = append(args, a)
 		}
 		qb.WriteByte(')')
-		rows, err := s.db.QueryContext(ctx, s.q(qb.String()), args...)
+		rows, err := tx.QueryContext(ctx, s.q(qb.String()), args...)
 		if err != nil {
 			return nil, 0, fmt.Errorf("leaderboard sqlstore: friends: %w", err)
 		}
@@ -691,7 +760,7 @@ func (s *Store) Friends(ctx context.Context, board selfhost.Board, period string
 	})
 
 	prevKey := entryKey(found[0])
-	rawBetter, err := s.countBetter(ctx, board.Name, period, board.Order, prevKey)
+	rawBetter, err := s.countBetter(ctx, tx, board.Name, period, board.Order, prevKey)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -699,7 +768,7 @@ func (s *Store) Friends(ctx context.Context, board selfhost.Board, period string
 	found[0].Rank = prevRawRank - countHiddenBetter(board.Order, hidden, prevKey)
 	for i := 1; i < len(found); i++ {
 		curKey := entryKey(found[i])
-		between, err := s.countBetween(ctx, board.Name, period, board.Order, prevKey, curKey)
+		between, err := s.countBetween(ctx, tx, board.Name, period, board.Order, prevKey, curKey)
 		if err != nil {
 			return nil, 0, err
 		}
@@ -798,10 +867,11 @@ func (s *Store) Hidden(ctx context.Context, board string, now time.Time) ([]self
 		rows *sql.Rows
 		err  error
 	)
+	col := s.accountCollate()
 	if now.IsZero() {
-		rows, err = s.db.QueryContext(ctx, s.q(`SELECT board,account,hidden_until,reason,actor,hidden_at FROM leaderboard_hidden WHERE board=? ORDER BY account`), board)
+		rows, err = s.db.QueryContext(ctx, s.q(`SELECT board,account,hidden_until,reason,actor,hidden_at FROM leaderboard_hidden WHERE board=? ORDER BY account`+col), board)
 	} else {
-		rows, err = s.db.QueryContext(ctx, s.q(`SELECT board,account,hidden_until,reason,actor,hidden_at FROM leaderboard_hidden WHERE board=? AND (hidden_until=0 OR hidden_until>?) ORDER BY account`), board, now.UTC().UnixNano())
+		rows, err = s.db.QueryContext(ctx, s.q(`SELECT board,account,hidden_until,reason,actor,hidden_at FROM leaderboard_hidden WHERE board=? AND (hidden_until=0 OR hidden_until>?) ORDER BY account`+col), board, now.UTC().UnixNano())
 	}
 	if err != nil {
 		return nil, fmt.Errorf("leaderboard sqlstore: hidden: %w", err)

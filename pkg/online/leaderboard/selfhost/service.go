@@ -428,9 +428,39 @@ func (s *Service) syncResets(ctx context.Context, b *board) error {
 		return fmt.Errorf("selfhost: load resets: %w", err)
 	}
 	b.mu.Lock()
-	b.resets = resets
+	b.resets = mergeResets(b.resets, resets)
 	b.mu.Unlock()
 	return nil
+}
+
+// mergeResets returns the ascending deduplicated union of two ascending reset slices so a
+// concurrent ResetBoard on this process cannot be overwritten by an earlier read from storage.
+func mergeResets(a, b []time.Time) []time.Time {
+	if len(a) == 0 {
+		return b
+	}
+	if len(b) == 0 {
+		return a
+	}
+	out := make([]time.Time, 0, len(a)+len(b))
+	i, j := 0, 0
+	for i < len(a) && j < len(b) {
+		switch a[i].Compare(b[j]) {
+		case -1:
+			out = append(out, a[i])
+			i++
+		case 1:
+			out = append(out, b[j])
+			j++
+		default:
+			out = append(out, a[i])
+			i++
+			j++
+		}
+	}
+	out = append(out, a[i:]...)
+	out = append(out, b[j:]...)
+	return out
 }
 
 // board returns the named board, first moving it to the period the clock is in when that period has started since.

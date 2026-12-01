@@ -454,4 +454,22 @@ func TestTwoServicesShareSQLiteBoard(t *testing.T) {
 	if err != nil || prevPage.Total != 1 || prevPage.Entries[0].Account != "ada" {
 		t.Fatalf("svc2 previous period after svc1.ResetBoard = %+v, %v", prevPage, err)
 	}
+
+	// HiddenAccounts returns active hidden accounts in UTF-8 byte order ("09" < "B" < "a-b" < "ab").
+	for _, acct := range []string{"ab", "a-b", "B", "09"} {
+		if _, err := svc1.Hide(ctx, selfhost.Hidden{Board: "weekly", Account: acct, Reason: "sort"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	hidden, err := svc2.HiddenAccounts(ctx, "weekly")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var hiddenNames []string
+	for _, h := range hidden {
+		hiddenNames = append(hiddenNames, h.Account)
+	}
+	if !slices.Equal(hiddenNames, []string{"09", "B", "a-b", "ab"}) {
+		t.Fatalf("HiddenAccounts order = %v, want [09 B a-b ab]", hiddenNames)
+	}
 }
