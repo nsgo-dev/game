@@ -100,8 +100,18 @@ type signOutListener struct {
 	fn func(SignOutReason)
 }
 
+type tokenFlight struct {
+	done    chan struct{}
+	cancel  context.CancelFunc
+	waiters int
+	tok     string
+	err     error
+	stale   bool
+}
+
 // Account is a game client's session with the account service: it signs in, keeps the session secret in the keychain, watches for Apple credential revocation, links platform identities with conflict resolution, and hands out game-server tokens, refreshing them once for concurrent callers. Its network methods are safe for concurrent use and should be called off the engine goroutine; ProfileSignal, CurrentProfile and SignedIn read reactive signals on the scope's goroutine.
 type Account struct {
+	secretsMu    sync.Mutex // lock order: secretsMu before mu; serializes SecretStore mutations with generation checks
 	mu           sync.Mutex
 	opts         AccountOptions
 	cx           *core.Scope
@@ -116,8 +126,7 @@ type Account struct {
 	expires      time.Time
 	gen          uint64
 	signedOut    bool
-	refreshing   bool
-	wait         chan struct{}
+	flight       *tokenFlight
 	nextListener uint64
 	listeners    []signOutListener
 }
@@ -133,7 +142,7 @@ func NewAccount(opts AccountOptions) *Account {
 	if opts.Now == nil {
 		opts.Now = time.Now
 	}
-	a := &Account{opts: opts, wait: make(chan struct{})}
+	a := &Account{opts: opts}
 	if opts.OnSignedOut != nil {
 		a.nextListener++
 		a.listeners = append(a.listeners, signOutListener{id: a.nextListener, fn: opts.OnSignedOut})
@@ -340,71 +349,137 @@ func (a *Account) Token(ctx context.Context) (string, error) {
 			a.mu.Unlock()
 			return "", ErrSignedOut
 		}
-		if !a.refreshing {
-			a.refreshing = true
+		if err := ctx.Err(); err != nil {
+			a.mu.Unlock()
+			return "", err
+		}
+		f := a.flight
+		if f == nil {
+			flightCtx, cancel := context.WithCancel(context.Background())
+			f = &tokenFlight{
+				done:    make(chan struct{}),
+				cancel:  cancel,
+				waiters: 1,
+			}
+			a.flight = f
 			session := a.session.Reveal()
 			gen := a.gen
 			needGuest := session == ""
 			a.mu.Unlock()
 
-			var tok string
-			var err error
-			if needGuest {
-				tok, err = a.createGuestAndToken(ctx, gen)
-			} else {
-				var c credentials
-				c, err = a.refresh(ctx, session, gen)
-				if err == nil {
-					tok = c.Token
+			go func() {
+				defer cancel()
+				var tok string
+				var stale bool
+				var err error
+				if needGuest {
+					tok, stale, err = a.createGuestAndToken(flightCtx, gen)
+				} else {
+					tok, stale, err = a.refresh(flightCtx, session, gen)
 				}
-			}
-
-			a.mu.Lock()
-			a.refreshing = false
-			close(a.wait)
-			a.wait = make(chan struct{})
+				a.mu.Lock()
+				f.tok = tok
+				f.err = err
+				f.stale = stale
+				if a.flight == f {
+					a.flight = nil
+				}
+				close(f.done)
+				a.mu.Unlock()
+			}()
+		} else {
+			f.waiters++
 			a.mu.Unlock()
-			if err != nil {
-				return "", err
-			}
-			return tok, nil
 		}
-		wait := a.wait
-		a.mu.Unlock()
+
 		select {
-		case <-wait:
+		case <-f.done:
+			if f.stale {
+				continue
+			}
+			if f.err != nil {
+				return "", f.err
+			}
+			return f.tok, nil
 		case <-ctx.Done():
+			a.mu.Lock()
+			f.waiters--
+			if f.waiters == 0 {
+				if a.flight == f {
+					a.flight = nil
+				}
+				f.cancel()
+			}
+			a.mu.Unlock()
 			return "", ctx.Err()
 		}
 	}
 }
 
-func (a *Account) createGuestAndToken(ctx context.Context, gen uint64) (string, error) {
+func (a *Account) revokeSessionAsync(session string) {
+	if session == "" {
+		return
+	}
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), appleRevokeSignOutWindow)
+		defer cancel()
+		_ = a.request(ctx, "/v1/signout", map[string]string{"session": session}, nil)
+	}()
+}
+
+func (a *Account) createGuestAndToken(ctx context.Context, gen uint64) (tok string, stale bool, err error) {
 	var c credentials
 	if err := a.request(ctx, "/v1/guest", map[string]string{}, &c); err != nil {
-		return "", err
+		a.mu.Lock()
+		changed := a.gen != gen
+		a.mu.Unlock()
+		if changed {
+			return "", true, nil
+		}
+		return "", false, err
 	}
 	if c.Session == "" || c.Token == "" {
-		return "", errors.New("liveops: account service returned incomplete credentials")
+		return "", false, errors.New("liveops: account service returned incomplete credentials")
 	}
 	outTok := c.Token
 	outExpires := c.Expires
 	if a.opts.Audience != "" {
 		var rc credentials
 		if err := a.request(ctx, "/v1/refresh", map[string]string{"session": c.Session, "audience": a.opts.Audience}, &rc); err != nil {
-			_ = a.request(context.Background(), "/v1/signout", map[string]string{"session": c.Session}, nil)
-			return "", err
+			a.revokeSessionAsync(c.Session)
+			a.mu.Lock()
+			changed := a.gen != gen
+			a.mu.Unlock()
+			if changed {
+				return "", true, nil
+			}
+			return "", false, err
+		}
+		if rc.Token == "" {
+			a.revokeSessionAsync(c.Session)
+			return "", false, errors.New("liveops: account service returned incomplete credentials")
 		}
 		outTok = rc.Token
 		outExpires = rc.Expires
 	}
 
+	a.secretsMu.Lock()
 	a.mu.Lock()
 	if a.gen != gen {
 		a.mu.Unlock()
-		_ = a.request(context.Background(), "/v1/signout", map[string]string{"session": c.Session}, nil)
-		return "", ErrSignedOut
+		a.secretsMu.Unlock()
+		a.revokeSessionAsync(c.Session)
+		return "", true, nil
 	}
+	a.mu.Unlock()
+
+	if err := a.persistSessionLocked(c.Session, ""); err != nil {
+		a.secretsMu.Unlock()
+		a.revokeSessionAsync(c.Session)
+		return "", false, err
+	}
+
+	a.mu.Lock()
 	a.session = accounts.NewSecret(c.Session)
 	a.accountID = c.Account
 	a.profile = accounts.Profile{Account: accounts.Account{ID: c.Account}}
@@ -414,40 +489,49 @@ func (a *Account) createGuestAndToken(ctx context.Context, gen uint64) (string, 
 	a.signedOut = false
 	a.gen++
 	a.mu.Unlock()
+	a.secretsMu.Unlock()
 
-	if err := a.persistSession(c.Session, ""); err != nil {
-		return "", err
-	}
 	a.syncSignals()
-	return outTok, nil
+	return outTok, false, nil
 }
 
-func (a *Account) refresh(ctx context.Context, session string, gen uint64) (credentials, error) {
+func (a *Account) refresh(ctx context.Context, session string, gen uint64) (tok string, stale bool, err error) {
 	var out credentials
-	err := a.request(ctx, "/v1/refresh", map[string]string{"session": session, "audience": a.opts.Audience}, &out)
+	err = a.request(ctx, "/v1/refresh", map[string]string{"session": session, "audience": a.opts.Audience}, &out)
 	if err != nil {
 		if errors.Is(err, ErrSignedOut) {
-			a.signOutLocal(gen, true, SignOutSessionRevoked)
+			a.signOutLocal(gen, true, "", SignOutSessionRevoked)
 		}
-		return credentials{}, err
+		a.mu.Lock()
+		changed := a.gen != gen
+		a.mu.Unlock()
+		if changed {
+			return "", true, nil
+		}
+		return "", false, err
+	}
+	if out.Token == "" {
+		return "", false, errors.New("liveops: account service returned incomplete credentials")
 	}
 	a.mu.Lock()
 	// A SignOut or sign-in while the refresh was in flight replaced the session; its result must not bring back the old account.
-	updated := false
-	if a.gen == gen && a.session.Reveal() == session {
-		a.accountID = out.Account
-		if a.profile.ID != out.Account {
-			a.profile = accounts.Profile{Account: accounts.Account{ID: out.Account}}
-			updated = true
-		}
-		a.token = accounts.NewSecret(out.Token)
-		a.expires = out.Expires
+	if a.gen != gen || a.session.Reveal() != session {
+		a.mu.Unlock()
+		return "", true, nil
 	}
+	updated := false
+	a.accountID = out.Account
+	if a.profile.ID != out.Account {
+		a.profile = accounts.Profile{Account: accounts.Account{ID: out.Account}}
+		updated = true
+	}
+	a.token = accounts.NewSecret(out.Token)
+	a.expires = out.Expires
 	a.mu.Unlock()
 	if updated {
 		a.syncSignals()
 	}
-	return out, nil
+	return out.Token, false, nil
 }
 
 // CreateGuest creates a guest account and saves the new session to the keychain.
@@ -456,7 +540,8 @@ func (a *Account) CreateGuest(ctx context.Context) error {
 	if err := a.request(ctx, "/v1/guest", map[string]string{}, &c); err != nil {
 		return err
 	}
-	return a.accept(c, "", accounts.Profile{})
+	_, err := a.accept(c, "", accounts.Profile{})
+	return err
 }
 
 // SignInEmail signs in with an email address and password and saves the new session.
@@ -465,7 +550,8 @@ func (a *Account) SignInEmail(ctx context.Context, email, password string) error
 	if err := a.request(ctx, "/v1/signin/email", map[string]string{"email": email, "password": password}, &c); err != nil {
 		return err
 	}
-	return a.accept(c, "", accounts.Profile{})
+	_, err := a.accept(c, "", accounts.Profile{})
+	return err
 }
 
 // Register creates an email account and signs it in.
@@ -474,7 +560,8 @@ func (a *Account) Register(ctx context.Context, email, password string) error {
 	if err := a.request(ctx, "/v1/register", map[string]string{"email": email, "password": password}, &c); err != nil {
 		return err
 	}
-	return a.accept(c, "", accounts.Profile{})
+	_, err := a.accept(c, "", accounts.Profile{})
+	return err
 }
 
 // SignInIdentity signs in with a provider credential and saves the new session.
@@ -483,7 +570,8 @@ func (a *Account) SignInIdentity(ctx context.Context, provider, credential strin
 	if err := a.request(ctx, "/v1/signin/identity", map[string]string{"provider": provider, "credential": credential}, &c); err != nil {
 		return err
 	}
-	return a.accept(c, "", accounts.Profile{})
+	_, err := a.accept(c, "", accounts.Profile{})
+	return err
 }
 
 // SignInWithApple shows the system Sign in with Apple flow through the scope, signs in to the account service with the identity token, saves the session and records the Apple user ID for revocation checks. Call off the engine goroutine.
@@ -499,7 +587,8 @@ func (a *Account) SignInWithApple(ctx context.Context, opts core.AppleSignInOpti
 	}, &c); err != nil {
 		return err
 	}
-	return a.accept(c, cred.User, accounts.Profile{})
+	_, err = a.accept(c, cred.User, accounts.Profile{})
+	return err
 }
 
 // SignInMiniProgram asks the mini program host (WeChat, QQ, Douyin or Alipay) for a login code through the scope, signs in to the account service and saves the session. Call off the engine goroutine.
@@ -515,7 +604,8 @@ func (a *Account) SignInMiniProgram(ctx context.Context, opts core.MiniProgramSi
 	}, &c); err != nil {
 		return err
 	}
-	return a.accept(c, "", accounts.Profile{})
+	_, err = a.accept(c, "", accounts.Profile{})
+	return err
 }
 
 // LinkEmail adds an email/password login to the current account.
@@ -562,16 +652,19 @@ func (a *Account) linkIdentity(ctx context.Context, provider, credential, appleU
 	err = a.requestWithToken(ctx, "/v1/link/identity", map[string]string{"provider": provider, "credential": credential}, nil, tok)
 	if err == nil {
 		if appleUser != "" {
+			a.secretsMu.Lock()
 			a.mu.Lock()
-			if a.gen == gen {
+			matched := a.gen == gen
+			if matched {
 				a.appleUser = appleUser
 			}
 			a.mu.Unlock()
-			if a.opts.Secrets != nil {
+			if matched && a.opts.Secrets != nil {
 				if key := a.appleUserKey(); key != "" {
 					_ = a.opts.Secrets.Set(key, appleUser)
 				}
 			}
+			a.secretsMu.Unlock()
 		}
 		a.refreshCachedProfile(ctx, tok, gen)
 		return nil
@@ -580,9 +673,12 @@ func (a *Account) linkIdentity(ctx context.Context, provider, credential, appleU
 	if !errors.As(err, &conflict) {
 		return err
 	}
-	conflict.credential = credential
-	conflict.appleUser = appleUser
-	if !conflict.probe {
+	if conflict.state == nil {
+		conflict.state = &conflictState{}
+	}
+	conflict.state.credential = accounts.NewSecret(credential)
+	conflict.state.appleUser = appleUser
+	if !conflict.state.probe {
 		return conflict
 	}
 
@@ -602,7 +698,10 @@ func (a *Account) linkIdentity(ctx context.Context, provider, credential, appleU
 	// Sign in temporarily to inspect the existing account's profile without disturbing the current session or keychain.
 	var existingCreds credentials
 	if serr := a.request(ctx, "/v1/signin/identity", map[string]string{"provider": provider, "credential": credential}, &existingCreds); serr == nil && existingCreds.Session != "" {
-		conflict.existing = existingCreds
+		conflict.state.existingAccount = existingCreds.Account
+		conflict.state.existingSession = accounts.NewSecret(existingCreds.Session)
+		conflict.state.existingToken = accounts.NewSecret(existingCreds.Token)
+		conflict.state.existingExpires = existingCreds.Expires
 		var existingSvc credentials
 		if rerr := a.request(ctx, "/v1/refresh", map[string]string{"session": existingCreds.Session, "audience": accounts.ServiceAudience}, &existingSvc); rerr == nil && existingSvc.Token != "" {
 			if existingProf, perr := a.fetchProfileWithToken(ctx, existingSvc.Token); perr == nil {
@@ -626,41 +725,78 @@ func (a *Account) ResolveConflict(ctx context.Context, conflict *AccountConflict
 	if choice != KeepCurrent && choice != SwitchToExisting {
 		return fmt.Errorf("liveops: unknown conflict choice %d", choice)
 	}
-	conflict.mu.Lock()
-	if conflict.resolved {
-		conflict.mu.Unlock()
+	st := conflict.state
+	if st == nil {
+		if choice == KeepCurrent {
+			return nil
+		}
+		return errors.New("liveops: account conflict has no credentials to switch to")
+	}
+	st.mu.Lock()
+	if st.resolved || st.resolving {
+		st.mu.Unlock()
 		return ErrConflictResolved
 	}
-	conflict.resolved = true
-	existing := conflict.existing
+	st.resolving = true
+	existing := credentials{
+		Account: st.existingAccount,
+		Session: st.existingSession.Reveal(),
+		Token:   st.existingToken.Reveal(),
+		Expires: st.existingExpires,
+	}
 	existingProfile := cloneProfile(conflict.Existing)
 	provider := conflict.Provider
-	cred := conflict.credential
-	appleUser := conflict.appleUser
-	conflict.mu.Unlock()
+	cred := st.credential.Reveal()
+	appleUser := st.appleUser
+	st.mu.Unlock()
+
+	finish := func(committed bool) {
+		st.mu.Lock()
+		st.resolving = false
+		if committed {
+			st.resolved = true
+			st.existingSession = accounts.Secret{}
+			st.existingToken = accounts.Secret{}
+			st.credential = accounts.Secret{}
+		}
+		st.mu.Unlock()
+	}
 
 	if choice == KeepCurrent {
+		finish(true)
 		if existing.Session != "" {
 			_ = a.request(ctx, "/v1/signout", map[string]string{"session": existing.Session}, nil)
 		}
 		return nil
 	}
 
+	fetchedFresh := false
 	if existing.Session == "" {
 		if provider == "" || cred == "" {
+			finish(false)
 			return errors.New("liveops: account conflict has no credentials to switch to")
 		}
 		if err := a.request(ctx, "/v1/signin/identity", map[string]string{"provider": provider, "credential": cred}, &existing); err != nil {
+			finish(false)
 			return err
 		}
+		fetchedFresh = true
 	}
 
-	a.mu.Lock()
-	oldSession := a.session.Reveal()
-	a.mu.Unlock()
-
-	if err := a.accept(existing, appleUser, existingProfile); err != nil {
+	oldSession, err := a.accept(existing, appleUser, existingProfile)
+	if err != nil {
+		if fetchedFresh && existing.Session != "" {
+			a.revokeSessionAsync(existing.Session)
+		}
+		finish(false)
 		return err
+	}
+	finish(true)
+
+	if fetchedFresh && existingProfile.Email == "" && len(existingProfile.Identities) == 0 {
+		if tok, gen, err := a.serviceToken(ctx); err == nil {
+			a.refreshCachedProfile(ctx, tok, gen)
+		}
 	}
 	if oldSession != "" && oldSession != existing.Session {
 		_ = a.request(ctx, "/v1/signout", map[string]string{"session": oldSession}, nil)
@@ -670,17 +806,24 @@ func (a *Account) ResolveConflict(ctx context.Context, conflict *AccountConflict
 
 // SignOut forgets the session and token, deletes the saved session from the keychain, notifies OnSignedOut listeners and revokes the session on the service.
 func (a *Account) SignOut(ctx context.Context) error {
-	sess := a.signOutLocal(0, false, SignOutExplicit)
+	sess := a.signOutLocal(0, false, "", SignOutExplicit)
 	if sess == "" {
 		return nil
 	}
 	return a.request(ctx, "/v1/signout", map[string]string{"session": sess}, nil)
 }
 
-func (a *Account) signOutLocal(expectGen uint64, checkGen bool, reason SignOutReason) string {
+func (a *Account) signOutLocal(expectGen uint64, checkGen bool, expectAppleUser string, reason SignOutReason) string {
+	a.secretsMu.Lock()
 	a.mu.Lock()
 	if checkGen && a.gen != expectGen {
 		a.mu.Unlock()
+		a.secretsMu.Unlock()
+		return ""
+	}
+	if expectAppleUser != "" && a.appleUser != expectAppleUser {
+		a.mu.Unlock()
+		a.secretsMu.Unlock()
 		return ""
 	}
 	wasSignedIn := !a.session.IsZero()
@@ -693,6 +836,7 @@ func (a *Account) signOutLocal(expectGen uint64, checkGen bool, reason SignOutRe
 	a.appleUser = ""
 	a.signedOut = true
 	a.gen++
+	a.flight = nil
 	a.mu.Unlock()
 
 	if a.opts.Secrets != nil && a.opts.SecretsKey != "" {
@@ -701,6 +845,8 @@ func (a *Account) signOutLocal(expectGen uint64, checkGen bool, reason SignOutRe
 			_ = a.opts.Secrets.Delete(appleKey)
 		}
 	}
+	a.secretsMu.Unlock()
+
 	a.syncSignals()
 	if wasSignedIn {
 		a.notifySignedOut(reason)
@@ -732,19 +878,9 @@ func (a *Account) checkAppleCredentialOnScope() {
 		if err != nil || state != core.AppleCredentialRevoked {
 			return
 		}
-		a.mu.Lock()
-		stillMatches := a.gen == gen && a.appleUser == user && !a.session.IsZero()
-		a.mu.Unlock()
-		if !stillMatches {
-			return
-		}
-		sess := a.signOutLocal(gen, true, SignOutAppleRevoked)
+		sess := a.signOutLocal(gen, true, user, SignOutAppleRevoked)
 		if sess != "" {
-			go func(session string) {
-				ctx, cancel := context.WithTimeout(context.Background(), appleRevokeSignOutWindow)
-				defer cancel()
-				_ = a.request(ctx, "/v1/signout", map[string]string{"session": session}, nil)
-			}(sess)
+			a.revokeSessionAsync(sess)
 		}
 	})
 }
@@ -753,12 +889,21 @@ func (a *Account) requestAppleCredential(ctx context.Context, opts core.AppleSig
 	if a.cx == nil {
 		return core.AppleCredential{}, ErrNoScope
 	}
+	if err := ctx.Err(); err != nil {
+		return core.AppleCredential{}, err
+	}
+	if err := a.scopeCtx.Err(); err != nil {
+		return core.AppleCredential{}, err
+	}
 	type result struct {
 		cred core.AppleCredential
 		err  error
 	}
 	ch := make(chan result, 1)
 	a.cx.Post(func() {
+		if ctx.Err() != nil || a.scopeCtx.Err() != nil {
+			return
+		}
 		a.cx.SignInWithApple(opts, func(cred core.AppleCredential, err error) {
 			select {
 			case ch <- result{cred: cred, err: err}:
@@ -780,12 +925,21 @@ func (a *Account) requestMiniProgramCredential(ctx context.Context, opts core.Mi
 	if a.cx == nil {
 		return core.MiniProgramCredential{}, ErrNoScope
 	}
+	if err := ctx.Err(); err != nil {
+		return core.MiniProgramCredential{}, err
+	}
+	if err := a.scopeCtx.Err(); err != nil {
+		return core.MiniProgramCredential{}, err
+	}
 	type result struct {
 		cred core.MiniProgramCredential
 		err  error
 	}
 	ch := make(chan result, 1)
 	a.cx.Post(func() {
+		if ctx.Err() != nil || a.scopeCtx.Err() != nil {
+			return
+		}
 		a.cx.SignInMiniProgram(opts, func(cred core.MiniProgramCredential, err error) {
 			select {
 			case ch <- result{cred: cred, err: err}:
@@ -803,20 +957,27 @@ func (a *Account) requestMiniProgramCredential(ctx context.Context, opts core.Mi
 	}
 }
 
-func (a *Account) accept(c credentials, appleUser string, prof accounts.Profile) error {
+func (a *Account) accept(c credentials, appleUser string, prof accounts.Profile) (string, error) {
 	if c.Session == "" || c.Token == "" {
-		return errors.New("liveops: account service returned incomplete credentials")
+		return "", errors.New("liveops: account service returned incomplete credentials")
 	}
 	if prof.ID == "" {
 		prof = accounts.Profile{Account: accounts.Account{ID: c.Account}}
 	}
+	a.secretsMu.Lock()
+	if err := a.persistSessionLocked(c.Session, appleUser); err != nil {
+		a.secretsMu.Unlock()
+		return "", err
+	}
 	a.mu.Lock()
+	prevSession := a.session.Reveal()
 	a.session = accounts.NewSecret(c.Session)
 	a.accountID = c.Account
 	a.profile = cloneProfile(prof)
 	a.appleUser = appleUser
 	a.signedOut = false
 	a.gen++
+	a.flight = nil
 	// A sign-in returns a token for the game servers' audience. Keep it only when that is the audience Token hands out; otherwise the first Token call refreshes for opts.Audience, since a service such as cloudsave refuses a game-server token.
 	if a.opts.Audience == "" {
 		a.token = accounts.NewSecret(c.Token)
@@ -826,14 +987,12 @@ func (a *Account) accept(c credentials, appleUser string, prof accounts.Profile)
 		a.expires = time.Time{}
 	}
 	a.mu.Unlock()
-	if err := a.persistSession(c.Session, appleUser); err != nil {
-		return err
-	}
+	a.secretsMu.Unlock()
 	a.syncSignals()
-	return nil
+	return prevSession, nil
 }
 
-func (a *Account) persistSession(session, appleUser string) error {
+func (a *Account) persistSessionLocked(session, appleUser string) error {
 	if a.opts.Secrets == nil || a.opts.SecretsKey == "" {
 		return nil
 	}
@@ -857,6 +1016,19 @@ type credentials struct {
 	Expires                 time.Time
 }
 
+type conflictState struct {
+	probe           bool
+	existingAccount string
+	existingSession accounts.Secret
+	existingToken   accounts.Secret
+	existingExpires time.Time
+	credential      accounts.Secret
+	appleUser       string
+	mu              sync.Mutex
+	resolving       bool
+	resolved        bool
+}
+
 // AccountConflict identifies a provider identity already owned by another account.
 // Current holds the currently signed-in account's profile and Existing holds the profile of the account that already owns the identity.
 type AccountConflict struct {
@@ -864,12 +1036,7 @@ type AccountConflict struct {
 	Current  accounts.Profile
 	Existing accounts.Profile
 
-	probe      bool
-	existing   credentials
-	credential string
-	appleUser  string
-	mu         sync.Mutex
-	resolved   bool
+	state *conflictState
 }
 
 // Error names the provider whose identity belongs to another account.
@@ -915,12 +1082,15 @@ func (a *Account) refreshCachedProfile(ctx context.Context, token string, gen ui
 
 func (a *Account) storeCachedProfile(p accounts.Profile, gen uint64) {
 	a.mu.Lock()
-	if a.gen == gen {
+	updated := a.gen == gen
+	if updated {
 		a.accountID = p.ID
 		a.profile = cloneProfile(p)
 	}
 	a.mu.Unlock()
-	a.syncSignals()
+	if updated {
+		a.syncSignals()
+	}
 }
 
 func (a *Account) serviceToken(ctx context.Context) (string, uint64, error) {
@@ -934,7 +1104,7 @@ func (a *Account) serviceToken(ctx context.Context) (string, uint64, error) {
 	var c credentials
 	if err := a.request(ctx, "/v1/refresh", map[string]string{"session": session, "audience": accounts.ServiceAudience}, &c); err != nil {
 		if errors.Is(err, ErrSignedOut) {
-			a.signOutLocal(gen, true, SignOutSessionRevoked)
+			a.signOutLocal(gen, true, "", SignOutSessionRevoked)
 		}
 		return "", 0, err
 	}
@@ -1008,10 +1178,10 @@ func decodeAccountError(path string, body any, statusCode int, status string, ra
 			return fmt.Errorf("liveops: account service: %w", accounts.ErrAlreadyLinked)
 		case "taken":
 			provider, _ := body.(map[string]string)
-			return &AccountConflict{Provider: provider["provider"], probe: true}
+			return &AccountConflict{Provider: provider["provider"], state: &conflictState{probe: true}}
 		case "":
 			provider, _ := body.(map[string]string)
-			return &AccountConflict{Provider: provider["provider"]}
+			return &AccountConflict{Provider: provider["provider"], state: &conflictState{}}
 		}
 	}
 

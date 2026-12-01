@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -842,4 +843,296 @@ func TestAccountScopeCloudClientLinkEmailAndOnSignedOutStop(t *testing.T) {
 	if len(keptReasons) != 1 || keptReasons[0] != liveops.SignOutExplicit {
 		t.Fatalf("keptReasons = %v, want [explicit]", keptReasons)
 	}
+}
+
+func TestAccountSingleFlightCancellationPreservesOtherWaiter(t *testing.T) {
+	for _, autoGuest := range []bool{false, true} {
+		name := "refresh"
+		if autoGuest {
+			name = "autoguest"
+		}
+		t.Run(name, func(t *testing.T) {
+			ts := newTestAccountService(t, false)
+			var initialSession string
+			if !autoGuest {
+				creds, err := ts.svc.CreateGuest(context.Background())
+				if err != nil {
+					t.Fatal(err)
+				}
+				initialSession = creds.Session.Reveal()
+			}
+
+			started := make(chan struct{})
+			release := make(chan struct{})
+			var startedOnce sync.Once
+			var calls atomic.Int32
+			targetPath := "/v1/refresh"
+			if autoGuest {
+				targetPath = "/v1/guest"
+			}
+			baseHandler := ts.svc.Handler()
+			gated := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path == targetPath {
+					calls.Add(1)
+					startedOnce.Do(func() { close(started) })
+					select {
+					case <-release:
+					case <-r.Context().Done():
+						return
+					}
+				}
+				baseHandler.ServeHTTP(w, r)
+			}))
+			defer gated.Close()
+
+			var acct *liveops.Account
+			if autoGuest {
+				acct = liveops.NewAccount(liveops.AccountOptions{
+					URL:       gated.URL,
+					AutoGuest: true,
+					Now:       ts.Now,
+				})
+			} else {
+				acct = liveops.NewAccount(liveops.AccountOptions{
+					URL:        gated.URL,
+					Secrets:    newTestSecretStore(map[string]string{"session": initialSession}),
+					SecretsKey: "session",
+					Now:        ts.Now,
+				})
+			}
+
+			ctx1, cancel1 := context.WithCancel(context.Background())
+			defer cancel1()
+			err1Ch := make(chan error, 1)
+			go func() {
+				_, err := acct.Token(ctx1)
+				err1Ch <- err
+			}()
+			<-started
+
+			tok2Ch := make(chan string, 1)
+			err2Ch := make(chan error, 1)
+			go func() {
+				tok, err := acct.Token(context.Background())
+				if err != nil {
+					err2Ch <- err
+					return
+				}
+				tok2Ch <- tok
+			}()
+
+			// Wait briefly for caller 2 to attach to the in-flight request, then cancel caller 1.
+			time.Sleep(15 * time.Millisecond)
+			cancel1()
+			if err := <-err1Ch; !errors.Is(err, context.Canceled) {
+				t.Fatalf("caller 1 err = %v, want context.Canceled", err)
+			}
+
+			// Release the single server request; caller 2 must succeed without triggering a second call.
+			close(release)
+			select {
+			case err := <-err2Ch:
+				t.Fatalf("caller 2 failed: %v", err)
+			case tok := <-tok2Ch:
+				if tok == "" {
+					t.Fatal("caller 2 got empty token")
+				}
+			case <-time.After(5 * time.Second):
+				t.Fatal("caller 2 timed out")
+			}
+			if got := calls.Load(); got != 1 {
+				t.Fatalf("%s calls = %d, want 1", targetPath, got)
+			}
+		})
+	}
+}
+
+func TestAccountConflictRedactsSecretsAndAllowsRetry(t *testing.T) {
+	_, priv, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := accounts.DefaultConfig("https://accounts.example.test", "my-game")
+	cfg.TokenTTL = accounts.Duration(5 * time.Minute)
+	cfg.Password.Argon2id = accounts.Argon2Params{Time: 1, MemoryKiB: 1024, Threads: 1}
+	store := accounts.NewMemoryStore()
+	now := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
+	svc, err := accounts.New(cfg, accounts.Options{
+		Store: store,
+		Key:   priv,
+		Identities: map[string]accounts.IdentityVerifier{
+			"steam": accounts.IdentityVerifierFunc(func(_ context.Context, cred string) (string, error) {
+				if cred != "super-secret-steam-ticket" {
+					return "", errors.New("bad steam ticket")
+				}
+				return "steam-uid-777", nil
+			}),
+		},
+		Now: func() time.Time { return now },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var failSignIn atomic.Bool
+	baseHandler := svc.Handler()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/v1/signin/identity" && failSignIn.Load() {
+			w.WriteHeader(http.StatusInternalServerError)
+			return
+		}
+		baseHandler.ServeHTTP(w, r)
+	}))
+	defer srv.Close()
+
+	veteran, err := svc.SignInIdentity(context.Background(), "steam", "super-secret-steam-ticket")
+	if err != nil {
+		t.Fatal(err)
+	}
+	acct := liveops.NewAccount(liveops.AccountOptions{
+		URL: srv.URL,
+		Now: func() time.Time { return now },
+	})
+	if err := acct.CreateGuest(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	err = acct.LinkIdentity(context.Background(), "steam", "super-secret-steam-ticket")
+	var conflict *liveops.AccountConflict
+	if !errors.As(err, &conflict) {
+		t.Fatalf("LinkIdentity err = %v, want *AccountConflict", err)
+	}
+	for _, formatted := range []string{fmt.Sprintf("%v", conflict), fmt.Sprintf("%+v", conflict), fmt.Sprintf("%#v", conflict)} {
+		if strings.Contains(formatted, "super-secret-steam-ticket") {
+			t.Fatalf("formatted AccountConflict leaked provider credential: %s", formatted)
+		}
+		if strings.Contains(formatted, veteran.Session.Reveal()) || strings.Contains(formatted, "eyJ") {
+			t.Fatalf("formatted AccountConflict leaked session or JWT token: %s", formatted)
+		}
+	}
+	if err := acct.ResolveConflict(context.Background(), conflict, liveops.KeepCurrent); err != nil {
+		t.Fatalf("ResolveConflict(KeepCurrent): %v", err)
+	}
+
+	// If probing /v1/signin/identity fails transiently during LinkIdentity, a failed SwitchToExisting can be retried once the server recovers.
+	failSignIn.Store(true)
+	err = acct.LinkIdentity(context.Background(), "steam", "super-secret-steam-ticket")
+	var retryConflict *liveops.AccountConflict
+	if !errors.As(err, &retryConflict) {
+		t.Fatalf("second LinkIdentity err = %v, want *AccountConflict", err)
+	}
+	if err := acct.ResolveConflict(context.Background(), retryConflict, liveops.SwitchToExisting); err == nil {
+		t.Fatal("expected transient error on SwitchToExisting while /v1/signin/identity fails")
+	}
+	failSignIn.Store(false)
+	if err := acct.ResolveConflict(context.Background(), retryConflict, liveops.SwitchToExisting); err != nil {
+		t.Fatalf("retry ResolveConflict(SwitchToExisting) failed: %v", err)
+	}
+	if acct.ProfileID() != veteran.AccountID {
+		t.Fatalf("ProfileID after retry switch = %q, want %q", acct.ProfileID(), veteran.AccountID)
+	}
+	if cur := acct.CurrentProfile(); cur.ID != veteran.AccountID || cur.Guest() {
+		t.Fatalf("CurrentProfile after fallback switch = %+v, want non-guest veteran", cur)
+	}
+}
+
+func TestAccountStaleLinkWithAppleDoesNotClobberKeychainAndCanceledSheetSkipped(t *testing.T) {
+	ts := newTestAccountService(t, false)
+	linkStarted := make(chan struct{})
+	linkRelease := make(chan struct{})
+	baseHandler := ts.svc.Handler()
+	gated := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/v1/link/identity" {
+			close(linkStarted)
+			<-linkRelease
+		}
+		baseHandler.ServeHTTP(w, r)
+	}))
+	defer gated.Close()
+
+	appleEnv := core.Environment{OS: core.OSIOS, SignInWithApple: true, Lifecycle: core.LifecycleActive}
+	var acct *liveops.Account
+	var cxRef *core.Scope
+	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
+		cxRef = cx
+		acct = liveops.NewAccountForScope(cx, liveops.AccountOptions{
+			URL: gated.URL,
+			Now: ts.Now,
+		})
+		return core.View{}
+	}, nsgotest.Environment(appleEnv))
+
+	if err := acct.CreateGuest(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+
+	var sheetCalls atomic.Int32
+	app.AppleSignIn = func(nsgotest.AppleSignInRequest) (core.AppleCredential, error) {
+		sheetCalls.Add(1)
+		return core.AppleCredential{User: "apple-user-stale", IdentityToken: "tok-stale"}, nil
+	}
+
+	// Pre-canceled context must not invoke the platform sign-in sheet at all.
+	canceledCtx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if err := acct.SignInWithApple(canceledCtx, core.AppleSignInOptions{}); !errors.Is(err, context.Canceled) {
+		t.Fatalf("SignInWithApple(canceled) = %v, want context.Canceled", err)
+	}
+	app.Settle()
+	if got := sheetCalls.Load(); got != 0 {
+		t.Fatalf("AppleSignIn sheet calls for canceled ctx = %d, want 0", got)
+	}
+
+	// Start LinkWithApple, sign out while /v1/link/identity is in flight, then let it finish.
+	linkDone := make(chan error, 1)
+	go func() {
+		linkDone <- acct.LinkWithApple(context.Background(), core.AppleSignInOptions{})
+	}()
+	settleUntil(t, app, linkStarted)
+
+	if err := acct.SignOut(context.Background()); err != nil {
+		t.Fatalf("SignOut: %v", err)
+	}
+	close(linkRelease)
+	if err := <-linkDone; err != nil {
+		t.Fatalf("LinkWithApple returned %v", err)
+	}
+	app.Settle()
+
+	// Stale LinkWithApple must NOT have written session.apple_user back into the keychain after SignOut.
+	if rem := snapshotAppSecrets(t, app, cxRef, "session", "session.apple_user"); len(rem) != 0 {
+		t.Fatalf("keychain has stale secrets after SignOut: %v", rem)
+	}
+}
+
+type testSecretStore struct {
+	mu sync.Mutex
+	m  map[string]string
+}
+
+func newTestSecretStore(init map[string]string) *testSecretStore {
+	m := make(map[string]string, len(init))
+	for k, v := range init {
+		m[k] = v
+	}
+	return &testSecretStore{m: m}
+}
+
+func (s *testSecretStore) Get(k string) (string, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	v, ok := s.m[k]
+	return v, ok
+}
+
+func (s *testSecretStore) Set(k, v string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.m[k] = v
+	return nil
+}
+
+func (s *testSecretStore) Delete(k string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	delete(s.m, k)
+	return nil
 }
