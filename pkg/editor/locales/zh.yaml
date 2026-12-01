@@ -3318,6 +3318,9 @@ strings:
   profiler.chart.draw: 绘制
   profiler.chart.heap: 堆
   profiler.chart.hitch: 卡顿
+  profiler.chart.monitorsEmpty: 未注册命名监视器
+  profiler.chart.monitorsNormalized: 归一化刻度（混合单位）
+  profiler.chart.monitorsSelectPrompt: 勾选右侧监视器以绘制趋势曲线
   profiler.chart.update: 更新
   profiler.chart.waiting: 等待帧采样…
   profiler.chartMetricLabel: 查看 {metric} 图表
@@ -3357,6 +3360,15 @@ strings:
   profiler.metric.fps: FPS
   profiler.metric.frame: 帧耗时
   profiler.metric.memory: 内存
+  profiler.metric.monitors: 监视器
+  profiler.monitorToggleLabel: 切换监视器 {name}
+  profiler.monitorsDisconnected: 连接正在运行的游戏或点击运行以查看监视器
+  profiler.monitorsEmpty: 尚未上报命名监视器
+  profiler.monitorsGroupOther: 其他
+  profiler.monitorsNoMatch: 没有匹配的监视器
+  profiler.monitorsSearchLabel: 筛选监视器
+  profiler.monitorsSearchPlaceholder: 筛选监视器…
+  profiler.monitorsTitle: 监视器 · {selected}/{total}
   profiler.openPanelLabel: 打开完整性能分析器面板
   profiler.p99Empty: p99 — ms
   profiler.p99Value: p99 {ms} ms

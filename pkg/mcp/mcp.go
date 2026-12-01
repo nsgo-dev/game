@@ -159,6 +159,9 @@ type Config struct {
 	// Memory is an asset memory tracker. When nil, performance tools fall back to Overlay.Memory().
 	Memory *gamedebug.MemoryTracker
 
+	// Monitors is a registry of named runtime monitors exposed via game_perf_readout and game_perf_monitor. When nil, performance tools fall back to Overlay.Monitors().
+	Monitors *gamedebug.Monitors
+
 	// Sound is the game's sound.Mixer for live voice, concurrency group, and bus ducking readouts. When nil, game_sound_readout falls back to SoundFunc or Overlay.Sound().
 	Sound *sound.Mixer
 

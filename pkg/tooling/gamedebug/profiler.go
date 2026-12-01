@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"math"
 	"runtime/trace"
 	"sort"
 	"sync"
@@ -54,6 +55,17 @@ type recordedEvent struct {
 	frame   int
 }
 
+type counterRecord struct {
+	name string
+	unit string
+}
+
+type recordedCounter struct {
+	counterID int
+	tsNs      int64
+	value     float64
+}
+
 // Profiler records named timing scopes per frame with zero steady-state allocations, produces top-scope summaries for Overlay, emits optional runtime/trace regions, and exports Chrome/Perfetto Trace Event Format JSON.
 type Profiler struct {
 	mu sync.Mutex
@@ -62,8 +74,10 @@ type Profiler struct {
 	nowFn    func() time.Time
 	traceCtx context.Context
 
-	scopeIndex map[string]int
-	scopes     []scopeRecord
+	scopeIndex   map[string]int
+	scopes       []scopeRecord
+	counterIndex map[string]int
+	counters     []counterRecord
 
 	inFrame         bool
 	completedFrames int
@@ -75,6 +89,7 @@ type Profiler struct {
 	recordedFrames    int
 	recordStartNs     int64
 	events            []recordedEvent
+	counterEvents     []recordedCounter
 }
 
 // NewProfiler returns a Profiler capable of recording up to maxRecordedFrames frames (defaulting to 300 when <= 0).
@@ -87,6 +102,8 @@ func NewProfiler(maxRecordedFrames int) *Profiler {
 		traceCtx:          context.Background(),
 		scopeIndex:        make(map[string]int, 32),
 		scopes:            make([]scopeRecord, 0, 32),
+		counterIndex:      make(map[string]int, 16),
+		counters:          make([]counterRecord, 0, 16),
 		maxRecordedFrames: maxRecordedFrames,
 	}
 }
@@ -251,7 +268,7 @@ func (p *Profiler) End(tok ScopeToken) {
 	p.mu.Unlock()
 }
 
-// StartRecording begins recording scope events for up to frames frames (capped by maxRecordedFrames).
+// StartRecording begins recording scope and counter events for up to frames frames (capped by maxRecordedFrames).
 func (p *Profiler) StartRecording(frames int) {
 	if p == nil {
 		return
@@ -270,6 +287,39 @@ func (p *Profiler) StartRecording(frames int) {
 	} else {
 		p.events = p.events[:0]
 	}
+	wantCounterCap := frames * 8
+	if cap(p.counterEvents) < wantCounterCap {
+		p.counterEvents = make([]recordedCounter, 0, wantCounterCap)
+	} else {
+		p.counterEvents = p.counterEvents[:0]
+	}
+	p.mu.Unlock()
+}
+
+// RecordCounter appends one counter sample for Chrome/Perfetto trace export while recording is active.
+// Once a counter name has been seen and the recording buffer is sized, RecordCounter allocates nothing.
+func (p *Profiler) RecordCounter(name, unit string, value float64) {
+	if p == nil || name == "" {
+		return
+	}
+	p.mu.Lock()
+	if !p.recording {
+		p.mu.Unlock()
+		return
+	}
+	id, ok := p.counterIndex[name]
+	if !ok {
+		id = len(p.counters)
+		p.counterIndex[name] = id
+		p.counters = append(p.counters, counterRecord{name: name, unit: unit})
+	} else if unit != "" {
+		p.counters[id].unit = unit
+	}
+	p.counterEvents = append(p.counterEvents, recordedCounter{
+		counterID: id,
+		tsNs:      p.nowNs(),
+		value:     value,
+	})
 	p.mu.Unlock()
 }
 
@@ -401,7 +451,16 @@ type chromeCompleteEvent struct {
 	Args map[string]any `json:"args,omitempty"`
 }
 
-// WriteChromeTrace writes recorded scope events in Chrome/Perfetto Trace Event Format JSON to w. Each distinct scope name is assigned its own tid track and thread_name metadata event so Perfetto displays one track per scope.
+type chromeCounterEvent struct {
+	Name string             `json:"name"`
+	Cat  string             `json:"cat"`
+	Ph   string             `json:"ph"`
+	Ts   float64            `json:"ts"`
+	PID  int                `json:"pid"`
+	Args map[string]float64 `json:"args"`
+}
+
+// WriteChromeTrace writes recorded scope and counter events in Chrome/Perfetto Trace Event Format JSON to w. Each distinct scope name is assigned its own tid track and thread_name metadata event so Perfetto displays one track per scope, and recorded monitor/counter samples are emitted as counter ("C") events.
 func (p *Profiler) WriteChromeTrace(w io.Writer) error {
 	if p == nil {
 		return nil
@@ -417,12 +476,21 @@ func (p *Profiler) WriteChromeTrace(w io.Writer) error {
 	}
 	events := make([]recordedEvent, len(p.events))
 	copy(events, p.events)
+	counters := make([]counterRecord, len(p.counters))
+	copy(counters, p.counters)
+	counterEvents := make([]recordedCounter, len(p.counterEvents))
+	copy(counterEvents, p.counterEvents)
 	baseNs := p.recordStartNs
 	p.mu.Unlock()
 
 	for _, ev := range events {
 		if ev.startNs < baseNs {
 			baseNs = ev.startNs
+		}
+	}
+	for _, ev := range counterEvents {
+		if ev.tsNs < baseNs {
+			baseNs = ev.tsNs
 		}
 	}
 
@@ -433,7 +501,7 @@ func (p *Profiler) WriteChromeTrace(w io.Writer) error {
 		}
 	}
 
-	traceEvents := make([]any, 0, len(names)+len(events))
+	traceEvents := make([]any, 0, len(names)+len(events)+len(counterEvents))
 	const pid = 1
 	for id, used := range usedScopes {
 		if !used {
@@ -471,6 +539,32 @@ func (p *Profiler) WriteChromeTrace(w io.Writer) error {
 				"frame": ev.frame,
 				"depth": ev.depth,
 			},
+		})
+	}
+	for _, ev := range counterEvents {
+		if ev.counterID < 0 || ev.counterID >= len(counters) {
+			continue
+		}
+		c := counters[ev.counterID]
+		tsUs := float64(ev.tsNs-baseNs) / 1000.0
+		if tsUs < 0 {
+			tsUs = 0
+		}
+		val := ev.value
+		if math.IsNaN(val) || math.IsInf(val, 0) {
+			val = 0
+		}
+		argKey := c.unit
+		if argKey == "" {
+			argKey = "value"
+		}
+		traceEvents = append(traceEvents, chromeCounterEvent{
+			Name: c.name,
+			Cat:  "monitor",
+			Ph:   "C",
+			Ts:   tsUs,
+			PID:  pid,
+			Args: map[string]float64{argKey: val},
 		})
 	}
 

@@ -443,18 +443,21 @@ func TestPerfErrorsAndStrictArguments(t *testing.T) {
 		if _, err := callToolRaw(t, app, cx, mcp.ToolPerfZones, nil); err == nil || !strings.Contains(err.Error(), "no profiler configured") {
 			t.Fatalf("zones unconfigured = %v, want no profiler configured error", err)
 		}
+		if _, err := callToolRaw(t, app, cx, mcp.ToolPerfMonitor, map[string]any{"name": "entities/alive"}); err == nil || !strings.Contains(err.Error(), "no monitors configured") {
+			t.Fatalf("monitor unconfigured = %v, want no monitors configured error", err)
+		}
 		if _, err := callToolRaw(t, app, cx, mcp.ToolPerfReset, nil); err == nil || !strings.Contains(err.Error(), "no performance telemetry") {
 			t.Fatalf("reset unconfigured = %v, want no performance telemetry error", err)
 		}
 
 		// Unknown fields rejected on every perf tool.
-		for _, tool := range []string{mcp.ToolPerfReadout, mcp.ToolPerfZones, mcp.ToolPerfReset} {
+		for _, tool := range []string{mcp.ToolPerfReadout, mcp.ToolPerfZones, mcp.ToolPerfMonitor, mcp.ToolPerfReset} {
 			if _, err := callToolRaw(t, app, cx, tool, `{"bogus":1}`); err == nil || !strings.Contains(err.Error(), "unknown field") {
 				t.Fatalf("%s unknown field = %v, want unknown field error", tool, err)
 			}
 		}
 
-		// Negative limits rejected.
+		// Negative limits and empty monitor name rejected.
 		if _, err := callToolRaw(t, app, cx, mcp.ToolPerfReadout, map[string]any{"history_limit": -1}); err == nil || !strings.Contains(err.Error(), "history_limit") {
 			t.Fatalf("negative history_limit = %v", err)
 		}
@@ -463,6 +466,12 @@ func TestPerfErrorsAndStrictArguments(t *testing.T) {
 		}
 		if _, err := callToolRaw(t, app, cx, mcp.ToolPerfZones, map[string]any{"limit": -3}); err == nil || !strings.Contains(err.Error(), "limit") {
 			t.Fatalf("negative zones limit = %v", err)
+		}
+		if _, err := callToolRaw(t, app, cx, mcp.ToolPerfMonitor, map[string]any{}); err == nil || !strings.Contains(err.Error(), "name is required") {
+			t.Fatalf("empty monitor name = %v", err)
+		}
+		if _, err := callToolRaw(t, app, cx, mcp.ToolPerfMonitor, map[string]any{"name": "entities/alive", "limit": -2}); err == nil || !strings.Contains(err.Error(), "limit") {
+			t.Fatalf("negative monitor limit = %v", err)
 		}
 	})
 
@@ -492,6 +501,98 @@ func TestPerfErrorsAndStrictArguments(t *testing.T) {
 		}
 		if _, err := callToolRaw(t, app, cx, mcp.ToolPerfZones, nil); err == nil || !strings.Contains(err.Error(), "no profiler configured") {
 			t.Fatalf("zones without profiler = %v, want error", err)
+		}
+	})
+}
+
+func TestPerfMonitorsReadoutHistoryAndReset(t *testing.T) {
+	t.Run("StandaloneConfigMonitors", func(t *testing.T) {
+		m := gamedebug.NewMonitors(10)
+		enemies := 0.0
+		bytesOut := 100.0
+		m.Add("game/enemies_alive", "count", func() float64 { return enemies })
+		m.Add("net/bytes_out", "bytes/s", func() float64 { return bytesOut })
+
+		for _, v := range []float64{4, 8, 12, 16} {
+			enemies = v
+			bytesOut = v * 100
+			m.Sample()
+		}
+
+		var cx *core.Scope
+		app := nsgotest.Start(t, func(scope *core.Scope) core.Node {
+			cx = scope
+			if _, err := mcp.Attach(cx, mcp.Config{Monitors: m}); err != nil {
+				t.Fatal(err)
+			}
+			return core.View{}
+		})
+
+		readout := callTool[mcp.PerfReadoutResult](t, app, cx, mcp.ToolPerfReadout, nil)
+		if !readout.Sources.Monitors || readout.Sources.Overlay {
+			t.Fatalf("sources = %+v, want monitors=true overlay=false", readout.Sources)
+		}
+		if len(readout.Monitors) != 2 {
+			t.Fatalf("monitors = %+v, want 2 entries", readout.Monitors)
+		}
+		if readout.Monitors[0].Name != "game/enemies_alive" || readout.Monitors[0].Unit != "count" || readout.Monitors[0].Value != 16 || readout.Monitors[0].SampleCount != 4 {
+			t.Fatalf("monitor[0] = %+v", readout.Monitors[0])
+		}
+		if readout.Monitors[1].Name != "net/bytes_out" || readout.Monitors[1].Unit != "bytes/s" || readout.Monitors[1].Value != 1600 {
+			t.Fatalf("monitor[1] = %+v", readout.Monitors[1])
+		}
+
+		series := callTool[mcp.PerfMonitorResult](t, app, cx, mcp.ToolPerfMonitor, map[string]any{"name": "game/enemies_alive"})
+		if series.Name != "game/enemies_alive" || series.Unit != "count" || series.Latest != 16 || series.Min != 4 || series.Max != 16 || series.Avg != 10 || series.TotalSamples != 4 {
+			t.Fatalf("monitor series = %+v", series)
+		}
+		if len(series.Samples) != 4 || series.Samples[0] != 4 || series.Samples[3] != 16 {
+			t.Fatalf("samples = %v, want [4 8 12 16]", series.Samples)
+		}
+
+		tail := callTool[mcp.PerfMonitorResult](t, app, cx, mcp.ToolPerfMonitor, map[string]any{"name": "game/enemies_alive", "limit": 2})
+		if tail.TotalSamples != 4 || len(tail.Samples) != 2 || tail.Samples[0] != 12 || tail.Samples[1] != 16 || tail.Min != 12 || tail.Max != 16 || tail.Avg != 14 {
+			t.Fatalf("limited monitor series = %+v", tail)
+		}
+
+		if _, err := callToolRaw(t, app, cx, mcp.ToolPerfMonitor, map[string]any{"name": "does/not_exist"}); err == nil || !strings.Contains(err.Error(), "not found") {
+			t.Fatalf("missing monitor err = %v, want not found", err)
+		}
+
+		reset := callTool[mcp.PerfResetResult](t, app, cx, mcp.ToolPerfReset, nil)
+		if !reset.ResetMonitors {
+			t.Fatalf("reset = %+v, want reset_monitors=true", reset)
+		}
+		after := callTool[mcp.PerfMonitorResult](t, app, cx, mcp.ToolPerfMonitor, map[string]any{"name": "game/enemies_alive"})
+		if after.TotalSamples != 0 || len(after.Samples) != 0 || after.Latest != 0 {
+			t.Fatalf("after reset = %+v, want empty samples", after)
+		}
+	})
+
+	t.Run("OverlayOwnedMonitorsFallback", func(t *testing.T) {
+		overlay := gamedebug.New(gamedebug.Options{})
+		val := 5.0
+		overlay.Monitors().Add("entities/alive", "count", func() float64 { return val })
+		overlay.RecordFrame(16*time.Millisecond, 4*time.Millisecond, 2*time.Millisecond)
+		val = 9
+		overlay.RecordFrame(16*time.Millisecond, 4*time.Millisecond, 2*time.Millisecond)
+
+		var cx *core.Scope
+		app := nsgotest.Start(t, func(scope *core.Scope) core.Node {
+			cx = scope
+			if _, err := mcp.Attach(cx, mcp.Config{Overlay: overlay}); err != nil {
+				t.Fatal(err)
+			}
+			return core.View{}
+		})
+
+		readout := callTool[mcp.PerfReadoutResult](t, app, cx, mcp.ToolPerfReadout, nil)
+		if !readout.Sources.Monitors || len(readout.Monitors) != 1 || readout.Monitors[0].Value != 9 {
+			t.Fatalf("overlay monitors readout = %+v", readout)
+		}
+		series := callTool[mcp.PerfMonitorResult](t, app, cx, mcp.ToolPerfMonitor, map[string]any{"name": "entities/alive"})
+		if len(series.Samples) != 2 || series.Samples[0] != 5 || series.Samples[1] != 9 {
+			t.Fatalf("overlay monitor series = %+v, want [5 9]", series)
 		}
 	})
 }

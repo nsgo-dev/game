@@ -134,16 +134,30 @@ overlay := gamedebug.New(gamedebug.Options{
 
 ## Named monitors
 
-Use `Monitors` for counters that explain a long-running frame-time trend. Register stable names and units, then attach the registry to `Options.Monitors`. `RecordFrame` samples every callback once and keeps a bounded history for the profiler or a custom view:
+Use `Monitors` for counters that explain a long-running frame-time trend (entities that never despawn, particles piling up, active physics bodies, network bytes per second, or game-defined counters). Every `Overlay` owns a `Monitors` registry returned by `overlay.Monitors()` (or you can pass your own via `Options.Monitors`). `RecordFrame` samples every callback once per frame with zero steady-state allocations, and when a `Profiler` is recording, also appends each monitor's value as a Chrome/Perfetto counter (`"ph": "C"`) event:
 
 ```go
-monitors := gamedebug.NewMonitors(120)
-monitors.Add("entities/alive", "count", func() float64 { return float64(world.Count()) })
-monitors.Add("net/bytes_in", "bytes/s", func() float64 { return netStats.BytesInPerSecond })
-overlay := gamedebug.New(gamedebug.Options{Monitors: monitors})
+overlay := gamedebug.New(gamedebug.Options{})
+monitors := overlay.Monitors()
+gamedebug.MonitorEntities(monitors, world)
+gamedebug.MonitorParticles(monitors, func() []*particles.Emitter { return emitters })
+gamedebug.MonitorPhysics(monitors, physWorld)
+gamedebug.MonitorNet(monitors, serverWorld.Stats)
+monitors.Add("game/enemies_alive", "count", func() float64 { return float64(enemiesAlive) })
 ```
 
-`monitors.Series()` returns registration-ordered snapshots with the latest value and chronological samples. `Reset` clears samples while preserving registrations. Monitor callbacks run once per recorded frame and should return a scalar without mutating game state. The registry and its samples compile to no-ops under `-tags release`.
+Built-in registration helpers attach stable, prefix-grouped monitor names (also exported as `MonitorName*` constants):
+
+- **`MonitorEntities(m, world)`**: `entities/alive` (`count`)
+- **`MonitorParticles(m, emitters)`**: `particles/active` (`count`), `particles/emitters` (`count`)
+- **`MonitorPhysics(m, world)`**: `physics/bodies` (`count`), `physics/triggers` (`count`)
+- **`MonitorRigidPhysics(m, world)`**: `physics/rigid_bodies` (`count`), `physics/rigid_awake` (`count`), `physics/joints` (`count`)
+- **`MonitorPhysics3D(m, world)`**: `physics3d/bodies` (`count`), `physics3d/awake` (`count`)
+- **`MonitorNet(m, stats)`**: `net/bytes_sent` (`bytes`), `net/bytes_per_tick` (`bytes/tick`), `net/packets_sent` (`count`), `net/snapshots_sent` (`count`), `net/snapshots_deferred` (`count`)
+- **`MonitorNetBandwidth(m, netMon)`**: `net/bytes_out` (`bytes/s`), `net/bytes_in` (`bytes/s`), `net/packets_out` (`packets/s`), `net/packets_in` (`packets/s`)
+- **`MonitorRollback(m, stats)`**: `net/rollbacks` (`count`), `net/rollback_depth` (`frames`), `net/mispredictions` (`count`), `net/desyncs` (`count`)
+
+`monitors.Series()` returns registration-ordered snapshots with the latest value and chronological samples, `monitors.Get(name)` fetches one series, and `monitors.Reset()` clears samples while preserving registrations. Monitor callbacks run once per recorded frame and should return a scalar without mutating game state or allocating. [`game/mcp`](mcp.md)'s `game_perf_readout` includes latest monitor values, `game_perf_monitor` returns one series' history, and the [editor's Profiler panel](editor.md#profiler-panel-and-frame-time-strip-912) charts them in its **Monitors** tab and exports them as counter events. The registry, built-in helpers, and sampling compile to no-ops under `-tags release`.
 
 ## Sound voices and concurrency
 
@@ -154,8 +168,9 @@ Pass `Sound: mixer` in `gamedebug.Options` to show live active/fading voice coun
 - `overlay.ResetStats()` clears the frame-time ring buffer and any pushed draw statistics and refreshes the HUD. An `Options.DrawStats` callback keeps reporting.
 - `GCMonitor.Reset()` clears the GC frame history, hitch count, pause peaks and per-frame allocation averages, and re-reads the runtime counters so the next frame is measured from that point (see [GC and frame allocations](gc-and-allocations.md)).
 - `Profiler.Reset()` clears every timing scope's accumulated timings and history. Scope names keep their IDs, so a scope still open across the reset is charged to its own name, and a trace recording started with `StartRecording` keeps running and keeps its events.
+- `Monitors.Reset()` clears all sampled monitor histories while keeping registered series intact.
 
-[`game/mcp`](mcp.md)'s `game_perf_reset` calls all three.
+[`game/mcp`](mcp.md)'s `game_perf_reset` calls all four.
 
 ## Scene inspector
 

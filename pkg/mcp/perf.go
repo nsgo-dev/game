@@ -5,7 +5,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/nsgo-dev/game/pkg/tooling/gamedebug"
@@ -14,11 +16,13 @@ import (
 
 // Performance readout tool names registered by Bridge with github.com/nsgo-dev/nsgo/automation.
 const (
-	// ToolPerfReadout reads startup and live frame timing, draw statistics, allocation/GC telemetry, and optional frame history or profiler zones.
+	// ToolPerfReadout reads startup and live frame timing, draw statistics, allocation/GC telemetry, named monitor latest values, and optional frame history or profiler zones.
 	ToolPerfReadout = "game_perf_readout"
 	// ToolPerfZones lists named profiler timing zones sorted by recent cost.
 	ToolPerfZones = "game_perf_zones"
-	// ToolPerfReset resets accumulated overlay frame stats, profiler zones, and GC monitor history.
+	// ToolPerfMonitor returns the sampled history and summary statistics for one named runtime monitor.
+	ToolPerfMonitor = "game_perf_monitor"
+	// ToolPerfReset resets accumulated overlay frame stats, profiler zones, GC monitor history, and named monitor samples.
 	ToolPerfReset = "game_perf_reset"
 )
 
@@ -30,6 +34,7 @@ type PerfSources struct {
 	Memory    bool `json:"memory"`
 	DrawStats bool `json:"draw_stats"`
 	Render3D  bool `json:"render3d"`
+	Monitors  bool `json:"monitors"`
 }
 
 // PerfFrameSample is one chronological frame timing entry from the debug overlay's ring buffer.
@@ -86,6 +91,26 @@ type PerfMemorySummary struct {
 	Groups      []PerfMemoryGroup `json:"groups"`
 }
 
+// PerfMonitorValue summarizes one named runtime monitor's latest sample in game_perf_readout.
+type PerfMonitorValue struct {
+	Name        string  `json:"name"`
+	Unit        string  `json:"unit,omitempty"`
+	Value       float64 `json:"value"`
+	SampleCount int     `json:"sample_count"`
+}
+
+// PerfMonitorResult is the JSON result of game_perf_monitor.
+type PerfMonitorResult struct {
+	Name         string    `json:"name"`
+	Unit         string    `json:"unit,omitempty"`
+	Latest       float64   `json:"latest"`
+	Min          float64   `json:"min"`
+	Max          float64   `json:"max"`
+	Avg          float64   `json:"avg"`
+	TotalSamples int       `json:"total_samples"`
+	Samples      []float64 `json:"samples"`
+}
+
 // PerfReadoutResult is the JSON result of game_perf_readout.
 type PerfReadoutResult struct {
 	FPS            float64 `json:"fps"`
@@ -120,6 +145,7 @@ type PerfReadoutResult struct {
 
 	Render3D    *PerfRender3DStats `json:"render3d,omitempty"`
 	AssetMemory *PerfMemorySummary `json:"asset_memory,omitempty"`
+	Monitors    []PerfMonitorValue `json:"monitors,omitempty"`
 	History     []PerfFrameSample  `json:"history,omitempty"`
 	Zones       []PerfZoneInfo     `json:"zones,omitempty"`
 	Sources     PerfSources        `json:"sources"`
@@ -151,6 +177,7 @@ type PerfResetResult struct {
 	ResetProfiler   bool `json:"reset_profiler"`
 	ResetGC         bool `json:"reset_gc"`
 	ResetDrawStats  bool `json:"reset_draw_stats"`
+	ResetMonitors   bool `json:"reset_monitors"`
 }
 
 var (
@@ -191,6 +218,23 @@ var (
 		}
 	}`)
 
+	schemaPerfMonitor = json.RawMessage(`{
+		"type": "object",
+		"additionalProperties": false,
+		"required": ["name"],
+		"properties": {
+			"name": {
+				"type": "string",
+				"description": "Registered monitor name (for example \"entities/alive\" or \"game/enemies_alive\")."
+			},
+			"limit": {
+				"type": "integer",
+				"minimum": 0,
+				"description": "Maximum number of most recent samples to return chronologically (omit or 0 for all retained samples)."
+			}
+		}
+	}`)
+
 	schemaPerfReset = json.RawMessage(`{
 		"type": "object",
 		"additionalProperties": false,
@@ -202,7 +246,7 @@ func (b *Bridge) perfTools() []automation.Tool {
 	return []automation.Tool{
 		{
 			Name:        ToolPerfReadout,
-			Description: "Read live performance metrics matching the debug overlay: FPS, frame/update/draw durations and percentiles, draw statistics, allocations per frame, heap/GC counters, asset memory, and optional frame history or profiler zones.",
+			Description: "Read live performance metrics matching the debug overlay: FPS, frame/update/draw durations and percentiles, draw statistics, allocations per frame, heap/GC counters, asset memory, latest named monitor values, and optional frame history or profiler zones.",
 			InputSchema: schemaPerfReadout,
 			Handler:     b.handlePerfReadout,
 		},
@@ -213,8 +257,14 @@ func (b *Bridge) perfTools() []automation.Tool {
 			Handler:     b.handlePerfZones,
 		},
 		{
+			Name:        ToolPerfMonitor,
+			Description: "Read the chronological sample history and summary statistics (latest, min, max, avg) for one named runtime monitor registered on gamedebug.Monitors.",
+			InputSchema: schemaPerfMonitor,
+			Handler:     b.handlePerfMonitor,
+		},
+		{
 			Name:        ToolPerfReset,
-			Description: "Reset accumulated debug overlay frame timings, pushed draw statistics, profiler zone timings and GC monitor history. An active profiler trace recording keeps running.",
+			Description: "Reset accumulated debug overlay frame timings, pushed draw statistics, profiler zone timings, GC monitor history, and named monitor samples. An active profiler trace recording keeps running.",
 			InputSchema: schemaPerfReset,
 			Handler:     b.handlePerfReset,
 		},
@@ -260,6 +310,27 @@ func (b *Bridge) activeMemory() *gamedebug.MemoryTracker {
 	return nil
 }
 
+func (b *Bridge) activeMonitors() *gamedebug.Monitors {
+	if b == nil {
+		return nil
+	}
+	if b.cfg.Monitors != nil {
+		return b.cfg.Monitors
+	}
+	if b.cfg.Overlay != nil {
+		return b.cfg.Overlay.Monitors()
+	}
+	return nil
+}
+
+func (b *Bridge) hasMonitorsSource() bool {
+	m := b.activeMonitors()
+	if m == nil {
+		return false
+	}
+	return b.cfg.Monitors != nil || m.Len() > 0
+}
+
 func (b *Bridge) hasPerfSource() bool {
 	if b == nil {
 		return false
@@ -268,6 +339,7 @@ func (b *Bridge) hasPerfSource() bool {
 		b.cfg.Profiler != nil ||
 		b.cfg.GC != nil ||
 		b.cfg.Memory != nil ||
+		b.cfg.Monitors != nil ||
 		b.cfg.DrawStatsFunc != nil ||
 		b.cfg.RenderStatsFunc != nil
 }
@@ -403,6 +475,23 @@ func (b *Bridge) handlePerfReadout(_ context.Context, raw json.RawMessage) (any,
 		}
 	}
 
+	if b.hasMonitorsSource() {
+		res.Sources.Monitors = true
+		series := b.activeMonitors().Series()
+		if len(series) > 0 {
+			monitors := make([]PerfMonitorValue, 0, len(series))
+			for _, s := range series {
+				monitors = append(monitors, PerfMonitorValue{
+					Name:        s.Name,
+					Unit:        s.Unit,
+					Value:       sanitizeJSONFloat(s.Latest),
+					SampleCount: len(s.Samples),
+				})
+			}
+			res.Monitors = monitors
+		}
+	}
+
 	return res, nil
 }
 
@@ -458,6 +547,64 @@ func (b *Bridge) handlePerfZones(_ context.Context, raw json.RawMessage) (any, e
 	}, nil
 }
 
+type perfMonitorArgs struct {
+	Name  string `json:"name"`
+	Limit int    `json:"limit"`
+}
+
+func (b *Bridge) handlePerfMonitor(_ context.Context, raw json.RawMessage) (any, error) {
+	args, err := decodeArgs[perfMonitorArgs](raw)
+	if err != nil {
+		return nil, err
+	}
+	name := strings.TrimSpace(args.Name)
+	if name == "" {
+		return nil, errors.New("mcp: monitor name is required")
+	}
+	if args.Limit < 0 {
+		return nil, fmt.Errorf("mcp: limit must be >= 0 (got %d)", args.Limit)
+	}
+	if !b.hasMonitorsSource() {
+		return nil, errors.New("mcp: no monitors configured")
+	}
+	s, ok := b.activeMonitors().Get(name)
+	if !ok {
+		return nil, fmt.Errorf("mcp: monitor %q not found", name)
+	}
+	total := len(s.Samples)
+	samples := s.Samples
+	if args.Limit > 0 && args.Limit < len(samples) {
+		samples = samples[len(samples)-args.Limit:]
+	}
+	outSamples := make([]float64, len(samples))
+	var minV, maxV, sum float64
+	for i, v := range samples {
+		v = sanitizeJSONFloat(v)
+		outSamples[i] = v
+		if i == 0 || v < minV {
+			minV = v
+		}
+		if i == 0 || v > maxV {
+			maxV = v
+		}
+		sum += v
+	}
+	avgV := 0.0
+	if len(outSamples) > 0 {
+		avgV = sum / float64(len(outSamples))
+	}
+	return PerfMonitorResult{
+		Name:         s.Name,
+		Unit:         s.Unit,
+		Latest:       sanitizeJSONFloat(s.Latest),
+		Min:          minV,
+		Max:          maxV,
+		Avg:          avgV,
+		TotalSamples: total,
+		Samples:      outSamples,
+	}, nil
+}
+
 func (b *Bridge) handlePerfReset(_ context.Context, raw json.RawMessage) (any, error) {
 	if _, err := decodeArgs[struct{}](raw); err != nil {
 		return nil, err
@@ -482,6 +629,10 @@ func (b *Bridge) handlePerfReset(_ context.Context, raw json.RawMessage) (any, e
 	if gc := b.activeGC(); gc != nil {
 		gc.Reset()
 		res.ResetGC = true
+	}
+	if b.hasMonitorsSource() {
+		b.activeMonitors().Reset()
+		res.ResetMonitors = true
 	}
 	return res, nil
 }
@@ -533,6 +684,13 @@ func memorySummaryFrom(mem *gamedebug.MemoryTracker) *PerfMemorySummary {
 		OverBudget:  budget > 0 && total > budget,
 		Groups:      groups,
 	}
+}
+
+func sanitizeJSONFloat(v float64) float64 {
+	if math.IsNaN(v) || math.IsInf(v, 0) {
+		return 0
+	}
+	return v
 }
 
 func durationMs(d time.Duration) float64 {

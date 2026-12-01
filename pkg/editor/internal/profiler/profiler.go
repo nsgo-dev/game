@@ -58,6 +58,8 @@ const (
 	MetricAllocsGC
 	// MetricMemory charts tracked asset memory against budgets over time.
 	MetricMemory
+	// MetricMonitors charts selected named runtime monitors with their units over time.
+	MetricMonitors
 )
 
 // String returns the human-readable label for m.
@@ -71,6 +73,8 @@ func (m Metric) String() string {
 		return "Allocs & GC"
 	case MetricMemory:
 		return "Memory"
+	case MetricMonitors:
+		return "Monitors"
 	default:
 		return "Unknown"
 	}
@@ -121,6 +125,17 @@ type Spike struct {
 	Label string
 }
 
+// MonitorSeries is one named runtime monitor's recorded history and selection state in the editor's profiler.
+type MonitorSeries struct {
+	Name     string
+	Unit     string
+	Prefix   string
+	Label    string
+	Latest   float64
+	Samples  []float64
+	Selected bool
+}
+
 // Snapshot is an immutable snapshot of the editor's profiler state for UI rendering and tests.
 type Snapshot struct {
 	Connected      bool
@@ -131,6 +146,8 @@ type Snapshot struct {
 	HasReadout     bool
 	Readout        mcp.PerfReadoutResult
 	Zones          []mcp.PerfZoneInfo
+	Monitors       []MonitorSeries
+	MonitorSearch  string
 	Recording      bool
 	RecordedFrames int
 	Frames         []Frame
@@ -345,7 +362,16 @@ type Host struct {
 	PollInterval func() time.Duration
 }
 
-// State is the profiler's connection, recorded frame timeline, zone table and panel visibility. Its methods are safe on a nil *State, which acts as a disconnected profiler that records nothing.
+type monitorTrack struct {
+	name        string
+	unit        string
+	latest      float64
+	samples     []float64
+	lastCount   int
+	lastHistory []float64
+}
+
+// State is the profiler's connection, recorded frame timeline, zone table, named monitors and panel visibility. Its methods are safe on a nil *State, which acts as a disconnected profiler that records nothing.
 type State struct {
 	host Host
 
@@ -365,6 +391,10 @@ type State struct {
 	hasReadout      bool
 	readout         mcp.PerfReadoutResult
 	zones           []mcp.PerfZoneInfo
+	monitors        map[string]*monitorTrack
+	monitorSelected map[string]bool
+	monitorTouched  bool
+	monitorSearch   string
 	recording       bool
 	recordedFrames  int
 	frames          []Frame
@@ -460,7 +490,7 @@ func (s *State) SetMetric(metric Metric) {
 	if s == nil {
 		return
 	}
-	if metric < MetricFrame || metric > MetricMemory {
+	if metric < MetricFrame || metric > MetricMonitors {
 		metric = MetricFrame
 	}
 	s.mu.Lock()
@@ -473,6 +503,88 @@ func (s *State) SetMetric(metric Metric) {
 	if changed {
 		s.host.Notify()
 	}
+}
+
+// MonitorSearch returns the current search query filtering the Monitors tab list.
+func (s *State) MonitorSearch() string {
+	if s == nil {
+		return ""
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.monitorSearch
+}
+
+// SetMonitorSearch updates the search query filtering the Monitors tab list.
+func (s *State) SetMonitorSearch(query string) {
+	if s == nil {
+		return
+	}
+	s.mu.Lock()
+	changed := s.monitorSearch != query
+	if changed {
+		s.monitorSearch = query
+		s.seq++
+	}
+	s.mu.Unlock()
+	if changed {
+		s.host.Notify()
+	}
+}
+
+// MonitorSelected reports whether the named monitor is currently ticked for charting.
+func (s *State) MonitorSelected(name string) bool {
+	if s == nil || name == "" {
+		return false
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.monitorSelected[name]
+}
+
+// SetMonitorSelected explicitly ticks or unticks the named monitor on the Monitors chart.
+func (s *State) SetMonitorSelected(name string, selected bool) {
+	if s == nil || name == "" {
+		return
+	}
+	s.mu.Lock()
+	if s.monitorSelected == nil {
+		s.monitorSelected = make(map[string]bool)
+	}
+	changed := s.monitorSelected[name] != selected || !s.monitorTouched
+	s.monitorTouched = true
+	if selected {
+		s.monitorSelected[name] = true
+	} else {
+		delete(s.monitorSelected, name)
+	}
+	if changed {
+		s.seq++
+	}
+	s.mu.Unlock()
+	if changed {
+		s.host.Notify()
+	}
+}
+
+// ToggleMonitor flips whether the named monitor is ticked on the Monitors chart.
+func (s *State) ToggleMonitor(name string) {
+	if s == nil || name == "" {
+		return
+	}
+	s.mu.Lock()
+	if s.monitorSelected == nil {
+		s.monitorSelected = make(map[string]bool)
+	}
+	s.monitorTouched = true
+	if s.monitorSelected[name] {
+		delete(s.monitorSelected, name)
+	} else {
+		s.monitorSelected[name] = true
+	}
+	s.seq++
+	s.mu.Unlock()
+	s.host.Notify()
 }
 
 // Connect connects the editor's profiler to client, polling game_perf_readout and game_perf_zones while connected.
@@ -511,6 +623,10 @@ func (s *State) Attach(client Client, inEditorPlay bool, label string) {
 	s.lastHistory = nil
 	s.frames = nil
 	s.zones = nil
+	s.monitors = nil
+	s.monitorSelected = nil
+	s.monitorTouched = false
+	s.monitorSearch = ""
 	s.hasReadout = false
 	s.readout = mcp.PerfReadoutResult{}
 	s.recording = false
@@ -736,6 +852,34 @@ func (s *State) Poll(ctx context.Context) error {
 		}
 	}
 
+	type fetchedMonitor struct {
+		meta      mcp.PerfMonitorValue
+		result    mcp.PerfMonitorResult
+		hasResult bool
+	}
+	var fetchedMonitors []fetchedMonitor
+	if readout.Sources.Monitors && len(readout.Monitors) > 0 {
+		fetchedMonitors = make([]fetchedMonitor, 0, len(readout.Monitors))
+		for _, mv := range readout.Monitors {
+			if mv.Name == "" {
+				continue
+			}
+			fm := fetchedMonitor{meta: mv}
+			if argBytes, mErr := json.Marshal(struct {
+				Name string `json:"name"`
+			}{Name: mv.Name}); mErr == nil {
+				if monRaw, callErr := client.CallTool(ctx, mcp.ToolPerfMonitor, json.RawMessage(argBytes)); callErr == nil {
+					var monRes mcp.PerfMonitorResult
+					if json.Unmarshal(monRaw, &monRes) == nil {
+						fm.result = monRes
+						fm.hasResult = true
+					}
+				}
+			}
+			fetchedMonitors = append(fetchedMonitors, fm)
+		}
+	}
+
 	now := time.Now()
 	s.mu.Lock()
 	if s.generation != gen || s.client != client {
@@ -749,6 +893,9 @@ func (s *State) Poll(ctx context.Context) error {
 	s.recordedFrames = recordedFrames
 	s.lastErr = ""
 	s.mergeHistoryLocked(now, readout, s.zones)
+	for _, fm := range fetchedMonitors {
+		s.mergeMonitorLocked(fm.meta, fm.result, fm.hasResult)
+	}
 	s.seq++
 	s.mu.Unlock()
 
@@ -865,6 +1012,94 @@ func historyDelta(prev []mcp.PerfFrameSample, prevCount int, cur []mcp.PerfFrame
 	return len(cur)
 }
 
+func (s *State) mergeMonitorLocked(meta mcp.PerfMonitorValue, res mcp.PerfMonitorResult, hasResult bool) {
+	if s.monitors == nil {
+		s.monitors = make(map[string]*monitorTrack)
+	}
+	track, ok := s.monitors[meta.Name]
+	if !ok {
+		track = &monitorTrack{name: meta.Name, unit: meta.Unit}
+		s.monitors[meta.Name] = track
+		if !s.monitorTouched && len(s.monitorSelected) < 3 {
+			if s.monitorSelected == nil {
+				s.monitorSelected = make(map[string]bool)
+			}
+			s.monitorSelected[meta.Name] = true
+		}
+	}
+	if meta.Unit != "" {
+		track.unit = meta.Unit
+	}
+	if hasResult {
+		if res.Unit != "" {
+			track.unit = res.Unit
+		}
+		track.latest = sanitizeFiniteFloat64(res.Latest)
+		clean := make([]float64, len(res.Samples))
+		for i, v := range res.Samples {
+			clean[i] = sanitizeFiniteFloat64(v)
+		}
+		if len(clean) > 0 {
+			newCount := floatHistoryDelta(track.lastHistory, track.lastCount, clean, res.TotalSamples)
+			start := len(clean) - newCount
+			track.samples = append(track.samples, clean[start:]...)
+			if len(track.samples) > maxFrames {
+				drop := len(track.samples) - maxFrames
+				track.samples = slices.Clone(track.samples[drop:])
+			}
+			track.lastHistory = clean
+			track.lastCount = res.TotalSamples
+		}
+		return
+	}
+	val := sanitizeFiniteFloat64(meta.Value)
+	track.latest = val
+	if meta.SampleCount > 0 {
+		track.samples = append(track.samples, val)
+		if len(track.samples) > maxFrames {
+			drop := len(track.samples) - maxFrames
+			track.samples = slices.Clone(track.samples[drop:])
+		}
+	}
+}
+
+func floatHistoryDelta(prev []float64, prevCount int, cur []float64, curCount int) int {
+	if len(cur) == 0 {
+		return 0
+	}
+	if len(prev) == 0 || prevCount == 0 || curCount < prevCount {
+		return len(cur)
+	}
+	if curCount > prevCount && curCount < gamedebug.FrameHistory {
+		delta := curCount - prevCount
+		if delta > len(cur) {
+			return len(cur)
+		}
+		return delta
+	}
+	maxOverlap := min(len(prev), len(cur))
+	for k := maxOverlap; k >= 1; k-- {
+		if slices.Equal(prev[len(prev)-k:], cur[:k]) {
+			return len(cur) - k
+		}
+	}
+	return len(cur)
+}
+
+func sanitizeFiniteFloat64(v float64) float64 {
+	if math.IsNaN(v) || math.IsInf(v, 0) {
+		return 0
+	}
+	return v
+}
+
+func splitMonitorName(name string) (prefix, label string) {
+	if p, rest, ok := strings.Cut(name, "/"); ok && p != "" && rest != "" {
+		return p + "/", rest
+	}
+	return "", name
+}
+
 func sanitizeNonNegFloat64(v float64) float64 {
 	if math.IsNaN(v) || math.IsInf(v, 0) || v < 0 {
 		return 0
@@ -950,6 +1185,12 @@ func (s *State) Reset(ctx context.Context) error {
 	s.readout = mcp.PerfReadoutResult{}
 	s.zones = nil
 	s.frames = nil
+	for _, tr := range s.monitors {
+		tr.latest = 0
+		tr.samples = nil
+		tr.lastCount = 0
+		tr.lastHistory = nil
+	}
 	s.lastSampleCount = 0
 	s.lastHistory = nil
 	s.recordedFrames = 0
@@ -1018,6 +1259,35 @@ func (s *State) Snapshot() Snapshot {
 	}
 	zones := slices.Clone(s.zones)
 
+	var monitors []MonitorSeries
+	if len(s.monitors) > 0 {
+		monitors = make([]MonitorSeries, 0, len(s.monitors))
+		for _, tr := range s.monitors {
+			prefix, label := splitMonitorName(tr.name)
+			monitors = append(monitors, MonitorSeries{
+				Name:     tr.name,
+				Unit:     tr.unit,
+				Prefix:   prefix,
+				Label:    label,
+				Latest:   tr.latest,
+				Samples:  slices.Clone(tr.samples),
+				Selected: s.monitorSelected[tr.name],
+			})
+		}
+		slices.SortFunc(monitors, func(a, b MonitorSeries) int {
+			if a.Prefix != b.Prefix {
+				if a.Prefix == "" {
+					return 1
+				}
+				if b.Prefix == "" {
+					return -1
+				}
+				return strings.Compare(a.Prefix, b.Prefix)
+			}
+			return strings.Compare(a.Name, b.Name)
+		})
+	}
+
 	readout := s.readout
 	if readout.AssetMemory != nil {
 		memCopy := *readout.AssetMemory
@@ -1027,6 +1297,9 @@ func (s *State) Snapshot() Snapshot {
 	if readout.Render3D != nil {
 		rCopy := *readout.Render3D
 		readout.Render3D = &rCopy
+	}
+	if len(readout.Monitors) > 0 {
+		readout.Monitors = slices.Clone(readout.Monitors)
 	}
 
 	source := s.sourceLabel
@@ -1047,6 +1320,8 @@ func (s *State) Snapshot() Snapshot {
 		HasReadout:     s.hasReadout,
 		Readout:        readout,
 		Zones:          zones,
+		Monitors:       monitors,
+		MonitorSearch:  s.monitorSearch,
 		Recording:      s.recording,
 		RecordedFrames: s.recordedFrames,
 		Frames:         frames,
@@ -1133,7 +1408,7 @@ func (s *State) ExportTrace(w io.Writer) error {
 	prof.SetNow(func() time.Time { return clock })
 	prof.StartRecording(len(snap.Frames))
 
-	for _, f := range snap.Frames {
+	for frameIdx, f := range snap.Frames {
 		frameStart := clock
 		frameDur := msToDuration(f.FrameMs)
 		updDur := msToDuration(f.UpdateMs)
@@ -1188,6 +1463,21 @@ func (s *State) ExportTrace(w io.Writer) error {
 			zoneCursor = zoneCursor.Add(zDur)
 			clock = zoneCursor
 			prof.End(zTok)
+		}
+
+		// Record each named monitor series as a Chrome/Perfetto counter ("C") event aligned to the frame start.
+		if len(snap.Monitors) > 0 {
+			clock = frameStart
+			for _, mon := range snap.Monitors {
+				if len(mon.Samples) == 0 {
+					continue
+				}
+				offset := len(snap.Frames) - len(mon.Samples)
+				sampleIdx := frameIdx - offset
+				if sampleIdx >= 0 && sampleIdx < len(mon.Samples) {
+					prof.RecordCounter(mon.Name, mon.Unit, mon.Samples[sampleIdx])
+				}
+			}
 		}
 
 		if clock.Before(frameEnd) {

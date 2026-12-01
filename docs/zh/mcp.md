@@ -138,9 +138,10 @@ if err := bridge.RegisterScenePrefab("turret", turretDoc); err != nil {
 | `game_replay_play` | `name` 或 `yaml`（二选一）、`run_to_end`（默认 `false`）、`steps`（`1..3600`）、`reset`（配置了 `ResetFunc` 或种子目标时默认 `true`） | 按录制的种子重置，然后通过 `replay.Player` 开始确定性回放，并可选通过 `StepFunc` 或游戏循环的 `StepNow` 同步推进全部帧（`run_to_end`，录制不超过 `3600` 步）或 `steps` 帧。`rate` 与游戏固定步频不同的录制会被拒绝。 |
 | `game_replay_stop` | `{}` | 安全停止当前正在进行的回放，并报告已回放的帧数。 |
 | `game_replay_list` | `{}` | 按名称排序列出已存储的录制及其 `frames`、`seed`、`step_rate`、`events`、`actions`、`axes` 与 `metadata`。 |
-| `game_perf_readout` | `include_history`（可选，默认 `false`）、`history_limit`（可选）、`include_zones`（可选，默认 `false`）、`zones_limit`（可选） | 与调试浮层数值一致的实时性能读数：`fps`、滑动平均与最近一帧的 `frame_ms`/`update_ms`/`draw_ms`、最小/最大及 p50/p95/p99 帧时间、绘制统计（`draw_calls`、`sprites`、`batches`、`triangles`、`vertices`）、每帧堆分配（`allocs_per_frame`、`alloc_bytes_per_frame`、`last_frame_allocs`、`last_frame_alloc_bytes`）、`heap_bytes`、`gc_count`、GC 停顿与卡顿统计、可选的 `render3d` 与 `asset_memory` 明细，以及可选的时间序 `history` 与分析器 `zones`。 |
+| `game_perf_readout` | `include_history`（可选，默认 `false`）、`history_limit`（可选）、`include_zones`（可选，默认 `false`）、`zones_limit`（可选） | 与调试浮层数值一致的实时性能读数：`fps`、滑动平均与最近一帧的 `frame_ms`/`update_ms`/`draw_ms`、最小/最大及 p50/p95/p99 帧时间、绘制统计（`draw_calls`、`sprites`、`batches`、`triangles`、`vertices`）、每帧堆分配（`allocs_per_frame`、`alloc_bytes_per_frame`、`last_frame_allocs`、`last_frame_alloc_bytes`）、`heap_bytes`、`gc_count`、GC 停顿与卡顿统计、可选的 `render3d` 与 `asset_memory` 明细、命名监视器最新值 `monitors`（`name`、`unit`、`value`、`sample_count`），以及可选的时间序 `history` 与分析器 `zones`。 |
 | `game_perf_zones` | `limit`（可选） | 按最近帧耗时降序排列的 `gamedebug.Profiler` 命名计时区间列表（`name`、`last_ms`、`avg_ms`、`max_ms`、`calls`），以及 `recording`、`recorded_frames` 和 `total`。 |
-| `game_perf_reset` | `{}` | 重置累积的 `gamedebug.Overlay` 帧耗时与推送绘制统计、`gamedebug.Profiler` 区间耗时以及 `gamedebug.GCMonitor` 历史记录。通过 `StartRecording` 开始的分析器追踪录制会继续进行，已录制的事件也会保留。 |
+| `game_perf_monitor` | `name`（必填）、`limit`（可选） | 读取在 `gamedebug.Monitors` 中注册的单个命名监视器的时间序历史采样与统计摘要（`name`、`unit`、`latest`、`min`、`max`、`avg`、`total_samples`、`samples`）。 |
+| `game_perf_reset` | `{}` | 重置累积的 `gamedebug.Overlay` 帧耗时与推送绘制统计、`gamedebug.Profiler` 区间耗时、`gamedebug.GCMonitor` 历史记录以及 `gamedebug.Monitors` 采样历史。通过 `StartRecording` 开始的分析器追踪录制会继续进行，已录制的事件也会保留。 |
 | `game_sound_readout` | `{}` | 与调试浮层一致的实时音频发声读数（来自 `Config.Sound`、`Config.SoundFunc` 或 `Overlay.Sound()`）：`active_voices`、`fading_voices`、`max_voices`、各并发分组活跃数与统计（`groups`），以及各总线活跃发声数与闪避增益（`buses`）。 |
 | `game_assets_list` | `group`（可选）、`state`（`loaded`/`loading`/`unloaded`/`failed`）、`kind`（可选） | 按确定顺序排列的资源组列表（涵盖 `assets.Manager`、`resource.Library`、`hotreload.ShaderReloader`、`hotreload.MaterialReloader` 与自定义注册资源），包含加载状态、资源键/类型/URI、图集帧数、各组估算内存字节数及 `total_bytes`。 |
 | `game_asset_reload` | `key`（资源名、URI 或相对路径）、`group`（可选）、`all`（布尔值，可选） | 就地重载匹配的单个资源（或在 `all: true` 时重载全部已加载资源），返回 `{reloaded, key, group, kind, bytes, duration_ms, revision, items, error}`；未报错但保持不变的条目会带有 `skipped`。解析或编译错误会以结构化结果返回，同时保留原先正常的资源不变。`all: true` 需要配置资源管理器、重载器或已注册资源；`Config.ReloadAsset` 只用于重载单个 key。 |
@@ -224,9 +225,9 @@ bridge, err := mcp.Attach(cx, mcp.Config{
 
 通过 `Config.Overlay` 传入 [`gamedebug.Overlay`](gamedebug.md)，即可把调试 HUD 显示的帧耗时、绘制统计（`gamedebug.Options.DrawStats` 或 `Overlay.SetDrawStats`）、GC 与每帧分配计数（`gamedebug.GCMonitor`）、资源内存（`gamedebug.MemoryTracker`）以及命名计时区间（`gamedebug.Profiler`）以完全一致的数值暴露给智能体。
 
-- `Config.Profiler`、`Config.GC`、`Config.Memory` 与 `Config.DrawStatsFunc` 既可覆盖 `Config.Overlay` 上的对应组件，也可在不启用浮层时单独使用。
+- `Config.Profiler`、`Config.GC`、`Config.Memory`、`Config.Monitors` 与 `Config.DrawStatsFunc` 既可覆盖 `Config.Overlay` 上的对应组件，也可在不启用浮层时单独使用。
 - `Config.RenderStatsFunc` 会在 `render3d` 字段下附加来自 [`render3d.RenderStats`](render3d.md) 的 3D 裁剪、合批、状态切换与 GPU 内存明细；在未配置 2D 绘制统计来源时，还会自动填充顶层的 `draw_calls`、`batches`、`triangles` 与 `vertices`。`mcp.PerfRender3DStats` 与 `render3d.RenderStats` 字段相同，可直接用 `mcp.PerfRender3DStats(stats)` 转换；`game/mcp` 不导入 `game/render3d`，因此挂接桥接器的 2D 游戏不会链接 3D 渲染器。
-- `game_perf_readout` 始终返回 `sources` 对象，标明哪些遥测来源已启用（`overlay`、`profiler`、`gc`、`memory`、`draw_stats`、`render3d`）。当游戏通过 `Overlay.NoteFrameCause` 标注某帧尖峰的原因时，`history` 条目会附带可选的 `cause` 字符串。
+- `game_perf_readout` 始终返回 `sources` 对象，标明哪些遥测来源已启用（`overlay`、`profiler`、`gc`、`memory`、`draw_stats`、`render3d`、`monitors`），并在 `monitors` 字段中列出每个已注册命名监视器的最新值。调用 `game_perf_monitor` 并指定监视器 `name`（以及可选的 `limit`）可获取其时间序采样历史和统计值（`min`、`max`、`avg`、`latest`）。当游戏通过 `Overlay.NoteFrameCause` 标注某帧尖峰的原因时，`history` 条目会附带可选的 `cause` 字符串。
 
 ## 资源检查与热重载
 

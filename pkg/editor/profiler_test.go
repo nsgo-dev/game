@@ -797,8 +797,175 @@ func TestProfilerSanitizesNegativeAndHugeValuesAndExportsValidTrace(t *testing.T
 		editor.ProfilerMetricFPS,
 		editor.ProfilerMetricAllocsGC,
 		editor.ProfilerMetricMemory,
+		editor.ProfilerMetricMonitors,
 	} {
 		ed.SetProfilerMetric(m)
 		app.Settle()
+	}
+}
+
+func TestProfilerMonitorsTabGroupingSearchSelectionAndTraceCounters(t *testing.T) {
+	now := time.Unix(20000, 0)
+	prof := gamedebug.NewProfiler(120)
+	prof.SetNow(func() time.Time { return now })
+
+	overlay := gamedebug.New(gamedebug.Options{
+		Profiler: prof,
+	})
+	enemies := 5.0
+	entitiesAlive := 20.0
+	physBodies := 12.0
+	netOut := 512.0
+	overlay.Monitors().Add("entities/alive", "count", func() float64 { return entitiesAlive })
+	overlay.Monitors().Add("physics/bodies", "count", func() float64 { return physBodies })
+	overlay.Monitors().Add("net/bytes_out", "bytes/s", func() float64 { return netOut })
+	overlay.Monitors().Add("game/enemies_alive", "count", func() float64 { return enemies })
+
+	for i := range 6 {
+		enemies = float64(5 + i*2)
+		entitiesAlive = float64(20 + i*3)
+		physBodies = float64(12 + i)
+		netOut = float64(512 + i*128)
+		prof.BeginFrame()
+		tok := prof.Begin("update")
+		now = now.Add(2 * time.Millisecond)
+		prof.End(tok)
+		prof.EndFrame()
+		overlay.RecordFrame(16*time.Millisecond, 2*time.Millisecond, 1*time.Millisecond)
+	}
+
+	bridge := mcp.New(mcp.Config{Overlay: overlay})
+	transport := startFixturePerfMCPServer(t, bridge)
+	client, err := editor.ConnectProfilerMCP(context.Background(), transport)
+	if err != nil {
+		t.Fatalf("ConnectProfilerMCP: %v", err)
+	}
+
+	ed := newTestEditor(t)
+	ed.ProfilerPollInterval = time.Hour
+	t.Cleanup(func() { _ = ed.Close() })
+
+	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
+		return editor.EditorView(cx, ed)
+	}, nsgotest.Size(1440, 900))
+
+	ed.ConnectProfiler(client)
+	if err := ed.PollProfiler(context.Background()); err != nil {
+		t.Fatalf("PollProfiler: %v", err)
+	}
+	ed.SetProfilerOpen(true)
+	app.Settle()
+
+	// Switch to the Monitors tab.
+	app.Press("id:profiler-tab-monitors")
+	app.Settle()
+	if ed.ProfilerMetric() != editor.ProfilerMetricMonitors {
+		t.Fatalf("metric = %v, want Monitors", ed.ProfilerMetric())
+	}
+	if !app.Exists("id:profiler-monitors-panel") {
+		t.Fatal("expected profiler-monitors-panel visible on Monitors tab")
+	}
+
+	// Verify prefix groups and monitor entries are rendered.
+	for _, groupID := range []string{
+		"id:profiler-monitor-group-entities",
+		"id:profiler-monitor-group-game",
+		"id:profiler-monitor-group-net",
+		"id:profiler-monitor-group-physics",
+	} {
+		if !app.Exists(groupID) {
+			t.Fatalf("expected monitor prefix group %s", groupID)
+		}
+	}
+
+	// Verify chronological samples were fetched over game_perf_monitor.
+	snap := ed.ProfilerSnapshot()
+	if len(snap.Monitors) != 4 {
+		t.Fatalf("snapshot monitors = %d, want 4", len(snap.Monitors))
+	}
+	var foundEnemies bool
+	for _, m := range snap.Monitors {
+		if m.Name == "game/enemies_alive" {
+			foundEnemies = true
+			if len(m.Samples) != 6 || m.Samples[0] != 5 || m.Samples[5] != 15 || m.Latest != 15 {
+				t.Fatalf("game/enemies_alive = %+v, want [5..15]", m)
+			}
+		}
+	}
+	if !foundEnemies {
+		t.Fatal("missing game/enemies_alive in snapshot")
+	}
+
+	// Filter monitors by search query.
+	ed.SetProfilerMonitorSearch("net/")
+	app.Settle()
+	if !app.Exists("id:profiler-monitor-group-net") || app.Exists("id:profiler-monitor-group-entities") {
+		t.Fatal("search filter 'net/' did not isolate net/ group")
+	}
+	ed.SetProfilerMonitorSearch("no-such-series")
+	app.Settle()
+	if !app.Exists("id:profiler-monitors-nomatch") {
+		t.Fatal("expected no-match placeholder when filter excludes all monitors")
+	}
+	ed.SetProfilerMonitorSearch("")
+	app.Settle()
+
+	// Toggle a monitor row via UI press and verify selection updates.
+	beforeSel := ed.ProfilerMonitorSelected("game/enemies_alive")
+	app.Press("id:profiler-monitor-game-enemies_alive")
+	app.Settle()
+	if ed.ProfilerMonitorSelected("game/enemies_alive") == beforeSel {
+		t.Fatal("pressing monitor row did not toggle selection")
+	}
+	// Select two mixed-unit monitors simultaneously to exercise normalized multi-series chart.
+	ed.SetProfilerMonitorSelected("game/enemies_alive", true)
+	ed.SetProfilerMonitorSelected("net/bytes_out", true)
+	app.Settle()
+	if len(app.Find("id:profiler-chart").Ops) == 0 {
+		t.Fatal("expected profiler-chart to draw multi-series monitor lines")
+	}
+
+	// Export Chrome trace and verify counter ("ph": "C") events are emitted for monitors.
+	var traceBuf bytes.Buffer
+	if err := ed.ExportProfilerTrace(&traceBuf); err != nil {
+		t.Fatalf("ExportProfilerTrace: %v", err)
+	}
+	var traceDoc struct {
+		TraceEvents []struct {
+			Name string         `json:"name"`
+			Cat  string         `json:"cat"`
+			Ph   string         `json:"ph"`
+			Ts   float64        `json:"ts"`
+			Args map[string]any `json:"args"`
+		} `json:"traceEvents"`
+	}
+	if err := json.Unmarshal(traceBuf.Bytes(), &traceDoc); err != nil {
+		t.Fatalf("unmarshal exported trace: %v", err)
+	}
+	counterCounts := make(map[string]int)
+	var lastEnemies float64
+	for _, ev := range traceDoc.TraceEvents {
+		if ev.Ph == "C" {
+			counterCounts[ev.Name]++
+			if ev.Name == "game/enemies_alive" {
+				if v, ok := ev.Args["count"].(float64); ok {
+					lastEnemies = v
+				}
+			}
+		}
+	}
+	if counterCounts["game/enemies_alive"] != 6 || counterCounts["net/bytes_out"] != 6 || lastEnemies != 15 {
+		t.Fatalf("trace counter events = %+v (lastEnemies=%v), want 6 samples each with last 15", counterCounts, lastEnemies)
+	}
+
+	// Reset clears monitor samples while preserving ticked selection.
+	if err := ed.ResetProfiler(context.Background()); err != nil {
+		t.Fatalf("ResetProfiler: %v", err)
+	}
+	if !ed.ProfilerMonitorSelected("game/enemies_alive") {
+		t.Fatal("ResetProfiler dropped user monitor selection")
+	}
+	if after := ed.ProfilerSnapshot(); len(after.Frames) != 0 {
+		t.Fatalf("frames after reset = %d, want 0", len(after.Frames))
 	}
 }

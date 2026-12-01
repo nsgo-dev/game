@@ -62,11 +62,12 @@ bridge, err := mcp.Attach(cx, mcp.Config{
 	// Input recording & replay (#467)
 	Replay: g.replayCtrl, // *mcp.ReplayController (implements replay.ActionSource)
 
-	// Performance & sound telemetry (#468, #1731)
+	// Performance & sound telemetry (#468, #1433, #1731)
 	Overlay:         g.overlay,  // *gamedebug.Overlay
 	Profiler:        g.profiler, // *gamedebug.Profiler
 	GC:              g.gcMon,    // *gamedebug.GCMonitor
 	Memory:          g.memTrack, // *gamedebug.MemoryTracker
+	Monitors:        g.monitors, // *gamedebug.Monitors (or Overlay.Monitors())
 	Sound:           g.mixer,    // *sound.Mixer (or SoundFunc / Overlay.Sound())
 	DrawStatsFunc:   g.drawStats,
 	RenderStatsFunc: g.render3DStats,
@@ -171,9 +172,10 @@ Stable entity references use `"entity:<index>:<generation>"` (`mcp.FormatEntityR
 
 | Tool | Arguments | Returns |
 | --- | --- | --- |
-| `game_perf_readout` | `include_history` (opt), `history_limit` (opt), `include_zones` (opt), `zones_limit` (opt) | `fps`, `frame_ms`/`update_ms`/`draw_ms`, percentiles (`p50`/`p95`/`p99`), `draw_calls`/`sprites`/`batches`/`triangles`, `allocs_per_frame`, heap/GC stats, `render3d`, `asset_memory`, optional `history` and `zones` |
+| `game_perf_readout` | `include_history` (opt), `history_limit` (opt), `include_zones` (opt), `zones_limit` (opt) | `fps`, `frame_ms`/`update_ms`/`draw_ms`, percentiles (`p50`/`p95`/`p99`), `draw_calls`/`sprites`/`batches`/`triangles`, `allocs_per_frame`, heap/GC stats, `render3d`, `asset_memory`, latest `monitors`, optional `history` and `zones` |
 | `game_perf_zones` | `limit` (opt) | Named `gamedebug.Profiler` zones sorted by recent cost (`last_ms`, `avg_ms`, `max_ms`, `calls`) |
-| `game_perf_reset` | `{}` | Resets overlay frame stats, draw stats, profiler zones and GC monitor history |
+| `game_perf_monitor` | `name` (req), `limit` (opt) | Chronological sample history and summary (`name`, `unit`, `latest`, `min`, `max`, `avg`, `total_samples`, `samples`) for one named `gamedebug.Monitors` series |
+| `game_perf_reset` | `{}` | Resets overlay frame stats, draw stats, profiler zones, GC monitor history, and named monitor samples |
 | `game_sound_readout` | `{}` | Live audio voice telemetry (`active_voices`, `fading_voices`, `max_voices`, per-concurrency-group `groups` counts/counters, and per-bus `buses` active counts and `duck_gain`) |
 
 ### 9. Assets and live hot reload

@@ -71,8 +71,8 @@ func (*Overlay) Console() *Console { return &releaseConsole }
 // Profiler returns a no-op Profiler in release builds.
 func (*Overlay) Profiler() *Profiler { return &releaseProfiler }
 
-// Monitors returns the no-op monitor registry attached through Options.
-func (*Overlay) Monitors() *Monitors { return nil }
+// Monitors returns a no-op Monitors in release builds.
+func (*Overlay) Monitors() *Monitors { return &releaseMonitors }
 
 // Memory returns a no-op MemoryTracker in release builds.
 func (*Overlay) Memory() *MemoryTracker { return &releaseMemoryTracker }

@@ -28,6 +28,8 @@ type (
 	ProfilerFrame = profiler.Frame
 	// ProfilerSpike describes the most prominent frame-time spike in the 60 s strip window.
 	ProfilerSpike = profiler.Spike
+	// ProfilerMonitorSeries is one named runtime monitor's recorded history and selection state in the editor's profiler.
+	ProfilerMonitorSeries = profiler.MonitorSeries
 	// ProfilerSnapshot is an immutable snapshot of the editor's profiler state for UI rendering and tests.
 	ProfilerSnapshot = profiler.Snapshot
 )
@@ -41,6 +43,8 @@ const (
 	ProfilerMetricAllocsGC = profiler.MetricAllocsGC
 	// ProfilerMetricMemory charts tracked asset memory against budgets over time.
 	ProfilerMetricMemory = profiler.MetricMemory
+	// ProfilerMetricMonitors charts selected named runtime monitors with their units over time.
+	ProfilerMetricMonitors = profiler.MetricMonitors
 )
 
 // ConnectProfilerMCP connects to a running game's MCP server over transport using the official MCP Go SDK.
@@ -130,6 +134,23 @@ func (e *Editor) ProfilerMetric() ProfilerMetric { return e.prof().Metric() }
 
 // SetProfilerMetric selects the active time-series chart in the full Profiler panel.
 func (e *Editor) SetProfilerMetric(metric ProfilerMetric) { e.prof().SetMetric(metric) }
+
+// ProfilerMonitorSearch returns the current search query filtering the Profiler panel's Monitors tab.
+func (e *Editor) ProfilerMonitorSearch() string { return e.prof().MonitorSearch() }
+
+// SetProfilerMonitorSearch sets the search query filtering the Profiler panel's Monitors tab.
+func (e *Editor) SetProfilerMonitorSearch(query string) { e.prof().SetMonitorSearch(query) }
+
+// ProfilerMonitorSelected reports whether the named monitor is currently ticked for charting.
+func (e *Editor) ProfilerMonitorSelected(name string) bool { return e.prof().MonitorSelected(name) }
+
+// SetProfilerMonitorSelected explicitly ticks or unticks the named monitor on the Monitors chart.
+func (e *Editor) SetProfilerMonitorSelected(name string, selected bool) {
+	e.prof().SetMonitorSelected(name, selected)
+}
+
+// ToggleProfilerMonitor flips whether the named monitor is ticked on the Monitors chart.
+func (e *Editor) ToggleProfilerMonitor(name string) { e.prof().ToggleMonitor(name) }
 
 // ConnectProfiler connects the editor's profiler to client, polling game_perf_readout and game_perf_zones while connected.
 // Any previously connected profiler client is closed first. Passing nil disconnects the profiler.

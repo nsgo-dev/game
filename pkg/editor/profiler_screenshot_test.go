@@ -45,6 +45,19 @@ func TestEditorProfilerScreenshots(t *testing.T) {
 		},
 	})
 
+	var (
+		entitiesAlive = 48.0
+		enemiesAlive  = 12.0
+		particlesCnt  = 110.0
+		physBodies    = 36.0
+		netBytesOut   = 2400.0
+	)
+	overlay.Monitors().Add("entities/alive", "count", func() float64 { return entitiesAlive })
+	overlay.Monitors().Add("particles/active", "count", func() float64 { return particlesCnt })
+	overlay.Monitors().Add("physics/bodies", "count", func() float64 { return physBodies })
+	overlay.Monitors().Add("net/bytes_out", "bytes/s", func() float64 { return netBytesOut })
+	overlay.Monitors().Add("game/enemies_alive", "count", func() float64 { return enemiesAlive })
+
 	bridge := mcp.New(mcp.Config{Overlay: overlay})
 	ed.ConnectProfiler(editor.NewBridgeProfilerClient(bridge))
 
@@ -67,6 +80,12 @@ func TestEditorProfilerScreenshots(t *testing.T) {
 			case 119:
 				ms = 6.4
 			}
+
+			entitiesAlive = math.Round(42 + float64(i)*0.35 + 4*math.Sin(float64(i)*0.18))
+			enemiesAlive = math.Round(10 + float64(i)*0.18 + 3*math.Cos(float64(i)*0.22))
+			particlesCnt = math.Round(80 + 45*math.Abs(math.Sin(float64(i)*0.12)) + rnd()*14)
+			physBodies = math.Round(32 + float64(i)*0.2)
+			netBytesOut = math.Round(1800 + 900*math.Sin(float64(i)*0.15) + float64(i)*12)
 
 			prof.BeginFrame()
 			t1 := prof.Begin("render_sprites")
@@ -112,4 +131,11 @@ func TestEditorProfilerScreenshots(t *testing.T) {
 		t.Fatal("expected full profiler panel open after pressing Profiler button")
 	}
 	app.Screenshot("profiler/panel")
+
+	app.Press("id:profiler-tab-monitors")
+	app.Settle()
+	if !app.Exists("id:profiler-monitors-panel") {
+		t.Fatal("expected monitors panel visible after pressing Monitors tab")
+	}
+	app.Screenshot("profiler/monitors")
 }

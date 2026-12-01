@@ -14,8 +14,13 @@ import (
 
 	"github.com/nsgo-dev/game"
 	"github.com/nsgo-dev/game/pkg/ai"
+	"github.com/nsgo-dev/game/pkg/entities"
 	"github.com/nsgo-dev/game/pkg/flow"
 	"github.com/nsgo-dev/game/pkg/framedata"
+	"github.com/nsgo-dev/game/pkg/online/netplay"
+	"github.com/nsgo-dev/game/pkg/particles"
+	"github.com/nsgo-dev/game/pkg/physics"
+	"github.com/nsgo-dev/game/pkg/physics3d"
 	"github.com/nsgo-dev/game/pkg/sprite"
 	"github.com/nsgo-dev/game/pkg/tooling/gamedebug"
 	"github.com/nsgo-dev/nsgo/core"
@@ -234,6 +239,7 @@ func TestReleaseBuildIsDisabledZeroCostStub(t *testing.T) {
 	tok := p.Begin("physics")
 	p.End(tok)
 	p.Scope("render").End()
+	p.RecordCounter("game/enemies", "count", 12)
 	p.EndFrame()
 	p.StopRecording()
 	if p.Recording() || p.RecordedFrames() != 0 || len(p.TopScopes(5)) != 0 {
@@ -283,14 +289,28 @@ func TestReleaseBuildIsDisabledZeroCostStub(t *testing.T) {
 	// Named monitor release stubs.
 	monitors := gamedebug.NewMonitors(4)
 	monitors.Add("entities", "count", func() float64 { return 1 })
+	gamedebug.MonitorEntities(monitors, entities.NewWorld())
+	gamedebug.MonitorParticles(monitors, func() []*particles.Emitter { return nil })
+	gamedebug.MonitorPhysics(monitors, &physics.World{})
+	gamedebug.MonitorRigidPhysics(monitors, &physics.RigidWorld{})
+	gamedebug.MonitorPhysics3D(monitors, physics3d.NewWorld())
+	gamedebug.MonitorNet(monitors, func() netplay.ReplicationStats { return netplay.ReplicationStats{} })
+	gamedebug.MonitorNetBandwidth(monitors, gamedebug.NewNetMonitor(4))
+	gamedebug.MonitorRollback(monitors, func() netplay.RollbackStats { return netplay.RollbackStats{} })
 	monitors.Sample()
+	if monitors.Len() != 0 {
+		t.Fatalf("Monitors.Len in release = %d, want 0", monitors.Len())
+	}
+	if _, ok := monitors.Get(gamedebug.MonitorNameEntitiesAlive); ok {
+		t.Fatal("Monitors.Get returned true in release build")
+	}
 	if series := monitors.Series(); len(series) != 0 {
 		t.Fatalf("Monitors.Series in release = %+v, want empty", series)
 	}
 	monitors.Reset()
 
 	// Overlay accessors in release build.
-	if dbg.Console() == nil || dbg.Profiler() == nil || dbg.Memory() == nil || dbg.GC() == nil {
+	if dbg.Console() == nil || dbg.Profiler() == nil || dbg.Monitors() == nil || dbg.Memory() == nil || dbg.GC() == nil {
 		t.Fatal("Overlay release accessors returned nil")
 	}
 

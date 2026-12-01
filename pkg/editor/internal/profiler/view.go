@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"math"
 	"slices"
+	"strings"
 
 	"github.com/nsgo-dev/game/pkg/editor/theme"
 	"github.com/nsgo-dev/game/pkg/l10n"
@@ -593,6 +594,7 @@ func PanelView(cx *core.Scope, st *State, rev *core.Signal[uint64]) core.Node {
 								metricTab("profiler-tab-fps", MetricFPS),
 								metricTab("profiler-tab-gc", MetricAllocsGC),
 								metricTab("profiler-tab-memory", MetricMemory),
+								metricTab("profiler-tab-monitors", MetricMonitors),
 								core.View{Style: core.Style{FlexGrow: 1}},
 								actionButton(
 									p,
@@ -784,87 +786,92 @@ func PanelView(cx *core.Scope, st *State, rev *core.Signal[uint64]) core.Node {
 										},
 									},
 								},
-								// Right column: Profiler zones table sorted by cost (from game_perf_zones).
-								core.View{
-									TestID: "profiler-zones-panel",
-									Style: core.Style{
-										Width:        core.Pt(440),
-										FlexShrink:   core.NoShrink,
-										Background:   p.Raised,
-										CornerRadius: 8,
-										BorderWidth:  1,
-										BorderColor:  p.LineRaised,
-										Padding:      core.Symmetric(8, 12),
-										Gap:          8,
-										Overflow:     core.Hidden,
-									},
-									Children: []core.Node{
-										core.View{
-											Style: core.Style{
-												Direction:      core.Row,
-												AlignItems:     core.AlignCenter,
-												JustifyContent: core.JustifySpaceBetween,
-											},
-											Children: []core.Node{
-												core.Text{
-													TestID: "profiler-zones-title",
-													ContentFunc: func() string {
-														s := snap.Get()
-														return st.host.T("profiler.zonesTitle", l10n.Param("count", len(s.Zones)))
+								// Right column: Profiler zones table (for Frame/FPS/GC/Memory) or searchable grouped Monitors list (for Monitors tab).
+								core.Dynamic(func(cx *core.Scope) core.Node {
+									if snap.Get().Metric == MetricMonitors {
+										return monitorsRightPanel(st, p, snap)
+									}
+									return core.View{
+										TestID: "profiler-zones-panel",
+										Style: core.Style{
+											Width:        core.Pt(440),
+											FlexShrink:   core.NoShrink,
+											Background:   p.Raised,
+											CornerRadius: 8,
+											BorderWidth:  1,
+											BorderColor:  p.LineRaised,
+											Padding:      core.Symmetric(8, 12),
+											Gap:          8,
+											Overflow:     core.Hidden,
+										},
+										Children: []core.Node{
+											core.View{
+												Style: core.Style{
+													Direction:      core.Row,
+													AlignItems:     core.AlignCenter,
+													JustifyContent: core.JustifySpaceBetween,
+												},
+												Children: []core.Node{
+													core.Text{
+														TestID: "profiler-zones-title",
+														ContentFunc: func() string {
+															s := snap.Get()
+															return st.host.T("profiler.zonesTitle", l10n.Param("count", len(s.Zones)))
+														},
+														Style: core.Style{
+															FontSize:   11,
+															FontWeight: core.FontWeightSemibold,
+															Color:      p.TextFaint,
+														},
 													},
-													Style: core.Style{
-														FontSize:   11,
-														FontWeight: core.FontWeightSemibold,
-														Color:      p.TextFaint,
+													core.Text{
+														TestID: "profiler-frames-count",
+														ContentFunc: func() string {
+															s := snap.Get()
+															if s.LastError != "" {
+																return st.host.T("profiler.errorPrefix", l10n.Param("error", s.LastError))
+															}
+															return st.host.T("profiler.recordedFrames", l10n.Param("count", len(s.Frames)))
+														},
+														StyleFunc: func() core.Style {
+															c := p.TextFaint
+															if snap.Get().LastError != "" {
+																c = p.Removed.Fg
+															}
+															return core.Style{
+																FontSize:    11,
+																FontVariant: core.FontTabularNums,
+																Color:       c,
+															}
+														},
 													},
 												},
-												core.Text{
-													TestID: "profiler-frames-count",
-													ContentFunc: func() string {
-														s := snap.Get()
-														if s.LastError != "" {
-															return st.host.T("profiler.errorPrefix", l10n.Param("error", s.LastError))
-														}
-														return st.host.T("profiler.recordedFrames", l10n.Param("count", len(s.Frames)))
-													},
-													StyleFunc: func() core.Style {
-														c := p.TextFaint
-														if snap.Get().LastError != "" {
-															c = p.Removed.Fg
-														}
-														return core.Style{
-															FontSize:    11,
-															FontVariant: core.FontTabularNums,
-															Color:       c,
-														}
-													},
+											},
+											core.View{
+												Style: core.Style{
+													Direction:   core.Row,
+													AlignItems:  core.AlignCenter,
+													Gap:         8,
+													Padding:     core.Edges{Left: 8, Right: 8, Bottom: 4},
+													Borders:     core.Edges{Bottom: 1},
+													BorderColor: p.Line,
+												},
+												Children: []core.Node{
+													core.Text{Content: st.host.T("profiler.col.zone"), Style: core.Style{FontSize: 11, FontWeight: core.FontWeightSemibold, Color: p.TextFaint, FlexGrow: 1, FlexShrink: core.Shrink(1), MinWidth: core.Pt(0)}},
+													core.View{Style: core.Style{Width: core.Pt(48), FlexShrink: core.NoShrink}},
+													core.Text{Content: st.host.T("profiler.col.last"), Style: core.Style{FontSize: 11, FontWeight: core.FontWeightSemibold, Color: p.TextFaint, Width: core.Pt(62), FlexShrink: core.NoShrink, TextAlign: core.TextAlignRight}},
+													core.Text{Content: st.host.T("profiler.col.avg"), Style: core.Style{FontSize: 11, FontWeight: core.FontWeightSemibold, Color: p.TextFaint, Width: core.Pt(48), FlexShrink: core.NoShrink, TextAlign: core.TextAlignRight}},
+													core.Text{Content: st.host.T("profiler.col.max"), Style: core.Style{FontSize: 11, FontWeight: core.FontWeightSemibold, Color: p.TextFaint, Width: core.Pt(48), FlexShrink: core.NoShrink, TextAlign: core.TextAlignRight}},
+													core.Text{Content: st.host.T("profiler.col.calls"), Style: core.Style{FontSize: 11, FontWeight: core.FontWeightSemibold, Color: p.TextFaint, Width: core.Pt(44), FlexShrink: core.NoShrink, TextAlign: core.TextAlignRight}},
 												},
 											},
-										},
-										core.View{
-											Style: core.Style{
-												Direction:   core.Row,
-												AlignItems:  core.AlignCenter,
-												Gap:         8,
-												Padding:     core.Edges{Left: 8, Right: 8, Bottom: 4},
-												Borders:     core.Edges{Bottom: 1},
-												BorderColor: p.Line,
-											},
-											Children: []core.Node{
-												core.Text{Content: st.host.T("profiler.col.zone"), Style: core.Style{FontSize: 11, FontWeight: core.FontWeightSemibold, Color: p.TextFaint, FlexGrow: 1, FlexShrink: core.Shrink(1), MinWidth: core.Pt(0)}},
-												core.View{Style: core.Style{Width: core.Pt(48), FlexShrink: core.NoShrink}},
-												core.Text{Content: st.host.T("profiler.col.last"), Style: core.Style{FontSize: 11, FontWeight: core.FontWeightSemibold, Color: p.TextFaint, Width: core.Pt(62), FlexShrink: core.NoShrink, TextAlign: core.TextAlignRight}},
-												core.Text{Content: st.host.T("profiler.col.avg"), Style: core.Style{FontSize: 11, FontWeight: core.FontWeightSemibold, Color: p.TextFaint, Width: core.Pt(48), FlexShrink: core.NoShrink, TextAlign: core.TextAlignRight}},
-												core.Text{Content: st.host.T("profiler.col.max"), Style: core.Style{FontSize: 11, FontWeight: core.FontWeightSemibold, Color: p.TextFaint, Width: core.Pt(48), FlexShrink: core.NoShrink, TextAlign: core.TextAlignRight}},
-												core.Text{Content: st.host.T("profiler.col.calls"), Style: core.Style{FontSize: 11, FontWeight: core.FontWeightSemibold, Color: p.TextFaint, Width: core.Pt(44), FlexShrink: core.NoShrink, TextAlign: core.TextAlignRight}},
+											ui.ScrollView{
+												Style:    core.Style{FlexGrow: 1, FlexBasis: core.Pt(0)},
+												Children: []core.Node{zonesList},
 											},
 										},
-										ui.ScrollView{
-											Style:    core.Style{FlexGrow: 1, FlexBasis: core.Pt(0)},
-											Children: []core.Node{zonesList},
-										},
-									},
-								},
+									}
+								}),
 							},
 						},
 					},
@@ -956,6 +963,8 @@ func metricLabel(st *State, m Metric) string {
 		return st.host.T("profiler.metric.allocsGC")
 	case MetricMemory:
 		return st.host.T("profiler.metric.memory")
+	case MetricMonitors:
+		return st.host.T("profiler.metric.monitors")
 	default:
 		return m.String()
 	}
@@ -1163,6 +1172,12 @@ func drawMainChart(st *State, d *core.Drawing, size core.Size, p theme.Palette, 
 
 	d.Save()
 	d.SetFillColor(p.Bg).FillRect(0, 0, w, h)
+
+	if s.Metric == MetricMonitors {
+		drawMonitorsChart(st, d, p, w, h, s)
+		d.Restore()
+		return
+	}
 
 	if len(s.Frames) == 0 {
 		msg := st.host.T("profiler.chart.waiting")
@@ -1475,6 +1490,487 @@ func drawMemoryChart(st *State, d *core.Drawing, p theme.Palette, w, h float32, 
 	}
 }
 
+func monitorSeriesColors(p theme.Palette) []core.Color {
+	return []core.Color{
+		p.Accent.Fg,
+		p.Added.Fg,
+		p.Changed.Fg,
+		p.Agent.Fg,
+		p.Warning.Fg,
+		p.Removed.Fg,
+	}
+}
+
+func monitorTestIDSuffix(name string) string {
+	var b strings.Builder
+	b.Grow(len(name))
+	for _, r := range name {
+		if (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') || r == '-' || r == '_' {
+			b.WriteRune(r)
+		} else {
+			b.WriteByte('-')
+		}
+	}
+	return b.String()
+}
+
+func formatMonitorValue(val float64, unit string) string {
+	switch unit {
+	case "bytes":
+		return formatBytes(int64(math.Round(val)))
+	case "bytes/s":
+		return formatBytes(int64(math.Round(val))) + "/s"
+	case "bytes/tick":
+		return formatBytes(int64(math.Round(val))) + "/t"
+	}
+	var num string
+	abs := math.Abs(val)
+	if abs == math.Trunc(abs) && abs < 1e9 {
+		num = fmt.Sprintf("%.0f", val)
+	} else if abs >= 100 {
+		num = fmt.Sprintf("%.1f", val)
+	} else {
+		num = fmt.Sprintf("%.2f", val)
+	}
+	if unit == "" {
+		return num
+	}
+	return num + " " + unit
+}
+
+func monitorsRightPanel(st *State, p theme.Palette, snap *core.Memo[Snapshot]) core.Node {
+	monitorsList := core.Dynamic(func(cx *core.Scope) core.Node {
+		s := snap.Get()
+		if len(s.Monitors) == 0 {
+			msg := st.host.T("profiler.monitorsEmpty")
+			if !s.Connected {
+				msg = st.host.T("profiler.monitorsDisconnected")
+			}
+			return core.Text{
+				TestID:  "profiler-monitors-empty",
+				Content: msg,
+				Style:   core.Style{FontSize: 11.5, Color: p.TextFaint, Padding: core.Symmetric(8, 0)},
+			}
+		}
+
+		query := strings.ToLower(strings.TrimSpace(s.MonitorSearch))
+		colors := monitorSeriesColors(p)
+
+		type indexedMonitor struct {
+			idx int
+			mon MonitorSeries
+		}
+		type monitorGroup struct {
+			prefix string
+			items  []indexedMonitor
+		}
+
+		var groups []monitorGroup
+		groupIdx := make(map[string]int)
+		for i, m := range s.Monitors {
+			if query != "" &&
+				!strings.Contains(strings.ToLower(m.Name), query) &&
+				!strings.Contains(strings.ToLower(m.Unit), query) {
+				continue
+			}
+			gi, ok := groupIdx[m.Prefix]
+			if !ok {
+				gi = len(groups)
+				groupIdx[m.Prefix] = gi
+				groups = append(groups, monitorGroup{prefix: m.Prefix})
+			}
+			groups[gi].items = append(groups[gi].items, indexedMonitor{idx: i, mon: m})
+		}
+
+		if len(groups) == 0 {
+			return core.Text{
+				TestID:  "profiler-monitors-nomatch",
+				Content: st.host.T("profiler.monitorsNoMatch"),
+				Style:   core.Style{FontSize: 11.5, Color: p.TextFaint, Padding: core.Symmetric(8, 0)},
+			}
+		}
+
+		nodes := make([]core.Node, 0, len(groups)*3)
+		for _, g := range groups {
+			groupLabel := g.prefix
+			groupID := "other"
+			if groupLabel == "" {
+				groupLabel = st.host.T("profiler.monitorsGroupOther")
+			} else {
+				groupID = strings.TrimSuffix(monitorTestIDSuffix(groupLabel), "-")
+			}
+			nodes = append(nodes, core.View{
+				TestID: "profiler-monitor-group-" + groupID,
+				Style: core.Style{
+					Direction:  core.Row,
+					AlignItems: core.AlignCenter,
+					Padding:    core.Edges{Top: 4, Bottom: 2, Left: 4, Right: 4},
+					Gap:        6,
+				},
+				Children: []core.Node{
+					core.Text{
+						Content: groupLabel,
+						Style: core.Style{
+							FontFamily: core.FontMonospace,
+							FontSize:   10.5,
+							FontWeight: core.FontWeightSemibold,
+							Color:      p.TextFaint,
+						},
+					},
+					core.Text{
+						Content: fmt.Sprintf("%d", len(g.items)),
+						Style: core.Style{
+							FontFamily:  core.FontMonospace,
+							FontSize:    10,
+							FontVariant: core.FontTabularNums,
+							Color:       p.TextFaint,
+						},
+					},
+				},
+			})
+
+			for _, item := range g.items {
+				mon := item.mon
+				swatch := colors[item.idx%len(colors)]
+				boxBg := p.Panel
+				boxBorder := p.LineRaised
+				if mon.Selected {
+					boxBg = swatch
+					boxBorder = swatch
+				}
+				name := mon.Name
+				var checkChildren []core.Node
+				if mon.Selected {
+					checkChildren = []core.Node{
+						core.Icon{
+							SVG:   lucide.Check(),
+							Style: core.Style{Width: core.Pt(10), Height: core.Pt(10), Color: p.Bg},
+						},
+					}
+				}
+				nodes = append(nodes, core.View{
+					TestID: "profiler-monitor-" + monitorTestIDSuffix(mon.Name),
+					Role:   core.RoleCheckbox,
+					Label:  st.host.T("profiler.monitorToggleLabel", l10n.Param("name", mon.Name)),
+					Style: core.Style{
+						Height:       core.Pt(26),
+						Direction:    core.Row,
+						AlignItems:   core.AlignCenter,
+						Gap:          8,
+						Padding:      core.Symmetric(0, 8),
+						CornerRadius: 6,
+						Background:   p.Panel,
+						Hover:        &core.Style{Background: p.LineRaised},
+						FocusVisible: p.FocusRing(-2),
+					},
+					OnPress: func(core.PressEvent) {
+						st.ToggleMonitor(name)
+					},
+					Children: []core.Node{
+						core.View{
+							Style: core.Style{
+								Width:          core.Pt(14),
+								Height:         core.Pt(14),
+								FlexShrink:     core.NoShrink,
+								CornerRadius:   3,
+								Background:     boxBg,
+								BorderWidth:    1,
+								BorderColor:    boxBorder,
+								AlignItems:     core.AlignCenter,
+								JustifyContent: core.JustifyCenter,
+							},
+							Children: checkChildren,
+						},
+						core.Text{
+							Content: mon.Label,
+							Style: core.Style{
+								FontFamily: core.FontMonospace,
+								FontSize:   11.5,
+								Color:      p.TextSecondary,
+								FlexGrow:   1,
+								FlexShrink: core.Shrink(1),
+								MinWidth:   core.Pt(0),
+								Overflow:   core.Hidden,
+							},
+						},
+						core.Text{
+							Content: formatMonitorValue(mon.Latest, mon.Unit),
+							Style: core.Style{
+								FontFamily:  core.FontMonospace,
+								FontSize:    11.5,
+								FontVariant: core.FontTabularNums,
+								Color:       p.TextPrimary,
+								FlexShrink:  core.NoShrink,
+								TextAlign:   core.TextAlignRight,
+							},
+						},
+					},
+				})
+			}
+		}
+
+		return core.View{Style: core.Style{Gap: 3}, Children: nodes}
+	})
+
+	return core.View{
+		TestID: "profiler-monitors-panel",
+		Style: core.Style{
+			Width:        core.Pt(440),
+			FlexShrink:   core.NoShrink,
+			Background:   p.Raised,
+			CornerRadius: 8,
+			BorderWidth:  1,
+			BorderColor:  p.LineRaised,
+			Padding:      core.Symmetric(8, 12),
+			Gap:          8,
+			Overflow:     core.Hidden,
+		},
+		Children: []core.Node{
+			core.View{
+				Style: core.Style{
+					Direction:      core.Row,
+					AlignItems:     core.AlignCenter,
+					JustifyContent: core.JustifySpaceBetween,
+				},
+				Children: []core.Node{
+					core.Text{
+						TestID: "profiler-monitors-title",
+						ContentFunc: func() string {
+							s := snap.Get()
+							selected := 0
+							for _, m := range s.Monitors {
+								if m.Selected {
+									selected++
+								}
+							}
+							return st.host.T("profiler.monitorsTitle",
+								l10n.Param("selected", selected),
+								l10n.Param("total", len(s.Monitors)),
+							)
+						},
+						Style: core.Style{
+							FontSize:   11,
+							FontWeight: core.FontWeightSemibold,
+							Color:      p.TextFaint,
+						},
+					},
+					core.Text{
+						TestID: "profiler-frames-count",
+						ContentFunc: func() string {
+							s := snap.Get()
+							if s.LastError != "" {
+								return st.host.T("profiler.errorPrefix", l10n.Param("error", s.LastError))
+							}
+							return st.host.T("profiler.recordedFrames", l10n.Param("count", len(s.Frames)))
+						},
+						StyleFunc: func() core.Style {
+							c := p.TextFaint
+							if snap.Get().LastError != "" {
+								c = p.Removed.Fg
+							}
+							return core.Style{
+								FontSize:    11,
+								FontVariant: core.FontTabularNums,
+								Color:       c,
+							}
+						},
+					},
+				},
+			},
+			// Search input to filter grouped monitors by prefix, name, or unit.
+			core.View{
+				Style: core.Style{
+					Height:       core.Pt(28),
+					Direction:    core.Row,
+					AlignItems:   core.AlignCenter,
+					Gap:          6,
+					Padding:      core.Symmetric(0, 8),
+					CornerRadius: 6,
+					Background:   p.Panel,
+					BorderWidth:  1,
+					BorderColor:  p.Line,
+				},
+				Children: []core.Node{
+					core.SVGView{
+						SVG: lucide.Search(),
+						Style: core.Style{
+							Width:      core.Pt(12),
+							Height:     core.Pt(12),
+							FlexShrink: core.NoShrink,
+							Color:      p.TextFaint,
+						},
+					},
+					core.Input{
+						TestID:      "profiler-monitors-search",
+						Label:       st.host.T("profiler.monitorsSearchLabel"),
+						Placeholder: st.host.T("profiler.monitorsSearchPlaceholder"),
+						Role:        core.RoleSearchField,
+						Style: core.Style{
+							FlexGrow:         1,
+							FlexShrink:       core.Shrink(1),
+							MinWidth:         core.Pt(0),
+							Height:           core.Pt(24),
+							Background:       p.Panel,
+							Color:            p.TextSecondary,
+							PlaceholderColor: p.TextFaint,
+							FontSize:         11.5,
+						},
+						Value: func() string {
+							return snap.Get().MonitorSearch
+						},
+						OnChange: func(v string) {
+							st.SetMonitorSearch(v)
+						},
+					},
+				},
+			},
+			ui.ScrollView{
+				TestID:   "profiler-monitors-list",
+				Style:    core.Style{FlexGrow: 1, FlexBasis: core.Pt(0)},
+				Children: []core.Node{monitorsList},
+			},
+		},
+	}
+}
+
+func drawMonitorsChart(st *State, d *core.Drawing, p theme.Palette, w, h float32, s Snapshot) {
+	if len(s.Monitors) == 0 {
+		msg := st.host.T("profiler.chart.monitorsEmpty")
+		if !s.Connected {
+			msg = st.host.T("profiler.chart.disconnected")
+		}
+		d.SetFillColor(p.TextFaint).FillText(msg, 12, h/2+4, core.Font{Size: 12})
+		return
+	}
+
+	colors := monitorSeriesColors(p)
+	type chartSeries struct {
+		mon     MonitorSeries
+		color   core.Color
+		visible []float64
+		maxVal  float64
+	}
+	var active []chartSeries
+	for i, m := range s.Monitors {
+		if !m.Selected {
+			continue
+		}
+		vis := m.Samples
+		if len(vis) > stripBars {
+			vis = vis[len(vis)-stripBars:]
+		}
+		maxV := 0.0
+		for _, v := range vis {
+			if v > maxV {
+				maxV = v
+			}
+		}
+		if m.Latest > maxV {
+			maxV = m.Latest
+		}
+		active = append(active, chartSeries{
+			mon:     m,
+			color:   colors[i%len(colors)],
+			visible: vis,
+			maxVal:  maxV,
+		})
+	}
+
+	if len(active) == 0 {
+		d.SetFillColor(p.TextFaint).FillText(st.host.T("profiler.chart.monitorsSelectPrompt"), 12, h/2+4, core.Font{Size: 12})
+		return
+	}
+
+	topPad := float32(22)
+	plotH := max(float32(16), h-topPad-4)
+	font := core.Font{Family: core.FontMonospace, Size: 10}
+
+	sameUnit := true
+	sharedUnit := active[0].mon.Unit
+	sharedMax := 1.0
+	for _, cs := range active {
+		if cs.mon.Unit != sharedUnit {
+			sameUnit = false
+		}
+		if cs.maxVal > sharedMax {
+			sharedMax = cs.maxVal
+		}
+	}
+	sharedMax *= 1.1
+	if sharedMax <= 0 {
+		sharedMax = 1
+	}
+
+	// Reference lines at 50% and 100% height.
+	yMid := h - 0.5*plotH
+	d.Save()
+	d.SetStrokeColor(p.LineRaised).SetLineWidth(1).SetLineDash(3, 3).BeginPath().MoveTo(0, yMid).LineTo(w, yMid).Stroke()
+	d.Restore()
+
+	yTop := topPad
+	d.Save()
+	d.SetStrokeColor(p.Line).SetLineWidth(1).BeginPath().MoveTo(0, yTop).LineTo(w, yTop).Stroke()
+	d.Restore()
+
+	if sameUnit {
+		d.SetFillColor(p.TextFaint).FillText(formatMonitorValue(sharedMax, sharedUnit), 4, max(float32(12), yTop+11), font)
+		d.SetFillColor(p.TextFaint).FillText(formatMonitorValue(sharedMax*0.5, sharedUnit), 4, yMid-3, font)
+	} else {
+		d.SetFillColor(p.TextFaint).FillText(st.host.T("profiler.chart.monitorsNormalized"), 4, h-4, font)
+	}
+
+	slotW := (w - 4) / float32(stripBars)
+	for _, cs := range active {
+		if len(cs.visible) == 0 {
+			continue
+		}
+		scaleMax := sharedMax
+		if !sameUnit {
+			scaleMax = cs.maxVal * 1.1
+			if scaleMax <= 0 {
+				scaleMax = 1
+			}
+		}
+		startSlot := stripBars - len(cs.visible)
+		d.Save()
+		d.SetStrokeColor(cs.color).SetLineWidth(2).BeginPath()
+		var lastX, lastY float32
+		for i, v := range cs.visible {
+			ratio := float32(v / scaleMax)
+			if ratio < 0 {
+				ratio = 0
+			}
+			if ratio > 1 {
+				ratio = 1
+			}
+			x := float32(startSlot+i)*slotW + slotW/2
+			y := h - ratio*plotH
+			if i == 0 {
+				d.MoveTo(x, y)
+			} else {
+				d.LineTo(x, y)
+			}
+			lastX, lastY = x, y
+		}
+		d.Stroke()
+		d.SetFillColor(cs.color).BeginPath().Arc(lastX, lastY, 2.5, 0, 2*math.Pi, false).Fill()
+		d.Restore()
+	}
+
+	// Inline legend across the top with series color swatches, names, and latest values + units.
+	lx := float32(4)
+	for _, cs := range active {
+		entry := fmt.Sprintf("%s %s", cs.mon.Name, formatMonitorValue(cs.mon.Latest, cs.mon.Unit))
+		needW := float32(len(entry))*6.2 + 22
+		if lx > 4 && lx+needW > w-4 {
+			break
+		}
+		d.SetFillColor(cs.color).FillRect(lx, 5, 8, 8)
+		d.SetFillColor(p.TextSecondary).FillText(entry, lx+12, 13, font)
+		lx += needW
+	}
+}
+
 func snapshotsEqual(a, b Snapshot) bool {
 	if a.Connected != b.Connected ||
 		a.InEditorPlay != b.InEditorPlay ||
@@ -1485,9 +1981,20 @@ func snapshotsEqual(a, b Snapshot) bool {
 		a.Recording != b.Recording ||
 		a.RecordedFrames != b.RecordedFrames ||
 		a.LastError != b.LastError ||
+		a.MonitorSearch != b.MonitorSearch ||
 		len(a.Frames) != len(b.Frames) ||
+		len(a.Monitors) != len(b.Monitors) ||
 		!slices.Equal(a.Zones, b.Zones) {
 		return false
+	}
+	for i := range a.Monitors {
+		ma, mb := a.Monitors[i], b.Monitors[i]
+		if ma.Name != mb.Name || ma.Unit != mb.Unit || ma.Latest != mb.Latest || ma.Selected != mb.Selected || len(ma.Samples) != len(mb.Samples) {
+			return false
+		}
+		if len(ma.Samples) > 0 && ma.Samples[len(ma.Samples)-1] != mb.Samples[len(mb.Samples)-1] {
+			return false
+		}
 	}
 	if (a.Spike == nil) != (b.Spike == nil) {
 		return false

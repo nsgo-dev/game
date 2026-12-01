@@ -34,9 +34,10 @@ func Enabled() bool { return true }
 
 // Overlay coordinates the development debug HUD: a key-toggled panel with a frame-time graph and scene inspector, plus world-space collision and sprite-bounds wireframes.
 type Overlay struct {
-	opts   Options
-	stats  FrameStats
-	shapes ShapeOverlay
+	opts     Options
+	stats    FrameStats
+	shapes   ShapeOverlay
+	monitors *Monitors
 
 	visible      bool
 	frameTick    uint64
@@ -69,10 +70,15 @@ type Overlay struct {
 
 // New returns a configured debug overlay.
 func New(opts Options) *Overlay {
+	monitors := opts.Monitors
+	if monitors == nil {
+		monitors = NewMonitors(FrameHistory)
+	}
 	return &Overlay{
-		opts:    opts,
-		shapes:  ShapeOverlay{LineWidth: opts.LineWidth},
-		visible: opts.Visible,
+		opts:     opts,
+		shapes:   ShapeOverlay{LineWidth: opts.LineWidth},
+		monitors: monitors,
+		visible:  opts.Visible,
 	}
 }
 
@@ -244,8 +250,11 @@ func (o *Overlay) RecordFrame(total, update, draw time.Duration) {
 	if o == nil {
 		return
 	}
-	if o.opts.Monitors != nil {
-		o.opts.Monitors.Sample()
+	if o.monitors != nil {
+		o.monitors.Sample()
+		if o.opts.Profiler != nil && o.opts.Profiler.Recording() {
+			o.monitors.recordToProfiler(o.opts.Profiler)
+		}
 	}
 	var gcHitch bool
 	if o.opts.GC != nil {
@@ -289,12 +298,12 @@ func (o *Overlay) RecordFrame(total, update, draw time.Duration) {
 	}
 }
 
-// Monitors returns the monitor registry attached through Options, or nil.
+// Monitors returns the monitor registry owned by or attached to the overlay.
 func (o *Overlay) Monitors() *Monitors {
 	if o == nil {
 		return nil
 	}
-	return o.opts.Monitors
+	return o.monitors
 }
 
 // WrapLoop wraps l.Update and l.Draw so every frame automatically times Update and Draw and calls RecordFrame. It also gives the console attached through Options the loop, so its pause, step and timescale commands drive it.

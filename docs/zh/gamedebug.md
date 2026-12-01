@@ -134,16 +134,30 @@ overlay := gamedebug.New(gamedebug.Options{
 
 ## 命名监视器
 
-使用 `Monitors` 记录能解释长期帧耗时趋势的计数器。注册稳定的名称和单位，再把注册表放入 `Options.Monitors`。`RecordFrame` 每帧对每个回调采样一次，并为性能检查器或自定义视图保留有界历史：
+使用 `Monitors` 记录能解释长期帧耗时趋势的计数器（例如未销毁的实体、堆积的粒子、活跃的物理刚体、每秒网络带宽或游戏自定义计数器）。每个 `Overlay` 都自带一个 `Monitors` 注册表，可通过 `overlay.Monitors()` 获取（也可通过 `Options.Monitors` 传入自定义实例）。`RecordFrame` 每帧以零稳态分配对每个回调采样一次；若 `Profiler` 正在录制追踪，还会把每个监视器的最新值作为 Chrome/Perfetto 计数器事件（`"ph": "C"`）写入追踪：
 
 ```go
-monitors := gamedebug.NewMonitors(120)
-monitors.Add("entities/alive", "count", func() float64 { return float64(world.Count()) })
-monitors.Add("net/bytes_in", "bytes/s", func() float64 { return netStats.BytesInPerSecond })
-overlay := gamedebug.New(gamedebug.Options{Monitors: monitors})
+overlay := gamedebug.New(gamedebug.Options{})
+monitors := overlay.Monitors()
+gamedebug.MonitorEntities(monitors, world)
+gamedebug.MonitorParticles(monitors, func() []*particles.Emitter { return emitters })
+gamedebug.MonitorPhysics(monitors, physWorld)
+gamedebug.MonitorNet(monitors, serverWorld.Stats)
+monitors.Add("game/enemies_alive", "count", func() float64 { return float64(enemiesAlive) })
 ```
 
-`monitors.Series()` 返回按注册顺序排列的快照，其中包含最新值和按时间顺序排列的采样。`Reset` 清空采样但保留注册。监视器回调每个记录帧执行一次，应返回标量且不修改游戏状态。使用 `-tags release` 时注册表及采样会编译为空操作。
+内置注册辅助函数提供稳定且按前缀分组的监视器名称（同时导出为 `MonitorName*` 常量）：
+
+- **`MonitorEntities(m, world)`**：`entities/alive`（`count`）
+- **`MonitorParticles(m, emitters)`**：`particles/active`（`count`）、`particles/emitters`（`count`）
+- **`MonitorPhysics(m, world)`**：`physics/bodies`（`count`）、`physics/triggers`（`count`）
+- **`MonitorRigidPhysics(m, world)`**：`physics/rigid_bodies`（`count`）、`physics/rigid_awake`（`count`）、`physics/joints`（`count`）
+- **`MonitorPhysics3D(m, world)`**：`physics3d/bodies`（`count`）、`physics3d/awake`（`count`）
+- **`MonitorNet(m, stats)`**：`net/bytes_sent`（`bytes`）、`net/bytes_per_tick`（`bytes/tick`）、`net/packets_sent`（`count`）、`net/snapshots_sent`（`count`）、`net/snapshots_deferred`（`count`）
+- **`MonitorNetBandwidth(m, netMon)`**：`net/bytes_out`（`bytes/s`）、`net/bytes_in`（`bytes/s`）、`net/packets_out`（`packets/s`）、`net/packets_in`（`packets/s`）
+- **`MonitorRollback(m, stats)`**：`net/rollbacks`（`count`）、`net/rollback_depth`（`frames`）、`net/mispredictions`（`count`）、`net/desyncs`（`count`）
+
+`monitors.Series()` 返回按注册顺序排列的快照（包含最新值和按时间顺序排列的采样），`monitors.Get(name)` 查询单个序列，`monitors.Reset()` 清空采样但保留注册。监视器回调每个记录帧执行一次，应返回标量且不修改游戏状态或分配堆内存。[`game/mcp`](mcp.md) 的 `game_perf_readout` 会包含各监视器的最新值，`game_perf_monitor` 返回单个序列的历史采样，[编辑器性能分析器面板](editor.md#性能分析器面板与帧耗时条912)在 **监视器（Monitors）** 标签页中绘制它们，并在导出追踪时写入计数器事件。使用 `-tags release` 时注册表、内置辅助函数及采样都会编译为空操作。
 
 ## 音频发声与并发状态
 
@@ -154,8 +168,9 @@ overlay := gamedebug.New(gamedebug.Options{Monitors: monitors})
 - `overlay.ResetStats()` 清空帧耗时环形缓冲区和已推送的绘制统计，并刷新 HUD。`Options.DrawStats` 回调会继续提供数值。
 - `GCMonitor.Reset()` 清空 GC 帧历史、卡顿计数、停顿峰值和每帧分配均值，并重新读取运行时计数器，下一帧从此刻开始计量（见 [GC 与帧分配预算](gc-and-allocations.md)）。
 - `Profiler.Reset()` 清空每个计时区间累积的耗时和历史。区间名保留原有 ID，因此跨越重置仍未结束的区间会计入它自己的名字；通过 `StartRecording` 开始的追踪录制会继续进行，已录制的事件也会保留。
+- `Monitors.Reset()` 清空所有监视器的采样历史，同时保留已注册的序列。
 
-[`game/mcp`](mcp.md) 的 `game_perf_reset` 会依次调用这三者。
+[`game/mcp`](mcp.md) 的 `game_perf_reset` 会依次调用这四者。
 
 ## 场景检查器
 

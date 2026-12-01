@@ -74,6 +74,7 @@ func ExampleNew() {
 	// game_replay_list
 	// game_perf_readout
 	// game_perf_zones
+	// game_perf_monitor
 	// game_perf_reset
 	// game_sound_readout
 	// game_assets_list

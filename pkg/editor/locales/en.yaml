@@ -3318,6 +3318,9 @@ strings:
   profiler.chart.draw: Draw
   profiler.chart.heap: Heap
   profiler.chart.hitch: Hitch
+  profiler.chart.monitorsEmpty: No named monitors registered
+  profiler.chart.monitorsNormalized: normalized scale (mixed units)
+  profiler.chart.monitorsSelectPrompt: Tick one or more monitors on the right to chart them
   profiler.chart.update: Update
   profiler.chart.waiting: Waiting for frame samples…
   profiler.chartMetricLabel: Chart {metric}
@@ -3357,6 +3360,15 @@ strings:
   profiler.metric.fps: FPS
   profiler.metric.frame: Frame
   profiler.metric.memory: Memory
+  profiler.metric.monitors: Monitors
+  profiler.monitorToggleLabel: Toggle monitor {name}
+  profiler.monitorsDisconnected: Connect a running game or press Play to inspect monitors
+  profiler.monitorsEmpty: No named monitors reported
+  profiler.monitorsGroupOther: OTHER
+  profiler.monitorsNoMatch: No monitors match the filter
+  profiler.monitorsSearchLabel: Filter monitors
+  profiler.monitorsSearchPlaceholder: Filter monitors…
+  profiler.monitorsTitle: MONITORS · {selected}/{total}
   profiler.openPanelLabel: Open full Profiler panel
   profiler.p99Empty: p99 — ms
   profiler.p99Value: p99 {ms} ms
