@@ -302,18 +302,28 @@ func (b *Built) lightRigNear(cameraPos math3d.Vec3, skipStatic bool) render3d.Li
 	return rig
 }
 
+// sceneLightScratch holds reusable slices for zero-allocation PrepareScene light extraction.
+type sceneLightScratch struct {
+	dirShadow []render3d.DirectionalLight
+	dirOther  []render3d.DirectionalLight
+	rigDirs   []render3d.DirectionalLight
+	rigPoints []render3d.PointLight
+	rigSpots  []render3d.SpotLight
+}
+
 // SceneLights evaluates every visible, enabled light node in b at its current world transform and splits them for clustered forward lighting (render3d.ClusteredLightSystem): rig keeps b.Environment.Ambient, up to render3d.MaxDirectionalLights directional lights (shadow casters first), and at most one shadow-casting point light and one shadow-casting spot light in slot 0 (matching ShadowLights); local holds every other visible point and spot light as a render3d.ClusterLight without truncating at 16 or 8.
 func (b *Built) SceneLights() (rig render3d.LightRig, local []render3d.ClusterLight) {
-	rig, local, _ = b.appendSceneLights(nil)
+	rig, local, _ = b.appendSceneLights(nil, nil)
 	return rig, local
 }
 
 // appendSceneLights is SceneLights appending local lights onto dst[:0] and returning any validation error from converting a mutated LightDoc.
-func (b *Built) appendSceneLights(dst []render3d.ClusterLight) (render3d.LightRig, []render3d.ClusterLight, error) {
-	return b.appendSceneLightsFiltered(dst, false)
+func (b *Built) appendSceneLights(dst []render3d.ClusterLight, sc *sceneLightScratch) (render3d.LightRig, []render3d.ClusterLight, error) {
+	return b.appendSceneLightsFiltered(dst, sc, false)
 }
 
-func (b *Built) appendSceneLightsFiltered(dst []render3d.ClusterLight, skipStatic bool) (render3d.LightRig, []render3d.ClusterLight, error) {
+// appendSceneLightsFiltered is appendSceneLights that, when skipStatic is set, drops ambient light and lights whose contribution is already baked into lightmaps.
+func (b *Built) appendSceneLightsFiltered(dst []render3d.ClusterLight, sc *sceneLightScratch, skipStatic bool) (render3d.LightRig, []render3d.ClusterLight, error) {
 	dst = dst[:0]
 	if b == nil {
 		return render3d.LightRig{}, dst, nil
@@ -325,6 +335,12 @@ func (b *Built) appendSceneLightsFiltered(dst []render3d.ClusterLight, skipStati
 		rig.Ambient = render3d.AmbientLight{}
 	}
 	var dirShadow, dirOther []render3d.DirectionalLight
+	if sc != nil {
+		dirShadow = sc.dirShadow[:0]
+		dirOther = sc.dirOther[:0]
+		rig.Point = sc.rigPoints[:0]
+		rig.Spot = sc.rigSpots[:0]
+	}
 	var firstErr error
 	hasShadowPt, hasShadowSpot := false, false
 
@@ -401,9 +417,23 @@ func (b *Built) appendSceneLightsFiltered(dst []render3d.ClusterLight, skipStati
 		}
 	}
 
-	dirAll := append(dirShadow, dirOther...)
-	if len(dirAll) > render3d.MaxDirectionalLights {
-		dirAll = dirAll[:render3d.MaxDirectionalLights]
+	var dirAll []render3d.DirectionalLight
+	if sc != nil {
+		sc.dirShadow = dirShadow
+		sc.dirOther = dirOther
+		sc.rigPoints = rig.Point
+		sc.rigSpots = rig.Spot
+		dirAll = append(sc.rigDirs[:0], dirShadow...)
+		dirAll = append(dirAll, dirOther...)
+		if len(dirAll) > render3d.MaxDirectionalLights {
+			dirAll = dirAll[:render3d.MaxDirectionalLights]
+		}
+		sc.rigDirs = dirAll
+	} else {
+		dirAll = append(dirShadow, dirOther...)
+		if len(dirAll) > render3d.MaxDirectionalLights {
+			dirAll = dirAll[:render3d.MaxDirectionalLights]
+		}
 	}
 	rig.Directional = dirAll
 	return rig, dst, firstErr

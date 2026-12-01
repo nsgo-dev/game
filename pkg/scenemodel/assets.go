@@ -16,6 +16,7 @@ import (
 	"github.com/nsgo-dev/game/pkg/ktx2"
 	"github.com/nsgo-dev/game/pkg/render3d"
 	"github.com/nsgo-dev/game/pkg/resource"
+	"github.com/nsgo-dev/game/pkg/sceneformat"
 	"github.com/nsgo-dev/game/pkg/world3d"
 )
 
@@ -24,7 +25,7 @@ const maxTextureFileBytes = 128 << 20
 
 // ModelResolver loads the glTF models objects name in sceneformat.ObjectDoc.Model, as sceneformat.MaterialResolver loads their material files. path is the slash-separated path from the project root that the scene file writes, such as "models/crate.glb". A resolver that returns the same document for the same path lets every object that names it share its decoded textures.
 //
-// The ModelResolver given to Build may also implement sceneformat.MaterialResolver, to resolve the material files objects name in ObjectDoc.Material, ImageResolver, to load the PNG or JPEG textures those material files name, KTX2Resolver, to load the KTX2 textures those material files name, GridMapResolver, to load the 3D grid maps objects name in ObjectDoc.GridMap, ImportSettingsResolver, to read a model's *.import.yaml sidecar for LOD definitions, HDRResolver, to load Radiance .hdr sky panoramas named in EnvironmentDoc.Sky.HDR, and LightProbeGridResolver, to load baked light probe grids. Assets implements all of them.
+// The ModelResolver given to Build, BuildObject or BuildPrefab may also implement sceneformat.MaterialResolver, to resolve the material files objects name in ObjectDoc.Material, ImageResolver, to load the PNG or JPEG textures those material files name, KTX2Resolver, to load the KTX2 textures those material files name, GridMapResolver, to load the 3D grid maps objects name in ObjectDoc.GridMap, ImportSettingsResolver, to read a model's *.import.yaml sidecar for LOD definitions, HDRResolver, to load Radiance .hdr sky panoramas named in EnvironmentDoc.Sky.HDR, LightProbeGridResolver, to load baked light probe grids, and sceneformat.SceneResolver, to load prefab or instanced scene files. Assets implements all of them.
 type ModelResolver interface {
 	Model(path string) (*gltf.Document, error)
 }
@@ -70,7 +71,7 @@ type BytesResolver interface {
 	Bytes(path string) ([]byte, error)
 }
 
-// Assets loads models, grid maps, material files, images, KTX2 textures, model import sidecars, Radiance HDR panoramas/cubemaps, baked light probe grids, baked lightmap sidecars and binary buffers from a project's files, such as os.DirFS(projectRoot) or an embed.FS, and keeps each one it loaded, so it serves Build as a ModelResolver, a GridMapResolver, a sceneformat.MaterialResolver, an ImageResolver, a KTX2Resolver, an ImportSettingsResolver, an HDRResolver, a LightProbeGridResolver, a LightmapSidecarResolver and a BytesResolver. Models load with gltf.LoadFS, so a .gltf file's separate buffers and images are read from beside it; grid maps parse with world3d.ParseGridMapWith; material files load through a resource.Library, which shares one value per path; images decode as PNG or JPEG while KTX2 textures are validated and kept encoded for render3d.LoadKTX2; sidecars load through importsettings.Parse; HDR skies and reflection probes decode with render3d.DecodeHDR; light probe grids load with render3d.LoadLightProbeGridFS; lightmap sidecars load with render3d.LoadLightmapSidecarFS.
+// Assets loads models, scenes and prefabs, grid maps, material files, images, KTX2 textures, model import sidecars, Radiance HDR panoramas/cubemaps, baked light probe grids, baked lightmap sidecars and binary buffers from a project's files, such as os.DirFS(projectRoot) or an embed.FS, and keeps each one it loaded (along with decoded glTF and material textures), so it serves Build, BuildObject and BuildPrefab as a ModelResolver, a sceneformat.SceneResolver, a GridMapResolver, a sceneformat.MaterialResolver, an ImageResolver, a KTX2Resolver, an ImportSettingsResolver, an HDRResolver, a LightProbeGridResolver, a LightmapSidecarResolver and a BytesResolver. Models load with gltf.LoadFS, so a .gltf file's separate buffers and images are read from beside it; scenes and prefabs parse with sceneformat.ParseWith; grid maps parse with world3d.ParseGridMapWith; material files load through a resource.Library, which shares one value per path; images decode as PNG or JPEG while KTX2 textures are validated and kept encoded for render3d.LoadKTX2; sidecars load through importsettings.Parse; HDR skies and reflection probes decode with render3d.DecodeHDR; light probe grids load with render3d.LoadLightProbeGridFS; lightmap sidecars load with render3d.LoadLightmapSidecarFS.
 //
 // Its methods are safe to call from any goroutine.
 type Assets struct {
@@ -79,6 +80,7 @@ type Assets struct {
 
 	mu               sync.Mutex
 	models           map[string]*gltf.Document
+	scenes           map[string]*sceneformat.SceneDoc
 	gridMaps         map[string]*world3d.GridMapDoc
 	images           map[string]image.Image
 	ktx2s            map[string][]byte
@@ -88,6 +90,8 @@ type Assets struct {
 	lightProbes      map[string]*render3d.LightProbeGrid
 	lightmapSidecars map[string]*render3d.LightmapSidecarDoc
 	rawBytes         map[string][]byte
+	gltfTextures     map[textureKey]*Texture
+	fileTextures     map[fileTexKey]*Texture
 }
 
 // NewAssets returns Assets that read from fsys, rooted at the project root.
@@ -96,6 +100,7 @@ func NewAssets(fsys fs.FS) *Assets {
 		fsys:             fsys,
 		materials:        resource.NewLibrary(fsys),
 		models:           make(map[string]*gltf.Document),
+		scenes:           make(map[string]*sceneformat.SceneDoc),
 		gridMaps:         make(map[string]*world3d.GridMapDoc),
 		images:           make(map[string]image.Image),
 		ktx2s:            make(map[string][]byte),
@@ -105,6 +110,8 @@ func NewAssets(fsys fs.FS) *Assets {
 		lightProbes:      make(map[string]*render3d.LightProbeGrid),
 		lightmapSidecars: make(map[string]*render3d.LightmapSidecarDoc),
 		rawBytes:         make(map[string][]byte),
+		gltfTextures:     make(map[textureKey]*Texture),
+		fileTextures:     make(map[fileTexKey]*Texture),
 	}
 }
 
@@ -123,6 +130,28 @@ func (a *Assets) Model(path string) (*gltf.Document, error) {
 		return nil, err
 	}
 	a.models[path] = doc
+	return doc, nil
+}
+
+// Scene reads and parses the scene or prefab YAML file at path on first use and returns the same document after that. It lets Assets serve as a sceneformat.SceneResolver for BuildPrefab and sceneformat.Resolve.
+func (a *Assets) Scene(path string) (*sceneformat.SceneDoc, error) {
+	if err := a.check(path); err != nil {
+		return nil, err
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if doc, ok := a.scenes[path]; ok {
+		return doc, nil
+	}
+	data, err := fs.ReadFile(a.fsys, path)
+	if err != nil {
+		return nil, fmt.Errorf("scenemodel: scene %s: %w", path, err)
+	}
+	doc, err := sceneformat.ParseWith(data, sceneformat.ParseOptions{File: path})
+	if err != nil {
+		return nil, err
+	}
+	a.scenes[path] = doc
 	return doc, nil
 }
 
@@ -397,6 +426,64 @@ func (a *Assets) Bytes(path string) ([]byte, error) {
 	}
 	a.rawBytes[path] = b
 	return b, nil
+}
+
+// gltfTexture returns the cached decoded Texture for modelPath's glTF texture ti, decoding once per (modelPath, image, sampler) across Build, BuildObject and BuildPrefab calls sharing a.
+func (a *Assets) gltfTexture(modelPath string, doc *gltf.Document, ti int) (*Texture, error) {
+	t, imgIdx, err := gltfTextureImage(doc, ti)
+	if err != nil || imgIdx < 0 {
+		return nil, err
+	}
+	key := makeGLTFTextureKey(modelPath, doc, imgIdx, t.Sampler)
+	a.mu.Lock()
+	if tex, ok := a.gltfTextures[key]; ok {
+		a.mu.Unlock()
+		return tex, nil
+	}
+	a.mu.Unlock()
+
+	tex, err := decodeGLTFTexture(doc, t, imgIdx, key)
+	if err != nil {
+		return nil, err
+	}
+
+	a.mu.Lock()
+	if existing, ok := a.gltfTextures[key]; ok {
+		a.mu.Unlock()
+		return existing, nil
+	}
+	if a.gltfTextures == nil {
+		a.gltfTextures = make(map[textureKey]*Texture)
+	}
+	a.gltfTextures[key] = tex
+	a.mu.Unlock()
+	return tex, nil
+}
+
+// fileTexture returns the cached Texture for a material file's texture loaded with key's sampler setup, loading it once across Build, BuildObject and BuildPrefab calls sharing a.
+func (a *Assets) fileTexture(key fileTexKey) (*Texture, error) {
+	a.mu.Lock()
+	if tex, ok := a.fileTextures[key]; ok {
+		a.mu.Unlock()
+		return tex, nil
+	}
+	a.mu.Unlock()
+
+	tex, err := loadFileTexture(a, key)
+	if err != nil {
+		return nil, err
+	}
+
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if existing, ok := a.fileTextures[key]; ok {
+		return existing, nil
+	}
+	if a.fileTextures == nil {
+		a.fileTextures = make(map[fileTexKey]*Texture)
+	}
+	a.fileTextures[key] = tex
+	return tex, nil
 }
 
 // check returns why a cannot read path, or nil.

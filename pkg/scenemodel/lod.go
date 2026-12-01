@@ -25,6 +25,9 @@ type PartLOD struct {
 	// Triangles and Vertices are the geometry counts of Mesh.
 	Triangles uint32
 	Vertices  uint32
+
+	// meshKey carries the canonical mesh cache key from Build/BuildObject/BuildPrefab.
+	meshKey meshKey
 }
 
 // defaultLODMinScreenRatios are the viewport-height fractions used when LOD levels
@@ -63,6 +66,7 @@ func partLODEntry(p Part, minScreenRatio, maxDistance float32) PartLOD {
 		MaxDistance:    maxDistance,
 		Triangles:      meshTriCount(p.Mesh),
 		Vertices:       uint32(len(p.Mesh.Positions)),
+		meshKey:        p.meshKey,
 	}
 }
 
@@ -332,7 +336,7 @@ func (g *gltfObject) resolveSidecarLODParts(modelPath string, lv importsettings.
 		targetDoc = d
 		targetPath = lv.Model
 	}
-	sub := gltfObject{builder: g.builder, doc: targetDoc, object: g.object, override: g.override}
+	sub := gltfObject{builder: g.builder, doc: targetDoc, modelPath: targetPath, object: g.object, override: g.override}
 	switch {
 	case lv.Mesh != "":
 		mi := FindMesh(targetDoc, lv.Mesh)

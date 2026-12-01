@@ -230,7 +230,7 @@ func (e *Editor) scene3D() *scene3DState {
 	if materialChanged {
 		s.stale = true
 	}
-	if s.stale || s.doc != activeDoc {
+	if s.stale || s.doc != activeDoc || e.playing {
 		key, comparable := lookKey3D(activeDoc)
 		if !comparable || s.world == nil || s.err != nil || key != s.key || e.ProjectPath != s.projectPath || filesRoot != s.filesRoot || e.assetsRev != s.assetsRev || (e.scenesRev != s.scenesRev && activeDoc.RefersToScenes()) || e.importRev != s.importRev || materialChanged || e.ModelResolver != s.modelResolver {
 			e.build3D(s)
