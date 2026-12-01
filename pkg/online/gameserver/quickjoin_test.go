@@ -91,6 +91,32 @@ func TestQuickJoinKeepsModesApart(t *testing.T) {
 	}
 }
 
+func TestQuickJoinSkipsPasswordProtectedRooms(t *testing.T) {
+	rs := quickRooms(t, map[string]gameserver.ModeConfig{"duel": {Capacity: 2}})
+	protected, err := rs.CreateWith(0, gameserver.RoomOptions{
+		Capacity: 2,
+		Password: "secret",
+		Settings: map[string]string{"mode": "duel"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := rs.JoinPassword(protected.ID(), 1, "secret"); err != nil {
+		t.Fatal(err)
+	}
+
+	join, err := rs.QuickJoin("duel", 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if join.Room.ID() == protected.ID() {
+		t.Fatal("QuickJoin admitted a peer to a password-protected room")
+	}
+	if got := protected.Members(); len(got) != 1 || got[0] != 1 {
+		t.Fatalf("protected room members = %v, want only the original member", got)
+	}
+}
+
 func TestQuickJoinRefusesUnknownMode(t *testing.T) {
 	rs := quickRooms(t, map[string]gameserver.ModeConfig{"duel": {Capacity: 2}})
 	if _, err := rs.QuickJoin("coop", 1); !errors.Is(err, gameserver.ErrUnknownMode) {

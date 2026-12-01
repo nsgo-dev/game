@@ -88,6 +88,11 @@ pkg/entities:
       - any-glob-to-any-file:
           - pkg/entities/**
 
+pkg/expr:
+  - changed-files:
+      - any-glob-to-any-file:
+          - pkg/expr/**
+
 pkg/fighting:
   - changed-files:
       - any-glob-to-any-file:

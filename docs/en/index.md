@@ -53,6 +53,7 @@ The loop, input actions, sound, assets and scene switching are shared by both 2D
 | `flow` | `github.com/nsgo-dev/game/pkg/flow` | [flow](flow.md) | Game-clock `Timers`, `Machine[S]`, `Seq`/`Parallel`/`Race` and typed event `Bus` |
 | `dialogue` | `github.com/nsgo-dev/game/pkg/dialogue` | [dialogue](dialogue.md) | Yarn Spinner scripts run line by line and choice by choice, with variables, conditions, game commands and saved `State` |
 | `entities` | `github.com/nsgo-dev/game/pkg/entities` | [entities](entities.md) | Zero-reflection ECS: generational entities, typed sparse-set components, allocation-free queries, ordered systems, prefabs and JSON snapshots |
+| `expr` | `github.com/nsgo-dev/game/pkg/expr` | [Expressions](expr.md) | A deterministic expression language with numeric variables, typed game functions, parse-time type checking with columns, and node and depth cost limits |
 | `stats` | `github.com/nsgo-dev/game/pkg/stats` | [stats](stats.md) | Base stats with add/mul/override modifiers from sources, recomputed on change, timed modifiers on the fixed step and a YAML stats file |
 | `tags` | `github.com/nsgo-dev/game/pkg/tags` | [tags](tags.md) | Gameplay tags: a strict versioned YAML registry of dotted hierarchical names, reference-counted containers that match parents and children, and all/any/none queries |
 | `tween` | `github.com/nsgo-dev/game/pkg/tween` | [tween](tween.md) | Fixed-step `Tween`, `Timeline` and camera choreography helpers |

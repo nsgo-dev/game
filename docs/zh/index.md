@@ -53,6 +53,7 @@ game 是用纯 Go 编写的 [NSGo](https://nsgo.dev/zh/) 应用 2D 与 3D 游戏
 | `flow` | `github.com/nsgo-dev/game/pkg/flow` | [flow](flow.md) | 游戏时钟 `Timers`、`Machine[S]`、`Seq`/`Parallel`/`Race` 与类型化事件 `Bus` |
 | `dialogue` | `github.com/nsgo-dev/game/pkg/dialogue` | [dialogue](dialogue.md) | 逐句、逐个选项运行 Yarn Spinner 脚本，支持变量、条件、游戏命令与可存档的 `State` |
 | `entities` | `github.com/nsgo-dev/game/pkg/entities` | [实体（entities）](entities.md) | 零反射 ECS：带代数的实体、类型化稀疏集组件、零分配查询、有序系统、预制体与 JSON 快照 |
+| `expr` | `github.com/nsgo-dev/game/pkg/expr` | [表达式（expr）](expr.md) | 确定性表达式语言：数字变量、带类型的游戏函数、带列号的解析期类型检查，以及节点与嵌套深度上限 |
 | `stats` | `github.com/nsgo-dev/game/pkg/stats` | [stats](stats.md) | 基础属性与来自各来源的 add/mul/override 修饰符，改动即重算，按固定步长计时的修饰符与 YAML 属性文件 |
 | `tags` | `github.com/nsgo-dev/game/pkg/tags` | [tags](tags.md) | Gameplay 标签：以点分层级命名的严格版本化 YAML 注册表、匹配父子标签的引用计数容器，以及 all/any/none 查询 |
 | `tween` | `github.com/nsgo-dev/game/pkg/tween` | [tween](tween.md) | 固定步长 `Tween`、`Timeline` 与相机运镜补间 |
