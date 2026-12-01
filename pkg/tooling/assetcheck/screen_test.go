@@ -279,3 +279,52 @@ nodes:
 		t.Errorf("problems = %v, want %d", got, len(want))
 	}
 }
+
+func TestCheckScreenContrastUsesOutlineColor(t *testing.T) {
+	const screenYAML = `version: 1
+name: hud
+designWidth: 640
+designHeight: 360
+nodes:
+  - id: good_outlined
+    type: label
+    anchor: top_left
+    offset:
+      x: 12
+      y: 40
+    width: 140
+    height: 24
+    textKey: hud.score
+    textColor: "#ffffff"
+    background: "#eef4ff"
+    outline: 2
+    outlineColor: "#000000"
+  - id: bad_outlined
+    type: label
+    anchor: bottom_left
+    offset:
+      x: 12
+      y: 12
+    width: 140
+    height: 24
+    textKey: hud.score
+    textColor: "#222222"
+    background: "#ffffff"
+    outline: 2
+    outlineColor: "#000000"
+`
+	fsys := fstest.MapFS{
+		"locales/en.yaml":    {Data: []byte("version: 1\nlocale: en\nstrings:\n  hud.score: Score\n")},
+		"ui/hud.screen.yaml": {Data: []byte(screenYAML)},
+	}
+	report, err := assetcheck.Check(fsys)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(report.Problems) != 1 {
+		t.Fatalf("problems = %v, want 1 (only bad_outlined)", report.Problems)
+	}
+	if !strings.Contains(report.Problems[0].Message, `node "bad_outlined"`) || !strings.Contains(report.Problems[0].Message, "outline") {
+		t.Fatalf("unexpected problem: %v", report.Problems[0])
+	}
+}

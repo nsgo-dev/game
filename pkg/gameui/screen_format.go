@@ -243,6 +243,20 @@ type ScreenNodeDoc struct {
 	FontSize float32 `yaml:"fontSize,omitempty" schema:"minimum=0"`
 	// TextColor is an optional CSS color string parsed with core.ParseColor for text (label, button, touch_button, prompt, action_bar) or the thumbstick knob (touch_stick).
 	TextColor string `yaml:"textColor,omitempty"`
+	// Outline is the text outline width in virtual points for text-bearing nodes (label, button, touch_button, prompt, action_bar, text_field).
+	Outline float32 `yaml:"outline,omitempty" schema:"minimum=0"`
+	// OutlineColor is an optional CSS color string parsed with core.ParseColor for the text outline.
+	OutlineColor string `yaml:"outlineColor,omitempty"`
+	// Shadow is an optional drop shadow offset (x, y) in virtual points for text-bearing nodes.
+	Shadow *ScreenOffsetDoc `yaml:"shadow,omitempty"`
+	// ShadowColor is an optional CSS color string parsed with core.ParseColor for the text drop shadow.
+	ShadowColor string `yaml:"shadowColor,omitempty"`
+	// ShadowBlur is an optional drop shadow blur radius in virtual points for platform text.
+	ShadowBlur float32 `yaml:"shadowBlur,omitempty" schema:"minimum=0"`
+	// Underline draws a line under the node's text when true.
+	Underline bool `yaml:"underline,omitempty"`
+	// Strike draws a line through the node's text when true.
+	Strike bool `yaml:"strike,omitempty"`
 	// Background is an optional CSS color string parsed with core.ParseColor for canvas nodes other than image_progress. It tints fallback sprite_row icons and the touch_stick ring.
 	Background string `yaml:"background,omitempty"`
 	// CornerRadius is an optional corner radius in virtual points (vbox, hbox, container, label, button, color_rect, prompt, action_bar).
@@ -748,6 +762,51 @@ func validateScreenNode(n *ScreenNodeDoc, path []any, depth int, parentClasses d
 			return loaderr.Errorf(fieldPath("textColor"), "write textColor as a CSS color such as #ffffff or rgba(255,255,255,0.9)", "gameui: node %q invalid textColor %q: %v", n.ID, n.TextColor, err)
 		}
 	}
+	if n.Outline != 0 && !nodeSupportsTextStyle(n.Type) {
+		return loaderr.Errorf(fieldPath("outline"), "remove outline; this node does not display styled text", "gameui: node %q of type %q does not support outline", n.ID, n.Type)
+	}
+	if !isNonNegFinite32(n.Outline) {
+		return loaderr.Errorf(fieldPath("outline"), "set outline to a non-negative number", "gameui: node %q outline must be non-negative, got %v", n.ID, n.Outline)
+	}
+	if n.OutlineColor != "" {
+		if !nodeSupportsTextStyle(n.Type) {
+			return loaderr.Errorf(fieldPath("outlineColor"), "remove outlineColor; this node does not display styled text", "gameui: node %q of type %q does not support outlineColor", n.ID, n.Type)
+		}
+		if _, err := core.ParseColor(n.OutlineColor); err != nil {
+			return loaderr.Errorf(fieldPath("outlineColor"), "write outlineColor as a CSS color such as #000000 or rgba(0,0,0,0.85)", "gameui: node %q invalid outlineColor %q: %v", n.ID, n.OutlineColor, err)
+		}
+	}
+	if n.Shadow != nil {
+		if !nodeSupportsTextStyle(n.Type) {
+			return loaderr.Errorf(fieldPath("shadow"), "remove shadow; this node does not display styled text", "gameui: node %q of type %q does not support shadow", n.ID, n.Type)
+		}
+		if !isFinite32(n.Shadow.X) {
+			return loaderr.Errorf(fieldPath("shadow", "x"), "set shadow.x to a finite number", "gameui: node %q shadow.x must be finite", n.ID)
+		}
+		if !isFinite32(n.Shadow.Y) {
+			return loaderr.Errorf(fieldPath("shadow", "y"), "set shadow.y to a finite number", "gameui: node %q shadow.y must be finite", n.ID)
+		}
+	}
+	if n.ShadowColor != "" {
+		if !nodeSupportsTextStyle(n.Type) {
+			return loaderr.Errorf(fieldPath("shadowColor"), "remove shadowColor; this node does not display styled text", "gameui: node %q of type %q does not support shadowColor", n.ID, n.Type)
+		}
+		if _, err := core.ParseColor(n.ShadowColor); err != nil {
+			return loaderr.Errorf(fieldPath("shadowColor"), "write shadowColor as a CSS color such as #00000088 or rgba(0,0,0,0.5)", "gameui: node %q invalid shadowColor %q: %v", n.ID, n.ShadowColor, err)
+		}
+	}
+	if n.ShadowBlur != 0 && !nodeSupportsTextStyle(n.Type) {
+		return loaderr.Errorf(fieldPath("shadowBlur"), "remove shadowBlur; this node does not display styled text", "gameui: node %q of type %q does not support shadowBlur", n.ID, n.Type)
+	}
+	if !isNonNegFinite32(n.ShadowBlur) {
+		return loaderr.Errorf(fieldPath("shadowBlur"), "set shadowBlur to a non-negative number", "gameui: node %q shadowBlur must be non-negative, got %v", n.ID, n.ShadowBlur)
+	}
+	if n.Underline && !nodeSupportsTextStyle(n.Type) {
+		return loaderr.Errorf(fieldPath("underline"), "remove underline; this node does not display styled text", "gameui: node %q of type %q does not support underline", n.ID, n.Type)
+	}
+	if n.Strike && !nodeSupportsTextStyle(n.Type) {
+		return loaderr.Errorf(fieldPath("strike"), "remove strike; this node does not display styled text", "gameui: node %q of type %q does not support strike", n.ID, n.Type)
+	}
 	if n.Background != "" {
 		if !nodeSupportsBackground(n.Type) {
 			return loaderr.Errorf(fieldPath("background"), "remove background; image_progress uses under, progress, and over image layers instead of background", "gameui: node %q of type %q does not support background", n.ID, n.Type)
@@ -964,6 +1023,10 @@ func cloneScreenNode(n ScreenNodeDoc) ScreenNodeDoc {
 		pad := *n.Padding
 		out.Padding = &pad
 	}
+	if n.Shadow != nil {
+		sh := *n.Shadow
+		out.Shadow = &sh
+	}
 	if len(n.DeviceClasses) > 0 {
 		out.DeviceClasses = slices.Clone(n.DeviceClasses)
 	}
@@ -983,6 +1046,9 @@ func canonicalizeScreenNode(n ScreenNodeDoc) ScreenNodeDoc {
 	}
 	if out.Padding != nil && *out.Padding == (ScreenPaddingDoc{}) {
 		out.Padding = nil
+	}
+	if out.Shadow != nil && *out.Shadow == (ScreenOffsetDoc{}) {
+		out.Shadow = nil
 	}
 	if len(out.DeviceClasses) > 1 {
 		slices.SortFunc(out.DeviceClasses, func(a, b DeviceClass) int {

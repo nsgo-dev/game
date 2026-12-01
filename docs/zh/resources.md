@@ -12,7 +12,7 @@ import "github.com/nsgo-dev/game/pkg/resource"
 
 | 字段 | 说明 |
 | --- | --- |
-| `type` | 资源类型：`material`、`curve`、`gradient`、`animation`、`theme`、`busLayout`、`physicsMaterial`、`animgraph`、`sound`、`music`，或通过 `resource.RegisterKind` 注册的 `<插件>.<名称>` 插件类型（如 `dialoguekit.graph`）。 |
+| `type` | 资源类型：`material`、`curve`、`gradient`、`animation`、`theme`、`busLayout`、`physicsMaterial`、`animgraph`、`sound`、`music`、`labelStyle`，或通过 `resource.RegisterKind` 注册的 `<插件>.<名称>` 插件类型（如 `dialoguekit.graph`）。 |
 | `version` | 模式版本，必须为 `1`。 |
 | `uid` | 可选的稳定 ID，文件改名或移动后保持不变，由 13 个字符组成，取自 `0`-`9` 和去掉 `i`、`l`、`o`、`u` 的 `a`-`z`。由 `go tool game index` 写入，见[稳定引用](project.md#稳定引用)。 |
 
@@ -136,7 +136,31 @@ font:
   weight: semibold
 ```
 
-`colors` 中每个键对应 `gameui.Theme` 的一种颜色（`panelBackground`、`panelBorder`、`background`、`hover`、`active`、`focusedBorder`、`disabled`、`border`、`text`、`disabledText`、`mutedText`、`accent`、`accentHover`、`accentActive`、`track`）。尺寸字段是 `padding`、`cornerRadius`、`borderWidth` 和 `focusWidth`，`font.weight` 取 `light`、`normal`、`medium`、`semibold` 或 `bold`。
+`colors` 中每个键对应 `gameui.Theme` 的一种颜色（`panelBackground`、`panelBorder`、`background`、`hover`、`active`、`focusedBorder`、`disabled`、`border`、`text`、`disabledText`、`mutedText`、`accent`、`accentHover`、`accentActive`、`track`）。尺寸字段是 `padding`、`cornerRadius`、`borderWidth` 和 `focusWidth`，`font.weight` 取 `light`、`normal`、`medium`、`semibold` 或 `bold`。可选的默认文本效果字段包括 `outline`、`outlineColor`、`shadow`（`x`、`y`）、`shadowColor`、`shadowBlur`、`underline` 与 `strike`，`Theme.Apply` 会将它们写入 `gameui.Theme.TextEffects`。
+
+### labelStyle
+
+供多个标签共享的可复用文本外观资源：字体族、字号、字重、斜体、颜色以及文本效果（`outline`、`outlineColor`、`shadow`、`shadowColor`、`shadowBlur`、`underline`、`strike`）。
+
+```yaml
+type: labelStyle
+version: 1
+name: HUD Title
+font: Inter
+size: 20
+weight: bold
+color: '#ffffff'
+outline: 2
+outlineColor: '#000000'
+shadow:
+  x: 1
+  "y": 2
+shadowColor: '#00000088'
+shadowBlur: 1
+underline: true
+```
+
+`LabelStyle.Effects()` 返回 `text.TextEffects`，`LabelStyle.ApplyLabel(label)` 将已设置的字段应用到 `*gameui.Label`，`LabelStyle.PlatformStyle(base)` 将其合并到 `text.PlatformStyle`。`Library.LabelStyle(path)` 按路径加载并共享单个 `*LabelStyle`，热重载时原地更新所有持有者。
 
 ### busLayout
 

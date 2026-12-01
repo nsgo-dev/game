@@ -8,7 +8,7 @@ import "github.com/nsgo-dev/nsgo/core"
 // on the alphabetic baseline, keeping the drawing's current fill color, with no
 // wrapping.
 type PlatformStyle struct {
-	// Effects carries the shared text effects for callers that share one style across backends; this backend does not draw them yet.
+	// Effects configures outline, drop shadow (including blur), underline, and strikethrough.
 	Effects TextEffects
 	// Font selects the platform font family, size, weight, italic, and language.
 	// When Font.Size <= 0, core.DefaultFontSize is used.
@@ -76,6 +76,60 @@ func DrawPlatform(d *core.Drawing, text string, x, y float32, style PlatformStyl
 		ta = core.TextAlignLeft
 	}
 
+	fx := style.Effects
+	hasOutline := fx.hasOutline()
+	hasShadow := fx.hasShadow()
+	hasLines := fx.Underline || fx.Strike
+
+	var metrics core.TextMetrics
+	var baseOffset float32
+	if hasLines {
+		metrics = d.TextMetrics("Mg", font)
+		baseOffset = platformBaselineOffset(style.Baseline, metrics)
+	}
+
+	lineLeft := func(lineW float32) float32 {
+		switch style.Align {
+		case AlignCenter:
+			return drawX - lineW/2
+		case AlignRight:
+			return drawX - lineW
+		default:
+			return drawX
+		}
+	}
+
+	drawDecorations := func(pad float32, overrideColor core.Color) {
+		if !hasLines {
+			return
+		}
+		if overrideColor != 0 {
+			d.Save()
+			d.SetFillColor(overrideColor)
+		}
+		for i, line := range lines {
+			if line == "" {
+				continue
+			}
+			lineW := d.MeasureText(line, font)
+			if lineW <= 0 {
+				continue
+			}
+			lx := lineLeft(lineW)
+			lineBaseY := y + float32(i)*lineStep + baseOffset
+			dm := platformDecorationMetrics(lineBaseY, metrics.Ascent, metrics.Descent, float32(font.Size))
+			if fx.Underline {
+				d.FillRect(lx-pad, dm.underlineY-pad, lineW+2*pad, dm.thickness+2*pad)
+			}
+			if fx.Strike {
+				d.FillRect(lx-pad, dm.strikeY-pad, lineW+2*pad, dm.thickness+2*pad)
+			}
+		}
+		if overrideColor != 0 {
+			d.Restore()
+		}
+	}
+
 	d.Save()
 	if style.Color != 0 {
 		d.SetFillColor(style.Color)
@@ -85,11 +139,42 @@ func DrawPlatform(d *core.Drawing, text string, x, y float32, style PlatformStyl
 	}
 	d.SetTextAlign(ta)
 	d.SetTextBaseline(style.Baseline)
+
+	if hasShadow {
+		blur := fx.ShadowBlur
+		if !finite32(blur) || blur < 0 {
+			blur = 0
+		}
+		d.SetShadow(fx.ShadowColor, float32(fx.Shadow.X), float32(fx.Shadow.Y), blur)
+	}
+
+	if hasOutline {
+		d.SetStrokeColor(fx.OutlineColor).
+			SetLineWidth(fx.Outline * 2).
+			SetLineJoin(core.JoinRound)
+		for i, line := range lines {
+			if line == "" {
+				continue
+			}
+			d.StrokeText(line, drawX, y+float32(i)*lineStep, font)
+		}
+		if hasLines {
+			drawDecorations(fx.Outline, fx.OutlineColor)
+		}
+		if hasShadow {
+			// Clear shadow before filling so the fill does not double-shadow over the outline.
+			d.SetShadow(core.Transparent, 0, 0, 0)
+		}
+	}
+
 	for i, line := range lines {
 		if line == "" {
 			continue
 		}
 		d.FillText(line, drawX, y+float32(i)*lineStep, font)
+	}
+	if hasLines {
+		drawDecorations(0, 0)
 	}
 	d.Restore()
 }

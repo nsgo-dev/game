@@ -3,6 +3,7 @@ package gameui
 import (
 	"math"
 
+	"github.com/nsgo-dev/game/pkg/text"
 	"github.com/nsgo-dev/nsgo/core"
 )
 
@@ -281,6 +282,7 @@ type TouchButton struct {
 	OnClick    func()
 	Disabled   bool
 	Font       core.Font
+	Effects    text.TextEffects
 	TextColor  core.Color
 	Background core.Color
 	FocusOrder int
@@ -376,6 +378,7 @@ func (b *TouchButton) draw(d *core.Drawing, theme *Theme, state WidgetState) {
 			Y:        cy,
 			Font:     font,
 			Color:    textColor,
+			Effects:  resolveTextEffects(b.Effects, theme.TextEffects),
 			Align:    core.TextAlignCenter,
 			Baseline: core.BaselineMiddle,
 			Bounds:   rect,

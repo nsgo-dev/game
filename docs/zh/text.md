@@ -179,7 +179,20 @@ _ = boxSize
 
 ## 文本效果
 
-`TextEffects` 是各文本后端共享的描边、阴影、下划线和删除线样式契约。后端可以只支持其中一部分，同时保留相同的样式值。
+`TextEffects` 是位图字体（`Options.Effects`）、有向距离场字体（`SDFOptions.Effects`）、平台文本（`PlatformStyle.Effects`）与富文本（`RichOptions.Effects`、`RichStyle.Effects`）共享的样式值：
+
+- `Outline`（单位：点）与 `OutlineColor` 为每个字形绘制描边。位图字体按字形和描边半径缓存描边轮廓，文本未变化时每帧零分配绘制；平台文本在 `FillText` 之前通过 `core.Drawing.StrokeText` 与圆角连接绘制描边；`SDFFont` 在 `SDFOptions.Outline` 为 0 时将 `Effects.Outline` 由点换算为 em。
+- `Shadow`（偏移量，单位：点）、`ShadowColor` 与 `ShadowBlur`（仅平台文本生效；位图与 SDF 阴影为硬阴影）在文字后方绘制投影。
+- `Underline` 与 `Strike` 按字体的基线、上升部与下降部度量位置绘制下划线和删除线。
+
+富文本标记通过内联标签支持同样的效果：
+
+- `[outline=2 color=#000]...[/outline]` — 描边宽度（点）与可选 CSS/十六进制颜色（默认黑色）。
+- `[shadow=1,1 color=#0008]...[/shadow]` — 阴影偏移 `dx,dy`（点）、可选 `color` 与可选 `blur` 模糊半径。
+- `[u]...[/u]` — 下划线。
+- `[s]...[/s]` — 删除线。
+
+格式错误、未知或未闭合的标签会被拒绝作为标记，并按原样回退为纯文本输出。
 
 ## 换行与溢出
 

@@ -3,6 +3,7 @@ package gametest
 import (
 	"image"
 	"math"
+	"unicode/utf8"
 
 	"github.com/nsgo-dev/nsgo/core"
 )
@@ -267,5 +268,146 @@ func drawBitmapText(dst *image.RGBA, x, y int, text string, sr, sg, sb, sa float
 			}
 		}
 		cx += 6 * scale
+	}
+}
+
+func drawBitmapTextStyled(dst *image.RGBA, x, y int, text string, sr, sg, sb, sa float64, scale, strokeRadius int, blur float64, composite core.CompositeOp) {
+	if strokeRadius <= 0 && blur <= 0 {
+		drawBitmapText(dst, x, y, text, sr, sg, sb, sa, scale, composite)
+		return
+	}
+	runes := utf8.RuneCountInString(text)
+	if runes == 0 {
+		return
+	}
+	blurRadius := 0
+	if blur > 0 {
+		blurRadius = max(1, int(math.Ceil(blur*1.5)))
+	}
+	pad := max(0, strokeRadius) + blurRadius
+	baseW := runes*6*scale - scale
+	baseH := 7 * scale
+	mw := baseW + 2*pad
+	mh := baseH + 2*pad
+	mask := make([]float64, mw*mh)
+
+	cx := pad
+	for _, ch := range text {
+		glyph, ok := bitmapGlyph5x7[ch]
+		if !ok {
+			if ch >= 'a' && ch <= 'z' {
+				glyph = bitmapGlyph5x7[ch-'a'+'A']
+			} else {
+				glyph = bitmapTofu5x7
+			}
+		}
+		for row := range 7 {
+			bits := glyph[row]
+			for col := range 5 {
+				if bits&(1<<(4-col)) == 0 {
+					continue
+				}
+				for dy := range scale {
+					py := pad + row*scale + dy
+					for dx := range scale {
+						px := cx + col*scale + dx
+						mask[py*mw+px] = 1
+					}
+				}
+			}
+		}
+		cx += 6 * scale
+	}
+
+	if strokeRadius > 0 {
+		dilated := make([]float64, len(mask))
+		r2 := (float64(strokeRadius) + 0.42) * (float64(strokeRadius) + 0.42)
+		for my := range mh {
+			for mx := range mw {
+				if mask[my*mw+mx] == 0 {
+					continue
+				}
+				for oy := -strokeRadius; oy <= strokeRadius; oy++ {
+					ny := my + oy
+					if ny < 0 || ny >= mh {
+						continue
+					}
+					for ox := -strokeRadius; ox <= strokeRadius; ox++ {
+						if float64(ox*ox+oy*oy) > r2 {
+							continue
+						}
+						nx := mx + ox
+						if nx < 0 || nx >= mw {
+							continue
+						}
+						dilated[ny*mw+nx] = 1
+					}
+				}
+			}
+		}
+		mask = dilated
+	}
+
+	if blurRadius > 0 {
+		sigma := max(0.5, blur/2)
+		kernel := make([]float64, 2*blurRadius+1)
+		var sum float64
+		for k := -blurRadius; k <= blurRadius; k++ {
+			w := math.Exp(-float64(k*k) / (2 * sigma * sigma))
+			kernel[k+blurRadius] = w
+			sum += w
+		}
+		for i := range kernel {
+			kernel[i] /= sum
+		}
+		tmp := make([]float64, len(mask))
+		for my := range mh {
+			rowOff := my * mw
+			for mx := range mw {
+				var acc float64
+				for k := -blurRadius; k <= blurRadius; k++ {
+					nx := mx + k
+					if nx >= 0 && nx < mw {
+						acc += mask[rowOff+nx] * kernel[k+blurRadius]
+					}
+				}
+				tmp[rowOff+mx] = acc
+			}
+		}
+		blurred := make([]float64, len(mask))
+		for my := range mh {
+			for mx := range mw {
+				var acc float64
+				for k := -blurRadius; k <= blurRadius; k++ {
+					ny := my + k
+					if ny >= 0 && ny < mh {
+						acc += tmp[ny*mw+mx] * kernel[k+blurRadius]
+					}
+				}
+				blurred[my*mw+mx] = acc
+			}
+		}
+		mask = blurred
+	}
+
+	b := dst.Bounds()
+	w, h := b.Dx(), b.Dy()
+	ox, oy := x-pad, y-pad
+	for my := range mh {
+		py := oy + my
+		if py < 0 || py >= h {
+			continue
+		}
+		for mx := range mw {
+			cov := mask[my*mw+mx]
+			if cov <= 0 {
+				continue
+			}
+			px := ox + mx
+			if px < 0 || px >= w {
+				continue
+			}
+			blend(dst, px, py, sr*cov, sg*cov, sb*cov, sa*cov, composite)
+		}
 	}
 }

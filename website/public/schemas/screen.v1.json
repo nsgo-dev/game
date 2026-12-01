@@ -317,6 +317,42 @@
           "description": "TextColor is an optional CSS color string parsed with core.ParseColor for text (label, button, touch_button, prompt, action_bar) or the thumbstick knob (touch_stick).",
           "type": "string"
         },
+        "outline": {
+          "description": "Outline is the text outline width in virtual points for text-bearing nodes (label, button, touch_button, prompt, action_bar, text_field).",
+          "type": "number",
+          "minimum": 0,
+          "maximum": 3.4028234663852886e+38
+        },
+        "outlineColor": {
+          "description": "OutlineColor is an optional CSS color string parsed with core.ParseColor for the text outline.",
+          "type": "string"
+        },
+        "shadow": {
+          "description": "Shadow is an optional drop shadow offset (x, y) in virtual points for text-bearing nodes.",
+          "allOf": [
+            {
+              "$ref": "#/definitions/ScreenOffsetDoc"
+            }
+          ]
+        },
+        "shadowColor": {
+          "description": "ShadowColor is an optional CSS color string parsed with core.ParseColor for the text drop shadow.",
+          "type": "string"
+        },
+        "shadowBlur": {
+          "description": "ShadowBlur is an optional drop shadow blur radius in virtual points for platform text.",
+          "type": "number",
+          "minimum": 0,
+          "maximum": 3.4028234663852886e+38
+        },
+        "underline": {
+          "description": "Underline draws a line under the node's text when true.",
+          "type": "boolean"
+        },
+        "strike": {
+          "description": "Strike draws a line through the node's text when true.",
+          "type": "boolean"
+        },
         "background": {
           "description": "Background is an optional CSS color string parsed with core.ParseColor for canvas nodes other than image_progress. It tints fallback sprite_row icons and the touch_stick ring.",
           "type": "string"

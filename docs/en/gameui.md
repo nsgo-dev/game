@@ -354,12 +354,20 @@ See [File Formats](formats.md#game-ui-screen) for a complete screen file. In a m
 - touch areas under `44 pt` on phones and tablets;
 - localized text that overflows its box in any project locale at the four reference sizes (`Phone 19.5:9 (notch)`, `Tablet 4:3`, `Desktop 16:9`, `Ultrawide 21:9`), accounting for full-width CJK glyphs;
 - a `textKey`, `placeholderKey`, `titleKey`, `messageKey`, or `prompt.label` missing from any project locale string table;
-- text under `4.5:1` WCAG contrast against its fill;
+- text under `4.5:1` WCAG contrast against its fill (or against its outline color when `outline` and `outlineColor` are set on the node or inherited from `Theme.TextEffects`);
 - missing `sprite` images or atlas frames;
 - actions on `prompt` or `action_bar` nodes missing from `input.actions` in the project's `game.yaml`;
 - missing `under`, `progress`, or `over` images on `image_progress` nodes.
 
 `tooling/refs` and `game mv` follow `sprite` paths, `image_progress` layer paths, and localization keys (`textKey`, `placeholderKey`, `titleKey`, `messageKey`, and `prompt.label`) in `*.screen.yaml` files. `game mv art/heart.png art/ui/heart.png` rewrites `sprite:` in place, and `game mv -text-key hud.hint.lever hud.tip.lever` renames a localization key across both `*.screen.yaml` files and YAML string tables.
+
+## Text effects
+
+`Label`, `Button`, `Toggle`, `Slider`, `ProgressBar`, `List`, `TouchButton`, `TextField` and `TextArea` accept `Effects` (`text.TextEffects`), and `Theme.TextEffects` provides a default inherited by every text-bearing widget. `TextDrawParams.Effects` forwards the resolved effects to custom `TextDrawer` hooks, while the default renderer draws outlines, drop shadows (with optional blur), underlines and strikethroughs through `text.DrawPlatform`.
+
+In `*.screen.yaml`, text-bearing nodes (`label`, `button`, `touch_button`, `prompt`, `action_bar`, `text_field`) accept `outline`, `outlineColor`, `shadow` (`x`, `y`), `shadowColor`, `shadowBlur`, `underline` and `strike`. Share one reusable font, size, color and effect look across many labels with a `type: labelStyle` resource ([resource](resources.md#labelstyle)).
+
+HUD over a bright background without and with text outlines and drop shadows: [before](../screenshots/text-effects/before.png), [after](../screenshots/text-effects/after.png).
 
 ## Text scale (`TextScale`)
 

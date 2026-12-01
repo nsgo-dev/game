@@ -6,6 +6,7 @@ import (
 
 	"github.com/nsgo-dev/game/pkg/input"
 	"github.com/nsgo-dev/game/pkg/l10n"
+	"github.com/nsgo-dev/game/pkg/text"
 	"github.com/nsgo-dev/nsgo/core"
 	"github.com/nsgo-dev/nsgo/desktop"
 )
@@ -525,6 +526,32 @@ func buildScreen(doc *ScreenDoc, opts ScreenBuildOptions) (*BuiltScreen, error) 
 		if n.FontSize > 0 {
 			font.Size = core.Points(n.FontSize)
 		}
+		var textFX text.TextEffects
+		if n.Outline > 0 {
+			textFX.Outline = n.Outline
+		}
+		if n.OutlineColor != "" {
+			c, err := core.ParseColor(n.OutlineColor)
+			if err != nil {
+				return nil, fmt.Errorf("gameui: node %q outlineColor: %w", n.ID, err)
+			}
+			textFX.OutlineColor = c
+		}
+		if n.Shadow != nil {
+			textFX.Shadow = core.Point{X: core.Points(n.Shadow.X), Y: core.Points(n.Shadow.Y)}
+		}
+		if n.ShadowColor != "" {
+			c, err := core.ParseColor(n.ShadowColor)
+			if err != nil {
+				return nil, fmt.Errorf("gameui: node %q shadowColor: %w", n.ID, err)
+			}
+			textFX.ShadowColor = c
+		}
+		if n.ShadowBlur > 0 {
+			textFX.ShadowBlur = n.ShadowBlur
+		}
+		textFX.Underline = n.Underline
+		textFX.Strike = n.Strike
 		pad := n.Padding.Edges()
 
 		width := n.Width
@@ -612,6 +639,7 @@ func buildScreen(doc *ScreenDoc, opts ScreenBuildOptions) (*BuiltScreen, error) 
 				CornerRadius: n.CornerRadius,
 				Padding:      pad,
 				Font:         font,
+				Effects:      textFX,
 				TextAlign:    align,
 				Width:        width,
 				Height:       n.Height,
@@ -623,6 +651,7 @@ func buildScreen(doc *ScreenDoc, opts ScreenBuildOptions) (*BuiltScreen, error) 
 				Text:         textFor(n.TextKey),
 				OnClick:      opts.OnClick[n.ID],
 				Font:         font,
+				Effects:      textFX,
 				TextColor:    textColor,
 				Background:   bgColor,
 				CornerRadius: n.CornerRadius,
@@ -655,7 +684,7 @@ func buildScreen(doc *ScreenDoc, opts ScreenBuildOptions) (*BuiltScreen, error) 
 					labelKey: key,
 					caption:  caption,
 					icon:     &SpriteRow{Width: 16, Height: 16},
-					text:     &Label{Font: font, Color: textColor},
+					text:     &Label{Font: font, Effects: textFX, Color: textColor},
 				}
 				row.Children = []Widget{prompt.icon, prompt.text}
 				built.prompts = append(built.prompts, prompt)
@@ -750,6 +779,7 @@ func buildScreen(doc *ScreenDoc, opts ScreenBuildOptions) (*BuiltScreen, error) 
 				HitSize:    n.TouchHitSize,
 				OnClick:    opts.OnClick[n.ID],
 				Font:       font,
+				Effects:    textFX,
 				TextColor:  textColor,
 				Background: bgColor,
 				FocusOrder: n.FocusOrder,
@@ -778,6 +808,7 @@ func buildScreen(doc *ScreenDoc, opts ScreenBuildOptions) (*BuiltScreen, error) 
 				OnSubmit:     onSubmit,
 				TestID:       n.ID,
 				Font:         font,
+				Effects:      textFX,
 				TextColor:    textColor,
 				Background:   bgColor,
 				CornerRadius: n.CornerRadius,

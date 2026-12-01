@@ -3,6 +3,7 @@ package gameui
 import (
 	"math"
 
+	"github.com/nsgo-dev/game/pkg/text"
 	"github.com/nsgo-dev/nsgo/core"
 )
 
@@ -435,13 +436,14 @@ func NineSliceStateFrame(normal, hover, pressed, disabled *NineSlice) FrameDrawe
 	}
 }
 
-// TextDrawParams carries the text string, anchor position, font, color, alignment, baseline, and widget bounds
+// TextDrawParams carries the text string, anchor position, font, color, effects, alignment, baseline, and widget bounds
 // passed to a custom TextDrawer hook.
 type TextDrawParams struct {
 	Text     string
 	X, Y     float32
 	Font     core.Font
 	Color    core.Color
+	Effects  text.TextEffects
 	Align    core.TextAlign
 	Baseline core.TextBaseline
 	Bounds   core.Bounds

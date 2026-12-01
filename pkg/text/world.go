@@ -55,6 +55,8 @@ type WorldLayout struct {
 	Glyphs []WorldGlyph
 	// Options are the WorldText's options the glyphs draw with.
 	Options SDFOptions
+
+	emSize float32
 }
 
 // minClipW is the smallest homogeneous w a projected point may have: nearer to the camera's plane than this, it is behind the camera.
@@ -76,6 +78,7 @@ func (f *SDFFont) LayoutWorld(cam *scene3d.Camera, viewport core.Bounds, t World
 	if !(em > 0) || !finite32(em) {
 		return out, false
 	}
+	out.emSize = em
 	// unit is the world units (or, screen sized, points) an atlas pixel spans.
 	unit := em / f.Size
 	opts := t.Options
@@ -183,8 +186,26 @@ func (f *SDFFont) DrawLayout(d *core.Drawing, l WorldLayout) {
 	if f == nil || d == nil || len(l.Glyphs) == 0 || l.Options.Alpha < 0 {
 		return
 	}
-	st, ps := l.Options.style(), l.Options.pixelScale()
+	emSize := l.emSize
+	if emSize <= 0 {
+		emSize = f.Size
+	}
+	st, ps := l.Options.styleForEm(emSize), l.Options.pixelScale()
 	f.beginAlpha(d, l.Options.Alpha)
+	if fx := l.Options.Effects; fx.hasShadow() {
+		sdx, sdy := float32(fx.Shadow.X), float32(fx.Shadow.Y)
+		shadowStyle := sdfStyle{color: fx.ShadowColor}
+		if st.outline > 0 {
+			shadowStyle.outline = st.outline
+			shadowStyle.outlineColor = fx.ShadowColor
+		}
+		for _, g := range l.Glyphs {
+			m := g.Transform
+			m.Tx += sdx
+			m.Ty += sdy
+			f.drawGlyph(d, g.Glyph, m, ps, shadowStyle)
+		}
+	}
 	for _, g := range l.Glyphs {
 		f.drawGlyph(d, g.Glyph, g.Transform, ps, st)
 	}

@@ -58,7 +58,8 @@ type Font struct {
 	// Kernings maps pairs of consecutive runes to their horizontal kerning adjustment.
 	Kernings map[KerningPair]float32
 
-	missing *missingGlyphState
+	missing   *missingGlyphState
+	drawCache *bitmapDrawCache
 }
 
 // Kerning returns the horizontal kerning adjustment when second follows first,

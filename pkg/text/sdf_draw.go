@@ -11,7 +11,7 @@ import (
 //
 // Its zero value draws opaque white, left-aligned, at the font's own size, with no outline or wrapping.
 type SDFOptions struct {
-	// Effects carries the shared text effects; its Outline and OutlineColor draw the outline when Outline and OutlineColor below are both 0, and its other effects are not drawn yet.
+	// Effects configures outline (in points, used when Outline and OutlineColor below are both 0), drop shadow, underline, and strikethrough.
 	Effects TextEffects
 	// Size is the em size the text is drawn at, in points; 0 means the font's Size. DrawWorld ignores it and takes the size from WorldText.
 	Size float32
@@ -34,9 +34,18 @@ type SDFOptions struct {
 }
 
 func (o SDFOptions) style() sdfStyle {
+	return o.styleForEm(0)
+}
+
+func (o SDFOptions) styleForEm(emSize float32) sdfStyle {
 	outline, outlineColor := o.Outline, o.OutlineColor
-	if outline == 0 && outlineColor == 0 {
-		outline, outlineColor = o.Effects.Outline, o.Effects.OutlineColor
+	if outline == 0 && outlineColor == 0 && o.Effects.hasOutline() {
+		outlineColor = o.Effects.OutlineColor
+		if emSize > 0 && finite32(emSize) {
+			outline = o.Effects.Outline / emSize
+		} else {
+			outline = o.Effects.Outline
+		}
 	}
 	st := sdfStyle{color: o.Color, outlineColor: outlineColor}
 	if st.color == 0 {
@@ -103,16 +112,86 @@ func (f *SDFFont) Draw(d *core.Drawing, s string, x, y float32, opts SDFOptions)
 		return
 	}
 	scale := f.emScale(opts.Size)
-	placements := f.layoutFont().Layout(s, x, y, f.layoutOptions(opts, scale))
-	if len(placements) == 0 {
+	emSize := opts.Size
+	if emSize <= 0 {
+		emSize = f.Size
+	}
+	lf := f.layoutFont()
+	lo := f.layoutOptions(opts, scale)
+	placements := lf.Layout(s, x, y, lo)
+	fx := opts.Effects
+	hasLines := fx.Underline || fx.Strike
+	var spans []bitmapLineSpan
+	if hasLines {
+		lines := wrapLines(s, lo.MaxWidth, func(line string) float32 {
+			return lf.measureLine(line, scale)
+		})
+		lineStep := f.LineHeight*scale + lo.LineSpacing
+		for i, line := range lines {
+			w := lf.measureLine(line, scale)
+			if w > 0 {
+				spans = append(spans, bitmapLineSpan{
+					startX: alignedX(x, w, lo.MaxWidth, lo.Align),
+					width:  w,
+					topY:   y + float32(i)*lineStep,
+				})
+			}
+		}
+	}
+	if len(placements) == 0 && len(spans) == 0 {
 		return
 	}
-	st, ps := opts.style(), opts.pixelScale()
+	st, ps := opts.styleForEm(emSize), opts.pixelScale()
+	outlinePts := st.outline * emSize
+
 	f.beginAlpha(d, opts.Alpha)
+
+	if fx.hasShadow() {
+		sdx, sdy := float32(fx.Shadow.X), float32(fx.Shadow.Y)
+		shadowStyle := sdfStyle{color: fx.ShadowColor}
+		if st.outline > 0 {
+			shadowStyle.outline = st.outline
+			shadowStyle.outlineColor = fx.ShadowColor
+		}
+		for _, p := range placements {
+			f.drawGlyph(d, p.Glyph, math2d.Affine{A: scale, D: scale, Tx: p.X + sdx, Ty: p.Y + sdy}, ps, shadowStyle)
+		}
+		if len(spans) > 0 {
+			f.drawSDFDecorations(d, spans, scale, sdx, sdy, outlinePts, fx.ShadowColor, fx.Underline, fx.Strike)
+		}
+	}
+
+	if st.outline > 0 && len(spans) > 0 {
+		f.drawSDFDecorations(d, spans, scale, 0, 0, outlinePts, st.outlineColor, fx.Underline, fx.Strike)
+	}
+
 	for _, p := range placements {
 		f.drawGlyph(d, p.Glyph, math2d.Affine{A: scale, D: scale, Tx: p.X, Ty: p.Y}, ps, st)
 	}
+
+	if len(spans) > 0 {
+		f.drawSDFDecorations(d, spans, scale, 0, 0, 0, st.color, fx.Underline, fx.Strike)
+	}
+
 	f.endAlpha(d, opts.Alpha)
+}
+
+func (f *SDFFont) drawSDFDecorations(d *core.Drawing, spans []bitmapLineSpan, scale, dx, dy, pad float32, col core.Color, underline, strike bool) {
+	if len(spans) == 0 || (!underline && !strike) || col == 0 || col == core.Transparent {
+		return
+	}
+	d.Save()
+	d.SetFillColor(col)
+	for _, sp := range spans {
+		m := bitmapDecorationMetrics(sp.topY, f.LineHeight, f.Base, scale)
+		if underline {
+			d.FillRect(sp.startX+dx-pad, m.underlineY+dy-pad, sp.width+2*pad, m.thickness+2*pad)
+		}
+		if strike {
+			d.FillRect(sp.startX+dx-pad, m.strikeY+dy-pad, sp.width+2*pad, m.thickness+2*pad)
+		}
+	}
+	d.Restore()
 }
 
 func (f *SDFFont) beginAlpha(d *core.Drawing, alpha float32) {

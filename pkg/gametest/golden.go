@@ -87,6 +87,10 @@ func RenderOps(width, height int, d *core.Drawing, opts ...RenderOptions) *image
 		lineWidth   float64
 		dash        []float64
 		composite   core.CompositeOp
+		shadowColor core.Color
+		shadowDX    float64
+		shadowDY    float64
+		shadowBlur  float64
 	}
 	type pathRect struct {
 		x, y, w, h float64
@@ -193,6 +197,11 @@ func RenderOps(width, height int, d *core.Drawing, opts ...RenderOptions) *image
 			}
 		case core.DrawComposite:
 			cur.composite = op.Composite
+		case core.DrawShadow:
+			cur.shadowColor = op.Color
+			cur.shadowDX = float64(op.X)
+			cur.shadowDY = float64(op.Y)
+			cur.shadowBlur = max(0, float64(op.R))
 		case core.DrawBeginPath:
 			rects = rects[:0]
 			subs = subs[:0]
@@ -234,6 +243,15 @@ func RenderOps(width, height int, d *core.Drawing, opts ...RenderOptions) *image
 				curSub = nil
 			}
 		case core.DrawFill:
+			if cur.shadowColor != 0 && cur.shadowColor != core.Transparent {
+				shR, shG, shB, shA := premulFromColor(cur.shadowColor, cur.alpha)
+				if shA > 0 {
+					shShift := affine{a: 1, d: 1, e: cur.shadowDX, f: cur.shadowDY}
+					for _, r := range rects {
+						fillTransformedRect(dst, shShift.mul(r.m), r.x, r.y, r.w, r.h, shR, shG, shB, shA, cur.composite)
+					}
+				}
+			}
 			sr, sg, sb, sa := premulFromColor(cur.fillColor, cur.alpha)
 			if sa <= 0 {
 				continue
@@ -288,16 +306,27 @@ func RenderOps(width, height int, d *core.Drawing, opts ...RenderOptions) *image
 				continue
 			}
 			textColor := cur.fillColor
+			strokeRadius := 0
 			if op.Kind == core.DrawStrokeText {
 				textColor = cur.strokeColor
+				strokeRadius = max(1, int(math.Round(cur.lineWidth*cur.m.scale()/2)))
+			}
+			px, py := cur.m.apply(float64(op.X+op.X1), float64(op.Y+op.Y1))
+			scale := max(1, int(math.Round(cur.m.scale())))
+			tx, ty := int(math.Round(px)), int(math.Round(py))-7*scale
+			if cur.shadowColor != 0 && cur.shadowColor != core.Transparent {
+				shR, shG, shB, shA := premulFromColor(cur.shadowColor, cur.alpha)
+				if shA > 0 {
+					sx := tx + int(math.Round(cur.shadowDX))
+					sy := ty + int(math.Round(cur.shadowDY))
+					drawBitmapTextStyled(dst, sx, sy, op.Text, shR, shG, shB, shA, scale, strokeRadius, cur.shadowBlur, cur.composite)
+				}
 			}
 			sr, sg, sb, sa := premulFromColor(textColor, cur.alpha)
 			if sa <= 0 {
 				continue
 			}
-			px, py := cur.m.apply(float64(op.X+op.X1), float64(op.Y+op.Y1))
-			scale := max(1, int(math.Round(cur.m.scale())))
-			drawBitmapText(dst, int(math.Round(px)), int(math.Round(py))-7*scale, op.Text, sr, sg, sb, sa, scale, cur.composite)
+			drawBitmapTextStyled(dst, tx, ty, op.Text, sr, sg, sb, sa, scale, strokeRadius, 0, cur.composite)
 		case core.DrawClear:
 			clearTransformedRect(dst, cur.m, float64(op.X), float64(op.Y), float64(op.W), float64(op.H))
 		case core.DrawImage:

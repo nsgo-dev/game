@@ -1,0 +1,15 @@
+type: labelStyle
+version: 1
+name: HUD Title
+font: Inter
+size: 20
+weight: bold
+color: '#ffffff'
+outline: 2
+outlineColor: '#000000'
+shadow:
+  x: 1
+  "y": 2
+shadowColor: '#00000088'
+shadowBlur: 1
+underline: true

@@ -1,6 +1,9 @@
 package gameui
 
-import "github.com/nsgo-dev/nsgo/core"
+import (
+	"github.com/nsgo-dev/game/pkg/text"
+	"github.com/nsgo-dev/nsgo/core"
+)
 
 // Theme holds the colors, spacing, corner radius, borders, and default font used to lay out and draw a game UI.
 type Theme struct {
@@ -37,6 +40,8 @@ type Theme struct {
 	FocusWidth float32
 	// Font is the default font used by text-bearing widgets.
 	Font core.Font
+	// TextEffects is the default outline, drop shadow, underline, and strikethrough applied to text-bearing widgets.
+	TextEffects text.TextEffects
 
 	// PanelFrame optionally draws stylized or nine-slice frames for Panel widgets.
 	PanelFrame FrameDrawer
@@ -192,4 +197,25 @@ func resolveFont(override, base core.Font, scale float32) core.Font {
 		f.Size = core.Points(float32(f.Size) * scale)
 	}
 	return f
+}
+
+// resolveTextEffects merges a widget's TextEffects override onto the theme's default TextEffects.
+func resolveTextEffects(override, base text.TextEffects) text.TextEffects {
+	out := base
+	if override.Outline > 0 || override.OutlineColor != 0 {
+		out.Outline = override.Outline
+		out.OutlineColor = override.OutlineColor
+	}
+	if override.Shadow != (core.Point{}) || override.ShadowColor != 0 || override.ShadowBlur > 0 {
+		out.Shadow = override.Shadow
+		out.ShadowColor = override.ShadowColor
+		out.ShadowBlur = override.ShadowBlur
+	}
+	if override.Underline {
+		out.Underline = true
+	}
+	if override.Strike {
+		out.Strike = true
+	}
+	return out
 }

@@ -26,6 +26,20 @@ type Theme struct {
 	FocusWidth *float32 `yaml:"focusWidth,omitempty"`
 	// Font is the default font of text-bearing widgets.
 	Font *ThemeFont `yaml:"font,omitempty"`
+	// Outline is the default text outline width in points.
+	Outline *float32 `yaml:"outline,omitempty"`
+	// OutlineColor is the default text outline CSS color.
+	OutlineColor string `yaml:"outlineColor,omitempty"`
+	// Shadow is the default text drop shadow offset in points.
+	Shadow *TextOffset `yaml:"shadow,omitempty"`
+	// ShadowColor is the default text drop shadow CSS color.
+	ShadowColor string `yaml:"shadowColor,omitempty"`
+	// ShadowBlur is the default text drop shadow blur radius in points (platform text only).
+	ShadowBlur *float32 `yaml:"shadowBlur,omitempty"`
+	// Underline draws an underline under theme text by default when true.
+	Underline *bool `yaml:"underline,omitempty"`
+	// Strike draws a strikethrough through theme text by default when true.
+	Strike *bool `yaml:"strike,omitempty"`
 	// StyleBoxes are named widget frames that widget styles refer to by name.
 	StyleBoxes map[string]StyleBox `yaml:"styleBoxes,omitempty"`
 	// Types holds the style of each widget type, such as button or label, keyed by the type's name.
@@ -106,6 +120,22 @@ type ThemeFont struct {
 	Italic *bool `yaml:"italic,omitempty"`
 }
 
+// TextOffset is a 2D offset in points, such as a text drop shadow offset.
+type TextOffset struct {
+	X float32 `yaml:"x,omitempty"`
+	Y float32 `yaml:"y,omitempty"`
+}
+
+func validateTextOffset(path, where string, off TextOffset) error {
+	if !isFinite(off.X) {
+		return loaderr.Errorf(path+".x", "set "+path+".x to a finite number", "resource: %s x %v must be finite", where, off.X)
+	}
+	if !isFinite(off.Y) {
+		return loaderr.Errorf(path+".y", "set "+path+".y to a finite number", "resource: %s y %v must be finite", where, off.Y)
+	}
+	return nil
+}
+
 var fontWeights = map[string]core.FontWeight{
 	"light":    core.FontWeightLight,
 	"normal":   core.FontWeightNormal,
@@ -178,6 +208,31 @@ func (t *Theme) Validate() error {
 	}
 	if err := validateThemeFont("font", t.Font); err != nil {
 		return err
+	}
+	if t.Outline != nil {
+		if err := checkNonNegative("outline", "theme outline", *t.Outline); err != nil {
+			return err
+		}
+	}
+	if t.OutlineColor != "" {
+		if _, err := core.ParseColor(t.OutlineColor); err != nil {
+			return loaderr.Errorf("outlineColor", "set the color to a valid CSS color such as #000000 or rgba(0, 0, 0, 0.85)", "resource: theme outlineColor %q: %w", t.OutlineColor, err)
+		}
+	}
+	if t.Shadow != nil {
+		if err := validateTextOffset("shadow", "theme shadow", *t.Shadow); err != nil {
+			return err
+		}
+	}
+	if t.ShadowColor != "" {
+		if _, err := core.ParseColor(t.ShadowColor); err != nil {
+			return loaderr.Errorf("shadowColor", "set the color to a valid CSS color such as #00000088 or rgba(0, 0, 0, 0.5)", "resource: theme shadowColor %q: %w", t.ShadowColor, err)
+		}
+	}
+	if t.ShadowBlur != nil {
+		if err := checkNonNegative("shadowBlur", "theme shadowBlur", *t.ShadowBlur); err != nil {
+			return err
+		}
 	}
 	for _, name := range slices.Sorted(maps.Keys(t.StyleBoxes)) {
 		if err := t.StyleBoxes[name].validate("styleBoxes." + name); err != nil {
@@ -289,6 +344,31 @@ func (t *Theme) Apply(base gameui.Theme) gameui.Theme {
 		if f.Italic != nil {
 			out.Font.Italic = *f.Italic
 		}
+	}
+	if t.Outline != nil {
+		out.TextEffects.Outline = *t.Outline
+	}
+	if t.OutlineColor != "" {
+		if c, err := core.ParseColor(t.OutlineColor); err == nil {
+			out.TextEffects.OutlineColor = c
+		}
+	}
+	if t.Shadow != nil {
+		out.TextEffects.Shadow = core.Point{X: core.Points(t.Shadow.X), Y: core.Points(t.Shadow.Y)}
+	}
+	if t.ShadowColor != "" {
+		if c, err := core.ParseColor(t.ShadowColor); err == nil {
+			out.TextEffects.ShadowColor = c
+		}
+	}
+	if t.ShadowBlur != nil {
+		out.TextEffects.ShadowBlur = *t.ShadowBlur
+	}
+	if t.Underline != nil {
+		out.TextEffects.Underline = *t.Underline
+	}
+	if t.Strike != nil {
+		out.TextEffects.Strike = *t.Strike
 	}
 	return out
 }

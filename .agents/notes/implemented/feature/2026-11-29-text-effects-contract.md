@@ -17,7 +17,7 @@ Text backends exposed different style fields, making outline, shadow, underline 
 
 ## Consequences
 
-Callers can carry one effects value across text paths while existing rendering remains unchanged. Backend rendering and rich markup parsing remain follow-up work.
+Callers can carry one effects value across text paths while existing rendering remains unchanged. Full backend rendering, rich markup tags, screen/theme fields, and `labelStyle` resources landed in [text-effects-and-label-style](../../implemented/feature/2026-12-01-text-effects-and-label-style.md).
 
 ## Verification
 

@@ -12,7 +12,7 @@ Every resource file is one YAML document that starts with the same fields:
 
 | Field | Description |
 | --- | --- |
-| `type` | The resource's type: `material`, `curve`, `gradient`, `animation`, `theme`, `busLayout`, `physicsMaterial`, `animgraph`, `sound`, `music`, or a plugin kind registered with `resource.RegisterKind` in `<plugin>.<name>` form (such as `dialoguekit.graph`). |
+| `type` | The resource's type: `material`, `curve`, `gradient`, `animation`, `theme`, `busLayout`, `physicsMaterial`, `animgraph`, `sound`, `music`, `labelStyle`, or a plugin kind registered with `resource.RegisterKind` in `<plugin>.<name>` form (such as `dialoguekit.graph`). |
 | `version` | The schema version. Must be `1`. |
 | `uid` | Optional stable ID that stays the same when the file is renamed or moved, 13 characters of `0`-`9` and `a`-`z` without `i`, `l`, `o` and `u`. `go tool game index` writes it; see [Stable references](project.md#stable-references). |
 
@@ -136,7 +136,31 @@ font:
   weight: semibold
 ```
 
-`colors` has one key per `gameui.Theme` color (`panelBackground`, `panelBorder`, `background`, `hover`, `active`, `focusedBorder`, `disabled`, `border`, `text`, `disabledText`, `mutedText`, `accent`, `accentHover`, `accentActive`, `track`). The sizes are `padding`, `cornerRadius`, `borderWidth` and `focusWidth`, and `font.weight` is `light`, `normal`, `medium`, `semibold` or `bold`.
+`colors` has one key per `gameui.Theme` color (`panelBackground`, `panelBorder`, `background`, `hover`, `active`, `focusedBorder`, `disabled`, `border`, `text`, `disabledText`, `mutedText`, `accent`, `accentHover`, `accentActive`, `track`). The sizes are `padding`, `cornerRadius`, `borderWidth` and `focusWidth`, and `font.weight` is `light`, `normal`, `medium`, `semibold` or `bold`. Optional default text effects are `outline`, `outlineColor`, `shadow` (`x`, `y`), `shadowColor`, `shadowBlur`, `underline` and `strike`, which `Theme.Apply` writes onto `gameui.Theme.TextEffects`.
+
+### labelStyle
+
+A reusable text appearance shared across many labels: font family, size, weight, italic, color, and text effects (`outline`, `outlineColor`, `shadow`, `shadowColor`, `shadowBlur`, `underline`, `strike`).
+
+```yaml
+type: labelStyle
+version: 1
+name: HUD Title
+font: Inter
+size: 20
+weight: bold
+color: '#ffffff'
+outline: 2
+outlineColor: '#000000'
+shadow:
+  x: 1
+  "y": 2
+shadowColor: '#00000088'
+shadowBlur: 1
+underline: true
+```
+
+`LabelStyle.Effects()` returns a `text.TextEffects`, `LabelStyle.ApplyLabel(label)` applies the style's set fields to a `*gameui.Label`, and `LabelStyle.PlatformStyle(base)` merges them onto a `text.PlatformStyle`. `Library.LabelStyle(path)` loads and shares one `*LabelStyle` per path so hot-reloading updates every holder in place.
 
 ### busLayout
 

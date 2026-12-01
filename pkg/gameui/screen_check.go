@@ -387,7 +387,7 @@ func CheckScreen(doc *ScreenDoc, opts ScreenCheckOptions) []ScreenIssue {
 		}
 	}
 
-	// 4. Text contrast check (< 4.5:1 against its own fill).
+	// 4. Text contrast check (< 4.5:1 against its outline when outlined, otherwise against its fill).
 	for _, fn := range nodes {
 		n := fn.doc
 		if _, key := n.localizationKey(); key == "" && n.Type != NodePrompt && n.Type != NodeActionBar {
@@ -417,8 +417,41 @@ func CheckScreen(doc *ScreenDoc, opts ScreenCheckOptions) []ScreenIssue {
 			bg = fn.inheritedBG
 			hasBG = true
 		}
-		if !hasBG {
-			continue
+
+		// When an outline is set on the node or inherited from the theme, contrast
+		// is measured against the outline color surrounding the glyphs.
+		var outlineColor core.Color
+		hasOutline := false
+		if n.Outline > 0 || n.OutlineColor != "" {
+			if n.Outline > 0 && n.OutlineColor != "" {
+				if parsed, err := core.ParseColor(n.OutlineColor); err == nil && parsed != core.Transparent {
+					outlineColor = parsed
+					hasOutline = true
+				}
+			}
+		} else if th.TextEffects.Outline > 0 && th.TextEffects.OutlineColor != 0 && th.TextEffects.OutlineColor != core.Transparent {
+			outlineColor = th.TextEffects.OutlineColor
+			hasOutline = true
+		}
+
+		var contrastBG core.Color
+		against := "fill"
+		if hasOutline {
+			against = "outline"
+			if outlineColor&0xff < 0xff {
+				base := backdrop
+				if hasBG {
+					base = bg
+				}
+				contrastBG = outlineColor.Over(base)
+			} else {
+				contrastBG = outlineColor
+			}
+		} else {
+			if !hasBG {
+				continue
+			}
+			contrastBG = bg
 		}
 
 		fg := th.Text
@@ -427,12 +460,14 @@ func CheckScreen(doc *ScreenDoc, opts ScreenCheckOptions) []ScreenIssue {
 				fg = parsed
 			}
 		}
-		ratio := a11y.ContrastRatio(fg, bg)
+		ratio := a11y.ContrastRatio(fg, contrastBG)
 		if ratio < MinTextContrastRatio {
 			field := "id"
 			switch {
 			case n.TextColor != "":
 				field = "textColor"
+			case hasOutline && n.OutlineColor != "":
+				field = "outlineColor"
 			case n.Background != "":
 				field = "background"
 			}
@@ -440,7 +475,7 @@ func CheckScreen(doc *ScreenDoc, opts ScreenCheckOptions) []ScreenIssue {
 				Code:     IssueLowContrast,
 				NodeID:   n.ID,
 				NodePath: appendPath(fn.path, field),
-				Message:  fmt.Sprintf("node %q: text contrast %.2f:1 against fill is under the %.1f:1 minimum", n.ID, ratio, MinTextContrastRatio),
+				Message:  fmt.Sprintf("node %q: text contrast %.2f:1 against %s is under the %.1f:1 minimum", n.ID, ratio, against, MinTextContrastRatio),
 			})
 		}
 	}

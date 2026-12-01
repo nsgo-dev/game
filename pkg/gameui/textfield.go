@@ -4,6 +4,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/nsgo-dev/game/pkg/text"
 	"github.com/nsgo-dev/nsgo/core"
 )
 
@@ -133,6 +134,7 @@ type TextField struct {
 	TestID string
 
 	Font             core.Font
+	Effects          text.TextEffects
 	TextColor        core.Color
 	PlaceholderColor core.Color
 	Background       core.Color
@@ -223,7 +225,7 @@ func (t *TextField) measure(theme *Theme) core.Size {
 }
 
 func (t *TextField) draw(d *core.Drawing, theme *Theme, state WidgetState) {
-	drawTextInputWidget(d, t, t.bounds, t.Font, t.TextColor, t.PlaceholderColor, t.Background, t.Border, t.CornerRadius, t.Padding, t.DrawBackground, t.FrameDrawer, t.NineSlice, t.TextDrawer, theme, state)
+	drawTextInputWidget(d, t, t.bounds, t.Font, t.Effects, t.TextColor, t.PlaceholderColor, t.Background, t.Border, t.CornerRadius, t.Padding, t.DrawBackground, t.FrameDrawer, t.NineSlice, t.TextDrawer, theme, state)
 }
 
 func (t *TextField) placeCaretAt(p core.Point, theme *Theme) {
@@ -331,6 +333,7 @@ type TextArea struct {
 	TestID string
 
 	Font             core.Font
+	Effects          text.TextEffects
 	TextColor        core.Color
 	PlaceholderColor core.Color
 	Background       core.Color
@@ -425,7 +428,7 @@ func (t *TextArea) measure(theme *Theme) core.Size {
 }
 
 func (t *TextArea) draw(d *core.Drawing, theme *Theme, state WidgetState) {
-	drawTextInputWidget(d, t, t.bounds, t.Font, t.TextColor, t.PlaceholderColor, t.Background, t.Border, t.CornerRadius, t.Padding, t.DrawBackground, t.FrameDrawer, t.NineSlice, t.TextDrawer, theme, state)
+	drawTextInputWidget(d, t, t.bounds, t.Font, t.Effects, t.TextColor, t.PlaceholderColor, t.Background, t.Border, t.CornerRadius, t.Padding, t.DrawBackground, t.FrameDrawer, t.NineSlice, t.TextDrawer, theme, state)
 }
 
 func (t *TextArea) placeCaretAt(p core.Point, theme *Theme) {
@@ -908,6 +911,7 @@ func drawTextInputWidget(
 	w textInputWidget,
 	rect core.Bounds,
 	fontOverride core.Font,
+	effectsOverride text.TextEffects,
 	textColorOverride, placeholderColorOverride, bgOverride, borderOverride core.Color,
 	cornerRadius float32,
 	pad core.Edges,
@@ -974,6 +978,7 @@ func drawTextInputWidget(
 	}
 
 	font := resolveFont(fontOverride, theme.Font, theme.TextScale)
+	effects := resolveTextEffects(effectsOverride, theme.TextEffects)
 	display, compStart, compEnd := displayRunesForWidget(w)
 
 	d.Save()
@@ -992,6 +997,7 @@ func drawTextInputWidget(
 				Y:        py,
 				Font:     font,
 				Color:    placeholderCol,
+				Effects:  effects,
 				Align:    core.TextAlignStart,
 				Baseline: baseline,
 				Bounds:   rect,
@@ -1013,11 +1019,11 @@ func drawTextInputWidget(
 	selLo, selHi := st.orderedSelection(w.textValue())
 
 	if !w.isMultiline() {
-		st.scrollX = drawSingleLineText(d, display, compStart, compEnd, selLo, selHi, state.Focused && !state.Disabled, !w.isReadonly(), innerX, innerY, innerW, innerH, rect, font, textCol, textDrawer, theme)
+		st.scrollX = drawSingleLineText(d, display, compStart, compEnd, selLo, selHi, state.Focused && !state.Disabled, !w.isReadonly(), innerX, innerY, innerW, innerH, rect, font, textCol, effects, textDrawer, theme)
 		st.scrollY = 0
 	} else {
 		st.scrollX = 0
-		st.scrollY = drawMultiLineText(d, display, compStart, compEnd, selLo, selHi, state.Focused && !state.Disabled, !w.isReadonly(), innerX, innerY, innerW, innerH, rect, font, textCol, textDrawer, theme)
+		st.scrollY = drawMultiLineText(d, display, compStart, compEnd, selLo, selHi, state.Focused && !state.Disabled, !w.isReadonly(), innerX, innerY, innerW, innerH, rect, font, textCol, effects, textDrawer, theme)
 	}
 
 	d.Restore()
@@ -1033,6 +1039,7 @@ func drawSingleLineText(
 	bounds core.Bounds,
 	font core.Font,
 	textCol core.Color,
+	effects text.TextEffects,
 	textDrawer TextDrawer,
 	theme *Theme,
 ) float32 {
@@ -1079,6 +1086,7 @@ func drawSingleLineText(
 		Y:        textY,
 		Font:     font,
 		Color:    textCol,
+		Effects:  effects,
 		Align:    core.TextAlignStart,
 		Baseline: core.BaselineMiddle,
 		Bounds:   bounds,
@@ -1138,6 +1146,7 @@ func drawMultiLineText(
 	bounds core.Bounds,
 	font core.Font,
 	textCol core.Color,
+	effects text.TextEffects,
 	textDrawer TextDrawer,
 	theme *Theme,
 ) float32 {
@@ -1189,6 +1198,7 @@ func drawMultiLineText(
 				Y:        ly + lineH/2,
 				Font:     font,
 				Color:    textCol,
+				Effects:  effects,
 				Align:    core.TextAlignStart,
 				Baseline: core.BaselineMiddle,
 				Bounds:   bounds,

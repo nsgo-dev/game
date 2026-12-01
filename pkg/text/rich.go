@@ -43,6 +43,8 @@ type RichStyle struct {
 	Italic bool
 	// Effect configures a deterministic per-glyph animation effect.
 	Effect GlyphEffect
+	// Effects configures outline, drop shadow, underline, and strikethrough for this token.
+	Effects TextEffects
 }
 
 func (s RichStyle) effectiveScale() float32 {
@@ -172,6 +174,7 @@ func richStylesEqual(a, b RichStyle) bool {
 		a.Scale == b.Scale &&
 		a.Bold == b.Bold &&
 		a.Italic == b.Italic &&
+		a.Effects == b.Effects &&
 		a.Effect.Kind == b.Effect.Kind &&
 		a.Effect.Seed == b.Effect.Seed &&
 		a.Effect.Amplitude == b.Effect.Amplitude &&
@@ -338,8 +341,9 @@ type RichLayout struct {
 	// isPlatform records whether this layout was produced by LayoutRichPlatform.
 	isPlatform bool
 	// platformBaselineYShift records the Y adjustment for platform text baseline mode.
-	platformColor core.Color
-	platformAlpha float32
+	platformColor   core.Color
+	platformAlpha   float32
+	platformEffects TextEffects
 }
 
 // --- Markup Parser ---
@@ -358,6 +362,10 @@ const (
 	richTagIcon
 	richTagPause
 	richTagLink
+	richTagOutline
+	richTagShadow
+	richTagUnderline
+	richTagStrike
 )
 
 type richParseNodeKind uint8
@@ -377,6 +385,7 @@ type richParseNode struct {
 	color    core.Color
 	scale    float32
 	effect   GlyphEffect
+	effects  TextEffects
 	iconName string
 	iconW    float32
 	iconH    float32
@@ -391,7 +400,9 @@ type richParseNode struct {
 // Supported tags:
 //   - [color=#RRGGBB] / [color=#RRGGBBAA] / [color=gold] ... [/color]
 //   - [scale=1.25] ... [/scale], [size=1.25] ... [/size]
-//   - [b] ... [/b], [i] ... [/i]
+//   - [b] ... [/b], [i] ... [/i], [u] ... [/u], [s] ... [/s]
+//   - [outline=2 color=#000] ... [/outline]
+//   - [shadow=1,1 color=#0008] ... [/shadow] (optional blur=N)
 //   - [icon=coin] or [icon=coin w=16 h=16]
 //   - [wave amp=3 freq=4 speed=6] ... [/wave]
 //   - [shake amp=2 speed=30] ... [/shake]
@@ -571,6 +582,17 @@ func (e *richEmitter) emit(nodes []richParseNode, style RichStyle) {
 				childStyle.Italic = true
 			case richTagWave, richTagShake:
 				childStyle.Effect = n.effect
+			case richTagOutline:
+				childStyle.Effects.Outline = n.effects.Outline
+				childStyle.Effects.OutlineColor = n.effects.OutlineColor
+			case richTagShadow:
+				childStyle.Effects.Shadow = n.effects.Shadow
+				childStyle.Effects.ShadowColor = n.effects.ShadowColor
+				childStyle.Effects.ShadowBlur = n.effects.ShadowBlur
+			case richTagUnderline:
+				childStyle.Effects.Underline = true
+			case richTagStrike:
+				childStyle.Effects.Strike = true
 			case richTagLink:
 				e.emitLink(n, childStyle)
 				continue
@@ -626,6 +648,14 @@ func parseClosingTag(name string) (richTagKind, bool) {
 		return richTagShake, true
 	case "link":
 		return richTagLink, true
+	case "outline":
+		return richTagOutline, true
+	case "shadow":
+		return richTagShadow, true
+	case "u":
+		return richTagUnderline, true
+	case "s":
+		return richTagStrike, true
 	default:
 		return richTagNone, false
 	}
@@ -661,6 +691,115 @@ func parseOpeningTag(inner, rawTag string) (node richParseNode, selfClosing bool
 			return richParseNode{}, false, false
 		}
 		return richParseNode{kind: parseNodeTag, rawOpen: rawTag, tagKind: richTagItalic}, false, true
+
+	case "u":
+		if hasPrimary || len(rest) > 0 {
+			return richParseNode{}, false, false
+		}
+		return richParseNode{kind: parseNodeTag, rawOpen: rawTag, tagKind: richTagUnderline}, false, true
+
+	case "s":
+		if hasPrimary || len(rest) > 0 {
+			return richParseNode{}, false, false
+		}
+		return richParseNode{kind: parseNodeTag, rawOpen: rawTag, tagKind: richTagStrike}, false, true
+
+	case "outline":
+		if !hasPrimary || primaryVal == "" {
+			return richParseNode{}, false, false
+		}
+		w, valid := parsePositiveFloat32(primaryVal)
+		if !valid {
+			return richParseNode{}, false, false
+		}
+		col := core.RGB(0x000000)
+		seenColor := false
+		for _, attr := range rest {
+			k, v, eq := strings.Cut(attr, "=")
+			if !eq || v == "" {
+				return richParseNode{}, false, false
+			}
+			switch strings.ToLower(k) {
+			case "color":
+				if seenColor {
+					return richParseNode{}, false, false
+				}
+				c, ok := parseRichColor(v)
+				if !ok {
+					return richParseNode{}, false, false
+				}
+				col = c
+				seenColor = true
+			default:
+				return richParseNode{}, false, false
+			}
+		}
+		return richParseNode{
+			kind:    parseNodeTag,
+			rawOpen: rawTag,
+			tagKind: richTagOutline,
+			effects: TextEffects{Outline: w, OutlineColor: col},
+		}, false, true
+
+	case "shadow":
+		if !hasPrimary || primaryVal == "" {
+			return richParseNode{}, false, false
+		}
+		dxStr, dyStr, hasComma := strings.Cut(primaryVal, ",")
+		if !hasComma || dxStr == "" || dyStr == "" || strings.Contains(dyStr, ",") {
+			return richParseNode{}, false, false
+		}
+		dx, okX := parseFiniteFloat32(dxStr)
+		dy, okY := parseFiniteFloat32(dyStr)
+		if !okX || !okY {
+			return richParseNode{}, false, false
+		}
+		col := core.RGBA(0x000000, 0.5)
+		var blur float32
+		seenColor, seenBlur := false, false
+		for _, attr := range rest {
+			k, v, eq := strings.Cut(attr, "=")
+			if !eq || v == "" {
+				return richParseNode{}, false, false
+			}
+			switch strings.ToLower(k) {
+			case "color":
+				if seenColor {
+					return richParseNode{}, false, false
+				}
+				c, ok := parseRichColor(v)
+				if !ok {
+					return richParseNode{}, false, false
+				}
+				col = c
+				seenColor = true
+			case "blur":
+				if seenBlur {
+					return richParseNode{}, false, false
+				}
+				bv, ok := parseNonNegativeFloat32(v)
+				if !ok {
+					return richParseNode{}, false, false
+				}
+				blur = bv
+				seenBlur = true
+			default:
+				return richParseNode{}, false, false
+			}
+		}
+		if dx == 0 && dy == 0 && blur == 0 {
+			return richParseNode{}, false, false
+		}
+		return richParseNode{
+			kind:    parseNodeTag,
+			rawOpen: rawTag,
+			tagKind: richTagShadow,
+			effects: TextEffects{
+				Shadow:      core.Point{X: core.Points(dx), Y: core.Points(dy)},
+				ShadowColor: col,
+				ShadowBlur:  blur,
+			},
+		}, false, true
 
 	case "color":
 		if !hasPrimary || primaryVal == "" || len(rest) > 0 {
@@ -1662,11 +1801,12 @@ func LayoutRichPlatform(d *core.Drawing, rt RichText, style PlatformStyle, opts 
 	effAlpha := resolveAlpha(style.Alpha) * resolveAlpha(opts.Alpha)
 
 	layout := RichLayout{
-		Lines:         make([]RichLine, 0, len(wrapped)),
-		TotalUnits:    totalUnits,
-		isPlatform:    true,
-		platformColor: defColor,
-		platformAlpha: effAlpha,
+		Lines:           make([]RichLine, 0, len(wrapped)),
+		TotalUnits:      totalUnits,
+		isPlatform:      true,
+		platformColor:   defColor,
+		platformAlpha:   effAlpha,
+		platformEffects: mergeTextEffects(style.Effects, opts.Effects),
 	}
 
 	curY := firstLineOffsetY
@@ -1893,6 +2033,190 @@ func drawBitmapRichLayout(d *core.Drawing, layout RichLayout, pos core.Point, op
 	ox, oy := float32(pos.X), float32(pos.Y)
 	baseAlpha := resolveAlpha(opts.Alpha)
 
+	hasAnyShadow := false
+	hasAnyOutline := false
+	hasAnyLine := false
+	for _, p := range layout.Placements {
+		if visibleLimit >= 0 && p.Index >= visibleLimit {
+			continue
+		}
+		if p.Kind != TokenGlyph {
+			continue
+		}
+		fx := mergeTextEffects(opts.Effects, p.Style.Effects)
+		if fx.hasShadow() {
+			hasAnyShadow = true
+		}
+		if fx.hasOutline() {
+			hasAnyOutline = true
+		}
+		if fx.Underline || fx.Strike {
+			hasAnyLine = true
+		}
+	}
+
+	drawGlyphSilhouette := func(p RichPlacement, dx, dy float32, radius int, col core.Color, outlinePts float32, stampFallback bool) {
+		if p.Font == nil {
+			return
+		}
+		atlas := p.Font.Pages[p.Glyph.Page]
+		if atlas == nil {
+			return
+		}
+		if entry, ok := p.Font.cachedGlyphSilhouette(atlas, p.Glyph, radius, col); ok {
+			padPts := float32(entry.pad) * p.Scale
+			d.DrawImageFrom(
+				entry.img,
+				0, 0, entry.w, entry.h,
+				ox+p.X+dx-padPts, oy+p.Y+dy-padPts,
+				entry.w*p.Scale, entry.h*p.Scale,
+			)
+			return
+		}
+		frame := p.Glyph.Frame
+		if stampFallback && outlinePts > 0 {
+			for _, dir := range bitmapOutlineFallbackDirs {
+				d.DrawTintedImageFrom(
+					atlas.Image, col,
+					frame.X, frame.Y, frame.W, frame.H,
+					ox+p.X+dx+dir[0]*outlinePts, oy+p.Y+dy+dir[1]*outlinePts,
+					p.W, p.H,
+				)
+			}
+		} else {
+			d.DrawTintedImageFrom(
+				atlas.Image, col,
+				frame.X, frame.Y, frame.W, frame.H,
+				ox+p.X+dx, oy+p.Y+dy,
+				p.W, p.H,
+			)
+		}
+	}
+
+	drawRichBitmapDecorations := func(mode uint8) {
+		// mode 0 = shadow, 1 = outline, 2 = fill
+		if !hasAnyLine {
+			return
+		}
+		for _, p := range layout.Placements {
+			if visibleLimit >= 0 && p.Index >= visibleLimit {
+				continue
+			}
+			if p.Kind != TokenGlyph || p.Font == nil {
+				continue
+			}
+			fx := mergeTextEffects(opts.Effects, p.Style.Effects)
+			if !fx.Underline && !fx.Strike {
+				continue
+			}
+			dx, dy, colOverride := evalPlacementEffect(p, opts.Elapsed)
+			var col core.Color
+			var offX, offY, pad float32
+			switch mode {
+			case 0:
+				if !fx.hasShadow() {
+					continue
+				}
+				col = fx.ShadowColor
+				offX, offY = float32(fx.Shadow.X), float32(fx.Shadow.Y)
+				if fx.hasOutline() {
+					pad = fx.Outline
+				}
+			case 1:
+				if !fx.hasOutline() {
+					continue
+				}
+				col = fx.OutlineColor
+				pad = fx.Outline
+			default:
+				col = resolvePlacementColor(p, opts.Color, colOverride)
+				if col == 0 {
+					col = core.RGB(0xffffff)
+				}
+			}
+			if col == 0 || col == core.Transparent {
+				continue
+			}
+			lineTop := oy + p.BaselineY - p.Font.Base*p.Scale + dy
+			if p.Font.Base <= 0 {
+				lineTop = oy + p.Y + dy
+			}
+			dm := bitmapDecorationMetrics(lineTop, p.Font.LineHeight, p.Font.Base, p.Scale)
+			spanW := p.Glyph.XAdvance * p.Scale
+			if spanW <= 0 {
+				spanW = p.W
+			}
+			spanX := ox + p.X - p.Glyph.XOffset*p.Scale + dx
+			d.Save()
+			if baseAlpha < 1 {
+				d.SetAlpha(baseAlpha)
+			}
+			d.SetFillColor(col)
+			if fx.Underline {
+				d.FillRect(spanX+offX-pad, dm.underlineY+offY-pad, spanW+2*pad, dm.thickness+2*pad)
+			}
+			if fx.Strike {
+				d.FillRect(spanX+offX-pad, dm.strikeY+offY-pad, spanW+2*pad, dm.thickness+2*pad)
+			}
+			d.Restore()
+		}
+	}
+
+	if hasAnyShadow {
+		if baseAlpha < 1 {
+			d.Save()
+			d.SetAlpha(baseAlpha)
+		}
+		for _, p := range layout.Placements {
+			if visibleLimit >= 0 && p.Index >= visibleLimit {
+				continue
+			}
+			if p.Kind != TokenGlyph {
+				continue
+			}
+			fx := mergeTextEffects(opts.Effects, p.Style.Effects)
+			if !fx.hasShadow() {
+				continue
+			}
+			dx, dy, _ := evalPlacementEffect(p, opts.Elapsed)
+			radius := 0
+			if fx.hasOutline() {
+				radius = max(1, int(math.Round(float64(fx.Outline/p.Scale))))
+			}
+			drawGlyphSilhouette(p, dx+float32(fx.Shadow.X), dy+float32(fx.Shadow.Y), radius, fx.ShadowColor, fx.Outline, fx.hasOutline())
+		}
+		if baseAlpha < 1 {
+			d.Restore()
+		}
+		drawRichBitmapDecorations(0)
+	}
+
+	if hasAnyOutline {
+		if baseAlpha < 1 {
+			d.Save()
+			d.SetAlpha(baseAlpha)
+		}
+		for _, p := range layout.Placements {
+			if visibleLimit >= 0 && p.Index >= visibleLimit {
+				continue
+			}
+			if p.Kind != TokenGlyph {
+				continue
+			}
+			fx := mergeTextEffects(opts.Effects, p.Style.Effects)
+			if !fx.hasOutline() {
+				continue
+			}
+			dx, dy, _ := evalPlacementEffect(p, opts.Elapsed)
+			radius := max(1, int(math.Round(float64(fx.Outline/p.Scale))))
+			drawGlyphSilhouette(p, dx, dy, radius, fx.OutlineColor, fx.Outline, true)
+		}
+		if baseAlpha < 1 {
+			d.Restore()
+		}
+		drawRichBitmapDecorations(1)
+	}
+
 	var curBatch *sprite.Batch
 	flushBatch := func() {
 		if curBatch != nil && len(curBatch.Sprites) > 0 {
@@ -1953,6 +2277,7 @@ func drawBitmapRichLayout(d *core.Drawing, layout RichLayout, pos core.Point, op
 		}
 	}
 	flushBatch()
+	drawRichBitmapDecorations(2)
 }
 
 func drawShearedSprite(d *core.Drawing, img core.ImageSource, sp sprite.Sprite, baselineY float32) {
@@ -2019,7 +2344,65 @@ func drawPlatformRichLayout(d *core.Drawing, layout RichLayout, pos core.Point, 
 		}
 	}
 
-	// Group contiguous unaffected glyphs on the same line/font/color into spans
+	defEffects := mergeTextEffects(layout.platformEffects, opts.Effects)
+
+	drawPlatformSpan := func(txt string, sx, baseY, spanW float32, pf core.Font, col core.Color, fx TextEffects) {
+		if fx.IsZero() {
+			applyColor(col)
+			d.FillText(txt, sx, baseY, pf)
+			return
+		}
+		d.Save()
+		if col != 0 {
+			d.SetFillColor(col)
+		}
+		hasShadow := fx.hasShadow()
+		hasOutline := fx.hasOutline()
+		hasLines := fx.Underline || fx.Strike
+		var dm lineDecorationMetrics
+		if hasLines {
+			m := d.TextMetrics("Mg", pf)
+			dm = platformDecorationMetrics(baseY, m.Ascent, m.Descent, float32(pf.Size))
+		}
+		if hasShadow {
+			blur := fx.ShadowBlur
+			if !finite32(blur) || blur < 0 {
+				blur = 0
+			}
+			d.SetShadow(fx.ShadowColor, float32(fx.Shadow.X), float32(fx.Shadow.Y), blur)
+		}
+		if hasOutline {
+			d.SetStrokeColor(fx.OutlineColor).
+				SetLineWidth(fx.Outline*2).
+				SetLineJoin(core.JoinRound).
+				StrokeText(txt, sx, baseY, pf)
+			if hasLines && spanW > 0 {
+				d.Save().SetFillColor(fx.OutlineColor)
+				if fx.Underline {
+					d.FillRect(sx-fx.Outline, dm.underlineY-fx.Outline, spanW+2*fx.Outline, dm.thickness+2*fx.Outline)
+				}
+				if fx.Strike {
+					d.FillRect(sx-fx.Outline, dm.strikeY-fx.Outline, spanW+2*fx.Outline, dm.thickness+2*fx.Outline)
+				}
+				d.Restore()
+			}
+			if hasShadow {
+				d.SetShadow(core.Transparent, 0, 0, 0)
+			}
+		}
+		d.FillText(txt, sx, baseY, pf)
+		if hasLines && spanW > 0 {
+			if fx.Underline {
+				d.FillRect(sx, dm.underlineY, spanW, dm.thickness)
+			}
+			if fx.Strike {
+				d.FillRect(sx, dm.strikeY, spanW, dm.thickness)
+			}
+		}
+		d.Restore()
+	}
+
+	// Group contiguous unaffected glyphs on the same line/font/color/effects into spans
 	// for clean, minimal FillText ops, while drawing effected glyphs individually.
 	i := 0
 	for i < len(layout.Placements) {
@@ -2036,16 +2419,16 @@ func drawPlatformRichLayout(d *core.Drawing, layout RichLayout, pos core.Point, 
 			continue
 		}
 
+		spanFX := mergeTextEffects(defEffects, p.Style.Effects)
 		if p.Style.Effect.Kind != EffectNone {
 			dx, dy, colOverride := evalPlacementEffect(p, opts.Elapsed)
 			effColor := resolvePlacementColor(p, defColor, colOverride)
-			applyColor(effColor)
-			d.FillText(string(p.Rune), ox+p.X+dx, oy+p.BaselineY+dy, p.PlatformFont)
+			drawPlatformSpan(string(p.Rune), ox+p.X+dx, oy+p.BaselineY+dy, p.W, p.PlatformFont, effColor, spanFX)
 			i++
 			continue
 		}
 
-		// Coalesce contiguous unaffected glyphs with the same line, font, and color.
+		// Coalesce contiguous unaffected glyphs with the same line, font, color, and effects.
 		spanColor := resolvePlacementColor(p, defColor, nil)
 		var buf strings.Builder
 		buf.WriteRune(p.Rune)
@@ -2067,6 +2450,9 @@ func drawPlatformRichLayout(d *core.Drawing, layout RichLayout, pos core.Point, 
 			if resolvePlacementColor(next, defColor, nil) != spanColor {
 				break
 			}
+			if mergeTextEffects(defEffects, next.Style.Effects) != spanFX {
+				break
+			}
 			// Only merge if directly adjacent (no intervening skipped space).
 			if math.Abs(float64(next.X-expectedX)) > 1e-3 {
 				break
@@ -2075,8 +2461,7 @@ func drawPlatformRichLayout(d *core.Drawing, layout RichLayout, pos core.Point, 
 			expectedX = next.X + next.W
 			j++
 		}
-		applyColor(spanColor)
-		d.FillText(buf.String(), startX, baseY, p.PlatformFont)
+		drawPlatformSpan(buf.String(), startX, baseY, expectedX-p.X, p.PlatformFont, spanColor, spanFX)
 		i = j
 	}
 

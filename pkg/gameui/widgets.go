@@ -1,6 +1,9 @@
 package gameui
 
-import "github.com/nsgo-dev/nsgo/core"
+import (
+	"github.com/nsgo-dev/game/pkg/text"
+	"github.com/nsgo-dev/nsgo/core"
+)
 
 // ToggleStyle picks the visual presentation of a Toggle widget.
 type ToggleStyle uint8
@@ -148,6 +151,7 @@ type Label struct {
 	CornerRadius   float32
 	Padding        core.Edges
 	Font           core.Font
+	Effects        text.TextEffects
 	TextAlign      core.TextAlign
 	Width          float32
 	Height         float32
@@ -188,6 +192,7 @@ type Button struct {
 	OnClick        func()
 	Disabled       bool
 	Font           core.Font
+	Effects        text.TextEffects
 	TextColor      core.Color
 	Background     core.Color
 	CornerRadius   float32
@@ -243,6 +248,7 @@ type Toggle struct {
 	OnChange       func(checked bool)
 	Disabled       bool
 	Font           core.Font
+	Effects        text.TextEffects
 	Width          float32
 	Height         float32
 	MinWidth       float32
@@ -289,6 +295,7 @@ type Slider struct {
 	OnChange       func(value float32)
 	Disabled       bool
 	Font           core.Font
+	Effects        text.TextEffects
 	Width          float32
 	Height         float32
 	MinWidth       float32
@@ -397,6 +404,7 @@ type ProgressBar struct {
 	FillColor      core.Color
 	TrackColor     core.Color
 	Font           core.Font
+	Effects        text.TextEffects
 	Width          float32
 	Height         float32
 	MinWidth       float32
@@ -621,6 +629,7 @@ type List struct {
 	OnSelect       func(index int, item string)
 	Disabled       bool
 	Font           core.Font
+	Effects        text.TextEffects
 	Width          float32
 	Height         float32
 	MinWidth       float32

@@ -38,6 +38,7 @@ var builtinKinds = []Kind{
 	KindAnimGraph,
 	KindSound,
 	KindMusic,
+	KindLabelStyle,
 }
 
 func isBuiltinKind(kind Kind) bool {

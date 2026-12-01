@@ -354,12 +354,20 @@ reconnectPanel := doc.ControllerReconnectPanel(gameui.ScreenReconnectOptions{
 - 手机和平板上的触控热区小于 `44 pt`；
 - 本地化文本（含全角中文字符宽度）在四个参考尺寸（`Phone 19.5:9 (notch)`、`Tablet 4:3`、`Desktop 16:9`、`Ultrawide 21:9`）下超出固定框或安全区；
 - `textKey`、`placeholderKey`、`titleKey`、`messageKey` 或 `prompt.label` 在项目的任意语言字符串表中缺失；
-- 文本与其填充背景的 WCAG 对比度低于 `4.5:1`；
+- 文本与其填充背景的 WCAG 对比度低于 `4.5:1`（当节点或 `Theme.TextEffects` 设置了 `outline` 与 `outlineColor` 时，改为按描边颜色计算对比度）；
 - 引用的 `sprite` 图片或图集帧缺失；
 - `prompt` 或 `action_bar` 引用了项目 `game.yaml` 的 `input.actions` 中未声明的动作；
 - `image_progress` 节点引用的 `under`、`progress` 或 `over` 图片缺失。
 
 `tooling/refs` 与 `game mv` 会追踪 `*.screen.yaml` 中的 `sprite` 路径、`image_progress` 图层路径和本地化键（`textKey`、`placeholderKey`、`titleKey`、`messageKey` 和 `prompt.label`）。`game mv art/heart.png art/ui/heart.png` 会原地更新 `sprite:`，而 `game mv -text-key hud.hint.lever hud.tip.lever` 会同步重命名所有 `*.screen.yaml` 与 YAML 本地化字符串表中的键。
+
+## 文本效果
+
+`Label`、`Button`、`Toggle`、`Slider`、`ProgressBar`、`List`、`TouchButton`、`TextField` 与 `TextArea` 均接受 `Effects`（`text.TextEffects`），`Theme.TextEffects` 则提供所有文本控件共同继承的默认效果。`TextDrawParams.Effects` 会将合并后的效果传给自定义 `TextDrawer` 钩子；默认渲染器通过 `text.DrawPlatform` 绘制描边、投影（含可选模糊）、下划线和删除线。
+
+在 `*.screen.yaml` 中，文本节点（`label`、`button`、`touch_button`、`prompt`、`action_bar`、`text_field`）支持 `outline`、`outlineColor`、`shadow`（`x`、`y`）、`shadowColor`、`shadowBlur`、`underline` 与 `strike`。若多个标签需要共享同一套字体、字号、颜色与效果，可使用 `type: labelStyle` 资源（[resource](resources.md#labelstyle)）。
+
+明亮背景上的 HUD 在添加文字描边与投影前后的对比：[添加前](../screenshots/text-effects/before.png)、[添加后](../screenshots/text-effects/after.png)。
 
 ## 文本缩放（`TextScale`）
 

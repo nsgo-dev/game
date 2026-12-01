@@ -83,6 +83,11 @@ func (l *Library) Animation(path string) (*Animation, error) {
 	return LoadAs[*Animation](l, path)
 }
 
+// LabelStyle loads the label style at path.
+func (l *Library) LabelStyle(path string) (*LabelStyle, error) {
+	return LoadAs[*LabelStyle](l, path)
+}
+
 // Reload parses data as the new contents of path and, when path is loaded, copies them into the shared value so every holder sees them. It reports whether path was loaded; an unloaded path is ignored. On an error, including a file that changed its type, the loaded value is left as it was.
 func (l *Library) Reload(path string, data []byte) (bool, error) {
 	if l == nil {
@@ -124,6 +129,8 @@ func (l *Library) Reload(path string, data []byte) (bool, error) {
 		*dst = *r.(*Sound)
 	case *Music:
 		*dst = *r.(*Music)
+	case *LabelStyle:
+		*dst = *r.(*LabelStyle)
 	default:
 		dstVal := reflect.ValueOf(old)
 		srcVal := reflect.ValueOf(r)

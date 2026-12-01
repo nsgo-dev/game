@@ -3,6 +3,7 @@ package gameui
 import (
 	"math"
 
+	"github.com/nsgo-dev/game/pkg/text"
 	"github.com/nsgo-dev/nsgo/core"
 )
 
@@ -80,6 +81,23 @@ func drawText(d *core.Drawing, widgetDrawer TextDrawer, theme *Theme, params Tex
 		d.Save()
 		theme.TextDrawer(d, params)
 		d.Restore()
+		return
+	}
+	if !params.Effects.IsZero() {
+		align := text.AlignLeft
+		switch params.Align {
+		case core.TextAlignCenter:
+			align = text.AlignCenter
+		case core.TextAlignEnd, core.TextAlignRight:
+			align = text.AlignRight
+		}
+		text.DrawPlatform(d, params.Text, params.X, params.Y, text.PlatformStyle{
+			Effects:  params.Effects,
+			Font:     params.Font,
+			Color:    params.Color,
+			Align:    align,
+			Baseline: params.Baseline,
+		})
 		return
 	}
 	d.SetFillColor(params.Color).
@@ -178,6 +196,7 @@ func (l *Label) draw(d *core.Drawing, theme *Theme, state WidgetState) {
 		Y:        y + innerH/2,
 		Font:     font,
 		Color:    col,
+		Effects:  resolveTextEffects(l.Effects, theme.TextEffects),
 		Align:    align,
 		Baseline: core.BaselineMiddle,
 		Bounds:   b,
@@ -233,6 +252,7 @@ func (b *Button) draw(d *core.Drawing, theme *Theme, state WidgetState) {
 			Y:        y + h/2,
 			Font:     font,
 			Color:    textColor,
+			Effects:  resolveTextEffects(b.Effects, theme.TextEffects),
 			Align:    core.TextAlignCenter,
 			Baseline: core.BaselineMiddle,
 			Bounds:   rect,
@@ -341,6 +361,7 @@ func (t *Toggle) draw(d *core.Drawing, theme *Theme, state WidgetState) {
 			Y:        cy,
 			Font:     font,
 			Color:    textColor,
+			Effects:  resolveTextEffects(t.Effects, theme.TextEffects),
 			Align:    core.TextAlignStart,
 			Baseline: core.BaselineMiddle,
 			Bounds:   rect,
@@ -391,6 +412,7 @@ func (s *Slider) draw(d *core.Drawing, theme *Theme, state WidgetState) {
 			Y:        cy,
 			Font:     font,
 			Color:    textColor,
+			Effects:  resolveTextEffects(s.Effects, theme.TextEffects),
 			Align:    core.TextAlignStart,
 			Baseline: core.BaselineMiddle,
 			Bounds:   rect,
@@ -468,6 +490,7 @@ func (p *ProgressBar) draw(d *core.Drawing, theme *Theme, state WidgetState) {
 			Y:        y + h/2,
 			Font:     font,
 			Color:    theme.Text,
+			Effects:  resolveTextEffects(p.Effects, theme.TextEffects),
 			Align:    core.TextAlignCenter,
 			Baseline: core.BaselineMiddle,
 			Bounds:   rect,
@@ -660,6 +683,7 @@ func (l *List) draw(d *core.Drawing, theme *Theme, state WidgetState) {
 				Y:        iy + ih/2,
 				Font:     font,
 				Color:    textColor,
+				Effects:  resolveTextEffects(l.Effects, theme.TextEffects),
 				Align:    core.TextAlignStart,
 				Baseline: core.BaselineMiddle,
 				Bounds:   ir,

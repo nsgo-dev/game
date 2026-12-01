@@ -179,7 +179,20 @@ Set `RichOptions.Direction` to `DirectionLTR`, `DirectionRTL`, or `DirectionAuto
 
 ## Text effects
 
-`TextEffects` is the shared style contract for outline, shadow, underline and strike-through settings across text backends. Backends may support a subset while preserving the same style value.
+`TextEffects` is the shared style value carried by bitmap (`Options.Effects`), signed-distance-field (`SDFOptions.Effects`), platform (`PlatformStyle.Effects`) and rich text (`RichOptions.Effects` and `RichStyle.Effects`):
+
+- `Outline` (in points) and `OutlineColor` draw an outline around each glyph. Bitmap fonts stamp and cache per-glyph outline silhouettes so unchanged text draws with zero per-frame allocations; platform text strokes via `core.Drawing.StrokeText` with round joins before `FillText`; `SDFFont` converts `Effects.Outline` from points to ems when `SDFOptions.Outline` is 0.
+- `Shadow` (offset in points), `ShadowColor` and `ShadowBlur` (platform text only; bitmap and SDF shadows are hard) draw a drop shadow behind the text.
+- `Underline` and `Strike` draw horizontal lines derived from the font's baseline, ascent and descent metrics.
+
+Rich text markup supports the same effects as inline tags:
+
+- `[outline=2 color=#000]...[/outline]` — outline width in points and optional CSS/hex color (defaults to black).
+- `[shadow=1,1 color=#0008]...[/shadow]` — drop shadow `dx,dy` offset in points, optional `color` and optional `blur` radius.
+- `[u]...[/u]` — underline.
+- `[s]...[/s]` — strikethrough.
+
+Malformed, unknown, or unclosed tags are refused as markup and emitted verbatim as plain text.
 
 ## Wrapping and overrun
 
