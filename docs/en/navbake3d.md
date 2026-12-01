@@ -153,6 +153,32 @@ go tool game navmesh scenes/level1.scene.yaml
 
 In 3D view mode, the [scene editor](editor.md#3d-navigation-mesh-baking-901) opens the **NavMesh** bake panel (`NavMeshPanelView`) to edit agent radius, height, step height, max slope, voxel cell size/height, and output path, bake the open scene into a deterministic `.navmesh.yaml` file (undoably updating `SceneDoc.NavMesh`), and toggle a live translucent polygon-and-edge overlay over the 3D viewport.
 
+## Changing the level at run time
+
+Every `Add` method returns a `SourceID` naming the triangles and off-mesh links it added. `Remove(id)` takes an object back out and rebuilds the triangle store and the spatial index around it, so the rest of the level bakes exactly as it did before; `Replace(id, build)` removes the source and adds the geometry `build` adds as its replacement, returning the replacement's ID. `TilesAffected(id, settings, agent, tileSize, origin)` returns, sorted, the tile coordinates whose padded `BakeTile` bounds the source's triangles overlap: ask it for a source before `Remove` or `Replace`, ask it for the replacement source after `Replace`, and rebake the union. The padding is the same erosion border `BakeTile` uses, so a triangle just outside a tile still marks the tiles its bake would read.
+
+`NavTileRebaker` queues those tiles, bakes them from a `Geometry` (on worker goroutines, or inside `Update` when `Workers` is 0), and installs each result into a `pathfind3d.TiledNavMesh` with `ReplaceTile` on the `Update` goroutine within a per-call time `Budget`. Tiles are installed in the order `MarkDirty` queued them whatever order the workers finish in, so the same sequence of changes installs the same tiles in the same order on every run.
+
+```go
+// A placed building: one source holds its triangles.
+id := g.AddMesh(model.Triangles, nil, world, 1)
+tiles, err := g.TilesAffected(id, settings, agent, 32, origin)
+if err != nil {
+	return err
+}
+rebaker.MarkDirty(tiles...)
+
+// Destroy it again.
+tiles, err = g.TilesAffected(id, settings, agent, 32, origin) // before Remove, while the source still exists
+if err != nil {
+	return err
+}
+g.Remove(id)
+rebaker.MarkDirty(tiles...)
+```
+
+`Remove` and `Replace` rebuild the triangle store, which takes time proportional to the level's triangle count, so collect an object's changes and apply them between frames. A tile marked while other bakes are still running reads the triangle slices as they were then; mark every tile a later change touches.
+
 ## Tile query for rebakes
 
-`Geometry.TriangleIndicesInBounds` exposes the deterministic sorted candidate query used by `BakeTile`. A rebake scheduler can inspect only geometry intersecting a tile's padded bounds, queue affected tiles, and keep the returned indices isolated from later queries.
+`Geometry.TriangleIndicesInBounds` exposes the deterministic sorted candidate query used by `BakeTile`. A rebake scheduler can inspect only geometry intersecting a tile's padded bounds, queue affected tiles, and keep the returned indices isolated from later queries. The index is built as triangles are added in 32-unit XZ cells, so `BakeTile` of one 32 m tile in a level with a million unrelated triangles costs about what the same tile alone costs; the benchmark gate holds `BenchmarkBakeTileIndexed` to that.

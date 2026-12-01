@@ -542,7 +542,7 @@ func (e *Editor) BakeNavMesh3D() (*navbake3d.File, error) {
 	}
 
 	var g navbake3d.Geometry
-	if err := g.AddSceneFile(e.Doc, e.navMeshAssetFS()); err != nil {
+	if _, err := g.AddSceneFile(e.Doc, e.navMeshAssetFS()); err != nil {
 		return fail(err)
 	}
 	if e.OnBakeNavMesh3DGeometry != nil {

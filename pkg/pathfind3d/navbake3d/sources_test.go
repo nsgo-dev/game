@@ -215,7 +215,7 @@ func TestSceneMeshColliders(t *testing.T) {
 		t.Fatal(err)
 	}
 	g := &navbake3d.Geometry{}
-	if err := g.AddScene(s, scene3d.LayerDefault, nil); err != nil {
+	if _, err := g.AddScene(s, scene3d.LayerDefault, nil); err != nil {
 		t.Fatal(err)
 	}
 	if g.TriangleCount() != 4 {
@@ -241,7 +241,7 @@ func TestSceneFileWithGLTFMeshes(t *testing.T) {
 		t.Fatalf("scene names navMesh %q", doc.NavMesh)
 	}
 	g := &navbake3d.Geometry{}
-	if err := g.AddSceneFile(doc, fsys); err != nil {
+	if _, err := g.AddSceneFile(doc, fsys); err != nil {
 		t.Fatal(err)
 	}
 	// Two boxes of 12 triangles each.
@@ -257,7 +257,7 @@ func TestSceneFileWithGLTFMeshes(t *testing.T) {
 	}
 	// A model that does not load is reported with the node.
 	bad := &sceneformat.SceneDoc{Version: 2, Layers: []sceneformat.LayerDoc{{Name: "l", Objects: []sceneformat.ObjectDoc{{ID: "x", Model: "missing.glb"}}}}}
-	if err := (&navbake3d.Geometry{}).AddSceneFile(bad, fsys); err == nil || !strings.Contains(err.Error(), "missing.glb") {
+	if _, err := (&navbake3d.Geometry{}).AddSceneFile(bad, fsys); err == nil || !strings.Contains(err.Error(), "missing.glb") {
 		t.Fatalf("AddSceneFile with a missing model: %v", err)
 	}
 }
@@ -316,7 +316,7 @@ func TestSceneFileBakesOffMeshLinksIntoNavMeshYAML(t *testing.T) {
 	}
 
 	g := &navbake3d.Geometry{}
-	if err := g.AddSceneFile(doc, fsys); err != nil {
+	if _, err := g.AddSceneFile(doc, fsys); err != nil {
 		t.Fatalf("AddSceneFile: %v", err)
 	}
 	if len(g.OffMeshLinks()) != 1 {

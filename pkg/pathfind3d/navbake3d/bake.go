@@ -56,24 +56,49 @@ func BakeMesh(g *Geometry, settings Settings, agent AgentType) (*Mesh, error) {
 //
 // When no selected geometry overlaps the tile, BakeTile returns an empty *pathfind3d.NavTile and a nil error.
 func BakeTile(g *Geometry, settings Settings, agent AgentType, coord world3d.ChunkCoord, tileSize float32, origin math3d.Vec3) (*pathfind3d.NavTile, error) {
+	settings, agent, err := tileArgs(settings, agent, tileSize, origin)
+	if err != nil {
+		return nil, err
+	}
+	if g == nil || len(g.layers) == 0 {
+		return emptyTile(coord, tileSize, origin), nil
+	}
+	b, hits, err := g.tileBounds(settings, agent, coord, tileSize, origin)
+	if err != nil {
+		return nil, err
+	}
+	if hits == 0 {
+		return emptyTile(coord, tileSize, origin), nil
+	}
+	return bakeTileInBounds(g, settings, agent, coord, tileSize, origin, b, nil)
+}
+
+// tileArgs validates the inputs of a tile bake and returns the settings and agent with their defaults applied.
+func tileArgs(settings Settings, agent AgentType, tileSize float32, origin math3d.Vec3) (Settings, AgentType, error) {
 	settings = settings.withDefaults()
 	if err := settings.validate("settings"); err != nil {
-		return nil, err
+		return settings, agent, err
 	}
 	agent = agent.withDefaults()
 	if err := agent.validate("agent"); err != nil {
-		return nil, err
+		return settings, agent, err
 	}
 	if !positive(tileSize) {
-		return nil, fmt.Errorf("navbake3d: tileSize %v must be a finite positive number", tileSize)
+		return settings, agent, fmt.Errorf("navbake3d: tileSize %v must be a finite positive number", tileSize)
 	}
 	if !finiteVec(origin) {
-		return nil, fmt.Errorf("navbake3d: tile origin %v must be finite", origin)
+		return settings, agent, fmt.Errorf("navbake3d: tile origin %v must be finite", origin)
 	}
-	if g == nil || len(g.layers) == 0 {
-		return pathfind3d.BakeNavTile(coord, tileSize, origin, nil, math.Pi/2), nil
-	}
+	return settings, agent, nil
+}
 
+// emptyTile returns the tile BakeTile hands back for a region with no bakeable geometry.
+func emptyTile(coord world3d.ChunkCoord, tileSize float32, origin math3d.Vec3) *pathfind3d.NavTile {
+	return pathfind3d.BakeNavTile(coord, tileSize, origin, nil, math.Pi/2)
+}
+
+// tileBounds returns the cell-aligned voxel bounds BakeTile rasterizes for tile coord, and the number of triangles on the settings' layers that overlap them. A count of zero means the tile has no bakeable geometry.
+func (g *Geometry) tileBounds(settings Settings, agent AgentType, coord world3d.ChunkCoord, tileSize float32, origin math3d.Vec3) (math3d.AABB, int, error) {
 	cs, ch := settings.CellSize, settings.CellHeight
 	cs64 := float64(cs)
 	border := (math.Ceil(float64(agent.Radius)/cs64) + 3) * cs64
@@ -90,7 +115,7 @@ func BakeTile(g *Geometry, settings Settings, agent AgentType, coord world3d.Chu
 	padMinZ := float32(math.Floor((tileMinZ-border)/cs64) * cs64)
 	padMaxZ := float32(math.Ceil((tileMaxZ+border)/cs64) * cs64)
 	if !finiteVec(math3d.Vec3{X: padMinX, Y: 0, Z: padMinZ}) || !finiteVec(math3d.Vec3{X: padMaxX, Y: 0, Z: padMaxZ}) {
-		return nil, fmt.Errorf("navbake3d: tile coord %v exceeds finite float32 bounds", coord)
+		return math3d.AABB{}, 0, fmt.Errorf("navbake3d: tile coord %v exceeds finite float32 bounds", coord)
 	}
 
 	minY, maxY := float32(math.Inf(1)), float32(math.Inf(-1))
@@ -111,17 +136,20 @@ func BakeTile(g *Geometry, settings Settings, agent AgentType, coord world3d.Chu
 		hits++
 	}
 	if hits == 0 {
-		return pathfind3d.BakeNavTile(coord, tileSize, origin, nil, math.Pi/2), nil
+		return math3d.AABB{}, 0, nil
 	}
 	if maxY-minY < ch {
 		maxY = minY + ch
 	}
-
-	b := math3d.AABB{
+	return math3d.AABB{
 		Min: math3d.Vec3{X: padMinX, Y: minY, Z: padMinZ},
 		Max: math3d.Vec3{X: padMaxX, Y: maxY, Z: padMaxZ},
-	}
-	m, err := bakeMeshInBounds(g, settings, agent, b)
+	}, hits, nil
+}
+
+// bakeTileInBounds rasterizes the geometry in bounds b, from candidates when non-nil, and returns the tile at coord.
+func bakeTileInBounds(g *Geometry, settings Settings, agent AgentType, coord world3d.ChunkCoord, tileSize float32, origin math3d.Vec3, b math3d.AABB, candidates []int) (*pathfind3d.NavTile, error) {
+	m, err := bakeMeshInBounds(g, settings, agent, b, candidates)
 	if err != nil {
 		return nil, err
 	}
@@ -149,10 +177,11 @@ func bakeMesh(g *Geometry, s Settings, a AgentType) (*Mesh, error) {
 	if n == 0 {
 		return nil, ErrNoGeometry
 	}
-	return bakeMeshInBounds(g, s, a, b)
+	return bakeMeshInBounds(g, s, a, b, nil)
 }
 
-func bakeMeshInBounds(g *Geometry, s Settings, a AgentType, b math3d.AABB) (*Mesh, error) {
+// bakeMeshInBounds runs the pipeline in the bounds b, from the candidate triangles when candidates is non-nil and from the index otherwise.
+func bakeMeshInBounds(g *Geometry, s Settings, a AgentType, b math3d.AABB, candidates []int) (*Mesh, error) {
 	cs, ch := s.CellSize, s.CellHeight
 	// Sizes in cells are checked while they are still floats, since converting a float too large for an int gives a different, meaningless value on each architecture.
 	cells := func(size, cell float32) float64 { return math.Ceil(float64(size / cell)) }
@@ -191,19 +220,26 @@ func bakeMeshInBounds(g *Geometry, s Settings, a AgentType, b math3d.AABB) (*Mes
 		}
 		return areaNull
 	}
-	solid := make([]bool, len(g.layers))
-	candidates := g.trianglesInBounds(b)
-	candidateSet := make([]bool, len(g.layers))
+	if candidates == nil {
+		candidates = g.trianglesInBounds(b)
+	}
+	candidateLimit := 0
+	for _, t := range candidates {
+		candidateLimit = max(candidateLimit, t+1)
+	}
+	candidateSet := make([]bool, candidateLimit)
 	for _, t := range candidates {
 		candidateSet[t] = true
 	}
-	var areas []uint8
+	// A solid whose triangles include a candidate fills its whole range, which may run past the last candidate index, so the solid stores grow to cover it.
+	var selectedSolids [][2]int
+	solidLimit := candidateLimit
 	for _, r := range g.solids {
 		if g.layers[r[0]]&s.LayerMask == 0 {
 			continue
 		}
 		selected := false
-		for t := r[0]; t < r[1]; t++ {
+		for t := r[0]; t < r[1] && t < candidateLimit; t++ {
 			if candidateSet[t] {
 				selected = true
 				break
@@ -212,6 +248,12 @@ func bakeMeshInBounds(g *Geometry, s Settings, a AgentType, b math3d.AABB) (*Mes
 		if !selected {
 			continue
 		}
+		selectedSolids = append(selectedSolids, r)
+		solidLimit = max(solidLimit, r[1])
+	}
+	solid := make([]bool, solidLimit)
+	var areas []uint8
+	for _, r := range selectedSolids {
 		areas = areas[:0]
 		for t := r[0]; t < r[1]; t++ {
 			solid[t] = true

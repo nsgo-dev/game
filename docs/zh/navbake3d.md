@@ -153,6 +153,32 @@ go tool game navmesh scenes/level1.scene.yaml
 
 在 3D 视图模式下，[场景编辑器](editor.md#3d-导航网格烘焙901)提供 **NavMesh** 烘焙面板（`NavMeshPanelView`），可编辑代理半径、身高、可攀爬高度、最大坡度、体素单元尺寸与高度以及输出路径，直接把当前场景烘焙为确定性的 `.navmesh.yaml`（以可撤销步骤更新 `SceneDoc.NavMesh`），并在 3D 视口上开关半透明可行走多边形与边界线叠加层。
 
+## 运行时修改关卡
+
+每个 `Add` 方法都返回一个 `SourceID`，标识它加入的三角形和网格外链接。`Remove(id)` 把一个对象取回并围绕剩余几何体重建三角形存储与空间索引，因此关卡其余部分的烘焙结果与之前完全一致；`Replace(id, build)` 先移除该源，再把 `build` 加入的几何体作为替代源，并返回替代源的 ID。`TilesAffected(id, settings, agent, tileSize, origin)` 返回排序后的瓦片坐标：这些瓦片按 `BakeTile` 的扩展边界会与源的三角形相交。在 `Remove` 或 `Replace` 之前对旧源调用它，在 `Replace` 之后对新源调用它，并重烘焙两者的并集。扩展量就是 `BakeTile` 使用的腐蚀边界，因此贴着瓦片外侧的三角形也会标记该瓦片烘焙会读取的相邻瓦片。
+
+`NavTileRebaker` 把这些瓦片入队，从 `Geometry` 烘焙（在后台工作协程上，或在 `Workers` 为 0 时在 `Update` 内），并在 `Update` 协程上通过 `ReplaceTile` 把每个结果装入 `pathfind3d.TiledNavMesh`，每次 `Update` 受时间 `Budget` 限制。瓦片严格按 `MarkDirty` 入队顺序装入，与工作协程的完成顺序无关，因此同样的修改序列在每次运行中装入同样的瓦片、同样的顺序。
+
+```go
+// 放置一栋建筑：一个源持有它的三角形。
+id := g.AddMesh(model.Triangles, nil, world, 1)
+tiles, err := g.TilesAffected(id, settings, agent, 32, origin)
+if err != nil {
+	return err
+}
+rebaker.MarkDirty(tiles...)
+
+// 再次摧毁它。
+tiles, err = g.TilesAffected(id, settings, agent, 32, origin) // 在 Remove 之前、源还存在时查询
+if err != nil {
+	return err
+}
+g.Remove(id)
+rebaker.MarkDirty(tiles...)
+```
+
+`Remove` 和 `Replace` 会重建三角形存储，耗时与关卡的三角形数量成正比，因此应把同一对象的修改收集起来、在帧之间执行。在其他烘焙仍在运行时标记的瓦片读取的是当时的三角形切片；之后改动涉及的瓦片都要重新标记。
+
 ## 重烘焙的瓦片查询
 
-`Geometry.TriangleIndicesInBounds` 暴露 `BakeTile` 使用的确定性排序候选查询。重烘焙调度器可以只检查与瓦片扩展边界相交的几何体，加入受影响的瓦片队列，并且返回的索引不会被后续查询修改。
+`Geometry.TriangleIndicesInBounds` 暴露 `BakeTile` 使用的确定性排序候选查询。重烘焙调度器可以只检查与瓦片扩展边界相交的几何体，加入受影响的瓦片队列，并且返回的索引不会被后续查询修改。索引在三角形加入时按 32 单位的 XZ 网格单元建立，因此在一百万个无关三角形的关卡里烘焙一个 32 米瓦片，开销与单独烘焙该瓦片相近；基准门禁用 `BenchmarkBakeTileIndexed` 守住这一点。

@@ -146,7 +146,7 @@ func TestSceneFileRampSecondFloorAndWallRadius(t *testing.T) {
 	}
 
 	var g navbake3d.Geometry
-	if err := g.AddSceneFile(doc, nil); err != nil {
+	if _, err := g.AddSceneFile(doc, nil); err != nil {
 		t.Fatalf("AddSceneFile: %v", err)
 	}
 
@@ -232,16 +232,16 @@ func TestSceneFilePrimitivesModelNodeAndModelMesh(t *testing.T) {
 	// Verify all 5 built-in primitives work and an unknown primitive returns an error.
 	var g navbake3d.Geometry
 	g.AddPrimitive(sceneformat.MeshPlane, math3d.TRS(v3(5, 0, 5), math3d.QuatIdentity(), v3(10, 1, 10)), 1)
-	if err := g.AddPrimitive(sceneformat.MeshSphere, math3d.TRS(v3(3, 0.5, 3), math3d.QuatIdentity(), v3(1.5, 1.5, 1.5)), 1); err != nil {
+	if _, err := g.AddPrimitive(sceneformat.MeshSphere, math3d.TRS(v3(3, 0.5, 3), math3d.QuatIdentity(), v3(1.5, 1.5, 1.5)), 1); err != nil {
 		t.Fatalf("AddPrimitive(sphere): %v", err)
 	}
-	if err := g.AddPrimitive(sceneformat.MeshCylinder, math3d.TRS(v3(7, 1, 3), math3d.QuatIdentity(), v3(1.4, 2, 1.4)), 1); err != nil {
+	if _, err := g.AddPrimitive(sceneformat.MeshCylinder, math3d.TRS(v3(7, 1, 3), math3d.QuatIdentity(), v3(1.4, 2, 1.4)), 1); err != nil {
 		t.Fatalf("AddPrimitive(cylinder): %v", err)
 	}
-	if err := g.AddPrimitive(sceneformat.MeshCapsule, math3d.TRS(v3(5, 1, 7), math3d.QuatIdentity(), v3(1.2, 1.2, 1.2)), 1); err != nil {
+	if _, err := g.AddPrimitive(sceneformat.MeshCapsule, math3d.TRS(v3(5, 1, 7), math3d.QuatIdentity(), v3(1.2, 1.2, 1.2)), 1); err != nil {
 		t.Fatalf("AddPrimitive(capsule): %v", err)
 	}
-	if err := g.AddPrimitive("pyramid", math3d.Mat4Identity(), 1); err == nil {
+	if _, err := g.AddPrimitive("pyramid", math3d.Mat4Identity(), 1); err == nil {
 		t.Fatal("expected error for unknown primitive")
 	}
 	nm := bakeSmall(t, &g)
@@ -273,7 +273,7 @@ func TestSceneFilePrimitivesModelNodeAndModelMesh(t *testing.T) {
 		}},
 	}
 	var gm navbake3d.Geometry
-	if err := gm.AddSceneFile(docMesh, fsys); err != nil {
+	if _, err := gm.AddSceneFile(docMesh, fsys); err != nil {
 		t.Fatalf("AddSceneFile(ModelMesh): %v", err)
 	}
 	if gm.TriangleCount() != 2 {
@@ -293,7 +293,7 @@ func TestSceneFilePrimitivesModelNodeAndModelMesh(t *testing.T) {
 		}},
 	}
 	var gn navbake3d.Geometry
-	if err := gn.AddSceneFile(docNode, fsys); err != nil {
+	if _, err := gn.AddSceneFile(docNode, fsys); err != nil {
 		t.Fatalf("AddSceneFile(ModelNode): %v", err)
 	}
 	if gn.TriangleCount() != 2 {
@@ -329,7 +329,7 @@ layers:
 	}
 
 	var gt navbake3d.Geometry
-	if err := gt.AddTerrainFile(fsys, "terrain/hill.terrain.yaml", 1); err != nil {
+	if _, err := gt.AddTerrainFile(fsys, "terrain/hill.terrain.yaml", 1); err != nil {
 		t.Fatalf("AddTerrainFile: %v", err)
 	}
 	if gt.TriangleCount() == 0 {
@@ -356,7 +356,7 @@ boxes:
 		"levels/dungeon.gridmap.yaml": &fstest.MapFile{Data: []byte(gridYAML)},
 	}
 	var gg navbake3d.Geometry
-	if err := gg.AddGridMapFile(gfs, "levels/dungeon.gridmap.yaml", 1); err != nil {
+	if _, err := gg.AddGridMapFile(gfs, "levels/dungeon.gridmap.yaml", 1); err != nil {
 		t.Fatalf("AddGridMapFile: %v", err)
 	}
 	if gg.TriangleCount() == 0 {
@@ -539,7 +539,7 @@ func TestAddSceneFileSkipsMovingBodyChildrenAndKeepsNavLinks(t *testing.T) {
 
 	// 1. AddSceneFile skips moving_enemy and its child enemy_shield, while preserving nav_link.
 	var g navbake3d.Geometry
-	if err := g.AddSceneFile(doc, nil); err != nil {
+	if _, err := g.AddSceneFile(doc, nil); err != nil {
 		t.Fatalf("AddSceneFile: %v", err)
 	}
 	file, err := navbake3d.Bake(&g, navbake3d.Settings{CellSize: 0.25, CellHeight: 0.1}, []navbake3d.AgentType{{Name: "default", Radius: 0.4}})
@@ -562,7 +562,7 @@ func TestAddSceneFileSkipsMovingBodyChildrenAndKeepsNavLinks(t *testing.T) {
 		t.Fatalf("BuildNodes3D: %v", err)
 	}
 	var g2 navbake3d.Geometry
-	if err := g2.AddScene(s, navbake3d.LayerAll, navbake3d.SceneMeshes(nil)); err != nil {
+	if _, err := g2.AddScene(s, navbake3d.LayerAll, navbake3d.SceneMeshes(nil)); err != nil {
 		t.Fatalf("AddScene(SceneMeshes): %v", err)
 	}
 	// Only the floor box (12 triangles) should be baked; enemy_shield must be excluded.

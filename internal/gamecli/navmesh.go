@@ -66,7 +66,7 @@ func defineNavmesh(a *app, fs *flag.FlagSet) func() error {
 			out = filepath.Join(dir, filepath.FromSlash(resolved.NavMesh))
 		}
 		var g navbake3d.Geometry
-		if err := g.AddSceneFile(resolved, fsys); err != nil {
+		if _, err := g.AddSceneFile(resolved, fsys); err != nil {
 			return fmt.Errorf("%s: %w", scenePath, err)
 		}
 		f, err := navbake3d.Bake(&g, settings, agents)

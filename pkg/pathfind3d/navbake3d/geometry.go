@@ -36,6 +36,12 @@ type Geometry struct {
 	solids [][2]int
 	// links are point-to-point off-mesh links carried into every baked Mesh.
 	links []OffMeshLink
+	// sources records the triangles and links each Add call added, in call order, so Remove and Replace can take one object's geometry back out.
+	sources []geometrySource
+	// nextSource is the last SourceID handed out, and sourceDepth counts the Add methods whose appends one open source collects.
+	nextSource  SourceID
+	sourceDepth int
+	sourceOpen  SourceID
 }
 
 const (
@@ -64,19 +70,22 @@ func geometryCellRange(bmin, bmax math3d.Vec3) (lo, hi [2]int64, n int64) {
 	return lo, hi, w * d
 }
 
-// AddOffMeshLink registers a point-to-point off-mesh connection to be stored on every Mesh baked from g.
+// AddOffMeshLink registers a point-to-point off-mesh connection to be stored on every Mesh baked from g, and returns the source that holds it.
 // Links with non-finite coordinates or negative/non-finite Radius or Cost are skipped.
-func (g *Geometry) AddOffMeshLink(link OffMeshLink) {
+func (g *Geometry) AddOffMeshLink(link OffMeshLink) SourceID {
 	if g == nil {
-		return
+		return 0
 	}
+	id, triStart, linkStart, outer := g.beginSource()
+	defer g.endSource(id, triStart, linkStart, outer)
 	if !finiteVec(link.Start.Vec3()) || !finiteVec(link.End.Vec3()) {
-		return
+		return id
 	}
 	if !finite32(link.Radius) || link.Radius < 0 || !finite32(link.Cost) || link.Cost < 0 {
-		return
+		return id
 	}
 	g.links = append(g.links, link)
+	return id
 }
 
 // OffMeshLinks returns a copy of all off-mesh links added to g in insertion order.
@@ -97,8 +106,19 @@ func (g *Geometry) TriangleCount() int {
 	return len(g.layers)
 }
 
-// AddTriangle adds the triangle (a, b, c) on layer, skipping a degenerate one or one with a non-finite coordinate. A layer of 0 counts as every layer.
-func (g *Geometry) AddTriangle(a, b, c math3d.Vec3, layer uint32) {
+// AddTriangle adds the triangle (a, b, c) on layer, skipping a degenerate one or one with a non-finite coordinate, and returns the source that holds it. A layer of 0 counts as every layer.
+func (g *Geometry) AddTriangle(a, b, c math3d.Vec3, layer uint32) SourceID {
+	if g == nil {
+		return 0
+	}
+	id, triStart, linkStart, outer := g.beginSource()
+	defer g.endSource(id, triStart, linkStart, outer)
+	g.addTriangle(a, b, c, layer)
+	return id
+}
+
+// addTriangle appends the triangle (a, b, c) on layer without starting a source.
+func (g *Geometry) addTriangle(a, b, c math3d.Vec3, layer uint32) {
 	if !finiteVec(a) || !finiteVec(b) || !finiteVec(c) {
 		return
 	}
@@ -112,24 +132,10 @@ func (g *Geometry) AddTriangle(a, b, c math3d.Vec3, layer uint32) {
 	g.layers = append(g.layers, layer)
 	minv, maxv := a.Min(b).Min(c), a.Max(b).Max(c)
 	g.triBounds = append(g.triBounds, math3d.AABB{Min: minv, Max: maxv})
-	idx := len(g.layers) - 1
-	lo, hi, n := geometryCellRange(minv, maxv)
-	if n > geometryIndexMaxCells {
-		g.large = append(g.large, idx)
-		return
-	}
-	if g.grid == nil {
-		g.grid = make(map[geometryCell][]int)
-	}
-	for x := lo[0]; x <= hi[0]; x++ {
-		for z := lo[1]; z <= hi[1]; z++ {
-			k := geometryCell{X: int32(x), Z: int32(z)}
-			g.grid[k] = append(g.grid[k], idx)
-		}
-	}
+	g.indexTriangle(len(g.layers) - 1)
 }
 
-// trianglesInBounds returns, in ascending order, the indices of the triangles whose bounds intersect b.
+// trianglesInBounds returns, in ascending order and deduplicated, the indices of the triangles whose bounds intersect b.
 func (g *Geometry) trianglesInBounds(b math3d.AABB) []int {
 	if g == nil || len(g.layers) == 0 {
 		return nil
@@ -145,15 +151,12 @@ func (g *Geometry) trianglesInBounds(b math3d.AABB) []int {
 		}
 		return out
 	}
-	seen := make([]bool, len(g.layers))
 	for x := lo[0]; x <= hi[0]; x++ {
 		for z := lo[1]; z <= hi[1]; z++ {
 			for _, i := range g.grid[geometryCell{X: int32(x), Z: int32(z)}] {
-				if seen[i] || !g.triBounds[i].Intersects(b) {
-					continue
+				if g.triBounds[i].Intersects(b) {
+					out = append(out, i)
 				}
-				seen[i] = true
-				out = append(out, i)
 			}
 		}
 	}
@@ -163,7 +166,7 @@ func (g *Geometry) trianglesInBounds(b math3d.AABB) []int {
 		}
 	}
 	slices.Sort(out)
-	return out
+	return slices.Compact(out)
 }
 
 // TriangleIndicesInBounds returns the sorted triangle indices whose XZ and Y
@@ -178,8 +181,13 @@ func finiteVec(v math3d.Vec3) bool {
 		!math.IsInf(float64(v.X), 0) && !math.IsInf(float64(v.Y), 0) && !math.IsInf(float64(v.Z), 0)
 }
 
-// AddMesh adds the indexed triangle list positions and indices, transformed by world, on layer. Nil indices take the positions three at a time. A world matrix that mirrors (negative determinant) flips the triangles' winding back, as glTF requires.
-func (g *Geometry) AddMesh(positions []math3d.Vec3, indices []uint32, world math3d.Mat4, layer uint32) {
+// AddMesh adds the indexed triangle list positions and indices, transformed by world, on layer, and returns the source that holds them. Nil indices take the positions three at a time. A world matrix that mirrors (negative determinant) flips the triangles' winding back, as glTF requires.
+func (g *Geometry) AddMesh(positions []math3d.Vec3, indices []uint32, world math3d.Mat4, layer uint32) SourceID {
+	if g == nil {
+		return 0
+	}
+	id, triStart, linkStart, outer := g.beginSource()
+	defer g.endSource(id, triStart, linkStart, outer)
 	flip := world.Det() < 0
 	add := func(ia, ib, ic int) {
 		if ia >= len(positions) || ib >= len(positions) || ic >= len(positions) {
@@ -191,66 +199,89 @@ func (g *Geometry) AddMesh(positions []math3d.Vec3, indices []uint32, world math
 		if flip {
 			b, c = c, b
 		}
-		g.AddTriangle(a, b, c, layer)
+		g.addTriangle(a, b, c, layer)
 	}
 	if indices == nil {
 		for i := 0; i+2 < len(positions); i += 3 {
 			add(i, i+1, i+2)
 		}
-		return
+		return id
 	}
 	for i := 0; i+2 < len(indices); i += 3 {
 		add(int(indices[i]), int(indices[i+1]), int(indices[i+2]))
 	}
+	return id
 }
 
-// AddHeightmap adds the terrain h, triangulated as its own BuildMesh does, on layer.
-func (g *Geometry) AddHeightmap(h *world3d.Heightmap, layer uint32) {
+// AddHeightmap adds the terrain h, triangulated as its own BuildMesh does, on layer, and returns the source that holds it.
+func (g *Geometry) AddHeightmap(h *world3d.Heightmap, layer uint32) SourceID {
+	if g == nil {
+		return 0
+	}
+	id, triStart, linkStart, outer := g.beginSource()
+	defer g.endSource(id, triStart, linkStart, outer)
 	if h == nil || h.Cols < 2 || h.Rows < 2 {
-		return
+		return id
 	}
 	m := h.BuildMesh(0, 0, h.Cols-1, h.Rows-1)
 	g.AddMesh(m.Positions, m.Indices, math3d.Mat4Identity(), layer)
+	return id
 }
 
-// AddTerrainFile loads the versioned YAML terrain definition at name in fsys (world3d.LoadTerrainFS) and adds its heightmap on layer.
-func (g *Geometry) AddTerrainFile(fsys fs.FS, name string, layer uint32) error {
+// AddTerrainFile loads the versioned YAML terrain definition at name in fsys (world3d.LoadTerrainFS) and adds its heightmap on layer, returning the source that holds it.
+func (g *Geometry) AddTerrainFile(fsys fs.FS, name string, layer uint32) (SourceID, error) {
+	if g == nil {
+		return 0, nil
+	}
+	id, triStart, linkStart, outer := g.beginSource()
+	defer g.endSource(id, triStart, linkStart, outer)
 	if fsys == nil {
-		return errors.New("navbake3d: no file system to load terrain from")
+		return id, errors.New("navbake3d: no file system to load terrain from")
 	}
 	hm, _, err := world3d.LoadTerrainFS(fsys, name)
 	if err != nil {
-		return err
+		return id, err
 	}
 	g.AddHeightmap(hm, layer)
-	return nil
+	return id, nil
 }
 
-// AddGridMap adds the collider boxes of every occupied cell of gm, on layer, each baked as a solid. A tile without ColliderBoxes adds nothing, so a GridMap's floors and walls need collider boxes to be baked.
-func (g *Geometry) AddGridMap(gm *world3d.GridMap, layer uint32) {
+// AddGridMap adds the collider boxes of every occupied cell of gm, on layer, each baked as a solid, and returns the source that holds them. A tile without ColliderBoxes adds nothing, so a GridMap's floors and walls need collider boxes to be baked.
+func (g *Geometry) AddGridMap(gm *world3d.GridMap, layer uint32) SourceID {
+	if g == nil {
+		return 0
+	}
+	id, triStart, linkStart, outer := g.beginSource()
+	defer g.endSource(id, triStart, linkStart, outer)
 	if gm == nil {
-		return
+		return id
 	}
 	bounds := gm.Bounds()
 	if bounds.Empty() {
-		return
+		return id
 	}
 	for _, b := range gm.CollisionBoxesIn(bounds) {
 		g.addBox(b.Center(), b.HalfExtents(), math3d.QuatIdentity(), layer)
 	}
+	return id
 }
 
-// AddGridMapFile loads the versioned YAML 3D grid map at name in fsys (world3d.LoadGridMapFS) and adds its occupied cells' collider boxes on layer.
-func (g *Geometry) AddGridMapFile(fsys fs.FS, name string, layer uint32) error {
+// AddGridMapFile loads the versioned YAML 3D grid map at name in fsys (world3d.LoadGridMapFS) and adds its occupied cells' collider boxes on layer, returning the source that holds them.
+func (g *Geometry) AddGridMapFile(fsys fs.FS, name string, layer uint32) (SourceID, error) {
+	if g == nil {
+		return 0, nil
+	}
+	id, triStart, linkStart, outer := g.beginSource()
+	defer g.endSource(id, triStart, linkStart, outer)
 	if fsys == nil {
-		return errors.New("navbake3d: no file system to load grid map from")
+		return id, errors.New("navbake3d: no file system to load grid map from")
 	}
 	gm, _, err := world3d.LoadGridMapFS(fsys, name)
 	if err != nil {
-		return err
+		return id, err
 	}
 	g.AddGridMap(gm, layer)
-	return nil
+	return id, nil
 }
 
 // boxFaces are the corners of each face of a unit box, counter-clockwise seen from outside, as signs of the half extents.
@@ -281,15 +312,20 @@ func (g *Geometry) addBox(c, e math3d.Vec3, rot math3d.Quat, layer uint32) {
 			local := math3d.Vec3{X: s[0] * e.X, Y: s[1] * e.Y, Z: s[2] * e.Z}
 			p[i] = rot.RotateVec3(local).Add(c)
 		}
-		g.AddTriangle(p[0], p[1], p[2], layer)
-		g.AddTriangle(p[0], p[2], p[3], layer)
+		g.addTriangle(p[0], p[1], p[2], layer)
+		g.addTriangle(p[0], p[2], p[3], layer)
 	}
 }
 
-// AddPhysicsWorld adds the static bodies, triangle meshes, heightfields and voxel colliders of w whose collision layers share a bit with mask. A collider's layer of 0 counts as every layer, as in physics3d. Boxes add their 12 triangles, and spheres and capsules a faceted approximation of their surface, each baked as a solid that fills the space inside it; every solid voxel of a voxel collider whose grid implements physics3d.VoxelBoundsGrid adds a solid box, and a grid that does not report its bounds adds nothing; dynamic and kinematic bodies and triggers are not level geometry and add nothing.
-func (g *Geometry) AddPhysicsWorld(w *physics3d.World, mask uint32) {
+// AddPhysicsWorld adds the static bodies, triangle meshes, heightfields and voxel colliders of w whose collision layers share a bit with mask, and returns the source that holds them. A collider's layer of 0 counts as every layer, as in physics3d. Boxes add their 12 triangles, and spheres and capsules a faceted approximation of their surface, each baked as a solid that fills the space inside it; every solid voxel of a voxel collider whose grid implements physics3d.VoxelBoundsGrid adds a solid box, and a grid that does not report its bounds adds nothing; dynamic and kinematic bodies and triggers are not level geometry and add nothing.
+func (g *Geometry) AddPhysicsWorld(w *physics3d.World, mask uint32) SourceID {
+	if g == nil {
+		return 0
+	}
+	id, triStart, linkStart, outer := g.beginSource()
+	defer g.endSource(id, triStart, linkStart, outer)
 	if w == nil {
-		return
+		return id
 	}
 	pick := func(layer physics3d.LayerMask) (uint32, bool) {
 		l := uint32(layer)
@@ -345,6 +381,7 @@ func (g *Geometry) AddPhysicsWorld(w *physics3d.World, mask uint32) {
 			g.addBox(vec(b.Center), vec(b.HalfExtents), math3d.QuatIdentity(), layer)
 		})
 	}
+	return id
 }
 
 func vec(v physics3d.Vec3) math3d.Vec3 { return math3d.Vec3{X: v.X, Y: v.Y, Z: v.Z} }
@@ -390,7 +427,7 @@ func (g *Geometry) addCapsule(a, b math3d.Vec3, r float32, layer uint32) {
 	}
 	defer g.endSolid(g.beginSolid())
 	for i := 0; i+2 < len(tris); i += 3 {
-		g.AddTriangle(tris[i], tris[i+1], tris[i+2], layer)
+		g.addTriangle(tris[i], tris[i+1], tris[i+2], layer)
 	}
 }
 
@@ -501,23 +538,33 @@ func cylinderTriangles(r, h float32) []math3d.Vec3 {
 	return out
 }
 
-// AddPrimitive adds the built-in 3D primitive named name (one of sceneformat.MeshPrimitives: "box", "plane", "sphere", "capsule", or "cylinder") transformed by world on layer. Closed primitives are baked as solids; "plane" is baked as a surface.
-func (g *Geometry) AddPrimitive(name string, world math3d.Mat4, layer uint32) error {
+// AddPrimitive adds the built-in 3D primitive named name (one of sceneformat.MeshPrimitives: "box", "plane", "sphere", "capsule", or "cylinder") transformed by world on layer, and returns the source that holds it. Closed primitives are baked as solids; "plane" is baked as a surface.
+func (g *Geometry) AddPrimitive(name string, world math3d.Mat4, layer uint32) (SourceID, error) {
+	if g == nil {
+		return 0, nil
+	}
+	id, triStart, linkStart, outer := g.beginSource()
+	defer g.endSource(id, triStart, linkStart, outer)
 	tris, solid, err := primitiveMeshTriangles(name)
 	if err != nil {
-		return err
+		return id, err
 	}
 	if solid {
 		defer g.endSolid(g.beginSolid())
 	}
 	g.AddMesh(tris, nil, world, layer)
-	return nil
+	return id, nil
 }
 
-// AddGLTF adds the triangles of every mesh in doc's default scene (its first scene when it names none, or every node without a parent when it has no scenes), each at its node's world transform and then at world, on layer. Point and line primitives add nothing; skins and morph targets are left at their bind pose.
-func (g *Geometry) AddGLTF(doc *gltf.Document, world math3d.Mat4, layer uint32) {
+// AddGLTF adds the triangles of every mesh in doc's default scene (its first scene when it names none, or every node without a parent when it has no scenes), each at its node's world transform and then at world, on layer, and returns the source that holds them. Point and line primitives add nothing; skins and morph targets are left at their bind pose.
+func (g *Geometry) AddGLTF(doc *gltf.Document, world math3d.Mat4, layer uint32) SourceID {
+	if g == nil {
+		return 0
+	}
+	id, triStart, linkStart, outer := g.beginSource()
+	defer g.endSource(id, triStart, linkStart, outer)
 	if doc == nil {
-		return
+		return id
 	}
 	forEachGLTFMesh(doc, func(node *gltf.Node) {
 		m := world.Mul(node.WorldMatrix)
@@ -525,6 +572,7 @@ func (g *Geometry) AddGLTF(doc *gltf.Document, world math3d.Mat4, layer uint32) 
 			g.AddMesh(prim.Positions, primitiveTriangles(prim), m, layer)
 		}
 	})
+	return id
 }
 
 // forEachGLTFMesh calls fn for every node with a mesh under the roots AddGLTF bakes, parents before children.
@@ -605,15 +653,23 @@ func primitiveTriangles(prim gltf.Primitive) []uint32 {
 // NodeMesh returns the triangles of a scene3d node in its local space, three vertices per triangle, or nil when the node has no geometry to bake.
 type NodeMesh func(n *scene3d.Node) ([]math3d.Vec3, error)
 
-// AddScene adds the geometry of every enabled node of s, outside the subtree of a disabled node, whose Layer shares a bit with mask, transformed by the node's world matrix and on the node's Layer. mesh gives each node's triangles; nil reads a *scene3d.MeshCollider. A node mesh returns an error, it is returned with the node's name.
-func (g *Geometry) AddScene(s *scene3d.Scene, mask uint32, mesh NodeMesh) error {
+// AddScene adds the geometry of every enabled node of s, outside the subtree of a disabled node, whose Layer shares a bit with mask, transformed by the node's world matrix and on the node's Layer, and returns the source that holds it. mesh gives each node's triangles; nil reads a *scene3d.MeshCollider. A node mesh returns an error, it is returned with the node's name.
+func (g *Geometry) AddScene(s *scene3d.Scene, mask uint32, mesh NodeMesh) (SourceID, error) {
+	if g == nil {
+		return 0, nil
+	}
+	id, triStart, linkStart, outer := g.beginSource()
+	defer g.endSource(id, triStart, linkStart, outer)
 	if s == nil {
-		return nil
+		return id, nil
 	}
 	if mesh == nil {
 		mesh = ColliderMesh
 	}
-	return g.addNode(s.Root(), mask, mesh)
+	if err := g.addNode(s.Root(), mask, mesh); err != nil {
+		return id, err
+	}
+	return id, nil
 }
 
 // addNode adds n and its descendants as AddScene does. It recurses itself rather than using scene3d's Walk, whose callback can only stop the whole traversal, so a disabled node skips its own subtree and nothing after it.
@@ -808,10 +864,15 @@ func SceneMeshes(fsys fs.FS) NodeMesh {
 	}
 }
 
-// AddSceneFile adds the static 3D geometry and authored nav_link off-mesh links of a sceneformat scene: it resolves the scenes doc instances and inherits from fsys, builds the scene's 3D node tree, skips screen-space layers and dynamic or kinematic body3d objects (along with their descendants), adds each remaining object's glTF model (respecting ModelNode and ModelMesh), built-in 3D primitive Mesh, and static non-trigger collider3d shapes on scene3d.LayerDefault, and extracts every nav_link component into the geometry's off-mesh links.
-func (g *Geometry) AddSceneFile(doc *sceneformat.SceneDoc, fsys fs.FS) error {
+// AddSceneFile adds the static 3D geometry and authored nav_link off-mesh links of a sceneformat scene: it resolves the scenes doc instances and inherits from fsys, builds the scene's 3D node tree, skips screen-space layers and dynamic or kinematic body3d objects (along with their descendants), adds each remaining object's glTF model (respecting ModelNode and ModelMesh), built-in 3D primitive Mesh, and static non-trigger collider3d shapes on scene3d.LayerDefault, and extracts every nav_link component into the geometry's off-mesh links. It returns the source that holds the additions, including the ones a failed load added before the error.
+func (g *Geometry) AddSceneFile(doc *sceneformat.SceneDoc, fsys fs.FS) (SourceID, error) {
+	if g == nil {
+		return 0, nil
+	}
+	id, triStart, linkStart, outer := g.beginSource()
+	defer g.endSource(id, triStart, linkStart, outer)
 	if doc == nil {
-		return nil
+		return id, nil
 	}
 	var scenes sceneformat.SceneResolver
 	if fsys != nil {
@@ -819,12 +880,12 @@ func (g *Geometry) AddSceneFile(doc *sceneformat.SceneDoc, fsys fs.FS) error {
 	}
 	resolved, err := sceneformat.Resolve(doc, scenes)
 	if err != nil {
-		return err
+		return id, err
 	}
 	s := scene3d.NewScene()
 	nodes, err := sceneformat.BuildNodes3D(resolved, s.Root())
 	if err != nil {
-		return err
+		return id, err
 	}
 	docs := map[string]*gltf.Document{}
 	loadGLTF := func(p string) (*gltf.Document, error) {
@@ -868,7 +929,7 @@ func (g *Geometry) AddSceneFile(doc *sceneformat.SceneDoc, fsys fs.FS) error {
 					g.AddMesh(tris[:len(tris)-len(tris)%3], nil, worldMat, scene3d.LayerDefault)
 				}
 			} else if o.Mesh != "" {
-				if err := g.AddPrimitive(o.Mesh, worldMat, scene3d.LayerDefault); err != nil {
+				if _, err := g.AddPrimitive(o.Mesh, worldMat, scene3d.LayerDefault); err != nil {
 					return fmt.Errorf("navbake3d: node %q: %w", o.ID, err)
 				}
 			}
@@ -893,12 +954,12 @@ func (g *Geometry) AddSceneFile(doc *sceneformat.SceneDoc, fsys fs.FS) error {
 			continue
 		}
 		if err := walk(l.Objects, math3d.TransformIdentity()); err != nil {
-			return err
+			return id, err
 		}
 	}
 	links, err := sceneformat.ExtractNavLinks3D(resolved)
 	if err != nil {
-		return err
+		return id, err
 	}
 	for _, l := range links {
 		ud, _ := l.UserData.(string)
@@ -914,7 +975,7 @@ func (g *Geometry) AddSceneFile(doc *sceneformat.SceneDoc, fsys fs.FS) error {
 			UserData:      ud,
 		})
 	}
-	return nil
+	return id, nil
 }
 
 // bounds returns the bounding box of the triangles on a layer in mask and how many there are.
