@@ -3,6 +3,7 @@ package scene
 import (
 	"math"
 
+	"github.com/nsgo-dev/game/pkg/sprite"
 	"github.com/nsgo-dev/game/pkg/tilemap"
 	"github.com/nsgo-dev/nsgo/core"
 )
@@ -93,7 +94,7 @@ func (l *Layer) repeatRanges(vb core.Bounds) (minCol, maxCol, minRow, maxRow int
 	return minCol, maxCol, minRow, maxRow, repeatX, repeatY
 }
 
-func (l *Layer) drawWithParallax(d *core.Drawing, cam *tilemap.Camera) {
+func (l *Layer) drawWithParallax(d *core.Drawing, cam *tilemap.Camera, stats *sprite.DrawCounter) {
 	if l.Space == SpaceWorld && cam != nil {
 		pcam := l.parallaxCamera(cam)
 		d.Save()
@@ -102,7 +103,7 @@ func (l *Layer) drawWithParallax(d *core.Drawing, cam *tilemap.Camera) {
 		minCol, maxCol, minRow, maxRow, rx, ry := l.repeatRanges(pcam.VisibleBounds())
 		if !rx && !ry {
 			l.entries = l.buildDrawEntries(l.entries, &pcam, true)
-			l.drawEntries(d, l.entries, &pcam)
+			l.drawEntries(d, l.entries, &pcam, stats)
 			clear(l.entries)
 			clear(l.ysortTiles)
 		} else {
@@ -124,7 +125,7 @@ func (l *Layer) drawWithParallax(d *core.Drawing, cam *tilemap.Camera) {
 						d.Translate(tx, ty)
 					}
 					l.entries = l.buildDrawEntries(l.entries, &tileCam, true)
-					l.drawEntries(d, l.entries, &tileCam)
+					l.drawEntries(d, l.entries, &tileCam, stats)
 					clear(l.entries)
 					clear(l.ysortTiles)
 					if tx != 0 || ty != 0 {
@@ -144,7 +145,7 @@ func (l *Layer) drawWithParallax(d *core.Drawing, cam *tilemap.Camera) {
 		d.Translate(l.OffsetX, l.OffsetY)
 	}
 	l.entries = l.buildDrawEntries(l.entries, nil, true)
-	l.drawEntries(d, l.entries, nil)
+	l.drawEntries(d, l.entries, nil, stats)
 	clear(l.entries)
 	clear(l.ysortTiles)
 	if hasOffset {

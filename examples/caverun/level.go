@@ -346,6 +346,12 @@ func newLevelState(assets *gameAssets, cb levelCallbacks) (*levelState, error) {
 	return l, nil
 }
 
+func (l *levelState) setDrawCounter(c *sprite.DrawCounter) {
+	l.sc.Stats = c
+	l.dustEmitter.Stats = c
+	l.sparkEmitter.Stats = c
+}
+
 // updateDemo advances ambient animations and a gentle camera pan for the title backdrop.
 func (l *levelState) updateDemo(dt time.Duration) {
 	l.elapsed += dt

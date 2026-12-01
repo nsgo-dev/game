@@ -5,6 +5,7 @@ import (
 	"math"
 	"slices"
 
+	"github.com/nsgo-dev/game/pkg/sprite"
 	"github.com/nsgo-dev/nsgo/core"
 )
 
@@ -92,6 +93,9 @@ func SortYSortTiles(tiles []YSortTile) {
 // YSortDrawer batches consecutive unflipped YSortTile values sharing the same tileset and
 // opacity into Drawing.DrawAtlas calls while reusing its internal scratch slices across frames.
 type YSortDrawer struct {
+	// Stats, when not nil, counts atlas submissions, standalone tile draws, and batch-break reasons. Compiled to nothing under -tags release.
+	Stats *sprite.DrawCounter
+
 	ts      *Tileset
 	opacity float32
 	lone    YSortTile
@@ -106,11 +110,18 @@ func (dr *YSortDrawer) Push(d *core.Drawing, t *YSortTile) {
 	}
 	if t.flags != 0 || isTinted(t.tint, t.tinted) {
 		dr.Flush(d)
+		dr.recordSingleTile(t.tint, t.tinted, t.flags)
 		t.Draw(d)
 		return
 	}
-	if len(dr.rects) > 0 && (dr.ts != t.ts || dr.opacity != t.opacity || (len(t.ts.TileImages) > 0 && dr.lone.frameLocalID != t.frameLocalID)) {
-		dr.Flush(d)
+	if len(dr.rects) > 0 {
+		if dr.ts != t.ts || (len(t.ts.TileImages) > 0 && dr.lone.frameLocalID != t.frameLocalID) {
+			dr.recordBreak(sprite.BreakImageChange)
+			dr.Flush(d)
+		} else if dr.opacity != t.opacity {
+			dr.recordBreak(sprite.BreakAlphaChange)
+			dr.Flush(d)
+		}
 	}
 	if len(dr.rects) == 0 {
 		dr.ts = t.ts
@@ -133,8 +144,10 @@ func (dr *YSortDrawer) Push(d *core.Drawing, t *YSortTile) {
 func (dr *YSortDrawer) Flush(d *core.Drawing) {
 	switch {
 	case len(dr.rects) == 1:
+		dr.recordLone()
 		dr.lone.Draw(d)
 	case len(dr.rects) > 1:
+		dr.recordAtlas(len(dr.rects))
 		img := dr.lone.imageSource()
 		if dr.opacity < 1 {
 			d.Save().SetAlpha(dr.opacity).DrawAtlas(img, dr.rects, dr.xforms, nil).Restore()

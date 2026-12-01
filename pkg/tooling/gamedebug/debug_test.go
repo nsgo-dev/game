@@ -548,6 +548,82 @@ func TestOverlayDrawStatsAndResetStats(t *testing.T) {
 	}
 }
 
+func TestOverlayDrawCounterAndBreaks(t *testing.T) {
+	counter := &gamedebug.DrawCounter{}
+	dbg := gamedebug.New(gamedebug.Options{
+		Visible:     true,
+		DrawCounter: counter,
+	})
+	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
+		return core.View{
+			Style:    core.Style{Width: core.Pt(400), Height: core.Pt(300)},
+			Children: []core.Node{dbg.View(cx)},
+		}
+	})
+
+	if !dbg.HasDrawStats() || dbg.DrawCounter() != counter {
+		t.Fatalf("expected DrawCounter attached: has=%v counter=%p", dbg.HasDrawStats(), dbg.DrawCounter())
+	}
+
+	// Clean atlas batch: Draw line shows, breaks line stays hidden.
+	app.Post(func() {
+		counter.Reset()
+		counter.Atlas(100)
+		dbg.RecordFrame(16*time.Millisecond, 2*time.Millisecond, 1*time.Millisecond)
+	})
+	app.Settle()
+
+	wantClean := gamedebug.DrawStats{DrawCalls: 1, Sprites: 100, Batches: 1}
+	if got := dbg.DrawStats(); got != wantClean {
+		t.Fatalf("clean DrawStats() = %+v, want %+v", got, wantClean)
+	}
+	if breaks := dbg.DrawBreaks(); len(breaks) != 0 {
+		t.Fatalf("clean DrawBreaks() = %v, want empty", breaks)
+	}
+	if app.Exists("debug-draw-breaks") {
+		t.Fatal("debug-draw-breaks should stay hidden when no breaks occurred")
+	}
+
+	// Mirrored and lone breaks: overlay formats "breaks: mirror 50, lone 3".
+	app.Post(func() {
+		counter.Reset()
+		for range 50 {
+			counter.Single(sprite.BreakMirror)
+		}
+		for range 3 {
+			counter.Single(sprite.BreakLone)
+		}
+		dbg.RecordFrame(16*time.Millisecond, 2*time.Millisecond, 2*time.Millisecond)
+	})
+	app.Settle()
+
+	if !app.Exists("debug-draw-breaks") {
+		t.Fatal("debug-draw-breaks missing after break reasons recorded")
+	}
+	wantBreaksText := "breaks: mirror 50, lone 3"
+	foundBreaks := false
+	for _, txt := range app.Texts() {
+		if txt == wantBreaksText {
+			foundBreaks = true
+			break
+		}
+	}
+	if !foundBreaks {
+		t.Fatalf("overlay texts %v missing %q", app.Texts(), wantBreaksText)
+	}
+	breaks := dbg.DrawBreaks()
+	if breaks[sprite.BreakMirror] != 50 || breaks[sprite.BreakLone] != 3 || len(breaks) != 2 {
+		t.Fatalf("DrawBreaks() = %v, want mirror=50 lone=3", breaks)
+	}
+
+	// ResetStats resets the attached counter too.
+	app.Post(dbg.ResetStats)
+	app.Settle()
+	if got := dbg.DrawStats(); got != (gamedebug.DrawStats{}) || len(dbg.DrawBreaks()) != 0 {
+		t.Fatalf("after ResetStats: stats=%+v breaks=%v, want zero", got, dbg.DrawBreaks())
+	}
+}
+
 func TestShapesAlignAcrossCameraZoomsAndRotations(t *testing.T) {
 	green := core.RGB(0x22C55E)
 	cyan := core.RGB(0x38BDF8)

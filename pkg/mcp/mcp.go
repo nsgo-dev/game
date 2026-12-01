@@ -171,8 +171,11 @@ type Config struct {
 	// SoundFunc dynamically resolves the active sound.Mixer on each tool call. When non-nil and returning a non-nil mixer, it overrides Sound.
 	SoundFunc func() *sound.Mixer
 
-	// DrawStatsFunc dynamically supplies per-frame draw statistics (draw calls, sprites, batches, triangles, vertices). When nil, performance tools fall back to Overlay.DrawStats() or RenderStatsFunc.
+	// DrawStatsFunc dynamically supplies per-frame draw statistics (draw calls, sprites, batches, triangles, vertices). When nil, performance tools fall back to DrawCounter, Overlay.DrawStats(), or RenderStatsFunc.
 	DrawStatsFunc func() gamedebug.DrawStats
+
+	// DrawCounter supplies live per-frame draw submission counts and batch-break reasons from sprite batches, tilemaps, particle emitters, and scenes. When nil, performance tools fall back to Overlay.DrawCounter().
+	DrawCounter *gamedebug.DrawCounter
 
 	// RenderStatsFunc supplies 3D per-frame render statistics (culling, batching, state switches, geometry and GPU memory). A game using game/render3d returns mcp.PerfRender3DStats(stats) for its latest render3d.RenderStats.
 	RenderStatsFunc func() PerfRender3DStats

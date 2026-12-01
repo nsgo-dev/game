@@ -3,8 +3,10 @@
 package gamedebug
 
 import (
+	"cmp"
 	"fmt"
 	"math"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -427,6 +429,32 @@ func (o *Overlay) Sound() *sound.Mixer {
 	return o.opts.Sound
 }
 
+// DrawCounter returns the DrawCounter attached to the overlay via Options.DrawCounter, or nil.
+func (o *Overlay) DrawCounter() *DrawCounter {
+	if o == nil {
+		return nil
+	}
+	return o.opts.DrawCounter
+}
+
+// DrawBreaks returns a snapshot of non-zero batch-break reasons recorded on Options.DrawCounter, or nil when no counter is attached or no breaks occurred.
+func (o *Overlay) DrawBreaks() map[string]int {
+	if o == nil || o.opts.DrawCounter == nil || len(o.opts.DrawCounter.Reasons) == 0 {
+		return nil
+	}
+	var out map[string]int
+	for reason, count := range o.opts.DrawCounter.Reasons {
+		if count <= 0 {
+			continue
+		}
+		if out == nil {
+			out = make(map[string]int, len(o.opts.DrawCounter.Reasons))
+		}
+		out[reason] = count
+	}
+	return out
+}
+
 // SetDrawStats updates the overlay's pushed per-frame draw statistics and refreshes the visible overlay. It is used when Options.DrawStats is nil.
 func (o *Overlay) SetDrawStats(s DrawStats) {
 	if o == nil {
@@ -442,7 +470,7 @@ func (o *Overlay) SetDrawStats(s DrawStats) {
 	}
 }
 
-// DrawStats returns the current per-frame draw statistics from Options.DrawStats if configured, or the most recent SetDrawStats value.
+// DrawStats returns the current per-frame draw statistics from Options.DrawStats if configured, otherwise from Options.DrawCounter if configured, or the most recent SetDrawStats value.
 func (o *Overlay) DrawStats() DrawStats {
 	if o == nil {
 		return DrawStats{}
@@ -450,18 +478,25 @@ func (o *Overlay) DrawStats() DrawStats {
 	if o.opts.DrawStats != nil {
 		return o.opts.DrawStats()
 	}
+	if c := o.opts.DrawCounter; c != nil {
+		return DrawStats{
+			DrawCalls: c.DrawCalls(),
+			Sprites:   c.Sprites(),
+			Batches:   c.Batches(),
+		}
+	}
 	return o.drawStats
 }
 
-// HasDrawStats reports whether draw statistics have been configured via Options.DrawStats or pushed via SetDrawStats.
+// HasDrawStats reports whether draw statistics have been configured via Options.DrawStats, Options.DrawCounter, or pushed via SetDrawStats.
 func (o *Overlay) HasDrawStats() bool {
 	if o == nil {
 		return false
 	}
-	return o.opts.DrawStats != nil || o.hasDrawStats
+	return o.opts.DrawStats != nil || o.opts.DrawCounter != nil || o.hasDrawStats
 }
 
-// ResetStats clears the overlay's recorded frame timings and pushed draw statistics and refreshes the visible overlay.
+// ResetStats clears the overlay's recorded frame timings, pushed draw statistics, and attached DrawCounter, and refreshes the visible overlay.
 func (o *Overlay) ResetStats() {
 	if o == nil {
 		return
@@ -469,6 +504,9 @@ func (o *Overlay) ResetStats() {
 	o.stats.Reset()
 	o.drawStats = DrawStats{}
 	o.hasDrawStats = false
+	if o.opts.DrawCounter != nil {
+		o.opts.DrawCounter.Reset()
+	}
 	o.pendingCause = ""
 	if o.visible {
 		o.frameTick++
@@ -610,6 +648,12 @@ var (
 		FontSize:    11,
 		FontVariant: core.FontTabularNums,
 		Color:       core.RGB(0xE879F9),
+	}
+	breakTextStyle = core.Style{
+		FontFamily:  core.FontMonospace,
+		FontSize:    11,
+		FontVariant: core.FontTabularNums,
+		Color:       core.RGB(0xFBBF24),
 	}
 	loopControlsStyle = core.Style{
 		Gap: 4,
@@ -867,12 +911,56 @@ func (o *Overlay) drawStatsView() core.Node {
 						if ds.Triangles > 0 || ds.Vertices > 0 {
 							line += fmt.Sprintf(" · %d tris · %d verts", ds.Triangles, ds.Vertices)
 						}
-						return core.Text{Content: line, Style: layerLabelStyle}
+						breaksLine := formatDrawBreaks(o.opts.DrawCounter)
+						if breaksLine == "" {
+							return core.Text{Content: line, Style: layerLabelStyle}
+						}
+						return core.Group([]core.Node{
+							core.Text{Content: line, Style: layerLabelStyle},
+							core.Text{TestID: "debug-draw-breaks", Content: breaksLine, Style: breakTextStyle},
+						})
 					}),
 				},
 			}
 		},
 	}
+}
+
+type drawBreakItem struct {
+	reason string
+	count  int
+}
+
+func formatDrawBreaks(c *DrawCounter) string {
+	if c == nil || len(c.Reasons) == 0 {
+		return ""
+	}
+	items := make([]drawBreakItem, 0, len(c.Reasons))
+	for reason, count := range c.Reasons {
+		if count > 0 {
+			items = append(items, drawBreakItem{reason: reason, count: count})
+		}
+	}
+	if len(items) == 0 {
+		return ""
+	}
+	slices.SortFunc(items, func(a, b drawBreakItem) int {
+		if c := cmp.Compare(b.count, a.count); c != 0 {
+			return c
+		}
+		return cmp.Compare(a.reason, b.reason)
+	})
+	var b strings.Builder
+	b.WriteString("breaks: ")
+	for i, it := range items {
+		if i > 0 {
+			b.WriteString(", ")
+		}
+		b.WriteString(it.reason)
+		b.WriteByte(' ')
+		b.WriteString(strconv.Itoa(it.count))
+	}
+	return b.String()
 }
 
 func (o *Overlay) profilerScopesView() core.Node {

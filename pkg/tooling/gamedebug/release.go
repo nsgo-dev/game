@@ -83,6 +83,12 @@ func (*Overlay) GC() *GCMonitor { return &releaseGCMonitor }
 // Sound returns nil in release builds.
 func (*Overlay) Sound() *sound.Mixer { return nil }
 
+// DrawCounter always returns nil in release builds.
+func (*Overlay) DrawCounter() *DrawCounter { return nil }
+
+// DrawBreaks always returns nil in release builds.
+func (*Overlay) DrawBreaks() map[string]int { return nil }
+
 // SetDrawStats is a no-op in release builds.
 func (*Overlay) SetDrawStats(DrawStats) {}
 

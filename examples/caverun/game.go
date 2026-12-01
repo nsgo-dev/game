@@ -62,9 +62,10 @@ type caveRun struct {
 
 	loop game.Loop
 	// debug is the development overlay and console, F3 toggles it and release builds compile it out.
-	debug   *gamedebug.Overlay
-	scenes  *scene.Manager
-	actions *input.Actions
+	debug       *gamedebug.Overlay
+	drawCounter gamedebug.DrawCounter
+	scenes      *scene.Manager
+	actions     *input.Actions
 	// touch is the on-screen d-pad and jump button, which drive the same left, right and jump actions as the keyboard and controllers.
 	touch *input.TouchControls
 	level *levelState
@@ -178,9 +179,12 @@ func newCaveRun(cx *core.Scope) (*caveRun, error) {
 		Update: g.update,
 		Draw:   g.onLoopDraw,
 	}
-	// The development overlay times the loop, toggles with F3, and with a wrapped loop binds pause, step and time scale keys and the matching console commands. Release builds compile all of it out.
+	// The development overlay times the loop, toggles with F3, shows automatic draw/break counts, and with a wrapped loop binds pause, step and time scale keys and the matching console commands. Release builds compile all of it out.
 	debugConsole := gamedebug.NewConsole()
-	g.debug = gamedebug.New(gamedebug.Options{Console: debugConsole})
+	g.debug = gamedebug.New(gamedebug.Options{
+		Console:     debugConsole,
+		DrawCounter: &g.drawCounter,
+	})
 	g.debug.WrapLoop(&g.loop)
 
 	g.initSettings(cx)
@@ -277,6 +281,7 @@ func (g *caveRun) resetLevel() error {
 		return err
 	}
 	lvl.setSwarm(g.swarm.GetUntracked())
+	lvl.setDrawCounter(&g.drawCounter)
 	g.level = lvl
 	g.syncLevelAccessibility()
 	g.syncHUD()
@@ -497,6 +502,7 @@ func (g *caveRun) effectiveViewport(size core.Size) screen.Viewport {
 func (g *caveRun) drawCanvas(d *core.Drawing, size core.Size) {
 	// Subscribe canvas redraws to the fixed-step game loop frames.
 	_ = g.frameTick.Get()
+	g.drawCounter.Reset()
 	vp := g.effectiveViewport(size)
 	vp.Draw(d, size, func(d *core.Drawing, vsize core.Size) {
 		// Nearest-neighbor sampling keeps pixel-art tiles, sprites and bitmap text sharp at both integer and fractional scales, and avoids atlas edge bleeding.

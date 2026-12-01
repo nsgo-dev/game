@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/nsgo-dev/game/pkg/gametest"
+	"github.com/nsgo-dev/game/pkg/tooling/gamedebug"
 	"github.com/nsgo-dev/nsgo/core"
 	"github.com/nsgo-dev/nsgo/nsgotest"
 )
@@ -278,6 +279,31 @@ func TestHUDControlsPauseRestartAndInput(t *testing.T) {
 	}
 	if got := app.Find("hud-score").Text; got != "SCORE 000000" {
 		t.Fatalf("hud-score after restart = %q, want SCORE 000000", got)
+	}
+}
+
+func TestDebugOverlayReportsDrawStats(t *testing.T) {
+	if !gamedebug.Enabled() {
+		t.Skip("release builds strip the debug overlay")
+	}
+	var gc *GameController
+	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
+		var node core.Node
+		gc, node = NewGameView(cx, 1337)
+		return node
+	}, nsgotest.Size(960, 540), nsgotest.ManualFrames())
+
+	app.Advance(200 * time.Millisecond)
+	if app.Exists("debug-overlay") {
+		t.Fatal("debug overlay started visible, want hidden until F3")
+	}
+	app.Key("F3")
+	app.Advance(50 * time.Millisecond)
+	app.Find("debug-overlay")
+	app.Find("debug-draw-stats")
+	ds := gc.Debug.DrawStats()
+	if ds.DrawCalls == 0 || ds.Sprites == 0 {
+		t.Fatalf("Starburst DrawStats() = %+v, want non-zero DrawCalls and Sprites", ds)
 	}
 }
 

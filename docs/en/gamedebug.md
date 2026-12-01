@@ -117,20 +117,29 @@ overlay.DrawFighterBoxes(d, p1, core.RGB(0x38bdf8), core.RGB(0xef4444))
 
 ## Draw statistics
 
-Report each frame's draw submissions in either of two ways, and the overlay shows them as a `Draw: N calls · N sprites · N batches` line, followed by `· N tris · N verts` once either count is non-zero:
+Report each frame's draw submissions automatically with a `gamedebug.DrawCounter`, or manually via `Options.DrawStats` / `SetDrawStats`. The overlay shows them as a `Draw: N calls · N sprites · N batches` line, followed by `· N tris · N verts` once either count is non-zero; when a `DrawCounter` records batch breaks, a second `breaks: mirror 50, lone 3` line lists the reasons sorted by count:
 
-1. **Pull via `Options.DrawStats`**: a `func() gamedebug.DrawStats` called whenever the overlay refreshes.
-2. **Push via `overlay.SetDrawStats(stats)`**: used when `Options.DrawStats` is nil; call it once per frame after drawing.
+1. **Automatic via `Options.DrawCounter`** (zero-allocation steady state, compiled to no-ops under `-tags release`): create a `gamedebug.DrawCounter` (an alias for `sprite.DrawCounter`), attach it to `sprite.Batch.Stats`, `tilemap.Tilemap.Stats`, `particles.Emitter.Stats`, or `scene.Scene.Stats` (which propagates to its tilemaps, sprite batches, and Y-sorted tiles), call `counter.Reset()` once at the start of each frame's draw callback, and pass `DrawCounter: &counter` to `gamedebug.Options`. Starburst and Cave Run wire this in development builds.
+2. **Pull via `Options.DrawStats`**: a `func() gamedebug.DrawStats` called whenever the overlay refreshes.
+3. **Push via `overlay.SetDrawStats(stats)`**: used when `Options.DrawStats` and `Options.DrawCounter` are nil; call it once per frame after drawing.
 
 ```go
+var drawCounter gamedebug.DrawCounter
+worldScene.Stats = &drawCounter
+sparks.Stats = &drawCounter
+
 overlay := gamedebug.New(gamedebug.Options{
-	DrawStats: func() gamedebug.DrawStats {
-		return gamedebug.DrawStats{DrawCalls: r.drawCalls, Sprites: len(actorsBatch.Sprites), Batches: r.batches}
-	},
+	DrawCounter: &drawCounter,
 })
+
+// Inside your Canvas.Draw callback:
+drawCounter.Reset()
+worldScene.Draw(d)
 ```
 
-`overlay.DrawStats()` returns the current values and `overlay.HasDrawStats()` reports whether either source is set; the line stays hidden until one is. [`game/mcp`](mcp.md)'s `game_perf_readout` reports the same values.
+Break reasons recorded on `DrawCounter.Reasons` use the `sprite.Break*` names: `tint`, `blend`, `mask`, `effect`, `mirror`, `unevenScale`, `alphaChange`, `lone`, and `imageChange` (when a multi-tileset or image-collection tilemap switches images). Call `Atlas(n)`, `Single(reason)`, `Layer()`, or `Break(reason)` directly if custom draw code wants to contribute to the same counter.
+
+`overlay.DrawStats()` returns the current summary counts, `overlay.DrawBreaks()` returns a snapshot of non-zero break reasons, `overlay.DrawCounter()` returns the attached counter, and `overlay.HasDrawStats()` reports whether any source is set; the section stays hidden until one is. [`game/mcp`](mcp.md)'s `game_perf_readout` reports the same counts and `draw_breaks` map.
 
 ## Named monitors
 

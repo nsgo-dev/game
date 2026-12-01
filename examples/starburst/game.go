@@ -30,6 +30,9 @@ type GameController struct {
 	Quality *quality.Selector
 	// Session records release-safe frame and runtime metrics for this play session.
 	Session *sessionstats.Recorder
+	// Debug is the development overlay (F3 toggles it) showing frame times, draw calls, and batch-break reasons; release builds compile it out.
+	Debug       *gamedebug.Overlay
+	drawCounter gamedebug.DrawCounter
 
 	settings       *save.DefaultSettingsStore
 	frameSig       *core.Signal[uint64]
@@ -139,6 +142,11 @@ func NewGameView(cx *core.Scope, seed uint64) (*GameController, core.Node) {
 			gc.syncUI()
 		},
 	}
+	gc.Arena.batch.Stats = &gc.drawCounter
+	gc.Debug = gamedebug.New(gamedebug.Options{
+		DrawCounter: &gc.drawCounter,
+	})
+	gc.Debug.WrapLoop(gc.Loop)
 	gc.Loop.Run(cx)
 
 	return gc, gc.buildView(cx)
@@ -335,6 +343,7 @@ func (gc *GameController) buildView(cx *core.Scope) core.Node {
 					if size.Width > 0 && size.Height > 0 {
 						gc.viewSize = size
 					}
+					gc.drawCounter.Reset()
 					gc.Arena.Draw(d, size)
 					gc.Touch.Resize(size, cx.Env().SafeArea())
 					if !gc.Arena.Paused && !gc.Arena.GameOver {
@@ -359,6 +368,7 @@ func (gc *GameController) buildView(cx *core.Scope) core.Node {
 		Children: []core.Node{
 			arenaView,
 			gc.hudOverlay(cx, full),
+			gc.Debug.View(cx),
 		},
 	}
 }

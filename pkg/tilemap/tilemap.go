@@ -655,6 +655,8 @@ type Tilemap struct {
 	Properties    Properties
 	// Neighbours lists adjacent or overlapping levels in a multi-level world (populated by LDtk loaders).
 	Neighbours []LevelNeighbour
+	// Stats, when not nil, counts draw submissions and batch-break reasons for Draw, DrawLayer, DrawImageLayer, and DrawObjectLayer. Draw methods only add to it; call Reset once per frame for per-frame figures. Compiled to nothing under -tags release.
+	Stats *sprite.DrawCounter
 
 	tileFlags     map[uint32]TileFlags
 	cellFlags     map[cellKey]TileFlags
@@ -1119,8 +1121,10 @@ func (m *Tilemap) DrawObjectLayer(d *core.Drawing, layer *ObjectLayer, cam *Came
 		}
 		if flags == 0 && rotDeg == 0 {
 			scaleX, scaleY := dw/tw, dh/th
+			m.recordPlacedTile(layer.TintColor, layer.Tinted, 0)
 			drawTileImage(d, img, layer.TintColor, layer.Tinted, sx, sy, sw, sh, float32(px+ax)+float32(ox*scaleX), float32(py+ay)+float32(oy*scaleY), float32(sw*scaleX), float32(sh*scaleY))
 		} else {
+			m.recordPlacedTile(layer.TintColor, layer.Tinted, flags)
 			d.Save().Transform(ma, mb, mc, md, me, mf)
 			drawTileImage(d, img, layer.TintColor, layer.Tinted, sx, sy, sw, sh, ox, oy, sw, sh)
 			d.Restore()
@@ -1183,6 +1187,7 @@ func (m *Tilemap) DrawImageLayer(d *core.Drawing, layer *ImageLayer, cam *Camera
 
 	tinted := isTinted(layer.TintColor, layer.Tinted)
 	drawOne := func(x, y float32) {
+		m.recordLayer()
 		if w > 0 && h > 0 {
 			if tinted {
 				d.DrawTintedImageIn(layer.Image, layer.TintColor, x, y, w, h)
@@ -1294,6 +1299,7 @@ func (m *Tilemap) DrawLayer(d *core.Drawing, layer *TileLayer, cam *Camera) {
 		return
 	}
 	if layer.YSort {
+		m.syncDrawerStats()
 		m.ysortBuf = m.AppendYSortTiles(m.ysortBuf[:0], layer, cam)
 		SortYSortTiles(m.ysortBuf)
 		for i := range m.ysortBuf {
@@ -1350,6 +1356,7 @@ func (m *Tilemap) DrawLayer(d *core.Drawing, layer *TileLayer, cam *Camera) {
 		}
 	}
 
+	m.syncDrawerStats()
 	savedLayer := false
 	for row := minRow; row <= maxRow; row++ {
 		rowStart := row * lw
@@ -1379,6 +1386,7 @@ func (m *Tilemap) DrawLayer(d *core.Drawing, layer *TileLayer, cam *Camera) {
 			if m.atlasBatching {
 				m.queueLayerTile(d, layer, ts, localID, sx, sy, sw, sh, ox, oy, dstX, dstY, tw, th, gid&FlipMask)
 			} else {
+				m.recordPlacedTile(layer.TintColor, layer.Tinted, gid&FlipMask)
 				drawPlacedTile(d, img, layer.TintColor, layer.Tinted, sx, sy, sw, sh, ox, oy, dstX, dstY, tw, th, gid&FlipMask)
 			}
 		}
@@ -1404,6 +1412,7 @@ func (m *Tilemap) drawChunkedLayer(d *core.Drawing, layer *TileLayer, cam *Camer
 	g := layer.chunks
 	size := g.size
 	shift := g.shift
+	m.syncDrawerStats()
 	savedLayer := false
 
 	drawChunkLive := func(ch *Chunk, minCol, maxCol, minRow, maxRow int) {
@@ -1449,6 +1458,7 @@ func (m *Tilemap) drawChunkedLayer(d *core.Drawing, layer *TileLayer, cam *Camer
 				if m.atlasBatching {
 					m.queueLayerTile(d, layer, ts, localID, sx, sy, sw, sh, ox, oy, dstX, dstY, tw, th, gid&FlipMask)
 				} else {
+					m.recordPlacedTile(layer.TintColor, layer.Tinted, gid&FlipMask)
 					drawPlacedTile(d, img, layer.TintColor, layer.Tinted, sx, sy, sw, sh, ox, oy, dstX, dstY, tw, th, gid&FlipMask)
 				}
 			}

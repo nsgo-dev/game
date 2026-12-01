@@ -79,7 +79,7 @@ func TestDebugOverlayShowsWithLoopControls(t *testing.T) {
 	if !gamedebug.Enabled() {
 		t.Skip("release builds strip the debug overlay")
 	}
-	app, _ := startCaveRun(t)
+	app, g := startCaveRun(t)
 	if app.Exists("debug-overlay") {
 		t.Fatal("debug overlay started visible, want it hidden until F3")
 	}
@@ -88,6 +88,10 @@ func TestDebugOverlayShowsWithLoopControls(t *testing.T) {
 	app.Find("debug-console")
 	app.Find("debug-loop-controls")
 	app.Find("debug-loop-state")
+	app.Find("debug-draw-stats")
+	if ds := g.debug.DrawStats(); ds.DrawCalls == 0 || ds.Sprites == 0 {
+		t.Fatalf("Cave Run DrawStats() = %+v, want non-zero DrawCalls and Sprites", ds)
+	}
 	app.Key("F3")
 	if app.Exists("debug-overlay") {
 		t.Fatal("second F3 press did not hide the debug overlay")

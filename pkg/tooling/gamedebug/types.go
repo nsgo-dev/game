@@ -7,8 +7,12 @@ import (
 	"github.com/nsgo-dev/game/pkg/flow"
 	"github.com/nsgo-dev/game/pkg/online/netplay"
 	"github.com/nsgo-dev/game/pkg/sound"
+	"github.com/nsgo-dev/game/pkg/sprite"
 	"github.com/nsgo-dev/nsgo/core"
 )
+
+// DrawCounter is an alias for sprite.DrawCounter so games can create one from gamedebug and attach it directly to sprite.Batch, tilemap.Tilemap, particles.Emitter, scene.Scene, Options.DrawCounter, and mcp.Config.DrawCounter without conversions. Under -tags release, all recording methods compile to no-ops.
+type DrawCounter = sprite.DrawCounter
 
 // FrameHistory is the number of frames retained in a FrameStats ring buffer.
 const FrameHistory = 120
@@ -47,6 +51,8 @@ type Options struct {
 	GC *GCMonitor
 	// DrawStats, when set, supplies live per-frame draw statistics displayed in the overlay and exposed to MCP performance readouts.
 	DrawStats func() DrawStats
+	// DrawCounter, when set, supplies live per-frame draw submission counts and batch-break reasons from sprite batches, tilemaps, particle emitters, and scenes directly to the overlay and MCP performance readouts.
+	DrawCounter *DrawCounter
 	// AI, when set, supplies the chosen agent's behavior tree or state machine snapshot shown in the AI inspector panel.
 	// If it reads NSGo signals, the panel updates reactively; otherwise it refreshes on recorded frames and RefreshAI.
 	AI func() AISnapshot

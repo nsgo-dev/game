@@ -172,9 +172,7 @@ func (b *Batch) Draw(d *core.Drawing) {
 			t, ok := s.atlasForm()
 			if !ok {
 				b.flush(d, img)
-				if b.Stats != nil {
-					b.Stats.single(s.atlasBreakReason())
-				}
+				b.recordSingleBreak(s)
 				if s.effectActive() {
 					s.drawEffect(d, b.Atlas, b.nextEffectSlot(&fxIdx))
 				} else {
@@ -184,9 +182,7 @@ func (b *Batch) Draw(d *core.Drawing) {
 			}
 			faded := s.Alpha < 1
 			if len(b.rects) > 0 && faded != b.faded {
-				if b.Stats != nil {
-					b.Stats.breakReason("alphaChange")
-				}
+				b.recordAlphaChange()
 				b.flush(d, img)
 			}
 			if len(b.rects) == 0 {
@@ -218,19 +214,13 @@ var untinted = core.RGB(0xffffff)
 func (b *Batch) flush(d *core.Drawing, img core.ImageSource) {
 	switch {
 	case len(b.rects) == 1:
-		if b.Stats != nil {
-			b.Stats.single("lone")
-		}
+		b.recordLone()
 		b.lone.draw(d, img)
 	case len(b.rects) > 1 && b.faded:
-		if b.Stats != nil {
-			b.Stats.atlas(len(b.rects))
-		}
+		b.recordAtlas(len(b.rects))
 		d.Save().SetAlpha(1).DrawAtlas(img, b.rects, b.xforms, b.alphas).Restore()
 	case len(b.rects) > 1:
-		if b.Stats != nil {
-			b.Stats.atlas(len(b.rects))
-		}
+		b.recordAtlas(len(b.rects))
 		d.DrawAtlas(img, b.rects, b.xforms, nil)
 	}
 	b.rects, b.xforms, b.alphas, b.lone = b.rects[:0], b.xforms[:0], b.alphas[:0], nil
@@ -265,24 +255,6 @@ func (s *Sprite) atlasForm() (core.RSXform, bool) {
 	}
 	f := s.Frame
 	return core.RSXform{SCos: m.A, SSin: m.B, TX: m.Tx + m.A*f.OffsetX + m.C*f.OffsetY, TY: m.Ty + m.B*f.OffsetX + m.D*f.OffsetY}, true
-}
-
-// atlasBreakReason names, for DrawCounter, the first of atlasForm's conditions that keeps the sprite out of DrawAtlas; call it only when atlasForm returned false.
-func (s *Sprite) atlasBreakReason() string {
-	switch {
-	case s.tinted():
-		return "tint"
-	case s.Blend != core.CompositeSourceOver:
-		return "blend"
-	case s.Mask != nil && s.Mask.state() == maskActive:
-		return "mask"
-	case s.effectActive():
-		return "effect"
-	}
-	if m := s.Transform(); m.A*m.D-m.B*m.C < 0 {
-		return "mirror"
-	}
-	return "unevenScale"
 }
 
 func (s *Sprite) draw(d *core.Drawing, img core.ImageSource) {

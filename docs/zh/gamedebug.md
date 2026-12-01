@@ -117,20 +117,29 @@ overlay.DrawFighterBoxes(d, p1, core.RGB(0x38bdf8), core.RGB(0xef4444))
 
 ## 绘制统计
 
-可以用以下两种方式提供每帧的绘制提交数，浮层会显示一行 `Draw: N calls · N sprites · N batches`，三角形数或顶点数不为零时再追加 `· N tris · N verts`：
+可以通过 `gamedebug.DrawCounter` 自动统计每帧的绘制提交与合批中断原因，也可以通过 `Options.DrawStats` 或 `SetDrawStats` 手动上报。浮层会显示一行 `Draw: N calls · N sprites · N batches`，三角形数或顶点数不为零时再追加 `· N tris · N verts`；当 `DrawCounter` 记录到合批中断原因时，下方还会按次数降序显示一行 `breaks: mirror 50, lone 3`：
 
-1. **通过 `Options.DrawStats` 拉取**：一个 `func() gamedebug.DrawStats`，浮层每次刷新时调用。
-2. **通过 `overlay.SetDrawStats(stats)` 推送**：在 `Options.DrawStats` 为 nil 时使用，每帧绘制完成后调用一次。
+1. **通过 `Options.DrawCounter` 自动统计**（稳态每帧零分配，`-tags release` 下编译为空操作）：创建一个 `gamedebug.DrawCounter`（即 `sprite.DrawCounter` 的类型别名），挂载到 `sprite.Batch.Stats`、`tilemap.Tilemap.Stats`、`particles.Emitter.Stats` 或 `scene.Scene.Stats`（会自动传递给场景中的瓦片地图、精灵批次与 Y-sort 瓦片），每帧开始绘制前调用一次 `counter.Reset()`，并把 `DrawCounter: &counter` 传入 `gamedebug.Options`。Starburst 和 Cave Run 在开发构建中默认启用了该计数。
+2. **通过 `Options.DrawStats` 拉取**：一个 `func() gamedebug.DrawStats`，浮层每次刷新时调用。
+3. **通过 `overlay.SetDrawStats(stats)` 推送**：在 `Options.DrawStats` 与 `Options.DrawCounter` 均为 nil 时使用，每帧绘制完成后调用一次。
 
 ```go
+var drawCounter gamedebug.DrawCounter
+worldScene.Stats = &drawCounter
+sparks.Stats = &drawCounter
+
 overlay := gamedebug.New(gamedebug.Options{
-	DrawStats: func() gamedebug.DrawStats {
-		return gamedebug.DrawStats{DrawCalls: r.drawCalls, Sprites: len(actorsBatch.Sprites), Batches: r.batches}
-	},
+	DrawCounter: &drawCounter,
 })
+
+// 在 Canvas.Draw 回调中：
+drawCounter.Reset()
+worldScene.Draw(d)
 ```
 
-`overlay.DrawStats()` 返回当前数值，`overlay.HasDrawStats()` 表示两种来源是否设置了其一；都未设置时不显示这一行。[`game/mcp`](mcp.md) 的 `game_perf_readout` 报告的是同一组数值。
+`DrawCounter.Reasons` 记录的中断原因使用 `sprite.Break*` 名称：`tint`、`blend`、`mask`、`effect`、`mirror`、`unevenScale`、`alphaChange`、`lone` 以及 `imageChange`（多图块集或图片集合瓦片层切换图片时）。自定义绘制代码也可以直接调用 `Atlas(n)`、`Single(reason)`、`Layer()` 或 `Break(reason)` 汇入同一个计数器。
+
+`overlay.DrawStats()` 返回当前汇总计数，`overlay.DrawBreaks()` 返回非零中断原因快照，`overlay.DrawCounter()` 返回挂载的计数器，`overlay.HasDrawStats()` 表示是否设置了任意来源；都未设置时不显示这一段。[`game/mcp`](mcp.md) 的 `game_perf_readout` 报告同一组计数与 `draw_breaks` 映射。
 
 ## 命名监视器
 

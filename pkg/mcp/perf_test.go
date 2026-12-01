@@ -424,6 +424,48 @@ func TestPerfRender3DAndStandaloneProviders(t *testing.T) {
 			t.Fatalf("zones = %+v, want [sim 2.5ms]", res.Zones)
 		}
 	})
+
+	t.Run("DrawCounterViaOverlayAndStandalone", func(t *testing.T) {
+		counter := &gamedebug.DrawCounter{}
+		counter.Atlas(24)
+		for range 50 {
+			counter.Single("mirror")
+		}
+		for range 3 {
+			counter.Single("lone")
+		}
+		counter.Layer()
+
+		overlay := gamedebug.New(gamedebug.Options{DrawCounter: counter})
+		var cx *core.Scope
+		app := nsgotest.Start(t, func(scope *core.Scope) core.Node {
+			cx = scope
+			if _, err := mcp.Attach(cx, mcp.Config{Overlay: overlay}); err != nil {
+				t.Fatal(err)
+			}
+			return core.View{Children: []core.Node{overlay.View(cx)}}
+		})
+
+		res := callTool[mcp.PerfReadoutResult](t, app, cx, mcp.ToolPerfReadout, nil)
+		if !res.Sources.DrawStats {
+			t.Fatalf("sources = %+v, want draw_stats=true", res.Sources)
+		}
+		if res.DrawCalls != 55 || res.Sprites != 77 || res.Batches != 1 {
+			t.Fatalf("draw stats = (calls=%d sprites=%d batches=%d), want (55, 77, 1)", res.DrawCalls, res.Sprites, res.Batches)
+		}
+		if res.DrawBreaks["mirror"] != 50 || res.DrawBreaks["lone"] != 3 || len(res.DrawBreaks) != 2 {
+			t.Fatalf("draw_breaks = %v, want mirror=50 lone=3", res.DrawBreaks)
+		}
+
+		resetRes := callTool[mcp.PerfResetResult](t, app, cx, mcp.ToolPerfReset, nil)
+		if !resetRes.ResetDrawStats {
+			t.Fatalf("reset = %+v, want ResetDrawStats=true", resetRes)
+		}
+		after := callTool[mcp.PerfReadoutResult](t, app, cx, mcp.ToolPerfReadout, nil)
+		if after.DrawCalls != 0 || len(after.DrawBreaks) != 0 {
+			t.Fatalf("after reset = (calls=%d breaks=%v), want zero", after.DrawCalls, after.DrawBreaks)
+		}
+	})
 }
 
 func TestPerfErrorsAndStrictArguments(t *testing.T) {

@@ -433,6 +433,7 @@ func (m *Tilemap) drawProjectedLayer(d *core.Drawing, layer *TileLayer, cam *Cam
 		vbMaxY = vbMinY + float64(vb.Size.Height)
 	}
 
+	m.syncDrawerStats()
 	savedLayer := false
 	drawCell := func(col, row int) {
 		var gid uint32
@@ -473,6 +474,7 @@ func (m *Tilemap) drawProjectedLayer(d *core.Drawing, layer *TileLayer, cam *Cam
 		if m.atlasBatching {
 			m.queueLayerTile(d, layer, ts, localID, sx, sy, sw, sh, ox, oy, dstX, dstY, tw, th, gid&FlipMask)
 		} else {
+			m.recordPlacedTile(layer.TintColor, layer.Tinted, gid&FlipMask)
 			drawPlacedTile(d, img, layer.TintColor, layer.Tinted, sx, sy, sw, sh, ox, oy, dstX, dstY, tw, th, gid&FlipMask)
 		}
 	}

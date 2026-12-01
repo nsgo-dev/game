@@ -127,11 +127,12 @@ type PerfReadoutResult struct {
 	P95FrameMs     float64 `json:"p95_frame_ms"`
 	P99FrameMs     float64 `json:"p99_frame_ms"`
 
-	DrawCalls int    `json:"draw_calls"`
-	Sprites   int    `json:"sprites"`
-	Batches   int    `json:"batches"`
-	Triangles uint64 `json:"triangles"`
-	Vertices  uint64 `json:"vertices"`
+	DrawCalls  int            `json:"draw_calls"`
+	Sprites    int            `json:"sprites"`
+	Batches    int            `json:"batches"`
+	Triangles  uint64         `json:"triangles"`
+	Vertices   uint64         `json:"vertices"`
+	DrawBreaks map[string]int `json:"draw_breaks,omitempty"`
 
 	AllocsPerFrame      float64 `json:"allocs_per_frame"`
 	AllocBytesPerFrame  float64 `json:"alloc_bytes_per_frame"`
@@ -331,6 +332,18 @@ func (b *Bridge) hasMonitorsSource() bool {
 	return b.cfg.Monitors != nil || m.Len() > 0
 }
 
+func (b *Bridge) activeDrawCounter() *gamedebug.DrawCounter {
+	if b == nil {
+		return nil
+	}
+	if b.cfg.DrawCounter != nil {
+		return b.cfg.DrawCounter
+	}
+	if b.cfg.Overlay != nil {
+		return b.cfg.Overlay.DrawCounter()
+	}
+	return nil
+}
 func (b *Bridge) hasPerfSource() bool {
 	if b == nil {
 		return false
@@ -341,6 +354,7 @@ func (b *Bridge) hasPerfSource() bool {
 		b.cfg.Memory != nil ||
 		b.cfg.Monitors != nil ||
 		b.cfg.DrawStatsFunc != nil ||
+		b.cfg.DrawCounter != nil ||
 		b.cfg.RenderStatsFunc != nil
 }
 
@@ -427,6 +441,12 @@ func (b *Bridge) handlePerfReadout(_ context.Context, raw json.RawMessage) (any,
 		res.Batches = ds.Batches
 		res.Triangles = ds.Triangles
 		res.Vertices = ds.Vertices
+	} else if b.cfg.DrawCounter != nil {
+		dc := b.cfg.DrawCounter
+		res.Sources.DrawStats = true
+		res.DrawCalls = dc.DrawCalls()
+		res.Sprites = dc.Sprites()
+		res.Batches = dc.Batches()
 	} else if b.cfg.Overlay != nil && b.cfg.Overlay.HasDrawStats() {
 		ds := b.cfg.Overlay.DrawStats()
 		res.Sources.DrawStats = true
@@ -435,6 +455,17 @@ func (b *Bridge) handlePerfReadout(_ context.Context, raw json.RawMessage) (any,
 		res.Batches = ds.Batches
 		res.Triangles = ds.Triangles
 		res.Vertices = ds.Vertices
+	}
+	if dc := b.activeDrawCounter(); dc != nil && len(dc.Reasons) > 0 {
+		for reason, count := range dc.Reasons {
+			if count <= 0 {
+				continue
+			}
+			if res.DrawBreaks == nil {
+				res.DrawBreaks = make(map[string]int, len(dc.Reasons))
+			}
+			res.DrawBreaks[reason] = count
+		}
 	}
 
 	if b.cfg.RenderStatsFunc != nil {
@@ -616,11 +647,16 @@ func (b *Bridge) handlePerfReset(_ context.Context, raw json.RawMessage) (any, e
 	var res PerfResetResult
 	if ov := b.cfg.Overlay; ov != nil {
 		hadDraw := ov.HasDrawStats()
+		hadCounter := ov.DrawCounter() != nil
 		ov.ResetStats()
 		res.ResetFrameStats = true
-		if hadDraw && !ov.HasDrawStats() {
+		if hadCounter || (hadDraw && !ov.HasDrawStats()) {
 			res.ResetDrawStats = true
 		}
+	}
+	if b.cfg.DrawCounter != nil {
+		b.cfg.DrawCounter.Reset()
+		res.ResetDrawStats = true
 	}
 	if p := b.activeProfiler(); p != nil {
 		p.Reset()

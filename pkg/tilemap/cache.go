@@ -604,6 +604,7 @@ func (m *Tilemap) drawCachedLayer(d *core.Drawing, layer *TileLayer, cache *Laye
 		dstY = iy0
 	}
 
+	m.recordLayer()
 	if layer.Opacity < 1 {
 		d.Save().SetAlpha(layer.Opacity)
 		drawTileImage(d, cache.Source, layer.TintColor, layer.Tinted, sx, sy, sw, sh, dstX, dstY, sw, sh)

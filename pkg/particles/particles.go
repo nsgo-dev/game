@@ -120,6 +120,8 @@ type Emitter struct {
 	Trail *TrailConfig
 	// SubEmitters configures child bursts triggered on particle birth, death, or collision.
 	SubEmitters []SubEmitterRule
+	// Stats, when not nil, counts draw submissions and batch-break reasons for this emitter's particle batch (and any child sub-emitters without their own Stats). Draw adds to it and never resets it. Compiled to nothing under -tags release.
+	Stats *sprite.DrawCounter
 
 	particles  []Particle
 	sprites    []sprite.Sprite
@@ -576,12 +578,13 @@ func (e *Emitter) Draw(d *core.Drawing) {
 			e.batch.Sprites[i] = &e.sprites[i]
 		}
 		e.batch.Atlas = e.Atlas
+		e.syncBatchStats()
 		e.batch.Draw(d)
 	}
 
 	for _, ch := range e.children {
 		if ch != nil {
-			ch.Draw(d)
+			e.drawChild(d, ch)
 		}
 	}
 }
