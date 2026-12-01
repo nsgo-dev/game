@@ -702,7 +702,7 @@ func normalizeMCPToolSchema(raw any) map[string]any {
 		}
 	}
 	if _, ok := m["type"]; !ok {
-		cp := make(map[string]any, len(m)+1)
+		cp := make(map[string]any)
 		for k, v := range m {
 			cp[k] = v
 		}
