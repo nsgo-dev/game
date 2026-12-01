@@ -196,6 +196,8 @@ type Options struct {
 	Logger *slog.Logger
 	// Health, when set, answers GET HealthPath with the service's readiness and metrics; *servicehealth.Health is one. Nil answers that route with 404.
 	Health HealthSource
+	// Commands, when set, answers GET CommandsPath and POST RunPath from this command registry, authenticated by this Server and audited to its Audit log. Nil leaves those paths unmounted (404 unless mounted explicitly).
+	Commands *Registry
 	// Console, when set, serves every request under ConsolePrefix outside RoutePrefix, and ConsolePrefix without its slash: the operator console, console.Handler. Listen sets it. Nil answers those paths with 404.
 	Console http.Handler
 }
@@ -373,6 +375,13 @@ func New(o Options) (*Server, error) {
 	s.mux.HandleFunc("GET "+HealthPath, s.readHealth)
 	for _, p := range []string{SessionPath, WhoamiPath, AuditPath, OperatorsPath, HealthPath} {
 		s.paths[p] = true
+	}
+	if o.Commands != nil {
+		ch := &commandHTTP{reg: o.Commands, auth: s}
+		s.mux.HandleFunc("GET "+CommandsPath, ch.serveCommands)
+		s.mux.HandleFunc("POST "+RunPath, ch.serveRun)
+		s.paths[CommandsPath] = true
+		s.paths[RunPath] = true
 	}
 	return s, nil
 }

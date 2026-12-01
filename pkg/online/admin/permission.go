@@ -9,10 +9,18 @@ import (
 const (
 	// PermAuditRead lets an operator read the audit log (GET /admin/v1/audit).
 	PermAuditRead = "audit.read"
-	// PermServerRead lets an operator read a game server's runtime, match, room and peer views (gameserver.Inspector).
+	// PermServerRead lets an operator read a game server's runtime, match, room and peer views (gameserver.Inspector) and run read-only server commands such as rooms and version.
 	PermServerRead = "server.read"
 	// PermServerPprof lets an operator take runtime profiles of a game server (gameserver.Inspector's /admin/v1/pprof/ routes).
 	PermServerPprof = "server.pprof"
+	// PermServerKick lets an operator disconnect a peer from a game server (the kick command).
+	PermServerKick = "server.kick"
+	// PermServerBroadcast lets an operator broadcast a message to connected peers (the broadcast command).
+	PermServerBroadcast = "server.broadcast"
+	// PermServerDrain lets an operator start an ordered server drain (the drain command).
+	PermServerDrain = "server.drain"
+	// PermServerReload lets an operator reload server data tables (the tables reload command).
+	PermServerReload = "server.reload"
 	// PermOperatorsRead lets an operator list the operators and roles of the operators file in force (GET /admin/v1/operators), without their password hashes.
 	PermOperatorsRead = "operators.read"
 	// PermOperatorsReadAuth also lists, with PermOperatorsRead, whether each operator signs in with a password and with TOTP. "*.read" does not grant it, so the viewer role cannot learn which operators lack a second factor.
@@ -29,7 +37,7 @@ const (
 	RoleViewer = "viewer"
 	// RoleSupport is a viewer that also handles support requests: suspend accounts and revoke their sessions, export an account's data, read and restore cloud saves.
 	RoleSupport = "support"
-	// RoleModerator is a viewer that also acts on players' conduct: suspend accounts, revoke sessions, and delete or hide leaderboard entries.
+	// RoleModerator is a viewer that also acts on players' conduct: suspend accounts, revoke sessions, delete or hide leaderboard entries, and kick peers from a game server.
 	RoleModerator = "moderator"
 	// RoleOperator may do everything on the accounts, cloud save, leaderboard and game server routes.
 	RoleOperator = "operator"
@@ -41,7 +49,7 @@ const (
 var builtinRoles = map[string][]string{
 	RoleViewer:    {"*.read"},
 	RoleSupport:   {"*.read", "accounts.export", "accounts.revoke", "accounts.suspend", "cloudsave.read.payload", "cloudsave.restore"},
-	RoleModerator: {"*.read", "accounts.revoke", "accounts.suspend", "leaderboard.delete", "leaderboard.hide"},
+	RoleModerator: {"*.read", "accounts.revoke", "accounts.suspend", "leaderboard.delete", "leaderboard.hide", PermServerKick},
 	RoleOperator:  {"*.read", "accounts.*", "cloudsave.*", "leaderboard.*", "server.*"},
 	RoleOwner:     {"*"},
 }

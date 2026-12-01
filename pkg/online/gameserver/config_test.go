@@ -68,6 +68,10 @@ func TestParseConfigRefusesBadDocuments(t *testing.T) {
 		"wrong version":         "version: 2\nlisten:\n  websocket:\n    addr: \":8443\"\n",
 		"missing version":       "listen:\n  websocket:\n    addr: \":8443\"\n",
 		"unknown room field":    good + "rooms:\n  seats: 4\n",
+		"admin missing ops":     good + "admin:\n  addr: 127.0.0.1:9091\n  audit: audit\n",
+		"admin bad addr":        good + "admin:\n  addr: localhost\n  operators: ops.yaml\n  audit: audit\n",
+		"admin same addr as ws": good + "admin:\n  addr: \":8443\"\n  operators: ops.yaml\n  audit: audit\n",
+		"admin same as health":  good + "health:\n  addr: \":9090\"\nadmin:\n  addr: \":9090\"\n  operators: ops.yaml\n  audit: audit\n",
 	} {
 		if _, err := gameserver.ParseConfig([]byte(src)); err == nil {
 			t.Errorf("%s: ParseConfig accepted\n%s", name, src)
@@ -131,5 +135,31 @@ func TestValidateRefusesNilAndNonFinite(t *testing.T) {
 	err := cfg.Validate()
 	if err == nil || !strings.Contains(err.Error(), "limits.burstPackets") {
 		t.Fatalf("infinite burst = %v, want an error naming limits.burstPackets", err)
+	}
+}
+
+func TestParseConfigAdminBlockRoundTrips(t *testing.T) {
+	src := "version: 1\nlisten:\n  websocket:\n    addr: \":8443\"\nadmin:\n  addr: 127.0.0.1:9091\n  operators: operators.yaml\n  audit: audit\n  allowedOrigins:\n    - https://console.example.com\n"
+	cfg, err := gameserver.ParseConfig([]byte(src))
+	if err != nil {
+		t.Fatalf("ParseConfig with admin block: %v", err)
+	}
+	if cfg.Admin == nil || cfg.Admin.Addr != "127.0.0.1:9091" || cfg.Admin.Operators != "operators.yaml" || cfg.Admin.Audit != "audit" {
+		t.Fatalf("parsed admin = %+v", cfg.Admin)
+	}
+	out, err := cfg.Marshal()
+	if err != nil {
+		t.Fatalf("Marshal with admin block: %v", err)
+	}
+	back, err := gameserver.ParseConfig(out)
+	if err != nil {
+		t.Fatalf("re-parse marshaled admin config: %v\n%s", err, out)
+	}
+	again, err := back.Marshal()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(out, again) {
+		t.Fatalf("admin config round-trip drifted:\n%s\nvs\n%s", out, again)
 	}
 }

@@ -4,13 +4,13 @@
 import "github.com/nsgo-dev/game/pkg/online/admin"
 ```
 
-`admin` gives the self-hosted services an operator door of their own: who the operators are, what each may do, how they sign in, and an audit record of every operator call that changes something. `accountsd`, `cloudsaved` and `leaderboardd` serve it on a second listener when their configuration has an `admin:` block, and a dedicated server can mount `gameserver.Inspector` on the same foundation. Operator routes never mount on a player-facing listener.
+`admin` gives the self-hosted services an operator door of their own: who the operators are, what each may do, how they sign in, a command registry, and an audit record of every operator call that changes something. `accountsd`, `cloudsaved`, `leaderboardd` and dedicated game servers (`server.yaml`) serve it on a second listener when their configuration has an `admin:` block, and a dedicated server can mount `gameserver.Inspector` and server commands on the same foundation. Operator routes never mount on a player-facing listener.
 
 It is server-side code and does not depend on NSGo.
 
 ## Turning it on
 
-Add an `admin:` block at the end of the daemon's configuration file (`accounts.yaml`, `cloudsave.yaml` or `leaderboards.yaml`):
+Add an `admin:` block at the end of the daemon's or dedicated server's configuration file (`accounts.yaml`, `cloudsave.yaml`, `leaderboards.yaml` or `server.yaml`):
 
 ```yaml
 admin:
@@ -64,11 +64,11 @@ A permission is a `service.action` string, such as `accounts.suspend` or `clouds
 | --- | --- |
 | `viewer` | `*.read`, which includes `audit.read`: the audit log, with every operator's actions and failed sign-ins |
 | `support` | `*.read`, `accounts.export`, `accounts.revoke`, `accounts.suspend`, `cloudsave.read.payload`, `cloudsave.restore` |
-| `moderator` | `*.read`, `accounts.revoke`, `accounts.suspend`, `leaderboard.delete`, `leaderboard.hide` |
+| `moderator` | `*.read`, `accounts.revoke`, `accounts.suspend`, `leaderboard.delete`, `leaderboard.hide`, `server.kick` |
 | `operator` | `*.read`, `accounts.*`, `cloudsave.*`, `leaderboard.*`, `server.*` |
 | `owner` | `*` |
 
-A file may define more roles under `roles:`, but not redefine a built-in one. The permissions this package and `gameserver.Inspector` check are `audit.read` (the audit log), `server.read` (a game server's runtime, matches, rooms and peers) and `server.pprof` (its profiles); each service names its own operator routes' permissions on its page, such as cloud save's [operator routes](cloudsave.md#operator-routes).
+A file may define more roles under `roles:`, but not redefine a built-in one. The permissions this package, `gameserver.Inspector` and the game server's built-in commands check are `audit.read` (the audit log), `server.read` (runtime, matches, rooms, peers, and the `rooms` and `version` commands), `server.pprof` (profiles), `server.kick` (`kick`), `server.broadcast` (`broadcast`), `server.drain` (`drain`) and `server.reload` (`tables reload`); each service names its own operator routes' permissions on its page, such as cloud save's [operator routes](cloudsave.md#operator-routes).
 
 ## Managing operators
 
@@ -192,3 +192,18 @@ insp.Pprof = true
 _ = srv.Mount("/admin/v1/runtime", insp)
 _ = srv.Mount("/admin/v1/pprof/", insp)
 ```
+
+## Command registry
+
+`admin.Registry` stores named operator commands with help text, a required `service.action` permission and a `func(ctx context.Context, args []string) (string, error)` handler. It is core-free; `pkg/tooling/gamedebug`'s `Console` reuses `Registry` locally with empty permissions, while HTTP exposure refuses any command without a permission.
+
+Pass the registry in `Options.Commands` (or `ListenOptions.Commands` for `admin.Listen`), or build a standalone handler with `admin.CommandHandler(reg, auth, auditLog)` and serve it on a separate listener or mount it with `Server.Mount`:
+
+- `GET /admin/v1/commands` returns `{"commands": [{"name", "help", "permission"}]}` sorted by name, filtered to the commands the authenticated operator has permission to run (401 when unauthenticated).
+- `POST /admin/v1/run` accepts `{"command": "<name>", "args": ["..."]}` (up to 64 KiB, unknown JSON fields refused):
+  - `200 OK` with `{"command", "output"}` on success.
+  - `400 Bad Request` with `{"error": "command_failed", "command", "message"}` when the command returns an error, or `bad_request` on malformed JSON or an invalid `X-Admin-Reason` header.
+  - `401 Unauthorized` when unauthenticated, `403 Forbidden` (`csrf` or `forbidden` with `permission`) on a CSRF failure or missing permission, and `404 Not Found` when no command with that name is registered.
+  - Every invocation writes an `audit.Record` (`Action: "admin.run"`, `Subject: "command:<name>"`, with `command`, `args`, `permission`, `reason`, `status`, `error`, `method`, `path`, `via` and `remote`), and every refusal writes `admin.denied`.
+
+For dedicated servers, [`gameserver.RegisterAdminCommands`](gameserver.md#admin-commands) registers the built-in `rooms`, `kick`, `broadcast`, `drain`, `tables reload` and `version` commands on a `Registry`.

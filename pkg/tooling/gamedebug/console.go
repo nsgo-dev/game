@@ -5,6 +5,7 @@ package gamedebug
 import (
 	"bytes"
 	"cmp"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -18,6 +19,7 @@ import (
 	"github.com/nsgo-dev/game"
 	"github.com/nsgo-dev/game/pkg/expr"
 	"github.com/nsgo-dev/game/pkg/loaderr"
+	"github.com/nsgo-dev/game/pkg/online/admin"
 	"github.com/nsgo-dev/nsgo/core"
 )
 
@@ -27,13 +29,6 @@ const (
 	// maxConsoleStep bounds step's count so a mistyped number cannot queue a frame burst thousands of updates long.
 	maxConsoleStep = 3600
 )
-
-type consoleCommand struct {
-	name    string
-	help    string
-	builtin bool
-	fn      func(args []string) (string, error)
-}
 
 type tunableKind uint8
 
@@ -277,7 +272,8 @@ func parseConsoleBool(s string) (bool, error) {
 // Console is an interactive development console supporting custom commands, range-checked typed tunables, history navigation, tab completion, and Storage persistence.
 type Console struct {
 	mu       sync.Mutex
-	commands map[string]consoleCommand
+	commands *admin.Registry
+	builtins map[string]bool
 	tunables map[string]*consoleTunable
 	funcs    map[string]expr.Func
 	history  []string
@@ -305,11 +301,23 @@ var builtinHelp = []struct {
 // NewConsole returns an empty development Console with built-in commands enabled.
 func NewConsole() *Console {
 	return &Console{
-		commands: make(map[string]consoleCommand),
+		commands: admin.NewRegistry(),
+		builtins: make(map[string]bool),
 		tunables: make(map[string]*consoleTunable),
 		funcs:    make(map[string]expr.Func),
 		watchers: make(map[int]func(uint64)),
 	}
+}
+
+// ensureRegistry initializes c.commands on a zero-value Console. Caller holds c.mu.
+func (c *Console) ensureRegistryLocked() *admin.Registry {
+	if c.commands == nil {
+		c.commands = admin.NewRegistry()
+	}
+	if c.builtins == nil {
+		c.builtins = make(map[string]bool)
+	}
+	return c.commands
 }
 
 // RegisterFunc registers a named expression function callable from eval and set commands.
@@ -336,7 +344,12 @@ func (c *Console) RegisterCommand(name, help string, fn func(args []string) (str
 		return
 	}
 	c.mu.Lock()
-	c.commands[name] = consoleCommand{name: name, help: help, fn: fn}
+	reg := c.ensureRegistryLocked()
+	if err := reg.Register(name, help, "", func(_ context.Context, args []string) (string, error) {
+		return fn(args)
+	}); err == nil {
+		delete(c.builtins, name)
+	}
 	c.mu.Unlock()
 }
 
@@ -351,11 +364,12 @@ func (c *Console) AttachLoop(l *game.Loop) {
 		return
 	}
 	c.loop = l
-	c.commands["pause"] = consoleCommand{
-		name:    "pause",
-		help:    "pause [on|off|toggle] - pause, resume or toggle the attached game loop",
-		builtin: true,
-		fn: func(args []string) (string, error) {
+	reg := c.ensureRegistryLocked()
+	_ = reg.Register(
+		"pause",
+		"pause [on|off|toggle] - pause, resume or toggle the attached game loop",
+		"",
+		func(_ context.Context, args []string) (string, error) {
 			switch len(args) {
 			case 0:
 				l.SetPaused(!l.Paused)
@@ -377,12 +391,13 @@ func (c *Console) AttachLoop(l *game.Loop) {
 			}
 			return "running", nil
 		},
-	}
-	c.commands["step"] = consoleCommand{
-		name:    "step",
-		help:    fmt.Sprintf("step [n] - advance n fixed updates while paused (default 1, at most %d)", maxConsoleStep),
-		builtin: true,
-		fn: func(args []string) (string, error) {
+	)
+	c.builtins["pause"] = true
+	_ = reg.Register(
+		"step",
+		fmt.Sprintf("step [n] - advance n fixed updates while paused (default 1, at most %d)", maxConsoleStep),
+		"",
+		func(_ context.Context, args []string) (string, error) {
 			n := 1
 			switch len(args) {
 			case 0:
@@ -401,12 +416,13 @@ func (c *Console) AttachLoop(l *game.Loop) {
 			l.Step(n)
 			return fmt.Sprintf("queued %d update steps for the next frame", n), nil
 		},
-	}
-	c.commands["timescale"] = consoleCommand{
-		name:    "timescale",
-		help:    "timescale [x] - set the game loop's simulation time scale, or print it (0 resets to 1x)",
-		builtin: true,
-		fn: func(args []string) (string, error) {
+	)
+	c.builtins["step"] = true
+	_ = reg.Register(
+		"timescale",
+		"timescale [x] - set the game loop's simulation time scale, or print it (0 resets to 1x)",
+		"",
+		func(_ context.Context, args []string) (string, error) {
 			switch len(args) {
 			case 0:
 			case 1:
@@ -427,7 +443,8 @@ func (c *Console) AttachLoop(l *game.Loop) {
 			}
 			return "timescale " + strconv.FormatFloat(scale, 'g', -1, 64), nil
 		},
-	}
+	)
+	c.builtins["timescale"] = true
 }
 
 // RegisterFloat registers a range-checked float64 tunable bound to ptr.
@@ -574,9 +591,15 @@ func (c *Console) Commands() []CommandInfo {
 		return nil
 	}
 	c.mu.Lock()
-	defer c.mu.Unlock()
-	seen := make(map[string]struct{}, len(builtinHelp)+len(c.commands))
-	out := make([]CommandInfo, 0, len(builtinHelp)+len(c.commands))
+	reg := c.commands
+	builtins := make(map[string]bool, len(c.builtins))
+	for k, v := range c.builtins {
+		builtins[k] = v
+	}
+	c.mu.Unlock()
+	registered := reg.Commands()
+	seen := make(map[string]struct{}, len(builtinHelp)+len(registered))
+	out := make([]CommandInfo, 0, len(builtinHelp)+len(registered))
 	for _, b := range builtinHelp {
 		seen[b.name] = struct{}{}
 		out = append(out, CommandInfo{
@@ -585,14 +608,14 @@ func (c *Console) Commands() []CommandInfo {
 			Builtin: true,
 		})
 	}
-	for _, cmd := range c.commands {
-		if _, dup := seen[cmd.name]; dup {
+	for _, cmd := range registered {
+		if _, dup := seen[cmd.Name]; dup {
 			continue
 		}
 		out = append(out, CommandInfo{
-			Name:    cmd.name,
-			Help:    cmd.help,
-			Builtin: cmd.builtin,
+			Name:    cmd.Name,
+			Help:    cmd.Help,
+			Builtin: builtins[cmd.Name],
 		})
 	}
 	slices.SortFunc(out, func(a, b CommandInfo) int {
@@ -654,12 +677,11 @@ func (c *Console) Exec(line string) (string, error) {
 			out, err = c.execGet(args)
 		default:
 			c.mu.Lock()
-			cmd, ok := c.commands[cmdName]
+			reg := c.commands
 			c.mu.Unlock()
-			if !ok {
+			out, err = reg.Run(context.Background(), cmdName, args)
+			if errors.Is(err, admin.ErrUnknownCommand) {
 				err = fmt.Errorf("unknown command %q (type \"help\" for available commands)", cmdName)
-			} else {
-				out, err = cmd.fn(args)
 			}
 		}
 	}
@@ -674,7 +696,8 @@ func (c *Console) Exec(line string) (string, error) {
 
 func (c *Console) execHelp(args []string) (string, error) {
 	c.mu.Lock()
-	defer c.mu.Unlock()
+	reg := c.commands
+	c.mu.Unlock()
 
 	if len(args) > 0 {
 		target := args[0]
@@ -683,30 +706,25 @@ func (c *Console) execHelp(args []string) (string, error) {
 				return b.name + ": " + b.help, nil
 			}
 		}
-		if cmd, ok := c.commands[target]; ok {
-			if cmd.help == "" {
-				return cmd.name, nil
+		if cmd, ok := reg.Lookup(target); ok {
+			if cmd.Help == "" {
+				return cmd.Name, nil
 			}
-			return cmd.name + ": " + cmd.help, nil
+			return cmd.Name + ": " + cmd.Help, nil
 		}
 		return "", fmt.Errorf("unknown command %q", target)
 	}
 
-	lines := make([]string, 0, len(builtinHelp)+len(c.commands))
+	registered := reg.Commands()
+	lines := make([]string, 0, len(builtinHelp)+len(registered))
 	for _, b := range builtinHelp {
 		lines = append(lines, fmt.Sprintf("%-12s %s", b.name, b.help))
 	}
-	names := make([]string, 0, len(c.commands))
-	for name := range c.commands {
-		names = append(names, name)
-	}
-	sort.Strings(names)
-	for _, name := range names {
-		cmd := c.commands[name]
-		if cmd.help != "" {
-			lines = append(lines, fmt.Sprintf("%-12s %s", cmd.name, cmd.help))
+	for _, cmd := range registered {
+		if cmd.Help != "" {
+			lines = append(lines, fmt.Sprintf("%-12s %s", cmd.Name, cmd.Help))
 		} else {
-			lines = append(lines, cmd.name)
+			lines = append(lines, cmd.Name)
 		}
 	}
 	return strings.Join(lines, "\n"), nil
@@ -1031,16 +1049,17 @@ func (c *Console) Complete(prefix string) []string {
 				}
 			}
 		case "help":
-			seen := make(map[string]struct{}, len(builtinHelp)+len(c.commands))
+			registered := c.commands.Commands()
+			seen := make(map[string]struct{}, len(builtinHelp)+len(registered))
 			for _, b := range builtinHelp {
 				if strings.HasPrefix(b.name, rest) {
 					seen[b.name] = struct{}{}
 					out = append(out, "help "+b.name)
 				}
 			}
-			for name := range c.commands {
-				if _, dup := seen[name]; !dup && strings.HasPrefix(name, rest) {
-					out = append(out, "help "+name)
+			for _, cmd := range registered {
+				if _, dup := seen[cmd.Name]; !dup && strings.HasPrefix(cmd.Name, rest) {
+					out = append(out, "help "+cmd.Name)
 				}
 			}
 		}
@@ -1048,7 +1067,8 @@ func (c *Console) Complete(prefix string) []string {
 		return out
 	}
 
-	seen := make(map[string]struct{}, len(builtinHelp)+len(c.commands))
+	registered := c.commands.Commands()
+	seen := make(map[string]struct{}, len(builtinHelp)+len(registered))
 	var out []string
 	for _, b := range builtinHelp {
 		if strings.HasPrefix(b.name, trimmedLeft) {
@@ -1056,9 +1076,9 @@ func (c *Console) Complete(prefix string) []string {
 			out = append(out, b.name)
 		}
 	}
-	for name := range c.commands {
-		if _, dup := seen[name]; !dup && strings.HasPrefix(name, trimmedLeft) {
-			out = append(out, name)
+	for _, cmd := range registered {
+		if _, dup := seen[cmd.Name]; !dup && strings.HasPrefix(cmd.Name, trimmedLeft) {
+			out = append(out, cmd.Name)
 		}
 	}
 	sort.Strings(out)

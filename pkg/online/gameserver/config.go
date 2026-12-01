@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/nsgo-dev/game/pkg/loaderr"
+	"github.com/nsgo-dev/game/pkg/online/admin"
 	"go.yaml.in/yaml/v3"
 )
 
@@ -44,16 +45,17 @@ func (p Policy) GuardPolicy() (LimitPolicy, bool) {
 	return LimitThrottle, false
 }
 
-// Config is one versioned server.yaml: a dedicated server's listeners, TLS files, admission, per-peer limits, rooms, match rate and health endpoint. It holds file paths, never credentials.
+// Config is one versioned server.yaml: a dedicated server's listeners, TLS files, admission, per-peer limits, rooms, match rate, health endpoint and optional admin listener. It holds file paths, never credentials.
 type Config struct {
-	Version int          `yaml:"version"`
-	Listen  ListenConfig `yaml:"listen"`
-	TLS     *TLSConfig   `yaml:"tls,omitempty"`
-	Auth    AuthConfig   `yaml:"auth,omitempty"`
-	Limits  LimitsConfig `yaml:"limits,omitempty"`
-	Rooms   RoomsConfig  `yaml:"rooms,omitempty"`
-	Match   MatchConfig  `yaml:"match,omitempty"`
-	Health  HealthConfig `yaml:"health,omitempty"`
+	Version int           `yaml:"version"`
+	Listen  ListenConfig  `yaml:"listen"`
+	TLS     *TLSConfig    `yaml:"tls,omitempty"`
+	Auth    AuthConfig    `yaml:"auth,omitempty"`
+	Limits  LimitsConfig  `yaml:"limits,omitempty"`
+	Rooms   RoomsConfig   `yaml:"rooms,omitempty"`
+	Match   MatchConfig   `yaml:"match,omitempty"`
+	Health  HealthConfig  `yaml:"health,omitempty"`
+	Admin   *admin.Config `yaml:"admin,omitempty"`
 }
 
 // ListenConfig selects the transports the server answers on; at least one address is required.
@@ -151,6 +153,7 @@ func ParseConfig(data []byte) (*Config, error) {
 		}
 		return nil, loaderr.Locate(err, "", data, fixConfig)
 	}
+	c.Admin.Normalize()
 	if err := c.Validate(); err != nil {
 		return nil, loaderr.Locate(err, "", data, fixConfig)
 	}
@@ -239,6 +242,29 @@ func (c *Config) Validate() error {
 	}
 	if c.Match.Rate > 1000 {
 		return loaderr.Errorf("match.rate", "set rate to the steps per second, 1 to 1000", "gameserver: match.rate %d is above 1000", c.Match.Rate)
+	}
+	if c.Admin != nil {
+		if err := c.Admin.Validate("admin"); err != nil {
+			return err
+		}
+		if err := validateAddr(c.Admin.Addr); err != nil {
+			return loaderr.Errorf("admin.addr", "write a host:port address such as \"127.0.0.1:9091\"", "gameserver: admin.addr %q: %v", c.Admin.Addr, err)
+		}
+		_, adminPort, _ := net.SplitHostPort(c.Admin.Addr)
+		if adminPort != "0" {
+			for _, other := range []struct {
+				name string
+				addr string
+			}{
+				{"listen.websocket.addr", c.Listen.WebSocket.Addr},
+				{"listen.udp.addr", c.Listen.UDP.Addr},
+				{"health.addr", c.Health.Addr},
+			} {
+				if other.addr != "" && c.Admin.Addr == other.addr {
+					return loaderr.Errorf("admin.addr", fmt.Sprintf("use a separate listen address from %s", other.name), "gameserver: admin.addr %q must differ from %s", c.Admin.Addr, other.name)
+				}
+			}
+		}
 	}
 	return nil
 }

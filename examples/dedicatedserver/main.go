@@ -16,10 +16,12 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"sync/atomic"
 	"syscall"
 	"time"
 
+	"github.com/nsgo-dev/game/pkg/online/admin"
 	"github.com/nsgo-dev/game/pkg/online/gameserver"
 	"github.com/nsgo-dev/game/pkg/online/netplay"
 )
@@ -118,7 +120,7 @@ func runServeCommand(args []string) error {
 		}
 	}()
 
-	return serveWithOptions(serveCtx, drainCtx, cfg, serveOptions{logger: logger})
+	return serveWithOptions(serveCtx, drainCtx, cfg, serveOptions{logger: logger, configBase: filepath.Dir(*path)})
 }
 
 // peerTransport is the part of netplay's server transports this command drives.
@@ -127,12 +129,15 @@ type peerTransport interface {
 	Addr() net.Addr
 	NextEvent() (netplay.PeerEvent, bool)
 	Recv() (netplay.Packet, bool)
+	Send(to netplay.PeerID, ch netplay.Channel, payload []byte) error
 }
 
 type serveOptions struct {
 	logger        *log.Logger
+	configBase    string
 	drainDeadline time.Duration
 	onListen      func(wsAddr, udpAddr, healthAddr string)
+	onAdminListen func(adminAddr string)
 	onDrainStep   func(step gameserver.DrainStep, took time.Duration, err error)
 }
 
@@ -214,6 +219,62 @@ func serveWithOptions(ctx, drainCtx context.Context, cfg *gameserver.Config, opt
 		opts.onListen(wsAddr, udpAddr, healthAddr)
 	}
 
+	serveCtx, cancelServe := context.WithCancel(ctx)
+	defer cancelServe()
+
+	if cfg.Admin != nil {
+		reg := admin.NewRegistry()
+		kickers := make([]gameserver.PeerKicker, 0, len(transports))
+		for _, t := range transports {
+			kickers = append(kickers, t.srv)
+		}
+		if err := gameserver.RegisterAdminCommands(reg, gameserver.AdminCommands{
+			Rooms:      rooms,
+			Transports: kickers,
+			Broadcast: func(_ context.Context, text string) error {
+				payload := []byte(text)
+				for _, t := range transports {
+					for _, peer := range t.srv.Peers() {
+						if err := t.srv.Send(peer, netplay.ChannelReliableOrdered, payload); err != nil && !errors.Is(err, netplay.ErrUnknownPeer) {
+							return err
+						}
+					}
+				}
+				return nil
+			},
+			Drain: func(context.Context) error {
+				cancelServe()
+				return nil
+			},
+		}); err != nil {
+			return fmt.Errorf("register admin commands: %w", err)
+		}
+		base := opts.configBase
+		if base == "" {
+			base = "."
+		}
+		adminLn, err := admin.Listen(context.Background(), *cfg.Admin, base, admin.ListenOptions{
+			Service:  "server",
+			Commands: reg,
+		})
+		if err != nil {
+			return fmt.Errorf("listen admin on %s: %w", cfg.Admin.Addr, err)
+		}
+		insp := gameserver.NewOperatorInspector(adminLn.Server)
+		if err := adminLn.Server.Mount("/admin/v1/runtime", insp); err != nil {
+			_ = adminLn.Shutdown(context.Background())
+			return fmt.Errorf("mount admin inspector: %w", err)
+		}
+		defer func() {
+			shutCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			_ = adminLn.Shutdown(shutCtx)
+		}()
+		if opts.onAdminListen != nil {
+			opts.onAdminListen(adminLn.Addr())
+		}
+	}
+
 	var ticks, relayed atomic.Uint64
 	match := &gameserver.Match{
 		Name: "example",
@@ -237,7 +298,7 @@ func serveWithOptions(ctx, drainCtx context.Context, cfg *gameserver.Config, opt
 	var runErr, drainErr error
 	select {
 	case runErr = <-runDone:
-	case <-ctx.Done():
+	case <-serveCtx.Done():
 		drainTransports := make([]gameserver.DrainTransport, 0, len(transports))
 		for _, t := range transports {
 			drainTransports = append(drainTransports, t.srv)

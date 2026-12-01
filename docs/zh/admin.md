@@ -4,13 +4,13 @@
 import "github.com/nsgo-dev/game/pkg/online/admin"
 ```
 
-`admin` 为自部署服务提供运维人员专用的入口：有哪些运维人员、每人能做什么、如何登录，以及每次改变状态的运维调用都留下的审计记录。`accountsd`、`cloudsaved` 和 `leaderboardd` 在配置中有 `admin:` 块时，在第二个监听地址上提供它；专用服务器也可以在同一基础上挂载 `gameserver.Inspector`。运维路由从不挂到面向玩家的监听地址上。
+`admin` 为自部署服务提供运维人员专用的入口：有哪些运维人员、每人能做什么、如何登录、命令注册表，以及每次改变状态的运维调用都留下的审计记录。`accountsd`、`cloudsaved`、`leaderboardd` 和专用游戏服务器（`server.yaml`）在配置中有 `admin:` 块时，在第二个监听地址上提供它；专用服务器也可以在同一基础上挂载 `gameserver.Inspector` 与服务器命令。运维路由从不挂到面向玩家的监听地址上。
 
 它是服务端代码，不依赖 NSGo。
 
 ## 启用
 
-在守护进程配置文件（`accounts.yaml`、`cloudsave.yaml` 或 `leaderboards.yaml`）末尾加上 `admin:` 块：
+在守护进程或专用服务器的配置文件（`accounts.yaml`、`cloudsave.yaml`、`leaderboards.yaml` 或 `server.yaml`）末尾加上 `admin:` 块：
 
 ```yaml
 admin:
@@ -64,11 +64,11 @@ roles:
 | --- | --- |
 | `viewer` | `*.read`，其中包括 `audit.read`：审计日志，含每个运维人员的操作和失败的登录 |
 | `support` | `*.read`、`accounts.export`、`accounts.revoke`、`accounts.suspend`、`cloudsave.read.payload`、`cloudsave.restore` |
-| `moderator` | `*.read`、`accounts.revoke`、`accounts.suspend`、`leaderboard.delete`、`leaderboard.hide` |
+| `moderator` | `*.read`、`accounts.revoke`、`accounts.suspend`、`leaderboard.delete`、`leaderboard.hide`、`server.kick` |
 | `operator` | `*.read`、`accounts.*`、`cloudsave.*`、`leaderboard.*`、`server.*` |
 | `owner` | `*` |
 
-文件可以在 `roles:` 下定义更多角色，但不能重新定义内置角色。本包和 `gameserver.Inspector` 检查的权限是 `audit.read`（审计日志）、`server.read`（游戏服务器的运行时、对局、房间和 peer）以及 `server.pprof`（其性能剖析）；各服务在自己的页面上说明其运维路由的权限，例如云存档的[运维路由](cloudsave.md#运维路由)。
+文件可以在 `roles:` 下定义更多角色，但不能重新定义内置角色。本包、`gameserver.Inspector` 与游戏服务器内置命令检查的权限是 `audit.read`（审计日志）、`server.read`（运行时、对局、房间、peer，以及 `rooms` 和 `version` 命令）、`server.pprof`（性能剖析）、`server.kick`（`kick`）、`server.broadcast`（`broadcast`）、`server.drain`（`drain`）以及 `server.reload`（`tables reload`）；各服务在自己的页面上说明其运维路由的权限，例如云存档的[运维路由](cloudsave.md#运维路由)。
 
 ## 管理运维人员
 
@@ -192,3 +192,18 @@ insp.Pprof = true
 _ = srv.Mount("/admin/v1/runtime", insp)
 _ = srv.Mount("/admin/v1/pprof/", insp)
 ```
+
+## 命令注册表
+
+`admin.Registry` 存储具名运维命令及其帮助文本、所需的 `service.action` 权限和 `func(ctx context.Context, args []string) (string, error)` 处理函数。它不依赖 NSGo；`pkg/tooling/gamedebug` 的 `Console` 在本地以空权限复用 `Registry`，而 HTTP 端点会拒绝所有没有权限的命令。
+
+将注册表传入 `Options.Commands`（或 `admin.Listen` 的 `ListenOptions.Commands`），或用 `admin.CommandHandler(reg, auth, auditLog)` 构建独立处理器，挂到单独监听地址上或通过 `Server.Mount` 挂载：
+
+- `GET /admin/v1/commands` 按名称排序返回 `{"commands": [{"name", "help", "permission"}]}`，只包含已认证运维人员有权执行的命令（未认证时返回 401）。
+- `POST /admin/v1/run` 接受 `{"command": "<name>", "args": ["..."]}`（最大 64 KiB，拒绝未知 JSON 字段）：
+  - 成功时返回 `200 OK` 及 `{"command", "output"}`。
+  - 命令返回错误时返回 `400 Bad Request` 及 `{"error": "command_failed", "command", "message"}`；JSON 格式错误或 `X-Admin-Reason` 头无效时返回 `bad_request`。
+  - 未认证时返回 `401 Unauthorized`，CSRF 校验失败或缺少权限时返回 `403 Forbidden`（`csrf` 或带 `permission` 的 `forbidden`），未注册该命令名时返回 `404 Not Found`。
+  - 每次调用都写入一条 `audit.Record`（`Action: "admin.run"`、`Subject: "command:<name>"`，含 `command`、`args`、`permission`、`reason`、`status`、`error`、`method`、`path`、`via` 和 `remote`），每次拒绝都写入 `admin.denied`。
+
+对于专用服务器，[`gameserver.RegisterAdminCommands`](gameserver.md#管理命令) 会在 `Registry` 上注册内置的 `rooms`、`kick`、`broadcast`、`drain`、`tables reload` 和 `version` 命令。

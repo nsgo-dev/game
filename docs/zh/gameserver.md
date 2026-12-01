@@ -562,6 +562,21 @@ srv, err := netplay.ListenWebSocket(":8080", 1, auth)
 
 单个对局的 `Inspect` 状态导出和 `game server inspect` 子命令尚待添加。
 
+## 管理命令
+
+使用 `gameserver.RegisterAdminCommands` 在 [`admin.Registry`](admin.md#命令注册表) 上注册专用服务器的内置运维命令，并在服务器的管理监听地址上通过 `GET /admin/v1/commands` 与 `POST /admin/v1/run` 提供服务（`Options.Commands`、`ListenOptions.Commands` 或 `admin.CommandHandler`）：
+
+| 命令 | 权限 | 行为 |
+| --- | --- | --- |
+| `rooms` | `server.read` | 按 ID 排序列出当前开放的房间（`state`、`members/capacity`、`epoch`、`tick`、`private`、`name`）。 |
+| `kick <peer> [reason]` | `server.kick` | 通过 `AdminCommands.Kick` 或 `AdminCommands.Transports`（`*netplay.WebSocketServer`、`*netplay.UDPServer`）踢出指定对端。 |
+| `broadcast <text>` | `server.broadcast` | 通过 `AdminCommands.Broadcast` 向在线对端广播运维消息。 |
+| `drain` | `server.drain` | 通过 `AdminCommands.Drain` 启动有序停机排空。 |
+| `tables reload` | `server.reload` | 重载 `AdminCommands.Data`（`*datatable.Set`）并打印新的快照版本号。 |
+| `version` | `server.read` | 打印 `AdminCommands.Version`，未设置时打印二进制构建信息与 Go 运行时版本。 |
+
+只有 `AdminCommands` 中配置了对应字段的命令会被注册（`version` 始终注册）。每次调用和拒绝都经过 `admin.Authorizer` 鉴权并写入 `pkg/online/audit`（`admin.run` / `admin.denied`）。`server.yaml`（`gameserver.Config`）支持可选的 `admin:` 配置块（`admin.Config`），其 `addr` 必须与 `listen.websocket.addr`、`listen.udp.addr` 和 `health.addr` 不同；配置了 `admin:` 时，`examples/dedicatedserver` 会启动带有上述内置命令与 `gameserver.NewOperatorInspector` 的 `admin.Listen`。
+
 ## 网络负载测试
 
 `github.com/nsgo-dev/game/pkg/online/gameserver/loadtest` 通过真实的 WebSocket（`ws://`、`wss://`）或 Noise NK 加密 UDP（`udp://`）连接向运行中的服务器并发发起会话，经由 `netplay.Transport` 驱动游戏的真实线协议，定时采集服务器的 `/metrics` 端点，并输出确定性的 YAML 报告。
@@ -617,5 +632,4 @@ go tool game loadtest run -out loadtest.report.yaml loadtest.yaml
 报告（`loadtest.report.yaml`，`version: 1`）记录配置/连接/拒绝/拨号错误/断开计数，握手与 RTT 的 `min`/`p50`/`p95`/`p99`/`max`，按通道汇总的发包/收包/丢包与字节数，按原因分组的拒绝计数，以及采集的服务器指标（`peers`、`rooms`、`tickDuration`、限流与收件箱计数、每场对局的 tick 直方图与超时计数）。通道、拒绝原因与对局名均按确定顺序排列且不含墙钟时间戳，便于在代码评审中干净地对比差异。
 
 `examples/netarena` 在 `cmd/loadtest` 中附带了可运行的压测机器人，并提供 `loadtest.yaml`、`loadtest-udp.yaml` 以及存放在 `examples/netarena/reports/` 下的 16 客户端 WebSocket 与 UDP 实测报告。
-
 另见[部署后端服务](backend-deploy.md)，了解生产存储和守护进程拓扑。

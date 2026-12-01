@@ -66,6 +66,8 @@ type ListenOptions struct {
 	Tokens *authtoken.Verifier
 	// Routes are the service's operator routes, added with Server.Handle before the listener accepts connections.
 	Routes []Route
+	// Commands, when set, serves GET CommandsPath and POST RunPath from this command registry on the admin listener.
+	Commands *Registry
 	// Logger receives the listener's operational messages; nil discards them.
 	Logger *slog.Logger
 	// Health is the service's readiness check and metrics, which GET /admin/v1/health reports; see Options.Health. Nil answers that route with 404. When Health is a *servicehealth.Health, Listen also adds servicehealth.AuditCollector for its audit writer, so /metrics and GET /admin/v1/health export nsgo_audit_dropped_total.
@@ -156,6 +158,7 @@ func Listen(ctx context.Context, c Config, base string, o ListenOptions) (*Liste
 		IdleTimeout:    time.Duration(c.IdleTimeout),
 		Logger:         log,
 		Health:         o.Health,
+		Commands:       o.Commands,
 		Console:        consoleHandler,
 	})
 	if err == nil {

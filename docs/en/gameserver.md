@@ -562,6 +562,21 @@ For operators listed in an operators file, build the inspector with `gameserver.
 
 The `Inspect` state dump of one match and a `game server inspect` subcommand remain to be added.
 
+## Admin commands
+
+Use `gameserver.RegisterAdminCommands` to register a dedicated server's built-in operator commands on an [`admin.Registry`](admin.md#command-registry), served over `GET /admin/v1/commands` and `POST /admin/v1/run` on the server's admin listener (`Options.Commands`, `ListenOptions.Commands`, or `admin.CommandHandler`):
+
+| Command | Permission | Behavior |
+| --- | --- | --- |
+| `rooms` | `server.read` | Lists open rooms sorted by ID (`state`, `members/capacity`, `epoch`, `tick`, `private`, `name`). |
+| `kick <peer> [reason]` | `server.kick` | Disconnects a peer via `AdminCommands.Kick` or `AdminCommands.Transports` (`*netplay.WebSocketServer`, `*netplay.UDPServer`). |
+| `broadcast <text>` | `server.broadcast` | Sends an operator message through `AdminCommands.Broadcast`. |
+| `drain` | `server.drain` | Starts an ordered server drain through `AdminCommands.Drain`. |
+| `tables reload` | `server.reload` | Reloads `AdminCommands.Data` (`*datatable.Set`) and prints the new snapshot version. |
+| `version` | `server.read` | Prints `AdminCommands.Version` or the binary's build info and Go runtime version. |
+
+Only commands whose corresponding field in `AdminCommands` is set are registered (`version` is always registered). Every call and refusal is authenticated by `admin.Authorizer` and written to `pkg/online/audit` (`admin.run` / `admin.denied`). `server.yaml` (`gameserver.Config`) accepts an optional `admin:` block (`admin.Config`), whose `addr` must differ from `listen.websocket.addr`, `listen.udp.addr` and `health.addr`; `examples/dedicatedserver` starts `admin.Listen` with these built-ins and `gameserver.NewOperatorInspector` whenever `admin:` is configured.
+
 ## Network load testing
 
 `github.com/nsgo-dev/game/pkg/online/gameserver/loadtest` opens concurrent real WebSocket (`ws://`, `wss://`) or Noise NK encrypted UDP (`udp://`) sessions against a running server, drives the game's real wire protocol through `netplay.Transport`, samples the server's `/metrics` endpoint, and emits a deterministic YAML report.
@@ -617,5 +632,4 @@ go tool game loadtest run -out loadtest.report.yaml loadtest.yaml
 The report (`loadtest.report.yaml`, `version: 1`) records configured/connected/rejected/dial-error/disconnect counts, handshake and RTT `min`/`p50`/`p95`/`p99`/`max`, per-channel packets and bytes sent/received/lost, server rejections grouped by reason, and sampled server metrics (`peers`, `rooms`, `tickDuration`, guard and inbox totals, and per-match tick histograms and overruns). Channels, rejection reasons, and matches are sorted deterministically with no wall-clock timestamps so reports diff cleanly in review.
 
 `examples/netarena` ships a runnable bot in `cmd/loadtest` alongside `loadtest.yaml`, `loadtest-udp.yaml`, and recorded 16-client WebSocket and UDP reports under `examples/netarena/reports/`.
-
 See [Deploying backend services](backend-deploy.md) for production store and daemon topology.
