@@ -66,7 +66,7 @@ Every file authored by a human or coding agent is plain-text YAML:
 1. **Top-level `version` integer** (or `manifestVersion` in `mod.yaml`). Missing `version`, `version: 0`, or an unsupported future version is rejected.
 2. **Strict schema validation.** Unknown keys, duplicate keys, and multi-document YAML streams are refused with `loaderr` errors naming file, line, field and fix.
 3. **Canonical deterministic round-trip.** Encoders write fixed key order, sort unordered collections, and omit timestamps or random IDs so load -> save produces identical bytes.
-4. **Editor & agent JSON Schemas.** Add `# yaml-language-server: $schema=...` headers (`https://nsgo.games/schemas/scene.v1.json`, `scene.v2.json`, `scene.v3.json`, `scene.v4.json`, `tileset.v1.json`, `import.v1.json` and `voxel.v1.json`) or validate programmatically via `jsonschema`.
+4. **Editor & agent JSON Schemas.** Add `# yaml-language-server: $schema=...` headers (`https://nsgo.games/schemas/scene.v1.json`, `scene.v2.json`, `scene.v3.json`, `scene.v4.json`, `tileset.v1.json`, `tileset.v2.json`, `import.v1.json` and `voxel.v1.json`) or validate programmatically via `jsonschema`.
 
 ### Common authored YAML formats
 

@@ -50,6 +50,10 @@ type RigidBody struct {
 	Friction       float32
 	LinearDamping  float32
 	AngularDamping float32
+	// SurfaceVX, SurfaceVY and SurfaceAngularVel give a constant linear (world units per second) and angular (radians per second about (X, Y)) surface velocity for static bodies, such as conveyor belts or rotating surfaces, applied through contact friction and reported in World.MoveAndSlideWith.
+	SurfaceVX         float32
+	SurfaceVY         float32
+	SurfaceAngularVel float32
 	// GravityScale multiplies the effective gravity applied to this body during
 	// RigidWorld.Step. NewRigidBox and NewRigidCircle initialize it to 1; on a
 	// zero-initialized RigidBody literal it defaults to 1 unless SetGravityScale(0)
@@ -502,9 +506,11 @@ type RigidWorld struct {
 	// OnSensor is invoked at the end of Step for each of SensorEvents, in order.
 	OnSensor func(SensorEvent)
 
-	// Tiles is an optional tile grid whose TileSolid cells collide with the dynamic bodies from every side and whose TileOneWay cells hold them up from above only. A tile's sides that a neighbouring solid tile covers never push a body, so bodies slide and roll across the seams of a tiled floor or wall. Tiles collide by TileLayer and TileMask like a body, and with TileFriction and TileRestitution.
+	// Tiles is an optional tile grid whose TileSolid cells collide with the dynamic bodies from every side and whose TileOneWay cells hold them up from above only. A tile's sides that a neighbouring solid tile covers never push a body, so bodies slide and roll across the seams of a tiled floor or wall. Tiles collide by TileLayer and TileMask like a body (or its TileGridLayers / TileGridCellLayers), and with TileFriction and TileRestitution (overridden per cell when it implements TileGridSurface).
 	Tiles TileGrid
-	// TileLayer and TileMask filter which bodies collide with Tiles, as a body's Layer and Mask do (zero means LayerAll).
+	// TileLayers are optional additional tile grids (for example one tileshape.View per physics layer), each filtered by its own TileGridLayers / TileGridCellLayers and carrying its own TileGridSurface material and surface velocity.
+	TileLayers []TileGrid
+	// TileLayer and TileMask filter which bodies collide with Tiles, as a body's Layer and Mask do (zero means LayerAll, or Tiles's TileGridLayers when implemented).
 	TileLayer LayerMask
 	TileMask  LayerMask
 	// TileFriction is the friction of Tiles, combined with a body's as two bodies' are; zero means DefaultTileFriction and a negative value makes tiles frictionless.
@@ -526,6 +532,9 @@ type RigidWorld struct {
 	tileBody *RigidBody
 	// tileGeom is the geometry of Tiles the current contact cache was built with.
 	tileGeom rigidTileGeom
+	// tileLayerBodies and tileLayerGeoms hold one static sentinel body and cached geometry per entry of TileLayers.
+	tileLayerBodies []*RigidBody
+	tileLayerGeoms  []rigidTileGeom
 	// touching lists the pairs of bodies, and bodies and the tiles, in contact after the last Step, in deterministic order; contactEvents are the changes that Step found.
 	touching      []rigidTouch
 	contactEvents []ContactEvent
@@ -643,13 +652,14 @@ func (w *RigidWorld) RemoveJoint(j Joint) bool {
 
 type rigidContactPoint struct {
 	// id names the features in contact, which match the point to its cached impulses on the next step.
-	id          uint32
-	px, py      float64
-	depth       float64
-	rAx, rAy    float64
-	rBx, rBy    float64
-	massNormal  float64
-	massTangent float64
+	id             uint32
+	px, py         float64
+	depth          float64
+	rAx, rAy       float64
+	rBx, rBy       float64
+	surfVX, surfVY float64 // relative constant surface velocity (vSurfB - vSurfA) at this contact point
+	massNormal     float64
+	massTangent    float64
 	// approachVn is the pre-solve relative normal velocity (vB - vA)·n captured before substeps, used to apply restitution once after the last substep.
 	approachVn float64
 	pn         float64
@@ -669,6 +679,13 @@ type rigidManifold struct {
 	nx, ny      float64 // unit normal pointing from A toward B
 	friction    float64
 	restitution float64
+	// Per-tile material overrides and surface velocity flag.
+	hasTileFriction    bool
+	tileFriction       float64
+	hasTileRestitution bool
+	tileRestitution    float64
+	hasSurfaceVel      bool
+	tileSurf           TileSurface
 	// approach is the fastest any point of the manifold closed along the normal before this step's solve, in pixels per second, and 0 when none did.
 	approach     float64
 	biasRate     float64
@@ -1167,8 +1184,16 @@ func makeContactSoftness(hertz, zeta, subH float64) (biasRate, massScale, impuls
 
 func prepareManifold(m *rigidManifold, h, subH float64) {
 	a, b := m.a, m.b
-	m.friction = math.Sqrt(max(0, float64(a.Friction)) * max(0, float64(b.Friction)))
-	m.restitution = max(0, max(float64(a.Restitution), float64(b.Restitution)))
+	bFriction := float64(b.Friction)
+	if m.hasTileFriction {
+		bFriction = m.tileFriction
+	}
+	bRestitution := float64(b.Restitution)
+	if m.hasTileRestitution {
+		bRestitution = m.tileRestitution
+	}
+	m.friction = math.Sqrt(max(0, float64(a.Friction)) * max(0, bFriction))
+	m.restitution = max(0, max(float64(a.Restitution), bRestitution))
 	if subH > 0 {
 		hertz := contactSubstepHertzFraction / subH
 		m.biasRate, m.massScale, m.impulseScale = makeContactSoftness(hertz, contactDampingRatio, subH)
@@ -1180,6 +1205,11 @@ func prepareManifold(m *rigidManifold, h, subH float64) {
 	tx, ty := -ny, nx
 	invMA, invIA := float64(a.InvMass), float64(a.InvInertia)
 	invMB, invIB := float64(b.InvMass), float64(b.InvInertia)
+	bodySurfA := a.Static && (a.SurfaceVX != 0 || a.SurfaceVY != 0 || a.SurfaceAngularVel != 0)
+	bodySurfB := b.Static && (b.SurfaceVX != 0 || b.SurfaceVY != 0 || b.SurfaceAngularVel != 0)
+	if bodySurfA || bodySurfB {
+		m.hasSurfaceVel = true
+	}
 
 	for i := range m.count {
 		cp := &m.points[i]
@@ -1187,6 +1217,16 @@ func prepareManifold(m *rigidManifold, h, subH float64) {
 		cp.rAy = cp.py - float64(a.Y)
 		cp.rBx = cp.px - float64(b.X)
 		cp.rBy = cp.py - float64(b.Y)
+		if bodySurfA {
+			svx, svy := rigidSurfaceVelocityAt(a, cp.px, cp.py)
+			cp.surfVX -= svx
+			cp.surfVY -= svy
+		}
+		if bodySurfB {
+			svx, svy := rigidSurfaceVelocityAt(b, cp.px, cp.py)
+			cp.surfVX += svx
+			cp.surfVY += svy
+		}
 
 		rnA := float64(cp.rAx*ny) - float64(cp.rAy*nx)
 		rnB := float64(cp.rBx*ny) - float64(cp.rBy*nx)
@@ -1791,6 +1831,10 @@ func solveManifoldVelocitySubstep(m *rigidManifold, deltas []rigidBodyDelta, inv
 			vAy := float64(a.VY) + float64(float64(a.AngularVel)*rAx[i])
 			vBx := float64(b.VX) - float64(float64(b.AngularVel)*rBy[i])
 			vBy := float64(b.VY) + float64(float64(b.AngularVel)*rBx[i])
+			if m.hasSurfaceVel {
+				vBx += cp.surfVX
+				vBy += cp.surfVY
+			}
 			vt := float64((vBx-vAx)*tx) + float64((vBy-vAy)*ty)
 
 			dPt := float64(cp.massTangent * (-vt))

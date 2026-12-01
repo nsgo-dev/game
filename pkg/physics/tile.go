@@ -35,12 +35,98 @@ type TileGridOrigin interface {
 	GridOrigin() (x, y float32)
 }
 
+// TileSurface describes per-tile physical surface properties for one cell of a TileGrid:
+// friction and restitution overrides, an optional material identifier/path, and a constant
+// linear and angular surface velocity (for example a conveyor belt or rotating turntable).
+type TileSurface struct {
+	// Friction overrides the tile grid's default friction when HasFriction is true.
+	Friction    float32
+	HasFriction bool
+	// Restitution overrides the tile grid's default restitution when HasRestitution is true.
+	Restitution    float32
+	HasRestitution bool
+	// VelocityX and VelocityY give the constant linear surface velocity in world units per second.
+	VelocityX float32
+	VelocityY float32
+	// AngularVelocity gives the constant angular surface velocity in radians per second about the tile center.
+	AngularVelocity float32
+	// Material optionally carries the material identifier or file path (such as "materials/ice.physics.yaml").
+	Material string
+}
+
+// TileGridLayers is an optional interface a TileGrid may implement to declare its collision
+// layer and filter mask (zero defaults to LayerAll).
+type TileGridLayers interface {
+	TileLayers() (layer, mask LayerMask)
+}
+
+// TileGridCellLayers is an optional interface a TileGrid may implement to provide per-cell
+// collision layers and masks. When implemented, non-zero cell layers/masks override grid-level
+// layers for that cell; zero values default to LayerAll.
+type TileGridCellLayers interface {
+	TileLayersAt(col, row int) (layer, mask LayerMask)
+}
+
+// TileGridSurface is an optional interface a TileGrid may implement to provide per-cell
+// material properties and constant surface velocity.
+type TileGridSurface interface {
+	TileSurfaceAt(col, row int) TileSurface
+}
+
 func tileGridOrigin(grid TileGrid) (float64, float64) {
 	if og, ok := grid.(TileGridOrigin); ok {
 		x, y := og.GridOrigin()
 		return float64(x), float64(y)
 	}
 	return 0, 0
+}
+
+func tileGridLayers(grid TileGrid, fallbackLayer, fallbackMask LayerMask) (LayerMask, LayerMask) {
+	layer, mask := fallbackLayer, fallbackMask
+	if gl, ok := grid.(TileGridLayers); ok {
+		glayer, gmask := gl.TileLayers()
+		if layer == 0 {
+			layer = glayer
+		}
+		if mask == 0 {
+			mask = gmask
+		}
+	}
+	return layer, mask
+}
+
+func tileCellAllows(grid TileGrid, col, row int, bodyLayer, bodyMask LayerMask) bool {
+	if cl, ok := grid.(TileGridCellLayers); ok {
+		layer, mask := cl.TileLayersAt(col, row)
+		return layersInteract(bodyLayer, bodyMask, layer, mask)
+	}
+	return true
+}
+
+func tileSurfaceAt(grid TileGrid, col, row int) TileSurface {
+	if gs, ok := grid.(TileGridSurface); ok {
+		return gs.TileSurfaceAt(col, row)
+	}
+	return TileSurface{}
+}
+
+func tileSurfaceHasVelocity(s TileSurface) bool {
+	return s.VelocityX != 0 || s.VelocityY != 0 || s.AngularVelocity != 0
+}
+
+// tileSurfaceVelocityAt computes the world-space velocity of a tile surface at point (px, py)
+// given the tile's center (cx, cy).
+func tileSurfaceVelocityAt(s TileSurface, px, py, cx, cy float64) (float64, float64) {
+	vx := float64(s.VelocityX)
+	vy := float64(s.VelocityY)
+	if s.AngularVelocity != 0 {
+		w := float64(s.AngularVelocity)
+		rx := px - cx
+		ry := py - cy
+		vx -= float64(w * ry)
+		vy += float64(w * rx)
+	}
+	return vx, vy
 }
 
 // Grid is a row-major TileGrid backed by a flat slice of TileFlags.
@@ -166,6 +252,8 @@ type TileContact struct {
 	Col, Row         int
 	Flags            TileFlags
 	NormalX, NormalY float32
+	// Surface holds the per-tile material and surface velocity when the TileGrid implements TileGridSurface.
+	Surface TileSurface
 }
 
 // MoveResult summarizes the contacts and surface flags from one MoveAndSlide or CharacterBody.Move call.
@@ -206,6 +294,7 @@ func MoveAndSlideInto(b *Body, grid TileGrid, dt time.Duration, res *MoveResult)
 	if b == nil {
 		return
 	}
+	wasGrounded := b.Grounded
 	b.Grounded = false
 	b.OnCeiling = false
 	b.OnLeftWall = false
@@ -226,6 +315,11 @@ func MoveAndSlideInto(b *Body, grid TileGrid, dt time.Duration, res *MoveResult)
 		b.Translate(float32(totalDX), float32(totalDY))
 		return
 	}
+	gridLayer, gridMask := tileGridLayers(grid, 0, 0)
+	if !layersInteract(b.Layer, b.Mask, gridLayer, gridMask) {
+		b.Translate(float32(totalDX), float32(totalDY))
+		return
+	}
 	tileW, tileH := grid.TileSize()
 	cols, rows := grid.GridSize()
 	if tileW <= 0 || tileH <= 0 || cols <= 0 || rows <= 0 {
@@ -233,6 +327,8 @@ func MoveAndSlideInto(b *Body, grid TileGrid, dt time.Duration, res *MoveResult)
 		return
 	}
 
+	cellLayers, hasCellLayers := grid.(TileGridCellLayers)
+	surfaceGrid, hasSurface := grid.(TileGridSurface)
 	tw, th := float64(tileW), float64(tileH)
 	ox, oy := tileGridOrigin(grid)
 	box := b.Shape.Bounds()
@@ -251,6 +347,9 @@ func MoveAndSlideInto(b *Body, grid TileGrid, dt time.Duration, res *MoveResult)
 	stepDX := totalDX / float64(steps)
 	stepDY := totalDY / float64(steps)
 	record := res != nil
+	var floorSurface TileSurface
+	var floorCol, floorRow int
+	hasFloorSurface := false
 
 	for range steps {
 		// 1. Move and resolve horizontally against TileSolid cells.
@@ -268,10 +367,20 @@ func MoveAndSlideInto(b *Body, grid TileGrid, dt time.Duration, res *MoveResult)
 					hitCol := -1
 					for col := minCol; col <= maxCol; col++ {
 						for row := minRow; row <= maxRow; row++ {
+							if hasCellLayers {
+								cl, cm := cellLayers.TileLayersAt(col, row)
+								if !layersInteract(b.Layer, b.Mask, cl, cm) {
+									continue
+								}
+							}
 							if flags := grid.TileFlagsAt(col, row); flags&TileSolid != 0 {
 								hitCol = col
 								if record {
-									contacts = appendUniqueTileContact(contacts, TileContact{Col: col, Row: row, Flags: flags, NormalX: -1})
+									var surf TileSurface
+									if hasSurface {
+										surf = surfaceGrid.TileSurfaceAt(col, row)
+									}
+									contacts = appendUniqueTileContact(contacts, TileContact{Col: col, Row: row, Flags: flags, NormalX: -1, Surface: surf})
 								}
 							}
 						}
@@ -287,10 +396,20 @@ func MoveAndSlideInto(b *Body, grid TileGrid, dt time.Duration, res *MoveResult)
 					hitCol := -1
 					for col := maxCol; col >= minCol; col-- {
 						for row := minRow; row <= maxRow; row++ {
+							if hasCellLayers {
+								cl, cm := cellLayers.TileLayersAt(col, row)
+								if !layersInteract(b.Layer, b.Mask, cl, cm) {
+									continue
+								}
+							}
 							if flags := grid.TileFlagsAt(col, row); flags&TileSolid != 0 {
 								hitCol = col
 								if record {
-									contacts = appendUniqueTileContact(contacts, TileContact{Col: col, Row: row, Flags: flags, NormalX: 1})
+									var surf TileSurface
+									if hasSurface {
+										surf = surfaceGrid.TileSurfaceAt(col, row)
+									}
+									contacts = appendUniqueTileContact(contacts, TileContact{Col: col, Row: row, Flags: flags, NormalX: 1, Surface: surf})
 								}
 							}
 						}
@@ -324,13 +443,28 @@ func MoveAndSlideInto(b *Body, grid TileGrid, dt time.Duration, res *MoveResult)
 						tileTop := oy + float64(float64(row)*th)
 						oneWayEps := max(1e-4, float64(1e-5*math.Abs(tileTop)))
 						for col := minCol; col <= maxCol; col++ {
+							if hasCellLayers {
+								cl, cm := cellLayers.TileLayersAt(col, row)
+								if !layersInteract(b.Layer, b.Mask, cl, cm) {
+									continue
+								}
+							}
 							flags := grid.TileFlagsAt(col, row)
 							solid := flags&TileSolid != 0
 							oneWay := flags&TileOneWay != 0 && !b.OneWayDrop && prevBottom <= tileTop+oneWayEps
 							if solid || oneWay {
 								hitRow = row
+								var surf TileSurface
+								if hasSurface {
+									surf = surfaceGrid.TileSurfaceAt(col, row)
+									if tileSurfaceHasVelocity(surf) && !hasFloorSurface {
+										floorSurface = surf
+										floorCol, floorRow = col, row
+										hasFloorSurface = true
+									}
+								}
 								if record {
-									contacts = appendUniqueTileContact(contacts, TileContact{Col: col, Row: row, Flags: flags, NormalY: -1})
+									contacts = appendUniqueTileContact(contacts, TileContact{Col: col, Row: row, Flags: flags, NormalY: -1, Surface: surf})
 								}
 							}
 						}
@@ -346,10 +480,20 @@ func MoveAndSlideInto(b *Body, grid TileGrid, dt time.Duration, res *MoveResult)
 					hitRow := -1
 					for row := maxRow; row >= minRow; row-- {
 						for col := minCol; col <= maxCol; col++ {
+							if hasCellLayers {
+								cl, cm := cellLayers.TileLayersAt(col, row)
+								if !layersInteract(b.Layer, b.Mask, cl, cm) {
+									continue
+								}
+							}
 							if flags := grid.TileFlagsAt(col, row); flags&TileSolid != 0 {
 								hitRow = row
 								if record {
-									contacts = appendUniqueTileContact(contacts, TileContact{Col: col, Row: row, Flags: flags, NormalY: 1})
+									var surf TileSurface
+									if hasSurface {
+										surf = surfaceGrid.TileSurfaceAt(col, row)
+									}
+									contacts = appendUniqueTileContact(contacts, TileContact{Col: col, Row: row, Flags: flags, NormalY: 1, Surface: surf})
 								}
 							}
 						}
@@ -367,6 +511,111 @@ func MoveAndSlideInto(b *Body, grid TileGrid, dt time.Duration, res *MoveResult)
 
 		if stepDX == 0 && stepDY == 0 {
 			break
+		}
+	}
+
+	// If the body was grounded with zero vertical velocity over a conveyor tile, check the supporting row directly beneath it.
+	if hasSurface && !b.Grounded && wasGrounded && totalDY == 0 {
+		xEps := spanEpsilon(x, w)
+		minCol := max(0, int(math.Floor((x-ox+xEps)/tw)))
+		maxCol := min(cols-1, int(math.Ceil((x-ox+w-xEps)/tw))-1)
+		probeRow := int(math.Floor((y + h - oy + 1e-4) / th))
+		if probeRow >= 0 && probeRow < rows && minCol <= maxCol {
+			tileTop := oy + float64(float64(probeRow)*th)
+			if math.Abs((y+h)-tileTop) <= max(1e-3, 1e-4*th) {
+				for col := minCol; col <= maxCol; col++ {
+					if hasCellLayers {
+						cl, cm := cellLayers.TileLayersAt(col, probeRow)
+						if !layersInteract(b.Layer, b.Mask, cl, cm) {
+							continue
+						}
+					}
+					flags := grid.TileFlagsAt(col, probeRow)
+					if flags&TileSolid != 0 || (flags&TileOneWay != 0 && !b.OneWayDrop) {
+						surf := surfaceGrid.TileSurfaceAt(col, probeRow)
+						if tileSurfaceHasVelocity(surf) {
+							floorSurface = surf
+							floorCol, floorRow = col, probeRow
+							hasFloorSurface = true
+							b.Grounded = true
+							if record {
+								contacts = appendUniqueTileContact(contacts, TileContact{Col: col, Row: probeRow, Flags: flags, NormalY: -1, Surface: surf})
+							}
+							break
+						}
+					}
+				}
+			}
+		}
+	}
+
+	// Carry a grounded body horizontally by the floor tile's surface velocity, stopping against solid walls.
+	if hasFloorSurface {
+		cx := ox + float64((float64(floorCol)+0.5)*tw)
+		cy := oy + float64((float64(floorRow)+0.5)*th)
+		svx, _ := tileSurfaceVelocityAt(floorSurface, x+float64(w*0.5), y+h, cx, cy)
+		carryDX := svx * secs
+		if carryDX != 0 && !math.IsNaN(carryDX) && !math.IsInf(carryDX, 0) {
+			cSteps := max(1, int(math.Ceil(math.Abs(carryDX)/(tw*0.5))))
+			cStepDX := carryDX / float64(cSteps)
+			for range cSteps {
+				x += cStepDX
+				yEps := spanEpsilon(y, h)
+				minRow := max(0, int(math.Floor((y-oy+yEps)/th)))
+				maxRow := min(rows-1, int(math.Ceil((y-oy+h-yEps)/th))-1)
+				xEps := spanEpsilon(x, w)
+				minCol := max(0, int(math.Floor((x-ox+xEps)/tw)))
+				maxCol := min(cols-1, int(math.Ceil((x-ox+w-xEps)/tw))-1)
+				if minRow <= maxRow && minCol <= maxCol {
+					if cStepDX > 0 {
+						hitCol := -1
+						for col := minCol; col <= maxCol; col++ {
+							for row := minRow; row <= maxRow; row++ {
+								if hasCellLayers {
+									cl, cm := cellLayers.TileLayersAt(col, row)
+									if !layersInteract(b.Layer, b.Mask, cl, cm) {
+										continue
+									}
+								}
+								if flags := grid.TileFlagsAt(col, row); flags&TileSolid != 0 {
+									hitCol = col
+								}
+							}
+							if hitCol >= 0 {
+								x = ox + float64(float64(hitCol)*tw) - w
+								b.OnRightWall = true
+								break
+							}
+						}
+						if hitCol >= 0 {
+							break
+						}
+					} else {
+						hitCol := -1
+						for col := maxCol; col >= minCol; col-- {
+							for row := minRow; row <= maxRow; row++ {
+								if hasCellLayers {
+									cl, cm := cellLayers.TileLayersAt(col, row)
+									if !layersInteract(b.Layer, b.Mask, cl, cm) {
+										continue
+									}
+								}
+								if flags := grid.TileFlagsAt(col, row); flags&TileSolid != 0 {
+									hitCol = col
+								}
+							}
+							if hitCol >= 0 {
+								x = ox + float64(float64(hitCol+1)*tw)
+								b.OnLeftWall = true
+								break
+							}
+						}
+						if hitCol >= 0 {
+							break
+						}
+					}
+				}
+			}
 		}
 	}
 

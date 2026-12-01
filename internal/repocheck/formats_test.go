@@ -271,6 +271,7 @@ var formatVersions = map[string]string{
 	"stats.CurrentVersion":                          "stats",
 	"tags.Version":                                  "tags",
 	"tilemap.ChunkFormatVersion":                    "tilemap#chunk",
+	"tilemap.TilesetCurrentVersion":                 "tilemap#tileset",
 	"tilemap.TilesetFormatVersion":                  "tilemap#tileset",
 	"internal/apiref.Version":                       "internal/apiref",
 	"tooling/bench.FormatVersion":                   "tooling/bench",

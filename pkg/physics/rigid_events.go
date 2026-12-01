@@ -112,9 +112,10 @@ func (w *RigidWorld) updateContactEvents(manifolds []rigidManifold, ignoredPairs
 		}
 		m := &manifolds[best]
 		t := rigidTouch{a: a, b: b}
-		if b == w.tileBody {
-			t.col, t.row = w.tileGeom.cellAt(m.sub)
-			t.flags = w.tileFlags(t.col, t.row)
+		isTile := w.isTileBody(b)
+		if grid, g, ok := w.tileSlotFor(b); ok {
+			t.col, t.row = g.cellAt(m.sub)
+			t.flags = tileFlagsOn(grid, g, t.col, t.row)
 		}
 		if pi, ok := index[rigidTouchKey{a: a, b: b}]; ok {
 			matched[pi] = true
@@ -129,7 +130,7 @@ func (w *RigidWorld) updateContactEvents(manifolds []rigidManifold, ignoredPairs
 				Kind:          ContactBegin,
 				BodyA:         a,
 				BodyB:         t.bodyB(w),
-				Tile:          b == w.tileBody,
+				Tile:          isTile,
 				Col:           t.col,
 				Row:           t.row,
 				TileFlags:     t.flags,
@@ -154,7 +155,7 @@ func (w *RigidWorld) updateContactEvents(manifolds []rigidManifold, ignoredPairs
 			Kind:      ContactEnd,
 			BodyA:     t.a,
 			BodyB:     t.bodyB(w),
-			Tile:      t.b == w.tileBody,
+			Tile:      w.isTileBody(t.b),
 			Col:       t.col,
 			Row:       t.row,
 			TileFlags: t.flags,
@@ -172,8 +173,10 @@ func (w *RigidWorld) touchLasts(t *rigidTouch, ignoredPairs map[[2]*RigidBody]st
 	if !w.inWorld(a) || !w.inWorld(b) || a.Sensor || b.Sensor || !rigidPairCandidate(a, b) || !CanCollideRigid(a, b) {
 		return false
 	}
-	if b == w.tileBody && (a.fixed() || !w.tilesActive()) {
-		return false
+	if w.isTileBody(b) {
+		if _, _, ok := w.tileSlotFor(b); a.fixed() || !ok {
+			return false
+		}
 	}
 	if ignoredPairs != nil {
 		if _, skip := ignoredPairs[[2]*RigidBody{a, b}]; skip {
@@ -203,16 +206,26 @@ func (w *RigidWorld) touchNear(a, b *RigidBody) bool {
 		return ok && sep <= contactEndGap
 	}
 	switch {
-	case b == w.tileBody:
-		g := &w.tileGeom
+	case w.isTileBody(b):
+		grid, g, ok := w.tileSlotFor(b)
+		if !ok {
+			return false
+		}
 		minX, minY, maxX, maxY := ha.bounds()
 		minCol, minRow, maxCol, maxRow, ok := g.cellRange(minX-contactEndGap, minY-contactEndGap, maxX+contactEndGap, maxY+contactEndGap)
 		if !ok {
 			return false
 		}
+		cellLayers, hasCellLayers := grid.(TileGridCellLayers)
 		for row := minRow; row <= maxRow; row++ {
 			for col := minCol; col <= maxCol; col++ {
-				flags := w.Tiles.TileFlagsAt(col, row)
+				if hasCellLayers {
+					cl, cm := cellLayers.TileLayersAt(col, row)
+					if !layersInteract(a.Layer, a.Mask, cl, cm) {
+						continue
+					}
+				}
+				flags := grid.TileFlagsAt(col, row)
 				if flags&TileSolid == 0 && flags&TileOneWay == 0 {
 					continue
 				}
@@ -249,9 +262,9 @@ func (w *RigidWorld) touchNear(a, b *RigidBody) bool {
 	return ok && hb.finite() && near(&hb)
 }
 
-// bodyB returns t's second body, or nil when it is the body that stands for Tiles.
+// bodyB returns t's second body, or nil when it is a sentinel body that stands for Tiles or TileLayers.
 func (t *rigidTouch) bodyB(w *RigidWorld) *RigidBody {
-	if t.b == w.tileBody {
+	if w.isTileBody(t.b) {
 		return nil
 	}
 	return t.b

@@ -142,9 +142,9 @@ func (b *RigidBody) movedSinceStep() bool {
 	return b.restValid && (b.X != b.restX || b.Y != b.restY || b.Angle != b.restAngle)
 }
 
-// inWorld reports whether b is one of the bodies the current Step of w visits, or the body that stands for w's tiles.
+// inWorld reports whether b is one of the bodies the current Step of w visits, or a sentinel body that stands for w's tiles.
 func (w *RigidWorld) inWorld(b *RigidBody) bool {
-	if b != nil && b == w.tileBody {
+	if w.isTileBody(b) {
 		return true
 	}
 	return b != nil && b.stamp == w.stamp && b.index < len(w.Bodies) && w.Bodies[b.index] == b
@@ -293,16 +293,16 @@ func (w *RigidWorld) wakeDisturbed(areas []activeAreaEntry) {
 		case inA && !inB:
 			a.wakeIfSleeping()
 		case inA && inB:
-			if b == w.tileBody {
-				if a.sleeping && w.tileContactChanged(w.contacts[i].key.sub) {
+			if w.isTileBody(b) {
+				if a.sleeping && w.tileContactChangedFor(b, w.contacts[i].key.sub) {
 					a.Wake()
 				}
 				continue
 			}
-			if a.fixed() && (a.movedSinceStep() || a.movingKinematic()) {
+			if a.fixed() && (a.movedSinceStep() || a.movingKinematic() || (a.Static && (a.SurfaceVX != 0 || a.SurfaceVY != 0 || a.SurfaceAngularVel != 0))) {
 				b.wakeIfSleeping()
 			}
-			if b.fixed() && (b.movedSinceStep() || b.movingKinematic()) {
+			if b.fixed() && (b.movedSinceStep() || b.movingKinematic() || (b.Static && (b.SurfaceVX != 0 || b.SurfaceVY != 0 || b.SurfaceAngularVel != 0))) {
 				a.wakeIfSleeping()
 			}
 		}
@@ -611,13 +611,13 @@ func (w *RigidWorld) updateSleep(manifolds []rigidManifold, joints []Joint, area
 			}
 		}
 	}
-	// A body a moving kinematic one touches never counts as resting either: it rides or is pushed.
+	// A body touching a moving kinematic body or a conveyor surface never counts as resting either: it rides or is pushed.
 	for mi := range manifolds {
 		a, b := manifolds[mi].a, manifolds[mi].b
-		if a.movingKinematic() && b.awakeDynamic() {
+		if (a.movingKinematic() || manifolds[mi].hasSurfaceVel) && b.awakeDynamic() {
 			b.sleepTime = 0
 		}
-		if b.movingKinematic() && a.awakeDynamic() {
+		if (b.movingKinematic() || manifolds[mi].hasSurfaceVel) && a.awakeDynamic() {
 			a.sleepTime = 0
 		}
 	}

@@ -121,6 +121,17 @@ func cutsceneV1Field(f reflect.StructField) jsonschema.Field {
 	return jsonschema.YAMLField(f)
 }
 
+// tilesetV2Fields names the Go fields of TilesetDoc and TileDoc that tileset format version 2 added; the version 1 schema leaves them out, since ValidateTileset refuses them in a version 1 document.
+var tilesetV2Fields = map[string]bool{"PhysicsLayers": true, "NavigationLayers": true, "Physics": true, "Navigation": true}
+
+// tilesetV1Field maps a tileset document field as jsonschema.YAMLField does, skipping the physics/navigation layer fields version 2 added.
+func tilesetV1Field(f reflect.StructField) jsonschema.Field {
+	if tilesetV2Fields[f.Name] {
+		return jsonschema.Field{Skip: true}
+	}
+	return jsonschema.YAMLField(f)
+}
+
 // modV2Fields names the Go fields of ModManifest that manifestVersion 2 added; the version 1 schema leaves them out, since ParseManifest refuses them in a version 1 manifest.
 var modV2Fields = map[string]bool{"OptionalDependencies": true, "Conflicts": true, "Platforms": true, "Contributes": true}
 
@@ -167,13 +178,22 @@ var formats = []format{
 		version: 4,
 	},
 	{
-		url:     tilemap.TilesetSchemaURL,
-		title:   "NSGo game tileset (version 1)",
-		typ:     reflect.TypeFor[tilemap.TilesetDoc](),
-		pkg:     "tilemap",
-		version: tilemap.TilesetFormatVersion,
+		url:       tilemap.TilesetSchemaURL,
+		title:     "NSGo game tileset (version 1)",
+		typ:       reflect.TypeFor[tilemap.TilesetDoc](),
+		pkg:       "tilemap",
+		version:   tilemap.TilesetFormatVersion,
+		fieldName: tilesetV1Field,
 		// ParseTileset decodes durations straight into time.Duration, which go.yaml.in/yaml/v3 reads only from a string.
 		types: durationStringTypes,
+	},
+	{
+		url:     tilemap.TilesetSchemaURLV2,
+		title:   "NSGo game tileset (version 2)",
+		typ:     reflect.TypeFor[tilemap.TilesetDoc](),
+		pkg:     "tilemap",
+		version: tilemap.TilesetCurrentVersion,
+		types:   durationStringTypes,
 	},
 	{
 		url:     importsettings.SchemaURL,
@@ -560,7 +580,7 @@ func generate(root string) ([]schemaFile, error) {
 				}
 			}
 		}
-		if f.url == tilemap.TilesetSchemaURL {
+		if f.url == tilemap.TilesetSchemaURL || f.url == tilemap.TilesetSchemaURLV2 {
 			// Properties are map[string]any, which Reflect allows any value in, but tilemap.ValidateTileset takes only scalars, so an editor flags the rest as the loader does.
 			scalar := &jsonschema.Schema{Types: []jsonschema.Type{jsonschema.TypeBoolean, jsonschema.TypeNumber, jsonschema.TypeString}}
 			props := []*jsonschema.Schema{s.Property("properties")}

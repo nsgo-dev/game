@@ -575,6 +575,7 @@ func buildTileset(m *Tilemap, firstGID uint32, raw tiledTileset, baseDir string,
 				Height: h,
 			}
 		}
+		var tileFlags TileFlags
 		if len(tile.Properties) > 0 {
 			tp, err := parseProperties(tile.Properties)
 			if err != nil {
@@ -585,6 +586,7 @@ func buildTileset(m *Tilemap, firstGID uint32, raw tiledTileset, baseDir string,
 			}
 			ts.TileProperties[tile.ID] = tp
 			if flags := flagsFromProperties(tp); flags != 0 {
+				tileFlags = flags
 				if sum := uint64(firstGID) + uint64(tile.ID); sum <= uint64(TileIDMask) {
 					m.SetFlags(uint32(sum), flags)
 				}
@@ -624,6 +626,7 @@ func buildTileset(m *Tilemap, firstGID uint32, raw tiledTileset, baseDir string,
 						ts.Shapes = make(map[uint32][]TileShape)
 					}
 					ts.Shapes[tile.ID] = shapes
+					addTiledTilePhysics(ts, tile.ID, shapes, tileFlags)
 				}
 			}
 		}
@@ -636,6 +639,63 @@ func buildTileset(m *Tilemap, firstGID uint32, raw tiledTileset, baseDir string,
 		ts.WangSets = wsets
 	}
 	return ts, nil
+}
+
+// addTiledTilePhysics maps Tiled tile collision objects whose Type/Class is non-empty into ts.PhysicsLayers and ts.TilePhysics.
+func addTiledTilePhysics(ts *Tileset, localID uint32, shapes []TileShape, tileFlags TileFlags) {
+	for _, s := range shapes {
+		if s.Type == "" {
+			continue
+		}
+		layerName := s.Type
+		found := false
+		for i := range ts.PhysicsLayers {
+			if ts.PhysicsLayers[i].Name == layerName {
+				found = true
+				break
+			}
+		}
+		if !found {
+			ts.PhysicsLayers = append(ts.PhysicsLayers, TilesetPhysicsLayer{Name: layerName})
+		}
+		if ts.TilePhysics == nil {
+			ts.TilePhysics = make(map[uint32]map[string]TilePhysics)
+		}
+		byLayer := ts.TilePhysics[localID]
+		if byLayer == nil {
+			byLayer = make(map[string]TilePhysics)
+			ts.TilePhysics[localID] = byLayer
+		}
+		tp, exists := byLayer[layerName]
+		if !exists && tileFlags&TileOneWay != 0 && tileFlags&TileSolid == 0 {
+			tp.OneWay = true
+		}
+		tp.Shapes = append(tp.Shapes, s)
+		if v, ok := s.Properties.Bool("oneWay"); ok {
+			tp.OneWay = v
+		}
+		if v, ok := s.Properties.Float("velocityX"); ok {
+			tp.VelocityX = float32(v)
+		}
+		if v, ok := s.Properties.Float("velocityY"); ok {
+			tp.VelocityY = float32(v)
+		}
+		if v, ok := s.Properties.Float("angularVelocity"); ok {
+			tp.AngularVelocity = float32(v)
+		}
+		if v, ok := s.Properties.Float("friction"); ok {
+			tp.Material.Friction = float32(v)
+			tp.Material.HasFriction = true
+		}
+		if v, ok := s.Properties.Float("restitution"); ok {
+			tp.Material.Restitution = float32(v)
+			tp.Material.HasRestitution = true
+		}
+		if v, ok := s.Properties.String("material"); ok && v != "" {
+			tp.MaterialPath = v
+		}
+		byLayer[layerName] = tp
+	}
 }
 
 // parseTileCollisionGroup converts a tileset tile's Tiled objectgroup into an ObjectLayer,

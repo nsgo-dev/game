@@ -106,6 +106,7 @@ if err != nil {
 - **图层视差**：`TileLayer`、`ImageLayer` 和 `ObjectLayer` 上的 `ParallaxX` 与 `ParallaxY` 默认值为 `1`（随世界相机等速滚动）；`0` 将图层固定在屏幕上不随相机平移，`0` 到 `1` 之间适合远景慢速滚动，大于 `1` 适合前景加速滚动。图层组的视差因子会与子图层相乘（父层或子层任一为 `0` 都会使子层固定在屏幕上），`EncodeTiled` 会写出所有非 `1` 的视差因子（包括 `0`）。`LoadTiled`、`LoadLDtk`、`NewTileLayer`、`NewChunkedTileLayer`、`NewImageLayer` 与 `NewObjectLayer` 均会初始化 `ParallaxX: 1, ParallaxY: 1, HasParallax: true`；对于未设置 `HasParallax` 的手工结构体字面量，零值视差因子默认按 `1` 处理（将 `HasParallax` 设为 `true` 即可把某轴固定为 `0`）。
 - **对象模板（`.tx` / `.tj`）**：当对象引用外部模板时，`LoadTiled` 通过 `TilesetLoader.LoadTemplate` 读取并按路径缓存模板，将模板的字段、几何形状与自定义属性和对象实例上的覆盖值合并，并把模板引用的图块集 GID 重映射到地图图块集中（若与地图已有外部图块集规范路径一致则直接复用）。
 - **文本对象**：Tiled 的 `<text>` / `"text"` 对象会以 `Shape == ObjectText` 和 `Object.Text`（`*TextObject`，包含 `Text`、`FontFamily`、`PixelSize`、`Wrap`、`Color`、`Bold`、`Italic`、`Underline`、`Strikeout`、`Kerning`、`HAlign`、`VAlign`）作为结构化数据加载，供游戏侧自行排版绘制。
+- **带类型的瓦片碰撞对象**：在 Tiled 瓦片碰撞编辑器中绘制并设置了 `type` / `class` 名称的碰撞对象（`.tmj`/`.tsj` 与 `.tmx`/`.tsx` 均支持），除了照常进入 `Tileset.Shapes` 以兼容既有调用方外，还会按该名称写入 `Tileset.PhysicsLayers` 与 `Tileset.TilePhysics`（支持可选对象属性 `oneWay`、`velocityX`、`velocityY`、`angularVelocity`、`friction`、`restitution` 和 `material`）。
 
 ### 用代码构建瓦片地图
 
@@ -208,8 +209,12 @@ tiles:
 | `weight` | 可选的非负变体权重，加载到 `Tileset.TileProbabilities` |
 | `properties` | 自定义属性，每个值为布尔、整数、数字或字符串，即 `TileProperties` 返回的内容；图块集本身也有 `properties` |
 | `shapes` | 瓦片坐标中的碰撞形状：`rect` 和 `ellipse` 由 `x`、`y`、`width`、`height` 给出，`polygon`（至少 3 个点）和 `polyline`（至少 2 个点）由 `points` 给出，均可带 `name`、`type` 和 `properties`；它们与 Tiled 碰撞编辑器画出的形状一样载入 `Tileset.Shapes`，供 [tileshape](tileshape.md) 使用 |
+| `physics`（`version: 2`） | 按顶层 `physicsLayers` 中声明的名称索引的逐物理层碰撞映射：每项包含 `shapes`、可选 `oneWay`、用于传送带或旋转瓦片的恒定表面速度（`velocityX`、`velocityY`、`angularVelocity`），以及可覆盖物理层默认值的可选 `material` 路径 |
+| `navigation`（`version: 2`） | 按顶层 `navigationLayers` 中声明的名称索引的逐导航层可行走 `polygon`（瓦片坐标下至少 3 个点）及可选 `area`、`flags` 覆盖，供 [`navbake.FromTilemapLayers`](navbake.md#从-tilemap-烘焙) 消费 |
 | `animation` | 由 `tile` 和正的 `duration`（如 `150ms`）组成的帧，`Update` 循环播放 |
-| `terrain`、`neighbors` | 瓦片所属的 `terrains` 中的地形集，以及同一地形的单元格与它相邻的方向（`north`、`east`、`south`、`west`，`blob` 地形还可以有 `northeast`、`southeast`、`southwest`、`northwest`）；角方向只有在它两侧的边方向都列出时才能列出（`northeast` 需要 `north` 和 `east`），因为只有两侧的边都匹配时角才会匹配 |
+| `terrain`, `neighbors` | 瓦片所属的 `terrains` 中的地形集，以及同一地形的单元格与它相邻的方向（`north`、`east`、`south`、`west`，`blob` 地形还可以有 `northeast`、`southeast`、`southwest`、`northwest`）；角方向只有在它两侧的边方向都列出时才能列出（`northeast` 需要 `north` 和 `east`），因为只有两侧的边都匹配时角才会匹配 |
+
+版本 2 图块集（`version: 2`，Schema 为 `https://nsgo.games/schemas/tileset.v2.json`）在顶层新增了 `physicsLayers`（`name`、`layer`、`mask`、默认 `material`）与 `navigationLayers`（`name`、`area`、`flags`）。既有版本 1 图块集保持完全兼容并拒绝版本 2 字段。调用 `m.AddTilesetDoc(doc, firstGID, assets)` 构建图块集时，可通过 `TilesetAssets.LayerMask` 将命名物理层/掩码解析为 `uint32` 位掩码，通过 `TilesetAssets.PhysicsMaterial` 将材质路径解析为 `TileMaterial` 的摩擦与弹性值。运行时，`m.PhysicsLayers()`、`m.PhysicsLayer(name)`、`m.TilePhysics(gid, layer)`、`m.NavigationLayers()`、`m.NavigationLayer(name)` 与 `m.TileNavigation(gid, layer)` 会返回已按 GID 翻转位变换后的形状、多边形与表面速度。
 
 地形的 `mode` 为 `cardinal` 时匹配四条边上的邻居（16 个瓦片，`Autotile4`），为 `blob` 时在角两侧的边都匹配时也匹配该角（47 个瓦片，`Autotile8`）。可选字段 `default` 指定当邻居掩码未映射任何瓦片时使用的局部瓦片 ID；省略时，不列任何邻居（掩码 `0`）的那个瓦片为默认瓦片。同一地形的两个瓦片不能列出相同的邻居。
 

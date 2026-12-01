@@ -362,8 +362,8 @@ func appendStaticPieces(st *RigidBody, minX, minY, maxX, maxY float64, dst []ccd
 
 // staticPiece returns piece sub of static body st: segment sub of a chain, the tile sub names when st stands for w's tiles, or the body's whole hull.
 func (w *RigidWorld) staticPiece(st *RigidBody, sub int) (hull, bool) {
-	if st == w.tileBody {
-		return w.tileHullAt(sub)
+	if w.isTileBody(st) {
+		return w.tileHullAtFor(st, sub)
 	}
 	return staticPiece(st, sub)
 }
@@ -619,7 +619,8 @@ func (b *RigidBody) pointNormalVelocity(r, n vec2) float64 {
 func (w *RigidWorld) beginImpact(b *RigidBody, hit ccdHit, speed float64, point vec2) {
 	a, o := b, hit.target
 	nx, ny := hit.n.x, hit.n.y
-	if o != w.tileBody && o.index < b.index {
+	isTile := w.isTileBody(o)
+	if !isTile && o.index < b.index {
 		a, o = o, b
 		nx, ny = -nx, -ny
 	}
@@ -629,16 +630,16 @@ func (w *RigidWorld) beginImpact(b *RigidBody, hit ccdHit, speed float64, point 
 		}
 	}
 	t := rigidTouch{a: a, b: o}
-	if o == w.tileBody {
-		t.col, t.row = w.tileGeom.cellAt(hit.sub)
-		t.flags = w.tileFlags(t.col, t.row)
+	if grid, g, ok := w.tileSlotFor(o); ok {
+		t.col, t.row = g.cellAt(hit.sub)
+		t.flags = tileFlagsOn(grid, g, t.col, t.row)
 	}
 	w.touching = append(w.touching, t)
 	w.contactEvents = append(w.contactEvents, ContactEvent{
 		Kind:          ContactBegin,
 		BodyA:         a,
 		BodyB:         t.bodyB(w),
-		Tile:          o == w.tileBody,
+		Tile:          isTile,
 		Col:           t.col,
 		Row:           t.row,
 		TileFlags:     t.flags,

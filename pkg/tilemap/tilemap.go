@@ -259,6 +259,14 @@ type Tileset struct {
 	TileCollisions map[uint32]*ObjectLayer
 	// Shapes holds the collision shapes of tiles keyed by 0-based local tile ID, such as the ones Tiled's collision editor draws; an animated tile keeps the shapes of its own ID whichever frame shows.
 	Shapes map[uint32][]TileShape
+	// PhysicsLayers are the tileset's declared named physics layers, in declaration order.
+	PhysicsLayers []TilesetPhysicsLayer
+	// TilePhysics holds per-tile physics layer definitions keyed by 0-based local tile ID, then physics layer name.
+	TilePhysics map[uint32]map[string]TilePhysics
+	// NavigationLayers are the tileset's declared named navigation layers, in declaration order.
+	NavigationLayers []TilesetNavigationLayer
+	// TileNavigation holds per-tile navigation layer definitions keyed by 0-based local tile ID, then navigation layer name.
+	TileNavigation map[uint32]map[string]TileNavigation
 	// WangSets holds Tiled Wang sets (terrain sets) defined on this tileset.
 	WangSets []WangSet
 	// Terrains are the tileset's terrain sets, such as the ones a YAML tileset defines (TilesetDoc.Terrains), in their order there; Tilemap.Terrain finds one by name.

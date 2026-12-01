@@ -10,7 +10,7 @@ import "github.com/nsgo-dev/game/pkg/pathfind/navbake"
 
 ## Baking from polygons
 
-A `Source` holds the walkable `Outlines`, such as a room's walls, and the `Obstacles` inside them, such as pillars, crates and pits. Polygons may be concave, may overlap each other or the outline, and may be wound either way: a point is walkable when it is inside the outlines and outside the obstacles under the nonzero winding rule.
+A `Source` holds the walkable `Outlines`, such as a room's walls, optional tagged walkable `Regions` (`AreaPolygon` with `Area` and `Flags` for roads, mud, water, or restricted lanes), and the `Obstacles` inside them, such as pillars, crates and pits. Polygons may be concave, may overlap each other or the outline, and may be wound either way: a point is walkable when it is inside the outlines (or regions) and outside the obstacles under the nonzero winding rule. During merging, adjacent triangles are only merged when they carry the same `(Area, Flags)` tag, so baked polygons preserve per-area boundaries.
 
 ```go
 src := navbake.Source{
@@ -60,6 +60,8 @@ meshes, err := navbake.BakeAll(src, agents, navbake.Options{})
 ```
 
 The cells are the shapes the map's `Orientation` gives them, in world space: squares on an orthogonal map, diamonds on an isometric or staggered one and hexagons on a hexagonal one, so the mesh lines up with the tiles as drawn. Neighbouring solid cells merge into one obstacle, two that touch only at a corner leave no gap a round agent fits through, and an open pocket walled in by solid cells stays walkable but unreachable from outside.
+
+For version 2 tilesets that paint per-tile navigation polygons (with area IDs and flags) across one or more navigation layers, call `FromTilemapLayers(m, layers...)` instead (passing no layer names includes every navigation layer declared on `m`'s tilesets). Placed tiles contribute their flipped world-space navigation polygons into `Source.Regions` on orthogonal, isometric, staggered, and hexagonal maps, and `Bake` preserves each polygon's area and flags in `Mesh.PolygonAreas` and `Mesh.PolygonFlags`, which `Mesh.NavMesh()` and `Mesh.TiledNavMesh(tileSize)` forward to `pathfind.BuildNavMeshWithAreas` / `BuildTiledNavMeshWithAreas` for cost-based and flag-filtered routing with `pathfind.NavFilter`.
 
 ## Mesh files
 

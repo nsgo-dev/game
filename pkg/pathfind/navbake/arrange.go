@@ -15,27 +15,88 @@ func (c counts) sub(d counts) counts { return counts{c[0] - d[0], c[1] - d[1]} }
 func (c counts) neg() counts         { return counts{-c[0], -c[1]} }
 func (c counts) zero() bool          { return c[0] == 0 && c[1] == 0 }
 
-// seg is a constraint segment with a.less(b), and the counts crossing it from its right to its left adds.
+// tagDelta records the winding change for one navigation region tag index across a segment.
+type tagDelta struct {
+	tag   int32
+	delta int32
+}
+
+func negTags(in []tagDelta) []tagDelta {
+	if len(in) == 0 {
+		return nil
+	}
+	out := make([]tagDelta, len(in))
+	for i, td := range in {
+		out[i] = tagDelta{tag: td.tag, delta: -td.delta}
+	}
+	return out
+}
+
+func mergeTags(a, b []tagDelta) []tagDelta {
+	if len(a) == 0 {
+		return b
+	}
+	if len(b) == 0 {
+		return a
+	}
+	out := make([]tagDelta, 0, len(a)+len(b))
+	i, j := 0, 0
+	for i < len(a) && j < len(b) {
+		switch {
+		case a[i].tag < b[j].tag:
+			out = append(out, a[i])
+			i++
+		case b[j].tag < a[i].tag:
+			out = append(out, b[j])
+			j++
+		default:
+			if d := a[i].delta + b[j].delta; d != 0 {
+				out = append(out, tagDelta{tag: a[i].tag, delta: d})
+			}
+			i++
+			j++
+		}
+	}
+	out = append(out, a[i:]...)
+	out = append(out, b[j:]...)
+	if len(out) == 0 {
+		return nil
+	}
+	return out
+}
+
+// seg is a constraint segment with a.less(b), and the counts (and optional region tag deltas) crossing it from its right to its left adds.
 type seg struct {
 	a, b ipt
 	d    counts
+	tags []tagDelta
 }
 
 // addSeg appends the directed segment a->b with counts d to out in normal form, dropping a zero-length segment.
 func addSeg(out []seg, a, b ipt, d counts) []seg {
+	return addTaggedSeg(out, a, b, d, nil)
+}
+
+// addTaggedSeg appends the directed segment a->b with counts d and tag deltas tags to out in normal form, dropping a zero-length segment.
+func addTaggedSeg(out []seg, a, b ipt, d counts, tags []tagDelta) []seg {
 	switch {
 	case a == b:
 		return out
 	case b.less(a):
-		return append(out, seg{a: b, b: a, d: d.neg()})
+		return append(out, seg{a: b, b: a, d: d.neg(), tags: negTags(tags)})
 	}
-	return append(out, seg{a: a, b: b, d: d})
+	return append(out, seg{a: a, b: b, d: d, tags: tags})
 }
 
 // addLoop appends the closed polygon pts, edge by edge, with counts d on each edge.
 func addLoop(out []seg, pts []ipt, d counts) []seg {
+	return addTaggedLoop(out, pts, d, nil)
+}
+
+// addTaggedLoop appends the closed polygon pts, edge by edge, with counts d and tag deltas tags on each edge.
+func addTaggedLoop(out []seg, pts []ipt, d counts, tags []tagDelta) []seg {
 	for i, p := range pts {
-		out = addSeg(out, p, pts[(i+1)%len(pts)], d)
+		out = addTaggedSeg(out, p, pts[(i+1)%len(pts)], d, tags)
 	}
 	return out
 }
@@ -78,7 +139,7 @@ func arrange(in []seg) ([]seg, error) {
 			})
 			ps = slices.Compact(ps)
 			for k := 0; k+1 < len(ps); k++ {
-				next = addSeg(next, ps[k], ps[k+1], s.d)
+				next = addTaggedSeg(next, ps[k], ps[k+1], s.d, s.tags)
 			}
 		}
 		segs = canonical(next)
@@ -86,7 +147,7 @@ func arrange(in []seg) ([]seg, error) {
 	return nil, errUnsettled
 }
 
-// canonical sorts segs, merges coincident ones by adding their counts and drops those whose counts cancel.
+// canonical sorts segs, merges coincident ones by adding their counts and drops those whose counts and tag deltas cancel.
 func canonical(segs []seg) []seg {
 	slices.SortFunc(segs, func(s, t seg) int {
 		switch {
@@ -109,9 +170,10 @@ func canonical(segs []seg) []seg {
 		j := i + 1
 		for j < len(segs) && segs[j].a == s.a && segs[j].b == s.b {
 			s.d = s.d.add(segs[j].d)
+			s.tags = mergeTags(s.tags, segs[j].tags)
 			j++
 		}
-		if !s.d.zero() {
+		if !s.d.zero() || len(s.tags) > 0 {
 			out = append(out, s)
 		}
 		i = j

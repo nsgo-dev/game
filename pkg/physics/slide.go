@@ -66,10 +66,14 @@ type SlideCollision struct {
 	Body *Body
 	// RigidBody is non-nil when the collision was with a static RigidBody collider.
 	RigidBody *RigidBody
-	// Tile is true when the collision was with a tile in World.Tiles at (Col, Row).
+	// Tile is true when the collision was with a tile in World.Tiles or World.TileLayers at (Col, Row).
 	Tile      bool
 	Col, Row  int
 	TileFlags TileFlags
+	// TileSurface holds the contacted tile's surface material and constant surface velocity (when the TileGrid implements TileGridSurface).
+	TileSurface TileSurface
+	// SurfaceVelocity is the world-space velocity of the contacted surface at Position (from a tile's constant linear/angular surface velocity, a static RigidBody's surface velocity, or a kinematic Body's velocity).
+	SurfaceVelocity core.Point
 	// NormalX and NormalY form the unit surface normal pointing from the hit collider toward the moving body.
 	NormalX, NormalY float32
 	// Position is the world-space contact point on the colliding surface.
@@ -100,9 +104,11 @@ type SlideResult struct {
 	WallNormal core.Point
 	// CeilingNormal is the unit normal of the last ceiling contact, or zero when OnCeiling is false.
 	CeilingNormal core.Point
+	// PlatformVelocity is the world-space surface velocity of the floor that carried the body during this step (for example a conveyor tile or moving surface).
+	PlatformVelocity core.Point
 	// RealVelocity is the body's velocity after the step projected it onto the surfaces it hit, the same value the step writes to Body.VX and Body.VY.
 	RealVelocity core.Point
-	// LastMotion is the displacement made during this step, floor snapping included; it equals Travel.
+	// LastMotion is the displacement made during this step, floor snapping and platform carrying included; it equals Travel.
 	LastMotion core.Point
 }
 
@@ -210,7 +216,8 @@ func (w *World) moveAndSlideCore(body *Body, dt time.Duration, opts MoveOptions,
 	if dst == nil {
 		dst = &scratch
 	}
-	offX, offY, outVX, outVY, _ := w.sweepAndSlide(body, &baseHull, totalDX, totalDY, vx, vy, cfg, grid, opts.RigidBodies, opts.Exclude, dst, recordCollisions)
+	var carry slideFloorCarry
+	offX, offY, outVX, outVY, _ := w.sweepAndSlideWithCarry(body, &baseHull, totalDX, totalDY, vx, vy, cfg, grid, opts.RigidBodies, opts.Exclude, dst, recordCollisions, &carry)
 	if snap := float64(opts.FloorSnapLength); snap > 0 && !math.IsInf(snap, 0) && wasGrounded && !dst.OnFloor && cfg.mode != MotionFloating && float64(vx*cfg.upX)+float64(vy*cfg.upY) <= 0 {
 		// Probe from where the step ended, straight against Up, without sliding along what it hits, and keep the probe's contact only when it is a floor.
 		moved := translateHull(&baseHull, offX, offY)
@@ -218,14 +225,63 @@ func (w *World) moveAndSlideCore(body *Body, dt time.Duration, opts MoveOptions,
 		probeCfg.maxSlides = 1
 		before := *dst
 		n := len(dst.Collisions)
-		snapX, snapY, _, _, _ := w.sweepAndSlide(body, &moved, -cfg.upX*snap, -cfg.upY*snap, 0, 0, probeCfg, grid, opts.RigidBodies, opts.Exclude, dst, recordCollisions)
+		var snapCarry slideFloorCarry
+		snapX, snapY, _, _, _ := w.sweepAndSlideWithCarry(body, &moved, -cfg.upX*snap, -cfg.upY*snap, 0, 0, probeCfg, grid, opts.RigidBodies, opts.Exclude, dst, recordCollisions, &snapCarry)
 		if dst.OnFloor {
 			offX += snapX
 			offY += snapY
+			if snapCarry.has {
+				carry = snapCarry
+				carry.remFrac = 1.0
+			}
 		} else {
 			clear(dst.Collisions[n:])
 			before.Collisions = dst.Collisions[:n]
 			*dst = before
+		}
+	} else if !dst.OnFloor && wasGrounded && cfg.mode != MotionFloating && float64(vx*cfg.upX)+float64(vy*cfg.upY) <= 0 {
+		// Minimal support probe for a standing body with zero downward velocity on a conveyor or moving surface.
+		moved := translateHull(&baseHull, offX, offY)
+		probeCfg := cfg
+		probeCfg.maxSlides = 1
+		before := *dst
+		n := len(dst.Collisions)
+		var probeCarry slideFloorCarry
+		w.sweepAndSlideWithCarry(body, &moved, -cfg.upX*slideSupportTol, -cfg.upY*slideSupportTol, 0, 0, probeCfg, grid, opts.RigidBodies, opts.Exclude, dst, recordCollisions, &probeCarry)
+		if dst.OnFloor && probeCarry.has && (probeCarry.vx != 0 || probeCarry.vy != 0) {
+			carry = probeCarry
+			carry.remFrac = 1.0
+		} else {
+			clear(dst.Collisions[n:])
+			before.Collisions = dst.Collisions[:n]
+			*dst = before
+		}
+	}
+
+	if dst.OnFloor && carry.has && (carry.vx != 0 || carry.vy != 0) {
+		dst.PlatformVelocity = core.Point{X: core.Points(carry.vx), Y: core.Points(carry.vy)}
+		carryDX := float64(float64(carry.vx*secs) * carry.remFrac)
+		carryDY := float64(float64(carry.vy*secs) * carry.remFrac)
+		if (carryDX != 0 || carryDY != 0) && !math.IsNaN(carryDX) && !math.IsInf(carryDX, 0) && !math.IsNaN(carryDY) && !math.IsInf(carryDY, 0) {
+			moved := translateHull(&baseHull, offX, offY)
+			var carryRes SlideResult
+			cOffX, cOffY, _, _, _ := w.sweepAndSlideWithCarry(body, &moved, carryDX, carryDY, 0, 0, cfg, grid, opts.RigidBodies, opts.Exclude, &carryRes, false, nil)
+			offX += cOffX
+			offY += cOffY
+			if carryRes.OnWall {
+				dst.OnWall = true
+				dst.WallNormal = carryRes.WallNormal
+			}
+			if carryRes.OnLeftWall {
+				dst.OnLeftWall = true
+			}
+			if carryRes.OnRightWall {
+				dst.OnRightWall = true
+			}
+			if carryRes.OnCeiling {
+				dst.OnCeiling = true
+				dst.CeilingNormal = carryRes.CeilingNormal
+			}
 		}
 	}
 
@@ -240,6 +296,7 @@ func (w *World) moveAndSlideCore(body *Body, dt time.Duration, opts MoveOptions,
 		res.Travel = core.Point{X: core.Points(offX), Y: core.Points(offY)}
 		res.LastMotion = res.Travel
 		res.RealVelocity = core.Point{X: core.Points(outVX), Y: core.Points(outVY)}
+		res.PlatformVelocity = dst.PlatformVelocity
 	}
 }
 
@@ -381,17 +438,25 @@ func (w *World) worldHasBodyColliders(self *Body, exclude []*Body) bool {
 	return false
 }
 
+type slideFloorCarry struct {
+	has     bool
+	vx, vy  float64
+	remFrac float64
+}
+
 type sweepHit struct {
-	hit        bool
-	t          float64
-	nx, ny     float64
-	posX, posY float64
-	pushDepth  float64
-	body       *Body
-	rigid      *RigidBody
-	tile       bool
-	col, row   int
-	tileFlags  TileFlags
+	hit            bool
+	t              float64
+	nx, ny         float64
+	posX, posY     float64
+	pushDepth      float64
+	body           *Body
+	rigid          *RigidBody
+	tile           bool
+	col, row       int
+	tileFlags      TileFlags
+	tileSurface    TileSurface
+	surfVX, surfVY float64
 }
 
 func (w *World) sweepAndSlide(
@@ -405,6 +470,22 @@ func (w *World) sweepAndSlide(
 	exclude []*Body,
 	res *SlideResult,
 	recordCollisions bool,
+) (offX, offY, outVX, outVY float64, hitAny bool) {
+	return w.sweepAndSlideWithCarry(body, baseHull, totalDX, totalDY, vx, vy, cfg, grid, extraRigid, exclude, res, recordCollisions, nil)
+}
+
+func (w *World) sweepAndSlideWithCarry(
+	body *Body,
+	baseHull *hull,
+	totalDX, totalDY float64,
+	vx, vy float64,
+	cfg slideConfig,
+	grid TileGrid,
+	extraRigid []*RigidBody,
+	exclude []*Body,
+	res *SlideResult,
+	recordCollisions bool,
+	carry *slideFloorCarry,
 ) (offX, offY, outVX, outVY float64, hitAny bool) {
 	outVX, outVY = vx, vy
 
@@ -426,6 +507,7 @@ func (w *World) sweepAndSlide(
 	}
 
 	remX, remY := totalDX, totalDY
+	remTimeFrac := 1.0
 	var planesBuf [8]vec2
 	planes := planesBuf[:0]
 	if cfg.maxSlides > len(planesBuf) {
@@ -459,22 +541,31 @@ func (w *World) sweepAndSlide(
 		leftFrac := 1.0 - hit.t
 		remX = float64(remX * leftFrac)
 		remY = float64(remY * leftFrac)
+		remTimeFrac = float64(remTimeFrac * leftFrac)
 
 		if recordCollisions {
 			res.Collisions = append(res.Collisions, SlideCollision{
-				Body:      hit.body,
-				RigidBody: hit.rigid,
-				Tile:      hit.tile,
-				Col:       hit.col,
-				Row:       hit.row,
-				TileFlags: hit.tileFlags,
-				NormalX:   float32(hit.nx),
-				NormalY:   float32(hit.ny),
-				Position:  core.Point{X: core.Points(hit.posX), Y: core.Points(hit.posY)},
-				Remainder: core.Point{X: core.Points(remX), Y: core.Points(remY)},
+				Body:            hit.body,
+				RigidBody:       hit.rigid,
+				Tile:            hit.tile,
+				Col:             hit.col,
+				Row:             hit.row,
+				TileFlags:       hit.tileFlags,
+				TileSurface:     hit.tileSurface,
+				SurfaceVelocity: core.Point{X: core.Points(hit.surfVX), Y: core.Points(hit.surfVY)},
+				NormalX:         float32(hit.nx),
+				NormalY:         float32(hit.ny),
+				Position:        core.Point{X: core.Points(hit.posX), Y: core.Points(hit.posY)},
+				Remainder:       core.Point{X: core.Points(remX), Y: core.Points(remY)},
 			})
 		}
 		cfg.classify(res, hit.nx, hit.ny)
+		if carry != nil && cfg.mode != MotionFloating && float64(hit.nx*cfg.upX)+float64(hit.ny*cfg.upY) >= cfg.cosFloor {
+			carry.has = true
+			carry.vx = hit.surfVX
+			carry.vy = hit.surfVY
+			carry.remFrac = remTimeFrac
+		}
 
 		// Slide remaining displacement along the hit tangent.
 		dot := float64(remX*hit.nx) + float64(remY*hit.ny)
@@ -599,44 +690,71 @@ func (w *World) deepestSolidOverlap(
 		}
 	}
 
-	if grid != nil && mask&QueryTiles != 0 {
-		if w == nil || layersInteract(body.Layer, body.Mask, w.TileLayer, w.TileMask) {
-			tileW, tileH := grid.TileSize()
-			cols, rows := grid.GridSize()
-			if tileW > 0 && tileH > 0 && cols > 0 && rows > 0 {
-				tw, th := float64(tileW), float64(tileH)
-				ox, oy := tileGridOrigin(grid)
-				minCol := max(0, int(math.Floor((aMinX-ox)/tw)))
-				maxCol := min(cols-1, int(math.Ceil((aMaxX-ox)/tw))-1)
-				minRow := max(0, int(math.Floor((aMinY-oy)/th)))
-				maxRow := min(rows-1, int(math.Ceil((aMaxY-oy)/th))-1)
-				for row := minRow; row <= maxRow; row++ {
-					for col := minCol; col <= maxCol; col++ {
-						if grid.TileFlagsAt(col, row)&TileSolid == 0 {
+	if mask&QueryTiles != 0 {
+		checkTileGrid := func(g TileGrid, fbLayer, fbMask LayerMask) {
+			if g == nil {
+				return
+			}
+			gl, gm := tileGridLayers(g, fbLayer, fbMask)
+			if !layersInteract(body.Layer, body.Mask, gl, gm) {
+				return
+			}
+			tileW, tileH := g.TileSize()
+			cols, rows := g.GridSize()
+			if tileW <= 0 || tileH <= 0 || cols <= 0 || rows <= 0 {
+				return
+			}
+			cellLayers, hasCellLayers := g.(TileGridCellLayers)
+			tw, th := float64(tileW), float64(tileH)
+			ox, oy := tileGridOrigin(g)
+			minCol := max(0, int(math.Floor((aMinX-ox)/tw)))
+			maxCol := min(cols-1, int(math.Ceil((aMaxX-ox)/tw))-1)
+			minRow := max(0, int(math.Floor((aMinY-oy)/th)))
+			maxRow := min(rows-1, int(math.Ceil((aMaxY-oy)/th))-1)
+			for row := minRow; row <= maxRow; row++ {
+				for col := minCol; col <= maxCol; col++ {
+					if hasCellLayers {
+						cl, cm := cellLayers.TileLayersAt(col, row)
+						if !layersInteract(body.Layer, body.Mask, cl, cm) {
 							continue
 						}
-						tb := Box{
-							X: float32(ox + float64(float64(col)*tw)),
-							Y: float32(oy + float64(float64(row)*th)),
-							W: tileW,
-							H: tileH,
-						}
-						hb := boxHull(tb)
-						m := collideHulls(cur, &hb)
-						if m.count == 0 {
-							continue
-						}
-						d := m.maxDepth()
-						if d <= 0 {
-							continue
-						}
-						nx, ny, ok := clampTileNormal(grid, col, row, cols, rows, -m.nx, -m.ny)
-						if !ok {
-							continue
-						}
-						consider(nx, ny, d)
 					}
+					if g.TileFlagsAt(col, row)&TileSolid == 0 {
+						continue
+					}
+					tb := Box{
+						X: float32(ox + float64(float64(col)*tw)),
+						Y: float32(oy + float64(float64(row)*th)),
+						W: tileW,
+						H: tileH,
+					}
+					hb := boxHull(tb)
+					m := collideHulls(cur, &hb)
+					if m.count == 0 {
+						continue
+					}
+					d := m.maxDepth()
+					if d <= 0 {
+						continue
+					}
+					nx, ny, ok := clampTileNormal(g, cellLayers, body.Layer, body.Mask, col, row, cols, rows, -m.nx, -m.ny)
+					if !ok {
+						continue
+					}
+					consider(nx, ny, d)
 				}
+			}
+		}
+		if grid != nil {
+			var fbLayer, fbMask LayerMask
+			if w != nil {
+				fbLayer, fbMask = w.TileLayer, w.TileMask
+			}
+			checkTileGrid(grid, fbLayer, fbMask)
+		}
+		if w != nil {
+			for _, g := range w.TileLayers {
+				checkTileGrid(g, 0, 0)
 			}
 		}
 	}
@@ -691,6 +809,8 @@ func (w *World) sweepAll(
 			cand := sweepHullVsShape(cur, other.Shape, dx, dy, dLen, other.OneWay, cfg)
 			if cand.hit {
 				cand.body = other
+				cand.surfVX = float64(other.VX)
+				cand.surfVY = float64(other.VY)
 				keep(cand)
 			}
 		}
@@ -713,6 +833,7 @@ func (w *World) sweepAll(
 				cand := sweepHullVsChain(cur, ch, dx, dy, dLen, false, cfg)
 				if cand.hit {
 					cand.rigid = rb
+					cand.surfVX, cand.surfVY = rigidSurfaceVelocityAt(rb, cand.posX, cand.posY)
 					keep(cand)
 				}
 				return
@@ -728,6 +849,7 @@ func (w *World) sweepAll(
 			cand := sweepHullVsHull(cur, &hb, dx, dy, dLen, false, cfg)
 			if cand.hit {
 				cand.rigid = rb
+				cand.surfVX, cand.surfVY = rigidSurfaceVelocityAt(rb, cand.posX, cand.posY)
 				keep(cand)
 			}
 		}
@@ -741,54 +863,91 @@ func (w *World) sweepAll(
 		}
 	}
 
-	// 3. TileGrid tiles in row-major order.
-	if grid != nil && cfg.mask&(QueryTiles|QueryOneWay) != 0 {
-		if w == nil || layersInteract(body.Layer, body.Mask, w.TileLayer, w.TileMask) {
-			tileW, tileH := grid.TileSize()
-			cols, rows := grid.GridSize()
-			if tileW > 0 && tileH > 0 && cols > 0 && rows > 0 {
-				tw, th := float64(tileW), float64(tileH)
-				ox, oy := tileGridOrigin(grid)
-				minCol := max(0, int(math.Floor((sMinX-ox)/tw)))
-				maxCol := min(cols-1, int(math.Ceil((sMaxX-ox)/tw))-1)
-				minRow := max(0, int(math.Floor((sMinY-oy)/th)))
-				maxRow := min(rows-1, int(math.Ceil((sMaxY-oy)/th))-1)
-				for row := minRow; row <= maxRow; row++ {
-					for col := minCol; col <= maxCol; col++ {
-						flags := grid.TileFlagsAt(col, row)
-						isSolid := flags&TileSolid != 0 && cfg.mask&QueryTiles != 0
-						isOneWay := !isSolid && flags&TileOneWay != 0 && cfg.mask&QueryOneWay != 0 && !body.OneWayDrop
-						if !isSolid && !isOneWay {
+	// 3. TileGrid tiles (World.Tiles then World.TileLayers) in row-major order.
+	if cfg.mask&(QueryTiles|QueryOneWay) != 0 {
+		checkTileGrid := func(g TileGrid, fbLayer, fbMask LayerMask) {
+			if g == nil {
+				return
+			}
+			gl, gm := tileGridLayers(g, fbLayer, fbMask)
+			if !layersInteract(body.Layer, body.Mask, gl, gm) {
+				return
+			}
+			tileW, tileH := g.TileSize()
+			cols, rows := g.GridSize()
+			if tileW <= 0 || tileH <= 0 || cols <= 0 || rows <= 0 {
+				return
+			}
+			cellLayers, hasCellLayers := g.(TileGridCellLayers)
+			surfaceGrid, hasSurface := g.(TileGridSurface)
+			tw, th := float64(tileW), float64(tileH)
+			ox, oy := tileGridOrigin(g)
+			minCol := max(0, int(math.Floor((sMinX-ox)/tw)))
+			maxCol := min(cols-1, int(math.Ceil((sMaxX-ox)/tw))-1)
+			minRow := max(0, int(math.Floor((sMinY-oy)/th)))
+			maxRow := min(rows-1, int(math.Ceil((sMaxY-oy)/th))-1)
+			for row := minRow; row <= maxRow; row++ {
+				for col := minCol; col <= maxCol; col++ {
+					if hasCellLayers {
+						cl, cm := cellLayers.TileLayersAt(col, row)
+						if !layersInteract(body.Layer, body.Mask, cl, cm) {
 							continue
 						}
-						tb := Box{
-							X: float32(ox + float64(float64(col)*tw)),
-							Y: float32(oy + float64(float64(row)*th)),
-							W: tileW,
-							H: tileH,
-						}
-						hb := boxHull(tb)
-						cand := sweepHullVsHull(cur, &hb, dx, dy, dLen, isOneWay, cfg)
-						if !cand.hit {
-							continue
-						}
-						if isSolid {
-							nx, ny, ok := clampTileNormal(grid, col, row, cols, rows, cand.nx, cand.ny)
-							if !ok {
-								continue
-							}
-							if float64(nx*dx)+float64(ny*dy) >= -slideParEps*dLen {
-								continue
-							}
-							cand.nx, cand.ny = nx, ny
-						}
-						cand.tile = true
-						cand.col = col
-						cand.row = row
-						cand.tileFlags = flags
-						keep(cand)
 					}
+					flags := g.TileFlagsAt(col, row)
+					isSolid := flags&TileSolid != 0 && cfg.mask&QueryTiles != 0
+					isOneWay := !isSolid && flags&TileOneWay != 0 && cfg.mask&QueryOneWay != 0 && !body.OneWayDrop
+					if !isSolid && !isOneWay {
+						continue
+					}
+					tb := Box{
+						X: float32(ox + float64(float64(col)*tw)),
+						Y: float32(oy + float64(float64(row)*th)),
+						W: tileW,
+						H: tileH,
+					}
+					hb := boxHull(tb)
+					cand := sweepHullVsHull(cur, &hb, dx, dy, dLen, isOneWay, cfg)
+					if !cand.hit {
+						continue
+					}
+					if isSolid {
+						nx, ny, ok := clampTileNormal(g, cellLayers, body.Layer, body.Mask, col, row, cols, rows, cand.nx, cand.ny)
+						if !ok {
+							continue
+						}
+						if float64(nx*dx)+float64(ny*dy) >= -slideParEps*dLen {
+							continue
+						}
+						cand.nx, cand.ny = nx, ny
+					}
+					cand.tile = true
+					cand.col = col
+					cand.row = row
+					cand.tileFlags = flags
+					if hasSurface {
+						surf := surfaceGrid.TileSurfaceAt(col, row)
+						cand.tileSurface = surf
+						if tileSurfaceHasVelocity(surf) {
+							cx := ox + float64((float64(col)+0.5)*tw)
+							cy := oy + float64((float64(row)+0.5)*th)
+							cand.surfVX, cand.surfVY = tileSurfaceVelocityAt(surf, cand.posX, cand.posY, cx, cy)
+						}
+					}
+					keep(cand)
 				}
+			}
+		}
+		if grid != nil {
+			var fbLayer, fbMask LayerMask
+			if w != nil {
+				fbLayer, fbMask = w.TileLayer, w.TileMask
+			}
+			checkTileGrid(grid, fbLayer, fbMask)
+		}
+		if w != nil {
+			for _, g := range w.TileLayers {
+				checkTileGrid(g, 0, 0)
 			}
 		}
 	}
@@ -796,18 +955,43 @@ func (w *World) sweepAll(
 	return best
 }
 
+func rigidSurfaceVelocityAt(rb *RigidBody, px, py float64) (float64, float64) {
+	if rb == nil || (rb.SurfaceVX == 0 && rb.SurfaceVY == 0 && rb.SurfaceAngularVel == 0) {
+		return 0, 0
+	}
+	vx := float64(rb.SurfaceVX)
+	vy := float64(rb.SurfaceVY)
+	if rb.SurfaceAngularVel != 0 {
+		w := float64(rb.SurfaceAngularVel)
+		rx := px - float64(rb.X)
+		ry := py - float64(rb.Y)
+		vx -= float64(w * ry)
+		vy += float64(w * rx)
+	}
+	return vx, vy
+}
+
 // clampTileNormal removes normal components pointing into adjacent solid tiles so flat tile seams never snag.
-func clampTileNormal(grid TileGrid, col, row, cols, rows int, nx, ny float64) (float64, float64, bool) {
-	if nx < 0 && col > 0 && grid.TileFlagsAt(col-1, row)&TileSolid != 0 {
+func clampTileNormal(grid TileGrid, cellLayers TileGridCellLayers, bodyLayer, bodyMask LayerMask, col, row, cols, rows int, nx, ny float64) (float64, float64, bool) {
+	isSolidNeighbor := func(c, r int) bool {
+		if cellLayers != nil {
+			cl, cm := cellLayers.TileLayersAt(c, r)
+			if !layersInteract(bodyLayer, bodyMask, cl, cm) {
+				return false
+			}
+		}
+		return grid.TileFlagsAt(c, r)&TileSolid != 0
+	}
+	if nx < 0 && col > 0 && isSolidNeighbor(col-1, row) {
 		nx = 0
 	}
-	if nx > 0 && col+1 < cols && grid.TileFlagsAt(col+1, row)&TileSolid != 0 {
+	if nx > 0 && col+1 < cols && isSolidNeighbor(col+1, row) {
 		nx = 0
 	}
-	if ny < 0 && row > 0 && grid.TileFlagsAt(col, row-1)&TileSolid != 0 {
+	if ny < 0 && row > 0 && isSolidNeighbor(col, row-1) {
 		ny = 0
 	}
-	if ny > 0 && row+1 < rows && grid.TileFlagsAt(col, row+1)&TileSolid != 0 {
+	if ny > 0 && row+1 < rows && isSolidNeighbor(col, row+1) {
 		ny = 0
 	}
 	l := detmath.Hypot(nx, ny)

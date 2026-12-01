@@ -59,14 +59,16 @@ type RaycastHit struct {
 	TileFlags TileFlags
 }
 
-// World holds bodies, triggers, an optional TileGrid and an optional RigidWorld for spatial queries and MoveAndSlide.
+// World holds bodies, triggers, an optional TileGrid, optional per-layer TileLayers and an optional RigidWorld for spatial queries and MoveAndSlide.
 type World struct {
 	Bodies   []*Body
 	Triggers []*Trigger
 	Tiles    TileGrid
+	// TileLayers are optional additional TileGrids (for example one tileshape.View per physics layer), each filtered by its own TileGridLayers / TileGridCellLayers.
+	TileLayers []TileGrid
 	// RigidWorld is an optional RigidWorld whose static RigidBody colliders participate in World.MoveAndSlide.
 	RigidWorld *RigidWorld
-	// TileLayer and TileMask optionally filter tile collisions during World.MoveAndSlide (zero defaults to LayerAll).
+	// TileLayer and TileMask optionally filter tile collisions against Tiles during World.MoveAndSlide (zero defaults to LayerAll, or Tiles's TileGridLayers when implemented).
 	TileLayer LayerMask
 	TileMask  LayerMask
 	GravityX  float32
@@ -157,7 +159,18 @@ func (w *World) QueryOverlapLayer(shape Shape, mask QueryMask, layerMask LayerMa
 		}
 	}
 
-	return appendTileOverlaps(hits, w.Tiles, shape, mask)
+	hits = appendTileOverlaps(hits, w.Tiles, shape, mask)
+	for _, g := range w.TileLayers {
+		if g == nil {
+			continue
+		}
+		gl, _ := tileGridLayers(g, 0, 0)
+		if (effectiveLayer(gl) & layerMask) == 0 {
+			continue
+		}
+		hits = appendTileOverlaps(hits, g, shape, mask)
+	}
+	return hits
 }
 
 // appendTileOverlaps appends to hits the tiles of grid matching mask that overlap shape, in row-major order.
@@ -252,9 +265,22 @@ func (w *World) RaycastLayer(from, to core.Point, mask QueryMask, layerMask Laye
 		}
 	}
 
-	if w.Tiles != nil && mask&(QueryTiles|QueryOneWay) != 0 {
-		tileHits := raycastTiles(fx, fy, dx, dy, w.Tiles, mask, 1.0, false)
-		hits = append(hits, tileHits...)
+	if mask&(QueryTiles|QueryOneWay) != 0 {
+		if w.Tiles != nil {
+			tileHits := raycastTiles(fx, fy, dx, dy, w.Tiles, mask, 1.0, false)
+			hits = append(hits, tileHits...)
+		}
+		for _, g := range w.TileLayers {
+			if g == nil {
+				continue
+			}
+			gl, _ := tileGridLayers(g, 0, 0)
+			if (effectiveLayer(gl) & layerMask) == 0 {
+				continue
+			}
+			tileHits := raycastTiles(fx, fy, dx, dy, g, mask, 1.0, false)
+			hits = append(hits, tileHits...)
+		}
 	}
 
 	slices.SortStableFunc(hits, func(a, b RaycastHit) int {
@@ -297,14 +323,30 @@ func (w *World) RaycastFirstLayer(from, to core.Point, mask QueryMask, layerMask
 		}
 	}
 
-	if w.Tiles != nil && mask&(QueryTiles|QueryOneWay) != 0 {
-		tileHits := raycastTiles(fx, fy, dx, dy, w.Tiles, mask, maxT, true)
-		if len(tileHits) > 0 {
-			h := tileHits[0]
-			if !hasBest || h.T < best.T {
-				best = h
-				hasBest = true
+	if mask&(QueryTiles|QueryOneWay) != 0 {
+		checkGrid := func(g TileGrid) {
+			tileHits := raycastTiles(fx, fy, dx, dy, g, mask, maxT, true)
+			if len(tileHits) > 0 {
+				h := tileHits[0]
+				if !hasBest || h.T < best.T {
+					best = h
+					hasBest = true
+					maxT = float64(h.T)
+				}
 			}
+		}
+		if w.Tiles != nil {
+			checkGrid(w.Tiles)
+		}
+		for _, g := range w.TileLayers {
+			if g == nil {
+				continue
+			}
+			gl, _ := tileGridLayers(g, 0, 0)
+			if (effectiveLayer(gl) & layerMask) == 0 {
+				continue
+			}
+			checkGrid(g)
 		}
 	}
 

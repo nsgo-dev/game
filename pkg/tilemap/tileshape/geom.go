@@ -65,10 +65,11 @@ type chunk struct {
 	cellsOK bool
 	geomOK  bool
 
-	flags  []physics.TileFlags // what TileFlagsAt reports, row-major
-	solid  []bool              // whole solid cells, row-major
-	start  []int32             // cell i's partial geometry is placed[start[i]:start[i+1]]
-	placed []placed
+	flags    []physics.TileFlags   // what TileFlagsAt reports, row-major
+	solid    []bool                // whole solid cells, row-major
+	surfaces []physics.TileSurface // per-cell surface metadata when View.physicsLayer != "", row-major
+	start    []int32               // cell i's partial geometry is placed[start[i]:start[i+1]]
+	placed   []placed
 
 	outline    []Segment
 	occ        []lights2d.Segment
@@ -76,6 +77,52 @@ type chunk struct {
 	boxes      []physics.Box
 	shapeBoxes []physics.Box
 	shapePolys []poly
+}
+
+// buildCellPoly returns the local cell outline (relative to TileOrigin(col, row), wound clockwise on screen with positive signed area) for the map's orientation.
+func buildCellPoly(orient tilemap.Orientation, staggerAxis tilemap.StaggerAxis, tw, th, hexSide float64) []vec {
+	switch orient {
+	case tilemap.OrientationIsometric, tilemap.OrientationStaggered:
+		return []vec{{tw / 2, 0}, {tw, th / 2}, {tw / 2, th}, {0, th / 2}}
+	case tilemap.OrientationHexagonal:
+		if staggerAxis == tilemap.StaggerX {
+			s := hexSide
+			if s <= 0 {
+				s = tw / 2
+			}
+			return []vec{
+				{(tw - s) / 2, 0},
+				{(tw + s) / 2, 0},
+				{tw, th / 2},
+				{(tw + s) / 2, th},
+				{(tw - s) / 2, th},
+				{0, th / 2},
+			}
+		}
+		s := hexSide
+		if s <= 0 {
+			s = th / 2
+		}
+		return []vec{
+			{tw / 2, 0},
+			{tw, (th - s) / 2},
+			{tw, (th + s) / 2},
+			{tw / 2, th},
+			{0, (th + s) / 2},
+			{0, (th - s) / 2},
+		}
+	default:
+		return []vec{{0, 0}, {tw, 0}, {tw, th}, {0, th}}
+	}
+}
+
+// cellOrigin returns the world-space top-left origin of cell (col, row)'s bounding box.
+func (v *View) cellOrigin(col, row int) (float64, float64) {
+	if v.orient == tilemap.OrientationOrthogonal {
+		return v.ox + float64(col)*v.tw, v.oy + float64(row)*v.th
+	}
+	o := v.m.TileOrigin(col, row)
+	return float64(o.X), float64(o.Y)
 }
 
 // cellChunk returns the chunk holding (col, row) with its cells built; the caller has checked the bounds.
@@ -118,6 +165,12 @@ func (v *View) buildCells(ch *chunk, cx, cy int) {
 	}
 	clear(ch.flags)
 	clear(ch.solid)
+	if v.physicsLayer != "" {
+		if ch.surfaces == nil {
+			ch.surfaces = make([]physics.TileSurface, chunkSize*chunkSize)
+		}
+		clear(ch.surfaces)
+	}
 	ch.placed = ch.placed[:0]
 	for r := range chunkSize {
 		row := cy*chunkSize + r
@@ -126,7 +179,11 @@ func (v *View) buildCells(ch *chunk, cx, cy int) {
 			i := r*chunkSize + c
 			ch.start[i] = int32(len(ch.placed))
 			if row < v.rows && col < v.cols {
-				ch.flags[i], ch.solid[i], ch.placed = v.cell(col, row, ch.placed)
+				var surf physics.TileSurface
+				ch.flags[i], ch.solid[i], surf, ch.placed = v.cell(col, row, ch.placed)
+				if v.physicsLayer != "" {
+					ch.surfaces[i] = surf
+				}
 			}
 		}
 	}
@@ -136,14 +193,18 @@ func (v *View) buildCells(ch *chunk, cx, cy int) {
 	v.aggOK = 0
 }
 
-// cell computes the flags and whole solidity of (col, row) from the map, appending its partial geometry to dst.
-func (v *View) cell(col, row int, dst []placed) (physics.TileFlags, bool, []placed) {
+// cell computes the flags, whole solidity and surface metadata of (col, row) from the map, appending its partial geometry to dst.
+func (v *View) cell(col, row int, dst []placed) (physics.TileFlags, bool, physics.TileSurface, []placed) {
 	m := v.m
-	if f, ok := m.CellFlags(col, row); ok {
-		return f.PhysicsFlags(), f&tilemap.TileSolid != 0, dst
+	if v.physicsLayer == "" {
+		if f, ok := m.CellFlags(col, row); ok {
+			return f.PhysicsFlags(), f&tilemap.TileSolid != 0, physics.TileSurface{}, dst
+		}
 	}
 	mark := len(dst)
 	var flags, shaped tilemap.TileFlags
+	var surf physics.TileSurface
+	ox, oy := v.cellOrigin(col, row)
 	n := len(v.layers)
 	if v.all {
 		n = len(m.Layers)
@@ -155,6 +216,46 @@ func (v *View) cell(col, row int, dst []placed) (physics.TileFlags, bool, []plac
 		}
 		gid := m.TileAt(li, col, row)
 		if gid&tilemap.TileIDMask == 0 {
+			continue
+		}
+		if v.physicsLayer != "" {
+			tp, ok := m.TilePhysics(gid, v.physicsLayer)
+			if !ok {
+				continue
+			}
+			effMat := v.baseMaterial.Effective(tp.Material)
+			matPath := v.baseMaterialPath
+			if tp.MaterialPath != "" {
+				matPath = tp.MaterialPath
+			}
+			surf = physics.TileSurface{
+				Friction:        effMat.Friction,
+				HasFriction:     effMat.HasFriction,
+				Restitution:     effMat.Restitution,
+				HasRestitution:  effMat.HasRestitution,
+				VelocityX:       tp.VelocityX,
+				VelocityY:       tp.VelocityY,
+				AngularVelocity: tp.AngularVelocity,
+				Material:        matPath,
+			}
+			cls, bit := classSolid, tilemap.TileSolid
+			if tp.OneWay {
+				cls, bit = classOneWay, tilemap.TileOneWay
+			}
+			g := v.tileGeom(gid)
+			if g == nil {
+				// Empty shapes on a declared physics layer entry mean whole-cell collision.
+				flags |= bit
+				continue
+			}
+			if g.full {
+				flags |= bit
+				continue
+			}
+			if len(g.polys) > 0 {
+				shaped |= bit
+			}
+			dst = append(dst, placed{g: g, ox: ox, oy: oy, cls: cls})
 			continue
 		}
 		f := m.Flags(gid)
@@ -176,7 +277,7 @@ func (v *View) cell(col, row int, dst []placed) (physics.TileFlags, bool, []plac
 			// A polyline has no inside, so it never makes its cell solid.
 			shaped |= bit
 		}
-		dst = append(dst, placed{g: g, ox: v.ox + float64(col)*v.tw, oy: v.oy + float64(row)*v.th, cls: cls})
+		dst = append(dst, placed{g: g, ox: ox, oy: oy, cls: cls})
 	}
 	solid := flags&tilemap.TileSolid != 0
 	if solid {
@@ -187,7 +288,7 @@ func (v *View) cell(col, row int, dst []placed) (physics.TileFlags, bool, []plac
 	if v.shapedSolid {
 		flags |= shaped
 	}
-	return flags.PhysicsFlags(), solid, dst
+	return flags.PhysicsFlags(), solid, surf, dst
 }
 
 // tileGeom returns the cached geometry of gid's collision shapes, or nil when it has none.
@@ -196,7 +297,11 @@ func (v *View) tileGeom(gid uint32) *tileGeom {
 		return g
 	}
 	var g *tileGeom
-	if shapes := v.m.TileShapes(gid); len(shapes) > 0 {
+	if v.physicsLayer != "" {
+		if tp, ok := v.m.TilePhysics(gid, v.physicsLayer); ok && len(tp.Shapes) > 0 {
+			g = v.makeTileGeom(gid, tp.Shapes)
+		}
+	} else if shapes := v.m.TileShapes(gid); len(shapes) > 0 {
 		g = v.makeTileGeom(gid, shapes)
 	}
 	if v.shapes == nil {
@@ -208,7 +313,7 @@ func (v *View) tileGeom(gid uint32) *tileGeom {
 
 func (v *View) makeTileGeom(gid uint32, shapes []tilemap.TileShape) *tileGeom {
 	tw, th := v.m.TileBox(gid)
-	box := float64(tw) == v.tw && float64(th) == v.th
+	box := v.orient == tilemap.OrientationOrthogonal && float64(tw) == v.tw && float64(th) == v.th
 	// A tile taller than the map's cells is drawn bottom-aligned in its cell, and so are its shapes.
 	oy := v.th - float64(th)
 	g := &tileGeom{}
@@ -301,11 +406,19 @@ func fillsCell(p poly, w, h float64) bool {
 	return math.Abs(signedArea(p.pts)-w*h) <= eps*max(w, h)
 }
 
-// appendCellEdges appends the four edges of the whole cell at (col, row), wound like a poly.
+// appendCellEdges appends the edges of the whole cell at (col, row), wound like a poly (clockwise on screen).
 func (v *View) appendCellEdges(dst [][2]vec, col, row int) [][2]vec {
-	x0, y0 := v.ox+float64(col)*v.tw, v.oy+float64(row)*v.th
-	x1, y1 := x0+v.tw, y0+v.th
-	return append(dst, [2]vec{{x0, y0}, {x1, y0}}, [2]vec{{x1, y0}, {x1, y1}}, [2]vec{{x1, y1}, {x0, y1}}, [2]vec{{x0, y1}, {x0, y0}})
+	ox, oy := v.cellOrigin(col, row)
+	if v.orient == tilemap.OrientationOrthogonal {
+		x1, y1 := ox+v.tw, oy+v.th
+		return append(dst, [2]vec{{ox, oy}, {x1, oy}}, [2]vec{{x1, oy}, {x1, y1}}, [2]vec{{x1, y1}, {ox, y1}}, [2]vec{{ox, y1}, {ox, oy}})
+	}
+	pts := v.cellPoly
+	for k, a := range pts {
+		b := pts[(k+1)%len(pts)]
+		dst = append(dst, [2]vec{{ox + a.x, oy + a.y}, {ox + b.x, oy + b.y}})
+	}
+	return dst
 }
 
 // appendPlacedEdges appends the edges of every polygon of class cls in ps, except the one skip points to.
@@ -385,29 +498,44 @@ func (v *View) buildGeom(ch *chunk, cx, cy int) {
 			}
 			i := r*chunkSize + c
 			if ch.solid[i] {
-				x0, y0 := v.ox+float64(col)*v.tw, v.oy+float64(row)*v.th
-				x1, y1 := x0+v.tw, y0+v.th
-				// Top, right, bottom and left edges, each toward the neighbour across it.
-				for _, side := range [4]struct {
-					a, b   vec
-					dc, dr int
-				}{{vec{x0, y0}, vec{x1, y0}, 0, -1}, {vec{x1, y0}, vec{x1, y1}, 1, 0}, {vec{x1, y1}, vec{x0, y1}, 0, 1}, {vec{x0, y1}, vec{x0, y0}, -1, 0}} {
-					solid, ps := v.solidAt(col+side.dc, row+side.dr)
-					if !solid && (v.reachC > 0 || v.reachR > 0) {
-						// Oversized tiles placed further away can cover this side too.
-						v.cutters = v.appendAround(v.cutters[:0], col, row, 1+v.reachC, 1+v.reachR, classSolid, false)
-						cut(side.a, side.b, sourceCell, classSolid)
-						continue
+				if v.orient == tilemap.OrientationOrthogonal {
+					x0, y0 := v.ox+float64(col)*v.tw, v.oy+float64(row)*v.th
+					x1, y1 := x0+v.tw, y0+v.th
+					// Top, right, bottom and left edges, each toward the neighbour across it.
+					for _, side := range [4]struct {
+						a, b   vec
+						dc, dr int
+					}{{vec{x0, y0}, vec{x1, y0}, 0, -1}, {vec{x1, y0}, vec{x1, y1}, 1, 0}, {vec{x1, y1}, vec{x0, y1}, 0, 1}, {vec{x0, y1}, vec{x0, y0}, -1, 0}} {
+						solid, ps := v.solidAt(col+side.dc, row+side.dr)
+						if !solid && (v.reachC > 0 || v.reachR > 0) {
+							// Oversized tiles placed further away can cover this side too.
+							v.cutters = v.appendAround(v.cutters[:0], col, row, 1+v.reachC, 1+v.reachR, classSolid, false)
+							cut(side.a, side.b, sourceCell, classSolid)
+							continue
+						}
+						switch {
+						case solid:
+						case !hasClass(ps, classSolid):
+							raw = append(raw, edge{ax: side.a.x, ay: side.a.y, bx: side.b.x, by: side.b.y, src: sourceCell, cls: classSolid})
+						default:
+							v.cutters = appendPlacedEdges(v.cutters[:0], ps, classSolid, nil)
+							cut(side.a, side.b, sourceCell, classSolid)
+						}
 					}
-					switch {
-					case solid:
-					case !hasClass(ps, classSolid):
-						raw = append(raw, edge{ax: side.a.x, ay: side.a.y, bx: side.b.x, by: side.b.y, src: sourceCell, cls: classSolid})
-					default:
-						v.cutters = appendPlacedEdges(v.cutters[:0], ps, classSolid, nil)
-						cut(side.a, side.b, sourceCell, classSolid)
-					}
+					continue
 				}
+				// Non-orthogonal whole cell (isometric/staggered diamond or hexagon): clip its cell polygon edges against neighbouring solid cells and shapes, and add it to shapePolys for StaticShapes.
+				cx0, cy0 := v.cellOrigin(col, row)
+				v.cutters = v.appendAround(v.cutters[:0], col, row, 1+2*v.reachC, 1+2*v.reachR, classSolid, true)
+				worldPts := make([]vec, len(v.cellPoly))
+				for k, pt := range v.cellPoly {
+					worldPts[k] = vec{cx0 + pt.x, cy0 + pt.y}
+				}
+				for k, a := range worldPts {
+					b := worldPts[(k+1)%len(worldPts)]
+					cut(a, b, sourceCell, classSolid)
+				}
+				ch.shapePolys = append(ch.shapePolys, poly{pts: worldPts})
 				continue
 			}
 			own := ch.placed[ch.start[i]:ch.start[i+1]]
@@ -452,7 +580,7 @@ func (v *View) buildGeom(ch *chunk, cx, cy int) {
 			ch.outline = append(ch.outline, s)
 			ch.occ = append(ch.occ, lights2d.Segment{A: s.A, B: s.B})
 		}
-		if e.src == sourceCell {
+		if e.src == sourceCell && v.orient == tilemap.OrientationOrthogonal {
 			continue
 		}
 		dx := e.bx - e.ax
@@ -466,7 +594,9 @@ func (v *View) buildGeom(ch *chunk, cx, cy int) {
 		}
 		ch.slopes = append(ch.slopes, physics.Slope{A: s.A, B: s.B})
 	}
-	ch.boxes = v.mergeBoxes(ch.boxes, ch, cx, cy)
+	if v.orient == tilemap.OrientationOrthogonal {
+		ch.boxes = v.mergeBoxes(ch.boxes, ch, cx, cy)
+	}
 	if len(ch.shapeBoxes) > 1 {
 		ch.shapeBoxes = mergeRects(ch.shapeBoxes, eps)
 	}

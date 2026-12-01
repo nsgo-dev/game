@@ -1,0 +1,67 @@
+# yaml-language-server: $schema=https://nsgo.games/schemas/tileset.v2.json
+version: 2
+name: dungeon_v2
+tileWidth: 16
+tileHeight: 16
+image: tiles/dungeon.png
+columns: 4
+tileCount: 16
+physicsLayers:
+  - name: world
+    layer: [world]
+    mask: [player, enemy]
+    material: materials/stone.physics.yaml
+  - name: fence
+    layer: [fence]
+    mask: [enemy]
+navigationLayers:
+  - name: ground
+    flags: 1
+tiles:
+  - id: 0
+    name: stone
+    physics:
+      world:
+        shapes:
+          - kind: rect
+            width: 16
+            height: 16
+    navigation:
+      ground:
+        polygon: [[0, 0], [16, 0], [16, 16], [0, 16]]
+  - id: 1
+    name: conveyor_ice
+    physics:
+      world:
+        shapes:
+          - kind: rect
+            width: 16
+            height: 16
+        velocityX: 60
+        material: materials/ice.physics.yaml
+    navigation:
+      ground:
+        polygon: [[0, 0], [16, 0], [16, 16], [0, 16]]
+        area: 2
+  - id: 2
+    name: enemy_fence
+    physics:
+      fence:
+        shapes:
+          - kind: rect
+            x: 4
+            width: 8
+            height: 16
+  - id: 3
+    name: one_way_bridge
+    physics:
+      world:
+        shapes:
+          - kind: rect
+            width: 16
+            height: 4
+        oneWay: true
+    navigation:
+      ground:
+        polygon: [[0, 4], [16, 4], [16, 12], [0, 12]]
+        area: 1

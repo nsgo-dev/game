@@ -33,19 +33,25 @@ slopes = v.AppendSlopesIn(slopes[:0], core.Bounds{
 ctl.Step(in, v, slopes, platforms, dt)
 ```
 
-`View` implements `physics.TileGrid` and `physics.TileGridOrigin`, and every segment, slope and box it returns is in world coordinates that include the map's `Origin`, so the same value goes to `physics.MoveAndSlide`, `CharacterBody.Move`, `platformer.Controller.Step` and `physics.World{Tiles: v}`. `Options.Layers` and `Options.LayerNames` choose the tile layers that collide; with neither, every tile layer does, including layers added to `m.Layers` later.
+`View` implements `physics.TileGrid`, `physics.TileGridOrigin`, `physics.TileGridLayers`, and `physics.TileGridSurface`, and every segment, slope and box it returns is in world coordinates that include the map's `Origin`, so the same value goes to `physics.MoveAndSlide`, `CharacterBody.Move`, `platformer.Controller.Step`, `physics.World{Tiles: v}` (or `World.TileLayers`), and `physics.RigidWorld{Tiles: v}` (or `RigidWorld.TileLayers`). `Options.Layers` and `Options.LayerNames` choose the tile layers that collide; with neither, every tile layer does, including layers added to `m.Layers` later.
+
+Set `Options.PhysicsLayer` to build a `View` for one named tileset physics layer from a version 2 tileset (or typed Tiled collision objects), or call `tileshape.NewPhysicsLayers(m, opts)` to create one `View` per physics layer declared on `m`'s tilesets (falling back to a single default view when none are declared). Each layer view reports its collision `Layer`/`Mask` via `TileLayers()` (`View.Layer()` returns the full `tilemap.TilesetPhysicsLayer`), exposes per-cell material and conveyor surface velocity via `TileSurfaceAt(col, row)`, and builds ready-to-add static rigid bodies (preserving layer, mask, friction, restitution, and surface velocity) via `StaticRigidBodies()`.
 
 A cell collides as a whole when its tiles carry `TileSolid` or `TileOneWay` (from `SetFlags`, a `solid` or `oneWay` tile property, or a `SetCellFlags` override, which takes precedence over every tile in the cell), or when one of its tiles has a shape that fills the cell. A tile whose shapes do not fill the cell collides through them: `TileFlagsAt` reports neither `TileSolid` nor `TileOneWay` for that cell, and the shapes' edges become slopes. Set `Options.ShapedSolid` to report such cells as whole solid cells instead, for code that knows only whole cells, such as `MoveAndSlide` alone or `World` raycasts. A polyline is an open edge a character stands on: it is a slope, but not part of the outline or the occluders, and never makes its cell solid.
 
 | Method | Returns |
 | --- | --- |
 | `TileFlagsAt(col, row)` | The cell's collision flags for physics |
+| `TileLayers()` | The view's collision `(layer, mask)` bitmasks for `physics.TileGridLayers` |
+| `TileSurfaceAt(col, row)` | Per-cell material (friction, restitution, material path) and constant surface velocity for `physics.TileGridSurface` |
+| `Layer()` | The resolved `tilemap.TilesetPhysicsLayer` metadata for this view |
 | `Slopes()` | The upward-facing and vertical edges of solid shapes, the upward-facing edges of one-way shapes, and every polyline, as `physics.Slope` segments |
 | `AppendSlopesIn(dst, r)` | The slopes of the chunks around `r`, for passing only nearby slopes to `CharacterBody.Move` on a large map |
 | `Outline()` | The boundary of every solid cell and solid shape, with shared edges removed and collinear edges merged, solid side on the right |
 | `Boxes()` | Solid cells and axis-aligned rectangular solid shapes (such as half tiles) merged across neighbours into maximal rectangles, for `physics.NewStaticRigidBox` |
-| `StaticShapes()` | All solid geometry as static `physics.Shape` values merged across neighbours: maximal `Box` shapes for solid cells and rectangular partial tiles, merged convex `Polygon` shapes for adjacent convex partial tiles (such as multi-tile slopes), and closed `Chain` shapes for concave or >8-vertex partial tiles (such as ellipses), for `physics.NewStaticRigidBody` or `physics.World` |
+| `StaticShapes()` | All solid geometry as static `physics.Shape` values merged across neighbours: maximal `Box` shapes for solid cells and rectangular partial tiles, merged convex `Polygon` shapes for adjacent convex partial tiles (such as multi-tile slopes, isometric/staggered diamonds, and hexagons), and closed `Chain` shapes for concave or >8-vertex partial tiles (such as ellipses), for `physics.NewStaticRigidBody` or `physics.World` |
 | `AppendStaticShapesIn(dst, r)` | Static shapes of the chunks around `r`, merged across those chunks |
+| `StaticRigidBodies()` | Static `*physics.RigidBody` colliders grouped by `TileSurface` with layer, mask, friction, restitution, and surface velocity configured |
 | `Occluders()` | `Outline` as `lights2d` occluders, one per chunk |
 
 With these slopes, `CharacterBody` walks 45 degree, 2:1 (about 26.6 degree, the tiles tilesets often call 22.5 degree), true 22.5 degree and half-height tiles, steps from a slope onto the solid tiles at its top, and snaps onto the floor tiles past a slope's lower end, with no hand-placed segments. `CharacterBody` has no ceiling segments, so the underside of a partial shape does not stop a jump; use whole cells, or `ShapedSolid`, where a ceiling matters.
@@ -69,4 +75,4 @@ Geometry is cached in chunks of 16 by 16 cells and built on first use. A `View` 
 
 A tile larger than a map cell is placed bottom-aligned in its cell, so its shapes can reach into the cells above it and to its right. A `View` widens the neighbourhood it compares edges in, and the chunks it rebuilds around a change, by as many cells as the largest tile reaches.
 
-The slices a `View` returns are shared with its cache: they stay valid, and must not be modified, until the map changes. Only bounded orthogonal maps are supported: a `View` of an unbounded map (`Tilemap.Infinite`, or a sparse chunked layer such as an infinite Tiled map loads into) has no cells. Layer offsets are ignored, as they are by the tilemap's own collision queries.
+The slices a `View` returns are shared with its cache: they stay valid, and must not be modified, until the map changes. Bounded maps of every orientation (`OrientationOrthogonal`, `OrientationIsometric`, `OrientationStaggered`, and `OrientationHexagonal`) are supported: solid cells use rectangles, diamonds, or hexagons matching the map's projection, with shared edges removed in `Outline` and `Occluders` and convex polygon / rigid-body shapes emitted by `StaticShapes` and `StaticRigidBodies`. An unbounded map (`Tilemap.Infinite`, or a sparse chunked layer such as an infinite Tiled map loads into) has no cells. Layer offsets are ignored, as they are by the tilemap's own collision queries.

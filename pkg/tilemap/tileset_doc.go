@@ -15,31 +15,50 @@ import (
 
 	"github.com/nsgo-dev/game/internal/yamlzero"
 	"github.com/nsgo-dev/game/pkg/loaderr"
+	"github.com/nsgo-dev/game/pkg/physics"
 	"github.com/nsgo-dev/game/pkg/sprite"
 	"github.com/nsgo-dev/nsgo/core"
 	"go.yaml.in/yaml/v3"
 )
 
-// TilesetFormatVersion is the schema version of the YAML tileset format (*.tileset.yaml) that ParseTileset reads and EncodeTileset writes.
+// TilesetFormatVersion is the original schema version (1) of the YAML tileset format (*.tileset.yaml).
+// ParseTileset and EncodeTileset read and write versions TilesetFormatVersion through TilesetCurrentVersion.
 const TilesetFormatVersion = 1
 
-// TilesetSchemaURL is where the JSON Schema of version 1 tileset documents is published. EncodeTileset names it in TilesetSchemaComment on the first line of every file.
+// TilesetCurrentVersion is the newest schema version (2) of the YAML tileset format (*.tileset.yaml), adding physicsLayers, navigationLayers, per-tile physics layers (with shapes, one-way, surface velocity and material) and per-tile navigation polygons with areas.
+const TilesetCurrentVersion = 2
+
+// TilesetSchemaURL is where the JSON Schema of version 1 tileset documents is published. EncodeTileset names it in TilesetSchemaComment on the first line of version 1 files.
 const TilesetSchemaURL = "https://nsgo.games/schemas/tileset.v1.json"
 
-// TilesetSchemaComment is the first line EncodeTileset writes: a YAML comment that points a YAML language server at TilesetSchemaURL. ParseTileset ignores it like any other comment.
+// TilesetSchemaURLV2 is where the JSON Schema of version 2 tileset documents is published. EncodeTileset names it in TilesetSchemaCommentV2 on the first line of version 2 files.
+const TilesetSchemaURLV2 = "https://nsgo.games/schemas/tileset.v2.json"
+
+// TilesetSchemaComment is the first line EncodeTileset writes for version 1 tileset documents: a YAML comment that points a YAML language server at TilesetSchemaURL. ParseTileset ignores it like any other comment.
 const TilesetSchemaComment = "# yaml-language-server: $schema=" + TilesetSchemaURL
+
+// TilesetSchemaCommentV2 is the first line EncodeTileset writes for version 2 tileset documents, pointing a YAML language server at TilesetSchemaURLV2.
+const TilesetSchemaCommentV2 = "# yaml-language-server: $schema=" + TilesetSchemaURLV2
+
+// TilesetSchemaCommentFor returns the YAML language server schema comment EncodeTileset writes for version: TilesetSchemaComment for version 1 and TilesetSchemaCommentV2 for version 2.
+func TilesetSchemaCommentFor(version int) string {
+	if version == TilesetCurrentVersion {
+		return TilesetSchemaCommentV2
+	}
+	return TilesetSchemaComment
+}
 
 // MaxTilesetTiles is the most tiles one YAML tileset may define, its TileCount or the length of its Frames.
 const MaxTilesetTiles = 1 << 24
 
 // fixTilesetDoc is the fix for a tileset document error that has no more specific one.
-const fixTilesetDoc = "correct the tileset to match its version 1 format in docs/en/tilemap.md"
+const fixTilesetDoc = "correct the tileset to match its schema in docs/en/tilemap.md"
 
-// TilesetDoc is a versioned YAML tileset (*.tileset.yaml): what each tile of one image or sprite atlas is, its custom properties, collision flags and shapes, animation and terrain, defined once so that maps only place tiles. Tilemap.AddTilesetDoc builds it into a Tileset.
+// TilesetDoc is a versioned YAML tileset (*.tileset.yaml): what each tile of one image or sprite atlas is, its custom properties, collision flags and shapes, physics layers, navigation layers, animation and terrain, defined once so that maps only place tiles. Tilemap.AddTilesetDoc builds it into a Tileset.
 //
 // A tileset draws its tiles either from a grid image (Image, Columns and TileCount, with optional Spacing and Margin) or from frames of a sprite atlas (Atlas and Frames); exactly one of Image and Atlas is set. A tile's local ID is its index in the grid, row by row from the top left, or in Frames, starting at 0.
 type TilesetDoc struct {
-	// Version is the schema version; it must be 1.
+	// Version is the schema version, from TilesetFormatVersion (1) to TilesetCurrentVersion (2).
 	Version int `yaml:"version" schema:"required"`
 	// Name is the tileset's human-readable name.
 	Name string `yaml:"name,omitempty"`
@@ -61,10 +80,59 @@ type TilesetDoc struct {
 	Frames []string `yaml:"frames,omitempty"`
 	// Properties are custom properties of the whole tileset, each a bool, an integer, a number or a string. EncodeTileset writes a whole-number float with a decimal point (2.0), so that it reads back as a float.
 	Properties map[string]any `yaml:"properties,omitempty"`
+	// PhysicsLayers declares named physics layers for version 2 tilesets, each with collision layer/mask names and an optional default physics material file.
+	PhysicsLayers []TilesetPhysicsLayerDoc `yaml:"physicsLayers,omitempty"`
+	// NavigationLayers declares named navigation layers for version 2 tilesets.
+	NavigationLayers []TilesetNavigationLayerDoc `yaml:"navigationLayers,omitempty"`
 	// Terrains are the terrain sets the tiles' Terrain fields name, each with a unique name.
 	Terrains []TerrainDoc `yaml:"terrains,omitempty"`
-	// Tiles describe the tiles that carry anything beyond their picture, in ascending ID order with each ID at most once. A tile left out has no properties, flags, shapes, animation or terrain.
+	// Tiles describe the tiles that carry anything beyond their picture, in ascending ID order with each ID at most once. A tile left out has no properties, flags, shapes, physics, navigation, animation or terrain.
 	Tiles []TileDoc `yaml:"tiles,omitempty"`
+}
+
+// TilesetPhysicsLayerDoc declares one named physics collision layer in a version 2 TilesetDoc.
+type TilesetPhysicsLayerDoc struct {
+	// Name uniquely identifies the physics layer within the tileset; tiles reference it under TileDoc.Physics.
+	Name string `yaml:"name" schema:"required,minLength=1"`
+	// Layer names the collision layers this layer belongs to (matching game.yaml physics.layers). Empty defaults to all layers.
+	Layer []string `yaml:"layer,omitempty,flow"`
+	// Mask names the collision layers this layer collides with (matching game.yaml physics.layers). Empty defaults to all layers.
+	Mask []string `yaml:"mask,omitempty,flow"`
+	// Material optionally names a shared physics material file (such as "materials/stone.physics.yaml") by its slash-separated path from the project root.
+	Material string `yaml:"material,omitempty"`
+}
+
+// TilesetNavigationLayerDoc declares one named navigation layer in a version 2 TilesetDoc.
+type TilesetNavigationLayerDoc struct {
+	// Name uniquely identifies the navigation layer within the tileset; tiles reference it under TileDoc.Navigation.
+	Name string `yaml:"name" schema:"required,minLength=1"`
+	// Flags holds optional navigation layer traversal bits (matching pathfind.NavFlags; 0 defaults to walk).
+	Flags uint32 `yaml:"flags,omitempty"`
+}
+
+// TilePhysicsDoc describes one tile's collision shapes, one-way mode, constant surface velocity and material override on one physics layer in a version 2 TilesetDoc.
+type TilePhysicsDoc struct {
+	// Shapes are the tile's collision shapes on this physics layer, in tile coordinates. When omitted, the tile occupies its whole cell on this layer.
+	Shapes []TileShapeDoc `yaml:"shapes,omitempty"`
+	// OneWay makes this tile's shapes on this physics layer block only from above.
+	OneWay bool `yaml:"oneWay,omitempty"`
+	// VelocityX and VelocityY set the constant linear surface velocity in world units per second (for example a conveyor belt).
+	VelocityX float32 `yaml:"velocityX,omitempty"`
+	VelocityY float32 `yaml:"velocityY,omitempty"`
+	// AngularVelocity sets the constant angular surface velocity in radians per second about the tile center.
+	AngularVelocity float32 `yaml:"angularVelocity,omitempty"`
+	// Material optionally overrides the physics layer's material with a slash-separated path from the project root (such as "materials/ice.physics.yaml").
+	Material string `yaml:"material,omitempty"`
+}
+
+// TileNavigationDoc describes one tile's walkable navigation polygon, area ID and optional flags on one navigation layer in a version 2 TilesetDoc.
+type TileNavigationDoc struct {
+	// Polygon is the walkable polygon in the tile's coordinates, as [x, y] pairs (at least 3 points).
+	Polygon [][]float32 `yaml:"polygon,flow" schema:"required"`
+	// Area is the navigation area ID (0 for default, matching pathfind.NavArea).
+	Area uint8 `yaml:"area,omitempty"`
+	// Flags holds optional per-tile navigation flags overriding the navigation layer's Flags when non-zero.
+	Flags uint32 `yaml:"flags,omitempty"`
 }
 
 // TerrainDoc is one terrain set of a TilesetDoc: a family of tiles, such as the edges and corners of grass, from which autotiling picks a tile by which neighbouring cells hold the same terrain (Tilemap.ApplyAutotile).
@@ -95,6 +163,10 @@ type TileDoc struct {
 	Properties map[string]any `yaml:"properties,omitempty"`
 	// Shapes are the tile's collision shapes in its own coordinates, (0, 0) at its top left, as Tileset.Shapes holds them.
 	Shapes []TileShapeDoc `yaml:"shapes,omitempty"`
+	// Physics maps declared physics layer names (from TilesetDoc.PhysicsLayers) to this tile's collision shapes, one-way mode, surface velocity and material override (version 2).
+	Physics map[string]TilePhysicsDoc `yaml:"physics,omitempty"`
+	// Navigation maps declared navigation layer names (from TilesetDoc.NavigationLayers) to this tile's walkable navigation polygon and area (version 2).
+	Navigation map[string]TileNavigationDoc `yaml:"navigation,omitempty"`
 	// Animation, when set, makes the tile cycle through these frames in a loop as Tilemap.Update advances time.
 	Animation []TileFrameDoc `yaml:"animation,omitempty"`
 	// Terrain names the entry of TilesetDoc.Terrains the tile belongs to.
@@ -129,12 +201,16 @@ type TileFrameDoc struct {
 	Duration time.Duration `yaml:"duration" schema:"required"`
 }
 
-// TilesetAssets resolves the image or atlas a TilesetDoc draws from, for Tilemap.AddTilesetDoc.
+// TilesetAssets resolves the image, atlas, collision layer names and physics materials a TilesetDoc names, for Tilemap.AddTilesetDoc.
 type TilesetAssets struct {
 	// Image returns the image at a tileset's Image path. When nil the image is core.ImageSource{URI: path}.
 	Image func(path string) (core.ImageSource, error)
 	// Atlas returns the atlas a tileset's Atlas names. It is required for an atlas tileset.
 	Atlas func(name string) (*sprite.Atlas, error)
+	// LayerMask optionally resolves collision layer names from PhysicsLayers[*].Layer / Mask into a physics.LayerMask (for example using project.Physics.LayerMask2D). When nil, Layer and Mask remain 0 (physics.LayerAll) while LayerNames and MaskNames are preserved.
+	LayerMask func(names []string) (physics.LayerMask, error)
+	// PhysicsMaterial optionally resolves a physics material file path (such as "materials/stone.physics.yaml") into a TileMaterial. When nil, MaterialPath is preserved and Material stays zero.
+	PhysicsMaterial func(path string) (TileMaterial, error)
 }
 
 // Terrain is one terrain set of a tileset, from a TilesetDoc's Terrains: the autotile set that maps the neighbour mask of a cell to the terrain's tile, in global tile IDs, ready for Tilemap.ApplyAutotile and Tilemap.SetAutotile with Contains as their terrainID.
@@ -215,6 +291,21 @@ func (doc *TilesetDoc) Clone() *TilesetDoc {
 	if doc.Properties != nil {
 		cp.Properties = maps.Clone(doc.Properties)
 	}
+	if doc.PhysicsLayers != nil {
+		cp.PhysicsLayers = make([]TilesetPhysicsLayerDoc, len(doc.PhysicsLayers))
+		for i, pl := range doc.PhysicsLayers {
+			if pl.Layer != nil {
+				pl.Layer = slices.Clone(pl.Layer)
+			}
+			if pl.Mask != nil {
+				pl.Mask = slices.Clone(pl.Mask)
+			}
+			cp.PhysicsLayers[i] = pl
+		}
+	}
+	if doc.NavigationLayers != nil {
+		cp.NavigationLayers = slices.Clone(doc.NavigationLayers)
+	}
 	if doc.Terrains != nil {
 		cp.Terrains = make([]TerrainDoc, len(doc.Terrains))
 		for i, td := range doc.Terrains {
@@ -236,21 +327,31 @@ func (doc *TilesetDoc) Clone() *TilesetDoc {
 				tile.Properties = maps.Clone(tile.Properties)
 			}
 			if tile.Shapes != nil {
-				shapes := make([]TileShapeDoc, len(tile.Shapes))
-				for j, s := range tile.Shapes {
-					if s.Points != nil {
-						pts := make([][]float32, len(s.Points))
-						for k, pt := range s.Points {
-							pts[k] = slices.Clone(pt)
-						}
-						s.Points = pts
+				tile.Shapes = cloneTileShapeDocs(tile.Shapes)
+			}
+			if tile.Physics != nil {
+				phys := make(map[string]TilePhysicsDoc, len(tile.Physics))
+				for k, tp := range tile.Physics {
+					if tp.Shapes != nil {
+						tp.Shapes = cloneTileShapeDocs(tp.Shapes)
 					}
-					if s.Properties != nil {
-						s.Properties = maps.Clone(s.Properties)
-					}
-					shapes[j] = s
+					phys[k] = tp
 				}
-				tile.Shapes = shapes
+				tile.Physics = phys
+			}
+			if tile.Navigation != nil {
+				nav := make(map[string]TileNavigationDoc, len(tile.Navigation))
+				for k, tn := range tile.Navigation {
+					if tn.Polygon != nil {
+						pts := make([][]float32, len(tn.Polygon))
+						for j, pt := range tn.Polygon {
+							pts[j] = slices.Clone(pt)
+						}
+						tn.Polygon = pts
+					}
+					nav[k] = tn
+				}
+				tile.Navigation = nav
 			}
 			if tile.Animation != nil {
 				tile.Animation = slices.Clone(tile.Animation)
@@ -421,13 +522,13 @@ func requireFrameTiles(data []byte) error {
 	return nil
 }
 
-// EncodeTileset validates doc and writes it as deterministic 2-space YAML, starting with TilesetSchemaComment. Keys come in a fixed order and maps in sorted key order, so the same tileset always gives the same bytes, and a file in that form parses and encodes back unchanged.
+// EncodeTileset validates doc and writes it as deterministic 2-space YAML, starting with TilesetSchemaCommentFor(doc.Version). Keys come in a fixed order and maps in sorted key order, so the same tileset always gives the same bytes, and a file in that form parses and encodes back unchanged.
 func EncodeTileset(doc *TilesetDoc) ([]byte, error) {
 	if err := ValidateTileset(doc); err != nil {
 		return nil, err
 	}
 	var buf bytes.Buffer
-	buf.WriteString(TilesetSchemaComment + "\n")
+	buf.WriteString(TilesetSchemaCommentFor(doc.Version) + "\n")
 	enc := yaml.NewEncoder(&buf)
 	enc.SetIndent(2)
 	if err := enc.Encode(tilesetFloatKinds(yamlzero.Clean(doc))); err != nil {
@@ -440,13 +541,26 @@ func EncodeTileset(doc *TilesetDoc) ([]byte, error) {
 	return buf.Bytes(), nil
 }
 
-// ValidateTileset checks doc against the version 1 tileset schema: a positive tile size, exactly one of a grid image (with its columns and tile count) or an atlas (with its frames), tiles in ascending ID order within the tile count, scalar properties, well-formed shapes, animations of positive durations over existing tiles, and terrains whose tiles list valid, distinct neighbour sets. Its errors are *loaderr.Error values naming the field at fault.
+// ValidateTileset checks doc against its schema version (TilesetFormatVersion=1 or TilesetCurrentVersion=2): a positive tile size, exactly one of a grid image (with its columns and tile count) or an atlas (with its frames), tiles in ascending ID order within the tile count, scalar properties, well-formed shapes, animations of positive durations over existing tiles, terrains whose tiles list valid distinct neighbour sets, and (in version 2) valid physicsLayers, navigationLayers, per-tile physics and per-tile navigation. Its errors are *loaderr.Error values naming the field at fault.
 func ValidateTileset(doc *TilesetDoc) error {
 	if doc == nil {
 		return &loaderr.Error{Problem: "tilemap: tileset: nil document", Fix: fixTilesetDoc}
 	}
-	if doc.Version != TilesetFormatVersion {
-		return &loaderr.Error{Field: "version", Problem: fmt.Sprintf("tilemap: tileset: unsupported version %d", doc.Version), Expected: strconv.Itoa(TilesetFormatVersion), Fix: "set version: 1"}
+	if doc.Version < TilesetFormatVersion || doc.Version > TilesetCurrentVersion {
+		return &loaderr.Error{
+			Field:    "version",
+			Problem:  fmt.Sprintf("tilemap: tileset: unsupported version %d", doc.Version),
+			Expected: fmt.Sprintf("%d or %d", TilesetFormatVersion, TilesetCurrentVersion),
+			Fix:      fmt.Sprintf("set version: %d (or %d for physicsLayers and navigationLayers)", TilesetFormatVersion, TilesetCurrentVersion),
+		}
+	}
+	if doc.Version == TilesetFormatVersion {
+		if len(doc.PhysicsLayers) > 0 {
+			return loaderr.Errorf("physicsLayers", "set version: 2 to declare physicsLayers, or remove physicsLayers", "tilemap: tileset: physicsLayers require version 2")
+		}
+		if len(doc.NavigationLayers) > 0 {
+			return loaderr.Errorf("navigationLayers", "set version: 2 to declare navigationLayers, or remove navigationLayers", "tilemap: tileset: navigationLayers require version 2")
+		}
 	}
 	if doc.TileWidth <= 0 {
 		return loaderr.Errorf("tileWidth", "give the tiles a width above 0", "tilemap: tileset: tileWidth %d must be positive", doc.TileWidth)
@@ -504,6 +618,37 @@ func ValidateTileset(doc *TilesetDoc) error {
 	if err := validateProps("properties", doc.Properties); err != nil {
 		return err
 	}
+	physicsLayers := make(map[string]struct{}, len(doc.PhysicsLayers))
+	for i, pl := range doc.PhysicsLayers {
+		pp := loaderr.Path("physicsLayers", i)
+		if pl.Name == "" {
+			return loaderr.Errorf(loaderr.Join(pp, "name"), "name the physics layer", "tilemap: tileset: physics layer %d has an empty name", i)
+		}
+		if _, dup := physicsLayers[pl.Name]; dup {
+			return loaderr.Errorf(loaderr.Join(pp, "name"), "give each physics layer its own name", "tilemap: tileset: duplicate physics layer %q", pl.Name)
+		}
+		if err := validateLayerNameList(loaderr.Join(pp, "layer"), pl.Layer); err != nil {
+			return err
+		}
+		if err := validateLayerNameList(loaderr.Join(pp, "mask"), pl.Mask); err != nil {
+			return err
+		}
+		if pl.Material != "" && (!fs.ValidPath(pl.Material) || pl.Material == ".") {
+			return loaderr.Errorf(loaderr.Join(pp, "material"), "write the physics material's path from the project root with slashes, such as materials/stone.physics.yaml", "tilemap: tileset: physics layer %q material %q must be a slash-separated path relative to the project root", pl.Name, pl.Material)
+		}
+		physicsLayers[pl.Name] = struct{}{}
+	}
+	navLayers := make(map[string]struct{}, len(doc.NavigationLayers))
+	for i, nl := range doc.NavigationLayers {
+		np := loaderr.Path("navigationLayers", i)
+		if nl.Name == "" {
+			return loaderr.Errorf(loaderr.Join(np, "name"), "name the navigation layer", "tilemap: tileset: navigation layer %d has an empty name", i)
+		}
+		if _, dup := navLayers[nl.Name]; dup {
+			return loaderr.Errorf(loaderr.Join(np, "name"), "give each navigation layer its own name", "tilemap: tileset: duplicate navigation layer %q", nl.Name)
+		}
+		navLayers[nl.Name] = struct{}{}
+	}
 	count := doc.Count()
 	terrains := make(map[string]string, len(doc.Terrains))
 	for i, t := range doc.Terrains {
@@ -544,6 +689,52 @@ func ValidateTileset(doc *TilesetDoc) error {
 		for j := range tile.Shapes {
 			if err := validateShapeDoc(loaderr.Join(tp, "shapes", j), &tile.Shapes[j]); err != nil {
 				return err
+			}
+		}
+		if doc.Version == TilesetFormatVersion {
+			if len(tile.Physics) > 0 {
+				return loaderr.Errorf(loaderr.Join(tp, "physics"), "set version: 2 to use per-tile physics layers, or remove physics", "tilemap: tileset: tile %d physics requires version 2", tile.ID)
+			}
+			if len(tile.Navigation) > 0 {
+				return loaderr.Errorf(loaderr.Join(tp, "navigation"), "set version: 2 to use per-tile navigation layers, or remove navigation", "tilemap: tileset: tile %d navigation requires version 2", tile.ID)
+			}
+		}
+		for _, layerName := range slices.Sorted(maps.Keys(tile.Physics)) {
+			pp := loaderr.Join(tp, "physics", layerName)
+			if _, ok := physicsLayers[layerName]; !ok {
+				return loaderr.Errorf(pp, "name an entry declared in physicsLayers", "tilemap: tileset: tile %d references unknown physics layer %q", tile.ID, layerName)
+			}
+			phys := tile.Physics[layerName]
+			for _, f := range []struct {
+				name string
+				v    float32
+			}{{"velocityX", phys.VelocityX}, {"velocityY", phys.VelocityY}, {"angularVelocity", phys.AngularVelocity}} {
+				if !finite32(f.v) {
+					return loaderr.Errorf(loaderr.Join(pp, f.name), "use a finite number", "tilemap: tileset: tile %d physics layer %q %s is not finite", tile.ID, layerName, f.name)
+				}
+			}
+			if phys.Material != "" && (!fs.ValidPath(phys.Material) || phys.Material == ".") {
+				return loaderr.Errorf(loaderr.Join(pp, "material"), "write the physics material's path from the project root with slashes, such as materials/ice.physics.yaml", "tilemap: tileset: tile %d physics layer %q material %q must be a slash-separated path relative to the project root", tile.ID, layerName, phys.Material)
+			}
+			for j := range phys.Shapes {
+				if err := validateShapeDoc(loaderr.Join(pp, "shapes", j), &phys.Shapes[j]); err != nil {
+					return err
+				}
+			}
+		}
+		for _, layerName := range slices.Sorted(maps.Keys(tile.Navigation)) {
+			np := loaderr.Join(tp, "navigation", layerName)
+			if _, ok := navLayers[layerName]; !ok {
+				return loaderr.Errorf(np, "name an entry declared in navigationLayers", "tilemap: tileset: tile %d references unknown navigation layer %q", tile.ID, layerName)
+			}
+			nav := tile.Navigation[layerName]
+			if len(nav.Polygon) < 3 {
+				return loaderr.Errorf(loaderr.Join(np, "polygon"), "give the navigation polygon at least 3 [x, y] points", "tilemap: tileset: tile %d navigation layer %q polygon has %d points", tile.ID, layerName, len(nav.Polygon))
+			}
+			for j, pt := range nav.Polygon {
+				if len(pt) != 2 || !finite32(pt[0]) || !finite32(pt[1]) {
+					return loaderr.Errorf(loaderr.Join(np, "polygon", j), "write each point as [x, y] with finite numbers", "tilemap: tileset: tile %d navigation layer %q polygon point %d is not a finite [x, y] pair", tile.ID, layerName, j)
+				}
 			}
 		}
 		for j, f := range tile.Animation {
@@ -747,6 +938,48 @@ func (m *Tilemap) AddTilesetDoc(doc *TilesetDoc, firstGID uint32, assets Tileset
 	ts.TileWidth, ts.TileHeight = float32(doc.TileWidth), float32(doc.TileHeight)
 	ts.Properties = docProperties(doc.Properties)
 
+	if len(doc.PhysicsLayers) > 0 {
+		ts.PhysicsLayers = make([]TilesetPhysicsLayer, len(doc.PhysicsLayers))
+		for i, pl := range doc.PhysicsLayers {
+			rt := TilesetPhysicsLayer{
+				Name:         pl.Name,
+				LayerNames:   slices.Clone(pl.Layer),
+				MaskNames:    slices.Clone(pl.Mask),
+				MaterialPath: pl.Material,
+			}
+			if assets.LayerMask != nil {
+				if len(pl.Layer) > 0 {
+					lm, err := assets.LayerMask(pl.Layer)
+					if err != nil {
+						return nil, fmt.Errorf("tilemap: tileset %q: physics layer %q layer: %w", doc.Name, pl.Name, err)
+					}
+					rt.Layer = lm
+				}
+				if len(pl.Mask) > 0 {
+					mm, err := assets.LayerMask(pl.Mask)
+					if err != nil {
+						return nil, fmt.Errorf("tilemap: tileset %q: physics layer %q mask: %w", doc.Name, pl.Name, err)
+					}
+					rt.Mask = mm
+				}
+			}
+			if pl.Material != "" && assets.PhysicsMaterial != nil {
+				mat, err := assets.PhysicsMaterial(pl.Material)
+				if err != nil {
+					return nil, fmt.Errorf("tilemap: tileset %q: physics layer %q material %q: %w", doc.Name, pl.Name, pl.Material, err)
+				}
+				rt.Material = mat
+			}
+			ts.PhysicsLayers[i] = rt
+		}
+	}
+	if len(doc.NavigationLayers) > 0 {
+		ts.NavigationLayers = make([]TilesetNavigationLayer, len(doc.NavigationLayers))
+		for i, nl := range doc.NavigationLayers {
+			ts.NavigationLayers[i] = TilesetNavigationLayer{Name: nl.Name, Flags: nl.Flags}
+		}
+	}
+
 	ts.Terrains = buildDocTerrains(doc, firstGID)
 	for _, tile := range doc.Tiles {
 		local := uint32(tile.ID)
@@ -771,6 +1004,53 @@ func (m *Tilemap) AddTilesetDoc(doc *TilesetDoc, firstGID uint32, assets Tileset
 				shapes[i] = docShape(&tile.Shapes[i])
 			}
 			ts.Shapes[local] = shapes
+		}
+		if len(tile.Physics) > 0 {
+			if ts.TilePhysics == nil {
+				ts.TilePhysics = make(map[uint32]map[string]TilePhysics)
+			}
+			byLayer := make(map[string]TilePhysics, len(tile.Physics))
+			for _, layerName := range slices.Sorted(maps.Keys(tile.Physics)) {
+				p := tile.Physics[layerName]
+				tp := TilePhysics{
+					OneWay:          p.OneWay,
+					VelocityX:       p.VelocityX,
+					VelocityY:       p.VelocityY,
+					AngularVelocity: p.AngularVelocity,
+					MaterialPath:    p.Material,
+				}
+				if len(p.Shapes) > 0 {
+					shapes := make([]TileShape, len(p.Shapes))
+					for i := range p.Shapes {
+						shapes[i] = docShape(&p.Shapes[i])
+					}
+					tp.Shapes = shapes
+				}
+				if p.Material != "" && assets.PhysicsMaterial != nil {
+					mat, err := assets.PhysicsMaterial(p.Material)
+					if err != nil {
+						return nil, fmt.Errorf("tilemap: tileset %q: tile %d physics layer %q material %q: %w", doc.Name, tile.ID, layerName, p.Material, err)
+					}
+					tp.Material = mat
+				}
+				byLayer[layerName] = tp
+			}
+			ts.TilePhysics[local] = byLayer
+		}
+		if len(tile.Navigation) > 0 {
+			if ts.TileNavigation == nil {
+				ts.TileNavigation = make(map[uint32]map[string]TileNavigation)
+			}
+			byLayer := make(map[string]TileNavigation, len(tile.Navigation))
+			for _, layerName := range slices.Sorted(maps.Keys(tile.Navigation)) {
+				n := tile.Navigation[layerName]
+				pts := make([]core.Point, len(n.Polygon))
+				for i, pt := range n.Polygon {
+					pts[i] = core.Point{X: core.Points(pt[0]), Y: core.Points(pt[1])}
+				}
+				byLayer[layerName] = TileNavigation{Polygon: pts, Area: n.Area, Flags: n.Flags}
+			}
+			ts.TileNavigation[local] = byLayer
 		}
 		if len(tile.Animation) > 0 {
 			if ts.Animations == nil {
@@ -861,6 +1141,38 @@ func docShape(s *TileShapeDoc) TileShape {
 	return out
 }
 
+func cloneTileShapeDocs(in []TileShapeDoc) []TileShapeDoc {
+	shapes := make([]TileShapeDoc, len(in))
+	for j, s := range in {
+		if s.Points != nil {
+			pts := make([][]float32, len(s.Points))
+			for k, pt := range s.Points {
+				pts[k] = slices.Clone(pt)
+			}
+			s.Points = pts
+		}
+		if s.Properties != nil {
+			s.Properties = maps.Clone(s.Properties)
+		}
+		shapes[j] = s
+	}
+	return shapes
+}
+
+func validateLayerNameList(path string, names []string) error {
+	seen := make(map[string]struct{}, len(names))
+	for i, name := range names {
+		if name == "" {
+			return loaderr.Errorf(loaderr.Join(path, i), "name the collision layer", "tilemap: tileset: empty collision layer name at index %d", i)
+		}
+		if _, dup := seen[name]; dup {
+			return loaderr.Errorf(loaderr.Join(path, i), "list each collision layer name once", "tilemap: tileset: duplicate collision layer %q", name)
+		}
+		seen[name] = struct{}{}
+	}
+	return nil
+}
+
 // tilesetFloatKinds returns doc for encoding with every whole-number float property marked to be written with a decimal point, so that it reads back as a float and not an int. doc is not changed.
 func tilesetFloatKinds(doc *TilesetDoc) *TilesetDoc {
 	out := *doc
@@ -876,6 +1188,21 @@ func tilesetFloatKinds(doc *TilesetDoc) *TilesetDoc {
 					shapes[j] = s
 				}
 				t.Shapes = shapes
+			}
+			if t.Physics != nil {
+				phys := make(map[string]TilePhysicsDoc, len(t.Physics))
+				for k, p := range t.Physics {
+					if p.Shapes != nil {
+						shapes := make([]TileShapeDoc, len(p.Shapes))
+						for j, s := range p.Shapes {
+							s.Properties = floatProps(s.Properties)
+							shapes[j] = s
+						}
+						p.Shapes = shapes
+					}
+					phys[k] = p
+				}
+				t.Physics = phys
 			}
 			out.Tiles[i] = t
 		}

@@ -19,10 +19,11 @@ import (
 
 func TestTilesetFormatConformance(t *testing.T) {
 	formattest.Run(t, formattest.Format[*tilemap.TilesetDoc]{
-		Decode: tilemap.ParseTileset,
-		Encode: tilemap.EncodeTileset,
-		Files:  []string{"testdata/*.tileset.yaml"},
-		Doc:    "tilemap#tileset",
+		Decode:     tilemap.ParseTileset,
+		Encode:     tilemap.EncodeTileset,
+		Files:      []string{"testdata/*.tileset.yaml"},
+		Doc:        "tilemap#tileset",
+		MaxVersion: tilemap.TilesetCurrentVersion,
 	})
 }
 

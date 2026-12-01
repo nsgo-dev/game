@@ -1142,7 +1142,7 @@ probes:
 
 | Files | Version | Read and written by | Fields |
 | --- | --- | --- | --- |
-| `*.tileset.yaml`, such as `tilesets/cave.tileset.yaml`, named by a scene's inline or layered tilemap (`tilesetFile`) | `version: 1` | `tilemap.ParseTileset`, `tilemap.EncodeTileset`, `tilemap.LoadTilesetFS`; `Tilemap.AddTilesetDoc` builds it | [tilemap](tilemap.md#yaml-tilesets); schema `https://nsgo.games/schemas/tileset.v1.json` |
+| `*.tileset.yaml`, such as `tilesets/cave.tileset.yaml`, named by a scene's inline or layered tilemap (`tilesetFile`) | `version: 1`, or `version: 2` (physics layers with collision layers, masks, materials and surface velocity; navigation layers and per-tile navigation polygons) | `tilemap.ParseTileset`, `tilemap.EncodeTileset`, `tilemap.LoadTilesetFS`; `Tilemap.AddTilesetDoc` builds it | [tilemap](tilemap.md#yaml-tilesets); schemas `https://nsgo.games/schemas/tileset.v1.json` and `tileset.v2.json` |
 
 ```yaml
 # yaml-language-server: $schema=https://nsgo.games/schemas/tileset.v1.json
@@ -1176,6 +1176,52 @@ tiles:
         duration: 200ms
       - tile: 5
         duration: 200ms
+```
+
+```yaml
+# yaml-language-server: $schema=https://nsgo.games/schemas/tileset.v2.json
+version: 2
+name: dungeon_v2
+tileWidth: 16
+tileHeight: 16
+image: tiles/dungeon.png
+columns: 4
+tileCount: 8
+physicsLayers:
+  - name: world
+    layer: [world]
+    mask: [player, enemy]
+    material: materials/stone.physics.yaml
+  - name: fence
+    layer: [fence]
+    mask: [enemy]
+navigationLayers:
+  - name: ground
+    flags: 1
+tiles:
+  - id: 0
+    name: conveyor
+    physics:
+      world:
+        shapes:
+          - kind: rect
+            width: 16
+            height: 16
+        velocityX: 60
+        material: materials/ice.physics.yaml
+    navigation:
+      ground:
+        polygon: [[0, 0], [16, 0], [16, 16], [0, 16]]
+        area: 2
+  - id: 1
+    name: enemy_fence
+    physics:
+      fence:
+        shapes:
+          - kind: rect
+            x: 4
+            width: 8
+            height: 16
 ```
 
 <!-- format: resource -->
@@ -2437,7 +2483,7 @@ states:
 
 | Files | Version | Read and written by | Fields |
 | --- | --- | --- | --- |
-| Any `.yaml` file the game loads, such as `crypt.navmesh.yaml`, usually one per level and agent type | `version: 1` | `navbake.Parse`, `navbake.Mesh.Encode` | [navbake](navbake.md) |
+| Any `.yaml` file the game loads, such as `crypt.navmesh.yaml`, usually one per level and agent type | `version: 1` (optional `polygonAreas` and `polygonFlags` carry per-polygon area IDs and flag bitmasks) | `navbake.Parse`, `navbake.Mesh.Encode` | [navbake](navbake.md) |
 
 ```yaml
 version: 1

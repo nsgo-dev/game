@@ -38,6 +38,10 @@ type Mesh struct {
 	Radius float32 `yaml:"radius"`
 	// Polygons are the mesh's convex polygons.
 	Polygons []Polygon `yaml:"polygons"`
+	// PolygonAreas optionally records the pathfind.NavArea of each polygon in Polygons (matching Polygons in length when set). Omitted when every polygon has NavAreaDefault (0).
+	PolygonAreas []pathfind.NavArea `yaml:"polygonAreas,omitempty,flow"`
+	// PolygonFlags optionally records the pathfind.NavFlags of each polygon in Polygons (matching Polygons in length when set). Omitted when every polygon uses default flags (0 / NavFlagWalk).
+	PolygonFlags []pathfind.NavFlags `yaml:"polygonFlags,omitempty,flow"`
 	// Links are optional point-to-point off-mesh connections (jumps, drops, ladders, teleports) applied by NavMesh and TiledNavMesh.
 	Links []OffMeshLink `yaml:"links,omitempty"`
 }
@@ -88,15 +92,42 @@ type OffMeshLink struct {
 // Polygon is one convex polygon of a Mesh. In YAML it is a flow sequence of [x, y] pairs on one line.
 type Polygon []core.Point
 
-// newMesh converts baked polygons from grid steps to world units and copies any off-mesh links.
-func newMesh(a Agent, polys [][]ipt, step float64, links []OffMeshLink) *Mesh {
+// newMesh converts baked polygons from grid steps to world units and copies any area/flag tags and off-mesh links.
+func newMesh(a Agent, polys []taggedPoly, tags []regionTag, step float64, links []OffMeshLink) *Mesh {
 	m := &Mesh{Version: FormatVersion, Agent: a.Name, Radius: a.Radius, Polygons: make([]Polygon, len(polys))}
-	for i, poly := range polys {
-		out := make(Polygon, len(poly))
-		for k, p := range poly {
+	hasArea := false
+	hasFlags := false
+	for i, tp := range polys {
+		out := make(Polygon, len(tp.pts))
+		for k, p := range tp.pts {
 			out[k] = core.Point{X: core.Points(float64(p.x) * step), Y: core.Points(float64(p.y) * step)}
 		}
 		m.Polygons[i] = out
+		if tp.tag >= 0 && int(tp.tag) < len(tags) {
+			rt := tags[tp.tag]
+			if rt.area != 0 {
+				hasArea = true
+			}
+			if rt.flags != 0 {
+				hasFlags = true
+			}
+		}
+	}
+	if hasArea {
+		m.PolygonAreas = make([]pathfind.NavArea, len(polys))
+		for i, tp := range polys {
+			if tp.tag >= 0 && int(tp.tag) < len(tags) {
+				m.PolygonAreas[i] = tags[tp.tag].area
+			}
+		}
+	}
+	if hasFlags {
+		m.PolygonFlags = make([]pathfind.NavFlags, len(polys))
+		for i, tp := range polys {
+			if tp.tag >= 0 && int(tp.tag) < len(tags) {
+				m.PolygonFlags[i] = tags[tp.tag].flags
+			}
+		}
 	}
 	if len(links) > 0 {
 		m.Links = make([]OffMeshLink, len(links))
@@ -137,34 +168,67 @@ func (l OffMeshLink) navOffMeshLink() pathfind.NavOffMeshLink {
 }
 
 // NavMesh builds the pathfind.NavMesh of m, ready for FindPath; polygons that touch along an edge are connected there,
+// per-polygon areas and flags (PolygonAreas / PolygonFlags) are applied via BuildNavMeshWithAreas,
 // and any OffMeshLinks stored in m.Links are registered via AddOffMeshLink.
 func (m *Mesh) NavMesh() *pathfind.NavMesh {
 	if m == nil {
 		return pathfind.BuildNavMesh(nil)
 	}
-	polys := make([][]core.Point, len(m.Polygons))
-	for i, p := range m.Polygons {
-		polys[i] = p
+	var nav *pathfind.NavMesh
+	if len(m.PolygonAreas) > 0 || len(m.PolygonFlags) > 0 {
+		inputs := make([]pathfind.NavPolygonInput, len(m.Polygons))
+		for i, p := range m.Polygons {
+			in := pathfind.NavPolygonInput{Vertices: p}
+			if i < len(m.PolygonAreas) {
+				in.Area = m.PolygonAreas[i]
+			}
+			if i < len(m.PolygonFlags) {
+				in.Flags = m.PolygonFlags[i]
+			}
+			inputs[i] = in
+		}
+		nav = pathfind.BuildNavMeshWithAreas(inputs)
+	} else {
+		polys := make([][]core.Point, len(m.Polygons))
+		for i, p := range m.Polygons {
+			polys[i] = p
+		}
+		nav = pathfind.BuildNavMesh(polys)
 	}
-	nav := pathfind.BuildNavMesh(polys)
 	for _, l := range m.Links {
 		nav.AddOffMeshLink(l.navOffMeshLink())
 	}
 	return nav
 }
 
-// TiledNavMesh builds an pathfind.TiledNavMesh partitioned into fixed square tiles of size tileSize
-// from m's baked polygons, ready for runtime tile replacement and dynamic obstacle carving;
+// TiledNavMesh builds a pathfind.TiledNavMesh partitioned into fixed square tiles of size tileSize
+// from m's baked polygons (preserving PolygonAreas and PolygonFlags), ready for runtime tile replacement and dynamic obstacle carving;
 // any OffMeshLinks stored in m.Links are registered via AddOffMeshLink.
 func (m *Mesh) TiledNavMesh(tileSize float32) *pathfind.TiledNavMesh {
 	if m == nil {
 		return pathfind.BuildTiledNavMesh(nil, tileSize)
 	}
-	polys := make([][]core.Point, len(m.Polygons))
-	for i, p := range m.Polygons {
-		polys[i] = p
+	var tm *pathfind.TiledNavMesh
+	if len(m.PolygonAreas) > 0 || len(m.PolygonFlags) > 0 {
+		inputs := make([]pathfind.NavPolygonInput, len(m.Polygons))
+		for i, p := range m.Polygons {
+			in := pathfind.NavPolygonInput{Vertices: p}
+			if i < len(m.PolygonAreas) {
+				in.Area = m.PolygonAreas[i]
+			}
+			if i < len(m.PolygonFlags) {
+				in.Flags = m.PolygonFlags[i]
+			}
+			inputs[i] = in
+		}
+		tm = pathfind.BuildTiledNavMeshWithAreas(inputs, tileSize)
+	} else {
+		polys := make([][]core.Point, len(m.Polygons))
+		for i, p := range m.Polygons {
+			polys[i] = p
+		}
+		tm = pathfind.BuildTiledNavMesh(polys, tileSize)
 	}
-	tm := pathfind.BuildTiledNavMesh(polys, tileSize)
 	for _, l := range m.Links {
 		tm.AddOffMeshLink(l.navOffMeshLink())
 	}
@@ -237,6 +301,12 @@ func (m *Mesh) Validate() error {
 		if err := p.validateAt(loaderr.Path("polygons", i), i); err != nil {
 			return err
 		}
+	}
+	if len(m.PolygonAreas) > 0 && len(m.PolygonAreas) != len(m.Polygons) {
+		return loaderr.Errorf("polygonAreas", "list one area per polygon, or omit polygonAreas", "navbake: polygonAreas has %d entries for %d polygons", len(m.PolygonAreas), len(m.Polygons))
+	}
+	if len(m.PolygonFlags) > 0 && len(m.PolygonFlags) != len(m.Polygons) {
+		return loaderr.Errorf("polygonFlags", "list one flag bitmask per polygon, or omit polygonFlags", "navbake: polygonFlags has %d entries for %d polygons", len(m.PolygonFlags), len(m.Polygons))
 	}
 	for i, l := range m.Links {
 		if err := l.validateAt(loaderr.Path("links", i), i); err != nil {

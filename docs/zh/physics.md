@@ -80,15 +80,16 @@ if moveRes.Grounded && actions.JustPressed("jump") {
 }
 ```
 
-- **接触标志**：`MoveAndSlide` 与 `MoveAndSlideInto` 同时更新 `MoveResult` 和物体自身的 `Grounded`、`OnCeiling`、`OnLeftWall`、`OnRightWall` 标志，并列出每次瓦片接触 `Contacts`（含 `Col`、`Row`、`Flags`、`NormalX`、`NormalY`）。
+- **接触标志**：`MoveAndSlide` 与 `MoveAndSlideInto` 同时更新 `MoveResult` 和物体自身的 `Grounded`、`OnCeiling`、`OnLeftWall`、`OnRightWall` 标志，并列出每次瓦片接触 `Contacts`（含 `Col`、`Row`、`Flags`、`NormalX`、`NormalY`、`Surface`）。
 - **单向平台**：标记为 `TileOneWay` 的瓦片以及设置了 `Body.OneWay = true` 的物体只在移动体从其朝上一侧进入且未设置 `Body.OneWayDrop` 时阻挡；将 `Body.OneWayDrop` 设为 `true` 可向下穿过。
-- **瓦片地图**：[`*tilemap.Tilemap`](tilemap.md)（以及 `*tilemap.WorldStream`）本身直接满足 `TileGrid` 和 `TileGridOrigin`，无需手写适配器即可直接传入 `MoveAndSlide`、`CharacterBody.Move`、`World` 和 `RigidWorld`。对于带有逐瓦片碰撞形状（斜坡、半格瓦片、倒角、圆角和光照遮挡体）的地图，可用 [`tileshape.View`](tileshape.md) 包装，它同样是 `TileGrid`，并会从逐瓦片形状推导出合并后的 `Slope` 线段和 `StaticShapes`（`Box`、凸 `Polygon` 与闭合 `Chain`）。
+- **瓦片碰撞层、材质与传送带**：`TileGrid` 还可以可选实现 `TileGridLayers`（`TileLayers() (layer, mask Layer)`）、`TileGridCellLayers`（`TileLayersAt(col, row) (layer, mask Layer)`）与 `TileGridSurface`（`TileSurfaceAt(col, row) TileSurface`），提供逐层或逐格碰撞过滤、摩擦/弹性材质覆盖以及恒定表面速度（`VelocityX`、`VelocityY`、`AngularVelocity`）。`MoveAndSlide`、`World.MoveAndSlide` 与 `RigidWorld` 会自动遵循这些接口：站立角色会被地面传送带瓦片携带（并在 `SlideResult.PlatformVelocity` 与 `SlideCollision.SurfaceVelocity` 中报告），刚体会使用逐瓦片摩擦、弹性与表面速度（静态刚体亦可直接设置 `RigidBody.SurfaceVX`/`SurfaceVY`/`SurfaceAngularVel`）。可通过 `World.TileLayers` 与 `RigidWorld.TileLayers` 挂载多个瓦片物理层（如 `tileshape.NewPhysicsLayers` 返回的视图）。
+- **瓦片地图**：[`*tilemap.Tilemap`](tilemap.md)（以及 `*tilemap.WorldStream`）本身直接满足 `TileGrid` 和 `TileGridOrigin`，无需手写适配器即可直接传入 `MoveAndSlide`、`CharacterBody.Move`、`World` 和 `RigidWorld`。对于带有逐瓦片碰撞形状（斜坡、半格瓦片、倒角、圆角和光照遮挡体）、多图块集物理层或等距/交错/六边形轮廓的地图，可用 [`tileshape.View`](tileshape.md) 包装，它实现了 `TileGrid`、`TileGridOrigin`、`TileGridLayers` 与 `TileGridSurface`，并推导出合并后的 `Slope` 线段、`StaticShapes` 与 `StaticRigidBodies`。
 - **自定义 `TileGrid`**：只需实现 `TileSize() (float32, float32)`、`GridSize() (int, int)` 和 `TileFlagsAt(col, row int) TileFlags`，即可将其他任意地图接入 `MoveAndSlide` 与 `World`。
 - **斜坡与瓦片配合**：`CharacterBody.Move` 会先把角色抬到可行走的斜坡上，再检测瓦片墙，因此斜坡顶端与实心瓦片顶面相接时角色会走上瓦片；角色走出斜坡下端时，会贴合到 `SnapDist` 以内的瓦片顶面。
 
 ## World.MoveAndSlide（物体、形状与瓦片滑动）
 
-`World.MoveAndSlide(body, dt)` 与 `World.MoveAndSlideWith(body, dt, opts)` 按物体的真实形状（`Box`、`Circle`、`Polygon` 或 `Capsule`）对 `World.Bodies` 中的静态与运动学物体（含 `OneWay` 单向物体）、`World.Tiles` 中的实心与单向瓦片，以及 `World.RigidWorld`（或 `MoveOptions.RigidBodies`）中的静态 `RigidBody` 碰撞体做扫掠碰撞，并按 `Layer` 与 `Mask`（以及可选的 `World.TileLayer` / `World.TileMask`）过滤。
+`World.MoveAndSlide(body, dt)` 与 `World.MoveAndSlideWith(body, dt, opts)` 按物体的真实形状（`Box`、`Circle`、`Polygon` 或 `Capsule`）对 `World.Bodies` 中的静态与运动学物体（含 `OneWay` 单向物体）、`World.Tiles` 与 `World.TileLayers` 中的实心与单向瓦片，以及 `World.RigidWorld`（或 `MoveOptions.RigidBodies`）中的静态 `RigidBody` 碰撞体做扫掠碰撞，并按 `Layer` 与 `Mask`（以及 `TileGridLayers`/`TileGridCellLayers` 或可选的 `World.TileLayer` / `World.TileMask`）过滤。
 
 每次碰撞都会将剩余位移与速度沿接触法线投影滑动，最多迭代 `MaxSlides` 次（默认 `DefaultMaxSlides` = 4），支持任意非轴对齐法线（例如斜墙、凸多边形、线段与链）：
 

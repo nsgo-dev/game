@@ -2,11 +2,11 @@
   "$schema": "http://json-schema.org/draft-07/schema#",
   "$id": "https://nsgo.games/schemas/tileset.v1.json",
   "title": "NSGo game tileset (version 1)",
-  "description": "TilesetDoc is a versioned YAML tileset (*.tileset.yaml): what each tile of one image or sprite atlas is, its custom properties, collision flags and shapes, animation and terrain, defined once so that maps only place tiles. Tilemap.AddTilesetDoc builds it into a Tileset.\n\nA tileset draws its tiles either from a grid image (Image, Columns and TileCount, with optional Spacing and Margin) or from frames of a sprite atlas (Atlas and Frames); exactly one of Image and Atlas is set. A tile's local ID is its index in the grid, row by row from the top left, or in Frames, starting at 0.",
+  "description": "TilesetDoc is a versioned YAML tileset (*.tileset.yaml): what each tile of one image or sprite atlas is, its custom properties, collision flags and shapes, physics layers, navigation layers, animation and terrain, defined once so that maps only place tiles. Tilemap.AddTilesetDoc builds it into a Tileset.\n\nA tileset draws its tiles either from a grid image (Image, Columns and TileCount, with optional Spacing and Margin) or from frames of a sprite atlas (Atlas and Frames); exactly one of Image and Atlas is set. A tile's local ID is its index in the grid, row by row from the top left, or in Frames, starting at 0.",
   "type": "object",
   "properties": {
     "version": {
-      "description": "Version is the schema version; it must be 1.",
+      "description": "Version is the schema version, from TilesetFormatVersion (1) to TilesetCurrentVersion (2).",
       "type": "integer",
       "const": 1
     },
@@ -86,7 +86,7 @@
       }
     },
     "tiles": {
-      "description": "Tiles describe the tiles that carry anything beyond their picture, in ascending ID order with each ID at most once. A tile left out has no properties, flags, shapes, animation or terrain.",
+      "description": "Tiles describe the tiles that carry anything beyond their picture, in ascending ID order with each ID at most once. A tile left out has no properties, flags, shapes, physics, navigation, animation or terrain.",
       "type": "array",
       "items": {
         "$ref": "#/definitions/TileDoc"

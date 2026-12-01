@@ -5,11 +5,23 @@ import (
 	"slices"
 )
 
-// convexPolygons merges the walkable triangles of r into convex polygons, greedily removing the longest shared edges first (Hertel-Mehlhorn), and returns them with collinear vertices removed, each counter-clockwise from its lowest vertex, sorted.
-func (r *region) convexPolygons() [][]ipt {
+type taggedPoly struct {
+	pts []ipt
+	tag int32 // -1 for default (Area=0, Flags=0), or index into regionTags
+}
+
+// convexPolygons merges the walkable triangles of r that share the same region tag into convex polygons, greedily removing the longest shared edges first (Hertel-Mehlhorn), and returns them with collinear vertices removed, each counter-clockwise from its lowest vertex, sorted.
+func (r *region) convexPolygons() []taggedPoly {
 	c := r.cdt
 	owner := make([]int32, len(c.tris))
 	polys := make(map[int32][]int32)
+	polyTag := make(map[int32]int32)
+	tagOf := func(t int32) int32 {
+		if len(r.triTag) == 0 {
+			return -1
+		}
+		return r.triTag[t]
+	}
 	type cand struct {
 		t, s   int32
 		u, w   int32
@@ -21,10 +33,12 @@ func (r *region) convexPolygons() [][]ipt {
 		if !r.walk[t] {
 			continue
 		}
+		tt := tagOf(int32(t))
 		polys[int32(t)] = []int32{tr.v[0], tr.v[1], tr.v[2]}
+		polyTag[int32(t)] = tt
 		for i := range 3 {
 			s := tr.n[i]
-			if s <= int32(t) || !r.walk[s] {
+			if s <= int32(t) || !r.walk[s] || tagOf(s) != tt {
 				continue
 			}
 			u, w := tr.v[next3[i]], tr.v[prev3[i]]
@@ -55,9 +69,10 @@ func (r *region) convexPolygons() [][]ipt {
 		owner[q] = p
 		polys[p] = merged
 		delete(polys, q)
+		delete(polyTag, q)
 	}
-	out := make([][]ipt, 0, len(polys))
-	for _, poly := range polys {
+	out := make([]taggedPoly, 0, len(polys))
+	for id, poly := range polys {
 		pts := make([]ipt, 0, len(poly))
 		for k, v := range poly {
 			a, b := c.pts[poly[(k+len(poly)-1)%len(poly)]], c.pts[poly[(k+1)%len(poly)]]
@@ -71,9 +86,17 @@ func (r *region) convexPolygons() [][]ipt {
 				lowest = k
 			}
 		}
-		out = append(out, append(pts[lowest:], pts[:lowest]...))
+		out = append(out, taggedPoly{
+			pts: append(pts[lowest:], pts[:lowest]...),
+			tag: polyTag[id],
+		})
 	}
-	slices.SortFunc(out, comparePolys)
+	slices.SortFunc(out, func(a, b taggedPoly) int {
+		if c := comparePolys(a.pts, b.pts); c != 0 {
+			return c
+		}
+		return cmp.Compare(a.tag, b.tag)
+	})
 	return out
 }
 

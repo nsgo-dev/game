@@ -1142,7 +1142,7 @@ probes:
 
 | 文件 | 版本 | 读写函数 | 字段 |
 | --- | --- | --- | --- |
-| `*.tileset.yaml`，如 `tilesets/cave.tileset.yaml`，由场景的内联或分层瓦片地图（`tilesetFile`）引用 | `version: 1` | `tilemap.ParseTileset`、`tilemap.EncodeTileset`、`tilemap.LoadTilesetFS`；由 `Tilemap.AddTilesetDoc` 构建 | [tilemap](tilemap.md#yaml-图块集)；Schema 为 `https://nsgo.games/schemas/tileset.v1.json` |
+| `*.tileset.yaml`，如 `tilesets/cave.tileset.yaml`，由场景的内联或分层瓦片地图（`tilesetFile`）引用 | `version: 1`，或 `version: 2`（含碰撞层、掩码、材质与表面速度的物理层，以及导航层与逐瓦片导航多边形） | `tilemap.ParseTileset`、`tilemap.EncodeTileset`、`tilemap.LoadTilesetFS`；由 `Tilemap.AddTilesetDoc` 构建 | [tilemap](tilemap.md#yaml-图块集)；Schema 为 `https://nsgo.games/schemas/tileset.v1.json` 和 `tileset.v2.json` |
 
 ```yaml
 # yaml-language-server: $schema=https://nsgo.games/schemas/tileset.v1.json
@@ -1176,6 +1176,52 @@ tiles:
         duration: 200ms
       - tile: 5
         duration: 200ms
+```
+
+```yaml
+# yaml-language-server: $schema=https://nsgo.games/schemas/tileset.v2.json
+version: 2
+name: dungeon_v2
+tileWidth: 16
+tileHeight: 16
+image: tiles/dungeon.png
+columns: 4
+tileCount: 8
+physicsLayers:
+  - name: world
+    layer: [world]
+    mask: [player, enemy]
+    material: materials/stone.physics.yaml
+  - name: fence
+    layer: [fence]
+    mask: [enemy]
+navigationLayers:
+  - name: ground
+    flags: 1
+tiles:
+  - id: 0
+    name: conveyor
+    physics:
+      world:
+        shapes:
+          - kind: rect
+            width: 16
+            height: 16
+        velocityX: 60
+        material: materials/ice.physics.yaml
+    navigation:
+      ground:
+        polygon: [[0, 0], [16, 0], [16, 16], [0, 16]]
+        area: 2
+  - id: 1
+    name: enemy_fence
+    physics:
+      fence:
+        shapes:
+          - kind: rect
+            x: 4
+            width: 8
+            height: 16
 ```
 
 <!-- format: resource -->
@@ -2437,7 +2483,7 @@ states:
 
 | 文件 | 版本 | 读写函数 | 字段 |
 | --- | --- | --- | --- |
-| 游戏加载的任意 `.yaml` 文件，如 `crypt.navmesh.yaml`，通常每个关卡、每种代理一个 | `version: 1` | `navbake.Parse`、`navbake.Mesh.Encode` | [navbake](navbake.md) |
+| 游戏加载的任意 `.yaml` 文件，如 `crypt.navmesh.yaml`，通常每个关卡、每种代理一个 | `version: 1`（可选 `polygonAreas` 与 `polygonFlags` 记录逐多边形区域 ID 与标志位掩码） | `navbake.Parse`、`navbake.Mesh.Encode` | [navbake](navbake.md) |
 
 ```yaml
 version: 1

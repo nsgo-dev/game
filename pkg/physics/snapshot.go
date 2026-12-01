@@ -116,32 +116,35 @@ type WorldSnapshot struct {
 
 // RigidBodySnapshot captures the complete public and private simulation state of one RigidBody.
 type RigidBodySnapshot struct {
-	ID              int       `json:"id"`
-	InternalID      uint64    `json:"internalID,omitempty"`
-	Tag             string    `json:"tag,omitempty"`
-	Shape           Shape     `json:"shape"`
-	X               float32   `json:"x"`
-	Y               float32   `json:"y"`
-	VX              float32   `json:"vx"`
-	VY              float32   `json:"vy"`
-	Angle           float32   `json:"angle"`
-	AngularVel      float32   `json:"angularVel"`
-	Mass            float32   `json:"mass"`
-	InvMass         float32   `json:"invMass"`
-	Inertia         float32   `json:"inertia"`
-	InvInertia      float32   `json:"invInertia"`
-	Restitution     float32   `json:"restitution"`
-	Friction        float32   `json:"friction"`
-	LinearDamping   float32   `json:"linearDamping"`
-	AngularDamping  float32   `json:"angularDamping"`
-	GravityScale    float32   `json:"gravityScale"`
-	GravityScaleSet bool      `json:"gravityScaleSet,omitempty"`
-	Static          bool      `json:"static,omitempty"`
-	Layer           LayerMask `json:"layer"`
-	Mask            LayerMask `json:"mask"`
-	ForceX          float64   `json:"forceX,omitempty"`
-	ForceY          float64   `json:"forceY,omitempty"`
-	Torque          float64   `json:"torque,omitempty"`
+	ID                int       `json:"id"`
+	InternalID        uint64    `json:"internalID,omitempty"`
+	Tag               string    `json:"tag,omitempty"`
+	Shape             Shape     `json:"shape"`
+	X                 float32   `json:"x"`
+	Y                 float32   `json:"y"`
+	VX                float32   `json:"vx"`
+	VY                float32   `json:"vy"`
+	Angle             float32   `json:"angle"`
+	AngularVel        float32   `json:"angularVel"`
+	Mass              float32   `json:"mass"`
+	InvMass           float32   `json:"invMass"`
+	Inertia           float32   `json:"inertia"`
+	InvInertia        float32   `json:"invInertia"`
+	Restitution       float32   `json:"restitution"`
+	Friction          float32   `json:"friction"`
+	LinearDamping     float32   `json:"linearDamping"`
+	AngularDamping    float32   `json:"angularDamping"`
+	SurfaceVX         float32   `json:"surfaceVX,omitempty"`
+	SurfaceVY         float32   `json:"surfaceVY,omitempty"`
+	SurfaceAngularVel float32   `json:"surfaceAngularVel,omitempty"`
+	GravityScale      float32   `json:"gravityScale"`
+	GravityScaleSet   bool      `json:"gravityScaleSet,omitempty"`
+	Static            bool      `json:"static,omitempty"`
+	Layer             LayerMask `json:"layer"`
+	Mask              LayerMask `json:"mask"`
+	ForceX            float64   `json:"forceX,omitempty"`
+	ForceY            float64   `json:"forceY,omitempty"`
+	Torque            float64   `json:"torque,omitempty"`
 	// Local is the body's Polygon, Capsule, Segment or Chain shape relative to (X, Y) at Angle 0, which the solver rotates each step; nil for a Box or Circle.
 	Local *Shape `json:"local,omitempty"`
 	// Synced reports that Shape is the world shape last derived from Local at pose (SyncX, SyncY, SyncAngle), so it is not re-derived on the next step.
@@ -720,42 +723,45 @@ func snapshotRigidBody(b *RigidBody) RigidBodySnapshot {
 		internalID = b.internalID
 	}
 	s := RigidBodySnapshot{
-		ID:              b.ID,
-		InternalID:      internalID,
-		Tag:             b.Tag,
-		Shape:           cloneShape(b.Shape),
-		X:               b.X,
-		Y:               b.Y,
-		VX:              b.VX,
-		VY:              b.VY,
-		Angle:           b.Angle,
-		AngularVel:      b.AngularVel,
-		Mass:            b.Mass,
-		InvMass:         b.InvMass,
-		Inertia:         b.Inertia,
-		InvInertia:      b.InvInertia,
-		Restitution:     b.Restitution,
-		Friction:        b.Friction,
-		LinearDamping:   b.LinearDamping,
-		AngularDamping:  b.AngularDamping,
-		GravityScale:    b.GravityScale,
-		GravityScaleSet: b.gravityScaleSet,
-		Static:          b.Static,
-		Layer:           b.Layer,
-		Mask:            b.Mask,
-		ForceX:          b.forceX,
-		ForceY:          b.forceY,
-		Torque:          b.torque,
-		DerivedInertia:  b.derivedInertia,
-		Bullet:          b.Bullet,
-		Sleeping:        b.sleeping,
-		SleepTime:       b.sleepTime,
-		RestValid:       b.restValid,
-		RestX:           b.restX,
-		RestY:           b.restY,
-		RestAngle:       b.restAngle,
-		Kinematic:       b.Kinematic,
-		Sensor:          b.Sensor,
+		ID:                b.ID,
+		InternalID:        internalID,
+		Tag:               b.Tag,
+		Shape:             cloneShape(b.Shape),
+		X:                 b.X,
+		Y:                 b.Y,
+		VX:                b.VX,
+		VY:                b.VY,
+		Angle:             b.Angle,
+		AngularVel:        b.AngularVel,
+		Mass:              b.Mass,
+		InvMass:           b.InvMass,
+		Inertia:           b.Inertia,
+		InvInertia:        b.InvInertia,
+		Restitution:       b.Restitution,
+		Friction:          b.Friction,
+		LinearDamping:     b.LinearDamping,
+		AngularDamping:    b.AngularDamping,
+		SurfaceVX:         b.SurfaceVX,
+		SurfaceVY:         b.SurfaceVY,
+		SurfaceAngularVel: b.SurfaceAngularVel,
+		GravityScale:      b.GravityScale,
+		GravityScaleSet:   b.gravityScaleSet,
+		Static:            b.Static,
+		Layer:             b.Layer,
+		Mask:              b.Mask,
+		ForceX:            b.forceX,
+		ForceY:            b.forceY,
+		Torque:            b.torque,
+		DerivedInertia:    b.derivedInertia,
+		Bullet:            b.Bullet,
+		Sleeping:          b.sleeping,
+		SleepTime:         b.sleepTime,
+		RestValid:         b.restValid,
+		RestX:             b.restX,
+		RestY:             b.restY,
+		RestAngle:         b.restAngle,
+		Kinematic:         b.Kinematic,
+		Sensor:            b.Sensor,
 	}
 	if b.targetPending {
 		s.TargetPending = true
@@ -787,45 +793,48 @@ func applyRigidBodySnapshot(dst *RigidBody, src RigidBodySnapshot) {
 		internalID = src.InternalID
 	}
 	*dst = RigidBody{
-		ID:              src.ID,
-		Tag:             src.Tag,
-		Shape:           cloneShape(src.Shape),
-		X:               src.X,
-		Y:               src.Y,
-		VX:              src.VX,
-		VY:              src.VY,
-		Angle:           src.Angle,
-		AngularVel:      src.AngularVel,
-		Mass:            src.Mass,
-		InvMass:         src.InvMass,
-		Inertia:         src.Inertia,
-		InvInertia:      src.InvInertia,
-		Restitution:     src.Restitution,
-		Friction:        src.Friction,
-		LinearDamping:   src.LinearDamping,
-		AngularDamping:  src.AngularDamping,
-		GravityScale:    src.GravityScale,
-		Static:          src.Static,
-		Layer:           src.Layer,
-		Mask:            src.Mask,
-		UserData:        ud,
-		gravityScaleSet: src.GravityScaleSet,
-		forceX:          src.ForceX,
-		forceY:          src.ForceY,
-		torque:          src.Torque,
-		derivedInertia:  src.DerivedInertia,
-		Bullet:          src.Bullet,
-		sleeping:        src.Sleeping,
-		sleepTime:       src.SleepTime,
-		restValid:       src.RestValid,
-		restX:           src.RestX,
-		restY:           src.RestY,
-		restAngle:       src.RestAngle,
-		Kinematic:       src.Kinematic,
-		Sensor:          src.Sensor,
-		targetPending:   src.TargetPending,
-		targetDriven:    src.TargetDriven,
-		internalID:      internalID,
+		ID:                src.ID,
+		Tag:               src.Tag,
+		Shape:             cloneShape(src.Shape),
+		X:                 src.X,
+		Y:                 src.Y,
+		VX:                src.VX,
+		VY:                src.VY,
+		Angle:             src.Angle,
+		AngularVel:        src.AngularVel,
+		Mass:              src.Mass,
+		InvMass:           src.InvMass,
+		Inertia:           src.Inertia,
+		InvInertia:        src.InvInertia,
+		Restitution:       src.Restitution,
+		Friction:          src.Friction,
+		LinearDamping:     src.LinearDamping,
+		AngularDamping:    src.AngularDamping,
+		SurfaceVX:         src.SurfaceVX,
+		SurfaceVY:         src.SurfaceVY,
+		SurfaceAngularVel: src.SurfaceAngularVel,
+		GravityScale:      src.GravityScale,
+		Static:            src.Static,
+		Layer:             src.Layer,
+		Mask:              src.Mask,
+		UserData:          ud,
+		gravityScaleSet:   src.GravityScaleSet,
+		forceX:            src.ForceX,
+		forceY:            src.ForceY,
+		torque:            src.Torque,
+		derivedInertia:    src.DerivedInertia,
+		Bullet:            src.Bullet,
+		sleeping:          src.Sleeping,
+		sleepTime:         src.SleepTime,
+		restValid:         src.RestValid,
+		restX:             src.RestX,
+		restY:             src.RestY,
+		restAngle:         src.RestAngle,
+		Kinematic:         src.Kinematic,
+		Sensor:            src.Sensor,
+		targetPending:     src.TargetPending,
+		targetDriven:      src.TargetDriven,
+		internalID:        internalID,
 	}
 	if src.TargetPending {
 		dst.target = rigidPose{x: src.TargetX, y: src.TargetY, angle: src.TargetAngle}
@@ -2381,6 +2390,11 @@ func hashRigidBody(h *detmath.Hasher, b *RigidBody) {
 	h.WriteFloat32(b.Friction)
 	h.WriteFloat32(b.LinearDamping)
 	h.WriteFloat32(b.AngularDamping)
+	if b.SurfaceVX != 0 || b.SurfaceVY != 0 || b.SurfaceAngularVel != 0 {
+		h.WriteFloat32(b.SurfaceVX)
+		h.WriteFloat32(b.SurfaceVY)
+		h.WriteFloat32(b.SurfaceAngularVel)
+	}
 	h.WriteFloat32(b.GravityScale)
 	h.WriteBool(b.gravityScaleSet)
 	h.WriteBool(b.Static)

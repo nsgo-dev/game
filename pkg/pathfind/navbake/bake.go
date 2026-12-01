@@ -1,24 +1,38 @@
 package navbake
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"math"
 	"slices"
 
+	"github.com/nsgo-dev/game/pkg/pathfind"
 	"github.com/nsgo-dev/nsgo/core"
 )
 
 // DefaultPrecision is the grid step, in world units, that Options.Precision defaults to.
 const DefaultPrecision = 1.0 / 256
 
+// AreaPolygon is a walkable polygon tagged with a navigation area and optional traversal flags.
+type AreaPolygon struct {
+	// Polygon are the vertices of the walkable area in world units.
+	Polygon []core.Point
+	// Area is the navigation area ID assigned to polygons baked from this region (0 for NavAreaDefault).
+	Area pathfind.NavArea
+	// Flags are the optional runtime traversal flags assigned to polygons baked from this region (0 defaults to NavFlagWalk).
+	Flags pathfind.NavFlags
+}
+
 // Source is the level geometry a navigation mesh is baked from: the areas agents may walk and the obstacles inside them, as polygons in world units.
 //
-// Polygons may be concave, may overlap and may be wound either way: a point is walkable when it is inside the outlines and outside the obstacles under the nonzero winding rule. Two overlapping polygons wound in opposite directions cancel where they overlap, which is how a tilemap's walkable pocket inside a solid block is described.
+// Polygons may be concave, may overlap and may be wound either way: a point is walkable when it is inside the outlines (or Regions) and outside the obstacles under the nonzero winding rule. Two overlapping polygons wound in opposite directions cancel where they overlap, which is how a tilemap's walkable pocket inside a solid block is described.
 type Source struct {
-	// Outlines are the walkable areas, such as a level's outer boundary.
+	// Outlines are the walkable areas with default area (NavAreaDefault) and default flags (NavFlagWalk), such as a level's outer boundary.
 	Outlines [][]core.Point
-	// Obstacles are the blocked areas inside the outlines, such as walls, pillars and holes.
+	// Regions are walkable areas tagged with a navigation area and optional traversal flags (such as roads, mud, bridges or doors). Adjacent regions with the same Area and Flags merge into convex polygons, while different tags keep a shared portal edge between them.
+	Regions []AreaPolygon
+	// Obstacles are the blocked areas inside the outlines and regions, such as walls, pillars and holes.
 	Obstacles [][]core.Point
 	// Links are optional point-to-point off-mesh connections (jumps, drops, ladders, teleports) stored on every baked Mesh.
 	Links []OffMeshLink
@@ -73,6 +87,34 @@ const minRadiusSteps = 2
 // maxArcStep is the largest angle one segment of a rounded corner spans.
 const maxArcStep = math.Pi / 8
 
+type regionTag struct {
+	area  pathfind.NavArea
+	flags pathfind.NavFlags
+}
+
+type regionLoop struct {
+	pts []ipt
+	tag int32
+}
+
+func normalizeLoop(pts []ipt) []ipt {
+	if len(pts) < 3 {
+		return nil
+	}
+	var area float64
+	for i, p := range pts {
+		q := pts[(i+1)%len(pts)]
+		area += float64(p.x)*float64(q.y) - float64(q.x)*float64(p.y)
+	}
+	if area == 0 {
+		return nil
+	}
+	if area < 0 {
+		slices.Reverse(pts)
+	}
+	return pts
+}
+
 func bake(src Source, agents []Agent, opts Options) ([]*Mesh, error) {
 	step := float64(opts.Precision)
 	if step == 0 {
@@ -89,7 +131,7 @@ func bake(src Source, agents []Agent, opts Options) ([]*Mesh, error) {
 			return nil, fmt.Errorf("navbake: agent %q has radius %v, too large for precision %v", a.Name, a.Radius, step)
 		}
 	}
-	if len(src.Outlines) == 0 {
+	if len(src.Outlines) == 0 && len(src.Regions) == 0 {
 		return nil, errors.New("navbake: the source has no outline")
 	}
 	for i, l := range src.Links {
@@ -98,7 +140,30 @@ func bake(src Source, agents []Agent, opts Options) ([]*Mesh, error) {
 		}
 	}
 
-	// Phase one resolves the outlines and obstacles into one blocked region.
+	// Collect distinct non-default (Area, Flags) region tags in deterministic sorted order.
+	var tags []regionTag
+	tagIndex := make(map[regionTag]int32)
+	for _, r := range src.Regions {
+		if r.Area == 0 && r.Flags == 0 {
+			continue
+		}
+		rt := regionTag{area: r.Area, flags: r.Flags}
+		if _, ok := tagIndex[rt]; !ok {
+			tagIndex[rt] = 0
+			tags = append(tags, rt)
+		}
+	}
+	slices.SortFunc(tags, func(a, b regionTag) int {
+		if c := cmp.Compare(a.area, b.area); c != 0 {
+			return c
+		}
+		return cmp.Compare(a.flags, b.flags)
+	})
+	for i, rt := range tags {
+		tagIndex[rt] = int32(i)
+	}
+
+	// Phase one resolves the outlines, tagged regions and obstacles into one walkable/blocked partition.
 	var segs []seg
 	for i, poly := range src.Outlines {
 		pts, err := snapPolygon(poly, step)
@@ -107,6 +172,24 @@ func bake(src Source, agents []Agent, opts Options) ([]*Mesh, error) {
 		}
 		segs = addLoop(segs, pts, counts{1, 0})
 	}
+	var regLoops []regionLoop
+	for i, r := range src.Regions {
+		pts, err := snapPolygon(r.Polygon, step)
+		if err != nil {
+			return nil, fmt.Errorf("navbake: region %d: %w", i, err)
+		}
+		pts = normalizeLoop(pts)
+		if len(pts) < 3 {
+			continue
+		}
+		if r.Area == 0 && r.Flags == 0 {
+			segs = addLoop(segs, pts, counts{1, 0})
+			continue
+		}
+		ti := tagIndex[regionTag{area: r.Area, flags: r.Flags}]
+		segs = addTaggedLoop(segs, pts, counts{1, 0}, []tagDelta{{tag: ti, delta: 1}})
+		regLoops = append(regLoops, regionLoop{pts: pts, tag: ti})
+	}
 	for i, poly := range src.Obstacles {
 		pts, err := snapPolygon(poly, step)
 		if err != nil {
@@ -114,7 +197,7 @@ func bake(src Source, agents []Agent, opts Options) ([]*Mesh, error) {
 		}
 		segs = addLoop(segs, pts, counts{0, 1})
 	}
-	base, err := triangulate(segs, counts{0, 0}, func(c counts) bool { return c[0] != 0 && c[1] == 0 })
+	base, err := triangulate(segs, counts{0, 0}, len(tags), func(c counts) bool { return c[0] != 0 && c[1] == 0 })
 	if err != nil {
 		return nil, err
 	}
@@ -123,25 +206,28 @@ func bake(src Source, agents []Agent, opts Options) ([]*Mesh, error) {
 	var boundary []dedge
 	for k, a := range agents {
 		r := float64(a.Radius) / step
-		var polys [][]ipt
+		var polys []taggedPoly
 		if r == 0 {
 			polys = base.convexPolygons()
 		} else {
 			if boundary == nil {
 				boundary = base.boundary()
 			}
-			// Phase two inflates the blocked region by the radius.
-			segs := inflate(base.cdt.pts, boundary, r+minRadiusSteps)
-			if err := checkRange(segs, step); err != nil {
+			// Phase two inflates the blocked region by the radius while preserving tagged region borders.
+			inflated := inflate(base.cdt.pts, boundary, r+minRadiusSteps)
+			if err := checkRange(inflated, step); err != nil {
 				return nil, err
 			}
-			grown, err := triangulate(segs, counts{1, 0}, func(c counts) bool { return c[0] == 0 && c[1] == 0 })
+			for _, rl := range regLoops {
+				inflated = addTaggedLoop(inflated, rl.pts, counts{0, 0}, []tagDelta{{tag: rl.tag, delta: 1}})
+			}
+			grown, err := triangulate(inflated, counts{1, 0}, len(tags), func(c counts) bool { return c[0] == 0 && c[1] == 0 })
 			if err != nil {
 				return nil, err
 			}
 			polys = grown.convexPolygons()
 		}
-		meshes[k] = newMesh(a, polys, step, src.Links)
+		meshes[k] = newMesh(a, polys, tags, step, src.Links)
 	}
 	return meshes, nil
 }
@@ -171,14 +257,15 @@ func checkRange(segs []seg, step float64) error {
 	return nil
 }
 
-// region is a triangulation whose triangles are classified as walkable or not.
+// region is a triangulation whose triangles are classified as walkable or not, and optionally tagged by regionTag index (-1 for default).
 type region struct {
-	cdt  *cdt
-	walk []bool
+	cdt    *cdt
+	walk   []bool
+	triTag []int32
 }
 
-// triangulate arranges segs, triangulates them inside a box around them, and classifies every triangle by the counts accumulated from the box's corner, where they are start, with walkable.
-func triangulate(segs []seg, start counts, walkable func(counts) bool) (*region, error) {
+// triangulate arranges segs, triangulates them inside a box around them, and classifies every triangle by the counts (and optional per-tag region counts) accumulated from the box's corner, where they are start, with walkable.
+func triangulate(segs []seg, start counts, numTags int, walkable func(counts) bool) (*region, error) {
 	segs, err := arrange(segs)
 	if err != nil {
 		return nil, err
@@ -219,21 +306,36 @@ func triangulate(segs []seg, start counts, walkable func(counts) bool) (*region,
 	}
 	type key struct{ a, b int32 }
 	delta := make(map[key]counts, len(segs))
+	var tagDeltas map[key][]tagDelta
+	if numTags > 0 {
+		tagDeltas = make(map[key][]tagDelta, len(segs))
+	}
 	for _, s := range segs {
 		a, b := ids[s.a], ids[s.b]
 		if err := c.insertConstraint(a, b); err != nil {
 			return nil, err
 		}
 		delta[key{a, b}] = s.d
+		if len(s.tags) > 0 {
+			tagDeltas[key{a, b}] = s.tags
+		}
 	}
 
 	// Flood the counts from the corner triangle across every edge.
 	n := len(c.tris)
 	cnt := make([]counts, n)
 	seen := make([]bool, n)
+	var tagCnt []int32
+	if numTags > 0 {
+		tagCnt = make([]int32, n*numTags)
+	}
 	queue := []int32{c.vt[0]}
 	seen[c.vt[0]] = true
 	cnt[c.vt[0]] = start
+	var nextTags []int32
+	if numTags > 0 {
+		nextTags = make([]int32, numTags)
+	}
 	for len(queue) > 0 {
 		t := queue[0]
 		queue = queue[1:]
@@ -245,30 +347,66 @@ func triangulate(segs []seg, start counts, walkable func(counts) bool) (*region,
 			}
 			u, w := tr.v[next3[i]], tr.v[prev3[i]]
 			next := cnt[t]
+			if numTags > 0 {
+				copy(nextTags, tagCnt[int(t)*numTags:int(t+1)*numTags])
+			}
 			if tr.c[i] {
 				// t lies left of u->w, s right of it.
 				if d, ok := delta[key{u, w}]; ok {
 					next = next.sub(d)
+					if numTags > 0 {
+						for _, td := range tagDeltas[key{u, w}] {
+							nextTags[td.tag] -= td.delta
+						}
+					}
 				} else {
 					next = next.add(delta[key{w, u}])
+					if numTags > 0 {
+						for _, td := range tagDeltas[key{w, u}] {
+							nextTags[td.tag] += td.delta
+						}
+					}
 				}
 			}
 			if seen[s] {
 				if cnt[s] != next {
 					return nil, fmt.Errorf("%w: inconsistent region counts", errTriangulation)
 				}
+				if numTags > 0 && !slices.Equal(tagCnt[int(s)*numTags:int(s+1)*numTags], nextTags) {
+					return nil, fmt.Errorf("%w: inconsistent region tag counts", errTriangulation)
+				}
 				continue
 			}
 			seen[s] = true
 			cnt[s] = next
+			if numTags > 0 {
+				copy(tagCnt[int(s)*numTags:int(s+1)*numTags], nextTags)
+			}
 			queue = append(queue, s)
 		}
 	}
 	walk := make([]bool, n)
+	var triTag []int32
+	if numTags > 0 {
+		triTag = make([]int32, n)
+	}
 	for t := range n {
 		walk[t] = seen[t] && walkable(cnt[t])
+		if numTags > 0 {
+			best := int32(-1)
+			if walk[t] {
+				row := tagCnt[t*numTags : (t+1)*numTags]
+				for k := numTags - 1; k >= 0; k-- {
+					if row[k] != 0 {
+						best = int32(k)
+						break
+					}
+				}
+			}
+			triTag[t] = best
+		}
 	}
-	return &region{cdt: c, walk: walk}, nil
+	return &region{cdt: c, walk: walk, triTag: triTag}, nil
 }
 
 // dedge is a directed edge between two vertices of a triangulation.

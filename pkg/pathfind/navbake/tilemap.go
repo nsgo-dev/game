@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 
+	"github.com/nsgo-dev/game/pkg/pathfind"
 	"github.com/nsgo-dev/game/pkg/tilemap"
 	"github.com/nsgo-dev/nsgo/core"
 )
@@ -40,6 +41,77 @@ func FromTilemap(m *tilemap.Tilemap, mask tilemap.TileFlags) (Source, error) {
 		for col := range m.Width {
 			if m.FlagsAt(col, row)&mask != 0 {
 				src.Obstacles = append(src.Obstacles, cellPolygon(m, col, row))
+			}
+		}
+	}
+	return src, nil
+}
+
+// FromTilemapLayers builds a navigation Source from the per-tile navigation polygons declared on m's tilesets
+// (Tileset.NavigationLayers and Tileset.TileNavigation) for the named navigation layers.
+// When layers is empty, every navigation layer declared on m's tilesets is included in declaration order.
+//
+// For each cell (col, row) and navigation layer, the topmost tile layer placing a tile with a navigation polygon
+// on that layer contributes its polygon (flipped by the tile's flip bits, aligned to Tilemap.TileOrigin for
+// orthogonal, isometric, staggered and hexagonal maps, with oversized tiles bottom-aligned) to Source.Regions
+// with its Area and effective traversal Flags (the tile's Flags if non-zero, otherwise the navigation layer's Flags).
+func FromTilemapLayers(m *tilemap.Tilemap, layers ...string) (Source, error) {
+	if m == nil {
+		return Source{}, errors.New("navbake: nil tilemap")
+	}
+	if m.Width <= 0 || m.Height <= 0 || !(m.TileWidth > 0) || !(m.TileHeight > 0) {
+		return Source{}, fmt.Errorf("navbake: tilemap of %dx%d tiles of %vx%v has no area", m.Width, m.Height, m.TileWidth, m.TileHeight)
+	}
+	var selected []string
+	if len(layers) == 0 {
+		for _, nl := range m.NavigationLayers() {
+			selected = append(selected, nl.Name)
+		}
+	} else {
+		seen := make(map[string]bool, len(layers))
+		for _, name := range layers {
+			if name == "" {
+				return Source{}, errors.New("navbake: empty navigation layer name")
+			}
+			if !seen[name] {
+				seen[name] = true
+				selected = append(selected, name)
+			}
+		}
+	}
+	var src Source
+	for _, layerName := range selected {
+		nl, _ := m.NavigationLayer(layerName)
+		layerFlags := pathfind.NavFlags(nl.Flags)
+		for row := range m.Height {
+			for col := range m.Width {
+				for li := len(m.Layers) - 1; li >= 0; li-- {
+					gid := m.TileAt(li, col, row)
+					if gid&tilemap.TileIDMask == 0 {
+						continue
+					}
+					tn, ok := m.TileNavigation(gid, layerName)
+					if !ok || len(tn.Polygon) < 3 {
+						continue
+					}
+					o := m.TileOrigin(col, row)
+					_, th := m.TileBox(gid)
+					oy := float64(m.TileHeight) - float64(th)
+					worldPoly := make([]core.Point, len(tn.Polygon))
+					for i, p := range tn.Polygon {
+						worldPoly[i] = pt(float64(o.X)+float64(p.X), float64(o.Y)+oy+float64(p.Y))
+					}
+					flags := pathfind.NavFlags(tn.Flags)
+					if flags == 0 {
+						flags = layerFlags
+					}
+					src.Regions = append(src.Regions, AreaPolygon{
+						Polygon: worldPoly,
+						Area:    pathfind.NavArea(tn.Area),
+						Flags:   flags,
+					})
+					break
+				}
 			}
 		}
 	}
