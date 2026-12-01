@@ -1,0 +1,8 @@
+version: 1
+audience: analytics
+allowedOrigins:
+  - https://game.example.com
+retainDays: 90
+maxBatchBytes: 1048576
+maxBatchEvents: 500
+metrics: 127.0.0.1:9093

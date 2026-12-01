@@ -223,6 +223,7 @@ pkg/online:
       - any-glob-to-any-file:
           - pkg/online/**
           - cmd/accountsd/**
+          - cmd/analyticsd/**
           - cmd/cloudsaved/**
           - cmd/leaderboardd/**
           - examples/dedicatedserver/**

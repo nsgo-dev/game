@@ -30,6 +30,7 @@ import (
 	"github.com/nsgo-dev/game/pkg/online/audit"
 	"github.com/nsgo-dev/game/pkg/online/leaderboard/selfhost"
 	"github.com/nsgo-dev/game/pkg/online/liveops"
+	"github.com/nsgo-dev/game/pkg/online/liveops/analytics"
 	"github.com/nsgo-dev/game/pkg/online/netplay"
 	"github.com/nsgo-dev/game/pkg/quest"
 	"github.com/nsgo-dev/game/pkg/save"
@@ -64,6 +65,7 @@ var notJSONFormats = map[string]string{
 	"online/backend":                    "decodes the JSON bodies of game RPC calls, which are data on the wire",
 	"online/presence":                   "decodes JSON frames of Discord's local IPC protocol, which are RPC messages on the wire",
 	"online/storeverify/wechatpay":      "decodes the Payload of WeChat's goods delivery pushes, which is data on the wire",
+	"online/liveops/analytics/pgstore":  "marshals and unmarshals JSONB properties columns inside PostgreSQL rather than a standalone file format",
 	"rooms":                             "reads LDtk projects, the format of the tilemap#ldtk entry",
 	"tooling/assetcheck":                "scans other formats' JSON documents for asset references",
 	"tooling/refs":                      "scans other formats' JSON documents for file references",
@@ -102,6 +104,8 @@ var codeFormats = map[string]codeFormat{
 	"online/liveops#sync":                 {decl: "syncState", lang: "json", checkedBy: "TestSyncStateExamplesOnFormatsPage"},
 	"online/liveops#review":               {decl: "reviewPromptState", lang: "json", checkedBy: "TestReviewStateExamplesOnFormatsPage"},
 	"online/liveops#consent":              {decl: "consentEnvelope", lang: "json", checkedBy: "TestConsentRecordExamplesOnFormatsPage"},
+	"online/liveops#batch-state":          {decl: "batchState", lang: "json", checkedBy: "TestBatchStateExamplesOnFormatsPage"},
+	"online/liveops/analytics#events":     {decl: "DecodeRecord", lang: "json", read: readAnalyticsRecord},
 	"quest#snapshot":                      {decl: "Snapshot", lang: "json", read: readQuestSnapshot},
 	"online/leaderboard/selfhost#records": {decl: "FileStore.Load", lang: "json", read: readLeaderboardRecords},
 	"online/netplay":                      {decl: "ReadCapture", lang: "json", read: readNetplayCapture},
@@ -193,6 +197,11 @@ var formatVersions = map[string]string{
 	"online/liveops.RemindersVersion":               "online/liveops#reminders",
 	"online/liveops.ReviewPromptStateVersion":       "online/liveops#review",
 	"online/liveops.ConsentRecordVersion":           "online/liveops#consent",
+	"online/liveops.BatchStateVersion":              "online/liveops#batch-state",
+	"online/liveops/analytics.CatalogVersion":       "online/liveops/analytics",
+	"online/liveops/analytics.ConfigVersion":        "online/liveops/analytics#config",
+	"online/liveops/analytics.RecordVersion":        "online/liveops/analytics#events",
+	"online/liveops/analytics.ProfilesVersion":      "online/liveops/analytics#events",
 	"online/liveops/schedule.FormatVersion":         "online/liveops/schedule",
 	"loot.CurrentVersion":                           "loot",
 	"rpgdata.CurrentVersion":                        "rpgdata",
@@ -277,6 +286,7 @@ var formatVersions = map[string]string{
 
 	// Store schemas, versioned in the database rather than in a file.
 	"online/leaderboard/selfhost/sqlstore.SchemaVersion": "",
+	"online/liveops/analytics/pgstore.SchemaVersion":     "",
 }
 
 // notFormatVersions are the version constants formatVersions maps to no entry, each with the reason.
@@ -304,6 +314,7 @@ var notFormatVersions = map[string]string{
 
 	// Store schemas, versioned in the database rather than in a file.
 	"online/leaderboard/selfhost/sqlstore.SchemaVersion": "the version of the leaderboard's SQLite or PostgreSQL schema, which lives in the database",
+	"online/liveops/analytics/pgstore.SchemaVersion":     "the version of the analytics PostgreSQL schema, which lives in the database",
 }
 
 // readStrict loads data as a T, refusing unknown fields and trailing data, for a type whose own UnmarshalJSON is the format's reader or that a save slot holds as it is.
@@ -448,6 +459,14 @@ func readCloudSave(_ *testing.T, data []byte) error {
 	v, err := liveops.DecodeCloudSave(data)
 	if err == nil && v.Revision == 0 {
 		err = errors.New("DecodeCloudSave read a plain save, not a cloud payload")
+	}
+	return err
+}
+
+func readAnalyticsRecord(_ *testing.T, data []byte) error {
+	r, err := analytics.DecodeRecord(data)
+	if err == nil && r.Name == "" {
+		err = errors.New("DecodeRecord read an analytics record with empty name")
 	}
 	return err
 }

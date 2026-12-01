@@ -75,6 +75,7 @@
 | --- | --- | --- |
 | `game` | 稳定 | [Loop](loop.md) |
 | `game/cmd/accountsd` | 实验性 | [accounts](accounts.md) |
+| `game/cmd/analyticsd` | 实验性 | [liveops](liveops.md) |
 | `game/cmd/cloudsaved` | 实验性 | [cloudsave](cloudsave.md) |
 | `game/cmd/editor` | 实验性 | [Scene Editor](editor.md) |
 | `game/cmd/game` | 实验性 | [Command Line](cli.md) |
@@ -168,6 +169,8 @@
 | `game/pkg/online/leaderboard/selfhost/sqlitestore` | 实验性 | [leaderboard/selfhost](leaderboard-selfhost.md) |
 | `game/pkg/online/leaderboard/selfhost/sqlstore` | 实验性 | [leaderboard/selfhost](leaderboard-selfhost.md) |
 | `game/pkg/online/liveops` | 实验性 | [liveops](liveops.md) |
+| `game/pkg/online/liveops/analytics` | 实验性 | [liveops](liveops.md) |
+| `game/pkg/online/liveops/analytics/pgstore` | 实验性 | [liveops](liveops.md) |
 | `game/pkg/online/liveops/crashreport` | 实验性 | [liveops](liveops.md) |
 | `game/pkg/online/liveops/schedule` | 实验性 | [liveops](liveops.md) |
 | `game/pkg/online/netplay` | 实验性 | [netplay](netplay.md) |

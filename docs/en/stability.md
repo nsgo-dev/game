@@ -75,6 +75,7 @@ Every package starts experimental. An experimental row means its exported API, d
 | --- | --- | --- |
 | `game` | Stable | [Loop](loop.md) |
 | `game/cmd/accountsd` | Experimental | [accounts](accounts.md) |
+| `game/cmd/analyticsd` | Experimental | [liveops](liveops.md) |
 | `game/cmd/cloudsaved` | Experimental | [cloudsave](cloudsave.md) |
 | `game/cmd/editor` | Experimental | [Scene Editor](editor.md) |
 | `game/cmd/game` | Experimental | [Command Line](cli.md) |
@@ -168,6 +169,8 @@ Every package starts experimental. An experimental row means its exported API, d
 | `game/pkg/online/leaderboard/selfhost/sqlitestore` | Experimental | [leaderboard/selfhost](leaderboard-selfhost.md) |
 | `game/pkg/online/leaderboard/selfhost/sqlstore` | Experimental | [leaderboard/selfhost](leaderboard-selfhost.md) |
 | `game/pkg/online/liveops` | Experimental | [liveops](liveops.md) |
+| `game/pkg/online/liveops/analytics` | Experimental | [liveops](liveops.md) |
+| `game/pkg/online/liveops/analytics/pgstore` | Experimental | [liveops](liveops.md) |
 | `game/pkg/online/liveops/crashreport` | Experimental | [liveops](liveops.md) |
 | `game/pkg/online/liveops/schedule` | Experimental | [liveops](liveops.md) |
 | `game/pkg/online/netplay` | Experimental | [netplay](netplay.md) |

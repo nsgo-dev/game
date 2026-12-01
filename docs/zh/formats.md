@@ -1977,6 +1977,52 @@ events:
     end: 2026-11-01T04:00:00+09:00
 ```
 
+<!-- format: online/liveops/analytics -->
+### 分析事件目录
+
+| 文件 | 版本 | 读写函数 | 字段 |
+| --- | --- | --- | --- |
+| 传给 `analyticsd serve -catalog` 或 `analytics.ServiceOptions.Catalog` 的 `catalog.yaml` | `version: 1` | `analytics.ParseCatalog`、`analytics.EncodeCatalog` | [liveops](liveops.md#统计分析) |
+
+```yaml
+version: 1
+unknownEvents: refuse
+maxProperties: 16
+maxPropertyLength: 128
+maxEventBytes: 4096
+events:
+  - name: level_complete
+    description: Player finished a stage
+    maxProperties: 8
+    properties:
+      - name: level
+        type: number
+        required: true
+      - name: mode
+        type: string
+        maxLength: 32
+      - name: won
+        type: bool
+```
+
+<!-- format: online/liveops/analytics#config -->
+### 分析收集器配置
+
+| 文件 | 版本 | 读写函数 | 字段 |
+| --- | --- | --- | --- |
+| 由 `analyticsd init` 生成并由 `analyticsd serve -config` 读取的 `analytics.yaml` | `version: 1` | `analytics.ParseConfig`、`analytics.EncodeConfig` | [liveops](liveops.md#统计分析) |
+
+```yaml
+version: 1
+audience: analytics
+allowedOrigins:
+  - https://game.example.com
+retainDays: 90
+maxBatchBytes: 1048576
+maxBatchEvents: 500
+metrics: 127.0.0.1:9093
+```
+
 <!-- format: fighting -->
 ### 招式集
 
@@ -3652,6 +3698,32 @@ audioChannels: 2
 ```
 
 它记录每个已声明用途的选择（`"unknown"`、`"granted"` 或 `"denied"`）、UTC 时间戳、隐私政策版本和来源（`"prompt"`、`"settings"`、`"default"`、`"gpc"` 或 `"migration"`）。遇到任何未知字段、尾随数据、无法识别的选择或不支持的版本号时，所有模式下都会安全关闭且不覆写该键，直到玩家重新保存有效选择。
+
+<!-- format: online/liveops#batch-state -->
+### 分析批量队列状态
+
+| 文件 | 版本 | 读写函数 | 字段 |
+| --- | --- | --- | --- |
+| `BatchOptions.Path` 旁的 `<queue>.state.json` | `version: 1` | `liveops.BatchProvider` | [liveops](liveops.md#统计分析) |
+
+```json
+{"version":1,"install":"0123456789abcdef0123456789abcdef","seq":42,"session":"fedcba9876543210fedcba9876543210","last_active":"2026-12-01T10:00:00Z"}
+```
+
+它保存随机安装 ID、单调序号、当前会话 ID 以及最后活跃的 UTC 时间戳，确保应用重启后的离线重试依然幂等。调用 `Purge` 会同时删除队列文件与状态文件并轮换 `install`。
+
+<!-- format: online/liveops/analytics#events -->
+### 分析收集器按日日志
+
+| 文件 | 版本 | 读写函数 | 字段 |
+| --- | --- | --- | --- |
+| `analytics.FileSinkOptions.Dir` 下的 `<yyyy-mm-dd>.jsonl`，按 UTC 日期分文件 | 每行 `v: 1` | `analytics.FileSink`、`analytics.EncodeRecord`、`analytics.DecodeRecord`、`analytics.ReadDay` | [liveops](liveops.md#统计分析) |
+
+```json
+{"v":1,"received_at":"2026-12-01T10:00:02.100Z","time":"2026-12-01T10:00:00.000Z","name":"level_complete","account":"acct-7","source":"client","install":"0123456789abcdef0123456789abcdef","session":"fedcba9876543210fedcba9876543210","seq":1,"app_version":"1.2.0","platform":"ios","locale":"en-US","properties":{"level":3,"won":true}}
+```
+
+每行记录一条已去重的事件（时间戳为 UTC RFC 3339 毫秒格式），可直接导入任意数据仓库。`FileSink` 同时在同一目录维护 `profiles.json`，记录每个账号的首次/末次活跃时间与自定义标量属性。
 
 <!-- format: online/leaderboard/selfhost#admin -->
 ### 排行榜运维状态

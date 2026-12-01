@@ -11,6 +11,7 @@ var headlessPackages = []string{
 	"./internal/savefile",
 	"./pkg/online/gameserver/...",
 	"./pkg/online/admin",
+	"./pkg/online/liveops/analytics",
 	"./pkg/online/liveops/crashreport",
 	"./pkg/online/liveops/schedule",
 	"./pkg/datatable",

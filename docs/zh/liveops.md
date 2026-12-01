@@ -65,12 +65,12 @@ loop.Run(cx)
 
 ## 统计分析
 
-`Analytics` 要求玩家显式同意（`ConsentGranted`）后才分发任何事件，且不内置任何第三方埋点后端。
+`Analytics` 要求玩家显式同意（`ConsentGranted`）后才分发任何事件，且不内置任何第三方埋点 SDK。
 
 - 同意状态为 `ConsentUnknown`（默认）、`ConsentDenied` 和 `ConsentGranted`。
 - `NewAnalytics(store, key, provider)` 把同意状态持久化到 `core.Storage` 的 `key` 下（为空时使用 `DefaultConsentKey`）；缺失或无法识别的值一律按默认关闭处理（`ConsentUnknown`）。`NewMemoryAnalytics(provider)` 仅在内存中保存状态。
 - 处于 `ConsentUnknown` 或 `ConsentDenied` 时，`Track(name, props)` 直接丢弃事件并返回 `false`，绝不发送，也不缓存供后续补发。
-- 处于 `ConsentGranted` 时，`Track` 对 `props` 做防御性拷贝，并通过 `AnalyticsProvider.Send` 分发 `Event`。
+- 处于 `ConsentGranted` 时，`Track` 对 `props` 做防御性拷贝，并通过 `AnalyticsProvider.Send` 分发 `Event`（`analytics.Event` 的类型别名）。
 - 调用 `SetConsent(ConsentDenied)` 撤回同意后，所有后续 `Track` 和 `Flush` 调用会立即停止。
 - 需要缓冲的提供方可以实现 `ConsentRevoker.Purge`；撤回或清除同意后，存储的状态更新完成即调用一次该方法，先丢弃队列中的事件再进行后续投递。
 
@@ -86,9 +86,55 @@ _ = analytics.SetConsent(liveops.ConsentGranted)
 analytics.Track("level_complete", map[string]any{"level": 1})
 ```
 
-### 持久化分析批次
+### 持久化分析批次与会话上下文（[#1646](https://github.com/nsgo-dev/game/issues/1646)）
 
-`liveops.NewBatchProvider` 在发送前将分析事件写入有大小上限的 JSON Lines 队列。`Flush` 把队列交给调用者提供的 sink，只有成功后才清空。sink 失败时文件保留以便重试，撤销同意时可调用 `Purge` 删除排队事件。
+`liveops.NewBatchProviderWithOptions` 提供离线持久化、不阻塞主线程的 `BatchProvider`，底层使用数据目录中有边界的 JSON Lines 队列文件与版本化 JSON 状态文件（`<queue>.state.json`）：
+
+- **绝不阻塞 `Track`**：`Send` 校验事件后将其推入有界通道，在调用方 goroutine 上不执行任何磁盘或网络 I/O。单一后台工作 goroutine 按批落盘，超出 `MaxBytes`（默认 1 MiB）或 `MaxAge`（默认 7 天）时优先丢弃最旧的完整事件，并按 `MaxBatchEvents`（默认 100）在后台通过带抖动的指数退避（`InitialBackoff`、`MaxBackoff`、`JitterFraction`）重试上传。
+- **会话与安装上下文**：每条排队 `Event` 自动填充随机 `install` ID、`session` ID（切后台或空闲超过 `SessionTimeout`，默认 30 分钟后轮换）、跨重启持久化的单调递增序号 `seq`，以及 `app_version`、`platform` 和 `locale`。
+- **切后台刷新与生命周期**：可直接调用 `OnBackground()` / `OnForeground()`，或用 `AttachLifecycle(cx)` 绑定 NSGo 生命周期，使应用进入后台时异步刷新队列、超时返回前台后开启新会话。退出时调用 `Close()` 将内存缓冲全部落盘，确保队列跨重启不丢失。
+- **撤回同意即清除并轮换 ID**：调用 `Purge()`（`Analytics` 撤回同意时自动调用）会清空内存通道、删除队列与状态文件、重置 `seq` 为 0 并轮换 `install` ID。
+- **属性校验与禁止键名**：`BatchProvider` 与收集器仅接受大小受限的有限 JSON 标量（`nil`、`bool`、整数、有限浮点数、字符串，由 `analytics.Limits` 控制），拒绝嵌套对象、数组、非有限浮点数以及个人信息/自由文本键名（`analytics.ForbiddenKeys()`：`access_token`、`address`、`bio`、`card_number`、`chat`、`comment`、`credit_card`、`e_mail`、`email`、`first_name`、`free_text`、`full_name`、`ip`、`ip_address`、`last_name`、`message`、`mobile`、`notes`、`passwd`、`password`、`phone`、`phone_number`、`real_name`、`refresh_token`、`secret`、`ssn`、`street_address`、`token`、`user_input`）。
+
+```go
+provider, err := liveops.NewBatchProviderWithOptions(liveops.BatchOptions{
+	Path:       filepath.Join(cx.DataDir(), "analytics.jsonl"),
+	Endpoint:   "https://analytics.example.com/v1/events",
+	Token:      currentAccessToken, // 可选；为空时匿名上报
+	AppVersion: appVersion,
+	Platform:   runtime.GOOS,
+	Locale:     activeLocale,
+})
+if err != nil {
+	return err
+}
+provider.AttachLifecycle(cx)
+defer provider.Close()
+
+an := liveops.NewAnalyticsWithConsent(consent, liveops.AnalyticsPurpose, provider)
+```
+
+不需要后台工作线程的极简同步队列仍可使用 `liveops.NewBatchProvider(path, maxBytes, sink)`。
+
+### 自部署收集器、Sink 与事件目录（`pkg/online/liveops/analytics`）
+
+不希望引入第三方 SDK 的游戏可独立运行 `cmd/analyticsd`，或将 `analytics.Service.Handler()` 挂载到 `pkg/online/backend`（`backend.Mount("/analytics", svc.Handler())`）。`pkg/online/liveops/analytics` 不依赖 NSGo 或任何 SQL 驱动：
+
+- **HTTP 上报契约**：
+  - `POST /v1/events` 接受 `Content-Encoding: gzip`（`analytics.NewHTTPSink` 与 `BatchOptions.Endpoint` 的默认编码）或纯文本 JSON Lines 批次，并限制解压后的最大字节数 `MaxBatchBytes`。除非配置 `RequireAuth: true`，否则 `Authorization: Bearer <token>` 为可选项；一旦携带 token，则严格通过 `authtoken.Verifier` 校验（非法、过期或 audience 不符返回 401）。重试批次按 `(install, seq)` 幂等去重。
+  - `POST /v1/properties` 必须携带有效账号 token，将校验通过的 JSON 标量属性合并到账号画像并维护 `first_seen` 与 `last_seen`。
+- **版本化 YAML 事件目录**：`analytics.ParseCatalog` / `EncodeCatalog` 解析 `version: 1` 事件目录，配置 `unknownEvents`（`accept` 或 `refuse`）、全局大小上限及各事件的属性类型（`string`、`number`、`bool`、`any`）、必填项与 `maxLength`。
+- **可插拔 `analytics.Sink` 后端**：
+  - `analytics.OpenFileSink` 按 UTC 日期写出 `<yyyy-mm-dd>.jsonl` 文件（支持 `Retain` 天数清理与 `Sync` 刷盘）、跨重启持久化 `(install, seq)` 去重并原子维护 `profiles.json`，便于导入任意数据仓库。
+  - `pkg/online/liveops/analytics/pgstore`（`pgstore.Open(ctx, dsn)`）将事件存入单张 PostgreSQL 表（`analytics_events`，`properties` 列为 `JSONB`，并通过 `(install_id, seq)` 部分唯一索引实现去重），在 `analytics_profiles` 表中以原子 `JSONB` 合并维护 `first_seen`、`last_seen` 与自定义属性。
+  - `analytics.NewMemorySink` 提供用于测试的内存 Sink。
+- **服务端事件、账号属性与派生会话**：服务端代码（对局结果、发货购买等）通过同一 `Service.Emit(ctx, account, ev)` 路径上报，并通过 `Service.UpdateProperties(ctx, account, props)` / `Service.Profile(ctx, account)` 维护面向受众分群的账号属性。`analytics.DeriveSessions` 与 `analytics.DeriveSessionEvents` 直接从事件 `session` ID 推导 `session_start` 和 `session_end`（含 `duration_ms` 与 `event_count`），不依赖易被系统杀死的客户端退出回调。
+
+```sh
+analyticsd init  -config analytics.yaml -catalog catalog.yaml
+analyticsd serve -config analytics.yaml -catalog catalog.yaml -keyset keys.yaml -data events -addr :8083
+ANALYTICS_POSTGRES_DSN=postgres://... analyticsd serve -config analytics.yaml -catalog catalog.yaml -keyset keys.yaml -addr :8083
+```
 
 ### 加载漏斗
 

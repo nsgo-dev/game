@@ -56,6 +56,20 @@ func TestConsentRecordExamplesOnFormatsPage(t *testing.T) {
 	}
 }
 
+// TestBatchStateExamplesOnFormatsPage decodes each example of the analytics batch state entry on the File Formats page through BatchProvider's strict state loader.
+func TestBatchStateExamplesOnFormatsPage(t *testing.T) {
+	for _, ex := range formattest.Examples(t, "online/liveops#batch-state", "json") {
+		st, err := decodeBatchState(ex.Data)
+		if err != nil {
+			t.Errorf("%s:%d: the example failed strict batch state decoding: %v", ex.Page, ex.Line, err)
+			continue
+		}
+		if st.Version != BatchStateVersion || st.Install == "" {
+			t.Errorf("%s:%d: decoded %+v, want version %d with install", ex.Page, ex.Line, st, BatchStateVersion)
+		}
+	}
+}
+
 type consentFormatStore struct{ v map[string]string }
 
 func (s *consentFormatStore) Get(k string) (string, bool) { v, ok := s.v[k]; return v, ok }

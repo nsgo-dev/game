@@ -1,0 +1,28 @@
+version: 1
+unknownEvents: refuse
+maxProperties: 16
+maxPropertyLength: 128
+maxEventBytes: 4096
+events:
+  - name: level_complete
+    description: Player finished a stage
+    maxProperties: 8
+    properties:
+      - name: level
+        type: number
+        required: true
+      - name: mode
+        type: string
+        maxLength: 32
+      - name: won
+        type: bool
+  - name: purchase_granted
+    description: Server credited a verified purchase
+    properties:
+      - name: sku
+        type: string
+        required: true
+        maxLength: 64
+      - name: cents
+        type: number
+        required: true

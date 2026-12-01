@@ -1977,6 +1977,52 @@ events:
     end: 2026-11-01T04:00:00+09:00
 ```
 
+<!-- format: online/liveops/analytics -->
+### Analytics event catalog
+
+| Files | Version | Read and written by | Fields |
+| --- | --- | --- | --- |
+| `catalog.yaml` passed to `analyticsd serve -catalog` or `analytics.ServiceOptions.Catalog` | `version: 1` | `analytics.ParseCatalog`, `analytics.EncodeCatalog` | [liveops](liveops.md#analytics) |
+
+```yaml
+version: 1
+unknownEvents: refuse
+maxProperties: 16
+maxPropertyLength: 128
+maxEventBytes: 4096
+events:
+  - name: level_complete
+    description: Player finished a stage
+    maxProperties: 8
+    properties:
+      - name: level
+        type: number
+        required: true
+      - name: mode
+        type: string
+        maxLength: 32
+      - name: won
+        type: bool
+```
+
+<!-- format: online/liveops/analytics#config -->
+### Analytics collector configuration
+
+| Files | Version | Read and written by | Fields |
+| --- | --- | --- | --- |
+| `analytics.yaml` written by `analyticsd init` and read by `analyticsd serve -config` | `version: 1` | `analytics.ParseConfig`, `analytics.EncodeConfig` | [liveops](liveops.md#analytics) |
+
+```yaml
+version: 1
+audience: analytics
+allowedOrigins:
+  - https://game.example.com
+retainDays: 90
+maxBatchBytes: 1048576
+maxBatchEvents: 500
+metrics: 127.0.0.1:9093
+```
+
 <!-- format: fighting -->
 ### Move set
 
@@ -3652,6 +3698,32 @@ It records the current app version, first-launch timestamp, lifetime session cou
 ```
 
 It records each declared purpose's choice (`"unknown"`, `"granted"`, or `"denied"`), UTC timestamp, privacy policy version, and source (`"prompt"`, `"settings"`, `"default"`, `"gpc"`, or `"migration"`). Any unknown field, trailing data, unrecognised choice or unsupported version fails closed across every regime without overwriting the key until the player saves new choices.
+
+<!-- format: online/liveops#batch-state -->
+### Analytics batch queue state
+
+| Files | Version | Read and written by | Fields |
+| --- | --- | --- | --- |
+| `<queue>.state.json` beside `BatchOptions.Path` | `version: 1` | `liveops.BatchProvider` | [liveops](liveops.md#analytics) |
+
+```json
+{"version":1,"install":"0123456789abcdef0123456789abcdef","seq":42,"session":"fedcba9876543210fedcba9876543210","last_active":"2026-12-01T10:00:00Z"}
+```
+
+It keeps the random per-install identifier, monotonic sequence number, active session ID and last-active UTC timestamp so offline retries remain idempotent across restarts. `Purge` deletes both the queue and state files and rotates `install`.
+
+<!-- format: online/liveops/analytics#events -->
+### Analytics collector daily log
+
+| Files | Version | Read and written by | Fields |
+| --- | --- | --- | --- |
+| `<yyyy-mm-dd>.jsonl` in `analytics.FileSinkOptions.Dir`, one UTC day per file | `v: 1` on each line | `analytics.FileSink`, `analytics.EncodeRecord`, `analytics.DecodeRecord`, `analytics.ReadDay` | [liveops](liveops.md#analytics) |
+
+```json
+{"v":1,"received_at":"2026-12-01T10:00:02.100Z","time":"2026-12-01T10:00:00.000Z","name":"level_complete","account":"acct-7","source":"client","install":"0123456789abcdef0123456789abcdef","session":"fedcba9876543210fedcba9876543210","seq":1,"app_version":"1.2.0","platform":"ios","locale":"en-US","properties":{"level":3,"won":true}}
+```
+
+Each line is one deduplicated event in UTC RFC 3339 millisecond format for ingestion into any warehouse. `FileSink` also writes per-account first-seen/last-seen timestamps and custom scalar properties to `profiles.json` in the same directory.
 
 <!-- format: online/leaderboard/selfhost#admin -->
 ### Leaderboard operator state

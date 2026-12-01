@@ -65,12 +65,12 @@ loop.Run(cx)
 
 ## Analytics
 
-`Analytics` gates every event on explicit opt-in consent (`ConsentGranted`) and ships no built-in telemetry backend.
+`Analytics` gates every event on explicit opt-in consent (`ConsentGranted`) and ships no third-party telemetry SDK.
 
 - Consent states are `ConsentUnknown` (default), `ConsentDenied` and `ConsentGranted`.
 - `NewAnalytics(store, key, provider)` persists the choice in `core.Storage` under `key` (`DefaultConsentKey` when empty) and fails closed to `ConsentUnknown` if the stored value is missing or unrecognized. `NewMemoryAnalytics(provider)` keeps consent in memory only.
 - `Track(name, props)` returns `false` and drops the event immediately whenever consent is `ConsentUnknown` or `ConsentDenied` — events are never sent and never buffered for retroactive replay.
-- When consent is `ConsentGranted`, `Track` defensively copies `props` and dispatches an `Event` to `AnalyticsProvider.Send`.
+- When consent is `ConsentGranted`, `Track` defensively copies `props` and dispatches an `Event` (an alias for `analytics.Event`) to `AnalyticsProvider.Send`.
 - Calling `SetConsent(ConsentDenied)` immediately stops all subsequent `Track` and `Flush` calls.
 - A buffering provider may implement `ConsentRevoker.Purge`; revoking or clearing consent calls it once after the stored choice changes so queued events are discarded before future delivery.
 
@@ -86,9 +86,55 @@ _ = analytics.SetConsent(liveops.ConsentGranted)
 analytics.Track("level_complete", map[string]any{"level": 1})
 ```
 
-### Durable analytics batches
+### Durable analytics batches and session context ([#1646](https://github.com/nsgo-dev/game/issues/1646))
 
-`liveops.NewBatchProvider` writes analytics events as bounded JSON Lines before delivery. `Flush` passes the queue to a caller-supplied sink and clears it only after success. Failed sinks leave the file intact for retry, and `Purge` removes queued events when consent is revoked.
+`liveops.NewBatchProviderWithOptions` builds an offline-durable, non-blocking `BatchProvider` backed by a bounded JSON Lines queue file in the app's data directory and a versioned JSON state sidecar (`<queue>.state.json`):
+
+- **Never blocks `Track`**: `Send` validates the event and pushes it onto a buffered channel without disk or network I/O. One background worker persists bursts to disk, enforces `MaxBytes` (default 1 MiB) and `MaxAge` (default 7 days) by dropping the oldest whole events first, and uploads batches of up to `MaxBatchEvents` (default 100) with exponential backoff and jitter (`InitialBackoff`, `MaxBackoff`, `JitterFraction`).
+- **Session and install context**: every queued `Event` receives a random `install` ID, a `session` ID (rotated after `SessionTimeout`, default 30 minutes, spent in the background or idle), a monotonic per-install `seq` persisted across restarts, plus `app_version`, `platform` and `locale`.
+- **Background flush and lifecycle**: call `OnBackground()` / `OnForeground()` directly or wire NSGo lifecycle transitions with `AttachLifecycle(cx)` so going to the background triggers a non-blocking flush and returning after `SessionTimeout` starts a fresh session. Call `Close()` on exit so queued events survive restarts.
+- **Consent revocation**: calling `Purge()` (automatically invoked by `Analytics` on revocation) clears the in-memory channel, deletes both the queue and state files, resets `seq` to 0 and rotates the `install` ID.
+- **Property validation and forbidden keys**: `BatchProvider` and the collector accept only finite JSON scalars (`nil`, `bool`, integers, finite floats, strings) within size caps (`analytics.Limits`) and refuse nested objects, arrays, non-finite numbers and PII/free-text keys (`analytics.ForbiddenKeys()`: `access_token`, `address`, `bio`, `card_number`, `chat`, `comment`, `credit_card`, `e_mail`, `email`, `first_name`, `free_text`, `full_name`, `ip`, `ip_address`, `last_name`, `message`, `mobile`, `notes`, `passwd`, `password`, `phone`, `phone_number`, `real_name`, `refresh_token`, `secret`, `ssn`, `street_address`, `token`, `user_input`).
+
+```go
+provider, err := liveops.NewBatchProviderWithOptions(liveops.BatchOptions{
+	Path:       filepath.Join(cx.DataDir(), "analytics.jsonl"),
+	Endpoint:   "https://analytics.example.com/v1/events",
+	Token:      currentAccessToken, // optional; empty sends anonymously
+	AppVersion: appVersion,
+	Platform:   runtime.GOOS,
+	Locale:     activeLocale,
+})
+if err != nil {
+	return err
+}
+provider.AttachLifecycle(cx)
+defer provider.Close()
+
+an := liveops.NewAnalyticsWithConsent(consent, liveops.AnalyticsPurpose, provider)
+```
+
+For minimal synchronous queues without background workers, `liveops.NewBatchProvider(path, maxBytes, sink)` remains available.
+
+### Self-hosted collector, sinks and event catalog (`pkg/online/liveops/analytics`)
+
+Games that avoid third-party SDKs can run `cmd/analyticsd` or mount `analytics.Service.Handler()` inside `pkg/online/backend` (`backend.Mount("/analytics", svc.Handler())`). `pkg/online/liveops/analytics` has no NSGo or SQL driver dependencies:
+
+- **HTTP sink contract**:
+  - `POST /v1/events` accepts `Content-Encoding: gzip` (default for `analytics.NewHTTPSink` and `BatchOptions.Endpoint`) or plain JSON Lines batches up to `MaxBatchBytes` uncompressed. `Authorization: Bearer <token>` is optional unless `RequireAuth` is true; any token that is sent is strictly verified with `authtoken.Verifier` (401 on invalid/expired/wrong-audience tokens). Retried batches are idempotently deduplicated by `(install, seq)`.
+  - `POST /v1/properties` requires a valid account bearer token and merges validated JSON-scalar properties onto the account profile while maintaining `first_seen` and `last_seen`.
+- **Versioned YAML event catalog**: `analytics.ParseCatalog` / `EncodeCatalog` define `version: 1` catalogs controlling `unknownEvents` (`accept` or `refuse`), global size caps and per-event property types (`string`, `number`, `bool`, `any`), required flags and `maxLength`.
+- **Pluggable `analytics.Sink` backends**:
+  - `analytics.OpenFileSink` writes daily UTC `<yyyy-mm-dd>.jsonl` files (with optional `Retain` day expiry and `Sync`), persistent `(install, seq)` deduplication across restarts, and atomic `profiles.json` for warehouse ingestion.
+  - `pkg/online/liveops/analytics/pgstore` (`pgstore.Open(ctx, dsn)`) stores events in one PostgreSQL table (`analytics_events`) with `JSONB` properties and a partial unique index on `(install_id, seq)`, plus `analytics_profiles` with atomic `JSONB` merges for `first_seen`, `last_seen` and custom properties.
+  - `analytics.NewMemorySink` provides an in-memory sink for tests.
+- **Server-side events, profiles and derived sessions**: server code (match results, granted purchases) emits through the same `Service.Emit(ctx, account, ev)` path and updates audience attributes via `Service.UpdateProperties(ctx, account, props)` / `Service.Profile(ctx, account)`. `analytics.DeriveSessions` and `analytics.DeriveSessionEvents` derive `session_start` and `session_end` (`duration_ms`, `event_count`) directly from event `session` IDs without relying on fragile client-side exit hooks.
+
+```sh
+analyticsd init  -config analytics.yaml -catalog catalog.yaml
+analyticsd serve -config analytics.yaml -catalog catalog.yaml -keyset keys.yaml -data events -addr :8083
+ANALYTICS_POSTGRES_DSN=postgres://... analyticsd serve -config analytics.yaml -catalog catalog.yaml -keyset keys.yaml -addr :8083
+```
 
 ### Load funnel
 
