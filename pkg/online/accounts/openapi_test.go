@@ -392,10 +392,12 @@ func (f failingAccountStore) AccountByIdentity(context.Context, Identity) (Accou
 func (f failingAccountStore) Identities(context.Context, string) ([]Identity, error) {
 	return nil, f.err
 }
-func (f failingAccountStore) CreateSession(context.Context, Session) error          { return f.err }
-func (f failingAccountStore) Session(context.Context, string) (Session, error)      { return Session{}, f.err }
-func (f failingAccountStore) DeleteSession(context.Context, string) error           { return f.err }
-func (f failingAccountStore) DeleteAccount(context.Context, string) error           { return f.err }
+func (f failingAccountStore) CreateSession(context.Context, Session) error { return f.err }
+func (f failingAccountStore) Session(context.Context, string) (Session, error) {
+	return Session{}, f.err
+}
+func (f failingAccountStore) DeleteSession(context.Context, string) error { return f.err }
+func (f failingAccountStore) DeleteAccount(context.Context, string) error { return f.err }
 func (f failingAccountStore) SearchAccounts(context.Context, AccountQuery, string, int) (AccountPage, error) {
 	return AccountPage{}, f.err
 }
