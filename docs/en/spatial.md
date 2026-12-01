@@ -60,3 +60,18 @@ allies = grid.KNearest(playerPos, 4, 64, isAlly, allies[:0])
 ```
 
 Equal distances favor earlier insertions. Updating an entry keeps its place in that order. Removing and reinserting it gives it a new place. Reuse the output buffer for zero-allocation queries after warm-up. A filter must leave the queried index alone during the call.
+
+## Headless simulation index
+
+Servers, replay verifiers and bots can use the core-free `spatial/index` package without importing NSGo's UI runtime:
+
+```go
+import "github.com/nsgo-dev/game/pkg/spatial/index"
+
+grid := index.NewHash[uint64](64) // coordinates are float64
+bounds := index.Bounds{Origin: index.Point{X: x, Y: y}, Size: index.Size{Width: w, Height: h}}
+grid.Insert(entityID, bounds)
+hits = grid.Query(view, hits[:0])
+```
+
+`index.Point`, `index.Size` and `index.Bounds` use float64 coordinates. `index.Hash` and `index.Quadtree` provide the same deterministic area, point, circle, nearest and pair queries while keeping the UI-dependent `spatial` package available for existing culling callers.
