@@ -10,9 +10,7 @@ CONTRIBUTING.md and `docs/en/packages.md` promise runnable examples in every lib
 
 `TestEveryPackageHasExamples` walks the root module the way `modulePackages` does (skipping `testdata`, `internal`, hidden and underscore directories and nested modules), treats a directory whose non-test files are all `package main` as a command, and fails for every other package whose `_test.go` files declare no top-level `Example` function. `TestPackagesWithoutExamplesFindsANewPackage` runs the same walk over a module made up in a temporary directory, so the walk itself is tested.
 
-Packages not covered yet sit in `exampleExemptions`, each with a reason and the follow-up issue (#2614). The test also fails on a stale exemption, so the list only shrinks: a change that adds a package's examples removes its entry. Being a service client is a reason to defer, never to exempt for good, because such a package still gets a compile-only example without `// Output:`.
-
-This change adds examples to 29 of the 57 packages and exempts the other 28.
+`exampleExemptions` lists any package that still has no example, with its reason and follow-up issue. The test fails on a stale exemption, so the list only shrinks: a change that adds a package's examples removes its entry. Being a service client is a reason to defer, never to exempt for good, because such a package still gets a compile-only example without `// Output:`. The first sweep added examples to 29 of the 57 packages, and the follow-up (#2614) added the remaining 28, six of them compile-only because they need a Postgres database or a running app with the Steamworks or EOS SDK; the list is now empty.
 
 ## Alternatives considered
 
@@ -21,4 +19,4 @@ This change adds examples to 29 of the 57 packages and exempts the other 28.
 
 ## Consequences
 
-A new library package fails CI until it has an `Example`. The exemption list is a visible debt tied to #2614 and empties as that issue is worked.
+A new library package fails CI until it has an `Example`. `exampleExemptions` stays in the test as a place to record a reasoned, temporary deferral, and it is empty since #2614 finished the initial sweep.

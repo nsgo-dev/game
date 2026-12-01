@@ -12,40 +12,8 @@ import (
 	"testing"
 )
 
-// exampleFollowUp is the issue that tracks writing examples for the packages exampleExemptions lists.
-const exampleFollowUp = "https://github.com/nsgo-dev/game/issues/2614"
-
-// exampleExemptions are the library packages of the root module that have no Example function yet, each with the reason. CONTRIBUTING.md asks every library package for runnable examples; a package that needs an outside service still gets a compile-only example without // Output:, so being a service client is a reason to defer it, never to skip it for good. TestEveryPackageHasExamples fails when an entry is stale, so remove a package from here in the change that adds its example_test.go.
-var exampleExemptions = map[string]string{
-	"pkg/ai/cover3d":                              "runs offline over a physics3d world; not written yet, " + exampleFollowUp,
-	"pkg/datatable/datatablewatch":                "watches files, so its example needs a temporary directory and a manual poll; not written yet, " + exampleFollowUp,
-	"pkg/editor/agentdir":                         "probes coding-agent binaries on the machine; an offline example needs a fake binary in a temporary directory; not written yet, " + exampleFollowUp,
-	"pkg/editor/diaglog":                          "writes rotated log files, so its example needs a temporary directory; not written yet, " + exampleFollowUp,
-	"pkg/editor/theme":                            "runs offline for its palette and YAML, while its motion helpers take a core.Scope; not written yet, " + exampleFollowUp,
-	"pkg/hostbridge":                              "attaches to a running NSGo app's scope and loop, so its example is compile-only; not written yet, " + exampleFollowUp,
-	"pkg/motion":                                  "runs offline; not written yet, " + exampleFollowUp,
-	"pkg/online/accounts/identity":                "verifies tokens against a JWKS endpoint, so its example needs an in-process key server; not written yet, " + exampleFollowUp,
-	"pkg/online/audit":                            "writes audit records to a file, so its example needs a temporary directory; not written yet, " + exampleFollowUp,
-	"pkg/online/cloudsave/pgstore":                "needs a Postgres database, so its example is compile-only like online/accounts/pgstore's; not written yet, " + exampleFollowUp,
-	"pkg/online/cloudsave/sqlitestore":            "needs a SQLite file in a temporary directory; not written yet, " + exampleFollowUp,
-	"pkg/online/eos":                              "New takes a core.Scope from a running NSGo app and a Driver backed by the Epic Online Services SDK, so its example is compile-only; not written yet, " + exampleFollowUp,
-	"pkg/online/leaderboard/selfhost/pgstore":     "needs a Postgres database, so its example is compile-only like online/accounts/pgstore's; not written yet, " + exampleFollowUp,
-	"pkg/online/leaderboard/selfhost/sqlitestore": "needs a SQLite file in a temporary directory; not written yet, " + exampleFollowUp,
-	"pkg/online/leaderboard/selfhost/sqlstore":    "needs a database/sql handle, which a SQLite file in a temporary directory can provide; not written yet, " + exampleFollowUp,
-	"pkg/online/portmap":                          "talks to a gateway through a registered Provider; an offline example needs an in-memory one; not written yet, " + exampleFollowUp,
-	"pkg/online/steam":                            "New takes a core.Scope from a running NSGo app and a Driver backed by Steamworks, so its example is compile-only; not written yet, " + exampleFollowUp,
-	"pkg/online/steamworks":                       "loads the Steamworks runtime library through purego, so its example is compile-only; not written yet, " + exampleFollowUp,
-	"pkg/online/storeverify/wechatpay":            "signs and verifies with app keys and its MemoryStore, so it runs offline; not written yet, " + exampleFollowUp,
-	"pkg/online/wsclient":                         "a WebSocket client whose example needs an httptest server; not written yet, " + exampleFollowUp,
-	"pkg/save/savetest":                           "CheckRoundTrip runs offline in a temporary directory; not written yet, " + exampleFollowUp,
-	"pkg/tooling/assets":                          "runs offline over in-memory groups; not written yet, " + exampleFollowUp,
-	"pkg/tooling/dlc":                             "runs offline, parsing a definition and building into a temporary directory; not written yet, " + exampleFollowUp,
-	"pkg/tooling/genparams":                       "runs offline over a generator's tool schema; not written yet, " + exampleFollowUp,
-	"pkg/tooling/sizecheck":                       "measures a wasm binary, so its example needs a small fixture module; not written yet, " + exampleFollowUp,
-	"pkg/tooling/spriteframes":                    "runs offline over in-memory frames; not written yet, " + exampleFollowUp,
-	"pkg/tooling/storecapture":                    "runs offline, checking a capture plan against a temporary directory; not written yet, " + exampleFollowUp,
-	"pkg/tooling/texseam":                         "runs offline over in-memory images; not written yet, " + exampleFollowUp,
-}
+// exampleExemptions are the library packages of the root module that have no Example function yet, each with the reason. CONTRIBUTING.md asks every library package for runnable examples; a package that needs an outside service still gets a compile-only example without // Output:, so being a service client is a reason to defer it, never to skip it for good. TestEveryPackageHasExamples fails when an entry is stale, so remove a package from here in the change that adds its example_test.go. Issue #2614 added the last examples, so the map is empty; a package that cannot have one yet adds an entry with its reason and its follow-up issue.
+var exampleExemptions = map[string]string{}
 
 // packagesWithoutExamples walks the Go module rooted at root and returns, sorted and slash-separated relative to root, every library package directory none of whose _test.go files declares an Example function. It skips what modulePackages skips (testdata, internal, hidden and underscore directories, and nested modules) and package main, as CONTRIBUTING.md exempts commands and internal packages.
 func packagesWithoutExamples(root string) ([]string, error) {
