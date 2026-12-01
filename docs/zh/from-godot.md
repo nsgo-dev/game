@@ -48,6 +48,8 @@
 | `UndoRedo`（`MergeMode`、`max_steps`、`get_version`、保存的版本） | `undo.History` 的 `DoMerge` 与 `EndMerge`、`Limit`、`Version`、`MarkSaved` 与 `Dirty` | [undo](undo.md) |
 | `Performance` 监视器、`add_custom_monitor()`、分析器 Monitors 标签页 | `gamedebug.Monitors`（`Overlay.Monitors()`）、内置 `MonitorEntities`/`MonitorParticles`/`MonitorPhysics`/`MonitorPhysics3D`/`MonitorNet`、分析器面板 **监视器** 标签页与 MCP `game_perf_monitor` | [gamedebug](gamedebug.md#命名监视器)、[编辑器](editor.md#性能分析器面板与帧耗时条912) |
 | `Expression`（`parse`、`execute`） | `expr.Parse` / `expr.ParseVars` 与 `Expr.Eval`，由 `dialogue`、`gamedebug.Console` 与 `datatable` 共用 | [表达式](expr.md) |
+| `TranslationServer.format_number`、`get_percent_sign` | `l10n.FormatNumber`、`FormatInteger`、`FormatPercent`、`FormatCompact`、`FormatList`、`FormatDuration` 以及字符串表中的 `{name, style[, option]}` 占位符 | [l10n](l10n.md#区域格式化) |
+| `TranslationServer.get_language_name`、`get_locale_name` | `l10n.LanguageName` 与 `l10n.LanguageNameIn`（`gameui.SettingsMenu` 亦用其补全空白的 `SettingsLocale.Label`） | [l10n](l10n.md#区域格式化) |
 | 导出预设、导出模板 | `nsgo.yaml` 与 `go tool nsgo build` | [构建与发布](shipping.md) |
 | 影片录制模式（`--write-movie`） | `go tool game dev -movie out/ -fps 60` 与 `gamedebug.RecordMovie`（PNG 序列 + `movie.yaml` + 可选 `audio.wav`，交由 `ffmpeg` 编码） | [gamedebug](gamedebug.md#确定性影片帧) |
 | `EditorPlugin`、编辑器插件（addon） | 编译进游戏自己的编辑器命令的 `editor.Plugin` | [编辑器插件](editor.md#编辑器插件492898) |

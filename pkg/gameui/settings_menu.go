@@ -13,6 +13,7 @@ import (
 
 	"github.com/nsgo-dev/game/pkg/a11y"
 	"github.com/nsgo-dev/game/pkg/input"
+	"github.com/nsgo-dev/game/pkg/l10n"
 	"github.com/nsgo-dev/game/pkg/quality"
 	"github.com/nsgo-dev/game/pkg/save"
 	"github.com/nsgo-dev/game/pkg/screen"
@@ -122,7 +123,7 @@ type SettingsAction struct {
 type SettingsLocale struct {
 	// Tag is the BCP-47 locale tag stored in save.Settings.Locale ("" selects the system default).
 	Tag string
-	// Label is displayed in the Language tab; defaults to Tag or SystemDefault.
+	// Label is displayed in the Language tab; defaults to l10n.LanguageName(Tag) or SystemDefault when Tag is empty.
 	Label string
 }
 
@@ -1073,7 +1074,7 @@ func defaultLocales(in []SettingsLocale, sysLabel string) []SettingsLocale {
 			if tag == "" {
 				label = sysLabel
 			} else {
-				label = tag
+				label = l10n.LanguageName(tag)
 			}
 		}
 		out = append(out, SettingsLocale{Tag: tag, Label: label})

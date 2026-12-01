@@ -115,7 +115,7 @@ func ValidatePlaceholders(source, translated string) error {
 	return nil
 }
 
-// placeholders counts the {name} placeholders of tmpl with the same rules as StripPlaceholders.
+// placeholders counts the {name} and {name, style[, option]} placeholders of tmpl with the same rules as StripPlaceholders.
 func placeholders(tmpl string) map[string]int {
 	m := map[string]int{}
 	for i := 0; i < len(tmpl); {
@@ -135,7 +135,12 @@ func placeholders(tmpl string) map[string]int {
 				}
 			}
 			if end > i+1 {
-				m[tmpl[i+1:end]]++
+				raw := tmpl[i+1 : end]
+				if ph, err := parsePlaceholder(raw); err == nil {
+					m[ph.Canonical()]++
+				} else {
+					m[raw]++
+				}
 				i = end + 1
 				continue
 			}

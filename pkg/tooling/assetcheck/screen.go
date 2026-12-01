@@ -86,6 +86,66 @@ func (c *checker) loadLocaleTables(yamlFiles []string) {
 			}
 		}
 	}
+	c.checkLocalePlaceholderStyles()
+}
+
+// checkLocalePlaceholderStyles reports any key whose placeholder style differs
+// between locales (or between forms of the same plural key) within a project.
+func (c *checker) checkLocalePlaceholderStyles() {
+	for _, pl := range c.localeTables {
+		if len(pl.files) == 0 {
+			continue
+		}
+		tables := make([]*l10n.StringTable, 0, len(pl.files))
+		for _, f := range pl.files {
+			tables = append(tables, f.table)
+		}
+		mismatches := l10n.CheckPlaceholderStyles(tables...)
+		if len(mismatches) == 0 {
+			continue
+		}
+		type parsedFile struct {
+			file  *localeTableFile
+			root  yaml.Node
+			lines int
+		}
+		parsed := make([]parsedFile, len(pl.files))
+		for i, f := range pl.files {
+			var root yaml.Node
+			_ = yaml.Unmarshal(f.data, &root)
+			parsed[i] = parsedFile{file: f, root: root, lines: yamlLineCount(f.data)}
+		}
+		findLocation := func(m l10n.PlaceholderStyleMismatch) (string, int) {
+			for i := len(parsed) - 1; i >= 0; i-- {
+				pf := parsed[i]
+				if pf.file.table.Locale != m.Locale {
+					continue
+				}
+				if m.IsPlural {
+					if _, ok := pf.file.table.Plurals[m.Key]; ok {
+						line := min(yamlLine(&pf.root, []string{"plurals", m.Key, m.PluralCategory.String()}), pf.lines)
+						return pf.file.path, line
+					}
+				} else {
+					if _, ok := pf.file.table.Strings[m.Key]; ok {
+						line := min(yamlLine(&pf.root, []string{"strings", m.Key}), pf.lines)
+						return pf.file.path, line
+					}
+				}
+			}
+			return pl.files[0].path, 0
+		}
+		for _, m := range mismatches {
+			p, line := findLocation(m)
+			if m.IsPlural {
+				c.problem(p, line, "plural %q form %q (locale %q): placeholder %q uses style %q, want %q (from locale %q)",
+					m.Key, m.PluralCategory, m.Locale, m.Placeholder, l10n.DisplayStyle(m.Style), l10n.DisplayStyle(m.BaseStyle), m.BaseLocale)
+			} else {
+				c.problem(p, line, "string %q (locale %q): placeholder %q uses style %q, want %q (from locale %q)",
+					m.Key, m.Locale, m.Placeholder, l10n.DisplayStyle(m.Style), l10n.DisplayStyle(m.BaseStyle), m.BaseLocale)
+			}
+		}
+	}
 }
 
 // looksLikeStringTable checks whether data is a YAML mapping holding version + locale and only keys of l10n.StringTable.

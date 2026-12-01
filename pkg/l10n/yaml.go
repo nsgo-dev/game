@@ -31,6 +31,7 @@ const SchemaComment = "# yaml-language-server: $schema=" + SchemaURL
 //	version: 1
 //	locale: en
 //	strings:
+//	  hud.gold: "Gold: {gold, number}"
 //	  hud.score: "Score: {score}"
 //	  menu.play: Play
 //	plurals:
@@ -39,15 +40,17 @@ const SchemaComment = "# yaml-language-server: $schema=" + SchemaURL
 //	    one: "{count} coin"
 //	    other: "{count} coins"
 //
+// Templates support plain {name} placeholders (Go default formatting) and locale-aware styled placeholders {name, style} or {name, style, option}, where style is one of number, integer, percent, compact, list, or duration. Numeric styles accept an optional decimal digit count (0-15) and/or "latin" to keep ASCII digits; integer and duration accept "latin"; list accepts "and" or "or". Escaped braces use {{ and }}.
+//
 // ParseYAML decodes it strictly and EncodeYAML writes it back in canonical form with sorted keys, so a table EncodeYAML wrote survives a load and save byte for byte.
 type StringTable struct {
 	// Version is the schema version; it must equal StringTableVersion (1).
 	Version int `yaml:"version" schema:"required"`
 	// Locale is the normalized BCP-47 locale tag this table translates (for example "en" or "zh-Hans").
 	Locale string `yaml:"locale" schema:"required,minLength=1"`
-	// Strings maps message keys (such as "menu.play" or "hud.score") to localized string templates.
+	// Strings maps message keys (such as "menu.play" or "hud.gold") to localized string templates. Placeholders use {name} for default formatting or {name, style[, option]} with style in {number, integer, percent, compact, list, duration}.
 	Strings map[string]string `yaml:"strings,omitempty"`
-	// Plurals maps message keys to CLDR plural form templates (zero, one, two, few, many, other).
+	// Plurals maps message keys to CLDR plural form templates (zero, one, two, few, many, other). Templates support the same {name} and {name, style[, option]} placeholder syntax as strings.
 	Plurals map[string]PluralForms `yaml:"plurals,omitempty"`
 }
 
@@ -166,7 +169,7 @@ func checkNoStringTableYAMLReferences(n *yaml.Node) error {
 	return nil
 }
 
-// ValidateStringTable checks t against the version 1 string table schema: version == StringTableVersion, canonical BCP-47 locale, valid non-empty keys with no overlap between Strings and Plurals, and non-empty PluralForms entries.
+// ValidateStringTable checks t against the version 1 string table schema: version == StringTableVersion, canonical BCP-47 locale, valid non-empty keys with no overlap between Strings and Plurals, non-empty PluralForms entries, and valid placeholder styles ({name} or {name, style[, option]} with style in number, integer, percent, compact, list, duration).
 func ValidateStringTable(t *StringTable) error {
 	if t == nil {
 		return errors.New("l10n: nil string table")
@@ -185,6 +188,9 @@ func ValidateStringTable(t *StringTable) error {
 		if err := checkStringTableKey(k); err != nil {
 			return loaderr.Errorf(loaderr.Path("strings", k), "give the entry a non-empty key without surrounding spaces or control characters", "l10n: string table strings: %w", err)
 		}
+		if err := validateTemplatePlaceholders(t.Strings[k]); err != nil {
+			return loaderr.Errorf(loaderr.Path("strings", k), fixPlaceholderStyle, "l10n: string table strings %q: %w", k, err)
+		}
 	}
 	for _, k := range sortedKeys(t.Plurals) {
 		if err := checkStringTableKey(k); err != nil {
@@ -193,8 +199,21 @@ func ValidateStringTable(t *StringTable) error {
 		if _, dup := t.Strings[k]; dup {
 			return loaderr.Errorf(loaderr.Path("plurals", k), "keep each message key in either strings or plurals, not both", "l10n: string table key %q is defined in both strings and plurals", k)
 		}
-		if t.Plurals[k] == (PluralForms{}) {
+		forms := t.Plurals[k]
+		if forms == (PluralForms{}) {
 			return loaderr.Errorf(loaderr.Path("plurals", k), "provide at least one CLDR plural form such as other", "l10n: string table plural %q has no plural forms", k)
+		}
+		var phErr error
+		forms.EachForm(func(cat PluralCategory, tmpl string) {
+			if phErr != nil {
+				return
+			}
+			if err := validateTemplatePlaceholders(tmpl); err != nil {
+				phErr = loaderr.Errorf(loaderr.Path("plurals", k, cat.String()), fixPlaceholderStyle, "l10n: string table plural %q form %q: %w", k, cat, err)
+			}
+		})
+		if phErr != nil {
+			return phErr
 		}
 	}
 	return nil

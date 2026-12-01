@@ -1433,3 +1433,39 @@ func TestSettingsMenuCaptionLivePreviewReactsAndDrawsSwatches(t *testing.T) {
 		t.Fatalf("preview canvas ops missing expected draws: light=%v dark=%v text=%v", sawLightSwatch, sawDarkSwatch, sawPreviewText)
 	}
 }
+
+func TestSettingsMenuFillsMissingLocaleLabelsWithLanguageName(t *testing.T) {
+	menu := gameui.NewSettingsMenu(gameui.SettingsMenuConfig{
+		Locales: []gameui.SettingsLocale{
+			{Tag: ""},
+			{Tag: "de"},
+			{Tag: "ja"},
+			{Tag: "zh-Hans"},
+			{Tag: "ar"},
+			{Tag: "hi"},
+			{Tag: "en", Label: "Custom English"},
+		},
+	})
+	controls := menu.TabControls(gameui.SettingsTabLanguage)
+	wantLabels := []string{
+		"System Default",
+		"Deutsch",
+		"日本語",
+		"简体中文",
+		"العربية",
+		"हिन्दी",
+		"Custom English",
+	}
+	if len(controls) != len(wantLabels) {
+		t.Fatalf("got %d language controls, want %d", len(controls), len(wantLabels))
+	}
+	for i, want := range wantLabels {
+		btn, ok := controls[i].(*gameui.Button)
+		if !ok {
+			t.Fatalf("control[%d] is %T, want *gameui.Button", i, controls[i])
+		}
+		if !strings.Contains(btn.Text, want) {
+			t.Errorf("locale button[%d].Text = %q, want substring %q", i, btn.Text, want)
+		}
+	}
+}

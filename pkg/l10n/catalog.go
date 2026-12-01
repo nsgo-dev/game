@@ -54,9 +54,10 @@ type entry struct {
 // Catalog stores localized string tables keyed by BCP-47 locale tag and message
 // key, resolving lookups along the BCP-47 fallback chain to a fallback locale.
 type Catalog struct {
-	mu       sync.RWMutex
-	fallback string
-	tables   map[string]map[string]entry
+	mu          sync.RWMutex
+	fallback    string
+	latinDigits bool
+	tables      map[string]map[string]entry
 }
 
 // NewCatalog creates a new localization catalog whose fallback locale is
@@ -73,6 +74,24 @@ func (c *Catalog) FallbackLocale() string {
 	c.mu.RLock()
 	defer c.mu.RUnlock()
 	return c.fallback
+}
+
+// SetLatinDigits configures whether styled placeholders in T and Plural
+// (number, integer, percent, compact, duration) default to ASCII Latin digits
+// (0-9) instead of the locale's native numbering system (such as Arabic-Indic
+// digits in "ar"). Individual placeholders can still specify the "latin" option.
+func (c *Catalog) SetLatinDigits(enabled bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.latinDigits = enabled
+}
+
+// UseLatinDigits reports whether c formats styled numeric placeholders with
+// ASCII Latin digits by default.
+func (c *Catalog) UseLatinDigits() bool {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	return c.latinDigits
 }
 
 // Locales returns a sorted list of all locales that have entries in c.
@@ -159,12 +178,15 @@ func (c *Catalog) LoadJSON(locale string, data []byte) error {
 }
 
 // T resolves key for locale along the BCP-47 fallback chain and interpolates
-// any named placeholders ({name}) using args.
+// any named placeholders ({name} or {name, style[, option]}) using args.
+// Plain {name} placeholders use Go default formatting; styled placeholders
+// (number, integer, percent, compact, list, duration) format according to locale.
 //
 // If key is not found in any locale in the chain, key itself is returned.
 func (c *Catalog) T(locale, key string, args ...Arg) string {
 	c.mu.RLock()
-	e, _, ok := c.lookupLocked(locale, key)
+	e, matchedLoc, ok := c.lookupLocked(locale, key)
+	latin := c.latinDigits
 	c.mu.RUnlock()
 	if !ok {
 		return key
@@ -176,7 +198,11 @@ func (c *Catalog) T(locale, key string, args ...Arg) string {
 			tmpl = e.plural.One
 		}
 	}
-	return interpolate(tmpl, args)
+	fmtLoc := NormalizeLocale(locale)
+	if fmtLoc == "" {
+		fmtLoc = matchedLoc
+	}
+	return interpolateLocale(fmtLoc, tmpl, args, latin)
 }
 
 // Plural resolves key for locale, selects the plural form matching integer count
@@ -194,6 +220,7 @@ func (c *Catalog) T(locale, key string, args ...Arg) string {
 func (c *Catalog) Plural(locale, key string, count int, args ...Arg) string {
 	c.mu.RLock()
 	e, matchedLoc, ok := c.lookupLocked(locale, key)
+	latin := c.latinDigits
 	c.mu.RUnlock()
 	if !ok {
 		return key
@@ -219,7 +246,11 @@ func (c *Catalog) Plural(locale, key string, count int, args ...Arg) string {
 		withCount = append(withCount, args...)
 		args = withCount
 	}
-	return interpolate(tmpl, args)
+	fmtLoc := NormalizeLocale(locale)
+	if fmtLoc == "" {
+		fmtLoc = matchedLoc
+	}
+	return interpolateLocale(fmtLoc, tmpl, args, latin)
 }
 
 func (c *Catalog) tableLocked(loc string) map[string]entry {
@@ -548,7 +579,7 @@ func selectPluralForm(locale string, count int, forms PluralForms) string {
 	}
 }
 
-func interpolate(tmpl string, args []Arg) string {
+func interpolateLocale(locale, tmpl string, args []Arg, defaultLatin bool) string {
 	if !strings.ContainsAny(tmpl, "{}") {
 		return tmpl
 	}
@@ -567,12 +598,15 @@ func interpolate(tmpl string, args []Arg) string {
 				b.WriteString(tmpl[i:])
 				return b.String()
 			}
-			name := tmpl[i+1 : i+1+end]
-			if val, ok := findArg(args, name); ok {
-				b.WriteString(formatArgValue(val))
-			} else {
-				b.WriteString(tmpl[i : i+2+end])
+			raw := tmpl[i+1 : i+1+end]
+			if ph, err := parsePlaceholder(raw); err == nil {
+				if val, ok := findArg(args, ph.Name); ok {
+					b.WriteString(formatStyledArg(locale, ph, val, defaultLatin))
+					i += end + 2
+					continue
+				}
 			}
+			b.WriteString(tmpl[i : i+2+end])
 			i += end + 2
 		case '}':
 			if i+1 < len(tmpl) && tmpl[i+1] == '}' {

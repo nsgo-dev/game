@@ -452,3 +452,53 @@ nodes:
 		t.Errorf("got %d problems, want %d:\n%s", len(got), len(want), strings.Join(got, "\n"))
 	}
 }
+
+func TestCheckReportsPlaceholderStyleMismatchesAcrossLocales(t *testing.T) {
+	enTable := `version: 1
+locale: en
+strings:
+  hud.gold: 'Gold: {gold, number}'
+  hud.crit: 'Crit {chance, percent, 0}'
+plurals:
+  coins:
+    one: '{count, number} coin'
+    other: '{count, number} coins'
+`
+	deTable := `version: 1
+locale: de
+strings:
+  hud.gold: 'Gold: {gold, percent}'
+  hud.crit: 'Krit {chance, percent, 1}'
+plurals:
+  coins:
+    one: '{count} Münze'
+    other: '{count, number} Münzen'
+`
+	arTable := `version: 1
+locale: ar
+strings:
+  hud.gold: 'الذهب: {gold, number, latin}'
+`
+	fsys := fstest.MapFS{
+		"locales/en.yaml": {Data: []byte(enTable)},
+		"locales/de.yaml": {Data: []byte(deTable)},
+		"locales/ar.yaml": {Data: []byte(arTable)},
+	}
+
+	report, err := assetcheck.Check(fsys)
+	if err != nil {
+		t.Fatalf("Check: %v", err)
+	}
+	if len(report.Problems) != 2 {
+		t.Fatalf("got %d problems, want 2:\n%v", len(report.Problems), report.Problems)
+	}
+	got := report.Problems[0].String() + "\n" + report.Problems[1].String()
+	for _, sub := range []string{
+		`locales/de.yaml:4: string "hud.gold" (locale "de"): placeholder "gold" uses style "percent", want "number" (from locale "en")`,
+		`locales/de.yaml:8: plural "coins" form "one" (locale "de"): placeholder "count" uses style "plain", want "number" (from locale "en")`,
+	} {
+		if !strings.Contains(got, sub) {
+			t.Errorf("missing expected problem %q in:\n%s", sub, got)
+		}
+	}
+}
