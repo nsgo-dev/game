@@ -931,3 +931,102 @@ assets:
 		}
 	}
 }
+
+func TestBuildAtlasScalesCleanupAndSiblingTargetOwnership(t *testing.T) {
+	dir := t.TempDir()
+	writePNG(t, filepath.Join(dir, "art/actors/hero.png"), 16, 16, color.NRGBA{R: 200, G: 40, B: 60, A: 255})
+	writePNG(t, filepath.Join(dir, "art/sub/coin.png"), 16, 16, color.NRGBA{R: 40, G: 200, B: 80, A: 255})
+	writePNG(t, filepath.Join(dir, "art/tex.png"), 8, 8, color.NRGBA{R: 40, G: 80, B: 200, A: 255})
+
+	// 1. Sibling atlas actors-0 (scales: [0.25]) and sibling texture actors@0.25x.png in the same output folder
+	// must NOT be treated as extra pages of actors (scales: [1, 0.5]).
+	writeFile(t, filepath.Join(dir, project.FileName), []byte(`version: 1
+name: Siblings
+id: dev.example.siblings
+appVersion: '1'
+window: {width: 320, height: 240}
+assets:
+  atlases:
+    - name: actors
+      in: art/actors
+      out: assets/atlases
+      scales: [1, 0.5]
+    - name: actors-0
+      in: art/sub
+      out: assets/atlases
+      scales: [0.25]
+  textures:
+    - in: art/tex.png
+      out: assets/atlases/actors@0.25x.png
+`))
+	if r := build(t, dir, assetbuild.Builder{}); len(r.Targets) != 3 {
+		t.Fatalf("targets = %d, want 3", len(r.Targets))
+	}
+	// A non-scale @NaNx.png file must not be misclassified as a reduced-scale page either.
+	writeFile(t, filepath.Join(dir, "assets/atlases/actors@NaNx.png"), []byte("unrelated"))
+
+	if err := os.Remove(filepath.Join(dir, project.DefaultAssetsCache)); err != nil {
+		t.Fatal(err)
+	}
+	rCheck := build(t, dir, assetbuild.Builder{Check: true})
+	for _, tgt := range rCheck.Targets {
+		if tgt.Status != assetbuild.UpToDate {
+			t.Errorf("target %s status = %q, want up to date", tgt.ID, tgt.Status)
+		}
+	}
+	// Rebuilding must keep all sibling outputs and the unrelated @NaNx.png file intact.
+	_ = build(t, dir, assetbuild.Builder{Force: true})
+	for _, keep := range []string{
+		"assets/atlases/actors-0@0.25x.json",
+		"assets/atlases/actors-0@0.25x.png",
+		"assets/atlases/actors@0.25x.png",
+		"assets/atlases/actors@NaNx.png",
+	} {
+		if _, err := os.Stat(filepath.Join(dir, keep)); err != nil {
+			t.Errorf("%s should still exist: %v", keep, err)
+		}
+	}
+
+	// 2. Removing scales completely from actors (without cache) makes Check report Stale and Build remove @0.5x.
+	writeFile(t, filepath.Join(dir, project.FileName), []byte(`version: 1
+name: Siblings
+id: dev.example.siblings
+appVersion: '1'
+window: {width: 320, height: 240}
+assets:
+  atlases:
+    - name: actors
+      in: art/actors
+      out: assets/atlases
+    - name: actors-0
+      in: art/sub
+      out: assets/atlases
+      scales: [0.25]
+  textures:
+    - in: art/tex.png
+      out: assets/atlases/actors@0.25x.png
+`))
+	if err := os.Remove(filepath.Join(dir, project.DefaultAssetsCache)); err != nil {
+		t.Fatal(err)
+	}
+	rStale := build(t, dir, assetbuild.Builder{Check: true})
+	if rStale.Targets[0].Status != assetbuild.Stale {
+		t.Fatalf("actors status after dropping scales = %q, want stale", rStale.Targets[0].Status)
+	}
+	_ = build(t, dir, assetbuild.Builder{})
+	for _, gone := range []string{"assets/atlases/actors@0.5x.json", "assets/atlases/actors@0.5x.png"} {
+		if _, err := os.Stat(filepath.Join(dir, gone)); !os.IsNotExist(err) {
+			t.Errorf("%s was not removed after removing scales: err=%v", gone, err)
+		}
+	}
+	for _, keep := range []string{
+		"assets/atlases/actors-0@0.25x.json",
+		"assets/atlases/actors-0@0.25x.png",
+		"assets/atlases/actors@0.25x.png",
+		"assets/atlases/actors@NaNx.png",
+	} {
+		if _, err := os.Stat(filepath.Join(dir, keep)); err != nil {
+			t.Errorf("%s was wrongly removed: %v", keep, err)
+		}
+	}
+}

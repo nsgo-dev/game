@@ -171,21 +171,19 @@ func (b *Builder) Build(ctx context.Context, a *project.Assets) (*Report, error)
 		dataTableOut string
 	}
 	var steps []step
-	for _, at := range a.Atlases {
+	for idx, at := range a.Atlases {
 		scales := at.NormalizedScales()
-		var otherNames []string
-		if len(scales) > 0 {
-			for _, other := range a.Atlases {
-				if other.Out == at.Out && other.Name != at.Name {
-					otherNames = append(otherNames, other.Name)
-				}
-			}
-		}
+		selfIdx := idx
 		steps = append(steps, step{
 			id:      "atlas " + path.Join(at.Out, at.Name),
 			kind:    KindAtlas,
 			prepare: func() (prepared, error) { return b.atlas(at) },
-			pages:   &pageSet{dir: at.Out, name: at.Name, scales: scales, otherNames: otherNames},
+			pages: &pageSet{
+				dir:          at.Out,
+				name:         at.Name,
+				scales:       scales,
+				ownedByOther: func(p string) bool { return isOwnedByOtherTarget(a, selfIdx, p) },
+			},
 		})
 	}
 	for _, t := range a.Textures {
@@ -1206,9 +1204,9 @@ func (b *Builder) remove(paths []string, written map[string]string) error {
 
 // pageSet names the pages an atlas or font target writes: name.png, or name-N.png when it needs several, in dir, with a .json file beside each atlas page, and optional @<s>x scale variants when scales is set.
 type pageSet struct {
-	dir, name  string
-	scales     []float64
-	otherNames []string
+	dir, name    string
+	scales       []float64
+	ownedByOther func(string) bool
 	// pngOnly is set for a font, whose pages are PNG images only.
 	pngOnly bool
 }
@@ -1240,15 +1238,15 @@ func (b *Builder) extraPages(ps pageSet, outputs []string) ([]string, error) {
 		if ps.pngOnly && path.Ext(p) != ".png" {
 			continue
 		}
-		if e.Type().IsRegular() && isPageForSet(ps, e.Name()) && !slices.Contains(outputs, p) {
+		if e.Type().IsRegular() && isPageForSet(ps, p, e.Name()) && !slices.Contains(outputs, p) {
 			extra = append(extra, p)
 		}
 	}
 	return extra, nil
 }
 
-func isPageForSet(ps pageSet, base string) bool {
-	if len(ps.scales) == 0 {
+func isPageForSet(ps pageSet, p, base string) bool {
+	if ps.pngOnly {
 		return isPage(ps.name, "", base)
 	}
 	for _, s := range ps.scales {
@@ -1257,11 +1255,61 @@ func isPageForSet(ps pageSet, base string) bool {
 		}
 	}
 	if isPage(ps.name, "", base) || isAnyReducedScalePage(ps.name, base) {
-		for _, other := range ps.otherNames {
-			if isPage(other, "", base) {
-				return false
-			}
+		return ps.ownedByOther == nil || !ps.ownedByOther(p)
+	}
+	return false
+}
+
+func isOwnedByOtherTarget(a *project.Assets, selfAtlas int, p string) bool {
+	if a == nil {
+		return false
+	}
+	p = path.Clean(p)
+	dir, base := path.Dir(p), path.Base(p)
+	if p == path.Clean(a.CachePath()) {
+		return true
+	}
+	for i, at := range a.Atlases {
+		if i == selfAtlas || dir != path.Clean(at.Out) {
+			continue
 		}
+		if len(at.Scales) > 0 {
+			for _, s := range at.Scales {
+				if isPage(at.Name, project.AtlasScaleSuffix(s), base) {
+					return true
+				}
+			}
+			continue
+		}
+		if isPage(at.Name, "", base) {
+			return true
+		}
+	}
+	for _, f := range a.Fonts {
+		fdir, fname := f.FontPages()
+		if p == path.Clean(f.Out) || (dir == fdir && path.Ext(p) == ".png" && isPage(fname, "", base)) {
+			return true
+		}
+	}
+	for _, t := range a.Textures {
+		if p == path.Clean(t.Out) {
+			return true
+		}
+	}
+	for _, au := range a.Audio {
+		if p == path.Clean(au.Out) {
+			return true
+		}
+	}
+	for _, m := range a.Models {
+		if p == path.Clean(m.Out) {
+			return true
+		}
+	}
+	if a.Manifest != nil && p == path.Clean(a.Manifest.Out) {
+		return true
+	}
+	if a.Remote != nil && p == path.Join(path.Clean(a.Remote.Out), "remote.yaml") {
 		return true
 	}
 	return false
@@ -1278,7 +1326,7 @@ func isAnyReducedScalePage(name, base string) bool {
 		return false
 	}
 	s, err := strconv.ParseFloat(stem[at+1:len(stem)-1], 64)
-	if err != nil || s <= 0 || s >= 1 {
+	if err != nil || !(s > 0 && s < 1) {
 		return false
 	}
 	return isPageStem(name, stem[:at])

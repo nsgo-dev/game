@@ -3,14 +3,19 @@ package assets_test
 import (
 	"bytes"
 	"context"
+	"errors"
 	"image"
 	"image/color"
 	"image/png"
+	"io/fs"
 	"math"
 	"os"
 	"path/filepath"
 	"reflect"
+	"strings"
+	"sync"
 	"testing"
+	"testing/fstest"
 	"time"
 
 	"github.com/nsgo-dev/game/pkg/assets"
@@ -299,4 +304,202 @@ image:
 	if inlineAtlas == nil || inlineAtlas.PageWidth != highActors.PageWidth {
 		t.Fatalf("inline image atlas = %+v, want full-scale JSON (PageWidth %d)", inlineAtlas, highActors.PageWidth)
 	}
+}
+
+func TestAtlasScaleSceneErrorsConcurrencyAndSuffixGuards(t *testing.T) {
+	fullJSON := []byte(`{
+  "frames": {"idle": {"frame": {"x": 0, "y": 0, "w": 16, "h": 16}, "sourceSize": {"w": 16, "h": 16}}},
+  "meta": {"image": "hero.png", "size": {"w": 16, "h": 16}, "scale": "1"}
+}`)
+	halfJSON := []byte(`{
+  "frames": {"idle": {"frame": {"x": 0, "y": 0, "w": 8, "h": 8}, "sourceSize": {"w": 8, "h": 8}}},
+  "meta": {"image": "hero@0.5x.png", "size": {"w": 8, "h": 8}, "scale": "0.5"}
+}`)
+	soloJSON := []byte(`{
+  "frames": {"coin": {"frame": {"x": 0, "y": 0, "w": 16, "h": 16}, "sourceSize": {"w": 16, "h": 16}}},
+  "meta": {"image": "solo.png", "size": {"w": 16, "h": 16}, "scale": "1"}
+}`)
+	sceneYAML := []byte(`version: 2
+name: ScaledScene
+virtualWidth: 320
+virtualHeight: 180
+layers:
+  - name: actors
+    objects:
+      - id: hero
+        sprite: {atlas: sprites/hero, frame: idle}
+      - id: coin
+        sprite: {atlas: sprites/solo, frame: coin}
+`)
+	fsys := fstest.MapFS{
+		"scenes/level.scene.yaml":  {Data: sceneYAML},
+		"sprites/hero.json":        {Data: fullJSON},
+		"sprites/hero.png":         {Data: []byte("png-1x")},
+		"sprites/hero@0.5x.json":   {Data: halfJSON},
+		"sprites/hero@0.5x.png":    {Data: []byte("png-0.5x")},
+		"sprites/solo.json":        {Data: soloJSON},
+		"sprites/solo.png":         {Data: []byte("solo-1x")},
+		"sprites/broken@0.5x.json": {Data: []byte(`{not json`)},
+		"sprites/broken.json":      {Data: fullJSON},
+		"sprites/broken.png":       {Data: []byte("png-1x")},
+		"sprites/broken@0.5x.png":  {Data: []byte("png-0.5x")},
+	}
+
+	var mgr *assets.Manager
+	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
+		mgr = assets.NewManager(cx, assets.WithFS(fsys))
+		mgr.SetAtlasScale(0.5)
+		mgr.Group("scene").AddScene("level", "scenes/level.scene.yaml", nil)
+		// Image already has @2x suffix: must NOT pair actors@0.5x.json with actors@2x.png.
+		mgr.Group("suffixed").AddAtlas("fixed", "asset:sprites/hero.json", core.Src("asset:sprites/hero@2x.png"))
+		// Corrupted @0.5x JSON must propagate parse error instead of silently falling back to 1x.
+		mgr.Group("broken").AddAtlas("broken", "asset:sprites/broken.json", core.Src("asset:sprites/broken.png"))
+		return core.View{}
+	}, func(a *nsgotest.App) {
+		a.ImageSizes = map[string]core.Size{
+			"asset:sprites/hero.png":        {Width: 16, Height: 16},
+			"asset:sprites/hero@0.5x.png":   {Width: 8, Height: 8},
+			"asset:sprites/hero@2x.png":     {Width: 32, Height: 32},
+			"asset:sprites/solo.png":        {Width: 16, Height: 16},
+			"asset:sprites/broken.png":      {Width: 16, Height: 16},
+			"asset:sprites/broken@0.5x.png": {Width: 8, Height: 8},
+		}
+	})
+
+	// 1. AddScene resolves hero@0.5x.json and falls back to solo.json.
+	var sceneErr error
+	app.Post(func() {
+		mgr.LoadGroup("scene", func(err error) { sceneErr = err })
+	})
+	app.WaitUntil(2*time.Second, func() bool { return mgr.Group("scene").Done() })
+	if sceneErr != nil {
+		t.Fatalf("LoadGroup(scene): %v", sceneErr)
+	}
+	var sceneHero, sceneSolo *sprite.Atlas
+	app.Post(func() {
+		sceneHero, _ = mgr.Atlas("sprites/hero")
+		sceneSolo, _ = mgr.Atlas("sprites/solo")
+	})
+	app.Settle()
+	if sceneHero == nil || sceneHero.PageWidth != 8 || !strings.HasSuffix(sceneHero.Image.URI, "hero@0.5x.png") {
+		t.Fatalf("scene hero atlas = %+v, want @0.5x (PageWidth 8)", sceneHero)
+	}
+	if sceneSolo == nil || sceneSolo.PageWidth != 16 || !strings.HasSuffix(sceneSolo.Image.URI, "solo.png") {
+		t.Fatalf("scene solo atlas = %+v, want fallback 1x (PageWidth 16)", sceneSolo)
+	}
+
+	// 2. Already-suffixed image URI stays paired with full JSON.
+	var suffixedErr error
+	app.Post(func() {
+		mgr.LoadGroup("suffixed", func(err error) { suffixedErr = err })
+	})
+	app.WaitUntil(2*time.Second, func() bool { return mgr.Group("suffixed").Done() })
+	if suffixedErr != nil {
+		t.Fatalf("LoadGroup(suffixed): %v", suffixedErr)
+	}
+	var fixedAtlas *sprite.Atlas
+	app.Post(func() { fixedAtlas, _ = mgr.Atlas("fixed") })
+	app.Settle()
+	if fixedAtlas == nil || fixedAtlas.PageWidth != 16 || fixedAtlas.Image.URI != "asset:sprites/hero@2x.png" {
+		t.Fatalf("suffixed atlas = %+v, want 1x JSON with hero@2x.png", fixedAtlas)
+	}
+
+	// 3. Corrupted @0.5x JSON propagates parse error (no silent fallback to 1x).
+	brokenDone := make(chan error, 1)
+	app.Post(func() {
+		mgr.LoadGroup("broken", func(err error) { brokenDone <- err })
+	})
+	app.WaitUntil(2*time.Second, func() bool { return mgr.Group("broken").Err() != nil })
+	var brokenErr error
+	select {
+	case brokenErr = <-brokenDone:
+	case <-time.After(time.Second):
+		t.Fatal("timed out waiting for broken atlas error")
+	}
+	if brokenErr == nil || !strings.Contains(brokenErr.Error(), "broken@0.5x.json") {
+		t.Fatalf("broken atlas err = %v, want error naming broken@0.5x.json", brokenErr)
+	}
+
+	// 4. Non-not-found IO error on @0.5x propagates (no silent fallback), and query strings are preserved.
+	ioErr := errors.New("disk read failed")
+	var (
+		ioMgr *assets.Manager
+		seen  []string
+		mu    sync.Mutex
+	)
+	ioApp := nsgotest.Start(t, func(cx *core.Scope) core.Node {
+		ioMgr = assets.NewManager(cx)
+		ioMgr.SetAtlasScale(0.5)
+		ioMgr.ReadAsset = func(_ context.Context, uri string) ([]byte, error) {
+			mu.Lock()
+			seen = append(seen, uri)
+			mu.Unlock()
+			switch uri {
+			case "https://cdn.example/atlases/hero@0.5x.json?v=1":
+				return nil, ioErr
+			case "https://cdn.example/atlases/fallback@0.5x.json?v=2":
+				return nil, fs.ErrNotExist
+			case "https://cdn.example/atlases/fallback.json?v=2":
+				return fullJSON, nil
+			default:
+				return nil, fs.ErrNotExist
+			}
+		}
+		return core.View{}
+	})
+	errCh := make(chan error, 1)
+	fbCh := make(chan *sprite.Atlas, 1)
+	ioApp.Post(func() {
+		ioMgr.LoadAtlas("https://cdn.example/atlases/hero.json?v=1", core.ImageSource{}, func(_ *sprite.Atlas, err error) {
+			errCh <- err
+		})
+		ioMgr.LoadAtlas("https://cdn.example/atlases/fallback.json?v=2", core.ImageSource{}, func(a *sprite.Atlas, err error) {
+			if err != nil {
+				t.Errorf("fallback LoadAtlas: %v", err)
+			}
+			fbCh <- a
+		})
+	})
+	ioApp.WaitUntil(2*time.Second, func() bool { return len(errCh) == 1 && len(fbCh) == 1 })
+	if gotErr := <-errCh; !errors.Is(gotErr, ioErr) {
+		t.Fatalf("IO error LoadAtlas = %v, want %v", gotErr, ioErr)
+	}
+	if fb := <-fbCh; fb == nil || fb.PageWidth != 16 {
+		t.Fatalf("fallback LoadAtlas = %+v, want PageWidth 16", fb)
+	}
+
+	// 5. Concurrent SetAtlasScale while loading scenes and atlases must be race-free under -race.
+	stop := make(chan struct{})
+	var wg sync.WaitGroup
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		for i := 0; ; i++ {
+			select {
+			case <-stop:
+				return
+			default:
+				if i%2 == 0 {
+					mgr.SetAtlasScale(0.5)
+				} else {
+					mgr.SetAtlasScale(1)
+				}
+			}
+		}
+	}()
+	for range 6 {
+		done := make(chan error, 1)
+		app.Post(func() {
+			mgr.ReleaseGroup("scene")
+			mgr.LoadGroup("scene", func(err error) { done <- err })
+		})
+		app.WaitUntil(2*time.Second, func() bool { return len(done) == 1 })
+		if err := <-done; err != nil {
+			close(stop)
+			wg.Wait()
+			t.Fatalf("concurrent scene LoadGroup: %v", err)
+		}
+	}
+	close(stop)
+	wg.Wait()
 }

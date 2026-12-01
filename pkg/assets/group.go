@@ -55,8 +55,8 @@ type assetSpec struct {
 // release paths so binaries that never call AddScene dead-code-eliminate
 // sceneformat.Build and its transitive 3D, skeletal, and tilemap packages.
 type sceneHook interface {
-	startScene(gen uint64, loadCtx context.Context, readFn func(context.Context, string) ([]byte, error), ratio float32, spec assetSpec)
-	startSceneDep(gen uint64, loadCtx context.Context, readFn func(context.Context, string) ([]byte, error), spec assetSpec)
+	startScene(gen uint64, loadCtx context.Context, readFn func(context.Context, string) ([]byte, error), ratio, atlasScale float32, spec assetSpec)
+	startSceneDep(gen uint64, loadCtx context.Context, readFn func(context.Context, string) ([]byte, error), atlasScale float32, spec assetSpec)
 	onItemComplete(gen uint64)
 	get(name string) (any, bool)
 	sceneLoaded(name string) bool
@@ -730,13 +730,11 @@ func (g *Group) specExpectedBytes(spec assetSpec, ratio, atlasScale float32) (in
 	case kindImage:
 		return imageBytes(spec.img)
 	case kindAtlas:
-		if atlasScale < 1 && canScaleAtlasImage(spec.img) {
-			if variantJSON := scaleAtlasURI(spec.uri, atlasScale); variantJSON != spec.uri {
-				vJSONBytes, hasVJSON := g.m.expectedURIBytes(variantJSON)
-				vImgBytes, hasVImg := imageBytes(scaleAtlasImage(spec.img, atlasScale))
-				if hasVJSON || hasVImg {
-					return vJSONBytes + vImgBytes, true
-				}
+		if variantJSON, variantImg, ok := resolveScaledAtlas(spec.uri, spec.img, atlasScale); ok {
+			vJSONBytes, hasVJSON := g.m.expectedURIBytes(variantJSON)
+			vImgBytes, hasVImg := imageBytes(variantImg)
+			if hasVJSON || hasVImg {
+				return vJSONBytes + vImgBytes, true
 			}
 		}
 		jsonBytes, hasJSON := g.m.expectedURIBytes(spec.uri)
@@ -936,16 +934,16 @@ func (g *Group) pinRemote(ratio, atlasScale float32) {
 			}
 		case kindAtlas:
 			pinnedVariant := false
-			if atlasScale < 1 && canScaleAtlasImage(spec.img) {
-				if variantJSON := scaleAtlasURI(spec.uri, atlasScale); variantJSON != spec.uri && !g.readsFromPack(variantJSON) {
+			if variantJSON, variantImg, ok := resolveScaledAtlas(spec.uri, spec.img, atlasScale); ok {
+				if !g.readsFromPack(variantJSON) {
 					if _, key, ok := g.m.remote.Entry(variantJSON); ok {
 						pinKey(key)
 						pinnedVariant = true
 					}
-					if _, key, ok := g.m.remote.ResolveImageURI(scaleAtlasImage(spec.img, atlasScale), ratio); ok {
-						pinKey(key)
-						pinnedVariant = true
-					}
+				}
+				if _, key, ok := g.m.remote.ResolveImageURI(variantImg, ratio); ok {
+					pinKey(key)
+					pinnedVariant = true
 				}
 			}
 			if !pinnedVariant {
@@ -1022,11 +1020,11 @@ func (g *Group) startSpec(gen uint64, loadCtx context.Context, readFn func(conte
 		}
 	case kindScene:
 		if g.scene != nil {
-			g.scene.startScene(gen, loadCtx, readFn, ratio, spec)
+			g.scene.startScene(gen, loadCtx, readFn, ratio, atlasScale, spec)
 		}
 	case kindSceneDep:
 		if g.scene != nil {
-			g.scene.startSceneDep(gen, loadCtx, readFn, spec)
+			g.scene.startSceneDep(gen, loadCtx, readFn, atlasScale, spec)
 		}
 	}
 }
@@ -1047,16 +1045,10 @@ func (g *Group) readSpecBytes(ctx context.Context, gen uint64, readFn func(conte
 }
 
 func (g *Group) startAtlas(gen uint64, loadCtx context.Context, readFn func(context.Context, string) ([]byte, error), ratio, atlasScale float32, spec assetSpec) {
-	variantJSON := ""
-	if atlasScale < 1 && canScaleAtlasImage(spec.img) {
-		if cand := scaleAtlasURI(spec.uri, atlasScale); cand != spec.uri {
-			variantJSON = cand
-		}
-	}
-	if variantJSON != "" {
+	if variantJSON, variantImg, ok := resolveScaledAtlas(spec.uri, spec.img, atlasScale); ok {
 		go func() {
 			chosenJSON := variantJSON
-			chosenImg := scaleAtlasImage(spec.img, atlasScale)
+			chosenImg := variantImg
 			data, err := g.readSpecBytes(loadCtx, gen, readFn, spec.name, variantJSON, 0)
 			if err != nil {
 				if loadCtx.Err() == nil && isNotFoundError(err) {

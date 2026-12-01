@@ -30,18 +30,26 @@ func (m *Manager) SetAtlasScale(scale float32) {
 	if m == nil {
 		return
 	}
+	var fn func() float32
 	if validReducedAtlasScale(scale) {
-		m.atlasScaleFn = func() float32 { return scale }
-	} else {
-		m.atlasScaleFn = nil
+		fn = func() float32 { return scale }
 	}
+	m.mu.Lock()
+	m.atlasScaleFn = fn
+	m.mu.Unlock()
 }
 
 func (m *Manager) effectiveAtlasScale() float32 {
-	if m == nil || m.atlasScaleFn == nil {
+	if m == nil {
 		return 1
 	}
-	s := m.atlasScaleFn()
+	m.mu.Lock()
+	fn := m.atlasScaleFn
+	m.mu.Unlock()
+	if fn == nil {
+		return 1
+	}
+	s := fn()
 	if validReducedAtlasScale(s) {
 		return s
 	}
@@ -54,6 +62,21 @@ func validReducedAtlasScale(s float32) bool {
 
 func canScaleAtlasImage(img core.ImageSource) bool {
 	return len(img.Data) == 0 && img.Pixels == nil && img.Offscreen == nil
+}
+
+func resolveScaledAtlas(jsonURI string, img core.ImageSource, scale float32) (string, core.ImageSource, bool) {
+	if !validReducedAtlasScale(scale) || !canScaleAtlasImage(img) {
+		return "", core.ImageSource{}, false
+	}
+	variantJSON := scaleAtlasURI(jsonURI, scale)
+	if variantJSON == jsonURI {
+		return "", core.ImageSource{}, false
+	}
+	variantImg := scaleAtlasImage(img, scale)
+	if img.URI != "" && variantImg.URI == img.URI {
+		return "", core.ImageSource{}, false
+	}
+	return variantJSON, variantImg, true
 }
 
 func scaleAtlasURI(uri string, scale float32) string {
@@ -69,13 +92,18 @@ func scaleAtlasURI(uri string, scale float32) string {
 		prefix = "file://"
 		rest = cut
 	}
+	querySuffix := ""
+	if idx := strings.IndexAny(rest, "?#"); idx >= 0 {
+		querySuffix = rest[idx:]
+		rest = rest[:idx]
+	}
 	ext := path.Ext(rest)
 	stem := strings.TrimSuffix(rest, ext)
 	if hasAtlasScaleSuffix(path.Base(stem)) {
 		return uri
 	}
 	suffix := "@" + strconv.FormatFloat(float64(scale), 'f', -1, 32) + "x"
-	return prefix + stem + suffix + ext
+	return prefix + stem + suffix + ext + querySuffix
 }
 
 func scaleAtlasImage(img core.ImageSource, scale float32) core.ImageSource {
@@ -97,5 +125,5 @@ func hasAtlasScaleSuffix(base string) bool {
 		return false
 	}
 	v, err := strconv.ParseFloat(base[at+1:len(base)-1], 32)
-	return err == nil && v > 0
+	return err == nil && !math.IsNaN(v) && !math.IsInf(v, 0) && v > 0
 }

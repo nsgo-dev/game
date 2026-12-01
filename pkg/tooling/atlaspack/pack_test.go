@@ -804,11 +804,75 @@ func TestScaleFactorPacksVariantEqualInPoints(t *testing.T) {
 	}
 
 	// Invalid ScaleFactor values are refused.
-	for _, bad := range []float64{-0.5, 1.5, 2} {
+	for _, bad := range []float64{-0.5, 1.5, 2, math.NaN(), math.Inf(1), math.Inf(-1)} {
 		o := atlaspack.DefaultOptions()
 		o.ScaleFactor = bad
 		if _, err := atlaspack.PackImages(inputs, o); err == nil {
 			t.Errorf("expected error for ScaleFactor %v", bad)
 		}
+	}
+}
+
+func TestScaleFactorEdgeCasesAndPremultipliedDownscale(t *testing.T) {
+	// 1x1 sprite at tiny scale must never produce a 0x0 image or panic.
+	dot := image.NewNRGBA(image.Rect(0, 0, 1, 1))
+	dot.SetNRGBA(0, 0, color.NRGBA{R: 255, G: 128, B: 64, A: 255})
+
+	// 2x2 image with one opaque red pixel next to three transparent black pixels:
+	// premultiplied box downscale at 0.5x must keep pure red RGB (no dark halo) with alpha ~64.
+	edge := image.NewNRGBA(image.Rect(0, 0, 2, 2))
+	edge.SetNRGBA(0, 0, color.NRGBA{R: 255, G: 0, B: 0, A: 255})
+
+	// 10x10 nine-slice sprite with transparent border and 1px inset: even if a tiny scale
+	// rounds the inset down to 0, it must not suddenly be trimmed.
+	nsImg := image.NewNRGBA(image.Rect(0, 0, 10, 10))
+	for y := 3; y < 7; y++ {
+		for x := 3; x < 7; x++ {
+			nsImg.SetNRGBA(x, y, color.NRGBA{R: 100, G: 200, B: 50, A: 255})
+		}
+	}
+
+	opts := atlaspack.DefaultOptions()
+	opts.Name = "tiny"
+	opts.Padding = 0
+	opts.Extrude = 0
+	opts.ScaleFactor = 0.01
+	res, err := atlaspack.PackImages([]atlaspack.Input{{Name: "dot.png", Image: dot}}, opts)
+	if err != nil {
+		t.Fatalf("PackImages(1x1 at 0.01): %v", err)
+	}
+	if len(res.Pages) != 1 || res.Pages[0].Frames[0].Frame.Dx() != 1 || res.Pages[0].Frames[0].Frame.Dy() != 1 {
+		t.Fatalf("1x1 at 0.01 frame = %+v, want 1x1", res.Pages[0].Frames[0])
+	}
+
+	halfOpts := atlaspack.DefaultOptions()
+	halfOpts.Name = "edge"
+	halfOpts.Padding = 0
+	halfOpts.Extrude = 0
+	halfOpts.Trim = false
+	halfOpts.ScaleFactor = 0.5
+	edgeRes, err := atlaspack.PackImages([]atlaspack.Input{{Name: "edge.png", Image: edge}}, halfOpts)
+	if err != nil {
+		t.Fatalf("PackImages(edge 0.5x): %v", err)
+	}
+	px := edgeRes.Pages[0].Image.NRGBAAt(0, 0)
+	if px.R != 255 || px.G != 0 || px.B != 0 || px.A != 64 {
+		t.Fatalf("downscaled edge pixel = %+v, want {255 0 0 64} (no dark halo)", px)
+	}
+
+	nsOpts := atlaspack.DefaultOptions()
+	nsOpts.Name = "ns"
+	nsOpts.Trim = true
+	nsOpts.ScaleFactor = 0.2
+	nsRes, err := atlaspack.PackImages([]atlaspack.Input{{
+		Name:      "panel.png",
+		Image:     nsImg,
+		NineSlice: &atlaspack.NineSlice{Left: 1, Top: 1, Right: 1, Bottom: 1},
+	}}, nsOpts)
+	if err != nil {
+		t.Fatalf("PackImages(nine-slice 0.2x): %v", err)
+	}
+	if nsRes.Pages[0].Frames[0].Trimmed {
+		t.Fatalf("nine-slice sprite was unexpectedly trimmed when tiny scale rounded insets to 0: %+v", nsRes.Pages[0].Frames[0])
 	}
 }

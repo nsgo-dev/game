@@ -339,7 +339,7 @@ func PackImages(inputs []Input, opts Options) (*Result, error) {
 			shapes:    shapes,
 			points:    points,
 		}
-		if cfg.Trim && nineSlice == nil {
+		if cfg.Trim && in.NineSlice == nil {
 			trimRect, hasPixels := trimBounds(img)
 			if !hasPixels {
 				item.trim = image.Rectangle{}

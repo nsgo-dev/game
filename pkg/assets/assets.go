@@ -476,16 +476,10 @@ func (m *Manager) LoadAtlas(jsonURI string, img core.ImageSource, done func(*spr
 	ctx := m.ctx
 	ratio := core.Untracked(m.cx, func() float32 { return m.cx.Env().PixelRatio() })
 	atlasScale := m.effectiveAtlasScale()
-	variantJSON := ""
-	if atlasScale < 1 && canScaleAtlasImage(img) {
-		if cand := scaleAtlasURI(jsonURI, atlasScale); cand != jsonURI {
-			variantJSON = cand
-		}
-	}
-	if variantJSON != "" {
+	if variantJSON, variantImg, ok := resolveScaledAtlas(jsonURI, img, atlasScale); ok {
 		go func() {
 			chosenJSON := variantJSON
-			chosenImg := scaleAtlasImage(img, atlasScale)
+			chosenImg := variantImg
 			data, err := readFn(ctx, variantJSON)
 			if err != nil {
 				if ctx.Err() == nil && isNotFoundError(err) {
