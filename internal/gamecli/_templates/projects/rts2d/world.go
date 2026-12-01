@@ -149,10 +149,11 @@ type world struct {
 	sides  [2]side
 
 	// targets indexes every entity's footprint for nearest-enemy sight checks.
-	// It is rebuilt once per step, on the first query, and keyed by the entity
-	// pointer so moves and removals never leave a stale id.
-	targets     *spatial.Hash[*entity]
-	targetsStep uint64
+	// It is rebuilt lazily per step (and again when a unit spawns), keyed by the
+	// entity pointer so moves and removals never leave a stale id.
+	targets      *spatial.Hash[*entity]
+	targetsStep  uint64
+	targetsCount int
 
 	steps uint64
 	over  bool
@@ -178,8 +179,9 @@ func newWorld(data *gameData) *world {
 		byID:   map[int]*entity{},
 		byBody: map[rts.UnitID]*entity{},
 
-		targets:     spatial.NewHash[*entity](m.CellSize),
-		targetsStep: ^uint64(0),
+		targets:      spatial.NewHash[*entity](m.CellSize),
+		targetsStep:  ^uint64(0),
+		targetsCount: -1,
 	}
 	for row := range m.rows {
 		for col := range m.cols {
@@ -529,13 +531,17 @@ func (w *world) nearestEnemy(e *entity) *entity {
 }
 
 // rebuildTargets indexes every entity's footprint for the nearest-enemy query,
-// once per step. Building it on the first query of the step sees every unit
-// spawned earlier in that step and the crowd positions the step started from.
+// per step. Building it on the first query sees the crowd positions at the
+// start of the step; a later spawn triggers one more rebuild.
 func (w *world) rebuildTargets() {
-	if w.targetsStep == w.steps {
+	// Spawns can happen while the step iterates entities. Rebuild again when
+	// the slice grows so a fighter later in the same step observes a unit
+	// produced earlier in that step, matching the sequential scan semantics.
+	if w.targetsStep == w.steps && w.targetsCount == len(w.ents) {
 		return
 	}
 	w.targetsStep = w.steps
+	w.targetsCount = len(w.ents)
 	w.targets.Clear()
 	for _, e := range w.ents {
 		w.targets.Insert(e, w.entityBounds(e))
