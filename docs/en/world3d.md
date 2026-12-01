@@ -186,9 +186,39 @@ if rebased, shift := origin.Update(playerLocalPos); rebased {
 streamer.Update(origin.LocalToWorld(playerLocalPos))
 ```
 
-## CSG blockout records
+## CSG blockouts (`world3d/csg`)
 
-Scene objects accept a typed `csg` record. A combiner sets `op` (`union`, `intersection` or `subtract`) and combines its children; a primitive sets `shape` (`box`, `sphere`, `cylinder`, `cone`, `capsule` or `plane`) with its `size`, `radius` and `height`, and has no children. `collision: true` asks for a baked collider. Parsing refuses unknown operations and shapes, a combiner without children and non-positive primitive dimensions. The format is text-first and deterministic so a future `world3d/csg` baker can produce meshes and `TriMeshCollider` data without changing the scene.
+`github.com/nsgo-dev/game/pkg/world3d/csg` implements pure-Go BSP constructive solid geometry (`OpUnion`, `OpIntersection`, `OpSubtract`) on closed manifold meshes in `float64`, with T-junction healing for watertight output, per-face material IDs, generated normals and UVs, `physics3d.TriMeshCollider` baking, and deterministic `.glb` export (`EncodeGLB`):
+
+```go
+shell, _ := csg.Box(math3d.Vec3{X: 10, Y: 4, Z: 8})
+hollow, _ := csg.Box(math3d.Vec3{X: 9.6, Y: 3.8, Z: 7.6})
+door, _ := csg.Box(math3d.Vec3{X: 1, Y: 2.2, Z: 1})
+door = door.Transform(math3d.Translate(math3d.Vec3{X: 4.8, Y: -0.8, Z: 0}))
+
+room, err := shell.Subtract(hollow)
+if err == nil {
+	room, err = room.Subtract(door)
+}
+res := room.ToMesh() // render3d.Mesh + per-triangle MaterialIDs + res.SubMeshes()
+collider := room.Collider() // *physics3d.TriMeshCollider
+_, _, _ = err, res, collider
+```
+
+Shape generators include `Box`, `Sphere`, `Cylinder`, `Cone`, `CylinderCone`, `Capsule`, `Torus`, arbitrary meshes (`FromMesh`), and `Polygon` extrusion (`PolygonDepth` along Z, `PolygonSpin` lathe around Y with `SpinDegrees` and `SpinSides`, and `PolygonPath` swept along any `math3d.Curve3D` with `Interval`, `PathRotationPath` / `PathRotationPathFollow` / `PathRotationPolygon`, and `Joined` closed loops).
+
+In scene files, a combiner sets `csg: {op: union|intersection|subtract, collision: true, collisionLayer, collisionMask}` and combines its CSG children (`shape: box|sphere|cylinder|cone|capsule|plane|torus|polygon|mesh`, each with its own `op`, transform and optional `material`):
+
+```yaml
+- id: room
+  csg: {op: union, collision: true}
+  children:
+    - {id: shell, csg: {shape: box, size: [10, 4, 8]}, material: materials/plaster.material.yaml}
+    - {id: hollow, csg: {shape: box, size: [9.6, 3.8, 7.6], op: subtract}}
+    - {id: door, csg: {shape: box, size: [1, 2.2, 1], op: subtract}, x: 4.8, y: -0.8, posZ: 0}
+```
+
+`scenemodel.Build` evaluates each CSG combiner once and caches its mesh by a SHA-256 hash of the document subtree so unchanged CSG is not rebuilt. Setting `collision: true` records a world-space `*physics3d.TriMeshCollider` in `Built.CSGColliders` (register all of them with `Built.AddCSGCollidersToWorld`). `game check` reports a CSG primitive placed outside a combiner with file and line, validates `csg.mesh` files and `csg.path` references to `Path3D` objects, and `go tool game bake csg <scene.yaml> <object>` writes the combined mesh as a `.glb` (preserving materials and `extras.collider` metadata) and replaces the CSG subtree with a `model:` object.
 
 ## Feeding instanced rendering
 

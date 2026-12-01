@@ -17,4 +17,4 @@ Scenes could not author constructive-solid-geometry blockouts or declare whether
 
 ## Consequences
 
-Future CSG mesh and collider bakers can consume scene records without format changes. Boolean geometry, extrusion and bake commands remain follow-up work.
+`pkg/world3d/csg`, `pkg/scenemodel`, `pkg/tooling/assetcheck`, and `game bake csg` now consume these scene records directly (extended with `torus`, `polygon` depth/spin/path extrusion, `mesh`, and collision layer/mask fields) to produce meshes, `TriMeshCollider` instances, and baked `.glb` models; see [2026-12-02-world3d-csg-bsp-1394.md](2026-12-02-world3d-csg-bsp-1394.md).

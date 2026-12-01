@@ -11,6 +11,7 @@ import (
 	"github.com/nsgo-dev/game/pkg/gltf"
 	"github.com/nsgo-dev/game/pkg/importsettings"
 	"github.com/nsgo-dev/game/pkg/math3d"
+	"github.com/nsgo-dev/game/pkg/physics3d"
 	"github.com/nsgo-dev/game/pkg/render3d"
 	"github.com/nsgo-dev/game/pkg/resource"
 	"github.com/nsgo-dev/game/pkg/scene3d"
@@ -98,6 +99,8 @@ type Built struct {
 	Drawables []*Drawable
 	// GridMaps maps each object ID that named ObjectDoc.GridMap to its constructed runtime *world3d.GridMap, for collision queries, raycasting, or custom instancing.
 	GridMaps map[string]*world3d.GridMap
+	// CSGColliders maps each CSG object ID that set collision: true to its world-space static *physics3d.TriMeshCollider.
+	CSGColliders map[string]*physics3d.TriMeshCollider
 	// Occluders are the occluders built from scene objects that set ObjectDoc.Occluder, in document order.
 	Occluders []Occluder
 	// LODHysteresis is the largest non-zero lodHysteresis declared by any model import sidecar in the built scene, or 0 when none sets one.
@@ -141,7 +144,7 @@ func Build(doc *sceneformat.SceneDoc, parent *scene3d.Node, models ModelResolver
 		return nil, err
 	}
 	b := &builder{
-		built:         &Built{Nodes3D: *nodes, GridMaps: make(map[string]*world3d.GridMap), Environment: env},
+		built:         &Built{Nodes3D: *nodes, GridMaps: make(map[string]*world3d.GridMap), CSGColliders: make(map[string]*physics3d.TriMeshCollider), Environment: env},
 		models:        models,
 		docs:          make(map[string]*gltf.Document),
 		gridMaps:      make(map[string]*world3d.GridMapDoc),
@@ -154,11 +157,12 @@ func Build(doc *sceneformat.SceneDoc, parent *scene3d.Node, models ModelResolver
 		textures:      make(map[textureKey]*Texture),
 		fileTexts:     make(map[string]*Texture),
 	}
+	b.initCSGIndex(doc)
 	for li := range doc.Layers {
 		l := &doc.Layers[li]
 		var objErr error
-		sceneformat.WalkObjects(l.Objects, func(o, _ *sceneformat.ObjectDoc) bool {
-			if err := b.object(o, nodes.Objects[o.ID]); err != nil {
+		sceneformat.WalkObjects(l.Objects, func(o, parentObj *sceneformat.ObjectDoc) bool {
+			if err := b.object(o, parentObj, nodes.Objects[o.ID]); err != nil {
 				objErr = fmt.Errorf("scenemodel: layer %q object %q: %w", l.Name, o.ID, err)
 				return false
 			}
@@ -178,6 +182,7 @@ func Build(doc *sceneformat.SceneDoc, parent *scene3d.Node, models ModelResolver
 			return nil, fmt.Errorf("scenemodel: layer %q: %w", ln.Name, err)
 		}
 	}
+	b.finalizeCSGColliders()
 	b.built.Meshes, b.built.Materials = len(b.meshIDs), len(b.matIDs)
 	return b.built, nil
 }
@@ -192,6 +197,8 @@ type meshKey struct {
 	uvFrom int
 	// weights are the morph weights applied, as written, or "".
 	weights string
+	// csgHash identifies a baked CSG submesh by its subtree hash and prim (material ID).
+	csgHash [32]byte
 }
 
 // materialKey identifies a material: a glTF material by document and index (-1 for the glTF default), a material file by path, or the primitives' default.
@@ -224,10 +231,14 @@ type builder struct {
 	fileTexts     map[string]*Texture
 	// shapes caches the geometry of each primitive shape.
 	shapes map[string]render3d.Mesh
+	// path3Ds maps object ID -> ObjectDoc for Path3D objects in the scene.
+	path3Ds map[string]*sceneformat.ObjectDoc
+	// pendingCSGColliders collects CSG meshes needing world-space TriMeshColliders once parented.
+	pendingCSGColliders []pendingCSGCollider
 }
 
 // object gives the object o, built at node n, its geometry, optional occluder, light and 3D camera.
-func (b *builder) object(o *sceneformat.ObjectDoc, n *scene3d.Node) error {
+func (b *builder) object(o, parentObj *sceneformat.ObjectDoc, n *scene3d.Node) error {
 	startDrawables := len(b.built.Drawables)
 	if o.Light != nil {
 		b.built.Lights = append(b.built.Lights, &Light{Node: n, Object: o.ID, Doc: *o.Light.Clone()})
@@ -241,7 +252,14 @@ func (b *builder) object(o *sceneformat.ObjectDoc, n *scene3d.Node) error {
 	if err := b.buildLightProbeGrid(o, n); err != nil {
 		return err
 	}
+	inCSGCombiner := parentObj != nil && parentObj.CSG != nil && parentObj.CSG.Shape == ""
 	switch {
+	case o.CSG != nil:
+		if !inCSGCombiner {
+			if err := b.csgObject(o, n); err != nil {
+				return err
+			}
+		}
 	case o.Mesh != "":
 		mesh, err := b.shape(o.Mesh)
 		if err != nil {

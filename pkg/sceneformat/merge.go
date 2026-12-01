@@ -325,6 +325,9 @@ func mergeScene3DPtr[T any](m *sceneMerger, st *sideTracker, ctx conflictCtx, fi
 		if p, ok := any(out).(Path3DDoc); ok {
 			p.Points = slices.Clone(p.Points)
 			out = any(p).(T)
+		} else if c, ok := any(out).(CSGDoc); ok {
+			c.Points = slices.Clone(c.Points)
+			out = any(c).(T)
 		}
 		return &out
 	}
@@ -1057,7 +1060,7 @@ func (m *sceneMerger) mergeObjectOverrideFields(st *sideTracker, ctx conflictCtx
 		Camera:          m.mergeCamera3D(st, ctx, fn("camera"), b.Camera, o.Camera, t.Camera),
 		ReflectionProbe: m.mergeReflectionProbe(st, ctx, fn("reflectionProbe"), b.ReflectionProbe, o.ReflectionProbe, t.ReflectionProbe),
 		LightProbeGrid:  m.mergeLightProbeGrid(st, ctx, fn("lightProbeGrid"), b.LightProbeGrid, o.LightProbeGrid, t.LightProbeGrid),
-		CSG:             mergePtr(m, st, ctx, fn("csg"), b.CSG, o.CSG, t.CSG),
+		CSG:             mergeScene3DPtr(m, st, ctx, fn("csg"), b.CSG, o.CSG, t.CSG),
 		Sound:           mergePtr(m, st, ctx, fn("sound"), b.Sound, o.Sound, t.Sound),
 		SoundZone:       mergePtr(m, st, ctx, fn("soundZone"), b.SoundZone, o.SoundZone, t.SoundZone),
 		Lightmap:        mergePtr(m, st, ctx, fn("lightmap"), b.Lightmap, o.Lightmap, t.Lightmap),
@@ -2052,7 +2055,7 @@ func (m *sceneMerger) mergeObjectFields(st *sideTracker, ctx conflictCtx, b, o, 
 		Camera:          m.mergeCamera3D(st, ctx, "camera", b.Camera, o.Camera, t.Camera),
 		ReflectionProbe: m.mergeReflectionProbe(st, ctx, "reflectionProbe", b.ReflectionProbe, o.ReflectionProbe, t.ReflectionProbe),
 		LightProbeGrid:  m.mergeLightProbeGrid(st, ctx, "lightProbeGrid", b.LightProbeGrid, o.LightProbeGrid, t.LightProbeGrid),
-		CSG:             mergePtr(m, st, ctx, "csg", b.CSG, o.CSG, t.CSG),
+		CSG:             mergeScene3DPtr(m, st, ctx, "csg", b.CSG, o.CSG, t.CSG),
 		Sound:           mergePtr(m, st, ctx, "sound", b.Sound, o.Sound, t.Sound),
 		SoundZone:       mergePtr(m, st, ctx, "soundZone", b.SoundZone, o.SoundZone, t.SoundZone),
 		Lightmap:        mergePtr(m, st, ctx, "lightmap", b.Lightmap, o.Lightmap, t.Lightmap),
@@ -2568,7 +2571,7 @@ func objectOverrideEqual(a, b ObjectOverride) bool {
 		camera3DEqual(a.Camera, b.Camera) &&
 		reflectionProbeEqual(a.ReflectionProbe, b.ReflectionProbe) &&
 		lightProbeGridEqual(a.LightProbeGrid, b.LightProbeGrid) &&
-		ptrEqual(a.CSG, b.CSG) &&
+		reflect.DeepEqual(a.CSG, b.CSG) &&
 		ptrEqual(a.Sound, b.Sound) &&
 		ptrEqual(a.SoundZone, b.SoundZone) &&
 		ptrEqual(a.Lightmap, b.Lightmap) &&
@@ -2619,7 +2622,7 @@ func objectOwnEqual(a, b *ObjectDoc) bool {
 		camera3DEqual(a.Camera, b.Camera) &&
 		reflectionProbeEqual(a.ReflectionProbe, b.ReflectionProbe) &&
 		lightProbeGridEqual(a.LightProbeGrid, b.LightProbeGrid) &&
-		ptrEqual(a.CSG, b.CSG) &&
+		reflect.DeepEqual(a.CSG, b.CSG) &&
 		ptrEqual(a.Sound, b.Sound) &&
 		ptrEqual(a.SoundZone, b.SoundZone) &&
 		ptrEqual(a.Lightmap, b.Lightmap) &&
@@ -2759,7 +2762,7 @@ func cloneObjectOverride(o ObjectOverride) ObjectOverride {
 		Camera:          o.Camera.Clone(),
 		ReflectionProbe: o.ReflectionProbe.Clone(),
 		LightProbeGrid:  o.LightProbeGrid.Clone(),
-		CSG:             clonePtr(o.CSG),
+		CSG:             cloneScene3D(o.CSG),
 		Sound:           clonePtr(o.Sound),
 		SoundZone:       clonePtr(o.SoundZone),
 		Lightmap:        clonePtr(o.Lightmap),
@@ -2781,6 +2784,9 @@ func cloneScene3D[T any](v *T) *T {
 	if p, ok := any(out).(Path3DDoc); ok {
 		p.Points = slices.Clone(p.Points)
 		out = any(p).(T)
+	} else if c, ok := any(out).(CSGDoc); ok {
+		c.Points = slices.Clone(c.Points)
+		out = any(c).(T)
 	}
 	return &out
 }
@@ -2801,7 +2807,7 @@ func cloneObjectOwn(o *ObjectDoc) *ObjectDoc {
 	cp.Camera = o.Camera.Clone()
 	cp.ReflectionProbe = o.ReflectionProbe.Clone()
 	cp.LightProbeGrid = o.LightProbeGrid.Clone()
-	cp.CSG = clonePtr(o.CSG)
+	cp.CSG = cloneScene3D(o.CSG)
 	cp.Sound = clonePtr(o.Sound)
 	cp.SoundZone = clonePtr(o.SoundZone)
 	cp.Lightmap = clonePtr(o.Lightmap)

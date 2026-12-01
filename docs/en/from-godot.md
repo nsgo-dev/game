@@ -16,7 +16,7 @@ The biggest change is where a game lives. In Godot you assemble scenes in the ed
 | `Node2D` tree, `CanvasLayer` | `scene.Scene` layers in world or screen space | [scene](scene.md) |
 | `VisibleOnScreenNotifier2D`, `VisibleOnScreenEnabler2D` | A scene object's built-in `on_screen` component (`entered`/`exited` events, `pause` list), or `scene.ScreenNotifier` in Go | [scene](scene.md#on-screen-notifiers-in-scene-files) |
 | `Node3D` tree, groups | `scene3d.Node` tree, `FindByTag` | [scene3d](scene3d.md) |
-| `CSGBox3D`, `CSGCombiner3D`, `CSGPolygon3D` | Typed scene `csg` records for future deterministic mesh and collider baking | [World 3D](world3d.md) |
+| `CSGCombiner3D`, `CSGBox3D`, `CSGSphere3D`, `CSGCylinder3D`, `CSGTorus3D`, `CSGPolygon3D`, `CSGMesh3D` | `pkg/world3d/csg` booleans and polygon Depth/Spin/Path extrusion, scene `csg` combiners evaluated and hash-cached by `scenemodel.Build` with `TriMeshCollider` collision and `go tool game bake csg` to `.glb` | [World 3D](world3d.md#csg-blockouts-world3dcsg) |
 | `LightmapGI`, `LightmapGIData` | Scene `lightmap` participation and light `bake` mode fields | [3D rendering](render3d.md) |
 | `Control`, `TextureProgressBar` | [gameui](gameui.md) widgets; `gameui.ImageProgress` fills an under/progress/over image stack directionally or radially | [gameui](gameui.md) |
 | `LineEdit` | `gameui.TextField` (or `text_field` in `*.screen.yaml`) backed by a hidden native NSGo input via `Root.AttachInput`, with IME composition, `MaxLength`, `Filter`, `Secret`, undo, clipboard and `OnScreenKeyboard` | [gameui](gameui.md#text-fields-ime-clipboard-and-on-screen-keyboard) |

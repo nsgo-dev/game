@@ -1,0 +1,252 @@
+package scenemodel_test
+
+import (
+	"image"
+	"testing"
+	"testing/fstest"
+	"time"
+
+	"github.com/nsgo-dev/game/pkg/gametest"
+	"github.com/nsgo-dev/game/pkg/gltf"
+	"github.com/nsgo-dev/game/pkg/math3d"
+	"github.com/nsgo-dev/game/pkg/physics3d"
+	"github.com/nsgo-dev/game/pkg/render3d"
+	"github.com/nsgo-dev/game/pkg/scene3d"
+	"github.com/nsgo-dev/game/pkg/sceneformat"
+	"github.com/nsgo-dev/game/pkg/scenemodel"
+	"github.com/nsgo-dev/nsgo/core"
+	"github.com/nsgo-dev/nsgo/gpu"
+)
+
+const csgRoomSceneYAML = `version: 4
+layers:
+  - name: world
+    objects:
+      - id: room
+        csg:
+          op: union
+          collision: true
+          collisionLayer: 1
+          collisionMask: 3
+        children:
+          - id: shell
+            csg: {shape: box, size: [10, 4, 8]}
+            material: materials/plaster.material.yaml
+          - id: hollow
+            csg: {shape: box, size: [9.6, 3.8, 7.6], op: subtract}
+            material: materials/inner.material.yaml
+          - id: door
+            csg: {shape: box, size: [1, 2.4, 1.6], op: subtract}
+            material: materials/trim.material.yaml
+            x: 4.8
+            y: -0.7
+            posZ: 0
+          - id: window
+            csg: {shape: box, size: [2.2, 1.4, 1.0], op: subtract}
+            material: materials/trim.material.yaml
+            x: 0
+            y: 0.3
+            posZ: 3.9
+      - id: ground
+        csg:
+          op: union
+          collision: true
+        children:
+          - id: slab
+            csg: {shape: box, size: [24, 0.2, 24]}
+            material: materials/plaster.material.yaml
+            y: -2.1
+`
+
+func csgTestAssetsFS() fstest.MapFS {
+	return fstest.MapFS{
+		"materials/plaster.material.yaml": &fstest.MapFile{Data: []byte("type: material\nversion: 1\nname: Plaster\nbaseColor: '#d9d2c5'\nroughness: 0.9\n")},
+		"materials/inner.material.yaml":   &fstest.MapFile{Data: []byte("type: material\nversion: 1\nname: Inner\nbaseColor: '#5c7a99'\nroughness: 0.85\n")},
+		"materials/trim.material.yaml":    &fstest.MapFile{Data: []byte("type: material\nversion: 1\nname: Trim\nbaseColor: '#c96f4b'\nroughness: 0.6\n")},
+	}
+}
+
+func csgTestAssets() *scenemodel.Assets {
+	return scenemodel.NewAssets(csgTestAssetsFS())
+}
+
+func TestCSGRoomBuildColliderAndDoorwayWalkthrough(t *testing.T) {
+	scenemodel.ClearCSGCache()
+	doc, err := sceneformat.Parse([]byte(csgRoomSceneYAML))
+	if err != nil {
+		t.Fatalf("Parse: %v", err)
+	}
+	root := scene3d.NewNode("root")
+	built, err := scenemodel.Build(doc, root, csgTestAssets())
+	if err != nil {
+		t.Fatalf("Build: %v", err)
+	}
+
+	// Only root combiners ("room" and "ground") become drawables; CSG children are consumed.
+	if len(built.Drawables) != 2 {
+		t.Fatalf("Drawables = %d, want 2 (room and ground)", len(built.Drawables))
+	}
+	roomDrawable := built.Drawables[0]
+	if roomDrawable.Object != "room" {
+		t.Fatalf("first drawable = %q, want room", roomDrawable.Object)
+	}
+	// Exterior plaster, interior blue walls, and terracotta door/window trim => 3 parts.
+	if len(roomDrawable.Parts) != 3 {
+		t.Fatalf("room parts = %d, want 3 materials", len(roomDrawable.Parts))
+	}
+
+	// Verify collider generation with Layer and Mask.
+	tm := built.CSGColliders["room"]
+	if tm == nil || len(tm.Triangles) == 0 {
+		t.Fatalf("missing room CSG TriMeshCollider")
+	}
+	if tm.Layer != 1 || tm.Mask != 3 || tm.Tag != "room" {
+		t.Fatalf("room collider metadata = (tag=%q, layer=%d, mask=%d), want (room, 1, 3)", tm.Tag, tm.Layer, tm.Mask)
+	}
+
+	// Register colliders in a physics3d world and walk a CharacterController through the subtracted doorway!
+	w := physics3d.NewWorld()
+	added := built.AddCSGCollidersToWorld(w)
+	if len(added) != 2 {
+		t.Fatalf("AddCSGCollidersToWorld added %d, want 2", len(added))
+	}
+
+	// Walk through doorway at z = 0 from x = 2.0 to outside x >= 6.0.
+	walker := physics3d.NewCharacterController(physics3d.Vec3{X: 2.0, Y: -1.89, Z: 0}, 0.35, 1.8)
+	for range 120 {
+		walker.Move(w, physics3d.Vec3{X: 4.0}, time.Second/60)
+	}
+	if walker.Pos.X < 6.0 {
+		t.Fatalf("character blocked by doorway: pos = %v, want X >= 6.0", walker.Pos)
+	}
+
+	// Walk into solid wall at z = 2.5: must be blocked before x = 4.6.
+	blocked := physics3d.NewCharacterController(physics3d.Vec3{X: 2.0, Y: -1.89, Z: 2.5}, 0.35, 1.8)
+	for range 120 {
+		blocked.Move(w, physics3d.Vec3{X: 4.0}, time.Second/60)
+	}
+	if blocked.Pos.X > 4.6 {
+		t.Fatalf("character passed through solid wall: pos = %v, want X <= 4.6", blocked.Pos)
+	}
+}
+
+func TestCSGRoomGoldenRender(t *testing.T) {
+	doc, err := sceneformat.Parse([]byte(csgRoomSceneYAML))
+	if err != nil {
+		t.Fatalf("Parse: %v", err)
+	}
+	root := scene3d.NewNode("root")
+	built, err := scenemodel.Build(doc, root, csgTestAssets())
+	if err != nil {
+		t.Fatalf("Build: %v", err)
+	}
+
+	sr := gpu.NewSoftwareRenderer(renderWidth, renderHeight, gpu.FormatDepth24Plus)
+	t.Cleanup(sr.Close)
+	dev := sr.Device()
+	r, err := scenemodel.NewRenderer(nil, dev, built, scenemodel.RendererOptions{Label: "csg_room"})
+	if err != nil {
+		t.Fatalf("NewRenderer: %v", err)
+	}
+	t.Cleanup(func() { _ = r.Close() })
+
+	cam := scene3d.NewPerspectiveCamera(math3d.Vec3{X: 9.5, Y: 4.8, Z: 10.5}, math3d.DegToRad(45), float32(renderWidth)/renderHeight, 0.1, 60)
+	cam.LookAt(math3d.Vec3{X: 1.0, Y: -0.2, Z: 0.5}, math3d.Vec3Up())
+
+	lights := render3d.LightRig{
+		Ambient: render3d.AmbientLight{Color: math3d.Vec3{X: 0.3, Y: 0.32, Z: 0.38}, Intensity: 1},
+		Directional: []render3d.DirectionalLight{{
+			Direction: math3d.Vec3{X: -0.6, Y: -0.7, Z: -0.5},
+			Color:     math3d.Vec3{X: 1, Y: 0.96, Z: 0.9},
+			Intensity: 3.0,
+		}},
+	}
+	if _, err := r.Prepare(cam, lights); err != nil {
+		t.Fatalf("Prepare: %v", err)
+	}
+	enc := dev.BeginEncoder()
+	pass := enc.BeginRenderPass(gpu.RenderPassDesc{
+		Label:            "csg_room",
+		ColorAttachments: []gpu.ColorAttachment{{LoadOp: gpu.LoadClear, StoreOp: gpu.StoreStore, ClearColor: core.RGB(clearHex)}},
+		DepthStencil:     &gpu.DepthStencilAttachment{DepthLoadOp: gpu.LoadClear, DepthStoreOp: gpu.StoreDiscard, ClearDepth: 1},
+	})
+	r.Draw(pass)
+	pass.End()
+	dev.Submit(enc.Finish())
+	sr.WaitIdle()
+	if err := sr.LastError(); err != nil {
+		t.Fatalf("software renderer: %v", err)
+	}
+	src := sr.Image()
+	img := image.NewRGBA(src.Bounds())
+	copy(img.Pix, src.Pix)
+	assertReference(t, gametest.GoldenPath("", "csg_room"), img)
+}
+
+func TestCSGPolygonPathTorusMeshAndBake(t *testing.T) {
+	fsys := csgTestAssetsFS()
+	fsys["models/crate.glb"] = &fstest.MapFile{Data: crateGLB(t)}
+	assets := scenemodel.NewAssets(fsys)
+
+	yamlSrc := `version: 4
+layers:
+  - name: world
+    objects:
+      - id: road_path
+        path3d:
+          points:
+            - p: [0, 0, 0]
+              out: [0, 0, -2]
+            - p: [3, 0, -6]
+              in: [-2, 0, 0]
+      - id: complex
+        csg: {op: union, collision: true}
+        children:
+          - id: road
+            csg:
+              shape: polygon
+              points: [[-0.5, 0], [0.5, 0], [0.5, 0.2], [-0.5, 0.2]]
+              mode: path
+              path: road_path
+              interval: 0.5
+              rotation: pathFollow
+            material: materials/plaster.material.yaml
+          - id: ring
+            csg: {shape: torus, radius: 1.5, tubeRadius: 0.3, segments: 16, rings: 8}
+            material: materials/trim.material.yaml
+            y: 1.5
+          - id: crate_cut
+            csg: {shape: mesh, mesh: models/crate.glb, op: union}
+            x: -3
+`
+	doc, err := sceneformat.Parse([]byte(yamlSrc))
+	if err != nil {
+		t.Fatalf("Parse: %v", err)
+	}
+	root := scene3d.NewNode("root")
+	built, err := scenemodel.Build(doc, root, assets)
+	if err != nil {
+		t.Fatalf("Build: %v", err)
+	}
+	if len(built.Drawables) != 1 || len(built.Drawables[0].Parts) < 2 {
+		t.Fatalf("unexpected drawables: %d", len(built.Drawables))
+	}
+	if built.CSGColliders["complex"] == nil || len(built.CSGColliders["complex"].Triangles) == 0 {
+		t.Fatal("expected non-empty TriMeshCollider for complex CSG")
+	}
+
+	glb, tris, err := scenemodel.BakeCSG(doc, "complex", assets)
+	if err != nil {
+		t.Fatalf("BakeCSG: %v", err)
+	}
+	if tris == 0 || len(glb) == 0 {
+		t.Fatalf("BakeCSG returned empty output: tris=%d bytes=%d", tris, len(glb))
+	}
+	loaded, err := gltf.Load(glb, nil)
+	if err != nil {
+		t.Fatalf("gltf.Load baked CSG: %v", err)
+	}
+	if len(loaded.Meshes) != 1 || len(loaded.Meshes[0].Primitives) < 2 {
+		t.Fatalf("baked GLB meshes = %d primitives = %d", len(loaded.Meshes), len(loaded.Meshes[0].Primitives))
+	}
+}

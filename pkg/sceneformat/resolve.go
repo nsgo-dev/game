@@ -465,7 +465,9 @@ func (ov *ObjectOverride) applyTo(o *ObjectDoc) {
 	if ov.LightProbeGrid != nil {
 		o.LightProbeGrid = ov.LightProbeGrid.Clone()
 	}
-	setPointer(&o.CSG, ov.CSG)
+	if ov.CSG != nil {
+		o.CSG = cloneScene3D(ov.CSG)
+	}
 	setPointer(&o.Sound, ov.Sound)
 	setPointer(&o.SoundZone, ov.SoundZone)
 	setPointer(&o.Lightmap, ov.Lightmap)
@@ -665,7 +667,7 @@ func cloneObjectFields(o *ObjectDoc) ObjectDoc {
 	out.Camera = o.Camera.Clone()
 	out.ReflectionProbe = o.ReflectionProbe.Clone()
 	out.LightProbeGrid = o.LightProbeGrid.Clone()
-	out.CSG = clonePtr(o.CSG)
+	out.CSG = cloneScene3D(o.CSG)
 	out.Sound = clonePtr(o.Sound)
 	out.SoundZone = clonePtr(o.SoundZone)
 	out.Lightmap = clonePtr(o.Lightmap)
@@ -722,7 +724,7 @@ func cloneOverrides(ovs map[string]ObjectOverride) map[string]ObjectOverride {
 		c.Camera = ov.Camera.Clone()
 		c.ReflectionProbe = ov.ReflectionProbe.Clone()
 		c.LightProbeGrid = ov.LightProbeGrid.Clone()
-		c.CSG = clonePtr(ov.CSG)
+		c.CSG = cloneScene3D(ov.CSG)
 		c.Sound = clonePtr(ov.Sound)
 		c.SoundZone = clonePtr(ov.SoundZone)
 		c.Lightmap = clonePtr(ov.Lightmap)

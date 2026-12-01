@@ -439,20 +439,50 @@ func (t *TilemapDoc) TileLayer(name string) *TileLayerDoc {
 	return nil
 }
 
-// CSGDoc describes one constructive-solid-geometry node or primitive (ObjectDoc.CSG). A combiner sets Op and no Shape and combines its children; a primitive sets Shape and has no children. The scene format records it for a future CSG baker; nothing builds meshes from it yet.
+// CSGDoc describes one constructive-solid-geometry node or primitive (ObjectDoc.CSG). A combiner sets Op and no Shape and combines its children; a primitive sets Shape and has no children. Package scenemodel evaluates CSG subtrees with pkg/world3d/csg into meshes and optional physics3d.TriMeshCollider colliders.
 type CSGDoc struct {
-	// Op is how this node combines with the nodes before it: "union", "intersection" or "subtract". Required on a combiner, optional on a primitive.
+	// Op is how this node combines with the nodes before it: "union", "intersection" or "subtract". Required on a combiner, optional on a primitive (defaults to "union").
 	Op string `yaml:"op,omitempty" schema:"enum=union|intersection|subtract"`
-	// Shape is the primitive's shape: "box", "sphere", "cylinder", "cone", "capsule" or "plane"; empty makes the node a combiner.
-	Shape string `yaml:"shape,omitempty" schema:"enum=box|sphere|cylinder|cone|capsule|plane"`
+	// Shape is the primitive's shape: "box", "sphere", "cylinder", "cone", "capsule", "plane", "torus", "polygon" or "mesh"; empty makes the node a combiner.
+	Shape string `yaml:"shape,omitempty" schema:"enum=box|sphere|cylinder|cone|capsule|plane|torus|polygon|mesh"`
 	// Size is a box's or plane's width, height and depth; each must be positive for those shapes and finite and non-negative otherwise.
 	Size [3]float32 `yaml:"size,omitempty"`
-	// Radius is a sphere's, cylinder's, cone's or capsule's radius; must be positive for those shapes.
+	// Radius is a sphere's, cylinder's, cone's, capsule's or torus's (major) radius; must be positive for those shapes.
 	Radius float32 `yaml:"radius,omitempty" schema:"minimum=0"`
+	// TubeRadius is a torus's minor (tube) radius; must be positive and smaller than Radius for a torus.
+	TubeRadius float32 `yaml:"tubeRadius,omitempty" schema:"minimum=0"`
 	// Height is a cylinder's, cone's or capsule's height; must be positive for those shapes.
 	Height float32 `yaml:"height,omitempty" schema:"minimum=0"`
-	// Collision asks the baker to generate a collider for the combined geometry.
+	// Segments is the optional radial tessellation count for round shapes; 0 uses the shape default.
+	Segments int `yaml:"segments,omitempty" schema:"minimum=0"`
+	// Rings is the optional ring count for sphere, capsule or torus shapes; 0 uses the shape default.
+	Rings int `yaml:"rings,omitempty" schema:"minimum=0"`
+	// Points are the 2D XY cross-section vertices for a "polygon" shape; at least three finite points.
+	Points [][2]float32 `yaml:"points,omitempty"`
+	// Mode selects how a "polygon" shape is extruded: "depth" (default), "spin" or "path".
+	Mode string `yaml:"mode,omitempty" schema:"enum=depth|spin|path"`
+	// Depth is the Z extrusion distance for a "polygon" shape in "depth" mode.
+	Depth float32 `yaml:"depth,omitempty" schema:"minimum=0"`
+	// SpinDegrees is the revolution angle in degrees for a "polygon" shape in "spin" mode, in (0, 360]; 0 defaults to 360.
+	SpinDegrees float32 `yaml:"spinDegrees,omitempty" schema:"minimum=0,maximum=360"`
+	// SpinSides is the angular step count for a "polygon" shape in "spin" mode; 0 uses the default.
+	SpinSides int `yaml:"spinSides,omitempty" schema:"minimum=0"`
+	// Path names a Path3D object ID in the scene for a "polygon" shape in "path" mode.
+	Path string `yaml:"path,omitempty"`
+	// Interval is the arc-length step between cross-sections for a "polygon" shape in "path" mode; 0 picks a default.
+	Interval float32 `yaml:"interval,omitempty" schema:"minimum=0"`
+	// Rotation controls cross-section orientation along Path for a "polygon" shape in "path" mode: "polygon", "path" (default) or "pathFollow".
+	Rotation string `yaml:"rotation,omitempty" schema:"enum=polygon|path|pathFollow"`
+	// Joined closes a "polygon" path sweep seamlessly back to its first cross-section without end caps.
+	Joined bool `yaml:"joined,omitempty"`
+	// Mesh is the slash-separated project-relative path to a .gltf or .glb model for a "mesh" shape.
+	Mesh string `yaml:"mesh,omitempty"`
+	// Collision asks the scene builder to generate a physics3d.TriMeshCollider for the combined geometry.
 	Collision bool `yaml:"collision,omitempty"`
+	// CollisionLayer is the optional physics layer bitmask for the generated collider; 0 uses the default layer.
+	CollisionLayer uint32 `yaml:"collisionLayer,omitempty"`
+	// CollisionMask is the optional physics collision mask for the generated collider; 0 uses the default mask.
+	CollisionMask uint32 `yaml:"collisionMask,omitempty"`
 }
 
 // SoundEmitterDoc places a looping or one-shot sound resource in a scene.
@@ -1693,32 +1723,93 @@ func validateCSG(p []string, where string, o *ObjectDoc) error {
 	if c.Op != "" && c.Op != "union" && c.Op != "intersection" && c.Op != "subtract" {
 		return fieldErr(at(p, "csg", "op"), "sceneformat: %s CSG op %q must be union, intersection or subtract", where, c.Op)
 	}
+	if c.Mode != "" && c.Mode != "depth" && c.Mode != "spin" && c.Mode != "path" {
+		return fieldErr(at(p, "csg", "mode"), "sceneformat: %s CSG polygon mode %q must be depth, spin or path", where, c.Mode)
+	}
+	if c.Rotation != "" && c.Rotation != "polygon" && c.Rotation != "path" && c.Rotation != "pathFollow" {
+		return fieldErr(at(p, "csg", "rotation"), "sceneformat: %s CSG polygon rotation %q must be polygon, path or pathFollow", where, c.Rotation)
+	}
+	for _, item := range []struct {
+		path  []string
+		name  string
+		value float32
+	}{
+		{[]string{"radius"}, "radius", c.Radius},
+		{[]string{"tubeRadius"}, "tubeRadius", c.TubeRadius},
+		{[]string{"height"}, "height", c.Height},
+		{[]string{"depth"}, "depth", c.Depth},
+		{[]string{"spinDegrees"}, "spinDegrees", c.SpinDegrees},
+		{[]string{"interval"}, "interval", c.Interval},
+		{[]string{"size", "0"}, "size[0]", c.Size[0]},
+		{[]string{"size", "1"}, "size[1]", c.Size[1]},
+		{[]string{"size", "2"}, "size[2]", c.Size[2]},
+	} {
+		if !isFinite(item.value) || item.value < 0 {
+			return fieldErr(at(at(p, "csg"), item.path...), "sceneformat: %s CSG %s must be finite and non-negative", where, item.name)
+		}
+	}
+	if c.SpinDegrees > 360 {
+		return fieldErr(at(p, "csg", "spinDegrees"), "sceneformat: %s CSG spinDegrees %v must be at most 360", where, c.SpinDegrees)
+	}
+	if c.Segments < 0 {
+		return fieldErr(at(p, "csg", "segments"), "sceneformat: %s CSG segments %d must be non-negative", where, c.Segments)
+	}
+	if c.Rings < 0 {
+		return fieldErr(at(p, "csg", "rings"), "sceneformat: %s CSG rings %d must be non-negative", where, c.Rings)
+	}
+	if c.SpinSides < 0 {
+		return fieldErr(at(p, "csg", "spinSides"), "sceneformat: %s CSG spinSides %d must be non-negative", where, c.SpinSides)
+	}
+	for i, pt := range c.Points {
+		if !isFinite(pt[0]) || !isFinite(pt[1]) {
+			return fieldErr(at(p, "csg", "points", strconv.Itoa(i)), "sceneformat: %s CSG points[%d] must be finite", where, i)
+		}
+	}
 	if c.Shape == "" {
 		if c.Op == "" {
 			return fieldErr(at(p, "csg", "op"), "sceneformat: %s CSG combiners require an op", where)
 		}
 		return nil
 	}
-	if c.Shape != "box" && c.Shape != "sphere" && c.Shape != "cylinder" && c.Shape != "cone" && c.Shape != "capsule" && c.Shape != "plane" {
-		return fieldErr(at(p, "csg", "shape"), "sceneformat: %s CSG shape %q is unsupported", where, c.Shape)
-	}
-	for _, item := range []struct {
-		path  []string
-		name  string
-		value float32
-	}{{[]string{"radius"}, "radius", c.Radius}, {[]string{"height"}, "height", c.Height}, {[]string{"size", "0"}, "size[0]", c.Size[0]}, {[]string{"size", "1"}, "size[1]", c.Size[1]}, {[]string{"size", "2"}, "size[2]", c.Size[2]}} {
-		if !isFinite(item.value) || item.value < 0 {
-			return fieldErr(at(at(p, "csg"), item.path...), "sceneformat: %s CSG %s must be finite and non-negative", where, item.name)
-		}
-	}
-	if c.Shape == "box" || c.Shape == "plane" {
+	switch c.Shape {
+	case "box", "plane":
 		if c.Size[0] <= 0 || c.Size[1] <= 0 || c.Size[2] <= 0 {
 			return fieldErr(at(p, "csg", "size"), "sceneformat: %s CSG %s size components must be positive", where, c.Shape)
 		}
-	} else if c.Shape == "sphere" && c.Radius <= 0 {
-		return fieldErr(at(p, "csg", "radius"), "sceneformat: %s CSG sphere requires a positive radius", where)
-	} else if c.Shape != "sphere" && (c.Radius <= 0 || c.Height <= 0) {
-		return fieldErr(at(p, "csg"), "sceneformat: %s CSG %s requires positive radius and height", where, c.Shape)
+	case "sphere":
+		if c.Radius <= 0 {
+			return fieldErr(at(p, "csg", "radius"), "sceneformat: %s CSG sphere requires a positive radius", where)
+		}
+	case "cylinder", "cone", "capsule":
+		if c.Radius <= 0 || c.Height <= 0 {
+			return fieldErr(at(p, "csg"), "sceneformat: %s CSG %s requires positive radius and height", where, c.Shape)
+		}
+	case "torus":
+		if c.Radius <= 0 || c.TubeRadius <= 0 || c.TubeRadius >= c.Radius {
+			return fieldErr(at(p, "csg"), "sceneformat: %s CSG torus requires 0 < tubeRadius < radius", where)
+		}
+	case "polygon":
+		if len(c.Points) < 3 {
+			return fieldErr(at(p, "csg", "points"), "sceneformat: %s CSG polygon requires at least 3 points", where)
+		}
+		switch c.Mode {
+		case "", "depth":
+			if c.Depth <= 0 {
+				return fieldErr(at(p, "csg", "depth"), "sceneformat: %s CSG polygon depth mode requires positive depth", where)
+			}
+		case "spin":
+			// SpinDegrees == 0 defaults to 360; already verified <= 360 and non-negative.
+		case "path":
+			if c.Path == "" {
+				return fieldErr(at(p, "csg", "path"), "sceneformat: %s CSG polygon path mode requires a path object ID", where)
+			}
+		}
+	case "mesh":
+		if c.Mesh == "" || !validFilePath(c.Mesh) {
+			return fieldErr(at(p, "csg", "mesh"), "sceneformat: %s CSG mesh %q must be a project-relative path", where, c.Mesh)
+		}
+	default:
+		return fieldErr(at(p, "csg", "shape"), "sceneformat: %s CSG shape %q is unsupported", where, c.Shape)
 	}
 	return nil
 }

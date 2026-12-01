@@ -186,9 +186,39 @@ if rebased, shift := origin.Update(playerLocalPos); rebased {
 streamer.Update(origin.LocalToWorld(playerLocalPos))
 ```
 
-## CSG 灰盒记录
+## CSG 灰盒建模（`world3d/csg`）
 
-场景对象支持类型化的 `csg` 记录。组合节点设置 `op`（`union`、`intersection` 或 `subtract`）并组合其子对象；基本形状设置 `shape`（`box`、`sphere`、`cylinder`、`cone`、`capsule` 或 `plane`）及其 `size`、`radius` 与 `height`，且不能有子对象。`collision: true` 表示需要烘焙碰撞体。解析时会拒绝未知的操作与形状、没有子对象的组合节点以及非正的基本形状尺寸。该格式保持文本化和确定性，未来 `world3d/csg` 烘焙器可直接生成网格与 `TriMeshCollider` 数据。
+`github.com/nsgo-dev/game/pkg/world3d/csg` 提供纯 Go 实现的 `float64` BSP 构造实体几何布尔运算（`OpUnion`、`OpIntersection`、`OpSubtract`），通过 T 型接点修复保证封闭流形输出，保留逐面材质 ID、法线与 UV，并支持生成 `physics3d.TriMeshCollider` 以及确定性 `.glb` 导出（`EncodeGLB`）：
+
+```go
+shell, _ := csg.Box(math3d.Vec3{X: 10, Y: 4, Z: 8})
+hollow, _ := csg.Box(math3d.Vec3{X: 9.6, Y: 3.8, Z: 7.6})
+door, _ := csg.Box(math3d.Vec3{X: 1, Y: 2.2, Z: 1})
+door = door.Transform(math3d.Translate(math3d.Vec3{X: 4.8, Y: -0.8, Z: 0}))
+
+room, err := shell.Subtract(hollow)
+if err == nil {
+	room, err = room.Subtract(door)
+}
+res := room.ToMesh() // render3d.Mesh + 逐三角形 MaterialIDs + res.SubMeshes()
+collider := room.Collider() // *physics3d.TriMeshCollider
+_, _, _ = err, res, collider
+```
+
+内置形状生成器包含 `Box`、`Sphere`、`Cylinder`、`Cone`、`CylinderCone`、`Capsule`、`Torus`、任意网格（`FromMesh`），以及 `Polygon` 挤出（沿 Z 轴的 `PolygonDepth`、绕 Y 轴旋转的 `PolygonSpin` 及其 `SpinDegrees`/`SpinSides`、沿任意 `math3d.Curve3D` 扫掠的 `PolygonPath` 及其 `Interval`、`PathRotationPath`/`PathRotationPathFollow`/`PathRotationPolygon` 与封闭首尾的 `Joined`）。
+
+在场景文件中，组合节点设置 `csg: {op: union|intersection|subtract, collision: true, collisionLayer, collisionMask}` 并组合其 CSG 子对象（`shape: box|sphere|cylinder|cone|capsule|plane|torus|polygon|mesh`，可各自指定 `op`、变换和 `material`）：
+
+```yaml
+- id: room
+  csg: {op: union, collision: true}
+  children:
+    - {id: shell, csg: {shape: box, size: [10, 4, 8]}, material: materials/plaster.material.yaml}
+    - {id: hollow, csg: {shape: box, size: [9.6, 3.8, 7.6], op: subtract}}
+    - {id: door, csg: {shape: box, size: [1, 2.2, 1], op: subtract}, x: 4.8, y: -0.8, posZ: 0}
+```
+
+`scenemodel.Build` 会按文档子树的 SHA-256 哈希缓存 CSG 结果，避免重复构建未改动的灰盒。设置 `collision: true` 会在 `Built.CSGColliders` 中生成世界空间 `*physics3d.TriMeshCollider`（可用 `Built.AddCSGCollidersToWorld` 批量注册到物理世界）。`game check` 会按文件和行号报告放在组合节点之外的 CSG 形状，并校验 `csg.mesh` 模型路径与 `csg.path` 指向的 `Path3D` 对象；`go tool game bake csg <scene.yaml> <object>` 将组合结果烘焙为 `.glb`（保留材质与 `extras.collider` 碰撞元数据），并把场景中的 CSG 子树替换为 `model:` 对象。
 
 ## 为实例化渲染提供数据
 

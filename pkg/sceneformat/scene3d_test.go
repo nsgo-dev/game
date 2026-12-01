@@ -477,7 +477,17 @@ func TestCSGAndDecalRecordsRefuseUnknownValues(t *testing.T) {
 	for name, body := range map[string]string{
 		"duplicate collision field": "csg: {shape: box, size: [1, 1, 1], useCollision: true}",
 		"subtraction spelling":      "csg: {op: subtraction, shape: box, size: [1, 1, 1]}",
-		"unknown shape":             "csg: {shape: torus, radius: 1, height: 1}",
+		"unknown shape":             "csg: {shape: prism, radius: 1, height: 1}",
+		"torus without tubeRadius":  "csg: {shape: torus, radius: 1}",
+		"torus tube >= radius":      "csg: {shape: torus, radius: 1, tubeRadius: 1}",
+		"polygon too few points":    "csg: {shape: polygon, points: [[0, 0], [1, 0]], depth: 1}",
+		"polygon depth missing":     "csg: {shape: polygon, points: [[0, 0], [1, 0], [0, 1]]}",
+		"polygon spin > 360":        "csg: {shape: polygon, points: [[1, 0], [2, 0], [1, 1]], mode: spin, spinDegrees: 361}",
+		"polygon path missing":      "csg: {shape: polygon, points: [[0, 0], [1, 0], [0, 1]], mode: path}",
+		"polygon unknown mode":      "csg: {shape: polygon, points: [[0, 0], [1, 0], [0, 1]], mode: loft}",
+		"polygon unknown rotation":  "csg: {shape: polygon, points: [[0, 0], [1, 0], [0, 1]], mode: path, path: p, rotation: tilt}",
+		"mesh missing path":         "csg: {shape: mesh}",
+		"mesh bad path":             "csg: {shape: mesh, mesh: ../escape.glb}",
 		"combiner without children": "csg: {op: union}",
 		"negative decal layers":     "decal: {texture: decals/a.png, layers: -1}",
 	} {
@@ -490,5 +500,86 @@ func TestCSGAndDecalRecordsRefuseUnknownValues(t *testing.T) {
 	}
 	if _, err := sceneformat.Parse([]byte("version: 4\nlayers: [{name: world, objects: [{id: room, csg: {op: subtract, collision: true}, children: [{id: hole, csg: {shape: sphere, radius: 2}}]}]}]\n")); err != nil {
 		t.Fatalf("valid CSG subtraction refused: %v", err)
+	}
+}
+
+func TestCSGExtendedShapesAndSchema(t *testing.T) {
+	raw := []byte(`version: 4
+layers:
+  - name: world
+    objects:
+      - id: road_curve
+        path3d:
+          closed: false
+          points:
+            - p: [0, 0, 0]
+            - p: [0, 0, -10]
+      - id: blockout
+        csg:
+          op: union
+          collision: true
+          collisionLayer: 2
+          collisionMask: 5
+        children:
+          - id: ring
+            csg:
+              shape: torus
+              radius: 2
+              tubeRadius: 0.4
+              segments: 24
+              rings: 12
+          - id: wall_poly
+            csg:
+              shape: polygon
+              points: [[0, 0], [2, 0], [2, 1], [0, 1]]
+              mode: depth
+              depth: 0.5
+          - id: lathe
+            csg:
+              shape: polygon
+              points: [[1, 0], [2, 0], [2, 1], [1, 1]]
+              mode: spin
+              spinDegrees: 180
+              spinSides: 12
+          - id: road
+            csg:
+              shape: polygon
+              points: [[-1, 0], [1, 0], [1, 0.2], [-1, 0.2]]
+              mode: path
+              path: road_curve
+              interval: 0.5
+              rotation: pathFollow
+              joined: false
+          - id: prop
+            csg:
+              op: subtract
+              shape: mesh
+              mesh: models/arch.glb
+`)
+	doc, err := sceneformat.Parse(raw)
+	if err != nil {
+		t.Fatalf("Parse extended CSG scene: %v", err)
+	}
+	encoded, err := sceneformat.Encode(doc)
+	if err != nil {
+		t.Fatalf("Encode: %v", err)
+	}
+	doc2, err := sceneformat.Parse(encoded)
+	if err != nil {
+		t.Fatalf("re-Parse: %v", err)
+	}
+	encoded2, err := sceneformat.Encode(doc2)
+	if err != nil {
+		t.Fatalf("re-Encode: %v", err)
+	}
+	if string(encoded) != string(encoded2) {
+		t.Fatalf("CSG encode not lossless/deterministic:\n---1---\n%s\n---2---\n%s", encoded, encoded2)
+	}
+	schema, err := sceneformat.SceneSchema(nil)
+	if err != nil {
+		t.Fatalf("SceneSchema: %v", err)
+	}
+	if err := schema.ValidateYAML(encoded); err != nil {
+		t.Fatalf("SceneSchema rejected encoded CSG YAML: %v", err)
 	}
 }

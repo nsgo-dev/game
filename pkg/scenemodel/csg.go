@@ -1,0 +1,764 @@
+package scenemodel
+
+import (
+	"crypto/sha256"
+	"encoding/binary"
+	"errors"
+	"fmt"
+	"maps"
+	"math"
+	"slices"
+	"sync"
+
+	"github.com/nsgo-dev/game/pkg/gltf"
+	"github.com/nsgo-dev/game/pkg/importsettings"
+	"github.com/nsgo-dev/game/pkg/math3d"
+	"github.com/nsgo-dev/game/pkg/physics3d"
+	"github.com/nsgo-dev/game/pkg/render3d"
+	"github.com/nsgo-dev/game/pkg/scene3d"
+	"github.com/nsgo-dev/game/pkg/sceneformat"
+	"github.com/nsgo-dev/game/pkg/world3d"
+	"github.com/nsgo-dev/game/pkg/world3d/csg"
+)
+
+const maxCSGCacheEntries = 128
+
+type csgCacheEntry struct {
+	result    csg.Result
+	submeshes []csg.SubMesh
+	materials []string
+}
+
+var csgCache = struct {
+	mu      sync.RWMutex
+	entries map[[32]byte]csgCacheEntry
+	hits    uint64
+	misses  uint64
+}{
+	entries: make(map[[32]byte]csgCacheEntry),
+}
+
+// ClearCSGCache removes all cached CSG evaluation results.
+func ClearCSGCache() {
+	csgCache.mu.Lock()
+	defer csgCache.mu.Unlock()
+	clear(csgCache.entries)
+	csgCache.hits = 0
+	csgCache.misses = 0
+}
+
+// csgCacheStats returns cumulative cache hits and misses for tests.
+func csgCacheStats() (hits, misses uint64) {
+	csgCache.mu.RLock()
+	defer csgCache.mu.RUnlock()
+	return csgCache.hits, csgCache.misses
+}
+
+type pendingCSGCollider struct {
+	id    string
+	node  *scene3d.Node
+	mesh  render3d.Mesh
+	layer uint32
+	mask  uint32
+}
+
+// AddCSGCollidersToWorld registers every CSG TriMeshCollider built in b with w
+// in deterministic object-ID order and returns the added colliders.
+func (b *Built) AddCSGCollidersToWorld(w *physics3d.World) []*physics3d.TriMeshCollider {
+	if b == nil || w == nil || len(b.CSGColliders) == 0 {
+		return nil
+	}
+	ids := slices.Sorted(maps.Keys(b.CSGColliders))
+	added := make([]*physics3d.TriMeshCollider, 0, len(ids))
+	for _, id := range ids {
+		tm := b.CSGColliders[id]
+		if tm == nil {
+			continue
+		}
+		w.AddTriMesh(tm)
+		added = append(added, tm)
+	}
+	return added
+}
+
+// initCSGIndex collects every Path3D object in doc so polygon path extrusions
+// can resolve their target Path3D by object ID.
+func (b *builder) initCSGIndex(doc *sceneformat.SceneDoc) {
+	b.path3Ds = make(map[string]*sceneformat.ObjectDoc)
+	for li := range doc.Layers {
+		sceneformat.WalkObjects(doc.Layers[li].Objects, func(o, _ *sceneformat.ObjectDoc) bool {
+			if o.Path3D != nil {
+				b.path3Ds[o.ID] = o
+			}
+			return true
+		})
+	}
+}
+
+// finalizeCSGColliders builds world-space physics3d.TriMeshCollider entries
+// once all scene nodes have been attached under the caller's parent node.
+func (b *builder) finalizeCSGColliders() {
+	if len(b.pendingCSGColliders) == 0 {
+		return
+	}
+	if b.built.CSGColliders == nil {
+		b.built.CSGColliders = make(map[string]*physics3d.TriMeshCollider, len(b.pendingCSGColliders))
+	}
+	for _, p := range b.pendingCSGColliders {
+		tm := csg.ColliderFromMesh(p.mesh, p.node.WorldTransform().ToMat4())
+		tm.Tag = p.id
+		tm.Layer = physics3d.LayerMask(p.layer)
+		tm.Mask = physics3d.LayerMask(p.mask)
+		b.built.CSGColliders[p.id] = tm
+	}
+}
+
+// csgObject evaluates a root CSG object (combiner or standalone primitive) at
+// node n, attaches its per-material Parts, and queues a TriMeshCollider when
+// collision: true is set.
+func (b *builder) csgObject(o *sceneformat.ObjectDoc, n *scene3d.Node) error {
+	key, entry, err := b.evaluateCSG(o, n)
+	if err != nil {
+		return err
+	}
+	if len(entry.submeshes) > 0 {
+		parts := make([]Part, 0, len(entry.submeshes))
+		for _, sm := range entry.submeshes {
+			matPath := ""
+			if sm.MaterialID >= 0 && sm.MaterialID < len(entry.materials) {
+				matPath = entry.materials[sm.MaterialID]
+			}
+			mat, matID, err := b.primitiveMaterial(matPath)
+			if err != nil {
+				return err
+			}
+			parts = append(parts, Part{
+				Mesh:       sm.Mesh,
+				MeshID:     b.meshID(meshKey{csgHash: key, prim: sm.MaterialID, uvFrom: -1}),
+				Material:   mat,
+				MaterialID: matID,
+			})
+		}
+		b.attach(o.ID, n, parts)
+	}
+	if o.CSG.Collision && len(entry.result.Mesh.Indices) > 0 {
+		b.pendingCSGColliders = append(b.pendingCSGColliders, pendingCSGCollider{
+			id:    o.ID,
+			node:  n,
+			mesh:  entry.result.Mesh,
+			layer: o.CSG.CollisionLayer,
+			mask:  o.CSG.CollisionMask,
+		})
+	}
+	return nil
+}
+
+// csgEvalPrep holds pre-resolved external dependencies (curves and meshes) and
+// the deterministic material table collected before hashing and evaluating a
+// CSG subtree.
+type csgEvalPrep struct {
+	matIDs    map[string]int
+	materials []string
+	curves    map[string]*bezierPath3D
+	meshes    map[string]render3d.Mesh
+}
+
+func (p *csgEvalPrep) materialID(path string) int {
+	if id, ok := p.matIDs[path]; ok {
+		return id
+	}
+	id := len(p.materials)
+	p.matIDs[path] = id
+	p.materials = append(p.materials, path)
+	return id
+}
+
+func (b *builder) evaluateCSG(o *sceneformat.ObjectDoc, n *scene3d.Node) ([32]byte, csgCacheEntry, error) {
+	prep := &csgEvalPrep{
+		matIDs: make(map[string]int),
+		curves: make(map[string]*bezierPath3D),
+		meshes: make(map[string]render3d.Mesh),
+	}
+	h := sha256.New()
+	if err := b.hashCSGSubtree(h, o, n, "", prep); err != nil {
+		return [32]byte{}, csgCacheEntry{}, err
+	}
+	var key [32]byte
+	copy(key[:], h.Sum(nil))
+
+	csgCache.mu.RLock()
+	cached, ok := csgCache.entries[key]
+	csgCache.mu.RUnlock()
+	if ok {
+		csgCache.mu.Lock()
+		csgCache.hits++
+		csgCache.mu.Unlock()
+		return key, cached, nil
+	}
+
+	solid, err := b.evalCSGNode(o, "", prep)
+	if err != nil {
+		return [32]byte{}, csgCacheEntry{}, err
+	}
+	res := solid.ToMesh()
+	entry := csgCacheEntry{
+		result:    res,
+		submeshes: res.SubMeshes(),
+		materials: prep.materials,
+	}
+
+	csgCache.mu.Lock()
+	csgCache.misses++
+	if len(csgCache.entries) >= maxCSGCacheEntries {
+		clear(csgCache.entries)
+	}
+	csgCache.entries[key] = entry
+	csgCache.mu.Unlock()
+	return key, entry, nil
+}
+
+func writeStringHash(h interface{ Write([]byte) (int, error) }, s string) {
+	var lenBuf [4]byte
+	binary.LittleEndian.PutUint32(lenBuf[:], uint32(len(s)))
+	_, _ = h.Write(lenBuf[:])
+	_, _ = h.Write([]byte(s))
+}
+
+func writeFloat32Hash(h interface{ Write([]byte) (int, error) }, f float32) {
+	if f == 0 {
+		f = 0 // normalize -0
+	}
+	var buf [4]byte
+	binary.LittleEndian.PutUint32(buf[:], math.Float32bits(f))
+	_, _ = h.Write(buf[:])
+}
+
+func writeUint32Hash(h interface{ Write([]byte) (int, error) }, v uint32) {
+	var buf [4]byte
+	binary.LittleEndian.PutUint32(buf[:], v)
+	_, _ = h.Write(buf[:])
+}
+
+func writeBoolHash(h interface{ Write([]byte) (int, error) }, v bool) {
+	if v {
+		_, _ = h.Write([]byte{1})
+	} else {
+		_, _ = h.Write([]byte{0})
+	}
+}
+
+func (b *builder) hashCSGSubtree(h interface{ Write([]byte) (int, error) }, o *sceneformat.ObjectDoc, n *scene3d.Node, inheritedMat string, prep *csgEvalPrep) error {
+	if o.CSG == nil {
+		return nil
+	}
+	c := o.CSG
+	matPath := o.Material
+	if matPath == "" {
+		matPath = inheritedMat
+	}
+	if c.Shape != "" {
+		prep.materialID(matPath)
+	}
+	writeStringHash(h, matPath)
+	writeStringHash(h, c.Op)
+	writeStringHash(h, c.Shape)
+	for _, v := range c.Size {
+		writeFloat32Hash(h, v)
+	}
+	writeFloat32Hash(h, c.Radius)
+	writeFloat32Hash(h, c.TubeRadius)
+	writeFloat32Hash(h, c.Height)
+	writeUint32Hash(h, uint32(c.Segments))
+	writeUint32Hash(h, uint32(c.Rings))
+	writeUint32Hash(h, uint32(len(c.Points)))
+	for _, pt := range c.Points {
+		writeFloat32Hash(h, pt[0])
+		writeFloat32Hash(h, pt[1])
+	}
+	writeStringHash(h, c.Mode)
+	writeFloat32Hash(h, c.Depth)
+	writeFloat32Hash(h, c.SpinDegrees)
+	writeUint32Hash(h, uint32(c.SpinSides))
+	writeStringHash(h, c.Path)
+	writeFloat32Hash(h, c.Interval)
+	writeStringHash(h, c.Rotation)
+	writeBoolHash(h, c.Joined)
+	writeStringHash(h, c.Mesh)
+
+	// Resolve and hash external Path3D curve in the shape's local space.
+	if c.Shape == "polygon" && c.Mode == "path" {
+		curve, err := b.resolveCSGPath(o, n, c.Path)
+		if err != nil {
+			return err
+		}
+		prep.curves[o.ID] = curve
+		writeBoolHash(h, curve.closed)
+		writeUint32Hash(h, uint32(len(curve.ctrlPts)))
+		for _, cp := range curve.ctrlPts {
+			for _, v := range []math3d.Vec3{cp.p0, cp.p1, cp.p2, cp.p3} {
+				writeFloat32Hash(h, v.X)
+				writeFloat32Hash(h, v.Y)
+				writeFloat32Hash(h, v.Z)
+			}
+		}
+	}
+
+	// Resolve and hash external glTF mesh geometry.
+	if c.Shape == "mesh" {
+		m, err := b.loadCSGMesh(c.Mesh)
+		if err != nil {
+			return err
+		}
+		prep.meshes[o.ID] = m
+		writeUint32Hash(h, uint32(len(m.Positions)))
+		for _, p := range m.Positions {
+			writeFloat32Hash(h, p.X)
+			writeFloat32Hash(h, p.Y)
+			writeFloat32Hash(h, p.Z)
+		}
+		writeUint32Hash(h, uint32(len(m.Indices)))
+		for _, idx := range m.Indices {
+			writeUint32Hash(h, idx)
+		}
+	}
+
+	// Hash CSG children together with their relative local transforms.
+	csgChildCount := 0
+	for i := range o.Children {
+		if o.Children[i].CSG != nil {
+			csgChildCount++
+		}
+	}
+	writeUint32Hash(h, uint32(csgChildCount))
+	for i := range o.Children {
+		ch := &o.Children[i]
+		if ch.CSG == nil {
+			continue
+		}
+		tr := sceneformat.ObjectLocalTransform3D(ch)
+		for _, v := range []float32{tr.Pos.X, tr.Pos.Y, tr.Pos.Z, tr.Rot.X, tr.Rot.Y, tr.Rot.Z, tr.Rot.W, tr.Scale.X, tr.Scale.Y, tr.Scale.Z} {
+			writeFloat32Hash(h, v)
+		}
+		if err := b.hashCSGSubtree(h, ch, b.built.Objects[ch.ID], matPath, prep); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (b *builder) evalCSGNode(o *sceneformat.ObjectDoc, inheritedMat string, prep *csgEvalPrep) (*csg.Solid, error) {
+	c := o.CSG
+	matPath := o.Material
+	if matPath == "" {
+		matPath = inheritedMat
+	}
+	if c.Shape != "" {
+		solid, err := b.evalCSGShape(o, prep)
+		if err != nil {
+			return nil, fmt.Errorf("csg shape %q: %w", o.ID, err)
+		}
+		return solid.WithMaterial(prep.materialID(matPath)), nil
+	}
+	var acc *csg.Solid
+	for i := range o.Children {
+		ch := &o.Children[i]
+		if ch.CSG == nil {
+			continue
+		}
+		childSolid, err := b.evalCSGNode(ch, matPath, prep)
+		if err != nil {
+			return nil, err
+		}
+		childSolid = childSolid.Transform(sceneformat.ObjectLocalTransform3D(ch).ToMat4())
+		if acc == nil {
+			acc = childSolid
+			continue
+		}
+		op := csg.OpUnion
+		if ch.CSG.Op != "" {
+			parsed, err := csg.ParseOp(ch.CSG.Op)
+			if err != nil {
+				return nil, err
+			}
+			op = parsed
+		}
+		next, err := csg.Apply(op, acc, childSolid)
+		if err != nil {
+			return nil, fmt.Errorf("csg combine %q (%s): %w", ch.ID, op, err)
+		}
+		acc = next
+	}
+	if acc == nil {
+		return csg.Empty(), nil
+	}
+	return acc, nil
+}
+
+func (b *builder) evalCSGShape(o *sceneformat.ObjectDoc, prep *csgEvalPrep) (*csg.Solid, error) {
+	c := o.CSG
+	switch c.Shape {
+	case "box", "plane":
+		return csg.Box(math3d.Vec3{X: c.Size[0], Y: c.Size[1], Z: c.Size[2]})
+	case "sphere":
+		return csg.Sphere(c.Radius, c.Segments, c.Rings)
+	case "cylinder":
+		return csg.Cylinder(c.Radius, c.Height, c.Segments)
+	case "cone":
+		return csg.Cone(c.Radius, c.Height, c.Segments)
+	case "capsule":
+		return csg.Capsule(c.Radius, c.Height, c.Segments, c.Rings)
+	case "torus":
+		return csg.Torus(c.Radius, c.TubeRadius, c.Segments, c.Rings)
+	case "polygon":
+		mode, err := csg.ParsePolygonMode(c.Mode)
+		if err != nil {
+			return nil, err
+		}
+		rot, err := csg.ParsePathRotation(c.Rotation)
+		if err != nil {
+			return nil, err
+		}
+		pts := make([]math3d.Vec2, len(c.Points))
+		for i, pt := range c.Points {
+			pts[i] = math3d.Vec2{X: pt[0], Y: pt[1]}
+		}
+		var curve math3d.Curve3D
+		if mode == csg.PolygonPath {
+			curve = prep.curves[o.ID]
+		}
+		return csg.Polygon{
+			Points:      pts,
+			Mode:        mode,
+			Depth:       c.Depth,
+			SpinDegrees: c.SpinDegrees,
+			SpinSides:   c.SpinSides,
+			Path:        curve,
+			Interval:    c.Interval,
+			Rotation:    rot,
+			Joined:      c.Joined,
+		}.Build()
+	case "mesh":
+		return csg.FromMesh(prep.meshes[o.ID], 0)
+	default:
+		return nil, fmt.Errorf("unsupported CSG shape %q", c.Shape)
+	}
+}
+
+func (b *builder) resolveCSGPath(o *sceneformat.ObjectDoc, shapeNode *scene3d.Node, pathID string) (*bezierPath3D, error) {
+	pathObj, ok := b.path3Ds[pathID]
+	if !ok || pathObj.Path3D == nil {
+		return nil, fmt.Errorf("csg polygon %q: path %q does not name a Path3D object", o.ID, pathID)
+	}
+	relMat := math3d.Mat4Identity()
+	if pathNode := b.built.Objects[pathID]; pathNode != nil && shapeNode != nil {
+		if invShape, ok := shapeNode.WorldTransform().ToMat4().Inverse(); ok {
+			relMat = invShape.Mul(pathNode.WorldTransform().ToMat4())
+		}
+	}
+	return newBezierPath3D(pathObj.Path3D, relMat)
+}
+
+func (b *builder) loadCSGMesh(path string) (render3d.Mesh, error) {
+	doc, err := b.loadModel(path)
+	if err != nil {
+		return render3d.Mesh{}, err
+	}
+	var out render3d.Mesh
+	var visitNode func(idx int, parentMat math3d.Mat4)
+	visitNode = func(idx int, parentMat math3d.Mat4) {
+		if idx < 0 || idx >= len(doc.Nodes) {
+			return
+		}
+		node := doc.Nodes[idx]
+		world := parentMat.Mul(node.LocalMatrix)
+		if node.Mesh >= 0 && node.Mesh < len(doc.Meshes) {
+			m := doc.Meshes[node.Mesh]
+			c0 := math3d.Vec3{X: world[0], Y: world[1], Z: world[2]}
+			c1 := math3d.Vec3{X: world[4], Y: world[5], Z: world[6]}
+			c2 := math3d.Vec3{X: world[8], Y: world[9], Z: world[10]}
+			flip := c0.Dot(c1.Cross(c2)) < 0
+			nMat, hasNMat := math3d.NormalMatrix(world)
+			for _, prim := range m.Primitives {
+				if prim.Mode != gltf.ModeTriangles || len(prim.Positions) == 0 {
+					continue
+				}
+				base := uint32(len(out.Positions))
+				for i, p := range prim.Positions {
+					out.Positions = append(out.Positions, world.TransformPoint(p))
+					var nrm math3d.Vec3
+					if i < len(prim.Normals) {
+						nrm = prim.Normals[i]
+						if hasNMat {
+							nrm = nMat.MulVec3(nrm).Norm()
+						}
+					}
+					out.Normals = append(out.Normals, nrm)
+					var uv math3d.Vec2
+					if i < len(prim.TexCoords0) {
+						uv = prim.TexCoords0[i]
+					}
+					out.UVs = append(out.UVs, uv)
+				}
+				if len(prim.Indices) > 0 {
+					for i := 0; i+2 < len(prim.Indices); i += 3 {
+						a, bb, c := base+prim.Indices[i], base+prim.Indices[i+1], base+prim.Indices[i+2]
+						if flip {
+							bb, c = c, bb
+						}
+						out.Indices = append(out.Indices, a, bb, c)
+					}
+				} else {
+					for i := 0; i+2 < len(prim.Positions); i += 3 {
+						a, bb, c := base+uint32(i), base+uint32(i+1), base+uint32(i+2)
+						if flip {
+							bb, c = c, bb
+						}
+						out.Indices = append(out.Indices, a, bb, c)
+					}
+				}
+			}
+		}
+		for _, ch := range node.Children {
+			visitNode(ch, world)
+		}
+	}
+	roots := modelRootNodes(doc)
+	for _, r := range roots {
+		visitNode(r, math3d.Mat4Identity())
+	}
+	if len(out.Indices) == 0 {
+		return render3d.Mesh{}, fmt.Errorf("csg mesh %q contains no triangles", path)
+	}
+	return out, nil
+}
+
+func modelRootNodes(doc *gltf.Document) []int {
+	return sceneRoots(doc)
+}
+
+// BakeCSG evaluates the CSG object objectID in doc and encodes the resulting
+// multi-material mesh (and optional TriMeshCollider extras) to deterministic
+// binary glTF 2.0 (.glb). Returns the GLB bytes and total triangle count.
+func BakeCSG(doc *sceneformat.SceneDoc, objectID string, models ModelResolver) ([]byte, int, error) {
+	if doc == nil {
+		return nil, 0, errors.New("scenemodel: nil scene document")
+	}
+	if objectID == "" {
+		return nil, 0, errors.New("scenemodel: empty CSG object ID")
+	}
+	var target *sceneformat.ObjectDoc
+	for li := range doc.Layers {
+		sceneformat.WalkObjects(doc.Layers[li].Objects, func(o, _ *sceneformat.ObjectDoc) bool {
+			if o.ID == objectID {
+				target = o
+				return false
+			}
+			return true
+		})
+		if target != nil {
+			break
+		}
+	}
+	if target == nil {
+		return nil, 0, fmt.Errorf("scenemodel: object %q not found in scene", objectID)
+	}
+	if target.CSG == nil {
+		return nil, 0, fmt.Errorf("scenemodel: object %q has no csg block", objectID)
+	}
+
+	root := scene3d.NewNode("")
+	nodes, err := sceneformat.BuildNodes3D(doc, root)
+	if err != nil {
+		return nil, 0, err
+	}
+	b := &builder{
+		built:         &Built{Nodes3D: *nodes, GridMaps: make(map[string]*world3d.GridMap)},
+		models:        models,
+		docs:          make(map[string]*gltf.Document),
+		gridMaps:      make(map[string]*world3d.GridMapDoc),
+		sidecars:      make(map[string]*importsettings.File),
+		sidecarLoaded: make(map[string]bool),
+		meshIDs:       make(map[meshKey]uint32),
+		matIDs:        make(map[materialKey]uint32),
+		gltfMats:      make(map[materialKey]Material),
+		fileMats:      make(map[string]Material),
+		textures:      make(map[textureKey]*Texture),
+		fileTexts:     make(map[string]*Texture),
+	}
+	b.initCSGIndex(doc)
+	_, entry, err := b.evaluateCSG(target, nodes.Objects[target.ID])
+	if err != nil {
+		return nil, 0, err
+	}
+	triCount := len(entry.result.Mesh.Indices) / 3
+	if triCount == 0 {
+		return nil, 0, fmt.Errorf("scenemodel: CSG object %q produced empty geometry", objectID)
+	}
+
+	mats := make([]csg.GLBMaterial, len(entry.materials))
+	for i, mp := range entry.materials {
+		m, _, err := b.primitiveMaterial(mp)
+		if err != nil {
+			return nil, 0, err
+		}
+		name := mp
+		if name == "" {
+			name = fmt.Sprintf("csg_mat_%d", i)
+		}
+		mats[i] = csg.GLBMaterial{
+			Name:        name,
+			BaseColor:   m.BaseColor,
+			Metallic:    m.Metallic,
+			Roughness:   m.Roughness,
+			Emissive:    m.Emissive,
+			DoubleSided: m.DoubleSided,
+		}
+	}
+
+	glb, err := csg.EncodeGLB(entry.result, csg.GLBOptions{
+		Name:      objectID,
+		Materials: mats,
+		Collider: csg.GLBCollider{
+			Enabled: target.CSG.Collision,
+			Tag:     objectID,
+			Layer:   target.CSG.CollisionLayer,
+			Mask:    target.CSG.CollisionMask,
+		},
+	})
+	if err != nil {
+		return nil, 0, err
+	}
+	return glb, triCount, nil
+}
+
+// bezierSegCtrl stores transformed cubic Bezier control points for hashing and curve evaluation.
+type bezierSegCtrl struct {
+	p0, p1, p2, p3 math3d.Vec3
+}
+
+// bezierPath3D adapts a sceneformat.Path3DDoc to math3d.Curve3D with piecewise
+// cubic Bezier segments and arc-length parameterization.
+type bezierPath3D struct {
+	segs    []*math3d.CubicBezier3D
+	ctrlPts []bezierSegCtrl
+	cumLen  []float32
+	total   float32
+	closed  bool
+}
+
+var _ math3d.Curve3D = (*bezierPath3D)(nil)
+
+func newBezierPath3D(doc *sceneformat.Path3DDoc, xform math3d.Mat4) (*bezierPath3D, error) {
+	if doc == nil || len(doc.Points) < 2 {
+		return nil, errors.New("scenemodel: Path3D requires at least 2 points")
+	}
+	n := len(doc.Points)
+	segCount := n - 1
+	if doc.Closed {
+		segCount = n
+	}
+	p := &bezierPath3D{
+		segs:    make([]*math3d.CubicBezier3D, segCount),
+		ctrlPts: make([]bezierSegCtrl, segCount),
+		cumLen:  make([]float32, segCount+1),
+		closed:  doc.Closed,
+	}
+	toV3 := func(a [3]float32) math3d.Vec3 { return math3d.Vec3{X: a[0], Y: a[1], Z: a[2]} }
+	var acc float32
+	for i := range segCount {
+		a := doc.Points[i]
+		b := doc.Points[(i+1)%n]
+		p0 := xform.TransformPoint(toV3(a.P))
+		p1 := xform.TransformPoint(toV3(a.P).Add(toV3(a.Out)))
+		p2 := xform.TransformPoint(toV3(b.P).Add(toV3(b.In)))
+		p3 := xform.TransformPoint(toV3(b.P))
+		seg := math3d.NewCubicBezier3D(p0, p1, p2, p3)
+		p.segs[i] = seg
+		p.ctrlPts[i] = bezierSegCtrl{p0: p0, p1: p1, p2: p2, p3: p3}
+		acc += seg.Length()
+		p.cumLen[i+1] = acc
+	}
+	p.total = acc
+	return p, nil
+}
+
+func (p *bezierPath3D) Closed() bool    { return p.closed }
+func (p *bezierPath3D) Length() float32 { return p.total }
+
+func (p *bezierPath3D) normalizeDist(dist float32) float32 {
+	if p.total <= 0 {
+		return 0
+	}
+	if p.closed {
+		d := float32(math.Mod(float64(dist), float64(p.total)))
+		if d < 0 {
+			d += p.total
+		}
+		return d
+	}
+	if dist <= 0 {
+		return 0
+	}
+	if dist >= p.total {
+		return p.total
+	}
+	return dist
+}
+
+func (p *bezierPath3D) locateDist(dist float32) (int, float32) {
+	d := p.normalizeDist(dist)
+	for i := range p.segs {
+		if d <= p.cumLen[i+1] || i == len(p.segs)-1 {
+			return i, d - p.cumLen[i]
+		}
+	}
+	return 0, 0
+}
+
+func (p *bezierPath3D) DistanceToT(dist float32) float32 {
+	if p.total <= 0 {
+		return 0
+	}
+	return p.normalizeDist(dist) / p.total
+}
+
+func (p *bezierPath3D) Point(t float32) math3d.Vec3 {
+	return p.PointAtDistance(t * p.total)
+}
+
+func (p *bezierPath3D) Tangent(t float32) math3d.Vec3 {
+	return p.TangentAtDistance(t * p.total)
+}
+
+func (p *bezierPath3D) PointAtDistance(dist float32) math3d.Vec3 {
+	if len(p.segs) == 0 {
+		return math3d.Vec3{}
+	}
+	idx, local := p.locateDist(dist)
+	return p.segs[idx].PointAtDistance(local)
+}
+
+func (p *bezierPath3D) TangentAtDistance(dist float32) math3d.Vec3 {
+	if len(p.segs) == 0 {
+		return math3d.Vec3Forward()
+	}
+	idx, local := p.locateDist(dist)
+	return p.segs[idx].TangentAtDistance(local)
+}
+
+func (p *bezierPath3D) FrameAt(t float32, worldUp math3d.Vec3) math3d.CurveFrame {
+	if len(p.segs) == 0 {
+		return math3d.CurveFrame{Tangent: math3d.Vec3Forward(), Up: math3d.Vec3Up(), Right: math3d.Vec3Right()}
+	}
+	idx, local := p.locateDist(t * p.total)
+	segT := p.segs[idx].DistanceToT(local)
+	return p.segs[idx].FrameAt(segT, worldUp)
+}
+
+func (p *bezierPath3D) FrameAtDistance(dist float32) math3d.CurveFrame {
+	if len(p.segs) == 0 {
+		return math3d.CurveFrame{Tangent: math3d.Vec3Forward(), Up: math3d.Vec3Up(), Right: math3d.Vec3Right()}
+	}
+	idx, local := p.locateDist(dist)
+	return p.segs[idx].FrameAtDistance(local)
+}

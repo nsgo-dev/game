@@ -282,5 +282,6 @@ Every package starts experimental. An experimental row means its exported API, d
 | `game/pkg/vn` | Experimental | [vn](vn.md) |
 | `game/pkg/voxel` | Experimental | [voxel](voxel.md) |
 | `game/pkg/world3d` | Experimental | [world3d](world3d.md) |
+| `game/pkg/world3d/csg` | Experimental | [world3d](world3d.md) |
 | `game/pkg/worldmap` | Experimental | [worldmap](worldmap.md) |
 | `game/skills` | Experimental | [Agent Skill](agent-skill.md) |

@@ -483,6 +483,19 @@ go tool game navmesh [flags] <scene.yaml>
 | `-in string` |  | project directory, whose game.yaml holds the navigation settings and from which the scene's paths start (defaults to the nearest directory at or above the working directory holding game.yaml, nsgo.yaml or go.mod) |
 | `-out file` |  | navigation mesh file to write (defaults to the file the scene's navMesh names) |
 
+## game bake
+
+Bake a scene CSG subtree into a .glb model and replace the CSG subtree with a model object.
+
+```sh
+go tool game bake [flags] csg <scene.yaml> <object>
+```
+
+| 参数 | 默认值 | 说明 |
+| --- | --- | --- |
+| `-in string` |  | project directory from which the scene's paths start (defaults to the nearest directory at or above the working directory holding game.yaml, nsgo.yaml or go.mod) |
+| `-out file` |  | output .glb file to write (defaults to \<object>.glb beside the scene) |
+
 ## game merge
 
 Merge scene YAML files object by object for Git, or set up and check the Git merge driver in a project.

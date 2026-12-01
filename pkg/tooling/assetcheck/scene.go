@@ -43,7 +43,18 @@ func (c *checker) checkScene(p string) {
 		c.yamlError(p, data, err) // Parse read it, so this does not happen.
 		return
 	}
-	s := &sceneCheck{checker: c, path: p, root: &root, lines: yamlLineCount(data), project: c.projectRoot(path.Dir(p))}
+	s := &sceneCheck{checker: c, path: p, root: &root, lines: yamlLineCount(data), project: c.projectRoot(path.Dir(p)), doc: doc}
+	if !doc.RefersToScenes() {
+		s.path3DObjects = make(map[string]bool)
+		for i := range doc.Layers {
+			sceneformat.WalkObjects(doc.Layers[i].Objects, func(o, _ *sceneformat.ObjectDoc) bool {
+				if o.Path3D != nil {
+					s.path3DObjects[o.ID] = true
+				}
+				return true
+			})
+		}
+	}
 	if doc.Environment != nil && doc.Environment.Sky != nil && doc.Environment.Sky.HDR != "" {
 		s.skyHDR(doc.Environment.Sky.HDR, "environment", "sky", "hdr")
 	}
@@ -497,6 +508,10 @@ func (s *sceneCheck) checkResolvedSceneLights(doc, resolved *sceneformat.SceneDo
 
 // objects checks the sprites and materials of objs, found at steps in the scene, and of their descendants.
 func (s *sceneCheck) objects(objs []sceneformat.ObjectDoc, steps ...string) {
+	s.objectsInCSG(objs, false, steps...)
+}
+
+func (s *sceneCheck) objectsInCSG(objs []sceneformat.ObjectDoc, inCSGCombiner bool, steps ...string) {
 	for j := range objs {
 		o := &objs[j]
 		op := append(slices.Clip(steps), strconv.Itoa(j))
@@ -523,11 +538,32 @@ func (s *sceneCheck) objects(objs []sceneformat.ObjectDoc, steps ...string) {
 			if o.LightProbeGrid != nil && o.LightProbeGrid.Data != "" {
 				s.lightProbeGridData(o.LightProbeGrid.Data, append(slices.Clip(op), "lightProbeGrid", "data")...)
 			}
+			if o.CSG != nil {
+				s.csgObject(o, inCSGCombiner, op)
+			}
 			if o.Components != nil {
 				s.animator(o, op...)
 			}
 		})
-		s.objects(o.Children, append(slices.Clip(op), "children")...)
+		childInCombiner := o.CSG != nil && o.CSG.Shape == ""
+		s.objectsInCSG(o.Children, childInCombiner, append(slices.Clip(op), "children")...)
+	}
+}
+
+func (s *sceneCheck) csgObject(o *sceneformat.ObjectDoc, inCSGCombiner bool, op []string) {
+	c := o.CSG
+	if c.Shape != "" && !inCSGCombiner {
+		line, col := s.pos(append(slices.Clip(op), "csg")...)
+		s.problemOnObject(s.path, line, col, o.ID, "CSG shape %q must be a child of a CSG combiner", c.Shape)
+	}
+	if c.Shape == "mesh" && c.Mesh != "" {
+		s.model(c.Mesh, "", "", s.line(append(slices.Clip(op), "csg", "mesh")...), 0, 0, true)
+	}
+	if c.Shape == "polygon" && c.Mode == "path" && c.Path != "" && s.path3DObjects != nil {
+		if !s.path3DObjects[c.Path] {
+			line, col := s.pos(append(slices.Clip(op), "csg", "path")...)
+			s.problemOnObject(s.path, line, col, o.ID, "CSG polygon path %q does not name a Path3D object in this scene", c.Path)
+		}
 	}
 }
 
@@ -628,10 +664,12 @@ func (c *checker) modelFileMissing(p string) bool {
 // sceneCheck checks the references of one valid scene.
 type sceneCheck struct {
 	*checker
-	path    string
-	root    *yaml.Node
-	lines   int
-	project string
+	path          string
+	root          *yaml.Node
+	lines         int
+	project       string
+	doc           *sceneformat.SceneDoc
+	path3DObjects map[string]bool
 }
 
 // line returns the line of the field at steps in the scene.
