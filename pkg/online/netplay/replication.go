@@ -1814,6 +1814,7 @@ func (c *ClientWorld) RenderTick(opts RenderTickOptions) float64 {
 	if math.IsNaN(mult) || math.IsInf(mult, 0) || mult <= 0 {
 		mult = 2.0
 	}
+	clockRate := c.effectiveTickRate(0)
 	rate := c.effectiveTickRate(opts.TickRate)
 	oneWaySec, rttVarSec := c.linkRTT()
 	jitterSec := max(c.jitterSec, rttVarSec)
@@ -1838,7 +1839,7 @@ func (c *ClientWorld) RenderTick(opts RenderTickOptions) float64 {
 	if c.interpDelay > maxDelay {
 		c.interpDelay = maxDelay
 	}
-	snapshotTick := c.ServerTick() - oneWaySec*rate
+	snapshotTick := c.ServerTick() - oneWaySec*clockRate
 	res := snapshotTick - c.interpDelay
 	if math.IsNaN(res) || math.IsInf(res, 0) {
 		return float64(c.latestTick) - minDelay

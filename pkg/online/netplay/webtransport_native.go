@@ -334,13 +334,13 @@ func (wt *WebTransportTransport) connect() error {
 	wt.mu.Unlock()
 
 	stop := make(chan struct{})
-	go wt.pingLoop(stream, metrics, stop)
+	go wt.pingLoop(sess, stream, metrics, stop)
 	go wt.readDatagramLoop(sess, metrics)
 	go wt.readReliableLoop(sess, stream, metrics, stop)
 	return nil
 }
 
-func (wt *WebTransportTransport) pingLoop(stream *webtransport.Stream, metrics *wsLinkMetrics, stop <-chan struct{}) {
+func (wt *WebTransportTransport) pingLoop(sess *webtransport.Session, stream *webtransport.Stream, metrics *wsLinkMetrics, stop <-chan struct{}) {
 	every := wt.dialCfg.ping
 	if every <= 0 {
 		every = wtClientPing
@@ -360,6 +360,9 @@ func (wt *WebTransportTransport) pingLoop(stream *webtransport.Stream, metrics *
 			err := writeWTStreamFrame(stream, &wt.closing, frame)
 			wt.writeMu.Unlock()
 			if err != nil {
+				if !wt.closing.Load() {
+					_ = sess.CloseWithError(wtCloseReconnect, "write failed")
+				}
 				return
 			}
 		}
@@ -425,8 +428,12 @@ func (wt *WebTransportTransport) readReliableLoop(sess *webtransport.Session, st
 			} else if ch == wsAppPingChannel {
 				pong := encodeAppPingFrame(wsAppPongChannel, seq, tok)
 				wt.writeMu.Lock()
-				_ = writeWTStreamFrame(stream, &wt.closing, pong)
+				err := writeWTStreamFrame(stream, &wt.closing, pong)
 				wt.writeMu.Unlock()
+				if err != nil {
+					cause = fmt.Errorf("%w: %w", ErrDisconnected, err)
+					return
+				}
 			}
 			continue
 		}
@@ -911,6 +918,9 @@ func (s *WebTransportServer) pingClientLoop(c *wtClientConn, stop <-chan struct{
 			err := writeWTStreamFrame(c.stream, &c.closing, frame)
 			c.writeMu.Unlock()
 			if err != nil {
+				if !c.closing.Load() {
+					_ = c.sess.CloseWithError(0, "write failed")
+				}
 				return
 			}
 		}
@@ -1084,8 +1094,11 @@ func (s *WebTransportServer) readReliableLoop(c *wtClientConn) {
 			} else if ch == wsAppPingChannel {
 				pong := encodeAppPingFrame(wsAppPongChannel, seq, tok)
 				c.writeMu.Lock()
-				_ = writeWTStreamFrame(c.stream, &c.closing, pong)
+				err := writeWTStreamFrame(c.stream, &c.closing, pong)
 				c.writeMu.Unlock()
+				if err != nil {
+					return // a pong that failed or timed out may have left part of a frame on the stream, so end the session
+				}
 			}
 			continue
 		}

@@ -147,6 +147,7 @@ type RelayTransport struct {
 	now   func() time.Time
 
 	mu          sync.Mutex
+	closed      bool
 	localID     PeerID
 	admissions  uint64
 	epoch       uint32
@@ -329,6 +330,9 @@ func (rt *RelayTransport) InboxStats() InboxStats {
 func (rt *RelayTransport) LinkStats(peer PeerID) (LinkStats, bool) {
 	rt.mu.Lock()
 	defer rt.mu.Unlock()
+	if rt.closed {
+		return LinkStats{}, false
+	}
 	rt.syncLocalLocked()
 	if peer == rt.localID || !slices.Contains(rt.members, peer) {
 		return LinkStats{}, false
@@ -356,6 +360,9 @@ func (rt *RelayTransport) LinkStats(peer PeerID) (LinkStats, bool) {
 
 // Close closes the inner transport.
 func (rt *RelayTransport) Close() error {
+	rt.mu.Lock()
+	rt.closed = true
+	rt.mu.Unlock()
 	return rt.inner.Close()
 }
 

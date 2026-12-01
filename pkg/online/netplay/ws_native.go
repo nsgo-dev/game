@@ -1388,8 +1388,11 @@ func (s *WebSocketServer) deliverFromClient(c *wsClientConn, frame []byte) bool 
 		if ch, seq, tok, ok := decodeAppPingFrame(frame); ok && ch == wsAppPingChannel {
 			pong := encodeAppPingFrame(wsAppPongChannel, seq, tok)
 			c.writeMu.Lock()
-			_ = writeWSFrameDeadline(c.conn, &c.closing, wsOpBinary, false, pong)
+			err := writeWSFrameDeadline(c.conn, &c.closing, wsOpBinary, false, pong)
 			c.writeMu.Unlock()
+			if err != nil && !errors.Is(err, ErrClosed) {
+				_ = c.conn.Close() // a pong write that failed or timed out may have left part of a frame on the wire
+			}
 		}
 		return true
 	}

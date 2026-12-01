@@ -203,6 +203,16 @@ func TestClientWorldClockGuardsNaNRewindAndReset(t *testing.T) {
 		t.Fatalf("bad RenderTickOptions produced non-finite RenderTick: %v", rt)
 	}
 
+	// TickRate override in RenderTickOptions without SetTickRate must still preserve [MinDelay, MaxDelay] behind snapshot arrival.
+	rtOverride := cw.RenderTick(netplay.RenderTickOptions{
+		MinDelay: 2,
+		MaxDelay: 10,
+		TickRate: 20,
+	})
+	if math.IsNaN(rtOverride) || math.IsInf(rtOverride, 0) || rtOverride > 8.0+1e-6 || rtOverride < 0 {
+		t.Fatalf("RenderTick with TickRate override = %v, want <= 8.0 (at least MinDelay=2 behind tick 10)", rtOverride)
+	}
+
 	// Reset clears clock state cleanly.
 	cw.Reset()
 	if cw.ServerTick() != 0 || cw.RenderTick(netplay.RenderTickOptions{}) != 0 {

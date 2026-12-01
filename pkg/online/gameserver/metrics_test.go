@@ -184,10 +184,14 @@ func TestHealthCollectors(t *testing.T) {
 	})
 	srvTx := hub.AddPeer(1)
 	cliTx := hub.AddPeer(2)
+	cliTx3 := hub.AddPeer(3)
 	_ = srvTx.Send(2, netplay.ChannelReliableOrdered, []byte("ping"))
 	_ = cliTx.Send(1, netplay.ChannelReliableOrdered, []byte("pong"))
+	_ = srvTx.Send(3, netplay.ChannelReliableOrdered, []byte("hi"))
+	_ = cliTx3.Send(1, netplay.ChannelReliableOrdered, []byte("yo"))
 	hub.Advance(50 * time.Millisecond)
 	health.AddCollector(gameserver.LinkCollector("loop", srvTx))
+	health.AddCollector(gameserver.LinkCollector("nil", nil))
 	health.AddCollector(func(w io.Writer) {
 		fmt.Fprintf(w, "# HELP game_things Things the game counts.\n# TYPE game_things gauge\ngame_things 7\n")
 	})
@@ -219,6 +223,23 @@ func TestHealthCollectors(t *testing.T) {
 	}
 	if got := labeledValue(t, samples, "nsgo_net_link_packets_recv_total", peerLabels); got != 1 {
 		t.Fatalf("link packets recv = %v, want 1", got)
+	}
+	peer3Labels := map[string]string{"transport": "loop", "peer": "3"}
+	if got := labeledValue(t, samples, "nsgo_net_link_rtt_seconds", peer3Labels); math.Abs(got-0.05) > 1e-9 {
+		t.Fatalf("peer 3 link rtt = %v, want 0.05", got)
+	}
+	// Verify each link metric family groups all peer samples contiguously without interleaving.
+	idxRTT2 := strings.Index(body, `nsgo_net_link_rtt_seconds{transport="loop",peer="2"}`)
+	idxRTT3 := strings.Index(body, `nsgo_net_link_rtt_seconds{transport="loop",peer="3"}`)
+	idxVarHeader := strings.Index(body, "# HELP nsgo_net_link_rttvar_seconds")
+	if idxRTT2 < 0 || idxRTT3 < 0 || idxVarHeader < 0 || !(idxRTT2 < idxRTT3 && idxRTT3 < idxVarHeader) {
+		t.Fatalf("link metric families are interleaved instead of grouped contiguously:\n%s", body)
+	}
+	// Closed transport yields no peer series without panicking.
+	_ = srvTx.Close()
+	closedSamples := parseExposition(t, scrapeMetrics(t, health))
+	if len(closedSamples["nsgo_net_link_rtt_seconds"]) != 0 {
+		t.Fatalf("closed transport still emitted link series: %+v", closedSamples["nsgo_net_link_rtt_seconds"])
 	}
 	if got := labeledValue(t, samples, "game_things", nil); got != 7 {
 		t.Fatalf("game_things = %v, want 7", got)

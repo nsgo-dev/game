@@ -249,4 +249,8 @@ func TestRelayTransportLinkStatsRTTLossAndCounters(t *testing.T) {
 	if _, ok := r2.LinkStats(99); ok {
 		t.Fatal("r2.LinkStats(unknown) = true, want false")
 	}
+	_ = r2.Close()
+	if _, ok := r2.LinkStats(3); ok {
+		t.Fatal("closed RelayTransport.LinkStats(3) = true, want false")
+	}
 }
