@@ -2,6 +2,7 @@ package tags_test
 
 import (
 	"bytes"
+	"math"
 	"slices"
 	"strings"
 	"testing"
@@ -372,5 +373,66 @@ func BenchmarkQueryMatch(b *testing.B) {
 	}
 	if !sink {
 		b.Fatal("expected match")
+	}
+}
+
+func TestContainerRefCountSaturationAndSiblingBoundaries(t *testing.T) {
+	reg := mustRegistry(t, `version: 1
+tags:
+  - name: a.b
+  - name: a.b.c
+  - name: a.bc
+  - name: a.b-c
+  - name: a-b
+`)
+	ab := reg.MustLookup("a.b")
+	abc := reg.MustLookup("a.b.c")
+	abConcat := reg.MustLookup("a.bc")
+	abHyphen := reg.MustLookup("a.b-c")
+	aHyphenB := reg.MustLookup("a-b")
+	a := reg.MustLookup("a")
+
+	// Sibling prefix boundaries must not bleed into a.b's or a's DFS interval.
+	if abConcat.Matches(ab) || abHyphen.Matches(ab) || aHyphenB.Matches(a) {
+		t.Fatal("sibling prefix leaked into ancestor DFS interval")
+	}
+	if !abc.Matches(ab) || !abHyphen.Matches(a) || !abConcat.Matches(a) {
+		t.Fatal("descendant failed to match ancestor")
+	}
+
+	c := tags.NewContainer(reg)
+	c.Add(abConcat)
+	c.Add(abHyphen)
+	c.Add(aHyphenB)
+	if c.Has(ab) {
+		t.Fatal("Container.Has(a.b) must not match a.bc or a.b-c")
+	}
+	if !c.Has(a) {
+		t.Fatal("Container.Has(a) should match a.bc / a.b-c")
+	}
+	c.Remove(abConcat)
+	c.Remove(abHyphen)
+	if c.Has(a) {
+		t.Fatal("Container.Has(a) must not match a-b")
+	}
+
+	// Refcount saturates at math.MaxInt instead of wrapping negative.
+	c.AddCount(abc, math.MaxInt-2)
+	c.AddCount(abc, 10)
+	if got := c.Count(abc); got != math.MaxInt {
+		t.Fatalf("Count after saturation = %d, want %d", got, math.MaxInt)
+	}
+	c.Add(abc)
+	if got := c.Count(abc); got != math.MaxInt {
+		t.Fatalf("Count after Add at MaxInt = %d, want %d", got, math.MaxInt)
+	}
+	c.AddCount(abc, 0)
+	c.AddCount(abc, -5)
+	if got := c.Count(abc); got != math.MaxInt {
+		t.Fatalf("non-positive AddCount modified count: %d", got)
+	}
+	c.Remove(abc)
+	if got := c.Count(abc); got != math.MaxInt-1 {
+		t.Fatalf("Count after Remove = %d, want %d", got, math.MaxInt-1)
 	}
 }

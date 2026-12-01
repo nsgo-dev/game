@@ -56,8 +56,10 @@ func (p *Project) scanTags(yamls []string) {
 		if base == project.FileName || base == project.NSGoFileName || base == IndexFileName {
 			continue
 		}
-		// Skip files already parsed as scenes, prefabs, materials, screens, etc.
-		if _, known := p.files[name]; known {
+		// Skip files already parsed as scenes, prefabs, materials, screens, etc.,
+		// but still inspect KindDataTable files because inventory catalogs with icon
+		// paths and cue files with sound/particle paths are classified as data tables.
+		if f, known := p.files[name]; known && f.Kind != KindDataTable {
 			continue
 		}
 		data, err := fs.ReadFile(p.fsys, name)
@@ -117,7 +119,8 @@ func (p *Project) scanTags(yamls []string) {
 			}
 
 		case yamlKeysSubset(keys, "all", "any", "none"):
-			p.scanQueryNodeTags(name, data, starts, doc, 0)
+			budget := maxQueryScanNodes
+			p.scanQueryNodeTags(name, data, starts, doc, 1, &budget)
 		}
 
 		if len(p.Tags) > before {
@@ -129,29 +132,46 @@ func (p *Project) scanTags(yamls []string) {
 	}
 }
 
-func (p *Project) scanQueryNodeTags(file string, data []byte, starts []int, n *yaml.Node, depth int) {
-	if n == nil || depth > tags.MaxQueryDepth {
-		return
-	}
-	if n.Kind == yaml.AliasNode {
+const (
+	maxQueryScanAliases = 64
+	maxQueryScanNodes   = 4096
+)
+
+func derefQueryAlias(n *yaml.Node) *yaml.Node {
+	for range maxQueryScanAliases {
+		if n == nil || n.Kind != yaml.AliasNode {
+			return n
+		}
 		n = n.Alias
 	}
+	return nil
+}
+
+func (p *Project) scanQueryNodeTags(file string, data []byte, starts []int, n *yaml.Node, depth int, budget *int) {
+	if n == nil || depth > tags.MaxQueryDepth || *budget <= 0 {
+		return
+	}
+	*budget--
+	n = derefQueryAlias(n)
 	if n == nil || n.Kind != yaml.MappingNode {
 		return
 	}
 	for _, key := range []string{"all", "any", "none"} {
-		for _, item := range items(field(n, key)) {
-			if item.Kind == yaml.AliasNode {
-				item = item.Alias
+		list := derefQueryAlias(field(n, key))
+		for _, item := range items(list) {
+			if *budget <= 0 {
+				return
 			}
+			item = derefQueryAlias(item)
 			if item == nil {
 				continue
 			}
 			switch item.Kind {
 			case yaml.ScalarNode:
+				*budget--
 				p.recordTagRef(file, data, starts, item, FieldTagQuery)
 			case yaml.MappingNode:
-				p.scanQueryNodeTags(file, data, starts, item, depth+1)
+				p.scanQueryNodeTags(file, data, starts, item, depth+1, budget)
 			}
 		}
 	}
@@ -216,24 +236,29 @@ func PlanRenameTag(fsys fs.FS, from, to string) (*Plan, error) {
 		return nil, fmt.Errorf("refs: no tag %q found in tag registries or gameplay YAML files", from)
 	}
 
-	// Build the set of target tag names produced per registry file, and check collisions
-	// against declarations in the same registry file that are not themselves being renamed.
-	renamedByFile := make(map[string]map[string]bool)
+	// Validate every resulting tag name and build the set of target tag names produced per
+	// project root, checking collisions against declarations in the same project that are
+	// not themselves being renamed.
+	renamedByRoot := make(map[string]map[string]bool)
 	for _, u := range usages {
+		newTag := to + u.Tag[len(from):]
+		if !tags.ValidName(newTag) {
+			return nil, fmt.Errorf("refs: %s:%d: renaming %q to %q produces invalid tag %q", u.File, u.Line, u.Tag, to, newTag)
+		}
 		if u.Field != FieldTagDef {
 			continue
 		}
-		newTag := to + u.Tag[len(from):]
-		if renamedByFile[u.File] == nil {
-			renamedByFile[u.File] = make(map[string]bool)
+		root := p.Root(u.File)
+		if renamedByRoot[root] == nil {
+			renamedByRoot[root] = make(map[string]bool)
 		}
-		renamedByFile[u.File][newTag] = true
+		renamedByRoot[root][newTag] = true
 	}
 	for _, existing := range p.Tags {
 		if existing.Field != FieldTagDef || tags.MatchesName(existing.Tag, from) {
 			continue
 		}
-		if renamedByFile[existing.File][existing.Tag] {
+		if renamedByRoot[p.Root(existing.File)][existing.Tag] {
 			return nil, fmt.Errorf("refs: %s:%d: tag %q already exists", existing.File, existing.Line, existing.Tag)
 		}
 	}

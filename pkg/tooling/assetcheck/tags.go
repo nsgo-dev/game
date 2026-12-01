@@ -55,9 +55,11 @@ func (c *checker) checkTags(tagsFiles, gameYAMLs, otherYAMLs []string) {
 		}
 		root := path.Dir(gp)
 		target := path.Clean(path.Join(root, pf.Tags.File))
-		isRegistryFile[target] = true
-		if _, statErr := fs.Stat(c.fsys, target); statErr == nil {
-			regFiles = append(regFiles, target)
+		if !isRegistryFile[target] {
+			isRegistryFile[target] = true
+			if _, statErr := fs.Stat(c.fsys, target); statErr == nil {
+				regFiles = append(regFiles, target)
+			}
 		}
 		// Missing tags.file is already reported by checkRefs() via project.FieldTagsFile.
 	}
@@ -76,17 +78,12 @@ func (c *checker) checkTags(tagsFiles, gameYAMLs, otherYAMLs []string) {
 
 	// Build a merged compiled *tags.Registry per project root.
 	for _, pt := range c.tagsByRoot {
-		if len(pt.defs) == 0 {
-			reg, err := tags.NewRegistry()
-			if err == nil {
-				pt.registry = reg
-			}
+		reg, err := tags.NewRegistry(pt.defs...)
+		if err != nil {
+			c.problem(pt.sourceFile(), 0, "%v", err)
 			continue
 		}
-		reg, err := tags.NewRegistry(pt.defs...)
-		if err == nil {
-			pt.registry = reg
-		}
+		pt.registry = reg
 	}
 
 	if len(c.tagsByRoot) == 0 {

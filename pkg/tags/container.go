@@ -1,6 +1,9 @@
 package tags
 
-import "slices"
+import (
+	"math"
+	"slices"
+)
 
 type tagEntry struct {
 	tag   Tag
@@ -51,7 +54,11 @@ func (c *Container) AddCount(tag Tag, n int) {
 	}
 	idx, found := c.search(tag.id)
 	if found {
-		c.entries[idx].count += n
+		if c.entries[idx].count > math.MaxInt-n {
+			c.entries[idx].count = math.MaxInt
+		} else {
+			c.entries[idx].count += n
+		}
 		return
 	}
 	c.entries = slices.Insert(c.entries, idx, tagEntry{tag: tag, count: n})

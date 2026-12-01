@@ -73,4 +73,30 @@ func TestParseQueryDocLoadErrors(t *testing.T) {
 			t.Fatal("expected error for excessive query nesting")
 		}
 	})
+
+	t.Run("yaml alias expansion bomb rejected", func(t *testing.T) {
+		// Depth <= MaxQueryDepth, but 4^8 > 4096 nodes via YAML aliases.
+		data := []byte(`all:
+  - &a
+    any: [s.a, s.b, s.c, s.d]
+  - &b
+    any: [*a, *a, *a, *a]
+  - &c
+    any: [*b, *b, *b, *b]
+  - &d
+    any: [*c, *c, *c, *c]
+  - &e
+    any: [*d, *d, *d, *d]
+  - &f
+    any: [*e, *e, *e, *e]
+  - &g
+    any: [*f, *f, *f, *f]
+  - &h
+    any: [*g, *g, *g, *g]
+`)
+		_, err := tags.ParseQueryDoc(data)
+		if err == nil {
+			t.Fatal("expected error for YAML alias expansion bomb")
+		}
+	})
 }

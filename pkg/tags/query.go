@@ -13,9 +13,10 @@ import (
 const MaxQueryDepth = 16
 
 const (
-	fixQuery     = "write the tag query as a YAML mapping with all, any and/or none lists of tag names or nested queries"
-	fixQueryTerm = "write either a valid dotted tag name or a nested {all, any, none} query mapping"
-	maxAliases   = 64
+	fixQuery      = "write the tag query as a YAML mapping with all, any and/or none lists of tag names or nested queries"
+	fixQueryTerm  = "write either a valid dotted tag name or a nested {all, any, none} query mapping"
+	maxAliases    = 64
+	maxQueryNodes = 4096
 )
 
 // QueryTerm is one element of a QueryDoc's All, Any or None list: either a tag name
@@ -88,7 +89,8 @@ func parseQueryDoc(data []byte) (*QueryDoc, error) {
 	if docNode.Kind == yaml.DocumentNode && len(docNode.Content) == 1 {
 		docNode = docNode.Content[0]
 	}
-	q, err := decodeQueryNode(docNode, "", 1)
+	budget := maxQueryNodes
+	q, err := decodeQueryNode(docNode, "", 1, &budget)
 	if err != nil {
 		return nil, err
 	}
@@ -101,7 +103,8 @@ func parseQueryDoc(data []byte) (*QueryDoc, error) {
 // UnmarshalYAML decodes a QueryDoc strictly from a YAML mapping node, refusing unknown
 // or duplicate keys, non-sequence lists and excessive nesting depth.
 func (q *QueryDoc) UnmarshalYAML(value *yaml.Node) error {
-	parsed, err := decodeQueryNode(value, "", 1)
+	budget := maxQueryNodes
+	parsed, err := decodeQueryNode(value, "", 1, &budget)
 	if err != nil {
 		return err
 	}
@@ -111,7 +114,10 @@ func (q *QueryDoc) UnmarshalYAML(value *yaml.Node) error {
 
 // MarshalYAML encodes q deterministically in fixed key order (all, any, none).
 func (q QueryDoc) MarshalYAML() (any, error) {
-	return encodeQueryNode(&q, 1)
+	if err := q.Validate(); err != nil {
+		return nil, err
+	}
+	return encodeQueryNode(&q), nil
 }
 
 func derefAlias(n *yaml.Node) (*yaml.Node, error) {
@@ -124,16 +130,34 @@ func derefAlias(n *yaml.Node) (*yaml.Node, error) {
 	return nil, loaderr.Errorf("", fixQuery, "tags: query YAML alias cycle or nesting limit exceeded")
 }
 
-func decodeQueryNode(n *yaml.Node, fieldPath string, depth int) (*QueryDoc, error) {
+func decodeQueryNode(n *yaml.Node, fieldPath string, depth int, budget *int) (*QueryDoc, error) {
 	var err error
 	n, err = derefAlias(n)
 	if err != nil {
 		return nil, err
 	}
-	if depth > MaxQueryDepth {
+	if *budget <= 0 {
+		line, col := 0, 0
+		if n != nil {
+			line, col = n.Line, n.Column
+		}
 		return nil, &loaderr.Error{
-			Line:    n.Line,
-			Column:  n.Column,
+			Line:    line,
+			Column:  col,
+			Field:   fieldPath,
+			Problem: fmt.Sprintf("tags: query exceeds %d terms", maxQueryNodes),
+			Fix:     "simplify the tag query or remove recursive YAML aliases",
+		}
+	}
+	*budget--
+	if depth > MaxQueryDepth {
+		line, col := 0, 0
+		if n != nil {
+			line, col = n.Line, n.Column
+		}
+		return nil, &loaderr.Error{
+			Line:    line,
+			Column:  col,
 			Field:   fieldPath,
 			Problem: fmt.Sprintf("tags: query nesting depth exceeds %d", MaxQueryDepth),
 			Fix:     fmt.Sprintf("flatten the tag query to at most %d levels deep", MaxQueryDepth),
@@ -160,10 +184,14 @@ func decodeQueryNode(n *yaml.Node, fieldPath string, depth int) (*QueryDoc, erro
 		if err != nil {
 			return nil, err
 		}
-		if kNode.Kind != yaml.ScalarNode || kNode.ShortTag() != "!!str" {
+		if kNode == nil || kNode.Kind != yaml.ScalarNode || kNode.ShortTag() != "!!str" {
+			line, col := 0, 0
+			if kNode != nil {
+				line, col = kNode.Line, kNode.Column
+			}
 			return nil, &loaderr.Error{
-				Line:    kNode.Line,
-				Column:  kNode.Column,
+				Line:    line,
+				Column:  col,
 				Field:   fieldPath,
 				Problem: "tags: query key must be a string (all, any or none)",
 				Fix:     fixQuery,
@@ -183,19 +211,19 @@ func decodeQueryNode(n *yaml.Node, fieldPath string, depth int) (*QueryDoc, erro
 		seen[key] = true
 		switch key {
 		case "all":
-			terms, err := decodeQueryTermList(vNode, keyPath, depth)
+			terms, err := decodeQueryTermList(vNode, keyPath, depth, budget)
 			if err != nil {
 				return nil, err
 			}
 			q.All = terms
 		case "any":
-			terms, err := decodeQueryTermList(vNode, keyPath, depth)
+			terms, err := decodeQueryTermList(vNode, keyPath, depth, budget)
 			if err != nil {
 				return nil, err
 			}
 			q.Any = terms
 		case "none":
-			terms, err := decodeQueryTermList(vNode, keyPath, depth)
+			terms, err := decodeQueryTermList(vNode, keyPath, depth, budget)
 			if err != nil {
 				return nil, err
 			}
@@ -213,7 +241,7 @@ func decodeQueryNode(n *yaml.Node, fieldPath string, depth int) (*QueryDoc, erro
 	return &q, nil
 }
 
-func decodeQueryTermList(n *yaml.Node, fieldPath string, depth int) ([]QueryTerm, error) {
+func decodeQueryTermList(n *yaml.Node, fieldPath string, depth int, budget *int) ([]QueryTerm, error) {
 	var err error
 	n, err = derefAlias(n)
 	if err != nil {
@@ -242,8 +270,25 @@ func decodeQueryTermList(n *yaml.Node, fieldPath string, depth int) ([]QueryTerm
 		if err != nil {
 			return nil, err
 		}
+		if item == nil {
+			return nil, &loaderr.Error{
+				Field:   itemPath,
+				Problem: "tags: query term must be a tag name string or a nested query mapping",
+				Fix:     fixQueryTerm,
+			}
+		}
 		switch item.Kind {
 		case yaml.ScalarNode:
+			if *budget <= 0 {
+				return nil, &loaderr.Error{
+					Line:    item.Line,
+					Column:  item.Column,
+					Field:   itemPath,
+					Problem: fmt.Sprintf("tags: query exceeds %d terms", maxQueryNodes),
+					Fix:     "simplify the tag query or remove recursive YAML aliases",
+				}
+			}
+			*budget--
 			if item.ShortTag() != "!!str" {
 				return nil, &loaderr.Error{
 					Line:    item.Line,
@@ -264,7 +309,7 @@ func decodeQueryTermList(n *yaml.Node, fieldPath string, depth int) ([]QueryTerm
 			}
 			out = append(out, QueryTerm{Tag: item.Value})
 		case yaml.MappingNode:
-			sub, err := decodeQueryNode(item, itemPath, depth+1)
+			sub, err := decodeQueryNode(item, itemPath, depth+1, budget)
 			if err != nil {
 				return nil, err
 			}
@@ -330,16 +375,19 @@ func (q *QueryDoc) WalkTags(fn func(fieldPath, tag string)) {
 	if q == nil || fn == nil {
 		return
 	}
-	q.walkAt("", fn)
+	q.walkAt("", 1, fn)
 }
 
-func (q *QueryDoc) walkAt(fieldPath string, fn func(fieldPath, tag string)) {
+func (q *QueryDoc) walkAt(fieldPath string, depth int, fn func(fieldPath, tag string)) {
+	if depth > MaxQueryDepth {
+		return
+	}
 	walkList := func(key string, terms []QueryTerm) {
 		listPath := loaderr.Join(fieldPath, key)
 		for i, term := range terms {
 			itemPath := loaderr.Join(listPath, i)
 			if term.Query != nil {
-				term.Query.walkAt(itemPath, fn)
+				term.Query.walkAt(itemPath, depth+1, fn)
 			} else if term.Tag != "" {
 				fn(itemPath, term.Tag)
 			}
@@ -356,10 +404,7 @@ func EncodeQueryDoc(q *QueryDoc) ([]byte, error) {
 	if err := q.Validate(); err != nil {
 		return nil, err
 	}
-	node, err := encodeQueryNode(q, 1)
-	if err != nil {
-		return nil, err
-	}
+	node := encodeQueryNode(q)
 	var buf bytes.Buffer
 	enc := yaml.NewEncoder(&buf)
 	enc.SetIndent(2)
@@ -373,23 +418,16 @@ func EncodeQueryDoc(q *QueryDoc) ([]byte, error) {
 	return buf.Bytes(), nil
 }
 
-func encodeQueryNode(q *QueryDoc, depth int) (*yaml.Node, error) {
-	if err := q.validateAt("", depth); err != nil {
-		return nil, err
-	}
+func encodeQueryNode(q *QueryDoc) *yaml.Node {
 	m := &yaml.Node{Kind: yaml.MappingNode, Tag: "!!map"}
-	addList := func(key string, terms []QueryTerm) error {
+	addList := func(key string, terms []QueryTerm) {
 		if len(terms) == 0 {
-			return nil
+			return
 		}
 		seq := &yaml.Node{Kind: yaml.SequenceNode, Tag: "!!seq"}
 		for _, term := range terms {
 			if term.Query != nil {
-				sub, err := encodeQueryNode(term.Query, depth+1)
-				if err != nil {
-					return err
-				}
-				seq.Content = append(seq.Content, sub)
+				seq.Content = append(seq.Content, encodeQueryNode(term.Query))
 			} else {
 				seq.Content = append(seq.Content, &yaml.Node{
 					Kind:  yaml.ScalarNode,
@@ -402,18 +440,11 @@ func encodeQueryNode(q *QueryDoc, depth int) (*yaml.Node, error) {
 			&yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: key},
 			seq,
 		)
-		return nil
 	}
-	if err := addList("all", q.All); err != nil {
-		return nil, err
-	}
-	if err := addList("any", q.Any); err != nil {
-		return nil, err
-	}
-	if err := addList("none", q.None); err != nil {
-		return nil, err
-	}
-	return m, nil
+	addList("all", q.All)
+	addList("any", q.Any)
+	addList("none", q.None)
+	return m
 }
 
 // Query is a compiled, nestable gameplay tag query holding interned Tag IDs.

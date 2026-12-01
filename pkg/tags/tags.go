@@ -426,10 +426,11 @@ func (r *Registry) Nearest(name string) (string, bool) {
 	if r == nil || name == "" {
 		return "", false
 	}
-	candidates := make([]tagNode, 0, len(r.nodes))
+	var candidates []tagNode
 	if len(r.nodes) > 1 {
 		candidates = r.nodes[1:]
 	} else {
+		candidates = make([]tagNode, 0, len(r.Tags))
 		for _, def := range r.Tags {
 			candidates = append(candidates, tagNode{name: def.Name, declared: true})
 		}

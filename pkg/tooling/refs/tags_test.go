@@ -136,4 +136,87 @@ func TestPlanRenameTagRejectsCollisionAndInvalidNames(t *testing.T) {
 	if _, err := refs.PlanRenameTag(fsys, "status.missing", "status.other"); err == nil {
 		t.Fatal("expected not-found error")
 	}
+
+	// Cross-file registry collision within the same project is refused.
+	multiReg := fstest.MapFS{
+		"a.tags.yaml": {Data: []byte("version: 1\ntags:\n  - name: status.debuff.poison\n")},
+		"b.tags.yaml": {Data: []byte("version: 1\ntags:\n  - name: status.debuff.venom\n")},
+	}
+	if _, err := refs.PlanRenameTag(multiReg, "status.debuff.poison", "status.debuff.venom"); err == nil {
+		t.Fatal("expected cross-file collision error")
+	}
+
+	// Descendant rename exceeding MaxNameLength is refused.
+	longPrefix := strings.Repeat("a", 250)
+	tooLong := fstest.MapFS{
+		"tags.yaml": {Data: []byte("version: 1\ntags:\n  - name: s.childname\n")},
+	}
+	if _, err := refs.PlanRenameTag(tooLong, "s", longPrefix); err == nil {
+		t.Fatal("expected error when renamed descendant exceeds MaxNameLength")
+	}
+}
+
+func TestPlanRenameTagIncludesDataTableItemsCuesAndPreservesSiblings(t *testing.T) {
+	dir := t.TempDir()
+	files := map[string]string{
+		"icons/potion.png": "png",
+		"sfx/hit.wav":      "wav",
+		"tags.yaml": `version: 1
+tags:
+  - name: status.debuff.poison
+  - name: status.debuff-alt
+  - name: status.debuffed
+`,
+		// Inventory catalog with an existing icon path (scanned as KindDataTable by refs).
+		"data/items.yaml": `version: 1
+items:
+  - id: vial
+    icon: icons/potion.png
+    tags: [status.debuff.poison, status.debuff-alt, status.debuffed]
+`,
+		// Cue file with an existing sound file path (scanned as KindDataTable by refs).
+		"data/cues.yaml": `version: 1
+cues:
+  - tag: status.debuff.poison
+    once: true
+    sound:
+      file: sfx/hit.wav
+`,
+	}
+	for rel, content := range files {
+		full := filepath.Join(dir, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(full, []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	plan, err := refs.PlanRenameTag(os.DirFS(dir), "status.debuff", "status.ailment")
+	if err != nil {
+		t.Fatalf("PlanRenameTag: %v", err)
+	}
+	if len(plan.UpdatedTags) != 3 || len(plan.Writes) != 3 {
+		t.Fatalf("updated %d tags across %d files, want 3 across 3 (tags.yaml, items.yaml, cues.yaml)", len(plan.UpdatedTags), len(plan.Writes))
+	}
+	if err := plan.Apply(dir); err != nil {
+		t.Fatalf("Apply: %v", err)
+	}
+
+	itemsData, err := os.ReadFile(filepath.Join(dir, "data/items.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantTags := "tags: [status.ailment.poison, status.debuff-alt, status.debuffed]"
+	if !strings.Contains(string(itemsData), wantTags) {
+		t.Fatalf("items.yaml tags = %s, want %q", itemsData, wantTags)
+	}
+	cuesData, err := os.ReadFile(filepath.Join(dir, "data/cues.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(cuesData), "tag: status.ailment.poison") {
+		t.Fatalf("cues.yaml not rewritten:\n%s", cuesData)
+	}
 }
