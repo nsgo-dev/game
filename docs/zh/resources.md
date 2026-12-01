@@ -166,8 +166,8 @@ underline: true
 
 `sound.Mixer` 使用的音频总线及每条总线上的效果链。每个效果条目必须且只能设置一个效果：
 
-- 滤波器：`lowPass`、`highPass`（`cutoffHz`、`q`），`bandPass`、`notch`（`hz`、`q`），`peakingEq`、`lowShelf`、`highShelf`（`hz`、`gainDb`、`q`），以及 `eq`（`bands`，每个频带含 `hz`、`gainDb` 和可选 `q`）。
-- 动态：`compressor`（`thresholdDb`、大于 1 的 `ratio`、`attackMs`、`releaseMs`）与 `limiter`（`ceilingDb`）。
+- 滤波器：`lowPass`、`highPass`（`cutoffHz`、`q`），`bandPass`、`notch`（`hz`、`q`），`peakingEq`、`lowShelf`、`highShelf`（`hz`、`gainDb`、`q`），以及 `eq`（`bands`，每个频带含 `hz`、`gainDb`、可选 `q` 以及可选 `kind`：`peaking`、`lowShelf` 或 `highShelf`）。
+- 动态：`compressor`（`thresholdDb`、大于 1 的 `ratio`、`attackMs`、`releaseMs` 及可选的侧链总线名 `sidechain`，不存在或形成环路时会被拒绝）与 `limiter`（`ceilingDb` 以及启用前瞻真峰值限制器的可选 `releaseMs`）。
 - 失真与摆位：`distortion`（`shape` 取 `clip`、`tanh` 或 `fold`，另有 `driveDb` 与 `mix`），`panner`（`pan` 从 -1 到 1），`stereoWidth`（`width` 从 0 到 4）。
 - 调制与移调：`chorus`（`rateHz`、`depthMs`、`mix`），`phaser`（`rateHz`、`mix`、最高 0.9 的 `feedback`），`pitchShift`（`semitones` 从 -48 到 48）。
 - 实用：`delay`（`seconds`、`feedback`、`wet`）、`reverb`（`roomSize`、`damping`、`wet`）、`gain`（`factor`）与 `bitcrush`（`bits`、`downsample`）。
@@ -188,7 +188,7 @@ buses:
           wet: 0.2
 ```
 
-`BusLayout.Apply(mixer)` 用 `SetGroupEffects` 设置每条总线的效果链；没有效果的总线会清空其效果链。音量仍由玩家自己的设置决定。
+`BusLayout.Apply(mixer)` 用 `SetGroupEffects` 设置每条总线的效果链；没有效果的总线会清空其效果链。`BusLayout.ApplySoftware(softwareMixer)` 将有状态效果链（含侧链压缩器与前瞻限制器）安装到 `sound.SoftwareMixer`。音量仍由玩家自己的设置决定。
 
 ### physicsMaterial
 

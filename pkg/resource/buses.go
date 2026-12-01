@@ -203,14 +203,16 @@ type EQEffect struct {
 	Bands []EQBandEffect `yaml:"bands"`
 }
 
-// EQBandEffect is one peaking band of EQ.
+// EQBandEffect is one band of EQ.
 type EQBandEffect struct {
-	// Hz is the band center in hertz; it must be positive.
+	// Hz is the band center or shelf corner in hertz; it must be positive.
 	Hz float64 `yaml:"hz"`
 	// GainDB is the boost or cut in dB.
 	GainDB float64 `yaml:"gainDb"`
 	// Q is the band's resonance; 0 is Butterworth (1/sqrt(2)).
 	Q float64 `yaml:"q,omitempty"`
+	// Kind selects the band shape: peaking (default when empty), lowShelf or highShelf.
+	Kind string `yaml:"kind,omitempty"`
 }
 
 // CompressorEffect is a feed-forward peak compressor.
@@ -222,12 +224,16 @@ type CompressorEffect struct {
 	// AttackMs and ReleaseMs are the envelope times in milliseconds; 0 reacts at once.
 	AttackMs  float64 `yaml:"attackMs,omitempty"`
 	ReleaseMs float64 `yaml:"releaseMs,omitempty"`
+	// Sidechain optionally names another bus in this layout whose level keys the compressor.
+	Sidechain string `yaml:"sidechain,omitempty"`
 }
 
-// LimiterEffect clips every sample to its ceiling.
+// LimiterEffect limits every sample to its ceiling; when ReleaseMs is positive it runs as a lookahead true-peak limiter.
 type LimiterEffect struct {
 	// CeilingDB is the loudest level a sample may reach.
 	CeilingDB float64 `yaml:"ceilingDb"`
+	// ReleaseMs is the lookahead limiter's release time in milliseconds; 0 uses a sample clipper.
+	ReleaseMs float64 `yaml:"releaseMs,omitempty"`
 }
 
 // DistortionEffect drives a signal and shapes it with a transfer curve.
@@ -346,6 +352,68 @@ func (b *BusLayout) Validate() error {
 			}
 		}
 	}
+	return b.validateSidechains(seen)
+}
+
+type sidechainEdge struct {
+	busName   string
+	effectIdx int
+	fieldPath string
+	target    string
+}
+
+func (b *BusLayout) validateSidechains(buses map[string]struct{}) error {
+	edges := make(map[string][]sidechainEdge)
+	for i := range b.Buses {
+		bus := &b.Buses[i]
+		for j := range bus.Effects {
+			c := bus.Effects[j].Compressor
+			if c == nil || c.Sidechain == "" {
+				continue
+			}
+			fieldPath := fmt.Sprintf("buses[%d].effects[%d].compressor.sidechain", i, j)
+			if c.Sidechain == bus.Name {
+				return loaderr.Errorf(fieldPath, "set compressor.sidechain to another bus name so it does not form a cycle", "resource: bus %q effect %d: compressor sidechain cannot reference its own bus %q", bus.Name, j, c.Sidechain)
+			}
+			if _, ok := buses[c.Sidechain]; !ok {
+				return loaderr.Errorf(fieldPath, "set compressor.sidechain to the name of an existing bus in this layout, or omit it", "resource: bus %q effect %d: compressor sidechain bus %q does not exist", bus.Name, j, c.Sidechain)
+			}
+			edges[bus.Name] = append(edges[bus.Name], sidechainEdge{
+				busName:   bus.Name,
+				effectIdx: j,
+				fieldPath: fieldPath,
+				target:    c.Sidechain,
+			})
+		}
+	}
+	if len(edges) == 0 {
+		return nil
+	}
+	state := make(map[string]uint8, len(buses)) // 0=unvisited, 1=visiting, 2=done
+	var dfs func(name string) error
+	dfs = func(name string) error {
+		state[name] = 1
+		for _, edge := range edges[name] {
+			switch state[edge.target] {
+			case 1:
+				return loaderr.Errorf(edge.fieldPath, "remove or redirect compressor.sidechain to break the sidechain cycle", "resource: bus %q effect %d: compressor sidechain %q forms a cycle", edge.busName, edge.effectIdx, edge.target)
+			case 0:
+				if err := dfs(edge.target); err != nil {
+					return err
+				}
+			}
+		}
+		state[name] = 2
+		return nil
+	}
+	for i := range b.Buses {
+		name := b.Buses[i].Name
+		if state[name] == 0 {
+			if err := dfs(name); err != nil {
+				return err
+			}
+		}
+	}
 	return nil
 }
 
@@ -436,6 +504,9 @@ func (e *BusEffect) validateAt(ePath, busName string, idx int) error {
 	case e.Limiter != nil:
 		if !finite64(e.Limiter.CeilingDB) {
 			return loaderr.Errorf(ePath+".limiter.ceilingDb", "set limiter.ceilingDb to a finite level in dBFS", "resource: bus %q effect %d: limiter ceilingDb must be finite", busName, idx)
+		}
+		if !finite64(e.Limiter.ReleaseMs) || e.Limiter.ReleaseMs < 0 {
+			return loaderr.Errorf(ePath+".limiter.releaseMs", "set limiter.releaseMs to a finite non-negative number of milliseconds", "resource: bus %q effect %d: limiter releaseMs %v must be finite and non-negative", busName, idx, e.Limiter.ReleaseMs)
 		}
 	case e.Distortion != nil:
 		d := e.Distortion
@@ -544,6 +615,14 @@ func (f *GainFilterEffect) validateAt(fPath, name, busName string, idx int) erro
 	return nil
 }
 
+// eqBandKinds maps the EQ band kinds a layout may name onto sound's.
+var eqBandKinds = map[string]sound.EQBandKind{
+	"":          sound.EQBandPeaking,
+	"peaking":   sound.EQBandPeaking,
+	"lowShelf":  sound.EQBandLowShelf,
+	"highShelf": sound.EQBandHighShelf,
+}
+
 func (b *EQBandEffect) validateAt(fPath, busName string, idx int) error {
 	if !finite64(b.Hz) || b.Hz <= 0 {
 		return loaderr.Errorf(fPath+".hz", "set eq.bands[].hz to a finite positive frequency in Hz", "resource: bus %q effect %d: eq band hz %v must be finite and positive", busName, idx, b.Hz)
@@ -553,6 +632,9 @@ func (b *EQBandEffect) validateAt(fPath, busName string, idx int) error {
 	}
 	if !finite64(b.Q) || b.Q < 0 {
 		return loaderr.Errorf(fPath+".q", "set eq.bands[].q to a finite non-negative resonance value", "resource: bus %q effect %d: eq band q %v must be finite and non-negative", busName, idx, b.Q)
+	}
+	if _, ok := eqBandKinds[b.Kind]; !ok {
+		return loaderr.Errorf(fPath+".kind", "set eq.bands[].kind to peaking, lowShelf or highShelf, or omit it", "resource: bus %q effect %d: unknown eq band kind %q", busName, idx, b.Kind)
 	}
 	return nil
 }
@@ -597,12 +679,18 @@ func (e *BusEffect) Effect() sound.BusEffect {
 	case e.EQ != nil:
 		bands := make([]sound.EQBand, len(e.EQ.Bands))
 		for i, b := range e.EQ.Bands {
-			bands[i] = sound.EQBand{Hz: b.Hz, GainDB: b.GainDB, Q: b.Q}
+			bands[i] = sound.EQBand{Hz: b.Hz, GainDB: b.GainDB, Q: b.Q, Kind: eqBandKinds[b.Kind]}
 		}
 		return sound.EQ(bands...)
 	case e.Compressor != nil:
+		if e.Compressor.Sidechain != "" {
+			return sound.SidechainCompressor(e.Compressor.ThresholdDB, e.Compressor.Ratio, e.Compressor.AttackMs, e.Compressor.ReleaseMs, e.Compressor.Sidechain)
+		}
 		return sound.Compressor(e.Compressor.ThresholdDB, e.Compressor.Ratio, e.Compressor.AttackMs, e.Compressor.ReleaseMs)
 	case e.Limiter != nil:
+		if e.Limiter.ReleaseMs > 0 {
+			return sound.LookaheadLimiter(e.Limiter.CeilingDB, e.Limiter.ReleaseMs)
+		}
 		return sound.Limiter(e.Limiter.CeilingDB)
 	case e.Distortion != nil:
 		return sound.Distortion(distortionShapes[e.Distortion.Shape], e.Distortion.DriveDB, e.Distortion.Mix)
@@ -648,5 +736,16 @@ func (b *BusLayout) Apply(m *sound.Mixer) {
 	for i := range b.Buses {
 		bus := &b.Buses[i]
 		m.SetGroupEffects(bus.Name, bus.Chain()...)
+	}
+}
+
+// ApplySoftware sets each bus's stateful effect chain (including sidechain compressors and lookahead limiters) on m with sound.SoftwareMixer.SetBusEffects.
+func (b *BusLayout) ApplySoftware(m *sound.SoftwareMixer) {
+	if b == nil || m == nil {
+		return
+	}
+	for i := range b.Buses {
+		bus := &b.Buses[i]
+		m.SetBusEffects(bus.Name, bus.Chain())
 	}
 }

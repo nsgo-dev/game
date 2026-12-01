@@ -316,6 +316,16 @@ func (f *File) ConfigureMixer(m *sound.Mixer) {
 	}
 }
 
+// ConfigureSoftwareMixer installs each declared audio bus's stateful effect chain (including sidechain compressors and lookahead limiters) on m.
+func (f *File) ConfigureSoftwareMixer(m *sound.SoftwareMixer) {
+	if f == nil || f.Audio == nil || m == nil {
+		return
+	}
+	for _, b := range f.Audio.Buses {
+		m.SetBusEffects(b.Name, b.Chain())
+	}
+}
+
 // SoundGroup converts c into a sound.ConcurrencyGroup.
 func (c ConcurrencyGroup) SoundGroup() sound.ConcurrencyGroup {
 	g := sound.ConcurrencyGroup{
@@ -391,6 +401,14 @@ var distortionShapeByName = map[string]sound.DistortionShape{
 	"fold": sound.DistortionFold,
 }
 
+// eqBandKindByName maps the EQ band kinds game.yaml may name onto sound's.
+var eqBandKindByName = map[string]sound.EQBandKind{
+	"":          sound.EQBandPeaking,
+	"peaking":   sound.EQBandPeaking,
+	"lowShelf":  sound.EQBandLowShelf,
+	"highShelf": sound.EQBandHighShelf,
+}
+
 // BusEffect returns e as a sound.BusEffect, nil when no field is set.
 func (e Effect) BusEffect() sound.BusEffect {
 	switch {
@@ -419,12 +437,18 @@ func (e Effect) BusEffect() sound.BusEffect {
 	case e.EQ != nil:
 		bands := make([]sound.EQBand, len(e.EQ.Bands))
 		for i, b := range e.EQ.Bands {
-			bands[i] = sound.EQBand{Hz: b.Hz, GainDB: b.GainDB, Q: b.Q}
+			bands[i] = sound.EQBand{Hz: b.Hz, GainDB: b.GainDB, Q: b.Q, Kind: eqBandKindByName[b.Kind]}
 		}
 		return sound.EQ(bands...)
 	case e.Compressor != nil:
+		if e.Compressor.Sidechain != "" {
+			return sound.SidechainCompressor(e.Compressor.ThresholdDB, e.Compressor.Ratio, e.Compressor.AttackMs, e.Compressor.ReleaseMs, e.Compressor.Sidechain)
+		}
 		return sound.Compressor(e.Compressor.ThresholdDB, e.Compressor.Ratio, e.Compressor.AttackMs, e.Compressor.ReleaseMs)
 	case e.Limiter != nil:
+		if e.Limiter.ReleaseMs > 0 {
+			return sound.LookaheadLimiter(e.Limiter.CeilingDB, e.Limiter.ReleaseMs)
+		}
 		return sound.Limiter(e.Limiter.CeilingDB)
 	case e.Distortion != nil:
 		return sound.Distortion(distortionShapeByName[e.Distortion.Shape], e.Distortion.DriveDB, e.Distortion.Mix)

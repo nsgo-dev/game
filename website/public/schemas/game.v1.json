@@ -732,7 +732,7 @@
       "additionalProperties": false
     },
     "Compressor": {
-      "description": "Compressor is a feed-forward peak compressor (sound.Compressor).",
+      "description": "Compressor is a feed-forward peak compressor (sound.Compressor or sound.SidechainCompressor).",
       "type": "object",
       "properties": {
         "thresholdDb": {
@@ -753,6 +753,10 @@
           "description": "AttackMs and ReleaseMs are the envelope times in milliseconds; 0 reacts at once.",
           "type": "number",
           "minimum": 0
+        },
+        "sidechain": {
+          "description": "Sidechain optionally names another declared audio bus whose level keys this compressor.",
+          "type": "string"
         }
       },
       "required": [
@@ -966,11 +970,11 @@
       "additionalProperties": false
     },
     "EQBand": {
-      "description": "EQBand is one peaking band of EQ.",
+      "description": "EQBand is one band of EQ.",
       "type": "object",
       "properties": {
         "hz": {
-          "description": "Hz is the band center in hertz; it must be positive.",
+          "description": "Hz is the band center or shelf corner in hertz; it must be positive.",
           "type": "number",
           "exclusiveMinimum": 0
         },
@@ -982,6 +986,15 @@
           "description": "Q is the band's resonance; 0 is Butterworth.",
           "type": "number",
           "minimum": 0
+        },
+        "kind": {
+          "description": "Kind selects the band shape: peaking (default when empty), lowShelf or highShelf.",
+          "type": "string",
+          "enum": [
+            "peaking",
+            "lowShelf",
+            "highShelf"
+          ]
         }
       },
       "required": [
@@ -1464,12 +1477,17 @@
       "additionalProperties": false
     },
     "Limiter": {
-      "description": "Limiter clips every sample to its ceiling (sound.Limiter).",
+      "description": "Limiter limits every sample to its ceiling; when ReleaseMs is positive it runs as a lookahead true-peak limiter (sound.LookaheadLimiter).",
       "type": "object",
       "properties": {
         "ceilingDb": {
           "description": "CeilingDB is the loudest level a sample may reach.",
           "type": "number"
+        },
+        "releaseMs": {
+          "description": "ReleaseMs is the lookahead limiter's release time in milliseconds; 0 uses a sample clipper.",
+          "type": "number",
+          "minimum": 0
         }
       },
       "required": [

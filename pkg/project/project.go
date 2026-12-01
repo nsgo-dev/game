@@ -604,17 +604,19 @@ type EQ struct {
 	Bands []EQBand `yaml:"bands" schema:"required,minItems=1"`
 }
 
-// EQBand is one peaking band of EQ.
+// EQBand is one band of EQ.
 type EQBand struct {
-	// Hz is the band center in hertz; it must be positive.
+	// Hz is the band center or shelf corner in hertz; it must be positive.
 	Hz float64 `yaml:"hz" schema:"required,exclusiveMinimum=0"`
 	// GainDB is the boost or cut in dB.
 	GainDB float64 `yaml:"gainDb" schema:"required"`
 	// Q is the band's resonance; 0 is Butterworth.
 	Q float64 `yaml:"q,omitempty" schema:"minimum=0"`
+	// Kind selects the band shape: peaking (default when empty), lowShelf or highShelf.
+	Kind string `yaml:"kind,omitempty" schema:"enum=peaking|lowShelf|highShelf"`
 }
 
-// Compressor is a feed-forward peak compressor (sound.Compressor).
+// Compressor is a feed-forward peak compressor (sound.Compressor or sound.SidechainCompressor).
 type Compressor struct {
 	// ThresholdDB is the level above which it acts.
 	ThresholdDB float64 `yaml:"thresholdDb" schema:"required"`
@@ -623,12 +625,16 @@ type Compressor struct {
 	// AttackMs and ReleaseMs are the envelope times in milliseconds; 0 reacts at once.
 	AttackMs  float64 `yaml:"attackMs,omitempty" schema:"minimum=0"`
 	ReleaseMs float64 `yaml:"releaseMs,omitempty" schema:"minimum=0"`
+	// Sidechain optionally names another declared audio bus whose level keys this compressor.
+	Sidechain string `yaml:"sidechain,omitempty"`
 }
 
-// Limiter clips every sample to its ceiling (sound.Limiter).
+// Limiter limits every sample to its ceiling; when ReleaseMs is positive it runs as a lookahead true-peak limiter (sound.LookaheadLimiter).
 type Limiter struct {
 	// CeilingDB is the loudest level a sample may reach.
 	CeilingDB float64 `yaml:"ceilingDb" schema:"required"`
+	// ReleaseMs is the lookahead limiter's release time in milliseconds; 0 uses a sample clipper.
+	ReleaseMs float64 `yaml:"releaseMs,omitempty" schema:"minimum=0"`
 }
 
 // Distortion drives a signal and shapes it with a transfer curve (sound.Distortion).
@@ -1724,6 +1730,9 @@ func validateAudio(a *Audio) error {
 			}
 		}
 	}
+	if err := validateAudioSidechains(a.Buses, buses); err != nil {
+		return err
+	}
 	groups := make(map[string]struct{}, len(a.Concurrency))
 	for i, c := range a.Concurrency {
 		prefix := fmt.Sprintf("audio.concurrency[%d]", i)
@@ -1787,6 +1796,66 @@ func validateAudio(a *Audio) error {
 		}
 		if d.Release < 0 {
 			return loaderr.Errorf(prefix+".release", "set release to a non-negative duration", "project: audio duck %d release %v must not be negative", i, d.Release)
+		}
+	}
+	return nil
+}
+
+type audioSidechainEdge struct {
+	busName   string
+	effectIdx int
+	fieldPath string
+	target    string
+}
+
+func validateAudioSidechains(busList []Bus, buses map[string]struct{}) error {
+	edges := make(map[string][]audioSidechainEdge)
+	for i, b := range busList {
+		for j, e := range b.Effects {
+			c := e.Compressor
+			if c == nil || c.Sidechain == "" {
+				continue
+			}
+			fieldPath := fmt.Sprintf("audio.buses[%d].effects[%d].compressor.sidechain", i, j)
+			if c.Sidechain == b.Name {
+				return loaderr.Errorf(fieldPath, "set compressor.sidechain to another bus name so it does not form a cycle", "project: audio bus %q effect %d: compressor sidechain cannot reference its own bus %q", b.Name, j, c.Sidechain)
+			}
+			if _, ok := buses[c.Sidechain]; !ok {
+				return loaderr.Errorf(fieldPath, "set compressor.sidechain to the name of an existing bus in audio.buses, or omit it", "project: audio bus %q effect %d: compressor sidechain bus %q does not exist", b.Name, j, c.Sidechain)
+			}
+			edges[b.Name] = append(edges[b.Name], audioSidechainEdge{
+				busName:   b.Name,
+				effectIdx: j,
+				fieldPath: fieldPath,
+				target:    c.Sidechain,
+			})
+		}
+	}
+	if len(edges) == 0 {
+		return nil
+	}
+	state := make(map[string]uint8, len(buses)) // 0=unvisited, 1=visiting, 2=done
+	var dfs func(name string) error
+	dfs = func(name string) error {
+		state[name] = 1
+		for _, edge := range edges[name] {
+			switch state[edge.target] {
+			case 1:
+				return loaderr.Errorf(edge.fieldPath, "remove or redirect compressor.sidechain to break the sidechain cycle", "project: audio bus %q effect %d: compressor sidechain %q forms a cycle", edge.busName, edge.effectIdx, edge.target)
+			case 0:
+				if err := dfs(edge.target); err != nil {
+					return err
+				}
+			}
+		}
+		state[name] = 2
+		return nil
+	}
+	for _, b := range busList {
+		if state[b.Name] == 0 {
+			if err := dfs(b.Name); err != nil {
+				return err
+			}
 		}
 	}
 	return nil
@@ -1867,6 +1936,9 @@ func validateEffectAt(pathField, bus string, index int, e Effect) error {
 			if !isFinite64(b.Hz) || b.Hz <= 0 || !isFinite64(b.GainDB) || !isFinite64(b.Q) || b.Q < 0 {
 				return wrap(fmt.Sprintf("eq.bands[%d]", i), "set each eq band's hz > 0, a finite gainDb and q >= 0", fmt.Errorf("eq band %d needs hz > 0, a finite gainDb and q >= 0", i))
 			}
+			if _, ok := eqBandKindByName[b.Kind]; !ok {
+				return wrap(fmt.Sprintf("eq.bands[%d].kind", i), "set eq.bands[].kind to peaking, lowShelf or highShelf, or omit it", fmt.Errorf("unknown eq band kind %q", b.Kind))
+			}
 		}
 	case e.Compressor != nil:
 		c := e.Compressor
@@ -1882,6 +1954,9 @@ func validateEffectAt(pathField, bus string, index int, e Effect) error {
 	case e.Limiter != nil:
 		if !isFinite64(e.Limiter.CeilingDB) {
 			return wrap("limiter.ceilingDb", "set limiter.ceilingDb to a finite level in dBFS", errors.New("limiter ceilingDb must be finite"))
+		}
+		if !isFinite64(e.Limiter.ReleaseMs) || e.Limiter.ReleaseMs < 0 {
+			return wrap("limiter.releaseMs", "set limiter.releaseMs to a finite non-negative number of milliseconds", fmt.Errorf("limiter releaseMs %v must be finite and non-negative", e.Limiter.ReleaseMs))
 		}
 	case e.Distortion != nil:
 		d := e.Distortion

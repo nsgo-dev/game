@@ -276,47 +276,82 @@ func HighShelf(hz, gainDB, q float64) BusEffect {
 	return biquadEffect{kind: biquadHighShelf, cutoffHz: hz, q: q, gainDB: gainDB}
 }
 
-// EQBand is one peaking band of EQ: the center frequency in hertz, the gain in dB and the resonance, where 0 is Butterworth (1/sqrt(2)).
-type EQBand struct{ Hz, GainDB, Q float64 }
+// EQBandKind selects the filter shape of an EQBand.
+type EQBandKind int
 
-// EQ returns a chain of peaking equalizer bands applied in order, so one bus effect shapes several frequencies at once. A band with a zero gain is skipped.
+const (
+	// EQBandPeaking boosts or cuts a bell band around Hz (the default).
+	EQBandPeaking EQBandKind = iota
+	// EQBandLowShelf boosts or cuts everything below Hz.
+	EQBandLowShelf
+	// EQBandHighShelf boosts or cuts everything above Hz.
+	EQBandHighShelf
+)
+
+// EQBand is one band of EQ: the center or corner frequency in hertz, the gain in dB, the resonance (where 0 is Butterworth, 1/sqrt(2)), and optional Kind (defaulting to EQBandPeaking).
+type EQBand struct {
+	Hz, GainDB, Q float64
+	Kind          EQBandKind
+}
+
+// EQ returns a chain of equalizer bands (peaking, low-shelf or high-shelf) applied in order, so one bus effect shapes several frequencies at once. A band with a zero or non-finite gain is skipped.
 func EQ(bands ...EQBand) BusEffect {
 	return eqEffect{bands: append([]EQBand(nil), bands...)}
 }
 
 type eqEffect struct{ bands []EQBand }
 
+func eqBandBiquad(b EQBand) biquadEffect {
+	kind := biquadPeaking
+	switch b.Kind {
+	case EQBandLowShelf:
+		kind = biquadLowShelf
+	case EQBandHighShelf:
+		kind = biquadHighShelf
+	}
+	return biquadEffect{kind: kind, cutoffHz: b.Hz, q: b.Q, gainDB: b.GainDB}
+}
+
 func (e eqEffect) ProcessSamples(samples []float64, sampleRate, channels int) {
 	for _, b := range e.bands {
-		if b.GainDB == 0 || math.IsNaN(b.GainDB) {
+		if b.GainDB == 0 || !finite(b.GainDB) {
 			continue
 		}
-		PeakingEQ(b.Hz, b.GainDB, b.Q).ProcessSamples(samples, sampleRate, channels)
+		eqBandBiquad(b).ProcessSamples(samples, sampleRate, channels)
 	}
 }
 
-func (b biquadEffect) ProcessSamples(samples []float64, sampleRate, channels int) {
-	if sampleRate <= 0 || channels <= 0 || len(samples) < channels || math.IsNaN(b.cutoffHz) {
-		return
+type biquadCoeffs struct {
+	b0, b1, b2, a1, a2 float64
+	bypass             bool
+	zero               bool
+}
+
+func computeBiquadCoeffs(b biquadEffect, sampleRate int) biquadCoeffs {
+	if sampleRate <= 0 || !finite(b.cutoffHz) || !finite(b.gainDB) {
+		return biquadCoeffs{bypass: true}
 	}
 	nyquist := 0.5 * float64(sampleRate)
 	fc := b.cutoffHz
 	if fc <= 0 {
 		if b.kind == biquadLowPass {
-			clear(samples)
+			return biquadCoeffs{zero: true}
 		}
-		return
+		return biquadCoeffs{bypass: true}
 	}
 	if fc >= nyquist {
 		if b.kind == biquadLowPass {
-			return
+			return biquadCoeffs{bypass: true}
 		}
 		fc = 0.499 * float64(sampleRate)
 	}
 	q := b.q
-	if math.IsNaN(q) || q <= 0 {
+	if !finite(q) || q <= 0 {
 		q = 1 / math.Sqrt2
+	} else {
+		q = clampRange(q, 1e-4, 1e4)
 	}
+	gainDB := clampRange(b.gainDB, -120, 120)
 
 	w0 := 2 * math.Pi * fc / float64(sampleRate)
 	cosW0 := math.Cos(w0)
@@ -354,7 +389,7 @@ func (b biquadEffect) ProcessSamples(samples []float64, sampleRate, channels int
 		a1 = -2 * cosW0
 		a2 = 1 - alpha
 	case biquadPeaking:
-		a := math.Pow(10, b.gainDB/40)
+		a := math.Pow(10, gainDB/40)
 		b0 = 1 + alpha*a
 		b1 = -2 * cosW0
 		b2 = 1 - alpha*a
@@ -362,7 +397,7 @@ func (b biquadEffect) ProcessSamples(samples []float64, sampleRate, channels int
 		a1 = -2 * cosW0
 		a2 = 1 - alpha/a
 	case biquadLowShelf:
-		a := math.Pow(10, b.gainDB/40)
+		a := math.Pow(10, gainDB/40)
 		twoSqrtAAlpha := 2 * math.Sqrt(a) * alpha
 		b0 = a * ((a + 1) - (a-1)*cosW0 + twoSqrtAAlpha)
 		b1 = 2 * a * ((a - 1) - (a+1)*cosW0)
@@ -371,7 +406,7 @@ func (b biquadEffect) ProcessSamples(samples []float64, sampleRate, channels int
 		a1 = -2 * ((a - 1) + (a+1)*cosW0)
 		a2 = (a + 1) + (a-1)*cosW0 - twoSqrtAAlpha
 	case biquadHighShelf:
-		a := math.Pow(10, b.gainDB/40)
+		a := math.Pow(10, gainDB/40)
 		twoSqrtAAlpha := 2 * math.Sqrt(a) * alpha
 		b0 = a * ((a + 1) + (a-1)*cosW0 + twoSqrtAAlpha)
 		b1 = -2 * a * ((a - 1) + (a+1)*cosW0)
@@ -380,20 +415,41 @@ func (b biquadEffect) ProcessSamples(samples []float64, sampleRate, channels int
 		a1 = 2 * ((a - 1) - (a+1)*cosW0)
 		a2 = (a + 1) - (a-1)*cosW0 - twoSqrtAAlpha
 	}
+	if !finite(a0) || math.Abs(a0) < 1e-18 {
+		return biquadCoeffs{bypass: true}
+	}
+	c := biquadCoeffs{
+		b0: b0 / a0,
+		b1: b1 / a0,
+		b2: b2 / a0,
+		a1: a1 / a0,
+		a2: a2 / a0,
+	}
+	if !finite(c.b0) || !finite(c.b1) || !finite(c.b2) || !finite(c.a1) || !finite(c.a2) {
+		return biquadCoeffs{bypass: true}
+	}
+	return c
+}
 
-	b0 /= a0
-	b1 /= a0
-	b2 /= a0
-	a1 /= a0
-	a2 /= a0
-
+func (b biquadEffect) ProcessSamples(samples []float64, sampleRate, channels int) {
+	if sampleRate <= 0 || channels <= 0 || len(samples) < channels {
+		return
+	}
+	coeffs := computeBiquadCoeffs(b, sampleRate)
+	if coeffs.bypass {
+		return
+	}
+	if coeffs.zero {
+		clear(samples)
+		return
+	}
 	for c := range channels {
 		var z1, z2 float64
 		for i := c; i < len(samples); i += channels {
 			x := samples[i]
-			y := b0*x + z1
-			z1 = b1*x - a1*y + z2
-			z2 = b2*x - a2*y
+			y := coeffs.b0*x + z1
+			z1 = flushDenormal(coeffs.b1*x - coeffs.a1*y + z2)
+			z2 = flushDenormal(coeffs.b2*x - coeffs.a2*y)
 			samples[i] = y
 		}
 	}
@@ -410,6 +466,33 @@ func Delay(delay time.Duration, feedback, wet float64) BusEffect {
 	return delayEffect{delay: delay, feedback: feedback, wet: wet}
 }
 
+const (
+	maxDelaySeconds        = 60.0
+	maxDelayFrames         = 60 * 192000
+	maxEffectiveSampleRate = 384000
+	maxLookaheadFrames     = 4096
+)
+
+func flushDenormal(v float64) float64 {
+	if math.Abs(v) < 1e-30 {
+		return 0
+	}
+	return v
+}
+
+func delayFramesFor(d time.Duration, sampleRate int) int {
+	if d <= 0 || sampleRate <= 0 {
+		return 0
+	}
+	secs := min(d.Seconds(), maxDelaySeconds)
+	sr := min(sampleRate, maxEffectiveSampleRate)
+	frames := int(math.Round(secs * float64(sr)))
+	if frames > maxDelayFrames {
+		frames = maxDelayFrames
+	}
+	return frames
+}
+
 func (d delayEffect) ProcessSamples(samples []float64, sampleRate, channels int) {
 	if sampleRate <= 0 || channels <= 0 || len(samples) < channels || d.delay <= 0 {
 		return
@@ -419,7 +502,7 @@ func (d delayEffect) ProcessSamples(samples []float64, sampleRate, channels int)
 		return
 	}
 	feedback := clampRange(d.feedback, 0, 0.99)
-	delayFrames := int(math.Round(d.delay.Seconds() * float64(sampleRate)))
+	delayFrames := delayFramesFor(d.delay, sampleRate)
 	if delayFrames <= 0 {
 		return
 	}
@@ -432,7 +515,7 @@ func (d delayEffect) ProcessSamples(samples []float64, sampleRate, channels int)
 			idx := f*channels + c
 			in := samples[idx]
 			delayed := buf[pos]
-			buf[pos] = in + delayed*feedback
+			buf[pos] = flushDenormal(in + delayed*feedback)
 			pos++
 			if pos >= delayFrames {
 				pos = 0
@@ -466,8 +549,8 @@ type combFilter struct {
 
 func (c *combFilter) process(in, feedback, damp1, damp2 float64) float64 {
 	out := c.buf[c.idx]
-	c.filterSt = out*damp2 + c.filterSt*damp1
-	c.buf[c.idx] = in + c.filterSt*feedback
+	c.filterSt = flushDenormal(out*damp2 + c.filterSt*damp1)
+	c.buf[c.idx] = flushDenormal(in + c.filterSt*feedback)
 	c.idx++
 	if c.idx >= len(c.buf) {
 		c.idx = 0
@@ -483,7 +566,7 @@ type allpassFilter struct {
 func (a *allpassFilter) process(in float64) float64 {
 	bufOut := a.buf[a.idx]
 	out := -in + bufOut
-	a.buf[a.idx] = in + bufOut*0.5
+	a.buf[a.idx] = flushDenormal(in + bufOut*0.5)
 	a.idx++
 	if a.idx >= len(a.buf) {
 		a.idx = 0
@@ -515,7 +598,7 @@ func (r reverbEffect) ProcessSamples(samples []float64, sampleRate, channels int
 	damp2 := 1 - damp1
 	dry := 1 - wet
 	wetGain := wet * scaleWet
-	rateScale := float64(sampleRate) / 44100.0
+	rateScale := float64(min(sampleRate, maxEffectiveSampleRate)) / 44100.0
 	frames := len(samples) / channels
 
 	for c := range channels {
@@ -615,25 +698,45 @@ func clampRange(v, lo, hi float64) float64 {
 	return min(max(v, lo), hi)
 }
 
-type compressorEffect struct{ thresholdDB, ratio, attackMs, releaseMs float64 }
+type compressorEffect struct {
+	thresholdDB, ratio, attackMs, releaseMs float64
+	sidechain                               string
+}
 
 // Compressor returns a feed-forward peak compressor. Above thresholdDB dBFS, each channel's level rises only 1/ratio dB for every dB its input rises. The level it follows moves toward a louder peak over attackMs and back down over releaseMs milliseconds, where 0 or less reacts at once, and starts at silence on every ProcessSamples call like the other effects' state. A ratio of 1 or less, or a NaN or infinite parameter, leaves samples unchanged.
 func Compressor(thresholdDB, ratio, attackMs, releaseMs float64) BusEffect {
-	return compressorEffect{thresholdDB, ratio, attackMs, releaseMs}
+	return compressorEffect{thresholdDB: thresholdDB, ratio: ratio, attackMs: attackMs, releaseMs: releaseMs}
+}
+
+// SidechainCompressor returns a feed-forward peak compressor keyed from another bus named sidechain in SoftwareMixer.
+// When sidechain is empty it behaves like Compressor. In offline ProcessSamples (where no external bus signal is present), a non-empty sidechain keys on silence and leaves samples unchanged.
+func SidechainCompressor(thresholdDB, ratio, attackMs, releaseMs float64, sidechain string) BusEffect {
+	return compressorEffect{
+		thresholdDB: thresholdDB,
+		ratio:       ratio,
+		attackMs:    attackMs,
+		releaseMs:   releaseMs,
+		sidechain:   sidechain,
+	}
+}
+
+func compressorSmoothing(ms float64, sampleRate int) float64 {
+	if ms <= 0 || sampleRate <= 0 {
+		return 0
+	}
+	return math.Exp(-1000 / (ms * float64(sampleRate)))
 }
 
 func (c compressorEffect) ProcessSamples(s []float64, sampleRate, channels int) {
 	if sampleRate <= 0 || channels <= 0 || !finite(c.thresholdDB) || !finite(c.ratio) || c.ratio <= 1 || !finite(c.attackMs) || !finite(c.releaseMs) {
 		return
 	}
-	smoothing := func(ms float64) float64 {
-		if ms <= 0 {
-			return 0
-		}
-		return math.Exp(-1000 / (ms * float64(sampleRate)))
+	if c.sidechain != "" {
+		// No external sidechain bus signal is active in single-buffer offline processing.
+		return
 	}
-	attack, release := smoothing(c.attackMs), smoothing(c.releaseMs)
-	threshold := math.Pow(10, c.thresholdDB/20)
+	attack, release := compressorSmoothing(c.attackMs, sampleRate), compressorSmoothing(c.releaseMs, sampleRate)
+	threshold := math.Pow(10, clampRange(c.thresholdDB, -300, 300)/20)
 	exponent := 1/c.ratio - 1
 	env := make([]float64, channels)
 	for i, x := range s {
@@ -643,7 +746,7 @@ func (c compressorEffect) ProcessSamples(s []float64, sampleRate, channels int) 
 		if level > env[ch] {
 			k = attack
 		}
-		env[ch] = level + k*(env[ch]-level)
+		env[ch] = flushDenormal(level + k*(env[ch]-level))
 		if env[ch] > threshold {
 			s[i] = x * math.Pow(env[ch]/threshold, exponent)
 		}
@@ -652,18 +755,236 @@ func (c compressorEffect) ProcessSamples(s []float64, sampleRate, channels int) 
 
 func finite(v float64) bool { return !math.IsNaN(v) && !math.IsInf(v, 0) }
 
-type limiterEffect struct{ ceiling float64 }
+type limiterEffect struct {
+	ceilingDB float64
+	releaseMs float64
+	lookahead bool
+}
 
 // Limiter returns an effect that clips every sample to ceilingDB dBFS, so no sample's magnitude exceeds it. A NaN ceiling leaves samples unchanged.
-func Limiter(ceilingDB float64) BusEffect { return limiterEffect{math.Pow(10, ceilingDB/20)} }
+func Limiter(ceilingDB float64) BusEffect { return limiterEffect{ceilingDB: ceilingDB} }
 
-func (l limiterEffect) ProcessSamples(s []float64, _, _ int) {
-	for i, x := range s {
-		if x > l.ceiling {
-			s[i] = l.ceiling
+// LookaheadLimiter returns a true-peak-safe lookahead brickwall limiter with a 5ms lookahead window and exponential release over releaseMs milliseconds.
+// It detects inter-sample peaks with a 4x polyphase windowed-sinc estimator, smoothly lowers gain across linked channels ahead of peaks, recovers over releaseMs, and clamps output to ceilingDB dBFS so no sample exceeds the ceiling.
+// A non-finite ceilingDB or releaseMs, or a negative releaseMs, leaves samples unchanged.
+func LookaheadLimiter(ceilingDB, releaseMs float64) BusEffect {
+	return limiterEffect{ceilingDB: ceilingDB, releaseMs: releaseMs, lookahead: true}
+}
+
+func (l limiterEffect) ProcessSamples(s []float64, sampleRate, channels int) {
+	if !l.lookahead {
+		if math.IsNaN(l.ceilingDB) || math.IsInf(l.ceilingDB, 1) {
+			return
 		}
-		if x < -l.ceiling {
-			s[i] = -l.ceiling
+		ceiling := math.Pow(10, l.ceilingDB/20)
+		if !finite(ceiling) {
+			return
 		}
+		for i, x := range s {
+			if x > ceiling {
+				s[i] = ceiling
+			} else if x < -ceiling {
+				s[i] = -ceiling
+			}
+		}
+		return
+	}
+	if sampleRate <= 0 || channels <= 0 || len(s) < channels || !finite(l.ceilingDB) || !finite(l.releaseMs) || l.releaseMs < 0 {
+		return
+	}
+	ceiling := math.Pow(10, l.ceilingDB/20)
+	if !finite(ceiling) {
+		return
+	}
+	if ceiling <= 0 {
+		clear(s)
+		return
+	}
+	core := newLookaheadLimiterCore(ceiling, l.releaseMs, sampleRate, channels)
+	frames := len(s) / channels
+	look := core.lookahead
+	frameBuf := make([]float64, channels)
+	zeros := make([]float64, channels)
+	// Latency-compensated offline pass: feed frames through lookahead and write aligned output.
+	for f := range frames + look {
+		var in []float64
+		if f < frames {
+			in = s[f*channels : (f+1)*channels]
+		} else {
+			in = zeros
+		}
+		core.stepFrame(in, frameBuf)
+		if f >= look {
+			outIdx := (f - look) * channels
+			copy(s[outIdx:outIdx+channels], frameBuf)
+		}
+	}
+}
+
+// lanczos4Phases holds normalized 8-tap Lanczos-4 polyphase kernels for 4x oversampling at fractional offsets 0.25, 0.50 and 0.75.
+var lanczos4Phases = computeLanczos4Phases()
+
+func computeLanczos4Phases() [3][8]float64 {
+	var phases [3][8]float64
+	fracs := [3]float64{0.25, 0.5, 0.75}
+	for p, frac := range fracs {
+		var sum float64
+		for k := range 8 {
+			// Sample indices relative to the center interval [3, 4]: x = (3 + frac) - k
+			x := (3.0 + frac) - float64(k)
+			var w float64
+			if math.Abs(x) < 1e-12 {
+				w = 1
+			} else if math.Abs(x) < 4 {
+				px := math.Pi * x
+				px4 := px / 4.0
+				w = (math.Sin(px) / px) * (math.Sin(px4) / px4)
+			}
+			phases[p][k] = w
+			sum += w
+		}
+		for k := range 8 {
+			phases[p][k] /= sum
+		}
+	}
+	return phases
+}
+
+// lookaheadLimiterCore implements a zero-allocation, true-peak-safe linked-channel lookahead limiter.
+type lookaheadLimiterCore struct {
+	channels    int
+	lookahead   int
+	ceiling     float64
+	attackCoeff float64
+	relCoeff    float64
+	gain        float64
+	delayBuf    []float64 // lookahead * channels
+	delayPos    int
+	hist        []float64 // channels * 8 ring buffer for 4x true-peak FIR
+	histPos     int
+	dequeIdx    []int     // monotonic decreasing peak deque (indices)
+	dequeVal    []float64 // monotonic decreasing peak deque (values)
+	dequeHead   int
+	dequeCount  int
+	frameIndex  int
+}
+
+func newLookaheadLimiterCore(ceiling, releaseMs float64, sampleRate, channels int) *lookaheadLimiterCore {
+	sr := min(sampleRate, maxEffectiveSampleRate)
+	look := int(math.Round(0.005 * float64(sr)))
+	if look < 8 {
+		look = 8
+	}
+	if look > maxLookaheadFrames {
+		look = maxLookaheadFrames
+	}
+	attackCoeff := math.Exp(-6.0 / float64(look))
+	relCoeff := compressorSmoothing(releaseMs, sampleRate)
+	return &lookaheadLimiterCore{
+		channels:    channels,
+		lookahead:   look,
+		ceiling:     ceiling,
+		attackCoeff: attackCoeff,
+		relCoeff:    relCoeff,
+		gain:        1,
+		delayBuf:    make([]float64, look*channels),
+		hist:        make([]float64, channels*8),
+		dequeIdx:    make([]int, look),
+		dequeVal:    make([]float64, look),
+	}
+}
+
+func (c *lookaheadLimiterCore) detectTruePeak(ch int, sample float64) float64 {
+	base := ch * 8
+	c.hist[base+c.histPos] = sample
+	peak := math.Abs(sample)
+	for p := range 3 {
+		var acc float64
+		for k := range 8 {
+			// Oldest sample is at (histPos+1)&7, newest is at histPos.
+			idx := (c.histPos + 1 + k) & 7
+			acc += lanczos4Phases[p][k] * c.hist[base+idx]
+		}
+		if a := math.Abs(acc); a > peak {
+			peak = a
+		}
+	}
+	return peak
+}
+
+func (c *lookaheadLimiterCore) pushPeak(val float64) float64 {
+	capLen := c.lookahead
+	// Drop expired front elements outside the lookahead window.
+	for c.dequeCount > 0 && c.frameIndex-c.dequeIdx[c.dequeHead] >= capLen {
+		c.dequeHead++
+		if c.dequeHead >= capLen {
+			c.dequeHead = 0
+		}
+		c.dequeCount--
+	}
+	// Pop back elements <= val to maintain monotonic decreasing order.
+	for c.dequeCount > 0 {
+		back := c.dequeHead + c.dequeCount - 1
+		if back >= capLen {
+			back -= capLen
+		}
+		if c.dequeVal[back] <= val {
+			c.dequeCount--
+		} else {
+			break
+		}
+	}
+	// Push new element at back.
+	tail := c.dequeHead + c.dequeCount
+	if tail >= capLen {
+		tail -= capLen
+	}
+	c.dequeIdx[tail] = c.frameIndex
+	c.dequeVal[tail] = val
+	c.dequeCount++
+	return c.dequeVal[c.dequeHead]
+}
+
+// stepFrame ingests one frame of length channels, updates the lookahead envelope, and writes the delayed, limited frame into out.
+func (c *lookaheadLimiterCore) stepFrame(in, out []float64) {
+	var framePeak float64
+	for ch := range c.channels {
+		tp := c.detectTruePeak(ch, in[ch])
+		if tp > framePeak {
+			framePeak = tp
+		}
+	}
+	c.histPos = (c.histPos + 1) & 7
+
+	winPeak := c.pushPeak(framePeak)
+	c.frameIndex++
+
+	targetGain := 1.0
+	if winPeak > c.ceiling && winPeak > 0 {
+		targetGain = c.ceiling / winPeak
+	}
+	if targetGain < c.gain {
+		c.gain = targetGain + c.attackCoeff*(c.gain-targetGain)
+	} else if c.relCoeff == 0 {
+		c.gain = targetGain
+	} else {
+		c.gain = targetGain + c.relCoeff*(c.gain-targetGain)
+	}
+
+	dBase := c.delayPos * c.channels
+	for ch := range c.channels {
+		delayed := c.delayBuf[dBase+ch]
+		c.delayBuf[dBase+ch] = in[ch]
+		y := delayed * c.gain
+		if y > c.ceiling {
+			y = c.ceiling
+		} else if y < -c.ceiling {
+			y = -c.ceiling
+		}
+		out[ch] = y
+	}
+	c.delayPos++
+	if c.delayPos >= c.lookahead {
+		c.delayPos = 0
 	}
 }

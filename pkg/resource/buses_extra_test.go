@@ -1,10 +1,12 @@
 package resource_test
 
 import (
+	"bytes"
 	"math"
 	"strings"
 	"testing"
 
+	"github.com/nsgo-dev/game/pkg/loaderr"
 	"github.com/nsgo-dev/game/pkg/resource"
 	"github.com/nsgo-dev/game/pkg/sound"
 )
@@ -84,6 +86,8 @@ func TestBusEffectRefusesBadNewEffects(t *testing.T) {
 		"empty eq":          "eq: {bands: []}",
 		"width too wide":    "stereoWidth: {width: 9}",
 		"notch without hz":  "notch: {q: 2}",
+		"neg limiter rel":   "limiter: {ceilingDb: -0.3, releaseMs: -5}",
+		"bad eq band kind":  "eq: {bands: [{hz: 200, gainDb: 3, kind: bell}]}",
 	} {
 		doc := busesHeader + "buses:\n  - name: sfx\n    effects:\n      - {" + effect + "}\n"
 		_, err := resource.Parse([]byte(doc))
@@ -93,6 +97,160 @@ func TestBusEffectRefusesBadNewEffects(t *testing.T) {
 		}
 		if !strings.Contains(err.Error(), "resource: bus") {
 			t.Errorf("%s: error %v does not name the bus and effect", name, err)
+		}
+	}
+}
+
+func TestBusLayoutSidechainValidationAndCycles(t *testing.T) {
+	// Valid DAG: ambience -> music -> dialogue, plus sfx -> dialogue (diamond-like).
+	valid := busesHeader + `buses:
+  - name: dialogue
+  - name: music
+    effects:
+      - compressor: {thresholdDb: -20, ratio: 4, attackMs: 10, releaseMs: 200, sidechain: dialogue}
+      - eq:
+          bands:
+            - {hz: 100, gainDb: -3, kind: lowShelf}
+            - {hz: 3200, gainDb: 2, q: 1.2}
+            - {hz: 8000, gainDb: 1.5, kind: highShelf}
+  - name: ambience
+    effects:
+      - compressor: {thresholdDb: -18, ratio: 3, sidechain: music}
+  - name: master
+    effects:
+      - limiter: {ceilingDb: -0.3, releaseMs: 50}
+`
+	res, err := resource.Parse([]byte(valid))
+	if err != nil {
+		t.Fatalf("Parse valid sidechain DAG: %v", err)
+	}
+	layout := res.(*resource.BusLayout)
+
+	// Verify deterministic lossless round-trip.
+	enc1, err := resource.Encode(layout)
+	if err != nil {
+		t.Fatalf("Encode 1: %v", err)
+	}
+	res2, err := resource.Parse(enc1)
+	if err != nil {
+		t.Fatalf("Parse round-trip: %v", err)
+	}
+	enc2, err := resource.Encode(res2)
+	if err != nil {
+		t.Fatalf("Encode 2: %v", err)
+	}
+	if !bytes.Equal(enc1, enc2) {
+		t.Fatalf("round-trip mismatch:\n--- enc1 ---\n%s\n--- enc2 ---\n%s", enc1, enc2)
+	}
+
+	// End-to-end ApplySoftware sidechain ducking test.
+	sm := sound.NewSoftwareMixer(sound.SoftwareOptions{SampleRate: 48000, Channels: 2})
+	layout.ApplySoftware(sm)
+	const blockSamples = 256 * 2
+	musicIn := make([]float32, blockSamples)
+	dlgIn := make([]float32, blockSamples)
+	for f := range 256 {
+		m := float32(0.5 * math.Sin(2*math.Pi*220*float64(f)/48000))
+		d := float32(0.9 * math.Sin(2*math.Pi*660*float64(f)/48000))
+		musicIn[f*2], musicIn[f*2+1] = m, m
+		dlgIn[f*2], dlgIn[f*2+1] = d, d
+	}
+	dst := make([]float32, blockSamples)
+	var sumQuiet, sumDucked float64
+	for range 15 {
+		clear(dst)
+		sm.MixBuses(dst, map[string][]float32{"music": musicIn})
+	}
+	for _, v := range dst {
+		sumQuiet += float64(v) * float64(v)
+	}
+	for range 20 {
+		clear(dst)
+		sm.MixBuses(dst, map[string][]float32{"music": musicIn, "dialogue": dlgIn})
+	}
+	for i, v := range dst {
+		mOnly := float64(v - dlgIn[i])
+		sumDucked += mOnly * mOnly
+	}
+	if !(sumDucked < sumQuiet*0.4) {
+		t.Fatalf("BusLayout.ApplySoftware did not duck music under dialogue: quiet=%v ducked=%v", sumQuiet, sumDucked)
+	}
+
+	// Invalid sidechain cases: missing bus, self-cycle, 2-cycle, 3-cycle.
+	badCases := map[string]struct {
+		doc   string
+		field string
+	}{
+		"missing bus": {
+			doc: busesHeader + `buses:
+  - name: music
+    effects:
+      - compressor: {thresholdDb: -20, ratio: 4, sidechain: missing}
+`,
+			field: "buses[0].effects[0].compressor.sidechain",
+		},
+		"self sidechain": {
+			doc: busesHeader + `buses:
+  - name: music
+    effects:
+      - compressor: {thresholdDb: -20, ratio: 4, sidechain: music}
+`,
+			field: "buses[0].effects[0].compressor.sidechain",
+		},
+		"two bus cycle": {
+			doc: busesHeader + `buses:
+  - name: a
+    effects:
+      - compressor: {thresholdDb: -20, ratio: 4, sidechain: b}
+  - name: b
+    effects:
+      - compressor: {thresholdDb: -20, ratio: 4, sidechain: a}
+`,
+			field: ".compressor.sidechain",
+		},
+		"three bus cycle": {
+			doc: busesHeader + `buses:
+  - name: a
+    effects:
+      - compressor: {thresholdDb: -20, ratio: 4, sidechain: b}
+  - name: b
+    effects:
+      - compressor: {thresholdDb: -20, ratio: 4, sidechain: c}
+  - name: c
+    effects:
+      - compressor: {thresholdDb: -20, ratio: 4, sidechain: a}
+`,
+			field: ".compressor.sidechain",
+		},
+	}
+	for name, tc := range badCases {
+		_, err := resource.Parse([]byte(tc.doc))
+		if err == nil {
+			t.Errorf("%s: Parse accepted invalid sidechain", name)
+			continue
+		}
+		le, ok := loaderr.As(err)
+		if !ok {
+			t.Errorf("%s: expected *loaderr.Error, got %T: %v", name, err, err)
+			continue
+		}
+		if !strings.Contains(le.Field, tc.field) {
+			t.Errorf("%s: loaderr.Field = %q, want substring %q", name, le.Field, tc.field)
+		}
+	}
+}
+
+func TestBusLayoutRefusesUnknownEffectFields(t *testing.T) {
+	docs := map[string]string{
+		"unknown effect arm":       busesHeader + "buses:\n  - name: sfx\n    effects:\n      - {flanger: {rateHz: 1}}\n",
+		"unknown compressor field": busesHeader + "buses:\n  - name: sfx\n    effects:\n      - {compressor: {thresholdDb: -20, ratio: 4, knee: 3}}\n",
+		"unknown limiter field":    busesHeader + "buses:\n  - name: sfx\n    effects:\n      - {limiter: {ceilingDb: -0.3, lookaheadMs: 5}}\n",
+		"unknown eq band field":    busesHeader + "buses:\n  - name: sfx\n    effects:\n      - {eq: {bands: [{hz: 100, gainDb: 3, slope: 12}]}}\n",
+		"unknown distortion field": busesHeader + "buses:\n  - name: sfx\n    effects:\n      - {distortion: {shape: clip, tone: 0.5}}\n",
+	}
+	for name, doc := range docs {
+		if _, err := resource.Parse([]byte(doc)); err == nil {
+			t.Errorf("%s: Parse accepted unknown field", name)
 		}
 	}
 }

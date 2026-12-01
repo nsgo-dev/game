@@ -166,8 +166,8 @@ underline: true
 
 The sound buses a `sound.Mixer` plays through and the effect chain on each. Each effect entry sets exactly one effect:
 
-- Filters: `lowPass`, `highPass` (`cutoffHz`, `q`), `bandPass`, `notch` (`hz`, `q`), `peakingEq`, `lowShelf`, `highShelf` (`hz`, `gainDb`, `q`) and `eq` (`bands`, each with `hz`, `gainDb` and an optional `q`).
-- Dynamics: `compressor` (`thresholdDb`, `ratio` above 1, `attackMs`, `releaseMs`) and `limiter` (`ceilingDb`).
+- Filters: `lowPass`, `highPass` (`cutoffHz`, `q`), `bandPass`, `notch` (`hz`, `q`), `peakingEq`, `lowShelf`, `highShelf` (`hz`, `gainDb`, `q`) and `eq` (`bands`, each with `hz`, `gainDb`, optional `q` and optional `kind`: `peaking`, `lowShelf` or `highShelf`).
+- Dynamics: `compressor` (`thresholdDb`, `ratio` above 1, `attackMs`, `releaseMs`, and optional `sidechain` naming another bus in the layout; missing buses and cycles are refused) and `limiter` (`ceilingDb` and optional `releaseMs` for a lookahead true-peak limiter).
 - Drive and movement: `distortion` (`shape` is `clip`, `tanh` or `fold`, plus `driveDb` and `mix`), `panner` (`pan` from -1 to 1), `stereoWidth` (`width` from 0 to 4).
 - Modulation and tuning: `chorus` (`rateHz`, `depthMs`, `mix`), `phaser` (`rateHz`, `mix`, `feedback` up to 0.9) and `pitchShift` (`semitones` from -48 to 48).
 - Utility: `delay` (`seconds`, `feedback`, `wet`), `reverb` (`roomSize`, `damping`, `wet`), `gain` (`factor`) and `bitcrush` (`bits`, `downsample`).
@@ -188,7 +188,7 @@ buses:
           wet: 0.2
 ```
 
-`BusLayout.Apply(mixer)` sets each bus's chain with `SetGroupEffects`; a bus with no effects clears its chain. Volumes stay the player's own settings.
+`BusLayout.Apply(mixer)` sets each bus's chain with `SetGroupEffects`; a bus with no effects clears its chain. `BusLayout.ApplySoftware(softwareMixer)` installs the stateful chains (including sidechain compressors and lookahead limiters) on a `sound.SoftwareMixer`. Volumes stay the player's own settings.
 
 ### physicsMaterial
 

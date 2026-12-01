@@ -376,6 +376,7 @@ func ClampAudioEffect(fx project.Effect) project.Effect {
 		if !isFinite64(out.Limiter.CeilingDB) {
 			out.Limiter.CeilingDB = 0
 		}
+		out.Limiter.ReleaseMs = clampFiniteRange(out.Limiter.ReleaseMs, 0, 5000)
 	case out.Distortion != nil:
 		shape := out.Distortion.Shape
 		if shape != "clip" && shape != "tanh" && shape != "fold" {
@@ -2316,6 +2317,18 @@ func mixerEffectRow(cx *core.Scope, ed *Editor, rev *core.Signal[uint64], pal th
 				func(fx *project.Effect, v float64) {
 					if fx.Limiter != nil {
 						fx.Limiter.CeilingDB = v
+					}
+				}),
+			num("releaseMs", 0, 1000, 5,
+				func(fx project.Effect) float64 {
+					if fx.Limiter == nil {
+						return 0
+					}
+					return fx.Limiter.ReleaseMs
+				},
+				func(fx *project.Effect, v float64) {
+					if fx.Limiter != nil {
+						fx.Limiter.ReleaseMs = v
 					}
 				}),
 		}

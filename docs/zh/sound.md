@@ -115,12 +115,12 @@ hit.PlayWith(audio.Voice{Volume: 0.9}, sound.PlayOptions{Owner: enemyID})
 
 按作用分成几类：
 
-- **滤波器**是二阶 RBJ biquad：`LowPass` 与 `HighPass` 保留一侧，`BandPass` 与 `Notch` 围绕某个频率工作，`PeakingEQ`、`LowShelf` 与 `HighShelf` 以 dB 改变一段频带，`EQ` 依次应用一组 peaking 频带，因此一个条目可以同时塑形多个频率。`Q` 不是正数时按巴特沃斯取值。
-- **动态**是 `Compressor`（阈值、比率、起音与释放）和 `Limiter`（任何采样都不超过的天花板）。
+- **滤波器**是二阶 RBJ biquad：`LowPass` 与 `HighPass` 保留一侧，`BandPass` 与 `Notch` 围绕某个频率工作，`PeakingEQ`、`LowShelf` 与 `HighShelf` 以 dB 改变一段频带，`EQ` 依次应用一组频带（`EQBandPeaking`、`EQBandLowShelf` 或 `EQBandHighShelf`），因此一个条目可以同时塑形多个频率。`Q` 不是正数时按巴特沃斯取值。
+- **动态**是 `Compressor`（阈值、比率、起音与释放）、`SidechainCompressor`（在 `SoftwareMixer` 中由另一条总线作为侧链键控）、`Limiter`（逐采样削峰）和 `LookaheadLimiter`（5ms 前瞻、真峰值安全、带指数释放 `releaseMs` 的限制器）。
 - **调制与失真**：`Chorus` 从以 `rateHz`、按 `depthMs` 围绕 20ms 摆动的延迟读取湿声副本；`Phaser` 让四级全通在 400 Hz 与 1600 Hz 之间扫频，带反馈与干湿比；`Distortion` 把采样放大指定 dB 后按 `DistortionClip`、`DistortionTanh` 或 `DistortionFold` 塑形；`PitchShift` 以重叠的 40ms Hann 颗粒按半音移调，缓冲区时长与时序保持不变。
 - **摆位**：`Panner` 按等功率律在左右声道之间移动立体声（`pan` 取 -1 到 1，单声道不变），`StereoWidth` 在 0 处把立体声收成单声道、在 2 处加宽。
 
-每个效果都与原有的一样遵守同一契约：`ProcessSamples` 原地处理交错采样，状态只在本次调用内保留，参数不可用（例如速率为 NaN）时原样返回采样。
+所有内置效果都同时实现 `BusEffect`（无状态的原地 `ProcessSamples`，参数不可用如 NaN 时原样返回采样）与 `StatefulBusEffect`（供 `SoftwareMixer` 使用、每块零堆分配的有状态 `EffectInstance.Process`）。
 
 效果链在音频源到达播放器之前、仍在内存中时生效：
 
@@ -386,11 +386,11 @@ door.SetCaption("门吱呀作响", func(label string, pan float32) {
 
 ### 动态效果
 
-`sound.Compressor(thresholdDB, ratio, attackMs, releaseMs)` 是前馈峰值压缩器：超过阈值后，输入每升高 1 dB，各声道电平只升高 1/`ratio` dB；电平跟随峰值的时间为 `attackMs`，回落时间为 `releaseMs`。`sound.Limiter(ceilingDB)` 把每个采样削到上限以内。两者都是 `BusEffect`，可用于 `Mixer.SetGroupEffects` 以及离线 PCM 和 WAV 辅助函数；总线布局和 `game.yaml` 暂时还不能声明它们（[#1399](https://github.com/nsgo-dev/game/issues/1399)）。
+`sound.Compressor(thresholdDB, ratio, attackMs, releaseMs)` 是前馈峰值压缩器：超过阈值后，输入每升高 1 dB，各声道电平只升高 1/`ratio` dB；电平跟随峰值的时间为 `attackMs`，回落时间为 `releaseMs`。`sound.SidechainCompressor(thresholdDB, ratio, attackMs, releaseMs, sidechain)` 在 `SoftwareMixer` 中以另一条总线作为键控信号，用于对话压低音乐等侧链闪避。`sound.Limiter(ceilingDB)` 把每个采样削到上限以内，`sound.LookaheadLimiter(ceilingDB, releaseMs)` 提供 5ms 前瞻、真峰值安全、按 `releaseMs` 平滑释放的限制器。`busLayout` 资源文件与 `game.yaml` 的 `audio.buses` 均支持 `compressor.sidechain` 与 `limiter.releaseMs`，并在加载时拒绝不存在的侧链总线及侧链环路。
 
 ### 可选软件混音器
 
-`NewSoftwareMixer` 为实现 `StatefulBusEffect` 的有状态效果提供确定性的交错浮点混音。每条总线拥有独立效果实例，使滤波器和延迟在数据块之间保留状态。现有原生混音器仍是默认路径。
+`NewSoftwareMixer` 为实现 `StatefulBusEffect` 的有状态效果提供确定性的交错浮点混音，涵盖所有内置总线效果且每个音频块零堆分配。每条总线拥有独立效果实例，使滤波器、延迟、包络、前瞻限制器和调制 LFO 在数据块之间保留状态。`MixBuses(dst, inputs)` 按确定性的侧链拓扑顺序（键控总线优先于被键控总线）处理各总线，并清空静默总线的侧链抽头以让压缩器平滑释放；手动调用 `Mix` 时可用 `ResetSidechain()` 清空抽头。现有原生混音器仍是默认路径。
 
 ### 自定义插件总线效果
 

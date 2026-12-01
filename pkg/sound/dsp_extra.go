@@ -29,7 +29,7 @@ func (d distortionEffect) ProcessSamples(samples []float64, sampleRate, channels
 	if sampleRate <= 0 || channels <= 0 || len(samples) < channels || !finite(d.driveDB) || !finite(d.mix) {
 		return
 	}
-	drive := math.Pow(10, d.driveDB/20)
+	drive := math.Pow(10, clampRange(d.driveDB, -120, 120)/20)
 	wet := clampUnit(d.mix)
 	for i, x := range samples {
 		in := x * drive
@@ -48,6 +48,9 @@ func (d distortionEffect) ProcessSamples(samples []float64, sampleRate, channels
 
 // foldUnit reflects v into [-1, 1] like a triangle wave, so a louder input folds back instead of clipping.
 func foldUnit(v float64) float64 {
+	if !finite(v) {
+		return 0
+	}
 	v = math.Mod(v+1, 4)
 	if v < 0 {
 		v += 4
@@ -58,13 +61,21 @@ func foldUnit(v float64) float64 {
 	return 3 - v
 }
 
-type pannerEffect struct{ pan float64 }
+type pannerEffect struct {
+	pan   float64
+	valid bool
+}
 
-// Panner returns an equal-power stereo panner: pan -1 keeps the left channel, +1 the right, and 0 attenuates both by 3 dB. Mono samples are unchanged, since a mono stream has no second side to move between.
-func Panner(pan float64) BusEffect { return pannerEffect{pan: clampRange(pan, -1, 1)} }
+// Panner returns an equal-power stereo panner: pan -1 keeps the left channel, +1 the right, and 0 attenuates both by 3 dB. Mono samples and non-finite pan values leave samples unchanged.
+func Panner(pan float64) BusEffect {
+	if !finite(pan) {
+		return pannerEffect{}
+	}
+	return pannerEffect{pan: clampRange(pan, -1, 1), valid: true}
+}
 
 func (p pannerEffect) ProcessSamples(samples []float64, sampleRate, channels int) {
-	if sampleRate <= 0 || channels != 2 || len(samples) < 2 {
+	if !p.valid || sampleRate <= 0 || channels != 2 || len(samples) < 2 {
 		return
 	}
 	theta := (p.pan + 1) * math.Pi / 4
@@ -75,13 +86,21 @@ func (p pannerEffect) ProcessSamples(samples []float64, sampleRate, channels int
 	}
 }
 
-type stereoWidthEffect struct{ width float64 }
+type stereoWidthEffect struct {
+	width float64
+	valid bool
+}
 
-// StereoWidth widens or narrows a stereo signal around its mid channel: 0 collapses it to mono, 1 leaves it unchanged and 2 doubles the side signal. Mono samples are unchanged.
-func StereoWidth(width float64) BusEffect { return stereoWidthEffect{width: clampRange(width, 0, 4)} }
+// StereoWidth widens or narrows a stereo signal around its mid channel: 0 collapses it to mono, 1 leaves it unchanged and 2 doubles the side signal. Mono samples and non-finite widths leave samples unchanged.
+func StereoWidth(width float64) BusEffect {
+	if !finite(width) {
+		return stereoWidthEffect{}
+	}
+	return stereoWidthEffect{width: clampRange(width, 0, 4), valid: true}
+}
 
 func (w stereoWidthEffect) ProcessSamples(samples []float64, sampleRate, channels int) {
-	if sampleRate <= 0 || channels != 2 || len(samples) < 2 {
+	if !w.valid || sampleRate <= 0 || channels != 2 || len(samples) < 2 {
 		return
 	}
 	for i := 0; i+1 < len(samples); i += 2 {
@@ -91,6 +110,8 @@ func (w stereoWidthEffect) ProcessSamples(samples []float64, sampleRate, channel
 		samples[i+1] = mid - side*w.width
 	}
 }
+
+const maxChorusDepthMs = 1000.0
 
 type chorusEffect struct {
 	rateHz  float64
@@ -110,7 +131,7 @@ func (c chorusEffect) ProcessSamples(samples []float64, sampleRate, channels int
 	dry := append([]float64(nil), samples...)
 	frames := len(samples) / channels
 	base := 0.02 * float64(sampleRate)
-	depth := max(c.depthMs, 0) / 1000 * float64(sampleRate)
+	depth := clampRange(c.depthMs, 0, maxChorusDepthMs) / 1000 * float64(sampleRate)
 	wet := clampUnit(c.mix)
 	for f := range frames {
 		t := float64(f) / float64(sampleRate)
@@ -143,13 +164,13 @@ type phaserEffect struct {
 	rateHz, mix, feedback float64
 }
 
-// Phaser returns a four-stage all-pass phaser: the stages' corner frequency sweeps between 400 Hz and 1600 Hz rateHz times a second, the wet output feeds back by feedback clamped to [0, 0.9] and the result mixes with the dry signal by mix. A non-positive or non-finite rate or mix leaves samples unchanged.
+// Phaser returns a four-stage all-pass phaser: the stages' corner frequency sweeps between 400 Hz and 1600 Hz rateHz times a second, the wet output feeds back by feedback clamped to [0, 0.9] and the result mixes with the dry signal by mix. A non-positive or non-finite rate, or a non-finite mix or feedback, leaves samples unchanged.
 func Phaser(rateHz, mix, feedback float64) BusEffect {
 	return phaserEffect{rateHz: rateHz, mix: mix, feedback: feedback}
 }
 
 func (p phaserEffect) ProcessSamples(samples []float64, sampleRate, channels int) {
-	if sampleRate <= 0 || channels <= 0 || len(samples) < channels || !finite(p.rateHz) || p.rateHz <= 0 || !finite(p.mix) {
+	if sampleRate <= 0 || channels <= 0 || len(samples) < channels || !finite(p.rateHz) || p.rateHz <= 0 || !finite(p.mix) || !finite(p.feedback) {
 		return
 	}
 	dry := append([]float64(nil), samples...)
@@ -170,7 +191,7 @@ func (p phaserEffect) ProcessSamples(samples []float64, sampleRate, channels int
 			x := dry[idx] + feedback*last[c]
 			for stage := range stages {
 				i := stage*channels + c
-				y := -a*x + x1[i] + a*y1[i]
+				y := flushDenormal(-a*x + x1[i] + a*y1[i])
 				x1[i], y1[i] = x, y
 				x = y
 			}
@@ -189,9 +210,11 @@ func (p pitchShiftEffect) ProcessSamples(samples []float64, sampleRate, channels
 	if sampleRate <= 0 || channels <= 0 || len(samples) < channels || !finite(p.semitones) || p.semitones == 0 {
 		return
 	}
-	ratio := math.Pow(2, p.semitones/12)
+	semitones := clampRange(p.semitones, -48, 48)
+	ratio := math.Pow(2, semitones/12)
 	frames := len(samples) / channels
-	grain := int(0.040 * float64(sampleRate))
+	sr := min(sampleRate, maxEffectiveSampleRate)
+	grain := int(0.040 * float64(sr))
 	if grain < 16 {
 		grain = 16
 	}

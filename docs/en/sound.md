@@ -115,12 +115,12 @@ hit.PlayWith(audio.Voice{Volume: 0.9}, sound.PlayOptions{Owner: enemyID})
 
 The families split by what they do to a bus:
 
-- **Filters** are 2nd-order RBJ biquads: `LowPass` and `HighPass` keep one side, `BandPass` and `Notch` work around one frequency, `PeakingEQ`, `LowShelf` and `HighShelf` change a band by dB, and `EQ` applies a list of peaking bands in order, so one entry shapes several frequencies. `Q` defaults to Butterworth when it is not positive.
-- **Dynamics** are `Compressor` (threshold, ratio, attack and release) and `Limiter` (a ceiling no sample passes).
+- **Filters** are 2nd-order RBJ biquads: `LowPass` and `HighPass` keep one side, `BandPass` and `Notch` work around one frequency, `PeakingEQ`, `LowShelf` and `HighShelf` change a band by dB, and `EQ` applies a list of bands in order (`EQBandPeaking`, `EQBandLowShelf` or `EQBandHighShelf`), so one entry shapes several frequencies. `Q` defaults to Butterworth when it is not positive.
+- **Dynamics** are `Compressor` (threshold, ratio, attack and release), `SidechainCompressor` (the same detector keyed from another bus in `SoftwareMixer`), `Limiter` (a sample ceiling clipper) and `LookaheadLimiter` (a true-peak-safe 5ms lookahead limiter with exponential `releaseMs`).
 - **Modulation and drive**: `Chorus` reads a wet copy from a delay sweeping around 20ms by `depthMs` at `rateHz`, `Phaser` sweeps four all-pass stages between 400 Hz and 1600 Hz with feedback and a dry/wet mix, `Distortion` drives a sample by dB and shapes it with `DistortionClip`, `DistortionTanh` or `DistortionFold`, and `PitchShift` retunes by semitones with overlapping 40ms Hann grains, so the duration and the timing of the buffer stay the same.
 - **Placement**: `Panner` moves a stereo signal between the channels with an equal-power law (`pan` -1 to 1, and a mono stream is unchanged), and `StereoWidth` narrows a stereo signal to mono at 0 and widens it at 2.
 
-Every effect follows the same contract as the originals: `ProcessSamples` works in place on interleaved samples, keeps its state inside the call, and returns samples unchanged for a parameter it cannot use, such as a NaN rate.
+Every built-in effect implements both `BusEffect` (stateless in-place `ProcessSamples`, returning samples unchanged for unusable parameters such as NaN) and `StatefulBusEffect` (zero-allocation per-block `EffectInstance.Process` for `SoftwareMixer`).
 
 The chain applies where a source is still in memory before it reaches the player:
 
@@ -386,11 +386,11 @@ Scene objects can reference a `sound` resource with autoplay, looping, distance 
 
 ### Dynamics effects
 
-`sound.Compressor(thresholdDB, ratio, attackMs, releaseMs)` is a feed-forward peak compressor: above the threshold, each channel's level rises only 1/`ratio` dB per input dB, following peaks over `attackMs` and recovering over `releaseMs`. `sound.Limiter(ceilingDB)` clips every sample to the ceiling. Both are `BusEffect`s for `Mixer.SetGroupEffects` and the offline PCM and WAV helpers; bus layouts and `game.yaml` cannot declare them yet ([#1399](https://github.com/nsgo-dev/game/issues/1399)).
+`sound.Compressor(thresholdDB, ratio, attackMs, releaseMs)` is a feed-forward peak compressor: above the threshold, each channel's level rises only 1/`ratio` dB per input dB, following peaks over `attackMs` and recovering over `releaseMs`. `sound.SidechainCompressor(thresholdDB, ratio, attackMs, releaseMs, sidechain)` keys the detector from another bus in `SoftwareMixer` so music can duck under dialogue. `sound.Limiter(ceilingDB)` clips every sample to the ceiling, and `sound.LookaheadLimiter(ceilingDB, releaseMs)` runs a true-peak-safe 5ms lookahead limiter with smooth release over `releaseMs`. Both `busLayout` resources (`compressor.sidechain`, `limiter.releaseMs`) and `game.yaml`'s `audio.buses` support them, refusing missing sidechain buses and sidechain cycles at load time.
 
 ### Opt-in software mixer
 
-`NewSoftwareMixer` provides a deterministic interleaved-float mixer for stateful effects implementing `StatefulBusEffect`. Each bus owns effect instances so filters and delays retain state across blocks. The existing native mixer remains the default path.
+`NewSoftwareMixer` provides a deterministic interleaved-float mixer for stateful effects implementing `StatefulBusEffect`, which includes every built-in bus effect with zero heap allocations per audio block. Each bus owns effect instances so filters, delays, envelopes, lookahead limiters and modulation LFOs retain state across blocks. `MixBuses(dst, inputs)` evaluates buses in deterministic topological sidechain order (key buses before keyed buses) and clears taps for silent buses so sidechain compressors release smoothly; `ResetSidechain()` resets taps between manual `Mix` calls. The existing native mixer remains the default path.
 
 ### Custom plugin bus effects
 
