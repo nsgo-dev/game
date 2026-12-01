@@ -224,6 +224,10 @@ func TestRPCWebSocketExpiredGraceFailsPendingCallWithoutDoubleExec(t *testing.T)
 			gotErr = err
 		})
 
+	// Drop the socket and wait for the server to end the session before reconnecting. Reconnect alone closes and redials at once, and a resume hello that reaches the server before it notices the old socket closed still finds the session connected and resumes it, whatever the grace period.
+	netplay.CutWS(cli)
+	waitEvent(t, serverRouter, netplay.PeerLeft)
+
 	// Reconnect without resuming: server clears old session and admits a new peer.
 	if err := cli.Reconnect(); err != nil {
 		t.Fatalf("cli.Reconnect: %v", err)
