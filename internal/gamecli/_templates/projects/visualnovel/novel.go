@@ -14,6 +14,7 @@ import (
 	"github.com/nsgo-dev/game/pkg/input"
 	"github.com/nsgo-dev/game/pkg/l10n"
 	"github.com/nsgo-dev/game/pkg/mcp"
+	"github.com/nsgo-dev/game/pkg/quality"
 	"github.com/nsgo-dev/game/pkg/save"
 	"github.com/nsgo-dev/game/pkg/vn"
 	"github.com/nsgo-dev/nsgo/core"
@@ -163,8 +164,11 @@ type novel struct {
 	// overwrite is the used save slot, from 1, that a press on the save panel asked to overwrite and a second press overwrites; 0 for none.
 	overwrite *core.Signal[int]
 	// slots changes after each save, so the slot list reads the slots again.
-	slots *core.Signal[int]
-	frame *core.Signal[uint64]
+	slots          *core.Signal[int]
+	frame          *core.Signal[uint64]
+	quality        *quality.Selector
+	canvasScale    *core.Signal[float32]
+	canvasSampling *core.Signal[core.ImageSampling]
 }
 
 // Root is the game's root NSGo component.
@@ -216,6 +220,21 @@ func newNovel(cx *core.Scope) *novel {
 	}
 	n.loadSettings(cx.Env().Locale())
 
+	qcfg := quality.DefaultConfig()
+	qcfg.Adapt.ResolutionSteps = &quality.ResolutionSteps{0.85, 0.65}
+	qual, err := quality.NewSelector(qcfg, quality.DeviceFromEnv(cx.Env()))
+	if err != nil {
+		panic(err)
+	}
+	_ = qual.SetSetting(n.prefs.Display.Quality)
+	n.quality = qual
+	n.canvasScale = core.NewSignal(cx, qual.CanvasScale())
+	n.canvasSampling = core.NewSignal(cx, qual.CanvasSampling())
+	qual.OnCanvasChange = func(scale float32, sampling core.ImageSampling) {
+		n.canvasScale.Set(scale)
+		n.canvasSampling.Set(sampling)
+	}
+
 	Project.BindInput(n.actions)
 	// Keys count wherever the keyboard focus is, and every connected controller plays.
 	n.actions.WatchKeys(cx)
@@ -234,8 +253,9 @@ func newNovel(cx *core.Scope) *novel {
 		Rate:     60,
 		OnDemand: true,
 		// The lines read since the last choice reach the settings only when they are saved: save them when the app leaves the front, where a phone may stop it without warning, and when it quits.
-		Update: n.update,
-		Draw:   func(float64) { n.frame.Update(func(f uint64) uint64 { return f + 1 }) },
+		Update:    n.update,
+		FrameTime: func(dt time.Duration) { n.quality.Observe(dt) },
+		Draw:      func(float64) { n.frame.Update(func(f uint64) uint64 { return f + 1 }) },
 	}
 	loop.Run(cx)
 

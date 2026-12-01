@@ -169,7 +169,9 @@ func (g *rhythmGame) playView() core.Node {
 		},
 		Children: []core.Node{
 			core.Canvas{
-				TestID: "field-canvas",
+				TestID:              "field-canvas",
+				ResolutionScaleFunc: g.canvasScale.Get,
+				SamplingFunc:        g.canvasSampling.Get,
 				LabelFunc: func() string {
 					h := g.hud.Get()
 					return fmt.Sprintf("Playfield, %d lanes, combo %d", Lanes, h.Combo)

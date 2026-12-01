@@ -8,6 +8,7 @@ import (
 	"github.com/nsgo-dev/game/pkg/gameui"
 	"github.com/nsgo-dev/game/pkg/input"
 	"github.com/nsgo-dev/game/pkg/mcp"
+	"github.com/nsgo-dev/game/pkg/quality"
 	"github.com/nsgo-dev/game/pkg/save"
 	"github.com/nsgo-dev/game/pkg/scene"
 	"github.com/nsgo-dev/game/pkg/screen"
@@ -95,11 +96,14 @@ type app struct {
 	// steps counts the fixed steps run.
 	steps uint64
 
-	frame *core.Signal[uint64]
-	hud   *core.Signal[hudState]
-	rev   *core.Signal[uint64]
-	sel   *core.Signal[int]
-	quit  core.Node
+	frame          *core.Signal[uint64]
+	hud            *core.Signal[hudState]
+	rev            *core.Signal[uint64]
+	sel            *core.Signal[int]
+	quality        *quality.Selector
+	canvasScale    *core.Signal[float32]
+	canvasSampling *core.Signal[core.ImageSampling]
+	quit           core.Node
 }
 
 // newApp binds game.yaml's input map, starts the scenes on the title and runs the game loop under cx.
@@ -109,16 +113,29 @@ func newApp(cx *core.Scope, g *Game) *app {
 		// controls.touch.yaml is embedded and checked by the tests, so this only happens after an invalid edit.
 		panic(err)
 	}
+	qcfg := quality.DefaultConfig()
+	qcfg.Adapt.ResolutionSteps = &quality.ResolutionSteps{0.85, 0.65}
+	qual, err := quality.NewSelector(qcfg, quality.DeviceFromEnv(cx.Env()))
+	if err != nil {
+		panic(err)
+	}
 	a := &app{
-		g:        g,
-		actions:  input.NewActions(),
-		touch:    touch,
-		scenes:   scene.NewManager(cx),
-		env:      cx.Env(),
-		prevMode: g.mode,
-		frame:    core.NewSignal(cx, uint64(0)),
-		rev:      core.NewSignal(cx, g.rev),
-		sel:      core.NewSignal(cx, g.sel),
+		g:              g,
+		actions:        input.NewActions(),
+		touch:          touch,
+		scenes:         scene.NewManager(cx),
+		env:            cx.Env(),
+		prevMode:       g.mode,
+		frame:          core.NewSignal(cx, uint64(0)),
+		rev:            core.NewSignal(cx, g.rev),
+		sel:            core.NewSignal(cx, g.sel),
+		quality:        qual,
+		canvasScale:    core.NewSignal(cx, qual.CanvasScale()),
+		canvasSampling: core.NewSignal(cx, qual.CanvasSampling()),
+	}
+	qual.OnCanvasChange = func(scale float32, sampling core.ImageSampling) {
+		a.canvasScale.Set(scale)
+		a.canvasSampling.Set(sampling)
 	}
 	a.hud = core.NewSignal(cx, a.hudState())
 	a.viewport, _ = Project.Viewport()
@@ -133,6 +150,7 @@ func newApp(cx *core.Scope, g *Game) *app {
 	report := func(err error) { g.say(saveFailure(autosaveSlot, err)) }
 	loop := &game.Loop{
 		Rate: 60, Update: a.update, Draw: a.draw,
+		FrameTime: func(dt time.Duration) { a.quality.Observe(dt) },
 		OnLeave: func(background bool) {
 			if background && g.canCheckpoint() && g.unsavedProgress() {
 				if err := g.saveCheckpoint(); err != nil {
@@ -257,9 +275,11 @@ func (a *app) node() core.Node {
 		Style: cover(),
 		Children: []core.Node{
 			core.Canvas{
-				TestID: "game-canvas",
-				Label:  Project.Title(),
-				Style:  cover(),
+				TestID:              "game-canvas",
+				Label:               Project.Title(),
+				ResolutionScaleFunc: a.canvasScale.Get,
+				SamplingFunc:        a.canvasSampling.Get,
+				Style:               cover(),
 				Draw: func(d *core.Drawing, size core.Size) {
 					_ = a.frame.Get()
 					a.viewport.Draw(d, size, func(d *core.Drawing, vsize core.Size) {

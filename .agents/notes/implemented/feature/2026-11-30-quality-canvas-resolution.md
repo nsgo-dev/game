@@ -12,7 +12,7 @@ Before NSGo v0.4.0, the preset's resolution scale applied to buffers games sized
 
 `Adapt` stores the optional sequence through a pointer so existing Go code can still compare adaptation settings. The selector copies the sequence at construction.
 
-`OnCanvasChange` feeds a signal read by Starburst's `ResolutionScaleFunc`, so scale changes reach the raster backend while layout and input use the same point coordinates. `OnChange` and `Observe` keep their level-change semantics. The default configuration omits the steps, so existing non-canvas consumers retain their adaptation behavior.
+`OnCanvasChange` feeds signals read by `ResolutionScaleFunc` and `SamplingFunc` on Starburst's arena canvas and on every 2D project template's main canvas, so scale changes reach the raster backend while layout and input use the same point coordinates. `OnChange` and `Observe` keep their level-change semantics. The default configuration omits the steps, so existing non-canvas consumers retain their adaptation behavior.
 
 ## Alternatives considered
 
@@ -21,4 +21,4 @@ Before NSGo v0.4.0, the preset's resolution scale applied to buffers games sized
 
 ## Consequences
 
-Starburst can reduce fill cost before reducing effects or particles. A reduced scale prevents speculative upgrades until Auto is reset. Games wire their canvas explicitly, and generated 2D projects still require template integration. Adapting 3D render targets remains the responsibility of [the 3D dynamic resolution scaler](2026-11-24-render3d-dynamic-resolution.md).
+Starburst and all 14 2D project templates reduce fill cost before reducing effects or particles. Starburst's `TestLowCanvasResolutionGolden` verifies the 0.5-scale Low-preset canvas against a deterministic golden PNG, and each 2D template verifies its main canvas scales with device quality. A reduced scale prevents speculative upgrades until Auto is reset. Adapting 3D render targets remains the responsibility of [the 3D dynamic resolution scaler](2026-11-24-render3d-dynamic-resolution.md).

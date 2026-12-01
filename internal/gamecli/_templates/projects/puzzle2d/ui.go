@@ -135,7 +135,9 @@ func (g *sparkGame) playView() core.Node {
 		},
 		Children: []core.Node{
 			core.Canvas{
-				TestID: "board-canvas",
+				TestID:              "board-canvas",
+				ResolutionScaleFunc: g.canvasScale.Get,
+				SamplingFunc:        g.canvasSampling.Get,
 				LabelFunc: func() string {
 					h := g.hud.Get()
 					return fmt.Sprintf("Board: %d of %d lamps lit, %d moves left", h.Lit, h.Lamps, h.Limit-h.Moves)

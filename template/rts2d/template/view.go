@@ -3,11 +3,13 @@ package main
 import (
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/nsgo-dev/game"
 	"github.com/nsgo-dev/game/pkg/gameui"
 	"github.com/nsgo-dev/game/pkg/input"
 	"github.com/nsgo-dev/game/pkg/mcp"
+	"github.com/nsgo-dev/game/pkg/quality"
 	"github.com/nsgo-dev/game/pkg/save"
 	"github.com/nsgo-dev/nsgo/base"
 	"github.com/nsgo-dev/nsgo/core"
@@ -39,11 +41,14 @@ func rootWith(cx *core.Scope, started func(*rootSkirmish)) core.Node {
 // rootSkirmish is the skirmish Root shows, with the signals its HUD reads.
 type rootSkirmish struct {
 	*skirmish
-	loop    *game.Loop
-	frame   *core.Signal[uint64]
-	version *core.Signal[uint64]
-	state   hudState
-	quit    core.Node
+	loop           *game.Loop
+	quality        *quality.Selector
+	frame          *core.Signal[uint64]
+	version        *core.Signal[uint64]
+	canvasScale    *core.Signal[float32]
+	canvasSampling *core.Signal[core.ImageSampling]
+	state          hudState
+	quit           core.Node
 }
 
 // newRootSkirmish starts a skirmish with game.yaml's input bindings, a keyboard watch and the game controllers, on a 60 Hz loop.
@@ -53,10 +58,23 @@ func newRootSkirmish(cx *core.Scope) *rootSkirmish {
 	actions.WatchKeys(cx)
 	actions.WatchGamepads(cx)
 	viewport, _ := Project.Viewport()
+	qcfg := quality.DefaultConfig()
+	qcfg.Adapt.ResolutionSteps = &quality.ResolutionSteps{0.85, 0.65}
+	qual, err := quality.NewSelector(qcfg, quality.DeviceFromEnv(cx.Env()))
+	if err != nil {
+		panic(err)
+	}
 	g := &rootSkirmish{
-		skirmish: newSkirmish(mustLoadGameData(), actions, viewport),
-		frame:    core.NewSignal(cx, uint64(0)),
-		version:  core.NewSignal(cx, uint64(0)),
+		skirmish:       newSkirmish(mustLoadGameData(), actions, viewport),
+		quality:        qual,
+		frame:          core.NewSignal(cx, uint64(0)),
+		version:        core.NewSignal(cx, uint64(0)),
+		canvasScale:    core.NewSignal(cx, qual.CanvasScale()),
+		canvasSampling: core.NewSignal(cx, qual.CanvasSampling()),
+	}
+	qual.OnCanvasChange = func(scale float32, sampling core.ImageSampling) {
+		g.canvasScale.Set(scale)
+		g.canvasSampling.Set(sampling)
 	}
 	g.state = g.hud()
 	g.changed = func() {
@@ -67,7 +85,12 @@ func newRootSkirmish(cx *core.Scope) *rootSkirmish {
 	g.loop = &game.Loop{
 		Rate:   stepRate,
 		Update: g.update,
-		Draw:   func(float64) { g.frame.Update(func(n uint64) uint64 { return n + 1 }) },
+		FrameTime: func(dt time.Duration) {
+			if !g.w.over {
+				g.quality.Observe(dt)
+			}
+		},
+		Draw: func(float64) { g.frame.Update(func(n uint64) uint64 { return n + 1 }) },
 	}
 	pending := core.NewSignal(cx, false)
 	var answer func(bool)
@@ -129,9 +152,11 @@ func (g *rootSkirmish) battlefield() core.Node {
 		OnTouch:     g.touch,
 		Children: []core.Node{
 			core.Canvas{
-				TestID: "battlefield-canvas",
-				Label:  "Battlefield",
-				Style:  core.Style{Position: core.Absolute, Top: core.Pt(0), Right: core.Pt(0), Bottom: core.Pt(0), Left: core.Pt(0)},
+				TestID:              "battlefield-canvas",
+				Label:               "Battlefield",
+				ResolutionScaleFunc: g.canvasScale.Get,
+				SamplingFunc:        g.canvasSampling.Get,
+				Style:               core.Style{Position: core.Absolute, Top: core.Pt(0), Right: core.Pt(0), Bottom: core.Pt(0), Left: core.Pt(0)},
 				Draw: func(d *core.Drawing, size core.Size) {
 					_ = g.frame.Get()
 					g.viewSize = size

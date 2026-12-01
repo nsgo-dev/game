@@ -9,6 +9,7 @@ import (
 	"github.com/nsgo-dev/game/pkg/input"
 	"github.com/nsgo-dev/game/pkg/math2d"
 	"github.com/nsgo-dev/game/pkg/mcp"
+	"github.com/nsgo-dev/game/pkg/quality"
 	"github.com/nsgo-dev/game/pkg/save"
 	"github.com/nsgo-dev/game/pkg/screen"
 	"github.com/nsgo-dev/nsgo/core"
@@ -44,9 +45,10 @@ func root(cx *core.Scope, started func(*cardGame)) core.Node {
 	g.actions.WatchKeys(cx)
 	g.actions.WatchGamepads(cx)
 	loop := &game.Loop{
-		Rate:   60,
-		Update: g.update,
-		Draw:   func(float64) { g.frame.Update(func(n uint64) uint64 { return n + 1 }) },
+		Rate:      60,
+		Update:    g.update,
+		FrameTime: func(dt time.Duration) { g.quality.Observe(dt) },
+		Draw:      func(float64) { g.frame.Update(func(n uint64) uint64 { return n + 1 }) },
 	}
 	loop.Run(cx)
 	if started != nil {
@@ -80,7 +82,10 @@ type cardGame struct {
 	order []*cards.Card
 
 	// frame changes on every Draw of the loop, so the Canvas that reads it draws again; state changes after every move and every change of the selection, so the native views that read it update.
-	frame, state *core.Signal[uint64]
+	frame, state   *core.Signal[uint64]
+	quality        *quality.Selector
+	canvasScale    *core.Signal[float32]
+	canvasSampling *core.Signal[core.ImageSampling]
 }
 
 // newCardGame loads the rules and the table's layout, and resumes the saved game from storage or deals the next one.
@@ -101,13 +106,26 @@ func newCardGame(cx *core.Scope, storage core.Storage) (*cardGame, error) {
 	if !ok {
 		return nil, errors.New("game.yaml has no display, the virtual resolution board.yaml is laid out in")
 	}
+	qcfg := quality.DefaultConfig()
+	qcfg.Adapt.ResolutionSteps = &quality.ResolutionSteps{0.85, 0.65}
+	qual, err := quality.NewSelector(qcfg, quality.DeviceFromEnv(cx.Env()))
+	if err != nil {
+		return nil, err
+	}
 	g := &cardGame{
-		table:    t,
-		actions:  input.NewActions(),
-		viewport: viewport,
-		store:    newStore(storage),
-		frame:    core.NewSignal(cx, uint64(0)),
-		state:    core.NewSignal(cx, uint64(0)),
+		table:          t,
+		actions:        input.NewActions(),
+		viewport:       viewport,
+		store:          newStore(storage),
+		frame:          core.NewSignal(cx, uint64(0)),
+		state:          core.NewSignal(cx, uint64(0)),
+		quality:        qual,
+		canvasScale:    core.NewSignal(cx, qual.CanvasScale()),
+		canvasSampling: core.NewSignal(cx, qual.CanvasSampling()),
+	}
+	qual.OnCanvasChange = func(scale float32, sampling core.ImageSampling) {
+		g.canvasScale.Set(scale)
+		g.canvasSampling.Set(sampling)
 	}
 	for _, s := range rules.Suits {
 		c, _ := s.color()

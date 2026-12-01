@@ -7,6 +7,7 @@ import (
 	"github.com/nsgo-dev/game"
 	"github.com/nsgo-dev/game/pkg/input"
 	"github.com/nsgo-dev/game/pkg/mcp"
+	"github.com/nsgo-dev/game/pkg/quality"
 	"github.com/nsgo-dev/game/pkg/save"
 	"github.com/nsgo-dev/game/pkg/screen"
 	"github.com/nsgo-dev/nsgo/base"
@@ -52,9 +53,12 @@ type roguelikeGame struct {
 	repeat int
 
 	// turn changes after every turn and state when the run ends, so the HUD and the end panel redraw.
-	turn  *core.Signal[int]
-	state *core.Signal[outcome]
-	frame *core.Signal[uint64]
+	turn           *core.Signal[int]
+	state          *core.Signal[outcome]
+	frame          *core.Signal[uint64]
+	quality        *quality.Selector
+	canvasScale    *core.Signal[float32]
+	canvasSampling *core.Signal[core.ImageSampling]
 }
 
 // options are what the tests change about the game.
@@ -85,17 +89,30 @@ func newRoot(cx *core.Scope, opts options) core.Node {
 		panic(err)
 	}
 	storage := cx.Storage()
+	qcfg := quality.DefaultConfig()
+	qcfg.Adapt.ResolutionSteps = &quality.ResolutionSteps{0.85, 0.65}
+	qual, err := quality.NewSelector(qcfg, quality.DeviceFromEnv(cx.Env()))
+	if err != nil {
+		panic(err)
+	}
 	g := &roguelikeGame{
-		data:     mustLoadData(),
-		actions:  input.NewActions(),
-		touch:    touch,
-		viewport: viewport,
-		env:      cx.Env(),
-		store:    newSaveStore(storage),
-		newSeed:  opts.seed,
-		turn:     core.NewSignal(cx, 0),
-		state:    core.NewSignal(cx, playing),
-		frame:    core.NewSignal(cx, uint64(0)),
+		data:           mustLoadData(),
+		actions:        input.NewActions(),
+		touch:          touch,
+		viewport:       viewport,
+		env:            cx.Env(),
+		store:          newSaveStore(storage),
+		newSeed:        opts.seed,
+		turn:           core.NewSignal(cx, 0),
+		state:          core.NewSignal(cx, playing),
+		frame:          core.NewSignal(cx, uint64(0)),
+		quality:        qual,
+		canvasScale:    core.NewSignal(cx, qual.CanvasScale()),
+		canvasSampling: core.NewSignal(cx, qual.CanvasSampling()),
+	}
+	qual.OnCanvasChange = func(scale float32, sampling core.ImageSampling) {
+		g.canvasScale.Set(scale)
+		g.canvasSampling.Set(sampling)
 	}
 	if g.newSeed == nil {
 		g.newSeed = func() uint64 { return uint64(time.Now().UnixNano()) }
@@ -112,7 +129,12 @@ func newRoot(cx *core.Scope, opts options) core.Node {
 	loop := &game.Loop{
 		Rate:   60,
 		Update: g.update,
-		Draw:   func(float64) { g.frame.Update(func(n uint64) uint64 { return n + 1 }) },
+		FrameTime: func(dt time.Duration) {
+			if g.state.GetUntracked() == playing {
+				g.quality.Observe(dt)
+			}
+		},
+		Draw: func(float64) { g.frame.Update(func(n uint64) uint64 { return n + 1 }) },
 	}
 	loop.Run(cx)
 	if opts.hook != nil {
@@ -278,8 +300,10 @@ func (g *roguelikeGame) view(cx *core.Scope) core.Node {
 		OnLayout:  func(b core.Bounds) { g.touch.Resize(b.Size, g.env.SafeArea()) },
 		Children: []core.Node{
 			core.Canvas{
-				TestID: "game-canvas",
-				Label:  "Dungeon floor",
+				TestID:              "game-canvas",
+				Label:               "Dungeon floor",
+				ResolutionScaleFunc: g.canvasScale.Get,
+				SamplingFunc:        g.canvasSampling.Get,
 				Style: core.Style{
 					Position: core.Absolute,
 					Top:      core.Pt(0),

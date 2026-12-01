@@ -9,6 +9,7 @@ import (
 
 	"github.com/nsgo-dev/game"
 	"github.com/nsgo-dev/game/pkg/mcp"
+	"github.com/nsgo-dev/game/pkg/quality"
 	"github.com/nsgo-dev/game/pkg/sprite"
 	"github.com/nsgo-dev/game/pkg/tooling/gamedebug"
 	"github.com/nsgo-dev/nsgo/base"
@@ -37,9 +38,23 @@ func Root(cx *core.Scope) core.Node {
 	frame := core.NewSignal(cx, uint64(0))
 	g := newStarterGame(score)
 
+	qcfg := quality.DefaultConfig()
+	qcfg.Adapt.ResolutionSteps = &quality.ResolutionSteps{0.85, 0.65}
+	qual, err := quality.NewSelector(qcfg, quality.DeviceFromEnv(cx.Env()))
+	if err != nil {
+		panic(err)
+	}
+	canvasScale := core.NewSignal(cx, qual.CanvasScale())
+	canvasSampling := core.NewSignal(cx, qual.CanvasSampling())
+	qual.OnCanvasChange = func(scale float32, sampling core.ImageSampling) {
+		canvasScale.Set(scale)
+		canvasSampling.Set(sampling)
+	}
+
 	loop := &game.Loop{
-		Rate:   60,
-		Update: g.update,
+		Rate:      60,
+		Update:    g.update,
+		FrameTime: func(dt time.Duration) { qual.Observe(dt) },
 		Draw: func(alpha float64) {
 			g.alpha = alpha
 			frame.Update(func(n uint64) uint64 { return n + 1 })
@@ -64,8 +79,10 @@ func Root(cx *core.Scope) core.Node {
 		},
 		Children: []core.Node{
 			core.Canvas{
-				TestID: "game-canvas",
-				Label:  "Game arena",
+				TestID:              "game-canvas",
+				Label:               "Game arena",
+				ResolutionScaleFunc: canvasScale.Get,
+				SamplingFunc:        canvasSampling.Get,
 				Style: core.Style{
 					Position: core.Absolute,
 					Top:      core.Pt(0),

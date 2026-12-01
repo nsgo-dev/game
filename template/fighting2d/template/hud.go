@@ -26,9 +26,11 @@ func (g *fightingGame) render() core.Node {
 		OnLayout:  func(b core.Bounds) { g.controls.resize(b.Size, core.Untracked(g.cx, g.cx.Env().SafeArea)) },
 		Children: []core.Node{
 			core.Canvas{
-				TestID: "game-canvas",
-				Label:  "Fighting arena",
-				Style:  core.Style{Width: core.Pct(100), Height: core.Pct(100)},
+				TestID:              "game-canvas",
+				Label:               "Fighting arena",
+				ResolutionScaleFunc: g.canvasScale.Get,
+				SamplingFunc:        g.canvasSampling.Get,
+				Style:               core.Style{Width: core.Pct(100), Height: core.Pct(100)},
 				Draw: func(d *core.Drawing, size core.Size) {
 					_ = g.frame.Get()
 					g.draw(d, size)

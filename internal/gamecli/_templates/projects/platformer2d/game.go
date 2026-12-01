@@ -8,6 +8,7 @@ import (
 	"github.com/nsgo-dev/game/pkg/input"
 	"github.com/nsgo-dev/game/pkg/mcp"
 	"github.com/nsgo-dev/game/pkg/platformer"
+	"github.com/nsgo-dev/game/pkg/quality"
 	"github.com/nsgo-dev/game/pkg/screen"
 	"github.com/nsgo-dev/nsgo/base"
 	"github.com/nsgo-dev/nsgo/core"
@@ -34,6 +35,7 @@ type platformerGame struct {
 	touch    *input.TouchControls
 	viewport screen.Viewport
 	env      *core.Env
+	quality  *quality.Selector
 
 	sparks            *core.Signal[int]
 	lives             *core.Signal[int]
@@ -41,6 +43,8 @@ type platformerGame struct {
 	paused            *core.Signal[bool]
 	controllerWaiting *core.Signal[bool]
 	frame             *core.Signal[uint64]
+	canvasScale       *core.Signal[float32]
+	canvasSampling    *core.Signal[core.ImageSampling]
 }
 
 // Root is the game's root NSGo component: the level drawn on a full-window Canvas by a fixed-step game.Loop, with a native HUD on top.
@@ -62,18 +66,31 @@ func newRoot(cx *core.Scope, hook func(*platformerGame)) core.Node {
 		// controls.touch.yaml is embedded and checked by the tests, so this only happens after an invalid edit.
 		panic(err)
 	}
+	qcfg := quality.DefaultConfig()
+	qcfg.Adapt.ResolutionSteps = &quality.ResolutionSteps{0.85, 0.65}
+	qual, err := quality.NewSelector(qcfg, quality.DeviceFromEnv(cx.Env()))
+	if err != nil {
+		panic(err)
+	}
 	g := &platformerGame{
 		data:              mustLoadData(),
 		actions:           input.NewActions(),
 		touch:             touch,
 		viewport:          viewport,
 		env:               cx.Env(),
+		quality:           qual,
 		sparks:            core.NewSignal(cx, 0),
 		lives:             core.NewSignal(cx, 0),
 		state:             core.NewSignal(cx, running),
 		paused:            core.NewSignal(cx, false),
 		controllerWaiting: core.NewSignal(cx, false),
 		frame:             core.NewSignal(cx, uint64(0)),
+		canvasScale:       core.NewSignal(cx, qual.CanvasScale()),
+		canvasSampling:    core.NewSignal(cx, qual.CanvasSampling()),
+	}
+	qual.OnCanvasChange = func(scale float32, sampling core.ImageSampling) {
+		g.canvasScale.Set(scale)
+		g.canvasSampling.Set(sampling)
 	}
 	// Keyboard and controller bindings come from game.yaml's input map; touch drives the same actions through controls.touch.yaml.
 	Project.BindInput(g.actions)
@@ -87,7 +104,12 @@ func newRoot(cx *core.Scope, hook func(*platformerGame)) core.Node {
 	loop := &game.Loop{
 		Rate:   60,
 		Update: g.update,
-		Draw:   func(float64) { g.frame.Update(func(n uint64) uint64 { return n + 1 }) },
+		FrameTime: func(dt time.Duration) {
+			if g.world.state == running && !g.paused.GetUntracked() && !g.controllerWaiting.GetUntracked() {
+				g.quality.Observe(dt)
+			}
+		},
+		Draw: func(float64) { g.frame.Update(func(n uint64) uint64 { return n + 1 }) },
 	}
 	loop.Run(cx)
 	if hook != nil {
@@ -165,8 +187,10 @@ func (g *platformerGame) view(cx *core.Scope) core.Node {
 		OnLayout:  func(b core.Bounds) { g.touch.Resize(b.Size, g.env.SafeArea()) },
 		Children: []core.Node{
 			core.Canvas{
-				TestID: "game-canvas",
-				Label:  "Platformer level",
+				TestID:              "game-canvas",
+				Label:               "Platformer level",
+				ResolutionScaleFunc: g.canvasScale.Get,
+				SamplingFunc:        g.canvasSampling.Get,
 				Style: core.Style{
 					Position: core.Absolute,
 					Top:      core.Pt(0),

@@ -22,10 +22,12 @@ func (g *cardGame) view() core.Node {
 		Style:  core.Style{FlexGrow: 1, FlexShrink: core.Shrink(1), Background: feltColor},
 		Children: []core.Node{
 			core.Canvas{
-				TestID: "table-canvas",
-				Label:  "Card table",
-				Style:  fill(),
-				Draw:   g.draw,
+				TestID:              "table-canvas",
+				Label:               "Card table",
+				ResolutionScaleFunc: g.canvasScale.Get,
+				SamplingFunc:        g.canvasSampling.Get,
+				Style:               fill(),
+				Draw:                g.draw,
 			},
 			g.topBar(),
 			g.bottomBar(),

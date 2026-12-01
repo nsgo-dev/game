@@ -7,6 +7,7 @@ import (
 	"github.com/nsgo-dev/game"
 	"github.com/nsgo-dev/game/pkg/input"
 	"github.com/nsgo-dev/game/pkg/mcp"
+	"github.com/nsgo-dev/game/pkg/quality"
 	"github.com/nsgo-dev/game/pkg/tween"
 	"github.com/nsgo-dev/game/pkg/undo"
 	"github.com/nsgo-dev/nsgo/core"
@@ -89,12 +90,15 @@ type sparkGame struct {
 	glow           []float32
 	animating      bool
 
-	screen     *core.Signal[screen]
-	cursor     *core.Signal[int]
-	hud        *core.Signal[hudState]
-	saved      *core.Signal[int]
-	frame      *core.Signal[uint64]
-	saveNotice *core.Signal[saveNotice]
+	screen         *core.Signal[screen]
+	cursor         *core.Signal[int]
+	hud            *core.Signal[hudState]
+	saved          *core.Signal[int]
+	frame          *core.Signal[uint64]
+	saveNotice     *core.Signal[saveNotice]
+	quality        *quality.Selector
+	canvasScale    *core.Signal[float32]
+	canvasSampling *core.Signal[core.ImageSampling]
 }
 
 // Root is the game's root NSGo component: the level select, or a level on a full-screen Canvas driven by a fixed-step game.Loop with native controls above it.
@@ -110,19 +114,31 @@ func newSparkGame(cx *core.Scope) *sparkGame {
 	desktop.SetTitle(cx, Project.Title())
 	// The HUD, board and bottom bar stack vertically: a phone stays upright while the game runs.
 	cx.RequestOrientation(core.OrientationPortrait)
-	g := &sparkGame{
-		levels:     Levels.Levels,
-		actions:    input.NewActions(),
-		store:      newProgressStore(cx.Storage()),
-		sparkScale: 1,
-		screen:     core.NewSignal(cx, screenLevels),
-		cursor:     core.NewSignal(cx, 0),
-		hud:        core.NewSignal(cx, hudState{}),
-		saved:      core.NewSignal(cx, 0),
-		frame:      core.NewSignal(cx, uint64(0)),
-		saveNotice: core.NewSignal(cx, saveNotice{}),
+	qcfg := quality.DefaultConfig()
+	qcfg.Adapt.ResolutionSteps = &quality.ResolutionSteps{0.85, 0.65}
+	qual, err := quality.NewSelector(qcfg, quality.DeviceFromEnv(cx.Env()))
+	if err != nil {
+		panic(err)
 	}
-	var err error
+	g := &sparkGame{
+		levels:         Levels.Levels,
+		actions:        input.NewActions(),
+		store:          newProgressStore(cx.Storage()),
+		sparkScale:     1,
+		screen:         core.NewSignal(cx, screenLevels),
+		cursor:         core.NewSignal(cx, 0),
+		hud:            core.NewSignal(cx, hudState{}),
+		saved:          core.NewSignal(cx, 0),
+		frame:          core.NewSignal(cx, uint64(0)),
+		saveNotice:     core.NewSignal(cx, saveNotice{}),
+		quality:        qual,
+		canvasScale:    core.NewSignal(cx, qual.CanvasScale()),
+		canvasSampling: core.NewSignal(cx, qual.CanvasSampling()),
+	}
+	qual.OnCanvasChange = func(scale float32, sampling core.ImageSampling) {
+		g.canvasScale.Set(scale)
+		g.canvasSampling.Set(sampling)
+	}
 	g.progress, err = g.store.Load()
 	g.saveNotice.Set(progressNotice(err, true))
 	g.cursor.Set(g.firstUnwon())
@@ -139,7 +155,12 @@ func newSparkGame(cx *core.Scope) *sparkGame {
 	loop := &game.Loop{
 		Rate:   stepRate,
 		Update: g.update,
-		Draw:   func(float64) { g.frame.Update(func(n uint64) uint64 { return n + 1 }) },
+		FrameTime: func(dt time.Duration) {
+			if g.screen.GetUntracked() == screenPlay {
+				g.quality.Observe(dt)
+			}
+		},
+		Draw: func(float64) { g.frame.Update(func(n uint64) uint64 { return n + 1 }) },
 	}
 	loop.Run(cx)
 	return g

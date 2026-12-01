@@ -338,3 +338,26 @@ func TestRequestsOrientation(t *testing.T) {
 		t.Fatalf("orientation = %v, want portrait (%v)", app.Orientation, core.OrientationPortrait)
 	}
 }
+
+func TestCanvasResolutionScaleFollowsDeviceQuality(t *testing.T) {
+	lowApp, _ := startGame(t, nsgotest.Environment(core.Environment{
+		OS:          core.OSAndroid,
+		Idiom:       core.IdiomPhone,
+		DeviceModel: "Samsung SM-A045F",
+		OSVersion:   core.OSVersion{Major: 33},
+	}))
+	key(lowApp, "enter")
+	if got := lowApp.Find("board-canvas").ResolutionScale; got != 0.5 {
+		t.Fatalf("low-end Android canvas resolution scale = %v, want 0.5", got)
+	}
+
+	highApp, _ := startGame(t, nsgotest.Environment(core.Environment{
+		OS:          core.OSIOS,
+		Idiom:       core.IdiomPhone,
+		DeviceModel: "iPhone15,2",
+	}))
+	key(highApp, "enter")
+	if got := highApp.Find("board-canvas").ResolutionScale; got != 1 {
+		t.Fatalf("recent iPhone canvas resolution scale = %v, want 1", got)
+	}
+}

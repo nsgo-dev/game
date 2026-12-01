@@ -7,6 +7,7 @@ import (
 	"github.com/nsgo-dev/game"
 	"github.com/nsgo-dev/game/pkg/input"
 	"github.com/nsgo-dev/game/pkg/mcp"
+	"github.com/nsgo-dev/game/pkg/quality"
 	"github.com/nsgo-dev/game/pkg/scene"
 	"github.com/nsgo-dev/game/pkg/sprite"
 	"github.com/nsgo-dev/nsgo/core"
@@ -71,15 +72,18 @@ type shooter struct {
 	bombSpr    sprite.Sprite
 
 	// What the native HUD and menus show.
-	phase  *core.Signal[phase]
-	paused *core.Signal[bool]
-	result *core.Signal[outcome]
-	score  *core.Signal[int]
-	lives  *core.Signal[int]
-	bombs  *core.Signal[int]
-	boss   *core.Signal[string]
-	bossHP *core.Signal[float32]
-	frame  *core.Signal[uint64]
+	phase          *core.Signal[phase]
+	paused         *core.Signal[bool]
+	result         *core.Signal[outcome]
+	score          *core.Signal[int]
+	lives          *core.Signal[int]
+	bombs          *core.Signal[int]
+	boss           *core.Signal[string]
+	bossHP         *core.Signal[float32]
+	frame          *core.Signal[uint64]
+	quality        *quality.Selector
+	canvasScale    *core.Signal[float32]
+	canvasSampling *core.Signal[core.ImageSampling]
 }
 
 // newShooter loads the game's data, binds its controls and starts its loop on the title screen.
@@ -88,20 +92,33 @@ func newShooter(cx *core.Scope) (*shooter, error) {
 	if err != nil {
 		return nil, err
 	}
+	qcfg := quality.DefaultConfig()
+	qcfg.Adapt.ResolutionSteps = &quality.ResolutionSteps{0.85, 0.65}
+	qual, err := quality.NewSelector(qcfg, quality.DeviceFromEnv(cx.Env()))
+	if err != nil {
+		return nil, err
+	}
 	g := &shooter{
-		cx:      cx,
-		data:    data,
-		scenes:  scene.NewManager(cx),
-		actions: input.NewActions(),
-		phase:   core.NewSignal(cx, phaseTitle),
-		paused:  core.NewSignal(cx, false),
-		result:  core.NewSignal(cx, running),
-		score:   core.NewSignal(cx, 0),
-		lives:   core.NewSignal(cx, 0),
-		bombs:   core.NewSignal(cx, 0),
-		boss:    core.NewSignal(cx, ""),
-		bossHP:  core.NewSignal(cx, float32(0)),
-		frame:   core.NewSignal(cx, uint64(0)),
+		cx:             cx,
+		data:           data,
+		scenes:         scene.NewManager(cx),
+		actions:        input.NewActions(),
+		phase:          core.NewSignal(cx, phaseTitle),
+		paused:         core.NewSignal(cx, false),
+		result:         core.NewSignal(cx, running),
+		score:          core.NewSignal(cx, 0),
+		lives:          core.NewSignal(cx, 0),
+		bombs:          core.NewSignal(cx, 0),
+		boss:           core.NewSignal(cx, ""),
+		bossHP:         core.NewSignal(cx, float32(0)),
+		frame:          core.NewSignal(cx, uint64(0)),
+		quality:        qual,
+		canvasScale:    core.NewSignal(cx, qual.CanvasScale()),
+		canvasSampling: core.NewSignal(cx, qual.CanvasSampling()),
+	}
+	qual.OnCanvasChange = func(scale float32, sampling core.ImageSampling) {
+		g.canvasScale.Set(scale)
+		g.canvasSampling.Set(sampling)
 	}
 	if err := g.newRun(); err != nil {
 		return nil, err
@@ -131,6 +148,11 @@ func newShooter(cx *core.Scope) (*shooter, error) {
 		Rate:      60,
 		Immersive: true,
 		Update:    g.update,
+		FrameTime: func(dt time.Duration) {
+			if g.phase.GetUntracked() == phasePlaying && !g.paused.GetUntracked() {
+				g.quality.Observe(dt)
+			}
+		},
 		Draw: func(alpha float64) {
 			g.alpha = alpha
 			g.frame.Update(func(n uint64) uint64 { return n + 1 })
@@ -306,9 +328,11 @@ func (g *shooter) view() core.Node {
 		},
 		Children: []core.Node{
 			core.Canvas{
-				TestID: "game-canvas",
-				Label:  "Playfield",
-				Style:  fill(),
+				TestID:              "game-canvas",
+				Label:               "Playfield",
+				ResolutionScaleFunc: g.canvasScale.Get,
+				SamplingFunc:        g.canvasSampling.Get,
+				Style:               fill(),
 				Draw: func(d *core.Drawing, size core.Size) {
 					_ = g.frame.Get()
 					viewport.Draw(d, size, func(d *core.Drawing, _ core.Size) {

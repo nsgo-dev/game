@@ -10,6 +10,7 @@ import (
 	"github.com/nsgo-dev/game/pkg/idle"
 	"github.com/nsgo-dev/game/pkg/input"
 	"github.com/nsgo-dev/game/pkg/mcp"
+	"github.com/nsgo-dev/game/pkg/quality"
 	"github.com/nsgo-dev/game/pkg/save"
 	"github.com/nsgo-dev/game/pkg/screen"
 	"github.com/nsgo-dev/nsgo/core"
@@ -55,6 +56,7 @@ type hearthGame struct {
 	viewport screen.Viewport
 	shop     *shop
 	format   idle.Format
+	quality  *quality.Selector
 
 	// seen is the wall-clock time the player was last seen, which the next absence counts from.
 	seen time.Time
@@ -74,7 +76,9 @@ type hearthGame struct {
 	// shown is the overlay on screen.
 	shown *core.Signal[overlay]
 	// problem is a save error to show, empty when saving works.
-	problem *core.Signal[string]
+	problem        *core.Signal[string]
+	canvasScale    *core.Signal[float32]
+	canvasSampling *core.Signal[core.ImageSampling]
 }
 
 // Root is the game's root NSGo component: a native HUD over a canvas that draws the hearth and its shop, driven by a fixed-step game.Loop.
@@ -98,14 +102,27 @@ func rootWith(cx *core.Scope, onReady func(*hearthGame)) core.Node {
 // newHearthGame loads the save from cx's storage, credits the time since it was written and starts the loop.
 func newHearthGame(cx *core.Scope, data *hearthData) *hearthGame {
 	viewport, _ := Project.Viewport()
+	qcfg := quality.DefaultConfig()
+	qcfg.Adapt.ResolutionSteps = &quality.ResolutionSteps{0.85, 0.65}
+	qual, err := quality.NewSelector(qcfg, quality.DeviceFromEnv(cx.Env()))
+	if err != nil {
+		panic(err)
+	}
 	g := &hearthGame{
-		cx:       cx,
-		store:    newSaveStore(cx.Storage()),
-		actions:  input.NewActions(),
-		viewport: viewport,
-		tick:     core.NewSignal(cx, uint64(0)),
-		shown:    core.NewSignal(cx, overlayNone),
-		problem:  core.NewSignal(cx, ""),
+		cx:             cx,
+		store:          newSaveStore(cx.Storage()),
+		actions:        input.NewActions(),
+		viewport:       viewport,
+		quality:        qual,
+		tick:           core.NewSignal(cx, uint64(0)),
+		shown:          core.NewSignal(cx, overlayNone),
+		problem:        core.NewSignal(cx, ""),
+		canvasScale:    core.NewSignal(cx, qual.CanvasScale()),
+		canvasSampling: core.NewSignal(cx, qual.CanvasSampling()),
+	}
+	qual.OnCanvasChange = func(scale float32, sampling core.ImageSampling) {
+		g.canvasScale.Set(scale)
+		g.canvasSampling.Set(sampling)
 	}
 	g.load(data)
 	g.shop = newShop(g)
@@ -115,7 +132,7 @@ func newHearthGame(cx *core.Scope, data *hearthData) *hearthGame {
 	g.actions.WatchGamepads(cx)
 	g.actions.WatchLifecycle(cx)
 
-	loop := &game.Loop{Rate: 60, Update: g.update, Draw: func(float64) { g.tick.Update(func(n uint64) uint64 { return n + 1 }) }}
+	loop := &game.Loop{Rate: 60, Update: g.update, FrameTime: func(dt time.Duration) { g.quality.Observe(dt) }, Draw: func(float64) { g.tick.Update(func(n uint64) uint64 { return n + 1 }) }}
 	loop.Run(cx)
 
 	// Time in the background earns offline progress when the app comes back; the loop itself pauses there.
@@ -282,9 +299,11 @@ func (g *hearthGame) render() core.Node {
 		Children: []core.Node{
 			g.renderHUD(),
 			core.Canvas{
-				TestID: "hearth",
-				Label:  "Hearth and shop",
-				Style:  core.Style{FlexGrow: 1, FlexShrink: core.Shrink(1)},
+				TestID:              "hearth",
+				Label:               "Hearth and shop",
+				ResolutionScaleFunc: g.canvasScale.Get,
+				SamplingFunc:        g.canvasSampling.Get,
+				Style:               core.Style{FlexGrow: 1, FlexShrink: core.Shrink(1)},
 				OnPress: func(ev core.PressEvent) {
 					// Keys reach the shop through the input map, and an overlay takes every press while it shows.
 					if ev.Keyboard || g.shown.Get() != overlayNone {

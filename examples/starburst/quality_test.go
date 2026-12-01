@@ -1,9 +1,12 @@
 package main
 
 import (
+	"image/color"
+	"math"
 	"testing"
 	"time"
 
+	"github.com/nsgo-dev/game/pkg/gametest"
 	"github.com/nsgo-dev/game/pkg/quality"
 	"github.com/nsgo-dev/game/pkg/save"
 	"github.com/nsgo-dev/nsgo/core"
@@ -108,6 +111,57 @@ func TestLowCanvasResolutionScreenshots(t *testing.T) {
 		t.Fatalf("canvas resolution scale = %v, want 0.5", got)
 	}
 	app.Screenshot("quality-low-half-resolution")
+}
+
+// TestLowCanvasResolutionGolden renders Starburst's arena canvas on a phone-sized
+// Low-preset window at its active 0.5 resolution scale (320×180 backing pixels)
+// and compares the result against testdata/golden/low_half_scale.png.
+func TestLowCanvasResolutionGolden(t *testing.T) {
+	var gc *GameController
+	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
+		var node core.Node
+		gc, node = NewGameView(cx, 4242)
+		return node
+	}, nsgotest.Size(640, 360), nsgotest.Environment(lowEndAndroid))
+	app.Post(func() {
+		gc.Loop.SetPaused(true)
+		for range 30 {
+			gc.Arena.Step(FixedDT)
+		}
+		gc.frameSig.Set(gc.frameSig.GetUntracked() + 1)
+		gc.syncUI()
+	})
+	app.Settle()
+
+	canvas := app.Find("arena-canvas")
+	if canvas.ResolutionScale != 0.5 {
+		t.Fatalf("canvas resolution scale = %v, want 0.5", canvas.ResolutionScale)
+	}
+	w := int(math.Round(float64(canvas.Frame.Size.Width) * float64(canvas.ResolutionScale)))
+	h := int(math.Round(float64(canvas.Frame.Size.Height) * float64(canvas.ResolutionScale)))
+	if w != 320 || h != 180 {
+		t.Fatalf("scaled backing size = %dx%d, want 320x180", w, h)
+	}
+	scaled := *canvas.Drawing
+	ops := make([]core.DrawOp, 0, len(canvas.Drawing.Ops)+1)
+	ops = append(ops, core.DrawOp{Kind: core.DrawScale, X: canvas.ResolutionScale, Y: canvas.ResolutionScale})
+	ops = append(ops, canvas.Drawing.Ops...)
+	scaled.Ops = ops
+
+	img := gametest.RenderOps(w, h, &scaled, gametest.RenderOptions{
+		Background: color.RGBA{R: 0x04, G: 0x07, B: 0x0E, A: 0xFF},
+	})
+	goldenPath := gametest.GoldenPath("", "low_half_scale")
+	diff, mismatched, err := gametest.CompareGolden(img, goldenPath, gametest.ShouldUpdateGolden())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if limit := w * h / 1000; mismatched > limit {
+		dir := t.TempDir()
+		_ = gametest.WritePNG(dir+"/low_half_scale.got.png", img)
+		_ = gametest.WritePNG(dir+"/low_half_scale.diff.png", diff)
+		t.Fatalf("0.5-scale canvas differs from %s in %d pixels, more than %d (got and diff in %s); rerun with UPDATE_GOLDEN=1 if the change is intended", goldenPath, mismatched, limit, dir)
+	}
 }
 
 func TestLoopFrameTimesReachTheSelector(t *testing.T) {

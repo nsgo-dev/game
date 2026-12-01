@@ -31,13 +31,14 @@ type GameController struct {
 	// Session records release-safe frame and runtime metrics for this play session.
 	Session *sessionstats.Recorder
 
-	settings     *save.DefaultSettingsStore
-	frameSig     *core.Signal[uint64]
-	hudSig       *core.Signal[HUDState]
-	qualitySig   *core.Signal[string]
-	canvasScale  *core.Signal[float32]
-	boardStatus  *core.Signal[string]
-	touchVisible *core.Signal[bool]
+	settings       *save.DefaultSettingsStore
+	frameSig       *core.Signal[uint64]
+	hudSig         *core.Signal[HUDState]
+	qualitySig     *core.Signal[string]
+	canvasScale    *core.Signal[float32]
+	canvasSampling *core.Signal[core.ImageSampling]
+	boardStatus    *core.Signal[string]
+	touchVisible   *core.Signal[bool]
 	// runID counts runs left after a game over, so a submission or sign-in answered after the next run started does not label that run.
 	runID uint64
 
@@ -85,28 +86,30 @@ func NewGameView(cx *core.Scope, seed uint64) (*GameController, core.Node) {
 
 	initialHUD := arena.HUD()
 	gc := &GameController{
-		Arena:        arena,
-		Actions:      actions,
-		Touch:        touch,
-		Quality:      sel,
-		Session:      sessionstats.New(time.Second / StepRate),
-		settings:     settings,
-		frameSig:     core.NewSignal(cx, uint64(0)),
-		hudSig:       core.NewSignal(cx, initialHUD),
-		boardStatus:  core.NewSignal(cx, ""),
-		Boards:       newLeaderboards(cx),
-		qualitySig:   core.NewSignal(cx, qualityLabel(sel)),
-		canvasScale:  core.NewSignal(cx, sel.CanvasScale()),
-		touchVisible: core.NewSignal(cx, touch.Visible()),
-		viewSize:     core.Size{Width: core.Points(VirtualWidth), Height: core.Points(VirtualHeight)},
-		lastHUDState: initialHUD,
+		Arena:          arena,
+		Actions:        actions,
+		Touch:          touch,
+		Quality:        sel,
+		Session:        sessionstats.New(time.Second / StepRate),
+		settings:       settings,
+		frameSig:       core.NewSignal(cx, uint64(0)),
+		hudSig:         core.NewSignal(cx, initialHUD),
+		boardStatus:    core.NewSignal(cx, ""),
+		Boards:         newLeaderboards(cx),
+		qualitySig:     core.NewSignal(cx, qualityLabel(sel)),
+		canvasScale:    core.NewSignal(cx, sel.CanvasScale()),
+		canvasSampling: core.NewSignal(cx, sel.CanvasSampling()),
+		touchVisible:   core.NewSignal(cx, touch.Visible()),
+		viewSize:       core.Size{Width: core.Points(VirtualWidth), Height: core.Points(VirtualHeight)},
+		lastHUDState:   initialHUD,
 	}
 	sel.OnChange = func(_ quality.Level, p quality.Preset) {
 		gc.Arena.ApplyQuality(p)
 		gc.qualitySig.Set(qualityLabel(gc.Quality))
 	}
-	sel.OnCanvasChange = func(scale float32, _ core.ImageSampling) {
+	sel.OnCanvasChange = func(scale float32, sampling core.ImageSampling) {
 		gc.canvasScale.Set(scale)
+		gc.canvasSampling.Set(sampling)
 	}
 
 	actions.MapPoint = func(pt core.Point) (core.Point, bool) {
@@ -326,6 +329,7 @@ func (gc *GameController) buildView(cx *core.Scope) core.Node {
 				TestID:              "arena-canvas",
 				Style:               core.Style{Width: core.Pct(100), Height: core.Pct(100)},
 				ResolutionScaleFunc: gc.canvasScale.Get,
+				SamplingFunc:        gc.canvasSampling.Get,
 				Draw: func(d *core.Drawing, size core.Size) {
 					_ = gc.frameSig.Get()
 					if size.Width > 0 && size.Height > 0 {

@@ -134,10 +134,12 @@ func (n *novel) view() core.Node {
 				OnPress: func(ev core.PressEvent) { n.press(ev.Position) },
 				Children: []core.Node{
 					core.Canvas{
-						TestID: "canvas",
-						Label:  "Story",
-						Style:  core.Style{Width: core.Pct(100), Height: core.Pct(100)},
-						Draw:   n.draw,
+						TestID:              "canvas",
+						Label:               "Story",
+						ResolutionScaleFunc: n.canvasScale.Get,
+						SamplingFunc:        n.canvasSampling.Get,
+						Style:               core.Style{Width: core.Pct(100), Height: core.Pct(100)},
+						Draw:                n.draw,
 					},
 				},
 			},

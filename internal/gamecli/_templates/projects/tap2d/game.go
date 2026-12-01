@@ -9,6 +9,7 @@ import (
 	"github.com/nsgo-dev/game/pkg/assets"
 	"github.com/nsgo-dev/game/pkg/input"
 	"github.com/nsgo-dev/game/pkg/l10n"
+	"github.com/nsgo-dev/game/pkg/quality"
 	"github.com/nsgo-dev/game/pkg/save"
 	"github.com/nsgo-dev/nsgo/base"
 	"github.com/nsgo-dev/nsgo/core"
@@ -28,13 +29,16 @@ type bestScore struct {
 }
 
 type tapGame struct {
-	run        *run
-	actions    *input.Actions
-	store      *save.Store
-	score      *core.Signal[int]
-	best       *core.Signal[int]
-	frame      *core.Signal[uint64]
-	saveNotice *core.Signal[saveNotice]
+	run            *run
+	actions        *input.Actions
+	store          *save.Store
+	quality        *quality.Selector
+	score          *core.Signal[int]
+	best           *core.Signal[int]
+	frame          *core.Signal[uint64]
+	canvasScale    *core.Signal[float32]
+	canvasSampling *core.Signal[core.ImageSampling]
+	saveNotice     *core.Signal[saveNotice]
 }
 
 func Root(cx *core.Scope) core.Node {
@@ -44,14 +48,27 @@ func Root(cx *core.Scope) core.Node {
 	mgr.Group("gameplay").AddCustom("difficulty", difficultyURI, func(data []byte) (any, error) {
 		return parseDifficulty(data)
 	}, nil)
+	qcfg := quality.DefaultConfig()
+	qcfg.Adapt.ResolutionSteps = &quality.ResolutionSteps{0.85, 0.65}
+	qual, err := quality.NewSelector(qcfg, quality.DeviceFromEnv(cx.Env()))
+	if err != nil {
+		panic(err)
+	}
 	g := &tapGame{
-		run:        newRun(defaultDifficulty()),
-		actions:    input.NewActions(),
-		store:      save.NewStorageStore(cx.Storage(), bestPrefix, save.WithVersion(1)),
-		score:      core.NewSignal(cx, 0),
-		best:       core.NewSignal(cx, 0),
-		frame:      core.NewSignal(cx, uint64(0)),
-		saveNotice: core.NewSignal(cx, saveNotice{}),
+		run:            newRun(defaultDifficulty()),
+		actions:        input.NewActions(),
+		store:          save.NewStorageStore(cx.Storage(), bestPrefix, save.WithVersion(1)),
+		quality:        qual,
+		score:          core.NewSignal(cx, 0),
+		best:           core.NewSignal(cx, 0),
+		frame:          core.NewSignal(cx, uint64(0)),
+		canvasScale:    core.NewSignal(cx, qual.CanvasScale()),
+		canvasSampling: core.NewSignal(cx, qual.CanvasSampling()),
+		saveNotice:     core.NewSignal(cx, saveNotice{}),
+	}
+	qual.OnCanvasChange = func(scale float32, sampling core.ImageSampling) {
+		g.canvasScale.Set(scale)
+		g.canvasSampling.Set(sampling)
 	}
 	g.loadBest()
 	Project.BindInput(g.actions)
@@ -64,7 +81,7 @@ func Root(cx *core.Scope) core.Node {
 			Then: func(playScope *core.Scope) core.Node {
 				g.actions.WatchKeys(playScope)
 				g.actions.WatchGamepads(playScope)
-				loop := &game.Loop{Rate: 60, Update: g.update, Draw: func(float64) { g.frame.Update(func(n uint64) uint64 { return n + 1 }) }}
+				loop := &game.Loop{Rate: 60, Update: g.update, FrameTime: func(dt time.Duration) { g.quality.Observe(dt) }, Draw: func(float64) { g.frame.Update(func(n uint64) uint64 { return n + 1 }) }}
 				loop.Run(playScope)
 				return core.View{Style: core.Style{FlexGrow: 1}, Children: []core.Node{
 					core.Show{
@@ -97,7 +114,7 @@ func Root(cx *core.Scope) core.Node {
 
 func (g *tapGame) arenaView() core.Node {
 	return core.View{Style: core.Style{FlexGrow: 1, FlexShrink: core.Shrink(1)}, Children: []core.Node{
-		core.Canvas{TestID: "game-canvas", Label: "Tap arena", Style: core.Style{Position: core.Absolute, Top: core.Pt(0), Right: core.Pt(0), Bottom: core.Pt(0), Left: core.Pt(0)}, OnPress: func(core.PressEvent) { g.tap() }, Draw: func(d *core.Drawing, size core.Size) { g.draw(d, size) }},
+		core.Canvas{TestID: "game-canvas", Label: "Tap arena", ResolutionScaleFunc: g.canvasScale.Get, SamplingFunc: g.canvasSampling.Get, Style: core.Style{Position: core.Absolute, Top: core.Pt(0), Right: core.Pt(0), Bottom: core.Pt(0), Left: core.Pt(0)}, OnPress: func(core.PressEvent) { g.tap() }, Draw: func(d *core.Drawing, size core.Size) { g.draw(d, size) }},
 		hud(g.score, g.best, g.run, g.reset),
 	}}
 }

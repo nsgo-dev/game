@@ -68,3 +68,70 @@ func TestSelectorReducesCanvasScaleBeforeChangingPreset(t *testing.T) {
 		t.Fatalf("reset Auto canvas scale = %v, want 1", got)
 	}
 }
+
+func TestCanvasConfigYAMLRoundTripsUnchanged(t *testing.T) {
+	const doc = `version: 2
+presets:
+  low:
+    resolution_scale: 0.5
+    particle_scale: 0.25
+    effects: false
+    shadows: false
+    sampling: nearest
+  medium:
+    resolution_scale: 0.75
+    particle_scale: 0.6
+    effects: true
+    shadows: false
+    sampling: smooth
+  high:
+    resolution_scale: 1
+    particle_scale: 1
+    effects: true
+    shadows: true
+adapt:
+  target_fps: 30
+  window_frames: 90
+  upgrade_windows: 4
+  resolution_steps:
+    - 0.85
+    - 0.65
+`
+	cfg, err := quality.ParseConfig([]byte(doc))
+	if err != nil {
+		t.Fatalf("ParseConfig: %v", err)
+	}
+	if cfg.Presets.Low.Sampling != "nearest" || cfg.Presets.Medium.Sampling != "smooth" || cfg.Presets.High.Sampling != "" {
+		t.Fatalf("samplings = %q/%q/%q", cfg.Presets.Low.Sampling, cfg.Presets.Medium.Sampling, cfg.Presets.High.Sampling)
+	}
+	if cfg.Adapt.ResolutionSteps == nil || !slices.Equal(*cfg.Adapt.ResolutionSteps, quality.ResolutionSteps{0.85, 0.65}) {
+		t.Fatalf("resolution_steps = %v, want [0.85 0.65]", cfg.Adapt.ResolutionSteps)
+	}
+	out, err := quality.EncodeConfig(cfg)
+	if err != nil {
+		t.Fatalf("EncodeConfig: %v", err)
+	}
+	if string(out) != doc {
+		t.Fatalf("round trip changed the document:\n%s\nwant:\n%s", out, doc)
+	}
+
+	sel, err := quality.NewSelector(cfg, quality.Device{OS: core.OSAndroid, Idiom: core.IdiomPhone})
+	if err != nil {
+		t.Fatalf("NewSelector: %v", err)
+	}
+	if got := sel.CanvasSampling(); got != core.ImageSamplingNearest {
+		t.Fatalf("Low CanvasSampling = %v, want nearest", got)
+	}
+	if err := sel.SetSetting("medium"); err != nil {
+		t.Fatal(err)
+	}
+	if got := sel.CanvasSampling(); got != core.ImageSamplingSmooth {
+		t.Fatalf("Medium CanvasSampling = %v, want smooth", got)
+	}
+	if err := sel.SetSetting("high"); err != nil {
+		t.Fatal(err)
+	}
+	if got := sel.CanvasSampling(); got != core.ImageSamplingSmooth {
+		t.Fatalf("High CanvasSampling = %v, want smooth", got)
+	}
+}

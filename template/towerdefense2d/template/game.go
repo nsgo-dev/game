@@ -8,6 +8,7 @@ import (
 	"github.com/nsgo-dev/game/pkg/input"
 	"github.com/nsgo-dev/game/pkg/mcp"
 	"github.com/nsgo-dev/game/pkg/pathfind"
+	"github.com/nsgo-dev/game/pkg/quality"
 	"github.com/nsgo-dev/game/pkg/screen"
 	"github.com/nsgo-dev/game/pkg/sprite"
 	"github.com/nsgo-dev/nsgo/core"
@@ -64,15 +65,18 @@ type Game struct {
 	// Paused stops the world while the HUD stays live.
 	Paused bool
 
-	atlas      *sprite.Atlas
-	message    string
-	messageAge int
-	heldX      int
-	heldY      int
-	held       int
-	canvasSize core.Size
-	frame      *core.Signal[uint64]
-	hud        *core.Signal[HUD]
+	atlas          *sprite.Atlas
+	message        string
+	messageAge     int
+	heldX          int
+	heldY          int
+	held           int
+	canvasSize     core.Size
+	quality        *quality.Selector
+	frame          *core.Signal[uint64]
+	hud            *core.Signal[HUD]
+	canvasScale    *core.Signal[float32]
+	canvasSampling *core.Signal[core.ImageSampling]
 }
 
 // HUD is what the native HUD shows: a copy of the world's and the controls' state, compared each frame so the HUD only changes when it does.
@@ -113,8 +117,21 @@ func NewGameView(cx *core.Scope) (*Game, core.Node) {
 	// The 480x320 map is wide: a phone turns sideways while the game runs.
 	cx.RequestOrientation(core.OrientationLandscape)
 	g := NewGame(MustLoadData())
+	qcfg := quality.DefaultConfig()
+	qcfg.Adapt.ResolutionSteps = &quality.ResolutionSteps{0.85, 0.65}
+	qual, err := quality.NewSelector(qcfg, quality.DeviceFromEnv(cx.Env()))
+	if err != nil {
+		panic(err)
+	}
+	g.quality = qual
 	g.frame = core.NewSignal(cx, uint64(0))
 	g.hud = core.NewSignal(cx, g.HUD())
+	g.canvasScale = core.NewSignal(cx, qual.CanvasScale())
+	g.canvasSampling = core.NewSignal(cx, qual.CanvasSampling())
+	qual.OnCanvasChange = func(scale float32, sampling core.ImageSampling) {
+		g.canvasScale.Set(scale)
+		g.canvasSampling.Set(sampling)
+	}
 
 	g.Actions.WatchKeys(cx)
 	g.Actions.WatchGamepads(cx)
@@ -123,6 +140,11 @@ func NewGameView(cx *core.Scope) (*Game, core.Node) {
 	g.Loop = &game.Loop{
 		Rate:   StepRate,
 		Update: func(time.Duration) { g.Update() },
+		FrameTime: func(dt time.Duration) {
+			if !g.Paused && g.World.Outcome == Playing {
+				g.quality.Observe(dt)
+			}
+		},
 		Draw: func(float64) {
 			g.frame.Set(g.frame.GetUntracked() + 1)
 			g.syncHUD()

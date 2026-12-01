@@ -9,6 +9,7 @@ import (
 	"github.com/nsgo-dev/game/pkg/input"
 	"github.com/nsgo-dev/game/pkg/mcp"
 	"github.com/nsgo-dev/game/pkg/placeholder"
+	"github.com/nsgo-dev/game/pkg/quality"
 	"github.com/nsgo-dev/game/pkg/screen"
 	"github.com/nsgo-dev/game/pkg/sound"
 	"github.com/nsgo-dev/nsgo/audio"
@@ -82,10 +83,13 @@ type fightingGame struct {
 	// disconnected tracks which players' controllers are awaiting reconnect in versus.
 	disconnected *core.Signal[[2]bool]
 	// picks are the roster indexes of the two fighters.
-	picks  *core.Signal[[2]int]
-	hud    *core.Signal[hudState]
-	result *core.Signal[string]
-	frame  *core.Signal[uint64]
+	picks          *core.Signal[[2]int]
+	hud            *core.Signal[hudState]
+	result         *core.Signal[string]
+	frame          *core.Signal[uint64]
+	quality        *quality.Selector
+	canvasScale    *core.Signal[float32]
+	canvasSampling *core.Signal[core.ImageSampling]
 }
 
 // Root is the game's root NSGo component.
@@ -111,17 +115,30 @@ func newFightingGame(cx *core.Scope) *fightingGame {
 		// The data is embedded and its tests load it, so this is a programming error.
 		panic(fmt.Errorf("fighting2d: %w", err))
 	}
+	qcfg := quality.DefaultConfig()
+	qcfg.Adapt.ResolutionSteps = &quality.ResolutionSteps{0.85, 0.65}
+	qual, err := quality.NewSelector(qcfg, quality.DeviceFromEnv(cx.Env()))
+	if err != nil {
+		panic(fmt.Errorf("fighting2d: %w", err))
+	}
 	g := &fightingGame{
-		cx:           cx,
-		roster:       r,
-		picks:        core.NewSignal(cx, [2]int{0, 1 % len(r.fighters)}),
-		screen:       core.NewSignal(cx, screenTitle),
-		disconnected: core.NewSignal(cx, [2]bool{}),
-		hud:          core.NewSignal(cx, hudState{}),
-		result:       core.NewSignal(cx, ""),
-		frame:        core.NewSignal(cx, uint64(0)),
-		mixer:        sound.NewMixer(cx, "fighting2d.sound"),
-		sounds:       map[eventKind]*sound.Effect{},
+		cx:             cx,
+		roster:         r,
+		picks:          core.NewSignal(cx, [2]int{0, 1 % len(r.fighters)}),
+		screen:         core.NewSignal(cx, screenTitle),
+		disconnected:   core.NewSignal(cx, [2]bool{}),
+		hud:            core.NewSignal(cx, hudState{}),
+		result:         core.NewSignal(cx, ""),
+		frame:          core.NewSignal(cx, uint64(0)),
+		quality:        qual,
+		canvasScale:    core.NewSignal(cx, qual.CanvasScale()),
+		canvasSampling: core.NewSignal(cx, qual.CanvasSampling()),
+		mixer:          sound.NewMixer(cx, "fighting2d.sound"),
+		sounds:         map[eventKind]*sound.Effect{},
+	}
+	qual.OnCanvasChange = func(scale float32, sampling core.ImageSampling) {
+		g.canvasScale.Set(scale)
+		g.canvasSampling.Set(sampling)
 	}
 	g.viewport, _ = Project.Viewport()
 	g.controls = newControls(cx, g.disconnectPolicy(false))
@@ -141,7 +158,12 @@ func newFightingGame(cx *core.Scope) *fightingGame {
 	g.loop = &game.Loop{
 		Rate:   stepRate,
 		Update: g.update,
-		Draw:   func(float64) { g.frame.Update(func(n uint64) uint64 { return n + 1 }) },
+		FrameTime: func(dt time.Duration) {
+			if g.scr == screenFight {
+				g.quality.Observe(dt)
+			}
+		},
+		Draw: func(float64) { g.frame.Update(func(n uint64) uint64 { return n + 1 }) },
 		// The loop pauses in the background; the sound stays paused on return while a pause or reconnect menu is open.
 		OnPause: func(paused bool) {
 			g.mixer.SetPaused(paused || g.scr == screenPaused || g.scr == screenReconnect)

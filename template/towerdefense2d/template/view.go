@@ -29,9 +29,11 @@ func (g *Game) view() core.Node {
 				Style: core.Style{FlexGrow: 1, FlexShrink: core.Shrink(1), MinHeight: core.Pt(120)},
 				Children: []core.Node{
 					core.Canvas{
-						TestID: "battlefield",
-						Label:  "Battlefield",
-						Style:  fill(),
+						TestID:              "battlefield",
+						Label:               "Battlefield",
+						ResolutionScaleFunc: g.canvasScale.Get,
+						SamplingFunc:        g.canvasSampling.Get,
+						Style:               fill(),
 						OnPress: func(ev core.PressEvent) {
 							if !ev.Keyboard {
 								g.Tap(ev.Position)

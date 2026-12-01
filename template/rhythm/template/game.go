@@ -9,6 +9,7 @@ import (
 	"github.com/nsgo-dev/game/pkg/input"
 	"github.com/nsgo-dev/game/pkg/mcp"
 	"github.com/nsgo-dev/game/pkg/placeholder"
+	"github.com/nsgo-dev/game/pkg/quality"
 	"github.com/nsgo-dev/game/pkg/rhythm"
 	"github.com/nsgo-dev/game/pkg/sound"
 	"github.com/nsgo-dev/nsgo/audio"
@@ -139,15 +140,18 @@ type rhythmGame struct {
 	// resultAt is when the result showed, which resultGuard counts from.
 	resultAt time.Time
 
-	screen     *core.Signal[screen]
-	cursor     *core.Signal[int]
-	paused     *core.Signal[bool]
-	hud        *core.Signal[hudState]
-	result     *core.Signal[resultState]
-	frame      *core.Signal[uint64]
-	saved      *core.Signal[int]
-	saveNotice *core.Signal[saveNotice]
-	clickReady *core.Signal[bool]
+	screen         *core.Signal[screen]
+	cursor         *core.Signal[int]
+	paused         *core.Signal[bool]
+	hud            *core.Signal[hudState]
+	result         *core.Signal[resultState]
+	frame          *core.Signal[uint64]
+	saved          *core.Signal[int]
+	saveNotice     *core.Signal[saveNotice]
+	clickReady     *core.Signal[bool]
+	quality        *quality.Selector
+	canvasScale    *core.Signal[float32]
+	canvasSampling *core.Signal[core.ImageSampling]
 }
 
 // resultState is what the result screen shows of the chart just played.
@@ -172,26 +176,38 @@ func newRhythmGame(cx *core.Scope) *rhythmGame {
 	desktop.SetTitle(cx, Project.Title())
 	// The four falling lanes and stacked menus are tall: a phone stays upright while the game runs.
 	cx.RequestOrientation(core.OrientationPortrait)
+	qcfg := quality.DefaultConfig()
+	qcfg.Adapt.ResolutionSteps = &quality.ResolutionSteps{0.85, 0.65}
+	qual, err := quality.NewSelector(qcfg, quality.DeviceFromEnv(cx.Env()))
+	if err != nil {
+		panic(err)
+	}
 	g := &rhythmGame{
-		cx:          cx,
-		lib:         Songs,
-		actions:     input.NewActions(),
-		mixer:       sound.NewMixer(cx, "pulselanes.volume"),
-		offsetStore: rhythm.NewOffsetStore(cx, calibrationKey),
-		device:      rhythm.DeviceKey(cx),
-		recordStore: newRecordStore(cx.Storage()),
-		screen:      core.NewSignal(cx, screenMenu),
-		cursor:      core.NewSignal(cx, 0),
-		paused:      core.NewSignal(cx, false),
-		hud:         core.NewSignal(cx, hudState{}),
-		result:      core.NewSignal(cx, resultState{}),
-		frame:       core.NewSignal(cx, uint64(0)),
-		saved:       core.NewSignal(cx, 0),
-		saveNotice:  core.NewSignal(cx, saveNotice{}),
-		clickReady:  core.NewSignal(cx, false),
+		cx:             cx,
+		lib:            Songs,
+		actions:        input.NewActions(),
+		mixer:          sound.NewMixer(cx, "pulselanes.volume"),
+		offsetStore:    rhythm.NewOffsetStore(cx, calibrationKey),
+		device:         rhythm.DeviceKey(cx),
+		recordStore:    newRecordStore(cx.Storage()),
+		screen:         core.NewSignal(cx, screenMenu),
+		cursor:         core.NewSignal(cx, 0),
+		paused:         core.NewSignal(cx, false),
+		hud:            core.NewSignal(cx, hudState{}),
+		result:         core.NewSignal(cx, resultState{}),
+		frame:          core.NewSignal(cx, uint64(0)),
+		saved:          core.NewSignal(cx, 0),
+		saveNotice:     core.NewSignal(cx, saveNotice{}),
+		clickReady:     core.NewSignal(cx, false),
+		quality:        qual,
+		canvasScale:    core.NewSignal(cx, qual.CanvasScale()),
+		canvasSampling: core.NewSignal(cx, qual.CanvasSampling()),
+	}
+	qual.OnCanvasChange = func(scale float32, sampling core.ImageSampling) {
+		g.canvasScale.Set(scale)
+		g.canvasSampling.Set(sampling)
 	}
 	g.offsets, _ = g.offsetStore.Get(g.device)
-	var err error
 	g.records, err = g.recordStore.Load()
 	g.saveNotice.Set(recordNotice(err, true))
 	for si, s := range g.lib.Songs {
@@ -235,7 +251,12 @@ func newRhythmGame(cx *core.Scope) *rhythmGame {
 		Rate: stepRate,
 		// A chart pauses as the window loses the focus or goes to the background, so no note falls while the player is away. The chart's own pause, not the loop's PauseOnLeave, stops it: the pause menu's Resume restarts the music clock, and a sticky loop pause would never be lifted.
 		Update: g.update,
-		Draw:   func(float64) { g.frame.Update(func(n uint64) uint64 { return n + 1 }) },
+		FrameTime: func(dt time.Duration) {
+			if g.screen.GetUntracked() == screenPlay && !g.paused.GetUntracked() {
+				g.quality.Observe(dt)
+			}
+		},
+		Draw: func(float64) { g.frame.Update(func(n uint64) uint64 { return n + 1 }) },
 	}
 	loop.Run(cx)
 	return g
