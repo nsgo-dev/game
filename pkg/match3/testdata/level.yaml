@@ -1,0 +1,57 @@
+# yaml-language-server: $schema=https://nsgo.games/schemas/match3.v1.json
+version: 1
+id: cavern-01
+name: Crystal Cavern
+width: 6
+height: 6
+colors:
+  - ruby
+  - sapphire
+  - emerald
+  - amber
+  - amethyst
+seed: 42
+moves: 20
+mask:
+  - X....X
+  - '......'
+  - '......'
+  - '......'
+  - '......'
+  - X....X
+spawners:
+  - column: 1
+    weights:
+      emerald: 2
+      ruby: 3
+      sapphire: 2
+  - column: 4
+    row: 1
+blockers:
+  - x: 2
+    "y": 2
+    kind: jelly
+    hp: 1
+  - x: 3
+    "y": 2
+    kind: crate
+    hp: 2
+  - x: 3
+    "y": 2
+    kind: jelly
+    hp: 1
+  - x: 2
+    "y": 3
+    kind: ice
+    hp: 1
+  - x: 3
+    "y": 3
+    kind: chain
+    hp: 1
+goals:
+  - kind: clear_jelly
+  - kind: collect
+    target: 12
+    color: ruby
+  - kind: score
+    target: 1500

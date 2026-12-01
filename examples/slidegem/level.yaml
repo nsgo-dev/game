@@ -1,0 +1,18 @@
+# yaml-language-server: $schema=https://nsgo.games/schemas/match3.v1.json
+version: 1
+id: slidegem-classic
+name: SlideGem Classic
+width: 6
+height: 6
+colors:
+  - ruby
+  - sapphire
+  - emerald
+  - amber
+  - amethyst
+  - pearl
+seed: 20260303
+moves: 25
+goals:
+  - kind: score
+    target: 1000000

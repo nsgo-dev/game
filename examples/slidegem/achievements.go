@@ -40,13 +40,13 @@ func newAchievementTracker(cx *core.Scope) *achievements.Tracker {
 }
 
 // recordClear advances the achievements one clear step earns. Save failures leave the progress in memory, and the next change saves it.
-func (g *slideGemGame) recordClear(cleared int) {
+func (g *slideGemGame) recordClear(cleared, combo int) {
 	_ = g.trophies.Unlock("first-match")
 	_ = g.trophies.Add("gem-collector", cleared)
-	if g.board.Combo >= chainReactionCombo {
+	if combo >= chainReactionCombo {
 		_ = g.trophies.Unlock("chain-reaction")
 	}
-	if g.board.Score >= highRollerScore {
+	if g.displayScore >= highRollerScore {
 		_ = g.trophies.Unlock("high-roller")
 	}
 }

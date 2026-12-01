@@ -1,0 +1,23 @@
+# yaml-language-server: $schema=https://nsgo.games/schemas/match3.v1.json
+version: 1
+id: timed-drop
+name: Relic Drop
+width: 4
+height: 4
+colors:
+  - ruby
+  - sapphire
+  - emerald
+seed: 7
+timeLimit: 1m30s
+layout:
+  - ruby item sapphire emerald
+  - sapphire emerald ruby sapphire
+  - emerald ruby:line_h sapphire ruby
+  - ruby sapphire emerald special:color
+exits:
+  - x: 1
+    "y": 3
+goals:
+  - kind: bring_down
+    target: 1

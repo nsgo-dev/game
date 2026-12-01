@@ -28,6 +28,7 @@ import (
 	"github.com/nsgo-dev/game/pkg/input"
 	"github.com/nsgo-dev/game/pkg/jsonschema"
 	"github.com/nsgo-dev/game/pkg/l10n"
+	"github.com/nsgo-dev/game/pkg/match3"
 	"github.com/nsgo-dev/game/pkg/modding"
 	"github.com/nsgo-dev/game/pkg/online/liveops"
 	"github.com/nsgo-dev/game/pkg/online/netplay/wire"
@@ -447,6 +448,15 @@ var formats = []format{
 		typ:     reflect.TypeFor[spawn.Document](),
 		pkg:     "spawn",
 		version: spawn.CurrentVersion,
+	},
+	{
+		url:     match3.SchemaURL,
+		title:   "NSGo game match-3 level (version 1)",
+		typ:     reflect.TypeFor[match3.Level](),
+		pkg:     "match3",
+		version: match3.FormatVersion,
+		// ParseLevel decodes timeLimit directly into time.Duration, which go.yaml.in/yaml/v3 reads only from a string.
+		types: durationStringTypes,
 	},
 }
 

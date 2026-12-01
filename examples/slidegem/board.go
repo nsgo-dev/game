@@ -1,8 +1,24 @@
 package main
 
 import (
+	_ "embed"
+
+	"github.com/nsgo-dev/game/pkg/match3"
 	"github.com/nsgo-dev/game/pkg/random"
 )
+
+//go:embed level.yaml
+var slideGemLevelYAML []byte
+
+var slideGemLevel = mustParseSlideGemLevel()
+
+func mustParseSlideGemLevel() match3.Level {
+	lvl, err := match3.ParseLevel(slideGemLevelYAML)
+	if err != nil {
+		panic("slidegem: invalid embedded level.yaml: " + err.Error())
+	}
+	return lvl
+}
 
 const (
 	// BoardSize is the width and height of the square SlideGem board.
@@ -13,7 +29,7 @@ const (
 	InitialMoves = 25
 )
 
-// GemKind identifies one of the 6 gem varieties (or GemNone for an empty cell).
+// GemKind identifies one of the 6 gem varieties (or GemNone for an empty/colorless cell).
 type GemKind int8
 
 const (
@@ -42,59 +58,44 @@ type Cell struct {
 	Col int
 }
 
+func cellToPoint(c Cell) match3.Point {
+	return match3.Point{X: c.Col, Y: c.Row}
+}
+
+func pointToCell(p match3.Point) Cell {
+	return Cell{Row: p.Y, Col: p.X}
+}
+
+func pieceGemKind(p match3.Piece) GemKind {
+	if p.Color < 1 || p.Color > GemKinds {
+		return GemNone
+	}
+	return GemKind(p.Color - 1)
+}
+
 // Move is a swap between two adjacent cells.
 type Move struct {
 	A Cell
 	B Cell
 }
 
-// MatchResult describes all horizontal and vertical runs of 3+ identical gems.
-type MatchResult struct {
-	Cells  []Cell
-	Groups [][]Cell
-	Mask   [BoardSize][BoardSize]bool
-}
-
-// Empty reports whether no matches were found.
-func (m MatchResult) Empty() bool {
-	return len(m.Cells) == 0
-}
-
-// FallMove describes one gem dropping from FromRow to ToRow in column Col.
-// Newly spawned gems enter from negative FromRow values above the top edge.
-type FallMove struct {
-	FromRow int
-	ToRow   int
-	Col     int
-	Kind    GemKind
-	Spawned bool
-}
-
-// Board holds the deterministic 6x6 match-3 puzzle state.
+// Board wraps a deterministic *match3.Board configured from level.yaml.
 type Board struct {
-	Seed         uint64
-	Grid         [BoardSize][BoardSize]GemKind
-	Score        int
-	MovesLeft    int
-	Combo        int
-	MaxCombo     int
-	TotalMatches int
-	Reshuffles   int
-	GameOver     bool
-
-	rng *random.Stream
+	Seed  uint64
+	Inner *match3.Board
 }
 
-// NewBoard creates a deterministic seeded 6x6 board with no initial 3-in-a-row
+// NewBoard creates a deterministic seeded 6x6 match3 board with no initial
 // matches and at least one guaranteed valid move.
 func NewBoard(seed uint64) *Board {
-	b := &Board{
-		Seed:      seed,
-		MovesLeft: InitialMoves,
-		rng:       random.New(seed),
+	inner, err := match3.NewBoard(slideGemLevel, random.New(seed))
+	if err != nil {
+		panic("slidegem: new board: " + err.Error())
 	}
-	b.fillPlayable()
-	return b
+	return &Board{
+		Seed:  seed,
+		Inner: inner,
+	}
 }
 
 // InBounds reports whether c lies inside the 6x6 board.
@@ -107,293 +108,62 @@ func Adjacent(a, b Cell) bool {
 	if !InBounds(a) || !InBounds(b) {
 		return false
 	}
-	dr := a.Row - b.Row
-	if dr < 0 {
-		dr = -dr
-	}
-	dc := a.Col - b.Col
-	if dc < 0 {
-		dc = -dc
-	}
-	return dr+dc == 1
+	return match3.Adjacent(cellToPoint(a), cellToPoint(b))
 }
 
-// At returns the gem kind at c, or GemNone if out of bounds.
+// At returns the gem kind at c, or GemNone if empty, colorless, or out of bounds.
 func (b *Board) At(c Cell) GemKind {
 	if !InBounds(c) {
 		return GemNone
 	}
-	return b.Grid[c.Row][c.Col]
+	return pieceGemKind(b.Inner.PieceAt(cellToPoint(c)))
 }
 
-// Swap exchanges two adjacent cells in place and reports whether the swap was valid.
-func (b *Board) Swap(a, bCell Cell) bool {
-	if !Adjacent(a, bCell) {
-		return false
-	}
-	b.Grid[a.Row][a.Col], b.Grid[bCell.Row][bCell.Col] = b.Grid[bCell.Row][bCell.Col], b.Grid[a.Row][a.Col]
-	return true
+// PieceAt returns the full match3.Piece (including Special) at c.
+func (b *Board) PieceAt(c Cell) match3.Piece {
+	return b.Inner.PieceAt(cellToPoint(c))
 }
 
-// WouldMatch reports whether swapping adjacent cells a and b produces at least one match.
+// Score returns the cumulative score.
+func (b *Board) Score() int { return b.Inner.Score() }
+
+// MovesLeft returns the remaining moves.
+func (b *Board) MovesLeft() int { return b.Inner.MovesLeft() }
+
+// GameOver reports whether the run has finished (out of moves or level won).
+func (b *Board) GameOver() bool { return b.Inner.Finished() }
+
+// WouldMatch reports whether swapping a and bCell is a valid move.
 func (b *Board) WouldMatch(a, bCell Cell) bool {
-	if !Adjacent(a, bCell) {
-		return false
-	}
-	ka := b.Grid[a.Row][a.Col]
-	kb := b.Grid[bCell.Row][bCell.Col]
-	if ka == GemNone || kb == GemNone || ka == kb {
-		return false
-	}
-	b.Grid[a.Row][a.Col], b.Grid[bCell.Row][bCell.Col] = kb, ka
-	matched := b.hasAnyMatch()
-	b.Grid[a.Row][a.Col], b.Grid[bCell.Row][bCell.Col] = ka, kb
-	return matched
+	return b.Inner.CanSwap(cellToPoint(a), cellToPoint(bCell))
 }
 
-// FindMatches locates every horizontal and vertical run of 3 or more identical gems.
-func (b *Board) FindMatches() MatchResult {
-	var res MatchResult
-
-	// Horizontal runs.
-	for r := range BoardSize {
-		c := 0
-		for c < BoardSize {
-			k := b.Grid[r][c]
-			if k == GemNone {
-				c++
-				continue
-			}
-			end := c + 1
-			for end < BoardSize && b.Grid[r][end] == k {
-				end++
-			}
-			if end-c >= 3 {
-				group := make([]Cell, 0, end-c)
-				for col := c; col < end; col++ {
-					cell := Cell{Row: r, Col: col}
-					group = append(group, cell)
-					res.Mask[r][col] = true
-				}
-				res.Groups = append(res.Groups, group)
-			}
-			c = end
-		}
-	}
-
-	// Vertical runs.
-	for c := range BoardSize {
-		r := 0
-		for r < BoardSize {
-			k := b.Grid[r][c]
-			if k == GemNone {
-				r++
-				continue
-			}
-			end := r + 1
-			for end < BoardSize && b.Grid[end][c] == k {
-				end++
-			}
-			if end-r >= 3 {
-				group := make([]Cell, 0, end-r)
-				for row := r; row < end; row++ {
-					cell := Cell{Row: row, Col: c}
-					group = append(group, cell)
-					res.Mask[row][c] = true
-				}
-				res.Groups = append(res.Groups, group)
-			}
-			r = end
-		}
-	}
-
-	// Deduplicate into deterministic row-major order.
-	for r := range BoardSize {
-		for c := range BoardSize {
-			if res.Mask[r][c] {
-				res.Cells = append(res.Cells, Cell{Row: r, Col: c})
-			}
-		}
-	}
-	return res
+// Swap resolves a swap on the underlying match3.Board and returns its step-by-step Resolution.
+func (b *Board) Swap(a, bCell Cell) match3.Resolution {
+	return b.Inner.Swap(cellToPoint(a), cellToPoint(bCell))
 }
 
-// ClearMatches clears all matched cells, increments the cascade combo multiplier,
-// updates Score, and returns the points awarded for this clear step.
-func (b *Board) ClearMatches(m MatchResult) int {
-	if m.Empty() {
-		return 0
-	}
-	b.Combo++
-	if b.Combo > b.MaxCombo {
-		b.MaxCombo = b.Combo
-	}
-	b.TotalMatches += len(m.Groups)
-
-	for _, cell := range m.Cells {
-		b.Grid[cell.Row][cell.Col] = GemNone
-	}
-
-	base := len(m.Cells) * 30
-	for _, g := range m.Groups {
-		if len(g) > 3 {
-			base += (len(g) - 3) * 40
-		}
-	}
-	if len(m.Groups) > 1 {
-		base += (len(m.Groups) - 1) * 50
-	}
-	points := base * b.Combo
-	b.Score += points
-	return points
-}
-
-// ApplyGravity drops remaining gems down into empty spaces and spawns new gems
-// from above the board, returning every moved or spawned gem for animation.
-func (b *Board) ApplyGravity() []FallMove {
-	var moves []FallMove
-	for c := range BoardSize {
-		writeRow := BoardSize - 1
-		for r := BoardSize - 1; r >= 0; r-- {
-			k := b.Grid[r][c]
-			if k == GemNone {
-				continue
-			}
-			if r != writeRow {
-				b.Grid[writeRow][c] = k
-				b.Grid[r][c] = GemNone
-				moves = append(moves, FallMove{
-					FromRow: r,
-					ToRow:   writeRow,
-					Col:     c,
-					Kind:    k,
-					Spawned: false,
-				})
-			}
-			writeRow--
-		}
-		// Fill empty slots above writeRow with fresh gems falling from above row 0.
-		missing := writeRow + 1
-		for toRow := writeRow; toRow >= 0; toRow-- {
-			k := GemKind(b.rng.Intn(GemKinds))
-			b.Grid[toRow][c] = k
-			moves = append(moves, FallMove{
-				FromRow: toRow - missing,
-				ToRow:   toRow,
-				Col:     c,
-				Kind:    k,
-				Spawned: true,
-			})
-		}
-	}
-	return moves
-}
-
-// FinishTurn concludes a completed player swap (after all cascades finish):
-// resets Combo, decrements MovesLeft, and sets GameOver when moves reach 0.
-func (b *Board) FinishTurn() {
-	b.Combo = 0
-	if b.MovesLeft > 0 {
-		b.MovesLeft--
-	}
-	if b.MovesLeft <= 0 {
-		b.MovesLeft = 0
-		b.GameOver = true
-	}
-}
-
-// FindHint returns the first valid move in deterministic row-major order.
+// FindHint returns the highest-scoring valid move from match3.Board.Hint.
 func (b *Board) FindHint() (Move, bool) {
-	for r := range BoardSize {
-		for c := range BoardSize {
-			a := Cell{Row: r, Col: c}
-			if c+1 < BoardSize {
-				right := Cell{Row: r, Col: c + 1}
-				if b.WouldMatch(a, right) {
-					return Move{A: a, B: right}, true
-				}
-			}
-			if r+1 < BoardSize {
-				down := Cell{Row: r + 1, Col: c}
-				if b.WouldMatch(a, down) {
-					return Move{A: a, B: down}, true
-				}
-			}
-		}
+	mv, ok := b.Inner.Hint()
+	if !ok {
+		return Move{}, false
 	}
-	return Move{}, false
+	return Move{A: pointToCell(mv.A), B: pointToCell(mv.B)}, true
 }
 
-// EnsurePlayable checks whether at least one valid move exists on a live board;
-// if deadlocked, it deterministically reshuffles until a playable layout is found.
+// EnsurePlayable reshuffles the board if deadlocked while active.
 func (b *Board) EnsurePlayable() bool {
-	if b.GameOver {
-		return false
-	}
-	if _, ok := b.FindHint(); ok {
-		return false
-	}
-	b.Reshuffles++
-	b.fillPlayable()
-	return true
+	return b.Inner.EnsurePlayable()
 }
 
-func (b *Board) hasAnyMatch() bool {
-	for r := range BoardSize {
-		for c := 0; c <= BoardSize-3; c++ {
-			k := b.Grid[r][c]
-			if k != GemNone && b.Grid[r][c+1] == k && b.Grid[r][c+2] == k {
-				return true
-			}
-		}
-	}
-	for c := range BoardSize {
-		for r := 0; r <= BoardSize-3; r++ {
-			k := b.Grid[r][c]
-			if k != GemNone && b.Grid[r+1][c] == k && b.Grid[r+2][c] == k {
-				return true
-			}
-		}
-	}
-	return false
-}
-
-func (b *Board) fillPlayable() {
-	for attempt := 0; attempt < 64; attempt++ {
-		b.fillNoMatches()
-		if _, ok := b.FindHint(); ok {
-			return
-		}
-	}
-	// Deterministic guaranteed-playable fallback pattern (no initial matches,
-	// swapping (0,0) and (0,1) creates a vertical ruby match in column 1).
+// GridSnapshot returns a 6x6 copy of the current gem kinds for comparison in tests.
+func (b *Board) GridSnapshot() [BoardSize][BoardSize]GemKind {
+	var grid [BoardSize][BoardSize]GemKind
 	for r := range BoardSize {
 		for c := range BoardSize {
-			b.Grid[r][c] = GemKind((r*2 + c) % GemKinds)
+			grid[r][c] = b.At(Cell{Row: r, Col: c})
 		}
 	}
-	b.Grid[0][0] = GemRuby
-	b.Grid[0][1] = GemSapphire
-	b.Grid[1][1] = GemRuby
-	b.Grid[2][1] = GemRuby
-}
-
-func (b *Board) fillNoMatches() {
-	var choices [GemKinds]GemKind
-	for r := range BoardSize {
-		for c := range BoardSize {
-			n := 0
-			for k := GemKind(0); k < GemKinds; k++ {
-				if c >= 2 && b.Grid[r][c-1] == k && b.Grid[r][c-2] == k {
-					continue
-				}
-				if r >= 2 && b.Grid[r-1][c] == k && b.Grid[r-2][c] == k {
-					continue
-				}
-				choices[n] = k
-				n++
-			}
-			b.Grid[r][c] = choices[b.rng.Intn(n)]
-		}
-	}
+	return grid
 }

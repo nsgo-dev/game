@@ -4,7 +4,7 @@ A touch-first 6×6 match-3 sliding-gem puzzle game built with the NSGo 2D Game S
 
 ## Features
 
-- **Deterministic 6×6 Match-3 Grid (`board.go`)**: Seeded with `random.New(seed)`, guaranteed to start with no immediate matches and at least one valid move, with automatic deadlock detection & reshuffle, cascade gravity drops, combo multipliers, and move budgeting.
+- **Deterministic 6×6 Match-3 Grid (`pkg/match3`, `level.yaml`, `board.go`)**: Backed by `pkg/match3.Board` loaded from canonical `level.yaml` and seeded with `random.New(seed)`, guaranteed to start with no immediate matches and at least one valid move, with shape-based special pieces (4-line, L/T area, 5-line color clear), step-by-step `Resolution` cascade animation, score-ranked hints, automatic deadlock reshuffle, and move budgeting.
 - **Smooth Tweens & Visual Juice (`game.go`)**:
   - 60 Hz fixed-step `game.Loop` driving `tween.Group` (`core.EaseOut` swap slides, scale-pop clears, gravity drops, floating score popups) and `tween.Timeline` (invalid swap bounce-back).
   - `particles.Emitter` sparkle bursts on cleared gems.

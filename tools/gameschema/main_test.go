@@ -16,6 +16,7 @@ import (
 	"github.com/nsgo-dev/game/pkg/gameui"
 	"github.com/nsgo-dev/game/pkg/jsonschema"
 	"github.com/nsgo-dev/game/pkg/l10n"
+	"github.com/nsgo-dev/game/pkg/match3"
 	"github.com/nsgo-dev/game/pkg/modding"
 	"github.com/nsgo-dev/game/pkg/online/liveops"
 	"github.com/nsgo-dev/game/pkg/particles"
@@ -1244,6 +1245,46 @@ func TestAdsSchemaShapeAndValidation(t *testing.T) {
 	} {
 		if err := s.ValidateYAML([]byte(bad)); err == nil {
 			t.Fatalf("ads schema accepted invalid YAML:\n%s", bad)
+		}
+	}
+}
+
+func TestMatch3SchemaShapeAndValidation(t *testing.T) {
+	s := schemaAt(t, match3.SchemaURL)
+	if s.Schema != jsonschema.Draft07 || s.ID != match3.SchemaURL {
+		t.Fatalf("$schema %q, $id %q", s.Schema, s.ID)
+	}
+	if version := s.Property("version"); version == nil || version.Const != int64(match3.FormatVersion) {
+		t.Fatalf("version property = %+v", version)
+	}
+	for _, p := range s.Properties {
+		if p.Schema.Description == "" {
+			t.Errorf("match3 property %s has no description", p.Name)
+		}
+	}
+	for _, rel := range []string{
+		filepath.Join("pkg", "match3", "testdata", "level.yaml"),
+		filepath.Join("pkg", "match3", "testdata", "layout.yaml"),
+		filepath.Join("examples", "slidegem", "level.yaml"),
+	} {
+		data, err := os.ReadFile(filepath.Join(root, rel))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := s.ValidateYAML(data); err != nil {
+			t.Fatalf("match3 schema refused %s: %v", rel, err)
+		}
+	}
+	for _, bad := range []string{
+		"version: 1\nwidth: 6\nheight: 6\ncolors: [a, b, c]\nmoves: 10\ngoals: [{kind: score, target: 100}]\nunknownKey: true\n",
+		"version: 2\nwidth: 6\nheight: 6\ncolors: [a, b, c]\nmoves: 10\ngoals: [{kind: score, target: 100}]\n",
+		"version: 1\nwidth: 2\nheight: 6\ncolors: [a, b, c]\nmoves: 10\ngoals: [{kind: score, target: 100}]\n",
+		"version: 1\nwidth: 6\nheight: 6\ncolors: [a, b]\nmoves: 10\ngoals: [{kind: score, target: 100}]\n",
+		"version: 1\nwidth: 6\nheight: 6\ncolors: [a, b, c]\nmoves: 10\nblockers: [{x: 0, 'y': 0, kind: lava, hp: 1}]\ngoals: [{kind: score, target: 100}]\n",
+		"version: 1\nwidth: 6\nheight: 6\ncolors: [a, b, c]\nmoves: 10\ngoals: [{kind: unknown, target: 100}]\n",
+	} {
+		if err := s.ValidateYAML([]byte(bad)); err == nil {
+			t.Fatalf("match3 schema accepted invalid YAML:\n%s", bad)
 		}
 	}
 }

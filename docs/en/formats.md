@@ -2671,6 +2671,73 @@ characters:
         frame: aiko_smile
 ```
 
+<!-- format: match3 -->
+### Match-3 level
+
+| Files | Version | Read and written by | Fields |
+| --- | --- | --- | --- |
+| Any `.yaml` level file the game loads, such as `levels/cavern-01.yaml` | `version: 1` | `match3.ParseLevel`, `match3.LoadLevelFS`, `match3.EncodeLevel` | [Match-3 levels](match3-levels.md), [Match-3 boards](match3.md); schema `https://nsgo.games/schemas/match3.v1.json` |
+
+```yaml
+# yaml-language-server: $schema=https://nsgo.games/schemas/match3.v1.json
+version: 1
+id: cavern-01
+name: Crystal Cavern
+width: 6
+height: 6
+colors:
+  - ruby
+  - sapphire
+  - emerald
+  - amber
+  - amethyst
+seed: 42
+moves: 20
+mask:
+  - X....X
+  - '......'
+  - '......'
+  - '......'
+  - '......'
+  - X....X
+spawners:
+  - column: 1
+    weights:
+      emerald: 2
+      ruby: 3
+      sapphire: 2
+  - column: 4
+    row: 1
+blockers:
+  - x: 2
+    "y": 2
+    kind: jelly
+    hp: 1
+  - x: 3
+    "y": 2
+    kind: crate
+    hp: 2
+  - x: 3
+    "y": 2
+    kind: jelly
+    hp: 1
+  - x: 2
+    "y": 3
+    kind: ice
+    hp: 1
+  - x: 3
+    "y": 3
+    kind: chain
+    hp: 1
+goals:
+  - kind: clear_jelly
+  - kind: collect
+    target: 12
+    color: ruby
+  - kind: score
+    target: 1500
+```
+
 <!-- format: rhythm -->
 ### Beat map
 

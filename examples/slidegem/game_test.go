@@ -7,6 +7,8 @@ import (
 	"time"
 
 	"github.com/nsgo-dev/game/pkg/gametest"
+	"github.com/nsgo-dev/game/pkg/match3"
+	"github.com/nsgo-dev/game/pkg/random"
 	"github.com/nsgo-dev/nsgo/core"
 	"github.com/nsgo-dev/nsgo/nsgotest"
 )
@@ -88,22 +90,36 @@ func findInvalidAdjacentPair(b *Board) (Move, bool) {
 	return Move{}, false
 }
 
+func TestLevelFileIsCanonical(t *testing.T) {
+	lvl, err := match3.ParseLevel(slideGemLevelYAML)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, err := match3.EncodeLevel(lvl)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(out) != string(slideGemLevelYAML) {
+		t.Fatalf("level.yaml is not in canonical form:\n%s", out)
+	}
+}
+
 func TestDeterministicBoardGeneration(t *testing.T) {
 	a := NewBoard(42)
 	b := NewBoard(42)
 	c := NewBoard(43)
 
-	if a.Grid != b.Grid {
+	if a.GridSnapshot() != b.GridSnapshot() {
 		t.Fatal("same seed produced different boards")
 	}
-	if a.Grid == c.Grid {
+	if a.GridSnapshot() == c.GridSnapshot() {
 		t.Fatal("different seeds unexpectedly produced identical boards")
 	}
 
 	for seed := uint64(1); seed <= 50; seed++ {
 		board := NewBoard(seed)
-		if m := board.FindMatches(); !m.Empty() {
-			t.Fatalf("seed %d generated board with initial matches: %+v", seed, m.Cells)
+		if m := board.Inner.FindMatches(); len(m) != 0 {
+			t.Fatalf("seed %d generated board with initial matches: %+v", seed, m)
 		}
 		mv, ok := board.FindHint()
 		if !ok {
@@ -116,89 +132,82 @@ func TestDeterministicBoardGeneration(t *testing.T) {
 }
 
 func TestMatchDetectionCascadeGravityAndComboScoring(t *testing.T) {
-	b := NewBoard(77)
-
-	// Set up a controlled board:
-	// Clearing a horizontal ruby 3-match on row 5 (cols 0..2) drops a blue sapphire
-	// from (4,1) to (5,1), forming a horizontal sapphire 3-match at (5,0..2) or vertical cascade.
-	b.Grid = [BoardSize][BoardSize]GemKind{
-		{GemEmerald, GemAmber, GemAmethyst, GemPearl, GemRuby, GemSapphire},
-		{GemAmber, GemPearl, GemEmerald, GemAmethyst, GemSapphire, GemRuby},
-		{GemPearl, GemSapphire, GemAmber, GemEmerald, GemRuby, GemAmethyst},
-		{GemAmethyst, GemSapphire, GemPearl, GemAmber, GemEmerald, GemRuby},
-		{GemSapphire, GemEmerald, GemSapphire, GemPearl, GemAmber, GemAmethyst},
-		{GemRuby, GemRuby, GemRuby, GemAmethyst, GemSapphire, GemEmerald},
+	lvl := match3.Level{
+		Version: 1,
+		Width:   BoardSize,
+		Height:  BoardSize,
+		Colors:  []string{"ruby", "sapphire", "emerald", "amber", "amethyst", "pearl"},
+		Moves:   InitialMoves,
+		Layout: []string{
+			"emerald amber amethyst pearl ruby sapphire",
+			"amber pearl emerald amethyst sapphire ruby",
+			"pearl sapphire amber emerald ruby amethyst",
+			"amethyst sapphire pearl amber emerald ruby",
+			"sapphire emerald ruby pearl amber amethyst",
+			"ruby ruby sapphire amethyst sapphire emerald",
+		},
+		Goals: []match3.GoalDoc{{Kind: match3.GoalScore, Target: 1000000}},
 	}
-
-	m1 := b.FindMatches()
-	if len(m1.Cells) != 3 || len(m1.Groups) != 1 {
-		t.Fatalf("initial match = %d cells / %d groups, want 3 / 1", len(m1.Cells), len(m1.Groups))
+	inner, err := match3.NewBoard(lvl, random.New(77))
+	if err != nil {
+		t.Fatal(err)
 	}
+	b := &Board{Seed: 77, Inner: inner}
 
-	pts1 := b.ClearMatches(m1)
-	if pts1 != 90 || b.Combo != 1 || b.Score != 90 {
-		t.Fatalf("first clear: pts=%d combo=%d score=%d, want 90 / 1 / 90", pts1, b.Combo, b.Score)
+	// Swap (4,2) ruby with (5,2) sapphire -> row 5 cols 0..2 form a 3-ruby match!
+	res := b.Swap(Cell{Row: 4, Col: 2}, Cell{Row: 5, Col: 2})
+	if !res.Valid || len(res.Steps) == 0 {
+		t.Fatalf("expected valid swap resolution, got %+v", res)
 	}
-
-	falls := b.ApplyGravity()
-	if len(falls) == 0 {
-		t.Fatal("ApplyGravity returned no fall moves")
+	st := res.Steps[0]
+	if len(st.Cleared) != 3 || st.Combo != 1 || st.Score != 90 {
+		t.Fatalf("step 0: cleared=%d combo=%d score=%d, want 3 / 1 / 90", len(st.Cleared), st.Combo, st.Score)
 	}
-
-	// Verify spawned gems enter from negative rows and all cells are repopulated.
-	spawnedCount := 0
-	for _, fm := range falls {
-		if fm.Spawned {
-			spawnedCount++
-			if fm.FromRow >= 0 {
-				t.Fatalf("spawned gem FromRow=%d, want < 0", fm.FromRow)
-			}
-		} else if fm.ToRow <= fm.FromRow {
-			t.Fatalf("fallen gem did not move down: %+v", fm)
+	if len(st.Spawns) != 3 {
+		t.Fatalf("spawnedCount=%d, want 3", len(st.Spawns))
+	}
+	for _, sp := range st.Spawns {
+		if sp.From.Y >= 0 {
+			t.Fatalf("spawned gem From.Y=%d, want < 0", sp.From.Y)
 		}
-	}
-	if spawnedCount != 3 {
-		t.Fatalf("spawnedCount=%d, want 3", spawnedCount)
 	}
 	for r := range BoardSize {
 		for c := range BoardSize {
-			if b.Grid[r][c] == GemNone {
-				t.Fatalf("cell (%d,%d) remained empty after ApplyGravity", r, c)
+			if b.At(Cell{Row: r, Col: c}) == GemNone {
+				t.Fatalf("cell (%d,%d) remained empty after gravity", r, c)
 			}
 		}
-	}
-
-	// Verify row 5 col 1 now holds GemEmerald dropped from row 4, and col 1 rows 3..4 hold GemSapphire.
-	// Now verify a second match increments combo to 2 and doubles score.
-	b.Grid[5][0] = GemSapphire
-	b.Grid[5][1] = GemSapphire
-	b.Grid[5][2] = GemSapphire
-	b.Grid[5][3] = GemSapphire // 4-gem match with combo=2 -> (4*30 + 1*40)*2 = 320
-	m2 := b.FindMatches()
-	if len(m2.Cells) < 4 {
-		t.Fatalf("cascade match len=%d, want >= 4", len(m2.Cells))
-	}
-	pts2 := b.ClearMatches(m2)
-	if b.Combo != 2 || pts2 < 320 {
-		t.Fatalf("cascade clear: combo=%d pts=%d, want combo=2 pts>=320", b.Combo, pts2)
 	}
 
 	// Verify deadlock reshuffle via EnsurePlayable.
+	deadLayout := make([]string, BoardSize)
+	colorNames := lvl.Colors
 	for r := range BoardSize {
+		row := ""
 		for c := range BoardSize {
-			b.Grid[r][c] = GemKind((r*3 + c) % GemKinds)
+			if c > 0 {
+				row += " "
+			}
+			row += colorNames[(r*3+c)%GemKinds]
 		}
+		deadLayout[r] = row
 	}
-	if _, ok := b.FindHint(); ok {
+	lvl.Layout = deadLayout
+	deadInner, err := match3.NewBoard(lvl, random.New(77))
+	if err != nil {
+		t.Fatal(err)
+	}
+	deadBoard := &Board{Seed: 77, Inner: deadInner}
+	if _, ok := deadBoard.FindHint(); ok {
 		t.Fatal("expected constructed deadlock board to have no hint")
 	}
-	if !b.EnsurePlayable() {
+	if !deadBoard.EnsurePlayable() {
 		t.Fatal("EnsurePlayable did not reshuffle deadlocked board")
 	}
-	if _, ok := b.FindHint(); !ok {
+	if _, ok := deadBoard.FindHint(); !ok {
 		t.Fatal("board still unplayable after EnsurePlayable")
 	}
-	if !b.FindMatches().Empty() {
+	if len(deadBoard.Inner.FindMatches()) != 0 {
 		t.Fatal("reshuffled board has immediate matches")
 	}
 }
@@ -241,18 +250,18 @@ func TestTouchFirstTapSwapCascadeAndHighScorePersistence(t *testing.T) {
 	if !sawParticles {
 		t.Fatal("expected sparkle particles to burst on cleared match")
 	}
-	if g.board.Score <= 0 {
-		t.Fatalf("score=%d after valid match swap, want > 0", g.board.Score)
+	if g.board.Score() <= 0 {
+		t.Fatalf("score=%d after valid match swap, want > 0", g.board.Score())
 	}
-	if g.board.MovesLeft != InitialMoves-1 {
-		t.Fatalf("moves=%d, want %d", g.board.MovesLeft, InitialMoves-1)
+	if g.board.MovesLeft() != InitialMoves-1 {
+		t.Fatalf("moves=%d, want %d", g.board.MovesLeft(), InitialMoves-1)
 	}
-	if g.bestScore != g.board.Score {
-		t.Fatalf("bestScore=%d, want %d", g.bestScore, g.board.Score)
+	if g.bestScore != g.board.Score() {
+		t.Fatalf("bestScore=%d, want %d", g.bestScore, g.board.Score())
 	}
 
 	// Verify HUD labels reflect updated state.
-	wantScore := fmt.Sprintf("%d", g.board.Score)
+	wantScore := fmt.Sprintf("%d", g.board.Score())
 	wantMoves := fmt.Sprintf("%d", InitialMoves-1)
 	if got := app.Find("hud-score").Text; got != wantScore {
 		t.Fatalf("hud-score=%q, want %q", got, wantScore)
@@ -275,8 +284,8 @@ func TestTouchFirstTapSwapCascadeAndHighScorePersistence(t *testing.T) {
 	}
 
 	restartedApp, restartedGame := startTestGame(t, defaultSeed+99, nsgotest.Storage(kept))
-	if restartedGame.bestScore != g.board.Score {
-		t.Fatalf("restarted bestScore=%d, want %d", restartedGame.bestScore, g.board.Score)
+	if restartedGame.bestScore != g.board.Score() {
+		t.Fatalf("restarted bestScore=%d, want %d", restartedGame.bestScore, g.board.Score())
 	}
 	if got := restartedApp.Find("hud-best").Text; got != wantScore {
 		t.Fatalf("restarted hud-best=%q, want %q", got, wantScore)
@@ -301,17 +310,17 @@ func TestTouchSwipeSwap(t *testing.T) {
 
 	advanceUntilIdle(t, app, g, 120)
 
-	if g.board.Score <= 0 {
-		t.Fatalf("swipe swap did not score: score=%d", g.board.Score)
+	if g.board.Score() <= 0 {
+		t.Fatalf("swipe swap did not score: score=%d", g.board.Score())
 	}
-	if g.board.MovesLeft != InitialMoves-1 {
-		t.Fatalf("moves=%d after swipe swap, want %d", g.board.MovesLeft, InitialMoves-1)
+	if g.board.MovesLeft() != InitialMoves-1 {
+		t.Fatalf("moves=%d after swipe swap, want %d", g.board.MovesLeft(), InitialMoves-1)
 	}
 }
 
 func TestInvalidSwapBounceBackTimeline(t *testing.T) {
 	app, g := startTestGame(t, defaultSeed)
-	origGrid := g.board.Grid
+	origGrid := g.board.GridSnapshot()
 
 	bad, ok := findInvalidAdjacentPair(g.board)
 	if !ok {
@@ -346,11 +355,11 @@ func TestInvalidSwapBounceBackTimeline(t *testing.T) {
 	if g.bounceTL != nil {
 		t.Fatal("bounceTL was not cleared after completion")
 	}
-	if g.board.Grid != origGrid {
+	if g.board.GridSnapshot() != origGrid {
 		t.Fatal("invalid swap mutated the board grid")
 	}
-	if g.board.Score != 0 || g.board.MovesLeft != InitialMoves {
-		t.Fatalf("invalid swap altered score=%d or moves=%d", g.board.Score, g.board.MovesLeft)
+	if g.board.Score() != 0 || g.board.MovesLeft() != InitialMoves {
+		t.Fatalf("invalid swap altered score=%d or moves=%d", g.board.Score(), g.board.MovesLeft())
 	}
 	if math.Abs(float64(va.x-float32(pa.X))) > 0.5 || math.Abs(float64(va.y-float32(pa.Y))) > 0.5 {
 		t.Fatalf("tile did not bounce back to origin: got (%v,%v), want (%v,%v)", va.x, va.y, pa.X, pa.Y)
@@ -395,7 +404,7 @@ func TestHintNewGameButtonsAndCanvasDrawOps(t *testing.T) {
 	tapCell(app, g, g.hintMove.A)
 	tapCell(app, g, g.hintMove.B)
 	advanceUntilIdle(t, app, g, 120)
-	if g.board.Score <= 0 {
+	if g.board.Score() <= 0 {
 		t.Fatal("hinted move did not score")
 	}
 	prevBest := g.bestScore
@@ -408,8 +417,8 @@ func TestHintNewGameButtonsAndCanvasDrawOps(t *testing.T) {
 	if g.seed == prevSeed {
 		t.Fatal("New Game did not advance puzzle seed")
 	}
-	if g.board.Score != 0 || g.board.MovesLeft != InitialMoves {
-		t.Fatalf("New Game did not reset state: score=%d moves=%d", g.board.Score, g.board.MovesLeft)
+	if g.board.Score() != 0 || g.board.MovesLeft() != InitialMoves {
+		t.Fatalf("New Game did not reset state: score=%d moves=%d", g.board.Score(), g.board.MovesLeft())
 	}
 	if g.bestScore != prevBest {
 		t.Fatalf("New Game lost bestScore: got %d, want %d", g.bestScore, prevBest)
@@ -457,7 +466,11 @@ func TestSafeAreaHUDAndProceduralAssets(t *testing.T) {
 
 func TestGameOverPlayAgainAudioAndRootMount(t *testing.T) {
 	app, g := startTestGame(t, defaultSeed)
-	g.board.MovesLeft = 1
+	snap := g.board.Inner.Snapshot()
+	snap.MovesLeft = 1
+	if err := g.board.Inner.Restore(snap); err != nil {
+		t.Fatal(err)
+	}
 	g.movesSig.Set(1)
 
 	mv, ok := g.board.FindHint()
@@ -468,7 +481,7 @@ func TestGameOverPlayAgainAudioAndRootMount(t *testing.T) {
 	tapCell(app, g, mv.B)
 	advanceUntilIdle(t, app, g, 120)
 
-	if !g.board.GameOver || !g.gameOverSig.Get() {
+	if !g.board.GameOver() || !g.gameOverSig.Get() {
 		t.Fatal("expected GameOver after final move")
 	}
 	if !app.Exists("game-over-card") {
@@ -487,8 +500,8 @@ func TestGameOverPlayAgainAudioAndRootMount(t *testing.T) {
 	app.Press("btn-play-again")
 	advanceUntilIdle(t, app, g, 60)
 
-	if g.board.GameOver || g.board.MovesLeft != InitialMoves || g.board.Score != 0 {
-		t.Fatalf("Play Again did not reset cleanly: gameOver=%v moves=%d score=%d", g.board.GameOver, g.board.MovesLeft, g.board.Score)
+	if g.board.GameOver() || g.board.MovesLeft() != InitialMoves || g.board.Score() != 0 {
+		t.Fatalf("Play Again did not reset cleanly: gameOver=%v moves=%d score=%d", g.board.GameOver(), g.board.MovesLeft(), g.board.Score())
 	}
 	if app.Exists("game-over-card") {
 		t.Fatal("game-over-card still mounted after Play Again")

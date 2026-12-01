@@ -9,6 +9,7 @@ import (
 
 	"github.com/nsgo-dev/game"
 	"github.com/nsgo-dev/game/pkg/input"
+	"github.com/nsgo-dev/game/pkg/match3"
 	"github.com/nsgo-dev/game/pkg/online/achievements"
 	"github.com/nsgo-dev/game/pkg/particles"
 	"github.com/nsgo-dev/game/pkg/save"
@@ -55,12 +56,13 @@ const (
 )
 
 type tileVis struct {
-	kind  GemKind
-	x, y  float32
-	scale float32
-	alpha float32
-	rot   float32
-	z     int
+	kind    GemKind
+	special match3.SpecialKind
+	x, y    float32
+	scale   float32
+	alpha   float32
+	rot     float32
+	z       int
 }
 
 type scorePopup struct {
@@ -92,13 +94,15 @@ type slideGemGame struct {
 	bounceFX *sound.Effect
 	tapSFX   *sound.Effect
 
-	phase      animPhase
-	turnActive bool
-	bestScore  int
-	pulseSec   float64
-	bounces    int
-	swaps      int
-	hintCount  int
+	phase        animPhase
+	turnActive   bool
+	pendingSteps []match3.Step
+	displayScore int
+	bestScore    int
+	pulseSec     float64
+	bounces      int
+	swaps        int
+	hintCount    int
 	// unlockNote is the latest achievement unlocked this turn, kept as the status line once the turn settles.
 	unlockNote string
 
@@ -511,7 +515,7 @@ func (g *slideGemGame) update(dt time.Duration) {
 	g.pulseSec += dt.Seconds()
 	g.actions.Step()
 
-	if g.phase == phaseIdle && !g.board.GameOver {
+	if g.phase == phaseIdle && !g.board.GameOver() {
 		g.pollCellActions()
 	}
 
@@ -545,7 +549,7 @@ func (g *slideGemGame) pollCellActions() {
 }
 
 func (g *slideGemGame) handleCellInteract(cell Cell) {
-	if g.phase != phaseIdle || g.board.GameOver || !InBounds(cell) {
+	if g.phase != phaseIdle || g.board.GameOver() || !InBounds(cell) {
 		return
 	}
 	g.hasHint = false
@@ -573,7 +577,7 @@ func (g *slideGemGame) handleCellInteract(cell Cell) {
 
 // Short-flick swipe support on touch and mouse drag (complements cell-crossing via input.Actions).
 func (g *slideGemGame) onSwipeTouch(ev core.TouchEvent) {
-	if g.phase != phaseIdle || g.board.GameOver {
+	if g.phase != phaseIdle || g.board.GameOver() {
 		return
 	}
 	switch ev.Phase {
@@ -591,14 +595,14 @@ func (g *slideGemGame) onSwipeTouch(ev core.TouchEvent) {
 }
 
 func (g *slideGemGame) onSwipePressDown(ev core.PressEvent) {
-	if ev.Keyboard || g.phase != phaseIdle || g.board.GameOver {
+	if ev.Keyboard || g.phase != phaseIdle || g.board.GameOver() {
 		return
 	}
 	g.beginPointerSwipe(ev.Position)
 }
 
 func (g *slideGemGame) onSwipeMouseMove(ev core.MouseEvent) {
-	if ev.PressedButton != core.MouseButtonLeft || g.phase != phaseIdle || g.board.GameOver {
+	if ev.PressedButton != core.MouseButtonLeft || g.phase != phaseIdle || g.board.GameOver() {
 		return
 	}
 	g.updatePointerSwipe(ev.Position)
@@ -659,7 +663,7 @@ func (g *slideGemGame) updatePointerSwipe(viewPt core.Point) {
 }
 
 func (g *slideGemGame) attemptSwap(a, b Cell) {
-	if g.phase != phaseIdle || g.board.GameOver || !Adjacent(a, b) {
+	if g.phase != phaseIdle || g.board.GameOver() || !Adjacent(a, b) {
 		return
 	}
 	va := g.gridVis[a.Row][a.Col]
@@ -689,9 +693,16 @@ func (g *slideGemGame) attemptSwap(a, b Cell) {
 		vb.x, vb.y = float32(p.X), float32(p.Y)
 	}).OnComplete(func() {
 		va.z, vb.z = 1, 1
-		g.board.Swap(a, b)
 		g.gridVis[a.Row][a.Col], g.gridVis[b.Row][b.Col] = vb, va
-		g.resolveMatches()
+		res := g.board.Swap(a, b)
+		if !res.Valid {
+			g.turnActive = false
+			g.syncGridVisImmediate()
+			g.phase = phaseIdle
+			return
+		}
+		g.pendingSteps = res.Steps
+		g.playNextStep()
 	})
 	g.tweens.Add(twA, twB)
 }
@@ -740,16 +751,16 @@ func (g *slideGemGame) startBounceBack(va, vb *tileVis, pa, pb core.Point) {
 	g.bounceTL = tl
 }
 
-func (g *slideGemGame) resolveMatches() {
-	matches := g.board.FindMatches()
-	if matches.Empty() {
+func (g *slideGemGame) playNextStep() {
+	if len(g.pendingSteps) == 0 {
 		if g.turnActive {
 			g.turnActive = false
-			g.board.FinishTurn()
-			g.movesSig.Set(g.board.MovesLeft)
+			g.displayScore = g.board.Score()
+			g.scoreSig.Set(g.displayScore)
+			g.movesSig.Set(g.board.MovesLeft())
 			g.comboSig.Set(0)
 			idle := g.idleStatus()
-			if g.board.GameOver {
+			if g.board.GameOver() {
 				g.gameOverSig.Set(true)
 				g.statusSig.Set("Out of moves!")
 			} else if g.board.EnsurePlayable() {
@@ -760,30 +771,35 @@ func (g *slideGemGame) resolveMatches() {
 				g.statusSig.Set(idle)
 			}
 		}
+		g.syncGridVisImmediate()
 		g.phase = phaseIdle
 		return
 	}
 
+	step := g.pendingSteps[0]
+	g.pendingSteps = g.pendingSteps[1:]
+
 	g.phase = phasePopping
-	points := g.board.ClearMatches(matches)
-	g.scoreSig.Set(g.board.Score)
-	g.comboSig.Set(g.board.Combo)
-	if g.board.Combo > 1 {
-		g.statusSig.Set(fmt.Sprintf("%dx CASCADE! +%d", g.board.Combo, points))
+	g.displayScore += step.Score
+	g.scoreSig.Set(g.displayScore)
+	g.comboSig.Set(step.Combo)
+	if step.Combo > 1 {
+		g.statusSig.Set(fmt.Sprintf("%dx CASCADE! +%d", step.Combo, step.Score))
 	} else {
-		g.statusSig.Set(fmt.Sprintf("Match! +%d", points))
+		g.statusSig.Set(fmt.Sprintf("Match! +%d", step.Score))
 	}
-	g.recordBestScore(g.board.Score)
-	g.recordClear(len(matches.Cells))
+	g.recordBestScore(g.displayScore)
+	g.recordClear(len(step.Cleared), step.Combo)
 
 	if g.chimeSFX != nil {
-		rate := min(float32(2.0), 1.0+float32(g.board.Combo-1)*0.15)
+		rate := min(float32(2.0), 1.0+float32(step.Combo-1)*0.15)
 		g.chimeSFX.Play(audio.Voice{Volume: 0.75, Rate: rate})
 	}
 
 	var sumX, sumY float32
 	g.popping = g.popping[:0]
-	for _, cell := range matches.Cells {
+	for _, cl := range step.Cleared {
+		cell := pointToCell(cl.At)
 		pt := cellCenter(cell)
 		sumX += float32(pt.X)
 		sumY += float32(pt.Y)
@@ -802,27 +818,26 @@ func (g *slideGemGame) resolveMatches() {
 	}
 
 	// Floating score popup at match centroid.
-	if n := float32(len(matches.Cells)); n > 0 {
-		label := fmt.Sprintf("+%d", points)
+	if n := float32(len(step.Cleared)); n > 0 {
+		label := fmt.Sprintf("+%d", step.Score)
 		col := core.RGB(0xFDE047)
-		if g.board.Combo > 1 {
-			label = fmt.Sprintf("%dx +%d", g.board.Combo, points)
+		if step.Combo > 1 {
+			label = fmt.Sprintf("%dx +%d", step.Combo, step.Score)
 			col = core.RGB(0x38BDF8)
 		}
 		g.spawnScorePopup(label, sumX/n, sumY/n, col)
 	}
 
-	// Tween all matched tiles popping away; when finished, trigger gravity fall.
+	// Tween all cleared tiles popping away; when finished, spawn specials and animate gravity.
 	remaining := len(g.popping)
 	if remaining == 0 {
-		g.startGravityFall()
+		g.startStepGravity(step)
 		return
 	}
 	for _, tv := range g.popping {
 		v := tv
 		startScale := v.scale
 		tw := tween.Float32(0, 1, popDuration, core.EaseOut, func(p float32) {
-			// Quick elastic swell then shrink out.
 			if p < 0.28 {
 				v.scale = startScale * (1 + 0.25*(p/0.28))
 			} else {
@@ -835,22 +850,36 @@ func (g *slideGemGame) resolveMatches() {
 			remaining--
 			if remaining == 0 {
 				g.popping = g.popping[:0]
-				g.startGravityFall()
+				g.startStepGravity(step)
 			}
 		})
 		g.tweens.Add(tw)
 	}
 }
 
-func (g *slideGemGame) startGravityFall() {
-	falls := g.board.ApplyGravity()
-	if len(falls) == 0 {
-		g.resolveMatches()
+func (g *slideGemGame) startStepGravity(step match3.Step) {
+	// Place any specials created during this step before animating falls.
+	for _, cs := range step.SpecialsCreated {
+		cell := pointToCell(cs.At)
+		pt := cellCenter(cell)
+		g.gridVis[cell.Row][cell.Col] = &tileVis{
+			kind:    pieceGemKind(cs.Piece),
+			special: cs.Piece.Special,
+			x:       float32(pt.X),
+			y:       float32(pt.Y),
+			scale:   gemDrawScale,
+			alpha:   1,
+			z:       2,
+		}
+	}
+
+	totalMoves := len(step.Falls) + len(step.Spawns)
+	if totalMoves == 0 {
+		g.playNextStep()
 		return
 	}
 	g.phase = phaseFalling
 
-	// Build new visual grid referencing existing stationary and falling tiles.
 	var nextVis [BoardSize][BoardSize]*tileVis
 	for r := range BoardSize {
 		for c := range BoardSize {
@@ -858,66 +887,81 @@ func (g *slideGemGame) startGravityFall() {
 		}
 	}
 
-	// Clear old source cells of existing tiles that moved so none are duplicated.
-	movedSrc := make(map[Cell]*tileVis, len(falls))
-	for _, f := range falls {
-		if !f.Spawned {
-			src := Cell{Row: f.FromRow, Col: f.Col}
-			movedSrc[src] = g.gridVis[f.FromRow][f.Col]
-			nextVis[f.FromRow][f.Col] = nil
+	movedSrc := make(map[Cell]*tileVis, len(step.Falls))
+	for _, f := range step.Falls {
+		src := pointToCell(f.From)
+		movedSrc[src] = g.gridVis[src.Row][src.Col]
+		nextVis[src.Row][src.Col] = nil
+	}
+
+	remaining := totalMoves
+	finishOne := func() {
+		remaining--
+		if remaining == 0 {
+			g.playNextStep()
 		}
 	}
 
-	remaining := len(falls)
-	for _, f := range falls {
-		var v *tileVis
-		if f.Spawned {
-			startY := BoardOriginY + float32(f.FromRow)*CellSize + CellSize/2
-			startX := BoardOriginX + float32(f.Col)*CellSize + CellSize/2
+	for _, f := range step.Falls {
+		src := pointToCell(f.From)
+		dst := pointToCell(f.To)
+		v := movedSrc[src]
+		if v == nil {
+			pt := cellCenter(src)
 			v = &tileVis{
-				kind:  f.Kind,
-				x:     startX,
-				y:     startY,
+				x:     float32(pt.X),
+				y:     float32(pt.Y),
 				scale: gemDrawScale,
 				alpha: 1,
 				z:     1,
 			}
-		} else {
-			v = movedSrc[Cell{Row: f.FromRow, Col: f.Col}]
-			if v == nil {
-				pt := cellCenter(Cell{Row: f.FromRow, Col: f.Col})
-				v = &tileVis{
-					kind:  f.Kind,
-					x:     float32(pt.X),
-					y:     float32(pt.Y),
-					scale: gemDrawScale,
-					alpha: 1,
-					z:     1,
-				}
-			}
-			v.kind = f.Kind
 		}
+		v.kind = pieceGemKind(f.Piece)
+		v.special = f.Piece.Special
+		nextVis[dst.Row][dst.Col] = v
 
-		nextVis[f.ToRow][f.Col] = v
-		dist := f.ToRow - f.FromRow
-		if dist < 1 {
-			dist = 1
-		}
-		targetY := BoardOriginY + float32(f.ToRow)*CellSize + CellSize/2
+		dist := max(1, dst.Row-src.Row)
+		target := cellCenter(dst)
 		dur := fallBaseDur + time.Duration(dist)*fallPerRowDur
-
 		tile := v
-		tw := tween.Float32(tile.y, targetY, dur, core.EaseOut, func(y float32) {
-			tile.y = y
+		startPt := core.Point{X: core.Points(tile.x), Y: core.Points(tile.y)}
+		tw := tween.Point(startPt, target, dur, core.EaseOut, func(p core.Point) {
+			tile.x, tile.y = float32(p.X), float32(p.Y)
 		}).OnComplete(func() {
-			tile.y = targetY
-			remaining--
-			if remaining == 0 {
-				g.resolveMatches()
-			}
+			tile.x, tile.y = float32(target.X), float32(target.Y)
+			finishOne()
 		})
 		g.tweens.Add(tw)
 	}
+
+	for _, sp := range step.Spawns {
+		dst := pointToCell(sp.To)
+		startX := BoardOriginX + float32(sp.From.X)*CellSize + CellSize/2
+		startY := BoardOriginY + float32(sp.From.Y)*CellSize + CellSize/2
+		v := &tileVis{
+			kind:    pieceGemKind(sp.Piece),
+			special: sp.Piece.Special,
+			x:       startX,
+			y:       startY,
+			scale:   gemDrawScale,
+			alpha:   1,
+			z:       1,
+		}
+		nextVis[dst.Row][dst.Col] = v
+
+		dist := max(1, sp.To.Y-sp.From.Y)
+		target := cellCenter(dst)
+		dur := fallBaseDur + time.Duration(dist)*fallPerRowDur
+		tile := v
+		tw := tween.Float32(tile.y, float32(target.Y), dur, core.EaseOut, func(y float32) {
+			tile.y = y
+		}).OnComplete(func() {
+			tile.x, tile.y = float32(target.X), float32(target.Y)
+			finishOne()
+		})
+		g.tweens.Add(tw)
+	}
+
 	g.gridVis = nextVis
 }
 
@@ -956,7 +1000,7 @@ func (g *slideGemGame) recordBestScore(score int) {
 }
 
 func (g *slideGemGame) requestHint() {
-	if g.phase != phaseIdle || g.board.GameOver {
+	if g.phase != phaseIdle || g.board.GameOver() {
 		return
 	}
 	if mv, ok := g.board.FindHint(); ok {
@@ -974,6 +1018,8 @@ func (g *slideGemGame) newGame() {
 	g.sparkles.Clear()
 	g.popping = g.popping[:0]
 	g.popups = g.popups[:0]
+	g.pendingSteps = nil
+	g.displayScore = 0
 	g.hasSelected = false
 	g.hasHint = false
 	g.dragging = false
@@ -982,7 +1028,7 @@ func (g *slideGemGame) newGame() {
 	g.seed++
 	g.board = NewBoard(g.seed)
 	g.scoreSig.Set(0)
-	g.movesSig.Set(g.board.MovesLeft)
+	g.movesSig.Set(g.board.MovesLeft())
 	g.comboSig.Set(0)
 	g.gameOverSig.Set(false)
 	g.unlockNote = ""
@@ -994,14 +1040,17 @@ func (g *slideGemGame) newGame() {
 func (g *slideGemGame) syncGridVisImmediate() {
 	for r := range BoardSize {
 		for c := range BoardSize {
-			pt := cellCenter(Cell{Row: r, Col: c})
+			cell := Cell{Row: r, Col: c}
+			pt := cellCenter(cell)
+			pc := g.board.PieceAt(cell)
 			g.gridVis[r][c] = &tileVis{
-				kind:  g.board.Grid[r][c],
-				x:     float32(pt.X),
-				y:     float32(pt.Y),
-				scale: gemDrawScale,
-				alpha: 1,
-				z:     1,
+				kind:    pieceGemKind(pc),
+				special: pc.Special,
+				x:       float32(pt.X),
+				y:       float32(pt.Y),
+				scale:   gemDrawScale,
+				alpha:   1,
+				z:       1,
 			}
 		}
 	}
@@ -1012,15 +1061,18 @@ func (g *slideGemGame) syncGridVisDropIn() {
 	remaining := BoardSize * BoardSize
 	for r := range BoardSize {
 		for c := range BoardSize {
-			pt := cellCenter(Cell{Row: r, Col: c})
+			cell := Cell{Row: r, Col: c}
+			pt := cellCenter(cell)
 			startY := float32(pt.Y) - CellSize*2.2
+			pc := g.board.PieceAt(cell)
 			v := &tileVis{
-				kind:  g.board.Grid[r][c],
-				x:     float32(pt.X),
-				y:     startY,
-				scale: gemDrawScale,
-				alpha: 1,
-				z:     1,
+				kind:    pieceGemKind(pc),
+				special: pc.Special,
+				x:       float32(pt.X),
+				y:       startY,
+				scale:   gemDrawScale,
+				alpha:   1,
+				z:       1,
 			}
 			g.gridVis[r][c] = v
 			tile := v
@@ -1163,6 +1215,46 @@ func (g *slideGemGame) draw(d *core.Drawing, size core.Size) {
 			g.batch.Sprites = append(g.batch.Sprites, &sprites[i])
 		}
 		g.batch.Draw(d)
+
+		// Overlay crisp visual cues on special pieces (line, area, color clear).
+		for r := range BoardSize {
+			for c := range BoardSize {
+				v := g.gridVis[r][c]
+				if v == nil || v.special == match3.SpecialNone || v.alpha <= 0 {
+					continue
+				}
+				d.Save()
+				d.SetAlpha(v.alpha)
+				switch v.special {
+				case match3.SpecialLineH:
+					d.BeginPath().
+						RoundRect(v.x-20, v.y-3, 40, 6, 3).
+						SetFillColor(core.RGBA(0xFFFFFF, 0.85)).
+						Fill()
+				case match3.SpecialLineV:
+					d.BeginPath().
+						RoundRect(v.x-3, v.y-20, 6, 40, 3).
+						SetFillColor(core.RGBA(0xFFFFFF, 0.85)).
+						Fill()
+				case match3.SpecialArea:
+					d.BeginPath().
+						RoundRect(v.x-18, v.y-18, 36, 36, 18).
+						SetStrokeColor(core.RGBA(0xFDE047, 0.9)).
+						SetLineWidth(3).
+						Stroke()
+				case match3.SpecialColor:
+					d.BeginPath().
+						RoundRect(v.x-17, v.y-17, 34, 34, 17).
+						SetFillColor(core.RGB(0xF8FAFC)).
+						Fill().
+						SetStrokeColor(core.RGB(0x38BDF8)).
+						SetLineWidth(3).
+						Stroke()
+				}
+				d.Restore()
+			}
+		}
+
 		d.Restore()
 
 		// Draw sparkle bursts above the board clip so particles can burst freely.

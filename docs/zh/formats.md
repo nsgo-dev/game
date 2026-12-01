@@ -2671,6 +2671,73 @@ characters:
         frame: aiko_smile
 ```
 
+<!-- format: match3 -->
+### 三消关卡
+
+| 文件 | 版本 | 读写函数 | 字段 |
+| --- | --- | --- | --- |
+| 游戏加载的任意 `.yaml` 关卡文件，如 `levels/cavern-01.yaml` | `version: 1` | `match3.ParseLevel`、`match3.LoadLevelFS`、`match3.EncodeLevel` | [三消关卡](match3-levels.md)、[三消棋盘](match3.md)；schema `https://nsgo.games/schemas/match3.v1.json` |
+
+```yaml
+# yaml-language-server: $schema=https://nsgo.games/schemas/match3.v1.json
+version: 1
+id: cavern-01
+name: Crystal Cavern
+width: 6
+height: 6
+colors:
+  - ruby
+  - sapphire
+  - emerald
+  - amber
+  - amethyst
+seed: 42
+moves: 20
+mask:
+  - X....X
+  - '......'
+  - '......'
+  - '......'
+  - '......'
+  - X....X
+spawners:
+  - column: 1
+    weights:
+      emerald: 2
+      ruby: 3
+      sapphire: 2
+  - column: 4
+    row: 1
+blockers:
+  - x: 2
+    "y": 2
+    kind: jelly
+    hp: 1
+  - x: 3
+    "y": 2
+    kind: crate
+    hp: 2
+  - x: 3
+    "y": 2
+    kind: jelly
+    hp: 1
+  - x: 2
+    "y": 3
+    kind: ice
+    hp: 1
+  - x: 3
+    "y": 3
+    kind: chain
+    hp: 1
+goals:
+  - kind: clear_jelly
+  - kind: collect
+    target: 12
+    color: ruby
+  - kind: score
+    target: 1500
+```
+
 <!-- format: rhythm -->
 ### 节拍图
 

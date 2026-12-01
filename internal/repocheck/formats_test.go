@@ -209,6 +209,8 @@ var formatVersions = map[string]string{
 	"online/liveops/analytics.ProfilesVersion":      "online/liveops/analytics#events",
 	"online/liveops/schedule.FormatVersion":         "online/liveops/schedule",
 	"loot.CurrentVersion":                           "loot",
+	"match3.FormatVersion":                          "match3",
+	"match3.SnapshotVersion":                        "",
 	"rpgdata.CurrentVersion":                        "rpgdata",
 	"modding.ManifestVersion":                       "modding",
 	"modding.MinManifestVersion":                    "modding",
@@ -316,6 +318,7 @@ var notFormatVersions = map[string]string{
 	"physics3d.SnapshotVersion":                     "the version of in-memory/JSON 3D physics world snapshots used by Save/Restore and rollback netcode rather than a standalone file format; docs/en/physics3d.md documents it",
 	"gameplugin.APIVersion":                         "the Go API contract version of runtime and editor plugins rather than a standalone file format; docs/en/plugins.md documents it",
 	"vehicle3d.SnapshotVersion":                     "the version of in-memory/JSON vehicle simulation snapshots used by Save/Restore and rollback netcode rather than a standalone file format; docs/en/determinism.md documents it",
+	"match3.SnapshotVersion":                        "the version of in-memory/JSON match-3 board snapshots saved inside game save slots rather than a standalone file format; docs/en/match3.md documents it",
 
 	// Store schemas, versioned in the database rather than in a file.
 	"online/leaderboard/selfhost/sqlstore.SchemaVersion": "the version of the leaderboard's SQLite or PostgreSQL schema, which lives in the database",
