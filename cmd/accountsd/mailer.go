@@ -201,8 +201,15 @@ func (s *mailTemplateSet) render(name string, data map[string]string) (subject, 
 	if tmpl == nil {
 		return "", "", fmt.Errorf("accountsd: unknown mail template %q", name)
 	}
+	renderData := make(map[string]string, len(data))
+	for k, v := range data {
+		if k == "locale" {
+			continue
+		}
+		renderData[k] = v
+	}
 	var subjBuf bytes.Buffer
-	if err := tmpl.subject.Execute(&subjBuf, data); err != nil {
+	if err := tmpl.subject.Execute(&subjBuf, renderData); err != nil {
 		return "", "", fmt.Errorf("accountsd: render %s subject: %w", name, err)
 	}
 	subject = strings.TrimSpace(subjBuf.String())
@@ -210,7 +217,7 @@ func (s *mailTemplateSet) render(name string, data map[string]string) (subject, 
 		return "", "", fmt.Errorf("accountsd: rendered %s subject is invalid", name)
 	}
 	var bodyBuf bytes.Buffer
-	if err := tmpl.body.Execute(&bodyBuf, data); err != nil {
+	if err := tmpl.body.Execute(&bodyBuf, renderData); err != nil {
 		return "", "", fmt.Errorf("accountsd: render %s body: %w", name, err)
 	}
 	return subject, bodyBuf.String(), nil
@@ -329,7 +336,7 @@ func (m *smtpMailer) Send(ctx context.Context, to, tmplName string, data map[str
 	if err != nil {
 		return err
 	}
-	msg := formatSMTPMessage(m.fromHdr, to, subject, body, m.now())
+	msg := formatSMTPMessage(m.fromHdr, parsedTo.Address, subject, body, m.now())
 
 	sendCtx := ctx
 	var cancel context.CancelFunc

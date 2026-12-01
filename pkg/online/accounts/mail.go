@@ -11,6 +11,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"golang.org/x/text/language"
 )
 
 // Template names passed to Mailer.Send.
@@ -45,7 +47,11 @@ func WithMailLocale(ctx context.Context, locale string) context.Context {
 	if !validLocale(locale) {
 		return ctx
 	}
-	return context.WithValue(ctx, mailLocaleKey{}, locale)
+	tag, err := language.Parse(locale)
+	if err != nil || tag.IsRoot() {
+		return ctx
+	}
+	return context.WithValue(ctx, mailLocaleKey{}, tag.String())
 }
 
 // MailLocaleFromContext returns the preferred template locale attached by WithMailLocale, or "" for none.
