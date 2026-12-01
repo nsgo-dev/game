@@ -19,6 +19,7 @@ go get -tool github.com/nsgo-dev/game/cmd/game@latest
 | `game editor` | `game editor [-library] [project-dir \| game.yaml \| scene.yaml] [clip.animation.yaml [object-id]]` | Open the scene and animation clip editor |
 | `game mcp` | `game mcp [-project dir] [install \| prompt [-host claude\|codex\|other]]` | Serve all of the open editor's MCP tools and resources on stdio, forwarding to the editor that has the project open; `install` writes the project-level `.mcp.json` and `.codex/config.toml` for Claude Code and Codex; `prompt` prints a setup prompt that proves the connection with a read-only `selection_get` call |
 | `game check` | `game check [-in] [dir]` | Validate scenes, Tiled/LDtk maps, sprite atlases and every referenced file |
+| `game deps` | `game deps [-in -json] <scene>` | List every asset and scene file a scene depends on, deduplicated and sorted by kind and path |
 | `game doctor` | `game doctor [-json] [dir]` | Check the module's pinned `game` and `nsgo` tools, `game.yaml` and its agreement with `nsgo.yaml`, the application ID and the release targets before building or releasing; `-json` writes finding objects for agents and editors, and errors exit 1 |
 | `game index` | `game index [-dry-run -in] [dir]` | Assign stable UIDs to scene/resource files and update the project index |
 | `game mv` | `game mv [-dry-run -in -text-key -tag] <from> <to>` | Move/rename a file, folder, localization text key (`-text-key`), or gameplay tag (`-tag`) and rewrite every reference in the project |

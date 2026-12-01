@@ -40,6 +40,7 @@ go tool game help
 | `project` | 检查项目的 `game.yaml` 及其自动加载文件，把它改写为规范形式，把它负责的字段写入 `nsgo.yaml`，或输出各导出预设的构建目标 |
 | `dev` | 用 `nsgo dev` 运行游戏，资源保存后在运行中的游戏里重新加载 |
 | `check` | 检查一个目录下的场景、Tiled 和 LDtk 地图、精灵图集以及它们引用的文件，每个问题都报告所在的文件和行 |
+| `deps` | 列出一个场景文件依赖的全部资源与场景文件，按类型和路径去重排序输出 |
 | `doctor` | 在构建或发布前检查项目模块、固定的工具、`game.yaml`/`nsgo.yaml`、发布目标和平台就绪状态 |
 | `assets` | 从 `game.yaml` 打包图集、编码纹理、转换音频、烘焙字体、打包模型并生成资源清单，只重建有改动的部分 |
 | `generate` | 向游戏项目写入新的组件、系统、场景或预制体：它的 Go 代码和测试、场景或预制体的场景文件，以及它的注册 |
@@ -344,6 +345,15 @@ README.md: warning: README.md is still template "cards2d"'s; rewrite it for this
 项目编辑器命令还会检查匹配 `editorcmd.Options.DataTables` 的 YAML 数据表，并在可定位时以 `file:line:column` 格式打印问题。如果项目没有兼容的编辑器命令，`game check` 会提示已跳过带类型的数据表检查。注册表 API 见[数据表](datatable.md)。
 
 Examples 工作流会对示例游戏运行 `game check`。要在自己游戏的 CI 中运行它，按上文把命令作为工具加入模块，然后在游戏目录下运行 `go tool game check`。这些检查也是一个包，`github.com/nsgo-dev/game/pkg/tooling/assetcheck`，它的 `Check` 接受一个 `fs.FS`，以值的形式返回问题；它的 `CheckWith` 还接受游戏的组件注册表，便于在测试中直接检查事件和处理函数（例如 `action3d` 模板中的 `TestScenesCheck`），无需编辑器命令。
+
+### deps
+
+```sh
+go tool game deps scenes/level1.scene.yaml
+go tool game deps -json scenes/level1.scene.yaml
+```
+
+使用 `sceneformat.Dependencies` 解析一个 YAML 场景文件（包括实例化与继承的场景、瓦片地图、图块集、图片、图集、材质、粒子、模型、声音与骨骼），并按类型和路径去重排序打印全部依赖。可通过 `-in <dir>` 指定项目根目录，或传入 `-json` 输出由 `{"kind", "path"}` 组成的 JSON 数组，供资源包或 DLC 构建脚本使用。
 
 ### assets
 

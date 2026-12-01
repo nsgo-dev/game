@@ -118,6 +118,31 @@ mgr.Update(dt)
 mgr.Draw(d, size, alpha.Get())
 ```
 
+### Background scene loading (`SwitchWhenLoaded`) and `Reload`
+
+To load a level scene file and all of its dependencies in the background before switching, register the scene on an `assets.Group` with `AddScene` and call `mgr.SwitchWhenLoaded`:
+
+```go
+levelGroup := assetsMgr.Group("level2").
+	AddScene("level2", "scenes/level2.scene.yaml", nil)
+
+mgr.OnLoadError = func(err error) { showLoadError(err) }
+mgr.LoadingView = func(cx *core.Scope, g scene.Loader) core.Node {
+	return assets.LoadingScreen{Manager: assetsMgr, Group: g.Name(), Title: "Loading level…"}
+}
+
+mgr.SwitchWhenLoaded(levelGroup, func() *scene.Controller {
+	built, _ := levelGroup.Scene("level2")
+	return newLevelController(built)
+}, scene.Fade(250*time.Millisecond, core.RGB(0x000000)))
+```
+
+`SwitchWhenLoaded` keeps the current scene running (and mounts `Manager.LoadingView` in `Manager.View` when set) until `levelGroup` finishes loading, then calls `next` on the engine goroutine and switches with `transition`. Reactive accessors `mgr.Loading()`, `mgr.LoadingGroup()`, and `mgr.LoadErr()` let custom overlays observe the load state. If loading fails, `OnLoadError` runs and the current scene stays active; if `Switch`, `Push`, `Pop`, `Reload`, another `SwitchWhenLoaded`, or `ReleaseGroup` runs before loading finishes, the pending switch is cancelled.
+
+Call `mgr.Reload(transition)` to restart the active top controller: it exits the top controller (disposing its child `*core.Scope`) and re-enters it in a fresh child scope, optionally across a transition, without disturbing any scenes underneath it on the stack.
+
+To inspect every resource a YAML scene file needs (including instanced and inherited scenes, tilemaps, tilesets, images, atlases, materials, particles, models, sounds, and skeletal rigs) in deterministic sorted order, call `sceneformat.Dependencies(doc, scenes)` or run `go tool game deps <scene>`.
+
 ## 2D layers over a 3D view (`Overlay3D`)
 
 `Overlay3D` renders 2D screen-space layers (`SpaceScreen`), standalone `*sprite.Batch`es, and custom draw callbacks in a transparent `core.Canvas` stacked directly over a 3D `gpu.View` (and beneath any native NSGo HUD views in `gpu.ViewProps.Children`):

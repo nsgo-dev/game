@@ -341,6 +341,19 @@ go tool game check [flags] [dir]
 | --- | --- | --- |
 | `-in string` |  | directory to check (alternative to the positional argument; defaults to the current directory) |
 
+## game deps
+
+List the assets and scenes a scene file depends on.
+
+```sh
+go tool game deps [flags] <scene>
+```
+
+| 参数 | 默认值 | 说明 |
+| --- | --- | --- |
+| `-in string` |  | project directory (defaults to the nearest directory at or above the scene holding game.yaml, nsgo.yaml or go.mod) |
+| `-json` |  | print dependencies as JSON |
+
 ## game doctor
 
 Check a project module, game.yaml and nsgo.yaml before building or releasing.

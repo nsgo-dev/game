@@ -26,6 +26,7 @@ import (
 	"time"
 
 	"github.com/nsgo-dev/game/pkg/loaderr"
+	"github.com/nsgo-dev/game/pkg/sceneformat"
 	"github.com/nsgo-dev/game/pkg/sprite"
 	"github.com/nsgo-dev/nsgo/audio"
 	"github.com/nsgo-dev/nsgo/core"
@@ -327,8 +328,21 @@ func (m *Manager) Bytes(name string) ([]byte, bool) {
 	return nil, false
 }
 
-// Get returns the loaded asset named name (custom, atlas, sound, image or raw
-// bytes) from the most recently registered group that holds it.
+// Scene returns the loaded built scene named name from the most recently
+// registered group that holds it.
+func (m *Manager) Scene(name string) (*sceneformat.BuiltScene, bool) {
+	for i := len(m.groupOrder) - 1; i >= 0; i-- {
+		if g, ok := m.groups[m.groupOrder[i]]; ok {
+			if sc, found := g.Scene(name); found {
+				return sc, true
+			}
+		}
+	}
+	return nil, false
+}
+
+// Get returns the loaded asset named name (custom, scene, atlas, sound, image
+// or raw bytes) from the most recently registered group that holds it.
 func (m *Manager) Get(name string) (any, bool) {
 	for i := len(m.groupOrder) - 1; i >= 0; i-- {
 		if g, ok := m.groups[m.groupOrder[i]]; ok {

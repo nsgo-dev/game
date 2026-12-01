@@ -118,6 +118,31 @@ mgr.Update(dt)
 mgr.Draw(d, size, alpha.Get())
 ```
 
+### 后台加载场景（`SwitchWhenLoaded`）与重启（`Reload`）
+
+要在后台加载关卡场景文件及其全部依赖后再切换，先通过 `AddScene` 将场景注册到 `assets.Group`，再调用 `mgr.SwitchWhenLoaded`：
+
+```go
+levelGroup := assetsMgr.Group("level2").
+	AddScene("level2", "scenes/level2.scene.yaml", nil)
+
+mgr.OnLoadError = func(err error) { showLoadError(err) }
+mgr.LoadingView = func(cx *core.Scope, g scene.Loader) core.Node {
+	return assets.LoadingScreen{Manager: assetsMgr, Group: g.Name(), Title: "正在加载关卡…"}
+}
+
+mgr.SwitchWhenLoaded(levelGroup, func() *scene.Controller {
+	built, _ := levelGroup.Scene("level2")
+	return newLevelController(built)
+}, scene.Fade(250*time.Millisecond, core.RGB(0x000000)))
+```
+
+`SwitchWhenLoaded` 会在 `levelGroup` 加载完成前保持当前场景运行（若设置了 `Manager.LoadingView`，会在 `Manager.View` 中挂载加载视图），加载完成后在引擎 goroutine 上调用 `next` 并带 `transition` 切换。`mgr.Loading()`、`mgr.LoadingGroup()` 与 `mgr.LoadErr()` 均为响应式访问器，供自定义加载界面订阅。若加载失败，会触发 `OnLoadError` 并保留当前场景；若在完成前调用了 `Switch`、`Push`、`Pop`、`Reload`、新的 `SwitchWhenLoaded` 或 `ReleaseGroup`，挂起的切换会被取消。
+
+调用 `mgr.Reload(transition)` 可重启栈顶活动控制器：退出栈顶控制器（销毁其子 `*core.Scope`）并在新的子作用域中重新进入它，可选带过渡动画，同时不影响栈中位于其下方的场景。
+
+如需以确定性排序列表查看 YAML 场景文件所需的全部资源（包括实例化和继承的场景、瓦片地图、图块集、图片、图集、材质、粒子、模型、声音与骨骼），可调用 `sceneformat.Dependencies(doc, scenes)` 或运行 `go tool game deps <scene>`。
+
 ## 3D 视图上的 2D 图层（`Overlay3D`）
 
 `Overlay3D` 在透明的 `core.Canvas` 中绘制 2D 屏幕空间图层（`SpaceScreen`）、独立的 `*sprite.Batch` 与自定义绘制回调，并直接叠放在 3D `gpu.View` 之上（同时位于 `gpu.ViewProps.Children` 中原生 NSGo HUD 视图之下）：

@@ -10,6 +10,10 @@ import (
 
 	"github.com/nsgo-dev/game/internal/startuptime"
 	"github.com/nsgo-dev/game/pkg/loaderr"
+	"github.com/nsgo-dev/game/pkg/particles"
+	"github.com/nsgo-dev/game/pkg/resource"
+	"github.com/nsgo-dev/game/pkg/sceneformat"
+	"github.com/nsgo-dev/game/pkg/skeletal"
 	"github.com/nsgo-dev/game/pkg/sprite"
 	"github.com/nsgo-dev/nsgo/audio"
 	"github.com/nsgo-dev/nsgo/core"
@@ -23,6 +27,8 @@ const (
 	kindImage
 	kindBytes
 	kindCustom
+	kindScene
+	kindSceneDep
 )
 
 type groupState uint8
@@ -43,6 +49,11 @@ type assetSpec struct {
 	loader      CustomLoader
 	sizedLoader customSizedLoader
 	release     func(any)
+	scenes      sceneformat.SceneResolver
+	generated   bool
+	depKind     string
+	depPath     string
+	sceneURI    string
 }
 
 type customEntry struct {
@@ -73,13 +84,19 @@ type Group struct {
 	waiters      []func(error)
 	remotePins   []string
 
-	atlases     map[string]*sprite.Atlas
-	sounds      map[string]*audio.Sound
-	images      map[string]core.ImageSource
-	bytes       map[string][]byte
-	custom      map[string]customEntry
-	rawBytes    map[string]int64
-	loadedSpecs map[string]bool
+	atlases        map[string]*sprite.Atlas
+	sounds         map[string]*audio.Sound
+	images         map[string]core.ImageSource
+	bytes          map[string][]byte
+	custom         map[string]customEntry
+	scenes         map[string]*sceneformat.BuiltScene
+	scenePlans     map[string]*scenePlan
+	sceneFiles     map[string][]byte
+	sceneMaterials map[string]*resource.Material
+	sceneParticles map[string]particles.Config
+	sceneSkeletons map[string]*skeletal.SkeletonData
+	rawBytes       map[string]int64
+	loadedSpecs    map[string]bool
 
 	expectedBytes map[string]int64
 	specWeight    map[string]float64
@@ -290,6 +307,8 @@ func (g *Group) releaseSpecValue(name string) {
 	delete(g.atlases, name)
 	delete(g.images, name)
 	delete(g.bytes, name)
+	delete(g.scenes, name)
+	delete(g.scenePlans, name)
 	delete(g.rawBytes, name)
 }
 
@@ -361,11 +380,14 @@ func (g *Group) Bytes(name string) ([]byte, bool) {
 	return b, ok
 }
 
-// Get returns any loaded asset named name (custom, atlas, sound, image or raw
+// Get returns any loaded asset named name (custom, scene, atlas, sound, image or raw
 // bytes), if present in the group.
 func (g *Group) Get(name string) (any, bool) {
 	if c, ok := g.custom[name]; ok {
 		return c.value, true
+	}
+	if sc, ok := g.scenes[name]; ok {
+		return sc, true
 	}
 	if a, ok := g.atlases[name]; ok {
 		return a, true
@@ -461,6 +483,12 @@ func (g *Group) Load(onDone func(error)) {
 		g.images = map[string]core.ImageSource{}
 		g.bytes = map[string][]byte{}
 		g.custom = map[string]customEntry{}
+		g.scenes = map[string]*sceneformat.BuiltScene{}
+		g.scenePlans = map[string]*scenePlan{}
+		g.sceneFiles = map[string][]byte{}
+		g.sceneMaterials = map[string]*resource.Material{}
+		g.sceneParticles = map[string]particles.Config{}
+		g.sceneSkeletons = map[string]*skeletal.SkeletonData{}
 		g.rawBytes = map[string]int64{}
 		g.loadedSpecs = map[string]bool{}
 	} else {
@@ -478,6 +506,24 @@ func (g *Group) Load(onDone func(error)) {
 		}
 		if g.custom == nil {
 			g.custom = map[string]customEntry{}
+		}
+		if g.scenes == nil {
+			g.scenes = map[string]*sceneformat.BuiltScene{}
+		}
+		if g.scenePlans == nil {
+			g.scenePlans = map[string]*scenePlan{}
+		}
+		if g.sceneFiles == nil {
+			g.sceneFiles = map[string][]byte{}
+		}
+		if g.sceneMaterials == nil {
+			g.sceneMaterials = map[string]*resource.Material{}
+		}
+		if g.sceneParticles == nil {
+			g.sceneParticles = map[string]particles.Config{}
+		}
+		if g.sceneSkeletons == nil {
+			g.sceneSkeletons = map[string]*skeletal.SkeletonData{}
 		}
 		if g.rawBytes == nil {
 			g.rawBytes = map[string]int64{}
@@ -626,7 +672,7 @@ func (g *Group) specExpectedBytes(spec assetSpec, ratio float32) (int64, bool) {
 		return 0, false
 	}
 	switch spec.kind {
-	case kindBytes, kindCustom:
+	case kindBytes, kindCustom, kindScene, kindSceneDep:
 		return g.m.expectedURIBytes(spec.uri)
 	case kindSound:
 		if spec.sound.URI != "" {
@@ -868,6 +914,10 @@ func (g *Group) startSpec(gen uint64, loadCtx context.Context, readFn func(conte
 		g.startBytes(gen, loadCtx, readFn, spec)
 	case kindCustom:
 		g.startCustom(gen, loadCtx, readFn, spec)
+	case kindScene:
+		g.startScene(gen, loadCtx, readFn, ratio, spec)
+	case kindSceneDep:
+		g.startSceneDep(gen, loadCtx, readFn, spec)
 	}
 }
 
@@ -1200,6 +1250,7 @@ func (g *Group) completeItem(gen uint64, name string) {
 		g.bytesLoadedSig.Set(bytesLoaded)
 		g.progressSig.Set(progress)
 	})
+	g.tryBuildReadyScenes(gen)
 }
 
 func (g *Group) failLoad(gen uint64, err error) {
@@ -1289,6 +1340,7 @@ func (g *Group) releaseResources(updateSignals bool) {
 	g.waiters = nil
 	g.unpinRemote()
 	g.releaseLoadedValues()
+	g.stripGeneratedSpecs()
 	g.loadedSpecs = nil
 	g.expectedBytes = nil
 	g.specWeight = nil
@@ -1330,5 +1382,11 @@ func (g *Group) releaseLoadedValues() {
 	g.images = nil
 	g.bytes = nil
 	g.custom = nil
+	g.scenes = nil
+	g.scenePlans = nil
+	g.sceneFiles = nil
+	g.sceneMaterials = nil
+	g.sceneParticles = nil
+	g.sceneSkeletons = nil
 	g.rawBytes = nil
 }

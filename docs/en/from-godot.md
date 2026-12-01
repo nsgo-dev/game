@@ -58,8 +58,8 @@ The biggest change is where a game lives. In Godot you assemble scenes in the ed
 
 A Godot scene is a saved node tree you instance or switch to. Here the two jobs are split:
 
-- **What a scene contains** is a YAML document with `version: 1`: a camera, tilemaps and ordered layers of placed objects, each with a transform, a sprite and free-form `components` and `properties` (the role of exported variables). `sceneformat.Parse` reads it and refuses unknown fields; `sceneformat.Build` turns it into layers ready to draw. See [Editor & Scene Format](editor.md).
-- **Which scene runs** is `scene.Manager`, which holds a stack of `scene.Controller` values. `Switch` replaces the current scene with a `Fade`, `Crossfade` or `Wipe` transition, `Push` lays a pause menu over it and `Pop` returns. See [scene](scene.md).
+- **What a scene contains** is a YAML document with `version: 1`: a camera, tilemaps and ordered layers of placed objects, each with a transform, a sprite and free-form `components` and `properties` (the role of exported variables). `sceneformat.Parse` reads it and refuses unknown fields; `sceneformat.Build` turns it into layers ready to draw; `sceneformat.Dependencies` (or `go tool game deps <scene>`) lists every asset and sub-scene it depends on. See [Editor & Scene Format](editor.md).
+- **Which scene runs** is `scene.Manager`, which holds a stack of `scene.Controller` values. `Switch` replaces the current scene with a `Fade`, `Crossfade` or `Wipe` transition, `SwitchWhenLoaded` pairs with `assets.Group.AddScene` and `assets.LoadingScreen` for threaded background loading (the role of `ResourceLoader.load_threaded_request` + `change_scene_to_packed`), `Reload` restarts the active top controller (like `reload_current_scene`), `Push` lays a pause menu over it and `Pop` returns. See [scene](scene.md).
 
 `Controller.Enter` receives a child `*core.Scope` of its own. Loops, timers, sounds and signals made on it are disposed when the scene exits, which covers what `_ready`, `_exit_tree` and `queue_free` do for a scene's own objects.
 

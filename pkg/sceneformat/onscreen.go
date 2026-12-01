@@ -4,9 +4,10 @@ import (
 	"errors"
 	"fmt"
 
+	"github.com/nsgo-dev/game/internal/screennotify"
 	"github.com/nsgo-dev/game/pkg/math2d"
-	"github.com/nsgo-dev/game/pkg/scene"
 	"github.com/nsgo-dev/game/pkg/tilemap"
+	"github.com/nsgo-dev/nsgo/core"
 )
 
 // OnScreenComponentVersion is the schema version of the built-in "on_screen" component.
@@ -114,7 +115,14 @@ func decodeOnScreen(objectID string, raw any) (decodedOnScreen, error) {
 
 // ScreenNotifier is the runtime state of one built-in "on_screen" component on a built object. BuiltScene.Update steps it against the camera views (its own camera's plus any extra views passed to UpdateWithViews), fires the component's entered and exited events through ScreenSignals, and pauses the object's particle emitter or skeletal rig while the notifier is off-screen.
 type ScreenNotifier struct {
-	scene.ScreenNotifier
+	// Rect is the watched rectangle in world coordinates.
+	Rect core.Bounds
+	// Margin is the extra points around a view's bounds an on-screen notifier may reach before OnExit fires.
+	Margin float32
+	// OnEnter runs when Rect starts overlapping a view (or the first Step sees it inside one).
+	OnEnter func()
+	// OnExit runs when Rect stops overlapping every view, margin included.
+	OnExit func()
 	// Object is the built object carrying the "on_screen" component.
 	Object *BuiltObject
 	// PauseParticles stops the object's particle emitter updates while off-screen.
@@ -122,7 +130,24 @@ type ScreenNotifier struct {
 	// PauseSkeleton stops the object's skeletal rig updates while off-screen.
 	PauseSkeleton bool
 
-	local math2d.Rect
+	onScreen bool
+	local    math2d.Rect
+}
+
+// OnScreen reports whether the notifier is currently inside a view, as of the last Step.
+func (n *ScreenNotifier) OnScreen() bool {
+	if n == nil {
+		return false
+	}
+	return n.onScreen
+}
+
+// Step tests Rect against every view's visible bounds and fires OnEnter or OnExit when the result changes, returning whether the notifier is on screen.
+func (n *ScreenNotifier) Step(views ...*tilemap.Camera) bool {
+	if n == nil {
+		return false
+	}
+	return screennotify.Step(n.Rect, n.Margin, &n.onScreen, n.OnEnter, n.OnExit, views)
 }
 
 // extractScreenNotifiers builds the runtime notifiers of the scene's "on_screen" components in document order and wires their events to the scene's ScreenSignals. It is called by Build.

@@ -1,7 +1,7 @@
 package scene
 
 import (
-	"github.com/nsgo-dev/game/pkg/math2d"
+	"github.com/nsgo-dev/game/internal/screennotify"
 	"github.com/nsgo-dev/game/pkg/tilemap"
 	"github.com/nsgo-dev/nsgo/core"
 )
@@ -37,42 +37,5 @@ func (n *ScreenNotifier) Step(views ...*tilemap.Camera) bool {
 	if n == nil {
 		return false
 	}
-	rect := math2d.FromBounds(n.Rect)
-	margin := n.Margin
-	if margin < 0 {
-		margin = 0
-	}
-	vis := false
-	cameras := 0
-	for _, cam := range views {
-		if cam == nil {
-			continue
-		}
-		cameras++
-		bounds := math2d.FromBounds(cam.VisibleBounds())
-		if n.onScreen {
-			bounds = bounds.Expand(margin)
-		}
-		if rect.Overlaps(bounds) {
-			vis = true
-			break
-		}
-	}
-	if cameras == 0 {
-		// No view to test against, so everything is on screen (except an empty rectangle).
-		vis = !rect.Empty()
-	}
-	if vis && !n.onScreen {
-		n.onScreen = true
-		if n.OnEnter != nil {
-			n.OnEnter()
-		}
-	}
-	if !vis && n.onScreen {
-		n.onScreen = false
-		if n.OnExit != nil {
-			n.OnExit()
-		}
-	}
-	return n.onScreen
+	return screennotify.Step(n.Rect, n.Margin, &n.onScreen, n.OnEnter, n.OnExit, views)
 }

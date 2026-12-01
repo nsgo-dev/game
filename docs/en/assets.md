@@ -38,6 +38,7 @@ Chainable builders on `*Group`:
 | `AddCustom(name, uri, parse, release)` | Reads `uri` and parses it off-thread; invokes `release(val)` on group release or cancellation. |
 | `AddCustomLoader(name, uri, load, release)` | Same as `AddCustom`, passing a cancellable `context.Context` to `load`. |
 | `AddCustomSized(name, uri, parse, release)` | Same as `AddCustom`, with `parse` also returning the decoded value's memory size in bytes for `WithMemoryTracker`. |
+| `AddScene(name, path, scenes)` | Parses and resolves a YAML scene file off-thread, adds all of its dependencies (`sceneformat.Dependencies`) to the group so progress counts them, loads them off-thread, and builds the `*sceneformat.BuiltScene` on the engine goroutine with no synchronous file reads. |
 
 For one-off loads outside a group, `Manager` also exposes `LoadAtlas`, `LoadSound`, `LoadBytes`, and `LoadCustom`.
 
@@ -60,8 +61,11 @@ Once loaded, retrieve typed assets from the group or from `Manager` (which searc
 heroAtlas, ok := mgr.Atlas("hero")
 jumpSound, ok := mgr.Sound("jump")
 bgImage, ok := mgr.Image("bg")
+levelScene, ok := mgr.Scene("level1")
 rawLevel, ok := mgr.Get("map")
 ```
+
+For scene transitions with a loading screen, combine `Group.AddScene` with `scene.Manager.SwitchWhenLoaded` (see [Scene](scene.md#background-scene-loading-switchwhenloaded-and-reload)). Releasing the group with `mgr.ReleaseGroup("level1")` drops the built scene and all discovered dependencies, closes any loaded sounds, and cancels an in-flight scene load cleanly.
 
 ## Releasing groups
 

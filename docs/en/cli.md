@@ -40,6 +40,7 @@ Running the command as `nsgo game` through NSGo's generic extension mechanism (a
 | `project` | Checks a project's `game.yaml` and its autoloads, rewrites it in canonical form, writes the fields it owns into `nsgo.yaml`, or prints its export presets' build targets |
 | `dev` | Runs the game with `nsgo dev`, reloading its assets in the running game when they are saved |
 | `check` | Checks the scenes, Tiled and LDtk maps and sprite atlases under a directory, and the files they refer to, reporting each problem with its file and line |
+| `deps` | Lists every asset and scene file a scene depends on, resolved, deduplicated and sorted by kind and path |
 | `doctor` | Checks a project module, pinned tools, `game.yaml`/`nsgo.yaml`, release targets and platform readiness before building or releasing |
 | `assets` | Packs atlases, encodes textures, converts audio, bakes fonts, packs models and generates the manifest from `game.yaml`, rebuilding only what changed |
 | `generate` | Writes a new component, system, scene or prefab into a game project: its Go code and a test, the scene file of a scene or prefab, and its registration |
@@ -344,6 +345,15 @@ When the checked directory is a project with its own editor command (either a `m
 The project editor command also checks YAML data tables that match `editorcmd.Options.DataTables`, printing `file:line:column` when the source position is known. In a project without a compatible editor command, `game check` prints a note that the typed data table checks were skipped. See [Data tables](datatable.md) for the registry API.
 
 The Examples workflow runs `game check` on the sample games. To run it in a game's own CI, add the command as a tool as above and run `go tool game check` from the game's directory. The checks are also a package, `github.com/nsgo-dev/game/pkg/tooling/assetcheck`, whose `Check` takes an `fs.FS` and returns the problems as values, and whose `CheckWith` takes the game's component registry so tests (such as `action3d`'s `TestScenesCheck`) can check events and handlers directly without an editor command.
+
+### deps
+
+```sh
+go tool game deps scenes/level1.scene.yaml
+go tool game deps -json scenes/level1.scene.yaml
+```
+
+Resolves a YAML scene file (including instanced and inherited scenes, tilemaps, tilesets, images, atlases, materials, particles, models, sounds, and skeletal rigs) with `sceneformat.Dependencies` and prints every dependency deduplicated and sorted by kind and path. Pass `-in <dir>` to override the project root, or `-json` to print a JSON array of `{"kind", "path"}` objects for pack or DLC build scripts.
 
 ### assets
 

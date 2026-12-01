@@ -151,6 +151,16 @@ func (g *Group) assetStats(spec assetSpec) AssetStats {
 			as.Loaded = true
 			as.Bytes = estimateCustomBytes(c.value, g.rawBytes[spec.name])
 		}
+	case kindScene:
+		if sc, ok := g.scenes[spec.name]; ok && sc != nil {
+			as.Loaded = true
+			as.Bytes = g.rawBytes[spec.name]
+		}
+	case kindSceneDep:
+		if g.loadedSpecs[spec.name] {
+			as.Loaded = true
+			as.Bytes = g.rawBytes[spec.name]
+		}
 	}
 	return as
 }
@@ -180,6 +190,10 @@ func assetKindName(k assetKind) string {
 		return "bytes"
 	case kindCustom:
 		return "custom"
+	case kindScene:
+		return "scene"
+	case kindSceneDep:
+		return "scene_dep"
 	default:
 		return "unknown"
 	}

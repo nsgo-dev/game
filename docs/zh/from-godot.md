@@ -58,8 +58,8 @@
 
 Godot 的场景是一棵保存下来的节点树，可以实例化，也可以切换过去。这里把这两件事分开：
 
-- **场景里有什么**由一份带 `version: 1` 的 YAML 文档描述：相机、瓦片地图和按顺序排列的图层，图层里放着对象，每个对象有变换、精灵，以及自由格式的 `components` 和 `properties`（承担导出变量的角色）。`sceneformat.Parse` 读取它并拒绝未知字段；`sceneformat.Build` 把它变成可以直接绘制的图层。见[编辑器与场景格式](editor.md)。
-- **运行哪个场景**由 `scene.Manager` 决定，它持有一个 `scene.Controller` 栈。`Switch` 用 `Fade`、`Crossfade` 或 `Wipe` 过渡替换当前场景，`Push` 在上面叠一个暂停菜单，`Pop` 返回。见 [scene](scene.md)。
+- **场景里有什么**由一份带 `version: 1` 的 YAML 文档描述：相机、瓦片地图和按顺序排列的图层，图层里放着对象，每个对象有变换、精灵，以及自由格式的 `components` 和 `properties`（承担导出变量的角色）。`sceneformat.Parse` 读取它并拒绝未知字段；`sceneformat.Build` 把它变成可以直接绘制的图层；`sceneformat.Dependencies`（或 `go tool game deps <scene>`）列出它依赖的全部资源和子场景。见[编辑器与场景格式](editor.md)。
+- **运行哪个场景**由 `scene.Manager` 决定，它持有一个 `scene.Controller` 栈。`Switch` 用 `Fade`、`Crossfade` 或 `Wipe` 过渡替换当前场景，`SwitchWhenLoaded` 配合 `assets.Group.AddScene` 和 `assets.LoadingScreen` 完成后台加载与切换（对应 `ResourceLoader.load_threaded_request` + `change_scene_to_packed`），`Reload` 重启当前栈顶控制器（对应 `reload_current_scene`），`Push` 在上面叠一个暂停菜单，`Pop` 返回。见 [scene](scene.md)。
 
 `Controller.Enter` 会收到一个自己的子 `*core.Scope`。在它上面创建的循环、计时器、声音和信号会在场景退出时一并释放，这覆盖了 `_ready`、`_exit_tree` 和 `queue_free` 对场景自身对象所做的事。
 

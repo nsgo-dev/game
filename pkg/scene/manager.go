@@ -1,11 +1,43 @@
 package scene
 
 import (
+	"reflect"
+	"slices"
 	"time"
 
 	"github.com/nsgo-dev/game/pkg/input"
 	"github.com/nsgo-dev/nsgo/core"
 )
+
+// Loader is an asynchronous resource group (such as *assets.Group) that
+// Manager.SwitchWhenLoaded loads before switching scenes.
+type Loader interface {
+	// Name returns the group's name.
+	Name() string
+	// Load starts loading the group asynchronously and invokes onDone on the
+	// engine goroutine once finished.
+	Load(onDone func(error))
+	// Progress returns loading progress in [0, 1].
+	Progress() float64
+	// Loading reports whether the group is currently loading.
+	Loading() bool
+	// Done reports whether every asset in the group finished loading without error.
+	Done() bool
+	// Err returns the error that stopped the group's last load, or nil.
+	Err() error
+}
+
+func isNilLoader(l Loader) bool {
+	if l == nil {
+		return true
+	}
+	v := reflect.ValueOf(l)
+	switch v.Kind() {
+	case reflect.Pointer, reflect.Interface, reflect.Map, reflect.Slice, reflect.Func, reflect.Chan:
+		return v.IsNil()
+	}
+	return false
+}
 
 // Controller defines a managed scene's lifecycle, update, view, and draw hooks.
 //
@@ -44,6 +76,7 @@ type managedScene struct {
 type activeTransition struct {
 	tr       *Transition
 	old      []*managedScene
+	toExit   []*managedScene
 	progress float64
 	stop     func()
 }
@@ -58,13 +91,22 @@ type Manager struct {
 	Actions *input.Actions
 	// KeepInputOnSwitch, when true, skips calling Actions.Reset() on Switch, Push, and Pop so held keys and buttons stay continuously active across scene changes.
 	KeepInputOnSwitch bool
+	// OnLoadError, when non-nil, is called on the engine goroutine if a group passed to SwitchWhenLoaded fails to load. The current scene stays active.
+	OnLoadError func(error)
+	// LoadingView, when non-nil, builds an overlay node shown by Manager.View while SwitchWhenLoaded is waiting for a group to load. When nil, the current scene keeps rendering until the load finishes.
+	LoadingView func(cx *core.Scope, g Loader) core.Node
 
-	cx         *core.Scope
-	rev        *core.Signal[uint64]
-	entriesRev *core.Signal[uint64]
-	nextID     uint64
-	stack      []*managedScene
-	trans      *activeTransition
+	cx              *core.Scope
+	rev             *core.Signal[uint64]
+	entriesRev      *core.Signal[uint64]
+	nextID          uint64
+	stack           []*managedScene
+	trans           *activeTransition
+	loadGen         uint64
+	pendingGroup    Loader
+	loadWatchScope  *core.Scope
+	loadingGroupSig *core.Signal[Loader]
+	loadErrSig      *core.Signal[error]
 }
 
 // NewManager returns a Manager whose scenes run inside child scopes of cx.
@@ -75,6 +117,12 @@ func NewManager(cx *core.Scope) *Manager {
 		cx.Run(func() {
 			m.rev = core.NewSignal[uint64](cx, 0)
 			m.entriesRev = core.NewSignal[uint64](cx, 0)
+			m.loadingGroupSig = core.NewSignalFunc[Loader](cx, nil, func(a, b Loader) bool {
+				return a == nil && b == nil
+			})
+			m.loadErrSig = core.NewSignalFunc[error](cx, nil, func(a, b error) bool {
+				return a == nil && b == nil
+			})
 			cx.Cleanup(func() {
 				m.disposeAll()
 			})
@@ -83,15 +131,34 @@ func NewManager(cx *core.Scope) *Manager {
 	return m
 }
 
+func (m *Manager) cancelPendingLoad() {
+	m.loadGen++
+	m.pendingGroup = nil
+	if m.loadWatchScope != nil {
+		if !m.loadWatchScope.Disposed() {
+			m.loadWatchScope.Dispose()
+		}
+		m.loadWatchScope = nil
+	}
+	if m.loadingGroupSig != nil && m.cx != nil && !m.cx.Disposed() {
+		m.loadingGroupSig.Set(nil)
+	}
+}
+
 func (m *Manager) disposeAll() {
+	m.cancelPendingLoad()
 	if m.trans != nil {
 		t := m.trans
 		m.trans = nil
 		if t.stop != nil {
 			t.stop()
 		}
-		for i := len(t.old) - 1; i >= 0; i-- {
-			m.exitScene(t.old[i])
+		exits := t.toExit
+		if exits == nil {
+			exits = t.old
+		}
+		for i := len(exits) - 1; i >= 0; i-- {
+			m.exitScene(exits[i])
 		}
 	}
 	for i := len(m.stack) - 1; i >= 0; i-- {
@@ -143,8 +210,12 @@ func (m *Manager) finishTransition() {
 	if t.stop != nil {
 		t.stop()
 	}
-	for i := len(t.old) - 1; i >= 0; i-- {
-		m.exitScene(t.old[i])
+	exits := t.toExit
+	if exits == nil {
+		exits = t.old
+	}
+	for i := len(exits) - 1; i >= 0; i-- {
+		m.exitScene(exits[i])
 	}
 	m.bumpEntries()
 }
@@ -185,6 +256,7 @@ func (m *Manager) Switch(next *Controller, transition *Transition) {
 	if m == nil || m.cx == nil || m.cx.Disposed() {
 		return
 	}
+	m.cancelPendingLoad()
 	m.finishTransition()
 	old := m.stack
 	m.stack = nil
@@ -234,11 +306,170 @@ func (m *Manager) Switch(next *Controller, transition *Transition) {
 	m.bump()
 }
 
+// SwitchWhenLoaded loads g (such as an *assets.Group) in the background while
+// keeping the current scene active (and mounting Manager.LoadingView when set
+// in Manager.View), then calls next on the engine goroutine and switches to the
+// returned Controller with transition once g finishes loading.
+//
+// If g fails to load, the current scene remains active, LoadErr records the
+// error, and OnLoadError is called when non-nil. If Switch, Push, Pop, Reload,
+// or another SwitchWhenLoaded runs before g completes, or if g is released
+// while loading, the pending switch is cancelled. Passing a nil group switches
+// immediately.
+func (m *Manager) SwitchWhenLoaded(g Loader, next func() *Controller, transition *Transition) {
+	if m == nil || m.cx == nil || m.cx.Disposed() {
+		return
+	}
+	m.cancelPendingLoad()
+	if m.loadErrSig != nil {
+		m.loadErrSig.Set(nil)
+	}
+	if isNilLoader(g) {
+		var ctrl *Controller
+		if next != nil {
+			ctrl = next()
+		}
+		m.Switch(ctrl, transition)
+		return
+	}
+	gen := m.loadGen
+	m.pendingGroup = g
+	if m.loadingGroupSig != nil {
+		m.loadingGroupSig.Set(g)
+	}
+	g.Load(func(err error) {
+		if m.cx == nil || m.cx.Disposed() || m.loadGen != gen {
+			return
+		}
+		m.cancelPendingLoad()
+		if err != nil {
+			if m.loadErrSig != nil {
+				m.loadErrSig.Set(err)
+			}
+			if m.OnLoadError != nil {
+				m.OnLoadError(err)
+			}
+			return
+		}
+		var ctrl *Controller
+		if next != nil {
+			ctrl = next()
+		}
+		m.Switch(ctrl, transition)
+	})
+	if m.loadGen == gen && m.pendingGroup == g {
+		var watch *core.Scope
+		m.cx.Run(func() {
+			watch = m.cx.Child()
+			watch.Run(func() {
+				watch.Effect(func() {
+					loading := g.Loading()
+					done := g.Done()
+					err := g.Err()
+					if m.loadGen == gen && m.pendingGroup == g && !loading && !done && err == nil {
+						m.cancelPendingLoad()
+					}
+				})
+			})
+		})
+		m.loadWatchScope = watch
+	}
+}
+
+// Reload exits and re-enters the top controller in a fresh child Scope.
+// When the stack is empty, Reload is a no-op. When transition has a positive
+// Duration, the freshly entered top controller runs alongside the outgoing one
+// until the transition finishes, at which point the outgoing instance exits.
+func (m *Manager) Reload(transition *Transition) {
+	if m == nil || m.cx == nil || m.cx.Disposed() {
+		return
+	}
+	m.cancelPendingLoad()
+	m.finishTransition()
+	if len(m.stack) == 0 {
+		return
+	}
+	m.resetInput()
+
+	topIdx := len(m.stack) - 1
+	oldTop := m.stack[topIdx]
+	ctrl := oldTop.ctrl
+
+	if transition == nil || transition.Duration <= 0 {
+		m.exitScene(oldTop)
+		if ctrl != nil {
+			m.stack[topIdx] = m.enterScene(ctrl)
+		} else {
+			m.stack = m.stack[:topIdx]
+		}
+		m.bumpEntries()
+		m.bump()
+		return
+	}
+
+	oldStack := slices.Clone(m.stack)
+	if ctrl != nil {
+		m.stack[topIdx] = m.enterScene(ctrl)
+	} else {
+		m.stack = m.stack[:topIdx]
+	}
+	at := &activeTransition{
+		tr:       transition,
+		old:      oldStack,
+		toExit:   []*managedScene{oldTop},
+		progress: 0,
+	}
+	m.trans = at
+	m.cx.Run(func() {
+		at.stop = m.cx.Animate(transition.Duration, core.Linear, func(raw float64) {
+			if m.trans != at {
+				return
+			}
+			if raw >= 1 {
+				m.finishTransition()
+				m.bump()
+				return
+			}
+			at.progress = transition.Curve.At(raw)
+			m.bump()
+		})
+	})
+	m.bumpEntries()
+	m.bump()
+}
+
+// Loading reports whether a SwitchWhenLoaded call is currently waiting for an
+// asset group to finish loading. Read in a reactive computation, it subscribes
+// to updates.
+func (m *Manager) Loading() bool {
+	return m.LoadingGroup() != nil
+}
+
+// LoadingGroup returns the loader (such as an *assets.Group) currently being
+// loaded by SwitchWhenLoaded, or nil when no load is pending. Read in a
+// reactive computation, it subscribes to updates.
+func (m *Manager) LoadingGroup() Loader {
+	if m == nil || m.loadingGroupSig == nil {
+		return nil
+	}
+	return m.loadingGroupSig.Get()
+}
+
+// LoadErr returns the error from the most recent failed SwitchWhenLoaded call,
+// or nil. Read in a reactive computation, it subscribes to updates.
+func (m *Manager) LoadErr() error {
+	if m == nil || m.loadErrSig == nil {
+		return nil
+	}
+	return m.loadErrSig.Get()
+}
+
 // Push pauses the current top scene (if any) and enters next on top of the stack in its own child Scope.
 func (m *Manager) Push(next *Controller) {
 	if m == nil || m.cx == nil || m.cx.Disposed() || next == nil {
 		return
 	}
+	m.cancelPendingLoad()
 	m.finishTransition()
 	m.resetInput()
 	if len(m.stack) > 0 {
@@ -260,6 +491,7 @@ func (m *Manager) Pop() *Controller {
 	if m == nil || m.cx == nil || m.cx.Disposed() {
 		return nil
 	}
+	m.cancelPendingLoad()
 	m.finishTransition()
 	if len(m.stack) == 0 {
 		return nil

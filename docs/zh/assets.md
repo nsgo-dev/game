@@ -38,6 +38,7 @@ level1 := mgr.Group("level1").
 | `AddCustom(name, uri, parse, release)` | 后台读取并调用 `parse` 解析；释放资源组或取消加载时调用 `release(val)`。 |
 | `AddCustomLoader(name, uri, load, release)` | 与 `AddCustom` 相同，并向 `load` 传入可取消的 `context.Context`。 |
 | `AddCustomSized(name, uri, parse, release)` | 与 `AddCustom` 相同，但 `parse` 还会返回解码值的内存字节数，供 `WithMemoryTracker` 统计。 |
+| `AddScene(name, path, scenes)` | 在后台解析并展开 YAML 场景文件，将其全部依赖（`sceneformat.Dependencies`）加入资源组计入进度并在后台加载，全部就绪后在引擎 goroutine 上构建 `*sceneformat.BuiltScene`，全程不进行同步文件读取。 |
 
 对于不需要分组的单次加载，`Manager` 也提供 `LoadAtlas`、`LoadSound`、`LoadBytes` 和 `LoadCustom`。
 
@@ -60,8 +61,11 @@ level1 := mgr.Group("level1").
 heroAtlas, ok := mgr.Atlas("hero")
 jumpSound, ok := mgr.Sound("jump")
 bgImage, ok := mgr.Image("bg")
+levelScene, ok := mgr.Scene("level1")
 rawLevel, ok := mgr.Get("map")
 ```
+
+如需配合加载界面切换关卡，可将 `Group.AddScene` 与 `scene.Manager.SwitchWhenLoaded` 结合使用（见[场景](scene.md#后台加载场景switchwhenloaded与重启reload)）。调用 `mgr.ReleaseGroup("level1")` 会释放已构建的场景及所有自动发现的依赖、关闭已加载的声音，并安全取消进行中的场景加载。
 
 ## 释放资源组
 

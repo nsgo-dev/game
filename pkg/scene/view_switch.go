@@ -132,8 +132,24 @@ func (m *Manager) View(opts HostOptions) core.Node {
 		m.Actions.Attach(&stage)
 	}
 
-	children := make([]core.Node, 0, len(opts.Children)+1)
+	children := make([]core.Node, 0, len(opts.Children)+2)
 	children = append(children, stage)
+	if m.LoadingView != nil {
+		loadingView := m.LoadingView
+		children = append(children, core.Show{
+			When: func() bool { return m.LoadingGroup() != nil },
+			Then: func(cx *core.Scope) core.Node {
+				g := m.LoadingGroup()
+				if g == nil {
+					return core.Group{}
+				}
+				return core.View{
+					Style:    fillStyle(),
+					Children: []core.Node{loadingView(cx, g)},
+				}
+			},
+		})
+	}
 	children = append(children, opts.Children...)
 
 	return core.View{
@@ -173,17 +189,29 @@ func (m *Manager) liveSceneIDs() []uint64 {
 		return nil
 	}
 	ids := make([]uint64, 0, n)
+	var seen map[uint64]struct{}
+	if m.trans != nil && len(m.trans.old) > 0 && len(m.stack) > 0 {
+		seen = make(map[uint64]struct{}, n)
+	}
+	add := func(ms *managedScene) {
+		if ms == nil {
+			return
+		}
+		if seen != nil {
+			if _, ok := seen[ms.id]; ok {
+				return
+			}
+			seen[ms.id] = struct{}{}
+		}
+		ids = append(ids, ms.id)
+	}
 	if m.trans != nil {
 		for _, ms := range m.trans.old {
-			if ms != nil {
-				ids = append(ids, ms.id)
-			}
+			add(ms)
 		}
 	}
 	for _, ms := range m.stack {
-		if ms != nil {
-			ids = append(ids, ms.id)
-		}
+		add(ms)
 	}
 	return ids
 }
@@ -260,18 +288,18 @@ func (m *Manager) entryStyle(id uint64) core.Style {
 		return st
 	}
 
-	inOld, oldIdx := false, -1
-	for i, ms := range m.trans.old {
+	inNew, newIdx := false, -1
+	for i, ms := range m.stack {
 		if ms != nil && ms.id == id {
-			inOld, oldIdx = true, i
+			inNew, newIdx = true, i
 			break
 		}
 	}
-	inNew, newIdx := false, -1
-	if !inOld {
-		for i, ms := range m.stack {
+	inOld, oldIdx := false, -1
+	if !inNew {
+		for i, ms := range m.trans.old {
 			if ms != nil && ms.id == id {
-				inNew, newIdx = true, i
+				inOld, oldIdx = true, i
 				break
 			}
 		}
