@@ -53,7 +53,7 @@ func buildYAMLPlan(t reflect.Type) (*structPlan, error) {
 
 // LoadYAML parses a versioned YAML data table into []T. Its errors about the document are *loaderr.Error values that name filename, the line and a fix; one about a cell wraps the *CellError.
 //
-// The document is a mapping with two keys: version, which must equal FormatVersion, and rows, a list of mappings whose keys name fields of T by their table tag, json tag or Go field name (matched exactly first, then case-insensitively). A missing or empty rows key is an empty table. Any other top-level key, a missing or unsupported version, a row key that names no field (ErrUnknownField) and a field set twice in one row (ErrDuplicateField) are refused, as are a merge key (<<), a second YAML document in the same file, and a row type in which two fields share a column name; errors inside a row are a *CellError naming the 1-based row and the field.
+// The document is a mapping with two keys: version, which must equal FormatVersion, and rows, a list of mappings whose keys name fields of T by their table tag, json tag or Go field name (matched exactly first, then case-insensitively). A missing or empty rows key is an empty table. Any other top-level key, a missing or unsupported version, a row key that names no field (ErrUnknownField), a field set twice in one row (ErrDuplicateField), and any `schema` struct tag constraint violation (ErrConstraint) are refused, as are a merge key (<<), a second YAML document in the same file, and a row type in which two fields share a column name; errors inside a row are a *CellError naming the 1-based row and the field. Fields whose type implements encoding.TextUnmarshaler decode through UnmarshalText.
 func LoadYAML[T any](filename string, data []byte) ([]T, error) {
 	var zero T
 	plan, err := buildYAMLPlan(reflect.TypeOf(zero))
@@ -209,6 +209,28 @@ func LoadYAML[T any](filename string, data []byte) ([]T, error) {
 					Err:   err,
 				}).located(kNode.Line, kNode.Column, loaderr.Path(yamlRowsKey, i, fieldName), fixCell(fb.typ))
 			}
+			if err, fix := checkFieldConstraints(fb, fv, formatYAMLNode(vNode)); err != nil {
+				return nil, (&CellError{
+					File:  filename,
+					Row:   rowNum,
+					Field: fieldName,
+					Value: formatYAMLNode(vNode),
+					Err:   err,
+				}).located(kNode.Line, kNode.Column, loaderr.Path(yamlRowsKey, i, fieldName), fix)
+			}
+		}
+		for _, fb := range plan.fields {
+			if fb.constraints.Required {
+				if _, ok := seen[fb.pos]; !ok {
+					return nil, (&CellError{
+						File:  filename,
+						Row:   rowNum,
+						Field: fb.name,
+						Value: "",
+						Err:   missingRequiredError(fb.name),
+					}).located(node.Line, node.Column, loaderr.Path(yamlRowsKey, i), fixRequired(fb.name))
+				}
+			}
 		}
 		if err := primaryKeys.add(filename, rowNum, rv); err != nil {
 			field := loaderr.Path(yamlRowsKey, i)
@@ -225,7 +247,7 @@ func LoadYAML[T any](filename string, data []byte) ([]T, error) {
 
 // MarshalYAML encodes rows as a versioned YAML data table that LoadYAML reads back.
 //
-// The output is deterministic: version first, then rows, each row writing every field of T in struct declaration order under its table tag, json tag or Go field name, with two-space indentation. Lists are written inline ([a, b]), a nil pointer as null, and a time.Duration as its String form (such as 1.5s). A nil list and an empty list are both written as [], which loads back as an empty list. Non-finite floats, field types LoadYAML cannot read (maps, structs, interfaces) and a row type in which two fields share a column name are an error.
+// The output is deterministic: version first, then rows, each row writing every field of T in struct declaration order under its table tag, json tag or Go field name, with two-space indentation. Lists are written inline ([a, b]), a nil pointer as null, a time.Duration as its String form (such as 1.5s), and a value implementing encoding.TextMarshaler through MarshalText. A nil list and an empty list are both written as [], which loads back as an empty list. Non-finite floats, field types LoadYAML cannot read (maps, structs without TextMarshaler, interfaces) and a row type in which two fields share a column name are an error.
 func MarshalYAML[T any](rows []T) ([]byte, error) {
 	var zero T
 	plan, err := buildYAMLPlan(reflect.TypeOf(zero))
@@ -303,12 +325,20 @@ func yamlNodeFromValue(fv reflect.Value, depth int) (*yaml.Node, error) {
 	if depth > maxYAMLDepth {
 		return nil, errors.New("YAML nesting limit exceeded")
 	}
-	switch fv.Kind() {
-	case reflect.Pointer:
+	if fv.Kind() == reflect.Pointer {
 		if fv.IsNil() {
 			return &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!null", Value: "null"}, nil
 		}
 		return yamlNodeFromValue(fv.Elem(), depth+1)
+	}
+	if tm, ok := asTextMarshaler(fv); ok {
+		text, err := tm.MarshalText()
+		if err != nil {
+			return nil, err
+		}
+		return yamlString(string(text)), nil
+	}
+	switch fv.Kind() {
 	case reflect.Slice:
 		seq := &yaml.Node{Kind: yaml.SequenceNode, Tag: "!!seq", Style: yaml.FlowStyle}
 		for i := range fv.Len() {

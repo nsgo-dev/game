@@ -8,13 +8,13 @@ import "github.com/nsgo-dev/game/pkg/datatable"
 
 ## A table and its type
 
-A row type is a struct. Each field is a column named by its `table` tag, else its `json` tag, else its Go field name; a tag of `-` leaves the field out. Fields can be strings, bools, integers, unsigned integers, floats, `time.Duration`, pointers to these (absent or `null` leaves the pointer nil) and slices of them.
+A row type is a struct. Each field is a column named by its `table` tag, else its `json` tag, else its Go field name; a tag of `-` leaves the field out. Fields can be strings, bools, integers, unsigned integers, floats, `time.Duration`, custom types implementing `encoding.TextUnmarshaler` (decoded through `UnmarshalText` before the Go kind switch, including named string types and structs; implement `encoding.TextMarshaler` as well to save with `MarshalYAML`/`SaveYAML`), pointers to these (absent or `null` leaves the pointer nil) and slices of them.
 
 ```go
 type Enemy struct {
-	ID       string        `table:"id,key"`
+	ID       string        `table:"id,key" schema:"required,minLength=1"`
 	Name     string        `table:"name"`
-	HP       int           `table:"hp"`
+	HP       int           `table:"hp" schema:"minimum=1"`
 	Speed    float64       `table:"speed"`
 	Boss     bool          `table:"boss"`
 	Tags     []string      `table:"tags"`
@@ -62,7 +62,8 @@ A YAML table is strict, so a typo is an error at load time rather than a silentl
 - a row key that names no column (`datatable.ErrUnknownField`), including a field tagged `-`;
 - a column set twice in one row, for example as `hp` and `HP` (`datatable.ErrDuplicateField`);
 - a merge key (`<<: *defaults`): anchors and aliases load, but each row spells out its own columns;
-- a value the field's type cannot hold, such as `speed: fast` or an `int8` of 300.
+- a value the field's type cannot hold, such as `speed: fast`, an `int8` of 300, or text that `UnmarshalText` rejects;
+- a cell or row that breaks a `schema` struct tag constraint (`datatable.ErrConstraint`): `required`, `const=V`, `enum=A|B`, `minimum=N`, `maximum=N`, `exclusiveMinimum=N`, `exclusiveMaximum=N`, `minLength=N`, `minItems=N`, and `maxItems=N`. The same constraints are parsed by `jsonschema.ParseTag` and enforced in `LoadYAML`, `LoadCSV`, `LoadJSON`, `RowType.ValidateCell`, and `RowType.ValidateRow`. `required` requires a YAML or JSON row to set the column and a CSV table with rows to include it in the header.
 
 Errors inside a row are a `*datatable.CellError` with the file, the 1-based row, the column and the value:
 
@@ -77,7 +78,7 @@ Column names match exactly first and then without regard to case, so `Armor` and
 
 ## Saving a table
 
-`MarshalYAML(rows)` and `SaveYAML(path, rows)` write the same format, for an editor or a script that generates data. The output is deterministic: `version` first, then every column of every row in struct declaration order, two-space indentation, lists inline, strings quoted only where YAML needs it, a nil pointer as `null` and a duration in its `String` form. A file saved by `SaveYAML`, loaded and saved again is byte for byte the same. A nil list and an empty list are both written as `[]`. Non-finite floats and field types the loader cannot read (maps, structs, interfaces) are an error.
+`MarshalYAML(rows)` and `SaveYAML(path, rows)` write the same format, for an editor or a script that generates data. The output is deterministic: `version` first, then every column of every row in struct declaration order, two-space indentation, lists inline, strings quoted only where YAML needs it, a nil pointer as `null`, a duration in its `String` form, and any `encoding.TextMarshaler` value through `MarshalText`. A file saved by `SaveYAML`, loaded and saved again is byte for byte the same. A nil list and an empty list are both written as `[]`. Non-finite floats and field types the loader cannot read (maps, structs without `TextMarshaler`, interfaces) are an error.
 
 Every column has one field: a row type in which two fields share a column name, such as two fields tagged `hp` or an embedded struct's `name` and the outer struct's own `name`, is refused by both `LoadYAML` and `MarshalYAML`, because only one of the two could be written or read back. Give each field its own tag, or tag one of them `-`.
 
@@ -93,7 +94,7 @@ Tools and editors that work on YAML data tables without importing every game's G
 
 - Each `Row` stores an ordered slice of `Cell{Key, Value}` entries so per-row key order is preserved, `Columns()` returns the union of row keys in first-appearance order, and `ColumnKind(col)` infers `KindString`, `KindNumber`, `KindBool`, `KindDuration`, or `KindList`.
 - `Marshal` and `Save` return the exact input bytes when no edits were made, patch only the edited line when a single scalar or inline-list cell changes, and encode deterministically from the preserved YAML AST after structural edits (`AddRow`, `DeleteRow`, `MoveRow`).
-- `RowTypeFor[T]()` and `Registry` (`RegisterRowType[T](reg, pattern)`) validate untyped cells, rows, and documents against Go struct types with `LoadYAML`'s exact rules (`ValidateCell`, `ValidateRow`, `ValidateDocument`, `ParseCellText`), refusing unknown fields, duplicate fields, and type-conversion failures with `*datatable.CellError`.
+- `RowTypeFor[T]()` and `Registry` (`RegisterRowType[T](reg, pattern)`) validate untyped cells, rows, and documents against Go struct types with `LoadYAML`'s exact rules (`ValidateCell`, `ValidateRow`, `ValidateDocument`, `ParseCellText`), reporting `encoding.TextUnmarshaler` columns as `KindString` and refusing unknown fields, duplicate fields, type-conversion failures, and `schema` tag constraint violations (`datatable.ErrConstraint`) with `*datatable.CellError`.
 
 The registry can also check files directly. `reg.CheckFS(os.DirFS(projectDir))` reads the `.yaml` and `.yml` files matched by the registered patterns and returns the first problem per file, in filesystem walk order. Each problem carries the file path relative to the supplied directory, the 1-based line and column when known, and a message. Pass the registry to [the project editor command](editor.md) through `editorcmd.Options.DataTables` to run the same checks with `game check`.
 

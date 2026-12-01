@@ -470,3 +470,143 @@ func TestDefaultMarshaling(t *testing.T) {
 		t.Fatalf("Validate: %v", err)
 	}
 }
+
+type textToken struct {
+	Raw string
+}
+
+func (t textToken) MarshalText() ([]byte, error) { return []byte(t.Raw), nil }
+
+func (t *textToken) UnmarshalText(b []byte) error {
+	t.Raw = string(b)
+	return nil
+}
+
+type ptrTextToken struct {
+	Raw string
+}
+
+func (t *ptrTextToken) MarshalText() ([]byte, error) { return []byte(t.Raw), nil }
+
+func TestParseTag(t *testing.T) {
+	type sample struct {
+		Plain  string
+		Name   string     `schema:"required,minLength=2"`
+		Kind   string     `schema:"const=npc"`
+		Rarity string     `schema:"enum=common|rare|epic"`
+		Level  *int       `schema:"minimum=1,maximum=99"`
+		Rate   float64    `schema:"exclusiveMinimum=0,exclusiveMaximum=1"`
+		Tags   []string   `schema:"minItems=1,maxItems=4"`
+		Active bool       `schema:"const=true"`
+		Count  uint16     `schema:"enum=1|2|4"`
+		Token  textToken  `schema:"enum=alpha|beta,minLength=1"`
+		PtrTok *textToken `schema:"const=gamma"`
+	}
+	rt := reflect.TypeFor[sample]()
+
+	tag, err := jsonschema.ParseTag(rt.Field(0))
+	if err != nil || tag.Required || tag.Const != nil || len(tag.Enum) != 0 || tag.MinLength != nil {
+		t.Fatalf("Plain ParseTag = %+v, %v", tag, err)
+	}
+
+	tag, err = jsonschema.ParseTag(rt.Field(1))
+	if err != nil || !tag.Required || tag.MinLength == nil || *tag.MinLength != 2 {
+		t.Fatalf("Name ParseTag = %+v, %v", tag, err)
+	}
+
+	tag, err = jsonschema.ParseTag(rt.Field(2))
+	if err != nil || tag.Const != "npc" {
+		t.Fatalf("Kind ParseTag = %+v, %v", tag, err)
+	}
+
+	tag, err = jsonschema.ParseTag(rt.Field(3))
+	if err != nil || !reflect.DeepEqual(tag.Enum, []any{"common", "rare", "epic"}) {
+		t.Fatalf("Rarity ParseTag = %+v, %v", tag, err)
+	}
+
+	tag, err = jsonschema.ParseTag(rt.Field(4))
+	if err != nil || tag.Minimum == nil || *tag.Minimum != 1 || tag.Maximum == nil || *tag.Maximum != 99 {
+		t.Fatalf("Level ParseTag = %+v, %v", tag, err)
+	}
+
+	tag, err = jsonschema.ParseTag(rt.Field(5))
+	if err != nil || tag.ExclusiveMinimum == nil || *tag.ExclusiveMinimum != 0 || tag.ExclusiveMaximum == nil || *tag.ExclusiveMaximum != 1 {
+		t.Fatalf("Rate ParseTag = %+v, %v", tag, err)
+	}
+
+	tag, err = jsonschema.ParseTag(rt.Field(6))
+	if err != nil || tag.MinItems == nil || *tag.MinItems != 1 || tag.MaxItems == nil || *tag.MaxItems != 4 {
+		t.Fatalf("Tags ParseTag = %+v, %v", tag, err)
+	}
+
+	tag, err = jsonschema.ParseTag(rt.Field(7))
+	if err != nil || tag.Const != true {
+		t.Fatalf("Active ParseTag = %+v, %v", tag, err)
+	}
+
+	tag, err = jsonschema.ParseTag(rt.Field(8))
+	if err != nil || !reflect.DeepEqual(tag.Enum, []any{uint64(1), uint64(2), uint64(4)}) {
+		t.Fatalf("Count ParseTag = %+v, %v", tag, err)
+	}
+
+	tag, err = jsonschema.ParseTag(rt.Field(9))
+	if err != nil || !reflect.DeepEqual(tag.Enum, []any{"alpha", "beta"}) || tag.MinLength == nil || *tag.MinLength != 1 {
+		t.Fatalf("Token ParseTag = %+v, %v", tag, err)
+	}
+
+	tag, err = jsonschema.ParseTag(rt.Field(10))
+	if err != nil || tag.Const != "gamma" {
+		t.Fatalf("PtrTok ParseTag = %+v, %v", tag, err)
+	}
+
+	badFields := []reflect.StructField{
+		{Name: "A", Type: reflect.TypeFor[string](), Tag: `schema:"required=true"`},
+		{Name: "B", Type: reflect.TypeFor[string](), Tag: `schema:"const"`},
+		{Name: "C", Type: reflect.TypeFor[string](), Tag: `schema:"enum"`},
+		{Name: "D", Type: reflect.TypeFor[float64](), Tag: `schema:"minimum=NaN"`},
+		{Name: "E", Type: reflect.TypeFor[float64](), Tag: `schema:"maximum=Inf"`},
+		{Name: "F", Type: reflect.TypeFor[string](), Tag: `schema:"minLength=-1"`},
+		{Name: "G", Type: reflect.TypeFor[[]string](), Tag: `schema:"minItems=abc"`},
+		{Name: "H", Type: reflect.TypeFor[[]string](), Tag: `schema:"maxItems=-2"`},
+		{Name: "I", Type: reflect.TypeFor[struct{}](), Tag: `schema:"const=x"`},
+		{Name: "J", Type: reflect.TypeFor[string](), Tag: `schema:"unknown=1"`},
+		{Name: "K", Type: nil, Tag: `schema:"const=x"`},
+	}
+	for _, f := range badFields {
+		if _, err := jsonschema.ParseTag(f); err == nil {
+			t.Errorf("ParseTag(%s %q) succeeded, want error", f.Name, f.Tag)
+		}
+	}
+}
+
+func TestReflectTextMarshaler(t *testing.T) {
+	type doc struct {
+		Tok    textToken    `yaml:"tok" schema:"required,enum=alpha|beta"`
+		Opt    *textToken   `yaml:"opt,omitempty"`
+		PtrRec ptrTextToken `yaml:"ptrRec,omitempty"`
+		List   []textToken  `yaml:"list,omitempty" schema:"minItems=1"`
+	}
+	s := mustReflect(t, doc{}, jsonschema.Options{})
+	if len(s.Definitions) != 0 {
+		t.Fatalf("TextMarshaler structs created definitions: %v", s.Definitions)
+	}
+	for _, name := range []string{"tok", "opt", "ptrRec"} {
+		prop := s.Property(name)
+		if prop == nil || !reflect.DeepEqual(prop.Types, []jsonschema.Type{jsonschema.TypeString}) {
+			t.Fatalf("%s schema = %+v, want string", name, prop)
+		}
+	}
+	list := s.Property("list")
+	if list == nil || list.Items == nil || !reflect.DeepEqual(list.Items.Types, []jsonschema.Type{jsonschema.TypeString}) {
+		t.Fatalf("list schema = %+v, want array of string", list)
+	}
+	if err := s.ValidateYAML([]byte("tok: alpha\nopt: beta\nptrRec: ok\nlist: [alpha]\n")); err != nil {
+		t.Fatalf("valid TextMarshaler doc failed: %v", err)
+	}
+	if err := s.ValidateYAML([]byte("tok: gamma\n")); err == nil {
+		t.Fatal("invalid enum on TextMarshaler doc succeeded")
+	}
+	if err := s.ValidateYAML([]byte("tok: {raw: alpha}\n")); err == nil {
+		t.Fatal("object for TextMarshaler field succeeded")
+	}
+}

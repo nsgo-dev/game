@@ -8,13 +8,13 @@ import "github.com/nsgo-dev/game/pkg/datatable"
 
 ## 数据表与类型
 
-行类型是一个结构体。每个字段是一列，列名取 `table` 标签，没有则取 `json` 标签，再没有则取 Go 字段名；标签为 `-` 的字段不参与。字段可以是字符串、布尔、有符号整数、无符号整数、浮点数、`time.Duration`、指向这些类型的指针（缺省或 `null` 时保持 nil）以及它们的切片。
+行类型是一个结构体。每个字段是一列，列名取 `table` 标签，没有则取 `json` 标签，再没有则取 Go 字段名；标签为 `-` 的字段不参与。字段可以是字符串、布尔、有符号整数、无符号整数、浮点数、`time.Duration`、实现 `encoding.TextUnmarshaler` 的自定义类型（在按 Go 类型种类分派之前先调用 `UnmarshalText` 解码，涵盖具名字符串类型与结构体；同时实现 `encoding.TextMarshaler` 即可用 `MarshalYAML`/`SaveYAML` 保存）、指向这些类型的指针（缺省或 `null` 时保持 nil）以及它们的切片。
 
 ```go
 type Enemy struct {
-	ID       string        `table:"id,key"`
+	ID       string        `table:"id,key" schema:"required,minLength=1"`
 	Name     string        `table:"name"`
-	HP       int           `table:"hp"`
+	HP       int           `table:"hp" schema:"minimum=1"`
 	Speed    float64       `table:"speed"`
 	Boss     bool          `table:"boss"`
 	Tags     []string      `table:"tags"`
@@ -62,7 +62,8 @@ YAML 数据表是严格的，拼写错误会在加载时报错，而不是悄悄
 - 行中的键不对应任何列（`datatable.ErrUnknownField`），包括标签为 `-` 的字段；
 - 同一行把同一列设置两次，例如同时写 `hp` 和 `HP`（`datatable.ErrDuplicateField`）；
 - 合并键（`<<: *defaults`）：锚点和别名可以加载，但每一行都要写出自己的列；
-- 字段类型容纳不了的值，例如 `speed: fast` 或给 `int8` 写 300。
+- 字段类型容纳不了的值，例如 `speed: fast`、给 `int8` 写 300，或被 `UnmarshalText` 拒绝的文本；
+- 违反 `schema` 结构体标签约束的单元格或行（`datatable.ErrConstraint`）：包括 `required`、`const=V`、`enum=A|B`、`minimum=N`、`maximum=N`、`exclusiveMinimum=N`、`exclusiveMaximum=N`、`minLength=N`、`minItems=N` 和 `maxItems=N`。这些约束统一由 `jsonschema.ParseTag` 解析，并在 `LoadYAML`、`LoadCSV`、`LoadJSON`、`RowType.ValidateCell` 和 `RowType.ValidateRow` 中强制检查。`required` 要求 YAML 或 JSON 的每一行设置该列，且含数据行的 CSV 表头必须包含该列。
 
 行内的错误是 `*datatable.CellError`，带有文件、从 1 开始的行号、列名和值：
 
@@ -77,7 +78,7 @@ if errors.As(err, &ce) {
 
 ## 保存数据表
 
-`MarshalYAML(rows)` 和 `SaveYAML(path, rows)` 写出同一格式，供编辑器或生成数据的脚本使用。输出是确定的：先写 `version`，再按结构体声明顺序写出每一行的每一列，两空格缩进，列表写在一行内，字符串只在 YAML 需要时加引号，nil 指针写为 `null`，时长写为其 `String` 形式。`SaveYAML` 保存的文件经加载再保存后逐字节不变。nil 列表和空列表都写为 `[]`。非有限浮点数以及加载器无法读取的字段类型（map、结构体、接口）会报错。
+`MarshalYAML(rows)` 和 `SaveYAML(path, rows)` 写出同一格式，供编辑器或生成数据的脚本使用。输出是确定的：先写 `version`，再按结构体声明顺序写出每一行的每一列，两空格缩进，列表写在一行内，字符串只在 YAML 需要时加引号，nil 指针写为 `null`，时长写为其 `String` 形式，实现 `encoding.TextMarshaler` 的值通过 `MarshalText` 写出。`SaveYAML` 保存的文件经加载再保存后逐字节不变。nil 列表和空列表都写为 `[]`。非有限浮点数以及加载器无法读取的字段类型（map、未实现 `TextMarshaler` 的结构体、接口）会报错。
 
 每一列只对应一个字段：如果行类型里有两个字段共用一个列名，例如两个字段都标记为 `hp`，或嵌入结构体的 `name` 与外层结构体自己的 `name`，`LoadYAML` 和 `MarshalYAML` 都会拒绝这个类型，因为两者中只有一个能被写出和读回。请给每个字段各自的标签，或把其中一个标记为 `-`。
 
@@ -93,7 +94,7 @@ if err := datatable.SaveYAML("data/enemies.yaml", enemies); err != nil {
 
 - 每个 `Row` 按有序切片保存 `Cell{Key, Value}`，从而保留每一行自己的键顺序；`Columns()` 按首次出现顺序返回所有行键名的并集，`ColumnKind(col)` 推断 `KindString`、`KindNumber`、`KindBool`、`KindDuration` 或 `KindList`。
 - 未做编辑时 `Marshal` 和 `Save` 返回与输入逐字节完全一致的内容；修改单个标量或内联列表单元格时只改动那一行；在结构变更（`AddRow`、`DeleteRow`、`MoveRow`）后则从保留注释与格式的 YAML AST 确定性地编码。
-- `RowTypeFor[T]()` 与 `Registry`（`RegisterRowType[T](reg, pattern)`）按与 `LoadYAML` 完全相同的规则对无类型单元格、行和文档做 Go 结构体类型校验（`ValidateCell`、`ValidateRow`、`ValidateDocument`、`ParseCellText`），以 `*datatable.CellError` 拒绝未知字段、重复字段和类型转换失败。
+- `RowTypeFor[T]()` 与 `Registry`（`RegisterRowType[T](reg, pattern)`）按与 `LoadYAML` 完全相同的规则对无类型单元格、行和文档做 Go 结构体类型校验（`ValidateCell`、`ValidateRow`、`ValidateDocument`、`ParseCellText`），将 `encoding.TextUnmarshaler` 列归类为 `KindString`，并以 `*datatable.CellError` 拒绝未知字段、重复字段、类型转换失败以及 `schema` 标签约束违规（`datatable.ErrConstraint`）。
 
 注册表也可以直接检查文件。`reg.CheckFS(os.DirFS(projectDir))` 读取注册模式匹配的 `.yaml` 和 `.yml` 文件，按文件系统的遍历顺序返回每个文件的首个问题。每条问题包含相对于所传目录的文件路径、可定位时从 1 开始的行号和列号，以及错误信息。通过 `editorcmd.Options.DataTables` 将注册表传给[项目编辑器命令](editor.md)，即可用 `game check` 运行同样的检查。
 

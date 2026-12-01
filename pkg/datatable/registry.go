@@ -66,6 +66,9 @@ func classifyGoType(t reflect.Type) (kind, elemKind ValueKind, nullable bool, er
 		k, ek, _, err := classifyGoType(t.Elem())
 		return k, ek, true, err
 	}
+	if implementsTextUnmarshaler(t) {
+		return KindString, KindNull, false, nil
+	}
 	if t.Kind() == reflect.Slice {
 		ek, _, _, err := classifyGoType(t.Elem())
 		if err != nil {
@@ -138,7 +141,8 @@ func (rt *RowType) Column(col string) (ColumnSpec, bool) {
 	return ColumnSpec{}, false
 }
 
-// ValidateCell validates a single cell value against rt using LoadYAML's conversion rules.
+// ValidateCell validates a single cell value against rt using LoadYAML's conversion
+// and `schema` tag constraint rules.
 // row is 0-based; CellError reports 1-based Row.
 func (rt *RowType) ValidateCell(filename string, row int, field string, val Value) error {
 	if rt == nil {
@@ -154,11 +158,11 @@ func (rt *RowType) ValidateCell(filename string, row int, field string, val Valu
 			Err:   ErrUnknownField,
 		}
 	}
-	_, err := decodeCell(filename, row, field, val, fb.typ)
+	_, err := decodeCell(filename, row, field, val, fb)
 	return err
 }
 
-func decodeCell(filename string, row int, field string, val Value, typ reflect.Type) (reflect.Value, error) {
+func decodeCell(filename string, row int, field string, val Value, fb fieldBinding) (reflect.Value, error) {
 	node, err := yamlNodeFromCellValue(val)
 	if err != nil {
 		return reflect.Value{}, &CellError{
@@ -169,8 +173,17 @@ func decodeCell(filename string, row int, field string, val Value, typ reflect.T
 			Err:   err,
 		}
 	}
-	fv := reflect.New(typ).Elem()
+	fv := reflect.New(fb.typ).Elem()
 	if err := assignFromYAMLNode(fv, node, 0); err != nil {
+		return reflect.Value{}, &CellError{
+			File:  filename,
+			Row:   row + 1,
+			Field: field,
+			Value: formatYAMLNode(node),
+			Err:   err,
+		}
+	}
+	if err, _ := checkFieldConstraints(fb, fv, formatYAMLNode(node)); err != nil {
 		return reflect.Value{}, &CellError{
 			File:  filename,
 			Row:   row + 1,
@@ -260,12 +273,26 @@ func (rt *RowType) validateRow(filename string, row int, r Row, keys keyIndex) e
 			}
 		}
 		seen[fb.pos] = c.Key
-		value, err := decodeCell(filename, row, c.Key, c.Value, fb.typ)
+		value, err := decodeCell(filename, row, c.Key, c.Value, fb)
 		if err != nil {
 			return err
 		}
 		if keys.field != nil && keys.field.pos == fb.pos {
 			key = value.Interface()
+		}
+	}
+	for _, fb := range rt.plan.fields {
+		if !fb.constraints.Required {
+			continue
+		}
+		if _, ok := seen[fb.pos]; !ok {
+			return &CellError{
+				File:  filename,
+				Row:   row + 1,
+				Field: fb.name,
+				Value: "",
+				Err:   missingRequiredError(fb.name),
+			}
 		}
 	}
 	if keys.field != nil {

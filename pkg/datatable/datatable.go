@@ -21,6 +21,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nsgo-dev/game/pkg/jsonschema"
 	"github.com/nsgo-dev/game/pkg/loaderr"
 	"go.yaml.in/yaml/v3"
 )
@@ -85,10 +86,11 @@ var ErrUnknownField = errors.New("unknown field")
 var ErrDuplicateField = errors.New("duplicate field")
 
 type fieldBinding struct {
-	index []int
-	name  string
-	typ   reflect.Type
-	ref   string
+	index       []int
+	name        string
+	typ         reflect.Type
+	ref         string
+	constraints jsonschema.Tag
 	// pos identifies the struct field, so two keys that resolve to the same field can be detected.
 	pos int
 }
@@ -143,12 +145,17 @@ func collectFields(t reflect.Type, prefix []int, plan *structPlan) error {
 			}
 			continue
 		}
+		constraints, err := jsonschema.ParseTag(f)
+		if err != nil {
+			return fmt.Errorf("datatable: %v field %s: %w", t, f.Name, err)
+		}
 		fb := fieldBinding{
-			index: idx,
-			name:  colName,
-			typ:   f.Type,
-			ref:   options.ref,
-			pos:   plan.n,
+			index:       idx,
+			name:        colName,
+			typ:         f.Type,
+			ref:         options.ref,
+			constraints: constraints,
+			pos:         plan.n,
 		}
 		plan.n++
 		_, exists := plan.exact[colName]
@@ -263,11 +270,13 @@ func LoadCSV[T any](filename string, data []byte) ([]T, error) {
 	}
 
 	bindings := make([]*fieldBinding, len(header))
+	present := make(map[int]bool, len(plan.fields))
 	keyColumn := 0
 	for i, col := range header {
 		if fb, ok := plan.lookup(col); ok {
 			copyFB := fb
 			bindings[i] = &copyFB
+			present[fb.pos] = true
 			if plan.key != nil && fb.pos == plan.key.pos {
 				keyColumn = i
 			}
@@ -323,6 +332,28 @@ func LoadCSV[T any](filename string, data []byte) ([]T, error) {
 					Err:   err,
 				}).located(line, col, "", fixCell(fb.typ))
 			}
+			if err, fix := checkFieldConstraints(*fb, fv, val); err != nil {
+				line, col := r.FieldPos(c)
+				return nil, (&CellError{
+					File:  filename,
+					Row:   rowNum,
+					Field: strings.TrimSpace(header[c]),
+					Value: val,
+					Err:   err,
+				}).located(line, col, "", fix)
+			}
+		}
+		for _, fb := range plan.fields {
+			if fb.constraints.Required && !present[fb.pos] {
+				line, col := r.FieldPos(0)
+				return nil, (&CellError{
+					File:  filename,
+					Row:   rowNum,
+					Field: fb.name,
+					Value: "",
+					Err:   missingRequiredError(fb.name),
+				}).located(line, col, "", fixRequiredCSV(fb.name))
+			}
 		}
 		if err := primaryKeys.add(filename, rowNum, rv); err != nil {
 			line, col := r.FieldPos(keyColumn)
@@ -361,6 +392,7 @@ func LoadJSON[T any](filename string, data []byte) ([]T, error) {
 	}
 
 	rows := make([]T, 0, len(rawRows))
+	seen := make(map[int]bool, len(plan.fields))
 	primaryKeys := newKeyIndex(plan.key)
 	for i, rawRow := range rawRows {
 		rowNum := i + 1
@@ -383,6 +415,7 @@ func LoadJSON[T any](filename string, data []byte) ([]T, error) {
 			}).located(line, col, field, "make each row a JSON object of column names to values")
 		}
 
+		clear(seen)
 		var elem T
 		rv := reflect.ValueOf(&elem).Elem()
 		keys := make([]string, 0, len(obj))
@@ -397,6 +430,7 @@ func LoadJSON[T any](filename string, data []byte) ([]T, error) {
 			if !ok {
 				continue
 			}
+			seen[fb.pos] = true
 			val := obj[k]
 			if plan.key != nil && fb.pos == plan.key.pos {
 				keyColumn = k
@@ -412,6 +446,30 @@ func LoadJSON[T any](filename string, data []byte) ([]T, error) {
 					Value: formatAny(val),
 					Err:   err,
 				}).located(line, col, field, fixCell(fb.typ))
+			}
+			if err, fix := checkFieldConstraints(fb, fv, formatAny(val)); err != nil {
+				field := loaderr.Path(i, k)
+				line, col := loaderr.FindField(data, field)
+				return nil, (&CellError{
+					File:  filename,
+					Row:   rowNum,
+					Field: k,
+					Value: formatAny(val),
+					Err:   err,
+				}).located(line, col, field, fix)
+			}
+		}
+		for _, fb := range plan.fields {
+			if fb.constraints.Required && !seen[fb.pos] {
+				field := loaderr.Path(i)
+				line, col := loaderr.FindField(data, field)
+				return nil, (&CellError{
+					File:  filename,
+					Row:   rowNum,
+					Field: fb.name,
+					Value: "",
+					Err:   missingRequiredError(fb.name),
+				}).located(line, col, field, fixRequired(fb.name))
 			}
 		}
 		if err := primaryKeys.add(filename, rowNum, rv); err != nil {
@@ -455,6 +513,12 @@ func assignFromYAMLNode(fv reflect.Value, n *yaml.Node, depth int) error {
 		}
 		fv.Set(elem)
 		return nil
+	}
+	if implementsTextUnmarshaler(fv.Type()) {
+		if n.Kind != yaml.ScalarNode {
+			return fmt.Errorf("expected scalar for %s, got non-scalar YAML node", fv.Type())
+		}
+		return unmarshalText(fv, n.Value)
 	}
 	if fv.Kind() == reflect.Slice {
 		switch n.Kind {
@@ -522,6 +586,13 @@ func assignFromAny(fv reflect.Value, val any) error {
 		}
 		fv.Set(elem)
 		return nil
+	}
+	if implementsTextUnmarshaler(fv.Type()) {
+		s, ok := val.(string)
+		if !ok {
+			return fmt.Errorf("expected string for %s, got %T", fv.Type(), val)
+		}
+		return unmarshalText(fv, s)
 	}
 	if fv.Kind() == reflect.Slice {
 		switch s := val.(type) {
@@ -622,6 +693,9 @@ func assignFromString(fv reflect.Value, raw string) error {
 		}
 		fv.Set(elem)
 		return nil
+	}
+	if implementsTextUnmarshaler(fv.Type()) {
+		return unmarshalText(fv, raw)
 	}
 	if fv.Kind() == reflect.Slice {
 		return assignSliceFromString(fv, raw)

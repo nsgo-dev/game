@@ -65,11 +65,12 @@ func YAMLField(f reflect.StructField) Field {
 //
 //   - a struct is an object whose properties are its exported fields, named by opts.FieldName, with unknown keys refused unless opts.AllowUnknown; a struct other than the root is written once under definitions and referenced by $ref;
 //   - a pointer is the schema of what it points to;
+//   - a type implementing encoding.TextMarshaler or encoding.TextUnmarshaler is a string;
 //   - a slice or array is an array of its elements' schema;
 //   - a map with string keys is an object whose values all have the map's element schema;
 //   - strings, booleans, integers and floats map to their JSON types, integers and float32 bounded by the range their Go type holds, and an interface accepts any value.
 //
-// A field's `schema` struct tag adds what its Go type cannot say, as comma-separated entries: required, const=V, enum=A|B|C, minimum=N, maximum=N, exclusiveMinimum=N, exclusiveMaximum=N, minLength=N and minItems=N, where const and enum values are read as the field's type. Channels, functions, complex numbers and maps with keys other than strings are refused.
+// A field's `schema` struct tag adds what its Go type cannot say, as comma-separated entries parsed by ParseTag: required, const=V, enum=A|B|C, minimum=N, maximum=N, exclusiveMinimum=N, exclusiveMaximum=N, minLength=N, minItems=N and maxItems=N, where const and enum values are read as the field's type. Channels, functions, complex numbers and maps with keys other than strings are refused.
 func Reflect(t reflect.Type, opts Options) (*Schema, error) {
 	if t == nil {
 		return nil, fmt.Errorf("jsonschema: nil type")
@@ -80,7 +81,7 @@ func Reflect(t reflect.Type, opts Options) (*Schema, error) {
 	r := &reflector{opts: opts, root: deref(t), defs: map[string]*Schema{}, names: map[string]reflect.Type{}}
 	var root *Schema
 	var err error
-	if r.root.Kind() == reflect.Struct && r.override(r.root) == nil {
+	if r.root.Kind() == reflect.Struct && r.override(r.root) == nil && !isTextType(r.root) {
 		root, err = r.structSchema(r.root)
 	} else {
 		root, err = r.schema(t)
@@ -108,13 +109,32 @@ type reflector struct {
 }
 
 func deref(t reflect.Type) reflect.Type {
-	for t.Kind() == reflect.Pointer {
+	for t != nil && t.Kind() == reflect.Pointer {
 		t = t.Elem()
 	}
 	return t
 }
 
-var textMarshalerType = reflect.TypeFor[encoding.TextMarshaler]()
+var (
+	textMarshalerType   = reflect.TypeFor[encoding.TextMarshaler]()
+	textUnmarshalerType = reflect.TypeFor[encoding.TextUnmarshaler]()
+)
+
+func isTextType(t reflect.Type) bool {
+	if t == nil {
+		return false
+	}
+	if t.Implements(textMarshalerType) || t.Implements(textUnmarshalerType) {
+		return true
+	}
+	if t.Kind() != reflect.Pointer {
+		pt := reflect.PointerTo(t)
+		if pt.Implements(textMarshalerType) || pt.Implements(textUnmarshalerType) {
+			return true
+		}
+	}
+	return false
+}
 
 func (r *reflector) override(t reflect.Type) *Schema {
 	s, ok := r.opts.Types[t]
@@ -128,9 +148,13 @@ func (r *reflector) schema(t reflect.Type) (*Schema, error) {
 	if s := r.override(t); s != nil {
 		return s, nil
 	}
-	switch t.Kind() {
-	case reflect.Pointer:
+	if t.Kind() == reflect.Pointer {
 		return r.schema(t.Elem())
+	}
+	if isTextType(t) {
+		return &Schema{Types: []Type{TypeString}}, nil
+	}
+	switch t.Kind() {
 	case reflect.Bool:
 		return &Schema{Types: []Type{TypeBoolean}}, nil
 	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64,
@@ -285,78 +309,164 @@ func (r *reflector) addFields(s *Schema, t reflect.Type, seen map[string]bool) e
 	return nil
 }
 
-// applyTag adds the constraints of f's `schema` tag to s and reports whether the tag marks f required.
-func applyTag(s *Schema, f reflect.StructField) (required bool, err error) {
-	tag, ok := f.Tag.Lookup("schema")
-	if !ok || tag == "" {
-		return false, nil
+// Tag holds the constraints parsed from a struct field's `schema` tag.
+type Tag struct {
+	// Required reports whether the tag marks the field required.
+	Required bool
+	// Const, when non-nil, is the only allowed value, parsed as the field's type.
+	Const any
+	// Enum, when non-empty, lists the allowed values, parsed as the field's type.
+	Enum []any
+	// Minimum and Maximum bound a number inclusively.
+	Minimum, Maximum *float64
+	// ExclusiveMinimum and ExclusiveMaximum bound a number exclusively.
+	ExclusiveMinimum, ExclusiveMaximum *float64
+	// MinLength is the fewest characters (Unicode code points) a string may have.
+	MinLength *int
+	// MinItems is the fewest elements an array or slice may have.
+	MinItems *int
+	// MaxItems is the most elements an array or slice may have.
+	MaxItems *int
+}
+
+// ParseTag parses the constraints in f's `schema` struct tag:
+// required, const=V, enum=A|B|C, minimum=N, maximum=N, exclusiveMinimum=N,
+// exclusiveMaximum=N, minLength=N, minItems=N and maxItems=N.
+// Const and enum values are parsed as f's dereferenced type (or as strings for
+// types implementing encoding.TextMarshaler or encoding.TextUnmarshaler).
+// A field with no `schema` tag returns the zero Tag and a nil error.
+func ParseTag(f reflect.StructField) (Tag, error) {
+	raw, ok := f.Tag.Lookup("schema")
+	if !ok || raw == "" {
+		return Tag{}, nil
 	}
 	base := deref(f.Type)
-	bounded := false
-	for entry := range strings.SplitSeq(tag, ",") {
+	var out Tag
+	for entry := range strings.SplitSeq(raw, ",") {
 		key, value, hasValue := strings.Cut(strings.TrimSpace(entry), "=")
 		switch key {
 		case "required":
 			if hasValue {
-				return false, fmt.Errorf("schema tag %q takes no value", key)
+				return Tag{}, fmt.Errorf("schema tag %q takes no value", key)
 			}
-			required = true
+			out.Required = true
 		case "const":
+			if !hasValue {
+				return Tag{}, fmt.Errorf("schema tag %q requires a value", key)
+			}
 			v, err := parseTagValue(base, value)
 			if err != nil {
-				return false, fmt.Errorf("schema tag const: %w", err)
+				return Tag{}, fmt.Errorf("schema tag const: %w", err)
 			}
-			s.Const = v
+			out.Const = v
 		case "enum":
+			if !hasValue {
+				return Tag{}, fmt.Errorf("schema tag %q requires a value", key)
+			}
 			for item := range strings.SplitSeq(value, "|") {
 				v, err := parseTagValue(base, item)
 				if err != nil {
-					return false, fmt.Errorf("schema tag enum: %w", err)
+					return Tag{}, fmt.Errorf("schema tag enum: %w", err)
 				}
-				s.Enum = append(s.Enum, v)
+				out.Enum = append(out.Enum, v)
 			}
 		case "minimum", "maximum", "exclusiveMinimum", "exclusiveMaximum":
+			if !hasValue {
+				return Tag{}, fmt.Errorf("schema tag %q requires a value", key)
+			}
 			n, err := strconv.ParseFloat(value, 64)
 			if err != nil {
-				return false, fmt.Errorf("schema tag %s: %w", key, err)
+				return Tag{}, fmt.Errorf("schema tag %s: %w", key, err)
 			}
-			bounded = true
+			if math.IsNaN(n) || math.IsInf(n, 0) {
+				return Tag{}, fmt.Errorf("schema tag %s=%q must be a finite number", key, value)
+			}
 			switch key {
 			case "minimum":
-				s.Minimum = &n
+				out.Minimum = &n
 			case "maximum":
-				s.Maximum = &n
+				out.Maximum = &n
 			case "exclusiveMinimum":
-				s.ExclusiveMinimum = &n
+				out.ExclusiveMinimum = &n
 			default:
-				s.ExclusiveMaximum = &n
+				out.ExclusiveMaximum = &n
 			}
 		case "minLength", "minItems", "maxItems":
+			if !hasValue {
+				return Tag{}, fmt.Errorf("schema tag %q requires a value", key)
+			}
 			n, err := strconv.Atoi(value)
 			if err != nil || n < 0 {
-				return false, fmt.Errorf("schema tag %s=%q is not a non-negative integer", key, value)
+				return Tag{}, fmt.Errorf("schema tag %s=%q is not a non-negative integer", key, value)
 			}
 			switch key {
 			case "minLength":
-				s.MinLength = &n
+				out.MinLength = &n
 			case "minItems":
-				s.MinItems = &n
+				out.MinItems = &n
 			default:
-				s.MaxItems = &n
+				out.MaxItems = &n
 			}
 		default:
-			return false, fmt.Errorf("unknown schema tag entry %q", entry)
+			return Tag{}, fmt.Errorf("unknown schema tag entry %q", entry)
 		}
+	}
+	return out, nil
+}
+
+// applyTag adds the constraints of f's `schema` tag to s and reports whether the tag marks f required.
+func applyTag(s *Schema, f reflect.StructField) (required bool, err error) {
+	tag, err := ParseTag(f)
+	if err != nil {
+		return false, err
+	}
+	if tag.Const != nil {
+		s.Const = tag.Const
+	}
+	if len(tag.Enum) > 0 {
+		s.Enum = append(s.Enum, tag.Enum...)
+	}
+	bounded := false
+	if tag.Minimum != nil {
+		s.Minimum = tag.Minimum
+		bounded = true
+	}
+	if tag.Maximum != nil {
+		s.Maximum = tag.Maximum
+		bounded = true
+	}
+	if tag.ExclusiveMinimum != nil {
+		s.ExclusiveMinimum = tag.ExclusiveMinimum
+		bounded = true
+	}
+	if tag.ExclusiveMaximum != nil {
+		s.ExclusiveMaximum = tag.ExclusiveMaximum
+		bounded = true
+	}
+	if tag.MinLength != nil {
+		s.MinLength = tag.MinLength
+	}
+	if tag.MinItems != nil {
+		s.MinItems = tag.MinItems
+	}
+	if tag.MaxItems != nil {
+		s.MaxItems = tag.MaxItems
 	}
 	if (s.Const != nil || len(s.Enum) > 0) && !bounded {
 		// The allowed values already lie within the Go type's range, so its bounds would only repeat them.
 		s.Minimum, s.Maximum = nil, nil
 	}
-	return required, nil
+	return tag.Required, nil
 }
 
 // parseTagValue reads a const or enum value from a schema tag as a value of type t.
 func parseTagValue(t reflect.Type, raw string) (any, error) {
+	if t == nil {
+		return nil, fmt.Errorf("nil field type takes no const or enum value")
+	}
+	if isTextType(t) {
+		return raw, nil
+	}
 	switch t.Kind() {
 	case reflect.String:
 		return raw, nil
