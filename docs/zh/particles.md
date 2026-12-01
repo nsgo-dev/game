@@ -223,7 +223,81 @@ params:
 - 参数的 `type` 是 `float`、`int`、`color` 或 `vec2`，默认值写在与类型同名的键下：数字、整数、带引号的 `"#rrggbb"` 或 `"#rrggbbaa"` 颜色，或两个数字组成的列表。写在其他类型键下的值、缺少的值以及非有限值都会被拒绝。
 - `Effect.SetParam(name, value)` 把已声明的参数设为 `float64` 或 `float32`、`int`、`core.Color` 或 `[2]float32`，对未声明的名称或类型不符的值返回错误，且不改动该参数。`Effect.Validate` 报告 `MarshalEffectYAML` 会拒绝的问题。
 
-目前效果文件只是一种格式加上它的参数值：还没有东西播放 `Effect`，`UnmarshalEffectYAML` 不会加载以文件引用的发射器，发射器配置中的字段也还不能绑定到参数。带延迟、时长和 `minQuality` 的播放、参数绑定、粒子事件和剔除在 [#1730](https://github.com/nsgo-dev/game/issues/1730) 中跟踪。
+### 播放效果
+
+`particles.NewEffectPlayer` 根据效果的内联配置和 `file` 发射器构建活动发射器，后者通过 `particles.EffectFiles`（`Particle2D` 读取发射器文件、`Particle3D` 读取 3D 发射器文件）加载。`Play(x, y)` 在某个世界位置启动，`SetTransform` 移动和旋转它，`Update` 在游戏的固定步中步进它，`Draw` 把它的 2D 发射器画进 `core.Drawing`。每个发射器在自己的 `delay` 时刻开始；在 `delay + duration` 到达时停止发射（`duration` 为零时一直发射到调用 `Stop`），停止发射后存活粒子继续老化。`SetQuality(level)` 用 `quality.Level` 与每个发射器的 `minQuality` 比较；播放器默认是 `High`，因此所有发射器都会播放，直到游戏另行设置。
+
+`Effect.SetParam`（以及用于 YAML 解码得到的数字、带引号颜色或列表的 `SetParamValue`）修改参数，播放器在下一个 `Update` 应用修改。内联配置中的任何数值或颜色字段都可以写成 `{param: name}` 或 `{param: name, scale: k}`，包括发射器的 `offsetX`、`offsetY`（3D 中还有 `offsetZ`）以及曲线、爆发、碰撞和拖尾设置里的字段：
+
+```yaml
+version: 1
+emitters:
+  - config:
+      rate: {param: rate, scale: 0.5}
+      speedMin: {param: speed}
+      colorCurve:
+        - t: 0
+          color: {param: tint}
+    offsetX: {param: offset}
+params:
+  rate:
+    type: float
+    float: 90
+  speed:
+    type: float
+    float: 40
+  tint:
+    type: color
+    color: "#ff8800ff"
+  offset:
+    type: float
+    float: 6
+```
+
+绑定参数的参数类型必须与字段类型一致：数值字段用 `float` 参数，`maxParticles` 这类整数字段用 `int` 参数，颜色字段用 `color` 参数。float 或 int 绑定可以带 `scale` 乘到值上，int 结果四舍五入。绑定到未声明的参数或类型不符的字段会在加载文件时被拒绝，因此 `game check` 会报告它。
+
+### 粒子事件
+
+发射器可以把粒子的死亡和碰撞报告给游戏。按发射器开启并限制每秒数量：
+
+```yaml
+emitters:
+  - config:
+      # ...
+      collision:
+        enabled: true
+        mode: kill
+    events:
+      death: true
+      collision: true
+      maxPerSecond: 30
+```
+
+随后 `EffectPlayer.OnEvent(func(particles.Event))` 收到每个允许的事件，带有 `Kind`（`EventDeath` 或 `EventCollision`）、发射器在 `Emitters` 中的下标（`Emitter`）、世界位置 `X`、`Y` 和速度 `VX`、`VY`。`maxPerSecond` 按发射器在一秒窗口内计数；为零表示报告每个事件。`mode: kill` 下的碰撞会同时报告碰撞和死亡，因为两件事都发生了。
+
+### 剔除
+
+`EffectPlayer.SetCull(particles.EffectCull{View: cam.VisibleBounds(), Viewer: core.Point{X: cam.X, Y: cam.Y}, MaxDistance: 600})` 按相机的世界矩形、与观察点的距离或两者同时剔除效果。被剔除的播放器不步进，所以粒子和已用时间都会冻结，重新可见时从停下的位置继续；`Culled` 报告当前判定，`Draw` 也会跳过被剔除的效果。
+
+### 3D 发射器与场景
+
+效果文件在第二个列表 `emitters3d` 中存放 3D 发射器，键与 2D 相同：`file` 指定 3D 发射器定义，`config` 是不带 `version` 的内联 3D 发射器定义，`offsetX`、`offsetY`、`offsetZ`、`delay`、`duration` 和 `minQuality` 的行为与 2D 一致。播放器会步进它们，并通过 `Emitters3D` 提供给游戏做深度排序、打包和用 `GPUParticles3D` 绘制；3D 发射器不报告粒子事件。
+
+场景对象可以播放整个效果，并按对象设置参数：
+
+```yaml
+- id: blast
+  x: 120
+  y: 80
+  particles:
+    effect: fx/explosion.effect.yaml
+    atlas: fx
+    params:
+      tint: "#ff8800ff"
+      rate: 120
+```
+
+`sceneformat.Build` 为该对象构建 `EffectPlayer`，按名称顺序应用参数，在对象的世界位置启动它，`BuiltScene.Update` 步进它，`BuiltScene.Draw` 按 Z 顺序绘制它。`on_screen` 组件的 `particles` 暂停项会暂停整个效果。`BuiltScene.SetParticleQuality(level)` 把游戏的画质等级传给每个已构建的播放器，`BuiltObject.Sync` 让效果跟随移动对象的变换。`game check` 会报告无法解析的效果文件、缺失的以文件引用的发射器、场景设置而效果未声明的参数，以及缺少帧的图集。
 
 ## 性能
 

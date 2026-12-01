@@ -268,6 +268,25 @@ YAML 场景还可以设置 `ambientColor`，并在对象上附加内置的 `ligh
 
 YAML 场景可以在对象上直接声明可行走或障碍物 `navregion2d` 多边形，并可选扣除瓦片地图的实心碰撞几何（`subtractTileCollision: true`）。`sceneformat.Build` 会通过 [`game/pathfind/navbake`](navbake.md) 将其烘焙为 `BuiltScene.NavBake2D`（`*navbake.Mesh`）与 `BuiltScene.NavMesh2D`（`*pathfind.NavMesh`），从而使编辑器的 2D 导航网格叠加层和 **Test Path** 工具得到与游戏完全一致的寻路结果（[`game/editor`](editor.md#内置-2d-导航区域组件888)）。
 
+## 场景文件中的粒子效果
+
+对象的 `particles` 块恰好指定 `file`（版本化的粒子发射器文件）与 `effect`（版本化的[粒子效果文件](particles.md#效果文件)，用各自的延迟、时长和画质等级一起播放多个发射器）之一。可选的 `atlas` 解析每个发射器的帧名，`params` 按对象设置效果声明的参数：
+
+```yaml
+objects:
+  - id: blast
+    x: 120
+    y: 80
+    particles:
+      effect: fx/explosion.effect.yaml
+      atlas: fx
+      params:
+        tint: "#ff8800ff"
+        rate: 120
+```
+
+`sceneformat.Build` 在 `BuiltObject.Effect` 上构建活动的 `particles.EffectPlayer`，按名称顺序应用参数，并在对象的世界位置启动；`BuiltScene.Update` 步进它，`BuiltScene.Draw` 按 Z 顺序绘制它，`BuiltObject.Sync` 跟随移动的对象。`BuiltScene.SetParticleQuality` 把游戏当前的画质等级传给每个已构建的播放器，由每个发射器的 `minQuality` 决定是否播放。场景设置了效果未声明的参数、缺失的以文件引用的发射器，以及图集缺少帧，都会被 `game check` 报告。
+
 ## 场景文件中的在屏通知器
 
 对象的内置 `on_screen` 组件会以相机视野为参照，监视对象局部空间中的一个矩形，并在它进入或离开画面时发出通知：

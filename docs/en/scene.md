@@ -268,6 +268,25 @@ YAML scenes can also set `ambientColor` and attach built-in `light2d` and `occlu
 
 YAML scenes can declare walkable and obstacle `navregion2d` polygons directly on objects, optionally subtracting solid tilemap collision geometry (`subtractTileCollision: true`). `sceneformat.Build` bakes them via [`game/pathfind/navbake`](navbake.md) into `BuiltScene.NavBake2D` (`*navbake.Mesh`) and `BuiltScene.NavMesh2D` (`*pathfind.NavMesh`), so the editor's 2D NavMesh overlay and **Test Path** tool produce the exact same path as the game ([`game/editor`](editor.md#built-in-2d-navigation-region-components-888)).
 
+## Particle effects in scene files
+
+An object's `particles` block names exactly one of `file`, a versioned particle emitter file, and `effect`, a versioned [particle effect file](particles.md#effect-files) that plays several emitters with their delays, durations and quality levels. An optional `atlas` resolves the frame names of every emitter, and `params` sets an effect's declared parameters for that object:
+
+```yaml
+objects:
+  - id: blast
+    x: 120
+    y: 80
+    particles:
+      effect: fx/explosion.effect.yaml
+      atlas: fx
+      params:
+        tint: "#ff8800ff"
+        rate: 120
+```
+
+`sceneformat.Build` builds a live `particles.EffectPlayer` on `BuiltObject.Effect`, applies the parameters in name order, and starts it at the object's world position; `BuiltScene.Update` steps it and `BuiltScene.Draw` draws it in Z order, and `BuiltObject.Sync` follows a moved object. `BuiltScene.SetParticleQuality` passes the game's current quality level to every built player, so each emitter's `minQuality` decides whether it plays. A parameter a scene sets that the effect does not declare, a missing file-backed emitter, and an atlas missing a frame are all problems `game check` reports.
+
 ## On-screen notifiers in scene files
 
 An object's built-in `on_screen` component watches a rectangle in the object's local space against the camera views and reports when it enters or leaves the screen:
