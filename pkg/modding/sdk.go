@@ -41,7 +41,7 @@ func RenderGameAPIDTS(s Surface) string {
 	}
 
 	var b strings.Builder
-	gameTitle := strings.TrimSpace(s.Game)
+	gameTitle := sanitizeTSDoc(s.Game)
 	if gameTitle == "" {
 		gameTitle = "NSGo Game"
 	}
@@ -440,23 +440,28 @@ func WriteSDK(dir string, s Surface) error {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return err
 	}
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return err
+	}
+	defer root.Close()
 
 	// 1. modkit.yaml
 	kitYAML, err := EncodeSurface(s)
 	if err != nil {
 		return err
 	}
-	if err := os.WriteFile(filepath.Join(dir, KitManifestFile), kitYAML, 0o644); err != nil {
+	if err := root.WriteFile(KitManifestFile, kitYAML, 0o644); err != nil {
 		return err
 	}
 
 	// 2. game.d.ts (+ host module .d.ts files if HostModules are provided)
 	dts := RenderGameAPIDTS(s)
-	if err := os.WriteFile(filepath.Join(dir, "game.d.ts"), []byte(dts), 0o644); err != nil {
+	if err := root.WriteFile("game.d.ts", []byte(dts), 0o644); err != nil {
 		return err
 	}
 	if len(s.HostModules) > 0 {
-		if err := writeHostModuleDTS(dir, s.HostCapabilities, s.HostModules); err != nil {
+		if err := writeHostModuleDTS(root, s.HostCapabilities, s.HostModules); err != nil {
 			return err
 		}
 	}
@@ -466,13 +471,12 @@ func WriteSDK(dir string, s Surface) error {
 	if err != nil {
 		return err
 	}
-	if err := os.WriteFile(filepath.Join(dir, ModSchemaFile), schemaBytes, 0o644); err != nil {
+	if err := root.WriteFile(ModSchemaFile, schemaBytes, 0o644); err != nil {
 		return err
 	}
 
 	// 4. sample-mod/
-	sampleDir := filepath.Join(dir, "sample-mod")
-	if err := os.MkdirAll(sampleDir, 0o755); err != nil {
+	if err := root.MkdirAll("sample-mod", 0o755); err != nil {
 		return err
 	}
 	sampleManifest, sampleCode, sampleTest := buildSampleMod(s)
@@ -480,25 +484,29 @@ func WriteSDK(dir string, s Surface) error {
 	if err != nil {
 		return err
 	}
-	if err := os.WriteFile(filepath.Join(sampleDir, ManifestFile), manifestBytes, 0o644); err != nil {
+	if err := root.WriteFile(path.Join("sample-mod", ManifestFile), manifestBytes, 0o644); err != nil {
 		return err
 	}
-	if err := os.WriteFile(filepath.Join(sampleDir, sampleManifest.Entry), []byte(sampleCode), 0o644); err != nil {
+	entryRel := path.Clean(sampleManifest.Entry)
+	if !fs.ValidPath(entryRel) {
+		return fmt.Errorf("%w: invalid sample entry %q", ErrUnsafePath, sampleManifest.Entry)
+	}
+	if err := root.WriteFile(path.Join("sample-mod", entryRel), []byte(sampleCode), 0o644); err != nil {
 		return err
 	}
-	if err := os.WriteFile(filepath.Join(sampleDir, "mod.test.yaml"), []byte(sampleTest), 0o644); err != nil {
+	if err := root.WriteFile(path.Join("sample-mod", "mod.test.yaml"), []byte(sampleTest), 0o644); err != nil {
 		return err
 	}
 
 	// 5. README.md
 	readme := renderSDKReadme(s, sampleManifest)
-	if err := os.WriteFile(filepath.Join(dir, "README.md"), []byte(readme), 0o644); err != nil {
+	if err := root.WriteFile("README.md", []byte(readme), 0o644); err != nil {
 		return err
 	}
 	return nil
 }
 
-func writeHostModuleDTS(dir string, hostCaps []HostCapability, hostMods []ModModule) error {
+func writeHostModuleDTS(root *os.Root, hostCaps []HostCapability, hostMods []ModModule) error {
 	_, _, modules, moduleOrder, err := validateHostConfig(ManagerOptions{
 		Capabilities: hostCaps,
 		Modules:      hostMods,
@@ -532,11 +540,16 @@ func writeHostModuleDTS(dir string, hostCaps []HostCapability, hostMods []ModMod
 		} else if len(hm.capabilities) > 0 {
 			fmt.Fprintf(&header, "// Requires one of capabilities: %s\n", strings.Join(hm.capabilities, ", "))
 		}
-		dst := filepath.Join(dir, filepath.FromSlash(name)+".d.ts")
-		if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
-			return err
+		dstRel := path.Clean(name) + ".d.ts"
+		if !fs.ValidPath(dstRel) {
+			return fmt.Errorf("%w: invalid host module declaration path %q", ErrUnsafePath, dstRel)
 		}
-		if err := os.WriteFile(dst, []byte(header.String()+strings.TrimLeft(content, "\n")), 0o644); err != nil {
+		if parent := path.Dir(dstRel); parent != "." && parent != "" {
+			if err := root.MkdirAll(parent, 0o755); err != nil {
+				return err
+			}
+		}
+		if err := root.WriteFile(dstRel, []byte(header.String()+strings.TrimLeft(content, "\n")), 0o644); err != nil {
 			return err
 		}
 	}
@@ -584,7 +597,7 @@ func buildSampleMod(s Surface) (ModManifest, string, string) {
 	allowed := s.AllowedCapabilities()
 	var code strings.Builder
 	var test strings.Builder
-	fmt.Fprintf(&test, "version: 1\nname: %s\nmod: .\nkit: ../modkit.yaml\ncases:\n  - name: ticks cleanly\n    steps:\n      - step:\n          count: 5\n          dt: 1\n", m.Name)
+	fmt.Fprintf(&test, "version: 1\nname: %q\nmod: .\nkit: ../modkit.yaml\ncases:\n  - name: ticks cleanly\n    steps:\n      - step:\n          count: 5\n          dt: 1\n", m.Name)
 
 	if len(s.Prefabs) > 0 && allowed.Has(CapSpawnEntity) {
 		m.Capabilities |= CapSpawnEntity
@@ -596,10 +609,10 @@ func buildSampleMod(s Surface) (ModManifest, string, string) {
 		code.WriteString("  if (elapsed >= 5) {\n")
 		code.WriteString("    elapsed = 0;\n")
 		fmt.Fprintf(&code, "    spawn(%q, 64, 64);\n", pf)
-		fmt.Fprintf(&code, "    log(\"Spawned %s\");\n", pf)
+		fmt.Fprintf(&code, "    log(%q);\n", "Spawned "+pf)
 		code.WriteString("  }\n")
 		code.WriteString("});\n")
-		fmt.Fprintf(&test, "    expect:\n      spawns:\n        - prefab: %s\n          x: 64\n          \"y\": 64\n      logs:\n        - contains: \"Spawned %s\"\n", pf, pf)
+		fmt.Fprintf(&test, "    expect:\n      spawns:\n        - prefab: %q\n          x: 64\n          \"y\": 64\n      logs:\n        - contains: %q\n", pf, "Spawned "+pf)
 	} else {
 		code.WriteString("import { onStep, log } from \"game\";\n\n")
 		code.WriteString("let elapsed = 0;\n")
@@ -618,7 +631,7 @@ func buildSampleMod(s Surface) (ModManifest, string, string) {
 
 func defaultSampleTestYAML(name string, s Surface) string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "version: 1\nname: %s\nmod: .\nkit: ../modkit.yaml\ncases:\n  - name: loads and steps without errors\n    steps:\n      - step:\n          count: 1\n          dt: 0.0166667\n    expect:\n      failed: false\n", name)
+	fmt.Fprintf(&b, "version: 1\nname: %q\nmod: .\nkit: ../modkit.yaml\ncases:\n  - name: loads and steps without errors\n    steps:\n      - step:\n          count: 1\n          dt: 0.0166667\n    expect:\n      failed: false\n", name)
 	return b.String()
 }
 
@@ -842,7 +855,6 @@ var (
 	reSpawnLiteral  = regexp.MustCompile(`\bspawn\(\s*["']([^"']+)["']`)
 	reSoundLiteral  = regexp.MustCompile(`\bplaySound\(\s*["']([^"']+)["']`)
 	reSetStateLit   = regexp.MustCompile(`\bsetState\(\s*["']([^"']+)["']`)
-	reGetStateLit   = regexp.MustCompile(`\bgetState\(\s*["']([^"']+)["']`)
 	reMountPanelLit = regexp.MustCompile(`\bmountPanel\([^,]+,[^,]+,\s*["']([^"']+)["']`)
 )
 
@@ -884,9 +896,14 @@ func CheckModDir(dir string, opts CheckOptions) (*CheckReport, error) {
 		return report, nil
 	}
 
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return nil, err
+	}
+	defer root.Close()
+
 	// 2. Read and strictly parse mod.yaml.
-	manifestPath := filepath.Join(dir, ManifestFile)
-	data, err := os.ReadFile(manifestPath)
+	data, err := root.ReadFile(ManifestFile)
 	if err != nil {
 		report.Diagnostics = append(report.Diagnostics, CheckDiagnostic{
 			Severity: CheckError,
@@ -908,7 +925,7 @@ func CheckModDir(dir string, opts CheckOptions) (*CheckReport, error) {
 	report.Manifest = manifest
 
 	// 3. Verify entry and contributes files exist inside dir.
-	if err := validateModFiles(os.DirFS(dir), manifest, ManifestFile, data); err != nil {
+	if err := validateModFiles(root.FS(), manifest, ManifestFile, data); err != nil {
 		report.Diagnostics = append(report.Diagnostics, CheckDiagnostic{
 			Severity: CheckError,
 			File:     ManifestFile,
@@ -983,19 +1000,21 @@ func CheckModDir(dir string, opts CheckOptions) (*CheckReport, error) {
 	// 7. Compile TSX/TS entry with NSGo's bundler + inspect imports and capability usage.
 	if manifest.Entry != "" {
 		entry := path.Clean(manifest.Entry)
-		if _, statErr := os.Stat(filepath.Join(dir, filepath.FromSlash(entry))); statErr == nil {
-			bundled, compileErr := bundler.Compile(os.DirFS(dir), entry)
-			if compileErr != nil {
-				report.Diagnostics = append(report.Diagnostics, CheckDiagnostic{
-					Severity: CheckError,
-					File:     entry,
-					Message:  fmt.Sprintf("TSX/TS compile error: %v", compileErr),
-					Fix:      "fix the TypeScript/JSX syntax or import error reported above",
-				})
-			} else {
-				checkBundledImports(entry, bundled, manifest, opts.Surface, surfaceModules, report)
+		if fs.ValidPath(entry) {
+			if _, statErr := root.Stat(entry); statErr == nil {
+				bundled, compileErr := bundler.Compile(root.FS(), entry)
+				if compileErr != nil {
+					report.Diagnostics = append(report.Diagnostics, CheckDiagnostic{
+						Severity: CheckError,
+						File:     entry,
+						Message:  fmt.Sprintf("TSX/TS compile error: %v", compileErr),
+						Fix:      "fix the TypeScript/JSX syntax or import error reported above",
+					})
+				} else {
+					checkBundledImports(entry, bundled, manifest, opts.Surface, surfaceModules, report)
+				}
+				checkSourceSurfaceUsage(root, dir, manifest, opts.Surface, report)
 			}
-			checkSourceSurfaceUsage(dir, entry, manifest, opts.Surface, report)
 		}
 	}
 
@@ -1128,7 +1147,7 @@ func checkBundledImports(entry, bundled string, manifest ModManifest, surface *S
 	}
 }
 
-func checkSourceSurfaceUsage(dir, entry string, manifest ModManifest, surface *Surface, report *CheckReport) {
+func checkSourceSurfaceUsage(root *os.Root, dir string, manifest ModManifest, surface *Surface, report *CheckReport) {
 	// Inspect every TS/TSX/JS/JSX/MJS file in the mod directory.
 	var files []string
 	_ = filepath.WalkDir(dir, func(p string, d fs.DirEntry, walkErr error) error {
@@ -1146,7 +1165,10 @@ func checkSourceSurfaceUsage(dir, entry string, manifest ModManifest, surface *S
 		case ".tsx", ".ts", ".jsx", ".js", ".mjs":
 			rel, err := filepath.Rel(dir, p)
 			if err == nil {
-				files = append(files, filepath.ToSlash(rel))
+				rel = filepath.ToSlash(rel)
+				if fs.ValidPath(rel) {
+					files = append(files, rel)
+				}
 			}
 		}
 		return nil
@@ -1174,7 +1196,7 @@ func checkSourceSurfaceUsage(dir, entry string, manifest ModManifest, surface *S
 
 	reportedMissingCap := map[string]bool{}
 	for _, rel := range files {
-		raw, err := os.ReadFile(filepath.Join(dir, filepath.FromSlash(rel)))
+		raw, err := root.ReadFile(rel)
 		if err != nil {
 			continue
 		}
@@ -1267,10 +1289,8 @@ func checkSourceSurfaceUsage(dir, entry string, manifest ModManifest, surface *S
 					})
 				}
 			}
-			_ = reGetStateLit
 		}
 	}
-	_ = entry
 }
 
 // stripJSComments removes // and /* */ comments while preserving string literals

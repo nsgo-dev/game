@@ -27,6 +27,14 @@ func PackDir(src, dst string) error {
 	if relDst, err := filepath.Rel(absSrc, absDst); err == nil && relDst != ".." && !strings.HasPrefix(relDst, ".."+string(filepath.Separator)) {
 		return fmt.Errorf("%w: output archive %q cannot be inside mod directory %q", ErrUnsafePath, dst, src)
 	}
+	if realSrc, err := filepath.EvalSymlinks(absSrc); err == nil {
+		if realParent, err := filepath.EvalSymlinks(filepath.Dir(absDst)); err == nil {
+			realDst := filepath.Join(realParent, filepath.Base(absDst))
+			if relDst, err := filepath.Rel(realSrc, realDst); err == nil && relDst != ".." && !strings.HasPrefix(relDst, ".."+string(filepath.Separator)) {
+				return fmt.Errorf("%w: output archive %q cannot be inside mod directory %q", ErrUnsafePath, dst, src)
+			}
+		}
+	}
 
 	root, err := os.OpenRoot(absSrc)
 	if err != nil {
@@ -60,7 +68,7 @@ func PackDir(src, dst string) error {
 			}
 			return nil
 		}
-		if !d.Type().IsRegular() {
+		if !d.Type().IsRegular() || strings.HasPrefix(d.Name(), ".") {
 			return nil
 		}
 		rel, e := filepath.Rel(absSrc, p)

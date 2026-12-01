@@ -12,6 +12,7 @@ import (
 	"io/fs"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
 	"runtime"
 	"slices"
@@ -352,14 +353,14 @@ func runModNew(a *app, f modFlags, args []string) error {
 	}
 
 	if !f.contentOnly {
-		code := "import { onStep, log } from \"game\";\n\nlet elapsed = 0;\nonStep((dt) => {\n  elapsed += dt;\n  if (elapsed >= 5) {\n    elapsed = 0;\n    log(\"" + name + " tick\");\n  }\n});\n"
+		code := fmt.Sprintf("import { onStep, log } from \"game\";\n\nlet elapsed = 0;\nonStep((dt) => {\n  elapsed += dt;\n  if (elapsed >= 5) {\n    elapsed = 0;\n    log(%q);\n  }\n});\n", name+" tick")
 		if err := os.WriteFile(filepath.Join(modDir, "mod.tsx"), []byte(code), 0o644); err != nil {
 			return err
 		}
 		var testBuf strings.Builder
-		fmt.Fprintf(&testBuf, "version: 1\nname: %s\nmod: .\n", name)
+		fmt.Fprintf(&testBuf, "version: 1\nname: %q\nmod: .\n", name)
 		if surface != nil && surface.GameVersion != "" {
-			fmt.Fprintf(&testBuf, "gameVersion: %s\n", surface.GameVersion)
+			fmt.Fprintf(&testBuf, "gameVersion: %q\n", surface.GameVersion)
 		}
 		fmt.Fprintf(&testBuf, "cases:\n  - name: ticks after five seconds\n    steps:\n      - step:\n          count: 5\n          dt: 1\n    expect:\n      logs:\n        - contains: %q\n", name+" tick")
 		if err := os.WriteFile(filepath.Join(modDir, modtest.DefaultTestFile), []byte(testBuf.String()), 0o644); err != nil {
@@ -428,16 +429,22 @@ func copyKitTypeFiles(kitDir, dstDir string) error {
 		return err
 	}
 	slices.Sort(rels)
+	dstRoot, err := os.OpenRoot(dstDir)
+	if err != nil {
+		return err
+	}
+	defer dstRoot.Close()
 	for _, rel := range rels {
 		data, err := root.ReadFile(rel)
 		if err != nil {
 			return err
 		}
-		dst := filepath.Join(dstDir, filepath.FromSlash(rel))
-		if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
-			return err
+		if parent := path.Dir(rel); parent != "." && parent != "" {
+			if err := dstRoot.MkdirAll(parent, 0o755); err != nil {
+				return err
+			}
 		}
-		if err := os.WriteFile(dst, data, 0o644); err != nil {
+		if err := dstRoot.WriteFile(rel, data, 0o644); err != nil {
 			return err
 		}
 	}
@@ -651,10 +658,21 @@ func macAppExecutable(appBundle string) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	var fallback string
 	for _, e := range entries {
-		if !e.IsDir() {
-			return filepath.Join(macOSDir, e.Name()), nil
+		if e.IsDir() || strings.HasPrefix(e.Name(), ".") {
+			continue
 		}
+		candidate := filepath.Join(macOSDir, e.Name())
+		if info, err := e.Info(); err == nil && info.Mode()&0o111 != 0 {
+			return candidate, nil
+		}
+		if fallback == "" {
+			fallback = candidate
+		}
+	}
+	if fallback != "" {
+		return fallback, nil
 	}
 	return "", fmt.Errorf("no executable found in %s", macOSDir)
 }

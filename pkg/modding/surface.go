@@ -382,6 +382,9 @@ func (s Surface) Validate() error {
 		if strings.TrimSpace(st.Type) == "" {
 			return loaderr.Errorf(fmt.Sprintf("state[%d].type", i), "set a TypeScript type such as number, string, or boolean", "%w: state key %q type is required", ErrInvalidSurface, st.Key)
 		}
+		if strings.ContainsAny(st.Type, "\r\n") {
+			return loaderr.Errorf(fmt.Sprintf("state[%d].type", i), "write the TypeScript type on a single line", "%w: state key %q type cannot contain newlines", ErrInvalidSurface, st.Key)
+		}
 	}
 
 	seenSounds := make(map[string]struct{}, len(s.Sounds))
@@ -479,6 +482,9 @@ func validateFields(pathPrefix string, fields []FieldSpec) error {
 		seen[f.Name] = struct{}{}
 		if strings.TrimSpace(f.Type) == "" {
 			return loaderr.Errorf(fmt.Sprintf("%s[%d].type", pathPrefix, i), "set a TypeScript type such as number, string, or boolean", "%w: field %q type is required", ErrInvalidSurface, f.Name)
+		}
+		if strings.ContainsAny(f.Type, "\r\n") {
+			return loaderr.Errorf(fmt.Sprintf("%s[%d].type", pathPrefix, i), "write the TypeScript type on a single line", "%w: field %q type cannot contain newlines", ErrInvalidSurface, f.Name)
 		}
 	}
 	return nil

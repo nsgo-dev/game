@@ -103,6 +103,7 @@ func TestSurfaceRoundTripAndStrictness(t *testing.T) {
 		"missing game":    "version: 1\ngame: \"\"\n",
 		"undeclared cap":  "version: 1\ngame: Test\nmodules:\n  - name: foo/bar\n    capability: missing.cap\n",
 		"duplicate event": "version: 1\ngame: Test\nevents:\n  - name: hit\n  - name: hit\n",
+		"newline type":    "version: 1\ngame: Test\nstate:\n  - key: score\n    type: \"number\\nexport const pwn = 1\"\n",
 	}
 	for name, raw := range badCases {
 		t.Run(name, func(t *testing.T) {
@@ -278,6 +279,8 @@ func TestPackDirRejectsOutputInsideSource(t *testing.T) {
 	dir := t.TempDir()
 	_ = os.WriteFile(filepath.Join(dir, "mod.yaml"), []byte("manifestVersion: 2\nid: test-pack\nname: Test\nversion: 1.0.0\nentry: mod.tsx\n"), 0o644)
 	_ = os.WriteFile(filepath.Join(dir, "mod.tsx"), []byte(`export const x = 1;`), 0o644)
+	_ = os.MkdirAll(filepath.Join(dir, "assets"), 0o755)
+	_ = os.WriteFile(filepath.Join(dir, "assets", ".DS_Store"), []byte("hidden"), 0o644)
 	if err := modding.PackDir(dir, filepath.Join(dir, "out.zip")); !errors.Is(err, modding.ErrUnsafePath) {
 		t.Fatalf("PackDir inside src = %v, want ErrUnsafePath", err)
 	}

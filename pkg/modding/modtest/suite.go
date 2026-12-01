@@ -156,8 +156,8 @@ func (s Suite) Validate() error {
 				if st.Step.Count < 0 {
 					return loaderr.Errorf(fmt.Sprintf("cases[%d].steps[%d].step.count", i, j), "use a non-negative step count", "%w: negative step count %d", ErrInvalidSuite, st.Step.Count)
 				}
-				if st.Step.DT < 0 {
-					return loaderr.Errorf(fmt.Sprintf("cases[%d].steps[%d].step.dt", i, j), "use a positive dt in seconds", "%w: negative step dt %v", ErrInvalidSuite, st.Step.DT)
+				if st.Step.DT < 0 || math.IsNaN(st.Step.DT) || math.IsInf(st.Step.DT, 0) {
+					return loaderr.Errorf(fmt.Sprintf("cases[%d].steps[%d].step.dt", i, j), "use a finite non-negative dt in seconds", "%w: invalid step dt %v", ErrInvalidSuite, st.Step.DT)
 				}
 			}
 			if st.Emit != nil {
