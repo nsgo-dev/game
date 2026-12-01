@@ -68,3 +68,35 @@ func TestCameraApplyPinchPanTreatsInvalidScaleAsNoZoom(t *testing.T) {
 		}
 	}
 }
+
+func TestCameraApplyPinchPanGuardsFloat32ZoomLimitsAndIgnoresShake(t *testing.T) {
+	// Overflowing or underflowing float32 zoom must leave the camera untouched.
+	for _, tc := range []struct {
+		name  string
+		zoom  float32
+		scale float64
+	}{
+		{"overflow", math.MaxFloat32, 2},
+		{"underflow", math.SmallestNonzeroFloat32, 0.1},
+	} {
+		cam := &tilemap.Camera{X: 10, Y: 20, Zoom: tc.zoom, Width: 320, Height: 180}
+		if cam.ApplyPinchPan(stubTwoFinger{delta: core.Point{X: 5, Y: 5}, ok: true, center: core.Point{X: 100, Y: 60}, scale: tc.scale}) {
+			t.Fatalf("%s: ApplyPinchPan accepted non-representable float32 zoom", tc.name)
+		}
+		if cam.X != 10 || cam.Y != 20 || cam.Zoom != tc.zoom {
+			t.Fatalf("%s: camera mutated to (%v, %v, zoom %v)", tc.name, cam.X, cam.Y, cam.Zoom)
+		}
+	}
+
+	// Shake is a draw-time offset and must not affect the unshaken anchor calculation.
+	shaken := &tilemap.Camera{X: 25, Y: -10, Zoom: 2, Width: 320, Height: 180, ShakeSeed: 7}
+	shaken.Shake(12, 500_000_000)
+	plain := &tilemap.Camera{X: 25, Y: -10, Zoom: 2, Width: 320, Height: 180}
+	step := stubTwoFinger{delta: core.Point{X: 10, Y: -4}, ok: true, center: core.Point{X: 120, Y: 60}, scale: 1.25}
+	if !shaken.ApplyPinchPan(step) || !plain.ApplyPinchPan(step) {
+		t.Fatal("ApplyPinchPan returned false")
+	}
+	if shaken.X != plain.X || shaken.Y != plain.Y || shaken.Zoom != plain.Zoom {
+		t.Fatalf("shaken camera = (%v, %v, %v), plain = (%v, %v, %v)", shaken.X, shaken.Y, shaken.Zoom, plain.X, plain.Y, plain.Zoom)
+	}
+}

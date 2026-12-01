@@ -385,6 +385,7 @@ func (g *GestureRecognizer) Update(dt time.Duration) {
 func (g *GestureRecognizer) OnTouch(ev core.TouchEvent) {
 	cfg := g.Config.resolved()
 	hadTouches := len(g.touches) > 0
+	touchesChanged := false
 	wokeActions := false
 
 	switch ev.Phase {
@@ -396,14 +397,12 @@ func (g *GestureRecognizer) OnTouch(ev core.TouchEvent) {
 			if _, owned := g.ignored[t.ID]; owned {
 				continue
 			}
-			pos, ok := g.mapPoint(t.Position)
-			if !ok {
-				continue
-			}
 			if existing, exists := g.touches[t.ID]; exists {
-				existing.pos = pos
-				if d := pointDist(existing.startPos, pos); d > existing.maxDist {
-					existing.maxDist = d
+				if pos, ok := g.mapPoint(t.Position); ok {
+					existing.pos = pos
+					if d := pointDist(existing.startPos, pos); d > existing.maxDist {
+						existing.maxDist = d
+					}
 				}
 				continue
 			}
@@ -414,6 +413,10 @@ func (g *GestureRecognizer) OnTouch(ev core.TouchEvent) {
 				g.ignored[t.ID] = struct{}{}
 				continue
 			}
+			pos, ok := g.mapPoint(t.Position)
+			if !ok {
+				continue
+			}
 			g.touches[t.ID] = &gestureTouch{
 				id:        t.ID,
 				startPos:  pos,
@@ -421,11 +424,13 @@ func (g *GestureRecognizer) OnTouch(ev core.TouchEvent) {
 				prevPos:   pos,
 				startTime: g.now,
 			}
+			touchesChanged = true
 		}
-		g.syncPinchStart()
+		if touchesChanged {
+			g.syncPinchStart()
+		}
 
 	case core.TouchMove:
-		g.stepPanValid = false
 		for _, t := range ev.Touches {
 			existing, ok := g.touches[t.ID]
 			if !ok {
@@ -441,10 +446,6 @@ func (g *GestureRecognizer) OnTouch(ev core.TouchEvent) {
 			}
 		}
 		wokeActions = g.checkPinchMove(cfg)
-		if pan := g.twoFingerPan(); len(g.touches) == 2 {
-			g.pendingPan.X += pan.X
-			g.pendingPan.Y += pan.Y
-		}
 
 	case core.TouchEnd:
 		hasChanged := touchesHaveChanged(ev.Touches)
@@ -470,14 +471,15 @@ func (g *GestureRecognizer) OnTouch(ev core.TouchEvent) {
 				continue
 			}
 			delete(g.touches, t.ID)
+			touchesChanged = true
 			if !existing.usedInPinch && !existing.longPressed {
 				if g.classifyRelease(existing, cfg) {
 					wokeActions = true
 				}
 			}
 		}
-		if len(g.touches) < 2 {
-			g.pinchActive = false
+		if touchesChanged {
+			g.syncPinchStart()
 		}
 
 	case core.TouchCancel:
@@ -485,6 +487,8 @@ func (g *GestureRecognizer) OnTouch(ev core.TouchEvent) {
 			clear(g.touches)
 			clear(g.ignored)
 			g.pinchActive = false
+			g.pinchStepDist = 0
+			g.pendingPan = core.Point{}
 			if hadTouches {
 				g.notifyWake(false)
 			}
@@ -493,18 +497,25 @@ func (g *GestureRecognizer) OnTouch(ev core.TouchEvent) {
 		hasChanged := touchesHaveChanged(ev.Touches)
 		for _, t := range ev.Touches {
 			if t.Changed || !hasChanged {
-				delete(g.touches, t.ID)
+				if _, ok := g.touches[t.ID]; ok {
+					delete(g.touches, t.ID)
+					touchesChanged = true
+				}
 				delete(g.ignored, t.ID)
 			}
 		}
-		if len(g.touches) < 2 {
-			g.pinchActive = false
+		if touchesChanged {
+			g.syncPinchStart()
 		}
 	}
 
-	if ev.Phase != core.TouchMove {
-		// The set of fingers changed, so movement before it belongs to a different pair.
+	if touchesChanged {
+		// The set of gesture fingers changed, so movement before it belongs to a different pair.
 		g.pendingPan = core.Point{}
+	} else if len(g.touches) == 2 {
+		pan := g.twoFingerPan()
+		g.pendingPan.X += pan.X
+		g.pendingPan.Y += pan.Y
 	}
 	for _, t := range g.touches {
 		t.prevPos = t.pos
@@ -543,10 +554,12 @@ func (g *GestureRecognizer) syncPinchStart() {
 			g.pinchActive = true
 			g.pinchStartDist = dist
 			g.pinchRefDist = dist
+			g.pinchStepDist = dist
 			g.pinchScale = 1
 		}
 	} else {
 		g.pinchActive = false
+		g.pinchStepDist = 0
 	}
 }
 

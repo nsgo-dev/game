@@ -109,24 +109,25 @@ func (c *Camera) ApplyPinchPan(g TwoFingerGesture) bool {
 		scale = 1
 	}
 	z := c.zoom() * scale
-	if !(z > 0) || math.IsInf(z, 0) || math.IsNaN(z) {
+	z32 := float32(z)
+	if !(z32 > 0) || math.IsInf(float64(z32), 0) || math.IsNaN(float64(z32)) {
 		return false
 	}
 
 	center := g.PinchCenter()
 	previous := core.Point{X: center.X - delta.X, Y: center.Y - delta.Y}
-	anchor := c.anchorPoint(previous)
-	c.Zoom = float32(z)
-	dx, dy := c.viewOffset(center, z)
-	c.X = float32(float64(anchor.X) - dx)
-	c.Y = float32(float64(anchor.Y) - dy)
+	anchorX, anchorY := c.anchorPoint(previous)
+	c.Zoom = z32
+	dx, dy := c.viewOffset(center, float64(z32))
+	c.X = float32(anchorX - dx)
+	c.Y = float32(anchorY - dy)
 	return true
 }
 
 // anchorPoint returns the world point at view point p without the shake offset, which moves the world on screen without moving the camera.
-func (c *Camera) anchorPoint(p core.Point) core.Point {
+func (c *Camera) anchorPoint(p core.Point) (float64, float64) {
 	dx, dy := c.viewOffset(p, c.zoom())
-	return core.Point{X: core.Points(float64(c.X) + dx), Y: core.Points(float64(c.Y) + dy)}
+	return float64(c.X) + dx, float64(c.Y) + dy
 }
 
 // viewOffset returns the world-space offset from the camera's center to view point p at zoom z, turned by the camera's rotation.
