@@ -483,3 +483,117 @@ tracks:
 	app.Settle()
 	app.Screenshot("screen-animations/after")
 }
+
+func TestWidgetTransformSanitizesNonFiniteValues(t *testing.T) {
+	nan := float32(math.NaN())
+	inf := float32(math.Inf(1))
+	negInf := float32(math.Inf(-1))
+
+	tr := &gameui.Transform{
+		X:        nan,
+		Y:        inf,
+		Rotation: negInf,
+		ScaleX:   gameui.Float32(inf),
+		ScaleY:   gameui.Float32(nan),
+		Alpha:    gameui.Float32(nan),
+		Pivot:    &gameui.Pivot{X: nan, Y: inf},
+	}
+	if !tr.IsIdentity() {
+		t.Fatalf("non-finite Transform should normalize to identity")
+	}
+	if tr.EffectiveScaleX() != 1 || tr.EffectiveScaleY() != 1 || tr.EffectiveAlpha() != 1 {
+		t.Fatalf("effective scale=(%v,%v) alpha=%v, want (1,1) 1", tr.EffectiveScaleX(), tr.EffectiveScaleY(), tr.EffectiveAlpha())
+	}
+	if piv := tr.EffectivePivot(); piv.X != 0.5 || piv.Y != 0.5 {
+		t.Fatalf("effective pivot = %+v, want (0.5, 0.5)", piv)
+	}
+	bounds := core.Bounds{Size: core.Size{Width: 100, Height: 40}}
+	pt := core.Point{X: 25, Y: 15}
+	if got := tr.ApplyPoint(bounds, pt); got != pt {
+		t.Fatalf("ApplyPoint with non-finite transform = %+v, want %+v", got, pt)
+	}
+	if got, ok := tr.InvertPoint(bounds, pt); !ok || got != pt {
+		t.Fatalf("InvertPoint with non-finite transform = (%+v, %v), want (%+v, true)", got, ok, pt)
+	}
+	tr.SetAlpha(nan)
+	if tr.Alpha == nil || *tr.Alpha != 1 {
+		t.Fatalf("SetAlpha(NaN) stored %v, want 1", tr.Alpha)
+	}
+}
+
+func TestBuiltScreenUpdateEventReentrancy(t *testing.T) {
+	doc, err := gameui.ParseScreen([]byte(`version: 1
+name: reentrant
+designWidth: 640
+designHeight: 360
+animations:
+  a_intro: anims/a_intro.animation.yaml
+  b_next: anims/b_next.animation.yaml
+  c_other: anims/c_other.animation.yaml
+nodes:
+  - id: card
+    type: label
+    textKey: card.title
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	makeClip := func(name string, prop string, to float32, ev string) *resource.Animation {
+		a := &resource.Animation{
+			Header: resource.NewHeader(resource.KindAnimation),
+			Name:   name,
+			Length: 0.2,
+			Tracks: []resource.Track{{
+				Target:   "card",
+				Property: prop,
+				Keys:     []resource.Key{{Time: 0, Value: 0}, {Time: 0.2, Value: to}},
+			}},
+		}
+		if ev != "" {
+			a.Events = []resource.Event{{Time: 0.1, Name: ev}}
+		}
+		return a
+	}
+
+	var screen *gameui.BuiltScreen
+	screen, err = gameui.BuildScreen(doc, gameui.ScreenBuildOptions{
+		Animations: animclip.ScreenAnimations(animclip.ClipMap{
+			"anims/a_intro.animation.yaml": makeClip("a_intro", "x", 100, "switch"),
+			"anims/b_next.animation.yaml":  makeClip("b_next", "y", 200, ""),
+			"anims/c_other.animation.yaml": makeClip("c_other", "rotation", 1, ""),
+		}),
+		OnEvent: func(name string) {
+			if name == "switch" {
+				// Start b_next (alphabetically after a_intro) and stop c_other.
+				screen.Play("b_next")
+				screen.Stop("c_other")
+			}
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	screen.Play("a_intro")
+	screen.Play("c_other")
+	screen.Update(100 * time.Millisecond)
+
+	cardTr := gameui.WidgetTransform(screen.Widget("card"))
+	// a_intro advanced to 100ms -> x = 50.
+	if math.Abs(float64(cardTr.X-50)) > 1e-3 {
+		t.Fatalf("after first Update card.X = %v, want 50", cardTr.X)
+	}
+	// b_next was started inside OnEvent so it must sit at t=0 (y=0) until the NEXT Update.
+	if cardTr.Y != 0 {
+		t.Fatalf("newly started b_next advanced on the same Update: card.Y = %v, want 0", cardTr.Y)
+	}
+	// c_other was stopped inside OnEvent before it ran, so rotation must still be 0.
+	if cardTr.Rotation != 0 {
+		t.Fatalf("stopped c_other still advanced: card.Rotation = %v, want 0", cardTr.Rotation)
+	}
+	// On the next Update, b_next advances to 100ms -> y = 100.
+	screen.Update(100 * time.Millisecond)
+	if math.Abs(float64(cardTr.Y-100)) > 1e-3 {
+		t.Fatalf("after second Update card.Y = %v, want 100", cardTr.Y)
+	}
+}

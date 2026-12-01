@@ -529,14 +529,25 @@ func (s *BuiltScreen) StopAll() {
 	}
 }
 
-// Update advances every currently playing animation clip on s by dt in deterministic name order.
+// Update advances every animation clip already playing on s when Update starts, by dt in deterministic name order.
+// Clips started from an OnEvent callback begin advancing on the next Update; clips stopped or replaced from OnEvent stop immediately.
 func (s *BuiltScreen) Update(dt time.Duration) {
-	if s == nil || dt <= 0 {
+	if s == nil || dt <= 0 || len(s.animOrder) == 0 {
 		return
 	}
+	type activeClip struct {
+		name string
+		clip ScreenClip
+	}
+	var active []activeClip
 	for _, name := range s.animOrder {
 		if clip := s.anims[name]; clip != nil && clip.Playing() {
-			clip.Update(dt)
+			active = append(active, activeClip{name: name, clip: clip})
+		}
+	}
+	for _, item := range active {
+		if s.anims[item.name] == item.clip && item.clip.Playing() {
+			item.clip.Update(dt)
 		}
 	}
 }

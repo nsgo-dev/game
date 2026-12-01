@@ -52,36 +52,48 @@ func (t *Transform) EffectiveAlpha() float32 {
 	return clampf(*t.Alpha, 0, 1)
 }
 
-// EffectiveScaleX returns the transform's horizontal scale, defaulting to 1 when nil or NaN.
+// EffectiveScaleX returns the transform's horizontal scale, defaulting to 1 when nil or non-finite.
 func (t *Transform) EffectiveScaleX() float32 {
-	if t == nil || t.ScaleX == nil || math.IsNaN(float64(*t.ScaleX)) {
+	if t == nil || t.ScaleX == nil || !isFinite32(*t.ScaleX) {
 		return 1
 	}
 	return *t.ScaleX
 }
 
-// EffectiveScaleY returns the transform's vertical scale, defaulting to 1 when nil or NaN.
+// EffectiveScaleY returns the transform's vertical scale, defaulting to 1 when nil or non-finite.
 func (t *Transform) EffectiveScaleY() float32 {
-	if t == nil || t.ScaleY == nil || math.IsNaN(float64(*t.ScaleY)) {
+	if t == nil || t.ScaleY == nil || !isFinite32(*t.ScaleY) {
 		return 1
 	}
 	return *t.ScaleY
 }
 
-// EffectivePivot returns the transform's normalized pivot, defaulting to the center (0.5, 0.5) when nil.
+// EffectivePivot returns the transform's normalized pivot, defaulting to the center (0.5, 0.5) when nil or non-finite.
 func (t *Transform) EffectivePivot() Pivot {
 	if t == nil || t.Pivot == nil {
 		return Pivot{X: 0.5, Y: 0.5}
 	}
-	return *t.Pivot
+	p := *t.Pivot
+	if !isFinite32(p.X) {
+		p.X = 0.5
+	}
+	if !isFinite32(p.Y) {
+		p.Y = 0.5
+	}
+	return p
 }
 
 // SetAlpha sets t.Alpha clamped into [0, 1], reusing the pointer when already allocated.
+// Non-finite NaN values default to 1.
 func (t *Transform) SetAlpha(v float32) {
 	if t == nil {
 		return
 	}
-	v = clampf(v, 0, 1)
+	if math.IsNaN(float64(v)) {
+		v = 1
+	} else {
+		v = clampf(v, 0, 1)
+	}
 	if t.Alpha == nil {
 		t.Alpha = new(float32)
 	}
@@ -127,12 +139,19 @@ func (t *Transform) SetPivot(x, y float32) {
 	*t.Pivot = Pivot{X: x, Y: y}
 }
 
+func finiteOrZero(v float32) float32 {
+	if !isFinite32(v) {
+		return 0
+	}
+	return v
+}
+
 // HasSpatialTransform reports whether t translates, scales, or rotates a widget away from its laid-out bounds.
 func (t *Transform) HasSpatialTransform() bool {
 	if t == nil {
 		return false
 	}
-	return t.X != 0 || t.Y != 0 || t.Rotation != 0 || t.EffectiveScaleX() != 1 || t.EffectiveScaleY() != 1
+	return finiteOrZero(t.X) != 0 || finiteOrZero(t.Y) != 0 || finiteOrZero(t.Rotation) != 0 || t.EffectiveScaleX() != 1 || t.EffectiveScaleY() != 1
 }
 
 // IsIdentity reports whether t leaves both spatial placement and opacity unchanged.
@@ -152,21 +171,22 @@ func (t *Transform) ApplyPoint(bounds core.Bounds, local core.Point) core.Point 
 	if !t.HasSpatialTransform() {
 		return local
 	}
+	tx, ty, rot := finiteOrZero(t.X), finiteOrZero(t.Y), finiteOrZero(t.Rotation)
 	px, py := t.PivotPoint(bounds)
 	sx, sy := float64(t.EffectiveScaleX()), float64(t.EffectiveScaleY())
 	lx := (float64(local.X) - float64(px)) * sx
 	ly := (float64(local.Y) - float64(py)) * sy
 	var rx, ry float64
-	if t.Rotation != 0 {
-		sin, cos := math.Sincos(float64(t.Rotation))
+	if rot != 0 {
+		sin, cos := math.Sincos(float64(rot))
 		rx = lx*cos - ly*sin
 		ry = lx*sin + ly*cos
 	} else {
 		rx, ry = lx, ly
 	}
 	return core.Point{
-		X: core.Points(float64(px+t.X) + rx),
-		Y: core.Points(float64(py+t.Y) + ry),
+		X: core.Points(float64(px+tx) + rx),
+		Y: core.Points(float64(py+ty) + ry),
 	}
 }
 
@@ -180,12 +200,13 @@ func (t *Transform) InvertPoint(bounds core.Bounds, parent core.Point) (core.Poi
 	if sx == 0 || sy == 0 {
 		return core.Point{}, false
 	}
+	tx, ty, rot := finiteOrZero(t.X), finiteOrZero(t.Y), finiteOrZero(t.Rotation)
 	px, py := t.PivotPoint(bounds)
-	dx := float64(parent.X) - float64(px+t.X)
-	dy := float64(parent.Y) - float64(py+t.Y)
+	dx := float64(parent.X) - float64(px+tx)
+	dy := float64(parent.Y) - float64(py+ty)
 	var rx, ry float64
-	if t.Rotation != 0 {
-		sin, cos := math.Sincos(float64(t.Rotation))
+	if rot != 0 {
+		sin, cos := math.Sincos(float64(rot))
 		rx = dx*cos + dy*sin
 		ry = -dx*sin + dy*cos
 	} else {
@@ -198,17 +219,18 @@ func (t *Transform) InvertPoint(bounds core.Bounds, parent core.Point) (core.Poi
 }
 
 func (t *Transform) applyToDrawing(d *core.Drawing, bounds core.Bounds) {
+	tx, ty, rot := finiteOrZero(t.X), finiteOrZero(t.Y), finiteOrZero(t.Rotation)
 	px, py := t.PivotPoint(bounds)
 	sx, sy := t.EffectiveScaleX(), t.EffectiveScaleY()
-	if t.Rotation == 0 && sx == 1 && sy == 1 {
-		if t.X != 0 || t.Y != 0 {
-			d.Translate(t.X, t.Y)
+	if rot == 0 && sx == 1 && sy == 1 {
+		if tx != 0 || ty != 0 {
+			d.Translate(tx, ty)
 		}
 		return
 	}
-	d.Translate(px+t.X, py+t.Y)
-	if t.Rotation != 0 {
-		d.Rotate(t.Rotation)
+	d.Translate(px+tx, py+ty)
+	if rot != 0 {
+		d.Rotate(rot)
 	}
 	if sx != 1 || sy != 1 {
 		d.Scale(sx, sy)

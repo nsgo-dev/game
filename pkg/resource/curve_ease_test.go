@@ -138,3 +138,28 @@ tracks:
 		}
 	}
 }
+
+func TestInterpEvalOutOfRangeNaNAndUnknown(t *testing.T) {
+	nan := math.NaN()
+	negInf := math.Inf(-1)
+	posInf := math.Inf(1)
+
+	for _, interp := range append(resource.Interps(), resource.Interp(""), resource.Interp("unknown")) {
+		for _, low := range []float64{-1, -0.001, negInf, nan} {
+			if got := interp.Eval(low); got != 0 {
+				t.Errorf("%q.Eval(%v) = %v, want 0", interp, low, got)
+			}
+		}
+		for _, high := range []float64{1.001, 2, posInf} {
+			if got := interp.Eval(high); got != 1 {
+				t.Errorf("%q.Eval(%v) = %v, want 1", interp, high, got)
+			}
+		}
+	}
+	if got := resource.Interp("").Eval(0.25); got != 0.25 {
+		t.Errorf("empty interp Eval(0.25) = %v, want 0.25", got)
+	}
+	if got := resource.Interp("unknown").Eval(0.75); got != 0.75 {
+		t.Errorf("unknown interp Eval(0.75) = %v, want 0.75", got)
+	}
+}

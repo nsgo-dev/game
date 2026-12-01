@@ -80,9 +80,9 @@ func (c *Custom) focusable() bool {
 	}
 	return true
 }
-func (c *Custom) childWidgets() []Widget    { return nil }
-func (c *Custom) setBounds(b core.Bounds)   { c.bounds = b }
-func (c *Custom) focusOrder() int           { return c.FocusOrder }
+func (c *Custom) childWidgets() []Widget      { return nil }
+func (c *Custom) setBounds(b core.Bounds)     { c.bounds = b }
+func (c *Custom) focusOrder() int             { return c.FocusOrder }
 func (c *Custom) widgetTransform() *Transform { return &c.Transform }
 func (c *Custom) hitTestPoint(p core.Point) bool {
 	if h, ok := c.Impl.(customHitTester); ok {
