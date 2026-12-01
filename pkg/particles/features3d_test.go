@@ -969,3 +969,172 @@ func BenchmarkEmitter3D10kWithFlipbookAndMesh(b *testing.B) {
 		Flipbook:           particles.Flipbook3D{Columns: 4, Rows: 4, FPS: 16, Loop: true},
 	}, true)
 }
+
+func TestEmitter3DEdgeCasesAndHardening(t *testing.T) {
+	t.Run("attach_trail_after_burst_and_transparent_black_tail", func(t *testing.T) {
+		e := particles.NewEmitter3D(particles.Emitter3DConfig{
+			Direction:    math3d.Vec3Right(),
+			SpeedMin:     2,
+			SpeedMax:     2,
+			MaxParticles: 16,
+			LifetimeMin:  time.Second,
+			LifetimeMax:  time.Second,
+			Seed:         11,
+		})
+		e.Burst(4)
+		// Enabling Trail after particles are already live must not panic on Step.
+		e.AttachTrail3D(particles.Trail3DConfig{
+			Mode:     particles.Trail3DRibbon,
+			Lifetime: 500 * time.Millisecond,
+			Width:    0.2,
+			ColorCurve: particles.ColorCurve{
+				{T: 0, Color: core.RGBA(0xff8800, 1)},
+				{T: 1, Color: core.RGBA(0x000000, 0)},
+			},
+		})
+		e.Step(50 * time.Millisecond)
+		e.Step(50 * time.Millisecond)
+		verts := e.AppendTrailVertices(nil, math3d.Vec3{Z: 5}, math3d.Vec3Right(), math3d.Vec3Up())
+		if len(verts) == 0 || len(verts)%particles.Trail3DVertexStride != 0 {
+			t.Fatalf("trail vertex bytes = %d, want non-empty multiple of %d", len(verts), particles.Trail3DVertexStride)
+		}
+		// Verify tail vertex at u=1 kept transparent black (0x00000000) rather than turning opaque white.
+		foundTransparentBlack := false
+		for off := 0; off < len(verts); off += particles.Trail3DVertexStride {
+			if verts[off+32] == 0 && verts[off+33] == 0 && verts[off+34] == 0 && verts[off+35] == 0 {
+				foundTransparentBlack = true
+				break
+			}
+		}
+		if !foundTransparentBlack {
+			t.Fatal("trail ColorCurve fading to #00000000 was overwritten instead of staying transparent black")
+		}
+
+		// Also verify direct e.Trail assignment and ReloadConfig after Burst with no pre-allocated trail slice.
+		e2 := particles.NewEmitter3D(particles.Emitter3DConfig{MaxParticles: 8, SpeedMin: 1, SpeedMax: 1, LifetimeMin: time.Second, LifetimeMax: time.Second})
+		e2.Burst(3)
+		e2.Trail = &particles.Trail3DConfig{Mode: particles.Trail3DTube, Width: 0.1}
+		e2.Step(50 * time.Millisecond)
+		if e2.TrailCount() != 3 {
+			t.Fatalf("TrailCount after direct Trail assignment = %d, want 3", e2.TrailCount())
+		}
+	})
+
+	t.Run("cyclic_sub_emitter_config_does_not_stack_overflow", func(t *testing.T) {
+		rules := make([]particles.SubEmitterRule3D, 1)
+		cfg := particles.Emitter3DConfig{
+			MaxParticles:      8,
+			MaxTotalParticles: 32,
+			LifetimeMin:       100 * time.Millisecond,
+			LifetimeMax:       100 * time.Millisecond,
+			SubEmitters:       rules,
+			Seed:              13,
+		}
+		rules[0] = particles.SubEmitterRule3D{
+			Mode:   particles.SubEmitterAtStart,
+			Amount: 1,
+			Config: cfg,
+		}
+		e := particles.NewEmitter3D(cfg)
+		e.Burst(2)
+		e.Step(16 * time.Millisecond)
+		if e.TotalCount() > 32 {
+			t.Fatalf("cyclic sub-emitter exceeded budget: %d > 32", e.TotalCount())
+		}
+		_ = e.Config()
+	})
+
+	t.Run("grid_dimension_overflow_rejected_safely", func(t *testing.T) {
+		halfMax := math.MaxInt/2 + 2
+		hg := &particles.HeightGrid3D{
+			CellSize: 1,
+			Cols:     halfMax,
+			Rows:     2,
+		}
+		if _, ok := hg.HeightAt(0, 0); ok {
+			t.Fatal("overflowing HeightGrid3D must not be valid")
+		}
+		if n := hg.NormalAt(0, 0); !n.IsFinite() {
+			t.Fatalf("HeightGrid3D.NormalAt returned non-finite %v", n)
+		}
+
+		sdf := &particles.SDFGrid3D{
+			Min:   math3d.Vec3{X: -1, Y: -1, Z: -1},
+			Max:   math3d.Vec3{X: 1, Y: 1, Z: 1},
+			SizeX: halfMax,
+			SizeY: 2,
+			SizeZ: 2,
+		}
+		if _, ok := sdf.Sample(math3d.Vec3{}); ok {
+			t.Fatal("overflowing SDFGrid3D must not be valid")
+		}
+
+		vf := &particles.VectorField3D{
+			Min:   math3d.Vec3{X: -1, Y: -1, Z: -1},
+			Max:   math3d.Vec3{X: 1, Y: 1, Z: 1},
+			SizeX: halfMax,
+			SizeY: 2,
+			SizeZ: 2,
+		}
+		if _, ok := vf.Sample(math3d.Vec3{}); ok {
+			t.Fatal("overflowing VectorField3D must not be valid")
+		}
+	})
+
+	t.Run("anisotropic_sdf_normal_accurate", func(t *testing.T) {
+		// Linear plane SDF d(x, y, z) = (x + y)/sqrt(2) sampled on a 10:1 anisotropic box.
+		// Exact gradient normal is (1/sqrt(2), 1/sqrt(2), 0), regardless of grid spacing.
+		sdf := &particles.SDFGrid3D{
+			Min:       math3d.Vec3{X: -10, Y: -1, Z: -1},
+			Max:       math3d.Vec3{X: 10, Y: 1, Z: 1},
+			SizeX:     3,
+			SizeY:     3,
+			SizeZ:     3,
+			Distances: make([]float32, 27),
+		}
+		invSqrt2 := float32(1 / math.Sqrt2)
+		for z := range 3 {
+			for y := range 3 {
+				py := float32(-1 + y)
+				for x := range 3 {
+					px := float32(-10 + 10*x)
+					sdf.Distances[(z*3+y)*3+x] = (px + py) * invSqrt2
+				}
+			}
+		}
+		n := sdf.Normal(math3d.Vec3{})
+		if math.Abs(float64(n.X-invSqrt2)) > 1e-3 || math.Abs(float64(n.Y-invSqrt2)) > 1e-3 || math.Abs(float64(n.Z)) > 1e-3 {
+			t.Fatalf("anisotropic SDF normal = %v, want (%v, %v, 0)", n, invSqrt2, invSqrt2)
+		}
+	})
+
+	t.Run("flipbook_and_turbulence_large_inputs", func(t *testing.T) {
+		fb := particles.Flipbook3D{Columns: 4, Rows: 4, FPS: 1e12, Loop: false}
+		if got := fb.FrameIndex(1e12, 0.5, 0); got != 15 {
+			t.Fatalf("non-looping flipbook with huge age*FPS = %d, want 15", got)
+		}
+		fbLoop := particles.Flipbook3D{Columns: 4, Rows: 4, FPS: 1e12, Loop: true}
+		if got := fbLoop.FrameIndex(1e12, 0.5, 0); got < 0 || got >= 16 {
+			t.Fatalf("looping flipbook with huge age*FPS = %d, want in [0, 15]", got)
+		}
+		if got := fb.FrameIndex(float32(math.NaN()), 0.5, 0); got != 0 {
+			t.Fatalf("flipbook with NaN age = %d, want 0", got)
+		}
+
+		e := particles.NewEmitter3D(particles.Emitter3DConfig{
+			Position:    math3d.Vec3{X: 1e12, Y: -1e12, Z: 1e20},
+			Turbulence:  particles.Turbulence3D{Strength: 5, Scale: 1, Speed: 100},
+			LifetimeMin: time.Second,
+			LifetimeMax: time.Second,
+			Seed:        7,
+		})
+		e.Burst(4)
+		e.Step(16 * time.Millisecond)
+		for i := range e.Count() {
+			p := e.Particle(i)
+			if !p.Position.IsFinite() || !p.Velocity.IsFinite() {
+				t.Fatalf("turbulence at huge coords produced non-finite particle %d: pos=%v vel=%v", i, p.Position, p.Velocity)
+			}
+		}
+	})
+}

@@ -70,9 +70,13 @@ func (r SubEmitterRule3D) frequency() float32 {
 }
 
 func (r SubEmitterRule3D) clone() SubEmitterRule3D {
+	return r.cloneWithDepth(0)
+}
+
+func (r SubEmitterRule3D) cloneWithDepth(depth int) SubEmitterRule3D {
 	return SubEmitterRule3D{
 		Mode:            r.Mode,
-		Config:          r.Config.clone(),
+		Config:          r.Config.cloneWithDepth(depth),
 		Amount:          r.Amount,
 		Frequency:       r.Frequency,
 		InheritVelocity: r.InheritVelocity,
@@ -154,7 +158,7 @@ func (h *HeightGrid3D) valid() bool {
 		h.CellSize > 0 && !isBadFloat(h.CellSize) &&
 		!isBadFloat(h.HeightScale) &&
 		h.Origin.IsFinite() &&
-		len(h.Heights) >= h.Cols*h.Rows
+		h.Rows <= len(h.Heights)/h.Cols
 }
 
 func (h *HeightGrid3D) scale() float32 {
@@ -284,8 +288,8 @@ func (g *SDFGrid3D) valid() bool {
 	if !(g.Max.X > g.Min.X) || !(g.Max.Y > g.Min.Y) || !(g.Max.Z > g.Min.Z) {
 		return false
 	}
-	n := int64(g.SizeX) * int64(g.SizeY) * int64(g.SizeZ)
-	return n > 0 && int64(len(g.Distances)) >= n
+	maxN := len(g.Distances)
+	return g.SizeX <= maxN/g.SizeY && g.SizeX*g.SizeY <= maxN/g.SizeZ
 }
 
 func (g *SDFGrid3D) at(x, y, z int) float32 {
@@ -346,9 +350,12 @@ func (g *SDFGrid3D) Normal(p math3d.Vec3) math3d.Vec3 {
 	ex := (g.Max.X - g.Min.X) / float32(g.SizeX-1) * 0.5
 	ey := (g.Max.Y - g.Min.Y) / float32(g.SizeY-1) * 0.5
 	ez := (g.Max.Z - g.Min.Z) / float32(g.SizeZ-1) * 0.5
-	dx := g.sampleClamped(math3d.Vec3{X: p.X + ex, Y: p.Y, Z: p.Z}) - g.sampleClamped(math3d.Vec3{X: p.X - ex, Y: p.Y, Z: p.Z})
-	dy := g.sampleClamped(math3d.Vec3{X: p.X, Y: p.Y + ey, Z: p.Z}) - g.sampleClamped(math3d.Vec3{X: p.X, Y: p.Y - ey, Z: p.Z})
-	dz := g.sampleClamped(math3d.Vec3{X: p.X, Y: p.Y, Z: p.Z + ez}) - g.sampleClamped(math3d.Vec3{X: p.X, Y: p.Y, Z: p.Z - ez})
+	if !(ex > 0) || !(ey > 0) || !(ez > 0) || isBadFloat(ex) || isBadFloat(ey) || isBadFloat(ez) {
+		return math3d.Vec3Up()
+	}
+	dx := (g.sampleClamped(math3d.Vec3{X: p.X + ex, Y: p.Y, Z: p.Z}) - g.sampleClamped(math3d.Vec3{X: p.X - ex, Y: p.Y, Z: p.Z})) / ex
+	dy := (g.sampleClamped(math3d.Vec3{X: p.X, Y: p.Y + ey, Z: p.Z}) - g.sampleClamped(math3d.Vec3{X: p.X, Y: p.Y - ey, Z: p.Z})) / ey
+	dz := (g.sampleClamped(math3d.Vec3{X: p.X, Y: p.Y, Z: p.Z + ez}) - g.sampleClamped(math3d.Vec3{X: p.X, Y: p.Y, Z: p.Z - ez})) / ez
 	if n, ok := unitVec3(math3d.Vec3{X: dx, Y: dy, Z: dz}); ok {
 		return n
 	}
@@ -536,6 +543,9 @@ func (c *Collider3D) resolveSphere(prev, cur math3d.Vec3, radius float32) (bool,
 	}
 	r := c.Radius + radius
 	rSq := r * r
+	if isBadFloat(rSq) {
+		return false, cur, math3d.Vec3{}
+	}
 	delta := cur.Sub(c.Position)
 	distSq := delta.LenSq()
 	if distSq <= rSq {
@@ -929,8 +939,8 @@ func (f *VectorField3D) valid() bool {
 	if !(f.Max.X > f.Min.X) || !(f.Max.Y > f.Min.Y) || !(f.Max.Z > f.Min.Z) {
 		return false
 	}
-	n := int64(f.SizeX) * int64(f.SizeY) * int64(f.SizeZ)
-	return n > 0 && int64(len(f.Vectors)) >= n
+	maxN := len(f.Vectors)
+	return f.SizeX <= maxN/f.SizeY && f.SizeX*f.SizeY <= maxN/f.SizeZ
 }
 
 func (f *VectorField3D) at(x, y, z int) math3d.Vec3 {
@@ -1178,6 +1188,9 @@ func (t Turbulence3D) accel(p math3d.Vec3, elapsed float32, emitterSeed uint64) 
 	x := p.X*scale + phase
 	y := p.Y*scale + phase*0.73
 	z := p.Z*scale - phase*0.59
+	if isBadFloat(x) || isBadFloat(y) || isBadFloat(z) {
+		return math3d.Vec3{}
+	}
 	seed := emitterSeed ^ t.Seed ^ 0x9e3779b97f4a7c15
 	return curlValueNoise3D(x, y, z, seed).Scale(t.Strength)
 }
@@ -1195,13 +1208,21 @@ func curlValueNoise3D(x, y, z float32, seed uint64) math3d.Vec3 {
 	}
 }
 
+func noiseFloor(v float32) (int, float32) {
+	if !(v > -8388608 && v < 8388608) {
+		if isBadFloat(v) {
+			return 0, 0
+		}
+		return int(math.Mod(math.Floor(float64(v)), 1048576)), 0
+	}
+	i := fastFloor(v)
+	return i, v - float32(i)
+}
+
 func valueNoise3DGrad(x, y, z float32, seed uint64) (val, gx, gy, gz float32) {
-	ix := fastFloor(x)
-	iy := fastFloor(y)
-	iz := fastFloor(z)
-	fx := x - float32(ix)
-	fy := y - float32(iy)
-	fz := z - float32(iz)
+	ix, fx := noiseFloor(x)
+	iy, fy := noiseFloor(y)
+	iz, fz := noiseFloor(z)
 
 	// Quintic Hermite fade f(t) = t^3(t(6t - 15) + 10) and exact derivative f'(t) = 30 t^2 (t - 1)^2.
 	u := fx * fx * fx * (fx*(fx*6-15) + 10)
@@ -1285,7 +1306,11 @@ func (f Flipbook3D) rows() int {
 
 // TotalFrames returns Columns * Rows (at least 1).
 func (f Flipbook3D) TotalFrames() int {
-	return f.cols() * f.rows()
+	c, r := f.cols(), f.rows()
+	if c > math.MaxInt/r {
+		return math.MaxInt
+	}
+	return c * r
 }
 
 // FrameIndex computes the frame index in [0, TotalFrames()-1] for a particle at ageSec and normalized age t in [0, 1].
@@ -1293,6 +1318,9 @@ func (f Flipbook3D) FrameIndex(ageSec, normT float32, startFrame int) int {
 	total := f.TotalFrames()
 	if total <= 1 {
 		return 0
+	}
+	if isBadFloat(ageSec) || ageSec < 0 {
+		ageSec = 0
 	}
 	offset := f.Offset
 	if isBadFloat(offset) || offset < 0 {
@@ -1305,28 +1333,41 @@ func (f Flipbook3D) FrameIndex(ageSec, normT float32, startFrame int) int {
 		// Lifetime mode: span [0, total) across normalized age [0, 1].
 		raw = float64(startFrame) + float64(offset) + float64(clamp01(normT))*float64(total)
 	}
-	idx := int(math.Floor(raw))
+	if math.IsNaN(raw) || math.IsInf(raw, 0) {
+		if f.Loop {
+			return 0
+		}
+		if math.IsInf(raw, 1) {
+			return total - 1
+		}
+		return 0
+	}
+	fl := math.Floor(raw)
 	if f.Loop {
-		idx %= total
+		rem := math.Mod(fl, float64(total))
+		idx := int(rem)
 		if idx < 0 {
 			idx += total
 		}
+		if idx >= total {
+			idx %= total
+		}
 		return idx
 	}
-	if idx < 0 {
+	if fl <= 0 {
 		return 0
 	}
-	if idx >= total {
+	if fl >= float64(total-1) {
 		return total - 1
 	}
-	return idx
+	return int(fl)
 }
 
 // UVRect returns (u0, v0, uScale, vScale) for frame index idx in row-major order (left-to-right, top-to-bottom).
 func (f Flipbook3D) UVRect(idx int) [4]float32 {
 	cols := f.cols()
 	rows := f.rows()
-	total := cols * rows
+	total := f.TotalFrames()
 	if total <= 1 {
 		return [4]float32{0, 0, 1, 1}
 	}

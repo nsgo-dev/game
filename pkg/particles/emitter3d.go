@@ -216,6 +216,10 @@ type Emitter3DConfig struct {
 }
 
 func (c Emitter3DConfig) clone() Emitter3DConfig {
+	return c.cloneWithDepth(0)
+}
+
+func (c Emitter3DConfig) cloneWithDepth(depth int) Emitter3DConfig {
 	out := c
 	out.Shape = c.Shape.clone()
 	if len(c.OrbitVelocity) > 0 {
@@ -258,11 +262,13 @@ func (c Emitter3DConfig) clone() Emitter3DConfig {
 		tc := c.Trail.clone()
 		out.Trail = &tc
 	}
-	if len(c.SubEmitters) > 0 {
+	if len(c.SubEmitters) > 0 && depth < maxSubEmitterDepth3D {
 		out.SubEmitters = make([]SubEmitterRule3D, len(c.SubEmitters))
 		for i := range c.SubEmitters {
-			out.SubEmitters[i] = c.SubEmitters[i].clone()
+			out.SubEmitters[i] = c.SubEmitters[i].cloneWithDepth(depth + 1)
 		}
+	} else {
+		out.SubEmitters = nil
 	}
 	if len(c.DrawPasses) > 0 {
 		out.DrawPasses = append([]DrawPass3D(nil), c.DrawPasses...)
@@ -548,6 +554,9 @@ func (e *Emitter3D) ReloadConfig(cfg Emitter3DConfig) {
 	}
 
 	if e.Trail != nil {
+		if e.count > 0 {
+			e.ensureParticleTrails(max(cap(e.pos), e.count))
+		}
 		maxPts := e.Trail.maxPoints()
 		for i := 0; i < e.count && i < len(e.particleTrails); i++ {
 			if tr := e.particleTrails[i]; tr != nil {
@@ -696,11 +705,18 @@ func (e *Emitter3D) stepWithBudget(dt time.Duration, budget *subEmitterBudget, e
 	hasFlipbook := e.Flipbook.Active()
 	hasTrails := e.Trail != nil || len(e.particleTrails) > 0
 	var trailMaxPts int
-	var trailLifeSec, trailMinDist float32
+	trailLifeSec := float32(defaultTrail3DLifetime.Seconds())
+	var trailMinDist float32
 	if e.Trail != nil {
 		trailMaxPts = e.Trail.maxPoints()
 		trailLifeSec = e.Trail.lifetimeSec()
 		trailMinDist = e.Trail.MinDistance
+		if isBadFloat(trailMinDist) || trailMinDist < 0 {
+			trailMinDist = 0
+		}
+		if e.count > 0 && len(e.particleTrails) < e.count {
+			e.ensureParticleTrails(max(cap(e.pos), e.count))
+		}
 	}
 
 	hasSubs := len(e.SubEmitters) > 0 && e.subDepth < maxSubEmitterDepth3D
@@ -713,7 +729,11 @@ func (e *Emitter3D) stepWithBudget(dt time.Duration, budget *subEmitterBudget, e
 		}
 		if constCount > 0 {
 			e.ensureConstSubAcc(constCount)
+		} else if e.constSubStride > 0 {
+			e.constSubStride = 0
 		}
+	} else if e.constSubStride > 0 {
+		e.constSubStride = 0
 	}
 
 	isLocal := e.Space == SpaceLocal
@@ -873,7 +893,7 @@ func (e *Emitter3D) stepWithBudget(dt time.Duration, budget *subEmitterBudget, e
 			dVal := e.Damping.At(t)
 			if dVal > 0 && !isBadFloat(dVal) {
 				spdSq := v.X*v.X + v.Y*v.Y + v.Z*v.Z
-				if spdSq > 0 {
+				if spdSq > 0 && !isBadFloat(spdSq) {
 					spd := float32(math.Sqrt(float64(spdSq)))
 					newSpd := spd - dVal*dtSec
 					if newSpd <= 0 {
@@ -894,12 +914,13 @@ func (e *Emitter3D) stepWithBudget(dt time.Duration, budget *subEmitterBudget, e
 
 		if hasOrbit {
 			omega := e.OrbitVelocity.At(t)
-			if omega != 0 && !isBadFloat(omega) {
+			angle := omega * dtSec
+			if angle != 0 && !isBadFloat(angle) {
 				off := p.Sub(curveOrigin)
 				along := curveAxis.Scale(off.Dot(curveAxis))
 				perp := off.Sub(along)
 				if perp.LenSq() > degenerateVec3LenSq {
-					sn, cs := math.Sincos(float64(omega * dtSec))
+					sn, cs := math.Sincos(float64(angle))
 					axP := curveAxis.Cross(perp)
 					rotPerp := perp.Scale(float32(cs)).Add(axP.Scale(float32(sn)))
 					p = curveOrigin.Add(along).Add(rotPerp)
@@ -1038,7 +1059,9 @@ func (e *Emitter3D) stepWithBudget(dt time.Duration, budget *subEmitterBudget, e
 			} else if av := angVel[i]; av != (math3d.Vec3{}) {
 				if axis, ok := unitVec3(av); ok {
 					ang := av.Len() * dtSec
-					orient[i] = math3d.QuatFromAxisAngle(axis, ang).Mul(orient[i]).Norm()
+					if !isBadFloat(ang) {
+						orient[i] = math3d.QuatFromAxisAngle(axis, ang).Mul(orient[i]).Norm()
+					}
 				}
 			}
 		}
@@ -1077,7 +1100,13 @@ func (e *Emitter3D) stepWithBudget(dt time.Duration, budget *subEmitterBudget, e
 					if ticks > 16 {
 						ticks = 16
 					}
-					e.triggerOneSubEmitter3D(ri, rule, rule.amount()*ticks, wp, wv, budget)
+					amt := rule.amount()
+					if amt > math.MaxInt/ticks {
+						amt = math.MaxInt
+					} else {
+						amt *= ticks
+					}
+					e.triggerOneSubEmitter3D(ri, rule, amt, wp, wv, budget)
 				}
 				e.subAcc[base+k] = acc
 				k++
@@ -1236,6 +1265,9 @@ func (e *Emitter3D) TrailCount() int {
 func (e *Emitter3D) AttachTrail3D(cfg Trail3DConfig) {
 	copied := cfg.clone()
 	e.Trail = &copied
+	if e.count > 0 {
+		e.ensureParticleTrails(max(cap(e.pos), e.count))
+	}
 	maxPts := copied.maxPoints()
 	for i := 0; i < e.count && i < len(e.particleTrails); i++ {
 		if tr := e.particleTrails[i]; tr != nil {
@@ -1822,12 +1854,19 @@ func (e *Emitter3D) initRNG() {
 	}
 }
 
+func (e *Emitter3D) ensureParticleTrails(want int) {
+	if want <= 0 || len(e.particleTrails) >= want {
+		return
+	}
+	next := make([]*particleTrail3D, want)
+	copy(next, e.particleTrails[:min(e.count, len(e.particleTrails))])
+	e.particleTrails = next
+}
+
 func (e *Emitter3D) ensureCap(want int) {
 	if cap(e.pos) >= want {
 		if e.Trail != nil && len(e.particleTrails) < cap(e.pos) {
-			next := make([]*particleTrail3D, cap(e.pos))
-			copy(next, e.particleTrails[:min(e.count, len(e.particleTrails))])
-			e.particleTrails = next
+			e.ensureParticleTrails(cap(e.pos))
 		}
 		if e.subDepth > 0 && e.Space == SpaceLocal && len(e.anchorPos) < cap(e.pos) {
 			nextPos := make([]math3d.Vec3, cap(e.pos))
@@ -2093,6 +2132,9 @@ func (e *Emitter3D) emitBatchWithBudget(n int, inheritWorldVel math3d.Vec3, anch
 	if hasTrail {
 		trailMaxPts = e.Trail.maxPoints()
 		trailMinDist = e.Trail.MinDistance
+		if isBadFloat(trailMinDist) || trailMinDist < 0 {
+			trailMinDist = 0
+		}
 	}
 
 	startIdx := e.count

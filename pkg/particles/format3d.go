@@ -497,8 +497,11 @@ func config3DToDoc(cfg Emitter3DConfig, depth int) (*config3DDoc, error) {
 			if rule.Amount < 0 {
 				return nil, loaderr.Errorf("subEmitters", "set amount to a non-negative integer", "particles: sub-emitter amount must not be negative")
 			}
-			if rule.Frequency < 0 {
-				return nil, loaderr.Errorf("subEmitters", "set frequency to 0 or greater", "particles: sub-emitter frequency must not be negative")
+			if rule.Frequency < 0 || isBadFloat(rule.Frequency) {
+				return nil, loaderr.Errorf("subEmitters", "set frequency to a finite value >= 0", "particles: sub-emitter frequency must be finite and non-negative")
+			}
+			if isBadFloat(rule.InheritVelocity) {
+				return nil, loaderr.Errorf("subEmitters", "use a finite inheritVelocity", "particles: sub-emitter inheritVelocity must be finite")
 			}
 			childDoc, err := config3DToDoc(rule.Config, depth+1)
 			if err != nil {
@@ -876,9 +879,9 @@ func validateSDFGrid3D(g *SDFGrid3D) error {
 	if !g.Min.IsFinite() || !g.Max.IsFinite() || !(g.Max.X > g.Min.X && g.Max.Y > g.Min.Y && g.Max.Z > g.Min.Z) {
 		return loaderr.Errorf("colliders", "set finite SDF min < max bounds", "particles: SDF grid bounds must be finite with min < max")
 	}
-	want := g.SizeX * g.SizeY * g.SizeZ
-	if len(g.Distances) != want {
-		return loaderr.Errorf("colliders", "provide exactly sizeX*sizeY*sizeZ distances", "particles: SDF grid has %d distances, want %d", len(g.Distances), want)
+	n := len(g.Distances)
+	if g.SizeX > n/g.SizeY || g.SizeX*g.SizeY > n/g.SizeZ || g.SizeX*g.SizeY*g.SizeZ != n {
+		return loaderr.Errorf("colliders", "provide exactly sizeX*sizeY*sizeZ distances", "particles: SDF grid distance count %d does not match %dx%dx%d", n, g.SizeX, g.SizeY, g.SizeZ)
 	}
 	for _, v := range g.Distances {
 		if isBadFloat(v) {
@@ -895,9 +898,9 @@ func validateHeightGrid3D(h *HeightGrid3D) error {
 	if !(h.CellSize > 0) || isBadFloat(h.CellSize) || isBadFloat(h.HeightScale) || !h.Origin.IsFinite() {
 		return loaderr.Errorf("colliders", "set finite heightGrid origin, heightScale and positive cellSize", "particles: invalid heightGrid parameters")
 	}
-	want := h.Cols * h.Rows
-	if len(h.Heights) != want {
-		return loaderr.Errorf("colliders", "provide exactly cols*rows heights", "particles: heightGrid has %d heights, want %d", len(h.Heights), want)
+	n := len(h.Heights)
+	if h.Rows > n/h.Cols || h.Cols*h.Rows != n {
+		return loaderr.Errorf("colliders", "provide exactly cols*rows heights", "particles: heightGrid height count %d does not match %dx%d", n, h.Cols, h.Rows)
 	}
 	for _, v := range h.Heights {
 		if isBadFloat(v) {
@@ -1001,9 +1004,9 @@ func validateVectorField3D(f *VectorField3D) error {
 	if !f.Min.IsFinite() || !f.Max.IsFinite() || !(f.Max.X > f.Min.X && f.Max.Y > f.Min.Y && f.Max.Z > f.Min.Z) {
 		return loaderr.Errorf("attractors", "set finite vectorField min < max bounds", "particles: vectorField bounds must be finite with min < max")
 	}
-	want := f.SizeX * f.SizeY * f.SizeZ
-	if len(f.Vectors) != want {
-		return loaderr.Errorf("attractors", "provide exactly sizeX*sizeY*sizeZ vectors", "particles: vectorField has %d vectors, want %d", len(f.Vectors), want)
+	n := len(f.Vectors)
+	if f.SizeX > n/f.SizeY || f.SizeX*f.SizeY > n/f.SizeZ || f.SizeX*f.SizeY*f.SizeZ != n {
+		return loaderr.Errorf("attractors", "provide exactly sizeX*sizeY*sizeZ vectors", "particles: vectorField vector count %d does not match %dx%dx%d", n, f.SizeX, f.SizeY, f.SizeZ)
 	}
 	for _, v := range f.Vectors {
 		if !v.IsFinite() {

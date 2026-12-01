@@ -881,7 +881,7 @@ func NewGPUMeshParticles3D(cx *core.Scope, dev *gpu.Device, mesh MeshData3D, opt
 			return nil, fmt.Errorf("particles: indexed mesh has %d indices (must be a multiple of 3)", len(mesh.Indices))
 		}
 		for i, idx := range mesh.Indices {
-			if int(idx) >= nVerts {
+			if uint64(idx) >= uint64(nVerts) {
 				return nil, fmt.Errorf("particles: mesh index %d (%d) out of range for %d vertices", i, idx, nVerts)
 			}
 		}

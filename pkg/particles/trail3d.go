@@ -283,9 +283,6 @@ func appendTrail3DVert(dst []byte, pos, normal math3d.Vec3, u, v float32, col co
 	binary.LittleEndian.PutUint32(r[24:], math.Float32bits(u))
 	binary.LittleEndian.PutUint32(r[28:], math.Float32bits(v))
 	c := uint32(col)
-	if c == 0 {
-		c = 0xffffffff
-	}
 	r[32] = byte(c >> 24)
 	r[33] = byte(c >> 16)
 	r[34] = byte(c >> 8)

@@ -365,6 +365,9 @@ func TestConfig3DExtendedFeaturesYAMLRoundTripAndValidation(t *testing.T) {
 		{"mesh_shape_with_radius", "version: 1\nshape:\n  kind: mesh\n  radius: 1\n"},
 		{"negative_max_total", "version: 1\nmaxTotalParticles: -1\n"},
 		{"negative_collision_radius", "version: 1\ncollisionRadius: -0.1\n"},
+		{"overflow_heightgrid_dims", "version: 1\ncolliders:\n  - kind: heightfield\n    heightGrid:\n      cellSize: 1\n      cols: 4294967296\n      rows: 4294967296\n"},
+		{"overflow_sdf_dims", "version: 1\ncolliders:\n  - kind: sdf\n    sdf:\n      min: {x: -1, y: -1, z: -1}\n      max: {x: 1, y: 1, z: 1}\n      sizeX: 4194304\n      sizeY: 4194304\n      sizeZ: 4194304\n"},
+		{"overflow_vectorfield_dims", "version: 1\nattractors:\n  - kind: vectorField\n    vectorField:\n      min: {x: -1, y: -1, z: -1}\n      max: {x: 1, y: 1, z: 1}\n      sizeX: 4194304\n      sizeY: 4194304\n      sizeZ: 4194304\n"},
 	}
 	for _, tc := range invalidYAML {
 		t.Run(tc.name, func(t *testing.T) {
@@ -372,5 +375,19 @@ func TestConfig3DExtendedFeaturesYAMLRoundTripAndValidation(t *testing.T) {
 				t.Fatalf("expected error for %s, got nil", tc.name)
 			}
 		})
+	}
+
+	// Non-finite sub-emitter floats rejected on marshal.
+	badSubFreq := particles.Emitter3DConfig{
+		SubEmitters: []particles.SubEmitterRule3D{{Mode: particles.SubEmitterConstant, Frequency: float32(math.NaN())}},
+	}
+	if _, err := particles.MarshalConfig3DYAML(badSubFreq); err == nil {
+		t.Fatal("MarshalConfig3DYAML(NaN sub-emitter frequency) succeeded, want error")
+	}
+	badSubInherit := particles.Emitter3DConfig{
+		SubEmitters: []particles.SubEmitterRule3D{{Mode: particles.SubEmitterAtEnd, InheritVelocity: float32(math.Inf(1))}},
+	}
+	if _, err := particles.MarshalConfig3DYAML(badSubInherit); err == nil {
+		t.Fatal("MarshalConfig3DYAML(Inf sub-emitter inheritVelocity) succeeded, want error")
 	}
 }
