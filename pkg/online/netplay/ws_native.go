@@ -584,6 +584,8 @@ type wsClientConn struct {
 	out     *outbox     // the frames Send queued and writeClientLoop has not written yet
 	// writerDone is closed when writeClientLoop returns.
 	writerDone chan struct{}
+	// writerExited is set under s.mu when writeClientLoop returns (or if it never started), so Kick never registers an already-exited writer in s.flushing.
+	writerExited bool
 	// writeTimeout bounds each write of a queued frame; admit copies it from the server.
 	writeTimeout time.Duration
 }
@@ -631,6 +633,7 @@ type WebSocketServer struct {
 	outLimits    OutboxLimits
 	writeTimeout time.Duration // wsWriteTimeout; tests shorten it under mu before clients connect
 	closed       bool
+	flushing     map[*wsClientConn]struct{} // kicked connections still flushing queued frames and close frame
 	changed      chan struct{}
 
 	outCounters outboxCounters
@@ -758,6 +761,13 @@ func (s *WebSocketServer) StopAccepting() error {
 	return s.closeListener()
 }
 
+// SetDraining switches the server into draining mode: new handshakes are refused with RejectMaintenance, reason ("draining" when empty), and retryAfter, while already-connected peers keep their sessions and dropped peers may still resume within their grace period. Calling it again updates the reason and retry hint.
+func (s *WebSocketServer) SetDraining(reason string, retryAfter time.Duration) {
+	s.mu.Lock()
+	s.table.setDraining(reason, retryAfter)
+	s.mu.Unlock()
+}
+
 // closeListener closes the listener once and returns that close's error on every call.
 func (s *WebSocketServer) closeListener() error {
 	s.lnOnce.Do(func() { s.lnErr = s.ln.Close() })
@@ -862,6 +872,11 @@ func (s *WebSocketServer) handleConn(conn stdnet.Conn) {
 	}
 	client.writeMu.Unlock()
 	if err != nil {
+		s.mu.Lock()
+		client.writerExited = true
+		delete(s.flushing, client)
+		s.mu.Unlock()
+		close(client.writerDone)
 		s.clientGone(client, false)
 		return
 	}
@@ -877,7 +892,13 @@ func (s *WebSocketServer) handleConn(conn stdnet.Conn) {
 
 // writeClientLoop writes the frames Send queued for a client until its outbox closes, which happens when the connection ends. A write that fails or times out may have left part of a frame on the wire, so it closes the connection instead of writing the next frame after it: the read loop then reports the drop, and no later frame reaches the client misframed. After Kick or Close (see shutdown) it writes the frames still queued, then the close frame, and closes the connection.
 func (s *WebSocketServer) writeClientLoop(c *wsClientConn) {
-	defer close(c.writerDone)
+	defer func() {
+		s.mu.Lock()
+		c.writerExited = true
+		delete(s.flushing, c)
+		s.mu.Unlock()
+		close(c.writerDone)
+	}()
 	for {
 		item, ok := c.out.next()
 		if !ok {
@@ -932,6 +953,10 @@ func (s *WebSocketServer) admit(h hello, c *wsClientConn) ([]byte, bool) {
 		s.notify()
 		return reply, true
 	}
+	if draining, reason, retryAfter := s.table.drainingState(); draining {
+		s.mu.Unlock()
+		return encodeReject(h.nonce, RejectMaintenance, reason, retryAfter, 0), false
+	}
 	id, ok := s.table.reserve()
 	s.mu.Unlock()
 	if !ok {
@@ -941,11 +966,19 @@ func (s *WebSocketServer) admit(h hello, c *wsClientConn) ([]byte, bool) {
 	account, code, reason, retryAfter, ok := s.table.verify(id, h)
 
 	s.mu.Lock()
-	if !ok || s.closed {
+	if !ok || s.closed || s.table.draining {
 		s.table.release(id)
+		draining, drainReason, drainRetry := s.table.drainingState()
+		closed := s.closed
 		s.mu.Unlock()
-		if ok {
-			reason = "server closed"
+		if !ok {
+			return encodeReject(h.nonce, code, reason, retryAfter, 0), false
+		}
+		if closed {
+			return encodeReject(h.nonce, code, "server closed", retryAfter, 0), false
+		}
+		if draining {
+			return encodeReject(h.nonce, RejectMaintenance, drainReason, drainRetry, 0), false
 		}
 		return encodeReject(h.nonce, code, reason, retryAfter, 0), false
 	}
@@ -1170,6 +1203,12 @@ func (s *WebSocketServer) Kick(peer PeerID, reason string) error {
 		return ErrUnknownPeer
 	}
 	link, _ := sess.link.(*wsClientConn)
+	if link != nil && !link.writerExited {
+		if s.flushing == nil {
+			s.flushing = make(map[*wsClientConn]struct{})
+		}
+		s.flushing[link] = struct{}{}
+	}
 	s.table.leaveReason(sess, reason)
 	s.mu.Unlock()
 	s.notify()
@@ -1293,9 +1332,14 @@ func (s *WebSocketServer) Close() error {
 			clients = append(clients, c)
 		}
 	}
+	var flushing []*wsClientConn
+	for c := range s.flushing {
+		flushing = append(flushing, c)
+	}
+	s.flushing = nil
 	s.mu.Unlock()
 
-	// Every client's writer flushes what Send queued and then the close frame, all at once; Close waits for them for at most wsCloseFlushTimeout, when shutdown cuts off the clients that have not taken theirs.
+	// Every client's writer flushes what Send queued and then the close frame, all at once; Close waits for them (and any recently kicked clients still flushing their kick close frame) for at most wsCloseFlushTimeout, when shutdown cuts off the clients that have not taken theirs.
 	flushBy := time.Now().Add(wsCloseFlushTimeout)
 	for _, c := range clients {
 		c.shutdown(nil, flushBy)
@@ -1303,11 +1347,13 @@ func (s *WebSocketServer) Close() error {
 	timer := time.NewTimer(time.Until(flushBy))
 	defer timer.Stop()
 wait:
-	for _, c := range clients {
-		select {
-		case <-c.writerDone:
-		case <-timer.C:
-			break wait
+	for _, group := range [][]*wsClientConn{clients, flushing} {
+		for _, c := range group {
+			select {
+			case <-c.writerDone:
+			case <-timer.C:
+				break wait
+			}
 		}
 	}
 	return s.closeListener()

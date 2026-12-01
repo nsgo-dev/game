@@ -115,14 +115,36 @@ A match's step is `1/Rate` seconds (60 Hz when `Rate` is zero or negative). `Run
 
 ## Stopping
 
-A dedicated server usually runs under `signal.NotifyContext`:
+Use `gameserver.Drain` on `SIGTERM`/`SIGINT` so a server stops in a fixed, bounded order instead of dropping active matches mid-tick:
 
 ```go
-ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
-defer stop()
+drain := &gameserver.Drain{
+	Health:     health,                                // /readyz turns 503 at step 1
+	Transports: []gameserver.DrainTransport{ws, udp},  // refuse new handshakes with "draining"
+	Rooms:      rooms,                                 // wait until every room has ended or is empty
+	Deadline:   30 * time.Second,                      // whole sequence; 30s when zero
+	Notice:     func(remaining time.Duration) { notifyRestart(remaining) },
+	OnStep: func(step gameserver.DrainStep, took time.Duration, err error) {
+		log.Printf("drain %s (%v): %v", step, took, err)
+	},
+}
+err := drain.Run(drainCtx, func() {
+	cancelRunner()
+	<-runnerDone
+})
 ```
 
-On SIGTERM/SIGINT the context ends; the runner lets the current tick finish, then calls `OnStop` (for example to notify peers and flush state) and returns. `Update` must return promptly for the stop to stay bounded.
+`Drain.Run` executes seven steps in order and reports each step's duration and error to `OnStep`:
+
+1. `DrainStepNotReady` — calls `Health.SetDraining(true)` so `/readyz` returns `503` (even when `Health.Ready` is nil or returns true) while `/healthz` stays `200`.
+2. `DrainStepRefuseSessions` — calls `SetDraining("draining", remaining)` on each transport (`*netplay.WebSocketServer`, `*netplay.UDPServer`). New handshakes are refused with `netplay.RejectMaintenance`, reason `"draining"`, and `RetryAfter`; already-connected peers keep playing and dropped peers may still resume within their grace period.
+3. `DrainStepNotice` — calls `Notice(remaining)` so the game can warn connected peers before the room wait starts (skipped when `drainCtx` is already canceled).
+4. `DrainStepWaitRooms` — waits until every room in `Rooms` is either empty or `RoomEnded`, until `Deadline` (`DefaultDrainDeadline`, 30s when zero) elapses from the start of `Run`, or until `drainCtx` is canceled.
+5. `DrainStepCancelRunner` — invokes `cancelRunner`. Wrap canceling the runner's context with waiting for `Runner.Run` to return so in-flight ticks, pending async jobs (`Match.PendingTimeout`) and every match's `OnStop` finish before peers are disconnected.
+6. `DrainStepKickPeers` — kicks every remaining connected peer on each transport with reason `"shutdown"`, ignoring `netplay.ErrUnknownPeer` for peers that left concurrently.
+7. `DrainStepCloseTransports` — closes every transport (flushing queued frames and WebSocket kick close frames before closing listeners).
+
+Steps 5 through 7 always run even when step 4 hits `Deadline` (`context.DeadlineExceeded`) or `drainCtx` is canceled (`context.Canceled`), so `OnStop` flushes state and sockets do not leak. Wire a second `SIGTERM`/`SIGINT` to cancel `drainCtx` so an operator can skip the room wait and jump straight to canceling the runner, kicking remaining peers and closing transports. `examples/dedicatedserver` implements this two-signal pattern.
 
 A panic in one match's `Update` never takes down the process. The runner recovers it, reports it through `OnPanic`, and — with the default `StopMatch` action — ends only that match: it never ticks again (its state may be half-updated), its `OnStop` runs once, and every other match keeps ticking. Returning `Crash` instead stops every match, runs every `OnStop`, then re-panics from `Run` once they have all returned. A panic inside `OnStop` is recovered and reported the same way, with `Tick` 0.
 
@@ -436,7 +458,22 @@ COPY --from=build /out/server /server
 ENTRYPOINT ["/server"]
 ```
 
-Run it with `SIGTERM` as the stop signal (`docker stop` sends SIGTERM by default). The example uses `signal.NotifyContext`; `Runner.Run` lets the current tick finish, runs each match's `OnStop` to notify peers and flush state, then exits, so the container drains instead of losing a tick. The example opens no network listener, so the image declares no port; to expose a health port or add a container health check, mount `gameserver.NewHealth` on `:8080` in your own server (see above).
+Run it with `SIGTERM` as the stop signal (`docker stop` and Kubernetes send `SIGTERM` by default). On the first `SIGTERM`, `examples/dedicatedserver` runs `gameserver.Drain`: `/readyz` flips to `503` while `/healthz` stays `200`, the WebSocket and UDP listeners refuse new handshakes with `RejectMaintenance` (`"draining"`), active rooms are awaited up to `Drain.Deadline` (30s by default), the runner is canceled so in-flight ticks, pending async jobs and `OnStop` finish, remaining peers are kicked with `"shutdown"`, and the transports and health endpoint close. A second `SIGTERM` cancels the drain context and skips the room wait.
+
+When deploying on Kubernetes, set `terminationGracePeriodSeconds` strictly higher than `Drain.Deadline` plus the shutdown tail (`Match.PendingTimeout`, `OnStop` state flush, and up to 1s for WebSocket close frames) — and leave room if your readiness probe or load balancer lags `/readyz`:
+
+```yaml
+spec:
+  terminationGracePeriodSeconds: 60 # > Drain.Deadline (30s) + PendingTimeout (5s) + OnStop + flush
+  containers:
+    - name: gameserver
+      readinessProbe:
+        httpGet: { path: /readyz, port: 9090 }
+      livenessProbe:
+        httpGet: { path: /healthz, port: 9090 }
+```
+
+If `terminationGracePeriodSeconds` is shorter than `Drain.Deadline` plus `OnStop`, Kubernetes sends `SIGKILL` before `OnStop` finishes flushing state or peers receive their `"shutdown"` kick. Keep the health server listening until `Drain.Run` returns so probes observe `503` on `/readyz` and `200` on `/healthz` throughout the drain.
 
 ### Graceful WebSocket handoff
 

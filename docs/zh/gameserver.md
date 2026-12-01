@@ -115,14 +115,36 @@ gameserver.Go(match,
 
 ## 停止
 
-专用服务器通常配合 `signal.NotifyContext`：
+在收到 `SIGTERM`/`SIGINT` 时使用 `gameserver.Drain`，让服务器按固定且有界的顺序退出，而不是在对局中途直接切断：
 
 ```go
-ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
-defer stop()
+drain := &gameserver.Drain{
+	Health:     health,                                // 第 1 步让 /readyz 返回 503
+	Transports: []gameserver.DrainTransport{ws, udp},  // 以 "draining" 拒绝新握手
+	Rooms:      rooms,                                 // 等待所有房间结束或变空
+	Deadline:   30 * time.Second,                      // 整段排空的期限；零值默认 30s
+	Notice:     func(remaining time.Duration) { notifyRestart(remaining) },
+	OnStep: func(step gameserver.DrainStep, took time.Duration, err error) {
+		log.Printf("drain %s (%v): %v", step, took, err)
+	},
+}
+err := drain.Run(drainCtx, func() {
+	cancelRunner()
+	<-runnerDone
+})
 ```
 
-收到 SIGTERM/SIGINT 后 context 结束；runner 让当前 tick 完成，再调用 `OnStop`（例如通知对端、落盘状态）并返回。要让停止有界，`Update` 必须及时返回。
+`Drain.Run` 按顺序执行七个步骤，并把每一步的耗时与错误报告给 `OnStep`：
+
+1. `DrainStepNotReady`：调用 `Health.SetDraining(true)`，让 `/readyz` 立即返回 `503`（即使 `Health.Ready` 为 nil 或返回 true），同时保持 `/healthz` 返回 `200`。
+2. `DrainStepRefuseSessions`：对每个传输（`*netplay.WebSocketServer`、`*netplay.UDPServer`）调用 `SetDraining("draining", remaining)`。新握手会收到 `netplay.RejectMaintenance`、原因 `"draining"` 以及 `RetryAfter`；已连接的对端继续对局，宽限期内掉线的对端仍可恢复会话。
+3. `DrainStepNotice`：调用 `Notice(remaining)`，让游戏在等待房间结束前向已连接的对端广播停服通知（如果 `drainCtx` 已取消则跳过）。
+4. `DrainStepWaitRooms`：等待 `Rooms` 中每个房间都已变空或进入 `RoomEnded`，或者从 `Run` 开始经过了 `Deadline`（零值使用 `DefaultDrainDeadline`，即 30s），或者 `drainCtx` 被取消。
+5. `DrainStepCancelRunner`：调用 `cancelRunner`。将取消 runner 的 context 与等待 `Runner.Run` 返回包在一起，可确保当前 tick、待完成的异步任务（`Match.PendingTimeout`）以及每场比赛的 `OnStop` 都在踢出对端之前完成。
+6. `DrainStepKickPeers`：对每个传输上仍在线的对端以原因 `"shutdown"` 调用 `Kick`（对并发离开的对端忽略 `netplay.ErrUnknownPeer`）。
+7. `DrainStepCloseTransports`：关闭所有传输（在关闭监听器前冲刷已排队的帧和 WebSocket 踢出关闭帧）。
+
+即使第 4 步到达 `Deadline`（`context.DeadlineExceeded`）或 `drainCtx` 被取消（`context.Canceled`），第 5 到第 7 步也一定会执行，确保 `OnStop` 完成落盘且不泄漏 socket。把第二次 `SIGTERM`/`SIGINT` 接到取消 `drainCtx`，运维人员就能跳过房间等待，直接取消 runner、踢出剩余对端并关闭传输。`examples/dedicatedserver` 已按这种双信号模式接线。
 
 某场比赛的 `Update` 发生 panic 不会拖垮整个进程。runner 会恢复它，通过 `OnPanic` 上报，并且——在默认的 `StopMatch` 动作下——只结束这一场比赛：它不再 tick（状态可能只更新了一半），其 `OnStop` 执行一次，其余比赛继续运行。若返回 `Crash`，则停止所有比赛、执行每个 `OnStop`，待它们全部返回后由 `Run` 重新抛出 panic。`OnStop` 内部的 panic 同样被恢复并上报，此时 `Tick` 为 0。
 
@@ -436,7 +458,22 @@ COPY --from=build /out/server /server
 ENTRYPOINT ["/server"]
 ```
 
-使用 `SIGTERM` 作为停止信号（`docker stop` 默认发送 SIGTERM）。示例用 `signal.NotifyContext`；`Runner.Run` 会等当前 tick 完成、调用每场比赛的 `OnStop` 通知对端并落盘后退出，因此容器可以优雅排空而不是丢掉一个 tick。示例不打开网络监听端口，因此镜像不声明端口；若要暴露健康检查端口或配置容器健康检查，请在你自己的服务器里按上文在 `:8080` 上挂载 `gameserver.NewHealth`。
+使用 `SIGTERM` 作为停止信号（`docker stop` 和 Kubernetes 默认发送 `SIGTERM`）。收到第一次 `SIGTERM` 时，`examples/dedicatedserver` 运行 `gameserver.Drain`：`/readyz` 翻转为 `503` 而 `/healthz` 保持 `200`，WebSocket 和 UDP 监听器以 `RejectMaintenance`（`"draining"`）拒绝新握手，等待活跃房间在 `Drain.Deadline`（默认 30s）内结束或变空，取消 runner 让当前 tick、待完成的异步任务与 `OnStop` 收尾，以 `"shutdown"` 踢出剩余对端，最后关闭传输与健康检查端点。第二次 `SIGTERM` 取消 drain context，跳过房间等待。
+
+部署到 Kubernetes 时，`terminationGracePeriodSeconds` 必须严格大于 `Drain.Deadline` 加上收尾时间（`Match.PendingTimeout`、`OnStop` 落盘，以及 WebSocket 关闭帧最多 1 秒的冲刷时间），并给就绪探针或负载均衡摘流留出余量：
+
+```yaml
+spec:
+  terminationGracePeriodSeconds: 60 # > Drain.Deadline (30s) + PendingTimeout (5s) + OnStop + 冲刷
+  containers:
+    - name: gameserver
+      readinessProbe:
+        httpGet: { path: /readyz, port: 9090 }
+      livenessProbe:
+        httpGet: { path: /healthz, port: 9090 }
+```
+
+如果 `terminationGracePeriodSeconds` 短于 `Drain.Deadline` 与 `OnStop` 之和，Kubernetes 会在 `OnStop` 写完状态或对端收到 `"shutdown"` 踢出帧之前发送 `SIGKILL`。请保持健康检查 HTTP 服务一直监听到 `Drain.Run` 返回，这样探针在整个排空期间都能在 `/readyz` 上看到 `503`、在 `/healthz` 上看到 `200`。
 
 ### WebSocket 平滑交接
 

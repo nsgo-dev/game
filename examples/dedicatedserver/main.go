@@ -8,9 +8,11 @@ package main
 
 import (
 	"context"
+	"errors"
 	"flag"
 	"fmt"
 	"log"
+	"net"
 	"net/http"
 	"os"
 	"os/signal"
@@ -73,7 +75,7 @@ func runInit(args []string) error {
 	return nil
 }
 
-// runServeCommand reads -config and serves until the process is interrupted.
+// runServeCommand reads -config and serves until interrupted. The first SIGINT/SIGTERM starts an ordered drain; a second skips straight to canceling the runner and disconnecting remaining peers.
 func runServeCommand(args []string) error {
 	fs := flag.NewFlagSet("dedicatedserver serve", flag.ContinueOnError)
 	path := fs.String("config", "server.yaml", "where to read the configuration")
@@ -88,18 +90,50 @@ func runServeCommand(args []string) error {
 	if err != nil {
 		return err
 	}
-	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
-	defer stop()
-	return serve(ctx, cfg, log.New(os.Stderr, "dedicatedserver: ", 0))
+	logger := log.New(os.Stderr, "dedicatedserver: ", 0)
+	sigCh := make(chan os.Signal, 2)
+	signal.Notify(sigCh, syscall.SIGINT, syscall.SIGTERM)
+	defer signal.Stop(sigCh)
+
+	serveCtx, cancelServe := context.WithCancel(context.Background())
+	defer cancelServe()
+	drainCtx, cancelDrain := context.WithCancel(context.Background())
+	defer cancelDrain()
+
+	done := make(chan struct{})
+	defer close(done)
+	go func() {
+		select {
+		case sig := <-sigCh:
+			logger.Printf("received %s, draining (send again to stop immediately)", sig)
+			cancelServe()
+		case <-done:
+			return
+		}
+		select {
+		case sig := <-sigCh:
+			logger.Printf("received second %s, skipping drain wait", sig)
+			cancelDrain()
+		case <-done:
+		}
+	}()
+
+	return serveWithOptions(serveCtx, drainCtx, cfg, serveOptions{logger: logger})
 }
 
 // peerTransport is the part of netplay's server transports this command drives.
 type peerTransport interface {
+	gameserver.DrainTransport
+	Addr() net.Addr
 	NextEvent() (netplay.PeerEvent, bool)
 	Recv() (netplay.Packet, bool)
-	Peers() []netplay.PeerID
-	Kick(netplay.PeerID, string) error
-	Close() error
+}
+
+type serveOptions struct {
+	logger        *log.Logger
+	drainDeadline time.Duration
+	onListen      func(wsAddr, udpAddr, healthAddr string)
+	onDrainStep   func(step gameserver.DrainStep, took time.Duration, err error)
 }
 
 // listener is one transport with its own peers, admission guard and room seats: the WebSocket and UDP servers assign PeerIDs independently, so their guards and room maps cannot be shared.
@@ -110,11 +144,26 @@ type listener struct {
 	rooms map[netplay.PeerID]*gameserver.Room
 }
 
-// serve starts the listeners, the health endpoint and the match the config describes, and returns when ctx is cancelled.
+// serve starts the listeners, the health endpoint and the match the config describes, and drains cleanly when ctx is cancelled.
 func serve(ctx context.Context, cfg *gameserver.Config, logger *log.Logger) error {
+	return serveWithOptions(ctx, context.Background(), cfg, serveOptions{logger: logger})
+}
+
+// serveWithOptions runs the server until ctx is cancelled, then executes an ordered gameserver.Drain bound by drainCtx.
+func serveWithOptions(ctx, drainCtx context.Context, cfg *gameserver.Config, opts serveOptions) error {
+	logger := opts.logger
+	if logger == nil {
+		logger = log.New(os.Stderr, "dedicatedserver: ", 0)
+	}
 	policy, _ := cfg.Limits.Policy.GuardPolicy()
 	auth := netplay.Auth{GracePeriod: cfg.Auth.GracePeriod, IdleTimeout: cfg.Auth.IdleTimeout, MaxPeers: cfg.Auth.MaxPeers}
 	var transports []*listener
+	var wsAddr, udpAddr, healthAddr string
+	defer func() {
+		for _, t := range transports {
+			_ = t.srv.Close()
+		}
+	}()
 	if addr := cfg.Listen.WebSocket.Addr; addr != "" {
 		var srv *netplay.WebSocketServer
 		var err error
@@ -126,6 +175,7 @@ func serve(ctx context.Context, cfg *gameserver.Config, logger *log.Logger) erro
 		if err != nil {
 			return fmt.Errorf("listen websocket on %s: %w", addr, err)
 		}
+		wsAddr = srv.Addr().String()
 		transports = append(transports, &listener{name: "websocket", srv: srv, guard: guardFor(cfg, policy), rooms: map[netplay.PeerID]*gameserver.Room{}})
 	}
 	if addr := cfg.Listen.UDP.Addr; addr != "" {
@@ -133,30 +183,35 @@ func serve(ctx context.Context, cfg *gameserver.Config, logger *log.Logger) erro
 		if err != nil {
 			return fmt.Errorf("listen udp on %s: %w", addr, err)
 		}
+		udpAddr = srv.Addr().String()
 		transports = append(transports, &listener{name: "udp", srv: srv, guard: guardFor(cfg, policy), rooms: map[netplay.PeerID]*gameserver.Room{}})
 	}
-	defer func() {
-		for _, t := range transports {
-			_ = t.srv.Close()
-		}
-	}()
 
 	rooms := gameserver.NewRooms()
 	rooms.EmptyTimeout = cfg.Rooms.EmptyTimeout
 	rooms.SetCapacity(gameserver.Capacity{MaxRooms: cfg.Rooms.MaxRooms, MaxMembers: cfg.Rooms.MaxMembers}, nil)
 
-	var health *http.Server
+	var healthHandler *gameserver.Health
+	var healthServer *http.Server
 	if addr := cfg.Health.Addr; addr != "" {
-		h := gameserver.NewHealth(nil, func() gameserver.Metrics {
+		healthLn, err := net.Listen("tcp", addr)
+		if err != nil {
+			return fmt.Errorf("listen health on %s: %w", addr, err)
+		}
+		healthAddr = healthLn.Addr().String()
+		healthHandler = gameserver.NewHealth(nil, func() gameserver.Metrics {
 			return gameserver.Metrics{Peers: peerCount(transports), Rooms: len(rooms.List())}
 		})
-		health = &http.Server{Addr: addr, Handler: h, ReadHeaderTimeout: 5 * time.Second}
+		healthServer = &http.Server{Handler: healthHandler, ReadHeaderTimeout: 5 * time.Second}
 		go func() {
-			if err := health.ListenAndServe(); err != nil && err != http.ErrServerClosed {
-				logger.Printf("health endpoint on %s: %v", addr, err)
+			if err := healthServer.Serve(healthLn); err != nil && !errors.Is(err, http.ErrServerClosed) {
+				logger.Printf("health endpoint on %s: %v", healthAddr, err)
 			}
 		}()
-		defer func() { _ = health.Close() }()
+		defer func() { _ = healthServer.Close() }()
+	}
+	if opts.onListen != nil {
+		opts.onListen(wsAddr, udpAddr, healthAddr)
 	}
 
 	var ticks, relayed atomic.Uint64
@@ -171,9 +226,55 @@ func serve(ctx context.Context, cfg *gameserver.Config, logger *log.Logger) erro
 			ticks.Add(1)
 		},
 	}
-	err := (&gameserver.Runner{Matches: []*gameserver.Match{match}}).Run(ctx)
+
+	runCtx, cancelRun := context.WithCancel(context.Background())
+	defer cancelRun()
+	runDone := make(chan error, 1)
+	go func() {
+		runDone <- (&gameserver.Runner{Matches: []*gameserver.Match{match}}).Run(runCtx)
+	}()
+
+	var runErr, drainErr error
+	select {
+	case runErr = <-runDone:
+	case <-ctx.Done():
+		drainTransports := make([]gameserver.DrainTransport, 0, len(transports))
+		for _, t := range transports {
+			drainTransports = append(drainTransports, t.srv)
+		}
+		drain := &gameserver.Drain{
+			Health:     healthHandler,
+			Transports: drainTransports,
+			Rooms:      rooms,
+			Deadline:   opts.drainDeadline,
+			Notice: func(remaining time.Duration) {
+				logger.Printf("draining: %v remaining for active rooms", remaining.Round(time.Millisecond))
+			},
+			OnStep: func(step gameserver.DrainStep, took time.Duration, err error) {
+				if err != nil {
+					logger.Printf("drain step %s finished in %v: %v", step, took, err)
+				} else {
+					logger.Printf("drain step %s finished in %v", step, took)
+				}
+				if opts.onDrainStep != nil {
+					opts.onDrainStep(step, took, err)
+				}
+			},
+		}
+		drainErr = drain.Run(drainCtx, func() {
+			cancelRun()
+			runErr = <-runDone
+		})
+	}
+
 	logger.Printf("stopped after %d ticks and %d relayed packets", ticks.Load(), relayed.Load())
-	return err
+	if runErr != nil {
+		return runErr
+	}
+	if drainErr != nil && !errors.Is(drainErr, context.DeadlineExceeded) && !errors.Is(drainErr, context.Canceled) {
+		return drainErr
+	}
+	return nil
 }
 
 // step admits peers to rooms, enforces the per-peer limits and relays accepted packets within a room.

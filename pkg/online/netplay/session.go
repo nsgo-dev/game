@@ -266,6 +266,8 @@ const (
 	reasonReplaced = "replaced"
 	// reasonAlreadySignedIn is the rejection when a login for an already-signed-in account is refused under RejectNew.
 	reasonAlreadySignedIn = "already signed in"
+	// reasonDraining is the default rejection reason when a server transport is draining and refusing new sessions.
+	reasonDraining = "draining"
 
 	// wsCloseReconnect is the WebSocket close code (from the range RFC 6455 leaves to applications) a client sends when it closes a socket to reconnect. The server counts it as a drop that keeps the session for the grace period, not as a goodbye.
 	wsCloseReconnect = 4000
@@ -583,14 +585,17 @@ type session struct {
 
 // sessionTable assigns IDs and tracks sessions for one server transport. Its methods expect the transport's mutex to be held, except that Verify/Identify runs between reserve and commit without it.
 type sessionTable struct {
-	auth      Auth
-	serverID  PeerID
-	next      PeerID
-	idle      time.Duration // UDP only; zero disables idle drops
-	maxPeers  int
-	sessions  map[PeerID]*session
-	byAccount map[string]*session // non-empty account -> live or grace-period session (never pending)
-	events    fifo[PeerEvent]
+	auth            Auth
+	serverID        PeerID
+	next            PeerID
+	idle            time.Duration // UDP only; zero disables idle drops
+	maxPeers        int
+	sessions        map[PeerID]*session
+	byAccount       map[string]*session // non-empty account -> live or grace-period session (never pending)
+	events          fifo[PeerEvent]
+	draining        bool
+	drainReason     string
+	drainRetryAfter time.Duration
 }
 
 func newSessionTable(auth Auth, serverID PeerID, udp bool) *sessionTable {
@@ -644,6 +649,23 @@ func (t *sessionTable) resume(h hello, now time.Time) *session {
 	s.lastSeen = now
 	s.rotate()
 	return s
+}
+
+// setDraining marks the session table as draining so new sessions are refused with RejectMaintenance while existing sessions continue and may still resume within their grace period.
+func (t *sessionTable) setDraining(reason string, retryAfter time.Duration) {
+	if reason == "" {
+		reason = reasonDraining
+	}
+	if retryAfter < 0 {
+		retryAfter = 0
+	}
+	t.draining = true
+	t.drainReason = truncateReason(reason, hsMaxReason)
+	t.drainRetryAfter = retryAfter
+}
+
+func (t *sessionTable) drainingState() (bool, string, time.Duration) {
+	return t.draining, t.drainReason, t.drainRetryAfter
 }
 
 // reserve allocates an unused ID and holds it while Verify runs. It returns false once the table holds maxPeers sessions.

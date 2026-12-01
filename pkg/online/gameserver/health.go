@@ -36,6 +36,7 @@ type Health struct {
 	Ready   func() bool
 	Metrics func() Metrics
 
+	draining  atomic.Bool
 	tickNanos atomic.Int64
 
 	mu         sync.Mutex
@@ -46,6 +47,16 @@ type Health struct {
 // NewHealth returns deployment endpoints.
 func NewHealth(ready func() bool, metrics func() Metrics) *Health {
 	return &Health{Ready: ready, Metrics: metrics}
+}
+
+// SetDraining overrides the /readyz probe: while draining is true, /readyz
+// returns 503 even when Ready is nil or returns true, while /healthz continues
+// to return 200 so the process is not restarted mid-drain.
+func (h *Health) SetDraining(draining bool) {
+	if h == nil {
+		return
+	}
+	h.draining.Store(draining)
 }
 
 // ObserveTick records the duration of the last server tick for metrics.
@@ -59,7 +70,13 @@ func (h *Health) ObserveTick(d time.Duration) {
 // ServeHTTP handles GET and HEAD requests for /healthz, /readyz, and /metrics, rejecting other methods and paths, the way servicehealth.Serve answers every service's probes.
 func (h *Health) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	servicehealth.Serve(w, r, func(context.Context) bool {
-		return h == nil || h.Ready == nil || h.Ready()
+		if h == nil {
+			return true
+		}
+		if h.draining.Load() {
+			return false
+		}
+		return h.Ready == nil || h.Ready()
 	}, func(_ context.Context, w io.Writer) {
 		h.writeMetrics(w)
 	})

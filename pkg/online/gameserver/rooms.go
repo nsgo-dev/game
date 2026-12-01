@@ -266,9 +266,11 @@ func (r *Room) startLocked(data *datatable.Snapshot) error {
 // End ends the running match and discards the packets still queued in the room's inbox. The room stays open so its peers can see the result; a later Start begins the next epoch.
 func (r *Room) End() {
 	r.mu.Lock()
-	defer r.mu.Unlock()
 	r.state = RoomEnded
 	r.clearInboxLocked()
+	owner := r.owner
+	r.mu.Unlock()
+	owner.notifyStateChange()
 }
 
 // Deliver routes a packet from a member into this room's inbox. A peer outside the room cannot inject packets, so one room's traffic never reaches another. The member's queue is bounded by RoomLimits.PerPeer: past it an unreliable packet drops the member's oldest unreliable one, and a reliable packet that has none to evict is refused with ErrRoomInboxFull.
@@ -331,6 +333,10 @@ type Rooms struct {
 	capacity Capacity
 	busy     func() bool
 	members  int
+
+	// stateMu is a leaf lock guarding stateCh, which closes whenever a room ends or becomes empty so Drain.Run wakes without polling.
+	stateMu sync.Mutex
+	stateCh chan struct{}
 }
 
 // JoinOrCreate admits peer to the lowest-numbered public waiting room without a password that has a free seat, or creates a new public room with capacity seats. It retries when a separate direct Join fills or closes the selected room between the selection and admission. A non-positive capacity uses the default room capacity.
@@ -643,14 +649,41 @@ func (rs *Rooms) LeaveWithReason(id uint64, peer netplay.PeerID, reason LeaveRea
 	}
 	r.dropQueueLocked(peer)
 	h := r.handler
-	if member && len(r.members) == 0 {
+	becameEmpty := member && len(r.members) == 0
+	if becameEmpty {
 		r.emptyAt = rs.now()
 	}
 	r.mu.Unlock()
+	if becameEmpty {
+		rs.notifyStateChange()
+	}
 	if member && h != nil {
 		h.Left(peer, reason)
 	}
 	return member
+}
+
+// stateChanged returns a channel closed the next time any room ends or loses its last member.
+func (rs *Rooms) stateChanged() <-chan struct{} {
+	rs.stateMu.Lock()
+	defer rs.stateMu.Unlock()
+	if rs.stateCh == nil {
+		rs.stateCh = make(chan struct{})
+	}
+	return rs.stateCh
+}
+
+// notifyStateChange wakes all waiters registered via stateChanged.
+func (rs *Rooms) notifyStateChange() {
+	if rs == nil {
+		return
+	}
+	rs.stateMu.Lock()
+	if rs.stateCh != nil {
+		close(rs.stateCh)
+		rs.stateCh = nil
+	}
+	rs.stateMu.Unlock()
 }
 
 // List returns open rooms ordered by ID.

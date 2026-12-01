@@ -306,6 +306,11 @@ func (s *UDPServer) admit(resp *noiseNKResponder, h hello, helloHash [sha256.Siz
 		s.notify()
 		return reply
 	}
+	if draining, reason, retryAfter := s.table.drainingState(); draining {
+		s.mu.Unlock()
+		reply, _ := encodeUDPRejectV2(resp, h.nonce, RejectMaintenance, reason, retryAfter, limit)
+		return reply
+	}
 	id, ok := s.table.reserve()
 	s.mu.Unlock()
 	if !ok {
@@ -316,11 +321,20 @@ func (s *UDPServer) admit(resp *noiseNKResponder, h hello, helloHash [sha256.Siz
 	account, code, reason, retryAfter, ok := s.table.verify(id, h)
 
 	s.mu.Lock()
-	if !ok || s.closed {
+	if !ok || s.closed || s.table.draining {
 		s.table.release(id)
+		draining, drainReason, drainRetry := s.table.drainingState()
+		closed := s.closed
 		s.mu.Unlock()
 		if !ok {
 			reply, _ := encodeUDPRejectV2(resp, h.nonce, code, reason, retryAfter, limit)
+			return reply
+		}
+		if closed {
+			return nil
+		}
+		if draining {
+			reply, _ := encodeUDPRejectV2(resp, h.nonce, RejectMaintenance, drainReason, drainRetry, limit)
 			return reply
 		}
 		return nil
@@ -541,6 +555,13 @@ func (s *UDPServer) prepareKickLocked(peer PeerID, link *udpLink, reason string)
 		dgrams = append(dgrams, link.sendCipher.seal(nil, udpDirServerToClient, udpKick, peer, seq, ChannelUnreliable, payload))
 	}
 	return link.addr, dgrams
+}
+
+// SetDraining switches the server into draining mode: new handshakes are refused with RejectMaintenance, reason ("draining" when empty), and retryAfter, while already-connected peers keep their sessions and dropped peers may still resume within their grace period. Calling it again updates the reason and retry hint.
+func (s *UDPServer) SetDraining(reason string, retryAfter time.Duration) {
+	s.mu.Lock()
+	s.table.setDraining(reason, retryAfter)
+	s.mu.Unlock()
 }
 
 // Kick ends peer's session now: a connected client receives the reason in an encrypted kick datagram, sent udpKickCopies times since UDP may drop it, and the session's resume secret is gone, so the client's Reconnect cannot resume it and joins as a new peer only if Auth.Verify accepts its token again. NextEvent reports PeerLeft with the reason. It returns ErrUnknownPeer for an ID with no session (including a handshake still in Verify) and ErrClosed once the server is closed. A peer inside its grace period gets no datagram; its next datagram simply finds no session.

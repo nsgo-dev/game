@@ -857,6 +857,10 @@ func (s *WebTransportServer) admit(h hello, c *wtClientConn) ([]byte, bool) {
 		s.notify()
 		return reply, true
 	}
+	if draining, reason, retryAfter := s.table.drainingState(); draining {
+		s.mu.Unlock()
+		return encodeReject(h.nonce, RejectMaintenance, reason, retryAfter, 0), false
+	}
 	id, ok := s.table.reserve()
 	s.mu.Unlock()
 	if !ok {
@@ -866,11 +870,19 @@ func (s *WebTransportServer) admit(h hello, c *wtClientConn) ([]byte, bool) {
 	account, code, reason, retryAfter, ok := s.table.verify(id, h)
 
 	s.mu.Lock()
-	if !ok || s.closed {
+	if !ok || s.closed || s.table.draining {
 		s.table.release(id)
+		draining, drainReason, drainRetry := s.table.drainingState()
+		closed := s.closed
 		s.mu.Unlock()
-		if ok {
-			reason = "server closed"
+		if !ok {
+			return encodeReject(h.nonce, code, reason, retryAfter, 0), false
+		}
+		if closed {
+			return encodeReject(h.nonce, code, "server closed", retryAfter, 0), false
+		}
+		if draining {
+			return encodeReject(h.nonce, RejectMaintenance, drainReason, drainRetry, 0), false
 		}
 		return encodeReject(h.nonce, code, reason, retryAfter, 0), false
 	}
@@ -1044,6 +1056,13 @@ func (s *WebTransportServer) endOverflowed(c *wtClientConn) {
 	_ = c.stream.SetWriteDeadline(time.Now())
 	go func() { _ = c.sess.CloseWithError(0, reasonOutboxFull) }()
 	s.notify()
+}
+
+// SetDraining switches the server into draining mode: new handshakes are refused with RejectMaintenance, reason ("draining" when empty), and retryAfter, while already-connected peers keep their sessions and dropped peers may still resume within their grace period. Calling it again updates the reason and retry hint.
+func (s *WebTransportServer) SetDraining(reason string, retryAfter time.Duration) {
+	s.mu.Lock()
+	s.table.setDraining(reason, retryAfter)
+	s.mu.Unlock()
 }
 
 // SetOutboxLimits bounds the frames the server holds for each client before they are written (see OutboxLimits). Each client's reliable frames and its unreliable datagrams have an outbox of their own, each with these limits.
