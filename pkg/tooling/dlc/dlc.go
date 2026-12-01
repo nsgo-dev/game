@@ -15,6 +15,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"math"
 	"os"
 	"path"
 	"path/filepath"
@@ -231,6 +232,9 @@ func Build(d *Definition, opts BuildOptions) (BuildResult, error) {
 	}
 	serial := opts.Serial
 	if serial == 0 {
+		if existingSerial == math.MaxUint64 {
+			return BuildResult{}, errors.New("dlc build: catalog serial overflow")
+		}
 		serial = existingSerial + 1
 	} else if existingSerial > 0 && serial < existingSerial {
 		return BuildResult{}, fmt.Errorf("dlc build: serial %d is lower than existing catalog serial %d", serial, existingSerial)

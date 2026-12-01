@@ -494,16 +494,29 @@ func (d *DLCManager) FetchCatalog(ctx context.Context, catalogURL string) (*Cata
 	if err := d.verifyCatalog(cat); err != nil {
 		return nil, err
 	}
+	catCanonical, err := cat.CanonicalBytes()
+	if err != nil {
+		return nil, err
+	}
 
 	d.catalogMu.Lock()
 	defer d.catalogMu.Unlock()
 
 	floor := d.lastSerial
-	if stored, err := d.tryLoadValidStoredCatalogLocked(); err == nil && stored != nil && stored.Serial > floor {
-		floor = stored.Serial
+	refCanonical := d.lastCanonical
+	if stored, err := d.tryLoadValidStoredCatalogLocked(); err == nil && stored != nil {
+		if stored.Serial > floor {
+			floor = stored.Serial
+			refCanonical, _ = stored.CanonicalBytes()
+		} else if stored.Serial == floor && len(refCanonical) == 0 {
+			refCanonical, _ = stored.CanonicalBytes()
+		}
 	}
 	if cat.Serial < floor {
 		return nil, fmt.Errorf("%w: got serial %d, last accepted %d", ErrCatalogRollback, cat.Serial, floor)
+	}
+	if cat.Serial == floor && len(refCanonical) > 0 && !bytes.Equal(catCanonical, refCanonical) {
+		return nil, fmt.Errorf("%w: serial %d differs from previously accepted catalog", ErrCatalogRollback, cat.Serial)
 	}
 
 	encoded, err := EncodeCatalog(cat)
@@ -514,6 +527,7 @@ func (d *DLCManager) FetchCatalog(ctx context.Context, catalogURL string) (*Cata
 		return nil, fmt.Errorf("assets: dlc: save catalog: %w", err)
 	}
 	d.lastSerial = cat.Serial
+	d.lastCanonical = catCanonical
 	d.recordVerifiedCatalogLocked(cat)
 	return cat, nil
 }
@@ -662,10 +676,18 @@ func (d *DLCManager) loadVerifiedStoredCatalogLocked() (*Catalog, error) {
 	if err := d.verifyCatalog(cat); err != nil {
 		return nil, err
 	}
+	catCanonical, err := cat.CanonicalBytes()
+	if err != nil {
+		return nil, err
+	}
 	if cat.Serial < d.lastSerial {
 		return nil, fmt.Errorf("%w: cached serial %d is lower than last accepted %d", ErrCatalogRollback, cat.Serial, d.lastSerial)
 	}
+	if cat.Serial == d.lastSerial && len(d.lastCanonical) > 0 && !bytes.Equal(catCanonical, d.lastCanonical) {
+		return nil, fmt.Errorf("%w: cached serial %d differs from last accepted catalog", ErrCatalogRollback, cat.Serial)
+	}
 	d.lastSerial = cat.Serial
+	d.lastCanonical = catCanonical
 	d.recordVerifiedCatalogLocked(cat)
 	return cat, nil
 }
@@ -691,14 +713,14 @@ func (d *DLCManager) recordVerifiedCatalogLocked(c *Catalog) {
 	}
 	verified := make(map[string]canonicalPack, len(c.Packs))
 	for _, p := range c.Packs {
-		verified[p.CacheKey()] = toCanonicalPack(p)
+		verified[p.ID] = toCanonicalPack(p)
 	}
 	d.verifiedCatalogPacks = verified
 }
 
 func (d *DLCManager) isCatalogVerified(spec PackSpec) bool {
 	d.catalogMu.Lock()
-	cp, ok := d.verifiedCatalogPacks[spec.CacheKey()]
+	cp, ok := d.verifiedCatalogPacks[spec.ID]
 	d.catalogMu.Unlock()
 	if !ok {
 		return false
@@ -707,6 +729,9 @@ func (d *DLCManager) isCatalogVerified(spec PackSpec) bool {
 }
 
 func (d *DLCManager) isPackCached(key string, spec PackSpec) bool {
+	if spec.Size < 0 {
+		return false
+	}
 	r, size, err := d.cache.Open(key)
 	if err != nil {
 		return false

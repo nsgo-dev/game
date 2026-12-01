@@ -284,9 +284,11 @@ func TestPackCacheKeys(t *testing.T) {
 		dir := filepath.Join(t.TempDir(), "nested-cache")
 		cache := assets.NewDirPackCache(dir)
 		testCache(t, cache)
-		// Stray non-.pack files and subdirectories must be ignored by Keys.
-		if err := os.WriteFile(filepath.Join(dir, "readme.txt"), []byte("hi"), 0o644); err != nil {
-			t.Fatal(err)
+		// Stray non-.pack files, dotfiles/traversal-like names, and subdirectories must be ignored by Keys.
+		for _, stray := range []string{"readme.txt", "..pack", ".hidden.pack", "a..b.pack"} {
+			if err := os.WriteFile(filepath.Join(dir, stray), []byte("hi"), 0o644); err != nil {
+				t.Fatal(err)
+			}
 		}
 		if err := os.MkdirAll(filepath.Join(dir, "subdir.pack"), 0o755); err != nil {
 			t.Fatal(err)

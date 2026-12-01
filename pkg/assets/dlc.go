@@ -447,7 +447,7 @@ func (c *DirPackCache) Keys() ([]string, error) {
 			continue
 		}
 		name := entry.Name()
-		if key, ok := strings.CutSuffix(name, ".pack"); ok && key != "" {
+		if key, ok := strings.CutSuffix(name, ".pack"); ok && key != "" && safePackFilename(key) == key {
 			keys = append(keys, key)
 		}
 	}
@@ -783,6 +783,7 @@ type DLCManager struct {
 
 	catalogMu            sync.Mutex
 	lastSerial           uint64
+	lastCanonical        []byte
 	verifiedCatalogPacks map[string]canonicalPack
 
 	locksMu sync.Mutex
@@ -1376,11 +1377,12 @@ func validatePackZip(zr *zip.Reader, limits PackLimits) error {
 }
 
 func (d *DLCManager) lockKey(key string) func() {
+	lockID := safePackFilename(key)
 	d.locksMu.Lock()
-	kl := d.locks[key]
+	kl := d.locks[lockID]
 	if kl == nil {
 		kl = &keyLock{}
-		d.locks[key] = kl
+		d.locks[lockID] = kl
 	}
 	kl.refs++
 	d.locksMu.Unlock()
@@ -1390,8 +1392,8 @@ func (d *DLCManager) lockKey(key string) func() {
 		kl.mu.Unlock()
 		d.locksMu.Lock()
 		kl.refs--
-		if kl.refs == 0 && d.locks[key] == kl {
-			delete(d.locks, key)
+		if kl.refs == 0 && d.locks[lockID] == kl {
+			delete(d.locks, lockID)
 		}
 		d.locksMu.Unlock()
 	}

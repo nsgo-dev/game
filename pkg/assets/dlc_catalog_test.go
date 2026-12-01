@@ -51,8 +51,7 @@ func TestDLCCatalogFetchTamperAndRollbackProtection(t *testing.T) {
 		catalogBody []byte
 		statusCode  = http.StatusOK
 	)
-	var srv *httptest.Server
-	srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/catalog.json":
 			mu.RLock()
@@ -197,13 +196,25 @@ func TestDLCCatalogFetchTamperAndRollbackProtection(t *testing.T) {
 		t.Fatalf("FetchCatalog equal serial 2 = %+v, %v", got2Again, err)
 	}
 
-	// 4. Serving older signed catalog (serial 1 < 2) is refused with ErrCatalogRollback.
+	// 4. Serving older signed catalog (serial 1 < 2) or a different catalog with
+	// the same serial (serial 2 equivocation) is refused with ErrCatalogRollback.
 	setCatalog(catV1Bytes, http.StatusOK)
 	if _, err := dlc.FetchCatalog(context.Background(), srv.URL+"/catalog.json"); !errors.Is(err, assets.ErrCatalogRollback) {
 		t.Fatalf("rollback FetchCatalog err = %v, want ErrCatalogRollback", err)
 	}
+	catV2Equiv := &assets.Catalog{
+		Version: assets.CatalogVersion,
+		Serial:  2,
+		Packs:   catV1.Packs,
+	}
+	catV2EquivBytes := signedCatalogBytes(t, priv, catV2Equiv)
+	setCatalog(catV2EquivBytes, http.StatusOK)
+	if _, err := dlc.FetchCatalog(context.Background(), srv.URL+"/catalog.json"); !errors.Is(err, assets.ErrCatalogRollback) {
+		t.Fatalf("same-serial equivocation FetchCatalog err = %v, want ErrCatalogRollback", err)
+	}
 
-	// 5. A fresh DLCManager backed by the same core.Storage still enforces serial >= 2.
+	// 5. A fresh DLCManager backed by the same core.Storage still enforces serial >= 2
+	// and refuses both lower serials and same-serial equivocation.
 	freshDLC := assets.NewDLCManager(assets.DLCOptions{
 		AppBuild:   15,
 		PublicKey:  pub,
@@ -211,8 +222,13 @@ func TestDLCCatalogFetchTamperAndRollbackProtection(t *testing.T) {
 		Storage:    storage,
 		HTTPClient: srv.Client(),
 	})
+	setCatalog(catV1Bytes, http.StatusOK)
 	if _, err := freshDLC.FetchCatalog(context.Background(), srv.URL+"/catalog.json"); !errors.Is(err, assets.ErrCatalogRollback) {
 		t.Fatalf("fresh manager rollback err = %v, want ErrCatalogRollback", err)
+	}
+	setCatalog(catV2EquivBytes, http.StatusOK)
+	if _, err := freshDLC.FetchCatalog(context.Background(), srv.URL+"/catalog.json"); !errors.Is(err, assets.ErrCatalogRollback) {
+		t.Fatalf("fresh manager same-serial equivocation err = %v, want ErrCatalogRollback", err)
 	}
 
 	// 6. HTTP 500 error status must not silently return the cached catalog.
@@ -227,9 +243,8 @@ func TestDLCCatalogOfflineStartFromCache(t *testing.T) {
 	packBytes := buildTestZip(t, map[string][]byte{"story.txt": []byte("offline chapter")})
 	sha := sha256Hex(packBytes)
 
-	var srv *httptest.Server
 	var catBytes []byte
-	srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/catalog.json":
 			w.WriteHeader(http.StatusOK)
@@ -555,4 +570,65 @@ func TestDLCCatalogPruneSkipsMountedPack(t *testing.T) {
 			return assets.NewMemoryPackCache()
 		})
 	})
+}
+
+func TestDLCCatalogConcurrentFetchAndPruneUnsafeKey(t *testing.T) {
+	packBytes := buildTestZip(t, map[string][]byte{"level.txt": []byte("unsafe-key-pack")})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		serveRangeBytes(packBytes, nil)(w, r)
+	}))
+	defer srv.Close()
+
+	spec := assets.PackSpec{
+		ID:      "dlc/chapter 1",
+		URL:     srv.URL + "/chapter.zip",
+		Version: "1.0.0",
+		Size:    int64(len(packBytes)),
+		SHA256:  sha256Hex(packBytes),
+	}
+	emptyCat := &assets.Catalog{Version: assets.CatalogVersion, Serial: 1}
+	dlc := assets.NewDLCManager(assets.DLCOptions{
+		AllowUnsigned: true,
+		Cache:         assets.NewDirPackCache(t.TempDir()),
+		HTTPClient:    srv.Client(),
+	})
+
+	var wg sync.WaitGroup
+	errCh := make(chan error, 32)
+	for range 4 {
+		wg.Add(2)
+		go func() {
+			defer wg.Done()
+			for range 8 {
+				f, err := dlc.Fetch(context.Background(), spec, nil)
+				if err != nil {
+					errCh <- err
+					return
+				}
+				if data, err := fs.ReadFile(f, "level.txt"); err != nil || string(data) != "unsafe-key-pack" {
+					_ = f.(io.Closer).Close()
+					errCh <- errors.New("unexpected mounted pack contents")
+					return
+				}
+				if err := f.(io.Closer).Close(); err != nil {
+					errCh <- err
+					return
+				}
+			}
+		}()
+		go func() {
+			defer wg.Done()
+			for range 8 {
+				if _, err := dlc.Prune(emptyCat); err != nil {
+					errCh <- err
+					return
+				}
+			}
+		}()
+	}
+	wg.Wait()
+	close(errCh)
+	for err := range errCh {
+		t.Fatalf("concurrent Fetch/Prune error: %v", err)
+	}
 }
