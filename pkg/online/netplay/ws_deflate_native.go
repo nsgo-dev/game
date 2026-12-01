@@ -5,7 +5,6 @@ package netplay
 import (
 	"errors"
 	"fmt"
-	"strconv"
 	"strings"
 )
 
@@ -25,6 +24,105 @@ type wsExtParam struct {
 	hasValue bool
 }
 
+// isHTTPToken reports whether s is a non-empty RFC 7230 tchar token (RFC 6455 §9.1 extension-token).
+func isHTTPToken(s string) bool {
+	if s == "" {
+		return false
+	}
+	for i := range len(s) {
+		c := s[i]
+		if (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') {
+			continue
+		}
+		switch c {
+		case '!', '#', '$', '%', '&', '\'', '*', '+', '-', '.', '^', '_', '`', '|', '~':
+			continue
+		default:
+			return false
+		}
+	}
+	return true
+}
+
+// splitWSExtUnquoted splits s on sep outside double-quoted strings (honoring backslash escapes inside quotes). It returns an error if a quoted string is not closed.
+func splitWSExtUnquoted(s string, sep byte) ([]string, error) {
+	var parts []string
+	start := 0
+	inQuote := false
+	escaped := false
+	for i := range len(s) {
+		c := s[i]
+		if inQuote {
+			if escaped {
+				escaped = false
+				continue
+			}
+			if c == '\\' {
+				escaped = true
+				continue
+			}
+			if c == '"' {
+				inQuote = false
+			}
+			continue
+		}
+		if c == '"' {
+			inQuote = true
+			continue
+		}
+		if c == sep {
+			parts = append(parts, s[start:i])
+			start = i + 1
+		}
+	}
+	if inQuote {
+		return nil, errors.New("net: unclosed quote in Sec-WebSocket-Extensions header")
+	}
+	parts = append(parts, s[start:])
+	return parts, nil
+}
+
+// parseWSExtParamValue parses an RFC 6455 §9.1 extension parameter value (either token or quoted-string).
+func parseWSExtParamValue(v string) (string, error) {
+	if v == "" {
+		return "", errors.New("net: malformed Sec-WebSocket-Extensions parameter")
+	}
+	if v[0] != '"' {
+		if !isHTTPToken(v) {
+			return "", errors.New("net: malformed Sec-WebSocket-Extensions parameter value")
+		}
+		return v, nil
+	}
+	if len(v) < 2 {
+		return "", errors.New("net: unclosed quote in Sec-WebSocket-Extensions parameter")
+	}
+	var out strings.Builder
+	out.Grow(len(v) - 2)
+	escaped := false
+	closedAt := -1
+	for i := 1; i < len(v); i++ {
+		c := v[i]
+		if escaped {
+			out.WriteByte(c)
+			escaped = false
+			continue
+		}
+		if c == '\\' {
+			escaped = true
+			continue
+		}
+		if c == '"' {
+			closedAt = i
+			break
+		}
+		out.WriteByte(c)
+	}
+	if escaped || closedAt != len(v)-1 {
+		return "", errors.New("net: malformed quoted Sec-WebSocket-Extensions parameter")
+	}
+	return out.String(), nil
+}
+
 // parseWSExtensions parses one or more Sec-WebSocket-Extensions header values into comma-separated extension elements with semicolon-separated parameters (RFC 6455 §9.1 / RFC 7692 §7.1).
 func parseWSExtensions(headers []string) ([]wsExtElement, error) {
 	var out []wsExtElement
@@ -32,14 +130,21 @@ func parseWSExtensions(headers []string) ([]wsExtElement, error) {
 		if strings.TrimSpace(hdr) == "" {
 			continue
 		}
-		for part := range strings.SplitSeq(hdr, ",") {
+		parts, err := splitWSExtUnquoted(hdr, ',')
+		if err != nil {
+			return nil, err
+		}
+		for _, part := range parts {
 			part = strings.TrimSpace(part)
 			if part == "" {
 				continue
 			}
-			segs := strings.Split(part, ";")
+			segs, err := splitWSExtUnquoted(part, ';')
+			if err != nil {
+				return nil, err
+			}
 			name := strings.TrimSpace(segs[0])
-			if name == "" {
+			if !isHTTPToken(name) {
 				return nil, errors.New("net: malformed Sec-WebSocket-Extensions header")
 			}
 			elem := wsExtElement{name: name}
@@ -51,14 +156,18 @@ func parseWSExtensions(headers []string) ([]wsExtElement, error) {
 				if k, v, ok := strings.Cut(rawParam, "="); ok {
 					k = strings.TrimSpace(k)
 					v = strings.TrimSpace(v)
-					if k == "" || v == "" {
+					if !isHTTPToken(k) {
 						return nil, errors.New("net: malformed Sec-WebSocket-Extensions parameter")
 					}
-					if len(v) >= 2 && v[0] == '"' && v[len(v)-1] == '"' {
-						v = v[1 : len(v)-1]
+					val, err := parseWSExtParamValue(v)
+					if err != nil {
+						return nil, err
 					}
-					elem.params = append(elem.params, wsExtParam{key: strings.ToLower(k), val: v, hasValue: true})
+					elem.params = append(elem.params, wsExtParam{key: strings.ToLower(k), val: val, hasValue: true})
 				} else {
+					if !isHTTPToken(rawParam) {
+						return nil, errors.New("net: malformed Sec-WebSocket-Extensions parameter")
+					}
 					elem.params = append(elem.params, wsExtParam{key: strings.ToLower(rawParam)})
 				}
 			}
@@ -68,16 +177,15 @@ func parseWSExtensions(headers []string) ([]wsExtElement, error) {
 	return out, nil
 }
 
-// parseWindowBits parses an RFC 7692 §7.1.2 window-bits integer in [8, 15] without leading zeros.
+// parseWindowBits parses an RFC 7692 §7.1.2 window-bits decimal integer in [8, 15] without sign or leading zeros.
 func parseWindowBits(s string) (int, bool) {
-	if s == "" || (len(s) > 1 && s[0] == '0') {
-		return 0, false
+	if len(s) == 1 && s[0] >= '8' && s[0] <= '9' {
+		return int(s[0] - '0'), true
 	}
-	n, err := strconv.Atoi(s)
-	if err != nil || n < 8 || n > 15 {
-		return 0, false
+	if len(s) == 2 && s[0] == '1' && s[1] >= '0' && s[1] <= '5' {
+		return 10 + int(s[1]-'0'), true
 	}
-	return n, true
+	return 0, false
 }
 
 // negotiateServerWSDeflate inspects the client's Sec-WebSocket-Extensions header values and returns the server's Sec-WebSocket-Extensions response header value when an RFC 7692 permessage-deflate offer can be accepted. It returns ("", false) when compression should not be enabled.
@@ -181,13 +289,8 @@ func acceptClientWSDeflate(offered bool, headers []string) (bool, error) {
 				return false, fmt.Errorf("net: websocket invalid server_max_window_bits %q", p.val)
 			}
 		case "client_max_window_bits":
-			if !p.hasValue {
-				return false, errors.New("net: websocket client_max_window_bits requires a value")
-			}
-			bits, valid := parseWindowBits(p.val)
-			if !valid || bits != 15 {
-				return false, fmt.Errorf("net: websocket unsupported client_max_window_bits %q", p.val)
-			}
+			// RFC 7692 §7.1.2.2: wsPerMessageDeflateOffer does not include client_max_window_bits, so the server MUST NOT include it in the response.
+			return false, errors.New("net: websocket server returned unrequested client_max_window_bits")
 		default:
 			return false, fmt.Errorf("net: websocket unknown permessage-deflate parameter %q", p.key)
 		}

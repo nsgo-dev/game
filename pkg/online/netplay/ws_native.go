@@ -302,7 +302,7 @@ func (wt *WebSocketTransport) connect() error {
 	if err != nil {
 		return wt.fail(err)
 	}
-	w, err := clientHandshake(conn, br, wt.token, wt.clientVersion, res, deflate)
+	w, err := clientHandshake(conn, br, wt.token, wt.clientVersion, res, deflate, wt.recordDecompressionRefused)
 	if err != nil {
 		_ = conn.Close()
 		return wt.fail(err)
@@ -348,7 +348,7 @@ func (wt *WebSocketTransport) fail(err error) error {
 }
 
 // clientHandshake sends the hello and reads the server's answer within the dial's deadline.
-func clientHandshake(conn stdnet.Conn, br *bufio.Reader, token []byte, clientVersion string, res resumeState, deflate bool) (welcome, error) {
+func clientHandshake(conn stdnet.Conn, br *bufio.Reader, token []byte, clientVersion string, res resumeState, deflate bool, onDecompRefused func()) (welcome, error) {
 	h, err := newHello(token, res, clientVersion)
 	if err != nil {
 		return welcome{}, err
@@ -366,6 +366,9 @@ func clientHandshake(conn stdnet.Conn, br *bufio.Reader, token []byte, clientVer
 	if (rsv & wsRSV1) != 0 {
 		payload, err = decompressWSMessage(payload, wsMaxReplyFrame)
 		if err != nil {
+			if onDecompRefused != nil {
+				onDecompRefused()
+			}
 			return welcome{}, err
 		}
 	}
@@ -456,7 +459,7 @@ func (wt *WebSocketTransport) readLoop(conn stdnet.Conn, br *bufio.Reader, defla
 			cause = fmt.Errorf("%w: %w", ErrDisconnected, err)
 			return
 		}
-		if (rsv&(wsRSV2|wsRSV3)) != 0 || ((rsv&wsRSV1) != 0 && (!deflate || op == wsOpContinuation)) {
+		if (rsv&(wsRSV2|wsRSV3)) != 0 || ((rsv&wsRSV1) != 0 && (!deflate || (op != wsOpBinary && op != wsOpText))) {
 			cause = fmt.Errorf("%w: %w", ErrDisconnected, ErrInvalidPacket)
 			return
 		}
@@ -1216,7 +1219,7 @@ func (s *WebSocketServer) readClientLoop(c *wsClientConn) {
 		if err != nil {
 			return
 		}
-		if (rsv&(wsRSV2|wsRSV3)) != 0 || ((rsv&wsRSV1) != 0 && (!c.deflate || op == wsOpContinuation)) {
+		if (rsv&(wsRSV2|wsRSV3)) != 0 || ((rsv&wsRSV1) != 0 && (!c.deflate || (op != wsOpBinary && op != wsOpText))) {
 			return
 		}
 		switch op {

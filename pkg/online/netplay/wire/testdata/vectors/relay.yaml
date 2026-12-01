@@ -44,6 +44,22 @@ vectors:
       reliable:
         seq: 4294967295
         payload: ""
+  - name: body_unreliable_compressed
+    type: RelayBody
+    hex: "810000002af248cdc9c90700"
+    value:
+      tag: 129
+      unreliable_compressed:
+        seq: 42
+        payload: "f248cdc9c90700"
+  - name: body_reliable_compressed
+    type: RelayBody
+    hex: "82000000630300"
+    value:
+      tag: 130
+      reliable_compressed:
+        seq: 99
+        payload: "0300"
   - name: body_ack_above_2p53
     type: RelayBody
     hex: "030000004dfedcba9876543211"

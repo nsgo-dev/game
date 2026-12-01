@@ -366,14 +366,14 @@ type unreliableRef struct {
 
 // packetQueue is a transport's inbox (#546). Reliable packets share one FIFO; unreliable packets have a FIFO per peer, so the oldest packet of a peer past its cap is dropped in constant time without touching another peer's. Every packet is stamped with its arrival order, and order lists the unreliable arrivals across peers, so pop still returns packets in the order they arrived. A drop leaves its entry in order behind as stale; pop skips stale entries, and compactOrder removes them once there are at least 64 and they outnumber the live ones, so order never holds more than 64 entries beyond twice the most unreliable packets the inbox has held. Its owner serializes access with the transport's lock.
 type packetQueue struct {
-	rel     packetFIFO
-	relFrom map[PeerID]int
-	unrel   map[PeerID]*packetFIFO
-	free    []*packetFIFO
-	order   fifo[unreliableRef]
-	unrelN  int
-	stale   int
-	next    uint64
+	rel           packetFIFO
+	relFrom       map[PeerID]int
+	unrel         map[PeerID]*packetFIFO
+	free          []*packetFIFO
+	order         fifo[unreliableRef]
+	unrelN        int
+	stale         int
+	next          uint64
 	limits        InboxLimits
 	dropped       uint64
 	refused       uint64

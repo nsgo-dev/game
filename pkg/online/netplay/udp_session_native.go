@@ -888,18 +888,18 @@ type UDPClient struct {
 	compression CompressionConfig
 	compEnabled atomic.Bool
 	sendCipher  udpCipher
-	recvCipher udpCipher
-	sendSeq    uint32
-	recv       replayWindow
-	peer       *udpPeerState
-	lastSend   time.Time
-	lastRecv   time.Time
-	state      ConnState
-	err        error
-	resume     resumeState
-	resumed    bool
-	inbox      packetQueue
-	changed    chan struct{}
+	recvCipher  udpCipher
+	sendSeq     uint32
+	recv        replayWindow
+	peer        *udpPeerState
+	lastSend    time.Time
+	lastRecv    time.Time
+	state       ConnState
+	err         error
+	resume      resumeState
+	resumed     bool
+	inbox       packetQueue
+	changed     chan struct{}
 
 	// admissions counts handshakes that admitted the client as a new peer rather than resuming, so a RelayTransport can tell its relay session was lost even when the new ID equals the old one.
 	admissions uint64

@@ -5,6 +5,7 @@ import (
 	"compress/flate"
 	"encoding/binary"
 	"errors"
+	"math"
 	"math/rand/v2"
 	"sync"
 	"testing"
@@ -108,6 +109,16 @@ func TestDecompressionBombRefused(t *testing.T) {
 	if _, err := DecompressPayload([]byte{0xff, 0xff, 0xff}, 1024); err == nil {
 		t.Fatalf("DecompressPayload corrupt = nil, want error")
 	}
+	// math.MaxInt cap must not overflow int64(max)+1.
+	smallRaw := bytes.Repeat([]byte("maxint-cap-"), 20)
+	smallComp, ok, err := CompressPayload(CompressionConfig{MinSize: 8}, smallRaw)
+	if err != nil || !ok {
+		t.Fatalf("compress smallRaw: ok=%v err=%v", ok, err)
+	}
+	gotMax, err := DecompressPayload(smallComp, math.MaxInt)
+	if err != nil || !bytes.Equal(gotMax, smallRaw) {
+		t.Fatalf("DecompressPayload(math.MaxInt) = (%d bytes, %v), want %d bytes", len(gotMax), err, len(smallRaw))
+	}
 }
 
 func TestWSMessageDeflateRFC7692Vectors(t *testing.T) {
@@ -116,6 +127,25 @@ func TestWSMessageDeflateRFC7692Vectors(t *testing.T) {
 	got, err := decompressWSMessage(helloVec, 64)
 	if err != nil || string(got) != "Hello" {
 		t.Fatalf("RFC 7692 Hello vector = (%q, %v), want (\"Hello\", nil)", got, err)
+	}
+
+	// RFC 7692 §7.2.3.5 example: "Hello" using BFINAL=1 block + trailing 0x00 empty stored block header.
+	bfinalVec := []byte{0xf3, 0x48, 0xcd, 0xc9, 0xc9, 0x07, 0x00, 0x00}
+	gotBF, err := decompressWSMessage(bfinalVec, 64)
+	if err != nil || string(gotBF) != "Hello" {
+		t.Fatalf("RFC 7692 BFINAL=1 Hello vector = (%q, %v), want (\"Hello\", nil)", gotBF, err)
+	}
+
+	// Unstripped 0x00 0x00 0xff 0xff tail is rejected (RFC 7692 §7.2.2 appending a second tail produces a corrupt stored block).
+	unstripped := append(append([]byte(nil), helloVec...), 0x00, 0x00, 0xff, 0xff)
+	if _, err := decompressWSMessage(unstripped, 64); err == nil {
+		t.Fatalf("expected unstripped sync-flush tail to fail decompression")
+	}
+
+	// Trailing corrupt byte after unstripped 0x00 0x00 0xff 0xff tail is rejected.
+	trailingCorrupt := append(append([]byte(nil), unstripped...), 0xff)
+	if _, err := decompressWSMessage(trailingCorrupt, 64); err == nil {
+		t.Fatalf("expected trailing corrupt byte after sync-flush tail to fail decompression")
 	}
 
 	// RFC 7692 §7.2.3.6 example: empty message -> 0x00.

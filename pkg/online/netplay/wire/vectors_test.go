@@ -559,6 +559,10 @@ func toYAMLRelayBody(m wire.RelayBody) yaml.Node {
 		return yamlMap("tag", yamlUint(uint64(m.Tag)), "unreliable", nodePtr(yamlMap("seq", yamlUint(uint64(m.Unreliable.Seq)), "payload", yamlHex(m.Unreliable.Payload))))
 	case wire.RelayBodyTagReliable:
 		return yamlMap("tag", yamlUint(uint64(m.Tag)), "reliable", nodePtr(yamlMap("seq", yamlUint(uint64(m.Reliable.Seq)), "payload", yamlHex(m.Reliable.Payload))))
+	case wire.RelayBodyTagUnreliableCompressed:
+		return yamlMap("tag", yamlUint(uint64(m.Tag)), "unreliable_compressed", nodePtr(yamlMap("seq", yamlUint(uint64(m.UnreliableCompressed.Seq)), "payload", yamlHex(m.UnreliableCompressed.Payload))))
+	case wire.RelayBodyTagReliableCompressed:
+		return yamlMap("tag", yamlUint(uint64(m.Tag)), "reliable_compressed", nodePtr(yamlMap("seq", yamlUint(uint64(m.ReliableCompressed.Seq)), "payload", yamlHex(m.ReliableCompressed.Payload))))
 	default:
 		return yamlMap("tag", yamlUint(uint64(m.Tag)), "ack", nodePtr(yamlMap("next", yamlUint(uint64(m.Ack.Next)), "mask", yamlBigUint(m.Ack.Mask))))
 	}
@@ -576,6 +580,14 @@ func fromYAMLRelayBody(t *testing.T, n *yaml.Node) wire.RelayBody {
 		r := f.obj(t, "reliable")
 		m.Reliable.Seq = uint32(r.u64(t, "seq"))
 		m.Reliable.Payload = r.hexBytes(t, "payload")
+	case wire.RelayBodyTagUnreliableCompressed:
+		u := f.obj(t, "unreliable_compressed")
+		m.UnreliableCompressed.Seq = uint32(u.u64(t, "seq"))
+		m.UnreliableCompressed.Payload = u.hexBytes(t, "payload")
+	case wire.RelayBodyTagReliableCompressed:
+		r := f.obj(t, "reliable_compressed")
+		m.ReliableCompressed.Seq = uint32(r.u64(t, "seq"))
+		m.ReliableCompressed.Payload = r.hexBytes(t, "payload")
 	case wire.RelayBodyTagAck:
 		a := f.obj(t, "ack")
 		m.Ack.Next = uint32(a.u64(t, "next"))
@@ -1701,6 +1713,8 @@ func generateAllGoldenVectors(t *testing.T) {
 		makeVector(t, codecs, "members_three", "RelayMembers", toYAMLRelayMembers(wire.RelayMembers{Epoch: 99, Peers: []uint32{1, 2, 0xffffffff}})),
 		makeVector(t, codecs, "body_unreliable", "RelayBody", toYAMLRelayBody(wire.RelayBody{Tag: wire.RelayBodyTagUnreliable, Unreliable: wire.RelayUnreliable{Seq: 12, Payload: []byte{1, 2, 3}}})),
 		makeVector(t, codecs, "body_reliable", "RelayBody", toYAMLRelayBody(wire.RelayBody{Tag: wire.RelayBodyTagReliable, Reliable: wire.RelayReliable{Seq: 0xffffffff, Payload: nil}})),
+		makeVector(t, codecs, "body_unreliable_compressed", "RelayBody", toYAMLRelayBody(wire.RelayBody{Tag: wire.RelayBodyTagUnreliableCompressed, UnreliableCompressed: wire.RelayUnreliable{Seq: 42, Payload: []byte{0xf2, 0x48, 0xcd, 0xc9, 0xc9, 0x07, 0x00}}})),
+		makeVector(t, codecs, "body_reliable_compressed", "RelayBody", toYAMLRelayBody(wire.RelayBody{Tag: wire.RelayBodyTagReliableCompressed, ReliableCompressed: wire.RelayReliable{Seq: 99, Payload: []byte{0x03, 0x00}}})),
 		makeVector(t, codecs, "body_ack_above_2p53", "RelayBody", toYAMLRelayBody(wire.RelayBody{Tag: wire.RelayBodyTagAck, Ack: wire.RelayAck{Next: 77, Mask: 0xfedcba9876543211}})),
 		makeVector(t, codecs, "body_ack_max_u64", "RelayBody", toYAMLRelayBody(wire.RelayBody{Tag: wire.RelayBodyTagAck, Ack: wire.RelayAck{Next: 0, Mask: math.MaxUint64}})),
 	)

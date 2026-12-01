@@ -148,6 +148,33 @@ func TestWSDeflateNegotiation(t *testing.T) {
 			wantOK:  false,
 		},
 		{
+			name:    "decline_signed_window_bits",
+			headers: []string{"permessage-deflate; server_max_window_bits=+15"},
+			wantOK:  false,
+		},
+		{
+			name:    "quoted_window_bits_15",
+			headers: []string{`permessage-deflate; server_max_window_bits="15"; client_max_window_bits="12"`},
+			want:    "permessage-deflate; server_no_context_takeover; client_no_context_takeover; server_max_window_bits=15",
+			wantOK:  true,
+		},
+		{
+			name:    "other_ext_with_quoted_comma_and_semicolon",
+			headers: []string{`custom-ext; note="a,b;c=\"d\"", permessage-deflate; client_max_window_bits`},
+			want:    "permessage-deflate; server_no_context_takeover; client_no_context_takeover",
+			wantOK:  true,
+		},
+		{
+			name:    "decline_unclosed_quote",
+			headers: []string{`permessage-deflate; server_max_window_bits="15`},
+			wantOK:  false,
+		},
+		{
+			name:    "decline_trailing_garbage_after_quote",
+			headers: []string{`permessage-deflate; server_max_window_bits="15"x`},
+			wantOK:  false,
+		},
+		{
 			name:    "decline_other_extension",
 			headers: []string{"x-webkit-deflate-frame"},
 			wantOK:  false,
@@ -169,14 +196,23 @@ func TestWSDeflateNegotiation(t *testing.T) {
 	if ok, err := acceptClientWSDeflate(true, []string{"permessage-deflate; server_no_context_takeover; client_no_context_takeover"}); err != nil || !ok {
 		t.Fatalf("valid response failed: ok=%v err=%v", ok, err)
 	}
+	if ok, err := acceptClientWSDeflate(true, []string{`permessage-deflate; server_no_context_takeover; server_max_window_bits="12"`}); err != nil || !ok {
+		t.Fatalf("valid response with quoted server_max_window_bits failed: ok=%v err=%v", ok, err)
+	}
 	if _, err := acceptClientWSDeflate(false, []string{"permessage-deflate; server_no_context_takeover"}); err == nil {
 		t.Fatalf("unrequested extension should fail")
 	}
 	if _, err := acceptClientWSDeflate(true, []string{"permessage-deflate"}); err == nil {
 		t.Fatalf("omitted requested server_no_context_takeover should fail")
 	}
+	if _, err := acceptClientWSDeflate(true, []string{"permessage-deflate; server_no_context_takeover; client_max_window_bits=15"}); err == nil {
+		t.Fatalf("unrequested client_max_window_bits=15 should fail per RFC 7692 §7.1.2.2")
+	}
 	if _, err := acceptClientWSDeflate(true, []string{"permessage-deflate; server_no_context_takeover; client_max_window_bits=12"}); err == nil {
-		t.Fatalf("client_max_window_bits<15 should fail")
+		t.Fatalf("unrequested client_max_window_bits=12 should fail")
+	}
+	if _, err := acceptClientWSDeflate(true, []string{"permessage-deflate; server_no_context_takeover; server_max_window_bits=+15"}); err == nil {
+		t.Fatalf("signed server_max_window_bits=+15 should fail")
 	}
 }
 
@@ -491,6 +527,56 @@ func TestWebSocketPerMessageDeflateBombAndProtocolErrors(t *testing.T) {
 		t.Fatalf("expected server to close connection on RSV1 in continuation frame")
 	}
 
+	// RSV1 on control frame (Ping) and RSV2/RSV3 on data frame must close the connection.
+	for _, tc := range []struct {
+		name string
+		rsv  byte
+		op   byte
+		data []byte
+	}{
+		{"rsv1_on_ping", wsRSV1, wsOpPing, []byte("p")},
+		{"rsv2_on_binary", wsRSV2, wsOpBinary, []byte("x")},
+		{"rsv3_on_binary", wsRSV3, wsOpBinary, []byte("x")},
+		{"rsv1_empty_payload", wsRSV1, wsOpBinary, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c, b := dialRawCompressed()
+			defer func() { _ = c.Close() }()
+			_ = writeRawWSFrame(c, true, tc.rsv, tc.op, true, tc.data)
+			_ = c.SetReadDeadline(time.Now().Add(2 * time.Second))
+			if _, _, _, _, err := readWSFrame(b); err == nil {
+				t.Fatalf("expected server to close connection on %s", tc.name)
+			}
+		})
+	}
+
+	// RSV1 on an uncompressed connection (deflate not negotiated) must close the connection.
+	plainSrv, err := ListenWebSocket("127.0.0.1:0", 1, Auth{})
+	if err != nil {
+		t.Fatalf("ListenWebSocket plain: %v", err)
+	}
+	defer func() { _ = plainSrv.Close() }()
+	plainConn, err := stdnet.Dial("tcp", plainSrv.Addr().String())
+	if err != nil {
+		t.Fatalf("dial plain: %v", err)
+	}
+	defer func() { _ = plainConn.Close() }()
+	plainBR := bufio.NewReader(plainConn)
+	plainU, _ := url.Parse("ws://" + plainSrv.Addr().String())
+	if _, err := wsproto.ClientUpgrade(plainConn, plainBR, plainU, nil, nil); err != nil {
+		t.Fatalf("plain upgrade: %v", err)
+	}
+	hPlain, _ := newHello(nil, resumeState{}, "")
+	_ = writeWSFrame(plainConn, wsOpBinary, true, encodeHello(hPlain, 0))
+	if _, _, _, _, err := readWSFrame(plainBR); err != nil {
+		t.Fatalf("plain welcome: %v", err)
+	}
+	_ = writeRawWSFrame(plainConn, true, wsRSV1, wsOpBinary, true, []byte{0x00})
+	_ = plainConn.SetReadDeadline(time.Now().Add(2 * time.Second))
+	if _, _, _, _, err := readWSFrame(plainBR); err == nil {
+		t.Fatalf("expected server to close connection on RSV1 when deflate was not negotiated")
+	}
+
 	// 2. Client refuses a decompression bomb sent by a raw malicious server.
 	ln, err := stdnet.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -673,6 +759,13 @@ func TestUDPCompressedRetransmitAndBombRefusal(t *testing.T) {
 	deliver := func(p Packet) bool {
 		delivered = append(delivered, p)
 		return true
+	}
+
+	// AEAD associated data authenticates bit 7 (wireFlagCompressed) of the channel byte: flipping b[9] ^= 0x80 must fail authentication.
+	tampered := append([]byte(nil), dgrams[0]...)
+	tampered[9] ^= wireFlagCompressed
+	if _, valid := recvC.open(nil, udpDirClientToServer, tampered); valid {
+		t.Fatalf("expected AEAD open to reject datagram with tampered compression bit")
 	}
 
 	// Drop fragment 0, deliver fragments 1..N out of order (verifying ooo preserves wireFlagCompressed).

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"slices"
 	"sync"
 )
@@ -238,7 +239,11 @@ func inflateBounded(src io.Reader, max int) ([]byte, error) {
 	defer putScratchBuf(scratch)
 
 	if max > 0 {
-		lr := io.LimitReader(r, int64(max)+1)
+		limit := int64(max)
+		if limit < math.MaxInt64 {
+			limit++
+		}
+		lr := io.LimitReader(r, limit)
 		if _, err := io.CopyBuffer(buf, lr, *scratch); err != nil {
 			return nil, err
 		}
@@ -262,7 +267,7 @@ var wsFlateSyncTail = [4]byte{0x00, 0x00, 0xff, 0xff}
 // wsFlateDecodeTail appends the RFC 7692 §7.2.2 4-byte sync-flush trailer plus an empty final stored deflate block (BFINAL=1, BTYPE=00, LEN=0, NLEN=0xFFFF) so compress/flate's reader terminates cleanly with io.EOF.
 var wsFlateDecodeTail = [9]byte{0x00, 0x00, 0xff, 0xff, 0x01, 0x00, 0x00, 0xff, 0xff}
 
-// wsFlateReader streams data followed by wsFlateDecodeTail without copying data.
+// wsFlateReader streams data followed by wsFlateDecodeTail without copying data. Implementing io.ByteReader satisfies flate.Reader directly so compress/flate does not allocate an internal bufio.Reader per message.
 type wsFlateReader struct {
 	data    []byte
 	tailPos int
@@ -278,6 +283,20 @@ func (r *wsFlateReader) Read(p []byte) (int, error) {
 		n := copy(p, wsFlateDecodeTail[r.tailPos:])
 		r.tailPos += n
 		return n, nil
+	}
+	return 0, io.EOF
+}
+
+func (r *wsFlateReader) ReadByte() (byte, error) {
+	if len(r.data) > 0 {
+		b := r.data[0]
+		r.data = r.data[1:]
+		return b, nil
+	}
+	if r.tailPos < len(wsFlateDecodeTail) {
+		b := wsFlateDecodeTail[r.tailPos]
+		r.tailPos++
+		return b, nil
 	}
 	return 0, io.EOF
 }
