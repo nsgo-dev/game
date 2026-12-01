@@ -11,9 +11,7 @@ func (e *Emitter) syncBatchStats() {
 func (e *Emitter) drawChild(d *core.Drawing, ch *Emitter) {
 	if ch.Stats == nil && e.Stats != nil {
 		ch.Stats = e.Stats
-		ch.Draw(d)
-		ch.Stats = nil
-		return
+		defer func() { ch.Stats = nil }()
 	}
 	ch.Draw(d)
 }

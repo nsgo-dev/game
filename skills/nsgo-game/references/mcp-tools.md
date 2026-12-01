@@ -67,8 +67,9 @@ bridge, err := mcp.Attach(cx, mcp.Config{
 	Profiler:        g.profiler, // *gamedebug.Profiler
 	GC:              g.gcMon,    // *gamedebug.GCMonitor
 	Memory:          g.memTrack, // *gamedebug.MemoryTracker
-	Monitors:        g.monitors, // *gamedebug.Monitors (or Overlay.Monitors())
-	Sound:           g.mixer,    // *sound.Mixer (or SoundFunc / Overlay.Sound())
+	Monitors:        g.monitors,     // *gamedebug.Monitors (or Overlay.Monitors())
+	Sound:           g.mixer,        // *sound.Mixer (or SoundFunc / Overlay.Sound())
+	DrawCounter:     &g.drawCounter, // *gamedebug.DrawCounter (or Overlay.DrawCounter())
 	DrawStatsFunc:   g.drawStats,
 	RenderStatsFunc: g.render3DStats,
 

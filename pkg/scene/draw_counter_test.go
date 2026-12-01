@@ -3,6 +3,8 @@
 package scene
 
 import (
+	"image"
+	"image/color"
 	"testing"
 
 	"github.com/nsgo-dev/game/pkg/sprite"
@@ -105,5 +107,77 @@ func TestSceneDrawCounterYSortAndRespectsItemStats(t *testing.T) {
 	}
 	if sceneCounter.SingleCalls != 0 {
 		t.Fatalf("sceneCounter double-counted item with own Stats: %+v", sceneCounter)
+	}
+}
+
+func TestSceneDrawCounterYSortTilemapOwnStatsAndPanicSafety(t *testing.T) {
+	ts := &tilemap.Tileset{
+		Name:       "tiles",
+		FirstGID:   1,
+		Image:      core.ImageSource{URI: "tiles.png", Size: core.Size{Width: 32, Height: 16}},
+		TileWidth:  16,
+		TileHeight: 16,
+		Columns:    2,
+		TileCount:  2,
+	}
+	tmOwn := tilemap.New(2, 1, 16, 16, ts)
+	layerOwn := tilemap.NewTileLayer("props", 2, 1, []uint32{1, 2})
+	layerOwn.YSort = true
+	tmOwn.Layers = []tilemap.TileLayer{layerOwn}
+	ownCounter := &sprite.DrawCounter{}
+	tmOwn.Stats = ownCounter
+
+	sceneCounter := &sprite.DrawCounter{}
+	sc := NewScene(nil)
+	sc.Stats = sceneCounter
+	l := sc.AddLayer(NewLayer("ysort", SpaceWorld, 0))
+	l.DepthSort = SortY
+	l.AddTilemap(tmOwn)
+
+	var d core.Drawing
+	sc.Draw(&d)
+
+	if ownCounter.AtlasCalls != 1 || ownCounter.AtlasSprites != 2 {
+		t.Fatalf("tilemap own Stats = %+v, want 1 atlas of 2 tiles", ownCounter)
+	}
+	if sceneCounter.DrawCalls() != 0 {
+		t.Fatalf("sceneCounter counted tilemap with own Stats: %+v", sceneCounter)
+	}
+
+	// Panic inside a Sprite.Effect.Custom callback must restore temporary Stats cleanly.
+	pix := image.NewRGBA(image.Rect(0, 0, 16, 16))
+	pix.SetRGBA(0, 0, color.RGBA{R: 255, G: 255, B: 255, A: 255})
+	atlas := &sprite.Atlas{
+		Image: core.ImageSource{URI: "actors.png", Pixels: pix, Size: core.Size{Width: 16, Height: 16}},
+		Frames: map[string]sprite.Frame{
+			"hero": {X: 0, Y: 0, W: 16, H: 16, Width: 16, Height: 16},
+		},
+	}
+	sp := sprite.NewSprite(atlas.Frames["hero"])
+	sp.Effect = &sprite.Effect{
+		Custom: func(x, y, w, h int, r, g, b, a float32) (float32, float32, float32, float32) {
+			panic("boom")
+		},
+	}
+	batch := &sprite.Batch{Atlas: atlas, Sprites: []*sprite.Sprite{&sp}}
+	scPanic := NewScene(nil)
+	scPanic.Stats = sceneCounter
+	lp := scPanic.AddLayer(NewLayer("panic", SpaceWorld, 0))
+	lp.AddBatch(batch)
+
+	func() {
+		defer func() {
+			if r := recover(); r == nil {
+				t.Fatal("expected panic from custom sprite effect")
+			}
+		}()
+		scPanic.Draw(&d)
+	}()
+
+	if batch.Stats != nil {
+		t.Fatal("Scene.Draw leaked temporary Stats onto batch after panic")
+	}
+	if lp.ysortDrawer.Stats != nil {
+		t.Fatal("Scene.Draw leaked temporary Stats onto layer ysortDrawer after panic")
 	}
 }

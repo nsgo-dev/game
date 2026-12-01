@@ -12,12 +12,22 @@ func setYSortDrawerStats(dr *tilemap.YSortDrawer, stats *sprite.DrawCounter) {
 	dr.Stats = stats
 }
 
+func pushYSortTileWithStats(dr *tilemap.YSortDrawer, d *core.Drawing, tile *tilemap.YSortTile, tm *tilemap.Tilemap, sceneStats *sprite.DrawCounter) {
+	target := sceneStats
+	if tm != nil && tm.Stats != nil {
+		target = tm.Stats
+	}
+	if dr.Stats != target {
+		dr.Flush(d)
+		dr.Stats = target
+	}
+	dr.Push(d, tile)
+}
+
 func drawTilemapWithStats(tm *tilemap.Tilemap, d *core.Drawing, cam *tilemap.Camera, stats *sprite.DrawCounter) {
 	if stats != nil && tm.Stats == nil {
 		tm.Stats = stats
-		tm.Draw(d, cam)
-		tm.Stats = nil
-		return
+		defer func() { tm.Stats = nil }()
 	}
 	tm.Draw(d, cam)
 }
@@ -25,9 +35,7 @@ func drawTilemapWithStats(tm *tilemap.Tilemap, d *core.Drawing, cam *tilemap.Cam
 func drawTileLayerWithStats(tm *tilemap.Tilemap, d *core.Drawing, layer *tilemap.TileLayer, cam *tilemap.Camera, stats *sprite.DrawCounter) {
 	if stats != nil && tm.Stats == nil {
 		tm.Stats = stats
-		tm.DrawLayer(d, layer, cam)
-		tm.Stats = nil
-		return
+		defer func() { tm.Stats = nil }()
 	}
 	tm.DrawLayer(d, layer, cam)
 }
@@ -35,9 +43,7 @@ func drawTileLayerWithStats(tm *tilemap.Tilemap, d *core.Drawing, layer *tilemap
 func drawImageLayerWithStats(tm *tilemap.Tilemap, d *core.Drawing, layer *tilemap.ImageLayer, cam *tilemap.Camera, stats *sprite.DrawCounter) {
 	if stats != nil && tm.Stats == nil {
 		tm.Stats = stats
-		tm.DrawImageLayer(d, layer, cam)
-		tm.Stats = nil
-		return
+		defer func() { tm.Stats = nil }()
 	}
 	tm.DrawImageLayer(d, layer, cam)
 }
@@ -45,9 +51,7 @@ func drawImageLayerWithStats(tm *tilemap.Tilemap, d *core.Drawing, layer *tilema
 func drawBatchWithStats(b *sprite.Batch, d *core.Drawing, stats *sprite.DrawCounter) {
 	if stats != nil && b.Stats == nil {
 		b.Stats = stats
-		b.Draw(d)
-		b.Stats = nil
-		return
+		defer func() { b.Stats = nil }()
 	}
 	b.Draw(d)
 }
@@ -58,6 +62,6 @@ func drawScratchBatchWithStats(scratch *sprite.Batch, d *core.Drawing, batchStat
 	} else {
 		scratch.Stats = sceneStats
 	}
+	defer func() { scratch.Stats = nil }()
 	scratch.Draw(d)
-	scratch.Stats = nil
 }

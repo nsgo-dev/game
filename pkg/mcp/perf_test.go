@@ -466,6 +466,41 @@ func TestPerfRender3DAndStandaloneProviders(t *testing.T) {
 			t.Fatalf("after reset = (calls=%d breaks=%v), want zero", after.DrawCalls, after.DrawBreaks)
 		}
 	})
+
+	t.Run("StandaloneDrawCounter", func(t *testing.T) {
+		counter := &gamedebug.DrawCounter{}
+		counter.Atlas(12)
+		counter.Single("tint")
+		counter.Break("imageChange")
+
+		var cx *core.Scope
+		app := nsgotest.Start(t, func(scope *core.Scope) core.Node {
+			cx = scope
+			if _, err := mcp.Attach(cx, mcp.Config{DrawCounter: counter}); err != nil {
+				t.Fatal(err)
+			}
+			return core.View{}
+		})
+
+		res := callTool[mcp.PerfReadoutResult](t, app, cx, mcp.ToolPerfReadout, nil)
+		if !res.Sources.DrawStats || res.Sources.Overlay {
+			t.Fatalf("sources = %+v, want draw_stats=true overlay=false", res.Sources)
+		}
+		if res.DrawCalls != 2 || res.Sprites != 13 || res.Batches != 1 {
+			t.Fatalf("draw stats = (calls=%d sprites=%d batches=%d), want (2, 13, 1)", res.DrawCalls, res.Sprites, res.Batches)
+		}
+		if res.DrawBreaks["tint"] != 1 || res.DrawBreaks["imageChange"] != 1 {
+			t.Fatalf("draw_breaks = %v, want tint=1 imageChange=1", res.DrawBreaks)
+		}
+
+		resetRes := callTool[mcp.PerfResetResult](t, app, cx, mcp.ToolPerfReset, nil)
+		if !resetRes.ResetDrawStats {
+			t.Fatalf("reset = %+v, want ResetDrawStats=true", resetRes)
+		}
+		if counter.DrawCalls() != 0 || len(counter.Reasons) != 0 {
+			t.Fatalf("standalone counter not reset: %+v", counter)
+		}
+	})
 }
 
 func TestPerfErrorsAndStrictArguments(t *testing.T) {

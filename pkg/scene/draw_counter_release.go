@@ -10,6 +10,10 @@ import (
 
 func setYSortDrawerStats(*tilemap.YSortDrawer, *sprite.DrawCounter) {}
 
+func pushYSortTileWithStats(dr *tilemap.YSortDrawer, d *core.Drawing, tile *tilemap.YSortTile, _ *tilemap.Tilemap, _ *sprite.DrawCounter) {
+	dr.Push(d, tile)
+}
+
 func drawTilemapWithStats(tm *tilemap.Tilemap, d *core.Drawing, cam *tilemap.Camera, _ *sprite.DrawCounter) {
 	tm.Draw(d, cam)
 }

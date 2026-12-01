@@ -135,6 +135,7 @@ func (l *Layer) buildDrawEntries(dst []drawEntry, tmCam *tilemap.Camera, collect
 								itemZ:   iz,
 								subZ:    0,
 								key:     l.ysortTiles[i].SortY,
+								tilemap: it.Tilemap,
 								tileIdx: i,
 							})
 						}
@@ -173,6 +174,7 @@ func (l *Layer) buildDrawEntries(dst []drawEntry, tmCam *tilemap.Camera, collect
 										itemZ:   iz,
 										subZ:    0,
 										key:     l.ysortTiles[i].SortY,
+										tilemap: it.Tilemap,
 										tileIdx: i,
 									})
 								}
@@ -333,9 +335,10 @@ func (l *Layer) buildDrawEntries(dst []drawEntry, tmCam *tilemap.Camera, collect
 
 func (l *Layer) drawEntries(d *core.Drawing, entries []drawEntry, tmCam *tilemap.Camera, stats *sprite.DrawCounter) {
 	setYSortDrawerStats(&l.ysortDrawer, stats)
+	defer setYSortDrawerStats(&l.ysortDrawer, nil)
 	for _, e := range entries {
 		if e.kind == entryYSortTile {
-			l.ysortDrawer.Push(d, &l.ysortTiles[e.tileIdx])
+			pushYSortTileWithStats(&l.ysortDrawer, d, &l.ysortTiles[e.tileIdx], e.tilemap, stats)
 			continue
 		}
 		l.ysortDrawer.Flush(d)
@@ -368,5 +371,4 @@ func (l *Layer) drawEntries(d *core.Drawing, entries []drawEntry, tmCam *tilemap
 		}
 	}
 	l.ysortDrawer.Flush(d)
-	setYSortDrawerStats(&l.ysortDrawer, nil)
 }
