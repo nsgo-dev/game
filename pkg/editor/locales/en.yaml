@@ -1760,6 +1760,7 @@ strings:
   datatable.addRefPlaceholder: Add…
   datatable.addRow: Add Row
   datatable.addRowTooltip: Add a new row to the data table
+  datatable.addTextKeyLabel: Add {col} text key
   datatable.cellLabel: Row {row} {col}
   datatable.clearFilter: Clear Filter
   datatable.clearFilterLabel: Clear row filter
@@ -1778,9 +1779,12 @@ strings:
   datatable.jumpToRef: Jump to {table} ({key})
   datatable.loading: Loading data table…
   datatable.missingRefOption: '{key} (missing)'
+  datatable.missingTextKey: (missing)
   datatable.moveRowDown: Move row {row} down
   datatable.moveRowUp: Move row {row} up
   datatable.pickRefPlaceholder: Select {table}…
+  datatable.pickTextKeyLabel: Complete {col} text key
+  datatable.pickTextKeyPlaceholder: Keys…
   datatable.renameRefsAction: Rewrite References
   datatable.renameRefsBanner: Renamed "{old}" → "{new}". Update {count} reference(s) across {files} table(s)?
   datatable.saveTable: Save Table

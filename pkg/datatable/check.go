@@ -4,12 +4,15 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"path"
 	"reflect"
+	"slices"
 	"strings"
 
 	"github.com/nsgo-dev/game/internal/projectwalk"
 	"github.com/nsgo-dev/game/pkg/loaderr"
+	"go.yaml.in/yaml/v3"
 )
 
 // Problem describes a file read or validation error from Registry.CheckFS.
@@ -36,19 +39,35 @@ type fsTableKeys struct {
 }
 
 // CheckFS checks the .yaml and .yml data tables matched by r, returning problems
-// in filesystem walk order. It validates each file against its matched RowType
-// and then checks cross-table `ref=<table>` columns across all matched tables
-// using each table's registered name (or filename stem). It reports the first
-// problem per matching file and any errors walking fsys. It skips directories
-// whose names start with a dot or an underscore, and directories named testdata.
-// A nil or empty registry does no work.
+// in filesystem walk order. It validates each file against its matched RowType,
+// checks cross-table `ref=<table>` columns across all matched tables using each
+// table's registered name (or filename stem), and checks every non-empty `textkey`
+// column cell against every localization string table locale in the same project.
+// It reports the first parse/type/ref problem per matching file, every missing
+// localization key per locale when a table otherwise validates, and any errors
+// walking fsys. It skips directories whose names start with a dot or an underscore,
+// and directories named testdata. A nil or empty registry does no work.
 func (r *Registry) CheckFS(fsys fs.FS) []Problem {
 	if r == nil || len(r.entries) == 0 {
 		return nil
 	}
+	hasTextKeys := false
+	for _, e := range r.entries {
+		if e.rowType != nil && len(e.rowType.plan.textKeys) > 0 {
+			hasTextKeys = true
+			break
+		}
+	}
+
 	var checked []checkedFile
 	tableKeys := make(map[string]*fsTableKeys)
 	brokenTables := make(map[string]bool)
+	var localeTables map[string]map[string]map[string]bool
+	var roots map[string]string
+	if hasTextKeys {
+		localeTables = make(map[string]map[string]map[string]bool)
+		roots = make(map[string]string)
+	}
 
 	_ = fs.WalkDir(fsys, ".", func(file string, entry fs.DirEntry, err error) error {
 		if err != nil {
@@ -68,6 +87,22 @@ func (r *Registry) CheckFS(fsys fs.FS) []Problem {
 		}
 		rt, explicitName := r.matchEntry(file)
 		if rt == nil {
+			if hasTextKeys {
+				if data, readErr := fs.ReadFile(fsys, file); readErr == nil {
+					if locale, keys, ok := parseLocaleStringTableKeys(data); ok {
+						proj := fsProjectRoot(fsys, path.Dir(file), roots)
+						if localeTables[proj] == nil {
+							localeTables[proj] = make(map[string]map[string]bool)
+						}
+						if localeTables[proj][locale] == nil {
+							localeTables[proj][locale] = make(map[string]bool)
+						}
+						for k := range keys {
+							localeTables[proj][locale][k] = true
+						}
+					}
+				}
+			}
 			return nil
 		}
 		tableName := explicitName
@@ -99,9 +134,183 @@ func (r *Registry) CheckFS(fsys fs.FS) []Problem {
 		}
 		if cf.problem != nil {
 			problems = append(problems, *cf.problem)
+			continue
+		}
+		if cf.rt != nil && len(cf.rt.plan.textKeys) > 0 {
+			proj := fsProjectRoot(fsys, path.Dir(cf.file), roots)
+			if locs := localeTables[proj]; len(locs) > 0 {
+				problems = append(problems, checkDocumentTextKeys(cf, locs)...)
+			}
 		}
 	}
 	return problems
+}
+
+func checkDocumentTextKeys(cf *checkedFile, locales map[string]map[string]bool) []Problem {
+	sortedLocales := slices.Sorted(maps.Keys(locales))
+	var problems []Problem
+	for rowIdx, row := range cf.doc.rows {
+		for _, fb := range cf.rt.plan.textKeys {
+			var (
+				found     bool
+				fieldName string
+				cellVal   Value
+			)
+			for _, c := range row.Cells {
+				matched, ok := cf.rt.plan.lookup(c.Key)
+				if !ok || matched.pos != fb.pos {
+					continue
+				}
+				found = true
+				fieldName = c.Key
+				cellVal = c.Value
+				break
+			}
+			if !found {
+				continue
+			}
+			decoded, err := decodeCell(cf.file, rowIdx, fieldName, cellVal, fb)
+			if err != nil {
+				continue
+			}
+			if decoded.Kind() == reflect.Slice {
+				for elemIdx := range decoded.Len() {
+					key := decoded.Index(elemIdx).String()
+					if key == "" {
+						continue
+					}
+					line, col := cf.doc.cellListItemPosition(rowIdx, fieldName, elemIdx)
+					for _, loc := range sortedLocales {
+						if !locales[loc][key] {
+							problems = append(problems, Problem{
+								File:    cf.file,
+								Line:    line,
+								Column:  col,
+								Message: fmt.Sprintf("row %d (locale %q): %s %q is missing from locale %q", rowIdx+1, loc, fieldName, key, loc),
+							})
+						}
+					}
+				}
+				continue
+			}
+			key := decoded.String()
+			if key == "" {
+				continue
+			}
+			line, col := cf.doc.cellErrorPosition(rowIdx, fieldName, nil)
+			for _, loc := range sortedLocales {
+				if !locales[loc][key] {
+					problems = append(problems, Problem{
+						File:    cf.file,
+						Line:    line,
+						Column:  col,
+						Message: fmt.Sprintf("row %d (locale %q): %s %q is missing from locale %q", rowIdx+1, loc, fieldName, key, loc),
+					})
+				}
+			}
+		}
+	}
+	return problems
+}
+
+// fsProjectRoot resolves the nearest ancestor directory of dir containing game.yaml,
+// nsgo.yaml, or go.mod, defaulting to "." when none exists (matching assetcheck).
+func fsProjectRoot(fsys fs.FS, dir string, cache map[string]string) string {
+	if r, ok := cache[dir]; ok {
+		return r
+	}
+	root := "."
+	if dir != "." {
+		for _, marker := range []string{"game.yaml", "nsgo.yaml", "go.mod"} {
+			if _, err := fs.Stat(fsys, path.Join(dir, marker)); err == nil {
+				root = dir
+				break
+			}
+		}
+		if root == "." {
+			root = fsProjectRoot(fsys, path.Dir(dir), cache)
+		}
+	}
+	cache[dir] = root
+	return root
+}
+
+// parseLocaleStringTableKeys inspects a YAML file without importing pkg/l10n (keeping
+// pkg/datatable headless and NSGo-free) and extracts its locale and string/plural keys
+// when it matches the version 1 l10n YAML string table shape.
+func parseLocaleStringTableKeys(data []byte) (string, map[string]bool, bool) {
+	var root yaml.Node
+	if err := yaml.Unmarshal(data, &root); err != nil || root.Kind != yaml.DocumentNode || len(root.Content) != 1 {
+		return "", nil, false
+	}
+	doc := root.Content[0]
+	if doc.Kind != yaml.MappingNode || hasYAMLRefs(doc) {
+		return "", nil, false
+	}
+	var (
+		hasVersion bool
+		locale     string
+		keys       = make(map[string]bool)
+	)
+	for i := 0; i+1 < len(doc.Content); i += 2 {
+		k, v := doc.Content[i].Value, doc.Content[i+1]
+		switch k {
+		case "version":
+			if v.Kind != yaml.ScalarNode || v.ShortTag() != "!!int" || v.Value != "1" {
+				return "", nil, false
+			}
+			hasVersion = true
+		case "locale":
+			if v.Kind != yaml.ScalarNode || v.ShortTag() != "!!str" || strings.TrimSpace(v.Value) == "" {
+				return "", nil, false
+			}
+			locale = v.Value
+		case "strings":
+			if v.Kind != yaml.MappingNode {
+				return "", nil, false
+			}
+			for j := 0; j+1 < len(v.Content); j += 2 {
+				ek, ev := v.Content[j], v.Content[j+1]
+				if ek.Kind == yaml.ScalarNode && ek.Value != "" && ev.Kind == yaml.ScalarNode && ev.ShortTag() != "!!null" {
+					keys[ek.Value] = true
+				}
+			}
+		case "plurals":
+			if v.Kind != yaml.MappingNode {
+				return "", nil, false
+			}
+			for j := 0; j+1 < len(v.Content); j += 2 {
+				ek, ev := v.Content[j], v.Content[j+1]
+				if ek.Kind == yaml.ScalarNode && ek.Value != "" && ev.Kind == yaml.MappingNode && len(ev.Content) > 0 {
+					keys[ek.Value] = true
+				}
+			}
+		default:
+			return "", nil, false
+		}
+	}
+	if !hasVersion || locale == "" {
+		return "", nil, false
+	}
+	return locale, keys, true
+}
+
+func hasYAMLRefs(n *yaml.Node) bool {
+	if n == nil {
+		return false
+	}
+	if n.Kind == yaml.AliasNode || n.Anchor != "" {
+		return true
+	}
+	for i, c := range n.Content {
+		if n.Kind == yaml.MappingNode && i%2 == 0 && c.Tag == "!!merge" {
+			return true
+		}
+		if hasYAMLRefs(c) {
+			return true
+		}
+	}
+	return false
 }
 
 func indexDocumentKeys(tableKeys map[string]*fsTableKeys, tableName, file string, rt *RowType, doc *Document) {

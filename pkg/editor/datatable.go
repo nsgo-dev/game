@@ -40,11 +40,12 @@ func (s SortOrder) String() string {
 
 // DataTableColumn describes a column shown in the Data Table panel grid.
 type DataTableColumn struct {
-	Name     string
-	Kind     datatable.ValueKind
-	ElemKind datatable.ValueKind
-	IsKey    bool
-	RefTable string
+	Name      string
+	Kind      datatable.ValueKind
+	ElemKind  datatable.ValueKind
+	IsKey     bool
+	RefTable  string
+	IsTextKey bool
 }
 
 type dataTableState struct {
@@ -423,6 +424,7 @@ func (e *Editor) DataTableColumns() []DataTableColumn {
 				col.ElemKind = spec.ElemKind
 				col.IsKey = spec.Key
 				col.RefTable = spec.Ref
+				col.IsTextKey = spec.TextKey
 				seen[spec.Name] = struct{}{}
 			}
 		}
@@ -435,11 +437,12 @@ func (e *Editor) DataTableColumns() []DataTableColumn {
 				continue
 			}
 			cols = append(cols, DataTableColumn{
-				Name:     spec.Name,
-				Kind:     spec.Kind,
-				ElemKind: spec.ElemKind,
-				IsKey:    spec.Key,
-				RefTable: spec.Ref,
+				Name:      spec.Name,
+				Kind:      spec.Kind,
+				ElemKind:  spec.ElemKind,
+				IsKey:     spec.Key,
+				RefTable:  spec.Ref,
+				IsTextKey: spec.TextKey,
 			})
 		}
 	}

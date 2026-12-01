@@ -510,3 +510,106 @@ func TestDataTableRegistryInCheckAndGrid(t *testing.T) {
 		t.Fatal("editor registration changed the command's registry")
 	}
 }
+
+func TestRunCheckAndRenameTextKeyWithDataTables(t *testing.T) {
+	type item struct {
+		ID   string   `table:"id,key"`
+		Name string   `table:"name,textkey"`
+		Tags []string `table:"tags,textkey"`
+	}
+	type shopOffer struct {
+		ID    string `table:"id,key"`
+		Label string `table:"label,textkey"`
+	}
+	reg := datatable.NewRegistry()
+	if err := datatable.RegisterRowType[item](reg, "data/items.yaml"); err != nil {
+		t.Fatal(err)
+	}
+	if err := datatable.RegisterRowType[shopOffer](reg, "data/shop.yaml"); err != nil {
+		t.Fatal(err)
+	}
+
+	dir := writeProject(t, map[string]string{
+		"screens/hud.screen.yaml": "version: 1\nname: hud\ndesignWidth: 640\ndesignHeight: 360\nnodes:\n  - id: title\n    type: label\n    width: 240\n    height: 32\n    textKey: item.potion.small\n",
+		"locales/en.yaml":         "version: 1\nlocale: en\nstrings:\n  item.potion.small: Small Potion\n  item.tag.heal: Heal\n",
+		"locales/ja.yaml":         "version: 1\nlocale: ja\nstrings:\n  item.potion.small: 小ポーション\n",
+		"data/items.yaml":         "version: 1\nrows:\n  - id: potion\n    name: item.potion.small\n    tags: [item.tag.heal]\n",
+		"data/shop.yaml":          "version: 1\nrows:\n  - id: pack\n    label: item.potion.small\n",
+	})
+
+	// -check catches missing textkey in ja with file, line, column, and screen-check wording.
+	var stdout, stderr bytes.Buffer
+	opts := editorcmd.Options{DataTables: reg, Stdout: &stdout}
+	err := editorcmd.Run([]string{"-check", dir}, opts, &stderr, func(*editor.Editor) {
+		t.Error("launch called on -check")
+	})
+	if err == nil {
+		t.Fatalf("Run(-check) succeeded, want missing locale problem")
+	}
+	wantCheck := filepath.Join(dir, "data", "items.yaml") + `:5:12: row 1 (locale "ja"): tags "item.tag.heal" is missing from locale "ja"`
+	if !strings.Contains(stderr.String(), wantCheck) {
+		t.Fatalf("stderr = %q, want %q", stderr.String(), wantCheck)
+	}
+
+	// -rename-text-key -dry-run lists screen, string tables, and both data tables without modifying disk.
+	stdout.Reset()
+	stderr.Reset()
+	if err := editorcmd.Run([]string{"-rename-text-key", dir, "-dry-run", "--", "item.potion.small", "item.potion.minor"}, opts, &stderr, func(*editor.Editor) {
+		t.Error("launch called on -rename-text-key")
+	}); err != nil {
+		t.Fatalf("Run(-rename-text-key -dry-run): %v (stderr: %s)", err, stderr.String())
+	}
+	dryOut := stdout.String()
+	for _, want := range []string{
+		filepath.Join(dir, "data", "items.yaml") + `:4: update data table text key "item.potion.small"`,
+		filepath.Join(dir, "data", "shop.yaml") + `:4: update data table text key "item.potion.small"`,
+		filepath.Join(dir, "locales", "en.yaml") + `:4: update string key "item.potion.small"`,
+		filepath.Join(dir, "locales", "ja.yaml") + `:4: update string key "item.potion.small"`,
+		filepath.Join(dir, "screens", "hud.screen.yaml") + `:10: update text key "item.potion.small"`,
+		"write " + filepath.Join(dir, "data", "items.yaml"),
+		"write " + filepath.Join(dir, "data", "shop.yaml"),
+	} {
+		if !strings.Contains(dryOut, want) {
+			t.Errorf("dry-run stdout missing %q:\n%s", want, dryOut)
+		}
+	}
+	if raw, _ := os.ReadFile(filepath.Join(dir, "data", "items.yaml")); !strings.Contains(string(raw), "name: item.potion.small") {
+		t.Fatalf("dry-run modified data/items.yaml:\n%s", raw)
+	}
+
+	// -rename-text-key applies all rewrites across screen, string tables, and both data tables.
+	stdout.Reset()
+	stderr.Reset()
+	if err := editorcmd.Run([]string{"-rename-text-key", dir, "--", "item.potion.small", "item.potion.minor"}, opts, &stderr, func(*editor.Editor) {
+		t.Error("launch called on -rename-text-key")
+	}); err != nil {
+		t.Fatalf("Run(-rename-text-key): %v (stderr: %s)", err, stderr.String())
+	}
+	for _, rel := range []string{"data/items.yaml", "data/shop.yaml", "locales/en.yaml", "locales/ja.yaml", "screens/hud.screen.yaml"} {
+		raw, err := os.ReadFile(filepath.Join(dir, filepath.FromSlash(rel)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(string(raw), "item.potion.minor") || strings.Contains(string(raw), "item.potion.small") {
+			t.Errorf("%s not rewritten cleanly:\n%s", rel, raw)
+		}
+	}
+
+	// Flag validation errors.
+	for _, tc := range []struct {
+		args []string
+		want string
+	}{
+		{[]string{"-dry-run"}, "-dry-run requires -rename-text-key"},
+		{[]string{"-check", dir, "-rename-text-key", dir, "a", "b"}, "cannot be used together"},
+		{[]string{"-rename-text-key", dir, "only_one"}, "old text key and new text key"},
+	} {
+		stderr.Reset()
+		err := editorcmd.Run(tc.args, opts, &stderr, func(*editor.Editor) {
+			t.Error("launch called")
+		})
+		if err == nil || !strings.Contains(err.Error(), tc.want) {
+			t.Errorf("Run(%q) = %v, want %q", tc.args, err, tc.want)
+		}
+	}
+}

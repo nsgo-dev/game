@@ -1,0 +1,5 @@
+### Added
+
+- `game/datatable`: add the `,textkey` struct tag option (for `string` and `[]string` columns), expose `ColumnSpec.TextKey` and `RowType.TextKeyColumns`, and check non-empty `textkey` cells against every project YAML localization string table locale in `Registry.CheckFS` (`game check`) with file, line, column, and screen-check wording (#1338).
+- `game/tooling/refs`, `game/editor/editorcmd`, `cmd/game`: add `refs.ScanOptions` (`DataTables`), `refs.ScanWith`, `refs.PlanRenameTextKeyWith`, `refs.FieldDataTableTextKey`, and `editorcmd`'s `-rename-text-key` / `-dry-run` headless mode so `game mv -text-key` rewrites matching `textkey` cells across registered data tables alongside screens and YAML string tables in a single plan (#1338).
+- `game/editor`: show the resolved localization string for the editor's current locale next to `textkey` cells in the Data Table panel (including live unsaved edits from the Localization panel) and offer existing project keys as completions (`DataTableTextKeys`, `DataTableTextKeyCompletions`, `ResolveDataTableTextKey`, `AppendDataTableListTextKey`) (#1338).

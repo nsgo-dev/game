@@ -75,6 +75,14 @@ func dataTablePanel(cx *core.Scope, ed *Editor, rev *core.Signal[uint64]) core.N
 					b.WriteString(":0")
 				}
 			}
+			if c.IsTextKey {
+				b.WriteString(":textkey")
+				if len(ed.DataTableTextKeys()) > 0 {
+					b.WriteString(":1")
+				} else {
+					b.WriteString(":0")
+				}
+			}
 			b.WriteByte(',')
 		}
 		b.WriteByte('|')
@@ -324,6 +332,9 @@ func dataTableSortOrderLabel(ed *Editor, order SortOrder) string {
 }
 
 func dataTableColWidth(col DataTableColumn) core.Points {
+	if col.IsTextKey {
+		return 300
+	}
 	if col.RefTable != "" {
 		return 208
 	}
@@ -346,6 +357,8 @@ func dataTableHeaderRow(cx *core.Scope, p theme.Palette, ed *Editor, rev *core.S
 			kindTag = " [key]"
 		case c.RefTable != "":
 			kindTag = " [→ " + c.RefTable + "]"
+		case c.IsTextKey:
+			kindTag = " [textkey]"
 		case c.Kind != datatable.KindNull:
 			kindTag = " [" + c.Kind.String() + "]"
 		}
@@ -814,5 +827,145 @@ func dataTableCellControl(cx *core.Scope, p theme.Palette, ed *Editor, rev *core
 		}
 	}
 
+	if col.IsTextKey {
+		return dataTableTextKeyCellControl(p, ed, rev, docRow, col, testID, input, draft, editing, commit, disabled)
+	}
+
 	return input
+}
+
+func dataTableTextKeyCellControl(p theme.Palette, ed *Editor, rev *core.Signal[uint64], docRow int, col DataTableColumn, testID string, input ui.Input, draft *core.Signal[string], editing *core.Signal[bool], commit func(string), disabled func() bool) core.Node {
+	resolvePreview := func() (text string, missing bool) {
+		if col.Kind == datatable.KindList {
+			var keys []string
+			if editing.Get() {
+				for part := range strings.SplitSeq(draft.Get(), ",") {
+					if k := strings.TrimSpace(part); k != "" {
+						keys = append(keys, k)
+					}
+				}
+			} else if ed.table != nil && ed.table.doc != nil {
+				if v, ok := ed.table.doc.Cell(docRow, col.Name); ok && v.Kind == datatable.KindList {
+					for _, item := range v.List {
+						if k := item.Display(); k != "" {
+							keys = append(keys, k)
+						}
+					}
+				}
+			}
+			if len(keys) == 0 {
+				return "", false
+			}
+			parts := make([]string, 0, len(keys))
+			for _, k := range keys {
+				if resolved, ok := ed.ResolveDataTableTextKey(k); ok {
+					parts = append(parts, resolved)
+				} else {
+					parts = append(parts, ed.T("datatable.missingTextKey"))
+					missing = true
+				}
+			}
+			return strings.Join(parts, ", "), missing
+		}
+		cur := currentCellText(ed, docRow, col.Name)
+		if editing.Get() {
+			cur = draft.Get()
+		}
+		if cur == "" {
+			return "", false
+		}
+		if resolved, ok := ed.ResolveDataTableTextKey(cur); ok {
+			return resolved, false
+		}
+		return ed.T("datatable.missingTextKey"), true
+	}
+
+	preview := core.Text{
+		TestID: testID + "-preview",
+		ContentFunc: func() string {
+			_ = rev.Get()
+			txt, _ := resolvePreview()
+			return txt
+		},
+		StyleFunc: func() core.Style {
+			_ = rev.Get()
+			_, missing := resolvePreview()
+			color := p.TextSecondary
+			if missing {
+				color = p.Problem().Fg
+			}
+			return core.Style{
+				FontSize: 11.5,
+				Color:    color,
+			}
+		},
+	}
+
+	children := []core.Node{
+		core.View{
+			Style:    core.Style{FlexGrow: 1, FlexBasis: core.Pt(0), MinWidth: core.Pt(96)},
+			Children: []core.Node{input},
+		},
+	}
+
+	if len(ed.DataTableTextKeys()) > 0 {
+		pickerLabel := ed.T("datatable.pickTextKeyLabel", l10n.Param("col", col.Name))
+		if col.Kind == datatable.KindList {
+			pickerLabel = ed.T("datatable.addTextKeyLabel", l10n.Param("col", col.Name))
+		}
+		picker := ui.Select[string]{
+			TestID: testID + "-complete",
+			Label:  pickerLabel,
+			OptionsFunc: func() []ui.Option[string] {
+				_ = rev.Get()
+				keys := ed.DataTableTextKeys()
+				opts := make([]ui.Option[string], 0, len(keys)+1)
+				opts = append(opts, ui.Option[string]{Value: "", Label: ed.T("datatable.pickTextKeyPlaceholder")})
+				for _, opt := range keys {
+					lbl := opt.Key
+					if opt.Found && opt.Resolved != "" {
+						lbl = opt.Key + " — " + opt.Resolved
+					}
+					opts = append(opts, ui.Option[string]{Value: opt.Key, Label: lbl})
+				}
+				return opts
+			},
+			Disabled: disabled,
+			Value:    func() string { return "" },
+			OnChange: func(v string) {
+				if v == "" {
+					return
+				}
+				if col.Kind == datatable.KindList {
+					_ = ed.AppendDataTableListTextKey(docRow, col.Name, v)
+					return
+				}
+				commit(v)
+			},
+		}
+		children = append(children, core.View{
+			Style:    core.Style{Width: core.Pt(68)},
+			Children: []core.Node{picker},
+		})
+	}
+
+	children = append(children, core.View{
+		Style: core.Style{
+			FlexGrow:       1,
+			FlexBasis:      core.Pt(0),
+			MinWidth:       core.Pt(64),
+			JustifyContent: core.JustifyCenter,
+		},
+		Children: []core.Node{preview},
+	})
+
+	return core.View{
+		Style: core.Style{
+			Direction:  core.Row,
+			Gap:        specSpace4,
+			AlignItems: core.AlignCenter,
+			Width:      core.Pct(100),
+		},
+		Children: children,
+	}
 }

@@ -4,11 +4,14 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"go/build"
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
+	"github.com/nsgo-dev/game/pkg/editor/editorcmd"
 	"github.com/nsgo-dev/game/pkg/project"
 	"github.com/nsgo-dev/game/pkg/tooling/refs"
 )
@@ -38,7 +41,7 @@ var indexCommand = &command{
 func defineMv(a *app, fs *flag.FlagSet) func() error {
 	inArg := inFlag(fs, "", "project directory (defaults to the nearest directory at or above the working directory holding game.yaml, nsgo.yaml or go.mod)")
 	dryRun := fs.Bool("dry-run", false, "print what would change without changing anything")
-	textKey := fs.Bool("text-key", false, "rename a localization text key across screen files and YAML string tables instead of moving a file")
+	textKey := fs.Bool("text-key", false, "rename a localization text key across screen files, YAML string tables, and registered data tables instead of moving a file")
 	tagFlag := fs.Bool("tag", false, "rename a gameplay tag across the tag registry and YAML files instead of moving a file")
 
 	return func() error {
@@ -59,6 +62,19 @@ func defineMv(a *app, fs *flag.FlagSet) func() error {
 			return err
 		}
 		if *textKey {
+			root, inProject := editorcmd.ProjectRoot(dir)
+			if inProject {
+				run, ok, err := projectEditor(root)
+				if err != nil {
+					return err
+				}
+				if ok {
+					return runOwnEditorRenameTextKey(a, root, run, dir, *dryRun, fs.Arg(0), fs.Arg(1))
+				}
+				if p, err := build.ImportDir(filepath.Join(root, "cmd", "editor"), 0); err == nil && p.Name == "main" {
+					fmt.Fprintf(a.stderr, "mv: %s does not use package editorcmd, so it may not support -rename-text-key; renaming in screens and localization tables only without registered data tables\n", filepath.Join(root, "cmd", "editor"))
+				}
+			}
 			plan, err := refs.PlanRenameTextKey(os.DirFS(dir), fs.Arg(0), fs.Arg(1))
 			if err != nil {
 				return err
@@ -159,6 +175,29 @@ func finishPlan(w io.Writer, dir string, plan *refs.Plan, dryRun bool) error {
 		return nil
 	}
 	return plan.Apply(dir)
+}
+
+// runOwnEditorRenameTextKey runs the project in root's own editor command with -rename-text-key on dir so registered data table `textkey` columns are rewritten alongside screens and YAML string tables.
+func runOwnEditorRenameTextKey(a *app, root string, run []string, dir string, dryRun bool, from, to string) error {
+	target := dir
+	if filepath.Clean(target) == "." {
+		target = "."
+	} else {
+		abs, err := filepath.Abs(target)
+		if err != nil {
+			return err
+		}
+		target = abs
+	}
+	cmd := append(slices.Clone(run), "-rename-text-key", target)
+	if dryRun {
+		cmd = append(cmd, "-dry-run")
+	}
+	cmd = append(cmd, "--", from, to)
+	if err := a.goRun(root, cmd, a.stdout, a.stderr); err != nil {
+		return fmt.Errorf("the project's editor (go %s in %s): %w", strings.Join(run, " "), root, err)
+	}
+	return nil
 }
 
 // projectDir returns in, when given, after checking it is a directory, or else the nearest directory at or above the working directory that holds game.yaml, nsgo.yaml or go.mod, or the working directory itself when none does.

@@ -17,6 +17,7 @@ const fixPrimaryKey = "give each row a distinct primary key"
 type tableOptions struct {
 	key      bool
 	ref      string
+	textKey  bool
 	isExpr   bool
 	exprVars map[string]expr.Kind
 }
@@ -48,6 +49,14 @@ func parseTableOptions(f reflect.StructField) (tableOptions, error) {
 				return options, fmt.Errorf("reference must be a string, integer, or slice of those, got %s", f.Type)
 			}
 			options.ref = strings.TrimSpace(name)
+		case option == "textkey":
+			if options.textKey {
+				return options, errors.New("repeated textkey option")
+			}
+			if !isTextKeyFieldType(f.Type) {
+				return options, fmt.Errorf("textkey option requires string or []string, got %s", f.Type)
+			}
+			options.textKey = true
 		case option == "expr":
 			if options.isExpr {
 				return options, errors.New("repeated expr option")
@@ -73,6 +82,13 @@ func parseTableOptions(f reflect.StructField) (tableOptions, error) {
 		}
 	}
 	return options, nil
+}
+
+func isTextKeyFieldType(t reflect.Type) bool {
+	if t.Kind() == reflect.String {
+		return true
+	}
+	return t.Kind() == reflect.Slice && t.Elem().Kind() == reflect.String
 }
 
 func isExprFieldType(t reflect.Type) bool {

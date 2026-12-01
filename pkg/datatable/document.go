@@ -924,6 +924,39 @@ func (d *Document) cellErrorPosition(row int, col string, err error) (line, colu
 	return line, column
 }
 
+// cellListItemPosition locates element elemIdx inside a YAML sequence cell in the original
+// input, falling back to cellErrorPosition when the cell is not a sequence node.
+func (d *Document) cellListItemPosition(row int, col string, elemIdx int) (line, column int) {
+	if d.rowsNode == nil || row < 0 || row >= len(d.rowsNode.Content) {
+		return 0, 0
+	}
+	node := d.rowsNode.Content[row]
+	if node.Kind == yaml.MappingNode && elemIdx >= 0 {
+		var fallback *yaml.Node
+		for i := 0; i+1 < len(node.Content); i += 2 {
+			raw := node.Content[i]
+			key := resolveYAMLAlias(raw, 0)
+			if key == nil {
+				continue
+			}
+			val := resolveYAMLAlias(node.Content[i+1], 0)
+			if key.Value == col {
+				if val != nil && val.Kind == yaml.SequenceNode && elemIdx < len(val.Content) && val.Content[elemIdx].Line > 0 {
+					return val.Content[elemIdx].Line, val.Content[elemIdx].Column
+				}
+				break
+			}
+			if strings.EqualFold(key.Value, col) && fallback == nil {
+				fallback = val
+			}
+		}
+		if fallback != nil && fallback.Kind == yaml.SequenceNode && elemIdx < len(fallback.Content) && fallback.Content[elemIdx].Line > 0 {
+			return fallback.Content[elemIdx].Line, fallback.Content[elemIdx].Column
+		}
+	}
+	return d.cellErrorPosition(row, col, nil)
+}
+
 // SetCell updates or inserts col in row with val.
 // Updating an existing scalar or inline-list cell on a block-style row patches only that
 // line in the preserved YAML bytes; inserting a new key appends it to that row and encodes

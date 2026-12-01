@@ -68,6 +68,25 @@ type Skill struct {
 
 `LoadYAML`、`LoadCSV`、`LoadJSON` 与 `Registry.CheckFS` 会在加载期解析并类型检查每个表达式单元格，对语法、未知变量、类型或开销上限错误报告文件、行号与列号（包裹 `*datatable.CellError` 与 `*expr.ParseError` 的 `*loaderr.Error`）。`MarshalYAML` 与 `SaveYAML` 会写回每个表达式的原始字符串（为 nil 时写 `null`），确保数据表确定性往返。
 
+## 本地化文本键列
+
+给 `string` 或 `[]string` 字段加上 `,textkey` 标签，在数据表中存放本地化文本键而不是内联显示文本：
+
+```go
+type Item struct {
+	ID   string   `table:"id,key"`
+	Name string   `table:"name,textkey" schema:"required"`
+	Desc string   `table:"desc,textkey"`
+	Tags []string `table:"tags,textkey"`
+}
+```
+
+- `textkey` 仅允许用于 `string` 和 `[]string` 字段（其他类型、重复的 `textkey` 或被 `-` 忽略的字段在构建 `RowType` 或加载表时都会被拒绝）。`RowType.Columns()` 会报告 `ColumnSpec.TextKey`，`RowType.TextKeyColumns()` 按结构体声明顺序返回这些列。
+- 空的 `textkey` 单元格（省略、`""` 或空列表）默认允许，除非 `schema:"required"`（以及按需配合 `minLength=1` / `minItems=1`）另有要求。
+- `Registry.CheckFS`（由 `go tool game check` 通过项目编辑器命令执行）会对照同一项目中的每份 YAML 本地化字符串表（`strings` 与 `plurals`）检查每个非空 `textkey` 单元格，按语言报告每处缺失的键及其文件、行号和列号，措辞与界面检查一致（`row N (locale "ja"): name "item.potion.small" is missing from locale "ja"`）。
+- `go tool game mv -text-key [-dry-run] <old> <new>` 会委托给项目编辑器命令（`-rename-text-key`）并携带 `opts.DataTables` 调用 `refs.PlanRenameTextKeyWith`，从而在同一次重命名计划中就地更新界面文件、YAML 字符串表以及数据表中匹配的 `textkey` 单元格，同时保留注释与非 `textkey` 列不变。
+- 在编辑器的数据表面板中，`textkey` 列会在键旁显示编辑器当前语言解析出的文本，并将项目中已有的键作为补全选项提供。完整本地化工作流见 [l10n](l10n.md#数据表文本键列)。
+
 ## YAML 数据表拒绝的内容
 
 YAML 数据表是严格的，拼写错误会在加载时报错，而不是悄悄丢掉一个值：
@@ -109,9 +128,9 @@ if err := datatable.SaveYAML("data/enemies.yaml", enemies); err != nil {
 
 - 每个 `Row` 按有序切片保存 `Cell{Key, Value}`，从而保留每一行自己的键顺序；`Columns()` 按首次出现顺序返回所有行键名的并集，`ColumnKind(col)` 推断 `KindString`、`KindNumber`、`KindBool`、`KindDuration` 或 `KindList`。
 - 未做编辑时 `Marshal` 和 `Save` 返回与输入逐字节完全一致的内容；修改单个标量或内联列表单元格时只改动那一行；在结构变更（`AddRow`、`DeleteRow`、`MoveRow`）后则从保留注释与格式的 YAML AST 确定性地编码。
-- `RowTypeFor[T]()` 与 `Registry`（`RegisterRowType[T](reg, pattern)` 或 `RegisterNamedRowType[T](reg, name, pattern)`）按与 `LoadYAML` 完全相同的规则对无类型单元格、行和文档做 Go 结构体类型校验（`ValidateCell`、`ValidateRow`、`ValidateDocument`、`ParseCellText`），将 `encoding.TextUnmarshaler` 列归类为 `KindString`，公开主键与引用元数据（`ColumnSpec.Key`、`ColumnSpec.Ref`、`RowType.KeyColumn`、`RowType.RefColumns`），并以 `*datatable.CellError` 拒绝未知字段、重复字段、重复主键、类型转换失败以及 `schema` 标签约束违规（`datatable.ErrConstraint`）。
+- `RowTypeFor[T]()` 与 `Registry`（`RegisterRowType[T](reg, pattern)` 或 `RegisterNamedRowType[T](reg, name, pattern)`）按与 `LoadYAML` 完全相同的规则对无类型单元格、行和文档做 Go 结构体类型校验（`ValidateCell`、`ValidateRow`、`ValidateDocument`、`ParseCellText`），将 `encoding.TextUnmarshaler` 列归类为 `KindString`，公开主键、引用与本地化元数据（`ColumnSpec.Key`、`ColumnSpec.Ref`、`ColumnSpec.TextKey`、`RowType.KeyColumn`、`RowType.RefColumns`、`RowType.TextKeyColumns`），并以 `*datatable.CellError` 拒绝未知字段、重复字段、重复主键、类型转换失败以及 `schema` 标签约束违规（`datatable.ErrConstraint`）。
 
-注册表也可以直接检查文件。`reg.CheckFS(os.DirFS(projectDir))` 读取注册模式匹配的 `.yaml` 和 `.yml` 文件，先校验每个文件的行与主键，再按每个条目的逻辑表名（来自 `RegisterNamedRowType` / `RegisterNamed`，未显式命名时取去掉 `.yaml`/`.yml` 扩展名的文件名，见 `Registry.TableName`）跨表检查每个标量和列表 `ref=<table>` 列，按文件系统的遍历顺序返回每个文件的首个问题。每条问题包含相对于所传目录的文件路径、可定位时从 1 开始的行号和列号，以及错误信息。通过 `editorcmd.Options.DataTables` 将注册表传给[项目编辑器命令](editor.md)，即可用 `game check` 运行同样的检查。
+注册表也可以直接检查文件。`reg.CheckFS(os.DirFS(projectDir))` 读取注册模式匹配的 `.yaml` 和 `.yml` 文件，先校验每个文件的行与主键，再按每个条目的逻辑表名（来自 `RegisterNamedRowType` / `RegisterNamed`，未显式命名时取去掉 `.yaml`/`.yml` 扩展名的文件名，见 `Registry.TableName`）跨表检查每个标量和列表 `ref=<table>` 列，并对照同一项目中的所有 YAML 本地化字符串表语言检查每个非空 `textkey` 单元格。每条问题包含相对于所传目录的文件路径、可定位时从 1 开始的行号和列号，以及错误信息。通过 `editorcmd.Options.DataTables` 将注册表传给[项目编辑器命令](editor.md)，即可用 `game check` 运行同样的检查，并在 `game mv -text-key` 中一并重命名数据表的 `textkey` 列。
 
 ## 热重载
 

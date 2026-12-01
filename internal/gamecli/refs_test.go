@@ -1,6 +1,7 @@
 package gamecli
 
 import (
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -228,5 +229,56 @@ packs:
 	a, _, stderr = newTestApp(t)
 	if code := run([]string{"check", dir}, a); code != 0 {
 		t.Fatalf("check after pack move exit %d (stderr: %s)", code, stderr)
+	}
+}
+
+func TestMvTextKeyDelegatesToProjectEditorCommand(t *testing.T) {
+	dir := t.TempDir()
+	writeFiles(t, dir, map[string]string{
+		"game.yaml":          "version: 1\nname: Demo\nid: dev.nsgo.demo\nappVersion: 0.1.0\nwindow:\n  width: 640\n  height: 360\n",
+		"cmd/editor/main.go": "package main\n\nimport \"github.com/nsgo-dev/game/pkg/editor/editorcmd\"\n\nfunc main() { editorcmd.Main(editorcmd.Options{}) }\n",
+	})
+
+	var gotDir string
+	var gotArgs []string
+	a, stdout, stderr := newTestApp(t)
+	a.goRun = func(runDir string, args []string, out, _ io.Writer) error {
+		gotDir = runDir
+		gotArgs = append([]string(nil), args...)
+		_, _ = io.WriteString(out, "delegated rename plan\n")
+		return nil
+	}
+
+	if code := run([]string{"mv", "-in", dir, "-text-key", "-dry-run", "item.old", "item.new"}, a); code != 0 {
+		t.Fatalf("mv -text-key -dry-run exit %d (stderr: %s)", code, stderr)
+	}
+	if gotDir != dir {
+		t.Fatalf("goRun dir = %q, want %q", gotDir, dir)
+	}
+	wantArgs := []string{"run", "./cmd/editor", "-rename-text-key", dir, "-dry-run", "--", "item.old", "item.new"}
+	if strings.Join(gotArgs, "|") != strings.Join(wantArgs, "|") {
+		t.Fatalf("goRun args = %q, want %q", gotArgs, wantArgs)
+	}
+	if stdout.String() != "delegated rename plan\n" {
+		t.Fatalf("stdout = %q", stdout.String())
+	}
+
+	// Non-editorcmd cmd/editor prints fallback note and renames screen + locale directly.
+	dir2 := t.TempDir()
+	writeFiles(t, dir2, map[string]string{
+		"game.yaml":               "version: 1\nname: Demo\nid: dev.nsgo.demo\nappVersion: 0.1.0\nwindow:\n  width: 640\n  height: 360\n",
+		"cmd/editor/main.go":      "package main\n\nfunc main() {}\n",
+		"screens/hud.screen.yaml": "version: 1\ndesignWidth: 640\ndesignHeight: 360\nnodes:\n  - id: hint\n    type: label\n    textKey: hud.hint\n",
+		"locales/en.yaml":         "version: 1\nlocale: en\nstrings:\n  hud.hint: Jump\n",
+	})
+	a2, stdout2, stderr2 := newTestApp(t)
+	if code := run([]string{"mv", "-in", dir2, "-text-key", "-dry-run", "hud.hint", "hud.tip"}, a2); code != 0 {
+		t.Fatalf("fallback mv -text-key exit %d (stderr: %s)", code, stderr2)
+	}
+	if !strings.Contains(stderr2.String(), "does not use package editorcmd") {
+		t.Fatalf("stderr = %q, want editorcmd fallback note", stderr2.String())
+	}
+	if !strings.Contains(stdout2.String(), `update text key "hud.hint"`) {
+		t.Fatalf("stdout = %q", stdout2.String())
 	}
 }

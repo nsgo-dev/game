@@ -14,6 +14,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/nsgo-dev/game/pkg/datatable"
 	"github.com/nsgo-dev/game/pkg/loaderr"
 	"github.com/nsgo-dev/game/pkg/project"
 	"github.com/nsgo-dev/game/pkg/resource"
@@ -99,6 +100,8 @@ const (
 	FieldScreenAnimation = "animation"
 	// FieldTextKey is a localization text key referenced by a *.screen.yaml node.
 	FieldTextKey = "text key"
+	// FieldDataTableTextKey is a localization text key referenced by a registered data table `textkey` column cell.
+	FieldDataTableTextKey = "data table text key"
 	// FieldStringKey is a localization string entry key in a YAML string table.
 	FieldStringKey = "string key"
 	// FieldPluralKey is a localization plural entry key in a YAML string table.
@@ -125,17 +128,17 @@ const (
 	FieldTerrainDensity   = "terrain density map"
 )
 
-// TextKeyRef is one occurrence of a localization text key in a project file: either a screen node's key reference or a string table's key definition.
+// TextKeyRef is one occurrence of a localization text key in a project file: a screen node's key reference, a registered data table `textkey` cell, or a string table's key definition.
 type TextKeyRef struct {
 	// File is the slash-separated path of the file that holds the key.
 	File string
 	// Line and Column are where the key is written in File (both 1-based).
 	Line, Column int
-	// Field says what the occurrence is: FieldTextKey, FieldStringKey, or FieldPluralKey.
+	// Field says what the occurrence is: FieldTextKey, FieldDataTableTextKey, FieldStringKey, or FieldPluralKey.
 	Field string
 	// Key is the localization key string (for example "hud.hint.lever").
 	Key string
-	// NodeID is the screen node ID when the occurrence is in a screen file, or empty in a string table.
+	// NodeID is the screen node ID when the occurrence is in a screen file, or empty in a string table or data table.
 	NodeID string
 
 	span span
@@ -206,14 +209,15 @@ type Project struct {
 	Files []*File
 	// Refs are the references found, in file order and then in the order each file writes them.
 	Refs []Ref
-	// TextKeys are the localization text key references and definitions found in *.screen.yaml files and YAML string tables, in file order and then document order.
+	// TextKeys are the localization text key references and definitions found in *.screen.yaml files, YAML string tables, and (when ScanOptions.DataTables is supplied) registered data table `textkey` columns, in file order and then document order.
 	TextKeys []TextKeyRef
 	// Tags are the gameplay tag definitions and references found across tag registries and gameplay YAML files, in file order and then document order.
 	Tags []TagRef
 	// Problems are what makes the references unsafe to follow or rewrite: a game.yaml or an index that does not parse, and a uid two files of one project share. A reference to a file that is gone is not one of them; Check reports those.
 	Problems []Problem
 
-	fsys fs.FS
+	fsys       fs.FS
+	dataTables *datatable.Registry
 	// paths are every file in the scanned directory, in path order, and exists marks them.
 	paths  []string
 	exists map[string]bool
@@ -258,10 +262,23 @@ type scannedPack struct {
 	files []string
 }
 
+// ScanOptions configures ScanWith and PlanRenameTextKeyWith.
+type ScanOptions struct {
+	// DataTables binds YAML file patterns to Go row types so columns tagged `,textkey`
+	// are included in Project.TextKeys and rewritten by PlanRenameTextKeyWith.
+	DataTables *datatable.Registry
+}
+
 // Scan walks fsys, such as os.DirFS of a game's directory, and reads every file the package comment lists for its references, uids and project indexes. Directories whose names start with "." or "_", and those named testdata, are skipped, as the go command skips them. A file that does not parse is skipped; game check reports it. Scan returns an error only when fsys's root cannot be read.
 func Scan(fsys fs.FS) (*Project, error) {
+	return ScanWith(fsys, ScanOptions{})
+}
+
+// ScanWith walks fsys like Scan, and additionally uses opts.DataTables (when non-nil) to collect localization text keys from columns tagged `,textkey` in matched YAML data tables.
+func ScanWith(fsys fs.FS, opts ScanOptions) (*Project, error) {
 	p := &Project{
 		fsys:       fsys,
+		dataTables: opts.DataTables,
 		exists:     make(map[string]bool),
 		dirs:       make(map[string]bool),
 		files:      make(map[string]*File),
@@ -680,7 +697,7 @@ func (p *Project) prefabRefs(f *File, doc *yaml.Node) {
 	}
 }
 
-// readDataTableYAML inspects a pending YAML file as a data table (either a canonical version/rows document or a mapping holding sequences of row mappings) and records any project file path references found in row cells. It returns true when the file is recorded as KindDataTable.
+// readDataTableYAML inspects a pending YAML file as a data table (either a canonical version/rows document or a mapping holding sequences of row mappings) and records any project file path references found in row cells as well as `textkey` column occurrences when ScanOptions.DataTables matches name. It returns true when the file is recorded as KindDataTable.
 func (p *Project) readDataTableYAML(name string) bool {
 	data, err := fs.ReadFile(p.fsys, name)
 	if err != nil {
@@ -707,12 +724,73 @@ func (p *Project) readDataTableYAML(name string) bool {
 			}
 		}
 	}
-	if len(found) == 0 {
+	var foundTextKeys []TextKeyRef
+	if rt := p.matchDataTableRowType(f); rt != nil && len(rt.TextKeyColumns()) > 0 {
+		p.collectDataTableTextKeys(f, doc, rt, &foundTextKeys)
+	}
+	if len(found) == 0 && len(foundTextKeys) == 0 {
 		return false
 	}
 	p.add(f)
 	p.Refs = append(p.Refs, found...)
+	p.TextKeys = append(p.TextKeys, foundTextKeys...)
 	return true
+}
+
+func (p *Project) matchDataTableRowType(f *File) *datatable.RowType {
+	if p.dataTables == nil {
+		return nil
+	}
+	if rt := p.dataTables.Match(f.Path); rt != nil {
+		return rt
+	}
+	if f.Root != "." {
+		rel := strings.TrimPrefix(f.Path, rootPrefix(f.Root))
+		if rel != f.Path {
+			return p.dataTables.Match(rel)
+		}
+	}
+	return nil
+}
+
+func (p *Project) collectDataTableTextKeys(f *File, doc *yaml.Node, rt *datatable.RowType, out *[]TextKeyRef) {
+	ver := field(doc, "version")
+	if ver == nil || ver.Kind != yaml.ScalarNode || ver.Value != strconv.Itoa(datatable.FormatVersion) {
+		return
+	}
+	rows := field(doc, "rows")
+	if rows == nil || rows.Kind != yaml.SequenceNode {
+		return
+	}
+	for _, row := range items(rows) {
+		if row == nil || row.Kind != yaml.MappingNode {
+			continue
+		}
+		for _, cell := range pairs(row) {
+			spec, ok := rt.Column(cell[0].Value)
+			if !ok || !spec.TextKey {
+				continue
+			}
+			val := cell[1]
+			if val == nil {
+				continue
+			}
+			if spec.Kind == datatable.KindList {
+				if val.Kind != yaml.SequenceNode {
+					continue
+				}
+				for _, elem := range val.Content {
+					if r, ok := buildTextKeyRef(f, elem, FieldDataTableTextKey, ""); ok {
+						*out = append(*out, r)
+					}
+				}
+				continue
+			}
+			if r, ok := buildTextKeyRef(f, val, FieldDataTableTextKey, ""); ok {
+				*out = append(*out, r)
+			}
+		}
+	}
 }
 
 // readModManifest records the entry script named by a mod.yaml manifest so Project.IsAsset never classifies it as a tileset asset.
@@ -1052,8 +1130,17 @@ func (p *Project) stringTableKeys(f *File, doc *yaml.Node) {
 
 // textKeyRef records a localization key scalar occurrence in f.
 func (p *Project) textKeyRef(f *File, n *yaml.Node, what, nodeID string) *TextKeyRef {
-	if n == nil || n.Kind != yaml.ScalarNode || n.Value == "" || (n.Tag != "" && n.Tag != "!!str") {
+	r, ok := buildTextKeyRef(f, n, what, nodeID)
+	if !ok {
 		return nil
+	}
+	p.TextKeys = append(p.TextKeys, r)
+	return &p.TextKeys[len(p.TextKeys)-1]
+}
+
+func buildTextKeyRef(f *File, n *yaml.Node, what, nodeID string) (TextKeyRef, bool) {
+	if n == nil || n.Kind != yaml.ScalarNode || n.Value == "" || (n.Tag != "" && n.Tag != "!!str") {
+		return TextKeyRef{}, false
 	}
 	r := TextKeyRef{File: f.Path, Line: n.Line, Column: n.Column, Field: what, Key: n.Value, NodeID: nodeID}
 	if s, err := yamlSpan(f.data, f.starts, n); err == nil {
@@ -1061,8 +1148,7 @@ func (p *Project) textKeyRef(f *File, n *yaml.Node, what, nodeID string) *TextKe
 	} else {
 		r.span = span{start: -1}
 	}
-	p.TextKeys = append(p.TextKeys, r)
-	return &p.TextKeys[len(p.TextKeys)-1]
+	return r, true
 }
 
 // TextKeyUsages returns every occurrence of key in the scanned project across screen files and string tables, in file and line order.

@@ -22,6 +22,7 @@ import (
 	"github.com/nsgo-dev/game/pkg/sceneformat"
 	"github.com/nsgo-dev/game/pkg/tooling/assetcheck"
 	"github.com/nsgo-dev/game/pkg/tooling/library"
+	"github.com/nsgo-dev/game/pkg/tooling/refs"
 	"github.com/nsgo-dev/nsgo"
 	"github.com/nsgo-dev/nsgo/core"
 )
@@ -33,7 +34,7 @@ const Usage = "[project-dir | game.yaml | scene.yaml] [clip.animation.yaml [obje
 type Options struct {
 	// Components are the component types the scenes' objects may set, which the editor checks every component and field against and lists in the inspector, together with the built-in 2D and 3D physics components (sceneformat.RegisterPhysicsComponents) the registry does not register itself; nil leaves components free-form.
 	Components *sceneformat.ComponentRegistry
-	// DataTables binds YAML file patterns to the Go row types used by the table grid and -check.
+	// DataTables binds YAML file patterns to the Go row types used by the table grid, -check, and -rename-text-key.
 	DataTables *datatable.Registry
 	// Plugins are the editor plugins built into the command, which a project turns on under editor.plugins in its game.yaml.
 	Plugins []editor.Plugin
@@ -45,7 +46,7 @@ type Options struct {
 	WindowWidth, WindowHeight core.Points
 	// RequirePlugins makes Run refuse a project with any editor plugin problem reported by editor.Editor.PluginProblems (missing plugins, API mismatches, or unsatisfied engine constraints), for a command that should not edit the project's scenes without them.
 	RequirePlugins bool
-	// Stdout is where -schema and -check write their standard output; nil uses os.Stdout.
+	// Stdout is where -schema, -check, and -rename-text-key write their standard output; nil uses os.Stdout.
 	Stdout io.Writer
 }
 
@@ -327,25 +328,78 @@ func checkDir(dir string, opts Options, stdout, stderr io.Writer) error {
 	return nil
 }
 
+// renameTextKeyDir plans and optionally applies a localization text-key rename across screens, YAML string tables, and registered data table `textkey` columns under dir.
+func renameTextKeyDir(dir, from, to string, dryRun bool, opts Options, stdout io.Writer) error {
+	info, err := os.Stat(dir)
+	if err != nil {
+		return err
+	}
+	if !info.IsDir() {
+		return fmt.Errorf("%s is not a directory", dir)
+	}
+	plan, err := refs.PlanRenameTextKeyWith(os.DirFS(dir), from, to, refs.ScanOptions{DataTables: opts.DataTables})
+	if err != nil {
+		return err
+	}
+	wd, wdErr := os.Getwd()
+	name := func(p string) string {
+		n := filepath.Join(dir, filepath.FromSlash(p))
+		if abs, err := filepath.Abs(n); err == nil && wdErr == nil {
+			if rel, err := filepath.Rel(wd, abs); err == nil && !filepath.IsAbs(dir) {
+				return rel
+			}
+		}
+		return n
+	}
+	for _, r := range plan.UpdatedTextKeys {
+		fmt.Fprintf(stdout, "%s:%d: update %s %q\n", name(r.File), r.Line, r.Field, r.Key)
+	}
+	for _, wr := range plan.Writes {
+		fmt.Fprintf(stdout, "write %s\n", name(wr.Path))
+	}
+	if dryRun {
+		return nil
+	}
+	return plan.Apply(dir)
+}
+
 // errUsage marks an error in an editor command's command line.
 var errUsage = errors.New("usage")
 
-// Run is an editor command run with args, its command line after the program's name: it parses the -library, -schema and -check flags and the arguments Usage gives. With -schema it writes the project's scene JSON Schema (using opts.Components after adding built-in physics and skeletal components) to opts.Stdout (or os.Stdout) and returns without opening a window. With -check dir it checks the scenes and assets under dir with assetcheck.CheckWith using opts.Components (after adding built-in physics and skeletal components) and checks tables matching opts.DataTables, printing problems to stderr and the summary to opts.Stdout (or os.Stdout) without opening a window. Otherwise it builds the editor with New, opens the arguments with Open, or the project in the working directory without any, refuses a project listing plugins the editor lacks when opts.RequirePlugins is set, and shows the editor with launch, or when launch is nil as Show does, in a window of opts.WindowWidth by opts.WindowHeight. Usage and flag errors are reported on stderr and wrap a usage error that Main exits 2 for.
+// Run is an editor command run with args, its command line after the program's name: it parses the -library, -schema, -check, -rename-text-key, and -dry-run flags and the arguments Usage gives. With -schema it writes the project's scene JSON Schema (using opts.Components after adding built-in physics and skeletal components) to opts.Stdout (or os.Stdout) and returns without opening a window. With -check dir it checks the scenes and assets under dir with assetcheck.CheckWith using opts.Components (after adding built-in physics and skeletal components) and checks tables matching opts.DataTables, printing problems to stderr and the summary to opts.Stdout (or os.Stdout) without opening a window. With -rename-text-key dir [-dry-run] from to it plans renaming a localization text key across screens, YAML string tables, and `textkey` columns of tables matching opts.DataTables, printing the plan to opts.Stdout (or os.Stdout) and applying it unless -dry-run is set, without opening a window. Otherwise it builds the editor with New, opens the arguments with Open, or the project in the working directory without any, refuses a project listing plugins the editor lacks when opts.RequirePlugins is set, and shows the editor with launch, or when launch is nil as Show does, in a window of opts.WindowWidth by opts.WindowHeight. Usage and flag errors are reported on stderr and wrap a usage error that Main exits 2 for.
 func Run(args []string, opts Options, stderr io.Writer, launch func(*editor.Editor)) error {
 	fs := flag.NewFlagSet("editor", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	fs.Usage = func() {
-		fmt.Fprintf(stderr, "usage: editor [-library index] [-schema] [-check dir] %s\n", Usage)
+		fmt.Fprintf(stderr, "usage: editor [-library index] [-schema] [-check dir] [-rename-text-key dir [-dry-run] from to] %s\n", Usage)
 		fs.PrintDefaults()
 	}
 	lib := fs.String("library", opts.Library, "show the library panel, which installs packs into the open project, for this library index: an https URL such as "+library.DefaultIndex+", an index file, or a directory holding index.yaml")
 	schemaFlag := fs.Bool("schema", false, "write the project's scene JSON Schema to stdout and exit without opening a window")
 	checkPath := fs.String("check", "", "check assets under `dir` with the project's component and data table registries and exit without opening a window")
+	renameTextKeyPath := fs.String("rename-text-key", "", "rename a localization text key under `dir` across screens, string tables, and registered data tables and exit without opening a window")
+	dryRunFlag := fs.Bool("dry-run", false, "print what -rename-text-key would change without changing anything")
 	if err := fs.Parse(args); err != nil {
 		return fmt.Errorf("%w: %w", errUsage, err)
 	}
-	if *schemaFlag && *checkPath != "" {
-		err := errors.New("-schema and -check cannot be used together")
+	modeCount := 0
+	if *schemaFlag {
+		modeCount++
+	}
+	if *checkPath != "" {
+		modeCount++
+	}
+	if *renameTextKeyPath != "" {
+		modeCount++
+	}
+	if modeCount > 1 {
+		err := errors.New("-schema, -check, and -rename-text-key cannot be used together")
+		fmt.Fprintf(stderr, "editor: %v\n", err)
+		fs.Usage()
+		return fmt.Errorf("%w: %w", errUsage, err)
+	}
+	if *dryRunFlag && *renameTextKeyPath == "" {
+		err := errors.New("-dry-run requires -rename-text-key")
 		fmt.Fprintf(stderr, "editor: %v\n", err)
 		fs.Usage()
 		return fmt.Errorf("%w: %w", errUsage, err)
@@ -375,6 +429,19 @@ func Run(args []string, opts Options, stderr io.Writer, launch func(*editor.Edit
 			out = os.Stdout
 		}
 		return checkDir(*checkPath, opts, out, stderr)
+	}
+	if *renameTextKeyPath != "" {
+		if fs.NArg() != 2 {
+			err := fmt.Errorf("-rename-text-key expects the old text key and new text key, got %d arguments", fs.NArg())
+			fmt.Fprintf(stderr, "editor: %v\n", err)
+			fs.Usage()
+			return fmt.Errorf("%w: %w", errUsage, err)
+		}
+		out := opts.Stdout
+		if out == nil {
+			out = os.Stdout
+		}
+		return renameTextKeyDir(*renameTextKeyPath, fs.Arg(0), fs.Arg(1), *dryRunFlag, opts, out)
 	}
 	if fs.NArg() > 3 {
 		err := fmt.Errorf("expected at most a project or scene file, a clip file and an object ID, got %d arguments", fs.NArg())

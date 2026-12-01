@@ -607,6 +607,12 @@ func PlanIndex(fsys fs.FS, opts IndexOptions) (*Plan, error) {
 // PlanRenameTextKey plans renaming a localization key across every *.screen.yaml file and YAML localization string table in fsys.
 // It rewrites each occurrence in place, preserving comments and formatting, and refuses empty keys, no-op renames, unknown keys, or a target key that already exists in a string table holding from.
 func PlanRenameTextKey(fsys fs.FS, from, to string) (*Plan, error) {
+	return PlanRenameTextKeyWith(fsys, from, to, ScanOptions{})
+}
+
+// PlanRenameTextKeyWith plans renaming a localization key across every *.screen.yaml file, YAML localization string table, and (when opts.DataTables is non-nil) registered data table `textkey` column in fsys.
+// It rewrites each occurrence in place, preserving comments and formatting, and refuses empty keys, no-op renames, unknown keys, or a target key that already exists in a string table holding from.
+func PlanRenameTextKeyWith(fsys fs.FS, from, to string, opts ScanOptions) (*Plan, error) {
 	if from == "" || strings.TrimSpace(from) != from {
 		return nil, fmt.Errorf("refs: text key %q must be non-empty without surrounding spaces", from)
 	}
@@ -616,7 +622,7 @@ func PlanRenameTextKey(fsys fs.FS, from, to string) (*Plan, error) {
 	if from == to {
 		return nil, fmt.Errorf("refs: text key is already %q", to)
 	}
-	p, err := Scan(fsys)
+	p, err := ScanWith(fsys, opts)
 	if err != nil {
 		return nil, err
 	}
@@ -625,6 +631,9 @@ func PlanRenameTextKey(fsys fs.FS, from, to string) (*Plan, error) {
 	}
 	usages := p.TextKeyUsages(from)
 	if len(usages) == 0 {
+		if opts.DataTables != nil {
+			return nil, fmt.Errorf("refs: no text key %q found in screens, localization tables, or data tables", from)
+		}
 		return nil, fmt.Errorf("refs: no text key %q found in screens or localization tables", from)
 	}
 	// Refuse colliding with an existing key in any string table where from is defined.

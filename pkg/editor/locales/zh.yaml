@@ -1760,6 +1760,7 @@ strings:
   datatable.addRefPlaceholder: 添加…
   datatable.addRow: 添加行
   datatable.addRowTooltip: 向数据表添加新行
+  datatable.addTextKeyLabel: 添加 {col} 文本键
   datatable.cellLabel: 第 {row} 行 {col}
   datatable.clearFilter: 清除筛选
   datatable.clearFilterLabel: 清除行筛选
@@ -1778,9 +1779,12 @@ strings:
   datatable.jumpToRef: 跳转到 {table}（{key}）
   datatable.loading: 正在加载数据表…
   datatable.missingRefOption: '{key}（缺失）'
+  datatable.missingTextKey: （缺失）
   datatable.moveRowDown: 下移第 {row} 行
   datatable.moveRowUp: 上移第 {row} 行
   datatable.pickRefPlaceholder: 选择 {table}…
+  datatable.pickTextKeyLabel: 补全 {col} 文本键
+  datatable.pickTextKeyPlaceholder: 文本键…
   datatable.renameRefsAction: 更新引用
   datatable.renameRefsBanner: 已将“{old}”重命名为“{new}”。是否更新 {files} 张表中的 {count} 处引用？
   datatable.saveTable: 保存数据表

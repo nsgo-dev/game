@@ -98,6 +98,7 @@ type fieldBinding struct {
 	name        string
 	typ         reflect.Type
 	ref         string
+	textKey     bool
 	exprVars    map[string]expr.Kind
 	constraints jsonschema.Tag
 	// pos identifies the struct field, so two keys that resolve to the same field can be detected.
@@ -108,10 +109,11 @@ type structPlan struct {
 	exact map[string]fieldBinding
 	lower map[string]fieldBinding
 	// fields lists each column once, in struct declaration order, under the name MarshalYAML writes.
-	fields []fieldBinding
-	n      int
-	key    *fieldBinding
-	refs   []fieldBinding
+	fields   []fieldBinding
+	n        int
+	key      *fieldBinding
+	refs     []fieldBinding
+	textKeys []fieldBinding
 	// shadowed names the first column claimed by more than one field; CSV and JSON keep the first field, YAML refuses the type because the other field could never be saved or loaded.
 	shadowed string
 }
@@ -149,8 +151,8 @@ func collectFields(t reflect.Type, prefix []int, plan *structPlan) error {
 			return fmt.Errorf("datatable: %v field %s: %w", t, f.Name, err)
 		}
 		if skip {
-			if options.key || options.ref != "" || options.isExpr || len(options.exprVars) > 0 {
-				return fmt.Errorf("datatable: %v field %s: an ignored column cannot declare a key, reference, or expression options", t, f.Name)
+			if options.key || options.ref != "" || options.textKey || options.isExpr || len(options.exprVars) > 0 {
+				return fmt.Errorf("datatable: %v field %s: an ignored column cannot declare a key, reference, textkey, or expression options", t, f.Name)
 			}
 			continue
 		}
@@ -163,14 +165,15 @@ func collectFields(t reflect.Type, prefix []int, plan *structPlan) error {
 			name:        colName,
 			typ:         f.Type,
 			ref:         options.ref,
+			textKey:     options.textKey,
 			exprVars:    options.exprVars,
 			constraints: constraints,
 			pos:         plan.n,
 		}
 		plan.n++
 		_, exists := plan.exact[colName]
-		if exists && (options.key || options.ref != "") {
-			return fmt.Errorf("datatable: %v key or reference column %q is hidden by an earlier column", t, colName)
+		if exists && (options.key || options.ref != "" || options.textKey) {
+			return fmt.Errorf("datatable: %v key, reference, or textkey column %q is hidden by an earlier column", t, colName)
 		}
 		if options.key {
 			if plan.key != nil {
@@ -180,6 +183,9 @@ func collectFields(t reflect.Type, prefix []int, plan *structPlan) error {
 		}
 		if options.ref != "" {
 			plan.refs = append(plan.refs, fb)
+		}
+		if options.textKey {
+			plan.textKeys = append(plan.textKeys, fb)
 		}
 		if !exists {
 			plan.exact[colName] = fb

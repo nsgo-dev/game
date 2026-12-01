@@ -1,0 +1,170 @@
+package refs_test
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"testing/fstest"
+
+	"github.com/nsgo-dev/game/pkg/datatable"
+	"github.com/nsgo-dev/game/pkg/tooling/refs"
+)
+
+func TestScanAndPlanRenameTextKeyWithDataTables(t *testing.T) {
+	type itemRow struct {
+		ID    string   `table:"id,key"`
+		Name  string   `table:"name,textkey"`
+		Desc  string   `table:"desc,textkey"`
+		Tags  []string `table:"tags,textkey"`
+		Notes string   `table:"notes"`
+	}
+	type shopOfferRow struct {
+		ID     string   `table:"id,key"`
+		Label  string   `table:"label,textkey"`
+		Badges []string `table:"badges,textkey"`
+	}
+
+	reg := datatable.NewRegistry()
+	if err := datatable.RegisterRowType[itemRow](reg, "data/items.yaml"); err != nil {
+		t.Fatal(err)
+	}
+	if err := datatable.RegisterRowType[shopOfferRow](reg, "data/shop.yaml"); err != nil {
+		t.Fatal(err)
+	}
+
+	dir := t.TempDir()
+	files := map[string]string{
+		"game.yaml": "version: 1\nname: Shop\nid: dev.nsgo.shop\nappVersion: 0.1.0\nwindow:\n  width: 640\n  height: 360\n",
+		"screens/hud.screen.yaml": `version: 1
+name: hud
+designWidth: 640
+designHeight: 360
+nodes:
+  - id: item_label
+    type: label
+    textKey: item.potion.small
+`,
+		"locales/en.yaml": `# English strings
+version: 1
+locale: en
+strings:
+  item.potion.small: Small Potion
+  item.potion.desc: Restores 25 HP.
+`,
+		"locales/ja.yaml": `version: 1
+locale: ja
+strings:
+  item.potion.small: 小ポーション
+  item.potion.desc: HPを25回復する。
+`,
+		"data/items.yaml": `# Item catalog
+version: 1
+rows:
+  - id: potion
+    name: item.potion.small # displayed in inventory
+    desc: item.potion.desc
+    tags: [item.potion.small, item.potion.desc]
+    notes: item.potion.small
+`,
+		"data/shop.yaml": `version: 1
+rows:
+  - id: starter_pack
+    label: "item.potion.small"
+    badges:
+      - item.potion.desc
+      - item.potion.small
+`,
+	}
+	for rel, content := range files {
+		full := filepath.Join(dir, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(full, []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	proj, err := refs.ScanWith(os.DirFS(dir), refs.ScanOptions{DataTables: reg})
+	if err != nil {
+		t.Fatalf("ScanWith: %v", err)
+	}
+	usages := proj.TextKeyUsages("item.potion.small")
+	// Expected: 2 in data/items.yaml (name + tags[0], NOT notes), 2 in data/shop.yaml (label + badges[1]),
+	// 1 in locales/en.yaml, 1 in locales/ja.yaml, 1 in screens/hud.screen.yaml = 7 total.
+	if len(usages) != 7 {
+		t.Fatalf("TextKeyUsages = %d (%+v), want 7", len(usages), usages)
+	}
+
+	plan, err := refs.PlanRenameTextKeyWith(os.DirFS(dir), "item.potion.small", "item.potion.minor", refs.ScanOptions{DataTables: reg})
+	if err != nil {
+		t.Fatalf("PlanRenameTextKeyWith: %v", err)
+	}
+	if len(plan.UpdatedTextKeys) != 7 {
+		t.Fatalf("UpdatedTextKeys = %d (%+v), want 7", len(plan.UpdatedTextKeys), plan.UpdatedTextKeys)
+	}
+	if len(plan.Writes) != 5 {
+		t.Fatalf("Writes = %d, want 5 (2 tables, 2 locales, 1 screen)", len(plan.Writes))
+	}
+	if err := plan.Apply(dir); err != nil {
+		t.Fatalf("Apply: %v", err)
+	}
+
+	// Verify data/items.yaml: name and tags[0] updated, comment preserved, non-textkey notes untouched!
+	itemsAfter, err := os.ReadFile(filepath.Join(dir, "data", "items.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantItems := `# Item catalog
+version: 1
+rows:
+  - id: potion
+    name: item.potion.minor # displayed in inventory
+    desc: item.potion.desc
+    tags: [item.potion.minor, item.potion.desc]
+    notes: item.potion.small
+`
+	if string(itemsAfter) != wantItems {
+		t.Fatalf("data/items.yaml after rename:\n%s\nwant:\n%s", itemsAfter, wantItems)
+	}
+
+	// Verify data/shop.yaml: double-quoted scalar preserves quoting, block list element rewritten.
+	shopAfter, err := os.ReadFile(filepath.Join(dir, "data", "shop.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantShop := `version: 1
+rows:
+  - id: starter_pack
+    label: "item.potion.minor"
+    badges:
+      - item.potion.desc
+      - item.potion.minor
+`
+	if string(shopAfter) != wantShop {
+		t.Fatalf("data/shop.yaml after rename:\n%s\nwant:\n%s", shopAfter, wantShop)
+	}
+
+	// Verify screen and locales were rewritten in the same plan.
+	screenAfter, _ := os.ReadFile(filepath.Join(dir, "screens", "hud.screen.yaml"))
+	if !strings.Contains(string(screenAfter), "textKey: item.potion.minor") {
+		t.Fatalf("screen not rewritten:\n%s", screenAfter)
+	}
+	enAfter, _ := os.ReadFile(filepath.Join(dir, "locales", "en.yaml"))
+	if !strings.Contains(string(enAfter), "item.potion.minor: Small Potion") {
+		t.Fatalf("en.yaml not rewritten:\n%s", enAfter)
+	}
+	jaAfter, _ := os.ReadFile(filepath.Join(dir, "locales", "ja.yaml"))
+	if !strings.Contains(string(jaAfter), "item.potion.minor: 小ポーション") {
+		t.Fatalf("ja.yaml not rewritten:\n%s", jaAfter)
+	}
+
+	// Verify collision and unknown key errors with DataTables supplied.
+	if _, err := refs.PlanRenameTextKeyWith(os.DirFS(dir), "item.potion.minor", "item.potion.desc", refs.ScanOptions{DataTables: reg}); err == nil || !strings.Contains(err.Error(), "already exists") {
+		t.Fatalf("collision error = %v, want already exists", err)
+	}
+	if _, err := refs.PlanRenameTextKeyWith(fstest.MapFS{}, "no.such.key", "new.key", refs.ScanOptions{DataTables: reg}); err == nil || !strings.Contains(err.Error(), "data tables") {
+		t.Fatalf("missing key error = %v, want mention of data tables", err)
+	}
+}

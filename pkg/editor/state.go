@@ -723,9 +723,10 @@ type Editor struct {
 	cutscene cutsceneEditorState
 
 	// The data table editor: the open table state, active agent review, and registered Go row types per file pattern.
-	table       *dataTableState
-	tableReview *dataTableReviewState
-	tableTypes  *datatable.Registry
+	table             *dataTableState
+	tableReview       *dataTableReviewState
+	tableTypes        *datatable.Registry
+	tableTextKeyCache *dataTableTextKeyCache
 
 	// The tileset editor: the open *.tileset.yaml document, selected terrain/tile, collision/animation/data state, and viewport tile animation loop.
 	tileset              *tilesetEditorState

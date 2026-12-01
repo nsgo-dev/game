@@ -68,6 +68,25 @@ type Skill struct {
 
 `LoadYAML`, `LoadCSV`, `LoadJSON` and `Registry.CheckFS` parse and type-check every expression cell at load time and report syntax, unknown-variable, type or cost-limit errors with file, line and column (`*loaderr.Error` wrapping `*datatable.CellError` and `*expr.ParseError`). `MarshalYAML` and `SaveYAML` write each expression's source string back (or `null` when nil) so tables round-trip deterministically.
 
+## Localized text key columns
+
+Store localization keys instead of inline display text by tagging `string` or `[]string` fields with `,textkey`:
+
+```go
+type Item struct {
+	ID   string   `table:"id,key"`
+	Name string   `table:"name,textkey" schema:"required"`
+	Desc string   `table:"desc,textkey"`
+	Tags []string `table:"tags,textkey"`
+}
+```
+
+- `textkey` is only valid on `string` and `[]string` fields (any other type, repeated `textkey`, or ignored `-` field is refused when building a `RowType` or loading the table). `RowType.Columns()` reports `ColumnSpec.TextKey` and `RowType.TextKeyColumns()` lists them in declaration order.
+- An empty `textkey` cell (omitted, `""`, or empty list) is allowed unless `schema:"required"` (and `minLength=1` / `minItems=1` as needed) says otherwise.
+- `Registry.CheckFS` (run by `go tool game check` through the project's editor command) checks every non-empty `textkey` cell against every YAML localization string table in the same project (`strings` and `plurals`), reporting every missing key per locale with file, line, column, and the same wording as the screen check (`row N (locale "ja"): name "item.potion.small" is missing from locale "ja"`).
+- `go tool game mv -text-key [-dry-run] <old> <new>` delegates to the project's editor command (`-rename-text-key`) and uses `refs.PlanRenameTextKeyWith` with `opts.DataTables`, so a single rename plan updates screens, YAML string tables, and matching `textkey` cells in data tables in place while leaving comments and non-`textkey` columns untouched.
+- In the editor's Data Table panel, `textkey` columns show the resolved string for the editor's current locale next to the key and offer existing project keys as completions. See [l10n](l10n.md#data-table-text-key-columns) for the full localization workflow.
+
 ## What a YAML table refuses
 
 A YAML table is strict, so a typo is an error at load time rather than a silently missing value:
@@ -109,9 +128,9 @@ Tools and editors that work on YAML data tables without importing every game's G
 
 - Each `Row` stores an ordered slice of `Cell{Key, Value}` entries so per-row key order is preserved, `Columns()` returns the union of row keys in first-appearance order, and `ColumnKind(col)` infers `KindString`, `KindNumber`, `KindBool`, `KindDuration`, or `KindList`.
 - `Marshal` and `Save` return the exact input bytes when no edits were made, patch only the edited line when a single scalar or inline-list cell changes, and encode deterministically from the preserved YAML AST after structural edits (`AddRow`, `DeleteRow`, `MoveRow`).
-- `RowTypeFor[T]()` and `Registry` (`RegisterRowType[T](reg, pattern)` or `RegisterNamedRowType[T](reg, name, pattern)`) validate untyped cells, rows, and documents against Go struct types with `LoadYAML`'s exact rules (`ValidateCell`, `ValidateRow`, `ValidateDocument`, `ParseCellText`), reporting `encoding.TextUnmarshaler` columns as `KindString`, exposing primary-key and reference metadata (`ColumnSpec.Key`, `ColumnSpec.Ref`, `RowType.KeyColumn`, `RowType.RefColumns`), and refusing unknown fields, duplicate fields, duplicate primary keys, type-conversion failures, and `schema` tag constraint violations (`datatable.ErrConstraint`) with `*datatable.CellError`.
+- `RowTypeFor[T]()` and `Registry` (`RegisterRowType[T](reg, pattern)` or `RegisterNamedRowType[T](reg, name, pattern)`) validate untyped cells, rows, and documents against Go struct types with `LoadYAML`'s exact rules (`ValidateCell`, `ValidateRow`, `ValidateDocument`, `ParseCellText`), reporting `encoding.TextUnmarshaler` columns as `KindString`, exposing primary-key, reference, and localization metadata (`ColumnSpec.Key`, `ColumnSpec.Ref`, `ColumnSpec.TextKey`, `RowType.KeyColumn`, `RowType.RefColumns`, `RowType.TextKeyColumns`), and refusing unknown fields, duplicate fields, duplicate primary keys, type-conversion failures, and `schema` tag constraint violations (`datatable.ErrConstraint`) with `*datatable.CellError`.
 
-The registry can also check files directly. `reg.CheckFS(os.DirFS(projectDir))` reads the `.yaml` and `.yml` files matched by the registered patterns, validates each file's rows and primary keys, and then checks every `ref=<table>` column (scalar and slice) across the matched tables using each entry's registered logical table name (from `RegisterNamedRowType` / `RegisterNamed`) or the matched file's basename without `.yaml`/`.yml` (`Registry.TableName`), returning the first problem per file in filesystem walk order. Each problem carries the file path relative to the supplied directory, the 1-based line and column when known, and a message. Pass the registry to [the project editor command](editor.md) through `editorcmd.Options.DataTables` to run the same checks with `game check`.
+The registry can also check files directly. `reg.CheckFS(os.DirFS(projectDir))` reads the `.yaml` and `.yml` files matched by the registered patterns, validates each file's rows and primary keys, checks every `ref=<table>` column (scalar and slice) across the matched tables using each entry's registered logical table name (from `RegisterNamedRowType` / `RegisterNamed`) or the matched file's basename without `.yaml`/`.yml` (`Registry.TableName`), and checks every non-empty `textkey` column cell against every YAML localization string table locale in the same project. Each problem carries the file path relative to the supplied directory, the 1-based line and column when known, and a message. Pass the registry to [the project editor command](editor.md) through `editorcmd.Options.DataTables` to run the same checks with `game check` and include data table `textkey` columns in `game mv -text-key`.
 
 ## Hot reload
 
