@@ -491,16 +491,57 @@ menuScreen, err := gameui.BuildScreen(resolved, gameui.ScreenBuildOptions{
 
 In the editor's HUD Layout view, instanced nodes appear read-only with a lock indicator while their per-use overrides stay editable and update all four device frames live without modifying the shared fragment file: [before editing overrides](../screenshots/screen-fragments/before.png), [after editing overrides](../screenshots/screen-fragments/after.png).
 
+### Named node states
+
+Any canvas node in `*.screen.yaml` can declare named `states` sets. Each set defines a required `default` value, an optional `transition` clip name declared under top-level `animations`, and `values` mapping each state name to per-node overrides keyed by node ID within that node's subtree (including the declaring node itself):
+
+```yaml
+- id: mail_row
+  type: hbox
+  states:
+    read:
+      default: unread
+      transition: mail_read
+      values:
+        unread: {}
+        read:
+          dot: {visible: false}
+          title: {textColor: "#8a8a8a"}
+    reward:
+      default: unclaimed
+      values:
+        unclaimed:
+          claimed_tag: {visible: false}
+        claimed:
+          claim_button: {visible: false}
+          claimed_tag: {visible: true}
+```
+
+Overridable fields are bounded to `visible`, `textKey`, `textColor`, `background`, `sprite`, `spriteFrame`, `offset`, `width`, and `height`; unknown fields, targets outside the declaring node's subtree, unsupported fields for the target node type, and two different state sets overriding the same field on one node are refused at load. Distinct state sets combine independently, and `visible` overrides never unhide a node filtered out by `SetDeviceClass`.
+
+Switch states at runtime with `BuiltScreen.SetState(nodeID, set, value)` and query the active value with `BuiltScreen.State(nodeID, set)`. When a state set names a `transition` clip registered on the screen and the value changes, `SetState` plays that clip via `Play`; otherwise the switch is immediate, reverting any field omitted by the new value back to its base node definition:
+
+```go
+if err := screen.SetState("mail_row", "read", "read"); err != nil {
+	// handle unknown node, state set, or value
+}
+if screen.State("mail_row", "read") == "read" {
+	_ = screen.SetState("mail_row", "reward", "claimed")
+}
+```
+
+The editor's HUD & Menu Layout view shows a state picker bar whenever the active screen declares `states`, letting you preview each combination across all four reference device frames. Mail row captured in `read=unread` / `reward=unclaimed` and `read=read` / `reward=claimed`: [before](../screenshots/screen-states/before.png), [after](../screenshots/screen-states/after.png).
+
 ### Validation (`game check`) and safe refactoring (`tooling/refs`, `game mv`)
 
-`game check` (and `gameui.CheckScreen`) checks every `*.screen.yaml` file in a project and reports the file, line, and node for:
+`game check` (and `gameui.CheckScreen`) checks every `*.screen.yaml` file in a project—in its default state and in every non-default named node state—and reports the file, line, and node for:
 
 - touch areas under `44 pt` on phones and tablets;
-- localized text that overflows its box in any project locale at the reference sizes—landscape `Phone 19.5:9 (notch)`, `Tablet 4:3`, `Desktop 16:9`, `Ultrawide 21:9` (`ReferenceDevicesFor`) and portrait `Phone 9:19.5 (portrait)`, `Phone 9:19.5 (mobile browser)` (`PortraitReferenceDevicesFor`)—accounting for full-width CJK glyphs;
+- localized text that overflows its box in any project locale at the reference sizes—landscape `Phone 19.5:9 (notch)`, `Tablet 4:3`, `Desktop 16:9`, `Ultrawide 21:9` (`ReferenceDevicesFor`) and portrait `Phone 9:19.5 (portrait)`, `Phone 9:19.5 (mobile browser)` (`PortraitReferenceDevicesFor`)—accounting for full-width CJK glyphs, including overflows that appear only in a non-default state;
 - visible nodes whose laid-out bounds extend outside a device viewport's safe area (`IssueOutsideSafeArea`, reported per device, skipping full-bleed `anchor: fill` backdrops with `safeArea: false` and pass-through grouping containers); set `orientation: landscape` on landscape-only screens (or `orientation: portrait` on portrait-only screens, or override with `ScreenCheckOptions.Orientation`) to narrow which orientations are checked;
-- a `textKey`, `placeholderKey`, `titleKey`, `messageKey`, or `prompt.label` missing from any project locale string table;
+- a `textKey`, `placeholderKey`, `titleKey`, `messageKey`, or `prompt.label` missing from any project locale string table (including `textKey` state overrides);
 - text under `4.5:1` WCAG contrast against its fill (or against its outline color when `outline` and `outlineColor` are set on the node or inherited from `Theme.TextEffects`);
-- missing `sprite` images or atlas frames;
+- missing `sprite` images or atlas frames (including `sprite` and `spriteFrame` state overrides);
 - `image` nodes with `scale: nine_slice` whose atlas frame has no entry in `meta.slices` (or whose plain PNG lacks a valid `image.nineSlice` sidecar);
 - actions on `prompt` or `action_bar` nodes missing from `input.actions` in the project's `game.yaml`;
 - missing `under`, `progress`, or `over` images on `image_progress` nodes;
@@ -508,7 +549,7 @@ In the editor's HUD Layout view, instanced nodes appear read-only with a lock in
 - fragment `screen:` cycles, missing fragment files, `overrides:` targeting unknown node IDs, or override fields unsupported by the target node's type;
 - generated screen binding Go files (`game generate screen`) whose `*.screen.yaml` source is missing or has changed since generation.
 
-`tooling/refs` and `game mv` follow `screen:` fragment paths, `animations` clip paths, `sprite` paths, `image_progress` layer paths, and localization keys (`textKey`, `placeholderKey`, `titleKey`, `messageKey`, and `prompt.label`) in `*.screen.yaml` files—including inside `overrides:`. `game mv screens/parts/big_button.screen.yaml screens/ui/big_button.screen.yaml` rewrites `screen:` references in place, `game mv anims/reward_in.animation.yaml anims/ui/reward_in.animation.yaml` rewrites `animations:` in place, `game mv art/heart.png art/ui/heart.png` rewrites `sprite:` in place, and `game mv -text-key hud.hint.lever hud.tip.lever` renames a localization key across both `*.screen.yaml` files (including fragment overrides) and YAML string tables.
+`tooling/refs` and `game mv` follow `screen:` fragment paths, `animations` clip paths, `sprite` paths (including state overrides), `image_progress` layer paths, and localization keys (`textKey` including state overrides, `placeholderKey`, `titleKey`, `messageKey`, and `prompt.label`) in `*.screen.yaml` files—including inside `overrides:`. `game mv screens/parts/big_button.screen.yaml screens/ui/big_button.screen.yaml` rewrites `screen:` references in place, `game mv anims/reward_in.animation.yaml anims/ui/reward_in.animation.yaml` rewrites `animations:` in place, `game mv art/heart.png art/ui/heart.png` rewrites `sprite:` in place, and `game mv -text-key hud.hint.lever hud.tip.lever` renames a localization key across both `*.screen.yaml` files (including fragment overrides) and YAML string tables.
 
 ## Text effects
 

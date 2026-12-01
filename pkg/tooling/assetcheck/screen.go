@@ -358,19 +358,78 @@ func (c *checker) checkScreen(p string) {
 		}
 	}
 
-	// Check references to input actions, screen fragments, sprite files, and optional atlas frames, and collect canvas node IDs.
+	// Collect canvas node docs by ID for state-override validation and animation checks.
 	canvasNodes := make(map[string]bool)
 	type instanceInfo struct {
 		path []string
 		node gameui.ScreenNodeDoc
 	}
 	instances := make(map[string]instanceInfo)
-	var checkNodes func(nodes []gameui.ScreenNodeDoc, prefix []string)
-	checkNodes = func(nodes []gameui.ScreenNodeDoc, prefix []string) {
-		for i, n := range nodes {
+	nodesByID := make(map[string]gameui.ScreenNodeDoc)
+	var collectNodes func(nodes []gameui.ScreenNodeDoc)
+	collectNodes = func(nodes []gameui.ScreenNodeDoc) {
+		for _, n := range nodes {
+			nodesByID[n.ID] = n
 			if n.Type != gameui.NodeControllerReconnect {
 				canvasNodes[n.ID] = true
 			}
+			if n.Child != nil {
+				collectNodes([]gameui.ScreenNodeDoc{*n.Child})
+			}
+			for _, tab := range n.Tabs {
+				if tab.Child != nil {
+					collectNodes([]gameui.ScreenNodeDoc{*tab.Child})
+				}
+			}
+			if len(n.Children) > 0 {
+				collectNodes(n.Children)
+			}
+		}
+	}
+	collectNodes(doc.Nodes)
+
+	checkSpriteRef := func(target gameui.ScreenNodeDoc, spritePath, spriteFrame string, spriteSteps, frameSteps, scaleSteps []string, stateLabel string) {
+		if spritePath == "" {
+			return
+		}
+		nodeDesc := "node " + strconv.Quote(target.ID)
+		if stateLabel != "" {
+			nodeDesc += " (state " + stateLabel + ")"
+		}
+		spriteLine := min(yamlLine(&root, spriteSteps), lines)
+		if strings.EqualFold(path.Ext(spritePath), ".json") {
+			resolved, ok := c.fileRef(p, spriteLine, proj, spritePath, "sprite")
+			if ok {
+				atlas := c.atlases[resolved]
+				if spriteFrame != "" {
+					if atlas != nil && atlas.frames != nil {
+						if !atlas.frames[spriteFrame] {
+							frameLine := min(yamlLine(&root, frameSteps), lines)
+							c.problem(p, frameLine, "%s: spriteFrame %q is not in atlas %q", nodeDesc, spriteFrame, spritePath)
+						} else if target.Type == gameui.NodeImage && target.Scale == gameui.ImageScaleNineSlice && !atlas.slices[spriteFrame] {
+							scaleLine := min(yamlLine(&root, scaleSteps), lines)
+							c.problem(p, scaleLine, "%s: scale %q requires nine-slice insets, but frame %q in atlas %q has none", nodeDesc, target.Scale, spriteFrame, spritePath)
+						}
+					}
+				} else if target.Type == gameui.NodeImage && target.Scale == gameui.ImageScaleNineSlice {
+					scaleLine := min(yamlLine(&root, scaleSteps), lines)
+					c.problem(p, scaleLine, "%s: scale %q on atlas %q requires spriteFrame with nine-slice insets", nodeDesc, target.Scale, spritePath)
+				}
+			}
+		} else {
+			img := c.imageRef(p, spriteLine, proj, spritePath, "sprite")
+			if target.Type == gameui.NodeImage && target.Scale == gameui.ImageScaleNineSlice && img != nil {
+				effNode := target
+				effNode.Sprite = spritePath
+				c.checkImageNineSliceSidecar(p, min(yamlLine(&root, scaleSteps), lines), proj, effNode, img)
+			}
+		}
+	}
+
+	// Check references to input actions, screen fragments, sprite files, and optional atlas frames.
+	var checkNodes func(nodes []gameui.ScreenNodeDoc, prefix []string)
+	checkNodes = func(nodes []gameui.ScreenNodeDoc, prefix []string) {
+		for i, n := range nodes {
 			np := make([]string, 0, len(prefix)+1)
 			np = append(np, prefix...)
 			np = append(np, strconv.Itoa(i))
@@ -425,32 +484,7 @@ func (c *checker) checkScreen(p string) {
 				}
 			}
 			if n.Sprite != "" {
-				spriteLine := min(yamlLine(&root, append(np, "sprite")), lines)
-				if strings.EqualFold(path.Ext(n.Sprite), ".json") {
-					resolved, ok := c.fileRef(p, spriteLine, proj, n.Sprite, "sprite")
-					if ok {
-						atlas := c.atlases[resolved]
-						if n.SpriteFrame != "" {
-							if atlas != nil && atlas.frames != nil {
-								if !atlas.frames[n.SpriteFrame] {
-									frameLine := min(yamlLine(&root, append(np, "spriteFrame")), lines)
-									c.problem(p, frameLine, "node %q: spriteFrame %q is not in atlas %q", n.ID, n.SpriteFrame, n.Sprite)
-								} else if n.Type == gameui.NodeImage && n.Scale == gameui.ImageScaleNineSlice && !atlas.slices[n.SpriteFrame] {
-									scaleLine := min(yamlLine(&root, append(np, "scale")), lines)
-									c.problem(p, scaleLine, "node %q: scale %q requires nine-slice insets, but frame %q in atlas %q has none", n.ID, n.Scale, n.SpriteFrame, n.Sprite)
-								}
-							}
-						} else if n.Type == gameui.NodeImage && n.Scale == gameui.ImageScaleNineSlice {
-							scaleLine := min(yamlLine(&root, append(np, "scale")), lines)
-							c.problem(p, scaleLine, "node %q: scale %q on atlas %q requires spriteFrame with nine-slice insets", n.ID, n.Scale, n.Sprite)
-						}
-					}
-				} else {
-					img := c.imageRef(p, spriteLine, proj, n.Sprite, "sprite")
-					if n.Type == gameui.NodeImage && n.Scale == gameui.ImageScaleNineSlice && img != nil {
-						c.checkImageNineSliceSidecar(p, min(yamlLine(&root, append(np, "scale")), lines), proj, n, img)
-					}
-				}
+				checkSpriteRef(n, n.Sprite, n.SpriteFrame, append(np, "sprite"), append(np, "spriteFrame"), append(np, "scale"), "")
 			}
 			for _, layer := range []struct {
 				field string
@@ -463,6 +497,42 @@ func (c *checker) checkScreen(p string) {
 				if layer.ref != "" {
 					layerLine := min(yamlLine(&root, append(np, layer.field)), lines)
 					c.imageRef(p, layerLine, proj, layer.ref, layer.field)
+				}
+			}
+			for _, setName := range slices.Sorted(maps.Keys(n.States)) {
+				set := n.States[setName]
+				for _, valName := range slices.Sorted(maps.Keys(set.Values)) {
+					targets := set.Values[valName]
+					stateLabel := n.ID + "." + setName + "=" + valName
+					for _, targetID := range slices.Sorted(maps.Keys(targets)) {
+						ov := targets[targetID]
+						if ov.Sprite == nil && ov.SpriteFrame == nil {
+							continue
+						}
+						target, ok := nodesByID[targetID]
+						if !ok {
+							continue
+						}
+						effSprite := target.Sprite
+						if ov.Sprite != nil {
+							effSprite = *ov.Sprite
+						}
+						effFrame := target.SpriteFrame
+						if ov.SpriteFrame != nil {
+							effFrame = *ov.SpriteFrame
+						}
+						ovBase := make([]string, 0, len(np)+5)
+						ovBase = append(ovBase, np...)
+						ovBase = append(ovBase, "states", setName, "values", valName, targetID)
+						spriteSteps := append(slices.Clone(ovBase), "sprite")
+						frameSteps := append(slices.Clone(ovBase), "spriteFrame")
+						scaleSteps := spriteSteps
+						if ov.Sprite == nil {
+							spriteSteps = frameSteps
+							scaleSteps = frameSteps
+						}
+						checkSpriteRef(target, effSprite, effFrame, spriteSteps, frameSteps, scaleSteps, stateLabel)
+					}
 				}
 			}
 			if n.Child != nil {

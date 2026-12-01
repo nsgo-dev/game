@@ -330,6 +330,12 @@ type builtNodeRecord struct {
 	effectiveClass deviceClassFilter
 	deviceHidden   bool
 	appHidden      bool
+	parentCanvas   *ScreenCanvas
+	itemIndex      int
+	nodePrompts    []*screenPrompt
+	baseBG         core.Color
+	baseTextColor  core.Color
+	activeTextKey  string
 }
 
 // BuiltScreen is the runtime UI tree constructed from a *.screen.yaml document.
@@ -351,6 +357,7 @@ type BuiltScreen struct {
 	OnEvent func(name string)
 
 	records      []builtNodeRecord
+	recordByID   map[string]int
 	prompts      []*screenPrompt
 	toggles      map[string]*screenToggleEntry
 	toggleGroups map[string][]*screenToggleEntry
@@ -360,6 +367,11 @@ type BuiltScreen struct {
 	animOrder    []string
 	listItems    map[string]string
 	buildOpts    ScreenBuildOptions
+	textLookup   func(key string) string
+	sprites      func(path, frame string) (core.ImageSource, core.Bounds, bool)
+	spriteInsets func(path, frame string) (NineSliceInsets, bool)
+	stateSets    map[screenStateKey]*builtStateSet
+	nodeStates   map[string][]*builtStateSet
 }
 
 func effectiveSafeArea(safeArea, titleBar core.Edges) core.Edges {
@@ -612,6 +624,7 @@ func (s *BuiltScreen) SetTextLookup(fn func(key string) string) {
 	if s == nil {
 		return
 	}
+	s.textLookup = fn
 	resolve := func(key string) string {
 		if key == "" {
 			return ""
@@ -647,10 +660,14 @@ func (s *BuiltScreen) SetTextLookup(fn func(key string) string) {
 			}
 			continue
 		}
-		if rec.doc.TextKey == "" {
+		key := rec.doc.TextKey
+		if rec.activeTextKey != "" {
+			key = rec.activeTextKey
+		}
+		if key == "" {
 			continue
 		}
-		txt := resolve(rec.doc.TextKey)
+		txt := resolve(key)
 		switch w := rec.widget.(type) {
 		case *Label:
 			w.Text = txt
@@ -873,6 +890,7 @@ func buildScreen(doc *ScreenDoc, opts ScreenBuildOptions) (*BuiltScreen, error) 
 		Doc:          doc.Clone(),
 		Canvas:       canvas,
 		Nodes:        make(map[string]Widget),
+		recordByID:   make(map[string]int),
 		OnEvent:      opts.OnEvent,
 		toggles:      make(map[string]*screenToggleEntry),
 		toggleGroups: make(map[string][]*screenToggleEntry),
@@ -880,6 +898,9 @@ func buildScreen(doc *ScreenDoc, opts ScreenBuildOptions) (*BuiltScreen, error) 
 		titleBar:     opts.TitleBar,
 		listItems:    make(map[string]string),
 		buildOpts:    opts,
+		textLookup:   resolveText,
+		sprites:      opts.Sprites,
+		spriteInsets: opts.SpriteInsets,
 	}
 	canvas.nodes = built.Nodes
 
@@ -889,8 +910,8 @@ func buildScreen(doc *ScreenDoc, opts ScreenBuildOptions) (*BuiltScreen, error) 
 	}
 	var focusEntries []focusEntry
 
-	var buildNode func(n ScreenNodeDoc, inherited deviceClassFilter, inAnchoredParent bool) (Widget, error)
-	buildNode = func(n ScreenNodeDoc, inherited deviceClassFilter, inAnchoredParent bool) (Widget, error) {
+	var buildNode func(n ScreenNodeDoc, inherited deviceClassFilter, parentCanvas *ScreenCanvas, itemIndex int) (Widget, error)
+	buildNode = func(n ScreenNodeDoc, inherited deviceClassFilter, parentCanvas *ScreenCanvas, itemIndex int) (Widget, error) {
 		effClasses := intersectDeviceClasses(inherited, n.DeviceClasses)
 		hidden := !effClasses.matches(opts.DeviceClass)
 
@@ -948,6 +969,7 @@ func buildScreen(doc *ScreenDoc, opts ScreenBuildOptions) (*BuiltScreen, error) 
 		}
 
 		var w Widget
+		var nodePrompts []*screenPrompt
 		switch n.Type {
 		case NodeVBox:
 			box := &VBox{
@@ -965,7 +987,7 @@ func buildScreen(doc *ScreenDoc, opts ScreenBuildOptions) (*BuiltScreen, error) 
 				}
 			}
 			for _, ch := range n.Children {
-				cw, err := buildNode(ch, effClasses, false)
+				cw, err := buildNode(ch, effClasses, nil, -1)
 				if err != nil {
 					return nil, err
 				}
@@ -989,7 +1011,7 @@ func buildScreen(doc *ScreenDoc, opts ScreenBuildOptions) (*BuiltScreen, error) 
 				}
 			}
 			for _, ch := range n.Children {
-				cw, err := buildNode(ch, effClasses, false)
+				cw, err := buildNode(ch, effClasses, nil, -1)
 				if err != nil {
 					return nil, err
 				}
@@ -1149,7 +1171,8 @@ func buildScreen(doc *ScreenDoc, opts ScreenBuildOptions) (*BuiltScreen, error) 
 				Items:        make([]AnchoredItem, 0, len(n.Children)),
 			}
 			for _, ch := range n.Children {
-				cw, err := buildNode(ch, effClasses, true)
+				childIdx := len(sub.Items)
+				cw, err := buildNode(ch, effClasses, sub, childIdx)
 				if err != nil {
 					return nil, err
 				}
@@ -1224,6 +1247,7 @@ func buildScreen(doc *ScreenDoc, opts ScreenBuildOptions) (*BuiltScreen, error) 
 				}
 				row.Children = []Widget{prompt.icon, prompt.text}
 				built.prompts = append(built.prompts, prompt)
+				nodePrompts = append(nodePrompts, prompt)
 			}
 			if n.Type == NodePrompt {
 				addPrompt(box, n.Action, n.Label, textFor(n.Label))
@@ -1537,11 +1561,17 @@ func buildScreen(doc *ScreenDoc, opts ScreenBuildOptions) (*BuiltScreen, error) 
 		}
 
 		built.Nodes[n.ID] = w
+		built.recordByID[n.ID] = len(built.records)
 		built.records = append(built.records, builtNodeRecord{
 			doc:            n,
 			widget:         w,
 			effectiveClass: effClasses,
 			deviceHidden:   hidden,
+			parentCanvas:   parentCanvas,
+			itemIndex:      itemIndex,
+			nodePrompts:    nodePrompts,
+			baseBG:         bgColor,
+			baseTextColor:  textColor,
 		})
 		if n.FocusOrder > 0 && isFocusableKind(n.Type) {
 			fw := w
@@ -1552,7 +1582,6 @@ func buildScreen(doc *ScreenDoc, opts ScreenBuildOptions) (*BuiltScreen, error) 
 			}
 			focusEntries = append(focusEntries, focusEntry{order: n.FocusOrder, widget: fw})
 		}
-		_ = inAnchoredParent
 		return w, nil
 	}
 
@@ -1560,7 +1589,8 @@ func buildScreen(doc *ScreenDoc, opts ScreenBuildOptions) (*BuiltScreen, error) 
 		if node.Type == NodeControllerReconnect {
 			continue
 		}
-		w, err := buildNode(node, deviceClassFilter{}, true)
+		itemIdx := len(canvas.Items)
+		w, err := buildNode(node, deviceClassFilter{}, canvas, itemIdx)
 		if err != nil {
 			return nil, err
 		}
@@ -1619,6 +1649,7 @@ func buildScreen(doc *ScreenDoc, opts ScreenBuildOptions) (*BuiltScreen, error) 
 			}
 		}
 	}
+	built.initStates()
 	return built, nil
 }
 

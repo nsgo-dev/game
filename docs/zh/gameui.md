@@ -491,16 +491,57 @@ menuScreen, err := gameui.BuildScreen(resolved, gameui.ScreenBuildOptions{
 
 在编辑器的 HUD 布局视图中，实例节点带锁标显示为只读结构，而每个实例的属性覆写可直接编辑并实时刷新四种参考设备预览，同时不修改共享片段文件：[修改覆写前](../screenshots/screen-fragments/before.png)、[修改覆写后](../screenshots/screen-fragments/after.png)。
 
+### 具名节点状态
+
+`*.screen.yaml` 中的任意画布节点都可以声明具名 `states` 状态组。每个状态组定义必填的 `default` 初始状态、可选的 `transition` 过渡动画片段名（需声明在顶层 `animations` 中），以及将每个状态值映射到该节点子树内（含声明节点自身）按节点 ID 覆盖字段的 `values`：
+
+```yaml
+- id: mail_row
+  type: hbox
+  states:
+    read:
+      default: unread
+      transition: mail_read
+      values:
+        unread: {}
+        read:
+          dot: {visible: false}
+          title: {textColor: "#8a8a8a"}
+    reward:
+      default: unclaimed
+      values:
+        unclaimed:
+          claimed_tag: {visible: false}
+        claimed:
+          claim_button: {visible: false}
+          claimed_tag: {visible: true}
+```
+
+可覆盖字段限定为 `visible`、`textKey`、`textColor`、`background`、`sprite`、`spriteFrame`、`offset`、`width` 和 `height`；加载时会拒绝未知字段、指向声明节点子树之外的节点 ID、目标节点类型不支持的字段，以及两个不同状态组同时覆盖同一节点的同一字段。不同状态组独立组合，且 `visible` 覆盖绝不会显示被 `SetDeviceClass` 过滤隐藏的节点。
+
+运行时通过 `BuiltScreen.SetState(nodeID, set, value)` 切换状态，通过 `BuiltScreen.State(nodeID, set)` 查询当前激活值。当状态组声明了已注册的 `transition` 片段且状态值发生变化时，`SetState` 会通过 `Play` 播放该片段；否则立即切换，并将新状态未覆盖的字段恢复为节点基础定义：
+
+```go
+if err := screen.SetState("mail_row", "read", "read"); err != nil {
+	// 处理未知节点、状态组或状态值
+}
+if screen.State("mail_row", "read") == "read" {
+	_ = screen.SetState("mail_row", "reward", "claimed")
+}
+```
+
+编辑器的 HUD 与菜单布局视图会在当前界面声明 `states` 时显示状态选择栏，支持在四个参考设备画框中实时预览不同状态组合。邮件行在 `read=unread` / `reward=unclaimed` 与 `read=read` / `reward=claimed` 两种状态下的实机截图对比：[切换前](../screenshots/screen-states/before.png)、[切换后](../screenshots/screen-states/after.png)。
+
 ### 静态检查（`game check`）与安全重构（`tooling/refs`、`game mv`）
 
-`game check`（及 `gameui.CheckScreen`）会检查项目中的所有 `*.screen.yaml` 文件，并按文件、行号和节点 ID 报告以下问题：
+`game check`（及 `gameui.CheckScreen`）会在默认状态及每个非默认具名节点状态下检查项目中的所有 `*.screen.yaml` 文件，并按文件、行号和节点 ID 报告以下问题：
 
 - 手机和平板上的触控热区小于 `44 pt`；
-- 本地化文本（含全角中文字符宽度）在参考尺寸——横屏 `Phone 19.5:9 (notch)`、`Tablet 4:3`、`Desktop 16:9`、`Ultrawide 21:9`（`ReferenceDevicesFor`）以及竖屏 `Phone 9:19.5 (portrait)`、`Phone 9:19.5 (mobile browser)`（`PortraitReferenceDevicesFor`）——下超出固定框或安全区；
+- 本地化文本（含全角中文字符宽度）在参考尺寸——横屏 `Phone 19.5:9 (notch)`、`Tablet 4:3`、`Desktop 16:9`、`Ultrawide 21:9`（`ReferenceDevicesFor`）以及竖屏 `Phone 9:19.5 (portrait)`、`Phone 9:19.5 (mobile browser)`（`PortraitReferenceDevicesFor`）——下超出固定框或安全区，包括仅在非默认状态下出现的溢出；
 - 可见节点的布局边界超出设备视口安全区（`IssueOutsideSafeArea`，按设备分别报告，忽略 `anchor: fill` 且 `safeArea: false` 的满屏背景和透传分组容器）；仅横屏界面可声明 `orientation: landscape`（仅竖屏可声明 `orientation: portrait`，也可通过 `ScreenCheckOptions.Orientation` 覆盖）来限定检查方向；
-- `textKey`、`placeholderKey`、`titleKey`、`messageKey` 或 `prompt.label` 在项目的任意语言字符串表中缺失；
+- `textKey`、`placeholderKey`、`titleKey`、`messageKey` 或 `prompt.label` 在项目的任意语言字符串表中缺失（含状态覆盖中的 `textKey`）；
 - 文本与其填充背景的 WCAG 对比度低于 `4.5:1`（当节点或 `Theme.TextEffects` 设置了 `outline` 与 `outlineColor` 时，改为按描边颜色计算对比度）；
-- 引用的 `sprite` 图片或图集帧缺失；
+- 引用的 `sprite` 图片或图集帧缺失（含状态覆盖中的 `sprite` 与 `spriteFrame`）；
 - `scale: nine_slice` 的 `image` 节点引用了没有 `meta.slices` 的图集帧（或缺少有效 `image.nineSlice` 伴随文件的普通 PNG）；
 - `prompt` 或 `action_bar` 引用了项目 `game.yaml` 的 `input.actions` 中未声明的动作；
 - `image_progress` 节点引用的 `under`、`progress` 或 `over` 图片缺失；
@@ -508,7 +549,7 @@ menuScreen, err := gameui.BuildScreen(resolved, gameui.ScreenBuildOptions{
 - 片段 `screen:` 循环引用、片段文件缺失、`overrides:` 指向不存在的节点 ID，或覆写字段不被目标节点类型支持；
 - 由 `game generate screen` 生成的屏幕绑定 Go 文件与其源 `*.screen.yaml` 缺失或不同步。
 
-`tooling/refs` 与 `game mv` 会追踪 `*.screen.yaml` 中的 `screen:` 片段路径、`animations` 片段路径、`sprite` 路径、`image_progress` 图层路径和本地化键（`textKey`、`placeholderKey`、`titleKey`、`messageKey` 和 `prompt.label`），并覆盖 `overrides:` 中的条目。`game mv screens/parts/big_button.screen.yaml screens/ui/big_button.screen.yaml` 会原地更新 `screen:` 引用，`game mv anims/reward_in.animation.yaml anims/ui/reward_in.animation.yaml` 会原地更新 `animations:`，`game mv art/heart.png art/ui/heart.png` 会原地更新 `sprite:`，而 `game mv -text-key hud.hint.lever hud.tip.lever` 会同步重命名所有 `*.screen.yaml`（含片段覆写）与 YAML 本地化字符串表中的键。
+`tooling/refs` 与 `game mv` 会追踪 `*.screen.yaml` 中的 `screen:` 片段路径、`animations` 片段路径、`sprite` 路径（含状态覆盖）、`image_progress` 图层路径和本地化键（含状态覆盖中的 `textKey`，以及 `placeholderKey`、`titleKey`、`messageKey` 和 `prompt.label`），并覆盖 `overrides:` 中的条目。`game mv screens/parts/big_button.screen.yaml screens/ui/big_button.screen.yaml` 会原地更新 `screen:` 引用，`game mv anims/reward_in.animation.yaml anims/ui/reward_in.animation.yaml` 会原地更新 `animations:`，`game mv art/heart.png art/ui/heart.png` 会原地更新 `sprite:`，而 `game mv -text-key hud.hint.lever hud.tip.lever` 会同步重命名所有 `*.screen.yaml`（含片段覆写）与 YAML 本地化字符串表中的键。
 
 ## 文本效果
 

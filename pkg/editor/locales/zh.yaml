@@ -2338,6 +2338,9 @@ strings:
   hudLayout.size.withTouch: '{size} · 触控 {touch} pt'
   hudLayout.sizeHeading: 尺寸
   hudLayout.spacing: 间距
+  hudLayout.statePickerLabel: 界面状态预览
+  hudLayout.stateValueLabel: 状态 {set}：{value}
+  hudLayout.states: 状态
   hudLayout.stop: 停止
   hudLayout.textHeading: 文本
   hudLayout.textMissing: （缺失）

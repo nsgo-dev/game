@@ -1,0 +1,1319 @@
+package gameui_test
+
+import (
+	"bytes"
+	"errors"
+	"math"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/nsgo-dev/game/pkg/gameui"
+	"github.com/nsgo-dev/game/pkg/l10n"
+	"github.com/nsgo-dev/game/pkg/loaderr"
+	"github.com/nsgo-dev/nsgo/core"
+	"github.com/nsgo-dev/nsgo/nsgotest"
+)
+
+func boolPtr(v bool) *bool      { return &v }
+func strPtr(v string) *string   { return &v }
+func f32Ptr(v float32) *float32 { return &v }
+
+type spyScreenClip struct {
+	restarts int
+	playing  bool
+	done     bool
+}
+
+func (c *spyScreenClip) Play()              { c.playing = true }
+func (c *spyScreenClip) Pause()             { c.playing = false }
+func (c *spyScreenClip) Restart()           { c.restarts++; c.playing = true; c.done = false }
+func (c *spyScreenClip) Seek(time.Duration) {}
+func (c *spyScreenClip) Update(dt time.Duration) {
+	if c.playing && dt > 0 {
+		c.done = true
+		c.playing = false
+	}
+}
+func (c *spyScreenClip) Playing() bool { return c.playing }
+func (c *spyScreenClip) Done() bool    { return c.done }
+
+func TestScreenStatesParseValidateRoundTrip(t *testing.T) {
+	const raw = `version: 1
+name: mail
+designWidth: 640
+designHeight: 360
+animations:
+  mail_read: anims/mail_read.animation.yaml
+nodes:
+  - id: mail_row
+    type: hbox
+    anchor: center
+    width: 360
+    height: 44
+    background: "#1c2230"
+    states:
+      read:
+        default: unread
+        transition: mail_read
+        values:
+          unread: {}
+          read:
+            dot: {visible: false}
+            title: {textColor: "#8a8a8a"}
+      reward:
+        default: unclaimed
+        values:
+          unclaimed:
+            claimed_tag: {visible: false}
+          claimed:
+            claim_button: {visible: false}
+            claimed_tag: {visible: true, textKey: mail.claimed.done}
+    children:
+      - id: dot
+        type: color_rect
+        width: 8
+        height: 8
+        background: "#f5b82e"
+      - id: title
+        type: label
+        width: 160
+        height: 20
+        textKey: mail.title
+        textColor: "#ffffff"
+      - id: claim_button
+        type: button
+        width: 72
+        height: 24
+        textKey: mail.claim
+      - id: claimed_tag
+        type: label
+        width: 72
+        height: 20
+        textKey: mail.claimed
+  - id: banner
+    type: image
+    anchor: top_center
+    offset: {x: 0, y: 10}
+    width: 120
+    height: 32
+    sprite: art/ui/banners.json
+    spriteFrame: gold
+    background: "#202430"
+    states:
+      outcome:
+        default: win
+        values:
+          win: {}
+          lose:
+            banner:
+              sprite: art/ui/banners.json
+              spriteFrame: red
+              background: "#441418"
+              offset: {x: 4, y: 18}
+              width: 140
+              height: 40
+`
+
+	doc, err := gameui.ParseScreen([]byte(raw))
+	if err != nil {
+		t.Fatalf("ParseScreen: %v", err)
+	}
+
+	sets := doc.StateSets()
+	if len(sets) != 3 {
+		t.Fatalf("StateSets count = %d, want 3", len(sets))
+	}
+	if sets[0].NodeID != "mail_row" || sets[0].Set != "read" || sets[0].Default != "unread" || sets[0].Transition != "mail_read" {
+		t.Fatalf("unexpected sets[0]: %+v", sets[0])
+	}
+	if !slices.Equal(sets[0].Values, []string{"read", "unread"}) {
+		t.Fatalf("sets[0].Values = %v, want [read unread]", sets[0].Values)
+	}
+	if sets[1].NodeID != "mail_row" || sets[1].Set != "reward" || sets[1].Default != "unclaimed" {
+		t.Fatalf("unexpected sets[1]: %+v", sets[1])
+	}
+	if sets[2].NodeID != "banner" || sets[2].Set != "outcome" || sets[2].Default != "win" {
+		t.Fatalf("unexpected sets[2]: %+v", sets[2])
+	}
+
+	// Deterministic lossless round-trip.
+	enc1, err := gameui.EncodeScreen(doc)
+	if err != nil {
+		t.Fatalf("EncodeScreen(1): %v", err)
+	}
+	doc2, err := gameui.ParseScreen(enc1)
+	if err != nil {
+		t.Fatalf("ParseScreen(enc1): %v", err)
+	}
+	enc2, err := gameui.EncodeScreen(doc2)
+	if err != nil {
+		t.Fatalf("EncodeScreen(2): %v", err)
+	}
+	if !bytes.Equal(enc1, enc2) {
+		t.Fatalf("round-trip mismatch:\n--- enc1 ---\n%s\n--- enc2 ---\n%s", enc1, enc2)
+	}
+
+	// Deep clone isolation.
+	cloned := doc.Clone()
+	*cloned.Nodes[0].States["read"].Values["read"]["title"].TextColor = "#000000"
+	if got := *doc.Nodes[0].States["read"].Values["read"]["title"].TextColor; got != "#8a8a8a" {
+		t.Fatalf("Clone aliased TextColor pointer: got %q, want #8a8a8a", got)
+	}
+
+	// Backward compatibility: screen without states emits no states key.
+	plain, err := gameui.EncodeScreen(&gameui.ScreenDoc{
+		Version:      gameui.ScreenFormatVersion,
+		DesignWidth:  640,
+		DesignHeight: 360,
+		Nodes: []gameui.ScreenNodeDoc{
+			{ID: "lbl", Type: gameui.NodeLabel, TextKey: "k"},
+		},
+	})
+	if err != nil {
+		t.Fatalf("EncodeScreen plain: %v", err)
+	}
+	if bytes.Contains(plain, []byte("states:")) {
+		t.Fatalf("plain screen unexpectedly emitted states key:\n%s", plain)
+	}
+}
+
+func TestScreenStatesValidationErrors(t *testing.T) {
+	cases := []struct {
+		name    string
+		yaml    string
+		wantSub string
+	}{
+		{
+			name: "unknown_node_id",
+			yaml: `version: 1
+designWidth: 640
+designHeight: 360
+nodes:
+  - id: row
+    type: hbox
+    states:
+      read:
+        default: unread
+        values:
+          unread: {}
+          read:
+            ghost: {visible: false}
+`,
+			wantSub: `unknown node id "ghost"`,
+		},
+		{
+			name: "target_outside_subtree",
+			yaml: `version: 1
+designWidth: 640
+designHeight: 360
+nodes:
+  - id: outsider
+    type: label
+    textKey: a
+  - id: row
+    type: hbox
+    states:
+      read:
+        default: unread
+        values:
+          unread: {}
+          read:
+            outsider: {visible: false}
+`,
+			wantSub: `outside its subtree`,
+		},
+		{
+			name: "unknown_override_field",
+			yaml: `version: 1
+designWidth: 640
+designHeight: 360
+nodes:
+  - id: row
+    type: label
+    textKey: a
+    states:
+      s:
+        default: a
+        values:
+          a: {}
+          b:
+            row: {fontSize: 16}
+`,
+			wantSub: `fontSize`,
+		},
+		{
+			name: "conflicting_sets_same_node",
+			yaml: `version: 1
+designWidth: 640
+designHeight: 360
+nodes:
+  - id: row
+    type: hbox
+    states:
+      read:
+        default: unread
+        values:
+          unread: {}
+          read:
+            title: {textColor: "#8a8a8a"}
+      highlight:
+        default: off
+        values:
+          off: {}
+          on:
+            title: {textColor: "#ffcc00"}
+    children:
+      - id: title
+        type: label
+        textKey: a
+`,
+			wantSub: `conflicts with`,
+		},
+		{
+			name: "conflicting_sets_ancestor_and_descendant",
+			yaml: `version: 1
+designWidth: 640
+designHeight: 360
+nodes:
+  - id: outer
+    type: vbox
+    states:
+      theme:
+        default: normal
+        values:
+          normal: {}
+          muted:
+            title: {textColor: "#777777"}
+    children:
+      - id: inner
+        type: hbox
+        states:
+          read:
+            default: unread
+            values:
+              unread: {}
+              read:
+                title: {textColor: "#8a8a8a"}
+        children:
+          - id: title
+            type: label
+            textKey: a
+`,
+			wantSub: `conflicts with`,
+		},
+		{
+			name: "missing_default",
+			yaml: `version: 1
+designWidth: 640
+designHeight: 360
+nodes:
+  - id: row
+    type: label
+    textKey: a
+    states:
+      s:
+        values:
+          a: {}
+`,
+			wantSub: `missing default`,
+		},
+		{
+			name: "unknown_default_value",
+			yaml: `version: 1
+designWidth: 640
+designHeight: 360
+nodes:
+  - id: row
+    type: label
+    textKey: a
+    states:
+      s:
+        default: missing
+        values:
+          a: {}
+`,
+			wantSub: `not defined in values`,
+		},
+		{
+			name: "empty_values",
+			yaml: `version: 1
+designWidth: 640
+designHeight: 360
+nodes:
+  - id: row
+    type: label
+    textKey: a
+    states:
+      s:
+        default: a
+        values: {}
+`,
+			wantSub: `has no values`,
+		},
+		{
+			name: "unknown_transition_clip",
+			yaml: `version: 1
+designWidth: 640
+designHeight: 360
+nodes:
+  - id: row
+    type: label
+    textKey: a
+    states:
+      s:
+        default: a
+        transition: missing_clip
+        values:
+          a: {}
+`,
+			wantSub: `not declared in animations`,
+		},
+		{
+			name: "unsupported_textKey_on_color_rect",
+			yaml: `version: 1
+designWidth: 640
+designHeight: 360
+nodes:
+  - id: box
+    type: color_rect
+    states:
+      s:
+        default: a
+        values:
+          a: {}
+          b:
+            box: {textKey: foo}
+`,
+			wantSub: `does not support textKey`,
+		},
+		{
+			name: "unsupported_sprite_on_label",
+			yaml: `version: 1
+designWidth: 640
+designHeight: 360
+nodes:
+  - id: lbl
+    type: label
+    textKey: a
+    states:
+      s:
+        default: a
+        values:
+          a: {}
+          b:
+            lbl: {sprite: art/x.png}
+`,
+			wantSub: `does not support sprite`,
+		},
+		{
+			name: "spriteFrame_without_sprite",
+			yaml: `version: 1
+designWidth: 640
+designHeight: 360
+nodes:
+  - id: img
+    type: image
+    states:
+      s:
+        default: a
+        values:
+          a: {}
+          b:
+            img: {spriteFrame: red}
+`,
+			wantSub: `without sprite`,
+		},
+		{
+			name: "unsupported_background_on_image_progress",
+			yaml: `version: 1
+designWidth: 640
+designHeight: 360
+nodes:
+  - id: bar
+    type: image_progress
+    states:
+      s:
+        default: a
+        values:
+          a: {}
+          b:
+            bar: {background: "#ff0000"}
+`,
+			wantSub: `does not support background`,
+		},
+		{
+			name: "invalid_textColor",
+			yaml: `version: 1
+designWidth: 640
+designHeight: 360
+nodes:
+  - id: lbl
+    type: label
+    textKey: a
+    states:
+      s:
+        default: a
+        values:
+          a: {}
+          b:
+            lbl: {textColor: "not-a-color"}
+`,
+			wantSub: `invalid textColor`,
+		},
+		{
+			name: "invalid_background_empty",
+			yaml: `version: 1
+designWidth: 640
+designHeight: 360
+nodes:
+  - id: lbl
+    type: label
+    textKey: a
+    states:
+      s:
+        default: a
+        values:
+          a: {}
+          b:
+            lbl: {background: ""}
+`,
+			wantSub: `invalid background`,
+		},
+		{
+			name: "negative_width",
+			yaml: `version: 1
+designWidth: 640
+designHeight: 360
+nodes:
+  - id: lbl
+    type: label
+    textKey: a
+    states:
+      s:
+        default: a
+        values:
+          a: {}
+          b:
+            lbl: {width: -4}
+`,
+			wantSub: `width must be non-negative`,
+		},
+		{
+			name: "nan_height",
+			yaml: `version: 1
+designWidth: 640
+designHeight: 360
+nodes:
+  - id: lbl
+    type: label
+    textKey: a
+    states:
+      s:
+        default: a
+        values:
+          a: {}
+          b:
+            lbl: {height: .nan}
+`,
+			wantSub: `height must be non-negative`,
+		},
+		{
+			name: "inf_offset",
+			yaml: `version: 1
+designWidth: 640
+designHeight: 360
+nodes:
+  - id: lbl
+    type: label
+    textKey: a
+    states:
+      s:
+        default: a
+        values:
+          a: {}
+          b:
+            lbl: {offset: {x: .inf, y: 0}}
+`,
+			wantSub: `offset.x must be finite`,
+		},
+		{
+			name: "states_on_controller_reconnect",
+			yaml: `version: 1
+designWidth: 640
+designHeight: 360
+nodes:
+  - id: rc
+    type: controller_reconnect
+    states:
+      s:
+        default: a
+        values:
+          a: {}
+`,
+			wantSub: `does not support states`,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := gameui.ParseScreen([]byte(tc.yaml))
+			if err == nil {
+				t.Fatalf("expected error containing %q, got nil", tc.wantSub)
+			}
+			var le *loaderr.Error
+			if !errors.As(err, &le) {
+				t.Fatalf("expected *loaderr.Error, got %T: %v", err, err)
+			}
+			if !strings.Contains(err.Error(), tc.wantSub) {
+				t.Fatalf("error %q does not contain %q", err.Error(), tc.wantSub)
+			}
+		})
+	}
+
+	// Disjoint fields from two sets on the same node are allowed.
+	const disjointYAML = `version: 1
+designWidth: 640
+designHeight: 360
+nodes:
+  - id: row
+    type: hbox
+    states:
+      read:
+        default: unread
+        values:
+          unread: {}
+          read:
+            title: {textColor: "#8a8a8a"}
+      compact:
+        default: full
+        values:
+          full: {}
+          narrow:
+            title: {width: 100}
+    children:
+      - id: title
+        type: label
+        width: 180
+        textKey: mail.title
+`
+	if _, err := gameui.ParseScreen([]byte(disjointYAML)); err != nil {
+		t.Fatalf("expected disjoint state sets on same node to succeed, got: %v", err)
+	}
+
+	// Direct ValidateScreen NaN check.
+	nan := float32(math.NaN())
+	if err := gameui.ValidateScreen(&gameui.ScreenDoc{
+		Version:      1,
+		DesignWidth:  640,
+		DesignHeight: 360,
+		Nodes: []gameui.ScreenNodeDoc{
+			{
+				ID:   "box",
+				Type: gameui.NodeColorRect,
+				States: map[string]gameui.ScreenStateSetDoc{
+					"s": {
+						Default: "a",
+						Values: map[string]map[string]gameui.ScreenNodeOverrideDoc{
+							"a": {},
+							"b": {"box": {Width: &nan}},
+						},
+					},
+				},
+			},
+		},
+	}); err == nil {
+		t.Fatal("expected ValidateScreen to refuse NaN width override")
+	}
+}
+
+func TestBuiltScreenSetStateAppliesAndRevertsAllFields(t *testing.T) {
+	doc := &gameui.ScreenDoc{
+		Version:      gameui.ScreenFormatVersion,
+		DesignWidth:  640,
+		DesignHeight: 360,
+		Nodes: []gameui.ScreenNodeDoc{
+			{
+				ID:           "mail_row",
+				Type:         gameui.NodeHBox,
+				Anchor:       gameui.AnchorTopLeft,
+				Offset:       &gameui.ScreenOffsetDoc{X: 20, Y: 30},
+				Width:        300,
+				Height:       40,
+				Background:   "#1c2230",
+				CornerRadius: 6,
+				States: map[string]gameui.ScreenStateSetDoc{
+					"read": {
+						Default: "unread",
+						Values: map[string]map[string]gameui.ScreenNodeOverrideDoc{
+							"unread": {},
+							"read": {
+								"mail_row": {
+									Background: strPtr("#141820"),
+									Offset:     &gameui.ScreenOffsetDoc{X: 28, Y: 34},
+									Width:      f32Ptr(320),
+									Height:     f32Ptr(48),
+								},
+								"dot": {
+									Visible: boolPtr(false),
+								},
+								"title": {
+									TextKey:   strPtr("mail.title.read"),
+									TextColor: strPtr("#8a8a8a"),
+									Offset:    &gameui.ScreenOffsetDoc{X: 6, Y: 2},
+								},
+								"icon": {
+									Sprite:      strPtr("art/ui/mail.json"),
+									SpriteFrame: strPtr("open"),
+								},
+							},
+						},
+					},
+					"reward": {
+						Default: "unclaimed",
+						Values: map[string]map[string]gameui.ScreenNodeOverrideDoc{
+							"unclaimed": {
+								"claimed_tag": {Visible: boolPtr(false)},
+							},
+							"claimed": {
+								"claim_button": {Visible: boolPtr(false)},
+								"claimed_tag":  {Visible: boolPtr(true)},
+							},
+						},
+					},
+				},
+				Children: []gameui.ScreenNodeDoc{
+					{ID: "dot", Type: gameui.NodeColorRect, Width: 8, Height: 8, Background: "#f5b82e"},
+					{ID: "icon", Type: gameui.NodeImage, Width: 16, Height: 16, Sprite: "art/ui/mail.json", SpriteFrame: "sealed"},
+					{ID: "title", Type: gameui.NodeLabel, Width: 140, Height: 20, TextKey: "mail.title.unread", TextColor: "#ffffff"},
+					{ID: "claim_button", Type: gameui.NodeButton, Width: 60, Height: 24, TextKey: "mail.claim"},
+					{ID: "claimed_tag", Type: gameui.NodeLabel, Width: 60, Height: 20, TextKey: "mail.claimed"},
+				},
+			},
+		},
+	}
+
+	sprites := map[string]core.Bounds{
+		"art/ui/mail.json#sealed": {Origin: core.Point{X: 0, Y: 0}, Size: core.Size{Width: 16, Height: 16}},
+		"art/ui/mail.json#open":   {Origin: core.Point{X: 16, Y: 0}, Size: core.Size{Width: 16, Height: 16}},
+	}
+	cat := l10n.NewCatalog("en")
+	cat.Set("en", "mail.title.unread", "Welcome Gift!")
+	cat.Set("en", "mail.title.read", "Welcome Gift (Read)")
+	cat.Set("en", "mail.claim", "Claim")
+	cat.Set("en", "mail.claimed", "Claimed")
+	cat.Set("zh-Hans", "mail.title.unread", "欢迎礼包！")
+	cat.Set("zh-Hans", "mail.title.read", "欢迎礼包（已读）")
+	cat.Set("zh-Hans", "mail.claim", "领取")
+	cat.Set("zh-Hans", "mail.claimed", "已领取")
+
+	screen, err := gameui.BuildScreen(doc, gameui.ScreenBuildOptions{
+		Catalog: cat,
+		Locale:  "en",
+		Sprites: func(path, frame string) (core.ImageSource, core.Bounds, bool) {
+			b, ok := sprites[path+"#"+frame]
+			return core.ImageSource{}, b, ok
+		},
+	})
+	if err != nil {
+		t.Fatalf("BuildScreen: %v", err)
+	}
+
+	viewportBounds := core.Bounds{Size: core.Size{Width: 640, Height: 360}}
+	screen.Layout(viewportBounds)
+
+	row := screen.Widget("mail_row").(*gameui.HBox)
+	dot := screen.Widget("dot").(*gameui.ColorRect)
+	icon := screen.Widget("icon").(*gameui.Image)
+	title := screen.Widget("title").(*gameui.Label)
+	claimBtn := screen.Widget("claim_button").(*gameui.Button)
+	claimedTag := screen.Widget("claimed_tag").(*gameui.Label)
+
+	// Initial defaults: read=unread, reward=unclaimed (so claimed_tag is hidden by default override!).
+	if got := screen.State("mail_row", "read"); got != "unread" {
+		t.Fatalf("initial read state = %q, want unread", got)
+	}
+	if got := screen.State("mail_row", "reward"); got != "unclaimed" {
+		t.Fatalf("initial reward state = %q, want unclaimed", got)
+	}
+	if dot.Hidden {
+		t.Fatal("dot should be visible in unread state")
+	}
+	if !claimedTag.Hidden {
+		t.Fatal("claimed_tag should be hidden in default unclaimed state")
+	}
+	if claimBtn.Hidden {
+		t.Fatal("claim_button should be visible in unclaimed state")
+	}
+	if title.Text != "Welcome Gift!" {
+		t.Fatalf("initial title.Text = %q, want Welcome Gift!", title.Text)
+	}
+	wantWhite, _ := core.ParseColor("#ffffff")
+	if title.Color != wantWhite {
+		t.Fatalf("initial title.Color = %v, want %v", title.Color, wantWhite)
+	}
+	if icon.SpriteFrame != "sealed" || icon.Src.Origin.X != 0 {
+		t.Fatalf("initial icon = (%q, x=%v), want (sealed, 0)", icon.SpriteFrame, icon.Src.Origin.X)
+	}
+	baseRowBounds := row.Bounds()
+	if baseRowBounds.Origin.X != 20 || baseRowBounds.Origin.Y != 30 || baseRowBounds.Size.Width != 300 || baseRowBounds.Size.Height != 40 {
+		t.Fatalf("initial row bounds = %+v, want (20,30,300,40)", baseRowBounds)
+	}
+
+	// Switch read -> read.
+	if err := screen.SetState("mail_row", "read", "read"); err != nil {
+		t.Fatalf("SetState read=read: %v", err)
+	}
+	screen.Layout(viewportBounds)
+
+	if screen.State("mail_row", "read") != "read" {
+		t.Fatalf("read state = %q, want read", screen.State("mail_row", "read"))
+	}
+	if !dot.Hidden {
+		t.Fatal("dot should be hidden in read state")
+	}
+	if title.Text != "Welcome Gift (Read)" {
+		t.Fatalf("title.Text in read state = %q, want Welcome Gift (Read)", title.Text)
+	}
+	wantGrey, _ := core.ParseColor("#8a8a8a")
+	if title.Color != wantGrey {
+		t.Fatalf("title.Color in read state = %v, want %v", title.Color, wantGrey)
+	}
+	if title.Transform.X != 6 || title.Transform.Y != 2 {
+		t.Fatalf("title transform offset = (%v,%v), want (6,2)", title.Transform.X, title.Transform.Y)
+	}
+	if icon.SpriteFrame != "open" || icon.Src.Origin.X != 16 {
+		t.Fatalf("icon in read state = (%q, x=%v), want (open, 16)", icon.SpriteFrame, icon.Src.Origin.X)
+	}
+	readRowBounds := row.Bounds()
+	if readRowBounds.Origin.X != 28 || readRowBounds.Origin.Y != 34 || readRowBounds.Size.Width != 320 || readRowBounds.Size.Height != 48 {
+		t.Fatalf("row bounds in read state = %+v, want (28,34,320,48)", readRowBounds)
+	}
+	// reward state remained independent!
+	if claimBtn.Hidden || !claimedTag.Hidden {
+		t.Fatal("switching read state must not alter reward-controlled nodes")
+	}
+
+	// Switching locale while in read state must resolve the active state's textKey!
+	screen.ApplyCatalog(cat, "zh-Hans")
+	if title.Text != "欢迎礼包（已读）" {
+		t.Fatalf("ApplyCatalog while in read state gave %q, want 欢迎礼包（已读）", title.Text)
+	}
+	screen.ApplyCatalog(cat, "en")
+
+	// Switch reward -> claimed independently.
+	if err := screen.SetState("mail_row", "reward", "claimed"); err != nil {
+		t.Fatalf("SetState reward=claimed: %v", err)
+	}
+	if !claimBtn.Hidden || claimedTag.Hidden {
+		t.Fatal("reward=claimed should hide claim_button and show claimed_tag")
+	}
+	if !dot.Hidden || title.Color != wantGrey {
+		t.Fatal("switching reward must preserve active read overrides")
+	}
+
+	// Revert read -> unread: every read override must revert cleanly while reward stays claimed!
+	if err := screen.SetState("mail_row", "read", "unread"); err != nil {
+		t.Fatalf("SetState read=unread: %v", err)
+	}
+	screen.Layout(viewportBounds)
+
+	if dot.Hidden {
+		t.Fatal("dot should revert to visible in unread state")
+	}
+	if title.Text != "Welcome Gift!" {
+		t.Fatalf("title.Text after revert = %q, want Welcome Gift!", title.Text)
+	}
+	if title.Color != wantWhite {
+		t.Fatalf("title.Color after revert = %v, want %v", title.Color, wantWhite)
+	}
+	if title.Transform.X != 0 || title.Transform.Y != 0 {
+		t.Fatalf("title transform offset after revert = (%v,%v), want (0,0)", title.Transform.X, title.Transform.Y)
+	}
+	if icon.SpriteFrame != "sealed" || icon.Src.Origin.X != 0 {
+		t.Fatalf("icon after revert = (%q, x=%v), want (sealed, 0)", icon.SpriteFrame, icon.Src.Origin.X)
+	}
+	if got := row.Bounds(); got != baseRowBounds {
+		t.Fatalf("row bounds after revert = %+v, want %+v", got, baseRowBounds)
+	}
+	if !claimBtn.Hidden || claimedTag.Hidden {
+		t.Fatal("reverting read must preserve reward=claimed")
+	}
+
+	// Unknown node / set / value errors.
+	if err := screen.SetState("missing", "read", "read"); err == nil {
+		t.Fatal("expected error for unknown node")
+	}
+	if err := screen.SetState("mail_row", "missing", "read"); err == nil {
+		t.Fatal("expected error for unknown state set")
+	}
+	if err := screen.SetState("mail_row", "read", "missing"); err == nil {
+		t.Fatal("expected error for unknown state value")
+	}
+	if got := screen.State("mail_row", "missing"); got != "" {
+		t.Fatalf("State for unknown set = %q, want empty", got)
+	}
+	var nilScreen *gameui.BuiltScreen
+	if err := nilScreen.SetState("mail_row", "read", "read"); err == nil {
+		t.Fatal("expected error on nil BuiltScreen")
+	}
+	if nilScreen.State("mail_row", "read") != "" {
+		t.Fatal("expected empty State on nil BuiltScreen")
+	}
+}
+
+func TestBuiltScreenSetStateCoexistsWithDeviceClass(t *testing.T) {
+	doc := &gameui.ScreenDoc{
+		Version:      gameui.ScreenFormatVersion,
+		DesignWidth:  640,
+		DesignHeight: 360,
+		Nodes: []gameui.ScreenNodeDoc{
+			{
+				ID:   "hud_root",
+				Type: gameui.NodeContainer,
+				States: map[string]gameui.ScreenStateSetDoc{
+					"combat": {
+						Default: "idle",
+						Values: map[string]map[string]gameui.ScreenNodeOverrideDoc{
+							"idle":   {"attack_btn": {Visible: boolPtr(false)}},
+							"active": {"attack_btn": {Visible: boolPtr(true)}},
+						},
+					},
+				},
+				Children: []gameui.ScreenNodeDoc{
+					{
+						ID:            "attack_btn",
+						Type:          gameui.NodeTouchButton,
+						Anchor:        gameui.AnchorBottomRight,
+						Width:         52,
+						Height:        52,
+						TouchHitSize:  56,
+						DeviceClasses: []gameui.DeviceClass{gameui.DevicePhone},
+					},
+				},
+			},
+		},
+	}
+
+	// Start on desktop: attack_btn is filtered out by deviceClasses.
+	screen, err := gameui.BuildScreen(doc, gameui.ScreenBuildOptions{DeviceClass: gameui.DeviceDesktop})
+	if err != nil {
+		t.Fatalf("BuildScreen: %v", err)
+	}
+	btn := screen.Widget("attack_btn").(*gameui.TouchButton)
+	if !btn.Hidden {
+		t.Fatal("attack_btn must start hidden on desktop")
+	}
+
+	// Switching combat -> active sets visible: true, but MUST NOT unhide on desktop!
+	if err := screen.SetState("hud_root", "combat", "active"); err != nil {
+		t.Fatalf("SetState active: %v", err)
+	}
+	if !btn.Hidden {
+		t.Fatal("SetState visible=true must never unhide a device-filtered node on desktop")
+	}
+
+	// Moving to phone should now show attack_btn because combat state is active.
+	screen.SetDeviceClass(gameui.DevicePhone)
+	if btn.Hidden {
+		t.Fatal("attack_btn should become visible on phone while combat=active")
+	}
+
+	// Switching to idle hides it on phone.
+	if err := screen.SetState("hud_root", "combat", "idle"); err != nil {
+		t.Fatalf("SetState idle: %v", err)
+	}
+	if !btn.Hidden {
+		t.Fatal("attack_btn should be hidden on phone while combat=idle")
+	}
+
+	// Round-trip through desktop and back to phone keeps combat=idle hidden.
+	screen.SetDeviceClass(gameui.DeviceDesktop)
+	screen.SetDeviceClass(gameui.DevicePhone)
+	if !btn.Hidden {
+		t.Fatal("attack_btn must remain hidden on phone while combat=idle")
+	}
+}
+
+func TestBuiltScreenSetStateTransitionClip(t *testing.T) {
+	doc := &gameui.ScreenDoc{
+		Version:      gameui.ScreenFormatVersion,
+		DesignWidth:  640,
+		DesignHeight: 360,
+		Animations: map[string]string{
+			"mail_read": "anims/mail_read.animation.yaml",
+		},
+		Nodes: []gameui.ScreenNodeDoc{
+			{
+				ID:   "mail_row",
+				Type: gameui.NodeHBox,
+				States: map[string]gameui.ScreenStateSetDoc{
+					"read": {
+						Default:    "unread",
+						Transition: "mail_read",
+						Values: map[string]map[string]gameui.ScreenNodeOverrideDoc{
+							"unread": {},
+							"read":   {"dot": {Visible: boolPtr(false)}},
+						},
+					},
+				},
+				Children: []gameui.ScreenNodeDoc{
+					{ID: "dot", Type: gameui.NodeColorRect, Width: 8, Height: 8, Background: "#f5b82e"},
+				},
+			},
+		},
+	}
+
+	// Without registered clip, SetState switches instantly without error.
+	instant, err := gameui.BuildScreen(doc, gameui.ScreenBuildOptions{})
+	if err != nil {
+		t.Fatalf("BuildScreen instant: %v", err)
+	}
+	if err := instant.SetState("mail_row", "read", "read"); err != nil {
+		t.Fatalf("SetState instant: %v", err)
+	}
+	if !instant.Widget("dot").(*gameui.ColorRect).Hidden {
+		t.Fatal("instant SetState should apply override")
+	}
+
+	// With registered clip, SetState plays transition only when state value actually changes.
+	spy := &spyScreenClip{}
+	animated, err := gameui.BuildScreen(doc, gameui.ScreenBuildOptions{
+		Animations: func(_ *gameui.BuiltScreen, name, _ string) (gameui.ScreenClip, error) {
+			if name == "mail_read" {
+				return spy, nil
+			}
+			return nil, nil
+		},
+	})
+	if err != nil {
+		t.Fatalf("BuildScreen animated: %v", err)
+	}
+	if spy.restarts != 0 {
+		t.Fatalf("default state init must not play transition, restarts=%d", spy.restarts)
+	}
+	if err := animated.SetState("mail_row", "read", "unread"); err != nil {
+		t.Fatalf("SetState no-op: %v", err)
+	}
+	if spy.restarts != 0 {
+		t.Fatalf("no-op SetState must not play transition, restarts=%d", spy.restarts)
+	}
+	if err := animated.SetState("mail_row", "read", "read"); err != nil {
+		t.Fatalf("SetState read: %v", err)
+	}
+	if spy.restarts != 1 || !spy.Playing() {
+		t.Fatalf("SetState change should play transition once, restarts=%d playing=%v", spy.restarts, spy.Playing())
+	}
+}
+
+func TestCheckScreenNamedStates(t *testing.T) {
+	safeFalse := false
+	doc := &gameui.ScreenDoc{
+		Version:      gameui.ScreenFormatVersion,
+		DesignWidth:  640,
+		DesignHeight: 360,
+		Nodes: []gameui.ScreenNodeDoc{
+			{
+				ID:         "unrelated_overflow",
+				Type:       gameui.NodeLabel,
+				Anchor:     gameui.AnchorBottomLeft,
+				Width:      30,
+				Height:     18,
+				TextKey:    "common.long",
+				TextColor:  "#ffffff",
+				Background: "#101216",
+			},
+			{
+				ID:         "mail_row",
+				Type:       gameui.NodeHBox,
+				Anchor:     gameui.AnchorCenter,
+				Width:      320,
+				Height:     44,
+				Background: "#1c2230",
+				States: map[string]gameui.ScreenStateSetDoc{
+					"read": {
+						Default: "unread",
+						Values: map[string]map[string]gameui.ScreenNodeOverrideDoc{
+							"unread": {},
+							"read": {
+								"title": {
+									TextKey:   strPtr("mail.read.long"),
+									TextColor: strPtr("#303848"),
+								},
+							},
+						},
+					},
+					"reward": {
+						Default: "unclaimed",
+						Values: map[string]map[string]gameui.ScreenNodeOverrideDoc{
+							"unclaimed": {
+								"claimed_tag": {Visible: boolPtr(false)},
+							},
+							"claimed": {
+								"claimed_tag": {Visible: boolPtr(true)},
+								"missing_lbl": {TextKey: strPtr("mail.missing.key")},
+							},
+						},
+					},
+				},
+				Children: []gameui.ScreenNodeDoc{
+					{ID: "title", Type: gameui.NodeLabel, Width: 100, Height: 20, TextKey: "mail.short", TextColor: "#ffffff"},
+					{ID: "claimed_tag", Type: gameui.NodeLabel, Width: 40, Height: 20, TextKey: "mail.claimed.overflow", TextColor: "#ffffff"},
+					{ID: "missing_lbl", Type: gameui.NodeLabel, Width: 120, Height: 20, TextKey: "mail.ok", TextColor: "#ffffff"},
+				},
+			},
+			{
+				ID:         "banner",
+				Type:       gameui.NodeLabel,
+				Anchor:     gameui.AnchorTopLeft,
+				SafeArea:   &safeFalse,
+				Offset:     &gameui.ScreenOffsetDoc{X: 120, Y: 60},
+				Width:      80,
+				Height:     20,
+				TextKey:    "mail.ok",
+				TextColor:  "#ffffff",
+				Background: "#101216",
+				States: map[string]gameui.ScreenStateSetDoc{
+					"alert": {
+						Default: "off",
+						Values: map[string]map[string]gameui.ScreenNodeOverrideDoc{
+							"off": {},
+							"on": {
+								"banner": {Offset: &gameui.ScreenOffsetDoc{X: 4, Y: 4}},
+							},
+						},
+					},
+				},
+			},
+		},
+	}
+
+	issues := gameui.CheckScreen(doc, gameui.ScreenCheckOptions{
+		Locales: map[string]map[string]string{
+			"en": {
+				"common.long":           "Overflowing in default state",
+				"mail.short":            "Hi",
+				"mail.read.long":        "This read state title definitely overflows 100 points",
+				"mail.claimed.overflow": "Claimed reward badge",
+				"mail.ok":               "OK",
+			},
+		},
+	})
+
+	var (
+		unrelatedCount   int
+		readOverflow     *gameui.ScreenIssue
+		readLowContrast  *gameui.ScreenIssue
+		claimedOverflow  *gameui.ScreenIssue
+		missingStateKey  *gameui.ScreenIssue
+		alertTitleBarHit *gameui.ScreenIssue
+	)
+	for i := range issues {
+		iss := &issues[i]
+		switch {
+		case iss.NodeID == "unrelated_overflow" && iss.Code == gameui.IssueTextOverflow:
+			unrelatedCount++
+		case iss.NodeID == "title" && iss.Code == gameui.IssueTextOverflow && iss.State == "mail_row.read=read":
+			readOverflow = iss
+		case iss.NodeID == "title" && iss.Code == gameui.IssueLowContrast && iss.State == "mail_row.read=read":
+			readLowContrast = iss
+		case iss.NodeID == "claimed_tag" && iss.Code == gameui.IssueTextOverflow && iss.State == "mail_row.reward=claimed":
+			claimedOverflow = iss
+		case iss.NodeID == "missing_lbl" && iss.Code == gameui.IssueMissingTextKey && iss.State == "mail_row.reward=claimed":
+			missingStateKey = iss
+		case iss.NodeID == "banner" && iss.Code == gameui.IssueTitleBarOverlap && iss.State == "banner.alert=on":
+			alertTitleBarHit = iss
+		}
+	}
+
+	if unrelatedCount != 1 {
+		t.Fatalf("unrelated_overflow reported %d times, want exactly 1 (no duplication across non-default states)", unrelatedCount)
+	}
+	if readOverflow == nil {
+		t.Fatalf("expected text overflow in state mail_row.read=read; got issues: %+v", issues)
+	}
+	if !slices.Contains(readOverflow.NodePath, "states") || !slices.Contains(readOverflow.NodePath, "textKey") {
+		t.Fatalf("readOverflow.NodePath = %v, want path into states...textKey", readOverflow.NodePath)
+	}
+	if readLowContrast == nil {
+		t.Fatalf("expected low contrast in state mail_row.read=read; got issues: %+v", issues)
+	}
+	if !slices.Contains(readLowContrast.NodePath, "textColor") {
+		t.Fatalf("readLowContrast.NodePath = %v, want textColor", readLowContrast.NodePath)
+	}
+	if claimedOverflow == nil {
+		t.Fatalf("expected text overflow on claimed_tag when unhidden in mail_row.reward=claimed; got issues: %+v", issues)
+	}
+	if missingStateKey == nil {
+		t.Fatalf("expected missing_text_key in mail_row.reward=claimed; got issues: %+v", issues)
+	}
+	if alertTitleBarHit == nil {
+		t.Fatalf("expected title_bar_overlap in banner.alert=on; got issues: %+v", issues)
+	}
+}
+
+func TestScreenStatesScreenshots(t *testing.T) {
+	screenYAML := []byte(`version: 1
+name: mail_inbox
+designWidth: 640
+designHeight: 360
+nodes:
+  - id: bg
+    type: color_rect
+    anchor: fill
+    background: "#0f172a"
+  - id: header
+    type: label
+    anchor: top_center
+    offset:
+      "y": 42
+    width: 440
+    height: 28
+    textKey: mail.header
+    fontSize: 18
+    textColor: "#f8fafc"
+  - id: mail_row
+    type: hbox
+    anchor: center
+    width: 460
+    height: 64
+    padding:
+      top: 14
+      right: 18
+      bottom: 14
+      left: 18
+    spacing: 14
+    background: "#1e293b"
+    cornerRadius: 10
+    states:
+      read:
+        default: unread
+        values:
+          unread: {}
+          read:
+            mail_row:
+              background: "#141b29"
+            dot:
+              visible: false
+            title:
+              textColor: "#8a94a6"
+      reward:
+        default: unclaimed
+        values:
+          unclaimed:
+            claimed_tag:
+              visible: false
+          claimed:
+            claim_button:
+              visible: false
+            claimed_tag:
+              visible: true
+    children:
+      - id: dot
+        type: color_rect
+        width: 10
+        height: 10
+        background: "#f5b82e"
+        cornerRadius: 5
+      - id: title
+        type: label
+        width: 260
+        height: 26
+        textKey: mail.welcome.title
+        fontSize: 15
+        textColor: "#f8fafc"
+      - id: claim_button
+        type: button
+        width: 110
+        height: 32
+        textKey: mail.claim
+        fontSize: 13
+        textColor: "#ffffff"
+        background: "#2563eb"
+        cornerRadius: 6
+      - id: claimed_tag
+        type: label
+        width: 110
+        height: 26
+        textKey: mail.claimed
+        fontSize: 13
+        textColor: "#86efac"
+        background: "#14532d"
+        cornerRadius: 6
+        padding:
+          top: 4
+          right: 10
+          bottom: 4
+          left: 10
+  - id: caption
+    type: label
+    anchor: bottom_center
+    offset:
+      "y": 44
+    width: 460
+    height: 22
+    textKey: mail.state.unread
+    fontSize: 12
+    textColor: "#94a3b8"
+    states:
+      mode:
+        default: unread
+        values:
+          unread: {}
+          read:
+            caption:
+              textKey: mail.state.read
+`)
+
+	doc, err := gameui.ParseScreen(screenYAML)
+	if err != nil {
+		t.Fatalf("ParseScreen: %v", err)
+	}
+	texts := map[string]string{
+		"mail.header":        "INBOX · NAMED NODE STATES",
+		"mail.welcome.title": "Guild Raid Rewards",
+		"mail.claim":         "Claim",
+		"mail.claimed":       "Claimed ✓",
+		"mail.state.unread":  "State: read=unread · reward=unclaimed",
+		"mail.state.read":    "State: read=read · reward=claimed",
+	}
+	screen, err := gameui.BuildScreen(doc, gameui.ScreenBuildOptions{
+		Text: func(k string) string { return texts[k] },
+	})
+	if err != nil {
+		t.Fatalf("BuildScreen: %v", err)
+	}
+
+	var redrawSig *core.Signal[int]
+	const w, h = 640, 360
+	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
+		redrawSig = core.NewSignal(cx, 0)
+		return core.Canvas{
+			TestID: "screen-states-demo",
+			Style:  core.Style{Width: core.Pt(w), Height: core.Pt(h)},
+			Draw: func(d *core.Drawing, size core.Size) {
+				_ = redrawSig.Get()
+				screen.Draw(d, core.Bounds{Size: size})
+			},
+		}
+	}, nsgotest.Size(w, h))
+
+	app.Settle()
+	app.Screenshot("screen-states/before")
+
+	app.Post(func() {
+		if err := screen.SetState("mail_row", "read", "read"); err != nil {
+			t.Errorf("SetState read: %v", err)
+		}
+		if err := screen.SetState("mail_row", "reward", "claimed"); err != nil {
+			t.Errorf("SetState reward: %v", err)
+		}
+		if err := screen.SetState("caption", "mode", "read"); err != nil {
+			t.Errorf("SetState caption: %v", err)
+		}
+		redrawSig.Set(1)
+	})
+	app.Settle()
+	app.Screenshot("screen-states/after")
+}

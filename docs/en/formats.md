@@ -1045,6 +1045,65 @@ nodes:
             focusOrder: 2
 ```
 
+```yaml
+# yaml-language-server: $schema=https://nsgo.games/schemas/screen.v1.json
+version: 1
+name: mail
+designWidth: 640
+designHeight: 360
+animations:
+  mail_read: anims/mail_read.animation.yaml
+nodes:
+  - id: mail_row
+    type: hbox
+    anchor: center
+    width: 360
+    height: 44
+    states:
+      read:
+        default: unread
+        transition: mail_read
+        values:
+          read:
+            dot:
+              visible: false
+            title:
+              textColor: '#8a8a8a'
+          unread: {}
+      reward:
+        default: unclaimed
+        values:
+          claimed:
+            claim_button:
+              visible: false
+            claimed_tag:
+              visible: true
+          unclaimed:
+            claimed_tag:
+              visible: false
+    children:
+      - id: dot
+        type: color_rect
+        width: 8
+        height: 8
+        background: '#f5b82e'
+      - id: title
+        type: label
+        width: 180
+        height: 20
+        textKey: mail.welcome.title
+      - id: claim_button
+        type: button
+        width: 76
+        height: 24
+        textKey: mail.claim
+      - id: claimed_tag
+        type: label
+        width: 76
+        height: 20
+        textKey: mail.claimed
+```
+
 <!-- format: input#touch -->
 ### Touch control layout
 

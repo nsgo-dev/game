@@ -156,6 +156,11 @@ type hudDragState struct {
 	moved        bool
 }
 
+type hudStateKey struct {
+	nodeID string
+	set    string
+}
+
 type hudLayoutState struct {
 	open           bool
 	rev            uint64
@@ -168,6 +173,7 @@ type hudLayoutState struct {
 	locales        []string
 	localeStrings  map[string]map[string]string
 	localePlurals  map[string]map[string]l10n.PluralForms
+	previewStates  map[hudStateKey]string
 	overlays       HUDOverlays
 	drag           hudDragState
 	canvasW        float32
@@ -330,6 +336,7 @@ func (e *Editor) resetHUDForProject() {
 	e.hud.locale = ""
 	e.hud.localeStrings = nil
 	e.hud.localePlurals = nil
+	e.hud.previewStates = nil
 	if e.Project != nil && e.ProjectPath != "" {
 		_ = e.refreshHUDScreensInternal(false)
 	}
@@ -622,6 +629,7 @@ func (e *Editor) OpenHUDScreen(relPath string) error {
 	e.hud.activePath = e.hud.screens[idx].path
 	e.hud.open = true
 	e.hud.selectedNodeID = ""
+	e.hud.previewStates = nil
 	e.ensureHUDDefaults()
 	e.selectFirstInterestingHUDNode()
 	e.hud.rev++
@@ -674,6 +682,7 @@ func (e *Editor) OpenHUDScreenFile(absPath string) error {
 	e.hud.activePath = filepath.Base(abs)
 	e.hud.open = true
 	e.hud.selectedNodeID = ""
+	e.hud.previewStates = nil
 	e.ensureHUDDefaults()
 	e.selectFirstInterestingHUDNode()
 	e.hud.rev++
@@ -743,6 +752,7 @@ func (e *Editor) OpenHUDScreenDoc(name string, doc *gameui.ScreenDoc, locales ma
 	e.hud.activePath = relPath
 	e.hud.open = true
 	e.hud.selectedNodeID = ""
+	e.hud.previewStates = nil
 	e.ensureHUDDefaults()
 	e.selectFirstInterestingHUDNode()
 	e.hud.rev++
@@ -1086,6 +1096,67 @@ func (e *Editor) hudLookupText(locale, key string) (string, bool) {
 	return "", false
 }
 
+// HUDStateSets returns all named state sets declared in the active screen in deterministic document and set-name order.
+func (e *Editor) HUDStateSets() []gameui.ScreenStateSetInfo {
+	rec := e.activeHUDScreenRecord()
+	if rec == nil || rec.doc == nil {
+		return nil
+	}
+	return rec.doc.StateSets()
+}
+
+// HUDPreviewState returns the active preview value for (nodeID, set) in the active HUD screen,
+// defaulting to that state set's declared default value, or "" if no such state set exists.
+func (e *Editor) HUDPreviewState(nodeID, set string) string {
+	sets := e.HUDStateSets()
+	for _, info := range sets {
+		if info.NodeID != nodeID || info.Set != set {
+			continue
+		}
+		if e.hud.previewStates != nil {
+			if v, ok := e.hud.previewStates[hudStateKey{nodeID: nodeID, set: set}]; ok && slices.Contains(info.Values, v) {
+				return v
+			}
+		}
+		return info.Default
+	}
+	return ""
+}
+
+// SetHUDPreviewState switches the previewed value of (nodeID, set) across all four HUD layout device frames.
+func (e *Editor) SetHUDPreviewState(nodeID, set, value string) {
+	if e == nil {
+		return
+	}
+	sets := e.HUDStateSets()
+	var matched *gameui.ScreenStateSetInfo
+	for i := range sets {
+		if sets[i].NodeID == nodeID && sets[i].Set == set {
+			matched = &sets[i]
+			break
+		}
+	}
+	if matched == nil || !slices.Contains(matched.Values, value) {
+		return
+	}
+	cur := e.HUDPreviewState(nodeID, set)
+	if cur == value {
+		return
+	}
+	if e.hud.previewStates == nil {
+		e.hud.previewStates = make(map[hudStateKey]string)
+	}
+	key := hudStateKey{nodeID: nodeID, set: set}
+	if value == matched.Default {
+		delete(e.hud.previewStates, key)
+	} else {
+		e.hud.previewStates[key] = value
+	}
+	e.hud.rev++
+	e.Status = fmt.Sprintf("HUD state: %s.%s = %s", nodeID, set, value)
+	e.notify()
+}
+
 // HUDOverlays returns the active viewport overlay toggles.
 func (e *Editor) HUDOverlays() HUDOverlays {
 	if e == nil {
@@ -1233,6 +1304,23 @@ func (e *Editor) hudStableFingerprint() uint64 {
 	writeU64(uint64(len(e.hud.locales)))
 	for _, loc := range e.hud.locales {
 		writeStr(loc)
+	}
+	if len(e.hud.previewStates) > 0 {
+		keys := slices.Collect(maps.Keys(e.hud.previewStates))
+		slices.SortFunc(keys, func(a, b hudStateKey) int {
+			if c := cmp.Compare(a.nodeID, b.nodeID); c != 0 {
+				return c
+			}
+			return cmp.Compare(a.set, b.set)
+		})
+		writeU64(uint64(len(keys)))
+		for _, k := range keys {
+			writeStr(k.nodeID)
+			writeStr(k.set)
+			writeStr(e.hud.previewStates[k])
+		}
+	} else {
+		writeU64(0)
 	}
 	writeU64(uint64(len(e.hud.screens)))
 	for i := range e.hud.screens {
@@ -1782,6 +1870,11 @@ func (e *Editor) HUDLayoutFrames(canvasW, canvasH float32) []HUDFrameLayout {
 			IgnoreUnknownCustom: true,
 		})
 		if err == nil && built != nil {
+			for _, info := range rec.doc.StateSets() {
+				if val := e.HUDPreviewState(info.NodeID, info.Set); val != "" && val != info.Default {
+					_ = built.SetState(info.NodeID, info.Set, val)
+				}
+			}
 			built.Layout(core.Bounds{
 				Size: core.Size{Width: core.Points(dev.Width), Height: core.Points(dev.Height)},
 			})

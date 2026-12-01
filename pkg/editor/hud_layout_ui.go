@@ -857,6 +857,8 @@ func hudCenterViewportView(cx *core.Scope, p theme.Palette, ed *Editor, rev *cor
 					}),
 				},
 			},
+			// Optional state picker bar shown when the active screen declares named node states.
+			hudStateBarView(cx, ed, rev),
 			// Interactive multi-size canvas + floating TEXT WIDTH, PX table.
 			core.View{
 				TestID: "hud-viewport-stage",
@@ -948,6 +950,150 @@ func hudCenterViewportView(cx *core.Scope, p theme.Palette, ed *Editor, rev *cor
 			},
 		},
 	}
+}
+
+func hudStateBarView(cx *core.Scope, ed *Editor, rev *core.Signal[uint64]) core.Node {
+	type hudStateBarKey struct {
+		sig  string
+		dark bool
+	}
+	barKey := core.NewMemo(cx, func() hudStateBarKey {
+		_ = rev.Get()
+		sets := ed.HUDStateSets()
+		if len(sets) == 0 {
+			return hudStateBarKey{dark: cx.Dark()}
+		}
+		var b strings.Builder
+		for _, info := range sets {
+			b.WriteString(info.NodeID)
+			b.WriteByte('.')
+			b.WriteString(info.Set)
+			b.WriteByte('=')
+			b.WriteString(ed.HUDPreviewState(info.NodeID, info.Set))
+			b.WriteByte('[')
+			b.WriteString(strings.Join(info.Values, ","))
+			b.WriteString("];")
+		}
+		return hudStateBarKey{sig: b.String(), dark: cx.Dark()}
+	})
+
+	return core.Dynamic(func(cx *core.Scope) core.Node {
+		_ = barKey.Get()
+		sets := ed.HUDStateSets()
+		if len(sets) == 0 {
+			return nil
+		}
+		p := ed.Palette(cx)
+		children := make([]core.Node, 0, len(sets)+1)
+		children = append(children, core.Text{
+			Content: ed.T("hudLayout.states"),
+			Style: core.Style{
+				FontSize: 12.5,
+				Color:    p.TextFaint,
+			},
+		})
+		for _, info := range sets {
+			nodeID := info.NodeID
+			setName := info.Set
+			activeVal := ed.HUDPreviewState(nodeID, setName)
+			setLabel := nodeID + "." + setName
+
+			btns := make([]core.Node, 0, len(info.Values))
+			for _, val := range info.Values {
+				v := val
+				on := v == activeVal
+				bg := core.Transparent
+				fg := p.TextFaint
+				if on {
+					bg = p.LineRaised
+					fg = p.TextPrimary
+				}
+				btns = append(btns, core.View{
+					TestID: "hud-state-" + nodeID + "-" + setName + "-" + v,
+					Role:   core.RoleButton,
+					Label: ed.T("hudLayout.stateValueLabel",
+						l10n.Param("set", setLabel),
+						l10n.Param("value", v),
+					),
+					Style: core.Style{
+						Height:         core.Pt(22),
+						MinWidth:       core.Pt(28),
+						Direction:      core.Row,
+						AlignItems:     core.AlignCenter,
+						JustifyContent: core.JustifyCenter,
+						Padding:        core.Symmetric(0, 8),
+						CornerRadius:   6,
+						Background:     bg,
+						FocusVisible:   p.FocusRing(2),
+					},
+					OnPress: func(core.PressEvent) {
+						ed.SetHUDPreviewState(nodeID, setName, v)
+					},
+					Children: []core.Node{
+						core.Text{
+							Content: v,
+							Style: core.Style{
+								FontSize:   11.5,
+								FontWeight: core.FontWeightMedium,
+								Color:      fg,
+							},
+						},
+					},
+				})
+			}
+
+			children = append(children, core.View{
+				TestID: "hud-state-group-" + nodeID + "-" + setName,
+				Role:   core.RoleGroup,
+				Label:  setLabel,
+				Style: core.Style{
+					Direction:  core.Row,
+					AlignItems: core.AlignCenter,
+					Gap:        6,
+				},
+				Children: []core.Node{
+					core.Text{
+						Content: setLabel,
+						Style: core.Style{
+							FontFamily: core.FontMonospace,
+							FontSize:   11.5,
+							Color:      p.TextMuted,
+						},
+					},
+					core.View{
+						Style: core.Style{
+							Direction:    core.Row,
+							Gap:          2,
+							Padding:      core.All(2),
+							CornerRadius: 8,
+							Background:   p.Raised,
+							BorderWidth:  1,
+							BorderColor:  p.LineRaised,
+						},
+						Children: btns,
+					},
+				},
+			})
+		}
+		return core.View{
+			TestID: "hud-state-bar",
+			Role:   core.RoleRegion,
+			Label:  ed.T("hudLayout.statePickerLabel"),
+			Style: core.Style{
+				Height:      core.Pt(36),
+				FlexShrink:  core.NoShrink,
+				Direction:   core.Row,
+				AlignItems:  core.AlignCenter,
+				Gap:         12,
+				Padding:     core.Symmetric(0, 16),
+				Background:  p.Bg,
+				Borders:     core.Edges{Bottom: 1},
+				BorderColor: p.Line,
+				Overflow:    core.Hidden,
+			},
+			Children: children,
+		}
+	})
 }
 
 func hudEmptyStateView(ed *Editor, p theme.Palette) core.Node {

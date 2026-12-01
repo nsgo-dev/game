@@ -627,6 +627,13 @@
             }
           ]
         },
+        "states": {
+          "description": "States declares named state sets on this node, each overriding fields of nodes in this node's subtree by ID.",
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/definitions/ScreenStateSetDoc"
+          }
+        },
         "child": {
           "description": "Child is the single child node for aspect_box and scroll nodes.",
           "allOf": [
@@ -655,6 +662,62 @@
         "id",
         "type"
       ],
+      "additionalProperties": false
+    },
+    "ScreenNodeOverrideDoc": {
+      "description": "ScreenNodeOverrideDoc overrides a bounded set of visual and layout properties on a single screen node while a state value is active.",
+      "type": "object",
+      "properties": {
+        "visible": {
+          "description": "Visible overrides whether the node is shown (true) or hidden (false).",
+          "type": "boolean"
+        },
+        "textKey": {
+          "description": "TextKey overrides the node's localization key (label, button, touch_button).",
+          "type": "string",
+          "minLength": 1
+        },
+        "textColor": {
+          "description": "TextColor overrides the node's CSS text (or thumbstick knob) color.",
+          "type": "string",
+          "minLength": 1
+        },
+        "background": {
+          "description": "Background overrides the node's CSS background (or fallback sprite tint / touch_stick ring) color.",
+          "type": "string",
+          "minLength": 1
+        },
+        "sprite": {
+          "description": "Sprite overrides the node's project-relative sprite image or atlas path (sprite_row, image).",
+          "type": "string",
+          "minLength": 1
+        },
+        "spriteFrame": {
+          "description": "SpriteFrame overrides the node's atlas frame name (sprite_row, image).",
+          "type": "string",
+          "minLength": 1
+        },
+        "offset": {
+          "description": "Offset overrides the node's anchor offset in virtual points (or visual translation offset for box children).",
+          "allOf": [
+            {
+              "$ref": "#/definitions/ScreenOffsetDoc"
+            }
+          ]
+        },
+        "width": {
+          "description": "Width overrides the node's fixed width in virtual points (0 uses intrinsic or container-determined width).",
+          "type": "number",
+          "minimum": 0,
+          "maximum": 3.4028234663852886e+38
+        },
+        "height": {
+          "description": "Height overrides the node's fixed height in virtual points (0 uses intrinsic or container-determined height).",
+          "type": "number",
+          "minimum": 0,
+          "maximum": 3.4028234663852886e+38
+        }
+      },
       "additionalProperties": false
     },
     "ScreenOffsetDoc": {
@@ -705,6 +768,37 @@
           "maximum": 3.4028234663852886e+38
         }
       },
+      "additionalProperties": false
+    },
+    "ScreenStateSetDoc": {
+      "description": "ScreenStateSetDoc defines one named state set on a screen node (for example \"read\" with values \"unread\" and \"read\"). Each value maps node IDs inside the declaring node's subtree (including the declaring node itself) to per-node overrides.",
+      "type": "object",
+      "properties": {
+        "default": {
+          "description": "Default names the initial state value applied when the screen is built; it must be a key in Values.",
+          "type": "string",
+          "minLength": 1
+        },
+        "transition": {
+          "description": "Transition optionally names a screen animation clip declared in ScreenDoc.Animations to play when this state changes.",
+          "type": "string",
+          "minLength": 1
+        },
+        "values": {
+          "description": "Values maps each state name to per-node field overrides keyed by node ID within the declaring node's subtree.",
+          "type": "object",
+          "additionalProperties": {
+            "type": "object",
+            "additionalProperties": {
+              "$ref": "#/definitions/ScreenNodeOverrideDoc"
+            }
+          }
+        }
+      },
+      "required": [
+        "default",
+        "values"
+      ],
       "additionalProperties": false
     },
     "ScreenTabDoc": {

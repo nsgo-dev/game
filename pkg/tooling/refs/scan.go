@@ -1574,6 +1574,18 @@ func (p *Project) screenNodeRef(f *File, n *yaml.Node, depth int) {
 			p.screenNodeRef(f, tabChild, depth+1)
 		}
 	}
+	for _, setKV := range pairs(field(n, "states")) {
+		for _, valKV := range pairs(field(setKV[1], "values")) {
+			for _, targetKV := range pairs(valKV[1]) {
+				targetID := ""
+				if targetKV[0] != nil && targetKV[0].Kind == yaml.ScalarNode {
+					targetID = targetKV[0].Value
+				}
+				p.ref(f, field(targetKV[1], "sprite"), FieldScreenSprite)
+				p.textKeyRef(f, field(targetKV[1], "textKey"), FieldTextKey, targetID)
+			}
+		}
+	}
 	p.screenRefs(f, field(n, "children"), depth+1)
 }
 

@@ -568,6 +568,8 @@ type ScreenNodeDoc struct {
 	Pivot *Pivot `yaml:"pivot,omitempty"`
 	// Overrides customizes nodes inside an instanced Screen fragment by their IDs in that fragment (such as "label" or nested "badge/count"). Requires Screen (version 2).
 	Overrides map[string]ScreenNodeOverride `yaml:"overrides,omitempty"`
+	// States declares named state sets on this node, each overriding fields of nodes in this node's subtree by ID.
+	States map[string]ScreenStateSetDoc `yaml:"states,omitempty"`
 	// Child is the single child node for aspect_box and scroll nodes.
 	Child *ScreenNodeDoc `yaml:"child,omitempty"`
 	// Tabs defines the tab pages for a tabs node.
@@ -1086,12 +1088,13 @@ func validateScreen(doc *ScreenDoc, allowResolvedIDs bool) error {
 	}
 
 	seenIDs := make(map[string]bool)
+	allNodes := make(map[string]*ScreenNodeDoc)
 	seenFocus := make(map[int]string)
 	seenGroupChecked := make(map[string]string)
 	seenReconnect := false
 	for i := range doc.Nodes {
 		node := &doc.Nodes[i]
-		if err := validateScreenNode(doc.Version, allowResolvedIDs, node, []any{"nodes", i}, 0, deviceClassFilter{}, seenIDs, seenFocus, seenGroupChecked); err != nil {
+		if err := validateScreenNode(doc.Version, allowResolvedIDs, node, []any{"nodes", i}, 0, deviceClassFilter{}, seenIDs, allNodes, seenFocus, seenGroupChecked); err != nil {
 			return err
 		}
 		if node.Type == NodeControllerReconnect {
@@ -1100,6 +1103,9 @@ func validateScreen(doc *ScreenDoc, allowResolvedIDs bool) error {
 			}
 			seenReconnect = true
 		}
+	}
+	if err := validateScreenStates(doc, allNodes); err != nil {
+		return err
 	}
 	return nil
 }
@@ -1120,7 +1126,7 @@ func validSlashNodeID(id string) bool {
 	return true
 }
 
-func validateScreenNode(version int, allowResolvedIDs bool, n *ScreenNodeDoc, path []any, depth int, parentClasses deviceClassFilter, seenIDs map[string]bool, seenFocus map[int]string, seenGroupChecked map[string]string) error {
+func validateScreenNode(version int, allowResolvedIDs bool, n *ScreenNodeDoc, path []any, depth int, parentClasses deviceClassFilter, seenIDs map[string]bool, allNodes map[string]*ScreenNodeDoc, seenFocus map[int]string, seenGroupChecked map[string]string) error {
 	if depth > maxScreenNodeDepth {
 		return loaderr.Errorf(loaderr.Path(path...), "flatten the node hierarchy to stay within the maximum nesting depth", "gameui: node nesting exceeds maximum depth %d", maxScreenNodeDepth)
 	}
@@ -1147,6 +1153,7 @@ func validateScreenNode(version int, allowResolvedIDs bool, n *ScreenNodeDoc, pa
 		return loaderr.Errorf(fieldPath("id"), "give each node in the screen a unique id", "gameui: duplicate node id %q", n.ID)
 	}
 	seenIDs[n.ID] = true
+	allNodes[n.ID] = n
 
 	if version < 2 {
 		if n.Screen != "" {
@@ -1190,7 +1197,7 @@ func validateScreenNode(version int, allowResolvedIDs bool, n *ScreenNodeDoc, pa
 		childPath := make([]any, 0, len(path)+2)
 		childPath = append(childPath, path...)
 		childPath = append(childPath, "children", i)
-		if err := validateScreenNode(version, allowResolvedIDs, &n.Children[i], childPath, depth+1, effClasses, seenIDs, seenFocus, seenGroupChecked); err != nil {
+		if err := validateScreenNode(version, allowResolvedIDs, &n.Children[i], childPath, depth+1, effClasses, seenIDs, allNodes, seenFocus, seenGroupChecked); err != nil {
 			return err
 		}
 	}
@@ -1434,6 +1441,7 @@ func validateScreenNodeFields(n *ScreenNodeDoc, effType ScreenNodeType, fieldPat
 			{"scaleY", n.ScaleY != nil},
 			{"rotation", n.Rotation != 0},
 			{"pivot", n.Pivot != nil},
+			{"states", len(n.States) > 0},
 		} {
 			if field.set {
 				return fail(loaderr.Errorf(fieldPath(field.name), fmt.Sprintf("remove %s; the reconnect panel covers the host view", field.name), "gameui: controller_reconnect node %q does not support %s", n.ID, field.name))
@@ -2318,6 +2326,7 @@ func cloneScreenNode(n ScreenNodeDoc) ScreenNodeDoc {
 	} else {
 		out.Overrides = nil
 	}
+	out.States = cloneScreenStates(n.States)
 	if n.Child != nil {
 		ch := cloneScreenNode(*n.Child)
 		out.Child = &ch
@@ -2442,6 +2451,7 @@ func canonicalizeScreenNode(n ScreenNodeDoc) ScreenNodeDoc {
 			out.Overrides[k] = ov
 		}
 	}
+	out.States = canonicalizeScreenStates(out.States)
 	if out.Child != nil {
 		ch := canonicalizeScreenNode(*out.Child)
 		out.Child = &ch

@@ -1337,3 +1337,98 @@ func TestHUDProblemsReportsOutsideSafeAreaAndRespectsOrientation(t *testing.T) {
 		t.Fatalf("landscape-only doc should have 0 HUD problems, got %+v", probs)
 	}
 }
+
+func TestHUDLayoutStatePickerPreviewsNamedStates(t *testing.T) {
+	ed := newTestEditor(t)
+	visibleFalse := false
+	visibleTrue := true
+	grey := "#8a8a8a"
+	doc := &gameui.ScreenDoc{
+		Version:      gameui.ScreenFormatVersion,
+		Name:         "mail",
+		DesignWidth:  640,
+		DesignHeight: 360,
+		Nodes: []gameui.ScreenNodeDoc{
+			{
+				ID:         "mail_row",
+				Type:       gameui.NodeHBox,
+				Anchor:     gameui.AnchorCenter,
+				Width:      320,
+				Height:     44,
+				Background: "#1c2230",
+				States: map[string]gameui.ScreenStateSetDoc{
+					"read": {
+						Default: "unread",
+						Values: map[string]map[string]gameui.ScreenNodeOverrideDoc{
+							"unread": {},
+							"read": {
+								"dot":   {Visible: &visibleFalse},
+								"title": {TextColor: &grey},
+							},
+						},
+					},
+					"reward": {
+						Default: "unclaimed",
+						Values: map[string]map[string]gameui.ScreenNodeOverrideDoc{
+							"unclaimed": {"claimed_tag": {Visible: &visibleFalse}},
+							"claimed": {
+								"claim_button": {Visible: &visibleFalse},
+								"claimed_tag":  {Visible: &visibleTrue},
+							},
+						},
+					},
+				},
+				Children: []gameui.ScreenNodeDoc{
+					{ID: "dot", Type: gameui.NodeColorRect, Width: 8, Height: 8, Background: "#f5b82e"},
+					{ID: "title", Type: gameui.NodeLabel, Width: 160, Height: 20, TextKey: "mail.title", TextColor: "#ffffff"},
+					{ID: "claim_button", Type: gameui.NodeButton, Width: 72, Height: 24, TextKey: "mail.claim"},
+					{ID: "claimed_tag", Type: gameui.NodeLabel, Width: 72, Height: 20, TextKey: "mail.claimed"},
+				},
+			},
+		},
+	}
+	if err := ed.OpenHUDScreenDoc("mail", doc, map[string]map[string]string{
+		"en": {"mail.title": "Welcome Gift", "mail.claim": "Claim", "mail.claimed": "Claimed"},
+	}); err != nil {
+		t.Fatalf("OpenHUDScreenDoc: %v", err)
+	}
+
+	sets := ed.HUDStateSets()
+	if len(sets) != 2 {
+		t.Fatalf("HUDStateSets len = %d, want 2", len(sets))
+	}
+	if got := ed.HUDPreviewState("mail_row", "read"); got != "unread" {
+		t.Fatalf("default preview read state = %q, want unread", got)
+	}
+
+	frames := ed.HUDLayoutFrames(848, 812)
+	if len(frames) != 4 || frames[0].Built == nil {
+		t.Fatalf("expected 4 built frames, got %d", len(frames))
+	}
+	if frames[0].Built.Widget("dot").(*gameui.ColorRect).Hidden {
+		t.Fatal("dot should start visible in unread preview state")
+	}
+
+	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
+		return editor.EditorView(cx, ed)
+	}, nsgotest.Size(1440, 900))
+	app.Settle()
+
+	if !app.Exists("id:hud-state-bar") {
+		t.Fatal("expected hud-state-bar visible when screen declares states")
+	}
+	app.Press("id:hud-state-mail_row-read-read")
+	app.Settle()
+
+	if got := ed.HUDPreviewState("mail_row", "read"); got != "read" {
+		t.Fatalf("preview read state after click = %q, want read", got)
+	}
+	framesAfter := ed.HUDLayoutFrames(848, 812)
+	if !framesAfter[0].Built.Widget("dot").(*gameui.ColorRect).Hidden {
+		t.Fatal("dot should be hidden in HUDLayoutFrames after selecting read state")
+	}
+	wantGrey, _ := core.ParseColor("#8a8a8a")
+	if got := framesAfter[0].Built.Widget("title").(*gameui.Label).Color; got != wantGrey {
+		t.Fatalf("title color after selecting read state = %v, want %v", got, wantGrey)
+	}
+}

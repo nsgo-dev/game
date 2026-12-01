@@ -2338,6 +2338,9 @@ strings:
   hudLayout.size.withTouch: '{size} · touch {touch} pt'
   hudLayout.sizeHeading: SIZE
   hudLayout.spacing: Spacing
+  hudLayout.statePickerLabel: Screen state preview
+  hudLayout.stateValueLabel: 'State {set}: {value}'
+  hudLayout.states: States
   hudLayout.stop: Stop
   hudLayout.textHeading: TEXT
   hudLayout.textMissing: (missing)

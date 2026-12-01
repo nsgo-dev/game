@@ -544,3 +544,94 @@ nodes:
 		t.Fatalf("sprite inside tabs/scroll/aspect_box was not rewritten:\n%s", got)
 	}
 }
+
+func TestScanAndRewriteScreenStateOverrides(t *testing.T) {
+	const mailScreen = `version: 1
+name: mail
+designWidth: 640
+designHeight: 360
+nodes:
+  - id: mail_row
+    type: hbox
+    states:
+      read:
+        default: unread
+        values:
+          unread: {}
+          read:
+            icon:
+              sprite: art/mail_open.png
+            title:
+              textKey: mail.read.title
+    children:
+      - id: icon
+        type: image
+        sprite: art/mail_sealed.png
+      - id: title
+        type: label
+        textKey: mail.unread.title
+`
+	const localeEN = `version: 1
+locale: en
+strings:
+  mail.unread.title: Unread
+  mail.read.title: Read
+`
+	fsys := fstest.MapFS{
+		"game.yaml":                {Data: []byte("version: 1\nname: Test\nid: dev.nsgo.test\nappVersion: 0.1.0\nwindow:\n  width: 640\n  height: 360\n")},
+		"screens/mail.screen.yaml": {Data: []byte(mailScreen)},
+		"locales/en.yaml":          {Data: []byte(localeEN)},
+		"art/mail_sealed.png":      {Data: []byte("png")},
+		"art/mail_open.png":        {Data: []byte("png")},
+	}
+
+	proj, err := refs.Scan(fsys)
+	if err != nil {
+		t.Fatalf("Scan: %v", err)
+	}
+	var foundSprite, foundTextKey bool
+	for _, r := range proj.Refs {
+		if r.File == "screens/mail.screen.yaml" && r.Field == refs.FieldScreenSprite && r.Value == "art/mail_open.png" {
+			foundSprite = true
+		}
+	}
+	for _, k := range proj.TextKeys {
+		if k.File == "screens/mail.screen.yaml" && k.Field == refs.FieldTextKey && k.Key == "mail.read.title" && k.NodeID == "title" {
+			foundTextKey = true
+		}
+	}
+	if !foundSprite {
+		t.Fatalf("expected sprite ref inside state override in %+v", proj.Refs)
+	}
+	if !foundTextKey {
+		t.Fatalf("expected textKey ref inside state override in %+v", proj.TextKeys)
+	}
+
+	movePlan, err := refs.PlanMove(fsys, "art/mail_open.png", "art/ui/mail_open.png")
+	if err != nil {
+		t.Fatalf("PlanMove: %v", err)
+	}
+	var spriteMoved bool
+	for _, w := range movePlan.Writes {
+		if w.Path == "screens/mail.screen.yaml" && strings.Contains(string(w.Data), "sprite: art/ui/mail_open.png") {
+			spriteMoved = true
+		}
+	}
+	if !spriteMoved {
+		t.Fatalf("PlanMove did not rewrite state override sprite: %+v", movePlan.Writes)
+	}
+
+	renamePlan, err := refs.PlanRenameTextKey(fsys, "mail.read.title", "mail.opened.title")
+	if err != nil {
+		t.Fatalf("PlanRenameTextKey: %v", err)
+	}
+	var keyRenamed bool
+	for _, w := range renamePlan.Writes {
+		if w.Path == "screens/mail.screen.yaml" && strings.Contains(string(w.Data), "textKey: mail.opened.title") {
+			keyRenamed = true
+		}
+	}
+	if !keyRenamed {
+		t.Fatalf("PlanRenameTextKey did not rewrite state override textKey: %+v", renamePlan.Writes)
+	}
+}

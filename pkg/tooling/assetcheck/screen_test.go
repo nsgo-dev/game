@@ -1047,7 +1047,6 @@ nodes:
 		}
 	})
 }
-
 func TestCheckScreenCustomNodes(t *testing.T) {
 	screenYAML := `# yaml-language-server: $schema=https://nsgo.games/schemas/screen.v1.json
 version: 1
@@ -1272,5 +1271,76 @@ tracks:
 	}
 	if !gotMissingTabKey || !gotTinyBtn || gotAnimErr {
 		t.Fatalf("problems mismatch (missingTab=%v tinyBtn=%v animErr=%v): %v", gotMissingTabKey, gotTinyBtn, gotAnimErr, report.Problems)
+	}
+}
+
+func TestCheckScreenNamedStatesOverflowAndSprites(t *testing.T) {
+	const gameHead = "version: 1\nname: Test\nid: dev.nsgo.test\nappVersion: 0.1.0\nwindow:\n  width: 640\n  height: 360\n"
+	const localeEN = `version: 1
+locale: en
+strings:
+  mail.short: Hi
+  mail.long: This read state title is way too long for a 90 pt label box
+`
+	screenYAML := []byte(`version: 1
+name: mail
+designWidth: 640
+designHeight: 360
+nodes:
+  - id: mail_row
+    type: hbox
+    anchor: center
+    width: 240
+    height: 44
+    background: "#1c2230"
+    states:
+      read:
+        default: unread
+        values:
+          unread: {}
+          read:
+            title:
+              textKey: mail.long
+            icon:
+              sprite: art/ui/missing_open.png
+    children:
+      - id: icon
+        type: image
+        width: 16
+        height: 16
+        sprite: art/ui/sealed.png
+      - id: title
+        type: label
+        width: 90
+        height: 20
+        textKey: mail.short
+        textColor: "#ffffff"
+`)
+
+	fsys := fstest.MapFS{
+		"game.yaml":                {Data: []byte(gameHead)},
+		"locales/en.yaml":          {Data: []byte(localeEN)},
+		"art/ui/sealed.png":        {Data: pngBytes(t, 16, 16)},
+		"screens/mail.screen.yaml": {Data: screenYAML},
+	}
+
+	report, err := assetcheck.Check(fsys)
+	if err != nil {
+		t.Fatalf("Check: %v", err)
+	}
+	var foundOverflow, foundMissingSprite bool
+	for _, pr := range report.Problems {
+		if pr.File == "screens/mail.screen.yaml" && pr.Line == 19 && strings.Contains(pr.Message, "state mail_row.read=read") && strings.Contains(pr.Message, "overflows") {
+			foundOverflow = true
+		}
+		if pr.File == "screens/mail.screen.yaml" && pr.Line == 21 && strings.Contains(pr.Message, "art/ui/missing_open.png") {
+			foundMissingSprite = true
+		}
+	}
+	if !foundOverflow {
+		t.Fatalf("expected non-default state overflow at line 19, got: %v", report.Problems)
+	}
+	if !foundMissingSprite {
+		t.Fatalf("expected missing state override sprite at line 21, got: %v", report.Problems)
 	}
 }
