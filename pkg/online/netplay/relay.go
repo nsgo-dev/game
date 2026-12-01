@@ -159,7 +159,13 @@ type RelayTransport struct {
 
 // relayPeer is the end-to-end state for one remote peer.
 type relayPeer struct {
-	unrelSeq uint32
+	unrelSeq    uint32
+	unrelLoss   seqLossWindow
+	relLoss     lossRing
+	bytesSent   uint64
+	bytesRecv   uint64
+	packetsSent uint64
+	packetsRecv uint64
 	reliableStream
 }
 
@@ -269,17 +275,29 @@ func (rt *RelayTransport) Send(to PeerID, ch Channel, payload []byte) error {
 		p := rt.peerLocked(id)
 		if ch == ChannelUnreliable {
 			p.unrelSeq++
-			err := rt.inner.Send(PeerBroadcast, ChannelUnreliable, encodeRelayFrame(id, encodeRelayData(relayBodyUnreliable|compFlag, p.unrelSeq, wirePayload)))
-			if err != nil && firstErr == nil {
-				firstErr = err
+			frame := encodeRelayFrame(id, encodeRelayData(relayBodyUnreliable|compFlag, p.unrelSeq, wirePayload))
+			err := rt.inner.Send(PeerBroadcast, ChannelUnreliable, frame)
+			if err != nil {
+				if firstErr == nil {
+					firstErr = err
+				}
+			} else {
+				p.packetsSent++
+				p.bytesSent += uint64(len(frame))
 			}
 			continue
 		}
 		seg := p.enqueue(now, func(seq uint32) []byte {
 			return encodeRelayData(relayBodyReliable|compFlag, seq, wirePayload)
 		})
-		if err := rt.inner.Send(PeerBroadcast, ChannelUnreliable, encodeRelayFrame(id, seg.payload)); errors.Is(err, ErrClosed) && firstErr == nil {
-			firstErr = err
+		frame := encodeRelayFrame(id, seg.payload)
+		if err := rt.inner.Send(PeerBroadcast, ChannelUnreliable, frame); err != nil {
+			if errors.Is(err, ErrClosed) && firstErr == nil {
+				firstErr = err
+			}
+		} else {
+			p.packetsSent++
+			p.bytesSent += uint64(len(frame))
 		}
 	}
 	return firstErr
@@ -305,6 +323,35 @@ func (rt *RelayTransport) InboxStats() InboxStats {
 	rt.mu.Lock()
 	defer rt.mu.Unlock()
 	return rt.inbox.stats()
+}
+
+// LinkStats reports the end-to-end RTT, RTT variance, sliding-window packet loss, and byte/packet counters for peer in the relay session.
+func (rt *RelayTransport) LinkStats(peer PeerID) (LinkStats, bool) {
+	rt.mu.Lock()
+	defer rt.mu.Unlock()
+	rt.syncLocalLocked()
+	if peer == rt.localID || !slices.Contains(rt.members, peer) {
+		return LinkStats{}, false
+	}
+	p := rt.peers[peer]
+	if p == nil {
+		return LinkStats{}, true
+	}
+	var rtt, rttvar time.Duration
+	if p.sampled {
+		rtt, rttvar = p.srtt, p.rttvar
+	}
+	uSent, uRecv := p.unrelLoss.counts()
+	rSent, rRecv := p.relLoss.counts()
+	return LinkStats{
+		RTT:         rtt,
+		RTTVar:      rttvar,
+		Loss:        LossFraction(uSent+rSent, uRecv+rRecv),
+		BytesSent:   p.bytesSent,
+		BytesRecv:   p.bytesRecv,
+		PacketsSent: p.packetsSent,
+		PacketsRecv: p.packetsRecv,
+	}, true
 }
 
 // Close closes the inner transport.
@@ -354,10 +401,19 @@ func (rt *RelayTransport) pumpLocked() {
 		p := rt.peers[id]
 		rt.deliverBufferedLocked(id, p)
 		if next, mask, ok := p.takeAck(); ok {
-			_ = rt.inner.Send(PeerBroadcast, ChannelUnreliable, encodeRelayFrame(id, encodeRelayAck(next, mask)))
+			ackFrame := encodeRelayFrame(id, encodeRelayAck(next, mask))
+			if err := rt.inner.Send(PeerBroadcast, ChannelUnreliable, ackFrame); err == nil {
+				p.packetsSent++
+				p.bytesSent += uint64(len(ackFrame))
+			}
 		}
 		p.forEachRetransmit(now, relayMaxRetransmits, func(seg *reliableSegment) bool {
-			_ = rt.inner.Send(PeerBroadcast, ChannelUnreliable, encodeRelayFrame(id, seg.payload))
+			p.relLoss.record(true)
+			frame := encodeRelayFrame(id, seg.payload)
+			if err := rt.inner.Send(PeerBroadcast, ChannelUnreliable, frame); err == nil {
+				p.packetsSent++
+				p.bytesSent += uint64(len(frame))
+			}
 			return true
 		})
 	}
@@ -382,6 +438,10 @@ func (rt *RelayTransport) ingestLocked(frame []byte, now time.Time) {
 		if len(body) < relayDataHeader {
 			return
 		}
+		seq := binary.BigEndian.Uint32(body[1:5])
+		p.packetsRecv++
+		p.bytesRecv += uint64(len(frame))
+		p.unrelLoss.record(seq)
 		raw := body[relayDataHeader:]
 		var payload []byte
 		if (body[0] & relayBodyFlagCompressed) != 0 {
@@ -394,17 +454,24 @@ func (rt *RelayTransport) ingestLocked(frame []byte, now time.Time) {
 		} else {
 			payload = slices.Clone(raw)
 		}
-		rt.inbox.push(Packet{From: from, Channel: ChannelUnreliable, Payload: payload, Seq: binary.BigEndian.Uint32(body[1:5])})
+		rt.inbox.push(Packet{From: from, Channel: ChannelUnreliable, Payload: payload, Seq: seq})
 	case relayBodyReliable, relayBodyReliable | relayBodyFlagCompressed:
 		if len(body) < relayDataHeader {
 			return
 		}
+		p.packetsRecv++
+		p.bytesRecv += uint64(len(frame))
 		rt.reliableLocked(from, p, binary.BigEndian.Uint32(body[1:5]), body[relayDataHeader:], body[0]&relayBodyFlagCompressed)
 	case relayBodyAck:
 		if len(body) != relayAckSize {
 			return
 		}
-		p.ack(binary.BigEndian.Uint32(body[1:5]), binary.BigEndian.Uint64(body[5:13]), now)
+		p.packetsRecv++
+		p.bytesRecv += uint64(len(frame))
+		res := p.ack(binary.BigEndian.Uint32(body[1:5]), binary.BigEndian.Uint64(body[5:13]), now)
+		for range res.firstAcked {
+			p.relLoss.record(false)
+		}
 	}
 }
 

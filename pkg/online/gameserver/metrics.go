@@ -122,6 +122,55 @@ func InboxCollector(name string, r netplay.InboxReporter) func(io.Writer) {
 	}
 }
 
+// LinkCollector returns a collector for Health.AddCollector that exports
+// per-peer link quality metrics from tx when tx implements netplay.LinkReporter:
+// nsgo_net_link_rtt_seconds, nsgo_net_link_rttvar_seconds,
+// nsgo_net_link_loss_ratio, nsgo_net_link_bytes_sent_total,
+// nsgo_net_link_bytes_recv_total, nsgo_net_link_packets_sent_total and
+// nsgo_net_link_packets_recv_total, each labeled transport="name",peer="<id>".
+func LinkCollector(name string, tx netplay.Transport) func(io.Writer) {
+	return func(w io.Writer) {
+		if tx == nil {
+			return
+		}
+		lr, ok := tx.(netplay.LinkReporter)
+		if !ok {
+			return
+		}
+		peers := tx.Peers()
+		slices.Sort(peers)
+		tLabel := servicehealth.Label("transport", name)
+		fmt.Fprintf(w, "# HELP nsgo_net_link_rtt_seconds Smoothed round-trip time to a peer.\n")
+		fmt.Fprintf(w, "# TYPE nsgo_net_link_rtt_seconds gauge\n")
+		fmt.Fprintf(w, "# HELP nsgo_net_link_rttvar_seconds Round-trip time variance to a peer.\n")
+		fmt.Fprintf(w, "# TYPE nsgo_net_link_rttvar_seconds gauge\n")
+		fmt.Fprintf(w, "# HELP nsgo_net_link_loss_ratio Recent packet loss fraction in [0, 1] for a peer.\n")
+		fmt.Fprintf(w, "# TYPE nsgo_net_link_loss_ratio gauge\n")
+		fmt.Fprintf(w, "# HELP nsgo_net_link_bytes_sent_total Cumulative bytes sent to a peer.\n")
+		fmt.Fprintf(w, "# TYPE nsgo_net_link_bytes_sent_total counter\n")
+		fmt.Fprintf(w, "# HELP nsgo_net_link_bytes_recv_total Cumulative bytes received from a peer.\n")
+		fmt.Fprintf(w, "# TYPE nsgo_net_link_bytes_recv_total counter\n")
+		fmt.Fprintf(w, "# HELP nsgo_net_link_packets_sent_total Cumulative packets sent to a peer.\n")
+		fmt.Fprintf(w, "# TYPE nsgo_net_link_packets_sent_total counter\n")
+		fmt.Fprintf(w, "# HELP nsgo_net_link_packets_recv_total Cumulative packets received from a peer.\n")
+		fmt.Fprintf(w, "# TYPE nsgo_net_link_packets_recv_total counter\n")
+		for _, peer := range peers {
+			st, ok := lr.LinkStats(peer)
+			if !ok {
+				continue
+			}
+			labels := fmt.Sprintf("%s,%s", tLabel, servicehealth.Label("peer", fmt.Sprintf("%d", peer)))
+			fmt.Fprintf(w, "nsgo_net_link_rtt_seconds{%s} %s\n", labels, servicehealth.FormatFloat(st.RTT.Seconds()))
+			fmt.Fprintf(w, "nsgo_net_link_rttvar_seconds{%s} %s\n", labels, servicehealth.FormatFloat(st.RTTVar.Seconds()))
+			fmt.Fprintf(w, "nsgo_net_link_loss_ratio{%s} %s\n", labels, servicehealth.FormatFloat(st.Loss))
+			fmt.Fprintf(w, "nsgo_net_link_bytes_sent_total{%s} %d\n", labels, st.BytesSent)
+			fmt.Fprintf(w, "nsgo_net_link_bytes_recv_total{%s} %d\n", labels, st.BytesRecv)
+			fmt.Fprintf(w, "nsgo_net_link_packets_sent_total{%s} %d\n", labels, st.PacketsSent)
+			fmt.Fprintf(w, "nsgo_net_link_packets_recv_total{%s} %d\n", labels, st.PacketsRecv)
+		}
+	}
+}
+
 // match returns the accumulator for name, creating it on first use. The
 // caller holds h.mu.
 func (h *Health) match(name string) *matchMetrics {

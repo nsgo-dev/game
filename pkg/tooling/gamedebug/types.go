@@ -330,6 +330,10 @@ type NetPeerStats struct {
 	SendPacketsPerSec float64
 	// RecvPacketsPerSec is the inbound packet rate from this peer.
 	RecvPacketsPerSec float64
+	// Link holds the transport's per-peer RTT, jitter, loss, and cumulative counters when HasLink is true.
+	Link netplay.LinkStats
+	// HasLink reports whether the wrapped transport reported LinkStats for this peer.
+	HasLink bool
 }
 
 // NetMessageEvent records one recently sent or received packet's decoded wire message type.

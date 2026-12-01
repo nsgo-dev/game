@@ -66,6 +66,8 @@ const (
 	udpServerAck      = 0xBB // server to client reliable cumulative + 64-bit SACK acknowledgement
 	udpFragment       = 0xBC // client to server fragmented unreliable/sequenced datagram
 	udpServerFragment = 0xBD // server to client fragmented unreliable/sequenced datagram
+	udpServerPing     = 0xBE // server to client ping carrying 8-byte monotonic timestamp
+	udpClientPong     = 0xBF // client to server pong echoing 8-byte monotonic timestamp
 
 	udpDirClientToServer uint32 = 1
 	udpDirServerToClient uint32 = 2

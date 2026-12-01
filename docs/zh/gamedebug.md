@@ -271,7 +271,7 @@ go build -tags release ./...
 
 ## 网络检查面板
 
-传入 `Options.Net func() NetSnapshot`（或通过 `Overlay.SetNet` 推送快照）可在调试浮层中显示实时网络面板，展示各通道与各对等端的字节/秒与包/秒速率、传输层的 `netplay.InboxStats` 计数器（并在出现不可靠丢包、可靠拒收或可靠积压告警时高亮），以及最近解码的线协议消息类型。
+传入 `Options.Net func() NetSnapshot`（或通过 `Overlay.SetNet` 推送快照）可在调试浮层中显示实时网络面板，展示各通道与各对等端的字节/秒与包/秒速率、来自 `netplay.LinkReporter` 的对等端 RTT 与丢包率（`HasLink` 为 true 时的 `NetPeerStats.Link`）、传输层的 `netplay.InboxStats` 计数器（并在出现不可靠丢包、可靠拒收或可靠积压告警时高亮），以及最近解码的线协议消息类型。
 
 如需在不增加每帧堆分配的前提下驱动该面板，可用 `gamedebug.NewNetMonitor` 包装 `netplay.Transport` 并在每帧调用 `SampleFrame(dt)`：
 

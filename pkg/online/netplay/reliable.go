@@ -176,25 +176,38 @@ func (s *reliableStream) takeAck() (next uint32, mask uint64, ok bool) {
 	return s.recvNext, s.sackMask(), true
 }
 
+type ackResult struct {
+	firstAcked int
+	lastRTT    time.Duration
+	hasRTT     bool
+}
+
 // ack drops acknowledged segments, marks selectively acknowledged ones and updates the retransmission timeout from segments sent once (Karn's rule). A segment is timed when it is first acknowledged, cumulatively or selectively, so a segment held back behind a lost one does not count the wait for that one's retransmission.
-func (s *reliableStream) ack(next uint32, mask uint64, now time.Time) {
-	s.ackInternal(next, mask, now, false)
+func (s *reliableStream) ack(next uint32, mask uint64, now time.Time) ackResult {
+	return s.ackInternal(next, mask, now, false)
 }
 
 // ackMonotonic is ack for links whose acknowledgements are guaranteed to be processed in strictly increasing send order (such as AEAD-sequenced UDP ACKs). Because stale reordered ACKs have already been discarded, a cleared SACK bit (or a segment equal to next) safely clears seg.sacked if the receiver evicted an out-of-order segment under reassembly memory pressure.
-func (s *reliableStream) ackMonotonic(next uint32, mask uint64, now time.Time) {
-	s.ackInternal(next, mask, now, true)
+func (s *reliableStream) ackMonotonic(next uint32, mask uint64, now time.Time) ackResult {
+	return s.ackInternal(next, mask, now, true)
 }
 
-func (s *reliableStream) ackInternal(next uint32, mask uint64, now time.Time, allowRenege bool) {
+func (s *reliableStream) ackInternal(next uint32, mask uint64, now time.Time, allowRenege bool) ackResult {
+	var res ackResult
 	if next == 0 || (s.sendSeq < math.MaxUint32 && next > s.sendSeq+1) {
-		return // acknowledges messages never sent
+		return res // acknowledges messages never sent
 	}
 	keep := s.unacked[:0]
 	for _, seg := range s.unacked {
 		if seg.seq < next {
 			if seg.retries == 0 && !seg.sacked {
-				s.sample(now.Sub(seg.sentAt))
+				rtt := now.Sub(seg.sentAt)
+				s.sample(rtt)
+				res.firstAcked++
+				if rtt >= 0 {
+					res.lastRTT = rtt
+					res.hasRTT = true
+				}
 			}
 			continue
 		}
@@ -207,7 +220,13 @@ func (s *reliableStream) ackInternal(next uint32, mask uint64, now time.Time, al
 				if !seg.sacked {
 					seg.sacked = true
 					if seg.retries == 0 {
-						s.sample(now.Sub(seg.sentAt))
+						rtt := now.Sub(seg.sentAt)
+						s.sample(rtt)
+						res.firstAcked++
+						if rtt >= 0 {
+							res.lastRTT = rtt
+							res.hasRTT = true
+						}
 					}
 				}
 			} else if allowRenege && seg.sacked {
@@ -218,6 +237,7 @@ func (s *reliableStream) ackInternal(next uint32, mask uint64, now time.Time, al
 	}
 	clear(s.unacked[len(keep):])
 	s.unacked = keep
+	return res
 }
 
 // hasEvictableOOO reports whether the stream holds at least one out-of-order segment strictly ahead of recvNext.

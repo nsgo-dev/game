@@ -562,6 +562,19 @@ func FuzzWireRollback(f *testing.F) {
 			t.Fatalf("InputBundle decode mismatch")
 		}
 
+		// InputSync.
+		wantSync := encodeInputSync(ax0, []InputFrame{in, in2})
+		gotSync := wire.AppendRollbackMessage(nil, &wire.RollbackMessage{
+			Tag:       wire.RollbackMessageTagInputSync,
+			InputSync: wire.InputSync{FrameAdvantage: ax0, Inputs: []wire.InputFrame{wIn, wIn2}},
+		})
+		if !bytes.Equal(gotSync, wantSync) {
+			t.Fatalf("InputSync encode mismatch")
+		}
+		if n, err := wire.DecodeRollbackMessage(wantSync, &dec); err != nil || n != len(wantSync) || dec.InputSync.FrameAdvantage != ax0 || len(dec.InputSync.Inputs) != 2 || dec.InputSync.Inputs[1] != wIn2 {
+			t.Fatalf("InputSync decode mismatch")
+		}
+
 		// ChecksumMsg.
 		wantSum := encodeChecksumMsg(tick, PeerID(peer), checksum)
 		gotSum := wire.AppendRollbackMessage(nil, &wire.RollbackMessage{

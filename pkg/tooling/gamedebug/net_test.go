@@ -82,8 +82,13 @@ func TestNetMonitorZeroAllocsAndOverlayUpdate(t *testing.T) {
 	if len(snap.Channels) != 2 {
 		t.Fatalf("Channels len = %d, want 2", len(snap.Channels))
 	}
-	if len(snap.Peers) != 1 || snap.Peers[0].Peer != 2 || snap.Peers[0].BytesPerSec <= 0 || snap.Peers[0].PacketsPerSec <= 0 {
+	if len(snap.Peers) != 1 || snap.Peers[0].Peer != 2 || snap.Peers[0].BytesPerSec <= 0 || snap.Peers[0].PacketsPerSec <= 0 || !snap.Peers[0].HasLink {
 		t.Fatalf("unexpected Peers stats: %+v", snap.Peers)
+	}
+	if lr, ok := p1.(netplay.LinkReporter); !ok {
+		t.Fatal("NetMonitor.Wrap transport does not implement LinkReporter")
+	} else if _, ok := lr.LinkStats(2); !ok {
+		t.Fatal("NetMonitor.Wrap LinkStats(2) = false")
 	}
 	if len(snap.Recent) != 8 {
 		t.Fatalf("Recent len = %d, want 8", len(snap.Recent))

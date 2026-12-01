@@ -185,6 +185,67 @@ func (m *ChecksumMsg) AppendWire(dst []byte) []byte { return AppendChecksumMsg(d
 // DecodeWire decodes one ChecksumMsg from src into m without heap allocations once slices have capacity.
 func (m *ChecksumMsg) DecodeWire(src []byte) (int, error) { return DecodeChecksumMsg(src, m) }
 
+// InputSync carries the sender's per-peer frame advantage alongside a 1-byte counted list of redundant InputFrames following tag 15.
+type InputSync struct {
+	FrameAdvantage int16
+	Inputs         []InputFrame
+}
+
+// AppendInputSync encodes m onto dst in wire format without allocating when dst has capacity.
+func AppendInputSync(dst []byte, m *InputSync) []byte {
+	dst = binary.BigEndian.AppendUint16(dst, uint16(m.FrameAdvantage))
+	dst = append(dst, byte(len(m.Inputs)))
+	for i := range m.Inputs {
+		dst = AppendInputFrame(dst, &m.Inputs[i])
+	}
+	return dst
+}
+
+// DecodeInputSync decodes one InputSync from src into caller-owned storage m without heap allocations once slices have capacity.
+func DecodeInputSync(src []byte, m *InputSync) (int, error) {
+	off := 0
+	if len(src)-off < 2 {
+		return 0, ErrShortBuffer
+	}
+	m.FrameAdvantage = int16(binary.BigEndian.Uint16(src[off : off+2]))
+	off += 2
+	{
+		var rawCount uint64
+		if len(src)-off < 1 {
+			return 0, ErrShortBuffer
+		}
+		rawCount = uint64(src[off])
+		off++
+		if rawCount > uint64(len(src)-off)/20 {
+			return 0, ErrShortBuffer
+		}
+		count := int(rawCount)
+		if count == 0 {
+			m.Inputs = m.Inputs[:0]
+		} else {
+			if cap(m.Inputs) < count {
+				m.Inputs = make([]InputFrame, count)
+			} else {
+				m.Inputs = m.Inputs[:count]
+			}
+			for i := 0; i < count; i++ {
+				n, err := DecodeInputFrame(src[off:], &m.Inputs[i])
+				if err != nil {
+					return 0, err
+				}
+				off += n
+			}
+		}
+	}
+	return off, nil
+}
+
+// AppendWire encodes m onto dst in wire format without allocating when dst has capacity.
+func (m *InputSync) AppendWire(dst []byte) []byte { return AppendInputSync(dst, m) }
+
+// DecodeWire decodes one InputSync from src into m without heap allocations once slices have capacity.
+func (m *InputSync) DecodeWire(src []byte) (int, error) { return DecodeInputSync(src, m) }
+
 const (
 	// Single input sample (tag 10).
 	RollbackMessageTagSingleInput uint8 = 10
@@ -192,6 +253,8 @@ const (
 	RollbackMessageTagInputBundle uint8 = 11
 	// Periodic desync checksum (tag 12).
 	RollbackMessageTagChecksum uint8 = 12
+	// Redundant input bundle with per-peer frame advantage (tag 15).
+	RollbackMessageTagInputSync uint8 = 15
 )
 
 // RollbackMessage is a tag-discriminated lockstep or rollback input/checksum packet.
@@ -200,6 +263,7 @@ type RollbackMessage struct {
 	SingleInput SingleInput
 	InputBundle InputBundle
 	Checksum    ChecksumMsg
+	InputSync   InputSync
 }
 
 // AppendRollbackMessage encodes the active case of m onto dst in wire format without allocating when dst has capacity.
@@ -212,6 +276,8 @@ func AppendRollbackMessage(dst []byte, m *RollbackMessage) []byte {
 		dst = AppendInputBundle(dst, &m.InputBundle)
 	case RollbackMessageTagChecksum:
 		dst = AppendChecksumMsg(dst, &m.Checksum)
+	case RollbackMessageTagInputSync:
+		dst = AppendInputSync(dst, &m.InputSync)
 	}
 	return dst
 }
@@ -241,6 +307,12 @@ func DecodeRollbackMessage(src []byte, m *RollbackMessage) (int, error) {
 		return off + n, nil
 	case RollbackMessageTagChecksum:
 		n, err := DecodeChecksumMsg(src[off:], &m.Checksum)
+		if err != nil {
+			return 0, err
+		}
+		return off + n, nil
+	case RollbackMessageTagInputSync:
+		n, err := DecodeInputSync(src[off:], &m.InputSync)
 		if err != nil {
 			return 0, err
 		}

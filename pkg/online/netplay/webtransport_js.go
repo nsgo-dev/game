@@ -7,6 +7,7 @@ import (
 	"slices"
 	"sync"
 	"syscall/js"
+	"time"
 )
 
 // WebTransportSupported reports whether the browser exposes the WebTransport API.
@@ -33,6 +34,7 @@ type WebTransportTransport struct {
 	mu        sync.Mutex
 	attempt   uint64
 	jsWT      js.Value
+	metrics   *wsLinkMetrics
 	localID   PeerID
 	serverID  PeerID
 	channels  ChannelConfig
@@ -257,6 +259,8 @@ func (wt *WebTransportTransport) runAttempt(attempt uint64, jsWT js.Value, h hel
 		closeJSWT(jsWT, false)
 		return
 	}
+	metrics := &wsLinkMetrics{}
+	wt.metrics = metrics
 	wt.localID, wt.serverID = w.peer, w.server
 	wt.seqHigh = 0
 	wt.resume = resumeState{peer: w.peer, secret: w.secret}
@@ -274,11 +278,13 @@ func (wt *WebTransportTransport) runAttempt(attempt uint64, jsWT js.Value, h hel
 		if pf.ch.isReliable() {
 			if framed, ferr := encodeStreamFrame(pf.frame); ferr == nil {
 				wt.relOut = append(wt.relOut, framed)
+				metrics.recordSent(len(pf.frame))
 			}
 		} else {
 			if maxDgram <= 0 || len(pf.frame) <= maxDgram {
 				select {
 				case dgramOut <- pf.frame:
+					metrics.recordSent(len(pf.frame))
 				default:
 				}
 			}
@@ -292,10 +298,41 @@ func (wt *WebTransportTransport) runAttempt(attempt uint64, jsWT js.Value, h hel
 	}
 	wt.mu.Unlock()
 
+	go wt.pingLoop(attempt, metrics, relNotify, done)
 	go wt.reliableWriteLoop(attempt, relWriter, relNotify, done)
 	go wt.datagramWriteLoop(dgramWriter, dgramOut, done)
-	go wt.datagramReadLoop(attempt, dgramReader)
-	wt.reliableReadLoop(attempt, &dec, relReader)
+	go wt.datagramReadLoop(attempt, dgramReader, metrics)
+	wt.reliableReadLoop(attempt, &dec, relReader, metrics, relNotify)
+}
+
+func (wt *WebTransportTransport) pingLoop(attempt uint64, metrics *wsLinkMetrics, relNotify chan struct{}, done <-chan struct{}) {
+	ticker := time.NewTicker(wtClientPing)
+	defer ticker.Stop()
+	var seq uint32
+	for {
+		select {
+		case <-done:
+			return
+		case <-ticker.C:
+			seq++
+			tok := metrics.issuePing(time.Now())
+			framed, err := encodeStreamFrame(encodeAppPingFrame(wsAppPingChannel, seq, tok))
+			if err != nil {
+				continue
+			}
+			wt.mu.Lock()
+			if wt.attempt != attempt || wt.state != ConnOpen {
+				wt.mu.Unlock()
+				return
+			}
+			wt.relOut = append(wt.relOut, framed)
+			wt.mu.Unlock()
+			select {
+			case relNotify <- struct{}{}:
+			default:
+			}
+		}
+	}
 }
 
 func (wt *WebTransportTransport) reliableWriteLoop(attempt uint64, writer js.Value, notify <-chan struct{}, done <-chan struct{}) {
@@ -346,7 +383,7 @@ func (wt *WebTransportTransport) datagramWriteLoop(writer js.Value, dgramOut <-c
 	}
 }
 
-func (wt *WebTransportTransport) reliableReadLoop(attempt uint64, dec *wtStreamDecoder, reader js.Value) {
+func (wt *WebTransportTransport) reliableReadLoop(attempt uint64, dec *wtStreamDecoder, reader js.Value, metrics *wsLinkMetrics, relNotify chan struct{}) {
 	defer func() {
 		releaseLockSafe(reader)
 		wt.markDisconnected(attempt, ErrDisconnected)
@@ -356,15 +393,34 @@ func (wt *WebTransportTransport) reliableReadLoop(attempt uint64, dec *wtStreamD
 		if err != nil {
 			return
 		}
+		if ch, seq, tok, ok := decodeAppPingFrame(frame); ok {
+			if ch == wsAppPongChannel {
+				metrics.handlePong(frame[wireHeaderSize:], time.Now())
+			} else if ch == wsAppPingChannel {
+				if framed, ferr := encodeStreamFrame(encodeAppPingFrame(wsAppPongChannel, seq, tok)); ferr == nil {
+					wt.mu.Lock()
+					if wt.attempt == attempt && wt.state == ConnOpen {
+						wt.relOut = append(wt.relOut, framed)
+					}
+					wt.mu.Unlock()
+					select {
+					case relNotify <- struct{}{}:
+					default:
+					}
+				}
+			}
+			continue
+		}
 		ch, seq, payload, err := decodeWireFrame(frame)
 		if err != nil || !ch.isReliable() {
 			continue
 		}
+		metrics.recordRecv(len(frame))
 		wt.deliver(attempt, ch, seq, payload)
 	}
 }
 
-func (wt *WebTransportTransport) datagramReadLoop(attempt uint64, reader js.Value) {
+func (wt *WebTransportTransport) datagramReadLoop(attempt uint64, reader js.Value, metrics *wsLinkMetrics) {
 	defer func() {
 		releaseLockSafe(reader)
 	}()
@@ -382,6 +438,8 @@ func (wt *WebTransportTransport) datagramReadLoop(attempt uint64, reader js.Valu
 		if err != nil || !ch.isUnreliable() {
 			continue
 		}
+		metrics.recordDatagramSeq(ch, seq)
+		metrics.recordRecv(len(dgram))
 		wt.deliver(attempt, ch, seq, payload)
 	}
 }
@@ -421,6 +479,7 @@ func (wt *WebTransportTransport) markDisconnected(attempt uint64, cause error) {
 			wt.err = cause
 		}
 		wt.state = ConnDisconnected
+		wt.metrics = nil
 		if wt.done != nil {
 			close(wt.done)
 			wt.done = nil
@@ -431,6 +490,7 @@ func (wt *WebTransportTransport) markDisconnected(attempt uint64, cause error) {
 
 func (wt *WebTransportTransport) releaseLocked(reconnect bool) {
 	wt.attempt++
+	wt.metrics = nil
 	if wt.done != nil {
 		close(wt.done)
 		wt.done = nil
@@ -576,8 +636,12 @@ func (wt *WebTransportTransport) Send(to PeerID, ch Channel, payload []byte) err
 			return err
 		}
 		wt.relOut = append(wt.relOut, framed)
+		metrics := wt.metrics
 		notify := wt.relNotify
 		wt.mu.Unlock()
+		if metrics != nil {
+			metrics.recordSent(len(frame))
+		}
 		select {
 		case notify <- struct{}{}:
 		default:
@@ -586,7 +650,11 @@ func (wt *WebTransportTransport) Send(to PeerID, ch Channel, payload []byte) err
 	}
 
 	dgramOut := wt.dgramOut
+	metrics := wt.metrics
 	wt.mu.Unlock()
+	if metrics != nil {
+		metrics.recordSent(len(frame))
+	}
 	select {
 	case dgramOut <- frame:
 	default:
@@ -615,6 +683,18 @@ func (wt *WebTransportTransport) InboxStats() InboxStats {
 	wt.mu.Lock()
 	defer wt.mu.Unlock()
 	return wt.inbox.stats()
+}
+
+// LinkStats reports RTT, RTT variance, datagram sequence-gap loss, and byte/packet counters for the connected server.
+func (wt *WebTransportTransport) LinkStats(peer PeerID) (LinkStats, bool) {
+	wt.mu.Lock()
+	open := wt.state == ConnOpen && peer == wt.serverID
+	metrics := wt.metrics
+	wt.mu.Unlock()
+	if !open || metrics == nil {
+		return LinkStats{}, false
+	}
+	return metrics.snapshot(), true
 }
 
 // Recv pops the next received packet without blocking.
@@ -691,5 +771,6 @@ func (wt *WebTransportTransport) Close() error {
 var (
 	_ Transport     = (*WebTransportTransport)(nil)
 	_ InboxReporter = (*WebTransportTransport)(nil)
+	_ LinkReporter  = (*WebTransportTransport)(nil)
 	_ relayAdmitted = (*WebTransportTransport)(nil)
 )

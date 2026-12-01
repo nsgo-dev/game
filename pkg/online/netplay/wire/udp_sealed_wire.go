@@ -36,12 +36,16 @@ const (
 	UDPDatagramTypeFragment UDPDatagramType = 188
 	// Server-to-client fragmented unreliable or sequenced datagram (0xBD).
 	UDPDatagramTypeServerFragment UDPDatagramType = 189
+	// Server-to-client RTT probe ping (0xBE).
+	UDPDatagramTypeServerPing UDPDatagramType = 190
+	// Client-to-server RTT probe reply echoing timestamp_ns (0xBF).
+	UDPDatagramTypeClientPong UDPDatagramType = 191
 )
 
 // Valid reports whether v is a declared UDPDatagramType value.
 func (v UDPDatagramType) Valid() bool {
 	switch v {
-	case UDPDatagramTypeData, UDPDatagramTypeServerData, UDPDatagramTypePing, UDPDatagramTypePong, UDPDatagramTypeBye, UDPDatagramTypePeerData, UDPDatagramTypeKick, UDPDatagramTypeReliable, UDPDatagramTypeServerReliable, UDPDatagramTypeAck, UDPDatagramTypeServerAck, UDPDatagramTypeFragment, UDPDatagramTypeServerFragment:
+	case UDPDatagramTypeData, UDPDatagramTypeServerData, UDPDatagramTypePing, UDPDatagramTypePong, UDPDatagramTypeBye, UDPDatagramTypePeerData, UDPDatagramTypeKick, UDPDatagramTypeReliable, UDPDatagramTypeServerReliable, UDPDatagramTypeAck, UDPDatagramTypeServerAck, UDPDatagramTypeFragment, UDPDatagramTypeServerFragment, UDPDatagramTypeServerPing, UDPDatagramTypeClientPong:
 		return true
 	default:
 		return false
@@ -281,3 +285,31 @@ func (m *UDPFragmentPayload) AppendWire(dst []byte) []byte { return AppendUDPFra
 func (m *UDPFragmentPayload) DecodeWire(src []byte) (int, error) {
 	return DecodeUDPFragmentPayload(src, m)
 }
+
+// UDPPingPayload is the decrypted 8-byte payload of a UDP ping, pong, server_ping, or client_pong datagram (0xB3 / 0xB4 / 0xBE / 0xBF).
+type UDPPingPayload struct {
+	TimestampNs uint64
+}
+
+// AppendUDPPingPayload encodes m onto dst in wire format without allocating when dst has capacity.
+func AppendUDPPingPayload(dst []byte, m *UDPPingPayload) []byte {
+	dst = binary.BigEndian.AppendUint64(dst, uint64(m.TimestampNs))
+	return dst
+}
+
+// DecodeUDPPingPayload decodes one UDPPingPayload from src into caller-owned storage m without heap allocations once slices have capacity.
+func DecodeUDPPingPayload(src []byte, m *UDPPingPayload) (int, error) {
+	off := 0
+	if len(src)-off < 8 {
+		return 0, ErrShortBuffer
+	}
+	m.TimestampNs = binary.BigEndian.Uint64(src[off : off+8])
+	off += 8
+	return off, nil
+}
+
+// AppendWire encodes m onto dst in wire format without allocating when dst has capacity.
+func (m *UDPPingPayload) AppendWire(dst []byte) []byte { return AppendUDPPingPayload(dst, m) }
+
+// DecodeWire decodes one UDPPingPayload from src into m without heap allocations once slices have capacity.
+func (m *UDPPingPayload) DecodeWire(src []byte) (int, error) { return DecodeUDPPingPayload(src, m) }

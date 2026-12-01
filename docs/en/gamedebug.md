@@ -271,7 +271,7 @@ Under `-tags release`, `gamedebug.Enabled()` returns `false`, `Overlay.View(cx)`
 
 ## Network inspector
 
-Pass `Options.Net func() NetSnapshot` (or push snapshots with `Overlay.SetNet`) to show a live network panel inside the overlay. The panel displays per-channel and per-peer bytes/s and packets/s, the transport's `netplay.InboxStats` counters (highlighting dropped unreliable packets, refused reliable packets, or an active reliable backlog), and the most recent decoded wire message types.
+Pass `Options.Net func() NetSnapshot` (or push snapshots with `Overlay.SetNet`) to show a live network panel inside the overlay. The panel displays per-channel and per-peer bytes/s and packets/s, per-peer RTT and packet loss from `netplay.LinkReporter` (`NetPeerStats.Link` when `HasLink` is true), the transport's `netplay.InboxStats` counters (highlighting dropped unreliable packets, refused reliable packets, or an active reliable backlog), and the most recent decoded wire message types.
 
 To feed the panel without per-frame heap allocations, wrap your `netplay.Transport` with `gamedebug.NewNetMonitor` and call `SampleFrame(dt)` once per frame:
 

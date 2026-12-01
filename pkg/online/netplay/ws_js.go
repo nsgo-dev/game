@@ -7,9 +7,13 @@ import (
 	"slices"
 	"sync"
 	"syscall/js"
+	"time"
 )
 
-const jsWSOpen = 1
+const (
+	jsWSOpen       = 1
+	jsWSClientPing = 2 * time.Second
+)
 
 // WebSocketTransport wraps the browser WebAssembly WebSocket API, multiplexing the same 5-byte channel+seq wire header as native builds.
 //
@@ -19,20 +23,24 @@ type WebSocketTransport struct {
 	token         []byte
 	clientVersion string
 
-	mu       sync.Mutex
-	ws       js.Value
-	localID  PeerID
-	serverID PeerID
-	channels ChannelConfig
-	state    ConnState
-	err      error
-	resume   resumeState
-	resumed  bool
-	nonce    [hsNonceSize]byte
-	seq      map[Channel]uint32
-	inbox    packetQueue
-	pending  [][]byte
-	funcs    []js.Func
+	mu           sync.Mutex
+	ws           js.Value
+	metrics      *wsLinkMetrics
+	pingStop     chan struct{}
+	pingInterval time.Duration
+	pingSeq      uint32
+	localID      PeerID
+	serverID     PeerID
+	channels     ChannelConfig
+	state        ConnState
+	err          error
+	resume       resumeState
+	resumed      bool
+	nonce        [hsNonceSize]byte
+	seq          map[Channel]uint32
+	inbox        packetQueue
+	pending      [][]byte
+	funcs        []js.Func
 
 	// admissions counts handshakes that admitted the client as a new peer rather than resuming, so a RelayTransport can tell its relay session was lost even when the new ID equals the old one.
 	admissions uint64
@@ -211,16 +219,42 @@ func (wt *WebSocketTransport) onMessage(ws js.Value, buf []byte) {
 		} else {
 			wt.admissions++
 		}
+		metrics := &wsLinkMetrics{}
+		wt.metrics = metrics
+		if wt.pingStop != nil {
+			close(wt.pingStop)
+		}
+		pingStop := make(chan struct{})
+		wt.pingStop = pingStop
+		pingEvery := wt.pingInterval
+		if pingEvery <= 0 {
+			pingEvery = jsWSClientPing
+		}
 		wt.state = ConnOpen
 		queued := wt.pending
 		wt.pending = nil
 		wt.mu.Unlock()
+		go wt.pingLoop(ws, metrics, pingEvery, pingStop)
 		for _, frame := range queued {
 			sendJS(ws, frame)
+			metrics.recordSent(len(frame))
 		}
 	case ConnOpen:
+		if ch, seq, tok, ok := decodeAppPingFrame(buf); ok {
+			metrics := wt.metrics
+			wt.mu.Unlock()
+			if ch == wsAppPongChannel && metrics != nil {
+				metrics.handlePong(buf[wireHeaderSize:], time.Now())
+			} else if ch == wsAppPingChannel {
+				sendJS(ws, encodeAppPingFrame(wsAppPongChannel, seq, tok))
+			}
+			return
+		}
 		ch, seq, payload, err := decodeWireFrame(buf)
 		if err == nil && wt.channels.allowsChannel(ch) {
+			if wt.metrics != nil {
+				wt.metrics.recordRecv(len(buf))
+			}
 			wt.inbox.push(Packet{
 				From:    wt.serverID,
 				Channel: ch,
@@ -234,6 +268,34 @@ func (wt *WebSocketTransport) onMessage(ws js.Value, buf []byte) {
 	}
 }
 
+func (wt *WebSocketTransport) pingLoop(ws js.Value, metrics *wsLinkMetrics, every time.Duration, stop <-chan struct{}) {
+	ticker := time.NewTicker(every)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-stop:
+			return
+		case <-ticker.C:
+			wt.mu.Lock()
+			ok := wt.ws.Equal(ws) && wt.state == ConnOpen
+			var seq uint32
+			if ok {
+				wt.pingSeq++
+				seq = wt.pingSeq
+			}
+			wt.mu.Unlock()
+			if !ok {
+				return
+			}
+			if ws.Get("readyState").Int() != jsWSOpen {
+				return
+			}
+			tok := metrics.issuePing(time.Now())
+			sendJS(ws, encodeAppPingFrame(wsAppPingChannel, seq, tok))
+		}
+	}
+}
+
 func sendJS(ws js.Value, frame []byte) {
 	u8 := js.Global().Get("Uint8Array").New(len(frame))
 	js.CopyBytesToJS(u8, frame)
@@ -242,6 +304,11 @@ func sendJS(ws js.Value, frame []byte) {
 
 // releaseLocked detaches and closes the current browser socket and releases its callbacks. With reconnect it closes with wsCloseReconnect, which the server counts as a drop that keeps the session, rather than as a goodbye.
 func (wt *WebSocketTransport) releaseLocked(reconnect bool) {
+	if wt.pingStop != nil {
+		close(wt.pingStop)
+		wt.pingStop = nil
+	}
+	wt.metrics = nil
 	if wt.ws.IsNull() || wt.ws.IsUndefined() {
 		return
 	}
@@ -292,11 +359,15 @@ func (wt *WebSocketTransport) Send(to PeerID, ch Channel, payload []byte) error 
 		return nil
 	}
 	ws := wt.ws
+	metrics := wt.metrics
 	wt.mu.Unlock()
 	if ws.Get("readyState").Int() != jsWSOpen {
 		return ErrDisconnected
 	}
 	sendJS(ws, frame)
+	if metrics != nil {
+		metrics.recordSent(len(frame))
+	}
 	return nil
 }
 
@@ -312,6 +383,18 @@ func (wt *WebSocketTransport) InboxStats() InboxStats {
 	wt.mu.Lock()
 	defer wt.mu.Unlock()
 	return wt.inbox.stats()
+}
+
+// LinkStats reports RTT, RTT variance, and byte/packet counters for the connected server.
+func (wt *WebSocketTransport) LinkStats(peer PeerID) (LinkStats, bool) {
+	wt.mu.Lock()
+	open := wt.state == ConnOpen && peer == wt.serverID
+	metrics := wt.metrics
+	wt.mu.Unlock()
+	if !open || metrics == nil {
+		return LinkStats{}, false
+	}
+	return metrics.snapshot(), true
 }
 
 // Recv pops the next received packet without blocking.
@@ -386,4 +469,7 @@ func (wt *WebSocketTransport) Close() error {
 	return nil
 }
 
-var _ InboxReporter = (*WebSocketTransport)(nil)
+var (
+	_ InboxReporter = (*WebSocketTransport)(nil)
+	_ LinkReporter  = (*WebSocketTransport)(nil)
+)

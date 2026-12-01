@@ -8,6 +8,7 @@ import (
 	"math"
 	"math/rand/v2"
 	"slices"
+	"time"
 )
 
 // EntityID uniquely identifies a replicated entity in a ServerWorld / ClientWorld.
@@ -1520,6 +1521,29 @@ type predictedTracker struct {
 	pending        []pendingPrediction
 }
 
+const (
+	defaultClientTickRate  = 60.0
+	maxClockExtrapolateSec = 5.0
+	arrivalWindowCap       = 32
+)
+
+type snapshotArrival struct {
+	ext int64
+	at  time.Time
+}
+
+// RenderTickOptions configures adaptive interpolation delay for ClientWorld.RenderTick.
+type RenderTickOptions struct {
+	// MinDelay is the minimum interpolation delay in ticks behind the snapshot stream (default 2 when <= 0).
+	MinDelay float64
+	// MaxDelay is the maximum interpolation delay in ticks (default 10 when <= 0; raised to at least MinDelay).
+	MaxDelay float64
+	// JitterMultiplier scales the measured arrival jitter (in ticks) added on top of MinDelay (default 2 when <= 0).
+	JitterMultiplier float64
+	// TickRate overrides the server tick rate in Hz used to convert RTT and jitter into ticks when > 0; zero uses ClientWorld's configured or estimated tick rate.
+	TickRate float64
+}
+
 // ClientWorld receives authoritative snapshots from a ServerWorld, maintains a timed snapshot ring buffer for smooth interpolation, fires spawn/despawn hooks, and supports client-side prediction with automatic server reconciliation.
 //
 // A ClientWorld follows the server's replication epoch. A complete full snapshot of a new epoch means the server restarted: the client forgets every snapshot and prediction of the old epoch as Reset does, reporting each entity it knew through OnDespawn, and continues from the new one without the game calling Reset. A delta of a new epoch only makes the client ask for a full snapshot of it. Late snapshots of an epoch the client has left are ignored, unless that epoch sends 32 snapshots in a row with none of the current epoch between them: then it is the live one, and the client follows it again.
@@ -1564,6 +1588,21 @@ type ClientWorld struct {
 	strays     int
 	// err is why the server's last replication message could not be used.
 	err error
+
+	// Server clock and adaptive interpolation delay state.
+	clock           func() time.Time
+	tickRate        float64
+	estTickRate     float64
+	arrivals        []snapshotArrival
+	hasClock        bool
+	clockExt        float64
+	clockTime       time.Time
+	lastArrivalExt  int64
+	lastArrivalTime time.Time
+	hasLastArrival  bool
+	jitterSec       float64
+	interpDelay     float64
+	hasInterpDelay  bool
 }
 
 // maxRetiredEpochs bounds how many left epochs a ClientWorld remembers. A late snapshot travels for at most a few seconds, far less than 16 server restarts take.
@@ -1591,7 +1630,220 @@ func NewClientWorld(transport Transport, serverID PeerID) *ClientWorld {
 		historyCap: defaultSnapshotHistory,
 		byTick:     make(map[uint32]map[EntityID]EntityState),
 		predicted:  make(map[EntityID]*predictedTracker),
+		clock:      defaultClockForTransport(transport),
 	}
+}
+
+// SetClock sets the clock used by ServerTick and RenderTick. Passing nil restores the transport's default clock (LoopbackHub.Now for LoopbackTransport, time.Now otherwise).
+func (c *ClientWorld) SetClock(now func() time.Time) {
+	if now == nil {
+		c.clock = defaultClockForTransport(c.transport)
+		return
+	}
+	c.clock = now
+}
+
+// SetTickRate configures the expected server simulation tick rate in Hz used by ServerTick and RenderTick. Values <= 0, NaN, or Inf clear the fixed rate and return to estimating the rate from snapshot arrival intervals (defaulting to 60 Hz before enough snapshots arrive).
+func (c *ClientWorld) SetTickRate(hz float64) {
+	if math.IsNaN(hz) || math.IsInf(hz, 0) || hz <= 0 {
+		c.tickRate = 0
+		return
+	}
+	c.tickRate = hz
+}
+
+func (c *ClientWorld) now() time.Time {
+	if c.clock != nil {
+		return c.clock()
+	}
+	return time.Now()
+}
+
+func (c *ClientWorld) effectiveTickRate(override float64) float64 {
+	if !math.IsNaN(override) && !math.IsInf(override, 0) && override > 0 {
+		return override
+	}
+	if c.tickRate > 0 {
+		return c.tickRate
+	}
+	if c.estTickRate > 0 {
+		return c.estTickRate
+	}
+	return defaultClientTickRate
+}
+
+func (c *ClientWorld) linkRTT() (oneWaySec, rttVarSec float64) {
+	lr, ok := c.transport.(LinkReporter)
+	if !ok || lr == nil {
+		return 0, 0
+	}
+	st, ok := lr.LinkStats(c.serverID)
+	if !ok {
+		return 0, 0
+	}
+	if st.RTT > 0 {
+		v := 0.5 * st.RTT.Seconds()
+		if !math.IsNaN(v) && !math.IsInf(v, 0) && v > 0 {
+			oneWaySec = v
+		}
+	}
+	if st.RTTVar > 0 {
+		v := st.RTTVar.Seconds()
+		if !math.IsNaN(v) && !math.IsInf(v, 0) && v > 0 {
+			rttVarSec = v
+		}
+	}
+	return oneWaySec, rttVarSec
+}
+
+func (c *ClientWorld) recordSnapshotArrival(ext int64) {
+	now := c.now()
+	if len(c.arrivals) == arrivalWindowCap {
+		copy(c.arrivals, c.arrivals[1:])
+		c.arrivals[len(c.arrivals)-1] = snapshotArrival{ext: ext, at: now}
+	} else {
+		c.arrivals = append(c.arrivals, snapshotArrival{ext: ext, at: now})
+	}
+	if c.tickRate <= 0 && len(c.arrivals) >= 2 {
+		oldest := c.arrivals[0]
+		newest := c.arrivals[len(c.arrivals)-1]
+		deltaExt := float64(newest.ext - oldest.ext)
+		deltaSec := newest.at.Sub(oldest.at).Seconds()
+		if deltaExt >= 1 && deltaSec >= 0.05 {
+			measured := deltaExt / deltaSec
+			if !math.IsNaN(measured) && !math.IsInf(measured, 0) {
+				measured = min(max(measured, 1.0), 1000.0)
+				if c.estTickRate <= 0 {
+					c.estTickRate = measured
+				} else {
+					c.estTickRate = 0.8*c.estTickRate + 0.2*measured
+				}
+			}
+		}
+	}
+
+	rate := c.effectiveTickRate(0)
+	if c.hasLastArrival {
+		dtExt := float64(ext - c.lastArrivalExt)
+		dtSec := now.Sub(c.lastArrivalTime).Seconds()
+		if dtExt > 0 && dtSec >= 0 {
+			expectedSec := dtExt / rate
+			dev := math.Abs(dtSec - expectedSec)
+			if dev > maxClockExtrapolateSec {
+				dev = maxClockExtrapolateSec
+			}
+			c.jitterSec += (dev - c.jitterSec) * 0.2
+		}
+	}
+	c.lastArrivalExt = ext
+	c.lastArrivalTime = now
+	c.hasLastArrival = true
+
+	oneWaySec, _ := c.linkRTT()
+	observedExt := float64(ext) + oneWaySec*rate
+	if !c.hasClock {
+		c.clockExt = observedExt
+		c.clockTime = now
+		c.hasClock = true
+		return
+	}
+	dt := now.Sub(c.clockTime).Seconds()
+	if dt < 0 {
+		dt = 0
+	}
+	if dt > maxClockExtrapolateSec {
+		dt = maxClockExtrapolateSec
+	}
+	predicted := c.clockExt + dt*rate
+	err := observedExt - predicted
+	snapThresh := max(8.0, 0.5*rate)
+	if math.Abs(err) > snapThresh {
+		c.clockExt = observedExt
+	} else {
+		next := predicted + 0.15*err
+		if next < c.clockExt {
+			next = c.clockExt
+		}
+		c.clockExt = next
+	}
+	c.clockTime = now
+}
+
+// ServerTick estimates the server's current simulation tick from snapshot arrival times and transport RTT. It returns 0 before the first snapshot arrives or after Reset.
+func (c *ClientWorld) ServerTick() float64 {
+	if !c.hasLatest || len(c.snapshots) == 0 {
+		return 0
+	}
+	last := c.snapshots[len(c.snapshots)-1]
+	if !c.hasClock {
+		return float64(last.tick)
+	}
+	dt := c.now().Sub(c.clockTime).Seconds()
+	if dt < 0 {
+		dt = 0
+	}
+	if dt > maxClockExtrapolateSec {
+		dt = maxClockExtrapolateSec
+	}
+	rate := c.effectiveTickRate(0)
+	estExt := c.clockExt + dt*rate
+	res := float64(last.tick) + (estExt - float64(last.ext))
+	if math.IsNaN(res) || math.IsInf(res, 0) {
+		return float64(last.tick)
+	}
+	return res
+}
+
+// RenderTick returns a render tick for ClientWorld.Interpolate whose interpolation delay behind the snapshot stream adapts to measured arrival jitter and transport RTT variance, clamped between opts.MinDelay and opts.MaxDelay ticks. It returns 0 before the first snapshot arrives or after Reset.
+func (c *ClientWorld) RenderTick(opts RenderTickOptions) float64 {
+	if !c.hasLatest || len(c.snapshots) == 0 {
+		return 0
+	}
+	minDelay := opts.MinDelay
+	if math.IsNaN(minDelay) || math.IsInf(minDelay, 0) || minDelay <= 0 {
+		minDelay = 2.0
+	}
+	maxDelay := opts.MaxDelay
+	if math.IsNaN(maxDelay) || math.IsInf(maxDelay, 0) || maxDelay <= 0 {
+		maxDelay = max(10.0, minDelay)
+	}
+	if maxDelay < minDelay {
+		maxDelay = minDelay
+	}
+	mult := opts.JitterMultiplier
+	if math.IsNaN(mult) || math.IsInf(mult, 0) || mult <= 0 {
+		mult = 2.0
+	}
+	rate := c.effectiveTickRate(opts.TickRate)
+	oneWaySec, rttVarSec := c.linkRTT()
+	jitterSec := max(c.jitterSec, rttVarSec)
+	targetDelay := minDelay + mult*(jitterSec*rate)
+	if math.IsNaN(targetDelay) || math.IsInf(targetDelay, 0) || targetDelay < minDelay {
+		targetDelay = minDelay
+	}
+	if targetDelay > maxDelay {
+		targetDelay = maxDelay
+	}
+	if !c.hasInterpDelay {
+		c.interpDelay = targetDelay
+		c.hasInterpDelay = true
+	} else if targetDelay > c.interpDelay {
+		c.interpDelay += (targetDelay - c.interpDelay) * 0.5
+	} else {
+		c.interpDelay += (targetDelay - c.interpDelay) * 0.1
+	}
+	if c.interpDelay < minDelay {
+		c.interpDelay = minDelay
+	}
+	if c.interpDelay > maxDelay {
+		c.interpDelay = maxDelay
+	}
+	snapshotTick := c.ServerTick() - oneWaySec*rate
+	res := snapshotTick - c.interpDelay
+	if math.IsNaN(res) || math.IsInf(res, 0) {
+		return float64(c.latestTick) - minDelay
+	}
+	return res
 }
 
 // SetLayouts attaches a validated LayoutDocument so ClientWorld knows which
@@ -1739,6 +1991,12 @@ func (c *ClientWorld) forget() {
 	c.publishSeq = make(map[EntityID]uint32)
 	c.lastResyncTick, c.hasResync = 0, false
 	c.assembly = nil
+	c.estTickRate = 0
+	c.arrivals = nil
+	c.hasClock, c.clockExt, c.clockTime = false, 0, time.Time{}
+	c.hasLastArrival, c.lastArrivalExt, c.lastArrivalTime = false, 0, time.Time{}
+	c.jitterSec = 0
+	c.interpDelay, c.hasInterpDelay = 0, false
 	if c.OnDespawn != nil {
 		slices.Sort(known)
 		for _, id := range known {
@@ -2062,6 +2320,7 @@ func (c *ClientWorld) commitSnapshot(tick uint32, entities map[EntityID]EntitySt
 	c.latestTick = tick
 	c.hasLatest = true
 	c.err = nil
+	c.recordSnapshotArrival(ext)
 
 	for len(c.snapshots) > c.historyCap {
 		oldest := c.snapshots[0]

@@ -158,6 +158,8 @@ func (c *wireClassifier) classifyApp(payload []byte) string {
 			return "rollback.input_bundle"
 		case wire.RollbackMessageTagChecksum:
 			return "rollback.checksum"
+		case wire.RollbackMessageTagInputSync:
+			return "rollback.input_sync"
 		}
 	}
 	if n, err := wire.DecodeMembershipMessage(payload, &c.memberMsg); err == nil && n == len(payload) {
@@ -228,6 +230,8 @@ func relayReliableLabel(inner string) string {
 		return "relay.reliable/rollback.input_bundle"
 	case "rollback.checksum":
 		return "relay.reliable/rollback.checksum"
+	case "rollback.input_sync":
+		return "relay.reliable/rollback.input_sync"
 	case "membership.change":
 		return "relay.reliable/membership.change"
 	case "membership.join_state_part":
@@ -243,6 +247,7 @@ func relayReliableLabel(inner string) string {
 type NetMonitor struct {
 	mu         sync.Mutex
 	inboxSrc   netplay.InboxReporter
+	linkSrc    netplay.LinkReporter
 	classifier wireClassifier
 
 	channels [2]netRateWindow
@@ -278,16 +283,19 @@ type netMonitorTransport struct {
 }
 
 // Wrap wraps inner so every successful Send and every Recv packet is observed by m with zero steady-state heap allocations.
-// If inner implements netplay.InboxReporter, SampleFrame polls its InboxStats automatically and the wrapper forwards InboxReporter calls.
+// If inner implements netplay.InboxReporter or netplay.LinkReporter, SampleFrame polls their stats automatically and the wrapper forwards both interfaces.
 func (m *NetMonitor) Wrap(inner netplay.Transport) netplay.Transport {
 	if m == nil || inner == nil {
 		return inner
 	}
+	m.mu.Lock()
 	if ir, ok := inner.(netplay.InboxReporter); ok {
-		m.mu.Lock()
 		m.inboxSrc = ir
-		m.mu.Unlock()
 	}
+	if lr, ok := inner.(netplay.LinkReporter); ok {
+		m.linkSrc = lr
+	}
+	m.mu.Unlock()
 	return &netMonitorTransport{inner: inner, mon: m}
 }
 
@@ -323,6 +331,13 @@ func (t *netMonitorTransport) InboxStats() netplay.InboxStats {
 		return ir.InboxStats()
 	}
 	return netplay.InboxStats{}
+}
+
+func (t *netMonitorTransport) LinkStats(peer netplay.PeerID) (netplay.LinkStats, bool) {
+	if lr, ok := t.inner.(netplay.LinkReporter); ok {
+		return lr.LinkStats(peer)
+	}
+	return netplay.LinkStats{}, false
 }
 
 // ObserveSend records one outbound packet and decodes its wire message type into reused buffers without steady-state allocations.
@@ -431,6 +446,11 @@ func (m *NetMonitor) SampleFrame(dt time.Duration) {
 	m.snapPeers = m.snapPeers[:0]
 	for i := range m.peers {
 		tb, tp, sb, rb, sp, rp := m.peers[i].window.rates()
+		var link netplay.LinkStats
+		var hasLink bool
+		if m.linkSrc != nil && m.peers[i].peer != netplay.PeerBroadcast {
+			link, hasLink = m.linkSrc.LinkStats(m.peers[i].peer)
+		}
 		m.snapPeers = append(m.snapPeers, NetPeerStats{
 			Peer:              m.peers[i].peer,
 			BytesPerSec:       tb,
@@ -439,6 +459,8 @@ func (m *NetMonitor) SampleFrame(dt time.Duration) {
 			RecvBytesPerSec:   rb,
 			SendPacketsPerSec: sp,
 			RecvPacketsPerSec: rp,
+			Link:              link,
+			HasLink:           hasLink,
 		})
 	}
 
@@ -609,6 +631,9 @@ func (o *Overlay) netInspectorView() core.Node {
 								label = "broadcast"
 							}
 							val := fmt.Sprintf("%s/s · %.1f pkt/s", formatBytes(int64(p.BytesPerSec)), p.PacketsPerSec)
+							if p.HasLink {
+								val = fmt.Sprintf("%s · %.1fms (±%.1f) · %.1f%% loss", val, float64(p.Link.RTT)/float64(time.Millisecond), float64(p.Link.RTTVar)/float64(time.Millisecond), p.Link.Loss*100)
+							}
 							nodes = append(nodes, core.View{
 								Style: core.Style{
 									Direction:      core.Row,

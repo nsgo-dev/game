@@ -484,7 +484,7 @@ http.ListenAndServe(":8080", health)
 - `GET /readyz`：`Ready` 为 true 时 200，否则 503；
 - `GET /metrics`：Prometheus 文本格式指标（见下表）。
 
-每次服务器 tick 用 `health.ObserveTick(time.Since(start))` 记录耗时。需要按对局（match）统计时，给 runner 设置 `Health` 字段，它就会自动记录每个对局的 tick 耗时；再用 `health.OnOverrun` 包装 runner 的 overrun 回调，即可按对局统计超时与错过的 tick 数；未命名的对局以 `match_<index>` 上报。`health.AddCollector` 在每次抓取时追加更多序列：`gameserver.GuardCollector(guard)` 导出 guard 在所有见过的 peer 上的合计（`Guard.Totals` 在 `Reset` 后仍保留该 peer 的计数），`gameserver.InboxCollector(name, transport)` 导出传输层收件箱的丢弃与拒绝计数，`gameserver.LoadCollector(runner.Load)`（`WithLoadReadiness` 也会自动注册）导出滑动窗口负载、按对局 tick p50/p99 与邮箱积压指标，任意 `func(io.Writer)` 都可以追加游戏自己的序列。
+每次服务器 tick 用 `health.ObserveTick(time.Since(start))` 记录耗时。需要按对局（match）统计时，给 runner 设置 `Health` 字段，它就会自动记录每个对局的 tick 耗时；再用 `health.OnOverrun` 包装 runner 的 overrun 回调，即可按对局统计超时与错过的 tick 数；未命名的对局以 `match_<index>` 上报。`health.AddCollector` 在每次抓取时追加更多序列：`gameserver.GuardCollector(guard)` 导出 guard 在所有见过的 peer 上的合计（`Guard.Totals` 在 `Reset` 后仍保留该 peer 的计数），`gameserver.InboxCollector(name, transport)` 导出传输层收件箱的丢弃与拒绝计数，`gameserver.LoadCollector(runner.Load)`（`WithLoadReadiness` 也会自动注册）导出滑动窗口负载、按对局 tick p50/p99 与邮箱积压指标，`gameserver.LinkCollector(name, transport)` 从实现 `netplay.LinkReporter` 的传输层导出每个 peer 的 RTT、抖动、丢包率与收发计数，任意 `func(io.Writer)` 都可以追加游戏自己的序列。
 
 | 序列 | 类型 | 标签 | 含义 |
 | --- | --- | --- | --- |
@@ -499,6 +499,8 @@ http.ListenAndServe(":8080", health)
 | `nsgo_server_match_tick_p50_seconds`、`nsgo_server_match_tick_p99_seconds`、`nsgo_server_match_overrun_ratio`、`nsgo_server_match_mailbox_len`、`nsgo_server_match_mailbox_warning` | gauge | `match` | 按对局滑动窗口 tick p50/p99、超时比例与邮箱积压（`LoadCollector`） |
 | `nsgo_server_guard_packets_total`、`nsgo_server_guard_bytes_total`、`nsgo_server_guard_dropped_total`、`nsgo_server_guard_violations_total` | counter | | guard 在所有 peer（含已遗忘）上的合计 |
 | `nsgo_net_inbox_unreliable_dropped_total`、`nsgo_net_inbox_reliable_refused_total`、`nsgo_net_inbox_reliable_warnings_total` | counter | `transport` | 传输层收件箱的丢弃、拒绝与积压告警计数 |
+| `nsgo_net_link_rtt_seconds`、`nsgo_net_link_rttvar_seconds`、`nsgo_net_link_loss_ratio` | gauge | `transport`、`peer` | 每个 peer 的平滑 RTT、RTT 方差与丢包率（`LinkCollector`） |
+| `nsgo_net_link_bytes_sent_total`、`nsgo_net_link_bytes_recv_total`、`nsgo_net_link_packets_sent_total`、`nsgo_net_link_packets_recv_total` | counter | `transport`、`peer` | 每个 peer 的字节与包计数器（`LinkCollector`） |
 
 `Health` 通过 `servicehealth` 包响应这三个端点，账号、云存档和排行榜守护进程也用它提供各自的端点（见[健康检查与指标](backend-deploy.md#健康检查与指标)），因此每个服务对探针、请求方法和未知路径的响应都一致。
 

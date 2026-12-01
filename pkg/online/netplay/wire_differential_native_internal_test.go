@@ -23,6 +23,7 @@ func FuzzWireUDPSealedDatagram(f *testing.F) {
 	types := []byte{
 		udpData, udpServerData, udpPing, udpPong, udpBye, udpPeerData, udpKick,
 		udpReliable, udpServerReliable, udpAck, udpServerAck, udpFragment, udpServerFragment,
+		udpServerPing, udpClientPong,
 	}
 
 	f.Fuzz(func(t *testing.T, typIdx uint8, peer, seq uint32, rawCh uint8, payload []byte) {
@@ -34,7 +35,7 @@ func FuzzWireUDPSealedDatagram(f *testing.F) {
 		}
 		dir := udpDirClientToServer
 		switch typ {
-		case udpServerData, udpPong, udpKick, udpServerReliable, udpServerAck, udpServerFragment:
+		case udpServerData, udpPong, udpKick, udpServerReliable, udpServerAck, udpServerFragment, udpServerPing:
 			dir = udpDirServerToClient
 		case udpPeerData:
 			dir = peer + 1
@@ -128,6 +129,17 @@ func FuzzWireUDPSealedDatagram(f *testing.F) {
 		var decFrag wire.UDPFragmentPayload
 		if n, err := wire.DecodeUDPFragmentPayload(wantFrag, &decFrag); err != nil || n != len(wantFrag) || decFrag.MsgID != relSeq || decFrag.FragIndex != fragIdx || decFrag.FragCount != fragCount || !bytes.Equal(decFrag.Data, payload) {
 			t.Fatalf("UDPFragmentPayload decode mismatch")
+		}
+
+		ts := uint64(peer)<<32 | uint64(seq)
+		wantPing := encodeUDPPingPayload(ts)
+		gotPing := wire.AppendUDPPingPayload(nil, &wire.UDPPingPayload{TimestampNs: ts})
+		if !bytes.Equal(gotPing, wantPing) {
+			t.Fatalf("UDPPingPayload encode mismatch")
+		}
+		var decPing wire.UDPPingPayload
+		if n, err := wire.DecodeUDPPingPayload(wantPing, &decPing); err != nil || n != len(wantPing) || decPing.TimestampNs != ts {
+			t.Fatalf("UDPPingPayload decode mismatch")
 		}
 	})
 }

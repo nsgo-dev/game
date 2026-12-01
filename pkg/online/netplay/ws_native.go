@@ -113,8 +113,8 @@ func serverKeepAlive(auth Auth) wsKeepAlive {
 // clientKeepAlive is the native client's keepalive.
 var clientKeepAlive = wsKeepAlive{ping: wsClientPing, idle: wsClientIdle}
 
-// wsPingLoop pings the peer every interval until stop closes or closing is set. A ping that cannot be written closes the connection, so the read loop ends and reports the drop.
-func wsPingLoop(conn stdnet.Conn, writeMu *sync.Mutex, closing *atomic.Bool, masked bool, every time.Duration, stop <-chan struct{}) {
+// wsPingLoop pings the peer every interval with an 8-byte monotonic timestamp token until stop closes or closing is set. A ping that cannot be written closes the connection, so the read loop ends and reports the drop.
+func wsPingLoop(conn stdnet.Conn, writeMu *sync.Mutex, closing *atomic.Bool, masked bool, every time.Duration, metrics *wsLinkMetrics, stop <-chan struct{}) {
 	ticker := time.NewTicker(every)
 	defer ticker.Stop()
 	for {
@@ -122,8 +122,12 @@ func wsPingLoop(conn stdnet.Conn, writeMu *sync.Mutex, closing *atomic.Bool, mas
 		case <-stop:
 			return
 		case <-ticker.C:
+			var payload []byte
+			if metrics != nil {
+				payload = encodeUDPPingPayload(metrics.issuePing(time.Now()))
+			}
 			writeMu.Lock()
-			err := writeWSFrameDeadline(conn, closing, wsOpPing, masked, nil)
+			err := writeWSFrameDeadline(conn, closing, wsOpPing, masked, payload)
 			writeMu.Unlock()
 			if errors.Is(err, ErrClosed) {
 				return // Close owns the connection now and sends the close frame itself
@@ -166,6 +170,7 @@ type WebSocketTransport struct {
 	mu          sync.Mutex
 	conn        stdnet.Conn
 	br          *bufio.Reader
+	metrics     *wsLinkMetrics
 	localID     PeerID
 	serverID    PeerID
 	channels    ChannelConfig
@@ -317,7 +322,8 @@ func (wt *WebSocketTransport) connect() error {
 		_ = conn.Close()
 		return ErrClosed
 	}
-	wt.conn, wt.br = conn, br
+	metrics := &wsLinkMetrics{}
+	wt.conn, wt.br, wt.metrics = conn, br, metrics
 	wt.deflate = deflate
 	wt.localID, wt.serverID = w.peer, w.server
 	wt.resume = resumeState{peer: w.peer, secret: w.secret}
@@ -331,8 +337,8 @@ func (wt *WebSocketTransport) connect() error {
 	wt.err = nil
 	wt.mu.Unlock()
 	stop := make(chan struct{})
-	go wsPingLoop(conn, &wt.writeMu, &wt.closing, true, wt.ka.ping, stop)
-	go wt.readLoop(conn, br, deflate, stop)
+	go wsPingLoop(conn, &wt.writeMu, &wt.closing, true, wt.ka.ping, metrics, stop)
+	go wt.readLoop(conn, br, deflate, metrics, stop)
 	return nil
 }
 
@@ -430,13 +436,13 @@ func (wt *WebSocketTransport) recordDecompressionRefused() {
 	wt.mu.Unlock()
 }
 
-func (wt *WebSocketTransport) readLoop(conn stdnet.Conn, br *bufio.Reader, deflate bool, stop chan struct{}) {
+func (wt *WebSocketTransport) readLoop(conn stdnet.Conn, br *bufio.Reader, deflate bool, metrics *wsLinkMetrics, stop chan struct{}) {
 	cause := ErrDisconnected
 	defer func() {
 		close(stop)
 		wt.mu.Lock()
 		if wt.conn == conn {
-			wt.conn, wt.br = nil, nil
+			wt.conn, wt.br, wt.metrics = nil, nil, nil
 			wt.deflate = false
 			if wt.state == ConnOpen {
 				wt.state = ConnDisconnected
@@ -469,7 +475,7 @@ func (wt *WebSocketTransport) readLoop(conn stdnet.Conn, br *bufio.Reader, defla
 			_ = writeWSFrameDeadline(conn, &wt.closing, wsOpPong, true, payload)
 			wt.writeMu.Unlock()
 		case wsOpPong:
-			continue
+			metrics.handlePong(payload, time.Now())
 		case wsOpClose:
 			if wsCloseCode(payload) == wsCloseKicked {
 				reason := ""
@@ -504,7 +510,7 @@ func (wt *WebSocketTransport) readLoop(conn stdnet.Conn, br *bufio.Reader, defla
 					}
 					payload = inflated
 				}
-				wt.deliverBinary(conn, payload)
+				wt.deliverBinary(conn, metrics, payload)
 			}
 		case wsOpContinuation:
 			if !inFrag {
@@ -529,7 +535,7 @@ func (wt *WebSocketTransport) readLoop(conn stdnet.Conn, br *bufio.Reader, defla
 						msg = make([]byte, len(fragBuf))
 						copy(msg, fragBuf)
 					}
-					wt.deliverBinary(conn, msg)
+					wt.deliverBinary(conn, metrics, msg)
 				}
 				fragBuf = fragBuf[:0]
 				fragCompressed = false
@@ -539,7 +545,10 @@ func (wt *WebSocketTransport) readLoop(conn stdnet.Conn, br *bufio.Reader, defla
 	}
 }
 
-func (wt *WebSocketTransport) deliverBinary(conn stdnet.Conn, frame []byte) {
+func (wt *WebSocketTransport) deliverBinary(conn stdnet.Conn, metrics *wsLinkMetrics, frame []byte) {
+	if len(frame) > 0 && (Channel(frame[0]) == wsAppPingChannel || Channel(frame[0]) == wsAppPongChannel) {
+		return
+	}
 	ch, seq, payload, err := decodeWireFrame(frame)
 	if err != nil {
 		return
@@ -548,6 +557,7 @@ func (wt *WebSocketTransport) deliverBinary(conn stdnet.Conn, frame []byte) {
 	copy(cp, payload)
 	wt.mu.Lock()
 	if wt.conn == conn && wt.state == ConnOpen && wt.channels.allowsChannel(ch) {
+		metrics.recordRecv(len(frame))
 		wt.inbox.push(Packet{
 			From:    wt.serverID,
 			Channel: ch,
@@ -573,7 +583,7 @@ func (wt *WebSocketTransport) Send(to PeerID, ch Channel, payload []byte) error 
 		return ErrPayloadTooLarge
 	}
 	wt.mu.Lock()
-	state, conn, serverID, channels, deflate, compCfg := wt.state, wt.conn, wt.serverID, wt.channels, wt.deflate, wt.compression
+	state, conn, serverID, channels, deflate, compCfg, metrics := wt.state, wt.conn, wt.serverID, wt.channels, wt.deflate, wt.compression, wt.metrics
 	wt.mu.Unlock()
 	switch {
 	case state == ConnClosed:
@@ -602,7 +612,11 @@ func (wt *WebSocketTransport) Send(to PeerID, ch Channel, payload []byte) error 
 			rsv = wsRSV1
 		}
 	}
-	return writeWSFrameDeadlineRSV(conn, &wt.closing, rsv, wsOpBinary, true, frame)
+	err := writeWSFrameDeadlineRSV(conn, &wt.closing, rsv, wsOpBinary, true, frame)
+	if err == nil && metrics != nil {
+		metrics.recordSent(len(frame))
+	}
+	return err
 }
 
 // SetInboxLimits bounds the packets the transport keeps until Recv takes them (see InboxLimits).
@@ -617,6 +631,18 @@ func (wt *WebSocketTransport) InboxStats() InboxStats {
 	wt.mu.Lock()
 	defer wt.mu.Unlock()
 	return wt.inbox.stats()
+}
+
+// LinkStats reports RTT, RTT variance, and byte/packet counters for the connected server.
+func (wt *WebSocketTransport) LinkStats(peer PeerID) (LinkStats, bool) {
+	wt.mu.Lock()
+	open := wt.state == ConnOpen && peer == wt.serverID
+	metrics := wt.metrics
+	wt.mu.Unlock()
+	if !open || metrics == nil {
+		return LinkStats{}, false
+	}
+	return metrics.snapshot(), true
 }
 
 // Recv pops the next received packet without blocking.
@@ -711,6 +737,7 @@ type wsClientConn struct {
 	id      PeerID
 	conn    stdnet.Conn
 	br      *bufio.Reader
+	metrics *wsLinkMetrics
 	writeMu sync.Mutex
 	closing atomic.Bool // set before the close frame, when a Kick's or Close's flush runs out of time, and by an outbox overflow; see writeWSFrameDeadline
 	out     *outbox     // the frames Send queued and writeClientLoop has not written yet
@@ -1068,7 +1095,7 @@ func (s *WebSocketServer) handleConn(conn stdnet.Conn) {
 		return
 	}
 
-	client := &wsClientConn{conn: conn, br: br, out: newOutbox(&s.outCounters), writerDone: make(chan struct{}), deflate: deflate, compression: compCfg}
+	client := &wsClientConn{conn: conn, br: br, metrics: &wsLinkMetrics{}, out: newOutbox(&s.outCounters), writerDone: make(chan struct{}), deflate: deflate, compression: compCfg}
 	defer client.out.close()
 	// Hold the client's write lock until the welcome is out, so no close frame from Kick or Close overtakes it once the session is visible. Send only queues frames, and the writer that writes them starts after the welcome.
 	client.writeMu.Lock()
@@ -1097,7 +1124,7 @@ func (s *WebSocketServer) handleConn(conn stdnet.Conn) {
 	ir.idle = s.ka.idle
 	stop := make(chan struct{})
 	defer close(stop)
-	go wsPingLoop(conn, &client.writeMu, &client.closing, false, s.ka.ping, stop)
+	go wsPingLoop(conn, &client.writeMu, &client.closing, false, s.ka.ping, client.metrics, stop)
 	go s.writeClientLoop(client)
 	s.readClientLoop(client)
 }
@@ -1147,6 +1174,7 @@ func (s *WebSocketServer) writeClientLoop(c *wsClientConn) {
 			_ = c.conn.Close()
 			return
 		}
+		c.metrics.recordSent(len(item.data))
 	}
 }
 
@@ -1263,7 +1291,7 @@ func (s *WebSocketServer) readClientLoop(c *wsClientConn) {
 				return // a pong that failed or timed out may have left part of a frame on the wire, so end the connection
 			}
 		case wsOpPong:
-			continue
+			c.metrics.handlePong(payload, time.Now())
 		case wsOpClose:
 			c.writeMu.Lock()
 			_ = writeWSFrameDeadline(c.conn, &c.closing, wsOpClose, false, nil)
@@ -1356,6 +1384,15 @@ func wsCloseCode(payload []byte) uint16 {
 
 // deliverFromClient queues one of a client's frames. It returns false when the client is past its reliable inbox cap (InboxLimits.Reliable), and the caller then ends the client's session.
 func (s *WebSocketServer) deliverFromClient(c *wsClientConn, frame []byte) bool {
+	if len(frame) > 0 && (Channel(frame[0]) == wsAppPingChannel || Channel(frame[0]) == wsAppPongChannel) {
+		if ch, seq, tok, ok := decodeAppPingFrame(frame); ok && ch == wsAppPingChannel {
+			pong := encodeAppPingFrame(wsAppPongChannel, seq, tok)
+			c.writeMu.Lock()
+			_ = writeWSFrameDeadline(c.conn, &c.closing, wsOpBinary, false, pong)
+			c.writeMu.Unlock()
+		}
+		return true
+	}
 	ch, seq, payload, err := decodeWireFrame(frame)
 	if err != nil {
 		return true
@@ -1365,6 +1402,7 @@ func (s *WebSocketServer) deliverFromClient(c *wsClientConn, frame []byte) bool 
 	ok := true
 	s.mu.Lock()
 	if sess := s.table.sessions[c.id]; !s.closed && sess != nil && sess.link == c && s.channels.allowsChannel(ch) {
+		c.metrics.recordRecv(len(frame))
 		ok = s.inbox.admit(Packet{
 			From:    c.id,
 			Channel: ch,
@@ -1499,6 +1537,24 @@ func (s *WebSocketServer) InboxStats() InboxStats {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.inbox.stats()
+}
+
+// LinkStats reports the per-peer RTT, RTT variance, and byte/packet counters for a connected client.
+func (s *WebSocketServer) LinkStats(peer PeerID) (LinkStats, bool) {
+	s.mu.Lock()
+	var metrics *wsLinkMetrics
+	if !s.closed {
+		if sess := s.table.sessions[peer]; sess != nil && sess.connected {
+			if c, ok := sess.link.(*wsClientConn); ok {
+				metrics = c.metrics
+			}
+		}
+	}
+	s.mu.Unlock()
+	if metrics == nil {
+		return LinkStats{}, false
+	}
+	return metrics.snapshot(), true
 }
 
 // SetOutboxLimits bounds the frames the server holds for each client before they are written (see OutboxLimits).

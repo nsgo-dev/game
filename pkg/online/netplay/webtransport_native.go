@@ -146,6 +146,7 @@ type WebTransportTransport struct {
 	tr       *webtransport.Transport
 	sess     *webtransport.Session
 	stream   *webtransport.Stream
+	metrics  *wsLinkMetrics
 	localID  PeerID
 	serverID PeerID
 	channels ChannelConfig
@@ -317,7 +318,8 @@ func (wt *WebTransportTransport) connect() error {
 		_ = tr.Close()
 		return ErrClosed
 	}
-	wt.tr, wt.sess, wt.stream = tr, sess, stream
+	metrics := &wsLinkMetrics{}
+	wt.tr, wt.sess, wt.stream, wt.metrics = tr, sess, stream, metrics
 	wt.localID, wt.serverID = w.peer, w.server
 	wt.seqHigh = 0
 	wt.resume = resumeState{peer: w.peer, secret: w.secret}
@@ -331,9 +333,37 @@ func (wt *WebTransportTransport) connect() error {
 	wt.err = nil
 	wt.mu.Unlock()
 
-	go wt.readDatagramLoop(sess)
-	go wt.readReliableLoop(sess, stream)
+	stop := make(chan struct{})
+	go wt.pingLoop(stream, metrics, stop)
+	go wt.readDatagramLoop(sess, metrics)
+	go wt.readReliableLoop(sess, stream, metrics, stop)
 	return nil
+}
+
+func (wt *WebTransportTransport) pingLoop(stream *webtransport.Stream, metrics *wsLinkMetrics, stop <-chan struct{}) {
+	every := wt.dialCfg.ping
+	if every <= 0 {
+		every = wtClientPing
+	}
+	ticker := time.NewTicker(every)
+	defer ticker.Stop()
+	var seq uint32
+	for {
+		select {
+		case <-stop:
+			return
+		case <-ticker.C:
+			seq++
+			tok := metrics.issuePing(time.Now())
+			frame := encodeAppPingFrame(wsAppPingChannel, seq, tok)
+			wt.writeMu.Lock()
+			err := writeWTStreamFrame(stream, &wt.closing, frame)
+			wt.writeMu.Unlock()
+			if err != nil {
+				return
+			}
+		}
+	}
 }
 
 func wtClientHandshake(stream *webtransport.Stream, token []byte, clientVersion string, res resumeState) (welcome, error) {
@@ -366,12 +396,13 @@ func (wt *WebTransportTransport) fail(err error) error {
 	return err
 }
 
-func (wt *WebTransportTransport) readReliableLoop(sess *webtransport.Session, stream *webtransport.Stream) {
+func (wt *WebTransportTransport) readReliableLoop(sess *webtransport.Session, stream *webtransport.Stream, metrics *wsLinkMetrics, stop chan struct{}) {
 	cause := ErrDisconnected
 	defer func() {
+		close(stop)
 		wt.mu.Lock()
 		if wt.sess == sess {
-			wt.sess, wt.stream = nil, nil
+			wt.sess, wt.stream, wt.metrics = nil, nil, nil
 			if wt.state == ConnOpen {
 				wt.state = ConnDisconnected
 				wt.err = cause
@@ -388,15 +419,27 @@ func (wt *WebTransportTransport) readReliableLoop(sess *webtransport.Session, st
 			cause = fmt.Errorf("%w: %w", ErrDisconnected, err)
 			return
 		}
+		if ch, seq, tok, ok := decodeAppPingFrame(frame); ok {
+			if ch == wsAppPongChannel {
+				metrics.handlePong(frame[wireHeaderSize:], time.Now())
+			} else if ch == wsAppPingChannel {
+				pong := encodeAppPingFrame(wsAppPongChannel, seq, tok)
+				wt.writeMu.Lock()
+				_ = writeWTStreamFrame(stream, &wt.closing, pong)
+				wt.writeMu.Unlock()
+			}
+			continue
+		}
 		ch, seq, payload, err := decodeWireFrame(frame)
 		if err != nil || !ch.isReliable() {
 			continue
 		}
+		metrics.recordRecv(len(frame))
 		wt.deliver(sess, ch, seq, payload)
 	}
 }
 
-func (wt *WebTransportTransport) readDatagramLoop(sess *webtransport.Session) {
+func (wt *WebTransportTransport) readDatagramLoop(sess *webtransport.Session, metrics *wsLinkMetrics) {
 	ctx := sess.Context()
 	for {
 		dgram, err := sess.ReceiveDatagram(ctx)
@@ -407,6 +450,8 @@ func (wt *WebTransportTransport) readDatagramLoop(sess *webtransport.Session) {
 		if err != nil || !ch.isUnreliable() {
 			continue
 		}
+		metrics.recordDatagramSeq(ch, seq)
+		metrics.recordRecv(len(dgram))
 		wt.deliver(sess, ch, seq, payload)
 	}
 }
@@ -441,7 +486,7 @@ func (wt *WebTransportTransport) notify() {
 // Send transmits payload to the server. Reliable frames travel on the bidirectional QUIC stream; ChannelUnreliable and ChannelUnreliableSequenced frames travel as independent QUIC datagrams (returning ErrPayloadTooLarge if payload exceeds the QUIC datagram MTU).
 func (wt *WebTransportTransport) Send(to PeerID, ch Channel, payload []byte) error {
 	wt.mu.Lock()
-	state, sess, stream, serverID, channels := wt.state, wt.sess, wt.stream, wt.serverID, wt.channels
+	state, sess, stream, serverID, channels, metrics := wt.state, wt.sess, wt.stream, wt.serverID, wt.channels, wt.metrics
 	wt.mu.Unlock()
 	switch {
 	case state == ConnClosed:
@@ -463,7 +508,11 @@ func (wt *WebTransportTransport) Send(to PeerID, ch Channel, payload []byte) err
 		}
 		wt.relSeq[ch]++
 		frame := encodeWireFrame(ch, wt.relSeq[ch], payload)
-		return writeWTStreamFrame(stream, &wt.closing, frame)
+		err := writeWTStreamFrame(stream, &wt.closing, frame)
+		if err == nil && metrics != nil {
+			metrics.recordSent(len(frame))
+		}
+		return err
 	}
 	var seq uint32
 	if ch == ChannelUnreliableSequenced {
@@ -472,7 +521,11 @@ func (wt *WebTransportTransport) Send(to PeerID, ch Channel, payload []byte) err
 		seq = wt.unrelSeq.Add(1)
 	}
 	frame := encodeWireFrame(ch, seq, payload)
-	return wrapDatagramErr(sess.SendDatagram(frame))
+	err := wrapDatagramErr(sess.SendDatagram(frame))
+	if err == nil && metrics != nil {
+		metrics.recordSent(len(frame))
+	}
+	return err
 }
 
 // SetInboxLimits bounds the packets the transport keeps until Recv takes them (see InboxLimits).
@@ -487,6 +540,18 @@ func (wt *WebTransportTransport) InboxStats() InboxStats {
 	wt.mu.Lock()
 	defer wt.mu.Unlock()
 	return wt.inbox.stats()
+}
+
+// LinkStats reports RTT, RTT variance, datagram sequence-gap loss, and byte/packet counters for the connected server.
+func (wt *WebTransportTransport) LinkStats(peer PeerID) (LinkStats, bool) {
+	wt.mu.Lock()
+	open := wt.state == ConnOpen && peer == wt.serverID
+	metrics := wt.metrics
+	wt.mu.Unlock()
+	if !open || metrics == nil {
+		return LinkStats{}, false
+	}
+	return metrics.snapshot(), true
 }
 
 // Recv pops the next received packet without blocking.
@@ -592,6 +657,7 @@ type wtClientConn struct {
 	id      PeerID
 	sess    *webtransport.Session
 	stream  *webtransport.Stream
+	metrics *wsLinkMetrics
 	writeMu sync.Mutex
 	closing atomic.Bool // set by WebTransportServer.Close and an outbox overflow
 	out     *outbox     // the reliable frames Send queued and writeClientLoop has not written yet
@@ -639,6 +705,7 @@ type WebTransportServer struct {
 	wtSrv     *webtransport.Server
 	serverID  PeerID
 	origins   []string
+	ka        wsKeepAlive
 	serveDone chan struct{}
 	closeCh   chan struct{}
 
@@ -703,6 +770,7 @@ func listenWebTransportConn(pc stdnet.PacketConn, serverID PeerID, auth Auth, cf
 		pc:        pc,
 		serverID:  serverID,
 		origins:   origins,
+		ka:        ka,
 		serveDone: make(chan struct{}),
 		closeCh:   make(chan struct{}),
 		table:     newSessionTable(auth, serverID, false),
@@ -782,7 +850,7 @@ func (s *WebTransportServer) handleSession(sess *webtransport.Session, dgramPref
 		return
 	}
 
-	client := &wtClientConn{sess: sess, stream: stream, out: newOutbox(&s.outCounters), dgrams: newOutbox(&s.outCounters), dgramPrefix: dgramPrefix}
+	client := &wtClientConn{sess: sess, stream: stream, metrics: &wsLinkMetrics{}, out: newOutbox(&s.outCounters), dgrams: newOutbox(&s.outCounters), dgramPrefix: dgramPrefix}
 	defer client.out.close()
 	defer client.dgrams.close()
 	// Hold the client's write lock until the welcome is out. Send only queues frames, and the writers that write them start after the welcome, so no game packet overtakes it once the session is visible to Send.
@@ -809,15 +877,44 @@ func (s *WebTransportServer) handleSession(sess *webtransport.Session, dgramPref
 	}
 	_ = stream.SetDeadline(time.Time{})
 
+	stopPing := make(chan struct{})
+	defer close(stopPing)
 	dgramDone := make(chan struct{})
 	go func() {
 		defer close(dgramDone)
 		s.readDatagramLoop(client)
 	}()
+	go s.pingClientLoop(client, stopPing)
 	go s.writeClientLoop(client)
 	go s.writeDatagramLoop(client)
 	s.readReliableLoop(client)
 	<-dgramDone
+}
+
+func (s *WebTransportServer) pingClientLoop(c *wtClientConn, stop <-chan struct{}) {
+	every := s.ka.ping
+	if every <= 0 {
+		every = wtClientPing
+	}
+	ticker := time.NewTicker(every)
+	defer ticker.Stop()
+	var seq uint32
+	for {
+		select {
+		case <-stop:
+			return
+		case <-ticker.C:
+			seq++
+			tok := c.metrics.issuePing(time.Now())
+			frame := encodeAppPingFrame(wsAppPingChannel, seq, tok)
+			c.writeMu.Lock()
+			err := writeWTStreamFrame(c.stream, &c.closing, frame)
+			c.writeMu.Unlock()
+			if err != nil {
+				return
+			}
+		}
+	}
 }
 
 // writeClientLoop writes the reliable frames Send queued for a client until its outbox closes, which happens when the session ends. A write that fails or times out may have left part of a frame on the stream, so it closes the session instead of writing the next frame after it: the read loop then reports the drop, and no later frame reaches the client misframed.
@@ -831,6 +928,7 @@ func (s *WebTransportServer) writeClientLoop(c *wtClientConn) {
 		err := writeWTStreamFrame(c.stream, &c.closing, item.data)
 		c.writeMu.Unlock()
 		if err == nil {
+			c.metrics.recordSent(len(item.data))
 			continue
 		}
 		c.out.close()
@@ -851,6 +949,7 @@ func (s *WebTransportServer) writeDatagramLoop(c *wtClientConn) {
 		}
 		err := c.sess.SendDatagram(item.data)
 		if err == nil {
+			c.metrics.recordSent(len(item.data))
 			continue
 		}
 		if tooLarge, ok := errors.AsType[*quic.DatagramTooLargeError](err); ok {
@@ -979,10 +1078,22 @@ func (s *WebTransportServer) readReliableLoop(c *wtClientConn) {
 			goodbye = true
 			return
 		}
+		if ch, seq, tok, ok := decodeAppPingFrame(frame); ok {
+			if ch == wsAppPongChannel {
+				c.metrics.handlePong(frame[wireHeaderSize:], time.Now())
+			} else if ch == wsAppPingChannel {
+				pong := encodeAppPingFrame(wsAppPongChannel, seq, tok)
+				c.writeMu.Lock()
+				_ = writeWTStreamFrame(c.stream, &c.closing, pong)
+				c.writeMu.Unlock()
+			}
+			continue
+		}
 		ch, seq, payload, err := decodeWireFrame(frame)
 		if err != nil || !ch.isReliable() {
 			continue
 		}
+		c.metrics.recordRecv(len(frame))
 		if !s.deliverFromClient(c, ch, seq, payload) {
 			goodbye = true // past its reliable inbox cap: end the session so its reliable stream never resumes with a gap
 			return
@@ -1001,6 +1112,8 @@ func (s *WebTransportServer) readDatagramLoop(c *wtClientConn) {
 		if err != nil || !ch.isUnreliable() {
 			continue
 		}
+		c.metrics.recordDatagramSeq(ch, seq)
+		c.metrics.recordRecv(len(dgram))
 		s.deliverFromClient(c, ch, seq, payload)
 	}
 }
@@ -1168,6 +1281,24 @@ func (s *WebTransportServer) InboxStats() InboxStats {
 	return s.inbox.stats()
 }
 
+// LinkStats reports per-peer RTT, RTT variance, datagram sequence-gap loss, and byte/packet counters for a connected client.
+func (s *WebTransportServer) LinkStats(peer PeerID) (LinkStats, bool) {
+	s.mu.Lock()
+	var metrics *wsLinkMetrics
+	if !s.closed {
+		if sess := s.table.sessions[peer]; sess != nil && sess.connected {
+			if c, ok := sess.link.(*wtClientConn); ok {
+				metrics = c.metrics
+			}
+		}
+	}
+	s.mu.Unlock()
+	if metrics == nil {
+		return LinkStats{}, false
+	}
+	return metrics.snapshot(), true
+}
+
 // Recv pops the next received packet from any connected client without blocking.
 func (s *WebTransportServer) Recv() (Packet, bool) {
 	s.mu.Lock()
@@ -1258,10 +1389,12 @@ func (s *WebTransportServer) relayWake() <-chan struct{} {
 var (
 	_ Transport     = (*WebTransportTransport)(nil)
 	_ InboxReporter = (*WebTransportTransport)(nil)
+	_ LinkReporter  = (*WebTransportTransport)(nil)
 	_ relayAdmitted = (*WebTransportTransport)(nil)
 	_ Transport     = (*WebTransportServer)(nil)
 	_ PeerEvents    = (*WebTransportServer)(nil)
 	_ RelayServer   = (*WebTransportServer)(nil)
 	_ InboxReporter = (*WebTransportServer)(nil)
+	_ LinkReporter  = (*WebTransportServer)(nil)
 	_ relayWaker    = (*WebTransportServer)(nil)
 )

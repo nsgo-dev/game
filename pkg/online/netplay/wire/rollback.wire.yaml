@@ -39,6 +39,16 @@ messages:
         type: u32
       - name: checksum
         type: u64
+  - name: InputSync
+    doc: InputSync carries the sender's per-peer frame advantage alongside a 1-byte counted list of redundant InputFrames following tag 15.
+    fields:
+      - name: frame_advantage
+        type: i16
+      - name: inputs
+        type: array
+        array:
+          length: u8
+          of: InputFrame
 unions:
   - name: RollbackMessage
     doc: RollbackMessage is a tag-discriminated lockstep or rollback input/checksum packet.
@@ -57,3 +67,7 @@ unions:
         tag: 12
         message: ChecksumMsg
         doc: Periodic desync checksum (tag 12).
+      - name: input_sync
+        tag: 15
+        message: InputSync
+        doc: Redundant input bundle with per-peer frame advantage (tag 15).

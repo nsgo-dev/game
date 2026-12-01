@@ -732,16 +732,16 @@ func (st *udpPeerState) handleReliableCompressed(
 	return nil
 }
 
-func (st *udpPeerState) handleAck(ch Channel, aeadSeq uint32, pt []byte, cfg ChannelConfig, now time.Time) {
+func (st *udpPeerState) handleAck(ch Channel, aeadSeq uint32, pt []byte, cfg ChannelConfig, now time.Time) ackResult {
 	if !cfg.allowsChannel(ch) || !ch.isReliable() {
-		return
+		return ackResult{}
 	}
 	next, mask, ok := decodeUDPAckPayload(pt)
 	if !ok {
-		return
+		return ackResult{}
 	}
 	if aeadSeq > 0 && aeadSeq <= st.lastAckSeq[ch] {
-		return // stale reordered ACK
+		return ackResult{} // stale reordered ACK
 	}
 	if aeadSeq > 0 {
 		if st.lastAckSeq == nil {
@@ -750,8 +750,9 @@ func (st *udpPeerState) handleAck(ch Channel, aeadSeq uint32, pt []byte, cfg Cha
 		st.lastAckSeq[ch] = aeadSeq
 	}
 	if ln := st.lanes[ch]; ln != nil {
-		ln.stream.ackMonotonic(next, mask, now)
+		return ln.stream.ackMonotonic(next, mask, now)
 	}
+	return ackResult{}
 }
 
 // pump drains any buffered reliable segments that can now be delivered, flushes pending acknowledgements, retransmits overdue reliable segments with fresh AEAD sequence numbers, and expires stale partial unreliable messages.

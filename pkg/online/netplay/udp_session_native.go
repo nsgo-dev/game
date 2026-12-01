@@ -31,6 +31,46 @@ const (
 	udpCookieWindow = 5 * time.Second
 )
 
+// udpLinkMetrics tracks per-peer RTT, sequence-gap packet loss, and byte/packet counters on UDPServer and UDPClient under their owning transport's mutex.
+type udpLinkMetrics struct {
+	rtt         rttEstimator
+	pings       pingTracker
+	lastPing    time.Time
+	loss        seqLossWindow
+	bytesSent   uint64
+	bytesRecv   uint64
+	packetsSent uint64
+	packetsRecv uint64
+}
+
+func (m *udpLinkMetrics) recordSent(n int) {
+	if n > 0 {
+		m.bytesSent += uint64(n)
+	}
+	m.packetsSent++
+}
+
+func (m *udpLinkMetrics) recordRecv(seq uint32, n int) {
+	m.loss.record(seq)
+	if n > 0 {
+		m.bytesRecv += uint64(n)
+	}
+	m.packetsRecv++
+}
+
+func (m *udpLinkMetrics) linkStats() LinkStats {
+	rtt, rttvar := m.rtt.stats()
+	return LinkStats{
+		RTT:         rtt,
+		RTTVar:      rttvar,
+		Loss:        m.loss.loss(),
+		BytesSent:   m.bytesSent,
+		BytesRecv:   m.bytesRecv,
+		PacketsSent: m.packetsSent,
+		PacketsRecv: m.packetsRecv,
+	}
+}
+
 // udpLink binds a UDP session to the address and directional AEAD ciphers established by its Noise NK handshake.
 type udpLink struct {
 	addr      stdnet.Addr
@@ -46,6 +86,7 @@ type udpLink struct {
 	recvCipher   udpCipher
 	recv         replayWindow
 	state        *udpPeerState
+	metrics      udpLinkMetrics
 }
 
 // UDPServer is a native UDP Transport for a server whose clients connect with DialUDP. Each client first echoes a stateless cookie the server sent to its address, proving it receives there, and then runs a Noise NK key exchange (handshake version 3) against the server's static X25519 key before its packets reach Recv; a hello without a valid cookie gets only the cookie, smaller than the hello, and takes no session slot and no Auth.Verify call. Then the token and resume secret travel encrypted, Auth.Verify checks the token, and the server assigns the client's ID in an encrypted welcome.
@@ -63,12 +104,14 @@ type UDPServer struct {
 	cookieKey [32]byte
 	stop      chan struct{}
 
-	mu          sync.Mutex
-	table       *sessionTable
-	channels    ChannelConfig
-	compression CompressionConfig
-	compEnabled atomic.Bool
-	byNonce     map[[hsNonceSize]byte]PeerID
+	mu           sync.Mutex
+	table        *sessionTable
+	customClock  bool
+	pingInterval time.Duration
+	channels     ChannelConfig
+	compression  CompressionConfig
+	compEnabled  atomic.Bool
+	byNonce      map[[hsNonceSize]byte]PeerID
 	// admitted maps the nonce of every hello bound in the last two cookie windows to when it stops counting, so an exact replay of an admitted hello, still carrying a valid cookie after its session has gone, does not join again.
 	admitted map[[hsNonceSize]byte]time.Time
 	inbox    packetQueue
@@ -133,16 +176,18 @@ func newUDPServerWithKey(conn stdnet.PacketConn, serverID PeerID, auth Auth, sta
 		serverID = 1
 	}
 	s := &UDPServer{
-		conn:        conn,
-		serverID:    serverID,
-		staticKey:   staticKey,
-		stop:        make(chan struct{}),
-		table:       newSessionTable(auth, serverID, true),
-		channels:    auth.Channels,
-		compression: auth.Compression,
-		byNonce:     make(map[[hsNonceSize]byte]PeerID),
-		admitted:    make(map[[hsNonceSize]byte]time.Time),
-		changed:     make(chan struct{}, 1),
+		conn:         conn,
+		serverID:     serverID,
+		staticKey:    staticKey,
+		stop:         make(chan struct{}),
+		table:        newSessionTable(auth, serverID, true),
+		customClock:  auth.Now != nil,
+		pingInterval: udpKeepAlive,
+		channels:     auth.Channels,
+		compression:  auth.Compression,
+		byNonce:      make(map[[hsNonceSize]byte]PeerID),
+		admitted:     make(map[[hsNonceSize]byte]time.Time),
+		changed:      make(chan struct{}, 1),
 	}
 	s.compEnabled.Store(auth.Compression.Enabled)
 	_, _ = rand.Read(s.cookieKey[:]) // crypto/rand.Read never fails since Go 1.24
@@ -207,6 +252,11 @@ func (s *UDPServer) pumpPeers() {
 		return
 	}
 	now := s.table.now()
+	wallNow := time.Now()
+	pingEvery := s.pingInterval
+	if pingEvery <= 0 {
+		pingEvery = udpKeepAlive
+	}
 	var out []outbound
 	for _, sess := range s.table.sessions {
 		if !sess.connected {
@@ -234,7 +284,17 @@ func (s *UDPServer) pumpPeers() {
 			s.inbox.admit,
 		)
 		for _, dg := range dgrams {
+			link.metrics.recordSent(len(dg))
 			out = append(out, outbound{addr: link.addr, dgram: dg})
+		}
+		if wallNow.Sub(link.metrics.lastPing) >= pingEvery {
+			if seq, ok := nextSeq(&link.sendSeq); ok {
+				tok := link.metrics.pings.issue(wallNow)
+				dg := link.sendCipher.seal(nil, udpDirServerToClient, udpServerPing, peerID, seq, ChannelUnreliable, encodeUDPPingPayload(tok))
+				link.metrics.lastPing = wallNow
+				link.metrics.recordSent(len(dg))
+				out = append(out, outbound{addr: link.addr, dgram: dg})
+			}
 		}
 	}
 	s.mu.Unlock()
@@ -280,7 +340,7 @@ func (s *UDPServer) readLoop() {
 		switch b[0] {
 		case hsHello:
 			s.handleHello(b, from)
-		case udpData, udpReliable, udpAck, udpFragment, udpPing, udpBye:
+		case udpData, udpReliable, udpAck, udpFragment, udpPing, udpClientPong, udpBye:
 			s.handleSealed(b, from, plainBuf)
 		}
 	}
@@ -506,6 +566,7 @@ func (s *UDPServer) bindLocked(resp *noiseNKResponder, sess *session, nonce [hsN
 		sendCipher:   sendCipher,
 		recvCipher:   recvCipher,
 		state:        &udpPeerState{},
+		metrics:      udpLinkMetrics{lastPing: time.Now()},
 	}
 	s.byNonce[nonce] = sess.id
 	s.pruneNoncesLocked()
@@ -565,6 +626,7 @@ func (s *UDPServer) handleSealed(b []byte, from stdnet.Addr, plainBuf []byte) {
 		return
 	}
 	link.recv.accept(hdr.seq)
+	link.metrics.recordRecv(hdr.seq, len(b))
 	now := s.table.now()
 	sess.lastSeen = now
 	if link.state == nil {
@@ -595,14 +657,28 @@ func (s *UDPServer) handleSealed(b []byte, from stdnet.Addr, plainBuf []byte) {
 			func() bool { return s.inbox.hasReliableRoom(peerID) },
 			s.inbox.admit,
 		)
+		if reply != nil {
+			link.metrics.recordSent(len(reply))
+		}
 	case udpAck:
 		if !hdr.compressed {
-			link.state.handleAck(hdr.ch, hdr.seq, pt, s.channels, now)
+			if res := link.state.handleAck(hdr.ch, hdr.seq, pt, s.channels, now); res.hasRTT && !s.customClock {
+				link.metrics.rtt.sample(res.lastRTT)
+			}
 		}
 	case udpPing:
-		if !hdr.compressed {
+		if !hdr.compressed && (len(pt) == 0 || len(pt) == pingPayloadSize) {
 			if seq, ok := nextSeq(&link.sendSeq); ok {
-				reply = link.sendCipher.seal(nil, udpDirServerToClient, udpPong, sess.id, seq, ChannelUnreliable, nil)
+				reply = link.sendCipher.seal(nil, udpDirServerToClient, udpPong, sess.id, seq, ChannelUnreliable, pt)
+				link.metrics.recordSent(len(reply))
+			}
+		}
+	case udpClientPong:
+		if !hdr.compressed {
+			if tok, ok := decodeUDPPingPayload(pt); ok {
+				if rtt, matched := link.metrics.pings.match(tok, time.Now()); matched {
+					link.metrics.rtt.sample(rtt)
+				}
 			}
 		}
 	case udpBye:
@@ -700,6 +776,9 @@ func (s *UDPServer) Send(to PeerID, ch Channel, payload []byte) error {
 			}
 			continue
 		}
+		for _, dg := range dgrams {
+			link.metrics.recordSent(len(dg))
+		}
 		targets = append(targets, target{addr: link.addr, dgrams: dgrams})
 	}
 	s.mu.Unlock()
@@ -790,6 +869,24 @@ func (s *UDPServer) InboxStats() InboxStats {
 	return s.inbox.stats()
 }
 
+// LinkStats reports the per-peer RTT, RTT variance, sequence-gap packet loss, and byte/packet counters for a connected client.
+func (s *UDPServer) LinkStats(peer PeerID) (LinkStats, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.closed {
+		return LinkStats{}, false
+	}
+	sess := s.table.sessions[peer]
+	if sess == nil || !sess.connected {
+		return LinkStats{}, false
+	}
+	link, ok := linkOf(sess)
+	if !ok {
+		return LinkStats{}, false
+	}
+	return link.metrics.linkStats(), true
+}
+
 // Recv pops the next authenticated and decrypted packet without blocking.
 func (s *UDPServer) Recv() (Packet, bool) {
 	s.mu.Lock()
@@ -809,7 +906,9 @@ func (s *UDPServer) Recv() (Packet, bool) {
 					if next, mask, ready := ln.stream.takeAck(); ready {
 						if seq, seqOK := nextSeq(&link.sendSeq); seqOK {
 							ackAddr = link.addr
-							ackDgrams = append(ackDgrams, link.sendCipher.seal(nil, udpDirServerToClient, udpServerAck, peerID, seq, pkt.Channel, encodeUDPAckPayload(next, mask)))
+							dg := link.sendCipher.seal(nil, udpDirServerToClient, udpServerAck, peerID, seq, pkt.Channel, encodeUDPAckPayload(next, mask))
+							link.metrics.recordSent(len(dg))
+							ackDgrams = append(ackDgrams, dg)
 						}
 					}
 				}
@@ -899,27 +998,29 @@ type UDPClient struct {
 
 	dialMu sync.Mutex // serializes Reconnect
 
-	mu          sync.Mutex
-	conn        stdnet.Conn
-	stop        chan struct{}
-	localID     PeerID
-	serverID    PeerID
-	channels    ChannelConfig
-	compression CompressionConfig
-	compEnabled atomic.Bool
-	sendCipher  udpCipher
-	recvCipher  udpCipher
-	sendSeq     uint32
-	recv        replayWindow
-	peer        *udpPeerState
-	lastSend    time.Time
-	lastRecv    time.Time
-	state       ConnState
-	err         error
-	resume      resumeState
-	resumed     bool
-	inbox       packetQueue
-	changed     chan struct{}
+	mu           sync.Mutex
+	conn         stdnet.Conn
+	stop         chan struct{}
+	localID      PeerID
+	serverID     PeerID
+	channels     ChannelConfig
+	compression  CompressionConfig
+	compEnabled  atomic.Bool
+	sendCipher   udpCipher
+	recvCipher   udpCipher
+	sendSeq      uint32
+	recv         replayWindow
+	peer         *udpPeerState
+	metrics      udpLinkMetrics
+	pingInterval time.Duration
+	lastSend     time.Time
+	lastRecv     time.Time
+	state        ConnState
+	err          error
+	resume       resumeState
+	resumed      bool
+	inbox        packetQueue
+	changed      chan struct{}
 
 	// admissions counts handshakes that admitted the client as a new peer rather than resuming, so a RelayTransport can tell its relay session was lost even when the new ID equals the old one.
 	admissions uint64
@@ -1070,7 +1171,7 @@ func (c *UDPClient) connect() error {
 	if err != nil {
 		return c.fail(err)
 	}
-	w, c2sKey, s2cKey, err := udpHandshake(conn, c.serverKey, c.token, c.clientVersion, res, c.handshakeTimeout)
+	w, c2sKey, s2cKey, initialRTT, hasInitialRTT, err := udpHandshake(conn, c.serverKey, c.token, c.clientVersion, res, c.handshakeTimeout)
 	if err != nil {
 		_ = conn.Close()
 		return c.fail(err)
@@ -1095,6 +1196,10 @@ func (c *UDPClient) connect() error {
 	c.sendCipher, c.recvCipher = sendCipher, recvCipher
 	c.sendSeq, c.recv = 0, replayWindow{}
 	c.peer = &udpPeerState{}
+	c.metrics = udpLinkMetrics{lastPing: now}
+	if hasInitialRTT {
+		c.metrics.rtt.sample(initialRTT)
+	}
 	c.lastSend, c.lastRecv = now, now
 	c.resume = resumeState{peer: w.peer, secret: w.secret}
 	c.resumed = w.resumed
@@ -1111,10 +1216,10 @@ func (c *UDPClient) connect() error {
 }
 
 // udpHandshake asks the server for a cookie, then sends the Noise NK hello carrying it, resending each datagram until the server answers with a valid welcome or reject or the handshake times out. A new cookie for the same nonce, sent when the server no longer accepts the old one, replaces the hello with one carrying it.
-func udpHandshake(conn stdnet.Conn, serverKey *ecdh.PublicKey, token []byte, clientVersion string, res resumeState, timeout time.Duration) (w welcome, c2sKey, s2cKey [32]byte, err error) {
+func udpHandshake(conn stdnet.Conn, serverKey *ecdh.PublicKey, token []byte, clientVersion string, res resumeState, timeout time.Duration) (w welcome, c2sKey, s2cKey [32]byte, initialRTT time.Duration, hasInitialRTT bool, err error) {
 	h, err := newHello(token, res, clientVersion)
 	if err != nil {
-		return w, c2sKey, s2cKey, err
+		return w, c2sKey, s2cKey, 0, false, err
 	}
 	dgram := encodeUDPCookieRequest(h.nonce)
 	var cookie [udpCookieSize]byte
@@ -1125,9 +1230,17 @@ func udpHandshake(conn stdnet.Conn, serverKey *ecdh.PublicKey, token []byte, cli
 	deadline := time.Now().Add(timeout)
 	buf := make([]byte, 2048)
 	retry := min(udpHelloRetry, timeout)
+	cookieAttempts := 0
+	var cookieSentAt time.Time
 	for {
+		if init == nil {
+			cookieAttempts++
+			if cookieAttempts == 1 {
+				cookieSentAt = time.Now()
+			}
+		}
 		if _, err := conn.Write(dgram); err != nil {
-			return w, c2sKey, s2cKey, err
+			return w, c2sKey, s2cKey, 0, false, err
 		}
 		wait := time.Now().Add(retry)
 		if wait.After(deadline) {
@@ -1142,7 +1255,7 @@ func udpHandshake(conn stdnet.Conn, serverKey *ecdh.PublicKey, token []byte, cli
 				if errors.As(err, &ne) && ne.Timeout() {
 					break
 				}
-				return w, c2sKey, s2cKey, err
+				return w, c2sKey, s2cKey, 0, false, err
 			}
 			if n == 0 {
 				continue
@@ -1153,9 +1266,15 @@ func udpHandshake(conn stdnet.Conn, serverKey *ecdh.PublicKey, token []byte, cli
 				if !ok || (init != nil && c == cookie) {
 					continue
 				}
+				if init == nil && cookieAttempts == 1 && !cookieSentAt.IsZero() {
+					if rtt := time.Since(cookieSentAt); rtt >= 0 {
+						initialRTT = rtt
+						hasInitialRTT = true
+					}
+				}
 				cookie = c
 				if dgram, init, err = encodeUDPHelloV2(serverKey, h, cookie); err != nil {
-					return w, c2sKey, s2cKey, err
+					return w, c2sKey, s2cKey, 0, false, err
 				}
 				rebuilt = true
 			case buf[0] == hsWelcome || buf[0] == hsReject:
@@ -1167,11 +1286,11 @@ func udpHandshake(conn stdnet.Conn, serverKey *ecdh.PublicKey, token []byte, cli
 				if errors.Is(err, ErrInvalidPacket) {
 					continue // a late reply to an earlier dial, or an unauthenticated/forged datagram
 				}
-				return w, c2sKey, s2cKey, err
+				return w, c2sKey, s2cKey, initialRTT, hasInitialRTT, err
 			}
 		}
 		if !time.Now().Before(deadline) {
-			return w, c2sKey, s2cKey, fmt.Errorf("net: udp handshake with %s timed out", conn.RemoteAddr())
+			return w, c2sKey, s2cKey, 0, false, fmt.Errorf("net: udp handshake with %s timed out", conn.RemoteAddr())
 		}
 		if !rebuilt {
 			retry = min(2*retry, time.Second)
@@ -1203,7 +1322,7 @@ func (c *UDPClient) readLoop(conn stdnet.Conn) {
 		}
 		b := buf[:n]
 		hdr, ok := parseSealed(b)
-		if !ok || (hdr.typ != udpServerData && hdr.typ != udpServerReliable && hdr.typ != udpServerAck && hdr.typ != udpServerFragment && hdr.typ != udpPong && hdr.typ != udpKick) {
+		if !ok || (hdr.typ != udpServerData && hdr.typ != udpServerReliable && hdr.typ != udpServerAck && hdr.typ != udpServerFragment && hdr.typ != udpPong && hdr.typ != udpServerPing && hdr.typ != udpKick) {
 			continue
 		}
 		c.mu.Lock()
@@ -1217,6 +1336,7 @@ func (c *UDPClient) readLoop(conn stdnet.Conn) {
 			continue
 		}
 		c.recv.accept(hdr.seq)
+		c.metrics.recordRecv(hdr.seq, len(b))
 		now := time.Now()
 		c.lastRecv = now
 		if hdr.typ == udpKick {
@@ -1258,10 +1378,29 @@ func (c *UDPClient) readLoop(conn stdnet.Conn) {
 			)
 			if reply != nil {
 				c.lastSend = now
+				c.metrics.recordSent(len(reply))
 			}
 		case udpServerAck:
 			if !hdr.compressed {
-				c.peer.handleAck(hdr.ch, hdr.seq, pt, c.channels, now)
+				if res := c.peer.handleAck(hdr.ch, hdr.seq, pt, c.channels, now); res.hasRTT {
+					c.metrics.rtt.sample(res.lastRTT)
+				}
+			}
+		case udpPong:
+			if !hdr.compressed {
+				if tok, ok := decodeUDPPingPayload(pt); ok {
+					if rtt, matched := c.metrics.pings.match(tok, now); matched {
+						c.metrics.rtt.sample(rtt)
+					}
+				}
+			}
+		case udpServerPing:
+			if !hdr.compressed && (len(pt) == 0 || len(pt) == pingPayloadSize) {
+				if seq, ok := nextSeq(&c.sendSeq); ok {
+					reply = c.sendCipher.seal(nil, udpDirClientToServer, udpClientPong, c.localID, seq, ChannelUnreliable, pt)
+					c.lastSend = now
+					c.metrics.recordSent(len(reply))
+				}
 			}
 		}
 		c.mu.Unlock()
@@ -1328,12 +1467,23 @@ func (c *UDPClient) keepAlive(conn stdnet.Conn, stop chan struct{}) {
 				)
 				if len(out) > 0 {
 					c.lastSend = now
+					for _, dg := range out {
+						c.metrics.recordSent(len(dg))
+					}
 				}
 			}
-			if now.Sub(c.lastSend) >= udpKeepAlive {
+			pingEvery := c.pingInterval
+			if pingEvery <= 0 {
+				pingEvery = udpKeepAlive
+			}
+			if now.Sub(c.metrics.lastPing) >= pingEvery {
 				if seq, ok := nextSeq(&c.sendSeq); ok {
+					tok := c.metrics.pings.issue(now)
+					dg := c.sendCipher.seal(nil, udpDirClientToServer, udpPing, c.localID, seq, ChannelUnreliable, encodeUDPPingPayload(tok))
+					c.metrics.lastPing = now
 					c.lastSend = now
-					out = append(out, c.sendCipher.seal(nil, udpDirClientToServer, udpPing, c.localID, seq, ChannelUnreliable, nil))
+					c.metrics.recordSent(len(dg))
+					out = append(out, dg)
 				}
 			}
 			c.mu.Unlock()
@@ -1407,6 +1557,9 @@ func (c *UDPClient) Send(to PeerID, ch Channel, payload []byte) error {
 		return err
 	}
 	c.lastSend = now
+	for _, dg := range dgrams {
+		c.metrics.recordSent(len(dg))
+	}
 	conn := c.conn
 	c.mu.Unlock()
 	for _, dg := range dgrams {
@@ -1429,6 +1582,16 @@ func (c *UDPClient) InboxStats() InboxStats {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	return c.inbox.stats()
+}
+
+// LinkStats reports the client's measured RTT, RTT variance, sequence-gap packet loss, and byte/packet counters to the server.
+func (c *UDPClient) LinkStats(peer PeerID) (LinkStats, bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.state != ConnOpen || peer != c.serverID {
+		return LinkStats{}, false
+	}
+	return c.metrics.linkStats(), true
 }
 
 // Recv pops the next authenticated and decrypted packet from the server without blocking.

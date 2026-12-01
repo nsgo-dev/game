@@ -69,6 +69,26 @@ vectors:
         tick: 120
         peer: 2
         checksum: "81985529216486895"
+  - name: input_sync_negative_adv
+    type: RollbackMessage
+    hex: "0ffffd020000000000000001002000000000000180007fffffffffff80000001ffffffffffffffffffff0000"
+    value:
+      tag: 15
+      inputSync:
+        frameAdvantage: -3
+        inputs:
+          - tick: 0
+            peer: 1
+            bits: "9007199254740993"
+            axes:
+              - -32768
+              - 32767
+          - tick: 4294967295
+            peer: 2147483649
+            bits: "18446744073709551615"
+            axes:
+              - -1
+              - 0
 invalid:
   - name: rollback_bad_tag
     type: RollbackMessage

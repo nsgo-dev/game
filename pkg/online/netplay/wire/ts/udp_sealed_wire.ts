@@ -30,6 +30,10 @@ export const UDPDatagramType = {
   Fragment: 188,
   // Server-to-client fragmented unreliable or sequenced datagram (0xBD).
   ServerFragment: 189,
+  // Server-to-client RTT probe ping (0xBE).
+  ServerPing: 190,
+  // Client-to-server RTT probe reply echoing timestamp_ns (0xBF).
+  ClientPong: 191,
 } as const;
 export type UDPDatagramType = (typeof UDPDatagramType)[keyof typeof UDPDatagramType];
 
@@ -48,6 +52,8 @@ export function isValidUDPDatagramType(v: number): v is UDPDatagramType {
     case UDPDatagramType.ServerAck:
     case UDPDatagramType.Fragment:
     case UDPDatagramType.ServerFragment:
+    case UDPDatagramType.ServerPing:
+    case UDPDatagramType.ClientPong:
       return true;
     default:
       return false;
@@ -195,5 +201,24 @@ export function decodeUDPFragmentPayload(r: Reader, m: UDPFragmentPayload): void
     const blen = r.remaining();
     m.data = r.readBytes(blen);
   }
+}
+
+// UDPPingPayload is the decrypted 8-byte payload of a UDP ping, pong, server_ping, or client_pong datagram (0xB3 / 0xB4 / 0xBE / 0xBF).
+export interface UDPPingPayload {
+  timestampNs: bigint;
+}
+
+export function createUDPPingPayload(): UDPPingPayload {
+  return {
+    timestampNs: 0n,
+  };
+}
+
+export function encodeUDPPingPayload(m: UDPPingPayload, w: Writer): void {
+  w.writeU64(m.timestampNs, false);
+}
+
+export function decodeUDPPingPayload(r: Reader, m: UDPPingPayload): void {
+  m.timestampNs = r.readU64(false);
 }
 

@@ -19,13 +19,19 @@ const (
 )
 
 type udpPeer struct {
-	addr       stdnet.Addr
-	keyed      bool
-	sendSeq    uint32
-	sendCipher udpCipher
-	recvCipher udpCipher
-	recv       replayWindow
-	seqHigh    uint32
+	addr        stdnet.Addr
+	keyed       bool
+	sendSeq     uint32
+	sendCipher  udpCipher
+	recvCipher  udpCipher
+	recv        replayWindow
+	seqHigh     uint32
+	loss        seqLossWindow
+	seqLoss     seqLossWindow
+	bytesSent   uint64
+	bytesRecv   uint64
+	packetsSent uint64
+	packetsRecv uint64
 }
 
 // UDPTransport is an unreliable/sequenced native UDP Transport between peers that know each other's addresses in advance.
@@ -181,6 +187,9 @@ func (u *UDPTransport) readLoop() {
 					if hdr.ch.isUnreliable() && sameUDPAddr(p.addr, remoteAddr) && p.recv.wouldAccept(hdr.seq) {
 						if pt, valid := p.recvCipher.open(plainBuf, uint32(u.localID), b); valid {
 							p.recv.accept(hdr.seq)
+							p.loss.record(hdr.seq)
+							p.packetsRecv++
+							p.bytesRecv += uint64(len(b))
 							if hdr.ch != ChannelUnreliableSequenced || hdr.seq > p.seqHigh {
 								var payload []byte
 								var decErr error
@@ -229,6 +238,13 @@ func (u *UDPTransport) readLoop() {
 		u.mu.Lock()
 		// Only a registered unkeyed peer's own address may speak for it in plaintext: keyed peers reject plaintext, and the From header never registers or moves a peer.
 		if p := u.peers[from]; p != nil && !p.keyed && !u.closed && sameUDPAddr(p.addr, remoteAddr) {
+			if ch == ChannelUnreliableSequenced {
+				p.seqLoss.record(seq)
+			} else {
+				p.loss.record(seq)
+			}
+			p.packetsRecv++
+			p.bytesRecv += uint64(n)
 			if ch != ChannelUnreliableSequenced || seq > p.seqHigh {
 				var payload []byte
 				var decErr error
@@ -327,6 +343,8 @@ func (u *UDPTransport) Send(to PeerID, ch Channel, payload []byte) error {
 				continue
 			}
 			dgram := p.sendCipher.sealRaw(nil, uint32(id), udpPeerData, u.localID, seq, rawCh, wirePayload)
+			p.packetsSent++
+			p.bytesSent += uint64(len(dgram))
 			targets = append(targets, target{addr: p.addr, dgram: dgram})
 			continue
 		}
@@ -337,6 +355,8 @@ func (u *UDPTransport) Send(to PeerID, ch Channel, payload []byte) error {
 		dgram[4] = rawCh
 		binary.BigEndian.PutUint32(dgram[5:9], u.seq[sk])
 		copy(dgram[udpHeaderSize:], wirePayload)
+		p.packetsSent++
+		p.bytesSent += uint64(len(dgram))
 		targets = append(targets, target{addr: p.addr, dgram: dgram})
 	}
 	u.mu.Unlock()
@@ -361,6 +381,28 @@ func (u *UDPTransport) InboxStats() InboxStats {
 	u.mu.Lock()
 	defer u.mu.Unlock()
 	return u.inbox.stats()
+}
+
+// LinkStats reports sequence-gap packet loss and byte/packet counters for a registered peer.
+func (u *UDPTransport) LinkStats(peer PeerID) (LinkStats, bool) {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	if u.closed {
+		return LinkStats{}, false
+	}
+	p := u.peers[peer]
+	if p == nil {
+		return LinkStats{}, false
+	}
+	uSent, uRecv := p.loss.counts()
+	sSent, sRecv := p.seqLoss.counts()
+	return LinkStats{
+		Loss:        LossFraction(uSent+sSent, uRecv+sRecv),
+		BytesSent:   p.bytesSent,
+		BytesRecv:   p.bytesRecv,
+		PacketsSent: p.packetsSent,
+		PacketsRecv: p.packetsRecv,
+	}, true
 }
 
 // Recv pops the next received UDP packet without blocking.

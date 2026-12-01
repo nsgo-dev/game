@@ -120,12 +120,54 @@ export function decodeChecksumMsg(r: Reader, m: ChecksumMsg): void {
   m.checksum = r.readU64(false);
 }
 
+// InputSync carries the sender's per-peer frame advantage alongside a 1-byte counted list of redundant InputFrames following tag 15.
+export interface InputSync {
+  frameAdvantage: number;
+  inputs: InputFrame[];
+}
+
+export function createInputSync(): InputSync {
+  return {
+    frameAdvantage: 0,
+    inputs: [],
+  };
+}
+
+export function encodeInputSync(m: InputSync, w: Writer): void {
+  w.writeI16(m.frameAdvantage, false);
+  w.writeU8(m.inputs.length);
+  for (let i = 0; i < m.inputs.length; i++) {
+    encodeInputFrame(m.inputs[i]!, w);
+  }
+}
+
+export function decodeInputSync(r: Reader, m: InputSync): void {
+  m.frameAdvantage = r.readI16(false);
+  {
+    const count = r.readU8();
+    if (count > Math.floor(r.remaining() / 20)) {
+      throw new WireError("short_buffer", "wire: short buffer");
+    }
+    for (let i = 0; i < count; i++) {
+      let elem = m.inputs[i];
+      if (elem === undefined) {
+        elem = createInputFrame();
+        m.inputs[i] = elem;
+      }
+      decodeInputFrame(r, elem);
+    }
+    m.inputs.length = count;
+  }
+}
+
 // Single input sample (tag 10).
 export const RollbackMessageTagSingleInput = 10;
 // Redundant input bundle (tag 11).
 export const RollbackMessageTagInputBundle = 11;
 // Periodic desync checksum (tag 12).
 export const RollbackMessageTagChecksum = 12;
+// Redundant input bundle with per-peer frame advantage (tag 15).
+export const RollbackMessageTagInputSync = 15;
 
 // RollbackMessage is a tag-discriminated lockstep or rollback input/checksum packet.
 export interface RollbackMessage {
@@ -133,6 +175,7 @@ export interface RollbackMessage {
   singleInput: SingleInput;
   inputBundle: InputBundle;
   checksum: ChecksumMsg;
+  inputSync: InputSync;
 }
 
 export function createRollbackMessage(): RollbackMessage {
@@ -141,6 +184,7 @@ export function createRollbackMessage(): RollbackMessage {
     singleInput: createSingleInput(),
     inputBundle: createInputBundle(),
     checksum: createChecksumMsg(),
+    inputSync: createInputSync(),
   };
 }
 
@@ -155,6 +199,9 @@ export function encodeRollbackMessage(m: RollbackMessage, w: Writer): void {
       break;
     case RollbackMessageTagChecksum:
       encodeChecksumMsg(m.checksum, w);
+      break;
+    case RollbackMessageTagInputSync:
+      encodeInputSync(m.inputSync, w);
       break;
   }
 }
@@ -171,6 +218,9 @@ export function decodeRollbackMessage(r: Reader, m: RollbackMessage): void {
       break;
     case RollbackMessageTagChecksum:
       decodeChecksumMsg(r, m.checksum);
+      break;
+    case RollbackMessageTagInputSync:
+      decodeInputSync(r, m.inputSync);
       break;
     default:
       throw new WireError("invalid_tag", "wire: unknown message tag");

@@ -199,6 +199,25 @@ Measured on a 64-entity `ServerWorld` full snapshot (`go tool nsgo test -bench B
 | Deflate level 1 (`BestSpeed`) | 463 B | 5.60x | ~49 µs | 1 |
 | Deflate default (level 6) | 449 B | 5.78x | ~115 µs | 1 |
 
+### Per-peer link statistics (RTT, jitter and loss)
+
+Every transport in `netplay` implements `LinkReporter`:
+
+```go
+type LinkReporter interface {
+	LinkStats(peer PeerID) (LinkStats, bool)
+}
+```
+
+`LinkStats` reports smoothed round-trip time (`RTT`), RFC 6298 RTT variance (`RTTVar`), recent packet loss ratio in `[0, 1]` (`Loss`), and per-peer `BytesSent`, `BytesRecv`, `PacketsSent`, and `PacketsRecv` counters. It returns `false` when `peer` is not connected or the transport is closed.
+
+- **WebSocket (`WebSocketServer`, `WebSocketTransport`)**: Native peers measure RTT by sending an 8-byte monotonic ping token inside WebSocket control `Ping` frames and matching the echoed `Pong`. Browser clients (`js/wasm`), where the WebSocket API does not expose control frames, send periodic application-level ping frames (`0xFE`) that `WebSocketServer` echoes as `0xFF` without delivering them to `Recv`. Because WebSocket runs over TCP, `Loss` is `0`.
+- **UDP (`UDPServer`, `UDPClient`, `UDPTransport`)**: `UDPClient` captures an initial RTT sample from the handshake cookie round trip, and both `UDPClient` and `UDPServer` exchange periodic 8-byte monotonic ping tokens (encrypted inside sealed `udpPing`/`udpPong` and `udpServerPing`/`udpClientPong` frames) alongside reliable-channel ACK timings. Packet loss is estimated from a 256-packet sliding window of sequence-number gaps on received datagrams.
+- **WebTransport (`WebTransportServer`, `WebTransportTransport`)**: Measures RTT over periodic stream ping/pong frames (on both native and `js/wasm` peers) and tracks datagram loss from sequence-number gaps on `ChannelUnreliable`.
+- **Relay (`RelayTransport`)**: Exposes its existing RFC 6298 smoothed RTT and RTT variance together with combined unreliable-gap and reliable-retransmission loss.
+- **Loopback (`LoopbackTransport`)**: Reports `2 * Latency` as `RTT`, `(2/3) * Jitter` as `RTTVar`, and the sliding-window observed loss rate (falling back to the configured `LossRate` before packets are exchanged).
+
+`Router`, `SubTransport`, and `NewCaptureTransport` forward `LinkReporter` to their underlying transport. See [gamedebug](gamedebug.md#network-inspector) to render per-peer RTT and loss in the debug overlay, and [gameserver](gameserver.md#tls-origins-health-and-metrics) to export them to Prometheus with `gameserver.LinkCollector`.
 ## Connection handshake and reconnect
 
 `WebSocketServer`, `WebTransportServer`, and `UDPServer` admit a client only after a handshake: the client presents an app-defined token, `Auth.Verify` checks it, and the server assigns the client's `PeerID` and sends it back, or refuses with a reason. A refused client never reaches `Recv` or `Peers`.
@@ -352,7 +371,7 @@ _, _ = world, lockstep
 ```
 
 - **Wire envelope**: every routed packet begins with a `uvarint`-encoded `MessageID` followed immediately by the payload bytes (`AppendEnvelope` / `DecodeEnvelope`). ID `0` is invalid (counted in `Stats().Malformed`). IDs `1`–`15` (`ReservedMessageIDMax`) are reserved for `pkg/online/netplay`'s own consumers (`KindReplication = 1`, `KindLockstep = 2`, `KindRollback = 3`, `KindMembership = 4`, `KindRelay = 5`, `KindRPCRequest = 6`, `KindRPCResponse = 7`); application schemas declare explicit IDs `>= 16` via `module.base` in `*.wire.yaml` (see [netplay/wire](netplay-wire.md#routed-modules-and-explicit-message-ids)), and `game check` refuses duplicate, out-of-range, reserved, and retired IDs.
-- **Per-consumer `Transport` views (`Sub`)**: `r.Sub(id)` returns a `*SubTransport` implementing `Transport`, `Multicaster`, and `InboxReporter`. Outgoing sends prepend `uvarint(id)` and incoming packets arrive in the view's inbox with the envelope stripped, so `ServerWorld`, `ClientWorld`, `LockstepSession`, `RollbackSession`, `Relay`, and `RelayTransport` can share one connection without stealing packets. Calling `Close` on a `SubTransport` closes only that view and leaves the router and underlying transport open; `r.Close()` closes all views and the underlying transport.
+- **Per-consumer `Transport` views (`Sub`)**: `r.Sub(id)` returns a `*SubTransport` implementing `Transport`, `Multicaster`, `InboxReporter`, and `LinkReporter`. Outgoing sends prepend `uvarint(id)` and incoming packets arrive in the view's inbox with the envelope stripped, so `ServerWorld`, `ClientWorld`, `LockstepSession`, `RollbackSession`, `Relay`, and `RelayTransport` can share one connection without stealing packets. Calling `Close` on a `SubTransport` closes only that view and leaves the router and underlying transport open; `r.Close()` closes all views and the underlying transport.
 - **Typed zero-allocation dispatch (`Handle` / `Send`)**: `netplay.Handle(r, msgID, fn)` accepts any pointer type implementing `WireDecoder` (generated automatically as `DecodeWire` / `AppendWire` by `game wire`) and reuses one message value per handler so steady-state `Poll` and `Send` perform zero heap allocations. Handlers must copy any slice they retain past their return.
 - **Middleware (`Use`)**: `r.Use(mw...)` wraps handlers and `Sub` views outer-to-inner in registration order (first `Use` runs outermost) and applies regardless of whether `Use` is called before or after `Handle` and `Sub`. Returning an error without calling `next` blocks the packet, increments `Stats().HandlerErrors`, and invokes `SetOnError` without halting the rest of `Poll`.
 - **Unknown IDs**: packets whose `MessageID` has no registered handler or open `Sub` view are counted in `Stats().UnknownIDs` and dropped without running handlers.
@@ -431,6 +450,25 @@ Inspect bandwidth and reconciliation behavior with `server.Stats()`, `client.Pre
 
 - `Step` never passes `Transport.Send` a payload larger than `DefaultMaxSnapshotSize` (60000 bytes, which fits UDP, relay and WebSocket packets), or the size set with `server.SetMaxSnapshotSize(n)`. A larger full snapshot is split into parts that `ClientWorld` reassembles before applying, and a delta larger than the limit is replaced by a split full snapshot. A lost part costs that snapshot only: the client does not acknowledge it, so the next `Step` sends a whole one again. `Stats().PacketsSent` counts parts, `SnapshotsSent` whole snapshots. An entity that does not fit in a part on its own makes `Step` return `ErrPayloadTooLarge` naming it.
 - Ticks are `uint32` and compared in serial-number order, so replication keeps working when the counter wraps after 2^32 ticks (about 2.27 years at 60 Hz). `Interpolate` reads `renderTick` relative to the latest snapshot's tick, modulo 2^32, so `float64(latest) - delay` works on either side of the wrap. A server that starts its ticks over in the same epoch sends ticks the client takes as stale: call `client.Reset()`, which forgets every snapshot, prediction and the epoch and reports each known entity through `OnDespawn`, before the new match's first snapshot, or start the match with `server.SetEpoch` so clients follow on their own.
+
+### Server clock and adaptive interpolation
+
+`ClientWorld` tracks the server's simulation clock from snapshot arrival times and the transport's `LinkStats`:
+
+- `client.ServerTick()` returns a smoothed, monotonic estimate of the server's *current* simulation tick (`float64`, compensated by half the transport RTT), or `0` before the first snapshot arrives or after `Reset`.
+- `client.RenderTick(opts RenderTickOptions)` returns a tick ready to pass straight to `client.Interpolate`: it positions the render cursor behind the arriving snapshot stream by an adaptive delay (`MinDelay + JitterMultiplier * max(arrivalJitter, RTTVar)` in ticks, clamped to `[MinDelay, MaxDelay]`, widening quickly on jitter spikes and tightening slowly as the link calms).
+- Call `client.SetTickRate(hz)` when the server's simulation rate is known; otherwise `ClientWorld` estimates it from snapshot arrival intervals (defaulting to 60 Hz until enough snapshots arrive). `client.SetClock(now)` overrides the wall clock (defaulting to `LoopbackHub.Now` on `*LoopbackTransport` for deterministic tests).
+
+```go
+client.SetTickRate(60)
+client.Poll()
+renderTick := client.RenderTick(netplay.RenderTickOptions{
+	MinDelay:         2,
+	MaxDelay:         10,
+	JitterMultiplier: 2,
+})
+renderEntities := client.Interpolate(renderTick)
+```
 
 ### Client-owned entities and authority transfer
 
@@ -603,6 +641,26 @@ if err != nil && !errors.Is(err, netplay.ErrRollbackStalled) {
 - Both sessions exchange periodic checksums (use `ChecksumBytes` helper) to surface determinism bugs immediately via `OnDesync` and `Desyncs()`. A session compares only the checksum ticks, those its `ChecksumInterval` sends for, and ignores a peer's checksum for any other tick. `OnDesync` and `RollbackSession`'s `Stats().Desyncs` see every desync, while `Desyncs()` returns only the latest 256.
 - Both sessions compare `uint32` ticks in serial-number order (RFC 1982), including membership windows and pending joins/leaves, so long matches continue seamlessly across the 2^32 tick wraparound. `RollbackSession` keeps unconfirmed history until the first tick confirms, so a peer whose first input arrives after the session has stalled can still confirm and advance.
 
+### Time synchronization
+
+Even small clock differences between machines cause one rollback peer to drift ahead of another until `Step` stalls at `MaxRollback`. `RollbackSession` continuously exchanges each peer's local frame advantage (`localTick - latestRemoteTick`) alongside its input bundles (`InputSync`) and exposes `session.SuggestedWait() int`:
+
+- When peers are synchronized within half a frame, `SuggestedWait()` returns `0`.
+- When this peer is running ahead of the slowest active remote peer, `SuggestedWait()` returns how many fixed ticks (`1..MaxRollback`) to hold back so both clocks reconverge without overshooting.
+- Either skip a `Step` call while `SuggestedWait() > 0` (still calling `Poll()` so incoming inputs keep draining), or slow the fixed loop slightly with `loop.SetTimeScale`:
+
+```go
+if err := session.Poll(); err != nil {
+	return err
+}
+if wait := session.SuggestedWait(); wait > 0 {
+	// Gently slow the fixed-step loop, or return early to skip one Step.
+	loop.SetTimeScale(max(0.5, 1.0-0.15*float64(wait)))
+} else {
+	loop.SetTimeScale(1.0)
+}
+```
+
 ### Players joining and leaving mid-match
 
 A match's peers are not fixed when the session is created. One peer, the host (`Host` in the config, the lowest peer ID by default), admits and removes peers while the match runs, and every peer applies each change at the same tick:
@@ -693,7 +751,7 @@ go tool game net stats session.capture.jsonl
 
 ### Live network debug overlay
 
-For live in-game inspection without per-frame allocations, wrap your transport with `gamedebug.NewNetMonitor` and pass `mon.Snapshot` to `gamedebug.Options.Net`. The overlay panel displays bytes/s and packets/s per channel and per peer, `InboxStats` counters (queued, dropped, refused, warnings), and the most recent decoded message types using reused `wire` codec buffers. See [gamedebug](gamedebug.md#network-inspector).
+For live in-game inspection without per-frame allocations, wrap your transport with `gamedebug.NewNetMonitor` and pass `mon.Snapshot` to `gamedebug.Options.Net`. The overlay panel displays bytes/s and packets/s per channel and per peer, per-peer RTT and packet loss from `LinkReporter`, `InboxStats` counters (queued, dropped, refused, warnings), and the most recent decoded message types using reused `wire` codec buffers. See [gamedebug](gamedebug.md#network-inspector).
 
 ## Listen host (host and play)
 

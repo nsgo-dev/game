@@ -177,6 +177,17 @@ func TestHealthCollectors(t *testing.T) {
 	health.AddCollector(gameserver.InboxCollector("loop", fakeInbox{netplay.InboxStats{
 		UnreliableDropped: 2, ReliableRefused: 3, ReliableWarnings: 1,
 	}}))
+	hub := netplay.NewLoopbackHub(netplay.LoopbackConfig{
+		Latency:  25 * time.Millisecond,
+		Jitter:   6 * time.Millisecond,
+		LossRate: 0.1,
+	})
+	srvTx := hub.AddPeer(1)
+	cliTx := hub.AddPeer(2)
+	_ = srvTx.Send(2, netplay.ChannelReliableOrdered, []byte("ping"))
+	_ = cliTx.Send(1, netplay.ChannelReliableOrdered, []byte("pong"))
+	hub.Advance(50 * time.Millisecond)
+	health.AddCollector(gameserver.LinkCollector("loop", srvTx))
 	health.AddCollector(func(w io.Writer) {
 		fmt.Fprintf(w, "# HELP game_things Things the game counts.\n# TYPE game_things gauge\ngame_things 7\n")
 	})
@@ -198,6 +209,16 @@ func TestHealthCollectors(t *testing.T) {
 	}
 	if got := labeledValue(t, samples, "nsgo_net_inbox_reliable_warnings_total", loop); got != 1 {
 		t.Fatalf("inbox reliable warnings = %v, want 1", got)
+	}
+	peerLabels := map[string]string{"transport": "loop", "peer": "2"}
+	if got := labeledValue(t, samples, "nsgo_net_link_rtt_seconds", peerLabels); math.Abs(got-0.05) > 1e-9 {
+		t.Fatalf("link rtt = %v, want 0.05", got)
+	}
+	if got := labeledValue(t, samples, "nsgo_net_link_packets_sent_total", peerLabels); got != 1 {
+		t.Fatalf("link packets sent = %v, want 1", got)
+	}
+	if got := labeledValue(t, samples, "nsgo_net_link_packets_recv_total", peerLabels); got != 1 {
+		t.Fatalf("link packets recv = %v, want 1", got)
 	}
 	if got := labeledValue(t, samples, "game_things", nil); got != 7 {
 		t.Fatalf("game_things = %v, want 7", got)

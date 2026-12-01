@@ -111,6 +111,7 @@ func (h *LoopbackHub) AddPeer(id PeerID) *LoopbackTransport {
 		localID: id,
 		seq:     make(map[seqKey]uint32),
 		seqHigh: make(map[seqKey]uint32),
+		links:   make(map[PeerID]*loopbackPeerStats),
 	}
 	t.inbox.setLimits(h.cfg.Inbox)
 	h.peers[id] = t
@@ -178,6 +179,9 @@ func (h *LoopbackHub) flushLocked() {
 }
 
 func (t *LoopbackTransport) deliverLocked(pkt Packet) {
+	ps := t.peerStatsLocked(pkt.From)
+	ps.packetsRecv++
+	ps.bytesRecv += uint64(len(pkt.Payload))
 	if pkt.Channel == ChannelUnreliableSequenced {
 		k := seqKey{to: pkt.From, ch: pkt.Channel}
 		if pkt.Seq <= t.seqHigh[k] {
@@ -263,12 +267,28 @@ func (h *LoopbackHub) sendLocked(from *LoopbackTransport, to PeerID, ch Channel,
 		from.seq[sk]++
 		seq := from.seq[sk]
 
+		srcStats := from.peerStatsLocked(dstID)
+		srcStats.packetsSent++
+		srcStats.bytesSent += uint64(len(payload))
+		var dstStats *loopbackPeerStats
+		if dst := h.peers[dstID]; dst != nil && !dst.closed {
+			dstStats = dst.peerStatsLocked(from.localID)
+		}
+
 		if ch.isUnreliable() && h.cfg.LossRate > 0 {
 			if h.cfg.LossRate >= 1 || h.rng.Float64() < h.cfg.LossRate {
+				srcStats.outLoss.record(true)
+				if dstStats != nil {
+					dstStats.inLoss.record(true)
+				}
 				continue
 			}
 		}
 
+		srcStats.outLoss.record(false)
+		if dstStats != nil {
+			dstStats.inLoss.record(false)
+		}
 		enqueueOne(dstID, seq)
 		if ch.isUnreliable() && h.cfg.DuplicateRate > 0 {
 			if h.cfg.DuplicateRate >= 1 || h.rng.Float64() < h.cfg.DuplicateRate {
@@ -284,6 +304,15 @@ type seqKey struct {
 	ch Channel
 }
 
+type loopbackPeerStats struct {
+	bytesSent   uint64
+	bytesRecv   uint64
+	packetsSent uint64
+	packetsRecv uint64
+	inLoss      lossRing
+	outLoss     lossRing
+}
+
 // LoopbackTransport is an endpoint connected to a LoopbackHub.
 type LoopbackTransport struct {
 	hub     *LoopbackHub
@@ -291,7 +320,20 @@ type LoopbackTransport struct {
 	closed  bool
 	seq     map[seqKey]uint32
 	seqHigh map[seqKey]uint32
+	links   map[PeerID]*loopbackPeerStats
 	inbox   packetQueue
+}
+
+func (t *LoopbackTransport) peerStatsLocked(peer PeerID) *loopbackPeerStats {
+	if t.links == nil {
+		t.links = make(map[PeerID]*loopbackPeerStats)
+	}
+	ps := t.links[peer]
+	if ps == nil {
+		ps = &loopbackPeerStats{}
+		t.links[peer] = ps
+	}
+	return ps
 }
 
 // Send transmits payload to the target peer (or all other peers if to == PeerBroadcast).
@@ -335,6 +377,53 @@ func (t *LoopbackTransport) InboxStats() InboxStats {
 	t.hub.mu.Lock()
 	defer t.hub.mu.Unlock()
 	return t.inbox.stats()
+}
+
+// LinkStats reports the simulated round-trip time, jitter, recent packet loss, and byte/packet counters for peer.
+func (t *LoopbackTransport) LinkStats(peer PeerID) (LinkStats, bool) {
+	t.hub.mu.Lock()
+	defer t.hub.mu.Unlock()
+	if t.closed || peer == t.localID {
+		return LinkStats{}, false
+	}
+	if _, ok := t.hub.peers[peer]; !ok {
+		return LinkStats{}, false
+	}
+	var rtt, rttvar time.Duration
+	if t.hub.cfg.Latency > 0 {
+		rtt = 2 * t.hub.cfg.Latency
+	}
+	if t.hub.cfg.Jitter > 0 {
+		// Round-trip sum of two independent Uniform(-J, +J) delays has mean absolute deviation (2/3)*J.
+		rttvar = (2 * t.hub.cfg.Jitter) / 3
+	}
+	loss := clampLoss(t.hub.cfg.LossRate)
+	var st LinkStats
+	if ps := t.links[peer]; ps != nil {
+		st.BytesSent = ps.bytesSent
+		st.BytesRecv = ps.bytesRecv
+		st.PacketsSent = ps.packetsSent
+		st.PacketsRecv = ps.packetsRecv
+		switch {
+		case ps.inLoss.count > 0:
+			loss = ps.inLoss.loss()
+		case ps.outLoss.count > 0:
+			loss = ps.outLoss.loss()
+		}
+	}
+	st.RTT = rtt
+	st.RTTVar = rttvar
+	st.Loss = loss
+	return st, true
+}
+
+func (t *LoopbackTransport) defaultClock() func() time.Time {
+	if t == nil || t.hub == nil {
+		return nil
+	}
+	return func() time.Time {
+		return time.Time{}.Add(t.hub.Now())
+	}
 }
 
 // LocalID returns this endpoint's PeerID.

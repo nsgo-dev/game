@@ -140,15 +140,13 @@ type Router struct {
 	handlerErrors atomic.Uint64
 }
 
-var _ PeerEvents = (*Router)(nil)
+var (
+	_ PeerEvents   = (*Router)(nil)
+	_ LinkReporter = (*Router)(nil)
+)
 
 func defaultRouterClock(tx Transport) func() time.Time {
-	if lt, ok := tx.(*LoopbackTransport); ok && lt != nil && lt.hub != nil {
-		return func() time.Time {
-			return time.Time{}.Add(lt.hub.Now())
-		}
-	}
-	return time.Now
+	return defaultClockForTransport(tx)
 }
 
 // NewRouter creates a Router that owns tx and demultiplexes packets on it.
@@ -234,6 +232,24 @@ func (r *Router) Peers() []PeerID {
 		return nil
 	}
 	return r.tx.Peers()
+}
+
+// LinkStats forwards per-peer link quality metrics from the underlying transport when it implements LinkReporter.
+func (r *Router) LinkStats(peer PeerID) (LinkStats, bool) {
+	if r == nil || r.tx == nil || r.closed.Load() {
+		return LinkStats{}, false
+	}
+	if lr, ok := r.tx.(LinkReporter); ok {
+		return lr.LinkStats(peer)
+	}
+	return LinkStats{}, false
+}
+
+func (r *Router) defaultClock() func() time.Time {
+	if r == nil {
+		return nil
+	}
+	return r.Now
 }
 
 // Use appends middleware to r's dispatch chain. Middleware runs outer-to-inner in the
@@ -632,6 +648,7 @@ var (
 	_ Transport     = (*SubTransport)(nil)
 	_ Multicaster   = (*SubTransport)(nil)
 	_ InboxReporter = (*SubTransport)(nil)
+	_ LinkReporter  = (*SubTransport)(nil)
 )
 
 // ID returns the MessageID bound to this SubTransport view.
@@ -697,6 +714,24 @@ func (s *SubTransport) InboxStats() InboxStats {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.inbox.stats()
+}
+
+// LinkStats forwards per-peer link quality metrics from the router's underlying transport.
+func (s *SubTransport) LinkStats(peer PeerID) (LinkStats, bool) {
+	s.mu.Lock()
+	closed := s.closed
+	s.mu.Unlock()
+	if closed || s.router == nil {
+		return LinkStats{}, false
+	}
+	return s.router.LinkStats(peer)
+}
+
+func (s *SubTransport) defaultClock() func() time.Time {
+	if s == nil || s.router == nil {
+		return nil
+	}
+	return s.router.defaultClock()
 }
 
 // Close closes only this SubTransport view without closing the Router or its underlying transport.

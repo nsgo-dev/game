@@ -457,6 +457,14 @@ func fromYAMLUDPFragmentPayload(t *testing.T, n *yaml.Node) wire.UDPFragmentPayl
 	}
 }
 
+func toYAMLUDPPingPayload(m wire.UDPPingPayload) yaml.Node {
+	return yamlMap("timestampNs", yamlBigUint(m.TimestampNs))
+}
+func fromYAMLUDPPingPayload(t *testing.T, n *yaml.Node) wire.UDPPingPayload {
+	f := asFieldMap(t, n)
+	return wire.UDPPingPayload{TimestampNs: f.u64(t, "timestampNs")}
+}
+
 func toYAMLHandshakeMessage(m wire.HandshakeMessage) yaml.Node {
 	switch m.Tag {
 	case wire.HandshakeMessageTagHello:
@@ -745,6 +753,12 @@ func toYAMLRollbackMessage(m wire.RollbackMessage) yaml.Node {
 			items[i] = nodePtr(toYAMLInputFrame(in))
 		}
 		return yamlMap("tag", yamlUint(uint64(m.Tag)), "inputBundle", nodePtr(yamlMap("inputs", yamlSeq(items...))))
+	case wire.RollbackMessageTagInputSync:
+		items := make([]*yaml.Node, len(m.InputSync.Inputs))
+		for i, in := range m.InputSync.Inputs {
+			items[i] = nodePtr(toYAMLInputFrame(in))
+		}
+		return yamlMap("tag", yamlUint(uint64(m.Tag)), "inputSync", nodePtr(yamlMap("frameAdvantage", yamlInt(int64(m.InputSync.FrameAdvantage)), "inputs", yamlSeq(items...))))
 	default:
 		return yamlMap("tag", yamlUint(uint64(m.Tag)), "checksum", nodePtr(yamlMap("tick", yamlUint(uint64(m.Checksum.Tick)), "peer", yamlUint(uint64(m.Checksum.Peer)), "checksum", yamlBigUint(m.Checksum.Checksum))))
 	}
@@ -761,6 +775,12 @@ func fromYAMLRollbackMessage(t *testing.T, n *yaml.Node) wire.RollbackMessage {
 		sub := f.obj(t, "inputBundle")
 		for _, item := range sub.seq(t, "inputs") {
 			m.InputBundle.Inputs = append(m.InputBundle.Inputs, fromYAMLInputFrame(t, item))
+		}
+	case wire.RollbackMessageTagInputSync:
+		sub := f.obj(t, "inputSync")
+		m.InputSync.FrameAdvantage = int16(sub.i64(t, "frameAdvantage"))
+		for _, item := range sub.seq(t, "inputs") {
+			m.InputSync.Inputs = append(m.InputSync.Inputs, fromYAMLInputFrame(t, item))
 		}
 	case wire.RollbackMessageTagChecksum:
 		sub := f.obj(t, "checksum")
@@ -1095,6 +1115,17 @@ func vectorCodecs() map[string]vectorCodec {
 				var m wire.UDPFragmentPayload
 				n, err := wire.DecodeUDPFragmentPayload(raw, &m)
 				return n, toYAMLUDPFragmentPayload(m), err
+			},
+		},
+		"UDPPingPayload": {
+			encode: func(t *testing.T, n *yaml.Node) []byte {
+				m := fromYAMLUDPPingPayload(t, n)
+				return wire.AppendUDPPingPayload(nil, &m)
+			},
+			decode: func(t *testing.T, raw []byte) (int, yaml.Node, error) {
+				var m wire.UDPPingPayload
+				n, err := wire.DecodeUDPPingPayload(raw, &m)
+				return n, toYAMLUDPPingPayload(m), err
 			},
 		},
 		"HandshakeMessage": {
@@ -1622,6 +1653,8 @@ func generateAllGoldenVectors(t *testing.T) {
 		wire.UDPDatagramTypeServerAck,
 		wire.UDPDatagramTypeFragment,
 		wire.UDPDatagramTypeServerFragment,
+		wire.UDPDatagramTypeServerPing,
+		wire.UDPDatagramTypeClientPong,
 	} {
 		var m wire.UDPSealedDatagram
 		m.Type = dt
@@ -1642,6 +1675,7 @@ func generateAllGoldenVectors(t *testing.T) {
 		makeVector(t, codecs, "udp_reliable_fragment", "UDPReliablePayload", toYAMLUDPReliablePayload(wire.UDPReliablePayload{RelSeq: 42, FragIndex: 2, FragCount: 5, Data: extraBytes(16)})),
 		makeVector(t, codecs, "udp_ack_sample", "UDPAckPayload", toYAMLUDPAckPayload(wire.UDPAckPayload{Next: 100, Mask: 0x0102030405060708})),
 		makeVector(t, codecs, "udp_fragment_sample", "UDPFragmentPayload", toYAMLUDPFragmentPayload(wire.UDPFragmentPayload{MsgID: 77, FragIndex: 1, FragCount: 3, Data: extraBytes(20)})),
+		makeVector(t, codecs, "udp_ping_timestamp", "UDPPingPayload", toYAMLUDPPingPayload(wire.UDPPingPayload{TimestampNs: 0x0102030405060708})),
 	)
 	udpVec.Invalid = []invalidVector{
 		{Name: "sealed_short", Type: "UDPSealedDatagram", Hex: "b100000001", Error: "short_buffer"},
@@ -1649,6 +1683,7 @@ func generateAllGoldenVectors(t *testing.T) {
 		{Name: "reliable_short", Type: "UDPReliablePayload", Hex: "000000010000", Error: "short_buffer"},
 		{Name: "ack_short", Type: "UDPAckPayload", Hex: "0000000100000000", Error: "short_buffer"},
 		{Name: "fragment_short", Type: "UDPFragmentPayload", Hex: "000000010000", Error: "short_buffer"},
+		{Name: "ping_short", Type: "UDPPingPayload", Hex: "01020304", Error: "short_buffer"},
 	}
 	writeYAMLFile(t, filepath.Join(vecDir, "udp_sealed.yaml"), udpVec)
 
@@ -1812,6 +1847,7 @@ func generateAllGoldenVectors(t *testing.T) {
 		makeVector(t, codecs, "bundle_empty", "RollbackMessage", toYAMLRollbackMessage(wire.RollbackMessage{Tag: wire.RollbackMessageTagInputBundle})),
 		makeVector(t, codecs, "bundle_two", "RollbackMessage", toYAMLRollbackMessage(wire.RollbackMessage{Tag: wire.RollbackMessageTagInputBundle, InputBundle: wire.InputBundle{Inputs: []wire.InputFrame{inA, inB}}})),
 		makeVector(t, codecs, "checksum_above_2p53", "RollbackMessage", toYAMLRollbackMessage(wire.RollbackMessage{Tag: wire.RollbackMessageTagChecksum, Checksum: wire.ChecksumMsg{Tick: 120, Peer: 2, Checksum: 0x0123456789abcdef}})),
+		makeVector(t, codecs, "input_sync_negative_adv", "RollbackMessage", toYAMLRollbackMessage(wire.RollbackMessage{Tag: wire.RollbackMessageTagInputSync, InputSync: wire.InputSync{FrameAdvantage: -3, Inputs: []wire.InputFrame{inA, inB}}})),
 	)
 	rbVec.Invalid = []invalidVector{
 		{Name: "rollback_bad_tag", Type: "RollbackMessage", Hex: "0900000000", Error: "invalid_tag"},

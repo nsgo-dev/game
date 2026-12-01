@@ -199,6 +199,25 @@ _ = udpSrv
 | Deflate 级别 1（`BestSpeed`） | 463 B | 5.60x | ~49 µs | 1 |
 | Deflate 默认（级别 6） | 449 B | 5.78x | ~115 µs | 1 |
 
+### 每个对等端的链路统计（RTT、抖动与丢包）
+
+`netplay` 中的每个传输层均实现 `LinkReporter`：
+
+```go
+type LinkReporter interface {
+	LinkStats(peer PeerID) (LinkStats, bool)
+}
+```
+
+`LinkStats` 报告平滑往返时延（`RTT`）、RFC 6298 RTT 方差（`RTTVar`）、`[0, 1]` 区间内的近期丢包率（`Loss`）以及每个对等端的 `BytesSent`、`BytesRecv`、`PacketsSent` 与 `PacketsRecv` 计数。当 `peer` 未连接或传输层已关闭时返回 `false`。
+
+- **WebSocket（`WebSocketServer`、`WebSocketTransport`）**：原生端在 WebSocket 控制 `Ping` 帧中发送 8 字节单调递增令牌，并匹配回显的 `Pong` 计算 RTT。浏览器端（`js/wasm`）无法直接访问控制帧，因此会定期发送应用层 ping 帧（`0xFE`），由 `WebSocketServer` 原样回显为 `0xFF` 且不送入 `Recv`。由于 WebSocket 运行在 TCP 之上，`Loss` 始终为 `0`。
+- **UDP（`UDPServer`、`UDPClient`、`UDPTransport`）**：`UDPClient` 在握手 cookie 往返阶段即可采集首个 RTT 样本，随后 `UDPClient` 与 `UDPServer` 在加密的 `udpPing`/`udpPong` 与 `udpServerPing`/`udpClientPong` 数据报中定期交换 8 字节单调令牌，并结合可靠通道 ACK 计时更新估计。丢包率通过接收数据报序列号空洞的 256 包滑动窗口估算。
+- **WebTransport（`WebTransportServer`、`WebTransportTransport`）**：原生与 `js/wasm` 端均通过流上定期应用层 ping/pong 测量 RTT，并通过 `ChannelUnreliable` 数据报序列号空洞估算丢包率。
+- **中继（`RelayTransport`）**：直接暴露其现有的 RFC 6298 平滑 RTT 与方差，以及不可靠空洞与可靠重传合并的丢包率。
+- **回环（`LoopbackTransport`）**：以 `2 * Latency` 报告 `RTT`、以 `(2/3) * Jitter` 报告 `RTTVar`，并在滑动窗口中统计实际观测到的丢包率（收发前按配置的 `LossRate` 报告）。
+
+`Router`、`SubTransport` 与 `NewCaptureTransport` 均会将 `LinkReporter` 透传到底层传输层。配合 [gamedebug](gamedebug.md#网络检查面板) 可在调试浮层实时查看每个对等端的 RTT 与丢包，配合 [gameserver](gameserver.md#tlsorigin健康检查与指标) 的 `gameserver.LinkCollector` 可导出到 Prometheus。
 ## 连接握手与重连
 
 `WebSocketServer`、`WebTransportServer` 和 `UDPServer` 只在握手之后接纳客户端：客户端出示应用自定义的令牌，由 `Auth.Verify` 校验，服务端分配该客户端的 `PeerID` 并回传给它，或附带原因拒绝。被拒绝的客户端永远不会出现在 `Recv` 或 `Peers` 中。
@@ -352,7 +371,7 @@ _, _ = world, lockstep
 ```
 
 - **线路信封**：每条经路由器发送的包均以 `uvarint` 编码的 `MessageID` 开头，紧跟原始负载字节（`AppendEnvelope` / `DecodeEnvelope`）。ID `0` 非法（计入 `Stats().Malformed`）。ID `1`–`15`（`ReservedMessageIDMax`）保留给 `pkg/online/netplay` 内置消费者（`KindReplication = 1`、`KindLockstep = 2`、`KindRollback = 3`、`KindMembership = 4`、`KindRelay = 5`、`KindRPCRequest = 6`、`KindRPCResponse = 7`）；应用 Schema 在 `*.wire.yaml` 中通过 `module.base` 声明 `>= 16` 的显式 ID（见 [netplay/wire](netplay-wire.md#路由模块与显式消息-id)），`game check` 会拒绝重复、越界、保留区间及已退役的 ID。
-- **消费者 `Transport` 视图（`Sub`）**：`r.Sub(id)` 返回实现 `Transport`、`Multicaster` 与 `InboxReporter` 的 `*SubTransport`。发送时自动加前缀 `uvarint(id)`，接收时剥离信封后进入该视图收件箱，从而让 `ServerWorld`、`ClientWorld`、`LockstepSession`、`RollbackSession`、`Relay` 与 `RelayTransport` 共享同一连接而互不抢包。关闭单个 `SubTransport` 仅关闭该视图，不会关闭路由器或底层传输；`r.Close()` 才会关闭全部视图及底层传输。
+- **消费者 `Transport` 视图（`Sub`）**：`r.Sub(id)` 返回实现 `Transport`、`Multicaster`、`InboxReporter` 与 `LinkReporter` 的 `*SubTransport`。发送时自动加前缀 `uvarint(id)`，接收时剥离信封后进入该视图收件箱，从而让 `ServerWorld`、`ClientWorld`、`LockstepSession`、`RollbackSession`、`Relay` 与 `RelayTransport` 共享同一连接而互不抢包。关闭单个 `SubTransport` 仅关闭该视图，不会关闭路由器或底层传输；`r.Close()` 才会关闭全部视图及底层传输。
 - **零分配类型化分发（`Handle` / `Send`）**：`netplay.Handle(r, msgID, fn)` 接受任何实现 `WireDecoder` 的指针类型（`game wire` 会自动生成 `DecodeWire` / `AppendWire` 方法），为每个处理器复用同一消息实例，使稳态下的 `Poll` 与 `Send` 零堆分配。处理器若需在返回后保留切片内容，必须自行拷贝。
 - **中间件（`Use`）**：`r.Use(mw...)` 按注册顺序从外到内包装所有处理器与 `Sub` 视图（先注册的在最外层），且不受 `Use` 与 `Handle`/`Sub` 调用先后顺序影响。中间件不调用 `next` 直接返回错误即可拦截该包、累加 `Stats().HandlerErrors` 并触发 `SetOnError`，同时不中断 `Poll` 对其余数据包的分发。
 - **未知 ID**：未注册处理器或无打开 `Sub` 视图的 `MessageID` 会计入 `Stats().UnknownIDs` 并直接丢弃，不会传给任何处理器。
@@ -431,6 +450,25 @@ _ = renderEntities
 
 - `Step` 交给 `Transport.Send` 的负载永远不超过 `DefaultMaxSnapshotSize`（60000 字节，UDP、中继和 WebSocket 都能容纳），或通过 `server.SetMaxSnapshotSize(n)` 设置的大小。更大的完整快照会被拆成若干分片，`ClientWorld` 在全部到齐后重新组装再应用；超出上限的增量快照会改为发送拆分后的完整快照。丢失一个分片只损失这一份快照：客户端不会确认它，下一次 `Step` 会重新发送一份完整快照。`Stats().PacketsSent` 按分片计数，`SnapshotsSent` 按整份快照计数。单个实体自身就放不进一个分片时，`Step` 返回指明该实体的 `ErrPayloadTooLarge`。
 - tick 为 `uint32`，按序列号算术（serial number arithmetic）比较先后，因此计数器在 2^32 个 tick 后回绕（60 Hz 下约 2.27 年）时复制仍能继续工作。`Interpolate` 以最新快照的 tick 为基准、按模 2^32 解读 `renderTick`，所以 `float64(latest) - delay` 在回绕前后都能正常工作。服务端在同一 epoch 内从头计数 tick 时，客户端会把这些 tick 当作过期快照：请在新一局的第一份快照之前调用 `client.Reset()`，它会丢弃所有快照、预测与 epoch，并通过 `OnDespawn` 报告每个已知实体；也可以用 `server.SetEpoch` 开始新一局，让客户端自行跟上。
+
+### 服务端时钟与自适应插值延迟
+
+`ClientWorld` 根据快照到达时间与传输层的 `LinkStats` 持续估计服务端时钟：
+
+- `client.ServerTick()` 返回平滑、单调的服务端*当前*模拟 tick 估计值（`float64`，已按传输层 RTT 的一半补偿单向时延）；首份快照到达前或 `Reset` 后返回 `0`。
+- `client.RenderTick(opts RenderTickOptions)` 直接返回适合传给 `client.Interpolate` 的渲染 tick：它在快照流之后保留自适应插值缓冲（以 tick 计为 `MinDelay + JitterMultiplier * max(arrivalJitter, RTTVar)`，并钳制在 `[MinDelay, MaxDelay]` 之间；抖动骤增时快速拉宽，网络平稳后缓慢回落）。
+- 已知服务端模拟频率时可调用 `client.SetTickRate(hz)`；未设置时 `ClientWorld` 会依据快照到达间隔自动估算（样本不足前默认 60 Hz）。`client.SetClock(now)` 可覆写时钟（在 `*LoopbackTransport` 上默认使用 `LoopbackHub.Now`，保证回环测试确定性）。
+
+```go
+client.SetTickRate(60)
+client.Poll()
+renderTick := client.RenderTick(netplay.RenderTickOptions{
+	MinDelay:         2,
+	MaxDelay:         10,
+	JitterMultiplier: 2,
+})
+renderEntities := client.Interpolate(renderTick)
+```
 
 ### 客户端所有权实体与权威转移
 
@@ -603,6 +641,26 @@ if err != nil && !errors.Is(err, netplay.ErrRollbackStalled) {
 - 两种会话均支持周期性校验和比对（可配合 `ChecksumBytes`），通过 `OnDesync` 与 `Desyncs()` 第一时间捕获不同步缺陷。会话只比对校验 tick（即按 `ChecksumInterval` 发送校验和的 tick），忽略对等端发来的其他 tick 的校验和。`OnDesync` 与 `RollbackSession` 的 `Stats().Desyncs` 会看到每一次不同步，而 `Desyncs()` 只返回最近的 256 条。
 - 两种会话均按序列号算术（RFC 1982）比较 `uint32` tick（包括成员参与窗口与待处理加入/离开），因此长时间运行的对局在 2^32 tick 回绕时仍可无缝继续。`RollbackSession` 在首个 tick 确认之前不裁剪历史记录，因此即使某个对等端的首条输入在会话暂停之后才到达，仍可正常确认并推进。
 
+### 时间同步
+
+即便不同机器之间的时钟偏差很小，也会让某个回滚对等端逐渐超前，最终在 `MaxRollback` 处触发 `Step` 暂停。`RollbackSession` 会在发送输入包（`InputSync`）时附带本端相对每个对等端的帧领先量（`localTick - latestRemoteTick`），并通过 `session.SuggestedWait() int` 暴露调节建议：
+
+- 当所有活跃对等端时钟基本对齐时，`SuggestedWait()` 返回 `0`。
+- 当本端领先于最慢的活跃远端对等端时，`SuggestedWait()` 返回建议放慢或跳过的固定 tick 数（`1..MaxRollback`），使双方时钟收敛且不产生过冲振荡。
+- 当 `SuggestedWait() > 0` 时，可以直接跳过一次 `Step`（仍照常调用 `Poll()` 消费收到的输入），或配合 `loop.SetTimeScale` 轻微放慢定步循环：
+
+```go
+if err := session.Poll(); err != nil {
+	return err
+}
+if wait := session.SuggestedWait(); wait > 0 {
+	// 轻微放慢定步循环，或直接提前返回跳过本次 Step。
+	loop.SetTimeScale(max(0.5, 1.0-0.15*float64(wait)))
+} else {
+	loop.SetTimeScale(1.0)
+}
+```
+
 ### 对局中途加入与离开的玩家
 
 对局的对等端并不在创建会话时固定。由其中一个对等端，即主机（配置中的 `Host`，默认为最小的对等端 ID），在对局进行中接纳和移除对等端，每个对等端都在同一个 tick 应用每一次变更：
@@ -693,7 +751,7 @@ go tool game net stats session.capture.jsonl
 
 ### 实时网络调试浮层
 
-如需在游戏运行时以零每帧分配的方式查看实时流量，可用 `gamedebug.NewNetMonitor` 包装传输并将 `mon.Snapshot` 传入 `gamedebug.Options.Net`。浮层面板会借助复用的 `wire` 编解码缓冲区展示各通道与各对等端的字节率与包率、`InboxStats` 计数器以及最近解码的若干消息类型。详见 [gamedebug](gamedebug.md#网络检查面板)。
+如需在游戏运行时以零每帧分配的方式查看实时流量，可用 `gamedebug.NewNetMonitor` 包装传输并将 `mon.Snapshot` 传入 `gamedebug.Options.Net`。浮层面板会借助复用的 `wire` 编解码缓冲区展示各通道与各对等端的字节率与包率、来自 `LinkReporter` 的对等端 RTT 与丢包率、`InboxStats` 计数器以及最近解码的若干消息类型。详见 [gamedebug](gamedebug.md#网络检查面板)。
 
 ## 监听主机（边开服边游玩）
 

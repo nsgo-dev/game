@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"hash/fnv"
+	"math"
 	"slices"
 )
 
@@ -59,6 +60,13 @@ const (
 	syncMsgInputSingle byte = 10
 	syncMsgInputBundle byte = 11
 	syncMsgChecksum    byte = 12
+	syncMsgInputSync   byte = 15
+
+	// noFrameAdvantage is the sentinel int16 value in syncMsgInputSync indicating the sender has not yet received an input from the recipient.
+	noFrameAdvantage int16 = math.MinInt16
+
+	// timeSyncWindow is the sliding-average window size (in input packets) used to smooth per-peer frame advantage for SuggestedWait.
+	timeSyncWindow = 8
 )
 
 const inputFrameWireSize = 20 // tick(4) + peer(4) + bits(8) + axes[0](2) + axes[1](2)
@@ -96,6 +104,17 @@ func encodeSingleInput(in InputFrame) []byte {
 func encodeInputBundle(inputs []InputFrame) []byte {
 	buf := make([]byte, 0, 2+len(inputs)*inputFrameWireSize)
 	buf = append(buf, syncMsgInputBundle, byte(len(inputs)))
+	for _, in := range inputs {
+		buf = appendInputFrame(buf, in)
+	}
+	return buf
+}
+
+func encodeInputSync(advantage int16, inputs []InputFrame) []byte {
+	buf := make([]byte, 0, 4+len(inputs)*inputFrameWireSize)
+	buf = append(buf, syncMsgInputSync)
+	buf = binary.BigEndian.AppendUint16(buf, uint16(advantage))
+	buf = append(buf, byte(len(inputs)))
 	for _, in := range inputs {
 		buf = appendInputFrame(buf, in)
 	}
@@ -319,6 +338,22 @@ func (s *LockstepSession) Poll() {
 			}
 			count := int(pkt.Payload[1])
 			src := pkt.Payload[2:]
+			for range count {
+				in, valid := decodeInputFrame(src)
+				if !valid {
+					break
+				}
+				src = src[inputFrameWireSize:]
+				if pkt.From == in.Peer {
+					s.receiveInput(in)
+				}
+			}
+		case syncMsgInputSync:
+			if len(pkt.Payload) < 4 {
+				continue
+			}
+			count := int(pkt.Payload[3])
+			src := pkt.Payload[4:]
 			for range count {
 				in, valid := decodeInputFrame(src)
 				if !valid {
@@ -625,6 +660,71 @@ type RollbackStats struct {
 	Desyncs           int
 }
 
+type peerTimeSync struct {
+	hasRemoteTick  bool
+	lastRemoteTick uint32
+	hasRemoteAdv   bool
+	lastRemoteAdv  int
+	hasStepTick    bool
+	lastStepTick   uint32
+	skipCredit     int
+	stepsSinceRise int
+
+	localRing   [timeSyncWindow]int
+	localHead   int
+	localCount  int
+	remoteRing  [timeSyncWindow]int
+	remoteHead  int
+	remoteCount int
+}
+
+func (ts *peerTimeSync) pushLocal(v int) {
+	ts.localRing[ts.localHead] = v
+	ts.localHead = (ts.localHead + 1) % timeSyncWindow
+	if ts.localCount < timeSyncWindow {
+		ts.localCount++
+	}
+}
+
+func (ts *peerTimeSync) pushRemote(v int) {
+	ts.remoteRing[ts.remoteHead] = v
+	ts.remoteHead = (ts.remoteHead + 1) % timeSyncWindow
+	if ts.remoteCount < timeSyncWindow {
+		ts.remoteCount++
+	}
+}
+
+func (ts *peerTimeSync) shiftForLocalSkip(delta int) {
+	for i := range ts.localCount {
+		ts.localRing[i] -= delta
+	}
+	for i := range ts.remoteCount {
+		ts.remoteRing[i] += delta
+	}
+}
+
+func (ts *peerTimeSync) avgLocal() float64 {
+	if ts.localCount == 0 {
+		return 0
+	}
+	sum := 0
+	for i := range ts.localCount {
+		sum += ts.localRing[i]
+	}
+	return float64(sum) / float64(ts.localCount)
+}
+
+func (ts *peerTimeSync) avgRemote() float64 {
+	if ts.remoteCount == 0 {
+		return 0
+	}
+	sum := 0
+	for i := range ts.remoteCount {
+		sum += ts.remoteRing[i]
+	}
+	return float64(sum) / float64(ts.remoteCount)
+}
+
 // RollbackSession runs a GGPO-style optimistic deterministic simulation:
 // missing remote inputs are predicted by repeating the last confirmed input,
 // pre-step snapshots are kept in a ring window, late divergent inputs trigger
@@ -654,6 +754,7 @@ type RollbackSession struct {
 	sentChecksum      map[uint32]bool
 	reportedDesync    map[desyncKey]struct{}
 	desyncs           []DesyncEvent
+	timeSync          map[PeerID]*peerTimeSync
 	stats             RollbackStats
 }
 
@@ -686,6 +787,7 @@ func NewRollbackSession(cfg RollbackConfig) *RollbackSession {
 		remoteChecksums:   make(map[uint32]map[PeerID]uint64),
 		sentChecksum:      make(map[uint32]bool),
 		reportedDesync:    make(map[desyncKey]struct{}),
+		timeSync:          make(map[PeerID]*peerTimeSync),
 	}
 	for _, mm := range s.members {
 		s.preconfirm(mm)
@@ -919,6 +1021,8 @@ func (s *RollbackSession) poll() error {
 			}
 			count := int(pkt.Payload[1])
 			src := pkt.Payload[2:]
+			var maxTick uint32
+			hasTick := false
 			for range count {
 				in, valid := decodeInputFrame(src)
 				if !valid {
@@ -926,9 +1030,40 @@ func (s *RollbackSession) poll() error {
 				}
 				src = src[inputFrameWireSize:]
 				if pkt.From == in.Peer {
+					if !hasTick || tickAfter(in.Tick, maxTick) {
+						maxTick = in.Tick
+						hasTick = true
+					}
 					mark(s.receiveInput(in))
 				}
 			}
+			if hasTick {
+				s.recordRemoteSync(pkt.From, noFrameAdvantage, maxTick, true)
+			}
+		case syncMsgInputSync:
+			if len(pkt.Payload) < 4 {
+				continue
+			}
+			adv := int16(binary.BigEndian.Uint16(pkt.Payload[1:3]))
+			count := int(pkt.Payload[3])
+			src := pkt.Payload[4:]
+			var maxTick uint32
+			hasTick := false
+			for range count {
+				in, valid := decodeInputFrame(src)
+				if !valid {
+					break
+				}
+				src = src[inputFrameWireSize:]
+				if pkt.From == in.Peer {
+					if !hasTick || tickAfter(in.Tick, maxTick) {
+						maxTick = in.Tick
+						hasTick = true
+					}
+					mark(s.receiveInput(in))
+				}
+			}
+			s.recordRemoteSync(pkt.From, adv, maxTick, hasTick)
 		case syncMsgChecksum:
 			if tick, peer, sum, valid := decodeChecksumMsg(pkt.Payload[1:]); valid && pkt.From == peer && s.member(peer) != nil {
 				s.recordRemoteChecksum(tick, peer, sum)
@@ -967,13 +1102,137 @@ func (s *RollbackSession) broadcastLocalInput(in InputFrame) {
 	if len(s.localHistory) > redundantMax {
 		s.localHistory = s.localHistory[len(s.localHistory)-redundantMax:]
 	}
-	payload := encodeInputBundle(s.localHistory)
 	first, last := s.localHistory[0].Tick, s.localHistory[len(s.localHistory)-1].Tick
 	for _, mm := range s.members {
 		if mm.id != s.localID && tickAtOrAfter(last, mm.from) && (!mm.hasLeave || tickBefore(first, mm.until)) {
-			_ = s.send(mm.id, payload)
+			adv := s.localAdvantageFor(mm.id)
+			_ = s.send(mm.id, encodeInputSync(adv, s.localHistory))
 		}
 	}
+}
+
+func (s *RollbackSession) localAdvantageFor(peer PeerID) int16 {
+	ts := s.timeSync[peer]
+	if ts == nil || !ts.hasRemoteTick {
+		return noFrameAdvantage
+	}
+	localTarget := s.currentTick + uint32(s.inputDelay)
+	adv := tickDelta(localTarget, ts.lastRemoteTick)
+	if adv > math.MaxInt16 {
+		adv = math.MaxInt16
+	}
+	if adv < -math.MaxInt16 {
+		adv = -math.MaxInt16
+	}
+	return int16(adv)
+}
+
+func (s *RollbackSession) recordRemoteSync(from PeerID, adv int16, maxTick uint32, hasTick bool) {
+	if from == s.localID || s.member(from) == nil {
+		return
+	}
+	if s.timeSync == nil {
+		s.timeSync = make(map[PeerID]*peerTimeSync)
+	}
+	ts := s.timeSync[from]
+	if ts == nil {
+		ts = &peerTimeSync{}
+		s.timeSync[from] = ts
+	}
+	remoteStep := 0
+	if hasTick {
+		if !ts.hasRemoteTick {
+			ts.lastRemoteTick = maxTick
+			ts.hasRemoteTick = true
+		} else if tickAfter(maxTick, ts.lastRemoteTick) {
+			if d := tickDelta(maxTick, ts.lastRemoteTick); d > 0 && d <= maxRollbackLeadTicks {
+				remoteStep = int(d)
+			}
+			ts.lastRemoteTick = maxTick
+		}
+	}
+
+	if remoteStep > 0 {
+		if ts.hasStepTick {
+			localStep := int(tickDelta(s.currentTick, ts.lastStepTick))
+			if localStep < 0 {
+				localStep = 0
+			}
+			if localStep < remoteStep {
+				skip := remoteStep - localStep
+				ts.skipCredit = min(ts.skipCredit+skip, s.maxRollback*2)
+				ts.shiftForLocalSkip(skip)
+			}
+		}
+		ts.lastStepTick = s.currentTick
+		ts.hasStepTick = true
+	}
+
+	if adv != noFrameAdvantage {
+		rAdv := int(adv)
+		if rAdv > maxRollbackLeadTicks {
+			rAdv = maxRollbackLeadTicks
+		}
+		if rAdv < -maxRollbackLeadTicks {
+			rAdv = -maxRollbackLeadTicks
+		}
+		if ts.hasRemoteAdv {
+			if rAdv > ts.lastRemoteAdv {
+				rise := rAdv - ts.lastRemoteAdv
+				ts.skipCredit = max(0, ts.skipCredit-rise)
+				ts.stepsSinceRise = 0
+			} else if ts.skipCredit > 0 {
+				ts.stepsSinceRise++
+				if ts.stepsSinceRise >= timeSyncWindow {
+					ts.skipCredit--
+					ts.stepsSinceRise = 0
+				}
+			}
+		}
+		ts.lastRemoteAdv = rAdv
+		ts.hasRemoteAdv = true
+		ts.pushRemote(rAdv + ts.skipCredit)
+	}
+
+	if ts.hasRemoteTick {
+		localAdv := int(tickDelta(s.currentTick+uint32(s.inputDelay), ts.lastRemoteTick))
+		if localAdv > maxRollbackLeadTicks {
+			localAdv = maxRollbackLeadTicks
+		}
+		if localAdv < -maxRollbackLeadTicks {
+			localAdv = -maxRollbackLeadTicks
+		}
+		ts.pushLocal(localAdv)
+	}
+}
+
+// SuggestedWait returns the number of simulation ticks the local peer is estimated to be running ahead of the slowest active remote peer, based on frame advantages exchanged alongside inputs. Zero means the local peer is synchronized or behind and should step normally; a positive value means the local peer should slow down (for example with Loop.SetTimeScale) or skip a step while continuing to Poll until SuggestedWait returns 0.
+func (s *RollbackSession) SuggestedWait() int {
+	if !s.Active() {
+		return 0
+	}
+	maxDiff := 0.0
+	for _, mm := range s.members {
+		if mm.id == s.localID || !mm.activeAt(s.currentTick) {
+			continue
+		}
+		ts := s.timeSync[mm.id]
+		if ts == nil || ts.localCount == 0 || ts.remoteCount == 0 {
+			continue
+		}
+		diff := (ts.avgLocal() - ts.avgRemote()) / 2.0
+		if diff > maxDiff {
+			maxDiff = diff
+		}
+	}
+	if maxDiff < 1.0 {
+		return 0
+	}
+	wait := int(math.Floor(maxDiff))
+	if wait > s.maxRollback {
+		wait = s.maxRollback
+	}
+	return wait
 }
 
 // Waiting returns the sorted IDs of the remote peers whose input the oldest unconfirmed tick still waits for. While Step returns ErrRollbackStalled these are the peers holding the match; one that stays there, having stopped sending or become unreachable, is for the host to remove with RemovePeer.
@@ -1090,6 +1349,7 @@ func (s *RollbackSession) applyChange(c memberChange) (mispredicted bool, tick u
 		}
 		mm.until = c.tick
 		mm.hasLeave = true
+		delete(s.timeSync, c.peer)
 		for t, m := range s.confirmedInputs {
 			if tickAtOrAfter(t, c.tick) {
 				delete(m, c.peer)
@@ -1133,6 +1393,7 @@ func (s *RollbackSession) join(blob []byte) {
 	clear(s.confirmedInputs)
 	clear(s.usedInputs)
 	clear(s.snapshots)
+	clear(s.timeSync)
 	s.localHistory = nil
 	for _, mm := range s.members {
 		s.preconfirm(mm)

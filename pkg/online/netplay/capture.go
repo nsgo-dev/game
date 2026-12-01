@@ -180,6 +180,20 @@ func (c *captureTransport) InboxStats() InboxStats {
 	return InboxStats{}
 }
 
+func (c *captureTransport) LinkStats(peer PeerID) (LinkStats, bool) {
+	if lr, ok := c.inner.(LinkReporter); ok {
+		return lr.LinkStats(peer)
+	}
+	return LinkStats{}, false
+}
+
+func (c *captureTransport) defaultClock() func() time.Time {
+	if c == nil || c.inner == nil {
+		return nil
+	}
+	return defaultClockForTransport(c.inner)
+}
+
 func (c *captureTransport) recordSend(to PeerID, ch Channel, payload []byte) {
 	c.mu.Lock()
 	defer c.mu.Unlock()

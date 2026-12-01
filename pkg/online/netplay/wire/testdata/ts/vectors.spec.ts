@@ -320,6 +320,17 @@ const codecs: Record<string, VectorCodec<any>> = {
       assertBytesEq(want.data, got.data, `${label}.data`);
     },
   },
+  UDPPingPayload: {
+    fromYAML: (raw): wire.UDPPingPayload => ({
+      timestampNs: asBigInt(raw.timestampNs),
+    }),
+    create: wire.createUDPPingPayload,
+    encode: wire.encodeUDPPingPayload,
+    decode: wire.decodeUDPPingPayload,
+    assertEqual: (want, got, label) => {
+      expect(got.timestampNs, `${label}.timestampNs`).toBe(want.timestampNs);
+    },
+  },
   HandshakeMessage: {
     fromYAML: (raw): wire.HandshakeMessage => {
       const m = wire.createHandshakeMessage();
@@ -565,6 +576,12 @@ const codecs: Record<string, VectorCodec<any>> = {
       } else if (m.tag === wire.RollbackMessageTagInputBundle) {
         const sub = raw.inputBundle as RawObj;
         m.inputBundle = { inputs: ((sub.inputs as RawObj[]) ?? []).map(fromYAMLInputFrame) };
+      } else if (m.tag === wire.RollbackMessageTagInputSync) {
+        const sub = raw.inputSync as RawObj;
+        m.inputSync = {
+          frameAdvantage: asNum(sub.frameAdvantage),
+          inputs: ((sub.inputs as RawObj[]) ?? []).map(fromYAMLInputFrame),
+        };
       } else if (m.tag === wire.RollbackMessageTagChecksum) {
         const sub = raw.checksum as RawObj;
         m.checksum = { tick: asNum(sub.tick), peer: asNum(sub.peer), checksum: asBigInt(sub.checksum) };
@@ -582,6 +599,12 @@ const codecs: Record<string, VectorCodec<any>> = {
         expect(got.inputBundle.inputs.length).toBe(want.inputBundle.inputs.length);
         for (let i = 0; i < want.inputBundle.inputs.length; i++) {
           assertInputFrameEqual(want.inputBundle.inputs[i]!, got.inputBundle.inputs[i]!, `${label}.inputBundle[${i}]`);
+        }
+      } else if (want.tag === wire.RollbackMessageTagInputSync) {
+        expect(got.inputSync.frameAdvantage).toBe(want.inputSync.frameAdvantage);
+        expect(got.inputSync.inputs.length).toBe(want.inputSync.inputs.length);
+        for (let i = 0; i < want.inputSync.inputs.length; i++) {
+          assertInputFrameEqual(want.inputSync.inputs[i]!, got.inputSync.inputs[i]!, `${label}.inputSync[${i}]`);
         }
       } else {
         expect(got.checksum).toEqual(want.checksum);
