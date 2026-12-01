@@ -4,23 +4,28 @@
 import "github.com/nsgo-dev/game/pkg/online/leaderboard"
 ```
 
-`leaderboard` submits scores to and shows the platform's own leaderboards: Game Center on iOS, iPadOS, tvOS and macOS, Play Games Services on Android, and friend rankings on WeChat and Douyin mini games through host user cloud storage and the open data context. It is a thin layer over NSGo's [`gameservices`](https://github.com/nsgo-dev/nsgo/tree/main/gameservices) package and mini-game host APIs that lets a game name its boards once in a YAML file instead of passing platform IDs around its code.
+`leaderboard` submits scores to and shows the platform's own leaderboards: Game Center on iOS, iPadOS, tvOS and macOS, Play Games Services on Android, Steamworks `ISteamUserStats` on desktop (Windows, Linux and macOS) when a shared [`steamworks.Client`](steamworks.md) is open, and friend rankings on WeChat and Douyin mini games through host user cloud storage and the open data context. It lets a game name its boards once in a YAML file instead of passing platform IDs around its code.
 
 ## Declaring boards
 
 A catalog maps each board's name in the game to its entry in every platform service it is registered with:
 
 ```yaml
-version: 1
+version: 2
 leaderboards:
   - name: high-score
     gameCenter: com.example.game.high_score
     playGames: CgkIxxxxxxxxxxEAIQAQ
+    steam: global_high
     miniGame:
       key: best
       order: desc
   - name: fastest-run
     gameCenter: com.example.game.fastest_run
+    steam:
+      name: fastest_run
+      sort: asc
+      display: milliseconds
     miniGame:
       key: fastest
       order: asc
@@ -28,16 +33,17 @@ leaderboards:
 
 | Field | Meaning |
 | --- | --- |
-| `version` | Schema version, `1` |
+| `version` | Schema version, `1` or `2` (`version: 1` catalogs keep loading unchanged; `version: 2` adds `steam.sort`, `steam.display` and `steam.upload`) |
 | `leaderboards` | The boards, in the order the game lists them |
 | `name` | The game's own key for the board; unique, no control characters or surrounding whitespace |
 | `gameCenter` | The leaderboard ID registered in App Store Connect; no two boards share one |
 | `playGames` | The leaderboard ID the Google Play Console generated; no two boards share one |
+| `steam` | Bare Steamworks leaderboard name (default `sort: desc`, `display: numeric`, `upload: keepBest`), or in `version: 2` a mapping with `name` and optional `sort` (`desc` or `asc`), `display` (`numeric`, `seconds` or `milliseconds`) and `upload` (`keepBest` or `forceUpdate`); no two boards share a Steam name |
 | `miniGame` | Friend ranking config for WeChat and Douyin mini games: `key` (host user cloud storage key, unique across boards, at most 128 bytes) and optional `order` (`desc` or `asc`; omitted defaults to `desc`) |
 
-A board needs at least one platform entry (`gameCenter`, `playGames` or `miniGame`). Game Center and Play Games IDs are at most 100 ASCII letters, digits, `.`, `_` or `-`, and their sort order, score format and reset period are set in App Store Connect and the Play Console. A catalog may declare at most 128 `miniGame` keys (`MaxMiniGameKeys`) of at most 128 bytes each (`MaxMiniGameKeyLength`), matching WeChat's user cloud storage limits.
+A board needs at least one platform entry (`gameCenter`, `playGames`, `steam` or `miniGame`). Game Center, Play Games and Steam IDs are at most 100 ASCII letters, digits, `.`, `_` or `-`. A catalog may declare at most 128 `miniGame` keys (`MaxMiniGameKeys`) of at most 128 bytes each (`MaxMiniGameKeyLength`), matching WeChat's user cloud storage limits.
 
-`Parse` refuses unknown fields, duplicate keys, other versions and a second YAML document. `Catalog.Encode` writes the fields in schema order and leaves out absent entries, so a file `Encode` wrote parses and encodes back byte for byte.
+`Parse` refuses unknown fields, duplicate keys, versions outside `1..2`, version 2 Steam fields in a `version: 1` file, and a second YAML document. `Catalog.Encode` writes the fields in schema order and leaves out absent entries, so a file `Encode` wrote parses and encodes back byte for byte.
 
 ## Submitting and showing
 
@@ -62,9 +68,9 @@ if err := boards.Show("high-score"); err != nil { ... }
 ```
 
 - `SignIn` signs the local player in and keeps the result in a signal: `Player` and `SignedIn` update views that read them.
-- `Submit` sends a score for the signed-in player. On Game Center and Play Games the platform keeps each player's best by the board's own sort order; on mini games (`ProviderMiniGame`), `Service` writes through host user cloud storage (`setUserCloudStorage`) only when the new score improves on the player's previous best for the board's `order` (caching the best locally in `cx.Storage()` across restarts), so a game can submit every finished run.
-- `Show` opens the platform's leaderboard UI. On mini games, `Show` presents the open data context friend ranking over the full game view; `ShowIn(name, bounds)` places it in a specific `core.Bounds` rectangle, and `Hide()` removes it.
-- `Scores` loads ranked rows for a game that draws its own board. `Query` chooses `Global` or `Friends`, `AllTime`, `Week` or `Today`, and a limit (25 by default, at most 100). On `ProviderMiniGame`, `Scores` (including `Friends`) always answers `ErrUnsupported` because friend cloud storage is isolated inside the open data context and never returned to the game.
+- `Submit` sends a score for the signed-in player (`SubmitWithDetails` also attaches up to 64 `int32` detail values on Steam). On Game Center and Play Games the platform keeps each player's best by the board's own sort order; on Steam (`ProviderSteam`), `Service` finds or creates the board using the catalog's `sort` and `display` settings and uploads with `keepBest` (the default) or `forceUpdate`; on mini games (`ProviderMiniGame`), `Service` writes through host user cloud storage (`setUserCloudStorage`) only when the new score improves on the player's previous best for the board's `order` (caching the best locally in `cx.Storage()` across restarts), so a game can submit every finished run.
+- `Show` opens the platform's leaderboard UI (on `ProviderSteam`, it opens the Steam Overlay `"stats"` dialog). On mini games, `Show` presents the open data context friend ranking over the full game view; `ShowIn(name, bounds)` places it in a specific `core.Bounds` rectangle, and `Hide()` removes it.
+- `Scores` loads ranked rows for a game that draws its own board. `Query` chooses `Global` or `Friends`, `AroundPlayer` (centers the range around the signed-in player on `ProviderSteam`), `AllTime`, `Week` or `Today`, and a limit (25 by default, at most 100). On `ProviderMiniGame`, `Scores` (including `Friends`) always answers `ErrUnsupported` because friend cloud storage is isolated inside the open data context and never returned to the game.
 
 Every callback runs on the engine goroutine after the call that started it has returned, so it can set signals directly.
 
@@ -79,12 +85,12 @@ Inside a mini program host (`cx.Env().CanSignInMiniProgram()`), `ProviderFor(cx.
 
 ## Platforms without a game service
 
-`ProviderFor(env)` and `Service.Provider()` name the service the game runs against (`ProviderGameCenter`, `ProviderPlayGames`, `ProviderMiniGame` or `ProviderNone`). When `env.Simulated()` is true without a mini program host (such as a web build run with `--nsgo-os ios`), `ProviderFor(env)` returns `ProviderNone` instead of Game Center or Play Games. `Available` reports whether that service can be used here, and `Supports(name)` whether a board can be submitted to and shown; both read the environment reactively, so a view can hide its leaderboard button with them.
+`ProviderFor(env)` and `Service.Provider()` name the service the game runs against (`ProviderGameCenter`, `ProviderPlayGames`, `ProviderMiniGame`, `ProviderSteam` or `ProviderNone`). When `env.Simulated()` is true without a mini program host (such as a web build run with `--nsgo-os ios`), `ProviderFor(env)` returns `ProviderNone` instead of Game Center, Play Games or Steam. `Available` reports whether that service can be used here, and `Supports(name)` whether a board can be submitted to and shown; both read the environment reactively, so a view can hide its leaderboard button with them.
 
 | Error | When |
 | --- | --- |
 | `ErrUnknownLeaderboard` | The name is not in the catalog. Reported on every platform, so a misspelt name shows up on a desktop too |
-| `ErrUnsupported` | No game service here (Windows, Linux, the web, watchOS, simulated OS builds without a mini-game host), or `Scores` on `ProviderMiniGame` |
+| `ErrUnsupported` | No game service here (Windows and Linux without an open Steamworks client, the web, watchOS, simulated OS builds without a mini-game host), or `Scores` on `ProviderMiniGame` |
 | `ErrNoPlatformID` | The board has no ID or `miniGame` entry for this platform's service |
 | `ErrUnauthenticated` | Nobody is signed in; `SignedIn` turns false |
 | `ErrCancelled` | The player dismissed the sign-in |
@@ -118,6 +124,11 @@ To test mini-game friend rankings in `nsgotest`, start the app with `core.Enviro
 
 [Starburst](https://github.com/nsgo-dev/game/tree/main/examples/starburst) declares a `high-score` board in `leaderboards.yaml`, submits the score when a run ends, and shows a LEADERBOARD button on the game-over screen once the player is signed in, or a SIGN IN button that signs the player in and submits the run while signed out.
 
-## Steam leaderboard IDs
+## Steam leaderboards
 
-Add an optional `steam` leaderboard name to a catalog board. The catalog validates it and checks it for duplicates like the other platform IDs, and catalogs that omit it load unchanged. Nothing in the package submits scores to Steam yet: pass `ID(leaderboard.ProviderSteam)` to `online/steam`'s `Platform.UploadScore` yourself.
+When a shared [`steamworks.Client`](steamworks.md) is open on desktop (Windows, Linux or macOS), `ProviderFor` selects `ProviderSteam` automatically (or pass `WithSteamClient(client)` to `New`):
+
+- `SignIn` populates `Player` with the signed-in Steam user's 64-bit SteamID and persona name.
+- `Submit` and `SubmitWithDetails` resolve and cache the board via `ISteamUserStats::FindOrCreateLeaderboard` using the catalog's `sort` (`desc`/`asc`) and `display` (`numeric`/`seconds`/`milliseconds`) and upload via `UploadLeaderboardScore` using `keepBest` (default) or `forceUpdate`.
+- `Scores` downloads global (`Global`), centered around the signed-in player (`Query{AroundPlayer: true}`), or friends (`Friends`) ranges via `DownloadLeaderboardEntries` and fills each `Entry.DisplayName` with the player's Steam persona name (`ISteamFriends::GetFriendPersonaName`).
+- In tests, open `steamworks.Open` with `steamworks.NewFakeDriver()`, seed scores with `SeedLeaderboardScore`, and advance frames to pump call results.

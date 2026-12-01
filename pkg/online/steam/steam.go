@@ -133,6 +133,78 @@ func (p *Platform) SetStatFloat(id string, value float64, done func(error)) {
 	p.call(func() error { return p.driver.SetStatFloat(context.Background(), id, value) }, done)
 }
 
+// GetStatInt reads the INT stat id if the underlying driver supports stat reads.
+func (p *Platform) GetStatInt(id string, done func(int64, error)) {
+	if p == nil || p.closed {
+		if done != nil {
+			done(0, ErrClosed)
+		}
+		return
+	}
+	ext, ok := p.driver.(statsExtDriver)
+	if !ok {
+		p.cx.Post(func() {
+			if done != nil {
+				done(0, ErrUnavailable)
+			}
+		})
+		return
+	}
+	v, err := ext.GetStatInt(context.Background(), id)
+	p.cx.Post(func() {
+		if done != nil {
+			done(v, err)
+		}
+	})
+}
+
+// GetStatFloat reads the FLOAT stat id if the underlying driver supports stat reads.
+func (p *Platform) GetStatFloat(id string, done func(float64, error)) {
+	if p == nil || p.closed {
+		if done != nil {
+			done(0, ErrClosed)
+		}
+		return
+	}
+	ext, ok := p.driver.(statsExtDriver)
+	if !ok {
+		p.cx.Post(func() {
+			if done != nil {
+				done(0, ErrUnavailable)
+			}
+		})
+		return
+	}
+	v, err := ext.GetStatFloat(context.Background(), id)
+	p.cx.Post(func() {
+		if done != nil {
+			done(v, err)
+		}
+	})
+}
+
+// UpdateAvgRateStat updates an AVGRATE stat with countThisSession over sessionLength seconds if the underlying driver supports it. Call StoreStats to commit it to Steam.
+func (p *Platform) UpdateAvgRateStat(id string, countThisSession, sessionLength float64, done func(error)) {
+	p.call(func() error {
+		ext, ok := p.driver.(statsExtDriver)
+		if !ok {
+			return ErrUnavailable
+		}
+		return ext.UpdateAvgRateStat(context.Background(), id, countThisSession, sessionLength)
+	}, done)
+}
+
+// IndicateAchievementProgress shows Steam's achievement progress toast if the underlying driver supports it.
+func (p *Platform) IndicateAchievementProgress(id string, current, max uint32, done func(error)) {
+	p.call(func() error {
+		ext, ok := p.driver.(statsExtDriver)
+		if !ok {
+			return ErrUnavailable
+		}
+		return ext.IndicateAchievementProgress(context.Background(), id, current, max)
+	}, done)
+}
+
 // StoreStats commits the stats and achievements set since the last store.
 func (p *Platform) StoreStats(done func(error)) {
 	p.call(func() error { return p.driver.StoreStats(context.Background()) }, done)
