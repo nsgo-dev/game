@@ -114,6 +114,46 @@ nav.Step(dt)
 
 `Loops` 为正数时表示完成指定轮数后暂停。单开关输入可调用 `ScanSelect`，焦点框会持续显示扫描位置。
 
+## 模态层与弹窗栈（`Layers`）
+
+使用 `Layers` 在基础 HUD `Root` 上叠加暂停菜单、设置界面、确认弹窗以及非模态提示条（toast / tooltip）：
+
+```go
+layers := gameui.NewLayers(hudRoot) // 基础层
+
+dlg := layers.Push(confirm.Root, gameui.LayerOptions{
+	Modal:             true,                     // 拦截下层的指针、触控、键盘与导航输入
+	Dim:               core.RGBA(0x000000, 0.5), // 在该层下方绘制半透明压暗遮罩
+	CloseOnBack:       true,                     // NavBack / Escape / 手柄 East 弹出该层
+	CloseOnTapOutside: true,                     // 点击对话框内容外区域时弹出该层
+	OnClose:           func() { resume() },
+})
+
+// 可直接推入已构建的 *.screen.yaml 屏幕（复用 built.Navigator）或 SettingsMenu：
+layers.PushScreen(builtScreen, gameui.LayerOptions{Modal: true, Dim: core.RGBA(0x000000, 0.5), CloseOnBack: true})
+layers.PushSettings(settingsMenu, gameui.LayerOptions{Modal: true, Dim: core.RGBA(0x000000, 0.5), CloseOnBack: true})
+
+// 通过 Pop 或图层句柄关闭：
+layers.Pop() // 或 dlg.Close()
+
+// 在 Canvas.Draw 中按从下到上的顺序绘制（含压暗遮罩）：
+layers.Draw(d, bounds)
+
+// 将输入转发给图层栈（路由到最顶层的模态层；非模态层允许输入透传）：
+// - 指针 / 触控：layers.OnPointerMove / OnPointerDown / OnPointerUp / OnPress / OnTouch
+// - 键盘：       layers.OnKeyDown(ev)
+// - 逻辑动作：   layers.StepActions(pressed) / layers.HandleAction(act)
+// - 手柄：       layers.StepGamepad(gamepad.Pads(cx)) / layers.SyncGamepad(pads)
+// - 动画 / 扫描：layers.Update(dt)
+```
+
+- **逐层焦点与恢复**：每一层都有独立的 `SpatialNavigator`。推入模态层时会保存并清除下层当前获得焦点的控件（同时清除下层的悬停与按压状态），再聚焦 `InitialFocus` 或新层的第一个可聚焦控件；弹出时自动恢复到先前保存的控件（若原控件已被隐藏或禁用，则回退到下层第一个可聚焦控件）。即使中间层乱序调用 `Close()`，其待恢复焦点也会转交给上层模态，待上层关闭后正确恢复。
+- **输入拦截与关闭**：模态层会阻止指针、触控、键盘、手柄与 `NavAction` 到达下层并返回 `true`，防止对话框背后误触游戏逻辑。`CloseOnBack` 与 `CloseOnTapOutside` 每次只关闭最顶层；非模态层（`Modal: false`，如提示条、悬浮提示）不会抢占焦点，并让未处理的输入透传到下层。
+- **集成 `SettingsMenu`**：`PushSettings` 无需修改 `SettingsMenu` 的 API 即可将其作为图层推入，完整保留 LB/RB 与 `[`/`]` 切页、选项循环以及改键捕获（捕获状态下按 Escape 或手柄 East 只取消捕获而不会误关设置层）。
+- **可选开合动画**：在 `LayerOptions.OpenClip` 或 `CloseClip` 中传入任意 `LayerClip`（例如 `*animclip.Player` 或 `*tween.Timeline`），并在固定步长循环中调用 `layers.Update(dt)` 推进；省略时立即打开或关闭。
+
+以下 macOS 截图展示了打开确认弹窗前聚焦在 **Quit to Title** 上的暂停菜单，以及推入带压暗遮罩的模态确认层后焦点切到 **Cancel** 的效果。[打开前](../screenshots/modal-layers/before.png)、[打开后](../screenshots/modal-layers/after.png)。
+
 ## 开箱即用的设置菜单（`SettingsMenu`）
 
 `SettingsMenu` 提供一套可直接接入的五标签设置界面，覆盖 **音频**（静音、主音量、可配置音频总线音量、单声道音频与左右平衡）、**视频**（窗口/全屏模式、桌面端窗口分辨率、缩放模式、整数缩放、画质预设与帧率上限；由于 NSGo 尚未提供交换间隔控制，垂直同步默认隐藏，可通过 `ShowVSync` 显式开启）、**控制**（支持按键与手柄按键捕获和重置的动作改键、按设备的视角灵敏度、轴反转、摇杆死区、扳机阈值与震动强度；设置 `ShowCameraSettings` 时还包括视野、镜头摇晃、镜头摆动与运动模糊）、**语言**（地区/语言选择）以及 **无障碍**（左侧为 **字幕** 分组，含总开关、对话/背景闲聊/音效分类型开关、字号预设、背景色、背景透明度滑块、文字颜色、说话人分色开关以及叠加在明/暗双色块上的实时字幕预览；右侧为 **显示与辅助** 分组，含文本缩放、高对比度、减少动态效果、屏幕震动、减弱闪烁、色盲模式、游戏速度、无敌模式、自动瞄准与长按转切换）。

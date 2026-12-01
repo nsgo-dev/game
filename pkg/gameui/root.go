@@ -564,6 +564,25 @@ func clearListPress(w Widget) {
 	}
 }
 
+func (r *Root) clearHover() {
+	if r == nil {
+		return
+	}
+	clearListHover(r.hovered)
+	r.hovered = nil
+}
+
+func (r *Root) clearPointerState() {
+	if r == nil {
+		return
+	}
+	clearListHover(r.hovered)
+	clearListPress(r.pressed)
+	r.hovered = nil
+	r.pressed = nil
+	r.dragging = nil
+}
+
 // HitTest returns the topmost enabled, focusable widget containing p, or nil.
 // When Viewport is set, p is mapped from window coordinates into virtual coordinates and points inside letterbox bars return nil.
 func (r *Root) HitTest(p core.Point) Widget {

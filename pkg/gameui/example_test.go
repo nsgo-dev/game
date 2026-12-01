@@ -111,3 +111,37 @@ func ExampleSettingsMenu() {
 	// Output:
 	// video true
 }
+
+// Layers stacks modal dialogs and non-modal overlays over a base UI root, blocking input under modals and restoring focus on pop.
+func ExampleLayers() {
+	playBtn := &gameui.Button{Text: "Play", Height: 36}
+	quitBtn := &gameui.Button{Text: "Quit", Height: 36}
+	menuRoot := gameui.NewRoot(&gameui.VBox{Spacing: 8, Children: []gameui.Widget{playBtn, quitBtn}})
+
+	cancelBtn := &gameui.Button{Text: "Cancel", Height: 36}
+	confirmRoot := gameui.NewRoot(&gameui.Panel{
+		Background: core.Transparent,
+		Border:     core.Transparent,
+		Align:      gameui.AlignCenter,
+		Child:      &gameui.Panel{Width: 240, Height: 120, Child: cancelBtn},
+	})
+
+	layers := gameui.NewLayers(menuRoot)
+	layers.Layout(core.Bounds{Size: core.Size{Width: 640, Height: 360}})
+	menuRoot.SetFocus(quitBtn)
+
+	dlg := layers.Push(confirmRoot, gameui.LayerOptions{
+		Modal:       true,
+		Dim:         core.RGBA(0x000000, 0.5),
+		CloseOnBack: true,
+		OnClose:     func() { fmt.Println("dialog closed") },
+	})
+	fmt.Println("depth:", layers.Len(), "menu focused:", menuRoot.Focused() == nil, "dialog focused:", dlg.Root().Focused() == cancelBtn)
+
+	layers.HandleAction(gameui.NavBack)
+	fmt.Println("depth:", layers.Len(), "restored:", menuRoot.Focused() == quitBtn)
+	// Output:
+	// depth: 2 menu focused: true dialog focused: true
+	// dialog closed
+	// depth: 1 restored: true
+}

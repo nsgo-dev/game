@@ -112,7 +112,7 @@ Unreal 围绕拥有 `USceneComponent` 变换和 `UActorComponent` 逻辑的 `AAc
 ## Sequencer 与 UI
 
 - **Sequencer 与 Media Player → `cutscene` 和 `animclip`**：`cutscene` 同时支持可跳过的视频过场（`version: 1` 或 `2`，通过 `core.Video` 播放并暂停 `Loop` 与 `Mixer`）和确定性的引擎内 YAML 时间轴过场（`version: 2`、`kind: timeline`），包含 `camera`、`actor`、本地化 `dialogue`、`sound` 与 `music` 轨道，由 `TimelinePlayer` / `Player.PlayTimeline` 驱动（支持 `Seek` 拖动预览和 `go tool game check` 校验）。面向场景对象与精灵的通用属性关键帧片段在 [animclip](animclip.md)。已跟踪的缺口：3D 时间轴过场（[#1633](https://github.com/nsgo-dev/game/issues/1633)）以及信号标记、激活、嵌套与自定义时间轴轨道（[#1632](https://github.com/nsgo-dev/game/issues/1632)）。
-- **UMG 与 Common UI → NSGo 视图与 `gameui`**：既可以直接把原生 NSGo 视图叠在画布上（绑定 `core.Signal`），也可以用 `gameui` 在画布内构建 HUD 与菜单——用 Go 代码或严格的 `*.screen.yaml` 文件编写（`vbox`、`hbox`、`label`、`button`、`image_progress`、`touch_stick`、`touch_button`、九点锚点、安全区、`deviceClasses`、面向手柄与键盘焦点导航的 `SpatialNavigator`、开箱即用的 `SettingsMenu`，以及把原生视图锚定到世界坐标的 `AnchorOverlay`）。见 [gameui](gameui.md)。已跟踪的缺口：可复用的屏幕片段（[#1343](https://github.com/nsgo-dev/game/issues/1343)）、带输入拦截与焦点恢复的弹窗栈（[#1347](https://github.com/nsgo-dev/game/issues/1347)），以及屏幕文件中的声明式数据绑定（[#1636](https://github.com/nsgo-dev/game/issues/1636)）。
+- **UMG 与 Common UI → NSGo 视图与 `gameui`**：既可以直接把原生 NSGo 视图叠在画布上（绑定 `core.Signal`），也可以用 `gameui` 在画布内构建 HUD 与菜单——用 Go 代码或严格的 `*.screen.yaml` 文件编写（`vbox`、`hbox`、`label`、`button`、`image_progress`、`touch_stick`、`touch_button`、九点锚点、安全区、`deviceClasses`、面向手柄与键盘焦点导航的 `SpatialNavigator`、带输入拦截与焦点恢复的弹窗栈 `Layers`、开箱即用的 `SettingsMenu`，以及把原生视图锚定到世界坐标的 `AnchorOverlay`）。见 [gameui](gameui.md)。已跟踪的缺口：可复用的屏幕片段（[#1343](https://github.com/nsgo-dev/game/issues/1343)），以及屏幕文件中的声明式数据绑定（[#1636](https://github.com/nsgo-dev/game/issues/1636)）。
 
 ## 物理与材质
 

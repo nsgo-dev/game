@@ -114,6 +114,46 @@ nav.Step(dt)
 
 `Loops` pauses scanning after that many passes. `ScanSelect` can be called from a single switch input, and the focus ring remains the scan highlight.
 
+## Modal layers and popup stack (`Layers`)
+
+Stack pause menus, settings screens, confirmation dialogs, and non-modal toasts or tooltips over a base HUD `Root` using `Layers`:
+
+```go
+layers := gameui.NewLayers(hudRoot) // base layer
+
+dlg := layers.Push(confirm.Root, gameui.LayerOptions{
+	Modal:             true,                     // blocks pointer, touch, keyboard, and nav below
+	Dim:               core.RGBA(0x000000, 0.5), // draws a dim backdrop behind this layer
+	CloseOnBack:       true,                     // NavBack / Escape / gamepad East pops it
+	CloseOnTapOutside: true,                     // tapping outside the dialog pops it
+	OnClose:           func() { resume() },
+})
+
+// Push a built *.screen.yaml file (reusing built.Navigator) or a SettingsMenu directly:
+layers.PushScreen(builtScreen, gameui.LayerOptions{Modal: true, Dim: core.RGBA(0x000000, 0.5), CloseOnBack: true})
+layers.PushSettings(settingsMenu, gameui.LayerOptions{Modal: true, Dim: core.RGBA(0x000000, 0.5), CloseOnBack: true})
+
+// Close from code with Pop or the layer handle:
+layers.Pop() // or dlg.Close()
+
+// In Canvas.Draw (draws bottom to top with dimming):
+layers.Draw(d, bounds)
+
+// Forward input to the stack (routed to the top modal layer; non-modal layers let input fall through):
+// - Pointer / touch: layers.OnPointerMove / OnPointerDown / OnPointerUp / OnPress / OnTouch
+// - Keyboard:        layers.OnKeyDown(ev)
+// - Actions:         layers.StepActions(pressed) / layers.HandleAction(act)
+// - Gamepad:         layers.StepGamepad(gamepad.Pads(cx)) / layers.SyncGamepad(pads)
+// - Clips / scan:    layers.Update(dt)
+```
+
+- **Per-layer focus and restore:** each layer owns a `SpatialNavigator`. Pushing a modal layer saves and clears the focused widget on the layer below (and clears pointer hover/press state underneath), then focuses `InitialFocus` or the first focusable widget on the new layer. Popping restores focus to the saved widget (or the first available focusable widget if the saved one was hidden or disabled). Closing a middle layer out of order hands off its saved focus target to the modal above it.
+- **Input blocking and dismissal:** modal layers stop pointer, touch, keyboard, gamepad, and `NavAction` input from reaching layers underneath and return `true` so gameplay does not act behind a dialog. `CloseOnBack` and `CloseOnTapOutside` close only the top layer; non-modal layers (`Modal: false`, such as toasts or tooltips) do not steal focus and let unhandled input fall through.
+- **`SettingsMenu` integration:** `PushSettings` mounts an existing `SettingsMenu` without changing its API, preserving LB/RB and `[`/`]` tab switching, cycle options, and control-rebinding capture (pressing Escape or gamepad East during capture cancels capture without closing the settings layer).
+- **Optional open/close clips:** pass any `LayerClip` (such as `*animclip.Player` or `*tween.Timeline`) in `LayerOptions.OpenClip` or `CloseClip` and advance it from the fixed loop with `layers.Update(dt)`. Leaving them `nil` opens and closes immediately.
+
+These macOS captures show a pause menu with **Quit to Title** focused before opening the confirmation dialog, and after pushing a dimmed modal confirm layer with focus moved to **Cancel**. [Before](../screenshots/modal-layers/before.png), [after](../screenshots/modal-layers/after.png).
+
 ## Ready settings menu (`SettingsMenu`)
 
 `SettingsMenu` provides a drop-in five-tab settings screen covering **Audio** (mute, master, configurable bus volumes, mono audio, and left/right balance), **Video** (window mode, desktop windowed resolution, scale mode, integer scale, quality preset, and frame cap; VSync is hidden by default until NSGo exposes swap-interval control and can be enabled with `ShowVSync`), **Controls** (keyboard and gamepad action rebinding with capture and reset, per-device look sensitivity, axis inversion, stick dead zone, trigger threshold, and vibration strength, plus field of view, camera bob, camera sway, and motion blur when `ShowCameraSettings` is set), **Language** (locale picker), and **Accessibility** (a **Captions** column with master toggle, dialogue/chatter/sound toggles, size preset, background color, background opacity slider, text color, speaker colors toggle, and a live sample caption preview over split light and dark swatches, alongside **Display & Assist** controls for text scale, high contrast, reduced motion, screen shake, flash reduction, color-blind mode, game speed, invincibility, auto-aim, and hold-to-toggle).
