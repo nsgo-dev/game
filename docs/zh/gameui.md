@@ -381,6 +381,6 @@ canvas := core.Canvas{
 }
 ```
 
-### 画布退出确认
+## 画布退出确认
 
-画布游戏可以使用 `NewCanvasQuitConfirmation`，无需挂载原生 `QuitConfirmation`。它创建使用同一套 gameui 焦点、指针、键盘和手柄行为的 `Root`；初始焦点位于“取消”，游戏的 `OnBackPress` 处理器可以向 `OnKeyDown` 传入 Escape 来取消。请在游戏画布中绘制它，并把画布输入事件转发给 `OnPress` 和 `OnKeyDown`。
+画布游戏可以使用 `NewCanvasQuitConfirmation`，无需挂载原生 `QuitConfirmation`。它创建使用同一套 gameui 焦点、指针、触控、键盘和手柄输入动作行为的居中模态 `Root` 与 `SpatialNavigator`，无需启用原生焦点导航。每次打开确认界面时初始焦点都会回到“取消”，`CanSave` 会动态控制是否显示“保存并退出”，`NavBack`、`Back()`、Escape 或 Back 都会取消退出。请在游戏画布中调用 `Draw` 绘制它，并将画布输入事件转发给 `StepActions`、`HandleAction`、`OnKeyDown`、`OnPress`、`OnPointerMove`、`OnPointerDown` 和 `OnPointerUp`。

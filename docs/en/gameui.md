@@ -381,6 +381,6 @@ canvas := core.Canvas{
 }
 ```
 
-### Canvas quit confirmation
+## Canvas quit confirmation
 
-Canvas games can use `NewCanvasQuitConfirmation` instead of mounting the native `QuitConfirmation`. It builds a `Root` with the same gameui focus, pointer, keyboard, and gamepad behavior; Cancel is focused first, and the game's `OnBackPress` handler can call `OnKeyDown` with Escape to cancel. Draw it from the game canvas and route the canvas input events to `OnPress` and `OnKeyDown`.
+Canvas games can use `NewCanvasQuitConfirmation` instead of mounting the native `QuitConfirmation`. It builds a centered modal `Root` and `SpatialNavigator` using the same gameui focus, pointer, touch, keyboard, and gamepad input-action behavior without enabling native focus navigation. Cancel is focused every time the confirmation opens, `CanSave` dynamically controls whether **Save and quit** is shown, and `NavBack`, `Back()`, Escape, or Back cancels. Draw it from the game canvas with `Draw` and route canvas inputs to `StepActions`, `HandleAction`, `OnKeyDown`, `OnPress`, `OnPointerMove`, `OnPointerDown`, and `OnPointerUp`.
