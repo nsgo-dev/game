@@ -14,6 +14,7 @@
 | `accounts/storetest` | `Store` 契约测试，用于自己实现的存储 |
 | `accounts/identity` | OIDC 与 Sign in with Apple JWT 校验，以及对 Steam 和小程序提供方的脱敏兑换适配器 |
 | `cmd/accountsd` | 支持游客与邮箱账号的独立 HTTP 服务器 |
+| `liveops` | 游戏端客户端 `Account`，在 `cx.Secrets()` 中保存会话、刷新令牌并绑定平台登录 |
 
 生产环境请使用 Postgres（`accounts/pgstore`）。`accounts/sqlitestore` 用于本地开发、测试或自行备份的单节点，`MemoryStore` 仅用于测试；详见[部署后端服务](backend-deploy.md)。
 
@@ -262,29 +263,70 @@ ACCOUNTS_POSTGRES_DSN=postgres://... accountsd serve -config accounts.yaml -key 
 
 `accounts.SessionDirectory` 在内存中按 `SessionPolicy` 管理设备会话：空闲过期（`IdleTTL`）与绝对过期（`AbsoluteTTL`），设置 `Rotate` 时每次 `Refresh` 都换发新密钥。旧密钥在 `Overlap` 内仍然有效，丢失刷新响应后重试的客户端仍能进入；其他任何密钥都会撤销会话并返回 `ErrSessionReuse`。`List` 按最近使用时间倒序返回账号的会话，`RevokeAll` 注销除一个之外的全部会话，`Sweep` 清除已过期的会话。服务的 `Store`、配置与 HTTP 路由尚未使用该目录：它们的会话仍然永不过期。
 
-## 游戏端会话客户端
+## 游戏端客户端
 
-游戏通过 `liveops.Account` 登录，它把长期会话保存在平台钥匙串中（`cx.Secrets()`，即 Keychain 或 Android Keystore），从不写入 `core.Storage`。`NewAccountForScope(cx, opts)` 恢复上次启动保存的会话；`SignInEmail` 与 `Register` 会替换它，`SignOut` 会删除它并在服务端撤销。`Token(ctx)` 返回 `AccountOptions.Audience` 的 bearer token（为空时为游戏服务器的受众），在过期前 `RefreshMargin`（默认 30 秒）刷新；并发调用方共享同一次刷新。没有会话或服务端不再接受会话时，`Token` 返回 `liveops.ErrSignedOut`，并删除保存的会话。
+游戏通过 `liveops.Account` 登录，它把长期会话密钥保存在平台钥匙串中（`cx.Secrets()`，即 Apple Keychain 或 Android Keystore），绝不写入 `core.Storage`。
+
+- `liveops.NewAccountForScope(cx, opts)` 绑定 `cx.Secrets()`（`SecretsKey` 为空时使用 `"session"`），恢复上次启动保存的会话，为 NSGo 视图提供响应式信号（`ProfileSignal()`、`CurrentProfile()`、`SignedIn()`），并监听 `cx.Env().Lifecycle()` 在启动和回到前台时检查 `cx.AppleCredentialState`。
+- `liveops.NewAccount(opts)` 提供相同的 HTTP 客户端，但不依赖 NSGo scope，使用调用方传入的 `SecretStore`（适合无头工具或测试）。
+- `Token(ctx)` 返回 `AccountOptions.Audience` 的 bearer 令牌（为空时使用游戏服务器受众），在过期前 `RefreshMargin`（默认 30 秒）自动刷新，并发调用方共用同一次在途请求。开启 `AutoGuest: true` 时，若尚未保存会话且未登出，首次调用 `Token` 会自动创建一次游客账号。把 `account.Token` 直接传给 `CloudClientOptions.Token` 或其他服务客户端即可。每个受众使用一个 `Account`：`cloudsave` 的令牌会被游戏服务器拒绝，反之亦然（见[令牌受众](#令牌受众)）。
+- 登录与绑定方法：`CreateGuest`、`Register`、`SignInEmail`、`SignInIdentity`、`SignInWithApple`、`SignInMiniProgram`、`LinkEmail`、`LinkIdentity`、`LinkWithApple`、`LinkMiniProgram`、`Profile` 与 `SignOut`。涉及网络或系统登录表单的方法会阻塞，应在引擎 goroutine 之外调用（例如在 `go func() { ... }()` 中）。
+- 撤销与登出：当服务端以 `401` 拒绝会话，或 Sign in with Apple 报告 `core.AppleCredentialRevoked` 时，`Account` 会清除本地会话与钥匙串条目、重置信号并触发 `OnSignedOut`（`SignOutSessionRevoked` 或 `SignOutAppleRevoked`；主动调用 `SignOut` 时为 `SignOutExplicit`）。被封禁的账号（`403 suspended`）返回 `*accounts.SuspendedError` 且保留会话，解封后可继续刷新。
 
 ```go
 account := liveops.NewAccountForScope(cx, liveops.AccountOptions{
-	URL:      "https://accounts.example.com",
-	Audience: "cloudsave",
+	URL:       "https://accounts.example.com",
+	Audience:  "cloudsave",
+	AutoGuest: true,
+	OnSignedOut: func(reason liveops.SignOutReason) {
+		if reason != liveops.SignOutExplicit {
+			showSignInPrompt()
+		}
+	},
 })
-if _, err := account.Token(ctx); errors.Is(err, liveops.ErrSignedOut) {
-	err = account.SignInEmail(ctx, email, password)
-}
+
 cloud, err := liveops.NewCloudClient(liveops.CloudClientOptions{
 	URL:   "https://saves.example.com",
 	Token: account.Token,
 })
 ```
 
-每个受众使用一个 `Account`：`cloudsave` 的令牌会被游戏服务器拒绝，反之亦然（见[令牌受众](#令牌受众)）。
+### 绑定平台登录与解决账号冲突
 
-## 游戏端客户端
+当游客调用 `LinkWithApple`、`LinkMiniProgram` 或 `LinkIdentity` 绑定平台身份，而该身份已归属于另一个账号时，客户端不会改动当前会话，而是返回带类型的 `*liveops.AccountConflict`，其中包含 `Provider`、`Current`（当前账号资料）和 `Existing`（已拥有该身份的账号资料）。游戏应弹出确认对话框让玩家明确选择保留当前游客进度还是切换到已有账号，再通过 `ResolveConflict` 应用选择：
 
-`liveops.NewAccount` 把长期会话保存在调用者提供的 `SecretStore` 中，启动时恢复，并由 `Token` 发放 `AccountOptions.Audience` 的短期令牌：令牌过期前刷新，并发调用者共用同一次请求。`NewAccountForScope` 适配 `core.Secrets`（平台钥匙串），除非设置了 `SecretsKey`，否则会话保存在 `session` 键下。`Register` 与 `SignInEmail` 会保存新会话；`LinkEmail`、`LinkIdentity` 和 `Profile` 使用服务自身受众的令牌调用服务，身份已属于另一个账号时 `LinkIdentity` 返回 `*AccountConflict`。`SignOut` 撤销会话并从钥匙串中删除它。服务不再接受会话时，`Token` 会登出并返回 `ErrSignedOut`。把 `Account.Token` 传给 `CloudClientOptions.Token` 或其他服务客户端即可。
+```go
+var pendingConflict = core.NewSignal[*liveops.AccountConflict](cx, nil)
+
+// 在引擎 goroutine 之外调用（例如点击“绑定 Apple 账号”按钮后）：
+go func() {
+	err := account.LinkWithApple(ctx, core.AppleSignInOptions{Email: true})
+	var conflict *liveops.AccountConflict
+	if errors.As(err, &conflict) {
+		cx.Post(func() { pendingConflict.Set(conflict) })
+	}
+}()
+
+// 在视图中同时展示两个账号资料，再调用 ResolveConflict：
+core.Show{
+	When: func() bool { return pendingConflict.Get() != nil },
+	Then: func(cx *core.Scope) core.Node {
+		c := pendingConflict.Get()
+		choose := func(choice liveops.ConflictChoice) {
+			pendingConflict.Set(nil)
+			go func() { _ = account.ResolveConflict(ctx, c, choice) }()
+		}
+		return core.Column{Children: []core.Node{
+			core.Text{Content: fmt.Sprintf("该 %s 身份已绑定到账号 %s。", c.Provider, c.Existing.ID)},
+			core.Text{Content: fmt.Sprintf("保留当前游客 %s，还是切换到已有账号 %s？", c.Current.ID, c.Existing.ID)},
+			core.Text{Content: "保留当前进度", OnPress: func(core.PressEvent) { choose(liveops.KeepCurrent) }},
+			core.Text{Content: "切换到已有账号", OnPress: func(core.PressEvent) { choose(liveops.SwitchToExisting) }},
+		}}
+	},
+}
+```
+
+选择 `KeepCurrent` 会保留当前会话并撤销为查看 `Existing` 而临时打开的探测会话；选择 `SwitchToExisting` 会把 `Existing` 的会话（以及 Apple 用户 ID）写入 `cx.Secrets()`、更新资料信号并撤销旧会话。
 
 ## 公开资料
 

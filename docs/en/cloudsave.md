@@ -19,11 +19,14 @@ Production: Postgres (`cloudsave/pgstore`). Use `cloudsave/sqlitestore` for loca
 ## On the device
 
 ```go
+account := liveops.NewAccountForScope(cx, liveops.AccountOptions{
+	URL:       "https://accounts.example.com",
+	Audience:  "cloudsave",
+	AutoGuest: true,
+})
 cloud, err := liveops.NewCloudClient(liveops.CloudClientOptions{
-	URL: "https://saves.example.com",
-	Token: func(ctx context.Context) (string, error) {
-		return session.TokenFor(ctx, "cloudsave") // POST /v1/refresh {"session", "audience": "cloudsave"}, refreshed when it expires
-	},
+	URL:   "https://saves.example.com",
+	Token: account.Token,
 })
 if err != nil {
 	return err

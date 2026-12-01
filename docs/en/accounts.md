@@ -14,6 +14,7 @@ The service is server-side code in its own packages. A game client or game serve
 | `accounts/storetest` | The `Store` contract tests, for a store of your own |
 | `accounts/identity` | OIDC and Sign in with Apple JWT verification, plus redacted exchange adapters for Steam and mini-program providers |
 | `cmd/accountsd` | A standalone HTTP server for guests and email accounts |
+| `liveops` | `Account`, the game-side client that keeps the session in `cx.Secrets()`, refreshes tokens and links platform sign-ins |
 
 Production: Postgres (`accounts/pgstore`). Use `accounts/sqlitestore` for local development, tests, or a single node you back up yourself, and `MemoryStore` for tests only; see [Deploying backend services](backend-deploy.md).
 
@@ -262,29 +263,70 @@ The machine-readable OpenAPI 3.1 description for the player and operator routes 
 
 `accounts.SessionDirectory` keeps device sessions in memory under a `SessionPolicy`: idle (`IdleTTL`) and absolute (`AbsoluteTTL`) expiry, and, with `Rotate`, a new secret on every `Refresh`. The previous secret stays valid for `Overlap`, so a client that retries a refresh whose reply it lost still gets in; any other secret revokes the session and returns `ErrSessionReuse`. `List` returns an account's sessions, most recently used first, `RevokeAll` signs out every session but one, and `Sweep` removes the expired ones. The service's `Store`, configuration and HTTP routes do not use the directory yet: their sessions still never expire.
 
-## Game-side session client
+## Game-side client
 
-A game signs in through `liveops.Account`, which keeps the long-lived session in the platform keychain (`cx.Secrets()`, the Keychain or Android Keystore) and never in `core.Storage`. `NewAccountForScope(cx, opts)` restores a session saved by an earlier launch; `SignInEmail` and `Register` replace it, and `SignOut` deletes it and revokes it on the service. `Token(ctx)` returns a bearer token for `AccountOptions.Audience` (the game servers' audience when empty), refreshing it `RefreshMargin` (30 seconds by default) before it expires; concurrent callers share one refresh. Without a session, or once the service refuses it, `Token` returns `liveops.ErrSignedOut` and the saved session is deleted.
+A game signs in through `liveops.Account`, which keeps the long-lived session secret in the platform keychain (`cx.Secrets()`, Apple Keychain or Android Keystore) and never writes it to `core.Storage`.
+
+- `liveops.NewAccountForScope(cx, opts)` binds to `cx.Secrets()` (under `"session"` when `SecretsKey` is empty), restores any session saved by an earlier launch, exposes reactive signals (`ProfileSignal()`, `CurrentProfile()`, `SignedIn()`) for NSGo views, and watches `cx.Env().Lifecycle()` to check `cx.AppleCredentialState` on launch and foreground resume.
+- `liveops.NewAccount(opts)` provides the same HTTP client against a caller-supplied `SecretStore` without an NSGo scope (for headless tools or tests).
+- `Token(ctx)` returns a bearer token for `AccountOptions.Audience` (the game servers' audience when empty), refreshing it `RefreshMargin` (30 seconds by default) before expiry with one in-flight request shared by all concurrent callers. With `AutoGuest: true`, the first `Token` call creates a guest account once when no session is stored and the account has not signed out. Pass `account.Token` directly to `CloudClientOptions.Token` or another service client. Use one `Account` per audience: a `cloudsave` token is refused by game servers, and vice versa (see [Token audiences](#token-audiences)).
+- Sign-in and linking methods: `CreateGuest`, `Register`, `SignInEmail`, `SignInIdentity`, `SignInWithApple`, `SignInMiniProgram`, `LinkEmail`, `LinkIdentity`, `LinkWithApple`, `LinkMiniProgram`, `Profile`, and `SignOut`. Network and platform sheet methods block and should run off the engine goroutine (for example inside `go func() { ... }()`).
+- Revocation and sign-out: when the service rejects a session with `401`, or when Sign in with Apple reports `core.AppleCredentialRevoked`, `Account` clears the local session and keychain entries, resets its signals and invokes `OnSignedOut` (`SignOutSessionRevoked` or `SignOutAppleRevoked`, or `SignOutExplicit` for `SignOut`). A suspended account (`403 suspended`) returns `*accounts.SuspendedError` and keeps its session so it can refresh once lifted.
 
 ```go
 account := liveops.NewAccountForScope(cx, liveops.AccountOptions{
-	URL:      "https://accounts.example.com",
-	Audience: "cloudsave",
+	URL:       "https://accounts.example.com",
+	Audience:  "cloudsave",
+	AutoGuest: true,
+	OnSignedOut: func(reason liveops.SignOutReason) {
+		if reason != liveops.SignOutExplicit {
+			showSignInPrompt()
+		}
+	},
 })
-if _, err := account.Token(ctx); errors.Is(err, liveops.ErrSignedOut) {
-	err = account.SignInEmail(ctx, email, password)
-}
+
 cloud, err := liveops.NewCloudClient(liveops.CloudClientOptions{
 	URL:   "https://saves.example.com",
 	Token: account.Token,
 })
 ```
 
-Use one `Account` per audience: a token for `cloudsave` is refused by the game servers, and the other way round (see [Token audiences](#token-audiences)).
+### Linking platform sign-ins and resolving conflicts
 
-## Game-side client
+When a guest links a platform identity with `LinkWithApple`, `LinkMiniProgram` or `LinkIdentity` and another account already owns that identity, the method leaves the current session untouched and returns a typed `*liveops.AccountConflict` carrying `Provider`, `Current` (the active account's profile) and `Existing` (the account that already owns the identity). Show a confirmation dialog so the player explicitly chooses whether to keep their current guest progress or switch to the existing account, then apply the choice with `ResolveConflict`:
 
-`liveops.NewAccount` keeps the long-lived session in a caller-supplied `SecretStore`, restores it on start, and hands out short-lived tokens for `AccountOptions.Audience` from `Token`, refreshing them before they expire with one request for all concurrent callers. `NewAccountForScope` adapts `core.Secrets`, the platform keychain, and keeps the session under `session` unless `SecretsKey` says otherwise. `Register` and `SignInEmail` save the new session; `LinkEmail`, `LinkIdentity` and `Profile` call the service with a token for its own audience, and `LinkIdentity` returns an `*AccountConflict` when the identity belongs to another account. `SignOut` revokes the session and deletes it from the keychain. A session the service no longer accepts makes `Token` sign out and return `ErrSignedOut`. Pass `Account.Token` to `CloudClientOptions.Token` or another service client.
+```go
+var pendingConflict = core.NewSignal[*liveops.AccountConflict](cx, nil)
+
+// Off the engine goroutine (for example from a "Link with Apple" button):
+go func() {
+	err := account.LinkWithApple(ctx, core.AppleSignInOptions{Email: true})
+	var conflict *liveops.AccountConflict
+	if errors.As(err, &conflict) {
+		cx.Post(func() { pendingConflict.Set(conflict) })
+	}
+}()
+
+// In the view, present both profiles before calling ResolveConflict:
+core.Show{
+	When: func() bool { return pendingConflict.Get() != nil },
+	Then: func(cx *core.Scope) core.Node {
+		c := pendingConflict.Get()
+		choose := func(choice liveops.ConflictChoice) {
+			pendingConflict.Set(nil)
+			go func() { _ = account.ResolveConflict(ctx, c, choice) }()
+		}
+		return core.Column{Children: []core.Node{
+			core.Text{Content: fmt.Sprintf("This %s account is already linked to account %s.", c.Provider, c.Existing.ID)},
+			core.Text{Content: fmt.Sprintf("Keep guest %s or switch to existing account %s?", c.Current.ID, c.Existing.ID)},
+			core.Text{Content: "Keep current progress", OnPress: func(core.PressEvent) { choose(liveops.KeepCurrent) }},
+			core.Text{Content: "Switch to existing account", OnPress: func(core.PressEvent) { choose(liveops.SwitchToExisting) }},
+		}}
+	},
+}
+```
+
+`KeepCurrent` keeps the active session and revokes the temporary probe session opened to inspect `Existing`; `SwitchToExisting` saves `Existing`'s session (and Apple user ID when applicable) into `cx.Secrets()`, updates the profile signal and revokes the previous session.
 
 ## Public profiles
 

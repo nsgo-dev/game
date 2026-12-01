@@ -19,11 +19,14 @@
 ## 在设备上
 
 ```go
+account := liveops.NewAccountForScope(cx, liveops.AccountOptions{
+	URL:       "https://accounts.example.com",
+	Audience:  "cloudsave",
+	AutoGuest: true,
+})
 cloud, err := liveops.NewCloudClient(liveops.CloudClientOptions{
-	URL: "https://saves.example.com",
-	Token: func(ctx context.Context) (string, error) {
-		return session.TokenFor(ctx, "cloudsave") // POST /v1/refresh {"session", "audience": "cloudsave"}，过期时刷新
-	},
+	URL:   "https://saves.example.com",
+	Token: account.Token,
 })
 if err != nil {
 	return err
