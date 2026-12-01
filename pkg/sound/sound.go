@@ -766,6 +766,8 @@ type MusicError struct {
 	Err    error
 }
 
+// Error describes the failed music source and its underlying playback error.
+// Error returns a message identifying the source and underlying playback error.
 func (e *MusicError) Error() string {
 	if e == nil {
 		return "music playback failed"
@@ -777,6 +779,8 @@ func (e *MusicError) Error() string {
 	return fmt.Sprintf("music %q: %v", name, e.Err)
 }
 
+// Unwrap returns the platform audio error that caused the music failure.
+// Unwrap returns the underlying platform audio error for errors.Is/errors.As.
 func (e *MusicError) Unwrap() error {
 	if e == nil {
 		return nil
