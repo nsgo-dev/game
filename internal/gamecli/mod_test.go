@@ -104,7 +104,7 @@ func TestModSDKNewCheckTestAndPackEndToEnd(t *testing.T) {
 	}
 
 	// Refuses to overwrite existing mod.yaml.
-	a, _, stderr = newTestApp(t)
+	a, _, _ = newTestApp(t)
 	if code := run([]string{"mod", "new", newModDir}, a); code == 0 {
 		t.Fatalf("mod new on existing mod should fail")
 	}

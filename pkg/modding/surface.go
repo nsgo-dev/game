@@ -539,7 +539,7 @@ func parseSurface(data []byte) (Surface, error) {
 	if len(wire.HostCapabilities) > 0 {
 		s.HostCapabilities = make([]HostCapability, len(wire.HostCapabilities))
 		for i, hc := range wire.HostCapabilities {
-			s.HostCapabilities[i] = HostCapability{Name: hc.Name, Doc: hc.Doc}
+			s.HostCapabilities[i] = HostCapability(hc)
 		}
 	}
 	if wire.SampleMod != nil {
@@ -664,7 +664,7 @@ func EncodeSurface(s Surface) ([]byte, error) {
 
 	hostCaps := make([]surfaceHostCapWire, len(s.HostCapabilities))
 	for i, hc := range s.HostCapabilities {
-		hostCaps[i] = surfaceHostCapWire{Name: hc.Name, Doc: hc.Doc}
+		hostCaps[i] = surfaceHostCapWire(hc)
 	}
 	slices.SortFunc(hostCaps, func(a, b surfaceHostCapWire) int { return cmp.Compare(a.Name, b.Name) })
 
