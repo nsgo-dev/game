@@ -27,6 +27,8 @@ type Plan struct {
 	Updated []Ref
 	// UpdatedTextKeys are the localization text key references and definitions the writes change, as they were before the plan.
 	UpdatedTextKeys []TextKeyRef
+	// UpdatedTags are the gameplay tag definitions and references the writes change, as they were before the plan.
+	UpdatedTags []TagRef
 	// Assigned are the scene, screen and resource files the writes give a new uid, at their paths after the moves.
 	Assigned []string
 }

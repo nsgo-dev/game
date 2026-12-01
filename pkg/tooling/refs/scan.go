@@ -100,7 +100,21 @@ const (
 	// FieldStringKey is a localization string entry key in a YAML string table.
 	FieldStringKey = "string key"
 	// FieldPluralKey is a localization plural entry key in a YAML string table.
-	FieldPluralKey        = "plural key"
+	FieldPluralKey = "plural key"
+	// FieldTagDef is a gameplay tag name declared in a tag registry file.
+	FieldTagDef = "tag definition"
+	// FieldItemTag is a gameplay tag on an inventory item definition.
+	FieldItemTag = "item tag"
+	// FieldCardSlotAccept is a gameplay tag accepted by a card board slot.
+	FieldCardSlotAccept = "card slot accepts tag"
+	// FieldCueTag is a gameplay tag bound to a presentation cue.
+	FieldCueTag = "cue tag"
+	// FieldEffectGrantTag is a gameplay tag granted by a stats effect.
+	FieldEffectGrantTag = "effect grant tag"
+	// FieldEffectImmuneTag is a gameplay tag a stats effect grants immunity to.
+	FieldEffectImmuneTag = "effect immune tag"
+	// FieldTagQuery is a gameplay tag referenced inside a tag query YAML document.
+	FieldTagQuery         = "tag query"
 	FieldTerrainHeightmap = "terrain heightmap"
 	FieldTerrainSplatMap  = "terrain splat map"
 	FieldTerrainWeightMap = "terrain weight map"
@@ -192,6 +206,8 @@ type Project struct {
 	Refs []Ref
 	// TextKeys are the localization text key references and definitions found in *.screen.yaml files and YAML string tables, in file order and then document order.
 	TextKeys []TextKeyRef
+	// Tags are the gameplay tag definitions and references found across tag registries and gameplay YAML files, in file order and then document order.
+	Tags []TagRef
 	// Problems are what makes the references unsafe to follow or rewrite: a game.yaml or an index that does not parse, and a uid two files of one project share. A reference to a file that is gone is not one of them; Check reports those.
 	Problems []Problem
 
@@ -225,6 +241,8 @@ type Project struct {
 	xmlTSX map[string]bool
 	// mapTSX marks .tsx files referenced as external tilesets from a Tiled map (.tmj or .tmx) or scene tilesetFile.
 	mapTSX map[string]bool
+	// tagFileData caches the raw bytes of YAML files holding scanned TagRefs for in-place rewriting.
+	tagFileData map[string][]byte
 }
 
 // modManifestFileName is the filename of a script mod manifest (modding.ManifestFile).
@@ -356,9 +374,11 @@ func Scan(fsys fs.FS) (*Project, error) {
 		}
 	}
 	p.pending = stillPending
+	p.scanTags(yamls)
 	slices.SortFunc(p.Files, func(a, b *File) int { return cmp.Compare(a.Path, b.Path) })
 	slices.SortStableFunc(p.Refs, func(a, b Ref) int { return cmp.Compare(a.File, b.File) })
 	slices.SortStableFunc(p.TextKeys, func(a, b TextKeyRef) int { return cmp.Compare(a.File, b.File) })
+	slices.SortStableFunc(p.Tags, func(a, b TagRef) int { return cmp.Compare(a.File, b.File) })
 	for _, f := range p.Files {
 		if f.UID == "" {
 			continue

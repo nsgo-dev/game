@@ -11,6 +11,7 @@ import (
 
 	"github.com/nsgo-dev/game/internal/yamlzero"
 	"github.com/nsgo-dev/game/pkg/loaderr"
+	"github.com/nsgo-dev/game/pkg/tags"
 	"go.yaml.in/yaml/v3"
 )
 
@@ -57,9 +58,41 @@ func (d ItemDef) EffectiveMaxStack() int {
 	return d.MaxStack
 }
 
-// HasTag reports whether the item carries tag.
+// HasTag reports whether the item carries tag or a child tag under it (for example,
+// an item tagged "item.consumable.healing" matches "item.consumable" and "item").
 func (d ItemDef) HasTag(tag string) bool {
+	for _, t := range d.Tags {
+		if tags.MatchesName(t, tag) {
+			return true
+		}
+	}
+	return false
+}
+
+// HasExactTag reports whether the item carries tag literally without parent matching.
+func (d ItemDef) HasExactTag(tag string) bool {
 	return slices.Contains(d.Tags, tag)
+}
+
+// TagContainer resolves d.Tags against reg into a new tags.Container. It returns a
+// *loaderr.Error if reg is nil or any tag on d is not registered in reg.
+func (d ItemDef) TagContainer(reg *tags.Registry) (*tags.Container, error) {
+	if reg == nil {
+		return nil, loaderr.Errorf("", "pass a compiled tags.Registry", "inventory: nil tag registry")
+	}
+	c := tags.NewContainer(reg)
+	for i, name := range d.Tags {
+		t, ok := reg.Lookup(name)
+		if !ok {
+			fix := fmt.Sprintf("declare %q in the tag registry", name)
+			if sug, hasSug := reg.Nearest(name); hasSug {
+				fix = fmt.Sprintf("did you mean %q? replace it or declare %q in the tag registry", sug, name)
+			}
+			return nil, loaderr.Errorf(loaderr.Path("tags", i), fix, "inventory: item %q uses undeclared tag %q", d.ID, name)
+		}
+		c.Add(t)
+	}
+	return c, nil
 }
 
 func (d ItemDef) clone() ItemDef {
@@ -438,6 +471,28 @@ func (c *Catalog) Retired() []Retirement {
 
 // Len returns the number of definitions in the catalog.
 func (c *Catalog) Len() int { return len(c.items) }
+
+// ValidateTags checks that every tag on every item in c is declared in reg (or is an
+// implied parent of a declared tag), returning a *loaderr.Error with the item's field
+// path and a nearest-name suggestion on the first undeclared tag.
+func (c *Catalog) ValidateTags(reg *tags.Registry) error {
+	if reg == nil {
+		return loaderr.Errorf("", "pass a compiled tags.Registry", "inventory: nil tag registry")
+	}
+	for i := range c.items {
+		it := &c.items[i]
+		for j, name := range it.Tags {
+			if !reg.Has(name) {
+				fix := fmt.Sprintf("declare %q in the tag registry", name)
+				if sug, hasSug := reg.Nearest(name); hasSug {
+					fix = fmt.Sprintf("did you mean %q? replace it or declare %q in the tag registry", sug, name)
+				}
+				return loaderr.Errorf(loaderr.Path("items", i, "tags", j), fix, "inventory: item %q uses undeclared tag %q", it.ID, name)
+			}
+		}
+	}
+	return nil
+}
 
 // def returns the stored definition for id without copying it; callers must not modify it.
 func (c *Catalog) def(id string) (*ItemDef, bool) {

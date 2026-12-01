@@ -125,7 +125,7 @@ Every non-internal package under `github.com/nsgo-dev` (shown relative to that p
 | `game/pkg/fighting` | Experimental | Per-step input buffer, numpad motion inputs, charges, chords and combos from YAML |
 | `game/pkg/framedata` | Experimental | Fighting game per-frame hitboxes, hurtboxes, hitstun and cancel windows in YAML |
 | `game/pkg/stats` | Experimental | Base stats with sourced add/mul/override modifiers, timed modifiers and YAML configs |
-| `game/pkg/tags` | Experimental | Gameplay tags: versioned YAML `Registry` (`Parse`/`Encode`) of dotted hierarchical names, reference-counted `Container` matching parents and children, all/any/none `Query` |
+| `game/pkg/tags` | Experimental | Gameplay tags: versioned YAML `Registry` (`Parse`/`Encode`) with implied parents and interned `Tag` IDs, reference-counted sorted `Container` (`Has`/`HasExact`/`HasAny`/`HasAll`), nestable zero-alloc all/any/none `Query` |
 | `game/pkg/inventory` | Experimental | YAML item catalogs, stacking containers, typed equipment slots and snapshots |
 | `game/pkg/ability` | Experimental | YAML ability sets and per-step `Caster` (costs, cooldowns, charges, cast/channel times) |
 | `game/pkg/cues` | Experimental | YAML cue mappings from gameplay tags to particles, sounds, shake, flash and animation, and a rollback-safe client `Player` |

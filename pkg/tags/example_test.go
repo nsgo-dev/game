@@ -16,10 +16,10 @@ tags:
 		fmt.Println(err)
 		return
 	}
-	// Has matches declared names exactly, not their parents.
-	fmt.Println(reg.Has("ability.fire"), reg.Has("ability"))
+	// Parents of declared tags are implied; HasDeclared checks explicit entries only.
+	fmt.Println(reg.Has("ability.fire"), reg.Has("ability"), reg.HasDeclared("ability"))
 
-	// Encode writes the tags sorted by name.
+	// Encode writes only declared tags, sorted by name.
 	out, err := tags.Encode(reg)
 	if err != nil {
 		fmt.Println(err)
@@ -27,7 +27,7 @@ tags:
 	}
 	fmt.Print(string(out))
 	// Output:
-	// true false
+	// true true false
 	// version: 1
 	// tags:
 	//   - name: ability.fire
@@ -35,18 +35,26 @@ tags:
 }
 
 func ExampleContainer() {
-	c := tags.Container{}
+	reg, err := tags.NewRegistry(tags.Definition{Name: "status.debuff.stun"})
+	if err != nil {
+		fmt.Println(err)
+		return
+	}
+	stun := reg.MustLookup("status.debuff.stun")
+	debuff := reg.MustLookup("status.debuff")
+
+	c := tags.NewContainer(reg)
 	// Two effects stun the entity, so the tag holds two references.
-	c.Add("status.debuff.stun")
-	c.Add("status.debuff.stun")
+	c.Add(stun)
+	c.Add(stun)
 
-	// Has matches parents and children; HasExact only the tag itself.
-	fmt.Println(c.Has("status.debuff"), c.HasExact("status.debuff"))
+	// Has matches parents; HasExact matches only the tag itself.
+	fmt.Println(c.Has(debuff), c.HasExact(debuff))
 
-	c.Remove("status.debuff.stun")
-	fmt.Println("after one removal:", c.HasExact("status.debuff.stun"))
-	c.Remove("status.debuff.stun")
-	fmt.Println("after two removals:", c.HasExact("status.debuff.stun"), len(c))
+	c.Remove(stun)
+	fmt.Println("after one removal:", c.HasExact(stun))
+	c.Remove(stun)
+	fmt.Println("after two removals:", c.HasExact(stun), c.Len())
 	// Output:
 	// true false
 	// after one removal: true
@@ -54,19 +62,34 @@ func ExampleContainer() {
 }
 
 func ExampleQuery_Match() {
-	c := tags.Container{}
-	c.Add("ability.fire")
-	c.Add("status.debuff.stun")
-
-	q := tags.Query{
-		All:  []string{"ability"},
-		Any:  []string{"ability.ice", "status.debuff"},
-		None: []string{"status.immune"},
+	reg, err := tags.NewRegistry(
+		tags.Definition{Name: "ability.fire"},
+		tags.Definition{Name: "ability.ice"},
+		tags.Definition{Name: "status.debuff.stun"},
+		tags.Definition{Name: "status.immune.stun"},
+	)
+	if err != nil {
+		fmt.Println(err)
+		return
 	}
+	q, err := reg.ParseQuery([]byte(`all:
+  - ability
+  - any: [ability.ice, status.debuff]
+none:
+  - status.immune
+`))
+	if err != nil {
+		fmt.Println(err)
+		return
+	}
+
+	c := tags.NewContainer(reg)
+	c.Add(reg.MustLookup("ability.fire"))
+	c.Add(reg.MustLookup("status.debuff.stun"))
 	fmt.Println(q.Match(c))
 
 	// Gaining an immunity rules the entity out.
-	c.Add("status.immune.stun")
+	c.Add(reg.MustLookup("status.immune.stun"))
 	fmt.Println(q.Match(c))
 	// Output:
 	// true

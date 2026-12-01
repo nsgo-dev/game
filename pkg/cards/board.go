@@ -6,7 +6,9 @@ import (
 	"slices"
 	"time"
 
+	"github.com/nsgo-dev/game/pkg/loaderr"
 	"github.com/nsgo-dev/game/pkg/math2d"
+	"github.com/nsgo-dev/game/pkg/tags"
 	"github.com/nsgo-dev/game/pkg/tween"
 	"github.com/nsgo-dev/nsgo/core"
 )
@@ -105,8 +107,40 @@ func (c *Card) Held() bool { return c.held }
 // Moving reports whether the card is tweening to a pose.
 func (c *Card) Moving() bool { return c.move != nil || c.tilt != nil }
 
-// HasTag reports whether tag is one of the card's Tags.
-func (c *Card) HasTag(tag string) bool { return slices.Contains(c.Tags, tag) }
+// HasTag reports whether the card carries tag or a child tag under it (for example,
+// a card tagged "card.spell.fire" matches "card.spell" and "card").
+func (c *Card) HasTag(tag string) bool {
+	for _, t := range c.Tags {
+		if tags.MatchesName(t, tag) {
+			return true
+		}
+	}
+	return false
+}
+
+// HasExactTag reports whether tag is literally one of the card's Tags without parent matching.
+func (c *Card) HasExactTag(tag string) bool { return slices.Contains(c.Tags, tag) }
+
+// TagContainer resolves c.Tags against reg into a new tags.Container. It returns a
+// *loaderr.Error if reg is nil or any tag on c is not registered in reg.
+func (c *Card) TagContainer(reg *tags.Registry) (*tags.Container, error) {
+	if reg == nil {
+		return nil, loaderr.Errorf("", "pass a compiled tags.Registry", "cards: nil tag registry")
+	}
+	out := tags.NewContainer(reg)
+	for i, name := range c.Tags {
+		t, ok := reg.Lookup(name)
+		if !ok {
+			fix := fmt.Sprintf("declare %q in the tag registry", name)
+			if sug, hasSug := reg.Nearest(name); hasSug {
+				fix = fmt.Sprintf("did you mean %q? replace it or declare %q in the tag registry", sug, name)
+			}
+			return nil, loaderr.Errorf(loaderr.Path("tags", i), fix, "cards: card %q uses undeclared tag %q", c.ID, name)
+		}
+		out.Add(t)
+	}
+	return out, nil
+}
 
 // Slot is a place on a Board that holds cards in order and lays them out in Rect.
 type Slot struct {

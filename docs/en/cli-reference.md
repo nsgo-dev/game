@@ -384,7 +384,7 @@ go tool game generate [flags] component|system|scene|prefab <name> | editor
 
 ## game mv
 
-Move or rename a file, directory, or text key (-text-key) and rewrite every reference to it, keeping the project index up to date.
+Move or rename a file, directory, text key (-text-key), or gameplay tag (-tag) and rewrite every reference to it, keeping the project index up to date.
 
 ```sh
 go tool game mv [flags] <from> <to>
@@ -394,6 +394,7 @@ go tool game mv [flags] <from> <to>
 | --- | --- | --- |
 | `-dry-run` |  | print what would change without changing anything |
 | `-in string` |  | project directory (defaults to the nearest directory at or above the working directory holding game.yaml, nsgo.yaml or go.mod) |
+| `-tag` |  | rename a gameplay tag across the tag registry and YAML files instead of moving a file |
 | `-text-key` |  | rename a localization text key across screen files and YAML string tables instead of moving a file |
 
 ## game index

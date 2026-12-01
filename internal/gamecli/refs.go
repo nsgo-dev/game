@@ -13,11 +13,11 @@ import (
 	"github.com/nsgo-dev/game/pkg/tooling/refs"
 )
 
-// mvCommand moves a file or directory of a project and rewrites every reference to it, as refs.PlanMove plans, or renames a localization text key with -text-key.
+// mvCommand moves a file or directory of a project and rewrites every reference to it, as refs.PlanMove plans, renames a localization text key with -text-key, or renames a gameplay tag with -tag.
 var mvCommand = &command{
 	name:    "mv",
 	args:    "<from> <to>",
-	summary: "Move or rename a file, directory, or text key (-text-key) and rewrite every reference to it, keeping the project index up to date",
+	summary: "Move or rename a file, directory, text key (-text-key), or gameplay tag (-tag) and rewrite every reference to it, keeping the project index up to date",
 	define:  defineMv,
 	complete: map[string]completion{
 		"": filePaths,
@@ -39,11 +39,18 @@ func defineMv(a *app, fs *flag.FlagSet) func() error {
 	inArg := inFlag(fs, "", "project directory (defaults to the nearest directory at or above the working directory holding game.yaml, nsgo.yaml or go.mod)")
 	dryRun := fs.Bool("dry-run", false, "print what would change without changing anything")
 	textKey := fs.Bool("text-key", false, "rename a localization text key across screen files and YAML string tables instead of moving a file")
+	tagFlag := fs.Bool("tag", false, "rename a gameplay tag across the tag registry and YAML files instead of moving a file")
 
 	return func() error {
+		if *textKey && *tagFlag {
+			return usagef("specify at most one of -text-key or -tag")
+		}
 		if fs.NArg() != 2 {
 			if *textKey {
 				return usagef("expected the old text key and new text key, got %d arguments", fs.NArg())
+			}
+			if *tagFlag {
+				return usagef("expected the old tag and new tag, got %d arguments", fs.NArg())
 			}
 			return usagef("expected a file to move and where to move it, got %d arguments", fs.NArg())
 		}
@@ -53,6 +60,13 @@ func defineMv(a *app, fs *flag.FlagSet) func() error {
 		}
 		if *textKey {
 			plan, err := refs.PlanRenameTextKey(os.DirFS(dir), fs.Arg(0), fs.Arg(1))
+			if err != nil {
+				return err
+			}
+			return finishPlan(a.stdout, dir, plan, *dryRun)
+		}
+		if *tagFlag {
+			plan, err := refs.PlanRenameTag(os.DirFS(dir), fs.Arg(0), fs.Arg(1))
 			if err != nil {
 				return err
 			}
@@ -131,6 +145,9 @@ func finishPlan(w io.Writer, dir string, plan *refs.Plan, dryRun bool) error {
 	}
 	for _, r := range plan.UpdatedTextKeys {
 		fmt.Fprintf(w, "%s:%d: update %s %q\n", name(r.File), r.Line, r.Field, r.Key)
+	}
+	for _, r := range plan.UpdatedTags {
+		fmt.Fprintf(w, "%s:%d: update %s %q\n", name(r.File), r.Line, r.Field, r.Tag)
 	}
 	for _, p := range plan.Assigned {
 		fmt.Fprintf(w, "%s: add a uid\n", name(p))

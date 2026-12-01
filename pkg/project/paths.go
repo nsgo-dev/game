@@ -28,6 +28,7 @@ const (
 	FieldManifestOut      = "assets manifest out"
 	FieldRemoteIn         = "assets remote in"
 	FieldRemoteOut        = "assets remote out"
+	FieldTagsFile         = "tags file"
 	FieldPackDir          = "pack dir"
 )
 
@@ -101,6 +102,9 @@ func pathFields(f *File) []pathField {
 			add(FieldRemoteIn, true, true, &r.In, "assets", "remote", "in")
 			add(FieldRemoteOut, true, true, &r.Out, "assets", "remote", "out")
 		}
+	}
+	if f.Tags != nil {
+		add(FieldTagsFile, false, false, &f.Tags.File, "tags", "file")
 	}
 	for i := range f.Packs {
 		add(FieldPackDir, true, false, &f.Packs[i].Dir, "packs", strconv.Itoa(i), "dir")

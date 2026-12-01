@@ -95,6 +95,8 @@ type Report struct {
 	Sounds int
 	// Vars counts the flow variable declaration files (vars.yaml / *.vars.yaml) that were checked.
 	Vars int
+	// Tags counts the gameplay tag registry files (tags.yaml / *.tags.yaml or game.yaml tags.file) that were checked.
+	Tags int
 	// Schedules counts the liveops schedule files (schedule.yaml / *.schedule.yaml) that were checked.
 	Schedules int
 	// WireSchemas counts the netplay wire schema files (*.wire.yaml / *.wire.yml) that were checked.
@@ -144,9 +146,10 @@ func CheckWith(fsys fs.FS, opts Options) (*Report, error) {
 		sceneObjs:       make(map[string]map[string]bool),
 		l10nByRoot:      make(map[string]*l10nIndex),
 		varsByRoot:      make(map[string]*projectVars),
+		tagsByRoot:      make(map[string]*projectTags),
 		schedulesByRoot: make(map[string]*projectSchedules),
 	}
-	var scenes, cutscenes, screens, statesFiles, soundFiles, varsFiles, scheduleFiles, wireFiles, yarnFiles, gridMaps, terrains, foliages, tiledMaps, tilesets, yamlTilesets, ldtks, jsons, otherYAMLs, gameYAMLs []string
+	var scenes, cutscenes, screens, statesFiles, soundFiles, varsFiles, tagsFiles, scheduleFiles, wireFiles, yarnFiles, gridMaps, terrains, foliages, tiledMaps, tilesets, yamlTilesets, ldtks, jsons, otherYAMLs, gameYAMLs []string
 	err := fs.WalkDir(fsys, ".", func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
 			if p == "." {
@@ -177,6 +180,8 @@ func CheckWith(fsys fs.FS, opts Options) (*Report, error) {
 			soundFiles = append(soundFiles, p)
 		case name == "vars.yaml", name == "vars.yml", strings.HasSuffix(name, ".vars.yaml"), strings.HasSuffix(name, ".vars.yml"):
 			varsFiles = append(varsFiles, p)
+		case name == "tags.yaml", name == "tags.yml", strings.HasSuffix(name, ".tags.yaml"), strings.HasSuffix(name, ".tags.yml"):
+			tagsFiles = append(tagsFiles, p)
 		case name == "schedule.yaml", name == "schedule.yml", strings.HasSuffix(name, ".schedule.yaml"), strings.HasSuffix(name, ".schedule.yml"):
 			scheduleFiles = append(scheduleFiles, p)
 		case strings.HasSuffix(name, ".wire.yaml"), strings.HasSuffix(name, ".wire.yml"):
@@ -266,6 +271,7 @@ func CheckWith(fsys fs.FS, opts Options) (*Report, error) {
 	for _, p := range varsFiles {
 		c.checkVars(p)
 	}
+	c.checkTags(tagsFiles, gameYAMLs, otherYAMLs)
 	for _, p := range scheduleFiles {
 		c.checkSchedule(p)
 	}
@@ -332,6 +338,8 @@ type checker struct {
 	audioByRoot map[string]*soundProjectAudio
 	// varsByRoot caches declared flow variables per project root for validating dialogue scripts.
 	varsByRoot map[string]*projectVars
+	// tagsByRoot caches declared gameplay tag registries per project root for validating tags across YAML formats.
+	tagsByRoot map[string]*projectTags
 	// schedulesByRoot caches declared schedule event IDs per project root to catch overlapping event IDs across files.
 	schedulesByRoot map[string]*projectSchedules
 	// localeTables holds the parsed l10n YAML string tables discovered in each project root.
@@ -602,6 +610,9 @@ func (r *Report) Summary() string {
 	}
 	if r.Vars > 0 {
 		counts += ", " + plural(r.Vars, "vars file", "vars files")
+	}
+	if r.Tags > 0 {
+		counts += ", " + plural(r.Tags, "tag registry", "tag registries")
 	}
 	if r.Schedules > 0 {
 		counts += ", " + plural(r.Schedules, "schedule", "schedules")

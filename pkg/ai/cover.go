@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nsgo-dev/game/internal/tagmatch"
 	"github.com/nsgo-dev/game/pkg/math2d"
 	"github.com/nsgo-dev/game/pkg/pathfind"
 	"github.com/nsgo-dev/game/pkg/physics"
@@ -72,8 +73,14 @@ type CoverPoint struct {
 	Tags []string
 }
 
-// HasTag reports whether c carries tag.
+// HasTag reports whether c carries tag or a child tag under it (for example,
+// a cover point tagged "cover.half.crate" matches "cover.half" and "cover").
 func (c CoverPoint) HasTag(tag string) bool {
+	return tagmatch.HasTag(c.Tags, tag)
+}
+
+// HasExactTag reports whether c carries tag literally without parent matching.
+func (c CoverPoint) HasExactTag(tag string) bool {
 	return slices.Contains(c.Tags, tag)
 }
 

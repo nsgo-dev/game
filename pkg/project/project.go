@@ -68,8 +68,16 @@ type File struct {
 	Assets *Assets `yaml:"assets,omitempty"`
 	// Navigation holds the settings and agent types game navmesh bakes a scene's navigation meshes with (see the navbake3d package); nil bakes one agent type called DefaultNavAgent with the default settings.
 	Navigation *Navigation `yaml:"navigation,omitempty"`
+	// Tags points to the project's gameplay tag registry file (see the tags package); nil looks for tags.yaml at the project root when present.
+	Tags *Tags `yaml:"tags,omitempty"`
 	// Packs records the library packs installed into the project, in the order they were first installed: the files each wrote and the autoload entries and editor plugins each added, so that a later install of the pack can update it and a removal can undo it (see the tooling/library package). nil records none.
 	Packs []Pack `yaml:"packs,omitempty"`
+}
+
+// Tags configures the project's gameplay tag registry file.
+type Tags struct {
+	// File is the slash-separated path relative to the project root to a YAML tag registry (such as "tags.yaml" or "data/tags.yaml").
+	File string `yaml:"file" schema:"required"`
 }
 
 // Runtime holds process-wide runtime settings applied at startup.
@@ -1221,6 +1229,10 @@ func (f *File) Clone() *File {
 		n.Agents = slices.Clone(f.Navigation.Agents)
 		c.Navigation = &n
 	}
+	if f.Tags != nil {
+		t := *f.Tags
+		c.Tags = &t
+	}
 	if f.Packs != nil {
 		c.Packs = make([]Pack, len(f.Packs))
 		for i, p := range f.Packs {
@@ -1326,7 +1338,22 @@ func Validate(f *File) error {
 			return err
 		}
 	}
+	if f.Tags != nil {
+		if err := validateTags(f.Tags); err != nil {
+			return err
+		}
+	}
 	return validatePacks(f)
+}
+
+func validateTags(t *Tags) error {
+	if t.File == "." || !fs.ValidPath(t.File) || strings.Contains(t.File, `\`) {
+		return loaderr.Errorf("tags.file", "use a slash-separated relative path inside the project", "project: tags file %q must be a slash-separated path inside the project", t.File)
+	}
+	if !strings.HasSuffix(t.File, ".yaml") && !strings.HasSuffix(t.File, ".yml") {
+		return loaderr.Errorf("tags.file", "point tags.file to a .yaml or .yml file", "project: tags file %q must be a .yaml or .yml file", t.File)
+	}
+	return nil
 }
 
 // validateNavigation refuses negative or non-finite sizes, a detail sample spacing below the cell size, a vertex limit out of range, slopes of 90 degrees or more and agent types without a name or with one repeated.
