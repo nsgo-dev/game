@@ -221,7 +221,7 @@ overlay.Sync(proj)
 
 可将 HUD 与菜单编写为带版本号的纯文本 YAML 文件（`*.screen.yaml`，已发布 Schema 为 `https://nsgo.games/schemas/screen.v1.json`），而不必在 Go 代码中手写所有控件。`ParseScreen`、`LoadScreenFS` 与 `EncodeScreen` 会拒绝未知字段、重复的节点 ID 或焦点顺序、YAML 锚点/别名以及不支持的版本号，并以规范的 2 空格缩进 YAML 无损往返。
 
-屏幕文件声明 `designWidth` × `designHeight` 设计画布尺寸（例如 `640 × 360`）、可选的 `scaleMode`（`fit`、`fill`、`stretch`、`integer`）以及节点树（`vbox`、`hbox`、`label`、`button`、`sprite_row`、`color_rect`、`touch_stick`、`touch_button`、`container`、`image_progress`）：
+屏幕文件声明 `designWidth` × `designHeight` 设计画布尺寸（例如 `640 × 360`）、可选的 `scaleMode`（`fit`、`fill`、`stretch`、`integer`）以及节点树（`vbox`、`hbox`、`label`、`button`、`sprite_row`、`color_rect`、`touch_stick`、`touch_button`、`container`、`image_progress`、`prompt`、`action_bar`）：
 
 - **锚点与安全区**：通过 `anchor` 指定九宫格锚点（`top_left`、`top_center`、`top_right`、`center_left`、`center`、`center_right`、`bottom_left`、`bottom_center`、`bottom_right`）或 `fill`，通过 `offset`（右侧/底部锚点的正值向内缩进）设置偏移，并用 `safeArea` 控制是否保持在安全区内（非 `fill` 默认为 `true`，`fill` 默认为 `false`）。
 - **尺寸与本地化文本**：在 `textKey` 中存放本地化键而非字面文本，在 `label` 与 `button` 节点上使用 `sizeMode: fixed` 搭配 `width` 或 `sizeMode: fit_text` 随翻译文本自适应宽度，并按节点类型支持的属性（见下表）设置样式。
@@ -243,6 +243,8 @@ overlay.Sync(proj)
 | `touch_stick` | `touchHitSize`、`textColor`（摇杆旋钮颜色） |
 | `touch_button` | `textKey`、`fontSize`、`textColor`、`focusOrder`、`touchHitSize` |
 | `image_progress` | `under`、`progress`、`over`、`fill`、`startAngle`、`span`、`min`、`max`、`value` |
+| `prompt` | `action`、`label`、`padding`、`spacing`、`fontSize`、`textColor`、`cornerRadius` |
+| `action_bar` | `actions`、`padding`、`spacing`、`fontSize`、`textColor`、`cornerRadius` |
 
 运行时调用 `BuildScreen` 将屏幕文件构建为 `gameui.Root` 与 `SpatialNavigator`：
 
@@ -267,7 +269,7 @@ screen, err := gameui.BuildScreen(doc, gameui.ScreenBuildOptions{
 })
 ```
 
-在 `Canvas.Draw` 中调用 `screen.Draw(d, bounds)`，并可通过 `screen.ApplyCatalog(catalog, locale)` 动态切换语言、通过 `screen.SetSafeArea(insets)` 更新安全区边距、通过 `screen.SetDeviceClass(class)` 切换设备类别过滤。设备类别过滤与控件的 `Hidden` 字段分开保存，因此应用控制的可见性不会在切换设备类别时丢失。
+在 `Canvas.Draw` 中调用 `screen.Draw(d, bounds)`，并可通过 `screen.ApplyCatalog(catalog, locale)` 动态切换语言、通过 `screen.SetSafeArea(insets)` 更新安全区边距、通过 `screen.SetDeviceClass(class)` 切换设备类别过滤。使用 `screen.SetHidden(id, hidden)` 记录应用控制的可见性，即使节点当前被 `deviceClasses` 过滤也会保留。设备类别过滤与控件的 `Hidden` 字段分开保存，因此应用控制的可见性不会在切换设备类别时丢失。直接写入受限控件的 `Hidden` 字段会在节点匹配当前设备类别时被记录。节点被过滤时请使用 `SetHidden` 写入可见性。
 
 ### 屏幕文件中的重连浮层
 
@@ -297,24 +299,35 @@ reconnectPanel := doc.ControllerReconnectPanel(gameui.ScreenReconnectOptions{
 
 `titleKey` 和 `messageKey` 指定本地化文案，省略时使用面板默认的英文标题和消息。`promptAction` 按动作查找提示表条目。游戏继续采样输入，并根据恢复策略更新 `waiting`。
 
+### 输入绑定提示
+
+`prompt` 显示一个输入动作的当前绑定，并可用 `label` 指定本地化说明的键。`action_bar` 按 `actions` 的声明顺序横向显示当前屏幕的输入提示，每项附有动作名。为不同屏幕分别声明要显示的动作。
+
+构建屏幕时，将游戏正在使用的 `*input.Actions`、`*input.DeviceTracker` 和配置了字形集的 `*input.PromptTable` 分别传给 `ScreenBuildOptions.Actions`、`DeviceTracker` 和 `Prompts`。每次布局或绘制都会重新读取设备、绑定和输入上下文。省略 `DeviceTracker` 时使用键盘。`PromptSprites` 可将字形的 `Icon` 键解析为图像与源矩形。若图标无法解析，则显示提示文字或字形文本。[占位资源包](placeholder.md)随附 CC0 字形集和对应的图集。
+
+完整的屏幕文件示例见[文件格式](formats.md#游戏界面hud-与菜单屏幕)。在 macOS 上运行平台跳跃模板时，把跳跃改绑到 K 键后，提示显示 K。激活 PlayStation 手柄输入后，提示换成交叉键图标。[原 HUD](../screenshots/input-prompts/before.png)、[键盘 K](../screenshots/input-prompts/keyboard-k.png)、[PlayStation 交叉键](../screenshots/input-prompts/playstation-cross.png)。
+
 ### 静态检查（`game check`）与安全重构（`tooling/refs`、`game mv`）
 
 `game check`（及 `gameui.CheckScreen`）会检查项目中的所有 `*.screen.yaml` 文件，并按文件、行号和节点 ID 报告以下问题：
 
 - 手机和平板上的触控热区小于 `44 pt`；
 - 本地化文本（含全角中文字符宽度）在四个参考尺寸（`Phone 19.5:9 (notch)`、`Tablet 4:3`、`Desktop 16:9`、`Ultrawide 21:9`）下超出固定框或安全区；
-- `textKey`、`titleKey` 或 `messageKey` 在项目的任意语言字符串表中缺失；
+- `textKey`、`titleKey`、`messageKey` 或 `prompt.label` 在项目的任意语言字符串表中缺失；
 - 文本与其填充背景的 WCAG 对比度低于 `4.5:1`；
 - 引用的 `sprite` 图片或图集帧缺失；
+- `prompt` 或 `action_bar` 引用了项目 `game.yaml` 的 `input.actions` 中未声明的动作；
 - `image_progress` 节点引用的 `under`、`progress` 或 `over` 图片缺失。
 
-`tooling/refs` 与 `game mv` 会追踪 `*.screen.yaml` 中的 `sprite` 路径、`image_progress` 图层路径和本地化键。`game mv art/heart.png art/ui/heart.png` 会原地更新 `sprite:`，而 `game mv -text-key hud.hint.lever hud.tip.lever` 会同步重命名所有 `*.screen.yaml` 与 YAML 本地化字符串表中的键。
+`tooling/refs` 与 `game mv` 会追踪 `*.screen.yaml` 中的 `sprite` 路径、`image_progress` 图层路径和本地化键（`textKey`、`titleKey`、`messageKey` 和 `prompt.label`）。`game mv art/heart.png art/ui/heart.png` 会原地更新 `sprite:`，而 `game mv -text-key hud.hint.lever hud.tip.lever` 会同步重命名所有 `*.screen.yaml` 与 YAML 本地化字符串表中的键。
 
 ## 文本缩放（`TextScale`）
 
 `Theme.TextScale` 与 `Root.TextScale` 在布局和绘制时放大所有控件的字号：主题的默认 `Font`，以及控件自己的 `Font.Size`（包括 screen 文件里的 `fontSize`）。label、button、toggle、slider、progress bar、list 和 touch button 会随之变大并重新测量，而显式设置的控件尺寸和触控区域保持不变。缩放比例限制在 `MinTextScale`–`MaxTextScale`（1–2）之间；设置了 `Root.TextScale` 时它取代主题的值，`Root.SetTextScale` 会保存并返回限制后的值。`BuiltScreen` 通过 `built.Root.SetTextScale` 设置缩放。
 
 `ScreenCheckOptions.TextScale` 表示游戏支持的最大缩放比例。`CheckScreen` 会在该比例和主题自身的比例下各布局一次，只在较大比例下出现的 `text_overflow` 会在消息里注明比例（`at text scale 200%`）。
+
+当游戏在输入提示没有图标时使用可读的绑定文本，请传入 `ScreenCheckOptions.PromptFallback`，为每个动作返回绑定前缀，例如 `"[Space] "`。检查器会在测量没有图标的提示时计入此前缀；如果该动作在运行时总能解析出图标，则返回空字符串。
 
 设置菜单把玩家的 `TextScale` 设置应用到自身主题字体上，使用经过校验的完整 `save.MinCaptionScale`–`save.MaxCaptionScale` 范围（`0.5`–`3.0`），包含 200% 和 300% 两档。其他根节点仍需把 `Root.TextScale` 或 `Theme.TextScale` 接到同一个设置，并让 `ScreenCheckOptions.TextScale` 与这些根节点支持的最大比例保持一致。
 

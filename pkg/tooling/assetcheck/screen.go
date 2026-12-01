@@ -8,6 +8,7 @@ import (
 
 	"github.com/nsgo-dev/game/pkg/gameui"
 	"github.com/nsgo-dev/game/pkg/l10n"
+	"github.com/nsgo-dev/game/pkg/project"
 	"go.yaml.in/yaml/v3"
 )
 
@@ -120,8 +121,37 @@ func looksLikeStringTable(data []byte) bool {
 	return hasVersion && hasLocale && hasEntries
 }
 
+// screenActions returns nil when there is no valid game.yaml to check against.
+func (c *checker) screenActions(root string) map[string]bool {
+	if names, ok := c.actionsByRoot[root]; ok {
+		return names
+	}
+	if c.actionsByRoot == nil {
+		c.actionsByRoot = make(map[string]map[string]bool)
+	}
+	c.actionsByRoot[root] = nil
+	data, err := fs.ReadFile(c.fsys, path.Join(root, project.FileName))
+	if err != nil {
+		return nil
+	}
+	cfg, err := project.Parse(data)
+	if err != nil {
+		// checkRefs reports invalid project files.
+		return nil
+	}
+	names := make(map[string]bool)
+	if cfg.Input != nil {
+		for _, action := range cfg.Input.Actions {
+			names[action.Name] = true
+		}
+	}
+	c.actionsByRoot[root] = names
+	return names
+}
+
 // checkScreen checks the *.screen.yaml file at p:
 //   - parses and validates the file with gameui.ParseScreen;
+//   - verifies prompt and action bar actions are declared in game.yaml;
 //   - verifies every sprite path exists and decodes (and that spriteFrame exists when sprite points to a sprite atlas);
 //   - runs gameui.CheckScreen for touch area size (< 44 pt), localized text overflow across reference device sizes,
 //     missing localization keys, and text contrast (< 4.5:1), reporting each problem with its file, line, and node.
@@ -144,13 +174,28 @@ func (c *checker) checkScreen(p string) {
 	lines := yamlLineCount(data)
 	proj := c.projectRoot(path.Dir(p))
 
-	// Check sprite file references and optional atlas frames.
-	var checkSprites func(nodes []gameui.ScreenNodeDoc, prefix []string)
-	checkSprites = func(nodes []gameui.ScreenNodeDoc, prefix []string) {
+	checkAction := func(n gameui.ScreenNodeDoc, action string, fieldPath []string) {
+		if names := c.screenActions(proj); names != nil && !names[action] {
+			line := min(yamlLine(&root, fieldPath), lines)
+			c.problem(p, line, "node %q: input action %q is not declared in game.yaml input.actions", n.ID, action)
+		}
+	}
+
+	// Check references to input actions, sprite files, and optional atlas frames.
+	var checkNodes func(nodes []gameui.ScreenNodeDoc, prefix []string)
+	checkNodes = func(nodes []gameui.ScreenNodeDoc, prefix []string) {
 		for i, n := range nodes {
 			np := make([]string, 0, len(prefix)+1)
 			np = append(np, prefix...)
 			np = append(np, strconv.Itoa(i))
+			switch n.Type {
+			case gameui.NodePrompt:
+				checkAction(n, n.Action, append(np, "action"))
+			case gameui.NodeActionBar:
+				for j, action := range n.Actions {
+					checkAction(n, action, append(np, "actions", strconv.Itoa(j)))
+				}
+			}
 			if n.Sprite != "" {
 				spriteLine := min(yamlLine(&root, append(np, "sprite")), lines)
 				if strings.EqualFold(path.Ext(n.Sprite), ".json") {
@@ -182,11 +227,11 @@ func (c *checker) checkScreen(p string) {
 				cp := make([]string, 0, len(np)+1)
 				cp = append(cp, np...)
 				cp = append(cp, "children")
-				checkSprites(n.Children, cp)
+				checkNodes(n.Children, cp)
 			}
 		}
 	}
-	checkSprites(doc.Nodes, []string{"nodes"})
+	checkNodes(doc.Nodes, []string{"nodes"})
 
 	var checkOpts gameui.ScreenCheckOptions
 	if pl := c.localeTables[proj]; pl != nil {

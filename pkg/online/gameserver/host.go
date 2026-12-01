@@ -136,6 +136,10 @@ func (h *Host) lifecycle() {
 		case info.State == RoomRunning && hosted != nil && hosted.idleStopped && hosted.idleEpoch == info.Epoch:
 			continue
 		case info.State == RoomRunning && (hosted == nil || (hosted.match == nil && hosted.attemptedEpoch != info.Epoch)):
+			// Runner.Run initializes asynchronously. Do not call Start until it is accepting runtime matches; otherwise Start is a documented no-op and this host would incorrectly mark the room as hosted forever.
+			if !h.Runner.isRunning() {
+				continue
+			}
 			if hosted != nil && hosted.idleStopped {
 				h.mu.Lock()
 				hosted.idleStopped = false
@@ -186,12 +190,22 @@ func (h *Host) start(id uint64) error {
 	if match == nil {
 		return nil
 	}
+	// The room may have ended or advanced to another epoch while NewMatch
+	// built the simulation. Keep the room lock across the state check and
+	// Runner.Start so an external End or Start cannot leave a stale match
+	// attached to the new epoch.
+	room.mu.Lock()
+	if room.closed || room.state != RoomRunning || room.epoch != epoch {
+		room.mu.Unlock()
+		return nil
+	}
 	stop := h.Runner.Start(match)
 	h.mu.Lock()
 	hosted = h.rooms[id]
 	hosted.match = match
 	hosted.stop = stop
 	h.mu.Unlock()
+	room.mu.Unlock()
 	return nil
 }
 

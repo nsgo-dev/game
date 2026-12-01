@@ -1,4 +1,4 @@
-# NSGo comes as its own pull request as soon as a release is out, so an API change surfaces as a failing check on it. Every action in .github/workflows is pinned to a commit SHA, and Dependabot keeps those pins current.
+# NSGo comes as its own pull request as soon as a release is out, so an API change surfaces as a failing check on it. Every action in .github/workflows and .github/actions is pinned to a commit SHA, and Dependabot keeps those pins current.
 version: 2
 updates:
   - package-ecosystem: gomod
@@ -11,7 +11,7 @@ updates:
       - dependency-name: github.com/nsgo-dev/nsgo
 
   - package-ecosystem: github-actions
-    directory: /
+    directories: ["/", "/.github/actions/*"]
     schedule:
       interval: weekly
     commit-message:

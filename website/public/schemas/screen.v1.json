@@ -80,7 +80,9 @@
             "touch_button",
             "container",
             "image_progress",
-            "controller_reconnect"
+            "controller_reconnect",
+            "prompt",
+            "action_bar"
           ]
         },
         "anchor": {
@@ -132,7 +134,7 @@
           "maximum": 3.4028234663852886e+38
         },
         "padding": {
-          "description": "Padding is the node's inner padding in virtual points (vbox, hbox, label, button).",
+          "description": "Padding is the node's inner padding in virtual points (vbox, hbox, label, button, prompt, action_bar).",
           "allOf": [
             {
               "$ref": "#/definitions/ScreenPaddingDoc"
@@ -140,7 +142,7 @@
           ]
         },
         "spacing": {
-          "description": "Spacing is the gap between children of a vbox, hbox, or sprite_row in virtual points.",
+          "description": "Spacing is the gap between children of a vbox, hbox, sprite_row, prompt, or action_bar in virtual points.",
           "type": "number",
           "minimum": 0,
           "maximum": 3.4028234663852886e+38
@@ -160,6 +162,24 @@
         "promptAction": {
           "description": "PromptAction selects an optional prompt-table action for the controller_reconnect glyph.",
           "type": "string"
+        },
+        "action": {
+          "description": "Action names the input action displayed by a prompt node.",
+          "type": "string",
+          "minLength": 1
+        },
+        "label": {
+          "description": "Label names an optional localized caption displayed alongside a prompt.",
+          "type": "string",
+          "minLength": 1
+        },
+        "actions": {
+          "description": "Actions lists the input actions displayed by an action_bar in authored order.",
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "string"
+          }
         },
         "focusOrder": {
           "description": "FocusOrder sets the explicit keyboard/gamepad focus traversal order (1-based; 0 means not explicitly ordered) on button and touch_button nodes.",
@@ -257,13 +277,13 @@
           "maximum": 3.4028234663852886e+38
         },
         "fontSize": {
-          "description": "FontSize overrides the text font size in virtual points for label, button, and touch_button nodes.",
+          "description": "FontSize overrides the text font size in virtual points for label, button, touch_button, prompt, and action_bar nodes.",
           "type": "number",
           "minimum": 0,
           "maximum": 3.4028234663852886e+38
         },
         "textColor": {
-          "description": "TextColor is an optional CSS color string parsed with core.ParseColor for text (label, button, touch_button) or the thumbstick knob (touch_stick).",
+          "description": "TextColor is an optional CSS color string parsed with core.ParseColor for text (label, button, touch_button, prompt, action_bar) or the thumbstick knob (touch_stick).",
           "type": "string"
         },
         "background": {
@@ -271,7 +291,7 @@
           "type": "string"
         },
         "cornerRadius": {
-          "description": "CornerRadius is an optional corner radius in virtual points (vbox, hbox, container, label, button, color_rect).",
+          "description": "CornerRadius is an optional corner radius in virtual points (vbox, hbox, container, label, button, color_rect, prompt, action_bar).",
           "type": "number",
           "minimum": 0,
           "maximum": 3.4028234663852886e+38

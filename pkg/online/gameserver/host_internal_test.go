@@ -119,6 +119,60 @@ func TestHostStartsAndStopsOneMatchPerRoom(t *testing.T) {
 	}
 }
 
+func TestHostDefersRoomMatchUntilRunnerIsReady(t *testing.T) {
+	tr := &hostStubTransport{}
+	rooms := NewRooms()
+	room, err := rooms.Create(1, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := rooms.Join(room.ID(), 1); err != nil {
+		t.Fatal(err)
+	}
+	if err := room.Start(); err != nil {
+		t.Fatal(err)
+	}
+	runner := &Runner{}
+	var starts atomic.Int64
+	h := &Host{
+		Transport: tr,
+		Rooms:     rooms,
+		Runner:    runner,
+		NewMatch: func(*Room) *Match {
+			starts.Add(1)
+			return &Match{Update: func(time.Duration) {}}
+		},
+		rooms: make(map[uint64]*hostedRoom),
+	}
+
+	// The first lifecycle tick can race the goroutine that calls Runner.Run. It must leave the room eligible for a later retry instead of recording a match whose Runner.Start call was a no-op.
+	h.lifecycle()
+	if starts.Load() != 0 {
+		t.Fatalf("NewMatch called before Runner.Run was ready: %d", starts.Load())
+	}
+	if got := h.hosted(room.ID()); got != nil {
+		t.Fatal("host recorded a match before Runner.Run was ready")
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- runner.Run(ctx) }()
+	waitRunning(t, runner)
+	h.lifecycle()
+	if starts.Load() != 1 {
+		t.Fatalf("NewMatch calls after Runner.Run became ready = %d, want 1", starts.Load())
+	}
+	if got := h.hosted(room.ID()); got == nil || got.match == nil {
+		t.Fatal("host did not record the match after Runner.Run became ready")
+	}
+
+	h.stopAll()
+	cancel()
+	if err := <-done; err != nil {
+		t.Fatalf("Runner.Run: %v", err)
+	}
+}
+
 func TestHostStopsAnIdleMatch(t *testing.T) {
 	tr := &hostStubTransport{}
 	rooms := NewRooms()
@@ -300,4 +354,55 @@ func waitFor(t *testing.T, cond func() bool, message string) {
 		time.Sleep(time.Millisecond)
 	}
 	t.Fatal(message)
+}
+func TestHostDropsMatchBuiltForStaleRoomEpoch(t *testing.T) {
+	tr := &hostStubTransport{}
+	rooms := NewRooms()
+	room, _ := rooms.Create(2, false)
+	if _, err := rooms.Join(room.ID(), 1); err != nil {
+		t.Fatal(err)
+	}
+	var starts, ticks atomic.Int64
+	var once sync.Once
+	entered := make(chan struct{})
+	proceed := make(chan struct{})
+	h := &Host{Transport: tr, Rooms: rooms, Runner: &Runner{}, Step: time.Millisecond, NewMatch: func(*Room) *Match {
+		n := starts.Add(1)
+		once.Do(func() { close(entered); <-proceed })
+		_ = n
+		return &Match{Rate: 1000, Update: func(time.Duration) { ticks.Add(1) }}
+	}}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- h.Run(ctx) }()
+	if err := room.Start(); err != nil {
+		t.Fatal(err)
+	}
+	<-entered
+	room.End()
+	if err := room.Start(); err != nil {
+		t.Fatal(err)
+	}
+	close(proceed)
+	deadline := time.After(time.Second)
+	for starts.Load() < 2 {
+		select {
+		case <-deadline:
+			t.Fatalf("starts=%d want 2", starts.Load())
+		default:
+			time.Sleep(time.Millisecond)
+		}
+	}
+	deadline = time.After(time.Second)
+	for ticks.Load() == 0 {
+		select {
+		case <-deadline:
+			t.Fatal("new-epoch match never ticked")
+		default:
+			time.Sleep(time.Millisecond)
+		}
+	}
+	cancel()
+	<-done
+	t.Logf("starts=%d ticks=%d epoch=%d state=%v", starts.Load(), ticks.Load(), room.Epoch(), room.State())
 }

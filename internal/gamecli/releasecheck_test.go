@@ -2,12 +2,15 @@ package gamecli
 
 import (
 	"bytes"
+	"context"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+	"github.com/nsgo-dev/game/pkg/editor/editormcp"
 	"go.yaml.in/yaml/v3"
 )
 
@@ -42,6 +45,11 @@ func TestMCPReleaseSelftestWritesStrictDeterministicReport(t *testing.T) {
 	if _, err := decodeReleaseCheckReport([]byte("version: 1\nunknown: true\n")); err == nil {
 		t.Fatal("unknown report field decoded successfully")
 	}
+	for _, name := range []string{"release-check-mcp.txt", "release-check-game-check.txt"} {
+		if _, err := os.Stat(filepath.Join(filepath.Dir(out), name)); !os.IsNotExist(err) {
+			t.Fatalf("success must leave no %s, stat err = %v", name, err)
+		}
+	}
 }
 
 func TestMCPReleaseSelftestFailsAndReportsMissingTool(t *testing.T) {
@@ -68,6 +76,53 @@ func TestMCPReleaseSelftestFailsAndReportsMissingTool(t *testing.T) {
 	i := slices.IndexFunc(got.Checks, func(c releaseCheck) bool { return c.Name == "documented-tools" })
 	if i < 0 || got.Checks[i].Status != "fail" || !strings.Contains(got.Checks[i].Error, "release_selftest_missing_tool") {
 		t.Fatalf("documented-tools check = %+v, want a failure naming the missing tool\n%s", got.Checks, data)
+	}
+	transcript, err := os.ReadFile(filepath.Join(filepath.Dir(out), "release-check-mcp.txt"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{`"method":"tools/list"`, `"name":"game_check"`, `No problems.`} {
+		if !bytes.Contains(transcript, []byte(want)) {
+			t.Errorf("MCP transcript lacks %q", want)
+		}
+	}
+	checkOutput, err := os.ReadFile(filepath.Join(filepath.Dir(out), "release-check-game-check.txt"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Contains(checkOutput, []byte("1 scene")) || !bytes.Contains(checkOutput, []byte("game check exit status: 0")) {
+		t.Errorf("expected the CLI's check summary and exit status, got %q", checkOutput)
+	}
+}
+
+func TestMCPReleaseSelftestRejectsBrokenSceneRoundTrip(t *testing.T) {
+	server := mcp.NewServer(&mcp.Implementation{Name: "broken-undo"}, nil)
+	const before = "- id: original"
+	scene := before
+	schema := map[string]any{"type": "object"}
+	server.AddTool(&mcp.Tool{Name: editormcp.ToolSceneEdit, InputSchema: schema}, func(context.Context, *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+		scene += "\n- id: __release_selftest__"
+		return &mcp.CallToolResult{}, nil
+	})
+	server.AddTool(&mcp.Tool{Name: editormcp.ToolSceneRead, InputSchema: schema}, func(context.Context, *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+		return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: scene}}}, nil
+	})
+	st, ct := mcp.NewInMemoryTransports()
+	ss, err := server.Connect(t.Context(), st, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = ss.Close() })
+	client, err := mcp.NewClient(&mcp.Implementation{Name: "release-selftest"}, nil).Connect(t.Context(), ct, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = client.Close() })
+
+	// The editor reports an added object, but this undo leaves it in the scene.
+	err = checkSelftestSceneEdit(client, before, func() {})
+	if err == nil || !strings.Contains(err.Error(), "undo did not restore scene_read output") {
+		t.Fatalf("broken scene edit round trip returned %v", err)
 	}
 }
 

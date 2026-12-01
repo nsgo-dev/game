@@ -1,0 +1,561 @@
+version: 1
+devices:
+  gamepad:
+    back:
+      label: '[Back]'
+      icon: gamepad_back
+      glyph: Back
+    dpadDown:
+      label: '[D-pad Down]'
+      icon: gamepad_dpadDown
+      glyph: D-pad Down
+    dpadLeft:
+      label: '[D-pad Left]'
+      icon: gamepad_dpadLeft
+      glyph: D-pad Left
+    dpadRight:
+      label: '[D-pad Right]'
+      icon: gamepad_dpadRight
+      glyph: D-pad Right
+    dpadUp:
+      label: '[D-pad Up]'
+      icon: gamepad_dpadUp
+      glyph: D-pad Up
+    east:
+      label: '[East]'
+      icon: gamepad_east
+      glyph: East
+    home:
+      label: '[Home]'
+      icon: gamepad_home
+      glyph: Home
+    leftShoulder:
+      label: '[L1]'
+      icon: gamepad_leftShoulder
+      glyph: L1
+    leftStick:
+      label: '[L3]'
+      icon: gamepad_leftStick
+      glyph: L3
+    leftTrigger:
+      label: '[L2]'
+      icon: gamepad_leftTrigger
+      glyph: L2
+    north:
+      label: '[North]'
+      icon: gamepad_north
+      glyph: North
+    rightShoulder:
+      label: '[R1]'
+      icon: gamepad_rightShoulder
+      glyph: R1
+    rightStick:
+      label: '[R3]'
+      icon: gamepad_rightStick
+      glyph: R3
+    rightTrigger:
+      label: '[R2]'
+      icon: gamepad_rightTrigger
+      glyph: R2
+    south:
+      label: '[South]'
+      icon: gamepad_south
+      glyph: South
+    start:
+      label: '[Start]'
+      icon: gamepad_start
+      glyph: Start
+    west:
+      label: '[West]'
+      icon: gamepad_west
+      glyph: West
+  keyboard:
+    "0":
+      label: '[0]'
+      icon: key_0
+      glyph: "0"
+    "1":
+      label: '[1]'
+      icon: key_1
+      glyph: "1"
+    "2":
+      label: '[2]'
+      icon: key_2
+      glyph: "2"
+    "3":
+      label: '[3]'
+      icon: key_3
+      glyph: "3"
+    "4":
+      label: '[4]'
+      icon: key_4
+      glyph: "4"
+    "5":
+      label: '[5]'
+      icon: key_5
+      glyph: "5"
+    "6":
+      label: '[6]'
+      icon: key_6
+      glyph: "6"
+    "7":
+      label: '[7]'
+      icon: key_7
+      glyph: "7"
+    "8":
+      label: '[8]'
+      icon: key_8
+      glyph: "8"
+    "9":
+      label: '[9]'
+      icon: key_9
+      glyph: "9"
+    AltLeft:
+      label: '[Alt]'
+      icon: key_alt
+      glyph: Alt
+    AltRight:
+      label: '[Alt]'
+      icon: key_alt
+      glyph: Alt
+    ArrowDown:
+      label: '[Down]'
+      icon: key_down
+      glyph: Down
+    ArrowLeft:
+      label: '[Left]'
+      icon: key_left
+      glyph: Left
+    ArrowRight:
+      label: '[Right]'
+      icon: key_right
+      glyph: Right
+    ArrowUp:
+      label: '[Up]'
+      icon: key_up
+      glyph: Up
+    ControlLeft:
+      label: '[Ctrl]'
+      icon: key_ctrl
+      glyph: Ctrl
+    ControlRight:
+      label: '[Ctrl]'
+      icon: key_ctrl
+      glyph: Ctrl
+    Digit0:
+      label: '[0]'
+      icon: key_0
+      glyph: "0"
+    Digit1:
+      label: '[1]'
+      icon: key_1
+      glyph: "1"
+    Digit2:
+      label: '[2]'
+      icon: key_2
+      glyph: "2"
+    Digit3:
+      label: '[3]'
+      icon: key_3
+      glyph: "3"
+    Digit4:
+      label: '[4]'
+      icon: key_4
+      glyph: "4"
+    Digit5:
+      label: '[5]'
+      icon: key_5
+      glyph: "5"
+    Digit6:
+      label: '[6]'
+      icon: key_6
+      glyph: "6"
+    Digit7:
+      label: '[7]'
+      icon: key_7
+      glyph: "7"
+    Digit8:
+      label: '[8]'
+      icon: key_8
+      glyph: "8"
+    Digit9:
+      label: '[9]'
+      icon: key_9
+      glyph: "9"
+    Enter:
+      label: '[Enter]'
+      icon: key_enter
+      glyph: Enter
+    Escape:
+      label: '[Esc]'
+      icon: key_escape
+      glyph: Esc
+    KeyA:
+      label: '[A]'
+      icon: key_a
+      glyph: A
+    KeyB:
+      label: '[B]'
+      icon: key_b
+      glyph: B
+    KeyC:
+      label: '[C]'
+      icon: key_c
+      glyph: C
+    KeyD:
+      label: '[D]'
+      icon: key_d
+      glyph: D
+    KeyE:
+      label: '[E]'
+      icon: key_e
+      glyph: E
+    KeyF:
+      label: '[F]'
+      icon: key_f
+      glyph: F
+    KeyG:
+      label: '[G]'
+      icon: key_g
+      glyph: G
+    KeyH:
+      label: '[H]'
+      icon: key_h
+      glyph: H
+    KeyI:
+      label: '[I]'
+      icon: key_i
+      glyph: I
+    KeyJ:
+      label: '[J]'
+      icon: key_j
+      glyph: J
+    KeyK:
+      label: '[K]'
+      icon: key_k
+      glyph: K
+    KeyL:
+      label: '[L]'
+      icon: key_l
+      glyph: L
+    KeyM:
+      label: '[M]'
+      icon: key_m
+      glyph: M
+    KeyN:
+      label: '[N]'
+      icon: key_n
+      glyph: "N"
+    KeyO:
+      label: '[O]'
+      icon: key_o
+      glyph: O
+    KeyP:
+      label: '[P]'
+      icon: key_p
+      glyph: P
+    KeyQ:
+      label: '[Q]'
+      icon: key_q
+      glyph: Q
+    KeyR:
+      label: '[R]'
+      icon: key_r
+      glyph: R
+    KeyS:
+      label: '[S]'
+      icon: key_s
+      glyph: S
+    KeyT:
+      label: '[T]'
+      icon: key_t
+      glyph: T
+    KeyU:
+      label: '[U]'
+      icon: key_u
+      glyph: U
+    KeyV:
+      label: '[V]'
+      icon: key_v
+      glyph: V
+    KeyW:
+      label: '[W]'
+      icon: key_w
+      glyph: W
+    KeyX:
+      label: '[X]'
+      icon: key_x
+      glyph: X
+    KeyY:
+      label: '[Y]'
+      icon: key_y
+      glyph: "Y"
+    KeyZ:
+      label: '[Z]'
+      icon: key_z
+      glyph: Z
+    MetaLeft:
+      label: '[Meta]'
+      icon: key_meta
+      glyph: Meta
+    MetaRight:
+      label: '[Meta]'
+      icon: key_meta
+      glyph: Meta
+    ShiftLeft:
+      label: '[Shift]'
+      icon: key_shift
+      glyph: Shift
+    ShiftRight:
+      label: '[Shift]'
+      icon: key_shift
+      glyph: Shift
+    Space:
+      label: '[Space]'
+      icon: key_space
+      glyph: Space
+    Tab:
+      label: '[Tab]'
+      icon: key_tab
+      glyph: Tab
+    a:
+      label: '[A]'
+      icon: key_a
+      glyph: A
+    alt:
+      label: '[Alt]'
+      icon: key_alt
+      glyph: Alt
+    b:
+      label: '[B]'
+      icon: key_b
+      glyph: B
+    c:
+      label: '[C]'
+      icon: key_c
+      glyph: C
+    ctrl:
+      label: '[Ctrl]'
+      icon: key_ctrl
+      glyph: Ctrl
+    d:
+      label: '[D]'
+      icon: key_d
+      glyph: D
+    down:
+      label: '[Down]'
+      icon: key_down
+      glyph: Down
+    e:
+      label: '[E]'
+      icon: key_e
+      glyph: E
+    enter:
+      label: '[Enter]'
+      icon: key_enter
+      glyph: Enter
+    escape:
+      label: '[Esc]'
+      icon: key_escape
+      glyph: Esc
+    f:
+      label: '[F]'
+      icon: key_f
+      glyph: F
+    g:
+      label: '[G]'
+      icon: key_g
+      glyph: G
+    h:
+      label: '[H]'
+      icon: key_h
+      glyph: H
+    i:
+      label: '[I]'
+      icon: key_i
+      glyph: I
+    j:
+      label: '[J]'
+      icon: key_j
+      glyph: J
+    k:
+      label: '[K]'
+      icon: key_k
+      glyph: K
+    l:
+      label: '[L]'
+      icon: key_l
+      glyph: L
+    left:
+      label: '[Left]'
+      icon: key_left
+      glyph: Left
+    m:
+      label: '[M]'
+      icon: key_m
+      glyph: M
+    meta:
+      label: '[Meta]'
+      icon: key_meta
+      glyph: Meta
+    "n":
+      label: '[N]'
+      icon: key_n
+      glyph: "N"
+    o:
+      label: '[O]'
+      icon: key_o
+      glyph: O
+    p:
+      label: '[P]'
+      icon: key_p
+      glyph: P
+    q:
+      label: '[Q]'
+      icon: key_q
+      glyph: Q
+    r:
+      label: '[R]'
+      icon: key_r
+      glyph: R
+    right:
+      label: '[Right]'
+      icon: key_right
+      glyph: Right
+    s:
+      label: '[S]'
+      icon: key_s
+      glyph: S
+    shift:
+      label: '[Shift]'
+      icon: key_shift
+      glyph: Shift
+    space:
+      label: '[Space]'
+      icon: key_space
+      glyph: Space
+    t:
+      label: '[T]'
+      icon: key_t
+      glyph: T
+    tab:
+      label: '[Tab]'
+      icon: key_tab
+      glyph: Tab
+    u:
+      label: '[U]'
+      icon: key_u
+      glyph: U
+    up:
+      label: '[Up]'
+      icon: key_up
+      glyph: Up
+    v:
+      label: '[V]'
+      icon: key_v
+      glyph: V
+    w:
+      label: '[W]'
+      icon: key_w
+      glyph: W
+    x:
+      label: '[X]'
+      icon: key_x
+      glyph: X
+    "y":
+      label: '[Y]'
+      icon: key_y
+      glyph: "Y"
+    z:
+      label: '[Z]'
+      icon: key_z
+      glyph: Z
+  mouse:
+    back:
+      label: '[Mouse Back]'
+      icon: mouse_back
+      glyph: Mouse Back
+    forward:
+      label: '[Mouse Forward]'
+      icon: mouse_forward
+      glyph: Mouse Forward
+    left:
+      label: '[LMB]'
+      icon: mouse_left
+      glyph: LMB
+    middle:
+      label: '[MMB]'
+      icon: mouse_middle
+      glyph: MMB
+    right:
+      label: '[RMB]'
+      icon: mouse_right
+      glyph: RMB
+  nintendo:
+    east:
+      label: '[A]'
+      icon: gamepad_nintendo_a
+      glyph: A
+    north:
+      label: '[X]'
+      icon: gamepad_nintendo_x
+      glyph: X
+    south:
+      label: '[B]'
+      icon: gamepad_nintendo_b
+      glyph: B
+    start:
+      label: '[+]'
+      icon: gamepad_nintendo_plus
+      glyph: +
+    west:
+      label: '[Y]'
+      icon: gamepad_nintendo_y
+      glyph: "Y"
+  playstation:
+    east:
+      label: '[Circle]'
+      icon: gamepad_ps_circle
+      glyph: Circle
+    north:
+      label: '[Triangle]'
+      icon: gamepad_ps_triangle
+      glyph: Triangle
+    south:
+      label: '[Cross]'
+      icon: gamepad_ps_cross
+      glyph: Cross
+    start:
+      label: '[Options]'
+      icon: gamepad_ps_options
+      glyph: Options
+    west:
+      label: '[Square]'
+      icon: gamepad_ps_square
+      glyph: Square
+  touch:
+    tap:
+      label: '[Tap]'
+      icon: touch_tap
+      glyph: Tap
+  xbox:
+    east:
+      label: '[B]'
+      icon: gamepad_xbox_b
+      glyph: B
+    north:
+      label: '[Y]'
+      icon: gamepad_xbox_y
+      glyph: "Y"
+    south:
+      label: '[A]'
+      icon: gamepad_xbox_a
+      glyph: A
+    start:
+      label: '[Menu]'
+      icon: gamepad_xbox_menu
+      glyph: Menu
+    west:
+      label: '[X]'
+      icon: gamepad_xbox_x
+      glyph: X

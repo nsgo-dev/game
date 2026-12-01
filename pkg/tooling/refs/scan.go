@@ -1007,6 +1007,9 @@ func (p *Project) screenRefs(f *File, nodes *yaml.Node, depth int) {
 		p.textKeyRef(f, field(n, "textKey"), FieldTextKey, nodeID)
 		p.textKeyRef(f, field(n, "titleKey"), FieldTextKey, nodeID)
 		p.textKeyRef(f, field(n, "messageKey"), FieldTextKey, nodeID)
+		if kind := field(n, "type"); kind != nil && kind.Value == "prompt" {
+			p.textKeyRef(f, field(n, "label"), FieldTextKey, nodeID)
+		}
 		p.screenRefs(f, field(n, "children"), depth+1)
 	}
 }

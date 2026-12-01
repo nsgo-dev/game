@@ -904,6 +904,28 @@ nodes:
         touchHitSize: 64
 ```
 
+```yaml
+# yaml-language-server: $schema=https://nsgo.games/schemas/screen.v1.json
+version: 1
+name: controls
+designWidth: 640
+designHeight: 360
+nodes:
+  - id: hint
+    type: prompt
+    anchor: bottom_left
+    spacing: 4
+    action: jump
+    label: hud.jump
+  - id: shortcuts
+    type: action_bar
+    anchor: bottom_right
+    spacing: 12
+    actions:
+      - pause
+      - jump
+```
+
 <!-- format: input#touch -->
 ### Touch control layout
 

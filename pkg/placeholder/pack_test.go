@@ -15,12 +15,15 @@ import (
 	"testing"
 
 	"github.com/nsgo-dev/game/pkg/importsettings"
+	"github.com/nsgo-dev/game/pkg/input"
 	"github.com/nsgo-dev/game/pkg/placeholder"
 	"github.com/nsgo-dev/game/pkg/placeholder/internal/gen"
 	"github.com/nsgo-dev/game/pkg/project"
 	"github.com/nsgo-dev/game/pkg/sound"
 	"github.com/nsgo-dev/game/pkg/tilemap"
 	"github.com/nsgo-dev/game/pkg/tooling/assetbuild"
+	"github.com/nsgo-dev/nsgo/core"
+	"github.com/nsgo-dev/nsgo/gamepad"
 )
 
 var update = flag.Bool("update", false, "rewrite the committed pack from the generator")
@@ -441,5 +444,46 @@ func TestSounds(t *testing.T) {
 	}
 	if _, err := placeholder.Sound("missing"); err == nil {
 		t.Error("Sound of a missing sound returned no error")
+	}
+}
+
+func TestPromptGlyphsResolveAtlasFrames(t *testing.T) {
+	set, atlas, err := placeholder.PromptGlyphs()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for device, tokens := range set.Devices {
+		for token, glyph := range tokens {
+			if f, ok := atlas.Frames[glyph.Icon]; !ok || f.W != gen.Cell || f.H != gen.Cell {
+				t.Errorf("%s %s: icon %q has missing or invalid frame %+v", device, token, glyph.Icon, f)
+			}
+		}
+	}
+	actions := input.NewActions()
+	actions.Bind("jump",
+		input.KeyCode("KeyK"),
+		input.GamepadButton(gamepad.ButtonSouth),
+		input.MouseButton(core.MouseButtonLeft),
+		input.TouchRegion(core.Bounds{Size: core.Size{Width: 80, Height: 80}}),
+	)
+	table := input.DefaultPromptTable()
+	table.SetGlyphSet(set)
+	tracker := input.NewDeviceTracker(nil, input.DeviceKeyboard)
+	for _, want := range []struct {
+		device input.DeviceKind
+		icon   string
+	}{
+		{input.DeviceKeyboard, "key_k"},
+		{input.DeviceMouse, "mouse_left"},
+		{input.DeviceTouch, "touch_tap"},
+		{input.DeviceGamepadXbox, "gamepad_xbox_a"},
+		{input.DeviceGamepadPlayStation, "gamepad_ps_cross"},
+		{input.DeviceGamepadNintendo, "gamepad_nintendo_b"},
+		{input.DeviceGamepadGeneric, "gamepad_south"},
+	} {
+		tracker.SetDevice(want.device)
+		if got := table.PromptForBindings("jump", actions, tracker); got.Icon != want.icon {
+			t.Errorf("%s jump icon = %q, want %q", want.device, got.Icon, want.icon)
+		}
 	}
 }
