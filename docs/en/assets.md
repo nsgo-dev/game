@@ -270,7 +270,7 @@ An export preset in `game.yaml` can say where each asset group ships: `delivery.
 
 `tooling/refs.ParseLFSPointer` recognizes Git LFS pointers and exposes the underlying SHA-256 and declared size so index and loader tooling can report unfetched content clearly.
 
-`Group.BytesLoaded()` and `Group.BytesTotal()` expose reactive expected byte progress when sizes are registered via `WithSizes` or `RemoteManifest`. `Group.ByteProgress()` returns a non-reactive snapshot of decoded asset bytes from `Group.Stats()`, which grows as assets finish decoding.
+`Group.BytesLoaded()` and `Group.BytesTotal()` expose reactive expected byte progress when sizes are registered via `WithSizes` or `RemoteManifest`. `Group.ByteProgress()` returns a non-reactive snapshot of decoded asset bytes from `Group.Stats()`, which grows as assets finish decoding. `Group.LoadDuration()` (and `GroupStats.LoadDuration`) returns how long the group's most recent completed load took (0 while unloaded, loading, or failed); in development builds, the first group to finish loading also reports its name and duration to `gamedebug.StartupTimings()`.
 
 ## Seamless tiles and derived maps
 

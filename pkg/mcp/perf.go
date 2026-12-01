@@ -126,11 +126,15 @@ type PerfReadoutResult struct {
 	Startup     *PerfStartup       `json:"startup,omitempty"`
 }
 
-// PerfStartup lists startup milestones in milliseconds from Go package initialization. An unset milestone is omitted.
+// PerfStartup lists startup milestones in milliseconds. On the web, Origin is "navigation" and timings include Wasm download and compilation from performance.timeOrigin (with GoInitMs marking Go package initialization); on native targets, Origin is "go_init". An unset milestone is omitted.
 type PerfStartup struct {
-	FirstUpdateMs *float64 `json:"first_update_ms,omitempty"`
-	FirstDrawMs   *float64 `json:"first_draw_ms,omitempty"`
-	PlayableMs    *float64 `json:"playable_ms,omitempty"`
+	Origin           string   `json:"origin,omitempty"`
+	GoInitMs         *float64 `json:"go_init_ms,omitempty"`
+	FirstUpdateMs    *float64 `json:"first_update_ms,omitempty"`
+	FirstDrawMs      *float64 `json:"first_draw_ms,omitempty"`
+	PlayableMs       *float64 `json:"playable_ms,omitempty"`
+	FirstGroupName   string   `json:"first_group_name,omitempty"`
+	FirstGroupLoadMs *float64 `json:"first_group_load_ms,omitempty"`
 }
 
 // PerfZonesResult is the JSON result of game_perf_zones.
@@ -404,7 +408,7 @@ func (b *Bridge) handlePerfReadout(_ context.Context, raw json.RawMessage) (any,
 
 func perfStartup() *PerfStartup {
 	timing := gamedebug.StartupTimings()
-	if !timing.FirstUpdate.Recorded && !timing.FirstDraw.Recorded && !timing.Playable.Recorded {
+	if !timing.HasMarks() {
 		return nil
 	}
 	ms := func(mark gamedebug.StartupMark) *float64 {
@@ -414,7 +418,19 @@ func perfStartup() *PerfStartup {
 		value := durationMs(mark.Elapsed)
 		return &value
 	}
-	return &PerfStartup{FirstUpdateMs: ms(timing.FirstUpdate), FirstDrawMs: ms(timing.FirstDraw), PlayableMs: ms(timing.Playable)}
+	origin := "go_init"
+	if timing.GoInit.Recorded {
+		origin = "navigation"
+	}
+	return &PerfStartup{
+		Origin:           origin,
+		GoInitMs:         ms(timing.GoInit),
+		FirstUpdateMs:    ms(timing.FirstUpdate),
+		FirstDrawMs:      ms(timing.FirstDraw),
+		PlayableMs:       ms(timing.Playable),
+		FirstGroupName:   timing.FirstGroupName,
+		FirstGroupLoadMs: ms(timing.FirstGroup),
+	}
 }
 
 type perfZonesArgs struct {

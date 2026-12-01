@@ -12,7 +12,7 @@
 
 `game size` 会统计归档中每个条目的压缩与未压缩体积，按内容类别归类，将 Android 原生库按 ABI 拆分，并列出体积最大的文件，帮助开发者在体积回归时立刻定位原因。
 
-在开发构建中，可以用[启动计时](gamedebug.md#启动计时)衡量 Go 包初始化之后的启动耗时。Web 端在此之前的下载和编译耗时需要通过浏览器导航计时测量。
+在开发构建中，可以用[启动计时](gamedebug.md#启动计时)查看各阶段启动耗时（Web 端从页面导航起点算起，原生平台从 Go 包初始化算起，同时包含首个 `assets.Group` 加载耗时）。对于发布版 Web 构建，仓库还会在 CI 中强制检查端到端启动时间预算（参见[启动时间预算](#启动时间预算)）。
 
 ## 默认移动端预算
 
@@ -124,13 +124,37 @@ go run github.com/nsgo-dev/game/cmd/game size -kind aab release/MyGame.aab
 
 ## CI 强制检查
 
-[`.github/workflows/quality.yml`](../../.github/workflows/quality.yml) 在每次推送到 `main` 和每次 Pull Request 上运行五个独立的包体积预算任务：
+[`.github/workflows/quality.yml`](../../.github/workflows/quality.yml) 在每次推送到 `main` 和每次 Pull Request 上运行五个独立的包体积预算任务和一个 Web 启动预算任务：
 
 1. **`web-size-budget`**（`depot-ubuntu-24.04-4`）：构建 `GOOS=js GOARCH=wasm` 的 `./internal/sizeprobe`，对照 `benchmarks/web-budget.json` 检查体积。
 2. **`caverun-web-size-budget`**（`depot-ubuntu-24.04-4`）：执行 `game release -target web` 构建 `examples/caverun`，再对照 `benchmarks/caverun-web-budget.json` 检查生成的 `.wasm`。
 3. **`caverun-android-size-budget`**（`depot-ubuntu-24.04-4`）：构建 Cave Run 商店 AAB，对照 `benchmarks/caverun-android-aab-budget.json` 检查体积。
 4. **`android-size-budget`**（`depot-ubuntu-24.04-4`）：执行 `go tool nsgo build -target android -channel store ./internal/sizeprobe`，对照 `benchmarks/android-aab-budget.json` 检查生成的 `.aab`，并将 Markdown 报告写入 `$GITHUB_STEP_SUMMARY`。
 5. **`ios-size-budget`**（`depot-macos-15`）：执行 `go tool nsgo build -target ios ./internal/sizeprobe`，对照 `benchmarks/ios-ipa-budget.json` 检查生成的 `.ipa`，并将 Markdown 报告写入 `$GITHUB_STEP_SUMMARY`。
+6. **`starburst-web-startup-budget`**（`depot-ubuntu-24.04-4`）：执行 `game release -target web` 构建 `examples/starburst`，通过本地 HTTP 服务提供预压缩资源，使用无头 Chromium 按 [`benchmarks/startup-budget.json`](../../benchmarks/startup-budget.json) 中的慢速 4G 网络配置测量首帧与首次可玩时间，对照预算校验并将 Markdown 报告写入 `$GITHUB_STEP_SUMMARY`。
+
+## 启动时间预算
+
+[`benchmarks/startup-budget.json`](../../benchmarks/startup-budget.json) 在指定网络配置下，以毫秒为单位限制从浏览器导航起点到首帧（`max_first_frame_ms`）与首次可玩（`max_first_playable_ms`）的端到端耗时：
+
+```json
+{
+  "version": 1,
+  "target": "examples/starburst",
+  "platform": "web",
+  "network_profile": {
+    "name": "slow-4g",
+    "download_bps": 200000,
+    "upload_bps": 93750,
+    "latency_ms": 150
+  },
+  "max_first_frame_ms": 29000,
+  "max_first_playable_ms": 30000,
+  "note": "Web startup budget for examples/starburst under slow-4G throttling"
+}
+```
+
+`tools/startupcheck` 会拒绝未知字段、不支持的版本、非正数上限以及 `max_first_playable_ms` 小于 `max_first_frame_ms` 的配置。Android 模拟器启动预算检查将在移动端模拟器 CI 通道（[#1306](https://github.com/nsgo-dev/game/issues/1306)）落地后接入。
 
 在 Pull Request 上，每个任务还会在临时 worktree 中测量基线提交并将结果通过 `-baseline` 传给 `game size`，以便 `$GITHUB_STEP_SUMMARY` 展示本次 PR 引入的字节与百分比变化量。
 

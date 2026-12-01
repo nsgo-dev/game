@@ -2,6 +2,8 @@
 
 package startuptime
 
+import "time"
+
 // MarkFirstUpdate is a no-op in release builds.
 func MarkFirstUpdate() {}
 
@@ -10,6 +12,9 @@ func MarkFirstDraw() {}
 
 // MarkPlayable is a no-op in release builds.
 func MarkPlayable() {}
+
+// MarkFirstGroup is a no-op in release builds.
+func MarkFirstGroup(string, time.Duration) {}
 
 // Current returns an empty snapshot in release builds.
 func Current() Snapshot { return Snapshot{} }

@@ -3,6 +3,7 @@ package assets
 import (
 	"math"
 	"slices"
+	"time"
 
 	"github.com/nsgo-dev/game/pkg/sprite"
 	"github.com/nsgo-dev/nsgo/core"
@@ -27,15 +28,16 @@ type AssetStats struct {
 	Frames   int // atlas frame count when loaded and Kind == "atlas"
 }
 
-// GroupStats describes a Group's current load state, assets and estimated memory footprint.
+// GroupStats describes a Group's current load state, load duration, assets and estimated memory footprint.
 type GroupStats struct {
-	Name   string
-	State  string // StateUnloaded, StateLoading, StateLoaded, or StateFailed
-	Loaded int
-	Total  int
-	Bytes  int64
-	Error  string
-	Assets []AssetStats
+	Name         string
+	State        string // StateUnloaded, StateLoading, StateLoaded, or StateFailed
+	Loaded       int
+	Total        int
+	Bytes        int64
+	LoadDuration time.Duration
+	Error        string
+	Assets       []AssetStats
 }
 
 // Disposed reports whether the manager's owning scope has been disposed.
@@ -83,11 +85,12 @@ func (g *Group) Stats() GroupStats {
 		return GroupStats{State: StateUnloaded}
 	}
 	st := GroupStats{
-		Name:   g.name,
-		State:  groupStateName(g.state),
-		Loaded: g.loaded,
-		Total:  len(g.specs),
-		Assets: make([]AssetStats, 0, len(g.specs)),
+		Name:         g.name,
+		State:        groupStateName(g.state),
+		Loaded:       g.loaded,
+		Total:        len(g.specs),
+		LoadDuration: g.LoadDuration(),
+		Assets:       make([]AssetStats, 0, len(g.specs)),
 	}
 	if g.state == stateFailed && g.errSig != nil {
 		if err := g.errSig.GetUntracked(); err != nil {

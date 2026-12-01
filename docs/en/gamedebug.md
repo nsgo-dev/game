@@ -80,11 +80,14 @@ timescale 0.5      set half speed; timescale prints the current scale and 0 rese
 
 ## Startup timing
 
-In development builds, `game.Loop` records when its first update and draw callbacks complete. Call `gamedebug.MarkPlayable()` when the player's inputs can first change the game. Each milestone is recorded once per process and measured from Go package initialization. On the web this point follows Wasm download and compilation.
+In development builds, `game.Loop` records when its first update and draw callbacks complete, and `assets.Group` records the load duration of the first group that finishes loading. Call `gamedebug.MarkPlayable()` when the player's inputs can first change the game. Each milestone is recorded once per process:
 
-Read the durations and whether each milestone has been recorded with `gamedebug.StartupTimings()`. The debug overlay displays the same durations in milliseconds, and `game_perf_readout` includes them under `startup`. A draw callback measures submission of the game's draw work. Measuring when that work appears on screen requires a host timing source.
+- On native targets, milestones are measured from Go package initialization.
+- On the web, when the browser exposes `performance.timeOrigin` and `performance.now()`, milestones are measured from navigation start so `.wasm` download and compilation are included; `GoInit` records when Go package initialization ran, and each milestone also emits a `nsgo:*` browser performance mark (`nsgo:go-init`, `nsgo:first-update`, `nsgo:first-draw`, `nsgo:first-group`, `nsgo:playable`).
 
-Startup timing compiles to no-ops under `-tags release`.
+Read the durations and whether each milestone has been recorded with `gamedebug.StartupTimings()`. The debug overlay displays the same durations in milliseconds, `game_perf_readout` includes them under `startup` (`origin`, `go_init_ms`, `first_update_ms`, `first_draw_ms`, `first_group_name`, `first_group_load_ms`, `playable_ms`), and a single `game startup: ...` summary line is written to the standard logger once both the first draw and `MarkPlayable()` have been recorded.
+
+Startup timing compiles to no-ops under `-tags release`. For release web startup budget enforcement in CI, see [Startup time budgets](package-size-budgets.md#startup-time-budgets).
 
 ## Drawing collision and sprite-bounds wireframes
 

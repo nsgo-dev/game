@@ -12,7 +12,7 @@ Mobile store download ceilings and cellular install thresholds directly affect w
 
 `game size` inspects each archive's exact compressed and uncompressed sizes, categorizes every entry, splits Android native libraries by ABI, and surfaces the largest files so regressions are immediately actionable.
 
-Use [startup timing](gamedebug.md#startup-timing) to measure the part of startup after Go package initialization in a development build. On the web, measuring the download and compilation before that point requires browser navigation timing.
+Use [startup timing](gamedebug.md#startup-timing) to inspect startup milestones in development builds (from navigation start on the web and from Go package initialization on native targets, including the first `assets.Group` load duration). For release web builds, the repository also enforces end-to-end startup time budgets in CI (see [Startup time budgets](#startup-time-budgets)).
 
 ## Default mobile budgets
 
@@ -124,13 +124,37 @@ Any omitted or `<= 0` field is left unbounded.
 
 ## CI enforcement
 
-[`.github/workflows/quality.yml`](../../.github/workflows/quality.yml) runs five dedicated size budget jobs on every push to `main` and every pull request:
+[`.github/workflows/quality.yml`](../../.github/workflows/quality.yml) runs five dedicated size budget jobs and one web startup budget job on every push to `main` and every pull request:
 
 1. **`web-size-budget`** (`depot-ubuntu-24.04-4`): builds `./internal/sizeprobe` for `GOOS=js GOARCH=wasm` and checks `benchmarks/web-budget.json`.
 2. **`caverun-web-size-budget`** (`depot-ubuntu-24.04-4`): runs `game release -target web` for `examples/caverun`, then checks its generated `.wasm` against `benchmarks/caverun-web-budget.json`.
 3. **`caverun-android-size-budget`** (`depot-ubuntu-24.04-4`): builds Cave Run's store AAB and checks it against `benchmarks/caverun-android-aab-budget.json`.
 4. **`android-size-budget`** (`depot-ubuntu-24.04-4`): runs `go tool nsgo build -target android -channel store ./internal/sizeprobe`, inspects the generated `.aab` against `benchmarks/android-aab-budget.json`, and appends the Markdown report to `$GITHUB_STEP_SUMMARY`.
 5. **`ios-size-budget`** (`depot-macos-15`): runs `go tool nsgo build -target ios ./internal/sizeprobe`, inspects the generated `.ipa` against `benchmarks/ios-ipa-budget.json`, and appends the Markdown report to `$GITHUB_STEP_SUMMARY`.
+6. **`starburst-web-startup-budget`** (`depot-ubuntu-24.04-4`): runs `game release -target web` for `examples/starburst`, serves the precompressed bundle over local HTTP, launches headless Chromium throttled to the slow-4G profile in [`benchmarks/startup-budget.json`](../../benchmarks/startup-budget.json), verifies first frame and first playable timings against the stored budget, and appends the Markdown summary to `$GITHUB_STEP_SUMMARY`.
+
+## Startup time budgets
+
+[`benchmarks/startup-budget.json`](../../benchmarks/startup-budget.json) caps end-to-end time to first frame (`max_first_frame_ms`) and time to first playable (`max_first_playable_ms`) in milliseconds from browser navigation start under a stored network profile:
+
+```json
+{
+  "version": 1,
+  "target": "examples/starburst",
+  "platform": "web",
+  "network_profile": {
+    "name": "slow-4g",
+    "download_bps": 200000,
+    "upload_bps": 93750,
+    "latency_ms": 150
+  },
+  "max_first_frame_ms": 29000,
+  "max_first_playable_ms": 30000,
+  "note": "Web startup budget for examples/starburst under slow-4G throttling"
+}
+```
+
+Unknown fields, unsupported versions, non-positive limits, or a `max_first_playable_ms` smaller than `max_first_frame_ms` are refused by `tools/startupcheck`. Android emulator startup enforcement follows once the mobile emulator CI lane ([#1306](https://github.com/nsgo-dev/game/issues/1306)) lands.
 
 On pull requests, each job also measures the pull request's base commit in a temporary worktree and passes `-baseline` to `game size` so `$GITHUB_STEP_SUMMARY` shows the byte and percentage delta introduced by the pull request.
 

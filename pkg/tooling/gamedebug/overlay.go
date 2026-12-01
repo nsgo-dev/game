@@ -790,24 +790,11 @@ func (o *Overlay) startupReadout(*core.Scope) core.Node {
 	if o.frameSig != nil {
 		_ = o.frameSig.Get()
 	}
-	timing := StartupTimings()
-	var marks []string
-	for _, entry := range []struct {
-		label string
-		mark  StartupMark
-	}{
-		{"update", timing.FirstUpdate},
-		{"draw", timing.FirstDraw},
-		{"playable", timing.Playable},
-	} {
-		if entry.mark.Recorded {
-			marks = append(marks, fmt.Sprintf("%s %.2f ms", entry.label, float64(entry.mark.Elapsed)/float64(time.Millisecond)))
-		}
-	}
-	if len(marks) == 0 {
+	summary := StartupTimings().Format()
+	if summary == "" {
 		return nil
 	}
-	return core.Text{TestID: "debug-startup", Style: readoutTextStyle, Content: "Startup · " + strings.Join(marks, " · ")}
+	return core.Text{TestID: "debug-startup", Style: readoutTextStyle, Content: "Startup · " + summary}
 }
 
 func (o *Overlay) currentScenes() []SceneSnapshot {

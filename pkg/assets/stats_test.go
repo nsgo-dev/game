@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/nsgo-dev/game/pkg/assets"
+	"github.com/nsgo-dev/game/pkg/tooling/gamedebug"
 	"github.com/nsgo-dev/nsgo/core"
 	"github.com/nsgo-dev/nsgo/nsgotest"
 )
@@ -121,5 +122,72 @@ func TestGroupStatsAndReloadAsset(t *testing.T) {
 	app.Settle()
 	if err == nil || !strings.Contains(err.Error(), "not loaded") {
 		t.Fatalf("ReloadGroup(level2) = %v, want not loaded", err)
+	}
+}
+
+func TestGroupLoadDuration(t *testing.T) {
+	base := time.Unix(1000, 0)
+	var current time.Time = base
+	readCh := make(chan struct{})
+
+	var mgr *assets.Manager
+	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
+		mgr = assets.NewManager(cx, assets.WithReadAsset(func(_ context.Context, uri string) ([]byte, error) {
+			<-readCh
+			return []byte("data:" + uri), nil
+		}))
+		assets.SetClock(mgr, func() time.Time { return current })
+		mgr.Group("boot").AddBytes("cfg", "asset:cfg.yaml")
+		mgr.Group("empty")
+		return core.View{}
+	})
+
+	var beforeDur time.Duration
+	app.Post(func() {
+		beforeDur = mgr.Group("boot").LoadDuration()
+		mgr.LoadGroup("boot", nil)
+	})
+	app.Settle()
+	if beforeDur != 0 {
+		t.Fatalf("unloaded LoadDuration = %v, want 0", beforeDur)
+	}
+
+	// Advance clock before unblocking asset read so completion measures 42ms.
+	current = base.Add(42 * time.Millisecond)
+	close(readCh)
+	app.WaitUntil(time.Second, func() bool { return mgr.Group("boot").Done() })
+
+	var (
+		dur      time.Duration
+		stats    assets.GroupStats
+		emptyDur time.Duration
+		afterRel time.Duration
+		startup  gamedebug.Startup
+	)
+	app.Post(func() {
+		dur = mgr.Group("boot").LoadDuration()
+		stats = mgr.Group("boot").Stats()
+		mgr.LoadGroup("empty", nil)
+		emptyDur = mgr.Group("empty").LoadDuration()
+		startup = gamedebug.StartupTimings()
+		mgr.ReleaseGroup("boot")
+		afterRel = mgr.Group("boot").LoadDuration()
+	})
+	app.Settle()
+
+	if dur != 42*time.Millisecond {
+		t.Fatalf("boot LoadDuration = %v, want 42ms", dur)
+	}
+	if stats.LoadDuration != 42*time.Millisecond {
+		t.Fatalf("boot GroupStats.LoadDuration = %v, want 42ms", stats.LoadDuration)
+	}
+	if emptyDur != 0 {
+		t.Fatalf("empty group LoadDuration = %v, want 0", emptyDur)
+	}
+	if afterRel != 0 {
+		t.Fatalf("LoadDuration after Release = %v, want 0", afterRel)
+	}
+	if !startup.FirstGroup.Recorded {
+		t.Fatalf("startup.FirstGroup not recorded after group load: %+v", startup)
 	}
 }

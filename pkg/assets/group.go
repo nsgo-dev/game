@@ -6,7 +6,9 @@ import (
 	"fmt"
 	"io/fs"
 	"reflect"
+	"time"
 
+	"github.com/nsgo-dev/game/internal/startuptime"
 	"github.com/nsgo-dev/game/pkg/loaderr"
 	"github.com/nsgo-dev/game/pkg/sprite"
 	"github.com/nsgo-dev/nsgo/audio"
@@ -61,12 +63,14 @@ type Group struct {
 	specs []assetSpec
 	index map[string]int
 
-	state      groupState
-	gen        uint64
-	loaded     int
-	loadCancel context.CancelFunc
-	waiters    []func(error)
-	remotePins []string
+	state        groupState
+	gen          uint64
+	loaded       int
+	loadStart    time.Time
+	loadDuration time.Duration
+	loadCancel   context.CancelFunc
+	waiters      []func(error)
+	remotePins   []string
 
 	atlases     map[string]*sprite.Atlas
 	sounds      map[string]*audio.Sound
@@ -323,6 +327,15 @@ func (g *Group) Loading() bool { return g.loadingSig.Get() }
 // reactive computation, it subscribes to updates.
 func (g *Group) Err() error { return g.errSig.Get() }
 
+// LoadDuration returns how long the group's most recent completed load took,
+// or 0 while the group is unloaded, loading, or failed.
+func (g *Group) LoadDuration() time.Duration {
+	if g == nil || g.state != stateLoaded {
+		return 0
+	}
+	return g.loadDuration
+}
+
 // Atlas returns the loaded atlas named name, if present in the group.
 func (g *Group) Atlas(name string) (*sprite.Atlas, bool) {
 	a, ok := g.atlases[name]
@@ -403,6 +416,8 @@ func (g *Group) Load(onDone func(error)) {
 		g.loaded = 0
 		g.bytesLoaded = 0
 		g.bytesTotal = 0
+		g.loadDuration = 0
+		startuptime.MarkFirstGroup(g.name, 0)
 		g.m.cx.Batch(func() {
 			g.loadedSig.Set(0)
 			g.totalSig.Set(0)
@@ -422,6 +437,8 @@ func (g *Group) Load(onDone func(error)) {
 	g.gen++
 	gen := g.gen
 	g.state = stateLoading
+	g.loadStart = g.m.nowTime()
+	g.loadDuration = 0
 	if onDone != nil {
 		g.waiters = append(g.waiters[:0], onDone)
 	} else {
@@ -1056,6 +1073,12 @@ func (g *Group) completeItem(gen uint64, name string) {
 	}
 	if g.loaded >= total {
 		g.state = stateLoaded
+		if dur := g.m.nowTime().Sub(g.loadStart); dur > 0 {
+			g.loadDuration = dur
+		} else {
+			g.loadDuration = 0
+		}
+		startuptime.MarkFirstGroup(g.name, g.loadDuration)
 		if g.loadCancel != nil {
 			g.loadCancel()
 			g.loadCancel = nil
@@ -1101,6 +1124,7 @@ func (g *Group) failLoad(gen uint64, err error) {
 	g.waiters = nil
 	g.unpinRemote()
 	g.specProgress = nil
+	g.loadDuration = 0
 
 	var budgetErr *MemoryBudgetError
 	if errors.As(err, &budgetErr) {
@@ -1182,6 +1206,7 @@ func (g *Group) releaseResources(updateSignals bool) {
 	g.bytesTotal = 0
 	g.state = stateIdle
 	g.loaded = 0
+	g.loadDuration = 0
 	if updateSignals {
 		g.m.cx.Batch(func() {
 			g.loadedSig.Set(0)

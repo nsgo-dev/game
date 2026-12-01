@@ -114,6 +114,7 @@ type Manager struct {
 	itemRetryBackoff time.Duration
 	ctx              context.Context
 	cancel           context.CancelFunc
+	now              func() time.Time
 
 	groups     map[string]*Group
 	groupOrder []string
@@ -158,6 +159,13 @@ func NewManager(cx *core.Scope, opts ...Option) *Manager {
 		cx.Cleanup(m.dispose)
 	})
 	return m
+}
+
+func (m *Manager) nowTime() time.Time {
+	if m != nil && m.now != nil {
+		return m.now()
+	}
+	return time.Now()
 }
 
 // Group returns the named asset group, creating it under the manager's scope

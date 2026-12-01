@@ -270,7 +270,7 @@ mgr := assets.NewManager(cx, assets.WithRemote(assets.RemoteOptions{
 
 `tooling/refs.ParseLFSPointer` 识别 Git LFS 指针并提供真实内容 SHA-256 与声明大小，使索引和加载工具能明确报告尚未获取的内容。
 
-通过 `WithSizes` 或 `RemoteManifest` 登记预期大小后，`Group.BytesLoaded()` 与 `Group.BytesTotal()` 会提供响应式的预期字节进度。`Group.ByteProgress()` 返回来自 `Group.Stats()` 的非响应式已解码字节快照，随资源解码完成而增长。
+通过 `WithSizes` 或 `RemoteManifest` 登记预期大小后，`Group.BytesLoaded()` 与 `Group.BytesTotal()` 会提供响应式的预期字节进度。`Group.ByteProgress()` 返回来自 `Group.Stats()` 的非响应式已解码字节快照，随资源解码完成而增长。`Group.LoadDuration()`（以及 `GroupStats.LoadDuration`）返回最近一次完整加载的耗时（未加载、加载中或失败时为 0）；在开发构建中，首个完成加载的资源组还会将组名与耗时上报给 `gamedebug.StartupTimings()`。
 
 ## 无缝瓦片与派生贴图
 

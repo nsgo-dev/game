@@ -80,11 +80,14 @@ timescale 0.5      设为半速；timescale 打印当前缩放，0 重置为 1x
 
 ## 启动计时
 
-在开发构建中，`game.Loop` 记录首次更新和绘制回调完成的时间。玩家输入首次能够改变游戏状态时，调用 `gamedebug.MarkPlayable()`。每个里程碑在每个进程中只记录一次，从 Go 包初始化开始计时。Web 端在 Wasm 下载和编译完成后开始计时。
+在开发构建中，`game.Loop` 会记录首次更新和首次绘制回调完成的时间，`assets.Group` 会记录首个完成加载的资源组耗时。当玩家输入首次可以影响游戏状态时，调用 `gamedebug.MarkPlayable()`。每个里程碑在每个进程中只记录一次：
 
-调用 `gamedebug.StartupTimings()` 可读取各里程碑的耗时与记录状态。调试浮层以毫秒显示相同的耗时，`game_perf_readout` 在 `startup` 字段中返回这些数据。绘制回调衡量游戏提交绘制工作的时间，测量实际呈现在屏幕上的时间需要宿主提供的计时数据。
+- 在原生平台上，各里程碑从 Go 包初始化开始计时。
+- 在 Web 端，当浏览器提供 `performance.timeOrigin` 与 `performance.now()` 时，各里程碑从页面导航起点开始计时，从而包含 `.wasm` 下载与编译耗时；`GoInit` 记录 Go 包初始化的时刻，同时每个里程碑还会发出对应的浏览器 `nsgo:*` 性能标记（`nsgo:go-init`、`nsgo:first-update`、`nsgo:first-draw`、`nsgo:first-group`、`nsgo:playable`）。
 
-使用 `-tags release` 构建时，启动计时为空操作。
+调用 `gamedebug.StartupTimings()` 可读取各里程碑的耗时与记录状态。调试浮层以毫秒显示相同数据，`game_perf_readout` 在 `startup` 字段中返回它们（`origin`、`go_init_ms`、`first_update_ms`、`first_draw_ms`、`first_group_name`、`first_group_load_ms`、`playable_ms`），并且在首次绘制与 `MarkPlayable()` 都完成后，标准日志会输出一条 `game startup: ...` 汇总日志。
+
+使用 `-tags release` 构建时，启动计时会编译为空操作。关于发布版 Web 构建的 CI 启动预算检查，参见[启动时间预算](package-size-budgets.md#启动时间预算)。
 
 ## 绘制碰撞体与精灵包围盒线框
 

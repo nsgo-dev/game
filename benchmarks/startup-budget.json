@@ -1,0 +1,14 @@
+{
+  "version": 1,
+  "target": "examples/starburst",
+  "platform": "web",
+  "network_profile": {
+    "name": "slow-4g",
+    "download_bps": 200000,
+    "upload_bps": 93750,
+    "latency_ms": 150
+  },
+  "max_first_frame_ms": 29000,
+  "max_first_playable_ms": 30000,
+  "note": "Web startup budget for examples/starburst under slow-4G throttling (1.6 Mbps down / 750 Kbps up / 150 ms RTT) serving precompressed Brotli .wasm. Baseline measured 23.07 s first frame / 23.09 s first playable (4.33 MiB br); budget adds ~25% headroom for CI runner CPU and Chromium scheduling variance."
+}

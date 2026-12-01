@@ -1,6 +1,6 @@
 name: Quality
 
-# Runs rendering golden tests, performance baseline checks, input recordings, WebAssembly and mobile (Android AAB / iOS IPA) size budget enforcement, and fuzz smoke tests.
+# Runs rendering golden tests, performance baseline checks, input recordings, WebAssembly and mobile (Android AAB / iOS IPA) size budget enforcement, web startup budget enforcement, and fuzz smoke tests.
 on:
   push:
     branches:
@@ -455,6 +455,54 @@ jobs:
             go tool game size -kind ipa -budget benchmarks/ios-ipa-budget.json -markdown "$ipa" | tee -a "$GITHUB_STEP_SUMMARY"
           fi
 
+  starburst-web-startup-budget:
+    name: Starburst web startup budget
+    needs: scope
+    runs-on: depot-ubuntu-24.04-4
+    timeout-minutes: 20
+    steps:
+      - name: Check out
+        if: needs.scope.outputs.full == 'true'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Set up Go
+        if: needs.scope.outputs.full == 'true'
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: examples/starburst/go.mod
+          cache: true
+          cache-dependency-path: |
+            examples/starburst/go.sum
+            tools/go.sum
+            go.sum
+      - name: Set up Bun
+        if: needs.scope.outputs.full == 'true'
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: "1.4.4"
+      - name: Install Chromium
+        if: needs.scope.outputs.full == 'true'
+        run: bunx --bun --package=playwright@1.65.1 playwright install --with-deps chromium
+      - name: Build Starburst for the web and check startup budget
+        if: needs.scope.outputs.full == 'true'
+        run: |
+          set -euo pipefail
+          out_dir=$(mktemp -d)
+          cleanup() {
+            rm -rf "$out_dir"
+          }
+          trap cleanup EXIT
+          go run ./cmd/game release -target web -output "$out_dir" examples/starburst
+          web_dir=$(find "$out_dir" -maxdepth 1 -type d -name '*-web' -print -quit)
+          if [ -z "$web_dir" ]; then
+            echo "no Starburst web bundle directory produced" >&2
+            exit 1
+          fi
+          measured="$out_dir/measured.json"
+          bunx --bun --package=playwright@1.65.1 node tools/startupcheck/measure-web.mjs "$web_dir" benchmarks/startup-budget.json > "$measured"
+          go run ./tools/startupcheck -budget benchmarks/startup-budget.json -measured "$measured" -markdown | tee -a "$GITHUB_STEP_SUMMARY"
+
   fuzz:
     name: Fuzz file loaders
     needs: scope
@@ -640,7 +688,7 @@ jobs:
   required:
     name: Quality Required CI
     if: always()
-    needs: [scope, golden, benchmarks, replays, web-size-budget, caverun-web-size-budget, caverun-android-size-budget, android-size-budget, ios-size-budget, fuzz]
+    needs: [scope, golden, benchmarks, replays, web-size-budget, caverun-web-size-budget, caverun-android-size-budget, android-size-budget, ios-size-budget, starburst-web-startup-budget, fuzz]
     runs-on: depot-ubuntu-24.04
     timeout-minutes: 5
     steps:
