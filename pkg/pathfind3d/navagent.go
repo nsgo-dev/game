@@ -107,7 +107,11 @@ func sanitizeNavAgentConfig(cfg NavAgentConfig) NavAgentConfig {
 	}
 	if !isFinite32(cfg.ArrivalRadius) || cfg.ArrivalRadius <= 0 {
 		brakeDist := (cfg.MaxSpeed * cfg.MaxSpeed) / (2 * cfg.MaxAcceleration)
-		cfg.ArrivalRadius = max(cfg.StoppingDistance*3, brakeDist*2)
+		if !isFinite32(brakeDist) || !isFinite32(brakeDist*2) {
+			cfg.ArrivalRadius = cfg.StoppingDistance * 3
+		} else {
+			cfg.ArrivalRadius = max(cfg.StoppingDistance*3, brakeDist*2)
+		}
 	}
 	if cfg.ArrivalRadius < cfg.StoppingDistance {
 		cfg.ArrivalRadius = cfg.StoppingDistance
@@ -131,6 +135,11 @@ func isFinite32(v float32) bool {
 
 func isFiniteVec3(v math3d.Vec3) bool {
 	return isFinite32(v.X) && isFinite32(v.Y) && isFinite32(v.Z)
+}
+
+type navDetourTile struct {
+	coord   world3d.ChunkCoord
+	version uint64
 }
 
 // NavAgent navigates a 3D NavMesh or TiledNavMesh by maintaining an active corridor of NavPolyRef
@@ -167,9 +176,8 @@ type NavAgent struct {
 	watch              NavPathWatchID
 	watchFn            func(NavTileChange)
 	watchedTiles       []world3d.ChunkCoord
-	detourTiles        []world3d.ChunkCoord
+	detourTiles        []navDetourTile
 	corridorDirty      bool
-	lastTileChange     NavTileChange
 	partialCorridor    bool
 	partialGoal        math3d.Vec3
 	allowPartialOnFail bool
@@ -221,35 +229,70 @@ func newNavAgentWithMesh(mesh navAgentMesh, pos math3d.Vec3, cfg NavAgentConfig)
 }
 
 // Config returns the sanitized configuration of the agent.
-func (a *NavAgent) Config() NavAgentConfig { return a.cfg }
+func (a *NavAgent) Config() NavAgentConfig {
+	if a == nil {
+		return NavAgentConfig{}
+	}
+	return a.cfg
+}
 
 // Pos returns the agent's current 3D position.
-func (a *NavAgent) Pos() math3d.Vec3 { return a.pos }
+func (a *NavAgent) Pos() math3d.Vec3 {
+	if a == nil {
+		return math3d.Vec3{}
+	}
+	return a.pos
+}
 
 // Vel returns the agent's current 3D velocity.
-func (a *NavAgent) Vel() math3d.Vec3 { return a.vel }
+func (a *NavAgent) Vel() math3d.Vec3 {
+	if a == nil {
+		return math3d.Vec3{}
+	}
+	return a.vel
+}
 
 // State returns the agent's current navigation state.
-func (a *NavAgent) State() NavAgentState { return a.state }
+func (a *NavAgent) State() NavAgentState {
+	if a == nil {
+		return NavAgentIdle
+	}
+	return a.state
+}
 
 // Target returns the agent's current target position (zero when idle).
-func (a *NavAgent) Target() math3d.Vec3 { return a.target }
+func (a *NavAgent) Target() math3d.Vec3 {
+	if a == nil {
+		return math3d.Vec3{}
+	}
+	return a.target
+}
 
 // HasTarget reports whether the agent currently has a target.
-func (a *NavAgent) HasTarget() bool { return a.hasTarget }
+func (a *NavAgent) HasTarget() bool { return a != nil && a.hasTarget }
 
 // ReplanCount returns the total number of full A* replans performed by this agent.
-func (a *NavAgent) ReplanCount() int { return a.replanCount }
+func (a *NavAgent) ReplanCount() int {
+	if a == nil {
+		return 0
+	}
+	return a.replanCount
+}
 
 // LocalRepairCount returns the number of cheap local corridor repairs performed without a full A* replan.
-func (a *NavAgent) LocalRepairCount() int { return a.localRepairs }
+func (a *NavAgent) LocalRepairCount() int {
+	if a == nil {
+		return 0
+	}
+	return a.localRepairs
+}
 
 // NeedsReplan reports whether the agent is waiting for a full A* replan.
-func (a *NavAgent) NeedsReplan() bool { return a.needsReplan }
+func (a *NavAgent) NeedsReplan() bool { return a != nil && a.needsReplan }
 
 // TraversingLink returns the active link event while the agent is traversing an off-mesh or flagged link.
 func (a *NavAgent) TraversingLink() (NavLinkEvent, bool) {
-	if !a.traversingLink {
+	if a == nil || !a.traversingLink {
 		return NavLinkEvent{}, false
 	}
 	return a.activeLink, true
@@ -258,7 +301,7 @@ func (a *NavAgent) TraversingLink() (NavLinkEvent, bool) {
 // Corridor returns a copy of the agent's active polygon index corridor.
 // On a TiledNavMesh, each entry is the tile-local polygon index; use CorridorRefs for full salted NavPolyRefs.
 func (a *NavAgent) Corridor() []int {
-	if len(a.corridor) == 0 {
+	if a == nil || len(a.corridor) == 0 {
 		return nil
 	}
 	out := make([]int, len(a.corridor))
@@ -271,7 +314,7 @@ func (a *NavAgent) Corridor() []int {
 // CorridorRefs returns a copy of the agent's active polygon reference corridor.
 // On a plain NavMesh, each reference has Tile (0,0), Salt 1, and Poly set to the polygon index.
 func (a *NavAgent) CorridorRefs() []NavPolyRef {
-	if len(a.corridor) == 0 {
+	if a == nil || len(a.corridor) == 0 {
 		return nil
 	}
 	out := make([]NavPolyRef, len(a.corridor))
@@ -289,7 +332,7 @@ func (a *NavAgent) Close() {
 
 // SetVelocity overrides the agent's current velocity. Non-finite values are ignored.
 func (a *NavAgent) SetVelocity(v math3d.Vec3) {
-	if !isFiniteVec3(v) {
+	if a == nil || !isFiniteVec3(v) {
 		return
 	}
 	a.vel = v
@@ -299,8 +342,11 @@ func (a *NavAgent) SetVelocity(v math3d.Vec3) {
 // When the agent has an active corridor and is not mid-link, it attempts cheap local corridor
 // repair immediately without running a full A* replan.
 func (a *NavAgent) SetPosition(pos math3d.Vec3) {
-	if !isFiniteVec3(pos) {
+	if a == nil || !isFiniteVec3(pos) {
 		return
+	}
+	if pos != a.pos {
+		a.failedRev = 0
 	}
 	a.pos = pos
 	if !a.hasTarget || a.traversingLink {
@@ -308,7 +354,9 @@ func (a *NavAgent) SetPosition(pos math3d.Vec3) {
 	}
 	if a.mesh != nil && a.mesh.isTiled() && a.corridorDirty {
 		a.validateTiledCorridor()
-		return
+		if a.state == NavAgentUnreachable {
+			return
+		}
 	}
 	if a.state == NavAgentArrived && a.pos.Dist(a.target) > a.cfg.StoppingDistance {
 		a.state = NavAgentMoving
@@ -323,6 +371,9 @@ func (a *NavAgent) SetPosition(pos math3d.Vec3) {
 // SetMesh attaches a new 3D NavMesh to the agent, releasing any previous watcher and invalidating
 // any existing corridor so the agent replans.
 func (a *NavAgent) SetMesh(mesh *NavMesh) {
+	if a == nil {
+		return
+	}
 	var m navAgentMesh
 	if mesh != nil {
 		m = mesh
@@ -333,6 +384,9 @@ func (a *NavAgent) SetMesh(mesh *NavMesh) {
 // SetTiledMesh attaches a new 3D TiledNavMesh to the agent, releasing any previous watcher and
 // invalidating any existing corridor so the agent replans.
 func (a *NavAgent) SetTiledMesh(mesh *TiledNavMesh) {
+	if a == nil {
+		return
+	}
 	var m navAgentMesh
 	if mesh != nil {
 		m = mesh
@@ -370,6 +424,9 @@ func (a *NavAgent) setNavMesh(mesh navAgentMesh) {
 
 // ClearTarget clears the agent's goal, resets its corridor, releases any tile watcher, stops velocity, and sets state to NavAgentIdle.
 func (a *NavAgent) ClearTarget() {
+	if a == nil {
+		return
+	}
 	a.unwatch()
 	a.hasTarget = false
 	a.target = math3d.Vec3{}
@@ -385,6 +442,24 @@ func (a *NavAgent) ClearTarget() {
 	a.detourTiles = a.detourTiles[:0]
 	a.failedRev = 0
 	a.state = NavAgentIdle
+}
+
+func (a *NavAgent) enterUnreachable() {
+	a.unwatch()
+	a.corridor = a.corridor[:0]
+	a.portals = a.portals[:0]
+	a.tailExtensions = 0
+	a.traversingLink = false
+	a.partialCorridor = false
+	a.allowPartialOnFail = false
+	a.needsReplan = false
+	a.vel = math3d.Vec3{}
+	a.state = NavAgentUnreachable
+	if a.mesh != nil {
+		a.failedRev = a.mesh.Revision()
+	} else {
+		a.failedRev = 0
+	}
 }
 
 func (a *NavAgent) navFilter() NavFilter {
@@ -415,26 +490,32 @@ func (a *NavAgent) unwatch() {
 
 func (a *NavAgent) ensureWatchFn() func(NavTileChange) {
 	if a.watchFn == nil {
-		a.watchFn = func(ch NavTileChange) {
+		a.watchFn = func(NavTileChange) {
 			a.watch = 0
 			a.corridorDirty = true
-			a.lastTileChange = ch
 		}
 	}
 	return a.watchFn
 }
 
 func (a *NavAgent) recordDetourTile(coord world3d.ChunkCoord) {
-	if slices.Contains(a.detourTiles, coord) {
-		return
+	var ver uint64
+	if a.mesh != nil {
+		ver = a.mesh.tileVersion(coord)
+	}
+	for i := range a.detourTiles {
+		if a.detourTiles[i].coord == coord {
+			a.detourTiles[i].version = ver
+			return
+		}
 	}
 	const maxDetourTiles = 8
 	if len(a.detourTiles) >= maxDetourTiles {
 		copy(a.detourTiles, a.detourTiles[1:])
-		a.detourTiles[len(a.detourTiles)-1] = coord
+		a.detourTiles[len(a.detourTiles)-1] = navDetourTile{coord: coord, version: ver}
 		return
 	}
-	a.detourTiles = append(a.detourTiles, coord)
+	a.detourTiles = append(a.detourTiles, navDetourTile{coord: coord, version: ver})
 }
 
 func (a *NavAgent) collectWatchTiles() []world3d.ChunkCoord {
@@ -442,7 +523,9 @@ func (a *NavAgent) collectWatchTiles() []world3d.ChunkCoord {
 	for _, ref := range a.corridor {
 		a.watchedTiles = append(a.watchedTiles, ref.Tile)
 	}
-	a.watchedTiles = append(a.watchedTiles, a.detourTiles...)
+	for _, dt := range a.detourTiles {
+		a.watchedTiles = append(a.watchedTiles, dt.coord)
+	}
 	if len(a.watchedTiles) <= 1 {
 		return a.watchedTiles
 	}
@@ -489,24 +572,17 @@ func (a *NavAgent) rewatchTiledCorridorIfNeeded() {
 // full A* replan. Agents managed by a NavAgentGroup defer full replans to NavAgentGroup.Step so
 // MaxReplansPerStep is strictly respected.
 func (a *NavAgent) SetTarget(target math3d.Vec3) {
-	if !isFiniteVec3(target) {
+	if a == nil || !isFiniteVec3(target) {
 		return
 	}
+	prevHasTarget := a.hasTarget
+	prevTarget := a.target
 	a.target = target
 	a.hasTarget = true
-	a.detourTiles = a.detourTiles[:0]
-	a.allowPartialOnFail = false
 
 	if a.mesh == nil || a.mesh.isEmpty() {
-		a.unwatch()
-		a.corridor = a.corridor[:0]
-		a.portals = a.portals[:0]
-		a.partialCorridor = false
-		a.needsReplan = false
-		a.state = NavAgentUnreachable
-		if a.mesh != nil {
-			a.failedRev = a.mesh.Revision()
-		}
+		a.detourTiles = a.detourTiles[:0]
+		a.enterUnreachable()
 		return
 	}
 
@@ -520,25 +596,40 @@ func (a *NavAgent) SetTarget(target math3d.Vec3) {
 
 	goalRef, ok := a.mesh.findPolyRef(target, a.navFilter())
 	if !ok {
-		a.unwatch()
-		a.corridor = a.corridor[:0]
-		a.portals = a.portals[:0]
-		a.tailExtensions = 0
-		a.traversingLink = false
-		a.partialCorridor = false
-		a.needsReplan = false
-		a.state = NavAgentUnreachable
-		a.failedRev = a.mesh.Revision()
+		a.detourTiles = a.detourTiles[:0]
+		a.enterUnreachable()
 		return
 	}
-	a.target.Y = a.mesh.heightAtRef(goalRef, target.X, target.Z, target.Y)
+	snapped := target
+	snapped.Y = a.mesh.heightAtRef(goalRef, target.X, target.Z, target.Y)
+	a.target = snapped
+
+	if a.mesh.isTiled() && prevHasTarget && prevTarget == snapped {
+		if a.partialCorridor {
+			return
+		}
+		if a.state == NavAgentUnreachable && a.failedRev == a.mesh.Revision() {
+			return
+		}
+		if a.needsReplan {
+			if a.group == nil && a.replanCooldown <= 0 {
+				a.replanNow()
+			}
+			return
+		}
+		if len(a.corridor) > 0 {
+			return
+		}
+	}
 
 	if len(a.corridor) > 0 && !a.needsReplan && !a.partialCorridor {
 		if a.repairCorridorEnd(goalRef) {
+			a.allowPartialOnFail = false
 			a.rewatchTiledCorridorIfNeeded()
 			if len(a.corridor) == 1 && a.pos.Dist(a.target) <= a.cfg.StoppingDistance {
 				a.state = NavAgentArrived
 				a.vel = math3d.Vec3{}
+				a.detourTiles = a.detourTiles[:0]
 			} else if a.state != NavAgentMoving {
 				a.state = NavAgentMoving
 			}
@@ -549,6 +640,8 @@ func (a *NavAgent) SetTarget(target math3d.Vec3) {
 		}
 	}
 
+	a.detourTiles = a.detourTiles[:0]
+	a.allowPartialOnFail = false
 	a.partialCorridor = false
 	a.needsReplan = true
 	if a.state == NavAgentIdle || a.state == NavAgentArrived || a.state == NavAgentUnreachable {
@@ -562,7 +655,7 @@ func (a *NavAgent) SetTarget(target math3d.Vec3) {
 // ForceReplan immediately executes a full A* replan from the agent's current position to its target,
 // ignoring ReplanInterval and group throttling, and reports whether a valid corridor was found.
 func (a *NavAgent) ForceReplan() bool {
-	if !a.hasTarget {
+	if a == nil || !a.hasTarget {
 		return false
 	}
 	return a.replanNow()
@@ -571,7 +664,7 @@ func (a *NavAgent) ForceReplan() bool {
 // NextCorner returns the next 3D funnel steering corner along the agent's remaining corridor.
 // Returns (zero, false) when the agent has no valid corridor.
 func (a *NavAgent) NextCorner() (math3d.Vec3, bool) {
-	if a.mesh == nil || !a.hasTarget || len(a.corridor) == 0 {
+	if a == nil || a.mesh == nil || !a.hasTarget || len(a.corridor) == 0 {
 		return math3d.Vec3{}, false
 	}
 	if a.traversingLink {
@@ -584,7 +677,7 @@ func (a *NavAgent) NextCorner() (math3d.Vec3, bool) {
 // Path returns the full 3D smoothed waypoint path (including slope/ramp transitions) from the
 // agent's current position to its target along its active corridor, or nil when no valid corridor exists.
 func (a *NavAgent) Path() []math3d.Vec3 {
-	if a.mesh == nil || !a.hasTarget || len(a.corridor) == 0 {
+	if a == nil || a.mesh == nil || !a.hasTarget || len(a.corridor) == 0 {
 		return nil
 	}
 	goal := a.effectiveTarget()
@@ -601,7 +694,7 @@ func (a *NavAgent) Path() []math3d.Vec3 {
 // repairs the corridor locally or replans if needed, steers toward the next funnel corner while
 // tracking surface elevation, traverses off-mesh/flagged links, and settles cleanly on arrival.
 func (a *NavAgent) Step(dt time.Duration) {
-	if dt <= 0 {
+	if a == nil || dt <= 0 {
 		return
 	}
 	a.tickPreStep(dt)
@@ -777,22 +870,10 @@ func (a *NavAgent) recoverToNearestValid(filter NavFilter) (NavPolyRef, math3d.V
 
 func (a *NavAgent) validateTiledCorridor() {
 	a.corridorDirty = false
-	ch := a.lastTileChange
 	a.watch = 0
 
 	if a.mesh == nil || a.mesh.isEmpty() {
-		a.corridor = a.corridor[:0]
-		a.portals = a.portals[:0]
-		a.tailExtensions = 0
-		a.traversingLink = false
-		a.partialCorridor = false
-		a.allowPartialOnFail = false
-		a.needsReplan = false
-		a.vel = math3d.Vec3{}
-		a.state = NavAgentUnreachable
-		if a.mesh != nil {
-			a.failedRev = a.mesh.Revision()
-		}
+		a.enterUnreachable()
 		return
 	}
 
@@ -820,8 +901,17 @@ func (a *NavAgent) validateTiledCorridor() {
 	}
 
 	if firstStale < 0 {
-		if idx := slices.Index(a.detourTiles, ch.Coord); idx >= 0 {
-			a.detourTiles = slices.Delete(a.detourTiles, idx, idx+1)
+		changed := false
+		kept := a.detourTiles[:0]
+		for _, dt := range a.detourTiles {
+			if a.mesh.tileVersion(dt.coord) != dt.version {
+				changed = true
+				continue
+			}
+			kept = append(kept, dt)
+		}
+		a.detourTiles = kept
+		if changed {
 			a.needsReplan = true
 			a.allowPartialOnFail = false
 		}
@@ -842,15 +932,7 @@ func (a *NavAgent) validateTiledCorridor() {
 			var clamped math3d.Vec3
 			newStart, clamped, ok = a.recoverToNearestValid(filter)
 			if !ok {
-				a.corridor = a.corridor[:0]
-				a.portals = a.portals[:0]
-				a.tailExtensions = 0
-				a.partialCorridor = false
-				a.allowPartialOnFail = false
-				a.needsReplan = false
-				a.vel = math3d.Vec3{}
-				a.state = NavAgentUnreachable
-				a.failedRev = a.mesh.Revision()
+				a.enterUnreachable()
 				return
 			}
 			a.pos = clamped
@@ -987,11 +1069,10 @@ func (a *NavAgent) replanNow() bool {
 		a.partialGoal = endPt
 		a.failedRev = a.mesh.Revision()
 		if len(a.corridor) == 1 && a.pos.Dist(a.partialGoal) <= a.cfg.StoppingDistance {
-			a.state = NavAgentUnreachable
-			a.vel = math3d.Vec3{}
-		} else {
-			a.state = NavAgentMoving
+			a.enterUnreachable()
+			return false
 		}
+		a.state = NavAgentMoving
 		a.rewatchTiledCorridor()
 		return true
 	}
@@ -1068,9 +1149,7 @@ func (a *NavAgent) stepMovementWith(dt time.Duration, override *[2]float64) {
 
 	if isGoal && a.pos.Dist(goal) <= a.cfg.StoppingDistance {
 		if a.partialCorridor {
-			a.state = NavAgentUnreachable
-			a.vel = math3d.Vec3{}
-			a.failedRev = a.mesh.Revision()
+			a.enterUnreachable()
 			return
 		}
 		if !a.needsReplan {
@@ -1114,9 +1193,7 @@ func (a *NavAgent) stepMovementWith(dt time.Duration, override *[2]float64) {
 		_, nowGoal, _ := nextAgentFunnelCorner(a.pos, goal, a.portals)
 		if nowGoal && a.pos.Dist(goal) <= a.cfg.StoppingDistance {
 			if a.partialCorridor {
-				a.state = NavAgentUnreachable
-				a.vel = math3d.Vec3{}
-				a.failedRev = a.mesh.Revision()
+				a.enterUnreachable()
 			} else if !a.needsReplan {
 				a.state = NavAgentArrived
 				a.vel = math3d.Vec3{}
@@ -1302,6 +1379,9 @@ func (a *NavAgent) stepLinkTraversal(dt time.Duration) {
 			return
 		}
 		a.traversingLink = false
+		if a.mesh == nil || !a.hasTarget {
+			return
+		}
 		if a.mesh.validRef(toRef) && !a.mesh.containsRef3D(toRef, a.pos) {
 			a.pos = ev.End
 		}

@@ -23,6 +23,7 @@ type navAgentMesh interface {
 	isEmpty() bool
 	isTiled() bool
 	Revision() uint64
+	tileVersion(coord NavTileCoord) uint64
 	hasTile(coord NavTileCoord) bool
 	validRef(ref NavPolyRef) bool
 	allowsRef(ref NavPolyRef, filter NavFilter) bool
@@ -51,6 +52,8 @@ func (m *NavMesh) isEmpty() bool {
 }
 
 func (m *NavMesh) isTiled() bool { return false }
+
+func (m *NavMesh) tileVersion(NavTileCoord) uint64 { return 0 }
 
 func (m *NavMesh) hasTile(NavTileCoord) bool { return true }
 
@@ -196,6 +199,8 @@ func (tm *TiledNavMesh) isEmpty() bool {
 }
 
 func (tm *TiledNavMesh) isTiled() bool { return true }
+
+func (tm *TiledNavMesh) tileVersion(coord NavTileCoord) uint64 { return tm.TileVersion(coord) }
 
 func (tm *TiledNavMesh) hasTile(coord NavTileCoord) bool { return tm.HasTile(coord) }
 

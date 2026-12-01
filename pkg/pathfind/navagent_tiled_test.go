@@ -590,6 +590,178 @@ func TestNavAgentTiledOffMeshLinkLifecycleAndSwitchMesh(t *testing.T) {
 	agent.Close() // idempotent
 }
 
+func TestNavAgentTiledEdgeCasesPerFrameSetTargetMultiTileAndNilSafety(t *testing.T) {
+	t.Run("per_frame_set_target_preserves_detour_and_multi_tile_reopen", func(t *testing.T) {
+		tm := pathfind.BuildTiledNavMesh([][]core.Point{
+			rectPoly(0, 0, 16, 32),
+			rectPoly(16, 4, 32, 12),
+			rectPoly(16, 20, 32, 28),
+			rectPoly(32, 0, 48, 32),
+		}, 16)
+
+		agent := pathfind.NewNavAgentTiled(tm, pt(4, 8), pathfind.NavAgentConfig{
+			MaxSpeed:         12,
+			MaxAcceleration:  60,
+			Radius:           0.4,
+			StoppingDistance: 0.3,
+		})
+		defer agent.Close()
+
+		goal := pt(44, 8)
+		agent.SetTarget(goal)
+		const dt = time.Second / 60
+		for range 15 {
+			agent.SetTarget(goal)
+			agent.Step(dt)
+		}
+
+		// Seal doorway in tile (1,0).
+		obsID, ok := tm.AddObstacle(pathfind.NavBoxObstacle(pt(18, 2), pt(30, 14)))
+		if !ok {
+			t.Fatal("AddObstacle failed")
+		}
+		agent.SetTarget(goal)
+		agent.Step(dt)
+
+		// Walk up into tile (0,1) while calling SetTarget every frame (must preserve detourTiles).
+		for range 90 {
+			agent.SetTarget(goal)
+			agent.Step(dt)
+			if agent.Pos().Y > 17 {
+				break
+			}
+		}
+		if agent.Pos().Y <= 17 {
+			t.Fatalf("expected agent in tile (0,1) on bypass, pos=%v", agent.Pos())
+		}
+		lenBeforeReopen := pathLen2D(agent.Path())
+
+		// Mutate already-passed tile (0,0) FIRST (consuming one-shot watch), then reopen door in (1,0) in same frame.
+		tm.RebuildTile(pathfind.NavTileCoord{X: 0, Y: 0})
+		if !tm.RemoveObstacle(obsID) {
+			t.Fatal("RemoveObstacle failed")
+		}
+		agent.SetTarget(goal)
+		agent.Step(dt)
+		lenAfterReopen := pathLen2D(agent.Path())
+		if lenAfterReopen >= lenBeforeReopen-2.0 {
+			t.Fatalf("expected path shortening after multi-tile same-frame reopen: after=%.2f before=%.2f", lenAfterReopen, lenBeforeReopen)
+		}
+		crossedDoor := false
+		for _, ref := range agent.CorridorRefs() {
+			if ref.Tile == (pathfind.NavTileCoord{X: 1, Y: 0}) {
+				crossedDoor = true
+				break
+			}
+		}
+		if !crossedDoor {
+			t.Fatalf("expected reopened corridor to cross door tile (1,0), got %v", agent.CorridorRefs())
+		}
+	})
+
+	t.Run("per_frame_set_target_at_unloaded_edge_and_clean_unreachable", func(t *testing.T) {
+		tm := pathfind.NewTiledNavMesh(pathfind.TiledNavMeshConfig{TileSize: 16})
+		tile0 := pathfind.BakeNavTile(pathfind.NavTileCoord{X: 0, Y: 0}, 16, pt(0, 0), []pathfind.NavPolygonInput{{Vertices: rectPoly(0, 0, 16, 16)}})
+		tile1 := pathfind.BakeNavTile(pathfind.NavTileCoord{X: 1, Y: 0}, 16, pt(0, 0), []pathfind.NavPolygonInput{{Vertices: rectPoly(16, 0, 32, 16)}})
+		tile2 := pathfind.BakeNavTile(pathfind.NavTileCoord{X: 2, Y: 0}, 16, pt(0, 0), []pathfind.NavPolygonInput{{Vertices: rectPoly(32, 0, 48, 16)}})
+		tm.SetTile(pathfind.NavTileCoord{X: 0, Y: 0}, tile0)
+		tm.SetTile(pathfind.NavTileCoord{X: 1, Y: 0}, tile1)
+		tm.SetTile(pathfind.NavTileCoord{X: 2, Y: 0}, tile2)
+
+		agent := pathfind.NewNavAgentTiled(tm, pt(4, 8), pathfind.NavAgentConfig{
+			MaxSpeed:         12,
+			MaxAcceleration:  60,
+			StoppingDistance: 0.3,
+		})
+		defer agent.Close()
+
+		goal := pt(44, 8)
+		agent.SetTarget(goal)
+		const dt = time.Second / 60
+		for range 10 {
+			agent.SetTarget(goal)
+			agent.Step(dt)
+		}
+		tm.RemoveTile(pathfind.NavTileCoord{X: 1, Y: 0})
+
+		for range 300 {
+			agent.SetTarget(goal)
+			agent.Step(dt)
+			if agent.State() == pathfind.NavAgentUnreachable {
+				break
+			}
+		}
+		if agent.State() != pathfind.NavAgentUnreachable {
+			t.Fatalf("expected unreachable at unloaded edge, got %v (pos=%v)", agent.State(), agent.Pos())
+		}
+		if math.Abs(float64(agent.Pos().X)-16.0) > 0.35 {
+			t.Fatalf("expected stop at tile edge x=16, pos=%v", agent.Pos())
+		}
+		if refs := agent.CorridorRefs(); len(refs) != 0 {
+			t.Fatalf("expected empty corridor when unreachable at edge, got %v", refs)
+		}
+		if p := agent.Path(); len(p) != 0 {
+			t.Fatalf("expected nil path when unreachable at edge, got %v", p)
+		}
+		replans := agent.ReplanCount()
+		for range 10 {
+			agent.SetTarget(goal)
+			agent.Step(dt)
+		}
+		if agent.ReplanCount() != replans {
+			t.Fatalf("per-frame SetTarget on unchanged mesh spammed replans: %d -> %d", replans, agent.ReplanCount())
+		}
+	})
+
+	t.Run("config_sanitization_set_position_dirty_and_nil_safety", func(t *testing.T) {
+		tm := pathfind.BuildTiledNavMesh([][]core.Point{rectPoly(0, 0, 48, 16)}, 16)
+		for _, r := range []float32{float32(math.NaN()), float32(math.Inf(1)), float32(math.Inf(-1)), -5, 0} {
+			a := pathfind.NewNavAgentTiled(tm, pt(4, 8), pathfind.NavAgentConfig{
+				RecoveryRadius: r,
+				MaxRepairDepth: -3,
+			})
+			cfg := a.Config()
+			if cfg.RecoveryRadius <= 0 || math.IsNaN(float64(cfg.RecoveryRadius)) || math.IsInf(float64(cfg.RecoveryRadius), 0) {
+				t.Fatalf("RecoveryRadius(%v) sanitized to %v", r, cfg.RecoveryRadius)
+			}
+			if cfg.MaxRepairDepth != 2 {
+				t.Fatalf("MaxRepairDepth(-3) sanitized to %d, want 2", cfg.MaxRepairDepth)
+			}
+			a.Close()
+		}
+
+		// SetPosition while a tile ahead is dirty must still sync corridor[0] to the new position.
+		a := pathfind.NewNavAgentTiled(tm, pt(4, 8), pathfind.NavAgentConfig{MaxSpeed: 10})
+		defer a.Close()
+		a.SetTarget(pt(44, 8))
+		tm.RebuildTile(pathfind.NavTileCoord{X: 2, Y: 0})
+		a.SetPosition(pt(20, 8))
+		refs := a.CorridorRefs()
+		if len(refs) == 0 || refs[0].Tile != (pathfind.NavTileCoord{X: 1, Y: 0}) {
+			t.Fatalf("SetPosition while dirty did not sync start tile to (1,0): refs=%v", refs)
+		}
+
+		// SetMesh(nil) / SetTiledMesh(nil) and nil receiver safety.
+		a.SetTiledMesh(nil)
+		if a.State() != pathfind.NavAgentUnreachable {
+			t.Fatalf("SetTiledMesh(nil) state = %v, want unreachable", a.State())
+		}
+		a.SetMesh(nil)
+		var nilAgent *pathfind.NavAgent
+		nilAgent.SetMesh(nil)
+		nilAgent.SetTiledMesh(nil)
+		nilAgent.SetTarget(pt(1, 1))
+		nilAgent.SetPosition(pt(1, 1))
+		nilAgent.SetVelocity(pt(1, 1))
+		nilAgent.Step(time.Second / 60)
+		nilAgent.ClearTarget()
+		nilAgent.Close()
+		if nilAgent.CorridorRefs() != nil || nilAgent.Corridor() != nil || nilAgent.ForceReplan() || nilAgent.Path() != nil {
+			t.Fatal("nil NavAgent returned non-zero values")
+		}
+	})
+}
+
 func BenchmarkNavAgentTiledCorridorStep1000(b *testing.B) {
 	// 1000 active agents walking across a multi-tile 2D TiledNavMesh.
 	const numAgents = 1000

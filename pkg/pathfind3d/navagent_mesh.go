@@ -29,6 +29,7 @@ type navAgentMesh interface {
 	isEmpty() bool
 	isTiled() bool
 	Revision() uint64
+	tileVersion(coord world3d.ChunkCoord) uint64
 	hasTile(coord world3d.ChunkCoord) bool
 	validRef(ref NavPolyRef) bool
 	allowsRef(ref NavPolyRef, filter NavFilter) bool
@@ -60,6 +61,8 @@ func (nm *NavMesh) isEmpty() bool {
 }
 
 func (nm *NavMesh) isTiled() bool { return false }
+
+func (nm *NavMesh) tileVersion(world3d.ChunkCoord) uint64 { return 0 }
 
 func (nm *NavMesh) hasTile(world3d.ChunkCoord) bool { return true }
 
@@ -252,6 +255,8 @@ func (tm *TiledNavMesh) isEmpty() bool {
 }
 
 func (tm *TiledNavMesh) isTiled() bool { return true }
+
+func (tm *TiledNavMesh) tileVersion(coord world3d.ChunkCoord) uint64 { return tm.TileVersion(coord) }
 
 func (tm *TiledNavMesh) hasTile(coord world3d.ChunkCoord) bool { return tm.HasTile(coord) }
 

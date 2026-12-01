@@ -603,6 +603,180 @@ func TestNavAgent3DTiledStreamerRampAndSwitchMesh(t *testing.T) {
 	agent.Close()
 }
 
+func TestNavAgent3DTiledEdgeCasesPerFrameSetTargetMultiTileAndNilSafety(t *testing.T) {
+	t.Run("per_frame_set_target_preserves_detour_and_multi_tile_reopen", func(t *testing.T) {
+		tm := pathfind3d.BuildTiledNavMesh([][]math3d.Vec3{
+			quadXZ(0, 0, 16, 32, 0),
+			quadXZ(16, 4, 32, 12, 0),
+			quadXZ(16, 20, 32, 28, 0),
+			quadXZ(32, 0, 48, 32, 0),
+		}, math3d.DegToRad(45), 16)
+
+		agent := pathfind3d.NewNavAgentTiled(tm, math3d.Vec3{X: 4, Y: 0, Z: 8}, pathfind3d.NavAgentConfig{
+			MaxSpeed:         10,
+			MaxAcceleration:  50,
+			Radius:           0.4,
+			StoppingDistance: 0.3,
+		})
+		defer agent.Close()
+
+		goal := math3d.Vec3{X: 44, Y: 0, Z: 8}
+		agent.SetTarget(goal)
+		const dt = time.Second / 60
+		for range 15 {
+			agent.SetTarget(goal)
+			agent.Step(dt)
+		}
+
+		obsID, ok := tm.AddObstacle(pathfind3d.NavBoxObstacle(
+			math3d.Vec3{X: 18, Y: -1, Z: 2},
+			math3d.Vec3{X: 30, Y: 3, Z: 14},
+		))
+		if !ok {
+			t.Fatal("AddObstacle failed")
+		}
+		agent.SetTarget(goal)
+		agent.Step(dt)
+
+		for range 120 {
+			agent.SetTarget(goal)
+			agent.Step(dt)
+			if agent.Pos().Z > 17 {
+				break
+			}
+		}
+		if agent.Pos().Z <= 17 {
+			t.Fatalf("expected 3D agent in tile (0,1) on bypass, pos=%v", agent.Pos())
+		}
+		lenBeforeReopen := pathLen3D(agent.Path())
+
+		// Mutate already-passed tile (0,0) FIRST (consuming one-shot watch), then reopen door in (1,0) in same frame.
+		tm.RebuildTile(world3d.ChunkCoord{X: 0, Z: 0})
+		if !tm.RemoveObstacle(obsID) {
+			t.Fatal("RemoveObstacle failed")
+		}
+		agent.SetTarget(goal)
+		agent.Step(dt)
+		lenAfterReopen := pathLen3D(agent.Path())
+		if lenAfterReopen >= lenBeforeReopen-2.0 {
+			t.Fatalf("expected 3D path shortening after multi-tile same-frame reopen: after=%.2f before=%.2f", lenAfterReopen, lenBeforeReopen)
+		}
+		crossedDoor := false
+		for _, ref := range agent.CorridorRefs() {
+			if ref.Tile == (world3d.ChunkCoord{X: 1, Z: 0}) {
+				crossedDoor = true
+				break
+			}
+		}
+		if !crossedDoor {
+			t.Fatalf("expected reopened 3D corridor to cross door tile (1,0), got %v", agent.CorridorRefs())
+		}
+	})
+
+	t.Run("per_frame_set_target_at_unloaded_edge_and_clean_unreachable", func(t *testing.T) {
+		tm := pathfind3d.NewTiledNavMesh(pathfind3d.TiledNavMeshConfig{TileSize: 16})
+		c0 := world3d.ChunkCoord{X: 0, Z: 0}
+		c1 := world3d.ChunkCoord{X: 1, Z: 0}
+		c2 := world3d.ChunkCoord{X: 2, Z: 0}
+		tile0 := pathfind3d.BakeNavTile(c0, 16, math3d.Vec3{}, []pathfind3d.NavPolygonInput{{Vertices: quadXZ(0, 0, 16, 16, 0)}}, math3d.DegToRad(45))
+		tile1 := pathfind3d.BakeNavTile(c1, 16, math3d.Vec3{}, []pathfind3d.NavPolygonInput{{Vertices: quadXZ(16, 0, 32, 16, 0)}}, math3d.DegToRad(45))
+		tile2 := pathfind3d.BakeNavTile(c2, 16, math3d.Vec3{}, []pathfind3d.NavPolygonInput{{Vertices: quadXZ(32, 0, 48, 16, 0)}}, math3d.DegToRad(45))
+		tm.SetTile(c0, tile0)
+		tm.SetTile(c1, tile1)
+		tm.SetTile(c2, tile2)
+
+		agent := pathfind3d.NewNavAgentTiled(tm, math3d.Vec3{X: 4, Y: 0, Z: 8}, pathfind3d.NavAgentConfig{
+			MaxSpeed:         10,
+			MaxAcceleration:  50,
+			StoppingDistance: 0.3,
+		})
+		defer agent.Close()
+
+		goal := math3d.Vec3{X: 44, Y: 0, Z: 8}
+		agent.SetTarget(goal)
+		const dt = time.Second / 60
+		for range 10 {
+			agent.SetTarget(goal)
+			agent.Step(dt)
+		}
+		tm.RemoveTile(c1)
+
+		for range 300 {
+			agent.SetTarget(goal)
+			agent.Step(dt)
+			if agent.State() == pathfind3d.NavAgentUnreachable {
+				break
+			}
+		}
+		if agent.State() != pathfind3d.NavAgentUnreachable {
+			t.Fatalf("expected unreachable at unloaded edge, got %v (pos=%v)", agent.State(), agent.Pos())
+		}
+		if math.Abs(float64(agent.Pos().X)-16.0) > 0.35 {
+			t.Fatalf("expected stop at tile edge x=16, pos=%v", agent.Pos())
+		}
+		if refs := agent.CorridorRefs(); len(refs) != 0 {
+			t.Fatalf("expected empty corridor when unreachable at edge, got %v", refs)
+		}
+		if p := agent.Path(); len(p) != 0 {
+			t.Fatalf("expected nil path when unreachable at edge, got %v", p)
+		}
+		replans := agent.ReplanCount()
+		for range 10 {
+			agent.SetTarget(goal)
+			agent.Step(dt)
+		}
+		if agent.ReplanCount() != replans {
+			t.Fatalf("per-frame SetTarget on unchanged 3D mesh spammed replans: %d -> %d", replans, agent.ReplanCount())
+		}
+	})
+
+	t.Run("config_sanitization_set_position_dirty_and_nil_safety", func(t *testing.T) {
+		tm := pathfind3d.BuildTiledNavMesh([][]math3d.Vec3{quadXZ(0, 0, 48, 16, 0)}, math3d.DegToRad(45), 16)
+		for _, r := range []float32{float32(math.NaN()), float32(math.Inf(1)), float32(math.Inf(-1)), -5, 0} {
+			a := pathfind3d.NewNavAgentTiled(tm, math3d.Vec3{X: 4, Y: 0, Z: 8}, pathfind3d.NavAgentConfig{
+				RecoveryRadius: r,
+				MaxRepairDepth: -3,
+			})
+			cfg := a.Config()
+			if cfg.RecoveryRadius <= 0 || math.IsNaN(float64(cfg.RecoveryRadius)) || math.IsInf(float64(cfg.RecoveryRadius), 0) {
+				t.Fatalf("3D RecoveryRadius(%v) sanitized to %v", r, cfg.RecoveryRadius)
+			}
+			if cfg.MaxRepairDepth != 2 {
+				t.Fatalf("3D MaxRepairDepth(-3) sanitized to %d, want 2", cfg.MaxRepairDepth)
+			}
+			a.Close()
+		}
+
+		a := pathfind3d.NewNavAgentTiled(tm, math3d.Vec3{X: 4, Y: 0, Z: 8}, pathfind3d.NavAgentConfig{MaxSpeed: 10})
+		defer a.Close()
+		a.SetTarget(math3d.Vec3{X: 44, Y: 0, Z: 8})
+		tm.RebuildTile(world3d.ChunkCoord{X: 2, Z: 0})
+		a.SetPosition(math3d.Vec3{X: 20, Y: 0, Z: 8})
+		refs := a.CorridorRefs()
+		if len(refs) == 0 || refs[0].Tile != (world3d.ChunkCoord{X: 1, Z: 0}) {
+			t.Fatalf("3D SetPosition while dirty did not sync start tile to (1,0): refs=%v", refs)
+		}
+
+		a.SetTiledMesh(nil)
+		if a.State() != pathfind3d.NavAgentUnreachable {
+			t.Fatalf("3D SetTiledMesh(nil) state = %v, want unreachable", a.State())
+		}
+		a.SetMesh(nil)
+		var nilAgent *pathfind3d.NavAgent
+		nilAgent.SetMesh(nil)
+		nilAgent.SetTiledMesh(nil)
+		nilAgent.SetTarget(math3d.Vec3{X: 1, Z: 1})
+		nilAgent.SetPosition(math3d.Vec3{X: 1, Z: 1})
+		nilAgent.SetVelocity(math3d.Vec3{X: 1, Z: 1})
+		nilAgent.Step(time.Second / 60)
+		nilAgent.ClearTarget()
+		nilAgent.Close()
+		if nilAgent.CorridorRefs() != nil || nilAgent.Corridor() != nil || nilAgent.ForceReplan() || nilAgent.Path() != nil {
+			t.Fatal("nil 3D NavAgent returned non-zero values")
+		}
+	})
+}
+
 func BenchmarkNavAgent3DTiledCorridorStep1000(b *testing.B) {
 	const numAgents = 1000
 	tm := pathfind3d.BuildTiledNavMesh([][]math3d.Vec3{
