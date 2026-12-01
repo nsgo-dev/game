@@ -488,6 +488,8 @@ func (k *OnScreenKeyboard) refreshPreview() {
 		shown := raw
 		if k.target.isSecret() {
 			shown = strings.Repeat("•", utf8.RuneCountInString(raw))
+		} else {
+			shown = strings.ReplaceAll(shown, "\n", " ↵ ")
 		}
 		k.previewLabel.Text = shown + "|"
 		k.previewLabel.Color = core.RGB(0xf8fafc)
@@ -626,6 +628,14 @@ func (k *OnScreenKeyboard) OnKeyDown(ev core.KeyEvent) bool {
 		return true
 	case "backspace":
 		return k.HandleOSKAction(OSKActionBackspace)
+	case "up", "arrowup":
+		return k.HandleAction(NavUp)
+	case "down", "arrowdown":
+		return k.HandleAction(NavDown)
+	case "left", "arrowleft":
+		return k.HandleAction(NavLeft)
+	case "right", "arrowright":
+		return k.HandleAction(NavRight)
 	default:
 		return k.Root.OnKeyDown(ev)
 	}

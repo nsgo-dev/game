@@ -19,6 +19,7 @@ type nativeInputBridge struct {
 	root        *Root
 	cx          *core.Scope
 	active      *core.Signal[textInputWidget]
+	secret      *core.Signal[bool]
 	value       *core.Signal[string]
 	bounds      *core.Signal[core.Bounds]
 	placeholder *core.Signal[string]
@@ -42,6 +43,7 @@ func (r *Root) AttachInput(cx *core.Scope) core.Node {
 			root:        r,
 			cx:          cx,
 			active:      core.NewSignalFunc(cx, textInputWidget(nil), func(a, b textInputWidget) bool { return a == b }),
+			secret:      core.NewSignal(cx, false),
 			value:       core.NewSignal(cx, ""),
 			bounds:      core.NewSignal(cx, core.Bounds{}),
 			placeholder: core.NewSignal(cx, ""),
@@ -77,6 +79,7 @@ func (r *Root) AttachInput(cx *core.Scope) core.Node {
 				if field == nil {
 					return nil
 				}
+				masked := b.secret.Get()
 				field.attachRoot(r)
 				tid := field.testID()
 				if tid == "" {
@@ -109,7 +112,7 @@ func (r *Root) AttachInput(cx *core.Scope) core.Node {
 					Ref:             b.ref,
 					Value:           b.value.Get,
 					PlaceholderFunc: b.placeholder.Get,
-					Masked:          field.isSecret(),
+					Masked:          masked,
 					ReadonlyFunc:    b.readonly.Get,
 					KeyboardTypeFunc: func() core.KeyboardType {
 						return b.keyboard.Get()
@@ -149,6 +152,7 @@ func (r *Root) AttachInput(cx *core.Scope) core.Node {
 						st.selStart = utf16OffsetToRune(cur, rng.Start)
 						st.selEnd = utf16OffsetToRune(cur, rng.End)
 						st.selInit = true
+						st.selDirty = false
 					},
 					OnPaste: func(ev core.PasteEvent) {
 						if ev.Text != "" {
@@ -167,6 +171,13 @@ func (r *Root) AttachInput(cx *core.Scope) core.Node {
 					},
 					OnSubmit: func(_ string) {
 						field.fireSubmit(field.textValue())
+					},
+					OnFocus: func() {
+						st := field.textFieldState()
+						if st.selDirty && !st.composition.Composing {
+							b.syncNativeSelection(field)
+							st.selDirty = false
+						}
 					},
 					OnBlur: func() {
 						st := field.textFieldState()
@@ -188,16 +199,32 @@ func (b *nativeInputBridge) syncNativeSelection(field textInputWidget) {
 	b.ref.SetSelection(runeOffsetToUTF16(cur, a), runeOffsetToUTF16(cur, c))
 }
 
+func (r *Root) hasFocusedTextInput() bool {
+	if r == nil || !r.hasFocus || r.focused == nil {
+		return false
+	}
+	tf, ok := r.focused.(textInputWidget)
+	return ok && !tf.isDisabled()
+}
+
+func (r *Root) activeNativeTextInput() textInputWidget {
+	if r == nil || !r.hasFocus || r.focused == nil || r.oskOpen() || r.shouldOpenOnScreenKeyboard() {
+		return nil
+	}
+	tf, ok := r.focused.(textInputWidget)
+	if !ok || tf.isDisabled() {
+		return nil
+	}
+	return tf
+}
+
 func (r *Root) syncInputBridge() {
 	if r == nil {
 		return
 	}
-	var active textInputWidget
-	if r.hasFocus && r.focused != nil && !r.oskOpen() {
-		if tf, ok := r.focused.(textInputWidget); ok && !tf.isDisabled() {
-			active = tf
-			tf.attachRoot(r)
-		}
+	active := r.activeNativeTextInput()
+	if active != nil {
+		active.attachRoot(r)
 	}
 
 	b := r.inputBridge
@@ -211,18 +238,22 @@ func (r *Root) syncInputBridge() {
 		if active == nil {
 			if prev != nil {
 				b.active.Set(nil)
+				b.secret.Set(false)
 				b.bounds.Set(core.Bounds{})
 			}
 			return
 		}
 		b.active.Set(active)
+		b.secret.Set(active.isSecret())
 		b.value.Set(active.textValue())
 		b.placeholder.Set(active.placeholderText())
 		b.readonly.Set(active.isReadonly())
 		b.keyboard.Set(active.keyboardKind().nativeKeyboardType())
 		b.bounds.Set(r.FieldWindowBounds(active))
-		if prev == active && b.ref != nil {
+		st := active.textFieldState()
+		if prev == active && b.ref != nil && st.selDirty && !st.composition.Composing {
 			b.syncNativeSelection(active)
+			st.selDirty = false
 		}
 	}
 	if b.cx != nil {
@@ -277,13 +308,7 @@ func (r *Root) KeyboardOffset() core.Points {
 	if r == nil {
 		return 0
 	}
-	var active textInputWidget
-	if r.hasFocus && r.focused != nil && !r.oskOpen() {
-		if tf, ok := r.focused.(textInputWidget); ok && !tf.isDisabled() {
-			active = tf
-		}
-	}
-	return core.Points(r.computeKeyboardOffset(active))
+	return core.Points(r.computeKeyboardOffset(r.activeNativeTextInput()))
 }
 
 // IMEBounds returns the window-space bounds of the currently focused text field (after viewport
@@ -306,13 +331,7 @@ func (r *Root) FieldWindowBounds(w Widget) core.Bounds {
 		return core.Bounds{}
 	}
 	raw := r.widgetUnshiftedWindowBounds(w)
-	var active textInputWidget
-	if r.hasFocus && r.focused != nil && !r.oskOpen() {
-		if tf, ok := r.focused.(textInputWidget); ok && !tf.isDisabled() {
-			active = tf
-		}
-	}
-	shift := r.computeKeyboardOffset(active)
+	shift := r.computeKeyboardOffset(r.activeNativeTextInput())
 	raw.Origin.Y -= core.Points(shift)
 	return raw
 }
@@ -355,9 +374,9 @@ func (r *Root) computeKeyboardOffset(active textInputWidget) float32 {
 	if kbH <= 0 {
 		return 0
 	}
-	winH := float32(r.bounds.Size.Height)
+	winH := float32(core.Untracked(r.inputBridge.cx, r.inputBridge.cx.Env().Window).Height)
 	if winH <= 0 {
-		winH = float32(core.Untracked(r.inputBridge.cx, r.inputBridge.cx.Env().Window).Height)
+		winH = float32(r.bounds.Origin.Y + r.bounds.Size.Height)
 	}
 	if winH <= 0 {
 		return 0

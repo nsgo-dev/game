@@ -43,6 +43,9 @@ type textFieldState struct {
 	selStart    int
 	selEnd      int
 	selInit     bool
+	selDirty    bool
+	scrollX     float32
+	scrollY     float32
 	composition core.Composition
 	undoStack   []textEditSnapshot
 	redoStack   []textEditSnapshot
@@ -499,6 +502,7 @@ func setTextProgrammatic(w textInputWidget, s string) {
 	st.selStart = n
 	st.selEnd = n
 	st.selInit = true
+	st.selDirty = true
 	w.syncToBridge()
 }
 
@@ -508,9 +512,26 @@ func setSelectionRange(w textInputWidget, start, end int) {
 	st.selStart = clampInt(start, 0, n)
 	st.selEnd = clampInt(end, 0, n)
 	st.selInit = true
-	if r := w.attachedRoot(); r != nil && r.inputBridge != nil && r.focused == w {
+	st.selDirty = true
+	if r := w.attachedRoot(); r != nil && r.inputBridge != nil && r.focused == w && !st.composition.Composing {
 		r.inputBridge.syncNativeSelection(w)
+		st.selDirty = false
 	}
+}
+
+func editCaretPosition(oldText, newText string) int {
+	oldR := []rune(oldText)
+	newR := []rune(newText)
+	prefix := 0
+	for prefix < len(oldR) && prefix < len(newR) && oldR[prefix] == newR[prefix] {
+		prefix++
+	}
+	suffix := 0
+	for suffix < len(oldR)-prefix && suffix < len(newR)-prefix &&
+		oldR[len(oldR)-1-suffix] == newR[len(newR)-1-suffix] {
+		suffix++
+	}
+	return len(newR) - suffix
 }
 
 func applyUserEdit(w textInputWidget, newText string, newCaret int) bool {
@@ -532,6 +553,7 @@ func applyUserEdit(w textInputWidget, newText string, newCaret int) bool {
 	st.selStart = caret
 	st.selEnd = caret
 	st.selInit = true
+	st.selDirty = true
 	w.syncToBridge()
 	w.fireChange(filtered)
 	return true
@@ -539,6 +561,7 @@ func applyUserEdit(w textInputWidget, newText string, newCaret int) bool {
 
 func applyNativeChange(w textInputWidget, raw string) {
 	if w.isDisabled() || w.isReadonly() {
+		w.textFieldState().selDirty = true
 		w.syncToBridge()
 		return
 	}
@@ -546,7 +569,8 @@ func applyNativeChange(w textInputWidget, raw string) {
 	old := w.textValue()
 	if filtered == old {
 		if filtered != raw {
-			// Native input had rejected characters; push back the controlled value.
+			// Native input had rejected characters; push back the controlled value and clamped caret.
+			w.textFieldState().selDirty = true
 			w.syncToBridge()
 		}
 		return
@@ -554,11 +578,13 @@ func applyNativeChange(w textInputWidget, raw string) {
 	st := w.textFieldState()
 	st.pushUndo(old)
 	w.setTextValue(filtered)
-	n := utf8.RuneCountInString(filtered)
-	// Place caret at end of new text unless native OnSelectionChange overrides it right after.
-	st.selStart = n
-	st.selEnd = n
+	caret := editCaretPosition(old, filtered)
+	st.selStart = caret
+	st.selEnd = caret
 	st.selInit = true
+	// Only push selection back to the native input when filtering/truncation altered the raw string;
+	// otherwise let the native input keep its exact caret and report via OnSelectionChange.
+	st.selDirty = filtered != raw
 	w.syncToBridge()
 	w.fireChange(filtered)
 }
@@ -647,6 +673,7 @@ func undoTextWidget(w textInputWidget) bool {
 	st.selStart = prev.selStart
 	st.selEnd = prev.selEnd
 	st.selInit = true
+	st.selDirty = true
 	w.syncToBridge()
 	w.fireChange(prev.text)
 	return true
@@ -669,6 +696,7 @@ func redoTextWidget(w textInputWidget) bool {
 	st.selStart = next.selStart
 	st.selEnd = next.selEnd
 	st.selInit = true
+	st.selDirty = true
 	w.syncToBridge()
 	w.fireChange(next.text)
 	return true
@@ -738,8 +766,14 @@ func handleTextWidgetKeyDown(w textInputWidget, ev core.KeyEvent, cx *core.Scope
 			setSelectionRange(w, 0, utf8.RuneCountInString(w.textValue()))
 			return true
 		case "c":
+			if w.isSecret() {
+				return true
+			}
 			return copyTextWidget(w, cx)
 		case "x":
+			if w.isSecret() {
+				return true
+			}
 			return cutTextWidget(w, cx)
 		case "v":
 			return pasteFromClipboard(w, cx)
@@ -857,7 +891,11 @@ func displayRunesForWidget(w textInputWidget) (display string, compStart, compEn
 	runes := []rune(raw)
 	lo = clampInt(lo, 0, len(runes))
 	hi = clampInt(hi, 0, len(runes))
-	compRunes := []rune(comp.Text)
+	compText := comp.Text
+	if w.isSecret() {
+		compText = strings.Repeat("•", utf8.RuneCountInString(compText))
+	}
+	compRunes := []rune(compText)
 	out := make([]rune, 0, len(runes)-(hi-lo)+len(compRunes))
 	out = append(out, runes[:lo]...)
 	out = append(out, compRunes...)
@@ -975,9 +1013,11 @@ func drawTextInputWidget(
 	selLo, selHi := st.orderedSelection(w.textValue())
 
 	if !w.isMultiline() {
-		drawSingleLineText(d, display, compStart, compEnd, selLo, selHi, state.Focused && !state.Disabled, !w.isReadonly(), innerX, innerY, innerW, innerH, rect, font, textCol, textDrawer, theme)
+		st.scrollX = drawSingleLineText(d, display, compStart, compEnd, selLo, selHi, state.Focused && !state.Disabled, !w.isReadonly(), innerX, innerY, innerW, innerH, rect, font, textCol, textDrawer, theme)
+		st.scrollY = 0
 	} else {
-		drawMultiLineText(d, display, compStart, compEnd, selLo, selHi, state.Focused && !state.Disabled, !w.isReadonly(), innerX, innerY, innerW, innerH, rect, font, textCol, textDrawer, theme)
+		st.scrollX = 0
+		st.scrollY = drawMultiLineText(d, display, compStart, compEnd, selLo, selHi, state.Focused && !state.Disabled, !w.isReadonly(), innerX, innerY, innerW, innerH, rect, font, textCol, textDrawer, theme)
 	}
 
 	d.Restore()
@@ -995,7 +1035,7 @@ func drawSingleLineText(
 	textCol core.Color,
 	textDrawer TextDrawer,
 	theme *Theme,
-) {
+) float32 {
 	runes := []rune(display)
 	caretIdx := selHi
 	if compEnd >= 0 {
@@ -1058,6 +1098,7 @@ func drawSingleLineText(
 	if focused && editable && (compStart >= 0 || selLo == selHi) {
 		d.SetFillColor(theme.Accent).FillRect(textX+caretXRel, caretY, 1.5, caretH)
 	}
+	return scrollX
 }
 
 type textLineSpan struct {
@@ -1099,7 +1140,7 @@ func drawMultiLineText(
 	textCol core.Color,
 	textDrawer TextDrawer,
 	theme *Theme,
-) {
+) float32 {
 	lines := splitDisplayLines(display)
 	lineH := max(float32(font.Size)*1.35, 16)
 	caretIdx := selHi
@@ -1173,14 +1214,16 @@ func drawMultiLineText(
 			d.SetFillColor(theme.Accent).FillRect(innerX+cx, ly+1, 1.5, max(lineH-2, 10))
 		}
 	}
+	return scrollY
 }
 
 func placeCaretInTextWidget(w textInputWidget, rect core.Bounds, fontOverride core.Font, pad core.Edges, p core.Point, theme *Theme) {
 	th := resolveTheme(theme)
 	font := resolveFont(fontOverride, th.Font, th.TextScale)
 	padL, _, padT, _ := resolveTextFieldPadding(pad, &th)
-	relX := float32(p.X) - float32(rect.Origin.X) - padL
-	relY := float32(p.Y) - float32(rect.Origin.Y) - padT
+	st := w.textFieldState()
+	relX := float32(p.X) - float32(rect.Origin.X) - padL + st.scrollX
+	relY := float32(p.Y) - float32(rect.Origin.Y) - padT + st.scrollY
 
 	display := w.textValue()
 	if w.isSecret() {

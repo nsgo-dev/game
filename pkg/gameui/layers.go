@@ -459,6 +459,9 @@ func (l *Layers) pushLayer(layer *Layer) *Layer {
 		if prev != nil {
 			layer.restoreTarget = prev
 			if !prev.closing && prev.root != nil {
+				if prev.root.oskOpen() {
+					prev.root.OnScreenKeyboard.Close(false)
+				}
 				layer.savedFocus = prev.root.Focused()
 				prev.root.ClearFocus()
 			}
@@ -532,6 +535,9 @@ func (l *Layers) closeLayer(target *Layer) bool {
 		return false
 	}
 	target.opening = false
+	if target.root != nil {
+		target.root.DismissKeyboard()
+	}
 	if target.opts.CloseClip != nil {
 		target.closing = true
 		target.root.clearPointerState()
@@ -553,7 +559,10 @@ func (l *Layers) finishRemove(target *Layer) {
 	target.closing = false
 	target.opening = false
 	target.closed = true
-	target.root.clearPointerState()
+	if target.root != nil {
+		target.root.DismissKeyboard()
+		target.root.clearPointerState()
+	}
 
 	// If another modal layer above target was going to restore focus to target,
 	// hand off target's saved restore state so focus still lands on the right layer
@@ -918,6 +927,10 @@ func (l *Layers) handleBack() bool {
 	if target.closing {
 		return target.opts.Modal
 	}
+	if target.root != nil && target.root.oskOpen() {
+		target.root.OnScreenKeyboard.Close(false)
+		return true
+	}
 	if target.settings != nil {
 		if target.settings.CapturingAction() != "" {
 			target.settings.CancelCapture()
@@ -970,6 +983,18 @@ func (l *Layers) OnKeyDown(ev core.KeyEvent) bool {
 	if active.settings != nil {
 		handled := active.settings.OnKeyDown(ev)
 		return handled || active.opts.Modal
+	}
+
+	if active.root != nil && (active.root.oskOpen() || active.root.hasFocusedTextInput()) {
+		prev := active.root.Focused()
+		if active.root.OnKeyDown(ev) {
+			if active.nav != nil && active.nav.OnFocusChange != nil {
+				if next := active.root.Focused(); next != prev {
+					active.nav.OnFocusChange(prev, next)
+				}
+			}
+			return true
+		}
 	}
 
 	var handled bool
@@ -1073,6 +1098,9 @@ func (l *Layers) OnGamepadButton(btn gamepad.Button) bool {
 			return l.handleBack()
 		}
 		return active.settings.OnGamepadButton(btn) || active.opts.Modal
+	}
+	if active.root != nil && active.root.oskOpen() {
+		return active.root.HandleGamepadButton(btn) || active.opts.Modal
 	}
 	switch btn {
 	case gamepad.ButtonDPadUp:
@@ -1189,6 +1217,9 @@ func (l *Layers) StepGamepad(pads []gamepad.Pad) bool {
 	if startActive.settings != nil && startActive.settings.deviceTracker != nil && activeDevice != input.DeviceUnknown {
 		startActive.settings.deviceTracker.OnGamepad(activeDevice)
 	}
+	if startActive.root != nil && startActive.root.DeviceTracker != nil && activeDevice != input.DeviceUnknown {
+		startActive.root.DeviceTracker.OnGamepad(activeDevice)
+	}
 	if startActive.closing {
 		l.prevStickX = stickDir(stickX, l.prevStickX)
 		l.prevStickY = stickDir(stickY, l.prevStickY)
@@ -1239,6 +1270,14 @@ func (l *Layers) StepGamepad(pads []gamepad.Pad) bool {
 		gamepad.ButtonDPadRight,
 		gamepad.ButtonSouth,
 		gamepad.ButtonEast,
+	}
+	if startActive.root != nil && startActive.root.oskOpen() {
+		btnOrder = append(btnOrder,
+			gamepad.ButtonWest,
+			gamepad.ButtonNorth,
+			gamepad.ButtonLeftStick,
+			gamepad.ButtonStart,
+		)
 	}
 	for _, btn := range btnOrder {
 		if l.Active() != startActive {

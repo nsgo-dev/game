@@ -343,3 +343,117 @@ func TestNameEntryScreenWithAndWithoutOSK(t *testing.T) {
 	}
 	app.Screenshot("text-field/with-osk")
 }
+
+func TestTextFieldAndOSKInsideModalLayers(t *testing.T) {
+	baseBtn := &gameui.Button{Text: "Play", Height: 40}
+	baseRoot := gameui.NewRoot(&gameui.Panel{Padding: core.All(16), Child: baseBtn})
+	layers := gameui.NewLayers(baseRoot)
+
+	bounds := core.Bounds{Size: core.Size{Width: 640, Height: 360}}
+	layers.Layout(bounds)
+	baseRoot.SetFocus(baseBtn)
+
+	var submitted string
+	field := &gameui.TextField{
+		Placeholder: "Name",
+		MaxLength:   16,
+		Height:      40,
+		OnSubmit:    func(s string) { submitted = s },
+	}
+	okBtn := &gameui.Button{Text: "OK", Height: 40}
+	dlgRoot := gameui.NewRoot(&gameui.Panel{
+		Width:   320,
+		Padding: core.All(16),
+		Child: &gameui.VBox{
+			Spacing:  10,
+			Children: []gameui.Widget{field, okBtn},
+		},
+	})
+	tracker := input.NewDeviceTracker(nil, input.DeviceKeyboard)
+	dlgRoot.DeviceTracker = tracker
+	dlgRoot.HasHardwareKeyboard = func() bool { return false }
+
+	dlg := layers.Push(dlgRoot, gameui.LayerOptions{
+		Modal:        true,
+		CloseOnBack:  true,
+		InitialFocus: field,
+	})
+	if dlg == nil {
+		t.Fatalf("expected modal dialog layer to be pushed")
+	}
+
+	// 1. Hardware keyboard entry inside Layers routes Space, Left, and Enter to TextField instead of NavConfirm/NavLeft.
+	layers.OnKeyDown(core.KeyEvent{Key: "a"})
+	layers.OnKeyDown(core.KeyEvent{Key: " "})
+	layers.OnKeyDown(core.KeyEvent{Key: "b"})
+	layers.OnKeyDown(core.KeyEvent{Key: "ArrowLeft"})
+	layers.OnKeyDown(core.KeyEvent{Key: "c"})
+	if got := field.Value(); got != "a cb" {
+		t.Fatalf("Layers TextField key entry = %q, want %q", got, "a cb")
+	}
+	layers.OnKeyDown(core.KeyEvent{Key: "Enter"})
+	if submitted != "a cb" {
+		t.Fatalf("Layers TextField submit = %q, want %q", submitted, "a cb")
+	}
+
+	// 2. Switch to gamepad via StepGamepad and open OSK on Confirm; OSK shortcuts work through Layers.
+	pad := gamepad.Pad{ID: 1, Name: "Xbox Controller"}
+	layers.SyncGamepad([]gamepad.Pad{pad})
+
+	pressPad := func(btn gamepad.Button) {
+		p := pad
+		p.Buttons[btn] = 1
+		layers.StepGamepad([]gamepad.Pad{p})
+		layers.StepGamepad([]gamepad.Pad{pad})
+	}
+
+	// Confirm on focused TextField opens OSK.
+	pressPad(gamepad.ButtonSouth)
+	if dlgRoot.OnScreenKeyboard == nil || !dlgRoot.OnScreenKeyboard.IsOpen() {
+		t.Fatalf("expected OnScreenKeyboard to open via Layers.StepGamepad")
+	}
+
+	// Caret is at index 3 (between 'c' and 'b'): Backspace (West) deletes 'c', then Space (North), then 'q' (South).
+	pressPad(gamepad.ButtonWest)
+	pressPad(gamepad.ButtonNorth)
+	pressPad(gamepad.ButtonSouth)
+	if got := field.Value(); got != "a  qb" {
+		t.Fatalf("after Layers OSK gamepad input got %q, want %q", got, "a  qb")
+	}
+
+	// 3. Escape / Back while OSK is open closes ONLY the OSK, NOT the modal dialog layer.
+	layers.OnKeyDown(core.KeyEvent{Key: "Escape"})
+	if dlgRoot.OnScreenKeyboard.IsOpen() {
+		t.Fatalf("expected Escape to close OSK")
+	}
+	if dlg.Closed() {
+		t.Fatalf("Escape while OSK was open should not close the modal dialog layer")
+	}
+	if dlgRoot.Focused() != field {
+		t.Fatalf("expected focus restored to field after OSK Escape, got %T", dlgRoot.Focused())
+	}
+
+	// 4. Pushing another modal over an open OSK closes OSK cleanly and restores field focus when popped.
+	pressPad(gamepad.ButtonSouth) // reopen OSK
+	if !dlgRoot.OnScreenKeyboard.IsOpen() {
+		t.Fatalf("expected OSK reopened")
+	}
+	alertRoot := gameui.NewRoot(&gameui.Button{Text: "Dismiss", Height: 40})
+	alert := layers.Push(alertRoot, gameui.LayerOptions{Modal: true, CloseOnBack: true})
+	if dlgRoot.OnScreenKeyboard.IsOpen() {
+		t.Fatalf("pushing modal over open OSK should close OSK")
+	}
+	alert.Close()
+	if dlgRoot.Focused() != field {
+		t.Fatalf("closing upper modal should restore focus to field, got %T", dlgRoot.Focused())
+	}
+
+	// 5. Escape with OSK closed pops the modal dialog and restores base focus.
+	layers.OnKeyDown(core.KeyEvent{Key: "Escape"})
+	if !dlg.Closed() {
+		t.Fatalf("expected second Escape to close modal dialog layer")
+	}
+	if baseRoot.Focused() != baseBtn {
+		t.Fatalf("expected base layer focus restored to baseBtn, got %T", baseRoot.Focused())
+	}
+}

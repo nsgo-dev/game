@@ -575,4 +575,117 @@ nodes:
 	if !foundMissing {
 		t.Fatalf("expected missing placeholderKey issue for zh, got %+v", issues)
 	}
+
+	// Verify uppercase keyboard hint is refused to stay consistent with screen.v1.json schema.
+	badKeyboard := strings.ReplaceAll(yamlDoc, "keyboard: ascii", "keyboard: ASCII")
+	if _, err := gameui.ParseScreen([]byte(badKeyboard)); err == nil {
+		t.Fatalf("expected ParseScreen to reject non-canonical keyboard value %q", "ASCII")
+	}
+}
+
+func TestTextFieldMiddleEditPreservesCaretAndDynamicSecretMasking(t *testing.T) {
+	var field *gameui.TextField
+	var root *gameui.Root
+	var scope *core.Scope
+
+	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
+		scope = cx
+		field = &gameui.TextField{
+			TestID: "mid_edit",
+			Text:   "Hello",
+			Width:  260,
+			Height: 40,
+		}
+		root = gameui.NewRoot(&gameui.Panel{Padding: core.All(16), Child: field})
+		return core.View{
+			Style: core.Style{Width: core.Pt(640), Height: core.Pt(360)},
+			Children: []core.Node{
+				core.Canvas{
+					TestID: "canvas",
+					Style:  core.Style{Width: core.Pt(640), Height: core.Pt(360)},
+					Draw:   func(d *core.Drawing, size core.Size) { root.Draw(d, core.Bounds{Size: size}) },
+				},
+				root.AttachInput(cx),
+			},
+		}
+	})
+	app.Resize(640, 360)
+
+	app.Post(func() {
+		root.Layout(core.Bounds{Size: core.Size{Width: 640, Height: 360}})
+		root.SetFocus(field)
+	})
+	app.Settle()
+
+	// Select caret at offset 2 via native selection, draw a frame (must not clobber selection),
+	// and paste "X" in the middle -> "HeXllo" with caret at 3.
+	app.Select("id:mid_edit", 2, 2)
+	app.Post(func() {
+		root.Draw(new(core.Drawing), core.Bounds{Size: core.Size{Width: 640, Height: 360}})
+	})
+	app.Settle()
+
+	if start, end := field.Selection(); start != 2 || end != 2 {
+		t.Fatalf("selection after Draw = (%d,%d), want (2,2)", start, end)
+	}
+	if sel := app.Find("id:mid_edit").Selection; sel.Start != 2 || sel.End != 2 {
+		t.Fatalf("native selection after Draw = %+v, want {2 2}", sel)
+	}
+
+	app.Paste("id:mid_edit", core.PasteEvent{Text: "X"})
+	if got := field.Value(); got != "HeXllo" {
+		t.Fatalf("after middle Paste got %q, want %q", got, "HeXllo")
+	}
+	if start, end := field.Selection(); start != 3 || end != 3 {
+		t.Fatalf("caret after middle edit = (%d,%d), want (3,3)", start, end)
+	}
+
+	// Dynamically toggle Secret mode and confirm backing native input updates Masked,
+	// Ctrl+C/X are consumed without leaking text, and IME composition is masked on canvas.
+	app.Post(func() {
+		scope.SetClipboard("sentinel")
+		field.Secret = true
+		root.Layout(core.Bounds{Size: core.Size{Width: 640, Height: 360}})
+	})
+	app.Settle()
+
+	inView := app.Find("id:mid_edit")
+	if !inView.Input.Masked {
+		t.Fatalf("expected backing core.Input.Masked=true after toggling Secret")
+	}
+
+	app.Post(func() {
+		field.SelectAll()
+		if !root.OnKeyDown(core.KeyEvent{Key: "c", Modifiers: core.Modifiers{Control: true}}) {
+			t.Errorf("Ctrl+C on Secret field should be consumed")
+		}
+		if !root.OnKeyDown(core.KeyEvent{Key: "x", Modifiers: core.Modifiers{Control: true}}) {
+			t.Errorf("Ctrl+X on Secret field should be consumed")
+		}
+	})
+	app.Settle()
+
+	var clip string
+	app.Post(func() {
+		scope.ReadClipboard(func(s string) { clip = s })
+	})
+	app.Settle()
+	if clip != "sentinel" {
+		t.Fatalf("clipboard mutated on Secret field: got %q, want %q", clip, "sentinel")
+	}
+	if got := field.Value(); got != "HeXllo" {
+		t.Fatalf("Secret field text mutated by Ctrl+X: got %q, want %q", got, "HeXllo")
+	}
+
+	app.Compose("id:mid_edit", "abc")
+	var drawn []string
+	field.TextDrawer = func(_ *core.Drawing, p gameui.TextDrawParams) {
+		drawn = append(drawn, p.Text)
+	}
+	root.Draw(new(core.Drawing), core.Bounds{Size: core.Size{Width: 640, Height: 360}})
+	for _, s := range drawn {
+		if strings.Contains(s, "abc") || strings.Contains(s, "HeXllo") {
+			t.Fatalf("Secret field leaked plaintext during composition draw: %q", s)
+		}
+	}
 }

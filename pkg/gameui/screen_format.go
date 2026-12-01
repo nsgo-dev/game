@@ -574,7 +574,9 @@ func validateScreenNode(n *ScreenNodeDoc, path []any, depth int, parentClasses d
 		if n.Type != NodeTextField {
 			return loaderr.Errorf(fieldPath("keyboard"), "remove keyboard; only text_field nodes support keyboard", "gameui: node %q of type %q does not support keyboard", n.ID, n.Type)
 		}
-		if _, ok := ParseKeyboardKind(n.Keyboard); !ok {
+		switch n.Keyboard {
+		case "text", "number", "email", "url", "ascii":
+		default:
 			return loaderr.Errorf(fieldPath("keyboard"), "use one of text, number, email, url, or ascii", "gameui: node %q has unknown keyboard %q", n.ID, n.Keyboard)
 		}
 	}
