@@ -160,6 +160,8 @@ func editorTemplatesFromRegistry() []editor.ProjectTemplate {
 			PlayersMin:  m.Players.Min,
 			PlayersMax:  m.Players.Max,
 			Default:     t.name == projectTemplates[0].name,
+			Module:      t.module,
+			Files:       t.files,
 		}
 	}
 	return out

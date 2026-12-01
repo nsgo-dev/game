@@ -1,6 +1,8 @@
 package gamecli
 
 import (
+	"context"
+	"encoding/json"
 	"errors"
 	"io/fs"
 	"os"
@@ -11,6 +13,9 @@ import (
 	"testing"
 	"testing/fstest"
 
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+	"github.com/nsgo-dev/game/pkg/editor/editorcmd"
+	"github.com/nsgo-dev/game/pkg/editor/editormcp"
 	"github.com/nsgo-dev/game/pkg/loaderr"
 	"github.com/nsgo-dev/game/pkg/project"
 )
@@ -200,5 +205,83 @@ func appendFile(t *testing.T, path, text string) {
 	}
 	if err := f.Close(); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestGameNewTemplateResidueAppearsInEditorMCPGameCheck(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "suit-ladders")
+	a, stdout, stderr := newTestApp(t)
+	if code := run([]string{"new", "-template", "cards2d", "-name", "Suit Ladders", dir}, a); code != 0 {
+		t.Fatalf("game new exit %d (stdout: %s, stderr: %s)", code, stdout, stderr)
+	}
+
+	ed, err := editorcmd.New(editorcmd.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		ed.WaitForProblems()
+		_ = ed.Close()
+	})
+	configureEditorStartScreen(ed, a)
+	if err := ed.OpenProject(dir); err != nil {
+		t.Fatal(err)
+	}
+	ed.WaitForProblems()
+
+	srv := editormcp.New(ed, editormcp.Options{})
+	t.Cleanup(func() { _ = srv.Close() })
+	st, ct := mcp.NewInMemoryTransports()
+	ss, err := srv.Connect(t.Context(), st)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = ss.Close() })
+	cs, err := mcp.NewClient(&mcp.Implementation{Name: "test"}, nil).Connect(t.Context(), ct, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = cs.Close() })
+
+	res, err := cs.CallTool(context.Background(), &mcp.CallToolParams{Name: editormcp.ToolGameCheck, Arguments: map[string]any{}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.IsError {
+		t.Fatalf("game_check failed: %+v", res.Content)
+	}
+	raw, err := json.Marshal(res.StructuredContent)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got editormcp.Check
+	if err := json.Unmarshal(raw, &got); err != nil {
+		t.Fatal(err)
+	}
+	if len(got.Problems) != 3 {
+		t.Fatalf("game_check problems = %+v, want 3 template residue warnings", got.Problems)
+	}
+	var hasRulesData, hasName, hasReadme bool
+	for _, p := range got.Problems {
+		if p.Severity != "warning" || !strings.HasPrefix(p.Message, "warning: ") {
+			t.Errorf("problem %+v missing warning severity/prefix", p)
+		}
+		switch {
+		case p.File == project.FileName && strings.Contains(p.Message, `rule and data files still equal template "cards2d"`):
+			hasRulesData = true
+			if p.Line <= 0 {
+				t.Errorf("rules/data warning missing line: %+v", p)
+			}
+		case p.File == project.FileName && strings.Contains(p.Message, `name "Suit Ladders" is still template "cards2d"'s`):
+			hasName = true
+			if p.Line <= 0 {
+				t.Errorf("name warning missing line: %+v", p)
+			}
+		case p.File == "README.md" && strings.Contains(p.Message, `README.md is still template "cards2d"'s`):
+			hasReadme = true
+		}
+	}
+	if !hasRulesData || !hasName || !hasReadme {
+		t.Fatalf("missing expected warnings (rulesData=%v name=%v readme=%v): %+v", hasRulesData, hasName, hasReadme, got.Problems)
 	}
 }

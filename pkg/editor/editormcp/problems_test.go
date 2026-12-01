@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"testing/fstest"
 	"time"
 
 	"github.com/nsgo-dev/game/pkg/editor"
@@ -301,5 +302,98 @@ func TestNoMCPToolAppliesAProblemFix(t *testing.T) {
 	})
 	if !res.IsError {
 		t.Fatal("problem_propose_fix accepted an unknown apply flag; expected refusal")
+	}
+}
+
+func TestGameCheckReturnsTemplateResidueWarnings(t *testing.T) {
+	tmplFiles := fstest.MapFS{
+		project.FileName: {Data: []byte("version: 1\nname: Sample Game\nid: dev.example.sample\nappVersion: 0.1.0\nwindow:\n  width: 640\n  height: 360\n")},
+		"rules.go":       {Data: []byte("package main\n")},
+		"data/tune.yaml": {Data: []byte("speed: 1\n")},
+		"README.md":      {Data: []byte("# Sample Game\n")},
+	}
+	dir := t.TempDir()
+	writeFile := func(rel, content string) {
+		t.Helper()
+		p := filepath.Join(dir, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	writeFile(project.FileName, "version: 1\nname: Sample Game\nid: dev.example.copy\nappVersion: 0.1.0\nwindow:\n  width: 640\n  height: 360\norigin:\n  kind: template\n  source: github.com/nsgo-dev/game/template/sample\n  path: sample\n")
+	writeFile(project.NSGoFileName, "name: Sample Game\nid: dev.example.copy\nversion: 0.1.0\n")
+	writeFile("rules.go", "package main\n")
+	writeFile("data/tune.yaml", "speed: 1\n")
+	writeFile("README.md", "# Sample Game\n")
+	writeNoAutomations(t, dir)
+
+	ed, err := editor.New(nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ed.ProjectAssets = true
+	t.Cleanup(ed.WaitForProblems)
+	ed.SetProjectTemplates([]editor.ProjectTemplate{{
+		Name:   "sample",
+		Module: "github.com/nsgo-dev/game/template/sample",
+		Files:  tmplFiles,
+	}})
+	if err := ed.OpenProject(dir); err != nil {
+		t.Fatal(err)
+	}
+	ed.WaitForProblems()
+
+	s := editormcp.New(ed, editormcp.Options{})
+	t.Cleanup(func() { _ = s.Close() })
+	cs := connect(t, s, nil)
+
+	res := call(t, cs, editormcp.ToolGameCheck, map[string]any{})
+	out := mustOK(t, res)
+	var got editormcp.Check
+	structured(t, res, &got)
+	if !strings.HasPrefix(out, "No problems, 3 warnings:\n") {
+		t.Fatalf("game_check text =\n%s\nwant prefix 'No problems, 3 warnings:'", out)
+	}
+	if len(got.Problems) != 3 {
+		t.Fatalf("game_check problems = %+v, want 3 warnings", got.Problems)
+	}
+	for _, p := range got.Problems {
+		if p.Severity != "warning" || !strings.HasPrefix(p.Message, "warning: ") {
+			t.Errorf("problem %+v missing warning severity/prefix", p)
+		}
+	}
+	if got.Problems[0].File != "README.md" || !strings.Contains(got.Problems[0].Message, "README.md is still template") {
+		t.Errorf("warning[0] = %+v, want README.md warning", got.Problems[0])
+	}
+	if got.Problems[1].File != project.FileName || got.Problems[1].Line != 2 || !strings.Contains(got.Problems[1].Message, `name "Sample Game"`) {
+		t.Errorf("warning[1] = %+v, want game.yaml:2 name warning", got.Problems[1])
+	}
+	if got.Problems[2].File != project.FileName || got.Problems[2].Line != 8 || !strings.Contains(got.Problems[2].Message, "2 rule and data files") {
+		t.Errorf("warning[2] = %+v, want game.yaml:8 rules/data warning", got.Problems[2])
+	}
+
+	// Suppressing readme with origin.keep drops the README warning only.
+	writeFile(project.FileName, "version: 1\nname: Sample Game\nid: dev.example.copy\nappVersion: 0.1.0\nwindow:\n  width: 640\n  height: 360\norigin:\n  kind: template\n  source: github.com/nsgo-dev/game/template/sample\n  path: sample\n  keep: [readme]\n")
+	res = call(t, cs, editormcp.ToolGameCheck, map[string]any{})
+	out = mustOK(t, res)
+	structured(t, res, &got)
+	if len(got.Problems) != 2 || !strings.HasPrefix(out, "No problems, 2 warnings:\n") {
+		t.Fatalf("with keep:[readme]: text=%q problems=%+v, want 2 warnings", out, got.Problems)
+	}
+
+	// Editing rule and data files, renaming the game, and rewriting README clears every warning.
+	writeFile(project.FileName, "version: 1\nname: Fresh Game\nid: dev.example.copy\nappVersion: 0.1.0\nwindow:\n  width: 640\n  height: 360\norigin:\n  kind: template\n  source: github.com/nsgo-dev/game/template/sample\n  path: sample\n")
+	writeFile(project.NSGoFileName, "name: Fresh Game\nid: dev.example.copy\nversion: 0.1.0\n")
+	writeFile("rules.go", "package main\n// edited\n")
+	writeFile("data/tune.yaml", "speed: 2\n")
+	writeFile("README.md", "# Fresh Game\n")
+	res = call(t, cs, editormcp.ToolGameCheck, map[string]any{})
+	out = mustOK(t, res)
+	structured(t, res, &got)
+	if len(got.Problems) != 0 || out != "No problems.\n" {
+		t.Fatalf("after edits: text=%q problems=%+v, want No problems", out, got.Problems)
 	}
 }

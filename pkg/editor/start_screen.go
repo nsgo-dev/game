@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
@@ -12,6 +13,7 @@ import (
 	"sync"
 
 	"github.com/nsgo-dev/game/internal/gotoolchain"
+	"github.com/nsgo-dev/game/internal/templateresidue"
 	"github.com/nsgo-dev/nsgo/core"
 )
 
@@ -42,6 +44,10 @@ type ProjectTemplate struct {
 	PlayersMax int
 	// Default marks the template selected initially.
 	Default bool
+	// Module is the template's Go module path (such as "github.com/nsgo-dev/game/template/cards2d"), used with Files to check template residue warnings in the Problems panel and MCP game_check tool.
+	Module string
+	// Files holds the template's root filesystem for template residue comparison; nil disables residue checks for this template.
+	Files fs.FS
 }
 
 // DisplayTitle returns Title when set, or a readable title derived from Name.
@@ -354,19 +360,38 @@ func (e *Editor) ProjectTemplates() []ProjectTemplate {
 	return slices.Clone(e.startScreen.templates)
 }
 
-// SetProjectTemplates sets the project templates displayed on the Start Screen.
+// SetProjectTemplates sets the project templates displayed on the Start Screen and used by template residue checks in the Problems panel.
 func (e *Editor) SetProjectTemplates(tmpls []ProjectTemplate) {
 	if e == nil {
 		return
 	}
 	e.ensureStartScreenInit()
 	e.startScreen.mu.Lock()
+	hadFiles := slices.ContainsFunc(e.startScreen.templates, func(t ProjectTemplate) bool { return t.Files != nil })
+	hasFiles := slices.ContainsFunc(tmpls, func(t ProjectTemplate) bool { return t.Files != nil })
 	e.startScreen.templates = slices.Clone(tmpls)
 	if !slices.ContainsFunc(tmpls, func(t ProjectTemplate) bool { return t.Name == e.startScreen.selectedTemplate }) {
 		e.startScreen.selectedTemplate = defaultTemplateName(tmpls)
 	}
 	e.startScreen.mu.Unlock()
+	if (hadFiles || hasFiles) && e.Project != nil && e.ProjectPath != "" {
+		e.CheckProblems()
+		return
+	}
 	e.notify()
+}
+
+// residueTemplates converts the configured project templates into the form internal/templateresidue expects.
+func (e *Editor) residueTemplates() []templateresidue.Template {
+	tmpls := e.ProjectTemplates()
+	if len(tmpls) == 0 {
+		return nil
+	}
+	out := make([]templateresidue.Template, len(tmpls))
+	for i, t := range tmpls {
+		out[i] = templateresidue.Template{Name: t.Name, Module: t.Module, Files: t.Files}
+	}
+	return out
 }
 
 // FilteredProjectTemplates returns the templates matching the active Start Screen filter chip ("all", "2d", or "3d").

@@ -317,7 +317,7 @@ game.yaml:20: warning: 12 rule and data files still equal template "cards2d": bo
 README.md: warning: README.md is still template "cards2d"'s; rewrite it for this game, or add readme to origin.keep
 ```
 
-When `origin.path` and `origin.source` identify different bundled templates, `game check` skips the comparison. See [the template guide](templates.md) for how the origin selects a template.
+When `origin.path` and `origin.source` identify different bundled templates, `game check` skips the comparison. The same template residue warnings also appear in the editor's Problems panel (as advisory warning rows) and in the editor MCP `game_check` tool (with `severity: "warning"`). See [the template guide](templates.md) for how the origin selects a template.
 
 When the checked directory is a project with its own editor command (either a `main` package in `cmd/editor` importing `pkg/editor/editorcmd`, or a `main` built with `-tags gameeditor` as `game generate editor` writes), `game check` runs that command with `-check <dir>`, which runs `assetcheck.CheckWith` using the project's `editorcmd.Options.Components` plus the built-in physics and skeletal components so component fields and connection events, handlers and arguments are checked too (including connections brought in by instanced or inherited scenes). Without an editor command, `game check` checks connection objects only and, when any scene has connections, prints a note explaining that events and handlers were not checked and how to enable it with `game generate editor`.
 

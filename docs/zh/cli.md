@@ -317,7 +317,7 @@ game.yaml:20: warning: 12 rule and data files still equal template "cards2d": bo
 README.md: warning: README.md is still template "cards2d"'s; rewrite it for this game, or add readme to origin.keep
 ```
 
-当 `origin.path` 和 `origin.source` 指向不同的内置模板时，`game check` 会跳过比较。来源如何选择模板详见[模板指南](templates.md)。
+当 `origin.path` 和 `origin.source` 指向不同的内置模板时，`game check` 会跳过比较。同样的模板残留警告也会显示在编辑器的问题面板中（作为建议性警告行），并通过编辑器 MCP 的 `game_check` 工具返回（`severity: "warning"`）。来源如何选择模板详见[模板指南](templates.md)。
 
 当被检查的目录是拥有自己编辑器命令的项目时（`cmd/editor` 中导入 `pkg/editor/editorcmd` 的 `main` 包，或由 `game generate editor` 写出、用 `-tags gameeditor` 构建的 `main`），`game check` 会以 `-check <dir>` 运行该命令，使用项目的 `editorcmd.Options.Components` 加上内置物理和骨骼组件调用 `assetcheck.CheckWith`，一并检查组件字段以及连接的事件、处理函数与参数（包括由实例化或继承场景带来的连接）。没有编辑器命令时，`game check` 只检查连接的对象；只要场景里存在连接，就会在标准错误打印一条提示，说明事件和处理函数未被检查，以及如何用 `game generate editor` 开启。
 
