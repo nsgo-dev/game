@@ -1,0 +1,4 @@
+### Added
+
+- `game/pkg/sceneformat`: `BuiltScene.Instantiate` (with `InstanceOptions` and `Instance`), `BuiltScene.QueueFree`, `BuiltScene.FlushFree`, and zero-allocation `BuiltScene.NewInstancePool` (`InstancePool`) instance YAML scene files into a running `BuiltScene` and free them cleanly across sprites, draw order/batching, 2D/3D physics, 2D lighting/occluders, 2D navigation regions/links, notifiers, motion behaviors, ECS entities (`ComponentType.Spawn`), and signal connections, with cycle detection, depth limits, and automatic deferred teardown during `Update`, `Step`, and `PhysicsScene.Step` (#1355).
+- `game/pkg/sceneformat`: `Signals.Add`, `Signals.AddEntities`, and `Signals.Remove` update the signal connection, timer, and listener tables in place while preserving pending queued events and once-connection state for remaining objects (#1355).

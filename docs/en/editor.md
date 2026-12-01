@@ -250,6 +250,8 @@ An override sets any object field except `id`, `children`, `scene` and `override
 
 `Resolve(doc, scenes)` loads the referenced files through a `SceneResolver`, such as `FSScenes{FS: os.DirFS(root)}`, and returns a self-contained copy in which no object instances anything and nothing is inherited. It loads each file once per call and never changes `doc` or the documents the resolver returns. It refuses a cycle of scenes that instance or inherit each other, a chain deeper than `MaxSceneNesting` files, a result of more than `MaxResolvedObjects` objects, an override that names no object or layer of the scene it changes, and a result that does not validate, such as one whose prefixed IDs collide with other IDs. `Build` resolves a scene itself when its `AssetResolver` also implements `SceneResolver`, and `BuiltScene.Doc` is then the resolved copy; `SpawnEntities` and `BuildNodes3D` refuse a scene that still refers to others, so resolve it first.
 
+To add or remove scene files while a scene is already running (such as spawning bullets or enemies), call `BuiltScene.Instantiate(doc, resolver, opts)` and `BuiltScene.Free(id)` (or `BuiltScene.NewInstancePool` for zero-allocation steady-state spawning). Instanced objects use the same `<prefix>/<id>` ID scheme, append to `BuiltScene.Doc` so `Encode`, MCP inspection and remote scene trees see them, join active physics, 2D lighting, 2D navigation, notifier, behavior and ECS systems automatically, and wire or unwire their internal connections in place through `Signals.Add` and `Signals.Remove` without dropping queued events or once-connection state for the rest of the scene. See [Runtime scene instancing](scene.md#runtime-scene-instancing).
+
 ```go
 type assets struct {
 	sceneformat.AtlasMap

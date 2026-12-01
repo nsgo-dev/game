@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nsgo-dev/game/pkg/entities"
 	"github.com/nsgo-dev/game/pkg/lights2d"
 	"github.com/nsgo-dev/game/pkg/loaderr"
 	"github.com/nsgo-dev/game/pkg/math2d"
@@ -123,6 +124,20 @@ type BuiltScene struct {
 	// tileSolids caches tileshape views of layers with a BuiltLayer.Map for solid queries.
 	tileSolids      []*tileshape.View
 	tileSolidsReady bool
+
+	// Runtime instancing, deferred free, and incremental subsystem ownership state.
+	prefixCounters   map[string]int
+	stepping         int
+	flushingFrees    bool
+	pendingFrees     []string
+	instantiateDepth int
+	instantiateStack []string
+	instantiateDocs  []*SceneDoc
+	boundSignals     []*Signals
+	lightByObj       map[string]*lights2d.Light
+	occluderOwner    []string
+	lights2DSpare    *lights2d.Scene
+	entityByObj      map[string]entities.Entity
 }
 
 // SetAnimator attaches ctrl as the runtime AnimatorController for objectID on this built scene (passing nil removes it).
@@ -185,6 +200,10 @@ type BuiltLayer struct {
 
 	// drawItems interleaves sprite batches, particle emitters, and skeletal rigs in exact ascending Z order.
 	drawItems []layerDrawItem
+	// drawables keeps every live drawable in exact ascending Z order so runtime inserts/removals maintain Z order and batch splitting.
+	drawables []layerDrawable
+	// batchPool recycles emptied sprite.Batch structs for zero-allocation steady-state spawning.
+	batchPool []*sprite.Batch
 }
 
 type layerDrawItem struct {
@@ -223,6 +242,15 @@ type BuiltObject struct {
 	emitterBaseRot float32
 	emitterZ       int
 	freed          bool
+	pendingFree    bool
+	world          *entities.World
+	entity         entities.Entity
+	signals        *Signals
+	poolSlot       *instancePoolSlot
+}
+
+func (bo *BuiltObject) isDead() bool {
+	return bo == nil || bo.freed || bo.pendingFree
 }
 
 // Build validates doc, resolves its referenced atlases and tilemaps through resolver, and returns a BuiltScene ready to draw. A single grid of atlas frames becomes a sprite batch (BuiltLayer.Tilemap); a layered grid, with the YAML tileset it names read through a FileResolver, and a Tiled or LDtk source, read through a TilemapResolver when the resolver implements one and otherwise through a FileResolver, become a tilemap.Tilemap (BuiltLayer.Map). A scene that instances or inherits other scene files (SceneDoc.RefersToScenes) is first resolved with Resolve, which loads them through resolver when it implements SceneResolver.
@@ -399,14 +427,17 @@ func Build(doc *SceneDoc, resolver AssetResolver) (*BuiltScene, error) {
 		}
 
 		bl.Batches, bl.Skeletons, bl.drawItems = groupLayerDrawables(drawables)
+		bl.drawables = drawables
 		built.Layers = append(built.Layers, bl)
 	}
 
-	lights, err := BuildLights2D(built)
+	lights, lightByObj, occluderOwner, err := buildLights2DTracked(built)
 	if err != nil {
 		return nil, err
 	}
 	built.Lights2D = lights
+	built.lightByObj = lightByObj
+	built.occluderOwner = occluderOwner
 
 	navBake, navMesh, err := BuildNavMesh2D(built)
 	if err != nil {
@@ -1060,9 +1091,14 @@ func (s *BuiltScene) UpdateWithViews(dt time.Duration, views ...*tilemap.Camera)
 	if s == nil {
 		return
 	}
+	s.beginStep()
+	defer s.endStep()
 	if len(s.Notifiers) > 0 {
 		vs := s.notifierViews(views)
 		for _, n := range s.Notifiers {
+			if n.Object.isDead() {
+				continue
+			}
 			n.syncRect()
 			n.Step(vs...)
 		}
@@ -1072,11 +1108,17 @@ func (s *BuiltScene) UpdateWithViews(dt time.Duration, views ...*tilemap.Camera)
 			l.Map.Update(dt)
 		}
 		for _, bo := range l.Emitters {
+			if bo.isDead() {
+				continue
+			}
 			if bo.Emitter != nil && !s.paused(s.notifierByObject, bo, onScreenPauseParticles) {
 				bo.Emitter.Update(dt)
 			}
 		}
 		for _, bo := range l.Skeletons {
+			if bo.isDead() {
+				continue
+			}
 			if bo.Skeleton != nil && !s.paused(s.notifierByObject, bo, onScreenPauseSkeleton) {
 				bo.Skeleton.Update(dt)
 			}

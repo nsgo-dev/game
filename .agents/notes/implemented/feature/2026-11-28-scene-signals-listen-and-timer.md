@@ -22,7 +22,7 @@ The built-in `timer` component lives in `pkg/sceneformat/timer.go`: fields `seco
 ## Consequences
 
 - **Benefits**: game code hears any scene event without touching scene files; a misspelt event name fails at the `Listen` call, not silently at run time; timers are declared, wired and inspected entirely in the scene file and the editor; one `Flush` queue keeps connections, deferred listeners and timer timeouts in a single deterministic order.
-- **Costs and known limits**: a wildcard `Listen` sees only the objects the `Signals` snapshot holds, so a scene rebuilt with `Connect` needs its listeners re-added; an object with a `timer` component that does not match the built-in schema (a game's own type of that name) silently gets no timer, which is the price of the component name being a convention rather than a reserved key; deferred once listeners are spent at schedule time, so two emissions before one `Flush` run them once.
+- **Costs and known limits**: runtime object additions and removals now update `Signals` in place and attach active wildcard listeners automatically (see [scene-runtime-instancing](./2026-12-02-scene-runtime-instancing.md)); a scene rebuilt from scratch with `Connect` still needs its listeners re-added; an object with a `timer` component that does not match the built-in schema (a game's own type of that name) silently gets no timer, which is the price of the component name being a convention rather than a reserved key; deferred once listeners are spent at schedule time, so two emissions before one `Flush` run them once.
 
 ## Verification
 
