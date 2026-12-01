@@ -64,6 +64,9 @@ func RegisterCodec[T any](w *World, typeName string) error {
 	if w == nil {
 		return errors.New("entities: nil world")
 	}
+	if w.forbidParallelMutation("RegisterCodec") {
+		return ErrParallelMutation
+	}
 	if typeName == "" {
 		return ErrEmptyCodecName
 	}
@@ -210,6 +213,9 @@ func (w *World) decodeComponentStrict(e Entity, typeName string, raw json.RawMes
 	if w == nil {
 		return errors.New("entities: nil world")
 	}
+	if w.forbidParallelMutation("World.DecodeComponent") {
+		return ErrParallelMutation
+	}
 	if w.disposed {
 		return ErrWorldDisposed
 	}
@@ -230,6 +236,9 @@ func (w *World) decodeComponentStrict(e Entity, typeName string, raw json.RawMes
 func (w *World) RemoveComponent(e Entity, typeName string) (bool, error) {
 	if w == nil {
 		return false, errors.New("entities: nil world")
+	}
+	if w.forbidParallelMutation("World.RemoveComponent") {
+		return false, ErrParallelMutation
 	}
 	if w.disposed {
 		return false, ErrWorldDisposed
@@ -326,6 +335,9 @@ func (w *World) Snapshot() (WorldSnapshot, error) {
 func (w *World) Restore(snap WorldSnapshot) error {
 	if w == nil {
 		return errors.New("entities: nil world")
+	}
+	if w.forbidParallelMutation("World.Restore") {
+		return ErrParallelMutation
 	}
 	if w.disposed {
 		return ErrWorldDisposed

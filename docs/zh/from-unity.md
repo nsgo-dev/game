@@ -13,6 +13,7 @@
 | `.unity` 场景 | YAML 场景文档（`sceneformat`） | [编辑器与场景格式](editor.md) |
 | `SceneManager.LoadScene`、叠加加载 | `scene.Manager.Switch`、`Push` 与 `Pop` | [scene](scene.md) |
 | 带组件的 GameObject、`MonoBehaviour` | `entities.World` 的实体、组件与系统 | [实体](entities.md) |
+| Jobs System（`IJobEntity`、`IJobParallelFor`） | `entities.ParEach1`–`ParEach4` 与按块有序的 `ParReduce1`–`ParReduce4` | [实体](entities.md#并行查询与有序归约) |
 | `Transform` 层级 | `scene3d.Node` 树 | [scene3d](scene3d.md) |
 | 预制体、`Instantiate`、`Destroy` | `entities.Prefab`、`World.Spawn`、`World.Destroy` | [实体](entities.md) |
 | `Resources.Load`、Addressables | 图像和声音用 `"asset:"` URI，基于嵌入文件系统的 `assets.Manager` 资源组 | [assets](assets.md) |
@@ -37,7 +38,7 @@ Unity 把行为挂在对象上；这里数据和行为是分开的，与 Unity �
 
 - `entities.Entity` 是带代数（generation）的句柄，已销毁的句柄永远不会被误认为新实体（对应 Unity 中对“已销毁对象”的检查）。
 - 组件就是普通的 Go 结构体：`entities.Set(world, e, Health{HP: 10})`、`Get`、`Has` 和 `Remove`。
-- `MonoBehaviour` 的 `FixedUpdate` 变成一个系统，遍历所有具备所需组件的实体（`entities.Each2[Position, Velocity]`）。`Scheduler.AddSystem` 配合 `Before` 和 `After` 确定顺序，对应 Unity 的 Script Execution Order。
+- `MonoBehaviour` 的 `FixedUpdate` 变成一个系统，遍历所有具备所需组件的实体（`entities.Each2[Position, Velocity]`）。`Scheduler.AddSystem` 配合 `Before` 和 `After` 确定顺序，对应 Unity 的 Script Execution Order。对于通常用 Unity Jobs System（`IJobEntity` / `IJobParallelFor`）分摊到多核的重计算逐实体系统，可以使用 `entities.ParEach2` 与按块有序归约的 `entities.ParReduce2`：它们在桌面与移动端复用固定工作池，在不同工作协程数量下保持确定性结果，并在 `js/wasm` 上自动内联回退；结构变更通过 `World.Commands()`（类似 `EntityCommandBuffer`）延迟执行。
 - 预制体是 `entities.Prefab`：`With` 添加组件值，`Clone` 生成变体，`Spawn` 和 `SpawnN` 实例化。
 
 见[实体](entities.md)。3D 变换方面，`scene3d.Node` 持有父节点、子节点和局部位置、旋转、缩放；插槽用于把武器挂到骨骼上这类需求，`FindByName` 和 `FindByTag` 对应 `GameObject.Find` 和标签。见 [scene3d](scene3d.md)。

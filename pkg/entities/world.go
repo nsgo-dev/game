@@ -3,6 +3,7 @@ package entities
 import (
 	"errors"
 	"fmt"
+	"sync/atomic"
 
 	"github.com/nsgo-dev/nsgo/core"
 )
@@ -12,6 +13,9 @@ const Zero Entity = 0
 
 // ErrWorldDisposed reports an operation attempted on a World that has been disposed.
 var ErrWorldDisposed = errors.New("entities: world is disposed")
+
+// ErrParallelMutation reports a structural World or Store mutation attempted while a parallel query (ParEach1..ParEach4 or ParReduce1..ParReduce4) is running.
+var ErrParallelMutation = errors.New("entities: structural mutation forbidden during parallel query")
 
 // Entity is a 64-bit generational handle identifying an entity in a World.
 //
@@ -94,7 +98,8 @@ type World struct {
 	deferredHooks     []deferredHook
 	deferredHead      int
 	flushingHooks     bool
-	queryDepth        int
+	queryDepth        atomic.Int32
+	parDepth          atomic.Int32
 	slice             Slice
 	suppressHooks     bool
 	clearEpoch        uint64
@@ -104,6 +109,16 @@ type World struct {
 	changeTick     uint64
 	changes        []changeRecord
 	changeTracking bool
+}
+
+func (w *World) forbidParallelMutation(op string) bool {
+	if w == nil || w.parDepth.Load() == 0 {
+		return false
+	}
+	if parPanicOnStructuralMutation {
+		panic("entities: " + op + " is forbidden during parallel query; defer structural changes after the query with World.Commands")
+	}
+	return true
 }
 
 // ChangeKind identifies a component-store change.
@@ -127,7 +142,7 @@ type changeRecord struct {
 
 // ChangeTick returns an observation point on the world's change clock and turns change recording on. It advances the clock, so every change recorded after the call carries a later tick: passing the returned value to EachChange, AddedSince, ChangedSince or RemovedSince visits exactly the changes made since the call. Scheduler.Step also advances the clock before each system. The clock never goes back, not even on Clear or Reset.
 func (w *World) ChangeTick() uint64 {
-	if w == nil {
+	if w == nil || w.forbidParallelMutation("World.ChangeTick") {
 		return 0
 	}
 	w.changeTracking = true
@@ -155,7 +170,12 @@ func EachChange[T any](w *World, since uint64, fn func(Entity, ChangeKind, *T) b
 	if w == nil || fn == nil {
 		return
 	}
-	w.changeTracking = true
+	if !w.changeTracking {
+		if w.forbidParallelMutation("EachChange") {
+			return
+		}
+		w.changeTracking = true
+	}
 	s := existingStore[T](w)
 	for _, change := range w.changes {
 		if change.typeKey != typeKeyOf[T]() || change.tick <= since {
@@ -173,6 +193,9 @@ func EachChange[T any](w *World, since uint64, fn func(Entity, ChangeKind, *T) b
 
 // MarkChanged records a write through a component pointer returned by Get.
 func MarkChanged[T any](w *World, e Entity) {
+	if w == nil || w.forbidParallelMutation("MarkChanged") {
+		return
+	}
 	if s := existingStore[T](w); s != nil && s.Has(e) {
 		w.recordChange(typeKeyOf[T](), e, ChangeChanged)
 	}
@@ -180,6 +203,9 @@ func MarkChanged[T any](w *World, e Entity) {
 
 // Mut returns a component pointer and records a changed event for it.
 func Mut[T any](w *World, e Entity) (*T, bool) {
+	if w == nil || w.forbidParallelMutation("Mut") {
+		return nil, false
+	}
 	s := existingStore[T](w)
 	if s == nil {
 		return nil, false
@@ -275,7 +301,7 @@ func (w *World) nextSlotGen(idx int) uint32 {
 // Dispose releases all entities and component storage in w and marks w as disposed.
 // Calling Dispose more than once is a no-op. Dispose does not run lifecycle hooks.
 func (w *World) Dispose() {
-	if w.disposed {
+	if w == nil || w.forbidParallelMutation("World.Dispose") || w.disposed {
 		return
 	}
 	w.Reset()
@@ -373,6 +399,9 @@ func (w *World) applySpawn(e Entity, p *Prefab) {
 // Spawn creates a new live entity, recycling a previously destroyed slot when available.
 // It returns Zero if w has been disposed.
 func (w *World) Spawn() Entity {
+	if w == nil || w.forbidParallelMutation("World.Spawn") {
+		return Zero
+	}
 	e := w.allocSlot(slotAlive)
 	if e == Zero {
 		return Zero
@@ -393,7 +422,7 @@ func (w *World) Spawn() Entity {
 // Destroying Zero or an entity that is not alive in w is a no-op.
 // Registered OnRemove hooks run for each component on e before OnDestroy; under Hierarchy2D's RemoveCascade policy, children run their hooks before parents.
 func (w *World) Destroy(e Entity) {
-	if w == nil || !w.Alive(e) {
+	if w == nil || w.forbidParallelMutation("World.Destroy") || !w.Alive(e) {
 		return
 	}
 	policy := RemoveDetach
@@ -404,7 +433,7 @@ func (w *World) Destroy(e Entity) {
 }
 
 func (w *World) destroy(e Entity, policy RemovePolicy) {
-	if !w.Alive(e) {
+	if w.forbidParallelMutation("World.Destroy") || !w.Alive(e) {
 		return
 	}
 	idx := e.Index()
@@ -418,7 +447,7 @@ func (w *World) destroy(e Entity, policy RemovePolicy) {
 	}
 
 	deferHooks := len(w.deferredHooks) > 0
-	if !deferHooks && w.queryDepth > 0 {
+	if !deferHooks && w.queryDepth.Load() > 0 {
 		for _, s := range w.stores {
 			if s.isIterating() && s.hasIndex(idx) {
 				deferHooks = true
@@ -547,7 +576,7 @@ func (w *World) Each(fn func(Entity) bool) {
 // Clear removes all live entities and their components while preserving slot generations, allocated capacities, registered codecs and registered hooks for zero-allocation reuse.
 // All entity handles (including reserved command handles) issued before Clear become stale, pending commands are discarded, and Clear does not run hooks.
 func (w *World) Clear() {
-	if w.disposed {
+	if w == nil || w.forbidParallelMutation("World.Clear") || w.disposed {
 		return
 	}
 	w.clearEpoch++
@@ -580,7 +609,7 @@ func (w *World) Clear() {
 // Reset removes all entities and releases component and active entity backing storage while keeping bumped slot generations (so stale handles never alias newly spawned entities), registered codecs and registered hooks intact.
 // Pending commands are discarded and Reset does not run hooks.
 func (w *World) Reset() {
-	if w.disposed {
+	if w == nil || w.forbidParallelMutation("World.Reset") || w.disposed {
 		return
 	}
 	w.clearEpoch++

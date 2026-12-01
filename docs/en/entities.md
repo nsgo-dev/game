@@ -232,6 +232,54 @@ Compose predicates with `Not`, `And` and `Or`. Each condition runs immediately b
 
 `Each2Opt[A, B, C]` iterates required `A`/`B` stores while passing a nil `C` pointer when the optional component is absent, preserving smallest-store deterministic traversal without per-entity `Get` lookups.
 
+## Parallel queries and ordered reductions
+
+Heavy per-entity systems whose work depends only on each entity's own components and read-only shared inputs—such as RTS crowd steering, boids, projectile integration, or animation sampling—can fan out deterministically across cores with `ParEach1`–`ParEach4` and `ParReduce1`–`ParReduce4`.
+
+- **Deterministic chunking**: queries drive from the smallest sparse set (breaking ties in type-parameter order) and split its dense slice into fixed chunks of `ParOptions.ChunkSize` (default `DefaultParChunkSize`, 64). Chunk boundaries depend only on dense order and `ChunkSize`, never on `Workers` or `runtime.GOMAXPROCS(0)`.
+- **Ordered reductions**: `ParReduce1`–`ParReduce4` fold each chunk into a local partial result and combine non-empty chunk partials in ascending chunk order on every worker count (including `Workers: 1` and `js/wasm`). Because floating-point evaluation order and combination order never depend on goroutine completion order, results are bit-for-bit identical across `Workers: 1`, `2`, `4`, `8`, and web builds.
+- **Worker pool and web fallback**: `ParOptions{Workers: 0}` uses a fixed pool sized from `runtime.GOMAXPROCS(0)` (clamped to `max(64, GOMAXPROCS*2)`), pooling job descriptors and reduction buffers for zero steady-state allocations (hoist capturing closures outside the frame loop so Go does not allocate a fresh closure per tick). On `js/wasm`, or with `Workers: 1` or a single chunk, calls run inline on the caller's goroutine with no goroutines and no allocations.
+- **Which systems may use it**: callbacks may read and write only the component pointers handed to them (`*A`, `*B`, ...) and perform read-only lookups on other stores (`Get`, `Has`, `Alive`, `Count`, read-only `Each*`). Do not mutate shared state, write to another entity's components, or draw from a shared `random.Stream` inside a parallel callback.
+- **Structural mutations refused**: spawning, destroying, adding or removing components, recording on `World.Commands`, registering hooks/codecs, or mutating `Hierarchy2D` during a parallel query panics in development builds and is refused cleanly under `-tags release` (returning `ErrParallelMutation` on error-returning methods). Collect entities needing structural changes via `ParReduce*` (or mark a component field) and apply them with `w.Commands()` after the parallel query returns.
+
+Worked RTS crowd steering example (updating unit velocities and positions in parallel, then collecting arrived or defeated units in deterministic chunk order for `World.Commands`):
+
+```go
+type UnitPos struct{ X, Y float64 }
+type UnitSteer struct{ VX, VY, GoalX, GoalY, MaxSpeed float64; Arrived bool }
+
+opt := entities.ParOptions{ChunkSize: 64}
+
+// 1. Steer every unit independently in parallel against read-only flow/obstacle data.
+entities.ParEach2(world, opt, func(_ entities.Entity, p *UnitPos, s *UnitSteer) {
+	dx, dy := s.GoalX-p.X, s.GoalY-p.Y
+	dist := math.Sqrt(float64(dx*dx) + float64(dy*dy))
+	if dist < 2.0 {
+		s.VX, s.VY, s.Arrived = 0, 0, true
+		return
+	}
+	s.VX = (dx / dist) * s.MaxSpeed
+	s.VY = (dy / dist) * s.MaxSpeed
+	p.X += s.VX * dt.Seconds()
+	p.Y += s.VY * dt.Seconds()
+})
+
+// 2. Reduce in deterministic chunk order, then queue deferred commands serially.
+arrived := entities.ParReduce2(world, opt,
+	func(e entities.Entity, _ *UnitPos, s *UnitSteer, acc []entities.Entity) []entities.Entity {
+		if s.Arrived {
+			return append(acc, e)
+		}
+		return acc
+	},
+	func(a, b []entities.Entity) []entities.Entity { return append(a, b...) },
+)
+cmds := world.Commands()
+for _, e := range arrived {
+	entities.RemoveLater[UnitSteer](cmds, e)
+}
+```
+
 ## Deferred commands
 
 `w.Commands()` returns the world's deferred `*Commands` buffer so query callbacks and systems can spawn, destroy, or add and remove components without mutating stores during iteration.

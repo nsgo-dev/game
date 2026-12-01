@@ -62,9 +62,31 @@ for _, id := range slices.Sorted(maps.Keys(enemies)) {
 
 所有对模拟状态的修改都应在引擎的 goroutine 上、于 `Loop.Update` 内按顺序执行。
 
-- 不要让多个 goroutine 并发修改游戏状态或共享同一个 `random.Stream`。
+- 不要让多个 goroutine 并发修改共享游戏状态或共享同一个 `random.Stream`。
 - 不要用 `select` 监听多个同时就绪的 channel 来做玩法决策，因为 Go 会在就绪分支中伪随机选择。
 - 如果后台 goroutine 承担了寻路或区块生成等计算，应在确定的 tick 边界接收结果，并按规范的稳定键排序后再应用，而不要按完成到达顺序应用。
+
+### 受许可的数据并行 ECS 查询（`ParEach*` 与 `ParReduce*`）
+
+当重计算系统仅依据每个实体自身的组件和只读共享输入来更新状态——例如 RTS 群体转向、鸟群（boids）、弹幕积分或动画采样——请使用 `entities.ParEach1`–`ParEach4` 与 `entities.ParReduce1`–`ParReduce4`，而不要手写 goroutine 扇出：
+
+- **固定分块边界**：分块严格按 `ParOptions.ChunkSize`（默认 `DefaultParChunkSize`）切分驱动存储的稠密切片，绝不依赖 `Workers` 或 `runtime.GOMAXPROCS(0)`。
+- **按块有序归约**：`ParReduce*` 为每个块计算局部结果，并在所有工作协程数量下（包括 `Workers: 1` 以及 `js/wasm` 上的自动内联回退）按块升序调用 `combine`，使浮点求和与哈希折叠在多核与跨平台之间逐位一致。
+- **严格隔离**：回调只能写入传入给当前实体的组件指针，严禁生成、销毁、增删组件、修改共享状态或共享 `random.Stream`。结构变更在开发构建中会 panic，在 `-tags release` 构建中会被拒绝；请通过 `ParReduce*` 收集操作并在并行查询返回后提交给 `World.Commands()`。
+
+```go
+// RTS 群体示例：并行逐单位转向更新 + 按块有序速度平方和归约。
+opt := entities.ParOptions{ChunkSize: 64} // Workers 为 0 时桌面端使用 GOMAXPROCS 池，js/wasm 内联执行
+totalSpeedSq := entities.ParReduce2(world, opt,
+	func(_ entities.Entity, pos *UnitPos, steer *UnitSteer, acc float64) float64 {
+		// 只读流场/障碍查询，并且只修改 *pos 与 *steer。
+		sp2 := stepUnitSteering(pos, steer, readOnlyField, dt)
+		return acc + sp2
+	},
+	func(a, b float64) float64 { return a + b },
+)
+```
+详见[实体：并行查询与有序归约](entities.md#并行查询与有序归约)。
 
 ## 5. 保持浮点数计算顺序一致（并防止 arm64 FMA 漂移）
 

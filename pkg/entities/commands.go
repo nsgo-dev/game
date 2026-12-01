@@ -68,6 +68,9 @@ func (w *World) Commands() *Commands {
 		return nil
 	}
 	if w.commands.world == nil {
+		if w.forbidParallelMutation("World.Commands") {
+			return nil
+		}
 		w.commands.world = w
 	}
 	return &w.commands
@@ -92,7 +95,7 @@ func ensureCmdQueue[T any](c *Commands) *typedCmdQueue[T] {
 //
 // The returned Entity is not alive until ApplyCommands runs (World.Alive returns false and World.Count, World.Each and World.Snapshot exclude it), but it may be passed to SetLater, RemoveLater and Destroy or stored in components right away. If p is non-nil, p's component builders apply when the spawn runs. It returns Zero if c is nil or its World is disposed.
 func (c *Commands) Spawn(p *Prefab) Entity {
-	if c == nil || c.world == nil || c.world.disposed {
+	if c == nil || c.world == nil || c.world.forbidParallelMutation("Commands.Spawn") || c.world.disposed {
 		return Zero
 	}
 	e := c.world.reserve()
@@ -110,7 +113,7 @@ func (c *Commands) Spawn(p *Prefab) Entity {
 // Destroy records a deferred World.Destroy for e.
 // Destroying an already-dead entity or destroying the same entity more than once is a safe no-op when applied.
 func (c *Commands) Destroy(e Entity) {
-	if c == nil || c.world == nil || c.world.disposed || e == Zero {
+	if c == nil || c.world == nil || c.world.forbidParallelMutation("Commands.Destroy") || c.world.disposed || e == Zero {
 		return
 	}
 	c.entries = append(c.entries, cmdEntry{
@@ -121,7 +124,7 @@ func (c *Commands) Destroy(e Entity) {
 
 // Defer records fn to run against the World in record order when ApplyCommands runs.
 func (c *Commands) Defer(fn func(w *World)) {
-	if c == nil || c.world == nil || c.world.disposed || fn == nil {
+	if c == nil || c.world == nil || c.world.forbidParallelMutation("Commands.Defer") || c.world.disposed || fn == nil {
 		return
 	}
 	c.entries = append(c.entries, cmdEntry{
@@ -133,7 +136,7 @@ func (c *Commands) Defer(fn func(w *World)) {
 // SetLater records a deferred Set[T] for entity e.
 // It accepts both live entities and reserved handles returned by Commands.Spawn.
 func SetLater[T any](c *Commands, e Entity, v T) {
-	if c == nil || c.world == nil || c.world.disposed || e == Zero {
+	if c == nil || c.world == nil || c.world.forbidParallelMutation("SetLater") || c.world.disposed || e == Zero {
 		return
 	}
 	q := ensureCmdQueue[T](c)
@@ -149,7 +152,7 @@ func SetLater[T any](c *Commands, e Entity, v T) {
 
 // RemoveLater records a deferred Remove[T] for entity e.
 func RemoveLater[T any](c *Commands, e Entity) {
-	if c == nil || c.world == nil || c.world.disposed || e == Zero {
+	if c == nil || c.world == nil || c.world.forbidParallelMutation("RemoveLater") || c.world.disposed || e == Zero {
 		return
 	}
 	q := ensureCmdQueue[T](c)
@@ -164,7 +167,7 @@ func RemoveLater[T any](c *Commands, e Entity) {
 //
 // Commands recorded while ApplyCommands is running (from Defer callbacks or lifecycle hooks) are appended to the queue and executed in FIFO order before ApplyCommands returns. Calling ApplyCommands re-entrantly while it is already running returns 0; the outer call drains the remaining queue.
 func (w *World) ApplyCommands() int {
-	if w == nil || w.disposed {
+	if w == nil || w.forbidParallelMutation("World.ApplyCommands") || w.disposed {
 		return 0
 	}
 	c := &w.commands

@@ -211,3 +211,27 @@ func ExampleWorld_OnDestroy() {
 	// remove Entity(0:1) 5
 	// destroy Entity(0:1)
 }
+
+// ParEach2 updates each entity's own components across deterministic chunks, and ParReduce2 combines chunk partials in chunk order so the result is identical for every worker count.
+func ExampleParReduce2() {
+	w := entities.NewWorld()
+	defer w.Dispose()
+
+	for i := 1; i <= 4; i++ {
+		e := w.Spawn()
+		entities.Set(w, e, Pos{X: float32(i)})
+		entities.Set(w, e, Vel{X: 0.5})
+	}
+
+	opt := entities.ParOptions{Workers: 2, ChunkSize: 2}
+	entities.ParEach2(w, opt, func(_ entities.Entity, p *Pos, v *Vel) {
+		p.X += v.X
+	})
+	totalX := entities.ParReduce2(w, opt,
+		func(_ entities.Entity, p *Pos, _ *Vel, acc float32) float32 { return acc + p.X },
+		func(a, b float32) float32 { return a + b },
+	)
+	fmt.Printf("%.1f\n", totalX)
+	// Output:
+	// 12.0
+}

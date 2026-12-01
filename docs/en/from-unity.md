@@ -13,6 +13,7 @@ A game here is Go code inside an NSGo component rather than C# scripts attached 
 | `.unity` scene | YAML scene document (`sceneformat`) | [Editor & Scene Format](editor.md) |
 | `SceneManager.LoadScene`, additive loading | `scene.Manager.Switch`, `Push` and `Pop` | [scene](scene.md) |
 | GameObject with components, `MonoBehaviour` | `entities.World` entities, components and systems | [Entities](entities.md) |
+| Jobs System (`IJobEntity`, `IJobParallelFor`) | `entities.ParEach1`–`ParEach4` and chunk-ordered `ParReduce1`–`ParReduce4` | [Entities](entities.md#parallel-queries-and-ordered-reductions) |
 | `Transform` hierarchy | `scene3d.Node` tree | [scene3d](scene3d.md) |
 | Prefab, `Instantiate`, `Destroy` | `entities.Prefab`, `World.Spawn`, `World.Destroy` | [Entities](entities.md) |
 | `Resources.Load`, Addressables | `"asset:"` URIs for images and sounds, `assets.Manager` groups over an embedded file system | [assets](assets.md) |
@@ -37,7 +38,7 @@ Unity attaches behaviour to objects; here data and behaviour are apart, as in Un
 
 - An `entities.Entity` is a handle with a generation, so a destroyed one is never mistaken for a new one (Unity's "destroyed object" checks).
 - Components are plain Go structs: `entities.Set(world, e, Health{HP: 10})`, `Get`, `Has` and `Remove`.
-- A `MonoBehaviour`'s `FixedUpdate` becomes a system that runs over every entity with the components it needs (`entities.Each2[Position, Velocity]`). `Scheduler.AddSystem` with `Before` and `After` fixes the order, where Unity uses Script Execution Order.
+- A `MonoBehaviour`'s `FixedUpdate` becomes a system that runs over every entity with the components it needs (`entities.Each2[Position, Velocity]`). `Scheduler.AddSystem` with `Before` and `After` fixes the order, where Unity uses Script Execution Order. For heavy per-entity systems that Unity's Jobs System (`IJobEntity` / `IJobParallelFor`) would fan out across cores, `entities.ParEach2` and chunk-ordered `entities.ParReduce2` run across a fixed worker pool with deterministic results across worker counts and an automatic inline fallback on `js/wasm`; structural edits defer through `World.Commands()` (like `EntityCommandBuffer`).
 - A prefab is an `entities.Prefab`: `With` adds a component value, `Clone` makes a variant, `Spawn` and `SpawnN` instantiate.
 
 See [Entities](entities.md). For 3D transforms, `scene3d.Node` holds a parent, children and a local position, rotation and scale; sockets stand in for attaching a weapon to a bone, and `FindByName` and `FindByTag` for `GameObject.Find` and tags. See [scene3d](scene3d.md).

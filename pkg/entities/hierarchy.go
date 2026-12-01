@@ -160,6 +160,9 @@ func NewHierarchy2D(w *World) *Hierarchy2D {
 	if w.hierarchy != nil {
 		return w.hierarchy
 	}
+	if w.forbidParallelMutation("NewHierarchy2D") {
+		return nil
+	}
 	h := &Hierarchy2D{
 		world:         w,
 		localStore:    ensureStore[Transform2D](w),
@@ -216,6 +219,9 @@ func (h *Hierarchy2D) RemovePolicy() RemovePolicy {
 func (h *Hierarchy2D) SetParent(child, parent Entity, keepWorld bool) error {
 	if h == nil || h.world == nil {
 		return ErrDeadEntity
+	}
+	if h.world.forbidParallelMutation("Hierarchy2D.SetParent") {
+		return ErrParallelMutation
 	}
 	if h.world.disposed {
 		return ErrWorldDisposed
@@ -282,7 +288,7 @@ func (h *Hierarchy2D) SetParent(child, parent Entity, keepWorld bool) error {
 // When keepWorld is true, child's local Transform2D is updated to its composed world transform before detaching.
 // Detaching Zero, a dead entity, or an entity that is already a root is a no-op.
 func (h *Hierarchy2D) Detach(child Entity, keepWorld bool) {
-	if h == nil || h.world == nil || h.world.disposed || !h.world.Alive(child) {
+	if h == nil || h.world == nil || h.world.forbidParallelMutation("Hierarchy2D.Detach") || h.world.disposed || !h.world.Alive(child) {
 		return
 	}
 	idx := int(child.Index())
@@ -562,7 +568,7 @@ func (h *Hierarchy2D) Local(e Entity) (Transform2D, bool) {
 // SetLocal sets e's local Transform2D and marks e and its descendants dirty.
 // It is a no-op if e is not alive.
 func (h *Hierarchy2D) SetLocal(e Entity, t Transform2D) {
-	if h == nil || h.world == nil || h.world.disposed || !h.world.Alive(e) {
+	if h == nil || h.world == nil || h.world.forbidParallelMutation("Hierarchy2D.SetLocal") || h.world.disposed || !h.world.Alive(e) {
 		return
 	}
 	h.ensureNode(e)
@@ -573,7 +579,7 @@ func (h *Hierarchy2D) SetLocal(e Entity, t Transform2D) {
 // SetPosition updates e's local (X, Y) position and marks e and its descendants dirty.
 // If e does not yet have a Transform2D, NewTransform2D(x, y) is attached.
 func (h *Hierarchy2D) SetPosition(e Entity, x, y float32) {
-	if h == nil || h.world == nil || h.world.disposed || !h.world.Alive(e) {
+	if h == nil || h.world == nil || h.world.forbidParallelMutation("Hierarchy2D.SetPosition") || h.world.disposed || !h.world.Alive(e) {
 		return
 	}
 	h.ensureNode(e)
@@ -589,7 +595,7 @@ func (h *Hierarchy2D) SetPosition(e Entity, x, y float32) {
 // SetRotation updates e's local rotation in radians and marks e and its descendants dirty.
 // If e does not yet have a Transform2D, IdentityTransform2D with the given rotation is attached.
 func (h *Hierarchy2D) SetRotation(e Entity, rotation float32) {
-	if h == nil || h.world == nil || h.world.disposed || !h.world.Alive(e) {
+	if h == nil || h.world == nil || h.world.forbidParallelMutation("Hierarchy2D.SetRotation") || h.world.disposed || !h.world.Alive(e) {
 		return
 	}
 	h.ensureNode(e)
@@ -606,7 +612,7 @@ func (h *Hierarchy2D) SetRotation(e Entity, rotation float32) {
 // SetScale updates e's local (ScaleX, ScaleY) and marks e and its descendants dirty.
 // If e does not yet have a Transform2D, IdentityTransform2D with the given scale is attached.
 func (h *Hierarchy2D) SetScale(e Entity, sx, sy float32) {
-	if h == nil || h.world == nil || h.world.disposed || !h.world.Alive(e) {
+	if h == nil || h.world == nil || h.world.forbidParallelMutation("Hierarchy2D.SetScale") || h.world.disposed || !h.world.Alive(e) {
 		return
 	}
 	h.ensureNode(e)
@@ -625,7 +631,7 @@ func (h *Hierarchy2D) SetScale(e Entity, sx, sy float32) {
 // SetVisible updates e's local visibility and marks e and its descendants dirty.
 // If e does not yet have a Transform2D, IdentityTransform2D with the given visibility is attached.
 func (h *Hierarchy2D) SetVisible(e Entity, visible bool) {
-	if h == nil || h.world == nil || h.world.disposed || !h.world.Alive(e) {
+	if h == nil || h.world == nil || h.world.forbidParallelMutation("Hierarchy2D.SetVisible") || h.world.disposed || !h.world.Alive(e) {
 		return
 	}
 	h.ensureNode(e)
@@ -642,7 +648,7 @@ func (h *Hierarchy2D) SetVisible(e Entity, visible bool) {
 // MarkDirty marks e and all of its descendants as needing world-transform recomputation.
 // Call MarkDirty after mutating a *Transform2D pointer obtained directly from Store[Transform2D].
 func (h *Hierarchy2D) MarkDirty(e Entity) {
-	if h == nil || h.world == nil || h.world.disposed || !h.world.Alive(e) {
+	if h == nil || h.world == nil || h.world.forbidParallelMutation("Hierarchy2D.MarkDirty") || h.world.disposed || !h.world.Alive(e) {
 		return
 	}
 	h.ensureNode(e)
@@ -664,7 +670,7 @@ func (h *Hierarchy2D) IsDirty(e Entity) bool {
 // Sync updates WorldTransform2D for all dirty subtrees in topological parent-before-child order, skipping clean nodes completely.
 // It returns the number of entities whose WorldTransform2D was recomputed and performs zero heap allocations in steady state.
 func (h *Hierarchy2D) Sync() int {
-	if h == nil || h.world == nil || h.world.disposed || len(h.dirtyRoots) == 0 {
+	if h == nil || h.world == nil || h.world.forbidParallelMutation("Hierarchy2D.Sync") || h.world.disposed || len(h.dirtyRoots) == 0 {
 		return 0
 	}
 	updated := 0
@@ -726,6 +732,14 @@ func (h *Hierarchy2D) WorldTransform(e Entity) (WorldTransform2D, bool) {
 	}
 	idx := int(e.Index())
 	inHierarchy := idx < len(h.nodes) && h.nodes[idx].entity == e
+	if inHierarchy && !h.nodes[idx].dirty {
+		if wp, ok := h.worldStore.Get(e); ok {
+			return *wp, true
+		}
+	}
+	if h.world.forbidParallelMutation("Hierarchy2D.WorldTransform") {
+		return WorldTransform2D{}, false
+	}
 	if !inHierarchy {
 		if !h.localStore.Has(e) {
 			return WorldTransform2D{}, false
@@ -742,7 +756,7 @@ func (h *Hierarchy2D) WorldTransform(e Entity) (WorldTransform2D, bool) {
 //
 // In all cases, parent/child links are cleaned up so no dangling handles remain.
 func (h *Hierarchy2D) DestroyWithPolicy(e Entity, policy RemovePolicy) {
-	if h == nil || h.world == nil || h.world.disposed || !h.world.Alive(e) {
+	if h == nil || h.world == nil || h.world.forbidParallelMutation("Hierarchy2D.DestroyWithPolicy") || h.world.disposed || !h.world.Alive(e) {
 		return
 	}
 	h.world.destroy(e, policy)

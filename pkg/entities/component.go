@@ -1,5 +1,7 @@
 package entities
 
+import "sync/atomic"
+
 // typeKey uniquely identifies a component type T without using reflect.
 // Boxing a zero-sized typeTag[T]{} into any allocates zero bytes because the Go runtime uses a static type descriptor and zerobase.
 type typeKey any
@@ -39,7 +41,7 @@ type Store[T any] struct {
 	// sparse stores (denseIndex + 1) indexed by Entity.Index(); 0 marks absence.
 	sparse []int32
 
-	iterDepth        int
+	iterDepth        atomic.Int32
 	isGroups         bool
 	addHooks         []componentHook[T]
 	addHookDepth     int
@@ -74,7 +76,11 @@ func ensureStore[T any](w *World) *Store[T] {
 		if s, ok := w.byType[k]; ok {
 			return s.(*Store[T])
 		}
-	} else {
+	}
+	if w.forbidParallelMutation("Component") {
+		return nil
+	}
+	if w.byType == nil {
 		w.byType = make(map[typeKey]anyStore)
 	}
 	s := &Store[T]{world: w, isGroups: k == typeKeyOf[Groups]()}
@@ -101,11 +107,16 @@ func (s *Store[T]) swapFrom(other anyStore) {
 }
 
 // Len returns the number of entities that currently carry component T.
-func (s *Store[T]) Len() int { return len(s.dense) }
+func (s *Store[T]) Len() int {
+	if s == nil {
+		return 0
+	}
+	return len(s.dense)
+}
 
 // Set attaches or replaces component v on e. It is a no-op if e is not alive in the store's World.
 func (s *Store[T]) Set(e Entity, v T) {
-	if !s.world.Alive(e) {
+	if s == nil || (s.world != nil && s.world.forbidParallelMutation("Store.Set")) || !s.world.Alive(e) {
 		return
 	}
 	idx := int(e.Index())
@@ -145,7 +156,7 @@ func (s *Store[T]) Set(e Entity, v T) {
 	}
 	s.world.recordChange(s.key(), e, ChangeAdded)
 	if !s.world.suppressHooks && len(s.addHooks) > 0 {
-		if s.iterDepth > 0 || len(s.world.deferredHooks) > 0 {
+		if s.iterDepth.Load() > 0 || len(s.world.deferredHooks) > 0 {
 			valIdx := len(s.deferredAdds)
 			s.deferredAdds = append(s.deferredAdds, v)
 			s.world.enqueueDeferredHook(deferredHook{
@@ -178,7 +189,7 @@ func (s *Store[T]) Has(e Entity) bool {
 
 // Remove detaches component T from e if present. It is a no-op if e is stale or lacks T.
 func (s *Store[T]) Remove(e Entity) {
-	if !s.Has(e) {
+	if s == nil || (s.world != nil && s.world.forbidParallelMutation("Store.Remove")) || !s.Has(e) {
 		return
 	}
 	s.removeOne(e.Index())
@@ -194,15 +205,15 @@ func (s *Store[T]) Each(fn func(Entity, *T) bool) {
 		return
 	}
 	w := s.world
-	s.iterDepth++
+	s.iterDepth.Add(1)
 	if w != nil {
-		w.queryDepth++
+		w.queryDepth.Add(1)
 	}
 	defer func() {
-		s.iterDepth--
+		s.iterDepth.Add(-1)
 		if w != nil {
-			w.queryDepth--
-			if len(w.deferredHooks) > 0 {
+			w.queryDepth.Add(-1)
+			if w.parDepth.Load() == 0 && len(w.deferredHooks) > 0 {
 				w.flushDeferredHooks()
 			}
 		}
@@ -224,7 +235,7 @@ func (s *Store[T]) hasIndex(idx uint32) bool {
 }
 
 func (s *Store[T]) isIterating() bool {
-	return s.iterDepth > 0
+	return s.iterDepth.Load() > 0
 }
 
 func (s *Store[T]) denseIndex(e Entity) (int, bool) {
@@ -283,7 +294,7 @@ func (s *Store[T]) removeOne(idx uint32) {
 	if !ok || s.world.suppressHooks || len(s.removeHooks) == 0 {
 		return
 	}
-	if s.iterDepth > 0 || len(s.world.deferredHooks) > 0 {
+	if s.iterDepth.Load() > 0 || len(s.world.deferredHooks) > 0 {
 		valIdx := len(s.deferredRemoves)
 		s.deferredRemoves = append(s.deferredRemoves, val)
 		s.world.enqueueDeferredHook(deferredHook{
@@ -305,7 +316,7 @@ func (s *Store[T]) removeForDestroy(idx uint32, deferHooks bool) (bool, int) {
 	if !ok || s.world.suppressHooks || len(s.removeHooks) == 0 {
 		return false, 0
 	}
-	if deferHooks || s.iterDepth > 0 || len(s.world.deferredHooks) > 0 {
+	if deferHooks || s.iterDepth.Load() > 0 || len(s.world.deferredHooks) > 0 {
 		valIdx := len(s.deferredRemoves)
 		s.deferredRemoves = append(s.deferredRemoves, val)
 		s.world.enqueueDeferredHook(deferredHook{
@@ -538,7 +549,7 @@ func (s *Store[T]) reset() {
 // Set attaches or replaces component v on entity e in w. It is a no-op if e is not alive in w.
 // Setting a Transform2D while the World has a Hierarchy2D marks e and its descendants dirty, exactly like Hierarchy2D.SetLocal, so WorldTransform2D never goes stale (#546). Writing through a pointer from Get or a Store still needs Hierarchy2D.MarkDirty.
 func Set[T any](w *World, e Entity, v T) {
-	if w == nil || !w.Alive(e) {
+	if w == nil || w.forbidParallelMutation("Set") || !w.Alive(e) {
 		return
 	}
 	if t, ok := any(v).(Transform2D); ok && w.hierarchy != nil {
@@ -568,6 +579,9 @@ func Has[T any](w *World, e Entity) bool {
 
 // Remove detaches component T from entity e in w if present.
 func Remove[T any](w *World, e Entity) {
+	if w == nil || w.forbidParallelMutation("Remove") {
+		return
+	}
 	s := existingStore[T](w)
 	if s == nil {
 		return

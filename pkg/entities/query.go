@@ -20,18 +20,18 @@ func Each1Without[A, X any](w *World, fn func(Entity, *A) bool) {
 		return
 	}
 	sx := existingStore[X](w)
-	sa.iterDepth++
+	sa.iterDepth.Add(1)
 	if sx != nil {
-		sx.iterDepth++
+		sx.iterDepth.Add(1)
 	}
-	w.queryDepth++
+	w.queryDepth.Add(1)
 	defer func() {
-		sa.iterDepth--
+		sa.iterDepth.Add(-1)
 		if sx != nil {
-			sx.iterDepth--
+			sx.iterDepth.Add(-1)
 		}
-		w.queryDepth--
-		if len(w.deferredHooks) > 0 {
+		w.queryDepth.Add(-1)
+		if w.parDepth.Load() == 0 && len(w.deferredHooks) > 0 {
 			w.flushDeferredHooks()
 		}
 	}()
@@ -67,14 +67,14 @@ func Each2[A, B any](w *World, fn func(Entity, *A, *B) bool) {
 	if sb == nil || len(sb.dense) == 0 {
 		return
 	}
-	sa.iterDepth++
-	sb.iterDepth++
-	w.queryDepth++
+	sa.iterDepth.Add(1)
+	sb.iterDepth.Add(1)
+	w.queryDepth.Add(1)
 	defer func() {
-		sa.iterDepth--
-		sb.iterDepth--
-		w.queryDepth--
-		if len(w.deferredHooks) > 0 {
+		sa.iterDepth.Add(-1)
+		sb.iterDepth.Add(-1)
+		w.queryDepth.Add(-1)
+		if w.parDepth.Load() == 0 && len(w.deferredHooks) > 0 {
 			w.flushDeferredHooks()
 		}
 	}()
@@ -119,20 +119,20 @@ func Each2Without[A, B, X any](w *World, fn func(Entity, *A, *B) bool) {
 		return
 	}
 	sx := existingStore[X](w)
-	sa.iterDepth++
-	sb.iterDepth++
+	sa.iterDepth.Add(1)
+	sb.iterDepth.Add(1)
 	if sx != nil {
-		sx.iterDepth++
+		sx.iterDepth.Add(1)
 	}
-	w.queryDepth++
+	w.queryDepth.Add(1)
 	defer func() {
-		sa.iterDepth--
-		sb.iterDepth--
+		sa.iterDepth.Add(-1)
+		sb.iterDepth.Add(-1)
 		if sx != nil {
-			sx.iterDepth--
+			sx.iterDepth.Add(-1)
 		}
-		w.queryDepth--
-		if len(w.deferredHooks) > 0 {
+		w.queryDepth.Add(-1)
+		if w.parDepth.Load() == 0 && len(w.deferredHooks) > 0 {
 			w.flushDeferredHooks()
 		}
 	}()
@@ -171,20 +171,20 @@ func Each2Opt[A, B, C any](w *World, fn func(Entity, *A, *B, *C) bool) {
 		return
 	}
 	sc := existingStore[C](w)
-	sa.iterDepth++
-	sb.iterDepth++
+	sa.iterDepth.Add(1)
+	sb.iterDepth.Add(1)
 	if sc != nil {
-		sc.iterDepth++
+		sc.iterDepth.Add(1)
 	}
-	w.queryDepth++
+	w.queryDepth.Add(1)
 	defer func() {
-		sa.iterDepth--
-		sb.iterDepth--
+		sa.iterDepth.Add(-1)
+		sb.iterDepth.Add(-1)
 		if sc != nil {
-			sc.iterDepth--
+			sc.iterDepth.Add(-1)
 		}
-		w.queryDepth--
-		if len(w.deferredHooks) > 0 {
+		w.queryDepth.Add(-1)
+		if w.parDepth.Load() == 0 && len(w.deferredHooks) > 0 {
 			w.flushDeferredHooks()
 		}
 	}()
@@ -241,16 +241,16 @@ func Each3[A, B, C any](w *World, fn func(Entity, *A, *B, *C) bool) {
 	if sc == nil || len(sc.dense) == 0 {
 		return
 	}
-	sa.iterDepth++
-	sb.iterDepth++
-	sc.iterDepth++
-	w.queryDepth++
+	sa.iterDepth.Add(1)
+	sb.iterDepth.Add(1)
+	sc.iterDepth.Add(1)
+	w.queryDepth.Add(1)
 	defer func() {
-		sa.iterDepth--
-		sb.iterDepth--
-		sc.iterDepth--
-		w.queryDepth--
-		if len(w.deferredHooks) > 0 {
+		sa.iterDepth.Add(-1)
+		sb.iterDepth.Add(-1)
+		sc.iterDepth.Add(-1)
+		w.queryDepth.Add(-1)
+		if w.parDepth.Load() == 0 && len(w.deferredHooks) > 0 {
 			w.flushDeferredHooks()
 		}
 	}()
@@ -319,22 +319,22 @@ func Each3Without[A, B, C, X any](w *World, fn func(Entity, *A, *B, *C) bool) {
 		return
 	}
 	sx := existingStore[X](w)
-	sa.iterDepth++
-	sb.iterDepth++
-	sc.iterDepth++
+	sa.iterDepth.Add(1)
+	sb.iterDepth.Add(1)
+	sc.iterDepth.Add(1)
 	if sx != nil {
-		sx.iterDepth++
+		sx.iterDepth.Add(1)
 	}
-	w.queryDepth++
+	w.queryDepth.Add(1)
 	defer func() {
-		sa.iterDepth--
-		sb.iterDepth--
-		sc.iterDepth--
+		sa.iterDepth.Add(-1)
+		sb.iterDepth.Add(-1)
+		sc.iterDepth.Add(-1)
 		if sx != nil {
-			sx.iterDepth--
+			sx.iterDepth.Add(-1)
 		}
-		w.queryDepth--
-		if len(w.deferredHooks) > 0 {
+		w.queryDepth.Add(-1)
+		if w.parDepth.Load() == 0 && len(w.deferredHooks) > 0 {
 			w.flushDeferredHooks()
 		}
 	}()
@@ -408,18 +408,18 @@ func Each4[A, B, C, D any](w *World, fn func(Entity, *A, *B, *C, *D) bool) {
 	if sd == nil || len(sd.dense) == 0 {
 		return
 	}
-	sa.iterDepth++
-	sb.iterDepth++
-	sc.iterDepth++
-	sd.iterDepth++
-	w.queryDepth++
+	sa.iterDepth.Add(1)
+	sb.iterDepth.Add(1)
+	sc.iterDepth.Add(1)
+	sd.iterDepth.Add(1)
+	w.queryDepth.Add(1)
 	defer func() {
-		sa.iterDepth--
-		sb.iterDepth--
-		sc.iterDepth--
-		sd.iterDepth--
-		w.queryDepth--
-		if len(w.deferredHooks) > 0 {
+		sa.iterDepth.Add(-1)
+		sb.iterDepth.Add(-1)
+		sc.iterDepth.Add(-1)
+		sd.iterDepth.Add(-1)
+		w.queryDepth.Add(-1)
+		if w.parDepth.Load() == 0 && len(w.deferredHooks) > 0 {
 			w.flushDeferredHooks()
 		}
 	}()

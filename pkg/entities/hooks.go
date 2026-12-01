@@ -35,7 +35,7 @@ type destroyRemove struct {
 // OnSpawn registers fn to run in registration order whenever an entity becomes alive via World.Spawn, Prefab.Spawn, or a deferred Commands.Spawn applied by ApplyCommands.
 // It returns an idempotent function that unregisters the hook. Clear, Reset, Restore and Dispose do not run hooks.
 func (w *World) OnSpawn(fn func(Entity)) (remove func()) {
-	if w == nil || w.disposed || fn == nil {
+	if w == nil || w.forbidParallelMutation("World.OnSpawn") || w.disposed || fn == nil {
 		return func() {}
 	}
 	w.nextHookID++
@@ -55,7 +55,7 @@ func (w *World) OnSpawn(fn func(Entity)) (remove func()) {
 // Under Hierarchy2D's RemoveCascade policy, children run their OnRemove and OnDestroy hooks before their parents.
 // It returns an idempotent function that unregisters the hook. Clear, Reset, Restore and Dispose do not run hooks.
 func (w *World) OnDestroy(fn func(Entity)) (remove func()) {
-	if w == nil || w.disposed || fn == nil {
+	if w == nil || w.forbidParallelMutation("World.OnDestroy") || w.disposed || fn == nil {
 		return func() {}
 	}
 	w.nextHookID++
@@ -75,7 +75,7 @@ func (w *World) OnDestroy(fn func(Entity)) (remove func()) {
 // Replacing an existing T with Set does not invoke OnAdd. Hooks never run while Store[T] is being queried; if a component is added during a query of the same store, the hook runs as soon as the query exits.
 // It returns an idempotent function that unregisters the hook. Clear, Reset, Restore and Dispose do not run hooks.
 func OnAdd[T any](w *World, fn func(Entity, *T)) (remove func()) {
-	if w == nil || w.disposed || fn == nil {
+	if w == nil || w.forbidParallelMutation("OnAdd") || w.disposed || fn == nil {
 		return func() {}
 	}
 	s := ensureStore[T](w)
@@ -96,7 +96,7 @@ func OnAdd[T any](w *World, fn func(Entity, *T)) (remove func()) {
 // During World.Destroy, OnRemove runs for each component before OnDestroy. Hooks never run while Store[T] is being queried; if a component is removed during a query of the same store, the hook runs as soon as the query exits.
 // It returns an idempotent function that unregisters the hook. Clear, Reset, Restore and Dispose do not run hooks.
 func OnRemove[T any](w *World, fn func(Entity, *T)) (remove func()) {
-	if w == nil || w.disposed || fn == nil {
+	if w == nil || w.forbidParallelMutation("OnRemove") || w.disposed || fn == nil {
 		return func() {}
 	}
 	s := ensureStore[T](w)
@@ -244,7 +244,7 @@ func (w *World) flushDeferredHooks() {
 			normalReturn = true
 			return
 		}
-		if h.kind == deferredHookDestroy && w.queryDepth > 0 {
+		if h.kind == deferredHookDestroy && w.queryDepth.Load() > 0 {
 			normalReturn = true
 			return
 		}

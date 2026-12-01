@@ -62,9 +62,31 @@ for _, id := range slices.Sorted(maps.Keys(enemies)) {
 
 Run all simulation mutations sequentially on the engine's goroutine inside `Loop.Update`.
 
-- Do not let multiple goroutines mutate game state or draw from the same `random.Stream`.
+- Do not let multiple goroutines mutate shared game state or draw from the same `random.Stream`.
 - Do not make gameplay decisions from `select` over multiple ready channels, because Go chooses among ready cases pseudo-randomly.
 - If background work (such as pathfinding or procedural chunk generation) runs off-thread, deliver its result at a deterministic tick boundary and apply queued results sorted by a canonical key rather than arrival order.
+
+### Sanctioned data-parallel ECS queries (`ParEach*` and `ParReduce*`)
+
+When a heavy system updates each entity solely from its own components and read-only shared inputs—such as RTS crowd steering, boids, projectile integration, or animation sampling—use `entities.ParEach1`–`ParEach4` and `entities.ParReduce1`–`ParReduce4` instead of spawning goroutines by hand:
+
+- **Fixed chunk boundaries**: chunks partition the driver store's dense slice strictly by `ParOptions.ChunkSize` (default `DefaultParChunkSize`), never by `Workers` or `runtime.GOMAXPROCS(0)`.
+- **Chunk-ordered reductions**: `ParReduce*` computes one partial result per chunk and calls `combine` in ascending chunk order on every worker count (including `Workers: 1` and the automatic inline fallback on `js/wasm`), keeping floating-point sums and hash folds bit-for-bit identical across cores and platforms.
+- **Strict isolation**: callbacks may write only the component pointers handed to them and must never spawn, destroy, add/remove components, mutate shared state, or draw from a shared `random.Stream`. Structural mutations panic in development builds and are refused under `-tags release`; collect actions with `ParReduce*` and enqueue them on `World.Commands()` after the parallel query returns.
+
+```go
+// Worked RTS crowd example: parallel per-unit steering + chunk-ordered energy reduction.
+opt := entities.ParOptions{ChunkSize: 64} // 0 workers uses the GOMAXPROCS pool on desktop and runs inline on js/wasm
+totalSpeedSq := entities.ParReduce2(world, opt,
+	func(_ entities.Entity, pos *UnitPos, steer *UnitSteer, acc float64) float64 {
+		// Read-only obstacle/flow lookups plus writes strictly to *pos and *steer.
+		sp2 := stepUnitSteering(pos, steer, readOnlyField, dt)
+		return acc + sp2
+	},
+	func(a, b float64) float64 { return a + b },
+)
+```
+See [Entities: Parallel queries and ordered reductions](entities.md#parallel-queries-and-ordered-reductions).
 
 ## 5. Keep floating-point evaluation order consistent (and prevent arm64 FMA drift)
 

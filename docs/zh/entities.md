@@ -232,6 +232,54 @@ if err := entities.LoadWorld(store, "slot1", fresh); err != nil {
 
 `Each2Opt[A, B, C]` 只遍历必需的 `A`/`B` 存储，并在可选组件缺失时传入 nil 的 `C` 指针，保留最小存储驱动的确定性遍历，避免逐实体 `Get` 查询。
 
+## 并行查询与有序归约
+
+对于只依赖实体自身组件与只读共享输入的重计算系统——例如 RTS 群体转向、鸟群（boids）、弹幕积分或骨骼动画采样——可以使用 `ParEach1`–`ParEach4` 与 `ParReduce1`–`ParReduce4` 确定性地利用多核。
+
+- **确定性分块**：查询从最小的稀疏集合出发（数量相同时按类型参数顺序决胜），把它的稠密切片按 `ParOptions.ChunkSize`（默认 `DefaultParChunkSize`，即 64）切成固定大小的块。分块边界只取决于稠密顺序和 `ChunkSize`，绝不依赖 `Workers` 或 `runtime.GOMAXPROCS(0)`。
+- **有序归约**：`ParReduce1`–`ParReduce4` 为每个块计算局部归约结果，并在任意工作协程数量下（包括 `Workers: 1` 和 `js/wasm`）按块编号升序依次调用 `combine` 合并非空块。由于浮点求值与合并顺序完全不依赖 goroutine 完成先后，结果在 `Workers: 1`、`2`、`4`、`8` 以及 Web 构建上逐位一致。
+- **固定协程池与 Web 回退**：`ParOptions{Workers: 0}` 使用按 `runtime.GOMAXPROCS(0)` 设定的固定工作池（上限夹紧至 `max(64, GOMAXPROCS*2)`），复用任务描述符与归约缓冲区以实现稳态零堆分配（把捕获局部变量的闭包提到帧循环外部，可避免 Go 每帧分配闭包）。在 `js/wasm` 上，或 `Workers: 1`、或仅有一个分块时，直接在调用方 goroutine 内联执行，不启动协程也不分配内存。
+- **适用范围**：回调只能读写传入给当前实体的组件指针（`*A`、`*B` 等），并可对其他存储做只读查询（`Get`、`Has`、`Alive`、`Count` 以及只读 `Each*`）。不要在并行回调中修改共享可变状态、写入其他实体的组件，或从共享的 `random.Stream` 取随机数。
+- **拒绝结构变更**：在并行查询期间生成、销毁实体、增删组件、向 `World.Commands` 记录命令、注册钩子/编解码器或修改 `Hierarchy2D`，在开发构建中会立即 panic，在 `-tags release` 构建中会被安全拒绝（返回错误的方法会返回 `ErrParallelMutation`）。需要结构变更时，可通过 `ParReduce*` 收集实体（或标记组件字段），在并行查询返回后统一写入 `w.Commands()`。
+
+RTS 群体转向示例（并行更新每个单位的速度与位置，再按确定性分块顺序收集到达单位并交由 `World.Commands` 延迟处理）：
+
+```go
+type UnitPos struct{ X, Y float64 }
+type UnitSteer struct{ VX, VY, GoalX, GoalY, MaxSpeed float64; Arrived bool }
+
+opt := entities.ParOptions{ChunkSize: 64}
+
+// 1. 依据只读流场或障碍数据，并行独立更新每个单位的转向与位置。
+entities.ParEach2(world, opt, func(_ entities.Entity, p *UnitPos, s *UnitSteer) {
+	dx, dy := s.GoalX-p.X, s.GoalY-p.Y
+	dist := math.Sqrt(float64(dx*dx) + float64(dy*dy))
+	if dist < 2.0 {
+		s.VX, s.VY, s.Arrived = 0, 0, true
+		return
+	}
+	s.VX = (dx / dist) * s.MaxSpeed
+	s.VY = (dy / dist) * s.MaxSpeed
+	p.X += s.VX * dt.Seconds()
+	p.Y += s.VY * dt.Seconds()
+})
+
+// 2. 按确定的分块顺序归约，随后串行排入延迟命令。
+arrived := entities.ParReduce2(world, opt,
+	func(e entities.Entity, _ *UnitPos, s *UnitSteer, acc []entities.Entity) []entities.Entity {
+		if s.Arrived {
+			return append(acc, e)
+		}
+		return acc
+	},
+	func(a, b []entities.Entity) []entities.Entity { return append(a, b...) },
+)
+cmds := world.Commands()
+for _, e := range arrived {
+	entities.RemoveLater[UnitSteer](cmds, e)
+}
+```
+
 ## 延迟命令
 
 `w.Commands()` 返回世界所属的延迟命令缓冲区 `*Commands`，让查询回调和系统可以安全地生成、销毁实体或增删组件，而不在遍历期间修改存储。
