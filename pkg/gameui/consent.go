@@ -793,15 +793,18 @@ func (s *ConsentSettingsSection) Widgets() *VBox {
 	for _, spec := range s.consent.Purposes() {
 		p := spec.Purpose
 		pTitle, _ := resolveConsentPurposeCopy(s.catalog, s.locale, spec)
-		children = append(children, &Toggle{
+		toggle := &Toggle{
 			Label:   pTitle,
 			Checked: s.consent.Allowed(p),
 			Style:   ToggleSwitch,
 			Height:  36,
-			OnChange: func(checked bool) {
-				_ = s.SetAllowed(p, checked)
-			},
-		})
+		}
+		toggle.OnChange = func(checked bool) {
+			if err := s.SetAllowed(p, checked); err != nil {
+				toggle.Checked = s.consent.Allowed(p)
+			}
+		}
+		children = append(children, toggle)
 	}
 	return &VBox{
 		Spacing:  8,

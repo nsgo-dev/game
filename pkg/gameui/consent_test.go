@@ -1,6 +1,7 @@
 package gameui_test
 
 import (
+	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -197,7 +198,24 @@ func TestConsentSettingsSectionDisplaysRecordsAndUpdatesConsent(t *testing.T) {
 	if consent.Allowed(liveops.AnalyticsPurpose) {
 		t.Fatal("canvas toggle OnChange(false) did not revoke analytics")
 	}
+
+	// Failed storage save snaps canvas toggle back to fail-closed state.
+	failStore := &failingConsentStorage{err: errors.New("disk full")}
+	failConsent := liveops.NewConsent(failStore, "", "v1", liveops.OptIn)
+	failSection := gameui.NewConsentSettingsSection(gameui.ConsentSettingsConfig{Consent: failConsent})
+	failBox := failSection.Widgets()
+	failToggle := failBox.Children[1].(*gameui.Toggle)
+	failToggle.Checked = true
+	failToggle.OnChange(true)
+	if failToggle.Checked || failConsent.Allowed(liveops.AnalyticsPurpose) {
+		t.Fatalf("failed save left canvas toggle checked=%v allowed=%v", failToggle.Checked, failConsent.Allowed(liveops.AnalyticsPurpose))
+	}
 }
+
+type failingConsentStorage struct{ err error }
+
+func (f *failingConsentStorage) Get(string) (string, bool) { return "", false }
+func (f *failingConsentStorage) Set(string, string) error  { return f.err }
 
 func TestConsentScreenScreenshots(t *testing.T) {
 	fixed := time.Date(2026, 11, 30, 16, 0, 0, 0, time.UTC)

@@ -109,8 +109,8 @@ func (v ConsentChoice) MarshalJSON() ([]byte, error) {
 // "denied") or legacy integer form (0, 1, 2). Any other value fails decoding so callers fail closed.
 func (v *ConsentChoice) UnmarshalJSON(data []byte) error {
 	trimmed := bytes.TrimSpace(data)
-	if len(trimmed) == 0 {
-		return errors.New("liveops: empty consent choice")
+	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
+		return errors.New("liveops: empty or null consent choice")
 	}
 	if trimmed[0] == '"' {
 		var s string
@@ -452,7 +452,7 @@ func (c *Consent) loadInitialLocked() {
 	}
 	c.lastRaw = ""
 	c.hasLastRaw = false
-	if c.migrate && c.legacyKey != "" && c.legacyKey != c.key {
+	if _, hasAnalytics := c.purposeIndex[AnalyticsPurpose]; hasAnalytics && c.migrate && c.legacyKey != "" && c.legacyKey != c.key {
 		if legacyRaw, legacyOK := c.store.Get(c.legacyKey); legacyOK {
 			if c.tryMigrateBareLocked(legacyRaw) {
 				return
@@ -525,7 +525,7 @@ func (c *Consent) parseEnvelopeLocked(raw string) {
 		c.corrupt = true
 		return
 	}
-	if env.Version != ConsentRecordVersion {
+	if env.Version != ConsentRecordVersion || env.Records == nil {
 		c.corrupt = true
 		return
 	}
@@ -735,12 +735,16 @@ func (c *Consent) SetAll(choices map[Purpose]ConsentChoice, source string) error
 		p Purpose
 		v ConsentChoice
 	}, 0, len(choices))
-	for p, v := range choices {
-		c.records[p] = ConsentRecord{Choice: v, At: now, Policy: c.policy, Source: source}
+	for _, spec := range c.purposes {
+		v, ok := choices[spec.Purpose]
+		if !ok {
+			continue
+		}
+		c.records[spec.Purpose] = ConsentRecord{Choice: v, At: now, Policy: c.policy, Source: source}
 		changed = append(changed, struct {
 			p Purpose
 			v ConsentChoice
-		}{p: p, v: v})
+		}{p: spec.Purpose, v: v})
 	}
 
 	var rawStr string
@@ -755,8 +759,6 @@ func (c *Consent) SetAll(choices map[Purpose]ConsentChoice, source string) error
 		})
 		if err == nil {
 			rawStr = string(raw)
-			c.lastRaw = rawStr
-			c.hasLastRaw = true
 		}
 	}
 	listeners := slices.Clone(c.listeners)
@@ -766,6 +768,15 @@ func (c *Consent) SetAll(choices map[Purpose]ConsentChoice, source string) error
 		// Call store.Set outside c.mu because core.Storage.SetItem synchronously flushes
 		// reactive computations that may read back from this Consent instance.
 		err = store.Set(key, rawStr)
+		if err == nil {
+			c.mu.Lock()
+			if c.lastRaw == prevLastRaw && c.hasLastRaw == prevHasLastRaw {
+				c.lastRaw = rawStr
+				c.hasLastRaw = true
+			}
+			listeners = slices.Clone(c.listeners)
+			c.mu.Unlock()
+		}
 	}
 
 	if err != nil {
@@ -784,8 +795,6 @@ func (c *Consent) SetAll(choices map[Purpose]ConsentChoice, source string) error
 		if prevCorrupt {
 			c.corrupt = true
 		}
-		c.lastRaw = prevLastRaw
-		c.hasLastRaw = prevHasLastRaw
 		listeners = slices.Clone(c.listeners)
 		c.mu.Unlock()
 	}
@@ -844,11 +853,14 @@ func (c *Consent) ApplyGPC() error {
 		return ErrInvalidConsentRecord
 	}
 	c.mu.Lock()
+	c.syncFromStoreLocked()
 	c.gpc = true
 	if c.corrupt {
 		c.mu.Unlock()
 		return nil
 	}
+	prevLastRaw := c.lastRaw
+	prevHasLastRaw := c.hasLastRaw
 	changed, rawStr, hasSave, err := c.prepareGPCLocked()
 	store := c.store
 	key := c.key
@@ -857,6 +869,15 @@ func (c *Consent) ApplyGPC() error {
 
 	if err == nil && hasSave && store != nil {
 		err = store.Set(key, rawStr)
+		if err == nil {
+			c.mu.Lock()
+			if c.lastRaw == prevLastRaw && c.hasLastRaw == prevHasLastRaw {
+				c.lastRaw = rawStr
+				c.hasLastRaw = true
+			}
+			listeners = slices.Clone(c.listeners)
+			c.mu.Unlock()
+		}
 	}
 
 	for _, p := range changed {
@@ -896,10 +917,7 @@ func (c *Consent) prepareGPCLocked() ([]Purpose, string, bool, error) {
 	if err != nil {
 		return changed, "", false, err
 	}
-	s := string(raw)
-	c.lastRaw = s
-	c.hasLastRaw = true
-	return changed, s, true, nil
+	return changed, string(raw), true, nil
 }
 
 func (c *Consent) applyGPCLocked() ([]Purpose, error) {
@@ -907,7 +925,12 @@ func (c *Consent) applyGPCLocked() ([]Purpose, error) {
 	if err != nil || !hasSave || c.store == nil {
 		return changed, err
 	}
-	return changed, c.store.Set(c.key, rawStr)
+	if err := c.store.Set(c.key, rawStr); err != nil {
+		return changed, err
+	}
+	c.lastRaw = rawStr
+	c.hasLastRaw = true
+	return changed, nil
 }
 
 // OnChange registers a listener invoked whenever a purpose's consent choice is updated via

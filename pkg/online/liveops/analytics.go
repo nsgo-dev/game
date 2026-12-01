@@ -78,19 +78,19 @@ type ConsentRevoker interface {
 //
 // Events tracked while consent is not allowed are dropped immediately — they are never sent and never buffered for later replay.
 type Analytics struct {
-	mu           sync.RWMutex
-	store        core.Storage
-	hasStore     bool
-	key          string
-	consent      ConsentState
-	manager      *Consent
-	nilManager   bool
-	purpose      Purpose
-	wasAllowed   bool
-	inSetConsent bool
-	unsub        func()
-	provider     AnalyticsProvider
-	now          func() time.Time
+	mu              sync.RWMutex
+	store           core.Storage
+	hasStore        bool
+	key             string
+	consent         ConsentState
+	manager         *Consent
+	nilManager      bool
+	purpose         Purpose
+	wasAllowed      bool
+	setConsentDepth int
+	unsub           func()
+	provider        AnalyticsProvider
+	now             func() time.Time
 }
 
 // NewAnalytics returns an Analytics gate backed by store under key (DefaultConsentKey when empty) and dispatching consented events to provider.
@@ -140,7 +140,7 @@ func NewAnalyticsWithConsent(consent *Consent, purpose Purpose, provider Analyti
 		}
 		nowAllowed := consent.Allowed(a.purpose)
 		a.mu.Lock()
-		if a.inSetConsent {
+		if a.setConsentDepth > 0 {
 			a.mu.Unlock()
 			return
 		}
@@ -267,9 +267,11 @@ func (a *Analytics) allowed() bool {
 	}
 	if manager != nil {
 		ok := manager.Allowed(purpose)
-		a.mu.Lock()
-		a.wasAllowed = ok
-		a.mu.Unlock()
+		if ok {
+			a.mu.Lock()
+			a.wasAllowed = true
+			a.mu.Unlock()
+		}
 		return ok
 	}
 	return a.consentState() == ConsentGranted
@@ -281,28 +283,34 @@ func (a *Analytics) SetConsent(state ConsentState) error {
 	if !validConsent(state) {
 		return ErrInvalidConsent
 	}
-	a.mu.Lock()
-	if a.nilManager {
-		a.mu.Unlock()
+	a.mu.RLock()
+	nilManager := a.nilManager
+	manager := a.manager
+	purpose := a.purpose
+	a.mu.RUnlock()
+	if nilManager {
 		return ErrInvalidConsentRecord
 	}
-	if a.manager != nil {
-		manager := a.manager
-		purpose := a.purpose
-		prevAllowed := a.wasAllowed || manager.Allowed(purpose)
-		a.inSetConsent = true
+	if manager != nil {
+		curAllowed := manager.Allowed(purpose)
+		a.mu.Lock()
+		if curAllowed {
+			a.wasAllowed = true
+		}
+		a.setConsentDepth++
 		a.mu.Unlock()
 
 		setErr := manager.Set(purpose, consentStateToChoice(state), ConsentSourceSettings)
 		nowAllowed := manager.Allowed(purpose)
 
 		a.mu.Lock()
-		a.inSetConsent = false
+		a.setConsentDepth--
+		shouldPurge := a.wasAllowed && !nowAllowed
 		a.wasAllowed = nowAllowed
 		provider := a.provider
 		a.mu.Unlock()
 
-		if prevAllowed && !nowAllowed {
+		if shouldPurge {
 			if revoker, ok := provider.(ConsentRevoker); ok && revoker != nil {
 				if purgeErr := revoker.Purge(); purgeErr != nil {
 					return errors.Join(setErr, purgeErr)
@@ -311,6 +319,7 @@ func (a *Analytics) SetConsent(state ConsentState) error {
 		}
 		return setErr
 	}
+	a.mu.Lock()
 	previous := a.consentStateLocked()
 	if a.hasStore {
 		if state == ConsentUnknown {

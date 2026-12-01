@@ -3,6 +3,8 @@ package liveops_test
 import (
 	"errors"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -12,12 +14,21 @@ import (
 )
 
 type consentMem struct {
+	mu     sync.Mutex
 	v      map[string]string
 	setErr error
 }
 
-func (m *consentMem) Get(k string) (string, bool) { v, ok := m.v[k]; return v, ok }
+func (m *consentMem) Get(k string) (string, bool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	v, ok := m.v[k]
+	return v, ok
+}
+
 func (m *consentMem) Set(k, v string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
 	if m.setErr != nil {
 		return m.setErr
 	}
@@ -104,6 +115,9 @@ func TestConsentStoredGarbageFailsClosed(t *testing.T) {
 		{"unknown record field", `{"version":1,"records":{"analytics":{"choice":"granted","at":"2026-11-28T00:00:00Z","policy":"v1","source":"prompt","extra":1}}}`},
 		{"invalid choice string", `{"version":1,"records":{"analytics":{"choice":"maybe","at":"2026-11-28T00:00:00Z","policy":"v1","source":"prompt"}}}`},
 		{"invalid choice int", `{"version":1,"records":{"analytics":{"choice":99,"at":"2026-11-28T00:00:00Z","policy":"v1","source":"prompt"}}}`},
+		{"null choice", `{"version":1,"records":{"analytics":{"choice":null,"at":"2026-11-28T00:00:00Z","policy":"v1","source":"prompt"}}}`},
+		{"missing records", `{"version":1}`},
+		{"null records", `{"version":1,"records":null}`},
 		{"missing source on grant", `{"version":1,"records":{"analytics":{"choice":"granted","at":"2026-11-28T00:00:00Z","policy":"v1","source":""}}}`},
 	}
 
@@ -232,6 +246,24 @@ func TestConsentMigratesLegacyAnalyticsKey(t *testing.T) {
 			t.Fatal("migration ran despite DisableLegacyMigration")
 		}
 	})
+
+	t.Run("custom purposes without analytics ignore legacy analytics key", func(t *testing.T) {
+		m := &consentMem{v: map[string]string{liveops.DefaultConsentKey: "granted"}}
+		c := liveops.NewConsentWithOptions(liveops.ConsentOptions{
+			Store:  m,
+			Policy: "v1",
+			Regime: liveops.OptOut,
+			Purposes: []liveops.PurposeSpec{
+				{Purpose: liveops.CrashPurpose},
+			},
+		})
+		if c.Corrupt() {
+			t.Fatal("legacy analytics key should not corrupt custom consent without analytics purpose")
+		}
+		if !c.Allowed(liveops.CrashPurpose) {
+			t.Fatal("crash purpose should follow OptOut default")
+		}
+	})
 }
 
 func TestConsentCustomPurposesGPCAndDeterministicJSON(t *testing.T) {
@@ -319,6 +351,62 @@ func TestConsentFailedSaveFailsClosed(t *testing.T) {
 	}
 	if c.Allowed(liveops.AnalyticsPurpose) {
 		t.Fatal("failed revocation save must still stop collection immediately")
+	}
+
+	// Failed ApplyGPC save must also keep GPC denials active on subsequent reads.
+	m2 := &consentMem{v: map[string]string{}}
+	c2 := liveops.NewConsent(m2, "", "v1", liveops.OptOut)
+	if err := c2.Set(liveops.AnalyticsPurpose, liveops.GrantedChoice, liveops.ConsentSourcePrompt); err != nil {
+		t.Fatalf("grant failed: %v", err)
+	}
+	m2.setErr = errors.New("quota exceeded")
+	if err := c2.ApplyGPC(); err == nil {
+		t.Fatal("expected storage error on ApplyGPC")
+	}
+	if c2.Allowed(liveops.AnalyticsPurpose) {
+		t.Fatal("failed ApplyGPC save must not revert to stored grant")
+	}
+}
+
+type atomicRevokeProvider struct {
+	purges atomic.Int32
+}
+
+func (p *atomicRevokeProvider) Send(liveops.Event) error { return nil }
+func (p *atomicRevokeProvider) Flush() error             { return nil }
+func (p *atomicRevokeProvider) Purge() error             { p.purges.Add(1); return nil }
+
+func TestAnalyticsWithConsentConcurrentRevocationPurgesOnce(t *testing.T) {
+	m := &consentMem{v: map[string]string{}}
+	consent := liveops.NewConsent(m, "", "v1", liveops.OptIn)
+	prov := &atomicRevokeProvider{}
+	an := liveops.NewAnalyticsWithConsent(consent, liveops.AnalyticsPurpose, prov)
+	defer an.Close()
+
+	if err := an.SetConsent(liveops.ConsentGranted); err != nil {
+		t.Fatalf("grant: %v", err)
+	}
+
+	var wg sync.WaitGroup
+	for range 8 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			_ = an.SetConsent(liveops.ConsentDenied)
+		}()
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			_ = an.Track("race_event", nil)
+		}()
+	}
+	wg.Wait()
+
+	if got := prov.purges.Load(); got != 1 {
+		t.Fatalf("concurrent revocation purges=%d, want 1", got)
+	}
+	if an.Track("after_concurrent_revoke", nil) {
+		t.Fatal("Track succeeded after concurrent revocation")
 	}
 }
 
