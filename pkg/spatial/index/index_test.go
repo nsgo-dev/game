@@ -425,7 +425,7 @@ func TestClampInt64BoundariesAndExtremeCoords(t *testing.T) {
 		if got != tc.want {
 			t.Fatalf("clampInt64(%g) = %d, want %d", tc.in, got, tc.want)
 		}
-		if got <= math.MinInt64 || got >= math.MaxInt64 {
+		if got == math.MinInt64 || got == math.MaxInt64 {
 			t.Fatalf("clampInt64(%g) = %d must stay strictly inside (MinInt64, MaxInt64)", tc.in, got)
 		}
 	}
