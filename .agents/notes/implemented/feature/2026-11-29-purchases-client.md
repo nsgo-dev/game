@@ -16,7 +16,7 @@ Sending the raw account ID would violate StoreKit's UUID contract and expose the
 
 ## Consequences
 
-Games can bind App Store purchases to accounts and use promotional offers. App Store JWS chain verification and notification handling remain server integration work.
+Games can bind App Store purchases to accounts and use promotional offers. Server-side App Store JWS chain verification, notification handling and promotional offer signing live in `pkg/online/storeverify`; see [App Store JWS verifier trust decisions and notification contract](../architecture/2026-12-01-appstore-storeverify-1642.md).
 
 ## Verification
 

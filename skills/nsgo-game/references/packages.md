@@ -160,6 +160,7 @@ Every non-internal package under `github.com/nsgo-dev` (shown relative to that p
 | `game/pkg/online/lan` | Experimental | LAN game advertisements (`Game`) with validated player counts and deterministic TXT metadata |
 | `game/pkg/online/portmap` | Experimental | Gateway port-mapping contract (`Request`, `Mapping`, `Provider`) for player-hosted servers |
 | `game/pkg/online/antiaddiction` | Experimental | Mainland China minor play windows (`Window`) and spending caps (`SpendAllowed`) on the server's clock and holiday calendar |
+| `game/pkg/online/storeverify` | Experimental | NSGo-free server verification of App Store StoreKit 2 JWS transactions and Server Notifications V2 (`AppStore`, `NotificationHandler`) plus ES256 promotional offer signing (`SignPromotionalOffer`) |
 | `game/pkg/online/storeverify/wechatpay` | Experimental | NSGo-free server side of WeChat mini game payments: signed orders and idempotent delivery notifications |
 | `game/pkg/online/accounts` | Experimental | Self-hosted player accounts, guest upgrades, OAuth/email, argon2id passwords |
 | `game/cmd/accountsd` | Experimental | Self-hosted accounts daemon |

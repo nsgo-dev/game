@@ -104,6 +104,7 @@ Android devices sold in mainland China ship without Google Play Services (GMS), 
 | `pkg/online/social` | Works | Pure server-side friends, blocks, groups, parties and chat (`pkg/online/social`); no client or Google dependency. |
 | `pkg/online/steam` | Unavailable | Steamworks boundary for achievements, stats, leaderboards, and rich presence; it needs a game-supplied desktop Steamworks `Driver` and returns `ErrUnavailable` without one. No Google dependency (Steam works on mainland desktop PCs). |
 | `pkg/online/steamworks` | Unavailable | Desktop-only Steamworks client (purego); returns `ErrUnavailable` on Android, iOS, and the web. No Google dependency (Steam works on mainland desktop PCs). |
+| `pkg/online/storeverify` | Works | Pure server-side verification of Apple App Store StoreKit 2 JWS transactions and Server Notifications V2 against embedded Apple Root CA - G3, plus ES256 promotional offer signing ([liveops](liveops.md)); no client or Google dependency (works for mainland China iOS App Store releases). |
 | `pkg/online/storeverify/wechatpay` | Works | Pure server-side signing of WeChat mini game virtual payment orders and once-per-`OutTradeNo` handling of goods delivery pushes ([liveops](liveops.md)); no client or Google dependency. |
 | `pkg/online/wsclient` | Works | Pure-Go RFC 6455 WebSocket client on native targets and browser `js/wasm`; no Google dependency (unavailable in mini programs until [nsgo#1505](https://github.com/nsgo-dev/nsgo/issues/1505)). |
 

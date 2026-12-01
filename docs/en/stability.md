@@ -184,6 +184,7 @@ Every package starts experimental. An experimental row means its exported API, d
 | `game/pkg/online/social` | Experimental | [social](social.md) |
 | `game/pkg/online/steam` | Experimental | [steam](steam-stats.md) |
 | `game/pkg/online/steamworks` | Experimental | [steamworks](steamworks.md) |
+| `game/pkg/online/storeverify` | Experimental | [liveops](liveops.md) |
 | `game/pkg/online/storeverify/wechatpay` | Experimental | [liveops](liveops.md) |
 | `game/pkg/online/wsclient` | Experimental | [wsclient](wsclient.md) |
 | `game/pkg/particles` | Experimental | [particles](particles.md) |

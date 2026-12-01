@@ -337,11 +337,12 @@ var p Progress
 _ = saves.Load("main", &p)
 
 shop := liveops.NewPurchases(cx, liveops.PurchasesOptions{
-	Ledger: &p.Purchases,
-	Credit: func(t core.Transaction) { p.Coins += 100 * t.Quantity },
-	Revoke: func(t core.Transaction) { p.Coins -= 100 * t.Quantity },
-	Save:   func() error { return saves.Save("main", &p) },
-	Verify: func(t core.Transaction, done func(error)) { go done(server.Verify(t.Signed)) },
+	Ledger:       &p.Purchases,
+	AccountToken: accounts.AppAccountToken(accountID),
+	Credit:       func(t core.Transaction) { p.Coins += 100 * t.Quantity },
+	Revoke:       func(t core.Transaction) { p.Coins -= 100 * t.Quantity },
+	Save:         func() error { return saves.Save("main", &p) },
+	Verify:       func(t core.Transaction, done func(error)) { go done(verifyTransactionOnServer(t.Signed)) },
 })
 
 shop.Buy("com.example.coins.100", 1, func(r liveops.BuyResult, err error) { /* 已购买、等待审批、已取消或失败 */ })
@@ -352,9 +353,53 @@ showNoAds := !shop.Owned("com.example.noads")
 
 要在 StoreKit Testing 下手动验证恢复购买：在 iOS 应用的 Xcode scheme 中加入包含一个非消耗型商品的 StoreKit 配置文件，以 `apple.purchases: true` 构建，在模拟器中购买该商品，删除并重新安装应用，然后按下游戏的“恢复购买”按钮，`Owned` 会再次报告拥有该商品。NSGo v0.3.0 在 Android 上没有商店（Google Play Billing 等待 [nsgo#1369](https://github.com/nsgo-dev/nsgo/issues/1369)）。
 
-### App Store 账户令牌与促销优惠
+### App Store 服务端校验、服务器通知与促销优惠
 
-把 `PurchasesOptions.AccountToken` 设为 `accounts.AppAccountToken(accountID)`，每笔 App Store 交易就会以 StoreKit 的 UUID `appAccountToken` 把玩家账号带给游戏服务器。它由账号 ID 经 SHA-256 派生，同一账号在每台设备上都相同，且不暴露账号 ID；传入的字符串不是账号 ID（32 个十六进制字符）时返回空字符串。`Purchases.BuyOffer(product, offer, done)` 使用游戏服务器以 In-App Purchase 密钥签名的促销优惠购买订阅，回答方式与 `Buy` 相同。校验 App Store 的 JWS 交易与服务器通知仍由游戏服务器负责。
+`github.com/nsgo-dev/game/pkg/online/storeverify` 是不依赖 NSGo 的 App Store 应用内购买服务端包：
+
+- **账户令牌**：把 `PurchasesOptions.AccountToken` 设为 `accounts.AppAccountToken(accountID)`，每笔 App Store 交易与 Server Notifications V2 都会以 StoreKit 的 UUID `appAccountToken` 把玩家账号带给游戏服务器。它由 32 位十六进制账号 ID 经 SHA-256 派生，同一账号在每台设备上都相同且不暴露账号 ID；传入非法 ID 时返回 `""`。
+- **交易校验（`AppStore.VerifyTransaction`）**：以纯 Go 离线校验 StoreKit 2 的 JWS（`Transaction.Signed`）。要求 `alg: "ES256"`，用内置的 **Apple Root CA - G3**（测试中可通过 `AppStore.Roots` 覆盖）校验 3 级 `x5c` 证书链，强制检查 Apple 叶子证书 OID（`1.2.840.113635.100.6.11.1`）与 WWDR 中间证书 OID（`1.2.840.113635.100.6.2.1`），绝不信任 `x5c[2]` 中自报的根证书，校验 64 字节原始 ES256 签名，并核对 `BundleID`、`AppAppleID`（存在时）以及 `Environments`（为空时默认仅允许 `EnvProduction`，防止沙箱或 Xcode 凭证混入生产环境）。切勿在生产环境开启 `EnvXcode`：Xcode StoreKit Testing 的 JWS 不带 Apple 签发的 `x5c` 证书链。
+- **服务器通知 V2（`AppStore.VerifyNotification` 与 `AppStore.NotificationHandler`）**：校验外层 `signedPayload` JWS，核对 `BundleID`、`Environment` 与（生产环境必需的）`AppAppleID`，并独立校验内嵌的 `signedTransactionInfo` 和 `signedRenewalInfo` JWS。`NotificationHandler` 接收 `POST {"signedPayload":"..."}` 并遵循 Apple 的重试语义：回调返回 `nil` 时应答 `200 OK`（Apple 停止重试），回调返回错误时应答 `500 Internal Server Error`（Apple 会在 1、12、24、48、72 小时重试生产通知），负载格式错误或验签失败应答 `400 Bad Request`，非 POST 请求应答 `405 Method Not Allowed`。请按 `Notification.NotificationUUID` 保证回调幂等。
+- **促销优惠（`AppStore.SignPromotionalOffer` 与 `Purchases.BuyOffer`）**：`ParseOfferKey` 加载 App Store Connect 的 In-App Purchase `.p8` P-256 私钥，`SignPromotionalOffer(key, productID, offerID, appAccountToken)` 以 ES256（ASN.1 DER）和全新的小写 UUID v4 nonce 签名 Apple 要求的 `U+2063` 分隔负载。返回的 `storeverify.PromotionalOffer` 序列化为 JSON 后与 `core.PromotionalOffer` 字段一致，客户端解码后即可直接传给 `Purchases.BuyOffer(product, offer, done)`。
+
+```go
+verifier := &storeverify.AppStore{
+	BundleID:     "com.example.game",
+	AppAppleID:   6449012345,
+	Environments: []storeverify.Environment{storeverify.EnvProduction},
+}
+
+// 1. 校验客户端 PurchasesOptions.Verify 钩子发来的交易 JWS：
+tx, err := verifier.VerifyTransaction(signedJWS)
+if err != nil {
+	return err
+}
+_ = tx.ProductID
+
+// 2. 接收 Apple App Store Server Notifications V2（退款、续订、过期）：
+mux.Handle("/webhooks/appstore", verifier.NotificationHandler(func(ctx context.Context, n storeverify.Notification) error {
+	switch n.NotificationType {
+	case storeverify.NotificationRefund:
+		// 按 n.Transaction.AppAccountToken 撤销 n.Transaction.TransactionID。
+	case storeverify.NotificationDidRenew:
+		// 将订阅有效期续到 n.Transaction.ExpiresDate。
+	case storeverify.NotificationExpired:
+		// 标记 n.Transaction.AppAccountToken 的订阅已过期。
+	}
+	return nil
+}))
+
+// 3. 在服务端签名促销优惠，供客户端调用 Purchases.BuyOffer：
+key, err := storeverify.ParseOfferKey(iapKeyID, iapKeyPEM)
+if err != nil {
+	return err
+}
+offer, err := verifier.SignPromotionalOffer(key, "com.example.pass.monthly", "winback_50", accounts.AppAccountToken(accountID))
+if err != nil {
+	return err
+}
+_ = offer
+```
 
 ### 微信小游戏支付
 

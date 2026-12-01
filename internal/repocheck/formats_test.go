@@ -64,6 +64,7 @@ var notJSONFormats = map[string]string{
 	"physics3d":                         "decodes a ConvexHull's geometry inside WorldSnapshot, an in-memory/JSON world snapshot for Save/Restore and rollback netcode rather than a standalone file format, as physics3d.SnapshotVersion explains",
 	"online/backend":                    "decodes the JSON bodies of game RPC calls, which are data on the wire",
 	"online/presence":                   "decodes JSON frames of Discord's local IPC protocol, which are RPC messages on the wire",
+	"online/storeverify":                "decodes Apple App Store StoreKit 2 JWS transaction, renewal info and Server Notifications V2 payloads, which are data on the wire",
 	"online/storeverify/wechatpay":      "decodes the Payload of WeChat's goods delivery pushes, which is data on the wire",
 	"online/liveops/analytics/pgstore":  "marshals and unmarshals JSONB properties columns inside PostgreSQL rather than a standalone file format",
 	"rooms":                             "reads LDtk projects, the format of the tilemap#ldtk entry",
