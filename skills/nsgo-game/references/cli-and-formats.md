@@ -12,7 +12,7 @@ go get -tool github.com/nsgo-dev/game/cmd/game@latest
 
 | Command | Usage | Purpose |
 | --- | --- | --- |
-| `game new` | `game new [-list -name -module -template -version] <dir>` | Scaffold a game project (`go.mod`, `game.yaml`, `nsgo.yaml`, code and tests) from a template, `starter` by default; `-list` lists the templates |
+| `game new` | `game new [-list -name -module -template -from -version -ci] <dir>` | Scaffold a game project (`go.mod`, `game.yaml`, `nsgo.yaml`, `.github/workflows/ci.yml`, code and tests) from a template, `starter` by default (`-ci=none` omits the workflow); `-list` lists the templates |
 | `game project` | `game project [-check] check\|fmt\|sync\|targets [dir]` | Check `game.yaml` and its autoloads, rewrite it in canonical form (`fmt`), write the fields it owns into `nsgo.yaml` (`sync`), or print the export presets' build targets; `-check` makes `fmt` and `sync` fail instead of rewriting |
 | `game dev` | `game dev [-assets -automation -fps -scene -target] [dir] [nsgo dev flags]` | Run `nsgo dev` with live asset hot reload (`hotreload.DevAssetsDir`) |
 | `game generate` | `game generate [-in -autoload -main] (component\|system\|scene\|prefab <name> \| editor)` | Generate Go code, tests, `.scene.yaml` files and registrations, or the project's component-aware editor command |
@@ -21,7 +21,7 @@ go get -tool github.com/nsgo-dev/game/cmd/game@latest
 | `game check` | `game check [-in] [dir]` | Validate scenes, Tiled/LDtk maps, sprite atlases and every referenced file |
 | `game deps` | `game deps [-in -json] <scene>` | List every asset and scene file a scene depends on, deduplicated and sorted by kind and path |
 | `game doctor` | `game doctor [-json] [dir]` | Check the module's pinned `game` and `nsgo` tools, `game.yaml` and its agreement with `nsgo.yaml`, the application ID and the release targets before building or releasing; `-json` writes finding objects for agents and editors, and errors exit 1 |
-| `game index` | `game index [-dry-run -in] [dir]` | Assign stable UIDs to scene/resource files and update the project index |
+| `game index` | `game index [-dry-run -check -in] [dir]` | Assign stable UIDs to scene/resource files and update the project index (`-check` prints the plan and exits 1 without writing when stale) |
 | `game mv` | `game mv [-dry-run -in -text-key -tag] <from> <to>` | Move/rename a file, folder, localization text key (`-text-key`), or gameplay tag (`-tag`) and rewrite every reference in the project |
 | `game library` | `game library [-dir -index -kind -project] list\|install\|remove\|digest ...` | Browse and install digest-checked asset, plugin or template packs into `game.yaml` |
 | `game merge` | `game merge [-out -conflict-out] <base> <ours> <theirs> [path]` / `game merge -setup [dir]` / `game merge -check [dir]` | Git merge driver that merges `*.scene.yaml` files object by object by ID, sets up `.gitattributes` and local Git config, or checks that the driver is configured |

@@ -291,6 +291,7 @@ go tool game new [flags] <dir>
 
 | 参数 | 默认值 | 说明 |
 | --- | --- | --- |
+| `-ci string` | `github` | continuous integration workflow to write: github (writes .github/workflows/ci.yml) or none |
 | `-from string` |  | copy the game project in this directory, such as an example, an existing project or a template pack, instead of starting from -template; machine-local files are left out |
 | `-json` |  | with -list, print the template manifests as a JSON array instead |
 | `-list` |  | list the templates, each with a line describing it, instead of creating a project |

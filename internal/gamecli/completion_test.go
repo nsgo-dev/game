@@ -149,7 +149,8 @@ var gameCompletionCases = []completionCase{
 	{"game pixelfx -f", []string{"-flip", "-fps"}},
 	{"game merge -", []string{"-check", "-conflict-out", "-out", "-setup"}},
 	{"game help t", []string{"tex"}},
-	{"game new -", []string{"-from", "-json", "-list", "-module", "-name", "-template", "-version"}},
+	{"game new -", []string{"-ci", "-from", "-json", "-list", "-module", "-name", "-template", "-version"}},
+	{"game new -ci ", []string{"github", "none"}},
 }
 
 // nsgoCompletionCases complete nsgo's own words, and after nsgo game every line of gameCompletionCases as game does.

@@ -73,10 +73,18 @@ go tool nsgo check -target macos,windows,linux,android,web
 
 ## 持续集成
 
-从模板生成的 workflow 开始，并把项目专用检查放在旁边。小型项目通常检查格式、`go tool nsgo test ./...`，以及发布目标的 `go tool nsgo check`。项目提交场景或索引时，再加入 `game check` 和 `game index -check`；使用实验性导出预设时加入 `game release -strict`。可以缓存 Go 模块和 NSGo 构建缓存，但不要缓存 `.nsgo/` 检查点或权限文件。
+`game new` 默认写出 `.github/workflows/ci.yml`（传入 `-ci=none` 可省略）。在拉取请求以及推送到 `main` 或 `v*` 标签时，工作流并行执行两项检查：
+
+- Linux 上的 `check` 任务：运行 `go tool game project check`、`go tool game check`、`go tool game index -check`、`go tool game assets -check`（当 `game.yaml` 定义了 `assets` 节时）和 `go tool game replay ./...`（当存在 `*.replay.yaml` 录制文件时）。
+- Linux、macOS 和 Windows 上的 `test` 任务：按 `go.mod` 安装 Go 并开启模块缓存，运行 `go tool nsgo test ./...`。
+- `v*` 标签上的 `release` 任务（在 `check` 和 `test` 通过后）：在 macOS 上运行 `go tool game release`，并把 `dist/` 中的发布包附加到 GitHub Release。
+
+运行器标签默认使用 `ubuntu-latest`、`macos-latest` 和 `windows-latest`，由仓库 Actions 变量 `RUNNER_LINUX`、`RUNNER_MACOS` 和 `RUNNER_WINDOWS` 控制，团队无需改动工作流任务就能切换到自建或第三方运行器（例如 Depot）。
+
+要将该工作流迁移到 GitLab CI、Buildkite、Woodpecker 或其他 CI 系统，按 `go.mod` 安装对应版本的 Go 工具链，缓存 Go 模块与构建缓存（`GOMODCACHE` 和 `GOCACHE`），再运行相同的 `go tool` 命令即可（`go tool game project check`、`go tool game check`、`go tool game index -check`、`go tool game assets -check`、`go tool game replay ./...`、`go tool nsgo test ./...`，以及在发布标签的 macOS 运行器上运行 `go tool game release`）。需要阻止实验性导出预设时加上 `go tool game release -strict`；不要缓存 `.nsgo/` 检查点或权限文件。
 
 ## 发布与热修复
 
 让 `main` 持续前进，版本进入最终测试时切出发布分支，例如 `release/1.4`。为通过所有目标检查的提交打标签。紧急发布修复在该分支上完成、构建和测试，再把修复 cherry-pick 回 `main`，让下个版本也包含它。每次商店发布都增加 `game.yaml` 的 `appVersion`，保持反向 DNS `id` 不变，并让 `game release` 生成各平台包和构建元数据。
 
-把发布说明和资源署名记录在项目中，把签名凭据放在 CI secret 或平台钥匙串中。[构建与发布](shipping.md)指南介绍各目标的签名和上传。场景合并边界、项目级 CI 检查和二进制锁定等待解决问题见 [#1532](https://github.com/nsgo-dev/game/issues/1532)、[#1534](https://github.com/nsgo-dev/game/issues/1534) 和 [#1535](https://github.com/nsgo-dev/game/issues/1535)。
+把发布说明和资源署名记录在项目中，把签名凭据放在 CI secret 或平台钥匙串中。[构建与发布](shipping.md)指南介绍各目标的签名和上传。场景合并边界和二进制锁定等待解决问题见 [#1532](https://github.com/nsgo-dev/game/issues/1532) 和 [#1537](https://github.com/nsgo-dev/game/issues/1537)。
