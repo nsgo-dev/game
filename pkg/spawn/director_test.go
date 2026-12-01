@@ -259,7 +259,7 @@ func TestCurveCapRampAndBudgets(t *testing.T) {
 
 	// Jump to t=150s (halfway): cap should be floor(15 + 145*0.5) = 87.
 	dir.SkipDue()
-	got = dir.Step(149, view, Vec2{})
+	_ = dir.Step(149, view, Vec2{})
 	if dir.Live() != 87 {
 		t.Fatalf("at t=150s live = %d (CurveMaxLive=%d), want 87", dir.Live(), dir.CurveMaxLive(0))
 	}
