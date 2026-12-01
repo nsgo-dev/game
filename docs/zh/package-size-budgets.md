@@ -24,13 +24,13 @@
 | Android APK（`.apk`） | `DefaultAndroidAPKBudget` | 40 MiB | 20 MiB | `native_libs` 30 MiB、`dex` 5 MiB、`assets` 20 MiB、`resources` 15 MiB、`manifest_meta` 2 MiB |
 | iOS IPA（`.ipa`） | `DefaultIOSIPABudget` | 50 MiB | - | `executable` 25 MiB、`frameworks` 15 MiB、`assets_car` 15 MiB、`resources` 25 MiB、`lproj` 5 MiB、`code_signature` 2 MiB |
 
-针对本仓库最小的 `./internal/sizeprobe` CI 探针，[`benchmarks/`](../../benchmarks/) 目录维护了更严格的基线预算文件：
+针对本仓库的 CI 体积门禁，[`benchmarks/`](../../benchmarks/) 目录维护了更严格的基线预算文件（均按实测结果加 5% 裕量设定）：
 
-- [`benchmarks/web-budget.json`](../../benchmarks/web-budget.json)：四包探针原始 `.wasm` 8.01 MiB / gzip 后 2.16 MiB
-- [`benchmarks/caverun-web-budget.json`](../../benchmarks/caverun-web-budget.json)：Cave Run 原始 `.wasm` 27.67 MiB / gzip 后 6.71 MiB
-- [`benchmarks/caverun-android-aab-budget.json`](../../benchmarks/caverun-android-aab-budget.json)：Cave Run `.aab` 总计 20 MiB / 每 ABI 12 MiB
-- [`benchmarks/android-aab-budget.json`](../../benchmarks/android-aab-budget.json)：`.aab` 总计 6 MiB / 单 ABI 4 MiB
-- [`benchmarks/ios-ipa-budget.json`](../../benchmarks/ios-ipa-budget.json)：`.ipa` 总计 6 MiB / 主程序 4 MiB
+- [`benchmarks/web-budget.json`](../../benchmarks/web-budget.json)：四包探针 `./internal/sizeprobe` 原始 `.wasm` 7.82 MiB / gzip 后 2.09 MiB
+- [`benchmarks/caverun-web-budget.json`](../../benchmarks/caverun-web-budget.json)：Cave Run 原始 `.wasm` 27.15 MiB / gzip 后 6.51 MiB
+- [`benchmarks/caverun-android-aab-budget.json`](../../benchmarks/caverun-android-aab-budget.json)：Cave Run `.aab` 总计 8.55 MiB / 每 ABI 7.30 MiB
+- [`benchmarks/android-aab-budget.json`](../../benchmarks/android-aab-budget.json)：`./internal/sizeprobe` `.aab` 总计 3.10 MiB / 单 ABI 2.21 MiB
+- [`benchmarks/ios-ipa-budget.json`](../../benchmarks/ios-ipa-budget.json)：`./internal/sizeprobe` `.ipa` 总计 1.78 MiB / 主程序 1.77 MiB
 
 ## 包内容分类
 
@@ -90,6 +90,7 @@ go run github.com/nsgo-dev/game/cmd/game size -kind aab release/MyGame.aab
 | `-kind` | 包类型：`aab`、`apk`、`ipa` 或 `wasm`。省略时根据文件后缀推断，未提供文件时默认为 `wasm`。 |
 | `-file` | 包文件路径（`.aab`、`.apk`、`.ipa` 或 `.wasm`），也可作为位置参数传入。 |
 | `-budget` | JSON 预算文件路径。`wasm` 模式默认读取相对于工作目录的 `benchmarks/web-budget.json`，移动端模式默认使用内置平台预算。 |
+| `-baseline` | 可选的旧版 `game size -json` 报告文件路径，用于展示相对基线的字节与百分比变化量。 |
 | `-budget-mb` | 以 MiB 为单位覆盖总包体积上限（需 `> 0`）；在 `wasm` 模式下仅替换原始字节上限。 |
 | `-abi-budget-mb` | 以 MiB 为单位覆盖 Android 单 ABI 原生库压缩体积上限（需 `> 0`）。 |
 | `-wasm` | 在 `wasm` 模式下指定已构建的 `.wasm` 文件（跳过构建 `target`）。 |
@@ -131,7 +132,9 @@ go run github.com/nsgo-dev/game/cmd/game size -kind aab release/MyGame.aab
 4. **`android-size-budget`**（`depot-ubuntu-24.04-4`）：执行 `go tool nsgo build -target android -channel store ./internal/sizeprobe`，对照 `benchmarks/android-aab-budget.json` 检查生成的 `.aab`，并将 Markdown 报告写入 `$GITHUB_STEP_SUMMARY`。
 5. **`ios-size-budget`**（`depot-macos-15`）：执行 `go tool nsgo build -target ios ./internal/sizeprobe`，对照 `benchmarks/ios-ipa-budget.json` 检查生成的 `.ipa`，并将 Markdown 报告写入 `$GITHUB_STEP_SUMMARY`。
 
-当预算超限时，`game size` 依然会把完整的违规列表、分类表、单 ABI 表和 Top 10 最大文件写入 CI 摘要，然后以退出码 `1` 终止任务。
+在 Pull Request 上，每个任务还会在临时 worktree 中测量基线提交并将结果通过 `-baseline` 传给 `game size`，以便 `$GITHUB_STEP_SUMMARY` 展示本次 PR 引入的字节与百分比变化量。
+
+当预算超限时，`game size` 依然会把完整的违规列表、变化量、分类表、单 ABI 表和 Top 10 最大文件写入 CI 摘要，然后以退出码 `1` 终止任务。
 
 ## 瘦身建议
 

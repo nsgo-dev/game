@@ -234,7 +234,7 @@ go tool game size -kind aab path/to/app.aab
 go tool game size -kind wasm -budget benchmarks/web-budget.json -markdown
 ```
 
-测量一个包的体积并对照体积预算检查：Android App Bundle（`.aab`）、Android APK（`.apk`）、iOS App Store Package（`.ipa`）或 WebAssembly 二进制（`.wasm`）。包类型取自 `-kind`，否则根据包的后缀推断，再否则为 `wasm`。移动端包对照 `-budget` 指定的预算文件检查，未指定时使用平台内置预算；WebAssembly 二进制对照 `-budget` 检查，默认为 `benchmarks/web-budget.json`，`-wasm` 未指定二进制时先以 `GOOS=js GOARCH=wasm` 构建预算的 target。`-budget-mb` 和 `-abi-budget-mb` 覆盖总体积上限和单 ABI 上限。报告默认为文本，加 `-markdown` 为 Markdown，加 `-json` 为 JSON；包超出预算时报告仍会完整写出，命令随后失败。[包体积预算](package-size-budgets.md)列出了分类、默认预算和预算文件，预算文件由 `tooling/sizecheck` 包读取。
+测量一个包的体积并对照体积预算检查：Android App Bundle（`.aab`）、Android APK（`.apk`）、iOS App Store Package（`.ipa`）或 WebAssembly 二进制（`.wasm`）。包类型取自 `-kind`，否则根据包的后缀推断，再否则为 `wasm`。移动端包对照 `-budget` 指定的预算文件检查，未指定时使用平台内置预算；WebAssembly 二进制对照 `-budget` 检查，默认为 `benchmarks/web-budget.json`，`-wasm` 未指定二进制时先以 `GOOS=js GOARCH=wasm` 构建预算的 target。`-budget-mb` 和 `-abi-budget-mb` 覆盖总体积上限和单 ABI 上限，`-baseline` 将本次结果与之前保存的 `game size -json` 报告对比以输出字节变化量。报告默认为文本，加 `-markdown` 为 Markdown，加 `-json` 为 JSON；包超出预算时报告仍会完整写出，命令随后失败。[包体积预算](package-size-budgets.md)列出了分类、默认预算和预算文件，预算文件由 `tooling/sizecheck` 包读取。
 
 ### new
 

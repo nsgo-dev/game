@@ -21,11 +21,12 @@ var sizeCommand = &command{
 	summary: "Measure a WebAssembly, Android AAB or APK, or iOS IPA package and fail when it exceeds its size budget",
 	define:  defineSize,
 	complete: map[string]completion{
-		"kind":   oneOf("aab", "apk", "ipa", "wasm"),
-		"file":   filePaths,
-		"budget": filePaths,
-		"wasm":   filePaths,
-		"":       filePaths,
+		"kind":     oneOf("aab", "apk", "ipa", "wasm"),
+		"file":     filePaths,
+		"budget":   filePaths,
+		"baseline": filePaths,
+		"wasm":     filePaths,
+		"":         filePaths,
 	},
 }
 
@@ -36,6 +37,7 @@ func defineSize(a *app, fs *flag.FlagSet) func() error {
 	kindFlag := fs.String("kind", "", "package `kind`: aab, apk, ipa, or wasm (inferred from the file extension when omitted, defaults to wasm)")
 	fileFlag := fs.String("file", "", "path to the package `archive` (.aab, .apk, .ipa, or .wasm); may also be passed as the positional argument")
 	budgetPath := fs.String("budget", "", "path to the budget JSON `file` (for wasm defaults to benchmarks/web-budget.json; for mobile packages defaults to the platform's built-in budget)")
+	baselinePath := fs.String("baseline", "", "optional path to a previous game size -json report `file` to show size deltas against")
 	wasmPath := fs.String("wasm", "", "optional path to an already built .wasm `file`; if empty in wasm mode, builds the budget's target with GOOS=js GOARCH=wasm")
 	budgetMB := fs.Float64("budget-mb", 0, "override the total package size budget in `MiB` (> 0)")
 	abiBudgetMB := fs.Float64("abi-budget-mb", 0, "override the per-ABI native library budget in `MiB` for Android packages (> 0)")
@@ -67,22 +69,24 @@ func defineSize(a *app, fs *flag.FlagSet) func() error {
 
 		if kind == sizecheck.PackageKindWasm {
 			return sizeWasm(a, sizeWasmOptions{
-				budgetPath: *budgetPath,
-				wasmPath:   sizeFirstNonEmpty(*wasmPath, pkgPath),
-				budgetMB:   *budgetMB,
-				asJSON:     *asJSON,
-				asMarkdown: *asMarkdown,
+				budgetPath:   *budgetPath,
+				baselinePath: *baselinePath,
+				wasmPath:     sizeFirstNonEmpty(*wasmPath, pkgPath),
+				budgetMB:     *budgetMB,
+				asJSON:       *asJSON,
+				asMarkdown:   *asMarkdown,
 			})
 		}
 
 		return sizeMobile(a, sizeMobileOptions{
-			kind:        kind,
-			pkgPath:     pkgPath,
-			budgetPath:  *budgetPath,
-			budgetMB:    *budgetMB,
-			abiBudgetMB: *abiBudgetMB,
-			asJSON:      *asJSON,
-			asMarkdown:  *asMarkdown,
+			kind:         kind,
+			pkgPath:      pkgPath,
+			budgetPath:   *budgetPath,
+			baselinePath: *baselinePath,
+			budgetMB:     *budgetMB,
+			abiBudgetMB:  *abiBudgetMB,
+			asJSON:       *asJSON,
+			asMarkdown:   *asMarkdown,
 		})
 	}
 }
@@ -102,11 +106,12 @@ func sizeResolveKind(kindFlag, pkgPath string) (sizecheck.PackageKind, error) {
 }
 
 type sizeWasmOptions struct {
-	budgetPath string
-	wasmPath   string
-	budgetMB   float64
-	asJSON     bool
-	asMarkdown bool
+	budgetPath   string
+	baselinePath string
+	wasmPath     string
+	budgetMB     float64
+	asJSON       bool
+	asMarkdown   bool
 }
 
 // sizeWasm checks a WebAssembly binary, building the budget's target first when no binary is given.
@@ -122,6 +127,18 @@ func sizeWasm(a *app, opts sizeWasmOptions) error {
 	}
 	if opts.budgetMB > 0 {
 		budget.MaxRawBytes = sizeMBToBytes(opts.budgetMB)
+	}
+
+	var (
+		hasBaseline bool
+		baseline    sizecheck.Measurement
+	)
+	if opts.baselinePath != "" {
+		baseline, err = sizecheck.LoadWasmBaseline(opts.baselinePath)
+		if err != nil {
+			return fmt.Errorf("load baseline: %w", err)
+		}
+		hasBaseline = true
 	}
 
 	targetFile := opts.wasmPath
@@ -162,18 +179,23 @@ func sizeWasm(a *app, opts sizeWasmOptions) error {
 	}
 
 	rep := sizecheck.EvaluateBudget(budget, measured)
+	if hasBaseline {
+		rep = sizecheck.CompareWasm(rep, baseline)
+	}
 	switch {
 	case opts.asJSON:
 		payload := struct {
 			Kind       sizecheck.PackageKind `json:"kind"`
 			Budget     sizecheck.BudgetFile  `json:"budget"`
 			Measured   sizecheck.Measurement `json:"measured"`
+			Delta      *sizecheck.WasmDelta  `json:"delta,omitempty"`
 			Violations []string              `json:"violations,omitempty"`
 			Passed     bool                  `json:"passed"`
 		}{
 			Kind:       sizecheck.PackageKindWasm,
 			Budget:     rep.Budget,
 			Measured:   rep.Measured,
+			Delta:      rep.Delta,
 			Violations: rep.Violations,
 			Passed:     rep.Passed(),
 		}
@@ -193,13 +215,14 @@ func sizeWasm(a *app, opts sizeWasmOptions) error {
 }
 
 type sizeMobileOptions struct {
-	kind        sizecheck.PackageKind
-	pkgPath     string
-	budgetPath  string
-	budgetMB    float64
-	abiBudgetMB float64
-	asJSON      bool
-	asMarkdown  bool
+	kind         sizecheck.PackageKind
+	pkgPath      string
+	budgetPath   string
+	baselinePath string
+	budgetMB     float64
+	abiBudgetMB  float64
+	asJSON       bool
+	asMarkdown   bool
 }
 
 // sizeMobile checks an AAB, APK or IPA archive.
@@ -231,10 +254,28 @@ func sizeMobile(a *app, opts sizeMobileOptions) error {
 		budget.MaxPerABIBytes = sizeMBToBytes(opts.abiBudgetMB)
 	}
 
+	var (
+		hasBaseline bool
+		baseline    sizecheck.MobilePackageReport
+	)
+	if opts.baselinePath != "" {
+		baseline, err = sizecheck.LoadMobileReport(opts.baselinePath)
+		if err != nil {
+			return fmt.Errorf("load baseline: %w", err)
+		}
+		if baseline.Kind != opts.kind {
+			return fmt.Errorf("load baseline: baseline report has kind %q, expected %q", baseline.Kind, opts.kind)
+		}
+		hasBaseline = true
+	}
+
 	rep, err := sizecheck.CheckMobilePackage(opts.pkgPath, opts.kind, budget)
 	var budgetErr *sizecheck.BudgetExceededError
 	if err != nil && !errors.As(err, &budgetErr) {
 		return fmt.Errorf("inspect %s: %w", opts.kind, err)
+	}
+	if hasBaseline {
+		rep = sizecheck.CompareMobileReport(rep, baseline)
 	}
 
 	if opts.asJSON {

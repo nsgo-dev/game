@@ -24,13 +24,13 @@ Built-in defaults in `tooling/sizecheck` target typical 2D NSGo games and can be
 | Android APK (`.apk`) | `DefaultAndroidAPKBudget` | 40 MiB | 20 MiB | `native_libs` 30 MiB, `dex` 5 MiB, `assets` 20 MiB, `resources` 15 MiB, `manifest_meta` 2 MiB |
 | iOS IPA (`.ipa`) | `DefaultIOSIPABudget` | 50 MiB | - | `executable` 25 MiB, `frameworks` 15 MiB, `assets_car` 15 MiB, `resources` 25 MiB, `lproj` 5 MiB, `code_signature` 2 MiB |
 
-For this repository's minimal `./internal/sizeprobe` CI probe, tighter baseline files live in [`benchmarks/`](../../benchmarks/):
+For this repository's CI gates, tighter baseline files (each set to a fresh measurement plus 5% headroom) live in [`benchmarks/`](../../benchmarks/):
 
-- [`benchmarks/web-budget.json`](../../benchmarks/web-budget.json): 8.01 MiB raw / 2.16 MiB gzipped `.wasm` for the four-package probe
-- [`benchmarks/caverun-web-budget.json`](../../benchmarks/caverun-web-budget.json): 27.67 MiB raw / 6.71 MiB gzipped Cave Run `.wasm`
-- [`benchmarks/caverun-android-aab-budget.json`](../../benchmarks/caverun-android-aab-budget.json): 20 MiB total / 12 MiB per ABI Cave Run `.aab`
-- [`benchmarks/android-aab-budget.json`](../../benchmarks/android-aab-budget.json): 6 MiB total `.aab` / 4 MiB per ABI
-- [`benchmarks/ios-ipa-budget.json`](../../benchmarks/ios-ipa-budget.json): 6 MiB total `.ipa` / 4 MiB executable
+- [`benchmarks/web-budget.json`](../../benchmarks/web-budget.json): 7.82 MiB raw / 2.09 MiB gzipped `.wasm` for the four-package `./internal/sizeprobe` probe
+- [`benchmarks/caverun-web-budget.json`](../../benchmarks/caverun-web-budget.json): 27.15 MiB raw / 6.51 MiB gzipped Cave Run `.wasm`
+- [`benchmarks/caverun-android-aab-budget.json`](../../benchmarks/caverun-android-aab-budget.json): 8.55 MiB total / 7.30 MiB per ABI Cave Run `.aab`
+- [`benchmarks/android-aab-budget.json`](../../benchmarks/android-aab-budget.json): 3.10 MiB total `.aab` / 2.21 MiB per ABI for `./internal/sizeprobe`
+- [`benchmarks/ios-ipa-budget.json`](../../benchmarks/ios-ipa-budget.json): 1.78 MiB total `.ipa` / 1.77 MiB executable for `./internal/sizeprobe`
 
 ## Package categories
 
@@ -90,6 +90,7 @@ go run github.com/nsgo-dev/game/cmd/game size -kind aab release/MyGame.aab
 | `-kind` | Package format: `aab`, `apk`, `ipa`, or `wasm`. Inferred from the file extension when omitted; defaults to `wasm`. |
 | `-file` | Path to the package file (`.aab`, `.apk`, `.ipa`, or `.wasm`). May also be passed as a positional argument. |
 | `-budget` | Path to a JSON budget file. Defaults to `benchmarks/web-budget.json`, relative to the working directory, for `wasm` and built-in platform defaults for mobile. |
+| `-baseline` | Optional path to a previous `game size -json` report file to show byte and percentage deltas against. |
 | `-budget-mb` | Override the total package size limit in MiB (`> 0`); in `wasm` mode replaces only the raw-byte limit. |
 | `-abi-budget-mb` | Override the per-ABI native library compressed size limit in MiB (`> 0`, Android only). |
 | `-wasm` | Existing `.wasm` path in `wasm` mode (skips building `target`). |
@@ -131,7 +132,9 @@ Any omitted or `<= 0` field is left unbounded.
 4. **`android-size-budget`** (`depot-ubuntu-24.04-4`): runs `go tool nsgo build -target android -channel store ./internal/sizeprobe`, inspects the generated `.aab` against `benchmarks/android-aab-budget.json`, and appends the Markdown report to `$GITHUB_STEP_SUMMARY`.
 5. **`ios-size-budget`** (`depot-macos-15`): runs `go tool nsgo build -target ios ./internal/sizeprobe`, inspects the generated `.ipa` against `benchmarks/ios-ipa-budget.json`, and appends the Markdown report to `$GITHUB_STEP_SUMMARY`.
 
-When a budget fails, `game size` still renders the full violation list, category table, per-ABI table, and top-10 largest files into the job summary before exiting with code `1`.
+On pull requests, each job also measures the pull request's base commit in a temporary worktree and passes `-baseline` to `game size` so `$GITHUB_STEP_SUMMARY` shows the byte and percentage delta introduced by the pull request.
+
+When a budget fails, `game size` still renders the full violation list, delta, category table, per-ABI table, and top-10 largest files into the job summary before exiting with code `1`.
 
 ## Keeping packages lean
 

@@ -242,6 +242,7 @@ go tool game size [flags] [package]
 | Flag | Default | Description |
 | --- | --- | --- |
 | `-abi-budget-mb MiB` |  | override the per-ABI native library budget in MiB for Android packages (> 0) |
+| `-baseline file` |  | optional path to a previous game size -json report file to show size deltas against |
 | `-budget file` |  | path to the budget JSON file (for wasm defaults to benchmarks/web-budget.json; for mobile packages defaults to the platform's built-in budget) |
 | `-budget-mb MiB` |  | override the total package size budget in MiB (> 0) |
 | `-file archive` |  | path to the package archive (.aab, .apk, .ipa, or .wasm); may also be passed as the positional argument |
