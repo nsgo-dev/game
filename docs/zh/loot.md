@@ -107,7 +107,129 @@ if err := roller.SetState(save.Pity); err != nil { ... }
 
 `State` 只列出非零计数，按表名和规则名分组，序列化时键有序。`SetState` 忽略文档中已不存在的表或规则的计数，所以修改掉落文件不会让旧存档失效；负数计数会被拒绝。
 
+## 抽取池
+
+`loot.Drafter` 基于 `random.Stream.SampleWeighted`，从带版本号的 YAML `Pool` 中无放回地抽取 `k` 个不重复的加权选项。它面向独立掷表会重复或给出已满级条目的构筑循环：
+
+- **等级上限（`maxRank`）**：选满 `maxRank` 次后不再出现（`0` 表示无上限）。
+- **共享有限库存（`copies`）**：正的 `copies` 在所有抽取间共享库存；有效权重按剩余库存缩放，买走一个会让它更稀有，售罄后不再出现，`Return(id)` 将库存退回池中。
+- **前置与互斥（`requires`、`excludes`）**：带 `requires` 的选项只有在其列出的前置选项都达到对应 `rank` 后才会出现；带 `excludes` 的选项在任一互斥选项达到 1 级及以上后不再出现。
+- **稀有度曲线（`levelName`、`rarityCurve`）**：按严格递增的 `at` 阈值配置各稀有度阶梯的相对权重，通过 `SetLevel` 沿命名进度轴（如 `level` 或 `wave`）推进。
+- **刷新、放逐与锁定**：`Offer(k)` 返回包含 `Choices`、`Requested` 与 `Short`（剩余合格选项不足 `k` 个时为 `true`）的 `Offer`。`Lock(id)` 锁定选项，使其在 `Reroll()` 与后续 `Offer` 中保留，直到被选取或由 `Unlock(id)` 解锁；`Banish(id)` 将选项在本次流程中永久放逐。
+
+`loot.ParsePool` 拒绝未知字段、1 以外的版本、重复 ID、未知或循环的 `requires` 引用以及未递增的稀有度阈值。`loot.EncodePool` 输出规范的 2 空格 YAML，加载再保存字节一致。
+
+### 幸存者升级选择
+
+```yaml
+version: 1
+name: upgrades
+options:
+  - id: whip
+    weight: 40
+    maxRank: 5
+  - id: hollow-heart
+    weight: 30
+    maxRank: 1
+  - id: garlic
+    weight: 30
+    maxRank: 5
+    excludes:
+      - bible
+  - id: bible
+    weight: 30
+    maxRank: 5
+    excludes:
+      - garlic
+  - id: bloody-tear
+    weight: 20
+    maxRank: 1
+    requires:
+      - id: whip
+        rank: 5
+      - id: hollow-heart
+        rank: 1
+```
+
+```go
+pool, err := loot.ParsePool(upgradesYAML)
+if err != nil { ... }
+drafter, err := loot.NewDrafter(pool, streams.Stream("levelup"))
+if err != nil { ... }
+
+offer := drafter.Offer(3) // 最多 3 个不重复选项；不足 3 个时 offer.Short 为 true
+if err := drafter.Banish("garlic"); err != nil { ... }
+offer = drafter.Reroll()  // 重新抽取 3 个不含 garlic 的选项
+if err := drafter.Take(offer.Choices[0].ID); err != nil { ... }
+```
+
+`bloody-tear` 只有在 `whip` 达到 5 级且 `hollow-heart` 达到 1 级后才会出现，`whip` 与 `hollow-heart` 满级后都不会再被抽到。
+
+### 自走棋商店
+
+```yaml
+version: 1
+name: shop
+levelName: level
+rarityCurve:
+  - at: 1
+    weights:
+      common: 80
+      rare: 20
+  - at: 4
+    weights:
+      common: 50
+      epic: 15
+      rare: 35
+options:
+  - id: knight
+    weight: 1
+    rarity: common
+    copies: 22
+  - id: archer
+    weight: 1
+    rarity: common
+    copies: 22
+  - id: mage
+    weight: 1
+    rarity: rare
+    copies: 14
+  - id: dragon
+    weight: 1
+    rarity: epic
+    copies: 10
+```
+
+```go
+pool, err := loot.ParsePool(shopYAML)
+if err != nil { ... }
+shop, err := loot.NewDrafter(pool, streams.Stream("shop"))
+if err != nil { ... }
+
+shop.SetLevel(4)          // 稀有度权重切换为 common 50 / rare 35 / epic 15
+offer := shop.Offer(5)    // 池中共有 4 个单位，因此 offer.Short 为 true（返回 4 个）
+_ = shop.Lock("dragon")   // 在 Reroll 和下一次 Offer 中保留 dragon
+_ = shop.Take("knight")   // knight 库存由 22 减至 21，变得更稀有
+offer = shop.Reroll()     // 保留锁定的 dragon，其余槽位重新抽取
+_ = shop.Return("knight") // 出售时将 1 份库存退回共享池（21 -> 22）
+```
+
+### 保存抽取器状态
+
+`Drafter.State()` 返回可序列化为 JSON 与 YAML 的 `DrafterState`，包含 `random.Stream` 状态、进度等级、已选等级、剩余库存、已放逐与已锁定列表以及当前选项：
+
+```go
+saved := shop.State()
+
+// 读档后：
+restored, err := loot.NewDrafter(pool, random.New(0))
+if err != nil { ... }
+if err := restored.SetState(saved); err != nil { ... }
+```
+
+`SetState` 会一并恢复随机流状态、等级与库存，保证回放和读档后产出完全一致的选项。旧存档中已从池文件删除的选项 ID 会被忽略，新增的有限库存选项默认恢复满库存。
+
 ## 不重复的加权选项
 
-`random.Stream.SampleWeighted(weights, k)` 从权重列表中无放回地选择最多 `k` 个不同索引，按抽取顺序返回。它使用与 `loot.Roller` 相同的确定性 `random.Stream`，因此升级选项可以避免重复并保持可回放。权重为零的条目会跳过，候选不足 `k` 个时返回较少结果。
+`random.Stream.SampleWeighted(weights, k)` 从权重列表中无放回地选择最多 `k` 个不同索引，按抽取顺序返回。`loot.Drafter` 内部使用该方法，调用方也可以直接在确定性 `random.Stream` 上调用它实现自定义的无放回加权抽取。权重为零的条目会跳过，候选不足 `k` 个时返回较少结果。
 

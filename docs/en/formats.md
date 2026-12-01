@@ -2073,6 +2073,33 @@ curves:
         maxLive: 160
 ```
 
+<!-- format: loot#pool -->
+### Loot draft pools
+
+| Files | Version | Read and written by | Fields |
+| --- | --- | --- | --- |
+| Any `.yaml` file the game loads, such as `upgrades.yaml` or `shop.yaml` | `version: 1` | `loot.ParsePool`, `loot.EncodePool` | [loot](loot.md#draft-pools) |
+
+```yaml
+version: 1
+name: shop
+levelName: level
+rarityCurve:
+  - at: 1
+    weights:
+      common: 80
+      rare: 20
+options:
+  - id: knight
+    weight: 1
+    rarity: common
+    copies: 22
+  - id: mage
+    weight: 1
+    rarity: rare
+    copies: 14
+```
+
 <!-- format: rpgdata -->
 ### RPG database
 

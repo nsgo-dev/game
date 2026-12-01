@@ -131,7 +131,7 @@ Every non-internal package under `github.com/nsgo-dev` (shown relative to that p
 | `game/pkg/ability` | Experimental | YAML ability sets and per-step `Caster` (costs, cooldowns, charges, cast/channel times) |
 | `game/pkg/cues` | Experimental | YAML cue mappings from gameplay tags to particles, sounds, shake, flash and animation, and a rollback-safe client `Player` |
 | `game/pkg/quest` | Experimental | YAML quest books with objectives, prerequisites, rewards and event-bus progression |
-| `game/pkg/loot` | Experimental | Nested weighted drop tables in YAML with guaranteed drops and hard/soft pity |
+| `game/pkg/loot` | Experimental | Nested weighted drop tables in YAML with guaranteed drops, hard/soft pity, and draft offer pools |
 | `game/pkg/rpgdata` | Experimental | Versioned RPG database YAML (single file or per-category files for classes, actors, skills, enemies, troops) with formula/table curves, cross-package ref validation, and `stats.Sheet`-backed `Progression` with `Snapshot`/`Restore` |
 | `game/pkg/vn` | Experimental | Visual novel presenter (YAML cast, portraits, typewriter text, choices, backlog, auto/skip) |
 | `game/pkg/idle` | Experimental | Big `Number` beyond float64, capped offline progress and localized formatting |

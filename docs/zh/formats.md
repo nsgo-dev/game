@@ -2073,6 +2073,33 @@ curves:
         maxLive: 160
 ```
 
+<!-- format: loot#pool -->
+### 抽取池
+
+| 文件 | 版本 | 读写函数 | 字段 |
+| --- | --- | --- | --- |
+| 游戏加载的任意 `.yaml` 文件，如 `upgrades.yaml` 或 `shop.yaml` | `version: 1` | `loot.ParsePool`、`loot.EncodePool` | [loot](loot.md#抽取池) |
+
+```yaml
+version: 1
+name: shop
+levelName: level
+rarityCurve:
+  - at: 1
+    weights:
+      common: 80
+      rare: 20
+options:
+  - id: knight
+    weight: 1
+    rarity: common
+    copies: 22
+  - id: mage
+    weight: 1
+    rarity: rare
+    copies: 14
+```
+
 <!-- format: rpgdata -->
 ### RPG 数据库
 

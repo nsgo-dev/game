@@ -107,7 +107,129 @@ if err := roller.SetState(save.Pity); err != nil { ... }
 
 `State` lists only non-zero counters, keyed by table and rule name, and marshals with sorted keys. `SetState` ignores counters for tables or rules the document no longer has, so a save survives edits to the loot file, and refuses negative counters.
 
+## Draft pools
+
+`loot.Drafter` draws `k` distinct weighted choices without replacement from a versioned YAML `Pool`, built on `random.Stream.SampleWeighted`. It handles progression loops where independent table rolls would return duplicates or offer items the player can no longer take:
+
+- **Ranks (`maxRank`)**: options stop appearing once taken `maxRank` times (`0` means unlimited).
+- **Finite shared stock (`copies`)**: positive `copies` share a finite pool across draws; effective weight scales with remaining copies, so taking one makes it rarer, depleted options stop appearing, and `Return(id)` returns copies to the pool.
+- **Prerequisites and exclusions (`requires`, `excludes`)**: an option with `requires` only appears once every listed option is held at least at its required `rank`; an option with `excludes` stops appearing once any listed option is held at rank 1 or higher.
+- **Rarity curves (`levelName`, `rarityCurve`)**: step thresholds sorted by strictly increasing `at` shift the relative weights of rarity tiers as `SetLevel` advances along a named progression axis such as `level` or `wave`.
+- **Reroll, banish and lock**: `Offer(k)` returns an `Offer` with `Choices`, `Requested` and `Short` (`true` when fewer than `k` eligible choices remain). `Lock(id)` pins a choice across `Reroll()` and subsequent `Offer` calls until taken or unlocked with `Unlock(id)`; `Banish(id)` permanently removes an option for the run.
+
+`loot.ParsePool` refuses unknown fields, any version but 1, duplicate IDs, unknown or cyclic `requires` references, and unsorted rarity thresholds. `loot.EncodePool` writes canonical 2-space YAML that round-trips byte-identically.
+
+### Survivors level-up
+
+```yaml
+version: 1
+name: upgrades
+options:
+  - id: whip
+    weight: 40
+    maxRank: 5
+  - id: hollow-heart
+    weight: 30
+    maxRank: 1
+  - id: garlic
+    weight: 30
+    maxRank: 5
+    excludes:
+      - bible
+  - id: bible
+    weight: 30
+    maxRank: 5
+    excludes:
+      - garlic
+  - id: bloody-tear
+    weight: 20
+    maxRank: 1
+    requires:
+      - id: whip
+        rank: 5
+      - id: hollow-heart
+        rank: 1
+```
+
+```go
+pool, err := loot.ParsePool(upgradesYAML)
+if err != nil { ... }
+drafter, err := loot.NewDrafter(pool, streams.Stream("levelup"))
+if err != nil { ... }
+
+offer := drafter.Offer(3) // up to 3 distinct choices; offer.Short is true if < 3 remain
+if err := drafter.Banish("garlic"); err != nil { ... }
+offer = drafter.Reroll()  // redraws 3 distinct choices without garlic
+if err := drafter.Take(offer.Choices[0].ID); err != nil { ... }
+```
+
+`bloody-tear` never appears until `whip` reaches rank 5 and `hollow-heart` reaches rank 1, and neither `whip` nor `hollow-heart` is offered again once maxed.
+
+### Auto-battler shop
+
+```yaml
+version: 1
+name: shop
+levelName: level
+rarityCurve:
+  - at: 1
+    weights:
+      common: 80
+      rare: 20
+  - at: 4
+    weights:
+      common: 50
+      epic: 15
+      rare: 35
+options:
+  - id: knight
+    weight: 1
+    rarity: common
+    copies: 22
+  - id: archer
+    weight: 1
+    rarity: common
+    copies: 22
+  - id: mage
+    weight: 1
+    rarity: rare
+    copies: 14
+  - id: dragon
+    weight: 1
+    rarity: epic
+    copies: 10
+```
+
+```go
+pool, err := loot.ParsePool(shopYAML)
+if err != nil { ... }
+shop, err := loot.NewDrafter(pool, streams.Stream("shop"))
+if err != nil { ... }
+
+shop.SetLevel(4)          // shifts rarity odds to common 50 / rare 35 / epic 15
+offer := shop.Offer(5)    // 4 units exist here, so offer.Short is true (4 of 5)
+_ = shop.Lock("dragon")   // keeps dragon pinned across Reroll and the next Offer
+_ = shop.Take("knight")   // decrements knight stock 22 -> 21, making it rarer
+offer = shop.Reroll()     // keeps dragon locked and redraws unlocked slots
+_ = shop.Return("knight") // selling returns 1 copy to the shared pool (21 -> 22)
+```
+
+### Saving a drafter
+
+`Drafter.State()` returns a JSON- and YAML-marshalable `DrafterState` carrying the `random.Stream` state, progression level, held ranks, remaining stock, banished and locked IDs, and the active offer:
+
+```go
+saved := shop.State()
+
+// After loading:
+restored, err := loot.NewDrafter(pool, random.New(0))
+if err != nil { ... }
+if err := restored.SetState(saved); err != nil { ... }
+```
+
+`SetState` restores the stream state alongside ranks and stock so replays and loaded runs produce identical offers. Unknown option IDs from older pool files are ignored, and missing finite-copies options default to full stock.
+
 ## Distinct weighted offers
 
-`random.Stream.SampleWeighted(weights, k)` selects up to `k` distinct indexes from a weight list without replacement, in draw order. It consumes the same deterministic `random.Stream` used by `loot.Roller`, so level-up offers can avoid duplicates while staying replayable. Zero-weight entries are skipped and fewer than `k` results are returned when the pool runs out.
+`random.Stream.SampleWeighted(weights, k)` selects up to `k` distinct indexes from a weight list without replacement, in draw order. `loot.Drafter` uses it internally, and callers can also call it directly for custom weighted selection on a deterministic `random.Stream`. Zero-weight entries are skipped and fewer than `k` results are returned when the pool runs out.
 

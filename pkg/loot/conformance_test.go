@@ -15,3 +15,12 @@ func TestFormatConformance(t *testing.T) {
 		Doc:    "loot",
 	})
 }
+
+func TestPoolFormatConformance(t *testing.T) {
+	formattest.Run(t, formattest.Format[*loot.Pool]{
+		Decode: loot.ParsePool,
+		Encode: loot.EncodePool,
+		Files:  []string{"testdata/pool.yaml", "testdata/shop.yaml"},
+		Doc:    "loot#pool",
+	})
+}
