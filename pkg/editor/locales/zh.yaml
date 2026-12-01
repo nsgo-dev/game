@@ -105,6 +105,8 @@ strings:
   agent.treeNew: NEW
   agent.treeRemoved: 删
   agent.workingHere: 智能体正在此处工作
+  agentDraft.fallbackFailed: 智能体请求失败，已改用规则生成的结果。
+  agentDraft.fallbackMalformed: 智能体的回复格式无效，已改用规则生成的结果。
   agentPanel.emptyHint: 在视口中按 {askKey} 就地询问选中内容，或在下方输入请求。
   agentPanel.emptyTitle: 向智能体提问
   agentPanel.inputLabel: 向智能体提问
@@ -1109,6 +1111,7 @@ strings:
   changes.copyPRTitle: 复制为 PR 说明
   changes.descriptionLabel: 详细说明
   changes.draftedFromFiles: 根据 {count} 个更改的文件起草
+  changes.draftedFromFilesRule: 根据文件起草
   changes.includeFileLabel: 将 {file} 包含在提交中
   changes.includedFilesMany: 已包含 {included}/{total} 个文件
   changes.includedFilesOne: 已包含 {included}/1 个文件
@@ -2892,6 +2895,7 @@ strings:
   mergeConflict.chip.agent: 智能体
   mergeConflict.chip.custom: 自定义
   mergeConflict.chip.mine: 我的
+  mergeConflict.chip.rule: 规则
   mergeConflict.chip.unresolved: 未解决
   mergeConflict.conflictRowLabel: 冲突 {name}（{status}）：{summary}
   mergeConflict.customTag: 自定义
@@ -2911,6 +2915,8 @@ strings:
   mergeConflict.sectionResult: 结果
   mergeConflict.sidePreviewLabel: '{title} 场景预览'
   mergeConflict.takeAllAgent: 全部采用智能体建议（共 {count} 项）
+  mergeConflict.takeAllMixed: 全部采用建议（共 {count} 项）
+  mergeConflict.takeAllRule: 全部采用规则建议（共 {count} 项）
   mergeConflict.unresolvedLegend: 未解决，同时显示双方位置
   mergeConflict.verifyFailed: 合并校验失败
   mergeDriver.bannerMessage: 此 Git 克隆尚未配置场景合并驱动——Git 将按行合并 .scene.yaml 文件。

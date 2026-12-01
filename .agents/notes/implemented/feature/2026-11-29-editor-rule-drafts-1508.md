@@ -17,3 +17,5 @@ Replacing the deterministic algorithms with an agent request would add latency a
 ## Consequences
 
 Authors can distinguish connected-agent text from rule-derived text before accepting a merge or automation draft. The existing fallback behavior and custom drafter hooks remain intact. The labels add a small source field to merge JSON and a source field to pending automation drafts.
+
+Follow-up: default one-shot agent drafters wired in `editorcmd`, rule-based commit provenance (`Drafted from files`), and visible malformed-answer fallback notes are recorded in [wire default one-shot agent drafters](./2026-12-02-editor-agent-drafters-1508.md).

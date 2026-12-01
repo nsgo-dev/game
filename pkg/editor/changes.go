@@ -227,10 +227,14 @@ type ChangesSession struct {
 	SceneView    ChangesSceneViewMode
 	Checks       ChangesCheckStatus
 
-	DraftSummary      string
-	DraftDescription  string
-	DraftProvenance   string
-	DraftAttribution  string
+	DraftSummary     string
+	DraftDescription string
+	DraftProvenance  string
+	DraftAttribution string
+	// DraftSource identifies whether the current commit draft came from a connected agent ("agent") or the deterministic file-based rule ("rule").
+	DraftSource string
+	// DraftFallbackNote explains why the editor fell back to the deterministic file-based commit draft when a connected agent failed or returned a malformed answer.
+	DraftFallbackNote string
 	ReviewCount       int
 	PlaytestSummary   string
 	AgentRequestCount int
@@ -1999,12 +2003,25 @@ func (e *Editor) applyCommitDraft(sess *ChangesSession) error {
 		Checks:          sess.Checks,
 	}
 	var draft CommitDraft
-	if e.CommitMessageDrafter != nil {
+	source := "rule"
+	fallbackNote := ""
+	if e.CommitMessageDrafter != nil && len(included) > 0 {
 		d, err := e.CommitMessageDrafter(context.Background(), req)
 		if err != nil {
-			return err
+			draft = DefaultCommitDraft(req)
+			if !errors.Is(err, ErrNoAgentConnected) {
+				fallbackNote = e.draftFallbackNote(err)
+			}
+		} else if verr := validateCommitDraft(d); verr != nil {
+			draft = DefaultCommitDraft(req)
+			fallbackNote = e.draftFallbackNote(verr)
+		} else {
+			if strings.TrimSpace(d.Provenance) == "" {
+				d.Provenance = defaultAgentCommitProvenance(req, "")
+			}
+			draft = d
+			source = "agent"
 		}
-		draft = d
 	} else {
 		draft = DefaultCommitDraft(req)
 	}
@@ -2012,32 +2029,15 @@ func (e *Editor) applyCommitDraft(sess *ChangesSession) error {
 	sess.DraftDescription = draft.Description
 	sess.DraftProvenance = draft.Provenance
 	sess.DraftAttribution = draft.Attribution
+	sess.DraftSource = source
+	sess.DraftFallbackNote = fallbackNote
 	return nil
 }
 
 // DefaultCommitDraft builds a deterministic, human-readable commit summary and description from the included files.
 func DefaultCommitDraft(req CommitDraftRequest) CommitDraft {
 	n := len(req.Files)
-	provenance := fmt.Sprintf("Drafted from %d changed files", n)
-	if n == 1 {
-		provenance = "Drafted from 1 changed file"
-	}
-	switch {
-	case req.Reviews > 0 && req.PlaytestSummary != "":
-		unit := "reviews"
-		if req.Reviews == 1 {
-			unit = "review"
-		}
-		provenance = fmt.Sprintf("Drafted from %d %s and a playtest", req.Reviews, unit)
-	case req.Reviews > 0:
-		unit := "reviews"
-		if req.Reviews == 1 {
-			unit = "review"
-		}
-		provenance = fmt.Sprintf("Drafted from %d %s", req.Reviews, unit)
-	case req.PlaytestSummary != "":
-		provenance = "Drafted from a playtest"
-	}
+	provenance := "Drafted from files"
 
 	attribution := ""
 	if req.AgentRequests > 0 {

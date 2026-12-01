@@ -2,6 +2,7 @@ package editorcmd_test
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -738,5 +739,47 @@ rows:
 		if err == nil || !strings.Contains(err.Error(), tc.want) {
 			t.Errorf("Run(%q) = %v, want %q", tc.args, err, tc.want)
 		}
+	}
+}
+
+func TestNewWiresDefaultAgentDrafters(t *testing.T) {
+	ed, err := editorcmd.New(editorcmd.Options{})
+	if err != nil {
+		t.Fatalf("editorcmd.New: %v", err)
+	}
+	if ed.MergeSuggester == nil {
+		t.Fatal("editorcmd.New left MergeSuggester nil")
+	}
+	if ed.CommitMessageDrafter == nil {
+		t.Fatal("editorcmd.New left CommitMessageDrafter nil")
+	}
+	if ed.AutomationDrafter == nil {
+		t.Fatal("editorcmd.New left AutomationDrafter nil")
+	}
+
+	// With no agent connected, drafting falls back quietly to rule-based attribution.
+	draft, err := ed.DraftAutomationFromWords("Before iOS export, check frame time on a phone profile")
+	if err != nil {
+		t.Fatalf("DraftAutomationFromWords (no agent): %v", err)
+	}
+	if draft.Source != "rule" || draft.FallbackNote != "" {
+		t.Fatalf("no-agent draft = (source=%q, note=%q), want (rule, empty)", draft.Source, draft.FallbackNote)
+	}
+
+	// With a connected scripted agent runner, the wired drafter uses the agent's JSON reply.
+	ed.AgentRunner = editor.AgentRunnerFunc(func(ctx context.Context, req editor.AgentRequest, emit func(editor.AgentEvent)) error {
+		emit(editor.AgentEvent{
+			Kind: editor.AgentEventMessage,
+			Text: `{"id":"ios-perf-gate","name":"Before iOS export","enabled":true,"trigger":{"event":"before_export","platform":"ios"},"instruction":"checks frame budget on iPhone SE profile"}`,
+		})
+		emit(editor.AgentEvent{Kind: editor.AgentEventDone})
+		return nil
+	})
+	draft, err = ed.DraftAutomationFromWords("Before iOS export, check frame time on a phone profile")
+	if err != nil {
+		t.Fatalf("DraftAutomationFromWords (scripted agent): %v", err)
+	}
+	if draft.Source != "agent" || draft.Rule.ID != "ios-perf-gate" {
+		t.Fatalf("agent draft = (source=%q, id=%q), want (agent, ios-perf-gate)", draft.Source, draft.Rule.ID)
 	}
 }

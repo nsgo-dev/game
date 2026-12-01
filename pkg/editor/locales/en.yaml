@@ -105,6 +105,8 @@ strings:
   agent.treeNew: NEW
   agent.treeRemoved: DEL
   agent.workingHere: agent working here
+  agentDraft.fallbackFailed: Agent request failed; using rule-based fallback instead.
+  agentDraft.fallbackMalformed: Agent's answer was malformed; using rule-based fallback instead.
   agentPanel.emptyHint: Press {askKey} in the viewport to ask about the selection in place, or type a request below.
   agentPanel.emptyTitle: Ask the agent
   agentPanel.inputLabel: Ask the agent
@@ -1109,6 +1111,7 @@ strings:
   changes.copyPRTitle: Copy as PR description
   changes.descriptionLabel: Description
   changes.draftedFromFiles: Drafted from {count} changed files
+  changes.draftedFromFilesRule: Drafted from files
   changes.includeFileLabel: Include {file} in the commit
   changes.includedFilesMany: '{included} of {total} files included'
   changes.includedFilesOne: '{included} of 1 file included'
@@ -2892,6 +2895,7 @@ strings:
   mergeConflict.chip.agent: Agent
   mergeConflict.chip.custom: Custom
   mergeConflict.chip.mine: Mine
+  mergeConflict.chip.rule: Rule
   mergeConflict.chip.unresolved: Unresolved
   mergeConflict.conflictRowLabel: 'Conflict {name} ({status}): {summary}'
   mergeConflict.customTag: custom
@@ -2911,6 +2915,8 @@ strings:
   mergeConflict.sectionResult: RESULT
   mergeConflict.sidePreviewLabel: '{title} scene preview'
   mergeConflict.takeAllAgent: Take the agent's suggestion for all {count}
+  mergeConflict.takeAllMixed: Take all {count} suggestions
+  mergeConflict.takeAllRule: Take the rule's suggestion for all {count}
   mergeConflict.unresolvedLegend: unresolved, both positions shown
   mergeConflict.verifyFailed: Merge verification failed
   mergeDriver.bannerMessage: Scene merge driver is not configured in this Git clone — Git will merge .scene.yaml files line by line.

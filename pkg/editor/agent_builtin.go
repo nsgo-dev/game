@@ -770,14 +770,28 @@ func (e *Editor) testBuiltInConnectionWithKey(ctx context.Context, cfg BuiltInCo
 
 // resolveRouteAndRunner picks the effective route, runner, display agent name, and model ID for task.
 func (e *Editor) resolveRouteAndRunner(task AgentTaskKind) (route AgentModelRoute, runner AgentRunner, agentName, model string, err error) {
+	return e.resolveRouteAndRunnerOptions(task, true, false)
+}
+
+// resolveRouteAndRunnerOptions picks the effective route, runner, display agent name, and model ID for task.
+// When openDialog is false, a missing local connection never opens the Connect dialog.
+// When requireConnected is true, it requires an active local client, injected AgentRunner, or built-in connection and returns ErrNoAgentConnected when none is available.
+func (e *Editor) resolveRouteAndRunnerOptions(task AgentTaskKind, openDialog, requireConnected bool) (route AgentModelRoute, runner AgentRunner, agentName, model string, err error) {
 	route = e.ResolveAgentModelRoute(task)
 	hasLocal := len(e.agent.clients) > 0 || e.AgentRunner != nil
 	hasBuiltIn := e.HasActiveBuiltInConnection()
+
+	if requireConnected && !hasLocal && !hasBuiltIn {
+		return AgentRouteNone, nil, "", "", ErrNoAgentConnected
+	}
 
 	// If the user explicitly configured API key mode or a loopback local server and no external MCP agent is connected,
 	// route tasks that default to local seamlessly through the built-in runner.
 	if route == AgentRouteLocal && !hasLocal && (e.agent.mode == AgentModeAPIKey || hasBuiltIn) {
 		route = AgentRouteBuiltInDefault
+	}
+	if requireConnected && route.IsBuiltIn() && !hasBuiltIn && hasLocal {
+		route = AgentRouteLocal
 	}
 	if route == AgentRouteNone {
 		if (e.agent.mode == AgentModeAPIKey || hasBuiltIn) && hasBuiltIn {
@@ -785,6 +799,9 @@ func (e *Editor) resolveRouteAndRunner(task AgentTaskKind) (route AgentModelRout
 		} else if hasLocal {
 			route = AgentRouteLocal
 		} else {
+			if requireConnected {
+				return AgentRouteNone, nil, "", "", ErrNoAgentConnected
+			}
 			return AgentRouteNone, nil, "", "", errors.New("editor: no agent or generator is connected for " + task.Label())
 		}
 	}
@@ -801,9 +818,11 @@ func (e *Editor) resolveRouteAndRunner(task AgentTaskKind) (route AgentModelRout
 	// Local MCP / external CLI runner.
 	runner = e.AgentRunner
 	if runner == nil {
-		if len(e.agent.clients) == 0 && e.agent.mode != AgentModeLocal {
-			e.OpenConnectDialog()
-			return route, nil, "", "", errors.New("editor: no agent connected")
+		if len(e.agent.clients) == 0 && (requireConnected || e.agent.mode != AgentModeLocal) {
+			if openDialog {
+				e.OpenConnectDialog()
+			}
+			return route, nil, "", "", ErrNoAgentConnected
 		}
 		runner = defaultCLIAgentRunner(e.childLogWriter(ChildLogAgent))
 	}
@@ -2545,6 +2564,15 @@ func (e *Editor) clearBuiltInThreadHistory(threadIDs ...string) {
 		h.Compacted = true
 		h.Turns = nil
 	}
+}
+
+func (e *Editor) deleteBuiltInThreadHistory(threadID string) {
+	if e == nil || threadID == "" {
+		return
+	}
+	e.agent.builtInHistoryMu.Lock()
+	delete(e.agent.builtInHistory, threadID)
+	e.agent.builtInHistoryMu.Unlock()
 }
 
 func (e *Editor) clearAllBuiltInThreadHistory() {

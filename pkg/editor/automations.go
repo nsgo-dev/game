@@ -82,6 +82,8 @@ type AutomationDraft struct {
 	YAML  string
 	// Source is "agent" for a connected drafter and "rule" for the deterministic fallback.
 	Source string
+	// FallbackNote explains why the editor fell back to the deterministic keyword rule when a connected agent failed or returned a malformed answer.
+	FallbackNote string
 }
 
 type automationLocalStateDoc struct {
@@ -942,35 +944,47 @@ func (e *Editor) DraftAutomationFromWords(words string) (*AutomationDraft, error
 	e.automations.mu.Unlock()
 
 	var (
-		rule   AutomationRule
-		err    error
-		source = "rule"
+		rule         AutomationRule
+		source       = "rule"
+		fallbackNote = ""
 	)
 	if e.AutomationDrafter != nil {
-		source = "agent"
 		ctx, cancel := context.WithTimeout(context.Background(), automationDraftTimeout)
-		rule, err = e.AutomationDrafter(ctx, trimmed)
+		cand, derr := e.AutomationDrafter(ctx, trimmed)
 		cancel()
+		if derr != nil {
+			rule = defaultDraftAutomationFromWords(trimmed)
+			if !errors.Is(derr, ErrNoAgentConnected) {
+				fallbackNote = e.draftFallbackNote(derr)
+			}
+		} else {
+			e.automations.mu.Lock()
+			e.automations.ensureInitLocked()
+			cand.ID = uniqueAutomationIDLocked(e.automations.file.Automations, cand.ID)
+			e.automations.mu.Unlock()
+			if verr := validateAutomationRule(cand, "automations[0]"); verr != nil {
+				rule = defaultDraftAutomationFromWords(trimmed)
+				fallbackNote = e.draftFallbackNote(verr)
+			} else {
+				rule = cand
+				source = "agent"
+			}
+		}
 	} else {
 		rule = defaultDraftAutomationFromWords(trimmed)
 	}
-	if err != nil {
+	if source == "rule" {
 		e.automations.mu.Lock()
-		e.automations.draftErr = err.Error()
+		e.automations.ensureInitLocked()
+		rule.ID = uniqueAutomationIDLocked(e.automations.file.Automations, rule.ID)
 		e.automations.mu.Unlock()
-		e.notify()
-		return nil, err
-	}
-	e.automations.mu.Lock()
-	e.automations.ensureInitLocked()
-	rule.ID = uniqueAutomationIDLocked(e.automations.file.Automations, rule.ID)
-	e.automations.mu.Unlock()
-	if err := validateAutomationRule(rule, "automations[0]"); err != nil {
-		e.automations.mu.Lock()
-		e.automations.draftErr = err.Error()
-		e.automations.mu.Unlock()
-		e.notify()
-		return nil, err
+		if err := validateAutomationRule(rule, "automations[0]"); err != nil {
+			e.automations.mu.Lock()
+			e.automations.draftErr = err.Error()
+			e.automations.mu.Unlock()
+			e.notify()
+			return nil, err
+		}
 	}
 	previewDoc := &AutomationsFile{
 		Version:     AutomationsVersion,
@@ -985,10 +999,11 @@ func (e *Editor) DraftAutomationFromWords(words string) (*AutomationDraft, error
 		return nil, err
 	}
 	draft := &AutomationDraft{
-		Words:  trimmed,
-		Rule:   rule,
-		YAML:   string(enc),
-		Source: source,
+		Words:        trimmed,
+		Rule:         rule,
+		YAML:         string(enc),
+		Source:       source,
+		FallbackNote: fallbackNote,
 	}
 	e.automations.mu.Lock()
 	e.automations.draft = draft

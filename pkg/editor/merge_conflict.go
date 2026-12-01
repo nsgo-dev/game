@@ -66,13 +66,15 @@ type MergeSideMeta struct {
 type MergeOption struct {
 	Choice MergeChoice `json:"choice"`
 	Title  string      `json:"title"`
-	// Source identifies whether the text came from a connected agent or the deterministic fallback rule.
-	Source  string                 `json:"source,omitempty"`
-	Meta    string                 `json:"meta"`
-	YAML    string                 `json:"yaml"`
-	Reason  string                 `json:"reason,omitempty"`
-	Deleted bool                   `json:"deleted,omitempty"`
-	Object  *sceneformat.ObjectDoc `json:"-"`
+	// Source identifies whether the text came from a connected agent ("agent") or the deterministic fallback rule ("rule").
+	Source string `json:"source,omitempty"`
+	// FallbackNote explains why the editor fell back to the deterministic rule when a connected agent failed or returned a malformed answer.
+	FallbackNote string                 `json:"fallbackNote,omitempty"`
+	Meta         string                 `json:"meta"`
+	YAML         string                 `json:"yaml"`
+	Reason       string                 `json:"reason,omitempty"`
+	Deleted      bool                   `json:"deleted,omitempty"`
+	Object       *sceneformat.ObjectDoc `json:"-"`
 	// fieldSide picks "ours" or "theirs" per conflict field path for non-object or field-level merges.
 	fieldSide map[string]MergeChoice
 }
@@ -331,11 +333,18 @@ func (e *Editor) OpenMergeConflictSession(cfg MergeConflictSessionConfig) error 
 		}
 		var sug MergeSuggestion
 		source := "rule"
+		fallbackNote := ""
 		if e.MergeSuggester != nil {
 			var serr error
 			sug, serr = e.MergeSuggester(ctx, req)
 			if serr != nil {
 				sug = DefaultMergeSuggestion(req)
+				if !errors.Is(serr, ErrNoAgentConnected) {
+					fallbackNote = e.draftFallbackNote(serr)
+				}
+			} else if verr := validateMergeSuggestion(&items[i], &sug, res.Doc); verr != nil {
+				sug = DefaultMergeSuggestion(req)
+				fallbackNote = e.draftFallbackNote(verr)
 			} else {
 				source = "agent"
 			}
@@ -343,15 +352,16 @@ func (e *Editor) OpenMergeConflictSession(cfg MergeConflictSessionConfig) error 
 			sug = DefaultMergeSuggestion(req)
 		}
 		items[i].Agent = MergeOption{
-			Choice:    MergeChoiceAgent,
-			Title:     mergeSuggestionTitle(source),
-			Source:    source,
-			Meta:      sug.Meta,
-			YAML:      sug.YAML,
-			Reason:    sug.Reason,
-			Deleted:   sug.Deleted,
-			Object:    mergeCloneObjectDocPtr(sug.Object),
-			fieldSide: mapsCloneChoice(sug.FieldSide),
+			Choice:       MergeChoiceAgent,
+			Title:        mergeSuggestionTitle(source),
+			Source:       source,
+			FallbackNote: fallbackNote,
+			Meta:         sug.Meta,
+			YAML:         sug.YAML,
+			Reason:       sug.Reason,
+			Deleted:      sug.Deleted,
+			Object:       mergeCloneObjectDocPtr(sug.Object),
+			fieldSide:    mapsCloneChoice(sug.FieldSide),
 		}
 	}
 
@@ -393,6 +403,21 @@ func mergeSuggestionTitle(source string) string {
 		return "Agent's suggestion"
 	}
 	return "Suggested by rule"
+}
+
+func (s *MergeConflictSession) mergeSuggestionSources() (allAgent, anyAgent bool) {
+	if s == nil || len(s.Conflicts) == 0 {
+		return false, false
+	}
+	allAgent = true
+	for _, item := range s.Conflicts {
+		if item.Agent.Source == "agent" {
+			anyAgent = true
+		} else {
+			allAgent = false
+		}
+	}
+	return allAgent, anyAgent
 }
 
 // ResolvedCount returns how many conflict items in s currently have a valid resolution chosen.
