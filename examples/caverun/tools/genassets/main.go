@@ -1076,6 +1076,7 @@ type tmjObject struct {
 	Height     float64       `json:"height"`
 	ID         int           `json:"id"`
 	Name       string        `json:"name"`
+	Polyline   []tmjPoint    `json:"polyline,omitempty"`
 	Properties []tmjProperty `json:"properties,omitempty"`
 	Rotation   float64       `json:"rotation"`
 	Type       string        `json:"type"`
@@ -1083,6 +1084,12 @@ type tmjObject struct {
 	Width      float64       `json:"width"`
 	X          float64       `json:"x"`
 	Y          float64       `json:"y"`
+}
+
+// tmjPoint is one point of a polyline object, relative to the object's x and y.
+type tmjPoint struct {
+	X float64 `json:"x"`
+	Y float64 `json:"y"`
 }
 
 type tmjTileset struct {
@@ -1237,12 +1244,23 @@ func generateLevel(outDir string) error {
 		objAt(12, "goal", "goal", 37, 6),
 	}
 
+	// The hidden collision layer holds static terrain drawn as shapes rather than tiles: a polyline ramp rises out of the first lava pit from the ledge's lower edge to the central island, its landing flush with the island's top, so a player who falls short of the wooden bridge walks up instead of into the lava. Tilemap.ObjectLayer.PhysicsBodies turns it into collision.
+	ramp := tmjObject{
+		ID:       len(objects) + 1,
+		Name:     "ramp",
+		Type:     "ground",
+		Visible:  true,
+		Polyline: []tmjPoint{{X: 0, Y: 0}, {X: 48, Y: -16}, {X: 64, Y: -16}},
+		X:        float64(12 * tileSize),
+		Y:        float64(12 * tileSize),
+	}
+
 	level := tmjMap{
 		CompressionLevel: -1,
 		Height:           mapH,
 		Infinite:         false,
-		NextLayerID:      4,
-		NextObjectID:     len(objects) + 1,
+		NextLayerID:      5,
+		NextObjectID:     len(objects) + 2,
 		Orientation:      "orthogonal",
 		RenderOrder:      "right-down",
 		TiledVersion:     "1.10.2",
@@ -1336,6 +1354,15 @@ func generateLevel(outDir string) error {
 				Opacity:   1,
 				Visible:   true,
 				Objects:   objects,
+			},
+			{
+				ID:        4,
+				Name:      "collision",
+				Type:      "objectgroup",
+				DrawOrder: "topdown",
+				Opacity:   1,
+				Visible:   false,
+				Objects:   []tmjObject{ramp},
 			},
 		},
 	}

@@ -4,7 +4,7 @@ A third-person 3D action adventure built with [NSGo](https://github.com/nsgo-dev
 
 It shows:
 
-- An orbit camera (`scene3d.OrbitController`) that follows the hero, turns with the player and moves in front of walls between it and the hero.
+- An orbit camera (`scene3d.OrbitController`) that follows the hero, turns with the player and moves in front of walls between it and the hero, found by sweeping a `physics3d` sphere along the arm so the lens keeps clear of corners.
 - A capsule character controller per actor in a `physics3d.World` of static boxes, with walking, jumping onto a ledge and a door that leaves the world when it opens.
 - Run, jump, attack, flinch and fall animations on a rig of boxes, played by an `anim3d.StateMachine` whose locomotion state blends idle into run by speed (`anim3d.BlendSpace1D`), with conditional transitions and a `hit` clip event that lands each blow.
 - Enemies that chase the hero inside their sight and leash, wind up a slow swing the hero can interrupt, and walk home when the hero gets away.

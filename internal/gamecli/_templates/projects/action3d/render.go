@@ -5,6 +5,7 @@ import (
 	"math"
 
 	"github.com/nsgo-dev/game/pkg/math3d"
+	"github.com/nsgo-dev/game/pkg/physics3d"
 	"github.com/nsgo-dev/game/pkg/render3d"
 	"github.com/nsgo-dev/game/pkg/scene3d"
 	"github.com/nsgo-dev/nsgo/core"
@@ -19,6 +20,10 @@ const (
 	cameraFOV  = 0.95
 	cameraNear = 0.1
 	cameraFar  = 120
+	// cameraProbeRadius is the radius of the sphere swept along the camera's arm, about the size of the lens's near plane, so the camera keeps its whole view box out of a wall rather than its center line alone, which a corner beside it would still clip.
+	cameraProbeRadius = 0.25
+	// cameraMinDistance is how close the camera may come to the hero when a wall is right behind them.
+	cameraMinDistance = 0.5
 )
 
 // drawItem is one box to draw: where it is and what it looks like.
@@ -93,8 +98,9 @@ func (g *game) camera(alpha, aspect float32) scene3d.Camera {
 	orbit.SetAngles(yaw, cameraPitch)
 	cam := scene3d.NewPerspectiveCamera(math3d.Vec3{}, cameraFOV, aspect, cameraNear, cameraFar)
 	orbit.Apply(cam)
-	if hit, ok := g.world.RaycastFirst(p3(target), p3(cam.Pos)); ok {
-		orbit.SetDistance(max(0.5, hit.Distance-0.3))
+	// Sweep a sphere the size of the lens along the arm: a wall corner beside the center line misses a ray, but the sphere catches it and the camera pulls in before the view clips the corner.
+	if hit, ok := g.world.ShapeCast(physics3d.SphereShape(physics3d.Sphere{Radius: cameraProbeRadius}), p3(target), physics3d.QuatIdentity(), p3(cam.Pos.Sub(target))); ok {
+		orbit.SetDistance(max(cameraMinDistance, cameraDistance*float32(hit.T)))
 		orbit.Apply(cam)
 	}
 	return *cam

@@ -100,10 +100,12 @@ type levelState struct {
 	shakeScale float32
 	sc         *scene.Scene
 	batch      sprite.Batch
+	// world moves the player against the map's tiles and the static shapes of its hidden collision object layer.
+	world *physics.World
 
 	// Player state.
 	playerBody      *physics.Body
-	moveRes         physics.MoveResult
+	moveRes         physics.SlideResult
 	prevPlayerX     float32
 	prevPlayerY     float32
 	spawnX, spawnY  float32
@@ -240,6 +242,18 @@ func newLevelState(assets *gameAssets, cb levelCallbacks) (*levelState, error) {
 					spr:  spr,
 				}
 			}
+		}
+	}
+
+	// The map's collision: the tile layers' solid and one-way tiles plus the hidden "collision" object layer's shapes, such as the polyline ramp out of the first lava pit. The player moves through this world, so a Tiled polyline collides as static terrain.
+	l.world = &physics.World{Tiles: tm}
+	if coll := tm.ObjectLayer("collision"); coll != nil {
+		if bodies := coll.PhysicsBodies(); len(bodies) > 0 {
+			rig := &physics.RigidWorld{}
+			for _, b := range bodies {
+				rig.AddBody(physics.NewStaticRigidBody(b.Shape))
+			}
+			l.world.RigidWorld = rig
 		}
 	}
 
@@ -460,13 +474,12 @@ func (l *levelState) update(dt time.Duration, in stepInput) {
 	}
 
 	wasAirborne := !l.wasGrounded
-	physics.MoveAndSlideInto(l.playerBody, l.tm, dt, &l.moveRes)
-	res := &l.moveRes
-	l.wasGrounded = res.Grounded
+	l.world.MoveAndSlideInto(l.playerBody, dt, &l.moveRes)
+	l.wasGrounded = l.playerBody.Grounded
 	pb = l.playerBody.Bounds()
 
 	// Emit subtle landing dust puff when touching down from a fall.
-	if wasAirborne && res.Grounded {
+	if wasAirborne && l.playerBody.Grounded {
 		l.emitDust(pb.X+pb.W/2, pb.Bottom())
 	}
 
@@ -493,7 +506,7 @@ func (l *levelState) update(dt time.Duration, in stepInput) {
 	}
 
 	// Update safe respawn ledge whenever firmly supported across both feet and clear of hazards/slimes.
-	if res.Grounded && l.hasSafeFooting(pb) && !l.overlapsHazard(pb) && !l.overlapsAnySlime(pb) {
+	if l.playerBody.Grounded && l.hasSafeFooting(pb) && !l.overlapsHazard(pb) && !l.overlapsAnySlime(pb) {
 		l.safeX = pb.X
 		l.safeY = pb.Y
 	}

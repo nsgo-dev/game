@@ -3,12 +3,15 @@ package main
 import (
 	"io/fs"
 	"math"
+	"os"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/nsgo-dev/game/pkg/gametest"
+	"github.com/nsgo-dev/game/pkg/physics"
+	"github.com/nsgo-dev/game/pkg/tilemap"
 	"github.com/nsgo-dev/nsgo/core"
 	"github.com/nsgo-dev/nsgo/gamepad"
 	"github.com/nsgo-dev/nsgo/nsgotest"
@@ -770,5 +773,43 @@ func TestLevelGroupLoadsFromResourcesWithoutEmbedding(t *testing.T) {
 		if !strings.HasPrefix(s.uri, "asset:") || len(s.data) != 0 {
 			t.Fatalf("%s = uri:%q data:%d, want URI-backed asset with no embedded Data", s.name, s.uri, len(s.data))
 		}
+	}
+}
+
+// TestPolylineRampIsTerrain checks that the Tiled level's hidden collision layer holds a sloped polyline, that the game turns it into static collision with ObjectLayer.PhysicsBodies, and that a body dropped over the ramp rests on it instead of falling into the first lava pit the tile layers leave open.
+func TestPolylineRampIsTerrain(t *testing.T) {
+	assets, err := loadGameAssetsFromFS(os.DirFS("resources"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	l, err := newLevelState(assets, levelCallbacks{})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	coll := l.tm.ObjectLayer("collision")
+	if coll == nil || len(coll.Objects) != 1 || coll.Objects[0].Shape != tilemap.ObjectPolyline {
+		t.Fatalf("collision layer objects = %+v, want one Tiled polyline", coll)
+	}
+	if l.world == nil || l.world.RigidWorld == nil || len(l.world.RigidWorld.Bodies) != 1 {
+		t.Fatalf("world = %+v, want the collision layer's one static body", l.world)
+	}
+	if kind := l.world.RigidWorld.Bodies[0].Shape.Kind; kind != physics.ShapeChain {
+		t.Fatalf("ramp collider kind = %v, want a chain", kind)
+	}
+
+	// Drop the player's box over the ramp's landing, its last point, which is flush with the island top at y 176; the tile layers leave x 240..256 open above the lava.
+	l.playerBody = physics.NewBoxBody(243, 150, playerBoxW, playerBoxH)
+	l.prevPlayerX, l.prevPlayerY = 243, 150
+	l.wasGrounded = false
+	for range 120 {
+		l.update(time.Second/60, stepInput{})
+	}
+	pb := l.playerBody.Bounds()
+	if !l.playerBody.Grounded || math.Abs(float64(pb.Bottom()-176)) > 0.5 {
+		t.Fatalf("the body rests at bottom %v (grounded %v), want the ramp's landing at y 176", pb.Bottom(), l.playerBody.Grounded)
+	}
+	if l.hearts != maxHearts {
+		t.Fatalf("hearts = %d after landing on the ramp, want %d", l.hearts, maxHearts)
 	}
 }

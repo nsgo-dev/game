@@ -1382,10 +1382,47 @@
       "visible": true,
       "x": 0,
       "y": 0
+    },
+    {
+      "draworder": "topdown",
+      "id": 4,
+      "name": "collision",
+      "objects": [
+        {
+          "height": 0,
+          "id": 13,
+          "name": "ramp",
+          "polyline": [
+            {
+              "x": 0,
+              "y": 0
+            },
+            {
+              "x": 48,
+              "y": -16
+            },
+            {
+              "x": 64,
+              "y": -16
+            }
+          ],
+          "rotation": 0,
+          "type": "ground",
+          "visible": true,
+          "width": 0,
+          "x": 192,
+          "y": 192
+        }
+      ],
+      "opacity": 1,
+      "type": "objectgroup",
+      "visible": false,
+      "x": 0,
+      "y": 0
     }
   ],
-  "nextlayerid": 4,
-  "nextobjectid": 13,
+  "nextlayerid": 5,
+  "nextobjectid": 14,
   "orientation": "orthogonal",
   "renderorder": "right-down",
   "tiledversion": "1.10.2",
