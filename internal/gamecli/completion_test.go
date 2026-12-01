@@ -147,7 +147,7 @@ var gameCompletionCases = []completionCase{
 	{"game library -project ", []string{"a.png", "scene.yaml", "sub/"}},
 	{"game pixelfx explosions/sm", []string{"explosions/small-explosion", "explosions/smoke-bomb"}},
 	{"game pixelfx -f", []string{"-flip", "-fps"}},
-	{"game merge -", []string{"-check", "-conflict-out", "-out", "-setup"}},
+	{"game merge -", []string{"-check", "-conflict-out", "-driver", "-out", "-setup"}},
 	{"game help t", []string{"tex"}},
 	{"game new -", []string{"-ci", "-from", "-json", "-list", "-module", "-name", "-template", "-version"}},
 	{"game new -ci ", []string{"github", "none"}},
