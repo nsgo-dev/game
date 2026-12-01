@@ -46,7 +46,7 @@ go get -tool github.com/nsgo-dev/game/cmd/game@latest
 | Command | Usage | Purpose |
 | --- | --- | --- |
 | `game replay` | `game replay [-run Replay] [dir ...]` | Validate YAML input recordings and run their headless replay tests |
-| `game capture` | `game capture [-plan file] [-shot name] [-out directory] [project]` | Check the store screenshots and covers `store/capture.yaml` describes: scenes and recordings exist, images are PNGs at their target sizes |
+| `game capture` | `game capture [-plan file] [-shot name] [-out directory] [-check] [project]` | Render and verify store screenshots and covers from `store/capture.yaml` in deterministic fixed-step mode (or `-check` existing PNGs only) |
 | `game playtest` | `game playtest [-config -out -recordings -run -count -seeds -check] [dir ...]` | Validate `playtest.yaml`, run headless bot playtests with replays, write a YAML report and fail on missed goals |
 | `game bench` | `game bench [-baseline -bench -benchtime -count -in -update] [dir ...]` | Run headless benchmarks and fail on regressions against a YAML baseline |
 | `game admin` | `game admin [-file operators.yaml] operator add [-role R -totp -no-password -issuer I]\|passwd\|totp [-off] <id>` | Add an operator to a service's `operators.yaml` with an argon2id password read from stdin, change its password, or enroll it for TOTP sign-in (secret in `operators.totp.yaml`) |

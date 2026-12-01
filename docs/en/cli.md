@@ -178,9 +178,10 @@ Which targets a machine can build is what `nsgo doctor` shows: iOS needs a Mac w
 ```sh
 go tool game capture
 go tool game capture -shot title -out build/store ./mygame
+go tool game capture -check ./mygame
 ```
 
-Loads the [store screenshot plan](shipping.md#store-screenshot-plan) `-plan` (`store/capture.yaml` by default) of the project directory named, the current one by default, and fails, naming each problem, when a shot's scene or recording is missing or one of its images under `-out` (`store/media` by default) is missing, not a PNG or not its target size. `-shot` checks only the shot of that name. It does not render the images: that needs the fixed-step movie mode of [#1438](https://github.com/nsgo-dev/game/issues/1438).
+Loads the [store screenshot plan](shipping.md#store-screenshot-plan) `-plan` (`store/capture.yaml` by default) of the project directory named, the current one by default, runs each shot in deterministic fixed-step mode through `gamedebug.RecordMovie`, writes PNGs under `-out` (`store/media` by default), and verifies every image's PNG format, target size and aspect ratio. `-shot` captures (or checks) only the shot of that name. `-check` verifies existing images under `-out` without rendering them. The editor's Build and Release screen **Capture store media** action shares the same code path (`storecapture.Run`).
 
 ### replay
 

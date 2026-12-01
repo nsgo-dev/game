@@ -894,6 +894,7 @@ strings:
   buildRelease.buildFailed: Build failed
   buildRelease.buildNext: Build {name} next
   buildRelease.cancel: Cancel
+  buildRelease.captureStoreMedia: Capture store media
   buildRelease.chipBuilding: Building · {done} of {total} done
   buildRelease.chipDone: Done · {done} of {total} built
   buildRelease.chipFailed: '{done} of {total} done · {failed} failed'
@@ -1024,6 +1025,7 @@ strings:
   buildRelease.stopServing: Stop serving
   buildRelease.stopped: Stopped
   buildRelease.stoppedSubtitle: Finished steps are kept; Resume continues from the step that was running.
+  buildRelease.storeReadinessHeading: STORE READINESS
   buildRelease.summaryAndroid: arm64 · AAB for Google Play
   buildRelease.summaryIOS: arm64 · TestFlight
   buildRelease.summaryLinux: x64 · AppImage

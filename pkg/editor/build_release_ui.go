@@ -294,6 +294,10 @@ func buildReleaseHeaderView(cx *core.Scope, p theme.Palette, ed *Editor, brRev *
 							Style:   core.Style{FontSize: 12, Color: p.TextFaint, FontVariant: core.FontTabularNums},
 						},
 						core.View{Style: core.Style{FlexGrow: 1}},
+						buildReleasePillButton(p, "build-release-capture-media", ed.T("buildRelease.captureStoreMedia"), false, snap.Running, func() {
+							_, err := ed.CaptureStoreMedia("")
+							ed.report(err)
+						}),
 						buildReleasePillButton(p, "build-release-dry-run", ed.T("buildRelease.dryRun"), snap.DryRun, snap.Running, func() {
 							ed.SetReleaseDryRun(!snap.DryRun)
 						}),
@@ -419,7 +423,7 @@ func buildReleaseLeftColumnView(cx *core.Scope, p theme.Palette, ed *Editor, brR
 				_ = brRev.Get()
 				cur := ed.Palette(cx)
 				snap := ed.BuildReleaseSnapshot()
-				return buildReleasePreflightSection(cur, ed, snap.Preflight)
+				return buildReleasePreflightSection(cur, ed, snap.Preflight, snap.StoreWarnings)
 			}),
 			core.Dynamic(func(cx *core.Scope) core.Node {
 				_ = brRev.Get()
@@ -433,7 +437,7 @@ func buildReleaseLeftColumnView(cx *core.Scope, p theme.Palette, ed *Editor, brR
 	}
 }
 
-func buildReleasePreflightSection(p theme.Palette, ed *Editor, pf BuildPreflightSummary) core.Node {
+func buildReleasePreflightSection(p theme.Palette, ed *Editor, pf BuildPreflightSummary, storeWarnings []BuildReadinessItem) core.Node {
 	checkIcon := lucide.Check()
 	checkColor := p.Added.Fg
 	checkDetail := ed.T("buildRelease.preflightNotRun")
@@ -530,7 +534,54 @@ func buildReleasePreflightSection(p theme.Palette, ed *Editor, pf BuildPreflight
 					},
 				},
 			},
+			buildReleaseStoreWarningsView(p, ed, storeWarnings),
 		},
+	}
+}
+
+func buildReleaseStoreWarningsView(p theme.Palette, ed *Editor, warnings []BuildReadinessItem) core.Node {
+	if len(warnings) == 0 {
+		return nil
+	}
+	rows := make([]core.Node, 0, len(warnings)+1)
+	rows = append(rows, core.Text{
+		Content: ed.T("buildRelease.storeReadinessHeading"),
+		Style: core.Style{
+			FontSize:      11,
+			FontWeight:    core.FontWeightSemibold,
+			LetterSpacing: 0.7,
+			Color:         p.Warning.Fg,
+		},
+	})
+	for _, w := range warnings {
+		rows = append(rows, core.View{
+			TestID: "build-store-warning-" + w.ID,
+			Style: core.Style{
+				Direction:    core.Row,
+				AlignItems:   core.AlignCenter,
+				Gap:          8,
+				Padding:      core.Symmetric(6, 10),
+				CornerRadius: 6,
+				Background:   p.Warning.Fill,
+				BorderWidth:  1,
+				BorderColor:  p.Warning.Edge,
+			},
+			Children: []core.Node{
+				buildSpecIcon(lucide.CircleAlert(), 12, p.Warning.Fg),
+				core.View{
+					Style: core.Style{FlexGrow: 1, FlexBasis: core.Pt(0), Gap: 2},
+					Children: []core.Node{
+						core.Text{Content: w.Label, Style: core.Style{FontSize: 12, FontWeight: core.FontWeightMedium, Color: p.TextPrimary}},
+						core.Text{Content: w.Detail, Style: core.Style{FontSize: 11.5, Color: p.TextSecondary}},
+					},
+				},
+			},
+		})
+	}
+	return core.View{
+		TestID:   "build-release-store-warnings",
+		Style:    core.Style{Gap: 6},
+		Children: rows,
 	}
 }
 

@@ -781,6 +781,44 @@ assets:
 	}
 }
 
+func TestReleaseWarnsOnMissingListingMediaAndDefaultTitle(t *testing.T) {
+	dir := newGameDir(t, "version: 1\nname: Starter Game\nexport:\n  presets:\n    - platform: android\n")
+	recordNSGo(t, nil)
+
+	a, _, stderr := newTestApp(t)
+	if code := run([]string{"release", "-dry-run", dir}, a); code != 0 {
+		t.Fatalf("exit %d (stderr: %s)", code, stderr)
+	}
+	got := stderr.String()
+	if !strings.Contains(got, "warning: Game title:") || !strings.Contains(got, "Starter Game") {
+		t.Errorf("stderr missing default title warning:\n%s", got)
+	}
+	if !strings.Contains(got, "warning: Store media:") {
+		t.Errorf("stderr missing store media warning:\n%s", got)
+	}
+
+	// Set a custom title, add a capture plan, capture its media, and re-run release -> warnings clear.
+	if err := os.WriteFile(filepath.Join(dir, "game.yaml"), []byte("version: 1\nname: Starlight Drift\nexport:\n  presets:\n    - platform: android\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	writeCaptureFile(t, dir, "scenes/title.scene.yaml", []byte("version: 1\nname: Title\nvirtualWidth: 32\nvirtualHeight: 16\nbackgroundColor: '#112233'\n"))
+	writeCaptureFile(t, dir, "store/capture.yaml", []byte("version: 1\nshots:\n  - name: title\n    scene: scenes/title.scene.yaml\n    output: title\n    sizes:\n      - width: 32\n        height: 16\n"))
+
+	a, _, stderr = newTestApp(t)
+	if code := run([]string{"capture", dir}, a); code != 0 {
+		t.Fatalf("capture exited %d (stderr: %s)", code, stderr)
+	}
+
+	a, _, stderr = newTestApp(t)
+	if code := run([]string{"release", "-dry-run", dir}, a); code != 0 {
+		t.Fatalf("exit %d (stderr: %s)", code, stderr)
+	}
+	got = stderr.String()
+	if strings.Contains(got, "warning: Game title:") || strings.Contains(got, "warning: Store media:") {
+		t.Errorf("unexpected store warnings after setting title and capturing media:\n%s", got)
+	}
+}
+
 func FuzzParseReleaseSettings(f *testing.F) {
 	f.Add([]byte("version: 1\nexport:\n  output: dist\n  presets:\n    - platform: macos\n    - platform: windows\n      targets: [windows_x64]\n"))
 	f.Add([]byte("version: 1\nexport: {presets: [{platform: web}]}\n"))

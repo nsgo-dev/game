@@ -1,8 +1,6 @@
 // Package storecapture is experimental: its API and documented formats may change in a minor release; see https://nsgo.games/docs/stability/.
 //
-// Package storecapture reads a store capture plan, the YAML file (store/capture.yaml by default) that says which scene, input recording and frame make each store screenshot and cover and at which store sizes, and checks the images it describes against it.
-//
-// The plan only describes the images: rendering its shots from the game needs the fixed-step movie mode of nsgo-dev/game#1438, which does not exist yet, so the images are captured by other means (the runtime MCP bridge's game_screenshot, or by hand) and Check verifies that every one of them is present as a PNG of its target size.
+// Package storecapture reads a store capture plan, the YAML file (store/capture.yaml by default) that says which scene, input recording and frame make each store screenshot and cover and at which store sizes, renders each shot deterministically through gamedebug.RecordMovie, and checks the resulting PNGs against their target sizes and aspect ratios.
 package storecapture
 
 import (
@@ -15,6 +13,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/nsgo-dev/game/pkg/loaderr"
@@ -23,6 +22,12 @@ import (
 
 // Version is the plan format version this package reads and writes.
 const Version = 1
+
+// DefaultPlanPath is the default store capture plan path relative to a project root.
+const DefaultPlanPath = "store/capture.yaml"
+
+// DefaultMediaDir is the default media output directory relative to a project root.
+const DefaultMediaDir = "store/media"
 
 // Size is an image's pixel dimensions.
 type Size struct {
@@ -252,6 +257,34 @@ func (p *Plan) Encode() ([]byte, error) {
 	return b.Bytes(), nil
 }
 
+// FilterShot returns a copy of p containing only the shot named name, or all shots when name is empty.
+// It returns an error when name is non-empty and does not match any shot in p.
+func (p Plan) FilterShot(name string) (Plan, error) {
+	out := p
+	out.Shots = slices.Clone(p.Shots)
+	if name == "" {
+		return out, nil
+	}
+	out.Shots = slices.DeleteFunc(out.Shots, func(s Shot) bool { return s.Name != name })
+	if len(out.Shots) == 0 {
+		return Plan{}, fmt.Errorf("shot %q not found in capture plan", name)
+	}
+	return out, nil
+}
+
+// ValidateCover reports whether size meets the 16:9 store cover minimum: at least 960x540 pixels and within 5% of a 16:9 aspect ratio.
+func ValidateCover(size Size) error {
+	if size.Width < 960 || size.Height < 540 {
+		return fmt.Errorf("cover %dx%d is smaller than the minimum 960x540", size.Width, size.Height)
+	}
+	const targetAspect = 16.0 / 9.0
+	gotAspect := float64(size.Width) / float64(size.Height)
+	if math.Abs(gotAspect-targetAspect)/targetAspect > 0.05 {
+		return fmt.Errorf("cover %dx%d aspect ratio %.3f is more than 5%% off 16:9", size.Width, size.Height, gotAspect)
+	}
+	return nil
+}
+
 // Check validates the plan and verifies its inputs and images: every shot's scene and recording exist under the project directory, and every image exists under the media directory as a PNG of its target size. It returns every problem found, joined, or nil.
 func Check(p Plan, project, media string) error {
 	if err := p.Validate(); err != nil {
@@ -283,11 +316,24 @@ func checkImage(name string, size Size) error {
 		return err
 	}
 	defer f.Close()
-	cfg, err := png.DecodeConfig(f)
+	return checkPNGReader(f, name, size)
+}
+
+func checkPNGBytes(data []byte, name string, size Size) error {
+	return checkPNGReader(bytes.NewReader(data), name, size)
+}
+
+func checkPNGReader(r io.Reader, name string, size Size) error {
+	cfg, err := png.DecodeConfig(r)
 	if err != nil {
 		return fmt.Errorf("%s: not a PNG: %w", name, err)
 	}
 	if cfg.Width != size.Width || cfg.Height != size.Height {
+		gotAspect := float64(cfg.Width) / float64(max(cfg.Height, 1))
+		wantAspect := float64(size.Width) / float64(max(size.Height, 1))
+		if math.Abs(gotAspect-wantAspect)/wantAspect > 0.001 {
+			return fmt.Errorf("%s is %dx%d, want %dx%d (aspect ratio %.3f vs %.3f)", name, cfg.Width, cfg.Height, size.Width, size.Height, gotAspect, wantAspect)
+		}
 		return fmt.Errorf("%s is %dx%d, want %dx%d", name, cfg.Width, cfg.Height, size.Width, size.Height)
 	}
 	return nil

@@ -894,6 +894,7 @@ strings:
   buildRelease.buildFailed: 构建失败
   buildRelease.buildNext: 优先构建 {name}
   buildRelease.cancel: 取消
+  buildRelease.captureStoreMedia: 生成商店媒体
   buildRelease.chipBuilding: 正在构建 · 已完成 {done}/{total}
   buildRelease.chipDone: 已完成 · 已构建 {done}/{total}
   buildRelease.chipFailed: 已完成 {done}/{total} · {failed} 项失败
@@ -1024,6 +1025,7 @@ strings:
   buildRelease.stopServing: 停止服务
   buildRelease.stopped: 已停止
   buildRelease.stoppedSubtitle: 已完成的步骤会保留；点击“继续”将从中断的步骤接着执行。
+  buildRelease.storeReadinessHeading: 商店发布检查
   buildRelease.summaryAndroid: arm64 · Google Play AAB
   buildRelease.summaryIOS: arm64 · TestFlight
   buildRelease.summaryLinux: x64 · AppImage

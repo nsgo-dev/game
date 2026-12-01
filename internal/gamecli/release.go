@@ -429,6 +429,11 @@ func defineRelease(a *app, fs *flag.FlagSet) func() error {
 		if err != nil {
 			return err
 		}
+		for _, item := range releaseplan.CheckStoreReadinessForPlan(dir, nil, plan) {
+			if item.Status == releaseplan.ReadinessWarn {
+				fmt.Fprintf(a.stderr, "warning: %s: %s\n", item.Label, item.Detail)
+			}
+		}
 		for _, skip := range plan.Skipped {
 			fmt.Fprintln(a.stderr, releaseplan.FormatSkippedTarget(skip))
 		}

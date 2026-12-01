@@ -32,37 +32,82 @@ func capturePNG(t *testing.T, w, h int) []byte {
 	return b.Bytes()
 }
 
-func TestCaptureChecksPlanAndShot(t *testing.T) {
+func TestCaptureRendersPlanAndShotDeterministically(t *testing.T) {
 	dir := t.TempDir()
-	writeCaptureFile(t, dir, "store/capture.yaml", []byte("version: 1\nshots:\n  - name: title\n    scene: title.scene.yaml\n    output: title\n    sizes:\n      - width: 8\n        height: 4\n  - name: play\n    scene: play.scene.yaml\n    output: play\n    sizes:\n      - width: 8\n        height: 4\n"))
-	writeCaptureFile(t, dir, "title.scene.yaml", []byte("version: 1\n"))
-	writeCaptureFile(t, dir, "play.scene.yaml", []byte("version: 1\n"))
-	writeCaptureFile(t, dir, "store/media/title-8x4.png", capturePNG(t, 8, 4))
+	writeCaptureFile(t, dir, "store/capture.yaml", []byte("version: 1\nshots:\n  - name: title\n    scene: title.scene.yaml\n    output: title\n    sizes:\n      - width: 16\n        height: 8\n  - name: play\n    scene: play.scene.yaml\n    frame: 4\n    output: play\n    sizes:\n      - width: 16\n        height: 8\n"))
+	writeCaptureFile(t, dir, "title.scene.yaml", []byte("version: 1\nname: Title\nvirtualWidth: 16\nvirtualHeight: 8\nbackgroundColor: '#112233'\n"))
+	writeCaptureFile(t, dir, "play.scene.yaml", []byte("version: 1\nname: Play\nvirtualWidth: 16\nvirtualHeight: 8\nbackgroundColor: '#334455'\n"))
 
-	a, _, stderr := newTestApp(t)
-	if code := run([]string{"capture", dir}, a); code != 1 {
-		t.Fatalf("capture with a missing image exited %d, want 1; stderr:\n%s", code, stderr)
-	}
-	if !strings.Contains(stderr.String(), "play-8x4.png") {
-		t.Errorf("stderr does not name the missing image:\n%s", stderr)
-	}
-
-	var stdout *bytes.Buffer
-	a, stdout, stderr = newTestApp(t)
+	// -shot renders only the named shot.
+	a, stdout, stderr := newTestApp(t)
 	if code := run([]string{"capture", "-shot", "title", dir}, a); code != 0 {
 		t.Fatalf("capture -shot title exited %d; stderr:\n%s", code, stderr)
 	}
-	if !strings.Contains(stdout.String(), "1 image matches") {
-		t.Errorf("stdout = %q, want the one image of the title shot", stdout)
+	if !strings.Contains(stdout.String(), "rendered 1 image") {
+		t.Errorf("stdout = %q, want 1 rendered image", stdout)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "store/media/title-16x8.png")); err != nil {
+		t.Fatalf("title image not rendered: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "store/media/play-16x8.png")); !os.IsNotExist(err) {
+		t.Fatalf("play image should not exist when only -shot title ran")
 	}
 
+	// -check fails for the whole plan because play is still missing, and passes for title.
+	a, _, stderr = newTestApp(t)
+	if code := run([]string{"capture", "-check", dir}, a); code != 1 || !strings.Contains(stderr.String(), "play-16x8.png") {
+		t.Fatalf("capture -check with missing image exited %d; stderr:\n%s", code, stderr)
+	}
+	a, stdout, stderr = newTestApp(t)
+	if code := run([]string{"capture", "-check", "-shot", "title", dir}, a); code != 0 || !strings.Contains(stdout.String(), "1 image matches") {
+		t.Fatalf("capture -check -shot title exited %d; stdout=%q stderr=%q", code, stdout, stderr)
+	}
+
+	// Render full plan twice and verify byte-identical PNGs.
+	out1 := filepath.Join(t.TempDir(), "run1")
+	out2 := filepath.Join(t.TempDir(), "run2")
+	for _, out := range []string{out1, out2} {
+		a, stdout, stderr = newTestApp(t)
+		if code := run([]string{"capture", "-out", out, dir}, a); code != 0 {
+			t.Fatalf("capture -out %s exited %d; stderr:\n%s", out, code, stderr)
+		}
+		if !strings.Contains(stdout.String(), "rendered 2 images") {
+			t.Errorf("stdout = %q, want 2 rendered images", stdout)
+		}
+	}
+	for _, name := range []string{"title-16x8.png", "play-16x8.png"} {
+		b1, err := os.ReadFile(filepath.Join(out1, name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		b2, err := os.ReadFile(filepath.Join(out2, name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !bytes.Equal(b1, b2) {
+			t.Fatalf("%s differed between two runs", name)
+		}
+	}
+
+	// Unknown shot and missing plan fail with clear errors.
 	a, _, stderr = newTestApp(t)
 	if code := run([]string{"capture", "-shot", "credits", dir}, a); code != 1 || !strings.Contains(stderr.String(), `shot "credits" not found`) {
 		t.Errorf("capture -shot credits exited %d; stderr:\n%s", code, stderr)
 	}
-
 	a, _, stderr = newTestApp(t)
 	if code := run([]string{"capture", t.TempDir()}, a); code != 1 || !strings.Contains(stderr.String(), "does not exist") {
 		t.Errorf("capture without a plan exited %d; stderr:\n%s", code, stderr)
+	}
+}
+
+func TestCaptureCheckRejectsWrongSize(t *testing.T) {
+	dir := t.TempDir()
+	writeCaptureFile(t, dir, "store/capture.yaml", []byte("version: 1\nshots:\n  - name: title\n    scene: title.scene.yaml\n    output: title\n    sizes:\n      - width: 8\n        height: 4\n"))
+	writeCaptureFile(t, dir, "title.scene.yaml", []byte("version: 1\nname: Title\n"))
+	writeCaptureFile(t, dir, "store/media/title-8x4.png", capturePNG(t, 4, 8))
+
+	a, _, stderr := newTestApp(t)
+	if code := run([]string{"capture", "-check", dir}, a); code != 1 || !strings.Contains(stderr.String(), "4x8, want 8x4") {
+		t.Fatalf("capture -check wrong size exited %d; stderr:\n%s", code, stderr)
 	}
 }

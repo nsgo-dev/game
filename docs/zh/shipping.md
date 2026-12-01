@@ -435,9 +435,11 @@ shots:
         height: 1290
 ```
 
-每个镜头声明一个场景和可选的 `.replay.yaml` 输入录像（都相对项目目录）、要截取的固定步 `frame` 或以秒为单位的 `time`（至多其一，都不写表示第一帧）、`output` 名称，以及 `sizes`，每项是一个 `preset` 或显式的 `width` 和 `height`。镜头在每个尺寸下的图片是媒体目录（默认 `store/media`）下的 `<output>-<width>x<height>.png`。预设有 `app_store_iphone`（1290x2796）、`app_store_ipad`（2064x2752）、`google_play`（1920x1080）、`google_play_feature`（1024x500）、`itch_cover`（630x500）和 `minigame_share`（1280x720）；横屏的 App Store 截图写显式尺寸。计划必须包含 `version: 1`，拒绝未知字段、项目之外的路径以及写到同一文件的两张图片，并且重新编码后字节不变。
+每个镜头声明一个场景和可选的 `.replay.yaml` 输入录像（都相对项目目录）、要截取的固定步 `frame` 或以秒为单位的 `time`（至多其一，都不写表示第一帧）、`output` 名称，以及 `sizes`，每项是一个 `preset` 或显式的 `width` 和 `height`。镜头在每个尺寸下的图片是媒体目录（默认 `store/media`）下的 `<output>-<width>x<height>.png`（`store/<locale>/listing.yaml` 可用 `../media/<output>-<width>x<height>.png` 引用，或将 `-out` 直接指向列表的 `screenshots` 目录）。预设有 `app_store_iphone`（1290x2796）、`app_store_ipad`（2064x2752）、`google_play`（1920x1080）、`google_play_feature`（1024x500）、`itch_cover`（630x500）和 `minigame_share`（1280x720）；横屏的 App Store 截图写显式尺寸。由 `storecapture.ValidateCover` 校验的封面不得小于 960x540 且宽高比偏离 16:9 不得超过 5%。计划必须包含 `version: 1`，拒绝未知字段、项目之外的路径以及写到同一文件的两张图片，并且重新编码后字节不变。
 
-`go tool game capture` 检查计划：每个场景和录像都存在，每张图片都存在且是目标尺寸的 PNG；缺失或尺寸不对的文件会逐个报告，并以 1 退出；`-shot name` 只检查一个镜头。它目前还不渲染图片：渲染需要 [#1438](https://github.com/nsgo-dev/game/issues/1438) 的固定步电影模式，在那之前请用运行时 MCP 桥的 `game_screenshot` 或手动截取。
+`go tool game capture` 与编辑器“构建与发布”界面的**生成商店媒体**操作共用同一条代码路径（`storecapture.Run`）。每个镜头通过 `gamedebug.RecordMovie`（`storecapture.Render`）在确定性固定步模式下运行场景与可选输入录像，按每个目标尺寸渲染图片，校验每张 PNG 的尺寸与宽高比，然后写入 `-out`（默认 `store/media`）。传入 `-shot name` 只截取同名镜头；传入 `-check` 只检查现有图片而不重新渲染。
+
+发布前，`go tool game release` 与“构建与发布”界面会在目标商店的列表媒体缺失、与 `store/capture.yaml` 不一致或仍使用模板占位图时发出就绪警告，并在 `game.yaml` 中的游戏标题仍是模板默认标题时给出提醒。
 
 ## 发布到商店
 

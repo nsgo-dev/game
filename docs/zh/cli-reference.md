@@ -176,7 +176,7 @@ go tool game release [flags] [dir]
 
 ## game capture
 
-Check the store screenshots and covers a YAML capture plan describes against its scenes, recordings and sizes.
+Render and check the store screenshots and covers a YAML capture plan describes from its scenes and input recordings.
 
 ```sh
 go tool game capture [flags] [project]
@@ -184,9 +184,10 @@ go tool game capture [flags] [project]
 
 | 参数 | 默认值 | 说明 |
 | --- | --- | --- |
+| `-check` |  | check existing images against the plan without rendering |
 | `-out directory` | `store/media` | media directory relative to the project |
 | `-plan file` | `store/capture.yaml` | capture plan file relative to the project |
-| `-shot shot` |  | check only the named shot |
+| `-shot shot` |  | capture or check only the named shot |
 
 ## game replay
 

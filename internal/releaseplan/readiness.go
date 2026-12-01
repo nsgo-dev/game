@@ -56,6 +56,7 @@ func EvaluateReadiness(platform, dir string, f *project.File) []ReadinessItem {
 			items = append(items, item)
 		}
 	}
+	items = append(items, checkStoreReadiness(platform, dir, f, false)...)
 	return items
 }
 

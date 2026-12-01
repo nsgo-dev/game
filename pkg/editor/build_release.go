@@ -27,6 +27,7 @@ import (
 	"github.com/nsgo-dev/game/pkg/tooling/assetcheck"
 	"github.com/nsgo-dev/game/pkg/tooling/credits"
 	"github.com/nsgo-dev/game/pkg/tooling/sizecheck"
+	"github.com/nsgo-dev/game/pkg/tooling/storecapture"
 	"github.com/nsgo-dev/nsgo/core"
 )
 
@@ -293,6 +294,7 @@ type BuildReleaseSnapshot struct {
 	PermissionProfile      AgentPermissionProfile      `json:"permissionProfile"`
 	UploadReview           ReleaseUploadReviewSnapshot `json:"uploadReview"`
 	Preflight              BuildPreflightSummary       `json:"preflight"`
+	StoreWarnings          []BuildReadinessItem        `json:"storeWarnings,omitempty"`
 	Presets                []BuildPresetEntry          `json:"presets"`
 	SelectedPlatform       string                      `json:"selectedPlatform"`
 	ActivePlatform         string                      `json:"activePlatform"`
@@ -354,6 +356,7 @@ type buildReleaseState struct {
 	keychainAccounts       map[PublishDestination]string
 	uploadReview           releaseUploadReviewState
 	preflight              BuildPreflightSummary
+	storeWarnings          []BuildReadinessItem
 	baseline               LastReleaseBaseline
 	presets                []BuildPresetEntry
 	signingOverrides       map[string]BuildPresetSigningConfig
@@ -600,6 +603,7 @@ func (e *Editor) BuildReleaseSnapshot() BuildReleaseSnapshot {
 		PermissionProfile:      profile,
 		UploadReview:           uploadReviewSnap,
 		Preflight:              e.buildRelease.preflight,
+		StoreWarnings:          slices.Clone(e.buildRelease.storeWarnings),
 		Presets:                presets,
 		SelectedPlatform:       e.buildRelease.selectedPlatform,
 		ActivePlatform:         e.buildRelease.activePlatform,
@@ -1269,8 +1273,11 @@ func (e *Editor) RefreshBuildPreflight() error {
 		preflight.CheckErr = checkErr.Error()
 	}
 
+	storeWarnings := convertReadinessItems(releaseplan.CheckStoreReadiness("", dir, e.Project))
+
 	e.buildRelease.mu.Lock()
 	e.buildRelease.preflight = preflight
+	e.buildRelease.storeWarnings = storeWarnings
 	for i := range e.buildRelease.presets {
 		plat := e.buildRelease.presets[i].Platform
 		items := e.evaluateReadinessFor(plat, dir, e.Project)
@@ -1311,6 +1318,10 @@ func (e *Editor) evaluateReadinessFor(platform, dir string, f *project.File) []B
 		return slices.Clone(e.ReleaseReadinessInspector(platform, dir, f))
 	}
 	raw := releaseplan.EvaluateReadiness(platform, dir, f)
+	return convertReadinessItems(raw)
+}
+
+func convertReadinessItems(raw []releaseplan.ReadinessItem) []BuildReadinessItem {
 	if len(raw) == 0 {
 		return nil
 	}
@@ -1327,6 +1338,42 @@ func (e *Editor) evaluateReadinessFor(platform, dir string, f *project.File) []B
 		}
 	}
 	return items
+}
+
+// CaptureStoreMedia renders and checks the project's store/capture.yaml capture plan through
+// storecapture.Run — the same code path `go tool game capture` uses — then refreshes Build and
+// Release readiness warnings. A non-empty shotName captures only that shot.
+func (e *Editor) CaptureStoreMedia(shotName string, opts ...storecapture.RenderOption) (storecapture.RunResult, error) {
+	if e == nil || e.Project == nil || e.ProjectPath == "" {
+		return storecapture.RunResult{}, ErrNoProject
+	}
+	if e.playing {
+		return storecapture.RunResult{}, ErrPlaying
+	}
+	if e.ReleaseBuildRunning() {
+		return storecapture.RunResult{}, ErrReleaseBuildRunning
+	}
+	dir := filepath.Dir(e.ProjectPath)
+	res, err := storecapture.Run(context.Background(), storecapture.RunOptions{
+		ProjectDir:    dir,
+		PlanPath:      storecapture.DefaultPlanPath,
+		OutDir:        storecapture.DefaultMediaDir,
+		ShotName:      shotName,
+		RenderOptions: opts,
+	})
+	if err != nil {
+		return storecapture.RunResult{}, err
+	}
+	e.filesRev++
+	n := len(res.Images)
+	noun := "images"
+	if n == 1 {
+		noun = "image"
+	}
+	e.Status = fmt.Sprintf("Captured %d store %s to %s", n, noun, storecapture.DefaultMediaDir)
+	_ = e.RefreshBuildPreflight()
+	e.notify()
+	return res, nil
 }
 
 // RunBuildReadinessAction executes the fix/action for one readiness item on platform.
@@ -1428,6 +1475,11 @@ func (e *Editor) RunBuildReadinessAction(platform, itemID string) error {
 			}
 			e.filesRev++
 			e.Status = "Wrote " + releaseplan.DefaultTouchLayoutRelPath
+		case releaseplan.ReadinessIDStoreMedia:
+			if _, err := e.CaptureStoreMedia(""); err != nil {
+				return err
+			}
+			return nil
 		}
 		_ = e.RefreshBuildPreflight()
 		return nil
@@ -2545,6 +2597,7 @@ func (e *Editor) resetBuildReleaseForProject() {
 	e.buildRelease.keychainAccounts = nil
 	e.buildRelease.uploadReview = releaseUploadReviewState{}
 	e.buildRelease.preflight = BuildPreflightSummary{}
+	e.buildRelease.storeWarnings = nil
 	e.buildRelease.baseline = LastReleaseBaseline{}
 	e.buildRelease.presets = nil
 	e.buildRelease.signingOverrides = nil

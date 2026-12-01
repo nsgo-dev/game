@@ -70,6 +70,7 @@ Published English docs for agents live at <https://nsgo.games/llms.txt> (index) 
 
    ```sh
    go tool game credits                              # verifies asset license sidecars
+   go tool game capture                              # renders store screenshots and covers from store/capture.yaml
    go tool game release                              # builds export presets from game.yaml via nsgo build
    ```
 
@@ -139,3 +140,4 @@ Load on demand for exact APIs, flags, schemas, and tool arguments:
 - [references/cli-and-formats.md](references/cli-and-formats.md) — `go tool game` subcommands, companion tools, YAML file format contract, schemas, and external tool formats.
 - [references/mcp-tools.md](references/mcp-tools.md) — full `game/mcp` tool reference, `mcp.Config` wiring, component/prefab/asset registration, and `nsgotest` verification patterns.
 - [references/gates.md](references/gates.md) — production gates: Fast and Full tracks, P0/P1/P2 severity, fix-round limits, anti-reward-hacking rules, and checked versus unchecked reporting.
+- [references/store-release.md](references/store-release.md) — deterministic store screenshot capture (`store/capture.yaml`), drafting listing and review copy strictly from `game.yaml`, input bindings, and `changelog.d`, and pre-publish readiness checks.

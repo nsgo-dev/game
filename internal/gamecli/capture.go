@@ -1,23 +1,21 @@
 package gamecli
 
 import (
-	"errors"
+	"context"
 	"flag"
 	"fmt"
 	"io"
-	"io/fs"
-	"path/filepath"
-	"slices"
 
 	"github.com/nsgo-dev/game/pkg/tooling/storecapture"
 )
 
 var captureCommand = &command{
-	name: "capture", args: "[project]", summary: "Check the store screenshots and covers a YAML capture plan describes against its scenes, recordings and sizes",
+	name: "capture", args: "[project]", summary: "Render and check the store screenshots and covers a YAML capture plan describes from its scenes and input recordings",
 	define: func(a *app, fs *flag.FlagSet) func() error {
-		planPath := fs.String("plan", "store/capture.yaml", "capture plan `file` relative to the project")
-		shotName := fs.String("shot", "", "check only the named `shot`")
-		out := fs.String("out", "store/media", "media `directory` relative to the project")
+		planPath := fs.String("plan", storecapture.DefaultPlanPath, "capture plan `file` relative to the project")
+		shotName := fs.String("shot", "", "capture or check only the named `shot`")
+		out := fs.String("out", storecapture.DefaultMediaDir, "media `directory` relative to the project")
+		checkOnly := fs.Bool("check", false, "check existing images against the plan without rendering")
 		return func() error {
 			if fs.NArg() > 1 {
 				return usagef("capture accepts at most one project directory")
@@ -26,42 +24,36 @@ var captureCommand = &command{
 			if fs.NArg() == 1 {
 				dir = fs.Arg(0)
 			}
-			return runCapture(a.stdout, dir, *planPath, *shotName, *out)
+			return runCapture(a.stdout, dir, *planPath, *shotName, *out, *checkOnly)
 		}
 	},
 }
 
-// runCapture loads the plan at planPath and checks its images under out, both relative to the project directory dir unless absolute, keeping only the shot named shotName when it is not empty.
-func runCapture(stdout io.Writer, dir, planPath, shotName, out string) error {
-	planFile := planPath
-	if !filepath.IsAbs(planFile) {
-		planFile = filepath.Join(dir, planFile)
-	}
-	plan, err := storecapture.LoadFile(planFile)
+// runCapture delegates to storecapture.Run, the code path shared with the editor's Build and Release screen.
+func runCapture(stdout io.Writer, dir, planPath, shotName, out string, checkOnly bool) error {
+	res, err := storecapture.Run(context.Background(), storecapture.RunOptions{
+		ProjectDir: dir,
+		PlanPath:   planPath,
+		OutDir:     out,
+		ShotName:   shotName,
+		CheckOnly:  checkOnly,
+	})
 	if err != nil {
-		if errors.Is(err, fs.ErrNotExist) {
-			return fmt.Errorf("capture plan %s does not exist", planFile)
-		}
 		return err
 	}
-	if shotName != "" {
-		plan.Shots = slices.DeleteFunc(plan.Shots, func(s storecapture.Shot) bool { return s.Name != shotName })
-		if len(plan.Shots) == 0 {
-			return fmt.Errorf("shot %q not found in %s", shotName, planFile)
+	n := len(res.Images)
+	if res.Rendered {
+		noun := "images"
+		if n == 1 {
+			noun = "image"
 		}
+		fmt.Fprintf(stdout, "game capture: rendered %d %s for %s in %s\n", n, noun, res.PlanPath, res.OutDir)
+		return nil
 	}
-	media := out
-	if !filepath.IsAbs(media) {
-		media = filepath.Join(dir, media)
-	}
-	if err := storecapture.Check(*plan, dir, media); err != nil {
-		return err
-	}
-	n := len(plan.Images())
 	noun := "images match"
 	if n == 1 {
 		noun = "image matches"
 	}
-	fmt.Fprintf(stdout, "game capture: %d %s %s in %s\n", n, noun, planFile, media)
+	fmt.Fprintf(stdout, "game capture: %d %s %s in %s\n", n, noun, res.PlanPath, res.OutDir)
 	return nil
 }

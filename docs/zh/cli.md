@@ -178,9 +178,10 @@ export:
 ```sh
 go tool game capture
 go tool game capture -shot title -out build/store ./mygame
+go tool game capture -check ./mygame
 ```
 
-读取所给项目目录（默认当前目录）的[商店截图计划](shipping.md#商店截图计划) `-plan`（默认 `store/capture.yaml`），当某个镜头的场景或录像缺失，或它在 `-out`（默认 `store/media`）下的某张图片缺失、不是 PNG 或不是目标尺寸时失败，并逐个列出问题。`-shot` 只检查同名的那个镜头。它不渲染图片：渲染需要 [#1438](https://github.com/nsgo-dev/game/issues/1438) 的固定步电影模式。
+读取所给项目目录（默认当前目录）的[商店截图计划](shipping.md#商店截图计划) `-plan`（默认 `store/capture.yaml`），通过 `gamedebug.RecordMovie` 在确定性固定步模式下运行每个镜头，将 PNG 写入 `-out`（默认 `store/media`），并校验每张图片的 PNG 格式、目标尺寸与宽高比。`-shot` 只截取（或检查）同名的那个镜头；`-check` 只验证 `-out` 下已有图片而不重新渲染。编辑器的“构建与发布”界面中的**生成商店媒体**操作共用同一条代码路径（`storecapture.Run`）。
 
 ### replay
 
