@@ -76,7 +76,7 @@ type UDPSealedDatagram struct {
 	Type UDPDatagramType
 	Peer uint32
 	Seq  uint32
-	// Channel ID (0=reliable_ordered, 1=unreliable, 2=unreliable_sequenced, 3..66=independent reliable lanes).
+	// Channel ID in bits 0..6 (0=reliable_ordered, 1=unreliable, 2=unreliable_sequenced, 3..66=independent reliable lanes); bit 7 (0x80) marks a raw deflate-compressed payload.
 	Channel uint8
 	// ChaCha20-Poly1305 ciphertext followed by the 16-byte Poly1305 authentication tag.
 	Sealed []byte

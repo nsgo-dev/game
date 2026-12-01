@@ -15,6 +15,7 @@ import (
 	"net/netip"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -62,10 +63,12 @@ type UDPServer struct {
 	cookieKey [32]byte
 	stop      chan struct{}
 
-	mu       sync.Mutex
-	table    *sessionTable
-	channels ChannelConfig
-	byNonce  map[[hsNonceSize]byte]PeerID
+	mu          sync.Mutex
+	table       *sessionTable
+	channels    ChannelConfig
+	compression CompressionConfig
+	compEnabled atomic.Bool
+	byNonce     map[[hsNonceSize]byte]PeerID
 	// admitted maps the nonce of every hello bound in the last two cookie windows to when it stops counting, so an exact replay of an admitted hello, still carrying a valid cookie after its session has gone, does not join again.
 	admitted map[[hsNonceSize]byte]time.Time
 	inbox    packetQueue
@@ -116,16 +119,18 @@ func newUDPServer(conn stdnet.PacketConn, serverID PeerID, auth Auth) *UDPServer
 
 func newUDPServerWithKey(conn stdnet.PacketConn, serverID PeerID, auth Auth, staticKey *ecdh.PrivateKey) *UDPServer {
 	s := &UDPServer{
-		conn:      conn,
-		serverID:  serverID,
-		staticKey: staticKey,
-		stop:      make(chan struct{}),
-		table:     newSessionTable(auth, serverID, true),
-		channels:  auth.Channels,
-		byNonce:   make(map[[hsNonceSize]byte]PeerID),
-		admitted:  make(map[[hsNonceSize]byte]time.Time),
-		changed:   make(chan struct{}, 1),
+		conn:        conn,
+		serverID:    serverID,
+		staticKey:   staticKey,
+		stop:        make(chan struct{}),
+		table:       newSessionTable(auth, serverID, true),
+		channels:    auth.Channels,
+		compression: auth.Compression,
+		byNonce:     make(map[[hsNonceSize]byte]PeerID),
+		admitted:    make(map[[hsNonceSize]byte]time.Time),
+		changed:     make(chan struct{}, 1),
 	}
+	s.compEnabled.Store(auth.Compression.Enabled)
 	_, _ = rand.Read(s.cookieKey[:]) // crypto/rand.Read never fails since Go 1.24
 	go s.readLoop()
 	go s.retransmitLoop()
@@ -144,6 +149,18 @@ func (s *UDPServer) ChannelConfig() ChannelConfig {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.channels
+}
+
+// SetCompression updates the server's opt-in per-packet deflate compression settings and decompression cap. Even when Enabled is false, UDPServer still inflates compressed packets from peers up to MaxInflated (capped at maxUDPPayloadSize).
+func (s *UDPServer) SetCompression(cfg CompressionConfig) error {
+	if err := cfg.Validate(); err != nil {
+		return err
+	}
+	s.mu.Lock()
+	s.compression = cfg
+	s.compEnabled.Store(cfg.Enabled)
+	s.mu.Unlock()
+	return nil
 }
 
 func (s *UDPServer) retransmitLoop() {
@@ -180,7 +197,8 @@ func (s *UDPServer) pumpPeers() {
 			continue
 		}
 		peerID := sess.id
-		dgrams := link.state.pump(
+		maxInflated := s.compression.effectiveMaxInflated(maxUDPPayloadSize)
+		dgrams := link.state.pumpCompressed(
 			peerID,
 			s.channels,
 			now,
@@ -190,6 +208,8 @@ func (s *UDPServer) pumpPeers() {
 			udpServerAck,
 			&link.sendSeq,
 			&link.sendCipher,
+			maxInflated,
+			s.inbox.refuseDecompression,
 			func() bool { return s.inbox.hasReliableRoom(peerID) },
 			s.inbox.admit,
 		)
@@ -531,16 +551,18 @@ func (s *UDPServer) handleSealed(b []byte, from stdnet.Addr, plainBuf []byte) {
 		link.state = &udpPeerState{}
 	}
 	var reply []byte
+	maxInflated := s.compression.effectiveMaxInflated(maxUDPPayloadSize)
 	switch hdr.typ {
 	case udpData:
-		link.state.handleData(hdr.ch, hdr.seq, pt, hdr.peer, s.channels, s.inbox.push)
+		link.state.handleDataCompressed(hdr.ch, hdr.seq, pt, hdr.compressed, hdr.peer, s.channels, maxInflated, s.inbox.refuseDecompression, s.inbox.push)
 	case udpFragment:
-		link.state.handleFragment(hdr.ch, pt, hdr.peer, s.channels, now, s.inbox.push)
+		link.state.handleFragmentCompressed(hdr.ch, pt, hdr.compressed, hdr.peer, s.channels, now, maxInflated, s.inbox.refuseDecompression, s.inbox.push)
 	case udpReliable:
 		peerID := hdr.peer
-		reply = link.state.handleReliable(
+		reply = link.state.handleReliableCompressed(
 			hdr.ch,
 			pt,
+			hdr.compressed,
 			peerID,
 			s.channels,
 			udpDirServerToClient,
@@ -548,18 +570,26 @@ func (s *UDPServer) handleSealed(b []byte, from stdnet.Addr, plainBuf []byte) {
 			udpServerAck,
 			&link.sendSeq,
 			&link.sendCipher,
+			maxInflated,
+			s.inbox.refuseDecompression,
 			func() bool { return s.inbox.hasReliableRoom(peerID) },
 			s.inbox.admit,
 		)
 	case udpAck:
-		link.state.handleAck(hdr.ch, hdr.seq, pt, s.channels, now)
+		if !hdr.compressed {
+			link.state.handleAck(hdr.ch, hdr.seq, pt, s.channels, now)
+		}
 	case udpPing:
-		if seq, ok := nextSeq(&link.sendSeq); ok {
-			reply = link.sendCipher.seal(nil, udpDirServerToClient, udpPong, sess.id, seq, ChannelUnreliable, nil)
+		if !hdr.compressed {
+			if seq, ok := nextSeq(&link.sendSeq); ok {
+				reply = link.sendCipher.seal(nil, udpDirServerToClient, udpPong, sess.id, seq, ChannelUnreliable, nil)
+			}
 		}
 	case udpBye:
-		delete(s.byNonce, link.nonce)
-		s.table.leave(sess)
+		if !hdr.compressed {
+			delete(s.byNonce, link.nonce)
+			s.table.leave(sess)
+		}
 	}
 	s.mu.Unlock()
 	s.notify()
@@ -580,6 +610,14 @@ func (s *UDPServer) notify() {
 func (s *UDPServer) Send(to PeerID, ch Channel, payload []byte) error {
 	if len(payload) > maxUDPPayloadSize {
 		return ErrPayloadTooLarge
+	}
+	wirePayload := payload
+	compressed := false
+	if s.compEnabled.Load() {
+		s.mu.Lock()
+		compCfg := s.compression
+		s.mu.Unlock()
+		wirePayload, compressed = compressForTransport(compCfg, payload)
 	}
 	type target struct {
 		addr   stdnet.Addr
@@ -618,9 +656,10 @@ func (s *UDPServer) Send(to PeerID, ch Channel, payload []byte) error {
 		if link.state == nil {
 			link.state = &udpPeerState{}
 		}
-		dgrams, err := link.state.prepareSend(
+		dgrams, err := link.state.prepareSendCompressed(
 			ch,
-			payload,
+			wirePayload,
+			compressed,
 			s.channels,
 			now,
 			udpDirServerToClient,
@@ -743,8 +782,9 @@ func (s *UDPServer) Recv() (Packet, bool) {
 				if ln := link.state.lanes[pkt.Channel]; ln != nil && len(ln.stream.ooo) > 0 {
 					peerID := pkt.From
 					maxBytes := s.channels.maxReassemblyBytes()
-					ln.stream.drainBuffered(func(_ uint32, segBody []byte, fromOOO bool) bool {
-						return link.state.deliverReliableSegment(pkt.Channel, ln, peerID, segBody, fromOOO, maxBytes, func() bool { return s.inbox.hasReliableRoom(peerID) }, s.inbox.admit)
+					maxInflated := s.compression.effectiveMaxInflated(maxUDPPayloadSize)
+					ln.stream.drainBufferedFlags(func(_ uint32, segBody []byte, segFlags byte, fromOOO bool) bool {
+						return link.state.deliverReliableSegment(pkt.Channel, ln, peerID, segBody, segFlags, fromOOO, maxBytes, maxInflated, s.inbox.refuseDecompression, func() bool { return s.inbox.hasReliableRoom(peerID) }, s.inbox.admit)
 					})
 					if next, mask, ready := ln.stream.takeAck(); ready {
 						if seq, seqOK := nextSeq(&link.sendSeq); seqOK {
@@ -839,13 +879,15 @@ type UDPClient struct {
 
 	dialMu sync.Mutex // serializes Reconnect
 
-	mu         sync.Mutex
-	conn       stdnet.Conn
-	stop       chan struct{}
-	localID    PeerID
-	serverID   PeerID
-	channels   ChannelConfig
-	sendCipher udpCipher
+	mu          sync.Mutex
+	conn        stdnet.Conn
+	stop        chan struct{}
+	localID     PeerID
+	serverID    PeerID
+	channels    ChannelConfig
+	compression CompressionConfig
+	compEnabled atomic.Bool
+	sendCipher  udpCipher
 	recvCipher udpCipher
 	sendSeq    uint32
 	recv       replayWindow
@@ -903,6 +945,9 @@ func dialUDPResume(addr string, serverKey *ecdh.PublicKey, o DialOptions, resume
 	if len(o.Token) > MaxTokenSize {
 		return nil, ErrTokenTooLarge
 	}
+	if err := o.Compression.Validate(); err != nil {
+		return nil, err
+	}
 	if timeout <= 0 {
 		timeout = udpHandshakeTimeout
 	}
@@ -913,9 +958,11 @@ func dialUDPResume(addr string, serverKey *ecdh.PublicKey, o DialOptions, resume
 		clientVersion:    o.ClientVersion,
 		handshakeTimeout: timeout,
 		channels:         o.Channels,
+		compression:      o.Compression,
 		resume:           resume,
 		changed:          make(chan struct{}, 1),
 	}
+	c.compEnabled.Store(o.Compression.Enabled)
 	if err := c.connect(); err != nil {
 		return nil, err
 	}
@@ -934,6 +981,18 @@ func (c *UDPClient) ChannelConfig() ChannelConfig {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	return c.channels
+}
+
+// SetCompression updates the client's opt-in per-packet deflate compression settings and decompression cap. Even when Enabled is false, UDPClient still inflates compressed packets from the server up to MaxInflated (capped at maxUDPPayloadSize).
+func (c *UDPClient) SetCompression(cfg CompressionConfig) error {
+	if err := cfg.Validate(); err != nil {
+		return err
+	}
+	c.mu.Lock()
+	c.compression = cfg
+	c.compEnabled.Store(cfg.Enabled)
+	c.mu.Unlock()
+	return nil
 }
 
 // ResumeToken returns an opaque credential for the current session, empty before the first welcome on a fresh join. A client created with DialUDPResume reports the stored token until the first welcome replaces it. Store it after every handshake, because each one replaces the secret it carries, treat it like a password, and clear it after Close. DialUDPResume presents it.
@@ -1141,6 +1200,10 @@ func (c *UDPClient) readLoop(conn stdnet.Conn) {
 		now := time.Now()
 		c.lastRecv = now
 		if hdr.typ == udpKick {
+			if hdr.compressed {
+				c.mu.Unlock()
+				continue
+			}
 			c.mu.Unlock()
 			// The server removed the session: the kick's reason replaces the idle timeout as the cause.
 			c.lost(conn, &KickError{Reason: string(pt)})
@@ -1150,15 +1213,17 @@ func (c *UDPClient) readLoop(conn stdnet.Conn) {
 			c.peer = &udpPeerState{}
 		}
 		var reply []byte
+		maxInflated := c.compression.effectiveMaxInflated(maxUDPPayloadSize)
 		switch hdr.typ {
 		case udpServerData:
-			c.peer.handleData(hdr.ch, hdr.seq, pt, c.serverID, c.channels, c.inbox.push)
+			c.peer.handleDataCompressed(hdr.ch, hdr.seq, pt, hdr.compressed, c.serverID, c.channels, maxInflated, c.inbox.refuseDecompression, c.inbox.push)
 		case udpServerFragment:
-			c.peer.handleFragment(hdr.ch, pt, c.serverID, c.channels, now, c.inbox.push)
+			c.peer.handleFragmentCompressed(hdr.ch, pt, hdr.compressed, c.serverID, c.channels, now, maxInflated, c.inbox.refuseDecompression, c.inbox.push)
 		case udpServerReliable:
-			reply = c.peer.handleReliable(
+			reply = c.peer.handleReliableCompressed(
 				hdr.ch,
 				pt,
+				hdr.compressed,
 				c.serverID,
 				c.channels,
 				udpDirClientToServer,
@@ -1166,6 +1231,8 @@ func (c *UDPClient) readLoop(conn stdnet.Conn) {
 				udpAck,
 				&c.sendSeq,
 				&c.sendCipher,
+				maxInflated,
+				c.inbox.refuseDecompression,
 				nil,
 				func(p Packet) bool { c.inbox.push(p); return true },
 			)
@@ -1173,7 +1240,9 @@ func (c *UDPClient) readLoop(conn stdnet.Conn) {
 				c.lastSend = now
 			}
 		case udpServerAck:
-			c.peer.handleAck(hdr.ch, hdr.seq, pt, c.channels, now)
+			if !hdr.compressed {
+				c.peer.handleAck(hdr.ch, hdr.seq, pt, c.channels, now)
+			}
 		}
 		c.mu.Unlock()
 		c.notify()
@@ -1221,7 +1290,8 @@ func (c *UDPClient) keepAlive(conn stdnet.Conn, stop chan struct{}) {
 			}
 			var out [][]byte
 			if c.peer != nil {
-				out = c.peer.pump(
+				maxInflated := c.compression.effectiveMaxInflated(maxUDPPayloadSize)
+				out = c.peer.pumpCompressed(
 					c.serverID,
 					c.channels,
 					now,
@@ -1231,6 +1301,8 @@ func (c *UDPClient) keepAlive(conn stdnet.Conn, stop chan struct{}) {
 					udpAck,
 					&c.sendSeq,
 					&c.sendCipher,
+					maxInflated,
+					c.inbox.refuseDecompression,
 					nil,
 					func(p Packet) bool { c.inbox.push(p); return true },
 				)
@@ -1268,6 +1340,14 @@ func (c *UDPClient) Send(to PeerID, ch Channel, payload []byte) error {
 	if len(payload) > maxUDPPayloadSize {
 		return ErrPayloadTooLarge
 	}
+	wirePayload := payload
+	compressed := false
+	if c.compEnabled.Load() {
+		c.mu.Lock()
+		compCfg := c.compression
+		c.mu.Unlock()
+		wirePayload, compressed = compressForTransport(compCfg, payload)
+	}
 	c.mu.Lock()
 	switch {
 	case c.state == ConnClosed:
@@ -1288,9 +1368,10 @@ func (c *UDPClient) Send(to PeerID, ch Channel, payload []byte) error {
 		c.peer = &udpPeerState{}
 	}
 	now := time.Now()
-	dgrams, err := c.peer.prepareSend(
+	dgrams, err := c.peer.prepareSendCompressed(
 		ch,
-		payload,
+		wirePayload,
+		compressed,
 		c.channels,
 		now,
 		udpDirClientToServer,

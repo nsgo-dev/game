@@ -68,9 +68,11 @@ type Auth struct {
 	StaticKey *ecdh.PrivateKey
 	// Channels declares extra independent reliable ordered lanes and below-MTU fragmentation limits for the server transport. Zero uses the defaults (no extra lanes, 1200-byte MTU, 1 MiB per-peer reassembly cap).
 	Channels ChannelConfig
+	// Compression configures optional payload compression for the server transport: RFC 7692 permessage-deflate negotiation on WebSocketServer, and opt-in per-packet deflate compression on UDPServer. Off by default (Enabled: false); UDPServer still inflates compressed packets from peers that enable compression.
+	Compression CompressionConfig
 }
 
-// DialOptions is what a client presents in the connection handshake: its credential, the build string the server may gate on, an optional resume token, and channel configuration.
+// DialOptions is what a client presents in the connection handshake: its credential, the build string the server may gate on, an optional resume token, channel configuration, and optional compression configuration.
 type DialOptions struct {
 	// Token is the credential Auth.Verify or Auth.VerifyHello checks.
 	Token []byte
@@ -80,6 +82,8 @@ type DialOptions struct {
 	Resume string
 	// Channels declares extra independent reliable ordered lanes and below-MTU fragmentation limits for the client transport. Zero uses the defaults (no extra lanes, 1200-byte MTU, 1 MiB per-peer reassembly cap).
 	Channels ChannelConfig
+	// Compression configures optional payload compression for the client transport: RFC 7692 permessage-deflate negotiation on native WebSocketTransport, and opt-in per-packet deflate compression on UDPClient. Off by default (Enabled: false); UDPClient still inflates compressed packets from servers that enable compression.
+	Compression CompressionConfig
 }
 
 // PeerEventKind is what happened to a peer's session.
@@ -119,6 +123,9 @@ func validateAuth(auth Auth) error {
 	}
 	if auth.DuplicateLogin != ReplaceOld && auth.DuplicateLogin != RejectNew {
 		return fmt.Errorf("net: unknown Auth.DuplicateLogin policy %d", auth.DuplicateLogin)
+	}
+	if err := auth.Compression.Validate(); err != nil {
+		return err
 	}
 	return nil
 }

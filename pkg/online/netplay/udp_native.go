@@ -10,6 +10,7 @@ import (
 	"net/netip"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"syscall"
 )
 
@@ -36,12 +37,14 @@ type UDPTransport struct {
 	conn    stdnet.PacketConn
 	localID PeerID
 
-	mu     sync.Mutex
-	peers  map[PeerID]*udpPeer
-	seq    map[seqKey]uint32
-	inbox  packetQueue
-	closed bool
-	err    error
+	mu          sync.Mutex
+	peers       map[PeerID]*udpPeer
+	seq         map[seqKey]uint32
+	compression CompressionConfig
+	compEnabled atomic.Bool
+	inbox       packetQueue
+	closed      bool
+	err         error
 }
 
 // ListenUDP binds a UDP socket on addr for localID and starts receiving datagrams.
@@ -81,6 +84,18 @@ func udpReadError(err error) error {
 // Addr returns the local bound UDP address.
 func (u *UDPTransport) Addr() stdnet.Addr {
 	return u.conn.LocalAddr()
+}
+
+// SetCompression updates opt-in per-packet deflate compression settings and the decompression cap for UDPTransport. Even when Enabled is false, UDPTransport still inflates compressed datagrams from peers up to MaxInflated (capped at maxUDPPayloadSize).
+func (u *UDPTransport) SetCompression(cfg CompressionConfig) error {
+	if err := cfg.Validate(); err != nil {
+		return err
+	}
+	u.mu.Lock()
+	u.compression = cfg
+	u.compEnabled.Store(cfg.Enabled)
+	u.mu.Unlock()
+	return nil
 }
 
 // AddPeer registers or updates a remote peer's UDP address without cryptography (unauthenticated, for LAN use and tests). Datagrams claiming to be from id are accepted only from this address. Use AddPeerKey for authenticated encryption between peers with a pre-shared key.
@@ -167,15 +182,27 @@ func (u *UDPTransport) readLoop() {
 						if pt, valid := p.recvCipher.open(plainBuf, uint32(u.localID), b); valid {
 							p.recv.accept(hdr.seq)
 							if hdr.ch != ChannelUnreliableSequenced || hdr.seq > p.seqHigh {
-								if hdr.ch == ChannelUnreliableSequenced {
-									p.seqHigh = hdr.seq
+								var payload []byte
+								var decErr error
+								if hdr.compressed {
+									payload, decErr = DecompressPayload(pt, u.compression.effectiveMaxInflated(maxUDPPayloadSize))
+									if decErr != nil {
+										u.inbox.refuseDecompression()
+									}
+								} else {
+									payload = slices.Clone(pt)
 								}
-								u.inbox.push(Packet{
-									From:    hdr.peer,
-									Channel: hdr.ch,
-									Payload: slices.Clone(pt),
-									Seq:     hdr.seq,
-								})
+								if decErr == nil {
+									if hdr.ch == ChannelUnreliableSequenced {
+										p.seqHigh = hdr.seq
+									}
+									u.inbox.push(Packet{
+										From:    hdr.peer,
+										Channel: hdr.ch,
+										Payload: payload,
+										Seq:     hdr.seq,
+									})
+								}
 							}
 						}
 					}
@@ -190,24 +217,40 @@ func (u *UDPTransport) readLoop() {
 			continue
 		}
 		from := PeerID(binary.BigEndian.Uint32(b[0:4]))
-		ch, seq, payload, decErr := decodeWireFrame(b[4:n])
-		if decErr != nil || !ch.isUnreliable() {
+		rawCh := b[4]
+		compressed := (rawCh & wireFlagCompressed) != 0
+		ch := Channel(rawCh &^ wireFlagCompressed)
+		if !ch.isUnreliable() {
 			continue // UDPTransport never sends reliable channels, so a datagram claiming one is forged and would otherwise sit in the inbox's uncapped reliable FIFO (#546)
 		}
+		seq := binary.BigEndian.Uint32(b[5:9])
+		rawPayload := b[udpHeaderSize:n]
 
 		u.mu.Lock()
 		// Only a registered unkeyed peer's own address may speak for it in plaintext: keyed peers reject plaintext, and the From header never registers or moves a peer.
 		if p := u.peers[from]; p != nil && !p.keyed && !u.closed && sameUDPAddr(p.addr, remoteAddr) {
 			if ch != ChannelUnreliableSequenced || seq > p.seqHigh {
-				if ch == ChannelUnreliableSequenced {
-					p.seqHigh = seq
+				var payload []byte
+				var decErr error
+				if compressed {
+					payload, decErr = DecompressPayload(rawPayload, u.compression.effectiveMaxInflated(maxUDPPayloadSize))
+					if decErr != nil {
+						u.inbox.refuseDecompression()
+					}
+				} else {
+					payload = slices.Clone(rawPayload)
 				}
-				u.inbox.push(Packet{
-					From:    from,
-					Channel: ch,
-					Payload: slices.Clone(payload),
-					Seq:     seq,
-				})
+				if decErr == nil {
+					if ch == ChannelUnreliableSequenced {
+						p.seqHigh = seq
+					}
+					u.inbox.push(Packet{
+						From:    from,
+						Channel: ch,
+						Payload: payload,
+						Seq:     seq,
+					})
+				}
 			}
 		}
 		u.mu.Unlock()
@@ -226,6 +269,18 @@ func (u *UDPTransport) Send(to PeerID, ch Channel, payload []byte) error {
 	}
 	if len(payload) > maxUDPPayloadSize {
 		return ErrPayloadTooLarge
+	}
+
+	wirePayload := payload
+	rawCh := byte(ch)
+	if u.compEnabled.Load() {
+		u.mu.Lock()
+		compCfg := u.compression
+		u.mu.Unlock()
+		if comp, ok := compressForTransport(compCfg, payload); ok {
+			wirePayload = comp
+			rawCh |= wireFlagCompressed
+		}
 	}
 
 	u.mu.Lock()
@@ -271,17 +326,17 @@ func (u *UDPTransport) Send(to PeerID, ch Channel, payload []byte) error {
 				}
 				continue
 			}
-			dgram := p.sendCipher.seal(nil, uint32(id), udpPeerData, u.localID, seq, ch, payload)
+			dgram := p.sendCipher.sealRaw(nil, uint32(id), udpPeerData, u.localID, seq, rawCh, wirePayload)
 			targets = append(targets, target{addr: p.addr, dgram: dgram})
 			continue
 		}
 		sk := seqKey{to: id, ch: ch}
 		u.seq[sk]++
-		dgram := make([]byte, udpHeaderSize+len(payload))
+		dgram := make([]byte, udpHeaderSize+len(wirePayload))
 		binary.BigEndian.PutUint32(dgram[0:4], uint32(u.localID))
-		dgram[4] = byte(ch)
+		dgram[4] = rawCh
 		binary.BigEndian.PutUint32(dgram[5:9], u.seq[sk])
-		copy(dgram[udpHeaderSize:], payload)
+		copy(dgram[udpHeaderSize:], wirePayload)
 		targets = append(targets, target{addr: p.addr, dgram: dgram})
 	}
 	u.mu.Unlock()

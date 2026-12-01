@@ -5,6 +5,7 @@ import (
 	"errors"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -35,6 +36,8 @@ const (
 	relayBodyUnreliable = 0x01
 	relayBodyReliable   = 0x02
 	relayBodyAck        = 0x03
+	// relayBodyFlagCompressed is bit 7 (0x80) of the RelayBody discriminator byte, marking a raw deflate-compressed payload (0x81 unreliable, 0x82 reliable). Peers that do not enable compression still inflate frames carrying this flag.
+	relayBodyFlagCompressed = 0x80
 
 	relayDataHeader = 5
 	relayAckSize    = 13
@@ -130,6 +133,8 @@ type RelayTransportConfig struct {
 	Now func() time.Time
 	// Inbox bounds the packets the RelayTransport keeps until Recv takes them (see InboxLimits); the zero value uses the defaults. The inner transport's inbox has its own limits, set on it directly; the relay carries reliable messages as unreliable frames, so a frame the inner inbox drops is sent again.
 	Inbox InboxLimits
+	// Compression configures opt-in per-packet deflate compression on end-to-end relay payloads. Off by default (Enabled: false); RelayTransport still inflates compressed frames from peers up to MaxInflated (capped at MaxRelayPayload).
+	Compression CompressionConfig
 }
 
 // RelayTransport is a peer-to-peer Transport whose packets travel through a Relay, so peers that cannot reach each other, behind NAT or in a browser, still exchange packets. It wraps a client transport connected to the relay: a WebSocketTransport (native or browser), a WebTransportTransport (native or browser), or a UDPClient.
@@ -141,13 +146,15 @@ type RelayTransport struct {
 	inner Transport
 	now   func() time.Time
 
-	mu         sync.Mutex
-	localID    PeerID
-	admissions uint64
-	epoch      uint32
-	members    []PeerID
-	peers      map[PeerID]*relayPeer
-	inbox      packetQueue
+	mu          sync.Mutex
+	localID     PeerID
+	admissions  uint64
+	epoch       uint32
+	members     []PeerID
+	peers       map[PeerID]*relayPeer
+	compression CompressionConfig
+	compEnabled atomic.Bool
+	inbox       packetQueue
 }
 
 // relayPeer is the end-to-end state for one remote peer.
@@ -164,7 +171,23 @@ func NewRelayTransport(inner Transport, cfg RelayTransportConfig) *RelayTranspor
 	}
 	rt := &RelayTransport{inner: inner, now: now, localID: inner.LocalID(), admissions: relayAdmissionsOf(inner), peers: make(map[PeerID]*relayPeer)}
 	rt.inbox.setLimits(cfg.Inbox)
+	if cfg.Compression.Validate() == nil {
+		rt.compression = cfg.Compression
+		rt.compEnabled.Store(cfg.Compression.Enabled)
+	}
 	return rt
+}
+
+// SetCompression updates opt-in per-packet deflate compression settings and the decompression cap for RelayTransport. Even when Enabled is false, RelayTransport still inflates compressed frames from peers up to MaxInflated (capped at MaxRelayPayload).
+func (rt *RelayTransport) SetCompression(cfg CompressionConfig) error {
+	if err := cfg.Validate(); err != nil {
+		return err
+	}
+	rt.mu.Lock()
+	rt.compression = cfg
+	rt.compEnabled.Store(cfg.Enabled)
+	rt.mu.Unlock()
+	return nil
 }
 
 // relayAdmitted is implemented by the client transports that count the handshakes admitting them as a new peer: WebSocketTransport and UDPClient.
@@ -210,6 +233,17 @@ func (rt *RelayTransport) Send(to PeerID, ch Channel, payload []byte) error {
 	if len(payload) > MaxRelayPayload {
 		return ErrPayloadTooLarge
 	}
+	wirePayload := payload
+	var compFlag byte
+	if rt.compEnabled.Load() {
+		rt.mu.Lock()
+		compCfg := rt.compression
+		rt.mu.Unlock()
+		if comp, ok := compressForTransport(compCfg, payload); ok {
+			wirePayload = comp
+			compFlag = relayBodyFlagCompressed
+		}
+	}
 	rt.mu.Lock()
 	defer rt.mu.Unlock()
 	rt.syncLocalLocked()
@@ -235,14 +269,14 @@ func (rt *RelayTransport) Send(to PeerID, ch Channel, payload []byte) error {
 		p := rt.peerLocked(id)
 		if ch == ChannelUnreliable {
 			p.unrelSeq++
-			err := rt.inner.Send(PeerBroadcast, ChannelUnreliable, encodeRelayFrame(id, encodeRelayData(relayBodyUnreliable, p.unrelSeq, payload)))
+			err := rt.inner.Send(PeerBroadcast, ChannelUnreliable, encodeRelayFrame(id, encodeRelayData(relayBodyUnreliable|compFlag, p.unrelSeq, wirePayload)))
 			if err != nil && firstErr == nil {
 				firstErr = err
 			}
 			continue
 		}
 		seg := p.enqueue(now, func(seq uint32) []byte {
-			return encodeRelayData(relayBodyReliable, seq, payload)
+			return encodeRelayData(relayBodyReliable|compFlag, seq, wirePayload)
 		})
 		if err := rt.inner.Send(PeerBroadcast, ChannelUnreliable, encodeRelayFrame(id, seg.payload)); errors.Is(err, ErrClosed) && firstErr == nil {
 			firstErr = err
@@ -344,16 +378,28 @@ func (rt *RelayTransport) ingestLocked(frame []byte, now time.Time) {
 	}
 	p := rt.peerLocked(from)
 	switch body[0] {
-	case relayBodyUnreliable:
+	case relayBodyUnreliable, relayBodyUnreliable | relayBodyFlagCompressed:
 		if len(body) < relayDataHeader {
 			return
 		}
-		rt.inbox.push(Packet{From: from, Channel: ChannelUnreliable, Payload: slices.Clone(body[relayDataHeader:]), Seq: binary.BigEndian.Uint32(body[1:5])})
-	case relayBodyReliable:
+		raw := body[relayDataHeader:]
+		var payload []byte
+		if (body[0] & relayBodyFlagCompressed) != 0 {
+			inflated, err := DecompressPayload(raw, rt.compression.effectiveMaxInflated(MaxRelayPayload))
+			if err != nil {
+				rt.inbox.refuseDecompression()
+				return
+			}
+			payload = inflated
+		} else {
+			payload = slices.Clone(raw)
+		}
+		rt.inbox.push(Packet{From: from, Channel: ChannelUnreliable, Payload: payload, Seq: binary.BigEndian.Uint32(body[1:5])})
+	case relayBodyReliable, relayBodyReliable | relayBodyFlagCompressed:
 		if len(body) < relayDataHeader {
 			return
 		}
-		rt.reliableLocked(from, p, binary.BigEndian.Uint32(body[1:5]), body[relayDataHeader:])
+		rt.reliableLocked(from, p, binary.BigEndian.Uint32(body[1:5]), body[relayDataHeader:], body[0]&relayBodyFlagCompressed)
 	case relayBodyAck:
 		if len(body) != relayAckSize {
 			return
@@ -377,28 +423,41 @@ func (rt *RelayTransport) membersLocked(body []byte) {
 	}
 }
 
-// reliableLocked accepts a reliable message, delivering it and any buffered successors in order.
-func (rt *RelayTransport) reliableLocked(from PeerID, p *relayPeer, seq uint32, payload []byte) {
-	p.receive(seq, payload, relayMaxBuffered, func(s uint32, data []byte, fromOOO bool) bool {
-		if fromOOO {
-			if !rt.inbox.hasReliableRoom(from) {
-				return false
-			}
-			rt.inbox.push(Packet{From: from, Channel: ChannelReliableOrdered, Payload: data, Seq: s})
+func (rt *RelayTransport) deliverReliableLocked(from PeerID, seq uint32, data []byte, flags byte, fromOOO bool) bool {
+	if fromOOO && !rt.inbox.hasReliableRoom(from) {
+		return false
+	}
+	var payload []byte
+	if (flags & relayBodyFlagCompressed) != 0 {
+		inflated, err := DecompressPayload(data, rt.compression.effectiveMaxInflated(MaxRelayPayload))
+		if err != nil {
+			rt.inbox.refuseDecompression()
 			return true
 		}
-		// A peer past its reliable inbox cap is not acknowledged further, so it resends once Recv has made room instead of growing the inbox without bound (#546).
-		return rt.inbox.admit(Packet{From: from, Channel: ChannelReliableOrdered, Payload: slices.Clone(data), Seq: s})
+		payload = inflated
+	} else if fromOOO {
+		payload = data
+	} else {
+		payload = slices.Clone(data)
+	}
+	if fromOOO {
+		rt.inbox.push(Packet{From: from, Channel: ChannelReliableOrdered, Payload: payload, Seq: seq})
+		return true
+	}
+	// A peer past its reliable inbox cap is not acknowledged further, so it resends once Recv has made room instead of growing the inbox without bound (#546).
+	return rt.inbox.admit(Packet{From: from, Channel: ChannelReliableOrdered, Payload: payload, Seq: seq})
+}
+
+// reliableLocked accepts a reliable message, delivering it and any buffered successors in order.
+func (rt *RelayTransport) reliableLocked(from PeerID, p *relayPeer, seq uint32, payload []byte, flags byte) {
+	p.receiveFlags(seq, payload, flags, relayMaxBuffered, func(s uint32, data []byte, f byte, fromOOO bool) bool {
+		return rt.deliverReliableLocked(from, s, data, f, fromOOO)
 	})
 }
 
 // deliverBufferedLocked delivers a peer's buffered messages that follow the last one delivered, while its reliable inbox has room. A sender never resends a message the receiver reported as buffered, so pumpLocked calls it again after Recv has made room, and a message held back by the cap is still delivered.
 func (rt *RelayTransport) deliverBufferedLocked(from PeerID, p *relayPeer) {
-	p.drainBuffered(func(s uint32, data []byte, _ bool) bool {
-		if !rt.inbox.hasReliableRoom(from) {
-			return false
-		}
-		rt.inbox.push(Packet{From: from, Channel: ChannelReliableOrdered, Payload: data, Seq: s})
-		return true
+	p.drainBufferedFlags(func(s uint32, data []byte, f byte, _ bool) bool {
+		return rt.deliverReliableLocked(from, s, data, f, true)
 	})
 }

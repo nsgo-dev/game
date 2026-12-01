@@ -599,6 +599,11 @@ func newUDPCipher(key [chacha20poly1305.KeySize]byte) udpCipher {
 
 // seal writes the 10-byte cleartext header followed by ciphertext and 16-byte Poly1305 tag into dst[:0]. When cap(dst) >= udpSealedHeader+len(payload), seal performs zero heap allocations.
 func (c *udpCipher) seal(dst []byte, dir uint32, typ byte, peer PeerID, seq uint32, ch Channel, payload []byte) []byte {
+	return c.sealRaw(dst, dir, typ, peer, seq, byte(ch), payload)
+}
+
+// sealRaw is seal with an explicit raw channel byte (whose high bit wireFlagCompressed marks a deflate-compressed payload).
+func (c *udpCipher) sealRaw(dst []byte, dir uint32, typ byte, peer PeerID, seq uint32, rawCh byte, payload []byte) []byte {
 	need := udpSealedHeader + len(payload)
 	if cap(dst) < need {
 		dst = make([]byte, udpCleartextHeader, need)
@@ -608,7 +613,7 @@ func (c *udpCipher) seal(dst []byte, dir uint32, typ byte, peer PeerID, seq uint
 	dst[0] = typ
 	binary.BigEndian.PutUint32(dst[1:5], uint32(peer))
 	binary.BigEndian.PutUint32(dst[5:9], seq)
-	dst[9] = byte(ch)
+	dst[9] = rawCh
 	binary.BigEndian.PutUint32(c.nonce[0:4], dir)
 	binary.BigEndian.PutUint32(c.nonce[4:8], uint32(peer))
 	binary.BigEndian.PutUint32(c.nonce[8:12], seq)
@@ -634,21 +639,24 @@ func (c *udpCipher) open(dst []byte, dir uint32, b []byte) ([]byte, bool) {
 
 // sealedHeader is a parsed, not yet authenticated, sealed datagram header.
 type sealedHeader struct {
-	typ  byte
-	peer PeerID
-	seq  uint32
-	ch   Channel
+	typ        byte
+	peer       PeerID
+	seq        uint32
+	ch         Channel
+	compressed bool
 }
 
 func parseSealed(b []byte) (sealedHeader, bool) {
 	if len(b) < udpSealedHeader {
 		return sealedHeader{}, false
 	}
+	rawCh := b[9]
 	return sealedHeader{
-		typ:  b[0],
-		peer: PeerID(binary.BigEndian.Uint32(b[1:5])),
-		seq:  binary.BigEndian.Uint32(b[5:9]),
-		ch:   Channel(b[9]),
+		typ:        b[0],
+		peer:       PeerID(binary.BigEndian.Uint32(b[1:5])),
+		seq:        binary.BigEndian.Uint32(b[5:9]),
+		ch:         Channel(rawCh &^ wireFlagCompressed),
+		compressed: (rawCh & wireFlagCompressed) != 0,
 	}, true
 }
 

@@ -166,6 +166,38 @@ st := srv.OutboxStats()
 log.Printf("%d frames (%d bytes) queued, %d sessions ended for overflow", st.Frames, st.Bytes, st.Overflows)
 ```
 
+### Compression
+
+Payload compression is opt-in and built on the standard library's `compress/flate` with pooled writers, readers, and bounded scratch buffers:
+
+- **WebSocket (`permessage-deflate`, RFC 7692)**: set `CompressionConfig{Enabled: true}` on `Auth.Compression` (`WebSocketServer`) and `DialOptions.Compression` (native `WebSocketTransport`), or call `SetCompression`. The server negotiates `permessage-deflate; server_no_context_takeover; client_no_context_takeover` so per-connection memory stays bounded, and falls back to uncompressed frames when a peer does not offer or accept the extension. Browser WebAssembly builds (`ws_js.go`) automatically negotiate `permessage-deflate` through the browser's WebSocket stack whenever the server enables it.
+- **UDP and Relay (opt-in per-packet deflate)**: set `CompressionConfig{Enabled: true}` on `Auth.Compression` (`UDPServer`), `DialOptions.Compression` (`UDPClient`), `RelayTransportConfig.Compression` (`RelayTransport`), or via `SetCompression` (`UDPServer`, `UDPClient`, `UDPTransport`, `RelayTransport`). Payloads smaller than `MinSize` (`DefaultCompressionMinSize` = 256 bytes when zero) or whose deflated form is not strictly smaller are sent uncompressed with zero overhead.
+  - On `UDPServer`, `UDPClient`, and `UDPTransport`, bit 7 (`0x80`) of the channel byte marks a raw deflate-compressed payload (authenticated as AEAD associated data on sealed datagrams; compressed before below-MTU fragmentation and inflated after reassembly).
+  - On `RelayTransport`, bit 7 (`0x80`) of the `RelayBody` discriminator byte marks a raw deflate-compressed payload (`0x81` unreliable, `0x82` reliable).
+  - Because compression is flagged per packet, a receiver with `Enabled: false` still transparently inflates compressed packets from peers that enable it.
+- **Decompression-bomb protection**: every decoder streams inflated bytes through an `io.LimitReader` capped at `MaxInflated + 1` (defaulting to the transport's ceiling: 4 MiB on WebSocket, 65000 bytes on UDP, 64000 bytes on relay) before allocating the full output buffer. Malformed or over-cap payloads are refused (`ErrDecompressionLimit`) and counted in `InboxStats().DecompressionRefused`.
+
+```go
+comp := netplay.CompressionConfig{
+	Enabled:     true,
+	MinSize:     256,
+	MaxInflated: 64 << 10,
+	Level:       1, // flate.BestSpeed
+}
+wsSrv, _ := netplay.ListenWebSocket(":8080", 1, netplay.Auth{Compression: comp})
+udpSrv, _ := netplay.ListenUDPServer(":7777", 1, netplay.Auth{Compression: comp})
+_ = wsSrv
+_ = udpSrv
+```
+
+Measured on a 64-entity `ServerWorld` full snapshot (`go tool nsgo test -bench BenchmarkNetplaySnapshotCompression ./pkg/online/netplay`, Apple Silicon):
+
+| Mode | Wire bytes / snapshot | Ratio | Round-trip CPU / packet (compress + inflate) | UDP datagrams at 1200 B MTU |
+| --- | --- | --- | --- | --- |
+| Uncompressed | 2595 B | 1.00x | ~2.1 µs (copy) | 3 |
+| Deflate level 1 (`BestSpeed`) | 463 B | 5.60x | ~49 µs | 1 |
+| Deflate default (level 6) | 449 B | 5.78x | ~115 µs | 1 |
+
 ## Connection handshake and reconnect
 
 `WebSocketServer`, `WebTransportServer`, and `UDPServer` admit a client only after a handshake: the client presents an app-defined token, `Auth.Verify` checks it, and the server assigns the client's `PeerID` and sends it back, or refuses with a reason. A refused client never reaches `Recv` or `Peers`.

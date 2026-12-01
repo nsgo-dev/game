@@ -22,6 +22,10 @@ const (
 	OpClose        = 0x8
 	OpPing         = 0x9
 	OpPong         = 0xA
+	// RSV1, RSV2, and RSV3 are the three RFC 6455 extension bits in the first header byte. RFC 7692 permessage-deflate uses RSV1 on the first frame of a compressed data message.
+	RSV1 byte = 0x40
+	RSV2 byte = 0x20
+	RSV3 byte = 0x10
 	// MaxControlPayload bounds a control frame's payload (RFC 6455 §5.5).
 	MaxControlPayload = 125
 	// MaxMessageSize is the largest frame payload ReadFrame reads and WriteFrame writes.
@@ -65,16 +69,26 @@ func AcceptKey(key string) string {
 
 // WriteFrame writes one unfragmented frame of at most MaxMessageSize payload bytes.
 func WriteFrame(w io.Writer, opcode byte, masked bool, payload []byte) error {
-	return WriteFrameLimit(w, opcode, masked, payload, MaxMessageSize)
+	return WriteFrameLimitRSV(w, 0, opcode, masked, payload, MaxMessageSize)
+}
+
+// WriteFrameRSV writes one unfragmented frame with the given RFC 6455 RSV bits and at most MaxMessageSize payload bytes.
+func WriteFrameRSV(w io.Writer, rsv byte, opcode byte, masked bool, payload []byte) error {
+	return WriteFrameLimitRSV(w, rsv, opcode, masked, payload, MaxMessageSize)
 }
 
 // WriteFrameLimit writes one unfragmented frame whose payload is at most limit bytes. Clients mask, servers do not (RFC 6455 §5.3).
 func WriteFrameLimit(w io.Writer, opcode byte, masked bool, payload []byte, limit uint64) error {
+	return WriteFrameLimitRSV(w, 0, opcode, masked, payload, limit)
+}
+
+// WriteFrameLimitRSV writes one unfragmented frame with the given RSV bits whose payload is at most limit bytes. Clients mask, servers do not (RFC 6455 §5.3).
+func WriteFrameLimitRSV(w io.Writer, rsv byte, opcode byte, masked bool, payload []byte, limit uint64) error {
 	if uint64(len(payload)) > limit {
 		return ErrPayloadTooLarge
 	}
 	var header [14]byte
-	header[0] = 0x80 | (opcode & 0x0F) // FIN=1
+	header[0] = 0x80 | (rsv & (RSV1 | RSV2 | RSV3)) | (opcode & 0x0F) // FIN=1
 
 	var maskBit byte
 	if masked {
@@ -127,22 +141,34 @@ func ReadFrame(r *bufio.Reader) (fin bool, opcode byte, payload []byte, masked b
 	return ReadFrameLimit(r, MaxMessageSize)
 }
 
+// ReadFrameRSV reads one frame of at most MaxMessageSize payload bytes and returns its RSV bits.
+func ReadFrameRSV(r *bufio.Reader) (fin bool, rsv byte, opcode byte, payload []byte, masked bool, err error) {
+	return ReadFrameLimitRSV(r, MaxMessageSize)
+}
+
 // ReadFrameLimit reads one frame whose payload is at most limit bytes.
 func ReadFrameLimit(r *bufio.Reader, limit uint64) (fin bool, opcode byte, payload []byte, masked bool, err error) {
+	fin, _, opcode, payload, masked, err = ReadFrameLimitRSV(r, limit)
+	return fin, opcode, payload, masked, err
+}
+
+// ReadFrameLimitRSV reads one frame whose payload is at most limit bytes and returns its RSV bits (masked to RSV1|RSV2|RSV3).
+func ReadFrameLimitRSV(r *bufio.Reader, limit uint64) (fin bool, rsv byte, opcode byte, payload []byte, masked bool, err error) {
 	var hdr [2]byte
 	if _, err = io.ReadFull(r, hdr[:]); err != nil {
-		return false, 0, nil, false, err
+		return false, 0, 0, nil, false, err
 	}
 	fin = (hdr[0] & 0x80) != 0
+	rsv = hdr[0] & (RSV1 | RSV2 | RSV3)
 	opcode = hdr[0] & 0x0F
 	masked = (hdr[1] & 0x80) != 0
 	plen := uint64(hdr[1] & 0x7F)
 
-	// RFC 6455 §5.5: control frames (opcodes 0x8-0xF) must not be fragmented,
-	// must carry at most 125 payload bytes, and opcodes 0xB-0xF are reserved.
+	// RFC 6455 §5.5 and RFC 7692 §6.1: control frames (opcodes 0x8-0xF) must not be fragmented,
+	// must not carry RSV bits, must carry at most 125 payload bytes, and opcodes 0xB-0xF are reserved.
 	if opcode >= OpClose {
-		if opcode > OpPong || !fin || plen > MaxControlPayload {
-			return false, 0, nil, false, ErrInvalidPacket
+		if opcode > OpPong || !fin || plen > MaxControlPayload || rsv != 0 {
+			return false, 0, 0, nil, false, ErrInvalidPacket
 		}
 	}
 
@@ -150,35 +176,35 @@ func ReadFrameLimit(r *bufio.Reader, limit uint64) (fin bool, opcode byte, paylo
 	case 126:
 		var ext [2]byte
 		if _, err = io.ReadFull(r, ext[:]); err != nil {
-			return false, 0, nil, false, err
+			return false, 0, 0, nil, false, err
 		}
 		plen = uint64(binary.BigEndian.Uint16(ext[:]))
 	case 127:
 		var ext [8]byte
 		if _, err = io.ReadFull(r, ext[:]); err != nil {
-			return false, 0, nil, false, err
+			return false, 0, 0, nil, false, err
 		}
 		plen = binary.BigEndian.Uint64(ext[:])
 	}
 
 	if plen > limit {
-		return false, 0, nil, false, ErrPayloadTooLarge
+		return false, 0, 0, nil, false, ErrPayloadTooLarge
 	}
 
 	var maskKey [4]byte
 	if masked {
 		if _, err = io.ReadFull(r, maskKey[:]); err != nil {
-			return false, 0, nil, false, err
+			return false, 0, 0, nil, false, err
 		}
 	}
 
 	if payload, err = readPayload(r, plen); err != nil {
-		return false, 0, nil, false, err
+		return false, 0, 0, nil, false, err
 	}
 	if masked {
 		for i := range payload {
 			payload[i] ^= maskKey[i&3]
 		}
 	}
-	return fin, opcode, payload, masked, nil
+	return fin, rsv, opcode, payload, masked, nil
 }
