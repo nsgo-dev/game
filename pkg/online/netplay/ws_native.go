@@ -646,6 +646,9 @@ func ServeWebSocket(ln stdnet.Listener, serverID PeerID, auth Auth) (*WebSocketS
 	if ln == nil {
 		return nil, errors.New("net: websocket listener is nil")
 	}
+	if err := validateAuth(auth); err != nil {
+		return nil, err
+	}
 	return newWebSocketServer(ln, serverID, auth, nil, serverKeepAlive(auth)), nil
 }
 
@@ -667,6 +670,9 @@ func ListenWebSocketTLSFiles(addr string, serverID PeerID, auth Auth, certFile, 
 }
 
 func listenWebSocket(addr string, serverID PeerID, auth Auth, config *tls.Config, allowedOrigins []string, ka wsKeepAlive) (*WebSocketServer, error) {
+	if err := validateAuth(auth); err != nil {
+		return nil, err
+	}
 	origins, err := normalizeOrigins(allowedOrigins)
 	if err != nil {
 		return nil, err
@@ -932,23 +938,32 @@ func (s *WebSocketServer) admit(h hello, c *wsClientConn) ([]byte, bool) {
 		return encodeReject(h.nonce, RejectServerFull, reasonServerFull, 0, 0), false
 	}
 
-	code, reason, retryAfter, ok := s.table.verify(id, h)
+	account, code, reason, retryAfter, ok := s.table.verify(id, h)
 
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	if !ok || s.closed {
 		s.table.release(id)
+		s.mu.Unlock()
 		if ok {
 			reason = "server closed"
 		}
 		return encodeReject(h.nonce, code, reason, retryAfter, 0), false
 	}
-	sess := s.table.commit(id, s.table.now())
+	sess, _, replacedLink, ok := s.table.commit(id, account, s.table.now())
+	if !ok {
+		s.mu.Unlock()
+		return encodeReject(h.nonce, RejectAlreadySignedIn, reasonAlreadySignedIn, 0, 0), false
+	}
 	sess.link = c
 	c.id = id
 	c.writeTimeout = s.writeTimeout
+	reply := encodeWelcome(s.table.welcomeFor(sess, h.nonce, false))
+	s.mu.Unlock()
+	if old, ok := replacedLink.(*wsClientConn); ok && old != nil {
+		old.shutdown(wsClosePayload(wsCloseKicked, reasonReplaced), time.Now().Add(wsCloseFlushTimeout))
+	}
 	s.notify()
-	return encodeWelcome(s.table.welcomeFor(sess, h.nonce, false)), true
+	return reply, true
 }
 
 // clientGone ends a client's connection: a close frame is a leave unless it carries wsCloseReconnect, and anything else is a drop that keeps the session for the grace period. A connection that a resume already replaced reports nothing.
@@ -1240,6 +1255,28 @@ func (s *WebSocketServer) Peers() []PeerID {
 	defer s.mu.Unlock()
 	s.table.expire(s.table.now())
 	return s.table.connectedIDs()
+}
+
+// Account returns the account Auth.Identify bound to peer's live or grace-period session. It returns ("", false) for anonymous peers, unknown peers, handshakes still in Identify, or after Close.
+func (s *WebSocketServer) Account(peer PeerID) (string, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.closed {
+		return "", false
+	}
+	s.table.expire(s.table.now())
+	return s.table.accountOf(peer)
+}
+
+// PeerByAccount returns the PeerID of the live or grace-period session bound to account by Auth.Identify. It returns (0, false) for an empty account, an account with no session, or after Close.
+func (s *WebSocketServer) PeerByAccount(account string) (PeerID, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.closed {
+		return 0, false
+	}
+	s.table.expire(s.table.now())
+	return s.table.peerByAccount(account)
 }
 
 // Close stops accepting new clients and closes all active client connections. Each client receives the frames already sent to it and then a close frame, all clients at once; Close waits at most a second for them and cuts off the connections of clients that read too slowly to take theirs by then.

@@ -233,8 +233,36 @@ if errors.As(err, &rejected) {
 
 - `Auth.VerifyHello` takes precedence over `Auth.Verify` and sees the client's build in `Hello.ClientVersion`. Returning a `*RejectError` sets the code, reason and retry hint; any other error is reported as `RejectInvalidToken`.
 - `Auth.MinClientVersion` is dotted numbers: a client that reports a lower one, no build or an unparsable one is refused with `RejectUpdateRequired`. A `MinClientVersion` that is not dotted numbers leaves the gate off rather than refusing everyone.
-- The codes are `RejectUnspecified`, `RejectServerFull`, `RejectMaintenance`, `RejectUpdateRequired`, `RejectBanned`, `RejectInvalidToken` and `RejectHandshakeVersion`; `RejectError.RetryAfter` is zero when the server does not know.
+- The codes are `RejectUnspecified`, `RejectServerFull`, `RejectMaintenance`, `RejectUpdateRequired`, `RejectBanned`, `RejectInvalidToken`, `RejectHandshakeVersion` and `RejectAlreadySignedIn`; `RejectError.RetryAfter` is zero when the server does not know.
 - A version-1 client cannot read a version-2 reject, so the server answers a version-1 hello with the old layout, which a client still reads as `RejectHandshakeVersion`. A version-1 server refuses a version-2 client, so both ends upgrade together.
+
+### One live session per account
+
+To bind each session to a player account and prevent one account from holding two live sessions (for example after a client restarts without its resume secret, or signs in from a second device), set `Auth.Identify` instead of `Auth.Verify` or `Auth.VerifyHello`:
+
+```go
+auth := netplay.Auth{
+	// Return the account ID the token stands for, or "" for an anonymous session.
+	Identify: func(peer netplay.PeerID, token []byte) (string, error) {
+		account, err := verifyPlayerToken(token)
+		if err != nil {
+			return "", err
+		}
+		return account, nil
+	},
+	DuplicateLogin: netplay.ReplaceOld, // default; or netplay.RejectNew
+	GracePeriod:    15 * time.Second,
+}
+srv, err := netplay.ListenWebSocket(":8080", 1, auth) // or netplay.ListenUDPServer / ListenWebTransport
+```
+
+- `Auth.Identify` runs off-lock between reserving a slot and committing the session, just like `Verify`. Returning a `*RejectError` sets the reject code and retry hint; any other error maps to `RejectInvalidToken`. Setting `Identify` alongside `Verify` or `VerifyHello` returns an error from the server constructor.
+- Returning an empty account (`""`) marks the session anonymous: anonymous sessions are never deduplicated, `PeerEvent.Account` stays empty, `Account(peer)` returns `("", false)`, and `PeerByAccount("")` returns `(0, false)`.
+- For a non-empty account, the duplicate check runs under the server mutex at commit time across connected sessions and sessions inside their grace period, so two concurrent handshakes for the same account leave exactly one live session.
+- `ReplaceOld` (the default) ends the existing session as a kick with reason `"replaced"` before admitting the newcomer: the old session's resume secret is discarded so it cannot resume, a connected old client receives a `*KickError` with reason `"replaced"`, and `NextEvent` reports `PeerLeft` (with `Account` and `Reason: "replaced"`) strictly before the new session's `PeerJoined`.
+- `RejectNew` refuses the incoming handshake with `RejectAlreadySignedIn` (`"already signed in"`) and leaves the existing session (connected or in its grace period) untouched.
+- A resume with a valid secret (`Reconnect` or `Dial*Resume`) is the same session, never a duplicate, and does not re-run `Identify`. The binding is server-local and does not change the handshake wire bytes.
+- Every `PeerEvent` for a bound session (`PeerJoined`, `PeerDropped`, `PeerResumed`, `PeerLeft`) carries `Account`. `Account(peer)` and `PeerByAccount(account)` on `WebSocketServer`, `UDPServer` and `WebTransportServer` inspect the active mapping (including sessions inside their grace period).
 ## Server-authoritative delta replication
 
 Use `ServerWorld` and `ClientWorld` for action, co-op, or arena games where the server owns authoritative entity state. `ServerWorld.Step(tick)` tracks per-peer acknowledged snapshots and sends compact field-level deltas (falling back to full snapshots when needed):

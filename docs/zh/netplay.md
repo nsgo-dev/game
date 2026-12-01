@@ -233,8 +233,36 @@ if errors.As(err, &rejected) {
 
 - `Auth.VerifyHello` 优先于 `Auth.Verify`，并通过 `Hello.ClientVersion` 拿到客户端版本。返回 `*RejectError` 可指定错误码、原因和重试提示；其他错误一律按 `RejectInvalidToken` 上报。
 - `Auth.MinClientVersion` 是点分数字：更低、缺失或无法解析的版本会被 `RejectUpdateRequired` 拒绝。`MinClientVersion` 本身不是点分数字时关闭门禁，而不是拒绝所有人。
-- 错误码有 `RejectUnspecified`、`RejectServerFull`、`RejectMaintenance`、`RejectUpdateRequired`、`RejectBanned`、`RejectInvalidToken` 和 `RejectHandshakeVersion`；服务器不知道等待时间时 `RejectError.RetryAfter` 为零。
+- 错误码有 `RejectUnspecified`、`RejectServerFull`、`RejectMaintenance`、`RejectUpdateRequired`、`RejectBanned`、`RejectInvalidToken`、`RejectHandshakeVersion` 和 `RejectAlreadySignedIn`；服务器不知道等待时间时 `RejectError.RetryAfter` 为零。
 - 版本 1 客户端读不了版本 2 的拒绝，所以服务器对版本 1 的 hello 回旧布局的拒绝，客户端仍能读成 `RejectHandshakeVersion`；版本 1 服务器会拒绝版本 2 客户端，因此两端要一起升级。
+
+### 单账号单一在线会话
+
+要把每个会话绑定到玩家账号，并防止同一个账号同时持有两个在线会话（例如客户端重启丢失了恢复密钥，或在第二台设备上登录），设置 `Auth.Identify` 来替代 `Auth.Verify` 或 `Auth.VerifyHello`：
+
+```go
+auth := netplay.Auth{
+	// 返回令牌对应的账号 ID，返回 "" 表示匿名会话。
+	Identify: func(peer netplay.PeerID, token []byte) (string, error) {
+		account, err := verifyPlayerToken(token)
+		if err != nil {
+			return "", err
+		}
+		return account, nil
+	},
+	DuplicateLogin: netplay.ReplaceOld, // 默认；也可设为 netplay.RejectNew
+	GracePeriod:    15 * time.Second,
+}
+srv, err := netplay.ListenWebSocket(":8080", 1, auth) // 或 netplay.ListenUDPServer / ListenWebTransport
+```
+
+- `Auth.Identify` 与 `Verify` 一样在预留槽位与提交会话之间、不持锁地运行。返回 `*RejectError` 可指定拒绝错误码与重试提示；其他错误一律映射为 `RejectInvalidToken`。同时设置 `Identify` 与 `Verify` 或 `VerifyHello` 会让服务端构造函数返回错误。
+- 返回空账号（`""`）表示匿名会话：匿名会话永远不会去重，`PeerEvent.Account` 为空，`Account(peer)` 返回 `("", false)`，`PeerByAccount("")` 返回 `(0, false)`。
+- 对于非空账号，去重检查在提交会话时于服务端互斥锁下执行，同时覆盖已连接会话与处于宽限期内的会话，因此同一账号的两个并发握手最终只会留下一个在线会话。
+- `ReplaceOld`（默认）会在接纳新连接之前以原因 `"replaced"` 踢出旧会话：旧会话的恢复密钥随之销毁、无法再恢复，已连接的旧客户端会收到原因为 `"replaced"` 的 `*KickError`，且 `NextEvent` 会严格先报告旧会话的 `PeerLeft`（携带 `Account` 与 `Reason: "replaced"`），再报告新会话的 `PeerJoined`。
+- `RejectNew` 会以 `RejectAlreadySignedIn`（`"already signed in"`）拒绝新握手，并保持原有会话（无论在线还是处于宽限期内）不变。
+- 凭有效密钥的会话恢复（`Reconnect` 或 `Dial*Resume`）属于同一会话，绝不算重复登录，也不会再次调用 `Identify`。账号绑定仅保存在服务端本地，不改变握手报文格式。
+- 已绑定账号的会话的每条 `PeerEvent`（`PeerJoined`、`PeerDropped`、`PeerResumed`、`PeerLeft`）都携带 `Account`。`WebSocketServer`、`UDPServer` 与 `WebTransportServer` 上的 `Account(peer)` 与 `PeerByAccount(account)` 可查询当前映射（包含处于宽限期内的会话）。
 ## 服务端权威增量复制
 
 在动作、合作或竞技场游戏中，用 `ServerWorld` 与 `ClientWorld` 同步实体状态。`ServerWorld.Step(tick)` 跟踪每个客户端已确认的快照并发送紧凑的字段级增量（必要时自动回退为全量快照）：

@@ -70,6 +70,9 @@ type UDPServer struct {
 
 // ListenUDPServer binds a UDP socket on addr for a server with ID serverID (1 when zero) and starts accepting DialUDP clients under auth. If auth.StaticKey is nil, ListenUDPServer generates a fresh X25519 key pair whose public key clients obtain from PublicKey; otherwise auth.StaticKey must use X25519 or ListenUDPServer returns ErrInvalidKey.
 func ListenUDPServer(addr string, serverID PeerID, auth Auth) (*UDPServer, error) {
+	if err := validateAuth(auth); err != nil {
+		return nil, err
+	}
 	if serverID == 0 {
 		serverID = 1
 	}
@@ -95,6 +98,9 @@ func resolveUDPServerKey(k *ecdh.PrivateKey) (*ecdh.PrivateKey, error) {
 }
 
 func newUDPServer(conn stdnet.PacketConn, serverID PeerID, auth Auth) *UDPServer {
+	if err := validateAuth(auth); err != nil {
+		panic(err)
+	}
 	staticKey, err := resolveUDPServerKey(auth.StaticKey)
 	if err != nil {
 		panic(err)
@@ -307,7 +313,7 @@ func (s *UDPServer) admit(resp *noiseNKResponder, h hello, helloHash [sha256.Siz
 		return reply
 	}
 
-	code, reason, retryAfter, ok := s.table.verify(id, h)
+	account, code, reason, retryAfter, ok := s.table.verify(id, h)
 
 	s.mu.Lock()
 	if !ok || s.closed {
@@ -319,9 +325,22 @@ func (s *UDPServer) admit(resp *noiseNKResponder, h hello, helloHash [sha256.Siz
 		}
 		return nil
 	}
-	sess := s.table.commit(id, s.table.now())
+	sess, replaced, replacedLink, ok := s.table.commit(id, account, s.table.now())
+	if !ok {
+		s.mu.Unlock()
+		reply, _ := encodeUDPRejectV2(resp, h.nonce, RejectAlreadySignedIn, reasonAlreadySignedIn, 0, limit)
+		return reply
+	}
+	var kickAddr stdnet.Addr
+	var kickDgrams [][]byte
+	if oldLink, ok := replacedLink.(*udpLink); ok && oldLink != nil {
+		kickAddr, kickDgrams = s.prepareKickLocked(replaced.id, oldLink, reasonReplaced)
+	}
 	reply := s.bindLocked(resp, sess, h.nonce, helloHash, window, body, from, false)
 	s.mu.Unlock()
+	for _, dgram := range kickDgrams {
+		_, _ = s.conn.WriteTo(dgram, kickAddr)
+	}
 	s.notify()
 	return reply
 }
@@ -506,6 +525,24 @@ func (s *UDPServer) Send(to PeerID, ch Channel, payload []byte) error {
 	return firstErr
 }
 
+// prepareKickLocked removes link's hello nonce and seals udpKickCopies kick datagrams for peer.
+func (s *UDPServer) prepareKickLocked(peer PeerID, link *udpLink, reason string) (stdnet.Addr, [][]byte) {
+	if link == nil {
+		return nil, nil
+	}
+	delete(s.byNonce, link.nonce)
+	payload := []byte(reason)
+	dgrams := make([][]byte, 0, udpKickCopies)
+	for range udpKickCopies {
+		seq, ok := nextSeq(&link.sendSeq)
+		if !ok {
+			break
+		}
+		dgrams = append(dgrams, link.sendCipher.seal(nil, udpDirServerToClient, udpKick, peer, seq, ChannelUnreliable, payload))
+	}
+	return link.addr, dgrams
+}
+
 // Kick ends peer's session now: a connected client receives the reason in an encrypted kick datagram, sent udpKickCopies times since UDP may drop it, and the session's resume secret is gone, so the client's Reconnect cannot resume it and joins as a new peer only if Auth.Verify accepts its token again. NextEvent reports PeerLeft with the reason. It returns ErrUnknownPeer for an ID with no session (including a handshake still in Verify) and ErrClosed once the server is closed. A peer inside its grace period gets no datagram; its next datagram simply finds no session.
 func (s *UDPServer) Kick(peer PeerID, reason string) error {
 	reason = truncateReason(reason, hsMaxReason)
@@ -522,16 +559,7 @@ func (s *UDPServer) Kick(peer PeerID, reason string) error {
 	var addr stdnet.Addr
 	var dgrams [][]byte
 	if link, ok := sess.link.(*udpLink); ok && sess.connected {
-		delete(s.byNonce, link.nonce)
-		addr = link.addr
-		payload := []byte(reason)
-		for range udpKickCopies {
-			seq, ok := nextSeq(&link.sendSeq)
-			if !ok {
-				break
-			}
-			dgrams = append(dgrams, link.sendCipher.seal(nil, udpDirServerToClient, udpKick, sess.id, seq, ChannelUnreliable, payload))
-		}
+		addr, dgrams = s.prepareKickLocked(sess.id, link, reason)
 	}
 	s.table.leaveReason(sess, reason)
 	s.mu.Unlock()
@@ -599,6 +627,28 @@ func (s *UDPServer) Peers() []PeerID {
 	defer s.mu.Unlock()
 	s.table.expire(s.table.now())
 	return s.table.connectedIDs()
+}
+
+// Account returns the account Auth.Identify bound to peer's live or grace-period session. It returns ("", false) for anonymous peers, unknown peers, handshakes still in Identify, or after Close.
+func (s *UDPServer) Account(peer PeerID) (string, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.closed {
+		return "", false
+	}
+	s.table.expire(s.table.now())
+	return s.table.accountOf(peer)
+}
+
+// PeerByAccount returns the PeerID of the live or grace-period session bound to account by Auth.Identify. It returns (0, false) for an empty account, an account with no session, or after Close.
+func (s *UDPServer) PeerByAccount(account string) (PeerID, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.closed {
+		return 0, false
+	}
+	s.table.expire(s.table.now())
+	return s.table.peerByAccount(account)
 }
 
 // Close closes the UDP socket.

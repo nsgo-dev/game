@@ -112,7 +112,7 @@ func TestSessionTableGraceAndResume(t *testing.T) {
 	if got := tab.connectedIDs(); len(got) != 0 {
 		t.Fatalf("a reserved ID is listed as connected: %v", got)
 	}
-	s := tab.commit(id, clock.Now())
+	s, _, _, _ := tab.commit(id, "", clock.Now())
 	secret := s.secret
 
 	tab.drop(s, clock.Now())
@@ -155,7 +155,7 @@ func TestSessionTableGraceAndResume(t *testing.T) {
 
 func TestSessionTableWithoutGraceLeavesAtOnce(t *testing.T) {
 	tab := newSessionTable(Auth{}, 1, false)
-	s := tab.commit(mustReserve(t, tab), time.Now())
+	s, _, _, _ := tab.commit(mustReserve(t, tab), "", time.Now())
 	tab.drop(s, time.Now())
 	if tab.sessions[s.id] != nil {
 		t.Fatal("dropped session kept without a grace period")
@@ -197,7 +197,7 @@ func mustReserve(t *testing.T, tab *sessionTable) PeerID {
 func TestSessionTableCapsSessions(t *testing.T) {
 	clock := newFakeClock()
 	tab := newSessionTable(Auth{MaxPeers: 2, GracePeriod: time.Second, Now: clock.Now}, 1, false)
-	a := tab.commit(mustReserve(t, tab), clock.Now())
+	a, _, _, _ := tab.commit(mustReserve(t, tab), "", clock.Now())
 	pending := mustReserve(t, tab)
 	if _, ok := tab.reserve(); ok {
 		t.Fatal("reserved past MaxPeers with a pending handshake counted")
@@ -205,7 +205,7 @@ func TestSessionTableCapsSessions(t *testing.T) {
 	tab.release(pending)
 
 	// A peer inside its grace period still holds its place until the grace period ends.
-	tab.commit(mustReserve(t, tab), clock.Now())
+	tab.commit(mustReserve(t, tab), "", clock.Now())
 	tab.drop(a, clock.Now())
 	if _, ok := tab.reserve(); ok {
 		t.Fatal("reserved past MaxPeers with a peer in its grace period counted")
@@ -233,7 +233,7 @@ func TestSessionTableEventQueueFIFOAndLinear(t *testing.T) {
 	// without draining between them; none may be dropped.
 	for range burstPeers {
 		id := mustReserve(t, tab)
-		s := tab.commit(id, clock.Now())
+		s, _, _, _ := tab.commit(id, "", clock.Now())
 		want = append(want, PeerEvent{Kind: PeerJoined, Peer: id})
 		secret := s.secret
 		tab.drop(s, clock.Now())
@@ -266,7 +266,7 @@ func TestSessionTableEventQueueFIFOAndLinear(t *testing.T) {
 	got = got[:0]
 	for range rounds {
 		id := mustReserve(t, tab)
-		s := tab.commit(id, clock.Now())
+		s, _, _, _ := tab.commit(id, "", clock.Now())
 		tab.drop(s, clock.Now())
 		tab.leave(s)
 		want = append(want,
@@ -394,4 +394,100 @@ func FuzzDecodeServerHandshake(f *testing.F) {
 			t.Fatalf("re-encoded welcome differs: %+v vs %+v (%v)", again, w, err)
 		}
 	})
+}
+
+func TestDuplicatePolicyAndValidateAuth(t *testing.T) {
+	if got := ReplaceOld.String(); got != "replace old" {
+		t.Fatalf("ReplaceOld.String() = %q", got)
+	}
+	if got := RejectNew.String(); got != "reject new" {
+		t.Fatalf("RejectNew.String() = %q", got)
+	}
+	if got := DuplicatePolicy(99).String(); got != "unknown" {
+		t.Fatalf("unknown DuplicatePolicy.String() = %q", got)
+	}
+
+	if err := validateAuth(Auth{}); err != nil {
+		t.Fatalf("zero Auth rejected: %v", err)
+	}
+	if err := validateAuth(Auth{
+		Identify: func(PeerID, []byte) (string, error) { return "alice", nil },
+	}); err != nil {
+		t.Fatalf("Identify-only Auth rejected: %v", err)
+	}
+	if err := validateAuth(Auth{
+		Verify:   func(PeerID, []byte) error { return nil },
+		Identify: func(PeerID, []byte) (string, error) { return "alice", nil },
+	}); err == nil {
+		t.Fatal("Verify + Identify should fail validation")
+	}
+	if err := validateAuth(Auth{
+		VerifyHello: func(Hello) error { return nil },
+		Identify:    func(PeerID, []byte) (string, error) { return "alice", nil },
+	}); err == nil {
+		t.Fatal("VerifyHello + Identify should fail validation")
+	}
+	if err := validateAuth(Auth{DuplicateLogin: DuplicatePolicy(99)}); err == nil {
+		t.Fatal("unknown DuplicatePolicy should fail validation")
+	}
+}
+
+func TestSessionTableAccountBindingAndExpiryBeforeDuplicateCheck(t *testing.T) {
+	clock := newFakeClock()
+	tab := newSessionTable(Auth{
+		GracePeriod:    5 * time.Second,
+		DuplicateLogin: RejectNew,
+		Now:            clock.Now,
+	}, 1, false)
+
+	id1 := mustReserve(t, tab)
+	if _, ok := tab.accountOf(id1); ok {
+		t.Fatal("pending session reported an account")
+	}
+	s1, _, _, ok := tab.commit(id1, "alice", clock.Now())
+	if !ok {
+		t.Fatal("first commit refused")
+	}
+	if acct, ok := tab.accountOf(id1); !ok || acct != "alice" {
+		t.Fatalf("accountOf(%d) = (%q, %v), want (alice, true)", id1, acct, ok)
+	}
+	if peer, ok := tab.peerByAccount("alice"); !ok || peer != id1 {
+		t.Fatalf("peerByAccount(alice) = (%d, %v), want (%d, true)", peer, ok, id1)
+	}
+
+	// Dropping keeps the account bound during the grace period.
+	tab.drop(s1, clock.Now())
+	if peer, ok := tab.peerByAccount("alice"); !ok || peer != id1 {
+		t.Fatalf("peerByAccount in grace = (%d, %v), want (%d, true)", peer, ok, id1)
+	}
+	// Another commit during grace fails under RejectNew.
+	id2 := mustReserve(t, tab)
+	if _, _, _, ok := tab.commit(id2, "alice", clock.Now()); ok {
+		t.Fatal("commit during grace succeeded under RejectNew")
+	}
+	if tab.sessions[id2] != nil {
+		t.Fatal("rejected commit leaked pending session")
+	}
+
+	// Once the grace period has elapsed, commit expires the stale session first and admits the newcomer cleanly.
+	clock.Advance(5 * time.Second)
+	id3 := mustReserve(t, tab)
+	s3, replaced, replacedLink, ok := tab.commit(id3, "alice", clock.Now())
+	if !ok || replaced != nil || replacedLink != nil || s3.id != id3 {
+		t.Fatalf("commit after grace expiry = (%+v, %+v, %v, %v), want clean admit", s3, replaced, replacedLink, ok)
+	}
+
+	var got []PeerEvent
+	for ev, ok := tab.popEvent(); ok; ev, ok = tab.popEvent() {
+		got = append(got, ev)
+	}
+	want := []PeerEvent{
+		{Kind: PeerJoined, Peer: id1, Account: "alice"},
+		{Kind: PeerDropped, Peer: id1, Account: "alice"},
+		{Kind: PeerLeft, Peer: id1, Account: "alice"},
+		{Kind: PeerJoined, Peer: id3, Account: "alice"},
+	}
+	if !slicesEqual(got, want) {
+		t.Fatalf("events = %+v, want %+v", got, want)
+	}
 }

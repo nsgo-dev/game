@@ -78,6 +78,7 @@ func TestRejectCodeStringsAndRoundTrip(t *testing.T) {
 		{RejectBanned, "banned", "account suspended", 24 * time.Hour, 24 * time.Hour},
 		{RejectInvalidToken, "invalid token", "expired token", 5 * time.Second, 5 * time.Second},
 		{RejectHandshakeVersion, "handshake version", hsReasonVersion, 0, 0},
+		{RejectAlreadySignedIn, "already signed in", reasonAlreadySignedIn, 0, 0},
 	}
 	for _, tc := range cases {
 		if got := tc.code.String(); got != tc.name {
@@ -118,7 +119,7 @@ func TestSessionTableVerifyMappingAndInvalidMinVersion(t *testing.T) {
 		tbl := newSessionTable(Auth{
 			Verify: func(PeerID, []byte) error { return errors.New("expired credential") },
 		}, 1, false)
-		code, reason, retryAfter, ok := tbl.verify(2, hello{token: []byte("t")})
+		_, code, reason, retryAfter, ok := tbl.verify(2, hello{token: []byte("t")})
 		if ok || code != RejectInvalidToken || reason != "expired credential" || retryAfter != 0 {
 			t.Fatalf("verify = (%v, %q, %v, %v), want (invalid token, expired credential, 0, false)", code, reason, retryAfter, ok)
 		}
@@ -130,7 +131,7 @@ func TestSessionTableVerifyMappingAndInvalidMinVersion(t *testing.T) {
 				return &RejectError{Code: RejectBanned, Reason: "cheating", RetryAfter: 30 * time.Second}
 			},
 		}, 1, false)
-		code, reason, retryAfter, ok := tbl.verify(2, hello{token: []byte("t")})
+		_, code, reason, retryAfter, ok := tbl.verify(2, hello{token: []byte("t")})
 		if ok || code != RejectBanned || reason != "cheating" || retryAfter != 30*time.Second {
 			t.Fatalf("verify = (%v, %q, %v, %v), want (banned, cheating, 30s, false)", code, reason, retryAfter, ok)
 		}
@@ -138,7 +139,7 @@ func TestSessionTableVerifyMappingAndInvalidMinVersion(t *testing.T) {
 
 	t.Run("unparsable MinClientVersion leaves gate off", func(t *testing.T) {
 		tbl := newSessionTable(Auth{MinClientVersion: "not-a-version"}, 1, false)
-		if _, _, _, ok := tbl.verify(2, hello{clientVersion: "0.0.1"}); !ok {
+		if _, _, _, _, ok := tbl.verify(2, hello{clientVersion: "0.0.1"}); !ok {
 			t.Fatal("unparsable MinClientVersion locked out a client instead of leaving the gate off")
 		}
 	})
@@ -149,7 +150,7 @@ func TestSessionTableVerifyMappingAndInvalidMinVersion(t *testing.T) {
 				return &RejectError{Code: RejectMaintenance, RetryAfter: 2 * time.Minute}
 			},
 		}, 1, false)
-		code, reason, retryAfter, ok := tbl.verify(2, hello{clientVersion: "1.0.0"})
+		_, code, reason, retryAfter, ok := tbl.verify(2, hello{clientVersion: "1.0.0"})
 		if ok || code != RejectMaintenance || reason != "maintenance" || retryAfter != 2*time.Minute {
 			t.Fatalf("verify = (%v, %q, %v, %v), want (maintenance, maintenance, 2m, false)", code, reason, retryAfter, ok)
 		}

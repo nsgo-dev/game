@@ -26,6 +26,7 @@ var allRejectCodeCases = []rejectCodeCase{
 	{"banned", RejectBanned, "account suspended", 24 * time.Hour, 24 * time.Hour},
 	{"invalid_token", RejectInvalidToken, "token expired", 500 * time.Millisecond, time.Second},
 	{"handshake_version", RejectHandshakeVersion, hsReasonVersion, 30 * time.Second, 30 * time.Second},
+	{"already_signed_in", RejectAlreadySignedIn, reasonAlreadySignedIn, 0, 0},
 }
 
 func TestWebSocketReportsEveryRejectCodeWithRetryAfter(t *testing.T) {

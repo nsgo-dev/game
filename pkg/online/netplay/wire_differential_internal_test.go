@@ -64,7 +64,7 @@ func FuzzWireHandshake(f *testing.F) {
 		if len(reason) > hsMaxReason {
 			reason = reason[:hsMaxReason]
 		}
-		code := RejectCode(rawCode % uint8(RejectHandshakeVersion+1))
+		code := RejectCode(rawCode % uint8(maxRejectCode+1))
 		var nonce [hsNonceSize]byte
 		var secret [hsSecretSize]byte
 		var key [hsKeySize]byte

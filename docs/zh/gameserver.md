@@ -425,12 +425,24 @@ ENTRYPOINT ["/server"]
 
 ## 玩家令牌
 
-专用服务器通过玩家设备从[账号服务](accounts.md)拿到的令牌识别玩家。它只需加载一次服务的密钥集文件，再用 `accounts/authtoken` 离线校验每个令牌；该包不会链接账号服务的密码哈希或数据库驱动：
+专用服务器通过玩家设备从[账号服务](accounts.md)拿到的令牌识别玩家。它只需加载一次服务的密钥集文件，再用 `accounts/authtoken` 离线校验每个令牌；该包不会链接账号服务的密码哈希或数据库驱动。将校验器接入 `netplay.Auth.Identify`，即可把每个会话绑定到 `claims.Subject` 并保证每个账号最多只有一个在线会话（`pkg/online/netplay` 本身不依赖 `accounts/authtoken`）：
 
 ```go
 ks, err := authtoken.ParseKeySet(keysYAML)
 v, err := authtoken.NewVerifier(ks)
-claims, err := v.Verify(tok) // claims.Subject 是账号 ID
+auth := netplay.Auth{
+	Identify: func(_ netplay.PeerID, tok []byte) (string, error) {
+		claims, err := v.Verify(string(tok)) // claims.Subject 是账号 ID
+		if err != nil {
+			return "", err
+		}
+		return claims.Subject, nil
+	},
+	DuplicateLogin: netplay.ReplaceOld, // 以 "replaced" 踢出旧会话，或改用 netplay.RejectNew
+	GracePeriod:    15 * time.Second,
+}
+srv, err := netplay.ListenWebSocket(":8080", 1, auth)
+// 之后可通过 srv.Account(peer)、srv.PeerByAccount(account) 或 PeerEvent.Account 查询玩家。
 ```
 
 玩家发来的令牌属于游戏服务器，即密钥集的受众；运营服务器的人在它过期前都可以重放它。云存档、排行榜和账号服务都拒绝这种令牌，所以服务器无法用它触及玩家的存档、成绩或账号（见[令牌受众](accounts.md#令牌受众)）。不要把玩家的令牌转发给其他服务，也不要向玩家索要其他受众的令牌或会话。

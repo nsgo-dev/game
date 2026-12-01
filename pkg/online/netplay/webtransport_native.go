@@ -618,6 +618,9 @@ type WebTransportServer struct {
 
 // ListenWebTransport starts a WebTransport server over QUIC/HTTP/3 on addr. serverID is the server's own PeerID (1 when zero); clients get the IDs after it. auth decides who may connect and how long a dropped client keeps its ID. cfg provides the TLS 1.3 certificate and is required. allowedOrigins lists the browser Origins allowed to connect; empty allows any, "*" allows all, and an Origin outside the list is refused with 403 before the handshake.
 func ListenWebTransport(addr string, serverID PeerID, auth Auth, cfg *tls.Config, allowedOrigins []string) (*WebTransportServer, error) {
+	if err := validateAuth(auth); err != nil {
+		return nil, err
+	}
 	if cfg == nil {
 		return nil, errors.New("net: webtransport needs a tls.Config")
 	}
@@ -860,22 +863,35 @@ func (s *WebTransportServer) admit(h hello, c *wtClientConn) ([]byte, bool) {
 		return encodeReject(h.nonce, RejectServerFull, reasonServerFull, 0, 0), false
 	}
 
-	code, reason, retryAfter, ok := s.table.verify(id, h)
+	account, code, reason, retryAfter, ok := s.table.verify(id, h)
 
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	if !ok || s.closed {
 		s.table.release(id)
+		s.mu.Unlock()
 		if ok {
 			reason = "server closed"
 		}
 		return encodeReject(h.nonce, code, reason, retryAfter, 0), false
 	}
-	sess := s.table.commit(id, s.table.now())
+	sess, _, replacedLink, ok := s.table.commit(id, account, s.table.now())
+	if !ok {
+		s.mu.Unlock()
+		return encodeReject(h.nonce, RejectAlreadySignedIn, reasonAlreadySignedIn, 0, 0), false
+	}
 	sess.link = c
 	c.id = id
+	reply := encodeWelcome(s.table.welcomeFor(sess, h.nonce, false))
+	s.mu.Unlock()
+	if old, ok := replacedLink.(*wtClientConn); ok && old != nil {
+		old.out.close()
+		old.dgrams.close()
+		old.closing.Store(true)
+		_ = old.stream.SetWriteDeadline(time.Now())
+		go func() { _ = old.sess.CloseWithError(0, reasonReplaced) }()
+	}
 	s.notify()
-	return encodeWelcome(s.table.welcomeFor(sess, h.nonce, false)), true
+	return reply, true
 }
 
 func (s *WebTransportServer) clientGone(c *wtClientConn, goodbye bool) {
@@ -1096,6 +1112,28 @@ func (s *WebTransportServer) Peers() []PeerID {
 	defer s.mu.Unlock()
 	s.table.expire(s.table.now())
 	return s.table.connectedIDs()
+}
+
+// Account returns the account Auth.Identify bound to peer's live or grace-period session. It returns ("", false) for anonymous peers, unknown peers, handshakes still in Identify, or after Close.
+func (s *WebTransportServer) Account(peer PeerID) (string, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.closed {
+		return "", false
+	}
+	s.table.expire(s.table.now())
+	return s.table.accountOf(peer)
+}
+
+// PeerByAccount returns the PeerID of the live or grace-period session bound to account by Auth.Identify. It returns (0, false) for an empty account, an account with no session, or after Close.
+func (s *WebTransportServer) PeerByAccount(account string) (PeerID, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.closed {
+		return 0, false
+	}
+	s.table.expire(s.table.now())
+	return s.table.peerByAccount(account)
 }
 
 // Close stops accepting new clients and closes all active client sessions and the underlying UDP socket.

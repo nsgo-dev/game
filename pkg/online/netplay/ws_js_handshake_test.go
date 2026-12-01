@@ -37,7 +37,7 @@ func TestJSDialWebSocketWithSendsClientVersionAndHandlesGate(t *testing.T) {
 
 	// Verify the server gate rejects an outdated browser hello with RejectUpdateRequired and admits a current one.
 	strictTbl := newSessionTable(Auth{MinClientVersion: "2.0.0"}, 1, false)
-	if code, reason, retryAfter, ok := strictTbl.verify(2, h); ok || code != RejectUpdateRequired {
+	if _, code, reason, retryAfter, ok := strictTbl.verify(2, h); ok || code != RejectUpdateRequired {
 		t.Fatalf("strict gate = (%v, %q, %v, %v), want RejectUpdateRequired", code, reason, retryAfter, ok)
 	} else {
 		wt.onMessage(sock.value, encodeReject(h.nonce, code, reason, retryAfter, 0))
@@ -71,7 +71,7 @@ func TestJSDialWebSocketWithSendsClientVersionAndHandlesGate(t *testing.T) {
 			return nil
 		},
 	}, 1, false)
-	if _, _, _, ok := allowTbl.verify(2, h2); !ok {
+	if _, _, _, _, ok := allowTbl.verify(2, h2); !ok {
 		t.Fatal("allowTbl refused browser client 1.4.2 against MinClientVersion 1.4.0")
 	}
 	wt2.onMessage(sock2.value, encodeWelcome(welcome{nonce: h2.nonce, peer: 9, server: 1}))
@@ -96,6 +96,7 @@ func TestJSDialWebSocketWithEveryRejectCodeAndRetryAfter(t *testing.T) {
 		{"banned", RejectBanned, "account suspended", 24 * time.Hour, 24 * time.Hour},
 		{"invalid_token", RejectInvalidToken, "expired", 500 * time.Millisecond, time.Second},
 		{"handshake_version", RejectHandshakeVersion, hsReasonVersion, 30 * time.Second, 30 * time.Second},
+		{"already_signed_in", RejectAlreadySignedIn, reasonAlreadySignedIn, 0, 0},
 	}
 
 	for _, tc := range cases {

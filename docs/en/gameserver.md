@@ -425,12 +425,24 @@ To restart a server without refusing new players, open the TCP listener in a par
 
 ## Player tokens
 
-A dedicated server learns who a player is from a token the player's device got from the [account service](accounts.md). It loads the service's key set file once and verifies each token offline with `accounts/authtoken`, which links none of the account service's password hashing or database drivers:
+A dedicated server learns who a player is from a token the player's device got from the [account service](accounts.md). It loads the service's key set file once and verifies each token offline with `accounts/authtoken`, which links none of the account service's password hashing or database drivers. Wire the verifier into `netplay.Auth.Identify` so each session is bound to `claims.Subject` and one account holds at most one live session (`pkg/online/netplay` stays decoupled from `accounts/authtoken`):
 
 ```go
 ks, err := authtoken.ParseKeySet(keysYAML)
 v, err := authtoken.NewVerifier(ks)
-claims, err := v.Verify(tok) // claims.Subject is the account ID
+auth := netplay.Auth{
+	Identify: func(_ netplay.PeerID, tok []byte) (string, error) {
+		claims, err := v.Verify(string(tok)) // claims.Subject is the account ID
+		if err != nil {
+			return "", err
+		}
+		return claims.Subject, nil
+	},
+	DuplicateLogin: netplay.ReplaceOld, // kick the old session with reason "replaced", or use netplay.RejectNew
+	GracePeriod:    15 * time.Second,
+}
+srv, err := netplay.ListenWebSocket(":8080", 1, auth)
+// Look up the player later with srv.Account(peer), srv.PeerByAccount(account), or PeerEvent.Account.
 ```
 
 The token a player sends is for the game's servers, the key set's audience, and whoever runs a server can replay it until it expires; cloud save, the leaderboard and the account service refuse it, so a server cannot reach the player's saves, scores or account with it (see [Token audiences](accounts.md#token-audiences)). Never forward a player's token to another service, and never ask a player for a token for another audience or for their session.

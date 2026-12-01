@@ -7,6 +7,7 @@ import (
 	"encoding/base64"
 	"encoding/binary"
 	"errors"
+	"fmt"
 	"math"
 	"slices"
 	"strconv"
@@ -15,16 +16,42 @@ import (
 	"unicode/utf8"
 )
 
+// DuplicatePolicy decides what a server transport does when Auth.Identify returns an account that already has a live session, connected or inside its grace period.
+type DuplicatePolicy uint8
+
+const (
+	// ReplaceOld (the default) ends the existing session as a kick with reason "replaced" before admitting the new handshake, discarding its resume secret so it cannot come back.
+	ReplaceOld DuplicatePolicy = iota
+	// RejectNew refuses the new handshake with RejectAlreadySignedIn while leaving the existing session untouched.
+	RejectNew
+)
+
+// String returns the policy's name.
+func (p DuplicatePolicy) String() string {
+	switch p {
+	case ReplaceOld:
+		return "replace old"
+	case RejectNew:
+		return "reject new"
+	default:
+		return "unknown"
+	}
+}
+
 // Auth configures the connection handshake that ListenWebSocket, ListenWebTransport, and ListenUDPServer run before a peer may send or receive game packets.
 //
-// The zero value accepts every client, assigns its ID and treats a dropped connection as a leave. A server reachable from the internet should set Verify: without it anyone may join, up to MaxPeers.
+// The zero value accepts every client, assigns its ID and treats a dropped connection as a leave. A server reachable from the internet should set Verify, VerifyHello or Identify: without one anyone may join, up to MaxPeers.
 type Auth struct {
-	// Verify checks the credential a client presented and the ID the server is about to assign it. A non-nil error rejects the client: it never reaches Recv, Peers or NextEvent, and the error's text is sent back as the reason. Nil accepts every client. VerifyHello takes precedence when both are set.
+	// Verify checks the credential a client presented and the ID the server is about to assign it. A non-nil error rejects the client: it never reaches Recv, Peers or NextEvent, and the error's text is sent back as the reason. Nil accepts every client. VerifyHello takes precedence when both are set. Setting Verify alongside Identify is an error.
 	//
 	// The WebSocket server calls Verify on the client's own goroutine. The UDP server calls it on its receive goroutine, so a slow Verify delays every UDP peer's packets; check a signed token locally rather than calling a remote service there. The UDP server runs it only for a client that echoed the cookie sent to its address, so datagrams with spoofed source addresses never reach it.
 	Verify func(peer PeerID, token []byte) error
-	// VerifyHello is Verify with the client's build string, so a server can refuse an outdated build or answer with a code. It runs wherever Verify does. Return a *RejectError to choose the code and retry hint the client sees; any other error is reported as RejectInvalidToken.
+	// VerifyHello is Verify with the client's build string, so a server can refuse an outdated build or answer with a code. It runs wherever Verify does. Return a *RejectError to choose the code and retry hint the client sees; any other error is reported as RejectInvalidToken. Setting VerifyHello alongside Identify is an error.
 	VerifyHello func(Hello) error
+	// Identify checks the credential a client presented and returns the account it stands for; "" means anonymous (never deduplicated). It runs off-lock wherever Verify does. Return a *RejectError to choose the reject code and retry hint; any other error is reported as RejectInvalidToken. Setting Identify alongside Verify or VerifyHello makes the server constructor return an error.
+	Identify func(peer PeerID, token []byte) (account string, err error)
+	// DuplicateLogin decides what happens when Identify returns an account that already has a session, connected or inside its grace period: ReplaceOld (default) or RejectNew. A resume with a valid secret is the same session, never a duplicate.
+	DuplicateLogin DuplicatePolicy
 	// MinClientVersion is the oldest client build the server admits, as dotted numbers such as "1.4.0": a hello that reports a lower version, or one with no parsable version, is refused with RejectUpdateRequired. A MinClientVersion that is not dotted numbers leaves the gate off rather than refusing every client.
 	MinClientVersion string
 	// GracePeriod is how long a dropped peer keeps its ID and session. A client that reconnects within it resumes with the same ID and NextEvent reports PeerResumed; once it passes, NextEvent reports PeerLeft. Zero reports PeerLeft as soon as the connection drops.
@@ -81,11 +108,24 @@ func (k PeerEventKind) String() string {
 	}
 }
 
+// validateAuth rejects conflicting or unknown Auth settings before a server starts listening.
+func validateAuth(auth Auth) error {
+	if auth.Identify != nil && (auth.Verify != nil || auth.VerifyHello != nil) {
+		return errors.New("net: Auth.Identify cannot be set with Verify or VerifyHello")
+	}
+	if auth.DuplicateLogin != ReplaceOld && auth.DuplicateLogin != RejectNew {
+		return fmt.Errorf("net: unknown Auth.DuplicateLogin policy %d", auth.DuplicateLogin)
+	}
+	return nil
+}
+
 // PeerEvent is one change to a peer's session, reported by a server's NextEvent.
 type PeerEvent struct {
 	Kind PeerEventKind
 	Peer PeerID
-	// Reason is why a server removed the peer: the reason given to WebSocketServer.Kick or UDPServer.Kick, or "outbox full" when a WebSocketServer or WebTransportServer ended the session because the client's reliable frames no longer fit its outbox (see OutboxLimits). It is empty for every other event.
+	// Account is the account Auth.Identify bound to this session, empty for anonymous sessions or servers without Identify.
+	Account string
+	// Reason is why a server removed the peer: the reason given to WebSocketServer.Kick or UDPServer.Kick, "replaced" when a duplicate login ended the session under ReplaceOld, or "outbox full" when a WebSocketServer or WebTransportServer ended the session because the client's reliable frames no longer fit its outbox (see OutboxLimits). It is empty for every other event.
 	Reason string
 }
 
@@ -222,6 +262,10 @@ const (
 	reasonServerFull = "server full"
 	// reasonUpdateRequired is the rejection of a client below Auth.MinClientVersion or with no parsable build.
 	reasonUpdateRequired = "update required"
+	// reasonReplaced is the kick reason when a newer login for the same account replaces an existing session under ReplaceOld.
+	reasonReplaced = "replaced"
+	// reasonAlreadySignedIn is the rejection when a login for an already-signed-in account is refused under RejectNew.
+	reasonAlreadySignedIn = "already signed in"
 
 	// wsCloseReconnect is the WebSocket close code (from the range RFC 6455 leaves to applications) a client sends when it closes a socket to reconnect. The server counts it as a drop that keeps the session for the grace period, not as a goodbye.
 	wsCloseReconnect = 4000
@@ -251,10 +295,14 @@ const (
 	RejectUpdateRequired
 	// RejectBanned reports a client the server refuses by identity.
 	RejectBanned
-	// RejectInvalidToken reports a credential Auth.VerifyHello or Auth.Verify refused.
+	// RejectInvalidToken reports a credential Auth.VerifyHello, Auth.Verify or Auth.Identify refused.
 	RejectInvalidToken
 	// RejectHandshakeVersion reports a client speaking another handshake version; the client should update.
 	RejectHandshakeVersion
+	// RejectAlreadySignedIn reports an account that already has a live session under Auth.DuplicateLogin == RejectNew.
+	RejectAlreadySignedIn
+
+	maxRejectCode = RejectAlreadySignedIn
 )
 
 // String returns the code's name.
@@ -272,6 +320,8 @@ func (c RejectCode) String() string {
 		return "invalid token"
 	case RejectHandshakeVersion:
 		return "handshake version"
+	case RejectAlreadySignedIn:
+		return "already signed in"
 	case RejectUnspecified:
 		return "unspecified"
 	default:
@@ -438,7 +488,7 @@ func decodeServerHandshake(b []byte) (welcome, error) {
 				return w, ErrInvalidPacket
 			}
 			n := int(binary.BigEndian.Uint16(b[23:25]))
-			if n > hsMaxReason || hsRejectHeader+n != len(b) || b[18] > byte(RejectHandshakeVersion) {
+			if n > hsMaxReason || hsRejectHeader+n != len(b) || b[18] > byte(maxRejectCode) {
 				return w, ErrInvalidPacket
 			}
 			return w, &RejectError{
@@ -518,8 +568,9 @@ func decodeResumeToken(s string) (resumeState, error) {
 // session is the server's record of one authenticated peer, connected or inside its grace period.
 type session struct {
 	id        PeerID
-	pending   bool // reserved while Verify runs
+	pending   bool // reserved while Verify/Identify runs
 	connected bool
+	account   string // set when Auth.Identify bound the session to a non-empty account
 	secret    [hsSecretSize]byte
 	droppedAt time.Time
 	lastSeen  time.Time
@@ -530,19 +581,27 @@ type session struct {
 	link any
 }
 
-// sessionTable assigns IDs and tracks sessions for one server transport. Its methods expect the transport's mutex to be held, except that Verify runs between reserve and commit without it.
+// sessionTable assigns IDs and tracks sessions for one server transport. Its methods expect the transport's mutex to be held, except that Verify/Identify runs between reserve and commit without it.
 type sessionTable struct {
-	auth     Auth
-	serverID PeerID
-	next     PeerID
-	idle     time.Duration // UDP only; zero disables idle drops
-	maxPeers int
-	sessions map[PeerID]*session
-	events   fifo[PeerEvent]
+	auth      Auth
+	serverID  PeerID
+	next      PeerID
+	idle      time.Duration // UDP only; zero disables idle drops
+	maxPeers  int
+	sessions  map[PeerID]*session
+	byAccount map[string]*session // non-empty account -> live or grace-period session (never pending)
+	events    fifo[PeerEvent]
 }
 
 func newSessionTable(auth Auth, serverID PeerID, udp bool) *sessionTable {
-	t := &sessionTable{auth: auth, serverID: serverID, next: serverID + 1, maxPeers: auth.MaxPeers, sessions: make(map[PeerID]*session)}
+	t := &sessionTable{
+		auth:      auth,
+		serverID:  serverID,
+		next:      serverID + 1,
+		maxPeers:  auth.MaxPeers,
+		sessions:  make(map[PeerID]*session),
+		byAccount: make(map[string]*session),
+	}
 	if t.maxPeers <= 0 {
 		t.maxPeers = defaultMaxPeers
 	}
@@ -578,7 +637,7 @@ func (t *sessionTable) resume(h hello, now time.Time) *session {
 		return nil
 	}
 	if !s.connected {
-		t.events.push(PeerEvent{Kind: PeerResumed, Peer: s.id})
+		t.events.push(PeerEvent{Kind: PeerResumed, Peer: s.id, Account: s.account})
 	}
 	s.connected = true
 	s.droppedAt = time.Time{}
@@ -601,15 +660,34 @@ func (t *sessionTable) reserve() (PeerID, bool) {
 	return id, true
 }
 
-// commit turns a reserved ID into a connected session.
-func (t *sessionTable) commit(id PeerID, now time.Time) *session {
+// commit turns a reserved ID into a connected session bound to account (empty for anonymous).
+// When account already has a session (connected or inside its grace period):
+//   - Under RejectNew, commit releases id and returns ok == false while leaving the existing session intact.
+//   - Under ReplaceOld, commit ends the existing session with PeerLeft{Reason: "replaced"} before pushing PeerJoined for id, and returns the ended session and its pre-leave link (nil if it was inside its grace period) so the transport can kick it outside the lock.
+func (t *sessionTable) commit(id PeerID, account string, now time.Time) (sess *session, replaced *session, replacedLink any, ok bool) {
+	t.expire(now)
+	if account != "" {
+		if old := t.byAccount[account]; old != nil {
+			if t.auth.DuplicateLogin == RejectNew {
+				t.release(id)
+				return nil, nil, nil, false
+			}
+			replaced = old
+			replacedLink = old.link
+			t.leaveReason(old, reasonReplaced)
+		}
+	}
 	s := t.sessions[id]
 	s.pending = false
 	s.connected = true
+	s.account = account
 	s.lastSeen = now
 	s.rotate()
-	t.events.push(PeerEvent{Kind: PeerJoined, Peer: id})
-	return s
+	if account != "" {
+		t.byAccount[account] = s
+	}
+	t.events.push(PeerEvent{Kind: PeerJoined, Peer: id, Account: account})
+	return s, replaced, replacedLink, true
 }
 
 // release frees a reserved ID whose Verify failed.
@@ -631,7 +709,7 @@ func (t *sessionTable) drop(s *session, at time.Time) {
 		return
 	}
 	s.droppedAt = at
-	t.events.push(PeerEvent{Kind: PeerDropped, Peer: s.id})
+	t.events.push(PeerEvent{Kind: PeerDropped, Peer: s.id, Account: s.account})
 }
 
 // graceFor returns how long s keeps its session after a drop: Auth.GracePeriod, or the longer period ExtendGrace granted it.
@@ -668,9 +746,33 @@ func (t *sessionTable) leaveReason(s *session, reason string) {
 		return
 	}
 	delete(t.sessions, s.id)
+	if s.account != "" && t.byAccount[s.account] == s {
+		delete(t.byAccount, s.account)
+	}
 	s.connected = false
 	s.link = nil
-	t.events.push(PeerEvent{Kind: PeerLeft, Peer: s.id, Reason: reason})
+	t.events.push(PeerEvent{Kind: PeerLeft, Peer: s.id, Account: s.account, Reason: reason})
+}
+
+// accountOf reports the non-empty account bound to peer's live or grace-period session.
+func (t *sessionTable) accountOf(peer PeerID) (string, bool) {
+	s := t.sessions[peer]
+	if s == nil || s.pending || s.account == "" {
+		return "", false
+	}
+	return s.account, true
+}
+
+// peerByAccount reports the PeerID of account's live or grace-period session.
+func (t *sessionTable) peerByAccount(account string) (PeerID, bool) {
+	if account == "" {
+		return 0, false
+	}
+	s := t.byAccount[account]
+	if s == nil {
+		return 0, false
+	}
+	return s.id, true
 }
 
 // expire drops UDP sessions that went silent and removes dropped sessions whose grace period has passed, in ID order so events are deterministic.
@@ -728,30 +830,31 @@ func (t *sessionTable) welcomeFor(s *session, nonce [hsNonceSize]byte, resumed b
 	return welcome{nonce: nonce, peer: s.id, server: t.serverID, resumed: resumed, secret: s.secret}
 }
 
-// verify runs the build gate, then Auth.VerifyHello or Auth.Verify, and reports the code and reason a rejection carries.
-func (t *sessionTable) verify(id PeerID, h hello) (RejectCode, string, time.Duration, bool) {
+// verify runs the build gate, then Auth.Identify, Auth.VerifyHello or Auth.Verify, and reports the account (when Identify bound one) or the code and reason a rejection carries.
+func (t *sessionTable) verify(id PeerID, h hello) (account string, code RejectCode, reason string, retryAfter time.Duration, ok bool) {
 	if min := strings.TrimSpace(t.auth.MinClientVersion); min != "" {
 		if minV, ok := parseClientVersion(min); !ok {
 			// A server misconfiguration should not lock every client out; the gate stays off.
 		} else if got, ok := parseClientVersion(h.clientVersion); !ok || lessVersion(got, minV) {
-			return RejectUpdateRequired, reasonUpdateRequired + ": server needs client " + min, 0, false
+			return "", RejectUpdateRequired, reasonUpdateRequired + ": server needs client " + min, 0, false
 		}
 	}
 	var err error
 	switch {
+	case t.auth.Identify != nil:
+		account, err = t.auth.Identify(id, h.token)
 	case t.auth.VerifyHello != nil:
 		err = t.auth.VerifyHello(Hello{Peer: id, Token: h.token, ClientVersion: h.clientVersion})
 	case t.auth.Verify != nil:
 		err = t.auth.Verify(id, h.token)
 	default:
-		return RejectUnspecified, "", 0, true
+		return "", RejectUnspecified, "", 0, true
 	}
 	if err == nil {
-		return RejectUnspecified, "", 0, true
+		return account, RejectUnspecified, "", 0, true
 	}
-	code := RejectInvalidToken
-	reason := err.Error()
-	var retryAfter time.Duration
+	code = RejectInvalidToken
+	reason = err.Error()
 	var rejected *RejectError
 	if errors.As(err, &rejected) {
 		code = rejected.Code
@@ -761,7 +864,7 @@ func (t *sessionTable) verify(id PeerID, h hello) (RejectCode, string, time.Dura
 	if reason == "" {
 		reason = code.String()
 	}
-	return code, truncateReason(reason, hsMaxReason), retryAfter, false
+	return "", code, truncateReason(reason, hsMaxReason), retryAfter, false
 }
 
 // parseClientVersion reads a dotted numeric build version such as "1.4.0" into up to three numbers.

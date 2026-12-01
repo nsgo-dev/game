@@ -558,7 +558,7 @@ func acceptUDPServerHandshakeV2(init *noiseNKInitiator, nonce [hsNonceSize]byte,
 	case hsReject:
 		clear(c2s[:])
 		clear(s2c[:])
-		if len(plain) < udpRejectBodyHeader || plain[1] > byte(RejectHandshakeVersion) {
+		if len(plain) < udpRejectBodyHeader || plain[1] > byte(maxRejectCode) {
 			return w, c2sKey, s2cKey, ErrInvalidPacket
 		}
 		n := int(binary.BigEndian.Uint16(plain[6:8]))
