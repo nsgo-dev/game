@@ -1891,10 +1891,19 @@ rows:
     damage: 12
     cooldown: 400ms
     tags: [melee]
+    craft: {tier: 1, kind: smithing}
+    bonuses:
+      - {stat: crit, value: 5}
+      - {stat: parry, value: 2}
+    stats: {attack: 12, speed: 3}
   - id: bow
     damage: 8
     cooldown: 1s
     tags: [ranged, two-handed]
+    craft: {tier: 2, kind: fletching}
+    bonuses:
+      - {stat: range, value: 15}
+    stats: {attack: 8, range: 15}
 ```
 
 <!-- format: stats -->

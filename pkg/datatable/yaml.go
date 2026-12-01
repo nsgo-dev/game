@@ -2,12 +2,14 @@ package datatable
 
 import (
 	"bytes"
+	"cmp"
 	"errors"
 	"fmt"
 	"io"
 	"math"
 	"os"
 	"reflect"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -41,8 +43,16 @@ func yamlTableError(filename string, n *yaml.Node, fix, format string, args ...a
 	return e
 }
 
-// buildYAMLPlan is buildStructPlan for the YAML paths, which also refuse a row type in which two fields share a column name, since only the first of them could be saved or loaded.
+// buildYAMLPlan is buildStructPlan for the YAML paths, which also refuse a row type (or any nested struct reachable from it) in which two fields share a column name, since only the first of them could be saved or loaded, and refuse a primary key (,key) inside a nested struct.
 func buildYAMLPlan(t reflect.Type) (*structPlan, error) {
+	return buildYAMLPlanVisited(t, make(map[reflect.Type]bool), false)
+}
+
+func buildNestedYAMLPlan(t reflect.Type) (*structPlan, error) {
+	return buildYAMLPlanVisited(t, make(map[reflect.Type]bool), true)
+}
+
+func buildYAMLPlanVisited(t reflect.Type, seen map[reflect.Type]bool, nested bool) (*structPlan, error) {
 	plan, err := buildStructPlan(t)
 	if err != nil {
 		return nil, err
@@ -50,12 +60,44 @@ func buildYAMLPlan(t reflect.Type) (*structPlan, error) {
 	if plan.shadowed != "" {
 		return nil, fmt.Errorf("datatable: %v has more than one field for column %q; give each field its own table tag or tag one of them \"-\"", t, plan.shadowed)
 	}
+	if nested && plan.key != nil {
+		return nil, fmt.Errorf("datatable: nested struct %v cannot declare a primary key (,key) on field %q", t, plan.key.name)
+	}
+	seen[t] = true
+	for _, fb := range plan.fields {
+		if err := validateNestedStructPlans(fb.typ, seen); err != nil {
+			return nil, err
+		}
+	}
 	return plan, nil
+}
+
+func validateNestedStructPlans(t reflect.Type, seen map[reflect.Type]bool) error {
+	for t != nil {
+		if t == exprPtrType || t == exprType || implementsTextUnmarshaler(t) || implementsTextMarshaler(t) {
+			return nil
+		}
+		switch t.Kind() {
+		case reflect.Pointer, reflect.Slice:
+			t = t.Elem()
+		case reflect.Map:
+			t = t.Elem()
+		case reflect.Struct:
+			if seen[t] {
+				return nil
+			}
+			_, err := buildYAMLPlanVisited(t, seen, true)
+			return err
+		default:
+			return nil
+		}
+	}
+	return nil
 }
 
 // LoadYAML parses a versioned YAML data table into []T. Its errors about the document are *loaderr.Error values that name filename, the line and a fix; one about a cell wraps the *CellError.
 //
-// The document is a mapping with two keys: version, which must equal FormatVersion, and rows, a list of mappings whose keys name fields of T by their table tag, json tag or Go field name (matched exactly first, then case-insensitively). A missing or empty rows key is an empty table. Any other top-level key, a missing or unsupported version, a row key that names no field (ErrUnknownField), a field set twice in one row (ErrDuplicateField), and any `schema` struct tag constraint violation (ErrConstraint) are refused, as are a merge key (<<), a second YAML document in the same file, and a row type in which two fields share a column name; errors inside a row are a *CellError naming the 1-based row and the field. Fields whose type implements encoding.TextUnmarshaler decode through UnmarshalText.
+// The document is a mapping with two keys: version, which must equal FormatVersion, and rows, a list of mappings whose keys name fields of T by their table tag, json tag or Go field name (matched exactly first, then case-insensitively). A missing or empty rows key is an empty table. Struct fields (named or inline) decode from nested mappings with the same tag, unknown-field, duplicate-field, and `schema` constraint rules; maps take string or encoding.TextUnmarshaler keys and refuse duplicate keys; slices of structs or maps decode from YAML sequences. Any other top-level key, a missing or unsupported version, a key that names no field (ErrUnknownField), a field or map key set twice (ErrDuplicateField), and any `schema` struct tag constraint violation (ErrConstraint) are refused, as are a merge key (<<), a second YAML document in the same file, and a struct type in which two fields share a column name; errors inside a row are a *CellError naming the 1-based row and the field or nested path (such as rewards[1].count). Fields whose type implements encoding.TextUnmarshaler decode through UnmarshalText.
 func LoadYAML[T any](filename string, data []byte) ([]T, error) {
 	var zero T
 	plan, err := buildYAMLPlan(reflect.TypeOf(zero))
@@ -203,6 +245,29 @@ func LoadYAML[T any](filename string, data []byte) ([]T, error) {
 			}
 			fv := rv.FieldByIndex(fb.index)
 			if err := assignFromYAMLNode(fv, vNode, 0, fb.exprVars); err != nil {
+				var cpe *cellPathError
+				if errors.As(err, &cpe) {
+					fullField := joinCellPath(fieldName, cpe.path)
+					line, col := cpe.line, cpe.col
+					if line == 0 {
+						line, col = cellYAMLPos(kNode, vNode, cpe.err)
+					}
+					val := cpe.value
+					if val == "" && cpe.err != nil && !errors.Is(cpe.err, ErrConstraint) {
+						val = formatYAMLNode(vNode)
+					}
+					fix := cpe.fix
+					if fix == "" {
+						fix = fixCell(fb.typ)
+					}
+					return nil, (&CellError{
+						File:  filename,
+						Row:   rowNum,
+						Field: fullField,
+						Value: val,
+						Err:   cpe.err,
+					}).located(line, col, joinCellPath(loaderr.Path(yamlRowsKey, i), fullField), fix)
+				}
 				line, col := cellYAMLPos(kNode, vNode, err)
 				return nil, (&CellError{
 					File:  filename,
@@ -252,7 +317,7 @@ func LoadYAML[T any](filename string, data []byte) ([]T, error) {
 
 // MarshalYAML encodes rows as a versioned YAML data table that LoadYAML reads back.
 //
-// The output is deterministic: version first, then rows, each row writing every field of T in struct declaration order under its table tag, json tag or Go field name, with two-space indentation. Lists are written inline ([a, b]), a nil pointer as null, a time.Duration as its String form (such as 1.5s), and a value implementing encoding.TextMarshaler through MarshalText. A nil list and an empty list are both written as [], which loads back as an empty list. Non-finite floats, field types LoadYAML cannot read (maps, structs without TextMarshaler, interfaces) and a row type in which two fields share a column name are an error.
+// The output is deterministic: version first, then rows, each row writing every field of T in struct declaration order under its table tag, json tag or Go field name, with two-space indentation. Flat scalar lists are written inline ([a, b]), lists of structs, maps or nested lists are written in block style, structs and maps (with string or encoding.TextMarshaler keys sorted) are written inline when they fit on one line and in block style otherwise, a nil pointer as null, a time.Duration as its String form (such as 1.5s), and a value implementing encoding.TextMarshaler through MarshalText. A nil or empty list is written as [], and a nil or empty map as {}, which load back as empty. Non-finite floats, unsupported field types (interfaces, channels, functions, maps with non-text keys) and a struct type in which two fields share a column name are an error.
 func MarshalYAML[T any](rows []T) ([]byte, error) {
 	return MarshalYAMLSide(rows, Both)
 }
@@ -293,6 +358,15 @@ func MarshalYAMLSide[T any](rows []T, side Side) ([]byte, error) {
 		for _, fb := range fields {
 			vNode, err := yamlNodeFromValue(rv.FieldByIndex(fb.index), 0)
 			if err != nil {
+				var cpe *cellPathError
+				if errors.As(err, &cpe) {
+					return nil, &CellError{
+						Row:   i + 1,
+						Field: joinCellPath(fb.name, cpe.path),
+						Value: cpe.value,
+						Err:   cpe.err,
+					}
+				}
 				return nil, &CellError{
 					Row:   i + 1,
 					Field: fb.name,
@@ -373,6 +447,92 @@ func cellYAMLPos(kNode, vNode *yaml.Node, err error) (line, col int) {
 	return line, col
 }
 
+const maxInlineYAMLWidth = 60
+
+func applyMappingStyle(m *yaml.Node, depth int) {
+	if len(m.Content) == 0 {
+		m.Style = yaml.FlowStyle
+		return
+	}
+	if canInlineMapping(m, depth) {
+		m.Style = yaml.FlowStyle
+	}
+}
+
+func canInlineMapping(m *yaml.Node, depth int) bool {
+	if depth > 2 || len(m.Content) == 0 {
+		return false
+	}
+	for i := 0; i+1 < len(m.Content); i += 2 {
+		k, v := m.Content[i], m.Content[i+1]
+		if k.Kind != yaml.ScalarNode || v.Kind != yaml.ScalarNode {
+			return false
+		}
+		if strings.ContainsAny(k.Value, "\r\n") || strings.ContainsAny(v.Value, "\r\n") {
+			return false
+		}
+	}
+	probe := *m
+	probe.Style = yaml.FlowStyle
+	s, ok := formatInlineYAMLNode(&probe)
+	return ok && len(s) <= maxInlineYAMLWidth
+}
+
+func validateEncodeType(t reflect.Type, seen map[reflect.Type]bool) error {
+	for t != nil {
+		if t == exprPtrType {
+			return nil
+		}
+		if t.Kind() == reflect.Pointer {
+			t = t.Elem()
+			continue
+		}
+		if implementsTextMarshaler(t) {
+			return nil
+		}
+		switch t.Kind() {
+		case reflect.String, reflect.Bool,
+			reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64,
+			reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64,
+			reflect.Float32, reflect.Float64:
+			return nil
+		case reflect.Slice:
+			t = t.Elem()
+			continue
+		case reflect.Map:
+			if !isMapKeyEncodeType(t.Key()) {
+				return fmt.Errorf("unsupported map key type %s", t.Key())
+			}
+			t = t.Elem()
+			continue
+		case reflect.Struct:
+			if t == exprType {
+				return fmt.Errorf("unsupported field type %s (use *expr.Expr)", t)
+			}
+			if implementsTextUnmarshaler(t) {
+				return fmt.Errorf("unsupported field type %s: implements encoding.TextUnmarshaler without encoding.TextMarshaler", t)
+			}
+			if seen[t] {
+				return nil
+			}
+			seen[t] = true
+			plan, err := buildNestedYAMLPlan(t)
+			if err != nil {
+				return err
+			}
+			for _, fb := range plan.fields {
+				if err := validateEncodeType(fb.typ, seen); err != nil {
+					return err
+				}
+			}
+			return nil
+		default:
+			return fmt.Errorf("unsupported field type %s", t)
+		}
+	}
+	return nil
+}
+
 func yamlNodeFromValue(fv reflect.Value, depth int) (*yaml.Node, error) {
 	if depth > maxYAMLDepth {
 		return nil, errors.New("YAML nesting limit exceeded")
@@ -402,15 +562,99 @@ func yamlNodeFromValue(fv reflect.Value, depth int) (*yaml.Node, error) {
 	}
 	switch fv.Kind() {
 	case reflect.Slice:
-		seq := &yaml.Node{Kind: yaml.SequenceNode, Tag: "!!seq", Style: yaml.FlowStyle}
+		if err := validateEncodeType(fv.Type().Elem(), make(map[reflect.Type]bool)); err != nil {
+			return nil, err
+		}
+		seq := &yaml.Node{Kind: yaml.SequenceNode, Tag: "!!seq"}
+		structured := isStructuredElement(fv.Type().Elem())
+		hasCompound := false
 		for i := range fv.Len() {
 			child, err := yamlNodeFromValue(fv.Index(i), depth+1)
 			if err != nil {
+				if structured {
+					return nil, wrapCellPathError(loaderr.Path(i), fmt.Sprint(fv.Index(i).Interface()), 0, 0, "", err)
+				}
 				return nil, fmt.Errorf("element %d: %w", i, err)
+			}
+			if child.Kind == yaml.MappingNode || child.Kind == yaml.SequenceNode {
+				hasCompound = true
 			}
 			seq.Content = append(seq.Content, child)
 		}
+		if len(seq.Content) == 0 || !hasCompound {
+			seq.Style = yaml.FlowStyle
+		}
 		return seq, nil
+	case reflect.Struct:
+		if fv.Type() == exprType {
+			return nil, fmt.Errorf("unsupported field type %s (use *expr.Expr)", fv.Type())
+		}
+		if implementsTextUnmarshaler(fv.Type()) {
+			return nil, fmt.Errorf("unsupported field type %s: implements encoding.TextUnmarshaler without encoding.TextMarshaler", fv.Type())
+		}
+		plan, err := buildNestedYAMLPlan(fv.Type())
+		if err != nil {
+			return nil, err
+		}
+		m := &yaml.Node{Kind: yaml.MappingNode, Tag: "!!map"}
+		for _, fb := range plan.fields {
+			subFV := fv.FieldByIndex(fb.index)
+			child, err := yamlNodeFromValue(subFV, depth+1)
+			if err != nil {
+				return nil, wrapCellPathError(loaderr.Path(fb.name), fmt.Sprint(subFV.Interface()), 0, 0, "", err)
+			}
+			m.Content = append(m.Content, yamlString(fb.name), child)
+		}
+		applyMappingStyle(m, depth)
+		return m, nil
+	case reflect.Map:
+		kt := fv.Type().Key()
+		if !isMapKeyEncodeType(kt) {
+			return nil, fmt.Errorf("unsupported map key type %s", kt)
+		}
+		if err := validateEncodeType(fv.Type().Elem(), make(map[reflect.Type]bool)); err != nil {
+			return nil, err
+		}
+		m := &yaml.Node{Kind: yaml.MappingNode, Tag: "!!map"}
+		if fv.Len() == 0 {
+			m.Style = yaml.FlowStyle
+			return m, nil
+		}
+		type mapEntry struct {
+			key string
+			val reflect.Value
+		}
+		entries := make([]mapEntry, 0, fv.Len())
+		iter := fv.MapRange()
+		for iter.Next() {
+			k := iter.Key()
+			var keyStr string
+			if tm, ok := asTextMarshaler(k); ok {
+				b, err := tm.MarshalText()
+				if err != nil {
+					return nil, err
+				}
+				keyStr = string(b)
+			} else {
+				keyStr = k.String()
+			}
+			entries = append(entries, mapEntry{key: keyStr, val: iter.Value()})
+		}
+		slices.SortFunc(entries, func(a, b mapEntry) int {
+			return cmp.Compare(a.key, b.key)
+		})
+		for i, entry := range entries {
+			if i > 0 && entries[i-1].key == entry.key {
+				return nil, wrapCellPathError(loaderr.Path(entry.key), entry.key, 0, 0, "", fmt.Errorf("%w: duplicate marshaled map key %q", ErrDuplicateField, entry.key))
+			}
+			child, err := yamlNodeFromValue(entry.val, depth+1)
+			if err != nil {
+				return nil, wrapCellPathError(loaderr.Path(entry.key), fmt.Sprint(entry.val.Interface()), 0, 0, "", err)
+			}
+			m.Content = append(m.Content, yamlString(entry.key), child)
+		}
+		applyMappingStyle(m, depth)
+		return m, nil
 	case reflect.String:
 		return yamlString(fv.String()), nil
 	case reflect.Bool:

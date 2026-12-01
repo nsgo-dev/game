@@ -124,14 +124,23 @@ func TestMarshalYAMLEmptyTable(t *testing.T) {
 }
 
 func TestMarshalYAMLRefusesUnsavableValues(t *testing.T) {
-	type bad struct {
-		Name  string         `table:"name"`
-		Extra map[string]int `table:"extra"`
+	type badInterface struct {
+		Name  string `table:"name"`
+		Extra any    `table:"extra"`
 	}
-	_, err := datatable.MarshalYAML([]bad{{Name: "a"}})
+	_, err := datatable.MarshalYAML([]badInterface{{Name: "a", Extra: 1}})
 	var ce *datatable.CellError
 	if !errors.As(err, &ce) || ce.Row != 1 || ce.Field != "extra" {
-		t.Fatalf("MarshalYAML(map field) = %v, want CellError at row 1 field extra", err)
+		t.Fatalf("MarshalYAML(interface field) = %v, want CellError at row 1 field extra", err)
+	}
+
+	type badMapKey struct {
+		Name  string         `table:"name"`
+		Extra map[int]string `table:"extra"`
+	}
+	_, err = datatable.MarshalYAML([]badMapKey{{Name: "a"}})
+	if !errors.As(err, &ce) || ce.Row != 1 || ce.Field != "extra" {
+		t.Fatalf("MarshalYAML(int-key map field) = %v, want CellError at row 1 field extra", err)
 	}
 
 	type num struct {

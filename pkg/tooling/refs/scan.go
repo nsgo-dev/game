@@ -9,6 +9,7 @@ import (
 	"io/fs"
 	"net/url"
 	"path"
+	"reflect"
 	"regexp"
 	"slices"
 	"strconv"
@@ -833,6 +834,7 @@ func (p *Project) readDataTableYAML(name string) bool {
 	}
 	doc := root.Content[0]
 	f := &File{Path: name, Kind: KindDataTable, data: data, starts: lineStarts(data), doc: doc, Root: p.Root(name)}
+	nested := isCanonicalDataTableDoc(doc)
 	var found []Ref
 	for _, kv := range pairs(doc) {
 		seq := kv[1]
@@ -844,12 +846,12 @@ func (p *Project) readDataTableYAML(name string) bool {
 				continue
 			}
 			for _, cell := range pairs(row) {
-				p.collectDataTableCellRefs(f, cell[1], &found)
+				p.collectDataTableCellRefs(f, cell[1], nested, 0, &found)
 			}
 		}
 	}
 	var foundTextKeys []TextKeyRef
-	if rt := p.matchDataTableRowType(f); rt != nil && len(rt.TextKeyColumns()) > 0 {
+	if rt := p.matchDataTableRowType(f); rt != nil {
 		p.collectDataTableTextKeys(f, doc, rt, &foundTextKeys)
 	}
 	if len(found) == 0 && len(foundTextKeys) == 0 {
@@ -877,6 +879,8 @@ func (p *Project) matchDataTableRowType(f *File) *datatable.RowType {
 	return nil
 }
 
+const maxDataTableRefDepth = 32
+
 func (p *Project) collectDataTableTextKeys(f *File, doc *yaml.Node, rt *datatable.RowType, out *[]TextKeyRef) {
 	ver := field(doc, "version")
 	if ver == nil || ver.Kind != yaml.ScalarNode || ver.Value != strconv.Itoa(datatable.FormatVersion) {
@@ -887,18 +891,28 @@ func (p *Project) collectDataTableTextKeys(f *File, doc *yaml.Node, rt *datatabl
 		return
 	}
 	for _, row := range items(rows) {
-		if row == nil || row.Kind != yaml.MappingNode {
+		p.collectDataTableStructTextKeys(f, row, rt, 0, out)
+	}
+}
+
+func (p *Project) collectDataTableStructTextKeys(f *File, node *yaml.Node, rt *datatable.RowType, depth int, out *[]TextKeyRef) {
+	if depth > maxDataTableRefDepth || rt == nil {
+		return
+	}
+	node = deref(node)
+	if node == nil || node.Kind != yaml.MappingNode {
+		return
+	}
+	for _, cell := range pairs(node) {
+		spec, ok := rt.Column(cell[0].Value)
+		if !ok {
 			continue
 		}
-		for _, cell := range pairs(row) {
-			spec, ok := rt.Column(cell[0].Value)
-			if !ok || !spec.TextKey {
-				continue
-			}
-			val := cell[1]
-			if val == nil {
-				continue
-			}
+		val := deref(cell[1])
+		if val == nil || val.Tag == "!!null" {
+			continue
+		}
+		if spec.TextKey {
 			if spec.Kind == datatable.KindList {
 				if val.Kind != yaml.SequenceNode {
 					continue
@@ -913,7 +927,49 @@ func (p *Project) collectDataTableTextKeys(f *File, doc *yaml.Node, rt *datatabl
 			if r, ok := buildTextKeyRef(f, val, FieldDataTableTextKey, ""); ok {
 				*out = append(*out, r)
 			}
+			continue
 		}
+		if spec.Kind == datatable.KindMap || spec.Kind == datatable.KindList {
+			p.collectDataTableNestedTextKeys(f, val, spec.Type, depth+1, out)
+		}
+	}
+}
+
+func (p *Project) collectDataTableNestedTextKeys(f *File, n *yaml.Node, t reflect.Type, depth int, out *[]TextKeyRef) {
+	if depth > maxDataTableRefDepth || t == nil {
+		return
+	}
+	n = deref(n)
+	if n == nil || n.Tag == "!!null" {
+		return
+	}
+	for t.Kind() == reflect.Pointer {
+		t = t.Elem()
+	}
+	switch t.Kind() {
+	case reflect.Slice:
+		if n.Kind != yaml.SequenceNode {
+			return
+		}
+		for _, elem := range items(n) {
+			p.collectDataTableNestedTextKeys(f, elem, t.Elem(), depth+1, out)
+		}
+	case reflect.Map:
+		if n.Kind != yaml.MappingNode {
+			return
+		}
+		for _, kv := range pairs(n) {
+			p.collectDataTableNestedTextKeys(f, kv[1], t.Elem(), depth+1, out)
+		}
+	case reflect.Struct:
+		if n.Kind != yaml.MappingNode {
+			return
+		}
+		subRT, err := datatable.RowTypeOf(t)
+		if err != nil {
+			return
+		}
+		p.collectDataTableStructTextKeys(f, n, subRT, depth+1, out)
 	}
 }
 
@@ -947,7 +1003,39 @@ func (p *Project) readTMXTilesets(name string) {
 	}
 }
 
-func (p *Project) collectDataTableCellRefs(f *File, n *yaml.Node, out *[]Ref) {
+// isCanonicalDataTableDoc reports whether doc has the canonical versioned datatable
+// envelope (only version: 1 and rows). Only canonical data tables recurse into nested
+// mappings and sequences, so other pending YAML formats (such as unextended scene files
+// awaiting UID matching) are never misclassified as data tables.
+func isCanonicalDataTableDoc(doc *yaml.Node) bool {
+	if doc == nil || doc.Kind != yaml.MappingNode {
+		return false
+	}
+	hasVersion := false
+	hasRows := false
+	for _, kv := range pairs(doc) {
+		switch kv[0].Value {
+		case "version":
+			if kv[1] == nil || kv[1].Kind != yaml.ScalarNode || kv[1].Value != strconv.Itoa(datatable.FormatVersion) {
+				return false
+			}
+			hasVersion = true
+		case "rows":
+			if kv[1] == nil || kv[1].Kind != yaml.SequenceNode {
+				return false
+			}
+			hasRows = true
+		default:
+			return false
+		}
+	}
+	return hasVersion && hasRows
+}
+
+func (p *Project) collectDataTableCellRefs(f *File, n *yaml.Node, nested bool, depth int, out *[]Ref) {
+	if depth > maxDataTableRefDepth {
+		return
+	}
 	n = deref(n)
 	if n == nil {
 		return
@@ -971,9 +1059,19 @@ func (p *Project) collectDataTableCellRefs(f *File, n *yaml.Node, out *[]Ref) {
 		*out = append(*out, r)
 	case yaml.SequenceNode:
 		for _, elem := range items(n) {
-			if elem != nil && elem.Kind == yaml.ScalarNode {
-				p.collectDataTableCellRefs(f, elem, out)
+			if elem == nil {
+				continue
 			}
+			if nested || elem.Kind == yaml.ScalarNode {
+				p.collectDataTableCellRefs(f, elem, nested, depth+1, out)
+			}
+		}
+	case yaml.MappingNode:
+		if !nested {
+			return
+		}
+		for _, kv := range pairs(n) {
+			p.collectDataTableCellRefs(f, kv[1], nested, depth+1, out)
 		}
 	}
 }

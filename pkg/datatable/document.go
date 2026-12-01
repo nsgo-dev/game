@@ -31,6 +31,7 @@ const (
 	KindList
 	KindNull
 	KindExpr
+	KindMap
 )
 
 // String returns the human-readable name of k.
@@ -50,6 +51,8 @@ func (k ValueKind) String() string {
 		return "null"
 	case KindExpr:
 		return "expr"
+	case KindMap:
+		return "map"
 	default:
 		return fmt.Sprintf("ValueKind(%d)", int(k))
 	}
@@ -59,11 +62,13 @@ func (k ValueKind) String() string {
 //
 // Scalar values keep their exact text representation in Text (so large int64/uint64 values
 // and integer-vs-float distinctions survive round-trips without float64 precision loss);
-// KindList values store their elements in List.
+// KindList values store their elements in List; KindMap values store their ordered key-value
+// entries in Map.
 type Value struct {
 	Kind ValueKind
 	Text string
 	List []Value
+	Map  []Cell
 }
 
 // StringValue returns a KindString Value.
@@ -104,6 +109,15 @@ func NullValue() Value { return Value{Kind: KindNull} }
 // ExprValue returns a KindExpr Value holding raw expression source text.
 func ExprValue(s string) Value { return Value{Kind: KindExpr, Text: s} }
 
+// MapValue returns a KindMap Value containing a deep copy of entries in order.
+func MapValue(entries ...Cell) Value {
+	m := make([]Cell, len(entries))
+	for i, e := range entries {
+		m[i] = Cell{Key: e.Key, Value: e.Value.Clone()}
+	}
+	return Value{Kind: KindMap, Map: m}
+}
+
 // ZeroValue returns the deterministic zero value for kind.
 func ZeroValue(kind ValueKind) Value {
 	switch kind {
@@ -115,6 +129,8 @@ func ZeroValue(kind ValueKind) Value {
 		return DurationValue(0)
 	case KindList:
 		return ListValue()
+	case KindMap:
+		return MapValue()
 	case KindNull:
 		return NullValue()
 	case KindExpr:
@@ -126,10 +142,14 @@ func ZeroValue(kind ValueKind) Value {
 
 // Clone returns a deep copy of v.
 func (v Value) Clone() Value {
-	if v.Kind != KindList {
+	switch v.Kind {
+	case KindList:
+		return ListValue(v.List...)
+	case KindMap:
+		return MapValue(v.Map...)
+	default:
 		return Value{Kind: v.Kind, Text: v.Text}
 	}
-	return ListValue(v.List...)
 }
 
 // Equal reports whether v and other have the same kind and content.
@@ -137,7 +157,8 @@ func (v Value) Equal(other Value) bool {
 	if v.Kind != other.Kind {
 		return false
 	}
-	if v.Kind == KindList {
+	switch v.Kind {
+	case KindList:
 		if len(v.List) != len(other.List) {
 			return false
 		}
@@ -147,8 +168,19 @@ func (v Value) Equal(other Value) bool {
 			}
 		}
 		return true
+	case KindMap:
+		if len(v.Map) != len(other.Map) {
+			return false
+		}
+		for i := range v.Map {
+			if v.Map[i].Key != other.Map[i].Key || !v.Map[i].Value.Equal(other.Map[i].Value) {
+				return false
+			}
+		}
+		return true
+	default:
+		return v.Text == other.Text
 	}
-	return v.Text == other.Text
 }
 
 // Int64 parses v as a signed 64-bit integer when v is KindNumber.
@@ -204,20 +236,34 @@ func (v Value) Display() string {
 	switch v.Kind {
 	case KindNull:
 		return ""
+	case KindMap:
+		if len(v.Map) == 0 {
+			return "{}"
+		}
+		if node, err := yamlNodeFromCellValueFlow(v, 0); err == nil {
+			if s, ok := formatInlineYAMLNode(node); ok {
+				return s
+			}
+		}
+		parts := make([]string, len(v.Map))
+		for i, e := range v.Map {
+			parts[i] = e.Key + ": " + e.Value.Display()
+		}
+		return "{" + strings.Join(parts, ", ") + "}"
 	case KindList:
 		if len(v.List) == 0 {
 			return ""
 		}
-		// If any element contains a comma, newline, brackets, or quotes, show YAML flow syntax so editing round-trips losslessly.
+		// If any element is structured or contains a comma, newline, brackets, or quotes, show YAML flow syntax so editing round-trips losslessly.
 		needsFlow := false
 		for _, item := range v.List {
-			if item.Kind == KindList || strings.ContainsAny(item.Text, ",[]\"\n\r") {
+			if item.Kind == KindList || item.Kind == KindMap || strings.ContainsAny(item.Text, ",[]\"\n\r") {
 				needsFlow = true
 				break
 			}
 		}
 		if needsFlow {
-			if node, err := yamlNodeFromCellValue(v); err == nil {
+			if node, err := yamlNodeFromCellValueFlow(v, 0); err == nil {
 				if s, ok := formatInlineYAMLNode(node); ok {
 					return s
 				}
@@ -253,6 +299,11 @@ func InferValue(raw string) Value {
 	}
 	if strings.HasPrefix(trimmed, "[") && strings.HasSuffix(trimmed, "]") {
 		if v, err := parseYAMLSequenceText(trimmed); err == nil {
+			return v
+		}
+	}
+	if strings.HasPrefix(trimmed, "{") && strings.HasSuffix(trimmed, "}") {
+		if v, err := parseYAMLMappingText(trimmed); err == nil {
 			return v
 		}
 	}
@@ -292,17 +343,23 @@ func parseValueWithElem(kind, elemKind ValueKind, raw string) (Value, error) {
 			return Value{}, fmt.Errorf("invalid duration: %w", err)
 		}
 		return Value{Kind: KindDuration, Text: s}, nil
+	case KindMap:
+		s := strings.TrimSpace(raw)
+		if s == "" || s == "{}" {
+			return MapValue(), nil
+		}
+		return parseYAMLMappingText(s)
 	case KindList:
 		s := strings.TrimSpace(raw)
 		if s == "" || s == "[]" {
 			return ListValue(), nil
 		}
-		if strings.HasPrefix(s, "[") && strings.HasSuffix(s, "]") {
+		if elemKind == KindMap || elemKind == KindList || (strings.HasPrefix(s, "[") && strings.HasSuffix(s, "]")) {
 			v, err := parseYAMLSequenceText(s)
 			if err != nil {
 				return Value{}, err
 			}
-			if elemKind != KindNull {
+			if elemKind != KindNull && elemKind != KindMap && elemKind != KindList {
 				coerced := make([]Value, len(v.List))
 				for i, item := range v.List {
 					if item.Kind == elemKind {
@@ -401,26 +458,60 @@ func isDurationString(s string) bool {
 	return err == nil
 }
 
-func parseYAMLSequenceText(s string) (Value, error) {
+func decodeSingleYAMLNode(s, kindLabel string) (*yaml.Node, error) {
+	dec := yaml.NewDecoder(strings.NewReader(s))
 	var doc yaml.Node
-	if err := yaml.Unmarshal([]byte(s), &doc); err != nil {
-		return Value{}, fmt.Errorf("invalid list: %w", err)
+	if err := dec.Decode(&doc); err != nil {
+		return nil, fmt.Errorf("invalid %s: %w", kindLabel, err)
+	}
+	var extra yaml.Node
+	if err := dec.Decode(&extra); !errors.Is(err, io.EOF) {
+		if err != nil {
+			return nil, fmt.Errorf("invalid %s: %w", kindLabel, err)
+		}
+		return nil, fmt.Errorf("invalid %s: unexpected second YAML document", kindLabel)
 	}
 	if doc.Kind != yaml.DocumentNode || len(doc.Content) == 0 {
-		return Value{}, errors.New("invalid list")
+		return nil, fmt.Errorf("invalid %s", kindLabel)
 	}
-	seq := doc.Content[0]
+	n := resolveYAMLAlias(doc.Content[0], 0)
+	if n == nil {
+		return nil, fmt.Errorf("invalid %s: YAML alias nesting limit exceeded", kindLabel)
+	}
+	return n, nil
+}
+
+func parseYAMLSequenceText(s string) (Value, error) {
+	seq, err := decodeSingleYAMLNode(s, "list")
+	if err != nil {
+		return Value{}, err
+	}
 	if seq.Kind != yaml.SequenceNode {
 		return Value{}, errors.New("expected YAML list")
 	}
 	return cellValueFromYAMLNode(seq, 0)
 }
 
+func parseYAMLMappingText(s string) (Value, error) {
+	m, err := decodeSingleYAMLNode(s, "mapping")
+	if err != nil {
+		return Value{}, err
+	}
+	if m.Kind != yaml.MappingNode {
+		return Value{}, errors.New("expected YAML mapping")
+	}
+	return cellValueFromYAMLNode(m, 0)
+}
+
 func cellValueFromYAMLNode(n *yaml.Node, depth int) (Value, error) {
 	if depth > maxYAMLDepth {
 		return Value{}, errors.New("YAML nesting limit exceeded")
 	}
+	orig := n
 	n = resolveYAMLAlias(n, depth)
+	if orig != nil && n == nil {
+		return Value{}, errors.New("YAML alias nesting limit exceeded")
+	}
 	if n == nil || n.Tag == "!!null" {
 		return NullValue(), nil
 	}
@@ -430,11 +521,78 @@ func cellValueFromYAMLNode(n *yaml.Node, depth int) (Value, error) {
 		for i, child := range n.Content {
 			v, err := cellValueFromYAMLNode(child, depth+1)
 			if err != nil {
-				return Value{}, fmt.Errorf("element %d: %w", i, err)
+				return Value{}, wrapCellPathError(loaderr.Path(i), formatYAMLNode(child), child.Line, child.Column, "write a valid YAML value in this list element", err)
 			}
 			items[i] = v
 		}
 		return Value{Kind: KindList, List: items}, nil
+	case yaml.MappingNode:
+		seen := make(map[string]struct{}, len(n.Content)/2)
+		entries := make([]Cell, 0, len(n.Content)/2)
+		for j := 0; j+1 < len(n.Content); j += 2 {
+			rawK := n.Content[j]
+			rawV := n.Content[j+1]
+			kNode := resolveYAMLAlias(rawK, depth+1)
+			vNode := resolveYAMLAlias(rawV, depth+1)
+			if rawK != nil && kNode == nil {
+				return Value{}, &cellPathError{
+					path:  "<key>",
+					value: formatYAMLNode(rawK),
+					line:  rawK.Line,
+					col:   rawK.Column,
+					fix:   "remove the cyclic YAML alias",
+					err:   errors.New("YAML alias nesting limit exceeded"),
+				}
+			}
+			if kNode == nil || kNode.Kind != yaml.ScalarNode {
+				return Value{}, &cellPathError{
+					path:  "<key>",
+					value: formatYAMLNode(kNode),
+					line:  rawK.Line,
+					col:   rawK.Column,
+					fix:   "name each mapping entry with a plain key",
+					err:   errors.New("mapping keys must be scalars"),
+				}
+			}
+			if kNode.Tag == yamlMergeTag {
+				return Value{}, &cellPathError{
+					path:  kNode.Value,
+					value: formatYAMLNode(vNode),
+					line:  kNode.Line,
+					col:   kNode.Column,
+					fix:   "write each mapping entry out in full",
+					err:   errYAMLMergeKey,
+				}
+			}
+			key := kNode.Value
+			if rawV != nil && vNode == nil {
+				return Value{}, &cellPathError{
+					path:  loaderr.Path(key),
+					value: formatYAMLNode(rawV),
+					line:  rawV.Line,
+					col:   rawV.Column,
+					fix:   "remove the cyclic YAML alias",
+					err:   errors.New("YAML alias nesting limit exceeded"),
+				}
+			}
+			if _, dup := seen[key]; dup {
+				return Value{}, &cellPathError{
+					path:  loaderr.Path(key),
+					value: formatYAMLNode(vNode),
+					line:  kNode.Line,
+					col:   kNode.Column,
+					fix:   "set each key once in the mapping",
+					err:   ErrDuplicateField,
+				}
+			}
+			seen[key] = struct{}{}
+			val, err := cellValueFromYAMLNode(vNode, depth+1)
+			if err != nil {
+				return Value{}, wrapCellPathError(loaderr.Path(key), formatYAMLNode(vNode), kNode.Line, kNode.Column, "write a valid YAML value in this mapping entry", err)
+			}
+			entries = append(entries, Cell{Key: key, Value: val})
+		}
+		return Value{Kind: KindMap, Map: entries}, nil
 	case yaml.ScalarNode:
 		switch n.Tag {
 		case "!!bool":
@@ -458,15 +616,19 @@ func cellValueFromYAMLNode(n *yaml.Node, depth int) (Value, error) {
 			return StringValue(n.Value), nil
 		}
 	default:
-		return Value{}, errors.New("cell value cannot be a YAML mapping")
+		return Value{}, fmt.Errorf("unsupported YAML node kind %v", n.Kind)
 	}
 }
 
 func yamlNodeFromCellValue(v Value) (*yaml.Node, error) {
-	return yamlNodeFromCellValueDepth(v, 0)
+	return yamlNodeFromCellValueDepth(v, 0, false)
 }
 
-func yamlNodeFromCellValueDepth(v Value, depth int) (*yaml.Node, error) {
+func yamlNodeFromCellValueFlow(v Value, depth int) (*yaml.Node, error) {
+	return yamlNodeFromCellValueDepth(v, depth, true)
+}
+
+func yamlNodeFromCellValueDepth(v Value, depth int, forceFlow bool) (*yaml.Node, error) {
 	if depth > maxYAMLDepth {
 		return nil, errors.New("YAML nesting limit exceeded")
 	}
@@ -504,15 +666,42 @@ func yamlNodeFromCellValueDepth(v Value, depth int) (*yaml.Node, error) {
 	case KindExpr:
 		return yamlString(v.Text), nil
 	case KindList:
-		seq := &yaml.Node{Kind: yaml.SequenceNode, Tag: "!!seq", Style: yaml.FlowStyle}
+		seq := &yaml.Node{Kind: yaml.SequenceNode, Tag: "!!seq"}
+		hasCompound := false
 		for i, item := range v.List {
-			child, err := yamlNodeFromCellValueDepth(item, depth+1)
+			child, err := yamlNodeFromCellValueDepth(item, depth+1, forceFlow)
 			if err != nil {
 				return nil, fmt.Errorf("element %d: %w", i, err)
 			}
+			if child.Kind == yaml.MappingNode || child.Kind == yaml.SequenceNode {
+				hasCompound = true
+			}
 			seq.Content = append(seq.Content, child)
 		}
+		if forceFlow || len(seq.Content) == 0 || !hasCompound {
+			seq.Style = yaml.FlowStyle
+		}
 		return seq, nil
+	case KindMap:
+		m := &yaml.Node{Kind: yaml.MappingNode, Tag: "!!map"}
+		seen := make(map[string]struct{}, len(v.Map))
+		for _, entry := range v.Map {
+			if _, dup := seen[entry.Key]; dup {
+				return nil, fmt.Errorf("%w: duplicate key %q", ErrDuplicateField, entry.Key)
+			}
+			seen[entry.Key] = struct{}{}
+			child, err := yamlNodeFromCellValueDepth(entry.Value, depth+1, forceFlow)
+			if err != nil {
+				return nil, fmt.Errorf("key %q: %w", entry.Key, err)
+			}
+			m.Content = append(m.Content, yamlString(entry.Key), child)
+		}
+		if forceFlow {
+			m.Style = yaml.FlowStyle
+		} else {
+			applyMappingStyle(m, depth)
+		}
+		return m, nil
 	default:
 		return nil, fmt.Errorf("unsupported value kind %v", v.Kind)
 	}
@@ -750,13 +939,36 @@ func ParseDocument(filename string, data []byte) (*Document, error) {
 			seen[key] = struct{}{}
 			val, err := cellValueFromYAMLNode(vNode, 0)
 			if err != nil {
+				var cpe *cellPathError
+				if errors.As(err, &cpe) {
+					fullField := joinCellPath(key, cpe.path)
+					line, col := cpe.line, cpe.col
+					if line == 0 {
+						line, col = kNode.Line, kNode.Column
+					}
+					valStr := cpe.value
+					if valStr == "" {
+						valStr = formatYAMLNode(vNode)
+					}
+					fix := cpe.fix
+					if fix == "" {
+						fix = "write a valid scalar, null, list, or mapping value in this cell"
+					}
+					return nil, (&CellError{
+						File:  filename,
+						Row:   rowNum,
+						Field: fullField,
+						Value: valStr,
+						Err:   cpe.err,
+					}).located(line, col, joinCellPath(loaderr.Path(yamlRowsKey, i), fullField), fix)
+				}
 				return nil, (&CellError{
 					File:  filename,
 					Row:   rowNum,
 					Field: key,
 					Value: formatYAMLNode(vNode),
 					Err:   err,
-				}).located(kNode.Line, kNode.Column, loaderr.Path(yamlRowsKey, i, key), "write a scalar, null, or list value in this cell")
+				}).located(kNode.Line, kNode.Column, loaderr.Path(yamlRowsKey, i, key), "write a scalar, null, list, or mapping value in this cell")
 			}
 			row.Cells = append(row.Cells, Cell{Key: key, Value: val})
 		}
@@ -894,8 +1106,79 @@ func (d *Document) CellLine(row int, col string) int {
 	return 0
 }
 
-// cellErrorPosition locates a typed diagnostic in the original input. An absent key
-// or alias row points to the row itself; expression parse errors point to the offending token.
+type fieldPathStep struct {
+	key     string
+	index   int
+	isIndex bool
+}
+
+// parseCellFieldPath parses a nested field path built with loaderr.Path/joinCellPath,
+// such as "rewards[1].count" or `stats["a.b"]`, into ordered traversal steps.
+func parseCellFieldPath(p string) []fieldPathStep {
+	if p == "" {
+		return nil
+	}
+	var steps []fieldPathStep
+	i := 0
+	for i < len(p) {
+		switch p[i] {
+		case '.':
+			i++
+		case '[':
+			i++
+			if i < len(p) && p[i] == '"' {
+				// Quoted key inside brackets, e.g. ["a.b"]
+				start := i
+				i++
+				for i < len(p) {
+					if p[i] == '\\' && i+1 < len(p) {
+						i += 2
+						continue
+					}
+					if p[i] == '"' {
+						i++
+						break
+					}
+					i++
+				}
+				raw := p[start:i]
+				if i < len(p) && p[i] == ']' {
+					i++
+				}
+				if unq, err := strconv.Unquote(raw); err == nil {
+					steps = append(steps, fieldPathStep{key: unq})
+				} else {
+					steps = append(steps, fieldPathStep{key: raw})
+				}
+			} else {
+				start := i
+				for i < len(p) && p[i] != ']' {
+					i++
+				}
+				tok := p[start:i]
+				if i < len(p) && p[i] == ']' {
+					i++
+				}
+				if idx, err := strconv.Atoi(tok); err == nil {
+					steps = append(steps, fieldPathStep{index: idx, isIndex: true})
+				} else {
+					steps = append(steps, fieldPathStep{key: tok})
+				}
+			}
+		default:
+			start := i
+			for i < len(p) && p[i] != '.' && p[i] != '[' {
+				i++
+			}
+			steps = append(steps, fieldPathStep{key: p[start:i]})
+		}
+	}
+	return steps
+}
+
+// cellErrorPosition locates a typed diagnostic in the original input, supporting both
+// top-level column names and nested paths such as "rewards[1].count" or "stats.hp".
+// An absent key or alias row points to the row itself; expression parse errors point to the offending token.
 func (d *Document) cellErrorPosition(row int, col string, err error) (line, column int) {
 	if d.rowsNode == nil || row < 0 || row >= len(d.rowsNode.Content) {
 		return 0, 0
@@ -904,21 +1187,71 @@ func (d *Document) cellErrorPosition(row int, col string, err error) (line, colu
 	if node.Kind != yaml.MappingNode {
 		return node.Line, node.Column
 	}
+	steps := parseCellFieldPath(col)
+	if len(steps) == 0 {
+		return node.Line, node.Column
+	}
+	cur := node
 	line, column = node.Line, node.Column
-	for i := 0; i+1 < len(node.Content); i += 2 {
-		raw := node.Content[i]
-		key := resolveYAMLAlias(raw, 0)
-		if key == nil {
+	var lastKey, lastVal *yaml.Node
+	for _, step := range steps {
+		cur = resolveYAMLAlias(cur, 0)
+		if cur == nil {
+			break
+		}
+		if step.isIndex {
+			if cur.Kind != yaml.SequenceNode || step.index < 0 || step.index >= len(cur.Content) {
+				break
+			}
+			elem := cur.Content[step.index]
+			if elem.Line > 0 {
+				line, column = elem.Line, elem.Column
+			}
+			lastKey, lastVal = elem, resolveYAMLAlias(elem, 0)
+			cur = elem
 			continue
 		}
-		if key.Value == col {
-			val := resolveYAMLAlias(node.Content[i+1], 0)
-			return cellYAMLPos(raw, val, err)
+		if cur.Kind != yaml.MappingNode {
+			break
 		}
-		// A primary-key problem may use the struct's canonical column name.
-		if strings.EqualFold(key.Value, col) {
-			val := resolveYAMLAlias(node.Content[i+1], 0)
-			line, column = cellYAMLPos(raw, val, err)
+		var (
+			matchedKey *yaml.Node
+			matchedVal *yaml.Node
+			foldedKey  *yaml.Node
+			foldedVal  *yaml.Node
+		)
+		for i := 0; i+1 < len(cur.Content); i += 2 {
+			raw := cur.Content[i]
+			key := resolveYAMLAlias(raw, 0)
+			if key == nil {
+				continue
+			}
+			if key.Value == step.key {
+				matchedKey = raw
+				matchedVal = cur.Content[i+1]
+				break
+			}
+			if strings.EqualFold(key.Value, step.key) && foldedKey == nil {
+				foldedKey = raw
+				foldedVal = cur.Content[i+1]
+			}
+		}
+		if matchedKey == nil {
+			matchedKey, matchedVal = foldedKey, foldedVal
+		}
+		if matchedKey == nil {
+			break
+		}
+		lastKey = matchedKey
+		lastVal = resolveYAMLAlias(matchedVal, 0)
+		if matchedKey.Line > 0 {
+			line, column = matchedKey.Line, matchedKey.Column
+		}
+		cur = matchedVal
+	}
+	if lastKey != nil {
+		if l, c := cellYAMLPos(lastKey, lastVal, err); l > 0 {
+			return l, c
 		}
 	}
 	return line, column
@@ -1355,6 +1688,16 @@ func isSingleLineNode(n *yaml.Node) bool {
 			}
 		}
 		return true
+	case yaml.MappingNode:
+		if n.Style&yaml.FlowStyle == 0 {
+			return false
+		}
+		for _, c := range n.Content {
+			if c.Line != n.Line || !isSingleLineNode(c) {
+				return false
+			}
+		}
+		return true
 	default:
 		return false
 	}
@@ -1486,7 +1829,12 @@ func scanYAMLInlineValueEnd(line []byte, start int) (int, bool) {
 		if end == 0 {
 			return 0, false
 		}
-	case '[':
+	case '[', '{':
+		openChar := line[start]
+		closeChar := byte(']')
+		if openChar == '{' {
+			closeChar = '}'
+		}
 		depth := 0
 		inSingle := false
 		inDouble := false
@@ -1513,9 +1861,9 @@ func scanYAMLInlineValueEnd(line []byte, start int) (int, bool) {
 					inDouble = true
 				case '\'':
 					inSingle = true
-				case '[':
+				case openChar:
 					depth++
-				case ']':
+				case closeChar:
 					depth--
 					if depth == 0 {
 						end = i + 1

@@ -125,3 +125,44 @@ func TestSchemaEmbeddedAndErrors(t *testing.T) {
 		t.Fatal("Schema of a non-struct row succeeded")
 	}
 }
+
+func TestSchemaStructuredCells(t *testing.T) {
+	s, err := datatable.Schema[questRow](jsonschema.Options{})
+	if err != nil {
+		t.Fatalf("Schema[questRow]: %v", err)
+	}
+	if _, ok := s.Definitions["questReward"]; !ok {
+		t.Fatalf("missing questReward definition in schema: %v", s.Definitions)
+	}
+	if err := s.ValidateYAML([]byte(canonicalQuestsYAML)); err != nil {
+		t.Fatalf("ValidateYAML(canonicalQuestsYAML): %v", err)
+	}
+	// Unknown field inside nested struct must be refused by schema.
+	badUnknown := "version: 1\nrows:\n  - id: wolves\n    rewards:\n      - {item: gold, count: 50, extra: 1}\n    stats: {attack: 3}\n"
+	if err := s.ValidateYAML([]byte(badUnknown)); err == nil {
+		t.Fatal("Schema accepted unknown field inside nested struct")
+	}
+	// Nested constraint violation (minimum=1 on count) must be refused by schema.
+	badMin := "version: 1\nrows:\n  - id: wolves\n    rewards:\n      - {item: gold, count: 0}\n    stats: {attack: 3}\n"
+	if err := s.ValidateYAML([]byte(badMin)); err == nil {
+		t.Fatal("Schema accepted count=0 violating minimum=1 on nested struct")
+	}
+	// Wrong map value type must be refused by schema.
+	badMap := "version: 1\nrows:\n  - id: wolves\n    rewards: []\n    stats: {attack: strong}\n"
+	if err := s.ValidateYAML([]byte(badMap)); err == nil {
+		t.Fatal("Schema accepted string value in map[string]int")
+	}
+
+	// TextMarshaler map key type reflects cleanly too.
+	type textKeyMapRow struct {
+		ID   string              `table:"id"`
+		Mods map[statKey]float64 `table:"mods"`
+	}
+	ms, err := datatable.Schema[textKeyMapRow](jsonschema.Options{})
+	if err != nil {
+		t.Fatalf("Schema[textKeyMapRow]: %v", err)
+	}
+	if err := ms.ValidateYAML([]byte("version: 1\nrows:\n  - id: a\n    mods: {atk.crit: 0.5}\n")); err != nil {
+		t.Fatalf("ValidateYAML(textKeyMapRow): %v", err)
+	}
+}

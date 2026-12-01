@@ -1773,6 +1773,8 @@ strings:
   datatable.addRow: 添加行
   datatable.addRowTooltip: 向数据表添加新行
   datatable.addTextKeyLabel: 添加 {col} 文本键
+  datatable.applyNestedCell: 应用嵌套单元格编辑
+  datatable.cancelNestedCell: 取消嵌套单元格编辑
   datatable.cellLabel: 第 {row} 行 {col}
   datatable.clearFilter: 清除筛选
   datatable.clearFilterLabel: 清除行筛选
@@ -1784,6 +1786,7 @@ strings:
   datatable.dismissError: 关闭错误提示
   datatable.dismissErrorLabel: 关闭数据表错误提示
   datatable.dismissRenameRefs: 忽略引用更新提示
+  datatable.editNestedCell: 以 YAML 编辑第 {row} 行 {col}
   datatable.emptyDesc: 添加一行即可开始编辑此数据表。
   datatable.emptyFilteredDesc: 清除筛选以显示所有行。
   datatable.emptyFilteredTitle: 没有匹配的行
@@ -1796,6 +1799,10 @@ strings:
   datatable.missingTextKey: （缺失）
   datatable.moveRowDown: 下移第 {row} 行
   datatable.moveRowUp: 上移第 {row} 行
+  datatable.nestedListSummary: '{count} 项'
+  datatable.nestedMapSummary: '{count} 个字段：{preview}'
+  datatable.nestedNull: "null"
+  datatable.nestedYAMLPlaceholder: 内联 YAML…
   datatable.pasteApply: 应用粘贴
   datatable.pasteCancel: 取消
   datatable.pastePreviewAdded: 在第 {row} 行（{col}）粘贴 {rows}×{cols} · 新增 {added} 行

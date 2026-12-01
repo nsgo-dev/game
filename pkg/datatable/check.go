@@ -1,6 +1,7 @@
 package datatable
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -53,7 +54,7 @@ func (r *Registry) CheckFS(fsys fs.FS) []Problem {
 	}
 	hasTextKeys := false
 	for _, e := range r.entries {
-		if e.rowType != nil && len(e.rowType.plan.textKeys) > 0 {
+		if e.rowType != nil && hasTypeTextKeys(e.rowType.typ) {
 			hasTextKeys = true
 			break
 		}
@@ -126,7 +127,7 @@ func (r *Registry) CheckFS(fsys fs.FS) []Problem {
 	var problems []Problem
 	for i := range checked {
 		cf := &checked[i]
-		if cf.problem == nil && cf.rt != nil && len(cf.rt.plan.refs) > 0 {
+		if cf.problem == nil && cf.rt != nil && len(collectTypeRefs(cf.rt.typ)) > 0 {
 			if err := checkDocumentReferences(cf, tableKeys, brokenTables); err != nil {
 				p := tableProblem(cf.file, err)
 				cf.problem = &p
@@ -136,7 +137,7 @@ func (r *Registry) CheckFS(fsys fs.FS) []Problem {
 			problems = append(problems, *cf.problem)
 			continue
 		}
-		if cf.rt != nil && len(cf.rt.plan.textKeys) > 0 {
+		if cf.rt != nil && hasTypeTextKeys(cf.rt.typ) {
 			proj := fsProjectRoot(fsys, path.Dir(cf.file), roots)
 			if locs := localeTables[proj]; len(locs) > 0 {
 				problems = append(problems, checkDocumentTextKeys(cf, locs)...)
@@ -150,7 +151,10 @@ func checkDocumentTextKeys(cf *checkedFile, locales map[string]map[string]bool) 
 	sortedLocales := slices.Sorted(maps.Keys(locales))
 	var problems []Problem
 	for rowIdx, row := range cf.doc.rows {
-		for _, fb := range cf.rt.plan.textKeys {
+		for _, fb := range cf.rt.plan.fields {
+			if !fb.textKey && !hasTypeTextKeys(fb.typ) {
+				continue
+			}
 			var (
 				found     bool
 				fieldName string
@@ -173,44 +177,118 @@ func checkDocumentTextKeys(cf *checkedFile, locales map[string]map[string]bool) 
 			if err != nil {
 				continue
 			}
-			if decoded.Kind() == reflect.Slice {
-				for elemIdx := range decoded.Len() {
-					key := decoded.Index(elemIdx).String()
-					if key == "" {
-						continue
-					}
-					line, col := cf.doc.cellListItemPosition(rowIdx, fieldName, elemIdx)
-					for _, loc := range sortedLocales {
-						if !locales[loc][key] {
-							problems = append(problems, Problem{
-								File:    cf.file,
-								Line:    line,
-								Column:  col,
-								Message: fmt.Sprintf("row %d (locale %q): %s %q is missing from locale %q", rowIdx+1, loc, fieldName, key, loc),
-							})
-						}
-					}
-				}
+			if fb.textKey {
+				checkTextKeyValue(cf, rowIdx, fieldName, decoded, sortedLocales, locales, &problems)
 				continue
 			}
-			key := decoded.String()
+			checkNestedTextKeys(cf, rowIdx, fieldName, decoded, sortedLocales, locales, 0, &problems)
+		}
+	}
+	return problems
+}
+
+func checkTextKeyValue(cf *checkedFile, rowIdx int, fieldPath string, decoded reflect.Value, sortedLocales []string, locales map[string]map[string]bool, problems *[]Problem) {
+	if decoded.Kind() == reflect.Slice {
+		for elemIdx := range decoded.Len() {
+			key := decoded.Index(elemIdx).String()
 			if key == "" {
 				continue
 			}
-			line, col := cf.doc.cellErrorPosition(rowIdx, fieldName, nil)
+			line, col := cf.doc.cellErrorPosition(rowIdx, joinCellPath(fieldPath, loaderr.Path(elemIdx)), nil)
+			if line == 0 {
+				line, col = cf.doc.cellListItemPosition(rowIdx, fieldPath, elemIdx)
+			}
 			for _, loc := range sortedLocales {
 				if !locales[loc][key] {
-					problems = append(problems, Problem{
+					*problems = append(*problems, Problem{
 						File:    cf.file,
 						Line:    line,
 						Column:  col,
-						Message: fmt.Sprintf("row %d (locale %q): %s %q is missing from locale %q", rowIdx+1, loc, fieldName, key, loc),
+						Message: fmt.Sprintf("row %d (locale %q): %s %q is missing from locale %q", rowIdx+1, loc, fieldPath, key, loc),
 					})
 				}
 			}
 		}
+		return
 	}
-	return problems
+	key := decoded.String()
+	if key == "" {
+		return
+	}
+	line, col := cf.doc.cellErrorPosition(rowIdx, fieldPath, nil)
+	for _, loc := range sortedLocales {
+		if !locales[loc][key] {
+			*problems = append(*problems, Problem{
+				File:    cf.file,
+				Line:    line,
+				Column:  col,
+				Message: fmt.Sprintf("row %d (locale %q): %s %q is missing from locale %q", rowIdx+1, loc, fieldPath, key, loc),
+			})
+		}
+	}
+}
+
+func checkNestedTextKeys(cf *checkedFile, rowIdx int, fieldPath string, rv reflect.Value, sortedLocales []string, locales map[string]map[string]bool, depth int, problems *[]Problem) {
+	if !rv.IsValid() || depth > maxYAMLDepth {
+		return
+	}
+	if rv.Type() == exprPtrType || rv.Type() == exprType || implementsTextUnmarshaler(rv.Type()) || implementsTextMarshaler(rv.Type()) {
+		return
+	}
+	switch rv.Kind() {
+	case reflect.Pointer:
+		if !rv.IsNil() {
+			checkNestedTextKeys(cf, rowIdx, fieldPath, rv.Elem(), sortedLocales, locales, depth+1, problems)
+		}
+	case reflect.Slice:
+		for i := range rv.Len() {
+			checkNestedTextKeys(cf, rowIdx, joinCellPath(fieldPath, loaderr.Path(i)), rv.Index(i), sortedLocales, locales, depth+1, problems)
+		}
+	case reflect.Map:
+		if rv.Len() == 0 {
+			return
+		}
+		type entry struct {
+			key string
+			val reflect.Value
+		}
+		entries := make([]entry, 0, rv.Len())
+		iter := rv.MapRange()
+		for iter.Next() {
+			k := iter.Key()
+			var ks string
+			if tm, ok := asTextMarshaler(k); ok {
+				if b, err := tm.MarshalText(); err == nil {
+					ks = string(b)
+				}
+			} else if k.Kind() == reflect.String {
+				ks = k.String()
+			} else {
+				ks = fmt.Sprint(k.Interface())
+			}
+			entries = append(entries, entry{key: ks, val: iter.Value()})
+		}
+		slices.SortFunc(entries, func(a, b entry) int { return cmp.Compare(a.key, b.key) })
+		for _, e := range entries {
+			checkNestedTextKeys(cf, rowIdx, joinCellPath(fieldPath, loaderr.Path(e.key)), e.val, sortedLocales, locales, depth+1, problems)
+		}
+	case reflect.Struct:
+		plan, err := buildStructPlan(rv.Type())
+		if err != nil {
+			return
+		}
+		for _, fb := range plan.fields {
+			subPath := joinCellPath(fieldPath, loaderr.Path(fb.name))
+			subVal := rv.FieldByIndex(fb.index)
+			if fb.textKey {
+				checkTextKeyValue(cf, rowIdx, subPath, subVal, sortedLocales, locales, problems)
+				continue
+			}
+			if hasTypeTextKeys(fb.typ) {
+				checkNestedTextKeys(cf, rowIdx, subPath, subVal, sortedLocales, locales, depth+1, problems)
+			}
+		}
+	}
 }
 
 // fsProjectRoot resolves the nearest ancestor directory of dir containing game.yaml,
@@ -342,19 +420,39 @@ func indexDocumentKeys(tableKeys map[string]*fsTableKeys, tableName, file string
 }
 
 func checkDocumentReferences(cf *checkedFile, tableKeys map[string]*fsTableKeys, brokenTables map[string]bool) error {
-	for _, fb := range cf.rt.plan.refs {
-		if brokenTables[fb.ref] {
+	refSpecs := collectTypeRefs(cf.rt.typ)
+	for _, spec := range refSpecs {
+		if brokenTables[spec.ref] {
 			continue
 		}
-		target := tableKeys[fb.ref]
+		target := tableKeys[spec.ref]
 		if target == nil || target.keys.field == nil {
-			return fmt.Errorf("datatable: %q column %q references %q, which needs a registered primary key", cf.tableName, fb.name, fb.ref)
+			return fmt.Errorf("datatable: %q column %q references %q, which needs a registered primary key", cf.tableName, spec.column, spec.ref)
 		}
 		if target.conflict != nil {
 			return target.conflict
 		}
-		if typ := referenceType(fb.typ); typ != target.keys.field.typ {
-			return fmt.Errorf("datatable: %q column %q references %q with Go type %v, want %v", cf.tableName, fb.name, fb.ref, typ, target.keys.field.typ)
+		if typ := referenceType(spec.typ); typ != target.keys.field.typ {
+			return fmt.Errorf("datatable: %q column %q references %q with Go type %v, want %v", cf.tableName, spec.column, spec.ref, typ, target.keys.field.typ)
+		}
+	}
+	lookupTarget := func(refTable string) (keyIndex, bool) {
+		if brokenTables[refTable] {
+			return keyIndex{}, false
+		}
+		target := tableKeys[refTable]
+		if target == nil || target.keys.field == nil {
+			return keyIndex{}, false
+		}
+		return target.keys, true
+	}
+	for _, fb := range cf.rt.plan.fields {
+		hasNested := len(collectTypeRefs(fb.typ)) > 0
+		if fb.ref == "" && !hasNested {
+			continue
+		}
+		if fb.ref != "" && brokenTables[fb.ref] && !hasNested {
+			continue
 		}
 		for rowIdx, row := range cf.doc.rows {
 			fieldName := fb.name
@@ -372,9 +470,19 @@ func checkDocumentReferences(cf *checkedFile, tableKeys map[string]*fsTableKeys,
 				fv = decoded
 				break
 			}
-			if ce := checkRefValue(cf.file, rowIdx, fieldName, fb.ref, fv, target.keys); ce != nil {
-				line, col := cf.doc.cellErrorPosition(rowIdx, fieldName, ce.Err)
-				return ce.located(line, col, "", "")
+			if fb.ref != "" {
+				if target, ok := lookupTarget(fb.ref); ok {
+					if ce := checkRefValue(cf.file, rowIdx, fieldName, fb.ref, fv, target); ce != nil {
+						line, col := cf.doc.cellErrorPosition(rowIdx, fieldName, ce.Err)
+						return ce.located(line, col, "", "")
+					}
+				}
+			}
+			if hasNested {
+				if ce := checkValueRefs(cf.file, rowIdx, fieldName, fv, lookupTarget, 0); ce != nil {
+					line, col := cf.doc.cellErrorPosition(rowIdx, ce.Field, ce.Err)
+					return ce.located(line, col, "", "")
+				}
 			}
 		}
 	}

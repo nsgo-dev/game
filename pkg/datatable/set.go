@@ -67,7 +67,7 @@ type Set struct {
 type tableSource struct {
 	name string
 	path string
-	refs []fieldBinding
+	refs []refFieldSpec
 	load func() (snapshotTable, error)
 }
 
@@ -95,7 +95,7 @@ func RegisterTable[T any](s *Set, name, path string) error {
 	s.sources = append(s.sources, tableSource{
 		name: name,
 		path: path,
-		refs: plan.refs,
+		refs: collectTypeRefs(reflect.TypeFor[T]()),
 		load: func() (snapshotTable, error) {
 			rows, err := LoadFile[T](path)
 			if err != nil {

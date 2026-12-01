@@ -1364,14 +1364,18 @@ func (e *Editor) diffReviewDataFile(fs *reviewFileState, fi ReviewFileInput, def
 }
 
 func dataValueDisplay(v datatable.Value) string {
-	if v.Kind == datatable.KindList {
+	switch v.Kind {
+	case datatable.KindList:
 		parts := make([]string, len(v.List))
 		for i, item := range v.List {
 			parts[i] = dataValueDisplay(item)
 		}
 		return "[" + strings.Join(parts, ", ") + "]"
+	case datatable.KindMap:
+		return v.Display()
+	default:
+		return v.Text
 	}
-	return v.Text
 }
 
 func dataRowID(r datatable.Row) string {

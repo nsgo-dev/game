@@ -168,3 +168,62 @@ rows:
 		t.Fatalf("missing key error = %v, want mention of data tables", err)
 	}
 }
+
+func TestScanStructuredDataTableRefsAndTextKeys(t *testing.T) {
+	type rewardRow struct {
+		Icon  string `table:"icon"`
+		Label string `table:"label,textkey"`
+		Count int    `table:"count"`
+	}
+	type questRow struct {
+		ID      string               `table:"id,key"`
+		Rewards []rewardRow          `table:"rewards"`
+		ByTier  map[string]rewardRow `table:"by_tier"`
+	}
+
+	reg := datatable.NewRegistry()
+	if err := datatable.RegisterRowType[questRow](reg, "data/quests.yaml"); err != nil {
+		t.Fatal(err)
+	}
+
+	fsys := fstest.MapFS{
+		"game.yaml":       {Data: []byte("version: 1\nname: Quests\nid: dev.nsgo.quests\nappVersion: 0.1.0\nwindow:\n  width: 640\n  height: 360\n")},
+		"icons/gold.png":  {Data: []byte("png")},
+		"icons/crown.png": {Data: []byte("png")},
+		"locales/en.yaml": {Data: []byte("version: 1\nlocale: en\nstrings:\n  reward.gold: Gold\n  reward.crown: Crown\n")},
+		"data/quests.yaml": {Data: []byte(`version: 1
+rows:
+  - id: wolves
+    rewards:
+      - {icon: icons/gold.png, label: reward.gold, count: 50}
+    by_tier:
+      hard: {icon: icons/crown.png, label: reward.crown, count: 1}
+`)},
+	}
+
+	proj, err := refs.ScanWith(fsys, refs.ScanOptions{DataTables: reg})
+	if err != nil {
+		t.Fatalf("ScanWith: %v", err)
+	}
+	// Asset paths inside nested list-of-structs and map-of-structs must be found.
+	if got := proj.UsedBy("icons/gold.png"); len(got) != 1 || got[0].File != "data/quests.yaml" {
+		t.Fatalf("UsedBy(icons/gold.png) = %+v, want 1 in data/quests.yaml", got)
+	}
+	if got := proj.UsedBy("icons/crown.png"); len(got) != 1 || got[0].File != "data/quests.yaml" {
+		t.Fatalf("UsedBy(icons/crown.png) = %+v, want 1 in data/quests.yaml", got)
+	}
+	// Nested textkeys must be found and renameable.
+	if got := proj.TextKeyUsages("reward.gold"); len(got) != 2 {
+		t.Fatalf("TextKeyUsages(reward.gold) = %+v, want 2 (table + locale)", got)
+	}
+	if got := proj.TextKeyUsages("reward.crown"); len(got) != 2 {
+		t.Fatalf("TextKeyUsages(reward.crown) = %+v, want 2 (table + locale)", got)
+	}
+	plan, err := refs.PlanRenameTextKeyWith(fsys, "reward.gold", "reward.coins", refs.ScanOptions{DataTables: reg})
+	if err != nil {
+		t.Fatalf("PlanRenameTextKeyWith: %v", err)
+	}
+	if len(plan.UpdatedTextKeys) != 2 {
+		t.Fatalf("UpdatedTextKeys = %d, want 2", len(plan.UpdatedTextKeys))
+	}
+}

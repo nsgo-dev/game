@@ -8,7 +8,7 @@ import "github.com/nsgo-dev/game/pkg/datatable"
 
 ## A table and its type
 
-A row type is a struct. Each field is a column named by its `table` tag, else its `json` tag, else its Go field name; a tag of `-` leaves the field out. Fields can be strings, bools, integers, unsigned integers, floats, `time.Duration`, `*expr.Expr` (from [expr](expr.md)), custom types implementing `encoding.TextUnmarshaler` (decoded through `UnmarshalText` before the Go kind switch, including named string types and structs; implement `encoding.TextMarshaler` as well to save with `MarshalYAML`/`SaveYAML`), pointers to these (absent or `null` leaves the pointer nil) and slices of them.
+A row type is a struct. Each field is a column named by its `table` tag, else its `json` tag, else its Go field name; a tag of `-` leaves the field out. Fields can be strings, bools, integers, unsigned integers, floats, `time.Duration`, `*expr.Expr` (from [expr](expr.md)), custom types implementing `encoding.TextUnmarshaler` (decoded through `UnmarshalText` before the Go kind switch, including named string types and structs; implement `encoding.TextMarshaler` as well to save with `MarshalYAML`/`SaveYAML`), nested structs (named or inline), maps with string or `encoding.TextMarshaler`/`encoding.TextUnmarshaler` keys, pointers to these (absent or `null` leaves the pointer nil), and slices of them (including lists of structs or maps).
 
 ```go
 type Enemy struct {
@@ -52,6 +52,40 @@ enemies, err := datatable.LoadFile[Enemy]("data/enemies.yaml")
 Add `,key` to designate one string or integer column as the primary key. YAML, CSV, and JSON readers report duplicate keys with the offending cell and the first row that used the key. Unknown options in a `table` tag are an error.
 
 A loaded `Table[Enemy]` can find an enemy with `table.Get("goblin")`. The argument uses the key field's exact Go type. For several reads from the same generation, use `table.View().Get("goblin")`.
+
+## Structured cells (nested structs, maps, and lists of structs)
+
+A YAML data table cell can hold a nested struct, a map, or a slice of structs or maps directly in YAML, with no delimiter syntax or JSON-in-CSV escaping:
+
+```go
+type Reward struct {
+	Item  string `table:"item,ref=items" schema:"required,minLength=1"`
+	Count int    `table:"count" schema:"minimum=1"`
+}
+
+type Quest struct {
+	ID      string         `table:"id,key"`
+	Rewards []Reward       `table:"rewards"`
+	Stats   map[string]int `table:"stats"`
+}
+```
+
+```yaml
+version: 1
+rows:
+  - id: wolves
+    rewards:
+      - {item: gold, count: 50}
+      - {item: pelt, count: 2}
+    stats: {attack: 3, hp: 40}
+```
+
+- **Nested structs** (named struct types, inline struct field types, and anonymous embedded structs) match the same `table`/`json`/Go-name tag rules, refuse unknown fields (`ErrUnknownField`), duplicate fields (`ErrDuplicateField`), merge keys (`<<`), shadowed columns, and `,key`, and enforce `schema` struct tag constraints, `,ref=<table>` cross-table references, and `,textkey` localization checks at every nesting level.
+- **Maps** take `string`, named string, or `encoding.TextMarshaler`/`encoding.TextUnmarshaler` keys, refuse duplicate keys (`ErrDuplicateField`), and are written with keys sorted deterministically by their marshaled string key.
+- **Error paths** inside nested cells name the exact nested location on `*datatable.CellError.Field` (such as `rewards[1].count` or `stats.hp`) and the full document path on `*loaderr.Error.Field` (such as `rows[0].rewards[1].count`), with the offending node's line and column.
+- **Canonical layout**: flat scalar lists write inline (`[a, b]`), lists of structs, maps, or nested lists write in block style (one `- ` entry per item), and structs or maps write inline (`{item: gold, count: 50}`) when all values are single-line scalars and fit on one line, or in block style otherwise. Nil or empty lists write as `[]`, and nil or empty maps write as `{}`.
+- **CSV and JSON**: `LoadCSV` refuses nested fields with an error pointing to YAML (no new delimiter syntax); `LoadJSON` reads nested JSON objects and arrays as they are.
+- **Format version**: the document envelope stays at `version: 1`; the row Go type decides what each cell holds.
 
 ## Expression columns
 
@@ -128,10 +162,10 @@ A YAML table is strict, so a typo is an error at load time rather than a silentl
 
 - a missing `version`, a version other than 1, or a top-level key other than `version` and `rows`;
 - a bare list of rows without the `version`/`rows` mapping, or a second YAML document after `---`;
-- a row key that names no column (`datatable.ErrUnknownField`), including a field tagged `-`;
-- a column set twice in one row, for example as `hp` and `HP` (`datatable.ErrDuplicateField`);
-- a merge key (`<<: *defaults`): anchors and aliases load, but each row spells out its own columns;
-- a value the field's type cannot hold, such as `speed: fast`, an `int8` of 300, or text that `UnmarshalText` rejects;
+- a row key or nested struct key that names no field (`datatable.ErrUnknownField`), including a field tagged `-`;
+- a column, nested struct field, or map key set twice, for example as `hp` and `HP` (`datatable.ErrDuplicateField`);
+- a merge key (`<<: *defaults`) at any level: anchors and aliases load (bounded by nesting depth), but each row and nested mapping spells out its own keys;
+- a value the field's type cannot hold (including `NaN`/`Inf` floats or values deeper than the nesting limit), such as `speed: fast`, an `int8` of 300, or text that `UnmarshalText` rejects;
 - a cell or row that breaks a `schema` struct tag constraint (`datatable.ErrConstraint`): `required`, `const=V`, `enum=A|B`, `minimum=N`, `maximum=N`, `exclusiveMinimum=N`, `exclusiveMaximum=N`, `minLength=N`, `minItems=N`, and `maxItems=N`. The same constraints are parsed by `jsonschema.ParseTag` and enforced in `LoadYAML`, `LoadCSV`, `LoadJSON`, `RowType.ValidateCell`, and `RowType.ValidateRow`. `required` requires a YAML or JSON row to set the column and a CSV table with rows to include it in the header.
 
 Errors inside a row are a `*datatable.CellError` with the file, the 1-based row, the column and the value:
@@ -147,7 +181,7 @@ Column names match exactly first and then without regard to case, so `Armor` and
 
 ## Saving a table
 
-`MarshalYAML(rows)` and `SaveYAML(path, rows)` write the same format, for an editor or a script that generates data. The output is deterministic: `version` first, then every column of every row in struct declaration order, two-space indentation, lists inline, strings quoted only where YAML needs it, a nil pointer as `null`, a duration in its `String` form, and any `encoding.TextMarshaler` value through `MarshalText`. A file saved by `SaveYAML`, loaded and saved again is byte for byte the same. A nil list and an empty list are both written as `[]`. Non-finite floats and field types the loader cannot read (maps, structs without `TextMarshaler`, interfaces) are an error.
+`MarshalYAML(rows)` and `SaveYAML(path, rows)` write the same format, for an editor or a script that generates data. The output is deterministic: `version` first, then every column of every row in struct declaration order, two-space indentation, flat scalar lists inline, lists of structs/maps in block style, compact scalar-only structs and sorted-key maps inline (and larger or nested ones in block style), strings quoted only where YAML needs it, a nil pointer as `null`, a duration in its `String` form, and any `encoding.TextMarshaler` value through `MarshalText`. A file saved by `SaveYAML`, loaded and saved again is byte for byte the same. A nil list and an empty list are both written as `[]`, and a nil map and an empty map are both written as `{}`. Non-finite floats and unsupported field types (interfaces, channels, functions, maps with non-text keys) are an error.
 
 Every column has one field: a row type in which two fields share a column name, such as two fields tagged `hp` or an embedded struct's `name` and the outer struct's own `name`, is refused by both `LoadYAML` and `MarshalYAML`, because only one of the two could be written or read back. Give each field its own tag, or tag one of them `-`.
 
@@ -161,8 +195,9 @@ if err := datatable.SaveYAML("data/enemies.yaml", enemies); err != nil {
 
 Tools and editors that work on YAML data tables without importing every game's Go row struct can open a file as an untyped `*datatable.Document` with `ParseDocument` or `LoadDocument`:
 
-- Each `Row` stores an ordered slice of `Cell{Key, Value}` entries so per-row key order is preserved, `Columns()` returns the union of row keys in first-appearance order, and `ColumnKind(col)` infers `KindString`, `KindNumber`, `KindBool`, `KindDuration`, or `KindList`.
-- `Marshal` and `Save` return the exact input bytes when no edits were made, patch only the edited line when a single scalar or inline-list cell changes, and encode deterministically from the preserved YAML AST after structural edits (`AddRow`, `DeleteRow`, `MoveRow`).
+- Each `Row` stores an ordered slice of `Cell{Key, Value}` entries so per-row key order is preserved, `Columns()` returns the union of row keys in first-appearance order, and `ColumnKind(col)` infers `KindString`, `KindNumber`, `KindBool`, `KindDuration`, `KindList`, or `KindMap`.
+- `Marshal` and `Save` return the exact input bytes when no edits were made, patch only the edited line when a single scalar, inline-list, or inline-map cell changes, and encode deterministically from the preserved YAML AST after structural or multi-line edits (`AddRow`, `DeleteRow`, `MoveRow`).
+- In the editor's Data Table panel, structured cells (`KindMap` and lists of maps/structs) display as a compact summary chip and expand to an inline YAML editor validated against the registered `RowType` with single-step undo/redo.
 - `RowTypeFor[T]()` and `Registry` (`RegisterRowType[T](reg, pattern)` or `RegisterNamedRowType[T](reg, name, pattern)`) validate untyped cells, rows, and documents against Go struct types with `LoadYAML`'s exact rules (`ValidateCell`, `ValidateRow`, `ValidateDocument`, `ParseCellText`), reporting `encoding.TextUnmarshaler` columns as `KindString`, exposing primary-key, reference, and localization metadata (`ColumnSpec.Key`, `ColumnSpec.Ref`, `ColumnSpec.TextKey`, `RowType.KeyColumn`, `RowType.RefColumns`, `RowType.TextKeyColumns`), and refusing unknown fields, duplicate fields, duplicate primary keys, type-conversion failures, and `schema` tag constraint violations (`datatable.ErrConstraint`) with `*datatable.CellError`.
 
 The registry can also check files directly. `reg.CheckFS(os.DirFS(projectDir))` reads the `.yaml` and `.yml` files matched by the registered patterns, validates each file's rows and primary keys, checks every `ref=<table>` column (scalar and slice) across the matched tables using each entry's registered logical table name (from `RegisterNamedRowType` / `RegisterNamed`) or the matched file's basename without `.yaml`/`.yml` (`Registry.TableName`), and checks every non-empty `textkey` column cell against every YAML localization string table locale in the same project. Each problem carries the file path relative to the supplied directory, the 1-based line and column when known, and a message. Pass the registry to [the project editor command](editor.md) through `editorcmd.Options.DataTables` to run the same checks with `game check` and include data table `textkey` columns in `game mv -text-key`.

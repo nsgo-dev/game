@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/nsgo-dev/game/pkg/datatable"
 	"github.com/nsgo-dev/game/pkg/editor/theme"
@@ -68,6 +69,11 @@ func dataTablePanel(cx *core.Scope, ed *Editor, rev *core.Signal[uint64]) core.N
 			b.WriteString(c.Name)
 			b.WriteByte(':')
 			b.WriteString(c.Kind.String())
+			if c.Kind == datatable.KindList && c.ElemKind != datatable.KindNull {
+				b.WriteByte('<')
+				b.WriteString(c.ElemKind.String())
+				b.WriteByte('>')
+			}
 			if c.IsKey {
 				b.WriteString(":key")
 			}
@@ -625,9 +631,17 @@ func dataTableSortOrderLabel(ed *Editor, order SortOrder) string {
 	}
 }
 
+func isStructuredDataTableColumn(col DataTableColumn) bool {
+	return col.Kind == datatable.KindMap ||
+		(col.Kind == datatable.KindList && (col.ElemKind == datatable.KindMap || col.ElemKind == datatable.KindList))
+}
+
 func dataTableColWidth(col DataTableColumn) core.Points {
 	if col.IsTextKey {
 		return 300
+	}
+	if isStructuredDataTableColumn(col) {
+		return 248
 	}
 	if col.RefTable != "" {
 		return 208
@@ -1005,6 +1019,10 @@ func dataTableCellControl(cx *core.Scope, p theme.Palette, ed *Editor, rev *core
 		}
 	}
 
+	if isStructuredDataTableColumn(col) {
+		return dataTableStructuredCellControl(cx, p, ed, rev, docRow, col, testID, label, disabled)
+	}
+
 	draft := core.NewSignal(cx, currentCellText(ed, docRow, col.Name))
 	editing := core.NewSignal(cx, false)
 	invalid := core.NewSignal(cx, false)
@@ -1264,5 +1282,161 @@ func dataTableTextKeyCellControl(p theme.Palette, ed *Editor, rev *core.Signal[u
 			Width:      core.Pct(100),
 		},
 		Children: children,
+	}
+}
+
+func dataTableStructuredSummary(ed *Editor, v datatable.Value) string {
+	switch v.Kind {
+	case datatable.KindNull:
+		return ed.T("datatable.nestedNull")
+	case datatable.KindMap:
+		if len(v.Map) == 0 {
+			return "{}"
+		}
+		if display := v.Display(); utf8.RuneCountInString(display) <= 28 {
+			return display
+		}
+		limit := min(len(v.Map), 2)
+		keys := make([]string, limit)
+		for i := range limit {
+			keys[i] = v.Map[i].Key
+		}
+		preview := strings.Join(keys, ", ")
+		if len(v.Map) > limit {
+			preview += ", …"
+		}
+		return ed.T("datatable.nestedMapSummary", l10n.Param("count", len(v.Map)), l10n.Param("preview", preview))
+	case datatable.KindList:
+		if len(v.List) == 0 {
+			return "[]"
+		}
+		return ed.T("datatable.nestedListSummary", l10n.Param("count", len(v.List)))
+	default:
+		return v.Display()
+	}
+}
+
+func dataTableStructuredCellControl(cx *core.Scope, p theme.Palette, ed *Editor, rev *core.Signal[uint64], docRow int, col DataTableColumn, testID, label string, disabled func() bool) core.Node {
+	expanded := core.NewSignal(cx, false)
+	draft := core.NewSignal(cx, currentCellText(ed, docRow, col.Name))
+	invalid := core.NewSignal(cx, false)
+
+	commit := func(text string) {
+		if err := ed.SetDataTableCellText(docRow, col.Name, text); err != nil {
+			invalid.Set(true)
+			return
+		}
+		invalid.Set(false)
+		draft.Set(currentCellText(ed, docRow, col.Name))
+		expanded.Set(false)
+	}
+
+	iconFn := lucide.Braces
+	if col.Kind == datatable.KindList {
+		iconFn = lucide.List
+	}
+
+	return core.Show{
+		When: expanded.Get,
+		Else: func(cx *core.Scope) core.Node {
+			return specPanelButton(p, specPanelButtonSpec{
+				TestID: testID + "-summary",
+				Icon:   iconFn,
+				TextFunc: func() string {
+					_ = rev.Get()
+					if ed.table == nil || ed.table.doc == nil {
+						return ""
+					}
+					v, ok := ed.table.doc.Cell(docRow, col.Name)
+					if !ok {
+						return dataTableStructuredSummary(ed, datatable.ZeroValue(col.Kind))
+					}
+					return dataTableStructuredSummary(ed, v)
+				},
+				LabelFunc: func() string {
+					return ed.T("datatable.editNestedCell", l10n.Param("row", docRow+1), l10n.Param("col", col.Name))
+				},
+				Tooltip:    ed.T("datatable.editNestedCell", l10n.Param("row", docRow+1), l10n.Param("col", col.Name)),
+				Variant:    specBtnQuiet,
+				Compact:    true,
+				InsetFocus: true,
+				Disabled:   disabled,
+				Style: core.Style{
+					Width:          core.Pct(100),
+					JustifyContent: core.JustifyStart,
+					FontFamily:     core.FontMonospace,
+					Padding:        core.Symmetric(0, specSpace8),
+				},
+				OnPress: func() {
+					draft.Set(currentCellText(ed, docRow, col.Name))
+					invalid.Set(false)
+					expanded.Set(true)
+				},
+			})
+		},
+		Then: func(cx *core.Scope) core.Node {
+			input := ui.Input{
+				TestID:      testID,
+				Label:       label,
+				Placeholder: ed.T("datatable.nestedYAMLPlaceholder"),
+				Disabled:    disabled,
+				Invalid:     invalid.Get,
+				StyleFunc: func() core.Style {
+					s := specInputStyle(p)
+					s.FontFamily = core.FontMonospace
+					if invalid.Get() {
+						s.BorderColor = p.Problem().Fg
+					}
+					return s
+				},
+				Value:    draft.Get,
+				OnChange: draft.Set,
+				OnSubmit: commit,
+			}
+			applyBtn := specPanelButton(p, specPanelButtonSpec{
+				TestID:     testID + "-apply",
+				Icon:       lucide.Check,
+				Label:      ed.T("datatable.applyNestedCell"),
+				Tooltip:    ed.T("datatable.applyNestedCell"),
+				Variant:    specBtnQuiet,
+				Compact:    true,
+				InsetFocus: true,
+				Disabled:   disabled,
+				OnPress: func() {
+					commit(draft.Get())
+				},
+			})
+			cancelBtn := specPanelButton(p, specPanelButtonSpec{
+				TestID:     testID + "-cancel",
+				Icon:       lucide.X,
+				Label:      ed.T("datatable.cancelNestedCell"),
+				Tooltip:    ed.T("datatable.cancelNestedCell"),
+				Variant:    specBtnGhost,
+				Compact:    true,
+				InsetFocus: true,
+				Disabled:   disabled,
+				OnPress: func() {
+					draft.Set(currentCellText(ed, docRow, col.Name))
+					invalid.Set(false)
+					expanded.Set(false)
+				},
+			})
+			return core.View{
+				Style: core.Style{
+					Direction:  core.Row,
+					Gap:        specSpace4,
+					AlignItems: core.AlignCenter,
+					Width:      core.Pct(100),
+				},
+				Children: []core.Node{
+					core.View{
+						Style:    core.Style{FlexGrow: 1, FlexBasis: core.Pt(0), MinWidth: core.Pt(96)},
+						Children: []core.Node{input},
+					},
+					applyBtn,
+					cancelBtn,
+				},
+			}
+		},
 	}
 }

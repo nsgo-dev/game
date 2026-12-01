@@ -455,6 +455,9 @@ func (e *Editor) DataTableColumns() []DataTableColumn {
 	seen := make(map[string]struct{}, len(keys))
 	for _, k := range keys {
 		col := DataTableColumn{Name: k, Kind: doc.ColumnKind(k)}
+		if col.Kind == datatable.KindList {
+			col.ElemKind = inferDocumentListElemKind(doc, k)
+		}
 		if rt != nil {
 			if spec, ok := rt.Column(k); ok {
 				col.Kind = spec.Kind
@@ -484,6 +487,31 @@ func (e *Editor) DataTableColumns() []DataTableColumn {
 		}
 	}
 	return cols
+}
+
+func inferDocumentListElemKind(doc *datatable.Document, col string) datatable.ValueKind {
+	if doc == nil {
+		return datatable.KindNull
+	}
+	hasNestedList := false
+	for i := range doc.RowCount() {
+		v, ok := doc.Cell(i, col)
+		if !ok || v.Kind != datatable.KindList {
+			continue
+		}
+		for _, item := range v.List {
+			switch item.Kind {
+			case datatable.KindMap:
+				return datatable.KindMap
+			case datatable.KindList:
+				hasNestedList = true
+			}
+		}
+	}
+	if hasNestedList {
+		return datatable.KindList
+	}
+	return 0
 }
 
 // SetDataTableCell updates or inserts cell (row, col) with val as an undoable command.
@@ -1019,6 +1047,20 @@ func rewriteDataTableValue(v datatable.Value, movePath func(*string)) (datatable
 		}
 		if changed {
 			return datatable.ListValue(out...), true
+		}
+		return v, false
+	case datatable.KindMap:
+		changed := false
+		out := make([]datatable.Cell, len(v.Map))
+		for i, entry := range v.Map {
+			nv, c := rewriteDataTableValue(entry.Value, movePath)
+			out[i] = datatable.Cell{Key: entry.Key, Value: nv}
+			if c {
+				changed = true
+			}
+		}
+		if changed {
+			return datatable.MapValue(out...), true
 		}
 		return v, false
 	default:

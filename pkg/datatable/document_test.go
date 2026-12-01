@@ -356,7 +356,8 @@ func TestDocumentRejectsInvalidEnvelopes(t *testing.T) {
 		"version: 2\nrows: []\n",
 		"version: 1\nextra: 1\nrows: []\n",
 		"version: 1\nrows:\n  - hp: 1\n    hp: 2\n",
-		"version: 1\nrows:\n  - nested: {a: 1}\n",
+		"version: 1\nrows:\n  - nested: {a: 1, a: 2}\n",
+		"version: 1\nrows:\n  - &b {a: 1}\n  - nested: {<<: *b, c: 2}\n",
 		"version: 1\nrows: []\n---\nversion: 1\n",
 	}
 	for _, src := range bad {

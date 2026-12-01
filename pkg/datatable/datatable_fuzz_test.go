@@ -71,3 +71,45 @@ func FuzzLoadYAML(f *testing.F) {
 		}
 	})
 }
+
+// FuzzLoadYAMLStructured exercises nested structs, maps, lists of structs, and untyped Document
+// parsing on arbitrary YAML inputs, checking that valid tables save deterministically and round-trip.
+func FuzzLoadYAMLStructured(f *testing.F) {
+	f.Add([]byte(canonicalQuestsYAML))
+	f.Add([]byte("version: 1\nrows:\n  - id: q1\n    rewards: []\n    stats: {}\n"))
+	f.Add([]byte("version: 1\nrows:\n  - id: q1\n    rewards:\n      - {item: gold, count: 1, extra: 2}\n"))
+	f.Add([]byte("version: 1\nrows:\n  - id: q1\n    rewards:\n      - {item: gold, count: 1, Count: 2}\n"))
+	f.Add([]byte("version: 1\nrows:\n  - id: q1\n    stats: {a: 1, a: 2}\n"))
+	f.Add([]byte("version: 1\nrows:\n  - id: q1\n    stats: {z: 1, a: 2, m: -3}\n"))
+	f.Add([]byte("version: 1\nrows:\n  - id: q1\n    rewards: &a [*a]\n"))
+	f.Add([]byte("version: 1\nrows:\n  - id: q1\n    stats: &m {a: *m}\n"))
+
+	f.Fuzz(func(t *testing.T, data []byte) {
+		if doc, err := datatable.ParseDocument("fuzz.yaml", data); err == nil {
+			if out, merr := doc.Marshal(); merr == nil {
+				if _, perr := datatable.ParseDocument("fuzz.yaml", out); perr != nil {
+					t.Fatalf("ParseDocument(doc.Marshal()) failed: %v\n%s", perr, out)
+				}
+			}
+		}
+		rows, err := datatable.LoadYAML[questRow]("fuzz.yaml", data)
+		if err != nil {
+			return
+		}
+		first, err := datatable.MarshalYAML(rows)
+		if err != nil {
+			t.Fatalf("MarshalYAML of loaded rows failed: %v", err)
+		}
+		again, err := datatable.LoadYAML[questRow]("fuzz.yaml", first)
+		if err != nil {
+			t.Fatalf("LoadYAML of saved table failed: %v\n%s", err, first)
+		}
+		second, err := datatable.MarshalYAML(again)
+		if err != nil {
+			t.Fatalf("MarshalYAML of reloaded rows failed: %v", err)
+		}
+		if !bytes.Equal(first, second) {
+			t.Fatalf("save is not canonical:\nfirst:\n%s\nsecond:\n%s", first, second)
+		}
+	})
+}

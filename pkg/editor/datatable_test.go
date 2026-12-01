@@ -427,3 +427,153 @@ func TestDataTableRegisteredRowTypeRefusesInvalidEditsInGrid(t *testing.T) {
 		t.Fatal("Undo did not reopen Data Table panel")
 	}
 }
+
+func TestDataTableNestedCellSummaryInlineEditValidationAndUndo(t *testing.T) {
+	type questReward struct {
+		Item  string `table:"item" schema:"required,minLength=1"`
+		Count int    `table:"count" schema:"minimum=1"`
+	}
+	type questRow struct {
+		ID      string         `table:"id,key"`
+		Rewards []questReward  `table:"rewards"`
+		Stats   map[string]int `table:"stats"`
+	}
+
+	const questsYAML = `version: 1
+rows:
+  - id: wolves
+    rewards:
+      - {item: gold, count: 50}
+      - {item: pelt, count: 2}
+    stats: {attack: 3, hp: 40}
+`
+	dir := writeEditorProject(t)
+	tableRel := "data/quests.yaml"
+	tablePath := filepath.Join(dir, filepath.FromSlash(tableRel))
+	if err := os.MkdirAll(filepath.Dir(tablePath), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(tablePath, []byte(questsYAML), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	ed, err := editor.New(nil, testResolver())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := editor.RegisterDataTableType[questRow](ed, "data/quests.yaml"); err != nil {
+		t.Fatalf("RegisterDataTableType: %v", err)
+	}
+	if err := ed.OpenProject(dir); err != nil {
+		t.Fatalf("OpenProject: %v", err)
+	}
+	if err := ed.OpenDataTableFile(tablePath); err != nil {
+		t.Fatalf("OpenDataTableFile: %v", err)
+	}
+
+	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
+		return editor.EditorView(cx, ed)
+	}, nsgotest.Size(1400, 900))
+	app.Settle()
+
+	// Nested cells render compact summaries before editing.
+	if !app.Exists("id:datatable-cell-0-rewards-summary") {
+		t.Fatal("expected summary button for nested list-of-structs cell")
+	}
+	if !app.Exists("id:datatable-cell-0-stats-summary") {
+		t.Fatal("expected summary button for nested map cell")
+	}
+	if app.Exists("id:datatable-cell-0-rewards") {
+		t.Fatal("inline YAML input should stay collapsed until summary is pressed")
+	}
+
+	// Open inline YAML editor for rewards, submit an invalid nested count, and confirm RowType refuses it.
+	app.Press("id:datatable-cell-0-rewards-summary")
+	app.Settle()
+	if !app.Exists("id:datatable-cell-0-rewards") {
+		t.Fatal("pressing summary did not open inline YAML editor")
+	}
+	app.Clear("id:datatable-cell-0-rewards")
+	app.Type("id:datatable-cell-0-rewards", "[{item: gold, count: nope}]")
+	app.Submit("id:datatable-cell-0-rewards")
+	app.Settle()
+
+	var ce *datatable.CellError
+	if !errors.As(ed.DataTableError(), &ce) || ce.Row != 1 || ce.Field != "rewards[0].count" {
+		t.Fatalf("DataTableError = %v, want CellError at row 1 field rewards[0].count", ed.DataTableError())
+	}
+	if !app.Exists("id:datatable-error") {
+		t.Fatal("expected error banner for invalid nested cell edit")
+	}
+	if !app.Exists("id:datatable-cell-0-rewards") {
+		t.Fatal("inline YAML input should stay open after invalid edit so designer can fix it")
+	}
+
+	// Submit an unknown nested field and confirm ErrUnknownField is reported.
+	app.Clear("id:datatable-cell-0-rewards")
+	app.Type("id:datatable-cell-0-rewards", "[{item: gold, count: 10, extra: true}]")
+	app.Submit("id:datatable-cell-0-rewards")
+	app.Settle()
+	if !errors.Is(ed.DataTableError(), datatable.ErrUnknownField) {
+		t.Fatalf("DataTableError = %v, want ErrUnknownField", ed.DataTableError())
+	}
+
+	// Submit valid inline YAML -> clears error, collapses back to summary, updates document.
+	app.Clear("id:datatable-cell-0-rewards")
+	app.Type("id:datatable-cell-0-rewards", "[{item: gem, count: 3}]")
+	app.Submit("id:datatable-cell-0-rewards")
+	app.Settle()
+	if ed.DataTableError() != nil || app.Exists("id:datatable-error") {
+		t.Fatalf("valid nested edit did not clear error: %v", ed.DataTableError())
+	}
+	if !app.Exists("id:datatable-cell-0-rewards-summary") {
+		t.Fatal("valid nested edit did not collapse back to summary")
+	}
+	saved, err := ed.SaveDataTableYAML()
+	if err != nil {
+		t.Fatalf("SaveDataTableYAML: %v", err)
+	}
+	loaded, err := datatable.LoadYAML[questRow]("quests.yaml", saved)
+	if err != nil {
+		t.Fatalf("LoadYAML after nested edit: %v\n%s", err, saved)
+	}
+	if len(loaded) != 1 || len(loaded[0].Rewards) != 1 || loaded[0].Rewards[0].Item != "gem" || loaded[0].Rewards[0].Count != 3 {
+		t.Fatalf("loaded quests = %+v", loaded)
+	}
+
+	// Single-step Undo restores exact original bytes; Redo re-applies the edit.
+	if !ed.Undo() {
+		t.Fatal("Undo failed")
+	}
+	undone, err := ed.SaveDataTableYAML()
+	if err != nil || string(undone) != questsYAML {
+		t.Fatalf("Undo did not restore exact YAML:\ngot:\n%s\nwant:\n%s", undone, questsYAML)
+	}
+	if !ed.Redo() {
+		t.Fatal("Redo failed")
+	}
+	redone, err := ed.SaveDataTableYAML()
+	if err != nil || !bytes.Equal(redone, saved) {
+		t.Fatalf("Redo did not restore edited YAML")
+	}
+
+	// Edit inline map cell via summary -> Apply button, and verify Cancel discards draft.
+	app.Press("id:datatable-cell-0-stats-summary")
+	app.Settle()
+	app.Clear("id:datatable-cell-0-stats")
+	app.Type("id:datatable-cell-0-stats", "{attack: 9, hp: 90}")
+	app.Press("id:datatable-cell-0-stats-cancel")
+	app.Settle()
+	if v, _ := ed.DataTable().Cell(0, "stats"); v.Display() != "{attack: 3, hp: 40}" {
+		t.Fatalf("Cancel modified stats to %q", v.Display())
+	}
+	app.Press("id:datatable-cell-0-stats-summary")
+	app.Settle()
+	app.Clear("id:datatable-cell-0-stats")
+	app.Type("id:datatable-cell-0-stats", "{attack: 9, hp: 90}")
+	app.Press("id:datatable-cell-0-stats-apply")
+	app.Settle()
+	if v, _ := ed.DataTable().Cell(0, "stats"); v.Display() != "{attack: 9, hp: 90}" {
+		t.Fatalf("Apply did not update stats: %q", v.Display())
+	}
+}

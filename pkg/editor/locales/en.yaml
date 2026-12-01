@@ -1773,6 +1773,8 @@ strings:
   datatable.addRow: Add Row
   datatable.addRowTooltip: Add a new row to the data table
   datatable.addTextKeyLabel: Add {col} text key
+  datatable.applyNestedCell: Apply nested cell edit
+  datatable.cancelNestedCell: Cancel nested cell edit
   datatable.cellLabel: Row {row} {col}
   datatable.clearFilter: Clear Filter
   datatable.clearFilterLabel: Clear row filter
@@ -1784,6 +1786,7 @@ strings:
   datatable.dismissError: Dismiss error
   datatable.dismissErrorLabel: Dismiss data table error
   datatable.dismissRenameRefs: Dismiss reference rewrite offer
+  datatable.editNestedCell: Edit row {row} {col} as YAML
   datatable.emptyDesc: Add a row to begin editing this data table.
   datatable.emptyFilteredDesc: Clear the filter to show all rows.
   datatable.emptyFilteredTitle: No matching rows
@@ -1796,6 +1799,10 @@ strings:
   datatable.missingTextKey: (missing)
   datatable.moveRowDown: Move row {row} down
   datatable.moveRowUp: Move row {row} up
+  datatable.nestedListSummary: '{count} items'
+  datatable.nestedMapSummary: '{count} fields: {preview}'
+  datatable.nestedNull: "null"
+  datatable.nestedYAMLPlaceholder: Inline YAML…
   datatable.pasteApply: Apply Paste
   datatable.pasteCancel: Cancel
   datatable.pastePreviewAdded: Paste {rows}×{cols} at row {row} ({col}) · +{added} new row(s)

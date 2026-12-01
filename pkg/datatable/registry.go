@@ -70,18 +70,22 @@ func RowTypeOf(t reflect.Type) (*RowType, error) {
 }
 
 func classifyGoType(t reflect.Type) (kind, elemKind ValueKind, nullable bool, err error) {
+	return classifyGoTypeVisited(t, make(map[reflect.Type]bool))
+}
+
+func classifyGoTypeVisited(t reflect.Type, seen map[reflect.Type]bool) (kind, elemKind ValueKind, nullable bool, err error) {
 	if t == exprPtrType {
 		return KindExpr, KindNull, true, nil
 	}
 	if t.Kind() == reflect.Pointer {
-		k, ek, _, err := classifyGoType(t.Elem())
+		k, ek, _, err := classifyGoTypeVisited(t.Elem(), seen)
 		return k, ek, true, err
 	}
 	if implementsTextUnmarshaler(t) {
 		return KindString, KindNull, false, nil
 	}
 	if t.Kind() == reflect.Slice {
-		ek, _, _, err := classifyGoType(t.Elem())
+		ek, _, _, err := classifyGoTypeVisited(t.Elem(), seen)
 		if err != nil {
 			return KindList, KindNull, false, err
 		}
@@ -101,6 +105,36 @@ func classifyGoType(t reflect.Type) (kind, elemKind ValueKind, nullable bool, er
 		return KindNumber, KindNull, false, nil
 	case reflect.Float32, reflect.Float64:
 		return KindNumber, KindNull, false, nil
+	case reflect.Map:
+		if !isMapKeyDecodeType(t.Key()) {
+			return KindMap, KindNull, false, fmt.Errorf("unsupported map key type %s", t.Key())
+		}
+		vk, _, _, err := classifyGoTypeVisited(t.Elem(), seen)
+		if err != nil {
+			return KindMap, KindNull, false, err
+		}
+		return KindMap, vk, false, nil
+	case reflect.Struct:
+		if t == exprType {
+			return KindString, KindNull, false, fmt.Errorf("unsupported field type %s (use *expr.Expr)", t)
+		}
+		if implementsTextMarshaler(t) {
+			return KindString, KindNull, false, fmt.Errorf("unsupported field type %s: implements encoding.TextMarshaler without encoding.TextUnmarshaler", t)
+		}
+		if seen[t] {
+			return KindMap, KindNull, false, nil
+		}
+		seen[t] = true
+		plan, err := buildNestedYAMLPlan(t)
+		if err != nil {
+			return KindMap, KindNull, false, err
+		}
+		for _, fb := range plan.fields {
+			if _, _, _, err := classifyGoTypeVisited(fb.typ, seen); err != nil {
+				return KindMap, KindNull, false, fmt.Errorf("field %q: %w", fb.name, err)
+			}
+		}
+		return KindMap, KindNull, false, nil
 	default:
 		return KindString, KindNull, false, fmt.Errorf("unsupported field type %s", t)
 	}
@@ -241,6 +275,20 @@ func decodeCell(filename string, row int, field string, val Value, fb fieldBindi
 	}
 	fv := reflect.New(fb.typ).Elem()
 	if err := assignFromYAMLNode(fv, node, 0, fb.exprVars); err != nil {
+		var cpe *cellPathError
+		if errors.As(err, &cpe) {
+			valStr := cpe.value
+			if valStr == "" && cpe.err != nil && !errors.Is(cpe.err, ErrConstraint) {
+				valStr = formatYAMLNode(node)
+			}
+			return reflect.Value{}, &CellError{
+				File:  filename,
+				Row:   row + 1,
+				Field: joinCellPath(field, cpe.path),
+				Value: valStr,
+				Err:   cpe.err,
+			}
+		}
 		return reflect.Value{}, &CellError{
 			File:  filename,
 			Row:   row + 1,
@@ -285,6 +333,25 @@ func (rt *RowType) ParseCellText(filename string, row int, field, raw string) (V
 	}
 	val, err := parseValueWithElem(spec.Kind, spec.ElemKind, raw)
 	if err != nil {
+		var cpe *cellPathError
+		if errors.As(err, &cpe) {
+			return Value{}, &CellError{
+				File:  filename,
+				Row:   row + 1,
+				Field: joinCellPath(field, cpe.path),
+				Value: cpe.value,
+				Err:   cpe.err,
+			}
+		}
+		if spec.Kind == KindMap || (spec.Kind == KindList && (spec.ElemKind == KindMap || spec.ElemKind == KindList)) {
+			return Value{}, &CellError{
+				File:  filename,
+				Row:   row + 1,
+				Field: field,
+				Value: raw,
+				Err:   err,
+			}
+		}
 		// Run through ValidateCell on the raw string so the returned error matches LoadYAML's *CellError.
 		if verr := rt.ValidateCell(filename, row, field, StringValue(raw)); verr != nil {
 			return Value{}, verr
