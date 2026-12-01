@@ -163,7 +163,7 @@ items:
 
 `renamed` 把旧道具 ID 映射到它现在的道具；链式映射会被跟随，因此 `a: b` 与 `b: c` 最终都到 `c`。`retired` 列出目录不再定义的道具：`replacement` 把存档中的堆叠换成该道具，没有 `replacement` 的条目直接丢弃，`refund` 声明游戏可为每个停用单位发放什么（`item` 必须是当前道具，`count` 省略即为 1）。每个旧 ID 都必须最终落到目录定义的道具上，`renamed` 与 `retired` 不能重叠，也不能引用当前道具或形成环；`Parse` 会拒绝这些情况并指出出错的字段。
 
-`Container.RestoreContent` 与 `Equipment.RestoreContent` 按目录声明恢复快照，并返回 `RestoreReport`，每个存档堆叠对应一条 `RestoreChange`：`Slot`、旧 ID（`From`）、当前 ID（`To`，堆叠被丢弃时为空）以及存档数量 `Count`。替换道具的 `maxStack` 低于存档数量时，多出的部分放入存档中空着的格子，不会占用其他存档堆叠所在的格子；空格不够时还原失败，容器保持不变。游戏用这份报告发放声明的退款、显示提示或记录分析事件。`Catalog.Renamed` 与 `Catalog.Retired` 暴露声明，重命名链已解析为最终 ID。
+`Container.RestoreContent` 与 `Equipment.RestoreContent` 按目录声明恢复快照，并返回 `RestoreReport`，每个发生变化的存档堆叠对应一条 `RestoreChange`——道具被重命名、被停用条目替换或整堆丢弃的堆叠——未变化的堆叠不会产生条目：`Slot`、旧 ID（`From`）、当前 ID（`To`，堆叠被丢弃时为空）以及存档数量 `Count`。替换道具的 `maxStack` 低于存档数量时，多出的部分放入存档中空着的格子，不会占用其他存档堆叠所在的格子；空格不够时还原失败，容器保持不变。游戏用这份报告发放声明的退款、显示提示或记录分析事件。`Catalog.Renamed` 与 `Catalog.Retired` 暴露声明，重命名链已解析为最终 ID。
 
 `Restore` 保持严格，会拒绝这类存档。`Container.SavePartContent` 与 `Equipment.SavePartContent` 在 `save.Game` 的 part 内应用声明，并把每份 `RestoreReport` 传给回调，因此通过 part 恢复的游戏也能处理已删除的道具；`SavePart` 保持严格。`RestoreMigrated` 直接接收重命名映射和被丢弃的 ID，用于代码中构建的目录或存放在目录之外的迁移策略。
 
