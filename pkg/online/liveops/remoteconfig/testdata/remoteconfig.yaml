@@ -1,0 +1,69 @@
+# yaml-language-server: $schema=https://nsgo.games/schemas/remoteconfig.v1.json
+version: 1
+serial: 1
+minAppVersion:
+  version: 1.2.0
+  storeURL: https://example.com/download
+  platforms:
+    - platform: ios
+      version: 1.2.1
+      storeURL: https://apps.apple.com/app/id123456
+keys:
+  - name: double_xp
+    type: bool
+    default: false
+    description: Enables double XP rewards during special events.
+  - name: starter_pack_price
+    type: int
+    default: 499
+    description: Starter pack price in cents.
+  - name: drop_rate_scale
+    type: float
+    default: 1.5
+  - name: motd
+    type: string
+    default: Welcome back!
+rules:
+  - id: jp-ios-boost
+    when:
+      platforms:
+        - ios
+      minAppVersion: 1.2.0
+      maxAppVersion: 2.0.0
+      locales:
+        - ja
+      countries:
+        - JP
+      minAccountAge: 24h0m0s
+      properties:
+        - key: vip_tier
+          op: gte
+          value: 2
+      percentage:
+        salt: jp-boost-v1
+        max: 5000
+    values:
+      double_xp: true
+      motd: Welcome from Tokyo!
+experiments:
+  - id: starter_pack_pricing
+    salt: starter-pack-2026
+    start: "2026-10-01T00:00:00Z"
+    end: "2026-11-01T00:00:00Z"
+    variants:
+      - id: control
+        weight: 5000
+      - id: cheaper
+        weight: 5000
+        values:
+          starter_pack_price: 299
+  - id: halloween_drops
+    salt: halloween-2026
+    event: halloween-2026
+    variants:
+      - id: baseline
+        weight: 5000
+      - id: boosted
+        weight: 5000
+        values:
+          drop_rate_scale: 2.5

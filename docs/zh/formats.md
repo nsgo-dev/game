@@ -2655,6 +2655,48 @@ workdays:
   - "2026-10-10"
 ```
 
+<!-- format: online/liveops/remoteconfig -->
+### 签名远程配置与 A/B 实验
+
+| 文件 | 版本 | 读写函数 | Schema | 字段 |
+| --- | --- | --- | --- | --- |
+| `remoteconfig.yaml`、已签名的 `*.remoteconfig.yaml` | `version: 1` | `remoteconfig.Parse`、`remoteconfig.Marshal`、`remoteconfig.SignBytes`、`remoteconfig.VerifyBytes` | [remoteconfig.v1.json](https://nsgo.games/schemas/remoteconfig.v1.json) | [liveops](liveops.md#签名远程配置与-ab-实验) |
+
+```yaml
+# yaml-language-server: $schema=https://nsgo.games/schemas/remoteconfig.v1.json
+version: 1
+serial: 1
+minAppVersion:
+  version: 1.2.0
+  storeURL: https://example.com/download
+keys:
+  - name: double_xp
+    type: bool
+    default: false
+  - name: starter_pack_price
+    type: int
+    default: 499
+rules:
+  - id: ios-launch-boost
+    when:
+      platforms:
+        - ios
+      minAppVersion: 1.2.0
+    values:
+      double_xp: true
+experiments:
+  - id: starter_pack_pricing
+    salt: starter-pack-2026
+    start: "2026-10-01T00:00:00Z"
+    end: "2026-11-01T00:00:00Z"
+    variants:
+      - id: control
+        weight: 5000
+      - id: cheaper
+        weight: 5000
+        values:
+          starter_pack_price: 299
+```
 <!-- format: online/liveops/schedule -->
 ### 线上运营定时计划
 
@@ -4696,6 +4738,18 @@ audioChannels: 2
 
 它保存 `GET /v1/news` 上次返回的 `ETag`、用于离线启动展示的缓存公告列表，以及玩家已标记为已读的公告 ID 排序列表。
 
+<!-- format: online/liveops#remoteconfig-cache -->
+### 远程配置客户端缓存
+
+| 文件 | 版本 | 读写函数 | 字段 |
+| --- | --- | --- | --- |
+| `RemoteConfigOptions.CachePath`（或 `core.Storage` 键 `liveops.remoteconfig.cache`） | `version: 1` | `liveops.RemoteConfig` | [liveops](liveops.md#签名远程配置与-ab-实验) |
+
+```json
+{"version":1,"etag":"\"0123456789abcdef0123456789abcdef\"","serial":1,"mode":"document","document":"version: 1\nserial: 1\n"}
+```
+
+它保存上次验签通过的 `remoteconfig.yaml`（或在 `server` 模式下保存已签名的 `GET /v1/config` 响应）、HTTP `ETag` 与 `serial`，用于离线回退与防回滚保护。`NewRemoteConfig` 启动时会重新校验 Ed25519 签名；若缓存被篡改或损坏，则安全关闭并回退到内嵌默认值。
 <!-- format: online/liveops/analytics#events -->
 ### 分析收集器按日日志
 

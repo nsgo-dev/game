@@ -55,6 +55,7 @@ import "github.com/nsgo-dev/game/pkg/online/liveops"
 | **小游戏广告**（[#1739](https://github.com/nsgo-dev/game/issues/1739)） | 纳入 | 基于宿主 `AdHost` 的 `Ads`：仅在视频完整播放时发放奖励且每次展示至多一次，区分无填充与失败结果，同一时间只展示一个广告，插屏广告遵守会话上限、最小间隔与 `Disabled` 条件，并提供暂停与输入重置钩子。小游戏宿主实现等待 [nsgo#2672](https://github.com/nsgo-dev/nsgo/issues/2672)。 |
 | **Web 门户 SDK**（[#1766](https://github.com/nsgo-dev/game/issues/1766)） | 纳入范围 | 基于 `hostbridge.Bridge`（#1486）和 `input.Actions` 的 `Portal` 与 `NewPortal`：在 `js/wasm` 上绑定 Poki（`PokiSDK`）和 CrazyGames SDK v3（`CrazyGames.SDK`），支持脚本加载、`game.yaml` 或宿主检测、`muteAudio`、防重叠且带超时恢复的插屏/激励广告间隔，以及非 Web 目标的空操作 `PortalNone`。 |
 | **墙上时钟计划**（[#1333](https://github.com/nsgo-dev/game/issues/1333)） | 纳入范围 | 不依赖 NSGo 的 `pkg/online/liveops/schedule`：基于 IANA 时区（内置 `time/tzdata`）与调用方提供的服务端时间计算日/周/月重置周期和半开区间 `[start, end)` 活动窗口。 |
+| **签名远程配置与 A/B 实验**（[#1645](https://github.com/nsgo-dev/game/issues/1645)） | 纳入范围 | 不依赖 NSGo 的 `pkg/online/liveops/remoteconfig`（`remoteconfig.yaml`、Ed25519 签名与验签、确定性分桶求值器、支持热重载的 `GET /v1/config` 服务），配合客户端 `liveops.RemoteConfig`（ETag 缓存、`Activate` 隔离、强制更新 `minAppVersion`、受同意门控的曝光事件）和 `game remoteconfig check\|sign\|diff\|keygen`。 |
 | **原生广告 SDK**（[#199](https://github.com/nsgo-dev/game/issues/199)） | 不纳入核心层 | 广告网络（AdMob、AppLovin 等）依赖专有原生 SDK，并伴随繁重的商店政策与隐私合规义务，不放入核心 `game` 模块；需要的游戏可直接通过 NSGo 嵌入原生 SDK 视图。 |
 
 ## 崩溃报告
@@ -937,5 +938,41 @@ Apple App Store 审核指南（第 3.1.1 条）与 Google Play 支付政策严�
 
 - **允许的用途**：免费赠送的宣传礼包、媒体/KOL 体验码、停服维护补偿、预约奖励以及未在商店外售卖的免费活动福利，以及通过商店原生机制核销的官方促销码。
 - **禁止的用途**：在外部网站出售礼包码、货币包或付费 DLC 解锁码，并让 iOS/Android 玩家在移动端应用内输入以绕过应用内购或 Google Play 结算（除非明确获得商店所在地区的外部购买资质）。若移动端可能被审核判定为绕过内购，请在 iOS/Android 客户端隐藏兑换码输入框、改为在网页端核销后发放到玩家服务端收件箱，或确保活动仅用于免费运营福利。
+
+## 签名远程配置与 A/B 实验
+
+```go
+import (
+	"github.com/nsgo-dev/game/pkg/online/liveops"
+	"github.com/nsgo-dev/game/pkg/online/liveops/remoteconfig"
+)
+```
+
+`pkg/online/liveops/remoteconfig` 定义了带版本号的 `remoteconfig.yaml` 格式（[文件格式](formats.md#签名远程配置与-ab-实验)）、Ed25519 签名与验签、客户端与服务端共享的无 NSGo 依赖求值器、语义差异比较，以及可选的自部署 HTTP 求值服务（`Service.Handler()`，可挂载到 `pkg/online/backend`）。客户端通过 `liveops.RemoteConfig` 提供 ETag 条件拉取、离线缓存、`Activate` 隔离、强制更新检查和受同意门控的实验曝光上报。
+
+### 格式、签名与求值顺序
+
+- **`remoteconfig.yaml`（`version: 1`）** 声明带类型的配置键（`bool`、`int`、`float`、`string`）与默认值、用于防回滚保护的可选 `serial`、面向无专用服务器游戏的强制更新 `minAppVersion`（支持全局及按平台的最低语义版本和 HTTPS 商店链接）、按顺序匹配的受众 `rules` 以及带权重的 `experiments`。
+- **受众条件（`when`）** 支持 `platforms`、`minAppVersion`..`maxAppVersion`（SemVer 2.0.0）、支持语言前缀匹配的 BCP 47 `locales`、ISO 3166-1 alpha-2 `countries`、`minAccountAge`..`maxAccountAge`、来自分析画像的账号自定义 `properties`（`eq`、`neq`、`gt`、`gte`、`lt`、`lte`、`in`、`exists`），以及 `[0, 10000)` 万分比区间的确定性 `percentage` 分桶。
+- **实验窗口** 支持显式的半开区间 RFC 3339 时间戳 `[start, end)`，或引用 `schedule.Schedule` 的活动窗口 ID（`event: halloween-2026`）。
+- **求值顺序**严格确定：
+  1. 按声明顺序第一个命中且其分配变体覆盖该键的进行中实验。
+  2. 按声明顺序第一个命中且覆盖该键的受众规则。
+  3. 该键声明的默认值。
+- **稳定分桶**对 `"nsgo-remoteconfig-bucket-v1\x00" || salt || "\x00" || subject` 计算 SHA-256，取摘要前 8 字节大端 `uint64` 对 `10000` 取模；其中已登录玩家以 `AccountID` 作为 `subject`，匿名玩家以 `InstallID` 作为 `subject`。玩家在多次重启、跨设备及多个服务副本间保持同一实验分组。
+- **Ed25519 签名**对带域分隔符的规范无签名 YAML 字节（`"nsgo-remoteconfig-v1\x00" || CanonicalBytes(doc)`）签名，并以 `v1.<keyID>.<base64url>` 写入 `signature` 字段。客户端固定一个或多个 Ed25519 公钥（`RemoteConfigOptions.PublicKeys`），防止 CDN 或过期缓存篡改开关或回滚 `serial`。
+
+### 客户端（`liveops.RemoteConfig`）
+
+- `NewRemoteConfig` 要求至少配置一个固定的 Ed25519 `PublicKey`，拒绝非 HTTPS 端点（本地开发回环地址除外），加载内嵌的 `Defaults`/`DefaultsYAML`，并在启动时重新校验 `CachePath`（或 `core.Storage`）中的缓存签名，使离线启动在第一帧即可使用上次有效配置；缓存被篡改或损坏时安全关闭并回退到内嵌默认值。
+- `Fetch(ctx)` 在存在缓存 ETag 时发送 `If-None-Match`，强制限制 `Timeout` 与 `MaxResponseBytes`（默认 1 MiB），校验 Ed25519 签名，拒绝 `serial` 回滚（`remoteconfig.ErrRollback`），将验签后的内容持久化到缓存，并仅暂存到待激活区，不修改当前生效值。
+- `Activate()` 在游戏选择的安全边界（例如关卡切换或返回主界面）原子切换生效配置，确保关卡中途不会改变数值。类型化读取接口（`Bool`、`Int`、`Float`、`String`）、`Lookup` 与 `UpdateRequired` 均只读取已生效配置。
+- **曝光事件**通过 `liveops.Analytics` 上报 `liveops.ExposureEventName`（`"experiment_exposure"`，附带 `experiment`、`variant`、`bucket` 与 `serial`）。严格遵循隐私同意：未授权分析同意时不发送也不缓存任何曝光事件；玩家同意后调用 `ReportExposures()` 即可将当前尚未上报的实验曝光每会话去重发送一次。
+
+### 服务端（`remoteconfig.Service`）与 CLI（`game remoteconfig`）
+
+- `remoteconfig.NewService` 在 Go 侧提供 `Evaluate(ctx, identity)`，并通过 HTTP 提供 `GET /v1/config`（按玩家求值的 JSON 响应，带 `ETag` / `If-None-Match` -> `304`、可选 `Authorization: Bearer` 鉴权、`X-Install-ID`、分析 `ProfileProvider` 画像补全和可选 Ed25519 `SigningKey` 签名）以及 `GET /v1/config/document`（带 `ETag` 的规范签名 YAML）。
+- `Reload()` 与 `AutoReload: true` 支持无需重启原子热重载 `remoteconfig.yaml`（及可选 `schedule.yaml`）；若新文件校验或验签失败，则保留上一份有效配置继续提供服务。
+- `game remoteconfig keygen|check|sign|diff` 用于生成 Ed25519 密钥、校验配置文件（支持 `-verify -key` 与 `-schedule` 交叉校验）、签名并可选更新 `-serial`，以及输出两个版本间的语义差异（见 [CLI](cli.md#remoteconfig)）。
 
 服务端持有的余额见[经济系统](economy.md)。钱包核心支持并发和幂等，持久化 records、授权与购买通知集成由经济服务负责。

@@ -24,6 +24,7 @@ import (
 	"github.com/nsgo-dev/game/pkg/modding"
 	"github.com/nsgo-dev/game/pkg/modding/modtest"
 	"github.com/nsgo-dev/game/pkg/online/liveops"
+	"github.com/nsgo-dev/game/pkg/online/liveops/remoteconfig"
 	"github.com/nsgo-dev/game/pkg/particles"
 	"github.com/nsgo-dev/game/pkg/pathfind3d/navbake3d"
 	"github.com/nsgo-dev/game/pkg/project"
@@ -1573,6 +1574,34 @@ func TestMatch3SchemaShapeAndValidation(t *testing.T) {
 	} {
 		if err := s.ValidateYAML([]byte(bad)); err == nil {
 			t.Fatalf("match3 schema accepted invalid YAML:\n%s", bad)
+		}
+	}
+}
+
+func TestRemoteConfigSchemaShapeAndValidation(t *testing.T) {
+	s := schemaAt(t, remoteconfig.SchemaURL)
+	if s.Schema != jsonschema.Draft07 || s.ID != remoteconfig.SchemaURL {
+		t.Fatalf("$schema %q, $id %q", s.Schema, s.ID)
+	}
+	if version := s.Property("version"); version == nil || version.Const != int64(remoteconfig.FormatVersion) {
+		t.Fatalf("version property = %+v", version)
+	}
+	data, err := os.ReadFile(filepath.Join(root, "pkg", "online", "liveops", "remoteconfig", "testdata", "remoteconfig.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.ValidateYAML(data); err != nil {
+		t.Fatalf("remoteconfig schema refused testdata/remoteconfig.yaml: %v", err)
+	}
+	for _, bad := range []string{
+		"version: 1\nunknownKey: true\n",
+		"version: 2\n",
+		"version: 1\nserial: -1\n",
+		"version: 1\nkeys:\n  - name: flag\n    type: object\n    default: true\n",
+		"version: 1\nexperiments:\n  - id: ab\n    salt: s\n    variants:\n      - id: a\n        weight: 20000\n",
+	} {
+		if err := s.ValidateYAML([]byte(bad)); err == nil {
+			t.Fatalf("remoteconfig schema accepted invalid YAML:\n%s", bad)
 		}
 	}
 }

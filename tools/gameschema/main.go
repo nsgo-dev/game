@@ -38,6 +38,7 @@ import (
 	"github.com/nsgo-dev/game/pkg/modding/modtest"
 	"github.com/nsgo-dev/game/pkg/online/liveops"
 	"github.com/nsgo-dev/game/pkg/online/liveops/inbox"
+	"github.com/nsgo-dev/game/pkg/online/liveops/remoteconfig"
 	"github.com/nsgo-dev/game/pkg/online/netplay"
 	"github.com/nsgo-dev/game/pkg/online/netplay/wire"
 	"github.com/nsgo-dev/game/pkg/online/social"
@@ -688,6 +689,15 @@ var formats = []format{
 		pkg:     "online/liveops/inbox",
 		version: inbox.CodesVersion,
 		// ParseCodes decodes rateLimit.window straight into time.Duration, which go.yaml.in/yaml/v3 reads only from a string.
+		types: durationStringTypes,
+	},
+	{
+		url:     remoteconfig.SchemaURL,
+		title:   "NSGo game signed remote config and A/B experiments (version 1)",
+		typ:     reflect.TypeFor[remoteconfig.Document](),
+		pkg:     "online/liveops/remoteconfig",
+		version: remoteconfig.FormatVersion,
+		// Parse decodes account age durations strictly as Go duration strings.
 		types: durationStringTypes,
 	},
 	{

@@ -856,6 +856,17 @@ Supports the end-to-end [mod authoring workflow](modding-for-players.md) for gam
 - `run [-watch=true] [-no-check] <game> <mod-dir>` starts a compiled game binary or Go game project directory with `NSGO_MOD_DEV_DIR` (and `NSGO_MOD_DEV_WATCH=1` when `-watch` is true) so the mod loads and hot-reloads from disk on save.
 - `pack [-kit <dir>] [-out <file.zip>] [mod-dir]` validates the mod and writes a deterministic `.zip` archive with `mod.yaml` at the root, sorted paths, zeroed timestamps, and strict symlink rejection.
 
+### remoteconfig
+
+```sh
+go tool game remoteconfig keygen -out ops/remoteconfig.pem
+go tool game remoteconfig check -schedule schedule.yaml remoteconfig.yaml
+go tool game remoteconfig sign -key ops/remoteconfig.pem -serial 4 -out dist/remoteconfig.yaml remoteconfig.yaml
+go tool game remoteconfig diff prev/remoteconfig.yaml remoteconfig.yaml
+```
+
+Validates, signs, diffs and generates Ed25519 keys for `remoteconfig.yaml` files ([liveops](liveops.md#signed-remote-config-and-ab-experiments)): `keygen` writes a PKCS #8 Ed25519 private key PEM file (`0600`) and prints its `key_id` and base64 `public_key` for client pinning; `check` validates the YAML schema, key types, semver ranges and experiment weights, optionally cross-checking experiment `event:` windows against `-schedule` and verifying the Ed25519 signature against `-key` (`-verify`); `sign` signs the canonical unsigned YAML bytes (optionally updating `-serial`) and writes to `-out`, `-in-place`, or stdout; `diff` prints a deterministic semantic summary of changes between two revisions, ignoring signature-only differences.
+
 ### completion
 
 ```sh

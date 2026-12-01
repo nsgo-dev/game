@@ -856,6 +856,17 @@ go tool game mod pack -kit ./caverun-mod-kit -out my-mod-0.1.0.zip ./my-mod
 - `run [-watch=true] [-no-check] <game> <mod-dir>` 以 `NSGO_MOD_DEV_DIR`（开启 `-watch` 时同时设置 `NSGO_MOD_DEV_WATCH=1`）启动编译后的游戏可执行文件或 Go 游戏项目目录，保存文件时自动从磁盘热重载模组。
 - `pack [-kit <dir>] [-out <file.zip>] [mod-dir]` 先校验模组，再写出根目录包含 `mod.yaml`、路径排序、时间戳归零且拒绝符号链接的确定性 `.zip` 压缩包。
 
+### remoteconfig
+
+```sh
+go tool game remoteconfig keygen -out ops/remoteconfig.pem
+go tool game remoteconfig check -schedule schedule.yaml remoteconfig.yaml
+go tool game remoteconfig sign -key ops/remoteconfig.pem -serial 4 -out dist/remoteconfig.yaml remoteconfig.yaml
+go tool game remoteconfig diff prev/remoteconfig.yaml remoteconfig.yaml
+```
+
+校验、签名、比较 `remoteconfig.yaml` 文件并生成 Ed25519 签名密钥（见 [liveops](liveops.md#签名远程配置与-ab-实验)）：`keygen` 写出权限为 `0600` 的 PKCS #8 Ed25519 私钥 PEM 文件，并打印供客户端固定的 `key_id` 和 base64 `public_key`；`check` 校验 YAML 结构、键类型、语义版本范围与实验权重，支持用 `-schedule` 交叉校验实验的 `event:` 活动窗口，并用 `-key`（`-verify`）校验 Ed25519 签名；`sign` 对规范无签名 YAML 字节签名（可选通过 `-serial` 更新修订号），写出到 `-out`、`-in-place` 或标准输出；`diff` 输出两份配置间的确定性语义差异（忽略仅签名变化）。
+
 ### completion
 
 ```sh

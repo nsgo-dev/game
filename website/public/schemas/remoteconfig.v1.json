@@ -1,0 +1,376 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://nsgo.games/schemas/remoteconfig.v1.json",
+  "title": "NSGo game signed remote config and A/B experiments (version 1)",
+  "description": "Document is the root of a versioned remoteconfig.yaml file.",
+  "type": "object",
+  "properties": {
+    "version": {
+      "description": "Version is the schema version; it must equal FormatVersion (1).",
+      "type": "integer",
+      "const": 1
+    },
+    "serial": {
+      "description": "Serial is an optional monotonically increasing revision number for anti-rollback protection on clients.",
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 9223372036854776000
+    },
+    "minAppVersion": {
+      "description": "MinAppVersion optionally declares a forced-update minimum version and store links.",
+      "allOf": [
+        {
+          "$ref": "#/definitions/MinAppVersion"
+        }
+      ]
+    },
+    "keys": {
+      "description": "Keys lists every declared remote config key with its type and default value, in declaration order.",
+      "type": "array",
+      "items": {
+        "$ref": "#/definitions/Key"
+      }
+    },
+    "rules": {
+      "description": "Rules lists ordered targeting audiences and their key overrides; the first matching rule wins per key.",
+      "type": "array",
+      "items": {
+        "$ref": "#/definitions/Rule"
+      }
+    },
+    "experiments": {
+      "description": "Experiments lists A/B experiments with deterministic bucketing, weighted variants and optional windows.",
+      "type": "array",
+      "items": {
+        "$ref": "#/definitions/Experiment"
+      }
+    },
+    "signature": {
+      "description": "Signature is an optional Ed25519 signature (\"v1.<keyID>.<base64url>\") over the canonical unsigned document.",
+      "type": "string"
+    }
+  },
+  "required": [
+    "version"
+  ],
+  "additionalProperties": false,
+  "definitions": {
+    "Condition": {
+      "description": "Condition defines audience predicates evaluated against an Identity. All specified fields must match.",
+      "type": "object",
+      "properties": {
+        "platforms": {
+          "description": "Platforms matches when Identity.Platform equals any listed platform (case-insensitive).",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "minAppVersion": {
+          "description": "MinAppVersion matches when Identity.AppVersion is greater than or equal to this semantic version.",
+          "type": "string"
+        },
+        "maxAppVersion": {
+          "description": "MaxAppVersion matches when Identity.AppVersion is less than or equal to this semantic version.",
+          "type": "string"
+        },
+        "locales": {
+          "description": "Locales matches when Identity.Locale equals or has a BCP 47 language prefix matching any listed tag (case-insensitive).",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "countries": {
+          "description": "Countries matches when Identity.Country equals any listed ISO 3166-1 alpha-2 country code (case-insensitive).",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "minAccountAge": {
+          "description": "MinAccountAge matches when now minus Identity.AccountCreated is at least this non-negative Go duration.",
+          "type": "string"
+        },
+        "maxAccountAge": {
+          "description": "MaxAccountAge matches when now minus Identity.AccountCreated is at most this non-negative Go duration.",
+          "type": "string"
+        },
+        "properties": {
+          "description": "Properties matches custom per-account scalar properties (for example from analytics.AccountProfile.Properties).",
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/PropertyCondition"
+          }
+        },
+        "percentage": {
+          "description": "Percentage restricts the match to players whose deterministic bucket in [0, 10000) falls in [Min, Max).",
+          "allOf": [
+            {
+              "$ref": "#/definitions/PercentageBucket"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "Experiment": {
+      "description": "Experiment defines a deterministic A/B test with weighted variants and an optional schedule window.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "description": "ID uniquely identifies the experiment within the document and in exposure events.",
+          "type": "string",
+          "minLength": 1
+        },
+        "description": {
+          "description": "Description is an optional summary of the experiment's hypothesis.",
+          "type": "string"
+        },
+        "salt": {
+          "description": "Salt hashes with the player's AccountID (or InstallID) to place them in a stable bucket in [0, 10000).",
+          "type": "string",
+          "minLength": 1
+        },
+        "when": {
+          "description": "When optionally restricts eligibility to players matching the Condition.",
+          "allOf": [
+            {
+              "$ref": "#/definitions/Condition"
+            }
+          ]
+        },
+        "start": {
+          "description": "Start is an optional inclusive RFC 3339 timestamp when the experiment activates (mutually exclusive with Event).",
+          "type": "string"
+        },
+        "end": {
+          "description": "End is an optional exclusive RFC 3339 timestamp when the experiment ends (mutually exclusive with Event).",
+          "type": "string"
+        },
+        "event": {
+          "description": "Event optionally binds the experiment window to an event ID in a schedule.Schedule (mutually exclusive with Start/End).",
+          "type": "string"
+        },
+        "variants": {
+          "description": "Variants lists the experiment's variants and their weights in basis points (sum must be in 1..10000).",
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/Variant"
+          }
+        }
+      },
+      "required": [
+        "id",
+        "salt",
+        "variants"
+      ],
+      "additionalProperties": false
+    },
+    "Key": {
+      "description": "Key declares one typed remote config key and its default value.",
+      "type": "object",
+      "properties": {
+        "name": {
+          "description": "Name uniquely identifies the key within the document.",
+          "type": "string",
+          "minLength": 1
+        },
+        "type": {
+          "description": "Type is the scalar value type: bool, int, float or string.",
+          "type": "string",
+          "enum": [
+            "bool",
+            "int",
+            "float",
+            "string"
+          ]
+        },
+        "default": {
+          "description": "Default is the typed fallback value used when no experiment or rule overrides this key."
+        },
+        "description": {
+          "description": "Description is an optional human-readable note explaining how the game uses this key.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "type",
+        "default"
+      ],
+      "additionalProperties": false
+    },
+    "MinAppVersion": {
+      "description": "MinAppVersion declares a forced-update floor and optional store links for games without a dedicated server.",
+      "type": "object",
+      "properties": {
+        "version": {
+          "description": "Version is the default minimum semantic version required (for example \"1.2.0\").",
+          "type": "string",
+          "minLength": 1
+        },
+        "storeURL": {
+          "description": "StoreURL is the default HTTPS store link shown when an update is required.",
+          "type": "string"
+        },
+        "platforms": {
+          "description": "Platforms optionally overrides the minimum version and store link for specific platforms.",
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/PlatformMinVersion"
+          }
+        }
+      },
+      "required": [
+        "version"
+      ],
+      "additionalProperties": false
+    },
+    "PercentageBucket": {
+      "description": "PercentageBucket selects a half-open range [Min, Max) of the 10,000 deterministic buckets (basis points).",
+      "type": "object",
+      "properties": {
+        "salt": {
+          "description": "Salt separates this rollout's hash space from other rollouts and experiments.",
+          "type": "string",
+          "minLength": 1
+        },
+        "min": {
+          "description": "Min is the inclusive lower bucket bound in [0, 9999].",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9999
+        },
+        "max": {
+          "description": "Max is the exclusive upper bucket bound in [1, 10000]; it must be strictly greater than Min.",
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 10000
+        }
+      },
+      "required": [
+        "salt",
+        "max"
+      ],
+      "additionalProperties": false
+    },
+    "PlatformMinVersion": {
+      "description": "PlatformMinVersion overrides MinAppVersion for one client platform.",
+      "type": "object",
+      "properties": {
+        "platform": {
+          "description": "Platform is the platform identifier (for example \"ios\", \"android\", \"steam\", \"web\").",
+          "type": "string",
+          "minLength": 1
+        },
+        "version": {
+          "description": "Version is the minimum semantic version required on this platform.",
+          "type": "string",
+          "minLength": 1
+        },
+        "storeURL": {
+          "description": "StoreURL is the HTTPS store link for this platform.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "platform",
+        "version"
+      ],
+      "additionalProperties": false
+    },
+    "PropertyCondition": {
+      "description": "PropertyCondition compares one custom per-account property against Value.",
+      "type": "object",
+      "properties": {
+        "key": {
+          "description": "Key is the custom property name on Identity.Properties.",
+          "type": "string",
+          "minLength": 1
+        },
+        "op": {
+          "description": "Op is the comparison operator: eq (default), neq, gt, gte, lt, lte, in or exists.",
+          "type": "string",
+          "enum": [
+            "eq",
+            "neq",
+            "gt",
+            "gte",
+            "lt",
+            "lte",
+            "in",
+            "exists"
+          ]
+        },
+        "value": {
+          "description": "Value is the comparison scalar (or list of scalars for OpIn); omitted for OpExists."
+        }
+      },
+      "required": [
+        "key"
+      ],
+      "additionalProperties": false
+    },
+    "Rule": {
+      "description": "Rule targets a player audience and overrides one or more declared keys when its Condition matches.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "description": "ID uniquely identifies the rule within the document.",
+          "type": "string",
+          "minLength": 1
+        },
+        "description": {
+          "description": "Description is an optional note describing the audience or intent of this rule.",
+          "type": "string"
+        },
+        "when": {
+          "description": "When defines the audience predicates (logical AND). An empty Condition matches every player.",
+          "allOf": [
+            {
+              "$ref": "#/definitions/Condition"
+            }
+          ]
+        },
+        "values": {
+          "description": "Values overrides one or more declared keys with values matching each key's declared Type.",
+          "type": "object",
+          "additionalProperties": {}
+        }
+      },
+      "required": [
+        "id",
+        "values"
+      ],
+      "additionalProperties": false
+    },
+    "Variant": {
+      "description": "Variant is one arm of an Experiment.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "description": "ID uniquely identifies the variant within its Experiment.",
+          "type": "string",
+          "minLength": 1
+        },
+        "weight": {
+          "description": "Weight is the variant's traffic allocation in basis points (0..10000; 100 = 1%).",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 10000
+        },
+        "values": {
+          "description": "Values overrides one or more declared keys when this variant is assigned; omitted for a pure control arm.",
+          "type": "object",
+          "additionalProperties": {}
+        }
+      },
+      "required": [
+        "id",
+        "weight"
+      ],
+      "additionalProperties": false
+    }
+  }
+}

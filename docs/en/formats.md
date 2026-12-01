@@ -2655,6 +2655,48 @@ workdays:
   - "2026-10-10"
 ```
 
+<!-- format: online/liveops/remoteconfig -->
+### Signed remote config and A/B experiments
+
+| Files | Version | Read and written by | Schema | Fields |
+| --- | --- | --- | --- | --- |
+| `remoteconfig.yaml`, signed `*.remoteconfig.yaml` | `version: 1` | `remoteconfig.Parse`, `remoteconfig.Marshal`, `remoteconfig.SignBytes`, `remoteconfig.VerifyBytes` | [remoteconfig.v1.json](https://nsgo.games/schemas/remoteconfig.v1.json) | [liveops](liveops.md#signed-remote-config-and-ab-experiments) |
+
+```yaml
+# yaml-language-server: $schema=https://nsgo.games/schemas/remoteconfig.v1.json
+version: 1
+serial: 1
+minAppVersion:
+  version: 1.2.0
+  storeURL: https://example.com/download
+keys:
+  - name: double_xp
+    type: bool
+    default: false
+  - name: starter_pack_price
+    type: int
+    default: 499
+rules:
+  - id: ios-launch-boost
+    when:
+      platforms:
+        - ios
+      minAppVersion: 1.2.0
+    values:
+      double_xp: true
+experiments:
+  - id: starter_pack_pricing
+    salt: starter-pack-2026
+    start: "2026-10-01T00:00:00Z"
+    end: "2026-11-01T00:00:00Z"
+    variants:
+      - id: control
+        weight: 5000
+      - id: cheaper
+        weight: 5000
+        values:
+          starter_pack_price: 299
+```
 <!-- format: online/liveops/schedule -->
 ### Liveops schedules
 
@@ -4696,6 +4738,18 @@ It keeps the random per-install identifier, monotonic sequence number, active se
 
 It stores the last `ETag` returned by `GET /v1/news`, the cached filtered posts for offline startup display, and the sorted list of post IDs the player has marked read.
 
+<!-- format: online/liveops#remoteconfig-cache -->
+### Remote config client cache
+
+| Files | Version | Read and written by | Fields |
+| --- | --- | --- | --- |
+| `RemoteConfigOptions.CachePath` (or `core.Storage` key `liveops.remoteconfig.cache`) | `version: 1` | `liveops.RemoteConfig` | [liveops](liveops.md#signed-remote-config-and-ab-experiments) |
+
+```json
+{"version":1,"etag":"\"0123456789abcdef0123456789abcdef\"","serial":1,"mode":"document","document":"version: 1\nserial: 1\n"}
+```
+
+It stores the last verified signed `remoteconfig.yaml` (or signed `GET /v1/config` response in `server` mode), its HTTP `ETag`, and its `serial` for offline fallback and anti-rollback protection. `NewRemoteConfig` re-verifies the Ed25519 signature on load and falls back to embedded defaults if the cache is tampered with or corrupt.
 <!-- format: online/liveops/analytics#events -->
 ### Analytics collector daily log
 

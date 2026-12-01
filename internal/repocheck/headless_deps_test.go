@@ -17,6 +17,7 @@ var headlessPackages = []string{
 	"./pkg/online/liveops/analytics",
 	"./pkg/online/liveops/crashreport",
 	"./pkg/online/liveops/inbox/...",
+	"./pkg/online/liveops/remoteconfig",
 	"./pkg/online/liveops/schedule",
 	"./pkg/online/realtime/...",
 	"./pkg/online/storeverify/...",

@@ -162,6 +162,7 @@ Every non-internal package under `github.com/nsgo-dev` (shown relative to that p
 | `game/pkg/online/liveops/crashreport` | Experimental | NSGo-free crash report JSON schema (`CrashReport`, `StepRecord`) shared by `liveops` and `server` |
 | `game/pkg/online/liveops/inbox` | Experimental | NSGo-free server-side news (`news.yaml`), lazy broadcast and per-account player inbox with atomic economy claims, rate-limited redeemable codes (`codes.yaml`), and admin commands |
 | `game/pkg/online/liveops/inbox/storetest` | Experimental | Conformance test suite for `economy.RecordStore` implementations backing `game/pkg/online/liveops/inbox` |
+| `game/pkg/online/liveops/remoteconfig` | Experimental | NSGo-free signed `remoteconfig.yaml`, Ed25519 verification, deterministic A/B experiment bucketing evaluator, diffing, and hot-reloading `GET /v1/config` HTTP service |
 | `game/pkg/online/liveops/schedule` | Experimental | NSGo-free wall-clock daily/weekly/monthly resets and event windows from `schedule.yaml` with embedded `time/tzdata` |
 | `game/pkg/online/economy` | Experimental | Self-hosted server-owned wallet and inventory service (`Service`, `Wallet`, `Config`, HTTP `Handler`, `AdminRoutes`) over `records.Tx`, with idempotent grants/spends/exchanges, catalog exchanges, App Store purchase credits/revocations and append-only ledger |
 | `game/cmd/economyd` | Experimental | Self-hosted economy daemon |
