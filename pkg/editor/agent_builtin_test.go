@@ -467,8 +467,30 @@ func (f *fakeBuiltInToolsWithInstructions) CallTool(_ context.Context, name stri
 	return editor.AgentToolCallResult{Text: "tool-ok:" + name}, nil
 }
 
+type capturedAnthropicSystem string
+
+func (s *capturedAnthropicSystem) UnmarshalJSON(data []byte) error {
+	var str string
+	if err := json.Unmarshal(data, &str); err == nil {
+		*s = capturedAnthropicSystem(str)
+		return nil
+	}
+	var blocks []struct {
+		Text string `json:"text"`
+	}
+	if err := json.Unmarshal(data, &blocks); err != nil {
+		return err
+	}
+	parts := make([]string, 0, len(blocks))
+	for _, b := range blocks {
+		parts = append(parts, b.Text)
+	}
+	*s = capturedAnthropicSystem(strings.Join(parts, "\n\n"))
+	return nil
+}
+
 type capturedAnthropicCall struct {
-	System   string `json:"system"`
+	System   capturedAnthropicSystem `json:"system"`
 	Messages []struct {
 		Role    string          `json:"role"`
 		Content json.RawMessage `json:"content"`
@@ -654,7 +676,7 @@ func TestBuiltInAgentDeliversComposerContextViewportAndFollowUpHistory(t *testin
 		"Keep combat crisp and readable",
 		"Keep edits focused and deterministic.",
 	} {
-		if !strings.Contains(c1.System, want) {
+		if !strings.Contains(string(c1.System), want) {
 			t.Errorf("Turn 1 system prompt missing %q:\n%s", want, c1.System)
 		}
 	}

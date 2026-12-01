@@ -22,6 +22,6 @@ Issue #1746: agent usage in `editor.yaml` counted requests, reviewed changes and
 
 ## Consequences
 
-- Nothing records spend or enforces the caps yet: the built-in runner, the Claude Code and Codex parsers (`total_cost_usd`, `usage`), automations and the Usage page still need to call `RecordAgentSpend`, check `AgentSpendCapReached`, `requestSpendLimitUSD` and `toolCallLimit`, and show the totals. Prompt caching and per-thread or per-automation totals are also open in #1746.
+- Follow-up enforcement, `usage.yaml` per-turn/thread/automation accounting, prompt caching, tool-schema trimming, automation cap queueing, and the Usage & privacy UI landed in [Editor agent usage.yaml ledger, spend caps, prompt caching, and automation limits](2026-12-02-editor-agent-usage-yaml-and-spend-caps-1746.md).
 - Older editors that refuse unknown fields fail to load an `editor.yaml` that carries the new fields; the file is per-computer, so this only affects downgrading the editor on the same machine.
 - `pkg/editor/agent_spend_test.go` covers the YAML round trip, a cap alone surviving encode, refused invalid values, the weekly cap and the weekly reset of every counter.

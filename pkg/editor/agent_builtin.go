@@ -53,6 +53,18 @@ var (
 	// ErrAgentLimitReached is returned when a request cannot run immediately because the weekly request limit has been reached.
 	ErrAgentLimitReached = errors.New("editor: weekly agent request limit reached")
 
+	// ErrAgentSpendCapReached is returned when a request cannot run immediately because the weekly spend cap has been reached.
+	ErrAgentSpendCapReached = errors.New("editor: weekly agent spend cap reached")
+
+	// ErrAgentRequestSpendLimitReached is returned when a single request reaches its per-request spend ceiling.
+	ErrAgentRequestSpendLimitReached = errors.New("editor: per-request agent spend cap reached")
+
+	// ErrAgentToolCallLimitReached is returned when a single request reaches its per-request tool-call ceiling.
+	ErrAgentToolCallLimitReached = errors.New("editor: per-request tool-call limit reached")
+
+	// ErrAutomationDailyLimitReached is returned when an automation has reached its daily run cap.
+	ErrAutomationDailyLimitReached = errors.New("editor: daily automation run limit reached")
+
 	// ErrAgentAPIKeyMissing is returned when the built-in agent has no API key stored in NSGo secrets or the system keychain.
 	ErrAgentAPIKeyMissing = errors.New("editor: built-in agent API key is not configured in system keychain")
 
@@ -263,13 +275,17 @@ func (r AgentModelRoute) IsBuiltIn() bool {
 	return r == AgentRouteBuiltInDefault || r == AgentRouteBuiltInFast
 }
 
-// AgentQueuedRequest is a prompt queued while offline or while the weekly request limit is reached (waiting for explicit user send).
+// AgentQueuedRequest is a prompt or automation run queued while offline or while a spend/request/daily cap is reached (waiting for explicit user send).
 type AgentQueuedRequest struct {
-	ID       string
-	Task     AgentTaskKind
-	Prompt   string
-	QueuedAt time.Time
-	Offline  bool
+	ID             string
+	Task           AgentTaskKind
+	Prompt         string
+	QueuedAt       time.Time
+	Offline        bool
+	AutomationID   string
+	AutomationName string
+	TriggerDetail  string
+	CapReason      string
 }
 
 // AgentModelErrorState describes a live model API error card (such as HTTP 529 overloaded) with retry progress and an optional switch to another connected agent.
@@ -460,7 +476,7 @@ func (e *Editor) refreshAgentLimitStatus() {
 	if e == nil || e.agent.mode == AgentModeNone || e.agent.offline {
 		return
 	}
-	if e.AgentWeeklyLimitReached() {
+	if e.AgentCapReached() {
 		if e.agent.activeRunCancel == nil {
 			e.agent.status = AgentStatusLimitReached
 			e.updateAgentAnnouncement()
@@ -507,8 +523,8 @@ func (e *Editor) RemoveQueuedAgentRequest(id string) bool {
 	return false
 }
 
-// SendQueuedAgentRequest dispatches one queued request once back online and below the weekly limit.
-// While offline or while the weekly limit is still reached, it returns an error and leaves the item queued.
+// SendQueuedAgentRequest dispatches one queued request once back online and below the weekly request/spend caps.
+// While offline or while a cap is still reached, it returns an error and leaves the item queued.
 func (e *Editor) SendQueuedAgentRequest(id string) error {
 	if e == nil {
 		return errors.New("editor: nil editor")
@@ -517,6 +533,9 @@ func (e *Editor) SendQueuedAgentRequest(id string) error {
 		return errors.New("editor: cannot send queued request while offline")
 	}
 	e.refreshAgentLimitStatus()
+	if e.AgentSpendCapReached() {
+		return ErrAgentSpendCapReached
+	}
 	if e.AgentWeeklyLimitReached() {
 		return ErrAgentLimitReached
 	}
@@ -531,6 +550,31 @@ func (e *Editor) SendQueuedAgentRequest(id string) error {
 		return fmt.Errorf("editor: queued request %q not found", id)
 	}
 	q := e.agent.queued[idx]
+	if q.AutomationID != "" {
+		if e.AutomationDailyLimitReached(q.AutomationID) {
+			return ErrAutomationDailyLimitReached
+		}
+		rule := AutomationRule{
+			ID:          q.AutomationID,
+			Name:        q.AutomationName,
+			Enabled:     true,
+			Instruction: q.Prompt,
+		}
+		for _, r := range e.Automations().Automations {
+			if r.ID == q.AutomationID {
+				rule = r
+				break
+			}
+		}
+		e.agent.queued = append(e.agent.queued[:idx], e.agent.queued[idx+1:]...)
+		if !e.startAutomationTask(rule, q.TriggerDetail) {
+			pos := min(idx, len(e.agent.queued))
+			e.agent.queued = slices.Insert(e.agent.queued, pos, q)
+			e.notify()
+			return errors.New("editor: could not start queued automation")
+		}
+		return nil
+	}
 	e.agent.queued = append(e.agent.queued[:idx], e.agent.queued[idx+1:]...)
 	if err := e.SubmitAgentTaskPrompt(q.Task, q.Prompt); err != nil {
 		// Restore on failure so the user does not lose their queued prompt.
@@ -539,7 +583,6 @@ func (e *Editor) SendQueuedAgentRequest(id string) error {
 		e.notify()
 		return err
 	}
-	e.notify()
 	return nil
 }
 
@@ -828,8 +871,8 @@ func (e *Editor) submitAgentTaskPromptInternal(task AgentTaskKind, prompt string
 		return errors.New("editor: an agent request is already running")
 	}
 
-	// Enforce the weekly limit before starting any request; reaching it queues the request instead of running it.
-	if !skipUsageIncrement && e.AgentWeeklyLimitReached() {
+	// Enforce weekly request and spend caps before starting any request; reaching either queues the request instead of running it.
+	if !skipUsageIncrement && e.AgentCapReached() {
 		if len(e.agent.queued) >= maxQueuedAgentRequests {
 			return fmt.Errorf("editor: request queue is full (%d queued requests)", maxQueuedAgentRequests)
 		}
@@ -843,12 +886,17 @@ func (e *Editor) submitAgentTaskPromptInternal(task AgentTaskKind, prompt string
 			e.agentComposer.pickerActiveIndex = 0
 			e.agentComposer.hoveredChipID = ""
 		}
+		capReason := "weekly_requests"
+		if e.AgentSpendCapReached() {
+			capReason = "weekly_spend"
+		}
 		e.agent.queueSeq++
 		e.agent.queued = append(e.agent.queued, AgentQueuedRequest{
-			ID:       fmt.Sprintf("queued-%d", e.agent.queueSeq),
-			Task:     task,
-			Prompt:   text,
-			QueuedAt: e.nowTime(),
+			ID:        fmt.Sprintf("queued-%d", e.agent.queueSeq),
+			Task:      task,
+			Prompt:    text,
+			QueuedAt:  e.nowTime(),
+			CapReason: capReason,
 		})
 		e.agent.status = AgentStatusLimitReached
 		e.updateAgentAnnouncement()
@@ -885,6 +933,8 @@ func (e *Editor) submitAgentTaskPromptInternal(task AgentTaskKind, prompt string
 	req.Task = task
 	req.Route = route
 	req.Model = model
+	req.MaxBudgetUSD = e.RequestSpendLimitUSD()
+	req.MaxToolCalls = e.ToolCallLimit()
 	req.PriorTurns = e.agentPriorTurnSummaries()
 	req.AttachedImages = attachedImgs
 	req.BriefImages = briefImgs
@@ -989,6 +1039,7 @@ func (e *Editor) submitAgentTaskPromptInternal(task AgentTaskKind, prompt string
 	e.agent.workingTotal = 0
 	if !skipUsageIncrement {
 		e.RecordAgentRequest(1)
+		e.recordUsageRequestCount(threadID, "", 1)
 	}
 	e.cancelAutoSaveTimer()
 	e.updateAgentAnnouncement()
@@ -1350,6 +1401,7 @@ func (r *builtInAgentRunner) Run(ctx context.Context, req AgentRequest, emit fun
 		if listErr != nil {
 			return fmt.Errorf("built-in agent: list editor MCP tools: %w", listErr)
 		}
+		specs = filterToolSpecsForTask(r.ed, specs, req.Task)
 		toolDefs = make([]anthropicToolDef, 0, len(specs))
 		for _, spec := range specs {
 			schema := spec.InputSchema
@@ -1361,6 +1413,9 @@ func (r *builtInAgentRunner) Run(ctx context.Context, req AgentRequest, emit fun
 				Description: spec.Description,
 				InputSchema: schema,
 			})
+		}
+		if len(toolDefs) > 0 {
+			toolDefs[len(toolDefs)-1].CacheControl = &modelclient.AnthropicCacheControl{Type: "ephemeral"}
 		}
 	}
 
@@ -1391,6 +1446,14 @@ func (r *builtInAgentRunner) Run(ctx context.Context, req AgentRequest, emit fun
 	}
 
 	systemPrompt := buildBuiltInSystemPrompt(req, input, serverInstructions)
+	var systemBlocks []modelclient.AnthropicSystemBlock
+	if systemPrompt != "" {
+		systemBlocks = []modelclient.AnthropicSystemBlock{{
+			Type:         "text",
+			Text:         systemPrompt,
+			CacheControl: &modelclient.AnthropicCacheControl{Type: "ephemeral"},
+		}}
+	}
 	messages := make([]anthropicMessage, 0, len(priorMessages)+1)
 	messages = append(messages, priorMessages...)
 	turnStartIdx := len(messages)
@@ -1399,26 +1462,46 @@ func (r *builtInAgentRunner) Run(ctx context.Context, req AgentRequest, emit fun
 		Content: buildBuiltInUserContent(input, allowImages, modelImages),
 	})
 
+	maxToolCalls := req.MaxToolCalls
+	if maxToolCalls <= 0 && r.ed != nil {
+		maxToolCalls = r.ed.ToolCallLimit()
+	}
+	maxBudgetUSD := req.MaxBudgetUSD
+	if maxBudgetUSD <= 0 && r.ed != nil {
+		maxBudgetUSD = r.ed.RequestSpendLimitUSD()
+	}
+	toolCallsUsed := 0
+	turnCostUSD := 0.0
+
 	for iter := 0; iter < builtInMaxToolIterations; iter++ {
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
 		resp, err := r.callModelWithRetries(ctx, apiKey, req, anthropicRequest{
-			Model:     model,
-			MaxTokens: 4096,
-			System:    systemPrompt,
-			Tools:     toolDefs,
-			Messages:  messages,
+			Model:        model,
+			MaxTokens:    4096,
+			System:       systemPrompt,
+			SystemBlocks: systemBlocks,
+			Tools:        toolDefs,
+			Messages:     messages,
 		}, emit)
 		if err != nil {
 			return errors.New(redactSecret(err.Error(), apiKey))
 		}
 
-		if resp.Usage.InputTokens > 0 || resp.Usage.OutputTokens > 0 {
+		uncachedIn := max(resp.Usage.InputTokens, 0) + max(resp.Usage.CacheCreationInputTokens, 0)
+		cachedIn := max(resp.Usage.CacheReadInputTokens, 0)
+		outTok := max(resp.Usage.OutputTokens, 0)
+		if uncachedIn > 0 || cachedIn > 0 || outTok > 0 {
+			if r.ed != nil {
+				turnCostUSD = roundUSD(turnCostUSD + r.ed.EstimateModelCost(model, uncachedIn, cachedIn, outTok))
+			}
 			emit(AgentEvent{
-				Kind:         AgentEventUsage,
-				InputTokens:  resp.Usage.InputTokens,
-				OutputTokens: resp.Usage.OutputTokens,
+				Kind:              AgentEventUsage,
+				InputTokens:       uncachedIn,
+				CachedInputTokens: cachedIn,
+				OutputTokens:      outTok,
+				Model:             model,
 			})
 		}
 
@@ -1448,6 +1531,10 @@ func (r *builtInAgentRunner) Run(ctx context.Context, req AgentRequest, emit fun
 			return nil
 		}
 
+		if maxBudgetUSD > 0 && turnCostUSD >= maxBudgetUSD {
+			return fmt.Errorf("%w (%s)", ErrAgentRequestSpendLimitReached, formatUSD(maxBudgetUSD))
+		}
+
 		// Record assistant turn containing the tool calls.
 		messages = append(messages, anthropicMessage{
 			Role:    "assistant",
@@ -1459,6 +1546,10 @@ func (r *builtInAgentRunner) Run(ctx context.Context, req AgentRequest, emit fun
 			if ctx.Err() != nil {
 				return ctx.Err()
 			}
+			if maxToolCalls > 0 && toolCallsUsed >= maxToolCalls {
+				return fmt.Errorf("%w (%d)", ErrAgentToolCallLimitReached, maxToolCalls)
+			}
+			toolCallsUsed++
 			stepID := tu.ID
 			if stepID == "" {
 				stepID = fmt.Sprintf("tool-%d-%s", iter+1, tu.Name)
@@ -1588,7 +1679,7 @@ func (r *builtInAgentRunner) runOpenAI(ctx context.Context, apiKey string, req A
 	var toolDefs []openAITool
 	if modelTools {
 		var err error
-		toolDefs, err = r.openAIToolDefs(ctx)
+		toolDefs, err = r.openAIToolDefs(ctx, req.Task)
 		if err != nil {
 			return err
 		}
@@ -1597,6 +1688,16 @@ func (r *builtInAgentRunner) runOpenAI(ctx context.Context, apiKey string, req A
 	history := append([]anthropicMessage(nil), prior...)
 	turnStart := len(history)
 	history = append(history, anthropicMessage{Role: "user", Content: buildBuiltInUserContent(input, allowViewportImg && modelImages, modelImages)})
+	maxToolCalls := req.MaxToolCalls
+	if maxToolCalls <= 0 && r.ed != nil {
+		maxToolCalls = r.ed.ToolCallLimit()
+	}
+	maxBudgetUSD := req.MaxBudgetUSD
+	if maxBudgetUSD <= 0 && r.ed != nil {
+		maxBudgetUSD = r.ed.RequestSpendLimitUSD()
+	}
+	toolCallsUsed := 0
+	turnCostUSD := 0.0
 	for iter := 0; iter < builtInMaxToolIterations; iter++ {
 		if ctx.Err() != nil {
 			return ctx.Err()
@@ -1605,8 +1706,17 @@ func (r *builtInAgentRunner) runOpenAI(ctx context.Context, apiKey string, req A
 		if err != nil {
 			return errors.New(redactSecret(err.Error(), apiKey))
 		}
-		if resp.Usage.PromptTokens > 0 || resp.Usage.CompletionTokens > 0 {
-			emit(AgentEvent{Kind: AgentEventUsage, InputTokens: resp.Usage.PromptTokens, OutputTokens: resp.Usage.CompletionTokens})
+		cachedIn := 0
+		if resp.Usage.PromptTokensDetails != nil {
+			cachedIn = min(max(resp.Usage.PromptTokensDetails.CachedTokens, 0), max(resp.Usage.PromptTokens, 0))
+		}
+		uncachedIn := max(resp.Usage.PromptTokens-cachedIn, 0)
+		outTok := max(resp.Usage.CompletionTokens, 0)
+		if uncachedIn > 0 || cachedIn > 0 || outTok > 0 {
+			if r.ed != nil {
+				turnCostUSD = roundUSD(turnCostUSD + r.ed.EstimateModelCost(model, uncachedIn, cachedIn, outTok))
+			}
+			emit(AgentEvent{Kind: AgentEventUsage, InputTokens: uncachedIn, CachedInputTokens: cachedIn, OutputTokens: outTok, Model: model})
 		}
 		if len(resp.Choices) == 0 {
 			return errors.New("openai response contained no choices")
@@ -1623,6 +1733,9 @@ func (r *builtInAgentRunner) runOpenAI(ctx context.Context, apiKey string, req A
 			}
 			emit(AgentEvent{Kind: AgentEventDone})
 			return nil
+		}
+		if maxBudgetUSD > 0 && turnCostUSD >= maxBudgetUSD {
+			return fmt.Errorf("%w (%s)", ErrAgentRequestSpendLimitReached, formatUSD(maxBudgetUSD))
 		}
 		assistantBlocks := make([]anthropicContentBlock, 0, len(choice.ToolCalls)+1)
 		if strings.TrimSpace(choice.Content) != "" {
@@ -1641,6 +1754,10 @@ func (r *builtInAgentRunner) runOpenAI(ctx context.Context, apiKey string, req A
 		}
 		history = append(history, anthropicMessage{Role: "assistant", Content: assistantBlocks})
 		for _, call := range choice.ToolCalls {
+			if maxToolCalls > 0 && toolCallsUsed >= maxToolCalls {
+				return fmt.Errorf("%w (%d)", ErrAgentToolCallLimitReached, maxToolCalls)
+			}
+			toolCallsUsed++
 			id := call.ID
 			if id == "" {
 				id = fmt.Sprintf("tool-%d-%s", iter+1, call.Function.Name)
@@ -1666,7 +1783,7 @@ func (r *builtInAgentRunner) runOpenAI(ctx context.Context, apiKey string, req A
 	return errors.New("built-in agent exceeded maximum tool iterations")
 }
 
-func (r *builtInAgentRunner) openAIToolDefs(ctx context.Context) ([]openAITool, error) {
+func (r *builtInAgentRunner) openAIToolDefs(ctx context.Context, task AgentTaskKind) ([]openAITool, error) {
 	if r.tools == nil {
 		return nil, nil
 	}
@@ -1674,6 +1791,7 @@ func (r *builtInAgentRunner) openAIToolDefs(ctx context.Context) ([]openAITool, 
 	if err != nil {
 		return nil, fmt.Errorf("built-in agent: list editor MCP tools: %w", err)
 	}
+	specs = filterToolSpecsForTask(r.ed, specs, task)
 	tools := make([]openAITool, 0, len(specs))
 	for _, spec := range specs {
 		schema := spec.InputSchema
@@ -1683,6 +1801,252 @@ func (r *builtInAgentRunner) openAIToolDefs(ctx context.Context) ([]openAITool, 
 		tools = append(tools, openAITool{Type: "function", Function: openAIFunctionSpec{Name: spec.Name, Description: spec.Description, Parameters: schema}})
 	}
 	return tools, nil
+}
+
+// knownBuiltInEditorTools is the catalog of built-in editormcp tool names trimmed per task kind
+// so small tasks (such as Ask in place or Playtest analysis) do not pay input tokens for unrelated schemas.
+// Custom or plugin tools not listed here stay available whenever enabled in Settings › Tools.
+var knownBuiltInEditorTools = map[string]bool{
+	"agent_report_step":          true,
+	"agent_turn_get":             true,
+	"agent_turn_reply":           true,
+	"asset_candidates":           true,
+	"asset_generate":             true,
+	"asset_read":                 true,
+	"asset_vary":                 true,
+	"brief_edit":                 true,
+	"checkpoint_list":            true,
+	"checkpoint_restore":         true,
+	"code_review_propose":        true,
+	"code_review_run_checks":     true,
+	"code_review_status":         true,
+	"cutscene_scrub":             true,
+	"cutscene_write":             true,
+	"datatable_review_checks":    true,
+	"datatable_review_propose":   true,
+	"datatable_review_status":    true,
+	"file_edit":                  true,
+	"game_check":                 true,
+	"game_delete_file":           true,
+	"game_playtest":              true,
+	"history_list":               true,
+	"merge_abort":                true,
+	"merge_finish":               true,
+	"merge_resolve":              true,
+	"merge_status":               true,
+	"object_copy_yaml":           true,
+	"object_duplicate":           true,
+	"object_find_usages":         true,
+	"object_group":               true,
+	"object_locate_yaml":         true,
+	"object_move_under":          true,
+	"object_paste_yaml":          true,
+	"object_select_same_prefab":  true,
+	"object_set_field":           true,
+	"object_visibility":          true,
+	"output_read":                true,
+	"permissions_draft":          true,
+	"phone_call_tool":            true,
+	"phone_sessions_list":        true,
+	"plan_propose":               true,
+	"plan_step_update":           true,
+	"play_frame":                 true,
+	"play_frozen_context":        true,
+	"play_input":                 true,
+	"play_replay_step":           true,
+	"play_start":                 true,
+	"play_state":                 true,
+	"play_step":                  true,
+	"play_stop":                  true,
+	"playtest_define":            true,
+	"playtest_report":            true,
+	"problem_propose_fix":        true,
+	"project_context":            true,
+	"refactor_rename":            true,
+	"refs_find":                  true,
+	"release_notes_draft":        true,
+	"release_publish_status":     true,
+	"release_review_uploads":     true,
+	"review_notes_get":           true,
+	"review_redo":                true,
+	"review_status":              true,
+	"rules_edit":                 true,
+	"scene_edit":                 true,
+	"scene_read":                 true,
+	"selection_get":              true,
+	"skill_get":                  true,
+	"sketch_read":                true,
+	"sketch_reading":             true,
+	"states_test":                true,
+	"states_write":               true,
+	"tasks_control":              true,
+	"tasks_list":                 true,
+	"tasks_submit":               true,
+	"templates_list":             true,
+	"tile_autotile":              true,
+	"tile_erase":                 true,
+	"tile_paint":                 true,
+	"tile_query":                 true,
+	"tile_review_keep":           true,
+	"tile_review_restore_region": true,
+	"tile_review_revert_all":     true,
+	"tile_review_revert_region":  true,
+	"tile_review_status":         true,
+	"tileset_edit":               true,
+	"tileset_read":               true,
+	"turn_end":                   true,
+	"turn_start":                 true,
+	"turn_status":                true,
+	"viewport_image":             true,
+}
+
+var taskAllowedBuiltInTools = map[AgentTaskKind]map[string]bool{
+	AgentTaskAskInPlace: {
+		"agent_report_step":         true,
+		"agent_turn_get":            true,
+		"agent_turn_reply":          true,
+		"asset_read":                true,
+		"game_check":                true,
+		"history_list":              true,
+		"object_copy_yaml":          true,
+		"object_duplicate":          true,
+		"object_find_usages":        true,
+		"object_group":              true,
+		"object_locate_yaml":        true,
+		"object_move_under":         true,
+		"object_paste_yaml":         true,
+		"object_select_same_prefab": true,
+		"object_set_field":          true,
+		"object_visibility":         true,
+		"project_context":           true,
+		"refs_find":                 true,
+		"scene_edit":                true,
+		"scene_read":                true,
+		"selection_get":             true,
+		"viewport_image":            true,
+	},
+	AgentTaskPlaytest: {
+		"agent_report_step":   true,
+		"agent_turn_get":      true,
+		"agent_turn_reply":    true,
+		"brief_edit":          true,
+		"game_check":          true,
+		"game_playtest":       true,
+		"history_list":        true,
+		"output_read":         true,
+		"play_frame":          true,
+		"play_frozen_context": true,
+		"play_input":          true,
+		"play_replay_step":    true,
+		"play_start":          true,
+		"play_state":          true,
+		"play_step":           true,
+		"play_stop":           true,
+		"playtest_define":     true,
+		"playtest_report":     true,
+		"project_context":     true,
+		"scene_read":          true,
+		"selection_get":       true,
+		"viewport_image":      true,
+	},
+	AgentTaskProblems: {
+		"agent_report_step":        true,
+		"agent_turn_get":           true,
+		"agent_turn_reply":         true,
+		"asset_read":               true,
+		"code_review_propose":      true,
+		"code_review_run_checks":   true,
+		"code_review_status":       true,
+		"datatable_review_checks":  true,
+		"datatable_review_propose": true,
+		"datatable_review_status":  true,
+		"file_edit":                true,
+		"game_check":               true,
+		"merge_abort":              true,
+		"merge_finish":             true,
+		"merge_resolve":            true,
+		"merge_status":             true,
+		"object_find_usages":       true,
+		"object_locate_yaml":       true,
+		"object_set_field":         true,
+		"problem_propose_fix":      true,
+		"project_context":          true,
+		"refactor_rename":          true,
+		"refs_find":                true,
+		"scene_edit":               true,
+		"scene_read":               true,
+		"selection_get":            true,
+		"skill_get":                true,
+		"states_test":              true,
+		"states_write":             true,
+		"tileset_edit":             true,
+		"tileset_read":             true,
+		"turn_end":                 true,
+		"turn_start":               true,
+		"turn_status":              true,
+	},
+	AgentTaskArtSound: {
+		"agent_report_step": true,
+		"agent_turn_get":    true,
+		"agent_turn_reply":  true,
+		"asset_candidates":  true,
+		"asset_generate":    true,
+		"asset_read":        true,
+		"asset_vary":        true,
+		"brief_edit":        true,
+		"project_context":   true,
+		"scene_edit":        true,
+		"scene_read":        true,
+		"selection_get":     true,
+		"sketch_read":       true,
+		"sketch_reading":    true,
+		"tileset_edit":      true,
+		"tileset_read":      true,
+		"viewport_image":    true,
+	},
+}
+
+var sceneEditExcludedBuiltInTools = map[string]bool{
+	"merge_abort":            true,
+	"merge_finish":           true,
+	"merge_resolve":          true,
+	"merge_status":           true,
+	"phone_call_tool":        true,
+	"phone_sessions_list":    true,
+	"release_notes_draft":    true,
+	"release_publish_status": true,
+	"release_review_uploads": true,
+	"tasks_control":          true,
+	"tasks_list":             true,
+	"tasks_submit":           true,
+	"templates_list":         true,
+}
+
+func filterToolSpecsForTask(ed *Editor, specs []AgentToolSpec, task AgentTaskKind) []AgentToolSpec {
+	if len(specs) == 0 {
+		return nil
+	}
+	allowed, hasAllowlist := taskAllowedBuiltInTools[task]
+	out := make([]AgentToolSpec, 0, len(specs))
+	for _, spec := range specs {
+		if ed != nil && !ed.IsMCPToolEnabled(spec.Name) {
+			continue
+		}
+		if knownBuiltInEditorTools[spec.Name] {
+			if hasAllowlist {
+				if !allowed[spec.Name] {
+					continue
+				}
+			} else if task == AgentTaskSceneEdit && sceneEditExcludedBuiltInTools[spec.Name] {
+				continue
+			}
+		}
+		out = append(out, spec)
+	}
+	slices.SortFunc(out, func(a, b AgentToolSpec) int {
+		return strings.Compare(a.Name, b.Name)
+	})
+	return out
 }
 
 func openAIMessages(system string, history []anthropicMessage) []openAIMessage {

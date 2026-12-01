@@ -13,6 +13,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 )
@@ -340,6 +341,9 @@ func buildCLIArgsForInput(kind ExternalAgentKind, req AgentRequest, input AgentM
 	if err := validateCLIModelValue("reasoning effort", req.ReasoningEffort); err != nil {
 		return nil, err
 	}
+	if !validUSD(req.MaxBudgetUSD) {
+		return nil, fmt.Errorf("agent runner: invalid max budget %v", req.MaxBudgetUSD)
+	}
 	var refs []cliRefImage
 	if len(input.Images) > 0 && req.ProjectRoot != "" {
 		for _, img := range input.Images {
@@ -412,6 +416,9 @@ func buildCLIArgsForInput(kind ExternalAgentKind, req AgentRequest, input AgentM
 	}
 	args := []string{"--print", "--output-format=stream-json", "--verbose"}
 	args = appendLocalModelArgs(args, kind, req)
+	if req.MaxBudgetUSD > 0 {
+		args = append(args, "--max-budget-usd", strconv.FormatFloat(roundUSD(req.MaxBudgetUSD), 'f', -1, 64))
+	}
 	policy, err := claudeLaunchPolicyArgs(req.MCPServers)
 	if err != nil {
 		return nil, err

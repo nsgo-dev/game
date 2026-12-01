@@ -356,6 +356,56 @@ automations:
       time: "02:00"
     instruction: plays all floors 50 times and leaves a balance report
 ```
+
+<!-- format: editor#usage -->
+### Editor agent usage
+
+| Files | Version | Read and written by | Fields |
+| --- | --- | --- | --- |
+| `.nsgo/usage.yaml` inside the open project (git-ignored, You only) | `version: 1` | `editor.ParseUsageFile`, `editor.EncodeUsageFile` | [Editor](editor.md#agent-settings-pages-1028); schema `https://nsgo.games/schemas/usage.v1.json` |
+
+```yaml
+# yaml-language-server: $schema=https://nsgo.games/schemas/usage.v1.json
+version: 1
+prices:
+  claude-sonnet-4-6:
+    inputPerMTok: 3
+    cachedInputPerMTok: 0.3
+    outputPerMTok: 15
+week:
+  weekStart: "2026-11-23"
+  requests: 4
+  inputTokens: 12000
+  cachedInputTokens: 36000
+  outputTokens: 2400
+  estimatedCostUSD: 0.0828
+threads:
+  thread-1:
+    requests: 2
+    inputTokens: 6000
+    cachedInputTokens: 18000
+    outputTokens: 1200
+    estimatedCostUSD: 0.0414
+automations:
+  level-check:
+    requests: 2
+    inputTokens: 6000
+    cachedInputTokens: 18000
+    outputTokens: 1200
+    estimatedCostUSD: 0.0414
+    todayDate: "2026-11-26"
+    todayRuns: 2
+    queuedByCap: 1
+turns:
+  - id: turn-1
+    threadId: thread-1
+    model: claude-sonnet-4-6
+    inputTokens: 6000
+    cachedInputTokens: 18000
+    outputTokens: 1200
+    estimatedCostUSD: 0.0414
+    recordedAt: "2026-11-26T10:00:00Z"
+```
 <!-- format: importsettings -->
 ### Import settings sidecar
 

@@ -338,52 +338,54 @@ func (e *Editor) captureAgentTurnContext(scenePath string) AgentTurnContext {
 // AgentTurn is one user request (in-place ⌘L, Agent panel composer, terminal-initiated MCP turn, or background automation run)
 // and its attached context, streamed steps, follow-ups, pending review, and reply.
 type AgentTurn struct {
-	ID              string                `json:"id"`
-	Prompt          string                `json:"prompt"`
-	Images          []AgentReferenceImage `json:"-"`                  // reference images sent with this turn (one-shot attachments and pinned brief references)
-	Source          string                `json:"source,omitempty"`   // "in_place", "panel", "external", or "automation"
-	SkipPlan        bool                  `json:"skipPlan,omitempty"` // true for small in-place ⌘L edits per Plan.dc.html
-	Status          string                `json:"status,omitempty"`   // "pending", "running", "done", "stopped"
-	External        bool                  `json:"external,omitempty"` // true for turns started by a terminal MCP client rather than the composer
-	AgentName       string                `json:"agentName,omitempty"`
-	Task            AgentTaskKind         `json:"task,omitempty"`
-	Route           AgentModelRoute       `json:"route,omitempty"`
-	Model           string                `json:"model,omitempty"`
-	Steps           []AgentStep           `json:"steps,omitempty"`
-	PlannedSteps    []string              `json:"plannedSteps,omitempty"`
-	FollowUps       []AgentFollowUp       `json:"followUps,omitempty"`
-	NotChecked      []string              `json:"notChecked,omitempty"`
-	StoppedBefore   string                `json:"stoppedBefore,omitempty"`
-	PendingReview   *AgentPendingReview   `json:"pendingReview,omitempty"`
-	Summary         string                `json:"summary,omitempty"`
-	Reply           string                `json:"reply,omitempty"`
-	Error           string                `json:"error,omitempty"`
-	ModelError      *AgentModelErrorState `json:"modelError,omitempty"`
-	Stopped         bool                  `json:"stopped,omitempty"`
-	Done            bool                  `json:"done,omitempty"`
-	Partial         *AgentPartialState    `json:"partial,omitempty"`
-	Stuck           *AgentStuckState      `json:"stuck,omitempty"`
-	Lost            *AgentLostState       `json:"lost,omitempty"`
-	StoppedState    *AgentStoppedState    `json:"stoppedState,omitempty"`
-	Mismatch        *AgentMismatchReport  `json:"mismatch,omitempty"`
-	Review          *AgentTurnReview      `json:"review,omitempty"`
-	InputTokens     int                   `json:"inputTokens,omitempty"`
-	OutputTokens    int                   `json:"outputTokens,omitempty"`
-	CreatedAt       time.Time             `json:"createdAt"`
-	StartedAt       time.Time             `json:"startedAt"`
-	FinishedAt      time.Time             `json:"finishedAt"`
-	Context         AgentTurnContext      `json:"context"`
-	ChangedFiles    []string              `json:"changedFiles,omitempty"`
-	ThreadID        string                `json:"threadId,omitempty"`
-	SessionIDBefore string                `json:"sessionIdBefore,omitempty"`
-	SessionIDAfter  string                `json:"sessionIdAfter,omitempty"`
-	Automation      bool                  `json:"automation,omitempty"`     // true for turns started by an automation trigger
-	AutomationID    string                `json:"automationId,omitempty"`   // rule ID from automations.yaml when Automation is true
-	AutomationName  string                `json:"automationName,omitempty"` // WHEN summary of the triggering automation rule
-	TriggerSummary  string                `json:"triggerSummary,omitempty"` // concrete trigger description, e.g. "File changed · scenes/level_01.scene.yaml"
-	CheckpointID    string                `json:"checkpointId,omitempty"`   // checkpoint captured before the automation started
-	ReviewState     AgentReviewState      `json:"reviewState,omitempty"`    // lifecycle state for Ready to review / Kept / Dismissed / Failed
-	Plan            *AgentPlanReview      `json:"plan,omitempty"`
+	ID                string                `json:"id"`
+	Prompt            string                `json:"prompt"`
+	Images            []AgentReferenceImage `json:"-"`                  // reference images sent with this turn (one-shot attachments and pinned brief references)
+	Source            string                `json:"source,omitempty"`   // "in_place", "panel", "external", or "automation"
+	SkipPlan          bool                  `json:"skipPlan,omitempty"` // true for small in-place ⌘L edits per Plan.dc.html
+	Status            string                `json:"status,omitempty"`   // "pending", "running", "done", "stopped"
+	External          bool                  `json:"external,omitempty"` // true for turns started by a terminal MCP client rather than the composer
+	AgentName         string                `json:"agentName,omitempty"`
+	Task              AgentTaskKind         `json:"task,omitempty"`
+	Route             AgentModelRoute       `json:"route,omitempty"`
+	Model             string                `json:"model,omitempty"`
+	Steps             []AgentStep           `json:"steps,omitempty"`
+	PlannedSteps      []string              `json:"plannedSteps,omitempty"`
+	FollowUps         []AgentFollowUp       `json:"followUps,omitempty"`
+	NotChecked        []string              `json:"notChecked,omitempty"`
+	StoppedBefore     string                `json:"stoppedBefore,omitempty"`
+	PendingReview     *AgentPendingReview   `json:"pendingReview,omitempty"`
+	Summary           string                `json:"summary,omitempty"`
+	Reply             string                `json:"reply,omitempty"`
+	Error             string                `json:"error,omitempty"`
+	ModelError        *AgentModelErrorState `json:"modelError,omitempty"`
+	Stopped           bool                  `json:"stopped,omitempty"`
+	Done              bool                  `json:"done,omitempty"`
+	Partial           *AgentPartialState    `json:"partial,omitempty"`
+	Stuck             *AgentStuckState      `json:"stuck,omitempty"`
+	Lost              *AgentLostState       `json:"lost,omitempty"`
+	StoppedState      *AgentStoppedState    `json:"stoppedState,omitempty"`
+	Mismatch          *AgentMismatchReport  `json:"mismatch,omitempty"`
+	Review            *AgentTurnReview      `json:"review,omitempty"`
+	InputTokens       int                   `json:"inputTokens,omitempty"`
+	CachedInputTokens int                   `json:"cachedInputTokens,omitempty"`
+	OutputTokens      int                   `json:"outputTokens,omitempty"`
+	EstimatedCostUSD  float64               `json:"estimatedCostUSD,omitempty"`
+	CreatedAt         time.Time             `json:"createdAt"`
+	StartedAt         time.Time             `json:"startedAt"`
+	FinishedAt        time.Time             `json:"finishedAt"`
+	Context           AgentTurnContext      `json:"context"`
+	ChangedFiles      []string              `json:"changedFiles,omitempty"`
+	ThreadID          string                `json:"threadId,omitempty"`
+	SessionIDBefore   string                `json:"sessionIdBefore,omitempty"`
+	SessionIDAfter    string                `json:"sessionIdAfter,omitempty"`
+	Automation        bool                  `json:"automation,omitempty"`     // true for turns started by an automation trigger
+	AutomationID      string                `json:"automationId,omitempty"`   // rule ID from automations.yaml when Automation is true
+	AutomationName    string                `json:"automationName,omitempty"` // WHEN summary of the triggering automation rule
+	TriggerSummary    string                `json:"triggerSummary,omitempty"` // concrete trigger description, e.g. "File changed · scenes/level_01.scene.yaml"
+	CheckpointID      string                `json:"checkpointId,omitempty"`   // checkpoint captured before the automation started
+	ReviewState       AgentReviewState      `json:"reviewState,omitempty"`    // lifecycle state for Ready to review / Kept / Dismissed / Failed
+	Plan              *AgentPlanReview      `json:"plan,omitempty"`
 
 	turnStartHistoryIdx int
 	baselineDoc         *sceneformat.SceneDoc
@@ -423,7 +425,11 @@ type AgentRequest struct {
 	Route       AgentModelRoute
 	Model       string
 	// ReasoningEffort selects the local agent's effort level when supported by its CLI.
-	ReasoningEffort  string
+	ReasoningEffort string
+	// MaxBudgetUSD optionally caps estimated spend in US dollars for this single request (passed to Claude Code as --max-budget-usd and enforced between iterations by the built-in runner; 0 disables).
+	MaxBudgetUSD float64
+	// MaxToolCalls optionally caps the number of tool calls the built-in runner may execute for this request (0 uses the default iteration ceiling).
+	MaxToolCalls     int
 	PriorTurns       []AgentTurnSummary
 	AutomationID     string
 	AutomationName   string
@@ -466,23 +472,26 @@ const (
 
 // AgentEvent is one incremental update streamed by an AgentRunner.
 type AgentEvent struct {
-	Kind         AgentEventKind
-	SessionID    string
-	StepID       string
-	StepTitle    string
-	StepDetail   string
-	StepStatus   AgentStepStatus
-	StepIndex    int
-	StepTotal    int
-	ToolName     string
-	CallSummary  string
-	PlannedSteps []string
-	Partial      *AgentPartialState
-	Lost         *AgentLostState
-	Text         string
-	InputTokens  int
-	OutputTokens int
-	Err          string
+	Kind              AgentEventKind
+	SessionID         string
+	StepID            string
+	StepTitle         string
+	StepDetail        string
+	StepStatus        AgentStepStatus
+	StepIndex         int
+	StepTotal         int
+	ToolName          string
+	CallSummary       string
+	PlannedSteps      []string
+	Partial           *AgentPartialState
+	Lost              *AgentLostState
+	Text              string
+	InputTokens       int
+	CachedInputTokens int
+	OutputTokens      int
+	CostUSD           float64
+	Model             string
+	Err               string
 }
 
 // AgentRunner executes a composer request against an external agent (such as Claude Code or Codex) and streams incremental events to emit until the turn completes or ctx is canceled.
@@ -740,7 +749,7 @@ func (e *Editor) resetAgentForProject() {
 	e.agent.lastRewind = nil
 	e.agent.composerHighlighted = false
 	if (e.agent.mode == AgentModeAPIKey || e.BuiltInEndpointIsLoopback()) && e.HasActiveBuiltInConnection() {
-		if e.AgentWeeklyLimitReached() {
+		if e.AgentCapReached() {
 			e.agent.status = AgentStatusLimitReached
 		} else {
 			e.agent.status = AgentStatusConnected
@@ -1217,7 +1226,7 @@ func (e *Editor) CompleteConnectDialog() {
 		e.updateAgentAnnouncement()
 	case AgentModeLocal:
 		e.agent.rightTab = RightTabAgent
-		if e.AgentWeeklyLimitReached() {
+		if e.AgentCapReached() {
 			e.agent.status = AgentStatusLimitReached
 			e.updateAgentAnnouncement()
 		} else if len(e.agent.clients) > 0 && e.agent.status == AgentStatusNotConnected {
@@ -1232,7 +1241,7 @@ func (e *Editor) CompleteConnectDialog() {
 			}
 		}
 		if e.HasActiveBuiltInConnection() {
-			if e.AgentWeeklyLimitReached() {
+			if e.AgentCapReached() {
 				e.agent.status = AgentStatusLimitReached
 			} else if e.agent.status == AgentStatusNotConnected || e.agent.status == AgentStatusDisconnected {
 				e.agent.status = AgentStatusConnected
@@ -2082,8 +2091,7 @@ func (e *Editor) applyAgentEventForRun(runID uint64, turnID string, ev AgentEven
 			turn.Summary += ev.Text
 		}
 	case AgentEventUsage:
-		turn.InputTokens += ev.InputTokens
-		turn.OutputTokens += ev.OutputTokens
+		e.recordTurnUsageEvent(turn, ev)
 	case AgentEventError:
 		if ev.Err != "" && turn.Lost == nil {
 			turn.Error = ev.Err
@@ -2220,7 +2228,7 @@ func (e *Editor) restoreIdleAgentStatus() {
 	e.agent.workingTotal = 0
 	if e.agent.offline {
 		e.agent.status = AgentStatusOffline
-	} else if e.agent.mode != AgentModeNone && e.AgentWeeklyLimitReached() {
+	} else if e.agent.mode != AgentModeNone && e.AgentCapReached() {
 		e.agent.status = AgentStatusLimitReached
 		e.updateAgentAnnouncement()
 		return
@@ -2245,14 +2253,17 @@ func ParseClaudeStreamLine(line []byte) ([]AgentEvent, bool) {
 		return nil, false
 	}
 	var env struct {
-		Type      string `json:"type"`
-		Subtype   string `json:"subtype"`
-		SessionID string `json:"session_id"`
-		Result    string `json:"result"`
-		IsError   bool   `json:"is_error"`
-		Usage     *struct {
-			InputTokens  int `json:"input_tokens"`
-			OutputTokens int `json:"output_tokens"`
+		Type         string  `json:"type"`
+		Subtype      string  `json:"subtype"`
+		SessionID    string  `json:"session_id"`
+		Result       string  `json:"result"`
+		IsError      bool    `json:"is_error"`
+		TotalCostUSD float64 `json:"total_cost_usd"`
+		Usage        *struct {
+			InputTokens              int `json:"input_tokens"`
+			CacheCreationInputTokens int `json:"cache_creation_input_tokens"`
+			CacheReadInputTokens     int `json:"cache_read_input_tokens"`
+			OutputTokens             int `json:"output_tokens"`
 		} `json:"usage"`
 		Message *struct {
 			Content []struct {
@@ -2312,12 +2323,17 @@ func ParseClaudeStreamLine(line []byte) ([]AgentEvent, bool) {
 			}
 		}
 	case "result":
-		if env.Usage != nil {
-			events = append(events, AgentEvent{
-				Kind:         AgentEventUsage,
-				InputTokens:  env.Usage.InputTokens,
-				OutputTokens: env.Usage.OutputTokens,
-			})
+		if env.Usage != nil || (env.TotalCostUSD > 0 && validUSD(env.TotalCostUSD)) {
+			ev := AgentEvent{Kind: AgentEventUsage}
+			if env.Usage != nil {
+				ev.InputTokens = max(env.Usage.InputTokens, 0) + max(env.Usage.CacheCreationInputTokens, 0)
+				ev.CachedInputTokens = max(env.Usage.CacheReadInputTokens, 0)
+				ev.OutputTokens = max(env.Usage.OutputTokens, 0)
+			}
+			if env.TotalCostUSD > 0 && validUSD(env.TotalCostUSD) {
+				ev.CostUSD = roundUSD(env.TotalCostUSD)
+			}
+			events = append(events, ev)
 		}
 		if env.IsError {
 			events = append(events, AgentEvent{Kind: AgentEventError, Err: env.Result})
@@ -2335,15 +2351,18 @@ func ParseCodexStreamLine(line []byte) ([]AgentEvent, bool) {
 		return nil, false
 	}
 	var env struct {
-		Type     string `json:"type"`
-		ThreadID string `json:"thread_id"`
-		Message  string `json:"message"`
-		Error    *struct {
+		Type         string  `json:"type"`
+		ThreadID     string  `json:"thread_id"`
+		Message      string  `json:"message"`
+		TotalCostUSD float64 `json:"total_cost_usd"`
+		CostUSD      float64 `json:"cost_usd"`
+		Error        *struct {
 			Message string `json:"message"`
 		} `json:"error"`
 		Usage *struct {
-			InputTokens  int `json:"input_tokens"`
-			OutputTokens int `json:"output_tokens"`
+			InputTokens       int `json:"input_tokens"`
+			CachedInputTokens int `json:"cached_input_tokens"`
+			OutputTokens      int `json:"output_tokens"`
 		} `json:"usage"`
 		Item *struct {
 			ID      string `json:"id"`
@@ -2400,12 +2419,26 @@ func ParseCodexStreamLine(line []byte) ([]AgentEvent, bool) {
 			})
 		}
 	case "turn.completed":
-		if env.Usage != nil {
-			events = append(events, AgentEvent{
-				Kind:         AgentEventUsage,
-				InputTokens:  env.Usage.InputTokens,
-				OutputTokens: env.Usage.OutputTokens,
-			})
+		costUSD := env.TotalCostUSD
+		if costUSD <= 0 {
+			costUSD = env.CostUSD
+		}
+		if env.Usage != nil || (costUSD > 0 && validUSD(costUSD)) {
+			ev := AgentEvent{Kind: AgentEventUsage}
+			if env.Usage != nil {
+				cached := max(env.Usage.CachedInputTokens, 0)
+				uncached := max(env.Usage.InputTokens, 0)
+				if cached > 0 && uncached >= cached {
+					uncached -= cached
+				}
+				ev.InputTokens = uncached
+				ev.CachedInputTokens = cached
+				ev.OutputTokens = max(env.Usage.OutputTokens, 0)
+			}
+			if costUSD > 0 && validUSD(costUSD) {
+				ev.CostUSD = roundUSD(costUSD)
+			}
+			events = append(events, ev)
 		}
 		events = append(events, AgentEvent{Kind: AgentEventDone})
 	case "turn.failed", "error":

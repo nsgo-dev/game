@@ -191,6 +191,11 @@ func TestSettingsAgentPagesMacOSScreenshots(t *testing.T) {
 		t.Fatal(err)
 	}
 	ed.RecordAgentRequest(142)
+	ed.RecordAgentSpend(480000, 1650000, 62000, 1.85)
+	_ = ed.SetWeeklySpendLimitUSD(5.0)
+	_ = ed.SetRequestSpendLimitUSD(0.5)
+	_ = ed.SetToolCallLimit(24)
+	_ = ed.SetAutomationDailyRunLimit(10)
 	ed.RecordAgentReviewOutcome(true, 43)
 	ed.RecordAgentReviewOutcome(false, 7)
 	ed.RecordPlaytestRun(380)

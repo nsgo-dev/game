@@ -39,8 +39,8 @@ func TestBuiltInAgentEndToEndWithNSGoTestSecretsAndMCPTools(t *testing.T) {
 
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var payload struct {
-			Model  string `json:"model"`
-			System string `json:"system"`
+			Model  string          `json:"model"`
+			System json.RawMessage `json:"system"`
 			Tools  []struct {
 				Name string `json:"name"`
 			} `json:"tools"`
@@ -53,12 +53,25 @@ func TestBuiltInAgentEndToEndWithNSGoTestSecretsAndMCPTools(t *testing.T) {
 			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
 		}
+		var sysText string
+		if json.Unmarshal(payload.System, &sysText) != nil {
+			var blocks []struct {
+				Text string `json:"text"`
+			}
+			if json.Unmarshal(payload.System, &blocks) == nil {
+				parts := make([]string, 0, len(blocks))
+				for _, b := range blocks {
+					parts = append(parts, b.Text)
+				}
+				sysText = strings.Join(parts, "\n\n")
+			}
+		}
 
 		mu.Lock()
 		calls++
 		callNum := calls
 		gotAPIKeys = append(gotAPIKeys, r.Header.Get("x-api-key"))
-		gotSystemPrompts = append(gotSystemPrompts, payload.System)
+		gotSystemPrompts = append(gotSystemPrompts, sysText)
 		for _, tool := range payload.Tools {
 			if tool.Name == editormcp.ToolSceneEdit {
 				sawSceneEditTool = true

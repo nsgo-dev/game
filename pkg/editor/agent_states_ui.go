@@ -1204,7 +1204,7 @@ func agentOfflineAndQueueSection(ed *Editor, p theme.Palette) []core.Node {
 					},
 				},
 			}
-			if !offline && !ed.AgentWeeklyLimitReached() {
+			if !offline && !ed.AgentCapReached() {
 				rowKids = append(rowKids, core.View{
 					TestID: fmt.Sprintf("agent-queue-send-%d", qi),
 					Role:   core.RoleButton,

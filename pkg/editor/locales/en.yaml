@@ -279,6 +279,7 @@ strings:
   agentUI.permRunCheck: Run game check
   agentUI.permRunPlaytests: Run headless playtests
   agentUI.queuedAt: queued {time}
+  agentUI.queuedAutomation: 'Automation: {name} · {time}'
   agentUI.queuedHeading: QUEUED · {count}
   agentUI.queuedLimitCaption: When the limit resets or you raise it, each queued request waits for you to send it.
   agentUI.recommended: Recommended
@@ -288,6 +289,7 @@ strings:
   agentUI.removeFromQueue: Remove {prompt} from queue
   agentUI.retryNow: Retry now
   agentUI.sendQueuedLabel: Send queued request
+  agentUI.spendCapBody: This week's spend cap ({used} of {limit}) is reached. Requests wait in the queue until the reset or until you raise the cap; only you can.
   agentUI.stoppedUndoable: Stopped · edits already made stay undoable.
   agentUI.terminalSession: Terminal MCP session
   agentUI.troubleshoot: Troubleshoot
@@ -1642,6 +1644,7 @@ strings:
   composer.hintMove: move
   composer.hintNextGroup: next group
   composer.inputLabel: Ask the agent
+  composer.largeRequestWarning: Large request (~{tokens} tokens, est. {cost}). Remove unused context chips to lower spend.
   composer.matchCount: '{count} matches'
   composer.matchCountOne: 1 match
   composer.mentionLabel: Mention a file, object or asset
@@ -4035,6 +4038,8 @@ strings:
   settings.automations.pauseToday: Pause all automations for today
   settings.automations.pausedHelp: No trigger will start a task until tomorrow, or until you resume.
   settings.automations.pausedTitle: All automations paused for today
+  settings.automations.queuedByCap: '{count} queued at cap'
+  settings.automations.queuedByCapOne: 1 queued at cap
   settings.automations.resume: Resume automations
   settings.automations.runThisWeekOne: 1 run this week
   settings.automations.runsThisWeek: '{count} runs this week'
@@ -4290,6 +4295,9 @@ strings:
   settings.tools.runningGameTitle: Running game · nsgo dev
   settings.toolsHelp: Configured MCP servers for image and sound generation.
   settings.toolsNone: None configured
+  settings.usage.autoDailyLimitHelp: Most runs each automation may start per day (0 disables the cap).
+  settings.usage.autoDailyLimitLabel: Per-automation daily run cap
+  settings.usage.capsHeading: SPEND AND CALL CAPS
   settings.usage.keptCaption: of agent changes, after review
   settings.usage.keptEmpty: no reviewed changes yet
   settings.usage.keptLabel: Kept
@@ -4302,8 +4310,29 @@ strings:
   settings.usage.playtestsCaption: all local, nothing uploaded
   settings.usage.playtestsLabel: Playtests
   settings.usage.playtestsValue: '{n} runs'
+  settings.usage.priceCached: Cached input
+  settings.usage.priceInput: Input
+  settings.usage.priceInvalid: Enter a number 0 or greater.
+  settings.usage.priceModel: Model
+  settings.usage.priceModelPlaceholder: Model ID
+  settings.usage.priceOutput: Output
+  settings.usage.priceReset: Reset defaults
+  settings.usage.priceSave: Save price
+  settings.usage.pricesHeading: MODEL PRICE TABLE (USD PER 1M TOKENS)
+  settings.usage.pricesNote: Used to estimate spend for built-in and local model runs, saved in .nsgo/usage.yaml.
+  settings.usage.requestSpendHelp: Estimated spend ceiling per request in USD (0 disables; passed to Claude Code as --max-budget-usd).
+  settings.usage.requestSpendLabel: Per-request spend cap (USD)
+  settings.usage.spendCaptionNone: No weekly spend cap set
+  settings.usage.spendCaptionPercent: '{pct}% of the weekly spend cap you set'
+  settings.usage.spendInvalid: Enter an amount 0 or greater.
+  settings.usage.spendLabel: Weekly spend
+  settings.usage.spendLimitHelp: Estimated weekly spend cap in USD (0 disables). Requests and automations queue once reached.
+  settings.usage.spendLimitLabel: Weekly spend cap (USD)
+  settings.usage.spendTokens: '{in} in · {cached} cached · {out} out'
   settings.usage.thisWeekLabel: This week
   settings.usage.thisWeekValue: '{n} requests'
+  settings.usage.toolLimitHelp: Maximum tool calls one request may make (0 uses the default ceiling).
+  settings.usage.toolLimitLabel: Per-request tool-call ceiling
   settings.viewportAgentChanges: Show agent changes
   settings.viewportAgentChangesHelp: Outlines while a review is open.
   settings.viewportGrid: Grid
@@ -4943,6 +4972,7 @@ strings:
   toolbar.undo: Undo
   toolbar.unsavedFailedLabel: Unsaved changes · save failed
   toolbar.unsavedLabel: unsaved changes
+  usage.summaryShort: '{cost} · {tokens} tok'
   usages.agentFooterNote: The agent finds and renames through the same path, refs_find and refactor_rename, so its renames land here as the same review.
   usages.agentUpdatingGo: The agent is updating {file}; it will ask before editing Go
   usages.applyRenameMany: Keep · Rename {count} files ⌘↵

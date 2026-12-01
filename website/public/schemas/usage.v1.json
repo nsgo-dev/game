@@ -1,0 +1,252 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://nsgo.games/schemas/usage.v1.json",
+  "title": "NSGo game editor agent usage (version 1)",
+  "description": "UsageFile is the plain-text YAML format persisted in usage.yaml (.nsgo/usage.yaml in a project). A file looks like this:\n\n# yaml-language-server: $schema=https://nsgo.games/schemas/usage.v1.json version: 1 prices: claude-sonnet-4-6: inputPerMTok: 3 cachedInputPerMTok: 0.3 outputPerMTok: 15 week: weekStart: \"2026-11-23\" requests: 4 inputTokens: 12000 cachedInputTokens: 36000 outputTokens: 2400 estimatedCostUSD: 0.0828\n\nParseUsageFile decodes it strictly and EncodeUsageFile writes it back in canonical form, so a file EncodeUsageFile wrote survives a load and save byte for byte.",
+  "type": "object",
+  "properties": {
+    "version": {
+      "description": "Version is the schema version; it must equal UsageFileVersion (1).",
+      "type": "integer",
+      "const": 1
+    },
+    "prices": {
+      "description": "Prices maps model IDs to user-editable USD per-million-token pricing entries.",
+      "type": "object",
+      "additionalProperties": {
+        "$ref": "#/definitions/ModelPrice"
+      }
+    },
+    "week": {
+      "description": "Week records the current UTC week's aggregated request, token, and estimated spend totals.",
+      "allOf": [
+        {
+          "$ref": "#/definitions/WeeklyUsageRecord"
+        }
+      ]
+    },
+    "threads": {
+      "description": "Threads maps thread IDs to per-thread accumulated token and spend totals.",
+      "type": "object",
+      "additionalProperties": {
+        "$ref": "#/definitions/UsageTotals"
+      }
+    },
+    "automations": {
+      "description": "Automations maps automation rule IDs to per-automation token, spend, daily run, and cap-queued totals.",
+      "type": "object",
+      "additionalProperties": {
+        "$ref": "#/definitions/AutomationUsageRecord"
+      }
+    },
+    "turns": {
+      "description": "Turns lists recent per-turn token and estimated cost records in chronological order.",
+      "type": "array",
+      "items": {
+        "$ref": "#/definitions/TurnUsageRecord"
+      }
+    }
+  },
+  "required": [
+    "version"
+  ],
+  "additionalProperties": false,
+  "definitions": {
+    "AutomationUsageRecord": {
+      "description": "AutomationUsageRecord tracks token, spend, daily run, and cap-queued totals for one automation rule ID.",
+      "type": "object",
+      "properties": {
+        "requests": {
+          "description": "Requests is the total number of runs started by this automation.",
+          "type": "integer",
+          "minimum": -9223372036854776000,
+          "maximum": 9223372036854776000
+        },
+        "inputTokens": {
+          "description": "InputTokens is the total number of uncached input tokens used by this automation.",
+          "type": "integer",
+          "minimum": -9223372036854776000,
+          "maximum": 9223372036854776000
+        },
+        "cachedInputTokens": {
+          "description": "CachedInputTokens is the total number of prompt-cache read input tokens used by this automation.",
+          "type": "integer",
+          "minimum": -9223372036854776000,
+          "maximum": 9223372036854776000
+        },
+        "outputTokens": {
+          "description": "OutputTokens is the total number of output tokens used by this automation.",
+          "type": "integer",
+          "minimum": -9223372036854776000,
+          "maximum": 9223372036854776000
+        },
+        "estimatedCostUSD": {
+          "description": "EstimatedCostUSD is the estimated spend in US dollars for this automation.",
+          "type": "number"
+        },
+        "todayDate": {
+          "description": "TodayDate is the calendar date (YYYY-MM-DD) corresponding to TodayRuns.",
+          "type": "string"
+        },
+        "todayRuns": {
+          "description": "TodayRuns is how many times this automation ran on TodayDate.",
+          "type": "integer",
+          "minimum": -9223372036854776000,
+          "maximum": 9223372036854776000
+        },
+        "queuedByCap": {
+          "description": "QueuedByCap is how many times this automation was queued instead of run because a spend, weekly, or daily cap was reached.",
+          "type": "integer",
+          "minimum": -9223372036854776000,
+          "maximum": 9223372036854776000
+        }
+      },
+      "additionalProperties": false
+    },
+    "ModelPrice": {
+      "description": "ModelPrice holds the estimated price in US dollars per one million tokens for one model ID.",
+      "type": "object",
+      "properties": {
+        "inputPerMTok": {
+          "description": "InputPerMTok is the USD price per 1,000,000 uncached input tokens.",
+          "type": "number"
+        },
+        "cachedInputPerMTok": {
+          "description": "CachedInputPerMTok is the USD price per 1,000,000 prompt-cache read input tokens.",
+          "type": "number"
+        },
+        "outputPerMTok": {
+          "description": "OutputPerMTok is the USD price per 1,000,000 output tokens.",
+          "type": "number"
+        }
+      },
+      "additionalProperties": false
+    },
+    "TurnUsageRecord": {
+      "description": "TurnUsageRecord records token counts and estimated cost for one completed or in-progress agent turn.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "description": "ID is the unique turn identifier (for example \"turn-1\" or \"auto-turn-3\").",
+          "type": "string"
+        },
+        "threadId": {
+          "description": "ThreadID is the thread this turn belongs to, when applicable.",
+          "type": "string"
+        },
+        "automationId": {
+          "description": "AutomationID is the automation rule ID that triggered this turn, when applicable.",
+          "type": "string"
+        },
+        "model": {
+          "description": "Model is the model ID that served this turn, when known.",
+          "type": "string"
+        },
+        "inputTokens": {
+          "description": "InputTokens is the total uncached input tokens across every iteration of this turn.",
+          "type": "integer",
+          "minimum": -9223372036854776000,
+          "maximum": 9223372036854776000
+        },
+        "cachedInputTokens": {
+          "description": "CachedInputTokens is the total prompt-cache read input tokens across every iteration of this turn.",
+          "type": "integer",
+          "minimum": -9223372036854776000,
+          "maximum": 9223372036854776000
+        },
+        "outputTokens": {
+          "description": "OutputTokens is the total output tokens across every iteration of this turn.",
+          "type": "integer",
+          "minimum": -9223372036854776000,
+          "maximum": 9223372036854776000
+        },
+        "estimatedCostUSD": {
+          "description": "EstimatedCostUSD is the total estimated or provider-reported cost in US dollars for this turn.",
+          "type": "number"
+        },
+        "recordedAt": {
+          "description": "RecordedAt is the RFC 3339 UTC timestamp when this turn record was created.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id"
+      ],
+      "additionalProperties": false
+    },
+    "UsageTotals": {
+      "description": "UsageTotals holds aggregated request, token, and estimated USD cost totals for one thread or scope.",
+      "type": "object",
+      "properties": {
+        "requests": {
+          "description": "Requests is the number of agent requests recorded in this scope.",
+          "type": "integer",
+          "minimum": -9223372036854776000,
+          "maximum": 9223372036854776000
+        },
+        "inputTokens": {
+          "description": "InputTokens is the number of uncached input tokens.",
+          "type": "integer",
+          "minimum": -9223372036854776000,
+          "maximum": 9223372036854776000
+        },
+        "cachedInputTokens": {
+          "description": "CachedInputTokens is the number of prompt-cache read input tokens.",
+          "type": "integer",
+          "minimum": -9223372036854776000,
+          "maximum": 9223372036854776000
+        },
+        "outputTokens": {
+          "description": "OutputTokens is the number of output tokens.",
+          "type": "integer",
+          "minimum": -9223372036854776000,
+          "maximum": 9223372036854776000
+        },
+        "estimatedCostUSD": {
+          "description": "EstimatedCostUSD is the estimated spend in US dollars.",
+          "type": "number"
+        }
+      },
+      "additionalProperties": false
+    },
+    "WeeklyUsageRecord": {
+      "description": "WeeklyUsageRecord tracks agent request, token, and estimated spend totals for one UTC week starting on Monday.",
+      "type": "object",
+      "properties": {
+        "weekStart": {
+          "description": "WeekStart is the UTC Monday date (YYYY-MM-DD) for this week's counters.",
+          "type": "string"
+        },
+        "requests": {
+          "description": "Requests is the number of agent requests (interactive and automation) made during WeekStart's week.",
+          "type": "integer",
+          "minimum": -9223372036854776000,
+          "maximum": 9223372036854776000
+        },
+        "inputTokens": {
+          "description": "InputTokens is the number of uncached input tokens during WeekStart's week.",
+          "type": "integer",
+          "minimum": -9223372036854776000,
+          "maximum": 9223372036854776000
+        },
+        "cachedInputTokens": {
+          "description": "CachedInputTokens is the number of prompt-cache read input tokens during WeekStart's week.",
+          "type": "integer",
+          "minimum": -9223372036854776000,
+          "maximum": 9223372036854776000
+        },
+        "outputTokens": {
+          "description": "OutputTokens is the number of output tokens during WeekStart's week.",
+          "type": "integer",
+          "minimum": -9223372036854776000,
+          "maximum": 9223372036854776000
+        },
+        "estimatedCostUSD": {
+          "description": "EstimatedCostUSD is the estimated spend in US dollars during WeekStart's week.",
+          "type": "number"
+        }
+      },
+      "additionalProperties": false
+    }
+  }
+}

@@ -192,6 +192,11 @@ func (e *Editor) CheckYouOnlyTarget(rawPath string) (YouOnlyDomain, bool) {
 			return YouOnlyPermissions, true
 		}
 	}
+	if e.UsagePath != "" {
+		if sameHostFilePath(trimmed, e.UsagePath) || sameHostFilePath(candidate, e.UsagePath) {
+			return YouOnlyUsage, true
+		}
+	}
 
 	if resolved, ok := resolvePathThroughExistingAncestors(candidate); ok {
 		if dom, matched := MatchYouOnlyPath(resolved); matched {
@@ -199,6 +204,9 @@ func (e *Editor) CheckYouOnlyTarget(rawPath string) (YouOnlyDomain, bool) {
 		}
 		if e.SettingsPath != "" && sameHostFilePath(resolved, e.SettingsPath) {
 			return YouOnlyPermissions, true
+		}
+		if e.UsagePath != "" && sameHostFilePath(resolved, e.UsagePath) {
+			return YouOnlyUsage, true
 		}
 		if realRoot != "" {
 			if rel, rerr := filepath.Rel(realRoot, resolved); rerr == nil && rel != "." && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {

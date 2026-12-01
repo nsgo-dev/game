@@ -281,6 +281,7 @@ func (e *Editor) openProject(path, scene string, withScene bool) error {
 	e.resetExportPanelForProject()
 	e.resetBuildReleaseForProject()
 	e.loadAutomationsForOpenProject()
+	e.loadUsageForProject()
 	_ = e.RecordRecentProject(f.Name, filepath.Dir(path))
 	e.syncNavMeshForProject()
 	e.resetHUDForProject()

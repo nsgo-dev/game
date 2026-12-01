@@ -1179,7 +1179,7 @@ func AgentPanelView(cx *core.Scope, ed *Editor, rev *core.Signal[uint64]) core.N
 			ed.review.outcome,
 			ed.review.uiRev,
 			ed.agent.offline,
-			ed.AgentWeeklyLimitReached(),
+			ed.AgentCapReached(),
 			len(ed.agent.queued),
 			ed.agent.pointingTurnID,
 			ed.agent.openReviewTurnID,
@@ -1289,7 +1289,7 @@ func AgentPanelView(cx *core.Scope, ed *Editor, rev *core.Signal[uint64]) core.N
 				limitQueued = append(limitQueued, q)
 			}
 		}
-		limitReached := ed.AgentWeeklyLimitReached()
+		limitReached := ed.AgentCapReached()
 		active := ed.ActiveAgentThread()
 		turnSnap, hasPendingTurn := ed.CurrentAgentTurn()
 		activeRev := ed.ActiveAgentReview()
@@ -2265,7 +2265,15 @@ func agentLimitReachedCard(ed *Editor, p theme.Palette) core.Node {
 				},
 			},
 			core.Text{
-				Content: ed.T("agentUI.weeklyLimitBody", l10n.Param("used", u.WeeklyRequests), l10n.Param("limit", limit)),
+				Content: func() string {
+					if ed.AgentSpendCapReached() {
+						return ed.T("agentUI.spendCapBody",
+							l10n.Param("used", formatUSD(u.EstimatedCostUSD)),
+							l10n.Param("limit", formatUSD(ed.WeeklySpendLimitUSD())),
+						)
+					}
+					return ed.T("agentUI.weeklyLimitBody", l10n.Param("used", u.WeeklyRequests), l10n.Param("limit", limit))
+				}(),
 				Style: core.Style{
 					FontSize: 12.5,
 					Color:    p.TextSecondary,
@@ -2319,7 +2327,15 @@ func agentQueuedRequestsView(ed *Editor, queued []AgentQueuedRequest, limitReach
 						},
 					},
 					core.Text{
-						Content: ed.T("agentUI.queuedAt", l10n.Param("time", item.QueuedAt.Format("15:04"))),
+						Content: func() string {
+							if item.AutomationName != "" {
+								return ed.T("agentUI.queuedAutomation",
+									l10n.Param("name", item.AutomationName),
+									l10n.Param("time", item.QueuedAt.Format("15:04")),
+								)
+							}
+							return ed.T("agentUI.queuedAt", l10n.Param("time", item.QueuedAt.Format("15:04")))
+						}(),
 						Style: core.Style{
 							FontSize: 11.5,
 							Color:    p.TextFaint,

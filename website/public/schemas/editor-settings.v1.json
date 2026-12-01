@@ -261,6 +261,12 @@
           "minimum": -9223372036854776000,
           "maximum": 9223372036854776000
         },
+        "automationDailyRunLimit": {
+          "description": "AutomationDailyRunLimit sets the maximum number of times each automation may run per calendar day (0 or omitted disables the cap).",
+          "type": "integer",
+          "minimum": -9223372036854776000,
+          "maximum": 9223372036854776000
+        },
         "privacy": {
           "description": "Privacy controls WHAT MAY LEAVE THIS COMPUTER across every connected agent.",
           "allOf": [

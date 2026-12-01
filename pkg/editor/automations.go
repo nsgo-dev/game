@@ -1873,6 +1873,38 @@ func (e *Editor) startAutomationTask(rule AutomationRule, triggerDetail string) 
 	if e.automations.activeRunCount.Load() >= automationMaxPendingRuns {
 		return false
 	}
+
+	// Count automations against weekly request, weekly spend, and per-automation daily caps;
+	// at any cap, queue and record the run instead of starting it.
+	capReason := ""
+	switch {
+	case e.AgentSpendCapReached():
+		capReason = "weekly_spend"
+	case e.AgentWeeklyLimitReached():
+		capReason = "weekly_requests"
+	case e.AutomationDailyLimitReached(rule.ID):
+		capReason = "automation_daily"
+	}
+	if capReason != "" {
+		if len(e.agent.queued) < maxQueuedAgentRequests {
+			e.agent.queueSeq++
+			e.agent.queued = append(e.agent.queued, AgentQueuedRequest{
+				ID:             fmt.Sprintf("queued-%d", e.agent.queueSeq),
+				Task:           AgentTaskSceneEdit,
+				Prompt:         rule.Instruction,
+				QueuedAt:       e.nowTime(),
+				AutomationID:   rule.ID,
+				AutomationName: rule.DisplayName(),
+				TriggerDetail:  triggerDetail,
+				CapReason:      capReason,
+			})
+		}
+		e.recordAutomationQueuedByCap(rule.ID)
+		e.refreshAgentLimitStatus()
+		e.notify()
+		return false
+	}
+
 	e.ensureAutomationsInit()
 
 	// Always take a checkpoint BEFORE starting the automation (Checkpoints.dc.html).
@@ -1920,6 +1952,8 @@ func (e *Editor) startAutomationTask(rule AutomationRule, triggerDetail string) 
 	}
 
 	e.agent.turns = append(e.agent.turns, turn)
+	e.RecordAgentRequest(1)
+	e.recordUsageRequestCount(e.agent.threadID, rule.ID, 1)
 	req := AgentRequest{
 		ThreadID:       e.agent.threadID,
 		SessionID:      e.agent.sessionID,
@@ -1929,6 +1963,8 @@ func (e *Editor) startAutomationTask(rule AutomationRule, triggerDetail string) 
 		SelectedID:     e.SelectedID,
 		AgentKind:      agentKind,
 		Permissions:    e.agent.permissions,
+		MaxBudgetUSD:   e.RequestSpendLimitUSD(),
+		MaxToolCalls:   e.ToolCallLimit(),
 		AutomationID:   rule.ID,
 		AutomationName: rule.DisplayName(),
 		TriggerKind:    rule.Trigger.Event,
@@ -2058,8 +2094,7 @@ func (e *Editor) applyAutomationEvent(runGen uint64, turnID string, ev AgentEven
 			turn.Summary += chunk
 		}
 	case AgentEventUsage:
-		turn.InputTokens += ev.InputTokens
-		turn.OutputTokens += ev.OutputTokens
+		e.recordTurnUsageEvent(turn, ev)
 	case AgentEventError:
 		if ev.Err != "" {
 			turn.Error = ev.Err

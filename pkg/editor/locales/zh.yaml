@@ -279,6 +279,7 @@ strings:
   agentUI.permRunCheck: 运行 game check
   agentUI.permRunPlaytests: 运行无头试玩
   agentUI.queuedAt: 排队于 {time}
+  agentUI.queuedAutomation: 自动化：{name} · {time}
   agentUI.queuedHeading: 排队中 · {count}
   agentUI.queuedLimitCaption: 上限重置或由你提高后，每条排队请求都会等待你手动发送。
   agentUI.recommended: 推荐
@@ -288,6 +289,7 @@ strings:
   agentUI.removeFromQueue: 从队列中移除 {prompt}
   agentUI.retryNow: 立即重试
   agentUI.sendQueuedLabel: 发送排队请求
+  agentUI.spendCapBody: 本周花费上限已用完（已用 {used}/{limit}）。请求将在队列中等待重置，或等待你提高上限；仅你可以修改此上限。
   agentUI.stoppedUndoable: 已停止 · 已完成的编辑仍可撤销。
   agentUI.terminalSession: 终端 MCP 会话
   agentUI.troubleshoot: 排查问题
@@ -1642,6 +1644,7 @@ strings:
   composer.hintMove: 移动
   composer.hintNextGroup: 下一分组
   composer.inputLabel: 向智能体提问
+  composer.largeRequestWarning: 此次请求较大（约 {tokens} 词元，估算 {cost}）。可移除不必要的上下文标签以节省开销。
   composer.matchCount: '{count} 项匹配'
   composer.matchCountOne: 1 项匹配
   composer.mentionLabel: 提及文件、对象或资源
@@ -4035,6 +4038,8 @@ strings:
   settings.automations.pauseToday: 今天暂停全部自动化
   settings.automations.pausedHelp: 在明天之前（或你手动恢复之前）不会触发任何自动化任务。
   settings.automations.pausedTitle: 今天已暂停全部自动化
+  settings.automations.queuedByCap: '{count} 次因上限排队'
+  settings.automations.queuedByCapOne: 1 次因上限排队
   settings.automations.resume: 恢复自动化
   settings.automations.runThisWeekOne: 本周运行 1 次
   settings.automations.runsThisWeek: 本周运行 {count} 次
@@ -4290,6 +4295,9 @@ strings:
   settings.tools.runningGameTitle: 运行中的游戏 · nsgo dev
   settings.toolsHelp: 已配置的图像与音效生成 MCP 服务器。
   settings.toolsNone: 未配置
+  settings.usage.autoDailyLimitHelp: 每个自动化每天最多运行的次数（设为 0 表示不限制）。
+  settings.usage.autoDailyLimitLabel: 单个自动化每日上限
+  settings.usage.capsHeading: 花费与调用上限
   settings.usage.keptCaption: 审查后保留的智能体改动比例
   settings.usage.keptEmpty: 暂无已审查的改动
   settings.usage.keptLabel: 保留率
@@ -4302,8 +4310,29 @@ strings:
   settings.usage.playtestsCaption: 全部本地运行，不上传任何数据
   settings.usage.playtestsLabel: 试玩次数
   settings.usage.playtestsValue: '{n} 次运行'
+  settings.usage.priceCached: 缓存输入
+  settings.usage.priceInput: 输入
+  settings.usage.priceInvalid: 请输入大于或等于 0 的数字。
+  settings.usage.priceModel: 模型
+  settings.usage.priceModelPlaceholder: 输入模型标识
+  settings.usage.priceOutput: 输出
+  settings.usage.priceReset: 恢复默认
+  settings.usage.priceSave: 保存价格
+  settings.usage.pricesHeading: 模型单价表（每百万词元，美元）
+  settings.usage.pricesNote: 用于估算内置智能体与本地客户端花费，保存在本项目的 .nsgo/usage.yaml 中。
+  settings.usage.requestSpendHelp: 单次请求估算花费上限（美元；设为 0 表示不限制；同时传递给本地客户端作为预算上限）。
+  settings.usage.requestSpendLabel: 单次请求花费上限（美元）
+  settings.usage.spendCaptionNone: 未设置每周花费上限
+  settings.usage.spendCaptionPercent: 已使用每周花费上限的 {pct}%
+  settings.usage.spendInvalid: 请输入大于或等于 0 的金额。
+  settings.usage.spendLabel: 本周花费
+  settings.usage.spendLimitHelp: 每周估算花费上限（美元；设为 0 表示不限制）。达到上限后请求与自动化会进入队列。
+  settings.usage.spendLimitLabel: 每周花费上限（美元）
+  settings.usage.spendTokens: 输入 {in} · 缓存 {cached} · 输出 {out}
   settings.usage.thisWeekLabel: 本周请求
   settings.usage.thisWeekValue: '{n} 次请求'
+  settings.usage.toolLimitHelp: 单次请求最多执行的工具调用次数（设为 0 表示使用默认上限）。
+  settings.usage.toolLimitLabel: 单次请求工具调用上限
   settings.viewportAgentChanges: 显示智能体更改
   settings.viewportAgentChangesHelp: 审阅打开时在视口中显示轮廓。
   settings.viewportGrid: 网格
@@ -4943,6 +4972,7 @@ strings:
   toolbar.undo: 撤销
   toolbar.unsavedFailedLabel: 未保存的更改 · 保存失败
   toolbar.unsavedLabel: 未保存的更改
+  usage.summaryShort: '{cost} · {tokens} 词元'
   usages.agentFooterNote: 智能体也通过同一路径（refs_find 与 refactor_rename）查找与重命名，因此它的重命名会以相同的审查界面呈现。
   usages.agentUpdatingGo: 智能体正在更新 {file}；编辑 Go 代码前会先征求你的同意
   usages.applyRenameMany: 保留 · 重命名 {count} 个文件 ⌘↵

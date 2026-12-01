@@ -1021,6 +1021,42 @@ func AgentComposerView(cx *core.Scope, ed *Editor, rev *core.Signal[uint64]) cor
 		Children: []core.Node{
 			chipRowsView,
 			composerInput,
+			core.Show{
+				When: func() bool {
+					_ = rev.Get()
+					return ed.ComposerLargeRequestWarning() != ""
+				},
+				Then: func(cx *core.Scope) core.Node {
+					return core.View{
+						TestID: "agent-composer-large-warning",
+						Role:   core.RoleStatus,
+						StyleFunc: func() core.Style {
+							p := ed.Palette(cx)
+							return core.Style{
+								Padding:      core.Symmetric(6, 10),
+								CornerRadius: specRadiusControl,
+								Background:   p.Warning.Fill,
+								BorderWidth:  1,
+								BorderColor:  p.Warning.Edge,
+							}
+						},
+						Children: []core.Node{
+							core.Text{
+								ContentFunc: func() string {
+									_ = rev.Get()
+									return ed.ComposerLargeRequestWarning()
+								},
+								StyleFunc: func() core.Style {
+									return core.Style{
+										FontSize: 11.5,
+										Color:    ed.Palette(cx).Warning.Fg,
+									}
+								},
+							},
+						},
+					}
+				},
+			},
 			actionsView,
 		},
 	}

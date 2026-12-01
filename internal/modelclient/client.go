@@ -216,11 +216,24 @@ func CheckRedirect(req *http.Request, via []*http.Request) error {
 
 // --- Anthropic Messages wire types ---
 
+// AnthropicCacheControl marks a prompt block or tool definition as cacheable by Anthropic Messages.
+type AnthropicCacheControl struct {
+	Type string `json:"type"`
+}
+
+// AnthropicSystemBlock is one structured system prompt block in an Anthropic Messages request.
+type AnthropicSystemBlock struct {
+	Type         string                 `json:"type"`
+	Text         string                 `json:"text"`
+	CacheControl *AnthropicCacheControl `json:"cache_control,omitempty"`
+}
+
 // AnthropicTool describes a tool for the Anthropic Messages API.
 type AnthropicTool struct {
-	Name        string          `json:"name"`
-	Description string          `json:"description,omitempty"`
-	InputSchema json.RawMessage `json:"input_schema"`
+	Name         string                 `json:"name"`
+	Description  string                 `json:"description,omitempty"`
+	InputSchema  json.RawMessage        `json:"input_schema"`
+	CacheControl *AnthropicCacheControl `json:"cache_control,omitempty"`
 }
 
 // AnthropicMessage is one message turn in an Anthropic Messages request.
@@ -242,18 +255,46 @@ type AnthropicContentBlock struct {
 }
 
 // AnthropicRequest is the JSON request body for POST /v1/messages.
+// When SystemBlocks is non-empty, "system" is encoded as an array of AnthropicSystemBlock
+// (supporting cache_control); otherwise System is encoded as a plain string when non-empty.
 type AnthropicRequest struct {
-	Model     string             `json:"model"`
-	MaxTokens int                `json:"max_tokens"`
-	System    string             `json:"system,omitempty"`
-	Tools     []AnthropicTool    `json:"tools,omitempty"`
-	Messages  []AnthropicMessage `json:"messages"`
+	Model        string                 `json:"model"`
+	MaxTokens    int                    `json:"max_tokens"`
+	System       string                 `json:"-"`
+	SystemBlocks []AnthropicSystemBlock `json:"-"`
+	Tools        []AnthropicTool        `json:"tools,omitempty"`
+	Messages     []AnthropicMessage     `json:"messages"`
+}
+
+// MarshalJSON encodes AnthropicRequest with "system" formatted either as structured SystemBlocks
+// (when non-empty) or as a plain System string.
+func (r AnthropicRequest) MarshalJSON() ([]byte, error) {
+	wire := struct {
+		Model     string             `json:"model"`
+		MaxTokens int                `json:"max_tokens"`
+		System    any                `json:"system,omitempty"`
+		Tools     []AnthropicTool    `json:"tools,omitempty"`
+		Messages  []AnthropicMessage `json:"messages"`
+	}{
+		Model:     r.Model,
+		MaxTokens: r.MaxTokens,
+		Tools:     r.Tools,
+		Messages:  r.Messages,
+	}
+	if len(r.SystemBlocks) > 0 {
+		wire.System = r.SystemBlocks
+	} else if r.System != "" {
+		wire.System = r.System
+	}
+	return json.Marshal(wire)
 }
 
 // AnthropicUsage reports token counts returned by Anthropic Messages.
 type AnthropicUsage struct {
-	InputTokens  int `json:"input_tokens"`
-	OutputTokens int `json:"output_tokens"`
+	InputTokens              int `json:"input_tokens"`
+	CacheCreationInputTokens int `json:"cache_creation_input_tokens,omitempty"`
+	CacheReadInputTokens     int `json:"cache_read_input_tokens,omitempty"`
+	OutputTokens             int `json:"output_tokens"`
 }
 
 // AnthropicResponse is the decoded response from POST /v1/messages.
@@ -309,10 +350,16 @@ type OpenAIRequest struct {
 	Tools     []OpenAITool    `json:"tools,omitempty"`
 }
 
+// OpenAIPromptTokensDetails reports optional cached-token counts inside OpenAI prompt_tokens.
+type OpenAIPromptTokensDetails struct {
+	CachedTokens int `json:"cached_tokens,omitempty"`
+}
+
 // OpenAIUsage reports token counts returned by OpenAI Chat Completions.
 type OpenAIUsage struct {
-	PromptTokens     int `json:"prompt_tokens"`
-	CompletionTokens int `json:"completion_tokens"`
+	PromptTokens        int                        `json:"prompt_tokens"`
+	CompletionTokens    int                        `json:"completion_tokens"`
+	PromptTokensDetails *OpenAIPromptTokensDetails `json:"prompt_tokens_details,omitempty"`
 }
 
 // OpenAIChoiceMessage holds the assistant message inside a completion choice.

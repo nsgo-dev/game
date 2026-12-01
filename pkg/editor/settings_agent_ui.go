@@ -3,6 +3,8 @@ package editor
 import (
 	"context"
 	"fmt"
+	"maps"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -1483,9 +1485,17 @@ func settingsToolsPageView(cx *core.Scope, ed *Editor, rev *core.Signal[uint64],
 	}
 }
 
+func formatFloatInput(v float64) string {
+	if !validUSD(v) || v == 0 {
+		return "0"
+	}
+	return strconv.FormatFloat(roundUSD(v), 'f', -1, 64)
+}
+
 // settingsUsagePageView renders Settings › Usage and privacy matching design/editor/Settings.dc.html:
-// weekly requests vs weekly limit, kept review percentage, local playtest runs, and the four
-// WHAT MAY LEAVE THIS COMPUTER switches enforced by the MCP server for every agent.
+// weekly requests vs weekly limit, weekly spend vs spend cap with token breakdown, kept review percentage,
+// local playtest runs, person-only spend/call/automation caps, an editable model price table (usage.yaml),
+// and the four WHAT MAY LEAVE THIS COMPUTER switches enforced by the MCP server for every agent.
 func settingsUsagePageView(cx *core.Scope, ed *Editor, rev *core.Signal[uint64], p theme.Palette) core.Node {
 	limitDraft := core.NewSignal(cx, strconv.Itoa(ed.WeeklyRequestLimit()))
 	limitErr := core.NewSignal(cx, "")
@@ -1493,11 +1503,54 @@ func settingsUsagePageView(cx *core.Scope, ed *Editor, rev *core.Signal[uint64],
 		_ = rev.Get()
 		return ed.WeeklyRequestLimit()
 	})
+	spendLimitDraft := core.NewSignal(cx, formatFloatInput(ed.WeeklySpendLimitUSD()))
+	spendLimitErr := core.NewSignal(cx, "")
+	savedSpendLimit := core.NewMemo(cx, func() float64 {
+		_ = rev.Get()
+		return ed.WeeklySpendLimitUSD()
+	})
+	reqSpendDraft := core.NewSignal(cx, formatFloatInput(ed.RequestSpendLimitUSD()))
+	reqSpendErr := core.NewSignal(cx, "")
+	savedReqSpend := core.NewMemo(cx, func() float64 {
+		_ = rev.Get()
+		return ed.RequestSpendLimitUSD()
+	})
+	toolLimitDraft := core.NewSignal(cx, strconv.Itoa(ed.ToolCallLimit()))
+	toolLimitErr := core.NewSignal(cx, "")
+	savedToolLimit := core.NewMemo(cx, func() int {
+		_ = rev.Get()
+		return ed.ToolCallLimit()
+	})
+	autoDailyDraft := core.NewSignal(cx, strconv.Itoa(ed.AutomationDailyRunLimit()))
+	autoDailyErr := core.NewSignal(cx, "")
+	savedAutoDaily := core.NewMemo(cx, func() int {
+		_ = rev.Get()
+		return ed.AutomationDailyRunLimit()
+	})
 
-	// Only sync limitDraft when the persisted weekly limit actually changes, so unrelated
-	// editor notifications (autosave, agent ticks, disk watch) never overwrite what the user is typing.
+	priceModelDraft := core.NewSignal(cx, ed.AgentBuiltInModelForRoute(AgentRouteBuiltInDefault))
+	initPrice, _ := ed.ModelPriceFor(priceModelDraft.Get())
+	priceInputDraft := core.NewSignal(cx, formatFloatInput(initPrice.InputPerMTok))
+	priceCachedDraft := core.NewSignal(cx, formatFloatInput(initPrice.CachedInputPerMTok))
+	priceOutputDraft := core.NewSignal(cx, formatFloatInput(initPrice.OutputPerMTok))
+	priceErr := core.NewSignal(cx, "")
+
+	// Only sync cap drafts when persisted values actually change, so unrelated editor notifications
+	// never overwrite what the person is typing.
 	cx.Effect(func() {
 		limitDraft.Set(strconv.Itoa(savedLimit.Get()))
+	})
+	cx.Effect(func() {
+		spendLimitDraft.Set(formatFloatInput(savedSpendLimit.Get()))
+	})
+	cx.Effect(func() {
+		reqSpendDraft.Set(formatFloatInput(savedReqSpend.Get()))
+	})
+	cx.Effect(func() {
+		toolLimitDraft.Set(strconv.Itoa(savedToolLimit.Get()))
+	})
+	cx.Effect(func() {
+		autoDailyDraft.Set(strconv.Itoa(savedAutoDaily.Get()))
 	})
 
 	applyLimit := func() {
@@ -1512,6 +1565,166 @@ func settingsUsagePageView(cx *core.Scope, ed *Editor, rev *core.Signal[uint64],
 			return
 		}
 		limitErr.Set("")
+	}
+	applySpendLimit := func() {
+		raw := strings.TrimSpace(spendLimitDraft.Get())
+		v, err := strconv.ParseFloat(raw, 64)
+		if err != nil || !validUSD(v) {
+			spendLimitErr.Set(ed.T("settings.usage.spendInvalid"))
+			return
+		}
+		if err := ed.SetWeeklySpendLimitUSD(v); err != nil {
+			spendLimitErr.Set(err.Error())
+			return
+		}
+		spendLimitErr.Set("")
+	}
+	applyReqSpend := func() {
+		raw := strings.TrimSpace(reqSpendDraft.Get())
+		v, err := strconv.ParseFloat(raw, 64)
+		if err != nil || !validUSD(v) {
+			reqSpendErr.Set(ed.T("settings.usage.spendInvalid"))
+			return
+		}
+		if err := ed.SetRequestSpendLimitUSD(v); err != nil {
+			reqSpendErr.Set(err.Error())
+			return
+		}
+		reqSpendErr.Set("")
+	}
+	applyToolLimit := func() {
+		raw := strings.TrimSpace(toolLimitDraft.Get())
+		n, err := strconv.Atoi(raw)
+		if err != nil || n < 0 {
+			toolLimitErr.Set(ed.T("settings.usage.limitInvalid"))
+			return
+		}
+		if err := ed.SetToolCallLimit(n); err != nil {
+			toolLimitErr.Set(err.Error())
+			return
+		}
+		toolLimitErr.Set("")
+	}
+	applyAutoDaily := func() {
+		raw := strings.TrimSpace(autoDailyDraft.Get())
+		n, err := strconv.Atoi(raw)
+		if err != nil || n < 0 {
+			autoDailyErr.Set(ed.T("settings.usage.limitInvalid"))
+			return
+		}
+		if err := ed.SetAutomationDailyRunLimit(n); err != nil {
+			autoDailyErr.Set(err.Error())
+			return
+		}
+		autoDailyErr.Set("")
+	}
+	applyModelPrice := func() {
+		modelID := strings.TrimSpace(priceModelDraft.Get())
+		inVal, err1 := strconv.ParseFloat(strings.TrimSpace(priceInputDraft.Get()), 64)
+		cachedVal, err2 := strconv.ParseFloat(strings.TrimSpace(priceCachedDraft.Get()), 64)
+		outVal, err3 := strconv.ParseFloat(strings.TrimSpace(priceOutputDraft.Get()), 64)
+		if modelID == "" || err1 != nil || err2 != nil || err3 != nil || !validUSD(inVal) || !validUSD(cachedVal) || !validUSD(outVal) {
+			priceErr.Set(ed.T("settings.usage.priceInvalid"))
+			return
+		}
+		if err := ed.SetModelPrice(modelID, ModelPrice{
+			InputPerMTok:       inVal,
+			CachedInputPerMTok: cachedVal,
+			OutputPerMTok:      outVal,
+		}); err != nil {
+			priceErr.Set(err.Error())
+			return
+		}
+		priceErr.Set("")
+	}
+
+	spendCard := core.View{
+		TestID: "settings-usage-spend-card",
+		Style: core.Style{
+			FlexGrow:     1,
+			FlexBasis:    core.Pt(0),
+			CornerRadius: 12,
+			Background:   p.Raised,
+			BorderWidth:  1,
+			BorderColor:  p.LineRaised,
+			Padding:      core.All(14),
+			Gap:          6,
+		},
+		Children: []core.Node{
+			core.Text{
+				Content: ed.T("settings.usage.spendLabel"),
+				Style:   core.Style{FontSize: 12, Color: p.TextFaint},
+			},
+			core.Text{
+				TestID: "settings-usage-spend-value",
+				ContentFunc: func() string {
+					_ = rev.Get()
+					return formatUSD(ed.AgentUsage().EstimatedCostUSD)
+				},
+				Style: core.Style{FontSize: 22, FontWeight: 600, Color: p.TextPrimary},
+			},
+			core.View{
+				Style: core.Style{
+					Height:       core.Pt(6),
+					CornerRadius: 3,
+					Background:   p.LineRaised,
+					Overflow:     core.Hidden,
+				},
+				Children: []core.Node{
+					core.View{
+						TestID: "settings-usage-spend-bar",
+						StyleFunc: func() core.Style {
+							_ = rev.Get()
+							cost := ed.AgentUsage().EstimatedCostUSD
+							capUSD := ed.WeeklySpendLimitUSD()
+							pct := 0.0
+							if capUSD > 0 {
+								pct = min(100.0, cost*100.0/capUSD)
+							}
+							fill := p.Accent.Fg
+							if pct >= 100 {
+								fill = p.Removed.Fg
+							} else if pct >= 85 {
+								fill = p.Changed.Fg
+							}
+							return core.Style{
+								Width:        core.Pct(float32(pct)),
+								Height:       core.Pt(6),
+								CornerRadius: 3,
+								Background:   fill,
+							}
+						},
+					},
+				},
+			},
+			core.Text{
+				TestID: "settings-usage-spend-caption",
+				ContentFunc: func() string {
+					_ = rev.Get()
+					capUSD := ed.WeeklySpendLimitUSD()
+					if capUSD <= 0 {
+						return ed.T("settings.usage.spendCaptionNone")
+					}
+					cost := ed.AgentUsage().EstimatedCostUSD
+					pct := int(cost*100.0/capUSD + 0.5)
+					return ed.T("settings.usage.spendCaptionPercent", l10n.Param("pct", pct))
+				},
+				Style: core.Style{FontSize: 11.5, Color: p.TextFaint},
+			},
+			core.Text{
+				TestID: "settings-usage-spend-tokens",
+				ContentFunc: func() string {
+					_ = rev.Get()
+					u := ed.AgentUsage()
+					return ed.T("settings.usage.spendTokens",
+						l10n.Param("in", formatTokenCountLocalized(u.InputTokens)),
+						l10n.Param("cached", formatTokenCountLocalized(u.CachedInputTokens)),
+						l10n.Param("out", formatTokenCountLocalized(u.OutputTokens)),
+					)
+				},
+				Style: core.Style{FontSize: 11, Color: p.TextFaint},
+			},
+		},
 	}
 
 	weekCard := core.View{
@@ -1682,6 +1895,183 @@ func settingsUsagePageView(cx *core.Scope, ed *Editor, rev *core.Signal[uint64],
 		},
 	}
 
+	makeCapControl := func(inputID, applyID, label string, sig *core.Signal[string], apply func()) core.Node {
+		return core.View{
+			Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 8},
+			Children: []core.Node{
+				core.View{
+					Style: core.Style{Width: core.Pt(112)},
+					Children: []core.Node{
+						ui.Input{
+							TestID:   inputID,
+							Label:    label,
+							Value:    sig.Get,
+							OnChange: sig.Set,
+							OnSubmit: func(string) { apply() },
+						},
+					},
+				},
+				settingsSpecButton(p, applyID, ed.T("settings.usage.limitApply"), ed.T("settings.usage.limitApply"), false, nil, apply),
+			},
+		}
+	}
+
+	pricesKey := core.NewMemo(cx, func() string {
+		_ = rev.Get()
+		prices := ed.ModelPrices()
+		var b strings.Builder
+		for _, id := range slices.Sorted(maps.Keys(prices)) {
+			pr := prices[id]
+			fmt.Fprintf(&b, "%s:%.6f:%.6f:%.6f|", id, pr.InputPerMTok, pr.CachedInputPerMTok, pr.OutputPerMTok)
+		}
+		return b.String()
+	})
+
+	priceRowsView := core.Dynamic(func(cx *core.Scope) core.Node {
+		_ = pricesKey.Get()
+		prices := ed.ModelPrices()
+		ids := slices.Sorted(maps.Keys(prices))
+		rows := make([]core.Node, 0, len(ids)+1)
+		rows = append(rows, core.View{
+			Style: core.Style{
+				Direction:   core.Row,
+				AlignItems:  core.AlignCenter,
+				Gap:         8,
+				Padding:     core.Symmetric(6, 12),
+				Borders:     core.Edges{Bottom: 1},
+				BorderColor: p.Line,
+			},
+			Children: []core.Node{
+				core.Text{Content: ed.T("settings.usage.priceModel"), Style: core.Style{FlexGrow: 1, FlexBasis: core.Pt(0), FontSize: 11, FontWeight: 600, Color: p.TextFaint}},
+				core.Text{Content: ed.T("settings.usage.priceInput"), Style: core.Style{Width: core.Pt(84), FontSize: 11, FontWeight: 600, Color: p.TextFaint}},
+				core.Text{Content: ed.T("settings.usage.priceCached"), Style: core.Style{Width: core.Pt(92), FontSize: 11, FontWeight: 600, Color: p.TextFaint}},
+				core.Text{Content: ed.T("settings.usage.priceOutput"), Style: core.Style{Width: core.Pt(84), FontSize: 11, FontWeight: 600, Color: p.TextFaint}},
+			},
+		})
+		for i, id := range ids {
+			modelID := id
+			pr := prices[modelID]
+			var bottomBorder core.Points = 1
+			if i == len(ids)-1 {
+				bottomBorder = 0
+			}
+			rows = append(rows, core.View{
+				TestID: "settings-usage-price-row-" + modelID,
+				Role:   core.RoleButton,
+				Label:  modelID,
+				Style: core.Style{
+					Direction:   core.Row,
+					AlignItems:  core.AlignCenter,
+					Gap:         8,
+					Padding:     core.Symmetric(7, 12),
+					Borders:     core.Edges{Bottom: bottomBorder},
+					BorderColor: p.Line,
+					Hover:       &core.Style{Background: specHoverOverlay(p)},
+				},
+				OnPress: func(core.PressEvent) {
+					priceModelDraft.Set(modelID)
+					priceInputDraft.Set(formatFloatInput(pr.InputPerMTok))
+					priceCachedDraft.Set(formatFloatInput(pr.CachedInputPerMTok))
+					priceOutputDraft.Set(formatFloatInput(pr.OutputPerMTok))
+					priceErr.Set("")
+				},
+				Children: []core.Node{
+					core.Text{Content: modelID, Style: core.Style{FlexGrow: 1, FlexBasis: core.Pt(0), FontFamily: core.FontMonospace, FontSize: 11.5, Color: p.TextPrimary}},
+					core.Text{Content: formatUSD(pr.InputPerMTok), Style: core.Style{Width: core.Pt(84), FontFamily: core.FontMonospace, FontSize: 11.5, Color: p.TextSecondary}},
+					core.Text{Content: formatUSD(pr.CachedInputPerMTok), Style: core.Style{Width: core.Pt(92), FontFamily: core.FontMonospace, FontSize: 11.5, Color: p.TextSecondary}},
+					core.Text{Content: formatUSD(pr.OutputPerMTok), Style: core.Style{Width: core.Pt(84), FontFamily: core.FontMonospace, FontSize: 11.5, Color: p.TextSecondary}},
+				},
+			})
+		}
+		return core.View{
+			TestID: "settings-usage-prices-table",
+			Style: core.Style{
+				CornerRadius: 10,
+				Background:   p.Panel,
+				BorderWidth:  1,
+				BorderColor:  p.Line,
+				Overflow:     core.Hidden,
+			},
+			Children: rows,
+		}
+	})
+
+	priceEditorRow := core.View{
+		TestID: "settings-usage-price-editor",
+		Style: core.Style{
+			Direction:    core.Row,
+			AlignItems:   core.AlignEnd,
+			Gap:          8,
+			Padding:      core.All(10),
+			CornerRadius: 10,
+			Background:   p.Raised,
+			BorderWidth:  1,
+			BorderColor:  p.LineRaised,
+		},
+		Children: []core.Node{
+			core.View{
+				Style: core.Style{FlexGrow: 1, FlexBasis: core.Pt(0), Gap: 4},
+				Children: []core.Node{
+					core.Text{Content: ed.T("settings.usage.priceModel"), Style: core.Style{FontSize: 11, Color: p.TextFaint}},
+					ui.Input{
+						TestID:      "settings-usage-price-model-input",
+						Label:       ed.T("settings.usage.priceModel"),
+						Placeholder: ed.T("settings.usage.priceModelPlaceholder"),
+						Value:       priceModelDraft.Get,
+						OnChange:    priceModelDraft.Set,
+					},
+				},
+			},
+			core.View{
+				Style: core.Style{Width: core.Pt(84), Gap: 4},
+				Children: []core.Node{
+					core.Text{Content: ed.T("settings.usage.priceInput"), Style: core.Style{FontSize: 11, Color: p.TextFaint}},
+					ui.Input{
+						TestID:   "settings-usage-price-in-input",
+						Label:    ed.T("settings.usage.priceInput"),
+						Value:    priceInputDraft.Get,
+						OnChange: priceInputDraft.Set,
+						OnSubmit: func(string) { applyModelPrice() },
+					},
+				},
+			},
+			core.View{
+				Style: core.Style{Width: core.Pt(84), Gap: 4},
+				Children: []core.Node{
+					core.Text{Content: ed.T("settings.usage.priceCached"), Style: core.Style{FontSize: 11, Color: p.TextFaint}},
+					ui.Input{
+						TestID:   "settings-usage-price-cached-input",
+						Label:    ed.T("settings.usage.priceCached"),
+						Value:    priceCachedDraft.Get,
+						OnChange: priceCachedDraft.Set,
+						OnSubmit: func(string) { applyModelPrice() },
+					},
+				},
+			},
+			core.View{
+				Style: core.Style{Width: core.Pt(84), Gap: 4},
+				Children: []core.Node{
+					core.Text{Content: ed.T("settings.usage.priceOutput"), Style: core.Style{FontSize: 11, Color: p.TextFaint}},
+					ui.Input{
+						TestID:   "settings-usage-price-out-input",
+						Label:    ed.T("settings.usage.priceOutput"),
+						Value:    priceOutputDraft.Get,
+						OnChange: priceOutputDraft.Set,
+						OnSubmit: func(string) { applyModelPrice() },
+					},
+				},
+			},
+			settingsSpecButton(p, "settings-usage-price-save", ed.T("settings.usage.priceSave"), ed.T("settings.usage.priceSave"), true, nil, applyModelPrice),
+			settingsSpecButton(p, "settings-usage-price-reset", ed.T("settings.usage.priceReset"), ed.T("settings.usage.priceReset"), false, nil, func() {
+				if err := ed.ResetModelPrices(); err != nil {
+					priceErr.Set(err.Error())
+					return
+				}
+				priceErr.Set("")
+			}),
+		},
+	}
+
 	privacyCard := func(testID string, kind PrivacyContentKind, titleKey, helpKey string) core.Node {
 		return core.View{
 			TestID: testID + "-card",
@@ -1736,7 +2126,22 @@ func settingsUsagePageView(cx *core.Scope, ed *Editor, rev *core.Signal[uint64],
 				Children: []core.Node{
 					core.View{
 						Style:    core.Style{Direction: core.Row, Gap: 12},
-						Children: []core.Node{weekCard, keptCard, playtestsCard},
+						Children: []core.Node{weekCard, spendCard, keptCard, playtestsCard},
+					},
+					core.View{
+						Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, JustifyContent: core.JustifySpaceBetween},
+						Children: []core.Node{
+							core.Text{
+								Content: ed.T("settings.usage.capsHeading"),
+								Style: core.Style{
+									FontSize:      11,
+									FontWeight:    600,
+									LetterSpacing: 0.66,
+									Color:         p.TextFaint,
+								},
+							},
+							settingsPolicyBadge(p, ed, policyYouOnly),
+						},
 					},
 					settingsRow(
 						p,
@@ -1757,6 +2162,119 @@ func settingsUsagePageView(cx *core.Scope, ed *Editor, rev *core.Signal[uint64],
 							},
 						},
 					),
+					settingsRow(
+						p,
+						ed,
+						"settings-usage-spend-limit-row",
+						ed.T("settings.usage.spendLimitLabel"),
+						ed.T("settings.usage.spendLimitHelp"),
+						makeCapControl("settings-usage-spend-limit-input", "settings-usage-spend-limit-apply", ed.T("settings.usage.spendLimitLabel"), spendLimitDraft, applySpendLimit),
+						policyYouOnly,
+						core.Show{
+							When: func() bool { return spendLimitErr.Get() != "" },
+							Then: func(cx *core.Scope) core.Node {
+								return core.Text{
+									TestID:      "settings-usage-spend-limit-error",
+									ContentFunc: spendLimitErr.Get,
+									Style:       core.Style{FontSize: 11.5, Color: p.Removed.Fg},
+								}
+							},
+						},
+					),
+					settingsRow(
+						p,
+						ed,
+						"settings-usage-request-limit-row",
+						ed.T("settings.usage.requestSpendLabel"),
+						ed.T("settings.usage.requestSpendHelp"),
+						makeCapControl("settings-usage-request-limit-input", "settings-usage-request-limit-apply", ed.T("settings.usage.requestSpendLabel"), reqSpendDraft, applyReqSpend),
+						policyYouOnly,
+						core.Show{
+							When: func() bool { return reqSpendErr.Get() != "" },
+							Then: func(cx *core.Scope) core.Node {
+								return core.Text{
+									TestID:      "settings-usage-request-limit-error",
+									ContentFunc: reqSpendErr.Get,
+									Style:       core.Style{FontSize: 11.5, Color: p.Removed.Fg},
+								}
+							},
+						},
+					),
+					settingsRow(
+						p,
+						ed,
+						"settings-usage-tool-limit-row",
+						ed.T("settings.usage.toolLimitLabel"),
+						ed.T("settings.usage.toolLimitHelp"),
+						makeCapControl("settings-usage-tool-limit-input", "settings-usage-tool-limit-apply", ed.T("settings.usage.toolLimitLabel"), toolLimitDraft, applyToolLimit),
+						policyYouOnly,
+						core.Show{
+							When: func() bool { return toolLimitErr.Get() != "" },
+							Then: func(cx *core.Scope) core.Node {
+								return core.Text{
+									TestID:      "settings-usage-tool-limit-error",
+									ContentFunc: toolLimitErr.Get,
+									Style:       core.Style{FontSize: 11.5, Color: p.Removed.Fg},
+								}
+							},
+						},
+					),
+					settingsRow(
+						p,
+						ed,
+						"settings-usage-auto-daily-limit-row",
+						ed.T("settings.usage.autoDailyLimitLabel"),
+						ed.T("settings.usage.autoDailyLimitHelp"),
+						makeCapControl("settings-usage-auto-daily-limit-input", "settings-usage-auto-daily-limit-apply", ed.T("settings.usage.autoDailyLimitLabel"), autoDailyDraft, applyAutoDaily),
+						policyYouOnly,
+						core.Show{
+							When: func() bool { return autoDailyErr.Get() != "" },
+							Then: func(cx *core.Scope) core.Node {
+								return core.Text{
+									TestID:      "settings-usage-auto-daily-limit-error",
+									ContentFunc: autoDailyErr.Get,
+									Style:       core.Style{FontSize: 11.5, Color: p.Removed.Fg},
+								}
+							},
+						},
+					),
+					core.View{
+						TestID: "settings-usage-prices-section",
+						Style:  core.Style{Gap: 8},
+						Children: []core.Node{
+							core.View{
+								Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, JustifyContent: core.JustifySpaceBetween},
+								Children: []core.Node{
+									core.Text{
+										Content: ed.T("settings.usage.pricesHeading"),
+										Style: core.Style{
+											FontSize:      11,
+											FontWeight:    600,
+											LetterSpacing: 0.66,
+											Color:         p.TextFaint,
+										},
+									},
+									settingsPolicyBadge(p, ed, policyYouOnly),
+								},
+							},
+							core.Text{
+								Content: ed.T("settings.usage.pricesNote"),
+								Style:   core.Style{FontSize: 11.5, Color: p.TextFaint},
+							},
+							priceRowsView,
+							priceEditorRow,
+							core.Show{
+								When: func() bool { return priceErr.Get() != "" },
+								Then: func(cx *core.Scope) core.Node {
+									return core.Text{
+										TestID:      "settings-usage-price-error",
+										ContentFunc: priceErr.Get,
+										Style:       core.Style{FontSize: 11.5, Color: p.Removed.Fg},
+									}
+								},
+							},
+						},
+					},
 					core.View{
 						Style: core.Style{Gap: 4},
 						Children: []core.Node{

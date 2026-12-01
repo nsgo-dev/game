@@ -31,7 +31,7 @@ func automationsSettingsPageView(cx *core.Scope, ed *Editor, rev *core.Signal[ui
 		_ = rev.Get()
 		file := ed.Automations()
 		var b strings.Builder
-		fmt.Fprintf(&b, "%d|", len(file.Automations))
+		fmt.Fprintf(&b, "%d|%d|", len(file.Automations), ed.usageRev())
 		for _, r := range file.Automations {
 			fmt.Fprintf(&b, "%s:%v:%d:%s:%s;", r.ID, r.Enabled, ed.AutomationWeeklyRuns(r.ID), r.DisplayName(), r.Instruction)
 		}
@@ -228,6 +228,55 @@ func automationsSettingsPageView(cx *core.Scope, ed *Editor, rev *core.Signal[ui
 					})
 				}
 
+				autoUsage := ed.AutomationUsage(r.ID)
+				var usageParts []string
+				if sum := ed.formatUsageSummaryShort(autoUsage.TotalTokens(), autoUsage.EstimatedCostUSD); sum != "" {
+					usageParts = append(usageParts, sum)
+				}
+				if autoUsage.QueuedByCap == 1 {
+					usageParts = append(usageParts, ed.T("settings.automations.queuedByCapOne"))
+				} else if autoUsage.QueuedByCap > 1 {
+					usageParts = append(usageParts, ed.T("settings.automations.queuedByCap", l10n.Param("count", fmt.Sprintf("%d", autoUsage.QueuedByCap))))
+				}
+				thenChildren := []core.Node{
+					core.Text{
+						Content: ed.T("settings.automations.agentLabel"),
+						Style: core.Style{
+							FontSize:      11,
+							FontWeight:    600,
+							LetterSpacing: 0.66,
+							Color:         p.TextFaint,
+						},
+					},
+					core.Text{
+						TestID:  "automation-then-" + r.ID,
+						Content: localizedAutomationInstruction(ed, r),
+						Style: core.Style{
+							FontSize: 12.5,
+							Color:    p.TextPrimary,
+						},
+					},
+					core.Text{
+						TestID:  "automation-runs-" + r.ID,
+						Content: runsText,
+						Style: core.Style{
+							FontSize: 11,
+							Color:    runsColor,
+						},
+					},
+				}
+				if len(usageParts) > 0 {
+					thenChildren = append(thenChildren, core.Text{
+						TestID:  "automation-usage-" + r.ID,
+						Content: strings.Join(usageParts, " · "),
+						Style: core.Style{
+							FontSize:   11,
+							FontFamily: core.FontMonospace,
+							Color:      p.TextFaint,
+						},
+					})
+				}
+
 				rows = append(rows, core.View{
 					TestID: "automation-row-" + r.ID,
 					Style: core.Style{
@@ -264,33 +313,7 @@ func automationsSettingsPageView(cx *core.Scope, ed *Editor, rev *core.Signal[ui
 								MinWidth:   core.Pt(0),
 								Gap:        3,
 							},
-							Children: []core.Node{
-								core.Text{
-									Content: ed.T("settings.automations.agentLabel"),
-									Style: core.Style{
-										FontSize:      11,
-										FontWeight:    600,
-										LetterSpacing: 0.66,
-										Color:         p.TextFaint,
-									},
-								},
-								core.Text{
-									TestID:  "automation-then-" + r.ID,
-									Content: localizedAutomationInstruction(ed, r),
-									Style: core.Style{
-										FontSize: 12.5,
-										Color:    p.TextPrimary,
-									},
-								},
-								core.Text{
-									TestID:  "automation-runs-" + r.ID,
-									Content: runsText,
-									Style: core.Style{
-										FontSize: 11,
-										Color:    runsColor,
-									},
-								},
-							},
+							Children: thenChildren,
 						},
 						SpecSwitch{
 							TestID: "automation-switch-" + r.ID,

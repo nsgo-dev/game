@@ -348,6 +348,13 @@ var formats = []format{
 		version: editor.AutomationsVersion,
 	},
 	{
+		url:     editor.UsageSchemaURL,
+		title:   "NSGo game editor agent usage (version 1)",
+		typ:     reflect.TypeFor[editor.UsageFile](),
+		pkg:     "editor",
+		version: editor.UsageFileVersion,
+	},
+	{
 		url:     editor.AgentThreadSchemaURL,
 		title:   "NSGo game editor agent thread (version 1)",
 		typ:     reflect.TypeFor[editor.AgentThread](),

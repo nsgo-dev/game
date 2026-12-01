@@ -149,7 +149,7 @@ func agentThreadSwitcherPopover(cx *core.Scope, ed *Editor, rev *core.Signal[uin
 	newShortcut := FormatShortcut("mod+n", cx.Env().OS())
 	groupsMemo := core.NewMemo(cx, func() string {
 		_ = rev.Get()
-		return fmt.Sprintf("%d|%s|%s|%v", ed.agentThreads.rev, ed.agentThreads.switcherQuery, ed.agentThreads.activeThreadID, cx.Dark())
+		return fmt.Sprintf("%d|%d|%s|%s|%v", ed.agentThreads.rev, ed.usageRev(), ed.agentThreads.switcherQuery, ed.agentThreads.activeThreadID, cx.Dark())
 	})
 
 	return core.View{
@@ -292,6 +292,37 @@ func agentThreadSwitcherPopover(cx *core.Scope, ed *Editor, rev *core.Signal[uin
 								if it.Current {
 									rowBg = p.Accent.Fill
 								}
+								itemChildren := []core.Node{
+									core.Text{
+										Content:  it.Title,
+										MaxLines: 1,
+										Style: core.Style{
+											FontSize:   12.5,
+											FontWeight: core.FontWeightMedium,
+											Color:      p.TextPrimary,
+										},
+									},
+									core.Text{
+										Content:  it.Meta,
+										MaxLines: 1,
+										Style: core.Style{
+											FontSize: 11.5,
+											Color:    p.TextFaint,
+										},
+									},
+								}
+								if it.UsageMeta != "" {
+									itemChildren = append(itemChildren, core.Text{
+										TestID:   "agent-thread-usage-" + it.ID,
+										Content:  it.UsageMeta,
+										MaxLines: 1,
+										Style: core.Style{
+											FontSize:   11,
+											FontFamily: core.FontMonospace,
+											Color:      p.TextFaint,
+										},
+									})
+								}
 								rows = append(rows, core.View{
 									TestID: "agent-thread-item-" + it.ID,
 									Role:   core.RoleButton,
@@ -307,25 +338,7 @@ func agentThreadSwitcherPopover(cx *core.Scope, ed *Editor, rev *core.Signal[uin
 									OnPress: func(core.PressEvent) {
 										ed.report(ed.SelectAgentThread(it.ID))
 									},
-									Children: []core.Node{
-										core.Text{
-											Content:  it.Title,
-											MaxLines: 1,
-											Style: core.Style{
-												FontSize:   12.5,
-												FontWeight: core.FontWeightMedium,
-												Color:      p.TextPrimary,
-											},
-										},
-										core.Text{
-											Content:  it.Meta,
-											MaxLines: 1,
-											Style: core.Style{
-												FontSize: 11.5,
-												Color:    p.TextFaint,
-											},
-										},
-									},
+									Children: itemChildren,
 								})
 							}
 						}
@@ -520,12 +533,12 @@ func agentThreadConversationBody(
 			limitQueued = append(limitQueued, q)
 		}
 	}
-	limitReached := ed.AgentWeeklyLimitReached()
+	limitReached := ed.AgentCapReached()
 	if limitReached {
 		nodes = append(nodes, agentLimitReachedCard(ed, p))
-		if len(limitQueued) > 0 {
-			nodes = append(nodes, agentQueuedRequestsView(ed, limitQueued, limitReached, p))
-		}
+	}
+	if len(limitQueued) > 0 {
+		nodes = append(nodes, agentQueuedRequestsView(ed, limitQueued, limitReached, p))
 	}
 
 	earlier := t.Requests[:len(t.Requests)-1]

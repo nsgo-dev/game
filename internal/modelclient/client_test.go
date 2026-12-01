@@ -165,3 +165,95 @@ func TestClientDoOpenAIAnthropicListModelsAndRetry(t *testing.T) {
 		t.Fatalf("unexpected Anthropic response: %+v", antResp)
 	}
 }
+
+func TestAnthropicCacheControlAndCachedUsage(t *testing.T) {
+	var seenBody map[string]any
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/v1/messages":
+			if err := json.NewDecoder(r.Body).Decode(&seenBody); err != nil {
+				t.Errorf("decode body: %v", err)
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"id":          "msg_cache",
+				"model":       "claude-sonnet-4-6",
+				"stop_reason": "end_turn",
+				"content":     []map[string]any{{"type": "text", "text": "cached ok"}},
+				"usage": map[string]int{
+					"input_tokens":                120,
+					"cache_creation_input_tokens": 50,
+					"cache_read_input_tokens":     800,
+					"output_tokens":               35,
+				},
+			})
+		case "/v1/chat/completions":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"choices": []any{map[string]any{
+					"finish_reason": "stop",
+					"message":       map[string]any{"role": "assistant", "content": "ok"},
+				}},
+				"usage": map[string]any{
+					"prompt_tokens":         1000,
+					"completion_tokens":     40,
+					"prompt_tokens_details": map[string]int{"cached_tokens": 600},
+				},
+			})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	client := &modelclient.Client{HTTPClient: srv.Client()}
+	ep, _ := modelclient.ResolveEndpoint(srv.URL, modelclient.FormatAnthropic)
+	resp, err := client.DoAnthropic(context.Background(), ep, "k", modelclient.AnthropicRequest{
+		Model:     "claude-sonnet-4-6",
+		MaxTokens: 64,
+		SystemBlocks: []modelclient.AnthropicSystemBlock{{
+			Type:         "text",
+			Text:         "system prompt",
+			CacheControl: &modelclient.AnthropicCacheControl{Type: "ephemeral"},
+		}},
+		Tools: []modelclient.AnthropicTool{{
+			Name:         "scene_read",
+			InputSchema:  json.RawMessage(`{"type":"object"}`),
+			CacheControl: &modelclient.AnthropicCacheControl{Type: "ephemeral"},
+		}},
+		Messages: []modelclient.AnthropicMessage{{Role: "user", Content: "hi"}},
+	})
+	if err != nil {
+		t.Fatalf("DoAnthropic: %v", err)
+	}
+	if resp.Usage.InputTokens != 120 || resp.Usage.CacheCreationInputTokens != 50 || resp.Usage.CacheReadInputTokens != 800 || resp.Usage.OutputTokens != 35 {
+		t.Fatalf("anthropic usage = %+v", resp.Usage)
+	}
+	sysBlocks, ok := seenBody["system"].([]any)
+	if !ok || len(sysBlocks) != 1 {
+		t.Fatalf("system = %#v, want 1 block", seenBody["system"])
+	}
+	sysCC, _ := sysBlocks[0].(map[string]any)["cache_control"].(map[string]any)
+	if sysCC["type"] != "ephemeral" {
+		t.Fatalf("system cache_control = %#v, want ephemeral", sysCC)
+	}
+	tools, ok := seenBody["tools"].([]any)
+	if !ok || len(tools) != 1 {
+		t.Fatalf("tools = %#v, want 1 tool", seenBody["tools"])
+	}
+	toolCC, _ := tools[0].(map[string]any)["cache_control"].(map[string]any)
+	if toolCC["type"] != "ephemeral" {
+		t.Fatalf("tool cache_control = %#v, want ephemeral", toolCC)
+	}
+
+	oaiEP, _ := modelclient.ResolveEndpoint(srv.URL+"/v1", modelclient.FormatOpenAI)
+	oaiResp, err := client.DoOpenAI(context.Background(), oaiEP, "k", modelclient.OpenAIRequest{
+		Model:    "gpt-4o",
+		Messages: []modelclient.OpenAIMessage{{Role: "user", Content: "hi"}},
+	})
+	if err != nil {
+		t.Fatalf("DoOpenAI: %v", err)
+	}
+	if oaiResp.Usage.PromptTokens != 1000 || oaiResp.Usage.CompletionTokens != 40 || oaiResp.Usage.PromptTokensDetails == nil || oaiResp.Usage.PromptTokensDetails.CachedTokens != 600 {
+		t.Fatalf("openai usage = %+v", oaiResp.Usage)
+	}
+}

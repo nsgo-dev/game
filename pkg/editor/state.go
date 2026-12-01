@@ -340,6 +340,8 @@ type Editor struct {
 	AppName string
 	// SettingsPath is the per-user editor settings YAML file path outside the project (set by LoadSettings or LoadUserSettings). When non-empty, SetLanguage and SetAppearance persist changes to it.
 	SettingsPath string
+	// UsagePath optionally overrides the path where usage.yaml (tokens, estimated spend, and editable model prices) is loaded and persisted. When empty, the editor uses .nsgo/usage.yaml inside the open project (or usage.yaml beside SettingsPath when no project is open).
+	UsagePath string
 
 	// OnSave is invoked by the UI Save button with the encoded YAML bytes.
 	OnSave func(data []byte) error
@@ -1043,6 +1045,7 @@ type Editor struct {
 	agent agentState
 	// automations holds the project's automations.yaml rules, pre-run checkpoints, weekly run counters, pause-for-today state, and background automation runs.
 	automations automationRuntimeState
+	usage       usageRuntimeState
 	// agentComposer holds the @-mention picker, context chips, hover preview, and context meter state.
 	agentComposer agentComposerState
 	// codeReview holds pending Go code changes, companion YAML changes, build-overlay check results, and per-file confirmation state.

@@ -1794,6 +1794,9 @@ func (e *Editor) launchDefaultTaskRunner(task AgentTask) {
 	e.trimAgentTurnAttachments()
 	e.initTurnBaseline(&e.agent.turns[len(e.agent.turns)-1])
 	e.RecordAgentRequest(1)
+	e.recordUsageRequestCount(taskThreadID, "", 1)
+	req.MaxBudgetUSD = e.RequestSpendLimitUSD()
+	req.MaxToolCalls = e.ToolCallLimit()
 
 	if builtIn, ok := runner.(*builtInAgentRunner); ok {
 		builtIn.turnID = turnID
@@ -1919,8 +1922,7 @@ func (e *Editor) applyDefaultTaskEvent(taskID, turnID string, ev AgentEvent) {
 				turn.Summary += chunk
 			}
 		case AgentEventUsage:
-			turn.InputTokens += ev.InputTokens
-			turn.OutputTokens += ev.OutputTokens
+			e.recordTurnUsageEvent(turn, ev)
 		case AgentEventError:
 			if ev.Err != "" {
 				turn.Error = ev.Err

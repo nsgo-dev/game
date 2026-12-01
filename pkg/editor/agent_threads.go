@@ -225,6 +225,8 @@ type AgentThreadListItem struct {
 	ScenePath string
 	SessionID string
 	Meta      string
+	UsageMeta string
+	Usage     UsageTotals
 	Current   bool
 	UpdatedAt string
 }
@@ -1446,12 +1448,15 @@ func (e *Editor) AgentThreadGroups(query string) []AgentThreadGroup {
 			if title == "" {
 				title = e.T("threads.newThread")
 			}
+			tu := e.ThreadUsage(t.ID)
 			items = append(items, AgentThreadListItem{
 				ID:        t.ID,
 				Title:     title,
 				ScenePath: t.ScenePath,
 				SessionID: t.SessionID,
 				Meta:      e.formatAgentThreadMeta(t, now),
+				UsageMeta: e.formatUsageSummaryShort(tu.TotalTokens(), tu.EstimatedCostUSD),
+				Usage:     tu,
 				Current:   t.ID == e.agentThreads.activeThreadID,
 				UpdatedAt: t.UpdatedAt,
 			})

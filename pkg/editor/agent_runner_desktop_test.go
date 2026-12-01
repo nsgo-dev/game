@@ -29,6 +29,26 @@ func TestBuildCLIArgsPreventsFlagInjection(t *testing.T) {
 		}
 	})
 
+	t.Run("claude passes --max-budget-usd and rejects invalid budget", func(t *testing.T) {
+		args, err := buildCLIArgs(ExternalAgentClaudeCode, AgentRequest{
+			Prompt:       "fix slime speed",
+			MaxBudgetUSD: 0.35,
+		})
+		if err != nil {
+			t.Fatalf("buildCLIArgs: %v", err)
+		}
+		idx := slices.Index(args, "--max-budget-usd")
+		if idx < 0 || idx+1 >= len(args) || args[idx+1] != "0.35" {
+			t.Fatalf("claude args missing --max-budget-usd 0.35: %q", args)
+		}
+		if _, err := buildCLIArgs(ExternalAgentClaudeCode, AgentRequest{
+			Prompt:       "fix slime speed",
+			MaxBudgetUSD: -1,
+		}); err == nil {
+			t.Fatal("expected error for negative MaxBudgetUSD")
+		}
+	})
+
 	t.Run("codex fresh prompt starting with dashes", func(t *testing.T) {
 		prompt := "--yolo"
 		args, err := buildCLIArgs(ExternalAgentCodex, AgentRequest{

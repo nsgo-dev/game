@@ -553,6 +553,8 @@ type AgentSettings struct {
 	RequestSpendLimitUSD *float64 `yaml:"requestSpendLimitUSD,omitempty"`
 	// ToolCallLimit sets the most tool calls one request may make (0 or omitted disables the cap).
 	ToolCallLimit *int `yaml:"toolCallLimit,omitempty"`
+	// AutomationDailyRunLimit sets the maximum number of times each automation may run per calendar day (0 or omitted disables the cap).
+	AutomationDailyRunLimit *int `yaml:"automationDailyRunLimit,omitempty"`
 	// Privacy controls WHAT MAY LEAVE THIS COMPUTER across every connected agent.
 	Privacy *AgentPrivacySettings `yaml:"privacy,omitempty"`
 	// Usage stores local usage counters (requests this week, kept review share, and local playtest runs).
@@ -746,6 +748,9 @@ func validateAgentSettings(a *AgentSettings) error {
 	if a.ToolCallLimit != nil && *a.ToolCallLimit < 0 {
 		return loaderr.Errorf("agent.toolCallLimit", "set toolCallLimit to 0 or a positive integer", "editor: negative toolCallLimit")
 	}
+	if a.AutomationDailyRunLimit != nil && *a.AutomationDailyRunLimit < 0 {
+		return loaderr.Errorf("agent.automationDailyRunLimit", "set automationDailyRunLimit to 0 (no cap) or a positive integer", "editor: negative automationDailyRunLimit %d", *a.AutomationDailyRunLimit)
+	}
 	if a.Usage != nil {
 		if a.Usage.WeekStart != "" {
 			if _, err := time.Parse("2006-01-02", a.Usage.WeekStart); err != nil {
@@ -798,14 +803,15 @@ func cloneAgentSettings(a *AgentSettings) *AgentSettings {
 		return nil
 	}
 	out := &AgentSettings{
-		BuiltInProvider:      a.BuiltInProvider,
-		BuiltInFormat:        a.BuiltInFormat,
-		BuiltInEndpoint:      a.BuiltInEndpoint,
-		BuiltInModel:         a.BuiltInModel,
-		BuiltInFastModel:     a.BuiltInFastModel,
-		WeeklySpendLimitUSD:  cloneFloat64Ptr(a.WeeklySpendLimitUSD),
-		RequestSpendLimitUSD: cloneFloat64Ptr(a.RequestSpendLimitUSD),
-		ToolCallLimit:        cloneIntPtr(a.ToolCallLimit),
+		BuiltInProvider:         a.BuiltInProvider,
+		BuiltInFormat:           a.BuiltInFormat,
+		BuiltInEndpoint:         a.BuiltInEndpoint,
+		BuiltInModel:            a.BuiltInModel,
+		BuiltInFastModel:        a.BuiltInFastModel,
+		WeeklySpendLimitUSD:     cloneFloat64Ptr(a.WeeklySpendLimitUSD),
+		RequestSpendLimitUSD:    cloneFloat64Ptr(a.RequestSpendLimitUSD),
+		ToolCallLimit:           cloneIntPtr(a.ToolCallLimit),
+		AutomationDailyRunLimit: cloneIntPtr(a.AutomationDailyRunLimit),
 	}
 	if len(a.BuiltInCapabilities) > 0 {
 		caps := make(map[string]AgentModelCapabilities, len(a.BuiltInCapabilities))
@@ -899,6 +905,7 @@ func cloneAgentSettings(a *AgentSettings) *AgentSettings {
 		out.WeeklySpendLimitUSD == nil &&
 		out.RequestSpendLimitUSD == nil &&
 		out.ToolCallLimit == nil &&
+		out.AutomationDailyRunLimit == nil &&
 		out.Privacy == nil &&
 		out.Usage == nil &&
 		len(out.ApprovedAutomations) == 0 {
@@ -1116,7 +1123,7 @@ func (e *Editor) StoreAgentAPIKey(account, apiKey string) error {
 	}
 	e.settingsMu.Unlock()
 	if acc == activeAcc && e.agent.mode == AgentModeAPIKey && (e.agent.status == AgentStatusNotConnected || e.agent.status == AgentStatusDisconnected) {
-		if e.AgentWeeklyLimitReached() {
+		if e.AgentCapReached() {
 			e.agent.status = AgentStatusLimitReached
 		} else {
 			e.agent.status = AgentStatusConnected
@@ -1368,7 +1375,7 @@ func (e *Editor) SetBuiltInConnectionConfig(cfg BuiltInConnectionConfig) error {
 			e.agent.mode = AgentModeAPIKey
 		}
 		if len(e.agent.clients) == 0 && (e.agent.status == AgentStatusNotConnected || e.agent.status == AgentStatusDisconnected) {
-			if e.AgentWeeklyLimitReached() {
+			if e.AgentCapReached() {
 				e.agent.status = AgentStatusLimitReached
 			} else {
 				e.agent.status = AgentStatusConnected
@@ -1915,9 +1922,10 @@ func (e *Editor) RecordAgentSpend(input, cached, output int, costUSD float64) {
 	a.Usage.CachedInputTokens += max(cached, 0)
 	a.Usage.OutputTokens += max(output, 0)
 	if validUSD(costUSD) {
-		a.Usage.EstimatedCostUSD += costUSD
+		a.Usage.EstimatedCostUSD = roundUSD(a.Usage.EstimatedCostUSD + costUSD)
 	}
 	e.settingsMu.Unlock()
+	e.refreshAgentLimitStatus()
 	_ = e.persistEditorSettings()
 	e.notify()
 }
@@ -1936,6 +1944,167 @@ func (e *Editor) AgentSpendCapReached() bool {
 	limit := *a.WeeklySpendLimitUSD
 	e.settingsMu.RUnlock()
 	return limit > 0 && e.AgentUsage().EstimatedCostUSD >= limit
+}
+
+// AgentCapReached reports whether either the weekly request limit or the weekly spend cap has been reached.
+func (e *Editor) AgentCapReached() bool {
+	if e == nil {
+		return false
+	}
+	return e.AgentWeeklyLimitReached() || e.AgentSpendCapReached()
+}
+
+// WeeklySpendLimitUSD returns the configured weekly estimated spend cap in US dollars (0 disables the cap).
+func (e *Editor) WeeklySpendLimitUSD() float64 {
+	if e == nil {
+		return 0
+	}
+	e.settingsMu.RLock()
+	defer e.settingsMu.RUnlock()
+	if e.settings.Agent != nil && e.settings.Agent.WeeklySpendLimitUSD != nil {
+		return *e.settings.Agent.WeeklySpendLimitUSD
+	}
+	return 0
+}
+
+// SetWeeklySpendLimitUSD sets the person-only weekly estimated spend cap in US dollars (0 disables) and persists editor.yaml.
+// Refused when invoked by an agent.
+func (e *Editor) SetWeeklySpendLimitUSD(limit float64) error {
+	if e == nil {
+		return nil
+	}
+	if e.AgentMutating() || e.AgentActorActive() {
+		return ErrAgentSettingsYouOnly
+	}
+	if !validUSD(limit) {
+		return loaderr.Errorf("agent.weeklySpendLimitUSD", "set the spend cap to 0 (no cap) or a positive amount", "editor: invalid weeklySpendLimitUSD %v", limit)
+	}
+	e.settingsMu.Lock()
+	a := e.ensureAgentSettings()
+	v := roundUSD(limit)
+	a.WeeklySpendLimitUSD = &v
+	e.settingsMu.Unlock()
+	e.refreshAgentLimitStatus()
+	if err := e.persistEditorSettings(); err != nil {
+		e.notify()
+		return err
+	}
+	e.notify()
+	return nil
+}
+
+// RequestSpendLimitUSD returns the configured per-request spend cap in US dollars (0 disables the cap).
+func (e *Editor) RequestSpendLimitUSD() float64 {
+	if e == nil {
+		return 0
+	}
+	e.settingsMu.RLock()
+	defer e.settingsMu.RUnlock()
+	if e.settings.Agent != nil && e.settings.Agent.RequestSpendLimitUSD != nil {
+		return *e.settings.Agent.RequestSpendLimitUSD
+	}
+	return 0
+}
+
+// SetRequestSpendLimitUSD sets the person-only per-request spend cap in US dollars (0 disables; passed to Claude Code as --max-budget-usd) and persists editor.yaml.
+// Refused when invoked by an agent.
+func (e *Editor) SetRequestSpendLimitUSD(limit float64) error {
+	if e == nil {
+		return nil
+	}
+	if e.AgentMutating() || e.AgentActorActive() {
+		return ErrAgentSettingsYouOnly
+	}
+	if !validUSD(limit) {
+		return loaderr.Errorf("agent.requestSpendLimitUSD", "set the spend cap to 0 (no cap) or a positive amount", "editor: invalid requestSpendLimitUSD %v", limit)
+	}
+	e.settingsMu.Lock()
+	a := e.ensureAgentSettings()
+	v := roundUSD(limit)
+	a.RequestSpendLimitUSD = &v
+	e.settingsMu.Unlock()
+	if err := e.persistEditorSettings(); err != nil {
+		e.notify()
+		return err
+	}
+	e.notify()
+	return nil
+}
+
+// ToolCallLimit returns the configured per-request tool-call ceiling (0 disables the cap).
+func (e *Editor) ToolCallLimit() int {
+	if e == nil {
+		return 0
+	}
+	e.settingsMu.RLock()
+	defer e.settingsMu.RUnlock()
+	if e.settings.Agent != nil && e.settings.Agent.ToolCallLimit != nil {
+		return *e.settings.Agent.ToolCallLimit
+	}
+	return 0
+}
+
+// SetToolCallLimit sets the person-only per-request tool-call ceiling (0 disables) and persists editor.yaml.
+// Refused when invoked by an agent.
+func (e *Editor) SetToolCallLimit(limit int) error {
+	if e == nil {
+		return nil
+	}
+	if e.AgentMutating() || e.AgentActorActive() {
+		return ErrAgentSettingsYouOnly
+	}
+	if limit < 0 {
+		return loaderr.Errorf("agent.toolCallLimit", "set toolCallLimit to 0 or a positive integer", "editor: negative toolCallLimit %d", limit)
+	}
+	e.settingsMu.Lock()
+	a := e.ensureAgentSettings()
+	v := limit
+	a.ToolCallLimit = &v
+	e.settingsMu.Unlock()
+	if err := e.persistEditorSettings(); err != nil {
+		e.notify()
+		return err
+	}
+	e.notify()
+	return nil
+}
+
+// AutomationDailyRunLimit returns the configured per-automation daily run cap (0 disables the cap).
+func (e *Editor) AutomationDailyRunLimit() int {
+	if e == nil {
+		return 0
+	}
+	e.settingsMu.RLock()
+	defer e.settingsMu.RUnlock()
+	if e.settings.Agent != nil && e.settings.Agent.AutomationDailyRunLimit != nil {
+		return *e.settings.Agent.AutomationDailyRunLimit
+	}
+	return 0
+}
+
+// SetAutomationDailyRunLimit sets the person-only per-automation daily run cap (0 disables) and persists editor.yaml.
+// Refused when invoked by an agent.
+func (e *Editor) SetAutomationDailyRunLimit(limit int) error {
+	if e == nil {
+		return nil
+	}
+	if e.AgentMutating() || e.AgentActorActive() {
+		return ErrAgentSettingsYouOnly
+	}
+	if limit < 0 {
+		return loaderr.Errorf("agent.automationDailyRunLimit", "set automationDailyRunLimit to 0 (no cap) or a positive integer", "editor: negative automationDailyRunLimit %d", limit)
+	}
+	e.settingsMu.Lock()
+	a := e.ensureAgentSettings()
+	v := limit
+	a.AutomationDailyRunLimit = &v
+	e.settingsMu.Unlock()
+	if err := e.persistEditorSettings(); err != nil {
+		e.notify()
+		return err
+	}
+	e.notify()
+	return nil
 }
 
 // WeeklyRequestLimit returns the weekly agent request limit (defaults to DefaultWeeklyRequestLimit = 300; 0 means no limit).
