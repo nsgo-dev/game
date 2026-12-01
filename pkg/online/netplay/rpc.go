@@ -323,6 +323,7 @@ func (s *rpcState) close() {
 	clear(s.pending)
 	s.ready = nil
 	clear(s.caches)
+	clear(s.nextReqID)
 	s.pendingCount.Store(0)
 	s.readyCount.Store(0)
 	s.mu.Unlock()
@@ -422,6 +423,7 @@ func (r *Router) HandlePeerEvent(ev PeerEvent) {
 	case PeerLeft:
 		s.mu.Lock()
 		delete(s.caches, ev.Peer)
+		delete(s.nextReqID, ev.Peer)
 		var failed []*rpcPendingCall
 		for key, call := range s.pending {
 			if key.peer == ev.Peer {
@@ -739,17 +741,23 @@ func (r *Router) queueCallError(code Code, message string, deliver func(code Cod
 	r.mu.Unlock()
 
 	s.mu.Lock()
-	s.ready = append(s.ready, rpcReadyCompletion{
-		deliver: deliver,
-		code:    code,
-		message: message,
-	})
-	s.readyCount.Store(int64(len(s.ready)))
+	if !r.closed.Load() {
+		s.ready = append(s.ready, rpcReadyCompletion{
+			deliver: deliver,
+			code:    code,
+			message: message,
+		})
+		s.readyCount.Store(int64(len(s.ready)))
+	}
 	s.mu.Unlock()
 }
 
 func (r *Router) startCall(to PeerID, method MessageID, body []byte, opts CallOptions, deliver func(code Code, message string, body []byte)) {
 	if r.closed.Load() {
+		return
+	}
+	if to == PeerBroadcast {
+		r.queueCallError(CodeInvalidArgument, "invalid target peer", deliver)
 		return
 	}
 	if method == 0 || method <= ReservedMessageIDMax {
@@ -776,6 +784,10 @@ func (r *Router) startCall(to PeerID, method MessageID, body []byte, opts CallOp
 	}
 
 	s.mu.Lock()
+	if r.closed.Load() {
+		s.mu.Unlock()
+		return
+	}
 	s.nextReqID[to]++
 	reqID := s.nextReqID[to]
 	key := rpcCallKey{peer: to, id: reqID}
@@ -810,12 +822,14 @@ func (r *Router) startCall(to PeerID, method MessageID, body []byte, opts CallOp
 	if _, stillPending := s.pending[key]; stillPending {
 		delete(s.pending, key)
 		s.pendingCount.Store(int64(len(s.pending)))
-		s.ready = append(s.ready, rpcReadyCompletion{
-			deliver: deliver,
-			code:    code,
-			message: err.Error(),
-		})
-		s.readyCount.Store(int64(len(s.ready)))
+		if !r.closed.Load() {
+			s.ready = append(s.ready, rpcReadyCompletion{
+				deliver: deliver,
+				code:    code,
+				message: err.Error(),
+			})
+			s.readyCount.Store(int64(len(s.ready)))
+		}
 	}
 	s.mu.Unlock()
 }
@@ -858,21 +872,23 @@ func (r *Router) rpcCheckResume() {
 	}
 
 	if obs, ok := tx.(rpcConnObserver); ok {
-		curState := obs.State()
 		curResumes := obs.rpcResumes()
 		curAdmissions := obs.relayAdmissions()
+		curState := obs.State()
 
 		var shouldResend, shouldReset bool
 		s.mu.Lock()
 		if curState == ConnOpen {
+			hadSession := s.seenOpen || s.lastAdmissions > 0 || s.lastResumes > 0
 			switch {
+			case hadSession && curAdmissions != s.lastAdmissions:
+				s.lastAdmissions = curAdmissions
+				s.lastResumes = curResumes
+				shouldReset = len(s.pending) > 0
 			case curResumes != s.lastResumes:
 				s.lastResumes = curResumes
 				s.lastAdmissions = curAdmissions
 				shouldResend = len(s.pending) > 0
-			case s.lastAdmissions > 0 && curAdmissions != s.lastAdmissions:
-				s.lastAdmissions = curAdmissions
-				shouldReset = len(s.pending) > 0
 			default:
 				s.lastAdmissions = curAdmissions
 			}

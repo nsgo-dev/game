@@ -119,7 +119,8 @@ func TestRPCWireRoundTripAndMalformed(t *testing.T) {
 		t.Fatalf("DecodeRPCRequest = (%d, %d, %q), want (%d, 42, req-body)", method, reqID, body, shopBuyID)
 	}
 
-	// Malformed requests: empty, reserved method ID, zero request ID, truncated varint.
+	// Malformed requests: empty, reserved method ID, zero request ID, truncated/overflowing varints.
+	overflowVarint := []byte{0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x02}
 	badReqs := [][]byte{
 		nil,
 		{0x00, 0x01},
@@ -128,6 +129,8 @@ func TestRPCWireRoundTripAndMalformed(t *testing.T) {
 		netplay.AppendRPCRequest(nil, shopBuyID, 0, nil),
 		{0x80},
 		binary.AppendUvarint(nil, uint64(shopBuyID)),
+		overflowVarint,
+		append(binary.AppendUvarint(nil, uint64(shopBuyID)), overflowVarint...),
 	}
 	for i, bad := range badReqs {
 		if _, _, _, err := netplay.DecodeRPCRequest(bad); !errors.Is(err, netplay.ErrInvalidPacket) {
@@ -172,6 +175,9 @@ func TestRPCWireRoundTripAndMalformed(t *testing.T) {
 		badCode,
 		badMsgLen,
 		shortMsg,
+		overflowVarint,
+		append(binary.AppendUvarint(nil, 1), overflowVarint...),
+		append(binary.AppendUvarint(binary.AppendUvarint(nil, 1), uint64(netplay.CodeOK)), overflowVarint...),
 	}
 	for i, bad := range badResps {
 		if _, _, _, _, err := netplay.DecodeRPCResponse(bad); !errors.Is(err, netplay.ErrInvalidPacket) {
@@ -909,6 +915,19 @@ func TestRPCReentrancyCallRawAndConcurrency(t *testing.T) {
 	client.Poll()
 	if netplay.StatusCode(reservedErr) != netplay.CodeInvalidArgument {
 		t.Fatalf("reserved method err = %v, want CodeInvalidArgument", reservedErr)
+	}
+
+	var broadcastErr error
+	beforeSent := client.RPCStats().CallsSent
+	client.CallRaw(netplay.PeerBroadcast, shopFailID, []byte("nope"), netplay.CallOptions{}, func(_ []byte, err error) {
+		broadcastErr = err
+	})
+	client.Poll()
+	if netplay.StatusCode(broadcastErr) != netplay.CodeInvalidArgument {
+		t.Fatalf("PeerBroadcast target err = %v, want CodeInvalidArgument", broadcastErr)
+	}
+	if afterSent := client.RPCStats().CallsSent; afterSent != beforeSent {
+		t.Fatalf("PeerBroadcast target transmitted a packet: CallsSent %d -> %d", beforeSent, afterSent)
 	}
 
 	// Registration panics match Router.Handle.
