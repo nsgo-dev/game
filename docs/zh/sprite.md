@@ -275,6 +275,38 @@ batch.Draw(d)
 
 绘制结果与每个精灵一次 `DrawImageFrom` 相同：测试回放两种记录并逐一比较绘制出的每个矩形，模糊测试对随机批次做同样的比较，`gametest.RenderOps` 渲染两者得到完全相同的像素。
 
+## 运行时动态图集（`DynamicAtlas`）
+
+离线打包工具（`go tool game pack` 与 `go tool game assets`）无法预先打包在运行时才到达的图片：挂载的 DLC 资源包美术、逐个加载的背包/商店图标与立绘、`pkg/pixelfx` 生成的帧，或从线上服务下载的玩家头像。`DynamicAtlas` 在运行时把尺寸不超过上限的零散图片打包到共享的 `core.OffscreenImage` 图集页中，使来自不同图片的精灵能够合并进 `Drawing.DrawAtlas`：
+
+```go
+pages := sprite.NewDynamicAtlas(cx, sprite.DynamicAtlasOptions{
+	PageSize:    1024,
+	MaxFrame:    256,
+	Padding:     1,
+	Extrude:     1,
+	Memory:      mem, // 可选的 *gamedebug.MemoryTracker（直接实现 sprite.MemoryReporter）
+	MemoryGroup: "icons",
+})
+
+frame, ok := pages.AddImage("potion", potionImg) // 已解码的 image.Image
+// 或 pages.Add("avatar", avatarSrc)             // 带 Pixels、Data、Offscreen 或已设 Size 的 URI 的 core.ImageSource
+if ok {
+	icon := sprite.NewSprite(frame)
+	batch := &sprite.Batch{Atlas: pages.Atlas(0), Sprites: []*sprite.Sprite{&icon}}
+	_ = batch
+}
+
+pages.Remove("potion") // 释放矩形空间供复用，且仅使所在页失效
+```
+
+- **打包与复用**：每页在固定正方形尺寸（`PageSize`，默认 `1024`）上使用确定性的最佳高度匹配货架打包器（Best-Height-Fit shelf packer）。`Remove(name)` 会归还该帧占用的矩形区域、水平合并相邻空闲区间、纵向合并相邻空货架，并在整页清空时彻底重置该页。对于相同的 `Add` / `AddImage` / `Remove` 调用序列，放置结果完全确定，保证黄金图测试稳定。
+- **单页失效**：每一页都由独立的 `core.OffscreenImage` 承载。新增、替换或删除帧只会使发生变更的那一页失效（在下一次绘制前的多次修改会合并为一次重录），不会影响其他页。`Batch.Draw` 会自动从该页的 `OffscreenImage.Source()` 刷新 `Atlas.Image`，因此图集变更后无需重新获取 `Atlas(i)`。
+- **普通 `*sprite.Atlas` 页面**：`Atlas(i)` 返回普通的 `*Atlas`（越界时返回 `nil`），`Batch`、`Animation` 与 `scene` 对象均可原样使用。`Frame(name)` 与 `PageOf(name)` 支持跨页按名称查找，`PageCount()`、`Len()` 与 `MemoryBytes()` 用于查询当前用量。
+- **尺寸限制与拒绝策略**：超过 `MaxFrame`（默认 `min(256, PageSize)`）的图片、加上外扩边距后超过 `PageSize` 的帧、尺寸未知的来源（如未设置 `Size` 的纯 URI `core.ImageSource`）或超出 `MaxPages` 上限的添加都会被拒绝（返回 `ok == false`），调用方可按原方式单独绘制。替换已有名称时，尺寸相同会原地更新；校验失败则保留原有帧不变。
+- **间距与外扩**：`Padding` 在相邻块之间保留透明间隔像素；`Extrude` 将每帧边缘与四角像素向外复制以防止采样渗色，同时返回的 `Frame` 矩形仍精确指向内侧原图区域。`AddImage` 与 1:1 `Pixels` 来源会拷贝快照为预乘 RGBA，调用方后续修改原缓冲区不会影响已打包的页面。
+- **内存统计与生命周期**：将 `*gamedebug.MemoryTracker`（或任意 `sprite.MemoryReporter`）传入 `DynamicAtlasOptions.Memory`，即可把每个已分配页面按 `gamedebug.AssetAtlas` 记入追踪器（`MemoryGroup` 默认为 `"dynamic_atlas"`）。`Clear()` 清空所有帧并重置各页打包状态但保留已分配页面供复用；`Release()`（也会自动注册到 `cx.Cleanup`）释放全部 `OffscreenImage` 并从内存追踪器中注销所有页面。
+
 ### 使用 `DrawAtlas` 前后的记录开销
 
 `BenchmarkBatchRecord` 记录一帧 1,000 个和 5,000 个移动中的精灵（其中五分之一带旋转和缩放），分别用每个精灵一次 `DrawImageFrom`（`per-sprite`）和 `DrawAtlas`（`atlas`）。它只计算 CPU 上的记录时间，不包括平台的绘制。`sprites/60Hz` 是 16.7 ms 除以每个精灵的记录时间，是任何一帧都达不到的上限，而不是实测的每秒 60 帧下的精灵数：

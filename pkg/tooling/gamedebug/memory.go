@@ -7,7 +7,11 @@ import (
 	"fmt"
 	"sort"
 	"sync"
+
+	"github.com/nsgo-dev/game/pkg/sprite"
 )
+
+var _ sprite.MemoryReporter = (*MemoryTracker)(nil)
 
 type trackedAsset struct {
 	kind  AssetKind
@@ -119,6 +123,18 @@ func (m *MemoryTracker) Untrack(group, name string) {
 		m.totalOver = false
 	}
 	m.mu.Unlock()
+}
+
+// TrackAtlasPage records a runtime atlas page in group under AssetAtlas.
+// It implements sprite.MemoryReporter so a MemoryTracker can be passed directly to sprite.DynamicAtlasOptions.Memory.
+func (m *MemoryTracker) TrackAtlasPage(group, name string, bytes int64) {
+	m.Track(group, name, AssetAtlas, bytes)
+}
+
+// UntrackAtlasPage removes a previously tracked runtime atlas page from group.
+// It implements sprite.MemoryReporter.
+func (m *MemoryTracker) UntrackAtlasPage(group, name string) {
+	m.Untrack(group, name)
 }
 
 // ReleaseGroup drops all tracked assets and bytes belonging to group. Any configured budget for group is retained.

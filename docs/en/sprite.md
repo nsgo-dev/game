@@ -275,6 +275,38 @@ batch.Draw(d)
 
 The picture is the same as one `DrawImageFrom` per sprite: the tests replay both recordings and compare every drawn rectangle, a fuzz test does so for random batches, and `gametest.RenderOps` renders both to identical pixels.
 
+## Runtime dynamic atlas (`DynamicAtlas`)
+
+Offline packers (`go tool game pack` and `go tool game assets`) cannot pack images that arrive at run time: icons from a mounted DLC pack, inventory and shop portraits loaded one by one, frames rendered by `pkg/pixelfx`, or player avatars fetched from a service. `DynamicAtlas` packs loose images under a size limit into shared `core.OffscreenImage` pages at run time so sprites drawn from them batch into `Drawing.DrawAtlas`:
+
+```go
+pages := sprite.NewDynamicAtlas(cx, sprite.DynamicAtlasOptions{
+	PageSize:    1024,
+	MaxFrame:    256,
+	Padding:     1,
+	Extrude:     1,
+	Memory:      mem, // optional *gamedebug.MemoryTracker (implements sprite.MemoryReporter)
+	MemoryGroup: "icons",
+})
+
+frame, ok := pages.AddImage("potion", potionImg) // decoded image.Image
+// or pages.Add("avatar", avatarSrc)             // core.ImageSource with Pixels, Data, Offscreen, or sized URI
+if ok {
+	icon := sprite.NewSprite(frame)
+	batch := &sprite.Batch{Atlas: pages.Atlas(0), Sprites: []*sprite.Sprite{&icon}}
+	_ = batch
+}
+
+pages.Remove("potion") // frees the rectangle for reuse and invalidates only its page
+```
+
+- **Packing and reuse**: each page uses a deterministic Best-Height-Fit shelf packer over fixed-size square pages (`PageSize`, default `1024`). `Remove(name)` returns the frame's rectangle to its shelf, coalesces adjacent free spans horizontally, merges adjacent empty shelves vertically, and resets a page completely once its last frame is removed. Given the same sequence of `Add` / `AddImage` / `Remove` calls, placement is identical across runs so golden tests stay stable.
+- **Single-page invalidation**: each page is backed by its own `core.OffscreenImage`. Adding, replacing, or removing a frame invalidates only the page that changed (coalescing multiple mutations before the next draw), leaving other pages untouched. `Batch.Draw` refreshes `Atlas.Image` from the page's `OffscreenImage.Source()` automatically so batches do not need to re-fetch `Atlas(i)` after mutations.
+- **Ordinary `*sprite.Atlas` pages**: `Atlas(i)` returns an ordinary `*Atlas` (or `nil` when `i` is out of range), so `Batch`, `Animation`, and `scene` objects work unchanged. `Frame(name)` and `PageOf(name)` look up frames across all pages, and `PageCount()` / `Len()` / `MemoryBytes()` inspect live usage.
+- **Size limits and refusals**: images larger than `MaxFrame` (default `min(256, PageSize)`), frames whose extruded size exceeds `PageSize`, images with unknown dimensions (such as a URI-only `core.ImageSource` with zero `Size`), or additions past `MaxPages` are refused (`ok == false`) so callers can fall back to drawing them directly. Replacing an existing name updates in place when dimensions match and preserves the existing frame if validation fails.
+- **Padding and extrusion**: `Padding` keeps transparent pixels between adjacent blocks; `Extrude` repeats each frame's outer edge and corner pixels outward to avoid filtering seams without shifting the returned `Frame` rectangle. `AddImage` and 1:1 `Pixels` sources snapshot pixels into premultiplied RGBA so later mutations to the caller's buffer do not affect the packed page.
+- **Memory tracking and lifetime**: pass a `*gamedebug.MemoryTracker` (or any `sprite.MemoryReporter`) in `DynamicAtlasOptions.Memory` to record every allocated page under `gamedebug.AssetAtlas` (`MemoryGroup` defaults to `"dynamic_atlas"`). `Clear()` removes all frames and resets packers while keeping allocated pages reusable; `Release()` (also registered on `cx.Cleanup` automatically) drops every `OffscreenImage` and untracks every page.
+
 ### Recording cost before and after `DrawAtlas`
 
 `BenchmarkBatchRecord` records a frame of 1,000 and 5,000 moving sprites, a fifth of them rotated and scaled, with one `DrawImageFrom` each (`per-sprite`) and with `DrawAtlas` (`atlas`). It times only recording on the CPU, not the platform's drawing. `sprites/60Hz` is 16.7 ms divided by the recording time per sprite, an upper bound that no frame reaches, not a measured sprite count at 60 frames per second:

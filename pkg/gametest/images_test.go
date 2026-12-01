@@ -10,6 +10,7 @@ import (
 
 	"github.com/nsgo-dev/game/pkg/gametest"
 	"github.com/nsgo-dev/nsgo/core"
+	"github.com/nsgo-dev/nsgo/nsgotest"
 )
 
 func TestImageDrawsReadsDrawImageAndDrawAtlasAlike(t *testing.T) {
@@ -156,5 +157,50 @@ func TestAssertSameImagesTellsDrawsApart(t *testing.T) {
 		if !assertFails(d, plain) {
 			t.Errorf("AssertSameImages missed %s", name)
 		}
+	}
+}
+
+func TestRenderOpsOffscreenImage(t *testing.T) {
+	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
+		off1x := cx.NewOffscreenImage(core.Size{Width: 16, Height: 8}, 1, func(d *core.Drawing) {
+			d.SetFillColor(core.RGB(0xff0000)).FillRect(0, 0, 8, 8)
+			d.SetFillColor(core.RGB(0x00ff00)).FillRect(8, 0, 8, 8)
+		})
+		off2x := cx.NewOffscreenImage(core.Size{Width: 16, Height: 8}, 2, func(d *core.Drawing) {
+			d.SetFillColor(core.RGB(0x0000ff)).FillRect(0, 0, 8, 8)
+			d.SetFillColor(core.RGB(0xffff00)).FillRect(8, 0, 8, 8)
+		})
+		return core.Canvas{
+			TestID: "offscreen",
+			Style:  core.Style{Width: core.Pt(32), Height: core.Pt(16)},
+			Draw: func(d *core.Drawing, _ core.Size) {
+				d.DrawImage(off1x.Source(), 0, 0)
+				d.DrawAtlas(off2x.Source(),
+					[]core.Bounds{
+						{Origin: core.Point{X: 0, Y: 0}, Size: core.Size{Width: 8, Height: 8}},
+						{Origin: core.Point{X: 8, Y: 0}, Size: core.Size{Width: 8, Height: 8}},
+					},
+					[]core.RSXform{
+						{SCos: 1, TX: 0, TY: 8},
+						{SCos: 1, TX: 8, TY: 8},
+					},
+					nil,
+				)
+			},
+		}
+	})
+
+	img := gametest.RenderOps(32, 16, app.Find("offscreen").Drawing)
+	if got := img.RGBAAt(2, 2); got != (color.RGBA{R: 255, G: 0, B: 0, A: 255}) {
+		t.Fatalf("off1x left pixel = %v, want red", got)
+	}
+	if got := img.RGBAAt(10, 2); got != (color.RGBA{R: 0, G: 255, B: 0, A: 255}) {
+		t.Fatalf("off1x right pixel = %v, want green", got)
+	}
+	if got := img.RGBAAt(2, 10); got != (color.RGBA{R: 0, G: 0, B: 255, A: 255}) {
+		t.Fatalf("off2x DrawAtlas left pixel = %v, want blue", got)
+	}
+	if got := img.RGBAAt(10, 10); got != (color.RGBA{R: 255, G: 255, B: 0, A: 255}) {
+		t.Fatalf("off2x DrawAtlas right pixel = %v, want yellow", got)
 	}
 }

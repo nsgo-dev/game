@@ -2,6 +2,10 @@
 
 package gamedebug
 
+import "github.com/nsgo-dev/game/pkg/sprite"
+
+var _ sprite.MemoryReporter = (*MemoryTracker)(nil)
+
 var releaseMemoryTracker MemoryTracker
 
 // MemoryTracker is a no-op stub in release builds.
@@ -18,6 +22,12 @@ func (*MemoryTracker) Track(string, string, AssetKind, int64) {}
 
 // Untrack is a no-op in release builds.
 func (*MemoryTracker) Untrack(string, string) {}
+
+// TrackAtlasPage is a no-op in release builds.
+func (*MemoryTracker) TrackAtlasPage(string, string, int64) {}
+
+// UntrackAtlasPage is a no-op in release builds.
+func (*MemoryTracker) UntrackAtlasPage(string, string) {}
 
 // ReleaseGroup is a no-op in release builds.
 func (*MemoryTracker) ReleaseGroup(string) {}

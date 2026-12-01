@@ -33,6 +33,20 @@ type Atlas struct {
 	decoded    *image.RGBA
 	decodedSrc []byte
 	decodedVer uint64
+
+	// offscreen, when set by DynamicAtlas, keeps Image synchronized with the page's retained OffscreenImage.
+	offscreen *core.OffscreenImage
+}
+
+// imageSource returns a's current ImageSource, refreshing it from a's retained
+// offscreen page when a is backed by a DynamicAtlas.
+func (a *Atlas) imageSource() core.ImageSource {
+	if a.offscreen != nil {
+		src := a.offscreen.Source()
+		a.Image = src
+		return src
+	}
+	return a.Image
 }
 
 // Frame is one picture in an atlas: a part of its image, which a packer may have trimmed of the transparent border the picture had.

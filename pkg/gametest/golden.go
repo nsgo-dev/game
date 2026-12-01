@@ -57,12 +57,27 @@ func RenderOps(width, height int, d *core.Drawing, opts ...RenderOptions) *image
 	if width <= 0 || height <= 0 {
 		return image.NewRGBA(image.Rectangle{})
 	}
-	if d == nil {
-		d = &core.Drawing{}
-	}
 	var opt RenderOptions
 	if len(opts) > 0 {
 		opt = opts[0]
+	}
+	dst := renderOps(width, height, d, opt, 1, 0)
+	if opt.ColorVision != a11y.VisionNormal {
+		sev := opt.ColorVisionSeverity
+		if sev == 0 {
+			sev = 1.0
+		}
+		dst = ApplyColorVision(dst, opt.ColorVision, sev, opt.ColorVisionCorrect)
+	}
+	return dst
+}
+
+func renderOps(width, height int, d *core.Drawing, opt RenderOptions, initScale float64, offscreenDepth int) *image.RGBA {
+	if width <= 0 || height <= 0 {
+		return image.NewRGBA(image.Rectangle{})
+	}
+	if d == nil {
+		d = &core.Drawing{}
 	}
 
 	dst := image.NewRGBA(image.Rect(0, 0, width, height))
@@ -96,9 +111,13 @@ func RenderOps(width, height int, d *core.Drawing, opts ...RenderOptions) *image
 		x, y, w, h float64
 		m          affine
 	}
+	type offscreenKey struct {
+		id  uint64
+		ver uint64
+	}
 
 	cur := state{
-		m:           identityAffine(),
+		m:           affine{a: initScale, d: initScale},
 		alpha:       1,
 		fillColor:   core.RGB(0x000000),
 		strokeColor: core.RGB(0x000000),
@@ -110,10 +129,29 @@ func RenderOps(width, height int, d *core.Drawing, opts ...RenderOptions) *image
 	var subs []pathSub
 	var curSub []pathPt
 	decoded := make(map[string]image.Image)
+	offscreens := make(map[offscreenKey]image.Image)
 
 	resolveImage := func(src *core.ImageSource) image.Image {
 		if src == nil {
 			return nil
+		}
+		if src.Offscreen != nil {
+			const maxOffscreenDepth = 8
+			if offscreenDepth >= maxOffscreenDepth || src.Offscreen.Drawing == nil {
+				return nil
+			}
+			key := offscreenKey{id: src.Offscreen.ID, ver: src.Offscreen.Version}
+			if img, ok := offscreens[key]; ok {
+				return img
+			}
+			pw, ph := src.Offscreen.PixelSize()
+			if pw <= 0 || ph <= 0 {
+				return nil
+			}
+			scale := float64(src.Offscreen.EffectiveScale())
+			img := renderOps(pw, ph, src.Offscreen.Drawing, RenderOptions{Images: opt.Images}, scale, offscreenDepth+1)
+			offscreens[key] = img
+			return img
 		}
 		if src.Pixels != nil {
 			return src.Pixels
@@ -341,7 +379,8 @@ func RenderOps(width, height int, d *core.Drawing, opts ...RenderOptions) *image
 			if cur.alpha <= 0 {
 				continue
 			}
-			img := resolveImage(d.Image(&op))
+			src := d.Image(&op)
+			img := resolveImage(src)
 			if img == nil {
 				continue
 			}
@@ -350,12 +389,27 @@ func RenderOps(width, height int, d *core.Drawing, opts ...RenderOptions) *image
 				continue
 			}
 			sx, sy, sw, sh := float64(op.X1), float64(op.Y1), float64(op.X2), float64(op.Y2)
-			if sw == 0 && sh == 0 {
-				sw, sh = float64(b.Dx()), float64(b.Dy())
-			}
 			dx, dy, dw, dh := float64(op.X), float64(op.Y), float64(op.W), float64(op.H)
-			if dw == 0 && dh == 0 {
-				dw, dh = sw, sh
+			if src != nil && src.Offscreen != nil {
+				scale := float64(src.Offscreen.EffectiveScale())
+				if sw == 0 && sh == 0 {
+					sw, sh = float64(b.Dx()), float64(b.Dy())
+					if dw == 0 && dh == 0 {
+						dw, dh = float64(src.Offscreen.Size.Width), float64(src.Offscreen.Size.Height)
+					}
+				} else {
+					if dw == 0 && dh == 0 {
+						dw, dh = sw, sh
+					}
+					sx, sy, sw, sh = sx*scale, sy*scale, sw*scale, sh*scale
+				}
+			} else {
+				if sw == 0 && sh == 0 {
+					sw, sh = float64(b.Dx()), float64(b.Dy())
+				}
+				if dw == 0 && dh == 0 {
+					dw, dh = sw, sh
+				}
 			}
 			drawTransformedImage(dst, cur.m, img, sx, sy, sw, sh, dx, dy, dw, dh, cur.alpha, op.Tinted, op.Color, cur.composite)
 		case core.DrawAtlas:
@@ -370,6 +424,10 @@ func RenderOps(width, height int, d *core.Drawing, opts ...RenderOptions) *image
 			if img == nil || img.Bounds().Empty() {
 				continue
 			}
+			srcScale := 1.0
+			if src.Offscreen != nil {
+				srcScale = float64(src.Offscreen.EffectiveScale())
+			}
 			for _, s := range d.AtlasSprites(&op) {
 				alpha := cur.alpha * float64(s.Alpha)
 				if alpha <= 0 {
@@ -382,18 +440,11 @@ func RenderOps(width, height int, d *core.Drawing, opts ...RenderOptions) *image
 					e: float64(t.TX), f: float64(t.TY),
 				})
 				sw, sh := float64(s.Rect.Size.Width), float64(s.Rect.Size.Height)
-				drawTransformedImage(dst, m, img, float64(s.Rect.Origin.X), float64(s.Rect.Origin.Y), sw, sh, 0, 0, sw, sh, alpha, false, 0, cur.composite)
+				drawTransformedImage(dst, m, img, float64(s.Rect.Origin.X)*srcScale, float64(s.Rect.Origin.Y)*srcScale, sw*srcScale, sh*srcScale, 0, 0, sw, sh, alpha, false, 0, cur.composite)
 			}
 		}
 	}
 
-	if opt.ColorVision != a11y.VisionNormal {
-		sev := opt.ColorVisionSeverity
-		if sev == 0 {
-			sev = 1.0
-		}
-		dst = ApplyColorVision(dst, opt.ColorVision, sev, opt.ColorVisionCorrect)
-	}
 	return dst
 }
 

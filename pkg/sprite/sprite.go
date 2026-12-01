@@ -163,7 +163,7 @@ func (b *Batch) Draw(d *core.Drawing) {
 	draw := func(d *core.Drawing) {
 		b.order = append(b.order[:0], b.Sprites...)
 		slices.SortStableFunc(b.order, func(x, y *Sprite) int { return cmp.Compare(x.Z, y.Z) })
-		img := b.Atlas.Image
+		img := b.Atlas.imageSource()
 		fxIdx := 0
 		for _, s := range b.order {
 			if s.hidden() {
