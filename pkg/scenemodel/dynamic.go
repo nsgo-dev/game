@@ -165,6 +165,7 @@ type handleEntry struct {
 	pending       int
 	err           error
 	activeIdx     int // index in r.activeHandles, or -1
+	preparedSeq   uint64
 	drawableCount int
 	parts         []partRecord
 	occluders     []Occluder
@@ -272,6 +273,7 @@ func (r *Renderer) allocHandleSlot(isBase bool) (uint32, uint32) {
 		he.pending = 0
 		he.err = nil
 		he.activeIdx = -1
+		he.preparedSeq = 0
 		he.drawableCount = 0
 		he.parts = he.parts[:0]
 		he.occluders = he.occluders[:0]
@@ -335,6 +337,7 @@ func (r *Renderer) releaseHandle(slot uint32) {
 	he.occluders = he.occluders[:0]
 	he.drawableCount = 0
 	he.pending = 0
+	he.preparedSeq = 0
 	he.err = nil
 	he.alive = false
 	if !he.isBase {

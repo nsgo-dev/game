@@ -272,7 +272,7 @@ func (e *Editor) RenderStats3D() render3d.RenderStats {
 		stats.TextureBytes = e.vp3d.gpuStats.TextureBytes
 		stats.BufferBytes = e.vp3d.gpuStats.BufferBytes
 		stats.GPUMs = e.vp3d.gpuStats.GPUMs
-		stats.Passes = e.vp3d.gpuStats.Passes
+		stats.Passes = slices.Clone(e.vp3d.gpuStats.Passes)
 	}
 	return stats
 }

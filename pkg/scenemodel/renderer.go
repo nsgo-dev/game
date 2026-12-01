@@ -484,6 +484,7 @@ type Renderer struct {
 	freeHandles   []uint32
 	activeHandles []uint32
 	liveDrawables int
+	planSeq       uint64
 
 	residentBufferBytes  uint64
 	residentTextureBytes uint64
@@ -1282,9 +1283,11 @@ func (r *Renderer) prepare(cam *scene3d.Camera, lights render3d.LightRig, localL
 		skyTex = skyCube.Texture()
 	}
 
+	r.planSeq++
 	r.items = r.items[:0]
 	for _, hSlot := range r.activeHandles {
 		he := &r.handles[hSlot]
+		he.preparedSeq = r.planSeq
 		for pi := range he.parts {
 			pr := &he.parts[pi]
 			d := pr.drawable
@@ -1400,19 +1403,27 @@ func (r *Renderer) RecordShadows(target render3d.ShadowPassTarget) {
 		r.shadowTarget = timedShadowTarget{target: target, timer: r.gpuTimer, label: "shadows"}
 		passTarget = &r.shadowTarget
 	}
-	meshAt := func(id uint32) *render3d.GPUMesh {
-		if int(id) >= len(r.meshes) || r.meshes[id] == nil {
+	casterMesh := func(it *render3d.DrawItem) *render3d.GPUMesh {
+		if it.Blend == render3d.BlendAlphaBlend {
 			return nil
 		}
-		return r.meshes[id].gpu
+		hSlot, pIdx := int(it.ID>>32), int(uint32(it.ID))
+		if hSlot >= len(r.handles) {
+			return nil
+		}
+		he := &r.handles[hSlot]
+		if !he.alive || !he.ready || he.preparedSeq != r.planSeq || pIdx >= len(he.parts) {
+			return nil
+		}
+		if int(it.MeshID) >= len(r.meshes) || r.meshes[it.MeshID] == nil {
+			return nil
+		}
+		return r.meshes[it.MeshID].gpu
 	}
 	if r.dirShadowActive && r.dirShadow != nil {
 		if pass := r.dirShadow.BeginShadowPass(r.dev, passTarget); pass != nil {
 			for i := range r.items {
-				if r.items[i].Blend == render3d.BlendAlphaBlend {
-					continue
-				}
-				if gm := meshAt(r.items[i].MeshID); gm != nil {
+				if gm := casterMesh(&r.items[i]); gm != nil {
 					r.dirShadow.DrawCaster(pass, gm, r.items[i].Transform)
 				}
 			}
@@ -1422,10 +1433,7 @@ func (r *Renderer) RecordShadows(target render3d.ShadowPassTarget) {
 	if r.spotShadowActive && r.spotShadow != nil {
 		if pass := r.spotShadow.BeginShadowPass(r.dev, passTarget); pass != nil {
 			for i := range r.items {
-				if r.items[i].Blend == render3d.BlendAlphaBlend {
-					continue
-				}
-				if gm := meshAt(r.items[i].MeshID); gm != nil {
+				if gm := casterMesh(&r.items[i]); gm != nil {
 					r.spotShadow.DrawCaster(pass, gm, r.items[i].Transform)
 				}
 			}
@@ -1436,10 +1444,7 @@ func (r *Renderer) RecordShadows(target render3d.ShadowPassTarget) {
 		for face := range gpu.CubeFace(render3d.PointShadowFaceCount) {
 			if pass := r.pointShadow.BeginFacePass(r.dev, passTarget, face); pass != nil {
 				for i := range r.items {
-					if r.items[i].Blend == render3d.BlendAlphaBlend {
-						continue
-					}
-					if gm := meshAt(r.items[i].MeshID); gm != nil {
+					if gm := casterMesh(&r.items[i]); gm != nil {
 						r.pointShadow.DrawCaster(pass, gm, r.items[i].Transform)
 					}
 				}
@@ -1465,7 +1470,7 @@ func (r *Renderer) drawResolved(pass *gpu.RenderPass, current *int, rd render3d.
 		return
 	}
 	he := &r.handles[hSlot]
-	if !he.alive || !he.ready || pIdx >= len(he.parts) {
+	if !he.alive || !he.ready || he.preparedSeq != r.planSeq || pIdx >= len(he.parts) {
 		return
 	}
 	if int(rd.MaterialID) >= len(r.materials) || int(rd.MeshID) >= len(r.meshes) {
