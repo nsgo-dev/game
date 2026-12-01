@@ -5,6 +5,8 @@ package gamedebug
 import (
 	"bytes"
 	"encoding/json"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -286,4 +288,48 @@ func TestProfilerChromeTraceIncludesMonitorCounters(t *testing.T) {
 	if len(counters) != 3 || counters[0] != 10 || counters[1] != 15 || counters[2] != 20 {
 		t.Fatalf("counter events = %v, want [10 15 20]", counters)
 	}
+}
+
+func TestMonitorsConcurrentSampleAndRead(t *testing.T) {
+	prof := NewProfiler(64)
+	ov := New(Options{Profiler: prof})
+	m := ov.Monitors()
+
+	var counter atomic.Int64
+	m.Add("game/enemies_alive", "count", func() float64 {
+		return float64(counter.Load())
+	})
+	prof.StartRecording(64)
+
+	var wg sync.WaitGroup
+	wg.Add(3)
+	go func() {
+		defer wg.Done()
+		for i := range 60 {
+			counter.Store(int64(i))
+			prof.BeginFrame()
+			ov.RecordFrame(16*time.Millisecond, 2*time.Millisecond, 1*time.Millisecond)
+			prof.EndFrame()
+		}
+	}()
+	go func() {
+		defer wg.Done()
+		for i := range 60 {
+			if i%15 == 0 {
+				m.Add("game/dynamic", "count", func() float64 { return float64(counter.Load()) })
+			}
+			_ = m.Len()
+			_, _ = m.Get("game/enemies_alive")
+			_ = m.Series()
+		}
+	}()
+	go func() {
+		defer wg.Done()
+		var buf bytes.Buffer
+		for range 20 {
+			buf.Reset()
+			_ = prof.WriteChromeTrace(&buf)
+		}
+	}()
+	wg.Wait()
 }

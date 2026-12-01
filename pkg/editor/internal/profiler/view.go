@@ -315,6 +315,9 @@ func PanelView(cx *core.Scope, st *State, rev *core.Signal[uint64]) core.Node {
 		_ = seq.Get()
 		return st.Snapshot()
 	}, snapshotsEqual)
+	isMonitorsTab := core.NewMemo(cx, func() bool {
+		return snap.Get().Metric == MetricMonitors
+	})
 
 	return core.Show{
 		When: open.Get,
@@ -788,7 +791,7 @@ func PanelView(cx *core.Scope, st *State, rev *core.Signal[uint64]) core.Node {
 								},
 								// Right column: Profiler zones table (for Frame/FPS/GC/Memory) or searchable grouped Monitors list (for Monitors tab).
 								core.Dynamic(func(cx *core.Scope) core.Node {
-									if snap.Get().Metric == MetricMonitors {
+									if isMonitorsTab.Get() {
 										return monitorsRightPanel(st, p, snap)
 									}
 									return core.View{

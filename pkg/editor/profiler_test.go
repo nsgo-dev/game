@@ -896,11 +896,18 @@ func TestProfilerMonitorsTabGroupingSearchSelectionAndTraceCounters(t *testing.T
 		t.Fatal("missing game/enemies_alive in snapshot")
 	}
 
-	// Filter monitors by search query.
+	// Filter monitors by search query and verify the search input view is not remounted on keystrokes or polls.
+	searchViewBefore := app.Find("id:profiler-monitors-search")
+	if searchViewBefore == nil {
+		t.Fatal("expected profiler-monitors-search input")
+	}
 	ed.SetProfilerMonitorSearch("net/")
 	app.Settle()
 	if !app.Exists("id:profiler-monitor-group-net") || app.Exists("id:profiler-monitor-group-entities") {
 		t.Fatal("search filter 'net/' did not isolate net/ group")
+	}
+	if app.Find("id:profiler-monitors-search") != searchViewBefore {
+		t.Fatal("profiler-monitors-search was remounted when filter changed")
 	}
 	ed.SetProfilerMonitorSearch("no-such-series")
 	app.Settle()
@@ -909,6 +916,9 @@ func TestProfilerMonitorsTabGroupingSearchSelectionAndTraceCounters(t *testing.T
 	}
 	ed.SetProfilerMonitorSearch("")
 	app.Settle()
+	if app.Find("id:profiler-monitors-search") != searchViewBefore {
+		t.Fatal("profiler-monitors-search was remounted when filter cleared")
+	}
 
 	// Toggle a monitor row via UI press and verify selection updates.
 	beforeSel := ed.ProfilerMonitorSelected("game/enemies_alive")

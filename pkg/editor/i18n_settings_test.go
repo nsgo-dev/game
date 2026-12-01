@@ -886,11 +886,17 @@ func TestEditorChineseScreensHaveNoEnglishLabels(t *testing.T) {
 	app.Post(func() { ed.CloseSettings() })
 	app.Settle()
 
-	// 4. Profiler panel.
+	// 4. Profiler panel (Frame and Monitors tabs).
 	app.Post(func() { ed.SetProfilerOpen(true) })
 	app.Settle()
 	assertNoEnglish(t, "Profiler", app.Find("id:profiler-panel"))
-	app.Post(func() { ed.SetProfilerOpen(false) })
+	app.Post(func() { ed.SetProfilerMetric(editor.ProfilerMetricMonitors) })
+	app.Settle()
+	assertNoEnglish(t, "Profiler/Monitors", app.Find("id:profiler-panel"))
+	app.Post(func() {
+		ed.SetProfilerMetric(editor.ProfilerMetricFrame)
+		ed.SetProfilerOpen(false)
+	})
 	app.Settle()
 
 	// 5. Remote play bar, Remote scene tree, and Remote inspector.

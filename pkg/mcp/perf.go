@@ -591,7 +591,7 @@ func (b *Bridge) handlePerfMonitor(_ context.Context, raw json.RawMessage) (any,
 	}
 	avgV := 0.0
 	if len(outSamples) > 0 {
-		avgV = sum / float64(len(outSamples))
+		avgV = sanitizeJSONFloat(sum / float64(len(outSamples)))
 	}
 	return PerfMonitorResult{
 		Name:         s.Name,
