@@ -157,7 +157,13 @@ jobs:
           APIDIFF_VERSION: v0.0.0-20261128033645-f63ec7c7eed0
         run: |
           set -euo pipefail
-          previous=$(git tag --sort=-version:refname | awk -v tag="$TAG" '$0 != tag { print; exit }')
+          previous=$(git -c versionsort.suffix=- tag --list 'v*' --sort=-version:refname | awk -v tag="$TAG" '
+            seen && /^v[0-9]+\.[0-9]+\.[0-9]+$/ { print; exit }
+            $0 == tag { seen = 1 }
+          ')
+          if [ -z "$previous" ]; then
+            previous=$(git -c versionsort.suffix=- tag --list 'v*' --sort=-version:refname | awk -v tag="$TAG" '$0 != tag && /^v[0-9]+\.[0-9]+\.[0-9]+$/ { print; exit }')
+          fi
           if [ -z "$previous" ]; then
             echo "No previous release tag, so no API baseline is available." >> "$GITHUB_STEP_SUMMARY"
             exit 0
@@ -165,19 +171,23 @@ jobs:
           go install "golang.org/x/exp/cmd/apidiff@$APIDIFF_VERSION"
           base="$RUNNER_TEMP/game-api-previous"
           git worktree add --detach "$base" "$previous"
+          trap 'git worktree remove --force "$base" 2>/dev/null || true' EXIT
           report="$RUNNER_TEMP/api-report.md"
-          # Exit status 2 means the report lists incompatible changes. The pull request check already gated each of them, and the fragments that excused them are folded into CHANGELOG.md by now, so the release puts the report in its notes for review instead of failing; any other failure stops the release.
+          # Exit status 2 means the report lists incompatible changes. The pull request check already gated each of them, and the fragments that excused them are folded into CHANGELOG.md by now, so the release puts the summary under Changed in its notes and prints the full report to the run summary instead of failing; any other failure stops the release.
           status=0
-          go run ./tools/apidiffcheck -base "$base" -head "$GITHUB_WORKSPACE" -apidiff "$(go env GOPATH)/bin/apidiff" -out "$report" || status=$?
+          go run ./tools/apidiffcheck \
+            -base "$base" \
+            -head "$GITHUB_WORKSPACE" \
+            -last-release "$base" \
+            -base-label "$previous" \
+            -apidiff "$(go env GOPATH)/bin/apidiff" \
+            -out "$report" \
+            -release-notes release-notes.md || status=$?
           if [ "$status" -ne 0 ] && [ "$status" -ne 2 ]; then
             exit "$status"
           fi
-          {
-            echo
-            echo '## Exported API compatibility'
-            cat "$report"
-          } >> release-notes.md
-          git worktree remove --force "$base"
+          cat "$report" >> "$GITHUB_STEP_SUMMARY"
+          cat "$report"
       - name: Upload release notes
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

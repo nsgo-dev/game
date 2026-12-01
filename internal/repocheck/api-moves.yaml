@@ -1,4 +1,5 @@
 # Explicit package moves let the API report describe a rename as one change.
 # Keep this list empty until a move is reviewed. The format is intentionally
 # text-only and deterministic so CI can read it from either checkout.
+version: 1
 moves: []

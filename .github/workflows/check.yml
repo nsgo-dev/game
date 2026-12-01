@@ -147,18 +147,23 @@ jobs:
         if: needs.scope.outputs.full == 'true'
         run: go tool nsgo check -target ios,ios_simulator
 
-  # Compares the exported API of every package in docs/en/stability.md at the base and the head (tools/apidiffcheck, docs/en/stability.md): a stable package's incompatible change fails, an experimental one's needs a changelog.d bullet naming the package.
+  # Compares the exported API of every package in docs/en/stability.md at the base and the head (tools/apidiffcheck, docs/en/stability.md): a stable package's incompatible change fails unless every affected identifier carried a Deprecated: paragraph in the last release tag, an experimental one's (or a removed/moved package) needs a changelog.d bullet naming the package, and breaking pull requests get the breaking label.
   api:
     name: Exported API compatibility
     needs: scope
     runs-on: depot-ubuntu-24.04
     timeout-minutes: 20
+    permissions:
+      contents: read
+      issues: write
+      pull-requests: write
     steps:
       - name: Check out
         if: needs.scope.outputs.full == 'true'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
+          fetch-tags: true
           persist-credentials: false
       - name: Set up Go
         if: needs.scope.outputs.full == 'true'
@@ -173,27 +178,66 @@ jobs:
           APIDIFF_VERSION: v0.0.0-20261128033645-f63ec7c7eed0
         run: go install "golang.org/x/exp/cmd/apidiff@$APIDIFF_VERSION"
       - name: Compare base and head exports
+        id: compare
         if: needs.scope.outputs.full == 'true'
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
         run: |
           set -euo pipefail
-          if [ -z "$BASE_SHA" ] || [ -z "${BASE_SHA//0/}" ]; then
+          if git rev-parse --verify -q HEAD^2 >/dev/null; then
+            base_rev=$(git rev-parse HEAD^1)
+          else
+            base_rev="$BASE_SHA"
+          fi
+          if [ -z "$base_rev" ] || [ -z "${base_rev//0/}" ]; then
             echo "No base commit for this run, so no API baseline is available." >> "$GITHUB_STEP_SUMMARY"
+            echo "breaking=false" >> "$GITHUB_OUTPUT"
             exit 0
           fi
           base="$RUNNER_TEMP/game-api-base"
-          git worktree add --detach "$base" "$BASE_SHA"
+          git worktree add --detach "$base" "$base_rev"
+          last_release_tag=$(git -c versionsort.suffix=- tag --list 'v*' --sort=-version:refname | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | head -n 1 || true)
+          last_release=""
+          last_release_args=()
+          if [ -n "$last_release_tag" ]; then
+            if [ "$(git rev-parse "$last_release_tag^{commit}")" = "$(git rev-parse "$base_rev^{commit}")" ]; then
+              last_release_args=(-last-release "$base")
+            else
+              last_release="$RUNNER_TEMP/game-api-last-release"
+              git worktree add --detach "$last_release" "$last_release_tag"
+              last_release_args=(-last-release "$last_release")
+            fi
+          fi
+          trap 'git worktree remove --force "$base" 2>/dev/null || true; if [ -n "$last_release" ]; then git worktree remove --force "$last_release" 2>/dev/null || true; fi' EXIT
           report="$RUNNER_TEMP/api-report.md"
           set +e
-          go run ./tools/apidiffcheck -base "$base" -head "$GITHUB_WORKSPACE" -apidiff "$(go env GOPATH)/bin/apidiff" -out "$report"
+          go run ./tools/apidiffcheck \
+            -base "$base" \
+            -head "$GITHUB_WORKSPACE" \
+            "${last_release_args[@]}" \
+            -apidiff "$(go env GOPATH)/bin/apidiff" \
+            -out "$report" \
+            -github-output "$GITHUB_OUTPUT"
           status=$?
           set -e
           if [ -f "$report" ]; then
             cat "$report" >> "$GITHUB_STEP_SUMMARY"
           fi
-          git worktree remove --force "$base"
           exit "$status"
+      - name: Label breaking pull request
+        if: needs.scope.outputs.full == 'true' && steps.compare.outputs.breaking == 'true' && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        with:
+          script: |
+            const { owner, repo } = context.repo;
+            const issue_number = context.payload.pull_request.number;
+            const live = await github.paginate(github.rest.issues.listLabelsOnIssue, { owner, repo, issue_number, per_page: 100 });
+            if (!live.some((l) => l.name === 'breaking')) {
+              await github.rest.issues.addLabels({ owner, repo, issue_number, labels: ['breaking'] });
+            }
+      - name: Note breaking label for fork pull request
+        if: needs.scope.outputs.full == 'true' && steps.compare.outputs.breaking == 'true' && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository
+        run: echo "Incompatible API changes detected on a fork pull request; apply the \`breaking\` label manually." >> "$GITHUB_STEP_SUMMARY"
 
   # The one check to require in branch protection: it fails unless the privacy scan and the classifier succeeded and every lane passed.
   required:

@@ -40,7 +40,7 @@
 
 ## 弃用
 
-`check` 工作流比较拉取请求基线与头部的确定性 `apidiff` API 导出文件。稳定包的不兼容改动会使 CI 失败。实验性包的不兼容改动必须在 `changelog.d` 片段的 `### Changed` 或 `### Removed` 下有一条用反引号写明包名的条目，例如 `` `editor` `` 或 `` `game/editor` ``。发布检查用同样的方式与上一个标签比较，并把报告写进发布说明。包移动记录在 `internal/repocheck/api-moves.yaml` 中。
+`check` 工作流比较拉取请求基线与头部的确定性 `apidiff` API 导出文件。稳定包的不兼容改动会使 CI 失败，除非受影响的每个标识符（或被删除的转发包）在上一个发布标签中已带有 `Deprecated:` 段落。实验性包的不兼容改动以及包的删除或移动，必须在 `changelog.d` 片段的 `### Changed` 或 `### Removed` 下有一条用反引号写明包名的条目，例如 `` `editor` `` 或 `` `game/editor` ``，并会为拉取请求加上 `breaking` 标签。发布检查用同样的方式与上一个发布标签比较，在工作流摘要中打印完整报告，并把摘要插入发布说明的 `### Changed` 下。包移动记录在 `internal/repocheck/api-moves.yaml` 中。
 
 稳定包替换或删除 API 的某一部分时：
 

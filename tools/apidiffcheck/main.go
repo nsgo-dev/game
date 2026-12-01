@@ -4,9 +4,11 @@
 package main
 
 import (
+	"bytes"
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -16,7 +18,13 @@ import (
 	"go.yaml.in/yaml/v3"
 )
 
-const modulePath = "github.com/nsgo-dev/game"
+const (
+	modulePath           = "github.com/nsgo-dev/game"
+	apiMovesFormatVer    = 1
+	labelBreaking        = "breaking"
+	labelAllowedLog      = "allowed by changelog"
+	labelAllowedDeprecat = "allowed: deprecated in last release"
+)
 
 type packageStatus struct {
 	path   string
@@ -29,14 +37,68 @@ type apiMove struct {
 }
 
 type apiMoveManifest struct {
-	Moves []apiMove `yaml:"moves"`
+	Version int       `yaml:"version"`
+	Moves   []apiMove `yaml:"moves"`
+}
+
+type packageEntry struct {
+	path    string
+	movedTo string
+	status  string
+	label   string
+	body    string
+	changes string
+}
+
+func (e packageEntry) heading() string {
+	if e.movedTo != "" {
+		return fmt.Sprintf("%s -> %s (%s, %s)", e.path, e.movedTo, e.status, e.label)
+	}
+	return fmt.Sprintf("%s (%s, %s)", e.path, e.status, e.label)
+}
+
+func (e packageEntry) summary() string {
+	n := countChangeLines(e.changes)
+	switch {
+	case e.movedTo != "" && n > 0:
+		return fmt.Sprintf("moved to `%s` with %d incompatible API change(s)", e.movedTo, n)
+	case e.movedTo != "":
+		return fmt.Sprintf("moved to `%s`", e.movedTo)
+	case n == 0 && e.body != "":
+		return strings.TrimSuffix(e.body, ".")
+	case n == 1:
+		return "1 incompatible API change"
+	default:
+		return fmt.Sprintf("%d incompatible API changes", n)
+	}
+}
+
+func countChangeLines(changes string) int {
+	n := 0
+	for _, line := range strings.Split(changes, "\n") {
+		if strings.HasPrefix(strings.TrimSpace(line), "- ") {
+			n++
+		}
+	}
+	return n
+}
+
+type compareResult struct {
+	report     string
+	breaking   bool
+	disallowed bool
+	entries    []packageEntry
 }
 
 func main() {
 	base := flag.String("base", "", "base checkout directory")
 	head := flag.String("head", ".", "head checkout directory")
+	lastRelease := flag.String("last-release", "", "last release tag checkout directory, used to check Deprecated: notices on stable packages")
 	tool := flag.String("apidiff", "apidiff", "apidiff executable")
 	out := flag.String("out", "", "report file, or stdout when empty")
+	githubOutput := flag.String("github-output", "", "file (such as $GITHUB_OUTPUT) to append breaking= and disallowed= outputs to")
+	releaseNotes := flag.String("release-notes", "", "release notes Markdown file to insert the API summary into under ### Changed")
+	baseLabel := flag.String("base-label", "", "optional label for the base revision in release notes, such as a release tag")
 	flag.Parse()
 	if strings.TrimSpace(*base) == "" {
 		fatal(errors.New("-base is required"))
@@ -52,6 +114,13 @@ func main() {
 	if err := validateDirs(baseAbs, headAbs); err != nil {
 		fatal(err)
 	}
+	lastReleaseAbs := ""
+	if strings.TrimSpace(*lastRelease) != "" {
+		lastReleaseAbs, err = filepath.Abs(*lastRelease)
+		if err != nil {
+			fatal(err)
+		}
+	}
 	basePackages, err := readStability(filepath.Join(baseAbs, "docs", "en", "stability.md"))
 	if err != nil {
 		fatal(err)
@@ -64,18 +133,43 @@ func main() {
 	if err != nil {
 		fatal(err)
 	}
-	report, breaking, err := compare(basePackages, headPackages, moves, baseAbs, headAbs, *tool)
+	res, err := compare(basePackages, headPackages, moves, baseAbs, headAbs, lastReleaseAbs, *tool)
 	if err != nil {
 		fatal(err)
 	}
 	if *out == "" {
-		fmt.Print(report)
-	} else if err := os.WriteFile(*out, []byte(report), 0o644); err != nil {
+		fmt.Print(res.report)
+	} else if err := os.WriteFile(*out, []byte(res.report), 0o644); err != nil {
 		fatal(err)
 	}
-	if breaking {
+	if strings.TrimSpace(*releaseNotes) != "" {
+		if err := insertIntoReleaseNotes(*releaseNotes, *baseLabel, res); err != nil {
+			fatal(err)
+		}
+	}
+	if strings.TrimSpace(*githubOutput) != "" {
+		if err := writeGithubOutput(*githubOutput, res); err != nil {
+			fatal(err)
+		}
+	}
+	if res.disallowed {
 		os.Exit(2)
 	}
+}
+
+func writeGithubOutput(path string, res compareResult) error {
+	f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY|os.O_CREATE, 0o644)
+	if err != nil {
+		return fmt.Errorf("open github output %s: %w", path, err)
+	}
+	_, werr := fmt.Fprintf(f, "breaking=%t\ndisallowed=%t\n", res.breaking, res.disallowed)
+	if cerr := f.Close(); werr == nil {
+		werr = cerr
+	}
+	if werr != nil {
+		return fmt.Errorf("write github output %s: %w", path, werr)
+	}
+	return nil
 }
 
 func validateDirs(base, head string) error {
@@ -115,29 +209,45 @@ func readMoves(file string) (map[string]string, error) {
 	if err != nil {
 		return nil, fmt.Errorf("read API moves: %w", err)
 	}
+	dec := yaml.NewDecoder(bytes.NewReader(data))
+	dec.KnownFields(true)
 	var manifest apiMoveManifest
-	if err := yaml.Unmarshal(data, &manifest); err != nil {
+	if err := dec.Decode(&manifest); err != nil {
+		if errors.Is(err, io.EOF) {
+			return nil, errors.New("parse API moves: empty document (expected version: 1)")
+		}
 		return nil, fmt.Errorf("parse API moves: %w", err)
+	}
+	var extra any
+	if err := dec.Decode(&extra); err != io.EOF {
+		return nil, errors.New("parse API moves: unexpected trailing YAML document")
+	}
+	if manifest.Version != apiMovesFormatVer {
+		return nil, fmt.Errorf("parse API moves: unsupported version %d (expected %d)", manifest.Version, apiMovesFormatVer)
 	}
 	moves := make(map[string]string, len(manifest.Moves))
 	for _, move := range manifest.Moves {
 		if move.From == "" || move.To == "" {
 			return nil, errors.New("API moves require non-empty from and to paths")
 		}
+		if move.From == move.To {
+			return nil, fmt.Errorf("API move %q cannot point to itself", move.From)
+		}
+		if _, dup := moves[move.From]; dup {
+			return nil, fmt.Errorf("duplicate API move for %q", move.From)
+		}
 		moves[move.From] = move.To
 	}
 	return moves, nil
 }
 
-func compare(basePackages, headPackages []packageStatus, moves map[string]string, base, head, tool string) (string, bool, error) {
+func compare(basePackages, headPackages []packageStatus, moves map[string]string, base, head, lastRelease, tool string) (compareResult, error) {
 	tmp, err := os.MkdirTemp("", "game-apidiff-")
 	if err != nil {
-		return "", false, err
+		return compareResult{}, err
 	}
 	defer os.RemoveAll(tmp)
-	var b strings.Builder
-	b.WriteString("# Exported API comparison\n\n")
-	var incompatible bool
+
 	statuses := make(map[string]string, len(basePackages)+len(headPackages))
 	paths := make(map[string]bool, len(basePackages)+len(headPackages))
 	for _, p := range basePackages {
@@ -155,61 +265,153 @@ func compare(basePackages, headPackages []packageStatus, moves map[string]string
 		ordered = append(ordered, p)
 	}
 	sort.Strings(ordered)
+
+	var res compareResult
 	for _, packagePath := range ordered {
 		status := statuses[packagePath]
 		if !packagePresent(base, packagePath) {
 			continue
 		}
 		headPath := packagePath
+		moved := false
 		if !packagePresent(head, headPath) {
-			if moved, ok := moves[packagePath]; ok && packagePresent(head, moved) {
-				headPath = moved
+			if target, ok := moves[packagePath]; ok && packagePresent(head, target) {
+				headPath = target
+				moved = true
 			} else {
-				b.WriteString(fmt.Sprintf("## %s (%s)\n\nPackage removed.\n\n", packagePath, status))
-				if status == "stable" || !hasChangelog(head, packagePath) {
-					incompatible = true
+				res.breaking = true
+				label := labelBreaking
+				allowed := false
+				if status == "stable" {
+					dep, err := packageDeprecatedInRelease(lastRelease, packagePath)
+					if err != nil {
+						return compareResult{}, err
+					}
+					if dep {
+						allowed = true
+						label = labelAllowedDeprecat
+					}
+				} else if hasChangelog(head, packagePath) {
+					allowed = true
+					label = labelAllowedLog
 				}
+				if !allowed {
+					res.disallowed = true
+				}
+				res.entries = append(res.entries, packageEntry{
+					path:   packagePath,
+					status: status,
+					label:  label,
+					body:   "Package removed.",
+				})
 				continue
 			}
 		}
-		p := packageStatus{path: packagePath, status: status}
-		importPath := modulePath
-		if packagePath != "game" {
-			importPath += strings.TrimPrefix(packagePath, "game")
-		}
-		headImportPath := modulePath
-		if headPath != "game" {
-			headImportPath += strings.TrimPrefix(headPath, "game")
-		}
+
+		importPath := moduleImportPath(packagePath)
+		headImportPath := moduleImportPath(headPath)
 		baseFile := filepath.Join(tmp, "base-"+safeName(packagePath)+".api")
 		headFile := filepath.Join(tmp, "head-"+safeName(headPath)+".api")
 		if err := writeExport(tool, base, importPath, baseFile); err != nil {
-			return "", false, err
+			return compareResult{}, err
 		}
 		if err := writeExport(tool, head, headImportPath, headFile); err != nil {
-			return "", false, err
+			return compareResult{}, err
 		}
 		changes, err := incompatibleChanges(tool, baseFile, headFile)
 		if err != nil {
-			return "", false, err
+			return compareResult{}, err
 		}
-		if strings.TrimSpace(changes) == "" {
+		hasSymbolChanges := strings.TrimSpace(changes) != ""
+		if !moved && !hasSymbolChanges {
 			continue
 		}
-		allowed := p.status == "experimental" && hasChangelog(head, p.path)
+
+		res.breaking = true
+		label := labelBreaking
+		allowed := false
+		if status == "stable" {
+			dep := true
+			if moved {
+				dep, err = packageDeprecatedInRelease(lastRelease, packagePath)
+				if err != nil {
+					return compareResult{}, err
+				}
+			}
+			if dep && hasSymbolChanges {
+				dep, err = allDeprecatedInRelease(lastRelease, packagePath, changes)
+				if err != nil {
+					return compareResult{}, err
+				}
+			}
+			if dep {
+				allowed = true
+				label = labelAllowedDeprecat
+			}
+		} else if hasChangelog(head, packagePath) {
+			allowed = true
+			label = labelAllowedLog
+		}
 		if !allowed {
-			incompatible = true
+			res.disallowed = true
 		}
-		label := "breaking"
-		if allowed {
-			label = "allowed by changelog"
+
+		entry := packageEntry{
+			path:    packagePath,
+			status:  status,
+			label:   label,
+			changes: changes,
 		}
-		b.WriteString(fmt.Sprintf("## %s (%s, %s)\n\n```text\n%s```\n\n", p.path, p.status, label, changes))
+		if moved {
+			entry.movedTo = headPath
+			entry.body = fmt.Sprintf("Package moved from `%s` to `%s`.", packagePath, headPath)
+		}
+		res.entries = append(res.entries, entry)
 	}
-	if !incompatible {
+
+	res.report = renderReport(res)
+	return res, nil
+}
+
+func renderReport(res compareResult) string {
+	var b strings.Builder
+	b.WriteString("# Exported API comparison\n\n")
+	if !res.breaking {
 		b.WriteString("No incompatible exported API changes.\n")
+		return b.String()
 	}
-	return b.String(), incompatible, nil
+	for _, entry := range res.entries {
+		b.WriteString("## ")
+		b.WriteString(entry.heading())
+		b.WriteString("\n\n")
+		if entry.body != "" {
+			b.WriteString(entry.body)
+			b.WriteString("\n\n")
+		}
+		if strings.TrimSpace(entry.changes) != "" {
+			b.WriteString("```text\n")
+			b.WriteString(entry.changes)
+			if !strings.HasSuffix(entry.changes, "\n") {
+				b.WriteString("\n")
+			}
+			b.WriteString("```\n\n")
+		}
+	}
+	return b.String()
+}
+
+func moduleImportPath(packagePath string) string {
+	if packagePath == "game" {
+		return modulePath
+	}
+	return modulePath + strings.TrimPrefix(packagePath, "game")
+}
+
+func packageDir(root, packagePath string) string {
+	if packagePath == "game" {
+		return root
+	}
+	return filepath.Join(root, filepath.FromSlash(strings.TrimPrefix(packagePath, "game/")))
 }
 
 func packagePresent(root, packagePath string) bool {
@@ -217,7 +419,7 @@ func packagePresent(root, packagePath string) bool {
 		_, err := os.Stat(filepath.Join(root, "go.mod"))
 		return err == nil
 	}
-	_, err := os.Stat(filepath.Join(root, filepath.FromSlash(strings.TrimPrefix(packagePath, "game/"))))
+	_, err := os.Stat(packageDir(root, packagePath))
 	return err == nil
 }
 
