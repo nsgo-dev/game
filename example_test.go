@@ -66,3 +66,41 @@ func ExampleLoop_Step() {
 	// paused: 0
 	// after Step(3): 3
 }
+
+// PausedUpdate runs on display time while Paused and RealUpdate runs on display time regardless of pause or TimeScale, without changing Loop.Steps.
+func ExampleLoop_processModes() {
+	clock := core.NewManualClock(time.Unix(0, 0))
+	frameWanted := false
+	root := core.NewRoot(core.RootOptions{Clock: clock, RequestFrame: func() { frameWanted = true }})
+	defer root.Dispose()
+
+	var gameSteps, pausedSteps, realSteps int
+	loop := &game.Loop{
+		Rate:         60,
+		TimeScale:    0.5,
+		Update:       func(time.Duration) { gameSteps++ },
+		PausedUpdate: func(time.Duration) { pausedSteps++ },
+		RealUpdate:   func(time.Duration) { realSteps++ },
+	}
+	defer loop.Run(root)()
+	advance := func(frames int) {
+		for range frames {
+			clock.Advance(time.Second / 60)
+			if frameWanted {
+				frameWanted = false
+				root.RunFrame()
+			}
+		}
+	}
+
+	// 20 frames at 0.5x give 10 game steps and 20 real steps.
+	advance(20)
+	fmt.Println("scaled:", gameSteps, pausedSteps, realSteps, "loop.Steps:", loop.Steps())
+
+	loop.SetPaused(true)
+	advance(10)
+	fmt.Println("paused:", gameSteps, pausedSteps, realSteps, "loop.Steps:", loop.Steps())
+	// Output:
+	// scaled: 10 0 20 loop.Steps: 10
+	// paused: 10 10 30 loop.Steps: 10
+}

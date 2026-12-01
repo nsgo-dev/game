@@ -8,26 +8,35 @@ import "github.com/nsgo-dev/game/pkg/flow"
 
 `flow` 中没有任何代码读取系统墙钟、启动 goroutine 或保存包级全局状态——所有原语都随循环暂停、保持确定性回放，并在场景间干净隔离。
 
-## 游戏时钟 Timers
+## 游戏时钟与真实时钟 Timers
 
-`Timers` 在游戏时钟上调度一次性（`After`）和无漂移周期（`Every`）回调，零值即可直接使用：
+`Timers` 支持在两个显式时钟（`flow.ClockGame` 与 `flow.ClockReal`）上调度一次性（`After`、`AfterOn`）和无漂移周期（`Every`、`EveryOn`）回调，零值即可直接使用：
 
 ```go
 var timers flow.Timers
 
-// 游戏时间 2 秒后触发一次
+// 经过 2 秒受暂停与 TimeScale 影响的游戏时间后触发一次（ClockGame）
 invuln := timers.After(2*time.Second, func() {
 	player.Invulnerable = false
 })
 
-// 每 500ms 触发一次，结转溢出时间避免周期漂移
+// 每 500ms 游戏时间触发一次，结转溢出时间避免周期漂移
 spawner := timers.Every(500*time.Millisecond, spawnWave)
+
+// 即使在顿帧或慢动作期间，也按 120ms 真实显示时间触发（ClockReal）
+hitStop := timers.AfterOn(flow.ClockReal, 120*time.Millisecond, func() {
+	loop.SetPaused(false)
+})
 
 // 在 Loop.Update 中：
 timers.Update(dt)
+// 在 Loop.RealUpdate 中：
+timers.UpdateReal(dt)
 ```
 
-在暂停菜单或顿帧期间调用 `timers.SetPaused(true)`（或 `timers.Paused = true`）暂停计时；通过 `invuln.Remaining()`、`invuln.Active()` 查询状态，通过 `spawner.Cancel()` 或 `timers.Clear()` 取消。
+- **`ClockGame`（默认）**：`After` 与 `Every`（或传入 `ClockGame` 的 `AfterOn`/`EveryOn`）仅由 `timers.Update(dt)` 推进，受 `timers.Paused`（`timers.SetPaused(true)`）与 `Loop.TimeScale` 控制。
+- **`ClockReal`**：`AfterOn(flow.ClockReal, ...)` 与 `EveryOn(flow.ClockReal, ...)` 仅由 `timers.UpdateReal(dt)` 推进（通常从 `game.Loop.RealUpdate` 调用），不受 `timers.Paused` 与 `Loop.TimeScale` 影响。
+- 通过 `invuln.Remaining()`、`invuln.Active()` 与 `hitStop.Clock()` 查询状态，通过 `spawner.Cancel()` 取消单个计时器，或用 `timers.Clear()` 取消两个时钟上的全部计时器。
 
 ## 有限状态机（`Machine[S]`）
 

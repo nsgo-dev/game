@@ -26,6 +26,8 @@ type Loop struct {
 	Idle               func() bool            // 配合 OnDemand 使用，返回 true 时同时跳过 Update 和 Draw
 	Immersive          bool                   // 未暂停时隐藏手机系统栏
 	Update             func(dt time.Duration) // 按固定步长 dt（始终为 1/Rate 秒）推进游戏状态
+	PausedUpdate       func(dt time.Duration) // 暂停期间按 Rate 与显示时间运行，忽略 TimeScale
+	RealUpdate         func(dt time.Duration) // 无论是否暂停或缩放，始终按 Rate 与显示时间运行
 	Draw               func(alpha float64)    // 绘制这一帧，alpha 在 [0, 1) 之间
 	FrameTime          func(dt time.Duration) // 在本帧更新前接收帧长
 	OnPause            func(paused bool)      // Paused 状态变化时回调
@@ -138,6 +140,33 @@ loop.Run(cx)
 - 直接修改 `Paused` 字段会在下一帧触发 `OnPause`（若在 `Update` 中修改，则在同一帧触发）。
 - 如果调用 `Run` 时 `Paused` 已经为 `true`，`Run` 会先调用一次 `OnPause(true)`。
 - 在默认的 `PauseOnLeave: LeaveNone` 下，应用切入后台不会触发 `OnPause`；`Loop.Run` 和 `sound.NewMixer` 都直接监听 `core.Env.Lifecycle`，因此在切入后台和切回前台时两者同步暂停和恢复，且不会清除仍然打开的暂停菜单状态。设置为 `LeaveBackground` 或 `LeaveInactive` 时，匹配的离开事件会调用 `SetPaused(true)`，从而触发一次 `OnPause(true)`。
+
+## 暂停时或忽略时间缩放的更新（`PausedUpdate`、`RealUpdate`）
+
+顿帧冻结与慢动作往往需要场景中的一部分逻辑继续按真实显示时间步进——例如叠加在冻结场景上的暂停提示动画、顿帧期间继续衰减的相机震动，或子弹时间下按真实秒数跳动的 HUD 计时器：
+
+- **`PausedUpdate`**：在 `Paused` 为 `true` 时按 `Rate` 和未缩放的显示时间运行，忽略 `TimeScale`（同样受 `MaxSteps` 限制）。配合 `entities.Scheduler.StepPaused` 使用，即可在玩法冻结期间运行 `ProcessWhenPaused` 与 `ProcessAlways` 系统。
+- **`RealUpdate`**：无论循环是否暂停或设置了 `TimeScale`，始终按 `Rate` 和未缩放的显示时间运行（同样受 `MaxSteps` 限制）。配合 `flow.Timers.UpdateReal` 使用，可让 `flow.ClockReal` 计时器（如顿帧恢复或界面冷却）按真实显示秒数计时。
+- **执行顺序与确定性**：每一帧的显示时间更新都在 `Update` 之前执行，因此在 `RealUpdate` 中触发暂停会立刻阻止当前帧的 `Update`，而在 `Update` 中排入的 `ClockReal` 顿帧计时器也能从下一帧起获得完整时长。`Loop.Steps()` 和 `Loop.Elapsed()` 只统计 `Update` 步数（未暂停缩放步或显式 `Step`/`StepNow`），不会影响确定性与回放。
+- **示例**：参见 [`examples/hitstop`](https://github.com/nsgo-dev/game/tree/main/examples/hitstop)，展示顿帧、相机震动、慢动作与覆盖在实时场景上的暂停界面的完整组合。
+
+```go
+loop := &game.Loop{
+	Rate:    60,
+	OnPause: timers.SetPaused,
+	Update: func(dt time.Duration) {
+		_ = sched.Step(world, dt)
+		timers.Update(dt)
+	},
+	PausedUpdate: func(dt time.Duration) {
+		_ = sched.StepPaused(world, dt)
+	},
+	RealUpdate: func(dt time.Duration) {
+		timers.UpdateReal(dt)
+	},
+	Draw: renderWorld,
+}
+```
 
 ## 缩放模拟时间（`TimeScale`）
 

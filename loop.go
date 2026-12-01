@@ -54,6 +54,10 @@ type Loop struct {
 	Immersive bool
 	// Update moves the game on by dt, which is always 1/Rate seconds.
 	Update func(dt time.Duration)
+	// PausedUpdate, when set, runs at Rate on display time while Paused, ignoring TimeScale. Steps executed by PausedUpdate do not increment Steps or Elapsed.
+	PausedUpdate func(dt time.Duration)
+	// RealUpdate, when set, runs at Rate on display time whether or not the loop is paused or scaled. Steps executed by RealUpdate do not increment Steps or Elapsed.
+	RealUpdate func(dt time.Duration)
 	// Draw draws the frame; alpha, from 0 up to but not including 1, is how far the frame falls between the last update and the next.
 	Draw func(alpha float64)
 	// FrameTime, when set, receives each frame's length, the time it adds (0 for a frame stamped before the run started or resumed), ahead of the frame's updates. It is what frame-time statistics such as quality.Selector's read; a frame that ends a pause in the background measures from the time the window showed again, not the time away. It fires while Paused is set too, so a caller measuring only frames that simulate skips those itself.
@@ -340,6 +344,8 @@ type loopRun struct {
 	left bool
 	// acc is the time added but not yet run as updates.
 	acc time.Duration
+	// realAcc is unscaled display time added but not yet run as PausedUpdate or RealUpdate steps.
+	realAcc time.Duration
 	// drawAcc is the frame time since the last capped Draw; drawn says Draw has run since the run started, resumed or went idle.
 	drawAcc time.Duration
 	drawn   bool
@@ -511,29 +517,59 @@ func (r *loopRun) frame(at time.Time) {
 	step := time.Second / time.Duration(rate)
 	steps := 0
 	stepped := false
-	if r.loop.Paused {
+	wasPaused := r.loop.Paused
+	wasIdle := !wasPaused && r.loop.isIdle()
+	wokeFromIdle := wasIdle && r.loop.wakeStep
+	// Display-time updates (PausedUpdate and RealUpdate) run ahead of Update so a
+	// pause toggled from RealUpdate takes effect on this frame and a ClockReal
+	// hit-stop timer scheduled from Update receives its full duration starting on
+	// the next frame.
+	realSteps := r.stepReal(dt, step, wasPaused, wasIdle, wokeFromIdle)
+	if r.cancel == nil {
+		return
+	}
+	r.loop.syncPause()
+	if r.cancel == nil {
+		return
+	}
+	if wasPaused {
 		r.loop.wakeStep = false
-		if n := r.loop.pendingSteps; n > 0 {
-			stepped = true
-			r.awakeIdle = 0
-			r.syncAwake(true)
-			r.loop.pendingSteps = 0
-			r.acc = 0
-			for range n {
-				steps++
-				r.loop.recordStep(rate)
-				r.update(step)
-				// Update may have stopped the loop.
-				if r.cancel == nil {
-					return
+		if r.loop.Paused {
+			if n := r.loop.pendingSteps; n > 0 {
+				stepped = true
+				r.awakeIdle = 0
+				r.syncAwake(true)
+				r.loop.pendingSteps = 0
+				r.acc = 0
+				for range n {
+					steps++
+					r.loop.recordStep(rate)
+					r.update(step)
+					// Update may have stopped the loop.
+					if r.cancel == nil {
+						return
+					}
 				}
+			} else if r.acc >= step {
+				r.acc %= step
 			}
-		} else if r.acc >= step {
+		} else {
+			// PausedUpdate or RealUpdate unpaused the loop; clear any queued steps and
+			// resume normal updates on the next frame without a catch-up backlog.
+			r.loop.pendingSteps = 0
+			if r.acc >= step {
+				r.acc %= step
+			}
+		}
+	} else if r.loop.Paused {
+		// RealUpdate paused the loop on this frame; hold simulation without advancing.
+		r.loop.wakeStep = false
+		if r.acc >= step {
 			r.acc %= step
 		}
-	} else if r.loop.isIdle() {
+	} else if wasIdle {
 		r.loop.pendingSteps = 0
-		if r.loop.wakeStep {
+		if wokeFromIdle {
 			stepped = true
 			r.awakeIdle = 0
 			r.syncAwake(true)
@@ -551,6 +587,10 @@ func (r *loopRun) frame(at time.Time) {
 		} else {
 			r.acc = 0
 		}
+	} else if r.loop.isIdle() {
+		r.loop.pendingSteps = 0
+		r.loop.wakeStep = false
+		r.acc = 0
 	} else {
 		r.awakeIdle = 0
 		r.loop.pendingSteps = 0
@@ -598,7 +638,7 @@ func (r *loopRun) frame(at time.Time) {
 	} else {
 		r.awakeIdle += dt
 	}
-	shouldDraw := !r.loop.OnDemand || r.loop.dirty
+	shouldDraw := !r.loop.OnDemand || r.loop.dirty || realSteps > 0
 	if !r.canDraw(dt, shouldDraw) {
 		r.syncFrameRate()
 		r.syncAwake(false)
@@ -615,6 +655,58 @@ func (r *loopRun) frame(at time.Time) {
 	}
 	r.syncFrameRate()
 	r.syncAwake(false)
+}
+
+func (r *loopRun) stepReal(dt, step time.Duration, wasPaused, wasIdle, wokeFromIdle bool) int {
+	if wasIdle {
+		r.realAcc = 0
+		if wokeFromIdle && r.loop.RealUpdate != nil {
+			r.loop.RealUpdate(step)
+			return 1
+		}
+		return 0
+	}
+	hasPaused := wasPaused && r.loop.Paused && r.loop.PausedUpdate != nil
+	hasReal := r.loop.RealUpdate != nil
+	if !hasPaused && !hasReal {
+		r.realAcc = 0
+		return 0
+	}
+	if dt > math.MaxInt64-r.realAcc {
+		r.realAcc = math.MaxInt64
+	} else {
+		r.realAcc += dt
+	}
+	realSteps := 0
+	for r.realAcc >= step {
+		if realSteps >= r.loop.maxSteps() {
+			r.realAcc %= step
+			break
+		}
+		r.realAcc -= step
+		realSteps++
+		if wasPaused && r.loop.Paused && r.loop.PausedUpdate != nil {
+			r.loop.PausedUpdate(step)
+			if r.cancel == nil {
+				return realSteps
+			}
+		}
+		if r.loop.RealUpdate != nil {
+			r.loop.RealUpdate(step)
+			if r.cancel == nil {
+				return realSteps
+			}
+		}
+		if (!wasPaused || !r.loop.Paused || r.loop.PausedUpdate == nil) && r.loop.RealUpdate == nil {
+			r.realAcc = 0
+			break
+		}
+		if !r.loop.Paused && r.loop.isIdle() {
+			r.realAcc = 0
+			break
+		}
+	}
+	return realSteps
 }
 
 func (r *loopRun) update(step time.Duration) {

@@ -68,23 +68,30 @@ entities.Each2[Position, Velocity](world, func(e entities.Entity, p *Position, v
 
 `Scheduler` runs named systems in a deterministic topological order on each `game.Loop` fixed step.
 
-- `AddSystem(name, fn, opts...)` registers a system with optional `Before(other)` and `After(other)` constraints. Targets may be registered in any order.
+- `AddSystem(name, fn, opts...)` registers a system with optional `Before(other)`, `After(other)`, `RunIf(cond)`, `FlushAfter()` and `Mode(m)` options. Targets may be registered in any order.
 - `HasSystem(name)` reports whether a system with `name` is already registered on the scheduler.
+- `SetEnabled(name, enabled)` switches a system off or on without changing its place in the resolved order (returning `ErrUnknownSystem` for an unregistered name), and `Enabled(name)` reports its current state. Changing a system's enabled state during `Step` or `StepPaused` takes effect immediately for later systems in the same step.
 - `Build()` validates constraints and resolves execution order with Kahn's algorithm, breaking ties by registration order. Unknown targets return `ErrUnknownSystem` and cycles return `ErrSystemCycle`.
-- `Order()` returns the resolved names and `String()` formats them as `"a -> b -> c"` for debug overlays.
-- `Step(w, dt)` resolves if needed, runs each system in order, and calls `w.ApplyCommands()` after any system configured with `FlushAfter()` and again at the end of the step, with zero steady-state allocations.
+- `Order()` returns the resolved names and `String()` formats them as `"a -> b -> c"` for debug overlays. Disabled systems keep their place in `Order()`.
+- `Mode(ProcessMode)` chooses when a system runs: `ProcessPausable` (the default) runs in `Step`, `ProcessWhenPaused` runs in `StepPaused`, and `ProcessAlways` runs in both.
+- `Step(w, dt)` resolves if needed, runs each enabled `ProcessPausable` and `ProcessAlways` system in order, and calls `w.ApplyCommands()` after any system configured with `FlushAfter()` and again at the end of the step, with zero steady-state allocations. `StepPaused(w, dt)` runs each enabled `ProcessWhenPaused` and `ProcessAlways` system in the same resolved order, also with zero allocations.
 - For reusable plugins, `game/pkg/gameplugin` adds four standard stage anchor pairs (`StageInput` -> `StageUpdate` -> `StagePhysics` -> `StageLate`) once per scheduler so plugin systems can attach to a stage without knowing the game's system names; see [Plugins](plugins.md#standard-scheduler-stages).
 
 ```go
 sched := entities.NewScheduler()
 _ = sched.AddSystem("input", readInput)
 _ = sched.AddSystem("physics", stepPhysics, entities.After("input"))
+_ = sched.AddSystem("shake", stepShake, entities.Mode(entities.ProcessAlways), entities.After("physics"))
+_ = sched.AddSystem("pause_ui", stepPauseUI, entities.Mode(entities.ProcessWhenPaused), entities.After("shake"))
 _ = sched.AddSystem("render", syncSprites, entities.After("physics"))
 
 loop := &game.Loop{
 	Rate: 60,
 	Update: func(dt time.Duration) {
 		_ = sched.Step(world, dt)
+	},
+	PausedUpdate: func(dt time.Duration) {
+		_ = sched.StepPaused(world, dt)
 	},
 }
 ```

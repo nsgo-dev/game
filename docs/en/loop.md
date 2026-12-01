@@ -26,6 +26,8 @@ type Loop struct {
 	Idle               func() bool            // with OnDemand, skips both Update and Draw while returning true
 	Immersive          bool                   // hides phone system bars while unpaused
 	Update             func(dt time.Duration) // moves the game on by dt, always 1/Rate seconds
+	PausedUpdate       func(dt time.Duration) // runs at Rate on display time while Paused, ignoring TimeScale
+	RealUpdate         func(dt time.Duration) // runs at Rate on display time whether paused or scaled
 	Draw               func(alpha float64)    // draws the frame, alpha in [0, 1)
 	FrameTime          func(dt time.Duration) // receives each frame's length before updates
 	OnPause            func(paused bool)      // runs whenever Paused changes
@@ -138,6 +140,33 @@ loop.Run(cx)
 - Editing `Paused` directly calls `OnPause` on the next frame, or in the same frame when `Update` changes it.
 - If `Paused` is already `true` when `Run` starts, `Run` calls `OnPause(true)`.
 - With the default `PauseOnLeave: LeaveNone`, backgrounding does not call `OnPause`; both `Loop.Run` and `sound.NewMixer` watch `core.Env.Lifecycle` directly so backgrounding pauses and resumes everything in sync without clearing an open pause menu. With `LeaveBackground` or `LeaveInactive`, a matching leave transition calls `SetPaused(true)`, which calls `OnPause(true)` once.
+
+## Running updates while paused or ignoring time scale (`PausedUpdate`, `RealUpdate`)
+
+Gameplay freezes and slow-motion often need part of the scene to keep stepping on display time — an animated pause overlay drawn over a live scene, camera shake during a hit-stop freeze, or a real-time HUD clock during bullet time:
+
+- **`PausedUpdate`**: runs at `Rate` on unscaled display time while `Paused` is `true`, ignoring `TimeScale` (and capped by `MaxSteps`). Pair it with `entities.Scheduler.StepPaused` so `ProcessWhenPaused` and `ProcessAlways` systems animate while gameplay is frozen.
+- **`RealUpdate`**: runs at `Rate` on unscaled display time whether or not the loop is paused or scaled (also capped by `MaxSteps`). Pair it with `flow.Timers.UpdateReal` so `flow.ClockReal` timers (such as hit-stop freeze durations or UI cooldowns) count real display seconds.
+- **Ordering and determinism**: display-time updates run ahead of `Update` on each frame, so pausing inside `RealUpdate` stops `Update` immediately and a `ClockReal` hit-stop timer scheduled from `Update` gets its full duration starting on the next frame. `Loop.Steps()` and `Loop.Elapsed()` count only `Update` steps (unpaused, scaled, or explicit `Step`/`StepNow`), so replays and deterministic simulations are unaffected.
+- **Examples**: see [`examples/hitstop`](https://github.com/nsgo-dev/game/tree/main/examples/hitstop) for a live arena combining hit-stop, camera shake, slow-motion and a pause overlay.
+
+```go
+loop := &game.Loop{
+	Rate:    60,
+	OnPause: timers.SetPaused,
+	Update: func(dt time.Duration) {
+		_ = sched.Step(world, dt)
+		timers.Update(dt)
+	},
+	PausedUpdate: func(dt time.Duration) {
+		_ = sched.StepPaused(world, dt)
+	},
+	RealUpdate: func(dt time.Duration) {
+		timers.UpdateReal(dt)
+	},
+	Draw: renderWorld,
+}
+```
 
 ## Scaling time (`TimeScale`)
 

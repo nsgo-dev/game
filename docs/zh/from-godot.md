@@ -10,6 +10,7 @@
 | --- | --- | --- |
 | `_physics_process(delta)`、每秒物理帧数 | 固定 `dt` 的 `game.Loop.Update(dt)`、`Loop.Rate` | [Loop](loop.md) |
 | `_process(delta)` | `game.Loop.Draw(alpha)` 及它触发重绘的 `core.Canvas` | [Loop](loop.md) |
+| `Node.process_mode`（`PAUSABLE`、`WHEN_PAUSED`、`ALWAYS`、`DISABLED`）、`Engine.time_scale`、`create_timer(..., process_always, ignore_time_scale)` | `Loop.PausedUpdate` / `Loop.RealUpdate`、`Loop.TimeScale`、`entities.Mode`（`ProcessPausable`、`ProcessWhenPaused`、`ProcessAlways`）、`Scheduler.StepPaused`、`Scheduler.SetEnabled`，以及带 `UpdateReal` 的 `flow.Timers.AfterOn(flow.ClockReal, ...)` | [Loop](loop.md#暂停时或忽略时间缩放的更新pausedupdaterealupdate)、[实体](entities.md#系统与更新顺序)、[flow](flow.md#游戏时钟与真实时钟-timers) |
 | `.tscn` 场景、`PackedScene` | YAML 场景文档（`sceneformat`），构建为图层 | [编辑器与场景格式](editor.md) |
 | `get_tree().change_scene_to_file()` | 带过渡效果的 `scene.Manager.Switch` | [scene](scene.md) |
 | `Node2D` 树、`CanvasLayer` | 世界空间或屏幕空间的 `scene.Scene` 图层 | [scene](scene.md) |

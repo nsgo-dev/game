@@ -10,6 +10,7 @@ The biggest change is where a game lives. In Godot you assemble scenes in the ed
 | --- | --- | --- |
 | `_physics_process(delta)`, physics ticks per second | `game.Loop.Update(dt)` with a fixed `dt`, `Loop.Rate` | [Loop](loop.md) |
 | `_process(delta)` | `game.Loop.Draw(alpha)` and the `core.Canvas` it redraws | [Loop](loop.md) |
+| `Node.process_mode` (`PAUSABLE`, `WHEN_PAUSED`, `ALWAYS`, `DISABLED`), `Engine.time_scale`, `create_timer(..., process_always, ignore_time_scale)` | `Loop.PausedUpdate` / `Loop.RealUpdate`, `Loop.TimeScale`, `entities.Mode` (`ProcessPausable`, `ProcessWhenPaused`, `ProcessAlways`), `Scheduler.StepPaused`, `Scheduler.SetEnabled`, and `flow.Timers.AfterOn(flow.ClockReal, ...)` with `UpdateReal` | [Loop](loop.md#running-updates-while-paused-or-ignoring-time-scale-pausedupdate-realupdate), [Entities](entities.md#systems-and-update-order), [flow](flow.md#game-clock-and-real-clock-timers) |
 | `.tscn` scene, `PackedScene` | YAML scene document (`sceneformat`) built into layers | [Editor & Scene Format](editor.md) |
 | `get_tree().change_scene_to_file()` | `scene.Manager.Switch` with a transition | [scene](scene.md) |
 | `Node2D` tree, `CanvasLayer` | `scene.Scene` layers in world or screen space | [scene](scene.md) |

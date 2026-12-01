@@ -79,6 +79,35 @@ func ExampleScheduler() {
 	// move -> collide -> render
 }
 
+// Process modes split systems across Step (ProcessPausable and ProcessAlways) and StepPaused (ProcessWhenPaused and ProcessAlways), while SetEnabled switches a system off without changing its order.
+func ExampleScheduler_StepPaused() {
+	w := entities.NewWorld()
+	defer w.Dispose()
+
+	var ran []string
+	rec := func(name string) func(*entities.World, time.Duration) {
+		return func(*entities.World, time.Duration) { ran = append(ran, name) }
+	}
+	s := entities.NewScheduler()
+	_ = s.AddSystem("move", rec("move"))
+	_ = s.AddSystem("shake", rec("shake"), entities.Mode(entities.ProcessAlways), entities.After("move"))
+	_ = s.AddSystem("pause_ui", rec("pause_ui"), entities.Mode(entities.ProcessWhenPaused), entities.After("shake"))
+
+	_ = s.Step(w, time.Second/60)
+	fmt.Println("step:", ran)
+	ran = ran[:0]
+	_ = s.StepPaused(w, time.Second/60)
+	fmt.Println("paused:", ran)
+	_ = s.SetEnabled("move", false)
+	ran = ran[:0]
+	_ = s.Step(w, time.Second/60)
+	fmt.Println("disabled move:", ran, "order:", s)
+	// Output:
+	// step: [move shake]
+	// paused: [shake pause_ui]
+	// disabled move: [shake] order: move -> shake -> pause_ui
+}
+
 // Hierarchy2D parents entities so a child's world transform follows its parent's.
 func ExampleHierarchy2D() {
 	w := entities.NewWorld()

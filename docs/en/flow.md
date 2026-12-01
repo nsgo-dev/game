@@ -8,26 +8,35 @@ import "github.com/nsgo-dev/game/pkg/flow"
 
 Nothing in `flow` reads the wall clock, spawns goroutines, or holds package-level state — every primitive pauses with your loop, replays deterministically, and isolates cleanly per scene.
 
-## Game-clock Timers
+## Game-clock and real-clock Timers
 
-`Timers` schedules one-shot (`After`) and drift-free repeating (`Every`) callbacks on the game clock. Its zero value is ready to use:
+`Timers` schedules one-shot (`After`, `AfterOn`) and drift-free repeating (`Every`, `EveryOn`) callbacks on two explicit clocks (`flow.ClockGame` and `flow.ClockReal`). Its zero value is ready to use:
 
 ```go
 var timers flow.Timers
 
-// Fire once after 2 seconds of game time
+// Fire once after 2 seconds of scaled, pausable game time (ClockGame)
 invuln := timers.After(2*time.Second, func() {
 	player.Invulnerable = false
 })
 
-// Repeat every 500ms, carrying overshoot so periods never drift
+// Repeat every 500ms of game time, carrying overshoot so periods never drift
 spawner := timers.Every(500*time.Millisecond, spawnWave)
+
+// Fire once after 120ms of real display time even during hit-stop or slow-motion (ClockReal)
+hitStop := timers.AfterOn(flow.ClockReal, 120*time.Millisecond, func() {
+	loop.SetPaused(false)
+})
 
 // Inside Loop.Update:
 timers.Update(dt)
+// Inside Loop.RealUpdate:
+timers.UpdateReal(dt)
 ```
 
-Pause timers during menus or hit-stop with `timers.SetPaused(true)` (or `timers.Paused = true`), inspect remaining time with `invuln.Remaining()` / `invuln.Active()`, cancel with `spawner.Cancel()`, or cancel all with `timers.Clear()`.
+- **`ClockGame` (default)**: `After` and `Every` (or `AfterOn`/`EveryOn` with `ClockGame`) advance only when `timers.Update(dt)` runs, pause while `timers.Paused` is `true` (`timers.SetPaused(true)`), and follow `Loop.TimeScale`.
+- **`ClockReal`**: `AfterOn(flow.ClockReal, ...)` and `EveryOn(flow.ClockReal, ...)` advance only when `timers.UpdateReal(dt)` runs (typically from `game.Loop.RealUpdate`), ignoring `timers.Paused` and `Loop.TimeScale`.
+- Inspect a handle with `invuln.Remaining()`, `invuln.Active()`, and `hitStop.Clock()`; cancel one timer with `spawner.Cancel()` or cancel timers on both clocks with `timers.Clear()`.
 
 ## Finite state machines (`Machine[S]`)
 

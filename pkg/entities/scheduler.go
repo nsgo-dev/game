@@ -14,13 +14,41 @@ var (
 	ErrDuplicateSystem = errors.New("entities: duplicate system name")
 	// ErrNilSystem reports registering a system with a nil update function.
 	ErrNilSystem = errors.New("entities: nil system function")
-	// ErrUnknownSystem reports a Before or After constraint naming a system that was never registered.
+	// ErrUnknownSystem reports a Before/After constraint or SetEnabled call naming a system that was never registered.
 	ErrUnknownSystem = errors.New("entities: unknown system dependency")
 	// ErrSystemCycle reports a cycle in the system ordering constraints.
 	ErrSystemCycle = errors.New("entities: cyclic system dependency")
+	// ErrInvalidProcessMode reports registering a system with an unrecognized ProcessMode value.
+	ErrInvalidProcessMode = errors.New("entities: invalid process mode")
 )
 
-// SystemOption declares an ordering constraint on a system added to a Scheduler.
+// ProcessMode controls whether a system runs during Scheduler.Step, Scheduler.StepPaused, or both.
+type ProcessMode uint8
+
+const (
+	// ProcessPausable runs the system during Scheduler.Step only (the default).
+	ProcessPausable ProcessMode = iota
+	// ProcessWhenPaused runs the system during Scheduler.StepPaused only.
+	ProcessWhenPaused
+	// ProcessAlways runs the system during both Scheduler.Step and Scheduler.StepPaused.
+	ProcessAlways
+)
+
+// String returns the human-readable name of m.
+func (m ProcessMode) String() string {
+	switch m {
+	case ProcessPausable:
+		return "pausable"
+	case ProcessWhenPaused:
+		return "when_paused"
+	case ProcessAlways:
+		return "always"
+	default:
+		return fmt.Sprintf("ProcessMode(%d)", m)
+	}
+}
+
+// SystemOption configures ordering constraints, conditions, flushing, or process mode on a system added to a Scheduler.
 type SystemOption func(*systemEntry)
 
 // WorldCondition decides whether a system runs for the current world.
@@ -43,9 +71,12 @@ func After(other string) SystemOption {
 // RunIf runs the system only when cond is true for the current world. The condition is evaluated in Step immediately before the system, in resolved order; a nil condition always holds.
 func RunIf(cond WorldCondition) SystemOption { return func(s *systemEntry) { s.cond = cond } }
 
-// FlushAfter applies World.ApplyCommands immediately after this system runs in Scheduler.Step, so later systems in the same step see its deferred spawns, destroys and component changes.
-// Without FlushAfter, Scheduler.Step applies pending commands once after the last system finishes.
+// FlushAfter applies World.ApplyCommands immediately after this system runs in Scheduler.Step or Scheduler.StepPaused, so later systems in the same step see its deferred spawns, destroys and component changes.
+// Without FlushAfter, Scheduler.Step and Scheduler.StepPaused apply pending commands once after the last system finishes.
 func FlushAfter() SystemOption { return func(s *systemEntry) { s.flushAfter = true } }
+
+// Mode sets the ProcessMode that decides whether the system runs in Scheduler.Step, Scheduler.StepPaused, or both.
+func Mode(m ProcessMode) SystemOption { return func(s *systemEntry) { s.mode = m } }
 
 // Not negates a world condition. A nil condition always holds, as it does for RunIf, so Not(nil) never holds.
 func Not(cond WorldCondition) WorldCondition {
@@ -83,6 +114,15 @@ type systemEntry struct {
 	after      []string
 	cond       WorldCondition
 	flushAfter bool
+	mode       ProcessMode
+	disabled   bool
+}
+
+func (e *systemEntry) runsIn(paused bool) bool {
+	if paused {
+		return e.mode == ProcessWhenPaused || e.mode == ProcessAlways
+	}
+	return e.mode == ProcessPausable || e.mode == ProcessAlways
 }
 
 // Scheduler runs named systems over a World in a deterministic topological order derived from Before and After constraints.
@@ -109,6 +149,35 @@ func (s *Scheduler) HasSystem(name string) bool {
 	return exists
 }
 
+// SetEnabled switches the named system on or off without altering its place in the resolved execution order.
+// Calling SetEnabled during Step or StepPaused takes effect immediately for systems that have not yet run in the current step.
+func (s *Scheduler) SetEnabled(name string, enabled bool) error {
+	if name == "" {
+		return ErrEmptySystemName
+	}
+	if s == nil {
+		return fmt.Errorf("entities: system %q: %w", name, ErrUnknownSystem)
+	}
+	idx, ok := s.byName[name]
+	if !ok {
+		return fmt.Errorf("entities: system %q: %w", name, ErrUnknownSystem)
+	}
+	s.systems[idx].disabled = !enabled
+	return nil
+}
+
+// Enabled reports whether a system named name is registered on s and currently enabled.
+func (s *Scheduler) Enabled(name string) bool {
+	if s == nil || name == "" {
+		return false
+	}
+	idx, ok := s.byName[name]
+	if !ok {
+		return false
+	}
+	return !s.systems[idx].disabled
+}
+
 // AddSystem registers a named system with optional Before/After constraints.
 //
 // Constraint targets may be registered later; missing targets and dependency cycles are reported by Build and Step. Immediate errors (empty name, duplicate name, nil function, empty target, or self-dependency) are returned right away without modifying s.
@@ -127,6 +196,9 @@ func (s *Scheduler) AddSystem(name string, fn func(w *World, dt time.Duration), 
 		if opt != nil {
 			opt(&entry)
 		}
+	}
+	if entry.mode > ProcessAlways {
+		return fmt.Errorf("entities: system %q: %w (%d)", name, ErrInvalidProcessMode, entry.mode)
 	}
 	for _, target := range entry.before {
 		if target == "" {
@@ -249,21 +321,35 @@ func (s *Scheduler) String() string {
 	return strings.Join(s.Order(), " -> ")
 }
 
-// Step resolves the schedule if needed and runs every system on w with dt in exact resolved order.
+// Step resolves the schedule if needed and runs every enabled ProcessPausable and ProcessAlways system on w with dt in exact resolved order.
 // Systems configured with FlushAfter apply w's deferred commands immediately after running; Step also calls w.ApplyCommands at the end of the step.
 // Once built, Step performs zero heap allocations of its own.
 func (s *Scheduler) Step(w *World, dt time.Duration) error {
+	return s.step(w, dt, false)
+}
+
+// StepPaused resolves the schedule if needed and runs every enabled ProcessWhenPaused and ProcessAlways system on w with dt in exact resolved order.
+// Systems configured with FlushAfter apply w's deferred commands immediately after running; StepPaused also calls w.ApplyCommands at the end of the step.
+// Once built, StepPaused performs zero heap allocations of its own.
+func (s *Scheduler) StepPaused(w *World, dt time.Duration) error {
+	return s.step(w, dt, true)
+}
+
+func (s *Scheduler) step(w *World, dt time.Duration, paused bool) error {
 	if s.dirty {
 		if err := s.Build(); err != nil {
 			return err
 		}
 	}
 	for _, idx := range s.order {
+		sys := &s.systems[idx]
+		if sys.disabled || !sys.runsIn(paused) {
+			continue
+		}
 		if w != nil {
 			// Each system run starts a new change tick, so a tick saved by one system orders every change made by later systems after it.
 			w.changeTick++
 		}
-		sys := &s.systems[idx]
 		if sys.cond == nil || sys.cond(w) {
 			sys.fn(w, dt)
 			if sys.flushAfter && w != nil {

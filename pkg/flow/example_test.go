@@ -156,3 +156,19 @@ func ExampleTimers() {
 	// boom
 	// 3 false
 }
+
+// AfterOn schedules a timer on ClockReal so it advances via UpdateReal even while Timers.Paused is true.
+func ExampleTimers_AfterOn() {
+	var ts flow.Timers
+	ts.After(100*time.Millisecond, func() { fmt.Println("game") })
+	ts.AfterOn(flow.ClockReal, 100*time.Millisecond, func() { fmt.Println("real") })
+
+	ts.SetPaused(true)
+	ts.Update(100 * time.Millisecond)
+	ts.UpdateReal(100 * time.Millisecond)
+	ts.SetPaused(false)
+	ts.Update(100 * time.Millisecond)
+	// Output:
+	// real
+	// game
+}

@@ -68,23 +68,30 @@ entities.Each2[Position, Velocity](world, func(e entities.Entity, p *Position, v
 
 `Scheduler` 在每个 `game.Loop` 固定步长上按确定的拓扑顺序执行具名系统。
 
-- `AddSystem(name, fn, opts...)` 注册系统并附带可选的 `Before(other)` 与 `After(other)` 约束，目标系统可以先引用后注册。
+- `AddSystem(name, fn, opts...)` 注册系统并附带可选的 `Before(other)`、`After(other)`、`RunIf(cond)`、`FlushAfter()` 与 `Mode(m)` 选项，目标系统可以先引用后注册。
 - `HasSystem(name)` 报告调度器中是否已注册名为 `name` 的系统。
+- `SetEnabled(name, enabled)` 在不改变解析顺序的前提下开启或关闭具名系统（未注册的名称返回 `ErrUnknownSystem`），`Enabled(name)` 报告其当前状态。在 `Step` 或 `StepPaused` 执行期间调用 `SetEnabled` 会对本步后续尚未运行的系统立即生效。
 - `Build()` 校验约束并通过 Kahn 算法解析顺序，无约束冲突时按注册顺序决胜；引用不存在的目标返回 `ErrUnknownSystem`，存在环路返回 `ErrSystemCycle`。
-- `Order()` 返回解析后的系统名称列表，`String()` 将其格式化为 `"a -> b -> c"`，便于调试叠层显示。
-- `Step(w, dt)` 在必要时完成解析并按顺序执行所有系统，会在配置了 `FlushAfter()` 的系统执行后立即调用 `w.ApplyCommands()`，并在整步结束时再次调用，稳态运行零分配。
+- `Order()` 返回解析后的系统名称列表，`String()` 将其格式化为 `"a -> b -> c"`，便于调试叠层显示。已禁用的系统在 `Order()` 中保持原有位置。
+- `Mode(ProcessMode)` 选择系统的运行模式：`ProcessPausable`（默认）仅在 `Step` 中运行，`ProcessWhenPaused` 仅在 `StepPaused` 中运行，`ProcessAlways` 在两者中都运行。
+- `Step(w, dt)` 在必要时完成解析并按顺序执行所有已启用的 `ProcessPausable` 与 `ProcessAlways` 系统，会在配置了 `FlushAfter()` 的系统执行后立即调用 `w.ApplyCommands()`，并在整步结束时再次调用，稳态运行零分配。`StepPaused(w, dt)` 按同样的解析顺序执行所有已启用的 `ProcessWhenPaused` 与 `ProcessAlways` 系统，同样零分配。
 - 对于可复用插件，`game/pkg/gameplugin` 会为每个调度器一次性添加四组标准阶段锚点（`StageInput` -> `StageUpdate` -> `StagePhysics` -> `StageLate`），让插件系统无需知晓游戏内部系统名即可挂载到对应阶段；见[插件](plugins.md#标准调度阶段)。
 
 ```go
 sched := entities.NewScheduler()
 _ = sched.AddSystem("input", readInput)
 _ = sched.AddSystem("physics", stepPhysics, entities.After("input"))
+_ = sched.AddSystem("shake", stepShake, entities.Mode(entities.ProcessAlways), entities.After("physics"))
+_ = sched.AddSystem("pause_ui", stepPauseUI, entities.Mode(entities.ProcessWhenPaused), entities.After("shake"))
 _ = sched.AddSystem("render", syncSprites, entities.After("physics"))
 
 loop := &game.Loop{
 	Rate: 60,
 	Update: func(dt time.Duration) {
 		_ = sched.Step(world, dt)
+	},
+	PausedUpdate: func(dt time.Duration) {
+		_ = sched.StepPaused(world, dt)
 	},
 }
 ```
