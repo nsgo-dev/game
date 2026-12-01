@@ -3968,6 +3968,34 @@ bones:
 {"packs": [{"id": "forest", "url": "https://cdn.example.com/forest.zip", "version": "1.0.0", "sha256": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"}]}
 ```
 
+<!-- format: assets#catalog -->
+### Signed DLC catalog
+
+| Files | Version | Read and written by | Fields |
+| --- | --- | --- | --- |
+| `catalog.json`, written by `game dlc build` and fetched by `DLCManager.FetchCatalog` | `version: 1` | `assets.ParseCatalog`, `assets.EncodeCatalog`, `assets.SignCatalog`, `assets.VerifyCatalog` | [assets](assets.md#downloadable-packs-dlc) |
+
+`serial` is a strictly positive integer that increases on every update for rollback protection; `signature` is a hex- or base64-encoded Ed25519 signature over `Catalog.CanonicalBytes()` (`version`, `serial`, and `packs` sorted by `id`, covering each pack's `id`, `group`, `url`, `version`, `min_build`, `max_build`, `size`, and lowercase `sha256`). Unknown fields, duplicate keys, trailing data, a zero `serial`, duplicate pack IDs, and malformed hashes or signatures are refused.
+
+```json
+{
+  "version": 1,
+  "serial": 1,
+  "packs": [
+    {
+      "id": "forest",
+      "group": "forest",
+      "url": "https://cdn.example.com/packs/forest-1.2.0.zip",
+      "version": "1.2.0",
+      "min_build": 42,
+      "size": 1048576,
+      "sha256": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"
+    }
+  ],
+  "signature": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+}
+```
+
 <!-- format: tooling/dlc -->
 ### DLC pack definition
 

@@ -116,6 +116,7 @@ var codeFormats = map[string]codeFormat{
 	"l10n#catalog":                        {decl: "Catalog.LoadJSON", lang: "json", read: readStringTable},
 	"anim3d":                              {decl: "LoadEventsSidecar", lang: "json", read: readClipEvents},
 	"assets":                              {decl: "ParsePackManifest", lang: "json", read: readPackManifest},
+	"assets#catalog":                      {decl: "ParseCatalog", lang: "json", read: readCatalog},
 	"tooling/sizecheck":                   {decl: "LoadBudget", lang: "json", checkedBy: "TestBudgetExamplesOnFormatsPage"},
 	"tooling/sizecheck#mobile":            {decl: "LoadMobileBudget", lang: "json", checkedBy: "TestBudgetExamplesOnFormatsPage"},
 	"internal/apiref":                     {decl: "Unmarshal", lang: "json", read: readAPIReference},
@@ -152,6 +153,7 @@ var formatVersions = map[string]string{
 	"ai.UtilityVersion":                             "ai",
 	"anim3d.EventsSidecarVersion":                   "anim3d",
 	"animclip.StateMachineVersion":                  "animclip",
+	"assets.CatalogVersion":                         "assets#catalog",
 	"assets.RemoteManifestVersion":                  "assets#remote",
 	"bullets.FormatVersion":                         "bullets",
 	"cards.FormatVersion":                           "cards",
@@ -617,6 +619,19 @@ func readClipEvents(_ *testing.T, data []byte) error {
 
 func readPackManifest(_ *testing.T, data []byte) error {
 	_, err := assets.ParsePackManifest(data)
+	return err
+}
+
+func readCatalog(_ *testing.T, data []byte) error {
+	cat, err := assets.ParseCatalog(data)
+	if err != nil {
+		return err
+	}
+	encoded, err := assets.EncodeCatalog(cat)
+	if err != nil {
+		return err
+	}
+	_, err = assets.ParseCatalog(encoded)
 	return err
 }
 

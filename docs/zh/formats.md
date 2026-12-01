@@ -3968,6 +3968,34 @@ bones:
 {"packs": [{"id": "forest", "url": "https://cdn.example.com/forest.zip", "version": "1.0.0", "sha256": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"}]}
 ```
 
+<!-- format: assets#catalog -->
+### 已签名的 DLC 目录
+
+| 文件 | 版本 | 读写函数 | 字段 |
+| --- | --- | --- | --- |
+| 由 `game dlc build` 写出并由 `DLCManager.FetchCatalog` 拉取的 `catalog.json` | `version: 1` | `assets.ParseCatalog`、`assets.EncodeCatalog`、`assets.SignCatalog`、`assets.VerifyCatalog` | [assets](assets.md#可下载资源包dlc) |
+
+`serial` 是用于回滚保护的严格递增正整数；`signature` 是对 `Catalog.CanonicalBytes()`（`version`、`serial` 以及按 `id` 排序的 `packs`，覆盖每个包的 `id`、`group`、`url`、`version`、`min_build`、`max_build`、`size` 与小写 `sha256`）的十六进制或 base64 编码 Ed25519 签名。未知字段、重复键、尾部多余数据、为 0 的 `serial`、重复包 ID 以及格式错误的哈希或签名都会被拒绝。
+
+```json
+{
+  "version": 1,
+  "serial": 1,
+  "packs": [
+    {
+      "id": "forest",
+      "group": "forest",
+      "url": "https://cdn.example.com/packs/forest-1.2.0.zip",
+      "version": "1.2.0",
+      "min_build": 42,
+      "size": 1048576,
+      "sha256": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"
+    }
+  ],
+  "signature": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+}
+```
+
 <!-- format: tooling/dlc -->
 ### DLC 包定义
 

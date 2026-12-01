@@ -19,12 +19,13 @@ var dlcCommand = &command{
 
 func defineDLC(a *app, fs *flag.FlagSet) func() error {
 	root := fs.String("root", "resources", "directory of built assets to include")
-	out := fs.String("out", "dist/packs", "directory for the ZIP and manifest")
-	url := fs.String("url", "", "base URL written into manifest entries")
+	out := fs.String("out", "dist/packs", "directory for the ZIP, manifest, and catalog")
+	url := fs.String("url", "", "base URL written into manifest and catalog entries")
 	key := fs.String("key", "", "Ed25519 public key for verify, as hex or base64")
+	serial := fs.Uint64("serial", 0, "catalog serial number (auto-increments when 0)")
 	return func() error {
 		if fs.NArg() < 2 {
-			return usagef("expected build or verify and a definition or manifest path")
+			return usagef("expected build or verify and a definition, catalog, or manifest path")
 		}
 		switch fs.Arg(0) {
 		case "build":
@@ -46,15 +47,15 @@ func defineDLC(a *app, fs *flag.FlagSet) func() error {
 					return fmt.Errorf("GAME_PACK_KEY: %w", err)
 				}
 			}
-			r, err := dlc.Build(d, dlc.BuildOptions{Root: *root, OutputDir: *out, BaseURL: *url, PrivateKey: private})
+			r, err := dlc.Build(d, dlc.BuildOptions{Root: *root, OutputDir: *out, BaseURL: *url, PrivateKey: private, Serial: *serial})
 			if err != nil {
 				return err
 			}
-			fmt.Fprintf(a.stdout, "%s\n%s\n", r.PackPath, r.ManifestPath)
+			fmt.Fprintf(a.stdout, "%s\n%s\n%s\n", r.PackPath, r.ManifestPath, r.CatalogPath)
 			return nil
 		case "verify":
 			if fs.NArg() != 2 {
-				return usagef("usage: game dlc verify [flags] manifest.json")
+				return usagef("usage: game dlc verify [flags] catalog.json|manifest.json")
 			}
 			var public ed25519.PublicKey
 			if *key != "" {

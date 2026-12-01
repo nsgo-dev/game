@@ -133,16 +133,23 @@ type BuildOptions struct {
 	OutputDir  string
 	BaseURL    string
 	PrivateKey ed25519.PrivateKey
+	// Serial sets the monotonic serial written to catalog.json. When zero,
+	// Build increments the existing catalog.json serial in OutputDir (starting
+	// at 1).
+	Serial uint64
 }
 
-// BuildResult describes the generated archive and manifest entry.
+// BuildResult describes the generated archive, manifest entry, and catalog.
 type BuildResult struct {
 	PackPath     string
 	ManifestPath string
+	CatalogPath  string
 	Spec         assets.PackSpec
+	Catalog      *assets.Catalog
 }
 
-// Build creates a deterministic ZIP and merges its entry into manifest.json in OutputDir.
+// Build creates a deterministic ZIP, merges its entry into manifest.json, and
+// writes (and signs when PrivateKey is set) catalog.json in OutputDir.
 func Build(d *Definition, opts BuildOptions) (BuildResult, error) {
 	if d == nil {
 		return BuildResult{}, errors.New("dlc build: nil definition")
@@ -200,14 +207,35 @@ func Build(d *Definition, opts BuildOptions) (BuildResult, error) {
 		spec.URL = strings.TrimRight(opts.BaseURL, "/") + "/" + name
 	}
 	manifestPath := path.Join(opts.OutputDir, "manifest.json")
-	packs := []assets.PackSpec{}
-	if old, err := os.ReadFile(filepathFromSlash(manifestPath)); err == nil {
+	catalogPath := path.Join(opts.OutputDir, "catalog.json")
+	var (
+		packs          []assets.PackSpec
+		existingSerial uint64
+	)
+	if oldCatBytes, err := os.ReadFile(filepathFromSlash(catalogPath)); err == nil {
+		oldCat, err := assets.ParseCatalog(oldCatBytes)
+		if err != nil {
+			return BuildResult{}, fmt.Errorf("read %s: %w", catalogPath, err)
+		}
+		packs = oldCat.Packs
+		existingSerial = oldCat.Serial
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return BuildResult{}, fmt.Errorf("read %s: %w", catalogPath, err)
+	} else if old, err := os.ReadFile(filepathFromSlash(manifestPath)); err == nil {
 		packs, err = assets.ParsePackManifest(old)
 		if err != nil {
 			return BuildResult{}, fmt.Errorf("read %s: %w", manifestPath, err)
 		}
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return BuildResult{}, fmt.Errorf("read %s: %w", manifestPath, err)
 	}
-	filtered := packs[:0]
+	serial := opts.Serial
+	if serial == 0 {
+		serial = existingSerial + 1
+	} else if existingSerial > 0 && serial < existingSerial {
+		return BuildResult{}, fmt.Errorf("dlc build: serial %d is lower than existing catalog serial %d", serial, existingSerial)
+	}
+	filtered := make([]assets.PackSpec, 0, len(packs)+1)
 	for _, p := range packs {
 		if p.ID != spec.ID {
 			filtered = append(filtered, p)
@@ -223,18 +251,61 @@ func Build(d *Definition, opts BuildOptions) (BuildResult, error) {
 	if err := os.WriteFile(filepathFromSlash(manifestPath), manifest, 0o644); err != nil {
 		return BuildResult{}, err
 	}
-	return BuildResult{PackPath: packPath, ManifestPath: manifestPath, Spec: spec}, nil
+	cat := &assets.Catalog{
+		Version: assets.CatalogVersion,
+		Serial:  serial,
+		Packs:   filtered,
+	}
+	if len(opts.PrivateKey) != 0 {
+		if _, err := assets.SignCatalog(opts.PrivateKey, cat); err != nil {
+			return BuildResult{}, err
+		}
+	}
+	catalogBytes, err := assets.EncodeCatalog(cat)
+	if err != nil {
+		return BuildResult{}, err
+	}
+	if err := os.WriteFile(filepathFromSlash(catalogPath), catalogBytes, 0o644); err != nil {
+		return BuildResult{}, err
+	}
+	return BuildResult{
+		PackPath:     packPath,
+		ManifestPath: manifestPath,
+		CatalogPath:  catalogPath,
+		Spec:         spec,
+		Catalog:      cat,
+	}, nil
 }
 
-// Verify checks one manifest entry and its archive. publicKey may be nil to skip signature verification.
+// Verify checks a catalog.json or manifest.json file and every archive it lists.
+// When publicKey is non-empty, Verify checks the catalog's Ed25519 signature (for
+// catalogs) and per-pack signatures (for manifests, and for catalog entries that
+// include one). publicKey may be nil to skip signature verification.
 func Verify(manifestPath string, publicKey ed25519.PublicKey) error {
 	data, err := os.ReadFile(manifestPath)
 	if err != nil {
 		return err
 	}
-	packs, err := assets.ParsePackManifest(data)
-	if err != nil {
-		return err
+	var (
+		packs     []assets.PackSpec
+		isCatalog = isCatalogDocument(manifestPath, data)
+	)
+	if isCatalog {
+		cat, err := assets.ParseCatalog(data)
+		if err != nil {
+			return err
+		}
+		if len(publicKey) > 0 {
+			if err := assets.VerifyCatalog(publicKey, cat); err != nil {
+				return err
+			}
+		}
+		packs = cat.Packs
+	} else {
+		packs, err = assets.ParsePackManifest(data)
+		if err != nil {
+			return err
+		}
 	}
 	base := filepath.Dir(manifestPath)
 	for _, spec := range packs {
@@ -257,7 +328,7 @@ func Verify(manifestPath string, publicKey ed25519.PublicKey) error {
 		if err != nil || len(want) != sha256.Size || !bytes.Equal(want, digest[:]) {
 			return fmt.Errorf("pack %q: sha256 mismatch", spec.ID)
 		}
-		if len(publicKey) > 0 {
+		if len(publicKey) > 0 && (!isCatalog || strings.TrimSpace(spec.Signature) != "") {
 			sig, err := decodeKey(spec.Signature)
 			if err != nil || !ed25519.Verify(publicKey, digest[:], sig) {
 				return fmt.Errorf("pack %q: signature invalid", spec.ID)
@@ -275,6 +346,30 @@ func Verify(manifestPath string, publicKey ed25519.PublicKey) error {
 		}
 	}
 	return nil
+}
+
+func isCatalogDocument(filePath string, data []byte) bool {
+	if strings.EqualFold(filepath.Base(filePath), "catalog.json") {
+		return true
+	}
+	trimmed := bytes.TrimSpace(data)
+	if len(trimmed) == 0 || trimmed[0] != '{' {
+		return false
+	}
+	var obj map[string]json.RawMessage
+	if err := json.Unmarshal(trimmed, &obj); err != nil {
+		return false
+	}
+	if _, ok := obj["serial"]; ok {
+		return true
+	}
+	if _, ok := obj["version"]; ok {
+		return true
+	}
+	if _, ok := obj["signature"]; ok {
+		return true
+	}
+	return false
 }
 
 func decodeKey(s string) ([]byte, error) {

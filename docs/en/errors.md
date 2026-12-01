@@ -66,7 +66,7 @@ Values kept in `core.Storage`, such as input bindings, debug tunables and save s
 | `undo` | `DecodeLog` | Version, counts, required keys and moves, by field |
 | `save` | `Store.Load`, `Store.LoadChecked`, `SettingsStore.Load` | Envelope, data and checks, naming the copy's file or storage key (a custom `Backend`'s copies by slot, `slot (backup)` for the backup) |
 | `entities` | `LoadWorld`, `World.Restore` | Entity indices, parents and components, by field |
-| `assets` | `ParsePackManifest`, `Manager.LoadAtlas`, `Group` atlases | Decode errors; atlases name their URI |
+| `assets` | `ParsePackManifest`, `ParseCatalog`, `Manager.LoadAtlas`, `Group` atlases | Decode and catalog validation errors; atlases name their URI |
 | `world3d`, `voxel`, `render3d` | `LoadMeshLibraryFromGLTF`, `world3d.Parse*`, `voxel.Parse`, `ParseLightProbeGrid`, `LoadLightProbeGridFS` | Version, bounds, counts, meshes, chunks and probe coefficients, by field; `render3d.ErrInvalidProbe` stays in the chain |
 | `ai`, `pathfind/navbake`, `pathfind3d/navbake3d` | `ParseGOAP`, `ParseUtility`, `navbake.Parse`, `navbake3d.Parse` | Facts, actions, goals, curves, polygons and off-mesh links, by field |
 | `quest`, `rooms`, `loot`, `inventory`, `ability`, `stats`, `cards`, `worldmap`, `cutscene`, `vn`, `bullets`, `framedata`, `fighting`, `platformer`, `vehicle`, `rts`, `rhythm`, `idle`, `procgen`, `quality` | Each package's YAML `Parse*` and `Load*` entry points | Decode errors, custom durations/ranges and every validation rule, by field; sentinels such as `quest.ErrInvalidBook`, `rooms.ErrInvalidMap` and `stats.Err*` stay in the chain |

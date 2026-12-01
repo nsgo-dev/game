@@ -156,7 +156,7 @@ For an atlas the game loads itself, such as one embedded with `go:embed`, `w.Wat
 
 ## Downloadable packs (DLC)
 
-Build a pack from the encoded asset directory with a versioned definition. The builder sorts paths and fixes ZIP timestamps, so repeated builds are byte-identical. Set `GAME_PACK_KEY` to an Ed25519 private key in hex or base64 to sign the archive digest. `game dlc verify` checks the local archives, hashes and signatures before upload.
+Build a pack from the encoded asset directory with a versioned definition. The builder sorts paths and fixes ZIP timestamps, so repeated builds are byte-identical. Set `GAME_PACK_KEY` to an Ed25519 private key in hex or base64 to sign both each pack's archive digest and the canonical `catalog.json` document (`version`, monotonic `serial`, and every pack's `id`, `group`, `url`, `version`, build range, `size`, and `sha256`). Pass `-serial` to pin a catalog serial number; when omitted, `game dlc build` increments the existing `catalog.json` serial automatically. `game dlc verify` checks either `catalog.json` or `manifest.json` along with the local archives, hashes, and signatures before upload.
 
 ```yaml
 version: 1
@@ -170,28 +170,46 @@ exclude: ["**/*.psd"]
 
 ```sh
 go tool game dlc build packs/forest.pack.yaml -root resources -out dist/packs -url https://cdn.example.com/packs/
-go tool game dlc verify dist/packs/manifest.json -key "$GAME_PACK_PUBLIC_KEY"
+go tool game dlc verify dist/packs/catalog.json -key "$GAME_PACK_PUBLIC_KEY"
 ```
 
-`assets.NewDLCManager(assets.DLCOptions{...})` downloads ZIP packs described by a `PackSpec` (usually parsed from a manifest with `ParsePackManifest`), resumes interrupted downloads with HTTP Range requests, verifies size, SHA-256 and an Ed25519 signature, and caches them in a `PackCache`. `Fetch` returns the verified pack as an `fs.FS`; `FetchGroup` also mounts it into a `Group` and loads it.
+`assets.NewDLCManager(assets.DLCOptions{...})` fetches and verifies signed catalogs (`FetchCatalog`), checks which packs need downloading and how many bytes remain (`Updates`), downloads ZIP packs described by a `PackSpec` (from a `Catalog` or standalone manifest parsed with `ParsePackManifest`), resumes interrupted downloads with HTTP Range requests, verifies size, SHA-256 and Ed25519 signatures, caches packs in a `PackCache`, and prunes superseded versions (`Prune`). `Fetch` returns the verified pack as an `fs.FS`; `FetchGroup` also mounts it into a `Group` and loads it.
 
 ```go
 dlc := assets.NewDLCManager(assets.DLCOptions{
 	AppBuild:  42,
 	PublicKey: packPublicKey,
 	Cache:     assets.NewDirPackCache(cacheDir),
+	Storage:   cx.Storage(), // persists the last accepted catalog and serial
 	Limits:    assets.PackLimits{MaxTotalBytes: 256 << 20},
 })
-group, err := dlc.FetchGroup(ctx, mgr, spec, registerAssets, onProgress)
+catalog, err := dlc.FetchCatalog(ctx, "https://cdn.example.com/packs/catalog.json")
+if err != nil {
+	return err
+}
+var pendingBytes int64
+for _, u := range dlc.Updates(catalog) {
+	if !u.Cached {
+		pendingBytes += u.DownloadBytes
+	}
+}
+group, err := dlc.FetchGroup(ctx, mgr, catalog.Packs[0], registerAssets, onProgress)
+if err != nil {
+	return err
+}
+_, err = dlc.Prune(catalog)
 ```
 
-- Without a `PublicKey`, every pack is refused with `ErrInvalidSignature`, because whoever supplies the `PackSpec` (URL, size and hash) would otherwise choose what is mounted. Set `AllowUnsigned` to accept unsigned packs during development or when the specs ship inside the app.
+- **Signed catalogs and rollback protection**: `FetchCatalog` parses the catalog with `ParseCatalog` (refusing unknown fields, duplicate keys, trailing data, unsupported versions, and a zero `serial`), verifies `Catalog.Signature` over `Catalog.CanonicalBytes()` against `PublicKey`, and refuses any catalog whose `Serial` is lower than the highest serial previously accepted (`ErrCatalogRollback`). The last accepted catalog is persisted through `CatalogStore` (`CoreCatalogStore` over `DLCOptions.Storage` by default, `NewFileCatalogStore` for files, or `NewMemoryCatalogStore` in memory). When the server is unreachable on startup, `FetchCatalog` falls back to the stored catalog after re-verifying its signature (`CachedCatalog` reads it directly); tampered responses, rollbacks, and HTTP error statuses never fall back to the cache.
+- **Pending updates and download sizes**: `Updates(catalog)` inspects every pack compatible with `AppBuild` without modifying the cache, returning a `PackUpdate` with `Cached` (verified against size and SHA-256), `PartialBytes` (resumable `.part` bytes already on disk), and `DownloadBytes` (`Spec.Size - PartialBytes` when not cached).
+- **Pruning superseded packs**: `PackCache.Keys()` lists all committed cache keys on both `DirPackCache` and `MemoryPackCache`. `Prune(catalog)` removes cached versions no longer listed in `catalog`, skipping any pack that is currently mounted and deferring its deletion until the last mount is released, matching `Remove`.
+- Without a `PublicKey`, every pack and catalog is refused with `ErrInvalidSignature`, because whoever supplies the `PackSpec` or catalog would otherwise choose what is mounted. Set `AllowUnsigned` to accept unsigned packs and catalogs during development or when the specs ship inside the app. Packs obtained from a `Catalog` verified by `FetchCatalog` need not duplicate a per-pack `PackSpec.Signature`, while standalone packs still require `PackSpec.Signature`.
 - A cached pack is verified again on the same reader that is mounted. `DirPackCache` reads a mounted pack through one open file, so replacing or deleting the cache file afterwards does not change what the mount serves (on Windows, deleting a mounted pack fails until it is released).
 - The `fs.FS` that `Fetch` returns is also an `io.Closer`. Close it when the pack is no longer used; one never closed is released when it is garbage collected. `FetchGroup` hands its pack to the group, which releases it on `Group.Reset`, `Group.SetFS`, the next `FetchGroup` into the same group, or when the asset manager's scope is disposed. `Remove` of a pack that is still mounted deletes its partial download at once and the cached pack when the last mount is released, so it never pulls the bytes from under a loaded group; a `Fetch` of the pack before then keeps it.
 - `Limits` caps the number of entries, the size of one file, the total unpacked size and the archive itself (zero fields use `DefaultPackLimits()`: 32768 entries, 256 MiB, 1 GiB and 1088 MiB). A pack over a limit is refused before mounting. A download stops with `ErrPackTooLarge` once it would pass `MaxPackBytes`, which bounds the `.part` file of a `PackSpec` without a `Size`. A mounted pack reads each file as it decompresses, growing its buffer with the bytes that arrive rather than allocating the size the header claims, and fails with `ErrPackTooLarge` past `MaxFileBytes`.
 - A spec that could never verify (a malformed `sha256` or `signature`, or a negative `size`) is refused before the cache is touched, so it cannot delete a good cached pack. A cached pack is deleted only when its bytes do not match the spec's size or hash; one whose bytes match but whose signature or contents are refused stays, since downloading it again would fetch the same bytes.
 - A resumed download that gets `206 Partial Content` without a `Content-Range` header starts over from the first byte rather than appending a body whose range it cannot check.
-- `ParsePackManifest` refuses fields it does not define, such as a misspelt `sha265`, a key given twice in one object, and anything after the manifest, with the line and a fix.
+- `ParsePackManifest` and `ParseCatalog` refuse fields they do not define, such as a misspelt `sha265`, a key given twice in one object, and anything after the document, with the line and a fix.
 
 ## Sprite frame processing
 

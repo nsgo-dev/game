@@ -66,7 +66,7 @@ if err != nil {
 | `undo` | `DecodeLog` | 版本、计数、必需键和移动记录，按字段 |
 | `save` | `Store.Load`、`Store.LoadChecked`、`SettingsStore.Load` | 外层封装、数据和检查，给出副本的文件或存储键（自定义 `Backend` 的副本以槽位名表示，备份副本为 `slot (backup)`） |
 | `entities` | `LoadWorld`、`World.Restore` | 实体索引、父实体和组件，按字段 |
-| `assets` | `ParsePackManifest`、`Manager.LoadAtlas`、`Group` 中的图集 | 解码错误；图集给出其 URI |
+| `assets` | `ParsePackManifest`、`ParseCatalog`、`Manager.LoadAtlas`、`Group` 中的图集 | 解码与目录校验错误；图集给出其 URI |
 | `world3d`、`voxel`、`render3d` | `LoadMeshLibraryFromGLTF`、`world3d.Parse*`、`voxel.Parse`、`ParseLightProbeGrid`、`LoadLightProbeGridFS` | 版本、包围盒、计数、网格、体素块和探针系数，按字段；`render3d.ErrInvalidProbe` 仍在错误链中 |
 | `ai`、`pathfind/navbake`、`pathfind3d/navbake3d` | `ParseGOAP`、`ParseUtility`、`navbake.Parse`、`navbake3d.Parse` | 事实、动作、目标、曲线、多边形和跨网格链接，按字段 |
 | `quest`、`rooms`、`loot`、`inventory`、`ability`、`stats`、`cards`、`worldmap`、`cutscene`、`vn`、`bullets`、`framedata`、`fighting`、`platformer`、`vehicle`、`rts`、`rhythm`、`idle`、`procgen`、`quality` | 各包的 YAML `Parse*` 和 `Load*` 入口 | 解码错误、自定义时长/范围以及每条校验规则，按字段；`quest.ErrInvalidBook`、`rooms.ErrInvalidMap` 和 `stats.Err*` 等哨兵错误仍在错误链中 |

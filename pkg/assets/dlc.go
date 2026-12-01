@@ -25,6 +25,7 @@ import (
 	"unicode"
 
 	"github.com/nsgo-dev/game/pkg/loaderr"
+	"github.com/nsgo-dev/nsgo/core"
 )
 
 // DefaultDLCChunkSize is the default streaming read buffer size (32 KiB) used
@@ -262,6 +263,9 @@ type PackCache interface {
 	RemovePart(key string) error
 	// Remove deletes any completed pack for key, returning nil if absent.
 	Remove(key string) error
+	// Keys returns the cache keys of all completed packs currently stored in
+	// the cache, sorted lexicographically.
+	Keys() ([]string, error)
 }
 
 // DirPackCache stores DLC packs on the local filesystem using ".pack.part"
@@ -421,6 +425,34 @@ func (c *DirPackCache) Remove(key string) error {
 		return err
 	}
 	return nil
+}
+
+// Keys implements PackCache.
+func (c *DirPackCache) Keys() ([]string, error) {
+	if strings.TrimSpace(c.dir) == "" {
+		return nil, errors.New("assets: dlc: cache directory is empty")
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	entries, err := os.ReadDir(c.dir)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return nil, nil
+		}
+		return nil, err
+	}
+	var keys []string
+	for _, entry := range entries {
+		if entry.IsDir() {
+			continue
+		}
+		name := entry.Name()
+		if key, ok := strings.CutSuffix(name, ".pack"); ok && key != "" {
+			keys = append(keys, key)
+		}
+	}
+	slices.Sort(keys)
+	return keys, nil
 }
 
 func (c *DirPackCache) paths(key string) (packPath, partPath string, err error) {
@@ -635,6 +667,18 @@ func (c *MemoryPackCache) Remove(key string) error {
 	return nil
 }
 
+// Keys implements PackCache.
+func (c *MemoryPackCache) Keys() ([]string, error) {
+	c.mu.RLock()
+	keys := make([]string, 0, len(c.packs))
+	for k := range c.packs {
+		keys = append(keys, k)
+	}
+	c.mu.RUnlock()
+	slices.Sort(keys)
+	return keys, nil
+}
+
 type memPartWriter struct {
 	cache  *MemoryPackCache
 	key    string
@@ -678,6 +722,17 @@ type DLCOptions struct {
 	ChunkSize int
 	// Limits caps how large a pack may be and what it may contain; zero fields use DefaultPackLimits. A pack over any limit is refused before it is mounted, a download stops as soon as it would pass MaxPackBytes, and a mounted pack reads each file as it decompresses, failing with ErrPackTooLarge past MaxFileBytes, so the caps also bound what reading an asset can allocate.
 	Limits PackLimits
+	// CatalogStore persists the last accepted signed DLC catalog for rollback
+	// protection and offline starts. When nil and Storage is non-zero,
+	// CoreCatalogStore(Storage, CatalogKey) is used; when both are unset, an
+	// in-memory CatalogStore is used.
+	CatalogStore CatalogStore
+	// Storage is an optional NSGo core.Storage used to persist the last
+	// accepted DLC catalog when CatalogStore is nil.
+	Storage core.Storage
+	// CatalogKey is the core.Storage key used with Storage. When empty,
+	// DefaultCatalogStorageKey is used.
+	CatalogKey string
 }
 
 // PackLimits bounds the size and structure of a DLC pack ZIP.
@@ -721,9 +776,14 @@ type DLCManager struct {
 	publicKey     ed25519.PublicKey
 	allowUnsigned bool
 	cache         PackCache
+	catalogStore  CatalogStore
 	httpClient    *http.Client
 	chunkSize     int
 	limits        PackLimits
+
+	catalogMu            sync.Mutex
+	lastSerial           uint64
+	verifiedCatalogPacks map[string]canonicalPack
 
 	locksMu sync.Mutex
 	locks   map[string]*keyLock
@@ -743,6 +803,14 @@ func NewDLCManager(opts DLCOptions) *DLCManager {
 	if cache == nil {
 		cache = NewMemoryPackCache()
 	}
+	catalogStore := opts.CatalogStore
+	if catalogStore == nil {
+		if opts.Storage != (core.Storage{}) {
+			catalogStore = CoreCatalogStore(opts.Storage, opts.CatalogKey)
+		} else {
+			catalogStore = NewMemoryCatalogStore()
+		}
+	}
 	client := opts.HTTPClient
 	if client == nil {
 		client = http.DefaultClient
@@ -756,15 +824,17 @@ func NewDLCManager(opts DLCOptions) *DLCManager {
 		pubKey = slices.Clone(opts.PublicKey)
 	}
 	return &DLCManager{
-		appBuild:      opts.AppBuild,
-		publicKey:     pubKey,
-		allowUnsigned: opts.AllowUnsigned,
-		cache:         cache,
-		httpClient:    client,
-		chunkSize:     chunkSize,
-		limits:        opts.Limits.withDefaults(),
-		locks:         map[string]*keyLock{},
-		mounts:        map[string]*packMount{},
+		appBuild:             opts.AppBuild,
+		publicKey:            pubKey,
+		allowUnsigned:        opts.AllowUnsigned,
+		cache:                cache,
+		catalogStore:         catalogStore,
+		httpClient:           client,
+		chunkSize:            chunkSize,
+		limits:               opts.Limits.withDefaults(),
+		verifiedCatalogPacks: map[string]canonicalPack{},
+		locks:                map[string]*keyLock{},
+		mounts:               map[string]*packMount{},
 	}
 }
 
@@ -1251,12 +1321,16 @@ func (d *DLCManager) verifyPack(r io.ReaderAt, size int64, spec PackSpec) (zr *z
 		if len(d.publicKey) != ed25519.PublicKeySize {
 			return nil, false, fmt.Errorf("%w: public key missing or invalid length (set DLCOptions.AllowUnsigned to accept unsigned packs)", ErrInvalidSignature)
 		}
-		sigBytes, err := decodeSignature(spec.Signature)
-		if err != nil {
-			return nil, false, fmt.Errorf("%w: %v", ErrInvalidSignature, err)
-		}
-		if !ed25519.Verify(d.publicKey, actualHash, sigBytes) {
-			return nil, false, fmt.Errorf("%w: verification failed for pack %q", ErrInvalidSignature, spec.ID)
+		if strings.TrimSpace(spec.Signature) != "" {
+			sigBytes, err := decodeSignature(spec.Signature)
+			if err != nil {
+				return nil, false, fmt.Errorf("%w: %v", ErrInvalidSignature, err)
+			}
+			if !ed25519.Verify(d.publicKey, actualHash, sigBytes) {
+				return nil, false, fmt.Errorf("%w: verification failed for pack %q", ErrInvalidSignature, spec.ID)
+			}
+		} else if !d.isCatalogVerified(spec) {
+			return nil, false, fmt.Errorf("%w: missing signature", ErrInvalidSignature)
 		}
 	}
 

@@ -35,9 +35,10 @@ go tool game dlc [flags] build|verify [flags] file
 | 参数 | 默认值 | 说明 |
 | --- | --- | --- |
 | `-key string` |  | Ed25519 public key for verify, as hex or base64 |
-| `-out string` | `dist/packs` | directory for the ZIP and manifest |
+| `-out string` | `dist/packs` | directory for the ZIP, manifest, and catalog |
 | `-root string` | `resources` | directory of built assets to include |
-| `-url string` |  | base URL written into manifest entries |
+| `-serial uint` |  | catalog serial number (auto-increments when 0) |
+| `-url string` |  | base URL written into manifest and catalog entries |
 
 ## game sprite
 

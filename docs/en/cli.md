@@ -354,7 +354,7 @@ go tool game assets -check
 
 ### `dlc`
 
-`go tool game dlc build definition.yaml` creates a deterministic ZIP from the built asset directory and updates `manifest.json`. Use `-root`, `-out` and `-url` to select the input, output and CDN URL. `GAME_PACK_KEY` signs the archive digest. `go tool game dlc verify manifest.json -key <public-key>` verifies every local archive before publishing it.
+`go tool game dlc build definition.yaml` creates a deterministic ZIP from the built asset directory and updates both `manifest.json` and the versioned `catalog.json` (incrementing `serial` automatically unless `-serial` is set). Use `-root`, `-out`, `-url`, and `-serial` to select the input, output, CDN URL, and catalog serial. `GAME_PACK_KEY` signs each archive digest and the canonical `catalog.json` document. `go tool game dlc verify catalog.json -key <public-key>` (or `manifest.json`) verifies the catalog signature and every local archive before publishing.
 
 Builds every asset target that `game.yaml` (or the file `-in` names) declares, in one run: it packs the atlases, encodes the textures and converts the audio as `pack`, `tex` and `audio` do, bakes the fonts into bitmap fonts and packs the models into single GLB files, then regenerates the manifest as `manifest` does. Each target is rebuilt only when it changed: a second run with nothing changed writes no file, and changing one image repacks only the atlas it belongs to. It prints a line for each target it built and then the counts, such as `1 built, 4 up to date`.
 

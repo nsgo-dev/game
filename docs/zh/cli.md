@@ -354,7 +354,7 @@ go tool game assets -check
 
 ### `dlc`
 
-`go tool game dlc build definition.yaml` 从已构建的资源目录创建确定性的 ZIP 并更新 `manifest.json`。使用 `-root`、`-out` 和 `-url` 选择输入、输出和 CDN 地址。`GAME_PACK_KEY` 用于签名归档摘要。`go tool game dlc verify manifest.json -key <public-key>` 会在发布前校验每个本地归档。
+`go tool game dlc build definition.yaml` 从已构建的资源目录创建确定性的 ZIP，并同时更新 `manifest.json` 与带版本号的 `catalog.json`（未传 `-serial` 时自动递增 `serial`）。使用 `-root`、`-out`、`-url` 和 `-serial` 选择输入、输出、CDN 地址和目录序号。`GAME_PACK_KEY` 用于签名每个归档摘要与规范的 `catalog.json` 文档。`go tool game dlc verify catalog.json -key <public-key>`（或 `manifest.json`）会在发布前校验目录签名及每个本地归档。
 
 一次构建 `game.yaml`（或 `-in` 指定的文件）声明的全部资源目标：像 `pack`、`tex` 和 `audio` 那样打包图集、编码纹理、转换音频，把字体烘焙为位图字体、把模型打包为单个 GLB 文件，最后像 `manifest` 那样重新生成资源清单。每个目标只在有改动时重建：没有任何改动时再运行一次不会写任何文件，改动一张图片只会重新打包它所属的图集。命令为每个构建了的目标打印一行，最后打印计数，例如 `1 built, 4 up to date`。
 

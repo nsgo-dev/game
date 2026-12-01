@@ -1,10 +1,18 @@
 package dlc
 
 import (
+	"bytes"
+	"context"
 	"crypto/ed25519"
+	"io"
+	"io/fs"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/nsgo-dev/game/pkg/assets"
 )
 
 func TestBuildIsDeterministicAndVerifies(t *testing.T) {
@@ -45,6 +53,23 @@ func TestBuildIsDeterministicAndVerifies(t *testing.T) {
 	}
 	if err := Verify(first.ManifestPath, private.Public().(ed25519.PublicKey)); err != nil {
 		t.Fatal(err)
+	}
+	if err := Verify(first.CatalogPath, private.Public().(ed25519.PublicKey)); err != nil {
+		t.Fatalf("Verify catalog: %v", err)
+	}
+	if first.Catalog == nil || first.Catalog.Serial != 1 || first.Catalog.Signature == "" {
+		t.Fatalf("unexpected built catalog: %+v", first.Catalog)
+	}
+	cat1, err := os.ReadFile(first.CatalogPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cat2, err := os.ReadFile(second.CatalogPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(cat1, cat2) {
+		t.Fatalf("same inputs produced different catalog.json bytes:\n%s\nvs\n%s", cat1, cat2)
 	}
 }
 
@@ -98,5 +123,185 @@ func TestIDAndPackVersionMustNameAFile(t *testing.T) {
 	out := filepath.Join(t.TempDir(), "packs")
 	if _, err := Build(d, BuildOptions{Root: t.TempDir(), OutputDir: out}); err == nil {
 		t.Fatal("Build accepted an id that leaves the output directory")
+	}
+}
+
+func TestBuildCatalogSerialAndTamperRejection(t *testing.T) {
+	root := t.TempDir()
+	if err := os.WriteFile(filepath.Join(root, "map.txt"), []byte("v1"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	pub, priv, err := ed25519.GenerateKey(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	otherPub, _, err := ed25519.GenerateKey(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	out := t.TempDir()
+	r1, err := Build(&Definition{Version: 1, ID: "forest", Group: "forest", PackVersion: "1.0.0", MinBuild: 10, Include: []string{"**"}}, BuildOptions{
+		Root:       root,
+		OutputDir:  out,
+		BaseURL:    "https://cdn.example.test/packs",
+		PrivateKey: priv,
+	})
+	if err != nil {
+		t.Fatalf("first Build: %v", err)
+	}
+	if r1.Catalog.Serial != 1 {
+		t.Fatalf("first serial = %d, want 1", r1.Catalog.Serial)
+	}
+
+	// Second build in the same OutputDir auto-increments serial and merges packs.
+	r2, err := Build(&Definition{Version: 1, ID: "desert", PackVersion: "1.0.0", Include: []string{"**"}}, BuildOptions{
+		Root:       root,
+		OutputDir:  out,
+		BaseURL:    "https://cdn.example.test/packs",
+		PrivateKey: priv,
+	})
+	if err != nil {
+		t.Fatalf("second Build: %v", err)
+	}
+	if r2.Catalog.Serial != 2 || len(r2.Catalog.Packs) != 2 {
+		t.Fatalf("second catalog = serial %d, packs %d; want 2, 2", r2.Catalog.Serial, len(r2.Catalog.Packs))
+	}
+
+	// Explicit lower serial is refused.
+	if _, err := Build(&Definition{Version: 1, ID: "desert", PackVersion: "1.0.1", Include: []string{"**"}}, BuildOptions{
+		Root:       root,
+		OutputDir:  out,
+		PrivateKey: priv,
+		Serial:     1,
+	}); err == nil {
+		t.Fatal("Build accepted a serial lower than existing catalog.json")
+	}
+
+	// Explicit higher serial is accepted.
+	r3, err := Build(&Definition{Version: 1, ID: "forest", Group: "forest", PackVersion: "1.1.0", MinBuild: 10, Include: []string{"**"}}, BuildOptions{
+		Root:       root,
+		OutputDir:  out,
+		BaseURL:    "https://cdn.example.test/packs",
+		PrivateKey: priv,
+		Serial:     10,
+	})
+	if err != nil {
+		t.Fatalf("third Build: %v", err)
+	}
+	if r3.Catalog.Serial != 10 {
+		t.Fatalf("third serial = %d, want 10", r3.Catalog.Serial)
+	}
+	if err := Verify(r3.CatalogPath, pub); err != nil {
+		t.Fatalf("Verify valid catalog: %v", err)
+	}
+	if err := Verify(r3.CatalogPath, otherPub); err == nil {
+		t.Fatal("Verify accepted catalog signed by another key")
+	}
+
+	// Tampering metadata inside catalog.json (min_build) must fail Verify even when ZIP is intact.
+	raw, err := os.ReadFile(r3.CatalogPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tampered := bytes.Replace(raw, []byte(`"min_build": 10`), []byte(`"min_build": 1`), 1)
+	if bytes.Equal(tampered, raw) {
+		t.Fatal("failed to tamper min_build in catalog.json")
+	}
+	if err := os.WriteFile(r3.CatalogPath, tampered, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := Verify(r3.CatalogPath, pub); err == nil {
+		t.Fatal("Verify accepted a tampered catalog.json")
+	}
+}
+
+func TestBuildCatalogEndToEndWithDLCManager(t *testing.T) {
+	root := t.TempDir()
+	if err := os.WriteFile(filepath.Join(root, "level.txt"), []byte("forest-v1"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	pub, priv, err := ed25519.GenerateKey(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	out := t.TempDir()
+	srv := httptest.NewServer(http.FileServer(http.Dir(out)))
+	defer srv.Close()
+
+	// Build v1 (serial 1).
+	r1, err := Build(&Definition{Version: 1, ID: "forest", Group: "forest", PackVersion: "1.0.0", Include: []string{"**"}}, BuildOptions{
+		Root:       root,
+		OutputDir:  out,
+		BaseURL:    srv.URL,
+		PrivateKey: priv,
+	})
+	if err != nil {
+		t.Fatalf("Build v1: %v", err)
+	}
+	if err := Verify(r1.CatalogPath, pub); err != nil {
+		t.Fatalf("Verify v1: %v", err)
+	}
+
+	cache := assets.NewDirPackCache(t.TempDir())
+	dlcMgr := assets.NewDLCManager(assets.DLCOptions{
+		AppBuild:     1,
+		PublicKey:    pub,
+		Cache:        cache,
+		CatalogStore: assets.NewFileCatalogStore(filepath.Join(t.TempDir(), "catalog.json")),
+		HTTPClient:   srv.Client(),
+	})
+
+	cat1, err := dlcMgr.FetchCatalog(context.Background(), srv.URL+"/catalog.json")
+	if err != nil {
+		t.Fatalf("FetchCatalog v1: %v", err)
+	}
+	updates1 := dlcMgr.Updates(cat1)
+	if len(updates1) != 1 || updates1[0].Cached || updates1[0].DownloadBytes != r1.Spec.Size {
+		t.Fatalf("Updates v1 = %+v, want uncached size %d", updates1, r1.Spec.Size)
+	}
+	fs1, err := dlcMgr.Fetch(context.Background(), cat1.Packs[0], nil)
+	if err != nil {
+		t.Fatalf("Fetch v1: %v", err)
+	}
+	got1, err := fs.ReadFile(fs1, "level.txt")
+	if err != nil || string(got1) != "forest-v1" {
+		t.Fatalf("v1 level.txt = %q, %v", got1, err)
+	}
+	_ = fs1.(io.Closer).Close()
+
+	// Build v2 (serial 2), fetch updated catalog, fetch v2, prune v1.
+	if err := os.WriteFile(filepath.Join(root, "level.txt"), []byte("forest-v2"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Build(&Definition{Version: 1, ID: "forest", Group: "forest", PackVersion: "1.1.0", Include: []string{"**"}}, BuildOptions{
+		Root:       root,
+		OutputDir:  out,
+		BaseURL:    srv.URL,
+		PrivateKey: priv,
+	}); err != nil {
+		t.Fatalf("Build v2: %v", err)
+	}
+	cat2, err := dlcMgr.FetchCatalog(context.Background(), srv.URL+"/catalog.json")
+	if err != nil || cat2.Serial != 2 {
+		t.Fatalf("FetchCatalog v2 = %+v, %v", cat2, err)
+	}
+	fs2, err := dlcMgr.Fetch(context.Background(), cat2.Packs[0], nil)
+	if err != nil {
+		t.Fatalf("Fetch v2: %v", err)
+	}
+	got2, err := fs.ReadFile(fs2, "level.txt")
+	if err != nil || string(got2) != "forest-v2" {
+		t.Fatalf("v2 level.txt = %q, %v", got2, err)
+	}
+	_ = fs2.(io.Closer).Close()
+
+	pruned, err := dlcMgr.Prune(cat2)
+	if err != nil {
+		t.Fatalf("Prune: %v", err)
+	}
+	if len(pruned) != 1 || pruned[0] != "forest@1.0.0" {
+		t.Fatalf("pruned = %v, want [forest@1.0.0]", pruned)
 	}
 }
