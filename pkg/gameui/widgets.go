@@ -281,7 +281,11 @@ func (t *Toggle) setBounds(r core.Bounds) { t.bounds = r }
 // When Min and Max are both 0, the range defaults to [0, 1].
 // When Step <= 0, keyboard and Adjust steps default to (Max - Min) / 10.
 type Slider struct {
-	Label          string
+	Label string
+	// ValueText formats the current value for a right-aligned readout. The
+	// slider reserves a slot wide enough for the formatted Min and Max values
+	// so changing the readout never moves the track.
+	ValueText      func(value float32) string
 	Min            float32
 	Max            float32
 	Value          float32

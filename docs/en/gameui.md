@@ -40,6 +40,15 @@ Inside your `Canvas.Draw`, call `uiRoot.Draw(d, bounds)` (which runs `Layout` an
 
 Customize visuals with `Theme` fields, `NineSlice` frames (`NineSlice.FrameDrawer()`, `NineSliceStateFrame`), or custom `TextDrawer` and `TextMeasurer` hooks for bitmap fonts.
 
+`Slider.ValueText` optionally formats a right-aligned value readout. The layout reserves space for the wider of the formatted minimum and maximum values, so the track stays fixed while a value such as `0%` changes to `100%`. The track endpoint is inset by the knob radius and border width, keeping the knob inside the slider at its maximum.
+
+```go
+volumeSlider := &gameui.Slider{
+	Label: "Volume", Min: 0, Max: 100, Value: 80,
+	ValueText: func(value float32) string { return fmt.Sprintf("%d%%", int(value)) },
+}
+```
+
 ### Image-filled progress (`ImageProgress`)
 
 `ImageProgress` is a read-only meter built from up to three layered images, drawn under → progress → over, for boss bars and ornate meters a flat `ProgressBar` cannot express. Each layer is a `NineSlice`, so a progress image keeps its corner caps at any value and any widget size; a nil layer falls back to a flat fill (`TrackColor` for the under layer, `FillColor` for the progress layer). `Fill` picks how the value reveals the progress layer: `left_to_right` (the default), `right_to_left`, `top_to_bottom`, `bottom_to_top`, `center_h`, `center_v`, or a radial pie with `clockwise` and `counter_clockwise`, which starts at `StartAngle` degrees (0 points right, positive is clockwise) and sweeps `Span` degrees (0 defaults to 360).

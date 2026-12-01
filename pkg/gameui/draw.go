@@ -396,6 +396,19 @@ func (s *Slider) draw(d *core.Drawing, theme *Theme, state WidgetState) {
 			Bounds:   rect,
 		})
 	}
+	if s.ValueText != nil {
+		font := resolveFont(s.Font, theme.Font, theme.TextScale)
+		drawText(d, s.TextDrawer, theme, TextDrawParams{
+			Text:     s.ValueText(s.Value),
+			X:        x + w - 4,
+			Y:        cy,
+			Font:     font,
+			Color:    textColor,
+			Align:    core.TextAlignEnd,
+			Baseline: core.BaselineMiddle,
+			Bounds:   rect,
+		})
+	}
 
 	tr := s.trackRect
 	if tr.Size.Width <= 0 {

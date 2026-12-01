@@ -162,6 +162,13 @@ func (t *Toggle) measure(theme *Theme) core.Size {
 func (s *Slider) measure(theme *Theme) core.Size {
 	font := resolveFont(s.Font, theme.Font, theme.TextScale)
 	prefW := float32(160)
+	if s.ValueText != nil {
+		minV, maxV := s.boundsRange()
+		minText, maxText := s.ValueText(minV), s.ValueText(maxV)
+		minW, _ := measureText(minText, font, theme)
+		maxW, _ := measureText(maxText, font, theme)
+		prefW += max(minW, maxW) + max(theme.Padding*0.75, 8)
+	}
 	if s.Label != "" {
 		lw, _ := measureText(s.Label, font, theme)
 		prefW += lw + max(theme.Padding*0.75, 8)
@@ -522,9 +529,11 @@ func (s *Slider) layout(bounds core.Bounds, theme *Theme) {
 	h := float32(bounds.Size.Height)
 
 	knobR := clampf(h*0.36, 6, 12)
-	pad := max(knobR, 6)
+	borderPad := max(theme.BorderWidth, 0)
+	pad := max(knobR, 6) + borderPad
 	tx := x + pad
-	tw := max(0, w-2*pad)
+	end := x + w - knobR - borderPad
+	tw := max(0, end-tx)
 
 	if s.Label != "" {
 		font := resolveFont(s.Font, theme.Font, theme.TextScale)
@@ -532,7 +541,25 @@ func (s *Slider) layout(bounds core.Bounds, theme *Theme) {
 		gap := max(theme.Padding*0.75, 8)
 		labelReserve := min(lw+gap, w*0.45)
 		tx = x + labelReserve + pad*0.5
-		tw = max(0, (x+w-pad)-tx)
+		end = x + w - knobR - borderPad
+		if s.ValueText != nil {
+			minV, maxV := s.boundsRange()
+			minText, maxText := s.ValueText(minV), s.ValueText(maxV)
+			minW, _ := measureText(minText, font, theme)
+			maxW, _ := measureText(maxText, font, theme)
+			valueReserve := max(minW, maxW) + gap
+			end = max(x, end-valueReserve)
+		}
+		tw = max(0, end-tx)
+	} else if s.ValueText != nil {
+		font := resolveFont(s.Font, theme.Font, theme.TextScale)
+		minV, maxV := s.boundsRange()
+		minText, maxText := s.ValueText(minV), s.ValueText(maxV)
+		minW, _ := measureText(minText, font, theme)
+		maxW, _ := measureText(maxText, font, theme)
+		valueReserve := max(minW, maxW) + max(theme.Padding*0.75, 8)
+		end = max(x, end-valueReserve)
+		tw = max(0, end-tx)
 	}
 
 	s.trackRect = core.Bounds{

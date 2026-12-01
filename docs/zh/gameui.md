@@ -40,6 +40,15 @@ uiRoot.Theme = &theme
 
 可通过 `Theme`、`NineSlice` 九宫格边框（`NineSlice.FrameDrawer()`、`NineSliceStateFrame`）以及自定义的 `TextDrawer` / `TextMeasurer` 钩子接入位图字体与自定义皮肤。
 
+`Slider.ValueText` 可选地格式化右对齐的数值读数。布局会为格式化后的最小值和最大值中较宽的文本预留空间，因此数值从 `0%` 变成 `100%` 时滑轨不会移动。滑轨末端还会按旋钮半径和边框宽度内缩，最大值时旋钮仍保持在滑块边界内。
+
+```go
+volumeSlider := &gameui.Slider{
+	Label: "音量", Min: 0, Max: 100, Value: 80,
+	ValueText: func(value float32) string { return fmt.Sprintf("%d%%", int(value)) },
+}
+```
+
 ### 图像填充进度条（`ImageProgress`）
 
 `ImageProgress` 是一个只读进度表，由最多三层图像按 under → progress → over 的顺序叠加绘制，适合扁平 `ProgressBar` 无法表达的 Boss 血条和华丽仪表。每一层都是 `NineSlice`，因此进度图像在任意数值、任意控件尺寸下都能保持四角盖帽不变形；某一层为 nil 时退回纯色填充（under 层用 `TrackColor`，progress 层用 `FillColor`）。`Fill` 决定数值如何显露 progress 层：`left_to_right`（默认）、`right_to_left`、`top_to_bottom`、`bottom_to_top`、`center_h`、`center_v`，以及径向扇形的 `clockwise` 与 `counter_clockwise`——扇形从 `StartAngle` 度开始（0 指向右侧，正值为顺时针），扫过 `Span` 度（0 默认 360）。

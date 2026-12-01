@@ -1,6 +1,7 @@
 package gameui_test
 
 import (
+	"fmt"
 	"math"
 	"testing"
 
@@ -118,6 +119,33 @@ func TestLayoutNestedPanelVBoxHBox(t *testing.T) {
 				t.Errorf("leaf %d %+v overlaps leaf %d %+v", i, a.Bounds(), j, leaves[j].Bounds())
 			}
 		}
+	}
+}
+
+func TestSliderValueTextReservesTrackAndKeepsKnobInside(t *testing.T) {
+	slider := &gameui.Slider{
+		Label:     "Volume",
+		Min:       0,
+		Max:       100,
+		Value:     0,
+		Height:    32,
+		ValueText: func(v float32) string { return fmt.Sprintf("%d%%", int(v)) },
+	}
+	root := gameui.NewRoot(slider)
+	root.Layout(core.Bounds{Origin: core.Point{X: 10, Y: 20}, Size: core.Size{Width: 320, Height: 32}})
+	initial := slider.TrackBounds()
+	slider.SetValue(100)
+	root.Layout(slider.Bounds())
+	final := slider.TrackBounds()
+	assertBounds(t, "track after value change", final, float32(initial.Origin.X), float32(initial.Origin.Y), float32(initial.Size.Width), float32(initial.Size.Height))
+	knobR := float32(slider.Bounds().Size.Height) * 0.36
+	if knobR < 6 {
+		knobR = 6
+	}
+	trackEnd := float32(final.Origin.X + final.Size.Width)
+	right := float32(slider.Bounds().Origin.X + slider.Bounds().Size.Width)
+	if trackEnd+knobR > right+1e-3 {
+		t.Fatalf("maximum knob escapes slider bounds: track end %v + radius %v > right %v", trackEnd, knobR, right)
 	}
 }
 
