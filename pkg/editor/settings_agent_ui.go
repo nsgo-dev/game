@@ -881,8 +881,8 @@ func settingsModelsPageView(cx *core.Scope, ed *Editor, rev *core.Signal[uint64]
 									})
 								}
 								return core.View{
-									TestID: "settings-models-discovered-models",
-									Style:  core.Style{Direction: core.Row, Wrap: core.Wrap, Gap: 6},
+									TestID:   "settings-models-discovered-models",
+									Style:    core.Style{Direction: core.Row, Wrap: core.Wrap, Gap: 6},
 									Children: chips,
 								}
 							})
