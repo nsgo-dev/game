@@ -746,6 +746,8 @@ type Editor struct {
 	rig *rigState
 	// rigStepRev records the revision emitted by a pure StepRig playback tick so unsavedMemo skips full YAML re-encoding at 60 Hz.
 	rigStepRev uint64
+	// newAssetDialog holds the state of the New Rig / New GridMap / New Tileset dialog.
+	newAssetDialog newAssetDialogState
 
 	// The material editor: the open *.material.yaml document, live preview state, and live reload revision.
 	material    *materialEditorState

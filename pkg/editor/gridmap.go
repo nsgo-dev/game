@@ -104,6 +104,7 @@ type gridMapState struct {
 	filePath     string
 	relPath      string
 	objectID     string
+	justCreated  bool
 	saved        []byte
 	tool         GridMapTool
 	floor        int
@@ -435,7 +436,7 @@ func (e *Editor) NewGridMap(relPath, meshLibrary string, cellSize math3d.Vec3) e
 		fsys     fs.FS
 		filePath string
 	)
-	if e.Project != nil && e.ProjectPath != "" {
+	if e.ProjectPath != "" {
 		root := filepath.Dir(e.ProjectPath)
 		fsys = os.DirFS(root)
 		if validScenePath(relPath) {
@@ -479,6 +480,7 @@ func (e *Editor) NewGridMap(relPath, meshLibrary string, cellSize math3d.Vec3) e
 	e.gridMap.filePath = filePath
 	e.gridMap.relPath = relPath
 	e.gridMap.objectID = e.findObjectForGridMap(relPath)
+	e.gridMap.justCreated = true
 	e.gridMap.saved = saved
 	e.gridMap.loadErr = nil
 	e.keepGridMapTileInLibrary()
@@ -492,17 +494,101 @@ func (e *Editor) NewGridMapProjectFile(relPath, meshLibrary string, cellSize mat
 	if e == nil || e.ProjectPath == "" {
 		return errors.New("editor: no open project")
 	}
-	if !strings.HasSuffix(strings.ToLower(relPath), ".gridmap.yaml") && !strings.HasSuffix(strings.ToLower(relPath), ".gridmap.yml") {
+	if e.playing {
+		return ErrPlaying
+	}
+	if !isGridMapFile(relPath) {
 		return errors.New("editor: grid map path must end in .gridmap.yaml or .gridmap.yml")
 	}
-	path, err := newProjectAssetPath(e.ProjectPath, relPath)
+	if _, err := newProjectAssetPath(e.ProjectPath, relPath); err != nil {
+		return err
+	}
+	if cellSize.X <= 0 {
+		cellSize.X = 1
+	}
+	if cellSize.Y <= 0 {
+		cellSize.Y = 1
+	}
+	if cellSize.Z <= 0 {
+		cellSize.Z = 1
+	}
+	root := filepath.Dir(e.ProjectPath)
+	fsys := os.DirFS(root)
+	var lib *world3d.MeshLibrary
+	var gdoc *gltf.Document
+	if meshLibrary != "" {
+		if err := validateProjectRelPath(meshLibrary); err != nil {
+			return fmt.Errorf("editor: mesh library %q must be a project-relative path: %w", meshLibrary, err)
+		}
+		var err error
+		lib, gdoc, err = loadGridMapLibrary(fsys, meshLibrary)
+		if err != nil {
+			return err
+		}
+	} else {
+		lib = world3d.NewMeshLibrary()
+	}
+	cs := [3]float32{cellSize.X, cellSize.Y, cellSize.Z}
+	doc := &world3d.GridMapDoc{
+		Version:     world3d.GridMapFormatVersion,
+		CellSize:    &cs,
+		MeshLibrary: meshLibrary,
+	}
+	gm, err := doc.Build(lib)
 	if err != nil {
 		return err
 	}
-	if err := e.NewGridMap(relPath, meshLibrary, cellSize); err != nil {
+	data, err := encodeGridMapFromState(gm, "", meshLibrary)
+	if err != nil {
 		return err
 	}
-	return e.SaveGridMapFile(path)
+	absPath, err := writeNewProjectAsset(e.ProjectPath, relPath, data)
+	if err != nil {
+		return err
+	}
+	e.endGridMapStrokeForChange()
+	e.gridMap.grid = gm
+	e.gridMap.docName = ""
+	e.gridMap.meshLibrary = meshLibrary
+	e.gridMap.gltfDoc = gdoc
+	e.gridMap.filePath = absPath
+	e.gridMap.relPath = relPath
+	e.gridMap.objectID = e.findObjectForGridMap(relPath)
+	e.gridMap.justCreated = false
+	e.gridMap.saved = data
+	e.gridMap.loadErr = nil
+	e.keepGridMapTileInLibrary()
+	e.filesRev++
+	e.invalidateProjectIndex()
+	e.Status = "Created grid map " + relPath
+	e.offerPlaceGridMapToast(relPath)
+	e.notify()
+	e.CheckProblems()
+	return nil
+}
+
+// OpenGridMapProjectFile opens relPath (slash-separated from the open project's root) in the 3D GridMap editor, switches to 3D mode, and activates the GridMap paint tool when no GridMap tool is active.
+func (e *Editor) OpenGridMapProjectFile(relPath string) error {
+	if e == nil || e.ProjectPath == "" {
+		return ErrNoProject
+	}
+	if e.playing {
+		return ErrPlaying
+	}
+	if err := validateProjectRelPath(relPath); err != nil {
+		return err
+	}
+	if !isGridMapFile(relPath) {
+		return errors.New("editor: grid map path must end in .gridmap.yaml or .gridmap.yml")
+	}
+	if err := e.OpenGridMap(relPath); err != nil {
+		return err
+	}
+	e.SetViewMode(ViewMode3D)
+	if e.GridMapTool() == GridMapToolNone {
+		e.SetGridMapTool(GridMapToolPaint)
+	}
+	return nil
 }
 
 // CloseGridMap closes the active GridMap editing session.
@@ -751,14 +837,19 @@ func (e *Editor) SaveGridMapFile(p string) error {
 	if err := writeFileAtomic(p, data); err != nil {
 		return err
 	}
+	wasJustCreated := e.gridMap.justCreated
 	e.gridMap.filePath = p
 	if rel, ok := e.projectRel(p); ok {
 		e.gridMap.relPath = rel
 	}
+	e.gridMap.justCreated = false
 	e.gridMap.saved = data
 	e.filesRev++
 	e.invalidateProjectIndex()
 	e.Status = "Saved " + e.GridMapPath()
+	if wasJustCreated && e.gridMap.relPath != "" {
+		e.offerPlaceGridMapToast(e.gridMap.relPath)
+	}
 	e.notify()
 	e.CheckProblems()
 	return nil
@@ -1775,4 +1866,70 @@ func (e *Editor) gridMapLabel() string {
 		return path.Base(e.gridMap.meshLibrary)
 	}
 	return "GridMap"
+}
+
+// PlaceGridMap places a new 3D object referencing gridMapPath (*.gridmap.yaml or *.gridmap.yml) on layer (active layer when empty) at (x, y, z) as an undoable PlaceObject command, raising a version 1 scene to sceneformat.CurrentVersion (restored on Undo).
+func (e *Editor) PlaceGridMap(layer, gridMapPath string, x, y, z float32) (string, error) {
+	if e == nil || e.Doc == nil {
+		return "", errors.New("editor: no open scene")
+	}
+	if e.playing {
+		return "", ErrPlaying
+	}
+	if !isFiniteFloat32(x) || !isFiniteFloat32(y) || !isFiniteFloat32(z) {
+		return "", errors.New("editor: gridMap position must be finite")
+	}
+	gridMapPath = strings.TrimSpace(gridMapPath)
+	if !validScenePath(gridMapPath) {
+		return "", fmt.Errorf("editor: gridMap %q must be a slash-separated path relative to the project root", gridMapPath)
+	}
+	if !sceneformat.IsGridMapPath(gridMapPath) {
+		return "", fmt.Errorf("editor: gridMap %q must end in .gridmap.yaml or .gridmap.yml", gridMapPath)
+	}
+	if layer == "" {
+		layer = e.ActiveLayer
+	}
+	name := path.Base(gridMapPath)
+	for _, suf := range []string{".gridmap.yaml", ".gridmap.yml", ".yaml", ".yml"} {
+		if strings.HasSuffix(strings.ToLower(name), suf) {
+			name = name[:len(name)-len(suf)]
+			break
+		}
+	}
+	if strings.TrimSpace(name) == "" {
+		name = "gridmap"
+	}
+	id, err := e.PlaceObject(layer, sceneformat.ObjectDoc{
+		Name:    name,
+		X:       x,
+		Y:       y,
+		PosZ:    z,
+		GridMap: gridMapPath,
+	})
+	if err != nil {
+		return "", err
+	}
+	if e.gridMap.grid != nil && e.gridMap.relPath == gridMapPath {
+		e.gridMap.objectID = id
+	}
+	return id, nil
+}
+
+// PlaceOpenGridMap places the GridMap currently open in the editor into layer (active layer when empty) at (x, y, z) using its project-relative path.
+func (e *Editor) PlaceOpenGridMap(layer string, x, y, z float32) (string, error) {
+	if e == nil || e.gridMap.grid == nil {
+		return "", ErrNoGridMap
+	}
+	gmPath := e.gridMap.relPath
+	if gmPath == "" && e.gridMap.filePath != "" {
+		if rel, ok := e.projectRel(e.gridMap.filePath); ok {
+			gmPath = rel
+		} else {
+			return "", fmt.Errorf("editor: gridMap path %q must be inside the project before placing it in a scene", e.gridMap.filePath)
+		}
+	}
+	if gmPath == "" {
+		return "", errors.New("editor: save the grid map to a project file before placing it in a scene")
+	}
+	return e.PlaceGridMap(layer, gmPath, x, y, z)
 }

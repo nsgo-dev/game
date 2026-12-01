@@ -5,11 +5,18 @@ import (
 	"cmp"
 	"errors"
 	"fmt"
+	"image"
+	_ "image/gif"
+	_ "image/jpeg"
+	_ "image/png"
+	"io/fs"
 	"maps"
 	"math"
 	"os"
+	"path"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -90,18 +97,34 @@ func (e *Editor) loadTilesetDoc(relPath string) (*tilemap.TilesetDoc, error) {
 	if e != nil && e.tileset != nil && e.tileset.doc != nil && e.tileset.matchesPath(relPath) {
 		return e.tileset.doc, nil
 	}
+	if e != nil && e.Resolver != nil {
+		if fr, ok := e.Resolver.(sceneformat.FileResolver); ok {
+			data, err := fr.ReadFile(relPath)
+			if err != nil {
+				return nil, err
+			}
+			return tilemap.ParseTileset(data)
+		}
+	}
+	if e != nil && e.ProjectPath != "" {
+		if err := validateProjectRelPath(relPath); err != nil {
+			return nil, err
+		}
+		root, err := os.OpenRoot(filepath.Dir(e.ProjectPath))
+		if err != nil {
+			return nil, err
+		}
+		defer func() { _ = root.Close() }()
+		data, err := fs.ReadFile(root.FS(), relPath)
+		if err != nil {
+			return nil, err
+		}
+		return tilemap.ParseTileset(data)
+	}
 	if e == nil || e.Resolver == nil {
 		return nil, fmt.Errorf("the editor has no asset resolver")
 	}
-	fr, ok := e.Resolver.(sceneformat.FileResolver)
-	if !ok {
-		return nil, fmt.Errorf("the editor's resolver does not read project files (sceneformat.FileResolver)")
-	}
-	data, err := fr.ReadFile(relPath)
-	if err != nil {
-		return nil, err
-	}
-	return tilemap.ParseTileset(data)
+	return nil, fmt.Errorf("the editor's resolver does not read project files (sceneformat.FileResolver)")
 }
 
 // TilesetOpen reports whether the Tileset Editor panel has a YAML tileset open.
@@ -268,6 +291,198 @@ func (e *Editor) OpenTilesetProjectFile(relPath string) error {
 		}
 	}
 	return ErrNoProject
+}
+
+// NewTilesetOptions configures a new canonical YAML tileset (*.tileset.yaml) created by NewTilesetProjectFile.
+// Exactly one source must be set: either Image (a slash-separated project image path, with Columns and TileCount inferred from image dimensions when 0) or Atlas (an atlas name from the project/resolver, with Frames populated from the atlas's sorted frames when empty).
+type NewTilesetOptions struct {
+	Name       string
+	TileWidth  int
+	TileHeight int
+	Image      string
+	Columns    int
+	TileCount  int
+	Spacing    int
+	Margin     int
+	Atlas      string
+	Frames     []string
+}
+
+func tilesetNameFromPath(relPath string) string {
+	name := path.Base(relPath)
+	for _, suf := range []string{".tileset.yaml", ".tileset.yml", ".yaml", ".yml"} {
+		if strings.HasSuffix(strings.ToLower(name), suf) {
+			name = name[:len(name)-len(suf)]
+			break
+		}
+	}
+	if strings.TrimSpace(name) == "" {
+		return "tileset"
+	}
+	return name
+}
+
+func sortAtlasFrameNames(frames []string) []string {
+	out := slices.Clone(frames)
+	allInt := len(out) > 0
+	for _, f := range out {
+		n, err := strconv.Atoi(f)
+		if err != nil || n <= 0 || strconv.Itoa(n) != f {
+			allInt = false
+			break
+		}
+	}
+	if allInt {
+		slices.SortFunc(out, func(a, b string) int {
+			ia, _ := strconv.Atoi(a)
+			ib, _ := strconv.Atoi(b)
+			return cmp.Compare(ia, ib)
+		})
+	} else {
+		slices.Sort(out)
+	}
+	return slices.Compact(out)
+}
+
+func inferImageTilesetGrid(projectPath, imageRel string, tileW, tileH, spacing, margin int) (cols, count int, ok bool) {
+	if projectPath == "" || validateProjectRelPath(imageRel) != nil {
+		return 0, 0, false
+	}
+	root, err := os.OpenRoot(filepath.Dir(projectPath))
+	if err != nil {
+		return 0, 0, false
+	}
+	defer func() { _ = root.Close() }()
+	f, err := root.Open(imageRel)
+	if err != nil {
+		return 0, 0, false
+	}
+	defer func() { _ = f.Close() }()
+	cfg, _, err := image.DecodeConfig(f)
+	if err != nil || cfg.Width <= 0 || cfg.Height <= 0 {
+		return 0, 0, false
+	}
+	stepW := tileW + spacing
+	stepH := tileH + spacing
+	if stepW <= 0 || stepH <= 0 {
+		return 0, 0, false
+	}
+	cols = max((cfg.Width-2*margin+spacing)/stepW, 1)
+	rows := max((cfg.Height-2*margin+spacing)/stepH, 1)
+	return cols, cols * rows, true
+}
+
+// NewTilesetProjectFile creates a canonical YAML tileset (*.tileset.yaml or *.tileset.yml) at relPath beneath the open project (making its parent folders), writes it safely without overwriting existing files, and opens it in the Tileset Editor.
+func (e *Editor) NewTilesetProjectFile(relPath string, opts NewTilesetOptions) error {
+	if e == nil || e.ProjectPath == "" {
+		return errors.New("editor: no open project")
+	}
+	if e.playing {
+		return ErrPlaying
+	}
+	if !isTilesetFile(relPath) {
+		return errors.New("editor: tileset path must end in .tileset.yaml or .tileset.yml")
+	}
+	if _, err := newProjectAssetPath(e.ProjectPath, relPath); err != nil {
+		return err
+	}
+	if opts.TileWidth < 0 || opts.TileHeight < 0 {
+		return fmt.Errorf("editor: tile size (%dx%d) must be positive", opts.TileWidth, opts.TileHeight)
+	}
+	tileW, tileH := opts.TileWidth, opts.TileHeight
+	if tileW == 0 {
+		tileW = 16
+	}
+	if tileH == 0 {
+		tileH = 16
+	}
+	if opts.Spacing < 0 || opts.Margin < 0 {
+		return errors.New("editor: tileset spacing and margin must not be negative")
+	}
+	imgPath := strings.TrimSpace(opts.Image)
+	atlasName := strings.TrimSpace(opts.Atlas)
+	if imgPath != "" && atlasName != "" {
+		return errors.New("editor: tileset must specify either image or atlas, not both")
+	}
+	if imgPath == "" && atlasName == "" {
+		return errors.New("editor: tileset requires an image path or an atlas name")
+	}
+	name := strings.TrimSpace(opts.Name)
+	if name == "" {
+		name = tilesetNameFromPath(relPath)
+	}
+	doc := &tilemap.TilesetDoc{
+		Version:    tilemap.TilesetFormatVersion,
+		Name:       name,
+		TileWidth:  tileW,
+		TileHeight: tileH,
+	}
+	if imgPath != "" {
+		if err := validateProjectRelPath(imgPath); err != nil {
+			return fmt.Errorf("editor: tileset image %q must be a slash-separated path inside the project", imgPath)
+		}
+		cols, count := opts.Columns, opts.TileCount
+		if cols < 0 || count < 0 {
+			return errors.New("editor: tileset columns and tileCount must not be negative")
+		}
+		if cols == 0 || count == 0 {
+			if infCols, infCount, ok := inferImageTilesetGrid(e.ProjectPath, imgPath, tileW, tileH, opts.Spacing, opts.Margin); ok {
+				if cols == 0 {
+					cols = infCols
+				}
+				if count == 0 {
+					count = infCount
+				}
+			}
+		}
+		if cols == 0 && count == 0 {
+			cols = 4
+			count = 16
+		} else if cols == 0 {
+			cols = count
+		} else if count == 0 {
+			count = cols
+		}
+		doc.Image = imgPath
+		doc.Columns = cols
+		doc.TileCount = count
+		doc.Spacing = opts.Spacing
+		doc.Margin = opts.Margin
+	} else {
+		frames := slices.Clone(opts.Frames)
+		if len(frames) == 0 && e.Resolver != nil {
+			e.syncProjectAssets()
+			if atlas, err := e.Resolver.Atlas(atlasName); err == nil && atlas != nil && len(atlas.Frames) > 0 {
+				raw := make([]string, 0, len(atlas.Frames))
+				for k := range atlas.Frames {
+					raw = append(raw, k)
+				}
+				frames = sortAtlasFrameNames(raw)
+			}
+		}
+		if len(frames) == 0 {
+			return fmt.Errorf("editor: atlas %q has no frames; choose a loaded atlas or specify frames", atlasName)
+		}
+		doc.Atlas = atlasName
+		doc.Frames = frames
+	}
+	data, err := tilemap.EncodeTileset(doc)
+	if err != nil {
+		return err
+	}
+	absPath, err := writeNewProjectAsset(e.ProjectPath, relPath, data)
+	if err != nil {
+		return err
+	}
+	if err := e.openTileset(absPath, relPath, data, true); err != nil {
+		return err
+	}
+	e.filesRev++
+	e.invalidateProjectIndex()
+	e.Status = "Created tileset " + relPath
+	e.notify()
+	e.CheckProblems()
+	return nil
 }
 
 // OpenTilesetYAML parses data as a version 1 YAML tileset named name and opens it in the Tileset Editor panel.

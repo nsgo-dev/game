@@ -908,6 +908,31 @@ func mainHeaderView(cx *core.Scope, ed *Editor, rev *core.Signal[uint64], dirty 
 								},
 							},
 							ui.MenuItem{
+								TestID:   "toolbar-new-rig",
+								Text:     ed.T("menu.newRig"),
+								Disabled: noProject,
+								OnSelect: func() {
+									ed.report(ed.ExecuteCommand(CmdNewRig))
+								},
+							},
+							ui.MenuItem{
+								TestID:   "toolbar-new-gridmap",
+								Text:     ed.T("menu.newGridMap"),
+								Disabled: noProject,
+								OnSelect: func() {
+									ed.report(ed.ExecuteCommand(CmdNewGridMap))
+								},
+							},
+							ui.MenuItem{
+								TestID:   "toolbar-new-tileset",
+								Text:     ed.T("menu.newTileset"),
+								Disabled: noProject,
+								OnSelect: func() {
+									ed.report(ed.ExecuteCommand(CmdNewTileset))
+								},
+							},
+							ui.MenuSeparator{},
+							ui.MenuItem{
 								TestID:   "toolbar-menu-save",
 								Text:     ed.T("toolbar.save"),
 								Shortcut: FormatShortcut(ed.EffectiveShortcut(CmdSave), cx.Env().OS()),

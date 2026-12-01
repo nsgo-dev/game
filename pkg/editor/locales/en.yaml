@@ -1338,8 +1338,14 @@ strings:
   cmd.navMeshPanel.label: 3D NavMesh Bake Panel
   cmd.newAgentThread.desc: Start a new empty agent thread for the open scene
   cmd.newAgentThread.label: New Agent Thread
+  cmd.newGridMap.desc: Create a new 3D GridMap (*.gridmap.yaml) and open it for 3D painting
+  cmd.newGridMap.label: New GridMap…
   cmd.newProject.desc: Open the Start Screen to create a new project from a template
   cmd.newProject.label: New Project...
+  cmd.newRig.desc: Create a new 2D skeletal rig (*.skel.yaml) and open it in the Rig Editor
+  cmd.newRig.label: New Rig…
+  cmd.newTileset.desc: Create a new YAML tileset (*.tileset.yaml) and open it in the Tileset Editor
+  cmd.newTileset.label: New Tileset…
   cmd.nextTab.desc: Switch to the next open scene tab
   cmd.nextTab.label: Next Scene Tab
   cmd.occludersOverlay.desc: Toggle occluder volume wireframes in the 3D viewport
@@ -2070,6 +2076,8 @@ strings:
   filesExtra.editTilesetLabel: Open the selected tileset file in the Tileset Editor
   filesExtra.openEmitter: Open Emitter
   filesExtra.openEmitterLabel: Open the selected YAML file in the Particle Emitter editor
+  filesExtra.openGridMap: Open GridMap
+  filesExtra.openGridMapLabel: Open the selected .gridmap.yaml file in the 3D GridMap editor
   filesExtra.openRig: Open Rig
   filesExtra.openRigLabel: Open the selected .skel.yaml file in the 2D Skeletal Rig editor
   filesExtra.terrain: Terrain
@@ -2177,9 +2185,11 @@ strings:
   gridmap.gridLabel: GridMap items of {library}
   gridmap.noMeshLibrary: GridMap has no mesh library
   gridmap.orientLabel: 'Orient: {orient}/24'
+  gridmap.placeInScene: Place in Scene
   gridmap.rotXLabel: Rotate item around X (X)
   gridmap.rotYLabel: Rotate item around Y (Y)
   gridmap.rotZLabel: Rotate item around Z (Z)
+  gridmap.save: Save
   gridmap.title: GridMap
   history.back: Back
   history.checkpoint: Checkpoint
@@ -2848,7 +2858,11 @@ strings:
   menu.navMeshOverlay: Show 3D NavMesh
   menu.navMeshPanel: 3D NavMesh Bake...
   menu.navTestPath: Test Nav Path
+  menu.new: New
+  menu.newGridMap: New GridMap…
   menu.newProject: New Project...
+  menu.newRig: New Rig…
+  menu.newTileset: New Tileset…
   menu.occludersOverlay: Show 3D Occluders
   menu.openBaseScene: Open Base Scene
   menu.openInstancedScene: Open Instanced Scene
@@ -2989,6 +3003,37 @@ strings:
   navmesh3d.summary: '{agent}: {polygons} polygons, {vertices} vertices'
   navmesh3d.summaryWithPath: '{agent}: {polygons} polygons, {vertices} vertices ({path})'
   navmesh3d.title: 3D NavMesh
+  newAsset.atlasLabel: Atlas
+  newAsset.atlasPlaceholder: Choose or enter an atlas name
+  newAsset.cellSizeLabel: Cell Size (m)
+  newAsset.cellX: Cell Width (X)
+  newAsset.cellY: Cell Height (Y)
+  newAsset.cellZ: Cell Depth (Z)
+  newAsset.columnsLabel: Columns (0 = auto)
+  newAsset.columnsShort: Cols
+  newAsset.descGridMap: Create a canonical *.gridmap.yaml file inside this project and open it in the 3D GridMap editor.
+  newAsset.descRig: Create a canonical *.skel.yaml skeletal rig inside this project and open it in the Rig Editor.
+  newAsset.descTileset: Create a canonical *.tileset.yaml tileset inside this project and open it in the Tileset Editor.
+  newAsset.gridCountsLabel: Grid (0 = auto from image)
+  newAsset.imageLabel: Image
+  newAsset.imagePlaceholder: tiles/ground.png
+  newAsset.meshLibraryLabel: Mesh Library
+  newAsset.meshLibraryPlaceholder: models/kit.glb (optional)
+  newAsset.nameLabel: Name
+  newAsset.nameOptional: Optional display name
+  newAsset.noneOption: None (empty library)
+  newAsset.pathLabel: Project Path
+  newAsset.placeInScene: Place in scene
+  newAsset.savedGridMapPrompt: Saved {file}. Place it in the open scene?
+  newAsset.savedRigPrompt: Saved {file}. Place it in the open scene?
+  newAsset.sourceAtlas: Sprite Atlas
+  newAsset.sourceImage: Grid Image
+  newAsset.tileCountLabel: Tile Count (0 = auto)
+  newAsset.tileCountShort: Count
+  newAsset.tilesetSourceLabel: Source
+  newAsset.titleGridMap: New GridMap
+  newAsset.titleRig: New Skeletal Rig
+  newAsset.titleTileset: New YAML Tileset
   output.clear: Clear
   output.clearLabel: Clear all messages from the Output panel
   output.empty: No output
@@ -4860,6 +4905,8 @@ strings:
   tilemapSetup.axisH: H
   tilemapSetup.axisW: W
   tilemapSetup.chooseAtlas: Choose atlas
+  tilemapSetup.chooseTilesetFile: Choose tileset file
+  tilemapSetup.convertToTilesetFile: Use Tileset File
   tilemapSetup.edgeB: B
   tilemapSetup.edgeL: L
   tilemapSetup.edgeR: R
@@ -4869,6 +4916,8 @@ strings:
   tilemapSetup.gridWidth: Grid Width
   tilemapSetup.heading: TILEMAP
   tilemapSetup.leftRight: L / R
+  tilemapSetup.modeAtlas: Atlas
+  tilemapSetup.modeTilesetFile: Tileset File
   tilemapSetup.moveInline: Move Inline
   tilemapSetup.moveToTopLevel: Move to Top-Level
   tilemapSetup.noTilemap: No tilemap
@@ -4885,6 +4934,7 @@ strings:
   tilemapSetup.resizeLeftLabel: Resize Left Edge
   tilemapSetup.resizeRightLabel: Resize Right Edge
   tilemapSetup.resizeTopLabel: Resize Top Edge
+  tilemapSetup.source: Source
   tilemapSetup.summaryExternal: '{prefix} · {source}'
   tilemapSetup.summaryLayered: '{prefix} · layered {width}x{height} ({tileW}x{tileH})'
   tilemapSetup.summaryOffset: ' · offset ({x}, {y})'
@@ -4895,6 +4945,9 @@ strings:
   tilemapSetup.tilesPlaceholder: tiles
   tilemapSetup.tileset: Tileset
   tilemapSetup.tilesetAtlasLabel: Tileset Atlas
+  tilemapSetup.tilesetFile: Tileset File
+  tilemapSetup.tilesetFileLabel: YAML Tileset File
+  tilemapSetup.tilesetFilePlaceholder: tilesets/ground.tileset.yaml
   tilemapSetup.topBottom: T / B
   tilesetEditor.addTerrain: + Add
   tilesetEditor.animAddFrame: + Frame

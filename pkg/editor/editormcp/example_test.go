@@ -105,6 +105,7 @@ func ExampleServer_AddTool() {
 	// game_delete_file delete
 	// game_frame_capture read
 	// game_playtest run
+	// gridmap_create create
 	// history_list read
 	// merge_abort run
 	// merge_finish run
@@ -139,6 +140,7 @@ func ExampleServer_AddTool() {
 	// review_notes_get read
 	// review_redo edit
 	// review_status read
+	// rig_create create
 	// rules_edit edit
 	// scene_edit edit
 	// scene_name read
@@ -162,6 +164,7 @@ func ExampleServer_AddTool() {
 	// tile_review_revert_all edit
 	// tile_review_revert_region edit
 	// tile_review_status read
+	// tileset_create create
 	// tileset_edit edit
 	// tileset_read read
 	// turn_end edit

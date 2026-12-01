@@ -1338,8 +1338,14 @@ strings:
   cmd.navMeshPanel.label: 3D 导航网格烘焙面板
   cmd.newAgentThread.desc: 为当前打开的场景新建一条空白智能体线程
   cmd.newAgentThread.label: 新建智能体线程
+  cmd.newGridMap.desc: 创建新的 3D 网格地图（*.gridmap.yaml）并在 3D 编辑器中打开绘制
+  cmd.newGridMap.label: 新建网格地图…
   cmd.newProject.desc: 打开开始界面并从模板创建新项目
   cmd.newProject.label: 新建项目…
+  cmd.newRig.desc: 创建新的 2D 骨骼绑定（*.skel.yaml）并在骨骼编辑器中打开
+  cmd.newRig.label: 新建骨骼…
+  cmd.newTileset.desc: 创建新的 YAML 图块集（*.tileset.yaml）并在图块集编辑器中打开
+  cmd.newTileset.label: 新建图块集…
   cmd.nextTab.desc: 切换到下一个已打开的场景标签页
   cmd.nextTab.label: 下一个场景标签页
   cmd.occludersOverlay.desc: 在 3D 视口中切换遮挡体体积线框显示
@@ -2070,6 +2076,8 @@ strings:
   filesExtra.editTilesetLabel: 在瓦片集编辑器中打开选中的瓦片集文件
   filesExtra.openEmitter: 打开发射器
   filesExtra.openEmitterLabel: 在粒子发射器编辑器中打开选中的 YAML 文件
+  filesExtra.openGridMap: 打开网格地图
+  filesExtra.openGridMapLabel: 在 3D 网格地图编辑器中打开选中的 .gridmap.yaml 文件
   filesExtra.openRig: 打开骨骼
   filesExtra.openRigLabel: 在 2D 骨骼绑定编辑器中打开选中的 .skel.yaml 文件
   filesExtra.terrain: 地形
@@ -2177,9 +2185,11 @@ strings:
   gridmap.gridLabel: '{library} 的网格地图条目'
   gridmap.noMeshLibrary: 网格地图没有网格库
   gridmap.orientLabel: 朝向：{orient}/24
+  gridmap.placeInScene: 放入场景
   gridmap.rotXLabel: 绕 X 轴旋转条目（X）
   gridmap.rotYLabel: 绕 Y 轴旋转条目（Y）
   gridmap.rotZLabel: 绕 Z 轴旋转条目（Z）
+  gridmap.save: 保存
   gridmap.title: 网格地图
   history.back: 返回
   history.checkpoint: 检查点
@@ -2848,7 +2858,11 @@ strings:
   menu.navMeshOverlay: 显示 3D 导航网格
   menu.navMeshPanel: 烘焙 3D 导航网格…
   menu.navTestPath: 测试导航路径
+  menu.new: 新建
+  menu.newGridMap: 新建网格地图…
   menu.newProject: 新建项目…
+  menu.newRig: 新建骨骼…
+  menu.newTileset: 新建图块集…
   menu.occludersOverlay: 显示 3D 遮挡体
   menu.openBaseScene: 打开基础场景
   menu.openInstancedScene: 打开实例化场景
@@ -2989,6 +3003,37 @@ strings:
   navmesh3d.summary: '{agent}：{polygons} 个多边形，{vertices} 个顶点'
   navmesh3d.summaryWithPath: '{agent}：{polygons} 个多边形，{vertices} 个顶点（{path}）'
   navmesh3d.title: 3D 导航网格
+  newAsset.atlasLabel: 图集
+  newAsset.atlasPlaceholder: 选择或输入图集名称
+  newAsset.cellSizeLabel: 网格单元尺寸（米）
+  newAsset.cellX: 单元宽度（X）
+  newAsset.cellY: 单元高度（Y）
+  newAsset.cellZ: 单元深度（Z）
+  newAsset.columnsLabel: 列数（0 = 自动）
+  newAsset.columnsShort: 列
+  newAsset.descGridMap: 在当前项目中创建规范的 *.gridmap.yaml 文件并在 3D 网格地图编辑器中打开。
+  newAsset.descRig: 在当前项目中创建规范的 *.skel.yaml 骨骼文件并在骨骼编辑器中打开。
+  newAsset.descTileset: 在当前项目中创建规范的 *.tileset.yaml 图块集文件并在图块集编辑器中打开。
+  newAsset.gridCountsLabel: 网格切分（0 = 按图片尺寸自动推断）
+  newAsset.imageLabel: 图片
+  newAsset.imagePlaceholder: tiles/ground.png
+  newAsset.meshLibraryLabel: 网格库
+  newAsset.meshLibraryPlaceholder: models/kit.glb（可选）
+  newAsset.nameLabel: 名称
+  newAsset.nameOptional: 可选显示名称
+  newAsset.noneOption: 无（空网格库）
+  newAsset.pathLabel: 项目路径
+  newAsset.placeInScene: 放入场景
+  newAsset.savedGridMapPrompt: 已保存 {file}。要放入当前场景吗？
+  newAsset.savedRigPrompt: 已保存 {file}。要放入当前场景吗？
+  newAsset.sourceAtlas: 精灵图集
+  newAsset.sourceImage: 网格图片
+  newAsset.tileCountLabel: 图块数（0 = 自动）
+  newAsset.tileCountShort: 总数
+  newAsset.tilesetSourceLabel: 来源
+  newAsset.titleGridMap: 新建网格地图
+  newAsset.titleRig: 新建骨骼绑定
+  newAsset.titleTileset: 新建 YAML 图块集
   output.clear: 清空
   output.clearLabel: 清空输出面板中的所有消息
   output.empty: 暂无输出
@@ -4860,6 +4905,8 @@ strings:
   tilemapSetup.axisH: 高
   tilemapSetup.axisW: 宽
   tilemapSetup.chooseAtlas: 选择图集
+  tilemapSetup.chooseTilesetFile: 选择图块集文件
+  tilemapSetup.convertToTilesetFile: 改用图块集文件
   tilemapSetup.edgeB: 下
   tilemapSetup.edgeL: 左
   tilemapSetup.edgeR: 右
@@ -4869,6 +4916,8 @@ strings:
   tilemapSetup.gridWidth: 网格宽度
   tilemapSetup.heading: 瓦片地图
   tilemapSetup.leftRight: 左 / 右
+  tilemapSetup.modeAtlas: 图集
+  tilemapSetup.modeTilesetFile: 图块集文件
   tilemapSetup.moveInline: 移为内联
   tilemapSetup.moveToTopLevel: 移至顶层
   tilemapSetup.noTilemap: 无瓦片地图
@@ -4885,6 +4934,7 @@ strings:
   tilemapSetup.resizeLeftLabel: 调整左边界
   tilemapSetup.resizeRightLabel: 调整右边界
   tilemapSetup.resizeTopLabel: 调整上边界
+  tilemapSetup.source: 来源
   tilemapSetup.summaryExternal: '{prefix} · {source}'
   tilemapSetup.summaryLayered: '{prefix} · 分层 {width}×{height}（{tileW}×{tileH}）'
   tilemapSetup.summaryOffset: ' · 偏移（{x}, {y}）'
@@ -4895,6 +4945,9 @@ strings:
   tilemapSetup.tilesPlaceholder: tiles
   tilemapSetup.tileset: 图块集
   tilemapSetup.tilesetAtlasLabel: 图块集图集
+  tilemapSetup.tilesetFile: 图块集文件
+  tilemapSetup.tilesetFileLabel: YAML 图块集文件
+  tilemapSetup.tilesetFilePlaceholder: tilesets/ground.tileset.yaml
   tilemapSetup.topBottom: 上 / 下
   tilesetEditor.addTerrain: + 添加
   tilesetEditor.animAddFrame: + 添加帧

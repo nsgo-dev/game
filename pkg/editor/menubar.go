@@ -62,6 +62,14 @@ func (e *Editor) ApplicationMenu() []desktop.MenuItem {
 		Label: e.T("menu.file"),
 		Items: []desktop.MenuItem{
 			cmdItem(CmdNewProject, e.T("menu.newProject"), false),
+			{
+				Label: e.T("menu.new"),
+				Items: []desktop.MenuItem{
+					cmdItem(CmdNewRig, e.T("menu.newRig"), false),
+					cmdItem(CmdNewGridMap, e.T("menu.newGridMap"), false),
+					cmdItem(CmdNewTileset, e.T("menu.newTileset"), false),
+				},
+			},
 			cmdItem(CmdOpenProject, e.T("menu.openProject"), false),
 			cmdItem(CmdStartScreen, e.T("menu.startScreen"), false),
 			sep,

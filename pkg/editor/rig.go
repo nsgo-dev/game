@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
-	"io/fs"
 	"maps"
 	"math"
 	"os"
@@ -27,6 +26,7 @@ type rigState struct {
 	data               *skeletal.SkeletonData
 	path               string
 	fromDisk           bool
+	justCreated        bool
 	raw                []byte
 	dirty              bool
 	atlasName          string
@@ -46,33 +46,6 @@ type rigState struct {
 	canvasW            float32
 	canvasH            float32
 	drag               rigDragState
-}
-
-func projectAssetPath(projectPath, relPath string) (string, error) {
-	root, err := filepath.Abs(filepath.Dir(projectPath))
-	if err != nil {
-		return "", err
-	}
-	target := filepath.Join(root, filepath.FromSlash(relPath))
-	rel, err := filepath.Rel(root, target)
-	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
-		return "", fmt.Errorf("editor: path %q is outside the project", relPath)
-	}
-	return target, nil
-}
-
-// newProjectAssetPath is projectAssetPath for a file about to be created: it also refuses a path where something already exists, so creating an asset never overwrites one.
-func newProjectAssetPath(projectPath, relPath string) (string, error) {
-	path, err := projectAssetPath(projectPath, relPath)
-	if err != nil {
-		return "", err
-	}
-	if _, err := os.Lstat(path); err == nil {
-		return "", fmt.Errorf("editor: %s already exists", relPath)
-	} else if !errors.Is(err, fs.ErrNotExist) {
-		return "", err
-	}
-	return path, nil
 }
 
 func (s *rigState) snapshot() *rigState {
@@ -346,6 +319,7 @@ func (e *Editor) NewRig(name, atlasName string) error {
 	}
 	next := &rigState{
 		data:         sd,
+		justCreated:  true,
 		dirty:        true,
 		atlasName:    atlasName,
 		selectedBone: "root",
@@ -355,25 +329,77 @@ func (e *Editor) NewRig(name, atlasName string) error {
 	return nil
 }
 
+func rigNameFromPath(relPath string) string {
+	name := path.Base(relPath)
+	for _, suf := range []string{".skel.yaml", ".skel.yml", ".yaml", ".yml"} {
+		if strings.HasSuffix(strings.ToLower(name), suf) {
+			name = name[:len(name)-len(suf)]
+			break
+		}
+	}
+	if strings.TrimSpace(name) == "" {
+		return "rig"
+	}
+	return name
+}
+
 // NewRigProjectFile creates a minimal rig, writes it at relPath below the open project (making its folders), and leaves it open in the rig editor. It refuses a path outside the project, one without a .skel.yaml or .skel.yml extension, and one where a file already exists, before opening anything.
 func (e *Editor) NewRigProjectFile(relPath, name, atlasName string) error {
 	if e == nil || e.ProjectPath == "" {
 		return errors.New("editor: no open project")
 	}
-	if !strings.HasSuffix(strings.ToLower(relPath), ".skel.yaml") && !strings.HasSuffix(strings.ToLower(relPath), ".skel.yml") {
+	if e.playing {
+		return ErrPlaying
+	}
+	if !isRigFile(relPath) {
 		return errors.New("editor: rig path must end in .skel.yaml or .skel.yml")
 	}
-	path, err := newProjectAssetPath(e.ProjectPath, relPath)
+	if _, err := newProjectAssetPath(e.ProjectPath, relPath); err != nil {
+		return err
+	}
+	if strings.TrimSpace(name) == "" {
+		name = rigNameFromPath(relPath)
+	}
+	if atlasName == "" {
+		atlasName = e.defaultRigAtlasName()
+	}
+	sd := &skeletal.SkeletonData{
+		Version: skeletal.FormatVersion,
+		Name:    name,
+		Bones: []skeletal.BoneData{
+			{Name: "root", ScaleX: 1, ScaleY: 1},
+		},
+	}
+	if err := sd.Compile(); err != nil {
+		return err
+	}
+	data, err := skeletal.Encode(sd)
 	if err != nil {
 		return err
 	}
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+	absPath, err := writeNewProjectAsset(e.ProjectPath, relPath, data)
+	if err != nil {
 		return err
 	}
-	if err := e.NewRig(name, atlasName); err != nil {
-		return err
+	next := &rigState{
+		data:         sd,
+		path:         absPath,
+		fromDisk:     true,
+		justCreated:  false,
+		raw:          bytes.Clone(data),
+		dirty:        false,
+		atlasName:    atlasName,
+		selectedBone: "root",
+		viewZoom:     2,
 	}
-	return e.SaveRigFile(path)
+	e.swapRig("New rig "+relPath, next)
+	e.filesRev++
+	e.invalidateProjectIndex()
+	e.Status = "Created rig " + relPath
+	e.offerPlaceRigToast(relPath)
+	e.notify()
+	e.CheckProblems()
+	return nil
 }
 
 // OpenRigYAML parses data as a .skel.yaml rig named name and opens it in the rig editor as an undoable command.
@@ -520,14 +546,21 @@ func (e *Editor) SaveRigFile(filePath string) error {
 	if err := writeFileAtomic(filePath, data); err != nil {
 		return err
 	}
+	wasJustCreated := e.rig.justCreated
 	e.rig.path = filePath
 	e.rig.fromDisk = true
+	e.rig.justCreated = false
 	e.rig.raw = bytes.Clone(data)
 	e.rig.dirty = false
 	e.rig.err = nil
 	e.filesRev++
 	e.invalidateProjectIndex()
 	e.Status = "Saved rig " + filePath
+	if wasJustCreated {
+		if rel, ok := e.projectRel(filePath); ok {
+			e.offerPlaceRigToast(rel)
+		}
+	}
 	e.notify()
 	e.CheckProblems()
 	return nil

@@ -447,6 +447,7 @@ func EditorView(cx *core.Scope, ed *Editor) core.Node {
 					},
 				},
 				CommandPaletteView(cx, ed, rev),
+				NewAssetDialogView(cx, ed, rev),
 			}, files...),
 		}
 	})
