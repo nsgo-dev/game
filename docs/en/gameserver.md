@@ -131,7 +131,7 @@ It builds with the plain Go toolchain and no NSGo runtime.
 
 Servers can load item and enemy tables through [`pkg/datatable`](datatable.md), which has no NSGo dependency. For one table, take a [`Table.View`](datatable.md#immutable-views) at the start of the match. For several tables, register and load a [`datatable.Set`](datatable.md#reloading-a-set-of-tables), then assign it to `Runner.Data`. Before stepping the matches, the runner captures the latest published snapshot for each match whose `Match.Data` is unset. You can supply an earlier snapshot in `Match.Data` when replaying a match.
 
-Read the rows from `Match.Data` and record `Match.Data.Version()` alongside the game's replay or result. After a successful reload, a new runner can use the new generation while the active matches keep their pinned data.
+Read the rows from `Match.Data` and record `Match.Data.Version()` alongside the game's replay or result. After a successful reload, a match added with `Runner.Start`, such as the one `Host` starts for a room, pins the new generation while the active matches keep their pinned data.
 
 
 ## Matchmaking

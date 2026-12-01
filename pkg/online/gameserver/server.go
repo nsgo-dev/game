@@ -212,7 +212,6 @@ type Runner struct {
 	// runs maps a running match to a channel closed when its goroutine ends; cancels ends one match without the others.
 	runs    map[*Match]chan struct{}
 	cancels map[*Match]context.CancelFunc
-	data    *datatable.Snapshot
 	wg      sync.WaitGroup
 	nextIdx int
 }
@@ -241,12 +240,17 @@ func (m *Match) ensureJobs() *jobManager {
 
 // Run starts every match and blocks until ctx is canceled and each match has
 // finished its current tick and run OnStop. It returns an error without
-// starting anything when a match has no Update.
+// starting anything when a match has no Update or appears twice in Matches.
 func (r *Runner) Run(ctx context.Context) error {
+	seen := make(map[*Match]bool, len(r.Matches))
 	for _, m := range r.Matches {
 		if m == nil || m.Update == nil {
 			return errors.New("gameserver: a match has no Update function")
 		}
+		if seen[m] {
+			return errors.New("gameserver: a match appears twice in Runner.Matches")
+		}
+		seen[m] = true
 	}
 	var data *datatable.Snapshot
 	if r.Data != nil {
@@ -267,13 +271,18 @@ func (r *Runner) Run(ctx context.Context) error {
 	r.runCtx = runCtx
 	r.runCancel = cancel
 	r.ps = &panicState{}
-	r.data = data
 	r.runs = make(map[*Match]chan struct{}, len(r.Matches))
 	r.cancels = make(map[*Match]context.CancelFunc, len(r.Matches))
+	// Name every initial match and pin its data before any of them starts, so a callback of one never sees another half prepared.
 	for i, m := range r.Matches {
 		if m.Name == "" {
 			m.Name = "match_" + strconv.Itoa(i)
 		}
+		if m.Data == nil {
+			m.Data = data
+		}
+	}
+	for _, m := range r.Matches {
 		r.startMatchLocked(m)
 	}
 	r.mu.Unlock()
@@ -309,6 +318,10 @@ func (r *Runner) Start(m *Match) (stop func()) {
 		r.mu.Unlock()
 		return func() {}
 	}
+	if m.Data == nil && r.Data != nil {
+		// A match started after a reload pins the generation published now, not the one Run started with.
+		m.Data = r.Data.Current()
+	}
 	done := r.startMatchLocked(m)
 	r.mu.Unlock()
 	var once sync.Once
@@ -322,9 +335,6 @@ func (r *Runner) startMatchLocked(m *Match) chan struct{} {
 	r.nextIdx++
 	if m.Name == "" {
 		m.Name = "match_" + strconv.Itoa(r.nextIdx)
-	}
-	if m.Data == nil {
-		m.Data = r.data
 	}
 	matchCtx, matchCancel := context.WithCancel(r.runCtx)
 	done := make(chan struct{})

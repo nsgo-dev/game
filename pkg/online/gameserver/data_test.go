@@ -119,20 +119,24 @@ func TestRunnerPinsItsMatchTablesUntilTheMatchStops(t *testing.T) {
 			case <-ctx.Done():
 			}
 		}
+		r := &gameserver.Runner{Data: tables, Matches: []*gameserver.Match{first}}
 		done := make(chan error, 1)
 		go func() {
-			done <- (&gameserver.Runner{Data: tables, Matches: []*gameserver.Match{first}}).Run(ctx)
+			done <- r.Run(ctx)
 		}()
 
 		original := <-oldTicks
 		load(t, "version: 1\nrows: [{damage: 20}]\n")
-		nextCtx, stopNext := context.WithCancel(t.Context())
-		defer stopNext()
-		second := &gameserver.Match{}
-		second.Update = func(time.Duration) { stopNext() }
-		if err := (&gameserver.Runner{Data: tables, Matches: []*gameserver.Match{second}}).Run(nextCtx); err != nil {
-			t.Fatal(err)
-		}
+		newTicks := make(chan struct{}, 1)
+		second := &gameserver.Match{Update: func(time.Duration) {
+			select {
+			case newTicks <- struct{}{}:
+			default:
+			}
+		}}
+		stopNext := r.Start(second)
+		<-newTicks
+		stopNext()
 		stillOriginal := <-oldTicks
 		stop()
 		if err := <-done; err != nil {

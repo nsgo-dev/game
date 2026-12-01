@@ -12,7 +12,7 @@ A [single table view](2026-11-28-datatable-immutable-views.md) pins its rows and
 
 The candidate builds a primary-key index for each keyed table. References declared with `ref=<table>` are checked against those indexes before the optional application validator runs. A referenced table must be registered under that name and expose a key of the same Go type as the reference value or slice element. Readers use the same generation's index through `Lookup`.
 
-`gameserver.Runner` pins the current snapshot before starting its matches. A caller can explicitly give a match an earlier snapshot, for example for replay. The snapshot version is available to result and replay callers on `Match.Data`.
+`gameserver.Runner` pins the current snapshot before starting its initial matches, and a [match started at run time](2026-11-30-runtime-matches.md) pins the snapshot current when it starts. A caller can explicitly give a match an earlier snapshot, for example for replay. The snapshot version is available to result and replay callers on `Match.Data`.
 
 ## Alternatives considered
 

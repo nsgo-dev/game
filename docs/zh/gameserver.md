@@ -131,7 +131,7 @@ go build ./examples/dedicatedserver
 
 服务器可用不依赖 NSGo 的 [`pkg/datatable`](datatable.md) 加载物品、敌人等数据表。只有一张表时，在比赛开始时取得 [`Table.View`](datatable.md#不可变视图)。有多张表时，注册并加载 [`datatable.Set`](datatable.md#成组重载数据表)，然后赋给 `Runner.Data`。开始推进比赛前，运行器会为尚未设置 `Match.Data` 的比赛取得最新快照。重放比赛时，也可以在 `Match.Data` 中指定先前的快照。
 
-从 `Match.Data` 读取各表，并在游戏的回放或比赛结果中记录 `Match.Data.Version()`。重载成功后，新运行器可以使用新版本，正在进行的比赛则继续使用已经固定的数据。
+从 `Match.Data` 读取行，并把 `Match.Data.Version()` 与游戏的重放或结果一起记录。重载成功后，通过 `Runner.Start` 加入的比赛（例如 `Host` 为房间启动的比赛）会固定新的版本，正在运行的比赛仍保留各自已固定的数据。
 
 
 ## 匹配
