@@ -116,6 +116,21 @@ func TestRoomsJoinOrCreateSkipsRunningAndPrivateRooms(t *testing.T) {
 	}
 }
 
+func TestRoomsJoinOrCreateSkipsPasswordRooms(t *testing.T) {
+	rs := gameserver.NewRooms()
+	locked, err := rs.CreateWith(0, gameserver.RoomOptions{Capacity: 4, Password: "secret"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	join, err := rs.JoinOrCreate(4, 1)
+	if err != nil {
+		t.Fatalf("JoinOrCreate with only a password room open = %v, want a new room", err)
+	}
+	if join.Room == locked {
+		t.Fatalf("JoinOrCreate admitted the peer to password room %d", locked.ID())
+	}
+}
+
 func TestRoomLateJoinGetsFullSnapshot(t *testing.T) {
 	rs := gameserver.NewRooms()
 	rs.Snapshot = func(r *gameserver.Room) []byte { return []byte("full-state") }

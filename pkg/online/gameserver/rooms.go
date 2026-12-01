@@ -333,10 +333,7 @@ type Rooms struct {
 	members  int
 }
 
-// JoinOrCreate admits peer to the lowest-numbered public waiting room with a
-// free seat, or creates a new public room with capacity seats. It retries when
-// a separate direct Join fills the selected room between the selection and
-// admission. A non-positive capacity uses the default room capacity.
+// JoinOrCreate admits peer to the lowest-numbered public waiting room without a password that has a free seat, or creates a new public room with capacity seats. It retries when a separate direct Join fills or closes the selected room between the selection and admission. A non-positive capacity uses the default room capacity.
 func (rs *Rooms) JoinOrCreate(capacity int, peer netplay.PeerID) (Join, error) {
 	if rs == nil {
 		return Join{}, ErrRoomNotFound
@@ -347,7 +344,8 @@ func (rs *Rooms) JoinOrCreate(capacity int, peer netplay.PeerID) (Join, error) {
 	for {
 		var pick uint64
 		for _, info := range rs.List() {
-			if info.Private || info.State != RoomWaiting || info.Members >= info.Capacity {
+			// JoinOrCreate has no password argument, and Join refuses a protected room, so password rooms are not eligible.
+			if info.Private || info.HasPassword || info.State != RoomWaiting || info.Members >= info.Capacity {
 				continue
 			}
 			if pick == 0 || info.ID < pick {
@@ -356,7 +354,7 @@ func (rs *Rooms) JoinOrCreate(capacity int, peer netplay.PeerID) (Join, error) {
 		}
 		if pick != 0 {
 			join, err := rs.Join(pick, peer)
-			if errors.Is(err, ErrRoomFull) {
+			if errors.Is(err, ErrRoomFull) || errors.Is(err, ErrRoomNotFound) {
 				continue
 			}
 			return join, err
