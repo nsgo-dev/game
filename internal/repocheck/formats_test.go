@@ -185,6 +185,7 @@ var formatVersions = map[string]string{
 	"fighting.FormatVersion":                        "fighting",
 	"framedata.CurrentVersion":                      "framedata",
 	"gameui.ScreenFormatVersion":                    "gameui",
+	"gameui.ScreenMinVersion":                       "gameui",
 	"idle.JobsStateVersion":                         "idle#jobs",
 	"idle.LocaleVersion":                            "idle",
 	"idle.MeterStateVersion":                        "idle#meter",

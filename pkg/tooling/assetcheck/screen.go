@@ -1,6 +1,7 @@
 package assetcheck
 
 import (
+	"errors"
 	"image"
 	"io/fs"
 	"maps"
@@ -13,6 +14,7 @@ import (
 	"github.com/nsgo-dev/game/pkg/gameui"
 	"github.com/nsgo-dev/game/pkg/importsettings"
 	"github.com/nsgo-dev/game/pkg/l10n"
+	"github.com/nsgo-dev/game/pkg/loaderr"
 	"github.com/nsgo-dev/game/pkg/project"
 	"go.yaml.in/yaml/v3"
 )
@@ -246,8 +248,13 @@ func (c *checker) checkScreen(p string) {
 		}
 	}
 
-	// Check references to input actions, sprite files, and optional atlas frames, and collect canvas node IDs.
+	// Check references to input actions, screen fragments, sprite files, and optional atlas frames, and collect canvas node IDs.
 	canvasNodes := make(map[string]bool)
+	type instanceInfo struct {
+		path []string
+		node gameui.ScreenNodeDoc
+	}
+	instances := make(map[string]instanceInfo)
 	var checkNodes func(nodes []gameui.ScreenNodeDoc, prefix []string)
 	checkNodes = func(nodes []gameui.ScreenNodeDoc, prefix []string) {
 		for i, n := range nodes {
@@ -257,6 +264,44 @@ func (c *checker) checkScreen(p string) {
 			np := make([]string, 0, len(prefix)+1)
 			np = append(np, prefix...)
 			np = append(np, strconv.Itoa(i))
+			if n.Screen != "" {
+				instances[n.ID] = instanceInfo{path: slices.Clone(np), node: n}
+				screenLine := min(yamlLine(&root, append(slices.Clip(np), "screen")), lines)
+				c.fileRef(p, screenLine, proj, n.Screen, "screen")
+				for _, targetID := range slices.Sorted(maps.Keys(n.Overrides)) {
+					ov := n.Overrides[targetID]
+					ovp := append(slices.Clip(np), "overrides", targetID)
+					if ov.Sprite != nil && *ov.Sprite != "" {
+						spritePath := *ov.Sprite
+						spriteLine := min(yamlLine(&root, append(slices.Clip(ovp), "sprite")), lines)
+						if strings.EqualFold(path.Ext(spritePath), ".json") {
+							resolved, ok := c.fileRef(p, spriteLine, proj, spritePath, "sprite")
+							if ok && ov.SpriteFrame != nil && *ov.SpriteFrame != "" {
+								atlas := c.atlases[resolved]
+								if atlas != nil && atlas.frames != nil && !atlas.frames[*ov.SpriteFrame] {
+									frameLine := min(yamlLine(&root, append(slices.Clip(ovp), "spriteFrame")), lines)
+									c.problem(p, frameLine, "node %q override %q: spriteFrame %q is not in atlas %q", n.ID, targetID, *ov.SpriteFrame, spritePath)
+								}
+							}
+						} else {
+							c.imageRef(p, spriteLine, proj, spritePath, "sprite")
+						}
+					}
+					for _, layer := range []struct {
+						field string
+						ref   *string
+					}{
+						{"under", ov.Under},
+						{"over", ov.Over},
+						{"progress", ov.Progress},
+					} {
+						if layer.ref != nil && *layer.ref != "" {
+							layerLine := min(yamlLine(&root, append(slices.Clip(ovp), layer.field)), lines)
+							c.imageRef(p, layerLine, proj, *layer.ref, layer.field)
+						}
+					}
+				}
+			}
 			switch n.Type {
 			case gameui.NodePrompt:
 				checkAction(n, n.Action, append(np, "action"))
@@ -315,17 +360,84 @@ func (c *checker) checkScreen(p string) {
 		}
 	}
 	checkNodes(doc.Nodes, []string{"nodes"})
-	c.checkScreenAnimations(p, proj, doc, &root, lines, canvasNodes)
+
+	resolvedDoc := doc
+	if doc.RefersToScreens() {
+		projectFS := c.fsys
+		if proj != "." {
+			sub, subErr := fs.Sub(c.fsys, proj)
+			if subErr != nil {
+				c.problem(p, 0, "%v", subErr)
+				return
+			}
+			projectFS = sub
+		}
+		res, resErr := gameui.ResolveScreen(doc, projectFS)
+		if resErr != nil {
+			located := loaderr.Locate(resErr, p, data, "")
+			line := 0
+			if le, ok := loaderr.As(located); ok {
+				line = min(le.Line, lines)
+			}
+			// If a direct missing fragment file was already reported at this line by fileRef, avoid duplicating it.
+			if !(errors.Is(resErr, fs.ErrNotExist) && c.hasProblemAt(p, line)) {
+				c.yamlError(p, data, located)
+			}
+			return
+		}
+		resolvedDoc = res
+		clear(canvasNodes)
+		var collectCanvas func(nodes []gameui.ScreenNodeDoc)
+		collectCanvas = func(nodes []gameui.ScreenNodeDoc) {
+			for i := range nodes {
+				if nodes[i].Type != gameui.NodeControllerReconnect {
+					canvasNodes[nodes[i].ID] = true
+				}
+				if len(nodes[i].Children) > 0 {
+					collectCanvas(nodes[i].Children)
+				}
+			}
+		}
+		collectCanvas(resolvedDoc.Nodes)
+	}
+
+	c.checkScreenAnimations(p, proj, resolvedDoc, &root, lines, canvasNodes)
 
 	var checkOpts gameui.ScreenCheckOptions
 	if pl := c.localeTables[proj]; pl != nil {
 		checkOpts.Locales = pl.strings
 		checkOpts.Plurals = pl.plurals
 	}
-	for _, issue := range gameui.CheckScreen(doc, checkOpts) {
-		line := min(yamlLine(&root, issue.NodePath), lines)
+	for _, issue := range gameui.CheckScreen(resolvedDoc, checkOpts) {
+		steps := issue.NodePath
+		if instID, relID, ok := strings.Cut(issue.NodeID, "/"); ok {
+			if info, found := instances[instID]; found {
+				if _, hasOv := info.node.Overrides[relID]; hasOv {
+					if len(issue.NodePath) > 0 {
+						steps = append(slices.Clip(info.path), "overrides", relID, issue.NodePath[len(issue.NodePath)-1])
+					} else {
+						steps = append(slices.Clip(info.path), "overrides", relID)
+					}
+				} else {
+					steps = append(slices.Clip(info.path), "screen")
+				}
+			}
+		}
+		line := min(yamlLine(&root, steps), lines)
 		c.problem(p, line, "%s", issue.Message)
 	}
+}
+
+func (c *checker) hasProblemAt(file string, line int) bool {
+	if line <= 0 {
+		return false
+	}
+	for _, prob := range c.report.Problems {
+		if prob.File == file && prob.Line == line {
+			return true
+		}
+	}
+	return false
 }
 
 func (c *checker) checkImageNineSliceSidecar(screenFile string, scaleLine int, proj string, n gameui.ScreenNodeDoc, img *imageInfo) {

@@ -9,9 +9,10 @@ import (
 
 func TestFormatConformance(t *testing.T) {
 	formattest.Run(t, formattest.Format[*gameui.ScreenDoc]{
-		Decode: gameui.ParseScreen,
-		Encode: gameui.EncodeScreen,
-		Files:  []string{"testdata/*.screen.yaml"},
-		Doc:    "gameui",
+		Decode:     gameui.ParseScreen,
+		Encode:     gameui.EncodeScreen,
+		Files:      []string{"testdata/*.screen.yaml"},
+		Doc:        "gameui",
+		MaxVersion: gameui.ScreenFormatVersion,
 	})
 }

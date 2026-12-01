@@ -862,7 +862,7 @@ layers:
 
 | 文件 | 版本 | 读写函数 | 字段 |
 | --- | --- | --- | --- |
-| `*.screen.yaml`，如 `screens/hud.screen.yaml` 和 `screens/pause.screen.yaml` | `version: 1` | `gameui.ParseScreen`、`gameui.EncodeScreen`、`gameui.LoadScreenFS`、`gameui.BuildScreen` | [gameui](gameui.md)；Schema 为 `https://nsgo.games/schemas/screen.v1.json` |
+| `*.screen.yaml`，如 `screens/hud.screen.yaml` 和 `screens/pause.screen.yaml` | `version: 1` 或 `version: 2` | `gameui.ParseScreen`、`gameui.EncodeScreen`、`gameui.LoadScreenFS`、`gameui.ResolveScreen`、`gameui.BuildScreen` | [gameui](gameui.md)；Schema 为 `https://nsgo.games/schemas/screen.v1.json` 与 `https://nsgo.games/schemas/screen.v2.json` |
 
 ```yaml
 # yaml-language-server: $schema=https://nsgo.games/schemas/screen.v1.json
@@ -953,6 +953,34 @@ nodes:
     pivot:
       x: 0.5
       "y": 0.5
+```
+
+```yaml
+# yaml-language-server: $schema=https://nsgo.games/schemas/screen.v2.json
+version: 2
+name: title
+designWidth: 640
+designHeight: 360
+nodes:
+  - id: menu
+    type: vbox
+    anchor: center
+    spacing: 12
+    children:
+      - id: play
+        screen: screens/parts/big_button.screen.yaml
+        overrides:
+          frame:
+            width: 180
+          label:
+            textKey: menu.play
+            background: '#2d6a4f'
+      - id: quit
+        screen: screens/parts/big_button.screen.yaml
+        overrides:
+          label:
+            textKey: menu.quit
+            focusOrder: 2
 ```
 
 <!-- format: input#touch -->

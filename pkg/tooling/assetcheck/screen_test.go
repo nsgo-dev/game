@@ -618,3 +618,150 @@ tracks:
 		}
 	}
 }
+
+func TestCheckScreenFragmentsCyclesMissingAndOverrides(t *testing.T) {
+	const gameHead = "version: 1\nname: FragCheck\nid: dev.nsgo.fragcheck\nappVersion: 0.1.0\nwindow:\n  width: 640\n  height: 360\n"
+	const bigBtn = `version: 1
+designWidth: 200
+designHeight: 48
+nodes:
+  - id: frame
+    type: button
+    anchor: fill
+    width: 180
+    height: 44
+    background: '#22304a'
+  - id: label
+    type: label
+    anchor: center
+    height: 20
+    textKey: ui.ok
+    textColor: '#ffffff'
+`
+	const validMenu = `version: 2
+designWidth: 640
+designHeight: 360
+nodes:
+  - id: play
+    screen: screens/parts/big_button.screen.yaml
+    anchor: bottom_center
+    offset:
+      "y": 24
+    overrides:
+      label:
+        textKey: menu.play
+      frame:
+        width: 220
+`
+	enTable := "version: 1\nlocale: en\nstrings:\n  ui.ok: OK\n  menu.play: Play\n"
+
+	// Clean project passes.
+	cleanFS := fstest.MapFS{
+		"game.yaml":                            {Data: []byte(gameHead)},
+		"screens/parts/big_button.screen.yaml": {Data: []byte(bigBtn)},
+		"screens/menu.screen.yaml":             {Data: []byte(validMenu)},
+		"locales/en.yaml":                      {Data: []byte(enTable)},
+	}
+	cleanRep, err := assetcheck.Check(cleanFS)
+	if err != nil {
+		t.Fatalf("Check(clean): %v", err)
+	}
+	if !cleanRep.OK() {
+		t.Fatalf("expected clean report, got:\n%v", cleanRep.Problems)
+	}
+
+	// Cycle is refused with file and line.
+	cycleFS := fstest.MapFS{
+		"game.yaml":             {Data: []byte(gameHead)},
+		"screens/a.screen.yaml": {Data: []byte("version: 2\ndesignWidth: 640\ndesignHeight: 360\nnodes:\n  - id: b\n    screen: screens/b.screen.yaml\n")},
+		"screens/b.screen.yaml": {Data: []byte("version: 2\ndesignWidth: 640\ndesignHeight: 360\nnodes:\n  - id: a\n    screen: screens/a.screen.yaml\n")},
+	}
+	cycleRep, err := assetcheck.Check(cycleFS)
+	if err != nil {
+		t.Fatalf("Check(cycle): %v", err)
+	}
+	var foundCycle bool
+	for _, pr := range cycleRep.Problems {
+		if pr.File == "screens/a.screen.yaml" && pr.Line == 6 && strings.Contains(pr.Message, "screen cycle") {
+			foundCycle = true
+		}
+	}
+	if !foundCycle {
+		t.Fatalf("expected cycle problem at screens/a.screen.yaml:6, got:\n%v", cycleRep.Problems)
+	}
+
+	// Missing fragment file is refused with file and line.
+	missingFS := fstest.MapFS{
+		"game.yaml":                {Data: []byte(gameHead)},
+		"screens/menu.screen.yaml": {Data: []byte("version: 2\ndesignWidth: 640\ndesignHeight: 360\nnodes:\n  - id: play\n    screen: screens/parts/gone.screen.yaml\n")},
+	}
+	missingRep, err := assetcheck.Check(missingFS)
+	if err != nil {
+		t.Fatalf("Check(missing): %v", err)
+	}
+	if len(missingRep.Problems) != 1 || missingRep.Problems[0].File != "screens/menu.screen.yaml" || missingRep.Problems[0].Line != 6 || !strings.Contains(missingRep.Problems[0].Message, "not found") {
+		t.Fatalf("expected single missing file problem at line 6, got:\n%v", missingRep.Problems)
+	}
+
+	// Unknown override ID is refused with file and line.
+	unknownOvYAML := `version: 2
+designWidth: 640
+designHeight: 360
+nodes:
+  - id: play
+    screen: screens/parts/big_button.screen.yaml
+    overrides:
+      ghost:
+        textKey: menu.play
+`
+	unknownOvFS := fstest.MapFS{
+		"game.yaml":                            {Data: []byte(gameHead)},
+		"screens/parts/big_button.screen.yaml": {Data: []byte(bigBtn)},
+		"screens/menu.screen.yaml":             {Data: []byte(unknownOvYAML)},
+		"locales/en.yaml":                      {Data: []byte(enTable)},
+	}
+	unknownOvRep, err := assetcheck.Check(unknownOvFS)
+	if err != nil {
+		t.Fatalf("Check(unknown override): %v", err)
+	}
+	var foundUnknownOv bool
+	for _, pr := range unknownOvRep.Problems {
+		if pr.File == "screens/menu.screen.yaml" && pr.Line == 8 && strings.Contains(pr.Message, `overrides unknown node "ghost"`) {
+			foundUnknownOv = true
+		}
+	}
+	if !foundUnknownOv {
+		t.Fatalf("expected unknown override problem at screens/menu.screen.yaml:8, got:\n%v", unknownOvRep.Problems)
+	}
+
+	// Overridden missing textKey is reported at the override textKey line.
+	missingKeyYAML := `version: 2
+designWidth: 640
+designHeight: 360
+nodes:
+  - id: play
+    screen: screens/parts/big_button.screen.yaml
+    overrides:
+      label:
+        textKey: menu.missing_key
+`
+	missingKeyFS := fstest.MapFS{
+		"game.yaml":                            {Data: []byte(gameHead)},
+		"screens/parts/big_button.screen.yaml": {Data: []byte(bigBtn)},
+		"screens/menu.screen.yaml":             {Data: []byte(missingKeyYAML)},
+		"locales/en.yaml":                      {Data: []byte(enTable)},
+	}
+	missingKeyRep, err := assetcheck.Check(missingKeyFS)
+	if err != nil {
+		t.Fatalf("Check(missing override key): %v", err)
+	}
+	var foundMissingKey bool
+	for _, pr := range missingKeyRep.Problems {
+		if pr.File == "screens/menu.screen.yaml" && pr.Line == 9 && strings.Contains(pr.Message, `menu.missing_key`) {
+			foundMissingKey = true
+		}
+	}
+	if !foundMissingKey {
+		t.Fatalf("expected missing textKey problem at screens/menu.screen.yaml:9, got:\n%v", missingKeyRep.Problems)
+	}
+}

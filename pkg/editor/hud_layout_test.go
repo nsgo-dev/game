@@ -969,3 +969,311 @@ func TestHUDLayoutNonFiniteInputsAndOverflowSafeFormatting(t *testing.T) {
 		t.Fatal("SetHUDNodeSpacing accepted +Inf")
 	}
 }
+
+func makeHUDFragmentProject(t *testing.T) string {
+	t.Helper()
+	dir := t.TempDir()
+
+	gameYAML := `version: 1
+id: dev.example.fragments
+name: fragment-demo
+appVersion: 0.1.0
+window:
+  width: 640
+  height: 360
+display:
+  width: 640
+  height: 360
+`
+	if err := os.WriteFile(filepath.Join(dir, "game.yaml"), []byte(gameYAML), 0o644); err != nil {
+		t.Fatalf("write game.yaml: %v", err)
+	}
+	if err := os.MkdirAll(filepath.Join(dir, "locales"), 0o755); err != nil {
+		t.Fatalf("mkdir locales: %v", err)
+	}
+	if err := os.MkdirAll(filepath.Join(dir, "screens", "parts"), 0o755); err != nil {
+		t.Fatalf("mkdir screens/parts: %v", err)
+	}
+
+	writeLocale := func(file, loc string, stringsMap map[string]string) {
+		data, err := l10n.EncodeYAML(&l10n.StringTable{
+			Version: l10n.StringTableVersion,
+			Locale:  loc,
+			Strings: stringsMap,
+		})
+		if err != nil {
+			t.Fatalf("encode %s: %v", file, err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "locales", file), data, 0o644); err != nil {
+			t.Fatalf("write %s: %v", file, err)
+		}
+	}
+	writeLocale("en.yaml", "en", map[string]string{
+		"menu.title":   "Dungeon Run",
+		"menu.default": "Button",
+		"menu.play":    "Play",
+		"menu.continue": "Continue Run",
+		"menu.quit":    "Quit",
+	})
+	writeLocale("zh-Hans.yaml", "zh-Hans", map[string]string{
+		"menu.title":   "地牢奔跑",
+		"menu.default": "按钮",
+		"menu.play":    "开始游戏",
+		"menu.continue": "继续冒险",
+		"menu.quit":    "退出",
+	})
+
+	fragmentYAML := `version: 1
+name: big_button
+designWidth: 640
+designHeight: 360
+nodes:
+  - id: frame
+    type: vbox
+    width: 160
+    height: 36
+    padding:
+      top: 4
+      right: 10
+      bottom: 4
+      left: 10
+    background: "#263248"
+    cornerRadius: 6
+    children:
+      - id: label
+        type: button
+        width: 140
+        height: 28
+        sizeMode: fixed
+        textKey: menu.default
+        textColor: "#f0f4ff"
+        background: "#3b5280"
+        cornerRadius: 4
+        focusOrder: 1
+`
+	if err := os.WriteFile(filepath.Join(dir, "screens", "parts", "big_button.screen.yaml"), []byte(fragmentYAML), 0o644); err != nil {
+		t.Fatalf("write fragment: %v", err)
+	}
+
+	titleYAML := `version: 2
+name: title
+designWidth: 640
+designHeight: 360
+nodes:
+  - id: bg
+    type: color_rect
+    anchor: fill
+    background: "#10141c"
+  - id: heading
+    type: label
+    anchor: top_center
+    offset:
+      x: 0
+      y: 28
+    sizeMode: fit_text
+    height: 26
+    textKey: menu.title
+    textColor: "#f5f7fb"
+  - id: menu
+    type: vbox
+    anchor: center
+    offset:
+      x: 0
+      y: 16
+    spacing: 12
+    children:
+      - id: play
+        screen: screens/parts/big_button.screen.yaml
+        overrides:
+          label:
+            textKey: menu.play
+            background: "#2d6a4f"
+          frame:
+            width: 180
+      - id: quit
+        screen: screens/parts/big_button.screen.yaml
+        overrides:
+          label:
+            textKey: menu.quit
+            focusOrder: 2
+`
+	if err := os.WriteFile(filepath.Join(dir, "screens", "title.screen.yaml"), []byte(titleYAML), 0o644); err != nil {
+		t.Fatalf("write title screen: %v", err)
+	}
+	return dir
+}
+
+func TestHUDLayoutScreenFragmentsReadOnlyAndOverrides(t *testing.T) {
+	dir := makeHUDFragmentProject(t)
+	ed := newTestEditor(t)
+	if err := ed.OpenProject(dir); err != nil {
+		t.Fatalf("OpenProject: %v", err)
+	}
+	if err := ed.OpenHUDScreen("screens/title.screen.yaml"); err != nil {
+		t.Fatalf("OpenHUDScreen: %v", err)
+	}
+
+	// HUDTree should expose the instance root and its instanced children with metadata.
+	rows := ed.HUDTree()
+	rowByID := make(map[string]editor.HUDTreeRow, len(rows))
+	for _, r := range rows {
+		rowByID[r.ID] = r
+	}
+	playRow, ok := rowByID["play"]
+	if !ok {
+		t.Fatalf("expected play instance root in HUDTree, got %+v", rows)
+	}
+	if playRow.Instanced {
+		t.Fatalf("expected play instance root not to be marked Instanced")
+	}
+	if playRow.FragmentPath != "screens/parts/big_button.screen.yaml" {
+		t.Fatalf("play.FragmentPath = %q, want screens/parts/big_button.screen.yaml", playRow.FragmentPath)
+	}
+	if !playRow.HasOverrides {
+		t.Fatalf("expected play instance root to report HasOverrides=true")
+	}
+
+	playLabelRow, ok := rowByID["play/label"]
+	if !ok {
+		t.Fatalf("expected play/label in HUDTree, got %+v", rows)
+	}
+	if !playLabelRow.Instanced || playLabelRow.FragmentPath != "screens/parts/big_button.screen.yaml" || !playLabelRow.HasOverrides {
+		t.Fatalf("unexpected play/label row: %+v", playLabelRow)
+	}
+	quitFrameRow, ok := rowByID["quit/frame"]
+	if !ok {
+		t.Fatalf("expected quit/frame in HUDTree")
+	}
+	if !quitFrameRow.Instanced || quitFrameRow.HasOverrides {
+		t.Fatalf("unexpected quit/frame row: %+v", quitFrameRow)
+	}
+
+	if frag, ok := ed.HUDNodeIsInstanced("play/label"); !ok || frag != "screens/parts/big_button.screen.yaml" {
+		t.Fatalf("HUDNodeIsInstanced(play/label) = (%q, %v), want (screens/parts/big_button.screen.yaml, true)", frag, ok)
+	}
+	if _, ok := ed.HUDNodeIsInstanced("play"); ok {
+		t.Fatal("instance root play should not be instanced")
+	}
+
+	// Resolved layout frames and text widths must contain instanced nodes with overrides applied.
+	frames := ed.HUDLayoutFrames(848, 812)
+	if len(frames) != 4 {
+		t.Fatalf("HUDLayoutFrames returned %d frames, want 4", len(frames))
+	}
+	if frames[0].Built == nil || frames[0].Built.Widget("play/label") == nil {
+		t.Fatalf("expected resolved play/label widget in HUD layout frame")
+	}
+	if frames[0].Built.Widget("play/frame") == nil {
+		t.Fatalf("expected resolved play/frame widget in HUD layout frame")
+	}
+	ed.SelectHUDNode("play/label")
+	if widths := ed.HUDTextWidths(); len(widths) == 0 {
+		t.Fatalf("expected HUDTextWidths for instanced play/label")
+	}
+
+	// Structural edits on instanced nodes are refused.
+	if err := ed.SetHUDNodeAnchor("play/label", gameui.AnchorTopLeft); err == nil {
+		t.Fatal("expected SetHUDNodeAnchor on instanced node to fail")
+	}
+	if err := ed.SetHUDNodeSafeArea("play/label", false); err == nil {
+		t.Fatal("expected SetHUDNodeSafeArea on instanced node to fail")
+	}
+	if err := ed.SetHUDNodeOffset("play/label", 10, 10); err == nil {
+		t.Fatal("expected SetHUDNodeOffset on instanced node to fail")
+	}
+	if err := ed.ReorderHUDNode("play/label", -1); err == nil {
+		t.Fatal("expected ReorderHUDNode on instanced node to fail")
+	}
+	// Structural edit on the instance root itself is allowed.
+	if err := ed.SetHUDNodeOffset("play", 4, 0); err != nil {
+		t.Fatalf("SetHUDNodeOffset on instance root play failed: %v", err)
+	}
+	ed.Undo()
+
+	// Record original fragment file to confirm override edits never touch the fragment.
+	fragPath := filepath.Join(dir, "screens", "parts", "big_button.screen.yaml")
+	origFragBytes, err := os.ReadFile(fragPath)
+	if err != nil {
+		t.Fatalf("read fragment: %v", err)
+	}
+
+	// Edit overrides via UpdateHUDNodeOverride and SetHUDNodeSizeMode.
+	if err := ed.UpdateHUDNodeOverride("play/frame", func(ov *gameui.ScreenNodeOverride) {
+		w := float32(220)
+		ov.Width = &w
+	}); err != nil {
+		t.Fatalf("UpdateHUDNodeOverride(play/frame): %v", err)
+	}
+	if err := ed.SetHUDNodeSizeMode("play/label", gameui.SizeFitText); err != nil {
+		t.Fatalf("SetHUDNodeSizeMode(play/label): %v", err)
+	}
+
+	// Authored screen on disk must remain v2 with screen: and overrides:, never flattened.
+	titleBytes, err := os.ReadFile(filepath.Join(dir, "screens", "title.screen.yaml"))
+	if err != nil {
+		t.Fatalf("read saved title.screen.yaml: %v", err)
+	}
+	if !strings.Contains(string(titleBytes), "screen: screens/parts/big_button.screen.yaml") {
+		t.Fatalf("saved title.screen.yaml lost screen reference:\n%s", titleBytes)
+	}
+	if !strings.Contains(string(titleBytes), "width: 220") || !strings.Contains(string(titleBytes), "sizeMode: fit_text") {
+		t.Fatalf("saved title.screen.yaml missing overrides:\n%s", titleBytes)
+	}
+	afterFragBytes, err := os.ReadFile(fragPath)
+	if err != nil {
+		t.Fatalf("re-read fragment: %v", err)
+	}
+	if !bytes.Equal(origFragBytes, afterFragBytes) {
+		t.Fatalf("editing overrides modified fragment file on disk")
+	}
+
+	// Undo/Redo restores and reapplies overrides cleanly.
+	ed.Undo()
+	ov, ok := ed.HUDNodeOverride("play/label")
+	if !ok || ov.SizeMode != nil {
+		t.Fatalf("after Undo, expected play/label SizeMode override cleared, got %+v (ok=%v)", ov, ok)
+	}
+	ed.Redo()
+	ov, ok = ed.HUDNodeOverride("play/label")
+	if !ok || ov.SizeMode == nil || *ov.SizeMode != gameui.SizeFitText {
+		t.Fatalf("after Redo, expected play/label SizeMode=fit_text, got %+v (ok=%v)", ov, ok)
+	}
+
+	// Invalid override on instanced node (e.g. negative width) is refused.
+	if err := ed.UpdateHUDNodeOverride("play/frame", func(ov *gameui.ScreenNodeOverride) {
+		bad := float32(-5)
+		ov.Width = &bad
+	}); err == nil {
+		t.Fatal("expected negative width override to fail validation")
+	}
+
+	// Mount UI and verify read-only banner, override controls, width stepper, and Reset button.
+	ed.SelectHUDNode("play/frame")
+	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
+		return editor.EditorView(cx, ed)
+	}, nsgotest.Size(1440, 900))
+	app.Settle()
+
+	if !app.Exists("id:hud-instanced-banner") {
+		t.Fatal("expected hud-instanced-banner when instanced node is selected")
+	}
+	if !app.Exists("id:hud-section-overrides") {
+		t.Fatal("expected hud-section-overrides when instanced node is selected")
+	}
+	if !app.Exists("id:hud-tree-override-play/frame") {
+		t.Fatal("expected override dot in tree for play/frame")
+	}
+
+	app.Press("id:hud-override-width-inc")
+	app.Settle()
+	ov, ok = ed.HUDNodeOverride("play/frame")
+	if !ok || ov.Width == nil || *ov.Width != 230 {
+		t.Fatalf("after pressing width+, expected play/frame width override 230, got %+v (ok=%v)", ov, ok)
+	}
+
+	app.Press("id:hud-override-reset")
+	app.Settle()
+	if _, ok := ed.HUDNodeOverride("play/frame"); ok {
+		t.Fatal("expected hud-override-reset to clear play/frame overrides")
+	}
+}

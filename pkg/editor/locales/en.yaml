@@ -2207,11 +2207,18 @@ strings:
   hudLayout.emptyTitle: No HUD or menu screens yet
   hudLayout.errorTitle: Could not open {file}
   hudLayout.fill: Fill
+  hudLayout.fragmentHeading: FRAGMENT
+  hudLayout.fragmentNoOverrides: No overrides yet. Select any child node below to customize it for this instance.
+  hudLayout.fragmentOpen: Open fragment
+  hudLayout.fragmentType: Fragment · {file}
   hudLayout.gameCheckHeading: GAME CHECK · {screen}
   hudLayout.headerLabel: HUD layout header
+  hudLayout.height: Height
   hudLayout.increaseSpacing: Increase spacing
   hudLayout.inspectorEmptyHint: Select or open a screen file to inspect anchors, localized text width, and GAME CHECK diagnostics.
   hudLayout.inspectorRegionLabel: HUD node inspector
+  hudLayout.instancedBanner: Instanced from {file}. Structure is read-only here; edit per-use overrides below.
+  hudLayout.instancedTag: instanced (read-only)
   hudLayout.keepInSafeArea: Keep inside the safe area
   hudLayout.language: Language
   hudLayout.languageItemLabel: Language {language}
@@ -2232,6 +2239,18 @@ strings:
   hudLayout.overlay.focusOrder: Focus order
   hudLayout.overlay.safeAreas: Safe areas
   hudLayout.overlay.touchAreas: Touch areas
+  hudLayout.override.background: Background
+  hudLayout.override.decreaseHeight: Decrease height override
+  hudLayout.override.decreaseWidth: Decrease width override
+  hudLayout.override.increaseHeight: Increase height override
+  hudLayout.override.increaseWidth: Increase width override
+  hudLayout.override.reset: Reset
+  hudLayout.override.resetLabel: Reset overrides for {id}
+  hudLayout.override.sprite: Sprite
+  hudLayout.override.spriteFrame: Frame
+  hudLayout.override.textColor: Text color
+  hudLayout.override.textKey: Text key
+  hudLayout.overridesHeading: OVERRIDES
   hudLayout.play: Play
   hudLayout.railFooterHint: 'By hand: order inside a container, spacing, and dragging touch controls. The agent builds the rest.'
   hudLayout.screenError: error
