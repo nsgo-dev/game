@@ -7,6 +7,7 @@ import (
 	"image/color"
 	"os"
 	"strings"
+	"sync"
 	"testing"
 	"testing/fstest"
 	"time"
@@ -786,4 +787,374 @@ func TestRendererHandleEdgeCasesRollbackAndDynamicOccluder(t *testing.T) {
 	if _, err := r1.Add(wallBuilt); err == nil {
 		t.Error("Add on closed renderer succeeded")
 	}
+}
+
+func TestRendererRemoveAndReAddBetweenPrepareAndDraw(t *testing.T) {
+	fsys := makeDynamicTestFS(t)
+	assets := scenemodel.NewAssets(fsys)
+
+	sr := gpu.NewSoftwareRenderer(32, 32, gpu.FormatDepth24Plus)
+	t.Cleanup(sr.Close)
+	dev := sr.Device()
+
+	world := scene3d.NewScene()
+	baseDoc := &sceneformat.SceneDoc{
+		Version: sceneformat.CurrentVersion,
+		Layers: []sceneformat.LayerDoc{{
+			Name: "main",
+			Objects: []sceneformat.ObjectDoc{
+				{ID: "sun", RotX: -0.7, RotY: 0.4, Light: &sceneformat.LightDoc{Kind: sceneformat.LightDirectional, Shadows: true}},
+			},
+		}},
+	}
+	baseBuilt, err := scenemodel.Build(baseDoc, world.Root(), assets)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r, err := scenemodel.NewRenderer(nil, dev, baseBuilt, scenemodel.RendererOptions{Label: "aba"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = r.Close() })
+
+	cam := scene3d.NewPerspectiveCamera(math3d.Vec3{Z: 4}, math3d.DegToRad(45), 1, 0.1, 40)
+	cam.LookAt(math3d.Vec3{}, math3d.Vec3Up())
+
+	// Add h1 at origin, PrepareScene, then Remove(h1) AND Add(h2) (reusing h1's handle slot)
+	// before RecordShadows and Draw run. Neither pass may panic or draw h2 into the stale plan.
+	b1, err := scenemodel.BuildObject(&sceneformat.ObjectDoc{ID: "box1", Mesh: sceneformat.MeshBox}, world.Root(), assets)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h1, err := r.Add(b1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.PrepareScene(cam); err != nil {
+		t.Fatal(err)
+	}
+
+	r.Remove(h1)
+	b2, err := scenemodel.BuildPrefab("prefabs/projectile.scene.yaml", world.Root(), assets)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h2, err := r.Add(b2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Remove(h2)
+
+	enc := dev.BeginEncoder()
+	r.RecordShadows(enc)
+	pass := enc.BeginRenderPass(gpu.RenderPassDesc{
+		ColorAttachments: []gpu.ColorAttachment{{LoadOp: gpu.LoadClear, StoreOp: gpu.StoreStore, ClearColor: core.RGB(clearHex)}},
+		DepthStencil:     &gpu.DepthStencilAttachment{DepthLoadOp: gpu.LoadClear, DepthStoreOp: gpu.StoreDiscard, ClearDepth: 1},
+	})
+	r.Draw(pass)
+	pass.End()
+	dev.Submit(enc.Finish())
+	sr.WaitIdle()
+	if err := sr.LastError(); err != nil {
+		t.Fatalf("software renderer error: %v", err)
+	}
+	// Center pixel must remain clear background because h1 was removed and h2 was added after PrepareScene.
+	bg := sr.Image().RGBAAt(0, 0)
+	center := sr.Image().RGBAAt(16, 16)
+	if center != bg {
+		t.Fatalf("stale plan drew reused handle slot at center: got %v, want background %v", center, bg)
+	}
+}
+
+func TestRendererAsyncUploaderSharedCancelReAddFailureAndClose(t *testing.T) {
+	fsys := makeDynamicTestFS(t)
+	assets := scenemodel.NewAssets(fsys)
+
+	stepUntil := func(t *testing.T, u *render3d.Uploader, cond func() bool) {
+		t.Helper()
+		deadline := time.Now().Add(5 * time.Second)
+		for !cond() {
+			if time.Now().After(deadline) {
+				t.Fatalf("timed out waiting for uploader (pending=%d)", u.Pending())
+			}
+			u.Step()
+			time.Sleep(time.Millisecond)
+		}
+	}
+
+	t.Run("remove_first_waiter_keeps_shared_upload_alive_for_second", func(t *testing.T) {
+		sr := gpu.NewSoftwareRenderer(32, 24, gpu.FormatDepth24Plus)
+		t.Cleanup(sr.Close)
+		u := render3d.NewUploader(nil, sr.Device(), render3d.UploaderOptions{BytesPerFrame: 256, ChunkBytes: 128, Workers: 2})
+		t.Cleanup(func() { _ = u.Close() })
+
+		world := scene3d.NewScene()
+		base, _ := scenemodel.Build(&sceneformat.SceneDoc{Version: 2}, world.Root(), assets)
+		r, err := scenemodel.NewRenderer(nil, sr.Device(), base, scenemodel.RendererOptions{Label: "shared-cancel", Uploader: u})
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = r.Close() })
+
+		nA, nB := scene3d.NewNode("a"), scene3d.NewNode("b")
+		_ = world.Root().AddChild(nA)
+		_ = world.Root().AddChild(nB)
+		bA, err := scenemodel.BuildPrefab("prefabs/crate.scene.yaml", nA, assets)
+		if err != nil {
+			t.Fatal(err)
+		}
+		bB, err := scenemodel.BuildPrefab("prefabs/crate.scene.yaml", nB, assets)
+		if err != nil {
+			t.Fatal(err)
+		}
+		hA, err := r.Add(bA)
+		if err != nil {
+			t.Fatal(err)
+		}
+		hB, err := r.Add(bB)
+		if err != nil {
+			t.Fatal(err)
+		}
+		// Remove A before the shared upload completes; B must still complete cleanly.
+		r.Remove(hA)
+		stepUntil(t, u, func() bool { return hB.Ready() })
+		if hB.Err() != nil || r.DrawableCount() != 2 {
+			t.Fatalf("hB after removing hA: err=%v drawables=%d", hB.Err(), r.DrawableCount())
+		}
+		r.Remove(hB)
+	})
+
+	t.Run("remove_then_readd_before_canceled_callback_fires", func(t *testing.T) {
+		sr := gpu.NewSoftwareRenderer(32, 24, gpu.FormatDepth24Plus)
+		t.Cleanup(sr.Close)
+		u := render3d.NewUploader(nil, sr.Device(), render3d.UploaderOptions{BytesPerFrame: 256, ChunkBytes: 128, Workers: 2})
+		t.Cleanup(func() { _ = u.Close() })
+
+		world := scene3d.NewScene()
+		base, _ := scenemodel.Build(&sceneformat.SceneDoc{Version: 2}, world.Root(), assets)
+		r, err := scenemodel.NewRenderer(nil, sr.Device(), base, scenemodel.RendererOptions{Label: "readd", Uploader: u})
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = r.Close() })
+
+		nA, nC := scene3d.NewNode("a"), scene3d.NewNode("c")
+		_ = world.Root().AddChild(nA)
+		_ = world.Root().AddChild(nC)
+		bA, _ := scenemodel.BuildPrefab("prefabs/crate.scene.yaml", nA, assets)
+		bC, _ := scenemodel.BuildPrefab("prefabs/crate.scene.yaml", nC, assets)
+
+		hA, err := r.Add(bA)
+		if err != nil {
+			t.Fatal(err)
+		}
+		r.Remove(hA)
+		// Immediately re-add before Step drains hA's canceled upload callbacks.
+		hC, err := r.Add(bC)
+		if err != nil {
+			t.Fatal(err)
+		}
+		stepUntil(t, u, func() bool { return hC.Ready() && u.Pending() == 0 })
+		if hC.Err() != nil || r.DrawableCount() != 2 {
+			t.Fatalf("hC after cancel+readd: err=%v drawables=%d", hC.Err(), r.DrawableCount())
+		}
+		r.Remove(hC)
+	})
+
+	t.Run("shared_inflight_failure_reports_err_to_all_waiters_and_cleans_up", func(t *testing.T) {
+		sr := gpu.NewSoftwareRenderer(32, 24, gpu.FormatDepth24Plus)
+		t.Cleanup(sr.Close)
+		u := render3d.NewUploader(nil, sr.Device(), render3d.UploaderOptions{BytesPerFrame: 256, ChunkBytes: 128, Workers: 2})
+
+		world := scene3d.NewScene()
+		base, _ := scenemodel.Build(&sceneformat.SceneDoc{Version: 2}, world.Root(), assets)
+		r, err := scenemodel.NewRenderer(nil, sr.Device(), base, scenemodel.RendererOptions{Label: "shared-fail", Uploader: u})
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = r.Close() })
+
+		cam := scene3d.NewPerspectiveCamera(math3d.Vec3{Z: 4}, math3d.DegToRad(45), 1, 0.1, 40)
+		cam.LookAt(math3d.Vec3{}, math3d.Vec3Up())
+		baseStats, err := r.Prepare(cam, levelLights)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		nA, nB := scene3d.NewNode("a"), scene3d.NewNode("b")
+		_ = world.Root().AddChild(nA)
+		_ = world.Root().AddChild(nB)
+		bA, _ := scenemodel.BuildPrefab("prefabs/crate.scene.yaml", nA, assets)
+		bB, _ := scenemodel.BuildPrefab("prefabs/crate.scene.yaml", nB, assets)
+		hA, err := r.Add(bA)
+		if err != nil {
+			t.Fatal(err)
+		}
+		hB, err := r.Add(bB)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		// Close uploader while shared uploads are in flight: aborts jobs and notifies both handles.
+		if err := u.Close(); err != nil {
+			t.Fatal(err)
+		}
+		if hA.Ready() || hB.Ready() {
+			t.Fatalf("failed handles reported Ready: hA=%v hB=%v", hA.Ready(), hB.Ready())
+		}
+		if !errors.Is(hA.Err(), render3d.ErrUploaderClosed) || !errors.Is(hB.Err(), render3d.ErrUploaderClosed) {
+			t.Fatalf("waiter errors: hA=%v hB=%v, want ErrUploaderClosed", hA.Err(), hB.Err())
+		}
+		r.Remove(hA)
+		r.Remove(hB)
+		afterStats, err := r.Prepare(cam, levelLights)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if afterStats.BufferBytes != baseStats.BufferBytes || afterStats.TextureBytes != baseStats.TextureBytes {
+			t.Fatalf("failed shared upload leaked bytes: buf %d->%d tex %d->%d",
+				baseStats.BufferBytes, afterStats.BufferBytes, baseStats.TextureBytes, afterStats.TextureBytes)
+		}
+	})
+
+	t.Run("renderer_close_while_uploads_inflight", func(t *testing.T) {
+		sr := gpu.NewSoftwareRenderer(32, 24, gpu.FormatDepth24Plus)
+		t.Cleanup(sr.Close)
+		u := render3d.NewUploader(nil, sr.Device(), render3d.UploaderOptions{BytesPerFrame: 256, ChunkBytes: 128, Workers: 2})
+		t.Cleanup(func() { _ = u.Close() })
+
+		world := scene3d.NewScene()
+		base, _ := scenemodel.Build(&sceneformat.SceneDoc{Version: 2}, world.Root(), assets)
+		r, err := scenemodel.NewRenderer(nil, sr.Device(), base, scenemodel.RendererOptions{Label: "close-inflight", Uploader: u})
+		if err != nil {
+			t.Fatal(err)
+		}
+		nA := scene3d.NewNode("a")
+		_ = world.Root().AddChild(nA)
+		bA, _ := scenemodel.BuildPrefab("prefabs/crate.scene.yaml", nA, assets)
+		hA, err := r.Add(bA)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := r.Close(); err != nil {
+			t.Fatal(err)
+		}
+		if hA.Valid() || hA.Ready() || hA.Err() != nil {
+			t.Fatalf("handle after Renderer.Close: valid=%v ready=%v err=%v", hA.Valid(), hA.Ready(), hA.Err())
+		}
+		// Draining uploader callbacks after Renderer.Close must not panic or leak.
+		stepUntil(t, u, func() bool { return u.Pending() == 0 })
+	})
+}
+
+func TestAssetsConcurrentBuildPrefabAndBuildObject(t *testing.T) {
+	fsys := makeDynamicTestFS(t)
+	assets := scenemodel.NewAssets(fsys)
+
+	var wg sync.WaitGroup
+	errCh := make(chan error, 16)
+	for i := range 8 {
+		wg.Add(2)
+		go func(id int) {
+			defer wg.Done()
+			p := scene3d.NewNode(fmt.Sprintf("prefab_%d", id))
+			b, err := scenemodel.BuildPrefab("prefabs/crate.scene.yaml", p, assets)
+			if err != nil {
+				errCh <- err
+				return
+			}
+			if len(b.Drawables) != 2 {
+				errCh <- fmt.Errorf("prefab %d drawables = %d, want 2", id, len(b.Drawables))
+			}
+		}(i)
+		go func(id int) {
+			defer wg.Done()
+			p := scene3d.NewNode(fmt.Sprintf("obj_%d", id))
+			b, err := scenemodel.BuildObject(&sceneformat.ObjectDoc{
+				ID:       fmt.Sprintf("bolt_%d", id),
+				Mesh:     sceneformat.MeshSphere,
+				Material: "materials/projectile.material.yaml",
+			}, p, assets)
+			if err != nil {
+				errCh <- err
+				return
+			}
+			if len(b.Drawables) != 1 {
+				errCh <- fmt.Errorf("obj %d drawables = %d, want 1", id, len(b.Drawables))
+			}
+		}(i)
+	}
+	wg.Wait()
+	close(errCh)
+	for err := range errCh {
+		t.Fatal(err)
+	}
+}
+
+func TestBuildObjectCSGSharesGPUMesh(t *testing.T) {
+	assets := scenemodel.NewAssets(makeDynamicTestFS(t))
+	sr := gpu.NewSoftwareRenderer(32, 32, gpu.FormatDepth24Plus)
+	t.Cleanup(sr.Close)
+
+	world := scene3d.NewScene()
+	base, err := scenemodel.Build(&sceneformat.SceneDoc{Version: 2}, world.Root(), assets)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r, err := scenemodel.NewRenderer(nil, sr.Device(), base, scenemodel.RendererOptions{Label: "csg-dyn"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = r.Close() })
+
+	cam := scene3d.NewPerspectiveCamera(math3d.Vec3{Z: 5}, math3d.DegToRad(45), 1, 0.1, 40)
+	cam.LookAt(math3d.Vec3{}, math3d.Vec3Up())
+
+	makeCSG := func(id string, x float32) *sceneformat.ObjectDoc {
+		return &sceneformat.ObjectDoc{
+			ID: id,
+			X:  x,
+			CSG: &sceneformat.CSGDoc{
+				Shape:     "box",
+				Size:      [3]float32{2, 2, 2},
+				Collision: true,
+			},
+		}
+	}
+	b1, err := scenemodel.BuildObject(makeCSG("block1", -2), world.Root(), assets)
+	if err != nil {
+		t.Fatalf("BuildObject CSG 1: %v", err)
+	}
+	if b1.CSGColliders["block1"] == nil {
+		t.Fatal("BuildObject CSG missing TriMeshCollider")
+	}
+	h1, err := r.Add(b1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s1, err := r.Prepare(cam, levelLights)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	b2, err := scenemodel.BuildObject(makeCSG("block2", 2), world.Root(), assets)
+	if err != nil {
+		t.Fatalf("BuildObject CSG 2: %v", err)
+	}
+	h2, err := r.Add(b2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s2, err := r.Prepare(cam, levelLights)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Adding a second identical CSG block must only grow BufferBytes by per-part uniform buffers, not re-upload the mesh.
+	delta := s2.BufferBytes - s1.BufferBytes
+	wantDelta := uint64(render3d.PBRDrawUniformSize + render3d.ProbeIBLUniformSize)
+	if delta != wantDelta {
+		t.Fatalf("second identical CSG block grew BufferBytes by %d, want %d (shared mesh)", delta, wantDelta)
+	}
+	r.Remove(h1)
+	r.Remove(h2)
 }

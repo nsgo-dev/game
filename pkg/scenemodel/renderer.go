@@ -496,6 +496,7 @@ type Renderer struct {
 	freeHandles   []uint32
 	activeHandles []uint32
 	liveDrawables int
+	planSeq       uint64
 
 	residentBufferBytes  uint64
 	residentTextureBytes uint64
@@ -1683,9 +1684,11 @@ func (r *Renderer) prepare(cam *scene3d.Camera, lights render3d.LightRig, localL
 		skyTex = skyCube.Texture()
 	}
 
+	r.planSeq++
 	r.items = r.items[:0]
 	for _, hSlot := range r.activeHandles {
 		he := &r.handles[hSlot]
+		he.preparedSeq = r.planSeq
 		for pi := range he.parts {
 			pr := &he.parts[pi]
 			d := pr.drawable
@@ -1809,11 +1812,22 @@ func (r *Renderer) RecordShadows(target render3d.ShadowPassTarget) {
 		passTarget = &r.shadowTarget
 	}
 	fc := r.activeCapture()
-	meshAt := func(id uint32) *render3d.GPUMesh {
-		if int(id) >= len(r.meshes) || r.meshes[id] == nil {
+	casterMesh := func(it *render3d.DrawItem) *render3d.GPUMesh {
+		if it.Blend == render3d.BlendAlphaBlend {
 			return nil
 		}
-		return r.meshes[id].gpu
+		hSlot, pIdx := int(it.ID>>32), int(uint32(it.ID))
+		if hSlot >= len(r.handles) {
+			return nil
+		}
+		he := &r.handles[hSlot]
+		if !he.alive || !he.ready || he.preparedSeq != r.planSeq || pIdx >= len(he.parts) {
+			return nil
+		}
+		if int(it.MeshID) >= len(r.meshes) || r.meshes[it.MeshID] == nil {
+			return nil
+		}
+		return r.meshes[it.MeshID].gpu
 	}
 	if r.dirShadowActive && r.dirShadow != nil {
 		pushDebugGroup(target, "render3d.shadow.directional")
@@ -1830,10 +1844,7 @@ func (r *Renderer) RecordShadows(target render3d.ShadowPassTarget) {
 				}, r.dirShadow.DepthTexture(), true)
 			}
 			for i := range r.items {
-				if r.items[i].Blend == render3d.BlendAlphaBlend {
-					continue
-				}
-				gm := meshAt(r.items[i].MeshID)
+				gm := casterMesh(&r.items[i])
 				if gm == nil {
 					continue
 				}
@@ -1864,10 +1875,7 @@ func (r *Renderer) RecordShadows(target render3d.ShadowPassTarget) {
 				}, r.spotShadow.DepthTexture(), true)
 			}
 			for i := range r.items {
-				if r.items[i].Blend == render3d.BlendAlphaBlend {
-					continue
-				}
-				gm := meshAt(r.items[i].MeshID)
+				gm := casterMesh(&r.items[i])
 				if gm == nil {
 					continue
 				}
@@ -1898,10 +1906,7 @@ func (r *Renderer) RecordShadows(target render3d.ShadowPassTarget) {
 					}, r.pointShadow.DepthTexture(), true)
 				}
 				for i := range r.items {
-					if r.items[i].Blend == render3d.BlendAlphaBlend {
-						continue
-					}
-					gm := meshAt(r.items[i].MeshID)
+					gm := casterMesh(&r.items[i])
 					if gm == nil {
 						continue
 					}
@@ -2040,7 +2045,7 @@ func (r *Renderer) partRecordFor(id uint64) *partRecord {
 		return nil
 	}
 	he := &r.handles[hSlot]
-	if !he.alive || !he.ready || pIdx >= len(he.parts) {
+	if !he.alive || !he.ready || he.preparedSeq != r.planSeq || pIdx >= len(he.parts) {
 		return nil
 	}
 	return &he.parts[pIdx]

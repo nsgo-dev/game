@@ -202,6 +202,9 @@ func (r *viewport3DRenderer) render(enc renderPassEncoder, w, h int) (bool, erro
 		ed.vp3d.gpuStatsValid = true
 		ed.vp3d.gpuStatsGen = s.gen
 		ed.vp3d.gpuStatsRev = ed.revision
+	} else {
+		ed.vp3d.gpuStatsValid = false
+		ed.vp3d.gpuStats = render3d.RenderStats{}
 	}
 	if defaultSky {
 		r.sky.WriteCamera(cam)
@@ -250,6 +253,10 @@ func (r *viewport3DRenderer) close() error {
 		r.sky = nil
 	}
 	r.hasDrawn, r.failErr = false, nil
+	if r.ed != nil {
+		r.ed.vp3d.gpuStatsValid = false
+		r.ed.vp3d.gpuStats = render3d.RenderStats{}
+	}
 	return err
 }
 
@@ -296,6 +303,9 @@ func viewport3DView(cx *core.Scope, ed *Editor, overlay core.Node) core.Node {
 				if ed.revision == before+1 {
 					// Telling the canvas to draw only the overlays changes nothing the frame just drawn shows.
 					r.drawn.rev = ed.revision
+					if ed.vp3d.gpuStatsValid && ed.vp3d.gpuStatsRev == before {
+						ed.vp3d.gpuStatsRev = ed.revision
+					}
 				}
 			}
 		},
