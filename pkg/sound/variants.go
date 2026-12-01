@@ -241,6 +241,10 @@ type CueOptions struct {
 	// Priority is the playback priority applied to Effects created by Mixer.Cue
 	// and used as a fallback when playing a Clip whose Effect leaves Priority at 0.
 	Priority int
+
+	// Caption is the accessibility caption applied to Effects created by Mixer.Cue
+	// and used as a fallback when playing a Clip whose Effect leaves Caption.Key empty.
+	Caption Caption
 }
 
 // CuePick is the outcome of a single Cue.Pick call.
@@ -280,6 +284,7 @@ type Cue struct {
 	noRepeatWindow int
 	concurrency    string
 	priority       int
+	caption        Caption
 
 	seed      uint64
 	rng       xoshiro256ss
@@ -345,6 +350,7 @@ func NewCue(seed uint64, opts CueOptions) *Cue {
 		noRepeatWindow: window,
 		concurrency:    opts.Concurrency,
 		priority:       opts.Priority,
+		caption:        opts.Caption,
 		seed:           seed,
 		rng:            newXoshiro256ss(seed),
 		src:            opts.Source,
@@ -429,6 +435,22 @@ func (c *Cue) VolumeRange() (min, max float64) { return c.volumeMin, c.volumeMax
 
 // NoRepeatWindow returns the effective repeat-avoidance window size (0 when disabled).
 func (c *Cue) NoRepeatWindow() int { return c.noRepeatWindow }
+
+// Caption returns the accessibility caption metadata attached to c.
+func (c *Cue) Caption() Caption {
+	if c == nil {
+		return Caption{}
+	}
+	return c.caption
+}
+
+// SetCaption updates the accessibility caption metadata attached to c.
+func (c *Cue) SetCaption(caption Caption) {
+	if c == nil {
+		return
+	}
+	c.caption = caption
+}
 
 // Pick deterministically selects the next clip according to the cue's repeat window and weights,
 // samples Pitch in [PitchMin, PitchMax] and Volume in [VolumeMin, VolumeMax], and updates repeat history.
@@ -556,6 +578,9 @@ func (c *Cue) mergePlayOptions(effect *Effect, opts PlayOptions) PlayOptions {
 	if !opts.HasPriority && opts.Priority == 0 && (effect == nil || effect.Priority == 0) && c.priority != 0 {
 		opts.Priority = c.priority
 	}
+	if opts.Caption.Key == "" && (effect == nil || effect.Caption.Key == "") && c.caption.Key != "" {
+		opts.Caption = c.caption
+	}
 	return opts
 }
 
@@ -618,6 +643,7 @@ func (m *Mixer) Cue(group string, limit int, seed uint64, opts CueOptions, sound
 		eff := m.Effect(s, group, limit)
 		eff.Concurrency = opts.Concurrency
 		eff.Priority = opts.Priority
+		eff.Caption = opts.Caption
 		clips = append(clips, EffectClip(eff))
 	}
 	opts.Clips = clips

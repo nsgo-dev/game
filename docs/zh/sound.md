@@ -361,7 +361,24 @@ func TestMixerCrossfadeAndMute(t *testing.T) {
 
 ## 空间声音的字幕
 
-`Effect.SetCaption(label, callback)` 会在 `PlayAt`、`PlayAt3D`、它们的 `With` 形式，或在某个位置播放该音效的 `Cue` 开始一次播放时，以 `label` 和听者的声像值调用 `callback`，字幕的方向因此就是玩家听到声音的方向。普通的 `Play` 没有位置，不会调用它；传入 nil 回调即可移除。把它接到 `a11y.CaptionEmitter.Emit`：它在 `CaptionTrack` 上显示字幕，并丢弃 `MinInterval`（默认 `a11y.DefaultCaptionMinInterval`，250 毫秒，按字幕轨道的时钟计）内重复的同一标签：
+在 `Effect.Caption`、`CueOptions.Caption` / `Cue.SetCaption` 或 `*.sound.yaml` 资源的 `caption:`（`resource.Sound.Caption`）上配置 `sound.Caption`（指向 `l10n` 字符串表的 `Key` 或直接回退文本、`Kind`：`sound.CaptionSFX` / `sound.CaptionImportant` / `sound.CaptionMusic` / `sound.CaptionChatter` 以及 `MinInterval`），再通过 `a11y.BindSoundCaptions`（底层安装 `Mixer.SetCaptionHandler`）一次性接到混音器：
+
+```go
+_, unbind := a11y.BindSoundCaptions(mixer, captions, a11y.SoundCaptionOptions{
+	Localizer: localizer,
+})
+defer unbind()
+
+door.Caption = sound.Caption{
+	Key:         "sfx.door_creak",
+	Kind:        sound.CaptionSFX,
+	MinInterval: 300 * time.Millisecond,
+}
+```
+
+每次 `PlayAt`、`PlayAt3D`、`Play3D`（以及它们的 `With` 和 `Cue` 形式）都会发出 `sound.CaptionEvent`，携带单声道居中前的真实立体声 `Pan`、3D 前后投影 `Front`（`Spatial3D.Front`，`+1` 正前到 `-1` 正后）、屏幕方位角 `Angle` 与可听响度 `Loudness`，让 `CaptionsView` 与 `SoundIndicatorView` 与听者感知一致。普通的 `Play` 也会以 `Positional: false`、`Pan: 0` 上报带有字幕的音效。
+
+若只需按单个音效注册回调而不安装全局混音器处理器，`Effect.SetCaption(label, callback)` 会在空间播放（`PlayAt`、`PlayAt3D`、`Play3D` 及其 `With` / `Cue` 形式）时传入 `label` 与声像，可直接配合 `a11y.CaptionEmitter.Emit` 使用：
 
 ```go
 emitter := a11y.NewCaptionEmitter(captions)
@@ -378,7 +395,7 @@ door.SetCaption("门吱呀作响", func(label string, pan float32) {
 
 ### 声音资源
 
-`resource.Sound` 文件定义总线、声音限制、确定性变体模式、音高与音量范围、带权重的音频片段及可选 3D 衰减。
+`resource.Sound` 文件（`*.sound.yaml`）定义总线、声音限制、确定性变体模式、音高与音量范围、带权重的音频片段、可选 3D 衰减，以及可选的 `caption`（`key`、`kind: sfx | important | music | chatter`、`minInterval`），可通过 `SoundCaption.SoundCaption()` 转为 `sound.Caption`。
 
 ### 自适应音乐资源
 

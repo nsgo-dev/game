@@ -116,3 +116,7 @@ r := dialogue.NewRunner(script, dialogue.Options{
 ## 存档
 
 `State` 以 `State` 返回 runner 的变量与节点访问次数，可以编码为 JSON 存入 [save](save.md) 存档槽；`LoadState` 把它恢复到由同一脚本创建的 runner 中。读档后从要继续的节点调用 `Start`。
+
+## 对话字幕
+
+`a11y.NewDialogueCaptionBridge(captions)` 通过 `ShowStep(step)`（或 `ShowLine(line)`）将 `Runner.Start`、`Runner.Continue` 与 `Runner.Choose` 返回的步骤同步到 `a11y.CaptionTrack`，在等待选项期间保留当前台词，并在 `StepEnded` 或 `Clear()` 时撤下字幕。

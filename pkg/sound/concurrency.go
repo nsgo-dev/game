@@ -134,6 +134,8 @@ type PlayOptions struct {
 	Priority int
 	// HasPriority forces Priority (including 0) to override Effect.Priority.
 	HasPriority bool
+	// Caption overrides Effect.Caption for this playback when Caption.Key is non-empty.
+	Caption Caption
 }
 
 // MixerDebugSnapshot summarizes active voice usage, concurrency groups, and bus ducking on a Mixer

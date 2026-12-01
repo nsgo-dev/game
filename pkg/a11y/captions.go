@@ -79,6 +79,18 @@ type Caption struct {
 	Kind CaptionKind
 	// Direction is an optional stereo pan hint in [-1, +1] (-1 left, +1 right).
 	Direction float32
+	// Front is an optional 3D forward projection in [-1, +1] (+1 ahead, -1 behind), used when Has3D is true.
+	Front float32
+	// Has3D reports whether Front carries a 3D front/behind cue.
+	Has3D bool
+	// Angle is an optional screen-space bearing in radians (0 right, +pi/2 down/behind,
+	// pi/-pi left, -pi/2 up/ahead), used by SoundIndicatorView when HasAngle is true.
+	Angle float32
+	// HasAngle reports whether Angle carries a directional bearing for SoundIndicatorView.
+	HasAngle bool
+	// Loudness is an optional audible playback level in [0, 1] used by SoundIndicatorView
+	// to scale arc prominence; 0 defaults to full prominence (1).
+	Loudness float32
 	// Duration is the total lifetime of the caption.
 	Duration time.Duration
 	// Remaining is the time left before the caption expires.
@@ -112,6 +124,13 @@ func FormatCaptionParts(c Caption, importantPrefix, musicPrefix string) (prefix,
 		prefix = "[<] "
 	} else if c.Direction >= directionalThreshold {
 		suffix = " [>]"
+	}
+	if c.Has3D {
+		if c.Front >= directionalThreshold {
+			prefix += "[^] "
+		} else if c.Front <= -directionalThreshold {
+			suffix = " [v]" + suffix
+		}
 	}
 
 	qual := formatQualifier(c.Qualifier)
@@ -398,15 +417,17 @@ type CaptionTrack struct {
 	// speaker names are always shown.
 	SpeakerRepeatGap time.Duration
 
-	nextID         uint64
-	captions       []Caption
-	clock          time.Duration
-	lastSpeaker    string
-	lastQualifier  string
-	lastSpeakerEnd time.Duration
-	lastSpeakerID  uint64
-	version        uint64
-	rev            *core.Signal[uint64]
+	nextID           uint64
+	captions         []Caption
+	clock            time.Duration
+	lastSpeaker      string
+	lastQualifier    string
+	lastSpeakerEnd   time.Duration
+	lastSpeakerID    uint64
+	version          uint64
+	rev              *core.Signal[uint64]
+	indicatorVersion uint64
+	indicatorRev     *core.Signal[uint64]
 }
 
 // NewCaptionTrack returns a CaptionTrack bound to cx's reactive graph with
@@ -462,6 +483,14 @@ func (t *CaptionTrack) bump() {
 	if t.rev != nil {
 		t.rev.Set(t.version)
 	}
+	t.bumpIndicator()
+}
+
+func (t *CaptionTrack) bumpIndicator() {
+	t.indicatorVersion++
+	if t.indicatorRev != nil {
+		t.indicatorRev.Set(t.indicatorVersion)
+	}
 }
 
 // Show adds c to the track, assigning an ID and defaults if unset, enforcing
@@ -483,6 +512,20 @@ func (t *CaptionTrack) Show(c Caption) uint64 {
 		c.Direction = 0
 	} else {
 		c.Direction = clampFloat32(c.Direction, -1, 1)
+	}
+	if math.IsNaN(float64(c.Front)) || math.IsInf(float64(c.Front), 0) {
+		c.Front = 0
+	} else {
+		c.Front = clampFloat32(c.Front, -1, 1)
+	}
+	if math.IsNaN(float64(c.Angle)) || math.IsInf(float64(c.Angle), 0) {
+		c.Angle = 0
+		c.HasAngle = false
+	}
+	if math.IsNaN(float64(c.Loudness)) || math.IsInf(float64(c.Loudness), 0) {
+		c.Loudness = 0
+	} else {
+		c.Loudness = clampFloat32(c.Loudness, 0, 1)
 	}
 
 	if c.Kind == CaptionDialogue && strings.TrimSpace(c.Speaker) != "" {
@@ -599,6 +642,8 @@ func (t *CaptionTrack) Update(dt time.Duration) {
 	t.captions = kept
 	if expired {
 		t.bump()
+	} else if t.indicatorRev != nil && len(t.captions) > 0 {
+		t.bumpIndicator()
 	}
 }
 

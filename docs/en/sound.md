@@ -361,7 +361,24 @@ func TestMixerCrossfadeAndMute(t *testing.T) {
 
 ## Captions for positional sounds
 
-`Effect.SetCaption(label, callback)` calls `callback` with `label` and the listener pan each time `PlayAt`, `PlayAt3D`, their `With` forms, or a `Cue` playing the effect at a position starts a playback, so a caption points where the player hears the sound. Plain `Play` has no position and does not call it; a nil callback removes it. Connect it to `a11y.CaptionEmitter.Emit`, which shows the caption on a `CaptionTrack` and drops a label repeated within `MinInterval` (default `a11y.DefaultCaptionMinInterval`, 250 ms, on the track's clock):
+Attach `sound.Caption` (`Key` into an `l10n` table or literal fallback, `Kind`: `sound.CaptionSFX`, `sound.CaptionImportant`, `sound.CaptionMusic`, or `sound.CaptionChatter`, and `MinInterval`) to an `Effect.Caption`, `CueOptions.Caption` / `Cue.SetCaption`, or `caption:` in a `*.sound.yaml` resource (`resource.Sound.Caption`), then connect the mixer once with `a11y.BindSoundCaptions` (which installs `Mixer.SetCaptionHandler`):
+
+```go
+_, unbind := a11y.BindSoundCaptions(mixer, captions, a11y.SoundCaptionOptions{
+	Localizer: localizer,
+})
+defer unbind()
+
+door.Caption = sound.Caption{
+	Key:         "sfx.door_creak",
+	Kind:        sound.CaptionSFX,
+	MinInterval: 300 * time.Millisecond,
+}
+```
+
+Every `PlayAt`, `PlayAt3D`, `Play3D` (and their `With` and `Cue` forms) reports a `sound.CaptionEvent` carrying the pre-mono stereo `Pan`, 3D `Front` (`Spatial3D.Front`, `+1` ahead to `-1` behind), screen-space bearing `Angle`, and audible `Loudness` so `CaptionsView` and `SoundIndicatorView` match what the listener hears. Plain `Play` also reports captioned effects with `Positional: false` and `Pan: 0`.
+
+For a per-effect callback without a mixer-wide handler, `Effect.SetCaption(label, callback)` calls `callback` with `label` and the listener pan on positional plays (`PlayAt`, `PlayAt3D`, `Play3D`, and their `With` and `Cue` forms) and pairs directly with `a11y.CaptionEmitter.Emit`:
 
 ```go
 emitter := a11y.NewCaptionEmitter(captions)
@@ -378,7 +395,7 @@ Scene objects can reference a `sound` resource with autoplay, looping, distance 
 
 ### Sound resources
 
-`resource.Sound` files define bus, voice limit, deterministic variant mode, pitch and volume ranges, weighted source clips and optional 3D attenuation.
+`resource.Sound` files (`*.sound.yaml`) define bus, voice limit, deterministic variant mode, pitch and volume ranges, weighted source clips, optional 3D attenuation, and an optional `caption` (`key`, `kind: sfx | important | music | chatter`, `minInterval`) convertible to `sound.Caption` via `SoundCaption.SoundCaption()`.
 
 ### Adaptive music resources
 

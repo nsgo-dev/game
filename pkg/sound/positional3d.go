@@ -117,6 +117,9 @@ type Spatial3D struct {
 	Gain float32
 	// Pan is the stereo pan in [-1, 1] (-1 full left, 0 centered, +1 full right).
 	Pan float32
+	// Front is the forward projection dot(dir, forward) in [-1, 1] (+1 directly ahead, -1 directly behind,
+	// 0 at the listener or directly sideways/above/below).
+	Front float32
 	// Distance is the Euclidean distance from the listener to the source in world units (0 when NaN).
 	Distance float32
 }
@@ -194,12 +197,16 @@ func (l Listener3D) Spatialize(pos Vec3, opts Spatial3DOptions) Spatial3D {
 	}
 
 	// Rear head-shadow attenuation when behind the listener.
+	var front float64
 	rearFactor := 1.0
-	if hasDir && distGain > 0 {
-		fwdDot := dir.dot(fwd)
-		if fwdDot < 0 {
+	if hasDir {
+		front = min(max(dir.dot(fwd), -1), 1)
+		if math.IsNaN(front) {
+			front = 0
+		}
+		if distGain > 0 && front < 0 {
 			rg := l.effectiveRearGain()
-			t := min(max(-fwdDot, 0), 1)
+			t := min(max(-front, 0), 1)
 			rearFactor = 1 - (1-rg)*t
 		}
 	}
@@ -220,6 +227,7 @@ func (l Listener3D) Spatialize(pos Vec3, opts Spatial3DOptions) Spatial3D {
 	return Spatial3D{
 		Gain:     float32(gain),
 		Pan:      float32(pan),
+		Front:    float32(front),
 		Distance: float32(d),
 	}
 }
@@ -430,6 +438,28 @@ func (s *Effect) PlayAt3D(l Listener3D, pos Vec3, v audio.Voice) bool {
 	return s.PlayAt3DWith(l, pos, v, PlayOptions{})
 }
 
+// captionAngle returns the horizontal screen-space bearing in radians toward pos in l's frame
+// (0 right, +pi/2 behind, pi/-pi left, -pi/2 ahead), or false if pos sits on top of or directly above/below l.
+func (l Listener3D) captionAngle(pos Vec3) (float32, bool) {
+	dx := float64(pos.X) - float64(l.Position.X)
+	dy := float64(pos.Y) - float64(l.Position.Y)
+	dz := float64(pos.Z) - float64(l.Position.Z)
+	if math.IsNaN(dx) || math.IsNaN(dy) || math.IsNaN(dz) {
+		return 0, false
+	}
+	_, dir, hasDir, _ := offset3(dx, dy, dz)
+	if !hasDir {
+		return 0, false
+	}
+	right, _, fwd := l.basis()
+	rx := dir.dot(right)
+	fz := dir.dot(fwd)
+	if math.Hypot(rx, fz) <= 1e-6 {
+		return 0, false
+	}
+	return float32(math.Atan2(-fz, rx)), true
+}
+
 // PlayAt3DWith behaves like PlayAt3D while applying per-call concurrency, owner, and priority overrides from opts.
 // Distance from l.Position to pos is recorded for ResolveFarthest concurrency groups.
 func (s *Effect) PlayAt3DWith(l Listener3D, pos Vec3, v audio.Voice, opts PlayOptions) bool {
@@ -445,6 +475,9 @@ func (s *Effect) PlayAt3DWith(l Listener3D, pos Vec3, v audio.Voice, opts PlayOp
 	_, ok := s.playInternal(v, sp.Distance, nil, opts)
 	if ok {
 		s.emitCaption(sp.Pan)
+		angle, hasAngle := l.captionAngle(pos)
+		loudness := v.Volume * s.m.gain(s.Group)
+		s.emitCaptionEvent(opts, sp.Pan, sp.Front, angle, loudness, true, true, hasAngle)
 	}
 	return ok
 }
@@ -556,7 +589,13 @@ func (s *Effect) Play3DWith(pos Vec3, v audio.Voice, opts Spatial3DOptions, play
 		opts:       opts,
 		spatial:    sp,
 	}
-	s.playInternal(v, sp.Distance, pb, playOpts)
+	_, ok := s.playInternal(v, sp.Distance, pb, playOpts)
+	if ok {
+		s.emitCaption(sp.Pan)
+		angle, hasAngle := s.m.listener3D.captionAngle(pos)
+		loudness := baseVol * sp.Gain * s.m.gain(s.Group)
+		s.emitCaptionEvent(playOpts, sp.Pan, sp.Front, angle, loudness, true, true, hasAngle)
+	}
 	return pb
 }
 

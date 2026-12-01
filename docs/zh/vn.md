@@ -152,6 +152,10 @@ if i, ok := p.ChoiceAt(size, style, ev.Position); ok {
 }
 ```
 
+## 对话字幕
+
+`vn.NewCaptionBridge(presenter, captions)` 把 `Presenter` 当前的台词同步到 `a11y.CaptionTrack`，自动去除富文本标记并使用角色表中的显示名作为说话人，使台词在 `CaptionsView` 中套用玩家的字幕设置。在每次 `Start`、`Advance`、`Choose` 或 `Update` 后调用 `Update()`；设置 `VoicedOnly: true` 可仅对有配音的台词生成字幕。
+
 ## 示例
 
 `examples/observatory` 播放一段双角色的短场景，立绘与语音都由代码绘制和合成。点击继续、点选选项，并使用 Auto、Skip 与 Log；选择重看后，Skip 会快进过已读的台词。

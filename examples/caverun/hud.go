@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/nsgo-dev/game/pkg/a11y"
 	"github.com/nsgo-dev/game/pkg/screen"
 	"github.com/nsgo-dev/nsgo/core"
 	"github.com/nsgo-dev/nsgo/ui"
@@ -98,7 +99,22 @@ func (g *caveRun) renderHUDOverlay(cx *core.Scope) core.Node {
 					}
 				},
 				Children: []core.Node{
+					a11y.SoundIndicatorView(cx, g.captions, a11y.SoundIndicatorStyle{
+						Assist: g.assist,
+					}),
 					g.renderTopBar(cx),
+					core.View{
+						PointerEvents: core.PointerEventsNone,
+						Style: core.Style{
+							Width:      core.Pct(100),
+							AlignItems: core.AlignCenter,
+						},
+						Children: []core.Node{
+							a11y.CaptionsView(cx, g.captions, a11y.CaptionStyle{
+								Assist: g.assist,
+							}),
+						},
+					},
 				},
 			}
 		},

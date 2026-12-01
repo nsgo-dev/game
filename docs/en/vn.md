@@ -152,6 +152,10 @@ if i, ok := p.ChoiceAt(size, style, ev.Position); ok {
 }
 ```
 
+## Captions for dialogue
+
+`vn.NewCaptionBridge(presenter, captions)` mirrors the presenter's active line into an `a11y.CaptionTrack`, stripping rich-text markup and using the cast member's display name as the speaker so lines follow the player's caption settings in `CaptionsView`. Call `Update()` after `Start`, `Advance`, `Choose`, or `Update`; set `VoicedOnly: true` to caption only voiced lines.
+
 ## Sample
 
 `examples/observatory` plays a short scene with two characters whose portraits and voices are drawn and synthesized in code. Tap to go on, pick a choice, and use Auto, Skip and Log; watch the scene again and Skip runs through the lines already read.

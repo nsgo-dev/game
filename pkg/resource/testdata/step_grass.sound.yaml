@@ -22,3 +22,7 @@ spatial:
     inner: 1.2
     outer: 2.4
     outerGain: 0.3
+caption:
+  key: sfx.step_grass
+  kind: sfx
+  minInterval: 250ms

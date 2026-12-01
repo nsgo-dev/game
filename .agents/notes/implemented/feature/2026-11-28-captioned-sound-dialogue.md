@@ -21,4 +21,4 @@ Status: implemented
 
 ## Consequences
 
-Games opt in per effect and per player, so no existing behavior changes. The emitter's per-label map grows with the number of distinct labels, which is bounded by the game's sound set. The YAML `caption` field on sound definitions, `vn.Presenter` and flow line bridges, and `a11y.SoundIndicatorView` from #1774 remain open.
+Games opt in per effect and per player, so no existing behavior changes. The emitter's per-label map grows with the number of distinct labels, which is bounded by the game's sound set. The YAML `caption` field on sound definitions, mixer-wide caption handler, `vn.Presenter` and `dialogue.Runner` bridges, and `a11y.SoundIndicatorView` from #1774 are implemented in [sound YAML captions, mixer caption hook, dialogue bridges, and visual sound indicator](2026-12-01-sound-captions-indicator-1774.md).

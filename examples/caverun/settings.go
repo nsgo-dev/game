@@ -4,6 +4,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/nsgo-dev/game/pkg/a11y"
 	"github.com/nsgo-dev/game/pkg/gameui"
 	"github.com/nsgo-dev/game/pkg/l10n"
 	"github.com/nsgo-dev/game/pkg/quality"
@@ -47,6 +48,10 @@ func newCaveRunCatalog() *l10n.Catalog {
 	cat.Set("en", "settings.save", "Save")
 	cat.Set("en", "settings.reset", "Reset")
 	cat.Set("en", "settings.back", "Back")
+	cat.Set("en", "sfx.jump", "Jump")
+	cat.Set("en", "sfx.gem", "Gem collected")
+	cat.Set("en", "sfx.hurt", "Damage taken")
+	cat.Set("en", "sfx.win", "Cave cleared")
 
 	cat.Set("zh-Hans", "settings.title", "设置")
 	cat.Set("zh-Hans", "settings.tab.audio", "音频")
@@ -58,6 +63,10 @@ func newCaveRunCatalog() *l10n.Catalog {
 	cat.Set("zh-Hans", "settings.save", "保存")
 	cat.Set("zh-Hans", "settings.reset", "重置")
 	cat.Set("zh-Hans", "settings.back", "返回")
+	cat.Set("zh-Hans", "sfx.jump", "跳跃")
+	cat.Set("zh-Hans", "sfx.gem", "拾取宝石")
+	cat.Set("zh-Hans", "sfx.hurt", "受到伤害")
+	cat.Set("zh-Hans", "sfx.win", "关卡完成")
 	return cat
 }
 
@@ -113,6 +122,13 @@ func (g *caveRun) settingsTargets() save.SettingsTargets {
 		},
 		ApplyLocale: func(loc string) error {
 			g.locale.Set(loc)
+			if g.localizer != nil {
+				if strings.TrimSpace(loc) == "" {
+					g.localizer.SetLocale("en")
+				} else {
+					g.localizer.SetLocale(loc)
+				}
+			}
 			if g.settingsMenu != nil {
 				g.settingsMenu.SetText(g.settingsTextFor(loc))
 			}
@@ -121,6 +137,9 @@ func (g *caveRun) settingsTargets() save.SettingsTargets {
 		ApplyAccessibility: func(a save.AccessibilitySettings) error {
 			g.a11y = a
 			g.reduceFlashes = a.ReduceFlashes
+			if g.assist != nil {
+				g.assist.ApplySettings(a)
+			}
 			g.syncLevelAccessibility()
 			return nil
 		},
@@ -149,7 +168,9 @@ func caveRunResolutions() []gameui.SettingsResolution {
 
 func (g *caveRun) initSettings(cx *core.Scope) {
 	g.catalog = newCaveRunCatalog()
+	g.localizer = l10n.NewLocalizer(cx, g.catalog)
 	g.settingsStore = save.NewStorageSettingsStore(cx.Storage(), "caverun")
+	g.assist = a11y.NewAssistFromSettings(cx, g.settingsStore)
 	winW, winH := gameProject.WindowSize()
 	g.video = &screen.Video{
 		Loop:             &g.loop,

@@ -126,6 +126,7 @@ type Presenter struct {
 	kind      dialogue.StepKind
 	hasLine   bool
 	line      Line
+	lineSeq   uint64
 	tw        *text.Typewriter
 	choices   []dialogue.Choice
 	portraits []Portrait
@@ -434,6 +435,7 @@ func (p *Presenter) showLine(dl dialogue.Line) error {
 	fast := p.skip
 
 	p.line, p.hasLine = line, true
+	p.lineSeq++
 	p.addBacklog(BacklogEntry{Character: line.Character, Name: line.Name, Color: line.Color, Text: dl.Text, LineID: dl.LineID, Voice: voice})
 
 	cps := p.opts.CharsPerSecond

@@ -4,9 +4,11 @@ import (
 	"time"
 
 	"github.com/nsgo-dev/game"
+	"github.com/nsgo-dev/game/pkg/a11y"
 	"github.com/nsgo-dev/game/pkg/gameui"
 	"github.com/nsgo-dev/game/pkg/input"
 	"github.com/nsgo-dev/game/pkg/l10n"
+	"github.com/nsgo-dev/game/pkg/math2d"
 	"github.com/nsgo-dev/game/pkg/quality"
 	"github.com/nsgo-dev/game/pkg/save"
 	"github.com/nsgo-dev/game/pkg/scene"
@@ -108,7 +110,10 @@ type caveRun struct {
 	video         *screen.Video
 	quality       *quality.Selector
 	catalog       *l10n.Catalog
+	localizer     *l10n.Localizer
 	locale        *core.Signal[string]
+	assist        *a11y.Assist
+	captions      *a11y.CaptionTrack
 	a11y          save.AccessibilitySettings
 	resolution    string
 	reduceFlashes bool
@@ -188,6 +193,10 @@ func newCaveRun(cx *core.Scope) (*caveRun, error) {
 	g.debug.WrapLoop(&g.loop)
 
 	g.initSettings(cx)
+	g.captions = a11y.NewCaptionTrack(cx)
+	a11y.BindSoundCaptions(g.mixer, g.captions, a11y.SoundCaptionOptions{
+		Localizer: g.localizer,
+	})
 
 	// Show the title screen immediately using the embedded title font, and
 	// stream the level group from resources/ in the background.
@@ -214,24 +223,57 @@ func newCaveRun(cx *core.Scope) (*caveRun, error) {
 }
 
 func (g *caveRun) loadAudio(_ *core.Scope) {
-	loadFX := func(src audio.Source, dest **sound.Effect) {
+	loadFX := func(src audio.Source, cap sound.Caption, dest **sound.Effect) {
 		g.assets.mgr.LoadSound(src, func(s *audio.Sound, err error) {
 			if err != nil || s == nil {
 				return
 			}
-			*dest = g.mixer.Effect(s, soundGroupSFX, 4)
+			eff := g.mixer.Effect(s, soundGroupSFX, 4)
+			eff.Caption = cap
+			*dest = eff
 		})
 	}
-	loadFX(g.assets.sfxJump, &g.fxJump)
-	loadFX(g.assets.sfxGem, &g.fxGem)
-	loadFX(g.assets.sfxHurt, &g.fxHurt)
-	loadFX(g.assets.sfxWin, &g.fxWin)
+	loadFX(g.assets.sfxJump, sound.Caption{Key: "sfx.jump", Kind: sound.CaptionSFX, MinInterval: 200 * time.Millisecond}, &g.fxJump)
+	loadFX(g.assets.sfxGem, sound.Caption{Key: "sfx.gem", Kind: sound.CaptionSFX, MinInterval: 150 * time.Millisecond}, &g.fxGem)
+	loadFX(g.assets.sfxHurt, sound.Caption{Key: "sfx.hurt", Kind: sound.CaptionImportant, MinInterval: 250 * time.Millisecond}, &g.fxHurt)
+	loadFX(g.assets.sfxWin, sound.Caption{Key: "sfx.win", Kind: sound.CaptionImportant}, &g.fxWin)
 }
 
 func (g *caveRun) playFX(fx *sound.Effect) {
 	if fx != nil {
 		fx.Play(audio.Voice{Volume: 1, Rate: 1})
 	}
+}
+
+func (g *caveRun) listener2D() sound.Listener2D {
+	if g.level == nil {
+		return sound.Listener2D{}
+	}
+	return sound.Listener2D{
+		Position: math2d.V2(g.level.cam.X, g.level.cam.Y),
+		Near:     32,
+		Far:      260,
+		PanWidth: virtualWidth / 2,
+	}
+}
+
+func (g *caveRun) playFXAt(fx *sound.Effect, pos math2d.Vec2) {
+	if fx == nil {
+		return
+	}
+	if g.level == nil {
+		fx.Play(audio.Voice{Volume: 1, Rate: 1})
+		return
+	}
+	fx.PlayAt(g.listener2D(), pos, audio.Voice{Volume: 1, Rate: 1})
+}
+
+func (g *caveRun) playerWorldPos() math2d.Vec2 {
+	if g.level == nil || g.level.playerBody == nil {
+		return math2d.Vec2{}
+	}
+	pb := g.level.playerBody.Bounds()
+	return math2d.V2(pb.X+playerBoxW/2, pb.Y+playerBoxH/2)
 }
 
 func (g *caveRun) currentViewSize() core.Size {
@@ -247,14 +289,14 @@ func (g *caveRun) currentViewSize() core.Size {
 func (g *caveRun) resetLevel() error {
 	lvl, err := newLevelState(g.assets, levelCallbacks{
 		onJump: func() {
-			g.playFX(g.fxJump)
+			g.playFXAt(g.fxJump, g.playerWorldPos())
 		},
 		onGem: func(int) {
-			g.playFX(g.fxGem)
+			g.playFXAt(g.fxGem, g.playerWorldPos())
 			g.syncHUD()
 		},
 		onHurt: func(int) {
-			g.playFX(g.fxHurt)
+			g.playFXAt(g.fxHurt, g.playerWorldPos())
 			g.syncHUD()
 		},
 		onWin: func(score, gems, hearts int) {
@@ -471,6 +513,9 @@ func (g *caveRun) update(dt time.Duration) {
 	}
 	g.handleMenuActions()
 	g.scenes.Update(dt)
+	if g.captions != nil && !g.paused.Get() {
+		g.captions.Update(dt)
+	}
 }
 
 // syncImmersive keeps the phone system bars hidden only during active play.

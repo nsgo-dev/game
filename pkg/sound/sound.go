@@ -56,6 +56,8 @@ type Mixer struct {
 	fading []*fadingPlayback
 	// syncingDuck guards syncBusDucking against re-entrant cycles.
 	syncingDuck bool
+	// captionHandler receives CaptionEvents when captioned effects play on the mixer.
+	captionHandler func(CaptionEvent)
 }
 
 // NewMixer returns a mixer that keeps its volumes in cx's storage under keys starting with key, such as "sound", and lives as long as cx.
@@ -370,7 +372,10 @@ type Effect struct {
 	Concurrency string
 	// Priority ranks this sound during ResolveLowestPriority and global voice-budget stealing; higher wins.
 	Priority int
-	m        *Mixer
+	// Caption attaches optional accessibility caption metadata (l10n key, kind, and repeat interval)
+	// reported to the mixer's caption handler (Mixer.SetCaptionHandler) whenever this effect plays.
+	Caption Caption
+	m       *Mixer
 	sound    *audio.Sound
 	// live are the active non-fading playbacks that have not ended, oldest first.
 	live []*playback
@@ -466,6 +471,10 @@ func (s *Effect) PlayWith(v audio.Voice, opts PlayOptions) bool {
 		return false
 	}
 	_, ok := s.playInternal(v, 0, nil, opts)
+	if ok {
+		loudness := voiceVolume(v.Volume) * s.m.gain(s.Group)
+		s.emitCaptionEvent(opts, 0, 0, 0, loudness, false, false, false)
+	}
 	return ok
 }
 

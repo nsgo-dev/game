@@ -4,8 +4,11 @@ import (
 	"fmt"
 	"io/fs"
 	"math"
+	"strings"
+	"time"
 
 	"github.com/nsgo-dev/game/pkg/loaderr"
+	"github.com/nsgo-dev/game/pkg/sound"
 )
 
 // Sound describes a deterministic randomized sound cue and optional 3D attenuation.
@@ -19,6 +22,33 @@ type Sound struct {
 	Volume   [2]float32     `yaml:"volume,omitempty"`
 	Variants []SoundVariant `yaml:"variants"`
 	Spatial  *SoundSpatial  `yaml:"spatial,omitempty"`
+	Caption  *SoundCaption  `yaml:"caption,omitempty"`
+}
+
+// SoundCaption describes an optional accessibility caption attached to a sound resource.
+// Key is an l10n string table key (or literal fallback label), Kind classifies the cue
+// ("sfx", "important", "music", or "chatter"; empty defaults to "sfx"), and MinInterval
+// debounces rapid repeats (such as "250ms").
+type SoundCaption struct {
+	Key         string        `yaml:"key"`
+	Kind        string        `yaml:"kind,omitempty"`
+	MinInterval time.Duration `yaml:"minInterval,omitempty"`
+}
+
+// SoundCaption returns c converted into a runtime sound.Caption (zero value when c is nil).
+func (c *SoundCaption) SoundCaption() sound.Caption {
+	if c == nil {
+		return sound.Caption{}
+	}
+	kind := sound.CaptionKind(c.Kind)
+	if kind == "" {
+		kind = sound.CaptionSFX
+	}
+	return sound.Caption{
+		Key:         c.Key,
+		Kind:        kind,
+		MinInterval: c.MinInterval,
+	}
 }
 
 // SoundVariant is one source clip and its relative selection weight.
@@ -91,6 +121,19 @@ func (s *Sound) Validate() error {
 			if math.IsNaN(float64(c.OuterGain)) || math.IsInf(float64(c.OuterGain), 0) || c.OuterGain < 0 || c.OuterGain > 1 {
 				return loaderr.Errorf("spatial.cone.outerGain", "set outerGain to a finite number in [0, 1]", "resource: sound cone outerGain %v is invalid", c.OuterGain)
 			}
+		}
+	}
+	if s.Caption != nil {
+		if strings.TrimSpace(s.Caption.Key) == "" {
+			return loaderr.Errorf("caption.key", "set caption.key to a non-empty localization key or label", "resource: sound caption key must not be empty")
+		}
+		switch s.Caption.Kind {
+		case "", string(sound.CaptionSFX), string(sound.CaptionImportant), string(sound.CaptionMusic), string(sound.CaptionChatter):
+		default:
+			return loaderr.Errorf("caption.kind", "choose sfx, important, music or chatter", "resource: sound caption kind %q is invalid", s.Caption.Kind)
+		}
+		if s.Caption.MinInterval < 0 {
+			return loaderr.Errorf("caption.minInterval", "set caption.minInterval to a non-negative duration such as 250ms", "resource: sound caption minInterval %v must be non-negative", s.Caption.MinInterval)
 		}
 	}
 	return nil

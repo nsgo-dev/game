@@ -116,3 +116,7 @@ With `Options.Vars` set to a [flow](flow.md) `Vars` store loaded from `vars.yaml
 ## Saving
 
 `State` returns a runner's variables and node visit counts as a `State`, which marshals to JSON for a [save](save.md) slot; `LoadState` restores it into a runner made from the same script. Start the runner at the node to resume from after loading.
+
+## Captions for dialogue
+
+`a11y.NewDialogueCaptionBridge(captions)` mirrors steps returned by `Runner.Start`, `Runner.Continue`, and `Runner.Choose` into an `a11y.CaptionTrack` via `ShowStep(step)` (or `ShowLine(line)`), keeping the active line visible while choices wait and dismissing it on `StepEnded` or `Clear()`.

@@ -175,6 +175,14 @@ func (s *Effect) PlayAtWith(l Listener2D, pos math2d.Vec2, v audio.Voice, opts P
 	_, ok := s.playInternal(v, float32(d), nil, opts)
 	if ok {
 		s.emitCaption(v.Pan)
+		var angle float32
+		var hasAngle bool
+		if vx, vy := l.toView(pos); !math.IsNaN(vx) && !math.IsNaN(vy) && math.Hypot(vx, vy) > 1e-6 {
+			angle = float32(math.Atan2(vy, vx))
+			hasAngle = true
+		}
+		loudness := v.Volume * s.m.gain(s.Group)
+		s.emitCaptionEvent(opts, v.Pan, 0, angle, loudness, true, false, hasAngle)
 	}
 	return ok
 }
