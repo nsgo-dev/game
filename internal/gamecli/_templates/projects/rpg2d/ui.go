@@ -16,6 +16,9 @@ import (
 	"github.com/nsgo-dev/nsgo/gamepad"
 )
 
+// firstFrameBackground is the color behind the map, which nsgo.yaml's launch screen matches so a cold start does not flash a different color.
+const firstFrameBackground = 0x0b0d17
+
 // Root is the game's root component: the canvas the game draws on, scaled from game.yaml's display to the window, with a native HUD and menus over it.
 func Root(cx *core.Scope) core.Node {
 	if _, err := mcp.Attach(cx, mcp.Config{}); err != nil {
@@ -281,7 +284,7 @@ func (a *app) node() core.Node {
 	// After Actions.Attach so a touch shows the on-screen controls before they hear it.
 	a.touch.Attach(&stage)
 	return core.View{
-		Style: core.Style{FlexGrow: 1, FlexShrink: core.Shrink(1), Background: core.RGB(0x0b0d17)},
+		Style: core.Style{FlexGrow: 1, FlexShrink: core.Shrink(1), Background: core.RGB(firstFrameBackground)},
 		Children: []core.Node{
 			stage,
 			a.hudNode(),

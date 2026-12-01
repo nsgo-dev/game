@@ -22,6 +22,9 @@ const (
 	actionPause   = "pause"
 )
 
+// firstFrameBackground is the color behind the level, which nsgo.yaml's launch screen matches so a cold start does not flash a different color.
+const firstFrameBackground = 0x10162b
+
 // platformerGame is the running app: the current run of the level, the input it is played with, the virtual screen it is drawn on and the signals the native HUD shows.
 type platformerGame struct {
 	data     gameData
@@ -189,7 +192,7 @@ func (g *platformerGame) view(cx *core.Scope) core.Node {
 	g.touch.Attach(&gameView)
 
 	return core.View{
-		Style: core.Style{FlexGrow: 1, Background: core.RGB(0x10162b)},
+		Style: core.Style{FlexGrow: 1, Background: core.RGB(firstFrameBackground)},
 		Children: []core.Node{
 			gameView,
 			g.hud(),

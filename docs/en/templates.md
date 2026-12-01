@@ -33,7 +33,7 @@ The first-launch gate is the smallest complete accessibility slice. Mount `gameu
 
 `go run github.com/nsgo-dev/game/cmd/game@latest new -list` prints the same list from the command itself, the default first.
 
-Every template sets `launch_screen.background` and its dark value in `nsgo.yaml` to match the first frame, avoiding a light or platform-default flash on iOS and Android 12+. Add a transparent `image` when your game has a logo.
+Every template sets `launch_screen.background` and its dark value in `nsgo.yaml` to match the first frame, avoiding a light or platform-default flash on iOS and Android 12+. A test in each template fails when the launch background and the first frame's color drift apart. Add a transparent `image` when your game has a logo.
 
 ## Create a project from a template
 

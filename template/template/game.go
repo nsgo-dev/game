@@ -21,6 +21,8 @@ const (
 	initialVX   = 180
 	initialVY   = 140
 	spinSpeed   = 1.2
+	// firstFrameBackground is the color behind the game's first frame, which nsgo.yaml's launch screen matches so a cold start does not flash a different color.
+	firstFrameBackground = 0x0f172a
 )
 
 // Root is the game's root NSGo component: a full-screen Canvas driven by a
@@ -48,7 +50,7 @@ func Root(cx *core.Scope) core.Node {
 		Style: core.Style{
 			FlexGrow:   1,
 			FlexShrink: core.Shrink(1),
-			Background: core.RGB(0x0f172a),
+			Background: core.RGB(firstFrameBackground),
 		},
 		Children: []core.Node{
 			core.Canvas{
