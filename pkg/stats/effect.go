@@ -2,6 +2,7 @@ package stats
 
 import (
 	"fmt"
+	"math"
 	"slices"
 	"strconv"
 
@@ -212,8 +213,8 @@ type effectInstance struct {
 	suppressed bool
 	entries    []*entry // attached entries in s.mods (empty when periodic or suppressed)
 
-	resumedThisStep bool
-	tickedThisStep  bool
+	resumedThisStep       bool
+	periodSteppedThisStep bool
 }
 
 // SetEffectHook registers a Go hook invoked whenever an effect with the given name emits an event.
@@ -401,11 +402,11 @@ func (s *Sheet) Refresh(source string, e Effect) (EffectHandle, error) {
 	s.detachWhere(func(o *entry) bool { return o.source == source })
 	s.detachEffectsWhere(func(inst *effectInstance) bool { return inst.source == source })
 	handle, err := s.applyValidatedNoFlush(targets, source, e)
+	s.flush()
+	s.flushEffectEvents()
 	if err != nil {
 		return 0, err
 	}
-	s.flush()
-	s.flushEffectEvents()
 	return handle, nil
 }
 
@@ -586,7 +587,11 @@ func (s *Sheet) applyValidatedNoFlush(targets []*stat, source string, e Effect) 
 			case ReapplyRefresh:
 				mergeTarget.remaining = eff.Steps
 			case ReapplyExtend:
-				mergeTarget.remaining += eff.Steps
+				if mergeTarget.remaining > math.MaxInt-eff.Steps {
+					mergeTarget.remaining = math.MaxInt
+				} else {
+					mergeTarget.remaining += eff.Steps
+				}
 			case ReapplyKeep:
 				// leave remaining unchanged
 			}
@@ -684,7 +689,7 @@ func (s *Sheet) Step() {
 	s.steps++
 	for _, inst := range s.effects {
 		inst.resumedThisStep = false
-		inst.tickedThisStep = false
+		inst.periodSteppedThisStep = false
 	}
 
 	// Phase 1: Expire standalone timed modifiers and timed effects.
@@ -716,6 +721,7 @@ func (s *Sheet) Step() {
 			// Fire a final periodic tick on the expiry step when due and active.
 			if !inst.suppressed && inst.effect.Period > 0 {
 				inst.periodLeft--
+				inst.periodSteppedThisStep = true
 				if inst.periodLeft <= 0 {
 					if inst.effect.Ongoing == nil || s.matchesQuery(inst.effect.Ongoing) {
 						inst.ticks++
@@ -732,7 +738,6 @@ func (s *Sheet) Step() {
 						})
 					}
 					inst.periodLeft = inst.effect.Period
-					inst.tickedThisStep = true
 				}
 			}
 
@@ -820,7 +825,7 @@ func (s *Sheet) Step() {
 
 	// Phase 3: Tick periods on active non-suppressed periodic effects.
 	for _, inst := range s.effects {
-		if inst.suppressed || inst.effect.Period == 0 || inst.resumedThisStep || inst.tickedThisStep {
+		if inst.suppressed || inst.effect.Period == 0 || inst.resumedThisStep || inst.periodSteppedThisStep {
 			continue
 		}
 		inst.periodLeft--
@@ -1255,6 +1260,7 @@ func (s *Sheet) flushEffectEvents() {
 	}
 	s.flushingEvents = true
 	defer func() {
+		clear(s.effectQueue)
 		s.effectQueue = s.effectQueue[:0]
 		s.flushingEvents = false
 	}()

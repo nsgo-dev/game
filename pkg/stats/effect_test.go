@@ -3,6 +3,7 @@ package stats_test
 import (
 	"encoding/json"
 	"errors"
+	"math"
 	"slices"
 	"testing"
 	"time"
@@ -392,7 +393,7 @@ func TestStackingModesOverflowAndExpiryPolicies(t *testing.T) {
 		if err != nil || h1 == 0 {
 			t.Fatalf("apply 1: h=%d err=%v", h1, err)
 		}
-		s.Step() // remaining=3
+		s.Step()                             // remaining=3
 		h2, err := s.Apply("caster-b", fury) // different source, merges because by: target
 		if err != nil || h2 != h1 {
 			t.Fatalf("apply 2 should merge into h1=%d, got h2=%d err=%v", h1, h2, err)
@@ -931,6 +932,220 @@ effects:
 		t.Run(name, func(t *testing.T) {
 			if _, err := stats.Parse([]byte(src)); err == nil {
 				t.Fatalf("Parse accepted invalid v2 case %q", name)
+			}
+		})
+	}
+}
+
+func TestPeriodicExpireOneDoesNotDoubleDecrementPeriod(t *testing.T) {
+	s := newSheet(t, stats.Def{Name: "health", Base: 100, Min: stats.Float(0)})
+	var tickSteps []uint64
+	var tickStacks []int
+	s.OnEffect = func(ev stats.EffectEvent) {
+		if ev.Kind == stats.EventEffectTicked {
+			tickSteps = append(tickSteps, ev.Step)
+			tickStacks = append(tickStacks, ev.Stacks)
+		}
+	}
+
+	eff := stats.Effect{
+		Name:   "bleed",
+		Kind:   stats.EffectTimed,
+		Steps:  5,
+		Period: 3,
+		Stacking: &stats.Stacking{
+			Limit:     3,
+			By:        stats.StackByTarget,
+			OnReapply: stats.ReapplyRefresh,
+			Period:    stats.PeriodKeep,
+			OnExpire:  stats.ExpireOne,
+		},
+		Modifiers: []stats.Modifier{{Stat: "health", Op: stats.OpAdd, Value: -2}},
+	}
+	if _, err := s.Apply("a", eff); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Apply("b", eff); err != nil {
+		t.Fatal(err)
+	}
+
+	// Steps 1..10:
+	// - Step 3: tick #1 (2 stacks, -4 hp), periodLeft resets to 3.
+	// - Step 5: duration reaches 0 with periodLeft 2 -> 1 (not due yet), drops to 1 stack and remaining resets to 5.
+	// - Step 6: periodLeft 1 -> 0 -> tick #2 (1 stack, -2 hp), periodLeft resets to 3.
+	// - Step 9: tick #3 (1 stack, -2 hp), periodLeft resets to 3.
+	// - Step 10: expires completely (periodLeft 2 -> 1, not due).
+	for range 10 {
+		s.Step()
+	}
+
+	wantSteps := []uint64{3, 6, 9}
+	wantStacks := []int{2, 1, 1}
+	if !slices.Equal(tickSteps, wantSteps) {
+		t.Fatalf("tick steps = %v, want %v", tickSteps, wantSteps)
+	}
+	if !slices.Equal(tickStacks, wantStacks) {
+		t.Fatalf("tick stacks = %v, want %v", tickStacks, wantStacks)
+	}
+	if got := s.Value("health"); got != 92 {
+		t.Fatalf("health = %v, want 92", got)
+	}
+}
+
+func TestReapplyExtendSaturatesAtMaxInt(t *testing.T) {
+	s := newSheet(t, stats.Def{Name: "attack", Base: 10})
+	eff := stats.Effect{
+		Name:  "long-buff",
+		Kind:  stats.EffectTimed,
+		Steps: math.MaxInt - 2,
+		Stacking: &stats.Stacking{
+			Limit:     3,
+			By:        stats.StackByTarget,
+			OnReapply: stats.ReapplyExtend,
+		},
+		Modifiers: []stats.Modifier{{Stat: "attack", Op: stats.OpAdd, Value: 1}},
+	}
+	h, err := s.Apply("a", eff)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Apply("b", eff); err != nil {
+		t.Fatal(err)
+	}
+	st, ok := s.EffectStatus(h)
+	if !ok {
+		t.Fatal("effect missing after extend")
+	}
+	if st.Remaining != math.MaxInt {
+		t.Fatalf("remaining = %d, want math.MaxInt", st.Remaining)
+	}
+	s.Step()
+	st, ok = s.EffectStatus(h)
+	if !ok || st.Remaining != math.MaxInt-1 {
+		t.Fatalf("after 1 step: ok=%v remaining=%d, want true and %d", ok, st.Remaining, math.MaxInt-1)
+	}
+}
+
+func TestRefreshErrNoRandomStreamFlushesDetachedState(t *testing.T) {
+	s := newSheet(t, stats.Def{Name: "attack", Base: 10})
+	var changes []stats.Change
+	var events []stats.EffectEvent
+	s.OnChange = func(c stats.Change) { changes = append(changes, c) }
+	s.OnEffect = func(ev stats.EffectEvent) { events = append(events, ev) }
+
+	if _, err := s.Apply("src", stats.Effect{
+		Name:      "might",
+		Kind:      stats.EffectInfinite,
+		Modifiers: []stats.Modifier{{Stat: "attack", Op: stats.OpAdd, Value: 5}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	changes = nil
+	events = nil
+
+	// Refresh with a chance effect when Sheet.Random is nil returns ErrNoRandomStream,
+	// and must still flush the detached prior effect's stat change and expiry event.
+	_, err := s.Refresh("src", stats.Effect{
+		Name:      "proc",
+		Kind:      stats.EffectInfinite,
+		Chance:    stats.Float(0.5),
+		Modifiers: []stats.Modifier{{Stat: "attack", Op: stats.OpAdd, Value: 3}},
+	})
+	if !errors.Is(err, stats.ErrNoRandomStream) {
+		t.Fatalf("Refresh err = %v, want ErrNoRandomStream", err)
+	}
+	if got := s.Value("attack"); got != 10 {
+		t.Fatalf("attack = %v, want 10", got)
+	}
+	if len(changes) != 1 || changes[0].Old != 15 || changes[0].New != 10 {
+		t.Fatalf("changes = %+v, want [{attack 15 10}]", changes)
+	}
+	if len(events) != 1 || events[0].Kind != stats.EventEffectExpired || events[0].Effect != "might" {
+		t.Fatalf("events = %+v, want single expired event for might", events)
+	}
+}
+
+func TestRestoreRejectsMalformedEffectSnapshots(t *testing.T) {
+	s := newSheet(t, stats.Def{Name: "attack", Base: 10})
+
+	cases := map[string]stats.Snapshot{
+		"nextId below standalone max with omitted modIds": {
+			Bases: []stats.BaseState{{Stat: "attack", Base: 10}},
+			Modifiers: []stats.ModifierState{{
+				ID:    5,
+				Stat:  "attack",
+				Op:    stats.OpAdd,
+				Value: 1,
+			}},
+			Effects: []stats.EffectState{{
+				Handle: 1,
+				Effect: stats.Effect{
+					Name:      "buff",
+					Kind:      stats.EffectInfinite,
+					Modifiers: []stats.Modifier{{Stat: "attack", Op: stats.OpAdd, Value: 2}},
+				},
+				Stacks: 1,
+			}},
+			NextID:           0,
+			NextEffectHandle: 1,
+		},
+		"periodic effect with modIds": {
+			Bases: []stats.BaseState{{Stat: "attack", Base: 10}},
+			Effects: []stats.EffectState{{
+				Handle: 1,
+				Effect: stats.Effect{
+					Name:      "dot",
+					Kind:      stats.EffectTimed,
+					Steps:     10,
+					Period:    2,
+					Modifiers: []stats.Modifier{{Stat: "attack", Op: stats.OpAdd, Value: -1}},
+				},
+				Stacks:     1,
+				Remaining:  10,
+				PeriodLeft: 2,
+				ModIDs:     []stats.ID{1},
+			}},
+			NextID:           1,
+			NextEffectHandle: 1,
+		},
+		"stacks > 1 on non-stacking effect": {
+			Bases: []stats.BaseState{{Stat: "attack", Base: 10}},
+			Effects: []stats.EffectState{{
+				Handle: 1,
+				Effect: stats.Effect{
+					Name:      "buff",
+					Kind:      stats.EffectInfinite,
+					Modifiers: []stats.Modifier{{Stat: "attack", Op: stats.OpAdd, Value: 2}},
+				},
+				Stacks: 2,
+			}},
+			NextID:           1,
+			NextEffectHandle: 1,
+		},
+		"stacks > 1 on separate reapply effect": {
+			Bases: []stats.BaseState{{Stat: "attack", Base: 10}},
+			Effects: []stats.EffectState{{
+				Handle: 1,
+				Effect: stats.Effect{
+					Name: "buff",
+					Kind: stats.EffectInfinite,
+					Stacking: &stats.Stacking{
+						Limit:     3,
+						OnReapply: stats.ReapplySeparate,
+					},
+					Modifiers: []stats.Modifier{{Stat: "attack", Op: stats.OpAdd, Value: 2}},
+				},
+				Stacks: 2,
+			}},
+			NextID:           1,
+			NextEffectHandle: 1,
+		},
+	}
+
+	for name, snap := range cases {
+		t.Run(name, func(t *testing.T) {
+			if err := s.Restore(snap); !errors.Is(err, stats.ErrInvalidSnapshot) {
+				t.Fatalf("Restore(%s) err = %v, want ErrInvalidSnapshot", name, err)
 			}
 		})
 	}

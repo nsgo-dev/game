@@ -304,12 +304,12 @@ func TestAbilityVersionGatingValidation(t *testing.T) {
 		"v1 with cancels":   "version: 1\nabilities:\n  - id: a\n    cancels:\n      any: [ability.spell]\n",
 		"v1 with effects":   "version: 1\nabilities:\n  - id: a\n    effects:\n      - effect: burn\n        to: target\n",
 		// Version 2 refuses v1 conditions and invalid v2 fields.
-		"v2 with conditions":      "version: 2\nabilities:\n  - id: a\n    conditions: [grounded]\n",
-		"v2 with empty requires":  "version: 2\nabilities:\n  - id: a\n    requires: {}\n",
-		"v2 with bad effect to":   "version: 2\nabilities:\n  - id: a\n    effects:\n      - effect: burn\n        to: area\n",
-		"v2 with empty effect":    "version: 2\nabilities:\n  - id: a\n    effects:\n      - effect: \"\"\n        to: self\n",
-		"v2 with duplicate tags":  "version: 2\nabilities:\n  - id: a\n    tags: [ability.fire, ability.fire]\n",
-		"v2 with bad tag syntax":  "version: 2\nabilities:\n  - id: a\n    tags: [123bad]\n",
+		"v2 with conditions":     "version: 2\nabilities:\n  - id: a\n    conditions: [grounded]\n",
+		"v2 with empty requires": "version: 2\nabilities:\n  - id: a\n    requires: {}\n",
+		"v2 with bad effect to":  "version: 2\nabilities:\n  - id: a\n    effects:\n      - effect: burn\n        to: area\n",
+		"v2 with empty effect":   "version: 2\nabilities:\n  - id: a\n    effects:\n      - effect: \"\"\n        to: self\n",
+		"v2 with duplicate tags": "version: 2\nabilities:\n  - id: a\n    tags: [ability.fire, ability.fire]\n",
+		"v2 with bad tag syntax": "version: 2\nabilities:\n  - id: a\n    tags: [123bad]\n",
 	} {
 		t.Run(name, func(t *testing.T) {
 			if _, err := ability.Parse([]byte(src)); err == nil {

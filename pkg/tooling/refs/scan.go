@@ -120,7 +120,7 @@ const (
 	// FieldAbilityTag is a gameplay tag on an ability definition.
 	FieldAbilityTag = "ability tag"
 	// FieldTagQuery is a gameplay tag referenced inside a tag query YAML document.
-	FieldTagQuery = "tag query"
+	FieldTagQuery         = "tag query"
 	FieldTerrainHeightmap = "terrain heightmap"
 	FieldTerrainSplatMap  = "terrain splat map"
 	FieldTerrainWeightMap = "terrain weight map"

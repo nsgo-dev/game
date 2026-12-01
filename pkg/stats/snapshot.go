@@ -245,6 +245,10 @@ func (s *Sheet) prepareRestore(snap Snapshot) (*preparedSheet, error) {
 		byStat[idx] = append(byStat[idx], e)
 	}
 
+	if snap.NextID < maxID {
+		return nil, fmt.Errorf("%w: nextId %d is below highest modifier ID %d", ErrInvalidSnapshot, snap.NextID, maxID)
+	}
+	explicitMaxID := maxID
 	effects := make([]*effectInstance, 0, len(snap.Effects))
 	seenHandle := make(map[EffectHandle]struct{}, len(snap.Effects))
 	var maxHandle EffectHandle
@@ -272,7 +276,11 @@ func (s *Sheet) prepareRestore(snap Snapshot) (*preparedSheet, error) {
 		if es.Stacks < 1 {
 			return nil, fmt.Errorf("%w: effect %q stacks %d must be >= 1", ErrInvalidSnapshot, es.Effect.Name, es.Stacks)
 		}
-		if es.Effect.Stacking != nil && es.Stacks > es.Effect.Stacking.Limit {
+		if es.Effect.Stacking == nil || es.Effect.Stacking.EffectiveOnReapply() == ReapplySeparate {
+			if es.Stacks > 1 {
+				return nil, fmt.Errorf("%w: non-merging effect %q stacks %d must be 1", ErrInvalidSnapshot, es.Effect.Name, es.Stacks)
+			}
+		} else if es.Stacks > es.Effect.Stacking.Limit {
 			return nil, fmt.Errorf("%w: effect %q stacks %d exceeds limit %d", ErrInvalidSnapshot, es.Effect.Name, es.Stacks, es.Effect.Stacking.Limit)
 		}
 		if es.Remaining < 0 {
@@ -334,7 +342,13 @@ func (s *Sheet) prepareRestore(snap Snapshot) (*preparedSheet, error) {
 						if id > maxID {
 							maxID = id
 						}
+						if id > explicitMaxID {
+							explicitMaxID = id
+						}
 					} else {
+						if nextID < maxID {
+							nextID = maxID
+						}
 						nextID++
 						id = nextID
 						seenID[id] = struct{}{}
@@ -354,6 +368,8 @@ func (s *Sheet) prepareRestore(snap Snapshot) (*preparedSheet, error) {
 					mods = append(mods, e)
 					byStat[indexOf[m.Stat]] = append(byStat[indexOf[m.Stat]], e)
 				}
+			} else if len(es.ModIDs) > 0 {
+				return nil, fmt.Errorf("%w: effect %q should not have modIds", ErrInvalidSnapshot, eff.Name)
 			}
 		} else if len(es.ModIDs) > 0 {
 			return nil, fmt.Errorf("%w: suppressed effect %q should not have modIds", ErrInvalidSnapshot, eff.Name)
@@ -361,6 +377,9 @@ func (s *Sheet) prepareRestore(snap Snapshot) (*preparedSheet, error) {
 		effects = append(effects, inst)
 	}
 
+	if snap.NextID < explicitMaxID {
+		return nil, fmt.Errorf("%w: nextId %d is below highest modifier ID %d", ErrInvalidSnapshot, snap.NextID, explicitMaxID)
+	}
 	if nextID < maxID {
 		return nil, fmt.Errorf("%w: nextId %d is below highest modifier ID %d", ErrInvalidSnapshot, nextID, maxID)
 	}

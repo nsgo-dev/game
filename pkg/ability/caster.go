@@ -428,6 +428,7 @@ func (c *Caster) complete(i int) {
 	}
 	s.cooldown = s.cooldownSteps
 	target := c.activeTarget
+	c.activeTarget = nil
 	if s.channelSteps > 0 {
 		c.phase = PhaseChanneling
 		c.elapsed = 0
