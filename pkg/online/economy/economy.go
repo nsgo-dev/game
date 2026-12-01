@@ -1,26 +1,44 @@
-// Package economy is experimental: its API and documented formats may change in a minor release; see https://nsgo.games/docs/stability/.
-//
-// Package economy provides a concurrency-safe, idempotent wallet core for a server-owned economy service.
 package economy
 
 import (
 	"errors"
-	"fmt"
 	"math"
 	"sync"
 )
 
 var (
-	// ErrInsufficient is returned by Spend and Exchange when the balance would go below zero.
+	// ErrInsufficient is returned by Spend, Exchange, CatalogExchange and AdminDebit when a currency balance or item quantity would go below zero.
 	ErrInsufficient = errors.New("economy: insufficient balance")
-	// ErrCapExceeded is returned by Grant and Exchange when the balance would go over the currency's cap or past the largest int64.
+	// ErrCapExceeded is returned by Grant, Exchange, CatalogExchange, CreditPurchase and AdminGrant when a balance or item count would go over its cap or past the largest int64.
 	ErrCapExceeded = errors.New("economy: balance cap exceeded")
-	// ErrUnknownCurrency is returned for a currency the wallet's Config does not declare.
+	// ErrUnknownCurrency is returned for a currency the Config does not declare.
 	ErrUnknownCurrency = errors.New("economy: unknown currency")
-	// ErrDuplicateKey is returned when an idempotency key already used for one change arrives with a different operation, currency or amount.
+	// ErrUnknownItem is returned for an item kind the Config does not declare.
+	ErrUnknownItem = errors.New("economy: unknown item")
+	// ErrUnknownExchange is returned for a catalog exchange ID the Config does not declare.
+	ErrUnknownExchange = errors.New("economy: unknown exchange")
+	// ErrUnknownProduct is returned for a store product ID the Config does not declare.
+	ErrUnknownProduct = errors.New("economy: unknown product")
+	// ErrDuplicateKey is returned when an idempotency key already used for one change arrives with a different operation, currency, item, exchange or amount.
 	ErrDuplicateKey = errors.New("economy: idempotency key already used")
-	// ErrInvalidAmount is returned for an amount that is zero or negative, or an empty idempotency key.
+	// ErrInvalidAmount is returned for an amount that is zero or negative, or an empty or invalid idempotency key.
 	ErrInvalidAmount = errors.New("economy: invalid amount or idempotency key")
+	// ErrInvalidAccount is returned when an account ID is empty, too long, not UTF-8 or holds a control character.
+	ErrInvalidAccount = errors.New("economy: invalid account ID")
+	// ErrInvalidReason is returned when a reason is too long, not UTF-8 or holds a control character (or is missing on an operator mutation).
+	ErrInvalidReason = errors.New("economy: invalid reason")
+	// ErrInvalidQuery is returned for an invalid pagination cursor or limit.
+	ErrInvalidQuery = errors.New("economy: invalid query")
+	// ErrPurchaseClaimed is returned when a store transaction ID was already credited to another account.
+	ErrPurchaseClaimed = errors.New("economy: purchase already claimed by another account")
+	// ErrPurchaseRevoked is returned when crediting a purchase whose transaction is already revoked or refunded.
+	ErrPurchaseRevoked = errors.New("economy: purchase has been revoked")
+	// ErrInvalidPurchase is returned when a store transaction payload is missing, malformed or fails verification.
+	ErrInvalidPurchase = errors.New("economy: invalid purchase transaction")
+	// ErrStoreNotConfigured is returned when purchase verification or App Store notifications are called without Options.AppStore.
+	ErrStoreNotConfigured = errors.New("economy: store verification is not configured")
+	// ErrUnavailable is returned when the backing store cannot complete the operation or optimistic retries are exhausted.
+	ErrUnavailable = errors.New("economy: store unavailable")
 )
 
 // Currency declares one currency of the economy by ID, with the most a wallet may hold of it (0 for no cap).
@@ -29,25 +47,32 @@ type Currency struct {
 	Cap int64  `yaml:"cap,omitempty"`
 }
 
-// Config declares the currencies of an economy. Its Version is 1.
-type Config struct {
-	Version    int        `yaml:"version"`
-	Currencies []Currency `yaml:"currencies"`
+// Item declares one stackable item kind of the economy by ID, with the most an account may hold of it (0 for no cap).
+type Item struct {
+	ID  string `yaml:"id"`
+	Cap int64  `yaml:"cap,omitempty"`
 }
 
-// Validate reports an error unless the version is 1 and every currency has a unique, non-empty ID and a non-negative cap.
-func (c Config) Validate() error {
-	if c.Version != 1 {
-		return fmt.Errorf("economy: unsupported config version %d", c.Version)
-	}
-	seen := map[string]bool{}
-	for _, cur := range c.Currencies {
-		if cur.ID == "" || seen[cur.ID] || cur.Cap < 0 {
-			return fmt.Errorf("economy: invalid currency %q", cur.ID)
-		}
-		seen[cur.ID] = true
-	}
-	return nil
+// Amount names a positive quantity of one currency or item in a catalog exchange, product or bundle grant.
+type Amount struct {
+	ID     string `yaml:"id" json:"id"`
+	Amount int64  `yaml:"amount" json:"amount"`
+}
+
+// CatalogExchange declares one player-callable atomic exchange: spending declared currencies and/or items to receive declared currencies and/or items.
+type CatalogExchange struct {
+	ID              string   `yaml:"id"`
+	SpendCurrencies []Amount `yaml:"spendCurrencies,omitempty"`
+	SpendItems      []Amount `yaml:"spendItems,omitempty"`
+	GrantCurrencies []Amount `yaml:"grantCurrencies,omitempty"`
+	GrantItems      []Amount `yaml:"grantItems,omitempty"`
+}
+
+// Product declares the currencies and/or items granted for one unit of an in-app store product ID.
+type Product struct {
+	ID         string   `yaml:"id"`
+	Currencies []Amount `yaml:"currencies,omitempty"`
+	Items      []Amount `yaml:"items,omitempty"`
 }
 
 // Wallet holds one account's balances in the currencies of a Config. Every change carries an idempotency key, so a retried request applies once. It is safe for concurrent use.

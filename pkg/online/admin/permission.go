@@ -35,11 +35,11 @@ const (
 const (
 	// RoleViewer reads everything a "<service>.read" permission covers and changes nothing.
 	RoleViewer = "viewer"
-	// RoleSupport is a viewer that also handles support requests: suspend accounts and revoke their sessions, export an account's data, read and restore cloud saves.
+	// RoleSupport is a viewer that also handles support requests: suspend accounts and revoke their sessions, export an account's data, read and restore cloud saves, and grant or debit economy balances.
 	RoleSupport = "support"
 	// RoleModerator is a viewer that also acts on players' conduct: suspend accounts, revoke sessions, delete or hide leaderboard entries, and kick peers from a game server.
 	RoleModerator = "moderator"
-	// RoleOperator may do everything on the accounts, cloud save, leaderboard and game server routes.
+	// RoleOperator may do everything on the accounts, cloud save, economy, leaderboard and game server routes.
 	RoleOperator = "operator"
 	// RoleOwner may do everything, including what later services add.
 	RoleOwner = "owner"
@@ -48,9 +48,9 @@ const (
 // builtinRoles are the permission patterns of the built-in roles.
 var builtinRoles = map[string][]string{
 	RoleViewer:    {"*.read"},
-	RoleSupport:   {"*.read", "accounts.export", "accounts.revoke", "accounts.suspend", "cloudsave.read.payload", "cloudsave.restore"},
+	RoleSupport:   {"*.read", "accounts.export", "accounts.revoke", "accounts.suspend", "cloudsave.read.payload", "cloudsave.restore", "economy.grant", "economy.debit"},
 	RoleModerator: {"*.read", "accounts.revoke", "accounts.suspend", "leaderboard.delete", "leaderboard.hide", PermServerKick},
-	RoleOperator:  {"*.read", "accounts.*", "cloudsave.*", "leaderboard.*", "server.*"},
+	RoleOperator:  {"*.read", "accounts.*", "cloudsave.*", "economy.*", "leaderboard.*", "server.*"},
 	RoleOwner:     {"*"},
 }
 

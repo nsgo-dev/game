@@ -2766,6 +2766,44 @@ allowedOrigins:
 metrics: 127.0.0.1:9102
 ```
 
+<!-- format: online/economy -->
+### 经济服务
+
+| 文件 | 版本 | 读写函数 | 字段 |
+| --- | --- | --- | --- |
+| `economy.yaml`，传给 `economyd -config` | `version: 1` | `economy.ParseConfig`、`economy.Config.Marshal` | [economy](economy.md) |
+
+```yaml
+version: 1
+audience: economy
+serverAudience: economy-server
+currencies:
+  - id: coins
+    cap: 1000000
+  - id: gems
+items:
+  - id: health-potion
+    cap: 99
+  - id: starter-sword
+    cap: 1
+exchanges:
+  - id: buy-potion
+    spendCurrencies:
+      - id: coins
+        amount: 50
+    grantItems:
+      - id: health-potion
+        amount: 1
+products:
+  - id: com.example.game.gems100
+    currencies:
+      - id: gems
+        amount: 100
+allowedOrigins:
+  - https://play.example.com
+metrics: 127.0.0.1:9104
+```
+
 <!-- format: online/leaderboard/selfhost -->
 ### 排行榜服务
 

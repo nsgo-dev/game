@@ -1,6 +1,7 @@
 package liveops
 
 import (
+	"context"
 	"errors"
 	"slices"
 	"sync/atomic"
@@ -67,16 +68,18 @@ func (r BuyResult) String() string {
 
 // PurchasesOptions configures NewPurchases.
 type PurchasesOptions struct {
-	// Ledger is the game's record of credited transactions, which Save must persist along with the state Credit and Revoke change. It is required.
+	// Ledger is the game's record of credited transactions, which Save must persist along with the state Credit and Revoke change. Required unless Economy is set.
 	Ledger *Ledger
-	// Credit applies a consumable transaction to the game's state, tr.Quantity of tr.ProductID. It runs at most once per transaction ID, across runs too, as long as Save persists Ledger with that state.
+	// Credit applies a consumable transaction to the game's state, tr.Quantity of tr.ProductID. It runs at most once per transaction ID, across runs too, as long as Save persists Ledger with that state. Not used when Economy is set.
 	Credit func(tr core.Transaction)
-	// Revoke takes back what a credited consumable gave when the store refunds or revokes it; nil keeps the credit. It runs at most once per transaction ID, as Credit does.
+	// Revoke takes back what a credited consumable gave when the store refunds or revokes it; nil keeps the credit. It runs at most once per transaction ID, as Credit does. Not used when Economy is set.
 	Revoke func(tr core.Transaction)
-	// Save persists the game's save, Ledger included, after Credit or Revoke changed it. A transaction is finished only once Save returns nil: after an error it stays unfinished, the store hands it to the app again at its next launch, and the ledger kept in memory or on disk keeps Credit from running twice. It is required for consumables.
+	// Save persists the game's save, Ledger included, after Credit or Revoke changed it. A transaction is finished only once Save returns nil: after an error it stays unfinished, the store hands it to the app again at its next launch, and the ledger kept in memory or on disk keeps Credit from running twice. Required for consumables unless Economy is set.
 	Save func() error
-	// Verify hands tr, whose Signed is the store's JWS, to the game's server and calls done once with nil to accept it or an error to refuse it, from any goroutine. A refused transaction is neither delivered nor finished. nil accepts what the device verified, Transaction.Verified.
+	// Verify hands tr, whose Signed is the store's JWS, to the game's server and calls done once with nil to accept it or an error to refuse it, from any goroutine. A refused transaction is neither delivered nor finished. nil accepts what the device verified, Transaction.Verified (or uses Economy for consumables when Economy is set).
 	Verify func(tr core.Transaction, done func(error))
+	// Economy, when set, verifies and credits consumable transactions directly into the player's server-owned wallet via EconomyClient.VerifyPurchase instead of crediting them into a client-side Ledger and Save. Ledger, Credit, Revoke and Save are not required when Economy is set.
+	Economy *EconomyClient
 	// AccountToken is the UUID of the game's own that each purchase carries to the store and the game's server, "" for none.
 	AccountToken string
 	// OnError hears failures that no Buy or Restore answers: a transaction from the store's updates refused, unsaved or not finished, or entitlements the store could not answer.
@@ -164,7 +167,7 @@ func (p *Purchases) Buy(product string, quantity int, done func(BuyResult, error
 			done(r, err)
 		}
 	}
-	if p.opts.Ledger == nil {
+	if p.opts.Ledger == nil && p.opts.Economy == nil {
 		answer(BuyFailed, ErrNoLedger)
 		return
 	}
@@ -192,7 +195,7 @@ func (p *Purchases) Buy(product string, quantity int, done func(BuyResult, error
 
 // BuyOffer buys a subscription with a server-signed promotional offer. The offer is passed through to StoreKit; other targets may reject it as unsupported.
 func (p *Purchases) BuyOffer(product string, offer *core.PromotionalOffer, done func(BuyResult, error)) {
-	if p.opts.Ledger == nil {
+	if p.opts.Ledger == nil && p.opts.Economy == nil {
 		if done != nil {
 			done(BuyFailed, ErrNoLedger)
 		}
@@ -332,9 +335,34 @@ func supersedes(tr, o core.Transaction) bool {
 	}
 }
 
-// verify runs Verify on tr and calls next once on the scope's goroutine, however Verify answers.
+// verify runs Verify (and Economy.VerifyPurchase for consumables when Economy is set) on tr and calls next once on the scope's goroutine.
 func (p *Purchases) verify(tr core.Transaction, next func(error)) {
+	runEconomy := func(err error) {
+		if err != nil {
+			next(err)
+			return
+		}
+		if p.opts.Economy == nil || tr.ProductType != core.ProductConsumable {
+			next(nil)
+			return
+		}
+		if !tr.RevocationDate.IsZero() {
+			// Server-side revocations arrive via App Store Server Notifications V2 -> economy.Service.RevokePurchase.
+			next(nil)
+			return
+		}
+		go func() {
+			ctx, cancel := context.WithTimeout(context.Background(), purchaseVerifyTimeout)
+			defer cancel()
+			_, err := p.opts.Economy.VerifyPurchase(ctx, tr.Signed)
+			p.cx.Post(func() { next(err) })
+		}()
+	}
 	if p.opts.Verify == nil {
+		if p.opts.Economy != nil && tr.ProductType == core.ProductConsumable {
+			runEconomy(nil)
+			return
+		}
 		if !tr.Verified {
 			next(errors.New("liveops: the device could not verify transaction " + tr.ID))
 			return
@@ -347,14 +375,14 @@ func (p *Purchases) verify(tr core.Transaction, next func(error)) {
 		if answered.Swap(true) {
 			return
 		}
-		p.cx.Post(func() { next(err) })
+		p.cx.Post(func() { runEconomy(err) })
 	})
 }
 
-// deliver applies tr to the game: a consumable's credit or its revocation into the save, once each, or an unlock's ownership.
+// deliver applies tr to the game: a consumable's credit or its revocation into the save, once each, or an unlock's ownership. When Economy is set, consumables were already credited into the server wallet in verify.
 func (p *Purchases) deliver(tr core.Transaction) error {
 	l := p.opts.Ledger
-	if l == nil {
+	if l == nil && p.opts.Economy == nil {
 		return ErrNoLedger
 	}
 	delete(p.pending, tr.ProductID)
@@ -372,6 +400,10 @@ func (p *Purchases) deliver(tr core.Transaction) error {
 				delete(p.owned, tr.ProductID)
 			}
 		}
+		return nil
+	}
+	if p.opts.Economy != nil {
+		// Server-owned wallet already credited this consumable inside verify.
 		return nil
 	}
 	switch {

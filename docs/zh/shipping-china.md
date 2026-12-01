@@ -88,7 +88,7 @@ onDisagreePrivacy := func() {
 | `pkg/online/audit` | 可用 | 纯服务端只追加 JSON Lines 审计日志（`pkg/online/audit`），无客户端或 Google 依赖。 |
 | `pkg/online/backend` | 可用 | 纯服务端 HTTP 路由，组合自部署服务与游戏 RPC（`pkg/online/backend`），无客户端或 Google 依赖。 |
 | `pkg/online/cloudsave` | 可用 | 自部署 HTTPS 云存档服务（`cmd/cloudsaved`，含 `sqlitestore`、`pgstore`、`sqlstore`、`storetest`），由 `accounts/authtoken` 鉴权。推荐作为无 Google 服务 Android 与鸿蒙的云存档替代方案。 |
-| `pkg/online/economy` | 可用 | 纯服务端幂等钱包（`pkg/online/economy`），无客户端或 Google 依赖。 |
+| `pkg/online/economy` | 可用 | 自托管服务端权威钱包与物品栏服务（`cmd/economyd` 及 `sqlitestore`、`pgstore`、`sqlstore`、`storetest`），基于 `records.Tx` 与 `accounts/authtoken`，无 Google 依赖。 |
 | `pkg/online/eos` | 不可用 | 面向桌面端 Epic Games Store 的 Epic Online Services 边界；暂未附带原生适配器，游戏需自行提供 `Driver`，没有时 `New` 返回 `ErrUnavailable`。Android 上不使用；无 Google 依赖。 |
 | `pkg/online/gameserver` | 可用 | 纯服务端无头固定步长对局运行器、房间、匹配、健康检查与指标，无 Google 依赖。 |
 | `pkg/online/lan` | 可用 | 纯 Go 的局域网游戏广告元数据（`pkg/online/lan`），配合游戏提供的发现协议使用，无 Google 依赖。 |

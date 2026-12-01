@@ -77,6 +77,7 @@ Every package starts experimental. An experimental row means its exported API, d
 | `game/cmd/accountsd` | Experimental | [accounts](accounts.md) |
 | `game/cmd/analyticsd` | Experimental | [liveops](liveops.md) |
 | `game/cmd/cloudsaved` | Experimental | [cloudsave](cloudsave.md) |
+| `game/cmd/economyd` | Experimental | [economy](economy.md) |
 | `game/cmd/editor` | Experimental | [Scene Editor](editor.md) |
 | `game/cmd/game` | Experimental | [Command Line](cli.md) |
 | `game/cmd/leaderboardd` | Experimental | [leaderboard/selfhost](leaderboard-selfhost.md) |
@@ -159,6 +160,10 @@ Every package starts experimental. An experimental row means its exported API, d
 | `game/pkg/online/cloudsave/sqlstore` | Experimental | [cloudsave](cloudsave.md) |
 | `game/pkg/online/cloudsave/storetest` | Experimental | [cloudsave](cloudsave.md) |
 | `game/pkg/online/economy` | Experimental | [economy](economy.md) |
+| `game/pkg/online/economy/pgstore` | Experimental | [economy](economy.md) |
+| `game/pkg/online/economy/sqlitestore` | Experimental | [economy](economy.md) |
+| `game/pkg/online/economy/sqlstore` | Experimental | [economy](economy.md) |
+| `game/pkg/online/economy/storetest` | Experimental | [economy](economy.md) |
 | `game/pkg/online/eos` | Experimental | [eos](epic.md) |
 | `game/pkg/online/gameserver` | Experimental | [gameserver](gameserver.md) |
 | `game/pkg/online/gameserver/loadtest` | Experimental | [gameserver](gameserver.md) |

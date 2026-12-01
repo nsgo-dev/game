@@ -153,7 +153,12 @@ Every non-internal package under `github.com/nsgo-dev` (shown relative to that p
 | `game/cmd/analyticsd` | Experimental | Self-hosted analytics collector daemon |
 | `game/pkg/online/liveops/crashreport` | Experimental | NSGo-free crash report JSON schema (`CrashReport`, `StepRecord`) shared by `liveops` and `server` |
 | `game/pkg/online/liveops/schedule` | Experimental | NSGo-free wall-clock daily/weekly/monthly resets and event windows from `schedule.yaml` with embedded `time/tzdata` |
-| `game/pkg/online/economy` | Experimental | Server-owned wallets (`Wallet`): capped currencies from a versioned `Config`, grants, spends and exchanges applied once per idempotency key |
+| `game/pkg/online/economy` | Experimental | Self-hosted server-owned wallet and inventory service (`Service`, `Wallet`, `Config`, HTTP `Handler`, `AdminRoutes`) over `records.Tx`, with idempotent grants/spends/exchanges, catalog exchanges, App Store purchase credits/revocations and append-only ledger |
+| `game/cmd/economyd` | Experimental | Self-hosted economy daemon |
+| `game/pkg/online/economy/pgstore` | Experimental | PostgreSQL record store backend for `game/online/economy` |
+| `game/pkg/online/economy/sqlitestore` | Experimental | SQLite record store backend for `game/online/economy` |
+| `game/pkg/online/economy/sqlstore` | Experimental | Shared SQL record store for `game/online/economy` |
+| `game/pkg/online/economy/storetest` | Experimental | Conformance test suite for `game/online/economy` stores |
 | `game/pkg/online/records` | Experimental | Server-authoritative JSON records (`Store`) per owner, collection and key with optimistic versions, read permissions and atomic `Tx` |
 | `game/pkg/online/social` | Experimental | Server-side social cores: friend and block `Graph`, `Groups` with roles, `Parties` with leader handover, moderated `Chat` channels |
 | `game/pkg/online/realtime` | Experimental | Account notifications (`Store`): live delivery to online subscribers and persistent history |

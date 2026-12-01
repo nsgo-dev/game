@@ -401,6 +401,31 @@ if err != nil {
 _ = offer
 ```
 
+### 服务端钱包内购
+
+当游戏部署了自托管[经济服务](economy.md)（`pkg/online/economy` / `cmd/economyd`）时，在 `PurchasesOptions.Economy` 中传入 `EconomyClient`，即可让消耗品交易在服务端验签后直接入账到服务端权威钱包，而无需写入客户端存档：
+
+```go
+econ, err := liveops.NewEconomyClient(liveops.EconomyClientOptions{
+	URL: "https://economy.example.com",
+	Token: func(ctx context.Context) (string, error) {
+		return fetchToken(ctx, "economy")
+	},
+})
+if err != nil {
+	return err
+}
+
+shop := liveops.NewPurchases(cx, liveops.PurchasesOptions{
+	Economy:      econ,
+	AccountToken: accounts.AppAccountToken(accountID),
+	OnError:      func(tr core.Transaction, err error) { logError(tr.ID, err) },
+})
+_ = shop
+```
+
+设置 `PurchasesOptions.Economy` 后，消耗品不再需要 `Ledger`、`Credit`、`Revoke` 或 `Save`：`Purchases` 会把每笔消耗品的 `Signed` JWS 发往 `POST /v1/purchases/verify`（服务端按交易 ID 幂等执行 `economy.Service.CreditPurchase`），仅在服务端确认入账后才结束 StoreKit 交易。退款与撤销由服务端通过 App Store Server Notifications V2 回调（`POST /v1/webhooks/appstore` -> `economy.Service.RevokePurchase`）处理。客户端可通过 `econ.Wallet(ctx)`、`econ.Exchange(ctx, exchangeID, key)` 与 `econ.History(ctx, limit, beforeSeq)` 读取余额、执行目录兑换和查看流水账本；若已有自定义 `PurchasesOptions.Verify` 钩子，也可复用 `econ.PurchaseVerifier()` 或直接调用 `econ.VerifyPurchase(ctx, tr.Signed)`。
+
 ### 微信小游戏支付
 
 微信小游戏通过虚拟支付（`wx.requestMidasPaymentGameItem`）出售道具，`Purchases` 目前还不驱动它：平台要求订单由游戏的 AppKey 签名，而 AppKey 绝不能交给客户端；发货也由平台调用游戏的服务器完成，而不是客户端。`github.com/nsgo-dev/game/pkg/online/storeverify/wechatpay` 就是这部分服务端，不依赖 NSGo：

@@ -401,6 +401,31 @@ if err != nil {
 _ = offer
 ```
 
+### Server wallet purchases
+
+When a game runs the self-hosted [economy](economy.md) service (`pkg/online/economy` / `cmd/economyd`), pass an `EconomyClient` in `PurchasesOptions.Economy` so consumables are verified on the server and credited directly into the player's server-owned wallet instead of the client save:
+
+```go
+econ, err := liveops.NewEconomyClient(liveops.EconomyClientOptions{
+	URL: "https://economy.example.com",
+	Token: func(ctx context.Context) (string, error) {
+		return fetchToken(ctx, "economy")
+	},
+})
+if err != nil {
+	return err
+}
+
+shop := liveops.NewPurchases(cx, liveops.PurchasesOptions{
+	Economy:      econ,
+	AccountToken: accounts.AppAccountToken(accountID),
+	OnError:      func(tr core.Transaction, err error) { logError(tr.ID, err) },
+})
+_ = shop
+```
+
+With `PurchasesOptions.Economy` set, `Ledger`, `Credit`, `Revoke` and `Save` are not needed for consumables: `Purchases` submits each consumable's `Signed` JWS to `POST /v1/purchases/verify` (which calls `economy.Service.CreditPurchase` idempotently by transaction ID) and finishes the StoreKit transaction only after the server confirms the credit. Refunds and revocations arrive server-side through the App Store Server Notifications V2 webhook (`POST /v1/webhooks/appstore` -> `economy.Service.RevokePurchase`). Call `econ.Wallet(ctx)`, `econ.Exchange(ctx, exchangeID, key)` and `econ.History(ctx, limit, beforeSeq)` to display balances, run catalog exchanges and show the player's ledger. Games with a custom `PurchasesOptions.Verify` hook can also compose `econ.PurchaseVerifier()` or call `econ.VerifyPurchase(ctx, tr.Signed)` directly.
+
 ### WeChat mini game payments
 
 WeChat mini games sell items through virtual payments (`wx.requestMidasPaymentGameItem`), which `Purchases` does not drive yet: the platform needs an order signed with the game's AppKey, which must never reach a client, and it delivers goods by calling the game's server, not the client. `github.com/nsgo-dev/game/pkg/online/storeverify/wechatpay` is that server side, with no NSGo dependency:

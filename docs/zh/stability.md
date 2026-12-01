@@ -77,6 +77,7 @@
 | `game/cmd/accountsd` | 实验性 | [accounts](accounts.md) |
 | `game/cmd/analyticsd` | 实验性 | [liveops](liveops.md) |
 | `game/cmd/cloudsaved` | 实验性 | [cloudsave](cloudsave.md) |
+| `game/cmd/economyd` | 实验性 | [economy](economy.md) |
 | `game/cmd/editor` | 实验性 | [Scene Editor](editor.md) |
 | `game/cmd/game` | 实验性 | [Command Line](cli.md) |
 | `game/cmd/leaderboardd` | 实验性 | [leaderboard/selfhost](leaderboard-selfhost.md) |
@@ -159,6 +160,10 @@
 | `game/pkg/online/cloudsave/sqlstore` | 实验性 | [cloudsave](cloudsave.md) |
 | `game/pkg/online/cloudsave/storetest` | 实验性 | [cloudsave](cloudsave.md) |
 | `game/pkg/online/economy` | 实验性 | [economy](economy.md) |
+| `game/pkg/online/economy/pgstore` | 实验性 | [economy](economy.md) |
+| `game/pkg/online/economy/sqlitestore` | 实验性 | [economy](economy.md) |
+| `game/pkg/online/economy/sqlstore` | 实验性 | [economy](economy.md) |
+| `game/pkg/online/economy/storetest` | 实验性 | [economy](economy.md) |
 | `game/pkg/online/eos` | 实验性 | [eos](epic.md) |
 | `game/pkg/online/gameserver` | 实验性 | [gameserver](gameserver.md) |
 | `game/pkg/online/gameserver/loadtest` | 实验性 | [gameserver](gameserver.md) |

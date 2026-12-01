@@ -1,0 +1,1088 @@
+openapi: 3.1.0
+info:
+  title: NSGo Economy API
+  version: 1.0.0
+  summary: Server-owned wallet, inventory, catalog exchanges, store purchase verification and append-only ledger over HTTP.
+  description: >-
+    HTTP API served by github.com/nsgo-dev/game/pkg/online/economy.
+    Authentication is separated strictly by token audience: player routes require
+    a bearer token issued by the account service for Config.TokenAudience
+    ("economy" by default) and may only read the player's own wallet and history,
+    execute catalog-defined exchanges and verify store purchases. Server routes
+    under /v1/server/ require a bearer token for Config.ServerTokenAudience
+    ("economy-server" by default) signed by a configured server key.
+    POST /v1/webhooks/appstore verifies Apple App Store Server Notifications V2
+    JWS payloads with storeverify.AppStore.
+    The operator routes under /admin/v1/economy (tag operator) are served only
+    on the daemon's admin listener (package admin), never on the player listener.
+    Every response carries Cache-Control: no-store.
+  license:
+    name: MIT
+
+security:
+  - playerBearer: []
+
+paths:
+  /v1/openapi.yaml:
+    get:
+      operationId: getOpenAPI
+      summary: Download this OpenAPI 3.1 description
+      security: []
+      responses:
+        "200":
+          description: The OpenAPI 3.1 document in YAML.
+          headers:
+            Cache-Control:
+              $ref: "#/components/headers/CacheControl"
+          content:
+            application/yaml:
+              schema:
+                type: string
+
+  /v1/wallet:
+    get:
+      operationId: getPlayerWallet
+      summary: Read the authenticated player's wallet and inventory
+      tags:
+        - player
+      responses:
+        "200":
+          description: The player's current balances and inventory.
+          headers:
+            Cache-Control:
+              $ref: "#/components/headers/CacheControl"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Wallet"
+        "401":
+          $ref: "#/components/responses/InvalidToken"
+        "500":
+          $ref: "#/components/responses/InternalError"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+
+  /v1/history:
+    get:
+      operationId: listPlayerHistory
+      summary: Read the authenticated player's append-only transaction history
+      tags:
+        - player
+      parameters:
+        - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/Before"
+      responses:
+        "200":
+          description: Page of ledger entries, newest first.
+          headers:
+            Cache-Control:
+              $ref: "#/components/headers/CacheControl"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/LedgerPage"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/InvalidToken"
+        "500":
+          $ref: "#/components/responses/InternalError"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+
+  /v1/exchanges/{id}:
+    parameters:
+      - $ref: "#/components/parameters/ExchangeID"
+    post:
+      operationId: executeCatalogExchange
+      summary: Execute a catalog-defined exchange for the authenticated player
+      tags:
+        - player
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CatalogExchangeRequest"
+      responses:
+        "200":
+          description: The ledger entry recorded for the exchange.
+          headers:
+            Cache-Control:
+              $ref: "#/components/headers/CacheControl"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/LedgerEntry"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/InvalidToken"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "500":
+          $ref: "#/components/responses/InternalError"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+
+  /v1/purchases/verify:
+    post:
+      operationId: verifyPurchase
+      summary: Verify a StoreKit 2 JWS transaction and credit the player's wallet
+      tags:
+        - player
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/VerifyPurchaseRequest"
+      responses:
+        "200":
+          description: Purchase credit result (idempotent per transactionId).
+          headers:
+            Cache-Control:
+              $ref: "#/components/headers/CacheControl"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PurchaseResult"
+        "400":
+          $ref: "#/components/responses/PurchaseBadRequest"
+        "401":
+          $ref: "#/components/responses/InvalidToken"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/PurchaseConflict"
+        "500":
+          $ref: "#/components/responses/InternalError"
+        "503":
+          $ref: "#/components/responses/StoreOrUnavailable"
+
+  /v1/server/accounts/{id}/wallet:
+    parameters:
+      - $ref: "#/components/parameters/AccountID"
+    get:
+      operationId: serverGetWallet
+      summary: Read an account's wallet and inventory as a game server
+      tags:
+        - server
+      security:
+        - serverBearer: []
+      responses:
+        "200":
+          description: The account's current balances and inventory.
+          headers:
+            Cache-Control:
+              $ref: "#/components/headers/CacheControl"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Wallet"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/InvalidToken"
+        "500":
+          $ref: "#/components/responses/InternalError"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+
+  /v1/server/accounts/{id}/grant:
+    parameters:
+      - $ref: "#/components/parameters/AccountID"
+    post:
+      operationId: serverGrant
+      summary: Grant currencies or items to an account as a game server
+      tags:
+        - server
+      security:
+        - serverBearer: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ServerMutationRequest"
+      responses:
+        "200":
+          description: The ledger entry recorded for the grant.
+          headers:
+            Cache-Control:
+              $ref: "#/components/headers/CacheControl"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/LedgerEntry"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/InvalidToken"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "500":
+          $ref: "#/components/responses/InternalError"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+
+  /v1/server/accounts/{id}/spend:
+    parameters:
+      - $ref: "#/components/parameters/AccountID"
+    post:
+      operationId: serverSpend
+      summary: Spend currencies or items from an account as a game server
+      tags:
+        - server
+      security:
+        - serverBearer: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ServerMutationRequest"
+      responses:
+        "200":
+          description: The ledger entry recorded for the spend.
+          headers:
+            Cache-Control:
+              $ref: "#/components/headers/CacheControl"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/LedgerEntry"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/InvalidToken"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "500":
+          $ref: "#/components/responses/InternalError"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+
+  /v1/server/accounts/{id}/exchange:
+    parameters:
+      - $ref: "#/components/parameters/AccountID"
+    post:
+      operationId: serverExchange
+      summary: Atomically exchange one currency for another as a game server
+      tags:
+        - server
+      security:
+        - serverBearer: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ServerExchangeRequest"
+      responses:
+        "200":
+          description: The ledger entry recorded for the exchange.
+          headers:
+            Cache-Control:
+              $ref: "#/components/headers/CacheControl"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/LedgerEntry"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/InvalidToken"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "500":
+          $ref: "#/components/responses/InternalError"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+
+  /v1/webhooks/appstore:
+    post:
+      operationId: appStoreWebhook
+      summary: Receive App Store Server Notifications V2 (refunds and revocations)
+      tags:
+        - webhook
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AppStoreNotificationRequest"
+      responses:
+        "200":
+          description: Notification verified and handled.
+          headers:
+            Cache-Control:
+              $ref: "#/components/headers/CacheControl"
+        "400":
+          description: Malformed JSON or failed JWS/certificate verification.
+          content:
+            text/plain:
+              schema:
+                type: string
+        "413":
+          description: Request body too large.
+          content:
+            text/plain:
+              schema:
+                type: string
+        "500":
+          description: Processing error; Apple retries the notification.
+          content:
+            text/plain:
+              schema:
+                type: string
+        "503":
+          $ref: "#/components/responses/StoreOrUnavailable"
+
+  /admin/v1/economy/accounts/{id}/wallet:
+    parameters:
+      - $ref: "#/components/parameters/AccountID"
+    get:
+      operationId: adminGetWallet
+      summary: Inspect an account's wallet and inventory (operator)
+      tags:
+        - operator
+      security:
+        - adminBearer: []
+        - adminSession: []
+      responses:
+        "200":
+          description: The account's current balances and inventory.
+          headers:
+            Cache-Control:
+              $ref: "#/components/headers/CacheControl"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Wallet"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/AdminUnauthorized"
+        "403":
+          $ref: "#/components/responses/AdminForbidden"
+        "500":
+          $ref: "#/components/responses/InternalError"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+
+  /admin/v1/economy/accounts/{id}/ledger:
+    parameters:
+      - $ref: "#/components/parameters/AccountID"
+    get:
+      operationId: adminGetLedger
+      summary: Inspect an account's append-only ledger (operator)
+      tags:
+        - operator
+      security:
+        - adminBearer: []
+        - adminSession: []
+      parameters:
+        - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/Before"
+      responses:
+        "200":
+          description: Page of ledger entries, newest first.
+          headers:
+            Cache-Control:
+              $ref: "#/components/headers/CacheControl"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/LedgerPage"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/AdminUnauthorized"
+        "403":
+          $ref: "#/components/responses/AdminForbidden"
+        "500":
+          $ref: "#/components/responses/InternalError"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+
+  /admin/v1/economy/accounts/{id}/grant:
+    parameters:
+      - $ref: "#/components/parameters/AccountID"
+    post:
+      operationId: adminGrant
+      summary: Grant currency to an account for support (operator)
+      tags:
+        - operator
+      security:
+        - adminBearer: []
+        - adminSession: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AdminAdjustRequest"
+      responses:
+        "200":
+          description: The ledger entry recorded for the grant.
+          headers:
+            Cache-Control:
+              $ref: "#/components/headers/CacheControl"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/LedgerEntry"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/AdminUnauthorized"
+        "403":
+          $ref: "#/components/responses/AdminForbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "500":
+          $ref: "#/components/responses/InternalError"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+
+  /admin/v1/economy/accounts/{id}/debit:
+    parameters:
+      - $ref: "#/components/parameters/AccountID"
+    post:
+      operationId: adminDebit
+      summary: Debit currency from an account for support (operator)
+      tags:
+        - operator
+      security:
+        - adminBearer: []
+        - adminSession: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AdminAdjustRequest"
+      responses:
+        "200":
+          description: The ledger entry recorded for the debit.
+          headers:
+            Cache-Control:
+              $ref: "#/components/headers/CacheControl"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/LedgerEntry"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/AdminUnauthorized"
+        "403":
+          $ref: "#/components/responses/AdminForbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "500":
+          $ref: "#/components/responses/InternalError"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+
+components:
+  securitySchemes:
+    playerBearer:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: Player bearer token from the account service for Config.TokenAudience ("economy" by default).
+    serverBearer:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: Server bearer token for Config.ServerTokenAudience ("economy-server" by default), signed by a configured server key.
+    adminBearer:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: Operator bearer token with audience "admin".
+    adminSession:
+      type: apiKey
+      in: cookie
+      name: nsgo_admin_economy
+      description: Operator session cookie set by the admin listener.
+
+  parameters:
+    AccountID:
+      name: id
+      in: path
+      required: true
+      description: Account ID.
+      schema:
+        type: string
+        minLength: 1
+        maxLength: 128
+    ExchangeID:
+      name: id
+      in: path
+      required: true
+      description: Catalog exchange ID declared in economy.yaml.
+      schema:
+        type: string
+        minLength: 1
+        maxLength: 64
+    Limit:
+      name: limit
+      in: query
+      required: false
+      description: Maximum number of ledger entries to return (1 to 200; default 50).
+      schema:
+        type: integer
+        minimum: 1
+        maximum: 200
+    Before:
+      name: before
+      in: query
+      required: false
+      description: Return entries strictly older than this sequence number.
+      schema:
+        type: integer
+        format: int64
+        minimum: 1
+
+  headers:
+    CacheControl:
+      description: Prevents caching of responses.
+      required: true
+      schema:
+        type: string
+        const: no-store
+
+  schemas:
+    Amount:
+      type: object
+      additionalProperties: false
+      required:
+        - id
+        - amount
+      properties:
+        id:
+          type: string
+          minLength: 1
+        amount:
+          type: integer
+          format: int64
+          minimum: 1
+
+    BalanceDelta:
+      type: object
+      additionalProperties: false
+      required:
+        - currency
+        - amount
+        - balance
+      properties:
+        currency:
+          type: string
+        amount:
+          type: integer
+          format: int64
+        balance:
+          type: integer
+          format: int64
+          minimum: 0
+
+    ItemDelta:
+      type: object
+      additionalProperties: false
+      required:
+        - item
+        - amount
+        - quantity
+      properties:
+        item:
+          type: string
+        amount:
+          type: integer
+          format: int64
+        quantity:
+          type: integer
+          format: int64
+          minimum: 0
+
+    Wallet:
+      type: object
+      additionalProperties: false
+      required:
+        - account
+        - balances
+        - inventory
+        - sequence
+      properties:
+        account:
+          type: string
+        balances:
+          type: object
+          additionalProperties: true
+          patternProperties:
+            "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$":
+              type: integer
+              format: int64
+              minimum: 0
+        inventory:
+          type: object
+          additionalProperties: true
+          patternProperties:
+            "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$":
+              type: integer
+              format: int64
+              minimum: 0
+        sequence:
+          type: integer
+          format: int64
+          minimum: 0
+
+    LedgerEntry:
+      type: object
+      additionalProperties: false
+      required:
+        - seq
+        - kind
+        - key
+        - created
+      properties:
+        seq:
+          type: integer
+          format: int64
+          minimum: 1
+        kind:
+          type: string
+          enum:
+            - grant
+            - spend
+            - exchange
+            - purchase_credit
+            - purchase_revoke
+            - admin_grant
+            - admin_debit
+        key:
+          type: string
+        catalogId:
+          type: string
+        productId:
+          type: string
+        reason:
+          type: string
+        actor:
+          type: string
+        currencies:
+          type: array
+          items:
+            $ref: "#/components/schemas/BalanceDelta"
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/ItemDelta"
+        created:
+          type: string
+          format: date-time
+
+    LedgerPage:
+      type: object
+      additionalProperties: false
+      required:
+        - entries
+      properties:
+        entries:
+          type: array
+          items:
+            $ref: "#/components/schemas/LedgerEntry"
+        nextCursor:
+          type: integer
+          format: int64
+          minimum: 1
+
+    PurchaseResult:
+      type: object
+      additionalProperties: false
+      required:
+        - transactionId
+        - status
+      properties:
+        transactionId:
+          type: string
+        productId:
+          type: string
+        account:
+          type: string
+        status:
+          type: string
+          enum:
+            - credited
+            - revoked
+        quantity:
+          type: integer
+          minimum: 1
+        currencies:
+          type: array
+          items:
+            $ref: "#/components/schemas/BalanceDelta"
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/ItemDelta"
+        entry:
+          $ref: "#/components/schemas/LedgerEntry"
+
+    CatalogExchangeRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - key
+      properties:
+        key:
+          type: string
+          minLength: 1
+          maxLength: 128
+
+    VerifyPurchaseRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - signedTransaction
+      properties:
+        signedTransaction:
+          type: string
+          minLength: 1
+
+    ServerMutationRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - key
+      properties:
+        currency:
+          type: string
+        item:
+          type: string
+        amount:
+          type: integer
+          format: int64
+          minimum: 1
+        currencies:
+          type: array
+          items:
+            $ref: "#/components/schemas/Amount"
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/Amount"
+        key:
+          type: string
+          minLength: 1
+          maxLength: 128
+        reason:
+          type: string
+          maxLength: 256
+
+    ServerExchangeRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - from
+        - to
+        - amount
+        - receive
+        - key
+      properties:
+        from:
+          type: string
+        to:
+          type: string
+        amount:
+          type: integer
+          format: int64
+          minimum: 1
+        receive:
+          type: integer
+          format: int64
+          minimum: 1
+        key:
+          type: string
+          minLength: 1
+          maxLength: 128
+        reason:
+          type: string
+          maxLength: 256
+
+    AdminAdjustRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - currency
+        - amount
+        - key
+        - reason
+      properties:
+        currency:
+          type: string
+        amount:
+          type: integer
+          format: int64
+          minimum: 1
+        key:
+          type: string
+          minLength: 1
+          maxLength: 128
+        reason:
+          type: string
+          minLength: 1
+          maxLength: 256
+
+    AppStoreNotificationRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - signedPayload
+      properties:
+        signedPayload:
+          type: string
+          minLength: 1
+
+    Error:
+      type: object
+      additionalProperties: false
+      required:
+        - error
+      properties:
+        error:
+          type: string
+          enum:
+            - bad_request
+            - invalid_purchase
+            - invalid_token
+            - unknown_currency
+            - unknown_item
+            - unknown_exchange
+            - unknown_product
+            - insufficient_balance
+            - cap_exceeded
+            - duplicate_key
+            - purchase_already_claimed
+            - purchase_revoked
+            - store_not_configured
+            - unavailable
+            - internal
+
+    AdminError:
+      type: object
+      additionalProperties: false
+      required:
+        - error
+      properties:
+        error:
+          type: string
+          enum:
+            - unauthorized
+            - forbidden
+            - csrf
+        permission:
+          type: string
+
+  responses:
+    BadRequest:
+      description: Malformed request body, invalid field or query parameter.
+      headers:
+        Cache-Control:
+          $ref: "#/components/headers/CacheControl"
+      content:
+        application/json:
+          schema:
+            type: object
+            additionalProperties: false
+            required:
+              - error
+            properties:
+              error:
+                type: string
+                const: bad_request
+
+    PurchaseBadRequest:
+      description: Malformed request or StoreKit 2 JWS failed verification.
+      headers:
+        Cache-Control:
+          $ref: "#/components/headers/CacheControl"
+      content:
+        application/json:
+          schema:
+            type: object
+            additionalProperties: false
+            required:
+              - error
+            properties:
+              error:
+                type: string
+                enum:
+                  - bad_request
+                  - invalid_purchase
+
+    InvalidToken:
+      description: Missing, expired, malformed or wrong-audience bearer token.
+      headers:
+        Cache-Control:
+          $ref: "#/components/headers/CacheControl"
+      content:
+        application/json:
+          schema:
+            type: object
+            additionalProperties: false
+            required:
+              - error
+            properties:
+              error:
+                type: string
+                const: invalid_token
+
+    NotFound:
+      description: Referenced currency, item, exchange or product is not declared.
+      headers:
+        Cache-Control:
+          $ref: "#/components/headers/CacheControl"
+      content:
+        application/json:
+          schema:
+            type: object
+            additionalProperties: false
+            required:
+              - error
+            properties:
+              error:
+                type: string
+                enum:
+                  - unknown_currency
+                  - unknown_item
+                  - unknown_exchange
+                  - unknown_product
+
+    Conflict:
+      description: Insufficient balance, balance cap exceeded or idempotency key reused for a different change.
+      headers:
+        Cache-Control:
+          $ref: "#/components/headers/CacheControl"
+      content:
+        application/json:
+          schema:
+            type: object
+            additionalProperties: false
+            required:
+              - error
+            properties:
+              error:
+                type: string
+                enum:
+                  - insufficient_balance
+                  - cap_exceeded
+                  - duplicate_key
+
+    PurchaseConflict:
+      description: Purchase cap exceeded, transaction already claimed by another account or already revoked.
+      headers:
+        Cache-Control:
+          $ref: "#/components/headers/CacheControl"
+      content:
+        application/json:
+          schema:
+            type: object
+            additionalProperties: false
+            required:
+              - error
+            properties:
+              error:
+                type: string
+                enum:
+                  - cap_exceeded
+                  - purchase_already_claimed
+                  - purchase_revoked
+
+    StoreOrUnavailable:
+      description: Store verification is not configured or the backing store is unavailable.
+      headers:
+        Cache-Control:
+          $ref: "#/components/headers/CacheControl"
+      content:
+        application/json:
+          schema:
+            type: object
+            additionalProperties: false
+            required:
+              - error
+            properties:
+              error:
+                type: string
+                enum:
+                  - store_not_configured
+                  - unavailable
+
+    Unavailable:
+      description: Request cancelled, timed out or backing store unavailable.
+      headers:
+        Cache-Control:
+          $ref: "#/components/headers/CacheControl"
+      content:
+        application/json:
+          schema:
+            type: object
+            additionalProperties: false
+            required:
+              - error
+            properties:
+              error:
+                type: string
+                const: unavailable
+
+    InternalError:
+      description: Unexpected internal server error.
+      headers:
+        Cache-Control:
+          $ref: "#/components/headers/CacheControl"
+      content:
+        application/json:
+          schema:
+            type: object
+            additionalProperties: false
+            required:
+              - error
+            properties:
+              error:
+                type: string
+                const: internal
+
+    AdminUnauthorized:
+      description: Missing or invalid operator session or bearer token.
+      headers:
+        Cache-Control:
+          $ref: "#/components/headers/CacheControl"
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/AdminError"
+
+    AdminForbidden:
+      description: Operator lacks the required permission or CSRF token check failed.
+      headers:
+        Cache-Control:
+          $ref: "#/components/headers/CacheControl"
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/AdminError"

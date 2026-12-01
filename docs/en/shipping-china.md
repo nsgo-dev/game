@@ -88,7 +88,7 @@ Android devices sold in mainland China ship without Google Play Services (GMS), 
 | `pkg/online/audit` | Works | Pure server-side append-only JSON Lines audit log (`pkg/online/audit`); no client or Google dependency. |
 | `pkg/online/backend` | Works | Pure server-side HTTP mux for the self-hosted services and game RPCs (`pkg/online/backend`); no client or Google dependency. |
 | `pkg/online/cloudsave` | Works | Self-hosted HTTPS cloud save service (`cmd/cloudsaved`, plus `sqlitestore`, `pgstore`, `sqlstore`, `storetest`), authenticated by `accounts/authtoken`. Recommended fallback for Android without Google Play Services and HarmonyOS. |
-| `pkg/online/economy` | Works | Pure server-side idempotent wallets (`pkg/online/economy`); no client or Google dependency. |
+| `pkg/online/economy` | Works | Self-hosted server-owned wallet and inventory service (`cmd/economyd`, plus `sqlitestore`, `pgstore`, `sqlstore`, `storetest`), backed by `records.Tx` and authenticated by `accounts/authtoken`; no Google dependency. |
 | `pkg/online/eos` | Unavailable | Epic Online Services boundary for the Epic Games Store on desktop PCs; it ships no native adapter yet, so a game supplies its own `Driver`, and `New` returns `ErrUnavailable` without one. Not used on Android; no Google dependency. |
 | `pkg/online/gameserver` | Works | Server-side headless fixed-step match runner, rooms, matchmaking, health, and metrics; no Google dependency. |
 | `pkg/online/lan` | Works | Pure-Go LAN game advertisement metadata (`pkg/online/lan`) for a discovery protocol the game supplies; no Google dependency. |

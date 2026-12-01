@@ -16,7 +16,7 @@ Keeping balances in client saves cannot prevent tampering. Adding a second stora
 
 ## Consequences
 
-A service can adopt the operation and error semantics now, then replace the in-memory state with the records-backed implementation from #1676 without changing callers.
+A service can adopt the operation and error semantics now, then replace the in-memory state with the records-backed implementation from #1676 without changing callers. The full records-backed service, YAML schema, HTTP/operator contracts, daemon and `liveops.EconomyClient` are documented in [economy service](2026-12-01-economy-service-1643.md).
 
 ## Verification
 
