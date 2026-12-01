@@ -108,12 +108,13 @@ A transport keeps each packet that arrives until `Recv` takes it, and bounds wha
 Every transport implements `InboxReporter`: `SetInboxLimits` changes the limits at any time (lowering the unreliable cap drops each peer's oldest unreliable packets at once), and `InboxStats` reads the counters, which only grow, so a game or a debug overlay compares them with the previous frame's. `LoopbackConfig.Inbox` sets the limits of the peers a hub adds, and `RelayTransportConfig.Inbox` those of a `RelayTransport`. In `InboxLimits`, zero uses the default and a negative value removes the cap or turns the warning off. A `RelayTransport`'s inner transport has its own limits, and every relayed peer arrives on it from the relay, so they share its per-peer cap; a reliable message it drops there is sent again.
 
 ```go
-tx.SetInboxLimits(netplay.InboxLimits{Unreliable: 512, ReliableWarning: 1024})
+ir := tx.(netplay.InboxReporter)
+ir.SetInboxLimits(netplay.InboxLimits{Unreliable: 512, ReliableWarning: 1024})
 
 var lastWarnings, lastDropped uint64
 
 // Each frame, after draining Recv:
-st := tx.InboxStats()
+st := ir.InboxStats()
 if st.ReliableWarnings != lastWarnings {
 	log.Printf("reliable backlog of %d packets", st.Reliable)
 }
@@ -166,7 +167,7 @@ for ev, ok := srv.NextEvent(); ok; ev, ok = srv.NextEvent() {
 	case netplay.PeerDropped: // connection lost; ID and state kept for GracePeriod
 	case netplay.PeerResumed: // same ID back within GracePeriod
 	case netplay.PeerLeft: // closed, GracePeriod ran out, Kick removed it, or its outbox overflowed (then ev.Reason says why)
-		rooms.Leave(roomOf(ev.Peer), ev.Peer)
+		roomMgr.Leave(roomOf(ev.Peer), ev.Peer)
 		guard.Reset(ev.Peer)
 	}
 }

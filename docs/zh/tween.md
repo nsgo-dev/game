@@ -41,7 +41,7 @@ group.Update(dt) // 完成的补间会自动移除
 
 ```go
 // 先弹出放大，再向上漂移 40 点——无需手写起始值。
-coin := tween.Sequence().
+pop := tween.Sequence().
 	Then(tween.To(&coin.Scale, 1.4, 80*time.Millisecond, tween.BackOut)).
 	With(tween.By(&coin.Y, -40, 300*time.Millisecond, tween.QuadOut, nil, nil)).
 	Build()

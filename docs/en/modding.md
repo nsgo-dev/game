@@ -143,7 +143,7 @@ mgr := modding.NewManager(cx, modding.ManagerOptions{
 					if err := api.RequireHost("inventory.read", "inventory.countItem"); err != nil {
 						return 0, err
 					}
-					return inventory.Count(item), nil
+					return inv.Count(item), nil
 				},
 			},
 		},

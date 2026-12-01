@@ -119,7 +119,7 @@ meshes:
 加载场景的文件，把某种代理类型的网格转成 `pathfind3d.NavMesh`：
 
 ```go
-file, err := navbake3d.LoadFS(assets, scene.NavMesh)
+file, err := navbake3d.LoadFS(assets, sceneDoc.NavMesh)
 if err != nil {
 	return err
 }

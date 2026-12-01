@@ -99,6 +99,7 @@ for _, rc := range reachable {
 `HPA` 将任意 `Grid`、`CostGrid` 或 `EdgeCostGrid` 划分为固定大小的方形簇（`ClusterSize`，默认 `16`），在相邻簇的共享边界上建立入口节点，并预计算簇内入口间的最短路径：
 
 ```go
+grid := pathfind.NewBoolGrid(1024, 1024)
 hpa := pathfind.NewHPA(grid, pathfind.HPAOptions{
 	ClusterSize: 32,
 	Diagonal:    true, // AllowCornerCutting 默认为 false，防止斜向穿角

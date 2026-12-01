@@ -119,7 +119,7 @@ meshes:
 Load the scene's file and turn one agent type's mesh into a `pathfind3d.NavMesh`:
 
 ```go
-file, err := navbake3d.LoadFS(assets, scene.NavMesh)
+file, err := navbake3d.LoadFS(assets, sceneDoc.NavMesh)
 if err != nil {
 	return err
 }

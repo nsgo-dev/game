@@ -175,7 +175,8 @@ if err != nil {
 world.Hierarchy2D().Sync()
 wt, _ := world.Hierarchy2D().WorldTransform(spawned["barrel"]) // wt.X == 100, wt.Y == 80
 
-nodes, err := sceneformat.BuildNodes3D(doc, scene.Root())
+sc := scene3d.NewScene()
+nodes, err := sceneformat.BuildNodes3D(doc, sc.Root())
 if err != nil {
 	return err
 }

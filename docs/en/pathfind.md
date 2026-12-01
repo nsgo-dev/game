@@ -99,6 +99,7 @@ For large strategy and open-world tile maps (such as 1024×1024), per-cell `ASta
 `HPA` divides any `Grid`, `CostGrid`, or `EdgeCostGrid` into fixed-size square clusters (`ClusterSize`, default `16`), places entrance nodes along shared cluster borders, and precomputes intra-cluster shortest paths between entrances:
 
 ```go
+grid := pathfind.NewBoolGrid(1024, 1024)
 hpa := pathfind.NewHPA(grid, pathfind.HPAOptions{
 	ClusterSize: 32,
 	Diagonal:    true, // AllowCornerCutting is false by default

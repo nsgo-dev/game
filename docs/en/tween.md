@@ -41,7 +41,7 @@ group.Update(dt) // finished tweens are removed automatically
 
 ```go
 // Pop the scale up, then drift up by 40 points — no start values written down.
-coin := tween.Sequence().
+pop := tween.Sequence().
 	Then(tween.To(&coin.Scale, 1.4, 80*time.Millisecond, tween.BackOut)).
 	With(tween.By(&coin.Y, -40, 300*time.Millisecond, tween.QuadOut, nil, nil)).
 	Build()

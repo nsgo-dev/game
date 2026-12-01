@@ -22,10 +22,13 @@ NSGo 的测试使用与游戏相同的固定步长和无头路径。单元测试
 ```go
 func TestDamageSystem(t *testing.T) {
 	world := entities.NewWorld()
-	player, enemy := world.Spawn(), world.Spawn()
+	player := world.Spawn()
+	enemy := world.Spawn()
 	entities.Set(world, player, Health{HP: 10})
 	entities.Set(world, enemy, ContactDamage{Amount: 3})
+
 	DamageSystem(world, time.Second/60)
+
 	health, _ := entities.Get[Health](world, player)
 	if got := health.HP; got != 7 {
 		t.Fatalf("health = %d, want 7", got)
@@ -83,7 +86,9 @@ UPDATE_GOLDEN=1 go tool nsgo test ./path/to/game
 ```go
 func TestBossReplay(t *testing.T) {
 	rec, err := replay.LoadFile("testdata/boss-bug.replay.yaml")
-	if err != nil { t.Fatal(err) }
+	if err != nil {
+		t.Fatal(err)
+	}
 	want := SimState{Score: 1200, Cleared: true}
 	replay.AssertEndState(t, rec, want, nil, func(seed uint64, src replay.ActionSource) (func(time.Duration), func() SimState) {
 		sim := newGameSim(seed)

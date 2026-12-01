@@ -108,12 +108,13 @@ tx, err := netplay.DialWebTransportWithFallback(
 每个传输都实现 `InboxReporter`：`SetInboxLimits` 随时修改上限（调低不可靠包上限会立即丢弃每个对端最旧的不可靠包），`InboxStats` 读取计数器。计数器只增不减，游戏或调试叠加层把它们与上一帧的值比较即可。`LoopbackConfig.Inbox` 设置集线器之后添加的对端的上限，`RelayTransportConfig.Inbox` 设置 `RelayTransport` 的上限。`InboxLimits` 中零表示使用默认值，负值表示取消上限或关闭告警。`RelayTransport` 的内层传输有自己的上限，所有经中继转发的对端都从中继到达内层传输，因此共用它的单个对端上限；在那里被丢弃的可靠消息会被重发。
 
 ```go
-tx.SetInboxLimits(netplay.InboxLimits{Unreliable: 512, ReliableWarning: 1024})
+ir := tx.(netplay.InboxReporter)
+ir.SetInboxLimits(netplay.InboxLimits{Unreliable: 512, ReliableWarning: 1024})
 
 var lastWarnings, lastDropped uint64
 
 // Each frame, after draining Recv:
-st := tx.InboxStats()
+st := ir.InboxStats()
 if st.ReliableWarnings != lastWarnings {
 	log.Printf("reliable backlog of %d packets", st.Reliable)
 }
@@ -166,7 +167,7 @@ for ev, ok := srv.NextEvent(); ok; ev, ok = srv.NextEvent() {
 	case netplay.PeerDropped: // connection lost; ID and state kept for GracePeriod
 	case netplay.PeerResumed: // same ID back within GracePeriod
 	case netplay.PeerLeft: // 客户端关闭、宽限期到期、被 Kick 移除，或发件队列溢出（此时 ev.Reason 说明原因）
-		rooms.Leave(roomOf(ev.Peer), ev.Peer)
+		roomMgr.Leave(roomOf(ev.Peer), ev.Peer)
 		guard.Reset(ev.Peer)
 	}
 }

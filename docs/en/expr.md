@@ -9,7 +9,7 @@ e, err := expr.Parse(`hp < 20 && has_item("potion") ? max_hp * 0.25 : hp + 1`, [
 		Result: expr.KindBool,
 		Call: func(args []expr.Value) (expr.Value, error) {
 			name, _ := args[0].AsString()
-			return expr.Bool(inventory.Has(name)), nil
+			return expr.Bool(inv.Has(name)), nil
 		},
 	},
 })

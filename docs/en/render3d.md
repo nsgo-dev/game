@@ -445,7 +445,7 @@ Joint matrices come in two conventions. `SkinJointMatrices` returns world-space 
 ```go
 doc, _ := gltf.LoadFS(assetsFS, "CesiumMan.gltf")
 const meshNode = 2
-meshes, _ := render3d.SkinnedMeshesFromGLTFNode(doc, meshNode)
+skinnedMeshes, _ := render3d.SkinnedMeshesFromGLTFNode(doc, meshNode)
 player, _ := anim3d.NewPlayer(doc)
 _ = player.Play(0)
 
@@ -454,7 +454,7 @@ camBuf, _ := render3d.NewCameraBuffer(cx, dev)
 lights, _ := render3d.NewLightBuffer(cx, dev, rig, render3d.LightBufferOptions{})
 draw, _ := render3d.NewPBRDrawBuffer(cx, dev, nil, render3d.NewPBRDrawUniform(math3d.Mat4Identity(), mat), true)
 palette, _ := render3d.NewGPUSkinPalette(cx, dev, render3d.SkinPaletteOptions{Label: "hero", Retained: true})
-gpuMesh, _ := render3d.UploadSkinnedMesh(cx, dev, meshes[0], render3d.MeshUpload{Label: "hero", Retained: true})
+gpuMesh, _ := render3d.UploadSkinnedMesh(cx, dev, skinnedMeshes[0], render3d.MeshUpload{Label: "hero", Retained: true})
 pipe, _ := render3d.NewLitPBRPipelineWithOptions(cx, dev, camBuf.Layout(), lights.Layout(), draw.Layout(), render3d.LitPBRPipelineOptions{
 	DepthFormat: gpu.FormatDepth24Plus,
 	SkinLayout:  palette.Layout(),

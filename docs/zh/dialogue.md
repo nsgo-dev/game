@@ -80,7 +80,7 @@ for err == nil && step.Kind != dialogue.StepEnded {
 var bus flow.Bus
 flow.Subscribe(&bus, func(e dialogue.Event) {
 	if e.Command == "give_item" {
-		inventory.Add(e.Args[0], 1)
+		inv.Add(e.Args[0], 1)
 	}
 })
 r := dialogue.NewRunner(script, dialogue.Options{Bus: &bus})

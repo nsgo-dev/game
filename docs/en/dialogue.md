@@ -80,7 +80,7 @@ Every `<<command>>` that is not part of Yarn's syntax becomes an `Event` with th
 var bus flow.Bus
 flow.Subscribe(&bus, func(e dialogue.Event) {
 	if e.Command == "give_item" {
-		inventory.Add(e.Args[0], 1)
+		inv.Add(e.Args[0], 1)
 	}
 })
 r := dialogue.NewRunner(script, dialogue.Options{Bus: &bus})
