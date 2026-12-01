@@ -419,6 +419,7 @@ func TestLoadingErrorReportsCleanlyWithoutHanging(t *testing.T) {
 		mgr            *assets.Manager
 		group          *assets.Group
 		failNow        atomic.Bool
+		customCreated  atomic.Int32
 		customReleased atomic.Int32
 		doneErr        error
 		doneFired      atomic.Bool
@@ -450,6 +451,7 @@ func TestLoadingErrorReportsCleanlyWithoutHanging(t *testing.T) {
 		group = mgr.Group("broken").
 			AddSound("click", audio.Source{URI: clickURI}).
 			AddCustom("fast", mapURI, func(b []byte) (any, error) {
+				customCreated.Add(1)
 				return &fakeMap{Name: string(b)}, nil
 			}, func(any) {
 				customReleased.Add(1)
@@ -479,15 +481,21 @@ func TestLoadingErrorReportsCleanlyWithoutHanging(t *testing.T) {
 		t.Fatal("slow in-flight read was not cancelled on group failure")
 	}
 
-	// Any sound decoded during the failed attempt must be closed cleanly.
+	// Already-loaded items stay loaded so Retry only fetches missing items, while
+	// any sound whose decode finished after failure was closed immediately.
 	app.Settle()
-	for i, s := range app.Sounds {
-		if !s.Unloaded {
-			t.Fatalf("sound %d leaked after failed load", i)
+	_, soundKept := group.Sound("click")
+	soundsBeforeRetry := len(app.Sounds)
+	if !soundKept {
+		for i, s := range app.Sounds {
+			if !s.Unloaded {
+				t.Fatalf("cancelled sound %d leaked after failed load", i)
+			}
 		}
 	}
 
-	// Retrying once the underlying error is resolved succeeds.
+	// Retrying once the underlying error is resolved succeeds without re-decoding
+	// already-loaded sounds.
 	failNow.Store(false)
 	doneFired.Store(false)
 	doneErr = nil
@@ -500,6 +508,20 @@ func TestLoadingErrorReportsCleanlyWithoutHanging(t *testing.T) {
 	app.WaitUntil(time.Second, func() bool { return doneFired.Load() })
 	if doneErr != nil || !group.Done() || group.Progress() != 1 || group.Err() != nil {
 		t.Fatalf("retry failed: doneErr=%v done=%v progress=%v err=%v", doneErr, group.Done(), group.Progress(), group.Err())
+	}
+	if soundKept && len(app.Sounds) != soundsBeforeRetry {
+		t.Fatalf("Retry decoded kept sound again: before=%d after=%d", soundsBeforeRetry, len(app.Sounds))
+	}
+	// Releasing the group closes every loaded sound and runs custom release hooks.
+	app.Post(func() { group.Release() })
+	app.Settle()
+	for i, s := range app.Sounds {
+		if !s.Unloaded {
+			t.Fatalf("sound %d leaked after Release", i)
+		}
+	}
+	if customReleased.Load() != customCreated.Load() || customCreated.Load() == 0 {
+		t.Fatalf("customReleased = %d, customCreated = %d (want equal and > 0)", customReleased.Load(), customCreated.Load())
 	}
 }
 
@@ -643,7 +665,13 @@ func TestLoadingScreenShowsProgressAndCallsOnReady(t *testing.T) {
 		}
 	}, envWithMedia()...)
 
-	// Initial state: LoadingScreen is visible with a progressbar.
+	// Before ShowDelay elapses, the loading screen stays hidden so fast loads do not flash.
+	if app.Exists("id:loading-screen") {
+		t.Fatal("loading screen appeared before ShowDelay elapsed")
+	}
+
+	// Once ShowDelay passes, LoadingScreen becomes visible with a progressbar.
+	app.Advance(assets.DefaultLoadingShowDelay)
 	app.Find("id:loading-screen")
 	app.Find("text:Loading Intro")
 	app.Find("role:progressbar")
@@ -655,8 +683,10 @@ func TestLoadingScreenShowsProgressAndCallsOnReady(t *testing.T) {
 	close(gate1)
 	app.WaitFor("text:67%", time.Second)
 
-	// Complete second asset -> OnReady switches to the game view.
+	// Complete second asset -> after MinDisplay, OnReady switches to the game view.
 	close(gate2)
+	app.WaitUntil(time.Second, func() bool { return mgr.Group("intro").Done() })
+	app.Advance(assets.DefaultLoadingMinDisplay)
 	app.WaitFor("text:Game Ready", time.Second)
 	if app.Exists("id:loading-screen") {
 		t.Fatal("loading screen still mounted after OnReady switched views")

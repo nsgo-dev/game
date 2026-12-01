@@ -10,8 +10,28 @@ import (
 
 func TestMain(m *testing.M) { nsgotest.Main(m) }
 
-func TestTapScoresAndRetryStartsFreshRun(t *testing.T) {
+func startTapApp(t *testing.T, opts ...nsgotest.Option) *nsgotest.App {
+	t.Helper()
+	configureTapResources(t)
+	app := nsgotest.Start(t, Root, opts...)
+	app.WaitFor("game-canvas", 5*time.Second)
+	return app
+}
+
+func TestLoadingScreenLoadsDifficultyFromResources(t *testing.T) {
+	configureTapResources(t)
 	app := nsgotest.Start(t, Root)
+	app.WaitFor("game-canvas", 5*time.Second)
+	if app.Exists("id:loading-screen") {
+		t.Fatal("loading screen remained mounted after gameplay group loaded")
+	}
+	app.Find("text:Score: 0")
+	app.Press("game-canvas")
+	app.Find("text:Score: 1")
+}
+
+func TestTapScoresAndRetryStartsFreshRun(t *testing.T) {
+	app := startTapApp(t)
 	app.Find("text:Score: 0")
 	app.Press("game-canvas")
 	app.Find("text:Score: 1")
@@ -22,7 +42,7 @@ func TestTapScoresAndRetryStartsFreshRun(t *testing.T) {
 }
 
 func TestTapAfterGameOverStartsTheNextRun(t *testing.T) {
-	app := nsgotest.Start(t, Root)
+	app := startTapApp(t)
 	app.Press("game-canvas")
 	app.Find("text:Score: 1")
 	app.Advance(5 * time.Second)
@@ -71,7 +91,7 @@ func TestRunEndsWhenObstacleReachesPlayer(t *testing.T) {
 }
 
 func TestCanvasDrawsArena(t *testing.T) {
-	app := nsgotest.Start(t, Root)
+	app := startTapApp(t)
 	ops := app.Find("game-canvas").Ops
 	for _, op := range ops {
 		if op.Kind == core.DrawRect {

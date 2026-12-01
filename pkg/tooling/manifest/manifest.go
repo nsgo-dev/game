@@ -66,6 +66,8 @@ type Entry struct {
 	Ident string
 	// Kind is the asset's classified type.
 	Kind Kind
+	// Size is the file's size in bytes.
+	Size int64
 }
 
 // Options configures asset scanning and Go source generation.
@@ -107,6 +109,7 @@ func Scan(dir string, opts Options) ([]Entry, error) {
 	}
 
 	var relPaths []string
+	sizes := map[string]int64{}
 	err = filepath.WalkDir(dir, func(p string, d fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
 			return walkErr
@@ -125,7 +128,13 @@ func Scan(dir string, opts Options) ([]Entry, error) {
 		if err != nil {
 			return err
 		}
-		relPaths = append(relPaths, filepath.ToSlash(rel))
+		st, err := os.Stat(p)
+		if err != nil {
+			return err
+		}
+		slash := filepath.ToSlash(rel)
+		relPaths = append(relPaths, slash)
+		sizes[slash] = st.Size()
 		return nil
 	})
 	if err != nil {
@@ -145,6 +154,7 @@ func Scan(dir string, opts Options) ([]Entry, error) {
 			Path: rel,
 			URI:  cfg.Prefix + rel,
 			Kind: kind,
+			Size: sizes[rel],
 		}
 	}
 	assignIdents(entries)
@@ -303,7 +313,7 @@ func assignIdents(entries []Entry) {
 		candidates[i] = id
 	}
 
-	used := map[string]bool{"All": true}
+	used := map[string]bool{"All": true, "Sizes": true}
 	for i := range entries {
 		id := candidates[i]
 		if !used[id] {
@@ -559,6 +569,18 @@ func formatEntries(entries []Entry, cfg Options) ([]byte, error) {
 		fmt.Fprintln(&buf, "var All = []string{")
 		for _, e := range entries {
 			fmt.Fprintf(&buf, "\t%q,\n", e.URI)
+		}
+		fmt.Fprintln(&buf, "}")
+	}
+
+	fmt.Fprintln(&buf)
+	fmt.Fprintln(&buf, "// Sizes maps each discovered asset URI to its file size in bytes.")
+	if len(entries) == 0 {
+		fmt.Fprintln(&buf, "var Sizes = map[string]int64{}")
+	} else {
+		fmt.Fprintln(&buf, "var Sizes = map[string]int64{")
+		for _, e := range entries {
+			fmt.Fprintf(&buf, "\t%q: %d,\n", e.URI, e.Size)
 		}
 		fmt.Fprintln(&buf, "}")
 	}

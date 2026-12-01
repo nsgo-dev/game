@@ -23,6 +23,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/nsgo-dev/game/pkg/loaderr"
 	"github.com/nsgo-dev/game/pkg/sprite"
@@ -52,6 +53,45 @@ func WithFS(fsys fs.FS) Option {
 	return func(m *Manager) { m.fs = fsys }
 }
 
+// WithSizes provides expected byte sizes keyed by asset URI (such as the Sizes
+// map written by `game assets` / `pkg/tooling/manifest`). Group.Progress weights
+// sized items by their expected byte size and falls back to item counts for
+// items without a size, and Group.BytesLoaded / Group.BytesTotal expose byte
+// counts reactively for custom loading views.
+func WithSizes(sizes map[string]int64) Option {
+	return func(m *Manager) {
+		if len(sizes) == 0 {
+			return
+		}
+		if m.sizes == nil {
+			m.sizes = make(map[string]int64, len(sizes))
+		}
+		for uri, sz := range sizes {
+			if sz < 0 {
+				continue
+			}
+			m.sizes[normalizeURI(uri)] = sz
+		}
+	}
+}
+
+// WithRetry configures per-item retries with exponential backoff for transient
+// network errors during group loads. Passing retries <= 0 disables per-item
+// retries; backoff <= 0 uses DefaultItemRetryBackoff. When WithRetry is not
+// passed, Manager uses DefaultItemRetries and DefaultItemRetryBackoff.
+func WithRetry(retries int, backoff time.Duration) Option {
+	return func(m *Manager) {
+		if retries < 0 {
+			retries = 0
+		}
+		if backoff <= 0 {
+			backoff = DefaultItemRetryBackoff
+		}
+		m.itemRetries = retries
+		m.itemRetryBackoff = backoff
+	}
+}
+
 // Manager loads game assets asynchronously under a scope, groups them by scene
 // with reactive progress, and releases them when a group or the scope ends.
 //
@@ -66,11 +106,14 @@ type Manager struct {
 	// Manager falls back to WithFS or the app's resources via core.Scope.ReadAsset.
 	ReadAsset func(ctx context.Context, uri string) ([]byte, error)
 
-	cx     *core.Scope
-	fs     fs.FS
-	remote *remoteLoader
-	ctx    context.Context
-	cancel context.CancelFunc
+	cx               *core.Scope
+	fs               fs.FS
+	remote           *remoteLoader
+	sizes            map[string]int64
+	itemRetries      int
+	itemRetryBackoff time.Duration
+	ctx              context.Context
+	cancel           context.CancelFunc
 
 	groups     map[string]*Group
 	groupOrder []string
@@ -97,11 +140,13 @@ type pendingResource struct {
 func NewManager(cx *core.Scope, opts ...Option) *Manager {
 	ctx, cancel := context.WithCancel(cx.Context())
 	m := &Manager{
-		cx:      cx,
-		ctx:     ctx,
-		cancel:  cancel,
-		groups:  map[string]*Group{},
-		pending: map[*pendingResource]struct{}{},
+		cx:               cx,
+		itemRetries:      DefaultItemRetries,
+		itemRetryBackoff: DefaultItemRetryBackoff,
+		ctx:              ctx,
+		cancel:           cancel,
+		groups:           map[string]*Group{},
+		pending:          map[*pendingResource]struct{}{},
 	}
 	for _, opt := range opts {
 		if opt != nil {
@@ -694,6 +739,24 @@ func fsReadAsset(fsys fs.FS, ctx context.Context, uri string) ([]byte, error) {
 		return nil, fmt.Errorf("assets: file:// URI %q is not allowed from a mounted pack", uri)
 	}
 	return fs.ReadFile(fsys, strings.TrimPrefix(uri, "/"))
+}
+
+func (m *Manager) expectedURIBytes(uri string) (int64, bool) {
+	if m == nil || uri == "" {
+		return 0, false
+	}
+	norm := normalizeURI(uri)
+	if len(m.sizes) > 0 {
+		if sz, ok := m.sizes[norm]; ok {
+			return sz, true
+		}
+	}
+	if m.remote != nil {
+		if e, ok := m.remote.lookup(norm); ok {
+			return e.Size, true
+		}
+	}
+	return 0, false
 }
 
 func needsPrefetch(img core.ImageSource) bool {

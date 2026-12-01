@@ -34,7 +34,7 @@ func TestUnreadableBestStaysIntactAfterScoring(t *testing.T) {
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			app := nsgotest.Start(t, Root, nsgotest.Environment(core.Environment{Locale: tc.locale}),
+			app := startTapApp(t, nsgotest.Environment(core.Environment{Locale: tc.locale}),
 				nsgotest.Storage(map[string]string{bestPrimaryKey: tc.primary, bestBackupKey: tc.backup}))
 			app.Find("text:Best: 0")
 			app.Find("text:" + tc.title)
@@ -66,7 +66,7 @@ func TestUnreadableBestStaysIntactAfterScoring(t *testing.T) {
 }
 
 func TestNegativeBestCanRecoverFromBackup(t *testing.T) {
-	app := nsgotest.Start(t, Root, nsgotest.Storage(map[string]string{
+	app := startTapApp(t, nsgotest.Storage(map[string]string{
 		bestPrimaryKey: `{"version":1,"data":{"best":-1}}`, bestBackupKey: olderBest,
 	}))
 	app.Find("text:Best: 1")
@@ -82,7 +82,7 @@ func TestNegativeBestCanRecoverFromBackup(t *testing.T) {
 }
 
 func TestKeyboardCanOpenAndCopySaveDetailsWithoutScoring(t *testing.T) {
-	app := nsgotest.Start(t, Root, nsgotest.Environment(core.Environment{OS: core.OSMacOS}),
+	app := startTapApp(t, nsgotest.Environment(core.Environment{OS: core.OSMacOS}),
 		nsgotest.Storage(map[string]string{bestPrimaryKey: newerBest}))
 	app.Key("tab")
 	if !app.Find("save-details-toggle").Focused {
@@ -105,7 +105,7 @@ func TestKeyboardCanOpenAndCopySaveDetailsWithoutScoring(t *testing.T) {
 }
 
 func TestStorageFullKeepsSavedBestUntilRetry(t *testing.T) {
-	app := nsgotest.Start(t, Root, nsgotest.Storage(map[string]string{bestPrimaryKey: olderBest}),
+	app := startTapApp(t, nsgotest.Storage(map[string]string{bestPrimaryKey: olderBest}),
 		nsgotest.Environment(core.Environment{Locale: "en"}))
 	st := app.Storage()
 	const filler = "test-fill-storage"
@@ -140,7 +140,7 @@ func TestStorageFullKeepsSavedBestUntilRetry(t *testing.T) {
 }
 
 func TestNewerBestNoticeScreenshots(t *testing.T) {
-	app := nsgotest.Start(t, Root, nsgotest.Size(390, 700), nsgotest.Storage(map[string]string{bestPrimaryKey: newerBest}),
+	app := startTapApp(t, nsgotest.Size(390, 700), nsgotest.Storage(map[string]string{bestPrimaryKey: newerBest}),
 		nsgotest.Environment(core.Environment{Locale: "en"}))
 	app.Screenshot("tap2d-save-newer-after")
 	app.Press("save-details-toggle")
@@ -148,10 +148,12 @@ func TestNewerBestNoticeScreenshots(t *testing.T) {
 }
 
 func TestStorageFullNoticeScreenshot(t *testing.T) {
+	configureTapResources(t)
 	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
 		cx.ProvideStorage("best-notice", 1)
 		return Root(cx)
 	}, nsgotest.Size(390, 700), nsgotest.Environment(core.Environment{Locale: "en"}))
+	app.WaitFor("game-canvas", 5*time.Second)
 	app.Press("game-canvas")
 	app.Find("text:Storage is full")
 	app.Screenshot("tap2d-save-storage-full")

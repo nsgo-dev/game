@@ -68,19 +68,29 @@ type Group struct {
 	waiters    []func(error)
 	remotePins []string
 
-	atlases  map[string]*sprite.Atlas
-	sounds   map[string]*audio.Sound
-	images   map[string]core.ImageSource
-	bytes    map[string][]byte
-	custom   map[string]customEntry
-	rawBytes map[string]int64
+	atlases     map[string]*sprite.Atlas
+	sounds      map[string]*audio.Sound
+	images      map[string]core.ImageSource
+	bytes       map[string][]byte
+	custom      map[string]customEntry
+	rawBytes    map[string]int64
+	loadedSpecs map[string]bool
 
-	progressSig *core.Signal[float64]
-	loadedSig   *core.Signal[int]
-	totalSig    *core.Signal[int]
-	doneSig     *core.Signal[bool]
-	loadingSig  *core.Signal[bool]
-	errSig      *core.Signal[error]
+	expectedBytes map[string]int64
+	specWeight    map[string]float64
+	specProgress  map[string]int64
+	totalWeight   float64
+	bytesTotal    int64
+	bytesLoaded   int64
+
+	progressSig    *core.Signal[float64]
+	loadedSig      *core.Signal[int]
+	totalSig       *core.Signal[int]
+	bytesLoadedSig *core.Signal[int64]
+	bytesTotalSig  *core.Signal[int64]
+	doneSig        *core.Signal[bool]
+	loadingSig     *core.Signal[bool]
+	errSig         *core.Signal[error]
 }
 
 func newGroup(m *Manager, name string) *Group {
@@ -93,6 +103,8 @@ func newGroup(m *Manager, name string) *Group {
 		g.progressSig = core.NewSignal(m.cx, float64(0))
 		g.loadedSig = core.NewSignal(m.cx, 0)
 		g.totalSig = core.NewSignal(m.cx, 0)
+		g.bytesLoadedSig = core.NewSignal(m.cx, int64(0))
+		g.bytesTotalSig = core.NewSignal(m.cx, int64(0))
 		g.doneSig = core.NewSignal(m.cx, false)
 		g.loadingSig = core.NewSignal(m.cx, false)
 		g.errSig = core.NewSignalFunc[error](m.cx, nil, func(a, b error) bool {
@@ -240,19 +252,56 @@ func (g *Group) AddCustomLoader(name, uri string, load CustomLoader, release fun
 func (g *Group) addSpec(spec assetSpec) *Group {
 	if i, ok := g.index[spec.name]; ok {
 		g.specs[i] = spec
+		if g.loadedSpecs[spec.name] {
+			g.releaseSpecValue(spec.name)
+			delete(g.loadedSpecs, spec.name)
+			if g.loaded > 0 {
+				g.loaded--
+			}
+		}
 	} else {
 		g.index[spec.name] = len(g.specs)
 		g.specs = append(g.specs, spec)
 	}
-	if g.state == stateIdle && !g.m.isDisposed() {
+	if (g.state == stateIdle || g.state == stateFailed) && !g.m.isDisposed() {
 		g.totalSig.Set(len(g.specs))
 	}
 	return g
 }
 
-// Progress returns loading progress in [0, 1]. Read in a reactive computation,
-// it subscribes to progress updates.
+func (g *Group) releaseSpecValue(name string) {
+	if s, ok := g.sounds[name]; ok {
+		if s != nil {
+			s.Close()
+		}
+		delete(g.sounds, name)
+	}
+	if c, ok := g.custom[name]; ok {
+		if c.release != nil && c.value != nil {
+			c.release(c.value)
+		}
+		delete(g.custom, name)
+	}
+	delete(g.atlases, name)
+	delete(g.images, name)
+	delete(g.bytes, name)
+	delete(g.rawBytes, name)
+}
+
+// Progress returns loading progress in [0, 1], weighted by expected byte sizes
+// when available (from WithSizes or RemoteManifest) and falling back to item
+// counts for items without a known size. Read in a reactive computation, it
+// subscribes to progress updates.
 func (g *Group) Progress() float64 { return g.progressSig.Get() }
+
+// BytesLoaded returns how many known asset bytes in the group have loaded so
+// far. Read in a reactive computation, it subscribes to updates.
+func (g *Group) BytesLoaded() int64 { return g.bytesLoadedSig.Get() }
+
+// BytesTotal returns the total expected byte size of sized assets in the group
+// (from WithSizes or RemoteManifest), or 0 when no expected sizes are known.
+// Read in a reactive computation, it subscribes to updates.
+func (g *Group) BytesTotal() int64 { return g.bytesTotalSig.Get() }
 
 // Loaded returns how many assets in the group have finished loading. Read in a
 // reactive computation, it subscribes to updates.
@@ -319,16 +368,19 @@ func (g *Group) Get(name string) (any, bool) {
 	return nil, false
 }
 
-// Load starts loading every asset in the group asynchronously and invokes
-// onDone on the engine goroutine once finished.
+// Load starts loading every unloaded asset in the group asynchronously and
+// invokes onDone on the engine goroutine once finished.
 //
 // Load is idempotent: if the group is already loaded, onDone(nil) runs
 // immediately; if it is currently loading, onDone is queued onto the active
-// load. An empty group completes immediately with progress 1.
+// load. If a previous load failed, Load keeps items that already loaded and
+// retries only the missing ones. An empty group completes immediately with
+// progress 1.
 func (g *Group) Load(onDone func(error)) {
 	if g.m.isDisposed() {
 		return
 	}
+	retrying := false
 	switch g.state {
 	case stateLoaded:
 		if onDone != nil {
@@ -341,17 +393,21 @@ func (g *Group) Load(onDone func(error)) {
 		}
 		return
 	case stateFailed:
-		// Clear any partial state before retrying.
-		g.releaseResources(false)
+		// Keep already-loaded items so retrying only fetches missing ones.
+		retrying = true
 	}
 
 	total := len(g.specs)
 	if total == 0 {
 		g.state = stateLoaded
 		g.loaded = 0
+		g.bytesLoaded = 0
+		g.bytesTotal = 0
 		g.m.cx.Batch(func() {
 			g.loadedSig.Set(0)
 			g.totalSig.Set(0)
+			g.bytesLoadedSig.Set(0)
+			g.bytesTotalSig.Set(0)
 			g.progressSig.Set(1)
 			g.loadingSig.Set(false)
 			g.doneSig.Set(true)
@@ -366,7 +422,6 @@ func (g *Group) Load(onDone func(error)) {
 	g.gen++
 	gen := g.gen
 	g.state = stateLoading
-	g.loaded = 0
 	if onDone != nil {
 		g.waiters = append(g.waiters[:0], onDone)
 	} else {
@@ -375,17 +430,84 @@ func (g *Group) Load(onDone func(error)) {
 	loadCtx, cancel := context.WithCancel(g.m.ctx)
 	g.loadCancel = cancel
 
-	g.atlases = map[string]*sprite.Atlas{}
-	g.sounds = map[string]*audio.Sound{}
-	g.images = map[string]core.ImageSource{}
-	g.bytes = map[string][]byte{}
-	g.custom = map[string]customEntry{}
-	g.rawBytes = map[string]int64{}
+	if !retrying {
+		g.atlases = map[string]*sprite.Atlas{}
+		g.sounds = map[string]*audio.Sound{}
+		g.images = map[string]core.ImageSource{}
+		g.bytes = map[string][]byte{}
+		g.custom = map[string]customEntry{}
+		g.rawBytes = map[string]int64{}
+		g.loadedSpecs = map[string]bool{}
+	} else {
+		if g.atlases == nil {
+			g.atlases = map[string]*sprite.Atlas{}
+		}
+		if g.sounds == nil {
+			g.sounds = map[string]*audio.Sound{}
+		}
+		if g.images == nil {
+			g.images = map[string]core.ImageSource{}
+		}
+		if g.bytes == nil {
+			g.bytes = map[string][]byte{}
+		}
+		if g.custom == nil {
+			g.custom = map[string]customEntry{}
+		}
+		if g.rawBytes == nil {
+			g.rawBytes = map[string]int64{}
+		}
+		if g.loadedSpecs == nil {
+			g.loadedSpecs = map[string]bool{}
+		}
+	}
+	g.specProgress = map[string]int64{}
+
+	ratio := core.Untracked(g.m.cx, func() float32 { return g.m.cx.Env().PixelRatio() })
+	g.prepareWeights(ratio)
+
+	alreadyLoaded := 0
+	for _, spec := range g.specs {
+		if g.loadedSpecs[spec.name] {
+			alreadyLoaded++
+		}
+	}
+	g.loaded = alreadyLoaded
+	bytesLoaded, progress := g.computeProgress(false)
+	g.bytesLoaded = bytesLoaded
+
+	if g.loaded >= total {
+		g.state = stateLoaded
+		cancel()
+		g.loadCancel = nil
+		waiters := g.waiters
+		g.waiters = nil
+		g.bytesLoaded = g.bytesTotal
+		g.m.cx.Batch(func() {
+			g.loadedSig.Set(total)
+			g.totalSig.Set(total)
+			g.bytesLoadedSig.Set(g.bytesTotal)
+			g.bytesTotalSig.Set(g.bytesTotal)
+			g.progressSig.Set(1)
+			g.loadingSig.Set(false)
+			g.doneSig.Set(true)
+			g.errSig.Set(nil)
+		})
+		for _, fn := range waiters {
+			if g.m.isDisposed() {
+				break
+			}
+			fn(nil)
+		}
+		return
+	}
 
 	g.m.cx.Batch(func() {
-		g.loadedSig.Set(0)
+		g.loadedSig.Set(g.loaded)
 		g.totalSig.Set(total)
-		g.progressSig.Set(0)
+		g.bytesLoadedSig.Set(g.bytesLoaded)
+		g.bytesTotalSig.Set(g.bytesTotal)
+		g.progressSig.Set(progress)
 		g.loadingSig.Set(true)
 		g.doneSig.Set(false)
 		g.errSig.Set(nil)
@@ -396,7 +518,6 @@ func (g *Group) Load(onDone func(error)) {
 		return
 	}
 
-	ratio := core.Untracked(g.m.cx, func() float32 { return g.m.cx.Env().PixelRatio() })
 	g.pinRemote(ratio)
 
 	readFn := g.readAssetFunc()
@@ -404,8 +525,151 @@ func (g *Group) Load(onDone func(error)) {
 	copy(specs, g.specs)
 
 	for _, spec := range specs {
+		if g.loadedSpecs[spec.name] {
+			continue
+		}
 		g.startSpec(gen, loadCtx, readFn, ratio, spec)
 	}
+}
+
+func (g *Group) specExpectedBytes(spec assetSpec, ratio float32) (int64, bool) {
+	imageBytes := func(img core.ImageSource) (int64, bool) {
+		if img.Scales != 0 && ratio > 0 {
+			picked := core.PickImageScale(img, ratio)
+			if picked.URI != "" {
+				if sz, ok := g.m.expectedURIBytes(picked.URI); ok {
+					return sz, true
+				}
+			}
+		}
+		if img.URI != "" {
+			if sz, ok := g.m.expectedURIBytes(img.URI); ok {
+				return sz, true
+			}
+		}
+		return 0, false
+	}
+	switch spec.kind {
+	case kindBytes, kindCustom:
+		return g.m.expectedURIBytes(spec.uri)
+	case kindSound:
+		if spec.sound.URI != "" {
+			return g.m.expectedURIBytes(spec.sound.URI)
+		}
+		return 0, false
+	case kindImage:
+		return imageBytes(spec.img)
+	case kindAtlas:
+		jsonBytes, hasJSON := g.m.expectedURIBytes(spec.uri)
+		imgBytes, hasImg := imageBytes(spec.img)
+		if hasJSON || hasImg {
+			return jsonBytes + imgBytes, true
+		}
+		return 0, false
+	default:
+		return 0, false
+	}
+}
+
+func (g *Group) prepareWeights(ratio float32) {
+	g.expectedBytes = make(map[string]int64, len(g.specs))
+	g.specWeight = make(map[string]float64, len(g.specs))
+	var knownTotal int64
+	sizedCount := 0
+	for _, spec := range g.specs {
+		if sz, ok := g.specExpectedBytes(spec, ratio); ok && sz > 0 {
+			g.expectedBytes[spec.name] = sz
+			knownTotal += sz
+			sizedCount++
+		}
+	}
+	var totalWeight float64
+	if sizedCount > 0 && knownTotal > 0 {
+		fallback := float64(knownTotal) / float64(sizedCount)
+		if fallback < 1 {
+			fallback = 1
+		}
+		for _, spec := range g.specs {
+			if sz, ok := g.expectedBytes[spec.name]; ok && sz > 0 {
+				g.specWeight[spec.name] = float64(sz)
+			} else {
+				g.specWeight[spec.name] = fallback
+			}
+			totalWeight += g.specWeight[spec.name]
+		}
+	} else {
+		for _, spec := range g.specs {
+			g.specWeight[spec.name] = 1
+			totalWeight++
+		}
+	}
+	g.totalWeight = totalWeight
+	g.bytesTotal = knownTotal
+}
+
+func (g *Group) computeProgress(monotonic bool) (int64, float64) {
+	var (
+		bytesLoaded  int64
+		loadedWeight float64
+	)
+	for _, spec := range g.specs {
+		if g.loadedSpecs[spec.name] {
+			loadedWeight += g.specWeight[spec.name]
+			if exp, ok := g.expectedBytes[spec.name]; ok {
+				bytesLoaded += exp
+			}
+			continue
+		}
+		if partial := g.specProgress[spec.name]; partial > 0 {
+			if exp, ok := g.expectedBytes[spec.name]; ok && exp > 0 {
+				clamped := min(partial, exp)
+				bytesLoaded += clamped
+				loadedWeight += float64(clamped)
+			}
+		}
+	}
+	var progress float64
+	switch {
+	case len(g.specs) == 0 || g.loaded >= len(g.specs):
+		progress = 1
+	case g.totalWeight > 0:
+		progress = min(max(loadedWeight/g.totalWeight, 0), 1)
+	}
+	if monotonic {
+		if prev := g.bytesLoadedSig.GetUntracked(); bytesLoaded < prev {
+			bytesLoaded = prev
+		}
+		if prev := g.progressSig.GetUntracked(); progress < prev {
+			progress = prev
+		}
+	}
+	return bytesLoaded, progress
+}
+
+func (g *Group) reportSpecBytes(gen uint64, name string, loaded int64) {
+	if loaded <= 0 {
+		return
+	}
+	g.m.postWithCleanup(nil, func() {
+		if !g.isActive(gen) || g.loadedSpecs[name] {
+			return
+		}
+		exp, ok := g.expectedBytes[name]
+		if !ok || exp <= 0 {
+			return
+		}
+		clamped := min(loaded, exp)
+		if clamped <= g.specProgress[name] {
+			return
+		}
+		g.specProgress[name] = clamped
+		bytesLoaded, progress := g.computeProgress(true)
+		g.bytesLoaded = bytesLoaded
+		g.m.cx.Batch(func() {
+			g.bytesLoadedSig.Set(bytesLoaded)
+			g.progressSig.Set(progress)
+		})
+	})
 }
 
 func (g *Group) pinRemote(ratio float32) {
@@ -499,6 +763,21 @@ func (g *Group) startSpec(gen uint64, loadCtx context.Context, readFn func(conte
 	}
 }
 
+func (g *Group) fetchRemoteWithRetry(ctx context.Context, gen uint64, specName, uri string, offset int64) ([]byte, error) {
+	return g.readWithRetry(ctx, uri, func(ctx context.Context, uri string) ([]byte, error) {
+		return g.m.remote.fetchBytesProgress(ctx, uri, func(n int64) {
+			g.reportSpecBytes(gen, specName, offset+n)
+		})
+	})
+}
+
+func (g *Group) readSpecBytes(ctx context.Context, gen uint64, readFn func(context.Context, string) ([]byte, error), specName, uri string, offset int64) ([]byte, error) {
+	if g.m.remote != nil && !g.readsFromPack(uri) && g.m.remote.has(uri) {
+		return g.fetchRemoteWithRetry(ctx, gen, specName, uri, offset)
+	}
+	return g.readWithRetry(ctx, uri, readFn)
+}
+
 func (g *Group) startAtlas(gen uint64, loadCtx context.Context, readFn func(context.Context, string) ([]byte, error), ratio float32, spec assetSpec) {
 	remoteImgURI, _, remoteImg := g.m.remote.resolveImageURI(spec.img, ratio)
 	prefetch := needsPrefetch(spec.img) && !remoteImg
@@ -526,7 +805,7 @@ func (g *Group) startAtlas(gen uint64, loadCtx context.Context, readFn func(cont
 			g.atlases[spec.name] = parsed
 			g.rawBytes[spec.name] = parsedLen
 			g.m.trackAtlasMemory(g, spec)
-			g.completeItem(gen)
+			g.completeItem(gen, spec.name)
 		}
 	}
 
@@ -546,8 +825,9 @@ func (g *Group) startAtlas(gen uint64, loadCtx context.Context, readFn func(cont
 
 	go func() {
 		resolvedImg := spec.img
+		var imgOffset int64
 		if remoteImg {
-			imgData, err := g.m.remote.fetchBytes(loadCtx, remoteImgURI)
+			imgData, err := g.fetchRemoteWithRetry(loadCtx, gen, spec.name, remoteImgURI, 0)
 			if err != nil {
 				g.m.postWithCleanup(nil, func() {
 					finish(fmt.Errorf("assets: atlas %q: read image %q: %w", spec.name, remoteImgURI, err))
@@ -555,8 +835,9 @@ func (g *Group) startAtlas(gen uint64, loadCtx context.Context, readFn func(cont
 				return
 			}
 			resolvedImg.Data = imgData
+			imgOffset = int64(len(imgData))
 		}
-		data, err := readFn(loadCtx, spec.uri)
+		data, err := g.readSpecBytes(loadCtx, gen, readFn, spec.name, spec.uri, imgOffset)
 		if err != nil {
 			g.m.postWithCleanup(nil, func() {
 				finish(fmt.Errorf("assets: atlas %q: read %q: %w", spec.name, spec.uri, err))
@@ -584,7 +865,7 @@ func (g *Group) startSound(gen uint64, loadCtx context.Context, spec assetSpec) 
 	if len(spec.sound.Data) == 0 && spec.sound.URI != "" && g.m.remote != nil && g.m.remote.has(spec.sound.URI) {
 		uri := spec.sound.URI
 		go func() {
-			data, err := g.m.remote.fetchBytes(loadCtx, uri)
+			data, err := g.fetchRemoteWithRetry(loadCtx, gen, spec.name, uri, 0)
 			if err != nil {
 				g.m.postWithCleanup(nil, func() {
 					if !g.isActive(gen) {
@@ -624,7 +905,7 @@ func (g *Group) loadSoundSpec(gen uint64, name string, src audio.Source) {
 			}
 			g.sounds[name] = s
 			g.m.trackSoundMemory(g, assetSpec{name: name})
-			g.completeItem(gen)
+			g.completeItem(gen, name)
 		})
 	})
 }
@@ -632,7 +913,7 @@ func (g *Group) loadSoundSpec(gen uint64, name string, src audio.Source) {
 func (g *Group) startImage(gen uint64, loadCtx context.Context, ratio float32, spec assetSpec) {
 	if remoteImgURI, _, ok := g.m.remote.resolveImageURI(spec.img, ratio); ok {
 		go func() {
-			data, err := g.m.remote.fetchBytes(loadCtx, remoteImgURI)
+			data, err := g.fetchRemoteWithRetry(loadCtx, gen, spec.name, remoteImgURI, 0)
 			if err != nil {
 				g.m.postWithCleanup(nil, func() {
 					if !g.isActive(gen) {
@@ -651,7 +932,7 @@ func (g *Group) startImage(gen uint64, loadCtx context.Context, ratio float32, s
 				g.images[spec.name] = resolved
 				g.rawBytes[spec.name] = int64(len(data))
 				g.m.trackImageMemory(g, spec, core.Size{})
-				g.completeItem(gen)
+				g.completeItem(gen, spec.name)
 			})
 		}()
 		return
@@ -668,7 +949,7 @@ func (g *Group) startImage(gen uint64, loadCtx context.Context, ratio float32, s
 				}
 				g.images[spec.name] = spec.img
 				g.m.trackImageMemory(g, spec, size)
-				g.completeItem(gen)
+				g.completeItem(gen, spec.name)
 			})
 		})
 		return
@@ -679,13 +960,13 @@ func (g *Group) startImage(gen uint64, loadCtx context.Context, ratio float32, s
 		}
 		g.images[spec.name] = spec.img
 		g.m.trackImageMemory(g, spec, core.Size{})
-		g.completeItem(gen)
+		g.completeItem(gen, spec.name)
 	})
 }
 
 func (g *Group) startBytes(gen uint64, loadCtx context.Context, readFn func(context.Context, string) ([]byte, error), spec assetSpec) {
 	go func() {
-		data, err := readFn(loadCtx, spec.uri)
+		data, err := g.readSpecBytes(loadCtx, gen, readFn, spec.name, spec.uri, 0)
 		if err != nil {
 			g.m.postWithCleanup(nil, func() {
 				if !g.isActive(gen) {
@@ -701,14 +982,14 @@ func (g *Group) startBytes(gen uint64, loadCtx context.Context, readFn func(cont
 			}
 			g.bytes[spec.name] = data
 			g.m.trackBytesMemory(g, spec)
-			g.completeItem(gen)
+			g.completeItem(gen, spec.name)
 		})
 	}()
 }
 
 func (g *Group) startCustom(gen uint64, loadCtx context.Context, readFn func(context.Context, string) ([]byte, error), spec assetSpec) {
 	go func() {
-		data, err := readFn(loadCtx, spec.uri)
+		data, err := g.readSpecBytes(loadCtx, gen, readFn, spec.name, spec.uri, 0)
 		if err != nil {
 			g.m.postWithCleanup(nil, func() {
 				if !g.isActive(gen) {
@@ -724,15 +1005,15 @@ func (g *Group) startCustom(gen uint64, loadCtx context.Context, readFn func(con
 			val, sizedBytes, err = spec.sizedLoader(loadCtx, data)
 		} else if spec.loader != nil {
 			val, err = spec.loader(loadCtx, data)
-			if err != nil {
-				g.m.postWithCleanup(nil, func() {
-					if !g.isActive(gen) {
-						return
-					}
-					g.failLoad(gen, fmt.Errorf("assets: custom %q: %w", spec.name, err))
-				})
-				return
-			}
+		}
+		if err != nil {
+			g.m.postWithCleanup(nil, func() {
+				if !g.isActive(gen) {
+					return
+				}
+				g.failLoad(gen, fmt.Errorf("assets: custom %q: %w", spec.name, err))
+			})
+			return
 		}
 		var release func()
 		if spec.release != nil && val != nil {
@@ -750,7 +1031,7 @@ func (g *Group) startCustom(gen uint64, loadCtx context.Context, readFn func(con
 			g.custom[spec.name] = customEntry{value: val, release: spec.release}
 			g.rawBytes[spec.name] = dataLen
 			g.m.trackCustomMemory(g, spec, val, dataLen, sizedBytes, spec.sizedLoader != nil)
-			g.completeItem(gen)
+			g.completeItem(gen, spec.name)
 		})
 	}()
 }
@@ -759,12 +1040,16 @@ func (g *Group) isActive(gen uint64) bool {
 	return !g.m.isDisposed() && g.state == stateLoading && g.gen == gen
 }
 
-func (g *Group) completeItem(gen uint64) {
+func (g *Group) completeItem(gen uint64, name string) {
 	if !g.isActive(gen) {
 		return
 	}
+	if !g.loadedSpecs[name] {
+		g.loadedSpecs[name] = true
+		g.loaded++
+	}
+	delete(g.specProgress, name)
 	total := g.totalSig.GetUntracked()
-	g.loaded++
 	if err := g.m.checkBudget(g); err != nil {
 		g.failLoad(gen, err)
 		return
@@ -777,8 +1062,10 @@ func (g *Group) completeItem(gen uint64) {
 		}
 		waiters := g.waiters
 		g.waiters = nil
+		g.bytesLoaded = g.bytesTotal
 		g.m.cx.Batch(func() {
 			g.loadedSig.Set(total)
+			g.bytesLoadedSig.Set(g.bytesTotal)
 			g.progressSig.Set(1)
 			g.loadingSig.Set(false)
 			g.doneSig.Set(true)
@@ -792,9 +1079,11 @@ func (g *Group) completeItem(gen uint64) {
 		}
 		return
 	}
-	progress := float64(g.loaded) / float64(total)
+	bytesLoaded, progress := g.computeProgress(true)
+	g.bytesLoaded = bytesLoaded
 	g.m.cx.Batch(func() {
 		g.loadedSig.Set(g.loaded)
+		g.bytesLoadedSig.Set(bytesLoaded)
 		g.progressSig.Set(progress)
 	})
 }
@@ -811,16 +1100,38 @@ func (g *Group) failLoad(gen uint64, err error) {
 	waiters := g.waiters
 	g.waiters = nil
 	g.unpinRemote()
-	g.m.releaseGroupMemory(g.name)
-	g.releaseLoadedValues()
-	g.state = stateFailed
-	g.loaded = 0
-	g.m.cx.Batch(func() {
-		g.loadedSig.Set(0)
-		g.loadingSig.Set(false)
-		g.doneSig.Set(false)
-		g.errSig.Set(err)
-	})
+	g.specProgress = nil
+
+	var budgetErr *MemoryBudgetError
+	if errors.As(err, &budgetErr) {
+		g.m.releaseGroupMemory(g.name)
+		g.releaseLoadedValues()
+		g.loadedSpecs = nil
+		g.loaded = 0
+		g.bytesLoaded = 0
+		g.state = stateFailed
+		g.m.cx.Batch(func() {
+			g.loadedSig.Set(0)
+			g.bytesLoadedSig.Set(0)
+			g.progressSig.Set(0)
+			g.loadingSig.Set(false)
+			g.doneSig.Set(false)
+			g.errSig.Set(err)
+		})
+	} else {
+		// Keep already-loaded items so retrying via Load only fetches missing ones.
+		bytesLoaded, progress := g.computeProgress(false)
+		g.bytesLoaded = bytesLoaded
+		g.state = stateFailed
+		g.m.cx.Batch(func() {
+			g.loadedSig.Set(g.loaded)
+			g.bytesLoadedSig.Set(bytesLoaded)
+			g.progressSig.Set(progress)
+			g.loadingSig.Set(false)
+			g.doneSig.Set(false)
+			g.errSig.Set(err)
+		})
+	}
 	for _, fn := range waiters {
 		if g.m.isDisposed() {
 			break
@@ -862,12 +1173,21 @@ func (g *Group) releaseResources(updateSignals bool) {
 	g.waiters = nil
 	g.unpinRemote()
 	g.releaseLoadedValues()
+	g.loadedSpecs = nil
+	g.expectedBytes = nil
+	g.specWeight = nil
+	g.specProgress = nil
+	g.totalWeight = 0
+	g.bytesLoaded = 0
+	g.bytesTotal = 0
 	g.state = stateIdle
 	g.loaded = 0
 	if updateSignals {
 		g.m.cx.Batch(func() {
 			g.loadedSig.Set(0)
 			g.totalSig.Set(len(g.specs))
+			g.bytesLoadedSig.Set(0)
+			g.bytesTotalSig.Set(0)
 			g.progressSig.Set(0)
 			g.loadingSig.Set(false)
 			g.doneSig.Set(false)

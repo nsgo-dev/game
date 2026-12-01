@@ -6,7 +6,9 @@ import (
 	"time"
 
 	"github.com/nsgo-dev/game"
+	"github.com/nsgo-dev/game/pkg/assets"
 	"github.com/nsgo-dev/game/pkg/input"
+	"github.com/nsgo-dev/game/pkg/l10n"
 	"github.com/nsgo-dev/game/pkg/save"
 	"github.com/nsgo-dev/nsgo/base"
 	"github.com/nsgo-dev/nsgo/core"
@@ -38,12 +40,12 @@ type tapGame struct {
 func Root(cx *core.Scope) core.Node {
 	desktop.SetTitle(cx, Project.Title())
 	cx.RequestOrientation(core.OrientationPortrait)
-	difficulty, err := parseDifficulty(difficultyYAML)
-	if err != nil {
-		panic(err)
-	}
+	mgr := assets.NewManager(cx)
+	mgr.Group("gameplay").AddCustom("difficulty", difficultyURI, func(data []byte) (any, error) {
+		return parseDifficulty(data)
+	}, nil)
 	g := &tapGame{
-		run:        newRun(difficulty),
+		run:        newRun(defaultDifficulty()),
 		actions:    input.NewActions(),
 		store:      save.NewStorageStore(cx.Storage(), bestPrefix, save.WithVersion(1)),
 		score:      core.NewSignal(cx, 0),
@@ -53,16 +55,43 @@ func Root(cx *core.Scope) core.Node {
 	}
 	g.loadBest()
 	Project.BindInput(g.actions)
-	g.actions.WatchKeys(cx)
-	g.actions.WatchGamepads(cx)
-	loop := &game.Loop{Rate: 60, Update: g.update, Draw: func(float64) { g.frame.Update(func(n uint64) uint64 { return n + 1 }) }}
-	loop.Run(cx)
+	ready := core.NewSignal(cx, false)
+	locale := l10n.TemplateLocale(cx.Env().Locale(), []string{"en", "zh"})
+	loadingTitle := noticeStrings.T(locale, "loading.title")
 	return core.View{Style: core.Style{FlexGrow: 1, Background: core.RGB(firstFrameBackground)}, Children: []core.Node{
 		core.Show{
-			When: func() bool { return g.saveNotice.Get().diagnostic.Code != "" },
-			Then: g.saveNoticeView,
+			When: ready.Get,
+			Then: func(playScope *core.Scope) core.Node {
+				g.actions.WatchKeys(playScope)
+				g.actions.WatchGamepads(playScope)
+				loop := &game.Loop{Rate: 60, Update: g.update, Draw: func(float64) { g.frame.Update(func(n uint64) uint64 { return n + 1 }) }}
+				loop.Run(playScope)
+				return core.View{Style: core.Style{FlexGrow: 1}, Children: []core.Node{
+					core.Show{
+						When: func() bool { return g.saveNotice.Get().diagnostic.Code != "" },
+						Then: g.saveNoticeView,
+					},
+					g.arenaView(),
+				}}
+			},
+			Else: func(*core.Scope) core.Node {
+				return assets.LoadingScreen{
+					Manager: mgr,
+					Group:   "gameplay",
+					Title:   loadingTitle,
+					TestID:  "loading-screen",
+					Style:   core.Style{Background: core.RGB(firstFrameBackground)},
+					OnReady: func() {
+						if v, ok := mgr.Get("difficulty"); ok {
+							if d, ok := v.(difficulty); ok {
+								g.run = newRun(d)
+							}
+						}
+						ready.Set(true)
+					},
+				}
+			},
 		},
-		g.arenaView(),
 	}}
 }
 

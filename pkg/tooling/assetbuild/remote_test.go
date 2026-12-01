@@ -110,16 +110,16 @@ func TestBuildRemoteHashesAndManifest(t *testing.T) {
 		t.Fatal(err)
 	}
 	repCheck2, err := bCheck.Build(context.Background(), cfg)
-	if err != nil || repCheck2.Count(assetbuild.Stale) != 1 {
-		t.Fatalf("check after edit should mark remote stale: err=%v targets=%+v", err, repCheck2.Targets)
+	if err != nil || repCheck2.Count(assetbuild.Stale) != 2 {
+		t.Fatalf("check after edit should mark manifest (size changed) and remote stale: err=%v targets=%+v", err, repCheck2.Targets)
 	}
 
 	rep3, err := b.Build(context.Background(), cfg)
 	if err != nil {
 		t.Fatalf("rebuild after edit: %v", err)
 	}
-	if rep3.Count(assetbuild.Built) != 1 {
-		t.Fatalf("expected only remote rebuilt, got %+v", rep3.Targets)
+	if rep3.Count(assetbuild.Built) != 2 {
+		t.Fatalf("expected manifest and remote rebuilt, got %+v", rep3.Targets)
 	}
 	if _, err := os.Stat(hashedV1); !os.IsNotExist(err) {
 		t.Fatalf("stale hashed file %s should have been removed, err=%v", hashedV1, err)

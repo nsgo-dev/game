@@ -2,6 +2,7 @@
 version: 1
 locale: en
 strings:
+  loading.title: Loading Tap2D
   save.copy: Copy details
   save.damaged: Your best-score save is damaged
   save.details: Save details

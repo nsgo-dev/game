@@ -86,11 +86,13 @@ type remoteLoader struct {
 }
 
 type remoteCall struct {
-	done    chan struct{}
-	cancel  context.CancelFunc
-	waiters int
-	data    []byte
-	err     error
+	done      chan struct{}
+	cancel    context.CancelFunc
+	waiters   int
+	listeners map[int]func(int64)
+	nextID    int
+	data      []byte
+	err       error
 }
 
 type remoteHTTPStatusError struct {
@@ -202,6 +204,10 @@ func (r *remoteLoader) flush() {
 }
 
 func (r *remoteLoader) fetchBytes(ctx context.Context, uri string) ([]byte, error) {
+	return r.fetchBytesProgress(ctx, uri, nil)
+}
+
+func (r *remoteLoader) fetchBytesProgress(ctx context.Context, uri string, onProgress func(int64)) ([]byte, error) {
 	if r.initErr != nil {
 		return nil, r.initErr
 	}
@@ -220,6 +226,9 @@ func (r *remoteLoader) fetchBytes(ctx context.Context, uri string) ([]byte, erro
 	// truncated cache entry is purged and re-fetched automatically.
 	if cached, err := r.cache.Get(entry.SHA256); err == nil {
 		if verifyRemoteBytes(cached, entry) == nil {
+			if onProgress != nil {
+				onProgress(entry.Size)
+			}
 			return cached, nil
 		}
 		_ = r.cache.Remove(entry.SHA256)
@@ -235,25 +244,45 @@ func (r *remoteLoader) fetchBytes(ctx context.Context, uri string) ([]byte, erro
 	if !exists {
 		fetchCtx, cancel := context.WithCancel(r.parentCtx)
 		call = &remoteCall{
-			done:    make(chan struct{}),
-			cancel:  cancel,
-			waiters: 1,
+			done:      make(chan struct{}),
+			cancel:    cancel,
+			waiters:   1,
+			listeners: map[int]func(int64){},
 		}
 		r.inFlight[entry.SHA256] = call
 		go r.runCall(fetchCtx, call, entry)
 	} else {
 		call.waiters++
 	}
+	listenerID := -1
+	if onProgress != nil {
+		call.nextID++
+		listenerID = call.nextID
+		call.listeners[listenerID] = onProgress
+	}
 	r.mu.Unlock()
+
+	removeListener := func() {
+		if listenerID < 0 {
+			return
+		}
+		r.mu.Lock()
+		delete(call.listeners, listenerID)
+		r.mu.Unlock()
+	}
 
 	select {
 	case <-call.done:
+		removeListener()
 		if call.err != nil {
 			return nil, call.err
 		}
 		return slices.Clone(call.data), nil
 	case <-ctx.Done():
 		r.mu.Lock()
+		if listenerID >= 0 {
+			delete(call.listeners, listenerID)
+		}
 		call.waiters--
 		shouldCancel := call.waiters == 0
 		if shouldCancel && r.inFlight[entry.SHA256] == call {
@@ -265,6 +294,22 @@ func (r *remoteLoader) fetchBytes(ctx context.Context, uri string) ([]byte, erro
 			call.cancel()
 		}
 		return nil, ctx.Err()
+	}
+}
+
+func (r *remoteLoader) notifyProgress(call *remoteCall, loaded int64) {
+	r.mu.Lock()
+	if len(call.listeners) == 0 {
+		r.mu.Unlock()
+		return
+	}
+	cbs := make([]func(int64), 0, len(call.listeners))
+	for _, fn := range call.listeners {
+		cbs = append(cbs, fn)
+	}
+	r.mu.Unlock()
+	for _, fn := range cbs {
+		fn(loaded)
 	}
 }
 
@@ -310,7 +355,7 @@ func (r *remoteLoader) runCall(ctx context.Context, call *remoteCall, entry Remo
 			case <-timer.C:
 			}
 		}
-		data, lastErr = r.fetchAndVerifyOnce(ctx, fullURL, entry)
+		data, lastErr = r.fetchAndVerifyOnce(ctx, call, fullURL, entry)
 		if lastErr == nil {
 			break
 		}
@@ -327,7 +372,7 @@ func (r *remoteLoader) runCall(ctx context.Context, call *remoteCall, entry Remo
 	call.data = data
 }
 
-func (r *remoteLoader) fetchAndVerifyOnce(ctx context.Context, fullURL string, entry RemoteEntry) ([]byte, error) {
+func (r *remoteLoader) fetchAndVerifyOnce(ctx context.Context, call *remoteCall, fullURL string, entry RemoteEntry) ([]byte, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -363,6 +408,7 @@ func (r *remoteLoader) fetchAndVerifyOnce(ctx context.Context, fullURL string, e
 			}
 			_, _ = buf.Write(chunk[:n])
 			_, _ = h.Write(chunk[:n])
+			r.notifyProgress(call, total)
 		}
 		if readErr == io.EOF {
 			break

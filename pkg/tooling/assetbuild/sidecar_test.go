@@ -80,7 +80,12 @@ func TestEditingASidecarReimportsTheTexture(t *testing.T) {
 	sidecar := filepath.Join(root, "art/albedo.png.import.yaml")
 	writeFile(t, sidecar, []byte("version: 1\nimage:\n  filter: nearest\n  format: rgba8\n  mipmaps: false\n"))
 	const id = "texture assets/albedo.ktx2"
-	wantStatuses(t, build(t, root, assetbuild.Builder{}), only(id, assetbuild.Built))
+	wantBuiltWithManifest := func(target string) map[string]assetbuild.Status {
+		m := only(target, assetbuild.Built)
+		m["manifest gen/assets_gen.go"] = assetbuild.Built
+		return m
+	}
+	wantStatuses(t, build(t, root, assetbuild.Builder{}), wantBuiltWithManifest(id))
 	format, levels, kvd := textureOf(t, root, "assets/albedo.ktx2")
 	if format != ktx2.FormatRGBA8 || levels != 1 || string(kvd[importsettings.FilterKey]) != "nearest" {
 		t.Fatalf("with the sidecar: %s, %d levels, filter %q; want rgba8, 1 level, nearest", format, levels, kvd[importsettings.FilterKey])
@@ -102,7 +107,7 @@ func TestEditingASidecarReimportsTheTexture(t *testing.T) {
 	if err := os.Remove(sidecar); err != nil {
 		t.Fatal(err)
 	}
-	wantStatuses(t, build(t, root, assetbuild.Builder{}), only(id, assetbuild.Built))
+	wantStatuses(t, build(t, root, assetbuild.Builder{}), wantBuiltWithManifest(id))
 	if format, levels, kvd := textureOf(t, root, "assets/albedo.ktx2"); format != ktx2.FormatBC1 || levels != 5 || kvd[importsettings.FilterKey] != nil {
 		t.Fatalf("after removing the sidecar: %s, %d levels, filter %q; want game.yaml's settings back", format, levels, kvd[importsettings.FilterKey])
 	}
@@ -118,7 +123,9 @@ func TestSidecarSlicesASpriteSheet(t *testing.T) {
 	}
 
 	writeFile(t, filepath.Join(root, "art/hero/run.png.import.yaml"), []byte("version: 1\nimage:\n  slice: {width: 16, height: 8, margin: 1, count: 3}\n"))
-	wantStatuses(t, build(t, root, assetbuild.Builder{}), only("atlas assets/atlases/hero", assetbuild.Built))
+	wantSlice := only("atlas assets/atlases/hero", assetbuild.Built)
+	wantSlice["manifest gen/assets_gen.go"] = assetbuild.Built
+	wantStatuses(t, build(t, root, assetbuild.Builder{}), wantSlice)
 	if got, want := framesOf(t, root, "assets/atlases/hero.json"), []string{"idle.png", "run_0.png", "run_1.png", "run_2.png"}; !slices.Equal(got, want) {
 		t.Fatalf("sliced frames = %v, want %v", got, want)
 	}
@@ -158,9 +165,11 @@ func TestSidecarPivotsLoadInSpriteAtlas(t *testing.T) {
 		t.Fatalf("run_1.png pivot = (%v, %v), want (4, 12)", fr.PivotX, fr.PivotY)
 	}
 
-	// Updating only the pivot rebuilds only the atlas target.
+	// Updating the pivot changes hero.json's size, so the atlas and manifest rebuild.
 	writeFile(t, filepath.Join(root, "art/hero/run.png.import.yaml"), []byte("version: 1\nimage:\n  slice: {width: 16, height: 16}\n  pivot:\n    default: [0.5, 1]\n"))
-	wantStatuses(t, build(t, root, assetbuild.Builder{}), only("atlas assets/atlases/hero", assetbuild.Built))
+	wantPivot := only("atlas assets/atlases/hero", assetbuild.Built)
+	wantPivot["manifest gen/assets_gen.go"] = assetbuild.Built
+	wantStatuses(t, build(t, root, assetbuild.Builder{}), wantPivot)
 	data, err = os.ReadFile(filepath.Join(root, "assets/atlases/hero.json"))
 	if err != nil {
 		t.Fatal(err)
@@ -188,7 +197,9 @@ func TestSidecarSetsLoopAndRate(t *testing.T) {
 	}
 
 	writeFile(t, filepath.Join(root, "sfx/jump.wav.import.yaml"), []byte("version: 1\naudio:\n  loop: {start: 800}\n"))
-	wantStatuses(t, build(t, root, assetbuild.Builder{}), only("audio assets/jump.wav", assetbuild.Built))
+	wantAudio := only("audio assets/jump.wav", assetbuild.Built)
+	wantAudio["manifest gen/assets_gen.go"] = assetbuild.Built
+	wantStatuses(t, build(t, root, assetbuild.Builder{}), wantAudio)
 	if buf, err = audioconv.ReadWAVFile(filepath.Join(root, "assets/jump.wav")); err != nil {
 		t.Fatal(err)
 	}

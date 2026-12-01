@@ -91,8 +91,8 @@ func TestScanDeterminismClassificationAndCollisions(t *testing.T) {
 		if !ok {
 			t.Fatalf("missing entry %q", p)
 		}
-		if got.Ident != want.ident || got.Kind != want.kind || got.URI != want.uri {
-			t.Errorf("entry %q = %+v, want ident=%q kind=%v uri=%q", p, got, want.ident, want.kind, want.uri)
+		if got.Ident != want.ident || got.Kind != want.kind || got.URI != want.uri || got.Size != 1 {
+			t.Errorf("entry %q = %+v, want ident=%q kind=%v uri=%q size=1", p, got, want.ident, want.kind, want.uri)
 		}
 	}
 }
@@ -247,6 +247,7 @@ var (
 	_ string           = genassets.MapLevel1
 	_ string           = genassets.AssetSprites
 	_ []string         = genassets.All
+	_ map[string]int64 = genassets.Sizes
 )
 
 func main() {}
@@ -311,6 +312,7 @@ var (
 	_ audio.Source     = assets.SoundJump
 	_ []byte           = assets.MapLevel1
 	_ []string         = assets.All
+	_ map[string]int64 = assets.Sizes
 )
 
 func main() {}
@@ -351,6 +353,56 @@ func TestVerify(t *testing.T) {
 	for _, bad := range []string{"", "asset:", "../escape.png", "asset:../escape.png", "/etc/passwd", "sfx"} {
 		if err := manifest.Verify(dir, []string{bad}); err == nil {
 			t.Errorf("Verify(%q) succeeded, want error", bad)
+		}
+	}
+}
+
+func TestManifestSizesAreRecordedDeterministically(t *testing.T) {
+	dir := t.TempDir()
+	writeTestFile(t, filepath.Join(dir, "small.txt"), "hi")
+	writeTestFile(t, filepath.Join(dir, "big.bin"), strings.Repeat("a", 4096))
+	writeTestFile(t, filepath.Join(dir, "empty.dat"), "")
+
+	entries, err := manifest.Scan(dir, manifest.DefaultOptions())
+	if err != nil {
+		t.Fatalf("Scan: %v", err)
+	}
+	gotSizes := map[string]int64{}
+	for _, e := range entries {
+		gotSizes[e.URI] = e.Size
+	}
+	wantSizes := map[string]int64{
+		"asset:small.txt": 2,
+		"asset:big.bin":   4096,
+		"asset:empty.dat": 0,
+	}
+	for uri, want := range wantSizes {
+		if gotSizes[uri] != want {
+			t.Errorf("size[%q] = %d, want %d", uri, gotSizes[uri], want)
+		}
+	}
+
+	src1, err := manifest.Generate(dir, manifest.DefaultOptions())
+	if err != nil {
+		t.Fatalf("Generate 1: %v", err)
+	}
+	src2, err := manifest.Generate(dir, manifest.DefaultOptions())
+	if err != nil {
+		t.Fatalf("Generate 2: %v", err)
+	}
+	if !bytes.Equal(src1, src2) {
+		t.Fatalf("Generate was not deterministic")
+	}
+	for _, want := range []string{
+		`"asset:big.bin":`,
+		`4096,`,
+		`"asset:empty.dat":`,
+		`0,`,
+		`"asset:small.txt":`,
+		`2,`,
+	} {
+		if !strings.Contains(string(src1), want) {
+			t.Errorf("generated manifest missing %q:\n%s", want, src1)
 		}
 	}
 }

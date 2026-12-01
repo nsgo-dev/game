@@ -199,8 +199,15 @@ func TestMemoryTrackerFailedLoadUntracksPartialAssets(t *testing.T) {
 	}
 	close(fail)
 	app.WaitUntil(time.Second, func() bool { return doneErr != nil })
+	// Already-loaded items stay retained (and accounted for) so Retry only loads
+	// missing items; releasing the failed group untracks them completely.
+	if got, want := mem.TotalBytes(), int64(len("tracked before the failure")); got != want {
+		t.Fatalf("TotalBytes() while partial assets retained for retry = %d, want %d", got, want)
+	}
+	app.Post(func() { group.Release() })
+	app.Settle()
 	if got := mem.TotalBytes(); got != 0 {
-		t.Fatalf("TotalBytes() after failed load = %d, want 0", got)
+		t.Fatalf("TotalBytes() after releasing failed group = %d, want 0", got)
 	}
 }
 

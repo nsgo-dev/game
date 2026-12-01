@@ -2,14 +2,12 @@ package main
 
 import (
 	"bytes"
-	_ "embed"
 	"fmt"
 
 	"go.yaml.in/yaml/v3"
 )
 
-//go:embed data/difficulty.yaml
-var difficultyYAML []byte
+const difficultyURI = "asset:data/difficulty.yaml"
 
 type difficultyFile struct {
 	Version       int     `yaml:"version"`

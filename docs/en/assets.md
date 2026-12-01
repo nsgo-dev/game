@@ -43,11 +43,14 @@ For one-off loads outside a group, `Manager` also exposes `LoadAtlas`, `LoadSoun
 
 ## Loading, reactive progress, and reading assets
 
-Start a group with `mgr.LoadGroup("level1", onDone)` or `level1.Load(onDone)`. Loading is idempotent: calling `Load` on an already-loaded group runs `onDone(nil)` immediately, and calling it while loading queues `onDone` onto the active load.
+Start a group with `mgr.LoadGroup("level1", onDone)` or `level1.Load(onDone)`. Loading is idempotent: calling `Load` on an already-loaded group runs `onDone(nil)` immediately, and calling it while loading queues `onDone` onto the active load. Transient network errors retry per item with exponential backoff before failing the group (2 retries starting at 200 ms by default; configure or disable with `assets.WithRetry`). When a load fails for a non-budget reason, items that already loaded stay in memory so a subsequent `Load` (such as pressing **Retry**) loads only the missing items; call `Release` or `Reset` to discard them instead.
+
+Pass `assets.WithSizes(genassets.Sizes)` (using the `Sizes` map `go tool game assets` / `pkg/tooling/manifest` writes beside `All`) so `Group.Progress()` weights items by expected byte size rather than file count; items listed in `WithRemote`'s `RemoteManifest` are weighted automatically and stream byte updates during download. Items without a known size fall back to an average count weight so progress stays monotonic even in mixed groups.
 
 Every status method on `*Group` is backed by a `core.Signal`, so reading them inside an NSGo view subscribes automatically:
 
-- `g.Progress()` (`float64` in `[0, 1]`)
+- `g.Progress()` (`float64` in `[0, 1]`, byte-weighted when expected sizes are known)
+- `g.BytesLoaded()` and `g.BytesTotal()` (`int64`, known bytes loaded and expected total; `0` when no expected sizes are registered)
 - `g.Loaded()` and `g.Total()` (`int`)
 - `g.Loading()`, `g.Done()` (`bool`), and `g.Err()` (`error`)
 
@@ -95,7 +98,7 @@ mgr := assets.NewManager(cx,
 
 Atlases and images are tracked as decoded RGBA pixels (`width × height × 4`), using the atlas's `meta.size` (`PageWidth` and `PageHeight`) or the image header read during loading. Sounds use the decoded PCM estimate exposed by the current NSGo API (duration at 44.1 kHz, 16-bit stereo). Raw bytes use their exact length. Ordinary custom assets use `MemoryBytes() int64` when implemented, byte or string length when applicable, and otherwise the source length; use `AddCustomSized` when the parser knows the decoded size. Negative custom sizes are clamped to zero.
 
-Repeated loads replace same-name entries rather than adding them again. `Reload`, `ReloadAsset`, and `ReloadGroup` update sizes after successful replacements. Failed group loads remove partial accounting; failed reloads preserve the previous assets and their accounting. `Release`, `Reset`, manager disposal, and failed group loads untrack their assets. Calling `SetFS` with a different file system also untracks the group's currently loaded assets, while setting the one already mounted changes nothing; call `Release` and `Load` to load and account for assets from the new file system.
+Repeated loads replace same-name entries rather than adding them again. `Reload`, `ReloadAsset`, and `ReloadGroup` update sizes after successful replacements. Non-budget group failures keep already-loaded assets (and their accounting) so retrying `Load` fetches only missing items; `Release`, `Reset`, manager disposal, and `*MemoryBudgetError` rejections untrack and release them. Failed reloads preserve the previous assets and their accounting. Calling `SetFS` with a different file system also untracks the group's currently loaded assets, while setting the one already mounted changes nothing; call `Release` and `Load` to load and account for assets from the new file system.
 
 The budget callback fires once when a load or reload crosses a group budget or the total budget, and fires again only after usage returns within that budget and crosses it again. An empty group argument identifies the total budget. Crossing a budget never refuses a load; the debug overlay highlights the over-budget group and total. Tracking and callbacks compile to no-ops under `-tags release`.
 
@@ -107,7 +110,9 @@ Drop `assets.LoadingScreen` (or `assets.LoadingView(cx, props)`) directly into y
 return assets.LoadingScreen{
 	Manager: mgr,
 	Group:   "level1",
-	Title:   "Loading Cavern",
+	Text: assets.LoadingText{
+		Title: "Loading Cavern",
+	},
 	OnReady: func() {
 		stage.Set("play")
 	},
@@ -116,6 +121,13 @@ return assets.LoadingScreen{
 	},
 }
 ```
+
+The default view handles pacing, localization, and recovery automatically:
+
+- **Localization**: pass a partial or full `LoadingText` in `Text` (`Title`, `StillLoading`, `ErrorOffline`, `ErrorNotFound`, `ErrorOther`, `Retry`, `Details`, `HideDetails`); empty fields fall back to `DefaultLoadingText()`. `Title` on `LoadingScreen` / `LoadingScreenProps` still overrides `Text.Title` when set.
+- **No flash on fast loads**: the default view waits `ShowDelay` (`DefaultLoadingShowDelay`, 300 ms; negative disables) before appearing, so fast loads finish without flashing a loading screen. Once shown, it stays visible for at least `MinDisplay` (`DefaultLoadingMinDisplay`, 300 ms; negative disables) before calling `OnReady`.
+- **Stall feedback**: if no progress arrives for `StallAfter` (`DefaultLoadingStallAfter`, 5 s; negative disables) while visible, the view shows `Text.StillLoading` (`"Still loading…"`) until progress resumes.
+- **Player-friendly errors and Retry**: on failure, the view appears immediately with a short classified message (offline, missing file, or general error) instead of a raw Go error, along with **Retry** (which calls `Group.Load` and keeps already-loaded items) and **Details** (which toggles the raw error text for troubleshooting).
 
 Set `View: func(progress float64, err error) core.Node` on `LoadingScreen` (or `Render` on `LoadingScreenProps`) to replace the default progress UI with your own branded loading view.
 
@@ -258,7 +270,7 @@ An export preset in `game.yaml` can say where each asset group ships: `delivery.
 
 `tooling/refs.ParseLFSPointer` recognizes Git LFS pointers and exposes the underlying SHA-256 and declared size so index and loader tooling can report unfetched content clearly.
 
-`Group.ByteProgress()` returns the decoded bytes of the group's loaded assets and the estimated total for byte-oriented progress displays. Sizes are known only once an asset has loaded, so the total grows during the load and is 0 until the first asset finishes; fall back to `Progress()` while it is 0. Loading views retry failed groups when remounted.
+`Group.BytesLoaded()` and `Group.BytesTotal()` expose reactive expected byte progress when sizes are registered via `WithSizes` or `RemoteManifest`. `Group.ByteProgress()` returns a non-reactive snapshot of decoded asset bytes from `Group.Stats()`, which grows as assets finish decoding.
 
 ## Seamless tiles and derived maps
 

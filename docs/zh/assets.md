@@ -43,11 +43,14 @@ level1 := mgr.Group("level1").
 
 ## 加载、响应式进度与读取资源
 
-调用 `mgr.LoadGroup("level1", onDone)` 或 `level1.Load(onDone)` 开始异步加载。`Load` 是幂等的：已加载完成的组会立刻触发 `onDone(nil)`，正在加载中的组会把回调排入当前加载队列。
+调用 `mgr.LoadGroup("level1", onDone)` 或 `level1.Load(onDone)` 开始异步加载。`Load` 是幂等的：已加载完成的组会立刻触发 `onDone(nil)`，正在加载中的组会把回调排入当前加载队列。网络相关的瞬态错误会在资源组失败前按单项以指数退避自动重试（默认重试 2 次，初始退避 200 ms；可通过 `assets.WithRetry` 调整或关闭）。资源组因非预算原因失败时，已经加载完成的资源会保留在内存中，再次调用 `Load`（例如点击**重试**）时只会加载缺失的资源；如需丢弃已加载的部分资源，请调用 `Release` 或 `Reset`。
+
+传入 `assets.WithSizes(genassets.Sizes)`（使用 `go tool game assets` / `pkg/tooling/manifest` 在 `All` 旁边写出的 `Sizes` 映射）后，`Group.Progress()` 会按预期字节大小而非文件数量加权计算进度；列在 `WithRemote` 的 `RemoteManifest` 中的资源会自动按字节加权并在下载过程中流式更新已加载字节数。未知大小的资源会回退到平均计数权重，从而在混合资源组中也能保持进度单调递增。
 
 `*Group` 的状态方法均由 `core.Signal` 驱动，在 NSGo 视图中读取即可自动订阅变化：
 
-- `g.Progress()`（`[0, 1]` 范围的 `float64`）
+- `g.Progress()`（`[0, 1]` 范围的 `float64`，已知预期大小时按字节加权）
+- `g.BytesLoaded()` 与 `g.BytesTotal()`（`int64`，已加载与预期总字节数；未登记预期大小时为 `0`）
 - `g.Loaded()` 与 `g.Total()`（`int`）
 - `g.Loading()`、`g.Done()`（`bool`）与 `g.Err()`（`error`）
 
@@ -95,7 +98,7 @@ mgr := assets.NewManager(cx,
 
 图集与图片按解码后的 RGBA 像素（`宽 × 高 × 4`）统计，尺寸取自图集的 `meta.size`（`PageWidth` 与 `PageHeight`）或加载时读取的图片头。音效使用当前 NSGo API 可得的解码 PCM 估算值（按时长以 44.1 kHz、16-bit 双声道计算）。原始字节使用实际长度。普通自定义资源在实现 `MemoryBytes() int64` 时使用该值，字节切片或字符串使用其长度，其他情况使用源数据长度；解析器知道解码后的实际大小时，应使用 `AddCustomSized`。负的自定义大小按零统计。
 
-重复加载会替换同名条目，不会重复累加。`Reload`、`ReloadAsset` 与 `ReloadGroup` 在成功替换后更新大小；资源组加载失败会清除已统计的部分资源，重载失败则保留原资源及其统计。`Release`、`Reset`、Manager 销毁和资源组加载失败都会取消对应统计。用不同的文件系统调用 `SetFS` 也会取消该组当前已加载资源的统计，传入已挂载的同一个文件系统则不改变任何统计；随后调用 `Release` 和 `Load`，即可从新文件系统重新加载并统计。
+重复加载会替换同名条目，不会重复累加。`Reload`、`ReloadAsset` 与 `ReloadGroup` 在成功替换后更新大小；非预算原因导致的资源组失败会保留已加载完成的资源及其统计，以便重试 `Load` 时只加载缺失资源；`Release`、`Reset`、Manager 销毁和 `*MemoryBudgetError` 拒绝则会释放并取消对应统计。重载失败仍保留原资源及其统计。用不同的文件系统调用 `SetFS` 也会取消该组当前已加载资源的统计，传入已挂载的同一个文件系统则不改变任何统计；随后调用 `Release` 和 `Load`，即可从新文件系统重新加载并统计。
 
 加载或重载使某个资源组或总用量越过预算时，预算回调触发一次；只有用量回到预算内并再次越界时才会再次触发。空资源组名表示总预算。越过预算不会阻止加载；调试浮层会高亮超出预算的资源组与总用量。在 `-tags release` 构建下，统计与回调均编译为空操作。
 
@@ -107,7 +110,9 @@ mgr := assets.NewManager(cx,
 return assets.LoadingScreen{
 	Manager: mgr,
 	Group:   "level1",
-	Title:   "正在加载洞窟",
+	Text: assets.LoadingText{
+		Title: "正在加载洞窟",
+	},
 	OnReady: func() {
 		stage.Set("play")
 	},
@@ -116,6 +121,13 @@ return assets.LoadingScreen{
 	},
 }
 ```
+
+默认视图内置了节奏控制、本地化与失败恢复：
+
+- **本地化**：通过 `Text` 传入部分或完整的 `LoadingText`（`Title`、`StillLoading`、`ErrorOffline`、`ErrorNotFound`、`ErrorOther`、`Retry`、`Details`、`HideDetails`），未填写字段默认使用 `DefaultLoadingText()`。设置 `LoadingScreen.Title` 或 `LoadingScreenProps.Title` 时仍会覆盖 `Text.Title`。
+- **快速加载不闪屏**：默认视图会等待 `ShowDelay`（`DefaultLoadingShowDelay`，300 ms；负值关闭）再出现，快速加载完成时不会闪出加载界面。一旦显示，在触发 `OnReady` 前至少保持 `MinDisplay`（`DefaultLoadingMinDisplay`，300 ms；负值关闭）。
+- **卡顿提示**：视图可见期间若持续 `StallAfter`（`DefaultLoadingStallAfter`，5 s；负值关闭）没有新进度，会显示 `Text.StillLoading`（`"Still loading…"`），直到进度恢复。
+- **面向玩家的错误提示与重试**：失败时视图立刻出现，显示按类别整理好的简短提示（离线、文件缺失或其他错误）而非原始 Go 错误，并提供 **Retry**（重新调用 `Group.Load` 并保留已加载资源）与 **Details**（展开/收起原始技术错误详情）按钮。
 
 设置 `LoadingScreen.View`（或 `LoadingScreenProps.Render`）为 `func(progress float64, err error) core.Node` 可完全替换默认进度条界面。
 
@@ -258,7 +270,7 @@ mgr := assets.NewManager(cx, assets.WithRemote(assets.RemoteOptions{
 
 `tooling/refs.ParseLFSPointer` 识别 Git LFS 指针并提供真实内容 SHA-256 与声明大小，使索引和加载工具能明确报告尚未获取的内容。
 
-`Group.ByteProgress()` 返回资源组中已加载资源的解码字节数和估算总字节数，用于按字节显示进度。资源只有加载完成后才知道大小，所以总数会在加载过程中增长，并在第一个资源完成前为 0；为 0 时请改用 `Progress()`。加载视图重新挂载时会重试失败的资源组。
+通过 `WithSizes` 或 `RemoteManifest` 登记预期大小后，`Group.BytesLoaded()` 与 `Group.BytesTotal()` 会提供响应式的预期字节进度。`Group.ByteProgress()` 返回来自 `Group.Stats()` 的非响应式已解码字节快照，随资源解码完成而增长。
 
 ## 无缝瓦片与派生贴图
 

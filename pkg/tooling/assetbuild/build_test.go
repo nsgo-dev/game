@@ -272,21 +272,21 @@ func TestRebuildsWhat(t *testing.T) {
 	}{
 		{"an added image", func(t *testing.T, root string) {
 			writePNG(t, filepath.Join(root, "art/ui/new.png"), 4, 4, color.NRGBA{A: 255})
-		}, []string{"atlas assets/atlases/ui"}},
+		}, []string{"atlas assets/atlases/ui", "manifest gen/assets_gen.go"}},
 		{"a removed image", func(t *testing.T, root string) {
 			if err := os.Remove(filepath.Join(root, "art/ui/icons/star.png")); err != nil {
 				t.Fatal(err)
 			}
-		}, []string{"atlas assets/atlases/ui"}},
+		}, []string{"atlas assets/atlases/ui", "manifest gen/assets_gen.go"}},
 		{"a changed setting", func(t *testing.T, root string) {
 			editProject(t, root, "      out: assets/atlases\n    - name: hero", "      out: assets/atlases\n      padding: 4\n    - name: hero")
-		}, []string{"atlas assets/atlases/ui"}},
+		}, []string{"atlas assets/atlases/ui", "manifest gen/assets_gen.go"}},
 		{"a changed texture", func(t *testing.T, root string) {
 			writePNG(t, filepath.Join(root, "art/albedo.png"), 16, 16, color.NRGBA{R: 1, A: 255})
 		}, []string{"texture assets/albedo.ktx2"}},
 		{"a changed sound", func(t *testing.T, root string) {
 			editProject(t, root, "rate: 8000", "rate: 11025")
-		}, []string{"audio assets/jump.wav"}},
+		}, []string{"audio assets/jump.wav", "manifest gen/assets_gen.go"}},
 		{"an edited output", func(t *testing.T, root string) {
 			writeFile(t, filepath.Join(root, "assets/albedo.ktx2"), []byte("not a texture"))
 		}, []string{"texture assets/albedo.ktx2"}},
@@ -400,6 +400,7 @@ func TestCheckWithoutCacheComparesOutputs(t *testing.T) {
 	want := all(assetbuild.UpToDate)
 	want["atlas assets/atlases/ui"] = assetbuild.Stale
 	want["audio assets/jump.wav"] = assetbuild.Stale
+	want["manifest gen/assets_gen.go"] = assetbuild.Stale
 	wantStatuses(t, build(t, root, assetbuild.Builder{Check: true}), want)
 	if got := touched(t, root, before); len(got) != 0 {
 		t.Fatalf("a check wrote %v", got)

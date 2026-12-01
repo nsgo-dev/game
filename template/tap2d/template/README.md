@@ -17,7 +17,7 @@ If a write fails, choose **Retry save** to write the current best score. Free up
 
 ## Files
 
-- `data/difficulty.yaml` is versioned, strict YAML for the starting speed, score ramp, obstacle gap and obstacle width.
+- `resources/data/difficulty.yaml` is versioned, strict YAML for the starting speed, score ramp, obstacle gap and obstacle width, loaded asynchronously at startup through `assets.Manager` and `assets.LoadingScreen`.
 - `difficulty.go` loads and validates that data with unknown fields refused.
 - `run.go` contains deterministic, clock-driven run rules that can be tested without a window.
 - `game.go` binds the run to a fixed-step `game.Loop`, a touch canvas, a native score HUD and `save.Store`.
