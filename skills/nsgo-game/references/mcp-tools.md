@@ -209,6 +209,15 @@ These need a provider in `Config.ThreeD` or `Config.UI`; without one the call fa
 | `game_ui_tree` | `{}` | The game UI widget tree snapshot with labels, bounds, focus and values |
 | `game_ui_activate` | `target` (req, widget path or unique label), `action` (req, `{kind, value}`) | `activated` target, after running the widget's own handler |
 
+### 13. Viewport entity picking and detached debug camera
+
+Compiled out under `-tags release`. Configure `Config.CameraFunc` / `Config.Camera`, `Config.Camera3DFunc` / `Config.Camera3D`, `Config.Scene3DFunc` / `Config.Scene3D`, and optional entity resolvers (`SpriteEntity`, `DrawableEntity`, `BodyEntity`, `TriggerEntity`, `RigidBodyEntity`, `Node3DEntity`). Draw with `bridge.Camera()`, `bridge.Camera3D()`, or `bridge.WithDrawCamera(fn)` while simulation steps continue using the game's own camera untouched.
+
+| Tool | Arguments | Returns |
+| --- | --- | --- |
+| `game_entity_at` | `x` (req), `y` (req), `all` (opt bool, default `false`), `space` (opt: `"view"` \| `"game"` \| `"world"`, default `"view"`) | Maps window/viewport coordinates through `screen.Viewport` and effective 2D/3D cameras, hit-testing 2D scene layers (screen-space HUD and world-space), 2D physics bodies/triggers, and 3D scenes via `scene3d.Pick`, returning `in_viewport`, mapped coordinates, topmost `hit`, and ordered `hits` (`ref`, `object_ref`, `layer`, `distance`, `name`, `kind`, `space`) |
+| `game_camera_override` | `enabled` (req bool), `x` (opt 2D), `y` (opt 2D), `zoom` (opt 2D > 0), `position` (opt 3D `{x, y, z}`), `yaw` (opt 3D radians), `pitch` (opt 3D radians), `fov` (opt 3D degrees in `0..180`) | Enables, updates, or disables a detached debug camera override without mutating game state, returning `enabled`, `mode` (`"2d"` \| `"3d"`), and the active or restored camera pose |
+
 ## Recipe: check your change
 
 After editing gameplay code, scenes, or tunables, verify both intended and unintended side effects in five calls:

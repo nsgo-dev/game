@@ -3558,6 +3558,8 @@ strings:
   remote.entitiesTreeLabel: 远程实体
   remote.errorPrefix: 远程错误：{error}
   remote.expand: 展开
+  remote.freeCamera: 自由相机
+  remote.freeCameraLabel: 分离运行中游戏的相机以自由平移、缩放或飞行漫游
   remote.inspectorEmpty: 在远程调试标签页中选择一个实时实体以查看和编辑其组件。
   remote.keepInScene: 保留到场景
   remote.layerHidden: '{space} · 已隐藏'
@@ -3582,6 +3584,8 @@ strings:
   remote.rowLabel.taken: 已移除 {id}
   remote.sceneActiveHeader: 场景 · {scene}（{count}）
   remote.scenesHeader: 场景 · {count}
+  remote.select: 选取
+  remote.selectLabel: 点击运行中的游戏画面以选取实体（按住 Alt 点击切换重叠对象）
   remote.selfVarsTitle: 对象独立变量（{count}）
   remote.setTimeScaleLabel: 将远程时间缩放设为 {scale}
   remote.spawnedHeader: 运行时生成

@@ -26,8 +26,11 @@ import (
 	"github.com/nsgo-dev/game/pkg/random"
 	"github.com/nsgo-dev/game/pkg/resource"
 	"github.com/nsgo-dev/game/pkg/scene"
+	"github.com/nsgo-dev/game/pkg/scene3d"
 	"github.com/nsgo-dev/game/pkg/screen"
 	"github.com/nsgo-dev/game/pkg/sound"
+	"github.com/nsgo-dev/game/pkg/sprite"
+	"github.com/nsgo-dev/game/pkg/tilemap"
 	"github.com/nsgo-dev/game/pkg/tooling/gamedebug"
 	"github.com/nsgo-dev/game/pkg/tooling/hotreload"
 	"github.com/nsgo-dev/nsgo/automation"
@@ -241,6 +244,36 @@ type Config struct {
 	VLog *gamedebug.VLog
 	// VLogFunc dynamically resolves the visual log on each game_vlog_read call and takes precedence over VLog when it returns a non-nil log.
 	VLogFunc func() *gamedebug.VLog
+
+	// Camera is the game's 2D draw camera used by game_entity_at and game_camera_override when CameraFunc is nil. When both are nil, the active 2D scene's Camera is used.
+	Camera *tilemap.Camera
+	// CameraFunc dynamically resolves the game's 2D draw camera on each tool call and takes precedence over Camera when returning non-nil.
+	CameraFunc func() *tilemap.Camera
+
+	// Camera3D is the game's 3D draw camera used by game_entity_at and game_camera_override when Camera3DFunc is nil.
+	Camera3D *scene3d.Camera
+	// Camera3DFunc dynamically resolves the game's 3D draw camera on each tool call and takes precedence over Camera3D when returning non-nil.
+	Camera3DFunc func() *scene3d.Camera
+
+	// Scene3D is the game's active 3D scene raycast by game_entity_at through scene3d.Pick when Scene3DFunc is nil.
+	Scene3D *scene3d.Scene
+	// Scene3DFunc dynamically resolves the active 3D scene on each game_entity_at call and takes precedence over Scene3D when returning non-nil.
+	Scene3DFunc func() *scene3d.Scene
+
+	// PickPoint optionally supplies additional custom entity hits for game_entity_at at mapped viewport coordinates.
+	PickPoint PickPointFunc
+	// SpriteEntity optionally maps a hit *sprite.Sprite in a 2D scene layer to its live entities.Entity for game_entity_at.
+	SpriteEntity func(*sprite.Sprite) entities.Entity
+	// DrawableEntity optionally maps a hit *scene.Drawable in a 2D scene layer to its live entities.Entity for game_entity_at.
+	DrawableEntity func(*scene.Drawable) entities.Entity
+	// BodyEntity optionally maps a hit *physics.Body to its live entities.Entity for game_entity_at (falls back to Body.UserData and Body.Tag).
+	BodyEntity func(*physics.Body) entities.Entity
+	// TriggerEntity optionally maps a hit *physics.Trigger to its live entities.Entity for game_entity_at (falls back to Trigger.UserData and Trigger.Tag).
+	TriggerEntity func(*physics.Trigger) entities.Entity
+	// RigidBodyEntity optionally maps a hit *physics.RigidBody to its live entities.Entity for game_entity_at (falls back to RigidBody.UserData and RigidBody.Tag).
+	RigidBodyEntity func(*physics.RigidBody) entities.Entity
+	// Node3DEntity optionally maps a hit *scene3d.Node to its live entities.Entity for game_entity_at (falls back to Node.UserData and Node.Name).
+	Node3DEntity func(*scene3d.Node) entities.Entity
 }
 
 type compTypeKey any
@@ -279,11 +312,11 @@ type Bridge struct {
 	stateCaptures       *stateCaptureStore
 	screenshotBaselines *screenshotBaselineStore
 	logBuf              *LogBuffer
-
 	movieSess   *gamedebug.MovieSession
 	movieRelDir string
 	lastSeed    uint64
 	hasLastSeed bool
+	camOverride cameraOverrideState
 }
 
 // New constructs a Bridge for cfg without registering its tools yet.
@@ -349,6 +382,7 @@ func (b *Bridge) Attach(cx *core.Scope) error {
 	sub.Run(func() {
 		sub.Cleanup(func() {
 			b.stopMovieOnCleanup()
+			b.clearCameraOverride()
 			restoreLog()
 			unregisterWeb()
 			if b.sub == sub {
@@ -365,6 +399,7 @@ func (b *Bridge) Detach() {
 	if b == nil || b.sub == nil {
 		return
 	}
+	b.clearCameraOverride()
 	sub := b.sub
 	b.sub = nil
 	b.pointerButton = core.MouseButtonNone
@@ -452,6 +487,8 @@ func (b *Bridge) Tools() []automation.Tool {
 	out = append(out, b.runtimeInspectionTools()...)
 	out = append(out, b.vlogTools()...)
 	out = append(out, b.movieTools()...)
+	out = append(out, b.pickingTools()...)
+	out = append(out, b.cameraOverrideTools()...)
 	return out
 }
 
@@ -570,6 +607,48 @@ func (b *Bridge) standaloneScene() *scene.Scene {
 		}
 	}
 	return b.cfg.Scene
+}
+
+func (b *Bridge) gameCamera2D() *tilemap.Camera {
+	if b == nil {
+		return nil
+	}
+	if b.cfg.CameraFunc != nil {
+		if c := b.cfg.CameraFunc(); c != nil {
+			return c
+		}
+	}
+	if b.cfg.Camera != nil {
+		return b.cfg.Camera
+	}
+	if sc := b.currentActiveScene(); sc != nil {
+		return sc.Camera
+	}
+	return nil
+}
+
+func (b *Bridge) gameCamera3D() *scene3d.Camera {
+	if b == nil {
+		return nil
+	}
+	if b.cfg.Camera3DFunc != nil {
+		if c := b.cfg.Camera3DFunc(); c != nil {
+			return c
+		}
+	}
+	return b.cfg.Camera3D
+}
+
+func (b *Bridge) activeScene3D() *scene3d.Scene {
+	if b == nil {
+		return nil
+	}
+	if b.cfg.Scene3DFunc != nil {
+		if s := b.cfg.Scene3DFunc(); s != nil {
+			return s
+		}
+	}
+	return b.cfg.Scene3D
 }
 
 // decodeArgs strictly decodes a JSON object argument payload into T, refusing unknown fields and trailing data.

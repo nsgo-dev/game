@@ -264,6 +264,40 @@ func remotePlayBarView(cx *core.Scope, ed *Editor, rev *core.Signal[uint64]) cor
 									scaleBtn(2, "2×"),
 								},
 							},
+							ui.ToggleButton{
+								TestID: "remote-pick-toggle",
+								Icon:   lucide.MousePointerClick,
+								Text:   ed.T("remote.select"),
+								Label:  ed.T("remote.selectLabel"),
+								Disabled: func() bool {
+									return !snapMemo.Get().Connected
+								},
+								On: func() bool {
+									_ = remoteTick.Get()
+									return ed.RemotePickMode()
+								},
+								OnChange: func(on bool) {
+									ed.SetRemotePickMode(on)
+								},
+							},
+							ui.ToggleButton{
+								TestID: "remote-free-camera-toggle",
+								Icon:   lucide.Video,
+								Text:   ed.T("remote.freeCamera"),
+								Label:  ed.T("remote.freeCameraLabel"),
+								Disabled: func() bool {
+									return !snapMemo.Get().Connected
+								},
+								On: func() bool {
+									_ = remoteTick.Get()
+									return ed.RemoteFreeCamera()
+								},
+								OnChange: func(on bool) {
+									ed.dispatchRemoteAction(cx, func() error {
+										return ed.SetRemoteFreeCamera(on)
+									})
+								},
+							},
 						},
 					},
 					ui.HStack{

@@ -3558,6 +3558,8 @@ strings:
   remote.entitiesTreeLabel: Remote Entities
   remote.errorPrefix: 'Remote error: {error}'
   remote.expand: Expand
+  remote.freeCamera: Free camera
+  remote.freeCameraLabel: Detach the running game's camera to pan, zoom, or fly freely
   remote.inspectorEmpty: Select a live entity in the Remote tab to inspect and edit its components.
   remote.keepInScene: Keep in scene
   remote.layerHidden: '{space} · hidden'
@@ -3582,6 +3584,8 @@ strings:
   remote.rowLabel.taken: Taken {id}
   remote.sceneActiveHeader: SCENE · {scene} ({count})
   remote.scenesHeader: SCENES · {count}
+  remote.select: Select
+  remote.selectLabel: Pick entity by clicking the running game view (Alt-click to cycle)
   remote.selfVarsTitle: SELF VARIABLES ({count})
   remote.setTimeScaleLabel: Set remote time scale to {scale}
   remote.spawnedHeader: SPAWNED AT RUNTIME

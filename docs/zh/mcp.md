@@ -150,6 +150,8 @@ if err := bridge.RegisterScenePrefab("turret", turretDoc); err != nil {
 | `game_vlog_read` | `entity`、`category`、`from` 和 `to` 都是可选的固定步筛选 | 读取已配置的 `gamedebug.VLog` 条目和形状，供时间线回看。 |
 | `game_movie_start` | `dir`（可选，默认 `"movie"`，相对于 `Config.MovieDir` 或 `Config.ScreenshotDir`）、`fps`（可选，须整除循环步频）、`frames`（可选，`0` 表示直到停止）、`seed`、`replay` | 通过 `gamedebug.StartMovie` 开始确定性固定帧率影片录制，暂停循环实时时钟并写入 `frame-000001.png`（配置了 `Config.MovieAudio` 时同时写入 `audio.wav`）。 |
 | `game_movie_stop` | `{}` | 停止当前影片录制，写入 `movie.yaml`（及可选 `audio.wav`），恢复循环的暂停状态，并返回录制清单摘要。 |
+| `game_entity_at` | `x`、`y`（必填）、`all`（可选布尔，默认 `false`）、`space`（`"view"`、`"game"` 或 `"world"`，默认 `"view"`） | 将窗口/视口坐标经 `screen.Viewport` 与当前生效的 2D/3D 相机映射，自顶向下命中测试活跃 2D 场景图层（屏幕空间 HUD 与世界空间图层）、2D 物理刚体与触发器，以及通过 `scene3d.Pick` / `scene3d.PickAll` 射线拾取 3D 场景，返回 `in_viewport`、映射坐标和由顶到底排序的 `hits`（`ref`、`object_ref`、`layer`、`distance`、`name`、`kind`、`space`、`point_x`/`point_y`/`point_z`）。在 `-tags release` 构建中会被编译剔除。 |
+| `game_camera_override` | `enabled`（必填布尔）；2D：`x`、`y`、`zoom`；3D：`position`（`{x, y, z}`）、`yaw`、`pitch`、`fov`（角度） | 在不修改游戏状态的前提下，将桥接器的绘制相机（`Bridge.Camera()`、`Bridge.Camera3D()`、`Bridge.WithDrawCamera(...)`）从游戏自身的 `tilemap.Camera`（`Config.CameraFunc` / `Config.Camera` / `Scene.Camera`）或 `scene3d.Camera`（`Config.Camera3DFunc` / `Config.Camera3D`）分离，使游戏固定步进不受影响；传入 `enabled: false` 或 `Detach` 时精确恢复游戏原相机。在 `-tags release` 构建中会被编译剔除。 |
 
 所有工具都会拒绝未知的参数字段。
 

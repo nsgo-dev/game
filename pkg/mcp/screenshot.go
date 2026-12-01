@@ -451,6 +451,11 @@ func (b *Bridge) handleScreenshot(ctx context.Context, raw json.RawMessage) (any
 		return nil, err
 	}
 	activeCam := screenshotCamera(drawnScenes)
+	if b.CameraOverrideActive() {
+		if c := b.Camera(); c != nil {
+			activeCam = c
+		}
+	}
 
 	vp, hasVP := b.activeViewport()
 	var (
@@ -508,16 +513,18 @@ func (b *Bridge) handleScreenshot(ctx context.Context, raw json.RawMessage) (any
 		frame = newScreenshotFrame(view, width, height, vp, hasVP)
 
 		var d core.Drawing
-		switch {
-		case args.Scene != "":
-			drawScenesInto(&d, frame, drawnScenes)
-		case b.cfg.DrawFrame != nil:
-			b.cfg.DrawFrame(&d, width, height)
-		case b.cfg.Scenes != nil && b.cfg.Scenes.Depth() > 0:
-			b.drawManagerInto(&d, frame)
-		default:
-			drawScenesInto(&d, frame, drawnScenes)
-		}
+		b.WithDrawCamera(func() {
+			switch {
+			case args.Scene != "":
+				drawScenesInto(&d, frame, drawnScenes)
+			case b.cfg.DrawFrame != nil:
+				b.cfg.DrawFrame(&d, width, height)
+			case b.cfg.Scenes != nil && b.cfg.Scenes.Depth() > 0:
+				b.drawManagerInto(&d, frame)
+			default:
+				drawScenesInto(&d, frame, drawnScenes)
+			}
+		})
 		var skipped rasterSkipped
 		img, skipped = rasterizeOps(width, height, &d, b.cfg.ScreenshotBackground)
 		skippedOps, skippedImages = skipped.ops, skipped.images

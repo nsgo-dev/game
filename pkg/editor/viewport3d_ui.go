@@ -15,6 +15,7 @@ import (
 
 // viewport3DGestures is the 3D viewport's navigation in progress: a drag that orbits, pans, dollies or moves the gizmo, a middle-button camera drag, a right-button flight or dolly, a two-finger touch pan and a pinch.
 type viewport3DGestures struct {
+	scope *core.Scope
 	// pressPos is where the finger or pointer went down: a pan event carries only its translation, so the down point is tracked from the frame's touch events.
 	pressPos core.Point
 	hasPress bool
@@ -75,7 +76,7 @@ func (g *viewport3DGestures) primaryModifiers(shiftHeld, altHeld func() bool) co
 
 // wheel zooms the view by a mouse wheel's turn (routed through Navigation3D.Resolve) or a touchpad scroll with Control or Command held, pans it by a touchpad's scroll, and while flying changes the fly speed.
 func (g *viewport3DGestures) wheel(ed *Editor, ev core.WheelEvent) {
-	if ed.Flying3D() {
+	if ed.Flying3D() || ed.RemoteFlying3D() {
 		ed.AdjustFlySpeed3D(float32(ev.Delta.Y))
 		return
 	}
@@ -143,7 +144,11 @@ func (g *viewport3DGestures) mouseDown(cx *core.Scope, ed *Editor, frame *core.R
 		action := ed.Navigation3D().Resolve(Navigation3DInputRightDrag, mods)
 		switch action {
 		case Navigation3DActionFly:
-			if !ed.BeginFly3D() {
+			if ed.remoteFreeCam3DActive() {
+				if !ed.RemoteBeginFly3D() {
+					return
+				}
+			} else if !ed.BeginFly3D() {
 				return
 			}
 			g.fly, g.flyLast = true, ev.Position
@@ -184,12 +189,19 @@ func (g *viewport3DGestures) mouseMove(ed *Editor, ev core.MouseEvent) {
 		}
 	}
 	if g.fly {
-		if ev.PressedButton != core.MouseButtonRight || !ed.Flying3D() {
+		if ev.PressedButton != core.MouseButtonRight || (!ed.Flying3D() && !ed.RemoteFlying3D()) {
 			g.endFly(ed)
 			return
 		}
 		if g.unlock == nil {
-			ed.FlyLook3D(float32(ev.Position.X-g.flyLast.X), float32(ev.Position.Y-g.flyLast.Y))
+			dx, dy := float32(ev.Position.X-g.flyLast.X), float32(ev.Position.Y-g.flyLast.Y)
+			if ed.RemoteFlying3D() {
+				ed.dispatchRemoteAction(g.scope, func() error {
+					return ed.RemoteFlyLook3D(dx, dy)
+				})
+			} else {
+				ed.FlyLook3D(dx, dy)
+			}
 		}
 		g.flyLast = ev.Position
 	}
@@ -241,11 +253,19 @@ func (g *viewport3DGestures) endFly(ed *Editor) {
 		g.unlock = nil
 	}
 	ed.EndFly3D()
+	ed.RemoteEndFly3D()
 }
 
 // pointerDelta turns a flight by the locked pointer's movement.
 func (g *viewport3DGestures) pointerDelta(ed *Editor, dx, dy float64) {
 	if g.fly {
+		if ed.RemoteFlying3D() {
+			fdx, fdy := float32(dx), float32(dy)
+			ed.dispatchRemoteAction(g.scope, func() error {
+				return ed.RemoteFlyLook3D(fdx, fdy)
+			})
+			return
+		}
 		ed.FlyLook3D(float32(dx), float32(dy))
 	}
 }
@@ -423,7 +443,18 @@ func flyView3D(cx *core.Scope, ed *Editor) core.Node {
 	var loop func(at time.Time)
 	loop = func(at time.Time) {
 		if !last.IsZero() {
-			ed.FlyMove3D(axis("d", "a"), axis("e", "q"), axis("w", "s"), core.KeyHeld(cx, "shift"), min(at.Sub(last), maxFlyStep3D))
+			r, u, f := axis("d", "a"), axis("e", "q"), axis("w", "s")
+			fast := core.KeyHeld(cx, "shift")
+			dt := min(at.Sub(last), maxFlyStep3D)
+			if ed.RemoteFlying3D() {
+				if r != 0 || u != 0 || f != 0 {
+					ed.dispatchRemoteAction(cx, func() error {
+						return ed.RemoteFlyMove3D(r, u, f, fast, dt)
+					})
+				}
+			} else {
+				ed.FlyMove3D(r, u, f, fast, dt)
+			}
 		}
 		last = at
 		cx.RequestAnimationFrame(loop)

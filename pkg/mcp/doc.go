@@ -46,6 +46,8 @@
 //   - game_assets_reload_group: reload every loaded asset in a named asset group in place.
 //   - game_screenshot: capture the game view as PNG, optionally with aligned sprite bounds, physics collision shapes, reference grid, camera frame and labels drawn on top, save a named baseline, or diff against a named baseline or relative PNG with changed-region boxes, tolerance checks and optional diff PNG.
 //   - game_log_read: read recent structured log entries from the Bridge's bounded slog ring buffer (with cursor, level, substring and limit filtering) plus the last panic recorded by pkg/tooling/gamedebug.
+//   - game_entity_at: map a window/viewport point through [screen.Viewport] and active cameras, hit-testing 2D scene layers top-down, 2D physics bodies and triggers, and 3D scenes via [scene3d.Pick], returning entity refs, ObjectRefs, layers and distances topmost first.
+//   - game_camera_override: enable, update, or disable a detached 2D (x, y, zoom) or 3D (position, yaw, pitch, fov) debug camera override for rendering without touching game state, restoring the game's camera exactly when disabled (compiled out under -tags release).
 //
 // Components registered on an [entities.World] with [entities.RegisterCodec] are readable and editable automatically. Transient or non-saved components can also be exposed with [RegisterComponent], [RegisterComponentFunc], [RegisterMutableComponent] or [RegisterComponentEditor], and built-in [entities.Transform2D], [entities.WorldTransform2D] and [sceneformat.ObjectRef] components are surfaced automatically when present and not already registered under another name. Prefabs can be registered via [Config.Prefabs], [Bridge.RegisterPrefab], [Bridge.RegisterEntityPrefab] or [Bridge.RegisterScenePrefab].
 //

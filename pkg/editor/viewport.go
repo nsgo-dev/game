@@ -234,7 +234,16 @@ func (e *Editor) HandleCanvasPressWith(x, y float32, shift, mod bool) {
 // HandleCanvasPressWithModifiers dispatches a click/tap at canvas coordinates (x, y) with optional
 // Shift (add), Mod (toggle), and Alt/Option (in 3D, select the hit child's parent or instance root) modifiers.
 func (e *Editor) HandleCanvasPressWithModifiers(x, y float32, shift, mod, alt bool) {
-	if e == nil || e.playing || e.HistoryPreviewActive() {
+	if e == nil {
+		return
+	}
+	if e.RemoteConnected() && e.RemotePickMode() {
+		px, py := e.remotePickPointFromCanvas(x, y)
+		_, err := e.RemotePickAt(px, py, alt)
+		e.report(err)
+		return
+	}
+	if e.playing || e.HistoryPreviewActive() {
 		return
 	}
 	if e.ViewMode == ViewMode3D {
@@ -504,6 +513,7 @@ func (e *Editor) DrawViewport(d *core.Drawing, size core.Size) {
 		return
 	}
 	e.drawPhysicsDebug2D(d, scene)
+	e.drawRemotePickedOverlay(d)
 	if e.playing {
 		return
 	}
@@ -1062,6 +1072,7 @@ const wheelZoomPoints = 200
 // a middle-button drag, a Space-drag, a pinch, a two-finger touch pan, and dragging
 // the scene camera handle, camera.bounds handles, or room-map handles.
 type viewportGestures struct {
+	scope         *core.Scope
 	middle        bool
 	middleLast    core.Point
 	spacePan      bool
@@ -1082,17 +1093,38 @@ type viewportGestures struct {
 	snapInvert    func() bool
 }
 
+func (g *viewportGestures) pan2D(ed *Editor, dx, dy float32) {
+	if ed.remoteFreeCam2DActive() {
+		ed.dispatchRemoteAction(g.scope, func() error {
+			return ed.RemotePanCamera2D(dx, dy)
+		})
+		return
+	}
+	ed.PanView2D(dx, dy)
+}
+
+func (g *viewportGestures) zoom2D(ed *Editor, x, y, factor float32) {
+	if ed.remoteFreeCam2DActive() {
+		px, py := ed.remotePickPointFromCanvas(x, y)
+		ed.dispatchRemoteAction(g.scope, func() error {
+			return ed.RemoteZoomCamera2D(px, py, factor)
+		})
+		return
+	}
+	ed.ZoomView2DAt(x, y, factor)
+}
+
 // wheel pans the 2D view by a touchpad's scroll and zooms it about the pointer by a mouse wheel's turn or a scroll with Control or Command held. A mouse wheel's sideways scroll (Shift+wheel, or a tilting wheel) pans sideways.
 func (g *viewportGestures) wheel(ed *Editor, ev core.WheelEvent) {
 	if ev.Touchpad && !ev.Modifiers.Control && !ev.Modifiers.Platform {
-		ed.PanView2D(float32(ev.Delta.X), float32(ev.Delta.Y))
+		g.pan2D(ed, float32(ev.Delta.X), float32(ev.Delta.Y))
 		return
 	}
 	if !ev.Touchpad && ev.Delta.X != 0 {
-		ed.PanView2D(float32(ev.Delta.X), 0)
+		g.pan2D(ed, float32(ev.Delta.X), 0)
 	}
 	if dy := float64(ev.Delta.Y); dy != 0 {
-		ed.ZoomView2DAt(float32(ev.Position.X), float32(ev.Position.Y), float32(math.Exp2(dy/wheelZoomPoints)))
+		g.zoom2D(ed, float32(ev.Position.X), float32(ev.Position.Y), float32(math.Exp2(dy/wheelZoomPoints)))
 	}
 }
 
@@ -1108,7 +1140,7 @@ func (g *viewportGestures) pan(ed *Editor, ev core.PanEvent, spaceHeld, shiftHel
 	invert := func() bool { return g.snapInvert != nil && g.snapInvert() }
 	switch ev.Phase {
 	case core.GestureBegan:
-		g.spacePan = spaceHeld() || ed.Tool == ToolPan
+		g.spacePan = spaceHeld() || ed.Tool == ToolPan || (ed.remoteFreeCam2DActive() && !ed.RemotePickMode())
 		g.panLast = ev.Translation
 		g.panCamDrag = false
 		g.panBoundsDrag = false
@@ -1204,7 +1236,7 @@ func (g *viewportGestures) pan(ed *Editor, ev core.PanEvent, spaceHeld, shiftHel
 				)
 			}
 		} else if g.spacePan {
-			ed.PanView2D(float32(ev.Translation.X-g.panLast.X), float32(ev.Translation.Y-g.panLast.Y))
+			g.pan2D(ed, float32(ev.Translation.X-g.panLast.X), float32(ev.Translation.Y-g.panLast.Y))
 		} else if ed.PluginDragging2D() {
 			x, y := at()
 			ed.UpdatePluginDrag2D(x, y)
@@ -1290,7 +1322,7 @@ func (g *viewportGestures) pinch(ed *Editor, ev core.GestureEvent) {
 		g.pinchLast = ev.Value
 	case core.GestureChanged, core.GestureEnded:
 		if g.pinchLast > 0 && ev.Value > 0 {
-			ed.ZoomView2DAt(float32(ev.Position.X), float32(ev.Position.Y), ev.Value/g.pinchLast)
+			g.zoom2D(ed, float32(ev.Position.X), float32(ev.Position.Y), ev.Value/g.pinchLast)
 		}
 		g.pinchLast = ev.Value
 		if ev.Phase == core.GestureEnded {
@@ -1335,7 +1367,7 @@ func (g *viewportGestures) touch(ed *Editor, ev core.TouchEvent) {
 		Y: (ev.Touches[0].Position.Y + ev.Touches[1].Position.Y) / 2,
 	}
 	if g.touchPan {
-		ed.PanView2D(float32(c.X-g.touchLast.X), float32(c.Y-g.touchLast.Y))
+		g.pan2D(ed, float32(c.X-g.touchLast.X), float32(c.Y-g.touchLast.Y))
 	}
 	g.touchPan = true
 	g.touchLast = c
@@ -1441,7 +1473,9 @@ func ViewportView(cx *core.Scope, ed *Editor, rev *core.Signal[uint64]) core.Nod
 		return core.Untracked(cx, func() bool { return core.KeyHeld(cx, "ctrl") || core.KeyHeld(cx, "mod") })
 	}
 	snapInvertHeld()
+	g.scope = cx
 	g.snapInvert = snapInvertHeld
+	g3.scope = cx
 	g3.snapInvert = snapInvertHeld
 	in2D := func() bool { return ed.ViewMode == ViewMode2D && !ed.Playing() }
 	in3DGridMap := func() bool { return ed.ViewMode == ViewMode3D && ed.GridMapTool() != GridMapToolNone && !ed.Playing() }
@@ -1535,6 +1569,15 @@ func ViewportView(cx *core.Scope, ed *Editor, rev *core.Signal[uint64]) core.Nod
 			}
 			// A press with Space held ends a Space-drag that did not move, which navigates rather than edits.
 			if spaceHeld() {
+				return
+			}
+			if ed.RemoteConnected() && ed.RemotePickMode() {
+				alt := ev.Modifiers.Alt || altHeld()
+				px, py := ed.remotePickPointFromCanvas(float32(ev.Position.X), float32(ev.Position.Y))
+				ed.dispatchRemoteAction(cx, func() error {
+					_, err := ed.RemotePickAt(px, py, alt)
+					return err
+				})
 				return
 			}
 			if ed.ViewMode == ViewMode2D && !ev.Keyboard {
@@ -1826,6 +1869,14 @@ func ViewportView(cx *core.Scope, ed *Editor, rev *core.Signal[uint64]) core.Nod
 					Style:      core.Style{FlexGrow: 1},
 					OnFileDrop: func(uris []string) { ed.dropModelFiles(uris) },
 					OnWheel: func(ev core.WheelEvent) {
+						if ed.remoteFreeCam3DActive() {
+							g3.wheel(ed, ev)
+							return
+						}
+						if ed.remoteFreeCam2DActive() {
+							g.wheel(ed, ev)
+							return
+						}
 						if ed.ViewMode == ViewMode3D {
 							g3.wheel(ed, ev)
 							return
@@ -1833,6 +1884,10 @@ func ViewportView(cx *core.Scope, ed *Editor, rev *core.Signal[uint64]) core.Nod
 						g.wheel(ed, ev)
 					},
 					OnPinch: func(ev core.GestureEvent) {
+						if ed.remoteFreeCam2DActive() {
+							g.pinch(ed, ev)
+							return
+						}
 						switch ed.ViewMode {
 						case ViewMode2D:
 							g.pinch(ed, ev)
@@ -1847,6 +1902,15 @@ func ViewportView(cx *core.Scope, ed *Editor, rev *core.Signal[uint64]) core.Nod
 						}
 						lastPointer, lastPointerMode, hasPointer = ev.Position, ed.ViewMode, true
 						rightConsumed = false
+						if ed.remoteFreeCam3DActive() && ev.Button == core.MouseButtonRight {
+							g3.mouseDown(cx, ed, &frame, ev)
+							return
+						}
+						if ed.RemoteConnected() && ed.RemotePickMode() && ev.Button == core.MouseButtonLeft {
+							g.suppressPress = false
+							g3.suppressPress = false
+							return
+						}
 						if ev.Button == core.MouseButtonLeft && ev.Modifiers.Control && !spaceHeld() && !ed.PickingConnectionTarget() {
 							hasPointer = false
 							if openViewportContextMenu(float32(ev.Position.X), float32(ev.Position.Y)) {
@@ -1928,6 +1992,10 @@ func ViewportView(cx *core.Scope, ed *Editor, rev *core.Signal[uint64]) core.Nod
 					},
 					OnMouseMove: func(ev core.MouseEvent) {
 						lastPointer, lastPointerMode, hasPointer = ev.Position, ed.ViewMode, true
+						if g3.fly && ed.RemoteFlying3D() {
+							g3.mouseMove(ed, ev)
+							return
+						}
 						if g.sketchDrag {
 							if !ed.SketchDragging() {
 								g.sketchDrag = false
@@ -2028,7 +2096,7 @@ func ViewportView(cx *core.Scope, ed *Editor, rev *core.Signal[uint64]) core.Nod
 							g.middle = false
 							return
 						}
-						ed.PanView2D(float32(ev.Position.X-g.middleLast.X), float32(ev.Position.Y-g.middleLast.Y))
+						g.pan2D(ed, float32(ev.Position.X-g.middleLast.X), float32(ev.Position.Y-g.middleLast.Y))
 						g.middleLast = ev.Position
 					},
 					OnMouseUp: func(ev core.MouseButtonEvent) {
@@ -2137,14 +2205,28 @@ func ViewportView(cx *core.Scope, ed *Editor, rev *core.Signal[uint64]) core.Nod
 										core.Show{
 											When: func() bool {
 												_ = rev.Get()
-												return ed.Flying3D()
+												return ed.Flying3D() || ed.RemoteFlying3D()
 											},
 											Then: func(cx *core.Scope) core.Node { return flyView3D(cx, ed) },
 										},
 									}, viewport3DOverlay(cx, ed, rev)...),
 								})
 							},
-							Else: func(cx *core.Scope) core.Node { return canvas },
+							Else: func(cx *core.Scope) core.Node {
+								return core.View{
+									Style: core.Style{FlexGrow: 1},
+									Children: []core.Node{
+										canvas,
+										core.Show{
+											When: func() bool {
+												_ = rev.Get()
+												return ed.RemoteFlying3D()
+											},
+											Then: func(cx *core.Scope) core.Node { return flyView3D(cx, ed) },
+										},
+									},
+								}
+							},
 						},
 					},
 				}),

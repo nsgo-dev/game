@@ -199,6 +199,12 @@ type remoteState struct {
 	liveChanges     []RemoteLiveChange
 	consoleLog      []RemoteConsoleEntry
 	selectedStep    int
+	pickMode        bool
+	pickHits        []gamemcp.PickHit
+	pickIndex       int
+	freeCamEnabled  bool
+	freeCam         gamemcp.CameraOverrideResult
+	freeCamFly      bool
 }
 
 func (r *remoteState) setScope(cx *core.Scope) {
@@ -572,6 +578,12 @@ func (e *Editor) ConnectRemote(ctx context.Context, transport sdkmcp.Transport) 
 	}
 	e.remote.seenObjects = make(map[string]RemoteTakenEntity)
 	e.remote.takenByID = make(map[string]RemoteTakenEntity)
+	e.remote.pickMode = false
+	e.remote.pickHits = nil
+	e.remote.pickIndex = 0
+	e.remote.freeCamEnabled = false
+	e.remote.freeCam = gamemcp.CameraOverrideResult{}
+	e.remote.freeCamFly = false
 	if e.remote.selectedStep <= 0 {
 		e.remote.selectedStep = 1
 	}
@@ -688,6 +700,8 @@ func (e *Editor) disconnectRemote(fromBG bool) error {
 
 	e.remote.mu.Lock()
 	cs := e.remote.session
+	sessionCtx := e.remote.sessionCtx
+	wasFreeCam := e.remote.freeCamEnabled
 	cancelTransport := e.remote.cancelTransport
 	cancel := e.remote.cancelPoll
 	pollDone := e.remote.pollDone
@@ -700,6 +714,12 @@ func (e *Editor) disconnectRemote(fromBG bool) error {
 	e.remote.pollDone = nil
 	e.remote.actionCh = nil
 	e.remote.actionDone = nil
+	e.remote.pickMode = false
+	e.remote.pickHits = nil
+	e.remote.pickIndex = 0
+	e.remote.freeCamEnabled = false
+	e.remote.freeCam = gamemcp.CameraOverrideResult{}
+	e.remote.freeCamFly = false
 	e.remote.snap.Connected = false
 	e.remote.snap.Connecting = false
 	e.remote.snap.Error = ""
@@ -723,6 +743,15 @@ func (e *Editor) disconnectRemote(fromBG bool) error {
 	e.publishSnapLocked()
 	e.remote.mu.Unlock()
 
+	if wasFreeCam && cs != nil {
+		baseCtx := sessionCtx
+		if baseCtx == nil {
+			baseCtx = context.Background()
+		}
+		restoreCtx, restoreCancel := context.WithTimeout(baseCtx, 250*time.Millisecond)
+		_ = callRemoteToolJSON(restoreCtx, cs, gamemcp.ToolCameraOverride, map[string]any{"enabled": false}, nil)
+		restoreCancel()
+	}
 	if cancel != nil {
 		cancel()
 	}
@@ -900,6 +929,12 @@ func (e *Editor) connectRemoteFromDial(ctx context.Context, transport sdkmcp.Tra
 	}
 	e.remote.seenObjects = make(map[string]RemoteTakenEntity)
 	e.remote.takenByID = make(map[string]RemoteTakenEntity)
+	e.remote.pickMode = false
+	e.remote.pickHits = nil
+	e.remote.pickIndex = 0
+	e.remote.freeCamEnabled = false
+	e.remote.freeCam = gamemcp.CameraOverrideResult{}
+	e.remote.freeCamFly = false
 	if e.remote.selectedStep <= 0 {
 		e.remote.selectedStep = 1
 	}
