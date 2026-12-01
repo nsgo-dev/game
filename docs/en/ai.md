@@ -913,18 +913,28 @@ senses.Step(dt, []perception3d.Target{{ID: playerID, Team: teamPlayer, Pos: play
 
 ## Smart objects
 
-`SmartObjects` is a registry of world objects that advertise interaction slots, such as the seats on a bench or the places at a workstation. Each `SmartSlot` has an ID, a position, tags, and a `Behavior` name that the game or a behavior-tree action interprets. `FindInRadius` returns the free slots on enabled objects within a radius that carry every tag of the query, ordered by object ID and then slot ID. `Claim` gives a slot to one agent and refuses a second claim, `Use` tells the holder whether its claim still stands, and `Release` frees it. `Disable` releases every claim on an object and runs the `SetOnReleased` callback once per claim; `Enable` brings the object back with free slots. `Snapshot` and `Restore` copy the whole registry, occupancy included, for saves and rollback.
+`SmartObjects` is a spatial-hash-indexed, concurrency-safe registry of world objects that advertise interaction slots, such as the seats on a bench or the places at a workstation. Each `SmartObject` carries a world position, rotation, enabled flag, and object-level activity `Tags`, and each `SmartSlot` has an ID, local offset (`X`, `Y`), local `Facing` angle in radians, slot-level `Tags`, a `Behavior` name, and optional `Params` interpreted by the game or a behavior-tree action.
+
+- `FindInRadius(x, y, r, query)` queries the registry's spatial hash for enabled objects within `r`, matches object + slot tags hierarchically against `SmartQuery.Tags` (parent tags match descendants) and optional `SmartQuery.TagQuery` (`SmartTagQuery` with `all`/`any`/`none`), runs an optional `SmartQuery.Filter`, and returns free slots ordered deterministically by object ID then slot ID.
+- `Claim` and `ClaimWithTimeout` grant exclusive slot ownership; `Use` checks each tick that the claim still stands; `Release` and `ReleaseAll` free held claims; `Step(dt)` expires timed leases in deterministic order.
+- `Disable`, `Unregister`, and `Register` replacing an existing object release every held claim through the `SetOnReleased` callback after committing the state change, so callbacks may safely re-enter the registry. `Enable` restores a disabled object with free slots, `SetPosition` updates a moving object's pose in the spatial hash, `SlotWorldPose` computes world position and facing, and `Snapshot`/`Restore` deep-copy the full registry (occupancy and leases included).
 
 ```go
 objects := ai.NewSmartObjects()
-objects.SetOnReleased(func(c ai.SmartClaim) { bb(c.Agent).Delete("slot") })
-objects.Register(ai.SmartObject{ID: "bench", X: 40, Y: 12, Slots: []ai.SmartSlot{
-	{ID: "left", X: -6, Tags: []string{"sit"}, Behavior: "sit"},
-	{ID: "right", X: 6, Tags: []string{"sit"}, Behavior: "sit"},
-}})
+objects.SetOnReleased(func(c ai.SmartClaim) { bb(c.Agent).Delete(ai.SmartBBSlotKey) })
+objects.Register(ai.SmartObject{
+	ID:   "bench",
+	X:    40,
+	Y:    12,
+	Tags: []string{"activity.rest"},
+	Slots: []ai.SmartSlot{
+		{ID: "left", X: -6, Facing: math.Pi / 2, Tags: []string{"activity.rest.sit"}, Behavior: "sit"},
+		{ID: "right", X: 6, Facing: math.Pi / 2, Tags: []string{"activity.rest.sit"}, Behavior: "sit"},
+	},
+})
 
 // When a villager wants to rest:
-if free := objects.FindInRadius(pos.X, pos.Y, 64, ai.SmartQuery{Tags: []string{"sit"}}); len(free) > 0 {
+if free := objects.FindInRadius(pos.X, pos.Y, 64, ai.SmartQuery{Tags: []string{"activity.rest"}}); len(free) > 0 {
 	if claim, ok := objects.Claim("villager-3", free[0].ObjectID, free[0].SlotID); ok {
 		current = claim
 	}
@@ -932,8 +942,36 @@ if free := objects.FindInRadius(pos.X, pos.Y, 64, ai.SmartQuery{Tags: []string{"
 
 // Each step while sitting:
 if !objects.Use(current) {
-	// The bench was disabled or the claim was restored away: pick another activity.
+	// The bench was disabled, destroyed, or its lease expired: pick another activity.
 }
 ```
 
-Slot positions are offsets the game applies to the object; the registry does not move agents. Scene components, editor slot placement and behavior-tree actions on top of the registry are not part of `ai`.
+### Smart-object behavior-tree actions
+
+`FindSmartObjectAction`, `ClaimSlotAction`, and `UseSlotAction` wire smart-object discovery, claiming, and usage directly into behavior trees, sharing the `SmartBB*` blackboard keys (`smart_object`, `smart_slot`, `smart_pos`, `smart_facing`, `smart_behavior`, and `position`). `UseSlotAction` verifies the claim every tick via `Use` and releases it automatically on completion or `Reset` (preemption).
+
+For YAML behavior trees (`*.bt.yaml`), register `ai.SmartObjectActions(reg, agentID, handlers)` (or `ai.RegisterSmartObjectActions`) into `BTBindings.Actions` to expose the built-in `find_smart_object`, `claim_slot`, and `use_slot` actions.
+
+### Scene component and editor
+
+`sceneformat.SmartObjectComponent` (`smart_object`, version `1`) lets designers place smart objects and their interaction slots in `*.scene.yaml` with `enabled`, `tags`, and `slots` (`id`, `offset`, `offsetZ`, `facing`, `tags`, `behavior`, `params`). `sceneformat.ExtractSmartObjects` and `sceneformat.PopulateSmartObjects` compose parent transforms and load authored smart objects into an `*ai.SmartObjects` registry. When a project declares `tags.yaml`, `game check` validates every `smart_object` object and slot tag against the registry.
+
+In the 2D scene editor, `smart_object` components draw slot markers, connector lines, facing arrows, and slot labels in the viewport; selecting an object exposes draggable slot-offset (`Handle2DSmartSlot`) and slot-facing (`Handle2DSmartSlotFacing`) handles alongside the Inspector's Add Slot button. Captured on macOS: [before](../screenshots/smart-object-slots/smart-object-slots-before.png), [after](../screenshots/smart-object-slots/smart-object-slots-after.png).
+
+### 3D smart objects
+
+The experimental package `github.com/nsgo-dev/game/pkg/ai/smart3d` provides the same spatial-hash-indexed registry on `math3d.Vec3` and `math3d.Quat` (with zero `Rotation` defaulting to identity and zero `Slot.Facing` defaulting to `-Z`), sharing `ai.SmartClaim` and hierarchical gameplay-tag queries:
+
+```go
+import "github.com/nsgo-dev/game/pkg/ai/smart3d"
+
+reg3d := smart3d.New()
+reg3d.Register(smart3d.Object{
+	ID:   "turret",
+	Pos:  math3d.Vec3{X: 10, Y: 0, Z: 4},
+	Tags: []string{"activity.combat"},
+	Slots: []smart3d.Slot{
+		{ID: "gunner", Offset: math3d.Vec3{Z: 1.5}, Behavior: "man_turret"},
+	},
+})
+```

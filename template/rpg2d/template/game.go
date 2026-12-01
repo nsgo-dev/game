@@ -7,8 +7,10 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nsgo-dev/game/pkg/ai"
 	"github.com/nsgo-dev/game/pkg/dialogue"
 	"github.com/nsgo-dev/game/pkg/inventory"
+	"github.com/nsgo-dev/game/pkg/math2d"
 	"github.com/nsgo-dev/game/pkg/quest"
 	"github.com/nsgo-dev/game/pkg/save"
 	"github.com/nsgo-dev/game/pkg/stats"
@@ -153,6 +155,13 @@ type battle struct {
 	hit, hurt time.Duration
 }
 
+// benchAgent is an ambient town visitor that discovers, claims, and rests on town benches through ai.SmartObjects.
+type benchAgent struct {
+	id   string
+	bb   *ai.Blackboard
+	tree ai.Node
+}
+
 // Game is the whole game's state and rules, with no drawing or input devices, so tests drive it directly as well as through the app.
 type Game struct {
 	c     *content
@@ -170,9 +179,11 @@ type Game struct {
 	progress
 	saved *saveFile
 
-	level *MapDef
-	tiles map[string]*tilemap.Tilemap
-	foes  []*foeState
+	level        *MapDef
+	tiles        map[string]*tilemap.Tilemap
+	foes         []*foeState
+	smartObjects *ai.SmartObjects
+	benchAgents  []*benchAgent
 	// from and walk are the step the player is taking: the tile left and the time left, 0 when standing.
 	from Cell
 	walk time.Duration
@@ -264,6 +275,12 @@ func (g *Game) update(dt time.Duration, in intent) {
 // updateField walks the player and the foes.
 func (g *Game) updateField(dt time.Duration, in intent) {
 	g.grace = max(g.grace-dt, 0)
+	if g.smartObjects != nil {
+		g.smartObjects.Step(dt)
+		for _, a := range g.benchAgents {
+			a.tree.Tick(dt)
+		}
+	}
 	for _, f := range slices.Clone(g.foes) {
 		g.updateFoe(f, dt)
 		if g.mode != modeField {
@@ -365,11 +382,29 @@ func (g *Game) updateFoe(f *foeState, dt time.Duration) {
 	f.from, f.at, f.walk = f.at, next, stepTime
 }
 
-// interact talks to the person the player faces.
+// interact talks to the person the player faces, or rests on a town bench smart object.
 func (g *Game) interact() {
-	if p := g.personAt(g.pos.step(g.facing)); p != nil {
+	ahead := g.pos.step(g.facing)
+	if p := g.personAt(ahead); p != nil {
 		g.startTalk(p)
+		return
 	}
+	if g.smartObjects == nil {
+		return
+	}
+	ts := float64(g.c.world.TileSize)
+	cx, cy := float64(ahead.X())*ts, float64(ahead.Y())*ts
+	found := g.smartObjects.FindInRadius(cx, cy, ts*0.75, ai.SmartQuery{Tags: []string{"activity.rest.sit"}})
+	if len(found) == 0 {
+		return
+	}
+	claim, ok := g.smartObjects.Claim("hero", found[0].ObjectID, found[0].SlotID)
+	if !ok {
+		return
+	}
+	defer g.smartObjects.Release(claim)
+	g.hp = maxHP(&g.progress)
+	g.say("You rest on the bench and recover your strength.")
 }
 
 // enter puts the player on a map, with its foes back at their posts.
@@ -377,6 +412,8 @@ func (g *Game) enter(p Place) {
 	g.level = g.c.world.Map(p.Map)
 	g.mapID, g.pos, g.from, g.walk = p.Map, p.At, p.At, 0
 	g.foes = nil
+	g.smartObjects = nil
+	g.benchAgents = nil
 	for i := range g.level.Foes {
 		f := &g.level.Foes[i]
 		if g.defeated[f.ID] {
@@ -385,8 +422,46 @@ func (g *Game) enter(p Place) {
 		kind, _ := g.c.foeKind(f.Kind)
 		g.foes = append(g.foes, &foeState{Foe: f, kind: kind, at: f.At, from: f.At, wait: foeWait})
 	}
+	if p.Map == "town" && len(g.c.townSmartObjects) > 0 {
+		g.initTownSmartObjects()
+	}
 	if g.tiles[p.Map] == nil {
 		g.tiles[p.Map] = buildTilemap(g.c, g.level)
+	}
+}
+
+func (g *Game) initTownSmartObjects() {
+	reg := ai.NewSmartObjects()
+	for _, o := range g.c.townSmartObjects {
+		enabled := o.Enabled
+		reg.Register(o)
+		if !enabled {
+			reg.Disable(o.ID)
+		}
+	}
+	g.smartObjects = reg
+	// Two ambient townsfolk rest on the pond and garden benches using smart-object BT actions.
+	starts := []struct {
+		id string
+		x  float32
+		y  float32
+	}{
+		{"townfolk-1", 232, 112},
+		{"townfolk-2", 248, 112},
+	}
+	for _, st := range starts {
+		bb := ai.NewBlackboard()
+		bb.Set(ai.SmartBBAgentPosKey, ai.BBVec2(math2d.V2(st.x, st.y)))
+		tree := ai.Sequence(
+			ai.FindSmartObjectAction(reg, bb, ai.FindSmartObjectConfig{
+				Radius:  160,
+				Query:   ai.SmartQuery{Tags: []string{"activity.rest.sit"}},
+				Nearest: true,
+			}),
+			ai.ClaimSlotAction(reg, bb, st.id, ai.ClaimSlotConfig{Lease: 6 * time.Second}),
+			ai.UseSlotAction(reg, bb, st.id, ai.UseSlotConfig{Duration: 4 * time.Second}),
+		)
+		g.benchAgents = append(g.benchAgents, &benchAgent{id: st.id, bb: bb, tree: tree})
 	}
 }
 

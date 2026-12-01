@@ -291,7 +291,7 @@ func CheckWith(fsys fs.FS, opts Options) (*Report, error) {
 		c.checkVars(p)
 	}
 	c.checkCuesFiles(cuesFiles, otherYAMLs)
-	c.checkTags(tagsFiles, gameYAMLs, append(slices.Clone(otherYAMLs), cuesFiles...))
+	c.checkTags(tagsFiles, gameYAMLs, append(slices.Clone(otherYAMLs), cuesFiles...), scenes)
 	for _, p := range scheduleFiles {
 		c.checkSchedule(p)
 	}

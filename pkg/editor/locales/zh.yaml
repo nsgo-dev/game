@@ -2538,6 +2538,9 @@ strings:
   inspector.section.transform3d: 3D 变换
   inspector.selectAssetFirst: 请先在资源浏览器中选择一帧
   inspector.selectedCount: 已选中 {count} 项
+  inspector.smartObjectAddSlot: 添加槽位
+  inspector.smartObjectSlotsCount: '{count} 个槽位：{list}'
+  inspector.smartObjectSlotsEmpty: 无槽位
   inspector.sprite: 精灵
   inspector.title: 检查器
   inspector.useAsset: 使用 {key}

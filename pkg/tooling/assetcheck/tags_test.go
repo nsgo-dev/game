@@ -168,7 +168,6 @@ tags:
 			t.Fatalf("Problems = %+v, want tags.yaml:4", rep.Problems)
 		}
 	})
-
 	t.Run("stats v2 and ability v2 tags and queries are checked", func(t *testing.T) {
 		fsys := fstest.MapFS{
 			"tags.yaml": {Data: []byte("version: 1\ntags:\n  - name: status.debuff.poison\n  - name: status.debuff.stun\n  - name: ability.spell\n")},
@@ -212,6 +211,42 @@ abilities:
 			if !strings.Contains(p.Message, "status.debuff.stun") {
 				t.Errorf("problem %+v missing suggestion status.debuff.stun", p)
 			}
+		}
+	})
+
+	t.Run("undeclared smart_object tag in scene reports line and suggestion", func(t *testing.T) {
+		fsys := fstest.MapFS{
+			"tags.yaml": {Data: []byte("version: 1\ntags:\n  - name: activity.rest.sit\n")},
+			"scenes/town.scene.yaml": {Data: []byte(`version: 1
+layers:
+  - name: world
+    objects:
+      - id: bench
+        components:
+          smart_object:
+            version: 1
+            tags:
+              - activity.rest
+            slots:
+              - id: left
+                tags:
+                  - activity.rest.sitt
+                behavior: sit
+`)},
+		}
+		rep, err := assetcheck.Check(fsys)
+		if err != nil {
+			t.Fatalf("Check: %v", err)
+		}
+		if len(rep.Problems) != 1 {
+			t.Fatalf("Problems = %+v, want 1 undeclared smart_object slot tag problem", rep.Problems)
+		}
+		pr := rep.Problems[0]
+		if pr.File != "scenes/town.scene.yaml" || pr.Line != 14 {
+			t.Fatalf("problem location = %s:%d, want scenes/town.scene.yaml:14 (%s)", pr.File, pr.Line, pr.Message)
+		}
+		if !strings.Contains(pr.Message, "activity.rest.sitt") || !strings.Contains(pr.Message, "activity.rest.sit") {
+			t.Fatalf("problem message = %q, want typo and suggestion", pr.Message)
 		}
 	})
 }

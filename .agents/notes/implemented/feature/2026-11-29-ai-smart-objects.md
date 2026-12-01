@@ -30,4 +30,4 @@ Strongest argument: `pkg/ai` already arbitrates exclusive use. Rejected: tokens 
 
 ## Consequences
 
-Games can share deterministic slot discovery and save occupancy with the rest of their state. The scan is linear in the number of objects; a spatial-hash index, a `smart_object` scene component placed in the editor, behavior-tree actions (`find_smart_object`, `claim_slot`, `use_slot`), a 3D variant and a template that uses benches remain open in #1726.
+Games can share deterministic slot discovery and save occupancy with the rest of their state. The spatial-hash index, hierarchical tag queries, timed leases, concurrency safety, `smart_object` scene component and editor slot handles, behavior-tree actions (`find_smart_object`, `claim_slot`, `use_slot`), 3D `pkg/ai/smart3d` variant, and `template/rpg2d` town benches landed in [Smart-object scene component, spatial index, BT actions, editor slots, and 3D registry](./2026-12-02-smart-object-scene-component.md).

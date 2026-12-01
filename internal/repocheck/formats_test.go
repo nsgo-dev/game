@@ -282,6 +282,7 @@ var formatVersions = map[string]string{
 	"sceneformat.Line2DComponentVersion":            "sceneformat",
 	"sceneformat.MinVersion":                        "sceneformat",
 	"sceneformat.NavRegion2DComponentVersion":       "sceneformat",
+	"sceneformat.SmartObjectComponentVersion":       "sceneformat",
 	"sceneformat.OnScreenComponentVersion":          "sceneformat",
 	"sceneformat.PhysicsComponentVersion":           "sceneformat",
 	"sceneformat.Polygon2DComponentVersion":         "sceneformat",

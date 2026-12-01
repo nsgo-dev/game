@@ -86,12 +86,13 @@ func SceneSchema(reg *ComponentRegistry) (*jsonschema.Schema, error) {
 	return s, nil
 }
 
-// builtinComponentsSchema returns the components schema used by SceneSchema(nil): built-in physics, skeletal, 2D nav-region, 2D mesh sprite, and 2D motion behavior components are typed, and additionalProperties allows any project-defined component.
+// builtinComponentsSchema returns the components schema used by SceneSchema(nil): built-in physics, skeletal, 2D nav-region, 2D mesh sprite, smart-object and 2D motion behavior components are typed, and additionalProperties allows any project-defined component.
 func builtinComponentsSchema() *jsonschema.Schema {
 	reg := PhysicsComponentRegistry()
 	_ = RegisterSkeletalComponent(reg)
 	_ = RegisterNavRegion2DComponent(reg)
 	_ = RegisterMesh2DComponents(reg)
+	_ = RegisterSmartObjectComponent(reg)
 	_ = RegisterBehaviorComponents(reg)
 	s := reg.JSONSchema()
 	s.AdditionalProperties = &jsonschema.Schema{}
@@ -151,6 +152,30 @@ func fieldSchema(f Field) *jsonschema.Schema {
 		fs.Items = &jsonschema.Schema{
 			Types:                []jsonschema.Type{jsonschema.TypeObject},
 			Properties:           pointProperties(),
+			AdditionalProperties: jsonschema.False(),
+		}
+	case FieldSmartSlots:
+		two := 2
+		minLen := 1
+		fs.Types = []jsonschema.Type{jsonschema.TypeArray}
+		fs.Items = &jsonschema.Schema{
+			Types: []jsonschema.Type{jsonschema.TypeObject},
+			Properties: []jsonschema.Property{
+				{Name: "id", Schema: &jsonschema.Schema{Types: []jsonschema.Type{jsonschema.TypeString}, MinLength: &minLen, Description: "Slot identifier unique within this smart object."}},
+				{Name: "offset", Schema: &jsonschema.Schema{
+					Types:       []jsonschema.Type{jsonschema.TypeArray},
+					MinItems:    &two,
+					MaxItems:    &two,
+					Items:       &jsonschema.Schema{Types: []jsonschema.Type{jsonschema.TypeNumber}},
+					Description: "Local [x, y] slot offset from the object origin.",
+				}},
+				{Name: "offsetZ", Schema: &jsonschema.Schema{Types: []jsonschema.Type{jsonschema.TypeNumber}, Description: "Optional local Z offset for 3D smart objects."}},
+				{Name: "facing", Schema: &jsonschema.Schema{Types: []jsonschema.Type{jsonschema.TypeNumber}, Description: "Local facing angle in radians (0 = +X, pi/2 = +Y), added to object rotation."}},
+				{Name: "tags", Schema: &jsonschema.Schema{Types: []jsonschema.Type{jsonschema.TypeArray}, Items: &jsonschema.Schema{Types: []jsonschema.Type{jsonschema.TypeString}}, Description: "Optional slot-level gameplay activity tags."}},
+				{Name: "behavior", Schema: &jsonschema.Schema{Types: []jsonschema.Type{jsonschema.TypeString}, Description: "Behavior name interpreted by the game or behavior-tree action."}},
+				{Name: "params", Schema: &jsonschema.Schema{Types: []jsonschema.Type{jsonschema.TypeObject}, AdditionalProperties: &jsonschema.Schema{}, Description: "Optional behavior parameters passed to the game or behavior-tree action."}},
+			},
+			Required:             []string{"id"},
 			AdditionalProperties: jsonschema.False(),
 		}
 	}
@@ -214,6 +239,11 @@ func schemaDefault(f Field) any {
 		}
 		return out
 	case []Point:
+		if len(v) == 0 {
+			return nil
+		}
+		return v
+	case []SmartSlotDoc:
 		if len(v) == 0 {
 			return nil
 		}

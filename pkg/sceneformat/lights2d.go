@@ -270,6 +270,12 @@ func canonicalComponentMap(comps map[string]any) map[string]any {
 				if pts, msg := checkPointList(fv); msg == "" {
 					wrapped = flowPointList(pts)
 				}
+			} else if slots, ok := fv.([]SmartSlotDoc); ok {
+				wrapped = canonicalSmartSlotList(slots)
+			} else if cn == SmartObjectComponentName && fk == "slots" && fv != nil {
+				if slots, msg := checkSmartSlots(fv); msg == "" {
+					wrapped = canonicalSmartSlotList(slots)
+				}
 			}
 			if wrapped != nil {
 				if cmOut == nil {

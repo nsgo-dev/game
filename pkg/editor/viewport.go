@@ -559,6 +559,7 @@ func (e *Editor) DrawViewport(d *core.Drawing, size core.Size) {
 	e.drawAgentLiveOverlays(d, scene)
 	e.drawSceneOverlays2D(d, scene)
 	e.drawComponentShapes2D(d, scene)
+	e.drawSmartObjectOverlays2D(d, scene)
 	e.drawViewportOverlays(d, scene)
 	e.drawPlanGhostsOverlay(d)
 	e.drawProblemOverlays2D(d, scene)

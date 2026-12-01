@@ -2538,6 +2538,9 @@ strings:
   inspector.section.transform3d: TRANSFORM 3D
   inspector.selectAssetFirst: Select a frame in the asset browser first
   inspector.selectedCount: '{count} selected'
+  inspector.smartObjectAddSlot: Add Slot
+  inspector.smartObjectSlotsCount: '{count} slots: {list}'
+  inspector.smartObjectSlotsEmpty: No slots
   inspector.sprite: Sprite
   inspector.title: Inspector
   inspector.useAsset: Use {key}

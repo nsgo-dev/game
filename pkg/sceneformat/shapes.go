@@ -311,6 +311,8 @@ func cloneFieldDefault(v any) any {
 		return slices.Clone(x)
 	case []Point:
 		return slices.Clone(x)
+	case []SmartSlotDoc:
+		return cloneSmartSlotDocs(x)
 	default:
 		return v
 	}

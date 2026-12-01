@@ -4,10 +4,12 @@ import (
 	"embed"
 	"fmt"
 
+	"github.com/nsgo-dev/game/pkg/ai"
 	"github.com/nsgo-dev/game/pkg/dialogue"
 	"github.com/nsgo-dev/game/pkg/inventory"
 	"github.com/nsgo-dev/game/pkg/quest"
 	"github.com/nsgo-dev/game/pkg/rpgdata"
+	"github.com/nsgo-dev/game/pkg/sceneformat"
 	"github.com/nsgo-dev/game/pkg/sprite"
 	"github.com/nsgo-dev/game/pkg/stats"
 	"github.com/nsgo-dev/game/pkg/vn"
@@ -15,18 +17,19 @@ import (
 
 // dataFS holds the game's data files, which a designer edits without touching the code.
 //
-//go:embed data/*.yaml data/*.yarn
+//go:embed data/*.yaml data/*.yarn scenes/town.scene.yaml
 var dataFS embed.FS
 
 // The data files under data/.
 const (
-	worldFile    = "data/world.yaml"
-	rpgFile      = "data/rpg.yaml"
-	itemsFile    = "data/items.yaml"
-	statsFile    = "data/stats.yaml"
-	questsFile   = "data/quests.yaml"
-	castFile     = "data/cast.yaml"
-	dialogueFile = "data/dialogue.yarn"
+	worldFile     = "data/world.yaml"
+	rpgFile       = "data/rpg.yaml"
+	itemsFile     = "data/items.yaml"
+	statsFile     = "data/stats.yaml"
+	questsFile    = "data/quests.yaml"
+	castFile      = "data/cast.yaml"
+	dialogueFile  = "data/dialogue.yarn"
+	townSceneFile = "scenes/town.scene.yaml"
 )
 
 // mainQuest is the quest whose completion wins the game.
@@ -44,14 +47,15 @@ type foeKind struct {
 
 // content is everything the data files and the art define, read once when the game starts and never changed.
 type content struct {
-	world    *World
-	rpg      *rpgdata.Database
-	items    *inventory.Catalog
-	stats    *stats.File
-	quests   *quest.Book
-	cast     *vn.Cast
-	dialogue *dialogue.Script
-	atlas    *sprite.Atlas
+	world            *World
+	rpg              *rpgdata.Database
+	items            *inventory.Catalog
+	stats            *stats.File
+	quests           *quest.Book
+	cast             *vn.Cast
+	dialogue         *dialogue.Script
+	atlas            *sprite.Atlas
+	townSmartObjects []ai.SmartObject
 }
 
 // loadContent reads and checks every data file, and checks that they agree: that the world's items, foes, people and art exist, that every person has a dialogue node and a cast entry, that every piece of equipment has a stats effect and that the quests name things the world has.
@@ -103,6 +107,19 @@ func loadContent() (*content, error) {
 	}
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", dialogueFile, err)
+	}
+	if data, err = dataFS.ReadFile(townSceneFile); err == nil {
+		var doc *sceneformat.SceneDoc
+		doc, err = sceneformat.ParseWith(data, sceneformat.ParseOptions{
+			File:       townSceneFile,
+			Components: sceneformat.SmartObjectComponentRegistry(),
+		})
+		if err == nil {
+			c.townSmartObjects, err = sceneformat.ExtractSmartObjects(doc)
+		}
+	}
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", townSceneFile, err)
 	}
 	if err := c.check(); err != nil {
 		return nil, err

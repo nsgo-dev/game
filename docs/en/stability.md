@@ -87,6 +87,7 @@ Every package starts experimental. An experimental row means its exported API, d
 | `game/pkg/ai` | Stable | [ai](ai.md) |
 | `game/pkg/ai/cover3d` | Experimental | [ai](ai.md) |
 | `game/pkg/ai/perception3d` | Experimental | [ai](ai.md) |
+| `game/pkg/ai/smart3d` | Experimental | [ai](ai.md) |
 | `game/pkg/anim3d` | Experimental | [anim3d](anim3d.md) |
 | `game/pkg/animclip` | Experimental | [animclip](animclip.md) |
 | `game/pkg/assets` | Experimental | [assets](assets.md) |

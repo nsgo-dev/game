@@ -37,9 +37,11 @@ const (
 	FieldCircle
 	// FieldPolygon holds a list of 2D points [{x, y}, ...] in object-local space and decodes to a Go []Point.
 	FieldPolygon
+	// FieldSmartSlots holds a list of smart-object interaction slot definitions and decodes to a Go []SmartSlotDoc.
+	FieldSmartSlots
 )
 
-// String returns the kind's name as written in error messages: "bool", "int", "float", "string", "[]string", "[][2]float64", "point", "rect", "circle" or "polygon".
+// String returns the kind's name as written in error messages: "bool", "int", "float", "string", "[]string", "[][2]float64", "point", "rect", "circle", "polygon" or "smart_slots".
 func (k FieldKind) String() string {
 	switch k {
 	case FieldBool:
@@ -62,6 +64,8 @@ func (k FieldKind) String() string {
 		return "circle"
 	case FieldPolygon:
 		return "polygon"
+	case FieldSmartSlots:
+		return "smart_slots"
 	default:
 		return "FieldKind(" + strconv.Itoa(int(k)) + ")"
 	}
@@ -219,7 +223,7 @@ func normalizeFields(owner, noun string, fields []Field) ([]Field, error) {
 		}
 		seen[f.Name] = struct{}{}
 		where := fmt.Sprintf("%s %s %q", owner, noun, f.Name)
-		if f.Kind < FieldBool || f.Kind > FieldPolygon {
+		if f.Kind < FieldBool || f.Kind > FieldSmartSlots {
 			return nil, fmt.Errorf("sceneformat: %s has unknown kind %v", where, f.Kind)
 		}
 		if len(f.Enum) > 0 && f.Kind != FieldString {
@@ -580,6 +584,8 @@ func zeroValue(k FieldKind) any {
 		return Circle{}
 	case FieldPolygon:
 		return []Point(nil)
+	case FieldSmartSlots:
+		return []SmartSlotDoc(nil)
 	default:
 		return ""
 	}
@@ -674,6 +680,12 @@ func (f Field) check(v any) (any, string) {
 			return nil, msg
 		}
 		return pts, ""
+	case FieldSmartSlots:
+		slots, msg := checkSmartSlots(v)
+		if msg != "" {
+			return nil, msg
+		}
+		return slots, ""
 	default:
 		return nil, fmt.Sprintf("unknown kind %v", f.Kind)
 	}

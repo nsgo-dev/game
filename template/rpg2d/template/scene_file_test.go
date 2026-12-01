@@ -4,7 +4,9 @@ import (
 	"bytes"
 	_ "embed"
 	"testing"
+	"time"
 
+	"github.com/nsgo-dev/game/pkg/ai"
 	"github.com/nsgo-dev/game/pkg/sceneformat"
 )
 
@@ -58,8 +60,17 @@ func TestTownSceneMatchesTheWorld(t *testing.T) {
 		want["exit-"+e.To.Map] = at(e.At)
 	}
 	seen := map[string]bool{}
+	smartBenchCount := 0
 	for _, l := range doc.Layers {
 		for _, o := range l.Objects {
+			if _, isSmart := o.Components[sceneformat.SmartObjectComponentName]; isSmart {
+				smartBenchCount++
+				cell := Cell{int(o.X / ts), int(o.Y / ts)}
+				if !c.world.inside(&town, cell) || c.world.solidAt(&town, cell) {
+					t.Errorf("smart object %q at tile %v is not on a walkable town tile", o.ID, cell)
+				}
+				continue
+			}
 			pos, ok := want[o.ID]
 			if !ok {
 				t.Errorf("scene object %q has no counterpart in the town of data/world.yaml", o.ID)
@@ -71,9 +82,48 @@ func TestTownSceneMatchesTheWorld(t *testing.T) {
 			}
 		}
 	}
+	if smartBenchCount < 2 {
+		t.Errorf("town scene has %d smart_object benches, want at least 2", smartBenchCount)
+	}
 	for id := range want {
 		if !seen[id] {
 			t.Errorf("scene has no object %q for the town in data/world.yaml", id)
 		}
+	}
+}
+
+func TestTownBenchesSmartObjects(t *testing.T) {
+	g := newTestGame(t)
+	if g.smartObjects == nil {
+		t.Fatal("town smartObjects registry was not initialized")
+	}
+	// Step one tick: both town bench agents find and claim distinct seats on the pond bench.
+	g.update(16*time.Millisecond, intent{})
+	c1 := g.smartObjects.ClaimedBy("townfolk-1")
+	c2 := g.smartObjects.ClaimedBy("townfolk-2")
+	if len(c1) != 1 || len(c2) != 1 {
+		t.Fatalf("claims after tick: townfolk-1=%v townfolk-2=%v", c1, c2)
+	}
+	if c1[0].ObjectID == c2[0].ObjectID && c1[0].SlotID == c2[0].SlotID {
+		t.Fatalf("two agents claimed the same seat: %v", c1[0])
+	}
+
+	// Disabling a bench releases held claims via the callback.
+	var released []ai.SmartClaim
+	g.smartObjects.SetOnReleased(func(c ai.SmartClaim) { released = append(released, c) })
+	g.smartObjects.Disable("pond-bench")
+	if len(released) != 2 {
+		t.Fatalf("Disable(pond-bench) released %d claims, want 2", len(released))
+	}
+	g.smartObjects.Enable("pond-bench")
+
+	// Injured hero facing the pond bench rests and recovers HP.
+	g.hp = 10
+	g.pos = Cell{15, 8}
+	g.from = g.pos
+	g.facing = dirUp
+	g.interact()
+	if g.hp != maxHP(&g.progress) {
+		t.Fatalf("HP after resting on bench = %d, want %d", g.hp, maxHP(&g.progress))
 	}
 }
