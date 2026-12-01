@@ -144,6 +144,26 @@ func (e *Editor) SetShowAllShapes(show bool) {
 	e.notify()
 }
 
+func isEditablePointListField(compName string, f sceneformat.Field) bool {
+	return f.Kind == sceneformat.FieldPointList && f.Name == "points" && sceneformat.IsMesh2DComponent(compName)
+}
+
+func isEditableShapeField(compName string, f sceneformat.Field) bool {
+	return f.Kind.IsShape() || isEditablePointListField(compName, f)
+}
+
+func isOpenPointListComponent(obj *sceneformat.ObjectDoc, compName string) bool {
+	if compName != sceneformat.Line2DComponentName || obj == nil || obj.Components == nil {
+		return false
+	}
+	m, ok := obj.Components[compName].(map[string]any)
+	if !ok || m == nil {
+		return true
+	}
+	closed, _ := m["closed"].(bool)
+	return !closed
+}
+
 func (e *Editor) shapeFieldValue(obj *sceneformat.ObjectDoc, compName string, f sceneformat.Field) (any, bool) {
 	if obj == nil {
 		return nil, false
@@ -186,6 +206,15 @@ func (e *Editor) shapeFieldValue(obj *sceneformat.ObjectDoc, compName string, f 
 			return nil, false
 		}
 		return pts, true
+	case sceneformat.FieldPointList:
+		if !isEditablePointListField(compName, f) {
+			return nil, false
+		}
+		pts := pointListFromAny(val)
+		if len(pts) == 0 {
+			return nil, false
+		}
+		return pts, true
 	default:
 		return nil, false
 	}
@@ -217,7 +246,7 @@ func (e *Editor) collectVisibleShapes(scene *sceneformat.BuiltScene) []objectSha
 				continue
 			}
 			for _, f := range ct.Fields {
-				if !f.Kind.IsShape() {
+				if !isEditableShapeField(compName, f) {
 					continue
 				}
 				val, ok := e.shapeFieldValue(bo.Doc, compName, f)
@@ -315,6 +344,11 @@ func (e *Editor) VisibleShapes2D() []DrawnShape2D {
 			for i, p := range v {
 				pts[i] = ent.toCanvas.TransformPoint(math2d.Vec2{X: float32(p.X), Y: float32(p.Y)})
 			}
+		case [][2]float64:
+			pts = make([]math2d.Vec2, len(v))
+			for i, p := range v {
+				pts[i] = ent.toCanvas.TransformPoint(math2d.Vec2{X: float32(p[0]), Y: float32(p[1])})
+			}
 		}
 		out = append(out, DrawnShape2D{
 			ObjectID:  ent.bo.ID,
@@ -380,7 +414,7 @@ func (e *Editor) ShapeHandles2D() []ShapeHandle2D {
 			continue
 		}
 		for _, f := range ct.Fields {
-			if !f.Kind.IsShape() {
+			if !isEditableShapeField(compName, f) {
 				continue
 			}
 			val, ok := e.shapeFieldValue(bo.Doc, compName, f)
@@ -444,6 +478,21 @@ func (e *Editor) ShapeHandles2D() []ShapeHandle2D {
 						a := v[i]
 						b := v[(i+1)%len(v)]
 						add(ShapeHandlePolygonMidpoint, i, (a.X+b.X)/2, (a.Y+b.Y)/2)
+					}
+				}
+			case [][2]float64:
+				for i, pt := range v {
+					add(ShapeHandlePolygonVertex, i, pt[0], pt[1])
+				}
+				if len(v) >= 2 {
+					edgeCount := len(v)
+					if isOpenPointListComponent(bo.Doc, compName) || edgeCount == 2 {
+						edgeCount = len(v) - 1
+					}
+					for i := range edgeCount {
+						a := v[i]
+						b := v[(i+1)%len(v)]
+						add(ShapeHandlePolygonMidpoint, i, (a[0]+b[0])/2, (a[1]+b[1])/2)
 					}
 				}
 			}
@@ -538,7 +587,7 @@ func (e *Editor) BeginShapeDrag2D(x, y float32) (ShapeHandle2D, bool) {
 		return ShapeHandle2D{}, false
 	}
 	f, ok := ct.Field(h.Field)
-	if !ok || !f.Kind.IsShape() {
+	if !ok || !isEditableShapeField(h.Component, f) {
 		return ShapeHandle2D{}, false
 	}
 	startVal, ok := e.shapeFieldValue(obj, h.Component, f)
@@ -587,25 +636,49 @@ func (e *Editor) BeginShapeDrag2D(x, y float32) (ShapeHandle2D, bool) {
 	}
 
 	if h.Kind == ShapeHandlePolygonMidpoint {
-		pts := slices.Clone(startVal.([]sceneformat.Point))
-		if len(pts) >= 2 && h.Index >= 0 && h.Index < len(pts) {
-			a := pts[h.Index]
-			b := pts[(h.Index+1)%len(pts)]
-			mid := sceneformat.Point{
-				X: e.SnapValue((a.X + b.X) / 2),
-				Y: e.SnapValue((a.Y + b.Y) / 2),
+		switch s := startVal.(type) {
+		case []sceneformat.Point:
+			pts := slices.Clone(s)
+			if len(pts) >= 2 && h.Index >= 0 && h.Index < len(pts) {
+				a := pts[h.Index]
+				b := pts[(h.Index+1)%len(pts)]
+				mid := sceneformat.Point{
+					X: e.SnapValue((a.X + b.X) / 2),
+					Y: e.SnapValue((a.Y + b.Y) / 2),
+				}
+				insertAt := h.Index + 1
+				pts = slices.Insert(pts, insertAt, mid)
+				st.startShape = slices.Clone(pts)
+				st.current = slices.Clone(pts)
+				st.handle.Kind = ShapeHandlePolygonVertex
+				st.handle.Index = insertAt
+				st.grabLocal = math2d.Vec2{X: float32(mid.X), Y: float32(mid.Y)}
+				st.inserted = true
+				st.changed = true
+				writeShapeFieldInPlace(obj, st.component, st.field, st.current)
+				e.Rebuild()
 			}
-			insertAt := h.Index + 1
-			pts = slices.Insert(pts, insertAt, mid)
-			st.startShape = slices.Clone(pts)
-			st.current = slices.Clone(pts)
-			st.handle.Kind = ShapeHandlePolygonVertex
-			st.handle.Index = insertAt
-			st.grabLocal = math2d.Vec2{X: float32(mid.X), Y: float32(mid.Y)}
-			st.inserted = true
-			st.changed = true
-			writeShapeFieldInPlace(obj, st.component, st.field, st.current)
-			e.Rebuild()
+		case [][2]float64:
+			pts := slices.Clone(s)
+			if len(pts) >= 2 && h.Index >= 0 && h.Index < len(pts) {
+				a := pts[h.Index]
+				b := pts[(h.Index+1)%len(pts)]
+				mid := [2]float64{
+					e.SnapValue((a[0] + b[0]) / 2),
+					e.SnapValue((a[1] + b[1]) / 2),
+				}
+				insertAt := h.Index + 1
+				pts = slices.Insert(pts, insertAt, mid)
+				st.startShape = slices.Clone(pts)
+				st.current = slices.Clone(pts)
+				st.handle.Kind = ShapeHandlePolygonVertex
+				st.handle.Index = insertAt
+				st.grabLocal = math2d.Vec2{X: float32(mid[0]), Y: float32(mid[1])}
+				st.inserted = true
+				st.changed = true
+				writeShapeFieldInPlace(obj, st.component, st.field, st.current)
+				e.Rebuild()
+			}
 		}
 	}
 
@@ -719,15 +792,30 @@ func (e *Editor) UpdateShapeDrag2D(x, y float32) {
 			Radius: normZero(r),
 		}
 	case ShapeHandlePolygonVertex:
-		pts := slices.Clone(st.startShape.([]sceneformat.Point))
-		if st.handle.Index < 0 || st.handle.Index >= len(pts) {
+		switch s := st.startShape.(type) {
+		case []sceneformat.Point:
+			pts := slices.Clone(s)
+			if st.handle.Index < 0 || st.handle.Index >= len(pts) {
+				return
+			}
+			pts[st.handle.Index] = sceneformat.Point{
+				X: snapX(pts[st.handle.Index].X + dx),
+				Y: snapY(pts[st.handle.Index].Y + dy),
+			}
+			next = pts
+		case [][2]float64:
+			pts := slices.Clone(s)
+			if st.handle.Index < 0 || st.handle.Index >= len(pts) {
+				return
+			}
+			pts[st.handle.Index] = [2]float64{
+				snapX(pts[st.handle.Index][0] + dx),
+				snapY(pts[st.handle.Index][1] + dy),
+			}
+			next = pts
+		default:
 			return
 		}
-		pts[st.handle.Index] = sceneformat.Point{
-			X: snapX(pts[st.handle.Index].X + dx),
-			Y: snapY(pts[st.handle.Index].Y + dy),
-		}
-		next = pts
 	default:
 		return
 	}
@@ -798,18 +886,28 @@ func (e *Editor) AddPolygonVertex(objectID, component, field string, afterIndex 
 		return fmt.Errorf("editor: component %q is not registered", component)
 	}
 	f, ok := ct.Field(field)
-	if !ok || f.Kind != sceneformat.FieldPolygon {
+	if !ok || (f.Kind != sceneformat.FieldPolygon && !isEditablePointListField(component, f)) {
 		return fmt.Errorf("editor: %s.%s is not a polygon field", component, field)
 	}
 	cur, ok := e.shapeFieldValue(obj, component, f)
 	if !ok {
 		return fmt.Errorf("editor: object %q has no component %q", objectID, component)
 	}
-	pts := slices.Clone(cur.([]sceneformat.Point))
 	pt, err := sceneformat.ParsePoint(pt)
 	if err != nil {
 		return err
 	}
+	if f.Kind == sceneformat.FieldPointList {
+		pts := slices.Clone(cur.([][2]float64))
+		pair := [2]float64{pt.X, pt.Y}
+		if afterIndex < 0 || afterIndex >= len(pts) {
+			pts = append(pts, pair)
+		} else {
+			pts = slices.Insert(pts, afterIndex+1, pair)
+		}
+		return e.SetComponentField(objectID, component, field, pts)
+	}
+	pts := slices.Clone(cur.([]sceneformat.Point))
 	if afterIndex < 0 || afterIndex >= len(pts) {
 		pts = append(pts, pt)
 	} else {
@@ -818,8 +916,8 @@ func (e *Editor) AddPolygonVertex(objectID, component, field string, afterIndex 
 	return e.SetComponentField(objectID, component, field, pts)
 }
 
-// RemovePolygonVertex removes the vertex at index from a FieldPolygon component field as one undoable SetComponentField step.
-// Removing a vertex that would leave fewer than 3 vertices is refused.
+// RemovePolygonVertex removes the vertex at index from a FieldPolygon (or editable FieldPointList) component field as one undoable SetComponentField step.
+// Removing a vertex that would leave fewer than the minimum vertex count (2 for open line2d, 3 for polygons) is refused.
 func (e *Editor) RemovePolygonVertex(objectID, component, field string, index int) error {
 	if e.playing {
 		return ErrPlaying
@@ -834,12 +932,27 @@ func (e *Editor) RemovePolygonVertex(objectID, component, field string, index in
 		return fmt.Errorf("editor: component %q is not registered", component)
 	}
 	f, ok := ct.Field(field)
-	if !ok || f.Kind != sceneformat.FieldPolygon {
+	if !ok || (f.Kind != sceneformat.FieldPolygon && !isEditablePointListField(component, f)) {
 		return fmt.Errorf("editor: %s.%s is not a polygon field", component, field)
 	}
 	cur, ok := e.shapeFieldValue(obj, component, f)
 	if !ok {
 		return fmt.Errorf("editor: object %q has no component %q", objectID, component)
+	}
+	if f.Kind == sceneformat.FieldPointList {
+		pts := slices.Clone(cur.([][2]float64))
+		if index < 0 || index >= len(pts) {
+			return fmt.Errorf("editor: polygon vertex index %d out of range [0, %d)", index, len(pts))
+		}
+		minVerts := minPolygonVerts
+		if isOpenPointListComponent(obj, component) {
+			minVerts = 2
+		}
+		if len(pts) <= minVerts {
+			return fmt.Errorf("editor: %s must keep at least %d vertices", component, minVerts)
+		}
+		pts = slices.Delete(pts, index, index+1)
+		return e.SetComponentField(objectID, component, field, pts)
 	}
 	pts := slices.Clone(cur.([]sceneformat.Point))
 	if index < 0 || index >= len(pts) {
@@ -890,15 +1003,30 @@ func (e *Editor) handleShapePress2D(x, y float32, removeVertex bool) bool {
 		if !ok {
 			return false
 		}
-		pts := cur.([]sceneformat.Point)
-		if h.Index < 0 || h.Index >= len(pts) {
+		var mid sceneformat.Point
+		switch pts := cur.(type) {
+		case []sceneformat.Point:
+			if h.Index < 0 || h.Index >= len(pts) {
+				return false
+			}
+			a := pts[h.Index]
+			b := pts[(h.Index+1)%len(pts)]
+			mid = sceneformat.Point{
+				X: e.SnapValue((a.X + b.X) / 2),
+				Y: e.SnapValue((a.Y + b.Y) / 2),
+			}
+		case [][2]float64:
+			if h.Index < 0 || h.Index >= len(pts) {
+				return false
+			}
+			a := pts[h.Index]
+			b := pts[(h.Index+1)%len(pts)]
+			mid = sceneformat.Point{
+				X: e.SnapValue((a[0] + b[0]) / 2),
+				Y: e.SnapValue((a[1] + b[1]) / 2),
+			}
+		default:
 			return false
-		}
-		a := pts[h.Index]
-		b := pts[(h.Index+1)%len(pts)]
-		mid := sceneformat.Point{
-			X: e.SnapValue((a.X + b.X) / 2),
-			Y: e.SnapValue((a.Y + b.Y) / 2),
 		}
 		e.report(e.AddPolygonVertex(h.ObjectID, h.Component, h.Field, h.Index, mid))
 		return true
@@ -1037,13 +1165,24 @@ func (e *Editor) drawComponentShapes2D(d *core.Drawing, scene *sceneformat.Built
 				d.SetFillColor(fill)
 				d.BeginPath().Ellipse(p.X, p.Y, 4, 4).Fill().Stroke()
 			}
-		case sceneformat.FieldRect, sceneformat.FieldCircle, sceneformat.FieldPolygon:
+		case sceneformat.FieldRect, sceneformat.FieldCircle, sceneformat.FieldPolygon, sceneformat.FieldPointList:
 			if len(s.Points) == 1 {
 				p := s.Points[0]
 				d.SetFillColor(stroke)
 				d.BeginPath().Ellipse(p.X, p.Y, 3, 3).Fill()
 			} else if len(s.Points) >= 2 {
-				fillAndStrokePolygon(d, s.Points, fill, stroke)
+				if s.Kind == sceneformat.FieldPointList && s.Component == sceneformat.Line2DComponentName {
+					d.BeginPath().MoveTo(s.Points[0].X, s.Points[0].Y)
+					for _, p := range s.Points[1:] {
+						d.LineTo(p.X, p.Y)
+					}
+					if obj, _, _ := e.FindObject(s.ObjectID); !isOpenPointListComponent(obj, s.Component) {
+						d.ClosePath()
+					}
+					d.SetStrokeColor(stroke).Stroke()
+				} else {
+					fillAndStrokePolygon(d, s.Points, fill, stroke)
+				}
 			}
 		}
 	}

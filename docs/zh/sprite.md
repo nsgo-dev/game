@@ -326,6 +326,73 @@ go tool nsgo test ./pkg/sprite -- -run '^$' -bench BatchRecord -benchmem -cpu 1 
 
 NSGo 自己的[大量精灵对比](https://github.com/nsgo-dev/nsgo/blob/main/docs/architecture/performance.md#canvas-atlas-batching)把 `DrawAtlas` 与每个精灵一次 `DrawImageFrom` 相比，用的是它自己的 32 × 32 裁剪图样例而不是这里的 `Batch`，测的是固定精灵数下的帧率：5,000 个精灵在 Pixel 3 XL 上从每秒 29.3 帧升到 39.9 帧，在无头 Chromium 中从 55.5 帧升到 60.0 帧，在 macOS 上从 6.6 帧升到 7.8 帧；1,000 个精灵在 Android 和 Chromium 上本来就能达到每秒 60 帧。Linux 上还没有可靠的读数：在共用的 Ubuntu 虚拟机中，5,000 个精灵单独回放 Cairo 从 20.86 ms 降到 15.81 ms，但端到端帧率随宿主机负载变化，第一次 atlas 运行反而更低（1,000 个精灵从 25.54 降到 10.83，5,000 个从 10.37 降到 1.98），NSGo 认为需要在专用机器上成对测量。
 
+## 纹理折线与多边形
+
+`sprite.Line` 与 `sprite.Polygon` 会构建并缓存 2D 三角形网格，通过单次 NSGo `Drawing.DrawVertices` 调用完成绘制。两者都会缓存三角化后的 `[]core.CanvasVertex` 切片，仅在顶点或样式字段发生变化时（包括原地修改切片元素）惰性重建；未发生变化时，`Vertices()` 与 `Bounds()` 零分配，`Draw(d)` 直接提交缓存网格。
+
+使用 `gametest.RenderOps` 渲染的效果图：[纹理绳索](../screenshots/sprite-meshes/textured-rope.png)、[纹理地形填充](../screenshots/sprite-meshes/textured-terrain.png)。
+
+### 纹理折线（`Line`）
+
+`Line` 将一组 `math2d.Vec2` 顶点展开为带厚度的条带网格，支持沿弧长缩放宽度的宽度曲线（`WidthCurve []CurveStop`）、颜色渐变（`Gradient []ColorStop`）、纹理映射模式（`LineTextureNone`、`LineTextureTile`、`LineTextureStretch`）、折角连接方式（带 `MiterLimit` 斜切回退的 `LineJointSharp`、`LineJointBevel`、`LineJointRound`）、开放端帽（`LineCapNone`、`LineCapBox`、`LineCapRound`）以及闭合回路（`Closed: true`）。
+
+```go
+rope := &sprite.Line{
+	Points:      []math2d.Vec2{{X: 20, Y: 80}, {X: 120, Y: 130}, {X: 220, Y: 80}},
+	Width:       16,
+	Texture:     ropeTex,
+	TextureMode: sprite.LineTextureTile,
+	Joint:       sprite.LineJointRound,
+	BeginCap:    sprite.LineCapRound,
+	EndCap:      sprite.LineCapRound,
+}
+rope.Draw(d)
+```
+
+- **跨平台无缝平铺**：`LineTextureTile` 会在每个纹理平铺边界处自动细分线段（使所有顶点的 `TexCoord` 严格落在 `[0, texW] × [0, texH]` 内），并同时在 `WidthCurve` 与 `Gradient` 的控制点处细分，确保即使只有两个端点的直线也能在所有平台上平滑呈现多段宽度曲线与渐变色。
+- **无纹理折线**：当 `TextureMode == LineTextureNone` 或 `Texture` 为空时，`Line` 通过内部共享的 1×1 纯白纹理调用 `DrawVertices`，让 `Color` 与 `Gradient` 正常插值渲染。
+
+### 纹理多边形（`Polygon`）
+
+`Polygon` 使用有界耳切法（ear clipping）对任意凸多边形、凹多边形与自接触轮廓进行三角剖分，并支持纯色填充（`Color`）、逐顶点颜色（`VertexColors`）与纹理映射（`Texture`）：
+
+```go
+terrain := &sprite.Polygon{
+	Points: []math2d.Vec2{
+		{X: 0, Y: 48}, {X: 64, Y: 24}, {X: 128, Y: 44},
+		{X: 128, Y: 120}, {X: 0, Y: 120},
+	},
+	Texture:      stoneTex,
+	TextureScale: 1,
+}
+terrain.Draw(d)
+```
+
+- **UV 映射与平铺**：传入 `UV`（以图像点为单位）可显式指定逐顶点纹理坐标；留空时根据顶点坐标配合 `TextureOffset`、`TextureRotation`（顺时针弧度）与 `TextureScale`（`2` 表示纹理放大为 2 倍，`0` 默认为 `1`）自动派生。跨越纹理边界的三角形会在 `float64` 精度下按规整端点顺序逐格裁剪到各纹理瓦片单元，保证重复地形纹理在所有 NSGo 后端上无缝且无针孔地平铺。
+- **反转填充**：开启 `Invert: true`（可选 `InvertBorder`，默认 `100`）可填充多边形外部至扩展包围盒的区域，将原多边形内部留空为洞口。
+
+### 场景组件（`line2d` 与 `polygon2d`）
+
+在 `*.scene.yaml` 场景文件中，可为任意对象挂载内置的 `line2d` 与 `polygon2d` 组件（`version: 1`）。两者都使用 `points`（`FieldPointList`，紧凑的 `[[x, y], ...]` 流式 YAML）保存局部顶点，因此在 2D 编辑器中自动支持可拖动顶点手柄、边中点插点手柄、右键删点以及撤销/重做。
+
+```yaml
+- id: rope
+  x: 40
+  y: 80
+  components:
+    line2d:
+      version: 1
+      points: [[0, 0], [80, 24], [160, 0]]
+      width: 14
+      texture: textures/rope.png
+      textureMode: tile
+      joint: round
+      beginCap: round
+      endCap: round
+```
+
+`sceneformat.Build` 会通过 `ImageResolver`（或回退为 URI）解析 `texture`，构建 `BuiltObject.Line` 与 `BuiltObject.Polygon`，在 `BuiltScene.Draw` 中按精确 Z 顺序并结合对象合成后的 `World` 变换与 `WorldAlpha` 绘制，同时 `sceneformat.Dependencies` 会将其纹理路径作为 `image` 依赖上报。
+
 ## 使用 nsgotest 测试
 
 因为 `Batch.Draw` 记录的是 `core.Canvas` 上普通的 `core.DrawOp` 指令，你可以用 `nsgotest` 无头检查批次实际绘制了什么：

@@ -589,6 +589,22 @@ func generate(root string) ([]schemaFile, error) {
 							AllOf:       []*jsonschema.Schema{{Ref: "#/definitions/NavRegion2DComponent"}},
 						},
 					})
+					s.Definitions["Line2DComponent"] = sceneformat.ComponentTypeSchema(sceneformat.Line2DComponent())
+					comps.Properties = append(comps.Properties, jsonschema.Property{
+						Name: sceneformat.Line2DComponentName,
+						Schema: &jsonschema.Schema{
+							Description: sceneformat.Line2DComponent().Doc,
+							AllOf:       []*jsonschema.Schema{{Ref: "#/definitions/Line2DComponent"}},
+						},
+					})
+					s.Definitions["Polygon2DComponent"] = sceneformat.ComponentTypeSchema(sceneformat.Polygon2DComponent())
+					comps.Properties = append(comps.Properties, jsonschema.Property{
+						Name: sceneformat.Polygon2DComponentName,
+						Schema: &jsonschema.Schema{
+							Description: sceneformat.Polygon2DComponent().Doc,
+							AllOf:       []*jsonschema.Schema{{Ref: "#/definitions/Polygon2DComponent"}},
+						},
+					})
 					s.Definitions["TimerComponent"] = sceneformat.ComponentTypeSchema(sceneformat.TimerComponent())
 					comps.Properties = append(comps.Properties, jsonschema.Property{
 						Name: sceneformat.TimerComponentName,

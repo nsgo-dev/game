@@ -379,6 +379,9 @@ var builtinEditorComponents = func() *sceneformat.ComponentRegistry {
 	if err := sceneformat.RegisterNavRegion2DComponent(reg); err != nil {
 		panic(err)
 	}
+	if err := sceneformat.RegisterMesh2DComponents(reg); err != nil {
+		panic(err)
+	}
 	if err := sceneformat.RegisterTimerComponent(reg); err != nil {
 		panic(err)
 	}

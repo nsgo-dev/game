@@ -14,6 +14,8 @@ The biggest change is where a game lives. In Godot you assemble scenes in the ed
 | `.tscn` scene, `PackedScene` | YAML scene document (`sceneformat`) built into layers | [Editor & Scene Format](editor.md) |
 | `get_tree().change_scene_to_file()` | `scene.Manager.Switch` with a transition | [scene](scene.md) |
 | `Node2D` tree, `CanvasLayer` | `scene.Scene` layers in world or screen space | [scene](scene.md) |
+| `Line2D` | `sprite.Line` (or built-in `line2d` scene component) with width curve, gradient, tiled/stretched texture, joints, caps, and closed loops | [sprite](sprite.md#textured-polylines-and-polygons) |
+| `Polygon2D` | `sprite.Polygon` (or built-in `polygon2d` scene component) with concave ear-clipping triangulation, vertex colors, explicit or offset/rotated/scaled tiled UVs, and inverted fills | [sprite](sprite.md#textured-polylines-and-polygons) |
 | `VisibleOnScreenNotifier2D`, `VisibleOnScreenEnabler2D` | A scene object's built-in `on_screen` component (`entered`/`exited` events, `pause` list), or `scene.ScreenNotifier` in Go | [scene](scene.md#on-screen-notifiers-in-scene-files) |
 | `Node3D` tree, groups | `scene3d.Node` tree, `FindByTag` | [scene3d](scene3d.md) |
 | `CSGCombiner3D`, `CSGBox3D`, `CSGSphere3D`, `CSGCylinder3D`, `CSGTorus3D`, `CSGPolygon3D`, `CSGMesh3D` | `pkg/world3d/csg` booleans and polygon Depth/Spin/Path extrusion, scene `csg` combiners evaluated and hash-cached by `scenemodel.Build` with `TriMeshCollider` collision and `go tool game bake csg` to `.glb` | [World 3D](world3d.md#csg-blockouts-world3dcsg) |

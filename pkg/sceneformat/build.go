@@ -195,10 +195,14 @@ type BuiltLayer struct {
 	Emitters []*BuiltObject
 	// Skeletons are the layer's built objects that carry a live 2D skeletal rig (BuiltObject.Skeleton), in Z order.
 	Skeletons []*BuiltObject
+	// Lines are the layer's built objects that carry a live 2D polyline mesh (BuiltObject.Line), in Z order.
+	Lines []*BuiltObject
+	// Polygons are the layer's built objects that carry a live 2D polygon mesh (BuiltObject.Polygon), in Z order.
+	Polygons []*BuiltObject
 	// Objects are the layer's top-level built objects in document order; each one's descendants hang from BuiltObject.Children.
 	Objects []*BuiltObject
 
-	// drawItems interleaves sprite batches, particle emitters, and skeletal rigs in exact ascending Z order.
+	// drawItems interleaves sprite batches, particle emitters, skeletal rigs, polylines, and polygons in exact ascending Z order.
 	drawItems []layerDrawItem
 	// drawables keeps every live drawable in exact ascending Z order so runtime inserts/removals maintain Z order and batch splitting.
 	drawables []layerDrawable
@@ -210,6 +214,8 @@ type layerDrawItem struct {
 	batch   *sprite.Batch
 	emitter *BuiltObject
 	skel    *BuiltObject
+	line    *BuiltObject
+	poly    *BuiltObject
 }
 
 // BuiltObject is one object instantiated from an ObjectDoc.
@@ -226,6 +232,10 @@ type BuiltObject struct {
 	Sprite *sprite.Sprite
 	// Skeleton is the live 2D skeletal rig built from the object's "skeletal" component, or nil when none is configured. Its root transform, flips, alpha and Z track the object's world values and BuiltScene.Update advances its playback.
 	Skeleton *skeletal.Skeleton
+	// Line is the live 2D polyline mesh built from the object's "line2d" component, or nil when none is configured.
+	Line *sprite.Line
+	// Polygon is the live 2D polygon mesh built from the object's "polygon2d" component, or nil when none is configured.
+	Polygon *sprite.Polygon
 	// Material is the shared material resolved from Doc.Material, or nil when the object names none. It is the resolver's value, not a copy, so an edit reloaded into it reaches every scene that uses it.
 	Material *resource.Material
 	// Emitter is the live 2D particle emitter built from Doc.Particles, or nil when the object has none. BuiltScene.Update steps it and BuiltScene.Draw draws it at the object's world transform.
@@ -427,7 +437,7 @@ func Build(doc *SceneDoc, resolver AssetResolver) (*BuiltScene, error) {
 			bl.Objects = append(bl.Objects, bo)
 		}
 
-		bl.Batches, bl.Skeletons, bl.drawItems = groupLayerDrawables(drawables)
+		bl.Batches, bl.Skeletons, bl.Lines, bl.Polygons, bl.drawItems = groupLayerDrawables(drawables)
 		bl.drawables = drawables
 		built.Layers = append(built.Layers, bl)
 	}
@@ -474,6 +484,8 @@ type layerDrawable struct {
 	sprite  *BuiltObject
 	emitter *BuiltObject
 	skel    *BuiltObject
+	line    *BuiltObject
+	poly    *BuiltObject
 }
 
 // buildObject builds od under parent (nil for a top-level object), composing its world transform, then builds its children. It records every built object in built.Objects and appends the ones with a sprite, particle emitter, or skeletal rig to drawables in depth-first order, each parent before its children.
@@ -567,6 +579,15 @@ func buildObject(built *BuiltScene, bl *BuiltLayer, parent *BuiltObject, od *Obj
 	}
 	if bo.Skeleton != nil {
 		*drawables = append(*drawables, layerDrawable{z: od.Z, skel: bo})
+	}
+	if err := buildObjectMesh2D(bl, bo, resolver); err != nil {
+		return nil, err
+	}
+	if bo.Polygon != nil {
+		*drawables = append(*drawables, layerDrawable{z: od.Z, poly: bo})
+	}
+	if bo.Line != nil {
+		*drawables = append(*drawables, layerDrawable{z: od.Z, line: bo})
 	}
 	built.Objects[od.ID] = bo
 	for i := range od.Children {
@@ -871,16 +892,18 @@ func buildTilemapBatch(layerName string, resolved *TilemapDoc, getAtlas func(str
 	return &sprite.Batch{Atlas: atlas, Sprites: sprites}, float32(resolved.Width) * float32(resolved.TileWidth), float32(resolved.Height) * float32(resolved.TileHeight), nil
 }
 
-// groupLayerDrawables sorts drawables stably by Z, groups consecutive sprites sharing an atlas into sprite.Batch values, and returns the sprite batches list, the layer's skeleton list, and the interleaved draw items preserving exact Z order across sprites, particle emitters, and skeletal rigs.
-func groupLayerDrawables(drawables []layerDrawable) ([]*sprite.Batch, []*BuiltObject, []layerDrawItem) {
+// groupLayerDrawables sorts drawables stably by Z, groups consecutive sprites sharing an atlas into sprite.Batch values, and returns the sprite batches list, the layer's skeleton, line, and polygon lists, and the interleaved draw items preserving exact Z order.
+func groupLayerDrawables(drawables []layerDrawable) ([]*sprite.Batch, []*BuiltObject, []*BuiltObject, []*BuiltObject, []layerDrawItem) {
 	if len(drawables) == 0 {
-		return nil, nil, nil
+		return nil, nil, nil, nil, nil
 	}
 	slices.SortStableFunc(drawables, func(a, b layerDrawable) int {
 		return cmp.Compare(a.z, b.z)
 	})
 	var batches []*sprite.Batch
 	var skeletons []*BuiltObject
+	var lines []*BuiltObject
+	var polygons []*BuiltObject
 	var items []layerDrawItem
 	for _, dr := range drawables {
 		if dr.emitter != nil {
@@ -890,6 +913,16 @@ func groupLayerDrawables(drawables []layerDrawable) ([]*sprite.Batch, []*BuiltOb
 		if dr.skel != nil {
 			skeletons = append(skeletons, dr.skel)
 			items = append(items, layerDrawItem{skel: dr.skel})
+			continue
+		}
+		if dr.poly != nil {
+			polygons = append(polygons, dr.poly)
+			items = append(items, layerDrawItem{poly: dr.poly})
+			continue
+		}
+		if dr.line != nil {
+			lines = append(lines, dr.line)
+			items = append(items, layerDrawItem{line: dr.line})
 			continue
 		}
 		bo := dr.sprite
@@ -904,7 +937,7 @@ func groupLayerDrawables(drawables []layerDrawable) ([]*sprite.Batch, []*BuiltOb
 		batches = append(batches, b)
 		items = append(items, layerDrawItem{batch: b})
 	}
-	return batches, skeletons, items
+	return batches, skeletons, lines, polygons, items
 }
 
 // syncSkeleton copies the object's composed world transform, flips, alpha and Z onto its live skeletal rig and updates its bone world transforms. It reports false when the composed world transform is sheared.
@@ -1053,7 +1086,7 @@ func (s *BuiltScene) Draw(d *core.Drawing) {
 		if !layer.Visible {
 			continue
 		}
-		if layer.Tilemap != nil || layer.Map != nil || len(layer.Batches) > 0 || len(layer.Emitters) > 0 || len(layer.Skeletons) > 0 {
+		if layer.Tilemap != nil || layer.Map != nil || len(layer.Batches) > 0 || len(layer.Emitters) > 0 || len(layer.Skeletons) > 0 || len(layer.Lines) > 0 || len(layer.Polygons) > 0 {
 			view := s.tileView(layer.Space, vw, vh)
 			if layer.Space == SpaceWorld && s.Camera != nil {
 				s.drawWithCamera(d, vw, vh, layer, view)
@@ -1314,7 +1347,7 @@ func clampCamera(x, y, vw, vh, zoom float32, b *BoundsDoc) (float32, float32) {
 	return x, y
 }
 
-// DrawObjects draws the layer's sprite batches, particle emitters, and skeletal rigs into d in exact Z order.
+// DrawObjects draws the layer's sprite batches, particle emitters, skeletal rigs, polygons, and polylines into d in exact Z order.
 func (l *BuiltLayer) DrawObjects(d *core.Drawing) {
 	if l == nil || d == nil {
 		return
@@ -1327,6 +1360,10 @@ func (l *BuiltLayer) DrawObjects(d *core.Drawing) {
 				item.emitter.Emitter.Draw(d)
 			} else if item.skel != nil && item.skel.Skeleton != nil {
 				item.skel.Skeleton.Draw(d)
+			} else if item.poly != nil && item.poly.Polygon != nil {
+				drawMesh2DObject(d, item.poly, item.poly.Polygon.Draw)
+			} else if item.line != nil && item.line.Line != nil {
+				drawMesh2DObject(d, item.line, item.line.Line.Draw)
 			}
 		}
 		return
@@ -1342,6 +1379,16 @@ func (l *BuiltLayer) DrawObjects(d *core.Drawing) {
 	for _, bo := range l.Skeletons {
 		if bo.Skeleton != nil {
 			bo.Skeleton.Draw(d)
+		}
+	}
+	for _, bo := range l.Polygons {
+		if bo.Polygon != nil {
+			drawMesh2DObject(d, bo, bo.Polygon.Draw)
+		}
+	}
+	for _, bo := range l.Lines {
+		if bo.Line != nil {
+			drawMesh2DObject(d, bo, bo.Line.Draw)
 		}
 	}
 }

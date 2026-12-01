@@ -1321,6 +1321,125 @@
       },
       "additionalProperties": false
     },
+    "Line2DComponent": {
+      "description": "2D thick polyline with optional width curve, gradient, texture, joints, and caps rendered by sprite.Line.",
+      "type": "object",
+      "properties": {
+        "version": {
+          "description": "Component schema version (1).",
+          "type": "integer",
+          "default": 1,
+          "minimum": 1,
+          "maximum": 1
+        },
+        "points": {
+          "description": "Local [x, y] vertices of the polyline.",
+          "type": "array",
+          "items": {
+            "type": "array",
+            "minItems": 2,
+            "maxItems": 2,
+            "items": {
+              "type": "number"
+            }
+          }
+        },
+        "width": {
+          "description": "Base stroke width in local points (>= 0).",
+          "type": "number",
+          "default": 10,
+          "minimum": 0
+        },
+        "widthCurve": {
+          "description": "Optional [t, value] width-multiplier stops with t in [0, 1] and value >= 0.",
+          "type": "array",
+          "items": {
+            "type": "array",
+            "minItems": 2,
+            "maxItems": 2,
+            "items": {
+              "type": "number"
+            }
+          }
+        },
+        "color": {
+          "description": "Uniform CSS color parsed by core.ParseColor (used when gradient is empty).",
+          "type": "string",
+          "default": "#ffffff"
+        },
+        "gradient": {
+          "description": "Optional \"t:color\" stops (e.g. \"0:#ff6600\", \"1:#ffee44\") interpolating color along the line.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "texture": {
+          "description": "Optional project-relative image path mapped onto the line.",
+          "type": "string",
+          "default": ""
+        },
+        "textureMode": {
+          "description": "Texture mapping mode: \"none\", \"tile\", or \"stretch\".",
+          "type": "string",
+          "default": "none",
+          "enum": [
+            "none",
+            "tile",
+            "stretch"
+          ]
+        },
+        "joint": {
+          "description": "Corner joint mode: \"sharp\", \"bevel\", or \"round\".",
+          "type": "string",
+          "default": "sharp",
+          "enum": [
+            "sharp",
+            "bevel",
+            "round"
+          ]
+        },
+        "beginCap": {
+          "description": "Start cap shape for open lines: \"none\", \"box\", or \"round\".",
+          "type": "string",
+          "default": "none",
+          "enum": [
+            "none",
+            "box",
+            "round"
+          ]
+        },
+        "endCap": {
+          "description": "End cap shape for open lines: \"none\", \"box\", or \"round\".",
+          "type": "string",
+          "default": "none",
+          "enum": [
+            "none",
+            "box",
+            "round"
+          ]
+        },
+        "closed": {
+          "description": "Connects the last point back to the first into a closed loop and omits caps when true.",
+          "type": "boolean",
+          "default": false
+        },
+        "miterLimit": {
+          "description": "Maximum miter-to-half-width ratio for sharp joints before falling back to bevel.",
+          "type": "number",
+          "default": 2,
+          "minimum": 1
+        },
+        "roundPrecision": {
+          "description": "Arc segment count used for round joints and caps (1..64).",
+          "type": "integer",
+          "default": 8,
+          "minimum": 1,
+          "maximum": 64
+        }
+      },
+      "additionalProperties": false
+    },
     "MoveToComponent": {
       "description": "Moves the object directly toward a destination coordinate with optional acceleration and solid stopping.",
       "type": "object",
@@ -1732,6 +1851,22 @@
               "allOf": [
                 {
                   "$ref": "#/definitions/NavRegion2DComponent"
+                }
+              ]
+            },
+            "line2d": {
+              "description": "2D thick polyline with optional width curve, gradient, texture, joints, and caps rendered by sprite.Line.",
+              "allOf": [
+                {
+                  "$ref": "#/definitions/Line2DComponent"
+                }
+              ]
+            },
+            "polygon2d": {
+              "description": "2D filled polygon with solid color, vertex colors, or textured UVs (and optional inverted fill) rendered by sprite.Polygon.",
+              "allOf": [
+                {
+                  "$ref": "#/definitions/Polygon2DComponent"
                 }
               ]
             },
@@ -2362,6 +2497,93 @@
           "type": "number",
           "minimum": -3.4028234663852886e+38,
           "maximum": 3.4028234663852886e+38
+        }
+      },
+      "additionalProperties": false
+    },
+    "Polygon2DComponent": {
+      "description": "2D filled polygon with solid color, vertex colors, or textured UVs (and optional inverted fill) rendered by sprite.Polygon.",
+      "type": "object",
+      "properties": {
+        "version": {
+          "description": "Component schema version (1).",
+          "type": "integer",
+          "default": 1,
+          "minimum": 1,
+          "maximum": 1
+        },
+        "points": {
+          "description": "Local [x, y] vertices of the polygon outline.",
+          "type": "array",
+          "items": {
+            "type": "array",
+            "minItems": 2,
+            "maxItems": 2,
+            "items": {
+              "type": "number"
+            }
+          }
+        },
+        "color": {
+          "description": "Uniform CSS color parsed by core.ParseColor (fills untextured polygons or tints texture and vertexColors).",
+          "type": "string",
+          "default": "#ffffff"
+        },
+        "vertexColors": {
+          "description": "Optional per-vertex CSS colors matching points order (empty uses color).",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "texture": {
+          "description": "Optional project-relative image path mapped onto the polygon.",
+          "type": "string",
+          "default": ""
+        },
+        "uv": {
+          "description": "Optional explicit [u, v] texture coordinates in image points per vertex (empty derives from textureOffset/Rotation/Scale).",
+          "type": "array",
+          "items": {
+            "type": "array",
+            "minItems": 2,
+            "maxItems": 2,
+            "items": {
+              "type": "number"
+            }
+          }
+        },
+        "textureOffsetX": {
+          "description": "Horizontal offset in texture points when deriving UVs.",
+          "type": "number",
+          "default": 0
+        },
+        "textureOffsetY": {
+          "description": "Vertical offset in texture points when deriving UVs.",
+          "type": "number",
+          "default": 0
+        },
+        "textureRotation": {
+          "description": "Clockwise texture rotation in radians when deriving UVs.",
+          "type": "number",
+          "default": 0
+        },
+        "textureScale": {
+          "description": "Texture scale multiplier when deriving UVs (0 defaults to 1).",
+          "type": "number",
+          "default": 1,
+          "minimum": 0
+        },
+        "invert": {
+          "description": "Fills the area outside the polygon up to invertBorder instead of inside when true.",
+          "type": "boolean",
+          "default": false
+        },
+        "invertBorder": {
+          "description": "Border padding around the polygon bounds when invert is true (0 defaults to 100).",
+          "type": "number",
+          "default": 100,
+          "minimum": 0
         }
       },
       "additionalProperties": false
