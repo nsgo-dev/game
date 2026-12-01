@@ -546,6 +546,45 @@ func TestStartLoadKTX2IncrementalAndAssetsGroup(t *testing.T) {
 			t.Fatalf("sampler filter = %v, want nearest", asset.Sampler.MinFilter)
 		}
 	})
+
+	t.Run("loader Close lifecycle and idempotency", func(t *testing.T) {
+		sr := gpu.NewSoftwareRendererWithFeatures(16, 16, gpu.FormatUndefined, features(true, false, false))
+		t.Cleanup(sr.Close)
+		dev := sr.Device()
+
+		// Close before completion -> Step returns true, Texture/Result report closed, second Close is no-op.
+		l1, err := render3d.StartLoadKTX2(nil, dev, data, render3d.KTX2Upload{Label: "cancel"})
+		if err != nil {
+			t.Fatalf("StartLoadKTX2: %v", err)
+		}
+		_ = l1.Step(0)
+		if err := l1.Close(); err != nil {
+			t.Fatalf("first Close: %v", err)
+		}
+		if err := l1.Close(); err != nil {
+			t.Fatalf("second Close: %v", err)
+		}
+		if !l1.Step(0) {
+			t.Fatal("Step after Close should return true")
+		}
+		if _, _, err := l1.Texture(); err == nil {
+			t.Fatal("Texture after Close should error")
+		}
+
+		// Close after completion without claiming releases the uploaded texture cleanly.
+		l2, err := render3d.StartLoadKTX2(nil, dev, data, render3d.KTX2Upload{Label: "unclaimed"})
+		if err != nil {
+			t.Fatalf("StartLoadKTX2: %v", err)
+		}
+		for !l2.Step(time.Second) {
+		}
+		if err := l2.Close(); err != nil {
+			t.Fatalf("Close unclaimed: %v", err)
+		}
+		if _, err := l2.Result(); err == nil {
+			t.Fatal("Result after Close should error")
+		}
+	})
 }
 
 func FuzzLoadKTX2(f *testing.F) {

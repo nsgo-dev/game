@@ -448,29 +448,17 @@ func (j *reloadJob) fetch(ctx context.Context) {
 		}
 		j.atlas = atlas
 	case kindCustom:
+		if j.spec.steppedLoader != nil {
+			// SteppedLoader is documented to run on the engine goroutine (e.g.
+			// render3d.StartLoadKTX2), so apply() drives it there after fetch.
+			return
+		}
 		var val any = data
 		switch {
 		case j.spec.sizedLoader != nil:
 			val, j.customBytes, err = j.spec.sizedLoader(ctx, data)
 		case j.spec.loader != nil:
 			val, err = j.spec.loader(ctx, data)
-		case j.spec.steppedLoader != nil:
-			var s Stepper
-			s, err = j.spec.steppedLoader(ctx, data)
-			if err == nil && s != nil {
-				for !s.Step(DefaultStepBudget) {
-					if ctx.Err() != nil {
-						if c, ok := s.(interface{ Close() error }); ok {
-							_ = c.Close()
-						}
-						err = ctx.Err()
-						break
-					}
-				}
-				if err == nil {
-					val, err = s.Result()
-				}
-			}
 		}
 		if err != nil {
 			j.err = fmt.Errorf("assets: custom %q: %w", name, err)
@@ -528,7 +516,7 @@ func (m *Manager) runReloads(ctx context.Context, jobs []*reloadJob) ([]Reloaded
 		replaced bool
 	)
 	for _, j := range jobs {
-		if j.apply(m) {
+		if j.apply(ctx, m) {
 			replaced = true
 		}
 		if j.res.Err != nil {
@@ -543,7 +531,7 @@ func (m *Manager) runReloads(ctx context.Context, jobs []*reloadJob) ([]Reloaded
 }
 
 // apply swaps the fetched result in on the engine goroutine and reports whether it replaced the asset.
-func (j *reloadJob) apply(m *Manager) bool {
+func (j *reloadJob) apply(ctx context.Context, m *Manager) bool {
 	g, spec := j.g, j.spec
 	defer func() { j.res.Bytes, j.res.Frames = g.reloadedSize(spec) }()
 	if j.res.Skipped != "" {
@@ -589,11 +577,40 @@ func (j *reloadJob) apply(m *Manager) bool {
 	case kindBytes:
 		g.bytes[spec.name] = j.data
 	case kindCustom:
+		val := j.custom
+		if spec.steppedLoader != nil {
+			s, err := spec.steppedLoader(ctx, j.data)
+			if err != nil {
+				j.res.Err = fmt.Errorf("assets: custom %q: %w", spec.name, err)
+				return false
+			}
+			if s == nil {
+				j.res.Err = fmt.Errorf("assets: custom %q: stepped loader returned nil stepper", spec.name)
+				return false
+			}
+			for !s.Step(DefaultStepBudget) {
+				if err := ctx.Err(); err != nil {
+					if c, ok := s.(interface{ Close() error }); ok {
+						_ = c.Close()
+					}
+					j.res.Err = fmt.Errorf("assets: custom %q: %w", spec.name, err)
+					return false
+				}
+			}
+			val, err = s.Result()
+			if err != nil {
+				if c, ok := s.(interface{ Close() error }); ok {
+					_ = c.Close()
+				}
+				j.res.Err = fmt.Errorf("assets: custom %q: %w", spec.name, err)
+				return false
+			}
+		}
 		old := g.custom[spec.name]
 		if old.release != nil && old.value != nil {
 			old.release(old.value)
 		}
-		g.custom[spec.name] = customEntry{value: j.custom, release: spec.release}
+		g.custom[spec.name] = customEntry{value: val, release: spec.release}
 		g.rawBytes[spec.name] = int64(len(j.data))
 		j.custom = nil
 	default:

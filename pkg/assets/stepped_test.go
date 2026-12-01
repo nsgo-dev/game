@@ -3,6 +3,7 @@ package assets_test
 import (
 	"context"
 	"errors"
+	"math"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -169,5 +170,101 @@ func TestGroupAddSteppedCancelClosesStepperAndPropagatesErrors(t *testing.T) {
 		}
 	default:
 		t.Fatal("error callback did not fire")
+	}
+}
+
+type nanProgressStepper struct {
+	steps int
+}
+
+func (s *nanProgressStepper) Step(time.Duration) bool {
+	s.steps++
+	return s.steps >= 3
+}
+
+func (s *nanProgressStepper) Progress() float64 { return math.NaN() }
+func (s *nanProgressStepper) Result() (any, error) {
+	return "ok", nil
+}
+
+func TestGroupAddSteppedReloadAndEdgeCases(t *testing.T) {
+	var (
+		mgr       *assets.Manager
+		group     *assets.Group
+		nanGrp    *assets.Group
+		version   atomic.Int32
+		returnNil atomic.Bool
+		released  []string
+	)
+	version.Store(1)
+
+	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
+		mgr = assets.NewManager(cx,
+			assets.WithStepBudget(0),
+			assets.WithReadAsset(func(_ context.Context, uri string) ([]byte, error) {
+				if version.Load() == 1 {
+					return []byte("v1:" + uri), nil
+				}
+				return []byte("v2:" + uri), nil
+			}),
+		)
+		group = mgr.Group("reload").AddStepped("tex", "asset:albedo.ktx2", func(_ context.Context, data []byte) (assets.Stepper, error) {
+			// Verify SteppedLoader runs on the engine goroutine by touching cx.
+			_ = cx.Env().PixelRatio()
+			if returnNil.Load() {
+				return nil, nil
+			}
+			return &fakeStepper{
+				stepsNeeded: 2,
+				value:       "val:" + string(data),
+			}, nil
+		}, func(v any) {
+			if s, ok := v.(string); ok {
+				released = append(released, s)
+			}
+		})
+		group.Load(nil)
+
+		nanGrp = mgr.Group("nan").AddStepped("nan", "asset:nan.ktx2", func(_ context.Context, _ []byte) (assets.Stepper, error) {
+			return &nanProgressStepper{}, nil
+		}, nil)
+		nanGrp.Load(nil)
+		return core.View{}
+	})
+
+	app.WaitUntil(2*time.Second, func() bool { return group.Done() && nanGrp.Done() })
+	if math.IsNaN(nanGrp.Progress()) || nanGrp.Progress() != 1 {
+		t.Fatalf("nanGrp.Progress() = %v, want 1", nanGrp.Progress())
+	}
+
+	version.Store(2)
+	var reloadErr error
+	app.Post(func() {
+		_, reloadErr = mgr.ReloadGroup(context.Background(), "reload")
+	})
+	app.Settle()
+	if reloadErr != nil {
+		t.Fatalf("ReloadGroup error: %v", reloadErr)
+	}
+	got, ok := group.Get("tex")
+	if !ok || got != "val:v2:asset:albedo.ktx2" {
+		t.Fatalf("after reload Get(tex) = %v (%v), want val:v2:asset:albedo.ktx2", got, ok)
+	}
+	if len(released) != 1 || released[0] != "val:v1:asset:albedo.ktx2" {
+		t.Fatalf("released = %v, want [val:v1:asset:albedo.ktx2]", released)
+	}
+
+	// Returning a nil stepper during reload must fail and keep the previous value intact.
+	returnNil.Store(true)
+	app.Post(func() {
+		_, reloadErr = mgr.ReloadGroup(context.Background(), "reload")
+	})
+	app.Settle()
+	if reloadErr == nil {
+		t.Fatal("expected error when SteppedLoader returns nil stepper during ReloadGroup")
+	}
+	got, ok = group.Get("tex")
+	if !ok || got != "val:v2:asset:albedo.ktx2" {
+		t.Fatalf("after failed reload Get(tex) = %v (%v), want previous value kept", got, ok)
 	}
 }

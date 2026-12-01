@@ -2,7 +2,6 @@ package ktx2
 
 import (
 	"bytes"
-	"encoding/binary"
 	"image"
 	"math"
 	"os"
@@ -679,7 +678,7 @@ func TestIncrementalTranscoderMatchesBatch(t *testing.T) {
 		})
 	}
 
-	// Verify truncated UASTC data reports an error cleanly via Step/Err/Levels.
+	// Verify truncated UASTC data reports an error cleanly via Step/Err/Levels/Result.
 	badTex := *uastcTex
 	badTex.Levels = []Level{{Width: 16, Height: 16, Data: make([]byte, 8)}}
 	tr, err := badTex.NewTranscoder(FormatBC7)
@@ -689,11 +688,52 @@ func TestIncrementalTranscoderMatchesBatch(t *testing.T) {
 	if !tr.Step(time.Millisecond) {
 		t.Fatal("expected truncated level to finish with error on first step")
 	}
+	if !tr.Step(time.Millisecond) {
+		t.Fatal("expected subsequent Step after error to stay done")
+	}
 	if tr.Err() == nil {
 		t.Fatal("expected non-nil Err() on truncated level")
 	}
 	if _, err := tr.Levels(); err == nil {
 		t.Fatal("expected Levels() error on truncated level")
 	}
-	_ = binary.LittleEndian // keep import clean if needed
+	if _, err := tr.Result(); err == nil {
+		t.Fatal("expected Result() error on truncated level")
+	}
+
+	// Verify nil receiver, negative budget, empty levels, and zero-dimension levels are safe.
+	var nilTr *Transcoder
+	if !nilTr.Step(0) || nilTr.Progress() != 1 || nilTr.Err() == nil {
+		t.Fatal("nil Transcoder contract violated")
+	}
+	if _, err := nilTr.Levels(); err == nil {
+		t.Fatal("nil Transcoder Levels() should error")
+	}
+	if _, err := nilTr.Result(); err == nil {
+		t.Fatal("nil Transcoder Result() should error")
+	}
+
+	emptyTex := &Texture{Format: FormatUASTC}
+	emptyTr, err := emptyTex.NewTranscoder(FormatBC7)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !emptyTr.Step(-time.Second) || emptyTr.Progress() != 1 {
+		t.Fatal("empty Transcoder should complete immediately")
+	}
+	if lvls, err := emptyTr.Levels(); err != nil || len(lvls) != 0 {
+		t.Fatalf("empty Levels() = %v, %v", lvls, err)
+	}
+
+	zeroDimTex := &Texture{Format: FormatUASTC, Levels: []Level{{Width: 0, Height: 4}}}
+	zeroTr, err := zeroDimTex.NewTranscoder(FormatASTC4x4)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !zeroTr.Step(-time.Millisecond) || zeroTr.Progress() != 1 {
+		t.Fatal("zero-dim Transcoder should complete cleanly")
+	}
+	if lvls, err := zeroTr.Levels(); err != nil || len(lvls) != 1 || len(lvls[0].Data) != 0 {
+		t.Fatalf("zero-dim Levels() = %v, %v", lvls, err)
+	}
 }

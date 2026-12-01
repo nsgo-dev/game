@@ -178,11 +178,11 @@ func (l *KTX2Loader) Texture() (*GPUTexture, SamplerOptions, error) {
 	if l.err != nil {
 		return nil, SamplerOptions{}, l.err
 	}
-	if !l.done {
-		return nil, SamplerOptions{}, errors.New("render3d: KTX2 load not finished")
-	}
 	if l.closed {
 		return nil, SamplerOptions{}, errors.New("render3d: KTX2Loader closed")
+	}
+	if !l.done {
+		return nil, SamplerOptions{}, errors.New("render3d: KTX2 load not finished")
 	}
 	l.claimed = true
 	return l.gpuTex, l.sampler, nil

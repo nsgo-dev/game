@@ -803,7 +803,7 @@ func (g *Group) reportSpecBytes(gen uint64, name string, loaded int64) {
 }
 
 func (g *Group) reportSpecFraction(gen uint64, name string, frac float64) {
-	if frac <= 0 || !g.isActive(gen) || g.loadedSpecs[name] {
+	if !(frac > 0) || !g.isActive(gen) || g.loadedSpecs[name] {
 		return
 	}
 	if frac > 1 {
@@ -1242,10 +1242,20 @@ func (g *Group) startStepped(gen uint64, loadCtx context.Context, readFn func(co
 				}()
 				return
 			}
-			val, err := stepper.Result()
+			s := stepper
 			stepper = nil
+			val, err := s.Result()
 			if err != nil {
+				if c, ok := s.(interface{ Close() error }); ok {
+					_ = c.Close()
+				}
 				g.failLoad(gen, fmt.Errorf("assets: custom %q: %w", spec.name, err))
+				return
+			}
+			if !g.isActive(gen) {
+				if spec.release != nil && val != nil {
+					spec.release(val)
+				}
 				return
 			}
 			g.custom[spec.name] = customEntry{value: val, release: spec.release}
