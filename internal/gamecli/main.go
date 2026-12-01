@@ -49,6 +49,8 @@ type command struct {
 	summary string
 	// define adds the command's flags to fs and returns what runs once they are parsed, which reads the arguments left from fs.Args.
 	define func(a *app, fs *flag.FlagSet) func() error
+	// prepareArgs optionally normalizes raw subcommand arguments before fs.Parse.
+	prepareArgs func(args []string) []string
 	// complete is what shell completion offers for a flag's value, keyed by the flag's name, and for the arguments after the flags, keyed by "". The shared -in and -out flags complete file paths without an entry; any other flag, or the arguments, with no entry complete nothing.
 	complete map[string]completion
 }
@@ -123,6 +125,9 @@ func run(args []string, a *app) int {
 	}
 	fs := newFlagSet(c, a.stderr)
 	exec := c.define(a, fs)
+	if c.prepareArgs != nil {
+		rest = c.prepareArgs(rest)
+	}
 	if err := fs.Parse(rest); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			return 0

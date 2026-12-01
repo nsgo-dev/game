@@ -621,6 +621,9 @@ func (e *Editor) stopInternal(sendMarks bool) error {
 	if e == nil || !e.playing {
 		return nil
 	}
+	if e.PlayMovieRecording() {
+		_, _ = e.StopPlayMovie()
+	}
 	if sendMarks {
 		e.SendPlayMarks()
 	}

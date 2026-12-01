@@ -127,3 +127,14 @@ To check the whole state rather than a hand-picked struct, dump it as text with 
 ## Verification metadata
 
 Recordings may include `build`, `ticket`, and a `result` mapping with `score` and `state_hash`. `replay.Verify` requires both result claims, runs a deterministic simulation through `Player`, requires it to consume every recorded step, and checks the claimed result. Ticket issuance, expiry and single-use tracking belong to the service that calls this core-free verifier.
+
+## Rendering a replay to a deterministic movie
+
+Combine a `.replay.yaml` file with [movie mode](gamedebug.md#deterministic-movie-frames) to turn any recorded run into the exact same PNG frame sequence on every machine, without dropped frames:
+
+```sh
+go tool game dev -movie out/ -fps 60 -frames 600 -replay runs/boss-bug.replay.yaml
+ffmpeg -framerate 60 -i out/frame-%06d.png -c:v libx264 -pix_fmt yuv420p boss-bug.mp4
+```
+
+`gamedebug.DevMovieOptions` exposes the replay path (`MovieOptions.Replay`), which `RecordMovie` writes into `movie.yaml` beside the frames together with `seed`, `fps`, `rate`, `frames`, `steps` and `size` so any clip can be reproduced later.

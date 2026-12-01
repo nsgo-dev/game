@@ -267,6 +267,7 @@ go tool game project targets
 go tool game dev
 go tool game dev -target native -fps
 go tool game dev -scene scenes/level2.scene.yaml
+go tool game dev -movie out/ -fps 60 -frames 600 -replay runs/clear.replay.yaml
 go tool game dev ./mygame -lang fr
 ```
 
@@ -275,6 +276,8 @@ go tool game dev ./mygame -lang fr
 资源在 `native` 和 `tui` 目标上重新加载，带 `-android-host` 的 `android` 目标也可以，这些目标的应用的 Go 代码运行在本机并读取这些文件。在网页和手机上，应用访问不到资源目录，game dev 会提示这一点，游戏要等 `nsgo dev` 重新构建后才拿到资源改动。没有资源目录时，game dev 照常运行 `nsgo dev`，并提示资源不会重新加载。游戏用 `go:embed` 嵌入的资源属于二进制的一部分：这类文件改动时 `nsgo dev` 会重新构建并重启游戏，而监视器的重新加载会在那之前先显示改动。
 
 加上 `-debug` 后，native 目标在 [Delve](https://github.com/go-delve/delve) 调试器下运行（需要 `PATH` 上有 `dlv`），与 `nsgo dev -target native -debug` 相同；其他目标会被拒绝。Delve 打印 `API server listening at` 行时，game dev 会重复该地址并给出可直接使用的 VS Code 附加配置（即模板在 `.vscode/launch.json` 中附带的 `Attach to game` 条目，端口为 Delve 实际选择的端口），GoLand 中用相同主机和端口的 **Go Remote** 配置与之对应。该地址在多次重新构建之间保持不变，IDE 在每次构建后重新连接到同一地址；编辑器的**调试**运行模式也会在状态栏显示同一地址。
+
+加上 `-movie <目录>` 后，`game dev` 会通过环境变量配置固定帧率确定性影片录制（`NSGO_GAME_MOVIE_DIR`、`NSGO_GAME_MOVIE_FPS`，以及可选的 `NSGO_GAME_MOVIE_FRAMES` 与 `NSGO_GAME_MOVIE_REPLAY`，由 [`gamedebug.DevMovieOptions`](gamedebug.md#确定性影片帧) 读取）。使用 `-movie-fps`（或与 `-movie` 联用时使用 `-fps <数字>`，单独的 `-fps` 仍用于开启 NSGo 性能监视器）指定输出帧率，用 `-frames` 指定最大帧数，用 `-replay` 指定回放文件。影片模式会写入 `frame-000001.png` 和 `movie.yaml`（除非游戏配置了 `MovieOptions.Audio` 写入 `audio.wav`，否则仅输出视频），随后可用 `ffmpeg -framerate 60 -i out/frame-%06d.png -c:v libx264 -pix_fmt yuv420p out.mp4` 编码为 MP4。
 
 ### check
 

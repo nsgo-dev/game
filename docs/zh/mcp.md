@@ -148,6 +148,8 @@ if err := bridge.RegisterScenePrefab("turret", turretDoc); err != nil {
 | `game_screenshot` | `scene`、`width`、`height`、`format`（`"png"`）、`path`、`baseline`、`compare_to`、`tolerance`（`0..255`）、`max_mismatched_pixels`、`max_mismatched_percent`、`diff_path`、`include_diff_image`、`bounds`、`collision_shapes`、`physics`、`grid`、`grid_step`、`camera`、`labels`、`overlays`（`{bounds, collision_shapes, physics, grid, grid_step, camera, labels}`） | 将游戏画面截取为 PNG（返回 `width`、`height`、`format`、`bytes`、`png_base64` 或相对路径 `path`、`overlays_drawn` 汇总，以及软件光栅化器有遗漏时的 `skipped_ops` / `skipped_images`），可选在同一相机与视口变换下叠加像素级对齐的精灵包围盒、2D 物理碰撞形状、参考网格、相机边框和标签，保存内存基线 `baseline` 并/或与命名基线或项目相对 PNG 对比返回 `comparison`（`changed_pixels`、`exact_changed_pixels`、`changed_percent`、`gametest_match`、`within_tolerance`、`changed_bounds`、分区域 `changed_regions` 及可选 `diff_path` / `diff_png_base64`）。 |
 | `game_log_read` | `since`（可选游标）、`level`（可选最低级别）、`contains`（可选子串）、`limit`（可选 `1..1000`，默认 `100`） | 从桥接器有界 `slog.Handler` 环形缓冲区读取最近结构化日志，返回 `next_cursor`、`dropped`、`missed`、`has_more`/`truncated`，以及 `pkg/tooling/gamedebug` 记录的最近一次 `last_panic`。 |
 | `game_vlog_read` | `entity`、`category`、`from` 和 `to` 都是可选的固定步筛选 | 读取已配置的 `gamedebug.VLog` 条目和形状，供时间线回看。 |
+| `game_movie_start` | `dir`（可选，默认 `"movie"`，相对于 `Config.MovieDir` 或 `Config.ScreenshotDir`）、`fps`（可选，须整除循环步频）、`frames`（可选，`0` 表示直到停止）、`seed`、`replay` | 通过 `gamedebug.StartMovie` 开始确定性固定帧率影片录制，暂停循环实时时钟并写入 `frame-000001.png`（配置了 `Config.MovieAudio` 时同时写入 `audio.wav`）。 |
+| `game_movie_stop` | `{}` | 停止当前影片录制，写入 `movie.yaml`（及可选 `audio.wav`），恢复循环的暂停状态，并返回录制清单摘要。 |
 
 所有工具都会拒绝未知的参数字段。
 

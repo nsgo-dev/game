@@ -309,6 +309,17 @@ func TestReleaseBuildIsDisabledZeroCostStub(t *testing.T) {
 		t.Fatalf("LastPanic in release = (%+v, %v), want zero/false", rec, ok)
 	}
 	gamedebug.ClearPanic()
+
+	// Movie capture release stubs.
+	if _, err := gamedebug.RecordMovie(nil, loop, gamedebug.MovieOptions{Dir: t.TempDir(), FPS: 30, Frames: 1}); err == nil {
+		t.Fatal("RecordMovie succeeded in release build, want error")
+	}
+	if _, err := gamedebug.StartMovie(nil, loop, gamedebug.MovieOptions{Dir: t.TempDir(), FPS: 30, Frames: 1}); err == nil {
+		t.Fatal("StartMovie succeeded in release build, want error")
+	}
+	if _, ok, err := gamedebug.DevMovieOptions(); ok || err != nil {
+		t.Fatalf("DevMovieOptions in release = (ok=%v, err=%v), want (false, nil)", ok, err)
+	}
 }
 
 func TestReleaseBuildLinksNoOverlayCode(t *testing.T) {

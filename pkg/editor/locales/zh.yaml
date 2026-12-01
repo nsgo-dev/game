@@ -3172,6 +3172,10 @@ strings:
   playMarks.markWithKey: 标记 {key}
   playMarks.marksFooterHint: 停止运行后，所有标记会作为一个线程一并发送给智能体。
   playMarks.marksHeader: 标记 · {count}
+  playMarks.movieRecord: 录制视频
+  playMarks.movieRecordLabel: 以固定帧率录制确定性视频帧序列
+  playMarks.movieStopLabel: 停止录制视频并写入 movie.yaml
+  playMarks.movieStopWithCount: 停止 · {count}
   playMarks.panicAskFix: 让智能体修复
   playMarks.panicHide: 隐藏
   playMarks.panicHideRuntimeLabel: 隐藏运行时栈帧
@@ -3554,6 +3558,10 @@ strings:
   remote.mark: 标记
   remote.markCount: 标记 · {count}
   remote.markLabel: 不停止游戏直接标记此刻（{key}）
+  remote.movieRecord: 录制视频
+  remote.movieRecordLabel: 以固定帧率从运行中的游戏录制确定性视频帧序列
+  remote.movieStop: 停止录制
+  remote.movieStopLabel: 停止远程视频录制并写入 movie.yaml
   remote.pause: 暂停
   remote.pauseLabel: 暂停运行中的游戏（{key}）
   remote.readOnlyTag: 实时 · 只读

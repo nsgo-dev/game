@@ -252,7 +252,34 @@ overlay := gamedebug.New(gamedebug.Options{
 
 ## 确定性影片帧
 
-`RecordMovie` 以固定数量的更新步进暂停的 `game.Loop`，为每个输出帧写入 `frame-000001.png` 以及确定性的 `movie.yaml` 清单。`MovieOptions.FPS` 必须是循环速率的因数，并通过 `Capture` 提供完整 PNG。录制器会等待每次回调，即使渲染比实时慢也不会丢帧。MP4 编码仍由外部 `ffmpeg` 完成。
+`RecordMovie(cx, loop, opts)`（以及返回带 `Wait`、`Stop`、`Done` 与 `Status` 的 `*MovieSession` 的 `StartMovie`）会暂停 `loop` 的实时时钟，每个输出帧精确推进 `loop.StepRate() / opts.FPS` 次固定更新（不能整除时拒绝），等待本帧捕获与落盘完成后才开始下一帧，并通过 `os.Root` 向 `opts.Dir` 写入 `frame-000001.png` 图像序列以及确定性的 `movie.yaml` 清单。即使渲染比实时更慢也绝不丢帧；录制结束或调用 `stop()` 时会恢复循环原有的 `Paused` 状态。
+
+```go
+if opts, ok, err := gamedebug.DevMovieOptions(); err == nil && ok {
+	opts.Seed = seed
+	stop, err := gamedebug.RecordMovie(cx, loop, opts)
+	if err != nil {
+		return err
+	}
+	cx.Cleanup(func() { _ = stop() })
+}
+```
+
+- **捕获来源**：设置 `MovieOptions.Capture` 为每帧返回 `*image.RGBA`（可配合 `MovieOptions.BeforeCapture` 在引擎 goroutine 上先快照状态再在后台光栅化），或在传入活跃 `*core.Scope` 时留空，默认通过 `cx.Capture` 捕获 `MovieOptions.Target`（或所属绘制表面）。
+- **音频**：提供 `MovieOptions.Audio`（例如从 [`sound.SoftwareMixer`](sound.md) 离线拉取）以及 `AudioSampleRate`、`AudioChannels`，即可按每帧精确采样数拉取音频并在同目录写入 `audio.wav`（清单中记录 `audio: audio.wav`）。`Audio` 为空时仅输出视频并在 `movie.yaml` 中明确标注 `audio: video-only`。
+- **清单（`movie.yaml`）**：第 1 版确定性 YAML，解析时拒绝未知字段（`ParseMovieManifest`、`EncodeMovieManifest`、`LoadMovieManifest`），记录 `version`、`fps`、`rate`、`frames`、`steps`、`size`（`width`、`height`）、`seed`、可选 `replay` 与 `audio`（写入 `audio.wav` 时附带 `audioSampleRate` 与 `audioChannels`）。
+- **命令行、MCP 与编辑器**：可通过 `go tool game dev -movie out/ -fps 60 [-frames 600] [-replay run.replay.yaml]`（由 `DevMovieOptions` 读取）、MCP 工具 [`game_movie_start` / `game_movie_stop`](mcp.md)，或在编辑器运行控制栏点击**录制视频**调用同一录制逻辑。
+- **编码为 MP4**：视频编码交由外部工具（如 `ffmpeg`）完成：
+
+```sh
+# 仅视频
+ffmpeg -framerate 60 -i out/frame-%06d.png -c:v libx264 -pix_fmt yuv420p trailer.mp4
+
+# 配置了 MovieOptions.Audio 并生成 audio.wav 时合并音轨
+ffmpeg -framerate 60 -i out/frame-%06d.png -i out/audio.wav -c:v libx264 -pix_fmt yuv420p -c:a aac -shortest trailer.mp4
+```
+
+在 `-tags release` 构建下，`RecordMovie` 与 `StartMovie` 返回不可用错误，`DevMovieOptions` 返回 `false`。
 
 ## 运行时性能分析
 

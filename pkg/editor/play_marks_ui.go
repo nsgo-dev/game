@@ -241,10 +241,93 @@ func playModeBarView(cx *core.Scope, ed *Editor, rev *core.Signal[uint64]) core.
 							scaleBtn(2, "2×"),
 						},
 					},
-					// Right: Mark ⌥F [N], Something looks wrong ⌘L, Stop
+					// Right: Movie, Mark ⌥F [N], Something looks wrong ⌘L, Stop
 					ui.HStack{
 						Gap: 8,
 						Children: []core.Node{
+							base.Button{
+								TestID: "play-movie-btn",
+								LabelFunc: func() string {
+									_ = rev.Get()
+									if ed.PlayMovieRecording() {
+										return ed.T("playMarks.movieStopLabel")
+									}
+									return ed.T("playMarks.movieRecordLabel")
+								},
+								Selected: func() bool {
+									_ = rev.Get()
+									return ed.PlayMovieRecording()
+								},
+								Style: core.Style{
+									Height:         core.Pt(30),
+									Padding:        core.Symmetric(0, 10),
+									CornerRadius:   8,
+									Direction:      core.Row,
+									AlignItems:     core.AlignCenter,
+									JustifyContent: core.JustifyCenter,
+									Gap:            6,
+									BorderWidth:    1,
+									Cursor:         core.CursorPointer,
+									Hover:          &core.Style{Background: pal.LineRaised},
+									FocusVisible:   pal.FocusRing(-2),
+								},
+								StyleFunc: func() core.Style {
+									_ = rev.Get()
+									if ed.PlayMovieRecording() {
+										return core.Style{
+											Background:  pal.Removed.Fill,
+											BorderColor: pal.Removed.Edge,
+										}
+									}
+									return core.Style{
+										Background:  pal.Raised,
+										BorderColor: pal.LineRaised,
+									}
+								},
+								OnPress: func(core.PressEvent) {
+									ed.report(ed.TogglePlayMovie())
+								},
+								Children: []core.Node{
+									core.Icon{
+										SVGFunc: func() *core.SVG {
+											_ = rev.Get()
+											if ed.PlayMovieRecording() {
+												return lucide.Square()
+											}
+											return lucide.Video()
+										},
+										Style: core.Style{Width: core.Pt(14), Height: core.Pt(14)},
+										StyleFunc: func() core.Style {
+											_ = rev.Get()
+											if ed.PlayMovieRecording() {
+												return core.Style{Color: pal.Removed.Fg}
+											}
+											return core.Style{Color: pal.TextSecondary}
+										},
+									},
+									core.Text{
+										TestID: "play-movie-btn-text",
+										ContentFunc: func() string {
+											_ = rev.Get()
+											if ed.PlayMovieRecording() {
+												return ed.T("playMarks.movieStopWithCount", l10n.Param("count", ed.PlayMovieFrames()))
+											}
+											return ed.T("playMarks.movieRecord")
+										},
+										Style: core.Style{
+											FontSize:   12,
+											FontWeight: 500,
+										},
+										StyleFunc: func() core.Style {
+											_ = rev.Get()
+											if ed.PlayMovieRecording() {
+												return core.Style{Color: pal.Removed.Fg}
+											}
+											return core.Style{Color: pal.TextSecondary}
+										},
+									},
+								},
+							},
 							ui.Button{
 								TestID:  "play-mark-btn",
 								Icon:    lucide.Flag,

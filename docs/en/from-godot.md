@@ -42,6 +42,7 @@ The biggest change is where a game lives. In Godot you assemble scenes in the ed
 | `CharacterBody3D`, `RigidBody3D` | `physics3d.CharacterController`, `physics3d.World` | [physics3d](physics3d.md) |
 | `UndoRedo` (`MergeMode`, `max_steps`, `get_version`, saved version) | `undo.History` with `DoMerge` and `EndMerge`, `Limit`, `Version`, `MarkSaved` and `Dirty` | [undo](undo.md) |
 | Export presets, export templates | `nsgo.yaml` and `go tool nsgo build` | [Building and Shipping](shipping.md) |
+| Movie Maker mode (`--write-movie`) | `go tool game dev -movie out/ -fps 60` and `gamedebug.RecordMovie` (PNG sequence + `movie.yaml` + optional `audio.wav` for `ffmpeg`) | [gamedebug](gamedebug.md#deterministic-movie-frames) |
 | `EditorPlugin`, editor addons | An `editor.Plugin` compiled into the game's own editor command | [Editor plugins](editor.md#editor-plugins-492-898) |
 
 ## Scenes

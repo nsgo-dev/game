@@ -267,6 +267,7 @@ Works on the [project file](project.md), `game.yaml`, of the project in the dire
 go tool game dev
 go tool game dev -target native -fps
 go tool game dev -scene scenes/level2.scene.yaml
+go tool game dev -movie out/ -fps 60 -frames 600 -replay runs/clear.replay.yaml
 go tool game dev ./mygame -lang fr
 ```
 
@@ -275,6 +276,8 @@ Runs `go tool nsgo dev`, which builds the game, starts it and rebuilds it when i
 Assets reload on the `native` and `tui` targets, and on `android` with `-android-host`, whose app's Go runs on this machine and reads the files. On the web and on phones the app cannot reach the asset directory, so game dev says so and the game picks up asset changes when `nsgo dev` rebuilds it. Without an asset directory game dev runs `nsgo dev` as it is and says that assets will not reload. An asset the game embeds with `go:embed` is part of its binary: `nsgo dev` rebuilds and restarts the game when such a file changes, and the watcher's reload shows the change before that.
 
 With `-debug`, the native target runs under the [Delve](https://github.com/go-delve/delve) debugger (`dlv` on `PATH`), as `nsgo dev -target native -debug` does; any other target is refused. When Delve prints its `API server listening at` line, game dev repeats the address with a ready VS Code attach configuration (the `Attach to game` entry the templates ship in `.vscode/launch.json`, with the port Delve chose), which a GoLand **Go Remote** configuration at the same host and port matches. The address stays the same across rebuilds, so the IDE reconnects to it after every build; the editor's **Debug** run mode surfaces the same address in its status bar.
+
+With `-movie <dir>`, `game dev` configures fixed-rate deterministic movie capture through environment variables (`NSGO_GAME_MOVIE_DIR`, `NSGO_GAME_MOVIE_FPS`, and optional `NSGO_GAME_MOVIE_FRAMES` and `NSGO_GAME_MOVIE_REPLAY`, read by [`gamedebug.DevMovieOptions`](gamedebug.md#deterministic-movie-frames)). Set the output rate with `-movie-fps` (or `-fps <n>` when paired with `-movie`, while bare `-fps` continues to toggle NSGo's performance monitor), optionally limit the length with `-frames`, and optionally pass a replay file with `-replay`. Movie mode writes `frame-000001.png` and `movie.yaml` (video only unless the game configures `MovieOptions.Audio` for `audio.wav`), ready to encode with `ffmpeg -framerate 60 -i out/frame-%06d.png -c:v libx264 -pix_fmt yuv420p out.mp4`.
 
 ### check
 

@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/nsgo-dev/game/pkg/tooling/gamedebug"
 	"github.com/nsgo-dev/game/pkg/tooling/hotreload"
 )
 
@@ -251,5 +252,70 @@ func TestProjectDevTarget(t *testing.T) {
 	}
 	if got := projectDevTarget(dir); got != "native" {
 		t.Fatalf("broken nsgo.yaml: %q, want native", got)
+	}
+}
+
+func TestDevPassesMovieEnvFlags(t *testing.T) {
+	runs := stubDev(t, nil)
+	dir := newProject(t, "native", "resources")
+	movieOut := filepath.Join(t.TempDir(), "movie-out")
+
+	a, _, stderr := newTestApp(t)
+	if code := run([]string{"dev", "-movie", movieOut, "-fps", "30", "-frames", "600", "-replay", "runs/clear.replay.yaml", dir}, a); code != 0 {
+		t.Fatalf("exit %d (stderr: %s)", code, stderr)
+	}
+	if len(*runs) != 1 {
+		t.Fatalf("%d runs, want 1", len(*runs))
+	}
+	got := (*runs)[0]
+	// Numeric -fps 30 with -movie sets movie FPS, not nsgo dev's boolean -fps monitor flag.
+	if slices.Contains(got.args, "-fps") {
+		t.Fatalf("args unexpectedly passed -fps to nsgo dev: %q", got.args)
+	}
+	for _, want := range []string{
+		gamedebug.MovieDirEnv + "=" + movieOut,
+		gamedebug.MovieFPSEnv + "=30",
+		gamedebug.MovieFramesEnv + "=600",
+		gamedebug.MovieReplayEnv + "=runs/clear.replay.yaml",
+	} {
+		if !slices.Contains(got.env, want) {
+			t.Fatalf("env = %q, missing %q", got.env, want)
+		}
+	}
+	if !strings.Contains(stderr.String(), "movie mode writing 600 frames at 30 fps") {
+		t.Fatalf("stderr = %q", stderr)
+	}
+}
+
+func TestDevMovieFlagValidationAndFPSMonitorCompat(t *testing.T) {
+	runs := stubDev(t, nil)
+	dir := newProject(t, "native", "resources")
+	movieOut := filepath.Join(t.TempDir(), "movie-out")
+
+	// Explicit -movie-fps alongside boolean -fps monitor flag.
+	a, _, stderr := newTestApp(t)
+	if code := run([]string{"dev", "-movie", movieOut, "-movie-fps", "20", "-fps", dir}, a); code != 0 {
+		t.Fatalf("exit %d (stderr: %s)", code, stderr)
+	}
+	got := (*runs)[0]
+	if !slices.Contains(got.args, "-fps") {
+		t.Fatalf("expected boolean -fps to reach nsgo dev, got %q", got.args)
+	}
+	if !slices.Contains(got.env, gamedebug.MovieFPSEnv+"=20") {
+		t.Fatalf("env = %q, want %s=20", got.env, gamedebug.MovieFPSEnv)
+	}
+
+	// Usage errors for invalid combinations.
+	for _, args := range [][]string{
+		{"dev", "-frames", "120", dir},
+		{"dev", "-replay", "run.replay.yaml", dir},
+		{"dev", "-movie-fps", "30", dir},
+		{"dev", "-movie", movieOut, "-fps", "0", dir},
+		{"dev", "-movie", movieOut, "-frames", "-1", dir},
+	} {
+		a, _, stderr := newTestApp(t)
+		if code := run(args, a); code != 2 {
+			t.Fatalf("run(%q) exit = %d, want 2 (stderr: %s)", args, code, stderr)
+		}
 	}
 }

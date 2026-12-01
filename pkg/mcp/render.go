@@ -3,6 +3,7 @@ package mcp
 import (
 	"bytes"
 	"fmt"
+	"image"
 	"image/png"
 
 	"github.com/nsgo-dev/nsgo/core"
@@ -34,4 +35,17 @@ func RenderPNG(d *core.Drawing, width, height int, background core.Color) (Rende
 		return RenderedPNG{}, fmt.Errorf("mcp: encode png: %w", err)
 	}
 	return RenderedPNG{PNG: buf.Bytes(), Width: width, Height: height, SkippedOps: skipped.ops, SkippedImages: skipped.images}, nil
+}
+
+// RenderRGBA plays a recorded core.Drawing into a width by height RGBA pixel
+// image over background using the same software rasterizer as RenderPNG.
+func RenderRGBA(d *core.Drawing, width, height int, background core.Color) (*image.RGBA, error) {
+	if err := checkScreenshotDims(width, height); err != nil {
+		return nil, err
+	}
+	if width <= 0 || height <= 0 {
+		return nil, fmt.Errorf("mcp: render size %dx%d must be positive", width, height)
+	}
+	img, _ := rasterizeOps(width, height, d, background)
+	return img, nil
 }

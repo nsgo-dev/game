@@ -3172,6 +3172,10 @@ strings:
   playMarks.markWithKey: Mark {key}
   playMarks.marksFooterHint: When you stop, all marks go to the agent as one thread.
   playMarks.marksHeader: MARKS · {count}
+  playMarks.movieRecord: Movie
+  playMarks.movieRecordLabel: Record deterministic fixed-rate movie frames
+  playMarks.movieStopLabel: Stop movie recording and write movie.yaml
+  playMarks.movieStopWithCount: Stop · {count}
   playMarks.panicAskFix: Ask the agent to fix
   playMarks.panicHide: Hide
   playMarks.panicHideRuntimeLabel: Hide runtime stack frames
@@ -3554,6 +3558,10 @@ strings:
   remote.mark: Mark
   remote.markCount: Mark · {count}
   remote.markLabel: Mark this moment without stopping ({key})
+  remote.movieRecord: Movie
+  remote.movieRecordLabel: Record deterministic fixed-rate movie frames from the running game
+  remote.movieStop: Stop movie
+  remote.movieStopLabel: Stop remote movie recording and write movie.yaml
   remote.pause: Pause
   remote.pauseLabel: Pause running game ({key})
   remote.readOnlyTag: live · read only

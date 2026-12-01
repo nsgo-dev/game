@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"image"
 	"io"
 	"io/fs"
 	"math"
@@ -491,6 +492,12 @@ type Editor struct {
 	RemoteTransport func(ctx context.Context, spec RunGameSpec) (mcp.Transport, error)
 	// RemoteRefreshInterval controls how often the remote scene tree and inspector poll the running game while unpaused (defaults to 250ms when <= 0).
 	RemoteRefreshInterval time.Duration
+	// PlayMovieDir optionally sets the base directory where the Play bar's Movie action writes fixed-rate image sequences (defaults to `<project>/captures` when a project is open).
+	PlayMovieDir string
+	// PlayMovieFPS optionally sets the default output FPS for the Play bar's Movie action (defaults to PlayRateHz when <= 0).
+	PlayMovieFPS int
+	// PlayMovieCapture optionally overrides how the Play bar's Movie action captures each frame; when nil it renders the Play viewport deterministically.
+	PlayMovieCapture func(ctx context.Context) (*image.RGBA, error)
 	// AssetsCommandRunner runs `go tool game assets` for BuildAssets and ReimportAsset, streaming output to stdout and stderr; when nil the editor invokes `go` in the open project directory on desktop.
 	AssetsCommandRunner func(ctx context.Context, spec AssetsBuildSpec, stdout, stderr io.Writer) error
 	// OnReloadAssets, when set, is called after ReloadAssets reloads changed atlases or textures from disk.
@@ -827,6 +834,8 @@ type Editor struct {
 	profiler *profiler.State
 	// gameRun tracks the live `go tool game dev` child process started by RunGame / RunGameWith.
 	gameRun gameRunState
+	// playMovie tracks the active fixed-rate movie recording started from the Play mode bar.
+	playMovie playMovieState
 	// goToolchain caches Go toolchain discovery and version check results for the Start Screen and Play/Create actions.
 	goToolchain goToolchainState
 	// selectedIDs holds the ordered set of selected object IDs; SelectedID is the primary object within it.

@@ -127,3 +127,14 @@ func TestLevel1ClearReplay(t *testing.T) {
 ## 验证元数据
 
 录制可以包含 `build`、`ticket` 以及带有 `score` 和 `state_hash` 的 `result` 映射。`replay.Verify` 要求两个结果声明都存在，使用 `Player` 运行确定性模拟，要求模拟消耗全部录像步数，并检查声明的结果。票据的签发、过期和单次使用跟踪由调用这个无核心依赖验证器的服务负责。
+
+## 将录像渲染为确定性影片
+
+把 `.replay.yaml` 与[确定性影片帧模式](gamedebug.md#确定性影片帧)结合，即可在任意机器上把一次录制无丢帧地渲染成逐字节一致的 PNG 帧序列：
+
+```sh
+go tool game dev -movie out/ -fps 60 -frames 600 -replay runs/boss-bug.replay.yaml
+ffmpeg -framerate 60 -i out/frame-%06d.png -c:v libx264 -pix_fmt yuv420p boss-bug.mp4
+```
+
+`gamedebug.DevMovieOptions` 会读取 `-replay` 传入的录像路径（`MovieOptions.Replay`），`RecordMovie` 会连同 `seed`、`fps`、`rate`、`frames`、`steps` 和 `size` 一起写入同目录的 `movie.yaml`，以便日后完整复现。

@@ -88,4 +88,6 @@ func ExampleNew() {
 	// game_ui_tree
 	// game_ui_activate
 	// game_vlog_read
+	// game_movie_start
+	// game_movie_stop
 }

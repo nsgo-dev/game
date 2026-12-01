@@ -102,8 +102,10 @@ type RemoteSnapshot struct {
 	Vars         []gamemcp.VarResult
 	SelfVars     map[string]map[string]any
 	HasVars      bool
-	Taken        []RemoteTakenEntity
-	RefreshCount uint64
+	Taken          []RemoteTakenEntity
+	MovieRecording bool
+	MovieDir       string
+	RefreshCount   uint64
 }
 
 // NewRemoteBridgeServer wraps a live game *mcp.Bridge as a *sdkmcp.Server so the editor (or a test) can connect over an in-memory or pipe MCP transport with the exact same JSON tool wire format as `go tool nsgo mcp`.
@@ -2026,6 +2028,62 @@ func (e *Editor) RemoteStep(count int) (gamemcp.LoopStepResult, error) {
 	e.remote.mu.Unlock()
 	_ = e.refreshRemoteForSession(ctx, cs, false, true)
 	e.postRemoteStatus(fmt.Sprintf("Stepped %d update(s) (step %d)", res.StepsAdvanced, res.TotalSteps))
+	return res, nil
+}
+
+// RemoteStartMovie starts deterministic fixed-rate movie recording on the connected game via game_movie_start.
+func (e *Editor) RemoteStartMovie(dir string, fps, frames int) error {
+	cs, ctx, err := e.remoteSession()
+	if err != nil {
+		return err
+	}
+	args := map[string]any{}
+	if strings.TrimSpace(dir) != "" {
+		args["dir"] = strings.TrimSpace(dir)
+	}
+	if fps > 0 {
+		args["fps"] = fps
+	}
+	if frames > 0 {
+		args["frames"] = frames
+	}
+	var res gamemcp.MovieStartResult
+	if err := callRemoteToolJSON(ctx, cs, gamemcp.ToolMovieStart, args, &res); err != nil {
+		return err
+	}
+	e.remote.mu.Lock()
+	if e.remote.session != cs {
+		e.remote.mu.Unlock()
+		return ErrRemoteNotConnected
+	}
+	e.remote.snap.MovieRecording = true
+	e.remote.snap.MovieDir = res.Dir
+	e.publishSnapLocked()
+	e.remote.mu.Unlock()
+	e.postRemoteStatus(fmt.Sprintf("Recording movie at %d fps to %s (%s)", res.FPS, res.Dir, res.Audio))
+	return nil
+}
+
+// RemoteStopMovie stops the active movie recording on the connected game via game_movie_stop.
+func (e *Editor) RemoteStopMovie() (gamemcp.MovieStopResult, error) {
+	cs, ctx, err := e.remoteSession()
+	if err != nil {
+		return gamemcp.MovieStopResult{}, err
+	}
+	var res gamemcp.MovieStopResult
+	if err := callRemoteToolJSON(ctx, cs, gamemcp.ToolMovieStop, nil, &res); err != nil {
+		return gamemcp.MovieStopResult{}, err
+	}
+	e.remote.mu.Lock()
+	if e.remote.session != cs {
+		e.remote.mu.Unlock()
+		return gamemcp.MovieStopResult{}, ErrRemoteNotConnected
+	}
+	e.remote.snap.MovieRecording = false
+	e.remote.snap.MovieDir = res.Dir
+	e.publishSnapLocked()
+	e.remote.mu.Unlock()
+	e.postRemoteStatus(fmt.Sprintf("Saved %d movie frames to %s (%s)", res.Frames, res.Dir, res.Audio))
 	return res, nil
 }
 

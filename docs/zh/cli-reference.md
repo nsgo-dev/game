@@ -294,7 +294,11 @@ go tool game dev [flags] [dir] [nsgo dev flags]
 | `-assets string` | `resources` | the directory, relative to the project directory, that the running game watches and its assets.Manager reads "asset:" URIs from, given to the game as hotreload.DevAssetsDir |
 | `-automation` |  | enable NSGo automation so the editor and nsgo mcp can inspect and drive the running game |
 | `-debug` |  | run the game under the Delve debugger (native target only) and print a ready VS Code or GoLand attach configuration when Delve listens |
-| `-fps` |  | show NSGo's performance monitor in the running game |
+| `-fps` |  | show NSGo's performance monitor in the running game; when paired with -movie and a numeric rate (such as -fps 60), sets -movie-fps |
+| `-frames int` |  | stop -movie after this many frames (0 records until stopped), given to the game as gamedebug.MovieFramesEnv |
+| `-movie string` |  | record deterministic fixed-rate PNG frames and movie.yaml into this directory, given to the game as gamedebug.MovieDirEnv |
+| `-movie-fps int` | `60` | output frame rate in frames per second for -movie, given to the game as gamedebug.MovieFPSEnv |
+| `-replay string` |  | replay YAML file to drive -movie, given to the game as gamedebug.MovieReplayEnv |
 | `-scene string` |  | start the game at this scene path relative to the project root, given to the game as hotreload.DevScene |
 | `-target string` |  | the nsgo dev target, nsgo.yaml's dev.target when empty; assets reload on native and tui |
 

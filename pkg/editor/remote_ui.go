@@ -270,6 +270,43 @@ func remotePlayBarView(cx *core.Scope, ed *Editor, rev *core.Signal[uint64]) cor
 						Gap: 6,
 						Children: []core.Node{
 							ui.Button{
+								TestID: "remote-movie-btn",
+								Icon: func() *core.SVG {
+									if snapMemo.Get().MovieRecording {
+										return lucide.Square()
+									}
+									return lucide.Video()
+								},
+								TextFunc: func() string {
+									if snapMemo.Get().MovieRecording {
+										return ed.T("remote.movieStop")
+									}
+									return ed.T("remote.movieRecord")
+								},
+								LabelFunc: func() string {
+									if snapMemo.Get().MovieRecording {
+										return ed.T("remote.movieStopLabel")
+									}
+									return ed.T("remote.movieRecordLabel")
+								},
+								Size:    ui.SizeSmall,
+								Variant: ui.ButtonSecondary,
+								Disabled: func() bool {
+									snap := snapMemo.Get()
+									return !snap.Connected || snap.Loop == nil
+								},
+								OnPress: func() {
+									recording := ed.remoteSnapshotShared().MovieRecording
+									ed.dispatchRemoteAction(cx, func() error {
+										if recording {
+											_, err := ed.RemoteStopMovie()
+											return err
+										}
+										return ed.RemoteStartMovie("", 0, 0)
+									})
+								},
+							},
+							ui.Button{
 								TestID:  "remote-mark-btn",
 								Icon:    lucide.Flag,
 								Label:   ed.T("remote.markLabel", l10n.Param("key", cx.KeyLabel("alt+f"))),

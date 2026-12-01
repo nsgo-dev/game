@@ -320,6 +320,8 @@ func (b *Bridge) handleLoopSeed(_ context.Context, raw json.RawMessage) (any, er
 
 // applySeed re-seeds every configured seed target (Config.Random, Config.RandomStreams and Config.SetSeed) with seed.
 func (b *Bridge) applySeed(seed uint64) {
+	b.lastSeed = seed
+	b.hasLastSeed = true
 	if b.cfg.Random != nil {
 		b.cfg.Random.SetSeed(seed)
 	}

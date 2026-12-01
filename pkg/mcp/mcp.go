@@ -216,6 +216,21 @@ type Config struct {
 	// ScreenshotBackground optionally fills the screenshot canvas before drawing the game frame when CaptureFrame is nil. Zero leaves the background transparent.
 	ScreenshotBackground core.Color
 
+	// MovieDir confines relative output directories written by game_movie_start (falls back to ScreenshotDir when empty). When both are empty, game_movie_start refuses to write to disk.
+	MovieDir string
+
+	// MovieTarget optionally selects the NSGo surface/view captured by cx.Capture when game_movie_start runs with CaptureFrame nil and no software screenshot source configured.
+	MovieTarget *core.Ref
+
+	// MovieAudio optionally pulls interleaved float32 samples per movie frame to write audio.wav beside the PNG sequence during game_movie_start.
+	MovieAudio func(dst []float32) error
+
+	// MovieAudioSampleRate sets the sample rate in Hz when MovieAudio is set (default 48000).
+	MovieAudioSampleRate int
+
+	// MovieAudioChannels sets the channel count when MovieAudio is set (default 2).
+	MovieAudioChannels int
+
 	// StateValues optionally returns game-wide key-value state included by game_state_dump and game_state_capture alongside the entity world and scene stack.
 	StateValues func() map[string]any
 
@@ -264,6 +279,11 @@ type Bridge struct {
 	stateCaptures       *stateCaptureStore
 	screenshotBaselines *screenshotBaselineStore
 	logBuf              *LogBuffer
+
+	movieSess   *gamedebug.MovieSession
+	movieRelDir string
+	lastSeed    uint64
+	hasLastSeed bool
 }
 
 // New constructs a Bridge for cfg without registering its tools yet.
@@ -328,6 +348,7 @@ func (b *Bridge) Attach(cx *core.Scope) error {
 	b.sub = sub
 	sub.Run(func() {
 		sub.Cleanup(func() {
+			b.stopMovieOnCleanup()
 			restoreLog()
 			unregisterWeb()
 			if b.sub == sub {
@@ -430,6 +451,7 @@ func (b *Bridge) Tools() []automation.Tool {
 	out = append(out, b.logTools()...)
 	out = append(out, b.runtimeInspectionTools()...)
 	out = append(out, b.vlogTools()...)
+	out = append(out, b.movieTools()...)
 	return out
 }
 

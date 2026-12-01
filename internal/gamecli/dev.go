@@ -12,19 +12,23 @@ import (
 	"strings"
 
 	"github.com/nsgo-dev/game/internal/gotoolchain"
+	"github.com/nsgo-dev/game/pkg/tooling/gamedebug"
 	"github.com/nsgo-dev/game/pkg/tooling/hotreload"
 	"go.yaml.in/yaml/v3"
 )
 
 // devCommand runs the game under nsgo dev and points it at its asset directory, which the game watches to reload assets while it runs.
 var devCommand = &command{
-	name:    "dev",
-	args:    "[dir] [nsgo dev flags]",
-	summary: "Run the game with nsgo dev, reloading its assets in the running game when they are saved",
-	define:  defineDev,
+	name:        "dev",
+	args:        "[dir] [nsgo dev flags]",
+	summary:     "Run the game with nsgo dev, reloading its assets in the running game when they are saved",
+	define:      defineDev,
+	prepareArgs: normalizeDevMovieArgs,
 	complete: map[string]completion{
 		"assets": filePaths,
 		"scene":  filePaths,
+		"movie":  filePaths,
+		"replay": filePaths,
 		"":       filePaths,
 	},
 }
@@ -49,9 +53,13 @@ func defineDev(a *app, fs *flag.FlagSet) func() error {
 	assetsDir := fs.String("assets", "resources", "the directory, relative to the project directory, that the running game watches and its assets.Manager reads \"asset:\" URIs from, given to the game as hotreload.DevAssetsDir")
 	scenePath := fs.String("scene", "", "start the game at this scene path relative to the project root, given to the game as hotreload.DevScene")
 	target := fs.String("target", "", "the nsgo dev target, nsgo.yaml's dev.target when empty; assets reload on native and tui")
-	fps := fs.Bool("fps", false, "show NSGo's performance monitor in the running game")
+	fps := fs.Bool("fps", false, "show NSGo's performance monitor in the running game; when paired with -movie and a numeric rate (such as -fps 60), sets -movie-fps")
 	automation := fs.Bool("automation", false, "enable NSGo automation so the editor and nsgo mcp can inspect and drive the running game")
 	debug := fs.Bool("debug", false, "run the game under the Delve debugger (native target only) and print a ready VS Code or GoLand attach configuration when Delve listens")
+	movieDir := fs.String("movie", "", "record deterministic fixed-rate PNG frames and movie.yaml into this directory, given to the game as gamedebug.MovieDirEnv")
+	movieFPS := fs.Int("movie-fps", 60, "output frame rate in frames per second for -movie, given to the game as gamedebug.MovieFPSEnv")
+	movieFrames := fs.Int("frames", 0, "stop -movie after this many frames (0 records until stopped), given to the game as gamedebug.MovieFramesEnv")
+	movieReplay := fs.String("replay", "", "replay YAML file to drive -movie, given to the game as gamedebug.MovieReplayEnv")
 
 	return func() error {
 		dir, passthrough := splitDevArgs(fs.Args())
@@ -65,6 +73,40 @@ func defineDev(a *app, fs *flag.FlagSet) func() error {
 		}
 		if !info.IsDir() {
 			return usagef("%s is not a directory", project)
+		}
+
+		movieFPSSet := false
+		framesSet := false
+		replaySet := false
+		fs.Visit(func(f *flag.Flag) {
+			switch f.Name {
+			case "movie-fps":
+				movieFPSSet = true
+			case "frames":
+				framesSet = true
+			case "replay":
+				replaySet = true
+			}
+		})
+
+		movieOut := strings.TrimSpace(*movieDir)
+		if movieOut == "" {
+			if movieFPSSet {
+				return usagef("-movie-fps requires -movie")
+			}
+			if framesSet {
+				return usagef("-frames requires -movie")
+			}
+			if replaySet {
+				return usagef("-replay requires -movie")
+			}
+		} else {
+			if *movieFPS <= 0 {
+				return usagef("-movie-fps must be positive (got %d)", *movieFPS)
+			}
+			if *movieFrames < 0 {
+				return usagef("-frames must be non-negative (got %d)", *movieFrames)
+			}
 		}
 
 		targetName, androidHost := passedTarget(passthrough)
@@ -100,6 +142,27 @@ func defineDev(a *app, fs *flag.FlagSet) func() error {
 		if s := strings.TrimSpace(*scenePath); s != "" {
 			env = append(env, hotreload.SceneEnv+"="+filepath.ToSlash(s))
 		}
+		if movieOut != "" {
+			absMovie, err := filepath.Abs(movieOut)
+			if err != nil {
+				return err
+			}
+			env = append(env,
+				gamedebug.MovieDirEnv+"="+absMovie,
+				gamedebug.MovieFPSEnv+"="+strconv.Itoa(*movieFPS),
+			)
+			if *movieFrames > 0 {
+				env = append(env, gamedebug.MovieFramesEnv+"="+strconv.Itoa(*movieFrames))
+			}
+			if r := strings.TrimSpace(*movieReplay); r != "" {
+				env = append(env, gamedebug.MovieReplayEnv+"="+filepath.ToSlash(r))
+			}
+			if *movieFrames > 0 {
+				fmt.Fprintf(a.stderr, "game dev: movie mode writing %d frames at %d fps to %s (video only unless an offline audio callback is configured)\n", *movieFrames, *movieFPS, absMovie)
+			} else {
+				fmt.Fprintf(a.stderr, "game dev: movie mode writing %d fps frames to %s (video only unless an offline audio callback is configured)\n", *movieFPS, absMovie)
+			}
+		}
 		assets := *assetsDir
 		if !filepath.IsAbs(assets) {
 			assets = filepath.Join(project, assets)
@@ -125,6 +188,75 @@ func defineDev(a *app, fs *flag.FlagSet) func() error {
 		}
 		return startNSGoDev(context.Background(), devRun{args: args, env: env, stdout: a.stdout, stderr: stderr})
 	}
+}
+
+// normalizeDevMovieArgs lets `game dev -movie out/ -fps 60` set -movie-fps=60
+// while keeping bare `game dev -fps [dir]` as the boolean performance monitor
+// flag. Only leading flags (before `--` or the first positional argument) are
+// inspected.
+func normalizeDevMovieArgs(args []string) []string {
+	valueFlags := map[string]bool{
+		"assets":    true,
+		"scene":     true,
+		"target":    true,
+		"movie":     true,
+		"movie-fps": true,
+		"frames":    true,
+		"replay":    true,
+	}
+
+	hasMovie := false
+	end := len(args)
+	for i := 0; i < len(args); i++ {
+		arg := args[i]
+		if arg == "--" || !strings.HasPrefix(arg, "-") || arg == "-" {
+			end = i
+			break
+		}
+		name := strings.TrimPrefix(strings.TrimPrefix(arg, "-"), "-")
+		name, _, hasEq := strings.Cut(name, "=")
+		if name == "movie" {
+			hasMovie = true
+		}
+		if valueFlags[name] && !hasEq && i+1 < len(args) {
+			i++
+		} else if name == "fps" && !hasEq && i+1 < len(args) {
+			if _, err := strconv.Atoi(args[i+1]); err == nil {
+				i++
+			}
+		}
+	}
+	if !hasMovie {
+		return args
+	}
+
+	out := make([]string, 0, len(args))
+	for i := 0; i < end; i++ {
+		arg := args[i]
+		name := strings.TrimPrefix(strings.TrimPrefix(arg, "-"), "-")
+		flagName, val, hasEq := strings.Cut(name, "=")
+		if flagName == "fps" {
+			if hasEq {
+				if _, err := strconv.Atoi(val); err == nil {
+					out = append(out, "-movie-fps="+val)
+					continue
+				}
+			} else if i+1 < end {
+				if _, err := strconv.Atoi(args[i+1]); err == nil {
+					out = append(out, "-movie-fps="+args[i+1])
+					i++
+					continue
+				}
+			}
+		}
+		out = append(out, arg)
+		if valueFlags[flagName] && !hasEq && i+1 < end {
+			i++
+			out = append(out, args[i])
+		}
+	}
+	out = append(out, args[end:]...)
+	return out
 }
 
 // splitDevArgs splits what follows game dev's flags into the project directory, the first argument when it is not a flag, and the flags passed on to nsgo dev.

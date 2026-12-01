@@ -252,7 +252,34 @@ The overlay's own pause, step and time scale controls are in [Pausing, stepping 
 
 ## Deterministic movie frames
 
-`RecordMovie` advances a paused `game.Loop` by a fixed number of updates per output frame and writes `frame-000001.png` files plus a deterministic `movie.yaml` manifest. Set `MovieOptions.FPS` to a divisor of the loop rate and provide a complete PNG from `Capture`. The recorder waits for each callback and never drops a frame when rendering is slower than real time. MP4 encoding remains an external `ffmpeg` step.
+`RecordMovie(cx, loop, opts)` (and `StartMovie`, which returns a `*MovieSession` with `Wait`, `Stop`, `Done` and `Status`) pauses `loop`'s real-time clock, advances `loop.StepRate() / opts.FPS` fixed updates per output frame (refusing rates that do not divide cleanly), waits for each frame capture and disk write to finish before starting the next frame, and writes `frame-000001.png` files plus a deterministic `movie.yaml` manifest into `opts.Dir` through `os.Root`. Even when rendering is slower than real time, no frame is dropped and the loop's prior `Paused` state is restored when capture finishes or `stop()` is called.
+
+```go
+if opts, ok, err := gamedebug.DevMovieOptions(); err == nil && ok {
+	opts.Seed = seed
+	stop, err := gamedebug.RecordMovie(cx, loop, opts)
+	if err != nil {
+		return err
+	}
+	cx.Cleanup(func() { _ = stop() })
+}
+```
+
+- **Capture source**: set `MovieOptions.Capture` to supply an `*image.RGBA` per frame (optionally pairing `MovieOptions.BeforeCapture` to snapshot engine-owned state before off-thread rasterization), or leave it nil with a live `*core.Scope` to capture `MovieOptions.Target` (or the owning surface) via `cx.Capture`.
+- **Audio**: supply `MovieOptions.Audio` (for example pulling from [`sound.SoftwareMixer`](sound.md)) with `AudioSampleRate` and `AudioChannels` to pull the exact sample count per frame offline and write `audio.wav` beside the frames (`audio: audio.wav`). When `Audio` is nil, movie mode writes video only and records `audio: video-only` in `movie.yaml`.
+- **Manifest (`movie.yaml`)**: version 1 deterministic YAML validated with unknown fields refused (`ParseMovieManifest`, `EncodeMovieManifest`, `LoadMovieManifest`), recording `version`, `fps`, `rate`, `frames`, `steps`, `size` (`width`, `height`), `seed`, optional `replay`, and `audio` (plus `audioSampleRate` and `audioChannels` when `audio.wav` is written).
+- **CLI, MCP and editor**: launch from the terminal with `go tool game dev -movie out/ -fps 60 [-frames 600] [-replay run.replay.yaml]` (read via `DevMovieOptions`), drive remotely with [`game_movie_start` / `game_movie_stop`](mcp.md), or click **Movie** in the editor's Play bar.
+- **Encoding to MP4**: encoding is left to external tools such as `ffmpeg`:
+
+```sh
+# Video only
+ffmpeg -framerate 60 -i out/frame-%06d.png -c:v libx264 -pix_fmt yuv420p trailer.mp4
+
+# With audio.wav when MovieOptions.Audio was configured
+ffmpeg -framerate 60 -i out/frame-%06d.png -i out/audio.wav -c:v libx264 -pix_fmt yuv420p -c:a aac -shortest trailer.mp4
+```
+
+Under `-tags release`, `RecordMovie` and `StartMovie` return an unavailable error and `DevMovieOptions` returns `false`.
 
 ## Runtime profiles
 
