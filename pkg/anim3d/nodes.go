@@ -120,10 +120,7 @@ func (o *OneShot) Update(dt time.Duration) Pose {
 			o.active = false
 			o.elapsed = 0
 		} else {
-			scaled := scaleDuration(dt, o.Speed)
-			if scaled < 0 {
-				scaled = 0
-			}
+			scaled := scaleNonNegDuration(dt, o.Speed, true)
 			o.elapsed += scaled
 			if o.elapsed >= o.Clip.Duration {
 				o.active = false
@@ -199,10 +196,13 @@ func (t *TimeScale) Update(dt time.Duration) Pose {
 	if t == nil || t.Source == nil {
 		return Pose{}
 	}
-	if dt <= 0 || t.Scale <= 0 {
+	if dt <= 0 || t.Scale <= 0 || math.IsNaN(float64(t.Scale)) || math.IsInf(float64(t.Scale), 0) {
 		return t.Source.Pose()
 	}
-	scaled := time.Duration(float64(dt) * float64(t.Scale))
+	scaled := scaleNonNegDuration(dt, t.Scale, false)
+	if scaled <= 0 {
+		return t.Source.Pose()
+	}
 	return t.Source.Update(scaled)
 }
 
@@ -367,7 +367,7 @@ func NewAddNode(base, add PoseSampler, ref *Pose, amount float32) *AddNode {
 		Base:          base,
 		Add:           add,
 		ReferencePose: ref,
-		Amount:        math3d.Clamp(amount, 0, 1),
+		Amount:        clampUnit(amount),
 	}
 }
 
@@ -376,10 +376,7 @@ func (a *AddNode) SetAmount(amount float32) {
 	if a == nil {
 		return
 	}
-	if math.IsNaN(float64(amount)) || math.IsInf(float64(amount), 0) {
-		amount = 0
-	}
-	a.Amount = math3d.Clamp(amount, 0, 1)
+	a.Amount = clampUnit(amount)
 }
 
 // Update advances Base and Add (or Clip) by dt and returns the composed Pose.
@@ -396,19 +393,21 @@ func (a *AddNode) Update(dt time.Duration) Pose {
 	if a.Add != nil {
 		a.Add.Update(dt)
 	} else if a.Clip != nil && dt > 0 && a.Clip.Duration > 0 {
-		scaled := scaleDuration(dt, a.Speed)
-		next := a.time + scaled
-		if a.Loop {
-			next = modDuration(next, a.Clip.Duration)
-		} else {
-			if next < 0 {
-				next = 0
+		if !math.IsNaN(float64(a.Speed)) && !math.IsInf(float64(a.Speed), 0) {
+			scaled := scaleSignedDuration(dt, a.Speed)
+			next := a.time + scaled
+			if a.Loop {
+				next = modDuration(next, a.Clip.Duration)
+			} else {
+				if next < 0 {
+					next = 0
+				}
+				if next > a.Clip.Duration {
+					next = a.Clip.Duration
+				}
 			}
-			if next > a.Clip.Duration {
-				next = a.Clip.Duration
-			}
+			a.time = next
 		}
-		a.time = next
 	}
 	return a.Pose()
 }
@@ -433,10 +432,22 @@ func (a *AddNode) Pose() Pose {
 		return Pose{}
 	}
 	if a.Base == nil {
-		return addPose
+		out := addPose
+		if a.ReferencePose != nil {
+			out = MakeAdditivePose(addPose, *a.ReferencePose)
+		}
+		if clip != nil {
+			id := math3d.TransformIdentity()
+			for j := range out.Joints {
+				if !clip.hasTrack(j) {
+					out.Joints[j] = id
+				}
+			}
+		}
+		return out
 	}
 	basePose := a.Base.Pose()
-	w := math3d.Clamp(a.Amount, 0, 1)
+	w := clampUnit(a.Amount)
 	if w <= 0 {
 		return basePose
 	}
@@ -485,7 +496,7 @@ func NewBlendNode(a, b PoseSampler, weight float32) *BlendNode {
 	return &BlendNode{
 		A:      a,
 		B:      b,
-		Weight: math3d.Clamp(weight, 0, 1),
+		Weight: clampUnit(weight),
 	}
 }
 
@@ -494,10 +505,7 @@ func (b *BlendNode) SetWeight(weight float32) {
 	if b == nil {
 		return
 	}
-	if math.IsNaN(float64(weight)) || math.IsInf(float64(weight), 0) {
-		weight = 0
-	}
-	b.Weight = math3d.Clamp(weight, 0, 1)
+	b.Weight = clampUnit(weight)
 }
 
 // Update advances both A and B by dt and returns their blended Pose.
@@ -529,7 +537,7 @@ func (b *BlendNode) Pose() Pose {
 	if b.B != nil {
 		pb = b.B.Pose()
 	}
-	w := math3d.Clamp(b.Weight, 0, 1)
+	w := clampUnit(b.Weight)
 	if b.Mask != nil {
 		return BlendPosesMasked(pa, pb, w, b.Mask)
 	}
@@ -624,7 +632,7 @@ func samplerLayerOverlay(s PoseSampler) (weight float32, clip *Clip, active bool
 			if n.Base != nil {
 				return 1, nil, false
 			}
-			return math3d.Clamp(n.Amount, 0, 1), n.Clip, true
+			return clampUnit(n.Amount), n.Clip, true
 		case *clipSampler:
 			return 1, n.clip, true
 		case *TimeScale:
@@ -674,4 +682,56 @@ func applyClipLayerPose(basePose, layerPose Pose, clip *Clip, weight float32, ma
 		}
 		return out
 	}
+}
+
+func clampUnit(v float32) float32 {
+	if math.IsNaN(float64(v)) {
+		return 0
+	}
+	if math.IsInf(float64(v), 1) {
+		return 1
+	}
+	if math.IsInf(float64(v), -1) {
+		return 0
+	}
+	return math3d.Clamp(v, 0, 1)
+}
+
+func scaleNonNegDuration(dt time.Duration, speed float32, zeroIsOne bool) time.Duration {
+	if dt <= 0 || math.IsNaN(float64(speed)) || math.IsInf(float64(speed), 0) {
+		return 0
+	}
+	if speed == 0 {
+		if zeroIsOne {
+			return dt
+		}
+		return 0
+	}
+	if speed < 0 {
+		return 0
+	}
+	scaled := float64(dt) * float64(speed)
+	const maxDur = float64(math.MaxInt64 / 2)
+	if scaled >= maxDur {
+		return time.Duration(math.MaxInt64 / 2)
+	}
+	return time.Duration(scaled)
+}
+
+func scaleSignedDuration(dt time.Duration, speed float32) time.Duration {
+	if dt == 0 || math.IsNaN(float64(speed)) || math.IsInf(float64(speed), 0) {
+		return 0
+	}
+	if speed == 0 {
+		return dt
+	}
+	scaled := float64(dt) * float64(speed)
+	const maxDur = float64(math.MaxInt64 / 2)
+	if scaled >= maxDur {
+		return time.Duration(math.MaxInt64 / 2)
+	}
+	if scaled <= -maxDur {
+		return -time.Duration(math.MaxInt64 / 2)
+	}
+	return time.Duration(scaled)
 }

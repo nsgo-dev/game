@@ -224,4 +224,43 @@ func TestLibraryAnimGraphAndSource(t *testing.T) {
 	if !ok || !bytes.Equal(src2, updated) {
 		t.Fatalf("Source after Reload = (%q, %v), want updated bytes", src2, ok)
 	}
+	// Mutating the returned slice must not affect the cached copy.
+	src2[0] = 'X'
+	src3, ok := lib.Source("anims/hero.animgraph.yaml")
+	if !ok || !bytes.Equal(src3, updated) {
+		t.Fatalf("Source after caller mutation = (%q, %v), want unmodified bytes", src3, ok)
+	}
+	// Failed Reload preserves the previous resource and raw source bytes.
+	if reloaded, err := lib.Reload("anims/hero.animgraph.yaml", []byte("type: animgraph\nversion: 1\nbogus: 1\n")); err == nil || !reloaded {
+		t.Fatalf("invalid Reload = (%v, %v), want (true, error)", reloaded, err)
+	}
+	src4, ok := lib.Source("anims/hero.animgraph.yaml")
+	if !ok || !bytes.Equal(src4, updated) {
+		t.Fatalf("Source after failed Reload = (%q, %v), want previous bytes", src4, ok)
+	}
+	// Unloaded path and nil Library return (nil, false).
+	if got, ok := lib.Source("anims/missing.animgraph.yaml"); ok || got != nil {
+		t.Fatalf("unloaded Source = (%q, %v), want (nil, false)", got, ok)
+	}
+	var nilLib *resource.Library
+	if got, ok := nilLib.Source("anims/hero.animgraph.yaml"); ok || got != nil {
+		t.Fatalf("nil Library Source = (%q, %v), want (nil, false)", got, ok)
+	}
+}
+
+func TestAnimGraphRefusesUnknownFields(t *testing.T) {
+	const base = "type: animgraph\nversion: 1\nmodel: models/hero.glb\nparams: [{name: attack, type: trigger}]\nroot:\n  layers:\n"
+	for _, tc := range []struct{ name, body string }{
+		{"TopLevel", base + "    - name: base\n      clip: Idle\nextraField: 1\n"},
+		{"Layer", base + "    - name: base\n      clip: Idle\n      unknownLayerOpt: true\n"},
+		{"State", base + "    - name: base\n      machine:\n        entry: idle\n        states:\n          - name: idle\n            clip: Idle\n            badStateKey: 1\n"},
+		{"OneShot", base + "    - name: upper\n      oneShot: {clip: Slash, fire: attack, bogus: 1}\n"},
+		{"Mask", base + "    - name: base\n      clip: Idle\n      mask: {branch: Spine, weight: 1, bogus: 2}\n"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if _, err := resource.Parse([]byte(tc.body)); err == nil {
+				t.Fatal("expected unknown-field parse error, got nil")
+			}
+		})
+	}
 }

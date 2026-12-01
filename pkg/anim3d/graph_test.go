@@ -793,3 +793,153 @@ root:
 		assertPosesEqual(t, "roundtrip pose", g1.Update(50*time.Millisecond), g2.Update(50*time.Millisecond), 0)
 	}
 }
+
+func TestGraphUnskinnedBoneMaskAndEdgeCases(t *testing.T) {
+	// 1. Unskinned glTF doc resolves bone masks via doc.Nodes hierarchy.
+	unskinned := buildHeroGraphDoc()
+	unskinned.Skins = nil
+	const unskinnedYAML = `type: animgraph
+version: 1
+model: models/prop.glb
+params:
+  - name: attack
+    type: trigger
+  - name: upperWeight
+    type: float
+root:
+  layers:
+    - name: base
+      clip: Idle
+    - name: upper
+      oneShot:
+        clip: Slash
+        fire: attack
+        fadeIn: 0
+        fadeOut: 0
+      mask:
+        branch: Spine
+        weight: 1
+        bones:
+          - bone: Head
+            weight: 0
+      weightParam: upperWeight
+`
+	g, err := anim3d.ParseGraph([]byte(unskinnedYAML), unskinned)
+	if err != nil {
+		t.Fatalf("ParseGraph unskinned: %v", err)
+	}
+	g.SetFloat("upperWeight", 0.5)
+	// Float path reflects weightParam immediately before Update.
+	if got := g.Float("parameters/upper/weight"); !approxEqual(got, 0.5, 1e-4) {
+		t.Fatalf("Float(parameters/upper/weight) = %v, want 0.5", got)
+	}
+	g.Trigger("attack")
+	p := g.Update(50 * time.Millisecond)
+	// Spine (node 2) blended halfway from Idle(0) to Slash(5) -> 2.5.
+	// Head (node 4) explicitly overridden to weight 0 -> stays Idle(0).
+	// Hips (node 1) outside Spine branch -> stays Idle(0).
+	if !approxEqual(p.Joints[2].Pos.X, 2.5, 1e-4) || !approxEqual(p.Joints[4].Pos.X, 0, 1e-4) || !approxEqual(p.Joints[1].Pos.X, 0, 1e-4) {
+		t.Fatalf("unskinned mask pose: Hips.X=%v Spine.X=%v Head.X=%v, want 0 / 2.5 / 0", p.Joints[1].Pos.X, p.Joints[2].Pos.X, p.Joints[4].Pos.X)
+	}
+
+	// 2. TimeSeek with BOTH initial time and param preserves initial time AND re-seeks on repeated SetFloat with same value.
+	doc := buildHeroGraphDoc()
+	const seekYAML = `type: animgraph
+version: 1
+model: models/hero.glb
+params:
+  - name: scrub
+    type: float
+root:
+  layers:
+    - name: walk
+      clip: Walk
+      timeSeek:
+        time: 0.5
+        param: scrub
+`
+	gs, err := anim3d.ParseGraph([]byte(seekYAML), doc)
+	if err != nil {
+		t.Fatalf("ParseGraph timeSeek: %v", err)
+	}
+	// Initial time: 0.5s must NOT be overwritten by default param value 0.
+	if p0 := gs.Pose(); !approxEqual(p0.Joints[1].Pos.X, 1.0, 1e-4) {
+		t.Fatalf("initial timeSeek Pose Hips.X = %v, want 1.0", p0.Joints[1].Pos.X)
+	}
+	// Advance by 200ms -> t = 0.7s -> Walk Hips.X = 1.4.
+	if p1 := gs.Update(200 * time.Millisecond); !approxEqual(p1.Joints[1].Pos.X, 1.4, 1e-4) {
+		t.Fatalf("after +200ms Hips.X = %v, want 1.4", p1.Joints[1].Pos.X)
+	}
+	// Explicitly SetFloat("scrub", 0.5), advance, then SetFloat("scrub", 0.5) AGAIN to re-seek back to 0.5s.
+	gs.SetFloat("scrub", 0.5)
+	if got := gs.Float("parameters/walk/time_seek"); !approxEqual(got, 0.5, 1e-4) {
+		t.Fatalf("pending time_seek Float = %v, want 0.5", got)
+	}
+	if p2 := gs.Pose(); !approxEqual(p2.Joints[1].Pos.X, 1.0, 1e-4) {
+		t.Fatalf("after first scrub=0.5 Hips.X = %v, want 1.0", p2.Joints[1].Pos.X)
+	}
+	gs.Update(250 * time.Millisecond) // t = 0.75s -> X = 1.5
+	gs.SetFloat("scrub", 0.5)         // same value again must still re-seek back to 0.5s!
+	if p3 := gs.Pose(); !approxEqual(p3.Joints[1].Pos.X, 1.0, 1e-4) {
+		t.Fatalf("after repeated scrub=0.5 Hips.X = %v, want 1.0", p3.Joints[1].Pos.X)
+	}
+
+	// 3. Two machine layers with identical state name "idle" both sync their own timeScale bindings, and wildcard "*" transition works.
+	const twoMachinesYAML = `type: animgraph
+version: 1
+model: models/hero.glb
+params:
+  - name: rateA
+    type: float
+  - name: rateB
+    type: float
+  - name: goJump
+    type: bool
+root:
+  layers:
+    - name: lower
+      machine:
+        entry: idle
+        states:
+          - name: idle
+            clip: Walk
+            timeScale:
+              param: rateA
+          - name: jump
+            clip: Jump
+        transitions:
+          - from: '*'
+            to: jump
+            when: goJump
+            xfade: 0
+    - name: upper
+      machine:
+        entry: idle
+        states:
+          - name: idle
+            clip: Walk
+            timeScale:
+              param: rateB
+      mask:
+        branch: Spine
+        weight: 1
+`
+	gm, err := anim3d.ParseGraph([]byte(twoMachinesYAML), doc)
+	if err != nil {
+		t.Fatalf("ParseGraph twoMachines: %v", err)
+	}
+	gm.SetFloat("rateA", 0)
+	gm.SetFloat("rateB", 2)
+	// Walk animates Hips.X 0->2 and Spine.X 0->0.4 over 1s.
+	// With rateA=0 and rateB=2 over 250ms: Hips stays at 0 (lower paused), Spine advances 500ms -> 0.2!
+	pm := gm.Update(250 * time.Millisecond)
+	if !approxEqual(pm.Joints[1].Pos.X, 0, 1e-4) || !approxEqual(pm.Joints[2].Pos.X, 0.2, 1e-4) {
+		t.Fatalf("duplicate state name timeScales: Hips.X=%v Spine.X=%v, want 0 / 0.2", pm.Joints[1].Pos.X, pm.Joints[2].Pos.X)
+	}
+	// Wildcard "*" transition fires when goJump becomes true.
+	gm.SetBool("goJump", true)
+	gm.Update(16 * time.Millisecond)
+	if gm.LayerState("lower") != "jump" {
+		t.Fatalf("wildcard transition state = %q, want jump", gm.LayerState("lower"))
+	}
+}

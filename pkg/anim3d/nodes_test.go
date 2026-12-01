@@ -282,3 +282,176 @@ func TestStateMachineTravel(t *testing.T) {
 		t.Fatalf("after SetState: target=%q state=%q", sm.TravelTarget(), sm.CurrentState())
 	}
 }
+
+func TestOneShotEdgeCases(t *testing.T) {
+	baseClip := makeConstClip("Idle", time.Second, 2, 1, 2, true)
+	slashClip := makeConstClip("Slash", 400*time.Millisecond, 2, 1, 12, false)
+
+	// Zero FadeIn and FadeOut: immediate full weight until completion.
+	instant := anim3d.NewOneShot(slashClip, 0, 0)
+	instant.Base = anim3d.NewTimeSeek(baseClip)
+	instant.Fire()
+	if w := instant.Weight(); w != 1 {
+		t.Fatalf("zero-fade weight at t=0 = %v, want 1", w)
+	}
+	p := instant.Update(-50 * time.Millisecond) // negative dt clamped to 0
+	if !instant.Active() || !approxEqual(p.Joints[1].Pos.X, 12, 1e-4) {
+		t.Fatalf("negative dt pose = %v active=%v, want 12/true", p.Joints[1].Pos.X, instant.Active())
+	}
+	p = instant.Update(400 * time.Millisecond)
+	if instant.Active() || instant.Weight() != 0 || !approxEqual(p.Joints[1].Pos.X, 2, 1e-4) {
+		t.Fatalf("zero-fade completion: active=%v weight=%v X=%v", instant.Active(), instant.Weight(), p.Joints[1].Pos.X)
+	}
+
+	// Re-fire during fade-out restarts cleanly from t=0.
+	refire := anim3d.NewOneShot(slashClip, 100*time.Millisecond, 200*time.Millisecond)
+	refire.Fire()
+	refire.Update(300 * time.Millisecond) // halfway through fade-out: weight 0.5
+	if !approxEqual(refire.Weight(), 0.5, 1e-4) {
+		t.Fatalf("pre-refire weight = %v, want 0.5", refire.Weight())
+	}
+	refire.Fire()
+	if refire.Time() != 0 || refire.Weight() != 0 {
+		t.Fatalf("after re-fire: time=%v weight=%v, want 0/0", refire.Time(), refire.Weight())
+	}
+	refire.Update(50 * time.Millisecond)
+	if !approxEqual(refire.Weight(), 0.5, 1e-4) {
+		t.Fatalf("post-refire fadeIn weight = %v, want 0.5", refire.Weight())
+	}
+
+	// Non-finite Speed does not corrupt elapsed time or panic.
+	refire.Speed = float32(math.NaN())
+	refire.Update(50 * time.Millisecond)
+	if refire.Time() != 50*time.Millisecond || !refire.Active() {
+		t.Fatalf("NaN speed corrupted time=%v active=%v", refire.Time(), refire.Active())
+	}
+
+	// Zero-duration clip stays inactive.
+	zeroClip := makeConstClip("Empty", 0, 1, 0, 1, false)
+	emptyOS := anim3d.NewOneShot(zeroClip, 0, 0)
+	emptyOS.Fire()
+	if emptyOS.Active() || emptyOS.Weight() != 0 {
+		t.Fatalf("zero-duration clip should remain inactive: active=%v weight=%v", emptyOS.Active(), emptyOS.Weight())
+	}
+}
+
+func TestNodesNaNAndAddNodeStandaloneInLayerStack(t *testing.T) {
+	ramp := makeRampClip("Ramp", time.Second, 2, 0, 0, 10, true)
+
+	// TimeScale handles direct NaN / +Inf / negative Scale mutations safely.
+	ts := anim3d.NewTimeScale(anim3d.NewTimeSeek(ramp), 1)
+	ts.Update(200 * time.Millisecond) // X = 2
+	for _, bad := range []float32{float32(math.NaN()), float32(math.Inf(1)), float32(math.Inf(-1)), -2} {
+		ts.Scale = bad
+		p := ts.Update(200 * time.Millisecond)
+		if !approxEqual(p.Joints[0].Pos.X, 2, 1e-4) {
+			t.Fatalf("TimeScale with Scale=%v moved X to %v, want 2", bad, p.Joints[0].Pos.X)
+		}
+	}
+
+	// AddNode with Base == nil and ReferencePose != nil inside a LayerAdditive LayerStack
+	// evaluates the additive delta pose (leaving untracked joints at identity).
+	baseClip := makeConstClip("Idle", time.Second, 2, 0, 3, true)
+	baseClip.Tracks = append(baseClip.Tracks, anim3d.JointTrack{
+		JointIndex: 1,
+		Translations: []anim3d.Vec3Keyframe{
+			{Time: 0, Value: math3d.Vec3{X: 10}},
+			{Time: time.Second, Value: math3d.Vec3{X: 10}},
+		},
+	})
+	recoilClip := makeConstClip("Recoil", time.Second, 2, 0, 7, true) // only tracks joint 0
+	refPose := baseClip.Sample(0)
+
+	addStandalone := &anim3d.AddNode{
+		Clip:          recoilClip,
+		ReferencePose: &refPose,
+		Amount:        0.5,
+		Loop:          true,
+	}
+	stack := anim3d.NewLayerStack(2)
+	stack.AddLayer(anim3d.AnimLayer{Name: "base", Mode: anim3d.LayerOverride, Weight: 1, Sampler: anim3d.NewTimeSeek(baseClip)})
+	stack.AddLayer(anim3d.AnimLayer{Name: "recoil", Mode: anim3d.LayerAdditive, Weight: 1, Sampler: addStandalone})
+	p := stack.Update(100 * time.Millisecond)
+	// Joint 0: base 3 + (7 - 3) * 0.5 = 5; Joint 1 untracked by Recoil stays 10.
+	if !approxEqual(p.Joints[0].Pos.X, 5, 1e-4) || !approxEqual(p.Joints[1].Pos.X, 10, 1e-4) {
+		t.Fatalf("standalone AddNode in LayerStack = (%v, %v), want (5, 10)", p.Joints[0].Pos.X, p.Joints[1].Pos.X)
+	}
+
+	// NaN Amount / Weight do not produce NaN poses.
+	addStandalone.Amount = float32(math.NaN())
+	pNaN := stack.Evaluate()
+	if math.IsNaN(float64(pNaN.Joints[0].Pos.X)) || !approxEqual(pNaN.Joints[0].Pos.X, 3, 1e-4) {
+		t.Fatalf("NaN AddNode.Amount produced %v, want 3", pNaN.Joints[0].Pos.X)
+	}
+	bn := anim3d.NewBlendNode(anim3d.NewTimeSeek(baseClip), anim3d.NewTimeSeek(recoilClip), float32(math.NaN()))
+	bn.Weight = float32(math.NaN())
+	bp := bn.Pose()
+	if math.IsNaN(float64(bp.Joints[0].Pos.X)) || !approxEqual(bp.Joints[0].Pos.X, 3, 1e-4) {
+		t.Fatalf("NaN BlendNode.Weight produced %v, want 3", bp.Joints[0].Pos.X)
+	}
+}
+
+func TestStateMachineTravelCyclesWildcardsAndZeroHops(t *testing.T) {
+	a := makeConstClip("A", time.Second, 1, 0, 1, true)
+	b := makeConstClip("B", time.Second, 1, 0, 2, true)
+	c := makeConstClip("C", time.Second, 1, 0, 3, true)
+	d := makeConstClip("D", time.Second, 1, 0, 4, true)
+	dead := makeConstClip("Dead", time.Second, 1, 0, 9, true)
+
+	sm := anim3d.NewStateMachine("a")
+	sm.AddState(anim3d.State{Name: "a", Clip: a})
+	sm.AddState(anim3d.State{Name: "b", Clip: b})
+	sm.AddState(anim3d.State{Name: "c", Clip: c})
+	sm.AddState(anim3d.State{Name: "d", Clip: d})
+	sm.AddState(anim3d.State{Name: "dead", Clip: dead})
+
+	// Cycle a <-> b, zero-duration hop b -> c, wildcard * -> d; dead is unreachable.
+	sm.AddTransition(anim3d.Transition{From: "a", To: "b", BlendDuration: 100 * time.Millisecond})
+	sm.AddTransition(anim3d.Transition{From: "b", To: "a", BlendDuration: 100 * time.Millisecond})
+	sm.AddTransition(anim3d.Transition{From: "b", To: "c", BlendDuration: 0})
+	sm.AddTransition(anim3d.Transition{From: "", To: "d", BlendDuration: 50 * time.Millisecond})
+
+	// Unreachable target in a cyclic graph returns false cleanly without hanging.
+	if sm.Travel("dead") {
+		t.Fatal("Travel(dead) = true, want false")
+	}
+
+	// Wildcard transition gives a 1-hop path a -> d.
+	if !sm.Travel("d") {
+		t.Fatal("Travel(d) via wildcard = false, want true")
+	}
+	if sm.CurrentState() != "d" || !sm.IsBlending() {
+		t.Fatalf("after wildcard Travel(d): state=%q blending=%v", sm.CurrentState(), sm.IsBlending())
+	}
+	sm.Update(50 * time.Millisecond)
+	if sm.IsBlending() || sm.TravelTarget() != "" {
+		t.Fatalf("after wildcard arrival: blending=%v target=%q", sm.IsBlending(), sm.TravelTarget())
+	}
+
+	// Multi-hop ending in a zero-duration hop: a -> b (100ms) -> c (0ms).
+	sm.SetState("a", 0)
+	if !sm.Travel("c") {
+		t.Fatal("Travel(c) = false, want true")
+	}
+	// A failed travel while active must not cancel the active travel.
+	if sm.Travel("dead") {
+		t.Fatal("Travel(dead) while travelling = true, want false")
+	}
+	if sm.TravelTarget() != "c" {
+		t.Fatalf("TravelTarget clobbered by failed Travel: got %q, want c", sm.TravelTarget())
+	}
+	sm.Update(100 * time.Millisecond)
+	if sm.CurrentState() != "c" || sm.IsBlending() || sm.TravelTarget() != "" {
+		t.Fatalf("after zero-duration final hop: state=%q blending=%v target=%q", sm.CurrentState(), sm.IsBlending(), sm.TravelTarget())
+	}
+
+	// Traveling to current state cancels active travel and returns true.
+	sm.SetState("a", 0)
+	sm.Travel("c")
+	if !sm.Travel("b") {
+		t.Fatal("Travel(current=b) = false, want true")
+	}
+	if sm.TravelTarget() != "" {
+		t.Fatalf("Travel(current) did not cancel travel: target=%q", sm.TravelTarget())
+	}
+}

@@ -31,6 +31,7 @@ type Graph struct {
 
 	paramTypes map[string]animclip.ParamType
 	floats     map[string]float32
+	floatGen   map[string]uint64
 	bools      map[string]bool
 	triggers   map[string]bool
 
@@ -57,10 +58,10 @@ type graphLayer struct {
 	blend   *BlendNode
 	bndBind *floatBinding
 
-	blend1Ds  []*blend1DBinding
-	blend2Ds  []*blend2DBinding
-	timeScale *timeScaleBinding
-	timeSeek  *timeSeekBinding
+	blend1Ds   []*blend1DBinding
+	blend2Ds   []*blend2DBinding
+	timeScales []*timeScaleBinding
+	timeSeeks  []*timeSeekBinding
 }
 
 type graphNodeRef struct {
@@ -97,10 +98,9 @@ type timeScaleBinding struct {
 }
 
 type timeSeekBinding struct {
-	node      *TimeSeek
-	param     string
-	hasLast   bool
-	lastParam float32
+	node    *TimeSeek
+	param   string
+	lastGen uint64
 }
 
 // LoadGraph loads the animgraph resource at path from lib, resolves every clip
@@ -198,6 +198,7 @@ func buildGraph(ag *resource.AnimGraph, doc *gltf.Document) (*Graph, error) {
 		stack:        NewLayerStack(len(doc.Nodes)),
 		paramTypes:   paramTypes,
 		floats:       make(map[string]float32),
+		floatGen:     make(map[string]uint64),
 		bools:        make(map[string]bool),
 		triggers:     make(map[string]bool),
 		machinesByID: make(map[string]*StateMachine),
@@ -267,13 +268,15 @@ func buildGraph(ag *resource.AnimGraph, doc *gltf.Document) (*Graph, error) {
 
 		switch {
 		case l.Machine != nil:
-			sm, stateNodes, b1s, b2s, err := g.buildMachine(l.Machine, lPath+".machine", resolveClip)
+			sm, stateNodes, b1s, b2s, tss, tks, err := g.buildMachine(l.Machine, lPath+".machine", resolveClip)
 			if err != nil {
 				return nil, err
 			}
 			gl.machine = sm
 			gl.blend1Ds = append(gl.blend1Ds, b1s...)
 			gl.blend2Ds = append(gl.blend2Ds, b2s...)
+			gl.timeScales = append(gl.timeScales, tss...)
+			gl.timeSeeks = append(gl.timeSeeks, tks...)
 			g.machines = append(g.machines, sm)
 			g.machinesByID[l.Name] = sm
 			for name, ref := range stateNodes {
@@ -405,8 +408,9 @@ func buildGraph(ag *resource.AnimGraph, doc *gltf.Document) (*Graph, error) {
 			if l.TimeSeek.Time != nil {
 				tk.Seek(graphDurationFromSeconds(*l.TimeSeek.Time))
 			}
-			gl.timeSeek = &timeSeekBinding{node: tk, param: l.TimeSeek.Param}
-			nodeRef.timeSeek = gl.timeSeek
+			tkBind := &timeSeekBinding{node: tk, param: l.TimeSeek.Param}
+			gl.timeSeeks = append(gl.timeSeeks, tkBind)
+			nodeRef.timeSeek = tkBind
 			sampler = tk
 		}
 
@@ -418,13 +422,14 @@ func buildGraph(ag *resource.AnimGraph, doc *gltf.Document) (*Graph, error) {
 				initScale = 0
 			}
 			ts := NewTimeScale(sampler, initScale)
-			gl.timeScale = &timeScaleBinding{
+			tsBind := &timeScaleBinding{
 				node:       ts,
 				param:      l.TimeScale.Param,
 				hasScale:   l.TimeScale.Scale != nil,
 				fixedScale: initScale,
 			}
-			nodeRef.timeScale = gl.timeScale
+			gl.timeScales = append(gl.timeScales, tsBind)
+			nodeRef.timeScale = tsBind
 			sampler = ts
 		}
 
@@ -439,6 +444,20 @@ func buildGraph(ag *resource.AnimGraph, doc *gltf.Document) (*Graph, error) {
 
 		g.layers = append(g.layers, gl)
 		g.layersByName[l.Name] = gl
+		if existing := g.nodesByName[l.Name]; existing != nil && existing.layer == gl {
+			if nodeRef.blend1D == nil {
+				nodeRef.blend1D = existing.blend1D
+			}
+			if nodeRef.blend2D == nil {
+				nodeRef.blend2D = existing.blend2D
+			}
+			if nodeRef.timeScale == nil {
+				nodeRef.timeScale = existing.timeScale
+			}
+			if nodeRef.timeSeek == nil {
+				nodeRef.timeSeek = existing.timeSeek
+			}
+		}
 		g.nodesByName[l.Name] = nodeRef
 	}
 
@@ -450,11 +469,13 @@ func (g *Graph) buildMachine(
 	m *resource.AnimGraphMachine,
 	path string,
 	resolveClip func(name, fieldPath string, loop bool) (*Clip, error),
-) (*StateMachine, map[string]*graphNodeRef, []*blend1DBinding, []*blend2DBinding, error) {
+) (*StateMachine, map[string]*graphNodeRef, []*blend1DBinding, []*blend2DBinding, []*timeScaleBinding, []*timeSeekBinding, error) {
 	sm := NewStateMachine(m.Entry)
 	stateNodes := make(map[string]*graphNodeRef, len(m.States))
 	var b1s []*blend1DBinding
 	var b2s []*blend2DBinding
+	var tss []*timeScaleBinding
+	var tks []*timeSeekBinding
 
 	for i, st := range m.States {
 		sPath := fmt.Sprintf("%s.states[%d]", path, i)
@@ -471,7 +492,7 @@ func (g *Graph) buildMachine(
 		case st.Clip != "":
 			clip, err := resolveClip(st.Clip, sPath+".clip", loop)
 			if err != nil {
-				return nil, nil, nil, nil, err
+				return nil, nil, nil, nil, nil, nil, err
 			}
 			if hasWrap {
 				wrapped = newClipSampler(clip, loop)
@@ -482,7 +503,7 @@ func (g *Graph) buildMachine(
 		case st.Blend1D != nil:
 			bs, err := buildBlend1D(st.Blend1D, sPath+".blend1d", loop, resolveClip)
 			if err != nil {
-				return nil, nil, nil, nil, err
+				return nil, nil, nil, nil, nil, nil, err
 			}
 			bind := &blend1DBinding{bs: bs, param: st.Blend1D.Param}
 			b1s = append(b1s, bind)
@@ -497,7 +518,7 @@ func (g *Graph) buildMachine(
 		case st.Blend2D != nil:
 			bs, err := buildBlend2D(st.Blend2D, sPath+".blend2d", loop, resolveClip)
 			if err != nil {
-				return nil, nil, nil, nil, err
+				return nil, nil, nil, nil, nil, nil, err
 			}
 			bind := &blend2DBinding{bs: bs, paramX: st.Blend2D.ParamX, paramY: st.Blend2D.ParamY}
 			b2s = append(b2s, bind)
@@ -523,7 +544,9 @@ func (g *Graph) buildMachine(
 				if st.TimeSeek.Time != nil {
 					tk.Seek(graphDurationFromSeconds(*st.TimeSeek.Time))
 				}
-				ref.timeSeek = &timeSeekBinding{node: tk, param: st.TimeSeek.Param}
+				tkBind := &timeSeekBinding{node: tk, param: st.TimeSeek.Param}
+				tks = append(tks, tkBind)
+				ref.timeSeek = tkBind
 				wrapped = tk
 			}
 			if st.TimeScale != nil {
@@ -534,12 +557,14 @@ func (g *Graph) buildMachine(
 					initScale = 0
 				}
 				ts := NewTimeScale(wrapped, initScale)
-				ref.timeScale = &timeScaleBinding{
+				tsBind := &timeScaleBinding{
 					node:       ts,
 					param:      st.TimeScale.Param,
 					hasScale:   st.TimeScale.Scale != nil,
 					fixedScale: initScale,
 				}
+				tss = append(tss, tsBind)
+				ref.timeScale = tsBind
 				wrapped = ts
 			}
 			state.Sampler = wrapped
@@ -555,7 +580,7 @@ func (g *Graph) buildMachine(
 		if expr := strings.TrimSpace(tr.When); expr != "" {
 			cond, err := animclip.CompileCondition(expr, g.paramTypes)
 			if err != nil {
-				return nil, nil, nil, nil, loaderr.Errorf(tPath+".when", "reference declared parameters with valid condition syntax", "anim3d: animgraph transition %s -> %s condition %q: %v", tr.From, tr.To, tr.When, err)
+				return nil, nil, nil, nil, nil, nil, loaderr.Errorf(tPath+".when", "reference declared parameters with valid condition syntax", "anim3d: animgraph transition %s -> %s condition %q: %v", tr.From, tr.To, tr.When, err)
 			}
 			whenFn = func() bool {
 				return cond.Eval(g.evalFloat, g.evalBool)
@@ -573,7 +598,7 @@ func (g *Graph) buildMachine(
 		})
 	}
 
-	return sm, stateNodes, b1s, b2s, nil
+	return sm, stateNodes, b1s, b2s, tss, tks, nil
 }
 
 func buildBlend1D(
@@ -697,6 +722,7 @@ func (g *Graph) SetFloat(name string, value float32) {
 		return
 	}
 	g.floats[name] = value
+	g.floatGen[name]++
 }
 
 func (g *Graph) setNodeFloat(nodeName, prop string, value float32) {
@@ -708,17 +734,20 @@ func (g *Graph) setNodeFloat(nodeName, prop string, value float32) {
 	case "blend_position":
 		if ref.blend1D != nil {
 			g.floats[ref.blend1D.param] = value
+			g.floatGen[ref.blend1D.param]++
 			ref.blend1D.bs.SetParam(value)
 		}
 	case "blend_position.x":
 		if ref.blend2D != nil {
 			g.floats[ref.blend2D.paramX] = value
+			g.floatGen[ref.blend2D.paramX]++
 			_, y := ref.blend2D.bs.Params()
 			ref.blend2D.bs.SetParams(value, y)
 		}
 	case "blend_position.y":
 		if ref.blend2D != nil {
 			g.floats[ref.blend2D.paramY] = value
+			g.floatGen[ref.blend2D.paramY]++
 			x, _ := ref.blend2D.bs.Params()
 			ref.blend2D.bs.SetParams(x, value)
 		}
@@ -737,6 +766,9 @@ func (g *Graph) setNodeFloat(nodeName, prop string, value float32) {
 				value = 0
 			}
 			ref.timeSeek.node.Seek(graphDurationFromSeconds(value))
+			if ref.timeSeek.param != "" {
+				ref.timeSeek.lastGen = g.floatGen[ref.timeSeek.param]
+			}
 		}
 	case "weight":
 		if ref.layer != nil {
@@ -796,24 +828,34 @@ func (g *Graph) nodeFloat(nodeName, prop string) float32 {
 			return g.floats[ref.blend2D.paramY]
 		}
 	case "time_scale":
-		if ref.timeScale != nil {
-			return ref.timeScale.node.Scale
+		if ts := ref.timeScale; ts != nil {
+			return g.effectiveTimeScale(ts)
 		}
 	case "time_seek", "seek":
-		if ref.timeSeek != nil {
-			return float32(ref.timeSeek.node.Time().Seconds())
+		if tk := ref.timeSeek; tk != nil {
+			if tk.param != "" && g.floatGen[tk.param] != tk.lastGen {
+				v := g.floats[tk.param]
+				if v < 0 {
+					return 0
+				}
+				return v
+			}
+			return float32(tk.node.Time().Seconds())
 		}
 	case "weight":
 		if ref.layer != nil {
+			if ref.layer.weightParam != "" && !ref.layer.weightFixed {
+				return clampUnit(g.floats[ref.layer.weightParam])
+			}
 			return ref.layer.baseWeight
 		}
 	case "add_amount":
-		if ref.layer != nil && ref.layer.add != nil {
-			return ref.layer.add.Amount
+		if ref.layer != nil && ref.layer.addBind != nil {
+			return clampUnit(g.effectiveFloatBinding(ref.layer.addBind))
 		}
 	case "blend_amount":
-		if ref.layer != nil && ref.layer.blend != nil {
-			return ref.layer.blend.Weight
+		if ref.layer != nil && ref.layer.bndBind != nil {
+			return clampUnit(g.effectiveFloatBinding(ref.layer.bndBind))
 		}
 	}
 	return 0
@@ -996,6 +1038,35 @@ func (g *Graph) Pose() Pose {
 	return g.stack.Evaluate()
 }
 
+func (g *Graph) effectiveFloatBinding(fb *floatBinding) float32 {
+	if fb.override != nil {
+		return *fb.override
+	}
+	if fb.param != "" {
+		return g.floats[fb.param]
+	}
+	return fb.fixedValue
+}
+
+func (g *Graph) effectiveTimeScale(ts *timeScaleBinding) float32 {
+	var s float32
+	switch {
+	case ts.override != nil:
+		s = *ts.override
+	case ts.param != "":
+		s = g.floats[ts.param]
+		if ts.hasScale {
+			s *= ts.fixedScale
+		}
+	default:
+		s = ts.fixedScale
+	}
+	if math.IsNaN(float64(s)) || math.IsInf(float64(s), 0) || s < 0 {
+		return 0
+	}
+	return s
+}
+
 func (g *Graph) syncBindings() {
 	for _, sm := range g.machines {
 		for name, v := range g.floats {
@@ -1010,48 +1081,27 @@ func (g *Graph) syncBindings() {
 			b.bs.SetParams(g.floats[b.paramX], g.floats[b.paramY])
 		}
 		if gl.add != nil && gl.addBind != nil {
-			val := gl.addBind.fixedValue
-			if gl.addBind.override != nil {
-				val = *gl.addBind.override
-			} else if gl.addBind.param != "" {
-				val = g.floats[gl.addBind.param]
-			}
-			gl.add.SetAmount(val)
+			gl.add.SetAmount(g.effectiveFloatBinding(gl.addBind))
 		}
 		if gl.blend != nil && gl.bndBind != nil {
-			val := gl.bndBind.fixedValue
-			if gl.bndBind.override != nil {
-				val = *gl.bndBind.override
-			} else if gl.bndBind.param != "" {
-				val = g.floats[gl.bndBind.param]
-			}
-			gl.blend.SetWeight(val)
+			gl.blend.SetWeight(g.effectiveFloatBinding(gl.bndBind))
 		}
 		if gl.weightParam != "" && !gl.weightFixed {
-			w := math3d.Clamp(g.floats[gl.weightParam], 0, 1)
+			w := clampUnit(g.floats[gl.weightParam])
 			g.stack.SetLayerWeight(gl.name, w)
 		} else {
 			g.stack.SetLayerWeight(gl.name, gl.baseWeight)
 		}
-	}
-	for _, ref := range g.nodesByName {
-		if ts := ref.timeScale; ts != nil {
-			if ts.override != nil {
-				ts.node.SetScale(*ts.override)
-			} else if ts.param != "" {
-				s := g.floats[ts.param]
-				if ts.hasScale {
-					s *= ts.fixedScale
-				}
-				ts.node.SetScale(s)
-			}
+		for _, ts := range gl.timeScales {
+			ts.node.SetScale(g.effectiveTimeScale(ts))
 		}
-		if tk := ref.timeSeek; tk != nil && tk.param != "" {
-			v := g.floats[tk.param]
-			if !tk.hasLast || v != tk.lastParam {
-				tk.hasLast = true
-				tk.lastParam = v
-				tk.node.Seek(graphDurationFromSeconds(v))
+		for _, tk := range gl.timeSeeks {
+			if tk.param == "" {
+				continue
+			}
+			if gen := g.floatGen[tk.param]; gen != tk.lastGen {
+				tk.lastGen = gen
+				tk.node.Seek(graphDurationFromSeconds(g.floats[tk.param]))
 			}
 		}
 	}

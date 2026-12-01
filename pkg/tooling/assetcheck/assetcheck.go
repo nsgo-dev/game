@@ -7,6 +7,7 @@
 //   - scenes, files named *.scene.yaml or *.scene.yml, parsed and validated by sceneformat, whose tilemap sources (Tiled .tmj and .tmx maps and LDtk .ldtk projects, with the level they name), YAML tilesets, sprite and tileset atlases and materials must exist and load, whose glTF models (.gltf or .glb) must exist and load with gltf.LoadFS and hold the node or mesh an object names, whose sprite frames and tile IDs must be in their atlases and tilesets, which must resolve with sceneformat.Resolve when they instance or inherit other scenes, and whose connections must name objects of the scene, counting the objects the scenes it instances and inherits bring, and, given the game's component types (Options.Components), events and handlers those objects' components declare;
 //   - YAML tilesets, files named *.tileset.yaml or *.tileset.yml, parsed and validated by tilemap.ParseTileset, whose grid image must exist and be large enough for their columns and tile count, or whose atlas must exist and hold their frames;
 //   - cutscenes, files named *.cutscene.yaml or *.cutscene.yml, parsed and validated by cutscene, whose video or timeline audio sources and scene file must exist, whose actor and camera target object IDs must exist in the referenced scene, and whose dialogue line IDs must exist in the project's localization YAML string tables;
+//   - 3D animation graphs, files named *.animgraph.yaml or *.animgraph.yml, parsed and validated by resource and anim3d, whose referenced glTF/GLB model must exist and load, whose clip names must exist in the model, whose bone masks must name bones in the model's skin (or node hierarchy when unskinned), and whose transition conditions must compile against declared parameters;
 //   - 3D world files named *.gridmap.yaml/.yml, *.terrain.yaml/.yml and *.foliage.yaml/.yml, parsed and validated by world3d, whose referenced mesh libraries (and their tile names for .gltf libraries), heightmaps, splat maps, layer textures, terrain definitions, foliage meshes, materials and density maps must exist and decode;
 //   - Tiled maps (.tmj) and tilesets (.tsj), whose external tilesets must be JSON tilesets (.tsj or .json) that exist, whose tileset and image-layer images must exist, and which must load with tilemap.LoadTiled;
 //   - LDtk projects (.ldtk), whose tileset images and level backgrounds must exist, whose levels must not be saved in separate files, which tilemap.LoadLDtkAll does not read, and which must load with tilemap.LoadLDtkAll;
@@ -621,6 +622,9 @@ func (r *Report) Summary() string {
 	}
 	if r.States > 0 {
 		counts += ", " + plural(r.States, "state machine", "state machines")
+	}
+	if r.AnimGraphs > 0 {
+		counts += ", " + plural(r.AnimGraphs, "anim graph", "anim graphs")
 	}
 	if r.Vars > 0 {
 		counts += ", " + plural(r.Vars, "vars file", "vars files")

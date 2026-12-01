@@ -110,6 +110,9 @@ root:
 	if !rep.OK() {
 		t.Fatalf("unexpected problems: %v", rep.Problems)
 	}
+	if !strings.Contains(rep.Summary(), "1 anim graph") {
+		t.Fatalf("Summary() = %q, want substring %q", rep.Summary(), "1 anim graph")
+	}
 
 	// Broken clip and bone are reported with exact file and line.
 	badBone := strings.Replace(validGraph, "branch: Spine", "branch: GhostBone", 1)
@@ -127,5 +130,42 @@ root:
 	prob := repBad.Problems[0]
 	if prob.File != "anims/hero.animgraph.yaml" || prob.Line != 22 || !strings.Contains(prob.Message, "GhostBone") {
 		t.Fatalf("Problem = %+v, want anims/hero.animgraph.yaml:22 mentioning GhostBone", prob)
+	}
+
+	// Path traversal on model is refused at the model line.
+	traversal := strings.Replace(validGraph, "model: models/hero.gltf", "model: ../escape.gltf", 1)
+	repTrav, err := assetcheck.Check(fstest.MapFS{
+		"models/hero.gltf":          {Data: modelBytes},
+		"anims/hero.animgraph.yaml": {Data: []byte(traversal)},
+	})
+	if err != nil {
+		t.Fatalf("Check traversal: %v", err)
+	}
+	if len(repTrav.Problems) != 1 || repTrav.Problems[0].Line != 3 {
+		t.Fatalf("traversal Problems = %v, want 1 problem on line 3", repTrav.Problems)
+	}
+
+	// Missing model is reported at the model line.
+	repMissing, err := assetcheck.Check(fstest.MapFS{
+		"anims/hero.animgraph.yaml": {Data: []byte(validGraph)},
+	})
+	if err != nil {
+		t.Fatalf("Check missing model: %v", err)
+	}
+	if len(repMissing.Problems) != 1 || repMissing.Problems[0].Line != 3 || !strings.Contains(repMissing.Problems[0].Message, "not found") {
+		t.Fatalf("missing model Problems = %v, want 1 not-found problem on line 3", repMissing.Problems)
+	}
+
+	// Unknown clip is reported at the clip line.
+	badClip := strings.Replace(validGraph, "clip: Slash", "clip: MissingSlash", 1)
+	repClip, err := assetcheck.Check(fstest.MapFS{
+		"models/hero.gltf":          {Data: modelBytes},
+		"anims/hero.animgraph.yaml": {Data: []byte(badClip)},
+	})
+	if err != nil {
+		t.Fatalf("Check bad clip: %v", err)
+	}
+	if len(repClip.Problems) != 1 || repClip.Problems[0].Line != 17 || !strings.Contains(repClip.Problems[0].Message, "MissingSlash") {
+		t.Fatalf("bad clip Problems = %v, want 1 problem on line 17 mentioning MissingSlash", repClip.Problems)
 	}
 }
