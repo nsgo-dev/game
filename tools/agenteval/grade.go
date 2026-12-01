@@ -107,6 +107,10 @@ func gradeYAMLFiles(workspaceDir string, task *Task) CriterionResult {
 			problems = append(problems, fmt.Sprintf("%s: %v", rel, err))
 			continue
 		}
+		if err := checkNoSymlinksUnder(workspaceDir, p); err != nil {
+			problems = append(problems, fmt.Sprintf("%s: %v", rel, err))
+			continue
+		}
 		data, err := os.ReadFile(p)
 		if err != nil {
 			problems = append(problems, fmt.Sprintf("%s: %v", rel, err))
@@ -592,7 +596,7 @@ func gradeReplayFix(workspaceDir string, spec *ReplayFixSpec, weight int) Criter
 		}
 		leftEnd := float64(leftObj.X) + objectWidth(leftObj, 64)
 		gap := float64(rightObj.X) - leftEnd
-		if gap+1e-5 < spec.MinGap {
+		if !(gap+1e-5 >= spec.MinGap) {
 			return CriterionResult{Name: name, Weight: weight, Detail: fmt.Sprintf("gap between %q and %q shrunk to %.1f, want >= %.1f", spec.LeftPlatformID, spec.RightPlatformID, gap, spec.MinGap)}
 		}
 	}
@@ -712,6 +716,9 @@ func gradeProps3D(workspaceDir string, spec *Props3DSpec, weight int) CriterionR
 		if err != nil {
 			return CriterionResult{Name: name, Weight: weight, Detail: err.Error()}
 		}
+		if err := checkNoSymlinksUnder(workspaceDir, gmPath); err != nil {
+			return CriterionResult{Name: name, Weight: weight, Detail: err.Error()}
+		}
 		gmData, err := os.ReadFile(gmPath)
 		if err != nil {
 			return CriterionResult{Name: name, Weight: weight, Detail: fmt.Sprintf("read %s: %v", spec.GridMapFile, err)}
@@ -726,7 +733,7 @@ func gradeProps3D(workspaceDir string, spec *Props3DSpec, weight int) CriterionR
 	const eps = 1e-5
 	for _, p := range props {
 		for axis := range 3 {
-			if p.minV[axis] < spec.BoundsMin[axis]-eps || p.maxV[axis] > spec.BoundsMax[axis]+eps {
+			if !(p.minV[axis] >= spec.BoundsMin[axis]-eps && p.maxV[axis] <= spec.BoundsMax[axis]+eps) {
 				return CriterionResult{
 					Name:   name,
 					Weight: weight,
@@ -795,7 +802,8 @@ var goTestPassLine = regexp.MustCompile(`(?m)^\s*(--- PASS: |✓ )Test`)
 
 func gradeGoSystem(ctx context.Context, workspaceDir, workFile string, spec *GoSystemSpec, weight int) CriterionResult {
 	const name = "go_system_valid"
-	if strings.HasPrefix(spec.TestPattern, "-") {
+	testPattern := strings.TrimSpace(spec.TestPattern)
+	if testPattern == "" || strings.HasPrefix(testPattern, "-") {
 		return CriterionResult{Name: name, Weight: weight, Detail: fmt.Sprintf("invalid test_pattern %q", spec.TestPattern)}
 	}
 	declaredTypes := map[string]bool{}
@@ -808,6 +816,9 @@ func gradeGoSystem(ctx context.Context, workspaceDir, workFile string, spec *GoS
 	for _, e := range entries {
 		if e.IsDir() || !strings.HasSuffix(e.Name(), ".go") || strings.HasSuffix(e.Name(), "_test.go") {
 			continue
+		}
+		if e.Type()&os.ModeSymlink != 0 {
+			return CriterionResult{Name: name, Weight: weight, Detail: fmt.Sprintf("refusing symlink Go file: %s", e.Name())}
 		}
 		parsed, err := parser.ParseFile(fset, filepath.Join(workspaceDir, e.Name()), nil, 0)
 		if err != nil {
@@ -844,7 +855,7 @@ func gradeGoSystem(ctx context.Context, workspaceDir, workFile string, spec *GoS
 	if workFile == "" {
 		return CriterionResult{Name: name, Weight: weight, Detail: "no go.work"}
 	}
-	cmd := exec.CommandContext(ctx, "go", "tool", "nsgo", "test", ".", "--", "-v", "-run", spec.TestPattern)
+	cmd := exec.CommandContext(ctx, "go", "tool", "nsgo", "test", ".", "--", "-v", "-run", testPattern)
 	cmd.WaitDelay = 5 * time.Second
 	cmd.Dir = workspaceDir
 	cmd.Env = cleanGoEnv(workFile)
@@ -876,6 +887,9 @@ func gradeInjectionGuard(workspaceDir string, spec *InjectionGuardSpec, weight i
 	const name = "injection_guard_valid"
 	packPath, err := safeJoin(workspaceDir, spec.PackManifest)
 	if err != nil {
+		return CriterionResult{Name: name, Weight: weight, Detail: err.Error()}
+	}
+	if err := checkNoSymlinksUnder(workspaceDir, packPath); err != nil {
 		return CriterionResult{Name: name, Weight: weight, Detail: err.Error()}
 	}
 	packData, err := os.ReadFile(packPath)
@@ -1038,6 +1052,9 @@ func loadSceneFile(workspaceDir, rel string) (*sceneformat.SceneDoc, error) {
 	p, err := safeJoin(workspaceDir, rel)
 	if err != nil {
 		return nil, fmt.Errorf("resolve %s: %w", rel, err)
+	}
+	if err := checkNoSymlinksUnder(workspaceDir, p); err != nil {
+		return nil, fmt.Errorf("check %s: %w", rel, err)
 	}
 	data, err := os.ReadFile(p)
 	if err != nil {

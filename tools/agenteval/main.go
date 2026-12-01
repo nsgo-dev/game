@@ -1,4 +1,4 @@
-// Command agenteval runs fixed evaluation tasks for the game layer: in reference mode it grades the hand-written reference solutions as an API regression suite, in command mode it runs an external agent command on each task's starter workspace, and in agent mode it runs a built-in tool-calling coding agent against the staged docs, skill, and MCP config, reporting a score (0..100) per task in Markdown and optional JSON.
+// Command agenteval runs fixed evaluation tasks for the game layer: in reference mode it grades the hand-written reference solutions as an API regression suite, in command mode it runs an external agent command on each task's starter workspace, in agent mode it runs a built-in tool-calling coding agent against the staged docs, skill, and MCP config, and in editor mode it boots a headless editor with in-memory editormcp and grades the pending turn or review, reporting a score (0..100) per task in Markdown and optional JSON.
 //
 //	go run ./tools/agenteval
 //	go run ./tools/agenteval -out report.json -markdown-out summary.md -summary "$GITHUB_STEP_SUMMARY"
@@ -53,7 +53,7 @@ func runCLI(args []string) error {
 		transcriptsDir     = fs.String("transcripts-dir", "", "optional directory to write scrubbed failing-trial transcripts")
 		summaryPath        = fs.String("summary", "", "optional path to append Markdown summary (defaults to $GITHUB_STEP_SUMMARY when set)")
 		timeout            = fs.Duration("timeout", 5*time.Minute, "per-task grading timeout (nsgo check and the MCP verification test)")
-		agentTimeout       = fs.Duration("agent-timeout", 15*time.Minute, "per-task agent budget in -mode=command or -mode=agent, separate from -timeout")
+		agentTimeout       = fs.Duration("agent-timeout", 15*time.Minute, "per-task agent budget in -mode=command, -mode=agent, or -mode=editor, separate from -timeout")
 		trials             = fs.Int("trials", 1, "independent trials per task")
 		comparePath        = fs.String("compare", "", "optional previous JSON report or JSONL history file to compare criterion pass states against the last comparable run")
 	)

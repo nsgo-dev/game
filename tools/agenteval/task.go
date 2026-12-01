@@ -9,6 +9,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 
@@ -460,6 +461,9 @@ func (r *ReplayFixSpec) validate(taskID string) error {
 			return fmt.Errorf("task %q: replay_fix.required_actions has an empty name", taskID)
 		}
 	}
+	if math.IsNaN(r.MinGap) || math.IsInf(r.MinGap, 0) || r.MinGap < 0 {
+		return fmt.Errorf("task %q: replay_fix.min_gap must be finite and >= 0 (got %v)", taskID, r.MinGap)
+	}
 	if r.SceneFile != "" {
 		if err := validateRelPath(r.SceneFile); err != nil {
 			return fmt.Errorf("task %q: replay_fix.scene_file %q: %w", taskID, r.SceneFile, err)
@@ -467,7 +471,7 @@ func (r *ReplayFixSpec) validate(taskID string) error {
 		if strings.TrimSpace(r.LeftPlatformID) == "" || strings.TrimSpace(r.RightPlatformID) == "" {
 			return fmt.Errorf("task %q: replay_fix left_platform_id and right_platform_id are required with scene_file", taskID)
 		}
-		if !(r.MinGap > 0) || math.IsInf(r.MinGap, 0) {
+		if !(r.MinGap > 0) {
 			return fmt.Errorf("task %q: replay_fix.min_gap must be finite and > 0 (got %v)", taskID, r.MinGap)
 		}
 	}
@@ -537,8 +541,15 @@ func (p *Props3DSpec) validate(taskID string) error {
 }
 
 func (g *GoSystemSpec) validate(taskID string) error {
-	if strings.TrimSpace(g.TestPattern) == "" {
+	pattern := strings.TrimSpace(g.TestPattern)
+	if pattern == "" {
 		return fmt.Errorf("task %q: go_system.test_pattern is required", taskID)
+	}
+	if strings.HasPrefix(pattern, "-") {
+		return fmt.Errorf("task %q: go_system.test_pattern must not start with '-' (got %q)", taskID, g.TestPattern)
+	}
+	if _, err := regexp.Compile(pattern); err != nil {
+		return fmt.Errorf("task %q: go_system.test_pattern %q: %w", taskID, g.TestPattern, err)
 	}
 	for _, name := range g.RequiredTypes {
 		if strings.TrimSpace(name) == "" {

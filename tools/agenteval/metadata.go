@@ -160,6 +160,7 @@ func collectMCPTools() map[string][]string {
 		srv := editormcp.New(ed, editormcp.Options{})
 		editorTools := srv.Tools()
 		_ = srv.Close()
+		_ = ed.Close()
 		if len(editorTools) > 0 {
 			names := make([]string, 0, len(editorTools))
 			for _, tool := range editorTools {

@@ -353,10 +353,10 @@ func (r SuiteReport) RenderMarkdown() string {
 		for _, fam := range r.Families {
 			parts := make([]string, 0, len(fam.Criteria))
 			for _, c := range fam.Criteria {
-				parts = append(parts, fmt.Sprintf("`%s`: %d/%d", c.Name, c.PassedTasks, c.TotalTasks))
+				parts = append(parts, fmt.Sprintf("`%s`: %d/%d", mdCell(c.Name), c.PassedTasks, c.TotalTasks))
 			}
 			fmt.Fprintf(&b, "| `%s` | %d/%d | %.1f | %s |\n",
-				fam.Family, fam.PassedTasks, fam.TotalTasks, fam.AverageScore, strings.Join(parts, ", "))
+				mdCell(fam.Family), fam.PassedTasks, fam.TotalTasks, fam.AverageScore, strings.Join(parts, ", "))
 		}
 	}
 

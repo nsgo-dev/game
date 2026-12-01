@@ -321,12 +321,13 @@ func runSingleTask(ctx context.Context, opts RunOptions, task *Task, trialNum in
 			}
 			trialTranscript = res.Transcript
 		case ModeEditor:
-			allowGoSource := task.Family == "code" || task.Checks.GoSystem != nil
+			allowGoSource := taskAllowsGoSource(task)
 			edSess, edErr := startEditorSession(agentCtx, workspaceDir, workFile, allowGoSource, opts.EditorHooks)
 			if edErr != nil {
 				cancelAgent()
 				return TaskReport{}, fmt.Errorf("start headless editor: %w", edErr)
 			}
+			defer func() { _ = edSess.close() }()
 			mcpState := &agentMCPState{}
 			mcpState.addServer("editor", edSess.client, nil, true, false)
 			var runtimeConn agentMCPConnector

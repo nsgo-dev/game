@@ -476,9 +476,7 @@ func (s *agentMCPState) discoverDirectTools(ctx context.Context, env agentEnv, r
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.ensureDefaultsLocked()
-	if s.directTools == nil {
-		s.directTools = make(map[string]mcpToolRoute)
-	}
+	s.directTools = make(map[string]mcpToolRoute)
 	taken := make(map[string]bool, len(reserved))
 	for k, v := range reserved {
 		taken[k] = v
@@ -493,16 +491,22 @@ func (s *agentMCPState) discoverDirectTools(ctx context.Context, env agentEnv, r
 		if err != nil {
 			continue
 		}
+		seenOnServer := make(map[string]bool, len(tools))
 		for _, tool := range tools {
 			if tool == nil || strings.TrimSpace(tool.Name) == "" {
 				continue
 			}
+			if seenOnServer[tool.Name] {
+				continue
+			}
+			seenOnServer[tool.Name] = true
 			exposedName := tool.Name
 			if taken[exposedName] {
-				exposedName = srv.name + "__" + tool.Name
-			}
-			if taken[exposedName] {
-				continue
+				base := srv.name + "__" + tool.Name
+				exposedName = base
+				for suffix := 2; taken[exposedName]; suffix++ {
+					exposedName = fmt.Sprintf("%s__%d", base, suffix)
+				}
 			}
 			taken[exposedName] = true
 			s.directTools[exposedName] = mcpToolRoute{server: srv.name, toolName: tool.Name}
@@ -603,18 +607,22 @@ func (s *agentMCPState) callTool(ctx context.Context, env agentEnv, serverName, 
 		client, err = s.connectServerLocked(ctx, env, s.servers[s.order[0]])
 	} else {
 		// Search connected and staged servers for the named tool.
-		var fallback *agentMCPServer
+		var (
+			fallback    *agentMCPServer
+			lastListErr error
+		)
 		for _, name := range s.order {
 			srv := s.servers[name]
 			if srv == nil {
 				continue
 			}
-			if fallback == nil {
-				fallback = srv
-			}
 			tools, listErr := s.listServerToolsLocked(ctx, env, srv)
 			if listErr != nil {
+				lastListErr = listErr
 				continue
+			}
+			if fallback == nil {
+				fallback = srv
 			}
 			for _, t := range tools {
 				if t != nil && t.Name == toolName {
@@ -626,8 +634,12 @@ func (s *agentMCPState) callTool(ctx context.Context, env agentEnv, serverName, 
 				break
 			}
 		}
-		if client == nil && fallback != nil {
-			client, err = s.connectServerLocked(ctx, env, fallback)
+		if client == nil {
+			if lastListErr != nil {
+				err = lastListErr
+			} else if fallback != nil {
+				client, err = s.connectServerLocked(ctx, env, fallback)
+			}
 		}
 	}
 	s.mu.Unlock()
@@ -642,7 +654,7 @@ func (s *agentMCPState) callTool(ctx context.Context, env agentEnv, serverName, 
 	if callErr != nil {
 		return "error: MCP tool call: " + callErr.Error(), true
 	}
-	return formatMCPResult(result), result.IsError
+	return formatMCPResult(result), result != nil && result.IsError
 }
 
 func (s *agentMCPState) close() error {

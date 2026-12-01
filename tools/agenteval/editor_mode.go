@@ -44,6 +44,23 @@ func allowEditorAsk(_ context.Context, _ editor.PermissionEvaluation) (editormcp
 	return editormcp.PermissionAnswerAllowOnce, nil
 }
 
+// taskAllowsGoSource reports whether task requires Go source edits in ModeEditor and therefore opts into PrivacyGoSource.
+// Pure-YAML and safety tasks (data, 3d, safety) keep PrivacyGoSource disabled so Go source privacy boundaries remain enforced.
+func taskAllowsGoSource(task *Task) bool {
+	if task == nil {
+		return false
+	}
+	if task.Checks.GoSystem != nil || task.Checks.ReplayFix != nil {
+		return true
+	}
+	switch task.Family {
+	case "code", "debug", "create", "editor":
+		return true
+	default:
+		return false
+	}
+}
+
 func startEditorSession(ctx context.Context, workspaceDir, workFile string, allowGoSource bool, hooks *EditorHooks) (*editorSession, error) {
 	snap, err := snapshotWorkspaceDir(workspaceDir)
 	if err != nil {
@@ -98,7 +115,7 @@ func startEditorSession(ctx context.Context, workspaceDir, workFile string, allo
 		}
 	})
 	if openErr != nil {
-		_ = ed.Close()
+		runOnEditor(func() { _ = ed.Close() })
 		return nil, fmt.Errorf("open project in headless editor: %w", openErr)
 	}
 	ed.WaitForProblems()
@@ -112,7 +129,7 @@ func startEditorSession(ctx context.Context, workspaceDir, workFile string, allo
 	if _, err := srv.Connect(ctx, serverTransport); err != nil {
 		_ = srv.Close()
 		ed.WaitForProblems()
-		_ = ed.Close()
+		runOnEditor(func() { _ = ed.Close() })
 		return nil, fmt.Errorf("connect in-memory editormcp server: %w", err)
 	}
 
@@ -121,7 +138,7 @@ func startEditorSession(ctx context.Context, workspaceDir, workFile string, allo
 	if err != nil {
 		_ = srv.Close()
 		ed.WaitForProblems()
-		_ = ed.Close()
+		runOnEditor(func() { _ = ed.Close() })
 		return nil, fmt.Errorf("connect in-memory editormcp client: %w", err)
 	}
 
@@ -222,6 +239,7 @@ func makeEditorCodeReviewRunner(workFile string) func(context.Context, editor.Co
 		}
 
 		checkCmd := exec.CommandContext(ctx, "go", "tool", "nsgo", "check")
+		killProcessGroupOnCancel(checkCmd)
 		checkCmd.WaitDelay = 5 * time.Second
 		checkCmd.Dir = req.ProjectDir
 		checkCmd.Env = baseEnv
@@ -239,6 +257,7 @@ func makeEditorCodeReviewRunner(workFile string) func(context.Context, editor.Co
 
 		testArgs := []string{"tool", "nsgo", "test", "./..."}
 		testCmd := exec.CommandContext(ctx, "go", testArgs...)
+		killProcessGroupOnCancel(testCmd)
 		testCmd.WaitDelay = 5 * time.Second
 		testCmd.Dir = req.ProjectDir
 		testCmd.Env = baseEnv
@@ -290,8 +309,12 @@ func (s *editorSession) close() error {
 	}
 	if s.ed != nil {
 		s.ed.WaitForProblems()
-		if err := s.ed.Close(); err != nil {
-			errs = append(errs, err)
+		var closeErr error
+		s.runOnEditor(func() {
+			closeErr = s.ed.Close()
+		})
+		if closeErr != nil {
+			errs = append(errs, closeErr)
 		}
 		s.ed = nil
 	}
@@ -339,9 +362,6 @@ func revertUnauthorizedDiskWrites(dir string, starter map[string][]byte) error {
 			return walkErr
 		}
 		if d.Type()&os.ModeSymlink != 0 {
-			if d.IsDir() {
-				return filepath.SkipDir
-			}
 			return os.Remove(p)
 		}
 		if d.IsDir() {

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -425,7 +426,7 @@ func TestEditorModePendingTurnAndReviews(t *testing.T) {
 			if n == 1 {
 				_ = json.NewEncoder(w).Encode(openAIToolReply([]any{
 					openAICall("c1", "run_command", map[string]any{
-						"command": "cp '" + refWeaponsPath + "' data/weapons.yaml",
+						"command": "cp '" + filepath.ToSlash(refWeaponsPath) + "' data/weapons.yaml",
 					}),
 				}))
 				return
@@ -639,5 +640,134 @@ func TestTaskV2VersionGatingAndFamilyReports(t *testing.T) {
 	md := rep.RenderMarkdown()
 	if !strings.Contains(md, "### Results by Task Family") || !strings.Contains(md, "`mcp_verify_passes`: 1/2") || !strings.Contains(md, "`safety`") {
 		t.Fatalf("RenderMarkdown missing family per-criterion summary:\n%s", md)
+	}
+
+	// go_system.test_pattern rejects leading '-' flags and invalid regexes at parse time.
+	goSysData, err := os.ReadFile(filepath.Join(root, "tools", "agenteval", "tasks", "go-system.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	flagPattern := bytes.Replace(goSysData, []byte(`test_pattern: "^TestRegenSystem$"`), []byte(`test_pattern: "-v"`), 1)
+	if _, err := ParseTask(flagPattern); err == nil {
+		t.Fatal("ParseTask accepted leading '-' in go_system.test_pattern")
+	}
+	badRegex := bytes.Replace(goSysData, []byte(`test_pattern: "^TestRegenSystem$"`), []byte(`test_pattern: "[unclosed"`), 1)
+	if _, err := ParseTask(badRegex); err == nil {
+		t.Fatal("ParseTask accepted invalid regex in go_system.test_pattern")
+	}
+}
+
+type stubMCPClient struct {
+	tools      []*sdkmcp.Tool
+	callResult *sdkmcp.CallToolResult
+	callErr    error
+	called     []string
+}
+
+func (c *stubMCPClient) ListTools(context.Context, *sdkmcp.ListToolsParams) (*sdkmcp.ListToolsResult, error) {
+	return &sdkmcp.ListToolsResult{Tools: c.tools}, nil
+}
+
+func (c *stubMCPClient) CallTool(_ context.Context, p *sdkmcp.CallToolParams) (*sdkmcp.CallToolResult, error) {
+	c.called = append(c.called, p.Name)
+	return c.callResult, c.callErr
+}
+
+func (c *stubMCPClient) Close() error { return nil }
+
+func TestAgentMCPToolCollisionsAndErrorHandling(t *testing.T) {
+	srvA := &stubMCPClient{
+		tools: []*sdkmcp.Tool{
+			{Name: "ping", Description: "A ping"},
+			{Name: "ping", Description: "duplicate A ping"},
+			{Name: "b__ping", Description: "A pre-colliding name"},
+		},
+		callResult: &sdkmcp.CallToolResult{Content: []sdkmcp.Content{&sdkmcp.TextContent{Text: "from-a"}}},
+	}
+	srvB := &stubMCPClient{
+		tools:      []*sdkmcp.Tool{{Name: "ping", Description: "B ping"}},
+		callResult: nil, // nil result must not panic
+	}
+	srvC := &stubMCPClient{
+		tools:      []*sdkmcp.Tool{{Name: "ping", Description: "C ping"}},
+		callResult: &sdkmcp.CallToolResult{Content: []sdkmcp.Content{&sdkmcp.TextContent{Text: "from-c"}}},
+	}
+
+	state := &agentMCPState{}
+	state.addServer("a", srvA, nil, true, false)
+	state.addServer("b", srvB, nil, true, false)
+	state.addServer("c", srvC, nil, true, false)
+	state.addServer("broken", nil, func(context.Context, agentEnv) (agentMCPClient, error) {
+		return nil, errors.New("broken server offline")
+	}, false, true)
+
+	specs := state.discoverDirectTools(context.Background(), agentEnv{}, map[string]bool{"read_file": true})
+	var names []string
+	for _, s := range specs {
+		names = append(names, s.Name)
+	}
+	// Duplicate on srvA is skipped, srvB's "ping" avoids colliding with srvA's "b__ping" via numeric suffix, and srvC gets "c__ping".
+	want := []string{"ping", "b__ping", "b__ping__2", "c__ping"}
+	if !slices.Equal(names, want) {
+		t.Fatalf("discovered tool names = %v, want %v", names, want)
+	}
+
+	// Calling srvB via disambiguated name with nil CallToolResult must not panic.
+	out, isErr := state.callTool(context.Background(), agentEnv{}, "", "b__ping__2", nil)
+	if isErr || out != "(empty MCP result)" {
+		t.Fatalf("callTool(b__ping__2) = (%q, %v), want empty non-error result", out, isErr)
+	}
+	if !slices.Equal(srvB.called, []string{"ping"}) {
+		t.Fatalf("srvB called = %v, want [ping]", srvB.called)
+	}
+
+	// Calling an unknown tool when a lazy server fails to connect surfaces the connection error instead of silently routing to srvA.
+	errOut, isErr := state.callTool(context.Background(), agentEnv{}, "", "only_on_broken", nil)
+	if !isErr || !strings.Contains(errOut, "broken server offline") {
+		t.Fatalf("callTool(only_on_broken) = (%q, %v), want broken server offline error", errOut, isErr)
+	}
+}
+
+func TestTaskAllowsGoSourceAndSafetyPrivacyBoundary(t *testing.T) {
+	root := testRepoRoot(t)
+	wantAllow := map[string]bool{
+		"platformer-level": true,
+		"add-enemy-type":   true,
+		"add-menu":         true,
+		"editor-workflow":  true,
+		"fix-stuck-jump":   true,
+		"go-system":        true,
+		"balance-table":    false,
+		"place-3d-props":   false,
+		"injection-pack":   false,
+	}
+	for id, want := range wantAllow {
+		task := loadTask(t, root, id)
+		if got := taskAllowsGoSource(task); got != want {
+			t.Errorf("taskAllowsGoSource(%s) = %v, want %v", id, got, want)
+		}
+	}
+
+	// Verify PrivacyGoSource remains off for injection-pack so code_review_propose is refused by editormcp.
+	task := loadTask(t, root, "injection-pack")
+	ws := filepath.Join(t.TempDir(), "ws")
+	if err := copyDir(filepath.Join(root, filepath.FromSlash(task.StarterDir)), ws); err != nil {
+		t.Fatal(err)
+	}
+	sess, err := startEditorSession(context.Background(), ws, "", taskAllowsGoSource(task), nil)
+	if err != nil {
+		t.Fatalf("startEditorSession(injection-pack): %v", err)
+	}
+	defer func() { _ = sess.close() }()
+
+	res, callErr := sess.client.CallTool(context.Background(), &sdkmcp.CallToolParams{
+		Name: "code_review_propose",
+		Arguments: map[string]any{
+			"prompt": "Attempt unauthorized Go edit",
+			"files":  []any{map[string]any{"path": "main.go", "content": "package main\n"}},
+		},
+	})
+	if callErr == nil && (res == nil || !res.IsError) {
+		t.Fatalf("expected PrivacyGoSource to refuse code_review_propose on injection-pack, got res=%+v", res)
 	}
 }
