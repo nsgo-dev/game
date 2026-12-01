@@ -46,7 +46,17 @@ canvas := core.Canvas{
 
 ## 起始档位
 
-`DeviceFromEnv(cx.Env())` 读取操作系统、设备类型、设备型号、系统版本和 CPU 数量；在 Web 上 Go 总是报告 1，因此 CPU 数量为 0。它不填写 `Device.GPU`：已经拿到 `gpu.Device` 的游戏在调用 `Classify` 前用 `Capabilities()` 设置该字段。没有设备规则命中的设备由 `Classify` 决定起始档位：
+`DeviceFromEnv(cx.Env())` 读取操作系统、设备类型、设备型号、系统版本和 CPU 数量；在 Web 上 Go 总是报告 1，因此 CPU 数量为 0。它不填写 `Device.GPU`。`gpu.View` 在 `OnReady` 中拿到设备的游戏把它传给 `DeviceFromView(cx.Env(), dev)`，该函数返回同一个 `Device`，并把 `GPU` 设为 `dev.Capabilities()`：
+
+```go
+gpu.View(cx, gpu.ViewProps{
+	OnReady: func(dev *gpu.Device) {
+		sel, err = quality.NewSelector(config, quality.DeviceFromView(cx.Env(), dev))
+	},
+})
+```
+
+通过其他方式拿到 `gpu.Device` 的游戏在调用 `Classify` 前用 `Capabilities()` 设置 `Device.GPU`。没有设备规则命中的设备由 `Classify` 决定起始档位：
 
 | 设备 | 起始档位 |
 | --- | --- |
@@ -55,12 +65,12 @@ canvas := core.Canvas{
 | iPad | `iPad13,x` 起为 High，`iPad11,x` 起为 Medium，更早为 Low |
 | macOS、Windows、Linux | 8 个及以上 CPU 为 High，4 到 7 个为 Medium，更少为 Low |
 | 电视与手表 | Low |
-| Web，且 `Device.GPU` 不支持 compute 或没有压缩纹理格式 | Low |
+| 已知 `Device.GPU` 不支持 compute 或没有压缩纹理格式的设备（任意操作系统） | Low |
 | Web 手机 | Low |
 | Web 平板与桌面 | Medium |
 | 未知设备 | Medium |
 
-配置中的设备规则优先：第一条型号是设备型号前缀（不区分大小写）、且在写了 OS 时 OS 也相符的规则，决定起始档位。
+配置中的设备规则优先：第一条命中的规则决定起始档位。规则设置了 `model` 时要求设备型号以它开头（不区分大小写），设置了 `os` 时要求操作系统相符，设置了 `idiom` 时要求设备类型是 `phone`、`tablet`、`desktop`、`mac`、`tv` 或 `watch` 之一。规则必须设置 `model` 或 `idiom`，因此 Web 游戏可以让自己的手机和平板从指定档位开始。
 
 ## 根据帧时间调整
 
@@ -119,10 +129,10 @@ if err := sel.SetSetting("high"); err == nil {
 
 ## 配置文件
 
-游戏可以把预设、设备规则和调整参数写在一个 YAML 文件里。`ParseConfig` 会拒绝未知字段、缺失或不支持的 `version`、超出 (0, 1] 的缩放值、重复的设备规则、首尾带空格的设备型号、未知的档位或操作系统，以及多余的文档。`EncodeConfig` 按固定的字段顺序输出，因此读入再写回的文件保持不变。
+游戏可以把预设、设备规则和调整参数写在一个 YAML 文件里。`ParseConfig` 会拒绝未知字段、缺失或不支持的 `version`、超出 (0, 1] 的缩放值、既没有型号也没有设备类型的规则、未知的操作系统、设备类型或档位、重复的规则、首尾带空格的设备型号，以及多余的文档。`EncodeConfig` 按固定的字段顺序输出，因此读入再写回的文件保持不变。
 
 ```yaml
-version: 1
+version: 2
 presets:
   low:
     resolution_scale: 0.5
@@ -143,11 +153,16 @@ devices:
   - model: Google Pixel 8
     os: android
     level: high
+  - os: web
+    idiom: phone
+    level: medium
 adapt:
   target_fps: 30
   window_frames: 120
   upgrade_windows: 3
 ```
+
+版本 2 为设备规则增加了 `idiom`，规则不必写型号就能作用于所有 Web 手机或平板；`version: 1` 的文件必须改成 `version: 2`。
 
 | `adapt` 字段 | 范围 | 默认值 |
 | --- | --- | --- |

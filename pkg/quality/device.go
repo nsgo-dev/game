@@ -21,11 +21,11 @@ type Device struct {
 	OSVersion core.OSVersion
 	// CPUs is how many logical CPUs the process can use; 0 when unknown.
 	CPUs int
-	// GPU is the capabilities of the game's gpu.Device (Device.Capabilities), nil when unknown; Classify reads it on the web.
+	// GPU is the capabilities of the game's gpu.Device (Device.Capabilities), nil when unknown; Classify starts any device at Low whose GPU lacks compute or compressed texture formats.
 	GPU *gpu.DeviceCapabilities
 }
 
-// DeviceFromEnv returns the Device env describes, with CPUs from runtime.NumCPU, or 0 on js/wasm, where it is always 1 and says nothing. It leaves GPU nil: a game that has a gpu.Device sets it from Device.Capabilities.
+// DeviceFromEnv returns the Device env describes, with CPUs from runtime.NumCPU, or 0 on js/wasm, where it is always 1 and says nothing. It leaves GPU nil: a game whose gpu.View gets a device in OnReady uses DeviceFromView, and one that gets a device another way sets GPU from Device.Capabilities.
 func DeviceFromEnv(env *core.Env) Device {
 	if env == nil {
 		return Device{CPUs: runtime.NumCPU()}
@@ -43,12 +43,25 @@ func DeviceFromEnv(env *core.Env) Device {
 	}
 }
 
+// DeviceFromView returns the Device env describes, with GPU set from the capabilities of dev, the device a gpu.View's OnReady callback receives. It returns DeviceFromEnv(env) when dev is nil.
+func DeviceFromView(env *core.Env, dev *gpu.Device) Device {
+	d := DeviceFromEnv(env)
+	if dev != nil {
+		caps := dev.Capabilities()
+		d.GPU = &caps
+	}
+	return d
+}
+
 // Classify returns the level a device starts at when no device rule places it.
 //
-// Android starts Low, since NSGo reports neither its memory nor its GPU and core counts do not tell a budget phone from a flagship; measured frame times step it up. iPhones start High from the iPhone 13 (model iPhone14,x) on, Medium from the iPhone 11 (iPhone12,x) and Low before; iPads High from model iPad13,x on, Medium from iPad11,x and Low before. Desktops start High with 8 or more CPUs, Medium with 4 to 7 and Low with fewer. TVs and watches start Low. On the web a known GPU without compute or without compressed texture formats starts Low, then phones start Low and tablets and desktops Medium. Anything unknown starts Medium.
+// Android starts Low, since NSGo reports neither its memory nor its GPU and core counts do not tell a budget phone from a flagship; measured frame times step it up. iPhones start High from the iPhone 13 (model iPhone14,x) on, Medium from the iPhone 11 (iPhone12,x) and Low before; iPads High from model iPad13,x on, Medium from iPad11,x and Low before. Desktops start High with 8 or more CPUs, Medium with 4 to 7 and Low with fewer. TVs and watches start Low. A device whose known GPU has no compute or no compressed texture formats starts Low on any OS; otherwise on the web phones start Low and tablets and desktops Medium. Anything unknown starts Medium.
 func Classify(d Device) Level {
 	switch d.Idiom {
 	case core.IdiomTV, core.IdiomWatch:
+		return Low
+	}
+	if d.GPU != nil && (!d.GPU.Features.Compute || len(d.GPU.CompressedFormats) == 0) {
 		return Low
 	}
 	switch d.OS {
@@ -73,17 +86,10 @@ func Classify(d Device) Level {
 		}
 		return Medium
 	case core.OSWeb:
-		if d.GPU != nil && (!d.GPU.Features.Compute || len(d.GPU.CompressedFormats) == 0) {
+		if d.Idiom == core.IdiomPhone {
 			return Low
 		}
-		switch d.Idiom {
-		case core.IdiomPhone:
-			return Low
-		case core.IdiomTablet:
-			return Medium
-		default:
-			return Medium
-		}
+		return Medium
 	default:
 		return Medium
 	}

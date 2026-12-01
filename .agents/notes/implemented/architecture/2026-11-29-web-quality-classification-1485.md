@@ -23,3 +23,5 @@ Wasm reports a misleading process CPU count and browsers can mask hardware concu
 ## Consequences
 
 Web games now choose a conservative first preset without changing native behavior. Callers that initialize a GPU can pass its capabilities into `Device` before constructing a selector. The field is optional, so existing callers and serialized quality configuration remain compatible. GPU capability values can be unknown, in which case the web fallback remains Medium for desktop and Low or Medium by idiom.
+
+The follow-up that adds `DeviceFromView`, applies the capability rule on every OS and lets device rules match an idiom is [DeviceFromView and idiom device rules for quality](../feature/2026-12-01-quality-device-view-and-rules-1485.md).

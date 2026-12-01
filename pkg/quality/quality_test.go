@@ -96,7 +96,7 @@ func TestDefaultPresetsGrowFromLowToHigh(t *testing.T) {
 	}
 }
 
-const defaultYAML = `version: 1
+const defaultYAML = `version: 2
 presets:
   low:
     resolution_scale: 0.5
@@ -143,7 +143,7 @@ func TestConfigFileRoundTripsUnchanged(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(c.Devices) != 2 || c.Devices[0].Level != quality.High || c.Devices[1].OS != core.OSAndroid || c.Adapt.WindowFrames != 120 {
+	if len(c.Devices) != 3 || c.Devices[0].Level != quality.High || c.Devices[1].OS != core.OSAndroid || c.Devices[2].Idiom != quality.IdiomPhone || c.Adapt.WindowFrames != 120 {
 		t.Fatalf("parsed %+v", c)
 	}
 	out, err := quality.EncodeConfig(c)
@@ -157,30 +157,34 @@ func TestConfigFileRoundTripsUnchanged(t *testing.T) {
 
 func TestParseConfigRefusesBadDocuments(t *testing.T) {
 	cases := map[string]string{
-		"empty":           "",
-		"no version":      strings.Replace(defaultYAML, "version: 1\n", "", 1),
-		"future version":  strings.Replace(defaultYAML, "version: 1", "version: 2", 1),
-		"unknown field":   defaultYAML + "bloom: true\n",
-		"unknown preset":  defaultYAML + "  ultra:\n    resolution_scale: 1\n",
-		"missing preset":  strings.SplitAfter(defaultYAML, "shadows: false\n")[0] + "",
-		"zero scale":      strings.Replace(defaultYAML, "resolution_scale: 0.5", "resolution_scale: 0", 1),
-		"scale above one": strings.Replace(defaultYAML, "particle_scale: 1", "particle_scale: 1.5", 1),
-		"nan scale":       strings.Replace(defaultYAML, "particle_scale: 1", "particle_scale: .nan", 1),
-		"trailing doc":    defaultYAML + "---\nversion: 1\n",
-		"numeric level":   defaultYAML + "devices:\n  - model: X\n    level: 2\n",
-		"unknown level":   defaultYAML + "devices:\n  - model: X\n    level: ultra\n",
-		"empty model":     defaultYAML + "devices:\n  - model: \" \"\n    level: low\n",
-		"unknown os":      defaultYAML + "devices:\n  - model: X\n    os: amiga\n    level: low\n",
-		"duplicate model": defaultYAML + "devices:\n  - model: Pixel\n    level: low\n  - model: pixel\n    level: high\n",
-		"target fps":      defaultYAML + "adapt:\n  target_fps: 500\n",
-		"target fps low":  defaultYAML + "adapt:\n  target_fps: 2\n",
-		"padded model":    defaultYAML + "devices:\n  - model: \" Google Pixel 8\"\n    level: low\n",
-		"window":          defaultYAML + "adapt:\n  window_frames: 3\n",
-		"upgrades":        defaultYAML + "adapt:\n  upgrade_windows: -1\n",
-		"sampling":        strings.Replace(defaultYAML, "shadows: false", "shadows: false\n    sampling: cubic", 1),
-		"unordered steps": defaultYAML + "adapt:\n  resolution_steps: [0.8, 1]\n",
-		"duplicate steps": defaultYAML + "adapt:\n  resolution_steps: [0.8, 0.8]\n",
-		"invalid step":    defaultYAML + "adapt:\n  resolution_steps: [0.8, 0]\n",
+		"empty":             "",
+		"no version":        strings.Replace(defaultYAML, "version: 2\n", "", 1),
+		"future version":    strings.Replace(defaultYAML, "version: 2", "version: 3", 1),
+		"old version":       strings.Replace(defaultYAML, "version: 2", "version: 1", 1),
+		"unknown field":     defaultYAML + "bloom: true\n",
+		"unknown preset":    defaultYAML + "  ultra:\n    resolution_scale: 1\n",
+		"missing preset":    strings.SplitAfter(defaultYAML, "shadows: false\n")[0] + "",
+		"zero scale":        strings.Replace(defaultYAML, "resolution_scale: 0.5", "resolution_scale: 0", 1),
+		"scale above one":   strings.Replace(defaultYAML, "particle_scale: 1", "particle_scale: 1.5", 1),
+		"nan scale":         strings.Replace(defaultYAML, "particle_scale: 1", "particle_scale: .nan", 1),
+		"trailing doc":      defaultYAML + "---\nversion: 2\n",
+		"numeric level":     defaultYAML + "devices:\n  - model: X\n    level: 2\n",
+		"unknown level":     defaultYAML + "devices:\n  - model: X\n    level: ultra\n",
+		"empty model":       defaultYAML + "devices:\n  - model: \" \"\n    level: low\n",
+		"no model or idiom": defaultYAML + "devices:\n  - level: low\n",
+		"unknown idiom":     defaultYAML + "devices:\n  - idiom: toaster\n    level: low\n",
+		"unknown os":        defaultYAML + "devices:\n  - model: X\n    os: amiga\n    level: low\n",
+		"duplicate model":   defaultYAML + "devices:\n  - model: Pixel\n    level: low\n  - model: pixel\n    level: high\n",
+		"duplicate idiom":   defaultYAML + "devices:\n  - os: web\n    idiom: phone\n    level: low\n  - os: web\n    idiom: phone\n    level: high\n",
+		"target fps":        defaultYAML + "adapt:\n  target_fps: 500\n",
+		"target fps low":    defaultYAML + "adapt:\n  target_fps: 2\n",
+		"padded model":      defaultYAML + "devices:\n  - model: \" Google Pixel 8\"\n    level: low\n",
+		"window":            defaultYAML + "adapt:\n  window_frames: 3\n",
+		"upgrades":          defaultYAML + "adapt:\n  upgrade_windows: -1\n",
+		"sampling":          strings.Replace(defaultYAML, "shadows: false", "shadows: false\n    sampling: cubic", 1),
+		"unordered steps":   defaultYAML + "adapt:\n  resolution_steps: [0.8, 1]\n",
+		"duplicate steps":   defaultYAML + "adapt:\n  resolution_steps: [0.8, 0.8]\n",
+		"invalid step":      defaultYAML + "adapt:\n  resolution_steps: [0.8, 0]\n",
 	}
 	for name, doc := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -223,8 +227,18 @@ func TestClassify(t *testing.T) {
 		{"web", quality.Device{OS: core.OSWeb, Idiom: core.IdiomDesktop, CPUs: 16}, quality.Medium},
 		{"web phone", quality.Device{OS: core.OSWeb, Idiom: core.IdiomPhone}, quality.Low},
 		{"web tablet", quality.Device{OS: core.OSWeb, Idiom: core.IdiomTablet}, quality.Medium},
-		{"web without compute", quality.Device{OS: core.OSWeb, Idiom: core.IdiomDesktop, GPU: &gpu.DeviceCapabilities{CompressedFormats: []gpu.TextureFormat{gpu.TextureFormat(1)}}}, quality.Low},
+		{"web desktop with compute and compressed textures", quality.Device{OS: core.OSWeb, Idiom: core.IdiomDesktop, GPU: &gpu.DeviceCapabilities{Features: gpu.Features{Compute: true}, CompressedFormats: []gpu.TextureFormat{gpu.FormatBC1RGBAUnorm}}}, quality.Medium},
+		{"web phone with compute and compressed textures", quality.Device{OS: core.OSWeb, Idiom: core.IdiomPhone, GPU: &gpu.DeviceCapabilities{Features: gpu.Features{Compute: true}, CompressedFormats: []gpu.TextureFormat{gpu.FormatBC1RGBAUnorm}}}, quality.Low},
+		{"web tablet with compute and compressed textures", quality.Device{OS: core.OSWeb, Idiom: core.IdiomTablet, GPU: &gpu.DeviceCapabilities{Features: gpu.Features{Compute: true}, CompressedFormats: []gpu.TextureFormat{gpu.FormatBC1RGBAUnorm}}}, quality.Medium},
+		{"web without compute", quality.Device{OS: core.OSWeb, Idiom: core.IdiomDesktop, GPU: &gpu.DeviceCapabilities{CompressedFormats: []gpu.TextureFormat{gpu.FormatBC1RGBAUnorm}}}, quality.Low},
 		{"web without compressed textures", quality.Device{OS: core.OSWeb, Idiom: core.IdiomDesktop, GPU: &gpu.DeviceCapabilities{Features: gpu.Features{Compute: true}}}, quality.Low},
+		{"web phone without compressed textures", quality.Device{OS: core.OSWeb, Idiom: core.IdiomPhone, GPU: &gpu.DeviceCapabilities{Features: gpu.Features{Compute: true}}}, quality.Low},
+		{"web tablet without compute", quality.Device{OS: core.OSWeb, Idiom: core.IdiomTablet, GPU: &gpu.DeviceCapabilities{CompressedFormats: []gpu.TextureFormat{gpu.FormatBC1RGBAUnorm}}}, quality.Low},
+		{"web tablet without compressed textures", quality.Device{OS: core.OSWeb, Idiom: core.IdiomTablet, GPU: &gpu.DeviceCapabilities{Features: gpu.Features{Compute: true}}}, quality.Low},
+		{"web phone without compute", quality.Device{OS: core.OSWeb, Idiom: core.IdiomPhone, GPU: &gpu.DeviceCapabilities{CompressedFormats: []gpu.TextureFormat{gpu.FormatBC1RGBAUnorm}}}, quality.Low},
+		{"desktop without compute", quality.Device{OS: core.OSLinux, Idiom: core.IdiomDesktop, CPUs: 16, GPU: &gpu.DeviceCapabilities{CompressedFormats: []gpu.TextureFormat{gpu.FormatBC1RGBAUnorm}}}, quality.Low},
+		{"desktop without compressed textures", quality.Device{OS: core.OSMacOS, Idiom: core.IdiomDesktop, CPUs: 8, GPU: &gpu.DeviceCapabilities{Features: gpu.Features{Compute: true}}}, quality.Low},
+		{"iPhone 13 without compute", quality.Device{OS: core.OSIOS, Model: "iPhone14,5", GPU: &gpu.DeviceCapabilities{CompressedFormats: []gpu.TextureFormat{gpu.FormatBC1RGBAUnorm}}}, quality.Low},
 		{"unknown", quality.Device{}, quality.Medium},
 	}
 	for _, tc := range cases {
@@ -262,6 +276,81 @@ func TestDeviceRulesComeBeforeTheHeuristic(t *testing.T) {
 	}
 	if got := c.StartLevel(quality.Device{OS: core.OSAndroid, Model: "Google"}); got != quality.Low {
 		t.Fatalf("a shorter model starts at %v, want the heuristic's low", got)
+	}
+}
+
+func TestDeviceFromViewReadsTheViewDevice(t *testing.T) {
+	var (
+		d    quality.Device
+		caps gpu.DeviceCapabilities
+	)
+	nsgotest.Start(t, func(cx *core.Scope) core.Node {
+		return gpu.View(cx, gpu.ViewProps{
+			TestID: "quality-gpu",
+			Style:  core.Style{Width: core.Pt(64), Height: core.Pt(64)},
+			OnReady: func(dev *gpu.Device) {
+				caps = dev.Capabilities()
+				d = quality.DeviceFromView(cx.Env(), dev)
+			},
+		})
+	}, nsgotest.Size(64, 64), nsgotest.NoGPUCompute(), nsgotest.Environment(core.Environment{OS: core.OSWeb, Idiom: core.IdiomDesktop}))
+	if d.GPU == nil {
+		t.Fatal("DeviceFromView left GPU nil")
+	}
+	if !reflect.DeepEqual(*d.GPU, caps) {
+		t.Fatalf("DeviceFromView GPU = %+v, want the view device's %+v", *d.GPU, caps)
+	}
+	if d.OS != core.OSWeb || d.Idiom != core.IdiomDesktop {
+		t.Fatalf("DeviceFromView = %+v, want the environment's web desktop", d)
+	}
+	if !caps.Features.Compute {
+		if got := quality.Classify(d); got != quality.Low {
+			t.Fatalf("a desktop whose GPU has no compute starts at %v, want low", got)
+		}
+	}
+	if got := quality.DeviceFromView(nil, nil); got.GPU != nil {
+		t.Fatalf("DeviceFromView(nil, nil) has GPU %+v, want nil", got.GPU)
+	}
+}
+
+func TestDeviceRulesMatchOSAndIdiom(t *testing.T) {
+	c := quality.DefaultConfig()
+	c.Devices = []quality.DeviceRule{
+		{OS: core.OSWeb, Idiom: quality.IdiomPhone, Level: quality.Medium},
+		{OS: core.OSWeb, Idiom: quality.IdiomTablet, Level: quality.High},
+		{OS: core.OSAndroid, Idiom: quality.IdiomTablet, Level: quality.High},
+		{Model: "iPhone15", Level: quality.High},
+	}
+	cases := []struct {
+		name string
+		d    quality.Device
+		want quality.Level
+	}{
+		{"web phone", quality.Device{OS: core.OSWeb, Idiom: core.IdiomPhone}, quality.Medium},
+		{"web tablet", quality.Device{OS: core.OSWeb, Idiom: core.IdiomTablet}, quality.High},
+		{"web desktop", quality.Device{OS: core.OSWeb, Idiom: core.IdiomDesktop}, quality.Medium},
+		{"android tablet", quality.Device{OS: core.OSAndroid, Idiom: core.IdiomTablet}, quality.High},
+		{"android phone", quality.Device{OS: core.OSAndroid, Idiom: core.IdiomPhone}, quality.Low},
+		{"iPhone 15", quality.Device{OS: core.OSIOS, Idiom: core.IdiomPhone, Model: "iPhone15,2"}, quality.High},
+	}
+	for _, tc := range cases {
+		if got := c.StartLevel(tc.d); got != tc.want {
+			t.Errorf("%s: StartLevel = %v, want %v", tc.name, got, tc.want)
+		}
+	}
+	if (quality.DeviceRule{Level: quality.Low}).Matches(quality.Device{OS: core.OSWeb, Idiom: core.IdiomDesktop}) {
+		t.Fatal("a device rule with neither a model nor an idiom matched a device")
+	}
+}
+
+func TestIdiomValid(t *testing.T) {
+	for _, i := range []quality.Idiom{quality.IdiomAny, quality.IdiomPhone, quality.IdiomTablet, quality.IdiomDesktop, quality.IdiomMac, quality.IdiomTV, quality.IdiomWatch} {
+		if !i.Valid() {
+			t.Fatalf("Idiom(%q).Valid() = false", i)
+		}
+	}
+	if quality.Idiom("toaster").Valid() {
+		t.Fatal("an unknown idiom is valid")
 	}
 }
 

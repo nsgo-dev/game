@@ -1,4 +1,4 @@
-version: 1
+version: 2
 presets:
   low:
     resolution_scale: 0.5
@@ -22,6 +22,9 @@ devices:
   - model: Samsung SM-A
     os: android
     level: low
+  - os: web
+    idiom: phone
+    level: medium
 adapt:
   target_fps: 30
   window_frames: 120

@@ -2524,10 +2524,10 @@ units:
 
 | 文件 | 版本 | 读写函数 | 字段 |
 | --- | --- | --- | --- |
-| 游戏加载的任意 `.yaml` 文件，如 `quality.yaml` | `version: 1` | `quality.ParseConfig`、`quality.EncodeConfig` | [quality](quality.md) |
+| 游戏加载的任意 `.yaml` 文件，如 `quality.yaml` | `version: 2` | `quality.ParseConfig`、`quality.EncodeConfig` | [quality](quality.md) |
 
 ```yaml
-version: 1
+version: 2
 presets:
   low:
     resolution_scale: 0.5
@@ -2549,6 +2549,9 @@ devices:
   - model: Samsung SM-A
     os: android
     level: low
+  - os: web
+    idiom: phone
+    level: medium
 adapt:
   target_fps: 30
   window_frames: 120

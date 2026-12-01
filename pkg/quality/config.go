@@ -13,7 +13,9 @@ import (
 )
 
 // FormatVersion is the schema version of the quality YAML file, the one ParseConfig accepts and EncodeConfig writes.
-const FormatVersion = 1
+//
+// Version 2 lets a device rule match devices by idiom with no model; version 1 required a model.
+const FormatVersion = 2
 
 // Defaults that apply when a Config's Adapt leaves a field at 0.
 const (
@@ -28,13 +30,13 @@ const (
 // minTargetFPS is the lowest Adapt.TargetFPS Validate accepts: a slow frame at 3 fps (350 ms with the Selector's slack) is still shorter than hitchLimit, so the Selector can still step down.
 const minTargetFPS = 3
 
-// Config is a game's quality configuration: its presets, the device rules that place known models, and how measured frame times move the level. It is written in YAML (see ParseConfig) and validated by Validate.
+// Config is a game's quality configuration: its presets, the device rules that place devices ahead of Classify's heuristic, and how measured frame times move the level. It is written in YAML (see ParseConfig) and validated by Validate.
 type Config struct {
 	// Version is the schema version; it must be FormatVersion.
 	Version int `yaml:"version"`
 	// Presets holds the preset for each level.
 	Presets Presets `yaml:"presets"`
-	// Devices places device models at a starting level ahead of Classify's heuristic; the first rule that matches wins.
+	// Devices places matching devices at a starting level ahead of Classify's heuristic; the first rule that matches wins.
 	Devices []DeviceRule `yaml:"devices,omitempty"`
 	// Adapt controls how measured frame times move the level while the setting is auto.
 	Adapt Adapt `yaml:"adapt,omitempty"`
@@ -62,22 +64,82 @@ func (p Presets) For(l Level) Preset {
 	}
 }
 
-// DeviceRule starts devices whose model begins with Model, ignoring case, at Level, optionally only on one OS.
+// DeviceRule starts every device that matches at Level: whose model begins with Model when set, whose OS is OS when set, and whose idiom is Idiom when set. A rule must set Model or Idiom.
 type DeviceRule struct {
-	// Model is the start of core.Env.DeviceModel to match, such as "Google Pixel 8" or "iPhone12,".
-	Model string `yaml:"model"`
+	// Model is the start of core.Env.DeviceModel to match, such as "Google Pixel 8" or "iPhone12,"; empty matches any model, which needs an Idiom.
+	Model string `yaml:"model,omitempty"`
 	// OS limits the rule to one operating system, such as "android" or "ios"; empty matches any.
 	OS core.OS `yaml:"os,omitempty"`
+	// Idiom limits the rule to one kind of device, such as "phone" or "tablet"; IdiomAny matches any.
+	Idiom Idiom `yaml:"idiom,omitempty"`
 	// Level is the level matching devices start at.
 	Level Level `yaml:"level"`
 }
 
-// Matches reports whether d's model starts with r.Model, ignoring case, on r.OS when it is set.
+// Idiom is the kind of device a DeviceRule matches: a phone, tablet, desktop or Mac, TV or watch, or IdiomAny for every kind. It is written in YAML as "phone", "tablet", "desktop", "mac", "tv" or "watch".
+type Idiom string
+
+const (
+	// IdiomAny matches every kind of device.
+	IdiomAny Idiom = ""
+	// IdiomPhone matches phones.
+	IdiomPhone Idiom = "phone"
+	// IdiomTablet matches tablets.
+	IdiomTablet Idiom = "tablet"
+	// IdiomDesktop matches desktop windows and browsers with a mouse.
+	IdiomDesktop Idiom = "desktop"
+	// IdiomMac matches iPhone and iPad apps running on a Mac.
+	IdiomMac Idiom = "mac"
+	// IdiomTV matches televisions.
+	IdiomTV Idiom = "tv"
+	// IdiomWatch matches watches.
+	IdiomWatch Idiom = "watch"
+)
+
+// Valid reports whether i is IdiomAny or one of the idioms a rule can name.
+func (i Idiom) Valid() bool {
+	if i == IdiomAny {
+		return true
+	}
+	_, ok := i.coreIdiom()
+	return ok
+}
+
+// coreIdiom returns the core.Idiom i names, and false for an empty or unknown idiom.
+func (i Idiom) coreIdiom() (core.Idiom, bool) {
+	switch i {
+	case IdiomPhone:
+		return core.IdiomPhone, true
+	case IdiomTablet:
+		return core.IdiomTablet, true
+	case IdiomDesktop:
+		return core.IdiomDesktop, true
+	case IdiomMac:
+		return core.IdiomMac, true
+	case IdiomTV:
+		return core.IdiomTV, true
+	case IdiomWatch:
+		return core.IdiomWatch, true
+	default:
+		return 0, false
+	}
+}
+
+// Matches reports whether d matches r: its model starts with r.Model, ignoring case, when r.Model is set; its OS is r.OS when set; and its idiom is r.Idiom when set. A rule with neither a model nor an idiom matches nothing.
 func (r DeviceRule) Matches(d Device) bool {
 	if r.OS != "" && r.OS != d.OS {
 		return false
 	}
-	if r.Model == "" || len(d.Model) < len(r.Model) {
+	if r.Idiom != IdiomAny {
+		want, ok := r.Idiom.coreIdiom()
+		if !ok || want != d.Idiom {
+			return false
+		}
+	}
+	if r.Model == "" {
+		return r.Idiom != IdiomAny
+	}
+	if len(d.Model) < len(r.Model) {
 		return false
 	}
 	return strings.EqualFold(d.Model[:len(r.Model)], r.Model)
@@ -148,7 +210,7 @@ func (c Config) StartLevel(d Device) Level {
 
 var knownOS = []core.OS{core.OSMacOS, core.OSIOS, core.OSAndroid, core.OSWindows, core.OSLinux, core.OSWeb}
 
-// Validate reports the first way c breaks the schema: a version other than FormatVersion, a preset scale outside (0, 1], a device rule with no model, an unknown OS or level or the same model and OS twice, or an adapt field out of range.
+// Validate reports the first way c breaks the schema: a version other than FormatVersion, a preset scale outside (0, 1], a device rule with neither a model nor an idiom, an unknown OS, idiom or level, the same model, OS and idiom twice, or an adapt field out of range.
 func (c Config) Validate() error {
 	if c.Version != FormatVersion {
 		return loaderr.Errorf("version", fmt.Sprintf("set version: %d at the top of the quality config", FormatVersion), "quality: unsupported version %d (want %d)", c.Version, FormatVersion)
@@ -161,11 +223,14 @@ func (c Config) Validate() error {
 	seen := make(map[string]bool, len(c.Devices))
 	for i, r := range c.Devices {
 		dPath := fmt.Sprintf("devices[%d]", i)
-		if strings.TrimSpace(r.Model) == "" {
-			return loaderr.Errorf(dPath+".model", "set model to a device model prefix such as \"Google Pixel 8\" or \"iPhone12,\"", "quality: devices[%d]: empty model", i)
+		if r.Model == "" && r.Idiom == IdiomAny {
+			return loaderr.Errorf(dPath+".model", "set model to a device model prefix such as \"Google Pixel 8\" or idiom to phone, tablet, desktop, mac, tv or watch", "quality: devices[%d]: set neither model nor idiom", i)
 		}
 		if strings.TrimSpace(r.Model) != r.Model {
 			return loaderr.Errorf(dPath+".model", "trim leading and trailing spaces from the device model prefix", "quality: devices[%d]: model %q has leading or trailing spaces, so it would never match a device", i, r.Model)
+		}
+		if !r.Idiom.Valid() {
+			return loaderr.Errorf(dPath+".idiom", "set idiom to phone, tablet, desktop, mac, tv or watch, or omit it to match any", "quality: devices[%d]: unknown idiom %q", i, r.Idiom)
 		}
 		if r.OS != "" && !isKnownOS(r.OS) {
 			return loaderr.Errorf(dPath+".os", "set os to macos, ios, android, windows, linux or web, or omit it to match any OS", "quality: devices[%d]: unknown os %q", i, r.OS)
@@ -173,9 +238,13 @@ func (c Config) Validate() error {
 		if !r.Level.Valid() {
 			return loaderr.Errorf(dPath+".level", "set level to low, medium or high", "quality: devices[%d]: invalid level %d", i, uint8(r.Level))
 		}
-		key := string(r.OS) + "\x00" + strings.ToLower(r.Model)
+		key := string(r.OS) + "\x00" + strings.ToLower(r.Model) + "\x00" + string(r.Idiom)
 		if seen[key] {
-			return loaderr.Errorf(dPath+".model", "remove or merge the duplicate device rule for this model and OS", "quality: devices[%d]: duplicate model %q", i, r.Model)
+			field := ".model"
+			if r.Model == "" {
+				field = ".idiom"
+			}
+			return loaderr.Errorf(dPath+field, "remove or merge the duplicate device rule for this model, OS and idiom", "quality: devices[%d]: duplicate rule", i)
 		}
 		seen[key] = true
 	}

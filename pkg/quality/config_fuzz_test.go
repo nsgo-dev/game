@@ -14,8 +14,8 @@ func FuzzParseConfig(f *testing.F) {
 	if data, err := os.ReadFile("testdata/quality.yaml"); err == nil {
 		f.Add(data)
 	}
-	f.Add([]byte("version: 1\npresets: {low: {resolution_scale: 0.1, particle_scale: 1e-3}}\n"))
-	f.Add([]byte("version: 1\n---\n"))
+	f.Add([]byte("version: 2\npresets: {low: {resolution_scale: 0.1, particle_scale: 1e-3}}\n"))
+	f.Add([]byte("version: 2\n---\n"))
 	f.Fuzz(func(t *testing.T, data []byte) {
 		c, err := quality.ParseConfig(data)
 		if err != nil {

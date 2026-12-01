@@ -2524,10 +2524,10 @@ units:
 
 | Files | Version | Read and written by | Fields |
 | --- | --- | --- | --- |
-| Any `.yaml` file the game loads, such as `quality.yaml` | `version: 1` | `quality.ParseConfig`, `quality.EncodeConfig` | [quality](quality.md) |
+| Any `.yaml` file the game loads, such as `quality.yaml` | `version: 2` | `quality.ParseConfig`, `quality.EncodeConfig` | [quality](quality.md) |
 
 ```yaml
-version: 1
+version: 2
 presets:
   low:
     resolution_scale: 0.5
@@ -2549,6 +2549,9 @@ devices:
   - model: Samsung SM-A
     os: android
     level: low
+  - os: web
+    idiom: phone
+    level: medium
 adapt:
   target_fps: 30
   window_frames: 120

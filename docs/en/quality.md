@@ -46,7 +46,17 @@ canvas := core.Canvas{
 
 ## The starting level
 
-`DeviceFromEnv(cx.Env())` reads the operating system, idiom, device model, OS version and CPU count; the count is 0 on the web, where Go always reports 1. It leaves `Device.GPU` nil: a game that has its `gpu.Device` sets the field from `Capabilities()` before calling `Classify`. `Classify` places a device no rule names:
+`DeviceFromEnv(cx.Env())` reads the operating system, idiom, device model, OS version and CPU count; the count is 0 on the web, where Go always reports 1. It leaves `Device.GPU` nil. A game whose `gpu.View` gets its device in `OnReady` passes it to `DeviceFromView(cx.Env(), dev)`, which returns the same `Device` with `GPU` set from `dev.Capabilities()`:
+
+```go
+gpu.View(cx, gpu.ViewProps{
+	OnReady: func(dev *gpu.Device) {
+		sel, err = quality.NewSelector(config, quality.DeviceFromView(cx.Env(), dev))
+	},
+})
+```
+
+A game that reaches a `gpu.Device` another way sets `Device.GPU` from `Capabilities()` before calling `Classify`. `Classify` places a device no rule names:
 
 | Device | Starts at |
 | --- | --- |
@@ -55,12 +65,12 @@ canvas := core.Canvas{
 | iPad | High from `iPad13,x`, Medium from `iPad11,x`, Low before |
 | macOS, Windows, Linux | High with 8 or more CPUs, Medium with 4 to 7, Low with fewer |
 | TV and watch | Low |
-| Web, when `Device.GPU` has no compute or no compressed texture formats | Low |
+| Any device whose known `Device.GPU` has no compute or no compressed texture formats | Low |
 | Web phone | Low |
 | Web tablet and desktop | Medium |
 | Anything unknown | Medium |
 
-A configuration's device rules come first: the first rule whose model is a prefix of the device's model, ignoring case, and whose OS matches when it names one, gives the starting level.
+A configuration's device rules come first: the first rule that matches gives the starting level. A rule matches when it sets a `model` and the device's model starts with it, ignoring case, when it sets an `os` and the device's OS is that one, and when it sets an `idiom` and the device's kind is one of `phone`, `tablet`, `desktop`, `mac`, `tv` or `watch`. A rule must set `model` or `idiom`, so a web game can start its phones and tablets at levels of its own.
 
 ## Adapting to frame times
 
@@ -119,10 +129,10 @@ if err := sel.SetSetting("high"); err == nil {
 
 ## The configuration file
 
-A game can keep its presets, device rules and adaptation in a YAML file. `ParseConfig` refuses unknown fields, a missing or other `version`, scales outside (0, 1], duplicate device rules, device models with leading or trailing spaces, unknown levels or operating systems, and trailing documents. `EncodeConfig` writes fields in a fixed order, so a file read and written back is unchanged.
+A game can keep its presets, device rules and adaptation in a YAML file. `ParseConfig` refuses unknown fields, a missing or other `version`, scales outside (0, 1], device rules that set neither a model nor an idiom, rules that name an unknown OS, idiom or level, duplicate rules, device models with leading or trailing spaces, and trailing documents. `EncodeConfig` writes fields in a fixed order, so a file read and written back is unchanged.
 
 ```yaml
-version: 1
+version: 2
 presets:
   low:
     resolution_scale: 0.5
@@ -143,11 +153,16 @@ devices:
   - model: Google Pixel 8
     os: android
     level: high
+  - os: web
+    idiom: phone
+    level: medium
 adapt:
   target_fps: 30
   window_frames: 120
   upgrade_windows: 3
 ```
+
+Version 2 adds `idiom` to device rules, so a rule can place every web phone or tablet without naming a model; a `version: 1` file must change to `version: 2`.
 
 | `adapt` field | Range | Default |
 | --- | --- | --- |
