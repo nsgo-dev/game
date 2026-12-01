@@ -474,6 +474,100 @@ func TestServeDeliversVerificationAndResetMailOverSMTP(t *testing.T) {
 	}
 }
 
+func TestSMTPMailerFromEncodingCRLFAndCancel(t *testing.T) {
+	dir := t.TempDir()
+	// newSMTPMailer rejects CRLF/folded-whitespace header injection directly even when Config.Validate is bypassed.
+	for _, badFrom := range []string{
+		"noreply@example.com\r\nBcc: evil@example.com",
+		"\"Name\r\n Bcc: evil@example.com\" <noreply@example.com>",
+		"noreply@example.com\x00",
+	} {
+		if _, err := newSMTPMailer(&accounts.MailConfig{
+			From: badFrom,
+			SMTP: &accounts.SMTPConfig{Host: "127.0.0.1", TLS: "none"},
+		}, dir, nil); err == nil {
+			t.Fatalf("newSMTPMailer accepted malformed From %q", badFrom)
+		}
+	}
+
+	// Non-ASCII display name in From is RFC 2047 encoded on the wire.
+	srv := startMockSMTP(t, "none")
+	m, err := newSMTPMailer(&accounts.MailConfig{
+		From: "游戏账号 <noreply@example.com>",
+		SMTP: &accounts.SMTPConfig{Host: "127.0.0.1", Port: srv.port, TLS: "none"},
+	}, dir, nil)
+	if err != nil {
+		t.Fatalf("newSMTPMailer(non-ASCII From): %v", err)
+	}
+	data := map[string]string{
+		"code":    "abc.secret123",
+		"expires": "2026-12-01T12:15:00Z",
+		"ttl":     "15m",
+		"issuer":  "https://accounts.example.com",
+	}
+	if err := m.Send(context.Background(), "ada@example.com", accounts.MailPasswordReset, data); err != nil {
+		t.Fatalf("Send(non-ASCII From): %v", err)
+	}
+	got, ok := srv.last()
+	if !ok {
+		t.Fatal("mock SMTP server received no message")
+	}
+	wantFrom := "From: " + mime.QEncoding.Encode("utf-8", "游戏账号") + " <noreply@example.com>\r\n"
+	if !strings.Contains(got.data, wantFrom) {
+		t.Fatalf("From header not RFC 2047 encoded:\n%s\nwant substring:\n%s", got.data, wantFrom)
+	}
+
+	// Context cancellation aborts a stalled SMTP connection promptly rather than waiting for smtpSendTimeout.
+	stallLn, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = stallLn.Close() }()
+	_, portStr, _ := net.SplitHostPort(stallLn.Addr().String())
+	stallPort, _ := strconv.Atoi(portStr)
+	stallAccepted := make(chan net.Conn, 1)
+	go func() {
+		defer close(stallAccepted)
+		conn, err := stallLn.Accept()
+		if err == nil {
+			stallAccepted <- conn
+		}
+	}()
+	stallMailer, err := newSMTPMailer(&accounts.MailConfig{
+		From: "noreply@example.com",
+		SMTP: &accounts.SMTPConfig{Host: "127.0.0.1", Port: stallPort, TLS: "none"},
+	}, dir, nil)
+	if err != nil {
+		t.Fatalf("newSMTPMailer(stall): %v", err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	sendDone := make(chan struct{})
+	var stallWG sync.WaitGroup
+	stallWG.Add(1)
+	go func() {
+		defer stallWG.Done()
+		conn, ok := <-stallAccepted
+		if !ok {
+			return
+		}
+		defer func() { _ = conn.Close() }()
+		cancel()
+		<-sendDone
+	}()
+	start := time.Now()
+	err = stallMailer.Send(ctx, "ada@example.com", accounts.MailPasswordReset, data)
+	_ = stallLn.Close()
+	close(sendDone)
+	stallWG.Wait()
+	if err == nil {
+		t.Fatal("Send succeeded against stalled SMTP server")
+	}
+	if elapsed := time.Since(start); elapsed > 2*time.Second {
+		t.Fatalf("cancelled Send took %v, want prompt abort", elapsed)
+	}
+}
+
 func extractCodeFromBody(t *testing.T, raw string) string {
 	t.Helper()
 	for line := range strings.SplitSeq(raw, "\n") {

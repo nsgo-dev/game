@@ -87,6 +87,16 @@ func (l *mailRateLimiter) allow(kind, email string, now time.Time) bool {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	cutoff := now.Add(-l.window)
+	key := mailRateKey{kind: kind, email: email}
+	if times, ok := l.entries[key]; ok {
+		kept := pruneTimes(times, cutoff)
+		if len(kept) >= l.limit {
+			l.entries[key] = kept
+			return false
+		}
+		l.entries[key] = append(kept, now)
+		return true
+	}
 	if len(l.entries) >= maxMailRateKeys {
 		for k, times := range l.entries {
 			kept := pruneTimes(times, cutoff)
@@ -96,18 +106,25 @@ func (l *mailRateLimiter) allow(kind, email string, now time.Time) bool {
 				l.entries[k] = kept
 			}
 		}
-		// If still at capacity after pruning stale entries, clear to bound memory safely.
+		// If still at capacity after pruning stale entries, evict only the entry with the oldest activity so random-address floods cannot wipe active rate-limit buckets.
 		if len(l.entries) >= maxMailRateKeys {
-			clear(l.entries)
+			var oldestKey mailRateKey
+			var oldestTime time.Time
+			first := true
+			for k, times := range l.entries {
+				last := times[len(times)-1]
+				if first || last.Before(oldestTime) {
+					oldestKey = k
+					oldestTime = last
+					first = false
+				}
+			}
+			if !first {
+				delete(l.entries, oldestKey)
+			}
 		}
 	}
-	key := mailRateKey{kind: kind, email: email}
-	kept := pruneTimes(l.entries[key], cutoff)
-	if len(kept) >= l.limit {
-		l.entries[key] = kept
-		return false
-	}
-	l.entries[key] = append(kept, now)
+	l.entries[key] = []time.Time{now}
 	return true
 }
 

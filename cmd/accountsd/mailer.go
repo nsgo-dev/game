@@ -249,9 +249,19 @@ func newSMTPMailer(cfg *accounts.MailConfig, configDir string, log *slog.Logger)
 	if cfg == nil || cfg.SMTP == nil {
 		return nil, nil
 	}
+	if strings.ContainsAny(cfg.From, "\r\n\x00") {
+		return nil, errors.New("mail.from: contains control characters")
+	}
 	parsedFrom, err := mail.ParseAddress(cfg.From)
 	if err != nil {
 		return nil, fmt.Errorf("mail.from: %w", err)
+	}
+	if strings.ContainsAny(parsedFrom.Address, "\r\n\x00") || strings.ContainsAny(parsedFrom.Name, "\r\n\x00") {
+		return nil, errors.New("mail.from: contains control characters")
+	}
+	fromHdr := parsedFrom.Address
+	if parsedFrom.Name != "" {
+		fromHdr = parsedFrom.String()
 	}
 	port := cfg.SMTP.Port
 	if port == 0 {
@@ -292,7 +302,7 @@ func newSMTPMailer(cfg *accounts.MailConfig, configDir string, log *slog.Logger)
 		username:  cfg.SMTP.Username,
 		password:  password,
 		tlsMode:   tlsMode,
-		fromHdr:   cfg.From,
+		fromHdr:   fromHdr,
 		fromAddr:  parsedFrom.Address,
 		templates: templates,
 		now:       time.Now,
@@ -345,6 +355,8 @@ func (m *smtpMailer) Send(ctx context.Context, to, tmplName string, data map[str
 	if deadline, ok := sendCtx.Deadline(); ok {
 		_ = conn.SetDeadline(deadline)
 	}
+	stop := context.AfterFunc(sendCtx, func() { _ = conn.SetDeadline(time.Now()) })
+	defer stop()
 	client, err := smtp.NewClient(conn, m.host)
 	if err != nil {
 		_ = conn.Close()

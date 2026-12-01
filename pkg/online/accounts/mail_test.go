@@ -5,6 +5,7 @@ import (
 	"errors"
 	"maps"
 	"net/http"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -489,5 +490,43 @@ func TestHTTPEmailVerificationAndPasswordReset(t *testing.T) {
 	// Sign-in with new password works.
 	if code, _ := call(t, h, "POST", "/v1/signin/email", "", `{"email":"ada@example.com","password":"new password 456"}`, nil); code != http.StatusOK {
 		t.Fatalf("signin after reset = %d", code)
+	}
+}
+
+func TestMailRateLimiterEvictsOldestWithoutWipingActiveBuckets(t *testing.T) {
+	ctx := context.Background()
+	mailer := &fakeMailer{}
+	f := newFixture(t, func(c *accounts.Config, o *accounts.Options) {
+		c.Mail = &accounts.MailConfig{RateLimit: 2, RateWindow: accounts.Duration(15 * time.Minute)}
+		o.Mailer = mailer
+	})
+	if _, err := f.svc.Register(ctx, "victim@example.com", "correct horse battery"); err != nil {
+		t.Fatal(err)
+	}
+	// Populate older flood keys first.
+	for i := range 5000 {
+		if err := f.svc.RequestPasswordReset(ctx, "old"+strconv.Itoa(i)+"@example.com"); err != nil {
+			t.Fatalf("old flood #%d = %v", i, err)
+		}
+	}
+	// Exhaust victim's bucket at a newer timestamp.
+	f.clock.Advance(time.Second)
+	for i := range 2 {
+		if err := f.svc.RequestPasswordReset(ctx, "victim@example.com"); err != nil {
+			t.Fatalf("victim #%d = %v", i, err)
+		}
+	}
+	if err := f.svc.RequestPasswordReset(ctx, "victim@example.com"); !errors.Is(err, accounts.ErrRateLimited) {
+		t.Fatalf("victim #3 = %v, want ErrRateLimited", err)
+	}
+	// Push past the 10,000-key capacity with newer random addresses; only oldest entries should be evicted.
+	f.clock.Advance(time.Second)
+	for i := range 5010 {
+		if err := f.svc.RequestPasswordReset(ctx, "new"+strconv.Itoa(i)+"@example.com"); err != nil {
+			t.Fatalf("new flood #%d = %v", i, err)
+		}
+	}
+	if err := f.svc.RequestPasswordReset(ctx, "victim@example.com"); !errors.Is(err, accounts.ErrRateLimited) {
+		t.Fatalf("victim after capacity flood = %v, want ErrRateLimited", err)
 	}
 }
