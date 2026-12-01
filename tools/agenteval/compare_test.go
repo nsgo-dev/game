@@ -3,6 +3,7 @@ package main
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -113,5 +114,14 @@ func TestLoadReportsJSONAndJSONLAndFindLastComparable(t *testing.T) {
 	}
 	if empty, err := LoadReports(emptyPath); err != nil || len(empty) != 0 {
 		t.Fatalf("LoadReports(empty) = (%+v, %v)", empty, err)
+	}
+
+	// Malformed JSONL reports the accurate 1-based line number even after leading blank lines.
+	badPath := filepath.Join(dir, "bad.jsonl")
+	if err := os.WriteFile(badPath, []byte("\n{\"mode\":\"agent\"}\n{not-json}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := LoadReports(badPath); err == nil || !strings.Contains(err.Error(), "line 3:") {
+		t.Fatalf("LoadReports(bad) err = %v, want line 3 error", err)
 	}
 }

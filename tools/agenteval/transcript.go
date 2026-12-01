@@ -119,6 +119,8 @@ var secretPatterns = []*regexp.Regexp{
 	regexp.MustCompile(`github_pat_[A-Za-z0-9_]{20,}`),
 	// Bearer authorization headers and inline bearer tokens.
 	regexp.MustCompile(`(?i)\b(bearer\s+)[A-Za-z0-9._~+/=-]{12,}`),
+	// Basic authorization headers.
+	regexp.MustCompile(`(?i)\b(authorization\s*:\s*basic\s+)[A-Za-z0-9._~+/=-]{8,}`),
 	// Explicit API key HTTP headers.
 	regexp.MustCompile(`(?i)\b(x-api-key\s*:\s*)\S+`),
 }

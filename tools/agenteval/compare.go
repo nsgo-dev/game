@@ -89,7 +89,7 @@ func ParseReports(data []byte) ([]SuiteReport, error) {
 	}
 
 	var reports []SuiteReport
-	scanner := bufio.NewScanner(bytes.NewReader(trimmed))
+	scanner := bufio.NewScanner(bytes.NewReader(data))
 	scanner.Buffer(make([]byte, 0, 64<<10), 8<<20)
 	lineNum := 0
 	for scanner.Scan() {

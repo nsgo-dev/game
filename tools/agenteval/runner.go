@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -54,8 +55,8 @@ func RunSuite(ctx context.Context, opts RunOptions) (SuiteReport, error) {
 	if opts.Mode == "" {
 		opts.Mode = ModeReference
 	}
-	if opts.MinPassRate != nil && (*opts.MinPassRate < 0 || *opts.MinPassRate > 1) {
-		return SuiteReport{}, fmt.Errorf("min pass rate must be in [0, 1] (got %v)", *opts.MinPassRate)
+	if opts.MinPassRate != nil && (math.IsNaN(*opts.MinPassRate) || math.IsInf(*opts.MinPassRate, 0) || *opts.MinPassRate < 0 || *opts.MinPassRate > 1) {
+		return SuiteReport{}, fmt.Errorf("min pass rate must be a finite number in [0, 1] (got %v)", *opts.MinPassRate)
 	}
 
 	knownSecrets := collectKnownSecrets(opts.Agent.APIKey, opts.Getenv)
@@ -92,6 +93,9 @@ func RunSuite(ctx context.Context, opts RunOptions) (SuiteReport, error) {
 				return stampSkipped(BuildSkippedSuiteReport(ModeCommand, "no agent command configured (set -agent-cmd or AGENT_EVAL_COMMAND)")), nil
 			}
 			return SuiteReport{}, errors.New("mode=command requires -agent-cmd or AGENT_EVAL_COMMAND")
+		}
+		if model := strings.TrimSpace(firstNonEmpty(opts.Agent.Model, getenv("AGENT_EVAL_MODEL"))); model != "" {
+			opts.Agent.Model = model
 		}
 	case ModeAgent:
 		resolved, err := ResolveAgentConfig(opts.Agent, getenv)
@@ -333,6 +337,11 @@ func runSingleTask(ctx context.Context, opts RunOptions, task *Task, trialNum in
 	gradeCtx, cancelGrade := context.WithTimeout(ctx, opts.Timeout)
 	defer cancelGrade()
 	rep := gradeWorkspace(gradeCtx, workspaceDir, workFile, task, minScore)
+	if opts.Mode == ModeCommand || opts.Mode == ModeAgent {
+		for i := range rep.Criteria {
+			rep.Criteria[i].Detail = scrubSecrets(rep.Criteria[i].Detail, knownSecrets)
+		}
+	}
 	rep.DurationMS = time.Since(start).Milliseconds()
 	rep.AgentOutput = agentOut
 	rep.AgentTimedOut = agentTimedOut

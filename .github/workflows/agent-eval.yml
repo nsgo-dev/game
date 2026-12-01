@@ -151,7 +151,8 @@ jobs:
         run: |
           set -euo pipefail
           auth=$(printf 'x-access-token:%s' "$GITHUB_TOKEN" | base64 | tr -d '\n')
-          if git -c "http.https://github.com/.extraheader=AUTHORIZATION: basic ${auth}" \
+          echo "::add-mask::${auth}"
+          if git -c "http.${GITHUB_SERVER_URL}/.extraheader=AUTHORIZATION: basic ${auth}" \
             fetch --no-tags --depth=1 origin refs/heads/agent-eval-history:refs/remotes/origin/agent-eval-history 2>/dev/null; then
             if git show refs/remotes/origin/agent-eval-history:history.jsonl > "$RUNNER_TEMP/compare-history.jsonl" 2>/dev/null; then
               echo "Loaded previous history.jsonl for comparison."
@@ -305,12 +306,15 @@ jobs:
           mkdir -p "$hist_dir"
 
           auth=$(printf 'x-access-token:%s' "$GITHUB_TOKEN" | base64 | tr -d '\n')
+          echo "::add-mask::${auth}"
           repo_url="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}.git"
-          if git -c "http.https://github.com/.extraheader=AUTHORIZATION: basic ${auth}" \
+          if git -c "http.${GITHUB_SERVER_URL}/.extraheader=AUTHORIZATION: basic ${auth}" \
             clone --branch agent-eval-history --single-branch --depth=1 "$repo_url" "$hist_dir" 2>/dev/null; then
             echo "branch_exists=true" >> "$GITHUB_OUTPUT"
           else
             echo "branch_exists=false" >> "$GITHUB_OUTPUT"
+            rm -rf "$hist_dir"
+            mkdir -p "$hist_dir"
             git -C "$hist_dir" init -b agent-eval-history
             git -C "$hist_dir" remote add origin "$repo_url"
           fi
@@ -369,13 +373,14 @@ jobs:
           git -C "$hist_dir" commit -m "chore(agenteval): record eval run for ${short_sha}"
 
           auth=$(printf 'x-access-token:%s' "$HISTORY_TOKEN" | base64 | tr -d '\n')
+          echo "::add-mask::${auth}"
           push_cmd() {
-            git -C "$hist_dir" -c "http.https://github.com/.extraheader=AUTHORIZATION: basic ${auth}" \
+            git -C "$hist_dir" -c "http.${GITHUB_SERVER_URL}/.extraheader=AUTHORIZATION: basic ${auth}" \
               push origin HEAD:refs/heads/agent-eval-history
           }
           if ! push_cmd; then
             # Retry once in case another run pushed to agent-eval-history concurrently.
-            git -C "$hist_dir" -c "http.https://github.com/.extraheader=AUTHORIZATION: basic ${auth}" \
+            git -C "$hist_dir" -c "http.${GITHUB_SERVER_URL}/.extraheader=AUTHORIZATION: basic ${auth}" \
               fetch --depth=1 origin refs/heads/agent-eval-history:refs/remotes/origin/agent-eval-history
             git -C "$hist_dir" reset --hard refs/remotes/origin/agent-eval-history
             go run ./tools/agenteval history append \

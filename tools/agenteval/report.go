@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"math"
 	"os"
@@ -74,6 +75,9 @@ func AggregateTaskReports(trials []TaskReport) TaskReport {
 func AggregateTaskReportsWithThreshold(trials []TaskReport, minPassRate float64) TaskReport {
 	if len(trials) == 0 {
 		return TaskReport{}
+	}
+	if math.IsNaN(minPassRate) {
+		minPassRate = 1
 	}
 	if minPassRate < 0 {
 		minPassRate = 0
@@ -314,7 +318,16 @@ func (r SuiteReport) WriteFailingTranscripts(dir string) ([]string, error) {
 		if task.failingTranscript == nil {
 			continue
 		}
-		outPath := filepath.Join(dir, fmt.Sprintf("%s.transcript.json", task.ID))
+		if strings.TrimSpace(task.ID) == "" {
+			return nil, errors.New("write failing transcript: task id is required")
+		}
+		if err := validateTaskID(task.ID); err != nil {
+			return nil, fmt.Errorf("write failing transcript for %q: %w", task.ID, err)
+		}
+		outPath, err := safeJoin(dir, fmt.Sprintf("%s.transcript.json", task.ID))
+		if err != nil {
+			return nil, fmt.Errorf("write failing transcript for %q: %w", task.ID, err)
+		}
 		if err := task.failingTranscript.WriteJSON(outPath); err != nil {
 			return nil, err
 		}

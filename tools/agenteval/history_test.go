@@ -554,3 +554,70 @@ func TestFailingTranscriptCapturesToolCallsAndScrubsSecrets(t *testing.T) {
 		t.Fatalf("expected scrubbed tool_call and tool_result in transcript entries: %+v", tr.Entries)
 	}
 }
+
+func TestWriteFailingTranscriptsRejectsTraversalTaskIDs(t *testing.T) {
+	dir := t.TempDir()
+	for _, badID := range []string{"", "../escape", "sub/dir", `sub\dir`, "..", "bad id"} {
+		rep := SuiteReport{
+			Tasks: []TaskReport{{
+				ID:                badID,
+				failingTranscript: &Transcript{TaskID: badID, Trial: 1, Mode: ModeAgent},
+			}},
+		}
+		if _, err := rep.WriteFailingTranscripts(dir); err == nil {
+			t.Errorf("WriteFailingTranscripts accepted unsafe task ID %q, want error", badID)
+		}
+	}
+}
+
+func TestHistoryEdgeCasesAppendNoTrailingNewlineAndBadSHAsAndNaNMargin(t *testing.T) {
+	dir := t.TempDir()
+	histPath := filepath.Join(dir, "history.jsonl")
+
+	// Existing history without trailing newline must not concatenate lines on append.
+	first, err := json.Marshal(SuiteReport{Version: CurrentTaskVersion, Mode: ModeAgent, Model: "m1", CommitSHA: "aaaa1111aaaa"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(histPath, first, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := AppendHistory(histPath, SuiteReport{Version: CurrentTaskVersion, Mode: ModeAgent, Model: "m1", CommitSHA: "bbbb2222bbbb"}); err != nil {
+		t.Fatalf("AppendHistory: %v", err)
+	}
+	loaded, err := LoadReports(histPath)
+	if err != nil || len(loaded) != 2 {
+		t.Fatalf("LoadReports after append without trailing newline = (%d, %v), want 2", len(loaded), err)
+	}
+
+	// Non-hex / option-like commit SHAs must not build compare URLs or invoke git log with flags.
+	baseline := []SuiteReport{
+		{Mode: ModeAgent, Model: "m1", CommitSHA: "--upload-pack=evil", Tasks: []TaskReport{{ID: "add-menu", PassRate: 1.0}}},
+		{Mode: ModeAgent, Model: "m1", CommitSHA: "--upload-pack=evil", Tasks: []TaskReport{{ID: "add-menu", PassRate: 1.0}}},
+		{Mode: ModeAgent, Model: "m1", CommitSHA: "--upload-pack=evil", Tasks: []TaskReport{{ID: "add-menu", PassRate: 1.0}}},
+	}
+	curr := SuiteReport{Mode: ModeAgent, Model: "m1", CommitSHA: "deadbeef1234", Tasks: []TaskReport{{ID: "add-menu", PassRate: 0.0}}}
+	alert := CheckPassRateDrop(curr, baseline, DropCheckOptions{
+		Margin:   math.NaN(),
+		Repo:     "nsgo-dev/game",
+		RepoRoot: testRepoRoot(t),
+	})
+	if !alert.Dropped {
+		t.Fatalf("expected drop alert with NaN margin falling back to default: %+v", alert)
+	}
+	if alert.Margin != DefaultDropMargin {
+		t.Fatalf("alert.Margin = %v, want DefaultDropMargin (%v)", alert.Margin, DefaultDropMargin)
+	}
+	if alert.CompareURL != "" || len(alert.Commits) != 0 {
+		t.Fatalf("expected non-hex SHA to be ignored for CompareURL/Commits, got %+v", alert)
+	}
+
+	// Basic auth header is scrubbed while ordinary prose containing "basic" is untouched.
+	scrubbed := scrubSecrets("Authorization: Basic dXNlcjpzZWNyZXQ= and basic configuration", nil)
+	if strings.Contains(scrubbed, "dXNlcjpzZWNyZXQ=") {
+		t.Fatalf("Authorization Basic token leaked: %q", scrubbed)
+	}
+	if !strings.Contains(scrubbed, "Authorization: Basic [REDACTED]") || !strings.Contains(scrubbed, "basic configuration") {
+		t.Fatalf("unexpected Basic scrubbing result: %q", scrubbed)
+	}
+}

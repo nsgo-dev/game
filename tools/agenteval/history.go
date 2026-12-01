@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"encoding/json"
 	"fmt"
+	"math"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -87,15 +88,38 @@ func AppendHistory(path string, report SuiteReport) error {
 		return fmt.Errorf("marshal history entry: %w", err)
 	}
 	line = append(line, '\n')
+	if needsLeadingNewline(path) {
+		line = append([]byte{'\n'}, line...)
+	}
 	f, err := os.OpenFile(path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o644)
 	if err != nil {
 		return fmt.Errorf("open history %s: %w", path, err)
 	}
-	defer f.Close()
 	if _, err := f.Write(line); err != nil {
+		_ = f.Close()
 		return fmt.Errorf("append history %s: %w", path, err)
 	}
+	if err := f.Close(); err != nil {
+		return fmt.Errorf("close history %s: %w", path, err)
+	}
 	return nil
+}
+
+func needsLeadingNewline(path string) bool {
+	f, err := os.Open(path)
+	if err != nil {
+		return false
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil || info.Size() == 0 {
+		return false
+	}
+	var last [1]byte
+	if _, err := f.ReadAt(last[:], info.Size()-1); err != nil {
+		return false
+	}
+	return last[0] != '\n'
 }
 
 // CheckPassRateDrop checks whether any task in current dropped in pass_rate by more than opts.Margin from its rolling median across the last opts.Window comparable non-skipped runs (same mode and model).
@@ -105,7 +129,7 @@ func CheckPassRateDrop(current SuiteReport, history []SuiteReport, opts DropChec
 		window = DefaultDropWindow
 	}
 	margin := opts.Margin
-	if margin <= 0 {
+	if math.IsNaN(margin) || math.IsInf(margin, 0) || margin <= 0 || margin > 1 {
 		margin = DefaultDropMargin
 	}
 	minRuns := opts.MinRuns
@@ -194,7 +218,7 @@ func CheckPassRateDrop(current SuiteReport, history []SuiteReport, opts DropChec
 	}
 	alert.Title = fmt.Sprintf("Agent eval: pass rate drop on %s", strings.Join(ids, ", "))
 
-	if alert.PreviousCommitSHA != "" && alert.CurrentCommitSHA != "" && alert.PreviousCommitSHA != alert.CurrentCommitSHA {
+	if isHexSHA(alert.PreviousCommitSHA) && isHexSHA(alert.CurrentCommitSHA) && alert.PreviousCommitSHA != alert.CurrentCommitSHA {
 		if alert.Repo != "" {
 			alert.CompareURL = fmt.Sprintf("https://github.com/%s/compare/%s...%s", alert.Repo, alert.PreviousCommitSHA, alert.CurrentCommitSHA)
 		}
@@ -228,7 +252,23 @@ func medianFloat64(values []float64) float64 {
 	return (cp[mid-1] + cp[mid]) / 2.0
 }
 
+func isHexSHA(s string) bool {
+	if len(s) < 4 || len(s) > 64 {
+		return false
+	}
+	for i := range len(s) {
+		c := s[i]
+		if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F')) {
+			return false
+		}
+	}
+	return true
+}
+
 func gitCommitsBetween(repoRoot, prevSHA, currSHA string, limit int) []CommitRef {
+	if !isHexSHA(prevSHA) || !isHexSHA(currSHA) {
+		return nil
+	}
 	if limit <= 0 {
 		limit = 50
 	}
@@ -387,7 +427,11 @@ func RenderHistoryREADME(history []SuiteReport) string {
 	}
 	switch {
 	case latest.Skipped:
-		fmt.Fprintf(&b, "- **Status**: SKIPPED (%s)\n", strings.TrimSpace(latest.SkipReason))
+		if reason := strings.TrimSpace(latest.SkipReason); reason != "" {
+			fmt.Fprintf(&b, "- **Status**: SKIPPED (%s)\n", reason)
+		} else {
+			b.WriteString("- **Status**: SKIPPED\n")
+		}
 	case latest.Passed:
 		fmt.Fprintf(&b, "- **Status**: PASS (%d/%d tasks, avg %.1f/100)\n", latest.PassedTasks, latest.TotalTasks, latest.AverageScore)
 	default:
@@ -450,6 +494,9 @@ func RenderHistoryREADME(history []SuiteReport) string {
 				}
 				median := medianFloat64(windowRates)
 				delta := latestTask.PassRate - median
+				if math.Abs(delta) < 0.005 {
+					delta = 0
+				}
 				trendParts := make([]string, len(windowRates))
 				for i, r := range windowRates {
 					trendParts[i] = fmt.Sprintf("%.0f%%", r*100)

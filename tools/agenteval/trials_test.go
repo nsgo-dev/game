@@ -101,6 +101,20 @@ func TestAggregateTaskReportsWithThreshold(t *testing.T) {
 	if !strings.Contains(md, "min pass rate 66%") {
 		t.Fatalf("expected markdown to show min pass rate threshold:\n%s", md)
 	}
+
+	// NaN minPassRate clamps to 1.0 (strictest) instead of propagating NaN into JSON reports.
+	gotNaN := AggregateTaskReportsWithThreshold(trials, math.NaN())
+	if math.IsNaN(gotNaN.MinPassRate) || gotNaN.MinPassRate != 1.0 || gotNaN.Passed {
+		t.Fatalf("AggregateTaskReportsWithThreshold(NaN) = %+v, want MinPassRate=1.0 Passed=false", gotNaN)
+	}
+	nan := math.NaN()
+	if _, err := RunSuite(context.Background(), RunOptions{MinPassRate: &nan}); err == nil {
+		t.Fatal("RunSuite accepted NaN MinPassRate, want error")
+	}
+	inf := math.Inf(1)
+	if _, err := RunSuite(context.Background(), RunOptions{MinPassRate: &inf}); err == nil {
+		t.Fatal("RunSuite accepted +Inf MinPassRate, want error")
+	}
 }
 
 func TestTaskMinPassRateYAMLValidation(t *testing.T) {
