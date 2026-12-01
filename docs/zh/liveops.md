@@ -23,6 +23,7 @@ import "github.com/nsgo-dev/game/pkg/online/liveops"
 | **分享卡片与邀请**（[#1738](https://github.com/nsgo-dev/game/issues/1738)） | 纳入范围 | 基于 `ShareHost` 接口的 `Invites`：有界规范 `key=value&…` 负载、可选 HMAC-SHA256 签名校验、冷启动与运行期重入各至多一次投递、原生/Web 适配器 `PlatformShareHost`、小游戏适配器 `MiniGameShareHost`（等待 [nsgo#2672](https://github.com/nsgo-dev/nsgo/issues/2672)）以及 5:4 画面截图助手。 |
 | **远程推送**（[#1310](https://github.com/nsgo-dev/game/issues/1310)） | 等待上游 | 等待 NSGo 落地远程推送（[nsgo#59](https://github.com/nsgo-dev/nsgo/issues/59)）并确定开放设计决策（[nsgo#1323](https://github.com/nsgo-dev/nsgo/issues/1323)）。在此之前，远程推送在所有平台上均不可用。 |
 | **小游戏广告**（[#1739](https://github.com/nsgo-dev/game/issues/1739)） | 纳入 | 基于宿主 `AdHost` 的 `Ads`：仅在视频完整播放时发放奖励且每次展示至多一次，区分无填充与失败结果，同一时间只展示一个广告，插屏广告遵守会话上限、最小间隔与 `Disabled` 条件，并提供暂停与输入重置钩子。小游戏宿主实现等待 [nsgo#2672](https://github.com/nsgo-dev/nsgo/issues/2672)。 |
+| **墙上时钟计划**（[#1333](https://github.com/nsgo-dev/game/issues/1333)） | 纳入范围 | 不依赖 NSGo 的 `pkg/online/liveops/schedule`：基于 IANA 时区（内置 `time/tzdata`）与调用方提供的服务端时间计算日/周/月重置周期和半开区间 `[start, end)` 活动窗口。 |
 | **原生广告 SDK**（[#199](https://github.com/nsgo-dev/game/issues/199)） | 不纳入核心层 | 广告网络（AdMob、AppLovin 等）依赖专有原生 SDK，并伴随繁重的商店政策与隐私合规义务，不放入核心 `game` 模块；需要的游戏可直接通过 NSGo 嵌入原生 SDK 视图。 |
 
 ## 崩溃报告
@@ -447,5 +448,39 @@ ads := liveops.NewAds(liveops.AdsOptions{Host: host, Config: cfg, Disabled: noAd
 `ParseAds` 拒绝未知字段、缺失或不支持的版本、无效的间隔、未知的类型以及重复的广告位名称，`EncodeAds` 以规范形式写回文件。文件声明了广告位时，每次展示都要指定其中一个类型匹配的广告位，宿主收到的是它的广告单元 ID；其他名称会报告 `AdFailed` 并返回 `ErrAdPlacement`。
 
 尚未提供：小游戏 `AdHost`（等待 NSGo 的小游戏广告 API，[nsgo#2672](https://github.com/nsgo-dev/nsgo/issues/2672)）。发放货币类奖励请在服务端进行，并以你自己的展示 ID 作为幂等键，避免重复发放。
+
+## 墙上时钟计划
+
+```go
+import "github.com/nsgo-dev/game/pkg/online/liveops/schedule"
+```
+
+`pkg/online/liveops/schedule` 从带版本号的 `schedule.yaml` 文件（[文件格式](formats.md#线上运营定时计划)）计算墙上时钟的周期重置（`day`、`week`、`month`）以及限时活动窗口。它不导入任何 NSGo 包，并内置 Go 标准库的 `time/tzdata`，因此无头专用服务器、后端守护进程和精简容器无需宿主系统的时区文件即可解析 IANA 时区。
+
+```yaml
+version: 1
+resets:
+  - name: daily
+    every: day
+    at: "04:00"
+    tz: Asia/Tokyo
+  - name: weekly
+    every: week
+    on: monday
+    at: "04:00"
+    tz: Asia/Tokyo
+events:
+  - id: halloween-2026
+    start: 2026-10-24T04:00:00+09:00
+    end: 2026-11-01T04:00:00+09:00
+```
+
+- `schedule.Load` 解析 `version: 1`，拒绝未知字段、重复键、多余的 YAML 文档、未知时区（含 `"Local"`）、非法 `"HH:MM"` 时间、重复的活动 ID、缺少时区偏移的时间戳，以及 `end` 不严格晚于 `start` 的活动窗口。`(*Schedule).Marshal` 输出确定性的 2 空格 YAML，解析后再写出逐字节不变。
+- `Period(reset, now)` 返回包含 `now` 的半开周期 `Period{ID, Start, End}`，其中 `ID` 是周期在目标时区的本地起始日期（日/周重置为 `YYYY-MM-DD`，月重置为 `YYYY-MM`）。跨越夏令时切换时，回拨日周期为 25 小时、拨快日周期为 23 小时，始终按配置的本地时刻切换，不会重复触发重置。
+- `Next(reset, now)` 返回严格晚于 `now` 的下一次重置时刻（即 `Period.End`）；若重置名不存在，则返回零值 `time.Time`。
+- `Active(now)` 按声明顺序返回当前所有满足半开区间 `[Start, End)` 的进行中活动。
+- 每个接口都由调用方传入 `now`。请传入权威的服务端时间（或在客户端使用服务端签发的时间戳），不要信任玩家设备本地时钟，以免篡改系统时间刷取重置奖励或提前解锁活动。
+- `game check`（`pkg/tooling/assetcheck`）会校验项目中的 `schedule.yaml` 和 `*.schedule.yaml`，检查未知时区、`end` 早于 `start` 以及单文件内或跨文件的重复活动 ID。
+- `pkg/online/leaderboard/selfhost` 通过此包计算可重置榜单的周期（见 [leaderboard/selfhost](leaderboard-selfhost.md)），使排行榜与日常/周常任务共享同一重置时刻。
 
 服务端持有的余额见[经济系统](economy.md)。钱包核心支持并发和幂等，持久化 records、授权与购买通知集成由经济服务负责。

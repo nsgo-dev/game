@@ -49,6 +49,7 @@ var onlineHelperSubpackages = map[string]string{
 	"pkg/online/leaderboard/selfhost/sqlitestore": "pkg/online/leaderboard/selfhost",
 	"pkg/online/leaderboard/selfhost/sqlstore":    "pkg/online/leaderboard/selfhost",
 	"pkg/online/liveops/crashreport":              "pkg/online/liveops",
+	"pkg/online/liveops/schedule":                 "pkg/online/liveops",
 	"pkg/online/netplay/roomstate":                "pkg/online/netplay",
 	"pkg/online/netplay/wire":                     "pkg/online/netplay",
 }
@@ -217,6 +218,7 @@ func TestShippingChinaOnlineTableDetectsDrift(t *testing.T) {
 		"pkg/online/leaderboard/selfhost/sqlstore",
 		"pkg/online/liveops",
 		"pkg/online/liveops/crashreport",
+		"pkg/online/liveops/schedule",
 		"pkg/online/netplay",
 		"pkg/online/netplay/roomstate",
 		"pkg/online/netplay/wire",

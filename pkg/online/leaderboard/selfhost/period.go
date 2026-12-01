@@ -4,38 +4,59 @@ import (
 	"slices"
 	"sort"
 	"time"
+
+	"github.com/nsgo-dev/game/pkg/online/liveops/schedule"
 )
 
 // AllTimePeriod is the ID of an all-time board's only period.
 const AllTimePeriod = "all"
 
-// periodLayout is the form of a daily or weekly board's period ID: the UTC date the period starts on.
+// periodLayout is the form of a daily or weekly board's period ID: the board's local start date.
 const periodLayout = "2006-01-02"
 
-// monthLayout is the form of a monthly board's period ID: the UTC month.
+// monthLayout is the form of a monthly board's period ID: the board's local start month.
 const monthLayout = "2006-01"
 
 // Period is one stretch of a board between resets.
 type Period struct {
-	// ID names the period: AllTimePeriod for an all-time board, otherwise the UTC date it starts on, such as "2026-11-23".
+	// ID names the period: AllTimePeriod for an all-time board, otherwise the board's local start date (UTC by default), such as "2026-11-23" or "2026-11".
 	ID string
-	// Start is when the period starts; zero for an all-time board.
+	// Start is when the period starts (UTC instant); zero for an all-time board.
 	Start time.Time
-	// End is when the next period starts; zero for an all-time board.
+	// End is when the next period starts (UTC instant); zero for an all-time board.
 	End time.Time
 }
 
-// length returns the length of the board's periods, or 0 for an all-time board.
-func (b Board) length() time.Duration {
+// scheduleReset returns the wall-clock schedule.Reset that drives a resetting board's periods.
+func (b Board) scheduleReset() schedule.Reset {
+	var every schedule.Cadence
 	switch b.Reset {
 	case Daily:
-		return 24 * time.Hour
+		every = schedule.EveryDay
 	case Weekly:
-		return 7 * 24 * time.Hour
+		every = schedule.EveryWeek
 	case Monthly:
-		return 0
+		every = schedule.EveryMonth
 	}
-	return 0
+	name := b.Name
+	if name == "" {
+		name = "board"
+	}
+	return schedule.Reset{
+		Name:  name,
+		Every: every,
+		On:    b.WeekStart,
+		At:    b.At,
+		TZ:    b.TZ,
+	}
+}
+
+func fromSchedulePeriod(p schedule.Period) Period {
+	return Period{
+		ID:    p.ID,
+		Start: p.Start.UTC(),
+		End:   p.End.UTC(),
+	}
 }
 
 // periodAt returns the board's period that holds t.
@@ -43,30 +64,27 @@ func (b Board) periodAt(t time.Time) Period {
 	if b.Reset == AllTime {
 		return Period{ID: AllTimePeriod}
 	}
-	t = t.UTC()
-	if b.Reset == Monthly {
-		start := time.Date(t.Year(), t.Month(), 1, 0, 0, 0, 0, time.UTC)
-		return Period{ID: start.Format(monthLayout), Start: start, End: start.AddDate(0, 1, 0)}
+	p, err := b.scheduleReset().Period(t)
+	if err != nil {
+		return Period{}
 	}
-	start := time.Date(t.Year(), t.Month(), t.Day(), 0, 0, 0, 0, time.UTC)
-	if b.Reset == Weekly {
-		back := (int(start.Weekday()) - int(b.weekStart()) + 7) % 7
-		start = start.AddDate(0, 0, -back)
-	}
-	return b.periodStarting(start)
-}
-
-// periodStarting returns the resetting board's period that starts at start.
-func (b Board) periodStarting(start time.Time) Period {
-	return Period{ID: start.Format(periodLayout), Start: start, End: start.Add(b.length())}
+	return fromSchedulePeriod(p)
 }
 
 // previous returns the period k periods before p on a resetting board.
 func (b Board) previous(p Period, k int) Period {
-	if b.Reset == Monthly {
-		return b.periodAt(p.Start.AddDate(0, -k, 0))
+	if b.Reset == AllTime || k <= 0 {
+		return p
 	}
-	return b.periodStarting(p.Start.Add(-time.Duration(k) * b.length()))
+	prev, err := b.scheduleReset().Previous(schedule.Period{
+		ID:    p.ID,
+		Start: p.Start,
+		End:   p.End,
+	}, k)
+	if err != nil {
+		return Period{}
+	}
+	return fromSchedulePeriod(prev)
 }
 
 // aligned returns the board's period with ID id, and reports whether id names one: AllTimePeriod on an all-time board, otherwise a date a period starts on under the board's reset and weekStart. A period stored under another reset or weekStart does not align.
@@ -74,16 +92,11 @@ func (b Board) aligned(id string) (Period, bool) {
 	if b.Reset == AllTime {
 		return Period{ID: AllTimePeriod}, id == AllTimePeriod
 	}
-	layout := periodLayout
-	if b.Reset == Monthly {
-		layout = monthLayout
-	}
-	start, err := time.Parse(layout, id)
-	if err != nil {
+	p, ok := b.scheduleReset().ParsePeriod(id)
+	if !ok {
 		return Period{}, false
 	}
-	p := b.periodAt(start)
-	return p, p.ID == id
+	return fromSchedulePeriod(p), true
 }
 
 // The methods below are the board's periods with its manual resets: a reset at r ends the period in force at r and begins one with ID resetPeriodID(r) that runs to the end of the period the board's reset would have ended anyway. All-time boards have no manual resets. b.mu must be held.

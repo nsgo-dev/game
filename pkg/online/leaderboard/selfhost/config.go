@@ -65,15 +65,15 @@ const (
 // Reset is how often a board starts over.
 type Reset string
 
-// The reset periods. Periods are in UTC: a daily board starts over at midnight UTC, a weekly one at midnight UTC on its weekStart day.
+// The reset periods. By default periods are in UTC at midnight ("00:00"); a resetting board may override At and TZ to compute periods on another local wall clock via pkg/online/liveops/schedule.
 const (
 	// AllTime never resets.
 	AllTime Reset = "allTime"
-	// Daily starts over every day at midnight UTC.
+	// Daily starts over every day at the board's At time in TZ (default midnight UTC).
 	Daily Reset = "daily"
-	// Weekly starts over every week at midnight UTC on the board's weekStart day.
+	// Weekly starts over every week on the board's weekStart day at At in TZ (default midnight UTC on Monday).
 	Weekly Reset = "weekly"
-	// Monthly starts over on the first day of each UTC calendar month.
+	// Monthly starts over on the first day of each calendar month at At in TZ (default midnight UTC).
 	Monthly Reset = "monthly"
 )
 
@@ -151,7 +151,11 @@ type Board struct {
 	Reset Reset `yaml:"reset"`
 	// WeekStart is the day a weekly board resets on, such as "monday" (the default when empty); only a weekly board may set it.
 	WeekStart string `yaml:"weekStart,omitempty"`
-	// Keep is how many earlier periods of a daily or weekly board stay readable after it resets, from 1 to MaxKeep; zero means 1. An all-time board may not set it.
+	// At is the local wall-clock time of day a resetting board starts over in 24-hour "HH:MM" form (00:00..23:59); empty means "00:00". An all-time board may not set it.
+	At string `yaml:"at,omitempty"`
+	// TZ is the IANA time zone a resetting board computes its periods in, such as "Asia/Tokyo"; empty means "UTC". An all-time board may not set it.
+	TZ string `yaml:"tz,omitempty"`
+	// Keep is how many earlier periods of a daily, weekly or monthly board stay readable after it resets, from 1 to MaxKeep; zero means 1. An all-time board may not set it.
 	Keep int `yaml:"keep,omitempty"`
 	// Validation is "signed" to accept only scores with a game server's proof, or empty to trust the player's client.
 	Validation Validation `yaml:"validation,omitempty"`
@@ -200,14 +204,6 @@ func (b Board) replaces(score, subscore int64, old entry) bool {
 var weekdays = map[string]time.Weekday{
 	"sunday": time.Sunday, "monday": time.Monday, "tuesday": time.Tuesday, "wednesday": time.Wednesday,
 	"thursday": time.Thursday, "friday": time.Friday, "saturday": time.Saturday,
-}
-
-// weekStart returns the day a weekly board resets on.
-func (b Board) weekStart() time.Weekday {
-	if b.WeekStart == "" {
-		return time.Monday
-	}
-	return weekdays[b.WeekStart]
 }
 
 // keep returns how many earlier periods stay readable.
@@ -324,6 +320,12 @@ func (b Board) validateAt(bPath string) error {
 		if b.Keep != 0 {
 			return loaderr.Errorf(bPath+".keep", "remove keep on an allTime board or change reset to daily or weekly", "selfhost: board %q: an allTime board has no earlier periods to keep", b.Name)
 		}
+		if b.At != "" {
+			return loaderr.Errorf(bPath+".at", "remove at on an allTime board or change reset to daily, weekly or monthly", "selfhost: board %q: an allTime board has no reset time", b.Name)
+		}
+		if b.TZ != "" {
+			return loaderr.Errorf(bPath+".tz", "remove tz on an allTime board or change reset to daily, weekly or monthly", "selfhost: board %q: an allTime board has no reset time zone", b.Name)
+		}
 	case Daily, Weekly, Monthly:
 		if b.Keep < 0 || b.Keep > MaxKeep {
 			return loaderr.Errorf(bPath+".keep", fmt.Sprintf("set keep to an integer from 1 to %d or omit it for the default (1)", MaxKeep), "selfhost: board %q: keep %d must be from 1 to %d", b.Name, b.Keep, MaxKeep)
@@ -348,6 +350,18 @@ func (b Board) validateAt(bPath string) error {
 		}
 		if _, ok := weekdays[b.WeekStart]; !ok {
 			return loaderr.Errorf(bPath+".weekStart", "set weekStart to a lowercase English weekday such as monday", "selfhost: board %q: weekStart %q must be a lowercase English weekday such as monday", b.Name, b.WeekStart)
+		}
+	}
+	if b.Reset != AllTime {
+		if err := b.scheduleReset().Validate(); err != nil {
+			if le, ok := loaderr.As(err); ok {
+				field := bPath
+				if le.Field != "" {
+					field = bPath + "." + le.Field
+				}
+				return loaderr.Errorf(field, le.Fix, "selfhost: board %q: %s", b.Name, strings.TrimPrefix(le.Problem, "schedule: "))
+			}
+			return loaderr.Errorf(bPath, "check reset, weekStart, at and tz on this board", "selfhost: board %q: %v", b.Name, err)
 		}
 	}
 	if b.Validation != "" && b.Validation != SignedByServer {

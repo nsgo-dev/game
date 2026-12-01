@@ -54,9 +54,11 @@ metrics: 127.0.0.1:9103
 | `boards` | The boards, in the order the service lists them |
 | `name` | The board's key in URLs and in the data directory: `a-z`, `0-9`, `.`, `_` and `-`, up to 64 characters, starting with a letter or digit |
 | `order` | `descending` ranks the highest score first (points), `ascending` the lowest (times) |
-| `reset` | `allTime`, `daily` (midnight UTC) or `weekly` (midnight UTC on `weekStart`) |
+| `reset` | `allTime`, `daily`, `weekly` (on `weekStart`) or `monthly`; periods default to midnight UTC (`at: "00:00"`, `tz: UTC`) |
 | `weekStart` | The day a weekly board resets on, a lowercase English weekday; `monday` when absent |
-| `keep` | How many earlier periods of a daily or weekly board stay readable after a reset, 1 to 1000; 1 when absent |
+| `at` | Optional 24-hour `"HH:MM"` local wall-clock time a resetting board starts over (`00:00`..`23:59`); `"00:00"` when absent. Not allowed on `allTime` boards |
+| `tz` | Optional IANA time zone a resetting board computes its periods in, such as `Asia/Tokyo` or `America/New_York` (`"Local"` is refused); `UTC` when absent. Not allowed on `allTime` boards |
+| `keep` | How many earlier periods of a daily, weekly or monthly board stay readable after a reset, 1 to 1000; 1 when absent |
 | `validation` | `signed` accepts a score only with a game server's proof; absent trusts the player's client |
 | `min`, `max` | The scores the board accepts; at most 2^53-1 either way, so every score survives a JSON number in JavaScript |
 | `serverKeys` | The Ed25519 public keys game servers sign proofs with; a `signed` board needs at least one |
@@ -69,7 +71,7 @@ metrics: 127.0.0.1:9103
 
 A board ranks each account's best score in its current period. A score only counts when it beats the account's best, by the board's order; an equal score keeps the earlier one. Equal scores rank by who reached them first, then by account ID, so every entry has its own rank.
 
-Periods are in UTC. A daily or weekly board starts a new, empty period at its reset, and the period before stays readable, with as many earlier ones as `keep` says. Each period has an ID: `all` for an all-time board, otherwise the UTC date it starts on, such as `2026-11-23`. A query names its period as `current` (the default), `previous`, or an earlier period's ID.
+Periods are computed through [`liveops/schedule`](liveops.md#wall-clock-schedules) and default to midnight UTC (`at: "00:00"`, `tz: UTC`), so boards without `at` and `tz` produce the exact same UTC-midnight period IDs as before. Setting `at` and `tz` aligns a board's reset with your game's local liveops reset (for example `at: "04:00"`, `tz: Asia/Tokyo`, or a DST-observing zone like `America/New_York`). A daily, weekly or monthly board starts a new, empty period at its reset, and the period before stays readable, with as many earlier ones as `keep` says. Each period has an ID: `all` for an all-time board, `YYYY-MM` for a monthly board, otherwise the period's local start date such as `2026-11-23`. A query names its period as `current` (the default), `previous`, or an earlier period's ID.
 
 ```go
 svc, err := selfhost.New(ctx, cfg, selfhost.Options{

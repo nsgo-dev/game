@@ -187,6 +187,7 @@ var formatVersions = map[string]string{
 	"online/liveops.AdsVersion":                     "online/liveops#ads",
 	"online/liveops.RemindersVersion":               "online/liveops#reminders",
 	"online/liveops.ReviewPromptStateVersion":       "online/liveops#review",
+	"online/liveops/schedule.FormatVersion":         "online/liveops/schedule",
 	"loot.CurrentVersion":                           "loot",
 	"rpgdata.CurrentVersion":                        "rpgdata",
 	"modding.ManifestVersion":                       "modding",

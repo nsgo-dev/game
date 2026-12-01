@@ -148,6 +148,7 @@ Every non-internal package under `github.com/nsgo-dev` (shown relative to that p
 | `game/pkg/online/gameserver` | Experimental | Headless fixed-step `Runner` for dedicated game servers with multiple match loops |
 | `game/pkg/online/liveops` | Experimental | Cloud sync interfaces (`CloudSync`), conflict handling and liveops helpers |
 | `game/pkg/online/liveops/crashreport` | Experimental | NSGo-free crash report JSON schema (`CrashReport`, `StepRecord`) shared by `liveops` and `server` |
+| `game/pkg/online/liveops/schedule` | Experimental | NSGo-free wall-clock daily/weekly/monthly resets and event windows from `schedule.yaml` with embedded `time/tzdata` |
 | `game/pkg/online/economy` | Experimental | Server-owned wallets (`Wallet`): capped currencies from a versioned `Config`, grants, spends and exchanges applied once per idempotency key |
 | `game/pkg/online/records` | Experimental | Server-authoritative JSON records (`Store`) per owner, collection and key with optimistic versions, read permissions and atomic `Tx` |
 | `game/pkg/online/social` | Experimental | Server-side social cores: friend and block `Graph`, `Groups` with roles, `Parties` with leader handover, moderated `Chat` channels |

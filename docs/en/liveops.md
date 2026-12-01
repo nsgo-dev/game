@@ -23,6 +23,7 @@ import "github.com/nsgo-dev/game/pkg/online/liveops"
 | **Share cards and invites** ([#1738](https://github.com/nsgo-dev/game/issues/1738)) | In scope | `Invites` over `ShareHost`: bounded canonical `key=value&…` payloads with optional HMAC-SHA256 signing, at-most-once cold-launch and warm-resume delivery, native/web `PlatformShareHost`, mini-game `MiniGameShareHost` (ready for [nsgo#2672](https://github.com/nsgo-dev/nsgo/issues/2672)), and 5:4 frame snapshot helpers. |
 | **Remote push** ([#1310](https://github.com/nsgo-dev/game/issues/1310)) | Pending upstream | Waiting on NSGo remote push ([nsgo#59](https://github.com/nsgo-dev/nsgo/issues/59)) and its design decisions ([nsgo#1323](https://github.com/nsgo-dev/nsgo/issues/1323)). Remote push is currently unavailable everywhere. |
 | **Mini-game ads** ([#1739](https://github.com/nsgo-dev/game/issues/1739)) | In scope | `Ads` over a host `AdHost`: rewards only for a video watched to the end and at most once per show, no-fill and failure results, one ad at a time, interstitial cap, interval and `Disabled` predicate, and pause and input-reset hooks. The mini-game host waits on [nsgo#2672](https://github.com/nsgo-dev/nsgo/issues/2672). |
+| **Wall-clock schedules** ([#1333](https://github.com/nsgo-dev/game/issues/1333)) | In scope | NSGo-free `pkg/online/liveops/schedule` for daily, weekly and monthly resets and half-open `[start, end)` event windows in IANA time zones (embedded `time/tzdata`), driven by caller-supplied server time. |
 | **Native ad SDKs** ([#199](https://github.com/nsgo-dev/game/issues/199)) | Out of scope | Ad networks (AdMob, AppLovin and similar) require proprietary native SDKs with heavy store-policy and privacy obligations. Keep them out of the core `game` module; games that need them embed native SDK views directly via NSGo. |
 
 ## Crash reports
@@ -447,5 +448,39 @@ ads := liveops.NewAds(liveops.AdsOptions{Host: host, Config: cfg, Disabled: noAd
 `ParseAds` refuses unknown fields, a missing or unsupported version, an invalid interval, an unknown kind and a duplicate placement name, and `EncodeAds` writes the file back in canonical form. When the file declares placements, a show names one of them with the matching kind and the host receives its unit ID; any other name reports `AdFailed` and returns `ErrAdPlacement`.
 
 Not yet available: the mini-game `AdHost`, which waits on NSGo's mini-game ad API ([nsgo#2672](https://github.com/nsgo-dev/nsgo/issues/2672)). Grant currency rewards on the server, keyed by your own show ID, so a reward is not granted twice.
+
+## Wall-clock schedules
+
+```go
+import "github.com/nsgo-dev/game/pkg/online/liveops/schedule"
+```
+
+`pkg/online/liveops/schedule` evaluates wall-clock recurring resets (`day`, `week` and `month`) and limited-time event windows from a versioned `schedule.yaml` file ([File formats](formats.md#liveops-schedules)). It imports no NSGo packages and embeds Go's `time/tzdata`, so headless dedicated servers, backend daemons and minimal containers resolve IANA time zones without host zoneinfo files.
+
+```yaml
+version: 1
+resets:
+  - name: daily
+    every: day
+    at: "04:00"
+    tz: Asia/Tokyo
+  - name: weekly
+    every: week
+    on: monday
+    at: "04:00"
+    tz: Asia/Tokyo
+events:
+  - id: halloween-2026
+    start: 2026-10-24T04:00:00+09:00
+    end: 2026-11-01T04:00:00+09:00
+```
+
+- `schedule.Load` parses `version: 1`, refuses unknown fields, duplicate keys, trailing YAML documents, unknown zones (including `"Local"`), invalid `"HH:MM"` times, overlapping event IDs, missing time-zone offsets on timestamps and event windows whose `end` is not strictly after `start`. `(*Schedule).Marshal` writes deterministic 2-space YAML that round-trips byte for byte.
+- `Period(reset, now)` returns a half-open `Period{ID, Start, End}` containing `now`, where `ID` is the period's local start date (`YYYY-MM-DD` for `day`/`week`, `YYYY-MM` for `month`). Across DST transitions, periods stretch to 25 hours on fall-back and shrink to 23 hours on spring-forward so the reset always lands on the configured wall-clock time without firing twice.
+- `Next(reset, now)` returns the next reset instant strictly after `now` (`Period.End`), or the zero `time.Time` if the reset name is unknown.
+- `Active(now)` returns every event active on the half-open interval `[Start, End)` in declaration order.
+- Every call takes `now` from the caller. Pass authoritative server time—or a signed server timestamp on clients—rather than the player's device clock so changing the device time cannot farm resets or unlock events early.
+- `game check` (`pkg/tooling/assetcheck`) validates `schedule.yaml` and `*.schedule.yaml` files in a project, catching unknown zones, `end` before `start`, and overlapping event IDs within or across schedule files.
+- `pkg/online/leaderboard/selfhost` computes resetting board periods through this package (see [leaderboard/selfhost](leaderboard-selfhost.md)), so leaderboards and daily/weekly liveops quests can share the same reset boundary.
 
 For server-owned balances, see [Economy](economy.md). The wallet core is concurrency-safe and idempotent, while durable records, authorization and purchase notification integration belong to the economy service.

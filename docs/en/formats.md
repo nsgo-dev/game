@@ -1948,6 +1948,31 @@ placements:
       unitId: adunit-menu
 ```
 
+<!-- format: online/liveops/schedule -->
+### Liveops schedules
+
+| Files | Version | Read and written by | Fields |
+| --- | --- | --- | --- |
+| `schedule.yaml`, `*.schedule.yaml` | `version: 1` | `schedule.Load`, `(*schedule.Schedule).Marshal` | [liveops](liveops.md#wall-clock-schedules) |
+
+```yaml
+version: 1
+resets:
+  - name: daily
+    every: day
+    at: "04:00"
+    tz: Asia/Tokyo
+  - name: weekly
+    every: week
+    "on": monday
+    at: "04:00"
+    tz: Asia/Tokyo
+events:
+  - id: halloween-2026
+    start: 2026-10-24T04:00:00+09:00
+    end: 2026-11-01T04:00:00+09:00
+```
+
 <!-- format: fighting -->
 ### Move set
 
