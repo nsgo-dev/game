@@ -8,7 +8,7 @@ import "github.com/nsgo-dev/game/pkg/datatable"
 
 ## A table and its type
 
-A row type is a struct. Each field is a column named by its `table` tag, else its `json` tag, else its Go field name; a tag of `-` leaves the field out. Fields can be strings, bools, integers, unsigned integers, floats, `time.Duration`, custom types implementing `encoding.TextUnmarshaler` (decoded through `UnmarshalText` before the Go kind switch, including named string types and structs; implement `encoding.TextMarshaler` as well to save with `MarshalYAML`/`SaveYAML`), pointers to these (absent or `null` leaves the pointer nil) and slices of them.
+A row type is a struct. Each field is a column named by its `table` tag, else its `json` tag, else its Go field name; a tag of `-` leaves the field out. Fields can be strings, bools, integers, unsigned integers, floats, `time.Duration`, `*expr.Expr` (from [expr](expr.md)), custom types implementing `encoding.TextUnmarshaler` (decoded through `UnmarshalText` before the Go kind switch, including named string types and structs; implement `encoding.TextMarshaler` as well to save with `MarshalYAML`/`SaveYAML`), pointers to these (absent or `null` leaves the pointer nil) and slices of them.
 
 ```go
 type Enemy struct {
@@ -52,6 +52,21 @@ enemies, err := datatable.LoadFile[Enemy]("data/enemies.yaml")
 Add `,key` to designate one string or integer column as the primary key. YAML, CSV, and JSON readers report duplicate keys with the offending cell and the first row that used the key. Unknown options in a `table` tag are an error.
 
 A loaded `Table[Enemy]` can find an enemy with `table.Get("goblin")`. The argument uses the key field's exact Go type. For several reads from the same generation, use `table.View().Get("goblin")`.
+
+## Expression columns
+
+Use `*expr.Expr` (or `[]*expr.Expr`) for computed formulas and unlock conditions so rows carry logic in YAML without Go code. Declare the variables a column may read with `vars=name1|name2` (numbers by default, or `name:bool` / `name:string`) and optional `expr` tag marker; `RowTypeFor[T]` classifies these columns as `KindExpr` (`"expr"`):
+
+```go
+type Skill struct {
+	ID     string     `table:"id,key"`
+	Base   float64    `table:"base"`
+	Damage *expr.Expr `table:"damage,expr,vars=base|level|atk"`
+	Unlock *expr.Expr `table:"unlock,expr,vars=level|has_key:bool"`
+}
+```
+
+`LoadYAML`, `LoadCSV`, `LoadJSON` and `Registry.CheckFS` parse and type-check every expression cell at load time and report syntax, unknown-variable, type or cost-limit errors with file, line and column (`*loaderr.Error` wrapping `*datatable.CellError` and `*expr.ParseError`). `MarshalYAML` and `SaveYAML` write each expression's source string back (or `null` when nil) so tables round-trip deterministically.
 
 ## What a YAML table refuses
 

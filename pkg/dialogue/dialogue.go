@@ -9,6 +9,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/nsgo-dev/game/pkg/expr"
 	"github.com/nsgo-dev/game/pkg/flow"
 	"github.com/nsgo-dev/game/pkg/loaderr"
 )
@@ -237,6 +238,10 @@ type Options struct {
 	OnCommand func(Event)
 	// StringResolver, if non-nil, resolves localized text for dialogue lines and choices.
 	StringResolver StringResolver
+	// Funcs registers game functions callable from Yarn expressions (<<if>>, <<elseif>>,
+	// <<set>>, <<declare>>, choice guards, and {expr} interpolations) alongside the built-in
+	// visited and visited_count functions and pkg/expr's math builtins.
+	Funcs map[string]expr.Func
 	// MaxStepsPerContinue caps internal statements per Start, Continue, or Choose call
 	// to guard against infinite <<jump>> loops. Defaults to DefaultMaxStepsPerContinue.
 	MaxStepsPerContinue int
@@ -275,7 +280,7 @@ type choiceOption struct {
 	text   string
 	lineID string
 	tags   []string
-	cond   dialogueExpr
+	cond   *dialogueExpr
 	body   []dialogueStmt
 }
 
@@ -287,7 +292,7 @@ func (choiceGroupStmt) isDialogueStmt() {}
 
 type ifBranch struct {
 	line int
-	cond dialogueExpr // nil for <<else>>
+	cond *dialogueExpr // nil for <<else>>
 	body []dialogueStmt
 }
 
@@ -301,7 +306,7 @@ type setStmt struct {
 	line        int
 	varName     string
 	op          string // "=", "+=", "-=", "*=", "/="
-	expr        dialogueExpr
+	expr        *dialogueExpr
 	onlyIfUnset bool
 }
 
@@ -994,7 +999,7 @@ func findCommandClose(s string, start int) int {
 }
 
 func parseChoiceHeader(s string, lineNum int) (choiceOption, error) {
-	var cond dialogueExpr
+	var cond *dialogueExpr
 	// Extract optional inline <<if ...>> anywhere on the choice line.
 	if openIdx := strings.Index(s, "<<"); openIdx >= 0 {
 		closeIdx := findCommandClose(s, openIdx+2)
@@ -1323,6 +1328,7 @@ func (r *Runner) env() *exprEnv {
 		store:   r.opts.Vars,
 		vars:    r.vars,
 		visited: r.visited,
+		funcs:   r.opts.Funcs,
 	}
 }
 
@@ -1384,11 +1390,11 @@ func (r *Runner) advance() (Step, error) {
 			for i, opt := range st.choices {
 				avail := true
 				if opt.cond != nil {
-					v, err := opt.cond.eval(env)
+					v, err := opt.cond.evalCond(env)
 					if err != nil {
 						return Step{}, err
 					}
-					avail = toDialogueBool(v)
+					avail = v
 				}
 				if avail {
 					anyAvailable = true
@@ -1421,11 +1427,11 @@ func (r *Runner) advance() (Step, error) {
 			for _, br := range st.branches {
 				matched := true
 				if br.cond != nil {
-					v, err := br.cond.eval(env)
+					v, err := br.cond.evalCond(env)
 					if err != nil {
 						return Step{}, err
 					}
-					matched = toDialogueBool(v)
+					matched = v
 				}
 				if matched {
 					if len(br.body) > 0 {

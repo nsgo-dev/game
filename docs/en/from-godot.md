@@ -45,6 +45,7 @@ The biggest change is where a game lives. In Godot you assemble scenes in the ed
 | `CharacterBody3D`, `RigidBody3D` | `physics3d.CharacterController`, `physics3d.World` | [physics3d](physics3d.md) |
 | `UndoRedo` (`MergeMode`, `max_steps`, `get_version`, saved version) | `undo.History` with `DoMerge` and `EndMerge`, `Limit`, `Version`, `MarkSaved` and `Dirty` | [undo](undo.md) |
 | `Performance` monitors, `add_custom_monitor()`, Profiler Monitors tab | `gamedebug.Monitors` (`Overlay.Monitors()`), built-in `MonitorEntities`/`MonitorParticles`/`MonitorPhysics`/`MonitorPhysics3D`/`MonitorNet`, Profiler panel **Monitors** tab, and MCP `game_perf_monitor` | [gamedebug](gamedebug.md#named-monitors), [Editor](editor.md#profiler-panel-and-frame-time-strip-912) |
+| `Expression` (`parse`, `execute`) | `expr.Parse` / `expr.ParseVars` and `Expr.Eval`, shared by `dialogue`, `gamedebug.Console` and `datatable` | [Expressions](expr.md) |
 | Export presets, export templates | `nsgo.yaml` and `go tool nsgo build` | [Building and Shipping](shipping.md) |
 | Movie Maker mode (`--write-movie`) | `go tool game dev -movie out/ -fps 60` and `gamedebug.RecordMovie` (PNG sequence + `movie.yaml` + optional `audio.wav` for `ffmpeg`) | [gamedebug](gamedebug.md#deterministic-movie-frames) |
 | `EditorPlugin`, editor addons | An `editor.Plugin` compiled into the game's own editor command | [Editor plugins](editor.md#editor-plugins-492-898) |

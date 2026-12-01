@@ -8,393 +8,299 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/nsgo-dev/game/pkg/expr"
 	"github.com/nsgo-dev/game/pkg/flow"
 )
-
-type exprTokKind int
-
-const (
-	tokEOF exprTokKind = iota
-	tokNumber
-	tokString
-	tokBool
-	tokVar
-	tokIdent
-	tokLParen
-	tokRParen
-	tokComma
-	tokPlus
-	tokMinus
-	tokStar
-	tokSlash
-	tokPercent
-	tokEq
-	tokNeq
-	tokLt
-	tokLte
-	tokGt
-	tokGte
-	tokAnd
-	tokOr
-	tokNot
-)
-
-type exprToken struct {
-	kind exprTokKind
-	text string
-	num  float64
-	b    bool
-	pos  int
-}
-
-type dialogueExpr interface {
-	eval(env *exprEnv) (any, error)
-}
 
 type exprEnv struct {
 	store   *flow.Vars
 	vars    map[string]any
 	visited map[string]int
+	funcs   map[string]expr.Func
 }
 
 func (e *exprEnv) lookup(name string) any {
+	v, _ := e.lookupOK(name)
+	return v
+}
+
+func (e *exprEnv) lookupOK(name string) (any, bool) {
 	if e.store != nil {
 		if v, ok := e.store.Get(name); ok {
-			return normalizeDialogueValue(v)
+			return normalizeDialogueValue(v), true
 		}
-		return nil
+		return nil, false
 	}
 	if e.vars == nil {
-		return nil
+		return nil, false
 	}
-	return e.vars[name]
+	v, ok := e.vars[name]
+	return v, ok
 }
 
-type literalExpr struct {
-	val any
+func (e *exprEnv) exprFuncs() map[string]expr.Func {
+	funcs := make(map[string]expr.Func, 2+len(e.funcs))
+	funcs["visited"] = expr.Func{
+		Params: []expr.Kind{expr.KindString},
+		Result: expr.KindBool,
+		Call: func(args []expr.Value) (expr.Value, error) {
+			target, _ := args[0].AsString()
+			return expr.Bool(e.visited != nil && e.visited[target] > 0), nil
+		},
+	}
+	funcs["visited_count"] = expr.Func{
+		Params: []expr.Kind{expr.KindString},
+		Result: expr.KindNumber,
+		Call: func(args []expr.Value) (expr.Value, error) {
+			target, _ := args[0].AsString()
+			count := 0
+			if e.visited != nil {
+				count = e.visited[target]
+			}
+			return expr.Number(float64(count)), nil
+		},
+	}
+	for name, fn := range e.funcs {
+		funcs[name] = fn
+	}
+	return funcs
 }
 
-func (l literalExpr) eval(*exprEnv) (any, error) { return l.val, nil }
-
-type varExpr struct {
-	name string
+type dialogueExpr struct {
+	src      string
+	vars     []string
+	isSingle bool
 }
 
-func (v varExpr) eval(env *exprEnv) (any, error) { return env.lookup(v.name), nil }
-
-type identExpr struct {
-	name string
-}
-
-func (id identExpr) eval(env *exprEnv) (any, error) { return env.lookup(id.name), nil }
-
-type unaryExpr struct {
-	op exprTokKind
-	x  dialogueExpr
-}
-
-func (u unaryExpr) eval(env *exprEnv) (any, error) {
-	v, err := u.x.eval(env)
+func parseDialogueExpr(src string) (*dialogueExpr, error) {
+	norm, vars, isSingle, err := normalizeYarnExpr(src)
 	if err != nil {
 		return nil, err
 	}
-	switch u.op {
-	case tokNot:
-		return !toDialogueBool(v), nil
-	case tokMinus:
-		n, err := toDialogueNumber(v)
-		if err != nil {
-			return nil, err
-		}
-		return -n, nil
-	case tokPlus:
-		return toDialogueNumber(v)
-	default:
-		return nil, fmt.Errorf("dialogue: unsupported unary operator %d", u.op)
-	}
-}
-
-type binaryExpr struct {
-	op          exprTokKind
-	left, right dialogueExpr
-}
-
-func (b binaryExpr) eval(env *exprEnv) (any, error) {
-	if b.op == tokAnd {
-		lv, err := b.left.eval(env)
-		if err != nil {
-			return nil, err
-		}
-		if !toDialogueBool(lv) {
-			return false, nil
-		}
-		rv, err := b.right.eval(env)
-		if err != nil {
-			return nil, err
-		}
-		return toDialogueBool(rv), nil
-	}
-	if b.op == tokOr {
-		lv, err := b.left.eval(env)
-		if err != nil {
-			return nil, err
-		}
-		if toDialogueBool(lv) {
-			return true, nil
-		}
-		rv, err := b.right.eval(env)
-		if err != nil {
-			return nil, err
-		}
-		return toDialogueBool(rv), nil
-	}
-
-	lv, err := b.left.eval(env)
-	if err != nil {
+	if err := expr.CheckSyntax(norm); err != nil {
 		return nil, err
 	}
-	rv, err := b.right.eval(env)
+	return &dialogueExpr{
+		src:      norm,
+		vars:     vars,
+		isSingle: isSingle,
+	}, nil
+}
+
+func (d *dialogueExpr) eval(env *exprEnv) (any, error) {
+	return evalDialogueExpr(d, env, false)
+}
+
+func (d *dialogueExpr) evalCond(env *exprEnv) (bool, error) {
+	v, err := evalDialogueExpr(d, env, true)
 	if err != nil {
-		return nil, err
+		return false, err
+	}
+	return toDialogueBool(v), nil
+}
+
+func evalDialogueExpr(d *dialogueExpr, env *exprEnv, preferBool bool) (any, error) {
+	if d == nil {
+		return nil, nil
+	}
+	varKinds := make(map[string]expr.Kind, len(d.vars))
+	varVals := make(map[string]expr.Value, len(d.vars))
+	var unset []string
+	seen := make(map[string]struct{}, len(d.vars))
+
+	for _, name := range d.vars {
+		if _, dup := seen[name]; dup {
+			continue
+		}
+		seen[name] = struct{}{}
+		raw, ok := env.lookupOK(name)
+		if !ok || raw == nil {
+			unset = append(unset, name)
+			continue
+		}
+		ev, err := exprValueFromDialogue(raw)
+		if err != nil {
+			return nil, err
+		}
+		varKinds[name] = ev.Kind
+		varVals[name] = ev
 	}
 
-	switch b.op {
-	case tokEq:
-		return dialogueValuesEqual(lv, rv), nil
-	case tokNeq:
-		return !dialogueValuesEqual(lv, rv), nil
-	case tokLt, tokLte, tokGt, tokGte:
-		if ls, lok := lv.(string); lok {
-			if rs, rok := rv.(string); rok {
-				switch b.op {
-				case tokLt:
-					return ls < rs, nil
-				case tokLte:
-					return ls <= rs, nil
-				case tokGt:
-					return ls > rs, nil
-				case tokGte:
-					return ls >= rs, nil
-				}
+	if d.isSingle && len(unset) == 1 {
+		return nil, nil
+	}
+
+	funcs := env.exprFuncs()
+
+	tryEval := func() (any, error) {
+		compiled, err := expr.ParseVars(d.src, varKinds, funcs)
+		if err != nil {
+			return nil, err
+		}
+		val, err := compiled.Eval(&expr.Env{
+			Vars: func(name string) (expr.Value, bool) {
+				v, ok := varVals[name]
+				return v, ok
+			},
+			Funcs: funcs,
+		})
+		if err != nil {
+			return nil, err
+		}
+		return dialogueValueFromExpr(val), nil
+	}
+
+	var firstErr error
+	if len(unset) == 0 {
+		val, err := tryEval()
+		if err == nil {
+			return val, nil
+		}
+		firstErr = err
+	} else {
+		order := []expr.Kind{expr.KindNumber, expr.KindBool, expr.KindString}
+		if preferBool {
+			order = []expr.Kind{expr.KindBool, expr.KindNumber, expr.KindString}
+		}
+		for _, k := range order {
+			zero := zeroExprValue(k)
+			for _, name := range unset {
+				varKinds[name] = k
+				varVals[name] = zero
+			}
+			val, err := tryEval()
+			if err == nil {
+				return val, nil
+			}
+			if firstErr == nil {
+				firstErr = err
 			}
 		}
-		ln, err := toDialogueNumber(lv)
-		if err != nil {
-			return nil, err
-		}
-		rn, err := toDialogueNumber(rv)
-		if err != nil {
-			return nil, err
-		}
-		switch b.op {
-		case tokLt:
-			return ln < rn, nil
-		case tokLte:
-			return ln <= rn, nil
-		case tokGt:
-			return ln > rn, nil
-		case tokGte:
-			return ln >= rn, nil
-		}
-	case tokPlus:
-		_, lStr := lv.(string)
-		_, rStr := rv.(string)
-		if lStr || rStr {
-			return formatDialogueValue(lv) + formatDialogueValue(rv), nil
-		}
-		ln, err := toDialogueNumber(lv)
-		if err != nil {
-			return nil, err
-		}
-		rn, err := toDialogueNumber(rv)
-		if err != nil {
-			return nil, err
-		}
-		return ln + rn, nil
-	case tokMinus:
-		ln, err := toDialogueNumber(lv)
-		if err != nil {
-			return nil, err
-		}
-		rn, err := toDialogueNumber(rv)
-		if err != nil {
-			return nil, err
-		}
-		return ln - rn, nil
-	case tokStar:
-		ln, err := toDialogueNumber(lv)
-		if err != nil {
-			return nil, err
-		}
-		rn, err := toDialogueNumber(rv)
-		if err != nil {
-			return nil, err
-		}
-		return ln * rn, nil
-	case tokSlash:
-		ln, err := toDialogueNumber(lv)
-		if err != nil {
-			return nil, err
-		}
-		rn, err := toDialogueNumber(rv)
-		if err != nil {
-			return nil, err
-		}
-		if rn == 0 {
-			return nil, fmt.Errorf("dialogue: division by zero")
-		}
-		return ln / rn, nil
-	case tokPercent:
-		ln, err := toDialogueNumber(lv)
-		if err != nil {
-			return nil, err
-		}
-		rn, err := toDialogueNumber(rv)
-		if err != nil {
-			return nil, err
-		}
-		if rn == 0 {
-			return nil, fmt.Errorf("dialogue: modulo by zero")
-		}
-		return math.Mod(ln, rn), nil
 	}
-	return nil, fmt.Errorf("dialogue: unsupported binary operator %d", b.op)
-}
 
-type callExpr struct {
-	name string
-	args []dialogueExpr
-}
-
-func (c callExpr) eval(env *exprEnv) (any, error) {
-	switch c.name {
-	case "visited", "visited_count":
-		if len(c.args) != 1 {
-			return nil, fmt.Errorf("dialogue: %s expects 1 argument, got %d", c.name, len(c.args))
-		}
-		var target string
-		if id, ok := c.args[0].(identExpr); ok {
-			target = id.name
-		} else {
-			v, err := c.args[0].eval(env)
+	// Yarn allows '+' to concatenate strings with any value (e.g. "Result=" + $c).
+	// pkg/expr intentionally keeps '+' numeric, so fall back to top-level '+' concatenation
+	// only when at least one part evaluates to a string.
+	if parts := splitTopLevelPlus(d.src); len(parts) > 1 {
+		var sb strings.Builder
+		hasString := false
+		concatOK := true
+		for _, part := range parts {
+			sub, err := parseDialogueExpr(part)
+			if err != nil {
+				concatOK = false
+				break
+			}
+			v, err := evalDialogueExpr(sub, env, false)
 			if err != nil {
 				return nil, err
 			}
-			target = formatDialogueValue(v)
+			if _, ok := v.(string); ok {
+				hasString = true
+			}
+			sb.WriteString(formatDialogueValue(v))
 		}
-		count := 0
-		if env.visited != nil {
-			count = env.visited[target]
+		if concatOK && hasString {
+			return sb.String(), nil
 		}
-		if c.name == "visited" {
-			return count > 0, nil
-		}
-		return float64(count), nil
+	}
+
+	return nil, firstErr
+}
+
+func exprValueFromDialogue(val any) (expr.Value, error) {
+	switch v := normalizeDialogueValue(val).(type) {
+	case bool:
+		return expr.Bool(v), nil
+	case float64:
+		return expr.Number(v), nil
+	case string:
+		return expr.String(v), nil
 	default:
-		return nil, fmt.Errorf("dialogue: unknown function %q", c.name)
+		return expr.Value{}, fmt.Errorf("dialogue: unsupported value %T", val)
 	}
 }
 
-func lexExpr(src string) ([]exprToken, error) {
-	var toks []exprToken
+func dialogueValueFromExpr(v expr.Value) any {
+	switch v.Kind {
+	case expr.KindBool:
+		b, _ := v.AsBool()
+		return b
+	case expr.KindNumber:
+		n, _ := v.AsNumber()
+		return n
+	case expr.KindString:
+		s, _ := v.AsString()
+		return s
+	default:
+		return nil
+	}
+}
+
+func zeroExprValue(k expr.Kind) expr.Value {
+	switch k {
+	case expr.KindBool:
+		return expr.Bool(false)
+	case expr.KindString:
+		return expr.String("")
+	default:
+		return expr.Number(0)
+	}
+}
+
+// normalizeYarnExpr translates Yarn Spinner surface syntax into pkg/expr syntax:
+//   - $var -> var (collecting referenced variable names for Script.VarRefs)
+//   - keyword operators: and -> &&, or -> ||, not -> !, is -> ==
+//   - visited(Node) / visited_count(Node) with bare identifier -> visited("Node") / visited_count("Node")
+//   - unary '+' -> omitted
+func normalizeYarnExpr(src string) (string, []string, bool, error) {
+	var out strings.Builder
+	out.Grow(len(src))
+	var vars []string
+	tokenCount := 0
+	singleVar := false
+	expectOperand := true
+
 	i := 0
 	n := len(src)
 	for i < n {
-		r, size := utf8.DecodeRuneInString(src[i:])
-		if unicode.IsSpace(r) {
-			i += size
+		c := src[i]
+		if c == ' ' || c == '\t' || c == '\n' || c == '\r' {
+			out.WriteByte(c)
+			i++
 			continue
 		}
-		start := i
-		switch {
-		case r == '(':
-			toks = append(toks, exprToken{kind: tokLParen, text: "(", pos: start})
+
+		// String literals: copy verbatim.
+		if c == '"' || c == '\'' {
+			quote := c
+			start := i
 			i++
-		case r == ')':
-			toks = append(toks, exprToken{kind: tokRParen, text: ")", pos: start})
-			i++
-		case r == ',':
-			toks = append(toks, exprToken{kind: tokComma, text: ",", pos: start})
-			i++
-		case r == '+':
-			toks = append(toks, exprToken{kind: tokPlus, text: "+", pos: start})
-			i++
-		case r == '-':
-			toks = append(toks, exprToken{kind: tokMinus, text: "-", pos: start})
-			i++
-		case r == '*':
-			toks = append(toks, exprToken{kind: tokStar, text: "*", pos: start})
-			i++
-		case r == '/':
-			toks = append(toks, exprToken{kind: tokSlash, text: "/", pos: start})
-			i++
-		case r == '%':
-			toks = append(toks, exprToken{kind: tokPercent, text: "%", pos: start})
-			i++
-		case r == '=' && i+1 < n && src[i+1] == '=':
-			toks = append(toks, exprToken{kind: tokEq, text: "==", pos: start})
-			i += 2
-		case r == '!' && i+1 < n && src[i+1] == '=':
-			toks = append(toks, exprToken{kind: tokNeq, text: "!=", pos: start})
-			i += 2
-		case r == '!':
-			toks = append(toks, exprToken{kind: tokNot, text: "!", pos: start})
-			i++
-		case r == '<' && i+1 < n && src[i+1] == '=':
-			toks = append(toks, exprToken{kind: tokLte, text: "<=", pos: start})
-			i += 2
-		case r == '<':
-			toks = append(toks, exprToken{kind: tokLt, text: "<", pos: start})
-			i++
-		case r == '>' && i+1 < n && src[i+1] == '=':
-			toks = append(toks, exprToken{kind: tokGte, text: ">=", pos: start})
-			i += 2
-		case r == '>':
-			toks = append(toks, exprToken{kind: tokGt, text: ">", pos: start})
-			i++
-		case r == '&' && i+1 < n && src[i+1] == '&':
-			toks = append(toks, exprToken{kind: tokAnd, text: "&&", pos: start})
-			i += 2
-		case r == '|' && i+1 < n && src[i+1] == '|':
-			toks = append(toks, exprToken{kind: tokOr, text: "||", pos: start})
-			i += 2
-		case r == '"' || r == '\'':
-			quote := byte(r)
-			i++
-			var sb strings.Builder
 			closed := false
 			for i < n {
-				c := src[i]
-				if c == '\\' && i+1 < n {
-					next := src[i+1]
-					switch next {
-					case 'n':
-						sb.WriteByte('\n')
-					case 't':
-						sb.WriteByte('\t')
-					case 'r':
-						sb.WriteByte('\r')
-					case '"', '\'', '\\':
-						sb.WriteByte(next)
-					default:
-						sb.WriteByte(next)
-					}
+				if src[i] == '\\' && i+1 < n {
 					i += 2
 					continue
 				}
-				if c == quote {
+				if src[i] == quote {
 					i++
 					closed = true
 					break
 				}
-				sb.WriteByte(c)
 				i++
 			}
 			if !closed {
-				return nil, fmt.Errorf("unterminated string literal at offset %d", start)
+				return "", nil, false, fmt.Errorf("unterminated string literal at offset %d", start)
 			}
-			toks = append(toks, exprToken{kind: tokString, text: sb.String(), pos: start})
-		case r == '$':
+			out.WriteString(src[start:i])
+			tokenCount++
+			expectOperand = false
+			continue
+		}
+
+		// Yarn variable: $name
+		if c == '$' {
+			start := i
 			i++
 			nameStart := i
 			for i < n {
@@ -409,33 +315,34 @@ func lexExpr(src string) ([]exprToken, error) {
 				i += nsize
 			}
 			if i == nameStart {
-				return nil, fmt.Errorf("expected variable name after '$' at offset %d", start)
+				return "", nil, false, fmt.Errorf("expected variable name after '$' at offset %d", start)
 			}
-			toks = append(toks, exprToken{kind: tokVar, text: src[nameStart:i], pos: start})
-		case unicode.IsDigit(r) || (r == '.' && i+1 < n && src[i+1] >= '0' && src[i+1] <= '9'):
-			hasDot := false
-			for i < n {
-				c := src[i]
-				if c == '.' {
-					if hasDot {
-						break
-					}
-					hasDot = true
-					i++
-					continue
-				}
-				if c < '0' || c > '9' {
-					break
-				}
+			name := src[nameStart:i]
+			out.WriteString(name)
+			vars = append(vars, name)
+			tokenCount++
+			singleVar = tokenCount == 1
+			expectOperand = false
+			continue
+		}
+
+		// Numbers: copy verbatim.
+		if (c >= '0' && c <= '9') || (c == '.' && i+1 < n && src[i+1] >= '0' && src[i+1] <= '9') {
+			start := i
+			for i < n && ((src[i] >= '0' && src[i] <= '9') || src[i] == '.') {
 				i++
 			}
-			raw := src[start:i]
-			val, err := strconv.ParseFloat(raw, 64)
-			if err != nil {
-				return nil, fmt.Errorf("invalid number %q at offset %d: %w", raw, start, err)
-			}
-			toks = append(toks, exprToken{kind: tokNumber, text: raw, num: val, pos: start})
-		case unicode.IsLetter(r) || r == '_':
+			out.WriteString(src[start:i])
+			tokenCount++
+			expectOperand = false
+			continue
+		}
+
+		// Identifiers, keywords, and function calls.
+		r, size := utf8.DecodeRuneInString(src[i:])
+		if unicode.IsLetter(r) || r == '_' {
+			start := i
+			i += size
 			for i < n {
 				nr, nsize := utf8.DecodeRuneInString(src[i:])
 				if !unicode.IsLetter(nr) && !unicode.IsDigit(nr) && nr != '_' {
@@ -445,228 +352,170 @@ func lexExpr(src string) ([]exprToken, error) {
 			}
 			word := src[start:i]
 			switch word {
-			case "true":
-				toks = append(toks, exprToken{kind: tokBool, text: word, b: true, pos: start})
-			case "false":
-				toks = append(toks, exprToken{kind: tokBool, text: word, b: false, pos: start})
+			case "true", "false":
+				out.WriteString(word)
+				tokenCount++
+				expectOperand = false
 			case "and":
-				toks = append(toks, exprToken{kind: tokAnd, text: word, pos: start})
+				out.WriteString("&&")
+				tokenCount++
+				expectOperand = true
 			case "or":
-				toks = append(toks, exprToken{kind: tokOr, text: word, pos: start})
+				out.WriteString("||")
+				tokenCount++
+				expectOperand = true
 			case "not":
-				toks = append(toks, exprToken{kind: tokNot, text: word, pos: start})
+				out.WriteString("!")
+				tokenCount++
+				expectOperand = true
 			case "is":
-				toks = append(toks, exprToken{kind: tokEq, text: word, pos: start})
+				out.WriteString("==")
+				tokenCount++
+				expectOperand = true
 			default:
-				toks = append(toks, exprToken{kind: tokIdent, text: word, pos: start})
-			}
-		default:
-			return nil, fmt.Errorf("unexpected character %q at offset %d", r, start)
-		}
-	}
-	toks = append(toks, exprToken{kind: tokEOF, pos: n})
-	return toks, nil
-}
-
-type exprParser struct {
-	toks []exprToken
-	pos  int
-}
-
-func parseDialogueExpr(src string) (dialogueExpr, error) {
-	toks, err := lexExpr(src)
-	if err != nil {
-		return nil, err
-	}
-	p := &exprParser{toks: toks}
-	e, err := p.parseOr()
-	if err != nil {
-		return nil, err
-	}
-	if p.peek().kind != tokEOF {
-		return nil, fmt.Errorf("unexpected token %q in expression", p.peek().text)
-	}
-	return e, nil
-}
-
-func (p *exprParser) peek() exprToken {
-	if p.pos >= len(p.toks) {
-		return exprToken{kind: tokEOF}
-	}
-	return p.toks[p.pos]
-}
-
-func (p *exprParser) next() exprToken {
-	t := p.peek()
-	if p.pos < len(p.toks) {
-		p.pos++
-	}
-	return t
-}
-
-func (p *exprParser) parseOr() (dialogueExpr, error) {
-	left, err := p.parseAnd()
-	if err != nil {
-		return nil, err
-	}
-	for p.peek().kind == tokOr {
-		op := p.next().kind
-		right, err := p.parseAnd()
-		if err != nil {
-			return nil, err
-		}
-		left = binaryExpr{op: op, left: left, right: right}
-	}
-	return left, nil
-}
-
-func (p *exprParser) parseAnd() (dialogueExpr, error) {
-	left, err := p.parseEquality()
-	if err != nil {
-		return nil, err
-	}
-	for p.peek().kind == tokAnd {
-		op := p.next().kind
-		right, err := p.parseEquality()
-		if err != nil {
-			return nil, err
-		}
-		left = binaryExpr{op: op, left: left, right: right}
-	}
-	return left, nil
-}
-
-func (p *exprParser) parseEquality() (dialogueExpr, error) {
-	left, err := p.parseComparison()
-	if err != nil {
-		return nil, err
-	}
-	for p.peek().kind == tokEq || p.peek().kind == tokNeq {
-		op := p.next().kind
-		right, err := p.parseComparison()
-		if err != nil {
-			return nil, err
-		}
-		left = binaryExpr{op: op, left: left, right: right}
-	}
-	return left, nil
-}
-
-func (p *exprParser) parseComparison() (dialogueExpr, error) {
-	left, err := p.parseAdditive()
-	if err != nil {
-		return nil, err
-	}
-	for {
-		k := p.peek().kind
-		if k != tokLt && k != tokLte && k != tokGt && k != tokGte {
-			break
-		}
-		op := p.next().kind
-		right, err := p.parseAdditive()
-		if err != nil {
-			return nil, err
-		}
-		left = binaryExpr{op: op, left: left, right: right}
-	}
-	return left, nil
-}
-
-func (p *exprParser) parseAdditive() (dialogueExpr, error) {
-	left, err := p.parseMultiplicative()
-	if err != nil {
-		return nil, err
-	}
-	for p.peek().kind == tokPlus || p.peek().kind == tokMinus {
-		op := p.next().kind
-		right, err := p.parseMultiplicative()
-		if err != nil {
-			return nil, err
-		}
-		left = binaryExpr{op: op, left: left, right: right}
-	}
-	return left, nil
-}
-
-func (p *exprParser) parseMultiplicative() (dialogueExpr, error) {
-	left, err := p.parseUnary()
-	if err != nil {
-		return nil, err
-	}
-	for p.peek().kind == tokStar || p.peek().kind == tokSlash || p.peek().kind == tokPercent {
-		op := p.next().kind
-		right, err := p.parseUnary()
-		if err != nil {
-			return nil, err
-		}
-		left = binaryExpr{op: op, left: left, right: right}
-	}
-	return left, nil
-}
-
-func (p *exprParser) parseUnary() (dialogueExpr, error) {
-	k := p.peek().kind
-	if k == tokNot || k == tokMinus || k == tokPlus {
-		op := p.next().kind
-		x, err := p.parseUnary()
-		if err != nil {
-			return nil, err
-		}
-		return unaryExpr{op: op, x: x}, nil
-	}
-	return p.parsePrimary()
-}
-
-func (p *exprParser) parsePrimary() (dialogueExpr, error) {
-	t := p.next()
-	switch t.kind {
-	case tokNumber:
-		return literalExpr{val: t.num}, nil
-	case tokString:
-		return literalExpr{val: t.text}, nil
-	case tokBool:
-		return literalExpr{val: t.b}, nil
-	case tokVar:
-		return varExpr{name: t.text}, nil
-	case tokIdent:
-		if p.peek().kind == tokLParen {
-			p.next() // consume '('
-			var args []dialogueExpr
-			if p.peek().kind != tokRParen {
-				for {
-					arg, err := p.parseOr()
-					if err != nil {
-						return nil, err
+				// Check whether this identifier is a function call.
+				j := i
+				for j < n && (src[j] == ' ' || src[j] == '\t' || src[j] == '\n' || src[j] == '\r') {
+					j++
+				}
+				if j < n && src[j] == '(' {
+					if word == "visited" || word == "visited_count" {
+						if target, closeIdx, ok := matchBareNodeArg(src, j); ok {
+							out.WriteString(word)
+							out.WriteByte('(')
+							out.WriteString(strconv.Quote(target))
+							out.WriteByte(')')
+							i = closeIdx + 1
+							tokenCount++
+							expectOperand = false
+							continue
+						}
 					}
-					args = append(args, arg)
-					if p.peek().kind != tokComma {
-						break
-					}
-					p.next()
+					out.WriteString(word)
+					tokenCount++
+					expectOperand = false
+				} else {
+					out.WriteString(word)
+					vars = append(vars, word)
+					tokenCount++
+					singleVar = tokenCount == 1
+					expectOperand = false
 				}
 			}
-			if p.peek().kind != tokRParen {
-				return nil, fmt.Errorf("expected ')' after arguments to %q", t.text)
+			continue
+		}
+
+		// Unary '+' is accepted in Yarn expressions; omit it for pkg/expr.
+		if c == '+' && expectOperand {
+			i++
+			tokenCount++
+			continue
+		}
+
+		// Two-character operators.
+		if i+1 < n {
+			two := src[i : i+2]
+			switch two {
+			case "==", "!=", "<=", ">=", "&&", "||":
+				out.WriteString(two)
+				i += 2
+				tokenCount++
+				expectOperand = true
+				continue
 			}
-			p.next()
-			return callExpr{name: t.text, args: args}, nil
 		}
-		return identExpr{name: t.text}, nil
-	case tokLParen:
-		e, err := p.parseOr()
-		if err != nil {
-			return nil, err
+
+		// Single-character punctuation / operators.
+		out.WriteByte(c)
+		i++
+		tokenCount++
+		switch c {
+		case ')':
+			expectOperand = false
+		default:
+			expectOperand = true
 		}
-		if p.peek().kind != tokRParen {
-			return nil, fmt.Errorf("expected ')' to close '('")
-		}
-		p.next()
-		return e, nil
-	case tokEOF:
-		return nil, fmt.Errorf("unexpected end of expression")
-	default:
-		return nil, fmt.Errorf("unexpected token %q in expression", t.text)
 	}
+
+	if tokenCount != 1 {
+		singleVar = false
+	}
+	return out.String(), vars, singleVar, nil
+}
+
+// matchBareNodeArg reports whether src[openParen:] begins with "(Ident)" where Ident is a
+// single bare identifier (not $var, true, false, or a nested expression).
+func matchBareNodeArg(src string, openParen int) (string, int, bool) {
+	i := openParen + 1
+	n := len(src)
+	for i < n && (src[i] == ' ' || src[i] == '\t' || src[i] == '\n' || src[i] == '\r') {
+		i++
+	}
+	if i >= n {
+		return "", 0, false
+	}
+	r, size := utf8.DecodeRuneInString(src[i:])
+	if !unicode.IsLetter(r) && r != '_' {
+		return "", 0, false
+	}
+	start := i
+	i += size
+	for i < n {
+		nr, nsize := utf8.DecodeRuneInString(src[i:])
+		if !unicode.IsLetter(nr) && !unicode.IsDigit(nr) && nr != '_' {
+			break
+		}
+		i += nsize
+	}
+	word := src[start:i]
+	if word == "true" || word == "false" {
+		return "", 0, false
+	}
+	for i < n && (src[i] == ' ' || src[i] == '\t' || src[i] == '\n' || src[i] == '\r') {
+		i++
+	}
+	if i >= n || src[i] != ')' {
+		return "", 0, false
+	}
+	return word, i, true
+}
+
+// splitTopLevelPlus splits src at top-level '+' tokens outside parentheses and string literals.
+func splitTopLevelPlus(src string) []string {
+	var parts []string
+	depth := 0
+	var quote byte
+	start := 0
+	for i := 0; i < len(src); i++ {
+		c := src[i]
+		if quote != 0 {
+			if c == '\\' && i+1 < len(src) {
+				i++
+				continue
+			}
+			if c == quote {
+				quote = 0
+			}
+			continue
+		}
+		switch c {
+		case '"', '\'':
+			quote = c
+		case '(':
+			depth++
+		case ')':
+			if depth > 0 {
+				depth--
+			}
+		case '+':
+			if depth == 0 {
+				parts = append(parts, strings.TrimSpace(src[start:i]))
+				start = i + 1
+			}
+		}
+	}
+	parts = append(parts, strings.TrimSpace(src[start:]))
+	return parts
 }
 
 func normalizeDialogueValue(val any) any {
@@ -740,48 +589,6 @@ func toDialogueNumber(val any) (float64, error) {
 		return n, nil
 	default:
 		return 0, fmt.Errorf("dialogue: unsupported numeric value %T", val)
-	}
-}
-
-func dialogueValuesEqual(a, b any) bool {
-	a = normalizeDialogueValue(a)
-	b = normalizeDialogueValue(b)
-	if a == nil && b == nil {
-		return true
-	}
-	if a == nil {
-		return dialogueIsZero(b)
-	}
-	if b == nil {
-		return dialogueIsZero(a)
-	}
-	switch av := a.(type) {
-	case bool:
-		bv, ok := b.(bool)
-		return ok && av == bv
-	case float64:
-		bv, ok := b.(float64)
-		return ok && av == bv
-	case string:
-		bv, ok := b.(string)
-		return ok && av == bv
-	default:
-		return a == b
-	}
-}
-
-func dialogueIsZero(v any) bool {
-	switch x := v.(type) {
-	case nil:
-		return true
-	case bool:
-		return !x
-	case float64:
-		return x == 0
-	case string:
-		return x == ""
-	default:
-		return false
 	}
 }
 
@@ -867,12 +674,12 @@ func interpolateText(raw string, env *exprEnv) (string, error) {
 		if exprSrc == "" {
 			return "", fmt.Errorf("empty '{}' interpolation")
 		}
-		expr, err := parseDialogueExpr(exprSrc)
+		dexpr, err := parseDialogueExpr(exprSrc)
 		if err != nil {
 			return "", fmt.Errorf("invalid interpolation {%s}: %w", exprSrc, err)
 		}
 		if env != nil {
-			val, err := expr.eval(env)
+			val, err := dexpr.eval(env)
 			if err != nil {
 				return "", err
 			}
@@ -884,34 +691,11 @@ func interpolateText(raw string, env *exprEnv) (string, error) {
 }
 
 // collectExprVars appends every variable name referenced by e to out.
-// Bare identifiers inside visited(...) and visited_count(...) are node titles, not variables.
-func collectExprVars(e dialogueExpr, out *[]string) {
+func collectExprVars(e *dialogueExpr, out *[]string) {
 	if e == nil {
 		return
 	}
-	switch x := e.(type) {
-	case varExpr:
-		*out = append(*out, x.name)
-	case identExpr:
-		*out = append(*out, x.name)
-	case unaryExpr:
-		collectExprVars(x.x, out)
-	case binaryExpr:
-		collectExprVars(x.left, out)
-		collectExprVars(x.right, out)
-	case callExpr:
-		for _, arg := range x.args {
-			if (x.name == "visited" || x.name == "visited_count") && isIdentExpr(arg) {
-				continue
-			}
-			collectExprVars(arg, out)
-		}
-	}
-}
-
-func isIdentExpr(e dialogueExpr) bool {
-	_, ok := e.(identExpr)
-	return ok
+	*out = append(*out, e.vars...)
 }
 
 // collectInterpolationVars appends every variable name referenced inside unescaped {expr} placeholders in raw.
@@ -961,8 +745,8 @@ func collectInterpolationVars(raw string, out *[]string) {
 			return
 		}
 		exprSrc := strings.TrimSpace(raw[i+1 : j])
-		if expr, err := parseDialogueExpr(exprSrc); err == nil {
-			collectExprVars(expr, out)
+		if dexpr, err := parseDialogueExpr(exprSrc); err == nil {
+			collectExprVars(dexpr, out)
 		}
 		i = j + 1
 	}

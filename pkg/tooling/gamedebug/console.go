@@ -16,6 +16,7 @@ import (
 	"sync"
 
 	"github.com/nsgo-dev/game"
+	"github.com/nsgo-dev/game/pkg/expr"
 	"github.com/nsgo-dev/game/pkg/loaderr"
 	"github.com/nsgo-dev/nsgo/core"
 )
@@ -126,43 +127,6 @@ func (t *consoleTunable) formatRange() string {
 		return "[string]"
 	default:
 		return ""
-	}
-}
-
-func (t *consoleTunable) setString(raw string) error {
-	switch t.kind {
-	case tunableFloat:
-		v, err := strconv.ParseFloat(raw, 64)
-		if err != nil || math.IsNaN(v) || math.IsInf(v, 0) {
-			return fmt.Errorf("invalid float %q for %q", raw, t.name)
-		}
-		if v < t.minFloat || v > t.maxFloat {
-			return fmt.Errorf("%q value %g out of range [%g, %g]", t.name, v, t.minFloat, t.maxFloat)
-		}
-		*t.floatPtr = v
-		return nil
-	case tunableInt:
-		v, err := strconv.Atoi(raw)
-		if err != nil {
-			return fmt.Errorf("invalid int %q for %q", raw, t.name)
-		}
-		if v < t.minInt || v > t.maxInt {
-			return fmt.Errorf("%q value %d out of range [%d, %d]", t.name, v, t.minInt, t.maxInt)
-		}
-		*t.intPtr = v
-		return nil
-	case tunableBool:
-		v, err := parseConsoleBool(raw)
-		if err != nil {
-			return fmt.Errorf("invalid bool %q for %q", raw, t.name)
-		}
-		*t.boolPtr = v
-		return nil
-	case tunableString:
-		*t.stringPtr = raw
-		return nil
-	default:
-		return fmt.Errorf("unsupported tunable %q", t.name)
 	}
 }
 
@@ -315,6 +279,7 @@ type Console struct {
 	mu       sync.Mutex
 	commands map[string]consoleCommand
 	tunables map[string]*consoleTunable
+	funcs    map[string]expr.Func
 	history  []string
 	histIdx  int
 	entries  []ConsoleEntry
@@ -330,10 +295,11 @@ var builtinHelp = []struct {
 	help string
 }{
 	{name: "clear", help: "Clear console output"},
+	{name: "eval", help: "eval <expression> - evaluate an expression against tunables and registered functions"},
 	{name: "get", help: "get <var> - print a tunable's current value"},
 	{name: "help", help: "help [command] - list commands or show command help"},
 	{name: "list", help: "List registered tunables, values, and ranges"},
-	{name: "set", help: "set <var> <value> - update a tunable within its range"},
+	{name: "set", help: "set <var> <value> - update a tunable to a value or expression within its range"},
 }
 
 // NewConsole returns an empty development Console with built-in commands enabled.
@@ -341,8 +307,23 @@ func NewConsole() *Console {
 	return &Console{
 		commands: make(map[string]consoleCommand),
 		tunables: make(map[string]*consoleTunable),
+		funcs:    make(map[string]expr.Func),
 		watchers: make(map[int]func(uint64)),
 	}
+}
+
+// RegisterFunc registers a named expression function callable from eval and set commands.
+func (c *Console) RegisterFunc(name string, fn expr.Func) {
+	if c == nil || fn.Call == nil {
+		return
+	}
+	name = strings.TrimSpace(name)
+	if name == "" {
+		return
+	}
+	c.mu.Lock()
+	c.funcs[name] = fn
+	c.mu.Unlock()
 }
 
 // RegisterCommand registers a named console command and its help text.
@@ -635,43 +616,51 @@ func (c *Console) Exec(line string) (string, error) {
 	c.histIdx = len(c.history)
 	c.mu.Unlock()
 
-	tokens, err := splitConsoleArgs(trimmed)
-	if err != nil {
-		c.appendEntry(ConsoleEntry{Input: trimmed, Output: err.Error(), IsError: true})
-		return "", err
-	}
-	if len(tokens) == 0 {
-		return "", nil
-	}
-
-	cmdName := tokens[0]
-	args := tokens[1:]
-
+	cmdWord, rawRest := splitFirstConsoleWord(trimmed)
 	var out string
-	switch cmdName {
-	case "clear":
-		c.mu.Lock()
-		c.entries = c.entries[:0]
-		watchers, rev := c.bumpLocked()
-		c.mu.Unlock()
-		notifyWatchers(watchers, rev)
-		return "", nil
-	case "help":
-		out, err = c.execHelp(args)
-	case "list":
-		out, err = c.execList(args)
-	case "get":
-		out, err = c.execGet(args)
+	var err error
+	switch cmdWord {
+	case "eval":
+		out, err = c.execEval(rawRest)
 	case "set":
-		out, err = c.execSet(args)
+		out, err = c.execSetRaw(rawRest)
 	default:
-		c.mu.Lock()
-		cmd, ok := c.commands[cmdName]
-		c.mu.Unlock()
-		if !ok {
-			err = fmt.Errorf("unknown command %q (type \"help\" for available commands)", cmdName)
-		} else {
-			out, err = cmd.fn(args)
+		var tokens []string
+		tokens, err = splitConsoleArgs(trimmed)
+		if err != nil {
+			c.appendEntry(ConsoleEntry{Input: trimmed, Output: err.Error(), IsError: true})
+			return "", err
+		}
+		if len(tokens) == 0 {
+			return "", nil
+		}
+
+		cmdName := tokens[0]
+		args := tokens[1:]
+
+		switch cmdName {
+		case "clear":
+			c.mu.Lock()
+			c.entries = c.entries[:0]
+			watchers, rev := c.bumpLocked()
+			c.mu.Unlock()
+			notifyWatchers(watchers, rev)
+			return "", nil
+		case "help":
+			out, err = c.execHelp(args)
+		case "list":
+			out, err = c.execList(args)
+		case "get":
+			out, err = c.execGet(args)
+		default:
+			c.mu.Lock()
+			cmd, ok := c.commands[cmdName]
+			c.mu.Unlock()
+			if !ok {
+				err = fmt.Errorf("unknown command %q (type \"help\" for available commands)", cmdName)
+			} else {
+				out, err = cmd.fn(args)
+			}
 		}
 	}
 
@@ -761,21 +750,185 @@ func (c *Console) execGet(args []string) (string, error) {
 	return t.formatValue(), nil
 }
 
-func (c *Console) execSet(args []string) (string, error) {
-	if len(args) != 2 {
+func (c *Console) evalExpr(src string) (expr.Value, error) {
+	c.mu.Lock()
+	varKinds := make(map[string]expr.Kind, len(c.tunables))
+	varVals := make(map[string]expr.Value, len(c.tunables))
+	for name, t := range c.tunables {
+		switch t.kind {
+		case tunableFloat:
+			varKinds[name] = expr.KindNumber
+			varVals[name] = expr.Number(*t.floatPtr)
+		case tunableInt:
+			varKinds[name] = expr.KindNumber
+			varVals[name] = expr.Number(float64(*t.intPtr))
+		case tunableBool:
+			varKinds[name] = expr.KindBool
+			varVals[name] = expr.Bool(*t.boolPtr)
+		case tunableString:
+			varKinds[name] = expr.KindString
+			varVals[name] = expr.String(*t.stringPtr)
+		}
+	}
+	funcs := make(map[string]expr.Func, len(c.funcs))
+	for name, fn := range c.funcs {
+		funcs[name] = fn
+	}
+	c.mu.Unlock()
+
+	compiled, err := expr.ParseVars(src, varKinds, funcs)
+	if err != nil {
+		return expr.Value{}, err
+	}
+	return compiled.Eval(&expr.Env{
+		Vars: func(name string) (expr.Value, bool) {
+			v, ok := varVals[name]
+			return v, ok
+		},
+		Funcs: funcs,
+	})
+}
+
+func (c *Console) execEval(rawExpr string) (string, error) {
+	rawExpr = strings.TrimSpace(rawExpr)
+	if rawExpr == "" {
+		return "", errors.New("usage: eval <expression>")
+	}
+	val, err := c.evalExpr(rawExpr)
+	if err != nil {
+		return "", err
+	}
+	return formatExprValue(val), nil
+}
+
+func formatExprValue(v expr.Value) string {
+	switch v.Kind {
+	case expr.KindNumber:
+		n, _ := v.AsNumber()
+		if n == 0 {
+			n = 0
+		}
+		return strconv.FormatFloat(n, 'g', -1, 64)
+	case expr.KindBool:
+		b, _ := v.AsBool()
+		return strconv.FormatBool(b)
+	case expr.KindString:
+		s, _ := v.AsString()
+		return s
+	default:
+		return ""
+	}
+}
+
+func (c *Console) execSetRaw(rawRest string) (string, error) {
+	varName, rawVal := splitFirstConsoleWord(rawRest)
+	if varName == "" || rawVal == "" {
 		return "", errors.New("usage: set <var> <value>")
 	}
 	c.mu.Lock()
-	defer c.mu.Unlock()
-
-	t, ok := c.tunables[args[0]]
-	if !ok {
-		return "", fmt.Errorf("unknown tunable %q", args[0])
+	t, ok := c.tunables[varName]
+	var kind tunableKind
+	if ok {
+		kind = t.kind
 	}
-	if err := t.setString(args[1]); err != nil {
+	c.mu.Unlock()
+	if !ok {
+		return "", fmt.Errorf("unknown tunable %q", varName)
+	}
+
+	switch kind {
+	case tunableFloat:
+		val, err := c.evalExpr(rawVal)
+		if err != nil {
+			if !strings.ContainsAny(rawVal, " \t") {
+				if f, perr := strconv.ParseFloat(rawVal, 64); perr == nil && !math.IsNaN(f) && !math.IsInf(f, 0) {
+					return c.applyTunableValue(varName, f)
+				}
+			}
+			return "", err
+		}
+		if val.Kind != expr.KindNumber {
+			return "", fmt.Errorf("invalid float expression for %q: got %s", varName, val.Kind)
+		}
+		n, _ := val.AsNumber()
+		return c.applyTunableValue(varName, n)
+
+	case tunableInt:
+		val, err := c.evalExpr(rawVal)
+		if err != nil {
+			return "", err
+		}
+		if val.Kind != expr.KindNumber {
+			return "", fmt.Errorf("invalid int expression for %q: got %s", varName, val.Kind)
+		}
+		n, _ := val.AsNumber()
+		if math.IsNaN(n) || math.IsInf(n, 0) || math.Trunc(n) != n {
+			return "", fmt.Errorf("invalid int value %v for %q", n, varName)
+		}
+		if n < float64(math.MinInt) || n >= -float64(math.MinInt) {
+			return "", fmt.Errorf("%q value %v out of int range", varName, n)
+		}
+		return c.applyTunableValue(varName, int(n))
+
+	case tunableBool:
+		if b, berr := parseConsoleBool(rawVal); berr == nil {
+			return c.applyTunableValue(varName, b)
+		}
+		val, err := c.evalExpr(rawVal)
+		if err != nil {
+			return "", err
+		}
+		if val.Kind != expr.KindBool {
+			return "", fmt.Errorf("invalid bool expression for %q: got %s", varName, val.Kind)
+		}
+		b, _ := val.AsBool()
+		return c.applyTunableValue(varName, b)
+
+	case tunableString:
+		val, err := c.evalExpr(rawVal)
+		if err != nil {
+			if isPlainStringToken(rawVal) {
+				return c.applyTunableValue(varName, rawVal)
+			}
+			return "", err
+		}
+		if val.Kind != expr.KindString {
+			return "", fmt.Errorf("invalid string expression for %q: got %s", varName, val.Kind)
+		}
+		s, _ := val.AsString()
+		return c.applyTunableValue(varName, s)
+
+	default:
+		return "", fmt.Errorf("unsupported tunable %q", varName)
+	}
+}
+
+func (c *Console) applyTunableValue(name string, value any) (string, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	t, ok := c.tunables[name]
+	if !ok {
+		return "", fmt.Errorf("unknown tunable %q", name)
+	}
+	if _, _, err := t.setValue(value, false); err != nil {
 		return "", err
 	}
 	return fmt.Sprintf("%s = %s", t.name, t.formatValue()), nil
+}
+
+func splitFirstConsoleWord(s string) (word, rest string) {
+	s = strings.TrimSpace(s)
+	if idx := strings.IndexAny(s, " \t\r\n"); idx >= 0 {
+		return s[:idx], strings.TrimSpace(s[idx+1:])
+	}
+	return s, ""
+}
+
+func isPlainStringToken(s string) bool {
+	if s == "" {
+		return false
+	}
+	return !strings.ContainsAny(s, " \t\r\n\"'()+-*/%<>=!&|?:,")
 }
 
 // History returns a copy of executed command lines, oldest first.
@@ -862,6 +1015,19 @@ func (c *Console) Complete(prefix string) []string {
 			for name := range c.tunables {
 				if strings.HasPrefix(name, rest) {
 					out = append(out, cmd+" "+name)
+				}
+			}
+		case "eval":
+			seen := make(map[string]struct{}, len(c.tunables)+len(c.funcs))
+			for name := range c.tunables {
+				if strings.HasPrefix(name, rest) {
+					seen[name] = struct{}{}
+					out = append(out, "eval "+name)
+				}
+			}
+			for name := range c.funcs {
+				if _, dup := seen[name]; !dup && strings.HasPrefix(name, rest) {
+					out = append(out, "eval "+name)
 				}
 			}
 		case "help":

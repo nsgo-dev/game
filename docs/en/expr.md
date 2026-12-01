@@ -27,11 +27,11 @@ v, err := e.Eval(&expr.Env{
 })
 ```
 
-`Parse` type-checks the whole tree, so a type error is a parse error with its column rather than a failure at run time. `Expr` is immutable and safe to evaluate concurrently against different `Env`s. `Expr.Number`, `Bool` and `String` evaluate and require that result kind.
+`Parse` type-checks the whole tree, so a type error is a parse error with its column rather than a failure at run time. `Expr` is immutable and safe to evaluate concurrently against different `Env`s; `Expr.Source` returns the original source text and `Expr.Kind` returns its static result kind. `Expr.Number`, `Bool` and `String` evaluate and require that result kind.
 
 ## Values and input
 
-There are three kinds: `Number` (a `float64`), `Bool` and `String`. Names passed to `Parse` are variables, and they are all numbers; a game reads them through `Env.Vars`, which returns `false` for a name it does not have, and the evaluation then fails with `ErrUnknownVariable`. Functions come from `Env.Funcs` or from the map passed to `Parse`, with their parameter and result kinds declared, so `Call` can assume them.
+There are three kinds: `Number` (a `float64`), `Bool` and `String`. Names passed to `Parse` are variables, and they are all numbers; `ParseVars` takes a `map[string]Kind` when variables also hold bools or strings. Variable names may contain dots (such as `player.hp` or `physics.gravity`). A game reads variables through `Env.Vars`, which returns `false` for a name it does not have, and the evaluation then fails with `ErrUnknownVariable`. Functions come from `Env.Funcs` or from the map passed to `Parse` or `ParseVars`, with their parameter and result kinds declared, so `Call` can assume them. `CheckSyntax` checks grammar and cost limits without resolving names or types, for loaders that bind variables and functions later.
 
 Built in functions are `floor(x)`, `round(x)` (half away from zero), `abs(x)`, `min(a, b)`, `max(a, b)` and `clamp(x, low, high)`. They cannot be replaced by a `funcs` entry. A `clamp` whose low bound is above its high bound fails at evaluation.
 
@@ -58,3 +58,9 @@ Numbers are decimal, with an optional fractional part (`1`, `1.5`, `.5`); string
 `Parse` refuses an expression over `MaxNodes` (4096) or nested deeper than `MaxDepth` (128) with `ErrCostLimit`, so a mod's formula cannot make a game parse or evaluate an unbounded tree; there are no loops, assignment or I/O, so the node count also bounds evaluation. Every operation is a single IEEE-754 `float64` operation in a fixed order with no fused multiply-add or reassociation, so the same expression and inputs give the same result on every architecture; `math.Mod`, `math.Floor` and `math.Round` define the rounding cases. `&&`, `||` and `?:` evaluate only the branch they need.
 
 A Parse error is a `*ParseError` with a `Pos` column and a message; evaluation errors wrap `ErrUnknownVariable`, `ErrUnknownFunction`, `ErrDivisionByZero` or the error a called function returned, with the column of the node that failed.
+
+## Shared by game packages
+
+- **[dialogue](dialogue.md)**: Yarn `<<if>>`, `<<elseif>>`, choice guards, `<<set>>` and `{expr}` interpolations evaluate through `pkg/expr` with `visited` and `visited_count` registered as functions and custom game functions supplied through `dialogue.Options.Funcs`.
+- **[gamedebug](gamedebug.md)**: `Console` provides `eval <expression>`, accepts expressions as `set <var> <expression>` values against registered tunables (including dotted names such as `player.hp`), and registers custom functions with `Console.RegisterFunc`.
+- **[datatable](datatable.md)**: `*expr.Expr` columns (column kind `expr`, with optional `table:"col,expr,vars=..."`) parse and type-check at load time, report errors with file, line and column, and round-trip deterministically through YAML.

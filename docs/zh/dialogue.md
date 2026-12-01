@@ -40,7 +40,7 @@ Merchant: Come back soon.
 - `<<jump Node>>` 与 `<<stop>>`。
 - 游戏命令：其他任何名字的 `<<command arg "带引号的参数" $var {$expr}>>`。
 
-表达式支持数字、字符串、`true` 与 `false`、`$变量`、算术运算符、比较（`==` 或 `is`、`!=`、`<`、`<=`、`>`、`>=`）、`and`/`&&`、`or`/`||`、`not`/`!`，以及 `visited("Node")` 与 `visited_count("Node")`。
+表达式由 [expr](expr.md) 求值：支持数字、字符串、`true` 与 `false`、`$变量`、算术运算符、比较（`==` 或 `is`、`!=`、`<`、`<=`、`>`、`>=`）、`and`/`&&`、`or`/`||`、`not`/`!`、`?:`、数学内置函数（`floor`、`round`、`abs`、`min`、`max`、`clamp`）、`visited("Node")` 与 `visited_count("Node")`，以及通过 `Options.Funcs` 注册的自定义函数。
 
 它的错误是 `*loaderr.Error`，给出出错的行和修正方法；脚本来自文件时，用 `loaderr.WithFile` 标上文件名（见[错误](errors.md)）。解析出的 `Script` 不会再改变，因此可以由多个 runner 共享；`Nodes`、`HasNode` 与 `NodeHeaders` 列出其中的内容。
 
@@ -89,6 +89,25 @@ r := dialogue.NewRunner(script, dialogue.Options{Bus: &bus})
 ## 本地化
 
 台词或选项的 `#line:<id>` 标签是它在字符串表中的键。设置 `Options.StringResolver` 后，runner 会以该 id、脚本自身的文字（作为回退）和变量副本调用它，再对返回文字中剩下的 `{expr}` 做插值，因此译文可以移动占位符的位置。解析函数通常在 [l10n](l10n.md) 字符串表中查找该 id，表中没有条目时返回回退文字。
+
+## 自定义函数
+
+传入 `Options.Funcs`（来自 [expr](expr.md) 的 `map[string]expr.Func`），即可在 `<<if>>`、选项条件、`<<set>>` 与 `{expr}` 插值中与 `visited`、`visited_count` 一同调用 `has_item("key")` 或 `level()` 等游戏查询函数：
+
+```go
+r := dialogue.NewRunner(script, dialogue.Options{
+	Funcs: map[string]expr.Func{
+		"has_item": {
+			Params: []expr.Kind{expr.KindString},
+			Result: expr.KindBool,
+			Call: func(args []expr.Value) (expr.Value, error) {
+				name, _ := args[0].AsString()
+				return expr.Bool(inv.Has(name)), nil
+			},
+		},
+	},
+})
+```
 
 ## 共享变量
 

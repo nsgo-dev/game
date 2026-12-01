@@ -21,12 +21,17 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nsgo-dev/game/pkg/expr"
 	"github.com/nsgo-dev/game/pkg/jsonschema"
 	"github.com/nsgo-dev/game/pkg/loaderr"
 	"go.yaml.in/yaml/v3"
 )
 
-var durationType = reflect.TypeOf(time.Duration(0))
+var (
+	durationType = reflect.TypeOf(time.Duration(0))
+	exprType     = reflect.TypeOf(expr.Expr{})
+	exprPtrType  = reflect.TypeOf((*expr.Expr)(nil))
+)
 
 // CellError identifies the exact file, 1-based data row, and column/field name
 // where parsing or type conversion failed.
@@ -70,6 +75,9 @@ const (
 
 // fixCell is the fix for a value that does not convert to a field of type t.
 func fixCell(t reflect.Type) string {
+	if isExprFieldType(t) {
+		return "write a valid expression in this cell; docs/en/expr.md lists the syntax"
+	}
 	return fmt.Sprintf("write a value of the field's type, %s, in this cell", t)
 }
 
@@ -90,6 +98,7 @@ type fieldBinding struct {
 	name        string
 	typ         reflect.Type
 	ref         string
+	exprVars    map[string]expr.Kind
 	constraints jsonschema.Tag
 	// pos identifies the struct field, so two keys that resolve to the same field can be detected.
 	pos int
@@ -140,8 +149,8 @@ func collectFields(t reflect.Type, prefix []int, plan *structPlan) error {
 			return fmt.Errorf("datatable: %v field %s: %w", t, f.Name, err)
 		}
 		if skip {
-			if options.key || options.ref != "" {
-				return fmt.Errorf("datatable: %v field %s: an ignored column cannot declare a key or reference", t, f.Name)
+			if options.key || options.ref != "" || options.isExpr || len(options.exprVars) > 0 {
+				return fmt.Errorf("datatable: %v field %s: an ignored column cannot declare a key, reference, or expression options", t, f.Name)
 			}
 			continue
 		}
@@ -154,6 +163,7 @@ func collectFields(t reflect.Type, prefix []int, plan *structPlan) error {
 			name:        colName,
 			typ:         f.Type,
 			ref:         options.ref,
+			exprVars:    options.exprVars,
 			constraints: constraints,
 			pos:         plan.n,
 		}
@@ -322,8 +332,12 @@ func LoadCSV[T any](filename string, data []byte) ([]T, error) {
 				continue
 			}
 			fv := rv.FieldByIndex(fb.index)
-			if err := assignFromString(fv, val); err != nil {
+			if err := assignFromString(fv, val, fb.exprVars); err != nil {
 				line, col := r.FieldPos(c)
+				var pe *expr.ParseError
+				if errors.As(err, &pe) && pe.Pos > 0 {
+					col += pe.Pos - 1
+				}
 				return nil, (&CellError{
 					File:  filename,
 					Row:   rowNum,
@@ -436,7 +450,7 @@ func LoadJSON[T any](filename string, data []byte) ([]T, error) {
 				keyColumn = k
 			}
 			fv := rv.FieldByIndex(fb.index)
-			if err := assignFromAny(fv, val); err != nil {
+			if err := assignFromAny(fv, val, fb.exprVars); err != nil {
 				field := loaderr.Path(i, k)
 				line, col := loaderr.FindField(data, field)
 				return nil, (&CellError{
@@ -498,7 +512,7 @@ func resolveYAMLAlias(n *yaml.Node, depth int) *yaml.Node {
 	return n
 }
 
-func assignFromYAMLNode(fv reflect.Value, n *yaml.Node, depth int) error {
+func assignFromYAMLNode(fv reflect.Value, n *yaml.Node, depth int, exprVars map[string]expr.Kind) error {
 	if depth > maxYAMLDepth {
 		return errors.New("YAML nesting limit exceeded")
 	}
@@ -506,9 +520,20 @@ func assignFromYAMLNode(fv reflect.Value, n *yaml.Node, depth int) error {
 	if n == nil || n.Tag == "!!null" {
 		return nil
 	}
+	if fv.Type() == exprPtrType {
+		if n.Kind != yaml.ScalarNode {
+			return fmt.Errorf("expected scalar expression for %s, got non-scalar YAML node", fv.Type())
+		}
+		parsed, err := expr.ParseVars(n.Value, exprVars, nil)
+		if err != nil {
+			return err
+		}
+		fv.Set(reflect.ValueOf(parsed))
+		return nil
+	}
 	if fv.Kind() == reflect.Pointer {
 		elem := reflect.New(fv.Type().Elem())
-		if err := assignFromYAMLNode(elem.Elem(), n, depth+1); err != nil {
+		if err := assignFromYAMLNode(elem.Elem(), n, depth+1, exprVars); err != nil {
 			return err
 		}
 		fv.Set(elem)
@@ -525,14 +550,14 @@ func assignFromYAMLNode(fv reflect.Value, n *yaml.Node, depth int) error {
 		case yaml.SequenceNode:
 			slice := reflect.MakeSlice(fv.Type(), len(n.Content), len(n.Content))
 			for i, child := range n.Content {
-				if err := assignFromYAMLNode(slice.Index(i), child, depth+1); err != nil {
+				if err := assignFromYAMLNode(slice.Index(i), child, depth+1, exprVars); err != nil {
 					return fmt.Errorf("element %d: %w", i, err)
 				}
 			}
 			fv.Set(slice)
 			return nil
 		case yaml.ScalarNode:
-			return assignSliceFromString(fv, n.Value)
+			return assignSliceFromString(fv, n.Value, exprVars)
 		default:
 			return fmt.Errorf("expected sequence for %s, got YAML mapping", fv.Type())
 		}
@@ -575,13 +600,37 @@ func assignFromYAMLNode(fv reflect.Value, n *yaml.Node, depth int) error {
 	}
 }
 
-func assignFromAny(fv reflect.Value, val any) error {
+func assignFromAny(fv reflect.Value, val any, exprVars map[string]expr.Kind) error {
 	if val == nil {
+		return nil
+	}
+	if fv.Type() == exprPtrType {
+		var src string
+		switch v := val.(type) {
+		case string:
+			src = v
+		case json.Number:
+			src = v.String()
+		case bool:
+			src = strconv.FormatBool(v)
+		case float64:
+			if math.IsNaN(v) || math.IsInf(v, 0) {
+				return fmt.Errorf("non-finite expression number %v", v)
+			}
+			src = strconv.FormatFloat(v, 'g', -1, 64)
+		default:
+			return fmt.Errorf("expected expression string, got %T", val)
+		}
+		parsed, err := expr.ParseVars(src, exprVars, nil)
+		if err != nil {
+			return err
+		}
+		fv.Set(reflect.ValueOf(parsed))
 		return nil
 	}
 	if fv.Kind() == reflect.Pointer {
 		elem := reflect.New(fv.Type().Elem())
-		if err := assignFromAny(elem.Elem(), val); err != nil {
+		if err := assignFromAny(elem.Elem(), val, exprVars); err != nil {
 			return err
 		}
 		fv.Set(elem)
@@ -599,14 +648,14 @@ func assignFromAny(fv reflect.Value, val any) error {
 		case []any:
 			slice := reflect.MakeSlice(fv.Type(), len(s), len(s))
 			for i, item := range s {
-				if err := assignFromAny(slice.Index(i), item); err != nil {
+				if err := assignFromAny(slice.Index(i), item, exprVars); err != nil {
 					return fmt.Errorf("element %d: %w", i, err)
 				}
 			}
 			fv.Set(slice)
 			return nil
 		case string:
-			return assignSliceFromString(fv, s)
+			return assignSliceFromString(fv, s, exprVars)
 		default:
 			return fmt.Errorf("expected array for %s, got %T", fv.Type(), val)
 		}
@@ -682,13 +731,24 @@ func assignFromAny(fv reflect.Value, val any) error {
 	}
 }
 
-func assignFromString(fv reflect.Value, raw string) error {
+func assignFromString(fv reflect.Value, raw string, exprVars map[string]expr.Kind) error {
+	if fv.Type() == exprPtrType {
+		if strings.TrimSpace(raw) == "" {
+			return nil
+		}
+		parsed, err := expr.ParseVars(raw, exprVars, nil)
+		if err != nil {
+			return err
+		}
+		fv.Set(reflect.ValueOf(parsed))
+		return nil
+	}
 	if fv.Kind() == reflect.Pointer {
 		if strings.TrimSpace(raw) == "" {
 			return nil
 		}
 		elem := reflect.New(fv.Type().Elem())
-		if err := assignFromString(elem.Elem(), raw); err != nil {
+		if err := assignFromString(elem.Elem(), raw, exprVars); err != nil {
 			return err
 		}
 		fv.Set(elem)
@@ -698,7 +758,7 @@ func assignFromString(fv reflect.Value, raw string) error {
 		return unmarshalText(fv, raw)
 	}
 	if fv.Kind() == reflect.Slice {
-		return assignSliceFromString(fv, raw)
+		return assignSliceFromString(fv, raw, exprVars)
 	}
 	switch fv.Kind() {
 	case reflect.String:
@@ -732,7 +792,7 @@ func assignFromString(fv reflect.Value, raw string) error {
 	}
 }
 
-func assignSliceFromString(fv reflect.Value, raw string) error {
+func assignSliceFromString(fv reflect.Value, raw string, exprVars map[string]expr.Kind) error {
 	trimmed := strings.TrimSpace(raw)
 	if trimmed == "" {
 		return nil
@@ -748,7 +808,7 @@ func assignSliceFromString(fv reflect.Value, raw string) error {
 	slice := reflect.MakeSlice(fv.Type(), len(parts), len(parts))
 	for i, part := range parts {
 		item := strings.TrimSpace(part)
-		if err := assignFromString(slice.Index(i), item); err != nil {
+		if err := assignFromString(slice.Index(i), item, exprVars); err != nil {
 			return fmt.Errorf("element %d (%q): %w", i, item, err)
 		}
 	}

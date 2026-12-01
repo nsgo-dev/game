@@ -81,7 +81,7 @@ func (rt *RowType) checkFile(fsys fs.FS, file string) error {
 	}
 	err = rt.ValidateDocument(file, doc)
 	if cell, ok := err.(*CellError); ok {
-		line, col := doc.cellPosition(cell.Row-1, cell.Field)
+		line, col := doc.cellErrorPosition(cell.Row-1, cell.Field, cell.Err)
 		return cell.located(line, col, "", "")
 	}
 	return err

@@ -16,6 +16,7 @@ import (
 
 	"go.yaml.in/yaml/v3"
 
+	"github.com/nsgo-dev/game/pkg/expr"
 	"github.com/nsgo-dev/game/pkg/loaderr"
 )
 
@@ -29,6 +30,7 @@ const (
 	KindDuration
 	KindList
 	KindNull
+	KindExpr
 )
 
 // String returns the human-readable name of k.
@@ -46,6 +48,8 @@ func (k ValueKind) String() string {
 		return "list"
 	case KindNull:
 		return "null"
+	case KindExpr:
+		return "expr"
 	default:
 		return fmt.Sprintf("ValueKind(%d)", int(k))
 	}
@@ -97,6 +101,9 @@ func ListValue(items ...Value) Value {
 // NullValue returns a KindNull Value.
 func NullValue() Value { return Value{Kind: KindNull} }
 
+// ExprValue returns a KindExpr Value holding raw expression source text.
+func ExprValue(s string) Value { return Value{Kind: KindExpr, Text: s} }
+
 // ZeroValue returns the deterministic zero value for kind.
 func ZeroValue(kind ValueKind) Value {
 	switch kind {
@@ -110,6 +117,8 @@ func ZeroValue(kind ValueKind) Value {
 		return ListValue()
 	case KindNull:
 		return NullValue()
+	case KindExpr:
+		return ExprValue("0")
 	default:
 		return StringValue("")
 	}
@@ -331,6 +340,11 @@ func parseValueWithElem(kind, elemKind ValueKind, raw string) (Value, error) {
 			return NullValue(), nil
 		}
 		return InferValue(raw), nil
+	case KindExpr:
+		if err := expr.CheckSyntax(raw); err != nil {
+			return Value{}, err
+		}
+		return ExprValue(raw), nil
 	default:
 		return Value{}, fmt.Errorf("unknown value kind %v", kind)
 	}
@@ -487,6 +501,8 @@ func yamlNodeFromCellValueDepth(v Value, depth int) (*yaml.Node, error) {
 			return nil, fmt.Errorf("invalid duration %q: %w", v.Text, err)
 		}
 		return yamlString(s), nil
+	case KindExpr:
+		return yamlString(v.Text), nil
 	case KindList:
 		seq := &yaml.Node{Kind: yaml.SequenceNode, Tag: "!!seq", Style: yaml.FlowStyle}
 		for i, item := range v.List {
@@ -878,9 +894,9 @@ func (d *Document) CellLine(row int, col string) int {
 	return 0
 }
 
-// cellPosition locates a typed diagnostic in the original input. An absent key
-// or alias row points to the row itself.
-func (d *Document) cellPosition(row int, col string) (line, column int) {
+// cellErrorPosition locates a typed diagnostic in the original input. An absent key
+// or alias row points to the row itself; expression parse errors point to the offending token.
+func (d *Document) cellErrorPosition(row int, col string, err error) (line, column int) {
 	if d.rowsNode == nil || row < 0 || row >= len(d.rowsNode.Content) {
 		return 0, 0
 	}
@@ -896,11 +912,13 @@ func (d *Document) cellPosition(row int, col string) (line, column int) {
 			continue
 		}
 		if key.Value == col {
-			return raw.Line, raw.Column
+			val := resolveYAMLAlias(node.Content[i+1], 0)
+			return cellYAMLPos(raw, val, err)
 		}
 		// A primary-key problem may use the struct's canonical column name.
 		if strings.EqualFold(key.Value, col) {
-			line, column = raw.Line, raw.Column
+			val := resolveYAMLAlias(node.Content[i+1], 0)
+			line, column = cellYAMLPos(raw, val, err)
 		}
 	}
 	return line, column

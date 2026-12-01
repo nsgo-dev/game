@@ -27,11 +27,11 @@ v, err := e.Eval(&expr.Env{
 })
 ```
 
-`Parse` 在解析阶段就做整棵树的类型检查，类型错误带列号，而不是等到运行时才失败。`Expr` 不可变，可以并发地对不同 `Env` 求值。`Expr.Number`、`Bool` 和 `String` 求值并要求结果是对应类型。
+`Parse` 在解析阶段就做整棵树的类型检查，类型错误带列号，而不是等到运行时才失败。`Expr` 不可变，可以并发地对不同 `Env` 求值；`Expr.Source` 返回原始表达式源码，`Expr.Kind` 返回静态结果类型。`Expr.Number`、`Bool` 和 `String` 求值并要求结果是对应类型。
 
 ## 值与输入
 
-有三种类型：`Number`（`float64`）、`Bool` 和 `String`。传给 `Parse` 的名字是变量，且都是数字；游戏通过 `Env.Vars` 读取，找不到名字时返回 `false`，求值就以 `ErrUnknownVariable` 失败。函数来自 `Env.Funcs` 或传给 `Parse` 的映射，参数与返回类型都声明好，因此 `Call` 可以直接依赖它们。
+有三种类型：`Number`（`float64`）、`Bool` 和 `String`。传给 `Parse` 的名字是变量，且都是数字；当变量还包含布尔或字符串时，使用接受 `map[string]Kind` 的 `ParseVars`。变量名可以包含点号（例如 `player.hp` 或 `physics.gravity`）。游戏通过 `Env.Vars` 读取变量，找不到名字时返回 `false`，求值就以 `ErrUnknownVariable` 失败。函数来自 `Env.Funcs` 或传给 `Parse`、`ParseVars` 的映射，参数与返回类型都声明好，因此 `Call` 可以直接依赖它们。`CheckSyntax` 只检查语法与开销上限，不解析名字或类型，供稍后才绑定变量和函数的加载器使用。
 
 内置函数是 `floor(x)`、`round(x)`（远离零取整）、`abs(x)`、`min(a, b)`、`max(a, b)` 和 `clamp(x, low, high)`，`funcs` 不能替换它们。`clamp` 的下界高于上界时求值失败。
 
@@ -58,3 +58,9 @@ v, err := e.Eval(&expr.Env{
 `Parse` 对超过 `MaxNodes`（4096）个节点或嵌套深于 `MaxDepth`（128）的表达式返回 `ErrCostLimit`，因此 mod 的公式无法让游戏解析或求值无界树；语言没有循环、赋值或 I/O，节点数也就限定了求值。每个运算都是固定顺序的单次 IEEE-754 `float64` 运算，不做融合乘加或重结合，所以同一表达式与输入在任何架构上结果一致；舍入边界由 `math.Mod`、`math.Floor` 和 `math.Round` 定义。`&&`、`||` 和 `?:` 只求值需要的分支。
 
 解析错误是带 `Pos` 列号和消息的 `*ParseError`；求值错误会包裹 `ErrUnknownVariable`、`ErrUnknownFunction`、`ErrDivisionByZero` 或被调函数返回的错误，并带上失败节点的列号。
+
+## 游戏包共用
+
+- **[dialogue](dialogue.md)**：Yarn 的 `<<if>>`、`<<elseif>>`、选项条件、`<<set>>` 与 `{expr}` 插值全部通过 `pkg/expr` 求值，内置注册 `visited` 与 `visited_count`，并通过 `dialogue.Options.Funcs` 接入自定义游戏函数。
+- **[gamedebug](gamedebug.md)**：`Console` 提供 `eval <expression>`，支持把表达式作为 `set <var> <expression>` 的可调参数值（含 `player.hp` 这类带点号的名称），并通过 `Console.RegisterFunc` 注册自定义函数。
+- **[datatable](datatable.md)**：`*expr.Expr` 列（列类型为 `expr`，可选 `table:"col,expr,vars=..."`）在加载期解析并做类型检查，出错时报告文件、行号与列号，并可无损确定性地往返 YAML。

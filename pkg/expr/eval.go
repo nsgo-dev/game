@@ -11,6 +11,9 @@ func abs(v float64) float64   { return math.Abs(v) }
 
 // Eval evaluates the expression against env. A missing variable or function, a division by zero and an error from a called function are returned; a type error cannot happen because Parse checked the types.
 func (e *Expr) Eval(env *Env) (Value, error) {
+	if e == nil || e.root == nil {
+		return Value{}, fmt.Errorf("expr: nil expression")
+	}
 	if env == nil {
 		env = &Env{}
 	}
@@ -72,6 +75,9 @@ func evalNode(n *node, env *Env) (Value, error) {
 		if !ok {
 			return Value{}, fmt.Errorf("expr: column %d: %w: %q", n.pos, ErrUnknownVariable, n.name)
 		}
+		if v.Kind != n.kind {
+			return Value{}, fmt.Errorf("expr: column %d: variable %q is %s, want %s", n.pos, n.name, v.Kind, n.kind)
+		}
 		return v, nil
 	case opCall:
 		var fn Func
@@ -102,6 +108,9 @@ func evalNode(n *node, env *Env) (Value, error) {
 		v, err := fn.Call(args)
 		if err != nil {
 			return Value{}, fmt.Errorf("expr: column %d: %s: %w", n.pos, n.name, err)
+		}
+		if v.Kind != n.kind {
+			return Value{}, fmt.Errorf("expr: column %d: %s returned %s, want %s", n.pos, n.name, v.Kind, n.kind)
 		}
 		return v, nil
 	case opNeg:

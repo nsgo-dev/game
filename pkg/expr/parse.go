@@ -9,6 +9,23 @@ import (
 // Expr is one parsed and type-checked expression, safe to evaluate concurrently against different Envs.
 type Expr struct {
 	root *node
+	src  string
+}
+
+// Source returns the expression source text passed to Parse or ParseVars.
+func (e *Expr) Source() string {
+	if e == nil {
+		return ""
+	}
+	return e.src
+}
+
+// Kind returns the type the expression evaluates to.
+func (e *Expr) Kind() Kind {
+	if e == nil || e.root == nil {
+		return KindNumber
+	}
+	return e.root.kind
 }
 
 type op uint8
@@ -73,6 +90,29 @@ func builtins() map[string]Func {
 
 // Parse parses and type-checks src. names are the variables the expression may use, all numbers; funcs are the functions it may call beside the builtins floor, round, abs, min, max and clamp. A syntax or type error is a *ParseError with its column, and an expression over MaxNodes or MaxDepth is ErrCostLimit.
 func Parse(src string, names []string, funcs map[string]Func) (*Expr, error) {
+	vars := make(map[string]Kind, len(names))
+	for _, name := range names {
+		vars[name] = KindNumber
+	}
+	return parseExpr(src, vars, funcs, true)
+}
+
+// ParseVars parses and type-checks src with explicitly typed variables. Each entry in vars maps a variable name (which may include dots, such as "player.hp") to its Kind; funcs are the functions it may call beside the builtins floor, round, abs, min, max and clamp. A syntax or type error is a *ParseError with its column, and an expression over MaxNodes or MaxDepth is ErrCostLimit.
+func ParseVars(src string, vars map[string]Kind, funcs map[string]Func) (*Expr, error) {
+	copied := make(map[string]Kind, len(vars))
+	for name, kind := range vars {
+		copied[name] = kind
+	}
+	return parseExpr(src, copied, funcs, true)
+}
+
+// CheckSyntax validates src's grammar and enforces MaxNodes and MaxDepth without resolving variable or function names or checking types. Callers whose variable types or custom functions are bound later (such as dialogue scripts parsed before a runner is created) use CheckSyntax at load time and ParseVars at evaluation time.
+func CheckSyntax(src string) error {
+	_, err := parseExpr(src, nil, nil, false)
+	return err
+}
+
+func parseExpr(src string, vars map[string]Kind, funcs map[string]Func, checkTypes bool) (*Expr, error) {
 	toks, err := lex(src)
 	if err != nil {
 		return nil, err
@@ -88,11 +128,7 @@ func Parse(src string, names []string, funcs map[string]Func) (*Expr, error) {
 		}
 		known[name] = fn
 	}
-	vars := make(map[string]struct{}, len(names))
-	for _, name := range names {
-		vars[name] = struct{}{}
-	}
-	p := &parser{toks: toks, funcs: known, builtinFuncs: builtinFuncs, vars: vars, depth: 0}
+	p := &parser{toks: toks, funcs: known, builtinFuncs: builtinFuncs, vars: vars, checkTypes: checkTypes, depth: 0}
 	n, err := p.parseTernary()
 	if err != nil {
 		return nil, err
@@ -103,11 +139,16 @@ func Parse(src string, names []string, funcs map[string]Func) (*Expr, error) {
 	if p.nodes > MaxNodes {
 		return nil, ErrCostLimit
 	}
-	return &Expr{root: n}, nil
+	return &Expr{root: n, src: src}, nil
 }
 
 // NodeCount returns how many syntax nodes the expression holds.
-func (e *Expr) NodeCount() int { return countNodes(e.root) }
+func (e *Expr) NodeCount() int {
+	if e == nil {
+		return 0
+	}
+	return countNodes(e.root)
+}
 
 func countNodes(n *node) int {
 	if n == nil {
@@ -125,7 +166,8 @@ type parser struct {
 	i            int
 	funcs        map[string]Func
 	builtinFuncs map[string]Func
-	vars         map[string]struct{}
+	vars         map[string]Kind
+	checkTypes   bool
 	depth        int
 	nodes        int
 }
@@ -183,11 +225,13 @@ func (p *parser) parseTernary() (*node, error) {
 	if err != nil {
 		return nil, err
 	}
-	if cond.kind != KindBool {
-		return nil, &ParseError{Pos: cond.pos, Msg: fmt.Sprintf("the condition of ?: is %s, want bool", cond.kind)}
-	}
-	if then.kind != otherwise.kind {
-		return nil, &ParseError{Pos: otherwise.pos, Msg: fmt.Sprintf("?: branches are %s and %s, want the same kind", then.kind, otherwise.kind)}
+	if p.checkTypes {
+		if cond.kind != KindBool {
+			return nil, &ParseError{Pos: cond.pos, Msg: fmt.Sprintf("the condition of ?: is %s, want bool", cond.kind)}
+		}
+		if then.kind != otherwise.kind {
+			return nil, &ParseError{Pos: otherwise.pos, Msg: fmt.Sprintf("?: branches are %s and %s, want the same kind", then.kind, otherwise.kind)}
+		}
 	}
 	return p.node(&node{op: opCond, kind: then.kind, pos: tok.pos, a: cond, b: then, c: otherwise}), nil
 }
@@ -203,7 +247,7 @@ func (p *parser) parseOr() (*node, error) {
 		if err != nil {
 			return nil, err
 		}
-		if left.kind != KindBool || right.kind != KindBool {
+		if p.checkTypes && (left.kind != KindBool || right.kind != KindBool) {
 			return nil, &ParseError{Pos: tok.pos, Msg: "|| needs two bools"}
 		}
 		left = p.node(&node{op: opOr, kind: KindBool, pos: tok.pos, a: left, b: right})
@@ -222,7 +266,7 @@ func (p *parser) parseAnd() (*node, error) {
 		if err != nil {
 			return nil, err
 		}
-		if left.kind != KindBool || right.kind != KindBool {
+		if p.checkTypes && (left.kind != KindBool || right.kind != KindBool) {
 			return nil, &ParseError{Pos: tok.pos, Msg: "&& needs two bools"}
 		}
 		left = p.node(&node{op: opAnd, kind: KindBool, pos: tok.pos, a: left, b: right})
@@ -245,8 +289,8 @@ func (p *parser) parseEquality() (*node, error) {
 		if err != nil {
 			return nil, err
 		}
-		if left.kind != right.kind {
-			return nil, &ParseError{Pos: tok.pos, Msg: fmt.Sprintf("== needs two values of the same kind, got %s and %s", left.kind, right.kind)}
+		if p.checkTypes && left.kind != right.kind {
+			return nil, &ParseError{Pos: tok.pos, Msg: fmt.Sprintf("%s needs two values of the same kind, got %s and %s", tok.text, left.kind, right.kind)}
 		}
 		o := opEq
 		if tok.kind == tokNe {
@@ -281,7 +325,7 @@ func (p *parser) parseComparison() (*node, error) {
 		if err != nil {
 			return nil, err
 		}
-		if left.kind != KindNumber || right.kind != KindNumber {
+		if p.checkTypes && (left.kind != KindNumber || right.kind != KindNumber) {
 			return nil, &ParseError{Pos: tok.pos, Msg: fmt.Sprintf("%s needs two numbers, got %s and %s", tok.text, left.kind, right.kind)}
 		}
 		left = p.node(&node{op: o, kind: KindBool, pos: tok.pos, a: left, b: right})
@@ -303,7 +347,7 @@ func (p *parser) parseAdditive() (*node, error) {
 		if err != nil {
 			return nil, err
 		}
-		if left.kind != KindNumber || right.kind != KindNumber {
+		if p.checkTypes && (left.kind != KindNumber || right.kind != KindNumber) {
 			return nil, &ParseError{Pos: tok.pos, Msg: fmt.Sprintf("%s needs two numbers, got %s and %s", tok.text, left.kind, right.kind)}
 		}
 		o := opAdd
@@ -329,7 +373,7 @@ func (p *parser) parseMultiplicative() (*node, error) {
 		if err != nil {
 			return nil, err
 		}
-		if left.kind != KindNumber || right.kind != KindNumber {
+		if p.checkTypes && (left.kind != KindNumber || right.kind != KindNumber) {
 			return nil, &ParseError{Pos: tok.pos, Msg: fmt.Sprintf("%s needs two numbers, got %s and %s", tok.text, left.kind, right.kind)}
 		}
 		o := opMul
@@ -356,12 +400,12 @@ func (p *parser) parseUnary() (*node, error) {
 			return nil, err
 		}
 		if tok.kind == tokMinus {
-			if operand.kind != KindNumber {
+			if p.checkTypes && operand.kind != KindNumber {
 				return nil, &ParseError{Pos: tok.pos, Msg: fmt.Sprintf("- needs a number, got %s", operand.kind)}
 			}
 			return p.node(&node{op: opNeg, kind: KindNumber, pos: tok.pos, a: operand}), nil
 		}
-		if operand.kind != KindBool {
+		if p.checkTypes && operand.kind != KindBool {
 			return nil, &ParseError{Pos: tok.pos, Msg: fmt.Sprintf("! needs a bool, got %s", operand.kind)}
 		}
 		return p.node(&node{op: opNot, kind: KindBool, pos: tok.pos, a: operand}), nil
@@ -386,10 +430,14 @@ func (p *parser) parsePrimary() (*node, error) {
 		if p.peek().kind == tokLParen {
 			return p.parseCall(tok)
 		}
-		if _, ok := p.vars[tok.text]; !ok {
+		if !p.checkTypes {
+			return p.node(&node{op: opVar, kind: KindNumber, pos: tok.pos, name: tok.text}), nil
+		}
+		kind, ok := p.vars[tok.text]
+		if !ok {
 			return nil, &ParseError{Pos: tok.pos, Msg: fmt.Sprintf("unknown variable %q", tok.text)}
 		}
-		return p.node(&node{op: opVar, kind: KindNumber, pos: tok.pos, name: tok.text}), nil
+		return p.node(&node{op: opVar, kind: kind, pos: tok.pos, name: tok.text}), nil
 	case tokLParen:
 		if err := p.enter(tok.pos); err != nil {
 			return nil, err
@@ -411,7 +459,7 @@ func (p *parser) parsePrimary() (*node, error) {
 
 func (p *parser) parseCall(name token) (*node, error) {
 	fn, ok := p.funcs[name.text]
-	if !ok {
+	if p.checkTypes && !ok {
 		return nil, &ParseError{Pos: name.pos, Msg: fmt.Sprintf("unknown function %q", name.text)}
 	}
 	if err := p.enter(name.pos); err != nil {
@@ -437,6 +485,9 @@ func (p *parser) parseCall(name token) (*node, error) {
 		return nil, &ParseError{Pos: p.peek().pos, Msg: "expected ')' after the arguments"}
 	}
 	p.next()
+	if !p.checkTypes {
+		return p.node(&node{op: opCall, kind: KindNumber, pos: name.pos, name: name.text, args: args}), nil
+	}
 	if len(args) != len(fn.Params) {
 		return nil, &ParseError{Pos: name.pos, Msg: fmt.Sprintf("%s takes %d arguments, got %d", name.text, len(fn.Params), len(args))}
 	}
@@ -552,8 +603,20 @@ func lex(src string) ([]token, error) {
 			toks = append(toks, token{kind: tokString, str: b.String(), text: src[start-1 : i], pos: start})
 		case c == '_' || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z':
 			begin := i
-			for i < len(src) && (src[i] == '_' || src[i] >= 'a' && src[i] <= 'z' || src[i] >= 'A' && src[i] <= 'Z' || src[i] >= '0' && src[i] <= '9') {
-				i++
+			for i < len(src) {
+				ch := src[i]
+				if ch == '_' || ch >= 'a' && ch <= 'z' || ch >= 'A' && ch <= 'Z' || ch >= '0' && ch <= '9' {
+					i++
+					continue
+				}
+				if ch == '.' && i+1 < len(src) {
+					next := src[i+1]
+					if next == '_' || next >= 'a' && next <= 'z' || next >= 'A' && next <= 'Z' || next >= '0' && next <= '9' {
+						i += 2
+						continue
+					}
+				}
+				break
 			}
 			word := src[begin:i]
 			kind := tokIdent
@@ -565,6 +628,7 @@ func lex(src string) ([]token, error) {
 			}
 			toks = append(toks, token{kind: kind, text: word, pos: start})
 		default:
+			begin := i
 			kind := tokEOF
 			switch c {
 			case '+':
@@ -634,7 +698,7 @@ func lex(src string) ([]token, error) {
 				return nil, &ParseError{Pos: start, Msg: fmt.Sprintf("unexpected character %q", c)}
 			}
 			i++
-			toks = append(toks, token{kind: kind, text: string(c), pos: start})
+			toks = append(toks, token{kind: kind, text: src[begin:i], pos: start})
 		}
 	}
 }

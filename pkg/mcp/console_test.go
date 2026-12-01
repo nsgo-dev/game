@@ -269,7 +269,7 @@ func TestConsoleCommandsListAndExec(t *testing.T) {
 
 	// 1. List all commands (built-ins + custom), sorted alphabetically.
 	allCmds := callTool[mcp.ConsoleCommandsListResult](t, app, cx, mcp.ToolConsoleCommandsList, nil)
-	wantAll := []string{"clear", "echo", "get", "help", "list", "set", "spawn"}
+	wantAll := []string{"clear", "echo", "eval", "get", "help", "list", "set", "spawn"}
 	if allCmds.Total != len(wantAll) || len(allCmds.Commands) != len(wantAll) {
 		t.Fatalf("commands list = %+v, want %v", allCmds, wantAll)
 	}
@@ -278,8 +278,9 @@ func TestConsoleCommandsListAndExec(t *testing.T) {
 			t.Fatalf("commands[%d] = %+v, want %q", i, allCmds.Commands[i], want)
 		}
 	}
-	if allCmds.Commands[6].Builtin || !strings.Contains(allCmds.Commands[6].Help, "spawn enemies") {
-		t.Fatalf("spawn command metadata = %+v", allCmds.Commands[6])
+	spawnCmd := allCmds.Commands[len(allCmds.Commands)-1]
+	if spawnCmd.Builtin || !strings.Contains(spawnCmd.Help, "spawn enemies") {
+		t.Fatalf("spawn command metadata = %+v", spawnCmd)
 	}
 
 	// Filter to custom commands only.

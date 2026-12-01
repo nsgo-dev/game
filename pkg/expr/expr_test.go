@@ -345,6 +345,177 @@ func TestDeterministicAndConcurrent(t *testing.T) {
 	}
 }
 
+func TestParseVarsDottedNamesAndMetadata(t *testing.T) {
+	vars := map[string]expr.Kind{
+		"player.hp":   expr.KindNumber,
+		"player.god":  expr.KindBool,
+		"player.name": expr.KindString,
+	}
+	src := `player.god || player.hp > 0 ? player.name : "fallen"`
+	e, err := expr.ParseVars(src, vars, nil)
+	if err != nil {
+		t.Fatalf("ParseVars(%q): %v", src, err)
+	}
+	if e.Source() != src {
+		t.Fatalf("Source() = %q, want %q", e.Source(), src)
+	}
+	if e.Kind() != expr.KindString {
+		t.Fatalf("Kind() = %v, want string", e.Kind())
+	}
+	env := &expr.Env{Vars: func(name string) (expr.Value, bool) {
+		switch name {
+		case "player.hp":
+			return expr.Number(15), true
+		case "player.god":
+			return expr.Bool(false), true
+		case "player.name":
+			return expr.String("Aria"), true
+		}
+		return expr.Value{}, false
+	}}
+	if got, err := e.String(env); err != nil || got != "Aria" {
+		t.Fatalf("String() = (%q, %v), want Aria", got, err)
+	}
+
+	// Trailing or repeated dots remain syntax errors.
+	for _, bad := range []string{"player.", "player..hp"} {
+		if _, err := expr.ParseVars(bad, vars, nil); err == nil {
+			t.Errorf("ParseVars(%q) succeeded, want syntax error", bad)
+		}
+	}
+
+	// Runtime kind mismatch in Env.Vars or Env.Funcs is rejected cleanly.
+	badVarEnv := &expr.Env{Vars: func(name string) (expr.Value, bool) {
+		if name == "player.god" {
+			return expr.Number(1), true
+		}
+		return expr.String("x"), true
+	}}
+	if _, err := e.Eval(badVarEnv); err == nil || !strings.Contains(err.Error(), "want bool") {
+		t.Fatalf("runtime var kind mismatch = %v, want error mentioning want bool", err)
+	}
+
+	fe, err := expr.Parse("tag()", nil, map[string]expr.Func{
+		"tag": {Result: expr.KindString, Call: func([]expr.Value) (expr.Value, error) { return expr.Number(1), nil }},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := fe.Eval(nil); err == nil || !strings.Contains(err.Error(), "want string") {
+		t.Fatalf("runtime func kind mismatch = %v, want error mentioning want string", err)
+	}
+}
+
+func TestCheckSyntax(t *testing.T) {
+	for _, ok := range []string{
+		"unknown_var + custom_func(1, true, \"a\")",
+		"player.hp > 0 ? 1 : \"fallback\"",
+		"floor(x) + clamp(a, b, c)",
+	} {
+		if err := expr.CheckSyntax(ok); err != nil {
+			t.Errorf("CheckSyntax(%q) = %v, want nil", ok, err)
+		}
+	}
+	for _, bad := range []string{"", "1 + ", "(1 + 2", "1 = 2", "true ? 1", "a."} {
+		err := expr.CheckSyntax(bad)
+		var pe *expr.ParseError
+		if !errors.As(err, &pe) || pe.Pos < 1 {
+			t.Errorf("CheckSyntax(%q) = %v, want *ParseError with Pos >= 1", bad, err)
+		}
+	}
+	long := strings.Repeat("1 + ", expr.MaxNodes) + "1"
+	if err := expr.CheckSyntax(long); !errors.Is(err, expr.ErrCostLimit) {
+		t.Fatalf("CheckSyntax(long) = %v, want ErrCostLimit", err)
+	}
+}
+
+func TestDeterministicCorpus(t *testing.T) {
+	vars := map[string]expr.Kind{
+		"atk":        expr.KindNumber,
+		"def":        expr.KindNumber,
+		"level":      expr.KindNumber,
+		"crit":       expr.KindBool,
+		"player.hp":  expr.KindNumber,
+		"player.tag": expr.KindString,
+	}
+	funcs := map[string]expr.Func{
+		"bonus": {
+			Params: []expr.Kind{expr.KindNumber},
+			Result: expr.KindNumber,
+			Call: func(a []expr.Value) (expr.Value, error) {
+				n, _ := a[0].AsNumber()
+				return expr.Number(n*0.25 + 1), nil
+			},
+		},
+	}
+	env := &expr.Env{
+		Vars: func(name string) (expr.Value, bool) {
+			switch name {
+			case "atk":
+				return expr.Number(37.5), true
+			case "def":
+				return expr.Number(12.25), true
+			case "level":
+				return expr.Number(9), true
+			case "crit":
+				return expr.Bool(true), true
+			case "player.hp":
+				return expr.Number(42.5), true
+			case "player.tag":
+				return expr.String("mage"), true
+			}
+			return expr.Value{}, false
+		},
+		Funcs: funcs,
+	}
+
+	numCorpus := []struct {
+		src  string
+		want uint64
+	}{
+		{"atk * 2 - def + level * 1.5", math.Float64bits((37.5*2 - 12.25) + 9*1.5)},
+		{"(atk + bonus(level)) / 3", math.Float64bits((37.5 + (9*0.25 + 1)) / 3)},
+		{"floor(atk / 4) + round(-2.5) + abs(-7.25)", math.Float64bits((9 + (-3)) + 7.25)},
+		{"clamp(atk - def, 0, 20) + min(level, 5) + max(player.hp, 50)", math.Float64bits((20 + 5) + 50)},
+		{"17.5 % 4", math.Float64bits(math.Mod(17.5, 4))},
+		{"crit ? atk * 1.5 : atk", math.Float64bits(37.5 * 1.5)},
+		{"false && (1 / 0 == 0) ? 1 : 2", math.Float64bits(2)},
+		{"true || (1 / 0 == 0) ? 3 : 4", math.Float64bits(3)},
+	}
+	for _, tc := range numCorpus {
+		e, err := expr.ParseVars(tc.src, vars, funcs)
+		if err != nil {
+			t.Fatalf("ParseVars(%q): %v", tc.src, err)
+		}
+		got, err := e.Number(env)
+		if err != nil {
+			t.Fatalf("Number(%q): %v", tc.src, err)
+		}
+		if bits := math.Float64bits(got); bits != tc.want {
+			t.Errorf("%s: bits=%#x (%v), want %#x (%v)", tc.src, bits, got, tc.want, math.Float64frombits(tc.want))
+		}
+	}
+
+	boolCorpus := []struct {
+		src  string
+		want bool
+	}{
+		{`player.tag == "mage" && level >= 9`, true},
+		{`player.tag != "mage" || !crit`, false},
+		{`player.hp <= 42.5 && player.hp > 42`, true},
+	}
+	for _, tc := range boolCorpus {
+		e, err := expr.ParseVars(tc.src, vars, funcs)
+		if err != nil {
+			t.Fatalf("ParseVars(%q): %v", tc.src, err)
+		}
+		got, err := e.Bool(env)
+		if err != nil || got != tc.want {
+			t.Errorf("%s = (%v, %v), want %v", tc.src, got, err, tc.want)
+		}
+	}
+}
+
 func FuzzParse(f *testing.F) {
 	for _, seed := range []string{"1 + 2", "hp > 0 ? 3 : 4", "min(2, 3) * -1", `"a" == "a"`, "clamp(1, 0, 2)", "((()))"} {
 		f.Add(seed)

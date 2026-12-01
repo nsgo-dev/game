@@ -9,11 +9,13 @@ import (
 	"os"
 	"reflect"
 	"strconv"
+	"strings"
 	"time"
 
 	"go.yaml.in/yaml/v3"
 
 	"github.com/nsgo-dev/game/internal/yamlzero"
+	"github.com/nsgo-dev/game/pkg/expr"
 	"github.com/nsgo-dev/game/pkg/loaderr"
 )
 
@@ -200,14 +202,15 @@ func LoadYAML[T any](filename string, data []byte) ([]T, error) {
 				keyNode = kNode
 			}
 			fv := rv.FieldByIndex(fb.index)
-			if err := assignFromYAMLNode(fv, vNode, 0); err != nil {
+			if err := assignFromYAMLNode(fv, vNode, 0, fb.exprVars); err != nil {
+				line, col := cellYAMLPos(kNode, vNode, err)
 				return nil, (&CellError{
 					File:  filename,
 					Row:   rowNum,
 					Field: fieldName,
 					Value: formatYAMLNode(vNode),
 					Err:   err,
-				}).located(kNode.Line, kNode.Column, loaderr.Path(yamlRowsKey, i, fieldName), fixCell(fb.typ))
+				}).located(line, col, loaderr.Path(yamlRowsKey, i, fieldName), fixCell(fb.typ))
 			}
 			if fix, err := checkFieldConstraints(fb, fv, formatYAMLNode(vNode)); err != nil {
 				return nil, (&CellError{
@@ -321,9 +324,45 @@ func yamlString(s string) *yaml.Node {
 	return &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: s}
 }
 
+func cellYAMLPos(kNode, vNode *yaml.Node, err error) (line, col int) {
+	if kNode != nil {
+		line, col = kNode.Line, kNode.Column
+	}
+	if vNode == nil || vNode.Line <= 0 {
+		return line, col
+	}
+	var pe *expr.ParseError
+	if errors.As(err, &pe) && pe.Pos > 0 {
+		// Single-line scalar: advance column to the offending token inside the expression.
+		if vNode.Kind == yaml.ScalarNode && !strings.ContainsRune(vNode.Value, '\n') {
+			switch vNode.Style {
+			case yaml.DoubleQuotedStyle, yaml.SingleQuotedStyle:
+				return vNode.Line, vNode.Column + pe.Pos
+			case 0:
+				return vNode.Line, vNode.Column + pe.Pos - 1
+			}
+		}
+		return vNode.Line, vNode.Column
+	}
+	if errors.Is(err, expr.ErrCostLimit) {
+		return vNode.Line, vNode.Column
+	}
+	return line, col
+}
+
 func yamlNodeFromValue(fv reflect.Value, depth int) (*yaml.Node, error) {
 	if depth > maxYAMLDepth {
 		return nil, errors.New("YAML nesting limit exceeded")
+	}
+	if fv.Type() == exprPtrType {
+		if fv.IsNil() {
+			return &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!null", Value: "null"}, nil
+		}
+		e := fv.Interface().(*expr.Expr)
+		if e.Source() == "" {
+			return nil, errors.New("unparsed expression")
+		}
+		return yamlString(e.Source()), nil
 	}
 	if fv.Kind() == reflect.Pointer {
 		if fv.IsNil() {

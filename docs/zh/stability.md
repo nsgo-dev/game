@@ -105,7 +105,7 @@
 | `game/pkg/editor/keychain` | 实验性 | [editor](editor.md) |
 | `game/pkg/editor/theme` | 实验性 | [editor](editor.md) |
 | `game/pkg/entities` | 实验性 | [entities](entities.md) |
-| `game/pkg/expr` | 实验性 | [expr](expr.md) |
+| `game/pkg/expr` | 稳定 | [expr](expr.md) |
 | `game/pkg/farming` | 实验性 | [farming](farming.md) |
 | `game/pkg/fighting` | 实验性 | [fighting](fighting.md) |
 | `game/pkg/flow` | 稳定 | [flow](flow.md) |

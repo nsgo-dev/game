@@ -3,6 +3,7 @@
 package gamedebug_test
 
 import (
+	"errors"
 	"math"
 	"slices"
 	"strings"
@@ -10,6 +11,7 @@ import (
 	"time"
 
 	"github.com/nsgo-dev/game"
+	"github.com/nsgo-dev/game/pkg/expr"
 	"github.com/nsgo-dev/game/pkg/tooling/gamedebug"
 	"github.com/nsgo-dev/nsgo/core"
 	"github.com/nsgo-dev/nsgo/nsgotest"
@@ -50,7 +52,7 @@ func TestConsoleCommandsAndQuotedArgs(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Exec(help) error = %v", err)
 	}
-	for _, want := range []string{"clear", "get", "help", "list", "set", "echo", "echo arguments back"} {
+	for _, want := range []string{"clear", "eval", "get", "help", "list", "set", "echo", "echo arguments back"} {
 		if !strings.Contains(helpOut, want) {
 			t.Fatalf("help output %q missing %q", helpOut, want)
 		}
@@ -417,7 +419,7 @@ func TestConsoleStructuredInspectionAndStringTunable(t *testing.T) {
 
 	// Commands() returns sorted built-ins + custom commands without duplicates.
 	cmds := c.Commands()
-	wantCmds := []string{"clear", "get", "help", "list", "set", "spawn"}
+	wantCmds := []string{"clear", "eval", "get", "help", "list", "set", "spawn"}
 	if len(cmds) != len(wantCmds) {
 		t.Fatalf("len(Commands) = %d (%+v), want %d", len(cmds), cmds, len(wantCmds))
 	}
@@ -527,5 +529,100 @@ func TestConsoleTimeScaleHalvesUpdatesPerSecond(t *testing.T) {
 	app.Advance(100 * time.Millisecond)
 	if got := updates - before; got != 3 {
 		t.Fatalf("updates in 100ms at 0.5x = %d, want 3 (half of 6)", got)
+	}
+}
+
+func TestConsoleEvalAndExpressionTunables(t *testing.T) {
+	c := gamedebug.NewConsole()
+	playerHP := 40.0
+	baseSpeed := 10.0
+	speed := 10.0
+	maxEnemies := 10
+	godMode := false
+	level := "forest"
+
+	c.RegisterFloat("player.hp", 0, 100, &playerHP)
+	c.RegisterFloat("base_speed", 0, 100, &baseSpeed)
+	c.RegisterFloat("speed", 0, 50, &speed)
+	c.RegisterInt("max_enemies", 1, 100, &maxEnemies)
+	c.RegisterBool("god_mode", &godMode)
+	c.RegisterString("level", &level)
+	c.RegisterFunc("bonus", expr.Func{
+		Params: []expr.Kind{expr.KindNumber},
+		Result: expr.KindNumber,
+		Call: func(args []expr.Value) (expr.Value, error) {
+			n, _ := args[0].AsNumber()
+			return expr.Number(n + 5), nil
+		},
+	})
+
+	// Evaluate expressions referencing dotted tunables, builtins, strings, bools, and registered functions.
+	evalCases := []struct {
+		cmd  string
+		want string
+	}{
+		{"eval player.hp * 2", "80"},
+		{"eval clamp(base_speed * 1.5, 0, 12)", "12"},
+		{"eval bonus(player.hp)", "45"},
+		{`eval god_mode ? "god" : level`, "forest"},
+		{`eval level == "forest" && player.hp >= 40`, "true"},
+	}
+	for _, tc := range evalCases {
+		got, err := c.Exec(tc.cmd)
+		if err != nil || got != tc.want {
+			t.Fatalf("Exec(%q) = (%q, %v), want %q", tc.cmd, got, err, tc.want)
+		}
+	}
+
+	// Set tunables using expressions.
+	if out, err := c.Exec("set speed base_speed * 1.5"); err != nil || out != "speed = 15" || speed != 15 {
+		t.Fatalf("set speed expr = (%q, %v), speed=%v", out, err, speed)
+	}
+	if out, err := c.Exec("set player.hp min(player.hp + 25, 100)"); err != nil || out != "player.hp = 65" || playerHP != 65 {
+		t.Fatalf("set player.hp expr = (%q, %v), playerHP=%v", out, err, playerHP)
+	}
+	if out, err := c.Exec("set max_enemies max_enemies + 5"); err != nil || out != "max_enemies = 15" || maxEnemies != 15 {
+		t.Fatalf("set max_enemies expr = (%q, %v), maxEnemies=%d", out, err, maxEnemies)
+	}
+	if out, err := c.Exec("set god_mode !god_mode"); err != nil || out != "god_mode = true" || !godMode {
+		t.Fatalf("set god_mode !god_mode = (%q, %v), godMode=%v", out, err, godMode)
+	}
+	if out, err := c.Exec("set god_mode player.hp < 50"); err != nil || out != "god_mode = false" || godMode {
+		t.Fatalf("set god_mode cmp = (%q, %v), godMode=%v", out, err, godMode)
+	}
+	if out, err := c.Exec(`set level player.hp > 50 ? "boss" : "camp"`); err != nil || out != "level = boss" || level != "boss" {
+		t.Fatalf("set level ternary = (%q, %v), level=%q", out, err, level)
+	}
+
+	// Tab completion for eval covers tunables and registered functions.
+	if got := c.Complete("eval b"); !slices.Equal(got, []string{"eval base_speed", "eval bonus"}) {
+		t.Fatalf("Complete(eval b) = %#v, want [eval base_speed eval bonus]", got)
+	}
+
+	// Errors report positions and leave tunables untouched.
+	if _, err := c.Exec("eval"); err == nil {
+		t.Fatal("eval without expression succeeded")
+	}
+	var pe *expr.ParseError
+	if _, err := c.Exec("eval player.hp + missing"); !errors.As(err, &pe) || pe.Pos != 13 {
+		t.Fatalf("eval unknown var err = %v, want *expr.ParseError at column 13", err)
+	}
+	if _, err := c.Exec("eval 1 + "); !errors.As(err, &pe) || pe.Pos < 1 {
+		t.Fatalf("eval syntax error = %v, want *expr.ParseError with Pos >= 1", err)
+	}
+	if _, err := c.Exec("eval 1 / 0"); !errors.Is(err, expr.ErrDivisionByZero) {
+		t.Fatalf("eval div by zero = %v, want ErrDivisionByZero", err)
+	}
+	if _, err := c.Exec("set speed bad_var * 2"); !errors.As(err, &pe) || pe.Pos != 1 || speed != 15 {
+		t.Fatalf("set speed bad_var = %v, speed=%v", err, speed)
+	}
+	if _, err := c.Exec("set speed base_speed * 10"); err == nil || speed != 15 {
+		t.Fatalf("set speed out of range = %v, speed=%v", err, speed)
+	}
+	if _, err := c.Exec("set max_enemies 2.5"); err == nil || maxEnemies != 15 {
+		t.Fatalf("set max_enemies fractional = %v, maxEnemies=%d", err, maxEnemies)
+	}
+	if _, err := c.Exec(`set speed "text"`); err == nil || speed != 15 {
+		t.Fatalf("set speed string = %v, speed=%v", err, speed)
 	}
 }

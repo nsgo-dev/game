@@ -257,7 +257,7 @@ vars.Self("chest_01").SetBool("opened", true)
 opened := vars.Self("chest_01").Bool("opened")
 ```
 
-- **与对话共享**：向 `dialogue.NewRunner`（[dialogue](dialogue.md)）传入 `dialogue.Options{Vars: vars}`，脚本中的 `<<if>>`、选项守卫、`{expr}` 插值和 `<<set>>` 将直接读写共享存储，而不再使用私有 map。配置 `Vars` 后，脚本中 `<<declare>>` 或 `<<set>>` 未声明的变量名会返回 `flow.ErrUndeclaredVar`，赋值同时受声明类型与范围约束。
+- **与对话共享**：向 `dialogue.NewRunner`（[dialogue](dialogue.md)）传入 `dialogue.Options{Vars: vars}`，脚本中的 `<<if>>`、选项守卫、`{expr}` 插值和 `<<set>>` 将通过 [expr](expr.md) 直接读写共享存储，而不再使用私有 map，并可通过 `dialogue.Options.Funcs` 添加游戏查询函数。配置 `Vars` 后，脚本中 `<<declare>>` 或 `<<set>>` 未声明的变量名会返回 `flow.ErrUndeclaredVar`，赋值同时受声明类型与范围约束。
 - **保存与恢复**：`snap := vars.Snapshot()` 返回可直接序列化为 JSON 或 YAML 的 `flow.VarsSnapshot`（`Version`、`Vars`、`Self`），可直接存入 `save.Store`。`vars.Restore(snap)` 会先原子校验版本号、变量名、类型和范围，校验失败时返回 `flow.ErrInvalidSnapshot` 且不改动原状态，并在恢复期间不触发 `OnChange` 回调。后续版本新增的变量在读取旧存档时自动保持声明默认值，零值 `VarsSnapshot` 会重置为默认值并清空对象独立变量。
 - **静态检查**：`go tool game check` 会校验每个 `vars.yaml` / `*.vars.yaml` 文件，并核对 `.yarn` 对话脚本中的每个 `$name` 和 `{name}` 变量引用，对未声明名称报告精确的文件路径与行号。
 - **实时远程检查**：将 `Vars: vars`（或 `VarsFunc`）配置到 `mcp.Config` 即可注册 `game_vars_list`、`game_var_get` 与 `game_var_set`；编辑器的远程检查器会实时列出并允许编辑所有已声明变量，同时展示当前活跃的对象独立变量。

@@ -15,6 +15,7 @@ import (
 	"github.com/nsgo-dev/game"
 	"github.com/nsgo-dev/game/pkg/ai"
 	"github.com/nsgo-dev/game/pkg/entities"
+	"github.com/nsgo-dev/game/pkg/expr"
 	"github.com/nsgo-dev/game/pkg/flow"
 	"github.com/nsgo-dev/game/pkg/framedata"
 	"github.com/nsgo-dev/game/pkg/online/netplay"
@@ -203,12 +204,23 @@ func TestReleaseBuildIsDisabledZeroCostStub(t *testing.T) {
 		t.Error("console command invoked in release build")
 		return "bad", nil
 	})
+	c.RegisterFunc("double", expr.Func{
+		Params: []expr.Kind{expr.KindNumber},
+		Result: expr.KindNumber,
+		Call: func(args []expr.Value) (expr.Value, error) {
+			t.Error("console expression function invoked in release build")
+			return expr.Number(0), nil
+		},
+	})
 	c.RegisterFloat("f", 0, 10, &vFloat)
 	c.RegisterInt("i", 0, 10, &vInt)
 	c.RegisterBool("b", &vBool)
 	c.RegisterString("s", &vStr)
 	if out, err := c.Exec("set f 9"); out != "" || err != nil || vFloat != 1.5 {
 		t.Fatalf("Console.Exec in release = (%q, %v), vFloat=%v", out, err, vFloat)
+	}
+	if out, err := c.Exec("eval double(f)"); out != "" || err != nil {
+		t.Fatalf("Console.Exec(eval) in release = (%q, %v)", out, err)
 	}
 	if len(c.Tunables()) != 0 || len(c.Commands()) != 0 {
 		t.Fatal("Console Tunables/Commands returned data in release build")

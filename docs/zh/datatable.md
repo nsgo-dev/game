@@ -8,7 +8,7 @@ import "github.com/nsgo-dev/game/pkg/datatable"
 
 ## 数据表与类型
 
-行类型是一个结构体。每个字段是一列，列名取 `table` 标签，没有则取 `json` 标签，再没有则取 Go 字段名；标签为 `-` 的字段不参与。字段可以是字符串、布尔、有符号整数、无符号整数、浮点数、`time.Duration`、实现 `encoding.TextUnmarshaler` 的自定义类型（在按 Go 类型种类分派之前先调用 `UnmarshalText` 解码，涵盖具名字符串类型与结构体；同时实现 `encoding.TextMarshaler` 即可用 `MarshalYAML`/`SaveYAML` 保存）、指向这些类型的指针（缺省或 `null` 时保持 nil）以及它们的切片。
+行类型是一个结构体。每个字段是一列，列名取 `table` 标签，没有则取 `json` 标签，再没有则取 Go 字段名；标签为 `-` 的字段不参与。字段可以是字符串、布尔、有符号整数、无符号整数、浮点数、`time.Duration`、`*expr.Expr`（来自 [expr](expr.md)）、实现 `encoding.TextUnmarshaler` 的自定义类型（在按 Go 类型种类分派之前先调用 `UnmarshalText` 解码，涵盖具名字符串类型与结构体；同时实现 `encoding.TextMarshaler` 即可用 `MarshalYAML`/`SaveYAML` 保存）、指向这些类型的指针（缺省或 `null` 时保持 nil）以及它们的切片。
 
 ```go
 type Enemy struct {
@@ -52,6 +52,21 @@ enemies, err := datatable.LoadFile[Enemy]("data/enemies.yaml")
 用 `,key` 将一个字符串或整数列指定为主键。YAML、CSV 和 JSON 读取器会报告重复键所在的单元格，以及首次使用该键的行。`table` 标签中的未知选项会报错。
 
 对于已加载的 `Table[Enemy]`，可用 `table.Get("goblin")` 查找敌人。参数类型必须与主键字段的 Go 类型一致。要从同一版本执行多次读取，可用 `table.View().Get("goblin")`。
+
+## 表达式列
+
+使用 `*expr.Expr`（或 `[]*expr.Expr`）编写计算公式与解锁条件，让数据行无需 Go 代码即可在 YAML 中携带逻辑。用 `vars=name1|name2` 声明该列可读取的变量（默认为数字，也支持 `name:bool` / `name:string`），并可附加 `expr` 标签标记；`RowTypeFor[T]` 会将这类列归类为 `KindExpr`（`"expr"`）：
+
+```go
+type Skill struct {
+	ID     string     `table:"id,key"`
+	Base   float64    `table:"base"`
+	Damage *expr.Expr `table:"damage,expr,vars=base|level|atk"`
+	Unlock *expr.Expr `table:"unlock,expr,vars=level|has_key:bool"`
+}
+```
+
+`LoadYAML`、`LoadCSV`、`LoadJSON` 与 `Registry.CheckFS` 会在加载期解析并类型检查每个表达式单元格，对语法、未知变量、类型或开销上限错误报告文件、行号与列号（包裹 `*datatable.CellError` 与 `*expr.ParseError` 的 `*loaderr.Error`）。`MarshalYAML` 与 `SaveYAML` 会写回每个表达式的原始字符串（为 nil 时写 `null`），确保数据表确定性往返。
 
 ## YAML 数据表拒绝的内容
 

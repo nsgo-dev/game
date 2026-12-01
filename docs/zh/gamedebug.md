@@ -78,6 +78,19 @@ timescale 0.5      设为半速；timescale 打印当前缩放，0 重置为 1x
 
 `pause` 调用 `Loop.SetPaused`（包括 `OnPause`）；`step [n]` 为下一显示帧排队 `Loop.Step(n)`，循环运行中会拒绝执行；`timescale <x>` 调用 `Loop.SetTimeScale`。[#1498](https://github.com/nsgo-dev/game/issues/1498) 加入了这些按键、按钮和命令，Cave Run 与初始模板都挂接了调试浮层和控制台。
 
+## 控制台表达式
+
+`Console` 会基于所有已注册的可调参数（包括 `player.hp` 这类带点号的名称）以及通过 `Console.RegisterFunc` 注册的游戏函数，用 [expr](expr.md) 求值表达式：
+
+```text
+eval player.hp * 2
+eval clamp(speed * 1.5, 0, 50)
+set speed base_speed * 1.5
+set god_mode !god_mode
+```
+
+`eval <expression>` 打印求值后的数字、布尔或字符串结果；`set <var> <expression>` 会先检查结果类型与可调参数范围，再更新变量。语法、类型或未知名称错误会返回带列号的 `*expr.ParseError`，并保持可调参数不变。在 `-tags release` 下，`Console.RegisterFunc` 和 `Console.Exec` 编译为空操作。
+
 ## 启动计时
 
 在开发构建中，`game.Loop` 会记录首次更新和首次绘制回调完成的时间，`assets.Group` 会记录首个完成加载的资源组耗时。当玩家输入首次可以影响游戏状态时，调用 `gamedebug.MarkPlayable()`。每个里程碑在每个进程中只记录一次：

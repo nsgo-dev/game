@@ -11,6 +11,7 @@ import (
 	"github.com/nsgo-dev/game"
 	"github.com/nsgo-dev/game/internal/loaderrtest"
 	"github.com/nsgo-dev/game/pkg/dialogue"
+	"github.com/nsgo-dev/game/pkg/expr"
 	"github.com/nsgo-dev/game/pkg/flow"
 	"github.com/nsgo-dev/game/pkg/loaderr"
 	"github.com/nsgo-dev/nsgo/core"
@@ -606,4 +607,103 @@ title: Pong
 			t.Fatalf("CurrentNode after step limit = %q, want empty", r.CurrentNode())
 		}
 	})
+}
+
+func TestDialogueCustomFuncsAndExprBuiltins(t *testing.T) {
+	const src = `
+title: Vault
+---
+<<declare $bonus = 0>>
+<<set $bonus = clamp(level() * 10, 0, 50)>>
+<<set $tier = level() >= 5 ? "veteran" : "novice">>
+<<if has_item("key") && level() >= 3>>
+    Guard: Welcome, {$tier}! Bonus is {$bonus} at level {level()}.
+<<else>>
+    Guard: Come back with a key.
+<<endif>>
+-> Open vault <<if has_item("key")>>
+    Guard: Vault opened (visited {visited_count("Vault")}).
+-> Leave
+    Guard: Farewell.
+===
+`
+	script, err := dialogue.ParseYarn(src)
+	if err != nil {
+		t.Fatalf("ParseYarn failed: %v", err)
+	}
+
+	items := map[string]bool{"key": true}
+	heroLevel := 6.0
+	funcs := map[string]expr.Func{
+		"has_item": {
+			Params: []expr.Kind{expr.KindString},
+			Result: expr.KindBool,
+			Call: func(args []expr.Value) (expr.Value, error) {
+				name, _ := args[0].AsString()
+				return expr.Bool(items[name]), nil
+			},
+		},
+		"level": {
+			Result: expr.KindNumber,
+			Call: func([]expr.Value) (expr.Value, error) {
+				return expr.Number(heroLevel), nil
+			},
+		},
+	}
+
+	r := dialogue.NewRunner(script, dialogue.Options{Funcs: funcs})
+	step, err := r.Start("Vault")
+	if err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	if step.Kind != dialogue.StepLine || step.Line.Text != "Welcome, veteran! Bonus is 50 at level 6." {
+		t.Fatalf("step 1 = %+v", step)
+	}
+	step, err = r.Continue()
+	if err != nil || step.Kind != dialogue.StepChoices || !step.Choices[0].Available {
+		t.Fatalf("choices = %+v, err=%v", step, err)
+	}
+	step, err = r.Choose(0)
+	if err != nil || step.Kind != dialogue.StepLine || step.Line.Text != "Vault opened (visited 1)." {
+		t.Fatalf("after choose = %+v, err=%v", step, err)
+	}
+
+	// Without the key, the guard refuses and the vault option is unavailable.
+	items["key"] = false
+	heroLevel = 2
+	r2 := dialogue.NewRunner(script, dialogue.Options{Funcs: funcs})
+	step, err = r2.Start("Vault")
+	if err != nil || step.Line.Text != "Come back with a key." {
+		t.Fatalf("no-key step = %+v, err=%v", step, err)
+	}
+	step, err = r2.Continue()
+	if err != nil || step.Kind != dialogue.StepChoices || step.Choices[0].Available {
+		t.Fatalf("no-key choices = %+v, err=%v", step, err)
+	}
+
+	// Wrong argument type to a custom function is caught by pkg/expr.
+	badArgScript, err := dialogue.ParseYarn("title: A\n---\n<<if has_item(42)>>\nHi.\n<<endif>>\n===\n")
+	if err != nil {
+		t.Fatalf("ParseYarn(badArg): %v", err)
+	}
+	if _, err := dialogue.NewRunner(badArgScript, dialogue.Options{Funcs: funcs}).Start("A"); err == nil || !strings.Contains(err.Error(), "want string") {
+		t.Fatalf("wrong arg kind err = %v, want type error", err)
+	}
+
+	// Unregistered function fails cleanly.
+	unknownScript, err := dialogue.ParseYarn("title: A\n---\n<<if missing_fn()>>\nHi.\n<<endif>>\n===\n")
+	if err != nil {
+		t.Fatalf("ParseYarn(unknown): %v", err)
+	}
+	if _, err := dialogue.NewRunner(unknownScript, dialogue.Options{}).Start("A"); err == nil || !strings.Contains(err.Error(), "unknown function") {
+		t.Fatalf("unknown function err = %v, want unknown function error", err)
+	}
+
+	// Attempting to shadow a pkg/expr builtin fails cleanly.
+	shadowFuncs := map[string]expr.Func{
+		"min": {Params: []expr.Kind{expr.KindNumber, expr.KindNumber}, Result: expr.KindNumber},
+	}
+	if _, err := dialogue.NewRunner(script, dialogue.Options{Funcs: shadowFuncs}).Start("Vault"); err == nil || !strings.Contains(err.Error(), "built in") {
+		t.Fatalf("shadow builtin err = %v, want built in error", err)
+	}
 }

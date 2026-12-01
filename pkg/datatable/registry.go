@@ -62,6 +62,9 @@ func RowTypeOf(t reflect.Type) (*RowType, error) {
 }
 
 func classifyGoType(t reflect.Type) (kind, elemKind ValueKind, nullable bool, err error) {
+	if t == exprPtrType {
+		return KindExpr, KindNull, true, nil
+	}
 	if t.Kind() == reflect.Pointer {
 		k, ek, _, err := classifyGoType(t.Elem())
 		return k, ek, true, err
@@ -174,7 +177,7 @@ func decodeCell(filename string, row int, field string, val Value, fb fieldBindi
 		}
 	}
 	fv := reflect.New(fb.typ).Elem()
-	if err := assignFromYAMLNode(fv, node, 0); err != nil {
+	if err := assignFromYAMLNode(fv, node, 0, fb.exprVars); err != nil {
 		return reflect.Value{}, &CellError{
 			File:  filename,
 			Row:   row + 1,

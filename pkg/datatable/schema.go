@@ -20,12 +20,19 @@ func Schema[T any](opts jsonschema.Options) (*jsonschema.Schema, error) {
 	if opts.FieldName == nil {
 		opts.FieldName = columnField
 	}
-	if _, ok := opts.Types[durationType]; !ok {
-		types := make(map[reflect.Type]*jsonschema.Schema, len(opts.Types)+1)
+	_, hasDur := opts.Types[durationType]
+	_, hasExpr := opts.Types[exprType]
+	if !hasDur || !hasExpr {
+		types := make(map[reflect.Type]*jsonschema.Schema, len(opts.Types)+2)
 		for t, s := range opts.Types {
 			types[t] = s
 		}
-		types[durationType] = &jsonschema.Schema{Types: []jsonschema.Type{jsonschema.TypeString, jsonschema.TypeInteger}}
+		if !hasDur {
+			types[durationType] = &jsonschema.Schema{Types: []jsonschema.Type{jsonschema.TypeString, jsonschema.TypeInteger}}
+		}
+		if !hasExpr {
+			types[exprType] = &jsonschema.Schema{Types: []jsonschema.Type{jsonschema.TypeString}}
+		}
 		opts.Types = types
 	}
 	rows, err := jsonschema.Reflect(reflect.TypeFor[[]T](), opts)

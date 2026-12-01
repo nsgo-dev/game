@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"reflect"
 	"strings"
+
+	"github.com/nsgo-dev/game/pkg/expr"
 )
 
 // ErrDuplicateKey is the error a CellError wraps when two rows share a primary key.
@@ -13,8 +15,10 @@ var ErrDuplicateKey = errors.New("duplicate primary key")
 const fixPrimaryKey = "give each row a distinct primary key"
 
 type tableOptions struct {
-	key bool
-	ref string
+	key      bool
+	ref      string
+	isExpr   bool
+	exprVars map[string]expr.Kind
 }
 
 func parseTableOptions(f reflect.StructField) (tableOptions, error) {
@@ -26,6 +30,7 @@ func parseTableOptions(f reflect.StructField) (tableOptions, error) {
 	for part := range strings.SplitSeq(raw, ",") {
 		option := strings.TrimSpace(part)
 		name, reference := strings.CutPrefix(option, "ref=")
+		varsSpec, hasVars := strings.CutPrefix(option, "vars=")
 		switch {
 		case option == "key":
 			if options.key {
@@ -43,11 +48,101 @@ func parseTableOptions(f reflect.StructField) (tableOptions, error) {
 				return options, fmt.Errorf("reference must be a string, integer, or slice of those, got %s", f.Type)
 			}
 			options.ref = strings.TrimSpace(name)
+		case option == "expr":
+			if options.isExpr {
+				return options, errors.New("repeated expr option")
+			}
+			if !isExprFieldType(f.Type) {
+				return options, fmt.Errorf("expr option requires *expr.Expr or []*expr.Expr, got %s", f.Type)
+			}
+			options.isExpr = true
+		case hasVars:
+			if options.exprVars != nil {
+				return options, errors.New("repeated vars option")
+			}
+			if !isExprFieldType(f.Type) {
+				return options, fmt.Errorf("vars option requires *expr.Expr or []*expr.Expr, got %s", f.Type)
+			}
+			parsed, err := parseExprVarsOption(varsSpec)
+			if err != nil {
+				return options, err
+			}
+			options.exprVars = parsed
 		default:
 			return options, fmt.Errorf("unknown table tag options %q", option)
 		}
 	}
 	return options, nil
+}
+
+func isExprFieldType(t reflect.Type) bool {
+	if t == exprPtrType {
+		return true
+	}
+	return t.Kind() == reflect.Slice && t.Elem() == exprPtrType
+}
+
+func parseExprVarsOption(spec string) (map[string]expr.Kind, error) {
+	spec = strings.TrimSpace(spec)
+	if spec == "" {
+		return nil, errors.New("vars requires at least one variable name")
+	}
+	vars := make(map[string]expr.Kind)
+	for entry := range strings.SplitSeq(spec, "|") {
+		entry = strings.TrimSpace(entry)
+		if entry == "" {
+			return nil, errors.New("vars contains an empty variable name")
+		}
+		name, kindStr, hasKind := strings.Cut(entry, ":")
+		name = strings.TrimSpace(name)
+		if !isValidExprVarName(name) {
+			return nil, fmt.Errorf("invalid expression variable name %q", name)
+		}
+		kind := expr.KindNumber
+		if hasKind {
+			switch strings.TrimSpace(kindStr) {
+			case "number":
+				kind = expr.KindNumber
+			case "bool":
+				kind = expr.KindBool
+			case "string":
+				kind = expr.KindString
+			default:
+				return nil, fmt.Errorf("unknown expression variable kind %q for %q (want number, bool, or string)", strings.TrimSpace(kindStr), name)
+			}
+		}
+		if _, dup := vars[name]; dup {
+			return nil, fmt.Errorf("duplicate expression variable %q", name)
+		}
+		vars[name] = kind
+	}
+	return vars, nil
+}
+
+func isValidExprVarName(s string) bool {
+	if s == "" || s == "true" || s == "false" {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if i == 0 {
+			if c != '_' && (c < 'a' || c > 'z') && (c < 'A' || c > 'Z') {
+				return false
+			}
+			continue
+		}
+		if c == '_' || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') {
+			continue
+		}
+		if c == '.' && i+1 < len(s) {
+			next := s[i+1]
+			if next == '_' || (next >= 'a' && next <= 'z') || (next >= 'A' && next <= 'Z') || (next >= '0' && next <= '9') {
+				continue
+			}
+		}
+		return false
+	}
+	return true
 }
 
 func keyType(typ reflect.Type) bool {

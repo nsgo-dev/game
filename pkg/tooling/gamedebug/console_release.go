@@ -6,6 +6,7 @@ import (
 	"errors"
 
 	"github.com/nsgo-dev/game"
+	"github.com/nsgo-dev/game/pkg/expr"
 	"github.com/nsgo-dev/nsgo/core"
 )
 
@@ -19,6 +20,9 @@ func NewConsole() *Console { return &releaseConsole }
 
 // RegisterCommand is a no-op in release builds.
 func (*Console) RegisterCommand(string, string, func([]string) (string, error)) {}
+
+// RegisterFunc is a no-op in release builds.
+func (*Console) RegisterFunc(string, expr.Func) {}
 
 // AttachLoop is a no-op in release builds.
 func (*Console) AttachLoop(*game.Loop) {}

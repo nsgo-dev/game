@@ -78,6 +78,19 @@ timescale 0.5      set half speed; timescale prints the current scale and 0 rese
 
 `pause` calls `Loop.SetPaused`, including `OnPause`; `step [n]` queues `Loop.Step(n)` for the next display frame and refuses while the loop runs; `timescale <x>` calls `Loop.SetTimeScale`. [#1498](https://github.com/nsgo-dev/game/issues/1498) added the keys, buttons and commands, and Cave Run and the starter template attach the overlay and console.
 
+## Console expressions
+
+`Console` evaluates [expr](expr.md) expressions against all registered tunables (including dotted names such as `player.hp`) and any game functions registered with `Console.RegisterFunc`:
+
+```text
+eval player.hp * 2
+eval clamp(speed * 1.5, 0, 50)
+set speed base_speed * 1.5
+set god_mode !god_mode
+```
+
+`eval <expression>` prints the evaluated number, bool or string, and `set <var> <expression>` checks the result's kind and tunable range before updating the variable. Syntax, type and unknown-name errors return `*expr.ParseError` with the offending column and leave tunables untouched. Under `-tags release`, `Console.RegisterFunc` and `Console.Exec` compile to no-ops.
+
 ## Startup timing
 
 In development builds, `game.Loop` records when its first update and draw callbacks complete, and `assets.Group` records the load duration of the first group that finishes loading. Call `gamedebug.MarkPlayable()` when the player's inputs can first change the game. Each milestone is recorded once per process:

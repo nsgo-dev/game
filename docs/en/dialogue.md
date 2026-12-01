@@ -40,7 +40,7 @@ Merchant: Come back soon.
 - `<<jump Node>>` and `<<stop>>`.
 - Game commands, `<<command arg "quoted arg" $var {$expr}>>`, for any other name.
 
-Expressions take numbers, strings, `true` and `false`, `$variables`, the arithmetic operators, comparisons (`==` or `is`, `!=`, `<`, `<=`, `>`, `>=`), `and`/`&&`, `or`/`||`, `not`/`!`, and `visited("Node")` and `visited_count("Node")`.
+Expressions are evaluated by [expr](expr.md): numbers, strings, `true` and `false`, `$variables`, the arithmetic operators, comparisons (`==` or `is`, `!=`, `<`, `<=`, `>`, `>=`), `and`/`&&`, `or`/`||`, `not`/`!`, `?:`, the math builtins (`floor`, `round`, `abs`, `min`, `max`, `clamp`), `visited("Node")` and `visited_count("Node")`, plus any custom functions registered in `Options.Funcs`.
 
 Its errors are `*loaderr.Error` values with the line at fault and how to fix it; name the file with `loaderr.WithFile` when the script came from one (see [Errors](errors.md)). A parsed `Script` never changes, so many runners can share it; `Nodes`, `HasNode` and `NodeHeaders` list what it holds.
 
@@ -89,6 +89,25 @@ r := dialogue.NewRunner(script, dialogue.Options{Bus: &bus})
 ## Localization
 
 A line's or choice's `#line:<id>` tag is its key in a string table. With `Options.StringResolver` set, a runner calls it with the id, the script's own text as the fallback and a copy of the variables, then interpolates any `{expr}` left in the returned text, so a translation can move a placeholder. The resolver usually looks the id up in an [l10n](l10n.md) string table and returns the fallback when the table has no entry.
+
+## Custom functions
+
+Pass `Options.Funcs` (a `map[string]expr.Func` from [expr](expr.md)) to expose game queries such as `has_item("key")` or `level()` inside `<<if>>`, choice guards, `<<set>>`, and `{expr}` interpolations alongside `visited` and `visited_count`:
+
+```go
+r := dialogue.NewRunner(script, dialogue.Options{
+	Funcs: map[string]expr.Func{
+		"has_item": {
+			Params: []expr.Kind{expr.KindString},
+			Result: expr.KindBool,
+			Call: func(args []expr.Value) (expr.Value, error) {
+				name, _ := args[0].AsString()
+				return expr.Bool(inv.Has(name)), nil
+			},
+		},
+	},
+})
+```
 
 ## Shared variables
 

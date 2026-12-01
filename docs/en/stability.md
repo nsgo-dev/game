@@ -105,7 +105,7 @@ Every package starts experimental. An experimental row means its exported API, d
 | `game/pkg/editor/keychain` | Experimental | [editor](editor.md) |
 | `game/pkg/editor/theme` | Experimental | [editor](editor.md) |
 | `game/pkg/entities` | Experimental | [entities](entities.md) |
-| `game/pkg/expr` | Experimental | [expr](expr.md) |
+| `game/pkg/expr` | Stable | [expr](expr.md) |
 | `game/pkg/farming` | Experimental | [farming](farming.md) |
 | `game/pkg/fighting` | Experimental | [fighting](fighting.md) |
 | `game/pkg/flow` | Stable | [flow](flow.md) |
