@@ -1,5 +1,6 @@
-// Package rooms is experimental: its API and documented formats may change in a minor release. See the API stability policy.
-// splits a 2D world into rooms with their own camera bounds and moves a tilemap.Camera between them with a cut, slide or fade transition, as metroidvania platformers do.
+// Package rooms is experimental: its API and documented formats may change in a minor release; see https://nsgo.games/docs/stability/.
+//
+// Package rooms splits a 2D world into rooms with their own camera bounds and moves a tilemap.Camera between them with a cut, slide or fade transition, as metroidvania platformers do.
 //
 // # Room Maps
 //

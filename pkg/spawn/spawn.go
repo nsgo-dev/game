@@ -1,5 +1,6 @@
-// Package spawn is experimental: its API and documented formats may change in a minor release. See the API stability policy.
-// schedules deterministic enemy spawn events from versioned YAML.
+// Package spawn is experimental: its API and documented formats may change in a minor release; see https://nsgo.games/docs/stability/.
+//
+// Package spawn schedules deterministic enemy spawn events from versioned YAML.
 package spawn
 
 import (

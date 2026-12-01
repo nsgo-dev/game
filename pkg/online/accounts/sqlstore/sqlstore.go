@@ -1,5 +1,6 @@
-// Package sqlstore is experimental: its API and documented formats may change in a minor release. See the API stability policy.
-// is an accounts.Store over database/sql, shared by the SQLite (package sqlitestore) and Postgres (package pgstore) stores. Open a store with one of those; use this package directly only to add another SQL database through a Dialect.
+// Package sqlstore is experimental: its API and documented formats may change in a minor release; see https://nsgo.games/docs/stability/.
+//
+// Package sqlstore is an accounts.Store over database/sql, shared by the SQLite (package sqlitestore) and Postgres (package pgstore) stores. Open a store with one of those; use this package directly only to add another SQL database through a Dialect.
 //
 // The schema is three tables, created by New when missing and versioned in accounts_schema:
 //   - accounts: id, email (unique, null for none), password_hash, created_at, and the suspension: suspended_at (null for none), suspended_until (null for no end), suspension_reason, suspended_by

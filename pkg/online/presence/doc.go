@@ -1,5 +1,6 @@
-// Package presence is experimental: its API and documented formats may change in a minor release. See the API stability policy.
-// reports what the player is doing (level, game mode, party
+// Package presence is experimental: its API and documented formats may change in a minor release; see https://nsgo.games/docs/stability/.
+//
+// Package presence reports what the player is doing (level, game mode, party
 // size, timestamps, artwork, and custom localization tokens) to Steam and Discord
 // friend lists through a single provider-neutral API.
 //

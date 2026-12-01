@@ -1,5 +1,6 @@
-// Package anim3d is experimental: its API and documented formats may change in a minor release. See the API stability policy.
-// provides 3D skeletal animation playback for glTF 2.0 models,
+// Package anim3d is experimental: its API and documented formats may change in a minor release; see https://nsgo.games/docs/stability/.
+//
+// Package anim3d provides 3D skeletal animation playback for glTF 2.0 models,
 // state machines, 1D/2D blend spaces with foot-phase synchronization, layered
 // bone-masked and additive blending, timed animation events, inverse kinematics
 // solvers, and root motion extraction for NSGo 3D games.

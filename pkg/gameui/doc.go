@@ -1,5 +1,6 @@
-// Package gameui is experimental: its API and documented formats may change in a minor release. See the API stability policy.
-// provides stylized in-canvas menus, spatial focus navigation, virtual-resolution scaling,
+// Package gameui is experimental: its API and documented formats may change in a minor release; see https://nsgo.games/docs/stability/.
+//
+// Package gameui provides stylized in-canvas menus, spatial focus navigation, virtual-resolution scaling,
 // and world-anchored native NSGo overlays.
 //
 // Build a widget tree from containers (Panel, VBox, HBox) and widgets (Label, Button, Toggle, Slider, List, ProgressBar, ImageProgress, Spacer), wrap it in a Root, and drive layout, input, and drawing from your game's Canvas:

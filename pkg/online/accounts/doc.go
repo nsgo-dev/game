@@ -1,5 +1,6 @@
-// Package accounts is experimental: its API and documented formats may change in a minor release. See the API stability policy.
-// is a self-hostable player account service: guest accounts that upgrade to email sign-in or to a linked OAuth or platform identity (Game Center, Play Games, Steam), and short-lived tokens a game server verifies offline.
+// Package accounts is experimental: its API and documented formats may change in a minor release; see https://nsgo.games/docs/stability/.
+//
+// Package accounts is a self-hostable player account service: guest accounts that upgrade to email sign-in or to a linked OAuth or platform identity (Game Center, Play Games, Steam), and short-lived tokens a game server verifies offline.
 //
 // # Accounts, sessions and tokens
 //

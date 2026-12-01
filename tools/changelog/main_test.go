@@ -163,30 +163,57 @@ func TestNotesPrintsTheWholeSection(t *testing.T) {
 
 func TestBumpRewritesEveryReleaseFileGroup(t *testing.T) {
 	root := t.TempDir()
-	files := map[string]string{
-		"README.md":                             "| `v0.1.0` | `1.27+` | `v0.4.0+` |\n",
-		"docs/en/index.md":                      "NSGo Game `v0.1.0` requires Go 1.27+.\n",
-		"docs/zh/index.md":                      "NSGo Game `v0.1.0` 需要 Go 1.27+.\n",
-		"cmd/editor/nsgo.yaml":                  "version: 0.1.0\n",
-		".github/readme/README.fr.md":           "| `v0.1.0` | `1.27+` | `v0.4.0+` |\n",
-		"template/starter/template/go.mod.tmpl": "require github.com/nsgo-dev/game v0.1.0\n",
-		"internal/gamecli/_templates/projects/starter/go.mod.tmpl": "require github.com/nsgo-dev/game v0.1.0\n",
+	files := map[string]struct {
+		before string
+		want   string
+	}{
+		"README.md": {
+			before: "| `game` | Go | NSGo |\n| --- | --- | --- |\n| `v0.1.0` | `1.27+` | `v0.4.0` |\n",
+			want:   "| `game` | Go | NSGo |\n| --- | --- | --- |\n| `v0.2.0` | `1.27+` | `v0.4.0` |\n",
+		},
+		"cmd/editor/nsgo.yaml": {
+			before: "name: NSGo Game Editor\nversion: 0.1.0\nbuild_number: 1\n",
+			want:   "name: NSGo Game Editor\nversion: 0.2.0\nbuild_number: 1\n",
+		},
+		".github/readme/README.fr.md": {
+			before: "| `v0.1.0` | `1.27+` | `v0.4.0+` | macOS |\n",
+			want:   "| `v0.2.0` | `1.27+` | `v0.4.0+` | macOS |\n",
+		},
+		".github/readme/README.zh-CN.md": {
+			before: "| `v0.1.0` | `1.27+` | `v0.4.0+` | macOS |\n",
+			want:   "| `v0.2.0` | `1.27+` | `v0.4.0+` | macOS |\n",
+		},
+		"template/template/go.mod.tmpl": {
+			before: "require (\n\tgithub.com/nsgo-dev/game v0.3.1-0.20261201021414-a2876d276c9e\n\tgithub.com/nsgo-dev/nsgo v0.4.1-0.20261201013927-8e5c1cc14ee7\n\tgithub.com/nsgo-dev/goja v0.1.0-nsgo.2.0.20261122032045-fee2b34506fc // indirect\n)\n",
+			want:   "require (\n\tgithub.com/nsgo-dev/game v0.2.0\n\tgithub.com/nsgo-dev/nsgo v0.4.1-0.20261201013927-8e5c1cc14ee7\n\tgithub.com/nsgo-dev/goja v0.1.0-nsgo.2.0.20261122032045-fee2b34506fc // indirect\n)\n",
+		},
+		"template/starter/template/go.mod.tmpl": {
+			before: "require github.com/nsgo-dev/game v0.1.0\n",
+			want:   "require github.com/nsgo-dev/game v0.2.0\n",
+		},
+		"internal/gamecli/_templates/projects/starter/go.mod.tmpl": {
+			before: "require (\n\tgithub.com/nsgo-dev/game v0.3.1-0.20261201021414-a2876d276c9e\n\tgithub.com/nsgo-dev/nsgo v0.4.0\n)\n",
+			want:   "require (\n\tgithub.com/nsgo-dev/game v0.2.0\n\tgithub.com/nsgo-dev/nsgo v0.4.0\n)\n",
+		},
 	}
-	for name, text := range files {
-		write(t, root, name, text)
+	for name, tc := range files {
+		write(t, root, name, tc.before)
 	}
+	// Files outside the managed trees (for example another worktree) must not be touched.
+	worktreeFile := ".worktrees/other/template/template/go.mod.tmpl"
+	worktreeOriginal := "require github.com/nsgo-dev/game v0.1.0\n"
+	write(t, root, worktreeFile, worktreeOriginal)
+
 	if err := run(root, []string{"bump", "0.2.0"}, time.Now()); err != nil {
 		t.Fatal(err)
 	}
-	for name, text := range files {
-		got := read(t, filepath.Join(root, name))
-		if !strings.Contains(got, "0.2.0") {
-			t.Errorf("%s was not bumped: %q", name, got)
+	for name, tc := range files {
+		if got := read(t, filepath.Join(root, name)); got != tc.want {
+			t.Errorf("%s:\ngot:  %q\nwant: %q", name, got, tc.want)
 		}
-		if strings.Contains(got, "0.1.0") {
-			t.Errorf("%s still contains the old version: %q", name, got)
-		}
-		_ = text
+	}
+	if got := read(t, filepath.Join(root, worktreeFile)); got != worktreeOriginal {
+		t.Errorf("%s was unexpectedly modified: %q", worktreeFile, got)
 	}
 }
 
@@ -194,8 +221,6 @@ func TestBumpRejectsInvalidAndAlreadyCurrentVersions(t *testing.T) {
 	root := t.TempDir()
 	files := map[string]string{
 		"README.md":                             "| `v0.1.0` | `1.27+` | `v0.4.0+` |\n",
-		"docs/en/index.md":                      "NSGo Game `v0.1.0` requires Go 1.27+.\n",
-		"docs/zh/index.md":                      "NSGo Game `v0.1.0` 需要 Go 1.27+.\n",
 		"cmd/editor/nsgo.yaml":                  "version: 0.1.0\n",
 		".github/readme/README.fr.md":           "| `v0.1.0` | `1.27+` | `v0.4.0+` |\n",
 		"template/starter/template/go.mod.tmpl": "require github.com/nsgo-dev/game v0.1.0\n",
@@ -214,6 +239,23 @@ func TestBumpRejectsInvalidAndAlreadyCurrentVersions(t *testing.T) {
 	}
 	if err := run(root, []string{"bump", "0.2.0"}, time.Now()); err == nil {
 		t.Fatal("bump of an already current version succeeded")
+	}
+}
+
+func TestBumpLeavesFilesUntouchedOnError(t *testing.T) {
+	root := t.TempDir()
+	readmeBefore := "| `v0.1.0` | `1.27+` | `v0.4.0+` |\n"
+	write(t, root, "README.md", readmeBefore)
+	write(t, root, "cmd/editor/nsgo.yaml", "version: 0.1.0\n")
+	write(t, root, ".github/readme/README.fr.md", "| `v0.1.0` | `1.27+` | `v0.4.0+` |\n")
+	write(t, root, "template/starter/template/go.mod.tmpl", "require github.com/nsgo-dev/game v0.1.0\n")
+	write(t, root, "internal/gamecli/_templates/projects/starter/go.mod.tmpl", "module {{.Module}}\n") // missing game pin
+
+	if err := run(root, []string{"bump", "0.2.0"}, time.Now()); err == nil {
+		t.Fatal("bump succeeded when a template lacked a game pin")
+	}
+	if got := read(t, filepath.Join(root, "README.md")); got != readmeBefore {
+		t.Fatalf("README.md was partially rewritten after error: %q", got)
 	}
 }
 

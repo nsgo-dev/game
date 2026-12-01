@@ -1,5 +1,6 @@
-// Package hotreload is experimental: its API and documented formats may change in a minor release. See the API stability policy.
-// watches game assets on disk during development and delivers reloads on the NSGo engine goroutine without restarting the app.
+// Package hotreload is experimental: its API and documented formats may change in a minor release; see https://nsgo.games/docs/stability/.
+//
+// Package hotreload watches game assets on disk during development and delivers reloads on the NSGo engine goroutine without restarting the app.
 //
 // In release builds (-tags release), Watcher compiles to a zero-cost stub that starts no goroutines and performs no file I/O.
 package hotreload

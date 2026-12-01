@@ -1,5 +1,5 @@
-// Package authtoken is experimental: its API and documented formats may change in a minor release. See the API stability policy.
-// is experimental: its API and documented formats may change in a minor release. See the API stability policy.
+// Package authtoken is experimental: its API and documented formats may change in a minor release; see https://nsgo.games/docs/stability/.
+//
 // Package authtoken issues and verifies the short-lived player tokens of the accounts service.
 //
 // A token is a compact JWT (RFC 7519) signed with Ed25519 ("alg": "EdDSA"). The account service holds the private key and issues tokens with a Signer; a game server holds only the public keys, as a KeySet loaded from a YAML file, and checks tokens with a Verifier. Verifying makes no network call: it decodes the token, checks the signature against a known key, then the issuer, audience and expiry.

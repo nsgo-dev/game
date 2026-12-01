@@ -1,5 +1,3 @@
-// Package identity is experimental: its API and documented formats may change in a minor release. See the API stability policy.
-// contains standards-based account identity verifiers.
 package identity
 
 import (

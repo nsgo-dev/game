@@ -1,5 +1,6 @@
-// Package realtime is experimental: its API and documented formats may change in a minor release. See the API stability policy.
-// provides an in-memory notification core for a game service: notifications to accounts, delivered to the subscribers of online accounts and kept per account when persistent.
+// Package realtime is experimental: its API and documented formats may change in a minor release; see https://nsgo.games/docs/stability/.
+//
+// Package realtime provides an in-memory notification core for a game service: notifications to accounts, delivered to the subscribers of online accounts and kept per account when persistent.
 package realtime
 
 import (

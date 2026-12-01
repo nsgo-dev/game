@@ -1,5 +1,6 @@
-// Package diaglog is experimental: its API and documented formats may change in a minor release. See the API stability policy.
-// writes the editor's bounded, redacted diagnostics logs and packages them into a diagnostics zip.
+// Package diaglog is experimental: its API and documented formats may change in a minor release; see https://nsgo.games/docs/stability/.
+//
+// Package diaglog writes the editor's bounded, redacted diagnostics logs and packages them into a diagnostics zip.
 //
 // A [Writer] keeps one stream (such as "editor", "agent", "mcp", "build" or "game") as JSON lines in <dir>/<stream>.log, rotated by size into <stream>.log.1, <stream>.log.2 and so on. Every line passes through a [Redactor] before it is written, and [Export] runs the files through it again before it zips them with a versioned manifest.yaml.
 package diaglog

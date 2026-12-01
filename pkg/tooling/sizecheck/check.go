@@ -1,5 +1,6 @@
-// Package sizecheck is experimental: its API and documented formats may change in a minor release. See the API stability policy.
-// measures a built package (a WebAssembly binary, an Android AAB or APK, or an iOS IPA) and checks it against a size budget, the checks behind `game size`. It also finds and measures the packages `nsgo build` writes under an output directory, which the editor's Build and Release screen reports.
+// Package sizecheck is experimental: its API and documented formats may change in a minor release; see https://nsgo.games/docs/stability/.
+//
+// Package sizecheck measures a built package (a WebAssembly binary, an Android AAB or APK, or an iOS IPA) and checks it against a size budget, the checks behind `game size`. It also finds and measures the packages `nsgo build` writes under an output directory, which the editor's Build and Release screen reports.
 package sizecheck
 
 import (

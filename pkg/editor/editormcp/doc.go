@@ -1,5 +1,6 @@
-// Package editormcp is experimental: its API and documented formats may change in a minor release. See the API stability policy.
-// is the NSGo Game Editor's MCP server: an agent reads and edits the project open in the editor through it, with the same editor commands the inspector, scene tree and viewport use, so every edit is an undo step the person sees and can take back.
+// Package editormcp is experimental: its API and documented formats may change in a minor release; see https://nsgo.games/docs/stability/.
+//
+// Package editormcp is the NSGo Game Editor's MCP server: an agent reads and edits the project open in the editor through it, with the same editor commands the inspector, scene tree and viewport use, so every edit is an undo step the person sees and can take back.
 //
 // A Server serves an editor.Editor. Open serves it on the project's local endpoint (Endpoint), a Unix domain socket private to the user and named after the project's path, never a network port, and follows the editor to another project's endpoint when it opens one. `go tool game mcp` runs a Proxy on standard input and output, which an agent such as Claude Code or Codex starts: it finds the editor that has the project open through that endpoint and forwards to it, and while none has it answers each call with how to open the project.
 //

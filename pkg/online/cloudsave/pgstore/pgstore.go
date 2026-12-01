@@ -1,5 +1,6 @@
-// Package pgstore is experimental: its API and documented formats may change in a minor release. See the API stability policy.
-// opens a cloudsave.Store in a Postgres database with the github.com/jackc/pgx/v5 driver. Several cloud save service processes may share one database: each write takes an advisory lock on the account, and migrations take one on the schema.
+// Package pgstore is experimental: its API and documented formats may change in a minor release; see https://nsgo.games/docs/stability/.
+//
+// Package pgstore opens a cloudsave.Store in a Postgres database with the github.com/jackc/pgx/v5 driver. Several cloud save service processes may share one database: each write takes an advisory lock on the account, and migrations take one on the schema.
 package pgstore
 
 import (

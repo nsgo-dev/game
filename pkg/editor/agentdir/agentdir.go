@@ -1,5 +1,5 @@
-// Package agentdir is experimental: its API and documented formats may change in a minor release. See the API stability policy.
-// is experimental: its API and documented formats may change in a minor release. See the API stability policy.
+// Package agentdir is experimental: its API and documented formats may change in a minor release; see https://nsgo.games/docs/stability/.
+//
 // Package agentdir discovers local coding-agent binaries without sending prompts.
 package agentdir
 

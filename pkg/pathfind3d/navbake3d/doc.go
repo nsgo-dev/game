@@ -1,5 +1,6 @@
-// Package navbake3d is experimental: its API and documented formats may change in a minor release. See the API stability policy.
-// bakes 3D navigation meshes from level geometry, so a 3D game no longer authors pathfind3d.NavMesh polygons by hand. Package navbake bakes the 2D pathfind.NavMesh instead.
+// Package navbake3d is experimental: its API and documented formats may change in a minor release; see https://nsgo.games/docs/stability/.
+//
+// Package navbake3d bakes 3D navigation meshes from level geometry, so a 3D game no longer authors pathfind3d.NavMesh polygons by hand. Package navbake bakes the 2D pathfind.NavMesh instead.
 //
 // A Geometry collects the level's triangles from glTF models, scene3d scenes and sceneformat scene files, world3d terrain heightmaps and GridMaps, and physics3d static colliders, each on layers a Settings.LayerMask selects from. Bake rasterizes them into a heightfield, keeps the surfaces an agent type can stand on (no steeper than its MaxSlope, with its Height of clearance), lets it step up and down its MaxClimb, keeps its Radius from walls and ledges, partitions the walkable area into regions, traces and simplifies their outlines and splits them into convex polygons with triangles that follow the height of the ground. Each AgentType gets a mesh of its own.
 //

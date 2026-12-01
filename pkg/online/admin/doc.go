@@ -1,4 +1,4 @@
-// Package admin is experimental: its API and documented formats may change in a minor release. See the API stability policy.
+// Package admin is experimental: its API and documented formats may change in a minor release; see https://nsgo.games/docs/stability/.
 //
 // It is the operator foundation of the self-hosted services: who the operators are, what each may do, how they sign in, and an audit record of every call that changes something.
 //

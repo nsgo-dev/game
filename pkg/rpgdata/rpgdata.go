@@ -1,5 +1,6 @@
-// Package rpgdata is experimental: its API and documented formats may change in a minor release. See the API stability policy.
-// reads and writes the versioned YAML database an RPG's records live in: classes with level curves and learned skills, actors, skills, enemies and troops, with every ID and cross-reference checked on load. Class and Enemy look records up by ID, and Progression tracks a character's level and experience against a class's linear experience rule.
+// Package rpgdata is experimental: its API and documented formats may change in a minor release; see https://nsgo.games/docs/stability/.
+//
+// Package rpgdata reads and writes the versioned YAML database an RPG's records live in: classes with level curves and learned skills, actors, skills, enemies and troops, with every ID and cross-reference checked on load. Class and Enemy look records up by ID, and Progression tracks a character's level and experience against a class's linear experience rule.
 package rpgdata
 
 import (

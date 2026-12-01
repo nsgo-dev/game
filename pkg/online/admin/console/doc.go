@@ -1,4 +1,4 @@
-// Package console is experimental: its API and documented formats may change in a minor release. See the API stability policy.
+// Package console is experimental: its API and documented formats may change in a minor release; see https://nsgo.games/docs/stability/.
 //
 // It is the operator console of the self-hosted services, a web app written with NSGo (its source is in internal/web) whose build the package embeds, and serves from an admin listener at /admin/ (Handler, Serve), the origin of the listener's session cookie, so it needs no CORS for the service that serves it. The service daemons pass Serve as admin.ListenOptions.Console; a player-facing listener never serves it, and without an admin listener nothing does.
 //

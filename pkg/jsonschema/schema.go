@@ -1,5 +1,6 @@
-// Package jsonschema is experimental: its API and documented formats may change in a minor release. See the API stability policy.
-// builds JSON Schemas (draft-07) from Go types and checks decoded YAML or JSON values against them, so editors and AI tools can complete and validate the YAML files a game's author writes.
+// Package jsonschema is experimental: its API and documented formats may change in a minor release; see https://nsgo.games/docs/stability/.
+//
+// Package jsonschema builds JSON Schemas (draft-07) from Go types and checks decoded YAML or JSON values against them, so editors and AI tools can complete and validate the YAML files a game's author writes.
 //
 // Reflect walks a Go type the way its loader decodes it: struct fields become properties named by their yaml tags (or by Options.FieldName), structs become definitions shared through $ref, and a `schema` struct tag adds the constraints a type alone cannot say, such as `schema:"required,const=1"` or `schema:"enum=world|screen"`. Schema.Marshal writes deterministic, indented JSON, so a generated schema can be committed and checked for drift in CI, and Schema.Validate checks a value decoded from YAML or JSON against the keywords Reflect emits.
 package jsonschema

@@ -1,5 +1,6 @@
-// Package framedata is experimental: its API and documented formats may change in a minor release. See the API stability policy.
-// gives fighting games per-frame hitboxes, hurtboxes and hit properties for their moves, authored as versioned YAML and resolved deterministically once per fixed step.
+// Package framedata is experimental: its API and documented formats may change in a minor release; see https://nsgo.games/docs/stability/.
+//
+// Package framedata gives fighting games per-frame hitboxes, hurtboxes and hit properties for their moves, authored as versioned YAML and resolved deterministically once per fixed step.
 //
 // # Documents
 //

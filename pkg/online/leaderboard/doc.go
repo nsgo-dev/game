@@ -1,5 +1,6 @@
-// Package leaderboard is experimental: its API and documented formats may change in a minor release. See the API stability policy.
-// submits scores to and shows the platform's leaderboards: Game Center on Apple platforms and Play Games Services on Android through NSGo's gameservices package, and friend rankings on WeChat and Douyin mini games through host user cloud storage and the open data context.
+// Package leaderboard is experimental: its API and documented formats may change in a minor release; see https://nsgo.games/docs/stability/.
+//
+// Package leaderboard submits scores to and shows the platform's leaderboards: Game Center on Apple platforms and Play Games Services on Android through NSGo's gameservices package, and friend rankings on WeChat and Douyin mini games through host user cloud storage and the open data context.
 //
 // A game declares its boards once in a versioned YAML Catalog that maps each board's name in the game to its entry in every platform service, and its code then names boards rather than platform IDs:
 //

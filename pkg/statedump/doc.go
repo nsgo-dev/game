@@ -1,5 +1,6 @@
-// Package statedump is experimental: its API and documented formats may change in a minor release. See the API stability policy.
-// runs a game headless for a fixed number of steps and writes its entities, components and scene state as deterministic YAML, so an agent or a test can diff one run against another.
+// Package statedump is experimental: its API and documented formats may change in a minor release; see https://nsgo.games/docs/stability/.
+//
+// Package statedump runs a game headless for a fixed number of steps and writes its entities, components and scene state as deterministic YAML, so an agent or a test can diff one run against another.
 //
 // A Dump holds the run's seed, rate and step count, the scene stack (Scene), named game-wide values outside the entity world (Values), and every live entity with its hierarchy parent and its codec-registered components, as entities.World.Snapshot records them.
 //

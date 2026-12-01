@@ -1,5 +1,6 @@
-// Package servicehealth is experimental: its API and documented formats may change in a minor release. See the API stability policy.
-// serves the deployment endpoints of an online service: GET /healthz for liveness, GET /readyz for readiness (a database ping) and GET /metrics in the Prometheus text format. The game server's gameserver.Health and the accountsd, cloudsaved and leaderboardd daemons serve their endpoints through it.
+// Package servicehealth is experimental: its API and documented formats may change in a minor release; see https://nsgo.games/docs/stability/.
+//
+// Package servicehealth serves the deployment endpoints of an online service: GET /healthz for liveness, GET /readyz for readiness (a database ping) and GET /metrics in the Prometheus text format. The game server's gameserver.Health and the accountsd, cloudsaved and leaderboardd daemons serve their endpoints through it.
 //
 // A Health holds the readiness check and the collectors that write /metrics; Requests counts a handler's requests by route and status and times them. Mount a Health on its own listener, never on the one players reach, with Register or as a handler of its own.
 package servicehealth

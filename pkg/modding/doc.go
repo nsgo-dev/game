@@ -1,5 +1,6 @@
-// Package modding is experimental: its API and documented formats may change in a minor release. See the API stability policy.
-// loads and runs sandboxed TSX/JS game mods on top of NSGo's tsx runtime.
+// Package modding is experimental: its API and documented formats may change in a minor release; see https://nsgo.games/docs/stability/.
+//
+// Package modding loads and runs sandboxed TSX/JS game mods on top of NSGo's tsx runtime.
 //
 // A mod lives in a directory containing a mod.yaml manifest ([ModManifest], version 1 or 2, read by [ParseManifest] and written by [EncodeManifest]) and an entry script (such as mod.tsx or mod.js), or content directories declared under contributes for content-only version 2 mods. Mods import the capability-gated "game" module to subscribe to simulation steps and events, emit events, spawn entities, read and write scoped game state, play audio, persist per-mod storage, write logs, and optionally mount TSX UI panels or HUD widgets. Hosts can also register custom TSX modules ([ModModule]) gated by host-defined dotted capabilities ([HostCapability]), look up the calling mod with [Caller], enforce per-call permissions with [ModAPI.RequireHost], narrow grants with [ManagerOptions.GrantHost] and [Manager.SetHostGrant], and emit TypeScript declarations with [WriteModAPIDTS].
 //

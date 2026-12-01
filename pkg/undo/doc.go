@@ -1,5 +1,6 @@
-// Package undo is experimental: its API and documented formats may change in a minor release. See the API stability policy.
-// records the reversible moves of puzzle and turn-based games, with linear undo and redo.
+// Package undo is experimental: its API and documented formats may change in a minor release; see https://nsgo.games/docs/stability/.
+//
+// Package undo records the reversible moves of puzzle and turn-based games, with linear undo and redo.
 //
 // A History owns a game's state and a list of moves. Do applies a move and records it, Undo reverts the last applied move, and Redo applies the last undone one again; a new move after an undo discards the moves that could have been redone. Every move is kept until Clear, so a player can undo back to the start of a level however long they played.
 //

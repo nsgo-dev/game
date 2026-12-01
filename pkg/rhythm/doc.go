@@ -1,5 +1,6 @@
-// Package rhythm is experimental: its API and documented formats may change in a minor release. See the API stability policy.
-// keeps a rhythm game in time with its music: a beat map read from YAML, a music clock that reads the track's position and beat at any engine time, and a calibration of each device's audio and video latency.
+// Package rhythm is experimental: its API and documented formats may change in a minor release; see https://nsgo.games/docs/stability/.
+//
+// Package rhythm keeps a rhythm game in time with its music: a beat map read from YAML, a music clock that reads the track's position and beat at any engine time, and a calibration of each device's audio and video latency.
 //
 // # Beat maps
 //

@@ -1,5 +1,6 @@
-// Package hostbridge is experimental: its API and documented formats may change in a minor release. See the API stability policy.
-// connects a game's loop and mixer to an embedding page.
+// Package hostbridge is experimental: its API and documented formats may change in a minor release; see https://nsgo.games/docs/stability/.
+//
+// Package hostbridge connects a game's loop and mixer to an embedding page.
 package hostbridge
 
 import (

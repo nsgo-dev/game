@@ -1,5 +1,7 @@
 //go:build !js && !wasip1
 
+// Command accountsd is experimental: its command-line interface may change in a minor release; see https://nsgo.games/docs/stability/.
+//
 // Command accountsd runs the account service as a standalone HTTP server, with guest and email accounts in SQLite or Postgres.
 //
 //	accountsd init   -config accounts.yaml -issuer https://accounts.example.com -audience my-game
@@ -13,8 +15,6 @@
 // When the configuration has an admin: block, serve also runs the admin listener it describes (package admin) on its own address, for operators listed in its operators file; without the block no admin route exists. admin-token prints a bearer token for an operator of the operators file the admin: block names, or -operators names, signed with the service's key for the "admin" audience, which every service's admin listener accepts for as long as -ttl, the operator stays in the operators file and its tokensNotBefore is not moved past the token's issue time (game admin operator revoke-tokens).
 //
 // Identity providers (Game Center, Play Games, Steam, OAuth) need their verifiers and platform credentials, so a game that links identities builds its own command around accounts.New with Options.Identities; this one serves guests and email accounts.
-// Package accountsd is experimental: its command-line interface may change in a minor release. See the API stability policy.
-
 package main
 
 import (

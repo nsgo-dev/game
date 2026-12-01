@@ -35,6 +35,7 @@ const SIDEBAR_GROUPS: readonly { key: Exclude<GroupKey, 'other'>; slugs: readonl
       'playground',
       'packages',
       'stability',
+      'releasing',
       'errors',
       'platforms',
       'shipping',

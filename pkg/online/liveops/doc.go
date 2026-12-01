@@ -1,5 +1,6 @@
-// Package liveops is experimental: its API and documented formats may change in a minor release. See the API stability policy.
-// holds provider-agnostic live operations primitives for NSGo games: crash reports, consent-gated analytics, a cloud-save sync interface, in-app purchases credited into the save, local re-engagement reminders, store review prompt policies, and share cards and payload-carrying invites. It links no third-party analytics, crash-reporting, ad, push or payment SDKs.
+// Package liveops is experimental: its API and documented formats may change in a minor release; see https://nsgo.games/docs/stability/.
+//
+// Package liveops holds provider-agnostic live operations primitives for NSGo games: crash reports, consent-gated analytics, a cloud-save sync interface, in-app purchases credited into the save, local re-engagement reminders, store review prompt policies, and share cards and payload-carrying invites. It links no third-party analytics, crash-reporting, ad, push or payment SDKs.
 //
 // # Scope (#194)
 //

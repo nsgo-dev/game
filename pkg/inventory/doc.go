@@ -1,5 +1,6 @@
-// Package inventory is experimental: its API and documented formats may change in a minor release. See the API stability policy.
-// holds gameplay items: item definitions read from versioned YAML, slot-based containers of item stacks, typed equipment slots, and snapshots that round-trip through a game/save Store.
+// Package inventory is experimental: its API and documented formats may change in a minor release; see https://nsgo.games/docs/stability/.
+//
+// Package inventory holds gameplay items: item definitions read from versioned YAML, slot-based containers of item stacks, typed equipment slots, and snapshots that round-trip through a game/save Store.
 //
 // # Item definitions
 //

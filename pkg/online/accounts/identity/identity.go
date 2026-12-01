@@ -1,5 +1,6 @@
-// Package identity is experimental: its API and documented formats may change in a minor release. See the API stability policy.
-// provides provider verifiers for accounts.IdentityVerifier.
+// Package identity is experimental: its API and documented formats may change in a minor release; see https://nsgo.games/docs/stability/.
+//
+// Package identity provides provider verifiers for accounts.IdentityVerifier.
 //
 // OIDC verifies signed ID tokens against a configured JWKS endpoint. Steam and
 // mini-program verifiers wrap the provider's server-side exchange API because

@@ -1,5 +1,6 @@
-// Package netplay is experimental: its API and documented formats may change in a minor release. See the API stability policy.
-// provides cross-target multiplayer primitives for NSGo games:
+// Package netplay is experimental: its API and documented formats may change in a minor release; see https://nsgo.games/docs/stability/.
+//
+// Package netplay provides cross-target multiplayer primitives for NSGo games:
 //   - Transport abstraction with deterministic in-memory loopback, pure-Go RFC 6455
 //     WebSocket (native + browser WebAssembly), HTTP/3 QUIC WebTransport (native +
 //     browser WebAssembly), and native UDP transports.

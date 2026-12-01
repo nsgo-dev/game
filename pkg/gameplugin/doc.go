@@ -1,5 +1,6 @@
-// Package gameplugin is experimental: its API and documented formats may change in a minor release. See the API stability policy.
-// defines the runtime plugin contract and deterministic installer for Go plugins.
+// Package gameplugin is experimental: its API and documented formats may change in a minor release; see https://nsgo.games/docs/stability/.
+//
+// Package gameplugin defines the runtime plugin contract and deterministic installer for Go plugins.
 //
 // Because iOS and web targets link all native code at compile time, Go plugins are ordinary Go packages wired into a game project via go.mod. A plugin's runtime package exposes a constructor returning a [Plugin] value (conventionally func Plugin() gameplugin.Plugin), and the game installs every active plugin onto a [Host] with [Install].
 //

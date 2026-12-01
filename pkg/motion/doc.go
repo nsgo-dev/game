@@ -1,5 +1,6 @@
-// Package motion is experimental: its API and documented formats may change in a minor release. See the API stability policy.
-// provides deterministic, rate-independent 2D motion helpers for
+// Package motion is experimental: its API and documented formats may change in a minor release; see https://nsgo.games/docs/stability/.
+//
+// Package motion provides deterministic, rate-independent 2D motion helpers for
 // games that drive objects from Go code without scene files, sharing the exact
 // math and semantics of sceneformat's built-in 2D motion behavior components:
 //

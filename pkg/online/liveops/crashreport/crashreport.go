@@ -1,5 +1,5 @@
-// Package crashreport is experimental: its API and documented formats may change in a minor release. See the API stability policy.
-// is experimental: its API and documented formats may change in a minor release. See the API stability policy.
+// Package crashreport is experimental: its API and documented formats may change in a minor release; see https://nsgo.games/docs/stability/.
+//
 // Package crashreport holds the JSON schema of a crash report, shared by the
 // client-side liveops.CrashReporter and the server-side gameserver.Panic report.
 // It imports no NSGo or game package, so a headless dedicated server links it

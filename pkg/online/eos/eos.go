@@ -1,5 +1,6 @@
-// Package eos is experimental: its API and documented formats may change in a minor release. See the API stability policy.
-// provides the Go boundary for Epic Online Services. The package keeps the callback contract independent of the native SDK so games can use a fake driver in tests and return ErrUnavailable when the SDK is absent.
+// Package eos is experimental: its API and documented formats may change in a minor release; see https://nsgo.games/docs/stability/.
+//
+// Package eos provides the Go boundary for Epic Online Services. The package keeps the callback contract independent of the native SDK so games can use a fake driver in tests and return ErrUnavailable when the SDK is absent.
 package eos
 
 import (

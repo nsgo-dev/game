@@ -5,8 +5,9 @@
 //	go run ./tools/changelog release [-date YYYY-MM-DD] X.Y.Z
 //	go run ./tools/changelog verify-release X.Y.Z
 //	go run ./tools/changelog notes [-max N] [-link URL] X.Y.Z
+//	go run ./tools/changelog bump X.Y.Z
 //
-// check validates the fragments; collect moves their bullets to the end of the matching "### Kind" subsections of Unreleased and deletes them; release collects them and turns Unreleased into the version's section above a fresh one. verify-release fails unless a tag of the version would ship everything it records: no fragment left in changelog.d, an empty Unreleased and a non-empty section for the version. notes prints the version's section, as release.yml publishes it, shortened to whole subsections and a link to the full section when it is longer than -max characters. It works on the repository the current directory is in.
+// check validates the fragments; collect moves their bullets to the end of the matching "### Kind" subsections of Unreleased and deletes them; release collects them and turns Unreleased into the version's section above a fresh one. verify-release fails unless a tag of the version would ship everything it records: no fragment left in changelog.d, an empty Unreleased and a non-empty section for the version. notes prints the version's section, as release.yml publishes it, shortened to whole subsections and a link to the full section when it is longer than -max characters. bump rewrites the repository's release version files (README.md, .github/readme/README.*.md, cmd/editor/nsgo.yaml, and template go.mod.tmpl pins) to X.Y.Z. It works on the repository the current directory is in.
 package main
 
 import (
@@ -157,10 +158,14 @@ type versionRewrite struct {
 	fn   func(string) (string, int)
 }
 
+type plannedWrite struct {
+	path string
+	data []byte
+}
+
 var (
-	readmeVersionRE   = regexp.MustCompile("(\\|\\s*`)v[0-9]+\\.[0-9]+\\.[0-9]+(?:-[0-9A-Za-z.-]+)?(\\s*`\\s*\\|)")
-	indexVersionRE    = regexp.MustCompile("(NSGo Game\\s+`)v[0-9]+\\.[0-9]+\\.[0-9]+(?:-[0-9A-Za-z.-]+)?(\\s*`)")
-	manifestVersionRE = regexp.MustCompile(`(?m)^(version:\s*)[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?\s*$`)
+	readmeVersionRE   = regexp.MustCompile("(?m)^(\\|\\s*`)v[0-9]+\\.[0-9]+\\.[0-9]+(?:-[0-9A-Za-z.-]+)?(\\s*`\\s*\\|)")
+	manifestVersionRE = regexp.MustCompile(`(?m)^(version:[ \t]*)[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?([ \t]*\r?)$`)
 	moduleVersionRE   = regexp.MustCompile(`(github\.com/nsgo-dev/game\s+)v[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?`)
 )
 
@@ -173,95 +178,113 @@ func replaceMatches(text string, re *regexp.Regexp, replacement func(string) str
 	return out, count
 }
 
+func rewriteReadmeVersion(version string) func(string) (string, int) {
+	return func(s string) (string, int) {
+		return replaceMatches(s, readmeVersionRE, func(m string) string {
+			return readmeVersionRE.ReplaceAllString(m, "${1}v"+version+"${2}")
+		})
+	}
+}
+
 func replaceVersionFiles(root, version string) (int, error) {
-	files := []versionRewrite{
-		{path: "README.md", fn: func(s string) (string, int) {
-			return replaceMatches(s, readmeVersionRE, func(m string) string { return readmeVersionRE.ReplaceAllString(m, "${1}v"+version+"${2}") })
-		}},
-		{path: "docs/en/index.md", fn: func(s string) (string, int) {
-			return replaceMatches(s, indexVersionRE, func(m string) string { return indexVersionRE.ReplaceAllString(m, "${1}v"+version+"${2}") })
-		}},
-		{path: "docs/zh/index.md", fn: func(s string) (string, int) {
-			return replaceMatches(s, indexVersionRE, func(m string) string { return indexVersionRE.ReplaceAllString(m, "${1}v"+version+"${2}") })
-		}},
+	// docs/en/index.md and docs/zh/index.md follow main without a hardcoded release number (#1557),
+	// and the website names the latest release from the repository's Git tags (website/plugins/release.ts).
+	entries := []versionRewrite{
+		{path: "README.md", fn: rewriteReadmeVersion(version)},
 		{path: "cmd/editor/nsgo.yaml", fn: func(s string) (string, int) {
-			return replaceMatches(s, manifestVersionRE, func(m string) string { return manifestVersionRE.ReplaceAllString(m, "${1}"+version) })
+			return replaceMatches(s, manifestVersionRE, func(m string) string {
+				return manifestVersionRE.ReplaceAllString(m, "${1}"+version+"${2}")
+			})
 		}},
 	}
-	for _, entry := range files {
-		if err := rewriteVersionFile(root, entry, version); err != nil {
-			return 0, err
-		}
-	}
-	count := len(files)
-	// The website names the latest release from the tags when it is built (website/plugins/release.ts), so its words hold no version to bump.
-	for _, dir := range []string{".github/readme"} {
-		entries, err := os.ReadDir(filepath.Join(root, dir))
-		if err != nil {
-			return 0, err
-		}
-		for _, e := range entries {
-			if e.IsDir() || !strings.HasPrefix(e.Name(), "README") || !strings.HasSuffix(e.Name(), ".md") {
-				continue
-			}
-			re := readmeVersionRE
-			entry := versionRewrite{path: filepath.Join(dir, e.Name()), fn: func(s string) (string, int) {
-				return replaceMatches(s, re, func(m string) string {
-					return re.ReplaceAllString(m, "${1}v"+version)
-				})
-			}}
-			if err := rewriteVersionFile(root, entry, version); err != nil {
-				return 0, err
-			}
-			count++
-		}
-	}
-	err := filepath.WalkDir(root, func(path string, d fs.DirEntry, walkErr error) error {
-		if walkErr != nil {
-			return walkErr
-		}
-		if d.IsDir() {
-			if path != root && (d.Name() == ".git" || d.Name() == "node_modules" || d.Name() == "vendor") {
-				return filepath.SkipDir
-			}
-			return nil
-		}
-		if d.Name() != "go.mod.tmpl" {
-			return nil
-		}
-		rel, err := filepath.Rel(root, path)
-		if err != nil {
-			return err
-		}
-		entry := versionRewrite{path: rel, fn: func(s string) (string, int) {
-			return replaceMatches(s, moduleVersionRE, func(m string) string { return moduleVersionRE.ReplaceAllString(m, "${1}v"+version) })
-		}}
-		if err := rewriteVersionFile(root, entry, version); err != nil {
-			return err
-		}
-		count++
-		return nil
-	})
+
+	readmeDir := filepath.Join(".github", "readme")
+	readmeEntries, err := os.ReadDir(filepath.Join(root, readmeDir))
 	if err != nil {
 		return 0, err
 	}
-	return count, nil
+	localizedCount := 0
+	for _, e := range readmeEntries {
+		if e.IsDir() || !strings.HasPrefix(e.Name(), "README") || !strings.HasSuffix(e.Name(), ".md") {
+			continue
+		}
+		entries = append(entries, versionRewrite{
+			path: filepath.Join(readmeDir, e.Name()),
+			fn:   rewriteReadmeVersion(version),
+		})
+		localizedCount++
+	}
+	if localizedCount == 0 {
+		return 0, fmt.Errorf("%s has no localized README files to bump", filepath.ToSlash(readmeDir))
+	}
+
+	templateRoots := []string{
+		"template",
+		filepath.Join("internal", "gamecli", "_templates"),
+	}
+	for _, dir := range templateRoots {
+		found := 0
+		err := filepath.WalkDir(filepath.Join(root, dir), func(p string, d fs.DirEntry, walkErr error) error {
+			if walkErr != nil {
+				return walkErr
+			}
+			if d.IsDir() || d.Name() != "go.mod.tmpl" {
+				return nil
+			}
+			rel, err := filepath.Rel(root, p)
+			if err != nil {
+				return err
+			}
+			entries = append(entries, versionRewrite{
+				path: rel,
+				fn: func(s string) (string, int) {
+					return replaceMatches(s, moduleVersionRE, func(m string) string {
+						return moduleVersionRE.ReplaceAllString(m, "${1}v"+version)
+					})
+				},
+			})
+			found++
+			return nil
+		})
+		if err != nil {
+			return 0, err
+		}
+		if found == 0 {
+			return 0, fmt.Errorf("%s has no go.mod.tmpl files to bump", filepath.ToSlash(dir))
+		}
+	}
+
+	// Plan every rewrite before writing so a failure leaves the working tree untouched.
+	writes := make([]plannedWrite, 0, len(entries))
+	for _, entry := range entries {
+		pw, err := planVersionRewrite(root, entry, version)
+		if err != nil {
+			return 0, err
+		}
+		writes = append(writes, pw)
+	}
+	for _, pw := range writes {
+		if err := os.WriteFile(pw.path, pw.data, 0o644); err != nil {
+			return 0, err
+		}
+	}
+	return len(writes), nil
 }
 
-func rewriteVersionFile(root string, entry versionRewrite, version string) error {
+func planVersionRewrite(root string, entry versionRewrite, version string) (plannedWrite, error) {
 	path := filepath.Join(root, entry.path)
 	data, err := os.ReadFile(path)
 	if err != nil {
-		return err
+		return plannedWrite{}, err
 	}
 	out, matches := entry.fn(string(data))
 	if matches == 0 {
-		return fmt.Errorf("%s has no release version to bump to %s", entry.path, version)
+		return plannedWrite{}, fmt.Errorf("%s has no release version to bump to %s", filepath.ToSlash(entry.path), version)
 	}
 	if out == string(data) {
-		return fmt.Errorf("%s already has release version %s", entry.path, version)
+		return plannedWrite{}, fmt.Errorf("%s already has release version %s", filepath.ToSlash(entry.path), version)
 	}
-	return os.WriteFile(path, []byte(out), 0o644)
+	return plannedWrite{path: path, data: []byte(out)}, nil
 }
 
 func bump(root, version string) error {
