@@ -9,6 +9,7 @@ import (
 	"github.com/nsgo-dev/game/pkg/math2d"
 	"github.com/nsgo-dev/game/pkg/pathfind"
 	"github.com/nsgo-dev/game/pkg/rts"
+	"github.com/nsgo-dev/game/pkg/spatial"
 	"github.com/nsgo-dev/nsgo/core"
 )
 
@@ -147,6 +148,12 @@ type world struct {
 	nodes  []crystalNode
 	sides  [2]side
 
+	// targets indexes every entity's footprint for nearest-enemy sight checks.
+	// It is rebuilt once per step, on the first query, and keyed by the entity
+	// pointer so moves and removals never leave a stale id.
+	targets     *spatial.Hash[*entity]
+	targetsStep uint64
+
 	steps uint64
 	over  bool
 	// winner is the side whose rival's headquarters fell, unless drawn reports that both fell in the same step.
@@ -170,6 +177,9 @@ func newWorld(data *gameData) *world {
 		fog:    fog.New(m.cols, m.rows, m.CellSize, m.CellSize),
 		byID:   map[int]*entity{},
 		byBody: map[rts.UnitID]*entity{},
+
+		targets:     spatial.NewHash[*entity](m.CellSize),
+		targetsStep: ^uint64(0),
 	}
 	for row := range m.rows {
 		for col := range m.cols {
@@ -507,19 +517,39 @@ func (w *world) arrived(e *entity) bool {
 
 // nearestEnemy returns the closest living enemy e sees within its sight, or nil.
 func (w *world) nearestEnemy(e *entity) *entity {
-	limit := float32(e.unit.Sight) * w.cell
-	var best *entity
-	var bestD float32
-	for _, o := range w.ents {
-		if o.team == e.team || !o.alive() || !w.fog.VisibleAt(fog.Team(e.team), w.pos(o).Point()) {
-			continue
-		}
-		d := w.gap(e, o)
-		if d <= limit && (best == nil || d < bestD) {
-			best, bestD = o, d
-		}
+	limit := float32(e.unit.Sight)*w.cell + e.unit.Radius
+	w.rebuildTargets()
+	accept := func(o *entity) bool {
+		return o.team != e.team && o.alive() && w.fog.VisibleAt(fog.Team(e.team), w.pos(o).Point())
 	}
-	return best
+	if target, _, ok := w.targets.Nearest(w.pos(e).Point(), limit, accept); ok {
+		return target
+	}
+	return nil
+}
+
+// rebuildTargets indexes every entity's footprint for the nearest-enemy query,
+// once per step. Building it on the first query of the step sees every unit
+// spawned earlier in that step and the crowd positions the step started from.
+func (w *world) rebuildTargets() {
+	if w.targetsStep == w.steps {
+		return
+	}
+	w.targetsStep = w.steps
+	w.targets.Clear()
+	for _, e := range w.ents {
+		w.targets.Insert(e, w.entityBounds(e))
+	}
+}
+
+// entityBounds returns e's footprint: a building's cells or a unit's body box.
+func (w *world) entityBounds(e *entity) core.Bounds {
+	if e.building != nil {
+		return w.buildingRect(e).Bounds()
+	}
+	p := w.pos(e)
+	r := e.unit.Radius
+	return math2d.Rect{X: p.X - r, Y: p.Y - r, W: 2 * r, H: 2 * r}.Bounds()
 }
 
 // threat returns the enemy unit t sees nearest its headquarters within threatCells of it, or nil.
