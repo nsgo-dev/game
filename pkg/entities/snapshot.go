@@ -489,6 +489,9 @@ func (w *World) prepareRestore(snap WorldSnapshot) (*restored, error) {
 // commitRestore moves r, which prepareRestore made for w, into w.
 // Restore does not run lifecycle hooks.
 func (w *World) commitRestore(r *restored) error {
+	if w.forbidParallelMutation("World.Restore") {
+		return ErrParallelMutation
+	}
 	tmp, links := r.tmp, r.links
 	w.clearEpoch++
 	w.commands.clear()

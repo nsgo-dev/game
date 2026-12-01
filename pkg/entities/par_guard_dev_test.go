@@ -16,103 +16,57 @@ func TestParQueryRefusesStructuralMutationsDev(t *testing.T) {
 	type unseenComp struct{ V int }
 
 	for _, workers := range []int{1, 4} {
+		type guardCtx struct {
+			w            *entities.World
+			e            entities.Entity
+			h            *entities.Hierarchy2D
+			cmds         *entities.Commands
+			snap         entities.WorldSnapshot
+			unsubSpawn   func()
+			unsubDestroy func()
+			unsubAdd     func()
+			unsubRemove  func()
+		}
 		cases := []struct {
 			name string
-			op   func(w *entities.World, e entities.Entity, h *entities.Hierarchy2D, cmds *entities.Commands, snap entities.WorldSnapshot)
+			op   func(ctx guardCtx)
 		}{
-			{"World.Spawn", func(w *entities.World, _ entities.Entity, _ *entities.Hierarchy2D, _ *entities.Commands, _ entities.WorldSnapshot) {
-				w.Spawn()
-			}},
-			{"World.Destroy", func(w *entities.World, e entities.Entity, _ *entities.Hierarchy2D, _ *entities.Commands, _ entities.WorldSnapshot) {
-				w.Destroy(e)
-			}},
-			{"World.Clear", func(w *entities.World, _ entities.Entity, _ *entities.Hierarchy2D, _ *entities.Commands, _ entities.WorldSnapshot) {
-				w.Clear()
-			}},
-			{"World.Reset", func(w *entities.World, _ entities.Entity, _ *entities.Hierarchy2D, _ *entities.Commands, _ entities.WorldSnapshot) {
-				w.Reset()
-			}},
-			{"World.Dispose", func(w *entities.World, _ entities.Entity, _ *entities.Hierarchy2D, _ *entities.Commands, _ entities.WorldSnapshot) {
-				w.Dispose()
-			}},
-			{"World.Restore", func(w *entities.World, _ entities.Entity, _ *entities.Hierarchy2D, _ *entities.Commands, snap entities.WorldSnapshot) {
-				_ = w.Restore(snap)
-			}},
-			{"World.ApplyCommands", func(w *entities.World, _ entities.Entity, _ *entities.Hierarchy2D, _ *entities.Commands, _ entities.WorldSnapshot) {
-				w.ApplyCommands()
-			}},
-			{"Set", func(w *entities.World, e entities.Entity, _ *entities.Hierarchy2D, _ *entities.Commands, _ entities.WorldSnapshot) {
-				entities.Set(w, e, extraComp{V: 7})
-			}},
-			{"Remove", func(w *entities.World, e entities.Entity, _ *entities.Hierarchy2D, _ *entities.Commands, _ entities.WorldSnapshot) {
-				entities.Remove[parPos](w, e)
-			}},
-			{"Store.Set", func(w *entities.World, e entities.Entity, _ *entities.Hierarchy2D, _ *entities.Commands, _ entities.WorldSnapshot) {
-				entities.Component[parPos](w).Set(e, parPos{X: 99})
-			}},
-			{"Store.Remove", func(w *entities.World, e entities.Entity, _ *entities.Hierarchy2D, _ *entities.Commands, _ entities.WorldSnapshot) {
-				entities.Component[parPos](w).Remove(e)
-			}},
-			{"Component.NewStore", func(w *entities.World, _ entities.Entity, _ *entities.Hierarchy2D, _ *entities.Commands, _ entities.WorldSnapshot) {
-				_ = entities.Component[unseenComp](w)
-			}},
-			{"Commands.Spawn", func(_ *entities.World, _ entities.Entity, _ *entities.Hierarchy2D, cmds *entities.Commands, _ entities.WorldSnapshot) {
-				cmds.Spawn(nil)
-			}},
-			{"Commands.Destroy", func(_ *entities.World, e entities.Entity, _ *entities.Hierarchy2D, cmds *entities.Commands, _ entities.WorldSnapshot) {
-				cmds.Destroy(e)
-			}},
-			{"Commands.Defer", func(_ *entities.World, _ entities.Entity, _ *entities.Hierarchy2D, cmds *entities.Commands, _ entities.WorldSnapshot) {
-				cmds.Defer(func(*entities.World) {})
-			}},
-			{"SetLater", func(_ *entities.World, e entities.Entity, _ *entities.Hierarchy2D, cmds *entities.Commands, _ entities.WorldSnapshot) {
-				entities.SetLater(cmds, e, extraComp{V: 1})
-			}},
-			{"RemoveLater", func(_ *entities.World, e entities.Entity, _ *entities.Hierarchy2D, cmds *entities.Commands, _ entities.WorldSnapshot) {
-				entities.RemoveLater[parPos](cmds, e)
-			}},
-			{"World.OnSpawn", func(w *entities.World, _ entities.Entity, _ *entities.Hierarchy2D, _ *entities.Commands, _ entities.WorldSnapshot) {
-				w.OnSpawn(func(entities.Entity) {})
-			}},
-			{"World.OnDestroy", func(w *entities.World, _ entities.Entity, _ *entities.Hierarchy2D, _ *entities.Commands, _ entities.WorldSnapshot) {
-				w.OnDestroy(func(entities.Entity) {})
-			}},
-			{"OnAdd", func(w *entities.World, _ entities.Entity, _ *entities.Hierarchy2D, _ *entities.Commands, _ entities.WorldSnapshot) {
-				entities.OnAdd[parPos](w, func(entities.Entity, *parPos) {})
-			}},
-			{"OnRemove", func(w *entities.World, _ entities.Entity, _ *entities.Hierarchy2D, _ *entities.Commands, _ entities.WorldSnapshot) {
-				entities.OnRemove[parPos](w, func(entities.Entity, *parPos) {})
-			}},
-			{"MarkChanged", func(w *entities.World, e entities.Entity, _ *entities.Hierarchy2D, _ *entities.Commands, _ entities.WorldSnapshot) {
-				entities.MarkChanged[parPos](w, e)
-			}},
-			{"Mut", func(w *entities.World, e entities.Entity, _ *entities.Hierarchy2D, _ *entities.Commands, _ entities.WorldSnapshot) {
-				entities.Mut[parPos](w, e)
-			}},
-			{"World.ChangeTick", func(w *entities.World, _ entities.Entity, _ *entities.Hierarchy2D, _ *entities.Commands, _ entities.WorldSnapshot) {
-				w.ChangeTick()
-			}},
-			{"RegisterCodec", func(w *entities.World, _ entities.Entity, _ *entities.Hierarchy2D, _ *entities.Commands, _ entities.WorldSnapshot) {
-				_ = entities.RegisterCodec[extraComp](w, "extra")
-			}},
-			{"DecodeComponent", func(w *entities.World, e entities.Entity, _ *entities.Hierarchy2D, _ *entities.Commands, _ entities.WorldSnapshot) {
-				_ = w.DecodeComponent(e, "pos", json.RawMessage(`{"X":1,"Y":2}`))
-			}},
-			{"RemoveComponent", func(w *entities.World, e entities.Entity, _ *entities.Hierarchy2D, _ *entities.Commands, _ entities.WorldSnapshot) {
-				_, _ = w.RemoveComponent(e, "pos")
-			}},
-			{"Hierarchy2D.SetLocal", func(_ *entities.World, e entities.Entity, h *entities.Hierarchy2D, _ *entities.Commands, _ entities.WorldSnapshot) {
-				h.SetLocal(e, entities.IdentityTransform2D())
-			}},
-			{"Hierarchy2D.SetParent", func(_ *entities.World, e entities.Entity, h *entities.Hierarchy2D, _ *entities.Commands, _ entities.WorldSnapshot) {
-				_ = h.SetParent(e, entities.Zero, false)
-			}},
-			{"Hierarchy2D.Sync", func(_ *entities.World, _ entities.Entity, h *entities.Hierarchy2D, _ *entities.Commands, _ entities.WorldSnapshot) {
-				h.Sync()
-			}},
-			{"Hierarchy2D.DestroyWithPolicy", func(_ *entities.World, e entities.Entity, h *entities.Hierarchy2D, _ *entities.Commands, _ entities.WorldSnapshot) {
-				h.DestroyWithPolicy(e, entities.RemoveDetach)
-			}},
+			{"World.Spawn", func(ctx guardCtx) { ctx.w.Spawn() }},
+			{"World.Destroy", func(ctx guardCtx) { ctx.w.Destroy(ctx.e) }},
+			{"World.Clear", func(ctx guardCtx) { ctx.w.Clear() }},
+			{"World.Reset", func(ctx guardCtx) { ctx.w.Reset() }},
+			{"World.Dispose", func(ctx guardCtx) { ctx.w.Dispose() }},
+			{"World.Restore", func(ctx guardCtx) { _ = ctx.w.Restore(ctx.snap) }},
+			{"World.ApplyCommands", func(ctx guardCtx) { ctx.w.ApplyCommands() }},
+			{"Set", func(ctx guardCtx) { entities.Set(ctx.w, ctx.e, extraComp{V: 7}) }},
+			{"Remove", func(ctx guardCtx) { entities.Remove[parPos](ctx.w, ctx.e) }},
+			{"Store.Set", func(ctx guardCtx) { entities.Component[parPos](ctx.w).Set(ctx.e, parPos{X: 99}) }},
+			{"Store.Remove", func(ctx guardCtx) { entities.Component[parPos](ctx.w).Remove(ctx.e) }},
+			{"Component.NewStore", func(ctx guardCtx) { _ = entities.Component[unseenComp](ctx.w) }},
+			{"Commands.Spawn", func(ctx guardCtx) { ctx.cmds.Spawn(nil) }},
+			{"Commands.Destroy", func(ctx guardCtx) { ctx.cmds.Destroy(ctx.e) }},
+			{"Commands.Defer", func(ctx guardCtx) { ctx.cmds.Defer(func(*entities.World) {}) }},
+			{"SetLater", func(ctx guardCtx) { entities.SetLater(ctx.cmds, ctx.e, extraComp{V: 1}) }},
+			{"RemoveLater", func(ctx guardCtx) { entities.RemoveLater[parPos](ctx.cmds, ctx.e) }},
+			{"World.OnSpawn", func(ctx guardCtx) { ctx.w.OnSpawn(func(entities.Entity) {}) }},
+			{"World.OnDestroy", func(ctx guardCtx) { ctx.w.OnDestroy(func(entities.Entity) {}) }},
+			{"OnAdd", func(ctx guardCtx) { entities.OnAdd[parPos](ctx.w, func(entities.Entity, *parPos) {}) }},
+			{"OnRemove", func(ctx guardCtx) { entities.OnRemove[parPos](ctx.w, func(entities.Entity, *parPos) {}) }},
+			{"World.OnSpawn.remove", func(ctx guardCtx) { ctx.unsubSpawn() }},
+			{"World.OnDestroy.remove", func(ctx guardCtx) { ctx.unsubDestroy() }},
+			{"OnAdd.remove", func(ctx guardCtx) { ctx.unsubAdd() }},
+			{"OnRemove.remove", func(ctx guardCtx) { ctx.unsubRemove() }},
+			{"MarkChanged", func(ctx guardCtx) { entities.MarkChanged[parPos](ctx.w, ctx.e) }},
+			{"Mut", func(ctx guardCtx) { entities.Mut[parPos](ctx.w, ctx.e) }},
+			{"World.ChangeTick", func(ctx guardCtx) { ctx.w.ChangeTick() }},
+			{"RegisterCodec", func(ctx guardCtx) { _ = entities.RegisterCodec[extraComp](ctx.w, "extra") }},
+			{"DecodeComponent", func(ctx guardCtx) { _ = ctx.w.DecodeComponent(ctx.e, "pos", json.RawMessage(`{"X":1,"Y":2}`)) }},
+			{"RemoveComponent", func(ctx guardCtx) { _, _ = ctx.w.RemoveComponent(ctx.e, "pos") }},
+			{"Hierarchy2D.SetRemovePolicy", func(ctx guardCtx) { ctx.h.SetRemovePolicy(entities.RemoveCascade) }},
+			{"Hierarchy2D.SetLocal", func(ctx guardCtx) { ctx.h.SetLocal(ctx.e, entities.IdentityTransform2D()) }},
+			{"Hierarchy2D.SetParent", func(ctx guardCtx) { _ = ctx.h.SetParent(ctx.e, entities.Zero, false) }},
+			{"Hierarchy2D.Sync", func(ctx guardCtx) { ctx.h.Sync() }},
+			{"Hierarchy2D.DestroyWithPolicy", func(ctx guardCtx) { ctx.h.DestroyWithPolicy(ctx.e, entities.RemoveDetach) }},
 		}
 
 		for _, tc := range cases {
@@ -121,6 +75,10 @@ func TestParQueryRefusesStructuralMutationsDev(t *testing.T) {
 				_ = entities.RegisterCodec[parPos](w, "pos")
 				h := w.Hierarchy2D()
 				cmds := w.Commands()
+				unsubSpawn := w.OnSpawn(func(entities.Entity) {})
+				unsubDestroy := w.OnDestroy(func(entities.Entity) {})
+				unsubAdd := entities.OnAdd[parPos](w, func(entities.Entity, *parPos) {})
+				unsubRemove := entities.OnRemove[parPos](w, func(entities.Entity, *parPos) {})
 				snap, err := w.Snapshot()
 				if err != nil {
 					t.Fatal(err)
@@ -133,7 +91,17 @@ func TestParQueryRefusesStructuralMutationsDev(t *testing.T) {
 					defer func() { recovered = recover() }()
 					entities.ParEach2(w, entities.ParOptions{Workers: workers, ChunkSize: 16}, func(e entities.Entity, _ *parPos, _ *parVel) {
 						if e == target {
-							tc.op(w, e, h, cmds, snap)
+							tc.op(guardCtx{
+								w:            w,
+								e:            e,
+								h:            h,
+								cmds:         cmds,
+								snap:         snap,
+								unsubSpawn:   unsubSpawn,
+								unsubDestroy: unsubDestroy,
+								unsubAdd:     unsubAdd,
+								unsubRemove:  unsubRemove,
+							})
 						}
 					})
 				}()

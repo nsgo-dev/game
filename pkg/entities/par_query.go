@@ -1,7 +1,16 @@
 package entities
 
+import "unsafe"
+
 // DefaultParChunkSize is the number of driver-store dense entries processed per chunk when ParOptions.ChunkSize is zero or negative.
 const DefaultParChunkSize = 64
+
+const (
+	// Cap pooled ParReduce buffers so an occasional huge-chunk-count or large-accumulator call
+	// does not pin multi-megabyte backing arrays forever in the non-GC-evicted runner free-list.
+	maxRetainedParReduceChunks = 4096
+	maxRetainedParReduceBytes  = 256 << 10
+)
 
 // ParOptions configures parallel query iteration (ParEach1..ParEach4) and chunk-ordered reductions (ParReduce1..ParReduce4).
 //
@@ -17,11 +26,27 @@ type ParOptions struct {
 	ChunkSize int
 }
 
-func resolveParChunkSize(requested int) int {
+// resolveParChunking returns an overflow-safe chunk size and chunk count for n > 0.
+func resolveParChunking(requested, n int) (chunkSize, numChunks int) {
 	if requested <= 0 {
-		return DefaultParChunkSize
+		chunkSize = DefaultParChunkSize
+	} else {
+		chunkSize = requested
 	}
-	return requested
+	if chunkSize >= n {
+		return n, 1
+	}
+	return chunkSize, (n-1)/chunkSize + 1
+}
+
+// parChunkBounds returns the overflow-safe [start, end) dense range for chunkIdx.
+func parChunkBounds(chunkIdx, chunkSize, n int) (start, end int) {
+	start = chunkIdx * chunkSize
+	end = n
+	if chunkSize < n-start {
+		end = start + chunkSize
+	}
+	return start, end
 }
 
 func ensureParReduceBufs[R any](partials *[]R, hasPartial *[]bool, numChunks int) {
@@ -34,6 +59,22 @@ func ensureParReduceBufs[R any](partials *[]R, hasPartial *[]bool, numChunks int
 		*hasPartial = make([]bool, numChunks)
 	} else {
 		*hasPartial = (*hasPartial)[:numChunks]
+	}
+}
+
+func releaseParReduceBufs[R any](partials *[]R, hasPartial *[]bool) {
+	var zero R
+	if cap(*partials) > maxRetainedParReduceChunks || uintptr(cap(*partials))*unsafe.Sizeof(zero) > maxRetainedParReduceBytes {
+		*partials = nil
+	} else {
+		clear(*partials)
+		*partials = (*partials)[:0]
+	}
+	if cap(*hasPartial) > maxRetainedParReduceChunks {
+		*hasPartial = nil
+	} else {
+		clear(*hasPartial)
+		*hasPartial = (*hasPartial)[:0]
 	}
 }
 
@@ -76,8 +117,7 @@ func ParEach1[A any](w *World, opt ParOptions, fn func(Entity, *A)) {
 	}()
 
 	n := len(sa.dense)
-	chunkSize := resolveParChunkSize(opt.ChunkSize)
-	numChunks := (n + chunkSize - 1) / chunkSize
+	chunkSize, numChunks := resolveParChunking(opt.ChunkSize, n)
 	workers := resolveParWorkers(opt.Workers)
 	if parWebSerialOnly || workers <= 1 || numChunks <= 1 {
 		dense, values := sa.dense, sa.values
@@ -108,8 +148,7 @@ type parEach1Runner[A any] struct {
 func (r *parEach1Runner[A]) runChunk(chunkIdx int) {
 	dense := r.sa.dense
 	values := r.sa.values
-	start := chunkIdx * r.chunkSize
-	end := min(start+r.chunkSize, len(dense))
+	start, end := parChunkBounds(chunkIdx, r.chunkSize, len(dense))
 	fn := r.fn
 	for i := start; i < end; i++ {
 		fn(dense[i], &values[i])
@@ -149,8 +188,7 @@ func ParEach2[A, B any](w *World, opt ParOptions, fn func(Entity, *A, *B)) {
 	if driverA {
 		n = len(sa.dense)
 	}
-	chunkSize := resolveParChunkSize(opt.ChunkSize)
-	numChunks := (n + chunkSize - 1) / chunkSize
+	chunkSize, numChunks := resolveParChunking(opt.ChunkSize, n)
 	workers := resolveParWorkers(opt.Workers)
 	if parWebSerialOnly || workers <= 1 || numChunks <= 1 {
 		if driverA {
@@ -197,8 +235,7 @@ type parEach2Runner[A, B any] struct {
 func (r *parEach2Runner[A, B]) runChunk(chunkIdx int) {
 	sa, sb, fn := r.sa, r.sb, r.fn
 	if r.driverA {
-		start := chunkIdx * r.chunkSize
-		end := min(start+r.chunkSize, len(sa.dense))
+		start, end := parChunkBounds(chunkIdx, r.chunkSize, len(sa.dense))
 		for i := start; i < end; i++ {
 			e := sa.dense[i]
 			if jb, ok := sb.denseIndex(e); ok {
@@ -207,8 +244,7 @@ func (r *parEach2Runner[A, B]) runChunk(chunkIdx int) {
 		}
 		return
 	}
-	start := chunkIdx * r.chunkSize
-	end := min(start+r.chunkSize, len(sb.dense))
+	start, end := parChunkBounds(chunkIdx, r.chunkSize, len(sb.dense))
 	for i := start; i < end; i++ {
 		e := sb.dense[i]
 		if ja, ok := sa.denseIndex(e); ok {
@@ -258,8 +294,7 @@ func ParEach3[A, B, C any](w *World, opt ParOptions, fn func(Entity, *A, *B, *C)
 	if len(sc.dense) < n {
 		driver, n = 2, len(sc.dense)
 	}
-	chunkSize := resolveParChunkSize(opt.ChunkSize)
-	numChunks := (n + chunkSize - 1) / chunkSize
+	chunkSize, numChunks := resolveParChunking(opt.ChunkSize, n)
 	workers := resolveParWorkers(opt.Workers)
 	if parWebSerialOnly || workers <= 1 || numChunks <= 1 {
 		switch driver {
@@ -322,10 +357,9 @@ type parEach3Runner[A, B, C any] struct {
 
 func (r *parEach3Runner[A, B, C]) runChunk(chunkIdx int) {
 	sa, sb, sc, fn := r.sa, r.sb, r.sc, r.fn
-	start := chunkIdx * r.chunkSize
 	switch r.driver {
 	case 0:
-		end := min(start+r.chunkSize, len(sa.dense))
+		start, end := parChunkBounds(chunkIdx, r.chunkSize, len(sa.dense))
 		for i := start; i < end; i++ {
 			e := sa.dense[i]
 			if jb, ok := sb.denseIndex(e); ok {
@@ -335,7 +369,7 @@ func (r *parEach3Runner[A, B, C]) runChunk(chunkIdx int) {
 			}
 		}
 	case 1:
-		end := min(start+r.chunkSize, len(sb.dense))
+		start, end := parChunkBounds(chunkIdx, r.chunkSize, len(sb.dense))
 		for i := start; i < end; i++ {
 			e := sb.dense[i]
 			if ja, ok := sa.denseIndex(e); ok {
@@ -345,7 +379,7 @@ func (r *parEach3Runner[A, B, C]) runChunk(chunkIdx int) {
 			}
 		}
 	default:
-		end := min(start+r.chunkSize, len(sc.dense))
+		start, end := parChunkBounds(chunkIdx, r.chunkSize, len(sc.dense))
 		for i := start; i < end; i++ {
 			e := sc.dense[i]
 			if ja, ok := sa.denseIndex(e); ok {
@@ -407,8 +441,7 @@ func ParEach4[A, B, C, D any](w *World, opt ParOptions, fn func(Entity, *A, *B, 
 	if len(sd.dense) < n {
 		driver, n = 3, len(sd.dense)
 	}
-	chunkSize := resolveParChunkSize(opt.ChunkSize)
-	numChunks := (n + chunkSize - 1) / chunkSize
+	chunkSize, numChunks := resolveParChunking(opt.ChunkSize, n)
 	workers := resolveParWorkers(opt.Workers)
 	if parWebSerialOnly || workers <= 1 || numChunks <= 1 {
 		var dense []Entity
@@ -477,8 +510,7 @@ func (r *parEach4Runner[A, B, C, D]) runChunk(chunkIdx int) {
 	default:
 		dense = sd.dense
 	}
-	start := chunkIdx * r.chunkSize
-	end := min(start+r.chunkSize, len(dense))
+	start, end := parChunkBounds(chunkIdx, r.chunkSize, len(dense))
 	for i := start; i < end; i++ {
 		e := dense[i]
 		ja, okA := sa.denseIndex(e)
@@ -514,15 +546,17 @@ func ParReduce1[A, R any](w *World, opt ParOptions, part func(Entity, *A, R) R, 
 	}()
 
 	n := len(sa.dense)
-	chunkSize := resolveParChunkSize(opt.ChunkSize)
-	numChunks := (n + chunkSize - 1) / chunkSize
+	chunkSize, numChunks := resolveParChunking(opt.ChunkSize, n)
 	workers := resolveParWorkers(opt.Workers)
 	if parWebSerialOnly || workers <= 1 || numChunks <= 1 {
 		var result R
 		hasResult := false
 		dense, values := sa.dense, sa.values
-		for start := 0; start < n; start += chunkSize {
-			end := min(start+chunkSize, n)
+		for start := 0; start < n; {
+			end := n
+			if chunkSize < n-start {
+				end = start + chunkSize
+			}
 			var acc R
 			for i := start; i < end; i++ {
 				acc = part(dense[i], &values[i], acc)
@@ -533,6 +567,7 @@ func ParReduce1[A, R any](w *World, opt ParOptions, part func(Entity, *A, R) R, 
 			} else {
 				result = combine(result, acc)
 			}
+			start = end
 		}
 		return result
 	}
@@ -543,10 +578,7 @@ func ParReduce1[A, R any](w *World, opt ParOptions, part func(Entity, *A, R) R, 
 	r.chunkSize = chunkSize
 	ensureParReduceBufs(&r.partials, &r.hasPartial, numChunks)
 	defer func() {
-		clear(r.partials)
-		clear(r.hasPartial)
-		r.partials = r.partials[:0]
-		r.hasPartial = r.hasPartial[:0]
+		releaseParReduceBufs(&r.partials, &r.hasPartial)
 		r.sa = nil
 		r.part = nil
 		releaseParRunner(fl, r)
@@ -566,8 +598,7 @@ type parReduce1Runner[A, R any] struct {
 func (r *parReduce1Runner[A, R]) runChunk(chunkIdx int) {
 	dense := r.sa.dense
 	values := r.sa.values
-	start := chunkIdx * r.chunkSize
-	end := min(start+r.chunkSize, len(dense))
+	start, end := parChunkBounds(chunkIdx, r.chunkSize, len(dense))
 	if start >= end {
 		return
 	}
@@ -613,14 +644,16 @@ func ParReduce2[A, B, R any](w *World, opt ParOptions, part func(Entity, *A, *B,
 	if driverA {
 		n = len(sa.dense)
 	}
-	chunkSize := resolveParChunkSize(opt.ChunkSize)
-	numChunks := (n + chunkSize - 1) / chunkSize
+	chunkSize, numChunks := resolveParChunking(opt.ChunkSize, n)
 	workers := resolveParWorkers(opt.Workers)
 	if parWebSerialOnly || workers <= 1 || numChunks <= 1 {
 		var result R
 		hasResult := false
-		for start := 0; start < n; start += chunkSize {
-			end := min(start+chunkSize, n)
+		for start := 0; start < n; {
+			end := n
+			if chunkSize < n-start {
+				end = start + chunkSize
+			}
 			var acc R
 			hit := false
 			if driverA {
@@ -640,15 +673,15 @@ func ParReduce2[A, B, R any](w *World, opt ParOptions, part func(Entity, *A, *B,
 					}
 				}
 			}
-			if !hit {
-				continue
+			if hit {
+				if !hasResult {
+					result = acc
+					hasResult = true
+				} else {
+					result = combine(result, acc)
+				}
 			}
-			if !hasResult {
-				result = acc
-				hasResult = true
-			} else {
-				result = combine(result, acc)
-			}
+			start = end
 		}
 		return result
 	}
@@ -661,10 +694,7 @@ func ParReduce2[A, B, R any](w *World, opt ParOptions, part func(Entity, *A, *B,
 	r.driverA = driverA
 	ensureParReduceBufs(&r.partials, &r.hasPartial, numChunks)
 	defer func() {
-		clear(r.partials)
-		clear(r.hasPartial)
-		r.partials = r.partials[:0]
-		r.hasPartial = r.hasPartial[:0]
+		releaseParReduceBufs(&r.partials, &r.hasPartial)
 		r.sa = nil
 		r.sb = nil
 		r.part = nil
@@ -689,8 +719,7 @@ func (r *parReduce2Runner[A, B, R]) runChunk(chunkIdx int) {
 	var acc R
 	hit := false
 	if r.driverA {
-		start := chunkIdx * r.chunkSize
-		end := min(start+r.chunkSize, len(sa.dense))
+		start, end := parChunkBounds(chunkIdx, r.chunkSize, len(sa.dense))
 		for i := start; i < end; i++ {
 			e := sa.dense[i]
 			if jb, ok := sb.denseIndex(e); ok {
@@ -699,8 +728,7 @@ func (r *parReduce2Runner[A, B, R]) runChunk(chunkIdx int) {
 			}
 		}
 	} else {
-		start := chunkIdx * r.chunkSize
-		end := min(start+r.chunkSize, len(sb.dense))
+		start, end := parChunkBounds(chunkIdx, r.chunkSize, len(sb.dense))
 		for i := start; i < end; i++ {
 			e := sb.dense[i]
 			if ja, ok := sa.denseIndex(e); ok {
@@ -756,14 +784,16 @@ func ParReduce3[A, B, C, R any](w *World, opt ParOptions, part func(Entity, *A, 
 	if len(sc.dense) < n {
 		driver, n = 2, len(sc.dense)
 	}
-	chunkSize := resolveParChunkSize(opt.ChunkSize)
-	numChunks := (n + chunkSize - 1) / chunkSize
+	chunkSize, numChunks := resolveParChunking(opt.ChunkSize, n)
 	workers := resolveParWorkers(opt.Workers)
 	if parWebSerialOnly || workers <= 1 || numChunks <= 1 {
 		var result R
 		hasResult := false
-		for start := 0; start < n; start += chunkSize {
-			end := min(start+chunkSize, n)
+		for start := 0; start < n; {
+			end := n
+			if chunkSize < n-start {
+				end = start + chunkSize
+			}
 			var acc R
 			hit := false
 			switch driver {
@@ -798,15 +828,15 @@ func ParReduce3[A, B, C, R any](w *World, opt ParOptions, part func(Entity, *A, 
 					}
 				}
 			}
-			if !hit {
-				continue
+			if hit {
+				if !hasResult {
+					result = acc
+					hasResult = true
+				} else {
+					result = combine(result, acc)
+				}
 			}
-			if !hasResult {
-				result = acc
-				hasResult = true
-			} else {
-				result = combine(result, acc)
-			}
+			start = end
 		}
 		return result
 	}
@@ -820,10 +850,7 @@ func ParReduce3[A, B, C, R any](w *World, opt ParOptions, part func(Entity, *A, 
 	r.driver = driver
 	ensureParReduceBufs(&r.partials, &r.hasPartial, numChunks)
 	defer func() {
-		clear(r.partials)
-		clear(r.hasPartial)
-		r.partials = r.partials[:0]
-		r.hasPartial = r.hasPartial[:0]
+		releaseParReduceBufs(&r.partials, &r.hasPartial)
 		r.sa = nil
 		r.sb = nil
 		r.sc = nil
@@ -849,10 +876,9 @@ func (r *parReduce3Runner[A, B, C, R]) runChunk(chunkIdx int) {
 	sa, sb, sc, part := r.sa, r.sb, r.sc, r.part
 	var acc R
 	hit := false
-	start := chunkIdx * r.chunkSize
 	switch r.driver {
 	case 0:
-		end := min(start+r.chunkSize, len(sa.dense))
+		start, end := parChunkBounds(chunkIdx, r.chunkSize, len(sa.dense))
 		for i := start; i < end; i++ {
 			e := sa.dense[i]
 			if jb, ok := sb.denseIndex(e); ok {
@@ -863,7 +889,7 @@ func (r *parReduce3Runner[A, B, C, R]) runChunk(chunkIdx int) {
 			}
 		}
 	case 1:
-		end := min(start+r.chunkSize, len(sb.dense))
+		start, end := parChunkBounds(chunkIdx, r.chunkSize, len(sb.dense))
 		for i := start; i < end; i++ {
 			e := sb.dense[i]
 			if ja, ok := sa.denseIndex(e); ok {
@@ -874,7 +900,7 @@ func (r *parReduce3Runner[A, B, C, R]) runChunk(chunkIdx int) {
 			}
 		}
 	default:
-		end := min(start+r.chunkSize, len(sc.dense))
+		start, end := parChunkBounds(chunkIdx, r.chunkSize, len(sc.dense))
 		for i := start; i < end; i++ {
 			e := sc.dense[i]
 			if ja, ok := sa.denseIndex(e); ok {
@@ -941,8 +967,7 @@ func ParReduce4[A, B, C, D, R any](w *World, opt ParOptions, part func(Entity, *
 	if len(sd.dense) < n {
 		driver, n = 3, len(sd.dense)
 	}
-	chunkSize := resolveParChunkSize(opt.ChunkSize)
-	numChunks := (n + chunkSize - 1) / chunkSize
+	chunkSize, numChunks := resolveParChunking(opt.ChunkSize, n)
 	workers := resolveParWorkers(opt.Workers)
 	if parWebSerialOnly || workers <= 1 || numChunks <= 1 {
 		var dense []Entity
@@ -958,8 +983,11 @@ func ParReduce4[A, B, C, D, R any](w *World, opt ParOptions, part func(Entity, *
 		}
 		var result R
 		hasResult := false
-		for start := 0; start < n; start += chunkSize {
-			end := min(start+chunkSize, n)
+		for start := 0; start < n; {
+			end := n
+			if chunkSize < n-start {
+				end = start + chunkSize
+			}
 			var acc R
 			hit := false
 			for i := start; i < end; i++ {
@@ -973,15 +1001,15 @@ func ParReduce4[A, B, C, D, R any](w *World, opt ParOptions, part func(Entity, *
 					hit = true
 				}
 			}
-			if !hit {
-				continue
+			if hit {
+				if !hasResult {
+					result = acc
+					hasResult = true
+				} else {
+					result = combine(result, acc)
+				}
 			}
-			if !hasResult {
-				result = acc
-				hasResult = true
-			} else {
-				result = combine(result, acc)
-			}
+			start = end
 		}
 		return result
 	}
@@ -996,10 +1024,7 @@ func ParReduce4[A, B, C, D, R any](w *World, opt ParOptions, part func(Entity, *
 	r.driver = driver
 	ensureParReduceBufs(&r.partials, &r.hasPartial, numChunks)
 	defer func() {
-		clear(r.partials)
-		clear(r.hasPartial)
-		r.partials = r.partials[:0]
-		r.hasPartial = r.hasPartial[:0]
+		releaseParReduceBufs(&r.partials, &r.hasPartial)
 		r.sa = nil
 		r.sb = nil
 		r.sc = nil
@@ -1036,8 +1061,7 @@ func (r *parReduce4Runner[A, B, C, D, R]) runChunk(chunkIdx int) {
 	default:
 		dense = sd.dense
 	}
-	start := chunkIdx * r.chunkSize
-	end := min(start+r.chunkSize, len(dense))
+	start, end := parChunkBounds(chunkIdx, r.chunkSize, len(dense))
 	var acc R
 	hit := false
 	for i := start; i < end; i++ {

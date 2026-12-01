@@ -197,7 +197,7 @@ func (w *World) ChildrenOf(e Entity) []Entity {
 
 // SetRemovePolicy sets the default RemovePolicy used when World.Destroy is called directly on a parent entity.
 func (h *Hierarchy2D) SetRemovePolicy(policy RemovePolicy) {
-	if h == nil {
+	if h == nil || (h.world != nil && h.world.forbidParallelMutation("Hierarchy2D.SetRemovePolicy")) {
 		return
 	}
 	h.defaultPolicy = policy
@@ -737,13 +737,13 @@ func (h *Hierarchy2D) WorldTransform(e Entity) (WorldTransform2D, bool) {
 			return *wp, true
 		}
 	}
+	if !inHierarchy && !h.localStore.Has(e) {
+		return WorldTransform2D{}, false
+	}
 	if h.world.forbidParallelMutation("Hierarchy2D.WorldTransform") {
 		return WorldTransform2D{}, false
 	}
 	if !inHierarchy {
-		if !h.localStore.Has(e) {
-			return WorldTransform2D{}, false
-		}
 		h.ensureNode(e)
 	}
 	return h.resolveWorld(e)

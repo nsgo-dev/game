@@ -168,13 +168,34 @@ func (p *parPool) releaseJob(job *parJob) {
 
 func (p *parPool) runWorker(w *parWorker) {
 	for job := range w.jobCh {
-		job.work()
-		// Return to the idle pool before signaling completion so the caller's
-		// next parallel query sees every worker immediately available.
-		p.releaseWorker(w)
+		p.execWorkerJob(w, job)
+	}
+}
+
+func (p *parPool) execWorkerJob(w *parWorker, job *parJob) {
+	completed := false
+	defer func() {
+		if completed {
+			return
+		}
+		// Only reachable if a callback invoked runtime.Goexit() (such as testing.T.FailNow).
+		// Drop this terminating goroutine from spawned instead of returning it to idle, stop
+		// remaining chunk claims, and signal completion so the caller never deadlocks.
+		job.panicked.Store(true)
+		p.mu.Lock()
+		p.spawned--
+		p.mu.Unlock()
 		if job.remaining.Add(-1) == 0 {
 			job.done <- struct{}{}
 		}
+	}()
+	job.work()
+	// Return to the idle pool before signaling completion so the caller's
+	// next parallel query sees every worker immediately available.
+	p.releaseWorker(w)
+	completed = true
+	if job.remaining.Add(-1) == 0 {
+		job.done <- struct{}{}
 	}
 }
 
@@ -195,10 +216,24 @@ func parDispatch(workers, numChunks int, runner parRunner) {
 		job.workers[i].jobCh <- job
 	}
 
+	callerDone := false
+	defer func() {
+		if !callerDone {
+			// Caller unwound via runtime.Goexit(); wait for all helpers before returning
+			// so outer defers never race with in-flight workers over runner or depth counters.
+			job.panicked.Store(true)
+			if job.remaining.Add(-1) != 0 {
+				<-job.done
+			}
+			globalParPool.releaseJob(job)
+		}
+	}()
+
 	job.work()
 	if job.remaining.Add(-1) != 0 {
 		<-job.done
 	}
+	callerDone = true
 
 	hasPanic := job.hasPanic
 	panicVal := job.panicVal

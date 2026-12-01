@@ -43,6 +43,9 @@ func (w *World) OnSpawn(fn func(Entity)) (remove func()) {
 	w.spawnHooks = append(w.spawnHooks, entityHook{id: id, fn: fn})
 	removed := false
 	return func() {
+		if w.forbidParallelMutation("World.OnSpawn.remove") {
+			return
+		}
 		if removed {
 			return
 		}
@@ -63,6 +66,9 @@ func (w *World) OnDestroy(fn func(Entity)) (remove func()) {
 	w.destroyHooks = append(w.destroyHooks, entityHook{id: id, fn: fn})
 	removed := false
 	return func() {
+		if w.forbidParallelMutation("World.OnDestroy.remove") {
+			return
+		}
 		if removed {
 			return
 		}
@@ -84,6 +90,9 @@ func OnAdd[T any](w *World, fn func(Entity, *T)) (remove func()) {
 	s.addHooks = append(s.addHooks, componentHook[T]{id: id, fn: fn})
 	removed := false
 	return func() {
+		if w.forbidParallelMutation("OnAdd.remove") {
+			return
+		}
 		if removed {
 			return
 		}
@@ -105,6 +114,9 @@ func OnRemove[T any](w *World, fn func(Entity, *T)) (remove func()) {
 	s.removeHooks = append(s.removeHooks, componentHook[T]{id: id, fn: fn})
 	removed := false
 	return func() {
+		if w.forbidParallelMutation("OnRemove.remove") {
+			return
+		}
 		if removed {
 			return
 		}

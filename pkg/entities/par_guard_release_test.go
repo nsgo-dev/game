@@ -22,6 +22,10 @@ func TestParQueryRefusesStructuralMutationsRelease(t *testing.T) {
 			_ = entities.RegisterCodec[parPos](w, "pos")
 			h := w.Hierarchy2D()
 			cmds := w.Commands()
+			unsubSpawn := w.OnSpawn(func(entities.Entity) {})
+			unsubDestroy := w.OnDestroy(func(entities.Entity) {})
+			unsubAdd := entities.OnAdd[parPos](w, func(entities.Entity, *parPos) {})
+			unsubRemove := entities.OnRemove[parPos](w, func(entities.Entity, *parPos) {})
 			snap, err := w.Snapshot()
 			if err != nil {
 				t.Fatal(err)
@@ -63,6 +67,10 @@ func TestParQueryRefusesStructuralMutationsRelease(t *testing.T) {
 					w.OnDestroy(func(entities.Entity) {})
 					entities.OnAdd[parPos](w, func(entities.Entity, *parPos) {})
 					entities.OnRemove[parPos](w, func(entities.Entity, *parPos) {})
+					unsubSpawn()
+					unsubDestroy()
+					unsubAdd()
+					unsubRemove()
 					entities.MarkChanged[parPos](w, e)
 					if _, ok := entities.Mut[parPos](w, e); ok {
 						errs.Add(1)
@@ -77,6 +85,10 @@ func TestParQueryRefusesStructuralMutationsRelease(t *testing.T) {
 						errs.Add(1)
 					}
 					if _, err := w.RemoveComponent(e, "pos"); !errors.Is(err, entities.ErrParallelMutation) {
+						errs.Add(1)
+					}
+					h.SetRemovePolicy(entities.RemoveCascade)
+					if h.RemovePolicy() != entities.RemoveDetach {
 						errs.Add(1)
 					}
 					h.SetLocal(e, entities.IdentityTransform2D())

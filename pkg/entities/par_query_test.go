@@ -456,8 +456,113 @@ func TestParQueryEdgeCasesAndWorkerBound(t *testing.T) {
 		t.Fatalf("goroutines grew from %d to %d (delta %d > cap %d)", beforeG, afterG, afterG-beforeG, maxAllowed)
 	}
 
+	// Extreme chunk sizes (including math.MinInt and math.MaxInt) must never overflow or skip entities.
+	for _, cs := range []int{math.MinInt, -5, 0, 1, math.MaxInt - 1, math.MaxInt} {
+		for _, workers := range []int{1, 4} {
+			opt := entities.ParOptions{Workers: workers, ChunkSize: cs}
+			if got := entities.ParReduce1(w, opt, func(_ entities.Entity, _ *parPos, acc int) int { return acc + 1 }, func(a, b int) int { return a + b }); got != 256 {
+				t.Fatalf("ParReduce1(workers=%d, chunk=%d) = %d, want 256", workers, cs, got)
+			}
+			if got := entities.ParReduce2(w, opt, func(_ entities.Entity, _ *parPos, _ *parVel, acc int) int { return acc + 1 }, func(a, b int) int { return a + b }); got != 128 {
+				t.Fatalf("ParReduce2(workers=%d, chunk=%d) = %d, want 128", workers, cs, got)
+			}
+			if got := entities.ParReduce3(w, opt, func(_ entities.Entity, _ *parPos, _ *parVel, _ *parMass, acc int) int { return acc + 1 }, func(a, b int) int { return a + b }); got != 43 {
+				t.Fatalf("ParReduce3(workers=%d, chunk=%d) = %d, want 43", workers, cs, got)
+			}
+			if got := entities.ParReduce4(w, opt, func(_ entities.Entity, _ *parPos, _ *parVel, _ *parMass, _ *parTag, acc int) int { return acc + 1 }, func(a, b int) int { return a + b }); got != 9 {
+				t.Fatalf("ParReduce4(workers=%d, chunk=%d) = %d, want 9", workers, cs, got)
+			}
+			var eachCount int
+			if workers == 1 || cs >= 256 {
+				entities.ParEach1(w, opt, func(_ entities.Entity, _ *parPos) { eachCount++ })
+				if eachCount != 256 {
+					t.Fatalf("ParEach1(workers=%d, chunk=%d) visited %d, want 256", workers, cs, eachCount)
+				}
+			}
+		}
+	}
+
+	// Single-entity world works across all arities and worker counts.
+	singleW, _ := makeParWorld(1)
+	for _, workers := range []int{1, 4} {
+		opt := entities.ParOptions{Workers: workers, ChunkSize: 1}
+		if got := entities.ParReduce4(singleW, opt, func(_ entities.Entity, _ *parPos, _ *parVel, _ *parMass, _ *parTag, acc int) int { return acc + 1 }, func(a, b int) int { return a + b }); got != 1 {
+			t.Fatalf("single-entity ParReduce4(workers=%d) = %d, want 1", workers, got)
+		}
+	}
+
+	// Duplicate type parameters in ParReduce2 and zero-sized tag components must be race-free and deterministic.
+	type zeroTag struct{}
+	wZero, _ := makeParWorld(256)
+	entities.Each1(wZero, func(e entities.Entity, _ *parPos) bool {
+		entities.Set(wZero, e, zeroTag{})
+		return true
+	})
+	dup1 := entities.ParReduce2(wZero, entities.ParOptions{Workers: 1, ChunkSize: 16},
+		func(_ entities.Entity, a, b *parPos, acc float64) float64 {
+			if a != b {
+				t.Errorf("expected identical pointers for ParReduce2[parPos, parPos]")
+			}
+			return acc + a.X
+		},
+		func(a, b float64) float64 { return a + b },
+	)
+	dup4 := entities.ParReduce2(wZero, entities.ParOptions{Workers: 4, ChunkSize: 16},
+		func(_ entities.Entity, a, b *parPos, acc float64) float64 {
+			if a != b {
+				t.Errorf("expected identical pointers for ParReduce2[parPos, parPos]")
+			}
+			return acc + a.X
+		},
+		func(a, b float64) float64 { return a + b },
+	)
+	if math.Float64bits(dup1) != math.Float64bits(dup4) {
+		t.Fatalf("ParReduce2[parPos, parPos] diverged: workers=1 %v vs workers=4 %v", dup1, dup4)
+	}
+	entities.ParEach2(wZero, entities.ParOptions{Workers: 4, ChunkSize: 16}, func(_ entities.Entity, p *parPos, tag *zeroTag) {
+		*tag = zeroTag{}
+		p.X += 0.5
+	})
+
+	// Huge chunk count (> maxRetainedParReduceChunks) works cleanly and does not break subsequent calls.
+	wLarge, _ := makeParWorld(5000)
+	largeSum := entities.ParReduce1(wLarge, entities.ParOptions{Workers: 4, ChunkSize: 1},
+		func(_ entities.Entity, _ *parPos, acc int) int { return acc + 1 },
+		func(a, b int) int { return a + b })
+	if largeSum != 5000 {
+		t.Fatalf("large chunk count ParReduce1 = %d, want 5000", largeSum)
+	}
+
 	w.Dispose()
 	entities.ParEach1[parPos](w, entities.ParOptions{Workers: 4}, func(entities.Entity, *parPos) { t.Fatal("called on disposed world") })
+}
+
+func TestParQueryGoexitDoesNotDeadlockOrLeakLock(t *testing.T) {
+	w, all := makeParWorld(256)
+	target := all[128]
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		entities.ParEach1(w, entities.ParOptions{Workers: 4, ChunkSize: 16}, func(e entities.Entity, _ *parPos) {
+			if e == target {
+				runtime.Goexit()
+			}
+		})
+	}()
+	<-done
+
+	// World must be cleanly unlocked and pool must remain healthy after Goexit.
+	e := w.Spawn()
+	if e == entities.Zero {
+		t.Fatal("world remained locked after callback runtime.Goexit")
+	}
+	entities.Set(w, e, parPos{X: 1})
+	got := entities.ParReduce1(w, entities.ParOptions{Workers: 4, ChunkSize: 16},
+		func(_ entities.Entity, _ *parPos, acc int) int { return acc + 1 },
+		func(a, b int) int { return a + b })
+	if got != 257 {
+		t.Fatalf("post-Goexit ParReduce1 count = %d, want 257", got)
+	}
 }
 
 func TestParQueryPanicPropagationAndCleanup(t *testing.T) {
@@ -803,10 +908,11 @@ func BenchmarkParEach2Crowd(b *testing.B) {
 			step := func(_ entities.Entity, p *crowdPos, s *crowdSteer) {
 				stepCrowdUnit(p, s, &obs)
 			}
-			// Warm up the worker pool, goroutine stacks, and runner free-list before measuring steady state.
-			for i := 0; i < 8; i++ {
+			// Warm up the worker pool, OS threads, goroutine stacks, and runner free-list before measuring steady state.
+			for i := 0; i < 32; i++ {
 				entities.ParEach2(w, opt, step)
 			}
+			runtime.GC()
 			b.ReportAllocs()
 			b.ResetTimer()
 			for b.Loop() {
@@ -832,9 +938,10 @@ func BenchmarkParReduce2Crowd(b *testing.B) {
 				return acc + stepCrowdUnit(p, s, &obs)
 			}
 			var sink float64
-			for i := 0; i < 8; i++ {
+			for i := 0; i < 32; i++ {
 				sink += entities.ParReduce2(w, opt, part, add)
 			}
+			runtime.GC()
 			b.ReportAllocs()
 			b.ResetTimer()
 			for b.Loop() {
