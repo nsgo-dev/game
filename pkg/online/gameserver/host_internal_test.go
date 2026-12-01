@@ -119,6 +119,62 @@ func TestHostStartsAndStopsOneMatchPerRoom(t *testing.T) {
 	}
 }
 
+func TestHostDefersRoomMatchUntilRunnerIsReady(t *testing.T) {
+	tr := &hostStubTransport{}
+	rooms := NewRooms()
+	room, err := rooms.Create(1, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := rooms.Join(room.ID(), 1); err != nil {
+		t.Fatal(err)
+	}
+	if err := room.Start(); err != nil {
+		t.Fatal(err)
+	}
+	runner := &Runner{}
+	var starts atomic.Int64
+	h := &Host{
+		Transport: tr,
+		Rooms:     rooms,
+		Runner:    runner,
+		NewMatch: func(*Room) *Match {
+			starts.Add(1)
+			return &Match{Update: func(time.Duration) {}}
+		},
+		rooms: make(map[uint64]*hostedRoom),
+	}
+
+	// The first lifecycle tick can race the goroutine that calls Runner.Run.
+	// It must leave the room eligible for a later retry instead of recording a
+	// match whose Runner.Start call was a no-op.
+	h.lifecycle()
+	if starts.Load() != 0 {
+		t.Fatalf("NewMatch called before Runner.Run was ready: %d", starts.Load())
+	}
+	if got := h.hosted(room.ID()); got != nil {
+		t.Fatal("host recorded a match before Runner.Run was ready")
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- runner.Run(ctx) }()
+	waitRunning(t, runner)
+	h.lifecycle()
+	if starts.Load() != 1 {
+		t.Fatalf("NewMatch calls after Runner.Run became ready = %d, want 1", starts.Load())
+	}
+	if got := h.hosted(room.ID()); got == nil || got.match == nil {
+		t.Fatal("host did not record the match after Runner.Run became ready")
+	}
+
+	h.stopAll()
+	cancel()
+	if err := <-done; err != nil {
+		t.Fatalf("Runner.Run: %v", err)
+	}
+}
+
 func TestHostStopsAnIdleMatch(t *testing.T) {
 	tr := &hostStubTransport{}
 	rooms := NewRooms()
