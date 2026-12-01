@@ -60,8 +60,10 @@ var (
 
 // Options are what a Service needs besides its Config.
 type Options struct {
-	// Store keeps the records; required.
+	// Store keeps the records; required unless Ranker is set. When Store also implements Ranker (as selfhost/sqlstore.Store does), the service ranks directly through it instead of keeping an in-process skip list in memory.
 	Store Store
+	// Ranker, when set, stores and ranks entries directly (for example selfhost/sqlstore.Store or a custom Ranker). When Store is nil and Ranker also implements Store, Store defaults to Ranker.
+	Ranker Ranker
 	// Tokens verifies the account service's tokens for Handler, which needs it; a Service used only from Go may leave it nil. Build it for Config.TokenAudience with authtoken.NewVerifierFor: New refuses a verifier for any other audience, such as the game servers' one authtoken.NewVerifier gives.
 	Tokens *authtoken.Verifier
 	// Logger receives resets and store errors, never tokens or proofs; nil discards them.
@@ -74,31 +76,32 @@ type Options struct {
 
 // Service is the leaderboard service: the configuration's boards, each ranking every account's best score in its current period and keeping its earlier periods readable. It is safe for concurrent use.
 type Service struct {
-	cfg    Config
-	store  Store
-	tokens *authtoken.Verifier
-	keys   map[string]ed25519.PublicKey
-	boards map[string]*board
-	log    *slog.Logger
-	now    func() time.Time
-	leeway time.Duration
+	cfg        Config
+	store      Store
+	ranker     Ranker
+	mem        *MemoryRanker
+	periods    periodLister
+	adminStore adminQueryStore
+	tokens     *authtoken.Verifier
+	keys       map[string]ed25519.PublicKey
+	boards     map[string]*board
+	log        *slog.Logger
+	now        func() time.Time
+	leeway     time.Duration
 }
 
-// board is one board's state. mu guards current, periods, hidden and resets.
+// board is one board's period state. mu guards current and resets.
 type board struct {
 	def     Board
 	mu      sync.RWMutex
 	current Period
-	periods map[string]*index
-	// hidden are the accounts operators hid on the board, by account.
-	hidden map[string]Hidden
 	// resets are the times of the board's manual resets, ascending.
 	resets []time.Time
 }
 
 // Entry is an account's place on a board.
 type Entry struct {
-	// Rank is the 1-based rank: the better score first, then the earlier achievement, then the smaller account ID, so no two entries share a rank.
+	// Rank is the 1-based rank: the better score first, then higher subscore, then earlier achievement, then smaller account ID, so no two entries share a rank.
 	Rank int
 	// Account is the account ID.
 	Account string
@@ -111,7 +114,11 @@ type Entry struct {
 }
 
 func (e entry) public(rank int) Entry {
-	return Entry{Rank: rank, Account: e.account, Score: e.score, Subscore: e.subscore, Metadata: json.RawMessage(e.metadata), Achieved: time.Unix(0, e.achieved).UTC()}
+	var meta json.RawMessage
+	if e.metadata != "" {
+		meta = json.RawMessage(e.metadata)
+	}
+	return Entry{Rank: rank, Account: e.account, Score: e.score, Subscore: e.subscore, Metadata: meta, Achieved: time.Unix(0, e.achieved).UTC()}
 }
 
 // record returns e as the Store record of the account in a board's period.
@@ -173,18 +180,31 @@ type BoardInfo struct {
 	Previous []Period
 }
 
-// New returns a service with the configuration and options. It loads the store's records, serves those of each board's current period and the earlier periods the board keeps, and drops from the store only the periods that align with the board's reset and weekStart and are older than the ones it keeps. Records it cannot place are left in the store, not served, and logged as a warning: those of a board the configuration no longer declares, and those of a period that does not align, such as one stored before the board's reset or weekStart changed. A period later than the current one, which a clock that is behind sees, is loaded but not served until the clock reaches it.
+// New returns a service with the configuration and options. When Store does not implement Ranker (such as MemoryStore or FileStore), New loads the store's records into an in-process MemoryRanker; when Store or Options.Ranker implements Ranker (such as selfhost/sqlstore.Store), New ranks directly through it without loading records into memory. In both cases New drops only the periods that align with the board's reset and weekStart and are older than the ones it keeps. Records or periods it cannot place are left in the store, not served, and logged as a warning: those of a board the configuration no longer declares, and those of a period that does not align, such as one stored before the board's reset or weekStart changed. A period later than the current one, which a clock that is behind sees, is kept and not served until the clock reaches it.
 func New(ctx context.Context, cfg Config, opts Options) (*Service, error) {
 	if err := cfg.Validate(); err != nil {
 		return nil, err
 	}
-	if opts.Store == nil {
+	store := opts.Store
+	ranker := opts.Ranker
+	if ranker == nil && store == nil {
 		return nil, errors.New("selfhost: no store")
 	}
-	// SQL stores use the board order when deciding whether a concurrent
-	// submission is an improvement. The optional hook keeps the Store contract
-	// compatible with the file and memory implementations.
-	if configured, ok := opts.Store.(interface{ Configure([]Board) }); ok {
+	if ranker == nil {
+		if r, ok := store.(Ranker); ok {
+			ranker = r
+		}
+	}
+	if store == nil {
+		if st, ok := ranker.(Store); ok {
+			store = st
+		}
+	}
+	// SQL stores use the board order when deciding whether a Store.Save
+	// submission is an improvement.
+	if configured, ok := store.(interface{ Configure([]Board) }); ok {
+		configured.Configure(cfg.Boards)
+	} else if configured, ok := ranker.(interface{ Configure([]Board) }); ok {
 		configured.Configure(cfg.Boards)
 	}
 	if opts.Leeway < 0 {
@@ -198,8 +218,34 @@ func New(ctx context.Context, cfg Config, opts Options) (*Service, error) {
 			return nil, fmt.Errorf("selfhost: audience %q is the game servers' audience of the key set: set Config.Audience to one the account service lists in its audiences, such as %q", cfg.TokenAudience(), DefaultAudience)
 		}
 	}
+	var mem *MemoryRanker
+	var periods periodLister
+	var adminStore adminQueryStore
+	if ranker == nil {
+		mem = NewMemoryRanker(store)
+		ranker = mem
+	} else if m, ok := ranker.(*MemoryRanker); ok {
+		mem = m
+	} else {
+		periods, _ = ranker.(periodLister)
+		adminStore, _ = ranker.(adminQueryStore)
+	}
+
 	cfg.AllowedOrigins = slices.Clone(cfg.AllowedOrigins)
-	s := &Service{cfg: cfg, store: opts.Store, tokens: opts.Tokens, keys: map[string]ed25519.PublicKey{}, boards: map[string]*board{}, log: opts.Logger, now: opts.Now, leeway: opts.Leeway}
+	s := &Service{
+		cfg:        cfg,
+		store:      store,
+		ranker:     ranker,
+		mem:        mem,
+		periods:    periods,
+		adminStore: adminStore,
+		tokens:     opts.Tokens,
+		keys:       map[string]ed25519.PublicKey{},
+		boards:     map[string]*board{},
+		log:        opts.Logger,
+		now:        opts.Now,
+		leeway:     opts.Leeway,
+	}
 	if s.log == nil {
 		s.log = slog.New(slog.DiscardHandler)
 	}
@@ -215,11 +261,15 @@ func New(ctx context.Context, cfg Config, opts Options) (*Service, error) {
 	}
 	now := s.now()
 	for _, def := range cfg.Boards {
-		s.boards[def.Name] = &board{def: def, periods: map[string]*index{}, hidden: map[string]Hidden{}}
+		s.boards[def.Name] = &board{def: def}
 	}
-	lapsed, err := s.loadAdmin(ctx, now)
-	if err != nil {
-		return nil, err
+	var lapsed []Hidden
+	if s.store != nil {
+		var err error
+		lapsed, err = s.loadAdmin(ctx, now)
+		if err != nil {
+			return nil, err
+		}
 	}
 	oldest := map[string]time.Time{}
 	for name, b := range s.boards {
@@ -230,38 +280,62 @@ func New(ctx context.Context, cfg Config, opts Options) (*Service, error) {
 	misaligned := map[string]bool{}
 	ahead := map[string]bool{}
 	unknown := map[string]bool{}
-	err = s.store.Load(ctx, func(rec Record) error {
-		b := s.boards[rec.Board]
-		if b == nil {
-			unknown[rec.Board] = true
+
+	if s.mem != nil && s.store != nil {
+		err := s.store.Load(ctx, func(rec Record) error {
+			b := s.boards[rec.Board]
+			if b == nil {
+				unknown[rec.Board] = true
+				return nil
+			}
+			p, ok := b.aligned(rec.Period)
+			if !ok {
+				misaligned[rec.Board+"/"+rec.Period] = true
+				return nil
+			}
+			if b.expired(rec.Period, oldest[rec.Board]) {
+				stale[[2]string{rec.Board, rec.Period}] = true
+				return nil
+			}
+			if p.Start.After(b.current.Start) {
+				ahead[rec.Board+"/"+rec.Period] = true
+			}
+			if !validAccount(rec.Account) || rec.Score < -MaxSafeScore || rec.Score > MaxSafeScore || len(rec.Metadata) > b.def.metadataLimit() || len(rec.Metadata) != 0 && !json.Valid(rec.Metadata) || !inNanoRange(rec.Achieved) {
+				return fmt.Errorf("selfhost: store holds an invalid record for board %q period %q", rec.Board, rec.Period)
+			}
+			s.mem.loadRecord(b.def, rec)
 			return nil
+		})
+		if err != nil {
+			return nil, fmt.Errorf("selfhost: load: %w", err)
 		}
-		p, ok := b.aligned(rec.Period)
-		if !ok {
-			misaligned[rec.Board+"/"+rec.Period] = true
-			return nil
+	} else if s.periods != nil {
+		pairs, err := s.periods.Periods(ctx, "")
+		if err != nil {
+			return nil, fmt.Errorf("selfhost: load periods: %w", err)
 		}
-		if b.expired(rec.Period, oldest[rec.Board]) {
-			stale[[2]string{rec.Board, rec.Period}] = true
-			return nil
+		for _, pair := range pairs {
+			boardName, periodID := pair[0], pair[1]
+			b := s.boards[boardName]
+			if b == nil {
+				unknown[boardName] = true
+				continue
+			}
+			p, ok := b.aligned(periodID)
+			if !ok {
+				misaligned[boardName+"/"+periodID] = true
+				continue
+			}
+			if b.expired(periodID, oldest[boardName]) {
+				stale[[2]string{boardName, periodID}] = true
+				continue
+			}
+			if p.Start.After(b.current.Start) {
+				ahead[boardName+"/"+periodID] = true
+			}
 		}
-		if p.Start.After(b.current.Start) {
-			ahead[rec.Board+"/"+rec.Period] = true
-		}
-		if !validAccount(rec.Account) || rec.Score < -MaxSafeScore || rec.Score > MaxSafeScore || len(rec.Metadata) > b.def.metadataLimit() || len(rec.Metadata) != 0 && !json.Valid(rec.Metadata) || !inNanoRange(rec.Achieved) {
-			return fmt.Errorf("selfhost: store holds an invalid record for board %q period %q", rec.Board, rec.Period)
-		}
-		idx := b.periods[rec.Period]
-		if idx == nil {
-			idx = newIndex(b.def.Order)
-			b.periods[rec.Period] = idx
-		}
-		idx.set(entry{account: rec.Account, score: rec.Score, subscore: rec.Subscore, metadata: string(rec.Metadata), achieved: rec.Achieved.UnixNano()})
-		return nil
-	})
-	if err != nil {
-		return nil, fmt.Errorf("selfhost: load: %w", err)
 	}
+
 	for _, name := range sortedKeys(unknown) {
 		s.log.Warn("selfhost: the store holds scores of a board the configuration does not declare; they are kept but not served", "board", name)
 	}
@@ -277,8 +351,14 @@ func New(ctx context.Context, cfg Config, opts Options) (*Service, error) {
 	}
 	sort.Slice(drops, func(i, j int) bool { return drops[i][0]+"/"+drops[i][1] < drops[j][0]+"/"+drops[j][1] })
 	for _, k := range drops {
-		if err := s.store.Drop(ctx, k[0], k[1]); err != nil {
-			return nil, fmt.Errorf("selfhost: drop %s/%s: %w", k[0], k[1], err)
+		if s.mem != nil && s.store != nil {
+			if err := s.store.Drop(ctx, k[0], k[1]); err != nil {
+				return nil, fmt.Errorf("selfhost: drop %s/%s: %w", k[0], k[1], err)
+			}
+		} else {
+			if _, err := s.ranker.DropPeriod(ctx, k[0], k[1]); err != nil {
+				return nil, fmt.Errorf("selfhost: drop %s/%s: %w", k[0], k[1], err)
+			}
 		}
 		s.log.Info("selfhost: dropped a period the board no longer keeps", "board", k[0], "period", k[1])
 	}
@@ -320,7 +400,9 @@ func (s *Service) loadAdmin(ctx context.Context, now time.Time) ([]Hidden, error
 		case !h.Active(now):
 			lapsed = append(lapsed, h)
 		default:
-			b.hidden[h.Account] = h
+			if s.mem != nil {
+				s.mem.loadHidden(h)
+			}
 		}
 	}
 	for _, name := range sortedKeys(ignored) {
@@ -336,6 +418,21 @@ func (s *Service) Config() Config {
 	return c
 }
 
+// syncResets refreshes b's manual resets from shared SQL storage when an external Ranker is in use.
+func (s *Service) syncResets(ctx context.Context, b *board) error {
+	if s.adminStore == nil || b.def.Reset == AllTime {
+		return nil
+	}
+	resets, err := s.adminStore.Resets(ctx, b.def.Name)
+	if err != nil {
+		return fmt.Errorf("selfhost: load resets: %w", err)
+	}
+	b.mu.Lock()
+	b.resets = resets
+	b.mu.Unlock()
+	return nil
+}
+
 // board returns the named board, first moving it to the period the clock is in when that period has started since.
 func (s *Service) board(ctx context.Context, name string) (*board, error) {
 	b := s.boards[name]
@@ -345,39 +442,84 @@ func (s *Service) board(ctx context.Context, name string) (*board, error) {
 	if b.def.Reset == AllTime {
 		return b, nil
 	}
+	if err := s.syncResets(ctx, b); err != nil {
+		return nil, err
+	}
 	now := s.now()
 	b.mu.RLock()
 	cur := b.periodAt(now)
-	stale := cur.Start.After(b.current.Start)
+	stale := cur.Start.After(b.current.Start) || cur.ID == b.current.ID && !cur.End.Equal(b.current.End)
 	b.mu.RUnlock()
 	if stale {
+		var expired []string
 		b.mu.Lock()
-		s.rotate(ctx, b, b.periodAt(now))
+		expired = s.rotateLocked(ctx, b, b.periodAt(now))
 		b.mu.Unlock()
+		s.dropExpired(ctx, b, expired)
 	}
 	return b, nil
 }
 
-// rotate makes cur the board's current period when it is later than the one it has, and drops the periods that have expired. b.mu must be held for writing.
-func (s *Service) rotate(ctx context.Context, b *board, cur Period) {
+// rotateLocked makes cur the board's current period when it is later than the one it has, returning any aligned periods that have expired for dropExpired. b.mu must be held for writing.
+func (s *Service) rotateLocked(ctx context.Context, b *board, cur Period) []string {
 	if !cur.Start.After(b.current.Start) {
-		return
+		if cur.ID == b.current.ID && !cur.End.Equal(b.current.End) {
+			b.current = cur
+		}
+		return nil
 	}
 	s.log.Info("selfhost: board reset", "board", b.def.Name, "period", cur.ID, "previous", b.current.ID)
 	b.current = cur
 	oldest := b.oldestKept(cur)
-	for _, id := range sortedKeys(b.periods) {
-		if !b.expired(id, oldest) {
+	var ids []string
+	if s.mem != nil {
+		ids = s.mem.periodsOf(b.def.Name)
+	} else if s.periods != nil {
+		pairs, err := s.periods.Periods(context.WithoutCancel(ctx), b.def.Name)
+		if err != nil {
+			s.log.Error("selfhost: list periods on reset", "board", b.def.Name, "err", err)
+			return nil
+		}
+		ids = make([]string, 0, len(pairs))
+		for _, pair := range pairs {
+			ids = append(ids, pair[1])
+		}
+	}
+	var expired []string
+	for _, id := range ids {
+		if b.expired(id, oldest) {
+			expired = append(expired, id)
+		}
+	}
+	return expired
+}
+
+// dropExpired drops each expired period ID from memory and storage, returning the total entries removed.
+func (s *Service) dropExpired(ctx context.Context, b *board, expired []string) int {
+	total := 0
+	for _, id := range expired {
+		if s.mem != nil {
+			removed := s.mem.dropFromMemory(b.def.Name, id)
+			total += removed
+			if s.store != nil {
+				// Dropping is clean-up: the period is gone from memory either way, and New drops it again on the next start if this fails.
+				if err := s.store.Drop(context.WithoutCancel(ctx), b.def.Name, id); err != nil {
+					s.log.Error("selfhost: drop an expired period", "board", b.def.Name, "period", id, "err", err)
+				} else {
+					s.log.Info("selfhost: dropped a period the board no longer keeps", "board", b.def.Name, "period", id)
+				}
+			}
 			continue
 		}
-		delete(b.periods, id)
-		// Dropping is clean-up: the period is gone from memory either way, and New drops it again on the next start if this fails.
-		if err := s.store.Drop(context.WithoutCancel(ctx), b.def.Name, id); err != nil {
+		removed, err := s.ranker.DropPeriod(context.WithoutCancel(ctx), b.def.Name, id)
+		if err != nil {
 			s.log.Error("selfhost: drop an expired period", "board", b.def.Name, "period", id, "err", err)
 		} else {
+			total += removed
 			s.log.Info("selfhost: dropped a period the board no longer keeps", "board", b.def.Name, "period", id)
 		}
 	}
+	return total
 }
 
 // Submit records a score in the board's current period, applying the board's operator. On a best board the score replaces the account's entry only when it is better, or equal with a higher subscore; otherwise the entry stays as it was and Improved is false. On a set, increment or decrement board the submission always replaces the entry with the operator's result.
@@ -426,10 +568,19 @@ func (s *Service) Submit(ctx context.Context, sub Submission) (Result, error) {
 		return Result{}, fmt.Errorf("selfhost: clock %v out of range", now)
 	}
 
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	s.rotate(ctx, b, b.periodAt(now))
-	cur := b.current
+	var cur Period
+	if b.def.Reset == AllTime {
+		cur = Period{ID: AllTimePeriod}
+	} else {
+		if err := s.syncResets(ctx, b); err != nil {
+			return Result{}, err
+		}
+		b.mu.Lock()
+		expired := s.rotateLocked(ctx, b, b.periodAt(now))
+		cur = b.current
+		b.mu.Unlock()
+		s.dropExpired(ctx, b, expired)
+	}
 	if b.def.Validation == SignedByServer && b.def.Reset != AllTime && issued.Before(cur.Start) {
 		// A proof signed before the reset is for a score of the previous period, which is closed.
 		return Result{}, ErrProofExpired
@@ -438,46 +589,40 @@ func (s *Service) Submit(ctx context.Context, sub Submission) (Result, error) {
 		// Another submission read the clock later and already moved the board on; this one arrived at the reset, so it counts at the reset's instant rather than before its own period.
 		now = cur.Start
 	}
-	idx := b.periods[cur.ID]
-	if idx == nil {
-		idx = newIndex(b.def.Order)
-	}
-	old, ok := idx.get(sub.Account)
-	newScore, overflow := b.def.applyScore(sub.Score, old, ok)
-	if overflow {
-		return Result{}, ErrScoreOutOfRange
-	}
-	if ok && !b.def.replaces(newScore, sub.Subscore, old) {
-		v := b.view(idx, sub.Account, now, false)
-		e, _ := v.get(sub.Account)
-		return Result{Period: cur, Entry: e, Total: v.total()}, nil
-	}
-	e := entry{account: sub.Account, score: newScore, subscore: sub.Subscore, metadata: string(sub.Metadata), achieved: now.UnixNano()}
-	if err := s.store.Save(ctx, Record{Board: sub.Board, Period: cur.ID, Account: sub.Account, Score: newScore, Subscore: sub.Subscore, Metadata: append(json.RawMessage(nil), sub.Metadata...), Achieved: time.Unix(0, e.achieved).UTC()}); err != nil {
+
+	res, err := s.ranker.Submit(ctx, RankSubmission{
+		Board:    b.def,
+		Period:   cur.ID,
+		Account:  sub.Account,
+		Score:    sub.Score,
+		Subscore: sub.Subscore,
+		Metadata: cloneMeta(sub.Metadata),
+		Achieved: now.UTC(),
+	})
+	if err != nil {
+		if errors.Is(err, ErrScoreOutOfRange) {
+			return Result{}, ErrScoreOutOfRange
+		}
 		s.log.Error("selfhost: save a score", "board", sub.Board, "period", cur.ID, "err", err)
 		return Result{}, fmt.Errorf("selfhost: save: %w", err)
 	}
-	b.periods[cur.ID] = idx
-	idx.set(e)
-	v := b.view(idx, sub.Account, now, false)
-	pub, _ := v.get(sub.Account)
-	return Result{Period: cur, Entry: pub, Total: v.total(), Improved: true}, nil
+	return Result{Period: cur, Entry: res.Entry, Total: res.Total, Improved: res.Improved}, nil
 }
 
-// read resolves the board and period a query names and calls fn with the period as viewer sees it (every entry when all is set), under the board's read lock.
-func (s *Service) read(ctx context.Context, name, period, viewer string, all bool, fn func(p Period, v view) error) error {
+// resolvePeriod resolves the board and period a query names, returning the board, period and current clock reading.
+func (s *Service) resolvePeriod(ctx context.Context, name, period string) (*board, Period, time.Time, error) {
 	b, err := s.board(ctx, name)
 	if err != nil {
-		return err
+		return nil, Period{}, time.Time{}, err
 	}
 	now := s.now()
 	b.mu.RLock()
-	defer b.mu.RUnlock()
 	p, ok := b.readable(period, b.current)
+	b.mu.RUnlock()
 	if !ok {
-		return ErrUnknownPeriod
+		return nil, Period{}, time.Time{}, ErrUnknownPeriod
 	}
-	return fn(p, b.view(b.periods[p.ID], viewer, now, all))
+	return b, p, now, nil
 }
 
 // Top returns up to limit entries (1 to MaxPage) of a period from rank offset+1 on, as any player sees them: without the accounts operators hid (Hide), whose places the entries below them close up. The period is "" or "current" for the current period, "previous" for the one before, or the ID of an earlier period the board still keeps.
@@ -494,16 +639,18 @@ func (s *Service) top(ctx context.Context, viewer string, all bool, board, perio
 	if offset < 0 || limit < 1 || limit > MaxPage {
 		return Page{}, ErrInvalidQuery
 	}
-	var page Page
-	err := s.read(ctx, board, period, viewer, all, func(p Period, v view) error {
-		page = Page{Board: board, Period: p, Total: v.total(), Entries: []Entry{}}
-		// An offset at or past the end is an empty page; checking first also keeps offset+1 from overflowing.
-		if offset < page.Total {
-			page.Entries = v.window(offset+1, limit)
-		}
-		return nil
-	})
-	return page, err
+	b, p, now, err := s.resolvePeriod(ctx, board, period)
+	if err != nil {
+		return Page{}, err
+	}
+	entries, total, err := s.ranker.Top(ctx, b.def, p.ID, offset, limit, RankFilter{Viewer: viewer, IncludeHidden: all, Now: now})
+	if err != nil {
+		return Page{}, err
+	}
+	if entries == nil {
+		entries = []Entry{}
+	}
+	return Page{Board: board, Period: p, Total: total, Entries: entries}, nil
 }
 
 // Around returns the account's entry with up to radius entries (0 to MaxRadius) on each side of it, as the account sees the board: without the other accounts operators hid, and with its own entry even when it is hidden. Near either end of the board the window shifts so it still holds 2*radius+1 entries when the board has that many. It returns ErrNotRanked when the account has no score in the period.
@@ -514,18 +661,18 @@ func (s *Service) Around(ctx context.Context, board, period, account string, rad
 	if !validAccount(account) {
 		return Page{}, ErrInvalidAccount
 	}
-	var page Page
-	err := s.read(ctx, board, period, account, false, func(p Period, v view) error {
-		e, ok := v.get(account)
-		if !ok {
-			return ErrNotRanked
-		}
-		n := v.total()
-		first := max(1, min(e.Rank-radius, n-2*radius))
-		page = Page{Board: board, Period: p, Total: n, Entries: v.window(first, 2*radius+1)}
-		return nil
-	})
-	return page, err
+	b, p, now, err := s.resolvePeriod(ctx, board, period)
+	if err != nil {
+		return Page{}, err
+	}
+	entries, total, err := s.ranker.Around(ctx, b.def, p.ID, account, radius, RankFilter{Viewer: account, Now: now})
+	if err != nil {
+		return Page{}, err
+	}
+	if entries == nil {
+		entries = []Entry{}
+	}
+	return Page{Board: board, Period: p, Total: total, Entries: entries}, nil
 }
 
 // Friends returns the entries of the given accounts that have a score in the period, in rank order, each with its rank on the whole board, as any player sees it: an account operators hid is left out. A game passes the player's friends from wherever it keeps them (a platform's friend list, its own social graph), usually with the player's own account; duplicates are ignored. At most MaxFriends accounts are looked up at once.
@@ -543,39 +690,40 @@ func (s *Service) FriendsAs(ctx context.Context, viewer, board, period string, a
 			return Page{}, ErrInvalidAccount
 		}
 	}
-	var page Page
-	err := s.read(ctx, board, period, viewer, false, func(p Period, v view) error {
-		page = Page{Board: board, Period: p, Total: v.total(), Entries: []Entry{}}
-		seen := make(map[string]bool, len(accounts))
-		for _, a := range accounts {
-			if seen[a] {
-				continue
-			}
-			seen[a] = true
-			if e, ok := v.get(a); ok {
-				page.Entries = append(page.Entries, e)
-			}
-		}
-		sort.Slice(page.Entries, func(i, j int) bool { return page.Entries[i].Rank < page.Entries[j].Rank })
-		return nil
-	})
-	return page, err
+	b, p, now, err := s.resolvePeriod(ctx, board, period)
+	if err != nil {
+		return Page{}, err
+	}
+	entries, total, err := s.ranker.Friends(ctx, b.def, p.ID, accounts, RankFilter{Viewer: viewer, Now: now})
+	if err != nil {
+		return Page{}, err
+	}
+	if entries == nil {
+		entries = []Entry{}
+	}
+	return Page{Board: board, Period: p, Total: total, Entries: entries}, nil
 }
 
 // Rank returns the account's entry in a period as the account sees it (Around), or ErrNotRanked when it has none.
 func (s *Service) Rank(ctx context.Context, board, period, account string) (Entry, error) {
-	page, err := s.Around(ctx, board, period, account, 0)
+	if !validAccount(account) {
+		return Entry{}, ErrInvalidAccount
+	}
+	b, p, now, err := s.resolvePeriod(ctx, board, period)
 	if err != nil {
 		return Entry{}, err
 	}
-	return page.Entries[0], nil
+	return s.ranker.Rank(ctx, b.def, p.ID, account, RankFilter{Viewer: account, Now: now})
 }
 
 // Boards describes every board in the configuration's order, with its current period and the earlier periods still readable.
 func (s *Service) Boards(ctx context.Context) []BoardInfo {
 	out := make([]BoardInfo, 0, len(s.cfg.Boards))
 	for _, def := range s.cfg.Boards {
-		b, _ := s.board(ctx, def.Name)
+		b, err := s.board(ctx, def.Name)
+		if err != nil {
+			b = s.boards[def.Name]
+		}
 		b.mu.RLock()
 		info := BoardInfo{Board: def, Current: b.current, Previous: []Period{}}
 		for p, k := b.current, 1; k <= def.keep(); k++ {

@@ -2,6 +2,7 @@ package selfhost
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -37,65 +38,127 @@ func (s *Service) DeleteAccount(ctx context.Context, board, period, account stri
 	if err != nil {
 		return Deleted{}, err
 	}
-	b.mu.Lock()
-	defer b.mu.Unlock()
 	var d Deleted
 	var starts map[string]time.Time
+	if s.mem != nil {
+		if period == AllPeriods {
+			recs, err := s.mem.deleteAccount(ctx, board, "", account)
+			if err != nil {
+				s.log.Error("selfhost: delete an account's entries", "board", board, "err", err)
+				return Deleted{}, fmt.Errorf("selfhost: delete: %w", err)
+			}
+			d.Entries = recs
+			starts = make(map[string]time.Time, len(recs))
+			b.mu.RLock()
+			for _, rec := range recs {
+				p, _ := b.aligned(rec.Period)
+				starts[rec.Period] = p.Start
+			}
+			b.mu.RUnlock()
+		} else {
+			b.mu.RLock()
+			p, ok := b.readable(period, b.current)
+			b.mu.RUnlock()
+			if !ok {
+				return Deleted{}, ErrUnknownPeriod
+			}
+			recs, err := s.mem.deleteAccount(ctx, board, p.ID, account)
+			if err != nil {
+				if errors.Is(err, ErrNotRanked) {
+					return Deleted{}, ErrNotRanked
+				}
+				s.log.Error("selfhost: delete an account's entry", "board", board, "period", p.ID, "err", err)
+				return Deleted{}, fmt.Errorf("selfhost: delete: %w", err)
+			}
+			d.Entries = recs
+		}
+		sortDeletedEntries(d.Entries, starts)
+		if period != AllPeriods {
+			return d, nil
+		}
+		h, wasHidden := s.mem.getHidden(board, account)
+		if err := s.mem.DeleteHidden(ctx, board, account); err != nil {
+			s.log.Error("selfhost: remove an erased account's hiding", "board", board, "err", err)
+			return Deleted{}, fmt.Errorf("selfhost: delete: %w", err)
+		}
+		if wasHidden {
+			d.Hidden = &h
+		}
+		return d, nil
+	}
+
+	if s.store == nil || s.adminStore == nil {
+		return Deleted{}, errors.New("selfhost: ranker does not support DeleteAccount")
+	}
 	if period == AllPeriods {
-		starts = map[string]time.Time{}
-		for id, idx := range b.periods {
-			if e, ok := idx.get(account); ok {
-				d.Entries = append(d.Entries, e.record(board, id))
-				p, _ := b.aligned(id)
-				starts[id] = p.Start
+		recs, err := s.adminStore.AccountRecords(ctx, board, "", account)
+		if err != nil {
+			s.log.Error("selfhost: read an account's entries before delete", "board", board, "err", err)
+			return Deleted{}, fmt.Errorf("selfhost: delete: %w", err)
+		}
+		starts = make(map[string]time.Time, len(recs))
+		b.mu.RLock()
+		oldest := b.oldestKept(b.current)
+		for _, rec := range recs {
+			if p, ok := b.aligned(rec.Period); ok && !b.expired(rec.Period, oldest) {
+				d.Entries = append(d.Entries, rec)
+				starts[rec.Period] = p.Start
 			}
 		}
+		b.mu.RUnlock()
 		if err := s.store.DeleteAccount(ctx, board, "", account); err != nil {
 			s.log.Error("selfhost: delete an account's entries", "board", board, "err", err)
 			return Deleted{}, fmt.Errorf("selfhost: delete: %w", err)
 		}
 	} else {
+		b.mu.RLock()
 		p, ok := b.readable(period, b.current)
+		b.mu.RUnlock()
 		if !ok {
 			return Deleted{}, ErrUnknownPeriod
 		}
-		idx := b.periods[p.ID]
-		if idx == nil {
-			return Deleted{}, ErrNotRanked
+		recs, err := s.adminStore.AccountRecords(ctx, board, p.ID, account)
+		if err != nil {
+			s.log.Error("selfhost: read an account's entry before delete", "board", board, "period", p.ID, "err", err)
+			return Deleted{}, fmt.Errorf("selfhost: delete: %w", err)
 		}
-		e, ok := idx.get(account)
-		if !ok {
+		if len(recs) == 0 {
 			return Deleted{}, ErrNotRanked
 		}
 		if err := s.store.DeleteAccount(ctx, board, p.ID, account); err != nil {
 			s.log.Error("selfhost: delete an account's entry", "board", board, "period", p.ID, "err", err)
 			return Deleted{}, fmt.Errorf("selfhost: delete: %w", err)
 		}
-		d.Entries = []Record{e.record(board, p.ID)}
+		d.Entries = recs
 	}
-	for _, r := range d.Entries {
-		b.periods[r.Period].delete(account)
+	sortDeletedEntries(d.Entries, starts)
+	if period != AllPeriods {
+		return d, nil
 	}
+	h, wasHidden, err := s.adminStore.GetHidden(ctx, board, account)
+	if err != nil {
+		s.log.Error("selfhost: read an erased account's hiding", "board", board, "err", err)
+		return Deleted{}, fmt.Errorf("selfhost: delete: %w", err)
+	}
+	if err := s.store.DeleteHidden(ctx, board, account); err != nil {
+		s.log.Error("selfhost: remove an erased account's hiding", "board", board, "err", err)
+		return Deleted{}, fmt.Errorf("selfhost: delete: %w", err)
+	}
+	if wasHidden {
+		d.Hidden = &h
+	}
+	return d, nil
+}
+
+// sortDeletedEntries orders removed entries latest first by period start time.
+func sortDeletedEntries(entries []Record, starts map[string]time.Time) {
 	// Latest first, by start: period IDs do not sort by time once a manual reset's ID ("20261130T100000Z") sits beside dates ("2026-12-01").
-	slices.SortFunc(d.Entries, func(x, y Record) int {
+	slices.SortFunc(entries, func(x, y Record) int {
 		if c := starts[y.Period].Compare(starts[x.Period]); c != 0 {
 			return c
 		}
 		return strings.Compare(y.Period, x.Period)
 	})
-	if period != AllPeriods {
-		return d, nil
-	}
-	// Erasing the account also erases what operators recorded about it on the board, whether or not the hiding is still in force.
-	if err := s.store.DeleteHidden(ctx, board, account); err != nil {
-		s.log.Error("selfhost: remove an erased account's hiding", "board", board, "err", err)
-		return Deleted{}, fmt.Errorf("selfhost: delete: %w", err)
-	}
-	if h, ok := b.hidden[account]; ok {
-		d.Hidden = &h
-		delete(b.hidden, account)
-	}
-	return d, nil
 }
 
 // Hide hides h.Account on h.Board from every other player's pages until h.Until (zero for until Unhide), replacing an earlier hiding of the account there. The account need not have an entry yet. h.Reason and h.By are kept for operators; At is set to the present. Pages show the change at once. It returns ErrInvalidHide when Until is not in the future or Reason is too long or holds a control character.
@@ -103,8 +166,7 @@ func (s *Service) Hide(ctx context.Context, h Hidden) (Hidden, error) {
 	if !validAccount(h.Account) {
 		return Hidden{}, ErrInvalidAccount
 	}
-	b, err := s.board(ctx, h.Board)
-	if err != nil {
+	if _, err := s.board(ctx, h.Board); err != nil {
 		return Hidden{}, err
 	}
 	now := s.now().UTC()
@@ -115,13 +177,20 @@ func (s *Service) Hide(ctx context.Context, h Hidden) (Hidden, error) {
 	if !h.Until.IsZero() && !h.Until.After(now) || h.validate("hidden") != nil {
 		return Hidden{}, ErrInvalidHide
 	}
-	b.mu.Lock()
-	defer b.mu.Unlock()
+	if s.mem != nil {
+		if err := s.mem.SaveHidden(ctx, h); err != nil {
+			s.log.Error("selfhost: hide an account", "board", h.Board, "err", err)
+			return Hidden{}, fmt.Errorf("selfhost: hide: %w", err)
+		}
+		return h, nil
+	}
+	if s.store == nil {
+		return Hidden{}, errors.New("selfhost: ranker does not support Hide")
+	}
 	if err := s.store.SaveHidden(ctx, h); err != nil {
 		s.log.Error("selfhost: hide an account", "board", h.Board, "err", err)
 		return Hidden{}, fmt.Errorf("selfhost: hide: %w", err)
 	}
-	b.hidden[h.Account] = h
 	return h, nil
 }
 
@@ -130,14 +199,29 @@ func (s *Service) Unhide(ctx context.Context, board, account string) error {
 	if !validAccount(account) {
 		return ErrInvalidAccount
 	}
-	b, err := s.board(ctx, board)
-	if err != nil {
+	if _, err := s.board(ctx, board); err != nil {
 		return err
 	}
 	now := s.now()
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	h, ok := b.hidden[account]
+	if s.mem != nil {
+		h, ok := s.mem.getHidden(board, account)
+		if !ok || !h.Active(now) {
+			return ErrNotHidden
+		}
+		if err := s.mem.DeleteHidden(ctx, board, account); err != nil {
+			s.log.Error("selfhost: unhide an account", "board", board, "err", err)
+			return fmt.Errorf("selfhost: unhide: %w", err)
+		}
+		return nil
+	}
+	if s.store == nil || s.adminStore == nil {
+		return errors.New("selfhost: ranker does not support Unhide")
+	}
+	h, ok, err := s.adminStore.GetHidden(ctx, board, account)
+	if err != nil {
+		s.log.Error("selfhost: check hidden state before unhide", "board", board, "err", err)
+		return fmt.Errorf("selfhost: unhide: %w", err)
+	}
 	if !ok || !h.Active(now) {
 		return ErrNotHidden
 	}
@@ -145,27 +229,22 @@ func (s *Service) Unhide(ctx context.Context, board, account string) error {
 		s.log.Error("selfhost: unhide an account", "board", board, "err", err)
 		return fmt.Errorf("selfhost: unhide: %w", err)
 	}
-	delete(b.hidden, account)
 	return nil
 }
 
 // HiddenAccounts returns the accounts hidden on the board now, sorted by account.
 func (s *Service) HiddenAccounts(ctx context.Context, board string) ([]Hidden, error) {
-	b, err := s.board(ctx, board)
-	if err != nil {
+	if _, err := s.board(ctx, board); err != nil {
 		return nil, err
 	}
 	now := s.now()
-	b.mu.RLock()
-	defer b.mu.RUnlock()
-	out := make([]Hidden, 0, len(b.hidden))
-	for _, h := range b.hidden {
-		if h.Active(now) {
-			out = append(out, h)
-		}
+	if s.mem != nil {
+		return s.mem.activeHidden(board, now), nil
 	}
-	sortHidden(out)
-	return out, nil
+	if s.adminStore == nil {
+		return []Hidden{}, nil
+	}
+	return s.adminStore.Hidden(ctx, board, now)
 }
 
 // ResetResult is what ResetBoard did.
@@ -185,43 +264,42 @@ func (s *Service) ResetBoard(ctx context.Context, board string) (ResetResult, er
 		return ResetResult{}, err
 	}
 	now := s.now()
-	b.mu.Lock()
-	defer b.mu.Unlock()
 	if b.def.Reset == AllTime {
-		if err := s.store.Drop(ctx, board, AllTimePeriod); err != nil {
+		removed, err := s.ranker.DropPeriod(ctx, board, AllTimePeriod)
+		if err != nil {
 			s.log.Error("selfhost: reset a board", "board", board, "err", err)
 			return ResetResult{}, fmt.Errorf("selfhost: reset: %w", err)
 		}
-		res := ResetResult{Current: b.current}
-		if idx := b.periods[AllTimePeriod]; idx != nil {
-			res.Removed = idx.n
-		}
-		delete(b.periods, AllTimePeriod)
+		res := ResetResult{Current: b.current, Removed: removed}
 		s.log.Info("selfhost: board reset by an operator", "board", board, "period", AllTimePeriod, "removed", res.Removed)
 		return res, nil
 	}
-	s.rotate(ctx, b, b.periodAt(now))
+	if err := s.syncResets(ctx, b); err != nil {
+		return ResetResult{}, err
+	}
+	b.mu.Lock()
+	preExpired := s.rotateLocked(ctx, b, b.periodAt(now))
 	at := now.UTC().Truncate(time.Second)
 	// b.resets must stay ascending for periodAt and aligned; a clock that stepped back across a restart can leave the current period before the last reset.
 	if !at.After(b.current.Start) || len(b.resets) > 0 && !at.After(b.resets[len(b.resets)-1]) {
+		b.mu.Unlock()
+		s.dropExpired(ctx, b, preExpired)
 		return ResetResult{}, ErrResetTooSoon
 	}
-	if err := s.store.SaveReset(ctx, BoardReset{Board: board, At: at}); err != nil {
-		s.log.Error("selfhost: reset a board", "board", board, "err", err)
-		return ResetResult{}, fmt.Errorf("selfhost: reset: %w", err)
-	}
-	before := make(map[string]int, len(b.periods))
-	for id, idx := range b.periods {
-		before[id] = idx.n
-	}
-	b.resets = append(b.resets, at)
-	s.rotate(ctx, b, b.periodAt(now))
-	res := ResetResult{Current: b.current, Previous: b.previous(b.current, 1)}
-	for id, n := range before {
-		if b.periods[id] == nil {
-			res.Removed += n
+	if s.store != nil {
+		if err := s.store.SaveReset(ctx, BoardReset{Board: board, At: at}); err != nil {
+			b.mu.Unlock()
+			s.dropExpired(ctx, b, preExpired)
+			s.log.Error("selfhost: reset a board", "board", board, "err", err)
+			return ResetResult{}, fmt.Errorf("selfhost: reset: %w", err)
 		}
 	}
+	b.resets = append(b.resets, at)
+	postExpired := s.rotateLocked(ctx, b, b.periodAt(now))
+	res := ResetResult{Current: b.current, Previous: b.previous(b.current, 1)}
+	b.mu.Unlock()
+	s.dropExpired(ctx, b, preExpired)
+	res.Removed = s.dropExpired(ctx, b, postExpired)
 	s.log.Info("selfhost: board reset by an operator", "board", board, "period", res.Current.ID, "removed", res.Removed)
 	return res, nil
 }
@@ -245,52 +323,68 @@ func (s *Service) counts(ctx context.Context) []boardCounts {
 	now := s.now()
 	out := make([]boardCounts, 0, len(s.cfg.Boards))
 	for _, def := range s.cfg.Boards {
-		b, _ := s.board(ctx, def.Name)
-		b.mu.RLock()
-		count := func(p Period) periodCount {
-			c := periodCount{period: p}
-			if idx := b.periods[p.ID]; idx != nil {
-				c.entries = idx.n
-			}
-			return c
+		b, err := s.board(ctx, def.Name)
+		if err != nil {
+			b = s.boards[def.Name]
 		}
-		bc := boardCounts{def: def, current: count(b.current), previous: []periodCount{}}
+		b.mu.RLock()
+		cur := b.current
+		prev := make([]Period, 0, def.keep())
 		for p, k := b.current, 1; k <= def.keep(); k++ {
 			p = b.previous(p, 1)
-			bc.previous = append(bc.previous, count(p))
-		}
-		for _, h := range b.hidden {
-			if h.Active(now) {
-				bc.hidden++
-			}
+			prev = append(prev, p)
 		}
 		b.mu.RUnlock()
+
+		filter := RankFilter{IncludeHidden: true, Now: now}
+		count := func(p Period) periodCount {
+			n, _ := s.ranker.Total(ctx, def, p.ID, filter)
+			return periodCount{period: p, entries: n}
+		}
+		bc := boardCounts{def: def, current: count(cur), previous: make([]periodCount, 0, len(prev))}
+		for _, p := range prev {
+			bc.previous = append(bc.previous, count(p))
+		}
+		if hidden, err := s.HiddenAccounts(ctx, def.Name); err == nil {
+			bc.hidden = len(hidden)
+		}
 		out = append(out, bc)
 	}
 	return out
 }
 
-// entryAll returns the account's entry in a period at its rank among every entry, hidden or not, and whether the account is hidden, both read under one lock.
+// entryAll returns the account's entry in a period at its rank among every entry, hidden or not, and whether the account is hidden.
 func (s *Service) entryAll(ctx context.Context, board, period, account string) (Page, bool, error) {
 	if !validAccount(account) {
 		return Page{}, false, ErrInvalidAccount
 	}
-	b, err := s.board(ctx, board)
+	b, p, now, err := s.resolvePeriod(ctx, board, period)
 	if err != nil {
 		return Page{}, false, err
 	}
-	now := s.now()
-	b.mu.RLock()
-	defer b.mu.RUnlock()
-	p, ok := b.readable(period, b.current)
-	if !ok {
-		return Page{}, false, ErrUnknownPeriod
+	if s.mem != nil {
+		e, total, hidden, err := s.mem.entryAll(board, p.ID, account, now)
+		if err != nil {
+			return Page{}, false, err
+		}
+		return Page{Board: board, Period: p, Total: total, Entries: []Entry{e}}, hidden, nil
 	}
-	v := b.view(b.periods[p.ID], "", now, true)
-	e, ok := v.get(account)
-	if !ok {
-		return Page{}, false, ErrNotRanked
+	filter := RankFilter{IncludeHidden: true, Now: now}
+	e, err := s.ranker.Rank(ctx, b.def, p.ID, account, filter)
+	if err != nil {
+		return Page{}, false, err
 	}
-	h, hidden := b.hidden[account]
-	return Page{Board: board, Period: p, Total: v.total(), Entries: []Entry{e}}, hidden && h.Active(now), nil
+	total, err := s.ranker.Total(ctx, b.def, p.ID, filter)
+	if err != nil {
+		return Page{}, false, err
+	}
+	var isHidden bool
+	if s.adminStore != nil {
+		h, ok, err := s.adminStore.GetHidden(ctx, board, account)
+		if err != nil {
+			return Page{}, false, err
+		}
+		isHidden = ok && h.Active(now)
+	}
+	return Page{Board: board, Period: p, Total: total, Entries: []Entry{e}}, isHidden, nil
 }

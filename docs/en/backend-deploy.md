@@ -10,7 +10,7 @@ Production runs on Postgres. Embedded stores are for development, tests, or a si
 | Single node you back up yourself, local development, tests | SQLite (`sqlitestore`, `-sqlite`) | SQLite (`sqlitestore`, `-sqlite`) | SQLite (`sqlitestore`, `-sqlite`) or JSON Lines (`-data`) |
 | Tests only | `accounts.NewMemoryStore` | `cloudsave.NewMemoryStore` | `selfhost.NewMemoryStore` |
 
-All three services prefix their table names (`accounts`, `account_identities`, `account_sessions`, `accounts_schema`; `cloudsave_slots`, `cloudsave_versions`, `cloudsave_schema`; `leaderboard_records`, `leaderboard_hidden`, `leaderboard_resets`, `leaderboard_schema`). You can point them at one Postgres database (either in the default schema or in one schema per service via `search_path` in the DSN) or at separate databases when you want separate credentials or independent scaling.
+All three services prefix their table names (`accounts`, `account_identities`, `account_sessions`, `accounts_schema`; `cloudsave_slots`, `cloudsave_versions`, `cloudsave_schema`; `leaderboard_records`, `leaderboard_period_counts`, `leaderboard_hidden`, `leaderboard_resets`, `leaderboard_schema`). You can point them at one Postgres database (either in the default schema or in one schema per service via `search_path` in the DSN) or at separate databases when you want separate credentials or independent scaling.
 
 Each daemon takes its Postgres connection string from the environment so secrets stay off process command lines:
 
@@ -27,14 +27,14 @@ SQLite (`sqlitestore`) is pure Go and requires no external server, which makes i
 - **WAL files must be backed up together**: SQLite writes `<file>-wal` and `<file>-shm` beside `<file>`. Never copy the main `.db` file alone while the daemon is running. Either stop the daemon and copy all three files together, or take a consistent online snapshot with SQLite's backup API (such as `sqlite3 saves.db ".backup saves-backup.db"`).
 - **The volume must outlive the container**: a container with an ephemeral disk loses every account and save the moment the orchestrator reschedules it onto another node. Mount a durable volume with regular off-node backups.
 
-## Leaderboard persistence and single-process ranking
+## Leaderboard persistence and ranking
 
 `leaderboardd` supports three stores:
 
-- **File store (`-data <dir>`)**: keeps one JSON Lines file per board period plus `_admin.yaml`. It is for a single process, loads every active period into memory at startup, and its startup time grows with the number of stored entries. Pass `-sync` to flush every score to disk before acknowledging it on a machine that may lose power.
-- **SQL stores (`-sqlite <file>`, `-postgres` / `LEADERBOARD_POSTGRES_DSN`)**: persist scores, hidden accounts and manual resets transactionally in SQLite or Postgres.
+- **File store (`-data <dir>`)**: keeps one JSON Lines file per board period plus `_admin.yaml`. It ranks in memory (`selfhost.MemoryRanker`) for a single process, loads every active period at startup, and its startup time grows with the number of stored entries. Pass `-sync` to flush every score to disk before acknowledging it on a machine that may lose power.
+- **SQL stores (`-sqlite <file>`, `-postgres` / `LEADERBOARD_POSTGRES_DSN`)**: persist scores, period counts, hidden accounts and manual resets transactionally and execute ranking queries directly in SQL (`selfhost.Ranker`) without loading entries into memory at startup.
 
-Even with Postgres, `selfhost.Service` still builds and queries its ranking index in memory. Startup loads active periods from the store, and **only one `leaderboardd` process may serve a given board** at a time (changes written by another process sharing Postgres appear only after restart).
+With Postgres (`-postgres` / `LEADERBOARD_POSTGRES_DSN`), **several `leaderboardd` replicas can serve the same board concurrently** behind a load balancer: atomic upserts preserve the best score and increments across processes, and scores, deletions, hidings and manual resets made through one process are immediately visible to every other process. SQLite remains single-process per file as noted above.
 
 ## Backups, restores and schema upgrades
 

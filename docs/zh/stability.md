@@ -168,6 +168,7 @@
 | `game/pkg/online/leaderboard/selfhost/pgstore` | 实验性 | [leaderboard/selfhost](leaderboard-selfhost.md) |
 | `game/pkg/online/leaderboard/selfhost/sqlitestore` | 实验性 | [leaderboard/selfhost](leaderboard-selfhost.md) |
 | `game/pkg/online/leaderboard/selfhost/sqlstore` | 实验性 | [leaderboard/selfhost](leaderboard-selfhost.md) |
+| `game/pkg/online/leaderboard/selfhost/storetest` | 实验性 | [leaderboard/selfhost](leaderboard-selfhost.md) |
 | `game/pkg/online/liveops` | 实验性 | [liveops](liveops.md) |
 | `game/pkg/online/liveops/analytics` | 实验性 | [liveops](liveops.md) |
 | `game/pkg/online/liveops/analytics/pgstore` | 实验性 | [liveops](liveops.md) |
