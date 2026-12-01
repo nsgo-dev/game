@@ -396,6 +396,15 @@ func (e *Emitter3D) Update(dt time.Duration) {
 // Step advances live particles by dt, removes expired ones via dense swap-remove, evaluates lifetime curves, and emits new particles at Rate.
 // Non-positive dt does nothing.
 func (e *Emitter3D) Step(dt time.Duration) {
+	e.step(dt, true)
+}
+
+// Advance advances live particles by dt as Step does but emits none, so a stopped effect's trailing 3D particles age out and expire.
+func (e *Emitter3D) Advance(dt time.Duration) {
+	e.step(dt, false)
+}
+
+func (e *Emitter3D) step(dt time.Duration, emit bool) {
 	if dt <= 0 {
 		return
 	}
@@ -510,7 +519,7 @@ func (e *Emitter3D) Step(dt time.Duration) {
 	}
 	e.count = n
 
-	if e.Rate > 0 {
+	if emit && e.Rate > 0 {
 		e.emitAcc += float64(e.Rate) * dt.Seconds()
 		if e.emitAcc >= 1 {
 			emitN := int(e.emitAcc)
