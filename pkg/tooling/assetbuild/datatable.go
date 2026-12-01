@@ -1,6 +1,8 @@
 package assetbuild
 
 import (
+	"crypto/rand"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -121,7 +123,13 @@ func (b *Builder) dataTables(dt project.DataTableTarget) (prepared, error) {
 	}
 
 	return prepared{key: k.key(), build: func(root string) ([]string, []string, error) {
-		outs := make([]string, 0, len(files))
+		type renderedTable struct {
+			relOut string
+			data   []byte
+		}
+		// Validate and strip every table before writing anything so a failing table
+		// never leaves partial outputs on disk.
+		rendered := make([]renderedTable, 0, len(files))
 		for _, f := range files {
 			doc, err := datatable.ParseDocument(f.rel, f.data)
 			if err != nil {
@@ -147,14 +155,94 @@ func (b *Builder) dataTables(dt project.DataTableTarget) (prepared, error) {
 			if err != nil {
 				return nil, nil, fmt.Errorf("%s: %w", f.rel, err)
 			}
-			dest := under(root, path.Join(outDir, f.sub))
-			if err := writeFile(dest, filtered); err != nil {
+			rendered = append(rendered, renderedTable{
+				relOut: path.Join(outDir, f.sub),
+				data:   filtered,
+			})
+		}
+
+		outRoot, err := os.OpenRoot(root)
+		if err != nil {
+			return nil, nil, err
+		}
+		defer func() { _ = outRoot.Close() }()
+
+		outs := make([]string, 0, len(rendered))
+		for _, item := range rendered {
+			if err := writeFileRootAtomic(outRoot, item.relOut, item.data); err != nil {
 				return nil, nil, err
 			}
-			outs = append(outs, dest)
+			outs = append(outs, under(root, item.relOut))
 		}
 		return outs, nil, nil
 	}}, nil
+}
+
+// writeFileRootAtomic creates parent directories and atomically writes data to rel inside
+// outRoot via a dot-prefixed sibling temp file and Rename, refusing escaping symlinks and
+// symlink destination files.
+func writeFileRootAtomic(outRoot *os.Root, rel string, data []byte) error {
+	rel = path.Clean(rel)
+	if !fs.ValidPath(rel) || rel == "." {
+		return fmt.Errorf("invalid output path %q", rel)
+	}
+	dir := path.Dir(rel)
+	if dir != "." {
+		if err := outRoot.MkdirAll(dir, 0o755); err != nil {
+			return err
+		}
+	}
+	if info, err := outRoot.Lstat(rel); err == nil {
+		if info.Mode()&os.ModeSymlink != 0 {
+			return fmt.Errorf("refusing to overwrite symlink %s", rel)
+		}
+	} else if !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+
+	var (
+		tmpRel string
+		f      *os.File
+	)
+	for range 16 {
+		var suffix [8]byte
+		if _, err := rand.Read(suffix[:]); err != nil {
+			return err
+		}
+		name := ".tmp-" + path.Base(rel) + "-" + hex.EncodeToString(suffix[:])
+		cand := name
+		if dir != "." {
+			cand = path.Join(dir, name)
+		}
+		opened, err := outRoot.OpenFile(cand, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
+		if errors.Is(err, fs.ErrExist) {
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		tmpRel = cand
+		f = opened
+		break
+	}
+	if f == nil {
+		return fmt.Errorf("create temp file for %s: exhausted retries", rel)
+	}
+
+	if _, err := f.Write(data); err != nil {
+		_ = f.Close()
+		_ = outRoot.Remove(tmpRel)
+		return err
+	}
+	if err := f.Close(); err != nil {
+		_ = outRoot.Remove(tmpRel)
+		return err
+	}
+	if err := outRoot.Rename(tmpRel, rel); err != nil {
+		_ = outRoot.Remove(tmpRel)
+		return err
+	}
+	return nil
 }
 
 // extraDataTables returns the slash-separated paths of any .yaml or .yml files under outDir

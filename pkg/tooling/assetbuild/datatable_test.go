@@ -280,11 +280,16 @@ func TestDataTableBuildTargetRefusesUnregisteredTableAndMissingRegistry(t *testi
 
 func TestDataTableBuildTargetRefusesInvalidCanonicalTable(t *testing.T) {
 	root := t.TempDir()
-	// Canonical file is missing required server column `weight`.
-	writeProjectFile(t, root, "data/drops.yaml", "version: 1\nrows:\n  - id: d1\n    item: sword\n    note: Rare\n")
+	// First table is valid, second table is missing required server column `weight`.
+	// Validation must fail before writing any output so no partial build is left behind.
+	writeProjectFile(t, root, "data/a_items.yaml", "version: 1\nrows:\n  - id: sword\n    name: Sword\n    server_seed: seed1\n")
+	writeProjectFile(t, root, "data/b_drops.yaml", "version: 1\nrows:\n  - id: d1\n    item: sword\n    note: Rare\n")
 
 	reg := datatable.NewRegistry()
-	if err := datatable.RegisterRowType[dropTableRow](reg, "data/drops.yaml"); err != nil {
+	if err := datatable.RegisterRowType[itemTableRow](reg, "data/a_items.yaml"); err != nil {
+		t.Fatal(err)
+	}
+	if err := datatable.RegisterRowType[dropTableRow](reg, "data/b_drops.yaml"); err != nil {
 		t.Fatal(err)
 	}
 	cfg := &project.Assets{
@@ -295,6 +300,56 @@ func TestDataTableBuildTargetRefusesInvalidCanonicalTable(t *testing.T) {
 	_, err := (&assetbuild.Builder{Root: root, DataTables: reg}).Build(context.Background(), cfg)
 	if err == nil || !strings.Contains(err.Error(), "weight") {
 		t.Fatalf("Build with missing required server column error = %v, want error mentioning weight", err)
+	}
+	if _, statErr := os.Stat(filepath.Join(root, "build", "client", "data")); !os.IsNotExist(statErr) {
+		t.Fatalf("output directory should not have been created when a later table fails validation")
+	}
+}
+
+func TestDataTableBuildTargetRefusesSymlinkEscape(t *testing.T) {
+	outside := t.TempDir()
+	outsideFile := filepath.Join(outside, "drops.yaml")
+	if err := os.WriteFile(outsideFile, []byte("version: 1\nrows:\n  - id: d1\n    item: sword\n    weight: 0.5\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	reg := datatable.NewRegistry()
+	if err := datatable.RegisterRowType[dropTableRow](reg, "data/drops.yaml"); err != nil {
+		t.Fatal(err)
+	}
+	cfg := &project.Assets{
+		DataTables: []project.DataTableTarget{
+			{In: "data", Out: "build/client/data", Side: "client"},
+		},
+	}
+
+	// 1. Symlink inside `in` pointing outside root must be refused.
+	rootIn := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(rootIn, "data"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outsideFile, filepath.Join(rootIn, "data", "drops.yaml")); err != nil {
+		t.Skipf("symlinks not supported: %v", err)
+	}
+	if _, err := (&assetbuild.Builder{Root: rootIn, DataTables: reg}).Build(context.Background(), cfg); err == nil {
+		t.Fatal("Build succeeded with symlink input escaping project root, want error")
+	}
+
+	// 2. Symlink at `out` pointing outside root must be refused without writing to outside.
+	rootOut := t.TempDir()
+	writeProjectFile(t, rootOut, "data/drops.yaml", "version: 1\nrows:\n  - id: d1\n    item: sword\n    weight: 0.5\n    note: Rare\n")
+	outsideOut := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(rootOut, "build", "client"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outsideOut, filepath.Join(rootOut, "build", "client", "data")); err != nil {
+		t.Skipf("symlinks not supported: %v", err)
+	}
+	if _, err := (&assetbuild.Builder{Root: rootOut, DataTables: reg}).Build(context.Background(), cfg); err == nil {
+		t.Fatal("Build succeeded with symlink output directory escaping project root, want error")
+	}
+	if entries, err := os.ReadDir(outsideOut); err != nil || len(entries) != 0 {
+		t.Fatalf("outside output dir was modified: entries=%v err=%v", entries, err)
 	}
 }
 

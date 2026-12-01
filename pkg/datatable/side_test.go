@@ -372,7 +372,7 @@ func TestRequiredOnServerColumnCheckedOnCanonicalNotClientLoad(t *testing.T) {
 		t.Fatal("Schema.ValidateYAML accepted canonical row missing required server column weight")
 	}
 
-	// 2. Client LoadYAML on the same stripped file MUST succeed (missing server column stays zero).
+	// 2. Client LoadYAML, LoadCSV, and LoadJSON on stripped inputs MUST succeed (missing server column stays zero).
 	rows, err := datatable.LoadYAML[dropRow]("drops.yaml", []byte(missingServerReq))
 	if err != nil {
 		t.Fatalf("LoadYAML[dropRow] failed on stripped file missing server required column: %v", err)
@@ -380,16 +380,62 @@ func TestRequiredOnServerColumnCheckedOnCanonicalNotClientLoad(t *testing.T) {
 	if len(rows) != 1 || rows[0].Weight != 0 {
 		t.Fatalf("rows = %+v", rows)
 	}
+	csvRows, err := datatable.LoadCSV[dropRow]("drops.csv", []byte("id,item,note\nd1,sword,Rare blade\n"))
+	if err != nil {
+		t.Fatalf("LoadCSV[dropRow] failed on stripped file missing server required column: %v", err)
+	}
+	if len(csvRows) != 1 || csvRows[0].Weight != 0 || csvRows[0].Note != "Rare blade" {
+		t.Fatalf("csvRows = %+v", csvRows)
+	}
+	jsonRows, err := datatable.LoadJSON[dropRow]("drops.json", []byte(`[{"id":"d1","item":"sword","note":"Rare blade"}]`))
+	if err != nil {
+		t.Fatalf("LoadJSON[dropRow] failed on stripped file missing server required column: %v", err)
+	}
+	if len(jsonRows) != 1 || jsonRows[0].Weight != 0 || jsonRows[0].Note != "Rare blade" {
+		t.Fatalf("jsonRows = %+v", jsonRows)
+	}
 
-	// 3. Required on a Both-side column (`item`) is STILL enforced by LoadYAML.
+	// 3. Required on a Both-side column (`item`) is STILL enforced by LoadYAML, LoadCSV, and LoadJSON.
 	const missingBothReq = "version: 1\nrows:\n  - id: d1\n    note: Rare blade\n"
 	if _, err := datatable.LoadYAML[dropRow]("drops.yaml", []byte(missingBothReq)); !errors.Is(err, datatable.ErrConstraint) {
 		t.Fatalf("LoadYAML missing Both required column error = %v, want ErrConstraint", err)
+	}
+	if _, err := datatable.LoadCSV[dropRow]("drops.csv", []byte("id,note\nd1,Rare blade\n")); !errors.Is(err, datatable.ErrConstraint) {
+		t.Fatalf("LoadCSV missing Both required column error = %v, want ErrConstraint", err)
+	}
+	if _, err := datatable.LoadJSON[dropRow]("drops.json", []byte(`[{"id":"d1","note":"Rare blade"}]`)); !errors.Is(err, datatable.ErrConstraint) {
+		t.Fatalf("LoadJSON missing Both required column error = %v, want ErrConstraint", err)
 	}
 
 	// 4. Value constraints on a server column ARE still enforced if the cell is present.
 	const badServerValue = "version: 1\nrows:\n  - id: d1\n    item: sword\n    weight: -1\n"
 	if _, err := datatable.LoadYAML[dropRow]("drops.yaml", []byte(badServerValue)); !errors.Is(err, datatable.ErrConstraint) {
 		t.Fatalf("LoadYAML negative server weight error = %v, want ErrConstraint", err)
+	}
+}
+
+func TestEmbeddedStructSideTags(t *testing.T) {
+	type baseColumns struct {
+		ID     string  `table:"id,key"`
+		Weight float64 `table:"weight,server"`
+	}
+	type fullRow struct {
+		baseColumns
+		Note string `table:"note,client"`
+	}
+	rt, err := datatable.RowTypeFor[fullRow]()
+	if err != nil {
+		t.Fatalf("RowTypeFor[fullRow]: %v", err)
+	}
+	clientCols := rt.ColumnsForSide(datatable.Client)
+	if len(clientCols) != 2 || clientCols[0].Name != "id" || clientCols[1].Name != "note" {
+		t.Fatalf("ColumnsForSide(Client) = %+v, want [id note]", clientCols)
+	}
+	out, err := datatable.MarshalYAMLSide([]fullRow{{baseColumns: baseColumns{ID: "d1", Weight: 0.4}, Note: "Hi"}}, datatable.Client)
+	if err != nil {
+		t.Fatalf("MarshalYAMLSide: %v", err)
+	}
+	if strings.Contains(string(out), "weight") || !strings.Contains(string(out), "note: Hi") {
+		t.Fatalf("unexpected embedded client output:\n%s", out)
 	}
 }
