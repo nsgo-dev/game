@@ -662,8 +662,13 @@ func TestLinesReadOutlastALoadAndTheBackground(t *testing.T) {
 	}
 
 	if nsgotest.Target() != "" {
-		// On a live target, SetEnvironment does not override Lifecycle; headless tests verify the background save hook.
+		// On a live target, SetEnvironment does not override Lifecycle; headless tests verify the leave save hook.
 		return
+	}
+	app.SetEnvironment(core.Environment{Lifecycle: core.LifecycleInactive})
+	_, n = restart(t, app)
+	if !slices.Contains(n.read, "river_02") {
+		t.Fatalf("after focus loss and a restart, the lines read are %v; want river_02 among them", n.read)
 	}
 	app.SetEnvironment(core.Environment{Lifecycle: core.LifecycleBackground})
 	_, n = restart(t, app)

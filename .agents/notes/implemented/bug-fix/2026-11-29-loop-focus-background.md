@@ -10,27 +10,25 @@ A loop stopped explicitly before its scope was disposed could still call its qui
 
 ## Decision
 
-`Loop` exposes `PauseOnLeave` with `LeaveNone`, `LeaveBackground`, and `LeaveInactive`. A matching transition calls `OnLeave` once and sets `Paused`; returning to active leaves the pause set until `SetPaused(false)`. A live run calls `OnLeave` during scope quit unless it already handled backgrounding. An explicitly stopped run leaves its scope-owned hook inert. The exported `Loop.HandleLeave` applies the same policy for a caller that tracks lifecycle itself, and the run calls it untracked so the callbacks' signal reads do not subscribe the lifecycle effect. `Actions.WatchLifecycle` observes the scope lifecycle and calls `Reset` whenever it is inactive or backgrounded.
+`Loop` exposes `PauseOnLeave` with `LeaveNone`, `LeaveBackground`, and `LeaveInactive`. A matching transition calls `OnLeave` once and sets `Paused`; returning to active leaves the pause set until `SetPaused(false)`. A live run calls `OnLeave` during scope quit unless it already handled backgrounding. An explicitly stopped run leaves its scope-owned hook inert. The exported `Loop.HandleLeave` applies the same policy for a caller that tracks lifecycle itself, and the run calls it untracked so the callbacks' signal reads do not subscribe the lifecycle effect. `Actions.WatchLifecycle` observes the scope lifecycle and calls `Reset` (untracked) whenever it is inactive or backgrounded.
 
-`shmup2d` uses its game-owned pause on focus loss and backgrounding. This keeps its existing menu, input reset and music pause together, and the menu's Resume action lifts the same pause.
-
-The other templates and tutorial chapter that bind gameplay actions call `Actions.WatchLifecycle` directly. Their save and pause effects remain focused on their existing background behavior, while held input is released on both inactive and background transitions.
+`shmup2d` and `rhythm` wire their game-owned pause functions to `Loop.OnLeave` rather than setting `PauseOnLeave`, keeping their pause menus, music clocks/audio, and Resume buttons synchronized while pausing on both focus loss and backgrounding. `visualnovel`, `idle`, and `rpg2d` wire their save callbacks to `Loop.OnLeave`, so leaving the front and quitting share one save path (with `idle` keeping a separate background watcher only to credit offline progress on return). All gameplay templates, `cryptquest`, `starburst`, and `tutorial/ch09-ship` call `Actions.WatchLifecycle` directly.
 
 ## Alternatives considered
 
 - Keep lifecycle handling in each game: rejected because copied effects differed between inactive and background states and left held input stuck.
 - Resume automatically on return: rejected because returning to gameplay without the pause menu can advance state before the player is ready.
 - Give every run a separate quit-handler scope. This would remove the callback immediately on stop, but would introduce a second scope lifecycle just for a hook that can use the existing run state.
-- Use the shared sticky loop pause for `shmup2d`. The template still pins a published game module without the loop policy. The game-owned pause also already connects the menu, input and audio to Resume.
+- Use `Loop.PauseOnLeave` directly in `shmup2d` and `rhythm`: rejected because both templates run their title/menu scenes on the same loop and lift gameplay pause through game-owned Resume handlers that also control audio/clocks, so `OnLeave` calling `setPaused(true)` / `pause()` avoids a sticky loop pause that Resume would never clear.
 
 ## Consequences
 
-The zero-value loop keeps the previous background-only behavior, while templates that need interruption safety opt into `PauseOnLeave`. Existing save callbacks can move to `OnLeave`, and input watchers release all transient state in one place. A game must explicitly unpause after returning to the foreground.
+The zero-value loop keeps the previous background-only behavior, while templates that need interruption safety opt into `PauseOnLeave` or `OnLeave`. Save and pause callbacks share one untracked lifecycle and quit hook in `Loop.OnLeave`, and input watchers release all transient state in one place. A game must explicitly unpause after returning to the foreground.
 
 ## Verification
 
-`TestOnLeaveAtQuitOnlyRunsForLiveLoop` drives real NSGo lifecycle state and runs the host's shutdown hooks. It checks active, inactive, and background quit ordering with a stopped run and its replacement sharing the same scope.
+`TestPauseOnLeaveFiresOnPauseOnceAcrossInactiveAndBackground` and `TestOnLeaveAtQuitOnlyRunsForLiveLoop` drive real NSGo lifecycle state and host shutdown hooks across active, inactive, and background transitions.
 
-`TestLifecycleLossPausesTheRun` checks that `shmup2d` shows the pause menu, stops stepping while inactive or backgrounded, stays paused on return, and resumes on the player's action.
+`TestLifecycleLossPausesTheRun` (`shmup2d`) and `TestLosingTheFocusPauses` (`rhythm`) check that both inactive and background transitions pause the run, stay paused on return, and resume on the player's action.
 
-The template and tutorial source checks cover lifecycle watcher registration alongside their existing playthrough and pause tests.
+`TestReadLinesPersistAcrossLoadsAndReloads` (`visualnovel`), `TestFocusLossSavesProgress` (`idle`), and `TestWatchLifecycleReleasesHeldKeysWhenTheAppLeavesActive` (`pkg/input`) verify focus-loss saving and input release across inactive and background transitions.

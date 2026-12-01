@@ -1,7 +1,6 @@
 package main
 
 import (
-	"context"
 	"errors"
 	"fmt"
 	"time"
@@ -132,7 +131,13 @@ func newHearthGame(cx *core.Scope, data *hearthData) *hearthGame {
 	g.actions.WatchGamepads(cx)
 	g.actions.WatchLifecycle(cx)
 
-	loop := &game.Loop{Rate: 60, Update: g.update, FrameTime: func(dt time.Duration) { g.quality.Observe(dt) }, Draw: func(float64) { g.tick.Update(func(n uint64) uint64 { return n + 1 }) }}
+	loop := &game.Loop{
+		Rate:      60,
+		OnLeave:   func(bool) { g.save() },
+		Update:    g.update,
+		FrameTime: func(dt time.Duration) { g.quality.Observe(dt) },
+		Draw:      func(float64) { g.tick.Update(func(n uint64) uint64 { return n + 1 }) },
+	}
 	loop.Run(cx)
 
 	// Time in the background earns offline progress when the app comes back; the loop itself pauses there.
@@ -140,7 +145,6 @@ func newHearthGame(cx *core.Scope, data *hearthData) *hearthGame {
 		background := cx.Env().Lifecycle() == core.LifecycleBackground
 		cx.Untrack(func() { g.setBackground(background) })
 	})
-	cx.OnQuit(func(context.Context) { g.save() })
 	return g
 }
 
@@ -184,14 +188,13 @@ func (g *hearthGame) returnFrom(last, now time.Time) {
 	g.save()
 }
 
-// setBackground saves on the way to the background and credits the time away on the way back.
+// setBackground credits time away when the app returns from the background; Loop.OnLeave saves on leaving.
 func (g *hearthGame) setBackground(background bool) {
 	if background == g.background {
 		return
 	}
 	g.background = background
 	if background {
-		g.save()
 		return
 	}
 	g.returnFrom(g.seen, g.cx.WallTime())

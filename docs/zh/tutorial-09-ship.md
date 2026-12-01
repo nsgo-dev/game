@@ -67,17 +67,29 @@ func TestIconIsUpToDate(t *testing.T) {
 
 ## 失去焦点时暂停
 
-应用在后台时，`game.Loop` 本来就不运行更新；但应用只是处于非活动状态时，循环会继续前进：来电响铃时、打开应用切换器时，或者桌面上另一个窗口拿到焦点时。离开一下的玩家回来时应该看到暂停菜单，而不是发现星星在他离开时已经落下。一个副作用监视应用的生命周期，只要应用不处于活动状态，就暂停正在进行的游戏：
+应用在后台时，`game.Loop` 本来就不运行更新；但应用只是处于非活动状态时，循环会继续前进：来电响铃时、打开应用切换器时，或者桌面上另一个窗口拿到焦点时。离开一下的玩家回来时应该看到暂停菜单，而不是发现星星在他离开时已经落下。在循环上设置 `PauseOnLeave: game.LeaveInactive` 与 `OnLeave`，并在输入上调用 `WatchLifecycle`，每次离开前台时释放仍按着的输入：
 
 ```go
-cx.Effect(func() {
-	if cx.Env().Lifecycle() != core.LifecycleActive && s.phase.GetUntracked() == phasePlaying {
-		s.setPhase(phasePaused)
-	}
-})
+s.actions.WatchLifecycle(cx)
+
+s.loop = &game.Loop{
+	Rate:         60,
+	PauseOnLeave: game.LeaveInactive,
+	OnLeave: func(bool) {
+		if s.phase.GetUntracked() == phasePlaying {
+			s.setPhase(phasePaused)
+		}
+	},
+	Update: s.update,
+	Draw: func(alpha float64) {
+		s.alpha = alpha
+		s.frame.Update(func(n uint64) uint64 { return n + 1 })
+	},
+}
+s.loop.Run(cx)
 ```
 
-只要它读过的信号变化，`cx.Effect` 就会再次运行它的函数。这里它只读取生命周期：阶段是用 untracked 方式读取的，所以开始或暂停游戏不会触发它。
+每当应用离开 `LifecycleActive` 时，`Loop.Run` 会以 untracked 方式调用 `OnLeave` 并暂停循环一次，切回前台后不会自动取消暂停。
 
 `TestLosingTheFocusPausesTheGame` 用 `app.SetEnvironment` 先让应用进入非活动状态、再把它送到后台，每次都把它带回来，然后找到暂停菜单。
 

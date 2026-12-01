@@ -67,17 +67,29 @@ A game with drawn art keeps its icon in `assets/` and skips the generator.
 
 ## Pause when the app loses the focus
 
-`game.Loop` already runs no updates while the app is in the background, but it keeps stepping while the app is only inactive: while a call rings, while the app switcher is open, or while another window has the focus on a desktop. A player who looks away should come back to the pause menu, not to stars that fell while they were gone. An effect watches the app's lifecycle and pauses a game in play whenever the app is not active:
+`game.Loop` already runs no updates while the app is in the background, but it keeps stepping while the app is only inactive: while a call rings, while the app switcher is open, or while another window has the focus on a desktop. A player who looks away should come back to the pause menu, not to stars that fell while they were gone. Set `PauseOnLeave: game.LeaveInactive` and `OnLeave` on the loop, and call `WatchLifecycle` on the actions so held input is released on every leave:
 
 ```go
-cx.Effect(func() {
-	if cx.Env().Lifecycle() != core.LifecycleActive && s.phase.GetUntracked() == phasePlaying {
-		s.setPhase(phasePaused)
-	}
-})
+s.actions.WatchLifecycle(cx)
+
+s.loop = &game.Loop{
+	Rate:         60,
+	PauseOnLeave: game.LeaveInactive,
+	OnLeave: func(bool) {
+		if s.phase.GetUntracked() == phasePlaying {
+			s.setPhase(phasePaused)
+		}
+	},
+	Update: s.update,
+	Draw: func(alpha float64) {
+		s.alpha = alpha
+		s.frame.Update(func(n uint64) uint64 { return n + 1 })
+	},
+}
+s.loop.Run(cx)
 ```
 
-`cx.Effect` runs its function again whenever a signal it read changes. It reads the lifecycle and nothing else: the phase is read untracked, so starting or pausing a game does not run it.
+`Loop.Run` calls `OnLeave` untracked whenever the app leaves `LifecycleActive` and pauses the loop once without unpausing on return.
 
 `TestLosingTheFocusPausesTheGame` makes the app inactive, then sends it to the background, with `app.SetEnvironment`, brings it back each time, and finds the pause menu.
 

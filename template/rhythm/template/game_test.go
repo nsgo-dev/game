@@ -249,16 +249,36 @@ func TestPauseStopsTheChart(t *testing.T) {
 	}
 }
 
-// TestLosingTheFocusPauses has the window lose the focus mid-chart, which pauses it.
+// TestLosingTheFocusPauses has the window lose the focus or go to the background mid-chart, pausing it until the player resumes.
 func TestLosingTheFocusPauses(t *testing.T) {
-	app, g := startGame(t)
-	app.Key("enter")
-	app.Advance(stepTime)
-	app.Advance(time.Second)
-	app.SetEnvironment(core.Environment{Lifecycle: core.LifecycleBackground})
-	app.Advance(stepTime)
-	if !g.paused.Get() {
-		t.Fatal("going to the background did not pause")
+	for _, tc := range []struct {
+		name      string
+		lifecycle core.Lifecycle
+	}{
+		{"inactive", core.LifecycleInactive},
+		{"background", core.LifecycleBackground},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			app, g := startGame(t)
+			app.Key("enter")
+			app.Advance(stepTime)
+			app.Advance(time.Second)
+			app.SetEnvironment(core.Environment{Lifecycle: tc.lifecycle})
+			app.Advance(stepTime)
+			if !g.paused.Get() {
+				t.Fatalf("%s did not pause", tc.name)
+			}
+			app.SetEnvironment(core.Environment{Lifecycle: core.LifecycleActive})
+			app.Advance(stepTime)
+			if !g.paused.Get() {
+				t.Fatalf("returning from %s unpaused without Resume", tc.name)
+			}
+			app.Key("enter")
+			app.Advance(stepTime)
+			if g.paused.Get() {
+				t.Fatal("Resume did not unpause")
+			}
+		})
 	}
 }
 

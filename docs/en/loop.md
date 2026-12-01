@@ -14,20 +14,22 @@ Displays run at different refresh rates (60 Hz, 90 Hz, 120 Hz, or variable). If 
 
 ```go
 type Loop struct {
-	Rate        int                    // updates a second, 60 when 0
-	MaxSteps    int                    // most updates one frame runs, max(1, Rate/10) when 0
-	Paused      bool                   // stops Update from advancing with display time
-	PausedAwake time.Duration          // how long to keep the display awake while paused or OnDemand-idle
-	TimeScale   float64                // simulated time multiplier, 1 when <= 0 or non-finite
-	DrawRate    int                    // caps Draw calls per second, uncapped when <= 0
-	MatchDisplayToRate bool             // asks the display to use Rate when DrawRate is uncapped
-	OnDemand    bool                   // skips Draw on frames without Update unless MarkDirty was called
-	Idle        func() bool            // with OnDemand, skips both Update and Draw while returning true
-	Immersive   bool                   // hides phone system bars while unpaused
-	Update      func(dt time.Duration) // moves the game on by dt, always 1/Rate seconds
-	Draw        func(alpha float64)    // draws the frame, alpha in [0, 1)
-	FrameTime   func(dt time.Duration) // receives each frame's length before updates
-	OnPause     func(paused bool)      // runs whenever Paused changes
+	Rate               int                    // updates a second, 60 when 0
+	MaxSteps           int                    // most updates one frame runs, max(1, Rate/10) when 0
+	Paused             bool                   // stops Update from advancing with display time
+	PauseOnLeave       LeaveMode              // LeaveNone, LeaveBackground, or LeaveInactive
+	PausedAwake        time.Duration          // how long to keep the display awake while paused or OnDemand-idle
+	TimeScale          float64                // simulated time multiplier, 1 when <= 0 or non-finite
+	DrawRate           int                    // caps Draw calls per second, uncapped when <= 0
+	MatchDisplayToRate bool                   // asks the display to use Rate when DrawRate is uncapped
+	OnDemand           bool                   // skips Draw on frames without Update unless MarkDirty was called
+	Idle               func() bool            // with OnDemand, skips both Update and Draw while returning true
+	Immersive          bool                   // hides phone system bars while unpaused
+	Update             func(dt time.Duration) // moves the game on by dt, always 1/Rate seconds
+	Draw               func(alpha float64)    // draws the frame, alpha in [0, 1)
+	FrameTime          func(dt time.Duration) // receives each frame's length before updates
+	OnPause            func(paused bool)      // runs whenever Paused changes
+	OnLeave            func(background bool)  // runs once on focus loss, backgrounding, or quit
 }
 
 func (l *Loop) Run(cx *core.Scope) (stop func())
@@ -37,6 +39,7 @@ func (l *Loop) Step(n int)
 func (l *Loop) StepOnce()
 func (l *Loop) StepNow(n int) int
 func (l *Loop) MarkDirty()
+func (l *Loop) HandleLeave(background bool)
 ```
 
 On each display frame from NSGo's `RequestAnimationFrame`:
@@ -134,7 +137,7 @@ loop.Run(cx)
 - `SetPaused` calls `OnPause` immediately whenever the paused state changes (repeating the same value does nothing).
 - Editing `Paused` directly calls `OnPause` on the next frame, or in the same frame when `Update` changes it.
 - If `Paused` is already `true` when `Run` starts, `Run` calls `OnPause(true)`.
-- Backgrounding does not call `OnPause`; both `Loop.Run` and `sound.NewMixer` watch `core.Env.Lifecycle` directly so backgrounding pauses and resumes everything in sync without clearing an open pause menu.
+- With the default `PauseOnLeave: LeaveNone`, backgrounding does not call `OnPause`; both `Loop.Run` and `sound.NewMixer` watch `core.Env.Lifecycle` directly so backgrounding pauses and resumes everything in sync without clearing an open pause menu. With `LeaveBackground` or `LeaveInactive`, a matching leave transition calls `SetPaused(true)`, which calls `OnPause(true)` once.
 
 ## Scaling time (`TimeScale`)
 

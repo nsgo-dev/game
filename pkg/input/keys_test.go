@@ -366,6 +366,14 @@ func TestWatchLifecycleReleasesHeldKeysWhenTheAppLeavesActive(t *testing.T) {
 			if h.actions.Pressed("jump") {
 				t.Fatal("jump still pressed after the app left the active state")
 			}
+			// Returning to active keeps the action released until the player presses again.
+			h.app.SetEnvironment(core.Environment{OS: core.OSWindows, Idiom: core.IdiomDesktop, Lifecycle: core.LifecycleActive})
+			h.step()
+			expectState(t, "released on return", h.last("jump"), stepState{})
+			h.app.KeyUp("space")
+			h.app.KeyDown("space")
+			h.step()
+			expectState(t, "re-pressed after return", h.last("jump"), stepState{pressed: true, justPressed: true})
 		})
 	}
 }

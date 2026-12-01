@@ -116,6 +116,52 @@ func TestPauseOnLeavePausesOnceAndStaysPausedOnReturn(t *testing.T) {
 	}
 }
 
+func TestPauseOnLeaveFiresOnPauseOnceAcrossInactiveAndBackground(t *testing.T) {
+	updates := 0
+	var pauses []bool
+	var leaves []bool
+	l := &game.Loop{
+		PauseOnLeave: game.LeaveInactive,
+		Update:       func(time.Duration) { updates++ },
+		OnPause:      func(paused bool) { pauses = append(pauses, paused) },
+		OnLeave:      func(bg bool) { leaves = append(leaves, bg) },
+	}
+	app := start(t, l)
+	app.Advance(time.Second / 60)
+	if updates == 0 {
+		t.Fatal("loop did not step while active")
+	}
+
+	app.SetEnvironment(core.Environment{Lifecycle: core.LifecycleInactive})
+	app.Advance(time.Second / 60)
+	app.SetEnvironment(core.Environment{Lifecycle: core.LifecycleBackground})
+	app.Advance(time.Second)
+	app.SetEnvironment(core.Environment{Lifecycle: core.LifecycleInactive})
+	app.Advance(time.Second / 60)
+	app.SetEnvironment(core.Environment{Lifecycle: core.LifecycleActive})
+	pausedUpdates := updates
+	app.Advance(time.Second)
+
+	if !slices.Equal(pauses, []bool{true}) {
+		t.Fatalf("OnPause got %v, want [true]", pauses)
+	}
+	if !slices.Equal(leaves, []bool{false, true}) {
+		t.Fatalf("OnLeave got %v, want [false true]", leaves)
+	}
+	if !l.Paused || updates != pausedUpdates {
+		t.Fatalf("returned unpaused: paused=%v updates=%d want true and %d", l.Paused, updates, pausedUpdates)
+	}
+
+	l.SetPaused(false)
+	app.Advance(time.Second / 60)
+	if !slices.Equal(pauses, []bool{true, false}) {
+		t.Fatalf("OnPause after explicit resume got %v, want [true false]", pauses)
+	}
+	if updates <= pausedUpdates {
+		t.Fatal("explicit unpause did not resume updates")
+	}
+}
+
 func TestOnLeaveRunsForBackground(t *testing.T) {
 	leaves := 0
 	l := &game.Loop{OnLeave: func(bool) { leaves++ }}

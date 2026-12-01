@@ -421,6 +421,21 @@ func TestBellowsFlareRefillsWhileAwayAndPersists(t *testing.T) {
 	}
 }
 
+func TestFocusLossSavesProgress(t *testing.T) {
+	app, g := startGame(t)
+	g.h.embers = idle.New(1234)
+	app.SetEnvironment(core.Environment{Lifecycle: core.LifecycleInactive})
+	entries := map[string]string{}
+	storage := app.Storage()
+	for _, k := range storage.Keys() {
+		entries[k], _ = storage.GetItem(k)
+	}
+	_, g2 := startGame(t, nsgotest.Storage(entries), nsgotest.WallTime(app.Clock.WallTime()))
+	if g2.h.embers.Cmp(idle.New(1234)) < 0 {
+		t.Fatalf("reloaded embers = %v, want at least 1234 after inactive save", g2.h.embers)
+	}
+}
+
 // TestUnreadableSaveIsNotOverwritten starts on a save that does not decode and checks the game runs without saving over it.
 func TestUnreadableSaveIsNotOverwritten(t *testing.T) {
 	app, _ := startGame(t, nsgotest.Storage(map[string]string{savePrefix + ".slot." + saveSlot: "{not json"}))

@@ -225,14 +225,6 @@ func newRhythmGame(cx *core.Scope) *rhythmGame {
 	g.actions.WatchGamepads(cx)
 	g.actions.WatchLifecycle(cx)
 	cx.Effect(func() {
-		background := cx.Env().Lifecycle() == core.LifecycleBackground
-		cx.Untrack(func() {
-			if background {
-				g.pause()
-			}
-		})
-	})
-	cx.Effect(func() {
 		keys, codes := core.KeysDown(cx), core.KeyCodesDown(cx)
 		cx.Untrack(func() { g.keysChanged(keys, codes) })
 	})
@@ -250,7 +242,8 @@ func newRhythmGame(cx *core.Scope) *rhythmGame {
 	loop := &game.Loop{
 		Rate: stepRate,
 		// A chart pauses as the window loses the focus or goes to the background, so no note falls while the player is away. The chart's own pause, not the loop's PauseOnLeave, stops it: the pause menu's Resume restarts the music clock, and a sticky loop pause would never be lifted.
-		Update: g.update,
+		OnLeave: func(bool) { g.pause() },
+		Update:  g.update,
 		FrameTime: func(dt time.Duration) {
 			if g.screen.GetUntracked() == screenPlay && !g.paused.GetUntracked() {
 				g.quality.Observe(dt)

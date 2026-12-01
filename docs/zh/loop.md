@@ -14,20 +14,22 @@ import "github.com/nsgo-dev/game"
 
 ```go
 type Loop struct {
-	Rate        int                    // 每秒更新次数，0 表示 60
-	MaxSteps    int                    // 单帧最多运行的更新次数，0 表示 max(1, Rate/10)
-	Paused      bool                   // 停止 Update 随显示时间推进
-	PausedAwake time.Duration          // 暂停或 OnDemand 空闲后保持屏幕常亮的宽限期
-	TimeScale   float64                // 模拟时间倍率，<= 0 或非有限数时取 1
-	DrawRate    int                    // 限制每秒最多调用 Draw 的次数，<= 0 表示不限制
-	MatchDisplayToRate bool             // DrawRate 未设置时请求显示器使用 Rate
-	OnDemand    bool                   // 未运行 Update 的帧跳过 Draw，除非调用了 MarkDirty
-	Idle        func() bool            // 配合 OnDemand 使用，返回 true 时同时跳过 Update 和 Draw
-	Immersive   bool                   // 未暂停时隐藏手机系统栏
-	Update      func(dt time.Duration) // 按固定步长 dt（始终为 1/Rate 秒）推进游戏状态
-	Draw        func(alpha float64)    // 绘制这一帧，alpha 在 [0, 1) 之间
-	FrameTime   func(dt time.Duration) // 在本帧更新前接收帧长
-	OnPause     func(paused bool)      // Paused 状态变化时回调
+	Rate               int                    // 每秒更新次数，0 表示 60
+	MaxSteps           int                    // 单帧最多运行的更新次数，0 表示 max(1, Rate/10)
+	Paused             bool                   // 停止 Update 随显示时间推进
+	PauseOnLeave       LeaveMode              // LeaveNone、LeaveBackground 或 LeaveInactive
+	PausedAwake        time.Duration          // 暂停或 OnDemand 空闲后保持屏幕常亮的宽限期
+	TimeScale          float64                // 模拟时间倍率，<= 0 或非有限数时取 1
+	DrawRate           int                    // 限制每秒最多调用 Draw 的次数，<= 0 表示不限制
+	MatchDisplayToRate bool                   // DrawRate 未设置时请求显示器使用 Rate
+	OnDemand           bool                   // 未运行 Update 的帧跳过 Draw，除非调用了 MarkDirty
+	Idle               func() bool            // 配合 OnDemand 使用，返回 true 时同时跳过 Update 和 Draw
+	Immersive          bool                   // 未暂停时隐藏手机系统栏
+	Update             func(dt time.Duration) // 按固定步长 dt（始终为 1/Rate 秒）推进游戏状态
+	Draw               func(alpha float64)    // 绘制这一帧，alpha 在 [0, 1) 之间
+	FrameTime          func(dt time.Duration) // 在本帧更新前接收帧长
+	OnPause            func(paused bool)      // Paused 状态变化时回调
+	OnLeave            func(background bool)  // 失去焦点、进入后台或退出时触发一次
 }
 
 func (l *Loop) Run(cx *core.Scope) (stop func())
@@ -37,6 +39,7 @@ func (l *Loop) Step(n int)
 func (l *Loop) StepOnce()
 func (l *Loop) StepNow(n int) int
 func (l *Loop) MarkDirty()
+func (l *Loop) HandleLeave(background bool)
 ```
 
 在 NSGo 的 `RequestAnimationFrame` 触发每个显示帧时：
@@ -134,7 +137,7 @@ loop.Run(cx)
 - 暂停状态变化时，`SetPaused` 会立即调用 `OnPause`（重复设置相同值不会再次触发）。
 - 直接修改 `Paused` 字段会在下一帧触发 `OnPause`（若在 `Update` 中修改，则在同一帧触发）。
 - 如果调用 `Run` 时 `Paused` 已经为 `true`，`Run` 会先调用一次 `OnPause(true)`。
-- 应用切入后台不会触发 `OnPause`；`Loop.Run` 和 `sound.NewMixer` 都直接监听 `core.Env.Lifecycle`，因此在切入后台和切回前台时两者同步暂停和恢复，且不会清除仍然打开的暂停菜单状态。
+- 在默认的 `PauseOnLeave: LeaveNone` 下，应用切入后台不会触发 `OnPause`；`Loop.Run` 和 `sound.NewMixer` 都直接监听 `core.Env.Lifecycle`，因此在切入后台和切回前台时两者同步暂停和恢复，且不会清除仍然打开的暂停菜单状态。设置为 `LeaveBackground` 或 `LeaveInactive` 时，匹配的离开事件会调用 `SetPaused(true)`，从而触发一次 `OnPause(true)`。
 
 ## 缩放模拟时间（`TimeScale`）
 

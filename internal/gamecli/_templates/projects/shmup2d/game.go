@@ -137,17 +137,12 @@ func newShooter(cx *core.Scope) (*shooter, error) {
 	g.bombSpr.Alpha = 0.7
 	g.bombIcon = sprite.Batch{Atlas: data.atlas, Sprites: []*sprite.Sprite{&g.bombSpr}}
 
-	// The run's pause stops gameplay on focus loss or backgrounding. Resume in the pause menu lifts it when the player returns.
-	cx.Effect(func() {
-		if cx.Env().Lifecycle() != core.LifecycleActive {
-			g.setPaused(true)
-		}
-	})
-
 	g.loop = game.Loop{
 		Rate:      60,
 		Immersive: true,
-		Update:    g.update,
+		// The run's pause stops gameplay on focus loss or backgrounding. Resume in the pause menu lifts it when the player returns.
+		OnLeave: func(bool) { g.setPaused(true) },
+		Update:  g.update,
 		FrameTime: func(dt time.Duration) {
 			if g.phase.GetUntracked() == phasePlaying && !g.paused.GetUntracked() {
 				g.quality.Observe(dt)
