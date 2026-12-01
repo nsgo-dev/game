@@ -857,13 +857,23 @@ func (f hudOverlayFS) Open(name string) (fs.File, error) {
 		}
 	}
 	if f.baseDir != "" {
-		abs := filepath.Join(f.baseDir, filepath.FromSlash(clean))
 		if f.ed != nil && f.ed.ProjectPath != "" {
+			abs := filepath.Join(f.baseDir, filepath.FromSlash(clean))
 			if err := f.ed.checkHUDProjectSymlink(abs, true); err != nil {
 				return nil, &fs.PathError{Op: "open", Path: name, Err: fs.ErrPermission}
 			}
 		}
-		data, err := os.ReadFile(abs)
+		root, err := os.OpenRoot(f.baseDir)
+		if err != nil {
+			return nil, err
+		}
+		defer root.Close()
+		file, err := root.Open(filepath.FromSlash(clean))
+		if err != nil {
+			return nil, err
+		}
+		defer file.Close()
+		data, err := io.ReadAll(file)
 		if err != nil {
 			return nil, err
 		}
