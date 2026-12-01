@@ -321,3 +321,26 @@ func TestLibraryLoadPanicCleansUpInflightAndUnblocksWaiters(t *testing.T) {
 		t.Fatalf("mat.Name = %q, want Stone", mat.Name)
 	}
 }
+
+func TestLibrarySourceFollowsLoadAndRelease(t *testing.T) {
+	const path = "materials/stone.material.yaml"
+	data := []byte("type: material\nversion: 1\nbaseColor: '#111111'\n")
+	lib := resource.NewLibrary(fstest.MapFS{path: &fstest.MapFile{Data: data}})
+
+	if _, ok := lib.Source(path); ok {
+		t.Fatal("Source reported bytes before Load")
+	}
+	if _, err := lib.Load(path); err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	got, ok := lib.Source(path)
+	if !ok || string(got) != string(data) {
+		t.Fatalf("Source after Load = %q, %v; want %q, true", got, ok, data)
+	}
+	if !lib.Release(path) {
+		t.Fatal("Release returned false for directly loaded path")
+	}
+	if got, ok := lib.Source(path); ok {
+		t.Fatalf("Source after Release = %q, true; want released bytes dropped", got)
+	}
+}
