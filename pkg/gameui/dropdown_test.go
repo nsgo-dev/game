@@ -5,6 +5,7 @@ import (
 	"image"
 	"image/color"
 	"image/png"
+	"math"
 	"testing"
 	"time"
 
@@ -911,4 +912,241 @@ func TestDropdownAndContextMenuScreenshots(t *testing.T) {
 	})
 	app.Settle()
 	app.Screenshot("dropdown-menus/context-menu-after")
+}
+
+func TestMenuEdgeCasesCyclesClampingReentrancyAndLongPress(t *testing.T) {
+	// 1. Empty items, all-disabled/all-separator items, negative/out-of-range Selected.
+	emptyDD := &gameui.Dropdown{Placeholder: "None", Selected: -5, Width: 160, Height: 32}
+	emptyMB := &gameui.MenuButton{Text: "Empty", Width: 120, Height: 32}
+	allDisDD := &gameui.Dropdown{
+		Items: []gameui.MenuItem{
+			{Separator: true},
+			{ID: "x", Text: "Disabled", Disabled: true},
+		},
+		Selected:    99,
+		Placeholder: "Pick",
+		Width:       160,
+		Height:      32,
+	}
+	root := gameui.NewRoot(&gameui.VBox{Children: []gameui.Widget{emptyDD, emptyMB, allDisDD}})
+	layers := gameui.NewLayers(root)
+	layers.Layout(core.Bounds{Size: core.Size{Width: 400, Height: 300}})
+
+	if emptyDD.SelectedID() != "" || emptyDD.SelectedText() != "None" {
+		t.Fatalf("negative Selected: id=%q text=%q", emptyDD.SelectedID(), emptyDD.SelectedText())
+	}
+	if emptyDD.Open() != nil || emptyDD.IsOpen() {
+		t.Fatal("empty Dropdown should not open")
+	}
+	if emptyMB.Open() != nil || emptyMB.IsOpen() {
+		t.Fatal("empty MenuButton should not open")
+	}
+	if layers.OpenMenu(gameui.Menu{}, gameui.MenuAt(core.Bounds{}), nil) != nil {
+		t.Fatal("empty OpenMenu should return nil")
+	}
+	if allDisDD.SelectedID() != "" || allDisDD.SelectedText() != "Pick" {
+		t.Fatalf("out-of-range Selected: id=%q text=%q", allDisDD.SelectedID(), allDisDD.SelectedText())
+	}
+	disLayer := allDisDD.Open()
+	if disLayer == nil || disLayer.MenuSelectedIndex() != -1 {
+		t.Fatalf("all-disabled dropdown should open with selected=-1, got layer=%v sel=%d", disLayer, disLayer.MenuSelectedIndex())
+	}
+	layers.HandleAction(gameui.NavDown)
+	layers.HandleAction(gameui.NavConfirm)
+	if disLayer.Closed() {
+		t.Fatal("confirming with no selectable items should not crash or select")
+	}
+	layers.HandleAction(gameui.NavBack)
+	if !disLayer.Closed() {
+		t.Fatal("NavBack should close all-disabled menu")
+	}
+
+	// 2. Cyclic submenu graphs (self-cycle and 2-cycle) and deep chain cap.
+	var selfMenu gameui.Menu
+	selfMenu.Items = []gameui.MenuItem{{ID: "loop", Text: "Loop", Submenu: &selfMenu}}
+	selfLayer := layers.OpenMenu(selfMenu, gameui.MenuAt(core.Bounds{Size: core.Size{Width: 100, Height: 30}}), nil)
+	layers.HandleAction(gameui.NavRight)
+	if selfLayer.MenuDepth() != 1 {
+		t.Fatalf("self-cyclic submenu should be refused, depth=%d", selfLayer.MenuDepth())
+	}
+	selfLayer.Close()
+
+	var cycA, cycB gameui.Menu
+	cycA.Items = []gameui.MenuItem{{ID: "to_b", Text: "To B", Submenu: &cycB}}
+	cycB.Items = []gameui.MenuItem{{ID: "to_a", Text: "To A", Submenu: &cycA}}
+	cycLayer := layers.OpenMenu(cycA, gameui.MenuAt(core.Bounds{Size: core.Size{Width: 100, Height: 30}}), nil)
+	layers.HandleAction(gameui.NavRight) // depth 2 (B)
+	layers.HandleAction(gameui.NavRight) // back to A -> refused
+	if cycLayer.MenuDepth() != 2 {
+		t.Fatalf("2-cycle submenu should stop at depth 2, got %d", cycLayer.MenuDepth())
+	}
+	cycLayer.Close()
+
+	// Deep acyclic chain of 25 levels should stop at max depth (16).
+	deep := &gameui.Menu{Items: []gameui.MenuItem{{ID: "leaf", Text: "Leaf"}}}
+	for range 25 {
+		deep = &gameui.Menu{Items: []gameui.MenuItem{{ID: "next", Text: "Next", Submenu: deep}}}
+	}
+	deepLayer := layers.OpenMenu(*deep, gameui.MenuAt(core.Bounds{Size: core.Size{Width: 100, Height: 30}}), nil)
+	for range 30 {
+		layers.HandleAction(gameui.NavRight)
+	}
+	if deepLayer.MenuDepth() > 16 {
+		t.Fatalf("deep submenu chain should be capped, depth=%d", deepLayer.MenuDepth())
+	}
+	deepLayer.Close()
+
+	// 3. Placement NaN / Inf / negative / 0x0 / owner-below-safe clamping.
+	nan := core.Points(math.NaN())
+	posInf := core.Points(math.Inf(1))
+	negInf := core.Points(math.Inf(-1))
+	checkFiniteBounds := func(name string, b core.Bounds) {
+		t.Helper()
+		vals := []float64{float64(b.Origin.X), float64(b.Origin.Y), float64(b.Size.Width), float64(b.Size.Height)}
+		for _, v := range vals {
+			if math.IsNaN(v) || math.IsInf(v, 0) {
+				t.Fatalf("%s returned non-finite bounds: %+v", name, b)
+			}
+		}
+		if b.Size.Width < 0 || b.Size.Height < 0 {
+			t.Fatalf("%s returned negative size: %+v", name, b)
+		}
+	}
+	checkFiniteBounds("PlaceMenu zero safe", gameui.PlaceMenu(core.Bounds{Origin: core.Point{X: 10, Y: 10}}, core.Bounds{}, 120, 80).Bounds)
+	checkFiniteBounds("PlaceMenu NaN/Inf", gameui.PlaceMenu(
+		core.Bounds{Origin: core.Point{X: nan, Y: posInf}, Size: core.Size{Width: negInf, Height: nan}},
+		core.Bounds{Origin: core.Point{X: nan, Y: 0}, Size: core.Size{Width: 200, Height: posInf}},
+		nan, -50,
+	).Bounds)
+	checkFiniteBounds("PlaceMenuSheet NaN", gameui.PlaceMenuSheet(core.Bounds{Size: core.Size{Width: nan, Height: -10}}, posInf).Bounds)
+	checkFiniteBounds("PlaceSubmenu NaN", gameui.PlaceSubmenu(core.Bounds{Origin: core.Point{X: nan, Y: negInf}}, core.Bounds{Size: core.Size{Width: 100, Height: 100}}, posInf, nan).Bounds)
+	belowSafe := core.Bounds{Origin: core.Point{X: 0, Y: 0}, Size: core.Size{Width: 300, Height: 200}}
+	farOwner := core.Bounds{Origin: core.Point{X: 50, Y: 900}, Size: core.Size{Width: 100, Height: 30}}
+	clamped := gameui.PlaceMenu(farOwner, belowSafe, 120, 80)
+	if clamped.Bounds.Origin.Y+clamped.Bounds.Size.Height > belowSafe.Origin.Y+belowSafe.Size.Height {
+		t.Fatalf("PlaceMenu with owner far below safe escaped bottom: %+v", clamped.Bounds)
+	}
+
+	// 4. Focus restoration when anchor widget is unmounted (standalone Root and Layers).
+	anchorA := &gameui.Dropdown{
+		Items:  []gameui.MenuItem{{ID: "a", Text: "A"}},
+		Width:  120,
+		Height: 32,
+	}
+	survivor := &gameui.Button{Text: "Survivor", Width: 120, Height: 32}
+	box := &gameui.VBox{Children: []gameui.Widget{anchorA, survivor}}
+	standalone := gameui.NewRoot(box)
+	standalone.Layout(core.Bounds{Size: core.Size{Width: 400, Height: 300}})
+	standalone.SetFocus(anchorA)
+	anchorA.Open()
+	if !anchorA.IsOpen() {
+		t.Fatal("standalone dropdown should be open")
+	}
+	// Unmount anchorA before closing popup.
+	box.Children = []gameui.Widget{survivor}
+	standalone.Layout(core.Bounds{Size: core.Size{Width: 400, Height: 300}})
+	anchorA.Close()
+	if standalone.Focused() != survivor {
+		t.Fatalf("closing standalone popup after unmounting anchor should fall back to survivor, got %v", standalone.Focused())
+	}
+
+	// 5. Re-entrancy: reopening dropdown from inside OnSelect.
+	var reentrantDD *gameui.Dropdown
+	reopenCount := 0
+	reentrantDD = &gameui.Dropdown{
+		Items: []gameui.MenuItem{
+			{ID: "first", Text: "First"},
+			{ID: "second", Text: "Second"},
+		},
+		Width:  160,
+		Height: 32,
+		OnSelect: func(id string) {
+			if id == "first" && reopenCount == 0 {
+				reopenCount++
+				reentrantDD.Open()
+			}
+		},
+	}
+	reRoot := gameui.NewRoot(&gameui.VBox{Children: []gameui.Widget{reentrantDD}})
+	reLayers := gameui.NewLayers(reRoot)
+	reLayers.Layout(core.Bounds{Size: core.Size{Width: 400, Height: 300}})
+	reentrantDD.Open()
+	reLayers.HandleAction(gameui.NavConfirm) // picks "first" -> re-opens inside OnSelect
+	if reopenCount != 1 || !reentrantDD.IsOpen() {
+		t.Fatalf("re-entrant Open inside OnSelect failed: reopenCount=%d isOpen=%v", reopenCount, reentrantDD.IsOpen())
+	}
+	reentrantDD.Close()
+
+	// 6. MenuSheet back header row tap closes submenu and returns to root sheet.
+	sheetSub := gameui.Menu{Items: []gameui.MenuItem{{ID: "s1", Text: "Sub Item"}}}
+	sheetMenu := gameui.Menu{Items: []gameui.MenuItem{{ID: "parent", Text: "More", Submenu: &sheetSub}}}
+	sheetLayer := reLayers.OpenMenu(sheetMenu, gameui.MenuSheet(), nil)
+	reLayers.HandleAction(gameui.NavRight)
+	if sheetLayer.MenuDepth() != 2 || !sheetLayer.MenuSheet() {
+		t.Fatalf("expected sheet submenu depth=2, got depth=%d sheet=%v", sheetLayer.MenuDepth(), sheetLayer.MenuSheet())
+	}
+	// Back header sits at top of the sheet panel above item 0.
+	sb := sheetLayer.SubmenuBounds()
+	backTap := core.Point{X: sb.Origin.X + sb.Size.Width/2, Y: sb.Origin.Y + 20}
+	reLayers.OnPointerDown(backTap)
+	reLayers.OnPointerUp(backTap)
+	if sheetLayer.MenuDepth() != 1 || sheetLayer.Closed() {
+		t.Fatalf("tapping sheet back header should return to root sheet: depth=%d closed=%v", sheetLayer.MenuDepth(), sheetLayer.Closed())
+	}
+	sheetLayer.Close()
+
+	// 7. Touch long-press: cancel on move, cancel on touch up, cancel on unmount, AND no interference on normal Button.
+	plainClicks := 0
+	plainBtn := &gameui.Button{Text: "Plain", Width: 120, Height: 40, OnClick: func() { plainClicks++ }}
+	ctxCalls := 0
+	ctxBtn := &gameui.Button{Text: "WithCtx", Width: 120, Height: 40, OnContextMenu: func(core.Point) { ctxCalls++ }}
+	touchBox := &gameui.VBox{Spacing: 8, Children: []gameui.Widget{plainBtn, ctxBtn}}
+	touchRoot := gameui.NewRoot(touchBox)
+	touchLayers := gameui.NewLayers(touchRoot)
+	touchLayers.LongPressDuration = 200 * time.Millisecond
+	touchLayers.Layout(core.Bounds{Size: core.Size{Width: 400, Height: 300}})
+
+	// Holding plain button > 200ms with no OnContextMenu should still click on release.
+	plainPt := menuBoundsCenter(plainBtn.Bounds())
+	touchLayers.OnTouch(core.TouchEvent{Phase: core.TouchStart, Touches: []core.Touch{{ID: 1, Position: plainPt, Changed: true}}})
+	touchLayers.Update(300 * time.Millisecond)
+	touchLayers.OnTouch(core.TouchEvent{Phase: core.TouchEnd, Touches: []core.Touch{{ID: 1, Position: plainPt, Changed: true}}})
+	if plainClicks != 1 {
+		t.Fatalf("holding button without OnContextMenu should still click on TouchEnd, got clicks=%d", plainClicks)
+	}
+
+	// Touch up before threshold does not fire OnContextMenu.
+	ctxPt := menuBoundsCenter(ctxBtn.Bounds())
+	touchLayers.OnTouch(core.TouchEvent{Phase: core.TouchStart, Touches: []core.Touch{{ID: 2, Position: ctxPt, Changed: true}}})
+	touchLayers.Update(100 * time.Millisecond)
+	touchLayers.OnTouch(core.TouchEvent{Phase: core.TouchEnd, Touches: []core.Touch{{ID: 2, Position: ctxPt, Changed: true}}})
+	if ctxCalls != 0 {
+		t.Fatalf("releasing touch before threshold should not trigger OnContextMenu, got %d", ctxCalls)
+	}
+
+	// Unmounting widget while touch is held prevents OnContextMenu from firing.
+	touchLayers.OnTouch(core.TouchEvent{Phase: core.TouchStart, Touches: []core.Touch{{ID: 3, Position: ctxPt, Changed: true}}})
+	touchBox.Children = []gameui.Widget{plainBtn}
+	touchLayers.Layout(core.Bounds{Size: core.Size{Width: 400, Height: 300}})
+	touchLayers.Update(300 * time.Millisecond)
+	touchLayers.OnTouch(core.TouchEvent{Phase: core.TouchEnd, Touches: []core.Touch{{ID: 3, Position: ctxPt, Changed: true}}})
+	if ctxCalls != 0 {
+		t.Fatalf("unmounted widget should not receive OnContextMenu, got %d", ctxCalls)
+	}
+
+	// 8. Non-zero Root.bounds.Origin without Viewport does not double-offset Dropdown anchor.
+	offDD := &gameui.Dropdown{
+		Items:  []gameui.MenuItem{{ID: "x", Text: "Option X"}},
+		Width:  140,
+		Height: 32,
+	}
+	offRoot := gameui.NewRoot(&gameui.Panel{Align: gameui.AlignStart, Child: offDD})
+	offLayers := gameui.NewLayers(offRoot)
+	offLayers.Layout(core.Bounds{Origin: core.Point{X: 100, Y: 50}, Size: core.Size{Width: 400, Height: 300}})
+	offLayer := offDD.Open()
+	mb := offLayer.MenuBounds()
+	if mb.Origin.X != offDD.Bounds().Origin.X {
+		t.Fatalf("non-zero origin root double-offset popup: popup.X=%v dropdown.X=%v", mb.Origin.X, offDD.Bounds().Origin.X)
+	}
+	offLayer.Close()
 }

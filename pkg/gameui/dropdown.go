@@ -198,7 +198,7 @@ func (dd *Dropdown) Open() *Layer {
 		return dd.openLayer
 	}
 	items := slices.Clone(dd.Items)
-	if dd.Selected >= 0 && dd.Selected < len(items) && items[dd.Selected].Check == CheckNone {
+	if dd.Selected >= 0 && dd.Selected < len(items) && !items[dd.Selected].Separator && items[dd.Selected].Check == CheckNone {
 		items[dd.Selected].Checked = true
 	}
 	menu := Menu{
@@ -223,9 +223,15 @@ func (dd *Dropdown) Open() *Layer {
 	if dd.root != nil && dd.root.Theme != nil {
 		opts.Theme = dd.root.Theme
 	}
+	var openedLayer *Layer
+	var openedLocal *popupMenu
 	opts.OnClose = func() {
-		dd.openLayer = nil
-		dd.openLocal = nil
+		if openedLayer != nil && dd.openLayer == openedLayer {
+			dd.openLayer = nil
+		}
+		if openedLocal != nil && dd.openLocal == openedLocal {
+			dd.openLocal = nil
+		}
 	}
 
 	onPick := func(id string) {
@@ -244,11 +250,14 @@ func (dd *Dropdown) Open() *Layer {
 	}
 	if layers != nil {
 		layer := layers.OpenMenu(menu, opts, onPick)
+		openedLayer = layer
 		dd.openLayer = layer
 		return layer
 	}
 	if dd.root != nil {
-		dd.openLocal = dd.root.openLocalPopup(menu, opts, dd, onPick)
+		local := dd.root.openLocalPopup(menu, opts, dd, onPick)
+		openedLocal = local
+		dd.openLocal = local
 	}
 	return nil
 }
@@ -263,15 +272,14 @@ func (dd *Dropdown) toggleOpen() bool {
 	if len(dd.Items) == 0 {
 		return false
 	}
-	dd.Open()
-	return true
+	return dd.Open() != nil || dd.IsOpen()
 }
 
 func (dd *Dropdown) measure(theme *Theme) core.Size {
 	font := resolveFont(dd.Font, theme.Font, theme.TextScale)
 	var maxValW float32
 	hasIcon := false
-	for i, it := range dd.Items {
+	for _, it := range dd.Items {
 		if it.Separator {
 			continue
 		}
@@ -282,7 +290,6 @@ func (dd *Dropdown) measure(theme *Theme) core.Size {
 		if tw > maxValW {
 			maxValW = tw
 		}
-		_ = i
 	}
 	if dd.Placeholder != "" {
 		pw, _ := measureText(dd.Placeholder, font, theme)
@@ -381,12 +388,12 @@ func (dd *Dropdown) draw(d *core.Drawing, theme *Theme, state WidgetState) {
 	drawDropdownChevron(d, chevX, cy, 4.5, dd.IsOpen(), chevColor)
 
 	var selItem *MenuItem
-	if dd.Selected >= 0 && dd.Selected < len(dd.Items) {
+	if dd.Selected >= 0 && dd.Selected < len(dd.Items) && !dd.Items[dd.Selected].Separator {
 		selItem = &dd.Items[dd.Selected]
 	}
 	valText := dd.SelectedText()
 	valColor := textColor
-	if selItem == nil && !state.Disabled {
+	if (selItem == nil || menuItemText(*selItem, dd.Translate) == "") && !state.Disabled {
 		valColor = theme.MutedText
 	}
 
@@ -579,9 +586,15 @@ func (mb *MenuButton) Open() *Layer {
 	if mb.root != nil && mb.root.Theme != nil {
 		opts.Theme = mb.root.Theme
 	}
+	var openedLayer *Layer
+	var openedLocal *popupMenu
 	opts.OnClose = func() {
-		mb.openLayer = nil
-		mb.openLocal = nil
+		if openedLayer != nil && mb.openLayer == openedLayer {
+			mb.openLayer = nil
+		}
+		if openedLocal != nil && mb.openLocal == openedLocal {
+			mb.openLocal = nil
+		}
 	}
 
 	layers := mb.Layers
@@ -590,11 +603,14 @@ func (mb *MenuButton) Open() *Layer {
 	}
 	if layers != nil {
 		layer := layers.OpenMenu(mb.Menu, opts, mb.OnSelect)
+		openedLayer = layer
 		mb.openLayer = layer
 		return layer
 	}
 	if mb.root != nil {
-		mb.openLocal = mb.root.openLocalPopup(mb.Menu, opts, mb, mb.OnSelect)
+		local := mb.root.openLocalPopup(mb.Menu, opts, mb, mb.OnSelect)
+		openedLocal = local
+		mb.openLocal = local
 	}
 	return nil
 }
@@ -609,8 +625,7 @@ func (mb *MenuButton) toggleOpen() bool {
 	if len(mb.Menu.Items) == 0 {
 		return false
 	}
-	mb.Open()
-	return true
+	return mb.Open() != nil || mb.IsOpen()
 }
 
 func (mb *MenuButton) measure(theme *Theme) core.Size {

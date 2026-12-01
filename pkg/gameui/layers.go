@@ -367,14 +367,15 @@ type Layers struct {
 	stack  []*Layer
 	bounds core.Bounds
 
-	activeTouchID    int
-	hasActiveTouch   bool
-	touchStartPos    core.Point
-	touchCurPos      core.Point
-	touchStartTime   time.Duration
-	touchElapsed     time.Duration
-	touchMoved       bool
-	touchLongPressed bool
+	activeTouchID         int
+	hasActiveTouch        bool
+	touchStartPos         core.Point
+	touchCurPos           core.Point
+	touchStartTime        time.Duration
+	touchElapsed          time.Duration
+	touchMoved            bool
+	touchLongPressed      bool
+	touchLongPressChecked bool
 
 	prevPadButtons map[int]uint32
 	prevStickX     int
@@ -778,12 +779,13 @@ func (l *Layers) Update(dt time.Duration) bool {
 			changed = true
 		}
 	}
-	if l.hasActiveTouch && !l.touchMoved && !l.touchLongPressed {
+	if l.hasActiveTouch && !l.touchMoved && !l.touchLongPressChecked {
 		l.touchElapsed += dt
 		if l.touchElapsed >= l.effectiveLongPressDuration() {
-			l.touchLongPressed = true
-			clearPointerIn(l.stack)
-			if l.OnContextMenu(l.touchCurPos) {
+			l.touchLongPressChecked = true
+			if _, invoked := l.dispatchContextMenu(l.touchCurPos); invoked {
+				l.touchLongPressed = true
+				clearPointerIn(l.stack)
 				changed = true
 			}
 		}
@@ -1012,8 +1014,13 @@ func (l *Layers) effectiveLongPressDuration() time.Duration {
 // Right-clicking outside an open popup menu closes that popup first so the click can immediately open a
 // new context menu on the layer underneath.
 func (l *Layers) OnContextMenu(p core.Point) bool {
+	handled, _ := l.dispatchContextMenu(p)
+	return handled
+}
+
+func (l *Layers) dispatchContextMenu(p core.Point) (handled, invoked bool) {
 	if l == nil || len(l.stack) == 0 {
-		return false
+		return false, false
 	}
 	snapshot := slices.Clone(l.stack)
 	for i := len(snapshot) - 1; i >= 0; i-- {
@@ -1023,31 +1030,31 @@ func (l *Layers) OnContextMenu(p core.Point) bool {
 		}
 		if layer.closing {
 			if layer.opts.Modal && layer.popupMenu == nil {
-				return true
+				return true, false
 			}
 			continue
 		}
 		if layer.popupMenu != nil {
 			if layer.popupMenu.containsPoint(p) {
-				return true
+				return true, false
 			}
 			if layer.opts.CloseOnTapOutside {
 				l.closeLayer(layer)
 				continue
 			}
 			if layer.opts.Modal {
-				return true
+				return true, false
 			}
 			continue
 		}
 		if layer.root != nil && layer.root.OnContextMenu(p) {
-			return true
+			return true, true
 		}
 		if layer.opts.Modal {
-			return true
+			return true, false
 		}
 	}
-	return false
+	return false, false
 }
 
 // OnMouseDown routes a mouse button press: right-click to OnContextMenu and left-click to OnPointerDown.
@@ -1104,6 +1111,7 @@ func (l *Layers) OnTouch(ev core.TouchEvent) bool {
 		l.touchElapsed = 0
 		l.touchMoved = false
 		l.touchLongPressed = false
+		l.touchLongPressChecked = false
 		return l.OnPointerDown(picked.Position)
 
 	case core.TouchMove:
@@ -1118,10 +1126,13 @@ func (l *Layers) OnTouch(ev core.TouchEvent) bool {
 				if math.Hypot(dx, dy) > float64(DefaultLongPressMoveSlop) {
 					l.touchMoved = true
 				}
-				if !l.touchMoved && !l.touchLongPressed && ev.Time > l.touchStartTime && ev.Time-l.touchStartTime >= l.effectiveLongPressDuration() {
-					l.touchLongPressed = true
-					clearPointerIn(l.stack)
-					return l.OnContextMenu(l.touchCurPos) || l.HasModal()
+				if !l.touchMoved && !l.touchLongPressChecked && ev.Time > l.touchStartTime && ev.Time-l.touchStartTime >= l.effectiveLongPressDuration() {
+					l.touchLongPressChecked = true
+					if handled, invoked := l.dispatchContextMenu(l.touchCurPos); invoked {
+						l.touchLongPressed = true
+						clearPointerIn(l.stack)
+						return handled || l.HasModal()
+					}
 				}
 				if l.touchLongPressed {
 					return true
@@ -1147,6 +1158,7 @@ func (l *Layers) OnTouch(ev core.TouchEvent) bool {
 				wasLong := l.touchLongPressed
 				l.hasActiveTouch = false
 				l.touchLongPressed = false
+				l.touchLongPressChecked = false
 				l.touchMoved = false
 				l.touchElapsed = 0
 				if wasLong {
@@ -1163,6 +1175,7 @@ func (l *Layers) OnTouch(ev core.TouchEvent) bool {
 		}
 		l.hasActiveTouch = false
 		l.touchLongPressed = false
+		l.touchLongPressChecked = false
 		l.touchMoved = false
 		l.touchElapsed = 0
 		clearPointerIn(l.stack)

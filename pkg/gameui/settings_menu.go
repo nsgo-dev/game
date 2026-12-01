@@ -3366,6 +3366,10 @@ func (m *SettingsMenu) Reset() {
 
 // Back cancels capture if active; otherwise invokes OnBack.
 func (m *SettingsMenu) Back() {
+	if m.root.popupOpen() {
+		m.root.popup.back()
+		return
+	}
 	if m.capturingAction != "" {
 		m.CancelCapture()
 		return
@@ -3464,9 +3468,10 @@ func (m *SettingsMenu) OnTouch(ev core.TouchEvent) bool {
 			return false
 		}
 		m.hasActiveTouch = false
-		m.root.pressed = nil
-		m.root.dragging = nil
-		m.root.hovered = nil
+		m.root.clearPointerState()
+		if m.root.popupOpen() {
+			m.root.popup.clearPointerState()
+		}
 		return true
 
 	default:

@@ -54,14 +54,15 @@ type Root struct {
 	popupOwner   Widget
 	contextMenus map[Widget]func(core.Point)
 
-	activeTouchID    int
-	hasActiveTouch   bool
-	touchStartPos    core.Point
-	touchCurPos      core.Point
-	touchStartTime   time.Duration
-	touchElapsed     time.Duration
-	touchMoved       bool
-	touchLongPressed bool
+	activeTouchID         int
+	hasActiveTouch        bool
+	touchStartPos         core.Point
+	touchCurPos           core.Point
+	touchStartTime        time.Duration
+	touchElapsed          time.Duration
+	touchMoved            bool
+	touchLongPressed      bool
+	touchLongPressChecked bool
 }
 
 // NewRoot returns a Root wrapping child with the default theme.
@@ -312,7 +313,9 @@ func (r *Root) openLocalPopup(menu Menu, opts MenuOptions, owner Widget, onSelec
 		r.popup = nil
 		r.popupOwner = nil
 		if restore != nil {
-			r.SetFocus(restore)
+			if !r.SetFocus(restore) {
+				r.FocusNext()
+			}
 		}
 		if onClose != nil {
 			onClose()
@@ -342,8 +345,8 @@ func (r *Root) widgetWindowBounds(b core.Bounds) core.Bounds {
 	if r == nil {
 		return b
 	}
-	tl := core.Point{X: b.Origin.X + r.bounds.Origin.X, Y: b.Origin.Y + r.bounds.Origin.Y}
-	br := core.Point{X: tl.X + b.Size.Width, Y: tl.Y + b.Size.Height}
+	tl := b.Origin
+	br := core.Point{X: b.Origin.X + b.Size.Width, Y: b.Origin.Y + b.Size.Height}
 	if r.Viewport != nil {
 		vTL := r.Viewport.VirtualToWindow(b.Origin)
 		vBR := r.Viewport.VirtualToWindow(core.Point{
@@ -470,6 +473,7 @@ func (r *Root) OnTouch(ev core.TouchEvent) bool {
 		r.touchElapsed = 0
 		r.touchMoved = false
 		r.touchLongPressed = false
+		r.touchLongPressChecked = false
 		return r.OnPointerDown(picked.Position)
 
 	case core.TouchMove:
@@ -484,10 +488,12 @@ func (r *Root) OnTouch(ev core.TouchEvent) bool {
 				if math.Hypot(dx, dy) > float64(DefaultLongPressMoveSlop) {
 					r.touchMoved = true
 				}
-				if !r.touchMoved && !r.touchLongPressed && ev.Time > r.touchStartTime && ev.Time-r.touchStartTime >= r.effectiveLongPressDuration() {
-					r.touchLongPressed = true
-					r.clearPointerState()
-					return r.OnContextMenu(r.touchCurPos)
+				if !r.touchMoved && !r.touchLongPressChecked && ev.Time > r.touchStartTime && ev.Time-r.touchStartTime >= r.effectiveLongPressDuration() {
+					r.touchLongPressChecked = true
+					if r.OnContextMenu(r.touchCurPos) {
+						r.touchLongPressed = true
+						return true
+					}
 				}
 				if r.touchLongPressed {
 					return true
@@ -513,6 +519,7 @@ func (r *Root) OnTouch(ev core.TouchEvent) bool {
 				wasLong := r.touchLongPressed
 				r.hasActiveTouch = false
 				r.touchLongPressed = false
+				r.touchLongPressChecked = false
 				r.touchMoved = false
 				r.touchElapsed = 0
 				if wasLong {
@@ -529,6 +536,7 @@ func (r *Root) OnTouch(ev core.TouchEvent) bool {
 		}
 		r.hasActiveTouch = false
 		r.touchLongPressed = false
+		r.touchLongPressChecked = false
 		r.touchMoved = false
 		r.touchElapsed = 0
 		r.clearPointerState()
@@ -544,12 +552,14 @@ func (r *Root) Update(dt time.Duration) bool {
 	if r == nil || dt <= 0 {
 		return false
 	}
-	if r.hasActiveTouch && !r.touchMoved && !r.touchLongPressed {
+	if r.hasActiveTouch && !r.touchMoved && !r.touchLongPressChecked {
 		r.touchElapsed += dt
 		if r.touchElapsed >= r.effectiveLongPressDuration() {
-			r.touchLongPressed = true
-			r.clearPointerState()
-			return r.OnContextMenu(r.touchCurPos)
+			r.touchLongPressChecked = true
+			if r.OnContextMenu(r.touchCurPos) {
+				r.touchLongPressed = true
+				return true
+			}
 		}
 	}
 	return false

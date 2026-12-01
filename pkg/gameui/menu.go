@@ -217,8 +217,33 @@ func MenuSheet() MenuOptions {
 	}
 }
 
+func sanitizeMenuCoord(v core.Points) core.Points {
+	if math.IsNaN(float64(v)) || math.IsInf(float64(v), 0) {
+		return 0
+	}
+	return v
+}
+
+func sanitizeMenuExtent(v core.Points) core.Points {
+	if math.IsNaN(float64(v)) || math.IsInf(float64(v), 0) || v < 0 {
+		return 0
+	}
+	return v
+}
+
+func sanitizeMenuBounds(b core.Bounds) core.Bounds {
+	return core.Bounds{
+		Origin: core.Point{X: sanitizeMenuCoord(b.Origin.X), Y: sanitizeMenuCoord(b.Origin.Y)},
+		Size:   core.Size{Width: sanitizeMenuExtent(b.Size.Width), Height: sanitizeMenuExtent(b.Size.Height)},
+	}
+}
+
 // PlaceMenu places a popup below owner, flipping above or clamping inside safe.
 func PlaceMenu(owner, safe core.Bounds, width, height core.Points) MenuPlacement {
+	owner = sanitizeMenuBounds(owner)
+	safe = sanitizeMenuBounds(safe)
+	width = sanitizeMenuExtent(width)
+	height = sanitizeMenuExtent(height)
 	if width > safe.Size.Width {
 		width = safe.Size.Width
 	}
@@ -237,6 +262,9 @@ func PlaceMenu(owner, safe core.Bounds, width, height core.Points) MenuPlacement
 	if y+height > safe.Origin.Y+safe.Size.Height {
 		y = owner.Origin.Y - height
 	}
+	if y+height > safe.Origin.Y+safe.Size.Height {
+		y = safe.Origin.Y + safe.Size.Height - height
+	}
 	if y < safe.Origin.Y {
 		y = safe.Origin.Y
 		sheet = true
@@ -246,8 +274,10 @@ func PlaceMenu(owner, safe core.Bounds, width, height core.Points) MenuPlacement
 
 // PlaceMenuSheet places a bottom-edge sheet popup inside safe.
 func PlaceMenuSheet(safe core.Bounds, height core.Points) MenuPlacement {
-	w := max(core.Points(0), safe.Size.Width)
-	h := max(core.Points(0), min(height, safe.Size.Height))
+	safe = sanitizeMenuBounds(safe)
+	height = sanitizeMenuExtent(height)
+	w := safe.Size.Width
+	h := min(height, safe.Size.Height)
 	y := safe.Origin.Y + safe.Size.Height - h
 	if y < safe.Origin.Y {
 		y = safe.Origin.Y
@@ -263,6 +293,10 @@ func PlaceMenuSheet(safe core.Bounds, height core.Points) MenuPlacement {
 
 // PlaceSubmenu places a submenu to the right of parentItem, flipping to the left or shifting vertically to stay inside safe.
 func PlaceSubmenu(parentItem, safe core.Bounds, width, height core.Points) MenuPlacement {
+	parentItem = sanitizeMenuBounds(parentItem)
+	safe = sanitizeMenuBounds(safe)
+	width = sanitizeMenuExtent(width)
+	height = sanitizeMenuExtent(height)
 	if width > safe.Size.Width {
 		width = safe.Size.Width
 	}
@@ -299,20 +333,28 @@ func hasImageSource(src core.ImageSource) bool {
 }
 
 func insetBounds(b core.Bounds, e core.Edges) core.Bounds {
-	x := b.Origin.X + max(core.Points(0), e.Left)
-	y := b.Origin.Y + max(core.Points(0), e.Top)
-	w := max(core.Points(0), b.Size.Width-max(core.Points(0), e.Left)-max(core.Points(0), e.Right))
-	h := max(core.Points(0), b.Size.Height-max(core.Points(0), e.Top)-max(core.Points(0), e.Bottom))
+	b = sanitizeMenuBounds(b)
+	left := sanitizeMenuExtent(e.Left)
+	top := sanitizeMenuExtent(e.Top)
+	right := sanitizeMenuExtent(e.Right)
+	bottom := sanitizeMenuExtent(e.Bottom)
+	x := b.Origin.X + left
+	y := b.Origin.Y + top
+	w := max(core.Points(0), b.Size.Width-left-right)
+	h := max(core.Points(0), b.Size.Height-top-bottom)
 	return core.Bounds{
 		Origin: core.Point{X: x, Y: y},
 		Size:   core.Size{Width: w, Height: h},
 	}
 }
 
+const maxPopupMenuDepth = 16
+
 // --- Interactive popup menu controller (used by Layers.OpenMenu and standalone Root popups) ---
 
 type menuPanel struct {
 	menu          Menu
+	source        *Menu  // originating submenu pointer, used to guard against cycles
 	title         string // parent item label shown in sheet-mode back header when depth > 0
 	parentItemIdx int    // item index in the parent panel that opened this submenu
 	selected      int
@@ -902,9 +944,16 @@ func (pm *popupMenu) hitPanel(p core.Point) (panelIdx int, itemIdx int, hitBack 
 		if panel.backRect.Size.Width > 0 && panel.backRect.Size.Height > 0 && panel.backRect.Contains(p) {
 			return k, -1, true
 		}
-		for i, r := range panel.itemRects {
-			if r.Size.Width > 0 && r.Size.Height > 0 && r.Contains(p) {
-				return k, i, false
+		clipTop := pb.Origin.Y + 6
+		if panel.backRect.Size.Height > 0 {
+			clipTop = panel.backRect.Origin.Y + panel.backRect.Size.Height
+		}
+		clipBottom := pb.Origin.Y + pb.Size.Height - 6
+		if p.Y >= clipTop && p.Y <= clipBottom {
+			for i, r := range panel.itemRects {
+				if r.Size.Width > 0 && r.Size.Height > 0 && r.Contains(p) {
+					return k, i, false
+				}
 			}
 		}
 		return k, -1, false
@@ -928,6 +977,19 @@ func (pm *popupMenu) openSubmenuAt(panelIdx, itemIdx int) bool {
 	if panelIdx+1 < len(pm.panels) && parent.openSubIdx == itemIdx {
 		return true
 	}
+	// Refuse excessively deep chains and cyclic submenu graphs.
+	if panelIdx+1 >= maxPopupMenuDepth {
+		return false
+	}
+	for k := 0; k <= panelIdx; k++ {
+		if pm.panels[k].source == it.Submenu {
+			return false
+		}
+		existing := pm.panels[k].menu.Items
+		if len(existing) > 0 && len(existing) == len(it.Submenu.Items) && &existing[0] == &it.Submenu.Items[0] {
+			return false
+		}
+	}
 	// Close any sibling submenu at panelIdx+1 and beyond.
 	pm.panels = pm.panels[:panelIdx+1]
 	parent.openSubIdx = itemIdx
@@ -941,6 +1003,7 @@ func (pm *popupMenu) openSubmenuAt(panelIdx, itemIdx int) bool {
 	}
 	subPanel := &menuPanel{
 		menu:          sub,
+		source:        it.Submenu,
 		title:         parent.menu.DisplayText(itemIdx),
 		parentItemIdx: itemIdx,
 		selected:      sub.NextEnabled(-1, 1),
