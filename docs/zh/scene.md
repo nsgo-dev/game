@@ -26,12 +26,11 @@ hud.AddDrawable(scene.NewDrawable(func(d *core.Drawing) {
 ```
 
 - **图层项**：通过 `AddTilemap`、`AddTileLayer`、`AddBatch`、`AddDrawable` 或显式 `AddItem(scene.Item{...})` 添加。同一图层内的各项按 `Z` 稳定升序绘制。
-- **视差、自动滚动与平铺重复**：`SpaceWorld` 图层支持 `ParallaxX` / `ParallaxY` 视差滚动系数（`0` 固定不随相机平移，`0.5` 以半速滚动，`1.0` 与相机同步，大于 `1.0` 用于滚动更快的前景层；可通过 `scene.NewParallaxLayer` 或 `Layer.SetParallax` 配置）、`OffsetX` / `OffsetY`，以及通过 `AutoscrollX` / `AutoscrollY` 实现持续漂移（由 `Layer.Step(dt)` 和 `Scene.Update(dt)` 推进，并在启用平铺重复时平滑折返到 `[0, RepeatWidth)` / `[0, RepeatHeight)`），配合 `RepeatX` / `RepeatY` 与 `RepeatWidth` / `RepeatHeight` 实现无缝平铺。YAML 场景格式（`game/sceneformat`）提供 `parallaxX`、`parallaxY`、`autoscrollX`、`autoscrollY`、`repeatX`、`repeatY`、`repeatWidth` 和 `repeatHeight`，与 `scene.Layer` 具有一致的相机语义（见[编辑器与场景格式](editor.md)）。
-- **图层染色、透明度、变换与整场景着色**：`Layer.Tint` 与 `Layer.Opacity`（通过 `NewLayer`、`NewParallaxLayer` 或 `Layer.SetOpacity` 配置；结构体字面量上的零值默认为不透明 `1`）会与图层内每个精灵、瓦片地图和自定义 `Drawable` 的颜色与透明度相乘；`Scene.Tint` 则一次为整张场景的所有图层统一着色（适合夜景调色或全屏受击闪烁）。`Layer.Scale`（通过 `Layer.SetScale` 配置，结构体字面量零值默认为 `1`）与 `Layer.Rotation`（顺时针弧度）变换图层内容，并在 `HitTest` 中按精确逆变换判定。macOS 实机截图（云层着色与可继承对象 `modulate` / 仅自身 `selfModulate` 对比）：[染色前](../screenshots/scene-modulate/before.png)、[染色后](../screenshots/scene-modulate/after.png)。
-- **可见层与分屏剔除掩码**：设置 `Layer.VisibilityLayers`（32 位位掩码，`0` 表示在所有视口中可见）并与 `Scene.CullMask` 或每个视口的 `SplitViewport.CullMask` 匹配，即可让特定玩家标记或小地图图层仅在对应分屏视口中绘制与响应命中测试。在 `game.yaml` 的 `visibilityLayers` 下声明可读名称，即可在 YAML 场景中用 `visibilityLayers` 引用。
+- **视差与平铺重复**：`SpaceWorld` 图层支持 `ParallaxX` / `ParallaxY` 视差滚动系数（`0` 固定不随相机平移，`0.5` 以半速滚动，`1.0` 与相机同步，大于 `1.0` 用于滚动更快的前景层；可通过 `scene.NewParallaxLayer` 或 `Layer.SetParallax` 配置）、`OffsetX` / `OffsetY`，以及通过 `RepeatX` / `RepeatY` 配合 `RepeatWidth` / `RepeatHeight` 实现无缝平铺重复。YAML 场景格式（`game/sceneformat` 版本 3）提供 `parallaxX`、`parallaxY`、`repeatX`、`repeatY`、`repeatWidth` 和 `repeatHeight`，与 `scene.Layer` 具有一致的相机语义（见[编辑器与场景格式](editor.md)）。
 - **Y 轴排序（`DepthSort = scene.SortY`）**：将精灵、自定义 `Drawable` 以及开启了 `YSort: true` 的 `tilemap.TileLayer` 中的可见瓦片合并到同一份稳定绘制列表中按 Y 升序绘制（支持 `SortKey` / `SpriteSortKey` 自定义键以及逐瓦片 `sort_origin_y` 偏移）。位于 Y 排序图层之前的普通瓦片层绘制在精灵后方，位于其后的普通瓦片层（如屋顶）绘制在精灵前方；也可通过 `AddTileLayer(m, layer)` 将单个瓦片层绑定到指定场景图层。
 - **`Drawable`**：封装自定义 `Draw`、`Update`、`Hit`、`OnPress` 和 `OnTouch` 回调，自带 `Z` 与 `Visible` 字段。零值的 `Visible` 为 `false`，建议用 `scene.NewDrawable(fn)` 创建。
-- **`Scene.Update(dt)`** 按图层顺序推进 `Camera`、图层自动滚动（`Layer.Step`）、瓦片地图和自定义 `Drawable`；**`Scene.Draw(d)`** 绘制所有匹配 `Scene.CullMask` 的可见图层，并在完成后恢复 `d` 的变换与画笔状态。
+- **`Scene.Update(dt)`** 按图层顺序推进 `Camera`、瓦片地图和自定义 `Drawable`；**`Scene.Draw(d)`** 绘制所有可见图层，并在完成后恢复 `d` 的变换与画笔状态。
+- **2D 相机跟随支架与创伤震动**：将 `Scene.Camera` 与 `tilemap.CameraRig` 搭配使用，即可获得拖拽边距（`DeadZone` / `DragMargins`）、速度前瞻、目标偏移、独立的位置/旋转/缩放平滑以及边界平滑过渡，并用 `Camera.AddTrauma` 叠加基于平滑噪声的位移与滚转震动（见 [tilemap](tilemap.md#跟随支架camerarig)）。YAML 场景文件可在 `camera.follow` 和 `camera.shake` 中声明这些参数，并通过 `BuiltScene.NewCamera()` 与 `BuiltScene.NewCameraRig(cam)` 构建运行时实例。
 
 ## 命中测试与输入派发
 
@@ -288,41 +287,6 @@ objects:
 ```
 
 `sceneformat.Build` 在 `BuiltObject.Effect` 上构建活动的 `particles.EffectPlayer`，按名称顺序应用参数，并在对象的世界位置启动；`BuiltScene.Update` 步进它，`BuiltScene.Draw` 按 Z 顺序绘制它，`BuiltObject.Sync` 跟随移动的对象。`BuiltScene.SetParticleQuality` 把游戏当前的画质等级传给每个已构建的播放器，由每个发射器的 `minQuality` 决定是否播放。场景设置了效果未声明的参数、缺失的以文件引用的发射器，以及图集缺少帧，都会被 `game check` 报告。
-
-## 场景文件中的声音发射器与声音区域
-
-2D 与 3D YAML 场景中的对象可以通过内置的 `sound` 组件（`sceneformat.RegisterSoundComponent`）或 `sound` 字段放置环境或移动声源，也可以通过 `soundZone` 定义空间音频总线区域：
-
-```yaml
-layers:
-  - name: world
-    objects:
-      - id: waterfall
-        x: 120
-        y: 40
-        components:
-          sound:
-            sound: sounds/waterfall.sound.yaml
-            autoplay: true
-            loop: true
-            near: 20
-            far: 300
-            farCutoffHz: 800
-            doppler: true
-      - id: cave
-        x: 500
-        y: 0
-        soundZone:
-          bus: cave
-          fade: 0.5
-          reverbSend: 0.8
-          radius: 120
-```
-
-- **2D 运行时**：在传给 `sceneformat.Build` 的解析器上实现 `sceneformat.SoundResolver`（例如 `sceneformat.SoundMap`），或在构建后调用 `BuiltScene.BindSounds`。`BuiltScene.SoundEmitters` 保存实时 `*sceneformat.SoundEmitter2D` 句柄，`BuiltScene.SoundZones` 保存 `*sound.ZoneRouter`。每帧调用 `BuiltScene.UpdateSounds(listener, dt)`（或设置 `BuiltScene.SoundMixer` / `SoundListener2D` 后调用 `BuiltScene.Update(dt)`）。
-- **3D 运行时**：在 `sceneformat.BuildNodes3D` 之后调用 `sceneformat.BuildSoundEmitters3D(doc, nodes, resolver)` 构建 `*sceneformat.SoundScene3D`，并将每个 `*sceneformat.SoundEmitter3D` 以 `scene3d.AttachmentSoundEmitter` 键挂载到对应 `*scene3d.Node` 上（区域以 `scene3d.AttachmentSoundZone` 挂载）。调用 `SoundScene3D.Update(listener3D, dt)` 即可同步移动的 3D 节点、实时声像、多普勒速度、距离低通与 3D 声音区域。
-- **距离剔除**：超出 `far` 距离的发射器会立即停止播放并释放全部发声槽（零活跃发声），待听者重新回到范围内时自动重启循环播放。
-- **校验与重命名**：`go tool game check`（`assetcheck`）会校验每个发射器的 `sound` 路径存在并解析 `.sound.yaml` 资源，按精确文件与行号报错；移动音频文件时 `refs.PlanMove` 会自动重写场景中的发射器路径。
 
 ## 场景文件中的在屏通知器
 

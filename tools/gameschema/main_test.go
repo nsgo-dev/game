@@ -137,7 +137,7 @@ func TestSceneSchemaShape(t *testing.T) {
 	if b, ok := s.AdditionalProperties.Boolean(); !ok || b {
 		t.Fatal("scene schema accepts unknown top-level keys")
 	}
-	for _, name := range []string{"CameraDoc", "BoundsDoc", "LayerDoc", "TilemapDoc", "ObjectDoc", "SpriteRef", "Point", "Rect", "Circle", "NavRegion2DComponent"} {
+	for _, name := range []string{"CameraDoc", "CameraFollowDoc", "CameraDeadZoneDoc", "CameraShakeDoc", "BoundsDoc", "LayerDoc", "TilemapDoc", "ObjectDoc", "SpriteRef", "Point", "Rect", "Circle", "NavRegion2DComponent"} {
 		def := s.Definitions[name]
 		if def == nil || def.Description == "" {
 			t.Fatalf("definition %s = %+v, want one with a description", name, def)

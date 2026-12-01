@@ -38,8 +38,37 @@ if tookDamage {
 ```
 
 - `Clamp()` keeps `VisibleBounds()` inside `Bounds` when set; if the world is smaller than the view on an axis, the camera centers on `Bounds` along that axis. `Follow` calls `Clamp` automatically.
-- `Shake(intensity, duration)` applies a deterministic displacement seeded by `ShakeSeed` (decays linearly to zero over `duration`; non-positive arguments cancel any active shake). Inspect the current offset with `ShakeOffset()`.
+- `Shake(intensity, duration)` applies a deterministic displacement seeded by `ShakeSeed` (decays quadratically to zero over `duration`; non-positive arguments cancel any active shake). Inspect the current offset with `ShakeOffset()`.
+- **Trauma shake**: call `cam.AddTrauma(amount)` (clamped to `[0, 1]`, additive across multiple hits) to drive smooth, deterministic noise-based translation and roll proportional to `trauma²` seeded by `ShakeSeed`, configured with `Camera.ShakeProfile` (`MaxOffset`, `MaxRoll`, `Frequency`, `Decay`; zero uses `DefaultShakeProfile()`). `cam.Update(dt)` decays trauma linearly to exact zero; inspect with `Trauma()`, `ShakeOffset()`, and `ShakeRoll()`, or reset immediately with `SetTrauma(0)`.
 - Convert coordinates with `WorldToView(p)` and `ViewToWorld(p)`, and inspect the axis-aligned visible world box with `VisibleBounds()`.
+
+### Follow rig (`CameraRig`)
+
+For platformers and top-down cameras that need drag margins, velocity look-ahead, target offset, separate position/rotation/zoom smoothing, or smoothed room-bounds transitions, wrap a `*Camera` in a `CameraRig`:
+
+```go
+rig := &tilemap.CameraRig{
+	Camera:        cam,
+	Offset:        core.Point{Y: -16},
+	DeadZone:      tilemap.DragMargins(0.1, 0.15, 0.1, 0.2), // or centered core.Bounds{Size: core.Size{Width: 0.2, Height: 0.2}}
+	LookAhead:     core.Point{X: 0.25},
+	MaxLookAhead:  48,
+	PositionSpeed: 8,
+	ZoomSpeed:     4,
+	LimitSpeed:    6,
+}
+
+// On spawn or room cut:
+rig.Snap(playerPos, 0)
+
+// Each fixed step in game.Loop.Update (zero heap allocations):
+rig.Step(playerPos, playerVel, playerRot, dt)
+cam.Update(dt)
+```
+
+- `DeadZone` defines a view-fraction dead zone (centered when `Origin` is zero, or asymmetric via `DragMargins(left, right, top, bottom)`): small target movements inside the dead zone leave the camera still.
+- `LookAhead` leads ahead of `targetVel` (capped to Euclidean length `MaxLookAhead`) and smoothly settles back to zero when the target stops.
+- `PositionSpeed`, `RotationSpeed` (when `FollowRotation` is true, turning along the shortest arc across `±π`), `ZoomSpeed` (easing toward `rig.SetZoom(z)`), and `LimitSpeed` (easing smoothly whenever `cam.Bounds` changes) use frame-rate-independent exponential smoothing (`<= 0` snaps immediately). `Camera.Follow` remains unchanged for simple exponential chasing.
 
 ### Two-finger pan and pinch
 

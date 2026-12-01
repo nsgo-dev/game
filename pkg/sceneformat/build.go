@@ -363,16 +363,7 @@ func Build(doc *SceneDoc, resolver AssetResolver) (*BuiltScene, error) {
 		built.HasAmbient = true
 	}
 	if doc.Camera != nil {
-		cam := *doc.Camera
-		if doc.Camera.Zoom != nil {
-			z := *doc.Camera.Zoom
-			cam.Zoom = &z
-		}
-		if doc.Camera.Bounds != nil {
-			b := *doc.Camera.Bounds
-			cam.Bounds = &b
-		}
-		built.Camera = &cam
+		built.Camera = doc.Camera.Clone()
 	}
 
 	atlases := make(map[string]*sprite.Atlas)
@@ -1340,6 +1331,29 @@ func (s *BuiltScene) Object(id string) *BuiltObject {
 		return nil
 	}
 	return s.Objects[id]
+}
+
+// NewCamera constructs a tilemap.Camera from BuiltScene.Camera and the scene's virtual viewport size (Doc.VirtualWidth by Doc.VirtualHeight). When Camera is nil, it returns a default camera centered on the virtual viewport (or the origin when virtual dimensions are 0).
+func (s *BuiltScene) NewCamera() *tilemap.Camera {
+	var vw, vh float32
+	if s != nil && s.Doc != nil {
+		vw, vh = s.Doc.VirtualWidth, s.Doc.VirtualHeight
+	}
+	if s == nil || s.Camera == nil {
+		return &tilemap.Camera{X: vw / 2, Y: vh / 2, Zoom: 1, Width: vw, Height: vh}
+	}
+	return s.Camera.BuildCamera(vw, vh)
+}
+
+// NewCameraRig constructs a tilemap.CameraRig from BuiltScene.Camera.Follow bound to cam. When cam is nil, it builds one via NewCamera.
+func (s *BuiltScene) NewCameraRig(cam *tilemap.Camera) *tilemap.CameraRig {
+	if cam == nil {
+		cam = s.NewCamera()
+	}
+	if s == nil || s.Camera == nil {
+		return &tilemap.CameraRig{Camera: cam}
+	}
+	return s.Camera.BuildRig(cam)
 }
 
 // Draw draws the scene into d: it syncs materials (SyncMaterials), then draws the background fill over the virtual viewport (when configured), then each visible layer in order, its tilemap beneath its objects. World-space layers draw under the camera transform; screen-space layers draw in canvas coordinates. A layer's map (BuiltLayer.Map) draws only the tiles inside the virtual viewport, seen through the camera for a world-space layer, unless the scene has no virtual size or DrawAllTiles is set. Draw leaves d's transform and paint state as it found it.

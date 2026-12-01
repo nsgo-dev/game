@@ -175,7 +175,7 @@ type LayerOverride struct {
 	Tilemap *TilemapDoc `yaml:"tilemap,omitempty"`
 }
 
-// CameraDoc describes a 2D camera transform for world-space layers.
+// CameraDoc describes a 2D camera transform and optional follow rig and trauma shake settings for world-space layers.
 type CameraDoc struct {
 	// X and Y are the world coordinates centered in the virtual viewport (or mapped to the origin when virtual dimensions are 0).
 	X float32 `yaml:"x,omitempty"`
@@ -186,6 +186,62 @@ type CameraDoc struct {
 	Rotation float32 `yaml:"rotation,omitempty"`
 	// Bounds optionally clamps the camera view inside a world rectangle.
 	Bounds *BoundsDoc `yaml:"bounds,omitempty"`
+	// Follow optionally configures a tilemap.CameraRig for target tracking, drag margins, look-ahead, separate smoothing and smoothed limits.
+	Follow *CameraFollowDoc `yaml:"follow,omitempty"`
+	// Shake optionally configures trauma-driven camera shake (tilemap.ShakeProfile).
+	Shake *CameraShakeDoc `yaml:"shake,omitempty"`
+}
+
+// CameraFollowDoc configures a 2D camera follow rig (tilemap.CameraRig) in a scene file.
+type CameraFollowDoc struct {
+	// OffsetX shifts the view center horizontally relative to the target in world points.
+	OffsetX float32 `yaml:"offsetX,omitempty"`
+	// OffsetY shifts the view center vertically relative to the target in world points.
+	OffsetY float32 `yaml:"offsetY,omitempty"`
+	// DeadZone optionally defines the drag-margin dead zone as fractions of the view size from the view center; nil disables the dead zone.
+	DeadZone *CameraDeadZoneDoc `yaml:"deadZone,omitempty"`
+	// LookAheadX scales horizontal target velocity into world-point lead ahead of the target.
+	LookAheadX float32 `yaml:"lookAheadX,omitempty"`
+	// LookAheadY scales vertical target velocity into world-point lead ahead of the target.
+	LookAheadY float32 `yaml:"lookAheadY,omitempty"`
+	// MaxLookAhead caps the Euclidean length of the look-ahead vector in world points; 0 leaves it uncapped. Must be non-negative.
+	MaxLookAhead float32 `yaml:"maxLookAhead,omitempty" schema:"minimum=0"`
+	// PositionSpeed is the exponential smoothing rate per second for camera position and look-ahead; 0 snaps immediately. Must be non-negative.
+	PositionSpeed float32 `yaml:"positionSpeed,omitempty" schema:"minimum=0"`
+	// RotationSpeed is the exponential smoothing rate per second for camera rotation when FollowRotation is true; 0 snaps immediately. Must be non-negative.
+	RotationSpeed float32 `yaml:"rotationSpeed,omitempty" schema:"minimum=0"`
+	// ZoomSpeed is the exponential smoothing rate per second for zoom changes set via CameraRig.SetZoom; 0 snaps immediately. Must be non-negative.
+	ZoomSpeed float32 `yaml:"zoomSpeed,omitempty" schema:"minimum=0"`
+	// LimitSpeed is the exponential smoothing rate per second for easing into changed camera Bounds; 0 hard-clamps immediately. Must be non-negative.
+	LimitSpeed float32 `yaml:"limitSpeed,omitempty" schema:"minimum=0"`
+	// FollowRotation rotates the camera toward the target's rotation along the shortest arc when true; false ignores target rotation.
+	FollowRotation bool `yaml:"followRotation,omitempty"`
+}
+
+// CameraDeadZoneDoc defines the 2D camera drag-margin dead zone as non-negative fractions of the view size from the view center in each direction. Left+Right and Top+Bottom may each be at most 1.
+type CameraDeadZoneDoc struct {
+	// Left is the drag margin fraction extending left from the view center, in [0, 1].
+	Left float32 `yaml:"left,omitempty" schema:"minimum=0,maximum=1"`
+	// Right is the drag margin fraction extending right from the view center, in [0, 1].
+	Right float32 `yaml:"right,omitempty" schema:"minimum=0,maximum=1"`
+	// Top is the drag margin fraction extending upward from the view center, in [0, 1].
+	Top float32 `yaml:"top,omitempty" schema:"minimum=0,maximum=1"`
+	// Bottom is the drag margin fraction extending downward from the view center, in [0, 1].
+	Bottom float32 `yaml:"bottom,omitempty" schema:"minimum=0,maximum=1"`
+}
+
+// CameraShakeDoc configures trauma-driven 2D camera shake (tilemap.ShakeProfile and tilemap.Camera.ShakeSeed) in a scene file.
+type CameraShakeDoc struct {
+	// MaxOffset is the maximum world-point translation displacement at full trauma (1); 0 disables translation unless MaxRoll is also 0. Must be non-negative.
+	MaxOffset float32 `yaml:"maxOffset,omitempty" schema:"minimum=0"`
+	// MaxRoll is the maximum clockwise rotational displacement in radians at full trauma (1); 0 disables roll unless MaxOffset is also 0. Must be non-negative.
+	MaxRoll float32 `yaml:"maxRoll,omitempty" schema:"minimum=0"`
+	// Frequency is the smooth noise sampling frequency in cycles per second; 0 uses the default (12). Must be non-negative.
+	Frequency float32 `yaml:"frequency,omitempty" schema:"minimum=0"`
+	// Decay is the linear trauma decay rate per second; 0 uses the default (1.5). Must be non-negative.
+	Decay float32 `yaml:"decay,omitempty" schema:"minimum=0"`
+	// Seed seeds deterministic camera shake noise; 0 uses the fixed default seed.
+	Seed uint64 `yaml:"seed,omitempty"`
 }
 
 // EffectiveZoom returns the camera's zoom factor, defaulting to 1 when Zoom is nil.
@@ -194,6 +250,110 @@ func (c *CameraDoc) EffectiveZoom() float32 {
 		return 1
 	}
 	return *c.Zoom
+}
+
+// Clone returns a deep copy of c, or nil when c is nil.
+func (c *CameraDoc) Clone() *CameraDoc {
+	if c == nil {
+		return nil
+	}
+	out := *c
+	if c.Zoom != nil {
+		z := *c.Zoom
+		out.Zoom = &z
+	}
+	if c.Bounds != nil {
+		b := *c.Bounds
+		out.Bounds = &b
+	}
+	out.Follow = c.Follow.Clone()
+	out.Shake = c.Shake.Clone()
+	return &out
+}
+
+// Clone returns a deep copy of f, or nil when f is nil.
+func (f *CameraFollowDoc) Clone() *CameraFollowDoc {
+	if f == nil {
+		return nil
+	}
+	out := *f
+	out.DeadZone = f.DeadZone.Clone()
+	return &out
+}
+
+// Clone returns a deep copy of d, or nil when d is nil.
+func (d *CameraDeadZoneDoc) Clone() *CameraDeadZoneDoc {
+	if d == nil {
+		return nil
+	}
+	out := *d
+	return &out
+}
+
+// Clone returns a deep copy of s, or nil when s is nil.
+func (s *CameraShakeDoc) Clone() *CameraShakeDoc {
+	if s == nil {
+		return nil
+	}
+	out := *s
+	return &out
+}
+
+// BuildCamera constructs a tilemap.Camera initialized from c for a viewport of viewWidth by viewHeight points. When c is nil, it returns a default camera with Zoom 1 at the origin.
+func (c *CameraDoc) BuildCamera(viewWidth, viewHeight float32) *tilemap.Camera {
+	cam := &tilemap.Camera{
+		Zoom:   1,
+		Width:  viewWidth,
+		Height: viewHeight,
+	}
+	if c == nil {
+		return cam
+	}
+	cam.X = c.X
+	cam.Y = c.Y
+	cam.Zoom = c.EffectiveZoom()
+	cam.Rotation = c.Rotation
+	if c.Bounds != nil {
+		b := core.Bounds{
+			Origin: core.Point{X: core.Points(c.Bounds.X), Y: core.Points(c.Bounds.Y)},
+			Size:   core.Size{Width: core.Points(c.Bounds.Width), Height: core.Points(c.Bounds.Height)},
+		}
+		cam.Bounds = &b
+	}
+	if c.Shake != nil {
+		cam.ShakeSeed = c.Shake.Seed
+		cam.ShakeProfile = tilemap.ShakeProfile{
+			MaxOffset: c.Shake.MaxOffset,
+			MaxRoll:   c.Shake.MaxRoll,
+			Frequency: c.Shake.Frequency,
+			Decay:     c.Shake.Decay,
+		}
+	}
+	return cam
+}
+
+// BuildRig constructs a tilemap.CameraRig bound to cam using c.Follow when set. When cam is nil, it creates one with c.BuildCamera(0, 0).
+func (c *CameraDoc) BuildRig(cam *tilemap.Camera) *tilemap.CameraRig {
+	if cam == nil {
+		cam = c.BuildCamera(0, 0)
+	}
+	rig := &tilemap.CameraRig{Camera: cam}
+	if c == nil || c.Follow == nil {
+		return rig
+	}
+	f := c.Follow
+	rig.Offset = core.Point{X: core.Points(f.OffsetX), Y: core.Points(f.OffsetY)}
+	if f.DeadZone != nil {
+		rig.DeadZone = tilemap.DragMargins(f.DeadZone.Left, f.DeadZone.Right, f.DeadZone.Top, f.DeadZone.Bottom)
+	}
+	rig.LookAhead = core.Point{X: core.Points(f.LookAheadX), Y: core.Points(f.LookAheadY)}
+	rig.MaxLookAhead = f.MaxLookAhead
+	rig.PositionSpeed = f.PositionSpeed
+	rig.RotationSpeed = f.RotationSpeed
+	rig.ZoomSpeed = f.ZoomSpeed
+	rig.LimitSpeed = f.LimitSpeed
+	rig.FollowRotation = f.FollowRotation
+	return rig
 }
 
 // BoundsDoc is an axis-aligned rectangle in world coordinates.
@@ -1557,6 +1717,72 @@ func validateCamera(c *CameraDoc) error {
 		}
 		if b.Height <= 0 {
 			return fieldErr(at(cp, "bounds", "height"), "sceneformat: camera bounds size (%v, %v) must be positive", b.Width, b.Height)
+		}
+	}
+	if c.Follow != nil {
+		f := c.Follow
+		fp := at(cp, "follow")
+		for _, item := range []struct {
+			field  string
+			v      float32
+			nonNeg bool
+		}{
+			{"offsetX", f.OffsetX, false},
+			{"offsetY", f.OffsetY, false},
+			{"lookAheadX", f.LookAheadX, false},
+			{"lookAheadY", f.LookAheadY, false},
+			{"maxLookAhead", f.MaxLookAhead, true},
+			{"positionSpeed", f.PositionSpeed, true},
+			{"rotationSpeed", f.RotationSpeed, true},
+			{"zoomSpeed", f.ZoomSpeed, true},
+			{"limitSpeed", f.LimitSpeed, true},
+		} {
+			if !isFinite(item.v) {
+				return fieldErr(at(fp, item.field), "sceneformat: camera follow %s must be finite", item.field)
+			}
+			if item.nonNeg && item.v < 0 {
+				return fieldErr(at(fp, item.field), "sceneformat: camera follow %s (%v) must be non-negative", item.field, item.v)
+			}
+		}
+		if f.DeadZone != nil {
+			dz := f.DeadZone
+			dp := at(fp, "deadZone")
+			for _, item := range []struct {
+				field string
+				v     float32
+			}{
+				{"left", dz.Left},
+				{"right", dz.Right},
+				{"top", dz.Top},
+				{"bottom", dz.Bottom},
+			} {
+				if !isFinite(item.v) || item.v < 0 || item.v > 1 {
+					return fieldErr(at(dp, item.field), "sceneformat: camera follow deadZone %s (%v) must be finite and in [0, 1]", item.field, item.v)
+				}
+			}
+			if float64(dz.Left)+float64(dz.Right) > 1 {
+				return fieldErr(at(dp, "right"), "sceneformat: camera follow deadZone left+right (%v) must be <= 1", float64(dz.Left)+float64(dz.Right))
+			}
+			if float64(dz.Top)+float64(dz.Bottom) > 1 {
+				return fieldErr(at(dp, "bottom"), "sceneformat: camera follow deadZone top+bottom (%v) must be <= 1", float64(dz.Top)+float64(dz.Bottom))
+			}
+		}
+	}
+	if c.Shake != nil {
+		s := c.Shake
+		sp := at(cp, "shake")
+		for _, item := range []struct {
+			field string
+			v     float32
+		}{
+			{"maxOffset", s.MaxOffset},
+			{"maxRoll", s.MaxRoll},
+			{"frequency", s.Frequency},
+			{"decay", s.Decay},
+		} {
+			if !isFinite(item.v) || item.v < 0 {
+				return fieldErr(at(sp, item.field), "sceneformat: camera shake %s (%v) must be finite and non-negative", item.field, item.v)
+			}
 		}
 	}
 	return nil

@@ -743,6 +743,18 @@ func (e *Editor) drawCameraFrameOverlay(d *core.Drawing) {
 		d.SetStrokeColor(ui.Alpha(spec.TextFaint, 0.65)).SetLineWidth(1)
 	}
 	strokePolygon(d, corners(0, 0, vw, vh, e.ScreenToCanvas))
+	if highlight && e.Doc != nil && e.Doc.Camera != nil && e.Doc.Camera.Follow != nil && e.Doc.Camera.Follow.DeadZone != nil && e.drawOverlayOverride == nil {
+		dz := e.Doc.Camera.Follow.DeadZone
+		if dz.Left > 0 || dz.Right > 0 || dz.Top > 0 || dz.Bottom > 0 {
+			dzX := (0.5 - dz.Left) * vw
+			dzY := (0.5 - dz.Top) * vh
+			dzW := (dz.Left + dz.Right) * vw
+			dzH := (dz.Top + dz.Bottom) * vh
+			d.SetStrokeColor(ui.Alpha(spec.TextFaint, 0.8)).SetLineWidth(1).SetLineDash(3, 3)
+			strokePolygon(d, corners(dzX, dzY, dzW, dzH, e.ScreenToCanvas))
+			d.SetLineDash()
+		}
+	}
 	if e.Doc != nil && e.Doc.Camera != nil && e.Doc.Camera.Bounds != nil && e.drawOverlayOverride == nil {
 		b := e.Doc.Camera.Bounds
 		if highlight {

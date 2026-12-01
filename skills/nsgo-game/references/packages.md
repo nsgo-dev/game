@@ -24,14 +24,13 @@ Every non-internal package under `github.com/nsgo-dev` (shown relative to that p
 | Package | Status | Purpose |
 | --- | --- | --- |
 | `game/pkg/sprite` | Stable | Atlases (TexturePacker/Aseprite), frames, animations, sprites, effects and `Batch` drawing |
-| `game/pkg/tilemap` | Stable | 2D `Camera`, culled tilemaps, Tiled `.tmj` and LDtk loaders, per-tile collision shapes, animated tiles, raycasts |
-| `game/pkg/scene` | Stable | World/screen layers, parallax, layer tint/opacity/scale/rotation/autoscroll, whole-scene tint, visibility layer cull masks, hit testing, `DispatchPress`, scene stacks and transitions |
-| `game/pkg/sceneformat` | Experimental | Plain-text YAML `.scene.yaml` documents (including modulate, visibility, layer tint/transform/autoscroll, visibility layers, object `groups`, `BuiltScene.InGroup`/`BuiltObject.Find`), validation, prefab resolution and `SpawnEntities` |
+| `game/pkg/tilemap` | Stable | 2D `Camera`, `CameraRig` (drag margins, look-ahead, smoothing, smoothed limits, trauma shake), culled tilemaps, Tiled `.tmj` and LDtk loaders, per-tile collision shapes, animated tiles, raycasts |
+| `game/pkg/scene` | Stable | World/screen layers, parallax, hit testing, `DispatchPress`, scene stacks and transitions |
+| `game/pkg/sceneformat` | Experimental | Plain-text YAML `.scene.yaml` documents, validation, object `groups`, `BuiltScene.InGroup`/`BuiltObject.Find`, prefab resolution and `SpawnEntities` |
 | `game/pkg/motion` | Experimental | Deterministic, rate-independent 2D motion helpers (`Bullet`, `Sine`, `Rotate`, `Orbit`, `MoveTo`, `Wrap`, `Bound`, `DestroyOutside`, `Fade`, `Flash`) |
 | `game/pkg/entities` | Experimental | Generational ECS `World`, typed component stores, indexed `Groups` (`InGroup`/`FirstInGroup`), `Transform2D`/`Hierarchy2D` navigation, `Prefab`, codecs |
 | `game/pkg/expr` | Stable | Deterministic expression language with typed game functions, parse-time type checking and node and depth cost limits |
-| `game/pkg/assets` | Experimental | Async per-scene asset groups, `Manager`, reactive loading progress, `LoadingScreen`, subpackage hooks (no `net/http` dependency) |
-| `game/pkg/assets/remote` | Experimental | Remote loose assets (`remote.yaml`, quota-bounded `DirCache`/`MemoryCache`, `With`) and signed DLC packs (`DLCManager`, `Catalog`, HTTP Range resume) |
+| `game/pkg/assets` | Experimental | Async per-scene asset groups, `Manager`, reactive loading progress, `LoadingScreen`, DLC manifests |
 | `game/pkg/resource` | Experimental | Shared YAML resources (materials, curves, gradients, clips, UI themes, physics materials) and `Library` |
 | `game/pkg/text` | Experimental | AngelCode BMFont bitmap fonts, 2D/3D MSDF/SDF fonts and `DrawPlatform` |
 | `game/pkg/particles` | Experimental | Seeded deterministic 2D `Emitter`, spawn shapes, bursts and YAML definitions |
@@ -70,7 +69,7 @@ Every non-internal package under `github.com/nsgo-dev` (shown relative to that p
 | --- | --- | --- |
 | `game/pkg/input` | Stable | Named `Actions` and axes across keyboard, mouse, touch, pointer-lock and gamepads; `core.Storage` bindings |
 | `game/pkg/physics` | Stable | `Box`/`Circle` overlaps, `MoveAndSlide` tile resolution, `World`, `CharacterBody`, `RigidWorld` |
-| `game/pkg/sound` | Stable | `Mixer`, sound effects, music playback, bus routing, live 2D/3D pan, Doppler, distance low-pass, sound zones and pause-with-game |
+| `game/pkg/sound` | Stable | `Mixer`, sound effects, music playback, bus routing, 3D positional audio and pause-with-game |
 | `game/pkg/gameui` | Experimental | In-canvas box-layout menus, virtual-resolution scaling, spatial focus nav, world-anchored views |
 | `game/pkg/a11y` | Experimental | Live captions, color-blind palettes, CVD simulation, assist options, accessible menus |
 | `game/pkg/l10n` | Experimental | JSON string tables with CLDR plurals, script `FontSet`, RTL ordering, localized asset catalogs |
@@ -84,16 +83,15 @@ Every non-internal package under `github.com/nsgo-dev` (shown relative to that p
 | `game/pkg/math3d` | Experimental | 3D vectors, matrices, quaternions, transforms, AABBs, rays and frustums |
 | `game/pkg/scene3d` | Experimental | 3D node tree, sockets/attachments, dynamic BVH, Orbit/FPS/ThirdPerson cameras, picking, decals |
 | `game/pkg/render3d` | Experimental | GPU mesh buffers, textures/samplers, culling, sorting, 0-alloc instancing, LODs, gizmos, trails, `RenderStats`, GPU debug groups, `FrameCapture` and live `Resources()` |
-| `game/pkg/render3d/lightbake` | Experimental | Offline pure-Go 3D lightmap and light probe baker: UV2 chart unwrapping/packing, BVH multi-bounce path tracing, denoising, RGBM PNG / `.hdr` atlases, and `.lightmaps.yaml` sidecars |
-| `game/pkg/scenemodel` | Experimental | Scene file objects drawn in 3D: built-in primitives (`mesh`) and glTF models (`model`, `modelNode`, `modelMesh`) with material overrides, `Build`/`BuildObject`/`BuildPrefab` into a `scene3d` tree with bounds, and a lit, textured `Renderer` supporting runtime `Add`/`Remove` with shared GPU resource refcounting and optional `render3d.Uploader` streaming |
-| `game/pkg/anim3d` | Experimental | 3D pose state machines, 1D/2D blend spaces, bone masks, clip events, IK, skeleton modifier stack (look-at, two-bone/chain CCD & FABRIK IK with joint limits, foot placement, Verlet spring bones and `VRMC_springBone` import), YAML graphs, root motion |
+| `game/pkg/scenemodel` | Experimental | Scene file objects drawn in 3D: built-in primitives (`mesh`) and glTF models (`model`, `modelNode`, `modelMesh`) with material overrides, built into a `scene3d` tree with bounds, and a lit, textured `Renderer` |
+| `game/pkg/anim3d` | Experimental | 3D pose state machines, 1D/2D blend spaces, bone masks, clip events, IK, skeleton modifier stack (look-at, two-bone/chain CCD & FABRIK IK with joint limits, foot placement), YAML graphs, root motion |
 | `game/pkg/physics3d` | Experimental | 3D rigid bodies, shapes, raycasts, sweeps and character movement |
 | `game/pkg/world3d` | Experimental | Heightmap terrain, 3D `GridMap`, foliage, floating-origin chunk streaming |
 | `game/pkg/world3d/csg` | Experimental | Pure-Go BSP CSG booleans (`union`, `intersection`, `subtract`), parametric shapes, polygon Depth/Spin/Path extrusion, `TriMeshCollider` and `.glb` baking |
 | `game/pkg/pathfind3d` | Experimental | Multi-level 3D navmeshes with areas, off-mesh links and reusable queries, `NavAgent` / `NavCrowd` (ORCA + boundary walls + surface separation), tiled meshes with dynamic obstacles streamed with `world3d` chunks |
 | `game/pkg/pathfind3d/navbake3d` | Experimental | Navigation mesh baking from glTF, scenes, terrain, GridMaps and static colliders, one mesh per agent type, versioned YAML output, debug draw |
 | `game/pkg/voxel` | Experimental | Chunked 3D voxel worlds, greedy meshing, cross-chunk AO, DDA raycasting, YAML saves |
-| `game/pkg/gltf` | Experimental | glTF 2.0 (`.gltf`/`.glb`) loader for meshes, materials, skins, animations, and `VRMC_springBone` 1.0 |
+| `game/pkg/gltf` | Experimental | glTF 2.0 (`.gltf`/`.glb`) loader for meshes, materials, skins and animations |
 | `game/pkg/vehicle3d` | Experimental | Raycast cars on `physics3d`, suspension, tire friction, checkpoints, laps and YAML lap ghosts |
 
 ## Gameplay and genre kits
@@ -103,7 +101,6 @@ Every non-internal package under `github.com/nsgo-dev` (shown relative to that p
 | `game/pkg/ai` | Stable | Steering behaviors, ORCA avoidance, 2D `NavCrowd`, behavior trees, utility AI, GOAP, tactical queries and perception (sight, hearing, memory) |
 | `game/pkg/ai/cover3d` | Experimental | `ai` cover points generated from the colliders of a `physics3d` world on the XZ plane |
 | `game/pkg/ai/perception3d` | Experimental | `ai` perception for 3D agents on `math3d.Vec3`, with `physics3d` line of sight |
-| `game/pkg/ai/smart3d` | Experimental | 3D smart-object slot registry on `math3d.Vec3` and `math3d.Quat` |
 | `game/pkg/pathfind` | Stable | Grid `AStar`, HPA*, JPS, graph and waypoint search, 2D `NavMesh` with `NavAgent`, tiled meshes and budgeted path queues |
 | `game/pkg/pathfind/navbake` | Experimental | Bakes 2D navmeshes from obstacles or tilemaps with an agent radius, versioned YAML meshes, debug drawing |
 | `game/pkg/platformer` | Experimental | Platformer `Controller` (coyote time, jump buffer, variable jump, wall slide/jump) from YAML |
@@ -146,17 +143,16 @@ Every non-internal package under `github.com/nsgo-dev` (shown relative to that p
 | --- | --- | --- |
 | `game/pkg/save` | Stable | Versioned JSON save slots, schema migrations, player settings, part registries and scene object persistence |
 | `game/pkg/save/savetest` | Experimental | Round-trip test helpers for `save.Game` registries |
-| `game/pkg/online/netplay` | Experimental | Cross-target WebSocket/UDP/loopback transports, `NewListenHost` listen-server host-and-play wrapper, snapshot replication, lockstep/rollback |
+| `game/pkg/online/netplay` | Experimental | Cross-target WebSocket/UDP/loopback transports, snapshot replication, lockstep/rollback |
 | `game/pkg/online/netplay/roomstate` | Experimental | Named room fields with owner/team/server views and deterministic JSON deltas of changed fields per viewer |
 | `game/pkg/online/netplay/wire` | Experimental | YAML wire message schemas (`*.wire.yaml`), integer-only `qfloat`/`fixed` quantization, bit packing and zero-allocation Go codec generation |
 | `game/pkg/online/netplay/worldsync` | Experimental | Replicates `entities.World` over `netplay` (`WorldReplicator`, `WorldMirror`, `Sync[T]`) with prefab table verification, layout/component codecs, interpolation, and per-component owner rules |
 | `game/pkg/online/wsclient` | Experimental | Plain RFC 6455 WebSocket client for third-party servers, same API on native and web |
 | `game/pkg/online/gameserver` | Experimental | Headless fixed-step `Runner` for dedicated game servers with multiple match loops |
 | `game/pkg/online/gameserver/loadtest` | Experimental | Headless network load-test bot runner (`Client`, `Load`, `Run`, `RunWith`, `Main`) over WebSocket and UDP with deterministic YAML reports and `/metrics` sampling |
-| `game/pkg/online/liveops` | Experimental | Cloud sync (`CloudSync`), crash reports, consent-gated analytics, purchases, reminders, review prompts, invites, mini-game `Ads` and Poki/CrazyGames web `Portal` SDK breaks |
+| `game/pkg/online/liveops` | Experimental | Cloud sync interfaces (`CloudSync`), conflict handling and liveops helpers |
 | `game/pkg/online/liveops/analytics` | Experimental | NSGo-free analytics wire contract, YAML event catalog, daily JSON Lines sink, HTTP collector and server-side event emission |
 | `game/pkg/online/liveops/analytics/pgstore` | Experimental | PostgreSQL JSONB sink for `game/pkg/online/liveops/analytics` |
-| `game/pkg/online/liveops/consent` | Experimental | Network-free per-purpose player privacy consent manager (`Consent`, `Purpose`, `Regime`, `ConsentRecord`) shared by `liveops` and `gameui` |
 | `game/cmd/analyticsd` | Experimental | Self-hosted analytics collector daemon |
 | `game/pkg/online/liveops/crashreport` | Experimental | NSGo-free crash report JSON schema (`CrashReport`, `StepRecord`) shared by `liveops` and `server` |
 | `game/pkg/online/liveops/schedule` | Experimental | NSGo-free wall-clock daily/weekly/monthly resets and event windows from `schedule.yaml` with embedded `time/tzdata` |
@@ -169,10 +165,9 @@ Every non-internal package under `github.com/nsgo-dev` (shown relative to that p
 | `game/pkg/online/records` | Experimental | Server-authoritative JSON records (`Store`) per owner, collection and key with optimistic versions, read permissions and atomic `Tx` |
 | `game/pkg/online/social` | Experimental | Server-side social cores: friend and block `Graph`, `Groups` with roles, `Parties` with leader handover, moderated `Chat` channels |
 | `game/pkg/online/realtime` | Experimental | Account notifications (`Store`): live delivery to online subscribers and persistent history |
-| `game/pkg/online/lan` | Experimental | DNS-SD LAN game discovery (`Advertise`, `Browse`, `Advertisement.Update`/`SetPlayers`/`SetLobby`) with validated `Game` records, deterministic RFC 6763 TXT metadata, and `ErrDiscoveryUnavailable` on web |
+| `game/pkg/online/lan` | Experimental | LAN game advertisements (`Game`) with validated player counts and deterministic TXT metadata |
 | `game/pkg/online/portmap` | Experimental | Gateway port-mapping contract (`Request`, `Mapping`, `Provider`) for player-hosted servers |
-| `game/pkg/online/antiaddiction` | Experimental | Mainland China minor play windows (`Window`, `Calendar`), versioned YAML holiday/workday calendar, 18-digit Resident ID validation (`ParseResidentID`), guest trial (`GuestPolicy`), fen spending caps (`SpendAllowedFen`, `SpendTracker`) |
-| `game/pkg/online/antiaddiction/nppa` | Experimental | Pure-Go stdlib NPPA real-name verification (`Check`, `Query`) and batched login/logout reporting (`ReportBehavior`, `BatchReporter`) with AES-128-GCM and SHA-256 signing |
+| `game/pkg/online/antiaddiction` | Experimental | Mainland China minor play windows (`Window`) and spending caps (`SpendAllowed`) on the server's clock and holiday calendar |
 | `game/pkg/online/storeverify` | Experimental | NSGo-free server verification of App Store StoreKit 2 JWS transactions and Server Notifications V2 (`AppStore`, `NotificationHandler`) plus ES256 promotional offer signing (`SignPromotionalOffer`) |
 | `game/pkg/online/storeverify/wechatpay` | Experimental | NSGo-free server side of WeChat mini game payments: signed orders and idempotent delivery notifications |
 | `game/pkg/online/accounts` | Experimental | Self-hosted player accounts, guest upgrades, OAuth/email, argon2id passwords |
@@ -190,12 +185,12 @@ Every non-internal package under `github.com/nsgo-dev` (shown relative to that p
 | `game/pkg/online/cloudsave/sqlitestore` | Experimental | SQLite store backend for `game/online/cloudsave` |
 | `game/pkg/online/cloudsave/sqlstore` | Experimental | Shared SQL helpers for `game/online/cloudsave` stores |
 | `game/pkg/online/cloudsave/storetest` | Experimental | Conformance test suite for `game/online/cloudsave` stores |
-| `game/pkg/online/achievements` | Experimental | YAML achievement definitions, monotonic `core.Storage` progress, Game Center / Play Games / Steam / Newgrounds medals |
+| `game/pkg/online/achievements` | Experimental | YAML achievement definitions, monotonic `core.Storage` progress, Game Center / Play Games |
 | `game/pkg/online/admin` | Experimental | Operator identities, roles and permissions (`operators.yaml`), sign-in with argon2id passwords and TOTP, admin bearer tokens, CSRF checks and audited admin routes on a separate listener |
 | `game/pkg/online/admin/console` | Experimental | The operator console, an NSGo web app embedded in the daemons and served by their admin listeners at `/admin/`, with `console.yaml` for services on several origins |
 | `game/pkg/online/audit` | Experimental | Append-only JSON Lines audit log for servers, one file per UTC day, non-blocking queue with drop counter, retention |
 | `game/pkg/online/servicehealth` | Experimental | Deployment endpoints for online services: `/healthz`, `/readyz` (database ping), Prometheus `/metrics` (`Health`, `Requests`), shared by `gameserver` and the daemons |
-| `game/pkg/online/leaderboard` | Experimental | YAML leaderboards for Game Center, Play Games, Steam, mini games and Newgrounds scoreboards |
+| `game/pkg/online/leaderboard` | Experimental | YAML leaderboards for Game Center and Play Games |
 | `game/pkg/online/leaderboard/selfhost` | Experimental | Self-hosted cross-platform leaderboards (all-time/daily/weekly, signed scores) |
 | `game/pkg/online/leaderboard/selfhost/pgstore` | Experimental | PostgreSQL store backend for `game/online/leaderboard/selfhost` |
 | `game/pkg/online/leaderboard/selfhost/sqlitestore` | Experimental | SQLite store backend for `game/online/leaderboard/selfhost` |

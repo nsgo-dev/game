@@ -931,13 +931,7 @@ func cloneLayerFields(l *LayerDoc) LayerDoc {
 }
 
 func cloneCamera(c *CameraDoc) *CameraDoc {
-	if c == nil {
-		return nil
-	}
-	out := *c
-	out.Zoom = clonePtr(c.Zoom)
-	out.Bounds = clonePtr(c.Bounds)
-	return &out
+	return c.Clone()
 }
 
 func cloneTilemaps(tms map[string]*TilemapDoc) map[string]*TilemapDoc {

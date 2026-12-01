@@ -2240,6 +2240,102 @@ func applyCamera3DFieldFrom(dst **sceneformat.Camera3DDoc, src *sceneformat.Came
 	}
 }
 
+func applyCameraFollowFieldFrom(dst **sceneformat.CameraDoc, src *sceneformat.CameraDoc, sub string) {
+	if src == nil || src.Follow == nil {
+		if *dst != nil {
+			(*dst).Follow = nil
+		}
+		return
+	}
+	if *dst == nil {
+		*dst = &sceneformat.CameraDoc{}
+	}
+	if sub == "" || (*dst).Follow == nil {
+		(*dst).Follow = src.Follow.Clone()
+		return
+	}
+	f := (*dst).Follow
+	sf := src.Follow
+	switch {
+	case sub == "offsetX":
+		f.OffsetX = sf.OffsetX
+	case sub == "offsetY":
+		f.OffsetY = sf.OffsetY
+	case sub == "deadZone":
+		f.DeadZone = sf.DeadZone.Clone()
+	case strings.HasPrefix(sub, "deadZone."):
+		if sf.DeadZone == nil {
+			f.DeadZone = nil
+			return
+		}
+		if f.DeadZone == nil {
+			f.DeadZone = &sceneformat.CameraDeadZoneDoc{}
+		}
+		switch strings.TrimPrefix(sub, "deadZone.") {
+		case "left":
+			f.DeadZone.Left = sf.DeadZone.Left
+		case "right":
+			f.DeadZone.Right = sf.DeadZone.Right
+		case "top":
+			f.DeadZone.Top = sf.DeadZone.Top
+		case "bottom":
+			f.DeadZone.Bottom = sf.DeadZone.Bottom
+		default:
+			f.DeadZone = sf.DeadZone.Clone()
+		}
+	case sub == "lookAheadX":
+		f.LookAheadX = sf.LookAheadX
+	case sub == "lookAheadY":
+		f.LookAheadY = sf.LookAheadY
+	case sub == "maxLookAhead":
+		f.MaxLookAhead = sf.MaxLookAhead
+	case sub == "positionSpeed":
+		f.PositionSpeed = sf.PositionSpeed
+	case sub == "rotationSpeed":
+		f.RotationSpeed = sf.RotationSpeed
+	case sub == "zoomSpeed":
+		f.ZoomSpeed = sf.ZoomSpeed
+	case sub == "limitSpeed":
+		f.LimitSpeed = sf.LimitSpeed
+	case sub == "followRotation":
+		f.FollowRotation = sf.FollowRotation
+	default:
+		(*dst).Follow = sf.Clone()
+	}
+}
+
+func applyCameraShakeFieldFrom(dst **sceneformat.CameraDoc, src *sceneformat.CameraDoc, sub string) {
+	if src == nil || src.Shake == nil {
+		if *dst != nil {
+			(*dst).Shake = nil
+		}
+		return
+	}
+	if *dst == nil {
+		*dst = &sceneformat.CameraDoc{}
+	}
+	if sub == "" || (*dst).Shake == nil {
+		(*dst).Shake = src.Shake.Clone()
+		return
+	}
+	s := (*dst).Shake
+	ss := src.Shake
+	switch sub {
+	case "maxOffset":
+		s.MaxOffset = ss.MaxOffset
+	case "maxRoll":
+		s.MaxRoll = ss.MaxRoll
+	case "frequency":
+		s.Frequency = ss.Frequency
+	case "decay":
+		s.Decay = ss.Decay
+	case "seed":
+		s.Seed = ss.Seed
+	default:
+		(*dst).Shake = ss.Clone()
+	}
+}
+
 func applyEnvironmentFieldFrom(dst **sceneformat.EnvironmentDoc, src *sceneformat.EnvironmentDoc, sub string) {
 	if sub == "" || src == nil || *dst == nil {
 		*dst = src.Clone()
@@ -2561,10 +2657,32 @@ func applyNonObjectResolution(doc, mineDoc, theirsDoc *sceneformat.SceneDoc, ite
 						doc.Camera.Bounds.Height = src.Camera.Bounds.Height
 					}
 				}
+			case "camera.follow":
+				if src.Camera == nil {
+					doc.Camera = nil
+				} else {
+					if doc.Camera == nil {
+						doc.Camera = &sceneformat.CameraDoc{}
+					}
+					doc.Camera.Follow = src.Camera.Follow.Clone()
+				}
+			case "camera.shake":
+				if src.Camera == nil {
+					doc.Camera = nil
+				} else {
+					if doc.Camera == nil {
+						doc.Camera = &sceneformat.CameraDoc{}
+					}
+					doc.Camera.Shake = src.Camera.Shake.Clone()
+				}
 			case "environment":
 				doc.Environment = src.Environment.Clone()
 			default:
-				if strings.HasPrefix(c.Field, "environment.") {
+				if strings.HasPrefix(c.Field, "camera.follow.") {
+					applyCameraFollowFieldFrom(&doc.Camera, src.Camera, strings.TrimPrefix(c.Field, "camera.follow."))
+				} else if strings.HasPrefix(c.Field, "camera.shake.") {
+					applyCameraShakeFieldFrom(&doc.Camera, src.Camera, strings.TrimPrefix(c.Field, "camera.shake."))
+				} else if strings.HasPrefix(c.Field, "environment.") {
 					applyEnvironmentFieldFrom(&doc.Environment, src.Environment, strings.TrimPrefix(c.Field, "environment."))
 				}
 			}

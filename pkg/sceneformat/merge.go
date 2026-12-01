@@ -429,8 +429,150 @@ func (m *sceneMerger) mergeCamera(st *sideTracker, base, ours, theirs *CameraDoc
 		Zoom:     mergePtr(m, st, ctx, "camera.zoom", b.Zoom, ours.Zoom, theirs.Zoom),
 		Rotation: mergeScalar(m, st, ctx, "camera.rotation", b.Rotation, ours.Rotation, theirs.Rotation),
 		Bounds:   m.mergeBounds(st, b.Bounds, ours.Bounds, theirs.Bounds),
+		Follow:   m.mergeCameraFollow(st, b.Follow, ours.Follow, theirs.Follow),
+		Shake:    m.mergeCameraShake(st, b.Shake, ours.Shake, theirs.Shake),
 	}
 	return out
+}
+
+func (m *sceneMerger) mergeCameraFollow(st *sideTracker, base, ours, theirs *CameraFollowDoc) *CameraFollowDoc {
+	if cameraFollowEqual(ours, theirs) {
+		if !cameraFollowEqual(ours, base) {
+			st.mark(true, true)
+		}
+		return ours.Clone()
+	}
+	if cameraFollowEqual(ours, base) {
+		st.mark(false, true)
+		return theirs.Clone()
+	}
+	if cameraFollowEqual(theirs, base) {
+		st.mark(true, false)
+		return ours.Clone()
+	}
+	if base != nil && (ours == nil || theirs == nil) {
+		msg := "deleted on ours, modified on theirs"
+		if theirs == nil {
+			msg = "modified on ours, deleted on theirs"
+		}
+		m.addConflict(MergeConflict{
+			Kind:    ConflictDeleteModify,
+			Scope:   "scene",
+			Field:   "camera.follow",
+			Message: msg,
+			Base:    toYAMLValue(base),
+			Ours:    toYAMLValue(ours),
+			Theirs:  toYAMLValue(theirs),
+		})
+		return ours.Clone()
+	}
+	b := base
+	if b == nil {
+		b = &CameraFollowDoc{}
+	}
+	ctx := conflictCtx{scope: "scene"}
+	return &CameraFollowDoc{
+		OffsetX:        mergeScalar(m, st, ctx, "camera.follow.offsetX", b.OffsetX, ours.OffsetX, theirs.OffsetX),
+		OffsetY:        mergeScalar(m, st, ctx, "camera.follow.offsetY", b.OffsetY, ours.OffsetY, theirs.OffsetY),
+		DeadZone:       m.mergeCameraDeadZone(st, b.DeadZone, ours.DeadZone, theirs.DeadZone),
+		LookAheadX:     mergeScalar(m, st, ctx, "camera.follow.lookAheadX", b.LookAheadX, ours.LookAheadX, theirs.LookAheadX),
+		LookAheadY:     mergeScalar(m, st, ctx, "camera.follow.lookAheadY", b.LookAheadY, ours.LookAheadY, theirs.LookAheadY),
+		MaxLookAhead:   mergeScalar(m, st, ctx, "camera.follow.maxLookAhead", b.MaxLookAhead, ours.MaxLookAhead, theirs.MaxLookAhead),
+		PositionSpeed:  mergeScalar(m, st, ctx, "camera.follow.positionSpeed", b.PositionSpeed, ours.PositionSpeed, theirs.PositionSpeed),
+		RotationSpeed:  mergeScalar(m, st, ctx, "camera.follow.rotationSpeed", b.RotationSpeed, ours.RotationSpeed, theirs.RotationSpeed),
+		ZoomSpeed:      mergeScalar(m, st, ctx, "camera.follow.zoomSpeed", b.ZoomSpeed, ours.ZoomSpeed, theirs.ZoomSpeed),
+		LimitSpeed:     mergeScalar(m, st, ctx, "camera.follow.limitSpeed", b.LimitSpeed, ours.LimitSpeed, theirs.LimitSpeed),
+		FollowRotation: mergeScalar(m, st, ctx, "camera.follow.followRotation", b.FollowRotation, ours.FollowRotation, theirs.FollowRotation),
+	}
+}
+
+func (m *sceneMerger) mergeCameraDeadZone(st *sideTracker, base, ours, theirs *CameraDeadZoneDoc) *CameraDeadZoneDoc {
+	if cameraDeadZoneEqual(ours, theirs) {
+		if !cameraDeadZoneEqual(ours, base) {
+			st.mark(true, true)
+		}
+		return ours.Clone()
+	}
+	if cameraDeadZoneEqual(ours, base) {
+		st.mark(false, true)
+		return theirs.Clone()
+	}
+	if cameraDeadZoneEqual(theirs, base) {
+		st.mark(true, false)
+		return ours.Clone()
+	}
+	if base != nil && (ours == nil || theirs == nil) {
+		msg := "deleted on ours, modified on theirs"
+		if theirs == nil {
+			msg = "modified on ours, deleted on theirs"
+		}
+		m.addConflict(MergeConflict{
+			Kind:    ConflictDeleteModify,
+			Scope:   "scene",
+			Field:   "camera.follow.deadZone",
+			Message: msg,
+			Base:    toYAMLValue(base),
+			Ours:    toYAMLValue(ours),
+			Theirs:  toYAMLValue(theirs),
+		})
+		return ours.Clone()
+	}
+	b := base
+	if b == nil {
+		b = &CameraDeadZoneDoc{}
+	}
+	ctx := conflictCtx{scope: "scene"}
+	return &CameraDeadZoneDoc{
+		Left:   mergeScalar(m, st, ctx, "camera.follow.deadZone.left", b.Left, ours.Left, theirs.Left),
+		Right:  mergeScalar(m, st, ctx, "camera.follow.deadZone.right", b.Right, ours.Right, theirs.Right),
+		Top:    mergeScalar(m, st, ctx, "camera.follow.deadZone.top", b.Top, ours.Top, theirs.Top),
+		Bottom: mergeScalar(m, st, ctx, "camera.follow.deadZone.bottom", b.Bottom, ours.Bottom, theirs.Bottom),
+	}
+}
+
+func (m *sceneMerger) mergeCameraShake(st *sideTracker, base, ours, theirs *CameraShakeDoc) *CameraShakeDoc {
+	if cameraShakeEqual(ours, theirs) {
+		if !cameraShakeEqual(ours, base) {
+			st.mark(true, true)
+		}
+		return ours.Clone()
+	}
+	if cameraShakeEqual(ours, base) {
+		st.mark(false, true)
+		return theirs.Clone()
+	}
+	if cameraShakeEqual(theirs, base) {
+		st.mark(true, false)
+		return ours.Clone()
+	}
+	if base != nil && (ours == nil || theirs == nil) {
+		msg := "deleted on ours, modified on theirs"
+		if theirs == nil {
+			msg = "modified on ours, deleted on theirs"
+		}
+		m.addConflict(MergeConflict{
+			Kind:    ConflictDeleteModify,
+			Scope:   "scene",
+			Field:   "camera.shake",
+			Message: msg,
+			Base:    toYAMLValue(base),
+			Ours:    toYAMLValue(ours),
+			Theirs:  toYAMLValue(theirs),
+		})
+		return ours.Clone()
+	}
+	b := base
+	if b == nil {
+		b = &CameraShakeDoc{}
+	}
+	ctx := conflictCtx{scope: "scene"}
+	return &CameraShakeDoc{
+		MaxOffset: mergeScalar(m, st, ctx, "camera.shake.maxOffset", b.MaxOffset, ours.MaxOffset, theirs.MaxOffset),
+		MaxRoll:   mergeScalar(m, st, ctx, "camera.shake.maxRoll", b.MaxRoll, ours.MaxRoll, theirs.MaxRoll),
+		Frequency: mergeScalar(m, st, ctx, "camera.shake.frequency", b.Frequency, ours.Frequency, theirs.Frequency),
+		Decay:     mergeScalar(m, st, ctx, "camera.shake.decay", b.Decay, ours.Decay, theirs.Decay),
+		Seed:      mergeScalar(m, st, ctx, "camera.shake.seed", b.Seed, ours.Seed, theirs.Seed),
+	}
 }
 
 func (m *sceneMerger) mergeBounds(st *sideTracker, base, ours, theirs *BoundsDoc) *BoundsDoc {
@@ -2499,7 +2641,35 @@ func cameraEqual(a, b *CameraDoc) bool {
 		return a == b
 	}
 	return a.X == b.X && a.Y == b.Y && a.Rotation == b.Rotation &&
-		ptrEqual(a.Zoom, b.Zoom) && boundsEqual(a.Bounds, b.Bounds)
+		ptrEqual(a.Zoom, b.Zoom) && boundsEqual(a.Bounds, b.Bounds) &&
+		cameraFollowEqual(a.Follow, b.Follow) && cameraShakeEqual(a.Shake, b.Shake)
+}
+
+func cameraFollowEqual(a, b *CameraFollowDoc) bool {
+	if a == nil || b == nil {
+		return a == b
+	}
+	return a.OffsetX == b.OffsetX && a.OffsetY == b.OffsetY &&
+		cameraDeadZoneEqual(a.DeadZone, b.DeadZone) &&
+		a.LookAheadX == b.LookAheadX && a.LookAheadY == b.LookAheadY &&
+		a.MaxLookAhead == b.MaxLookAhead &&
+		a.PositionSpeed == b.PositionSpeed && a.RotationSpeed == b.RotationSpeed &&
+		a.ZoomSpeed == b.ZoomSpeed && a.LimitSpeed == b.LimitSpeed &&
+		a.FollowRotation == b.FollowRotation
+}
+
+func cameraDeadZoneEqual(a, b *CameraDeadZoneDoc) bool {
+	if a == nil || b == nil {
+		return a == b
+	}
+	return *a == *b
+}
+
+func cameraShakeEqual(a, b *CameraShakeDoc) bool {
+	if a == nil || b == nil {
+		return a == b
+	}
+	return *a == *b
 }
 
 func boundsEqual(a, b *BoundsDoc) bool {

@@ -358,8 +358,39 @@
       },
       "additionalProperties": false
     },
+    "CameraDeadZoneDoc": {
+      "description": "CameraDeadZoneDoc defines the 2D camera drag-margin dead zone as non-negative fractions of the view size from the view center in each direction. Left+Right and Top+Bottom may each be at most 1.",
+      "type": "object",
+      "properties": {
+        "left": {
+          "description": "Left is the drag margin fraction extending left from the view center, in [0, 1].",
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "right": {
+          "description": "Right is the drag margin fraction extending right from the view center, in [0, 1].",
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "top": {
+          "description": "Top is the drag margin fraction extending upward from the view center, in [0, 1].",
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "bottom": {
+          "description": "Bottom is the drag margin fraction extending downward from the view center, in [0, 1].",
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        }
+      },
+      "additionalProperties": false
+    },
     "CameraDoc": {
-      "description": "CameraDoc describes a 2D camera transform for world-space layers.",
+      "description": "CameraDoc describes a 2D camera transform and optional follow rig and trauma shake settings for world-space layers.",
       "type": "object",
       "properties": {
         "x": {
@@ -394,6 +425,120 @@
               "$ref": "#/definitions/BoundsDoc"
             }
           ]
+        },
+        "follow": {
+          "description": "Follow optionally configures a tilemap.CameraRig for target tracking, drag margins, look-ahead, separate smoothing and smoothed limits.",
+          "allOf": [
+            {
+              "$ref": "#/definitions/CameraFollowDoc"
+            }
+          ]
+        },
+        "shake": {
+          "description": "Shake optionally configures trauma-driven camera shake (tilemap.ShakeProfile).",
+          "allOf": [
+            {
+              "$ref": "#/definitions/CameraShakeDoc"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "CameraFollowDoc": {
+      "description": "CameraFollowDoc configures a 2D camera follow rig (tilemap.CameraRig) in a scene file.",
+      "type": "object",
+      "properties": {
+        "deadZone": {
+          "description": "DeadZone optionally defines the drag-margin dead zone as fractions of the view size from the view center; nil disables the dead zone.",
+          "allOf": [
+            {
+              "$ref": "#/definitions/CameraDeadZoneDoc"
+            }
+          ]
+        },
+        "lookAheadX": {
+          "description": "LookAheadX scales horizontal target velocity into world-point lead ahead of the target.",
+          "type": "number",
+          "minimum": -3.4028234663852886e+38,
+          "maximum": 3.4028234663852886e+38
+        },
+        "lookAheadY": {
+          "description": "LookAheadY scales vertical target velocity into world-point lead ahead of the target.",
+          "type": "number",
+          "minimum": -3.4028234663852886e+38,
+          "maximum": 3.4028234663852886e+38
+        },
+        "maxLookAhead": {
+          "description": "MaxLookAhead caps the Euclidean length of the look-ahead vector in world points; 0 leaves it uncapped. Must be non-negative.",
+          "type": "number",
+          "minimum": 0,
+          "maximum": 3.4028234663852886e+38
+        },
+        "positionSpeed": {
+          "description": "PositionSpeed is the exponential smoothing rate per second for camera position and look-ahead; 0 snaps immediately. Must be non-negative.",
+          "type": "number",
+          "minimum": 0,
+          "maximum": 3.4028234663852886e+38
+        },
+        "rotationSpeed": {
+          "description": "RotationSpeed is the exponential smoothing rate per second for camera rotation when FollowRotation is true; 0 snaps immediately. Must be non-negative.",
+          "type": "number",
+          "minimum": 0,
+          "maximum": 3.4028234663852886e+38
+        },
+        "zoomSpeed": {
+          "description": "ZoomSpeed is the exponential smoothing rate per second for zoom changes set via CameraRig.SetZoom; 0 snaps immediately. Must be non-negative.",
+          "type": "number",
+          "minimum": 0,
+          "maximum": 3.4028234663852886e+38
+        },
+        "limitSpeed": {
+          "description": "LimitSpeed is the exponential smoothing rate per second for easing into changed camera Bounds; 0 hard-clamps immediately. Must be non-negative.",
+          "type": "number",
+          "minimum": 0,
+          "maximum": 3.4028234663852886e+38
+        },
+        "followRotation": {
+          "description": "FollowRotation rotates the camera toward the target's rotation along the shortest arc when true; false ignores target rotation.",
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": false
+    },
+    "CameraShakeDoc": {
+      "description": "CameraShakeDoc configures trauma-driven 2D camera shake (tilemap.ShakeProfile and tilemap.Camera.ShakeSeed) in a scene file.",
+      "type": "object",
+      "properties": {
+        "maxOffset": {
+          "description": "MaxOffset is the maximum world-point translation displacement at full trauma (1); 0 disables translation unless MaxRoll is also 0. Must be non-negative.",
+          "type": "number",
+          "minimum": 0,
+          "maximum": 3.4028234663852886e+38
+        },
+        "maxRoll": {
+          "description": "MaxRoll is the maximum clockwise rotational displacement in radians at full trauma (1); 0 disables roll unless MaxOffset is also 0. Must be non-negative.",
+          "type": "number",
+          "minimum": 0,
+          "maximum": 3.4028234663852886e+38
+        },
+        "frequency": {
+          "description": "Frequency is the smooth noise sampling frequency in cycles per second; 0 uses the default (12). Must be non-negative.",
+          "type": "number",
+          "minimum": 0,
+          "maximum": 3.4028234663852886e+38
+        },
+        "decay": {
+          "description": "Decay is the linear trauma decay rate per second; 0 uses the default (1.5). Must be non-negative.",
+          "type": "number",
+          "minimum": 0,
+          "maximum": 3.4028234663852886e+38
+        },
+        "seed": {
+          "description": "Seed seeds deterministic camera shake noise; 0 uses the fixed default seed.",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 18446744073709552000
         }
       },
       "additionalProperties": false

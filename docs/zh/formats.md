@@ -909,6 +909,8 @@ layers:
           frame: hero
 ```
 
+可选的 `camera.follow` 用于配置 `tilemap.CameraRig`（`offsetX`、`offsetY`、按视图比例设置的 `deadZone` 边距 `left`/`right`/`top`/`bottom`，满足 `left+right <= 1` 与 `top+bottom <= 1`、`lookAheadX`/`lookAheadY`、`maxLookAhead`、`positionSpeed`、`rotationSpeed`、`zoomSpeed`、`limitSpeed`、`followRotation`），可选的 `camera.shake` 用于配置创伤震动（`maxOffset`、`maxRoll`、`frequency`、`decay`、`seed`）；未设置时均不写入 YAML，并由 `BuiltScene.NewCamera` 与 `BuiltScene.NewCameraRig` 构建。
+
 <!-- format: gameui -->
 ### 游戏界面（HUD 与菜单屏幕）
 

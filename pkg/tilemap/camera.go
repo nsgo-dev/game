@@ -9,6 +9,58 @@ import (
 	"github.com/nsgo-dev/nsgo/core"
 )
 
+// ShakeProfile configures trauma-driven screen shake (Camera.AddTrauma): maximum world-point translation, maximum clockwise roll in radians, smooth noise frequency in cycles per second, and linear trauma decay rate per second.
+//
+// When a Camera's ShakeProfile is the zero value, AddTrauma uses DefaultShakeProfile. When any field is set, non-positive Frequency or Decay falls back to its default (12 and 1.5), and if both MaxOffset and MaxRoll are zero they fall back to their defaults (16 and 0.08); setting one of MaxOffset or MaxRoll while leaving the other 0 disables the zero axis.
+type ShakeProfile struct {
+	// MaxOffset is the maximum translation displacement in world points at full trauma (1).
+	MaxOffset float32
+	// MaxRoll is the maximum clockwise rotational displacement in radians at full trauma (1).
+	MaxRoll float32
+	// Frequency is the smooth noise sampling frequency in cycles per second.
+	Frequency float32
+	// Decay is the linear trauma decay rate per second (for example, 1.5 decays trauma from 1 to 0 in 2/3 s).
+	Decay float32
+}
+
+// DefaultShakeProfile returns the default trauma shake profile: 16 world-point max offset, 0.08 rad max roll, 12 Hz smooth noise, and 1.5/s linear trauma decay.
+func DefaultShakeProfile() ShakeProfile {
+	return ShakeProfile{
+		MaxOffset: 16,
+		MaxRoll:   0.08,
+		Frequency: 12,
+		Decay:     1.5,
+	}
+}
+
+func (p ShakeProfile) resolved() (maxOffset, maxRoll, freq, decay float64) {
+	def := DefaultShakeProfile()
+	if p == (ShakeProfile{}) {
+		return float64(def.MaxOffset), float64(def.MaxRoll), float64(def.Frequency), float64(def.Decay)
+	}
+	if isFinite32(p.MaxOffset) && p.MaxOffset > 0 {
+		maxOffset = float64(p.MaxOffset)
+	}
+	if isFinite32(p.MaxRoll) && p.MaxRoll > 0 {
+		maxRoll = float64(p.MaxRoll)
+	}
+	if maxOffset == 0 && maxRoll == 0 {
+		maxOffset = float64(def.MaxOffset)
+		maxRoll = float64(def.MaxRoll)
+	}
+	if isFinite32(p.Frequency) && p.Frequency > 0 {
+		freq = float64(p.Frequency)
+	} else {
+		freq = float64(def.Frequency)
+	}
+	if isFinite32(p.Decay) && p.Decay > 0 {
+		decay = float64(p.Decay)
+	} else {
+		decay = float64(def.Decay)
+	}
+	return maxOffset, maxRoll, freq, decay
+}
+
 // Camera maps world coordinates to a view of size Width by Height centered on (X, Y), zoomed by Zoom and turned clockwise by Rotation.
 //
 // A zero or negative Zoom behaves as 1. When Bounds is set, Clamp and Follow keep the visible view inside it, centering any axis where the world is smaller than the view.
@@ -24,7 +76,10 @@ type Camera struct {
 	// Bounds, when non-nil, limits where Clamp and Follow let the visible view reach.
 	Bounds *core.Bounds
 	// ShakeSeed seeds the deterministic shake offset; 0 uses a fixed default seed.
-	ShakeSeed                  uint64
+	ShakeSeed uint64
+	// ShakeProfile configures trauma-driven screen shake (AddTrauma); the zero value uses DefaultShakeProfile.
+	ShakeProfile ShakeProfile
+
 	prevX, prevY, prevRotation float32
 	prevValid                  bool
 
@@ -33,6 +88,12 @@ type Camera struct {
 	shakeDuration  time.Duration
 	shakeElapsed   time.Duration
 	shakeRNG       *rand.Rand
+
+	trauma       float32
+	traumaTime   float64
+	traumaShakeX float32
+	traumaShakeY float32
+	traumaRoll   float32
 }
 
 // BeginStep records the camera's X, Y and Rotation as the previous pose; call it before each fixed-step update that moves the camera.
@@ -72,15 +133,23 @@ func (c *Camera) zoom() float64 {
 }
 
 func (c *Camera) halfExtents() (halfW, halfH float64) {
+	return c.halfExtentsFor(float64(c.Rotation))
+}
+
+func (c *Camera) halfExtentsFor(rot float64) (halfW, halfH float64) {
 	z := c.zoom()
 	hw := math.Max(0, float64(c.Width)/2)
 	hh := math.Max(0, float64(c.Height)/2)
-	if c.Rotation == 0 {
+	if rot == 0 {
 		return hw / z, hh / z
 	}
-	sin, cos := math.Sincos(float64(c.Rotation))
+	sin, cos := math.Sincos(rot)
 	acos, asin := math.Abs(cos), math.Abs(sin)
 	return (hw*acos + hh*asin) / z, (hw*asin + hh*acos) / z
+}
+
+func (c *Camera) totalShake() (x, y, roll float32) {
+	return c.shakeX + c.traumaShakeX, c.shakeY + c.traumaShakeY, c.traumaRoll
 }
 
 // TwoFingerGesture is the per-step continuous state of a two-finger pan and pinch that ApplyPinchPan applies, such as input.GestureRecognizer.
@@ -144,11 +213,12 @@ func (c *Camera) viewOffset(p core.Point, z float64) (float64, float64) {
 // WorldToView converts a point in world coordinates to its position in the view.
 func (c *Camera) WorldToView(p core.Point) core.Point {
 	z := c.zoom()
-	dx := float64(p.X) - float64(c.X+c.shakeX)
-	dy := float64(p.Y) - float64(c.Y+c.shakeY)
+	sx, sy, roll := c.totalShake()
+	dx := float64(p.X) - float64(c.X+sx)
+	dy := float64(p.Y) - float64(c.Y+sy)
 	rx, ry := dx, dy
-	if c.Rotation != 0 {
-		sin, cos := math.Sincos(float64(c.Rotation))
+	if rot := float64(c.Rotation + roll); rot != 0 {
+		sin, cos := math.Sincos(rot)
 		rx = dx*cos + dy*sin
 		ry = -dx*sin + dy*cos
 	}
@@ -161,85 +231,90 @@ func (c *Camera) WorldToView(p core.Point) core.Point {
 // ViewToWorld converts a point in the view to its position in world coordinates.
 func (c *Camera) ViewToWorld(p core.Point) core.Point {
 	z := c.zoom()
+	sx, sy, roll := c.totalShake()
 	rx := (float64(p.X) - float64(c.Width)/2) / z
 	ry := (float64(p.Y) - float64(c.Height)/2) / z
 	dx, dy := rx, ry
-	if c.Rotation != 0 {
-		sin, cos := math.Sincos(float64(c.Rotation))
+	if rot := float64(c.Rotation + roll); rot != 0 {
+		sin, cos := math.Sincos(rot)
 		dx = rx*cos - ry*sin
 		dy = rx*sin + ry*cos
 	}
 	return core.Point{
-		X: core.Points(float64(c.X+c.shakeX) + dx),
-		Y: core.Points(float64(c.Y+c.shakeY) + dy),
+		X: core.Points(float64(c.X+sx) + dx),
+		Y: core.Points(float64(c.Y+sy) + dy),
 	}
 }
 
 // VisibleBounds returns the axis-aligned world rectangle covering all four corners of the view at the camera's current position, zoom, rotation and shake offset.
 func (c *Camera) VisibleBounds() core.Bounds {
-	halfW, halfH := c.halfExtents()
-	cx := float64(c.X + c.shakeX)
-	cy := float64(c.Y + c.shakeY)
+	sx, sy, roll := c.totalShake()
+	halfW, halfH := c.halfExtentsFor(float64(c.Rotation + roll))
+	cx := float64(c.X + sx)
+	cy := float64(c.Y + sy)
 	return core.Bounds{
 		Origin: core.Point{X: core.Points(cx - halfW), Y: core.Points(cy - halfH)},
 		Size:   core.Size{Width: core.Points(2 * halfW), Height: core.Points(2 * halfH)},
 	}
 }
 
-// Apply multiplies d's transform by the world-to-view transform, including any active shake offset.
+// Apply multiplies d's transform by the world-to-view transform, including any active shake offset and roll.
 func (c *Camera) Apply(d *core.Drawing) {
 	z := float32(c.zoom())
+	sx, sy, roll := c.totalShake()
 	if c.Width != 0 || c.Height != 0 {
 		d.Translate(c.Width/2, c.Height/2)
 	}
 	if z != 1 {
 		d.Scale(z, z)
 	}
-	if c.Rotation != 0 {
-		d.Rotate(-c.Rotation)
+	if rot := c.Rotation + roll; rot != 0 {
+		d.Rotate(-rot)
 	}
-	if tx, ty := -(c.X + c.shakeX), -(c.Y + c.shakeY); tx != 0 || ty != 0 {
+	if tx, ty := -(c.X + sx), -(c.Y + sy); tx != 0 || ty != 0 {
 		d.Translate(tx, ty)
 	}
 }
 
 // Clamp keeps the camera's visible view inside Bounds when Bounds is non-nil. On any axis where Bounds is smaller than the view, it centers the camera on Bounds.
 func (c *Camera) Clamp() {
-	if c.Bounds == nil {
+	if c == nil || c.Bounds == nil {
 		return
 	}
-	b := *c.Bounds
+	x, y := c.clampPoint(float64(c.X), float64(c.Y), *c.Bounds)
+	c.X = float32(x)
+	c.Y = float32(y)
+}
+
+func (c *Camera) clampPoint(x, y float64, b core.Bounds) (float64, float64) {
 	halfW, halfH := c.halfExtents()
 
 	minX := float64(b.Origin.X)
 	maxX := minX + float64(b.Size.Width)
 	if maxX-minX <= 2*halfW {
-		c.X = float32((minX + maxX) / 2)
+		x = (minX + maxX) / 2
 	} else {
 		lo, hi := minX+halfW, maxX-halfW
-		x := float64(c.X)
 		if x < lo {
 			x = lo
 		} else if x > hi {
 			x = hi
 		}
-		c.X = float32(x)
 	}
 
 	minY := float64(b.Origin.Y)
 	maxY := minY + float64(b.Size.Height)
 	if maxY-minY <= 2*halfH {
-		c.Y = float32((minY + maxY) / 2)
+		y = (minY + maxY) / 2
 	} else {
 		lo, hi := minY+halfH, maxY-halfH
-		y := float64(c.Y)
 		if y < lo {
 			y = lo
 		} else if y > hi {
 			y = hi
 		}
-		c.Y = float32(y)
 	}
+	return x, y
 }
 
 // Follow moves the camera toward target with exponential smoothing over a fixed Loop step dt, then clamps to Bounds if set.
@@ -279,38 +354,106 @@ func (c *Camera) Shake(intensity float32, duration time.Duration) {
 	c.sampleShake(1)
 }
 
-// Update advances an active screen shake by dt, returning the shake offset to (0, 0) once its duration elapses.
+// AddTrauma adds amount to the camera's trauma level, clamped to [0, 1].
+//
+// Multiple hits accumulate cleanly instead of replacing one another. Trauma decays linearly at ShakeProfile.Decay per second during Update and drives smooth, deterministic translation and roll shake proportional to trauma² seeded by ShakeSeed. Non-positive or non-finite amounts are ignored.
+func (c *Camera) AddTrauma(amount float32) {
+	if c == nil || !isFinite32(amount) || amount <= 0 {
+		return
+	}
+	next := float64(c.trauma) + float64(amount)
+	if next > 1 {
+		next = 1
+	}
+	c.trauma = float32(next)
+	c.sampleTrauma()
+}
+
+// SetTrauma sets the camera's trauma level directly, clamped to [0, 1]. Passing 0 (or a non-positive value) clears active trauma shake immediately to exact zero; non-finite values are ignored.
+func (c *Camera) SetTrauma(amount float32) {
+	if c == nil || !isFinite32(amount) {
+		return
+	}
+	if amount <= 0 {
+		c.clearTrauma()
+		return
+	}
+	if amount > 1 {
+		amount = 1
+	}
+	c.trauma = amount
+	c.sampleTrauma()
+}
+
+// Trauma returns the current trauma level in [0, 1], or 0 when c is nil or idle.
+func (c *Camera) Trauma() float32 {
+	if c == nil {
+		return 0
+	}
+	return c.trauma
+}
+
+// Update advances any active screen shake (both Shake and AddTrauma) by dt, returning the shake offset and roll to exact zero once elapsed or decayed.
 func (c *Camera) Update(dt time.Duration) {
-	if dt <= 0 || c.shakeDuration <= 0 {
+	if c == nil || dt <= 0 {
 		return
 	}
-	c.shakeElapsed += dt
-	if c.shakeElapsed >= c.shakeDuration {
-		c.shakeX, c.shakeY = 0, 0
-		c.shakeIntensity = 0
-		c.shakeDuration = 0
-		c.shakeElapsed = 0
-		return
+	if c.shakeDuration > 0 {
+		c.shakeElapsed += dt
+		if c.shakeElapsed >= c.shakeDuration {
+			c.shakeX, c.shakeY = 0, 0
+			c.shakeIntensity = 0
+			c.shakeDuration = 0
+			c.shakeElapsed = 0
+		} else {
+			rem := 1 - float64(c.shakeElapsed)/float64(c.shakeDuration)
+			c.sampleShake(rem * rem)
+		}
 	}
-	rem := 1 - float64(c.shakeElapsed)/float64(c.shakeDuration)
-	c.sampleShake(rem * rem)
+	if c.trauma > 0 {
+		_, _, _, decay := c.ShakeProfile.resolved()
+		dtSec := dt.Seconds()
+		next := float64(c.trauma) - decay*dtSec
+		if next <= 0 {
+			c.clearTrauma()
+		} else {
+			c.trauma = float32(next)
+			c.traumaTime += dtSec
+			c.sampleTrauma()
+		}
+	}
 }
 
-// ShakeOffset returns the current screen shake displacement in world points, or (0, 0) when idle.
+// ShakeOffset returns the current screen shake displacement in world points (combining Shake and AddTrauma), or (0, 0) when idle.
 func (c *Camera) ShakeOffset() core.Point {
-	return core.Point{X: core.Points(c.shakeX), Y: core.Points(c.shakeY)}
+	if c == nil {
+		return core.Point{}
+	}
+	return core.Point{
+		X: core.Points(c.shakeX + c.traumaShakeX),
+		Y: core.Points(c.shakeY + c.traumaShakeY),
+	}
 }
 
-// Parallax returns a Camera with c's zoom, rotation, and viewport size whose position (including any active shake offset) is scaled by factorX and factorY.
+// ShakeRoll returns the current trauma-driven rotational shake offset in radians, or 0 when idle.
+func (c *Camera) ShakeRoll() float32 {
+	if c == nil {
+		return 0
+	}
+	return c.traumaRoll
+}
+
+// Parallax returns a Camera with c's zoom, effective rotation (including trauma roll), and viewport size whose position (including any active shake offset) is scaled by factorX and factorY.
 func (c *Camera) Parallax(factorX, factorY float32) Camera {
 	if c == nil {
 		return Camera{}
 	}
+	sx, sy, roll := c.totalShake()
 	return Camera{
-		X:        (c.X + c.shakeX) * factorX,
-		Y:        (c.Y + c.shakeY) * factorY,
+		X:        (c.X + sx) * factorX,
+		Y:        (c.Y + sy) * factorY,
 		Zoom:     c.Zoom,
-		Rotation: c.Rotation,
+		Rotation: c.Rotation + roll,
 		Width:    c.Width,
 		Height:   c.Height,
 	}
@@ -322,4 +465,67 @@ func (c *Camera) sampleShake(decay float64) {
 	sin, cos := math.Sincos(theta)
 	c.shakeX = float32(r * cos)
 	c.shakeY = float32(r * sin)
+}
+
+func (c *Camera) clearTrauma() {
+	c.trauma = 0
+	c.traumaTime = 0
+	c.traumaShakeX = 0
+	c.traumaShakeY = 0
+	c.traumaRoll = 0
+}
+
+func (c *Camera) sampleTrauma() {
+	maxOffset, maxRoll, freq, _ := c.ShakeProfile.resolved()
+	shake := float64(c.trauma) * float64(c.trauma)
+	seed := c.ShakeSeed
+	if seed == 0 {
+		seed = 1
+	}
+	t := c.traumaTime*freq + 0.37
+	if maxOffset > 0 {
+		c.traumaShakeX = float32(smoothNoise1D(t, splitMix64(seed^0x243f6a8885a308d3)) * maxOffset * shake)
+		c.traumaShakeY = float32(smoothNoise1D(t, splitMix64(seed^0x13198a2e03707344)) * maxOffset * shake)
+	} else {
+		c.traumaShakeX = 0
+		c.traumaShakeY = 0
+	}
+	if maxRoll > 0 {
+		c.traumaRoll = float32(smoothNoise1D(t, splitMix64(seed^0xa4093822299f31d0)) * maxRoll * shake)
+	} else {
+		c.traumaRoll = 0
+	}
+}
+
+func splitMix64(x uint64) uint64 {
+	x += 0x9e3779b97f4a7c15
+	x = (x ^ (x >> 30)) * 0xbf58476d1ce4e5b9
+	x = (x ^ (x >> 27)) * 0x94d049bb133111eb
+	return x ^ (x >> 31)
+}
+
+func hashNoise(i int64, seed uint64) float64 {
+	h := splitMix64(seed ^ uint64(i)*0x9e3779b97f4a7c15)
+	u := float64(h>>11) * (1.0 / (1 << 53))
+	return u*2 - 1
+}
+
+// smoothNoise1D evaluates C2-continuous 1D value noise strictly in [-1, 1].
+func smoothNoise1D(x float64, seed uint64) float64 {
+	fl := math.Floor(x)
+	i := int64(fl)
+	f := x - fl
+	u := f * f * f * (f*(f*6-15) + 10)
+	v0 := hashNoise(i, seed)
+	v1 := hashNoise(i+1, seed)
+	return v0 + (v1-v0)*u
+}
+
+func isFinite32(v float32) bool {
+	f := float64(v)
+	return !math.IsNaN(f) && !math.IsInf(f, 0)
+}
+
+func isFinite64(f float64) bool {
+	return !math.IsNaN(f) && !math.IsInf(f, 0)
 }

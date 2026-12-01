@@ -1056,13 +1056,7 @@ func (c *setCameraCmd) Undo() {
 }
 
 func cloneCameraDoc(c *sceneformat.CameraDoc) *sceneformat.CameraDoc {
-	if c == nil {
-		return nil
-	}
-	cp := *c
-	cp.Zoom = cloneFloat32Ptr(c.Zoom)
-	cp.Bounds = cloneBoundsDoc(c.Bounds)
-	return &cp
+	return c.Clone()
 }
 
 func cloneBoundsDoc(b *sceneformat.BoundsDoc) *sceneformat.BoundsDoc {
@@ -1080,6 +1074,32 @@ func boundsDocEqual(a, b *sceneformat.BoundsDoc) bool {
 	return *a == *b
 }
 
+func cameraFollowDocEqual(a, b *sceneformat.CameraFollowDoc) bool {
+	if a == nil || b == nil {
+		return a == b
+	}
+	dzEq := (a.DeadZone == nil && b.DeadZone == nil) ||
+		(a.DeadZone != nil && b.DeadZone != nil && *a.DeadZone == *b.DeadZone)
+	return a.OffsetX == b.OffsetX &&
+		a.OffsetY == b.OffsetY &&
+		dzEq &&
+		a.LookAheadX == b.LookAheadX &&
+		a.LookAheadY == b.LookAheadY &&
+		a.MaxLookAhead == b.MaxLookAhead &&
+		a.PositionSpeed == b.PositionSpeed &&
+		a.RotationSpeed == b.RotationSpeed &&
+		a.ZoomSpeed == b.ZoomSpeed &&
+		a.LimitSpeed == b.LimitSpeed &&
+		a.FollowRotation == b.FollowRotation
+}
+
+func cameraShakeDocEqual(a, b *sceneformat.CameraShakeDoc) bool {
+	if a == nil || b == nil {
+		return a == b
+	}
+	return *a == *b
+}
+
 func cameraDocEqual(a, b *sceneformat.CameraDoc) bool {
 	if a == nil || b == nil {
 		return a == b
@@ -1088,5 +1108,7 @@ func cameraDocEqual(a, b *sceneformat.CameraDoc) bool {
 		a.Y == b.Y &&
 		a.Rotation == b.Rotation &&
 		equalFloat32Ptr(a.Zoom, b.Zoom) &&
-		boundsDocEqual(a.Bounds, b.Bounds)
+		boundsDocEqual(a.Bounds, b.Bounds) &&
+		cameraFollowDocEqual(a.Follow, b.Follow) &&
+		cameraShakeDocEqual(a.Shake, b.Shake)
 }

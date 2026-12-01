@@ -1,0 +1,5 @@
+### Added
+
+- `game/tilemap`: added `CameraRig` (`Step`, `SetZoom`, `Snap`, `DragMargins`) for 2D follow cameras with target offset, view-fraction drag margins (dead zones), velocity look-ahead, frame-rate-independent position/rotation/zoom smoothing, and smoothed `Bounds` transitions, plus additive deterministic trauma shake (`Camera.AddTrauma`, `Camera.SetTrauma`, `Camera.Trauma`, `Camera.ShakeRoll`, `ShakeProfile`, `DefaultShakeProfile`) driven by smooth C² noise (#1367).
+- `game/sceneformat`: added optional `camera.follow` (`CameraFollowDoc`, `CameraDeadZoneDoc`) and `camera.shake` (`CameraShakeDoc`) blocks to `CameraDoc`, along with `CameraDoc.Clone`, `CameraDoc.BuildCamera`, `CameraDoc.BuildRig`, `BuiltScene.NewCamera`, `BuiltScene.NewCameraRig`, 3-way merge support, and published JSON Schema updates (#1367).
+- `game/editor`: preserved `camera.follow` and `camera.shake` across camera edits, undo/redo, and merge conflict resolution, and rendered the configured `camera.follow.deadZone` overlay inside the 2D camera frame (#1367).

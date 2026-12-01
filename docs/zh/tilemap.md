@@ -38,8 +38,37 @@ if tookDamage {
 ```
 
 - `Clamp()` 在设置了 `Bounds` 时把 `VisibleBounds()` 限制在世界边界内；如果地图在某条轴上比视图还小，相机会在该轴居中。`Follow` 会自动调用 `Clamp`。
-- `Shake(intensity, duration)` 按 `ShakeSeed` 生成确定性偏移并在 `duration` 内衰减归零（传入非正参数会取消当前震动）。可通过 `ShakeOffset()` 读取当前偏移。
+- `Shake(intensity, duration)` 按 `ShakeSeed` 生成确定性偏移并在 `duration` 内二次衰减归零（传入非正参数会取消当前震动）。可通过 `ShakeOffset()` 读取当前偏移。
+- **创伤震动（Trauma shake）**：调用 `cam.AddTrauma(amount)`（多次受击累加并限制在 `[0, 1]`）以 `ShakeSeed` 为种子，按 `trauma²` 驱动平滑确定性噪声位移与滚转角，并由 `Camera.ShakeProfile`（`MaxOffset`、`MaxRoll`、`Frequency`、`Decay`，零值使用 `DefaultShakeProfile()`）配置。`cam.Update(dt)` 按 `Decay` 线性衰减直至精确归零；可通过 `Trauma()`、`ShakeOffset()` 和 `ShakeRoll()` 读取状态，或用 `SetTrauma(0)` 立即清零。
 - 使用 `WorldToView(p)` 和 `ViewToWorld(p)` 在世界与视图坐标间换算，使用 `VisibleBounds()` 获取当前可见世界矩形。
+
+### 跟随支架（`CameraRig`）
+
+当平台跳跃或俯视角相机需要拖拽边距（死区）、速度前瞻、目标偏移、独立的位置/旋转/缩放平滑，或边界变更时的平滑过渡时，可用 `CameraRig` 驱动 `*Camera`：
+
+```go
+rig := &tilemap.CameraRig{
+	Camera:        cam,
+	Offset:        core.Point{Y: -16},
+	DeadZone:      tilemap.DragMargins(0.1, 0.15, 0.1, 0.2), // 或居中的 core.Bounds{Size: core.Size{Width: 0.2, Height: 0.2}}
+	LookAhead:     core.Point{X: 0.25},
+	MaxLookAhead:  48,
+	PositionSpeed: 8,
+	ZoomSpeed:     4,
+	LimitSpeed:    6,
+}
+
+// 出生或切镜时立即对齐：
+rig.Snap(playerPos, 0)
+
+// 在 game.Loop.Update 中每固定步推进（零堆分配）：
+rig.Step(playerPos, playerVel, playerRot, dt)
+cam.Update(dt)
+```
+
+- `DeadZone` 按视图尺寸比例定义死区（`Origin` 为零时居中，或用 `DragMargins(left, right, top, bottom)` 定义非对称边距）：目标在死区内的细小移动不会晃动相机。
+- `LookAhead` 按 `targetVel` 提前偏移（欧氏长度受 `MaxLookAhead` 上限约束），目标停下后平滑回中。
+- `PositionSpeed`、`RotationSpeed`（`FollowRotation` 为 `true` 时沿跨 `±π` 最短弧旋转）、`ZoomSpeed`（向 `rig.SetZoom(z)` 平滑过渡）和 `LimitSpeed`（`cam.Bounds` 变化时平滑过渡边界）均采用帧率无关的指数平滑（`<= 0` 表示立即对齐）。简单的指数追随仍可继续使用原有的 `Camera.Follow`。
 
 ### 双指平移与捏合
 
