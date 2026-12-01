@@ -40,6 +40,7 @@ type Overlay struct {
 
 	visible      bool
 	frameTick    uint64
+	loopTick     uint64
 	scenesTick   uint64
 	scenes       []SceneSnapshot
 	lastScenes   []SceneSnapshot
@@ -60,6 +61,7 @@ type Overlay struct {
 	attached  *core.Scope
 	visSig    *core.Signal[bool]
 	frameSig  *core.Signal[uint64]
+	loopSig   *core.Signal[uint64]
 	scenesSig *core.Signal[uint64]
 	aiSig     *core.Signal[uint64]
 	netSig    *core.Signal[uint64]
@@ -80,8 +82,10 @@ func (o *Overlay) Attach(cx *core.Scope) {
 		return
 	}
 	o.attached = cx
+	o.keysBound = false
 	o.visSig = core.NewSignal(cx, o.visible)
 	o.frameSig = core.NewSignal(cx, o.frameTick)
+	o.loopSig = core.NewSignal(cx, o.loopTick)
 	o.scenesSig = core.NewSignal(cx, o.scenesTick)
 	o.aiSig = core.NewSignal(cx, o.aiTick)
 	o.netSig = core.NewSignal(cx, o.netTick)
@@ -98,6 +102,7 @@ func (o *Overlay) Attach(cx *core.Scope) {
 			o.keysBound = false
 			o.visSig = nil
 			o.frameSig = nil
+			o.loopSig = nil
 			o.scenesSig = nil
 			o.aiSig = nil
 			o.netSig = nil
@@ -181,6 +186,7 @@ func (o *Overlay) TogglePause() {
 		return
 	}
 	o.loop.SetPaused(!o.loop.Paused)
+	o.notifyLoopState()
 }
 
 // stepWhilePaused queues one fixed update while the wrapped loop is paused, so a running loop never gains extra steps from a stray key.
@@ -203,6 +209,14 @@ func (o *Overlay) scaleTime(factor float64) {
 	scale := o.timeScale() * factor
 	scale = max(minLoopTimeScale, min(maxLoopTimeScale, scale))
 	o.loop.SetTimeScale(scale)
+	o.notifyLoopState()
+}
+
+func (o *Overlay) notifyLoopState() {
+	o.loopTick++
+	if o.loopSig != nil {
+		o.loopSig.Set(o.loopTick)
+	}
 }
 
 // timeScale returns the wrapped loop's effective time scale, 1 when it is unset (0 or less) or not finite.
@@ -337,6 +351,7 @@ func (o *Overlay) WrapLoop(l *game.Loop) {
 func (o *Overlay) SetPaused(paused bool) {
 	if o != nil && o.loop != nil {
 		o.loop.SetPaused(paused)
+		o.notifyLoopState()
 	}
 }
 
@@ -351,6 +366,7 @@ func (o *Overlay) Step() {
 func (o *Overlay) SetTimeScale(scale float64) {
 	if o != nil && o.loop != nil {
 		o.loop.SetTimeScale(scale)
+		o.notifyLoopState()
 	}
 }
 
@@ -622,16 +638,17 @@ func (o *Overlay) View(cx *core.Scope) core.Node {
 	return core.Show{
 		When: o.Visible,
 		Then: func(cx *core.Scope) core.Node {
-			children := make([]core.Node, 0, 12)
+			children := make([]core.Node, 0, 2)
 			if o.loop != nil {
 				children = append(children, o.loopControlsView())
 			}
-			children = append(children, core.Text{
+			telemetry := make([]core.Node, 0, 11)
+			telemetry = append(telemetry, core.Text{
 				TestID:      "debug-frame-stats",
 				Style:       readoutTextStyle,
 				ContentFunc: o.frameReadout,
 			})
-			children = append(children,
+			telemetry = append(telemetry,
 				core.Dynamic(o.startupReadout),
 				core.Canvas{
 					TestID: "debug-frame-graph",
@@ -645,21 +662,27 @@ func (o *Overlay) View(cx *core.Scope) core.Node {
 				},
 			)
 			if o.opts.GC != nil {
-				children = append(children, o.gcSummaryView())
+				telemetry = append(telemetry, o.gcSummaryView())
 			}
-			children = append(children, o.drawStatsView())
+			telemetry = append(telemetry, o.drawStatsView())
 			if o.opts.Profiler != nil {
-				children = append(children, o.profilerScopesView())
+				telemetry = append(telemetry, o.profilerScopesView())
 			}
 			if o.opts.Memory != nil {
-				children = append(children, o.memorySummaryView())
+				telemetry = append(telemetry, o.memorySummaryView())
 			}
 			if o.opts.Sound != nil {
-				children = append(children, o.soundSummaryView())
+				telemetry = append(telemetry, o.soundSummaryView())
 			}
-			children = append(children, o.aiInspectorView())
-			children = append(children, o.netInspectorView())
-			children = append(children, o.sceneInspectorView())
+			telemetry = append(telemetry, o.aiInspectorView())
+			telemetry = append(telemetry, o.netInspectorView())
+			telemetry = append(telemetry, o.sceneInspectorView())
+			children = append(children, core.View{
+				TestID:        "debug-overlay-telemetry",
+				PointerEvents: core.PointerEventsNone,
+				Style:         core.Style{Gap: 6},
+				Children:      telemetry,
+			})
 
 			hud := core.View{
 				TestID:        "debug-overlay",
@@ -683,13 +706,18 @@ func (o *Overlay) View(cx *core.Scope) core.Node {
 
 func (o *Overlay) loopControlsView() core.Node {
 	return core.View{
-		TestID: "debug-loop-controls",
-		Style:  loopControlsStyle,
+		TestID:        "debug-loop-controls",
+		PointerEvents: core.PointerEventsBoxNone,
+		Style:         loopControlsStyle,
 		Children: []core.Node{
 			core.Text{
-				TestID: "debug-loop-state",
-				Style:  readoutTextStyle,
+				TestID:        "debug-loop-state",
+				PointerEvents: core.PointerEventsNone,
+				Style:         readoutTextStyle,
 				ContentFunc: func() string {
+					if o.loopSig != nil {
+						_ = o.loopSig.Get()
+					}
 					if o.frameSig != nil {
 						_ = o.frameSig.Get()
 					}
@@ -701,9 +729,13 @@ func (o *Overlay) loopControlsView() core.Node {
 				},
 			},
 			core.View{
-				Style: loopControlsRowStyle,
+				PointerEvents: core.PointerEventsBoxNone,
+				Style:         loopControlsRowStyle,
 				Children: []core.Node{
 					o.loopButton("debug-loop-pause", func() string {
+						if o.loopSig != nil {
+							_ = o.loopSig.Get()
+						}
 						if o.frameSig != nil {
 							_ = o.frameSig.Get()
 						}

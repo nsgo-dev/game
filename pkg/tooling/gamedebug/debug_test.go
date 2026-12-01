@@ -360,7 +360,15 @@ func TestLoopControlsPanelShowsStateAndDrivesTheLoop(t *testing.T) {
 		}
 	})
 	app.Advance(testDisplayFrame)
-	app.Find("debug-loop-controls")
+	if got := app.Find("debug-loop-controls").Props.PointerEvents; got != core.PointerEventsBoxNone {
+		t.Fatalf("debug-loop-controls PointerEvents = %v, want PointerEventsBoxNone", got)
+	}
+	if got := app.Find("debug-loop-state").Props.PointerEvents; got != core.PointerEventsNone {
+		t.Fatalf("debug-loop-state PointerEvents = %v, want PointerEventsNone", got)
+	}
+	if got := app.Find("debug-overlay-telemetry").Props.PointerEvents; got != core.PointerEventsNone {
+		t.Fatalf("debug-overlay-telemetry PointerEvents = %v, want PointerEventsNone", got)
+	}
 	if got := app.Find("debug-loop-state").Text; got != "Running · 1x" {
 		t.Fatalf("loop state = %q, want \"Running · 1x\"", got)
 	}
@@ -400,6 +408,40 @@ func TestLoopControlsPanelShowsStateAndDrivesTheLoop(t *testing.T) {
 	app.Advance(testDisplayFrame)
 	if loop.Paused {
 		t.Fatal("pause button did not resume the loop")
+	}
+}
+
+// TestLoopControlsRefreshWithoutDisplayFrame checks that toggling pause or time scale updates the panel readout immediately even on an OnDemand loop where Draw does not run while paused.
+func TestLoopControlsRefreshWithoutDisplayFrame(t *testing.T) {
+	dbg := gamedebug.New(gamedebug.Options{Visible: true})
+	loop := &game.Loop{Rate: 60, OnDemand: true, Update: func(time.Duration) {}}
+	dbg.WrapLoop(loop)
+	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
+		loop.Run(cx)
+		return core.View{
+			Style:    core.Style{Width: core.Pt(400), Height: core.Pt(300)},
+			Children: []core.Node{dbg.View(cx)},
+		}
+	})
+
+	if got := app.Find("debug-loop-state").Text; got != "Running · 1x" {
+		t.Fatalf("initial loop state = %q, want \"Running · 1x\"", got)
+	}
+	app.Press("id:debug-loop-pause")
+	if got := app.Find("debug-loop-state").Text; got != "Paused · 1x" {
+		t.Fatalf("loop state after pause without frame = %q, want \"Paused · 1x\"", got)
+	}
+	app.Press("id:debug-loop-slower")
+	if got := app.Find("debug-loop-state").Text; got != "Paused · 0.5x" {
+		t.Fatalf("loop state after slower without frame = %q, want \"Paused · 0.5x\"", got)
+	}
+	app.Press("id:debug-loop-faster")
+	if got := app.Find("debug-loop-state").Text; got != "Paused · 1x" {
+		t.Fatalf("loop state after faster without frame = %q, want \"Paused · 1x\"", got)
+	}
+	app.Press("id:debug-loop-pause")
+	if got := app.Find("debug-loop-state").Text; got != "Running · 1x" {
+		t.Fatalf("loop state after resume without frame = %q, want \"Running · 1x\"", got)
 	}
 }
 
