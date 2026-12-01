@@ -475,7 +475,7 @@ func CanCollideRigid(a, b *RigidBody) bool {
 	return layersInteract(a.Layer, a.Mask, b.Layer, b.Mask)
 }
 
-// RigidWorld simulates 2D rigid bodies and joints with deterministic substepped symplectic Euler integration, a sort-and-sweep broadphase, warm-started soft-constraint sequential impulse contact resolution with friction and relaxation, island sleeping and continuous collision of fast bodies against static ones.
+// RigidWorld simulates 2D rigid bodies and joints with deterministic substepped symplectic Euler integration, a persistent dual-tree dynamic AABB broadphase, warm-started soft-constraint sequential impulse contact resolution with friction and relaxation, island sleeping, optional parallel island solving, and continuous collision of fast bodies against static ones.
 //
 // A dynamic body that moves slower than SleepLinearThreshold and turns slower than SleepAngularThreshold for TimeToSleep seconds is ready to sleep, and the island of bodies connected to it by contacts and joints falls asleep together once every body in it is ready. A sleeping body costs no integration or solving; see RigidBody.Sleeping for what wakes it.
 //
@@ -489,6 +489,8 @@ type RigidWorld struct {
 	SolverIterations int
 	// Substeps is the number of solver substeps per Step; zero or negative means DefaultSubsteps.
 	Substeps int
+	// Workers is the number of worker goroutines used to solve independent islands in parallel during Step. Values <= 1 solve sequentially on the calling goroutine. Results are bit-identical for any value of Workers.
+	Workers int
 	// EnablePositionCleanup runs four extra non-linear Gauss-Seidel position passes over the awake joints after all substeps finish; off by default because the substepped solver resolves joint error through soft push-out.
 	EnablePositionCleanup bool
 	// DisableSleep keeps every body awake. Step wakes bodies that were sleeping when it is set.
@@ -526,6 +528,7 @@ type RigidWorld struct {
 	stamp uint64
 	// Scratch reused by Step.
 	scratch          rigidScratch
+	bp               rigidBroadphase2D
 	jointBreakEvents []JointBreakEvent
 
 	// tileBody stands for Tiles in contact manifolds, the contact cache and continuous collision: a static body whose sub names the cell (rigidTileGeom.cell).
@@ -736,30 +739,40 @@ func (w *RigidWorld) Step(dt time.Duration) {
 	activeAreas := collectActiveTriggers(w.Triggers)
 	w.wakeDisturbed(activeAreas)
 
-	// Record start poses and reset per-body substep deltas (used to update contact separations without re-running collision detection).
+	// Record start poses (needed by CCD and kinematic-move wake checks).
 	starts := w.scratch.starts[:0]
-	deltas := w.scratch.deltas[:0]
 	for _, b := range w.Bodies {
 		if b == nil {
 			starts = append(starts, rigidPose{})
 		} else {
 			starts = append(starts, rigidPose{x: b.X, y: b.Y, angle: b.Angle})
 		}
-		deltas = append(deltas, rigidBodyDelta{cosDA: 1})
 	}
 	w.scratch.starts = starts
-	w.scratch.deltas = deltas
 
 	w.jointBreakEvents = w.jointBreakEvents[:0]
 	ignoredPairs := w.buildJointIgnoredPairs()
 
-	// 2. Find candidate pairs with the broadphase once per step, wake sleeping bodies an awake one touches, and detect contact manifolds in deterministic pair order.
+	// 2. Find candidate pairs with the persistent broadphase once per step, wake sleeping bodies an awake one touches, and detect contact manifolds in deterministic pair order.
 	gx, gy := float64(w.GravityX), float64(w.GravityY)
 	restitutionThresh := max(1.0, 2.0*detmath.Hypot(gx, gy)*h)
 	pairs := w.broadphase()
-	w.wakeTouched(pairs)
+	pairs = w.wakeTouched(pairs)
 	manifolds := w.detectContacts(pairs, h, subH, ignoredPairs)
 	w.updateContactEvents(manifolds, ignoredPairs)
+
+	// Size deltas once and reset only movable (awake dynamic + kinematic) entries.
+	nBodies := len(w.Bodies)
+	deltas := w.scratch.deltas
+	if cap(deltas) < nBodies {
+		deltas = make([]rigidBodyDelta, nBodies)
+	} else {
+		deltas = deltas[:nBodies]
+	}
+	for _, bi := range w.bp.movableList {
+		deltas[bi] = rigidBodyDelta{cosDA: 1}
+	}
+	w.scratch.deltas = deltas
 
 	// 3. Collect awake joints, build the spanning-forest anchor tree and pinched high-mass-ratio contact pairs, and reset full-step reaction accumulators once before substeps.
 	joints := w.awakeJoints()
@@ -772,178 +785,177 @@ func (w *RigidWorld) Step(dt time.Duration) {
 	pinchPairs := w.findPinchPairs(manifolds)
 
 	// 4. Solve in substeps: integrate velocities, warm-start contacts, solve velocity constraints without penetration bias, solve soft contact and joint push-out into pseudo-velocities, integrate positions, then relax velocities without bias.
-	for sub := range substeps {
-		w.integrateSubstepVelocities(activeAreas, gx, gy, subH)
-		if sub == 0 {
-			w.warmStart(manifolds, subH)
+	if (len(w.bp.movableList) > 0 || len(manifolds) > 0 || len(joints) > 0) &&
+		!w.solveSubstepsParallel(manifolds, pinchPairs, joints, activeAreas, starts, deltas, gx, gy, h, subH, invSubH, substeps, velIters, jointIters, pushIters, relaxIters) {
+		for sub := range substeps {
+			w.integrateSubstepVelocities(activeAreas, gx, gy, subH)
+			if sub == 0 {
+				w.warmStart(manifolds, subH)
+				for mi := range manifolds {
+					m := &manifolds[mi]
+					for k := range m.count {
+						m.points[k].warmPn = m.points[k].pn
+						m.points[k].warmPt = m.points[k].pt
+					}
+				}
+			} else {
+				for mi := range manifolds {
+					applyManifoldWarmStart(&manifolds[mi], deltas)
+				}
+			}
+			for _, j := range joints {
+				j.preStep(subH)
+			}
+			for iter := range velIters {
+				if (sub+iter)&1 == 0 {
+					for mi := range manifolds {
+						solveManifoldVelocitySubstep(&manifolds[mi], deltas, invSubH)
+					}
+				} else {
+					for mi := len(manifolds) - 1; mi >= 0; mi-- {
+						solveManifoldVelocitySubstep(&manifolds[mi], deltas, invSubH)
+					}
+				}
+				for _, pp := range pinchPairs {
+					solvePinchPairVelocity(&manifolds[pp[0]], &manifolds[pp[1]], w.Bodies[pp[2]], deltas, invSubH)
+				}
+				if iter < jointIters {
+					w.scratch.jointTree.solve(w, deltas, jointTreeVelocity, subH)
+					if (sub+iter)&1 == 0 {
+						for ji, j := range joints {
+							skipAnchor := w.scratch.jointTree.inTree[ji]
+							if sj, ok := j.(substepJoint2D); ok {
+								sj.solveVelocitySubstep(skipAnchor)
+							} else {
+								j.solveVelocity()
+							}
+						}
+					} else {
+						for ji := len(joints) - 1; ji >= 0; ji-- {
+							j := joints[ji]
+							skipAnchor := w.scratch.jointTree.inTree[ji]
+							if sj, ok := j.(substepJoint2D); ok {
+								sj.solveVelocitySubstep(skipAnchor)
+							} else {
+								j.solveVelocity()
+							}
+						}
+					}
+				}
+			}
+			for iter := velIters; iter < jointIters; iter++ {
+				w.scratch.jointTree.solve(w, deltas, jointTreeVelocity, subH)
+				for ji, j := range joints {
+					skipAnchor := w.scratch.jointTree.inTree[ji]
+					if sj, ok := j.(substepJoint2D); ok {
+						sj.solveVelocitySubstep(skipAnchor)
+					} else {
+						j.solveVelocity()
+					}
+				}
+			}
+
+			// Reset push-out pseudo-velocities and push impulses for this substep, then solve soft contact and rigid joint push-out (linear + angular, zero velocity injection).
+			for _, bi := range w.bp.movableList {
+				deltas[bi].pvx = 0
+				deltas[bi].pvy = 0
+				deltas[bi].pav = 0
+			}
+			for mi := range manifolds {
+				m := &manifolds[mi]
+				m.points[0].pushPn = 0
+				m.points[1].pushPn = 0
+			}
+			for iter := range pushIters {
+				if (sub+iter)&1 == 0 {
+					for mi := range manifolds {
+						solveManifoldPushOut(&manifolds[mi], deltas)
+					}
+				} else {
+					for mi := len(manifolds) - 1; mi >= 0; mi-- {
+						solveManifoldPushOut(&manifolds[mi], deltas)
+					}
+				}
+				for _, pp := range pinchPairs {
+					solvePinchPairPushOut(&manifolds[pp[0]], &manifolds[pp[1]], w.Bodies[pp[2]], deltas)
+				}
+				w.scratch.jointTree.solve(w, deltas, jointTreePushOut, subH)
+				for ji, j := range joints {
+					skipAnchor := w.scratch.jointTree.inTree[ji]
+					if sj, ok := j.(substepJoint2D); ok {
+						sj.solvePushOut(deltas, skipAnchor)
+					}
+				}
+			}
+
+			// Integrate positions for this substep using velocity + soft push-out pseudo-velocity, and update per-body deltas from start poses.
+			lastSub := sub == substeps-1
+			for _, i := range w.bp.movableList {
+				b := w.Bodies[i]
+				if b.Kinematic && b.targetPending && lastSub {
+					// A target lands the body exactly on its pose, which integrating the velocity that leads there may miss by rounding.
+					b.X, b.Y, b.Angle = b.target.x, b.target.y, b.target.angle
+					b.targetPending = false
+				} else {
+					d := &deltas[i]
+					b.X = float32(float64(b.X) + float64((float64(b.VX)+d.pvx)*subH))
+					b.Y = float32(float64(b.Y) + float64((float64(b.VY)+d.pvy)*subH))
+					b.Angle = float32(float64(b.Angle) + float64((float64(b.AngularVel)+d.pav)*subH))
+				}
+				updateBodyDelta(&deltas[i], b, starts[i])
+			}
+
+			// Relaxation iterations without bias in alternating manifold order so velocities stay consistent with the updated poses and stacks/chains settle cleanly.
+			for iter := range relaxIters {
+				if (sub+iter)&1 == 0 {
+					for mi := len(manifolds) - 1; mi >= 0; mi-- {
+						solveManifoldVelocitySubstep(&manifolds[mi], deltas, invSubH)
+					}
+				} else {
+					for mi := range manifolds {
+						solveManifoldVelocitySubstep(&manifolds[mi], deltas, invSubH)
+					}
+				}
+				for _, pp := range pinchPairs {
+					solvePinchPairVelocity(&manifolds[pp[0]], &manifolds[pp[1]], w.Bodies[pp[2]], deltas, invSubH)
+				}
+				w.scratch.jointTree.solve(w, deltas, jointTreeRelax, subH)
+				for ji, j := range joints {
+					skipAnchor := w.scratch.jointTree.inTree[ji]
+					if sj, ok := j.(substepJoint2D); ok {
+						sj.solveRelax(skipAnchor)
+					}
+				}
+			}
+
 			for mi := range manifolds {
 				m := &manifolds[mi]
 				for k := range m.count {
-					m.points[k].warmPn = m.points[k].pn
-					m.points[k].warmPt = m.points[k].pt
-				}
-			}
-		} else {
-			for mi := range manifolds {
-				applyManifoldWarmStart(&manifolds[mi], deltas)
-			}
-		}
-		for _, j := range joints {
-			j.preStep(subH)
-		}
-		for iter := range velIters {
-			if (sub+iter)&1 == 0 {
-				for mi := range manifolds {
-					solveManifoldVelocitySubstep(&manifolds[mi], deltas, invSubH)
-				}
-			} else {
-				for mi := len(manifolds) - 1; mi >= 0; mi-- {
-					solveManifoldVelocitySubstep(&manifolds[mi], deltas, invSubH)
-				}
-			}
-			for _, pp := range pinchPairs {
-				solvePinchPairVelocity(&manifolds[pp[0]], &manifolds[pp[1]], w.Bodies[pp[2]], deltas, invSubH)
-			}
-			if iter < jointIters {
-				w.scratch.jointTree.solve(w, deltas, jointTreeVelocity, subH)
-				if (sub+iter)&1 == 0 {
-					for ji, j := range joints {
-						skipAnchor := w.scratch.jointTree.inTree[ji]
-						if sj, ok := j.(substepJoint2D); ok {
-							sj.solveVelocitySubstep(skipAnchor)
-						} else {
-							j.solveVelocity()
-						}
-					}
-				} else {
-					for ji := len(joints) - 1; ji >= 0; ji-- {
-						j := joints[ji]
-						skipAnchor := w.scratch.jointTree.inTree[ji]
-						if sj, ok := j.(substepJoint2D); ok {
-							sj.solveVelocitySubstep(skipAnchor)
-						} else {
-							j.solveVelocity()
-						}
+					m.points[k].totalPn += m.points[k].pn
+					if sub > 0 {
+						m.points[k].warmPn = m.points[k].pn
+						m.points[k].warmPt = m.points[k].pt
 					}
 				}
 			}
 		}
-		for iter := velIters; iter < jointIters; iter++ {
-			w.scratch.jointTree.solve(w, deltas, jointTreeVelocity, subH)
-			for ji, j := range joints {
-				skipAnchor := w.scratch.jointTree.inTree[ji]
-				if sj, ok := j.(substepJoint2D); ok {
-					sj.solveVelocitySubstep(skipAnchor)
-				} else {
-					j.solveVelocity()
-				}
-			}
+
+		// Clear accumulated external forces once after all substeps have integrated them.
+		for _, bi := range w.bp.awakeDynList {
+			b := w.Bodies[bi]
+			b.forceX = 0
+			b.forceY = 0
+			b.torque = 0
 		}
 
-		// Reset push-out pseudo-velocities and push impulses for this substep, then solve soft contact and rigid joint push-out (linear + angular, zero velocity injection).
-		for i := range deltas {
-			deltas[i].pvx = 0
-			deltas[i].pvy = 0
-			deltas[i].pav = 0
-		}
-		for mi := range manifolds {
-			m := &manifolds[mi]
-			m.points[0].pushPn = 0
-			m.points[1].pushPn = 0
-		}
-		for iter := range pushIters {
-			if (sub+iter)&1 == 0 {
-				for mi := range manifolds {
-					solveManifoldPushOut(&manifolds[mi], deltas)
-				}
-			} else {
-				for mi := len(manifolds) - 1; mi >= 0; mi-- {
-					solveManifoldPushOut(&manifolds[mi], deltas)
-				}
-			}
-			for _, pp := range pinchPairs {
-				solvePinchPairPushOut(&manifolds[pp[0]], &manifolds[pp[1]], w.Bodies[pp[2]], deltas)
-			}
-			w.scratch.jointTree.solve(w, deltas, jointTreePushOut, subH)
-			for ji, j := range joints {
-				skipAnchor := w.scratch.jointTree.inTree[ji]
-				if sj, ok := j.(substepJoint2D); ok {
-					sj.solvePushOut(deltas, skipAnchor)
-				}
-			}
-		}
-
-		// Integrate positions for this substep using velocity + soft push-out pseudo-velocity, and update per-body deltas from start poses.
-		lastSub := sub == substeps-1
-		for i, b := range w.Bodies {
-			if b == nil || b.Static || b.sleeping {
-				continue
-			}
-			if b.Kinematic && b.targetPending && lastSub {
-				// A target lands the body exactly on its pose, which integrating the velocity that leads there may miss by rounding.
-				b.X, b.Y, b.Angle = b.target.x, b.target.y, b.target.angle
-				b.targetPending = false
-			} else {
-				d := &deltas[i]
-				b.X = float32(float64(b.X) + float64((float64(b.VX)+d.pvx)*subH))
-				b.Y = float32(float64(b.Y) + float64((float64(b.VY)+d.pvy)*subH))
-				b.Angle = float32(float64(b.Angle) + float64((float64(b.AngularVel)+d.pav)*subH))
-			}
-			updateBodyDelta(&deltas[i], b, starts[i])
-		}
-
-		// Relaxation iterations without bias in alternating manifold order so velocities stay consistent with the updated poses and stacks/chains settle cleanly.
-		for iter := range relaxIters {
-			if (sub+iter)&1 == 0 {
-				for mi := len(manifolds) - 1; mi >= 0; mi-- {
-					solveManifoldVelocitySubstep(&manifolds[mi], deltas, invSubH)
-				}
-			} else {
-				for mi := range manifolds {
-					solveManifoldVelocitySubstep(&manifolds[mi], deltas, invSubH)
-				}
-			}
-			for _, pp := range pinchPairs {
-				solvePinchPairVelocity(&manifolds[pp[0]], &manifolds[pp[1]], w.Bodies[pp[2]], deltas, invSubH)
-			}
-			w.scratch.jointTree.solve(w, deltas, jointTreeRelax, subH)
-			for ji, j := range joints {
-				skipAnchor := w.scratch.jointTree.inTree[ji]
-				if sj, ok := j.(substepJoint2D); ok {
-					sj.solveRelax(skipAnchor)
-				}
-			}
-		}
-
+		// Scale the final substep's relaxed impulses back to full-step length h for the contact cache.
+		subScale := float64(substeps)
 		for mi := range manifolds {
 			m := &manifolds[mi]
 			for k := range m.count {
-				m.points[k].totalPn += m.points[k].pn
-				if sub > 0 {
-					m.points[k].warmPn = m.points[k].pn
-					m.points[k].warmPt = m.points[k].pt
-				}
+				m.points[k].cachePn = m.points[k].pn * subScale
+				m.points[k].cachePt = m.points[k].pt * subScale
 			}
-		}
-	}
-
-	// Clear accumulated external forces once after all substeps have integrated them.
-	for _, b := range w.Bodies {
-		if b == nil || b.fixed() || b.sleeping {
-			continue
-		}
-		b.forceX = 0
-		b.forceY = 0
-		b.torque = 0
-	}
-
-	// Scale the final substep's relaxed impulses back to full-step length h for the contact cache.
-	subScale := float64(substeps)
-	for mi := range manifolds {
-		m := &manifolds[mi]
-		for k := range m.count {
-			m.points[k].cachePn = m.points[k].pn * subScale
-			m.points[k].cachePt = m.points[k].pt * subScale
 		}
 	}
 
@@ -972,17 +984,24 @@ func (w *RigidWorld) Step(dt time.Duration) {
 	w.sweepFastBodies(starts, manifolds, restitutionThresh, ignoredPairs)
 	w.wakePostStep(starts, ignoredPairs)
 
-	// 8. Synchronize Shape geometry to updated centers.
+	// 8. Synchronize Shape geometry to updated centers (skipping unchanged static/sleeping bodies).
 	for _, b := range w.Bodies {
-		if b != nil {
+		if b == nil {
+			continue
+		}
+		if !b.restValid || b.X != b.restX || b.Y != b.restY || b.Angle != b.restAngle ||
+			(b.Shape.Kind == ShapeBox && (b.Shape.Box.X != b.X-float32(b.Shape.Box.W*0.5) || b.Shape.Box.Y != b.Y-float32(b.Shape.Box.H*0.5))) ||
+			(b.Shape.Kind == ShapeCircle && (b.Shape.Circle.X != b.X || b.Shape.Circle.Y != b.Y)) {
 			b.syncShape()
 		}
 	}
 
 	// 9. Put islands that have rested long enough to sleep, and remember each pose, so a body moved by hand before the next step is noticed.
-	w.updateSleep(manifolds, joints, activeAreas, h)
+	if len(w.bp.awakeDynList) > 0 {
+		w.updateSleep(manifolds, joints, activeAreas, h)
+	}
 	for _, b := range w.Bodies {
-		if b != nil {
+		if b != nil && (!b.restValid || b.X != b.restX || b.Y != b.restY || b.Angle != b.restAngle) {
 			b.restX, b.restY, b.restAngle = b.X, b.Y, b.Angle
 			b.restValid = true
 		}
@@ -1022,62 +1041,8 @@ func updateBodyDelta(d *rigidBodyDelta, b *RigidBody, start rigidPose) {
 }
 
 func (w *RigidWorld) integrateSubstepVelocities(activeAreas []activeAreaEntry, gx, gy, subH float64) {
-	for _, b := range w.Bodies {
-		if b == nil || b.fixed() || b.sleeping {
-			continue
-		}
-		invM := float64(b.InvMass)
-		invI := float64(b.InvInertia)
-		gScale := float64(b.EffectiveGravityScale())
-
-		var vx, vy, av float64
-		if len(activeAreas) == 0 {
-			ax := float64(gx*gScale) + float64(b.forceX*invM)
-			ay := float64(gy*gScale) + float64(b.forceY*invM)
-			vx = float64(b.VX) + float64(ax*subH)
-			vy = float64(b.VY) + float64(ay*subH)
-			av = float64(b.AngularVel) + float64(float64(b.torque*invI)*subH)
-
-			if b.LinearDamping > 0 {
-				factor := 1.0 / (1.0 + float64(float64(b.LinearDamping)*subH))
-				vx *= factor
-				vy *= factor
-			}
-			if b.AngularDamping > 0 {
-				factor := 1.0 / (1.0 + float64(float64(b.AngularDamping)*subH))
-				av *= factor
-			}
-		} else {
-			eff := w.evaluateRigidBodyAreas(b, activeAreas)
-			effGX := float64((float64(eff.GravityX) + float64(eff.BuoyancyAccelX)) * gScale)
-			effGY := float64((float64(eff.GravityY) + float64(eff.BuoyancyAccelY)) * gScale)
-			ax := effGX + float64(b.forceX*invM)
-			ay := effGY + float64(b.forceY*invM)
-			vx = float64(b.VX) + float64(ax*subH)
-			vy = float64(b.VY) + float64(ay*subH)
-			av = float64(b.AngularVel) + float64(float64(b.torque*invI)*subH)
-
-			if eff.FluidLinearDrag > 0 {
-				fvx, fvy := float64(eff.FluidVelX), float64(eff.FluidVelY)
-				factor := 1.0 / (1.0 + float64(float64(eff.FluidLinearDrag)*subH))
-				vx = fvx + float64((vx-fvx)*factor)
-				vy = fvy + float64((vy-fvy)*factor)
-			}
-			if eff.LinearDamping > 0 {
-				factor := 1.0 / (1.0 + float64(float64(eff.LinearDamping)*subH))
-				vx *= factor
-				vy *= factor
-			}
-			angDamp := float64(eff.AngularDamping) + float64(eff.FluidAngularDrag)
-			if angDamp > 0 {
-				factor := 1.0 / (1.0 + float64(angDamp*subH))
-				av *= factor
-			}
-		}
-
-		b.VX = float32(vx)
-		b.VY = float32(vy)
-		b.AngularVel = float32(av)
+	for _, bi := range w.bp.awakeDynList {
+		w.integrateBodyVelocity2D(w.Bodies[bi], activeAreas, gx, gy, subH)
 	}
 }
 
@@ -1259,16 +1224,18 @@ func applyManifoldWarmStart(m *rigidManifold, deltas []rigidBodyDelta) {
 	nx, ny := m.nx, m.ny
 	tx, ty := -ny, nx
 
-	var dA, dB rigidBodyDelta
+	var dA, dB *rigidBodyDelta
+	var zeroDelta rigidBodyDelta
+	zeroDelta.cosDA = 1
 	if a.Static {
-		dA.cosDA = 1
+		dA = &zeroDelta
 	} else {
-		dA = deltas[a.index]
+		dA = &deltas[a.index]
 	}
 	if b.Static {
-		dB.cosDA = 1
+		dB = &zeroDelta
 	} else {
-		dB = deltas[b.index]
+		dB = &deltas[b.index]
 	}
 	rotA := dA.sinDA != 0 || dA.cosDA != 1
 	rotB := dB.sinDA != 0 || dB.cosDA != 1
@@ -1720,16 +1687,18 @@ func solveManifoldVelocitySubstep(m *rigidManifold, deltas []rigidBodyDelta, inv
 	nx, ny := m.nx, m.ny
 	tx, ty := -ny, nx
 
-	var dA, dB rigidBodyDelta
+	var dA, dB *rigidBodyDelta
+	var zeroDelta rigidBodyDelta
+	zeroDelta.cosDA = 1
 	if a.Static {
-		dA.cosDA = 1
+		dA = &zeroDelta
 	} else {
-		dA = deltas[a.index]
+		dA = &deltas[a.index]
 	}
 	if b.Static {
-		dB.cosDA = 1
+		dB = &zeroDelta
 	} else {
-		dB = deltas[b.index]
+		dB = &deltas[b.index]
 	}
 	rotA := dA.sinDA != 0 || dA.cosDA != 1
 	rotB := dB.sinDA != 0 || dB.cosDA != 1
@@ -2015,16 +1984,18 @@ func applyManifoldRestitution(m *rigidManifold, deltas []rigidBodyDelta, restitu
 	a, b := m.a, m.b
 	nx, ny := m.nx, m.ny
 
-	var dA, dB rigidBodyDelta
+	var dA, dB *rigidBodyDelta
+	var zeroDelta rigidBodyDelta
+	zeroDelta.cosDA = 1
 	if a.Static {
-		dA.cosDA = 1
+		dA = &zeroDelta
 	} else {
-		dA = deltas[a.index]
+		dA = &deltas[a.index]
 	}
 	if b.Static {
-		dB.cosDA = 1
+		dB = &zeroDelta
 	} else {
-		dB = deltas[b.index]
+		dB = &deltas[b.index]
 	}
 	rotA := dA.sinDA != 0 || dA.cosDA != 1
 	rotB := dB.sinDA != 0 || dB.cosDA != 1

@@ -55,6 +55,14 @@ type sym3_64 struct {
 	w11, w12, w22 float64
 }
 
+type jointTreeWorkerScratch struct {
+	touched []int
+	lam0    [][2]float64
+	gain    [][2][3]float64
+	rP      [][2]float64
+	rC      [][2]float64
+}
+
 // jointTree2D solves spanning forests of 2D bilateral point-anchor constraints
 // in O(N) time using exact Woodbury inverse-inertia elimination (Baraff /
 // Featherstone impulse form) with zero steady-state allocations.
@@ -74,13 +82,8 @@ type jointTree2D struct {
 	wMat        []sym3_64
 	dVec        [][3]float64
 	qVec        [][3]float64
-	touched     []int
 	touchedMark []int
-	touchStamp  int
-	lam0        [][2]float64
-	gain        [][2][3]float64
-	rP          [][2]float64
-	rC          [][2]float64
+	scratch     jointTreeWorkerScratch
 }
 
 func (t *jointTree2D) build(w *RigidWorld, joints []Joint, subH float64) {
@@ -269,17 +272,7 @@ const (
 	jointTreeRelax
 )
 
-func (t *jointTree2D) solve(w *RigidWorld, deltas []rigidBodyDelta, mode jointTreeSolveMode, subH float64) {
-	order := t.velOrder
-	if mode != jointTreeVelocity && t.hasSoft {
-		order = t.rigidOrder
-	}
-	m := len(order)
-	if m == 0 {
-		return
-	}
-
-	nBodies := len(w.Bodies)
+func (t *jointTree2D) prepareBodyBuffers(nBodies int) {
 	if cap(t.wMat) < nBodies {
 		t.wMat = make([]sym3_64, nBodies)
 	} else {
@@ -300,20 +293,33 @@ func (t *jointTree2D) solve(w *RigidWorld, deltas []rigidBodyDelta, mode jointTr
 	} else {
 		t.touchedMark = t.touchedMark[:nBodies]
 	}
-	t.touchStamp++
-	if t.touchStamp == 0 {
-		clear(t.touchedMark)
-		t.touchStamp = 1
+}
+
+func (t *jointTree2D) solve(w *RigidWorld, deltas []rigidBodyDelta, mode jointTreeSolveMode, subH float64) {
+	order := t.velOrder
+	if mode != jointTreeVelocity && t.hasSoft {
+		order = t.rigidOrder
 	}
-	stamp := t.touchStamp
-	t.touched = t.touched[:0]
+	if len(order) == 0 {
+		return
+	}
+	t.prepareBodyBuffers(len(w.Bodies))
+	t.solveOrder(w, deltas, mode, subH, order, &t.scratch)
+}
+
+func (t *jointTree2D) solveOrder(w *RigidWorld, deltas []rigidBodyDelta, mode jointTreeSolveMode, subH float64, order []jointTreeOrder2D, ws *jointTreeWorkerScratch) {
+	m := len(order)
+	if m == 0 {
+		return
+	}
+	ws.touched = ws.touched[:0]
 
 	touchBody := func(bi int) {
-		if t.touchedMark[bi] == stamp {
+		if t.touchedMark[bi] != 0 {
 			return
 		}
-		t.touchedMark[bi] = stamp
-		t.touched = append(t.touched, bi)
+		t.touchedMark[bi] = 1
+		ws.touched = append(ws.touched, bi)
 		b := w.Bodies[bi]
 		invM := float64(b.InvMass)
 		invI := float64(b.InvInertia)
@@ -322,16 +328,16 @@ func (t *jointTree2D) solve(w *RigidWorld, deltas []rigidBodyDelta, mode jointTr
 		t.qVec[bi] = [3]float64{}
 	}
 
-	if cap(t.lam0) < m {
-		t.lam0 = make([][2]float64, m)
-		t.gain = make([][2][3]float64, m)
-		t.rP = make([][2]float64, m)
-		t.rC = make([][2]float64, m)
+	if cap(ws.lam0) < m {
+		ws.lam0 = make([][2]float64, m)
+		ws.gain = make([][2][3]float64, m)
+		ws.rP = make([][2]float64, m)
+		ws.rC = make([][2]float64, m)
 	} else {
-		t.lam0 = t.lam0[:m]
-		t.gain = t.gain[:m]
-		t.rP = t.rP[:m]
-		t.rC = t.rC[:m]
+		ws.lam0 = ws.lam0[:m]
+		ws.gain = ws.gain[:m]
+		ws.rP = ws.rP[:m]
+		ws.rC = ws.rC[:m]
 	}
 
 	pushBiasRate := 0.0
@@ -364,8 +370,8 @@ func (t *jointTree2D) solve(w *RigidWorld, deltas []rigidBodyDelta, mode jointTr
 		rPy := float64(pP.Y) - float64(bodyP.Y)
 		rCx := float64(pC.X) - float64(bodyC.X)
 		rCy := float64(pC.Y) - float64(bodyC.Y)
-		t.rP[oi] = [2]float64{rPx, rPy}
-		t.rC[oi] = [2]float64{rCx, rCy}
+		ws.rP[oi] = [2]float64{rPx, rPy}
+		ws.rC[oi] = [2]float64{rCx, rCy}
 
 		// Child B_c = J_c * W_c and K_c = B_c * J_c^T.
 		wc := &t.wMat[ci]
@@ -433,8 +439,8 @@ func (t *jointTree2D) solve(w *RigidWorld, deltas []rigidBodyDelta, mode jointTr
 
 		det := float64(k00*k11) - float64(k01*k01)
 		if det <= 1e-14 {
-			t.lam0[oi] = [2]float64{}
-			t.gain[oi] = [2][3]float64{}
+			ws.lam0[oi] = [2]float64{}
+			ws.gain[oi] = [2][3]float64{}
 			continue
 		}
 		invDet := 1.0 / det
@@ -490,7 +496,7 @@ func (t *jointTree2D) solve(w *RigidWorld, deltas []rigidBodyDelta, mode jointTr
 
 		l0x := float64(m00*resX) + float64(m01*resY)
 		l0y := float64(m01*resX) + float64(m11*resY)
-		t.lam0[oi] = [2]float64{l0x, l0y}
+		ws.lam0[oi] = [2]float64{l0x, l0y}
 
 		if pi >= 0 {
 			// Gain G_e = K_e^{-1} * B_p (2x3).
@@ -500,7 +506,7 @@ func (t *jointTree2D) solve(w *RigidWorld, deltas []rigidBodyDelta, mode jointTr
 			g1_0 := float64(m01*bp00) + float64(m11*bp10)
 			g1_1 := float64(m01*bp01) + float64(m11*bp11)
 			g1_2 := float64(m01*bp02) + float64(m11*bp12)
-			t.gain[oi] = [2][3]float64{
+			ws.gain[oi] = [2][3]float64{
 				{g0_0, g0_1, g0_2},
 				{g1_0, g1_1, g1_2},
 			}
@@ -520,7 +526,7 @@ func (t *jointTree2D) solve(w *RigidWorld, deltas []rigidBodyDelta, mode jointTr
 			wp.w12 -= float64(bp01*g0_2) + float64(bp11*g1_2)
 			wp.w22 -= float64(bp02*g0_2) + float64(bp12*g1_2)
 		} else {
-			t.gain[oi] = [2][3]float64{}
+			ws.gain[oi] = [2][3]float64{}
 		}
 	}
 
@@ -531,23 +537,23 @@ func (t *jointTree2D) solve(w *RigidWorld, deltas []rigidBodyDelta, mode jointTr
 		ci := ord.childNode - 1
 		pi := ord.parentNode - 1
 
-		lx := t.lam0[oi][0]
-		ly := t.lam0[oi][1]
+		lx := ws.lam0[oi][0]
+		ly := ws.lam0[oi][1]
 		if pi >= 0 {
-			g := &t.gain[oi]
+			g := &ws.gain[oi]
 			qp := &t.qVec[pi]
 			lx += float64(g[0][0]*qp[0]) + float64(g[0][1]*qp[1]) + float64(g[0][2]*qp[2])
 			ly += float64(g[1][0]*qp[0]) + float64(g[1][1]*qp[1]) + float64(g[1][2]*qp[2])
 		}
 
-		rCx, rCy := t.rC[oi][0], t.rC[oi][1]
+		rCx, rCy := ws.rC[oi][0], ws.rC[oi][1]
 		qc := &t.qVec[ci]
 		qc[0] += lx
 		qc[1] += ly
 		qc[2] += float64(rCx*ly) - float64(rCy*lx)
 
 		if pi >= 0 {
-			rPx, rPy := t.rP[oi][0], t.rP[oi][1]
+			rPx, rPy := ws.rP[oi][0], ws.rP[oi][1]
 			qp := &t.qVec[pi]
 			qp[0] -= lx
 			qp[1] -= ly
@@ -566,7 +572,8 @@ func (t *jointTree2D) solve(w *RigidWorld, deltas []rigidBodyDelta, mode jointTr
 
 	// Pass 3: apply accumulated spatial impulses once per touched dynamic body.
 	if mode == jointTreePushOut {
-		for _, bi := range t.touched {
+		for _, bi := range ws.touched {
+			t.touchedMark[bi] = 0
 			b := w.Bodies[bi]
 			q := &t.qVec[bi]
 			d := &deltas[bi]
@@ -577,7 +584,8 @@ func (t *jointTree2D) solve(w *RigidWorld, deltas []rigidBodyDelta, mode jointTr
 			d.pav += float64(q[2] * invI)
 		}
 	} else {
-		for _, bi := range t.touched {
+		for _, bi := range ws.touched {
+			t.touchedMark[bi] = 0
 			b := w.Bodies[bi]
 			q := &t.qVec[bi]
 			invM := float64(b.InvMass)

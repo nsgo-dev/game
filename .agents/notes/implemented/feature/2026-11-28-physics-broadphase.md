@@ -20,3 +20,5 @@ The current implementation already landed the solver-side change through the sub
 ## Consequences
 
 CI and local profiling now exercise the issue's 2,000/10,000-body shapes. The broadphase contract is explicit in the docs. A future persistent proxy tree can be evaluated against these baselines without changing the deterministic manifold order. The solver itself is unchanged.
+
+Superseded for broadphase storage and parallel island solving by [persistent 2D AABB broadphase and parallel island solving](./2026-12-01-physics-persistent-broadphase-and-parallel-islands.md).

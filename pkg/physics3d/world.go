@@ -404,6 +404,10 @@ type World struct {
 	SolverIterations int
 	// Substeps is the number of dynamics substeps per Step; values <= 0 default to DefaultSubsteps.
 	Substeps int
+	// Workers is the number of worker goroutines used to solve independent
+	// islands in parallel during Step. Values <= 1 solve sequentially on the
+	// calling goroutine. Results are bit-identical for any value of Workers.
+	Workers int
 	// EnablePositionCleanup runs four extra non-linear Gauss-Seidel joint position passes after all substeps. It is off by default because the substepped solver keeps joints together without moving bodies outside the velocity solve.
 	EnablePositionCleanup bool
 	// DisableSleep keeps every body awake. Step wakes bodies that were sleeping
@@ -466,6 +470,7 @@ type World struct {
 	islandParent          []int
 	islandRest            []float32
 	islandAwake           []uint8
+	parallel              parallelSolverScratch3D
 	ccd                   ccdScratch3D
 	substepBatch          bool
 	substepFirst          bool
@@ -812,7 +817,7 @@ func (w *World) stepSubstep(dt time.Duration) {
 	w.wakeDisturbed(dtSec)
 	jointIgnored := w.buildJointIgnoredPairs()
 	pairs := w.bp.findBodyPairs()
-	w.wakeTouched(pairs, jointIgnored)
+	pairs = w.wakeTouched(pairs, jointIgnored)
 
 	dynCount := len(w.bp.dynamicList)
 	if cap(w.bp.dynPrevPos) < dynCount {
@@ -1056,6 +1061,48 @@ func (w *World) stepSubstep(dt time.Duration) {
 		}
 	}
 
+	// Preserve existing solid activeContacts between unchanged resting (sleeping
+	// or static) bodies whose pairs were skipped by findBodyPairs.
+	if !w.bp.bruteForce && len(w.activeContacts) > 0 {
+		for k, rec := range w.activeContacts {
+			if rec.isTrigger {
+				continue
+			}
+			if _, already := currentPairs[k]; already {
+				continue
+			}
+			a, b := rec.a, rec.b
+			if !w.inWorld(a) || !w.inWorld(b) {
+				continue
+			}
+			pA := &w.bp.proxies[w.bp.bodyProxies[a.islandIdx]]
+			pB := &w.bp.proxies[w.bp.bodyProxies[b.islandIdx]]
+			if pA.changedThisStep || pB.changedThisStep ||
+				a.awakeDynamic() || b.awakeDynamic() ||
+				a.movingKinematic() || b.movingKinematic() ||
+				a.movedSinceStep() || b.movedSinceStep() ||
+				a.IsTrigger || b.IsTrigger {
+				continue
+			}
+			if w.isPairIgnored(a.ID, b.ID) {
+				continue
+			}
+			if jointIgnored != nil {
+				pairK, _ := canonicalPairKey(a.ID, b.ID)
+				if _, ok := jointIgnored[pairK]; ok {
+					continue
+				}
+			}
+			layerA, maskA, trigA := a.childEffective(rec.childA)
+			layerB, maskB, trigB := b.childEffective(rec.childB)
+			if trigA || trigB || !canCollideMasks(layerA, maskA, layerB, maskB) {
+				continue
+			}
+			currentPairs[k] = rec
+		}
+	}
+	w.bp.clearChanged()
+
 	// 2b. Narrowphase against static triangle-mesh, heightfield, and voxel colliders.
 	if len(w.triMeshes) > 0 || len(w.heightfields) > 0 || len(w.voxels) > 0 {
 		hasStaticMeshesOrHF := len(w.triMeshes) > 0 || len(w.heightfields) > 0
@@ -1289,119 +1336,21 @@ func (w *World) stepSubstep(dt time.Duration) {
 	// whenever any point would separate (lambda < 0). Friction runs after the
 	// manifold's normal impulses so balanced faces never trigger spurious lateral
 	// friction impulses.
-	solveSingleNormal := func(c *solverContact) {
-		invA, invIA := activeInvMass(c.a), activeInvInertia(c.a)
-		var invB, invIB float32
-		if c.b != nil {
-			invB, invIB = activeInvMass(c.b), activeInvInertia(c.b)
-		}
-		_, hasTA := activeWorldInvInertia(c.a)
-		_, hasTB := activeWorldInvInertia(c.b)
-		if invA+invB+invIA+invIB == 0 && !hasTA && !hasTB {
-			return
-		}
-		var kn float32
-		if hasTA || hasTB {
-			kn = contactEffectiveMassBodies(c.a, c.rA, c.b, c.rB, c.normal)
-		} else {
-			kn = contactEffectiveMass(invA, invIA, c.rA, invB, invIB, c.rB, c.normal)
-		}
-		if kn <= 0 {
-			return
-		}
-		rv := pointVel(c.a, c.rA).Sub(pointVel(c.b, c.rB))
-		vn := rv.Dot(c.normal)
-		dj := -(vn - c.bias) / kn
-		newJ := c.normalImpulse + dj
-		if newJ < 0 {
-			newJ = 0
-		}
-		appliedJ := newJ - c.normalImpulse
-		c.normalImpulse = newJ
-		if appliedJ != 0 {
-			impN := c.normal.Scale(appliedJ)
-			applyContactImpulse(c.a, c.rA, impN)
-			applyContactImpulse(c.b, c.rB, impN.Neg())
-		}
-	}
-
-	solveSingleFriction := func(c *solverContact) {
-		if c.friction <= 0 || c.normalImpulse <= 0 {
-			return
-		}
-		invA, invIA := activeInvMass(c.a), activeInvInertia(c.a)
-		var invB, invIB float32
-		if c.b != nil {
-			invB, invIB = activeInvMass(c.b), activeInvInertia(c.b)
-		}
-		_, hasTA := activeWorldInvInertia(c.a)
-		_, hasTB := activeWorldInvInertia(c.b)
-		if invA+invB+invIA+invIB == 0 && !hasTA && !hasTB {
-			return
-		}
-		rv := pointVel(c.a, c.rA).Sub(pointVel(c.b, c.rB))
-		vt := rv.Sub(c.normal.Scale(rv.Dot(c.normal)))
-		vtLen := vt.Len()
-		if vtLen <= 1e-9 {
-			return
-		}
-		tdir := vt.Scale(1 / vtLen)
-		var kt float32
-		if hasTA || hasTB {
-			kt = contactEffectiveMassBodies(c.a, c.rA, c.b, c.rB, tdir)
-		} else {
-			kt = contactEffectiveMass(invA, invIA, c.rA, invB, invIB, c.rB, tdir)
-		}
-		if kt <= 0 {
-			return
-		}
-		newT := c.tangentImpulse.Add(tdir.Scale(-vtLen / kt))
-		newT = newT.Sub(c.normal.Scale(newT.Dot(c.normal)))
-		maxF := c.friction * c.normalImpulse
-		if tLen := newT.Len(); tLen > maxF && tLen > 0 {
-			newT = newT.Scale(maxF / tLen)
-		}
-		appliedT := newT.Sub(c.tangentImpulse)
-		c.tangentImpulse = newT
-		applyContactImpulse(c.a, c.rA, appliedT)
-		applyContactImpulse(c.b, c.rB, appliedT.Neg())
-	}
-
-	for iter := 0; iter < iters; iter++ {
-		for start := 0; start < len(contacts); {
-			end := manifoldGroupEnd(contacts, start)
-			count := end - start
-			if count >= 2 && count <= maxManifoldPoints && solveManifoldBlockNormal(contacts[start:end]) {
-				// Block normal succeeded; solve friction across the manifold.
-				if iter%2 == 0 {
-					for i := start; i < end; i++ {
-						solveSingleFriction(&contacts[i])
-					}
-				} else {
-					for i := end - 1; i >= start; i-- {
-						solveSingleFriction(&contacts[i])
-					}
-				}
-			} else if iter%2 == 0 {
-				for i := start; i < end; i++ {
-					solveSingleNormal(&contacts[i])
-				}
-				for i := start; i < end; i++ {
-					solveSingleFriction(&contacts[i])
-				}
-			} else {
-				for i := end - 1; i >= start; i-- {
-					solveSingleNormal(&contacts[i])
-				}
-				for i := end - 1; i >= start; i-- {
-					solveSingleFriction(&contacts[i])
-				}
+	numSolverIslands := w.buildSolverIslands3D(contacts)
+	preBreakJoints := len(w.joints)
+	if numSolverIslands > 1 {
+		w.solveVelocityParallel(numSolverIslands, contacts, iters, dtSec)
+	} else {
+		for iter := 0; iter < iters; iter++ {
+			for start := 0; start < len(contacts); {
+				end := manifoldGroupEnd(contacts, start)
+				solveManifoldGroupVelocity(contacts, start, end, iter)
+				start = end
 			}
-			start = end
-		}
 
-		for _, j := range w.joints {
-			j.SolveVelocity(dtSec)
+			for _, j := range w.joints {
+				j.SolveVelocity(dtSec)
+			}
 		}
 	}
 
@@ -1429,12 +1378,18 @@ func (w *World) stepSubstep(dt time.Duration) {
 
 	// Refresh per-point warm-start cache with active body-body contacts, keeping
 	// cached impulses for sleeping/fixed pairs that remain in contact so a
-	// waking island resumes with its resting support.
-	for k := range w.cache {
+	// waking island resumes with its resting support. Active keys that remain in
+	// currentPairs are reset in place (count = 0) instead of deleted and
+	// re-inserted so Go's indirect map value (>128 B) is reused with zero
+	// steady-state heap allocations.
+	for k, cm := range w.cache {
 		ck, _ := canonicalContactKey(k.a, k.childA, k.b, k.childB)
 		rec, still := currentPairs[ck]
-		if !still || rec.isTrigger || rec.a.awakeDynamic() || rec.b.awakeDynamic() {
+		if !still || rec.isTrigger {
 			delete(w.cache, k)
+		} else if rec.a.awakeDynamic() || rec.b.awakeDynamic() {
+			cm.count = 0
+			w.cache[k] = cm
 		}
 	}
 	for i := range contacts {
@@ -1457,6 +1412,11 @@ func (w *World) stepSubstep(dt time.Duration) {
 			}
 			cm.count++
 			w.cache[k] = cm
+		}
+	}
+	for k, cm := range w.cache {
+		if cm.count == 0 {
+			delete(w.cache, k)
 		}
 	}
 
@@ -1495,129 +1455,19 @@ func (w *World) stepSubstep(dt time.Duration) {
 	// Multi-point planar manifolds are accumulated Jacobi-style across the pair's
 	// active points before updating poses so flat faces produce zero symmetry-breaking
 	// torque while tilted faces still receive full angular correction.
-	for iter := 0; iter < iters; iter++ {
-		for start := 0; start < len(contacts); {
-			end := manifoldGroupEnd(contacts, start)
-			first := &contacts[start]
-			invA := activeInvMass(first.a)
-			invTA := activeWorldInvInertiaMatrix(first.a)
-			invB := float32(0)
-			var invTB SymMat3
-			if first.b != nil {
-				invB = activeInvMass(first.b)
-				invTB = activeWorldInvInertiaMatrix(first.b)
-			}
-			if invA+invB == 0 && invTA.IsZero() && invTB.IsZero() {
+	if numSolverIslands > 1 && len(w.joints) == preBreakJoints {
+		w.solvePositionParallel(numSolverIslands, contacts, iters, dtSec)
+	} else {
+		for iter := 0; iter < iters; iter++ {
+			for start := 0; start < len(contacts); {
+				end := manifoldGroupEnd(contacts, start)
+				solveManifoldGroupPosition(contacts, start, end)
 				start = end
-				continue
 			}
 
-			if first.hasPlane {
-				var activeIdx [maxManifoldPoints]int
-				var activeN [maxManifoldPoints]Vec3
-				var activeRA, activeRB [maxManifoldPoints]Vec3
-				var activeRHS [maxManifoldPoints]float64
-				active := 0
-				comA := first.a.WorldCenterOfMass()
-				var comB Vec3
-				if first.b != nil {
-					comB = first.b.WorldCenterOfMass()
-				}
-				for i := start; i < end && active < maxManifoldPoints; i++ {
-					c := &contacts[i]
-					if !c.hasPlane {
-						continue
-					}
-					n, depth, pt := c.currentPlane()
-					if depth <= positionSlop {
-						continue
-					}
-					activeIdx[active] = i
-					activeN[active] = n
-					activeRA[active] = pt.Sub(comA)
-					if c.b != nil {
-						activeRB[active] = pt.Sub(comB)
-					}
-					activeRHS[active] = float64(min(float32((depth-positionSlop)*manifoldPositionPercent), maxPositionCorrection))
-					active++
-				}
-				if active > 0 {
-					var lam [maxManifoldPoints]float64
-					solved := false
-					if active == 1 {
-						k := float64(invA) + float64(invB) + float64(invTA.QuadForm(activeRA[0].Cross(activeN[0]))) + float64(invTB.QuadForm(activeRB[0].Cross(activeN[0])))
-						if k > 1e-12 {
-							lam[0] = activeRHS[0] / k
-							solved = true
-						}
-					} else {
-						solved = solveBlockLCP(active, invA, invTA, invB, invTB, activeN[:active], activeRA[:active], activeRB[:active], activeRHS[:active], nil, lam[:active])
-					}
-					var linA, angA, linB, angB Vec3
-					if solved {
-						for k := range active {
-							imp := activeN[k].Scale(float32(lam[k]))
-							linA = linA.Add(imp.Scale(invA))
-							if !invTA.IsZero() {
-								angA = angA.Add(invTA.MulVec(activeRA[k].Cross(imp)))
-							}
-							if first.b != nil {
-								linB = linB.Sub(imp.Scale(invB))
-								if !invTB.IsZero() {
-									angB = angB.Sub(invTB.MulVec(activeRB[k].Cross(imp)))
-								}
-							}
-						}
-					} else {
-						scale := 1 / float32(active)
-						for k := range active {
-							effK := float32(float32(invA+invB)+invTA.QuadForm(activeRA[k].Cross(activeN[k]))) + invTB.QuadForm(activeRB[k].Cross(activeN[k]))
-							if effK <= 1e-12 {
-								continue
-							}
-							imp := activeN[k].Scale(float32(activeRHS[k]) * scale / effK)
-							linA = linA.Add(imp.Scale(invA))
-							if !invTA.IsZero() {
-								angA = angA.Add(invTA.MulVec(activeRA[k].Cross(imp)))
-							}
-							if first.b != nil {
-								linB = linB.Sub(imp.Scale(invB))
-								if !invTB.IsZero() {
-									angB = angB.Sub(invTB.MulVec(activeRB[k].Cross(imp)))
-								}
-							}
-						}
-					}
-					if invA > 0 || !invTA.IsZero() {
-						applyBodyPositionCorrection(first.a, linA, angA)
-					}
-					if first.b != nil && (invB > 0 || !invTB.IsZero()) {
-						applyBodyPositionCorrection(first.b, linB, angB)
-					}
-				}
-				_ = activeIdx
-				start = end
-				continue
+			for _, j := range w.joints {
+				j.SolvePosition(dtSec)
 			}
-
-			invSum := invA + invB
-			if invSum > 0 {
-				cur := first.current()
-				if cur.Hit && cur.Depth > positionSlop {
-					corr := (cur.Depth - positionSlop) * positionPercent / invSum
-					if invA > 0 {
-						first.a.Pos = first.a.Pos.Add(cur.Normal.Scale(corr * invA))
-					}
-					if invB > 0 {
-						first.b.Pos = first.b.Pos.Sub(cur.Normal.Scale(corr * invB))
-					}
-				}
-			}
-			start = end
-		}
-
-		for _, j := range w.joints {
-			j.SolvePosition(dtSec)
 		}
 	}
 
