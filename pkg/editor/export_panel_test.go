@@ -254,7 +254,9 @@ assets:
 
 	gameBin := buildGameTool(t, "../../cmd/game", "game")
 	cliOut, cliErr := runBuiltTool(t, gameBin, "release", "-dry-run", "-channel", "store", "-release-notes", notesAbs, dir)
-	if cliErr != "" {
+	// The fixture has no store/capture.yaml, so a store-channel release warns about store media on stderr and nothing else.
+	const wantStoreWarning = "warning: Store media: no store/capture.yaml or store listing media found; add store/capture.yaml and run game capture before publishing\n"
+	if cliErr != wantStoreWarning {
 		t.Fatalf("game release -dry-run stderr = %q", cliErr)
 	}
 	panelOut := ed.ExportOutputText() + "\n"
@@ -273,7 +275,7 @@ assets:
 	app.Settle()
 
 	cliWebOut, cliWebErr := runBuiltTool(t, gameBin, "release", "-dry-run", "-target", "web", "-channel", "store", "-release-notes", notesAbs, dir)
-	if cliWebErr != "" {
+	if cliWebErr != wantStoreWarning {
 		t.Fatalf("game release -dry-run -target web stderr = %q", cliWebErr)
 	}
 	if got := ed.ExportOutputText() + "\n"; got != cliWebOut {
