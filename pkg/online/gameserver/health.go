@@ -44,6 +44,7 @@ type Health struct {
 	mu           sync.Mutex
 	matches      map[string]*matchMetrics
 	collectors   []func(io.Writer)
+	busyGen      uint64
 	busyFn       func() bool
 	busyHold     time.Duration
 	busyShedding bool
@@ -107,6 +108,7 @@ func (h *Health) SetBusyReadiness(busy func() bool, hold time.Duration) {
 		hold = 0
 	}
 	h.mu.Lock()
+	h.busyGen++
 	h.busyFn = busy
 	h.busyHold = hold
 	if busy == nil {
@@ -131,6 +133,7 @@ func (h *Health) readyForLoad() bool {
 	}
 	h.mu.Lock()
 	fn := h.busyFn
+	gen := h.busyGen
 	h.mu.Unlock()
 	if fn == nil {
 		return true
@@ -141,6 +144,9 @@ func (h *Health) readyForLoad() bool {
 	defer h.mu.Unlock()
 	if h.busyFn == nil {
 		return true
+	}
+	if h.busyGen != gen {
+		return !h.busyShedding
 	}
 	if busy {
 		h.busyShedding = true
@@ -156,6 +162,10 @@ func (h *Health) readyForLoad() bool {
 		return true
 	}
 	if h.busyClearAt.IsZero() {
+		h.busyClearAt = now
+		return false
+	}
+	if now.Before(h.busyClearAt) {
 		h.busyClearAt = now
 		return false
 	}

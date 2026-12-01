@@ -8,7 +8,7 @@ Status: implemented
 
 ## Decision
 
-`Runner` tracks each match's recent tick durations and overrun flags in a bounded per-match circular buffer (`sampleRing`, capped at 16,384 samples per match) keyed by `*Match` under its own leaf mutex `loadMu`. `Runner.Load()` prunes samples older than `LoadPolicy.Window` (default `10s`), deletes stopped matches once their samples expire, computes nearest-rank `P50`/`P99` and `OverrunRatio` per match and overall, reads each active match's `Match.MailboxBacklog()`, and updates a hysteresis-filtered `Busy` flag (`Runner.Busy()`).
+`Runner` tracks each match's recent tick durations and overrun flags in a bounded per-match circular buffer (`sampleRing`, capped at 16,384 samples per match) keyed by monotonic match IDs (with an active `*Match` lookup map cleared immediately on stop so stopped matches can be garbage-collected right away) under its own leaf mutex `loadMu`. `Runner.Load()` prunes samples older than `LoadPolicy.Window` (default `10s`), deletes stopped matches once their samples expire, merges samples sharing a match `Name` so Prometheus series stay unique, computes nearest-rank `P50`/`P99` and `OverrunRatio` per match and overall outside `loadMu`, reads each active match's `Match.MailboxBacklog()`, and updates a hysteresis-filtered `Busy` flag (`Runner.Busy()`).
 
 ### Busy rule and hysteresis
 

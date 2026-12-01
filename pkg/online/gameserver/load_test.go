@@ -3,6 +3,7 @@ package gameserver_test
 import (
 	"context"
 	"errors"
+	"math"
 	"net/http"
 	"strings"
 	"sync"
@@ -724,6 +725,11 @@ func TestRunnerLoadConcurrentAccess(t *testing.T) {
 			_ = m.Post(func() {})
 			time.Sleep(2 * time.Millisecond)
 			stop()
+			if i%2 == 0 {
+				health.SetBusyReadiness(runner.Busy, 50*time.Millisecond)
+			} else {
+				health.SetBusyReadiness(nil, 0)
+			}
 			if r, err := rooms.Create(4, false); err == nil {
 				_, _ = rooms.Join(r.ID(), netplay.PeerID(i+1))
 				rooms.Leave(r.ID(), netplay.PeerID(i+1))
@@ -736,4 +742,200 @@ func TestRunnerLoadConcurrentAccess(t *testing.T) {
 	if err := <-done; err != nil {
 		t.Fatal(err)
 	}
+}
+
+func TestRunnerLoadMergesDuplicateMatchNamesAndEscapesMetrics(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+
+		r := &gameserver.Runner{
+			LoadPolicy: gameserver.LoadPolicy{
+				OverrunRatio: 0.05,
+				Window:       5 * time.Second,
+				Cooldown:     time.Second,
+			},
+		}
+		health := gameserver.NewHealthWith(nil, nil, gameserver.WithLoadReadiness(r.Load, time.Second))
+		done := make(chan error, 1)
+		go func() { done <- r.Run(ctx) }()
+		synctest.Wait()
+
+		matchName := "arena \"1\"\\east\n"
+		m1 := &gameserver.Match{
+			Name:   matchName,
+			Rate:   20,
+			Update: func(time.Duration) { time.Sleep(2 * time.Millisecond) },
+		}
+		stop1 := r.Start(m1)
+		time.Sleep(150 * time.Millisecond)
+		synctest.Wait()
+		stop1()
+
+		// Start a replacement match with the exact same name while m1's samples are still inside Window.
+		m2 := &gameserver.Match{
+			Name:   matchName,
+			Rate:   20,
+			Update: func(time.Duration) { time.Sleep(10 * time.Millisecond) },
+		}
+		stop2 := r.Start(m2)
+		time.Sleep(150 * time.Millisecond)
+		synctest.Wait()
+
+		load := r.Load()
+		if len(load.Matches) != 1 {
+			t.Fatalf("Matches len = %d, want 1 merged entry: %+v", len(load.Matches), load.Matches)
+		}
+		if load.Matches[0].Name != matchName || load.Matches[0].Ticks < 4 {
+			t.Fatalf("merged MatchLoad = %+v", load.Matches[0])
+		}
+
+		// Prometheus scrape must parse cleanly with no duplicate series for the escaped label.
+		body := scrapeMetrics(t, health)
+		samples := parseExposition(t, body)
+		if got := len(samples["nsgo_server_match_tick_p50_seconds"]); got != 1 {
+			t.Fatalf("nsgo_server_match_tick_p50_seconds count = %d, want 1:\n%s", got, body)
+		}
+		if got := labeledValue(t, samples, "nsgo_server_match_tick_p99_seconds", map[string]string{"match": matchName}); got != 0.01 {
+			t.Fatalf("p99 for escaped match = %v, want 0.01", got)
+		}
+
+		stop2()
+		cancel()
+		if err := <-done; err != nil {
+			t.Fatal(err)
+		}
+	})
+}
+
+func TestLoadClockRewindAndEdgePolicies(t *testing.T) {
+	// Health /readyz clock rewind must clamp hold start instead of sticking at 503.
+	now := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
+	busy := true
+	h := gameserver.NewHealthWith(nil, nil, gameserver.WithBusyReadiness(func() bool { return busy }, 3*time.Second))
+	h.Now = func() time.Time { return now }
+
+	if code := probeStatus(h, "/readyz"); code != http.StatusServiceUnavailable {
+		t.Fatalf("busy /readyz = %d, want 503", code)
+	}
+	busy = false
+	if code := probeStatus(h, "/readyz"); code != http.StatusServiceUnavailable {
+		t.Fatalf("hold start /readyz = %d, want 503", code)
+	}
+	// Rewind clock by 1 hour: hold timer clamps to rewound time and clears after 3s from there.
+	now = now.Add(-time.Hour)
+	if code := probeStatus(h, "/readyz"); code != http.StatusServiceUnavailable {
+		t.Fatalf("after clock rewind /readyz = %d, want 503", code)
+	}
+	now = now.Add(3 * time.Second)
+	if code := probeStatus(h, "/readyz"); code != http.StatusOK {
+		t.Fatalf("3s after clock rewind /readyz = %d, want 200", code)
+	}
+
+	// LoadPolicy NaN / ClearRatio > OverrunRatio / negative Window & Cooldown + nil guards.
+	r := &gameserver.Runner{
+		LoadPolicy: gameserver.LoadPolicy{
+			OverrunRatio: math.NaN(),
+			ClearRatio:   0.9,
+			Window:       -time.Second,
+			Cooldown:     -time.Second,
+		},
+	}
+	if load := r.Load(); load.Window != gameserver.DefaultLoadWindow || load.Busy {
+		t.Fatalf("unexpected load with edge policy: %+v", load)
+	}
+
+	rooms := gameserver.NewRooms()
+	rooms.SetLoad(gameserver.Capacity{MaxRooms: 1, OverrunRatio: math.NaN()}, nil)
+	if _, err := rooms.Create(2, false); err != nil {
+		t.Fatalf("Create with nil load = %v", err)
+	}
+	if _, err := rooms.Create(2, false); !errors.Is(err, gameserver.ErrServerBusy) {
+		t.Fatalf("Create past MaxRooms with nil load = %v, want ErrServerBusy", err)
+	}
+
+	if err := gameserver.RefuseWhenBusy(nil, nil)(1, nil); err != nil {
+		t.Fatalf("RefuseWhenBusy(nil, nil) = %v", err)
+	}
+	if err := gameserver.RefuseHelloWhenBusy(nil, nil)(netplay.Hello{Peer: 1}); err != nil {
+		t.Fatalf("RefuseHelloWhenBusy(nil, nil) = %v", err)
+	}
+	if acct, err := gameserver.RefuseIdentifyWhenBusy(nil, nil)(1, nil); acct != "" || err != nil {
+		t.Fatalf("RefuseIdentifyWhenBusy(nil, nil) = (%q, %v)", acct, err)
+	}
+}
+
+func TestMailboxWarningCooldownNotBypassedByStaleOverrun(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+
+		r := &gameserver.Runner{
+			LoadPolicy: gameserver.LoadPolicy{
+				OverrunRatio: 0.05,
+				Window:       time.Second,
+				Cooldown:     500 * time.Millisecond,
+			},
+		}
+		done := make(chan error, 1)
+		go func() { done <- r.Run(ctx) }()
+		synctest.Wait()
+
+		// Episode 1: record an overrun and let it completely recover and age out.
+		slowMatch := &gameserver.Match{
+			Name:   "slow",
+			Rate:   20,
+			Update: func(time.Duration) { time.Sleep(80 * time.Millisecond) },
+		}
+		stopSlow := r.Start(slowMatch)
+		time.Sleep(1200 * time.Millisecond)
+		synctest.Wait()
+		if !r.Busy() {
+			t.Fatalf("expected busy during slow episode: %+v", r.Load())
+		}
+		stopSlow()
+		time.Sleep(2 * time.Second)
+		synctest.Wait()
+		if l := r.Load(); l.Busy || l.Ticks != 0 {
+			t.Fatalf("expected recovered idle runner after slow episode, got %+v", l)
+		}
+
+		// Episode 2: start a slow-rate match that triggers MailboxWarning with 0 ticks,
+		// then stop it immediately. Cooldown must still hold Busy true for 500ms.
+		mailMatch := &gameserver.Match{
+			Name:           "mail",
+			Rate:           1, // 1s step -> 0 ticks before stop
+			Mailbox:        16,
+			MailboxWarning: 4,
+			Update:         func(time.Duration) {},
+		}
+		stopMail := r.Start(mailMatch)
+		for range 4 {
+			if err := mailMatch.Post(func() {}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if l := r.Load(); !l.Busy || !l.MailboxWarning {
+			t.Fatalf("expected mailbox busy, got %+v", l)
+		}
+		stopMail()
+		if l := r.Load(); !l.Busy {
+			t.Fatalf("Busy cleared immediately after mailbox stop, bypassing Cooldown: %+v", l)
+		}
+		time.Sleep(250 * time.Millisecond)
+		synctest.Wait()
+		if l := r.Load(); !l.Busy {
+			t.Fatalf("Busy cleared halfway through Cooldown: %+v", l)
+		}
+		time.Sleep(300 * time.Millisecond)
+		synctest.Wait()
+		if l := r.Load(); l.Busy {
+			t.Fatalf("Busy did not clear after Cooldown: %+v", l)
+		}
+
+		cancel()
+		if err := <-done; err != nil {
+			t.Fatal(err)
+		}
+	})
 }

@@ -225,15 +225,22 @@ type matchLoadState struct {
 }
 
 type loadTracker struct {
-	matches       map[*Match]*matchLoadState
-	activeSince   time.Time
-	lastOverrunAt time.Time
-	busy          bool
-	clearSince    time.Time
+	nextID            uint64
+	byMatch           map[*Match]uint64
+	matches           map[uint64]*matchLoadState
+	activeSince       time.Time
+	busySince         time.Time
+	lastOverrunAt     time.Time
+	lastMailboxWarnAt time.Time
+	busy              bool
+	clearSince        time.Time
 }
 
 func newLoadTracker() *loadTracker {
-	return &loadTracker{matches: make(map[*Match]*matchLoadState)}
+	return &loadTracker{
+		byMatch: make(map[*Match]uint64),
+		matches: make(map[uint64]*matchLoadState),
+	}
 }
 
 func (r *Runner) now() time.Time {
@@ -258,18 +265,33 @@ func (r *Runner) resetLoad(now time.Time) {
 }
 
 func (r *Runner) registerMatchLoad(m *Match, now time.Time) {
+	p := r.LoadPolicy.resolve()
+	cutoff := now.Add(-p.window)
+
 	r.loadMu.Lock()
 	lt := r.ensureLoadLocked()
 	if lt.activeSince.IsZero() {
 		lt.activeSince = now
 	}
-	st := lt.matches[m]
-	if st == nil {
-		st = &matchLoadState{match: m, name: m.Name, active: true}
-		lt.matches[m] = st
+	for id, st := range lt.matches {
+		if !st.active {
+			st.samples.prune(cutoff)
+			if st.samples.count == 0 {
+				delete(lt.matches, id)
+			}
+		}
+	}
+	if id, ok := lt.byMatch[m]; ok {
+		if st := lt.matches[id]; st != nil {
+			st.name = m.Name
+			st.active = true
+			st.match = m
+		}
 	} else {
-		st.name = m.Name
-		st.active = true
+		lt.nextID++
+		id = lt.nextID
+		lt.byMatch[m] = id
+		lt.matches[id] = &matchLoadState{match: m, name: m.Name, active: true}
 	}
 	r.loadMu.Unlock()
 }
@@ -277,8 +299,15 @@ func (r *Runner) registerMatchLoad(m *Match, now time.Time) {
 func (r *Runner) unregisterMatchLoad(m *Match) {
 	r.loadMu.Lock()
 	if r.load != nil {
-		if st := r.load.matches[m]; st != nil {
-			st.active = false
+		if id, ok := r.load.byMatch[m]; ok {
+			delete(r.load.byMatch, m)
+			if st := r.load.matches[id]; st != nil {
+				st.active = false
+				st.match = nil
+				if st.samples.count == 0 {
+					delete(r.load.matches, id)
+				}
+			}
 		}
 	}
 	r.loadMu.Unlock()
@@ -293,10 +322,16 @@ func (r *Runner) recordTick(m *Match, now time.Time, dur time.Duration, overran 
 	if lt.activeSince.IsZero() {
 		lt.activeSince = now
 	}
-	st := lt.matches[m]
+	var st *matchLoadState
+	if id, ok := lt.byMatch[m]; ok {
+		st = lt.matches[id]
+	}
 	if st == nil {
+		lt.nextID++
+		id := lt.nextID
 		st = &matchLoadState{match: m, name: m.Name, active: true}
-		lt.matches[m] = st
+		lt.byMatch[m] = id
+		lt.matches[id] = st
 	}
 	st.samples.push(tickSample{at: now, duration: dur, overrun: overran}, cutoff)
 	if overran {
@@ -309,21 +344,40 @@ func (r *Runner) recordTick(m *Match, now time.Time, dur time.Duration, overran 
 // evaluateLocked prunes expired samples, cleans up idle stopped matches, and
 // updates lt.busy and lt.clearSince. Caller holds r.loadMu.
 func (lt *loadTracker) evaluateLocked(p resolvedLoadPolicy, now, cutoff time.Time) (totalTicks, totalOverruns int, ratio float64, anyMailboxWarn bool) {
+	if !lt.activeSince.IsZero() && now.Before(lt.activeSince) {
+		lt.activeSince = now
+	}
+	if !lt.busySince.IsZero() && now.Before(lt.busySince) {
+		lt.busySince = now
+	}
+	if !lt.lastOverrunAt.IsZero() && now.Before(lt.lastOverrunAt) {
+		lt.lastOverrunAt = now
+	}
+	if !lt.lastMailboxWarnAt.IsZero() && now.Before(lt.lastMailboxWarnAt) {
+		lt.lastMailboxWarnAt = now
+	}
+	if !lt.clearSince.IsZero() && now.Before(lt.clearSince) {
+		lt.clearSince = now
+	}
+
 	hasActive := false
-	for m, st := range lt.matches {
+	for id, st := range lt.matches {
 		st.samples.prune(cutoff)
 		if !st.active && st.samples.count == 0 {
-			delete(lt.matches, m)
+			delete(lt.matches, id)
 			continue
 		}
 		if st.active {
 			hasActive = true
-			if m.MailboxBacklog() {
+			if st.match != nil && st.match.MailboxBacklog() {
 				anyMailboxWarn = true
 			}
 		}
 		totalTicks += st.samples.count
 		totalOverruns += st.samples.overruns
+	}
+	if anyMailboxWarn {
+		lt.lastMailboxWarnAt = now
 	}
 	if totalTicks == 0 && !hasActive {
 		lt.activeSince = time.Time{}
@@ -339,6 +393,7 @@ func (lt *loadTracker) evaluateLocked(p resolvedLoadPolicy, now, cutoff time.Tim
 	if !lt.busy {
 		if anyMailboxWarn || overrunTripped {
 			lt.busy = true
+			lt.busySince = now
 			lt.clearSince = time.Time{}
 		}
 		return totalTicks, totalOverruns, ratio, anyMailboxWarn
@@ -353,7 +408,7 @@ func (lt *loadTracker) evaluateLocked(p resolvedLoadPolicy, now, cutoff time.Tim
 	if lt.clearSince.IsZero() {
 		if totalTicks == 0 && !lt.lastOverrunAt.IsZero() {
 			expiredAt := lt.lastOverrunAt.Add(p.window)
-			if !expiredAt.After(now) {
+			if !expiredAt.After(now) && expiredAt.After(lt.busySince) && (lt.lastMailboxWarnAt.IsZero() || expiredAt.After(lt.lastMailboxWarnAt)) {
 				lt.clearSince = expiredAt
 			} else {
 				lt.clearSince = now
@@ -364,6 +419,7 @@ func (lt *loadTracker) evaluateLocked(p resolvedLoadPolicy, now, cutoff time.Tim
 	}
 	if now.Sub(lt.clearSince) >= p.cooldown {
 		lt.busy = false
+		lt.busySince = time.Time{}
 		lt.clearSince = time.Time{}
 	}
 	return totalTicks, totalOverruns, ratio, anyMailboxWarn
@@ -380,6 +436,16 @@ func (r *Runner) Load() Load {
 	now := r.now()
 	cutoff := now.Add(-p.window)
 
+	type matchGroup struct {
+		name     string
+		ticks    int
+		overruns int
+		durs     []time.Duration
+		mbLen    int
+		mbCap    int
+		mbWarn   bool
+	}
+
 	r.loadMu.Lock()
 	if r.load == nil {
 		r.loadMu.Unlock()
@@ -388,39 +454,53 @@ func (r *Runner) Load() Load {
 	totalTicks, totalOverruns, ratio, anyMailboxWarn := r.load.evaluateLocked(p, now, cutoff)
 	busy := r.load.busy
 
-	matches := make([]MatchLoad, 0, len(r.load.matches))
-	allDurs := make([]time.Duration, 0, totalTicks)
-	var matchDurs []time.Duration
-	for m, st := range r.load.matches {
-		matchDurs = st.samples.durations(matchDurs[:0])
-		allDurs = append(allDurs, matchDurs...)
-		p50, p99 := percentiles(matchDurs)
-		var mRatio float64
-		if st.samples.count > 0 {
-			mRatio = float64(st.samples.overruns) / float64(st.samples.count)
+	groups := make([]matchGroup, 0, len(r.load.matches))
+	groupIdx := make(map[string]int, len(r.load.matches))
+	for _, st := range r.load.matches {
+		idx, ok := groupIdx[st.name]
+		if !ok {
+			idx = len(groups)
+			groupIdx[st.name] = idx
+			groups = append(groups, matchGroup{name: st.name})
 		}
-		var mbLen, mbCap int
-		var mbWarn bool
-		if st.active {
-			mbLen, mbCap, mbWarn = m.mailboxSnapshot()
+		g := &groups[idx]
+		g.ticks += st.samples.count
+		g.overruns += st.samples.overruns
+		g.durs = st.samples.durations(g.durs)
+		if st.active && st.match != nil {
+			mbLen, mbCap, mbWarn := st.match.mailboxSnapshot()
+			g.mbLen += mbLen
+			g.mbCap += mbCap
+			g.mbWarn = g.mbWarn || mbWarn
 		}
-		matches = append(matches, MatchLoad{
-			Name:           st.name,
-			Ticks:          st.samples.count,
-			Overruns:       st.samples.overruns,
-			OverrunRatio:   mRatio,
-			P50:            p50,
-			P99:            p99,
-			MailboxLen:     mbLen,
-			MailboxCap:     mbCap,
-			MailboxWarning: mbWarn,
-		})
 	}
 	r.loadMu.Unlock()
 
-	slices.SortFunc(matches, func(a, b MatchLoad) int {
-		return strings.Compare(a.Name, b.Name)
+	slices.SortFunc(groups, func(a, b matchGroup) int {
+		return strings.Compare(a.name, b.name)
 	})
+	matches := make([]MatchLoad, len(groups))
+	allDurs := make([]time.Duration, 0, totalTicks)
+	for i := range groups {
+		g := &groups[i]
+		allDurs = append(allDurs, g.durs...)
+		p50, p99 := percentiles(g.durs)
+		var mRatio float64
+		if g.ticks > 0 {
+			mRatio = float64(g.overruns) / float64(g.ticks)
+		}
+		matches[i] = MatchLoad{
+			Name:           g.name,
+			Ticks:          g.ticks,
+			Overruns:       g.overruns,
+			OverrunRatio:   mRatio,
+			P50:            p50,
+			P99:            p99,
+			MailboxLen:     g.mbLen,
+			MailboxCap:     g.mbCap,
+			MailboxWarning: g.mbWarn,
+		}
+	}
 	p50, p99 := percentiles(allDurs)
 	return Load{
 		Window:         p.window,
@@ -561,7 +641,12 @@ func LoadCollector(load func() Load) func(io.Writer) {
 		fmt.Fprintf(w, "# TYPE nsgo_server_match_mailbox_len gauge\n")
 		fmt.Fprintf(w, "# HELP nsgo_server_match_mailbox_warning Whether a match's mailbox is in backlog warning (1 = warning, 0 = normal).\n")
 		fmt.Fprintf(w, "# TYPE nsgo_server_match_mailbox_warning gauge\n")
+		seen := make(map[string]struct{}, len(l.Matches))
 		for _, m := range l.Matches {
+			if _, dup := seen[m.Name]; dup {
+				continue
+			}
+			seen[m.Name] = struct{}{}
 			label := servicehealth.Label("match", m.Name)
 			warn := 0
 			if m.MailboxWarning {
