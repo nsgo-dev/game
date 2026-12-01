@@ -62,6 +62,7 @@ if ws.State() == wsclient.Closed {
 - The client masks its frames and answers the server's pings with pongs on its own, as RFC 6455 asks of clients; browsers do both by themselves. There is no client-initiated ping or idle timeout, because a third-party server may stay silent for as long as it likes.
 - Fragmented messages are reassembled before `Recv` returns them, up to `MaxMessage` across all fragments. A peer that starts a new message before finishing a fragmented one is a protocol error: the connection closes with 1002 and `Err` reports `ErrProtocol`.
 - `Close` waits at most a second for a server that does not read, then closes the socket anyway, so the game loop never hangs on a close. A `Send` blocked on a server that does not read is broken by `Close` and returns `ErrClosed`.
+- `Close` returns nil when the server answers the close frame or drops the connection before `Close` closes the socket itself; any other error from closing the socket is returned.
 - `Send` and `SendText` are safe from any goroutine; writes are serialized.
 - The handshake is only as private as the scheme: use `wss://` in production so the handshake headers and the traffic are encrypted.
 - On the web, `Dial` suspends its goroutine until the browser finishes the asynchronous connect; the page's event loop keeps running, but dial during loading or from a worker, not inside a frame callback that must return.

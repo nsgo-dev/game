@@ -337,5 +337,14 @@ func (c *Client) Close(code int, reason string) error {
 	_ = conn.SetWriteDeadline(time.Now().Add(time.Second))
 	_ = wsproto.WriteFrame(conn, wsproto.OpClose, true, payload)
 	c.writeMu.Unlock()
-	return conn.Close()
+	return closeConn(conn)
+}
+
+// closeConn closes the connection Close took over. The read loop closes the same connection when the server answers the close frame or drops it, so it may have closed it first: the connection is then closed as Close wants, and net.ErrClosed is no failure to report. Any other error is.
+func closeConn(conn net.Conn) error {
+	err := conn.Close()
+	if errors.Is(err, net.ErrClosed) {
+		return nil
+	}
+	return err
 }
