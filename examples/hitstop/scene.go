@@ -231,7 +231,7 @@ func (s *Scene) Draw(d *core.Drawing, size core.Size, alpha float64) {
 
 	// Arena frame.
 	d.SetFillColor(core.RGB(0x0F172A)).FillRect(ox, oy, VirtualWidth*scale, VirtualHeight*scale)
-	d.SetStrokeColor(core.RGB(0x334155)).SetLineWidth(2 * scale).
+	d.SetStrokeColor(core.RGB(0x334155)).SetLineWidth(2*scale).
 		StrokeRect(ox+24*scale, oy+24*scale, (VirtualWidth-48)*scale, (VirtualHeight-48)*scale)
 
 	// Interpolated arena entities.
@@ -250,7 +250,7 @@ func (s *Scene) Draw(d *core.Drawing, size core.Size, alpha float64) {
 
 	// Hit-stop impact flash border drawn over the frozen world.
 	if s.HitStopActive {
-		d.SetStrokeColor(core.RGBA(0xFACC15, 0.85)).SetLineWidth(6 * scale).
+		d.SetStrokeColor(core.RGBA(0xFACC15, 0.85)).SetLineWidth(6*scale).
 			StrokeRect(ox+6*scale, oy+6*scale, (VirtualWidth-12)*scale, (VirtualHeight-12)*scale)
 	}
 
@@ -263,7 +263,7 @@ func (s *Scene) Draw(d *core.Drawing, size core.Size, alpha float64) {
 		cx := (w - cardW) / 2
 		cy := (h - cardH) / 2
 		d.SetFillColor(core.RGBA(0x0F172A, 0.92)).FillRect(cx, cy, cardW, cardH)
-		d.SetStrokeColor(core.RGBA(0x38BDF8, 0.45+0.55*pulse)).SetLineWidth((2 + 2*pulse) * scale).
+		d.SetStrokeColor(core.RGBA(0x38BDF8, 0.45+0.55*pulse)).SetLineWidth((2+2*pulse)*scale).
 			StrokeRect(cx, cy, cardW, cardH)
 		// Animated progress bar driven by PausePulsePhase.
 		barW := (cardW - 48*scale) * (0.25 + 0.75*pulse)

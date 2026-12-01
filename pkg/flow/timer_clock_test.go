@@ -88,8 +88,7 @@ func TestTimersClockRealWithLoopTimeScaleAndHitStop(t *testing.T) {
 	ts.AfterOn(flow.ClockReal, 200*time.Millisecond, func() { realFired++ })
 
 	// 50 Hz = exact 20ms per fixed step, avoiding 60 Hz nanosecond truncation.
-	var loop *game.Loop
-	loop = &game.Loop{
+	loop := &game.Loop{
 		Rate:      50,
 		TimeScale: 0.25,
 		OnPause:   ts.SetPaused,
@@ -147,20 +146,24 @@ func TestTimersUpdateRealSafeMutationAndZeroInterval(t *testing.T) {
 
 	ts.AfterOn(flow.ClockReal, 10*time.Millisecond, func() {
 		order = append(order, "first")
+		ts.SetPaused(true)
 		cancelled.Cancel()
 		ts.AfterOn(flow.ClockReal, 0, func() { order = append(order, "next_step") })
 	})
 	cancelled = ts.AfterOn(flow.ClockReal, 5*time.Millisecond, func() {
 		order = append(order, "cancelled")
 	})
+	ts.AfterOn(flow.ClockReal, 10*time.Millisecond, func() {
+		order = append(order, "second_while_paused")
+	})
 
 	ts.UpdateReal(10 * time.Millisecond)
-	if !slices.Equal(order, []string{"first"}) {
-		t.Fatalf("step 1 order = %v, want [first]", order)
+	if !slices.Equal(order, []string{"first", "second_while_paused"}) {
+		t.Fatalf("step 1 order = %v, want [first second_while_paused]", order)
 	}
 	ts.UpdateReal(10 * time.Millisecond)
-	if !slices.Equal(order, []string{"first", "next_step"}) {
-		t.Fatalf("step 2 order = %v, want [first next_step]", order)
+	if !slices.Equal(order, []string{"first", "second_while_paused", "next_step"}) {
+		t.Fatalf("step 2 order = %v, want [first second_while_paused next_step]", order)
 	}
 
 	// Non-positive dt does nothing; non-positive EveryOn interval fires once per UpdateReal.
