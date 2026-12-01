@@ -263,6 +263,8 @@ type Emitter3D struct {
 	Color core.Color
 	// Seed seeds the emitter's PCG PRNG for deterministic emission and motion.
 	Seed uint64
+	// ReduceFlashes, when set, is asked during Step and Burst; while it reports true, Burst calls are rate-limited to at most MaxReducedBurstsPerSecond (3) per simulated second, particle opacity is capped at ReducedFlashAlpha (0.25), and saturated-red particle colors are desaturated. Pass an a11y.Assist's ReduceFlashes.
+	ReduceFlashes func() bool
 
 	// Dense structure-of-arrays particle storage (0..count-1 are live).
 	count    int
@@ -280,9 +282,11 @@ type Emitter3D struct {
 	color    []core.Color
 
 	// Deterministic PRNG and continuous emission state.
-	rng     *rand.Rand
-	seeded  bool
-	emitAcc float64
+	rng        *rand.Rand
+	seeded     bool
+	emitAcc    float64
+	elapsed    time.Duration
+	burstTimes []time.Duration
 
 	// Reusable scratch buffers for zero-allocation depth sorting (4-pass LSB radix sort).
 	sortKeys  []uint32
@@ -414,6 +418,7 @@ func (e *Emitter3D) Step(dt time.Duration) {
 	hasRotCurve := len(e.RotationCurve) > 0
 	baseColor := e.baseColor()
 	baseColorAlpha := float32(baseColor&0xff) / 255
+	reduceFlashes := e.flashesReduced()
 
 	pos := e.pos
 	vel := e.vel
@@ -488,6 +493,10 @@ func (e *Emitter3D) Step(dt time.Duration) {
 		} else {
 			al *= baseColorAlpha
 		}
+		if reduceFlashes {
+			c = desaturateRedColor(c)
+			al = min(al, ReducedFlashAlpha)
+		}
 		col[i] = c
 		alpha[i] = clamp01(al)
 
@@ -514,11 +523,23 @@ func (e *Emitter3D) Step(dt time.Duration) {
 			}
 		}
 	}
+	if math.MaxInt64-e.elapsed < dt {
+		e.elapsed = math.MaxInt64
+	} else {
+		e.elapsed += dt
+	}
 }
 
-// Burst immediately emits up to count particles without waiting for Step or requiring Rate > 0, stopping at MaxParticles.
+func (e *Emitter3D) flashesReduced() bool {
+	return e.ReduceFlashes != nil && e.ReduceFlashes()
+}
+
+// Burst immediately emits up to count particles without waiting for Step or requiring Rate > 0, stopping at MaxParticles. When ReduceFlashes reports true, bursts are rate-limited to at most MaxReducedBurstsPerSecond per simulated second.
 func (e *Emitter3D) Burst(count int) {
 	if count <= 0 {
+		return
+	}
+	if e.flashesReduced() && !allowReducedBurst(&e.burstTimes, e.elapsed) {
 		return
 	}
 	room := e.maxParticles() - e.count
@@ -590,6 +611,8 @@ func (e *Emitter3D) Particles() []Particle3D {
 func (e *Emitter3D) Clear() {
 	e.count = 0
 	e.emitAcc = 0
+	e.elapsed = 0
+	e.burstTimes = e.burstTimes[:0]
 	e.sorted = false
 }
 
@@ -888,6 +911,10 @@ func (e *Emitter3D) emitBatch(n int) {
 		colAt0 = e.ColorCurve.At(0)
 	}
 	alphaAt0 = clamp01(alphaAt0 * float32(colAt0&0xff) / 255)
+	if e.flashesReduced() {
+		colAt0 = desaturateRedColor(colAt0)
+		alphaAt0 = min(alphaAt0, ReducedFlashAlpha)
+	}
 
 	rotAt0 := float32(0)
 	if len(e.RotationCurve) > 0 {

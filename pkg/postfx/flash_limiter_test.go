@@ -172,3 +172,47 @@ func TestASaturatedRedFlashIsDesaturated(t *testing.T) {
 		}
 	}
 }
+
+func TestOverlappingFadingFlashReducesPeak(t *testing.T) {
+	shared := &postfx.FlashLimiter{}
+	var f1, f2 *postfx.Flash
+	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
+		f1 = postfx.NewFlash(cx, postfx.FlashConfig{Color: core.RGB(0xffffff), Limiter: shared})
+		f2 = postfx.NewFlash(cx, postfx.FlashConfig{Color: core.RGB(0xd8e8ff), Limiter: shared})
+		return core.View{Children: []core.Node{
+			core.View{TestID: "f1", Style: core.Style{Width: core.Pt(20), Height: core.Pt(20)}, OnPress: func(core.PressEvent) {
+				f1.Trigger(0.8, 400*time.Millisecond)
+			}},
+			core.View{TestID: "f2", Style: core.Style{Width: core.Pt(20), Height: core.Pt(20)}, OnPress: func(core.PressEvent) {
+				f2.Trigger(0.8, 400*time.Millisecond)
+			}},
+			core.View{TestID: "stop1", Style: core.Style{Width: core.Pt(20), Height: core.Pt(20)}, OnPress: func(core.PressEvent) {
+				f1.Stop()
+			}},
+		}}
+	}, nsgotest.ManualFrames())
+
+	// First flash runs at full requested peak.
+	app.Press("id:f1")
+	if got := value(app, f1.Amount()); math.Abs(got-0.8) > 1e-6 {
+		t.Fatalf("first flash peak = %g, want 0.8", got)
+	}
+	// Halfway through f1's fade (200ms of 400ms remaining -> 0.5), f2 on the same shared limiter gets a reduced peak: 0.8 * (1 - 0.5*0.5) = 0.6.
+	app.Advance(200 * time.Millisecond)
+	app.Press("id:f2")
+	if got := value(app, f2.Amount()); math.Abs(got-0.6) > 1e-6 {
+		t.Fatalf("overlapping flash on shared limiter peaked at %g, want 0.6", got)
+	}
+	// After the fade and rolling window clear, a new flash runs at full peak again.
+	app.Advance(1100 * time.Millisecond)
+	app.Press("id:f1")
+	if got := value(app, f1.Amount()); math.Abs(got-0.8) > 1e-6 {
+		t.Fatalf("post-fade flash peak = %g, want 0.8", got)
+	}
+	// Explicit Stop clears the active fade so an immediate subsequent flash is not attenuated.
+	app.Press("id:stop1")
+	app.Press("id:f2")
+	if got := value(app, f2.Amount()); math.Abs(got-0.8) > 1e-6 {
+		t.Fatalf("flash after Stop peaked at %g, want 0.8", got)
+	}
+}

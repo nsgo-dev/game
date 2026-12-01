@@ -3,7 +3,11 @@ package gametest
 import (
 	"image"
 	"image/color"
+	"path/filepath"
+	"strings"
 	"testing"
+
+	"github.com/nsgo-dev/nsgo/core"
 )
 
 func solid(c color.RGBA) image.Image {
@@ -105,5 +109,138 @@ func TestAnalyzePhotosensitivityStripePattern(t *testing.T) {
 	r := AnalyzePhotosensitivity([]image.Image{img}, PhotosensitivityOptions{})
 	if len(r.Failures) != 1 || r.Failures[0].Kind != "pattern" {
 		t.Fatalf("report=%+v", r)
+	}
+}
+
+func TestAnalyzePhotosensitivityHorizontalStripePattern(t *testing.T) {
+	img := image.NewRGBA(image.Rect(0, 0, 20, 20))
+	for y := 0; y < 20; y++ {
+		c := color.RGBA{0, 0, 0, 255}
+		if y%2 == 1 {
+			c = color.RGBA{255, 255, 255, 255}
+		}
+		for x := 0; x < 20; x++ {
+			img.SetRGBA(x, y, c)
+		}
+	}
+	r := AnalyzePhotosensitivity([]image.Image{img}, PhotosensitivityOptions{})
+	if len(r.Failures) != 1 || r.Failures[0].Kind != "pattern" {
+		t.Fatalf("horizontal stripes report=%+v", r)
+	}
+}
+
+func TestAnalyzePhotosensitivityRedFlashIsoLuminant(t *testing.T) {
+	// Mid-gray (128,128,128) has relative luminance ~0.2159 and pure red (255,0,0)
+	// has relative luminance ~0.2126 (delta ~0.003 << 0.1), so luminance-only checks
+	// miss it; red-flash analysis must flag 5 Hz and pass 2 Hz.
+	gray := color.RGBA{128, 128, 128, 255}
+	red := color.RGBA{255, 0, 0, 255}
+
+	r5 := AnalyzePhotosensitivity(strobe(120, 6, gray, red), PhotosensitivityOptions{FrameRate: 60})
+	if len(r5.Failures) != 1 || r5.Failures[0].Kind != "red_flash" {
+		t.Fatalf("5 Hz iso-luminant red strobe report=%+v, want single red_flash failure", r5)
+	}
+	if !strings.Contains(r5.Failures[0].String(), "red_flash") {
+		t.Fatalf("failure string = %q", r5.Failures[0].String())
+	}
+
+	r2 := AnalyzePhotosensitivity(strobe(120, 15, gray, red), PhotosensitivityOptions{FrameRate: 60})
+	if !r2.OK() {
+		t.Fatalf("2 Hz red strobe report=%+v, want OK", r2)
+	}
+}
+
+func TestAnalyzePhotosensitivityAreaThreshold(t *testing.T) {
+	black := color.RGBA{0, 0, 0, 255}
+	white := color.RGBA{255, 255, 255, 255}
+	bg := color.RGBA{96, 96, 96, 255}
+
+	partialStrobe := func(patchW, patchH int) []image.Image {
+		frames := make([]image.Image, 120)
+		for i := range frames {
+			img := image.NewRGBA(image.Rect(0, 0, 20, 20))
+			c := black
+			if (i/6)%2 == 1 {
+				c = white
+			}
+			for y := 0; y < 20; y++ {
+				for x := 0; x < 20; x++ {
+					if x < patchW && y < patchH {
+						img.SetRGBA(x, y, c)
+					} else {
+						img.SetRGBA(x, y, bg)
+					}
+				}
+			}
+			frames[i] = img
+		}
+		return frames
+	}
+
+	// 10% of screen area (10x4 out of 20x20 = 40/400 = 10%): safe under 20% rule.
+	if r := AnalyzePhotosensitivity(partialStrobe(10, 4), PhotosensitivityOptions{FrameRate: 60}); !r.OK() {
+		t.Fatalf("10%% area strobe failures=%+v, want OK", r.Failures)
+	}
+	// 25% of screen area (10x10 out of 20x20 = 100/400 = 25%): fails under 20% rule.
+	r := AnalyzePhotosensitivity(partialStrobe(10, 10), PhotosensitivityOptions{FrameRate: 60})
+	if len(r.Failures) != 1 || r.Failures[0].Kind != "flash" {
+		t.Fatalf("25%% area strobe report=%+v, want flash failure", r)
+	}
+
+	// Out-of-phase split screen: left 25% dark->light while right 25% light->dark
+	// keeps mean frame luminance constant, but 50% of screen area strobes at 5 Hz.
+	split := make([]image.Image, 120)
+	for i := range split {
+		img := image.NewRGBA(image.Rect(0, 0, 20, 20))
+		left, right := black, white
+		if (i/6)%2 == 1 {
+			left, right = white, black
+		}
+		for y := 0; y < 20; y++ {
+			for x := 0; x < 20; x++ {
+				switch {
+				case x < 5:
+					img.SetRGBA(x, y, left)
+				case x >= 15:
+					img.SetRGBA(x, y, right)
+				default:
+					img.SetRGBA(x, y, bg)
+				}
+			}
+		}
+		split[i] = img
+	}
+	rSplit := AnalyzePhotosensitivity(split, PhotosensitivityOptions{FrameRate: 60})
+	if len(rSplit.Failures) != 1 || rSplit.Failures[0].Kind != "flash" {
+		t.Fatalf("out-of-phase split-screen strobe report=%+v, want flash failure", rSplit)
+	}
+}
+
+func TestPhotosensitivityStreamingAndGoldenIntegration(t *testing.T) {
+	ps := NewPhotosensitivity(PhotosensitivityOptions{FrameRate: 60})
+	for i := range 60 {
+		var d core.Drawing
+		c := core.RGB(0x101010)
+		if (i/15)%2 == 1 { // 2 Hz safe
+			c = core.RGB(0xf0f0f0)
+		}
+		d.SetFillColor(c).FillRect(0, 0, 16, 16)
+		ps.AddDrawing(16, 16, &d)
+	}
+	if ps.FrameCount() != 60 {
+		t.Fatalf("FrameCount = %d, want 60", ps.FrameCount())
+	}
+	ps.Assert(t)
+
+	// Verify AssertGoldenAt records frames into Photosensitivity while comparing goldens.
+	goldenPath := filepath.Join(t.TempDir(), "frame.png")
+	frame := solid(color.RGBA{80, 120, 160, 255})
+	if _, _, err := CompareGolden(frame, goldenPath, true); err != nil {
+		t.Fatal(err)
+	}
+	psGolden := NewPhotosensitivity(PhotosensitivityOptions{FrameRate: 60})
+	psGolden.AssertGoldenAt(t, goldenPath, frame)
+	if psGolden.FrameCount() != 1 || !psGolden.Report().OK() {
+		t.Fatalf("psGolden frameCount=%d report=%+v", psGolden.FrameCount(), psGolden.Report())
 	}
 }

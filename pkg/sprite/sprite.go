@@ -141,6 +141,8 @@ type Batch struct {
 	Sprites []*Sprite
 	// Mask, if set, clips the whole batch to a shape in the drawing's coordinates.
 	Mask *Mask
+	// ReduceFlashes, when set, is asked once per Draw and applies to every sprite in the batch whose Effect has an active Flash and no per-effect ReduceFlashes callback of its own: Flash.Strength is capped at ReducedFlashStrength (0.2) and saturated-red flash colors are desaturated. Pass an a11y.Assist's ReduceFlashes.
+	ReduceFlashes func() bool
 
 	order []*Sprite
 	// rects, xforms and alphas are the arguments of the DrawAtlas that Draw is collecting, lone is its first sprite and faded whether its sprites have an Alpha below 1.
@@ -164,6 +166,7 @@ func (b *Batch) Draw(d *core.Drawing) {
 		b.order = append(b.order[:0], b.Sprites...)
 		slices.SortStableFunc(b.order, func(x, y *Sprite) int { return cmp.Compare(x.Z, y.Z) })
 		img := b.Atlas.imageSource()
+		batchReduceFlashes := b.ReduceFlashes != nil && b.ReduceFlashes()
 		fxIdx := 0
 		for _, s := range b.order {
 			if s.hidden() {
@@ -174,7 +177,7 @@ func (b *Batch) Draw(d *core.Drawing) {
 				b.flush(d, img)
 				b.recordSingleBreak(s)
 				if s.effectActive() {
-					s.drawEffect(d, b.Atlas, b.nextEffectSlot(&fxIdx))
+					s.drawEffect(d, b.Atlas, b.nextEffectSlot(&fxIdx), batchReduceFlashes)
 				} else {
 					s.draw(d, img)
 				}

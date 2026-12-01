@@ -346,6 +346,16 @@ README.md: warning: README.md is still template "cards2d"'s; rewrite it for this
 
 Examples 工作流会对示例游戏运行 `game check`。要在自己游戏的 CI 中运行它，按上文把命令作为工具加入模块，然后在游戏目录下运行 `go tool game check`。这些检查也是一个包，`github.com/nsgo-dev/game/pkg/tooling/assetcheck`，它的 `Check` 接受一个 `fs.FS`，以值的形式返回问题；它的 `CheckWith` 还接受游戏的组件注册表，便于在测试中直接检查事件和处理函数（例如 `action3d` 模板中的 `TestScenesCheck`），无需编辑器命令。
 
+要检查录制帧或回放中的光敏常规闪烁、高饱和红光闪烁和高对比条纹图案（WCAG 2.3.1 / XAG 118），可运行 `game check flashes`：
+
+```sh
+go tool game check flashes path/to/frames/
+go tool game check flashes -scene scenes/level.scene.yaml testdata/boss.replay.yaml
+go tool game check flashes -run TestFlashes testdata/boss.replay.yaml
+```
+
+传入 `.png` 帧目录（按字典序读取）或单张 `.png` 图片时，会直接通过 `gametest.Photosensitivity` 按 `-fps`（默认 `60`）分析；传入 `.replay.yaml` 文件时会先用 `replay.LoadFile` 校验，然后配合 `-scene` 按 `-width`/`-height`（默认 `320×180`）逐帧无头渲染分析，或在未指定 `-scene` 时通过 `go tool nsgo test -run <regexp> <pkg> -count=1` 运行项目测试并设置 `NSGO_FLASH_RECORDING` 与 `NSGO_FLASH_FPS`。每条失败都会打印类型（`flash`、`red_flash` 或 `pattern`）和帧范围，并以 1 退出。
+
 ### deps
 
 ```sh
@@ -354,7 +364,6 @@ go tool game deps -json scenes/level1.scene.yaml
 ```
 
 使用 `sceneformat.Dependencies` 解析一个 YAML 场景文件（包括实例化与继承的场景、瓦片地图、图块集、图片、图集、材质、粒子、模型、声音与骨骼），并按类型和路径去重排序打印全部依赖。可通过 `-in <dir>` 指定项目根目录，或传入 `-json` 输出由 `{"kind", "path"}` 组成的 JSON 数组，供资源包或 DLC 构建脚本使用。
-
 ### assets
 
 ```sh

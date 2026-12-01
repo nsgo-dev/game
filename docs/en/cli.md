@@ -346,6 +346,16 @@ The project editor command also checks YAML data tables that match `editorcmd.Op
 
 The Examples workflow runs `game check` on the sample games. To run it in a game's own CI, add the command as a tool as above and run `go tool game check` from the game's directory. The checks are also a package, `github.com/nsgo-dev/game/pkg/tooling/assetcheck`, whose `Check` takes an `fs.FS` and returns the problems as values, and whose `CheckWith` takes the game's component registry so tests (such as `action3d`'s `TestScenesCheck`) can check events and handlers directly without an editor command.
 
+To check recorded frames or replays for photosensitive general flashes, saturated-red flashes, and high-contrast stripe patterns (WCAG 2.3.1 / XAG 118), run `game check flashes`:
+
+```sh
+go tool game check flashes path/to/frames/
+go tool game check flashes -scene scenes/level.scene.yaml testdata/boss.replay.yaml
+go tool game check flashes -run TestFlashes testdata/boss.replay.yaml
+```
+
+A directory of `.png` frames (sorted lexically) or a single `.png` image is analyzed directly with `gametest.Photosensitivity` (at `-fps`, default `60`). A `.replay.yaml` file is validated with `replay.LoadFile`, then either rendered headlessly frame by frame against `-scene` (`-width`/`-height`, default `320×180`) or passed to `go tool nsgo test -run <regexp> <pkg> -count=1` with `NSGO_FLASH_RECORDING` and `NSGO_FLASH_FPS` set. Each failure prints its kind (`flash`, `red_flash`, or `pattern`) and frame range and exits 1.
+
 ### deps
 
 ```sh
@@ -354,7 +364,6 @@ go tool game deps -json scenes/level1.scene.yaml
 ```
 
 Resolves a YAML scene file (including instanced and inherited scenes, tilemaps, tilesets, images, atlases, materials, particles, models, sounds, and skeletal rigs) with `sceneformat.Dependencies` and prints every dependency deduplicated and sorted by kind and path. Pass `-in <dir>` to override the project root, or `-json` to print a JSON array of `{"kind", "path"}` objects for pack or DLC build scripts.
-
 ### assets
 
 ```sh
