@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"math"
 	"testing"
+	"time"
 
 	"github.com/nsgo-dev/game/pkg/online/netplay/wire"
 )
@@ -49,17 +50,21 @@ func FuzzWireTransportFrame(f *testing.F) {
 }
 
 func FuzzWireHandshake(f *testing.F) {
-	f.Add(uint32(0), uint32(1), uint32(2), true, []byte("tok"), "server full", uint16(128))
-	f.Add(uint32(7), uint32(10), uint32(1), false, []byte(nil), "", uint16(0))
-	f.Add(uint32(math.MaxUint32), uint32(5), uint32(1), true, []byte{1, 2, 3, 4}, "invalid token", uint16(200))
+	f.Add(uint32(0), uint32(1), uint32(2), true, []byte("tok"), "1.2.3", uint8(RejectServerFull), uint32(15), "server full", uint16(128))
+	f.Add(uint32(7), uint32(10), uint32(1), false, []byte(nil), "", uint8(RejectUnspecified), uint32(0), "", uint16(0))
+	f.Add(uint32(math.MaxUint32), uint32(5), uint32(1), true, []byte{1, 2, 3, 4}, "2.0.1", uint8(RejectMaintenance), uint32(600), "maintenance", uint16(200))
 
-	f.Fuzz(func(t *testing.T, resumePeer, peer, server uint32, resumed bool, token []byte, reason string, minSize uint16) {
+	f.Fuzz(func(t *testing.T, resumePeer, peer, server uint32, resumed bool, token []byte, clientVersion string, rawCode uint8, retrySecs uint32, reason string, minSize uint16) {
 		if len(token) > MaxTokenSize {
 			token = token[:MaxTokenSize]
+		}
+		if len(clientVersion) > hsMaxClientVersion {
+			clientVersion = clientVersion[:hsMaxClientVersion]
 		}
 		if len(reason) > hsMaxReason {
 			reason = reason[:hsMaxReason]
 		}
+		code := RejectCode(rawCode % uint8(RejectHandshakeVersion+1))
 		var nonce [hsNonceSize]byte
 		var secret [hsSecretSize]byte
 		var key [hsKeySize]byte
@@ -74,7 +79,7 @@ func FuzzWireHandshake(f *testing.F) {
 		}
 
 		// Hello (unpadded exact bytes match; padded hello decodes identically).
-		h := hello{nonce: nonce, resumePeer: PeerID(resumePeer), resumeSecret: secret, token: token, clientVersion: "1.2.3"}
+		h := hello{nonce: nonce, resumePeer: PeerID(resumePeer), resumeSecret: secret, token: token, clientVersion: clientVersion}
 		wantHello := encodeHello(h, 0)
 		genHelloMsg := wire.HandshakeMessage{
 			Tag: wire.HandshakeMessageTagHello,
@@ -83,7 +88,7 @@ func FuzzWireHandshake(f *testing.F) {
 				ResumePeer:    resumePeer,
 				ResumeSecret:  secret,
 				Token:         token,
-				ClientVersion: "1.2.3",
+				ClientVersion: clientVersion,
 			},
 		}
 		gotHello := wire.AppendHandshakeMessage(nil, &genHelloMsg)
@@ -150,13 +155,15 @@ func FuzzWireHandshake(f *testing.F) {
 		}
 
 		// Reject.
-		wantReject := encodeReject(nonce, RejectInvalidToken, reason, 0, 0)
+		retryDur := time.Duration(retrySecs) * time.Second
+		wantReject := encodeReject(nonce, code, reason, retryDur, 0)
 		genRejectMsg := wire.HandshakeMessage{
 			Tag: wire.HandshakeMessageTagReject,
 			Reject: wire.HandshakeReject{
-				Nonce:  nonce,
-				Code:   uint8(RejectInvalidToken),
-				Reason: reason,
+				Nonce:             nonce,
+				Code:              uint8(code),
+				RetryAfterSeconds: retrySecs,
+				Reason:            reason,
 			},
 		}
 		gotReject := wire.AppendHandshakeMessage(nil, &genRejectMsg)
@@ -169,7 +176,12 @@ func FuzzWireHandshake(f *testing.F) {
 			t.Fatalf("Reject decode error: %v n=%d/%d", genRErr, n, len(wantReject))
 		}
 		re, ok := handRErr.(*RejectError)
-		if !ok || decMsg.Tag != wire.HandshakeMessageTagReject || decMsg.Reject.Reason != re.Reason || decMsg.Reject.Nonce != nonce || RejectCode(decMsg.Reject.Code) != re.Code {
+		if !ok ||
+			decMsg.Tag != wire.HandshakeMessageTagReject ||
+			decMsg.Reject.Reason != re.Reason ||
+			decMsg.Reject.Nonce != nonce ||
+			RejectCode(decMsg.Reject.Code) != re.Code ||
+			time.Duration(decMsg.Reject.RetryAfterSeconds)*time.Second != re.RetryAfter {
 			t.Fatalf("Reject decode mismatch: hand=%v gen=%+v", handRErr, decMsg.Reject)
 		}
 	})

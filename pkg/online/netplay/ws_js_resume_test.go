@@ -13,6 +13,7 @@ type fakeWebSocket struct {
 	value js.Value
 	send  js.Func
 	close js.Func
+	sent  *[][]byte
 }
 
 // installFakeWebSocket swaps the global WebSocket for a recording constructor until the test ends.
@@ -22,12 +23,21 @@ func installFakeWebSocket(t *testing.T) *[]fakeWebSocket {
 	made := &[]fakeWebSocket{}
 	ctor := js.FuncOf(func(this js.Value, args []js.Value) any {
 		obj := js.Global().Get("Object").New()
-		send := js.FuncOf(func(js.Value, []js.Value) any { return nil })
+		sent := &[][]byte{}
+		send := js.FuncOf(func(_ js.Value, sendArgs []js.Value) any {
+			if len(sendArgs) > 0 && sendArgs[0].Truthy() {
+				u8 := sendArgs[0]
+				buf := make([]byte, u8.Get("byteLength").Int())
+				js.CopyBytesToGo(buf, u8)
+				*sent = append(*sent, buf)
+			}
+			return nil
+		})
 		closeFn := js.FuncOf(func(js.Value, []js.Value) any { return nil })
 		obj.Set("url", args[0])
 		obj.Set("send", send)
 		obj.Set("close", closeFn)
-		*made = append(*made, fakeWebSocket{value: obj, send: send, close: closeFn})
+		*made = append(*made, fakeWebSocket{value: obj, send: send, close: closeFn, sent: sent})
 		return obj
 	})
 	js.Global().Set("WebSocket", ctor)

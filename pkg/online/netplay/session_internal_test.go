@@ -343,9 +343,10 @@ func slicesEqual[T comparable](a, b []T) bool {
 }
 
 func FuzzDecodeHello(f *testing.F) {
-	f.Add(encodeHello(hello{token: []byte("token")}, 0))
+	f.Add(encodeHello(hello{token: []byte("token"), clientVersion: "1.4.2"}, 0))
 	f.Add(encodeHello(hello{resumePeer: 9}, udpMinHello))
 	f.Add([]byte{hsHello, hsVersion})
+	f.Add([]byte{hsHello, 1, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15})
 	f.Fuzz(func(t *testing.T, b []byte) {
 		h, err := decodeHello(b)
 		if err != nil {
@@ -354,8 +355,11 @@ func FuzzDecodeHello(f *testing.F) {
 		if len(h.token) > MaxTokenSize {
 			t.Fatalf("token of %d bytes accepted", len(h.token))
 		}
+		if len(h.clientVersion) > hsMaxClientVersion {
+			t.Fatalf("clientVersion of %d bytes accepted", len(h.clientVersion))
+		}
 		again, err := decodeHello(encodeHello(h, 0))
-		if err != nil || again.nonce != h.nonce || again.resumePeer != h.resumePeer || again.resumeSecret != h.resumeSecret || !bytes.Equal(again.token, h.token) {
+		if err != nil || again.nonce != h.nonce || again.resumePeer != h.resumePeer || again.resumeSecret != h.resumeSecret || !bytes.Equal(again.token, h.token) || again.clientVersion != h.clientVersion {
 			t.Fatalf("re-encoded hello differs: %+v vs %+v (%v)", again, h, err)
 		}
 	})
@@ -364,9 +368,26 @@ func FuzzDecodeHello(f *testing.F) {
 func FuzzDecodeServerHandshake(f *testing.F) {
 	f.Add(encodeWelcome(welcome{peer: 2, server: 1}))
 	f.Add(encodeReject([16]byte{1}, RejectInvalidToken, "no", 0, 0))
+	f.Add(encodeReject([16]byte{2}, RejectMaintenance, "deploying", 90*time.Second, 0))
+	f.Add(encodeRejectV1([16]byte{3}, hsReasonVersion, 0))
 	f.Fuzz(func(t *testing.T, b []byte) {
 		w, err := decodeServerHandshake(b)
 		if err != nil {
+			var rej *RejectError
+			if !errors.As(err, &rej) {
+				return
+			}
+			var wire []byte
+			if len(b) >= 2 && b[1] == 1 {
+				wire = encodeRejectV1(w.nonce, rej.Reason, 0)
+			} else {
+				wire = encodeReject(w.nonce, rej.Code, rej.Reason, rej.RetryAfter, 0)
+			}
+			againW, againErr := decodeServerHandshake(wire)
+			var againRej *RejectError
+			if !errors.As(againErr, &againRej) || againW.nonce != w.nonce || againRej.Code != rej.Code || againRej.Reason != rej.Reason || againRej.RetryAfter != rej.RetryAfter {
+				t.Fatalf("re-encoded reject differs: (%x, %+v, %v) vs (%x, %+v)", againW.nonce, againRej, againErr, w.nonce, rej)
+			}
 			return
 		}
 		if again, err := decodeServerHandshake(encodeWelcome(w)); err != nil || again != w {

@@ -5,3 +5,7 @@
 ### Changed
 
 - `game/pkg/online/netplay/wire`: `HandshakeHelloVersion`, `HandshakeWelcomeVersion` and `HandshakeRejectVersion` are 2, so a version-2 client refuses a version-1 server's welcome and both ends upgrade together (#1323).
+
+### Fixed
+
+- `game/pkg/online/netplay`: include the version-2 `ClientVersion` trailer in the WebSocket and WebTransport hello frame limits (`wsMaxHelloFrame`, `wtMaxHelloFrame`), bind `ClientVersion` in UDP cookie-rebind hello digests, and fall back to `RejectCode.String()` when a server returns a `*RejectError` with an empty `Reason` (#1323).

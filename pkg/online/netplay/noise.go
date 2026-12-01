@@ -485,13 +485,11 @@ func encodeUDPWelcomeV2(resp *noiseNKResponder, w welcome) (dgram []byte, c2sKey
 	return dgram, c2sKey, s2cKey, nil
 }
 
-// encodeUDPRejectV2 encrypts a rejection as Noise NK message 2, truncating reason so the datagram never exceeds limit bytes when limit > 0.
+// encodeUDPRejectV2 encrypts a rejection as Noise NK message 2, truncating reason on a rune boundary so the datagram never exceeds limit bytes when limit > 0.
 func encodeUDPRejectV2(resp *noiseNKResponder, nonce [hsNonceSize]byte, code RejectCode, reason string, retryAfter time.Duration, limit int) ([]byte, error) {
-	if len(reason) > hsMaxReason {
-		reason = reason[:hsMaxReason]
-	}
+	reason = truncateReason(reason, hsMaxReason)
 	if limit > 0 && udpRejectOverhead+len(reason) > limit {
-		reason = reason[:max(0, limit-udpRejectOverhead)]
+		reason = truncateReason(reason, max(0, limit-udpRejectOverhead))
 	}
 	body := make([]byte, udpRejectBodyHeader+len(reason))
 	body[0] = hsReject

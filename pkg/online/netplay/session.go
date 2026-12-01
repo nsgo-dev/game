@@ -368,13 +368,11 @@ func encodeWelcome(w welcome) []byte {
 	return b
 }
 
-// encodeReject writes a version-2 rejection no longer than limit bytes (when limit > 0), truncating the reason to fit.
+// encodeReject writes a version-2 rejection no longer than limit bytes (when limit > 0), truncating the reason on a rune boundary to fit.
 func encodeReject(nonce [hsNonceSize]byte, code RejectCode, reason string, retryAfter time.Duration, limit int) []byte {
-	if len(reason) > hsMaxReason {
-		reason = reason[:hsMaxReason]
-	}
+	reason = truncateReason(reason, hsMaxReason)
 	if limit > 0 && hsRejectHeader+len(reason) > limit {
-		reason = reason[:max(0, limit-hsRejectHeader)]
+		reason = truncateReason(reason, max(0, limit-hsRejectHeader))
 	}
 	b := make([]byte, hsRejectHeader+len(reason))
 	b[0], b[1] = hsReject, hsVersion
@@ -388,11 +386,9 @@ func encodeReject(nonce [hsNonceSize]byte, code RejectCode, reason string, retry
 
 // encodeRejectV1 writes the old rejection a version-1 client can read: no code and no retry hint, so the text has to say what to do.
 func encodeRejectV1(nonce [hsNonceSize]byte, reason string, limit int) []byte {
-	if len(reason) > hsMaxReason {
-		reason = reason[:hsMaxReason]
-	}
+	reason = truncateReason(reason, hsMaxReason)
 	if limit > 0 && hsRejectV1Header+len(reason) > limit {
-		reason = reason[:max(0, limit-hsRejectV1Header)]
+		reason = truncateReason(reason, max(0, limit-hsRejectV1Header))
 	}
 	b := make([]byte, hsRejectV1Header+len(reason))
 	b[0], b[1] = hsReject, 1
@@ -759,10 +755,8 @@ func (t *sessionTable) verify(id PeerID, h hello) (RejectCode, string, time.Dura
 	var rejected *RejectError
 	if errors.As(err, &rejected) {
 		code = rejected.Code
+		reason = rejected.Reason
 		retryAfter = rejected.RetryAfter
-		if rejected.Reason != "" {
-			reason = rejected.Reason
-		}
 	}
 	if reason == "" {
 		reason = code.String()

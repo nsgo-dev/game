@@ -198,7 +198,7 @@ _ = cli.Reconnect() // cli.Resumed() reports whether it kept its ID
 - 服务端的静态 X25519 公钥需通过带外渠道分发：若客户端从配置文件读取公钥或需要在服务端重启后重连，请设置持久化的 `Auth.StaticKey`（`ecdh.X25519()` 私钥）；若将 `Auth.StaticKey` 留空，每次监听会生成新的 X25519 密钥对，可通过匹配票据分发 `srv.PublicKey().Bytes()`（客户端用 `ecdh.X25519().NewPublicKey` 解析）。缺失或非 X25519 密钥会返回 `ErrInvalidKey`。
 - UDP 握手之后，每个数据报都使用 Noise split 派生的两把方向性密钥做 ChaCha20-Poly1305 认证加密：10 字节明文头部（`type`、`peer`、`seq`、`channel`）作为关联数据参与认证，后接密文与 16 字节 Poly1305 标签（总开销 26 字节），使用隐式的 `direction || peer || seq` nonce 与 64 项重放窗口。发送和接收都会在 32 位序号即将回绕时拒绝继续使用（返回 `ErrSequenceExhausted`）；调用 `Reconnect` 会执行一次新的 Noise NK 握手来更换会话密钥并重置序号。`UDPClient` 空闲时每秒发送一次心跳；静默超过 `Auth.IdleTimeout`（默认 10 秒，最少 3 秒）的客户端视为掉线。服务端只回应至少 128 字节的握手请求，且回复永远不超过收到的字节数。
 - 在 `UDPTransport` 上，`AddPeerKey(id, addr, key)` 用 32 字节预共享密钥为点对点数据报提供相同的 26 字节 ChaCha20-Poly1305 封装、重放窗口、防反射保护与序号回绕拒绝（使用新密钥再次调用 `AddPeerKey` 即可换钥）；声称来自已设密钥对端的明文数据报会被丢弃。普通 `AddPeer` 保持无认证、无加密，仅适用于受信任的局域网环境与测试。
-- WebSocket 握手（第 1 版）在应用层不加密，生产环境请使用 `wss://`（`ListenWebSocketTLS` / `ListenWebSocketTLSFiles`）。
+- WebSocket 握手（第 2 版）在应用层不加密，生产环境请使用 `wss://`（`ListenWebSocketTLS` / `ListenWebSocketTLSFiles`）。
 
 `ReconnectSupervisor.Run(ctx, connect)` 以有界指数退避重试连接函数：最多调用 `connect` `MaxAttempts` 次（为零时为 5 次），每次失败后等待的时长从 `BaseDelay`（为零时为 250 毫秒）起逐次翻倍，最多为 `BaseDelay` 的 32 倍，另加最多一个 `BaseDelay` 的随机抖动。`connect` 成功时返回 nil，等待期间 context 结束时返回 `ctx.Err()`，次数用尽时返回包装后的最后一次 `connect` 错误；每次 `Run` 都从零开始计数。`Run` 会阻塞，请在单独的 goroutine 中调用，以免阻塞游戏循环，并且只在它返回后读取 `State` 与 `Attempts`。
 
