@@ -92,24 +92,18 @@ func (g *Geometry) Remove(id SourceID) bool {
 		layers = append(layers, g.layers[t])
 		bounds = append(bounds, g.triBounds[t])
 	}
-	remap := func(i int) int {
-		switch {
-		case i < removed.start:
-			return i
-		case i >= removed.end:
-			return i - n
-		default:
-			return -1
-		}
-	}
 	solids := make([][2]int, 0, len(g.solids))
 	for _, r := range g.solids {
 		if n > 0 && r[0] < removed.end && removed.start < r[1] {
 			continue
 		}
-		lo, hi := remap(r[0]), remap(r[1])
-		if lo < 0 || hi < 0 {
-			continue
+		// A solid's end is exclusive, so a range ending exactly at removed.start is adjacent to the removed range, not overlapping it, and keeps that end; a range starting at removed.end moves down by the removed triangle count. Mapping the end with a triangle index would turn the adjacent end into -1 and drop the solid.
+		lo, hi := r[0], r[1]
+		if lo >= removed.end {
+			lo -= n
+		}
+		if hi >= removed.end {
+			hi -= n
 		}
 		solids = append(solids, [2]int{lo, hi})
 	}
