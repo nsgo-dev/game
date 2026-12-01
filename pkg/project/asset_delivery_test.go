@@ -127,6 +127,9 @@ func TestAssetDeliveryRejectsInvalidPlacement(t *testing.T) {
 		{"negative total cap", "        caps: {total: -1}\n", "caps must be non-negative"},
 		{"negative string cap", "        caps: {main: -4MiB}\n", "must be non-negative"},
 		{"unknown cap unit", "        caps: {main: 4XB}\n", "unknown byte-size unit"},
+		{"duplicate cap key", "        caps: {main: 4MiB, main: 8MiB}\n", "duplicate key"},
+		{"float cap value", "        caps: {main: 1.5}\n", "invalid byte size"},
+		{"bool cap value", "        caps: {main: true}\n", "invalid byte size"},
 		{"unknown cap field", "        caps: {extra: 4MiB}\n", "extra"},
 		{"unknown field", "        cdn: [music]\n", "cdn"},
 	} {

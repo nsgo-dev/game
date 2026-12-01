@@ -332,17 +332,23 @@ func updateManifestSubpackages(manifestPath string, raw []byte, names []string, 
 
 	for _, name := range names {
 		root := path.Join(SubpackagesDir, name)
+		wantRoot := root
+		if !includePages {
+			wantRoot = root + "/"
+		}
+		if prev, dup := byName[name]; dup {
+			if prevRoot, _ := prev["root"].(string); prevRoot != "" && strings.TrimSuffix(prevRoot, "/") != root {
+				return fmt.Errorf("assets: subpackage %q conflicts with existing %s entry at root %q", name, filepath.Base(manifestPath), prevRoot)
+			}
+		} else {
+			order = append(order, name)
+		}
 		entry := map[string]any{
 			"name": name,
-			"root": root,
+			"root": wantRoot,
 		}
 		if includePages {
 			entry["pages"] = []string{"index"}
-		} else {
-			entry["root"] = root + "/"
-		}
-		if _, dup := byName[name]; !dup {
-			order = append(order, name)
 		}
 		byName[name] = entry
 	}
@@ -469,6 +475,11 @@ func writeFileAtomic(dst string, data []byte) error {
 		_ = os.Remove(tmpName)
 		return err
 	}
+	if err := tmp.Chmod(0o644); err != nil {
+		_ = tmp.Close()
+		_ = os.Remove(tmpName)
+		return err
+	}
 	if err := tmp.Close(); err != nil {
 		_ = os.Remove(tmpName)
 		return err
@@ -484,7 +495,8 @@ func pruneEmptyDirs(dir, stopAt string) {
 	cleanStop := filepath.Clean(stopAt)
 	for {
 		cleanDir := filepath.Clean(dir)
-		if cleanDir == cleanStop || cleanDir == "." || cleanDir == string(filepath.Separator) {
+		parent := filepath.Dir(cleanDir)
+		if cleanDir == cleanStop || cleanDir == "." || cleanDir == string(filepath.Separator) || parent == cleanDir {
 			return
 		}
 		entries, err := os.ReadDir(cleanDir)
@@ -494,6 +506,6 @@ func pruneEmptyDirs(dir, stopAt string) {
 		if err := os.Remove(cleanDir); err != nil {
 			return
 		}
-		dir = filepath.Dir(cleanDir)
+		dir = parent
 	}
 }

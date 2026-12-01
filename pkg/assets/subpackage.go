@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"maps"
+	"math"
 	"slices"
 	"strings"
 	"sync"
@@ -33,7 +34,7 @@ func (p SubpackageProgress) fraction() float64 {
 	} else {
 		f = p.Progress
 	}
-	if f < 0 {
+	if math.IsNaN(f) || f < 0 {
 		return 0
 	}
 	if f > 1 {
@@ -148,7 +149,7 @@ func newSubpackageLoader(opts SubpackageOptions, parentCtx context.Context) *sub
 		parentCtx = context.Background()
 	}
 	weight := opts.ProgressWeight
-	if weight <= 0 || weight >= 1 {
+	if !(weight > 0 && weight < 1) {
 		weight = DefaultSubpackageProgressWeight
 	}
 	l := &subpackageLoader{
@@ -200,6 +201,9 @@ func (l *subpackageLoader) ensure(ctx context.Context, pkgName string, onProgres
 	}
 	if l.initErr != nil {
 		return l.initErr
+	}
+	if err := ctx.Err(); err != nil {
+		return err
 	}
 
 	l.mu.Lock()
@@ -253,6 +257,7 @@ func (l *subpackageLoader) ensure(ctx context.Context, pkgName string, onProgres
 		l.mu.Lock()
 		call.waiters--
 		if call.waiters <= 0 && l.inFlight[pkgName] == call {
+			delete(l.inFlight, pkgName)
 			call.cancel()
 		}
 		l.mu.Unlock()

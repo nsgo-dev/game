@@ -260,3 +260,95 @@ func TestMeasureDirAndApplyLayoutMiniProgramDeterministic(t *testing.T) {
 		t.Fatalf("report format not deterministic:\n%s\nvs\n%s", rep1.Format(5), rep2.Format(5))
 	}
 }
+
+func TestApplyLayoutGameJSONAndConflictProtection(t *testing.T) {
+	t.Run("game.json subPackages and game.js stub", func(t *testing.T) {
+		pkgDir := t.TempDir()
+		write := func(rel string, data []byte) {
+			p := filepath.Join(pkgDir, filepath.FromSlash(rel))
+			if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(p, data, 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+		write("game.json", []byte(`{"deviceOrientation":"portrait","subpackages":[{"name":"nsgo-app","root":"nsgo-app/"}]}`+"\n"))
+		write("resources/boot/logo.bin", []byte("boot"))
+		write("resources/level1/map.bin", []byte("level1"))
+
+		groups, loose, err := MeasureDir(filepath.Join(pkgDir, "resources"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		delivery := &project.AssetDelivery{
+			Main:        []string{"boot"},
+			Subpackages: map[string][]string{"chapter1": {"level1"}},
+		}
+		planned, err := LayoutWithOptions(LayoutOptions{
+			Platform:   "miniprogram_wechat",
+			Delivery:   delivery,
+			Groups:     groups,
+			MainExtras: loose,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := ApplyLayout(pkgDir, "miniprogram_wechat", delivery, planned, "", ""); err != nil {
+			t.Fatalf("ApplyLayout(game.json): %v", err)
+		}
+		if _, err := os.Stat(filepath.Join(pkgDir, "subpackages", "chapter1", "game.js")); err != nil {
+			t.Fatalf("missing subpackages/chapter1/game.js: %v", err)
+		}
+		raw, err := os.ReadFile(filepath.Join(pkgDir, "game.json"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var doc struct {
+			Subpackages []struct {
+				Name  string   `json:"name"`
+				Root  string   `json:"root"`
+				Pages []string `json:"pages"`
+			} `json:"subpackages"`
+		}
+		if err := json.Unmarshal(raw, &doc); err != nil {
+			t.Fatal(err)
+		}
+		if len(doc.Subpackages) != 2 || doc.Subpackages[0].Name != "nsgo-app" || doc.Subpackages[1].Name != "chapter1" || doc.Subpackages[1].Root != "subpackages/chapter1/" || len(doc.Subpackages[1].Pages) != 0 {
+			t.Fatalf("game.json subpackages = %+v", doc.Subpackages)
+		}
+	})
+
+	t.Run("refuses clobbering existing manifest subpackage at different root", func(t *testing.T) {
+		pkgDir := t.TempDir()
+		if err := os.MkdirAll(filepath.Join(pkgDir, "resources", "level1"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(pkgDir, "app.json"), []byte(`{"subPackages":[{"name":"nsgo-app","root":"nsgo-app","pages":["index"]}]}`+"\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(pkgDir, "resources", "level1", "a.bin"), []byte("data"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		groups, loose, err := MeasureDir(filepath.Join(pkgDir, "resources"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		delivery := &project.AssetDelivery{
+			Subpackages: map[string][]string{"nsgo-app": {"level1"}},
+		}
+		planned, err := LayoutWithOptions(LayoutOptions{
+			Platform:   "miniprogram_wechat",
+			Delivery:   delivery,
+			Groups:     groups,
+			MainExtras: loose,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = ApplyLayout(pkgDir, "miniprogram_wechat", delivery, planned, "", "")
+		if err == nil || !strings.Contains(err.Error(), `conflicts with existing app.json entry`) {
+			t.Fatalf("ApplyLayout err = %v, want manifest conflict error", err)
+		}
+	})
+}

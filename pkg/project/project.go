@@ -653,9 +653,14 @@ func (c *AssetCaps) UnmarshalYAML(value *yaml.Node) error {
 	if value.Kind == yaml.AliasNode && value.Alias != nil {
 		value = value.Alias
 	}
+	if value.Tag == "!!null" {
+		*c = AssetCaps{}
+		return nil
+	}
 	if value.Kind != yaml.MappingNode {
 		return fmt.Errorf("line %d: asset delivery caps must be a mapping", value.Line)
 	}
+	*c = AssetCaps{}
 	seen := make(map[string]bool, 2)
 	for i := 0; i+1 < len(value.Content); i += 2 {
 		k := value.Content[i]
@@ -665,6 +670,9 @@ func (c *AssetCaps) UnmarshalYAML(value *yaml.Node) error {
 		}
 		if v.Kind == yaml.AliasNode && v.Alias != nil {
 			v = v.Alias
+		}
+		if k.Kind != yaml.ScalarNode {
+			return fmt.Errorf("line %d: asset delivery caps key must be a string", k.Line)
 		}
 		if seen[k.Value] {
 			return fmt.Errorf("line %d: duplicate key %q in asset delivery caps", k.Line, k.Value)

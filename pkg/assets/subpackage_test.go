@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -501,5 +502,93 @@ func TestSubpackageInvalidConfigFailsLoadCleanly(t *testing.T) {
 	err := waitSubpkgDone(t, app, done)
 	if err == nil {
 		t.Fatal("expected error for duplicate group across subpackages")
+	}
+}
+
+func TestSubpackageRetryImmediatelyAfterCancelDoesNotJoinCancelledCall(t *testing.T) {
+	host := newFakeSubpackageHost()
+	firstStarted := make(chan struct{})
+	firstCtxCancelled := make(chan struct{})
+	releaseFirstCleanup := make(chan struct{})
+	var calls atomic.Int32
+
+	host.onLoad = func(ctx context.Context, name string, _ func(assets.SubpackageProgress)) error {
+		n := calls.Add(1)
+		if n == 1 {
+			close(firstStarted)
+			<-ctx.Done()
+			close(firstCtxCancelled)
+			// Hold the first call open while the caller immediately starts a fresh load.
+			<-releaseFirstCleanup
+			return ctx.Err()
+		}
+		return nil
+	}
+
+	var mgr *assets.Manager
+	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
+		mgr = assets.NewManager(cx,
+			assets.WithSubpackages(assets.SubpackageOptions{
+				Host:        host,
+				Subpackages: map[string][]string{"chapter1": {"level1"}},
+			}),
+			assets.WithReadAsset(func(_ context.Context, uri string) ([]byte, error) {
+				return []byte("ok:" + uri), nil
+			}),
+		)
+		return core.View{}
+	})
+
+	mgr.Group("level1").AddBytes("a", "asset:level1/a.bin")
+	mgr.LoadGroup("level1", nil)
+	<-firstStarted
+	mgr.ReleaseGroup("level1")
+	<-firstCtxCancelled
+
+	// While the cancelled first host call has not returned yet, starting a new LoadGroup
+	// must open a fresh call rather than attaching to the doomed in-flight call.
+	retryDone := make(chan error, 1)
+	mgr.LoadGroup("level1", func(err error) { retryDone <- err })
+	if err := waitSubpkgDone(t, app, retryDone); err != nil {
+		close(releaseFirstCleanup)
+		t.Fatalf("retry LoadGroup after cancel failed: %v", err)
+	}
+	close(releaseFirstCleanup)
+	if calls.Load() != 2 {
+		t.Fatalf("host LoadSubpackage calls = %d, want 2", calls.Load())
+	}
+}
+
+func TestSubpackageNaNProgressAndWeightIgnored(t *testing.T) {
+	host := newFakeSubpackageHost()
+	host.onLoad = func(_ context.Context, _ string, onProgress func(assets.SubpackageProgress)) error {
+		onProgress(assets.SubpackageProgress{Progress: math.NaN()})
+		onProgress(assets.SubpackageProgress{Progress: 0.5})
+		return nil
+	}
+
+	var mgr *assets.Manager
+	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
+		mgr = assets.NewManager(cx,
+			assets.WithSubpackages(assets.SubpackageOptions{
+				Host:           host,
+				Subpackages:    map[string][]string{"chapter1": {"level1"}},
+				ProgressWeight: math.NaN(),
+			}),
+			assets.WithReadAsset(func(_ context.Context, _ string) ([]byte, error) {
+				return []byte("ok"), nil
+			}),
+		)
+		return core.View{}
+	})
+
+	done := make(chan error, 1)
+	g := mgr.Group("level1").AddBytes("a", "asset:level1/a.bin")
+	mgr.LoadGroup("level1", func(err error) { done <- err })
+	if err := waitSubpkgDone(t, app, done); err != nil {
+		t.Fatalf("LoadGroup: %v", err)
+	}
+	if p := g.Progress(); math.IsNaN(p) || p != 1 {
+		t.Fatalf("progress = %v, want 1", p)
 	}
 }
