@@ -1,6 +1,7 @@
 // The version the site names as the latest release, from the repository's tags at build time, so no page's words hold a version number that goes stale with the next release.
 
 import { execFileSync } from 'node:child_process'
+import { fileURLToPath } from 'node:url'
 import type { Plugin } from 'vite'
 
 // RELEASE_TAG is a published release's tag: vX.Y.Z, without the -rc.N, -beta.N or other suffix a prerelease carries.
@@ -51,7 +52,8 @@ export function releaseVersionDefine(): Plugin {
   return {
     name: 'nsgo-release-version',
     config(_, { command }) {
-      const repo = new URL('../../', import.meta.url).pathname
+      // URL.pathname is not a filesystem path on Windows (`/C:/...`); convert the file URL so git receives a native cwd on every platform.
+      const repo = fileURLToPath(new URL('../../', import.meta.url))
       return { define: { __RELEASE_VERSION__: JSON.stringify(releaseVersion(gitTags(repo), command === 'build')) } }
     },
   }

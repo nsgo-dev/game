@@ -15,6 +15,7 @@ The home page of nsgo.games showed `v0.1.0` in its eyebrow and final title in al
 - `release.yml` gets a `website` job that runs after a non-prerelease release is published and dispatches `website.yml` on `main` (`gh workflow run`, `actions: write`). A release created with `GITHUB_TOKEN` starts no `release`-event workflow, but `workflow_dispatch` is exempt from that rule, and running on `main` keeps the deploy inside the `github-pages` environment's branch policy, which allows only `main`.
 - `tools/changelog bump` no longer rewrites `website/src/copy/pages`, which hold no version.
 - `website/plugins/release.spec.ts` fails if any language's copy holds a literal `vX.Y` or `vX.Y.Z`, except NSGo's own minimum version (`NSGo v0.4.0+`), which is another module's requirement.
+- The Vite plugin converts its repository URL with `fileURLToPath` before passing it to `git`, so local builds use a native Windows drive path instead of the URL pathname form (`/C:/...`).
 
 ## Alternatives considered
 
@@ -28,3 +29,4 @@ The home page of nsgo.games showed `v0.1.0` in its eyebrow and final title in al
 
 - **Benefits**: a release changes the site's number with no copy edit and redeploys it once published; a missing tag fails CI instead of publishing a wrong number.
 - **Costs**: the build shells out to `git`, so building from a source archive without `.git` fails; build from a clone. A tag pushed without a published release (its release workflow failed) is still named, since the build reads tags rather than releases. The redeploy depends on the release workflow's `website` job; a release published by hand from the GitHub UI redeploys only with the next website push or a manual dispatch.
+- **Cross-platform**: the repository path is decoded from the file URL before invoking `git`, so the tag lookup works on Windows as well as Unix.

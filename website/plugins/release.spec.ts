@@ -2,11 +2,12 @@
 
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
+import { fileURLToPath } from 'node:url'
 import { copies } from '../src/copy.ts'
 import { LANGS } from '../src/locales.ts'
 import { DEV_RELEASE_VERSION, gitTags, latestRelease, RELEASE_TAG, releaseVersion } from './release.ts'
 
-const REPO = new URL('../../', import.meta.url).pathname
+const REPO = fileURLToPath(new URL('../../', import.meta.url))
 
 // strings returns every string in value, walking objects and arrays.
 function strings(value: unknown): string[] {
