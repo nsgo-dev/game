@@ -10,7 +10,10 @@ import (
 	"testing"
 
 	"github.com/nsgo-dev/game/internal/scenemerge"
+	"github.com/nsgo-dev/game/pkg/datatable"
+	"github.com/nsgo-dev/game/pkg/l10n"
 	"github.com/nsgo-dev/game/pkg/sceneformat"
+	"github.com/nsgo-dev/game/pkg/tooling/refs"
 )
 
 func writeSceneFile(t *testing.T, path string, doc *sceneformat.SceneDoc) {
@@ -338,6 +341,9 @@ func TestMergeUsageErrors(t *testing.T) {
 		{"merge", "-check", "-conflict-out", "x"},
 		{"merge", "-check", "a", "b"},
 		{"merge", "-setup", "-check"},
+		{"merge", "-driver", "bogus", "a", "b", "c"},
+		{"merge", "-setup", "-driver", "index"},
+		{"merge", "-check", "-driver", "yaml"},
 	}
 	for _, args := range cases {
 		a, stdout, stderr := newTestApp(t)
@@ -566,7 +572,7 @@ func TestMergeSetupAndNewInGitRepo(t *testing.T) {
 		if code := run([]string{"merge", "-check", dir}, a); code != 1 {
 			t.Fatalf("merge -check without config exit %d, want 1 (stdout=%q stderr=%q)", code, stdout, stderr)
 		}
-		if !strings.Contains(stderr.String(), "merge.nsgo-scene.driver is not set") || !strings.Contains(stderr.String(), "go tool game merge -setup") {
+		if !strings.Contains(stderr.String(), "merge.nsgo-scene.driver") || !strings.Contains(stderr.String(), "merge.nsgo-index.driver") || !strings.Contains(stderr.String(), "merge.nsgo-yaml.driver") || !strings.Contains(stderr.String(), "go tool game merge -setup") {
 			t.Errorf("stderr = %q, want missing-driver message with setup command", stderr)
 		}
 
@@ -815,5 +821,198 @@ func TestMergeEndToEndWithGit(t *testing.T) {
 	c := cdoc.Conflicts[0]
 	if c.Object != "door" || c.Field != "x" || c.Base != 584 || c.Ours != 560 || c.Theirs != 600 {
 		t.Errorf("conflict = %+v, want door.x (584, 560, 600)", c)
+	}
+}
+
+func TestMergeIndexAndKeyedYAMLEndToEndWithGit(t *testing.T) {
+	if testing.Short() {
+		t.Skip("builds cmd/game binary and runs git merge")
+	}
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git not on PATH")
+	}
+
+	bin := filepath.Join(t.TempDir(), "game")
+	if runtime.GOOS == "windows" {
+		bin += ".exe"
+	}
+	buildCmd := exec.Command("go", "build", "-o", bin, "../../cmd/game")
+	if out, err := buildCmd.CombinedOutput(); err != nil {
+		t.Fatalf("go build cmd/game: %v\n%s", err, out)
+	}
+
+	repo := t.TempDir()
+	gitRun := func(args ...string) (string, error) {
+		cmd := exec.Command("git", args...)
+		cmd.Dir = repo
+		cmd.Env = append(os.Environ(),
+			"GIT_AUTHOR_NAME=Test",
+			"GIT_AUTHOR_EMAIL=test@example.com",
+			"GIT_COMMITTER_NAME=Test",
+			"GIT_COMMITTER_EMAIL=test@example.com",
+		)
+		out, err := cmd.CombinedOutput()
+		return strings.TrimSpace(string(out)), err
+	}
+	mustGit := func(args ...string) string {
+		t.Helper()
+		out, err := gitRun(args...)
+		if err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+		return out
+	}
+	writeText := func(rel, body string) {
+		t.Helper()
+		abs := filepath.Join(repo, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(abs), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(abs, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	mustGit("init", "-b", "main")
+	binWord := shellWord(filepath.ToSlash(bin), "linux")
+	mustGit("config", "merge."+scenemerge.DriverName+".name", scenemerge.DriverTitle)
+	mustGit("config", "merge."+scenemerge.DriverName+".driver", binWord+" merge %O %A %B %P")
+	mustGit("config", "merge."+scenemerge.IndexDriverName+".name", scenemerge.IndexDriverTitle)
+	mustGit("config", "merge."+scenemerge.IndexDriverName+".driver", binWord+" merge -driver index %O %A %B %P")
+	mustGit("config", "merge."+scenemerge.YAMLDriverName+".name", scenemerge.YAMLDriverTitle)
+	mustGit("config", "merge."+scenemerge.YAMLDriverName+".driver", binWord+" merge -driver yaml %O %A %B %P")
+
+	writeText(".gitattributes", defaultGitAttributesContent())
+	writeText("game.yaml", "version: 1\nname: MergeDemo\nid: dev.nsgo.mergedemo\nappVersion: 0.1.0\nwindow:\n  width: 640\n  height: 360\n")
+	writeText("scenes/a.scene.yaml", "version: 2\nuid: abcdefghjkmnp\nlayers:\n  - name: main\n    objects: []\n")
+	writeText("scenes/z.scene.yaml", "version: 2\nuid: bcdefghjkmnpq\nlayers:\n  - name: main\n    objects: []\n")
+	writeText("data/weapons.yaml", "version: 1\nrows:\n  - id: sword\n    damage: 12\n    cooldown: 400ms\n  - id: bow\n    damage: 8\n    cooldown: 1s\n")
+	writeText("locales/en.yaml", "# yaml-language-server: $schema=https://nsgo.games/schemas/l10n.v1.json\nversion: 1\nlocale: en\nstrings:\n  hud.score: 'Score: {score}'\n  menu.play: Play\n")
+	writeText("prefabs/slime.prefab.yaml", "version: 1\nuid: efghjkmnpqrst\nname: slime\ncomponents:\n  patrol:\n    speed: 32\n    turn_pause: 0.4\n")
+
+	// Generate initial game.index.yaml via game index.
+	a, _, stderr := newTestApp(t)
+	if code := run([]string{"index", "-in", repo}, a); code != 0 {
+		t.Fatalf("initial game index exit %d: %s", code, stderr)
+	}
+	mustGit("add", ".")
+	mustGit("commit", "-m", "base")
+
+	// Branch A adds neighbouring scene b.scene.yaml, row axe, string menu.options, and prefab component jump.
+	mustGit("checkout", "-b", "branch-a")
+	writeText("scenes/b.scene.yaml", "version: 2\nuid: cdefghjkmnpqr\nlayers:\n  - name: main\n    objects: []\n")
+	writeText("data/weapons.yaml", "version: 1\nrows:\n  - id: sword\n    damage: 12\n    cooldown: 400ms\n  - id: axe\n    damage: 18\n    cooldown: 700ms\n  - id: bow\n    damage: 8\n    cooldown: 1s\n")
+	writeText("locales/en.yaml", "# yaml-language-server: $schema=https://nsgo.games/schemas/l10n.v1.json\nversion: 1\nlocale: en\nstrings:\n  hud.score: 'Score: {score}'\n  menu.options: Options\n  menu.play: Play\n")
+	writeText("prefabs/slime.prefab.yaml", "version: 1\nuid: efghjkmnpqrst\nname: slime\ncomponents:\n  jump:\n    height: 48\n  patrol:\n    speed: 32\n    turn_pause: 0.4\n")
+	a, _, stderr = newTestApp(t)
+	if code := run([]string{"index", "-in", repo}, a); code != 0 {
+		t.Fatalf("branch-a game index exit %d: %s", code, stderr)
+	}
+	mustGit("add", ".")
+	mustGit("commit", "-m", "branch-a additions")
+
+	// Branch B adds neighbouring scene c.scene.yaml, row staff, string menu.quit, and prefab component sound.
+	mustGit("checkout", "main")
+	mustGit("checkout", "-b", "branch-b")
+	writeText("scenes/c.scene.yaml", "version: 2\nuid: defghjkmnpqrs\nlayers:\n  - name: main\n    objects: []\n")
+	writeText("data/weapons.yaml", "version: 1\nrows:\n  - id: sword\n    damage: 12\n    cooldown: 400ms\n  - id: staff\n    damage: 10\n    cooldown: 500ms\n  - id: bow\n    damage: 8\n    cooldown: 1s\n")
+	writeText("locales/en.yaml", "# yaml-language-server: $schema=https://nsgo.games/schemas/l10n.v1.json\nversion: 1\nlocale: en\nstrings:\n  hud.score: 'Score: {score}'\n  menu.play: Play\n  menu.quit: Quit\n")
+	writeText("prefabs/slime.prefab.yaml", "version: 1\nuid: efghjkmnpqrst\nname: slime\ncomponents:\n  patrol:\n    speed: 32\n    turn_pause: 0.4\n  sound:\n    hop: audio/hop.ogg\n")
+	a, _, stderr = newTestApp(t)
+	if code := run([]string{"index", "-in", repo}, a); code != 0 {
+		t.Fatalf("branch-b game index exit %d: %s", code, stderr)
+	}
+	mustGit("add", ".")
+	mustGit("commit", "-m", "branch-b additions")
+
+	// Real git merge of branch-b into branch-a must succeed cleanly across index, data table, string table, and prefab!
+	mustGit("checkout", "branch-a")
+	mustGit("merge", "--no-edit", "branch-b")
+
+	// Verify game.index.yaml merged cleanly and game index is now a no-op.
+	idxBytes, err := os.ReadFile(filepath.Join(repo, refs.IndexFileName))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ix, err := refs.ParseIndex(idxBytes)
+	if err != nil {
+		t.Fatalf("ParseIndex after git merge: %v\n%s", err, idxBytes)
+	}
+	for _, wantPath := range []string{"scenes/a.scene.yaml", "scenes/b.scene.yaml", "scenes/c.scene.yaml", "scenes/z.scene.yaml"} {
+		if _, ok := ix.Lookup(wantPath); !ok {
+			t.Errorf("merged index missing %s:\n%s", wantPath, idxBytes)
+		}
+	}
+	a, stdout, stderr := newTestApp(t)
+	if code := run([]string{"index", "-in", repo}, a); code != 0 {
+		t.Fatalf("post-merge game index exit %d: %s", code, stderr)
+	}
+	if stdout.String() != "the index is up to date\n" {
+		t.Errorf("post-merge game index stdout = %q, want up to date", stdout)
+	}
+
+	// Verify data/weapons.yaml merged all 4 rows cleanly.
+	weaponsBytes, err := os.ReadFile(filepath.Join(repo, "data", "weapons.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	wdoc, err := datatable.ParseDocument("data/weapons.yaml", weaponsBytes)
+	if err != nil {
+		t.Fatalf("ParseDocument weapons: %v\n%s", err, weaponsBytes)
+	}
+	if wdoc.RowCount() != 4 {
+		t.Errorf("merged weapons RowCount = %d, want 4\n%s", wdoc.RowCount(), weaponsBytes)
+	}
+
+	// Verify locales/en.yaml merged both keys cleanly.
+	locBytes, err := os.ReadFile(filepath.Join(repo, "locales", "en.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	st, err := l10n.ParseYAML(locBytes)
+	if err != nil {
+		t.Fatalf("l10n.ParseYAML: %v\n%s", err, locBytes)
+	}
+	if st.Strings["menu.options"] != "Options" || st.Strings["menu.quit"] != "Quit" {
+		t.Errorf("merged strings = %#v", st.Strings)
+	}
+
+	// Verify prefabs/slime.prefab.yaml merged both components cleanly.
+	prefabBytes, err := os.ReadFile(filepath.Join(repo, "prefabs", "slime.prefab.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(prefabBytes), "height: 48") || !strings.Contains(string(prefabBytes), "hop: audio/hop.ogg") {
+		t.Errorf("merged prefab missing components:\n%s", prefabBytes)
+	}
+
+	// Same-field edit in data/weapons.yaml produces a ConflictDoc report and marks the path unmerged.
+	mustGit("checkout", "main")
+	mustGit("checkout", "-b", "dt-conflict-a")
+	writeText("data/weapons.yaml", "version: 1\nrows:\n  - id: sword\n    damage: 15\n    cooldown: 400ms\n  - id: bow\n    damage: 8\n    cooldown: 1s\n")
+	mustGit("commit", "-am", "sword damage 15")
+
+	mustGit("checkout", "main")
+	mustGit("checkout", "-b", "dt-conflict-b")
+	writeText("data/weapons.yaml", "version: 1\nrows:\n  - id: sword\n    damage: 20\n    cooldown: 400ms\n  - id: bow\n    damage: 8\n    cooldown: 1s\n")
+	mustGit("commit", "-am", "sword damage 20")
+
+	mustGit("checkout", "dt-conflict-a")
+	if out, err := gitRun("merge", "--no-edit", "dt-conflict-b"); err == nil {
+		t.Fatalf("expected git merge conflict on data/weapons.yaml, succeeded:\n%s", out)
+	}
+	conflictRaw, err := os.ReadFile(filepath.Join(repo, "data", "weapons.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	cdoc, err := sceneformat.ParseConflict(conflictRaw)
+	if err != nil {
+		t.Fatalf("ParseConflict on data/weapons.yaml: %v\n%s", err, conflictRaw)
+	}
+	if cdoc.Path != "data/weapons.yaml" || len(cdoc.Conflicts) != 1 {
+		t.Fatalf("conflict doc = %+v", cdoc)
+	}
+	if c := cdoc.Conflicts[0]; c.Scope != "item" || c.Target != "rows[sword]" || c.Field != "damage" || c.Base != 12 || c.Ours != 15 || c.Theirs != 20 {
+		t.Errorf("conflict = %+v", c)
 	}
 }

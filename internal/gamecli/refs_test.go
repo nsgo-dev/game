@@ -274,6 +274,39 @@ func TestIndexCheckProblemKinds(t *testing.T) {
 	})
 }
 
+func TestIndexRebuildRecoversConflictedIndex(t *testing.T) {
+	dir := t.TempDir()
+	writeFiles(t, dir, refsProject)
+	conflictIdx := "<<<<<<< HEAD\nversion: 1\nfiles:\n  - path: scenes/a.scene.yaml\n    uid: abcdefghjkmnp\n=======\nversion: 1\nfiles:\n  - path: scenes/b.scene.yaml\n    uid: bcdefghjkmnpq\n>>>>>>> main\n"
+	if err := os.WriteFile(filepath.Join(dir, "game.index.yaml"), []byte(conflictIdx), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	// Normal game index refuses the conflicted index.
+	a, _, stderr := newTestApp(t)
+	if code := run([]string{"index", "-in", dir}, a); code != 1 {
+		t.Fatalf("index on conflicted index exit %d, want 1 (stderr: %s)", code, stderr)
+	}
+
+	// game index -rebuild treats the conflicted index as absent and rebuilds it cleanly.
+	a, stdout, stderr := newTestApp(t)
+	if code := run([]string{"index", "-in", dir, "-rebuild"}, a); code != 0 {
+		t.Fatalf("index -rebuild exit %d, want 0 (stderr: %s)", code, stderr)
+	}
+	if !strings.Contains(stdout.String(), "game.index.yaml") {
+		t.Errorf("index -rebuild stdout = %q, want game.index.yaml write", stdout)
+	}
+
+	// Subsequent normal game index is now up to date.
+	a, stdout, stderr = newTestApp(t)
+	if code := run([]string{"index", "-in", dir}, a); code != 0 {
+		t.Fatalf("second index exit %d (stderr: %s)", code, stderr)
+	}
+	if stdout.String() != "the index is up to date\n" {
+		t.Errorf("second index stdout = %q, want up to date", stdout)
+	}
+}
+
 func TestMvAndIndexErrors(t *testing.T) {
 	dir := t.TempDir()
 	writeFiles(t, dir, refsProject)

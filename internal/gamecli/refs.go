@@ -108,6 +108,7 @@ func defineIndex(a *app, fs *flag.FlagSet) func() error {
 	inArg := inFlag(fs, "", "project directory (alternative to the positional argument; defaults to the nearest directory at or above the working directory holding game.yaml, nsgo.yaml or go.mod)")
 	dryRun := fs.Bool("dry-run", false, "print what would change without changing anything")
 	check := fs.Bool("check", false, "print what would change and fail when the index is out of date")
+	rebuild := fs.Bool("rebuild", false, "treat an unparsable game.index.yaml (such as one with Git conflict markers) as absent and rebuild it from the project tree")
 
 	return func() error {
 		in := strings.TrimSpace(*inArg)
@@ -123,7 +124,7 @@ func defineIndex(a *app, fs *flag.FlagSet) func() error {
 		if err != nil {
 			return err
 		}
-		plan, err := refs.PlanIndex(os.DirFS(dir), refs.IndexOptions{})
+		plan, err := refs.PlanIndex(os.DirFS(dir), refs.IndexOptions{Rebuild: *rebuild})
 		if err != nil {
 			return err
 		}

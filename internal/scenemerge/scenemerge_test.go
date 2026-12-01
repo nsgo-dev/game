@@ -177,7 +177,7 @@ func TestCheckAttributesEdgeCases(t *testing.T) {
 		if err := os.MkdirAll(child, 0o755); err != nil {
 			t.Fatal(err)
 		}
-		if err := os.WriteFile(filepath.Join(child, ".gitattributes"), []byte("*.scene.yaml -merge\n*.scene.yml -merge\n"), 0o644); err != nil {
+		if err := os.WriteFile(filepath.Join(child, ".gitattributes"), []byte("*.yaml -merge\n*.yml -merge\n"), 0o644); err != nil {
 			t.Fatal(err)
 		}
 		status, err := Check(child, nil)
@@ -186,6 +186,36 @@ func TestCheckAttributesEdgeCases(t *testing.T) {
 		}
 		if status.AttributesConfigured || status.NeedsSetup() {
 			t.Errorf("child unset should override parent: %+v", status)
+		}
+	})
+
+	t.Run("missing_only_index_or_yaml_driver_triggers_setup", func(t *testing.T) {
+		dir := t.TempDir()
+		runTestGit(t, dir, "init")
+		if err := os.WriteFile(filepath.Join(dir, ".gitattributes"), []byte(GitAttributesContent), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		// Only configure nsgo-scene (simulating an older clone before nsgo-index and nsgo-yaml were added).
+		runTestGit(t, dir, "config", "merge."+DriverName+".driver", DriverCommand)
+		status, err := Check(dir, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !status.NeedsSetup() {
+			t.Fatalf("expected NeedsSetup when nsgo-index and nsgo-yaml are missing: %+v", status)
+		}
+		if len(status.MissingDrivers) != 2 || status.MissingDrivers[0] != IndexDriverName || status.MissingDrivers[1] != YAMLDriverName {
+			t.Errorf("MissingDrivers = %v, want [%s %s]", status.MissingDrivers, IndexDriverName, YAMLDriverName)
+		}
+		if err := ConfigureDriver(dir, nil); err != nil {
+			t.Fatalf("ConfigureDriver: %v", err)
+		}
+		status, err = Check(dir, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if status.NeedsSetup() || !status.DriverConfigured {
+			t.Fatalf("after ConfigureDriver: status = %+v", status)
 		}
 	})
 

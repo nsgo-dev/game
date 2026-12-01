@@ -113,6 +113,174 @@ func MergeIndex(base, ours, theirs *Index) (*Index, []IndexMergeConflict, error)
 	return merged, conflicts, nil
 }
 
+// ResolveIndexMerge merges three YAML project index documents (base, ours, theirs) by path without
+// ever failing, consulting tree (when non-nil) to pick the entry matching each file in the merged
+// project tree (by top-level YAML uid or normalized SHA-256) whenever both sides changed the same
+// path or moved the same uid to different paths. Empty or unparsable inputs are treated as empty
+// indexes so an already-conflicted game.index.yaml never blocks Git merges. The returned Index is
+// always sorted and valid per Index.Validate.
+func ResolveIndexMerge(baseData, oursData, theirsData []byte, tree fs.FS) *Index {
+	parseTolerant := func(data []byte) *Index {
+		if len(bytes.TrimSpace(data)) == 0 {
+			return &Index{Version: IndexVersion}
+		}
+		ix, err := ParseIndex(data)
+		if err != nil || ix == nil {
+			return &Index{Version: IndexVersion}
+		}
+		return ix
+	}
+	base := parseTolerant(baseData)
+	ours := parseTolerant(oursData)
+	theirs := parseTolerant(theirsData)
+
+	b, o, t := indexEntries(base), indexEntries(ours), indexEntries(theirs)
+	paths := make([]string, 0, len(b)+len(o)+len(t))
+	seen := make(map[string]bool, cap(paths))
+	for p := range b {
+		seen[p] = true
+		paths = append(paths, p)
+	}
+	for p := range o {
+		if !seen[p] {
+			seen[p] = true
+			paths = append(paths, p)
+		}
+	}
+	for p := range t {
+		if !seen[p] {
+			seen[p] = true
+			paths = append(paths, p)
+		}
+	}
+	slices.Sort(paths)
+
+	merged := &Index{Version: IndexVersion, Files: make([]IndexEntry, 0, len(paths))}
+	for _, p := range paths {
+		bv, bok := b[p]
+		ov, ook := o[p]
+		tv, tok := t[p]
+		var chosen IndexEntry
+		var present bool
+		switch {
+		case equalIndexEntry(ov, ook, tv, tok):
+			chosen, present = ov, ook
+		case equalIndexEntry(ov, ook, bv, bok):
+			chosen, present = tv, tok
+		case equalIndexEntry(tv, tok, bv, bok):
+			chosen, present = ov, ook
+		default:
+			chosen, present = resolveConflictedIndexEntry(p, ov, ook, tv, tok, tree)
+		}
+		if present {
+			merged.Files = append(merged.Files, chosen)
+		}
+	}
+	merged.Files = resolveDuplicateUIDsWithTree(merged.Files, ours, tree)
+	return merged
+}
+
+func resolveConflictedIndexEntry(p string, ov IndexEntry, ook bool, tv IndexEntry, tok bool, tree fs.FS) (IndexEntry, bool) {
+	if liveUID, liveSHA, exists := inspectTreeEntry(tree, p); exists {
+		if tok && entryMatchesTree(tv, liveUID, liveSHA) {
+			return tv, true
+		}
+		if ook && entryMatchesTree(ov, liveUID, liveSHA) {
+			return ov, true
+		}
+		if liveUID != "" {
+			return IndexEntry{Path: p, UID: liveUID}, true
+		}
+		if liveSHA != "" {
+			return IndexEntry{Path: p, SHA256: liveSHA}, true
+		}
+	}
+	if ook {
+		return ov, true
+	}
+	if tok {
+		return tv, true
+	}
+	return IndexEntry{}, false
+}
+
+func entryMatchesTree(e IndexEntry, liveUID, liveSHA string) bool {
+	if e.UID != "" {
+		return liveUID != "" && e.UID == liveUID
+	}
+	if e.SHA256 != "" {
+		return liveSHA != "" && e.SHA256 == liveSHA
+	}
+	return false
+}
+
+func inspectTreeEntry(tree fs.FS, relPath string) (uid, sha string, exists bool) {
+	if tree == nil || !validPath(relPath) {
+		return "", "", false
+	}
+	data, err := fs.ReadFile(tree, relPath)
+	if err != nil {
+		return "", "", false
+	}
+	lower := strings.ToLower(relPath)
+	if strings.HasSuffix(lower, ".yaml") || strings.HasSuffix(lower, ".yml") {
+		var root yaml.Node
+		if err := yaml.Unmarshal(data, &root); err == nil && root.Kind == yaml.DocumentNode && len(root.Content) > 0 && root.Content[0].Kind == yaml.MappingNode {
+			doc := root.Content[0]
+			if n := field(doc, "uid"); n != nil && n.Kind == yaml.ScalarNode && resource.ValidUID(n.Value) && field(doc, "version") != nil {
+				return n.Value, "", true
+			}
+		}
+	}
+	return "", hashContent(relPath, data), true
+}
+
+func resolveDuplicateUIDsWithTree(files []IndexEntry, ours *Index, tree fs.FS) []IndexEntry {
+	oursPath := make(map[string]string, len(ours.Files))
+	for _, e := range ours.Files {
+		if e.UID != "" {
+			oursPath[e.UID] = e.Path
+		}
+	}
+	byUID := make(map[string][]int, len(files))
+	for i, e := range files {
+		if e.UID != "" {
+			byUID[e.UID] = append(byUID[e.UID], i)
+		}
+	}
+	keep := make(map[string]int, len(byUID))
+	for uid, idxs := range byUID {
+		best := idxs[0]
+		matchedTree := false
+		for _, idx := range idxs {
+			liveUID, _, exists := inspectTreeEntry(tree, files[idx].Path)
+			if exists && liveUID == uid {
+				if !matchedTree || files[idx].Path == oursPath[uid] {
+					best = idx
+					matchedTree = true
+				}
+			}
+		}
+		if !matchedTree {
+			for _, idx := range idxs {
+				if files[idx].Path == oursPath[uid] {
+					best = idx
+					break
+				}
+			}
+		}
+		keep[uid] = best
+	}
+	out := make([]IndexEntry, 0, len(files))
+	for i, e := range files {
+		if e.UID != "" && keep[e.UID] != i {
+			continue
+		}
+		out = append(out, e)
+	}
+	return out
+}
+
 // dropDuplicateUIDs keeps one path for each UID the merged files give to several paths, preferring the path ours gives it, and adds a conflict for each path it drops. It returns the conflicts sorted by path.
 func dropDuplicateUIDs(files []IndexEntry, ours *Index, conflicts []IndexMergeConflict) ([]IndexEntry, []IndexMergeConflict) {
 	oursPath := make(map[string]string, len(ours.Files))

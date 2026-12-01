@@ -680,6 +680,10 @@ func mergeCenterView(cx *core.Scope, p theme.Palette, ed *Editor, mergeRev *core
 		theirsHeading := strings.ToUpper(sess.theirsSideTitle())
 		twoRowHeader := sess.effectiveOperation() != MergeOperationMerge
 
+		if sess.IsKeyedYAML {
+			return mergeKeyedYAMLCenterView(p, ed, sess, focused, focusedID, focusedChoice, mineHeading, theirsHeading, twoRowHeader)
+		}
+
 		sideCard := func(testID, canvasID, title string, meta MergeSideMeta, selected bool, doc *sceneformat.SceneDoc, built *sceneformat.BuiltScene, side string, onPick func()) core.Node {
 			bg := p.Panel
 			border := p.Line
@@ -1283,12 +1287,16 @@ func mergeInspectorView(cx *core.Scope, p theme.Palette, ed *Editor, mergeRev *c
 					},
 				}
 			}
+			customPlaceholder := "id: " + item.ObjectID + "\nx: 600"
+			if sess.IsKeyedYAML {
+				customPlaceholder = nonEmpty(item.Mine.YAML, item.Name+": value")
+			}
 			editorChildren := append([]core.Node{
 				ui.Input{
 					TestID:      "merge-custom-yaml-input",
 					Label:       ed.T("mergeConflict.resultYAMLLabel", l10n.Param("name", item.Name)),
 					Multiline:   true,
-					Placeholder: "id: " + item.ObjectID + "\nx: 600",
+					Placeholder: customPlaceholder,
 					Value: func() string {
 						_ = mergeRev.Get()
 						if s := ed.MergeSession(); s != nil {
@@ -1520,6 +1528,300 @@ func truncateMergeText(s string, maxRunes int) string {
 		return "…"
 	}
 	return strings.TrimSpace(string(runes[:maxRunes-1])) + "…"
+}
+
+func mergeKeyedYAMLCenterView(
+	p theme.Palette,
+	ed *Editor,
+	sess *MergeConflictSession,
+	focused *MergeConflictItem,
+	focusedID string,
+	focusedChoice MergeChoice,
+	mineHeading, theirsHeading string,
+	twoRowHeader bool,
+) core.Node {
+	renderYAMLBlock := func(raw string, highlightKey string, highlightColor core.Color) core.Node {
+		lines := strings.Split(strings.TrimRight(raw, "\n"), "\n")
+		nodes := make([]core.Node, 0, len(lines))
+		for i, line := range lines {
+			var lineBg core.Color
+			textColor := p.TextSecondary
+			trimmed := strings.TrimSpace(line)
+			if highlightKey != "" && (strings.HasPrefix(trimmed, highlightKey+":") ||
+				strings.HasPrefix(trimmed, "- id: "+highlightKey) ||
+				strings.HasPrefix(trimmed, "- name: "+highlightKey)) {
+				lineBg = ui.Alpha(highlightColor, 0.14)
+				textColor = p.TextPrimary
+			}
+			nodes = append(nodes, core.View{
+				Style: core.Style{
+					Direction:  core.Row,
+					AlignItems: core.AlignStart,
+					Gap:        10,
+					Padding:    core.Symmetric(1, 8),
+					Background: lineBg,
+				},
+				Children: []core.Node{
+					core.Text{
+						Content: fmt.Sprintf("%2d", i+1),
+						Style: core.Style{
+							Width:      core.Pt(20),
+							FlexShrink: core.NoShrink,
+							FontFamily: "monospace",
+							FontSize:   11,
+							Color:      p.TextFaint,
+						},
+					},
+					core.Text{
+						Content: line,
+						Style: core.Style{
+							FlexGrow:   1,
+							FlexBasis:  core.Pt(0),
+							FontFamily: "monospace",
+							FontSize:   11.5,
+							Color:      textColor,
+						},
+					},
+				},
+			})
+		}
+		return core.View{
+			Style:    core.Style{Width: core.Pct(100), Padding: core.Symmetric(6, 0)},
+			Children: nodes,
+		}
+	}
+
+	highlightKey := ""
+	if focused != nil {
+		highlightKey = focused.Name
+	}
+
+	sideYAMLCard := func(testID, codeTestID, title string, meta MergeSideMeta, selected bool, rawYAML string, onPick func()) core.Node {
+		bg := p.Panel
+		border := p.Line
+		var bw core.Points = 1
+		if selected {
+			bg = p.Raised
+			border = p.Accent.Fg
+			bw = 1.5
+		}
+		authorMeta := strings.TrimSpace(meta.Author)
+		if meta.Commit != "" {
+			if authorMeta != "" {
+				authorMeta += " · " + meta.Commit
+			} else {
+				authorMeta = meta.Commit
+			}
+		}
+		var headerNodes []core.Node
+		if twoRowHeader {
+			headerNodes = []core.Node{
+				core.View{
+					Style: core.Style{Gap: 2},
+					Children: []core.Node{
+						core.View{
+							Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 8},
+							Children: []core.Node{
+								core.Text{
+									TestID:  testID + "-title",
+									Content: title,
+									Style:   core.Style{FontSize: 11, FontWeight: 600, LetterSpacing: 0.7, Color: p.TextPrimary},
+								},
+								core.View{Style: core.Style{FlexGrow: 1}},
+								core.Text{
+									Content: authorMeta,
+									Style:   core.Style{FontSize: 11.5, Color: p.TextFaint},
+								},
+							},
+						},
+						core.Text{
+							Content: meta.Branch,
+							Style:   core.Style{FontFamily: "monospace", FontSize: 11, Color: p.TextMuted},
+						},
+					},
+				},
+			}
+		} else {
+			headerNodes = []core.Node{
+				core.View{
+					Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 8},
+					Children: []core.Node{
+						core.Text{
+							TestID:  testID + "-title",
+							Content: title,
+							Style:   core.Style{FontSize: 11, FontWeight: 600, LetterSpacing: 0.7, Color: p.TextPrimary},
+						},
+						core.Text{
+							Content: meta.Branch,
+							Style:   core.Style{FontFamily: "monospace", FontSize: 11, Color: p.TextMuted},
+						},
+						core.View{Style: core.Style{FlexGrow: 1}},
+						core.Text{
+							Content: authorMeta,
+							Style:   core.Style{FontSize: 11.5, Color: p.TextFaint},
+						},
+					},
+				},
+			}
+		}
+		return core.View{
+			TestID: testID,
+			Role:   core.RoleButton,
+			Label:  ed.T("mergeConflict.pickSideLabel", l10n.Param("title", title), l10n.Param("branch", meta.Branch)),
+			Style: core.Style{
+				FlexGrow:     1,
+				FlexBasis:    core.Pt(0),
+				Padding:      core.All(12),
+				Gap:          8,
+				CornerRadius: 12,
+				Background:   bg,
+				BorderWidth:  bw,
+				BorderColor:  border,
+				FocusVisible: p.FocusRing(2),
+			},
+			OnPress: func(core.PressEvent) {
+				onPick()
+			},
+			Children: append(headerNodes,
+				core.View{
+					TestID: codeTestID,
+					Style: core.Style{
+						Width:        core.Pct(100),
+						Height:       core.Pt(210),
+						CornerRadius: 6,
+						BorderWidth:  1,
+						BorderColor:  p.LineRaised,
+						Background:   p.Bg,
+						Overflow:     core.Hidden,
+					},
+					Children: []core.Node{
+						ui.ScrollView{
+							Style:     core.Style{Width: core.Pct(100), Height: core.Pct(100)},
+							EdgeColor: func() core.Color { return p.Bg },
+							Children:  []core.Node{renderYAMLBlock(rawYAML, highlightKey, p.Changed.Fg)},
+						},
+					},
+				},
+			),
+		}
+	}
+
+	unresolvedRemaining := sess.RemainingCount() > 0
+	var resultLegend []core.Node
+	if unresolvedRemaining {
+		resultLegend = []core.Node{
+			core.View{
+				Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 6},
+				Children: []core.Node{
+					core.View{
+						Style: core.Style{
+							Width:        core.Pt(10),
+							Height:       core.Pt(10),
+							CornerRadius: 2,
+							BorderWidth:  1.5,
+							BorderColor:  p.Changed.Fg,
+						},
+					},
+					core.Text{
+						Content: ed.T("mergeConflict.unresolvedLegend"),
+						Style:   core.Style{FontSize: 11.5, Color: p.TextFaint},
+					},
+				},
+			},
+		}
+	}
+
+	resultHighlight := p.Accent.Fg
+	if unresolvedRemaining && focused != nil && focused.Choice == MergeChoiceUnresolved {
+		resultHighlight = p.Changed.Fg
+	}
+
+	return core.View{
+		TestID: "merge-center",
+		Style: core.Style{
+			FlexGrow:   1,
+			FlexBasis:  core.Pt(0),
+			Padding:    core.All(16),
+			Gap:        12,
+			Background: p.Bg,
+			Overflow:   core.Hidden,
+		},
+		Children: []core.Node{
+			core.View{
+				Style: core.Style{
+					Direction:  core.Row,
+					Gap:        12,
+					FlexShrink: core.NoShrink,
+				},
+				Children: []core.Node{
+					sideYAMLCard("merge-card-mine", "merge-yaml-mine", mineHeading, sess.Mine, focusedChoice == MergeChoiceMine, string(sess.yamlMineBytes), func() {
+						if focusedID != "" {
+							ed.report(ed.ResolveMergeConflict(focusedID, MergeChoiceMine))
+						}
+					}),
+					sideYAMLCard("merge-card-theirs", "merge-yaml-theirs", theirsHeading, sess.Theirs, focusedChoice == MergeChoiceTheirs, string(sess.yamlTheirsBytes), func() {
+						if focusedID != "" {
+							ed.report(ed.ResolveMergeConflict(focusedID, MergeChoiceTheirs))
+						}
+					}),
+				},
+			},
+			core.View{
+				Style: core.Style{
+					FlexGrow:  1,
+					FlexBasis: core.Pt(0),
+					Gap:       8,
+					Overflow:  core.Hidden,
+				},
+				Children: []core.Node{
+					core.View{
+						Style: core.Style{
+							Direction:  core.Row,
+							AlignItems: core.AlignCenter,
+							Gap:        8,
+							FlexShrink: core.NoShrink,
+						},
+						Children: append([]core.Node{
+							core.Text{
+								Content: ed.T("mergeConflict.sectionResult"),
+								Style: core.Style{
+									FontSize:      11,
+									FontWeight:    600,
+									LetterSpacing: 0.7,
+									Color:         p.TextPrimary,
+								},
+							},
+							core.Text{
+								Content: sess.resultSubtitle(),
+								Style:   core.Style{FontSize: 12, Color: p.TextFaint},
+							},
+							core.View{Style: core.Style{FlexGrow: 1}},
+						}, resultLegend...),
+					},
+					core.View{
+						TestID: "merge-result-frame",
+						Style: core.Style{
+							FlexGrow:     1,
+							FlexBasis:    core.Pt(0),
+							CornerRadius: 12,
+							BorderWidth:  1,
+							BorderColor:  p.Line,
+							Background:   p.Panel,
+							Overflow:     core.Hidden,
+						},
+						Children: []core.Node{
+							ui.ScrollView{
+								TestID:    "merge-yaml-result",
+								Style:     core.Style{Width: core.Pct(100), Height: core.Pct(100)},
+								EdgeColor: func() core.Color { return p.Panel },
+								Children:  []core.Node{renderYAMLBlock(sess.ResultYAML(), highlightKey, resultHighlight)},
+							},
+						},
+					},
+				},
+			},
+		},
+	}
 }
 
 func drawMergeScenePreview(

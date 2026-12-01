@@ -1753,3 +1753,197 @@ func TestSceneConflictStashPopEndToEndAndAbort(t *testing.T) {
 		}
 	})
 }
+
+func TestKeyedYAMLMergeConflictPrefabScreenAndDataTable(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git not on PATH")
+	}
+
+	writeText := func(dir, rel, body string) {
+		t.Helper()
+		abs := filepath.Join(dir, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(abs), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(abs, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	t.Run("prefab_git_conflict_open_resolve_and_finish", func(t *testing.T) {
+		repoDir := t.TempDir()
+		runTestGit(t, repoDir, "init", "-b", "main")
+		runTestGit(t, repoDir, "config", "user.name", "You")
+		runTestGit(t, repoDir, "config", "user.email", "you@example.com")
+
+		writeText(repoDir, "game.yaml", "version: 1\nname: Dungeon\nid: dev.nsgo.dungeon\nappVersion: 0.1.0\nwindow:\n  width: 640\n  height: 360\nautoload:\n  mainScene: level_01\n  scenes:\n    - name: level_01\n      path: scenes/level_01.scene.yaml\n")
+		writeText(repoDir, "scenes/level_01.scene.yaml", "version: 2\nname: level_01\nlayers:\n  - name: actors\n    objects:\n      - id: hero\n        x: 32\n        y: 32\n")
+		writeText(repoDir, "prefabs/slime.prefab.yaml", `version: 1
+name: slime
+components:
+  patrol:
+    speed: 32
+    turn_pause: 0.4
+  hurtbox:
+    w: 26
+    h: 16
+`)
+		runTestGit(t, repoDir, "add", ".")
+		runTestGit(t, repoDir, "commit", "-m", "base prefab")
+
+		runTestGit(t, repoDir, "checkout", "-b", "feat/slime-balance")
+		writeText(repoDir, "prefabs/slime.prefab.yaml", `version: 1
+name: slime
+components:
+  patrol:
+    speed: 40
+    turn_pause: 0.4
+    turn_at_ledges: true
+  hurtbox:
+    w: 26
+    h: 16
+  jump:
+    height: 48
+`)
+		runTestGit(t, repoDir, "commit", "-am", "faster slime with ledge turn and jump")
+
+		runTestGit(t, repoDir, "checkout", "main")
+		writeText(repoDir, "prefabs/slime.prefab.yaml", `version: 1
+name: slime
+components:
+  patrol:
+    speed: 28
+    turn_pause: 0.6
+  hurtbox:
+    w: 26
+    h: 16
+  sound:
+    hop: audio/slime_hop.ogg
+`)
+		runTestGit(t, repoDir, "commit", "-am", "slower patrol with pause and hop sound")
+
+		runTestGit(t, repoDir, "checkout", "feat/slime-balance")
+		cmd := exec.Command("git", "merge", "--no-edit", "main")
+		cmd.Dir = repoDir
+		if out, err := cmd.CombinedOutput(); err == nil {
+			t.Fatalf("expected git merge conflict on prefab, succeeded:\n%s", out)
+		}
+
+		ed, err := editor.New(nil, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ed.MergeCheckRunner = func(dir, scenePath string, doc *sceneformat.SceneDoc) ([]assetcheck.Problem, error) {
+			return nil, nil
+		}
+		if err := ed.OpenProject(repoDir); err != nil {
+			t.Fatalf("OpenProject: %v", err)
+		}
+		detected := ed.DetectedMergeConflicts()
+		if len(detected) != 1 || detected[0] != "prefabs/slime.prefab.yaml" {
+			t.Fatalf("DetectedMergeConflicts = %v, want [prefabs/slime.prefab.yaml]", detected)
+		}
+
+		if err := ed.OpenMergeConflict(""); err != nil {
+			t.Fatalf("OpenMergeConflict: %v", err)
+		}
+		sess := ed.MergeSession()
+		if sess == nil || !sess.IsKeyedYAML || sess.FormatName != "prefab" {
+			t.Fatalf("session = %+v, want IsKeyedYAML=true FormatName=prefab", sess)
+		}
+		if len(sess.Conflicts) != 1 || sess.Conflicts[0].Name != "patrol" {
+			t.Fatalf("conflicts = %+v, want 1 conflict on patrol", sess.Conflicts)
+		}
+		if len(sess.AutoMerged) != 2 {
+			t.Fatalf("AutoMerged = %+v, want 2 (jump and sound)", sess.AutoMerged)
+		}
+		if sess.Conflicts[0].Agent.Meta != "fields from both" {
+			t.Errorf("Agent.Meta = %q, want 'fields from both'", sess.Conflicts[0].Agent.Meta)
+		}
+
+		if err := ed.TakeAllAgentMergeSuggestions(); err != nil {
+			t.Fatalf("TakeAllAgentMergeSuggestions: %v", err)
+		}
+		if err := ed.FinishMerge(); err != nil {
+			t.Fatalf("FinishMerge: %v", err)
+		}
+		if !sess.Finished || sess.CommitSHA == "" {
+			t.Fatalf("expected Finished with CommitSHA, got finished=%v sha=%q", sess.Finished, sess.CommitSHA)
+		}
+		resolvedBytes, err := os.ReadFile(filepath.Join(repoDir, "prefabs", "slime.prefab.yaml"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		s := string(resolvedBytes)
+		for _, want := range []string{"speed: 40", "turn_pause: 0.6", "turn_at_ledges: true", "height: 48", "hop: audio/slime_hop.ogg"} {
+			if !strings.Contains(s, want) {
+				t.Errorf("resolved prefab missing %q:\n%s", want, s)
+			}
+		}
+	})
+
+	t.Run("screen_and_datatable_sessions_and_custom_yaml", func(t *testing.T) {
+		ed, err := editor.New(nil, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ed.MergeCheckRunner = func(dir, scenePath string, doc *sceneformat.SceneDoc) ([]assetcheck.Problem, error) {
+			return nil, nil
+		}
+
+		// Screen conflict.
+		baseScreen := []byte("version: 1\nname: hud\ndesignWidth: 640\ndesignHeight: 360\nnodes:\n  - id: hearts\n    type: sprite_row\n    sprite: art/heart.png\n    spriteCount: 3\n")
+		mineScreen := []byte("version: 1\nname: hud\ndesignWidth: 640\ndesignHeight: 360\nnodes:\n  - id: hearts\n    type: sprite_row\n    sprite: art/heart.png\n    spriteCount: 5\n  - id: coins\n    type: label\n    textKey: hud.coins\n")
+		theirsScreen := []byte("version: 1\nname: hud\ndesignWidth: 640\ndesignHeight: 360\nnodes:\n  - id: hearts\n    type: sprite_row\n    sprite: art/heart.png\n    spriteCount: 4\n")
+		if err := ed.OpenYAMLMergeConflictSession(editor.YAMLMergeConflictSessionConfig{
+			FilePath:   "screens/hud.screen.yaml",
+			BaseYAML:   baseScreen,
+			MineYAML:   mineScreen,
+			TheirsYAML: theirsScreen,
+		}); err != nil {
+			t.Fatalf("OpenYAMLMergeConflictSession(screen): %v", err)
+		}
+		sess := ed.MergeSession()
+		if sess.FormatName != "screen" || len(sess.Conflicts) != 1 || sess.Conflicts[0].Name != "hearts" {
+			t.Fatalf("screen session = format=%q conflicts=%+v", sess.FormatName, sess.Conflicts)
+		}
+		if err := ed.ResolveMergeConflict(sess.Conflicts[0].ID, editor.MergeChoiceTheirs); err != nil {
+			t.Fatal(err)
+		}
+		if err := ed.FinishMerge(); err != nil {
+			t.Fatalf("FinishMerge(screen): %v", err)
+		}
+		if !strings.Contains(sess.ResultYAML(), "spriteCount: 4") || !strings.Contains(sess.ResultYAML(), "id: coins") {
+			t.Errorf("resolved screen YAML:\n%s", sess.ResultYAML())
+		}
+
+		// Data table conflict with custom YAML edit.
+		baseTable := []byte("version: 1\nrows:\n  - id: sword\n    damage: 12\n    cooldown: 400ms\n")
+		mineTable := []byte("version: 1\nrows:\n  - id: sword\n    damage: 15\n    cooldown: 400ms\n  - id: axe\n    damage: 18\n    cooldown: 700ms\n")
+		theirsTable := []byte("version: 1\nrows:\n  - id: sword\n    damage: 20\n    cooldown: 400ms\n  - id: staff\n    damage: 10\n    cooldown: 500ms\n")
+		if err := ed.OpenYAMLMergeConflictSession(editor.YAMLMergeConflictSessionConfig{
+			FilePath:   "data/weapons.yaml",
+			BaseYAML:   baseTable,
+			MineYAML:   mineTable,
+			TheirsYAML: theirsTable,
+		}); err != nil {
+			t.Fatalf("OpenYAMLMergeConflictSession(datatable): %v", err)
+		}
+		sess = ed.MergeSession()
+		if sess.FormatName != "datatable" || len(sess.Conflicts) != 1 || sess.Conflicts[0].Name != "sword" {
+			t.Fatalf("datatable session = format=%q conflicts=%+v", sess.FormatName, sess.Conflicts)
+		}
+		if err := ed.ApplyMergeCustomYAML(sess.Conflicts[0].ID, "id: sword\ndamage: 17\ncooldown: 400ms\n"); err != nil {
+			t.Fatalf("ApplyMergeCustomYAML: %v", err)
+		}
+		if err := ed.FinishMerge(); err != nil {
+			t.Fatalf("FinishMerge(datatable): %v", err)
+		}
+		got := sess.ResultYAML()
+		for _, want := range []string{"damage: 17", "id: axe", "id: staff"} {
+			if !strings.Contains(got, want) {
+				t.Errorf("resolved datatable missing %q:\n%s", want, got)
+			}
+		}
+	})
+}

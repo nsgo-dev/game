@@ -280,7 +280,7 @@ func (e *Editor) detectSceneMergeConflictsIn(dir string) ([]string, error) {
 		if projectPrefix != "" && strings.HasPrefix(p, projectPrefix) {
 			projRel = strings.TrimPrefix(p, projectPrefix)
 		}
-		if isProjectScene(e.Project, p) || (projRel != p && isProjectScene(e.Project, projRel)) {
+		if isMergeableYAMLFile(e.Project, p) || (projRel != p && isMergeableYAMLFile(e.Project, projRel)) {
 			scenes = append(scenes, p)
 		}
 	}
@@ -451,33 +451,55 @@ func (e *Editor) OpenMergeConflict(scenePath string) error {
 		mineStage, theirsStage = ":3:", ":2:"
 	}
 
-	var baseDoc *sceneformat.SceneDoc
-	if baseBytes, berr := e.runGitRaw(repoRoot, "show", ":1:"+relPath); berr == nil && len(bytes.TrimSpace(baseBytes)) > 0 {
-		baseDoc, err = sceneformat.ParseWith(baseBytes, sceneformat.ParseOptions{File: relPath + " (base)", Components: e.components})
-		if err != nil {
-			return fmt.Errorf("editor: parse merge base %s: %w", relPath, err)
-		}
-	}
+	baseBytes, _ := e.runGitRaw(repoRoot, "show", ":1:"+relPath)
 	mineBytes, err := e.runGitRaw(repoRoot, "show", mineStage+relPath)
 	if err != nil {
 		return fmt.Errorf("editor: read mine stage (%s) for %s: %w", mineStage, relPath, err)
-	}
-	mineDoc, err := sceneformat.ParseWith(mineBytes, sceneformat.ParseOptions{File: relPath + " (mine)", Components: e.components})
-	if err != nil {
-		return fmt.Errorf("editor: parse mine %s: %w", relPath, err)
 	}
 	theirsBytes, err := e.runGitRaw(repoRoot, "show", theirsStage+relPath)
 	if err != nil {
 		return fmt.Errorf("editor: read theirs stage (%s) for %s: %w", theirsStage, relPath, err)
 	}
-	theirsDoc, err := sceneformat.ParseWith(theirsBytes, sceneformat.ParseOptions{File: relPath + " (theirs)", Components: e.components})
-	if err != nil {
-		return fmt.Errorf("editor: parse theirs %s: %w", relPath, err)
-	}
 
 	mineMeta, theirsMeta := e.readGitConflictSidesMeta(repoRoot, op)
 
 	e.refreshDetectedMergeConflicts()
+
+	projRel := relPath
+	if projectDir != "" {
+		if pr, rerr := filepath.Rel(repoRoot, projectDir); rerr == nil && pr != "." && pr != ".." && !strings.HasPrefix(pr, ".."+string(filepath.Separator)) {
+			prefix := filepath.ToSlash(pr) + "/"
+			projRel = strings.TrimPrefix(relPath, prefix)
+		}
+	}
+	if !isSceneFilePath(e.Project, relPath) && !isSceneFilePath(e.Project, projRel) {
+		return e.OpenYAMLMergeConflictSession(YAMLMergeConflictSessionConfig{
+			RepoDir:    repoRoot,
+			FilePath:   relPath,
+			Operation:  op,
+			Mine:       mineMeta,
+			Theirs:     theirsMeta,
+			BaseYAML:   baseBytes,
+			MineYAML:   mineBytes,
+			TheirsYAML: theirsBytes,
+		})
+	}
+
+	var baseDoc *sceneformat.SceneDoc
+	if len(bytes.TrimSpace(baseBytes)) > 0 {
+		baseDoc, err = sceneformat.ParseWith(baseBytes, sceneformat.ParseOptions{File: relPath + " (base)", Components: e.components})
+		if err != nil {
+			return fmt.Errorf("editor: parse merge base %s: %w", relPath, err)
+		}
+	}
+	mineDoc, err := sceneformat.ParseWith(mineBytes, sceneformat.ParseOptions{File: relPath + " (mine)", Components: e.components})
+	if err != nil {
+		return fmt.Errorf("editor: parse mine %s: %w", relPath, err)
+	}
+	theirsDoc, err := sceneformat.ParseWith(theirsBytes, sceneformat.ParseOptions{File: relPath + " (theirs)", Components: e.components})
+	if err != nil {
+		return fmt.Errorf("editor: parse theirs %s: %w", relPath, err)
+	}
 
 	return e.OpenMergeConflictSession(MergeConflictSessionConfig{
 		RepoDir:   repoRoot,

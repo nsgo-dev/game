@@ -473,7 +473,7 @@ derivedFrom:
 
 | 文件 | 版本 | 读写函数 | 字段 |
 | --- | --- | --- | --- |
-| `game.yaml` 旁边的 `game.index.yaml`，由 `game index`、`game mv` 和编辑器维护 | `version: 1` | `refs.ParseIndex`、`refs.EncodeIndex` | [稳定引用](project.md#稳定引用) |
+| `game.yaml` 旁边的 `game.index.yaml`，由 `game index`、`game mv` 和编辑器维护（由 `nsgo-index` 按路径无冲突合并，冲突时可用 `game index -rebuild` 重建） | `version: 1` | `refs.ParseIndex`、`refs.EncodeIndex`、`refs.ResolveIndexMerge` | [稳定引用](project.md#稳定引用) |
 
 ```yaml
 # The stable IDs of this project's files, kept by game index, game mv and the editor. Keep it in version control.
@@ -1106,7 +1106,7 @@ devices:
 
 | 文件 | 版本 | 读写函数 | 字段 |
 | --- | --- | --- | --- |
-| 三路场景合并存在冲突时由 `game merge` 写出（覆盖未合并的 `*.scene.yaml` 或写入 `-conflict-out`） | `version: 1` | `sceneformat.ParseConflict`、`sceneformat.EncodeConflict` | [编辑器与场景格式](editor.md#在-git-中合并场景文件1058)、[命令行](cli.md#merge) |
+| 三路场景（`nsgo-scene`）或键值 YAML（`nsgo-yaml`）合并存在冲突时由 `game merge` 写出（覆盖未合并的 `*.scene.yaml` / 键值 YAML 文件或写入 `-conflict-out`）；`scope` 支持 `scene`、`layer`、`object`、`connection`、`tilemap`、`override`、`layerOverride`、`document`、`entry` 与 `item` | `version: 1` | `sceneformat.ParseConflict`、`sceneformat.EncodeConflict` | [编辑器与场景格式](editor.md#在-git-中合并场景文件1058)、[命令行](cli.md#merge) |
 
 ```yaml
 version: 1

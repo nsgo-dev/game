@@ -350,6 +350,9 @@ func (pl *planner) indexes(edited map[string][]byte) ([]Write, error) {
 	for root := range p.indexes {
 		roots[root] = true
 	}
+	for root := range p.indexFileRoots {
+		roots[root] = true
+	}
 	for root, kept := range pl.keep {
 		for _, e := range kept {
 			if _, taken := entries[root][e.Path]; !taken {
@@ -510,15 +513,22 @@ func PlanMove(fsys fs.FS, from, to string) (*Plan, error) {
 type IndexOptions struct {
 	// Rand is where new uids come from (resource.NewUID); nil is crypto/rand.
 	Rand io.Reader
+	// Rebuild treats any unparsable game.index.yaml (such as one containing Git conflict markers)
+	// as absent and rebuilds it from the project tree instead of failing.
+	Rebuild bool
 }
 
-// PlanIndex plans what game index does to the project in fsys: rewrite every reference to a file that is gone and that Project.Moved finds, give each scene and resource file without a uid a new one, give a new uid to each file sharing its uid with the file the index lists for it (or, when the index lists neither, with the first in path order), and bring the index at every project root up to date. A file that holds a uid that is not valid is refused, since its uid cannot be kept.
+// PlanIndex plans what game index does to the project in fsys: rewrite every reference to a file that is gone and that Project.Moved finds, give each scene and resource file without a uid a new one, give a new uid to each file sharing its uid with the file the index lists for it (or, when the index lists neither, with the first in path order), and bring the index at every project root up to date. A file that holds a uid that is not valid is refused, since its uid cannot be kept. When opts.Rebuild is true, an unparsable game.index.yaml is treated as absent and rebuilt from the project tree.
 func PlanIndex(fsys fs.FS, opts IndexOptions) (*Plan, error) {
 	p, err := Scan(fsys)
 	if err != nil {
 		return nil, err
 	}
-	bad := slices.Clone(p.indexProblems)
+	var bad []Problem
+	if !opts.Rebuild {
+		bad = append(bad, p.indexFileProblems...)
+	}
+	bad = append(bad, p.indexProblems...)
 	for _, f := range p.Files {
 		if n := field(f.doc, "uid"); (f.Kind == KindScene || f.Kind == KindPrefab || f.Kind == KindResource || f.Kind == KindScreen || f.Kind == KindStates) && n != nil && f.uid == nil {
 			bad = append(bad, Problem{File: f.Path, Line: n.Line, Message: fmt.Sprintf("uid %q is not a uid; delete the line and run game index again to get a new one", n.Value)})

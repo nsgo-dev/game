@@ -473,7 +473,7 @@ Merge-game chain data can use `pkg/mergegame`'s versioned YAML document. It keep
 
 | Files | Version | Read and written by | Fields |
 | --- | --- | --- | --- |
-| `game.index.yaml` beside `game.yaml`, kept by `game index`, `game mv` and the editor | `version: 1` | `refs.ParseIndex`, `refs.EncodeIndex` | [Stable references](project.md#stable-references) |
+| `game.index.yaml` beside `game.yaml`, kept by `game index`, `game mv` and the editor (merged by `nsgo-index` without line conflicts; recoverable via `game index -rebuild`) | `version: 1` | `refs.ParseIndex`, `refs.EncodeIndex`, `refs.ResolveIndexMerge` | [Stable references](project.md#stable-references) |
 
 ```yaml
 # The stable IDs of this project's files, kept by game index, game mv and the editor. Keep it in version control.
@@ -1106,7 +1106,7 @@ devices:
 
 | Files | Version | Read and written by | Fields |
 | --- | --- | --- | --- |
-| Written by `game merge` (overwriting the unmerged `*.scene.yaml` or `-conflict-out`) when a three-way scene merge has conflicts | `version: 1` | `sceneformat.ParseConflict`, `sceneformat.EncodeConflict` | [Editor & Scene Format](editor.md#merging-scene-files-in-git-1058), [Command Line](cli.md#merge) |
+| Written by `game merge` (overwriting the unmerged `*.scene.yaml` or keyed YAML file, or `-conflict-out`) when a three-way scene (`nsgo-scene`) or keyed YAML (`nsgo-yaml`) merge has conflicts; `scope` accepts `scene`, `layer`, `object`, `connection`, `tilemap`, `override`, `layerOverride`, `document`, `entry`, and `item` | `version: 1` | `sceneformat.ParseConflict`, `sceneformat.EncodeConflict` | [Editor & Scene Format](editor.md#merging-scene-files-in-git-1058), [Command Line](cli.md#merge) |
 
 ```yaml
 version: 1

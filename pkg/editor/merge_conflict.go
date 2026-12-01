@@ -16,6 +16,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nsgo-dev/game/internal/yamlmerge"
 	"github.com/nsgo-dev/game/pkg/sceneformat"
 	"github.com/nsgo-dev/game/pkg/tooling/assetcheck"
 	"go.yaml.in/yaml/v3"
@@ -77,6 +78,8 @@ type MergeOption struct {
 	Object       *sceneformat.ObjectDoc `json:"-"`
 	// fieldSide picks "ours" or "theirs" per conflict field path for non-object or field-level merges.
 	fieldSide map[string]MergeChoice
+	// yamlSide picks Mine or Theirs for keyed YAML items when fieldSide is empty.
+	yamlSide MergeChoice
 }
 
 // MergeConflictItem groups all sceneformat.MergeConflict entries that belong to one scene item
@@ -111,6 +114,11 @@ type MergeConflictItem struct {
 
 	customObj     *sceneformat.ObjectDoc
 	customDeleted bool
+
+	// Keyed YAML conflict item state (prefabs, screens, data tables, etc.).
+	yamlGroupKey  string
+	yamlItemPath  []yamlmerge.PathStep
+	yamlCustomVal *yamlmerge.Value
 }
 
 // MergeAutoItem describes one scene item joined cleanly by identity in MERGED BY ID.
@@ -194,6 +202,15 @@ type MergeConflictSession struct {
 	resultDoc   *sceneformat.SceneDoc
 	resultBuilt *sceneformat.BuiltScene
 	resultDirty bool
+
+	// Keyed YAML conflict session state (prefabs, screens, data tables, string tables, etc.).
+	IsKeyedYAML     bool
+	FormatName      string
+	yamlBaseBytes   []byte
+	yamlMineBytes   []byte
+	yamlTheirsBytes []byte
+	yamlMergeRes    *yamlmerge.Result
+	yamlResultBytes []byte
 }
 
 type mergeConflictState struct {
@@ -519,7 +536,11 @@ func (e *Editor) ResolveMergeConflict(id string, choice MergeChoice) error {
 			sess.CommitSHA = ""
 			sess.VerifyErr = ""
 			sess.resultDirty = true
-			sess.refreshResultPreview(e.Resolver)
+			if sess.IsKeyedYAML {
+				sess.refreshYAMLResultPreview()
+			} else {
+				sess.refreshResultPreview(e.Resolver)
+			}
 			e.merge.rev++
 			e.notify()
 			return nil
@@ -569,7 +590,11 @@ func (e *Editor) SetMergeAgentSuggestion(id string, sug MergeSuggestion) error {
 			}
 			if item.Choice == MergeChoiceAgent {
 				sess.resultDirty = true
-				sess.refreshResultPreview(e.Resolver)
+				if sess.IsKeyedYAML {
+					sess.refreshYAMLResultPreview()
+				} else {
+					sess.refreshResultPreview(e.Resolver)
+				}
 			}
 			e.merge.rev++
 			e.notify()
@@ -594,7 +619,11 @@ func (e *Editor) TakeAllAgentMergeSuggestions() error {
 	sess.CommitSHA = ""
 	sess.VerifyErr = ""
 	sess.resultDirty = true
-	sess.refreshResultPreview(e.Resolver)
+	if sess.IsKeyedYAML {
+		sess.refreshYAMLResultPreview()
+	} else {
+		sess.refreshResultPreview(e.Resolver)
+	}
 	e.merge.rev++
 	e.notify()
 	return nil
@@ -612,7 +641,11 @@ func (e *Editor) SetMergeCustomEditing(id string, open bool) error {
 			item.EditingCustom = open
 			item.CustomErr = ""
 			if open && strings.TrimSpace(item.CustomYAML) == "" {
-				item.CustomYAML = initialCustomYAMLForItem(item, sess.BaseMergedDoc)
+				if sess.IsKeyedYAML {
+					item.CustomYAML = initialCustomYAMLForYAMLItem(item, sess.yamlMergeRes)
+				} else {
+					item.CustomYAML = initialCustomYAMLForItem(item, sess.BaseMergedDoc)
+				}
 			}
 			e.merge.rev++
 			e.notify()
@@ -647,6 +680,36 @@ func (e *Editor) ApplyMergeCustomYAML(id, raw string) error {
 		if sess.Conflicts[i].ID == id {
 			item := &sess.Conflicts[i]
 			item.CustomYAML = raw
+			if sess.IsKeyedYAML {
+				val, deleted, perr := parseCustomYAMLItem(item, raw)
+				if perr != nil {
+					item.CustomErr = perr.Error()
+					e.merge.rev++
+					e.notify()
+					return perr
+				}
+				prevChoice, prevVal, prevDel := item.Choice, item.yamlCustomVal, item.customDeleted
+				item.Choice = MergeChoiceCustom
+				item.yamlCustomVal = val
+				item.customDeleted = deleted
+				if _, rerr := sess.BuildResultYAML(sess.AllResolved()); rerr != nil {
+					item.Choice, item.yamlCustomVal, item.customDeleted = prevChoice, prevVal, prevDel
+					item.CustomErr = rerr.Error()
+					e.merge.rev++
+					e.notify()
+					return rerr
+				}
+				item.CustomErr = ""
+				item.EditingCustom = false
+				sess.Finished = false
+				sess.CommitSHA = ""
+				sess.VerifyErr = ""
+				sess.resultDirty = true
+				sess.refreshYAMLResultPreview()
+				e.merge.rev++
+				e.notify()
+				return nil
+			}
 			if item.Scope != "object" {
 				err := fmt.Errorf("hand-editing YAML is currently supported for object conflicts; choose Mine, Theirs, or Agent for %s", item.Scope)
 				item.CustomErr = err.Error()
@@ -683,7 +746,11 @@ func (e *Editor) ApplyMergeCustomYAML(id, raw string) error {
 			sess.CommitSHA = ""
 			sess.VerifyErr = ""
 			sess.resultDirty = true
-			sess.refreshResultPreview(e.Resolver)
+			if sess.IsKeyedYAML {
+				sess.refreshYAMLResultPreview()
+			} else {
+				sess.refreshResultPreview(e.Resolver)
+			}
 			e.merge.rev++
 			e.notify()
 			return nil
@@ -785,6 +852,9 @@ func (e *Editor) FinishMerge() error {
 		e.merge.rev++
 		e.notify()
 		return err
+	}
+	if sess.IsKeyedYAML {
+		return e.finishKeyedYAMLMerge(sess)
 	}
 
 	doc, err := sess.BuildResultDoc()
@@ -960,6 +1030,7 @@ func (e *Editor) AbortMerge() error {
 	}
 	scenePath := sess.ScenePath
 	repoDir := sess.RepoDir
+	isKeyedYAML := sess.IsKeyedYAML
 
 	e.merge.open = false
 	e.merge.session = nil
@@ -967,7 +1038,7 @@ func (e *Editor) AbortMerge() error {
 	e.refreshDetectedMergeConflicts()
 
 	// Reload the restored scene file from disk if present.
-	if repoDir != "" && scenePath != "" {
+	if !isKeyedYAML && repoDir != "" && scenePath != "" {
 		if _, abs, perr := resolveRepoScenePath(repoDir, "", scenePath); perr == nil {
 			if data, err := os.ReadFile(abs); err == nil {
 				if doc, perr := sceneformat.ParseWith(data, sceneformat.ParseOptions{File: abs, Components: e.components}); perr == nil {
@@ -1599,6 +1670,10 @@ func (s *MergeConflictSession) headerProgressText() string {
 	remaining := s.RemainingCount()
 	allDone := s.AllResolved()
 	op := s.effectiveOperation()
+	unit := "objects"
+	if s.IsKeyedYAML {
+		unit = "items"
+	}
 
 	switch op {
 	case MergeOperationRebase:
@@ -1611,7 +1686,7 @@ func (s *MergeConflictSession) headerProgressText() string {
 		if allDone {
 			return fmt.Sprintf("Rebasing %s onto %s · ready to continue", s.Mine.Branch, s.Theirs.Branch)
 		}
-		return fmt.Sprintf("Rebasing %s onto %s · %d of %d objects need you", s.Mine.Branch, s.Theirs.Branch, remaining, total)
+		return fmt.Sprintf("Rebasing %s onto %s · %d of %d %s need you", s.Mine.Branch, s.Theirs.Branch, remaining, total, unit)
 
 	case MergeOperationCherryPick:
 		picked := nonEmpty(s.Theirs.Commit, s.Theirs.Branch)
@@ -1624,7 +1699,7 @@ func (s *MergeConflictSession) headerProgressText() string {
 		if allDone {
 			return fmt.Sprintf("Cherry-picking %s onto %s · ready to continue", picked, s.Mine.Branch)
 		}
-		return fmt.Sprintf("Cherry-picking %s onto %s · %d of %d objects need you", picked, s.Mine.Branch, remaining, total)
+		return fmt.Sprintf("Cherry-picking %s onto %s · %d of %d %s need you", picked, s.Mine.Branch, remaining, total, unit)
 
 	case MergeOperationRevert:
 		reverted := nonEmpty(s.Theirs.Commit, s.Theirs.Branch)
@@ -1637,7 +1712,7 @@ func (s *MergeConflictSession) headerProgressText() string {
 		if allDone {
 			return fmt.Sprintf("Reverting %s on %s · ready to continue", reverted, s.Mine.Branch)
 		}
-		return fmt.Sprintf("Reverting %s on %s · %d of %d objects need you", reverted, s.Mine.Branch, remaining, total)
+		return fmt.Sprintf("Reverting %s on %s · %d of %d %s need you", reverted, s.Mine.Branch, remaining, total, unit)
 
 	case MergeOperationStash:
 		if s.Finished {
@@ -1646,7 +1721,7 @@ func (s *MergeConflictSession) headerProgressText() string {
 		if allDone {
 			return fmt.Sprintf("Applying %s onto %s · ready to stage", s.Theirs.Branch, s.Mine.Branch)
 		}
-		return fmt.Sprintf("Applying %s onto %s · %d of %d objects need you", s.Theirs.Branch, s.Mine.Branch, remaining, total)
+		return fmt.Sprintf("Applying %s onto %s · %d of %d %s need you", s.Theirs.Branch, s.Mine.Branch, remaining, total, unit)
 
 	default:
 		if s.Finished {
@@ -1658,7 +1733,7 @@ func (s *MergeConflictSession) headerProgressText() string {
 		if allDone {
 			return fmt.Sprintf("Merging %s into %s · ready to finish", s.Theirs.Branch, s.Mine.Branch)
 		}
-		return fmt.Sprintf("Merging %s into %s · %d of %d objects need you", s.Theirs.Branch, s.Mine.Branch, remaining, total)
+		return fmt.Sprintf("Merging %s into %s · %d of %d %s need you", s.Theirs.Branch, s.Mine.Branch, remaining, total, unit)
 	}
 }
 
@@ -1758,10 +1833,14 @@ func (s *MergeConflictSession) resultCardTitle() string {
 			return "Merged as " + s.CommitSHA
 		}
 	}
-	if s.effectiveOperation() == MergeOperationStash || s.RepoDir != "" {
-		return "Scene resolved and staged"
+	noun := "Scene"
+	if s.IsKeyedYAML {
+		noun = "File"
 	}
-	return "Scene resolved and saved"
+	if s.effectiveOperation() == MergeOperationStash || s.RepoDir != "" {
+		return noun + " resolved and staged"
+	}
+	return noun + " resolved and saved"
 }
 
 func (s *MergeConflictSession) finishedStatusText() string {
@@ -1780,13 +1859,17 @@ func (s *MergeConflictSession) finishedStatusText() string {
 			return "Merged as " + s.CommitSHA
 		}
 	}
+	noun := "scene"
+	if s.IsKeyedYAML {
+		noun = "file"
+	}
 	if s.effectiveOperation() == MergeOperationStash {
-		return "Resolved stash conflict and staged scene"
+		return "Resolved stash conflict and staged " + noun
 	}
 	if s.RepoDir != "" {
-		return "Staged resolved scene"
+		return "Staged resolved " + noun
 	}
-	return "Merged scene resolved and verified"
+	return "Merged " + noun + " resolved and verified"
 }
 
 func abortedStatusText(op MergeOperation) string {

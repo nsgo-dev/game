@@ -48,7 +48,7 @@ type ConflictDoc struct {
 // MergedItem records one scene item that the merge driver combined cleanly by
 // identity without a conflict.
 type MergedItem struct {
-	// Scope is "scene", "layer", "object", "connection", "tilemap", "override" or "layerOverride".
+	// Scope is "scene", "layer", "object", "connection", "tilemap", "override", "layerOverride", "document", "entry", or "item".
 	Scope string `yaml:"scope"`
 	// Target identifies the item: object ID, layer name, connection signature, or map key.
 	Target string `yaml:"target,omitempty"`
@@ -62,7 +62,7 @@ type MergedItem struct {
 type MergeConflict struct {
 	// Kind is ConflictField, ConflictDeleteModify, ConflictAddAdd, ConflictMove or ConflictValidation.
 	Kind ConflictKind `yaml:"kind"`
-	// Scope is "scene", "layer", "object", "connection", "tilemap", "override" or "layerOverride".
+	// Scope is "scene", "layer", "object", "connection", "tilemap", "override", "layerOverride", "document", "entry", or "item".
 	Scope string `yaml:"scope"`
 	// Layer names the layer when the conflict is on a layer or an object inside a layer.
 	Layer string `yaml:"layer,omitempty"`
@@ -122,7 +122,7 @@ func ValidateConflict(doc *ConflictDoc) error {
 	for i, m := range doc.Merged {
 		mPath := fmt.Sprintf("merged[%d]", i)
 		if !validConflictScope(m.Scope) {
-			return loaderr.Errorf(mPath+".scope", "set scope to scene, layer, object, connection, tilemap, override, or layerOverride", "sceneformat: merged[%d] has invalid scope %q", i, m.Scope)
+			return loaderr.Errorf(mPath+".scope", "set scope to scene, layer, object, connection, tilemap, override, layerOverride, document, entry, or item", "sceneformat: merged[%d] has invalid scope %q", i, m.Scope)
 		}
 		switch m.Side {
 		case "ours", "theirs", "both":
@@ -143,7 +143,7 @@ func ValidateConflict(doc *ConflictDoc) error {
 			return loaderr.Errorf(cPath+".kind", "set kind to field, delete-modify, add-add, move, or validation", "sceneformat: conflicts[%d] has invalid kind %q", i, c.Kind)
 		}
 		if !validConflictScope(c.Scope) {
-			return loaderr.Errorf(cPath+".scope", "set scope to scene, layer, object, connection, tilemap, override, or layerOverride", "sceneformat: conflicts[%d] has invalid scope %q", i, c.Scope)
+			return loaderr.Errorf(cPath+".scope", "set scope to scene, layer, object, connection, tilemap, override, layerOverride, document, entry, or item", "sceneformat: conflicts[%d] has invalid scope %q", i, c.Scope)
 		}
 	}
 	return nil
@@ -151,7 +151,7 @@ func ValidateConflict(doc *ConflictDoc) error {
 
 func validConflictScope(s string) bool {
 	switch s {
-	case "scene", "layer", "object", "connection", "tilemap", "override", "layerOverride":
+	case "scene", "layer", "object", "connection", "tilemap", "override", "layerOverride", "document", "entry", "item":
 		return true
 	default:
 		return false
@@ -260,8 +260,14 @@ func scopeRank(scope string) int {
 		return 5
 	case "connection":
 		return 6
-	default:
+	case "document":
 		return 7
+	case "entry":
+		return 8
+	case "item":
+		return 9
+	default:
+		return 10
 	}
 }
 

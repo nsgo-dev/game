@@ -52,7 +52,7 @@ go tool game help
 | `pixelfx` | 把 pixelfx 特效或其表演版本渲染为 PNG 精灵表和供 `sprite.LoadAtlas` 读取的 Aseprite JSON |
 | `navmesh` | 把场景的 glTF 关卡几何体为 `game.yaml` 声明的每种代理类型烘焙成导航网格，写入场景的 `navMesh` 指定的文件 |
 | `bake` | 把场景的 CSG 子树烘焙为 `.glb` 模型（`bake csg`），或将静态场景光照贴图与光照探针烘焙为 `*.lightmaps.yaml` 附属文件（`bake lightmaps`） |
-| `merge` | 为 Git 按对象合并场景 YAML 文件，或在项目中配置与检查 `nsgo-scene` Git 合并驱动 |
+| `merge` | 为 Git 结构化合并场景、项目索引与键值 YAML 文件，或在项目中配置与检查 `nsgo-scene`、`nsgo-index` 与 `nsgo-yaml` Git 合并驱动 |
 | `schema` | 输出项目的场景 JSON Schema（含项目注册的组件与插件），项目没有自己的编辑器命令时输出内置场景 Schema |
 | `admin` | 向服务的运维人员文件添加运维人员、设置其密码、为其启用 TOTP 登录，或吊销其持有者令牌 |
 | `version` | 输出游戏层和 NSGo 模块版本、Go 工具链、操作系统与架构；`-json` 输出机器可读 JSON，`-version` 是别名 |
@@ -639,9 +639,10 @@ go tool game mv -tag status.debuff.poison status.debuff.venom
 go tool game index
 go tool game index -dry-run examples/caverun
 go tool game index -check
+go tool game index -rebuild
 ```
 
-给每个还没有 `uid` 的场景文件和资源文件加上 uid（写在 `version` 之后的一行），把指向未经工具移动的文件的引用改到文件的新路径，给保留了原文件 uid 的副本换一个新 uid，并在每个项目根目录写出 `game.index.yaml`，其中列出每个场景和资源文件的路径与 uid，以及其他被引用文件的路径与 SHA-256（对文本文件在计算哈希前会把 CRLF 规范为 LF，使索引在不同操作系统间保持一致）。命令会打印每项修改，或者打印索引已是最新；`-dry-run` 只打印而不执行。目录为所指定的目录或 `-in`，否则为从工作目录往上最近一个含有 `game.yaml`、`nsgo.yaml` 或 `go.mod` 的目录。`check` 检查的是工作目录及其下的内容，而 `mv` 和 `index` 默认作用于上述整个项目，因为指向被移动文件的引用可能出现在项目的任何位置，而索引位于项目根目录：在子目录中运行时，`check` 只检查该子目录，`index` 则更新整个项目。首次使用时运行一次以开始维护索引，之后每次手动或用 Git 移动文件后再运行；把索引和文件一起提交。`-check` 打印相同的计划但不写文件，在 uid、引用、哈希或索引条目需要更新时以 1 退出，CI 可以用它拒绝过期索引。
+给每个还没有 `uid` 的场景文件和资源文件加上 uid（写在 `version` 之后的一行），把指向未经工具移动的文件的引用改到文件的新路径，给保留了原文件 uid 的副本换一个新 uid，并在每个项目根目录写出 `game.index.yaml`，其中列出每个场景和资源文件的路径与 uid，以及其他被引用文件的路径与 SHA-256（对文本文件在计算哈希前会把 CRLF 规范为 LF，使索引在不同操作系统间保持一致）。命令会打印每项修改，或者打印索引已是最新；`-dry-run` 只打印而不执行。目录为所指定的目录或 `-in`，否则为从工作目录往上最近一个含有 `game.yaml`、`nsgo.yaml` 或 `go.mod` 的目录。`check` 检查的是工作目录及其下的内容，而 `mv` 和 `index` 默认作用于上述整个项目，因为指向被移动文件的引用可能出现在项目的任何位置，而索引位于项目根目录：在子目录中运行时，`check` 只检查该子目录，`index` 则更新整个项目。首次使用时运行一次以开始维护索引，之后每次手动或用 Git 移动文件后再运行；把索引和文件一起提交。`-check` 打印相同的计划但不写文件，在 uid、引用、哈希或索引条目需要更新时以 1 退出，CI 可以用它拒绝过期索引。`-rebuild` 会将无法解析的 `game.index.yaml`（例如残留 Git 冲突标记的文件）视作不存在，直接根据项目文件树重新生成索引，而不是拒绝运行。
 
 ### library
 
@@ -731,16 +732,22 @@ go tool game bake -res 512 -samples 64 -bounces 2 -format rgbm lightmaps scenes/
 go tool game merge -setup
 go tool game merge -check
 go tool game merge %O %A %B %P
+go tool game merge -driver index %O %A %B %P
+go tool game merge -driver yaml %O %A %B %P
 go tool game merge -out merged.scene.yaml base.scene.yaml ours.scene.yaml theirs.scene.yaml scenes/level1.scene.yaml
 ```
 
-面向 YAML 场景文件（`*.scene.yaml`、`*.scene.yml`）的三路 Git 合并驱动。它不按行合并场景，而是按身份匹配：图层按 `name`，对象在整个场景树中按 `id`（包括跨父节点和跨图层移动），瓦片地图与覆盖按主键，连接按 `(from, event, to, handler)`；字段逐一合并，使两个分支对不同对象或同一对象不同字段的修改无冲突地组合，并以规范的 `sceneformat.Encode` 字节写出。
+面向 NSGo 规范 YAML 文件的三路 Git 合并驱动：
 
-Git 用 `<base> <ours> <theirs> [path]` 调用驱动时，无冲突合并会用规范的场景 YAML 覆盖 `<ours>`（或写入 `-out`）并以 0 退出。空的 `<base>` 文件（Git 的双侧新增冲突）会以空祖先为基准合并 `<ours>` 与 `<theirs>`。当双方把同一字段改为不同值、一方删除而另一方修改、双方以相同 ID 新增不同对象、重设父节点冲突或形成环，或合并结果无法通过 `sceneformat.Validate` 时，驱动会写出带版本号、确定性的[场景合并冲突报告](formats.md#场景合并冲突报告)（`version: 1` YAML，列出每个冲突的对象、字段以及 `base`、`ours` 和 `theirs` 三个值）到 `<ours>`（或 `-conflict-out` / `-out`），并以 1 退出，让 Git 将该路径标记为未合并。
+- **`nsgo-scene`（`-driver scene`，或根据 `*.scene.yaml` / `*.scene.yml` 自动识别）**：逐对象合并场景文件而不是按行合并，按 `name` 匹配图层、在整个场景树中按 `id` 匹配对象（包括跨父节点和跨图层移动）、按键匹配瓦片地图与覆盖、按 `(from, event, to, handler)` 匹配连接，无冲突时以规范的 `sceneformat.Encode` 字节写出。
+- **`nsgo-index`（`-driver index`，或根据 `game.index.yaml` 自动识别）**：按 `path` 合并 `game.index.yaml` 两侧条目，当双方对同一路径做出不同改动或把同一 `uid` 移动到不同路径时，按合并后工作树中的实际文件（顶层 YAML `uid` 或规范化 SHA-256）择优保留匹配条目；容忍无法解析的输入并始终以退出码 0 写出合法的有序索引，绝不阻塞 Git 合并，之后运行 `game index` 要么无需修改，要么自动补全其余项。
+- **`nsgo-yaml`（`-driver yaml`，或根据已注册的键值 YAML 路径自动识别）**：面向 `game.yaml`、预制体（`*.prefab.yaml`）、界面（`*.screen.yaml`）、状态机（`*.states.yaml`）、过场（`*.cutscene.yaml`）、材质与共享资源（`*.material.yaml` 等）、瓦片集（`*.tileset.yaml`）、数据表（`*.table.yaml`、`data/**/*.yaml`）以及本地化字符串表（`*.strings.yaml`、`locales/**/*.yaml`、`strings/**/*.yaml`）的通用键值逐字段合并驱动。每个格式包自行注册列表项的标识键（行 `id`、节点 `id`、状态 `name`、轨道/片段 `id`、瓦片 `id`、组件 `type`、字符串键等），并在无冲突时通过各自的校验与规范编码器写出。
 
-`-setup [dir]` 在仓库的本地 Git 配置中注册 `merge.nsgo-scene.name`、`merge.nsgo-scene.driver`（`go tool game merge %O %A %B %P`）和 `diff.nsgo-scene.command`（对象级 diff 驱动），并确保 `.gitattributes` 设置 `* text=auto eol=lf`、将二进制媒体扩展名标记为 `binary`、将 `*.scene.yaml` 和 `*.scene.yml` 指向 `merge=nsgo-scene`，以及将场景、预制体和数据表文件指向 `diff=nsgo-scene`。由于 Git 从不共享 `.git/config`，且当 `.gitattributes` 指定的驱动未配置时会静默回退到按行文本合并，每个克隆都需运行一次 `go tool game merge -setup`。用 `game new` 创建的新项目已包含 `.gitattributes`，只要位于已有 Git 仓库内（包括上级目录）就会自动完成本地驱动配置；否则会打印在 `git init` 后运行的配置命令。
+Git 用 `<base> <ours> <theirs> [path]` 调用驱动时，无冲突合并会用规范 YAML 覆盖 `<ours>`（或写入 `-out`）并以 0 退出。空的 `<base>` 文件（Git 的双侧新增冲突）会以空祖先为基准合并 `<ours>` 与 `<theirs>`。当 `nsgo-scene` 或 `nsgo-yaml` 遇到真正冲突（双方把同一字段改为不同值、删除/修改冲突、双侧新增不同内容、重设父节点冲突或形成环，或合并后校验失败）时，驱动会写出带版本号、确定性的[合并冲突报告](formats.md#场景合并冲突报告)（`version: 1` YAML，列出每个冲突的作用域、目标/对象、字段以及 `base`、`ours` 和 `theirs` 三个值）到 `<ours>`（或 `-conflict-out` / `-out`），并以 1 退出，让 Git 将该路径标记为未合并。
 
-`-check [dir]` 检查当 `.gitattributes`（或 Git 生效的属性）将文件路由到 `merge=nsgo-scene` 时 Git 是否已配置 `merge.nsgo-scene.driver`，以及将文件路由到 `diff=nsgo-scene` 时是否已配置 `diff.nsgo-scene.command`：缺少任一驱动（或目录不在 Git 仓库内）时以 1 退出并打印修复命令，否则以 0 退出。场景编辑器在打开位于 Git 仓库中的项目时也会运行同样的检查，并在工具栏下方通过横幅提供一键配置。
+`-setup [dir]` 在仓库的本地 Git 配置中注册 `merge.nsgo-scene`、`merge.nsgo-index`、`merge.nsgo-yaml` 以及 `diff.nsgo-scene.command`（对象级 diff 驱动），并确保 `.gitattributes` 设置 `* text=auto eol=lf`、将二进制媒体扩展名标记为 `binary`、将场景文件、`game.index.yaml` 与各类键值 YAML 文件指向对应合并驱动，并将场景、预制体与数据表文件指向 `diff=nsgo-scene`。由于 Git 从不共享 `.git/config`，且当 `.gitattributes` 指定的驱动未配置时会静默回退到按行文本合并，每个克隆都需运行一次 `go tool game merge -setup`。用 `game new` 创建的新项目已包含 `.gitattributes`，只要位于已有 Git 仓库内（包括上级目录）就会自动完成全部驱动的本地配置；否则会打印在 `git init` 后运行的配置命令。
+
+`-check [dir]` 检查 `.gitattributes`（或 Git 生效的属性）中引用的每一个 NSGo 合并驱动（`nsgo-scene`、`nsgo-index`、`nsgo-yaml`）是否都已配置 `merge.<name>.driver`，以及将文件路由到 `diff=nsgo-scene` 时是否已配置 `diff.nsgo-scene.command`：缺少任一驱动（或目录不在 Git 仓库内）时以 1 退出并打印修复命令，否则以 0 退出。场景编辑器在打开位于 Git 仓库中的项目时也会运行同样的检查，并在工具栏下方通过横幅提供一键配置。
 
 ### schema
 

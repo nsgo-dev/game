@@ -304,3 +304,87 @@ func TestSceneRebaseConflictMacOSScreenshots(t *testing.T) {
 	app.Press("id:merge-finish")
 	app.Screenshot("rebase-conflict-finished")
 }
+
+// TestPrefabMergeConflictMacOSScreenshots renders the Merge Conflict screen for a conflicted
+// *.prefab.yaml file on the real native macOS host and captures unresolved, resolved, and
+// finished screenshots for visual inspection.
+func TestPrefabMergeConflictMacOSScreenshots(t *testing.T) {
+	basePrefab := []byte(`version: 1
+name: slime
+components:
+  patrol:
+    speed: 32
+    turn_pause: 0.4
+  hurtbox:
+    w: 26
+    h: 16
+`)
+	minePrefab := []byte(`version: 1
+name: slime
+components:
+  patrol:
+    speed: 40
+    turn_pause: 0.4
+    turn_at_ledges: true
+  hurtbox:
+    w: 28
+    h: 16
+  jump:
+    height: 48
+`)
+	theirsPrefab := []byte(`version: 1
+name: slime
+components:
+  patrol:
+    speed: 28
+    turn_pause: 0.6
+  hurtbox:
+    w: 24
+    h: 16
+  sound:
+    hop: audio/slime_hop.ogg
+`)
+
+	ed, err := editor.New(nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ed.MergeCheckRunner = func(dir, scenePath string, doc *sceneformat.SceneDoc) ([]assetcheck.Problem, error) {
+		return nil, nil
+	}
+
+	if err := ed.OpenYAMLMergeConflictSession(editor.YAMLMergeConflictSessionConfig{
+		FilePath:    "prefabs/slime.prefab.yaml",
+		ProjectName: "dungeon-run",
+		FileName:    "slime.prefab.yaml",
+		Mine:        editor.MergeSideMeta{Branch: "feat/slime-balance", Author: "you", Commit: "4a1e8c2"},
+		Theirs:      editor.MergeSideMeta{Branch: "origin/main", Author: "mia", Commit: "8b31d9f", Message: "Tune slime pause and hop audio"},
+		BaseYAML:    basePrefab,
+		MineYAML:    minePrefab,
+		TheirsYAML:  theirsPrefab,
+	}); err != nil {
+		t.Fatalf("OpenYAMLMergeConflictSession: %v", err)
+	}
+	if err := ed.ResolveMergeConflict("components.hurtbox", editor.MergeChoiceTheirs); err != nil {
+		t.Fatal(err)
+	}
+	if err := ed.FocusMergeConflict("components.patrol"); err != nil {
+		t.Fatal(err)
+	}
+
+	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
+		return editor.EditorView(cx, ed)
+	}, nsgotest.Size(1440, 900))
+
+	if !app.Exists("id:merge-yaml-mine") || !app.Exists("id:merge-yaml-theirs") || !app.Exists("id:merge-yaml-result") {
+		t.Fatal("expected structured YAML MINE / THEIRS / RESULT views for prefab conflict")
+	}
+
+	app.Screenshot("prefab-conflict-unresolved")
+
+	app.Press("id:merge-take-all-agent")
+	app.Screenshot("prefab-conflict-resolved")
+
+	app.Press("id:merge-finish")
+	app.Screenshot("prefab-conflict-finished")
+}
