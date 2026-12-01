@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 	"unicode/utf8"
 
 	"github.com/nsgo-dev/game/pkg/editor"
@@ -473,6 +474,8 @@ func TestComposerContextRingBreakdownCompactAndStartFresh(t *testing.T) {
 // Covers all 8 @-mention picker groups, Tab cycling, Esc closing, click removal, and Backspace chip removal.
 func TestComposerPickerGroupsTabsKeysAndChipRemoval(t *testing.T) {
 	_, ed := setupComposerProject(t)
+	// The move below leaves the scene dirty, and mounting the view arms autosave's wall-clock debounce. Under -race the steps after the mount take longer than DefaultAutoSaveDelay, so the save lands during a press, bumps the files revision, rebuilds the chip row and the press reaches a button that is gone. Push autosave past the test so no save runs between its steps.
+	ed.AutoSaveDelay = time.Hour
 
 	// Add a history step and a playtest run so all groups have live items.
 	if err := ed.MoveObject("slime_01", 240, 376); err != nil {
