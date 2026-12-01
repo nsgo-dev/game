@@ -707,3 +707,44 @@ title: Vault
 		t.Fatalf("shadow builtin err = %v, want built in error", err)
 	}
 }
+
+func TestDialogueMixedUnsetVarsAndPlusPrecedence(t *testing.T) {
+	// Multiple unset variables with different expected kinds in one condition.
+	const unsetSrc = `
+title: Start
+---
+<<if $flag && $count > 0>>
+    Wrong branch.
+<<elseif !$flag && $count == 0 && $name == "">>
+    Mixed unset OK.
+<<else>>
+    Fallback.
+<<endif>>
+===
+`
+	script, err := dialogue.ParseYarn(unsetSrc)
+	if err != nil {
+		t.Fatalf("ParseYarn(unsetSrc): %v", err)
+	}
+	step, err := dialogue.NewRunner(script, dialogue.Options{}).Start("Start")
+	if err != nil || step.Kind != dialogue.StepLine || step.Line.Text != "Mixed unset OK." {
+		t.Fatalf("mixed unset step = (%+v, %v), want Mixed unset OK.", step, err)
+	}
+
+	// String '+' combined with a lower-precedence '==' must not silently evaluate as truthy concatenation.
+	const plusEqSrc = `
+title: Start
+---
+<<if "a" + "b" == "cd">>
+    Wrongly truthy.
+<<endif>>
+===
+`
+	badScript, err := dialogue.ParseYarn(plusEqSrc)
+	if err != nil {
+		t.Fatalf("ParseYarn(plusEqSrc): %v", err)
+	}
+	if step, err := dialogue.NewRunner(badScript, dialogue.Options{}).Start("Start"); err == nil {
+		t.Fatalf("expected type error for string + inside ==, got step %+v", step)
+	}
+}

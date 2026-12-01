@@ -9,6 +9,8 @@ import (
 	"strconv"
 	"strings"
 	"unicode/utf8"
+
+	"github.com/nsgo-dev/game/pkg/expr"
 )
 
 // ErrConstraint is the error a CellError wraps when a cell or row violates a
@@ -120,7 +122,16 @@ func checkFieldConstraints(fb fieldBinding, fv reflect.Value, rawText string) (s
 	tag := fb.constraints
 	isText := implementsTextMarshaler(fv.Type()) || implementsTextUnmarshaler(fv.Type())
 	var textVal string
-	if isText {
+	if fv.Type() == exprType {
+		isText = true
+		if fv.CanAddr() {
+			textVal = fv.Addr().Interface().(*expr.Expr).Source()
+		} else {
+			cp := reflect.New(exprType)
+			cp.Elem().Set(fv)
+			textVal = cp.Interface().(*expr.Expr).Source()
+		}
+	} else if isText {
 		if tm, ok := asTextMarshaler(fv); ok {
 			b, err := tm.MarshalText()
 			if err != nil {

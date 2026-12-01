@@ -325,3 +325,66 @@ func TestExprColumnTagValidation(t *testing.T) {
 		t.Fatal("ignored field with expr tag succeeded")
 	}
 }
+
+func TestExprColumnWithSchemaConstraints(t *testing.T) {
+	type constrainedSkill struct {
+		ID      string       `table:"id,key" schema:"required,minLength=1"`
+		Damage  *expr.Expr   `table:"damage,expr,vars=base|level" schema:"required,minLength=3"`
+		Bonuses []*expr.Expr `table:"bonuses,vars=level" schema:"minItems=1,maxItems=2"`
+	}
+
+	const validYAML = `version: 1
+rows:
+  - id: fireball
+    damage: base + level
+    bonuses: [level * 2]
+`
+	rows, err := datatable.LoadYAML[constrainedSkill]("skills.yaml", []byte(validYAML))
+	if err != nil || len(rows) != 1 {
+		t.Fatalf("LoadYAML(valid) = (%d rows, %v), want 1 row", len(rows), err)
+	}
+
+	// Missing required expression column fails with ErrConstraint.
+	const missingRequired = `version: 1
+rows:
+  - id: fireball
+    bonuses: [level * 2]
+`
+	if _, err := datatable.LoadYAML[constrainedSkill]("skills.yaml", []byte(missingRequired)); !errors.Is(err, datatable.ErrConstraint) {
+		t.Fatalf("missing required expr err = %v, want ErrConstraint", err)
+	}
+
+	// Short expression violates minLength constraint.
+	const shortExpr = `version: 1
+rows:
+  - id: fireball
+    damage: "1"
+    bonuses: [level * 2]
+`
+	if _, err := datatable.LoadYAML[constrainedSkill]("skills.yaml", []byte(shortExpr)); !errors.Is(err, datatable.ErrConstraint) {
+		t.Fatalf("minLength expr err = %v, want ErrConstraint", err)
+	}
+
+	// Slice minItems / maxItems constraints apply to []*expr.Expr.
+	const emptyBonuses = `version: 1
+rows:
+  - id: fireball
+    damage: base + level
+    bonuses: []
+`
+	if _, err := datatable.LoadYAML[constrainedSkill]("skills.yaml", []byte(emptyBonuses)); !errors.Is(err, datatable.ErrConstraint) {
+		t.Fatalf("minItems []*expr.Expr err = %v, want ErrConstraint", err)
+	}
+
+	// CheckFS enforces both expression parsing and schema constraints together.
+	reg := datatable.NewRegistry()
+	if err := datatable.RegisterRowType[constrainedSkill](reg, "data/skills.yaml"); err != nil {
+		t.Fatal(err)
+	}
+	fsys := fstest.MapFS{
+		"data/skills.yaml": &fstest.MapFile{Data: []byte(shortExpr)},
+	}
+	if problems := reg.CheckFS(fsys); len(problems) != 1 || problems[0].Line != 4 {
+		t.Fatalf("CheckFS(shortExpr) = %+v, want 1 problem on line 4", problems)
+	}
+}

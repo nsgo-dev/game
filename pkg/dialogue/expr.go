@@ -176,6 +176,44 @@ func evalDialogueExpr(d *dialogueExpr, env *exprEnv, preferBool bool) (any, erro
 				firstErr = err
 			}
 		}
+		// When multiple unset variables appear in the same expression with different
+		// expected kinds (e.g. <<if $flag && $count > 0>>), search per-variable kinds
+		// deterministically within a small bound.
+		const maxMixedUnsetVars = 6
+		if len(unset) > 1 && len(unset) <= maxMixedUnsetVars {
+			var search func(idx int, uniform bool, firstKind expr.Kind) (any, bool)
+			search = func(idx int, uniform bool, firstKind expr.Kind) (any, bool) {
+				if idx == len(unset) {
+					if uniform {
+						return nil, false
+					}
+					val, err := tryEval()
+					if err == nil {
+						return val, true
+					}
+					return nil, false
+				}
+				name := unset[idx]
+				for _, k := range order {
+					varKinds[name] = k
+					varVals[name] = zeroExprValue(k)
+					nextUniform := uniform
+					nextFirst := firstKind
+					if idx == 0 {
+						nextFirst = k
+					} else if k != firstKind {
+						nextUniform = false
+					}
+					if val, ok := search(idx+1, nextUniform, nextFirst); ok {
+						return val, true
+					}
+				}
+				return nil, false
+			}
+			if val, ok := search(0, true, 0); ok {
+				return val, nil
+			}
+		}
 	}
 
 	// Yarn allows '+' to concatenate strings with any value (e.g. "Result=" + $c).
@@ -481,6 +519,7 @@ func matchBareNodeArg(src string, openParen int) (string, int, bool) {
 }
 
 // splitTopLevelPlus splits src at top-level '+' tokens outside parentheses and string literals.
+// It returns nil if a lower-precedence operator appears at top level so precedence is never broken.
 func splitTopLevelPlus(src string) []string {
 	var parts []string
 	depth := 0
@@ -506,6 +545,10 @@ func splitTopLevelPlus(src string) []string {
 		case ')':
 			if depth > 0 {
 				depth--
+			}
+		case '?', ':', '|', '&', '=', '<', '>':
+			if depth == 0 {
+				return nil
 			}
 		case '+':
 			if depth == 0 {
