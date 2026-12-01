@@ -2,7 +2,7 @@
 version: 1
 files:
   - path: resources/level1.tmj
-    sha256: 72e1dbbc1f28efd505b6da975fcf7acbd8eab6dd102ddcb56c19d0baf4a629a1
+    sha256: 0f2cab02df7fa83bcb0ab736ad345139506b9bd15ff2081a2081a2995dd20542
   - path: resources/sprites.png
     sha256: 38d862ae601c7b7825f5e84f09e6a43a26b67082455f26adde22f4624ab9e149
   - path: resources/tileset.png
