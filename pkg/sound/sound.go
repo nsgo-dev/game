@@ -848,6 +848,9 @@ func (mu *Music) unblock() bool {
 }
 
 func (mu *Music) handleError(t *track, err error, isIntro bool) {
+	if t.done {
+		return
+	}
 	if errors.Is(err, audio.NotAllowed) {
 		t.playing = false
 		t.blocked = true
