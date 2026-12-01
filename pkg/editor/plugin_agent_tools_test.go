@@ -105,6 +105,19 @@ func TestRegisterPluginAgentToolsValidation(t *testing.T) {
 			want: `type "object"`,
 		},
 		{
+			name: "uppercase TYPE JSON schema key rejected",
+			plugin: editor.Plugin{
+				Name: "p", API: gameplugin.APIVersion,
+				AgentTools: []editor.AgentTool{{
+					Name:        "inspect",
+					Action:      editor.AgentRead,
+					InputSchema: json.RawMessage(`{"TYPE":"object"}`),
+					Run:         noopRun,
+				}},
+			},
+			want: `type "object"`,
+		},
+		{
 			name: "duplicate AgentTool name",
 			plugin: editor.Plugin{
 				Name: "p", API: gameplugin.APIVersion,
@@ -283,9 +296,15 @@ func TestPluginAgentToolsAndLifecycleSubscription(t *testing.T) {
 		t.Fatalf("tools[1] = %+v", tools[1])
 	}
 
-	// Command tool rejects unknown arguments and respects Enabled.
+	// Command tool rejects unknown arguments, trailing tokens, and respects Enabled.
 	if _, err := tools[1].Run(ed, json.RawMessage(`{"extra":1}`)); err == nil {
 		t.Fatal("expected error for unexpected arguments on command tool")
+	}
+	if _, err := tools[1].Run(ed, json.RawMessage(`{} ]`)); err == nil {
+		t.Fatal("expected error for trailing bracket on command tool")
+	}
+	if _, err := tools[1].Run(ed, json.RawMessage(`{} {}`)); err == nil {
+		t.Fatal("expected error for multiple JSON values on command tool")
 	}
 	cmdEnabled = false
 	if _, err := tools[1].Run(ed, json.RawMessage(`{}`)); !errors.Is(err, editor.ErrCommandDisabled) {
@@ -303,5 +322,39 @@ func TestPluginAgentToolsAndLifecycleSubscription(t *testing.T) {
 	_ = ed.Close()
 	if got, want := strings.Join(events, ","), "demo:on,demo:off,demo:on,demo:off"; got != want {
 		t.Fatalf("events = %q, want %q", got, want)
+	}
+}
+
+func TestSubscribePluginLifecycleReentrantUnsubscribe(t *testing.T) {
+	dir := writePluginProject(t)
+	ed, err := editor.New(nil, sceneformat.AtlasMap{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := ed.RegisterPlugin(editor.Plugin{
+		Name: "reent",
+		API:  gameplugin.APIVersion,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := ed.OpenProject(dir); err != nil {
+		t.Fatal(err)
+	}
+	var unsubSecond func()
+	secondCalls := 0
+	unsubFirst := ed.SubscribePluginLifecycle(func(_ string, _ bool) {
+		if unsubSecond != nil {
+			unsubSecond()
+		}
+	})
+	defer unsubFirst()
+	unsubSecond = ed.SubscribePluginLifecycle(func(_ string, _ bool) {
+		secondCalls++
+	})
+	if err := ed.SetPluginEnabled("reent", true); err != nil {
+		t.Fatal(err)
+	}
+	if secondCalls != 0 {
+		t.Fatalf("unsubscribed second listener was called %d times, want 0", secondCalls)
 	}
 }

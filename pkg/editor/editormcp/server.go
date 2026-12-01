@@ -282,7 +282,7 @@ func New(ed *editor.Editor, opts Options) *Server {
 	})
 	s.sdk.AddReceivingMiddleware(gateMCPApps)
 	for _, t := range builtinTools() {
-		if err := s.registerTool(t); err != nil {
+		if _, err := s.registerTool(t); err != nil {
 			panic(err)
 		}
 	}
@@ -373,42 +373,44 @@ func (e *serverToolExecutor) CallTool(ctx context.Context, name string, args jso
 
 // AddTool adds t to the server, which tells connected clients the tool list changed. It refuses a tool without a name or a handler, with an invalid input schema, or with a name already on the server.
 func (s *Server) AddTool(t Tool) error {
-	if err := s.registerTool(t); err != nil {
+	if _, err := s.registerTool(t); err != nil {
 		return err
 	}
 	s.syncTools(false)
 	return nil
 }
 
-func (s *Server) registerTool(t Tool) error {
+func (s *Server) registerTool(t Tool) (Tool, error) {
 	if t.Name == "" || !validToolName(t.Name) {
-		return fmt.Errorf("editormcp: tool name %q must be 1 to 128 letters, digits, '_', '-' or '.'", t.Name)
+		return Tool{}, fmt.Errorf("editormcp: tool name %q must be 1 to 128 letters, digits, '_', '-' or '.'", t.Name)
 	}
 	if t.Handler == nil {
-		return fmt.Errorf("editormcp: tool %s needs a handler", t.Name)
+		return Tool{}, fmt.Errorf("editormcp: tool %s needs a handler", t.Name)
 	}
 	if !t.Action.Valid() {
-		return fmt.Errorf("editormcp: tool %s must specify a valid action (read, edit, create, delete, run, or code), got %q", t.Name, t.Action)
+		return Tool{}, fmt.Errorf("editormcp: tool %s must specify a valid action (read, edit, create, delete, run, or code), got %q", t.Name, t.Action)
 	}
 	schema := t.InputSchema
 	if len(schema) == 0 {
 		schema = json.RawMessage(`{"type":"object"}`)
 	}
-	var obj struct {
-		Type string `json:"type"`
+	var obj map[string]json.RawMessage
+	var typ string
+	if err := json.Unmarshal(schema, &obj); err != nil || obj == nil {
+		return Tool{}, fmt.Errorf("editormcp: tool %s: input schema must be a JSON Schema object with type \"object\"", t.Name)
 	}
-	if err := json.Unmarshal(schema, &obj); err != nil || obj.Type != "object" {
-		return fmt.Errorf("editormcp: tool %s: input schema must be a JSON Schema object with type \"object\"", t.Name)
+	if rawType, ok := obj["type"]; !ok || json.Unmarshal(rawType, &typ) != nil || typ != "object" {
+		return Tool{}, fmt.Errorf("editormcp: tool %s: input schema must be a JSON Schema object with type \"object\"", t.Name)
 	}
 	t.InputSchema = slices.Clone(schema)
 	s.mu.Lock()
 	if _, dup := s.tools[t.Name]; dup {
 		s.mu.Unlock()
-		return fmt.Errorf("editormcp: tool %s is already on the server", t.Name)
+		return Tool{}, fmt.Errorf("editormcp: tool %s is already on the server", t.Name)
 	}
 	s.tools[t.Name] = t
 	s.mu.Unlock()
-	return nil
+	return t, nil
 }
 
 // RemoveTool removes the tool named name, if the server has it, which tells connected clients the tool list changed.

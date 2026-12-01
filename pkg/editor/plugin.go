@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"maps"
 	"reflect"
 	"slices"
@@ -744,10 +745,12 @@ func validateAgentToolSchema(schema json.RawMessage) error {
 	if len(schema) == 0 {
 		return nil
 	}
-	var obj struct {
-		Type string `json:"type"`
+	var obj map[string]json.RawMessage
+	if err := json.Unmarshal(schema, &obj); err != nil || obj == nil {
+		return errors.New(`input schema must be a JSON Schema object with type "object"`)
 	}
-	if err := json.Unmarshal(schema, &obj); err != nil || obj.Type != "object" {
+	var typ string
+	if rawType, ok := obj["type"]; !ok || json.Unmarshal(rawType, &typ) != nil || typ != "object" {
 		return errors.New(`input schema must be a JSON Schema object with type "object"`)
 	}
 	return nil
@@ -1427,7 +1430,7 @@ func validateEmptyAgentArgs(args json.RawMessage) error {
 	if err := dec.Decode(&empty); err != nil {
 		return fmt.Errorf("arguments: %v", err)
 	}
-	if dec.More() {
+	if _, err := dec.Token(); err != io.EOF {
 		return errors.New("arguments: more than one JSON value")
 	}
 	return nil

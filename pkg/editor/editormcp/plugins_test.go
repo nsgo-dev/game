@@ -515,3 +515,34 @@ func TestPluginAgentToolsAutomationChildScopes(t *testing.T) {
 		t.Fatal("expected plugin.lateon.ping to be unregistered after Undo turned lateon off")
 	}
 }
+
+func TestAddToolRejectsUppercaseSchemaTypeAndClosedRegisterAutomation(t *testing.T) {
+	f := openFixture(t)
+	var s *editormcp.Server
+	f.ed.RunHeadless(func() {
+		s = editormcp.New(f.ed, editormcp.Options{})
+	})
+
+	err := s.AddTool(editormcp.Tool{
+		Name:        "plugin.bad.schema",
+		Action:      editormcp.ActionRead,
+		InputSchema: json.RawMessage(`{"TYPE":"object"}`),
+		Handler: func(context.Context, *editormcp.Call) (*editormcp.Result, error) {
+			return &editormcp.Result{Text: "ok"}, nil
+		},
+	})
+	if err == nil || !strings.Contains(err.Error(), `type "object"`) {
+		t.Fatalf("AddTool(uppercase TYPE) = %v, want type \"object\" error", err)
+	}
+
+	f.ed.RunHeadless(func() { _ = s.Close() })
+
+	var regErr error
+	nsgotest.Start(t, func(cx *core.Scope) core.Node {
+		regErr = s.RegisterAutomation(cx)
+		return core.View{}
+	})
+	if regErr == nil || !strings.Contains(regErr.Error(), "closed") {
+		t.Fatalf("RegisterAutomation after Close = %v, want closed error", regErr)
+	}
+}

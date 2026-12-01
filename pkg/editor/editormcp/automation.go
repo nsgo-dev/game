@@ -31,6 +31,9 @@ func (s *Server) RegisterAutomation(cx *core.Scope) error {
 	if s == nil || cx == nil {
 		return nil
 	}
+	if s.isClosed() {
+		return errors.New("editormcp: the editor's server is closed")
+	}
 	s.disposeAllPluginAutomation()
 	s.autoScope = cx
 	if s.autoPluginScopes == nil {

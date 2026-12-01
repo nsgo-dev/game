@@ -100,13 +100,10 @@ func (s *Server) registerPluginTools(pluginName string) []Tool {
 	)
 	for _, pt := range pts {
 		t := s.pluginMCPTool(pluginName, pt)
-		if err := s.registerTool(t); err != nil {
+		stored, err := s.registerTool(t)
+		if err != nil {
 			continue
 		}
-		// Read back the normalized tool (with defaulted InputSchema).
-		s.mu.Lock()
-		stored := s.tools[t.Name]
-		s.mu.Unlock()
 		addedNames = append(addedNames, stored.Name)
 		addedTools = append(addedTools, stored)
 	}
