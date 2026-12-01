@@ -119,6 +119,54 @@ func TestCustomFunctionEnvironmentOverride(t *testing.T) {
 	}
 }
 
+func TestConcurrentEvaluationKeepsBuiltinRegistryStable(t *testing.T) {
+	parsed, err := expr.Parse("floor(1.9) + round(1.9) + abs(-3) + min(4, 5) + max(4, 5) + clamp(7, 0, 6) + level()", nil, map[string]expr.Func{
+		"level": {Result: expr.KindNumber, Call: func([]expr.Value) (expr.Value, error) { return expr.Number(1), nil }},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Keep one shared environment and expression to exercise the immutable
+	// parsed registry under concurrent evaluation. Every builtin entry is an
+	// intentionally wrong runtime shadow; custom functions remain overridable.
+	env := &expr.Env{Funcs: map[string]expr.Func{
+		"floor": {Call: func([]expr.Value) (expr.Value, error) { return expr.Number(100), nil }},
+		"round": {Call: func([]expr.Value) (expr.Value, error) { return expr.Number(100), nil }},
+		"abs":   {Call: func([]expr.Value) (expr.Value, error) { return expr.Number(100), nil }},
+		"min":   {Call: func([]expr.Value) (expr.Value, error) { return expr.Number(100), nil }},
+		"max":   {Call: func([]expr.Value) (expr.Value, error) { return expr.Number(100), nil }},
+		"clamp": {Call: func([]expr.Value) (expr.Value, error) { return expr.Number(100), nil }},
+		"level": {Call: func([]expr.Value) (expr.Value, error) { return expr.Number(2), nil }},
+	}}
+	const want = 23.0
+	const workers = 16
+	const iterations = 100
+	var wg sync.WaitGroup
+	errs := make(chan error, workers)
+	for i := 0; i < workers; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for j := 0; j < iterations; j++ {
+				got, err := parsed.Number(env)
+				if err != nil {
+					errs <- err
+					return
+				}
+				if got != want {
+					errs <- fmt.Errorf("got %v, want %v", got, want)
+					return
+				}
+			}
+		}()
+	}
+	wg.Wait()
+	close(errs)
+	for err := range errs {
+		t.Fatal(err)
+	}
+}
+
 func TestBoolAndStringResults(t *testing.T) {
 	e, err := expr.Parse("hp > 0 && hp < max", []string{"hp", "max"}, nil)
 	if err != nil {

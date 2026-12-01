@@ -17,4 +17,4 @@ Each call node records whether its function came from the builtin registry creat
 
 ## Consequences
 
-Expressions retain the documented stable builtin behavior even when an environment map contains same-named entries. Custom functions continue to use `Env.Funcs` for runtime binding. The call node carries one immutable boolean and tests exercise all six builtins plus a custom override.
+Expressions retain the documented stable builtin behavior even when an environment map contains same-named entries. Custom functions continue to use `Env.Funcs` for runtime binding. The call node carries one immutable boolean, and tests exercise all six builtins plus a custom override both sequentially and under concurrent evaluation.
