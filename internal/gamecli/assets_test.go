@@ -314,14 +314,14 @@ func TestAssetsRereadsAnEditedSidecar(t *testing.T) {
 	if err := os.WriteFile(sidecar, []byte("version: 1\nimage:\n  slice: {width: 4, height: 4}\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	runAssets("built atlas assets/ui\n1 built, 1 up to date\n")
+	runAssets("built atlas assets/ui\nbuilt manifest gen/assets_gen.go\n2 built, 0 up to date\n")
 	if got := frames(); got != `"dot_0.png" "dot_1.png" "dot_3.png"` {
 		t.Fatalf("frames after slicing into 4x4 cells: %s", got)
 	}
 	if err := os.WriteFile(sidecar, []byte("version: 1\nimage:\n  slice: {width: 4, height: 4, count: 2}\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	runAssets("built atlas assets/ui\n1 built, 1 up to date\n")
+	runAssets("built atlas assets/ui\nbuilt manifest gen/assets_gen.go\n2 built, 0 up to date\n")
 	if got := frames(); got != `"dot_0.png" "dot_1.png"` {
 		t.Fatalf("frames after editing the count to 2: %s", got)
 	}
