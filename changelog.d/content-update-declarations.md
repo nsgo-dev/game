@@ -5,5 +5,5 @@
 
 ### Changed
 
-- `game/inventory`: the catalog format version is now 2 and adds content-update declarations used by the new content-aware restore APIs (#1540).
-- `game/quest`: the quest-book format version is now 2 and adds content-update declarations used by the new content-aware restore APIs (#1540).
+- `game/inventory`: `NewCatalog` now writes version 2 catalogs, which add the `renamed` and `retired` declarations the new content-aware restore APIs use (#1540).
+- `game/quest`: `Encode` now writes version 2 quest books, which add the `renamed` and `retired` declarations the new content-aware restore APIs use (#1540).
