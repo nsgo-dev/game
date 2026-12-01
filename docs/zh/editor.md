@@ -991,7 +991,7 @@ editor:
   plugins: [health]
 ```
 
-已注册但未被当前项目列出的插件保持关闭；`editor.plugins` 的顺序就是插件面板和工具出现的顺序。`OpenProject` 会在状态栏中列出项目要求、但本程序编译时没有包含的插件（`MissingPlugins`）。`go tool game editor` 不注册任何插件，也不注册任何组件类型，因此有自己插件的游戏要构建自己的编辑器命令。`go tool game generate editor` 会在游戏的 `main` 包中写出一个这样的命令，它带 `gameeditor` 标签构建、代替游戏本身，用游戏的 `Components` 和插件调用 `editorcmd.Main`，`go tool game editor` 会在项目上运行它（[命令行](cli.md#generate)）。`editorcmd` 包是两者共用的命令行：`New(Options)` 用给定的组件类型、插件、名称和库构建编辑器并设置 `ProjectAssets`，按这些组件类型以及注册表本身没有注册的内置物理组件（`body2d`、`collider2d`、`trigger2d` 及其 3D 形式）检查场景，`Open(ed, args)` 像 `go tool game editor` 一样打开项目、场景或剪辑，`Main` 和 `Run` 解析命令行，没有参数时打开工作目录中的项目，并显示窗口，窗口大小为 1120×680 点，除非 `Options.WindowWidth` 和 `Options.WindowHeight` 设置了其他大小。手写的编辑器命令也以同样的方式调用 `editorcmd.Main`：
+已注册但未被当前项目列出的插件保持关闭；`editor.plugins` 的顺序就是插件面板和工具出现的顺序。`OpenProject` 会在状态栏中报告项目要求、但本程序未内置的插件（`MissingPlugins`）以及因 API 或引擎版本不兼容而无法运行的插件（`PluginProblems`）。`go tool game editor` 不注册任何插件，也不注册任何组件类型，因此有自己插件的游戏要构建自己的编辑器命令。`go tool game generate editor` 会在游戏的 `main` 包中写出一个这样的命令，它带 `gameeditor` 标签构建、代替游戏本身，用游戏的 `Components` 和插件调用 `editorcmd.Main`，`go tool game editor` 会在项目上运行它（[命令行](cli.md#generate)）。`editorcmd` 包是两者共用的命令行：`New(Options)` 用给定的组件类型、插件、名称和库构建编辑器并设置 `ProjectAssets`，按这些组件类型以及注册表本身没有注册的内置物理组件（`body2d`、`collider2d`、`trigger2d` 及其 3D 形式）检查场景，`Open(ed, args)` 像 `go tool game editor` 一样打开项目、场景或剪辑，`Main` 和 `Run` 解析命令行，没有参数时打开工作目录中的项目，并显示窗口，窗口大小为 1120×680 点，除非 `Options.WindowWidth` 和 `Options.WindowHeight` 设置了其他大小。手写的编辑器命令也以同样的方式调用 `editorcmd.Main`：
 
 ```go
 // cmd/editor/main.go：游戏自己的编辑器命令。
@@ -1002,13 +1002,15 @@ func main() {
 		Components:     health.Components(),
 		Plugins:        []editor.Plugin{healthplugin.Plugin()},
 		AppName:        "Field Medic Editor",
-		RequirePlugins: true, // 项目列出本命令没有的插件时拒绝打开
+		RequirePlugins: true, // 项目存在缺失或不兼容插件（PluginProblems）时拒绝打开
 	})
 }
 ```
 
-`editor.Plugin` 有一个 `Name`，规则与 `game.yaml` 中其他名称相同（不含空白和控制字符），以及以下扩展列表：
+`editor.Plugin` 声明插件标识、兼容性约束、扩展列表和生命周期回调：
 
+- **标识与兼容性（`Name`、`Module`、`API`、`Engine`，#1273）**：`Name` 的规则与 `game.yaml` 中其他名称相同（不含空白和控制字符）。`Module` 是插件的 Go 模块路径（例如 `"example.com/healthkit"`）；插件不手写版本字段，版本一律来自 `go.mod`，通过 `Editor.PluginVersion(name)` 从 `runtime/debug.ReadBuildInfo` 读取（本地 `replace` 或主模块返回 `"(devel)"`）。`API` 必须等于 `gameplugin.APIVersion`，不匹配时 `RegisterPlugin` 返回包装 `ErrPluginAPIMismatch` 的错误。`Engine` 是针对 `github.com/nsgo-dev/game` 的可选语义版本约束（例如 `">=0.4.0 <0.5.0"`），`RegisterPlugin` 使用 `internal/semver` 解析并校验当前链接的引擎版本，不满足时返回包装 `ErrPluginEngineUnsatisfied` 的错误（`"(devel)"` 引擎构建会在校验约束语法后跳过版本比较并在状态栏记录提示）。兼容性失败会被记录下来，使 `Editor.PluginProblems()` 按项目顺序报告 `PluginProblemMissing`、`PluginProblemAPIMismatch` 和 `PluginProblemEngineUnsatisfied`；`MissingPlugins()` 保留为仅筛选 `PluginProblemMissing` 的薄包装，`editorcmd.Options.RequirePlugins` 在 `PluginProblems()` 非空时拒绝打开项目。
+- **生命周期与事件（`OnEnable`、`OnDisable`、`Events`，#1273）**：编辑器在每次打开项目、编辑项目、撤销/重做、安装或移除库包、关闭项目或关闭编辑器（`Editor.Close` / `EditorView` 清理）后重新计算启用集合，对停用的插件按项目逆序调用 `OnDisable(ed)`，对启用的插件按项目顺序调用 `OnEnable(ed)`，每次状态切换恰好触发一次（包括重新打开同一个项目）。如果 `OnEnable` 返回错误，编辑器会在当前会话中停用该插件而不修改 `game.yaml`，并在状态栏报告错误。插件启用期间，`Events(ed, ev)` 会在每次变更生效后在编辑器 goroutine 上接收 `Event{Kind, Scene}` 通知（不得阻塞）：`EventProjectOpened`、`EventSceneOpened`（`Scene` 为项目相对路径）、`EventSceneSaved`（`Scene` 为项目相对路径）、`EventSelectionChanged`、`EventPlayStarted`、`EventPlayStopped` 与 `EventProjectEdited`。
 - **面板**（`Panel`）：停靠在视口左侧（`DockLeft`，位于资源浏览器之后）、检查器右侧（`DockRight`）或视口下方（`DockBottom`）的视图，上方显示其 `Title`。`View(cx, ed, rev)` 在面板出现时构建一次，只要其插件处于启用状态，面板就保持挂载并保留其状态，不受其他面板增减的影响；与编辑器自带的面板一样，它在响应式函数中读取 `rev`，以跟随编辑器状态的每一次变化。没有面板的停靠区不占空间。
 - **检查器**（`Inspector`）：检查器用 `View(cx, ed, rev, objectID)` 在组件标题下方绘制 `Component` 指定的组件，取代该组件的通用字段。`Editor.ComponentField` 读取一个字段；场景未设置该字段时返回其注册的默认值，对象没有该组件时返回 false。与通用字段一样，检查器的控件应在 `Playing` 返回 true 时禁用，编辑器拒绝的编辑应通过 `Editor.Report` 显示在状态栏中。两个已启用的插件绘制同一个组件时，`editor.plugins` 中排在前面的插件生效。
 - **工具**（`PluginTool`）：在 **View > Tools** 与 **命令面板（`⌘K`）** 中列出的自定义工具，根据所实现的钩子在 2D 和/或 3D 视口中生效。当它是当前工具时（`SetPluginTool`，此时 `Tool` 为 `ToolPlugin`）：
@@ -1032,9 +1034,9 @@ func main() {
 | 游戏（`main`） | 组件包 | 用 `sceneformat.ParseWith` 和注册表加载场景 |
 | `cmd/editor` | `editor`、组件包和插件包 | 注册组件类型和插件，然后打开项目 |
 
-`game.yaml` 在 `editor.plugins` 下列出插件，因此游戏的编辑器打开项目时插件总是启用的。不应在缺少插件时启动的编辑器命令，设置 `editorcmd.Options.RequirePlugins`，或在 `OpenProject` 之后检查 `MissingPlugins`，不为空就失败退出。项目有 `cmd/editor` main 包时，`go tool game editor` 会用 `go run ./cmd/editor` 运行该命令，就像运行 `game generate editor` 写出的命令一样，并把同样的命令行（`-library` 以及项目、场景文件、剪辑和对象 ID）传给它，所以 `cmd/editor` 应当用 `editorcmd.Main` 或 `editorcmd.Run` 解析命令行。没有导入 `editorcmd` 的 `cmd/editor` 不会被运行：`go tool game editor` 会说明这一点，并自己打开项目。
+`game.yaml` 在 `editor.plugins` 下列出插件，因此游戏的编辑器打开项目时插件总是启用的。不应在插件缺失或不兼容时启动的编辑器命令，设置 `editorcmd.Options.RequirePlugins`，或在 `OpenProject` 之后检查 `PluginProblems`，不为空就失败退出。项目有 `cmd/editor` main 包时，`go tool game editor` 会用 `go run ./cmd/editor` 运行该命令，就像运行 `game generate editor` 写出的命令一样，并把同样的命令行（`-library` 以及项目、场景文件、剪辑和对象 ID）传给它，所以 `cmd/editor` 应当用 `editorcmd.Main` 或 `editorcmd.Run` 解析命令行。没有导入 `editorcmd` 的 `cmd/editor` 不会被运行：`go tool game editor` 会说明这一点，并自己打开项目。
 
-[Field Medic](https://github.com/nsgo-dev/game/tree/main/examples/fieldmedic)（`examples/fieldmedic`）就是按这种方式组织的可运行游戏。它的病人带有 `health` 组件（`health` 包），它的 `cmd/editor` 注册了 `health` 插件（`healthplugin` 包）：一个停靠在检查器右侧的 Ward 面板，列出每个病人的生命值，其中的 Heal All 按钮在 `Editor.History` 上执行一个可撤销步骤，一次治好所有病人；一个 `health` 组件的检查器，带生命值和上限两个字段以及剩余生命值的条形图；以及一个 Admit 工具，在视口按下处放置一个病人，并在工具启用时为每个病人画出轮廓。它的测试在编辑器中打开游戏自己的项目，操作面板、检查器和工具。编辑器自身的测试中也有一个更小的 `health` 插件（`pkg/editor/plugin_test.go`）。
+[Field Medic](https://github.com/nsgo-dev/game/tree/main/examples/fieldmedic)（`examples/fieldmedic`）就是按这种方式组织的可运行游戏。它的病人带有 `health` 组件（`health` 包），它的 `cmd/editor` 注册了 `health` 插件（`healthplugin` 包，声明了 `Module: health.Module` 与 `API: gameplugin.APIVersion`）：一个停靠在检查器右侧的 Ward 面板，列出每个病人的生命值，其中的 Heal All 按钮在 `Editor.History` 上执行一个可撤销步骤，一次治好所有病人；一个 `health` 组件的检查器，带生命值和上限两个字段以及剩余生命值的条形图；以及一个 Admit 工具，在视口按下处放置一个病人，并在工具启用时为每个病人画出轮廓。它的测试在编辑器中打开游戏自己的项目，操作面板、检查器和工具。编辑器自身的测试中也有一个更小的 `health` 插件（`pkg/editor/plugin_test.go`）。
 
 ## 库面板（#493）
 

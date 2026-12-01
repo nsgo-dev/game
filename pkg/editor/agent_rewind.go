@@ -322,6 +322,7 @@ func (e *Editor) finalizeTurnCheckpoint(turnID string) {
 					if enc, err := project.Encode(f); err == nil {
 						e.projectSaved = enc
 					}
+					e.syncPluginLifecycle()
 					e.syncAudioMixer()
 					e.recordProjectDiskSnapshot(e.ProjectPath, data)
 				}
@@ -1178,6 +1179,7 @@ func (e *Editor) syncEditorAfterFileRestore(
 		e.Project = fallbackProject.Clone()
 		e.projectSaved = slices.Clone(fallbackProjectSaved)
 		e.syncAudioMixer()
+		e.syncPluginLifecycle()
 	}
 
 	// Reload active open scene if its file was restored on disk, or restore in-memory doc snapshot

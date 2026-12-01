@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/nsgo-dev/game/pkg/editor"
+	"github.com/nsgo-dev/game/pkg/gameplugin"
 	"github.com/nsgo-dev/game/pkg/project"
 	"github.com/nsgo-dev/game/pkg/sceneformat"
 	"github.com/nsgo-dev/nsgo/core"
@@ -73,6 +74,7 @@ func TestProjectSettingsPanelEditSaveSyncAndUndo(t *testing.T) {
 	}
 	if err := ed.RegisterPlugin(editor.Plugin{
 		Name: "tools",
+		API:  gameplugin.APIVersion,
 		Panels: []editor.Panel{{
 			ID:    "info",
 			Title: "Tools Info",

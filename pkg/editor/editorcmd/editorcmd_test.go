@@ -13,6 +13,7 @@ import (
 	"github.com/nsgo-dev/game/pkg/datatable"
 	"github.com/nsgo-dev/game/pkg/editor"
 	"github.com/nsgo-dev/game/pkg/editor/editorcmd"
+	"github.com/nsgo-dev/game/pkg/gameplugin"
 	"github.com/nsgo-dev/game/pkg/sceneformat"
 	"github.com/nsgo-dev/nsgo/core"
 	"github.com/nsgo-dev/nsgo/nsgotest"
@@ -213,6 +214,37 @@ func TestRunRequirePluginsRefusesAProjectListingPluginsItLacks(t *testing.T) {
 	var shown *editor.Editor
 	if err := editorcmd.Run([]string{dir}, editorcmd.Options{}, &stderr, func(ed *editor.Editor) { shown = ed }); err != nil || shown == nil {
 		t.Fatalf("Run without RequirePlugins = %v, showed %v", err, shown)
+	}
+}
+
+func TestRunRequirePluginsRefusesAPIMismatchAndExposesPluginProblems(t *testing.T) {
+	dir := writeProject(t, map[string]string{
+		"game.yaml":              gameYAML + "editor:\n  plugins: [stale, terrain]\n",
+		"scenes/room.scene.yaml": "version: 2\nname: Room\nlayers: []\n",
+	})
+	stale := editor.Plugin{
+		Name:   "stale",
+		Module: "example.com/stale",
+		API:    gameplugin.APIVersion + 1,
+	}
+	var stderr bytes.Buffer
+	err := editorcmd.Run([]string{dir}, editorcmd.Options{
+		Plugins:        []editor.Plugin{stale},
+		RequirePlugins: true,
+	}, &stderr, func(*editor.Editor) { t.Error("shown") })
+	if err == nil || !strings.Contains(err.Error(), "stale") || !strings.Contains(err.Error(), "API") || !strings.Contains(err.Error(), "terrain") {
+		t.Fatalf("Run with RequirePlugins = %v, want error naming stale API mismatch and missing terrain", err)
+	}
+
+	var shown *editor.Editor
+	if err := editorcmd.Run([]string{dir}, editorcmd.Options{
+		Plugins: []editor.Plugin{stale},
+	}, &stderr, func(ed *editor.Editor) { shown = ed }); err != nil || shown == nil {
+		t.Fatalf("Run without RequirePlugins = %v, showed %v", err, shown)
+	}
+	probs := shown.PluginProblems()
+	if len(probs) != 2 || probs[0].Kind != editor.PluginProblemAPIMismatch || probs[1].Kind != editor.PluginProblemMissing {
+		t.Fatalf("PluginProblems = %+v, want [APIMismatch, Missing]", probs)
 	}
 }
 

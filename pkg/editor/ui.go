@@ -129,6 +129,7 @@ func EditorView(cx *core.Scope, ed *Editor) core.Node {
 		if ed.Playing() {
 			_ = ed.Stop()
 		}
+		ed.disableAllPlugins()
 		if ed.scope == cx {
 			ed.AttachScope(nil)
 		}

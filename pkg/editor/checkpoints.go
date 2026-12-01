@@ -1559,6 +1559,7 @@ func (e *Editor) applyRestoredProjectState(st fileRestoreState) {
 	e.Project = st.projDoc.Clone()
 	e.projectSaved = append([]byte(nil), st.projSaved...)
 	e.syncAudioMixer()
+	e.syncPluginLifecycle()
 	if st.existed {
 		e.recordProjectDiskSnapshot(st.absPath, st.bytes)
 	} else {
@@ -1593,6 +1594,7 @@ func (e *Editor) syncOpenDocumentsFromRestoredFile(relPath, absPath string, data
 				e.Project = pf
 				e.projectSaved = enc
 				e.syncAudioMixer()
+				e.syncPluginLifecycle()
 				e.recordProjectDiskSnapshot(absPath, data)
 			}
 		}

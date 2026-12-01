@@ -1318,6 +1318,7 @@ func (e *Editor) applyTurnFileLive(tf *turnFile, sceneDoc *sceneformat.SceneDoc,
 		if proj != nil {
 			e.Project = proj.Clone()
 			e.invalidateProjectIndex()
+			e.syncPluginLifecycle()
 		}
 
 	case TurnFileDataTable:
@@ -2184,6 +2185,7 @@ func (e *Editor) revertMultiFileAgentTurn() error {
 			if tf.beforeProj != nil {
 				e.Project = tf.beforeProj.Clone()
 				e.invalidateProjectIndex()
+				e.syncPluginLifecycle()
 			}
 		case TurnFileDataTable:
 			if e.table != nil && e.dataTableMatchPath(e.table.path) == tf.rel && tf.beforeTable != nil {

@@ -89,17 +89,28 @@ func (e *Editor) applyPackChange(dir string, c *library.Change, done string) err
 			}
 		}
 	}
+	e.suppressPluginSync = true
 	e.History.Clear()
+	e.suppressPluginSync = false
 	e.filesRev++
 	e.assetsRev++
 	e.rebuildAllInactiveTabs()
 	e.invalidateProjectIndex()
+	enableErrs := e.syncPluginLifecycle()
 	e.dropStalePluginTool()
+	e.dropStaleFocusedPluginPanel()
 	e.Status = done
 	if missing := e.MissingPlugins(); len(missing) > 0 {
 		e.Status += "; plugins not built into this editor: " + strings.Join(missing, ", ")
 	}
+	if otherProblems := e.nonMissingPluginProblems(); len(otherProblems) > 0 {
+		e.Status += "; " + formatPluginProblems(otherProblems)
+	}
+	if len(enableErrs) > 0 {
+		e.Status += "; " + strings.Join(enableErrs, "; ")
+	}
 	e.notify()
+	e.emitPluginEvent(Event{Kind: EventProjectEdited})
 	return nil
 }
 

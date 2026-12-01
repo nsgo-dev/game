@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/nsgo-dev/game/pkg/editor"
+	"github.com/nsgo-dev/game/pkg/gameplugin"
 	"github.com/nsgo-dev/game/pkg/project"
 	"github.com/nsgo-dev/game/pkg/sceneformat"
 	"github.com/nsgo-dev/nsgo/core"
@@ -46,6 +47,7 @@ func intField(ed *editor.Editor, id, field string) int {
 func healthPlugin(draws *int) editor.Plugin {
 	return editor.Plugin{
 		Name: "health",
+		API:  gameplugin.APIVersion,
 		Panels: []editor.Panel{{
 			ID:    "overview",
 			Title: "Health",
@@ -490,6 +492,7 @@ func TestRegisterPluginRefusesInvalidPlugins(t *testing.T) {
 	}
 	for name, p := range cases {
 		t.Run(name, func(t *testing.T) {
+			p.API = gameplugin.APIVersion
 			ed := newTestEditor(t)
 			if err := ed.RegisterPlugin(p); err == nil {
 				t.Fatal("RegisterPlugin succeeded")
@@ -503,7 +506,7 @@ func TestRegisterPluginRefusesInvalidPlugins(t *testing.T) {
 	if err := ed.RegisterPlugin(healthPlugin(nil)); err != nil {
 		t.Fatal(err)
 	}
-	if err := ed.RegisterPlugin(editor.Plugin{Name: "health"}); err == nil {
+	if err := ed.RegisterPlugin(editor.Plugin{Name: "health", API: gameplugin.APIVersion}); err == nil {
 		t.Fatal("a second plugin named health was registered")
 	}
 }
@@ -524,8 +527,8 @@ func TestPluginPanelsDockLeftAndBelow(t *testing.T) {
 	}
 	ed := newTestEditor(t)
 	for _, p := range []editor.Plugin{
-		{Name: "outline", Panels: []editor.Panel{{ID: "tree", Title: "Outline", Dock: editor.DockLeft, View: text("outline-tree")}}},
-		{Name: "console", Panels: []editor.Panel{{ID: "log", Title: "Console", Dock: editor.DockBottom, View: text("console-log")}}},
+		{Name: "outline", API: gameplugin.APIVersion, Panels: []editor.Panel{{ID: "tree", Title: "Outline", Dock: editor.DockLeft, View: text("outline-tree")}}},
+		{Name: "console", API: gameplugin.APIVersion, Panels: []editor.Panel{{ID: "log", Title: "Console", Dock: editor.DockBottom, View: text("console-log")}}},
 	} {
 		if err := ed.RegisterPlugin(p); err != nil {
 			t.Fatal(err)
@@ -595,6 +598,7 @@ func TestComponentFieldNeedsTheComponent(t *testing.T) {
 func medicPlugin() editor.Plugin {
 	return editor.Plugin{
 		Name: "medic",
+		API:  gameplugin.APIVersion,
 		Inspectors: []editor.Inspector{{
 			Component: "health",
 			View: func(*core.Scope, *editor.Editor, *core.Signal[uint64], string) core.Node {
@@ -707,7 +711,7 @@ func TestReportShowsAPluginsRefusedEdit(t *testing.T) {
 func TestPluginPanelsStayMountedWhileOthersComeAndGo(t *testing.T) {
 	builds := map[string]int{}
 	panel := func(name string) editor.Plugin {
-		return editor.Plugin{Name: name, Panels: []editor.Panel{{
+		return editor.Plugin{Name: name, API: gameplugin.APIVersion, Panels: []editor.Panel{{
 			ID:    "main",
 			Title: name,
 			Dock:  editor.DockRight,

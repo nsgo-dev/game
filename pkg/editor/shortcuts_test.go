@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/nsgo-dev/game/pkg/editor"
+	"github.com/nsgo-dev/game/pkg/gameplugin"
 	"github.com/nsgo-dev/nsgo/core"
 	"github.com/nsgo-dev/nsgo/nsgotest"
 )
@@ -322,6 +323,7 @@ func TestShortcutsPluginCommandsAppearRebindAndReset(t *testing.T) {
 	pingCount := 0
 	if err := ed.RegisterPlugin(editor.Plugin{
 		Name: "tools",
+		API:  gameplugin.APIVersion,
 		Commands: []editor.PluginCommand{{
 			ID:       "ping",
 			Label:    "Ping Plugin",

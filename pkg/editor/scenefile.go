@@ -318,6 +318,7 @@ func (e *Editor) Save() error {
 		e.recordSaveSucceededFor(e.activeTabID(), false)
 		e.Status = "Saved scene"
 		e.notify()
+		e.emitPluginEvent(Event{Kind: EventSceneSaved, Scene: e.ScenePath})
 		e.CheckProblems()
 		if e.ScenePath != "" {
 			e.NotifyAutomationFileChanged(e.ScenePath)

@@ -13,6 +13,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"github.com/nsgo-dev/game/pkg/datatable"
 	"github.com/nsgo-dev/game/pkg/editor"
@@ -42,7 +43,7 @@ type Options struct {
 	Library string
 	// WindowWidth and WindowHeight are the size, in points, of the window Run shows the editor in; zero for either means the default, 1120 by 680.
 	WindowWidth, WindowHeight core.Points
-	// RequirePlugins makes Run refuse a project whose game.yaml lists an editor plugin that Plugins lacks (editor.Editor.MissingPlugins), for a command that should not edit the project's scenes without them.
+	// RequirePlugins makes Run refuse a project with any editor plugin problem reported by editor.Editor.PluginProblems (missing plugins, API mismatches, or unsatisfied engine constraints), for a command that should not edit the project's scenes without them.
 	RequirePlugins bool
 	// Stdout is where -schema and -check write their standard output; nil uses os.Stdout.
 	Stdout io.Writer
@@ -69,6 +70,9 @@ func New(opts Options) (*editor.Editor, error) {
 	}
 	for _, p := range opts.Plugins {
 		if err := ed.RegisterPlugin(p); err != nil {
+			if errors.Is(err, editor.ErrPluginAPIMismatch) || errors.Is(err, editor.ErrPluginEngineUnsatisfied) {
+				continue
+			}
 			return nil, err
 		}
 	}
@@ -390,8 +394,12 @@ func Run(args []string, opts Options, stderr io.Writer, launch func(*editor.Edit
 	if err := Open(ed, rest); err != nil {
 		return err
 	}
-	if missing := ed.MissingPlugins(); opts.RequirePlugins && len(missing) > 0 {
-		return fmt.Errorf("%s lists editor plugins this editor is built without: %v", ed.ProjectPath, missing)
+	if problems := ed.PluginProblems(); opts.RequirePlugins && len(problems) > 0 {
+		parts := make([]string, len(problems))
+		for i, p := range problems {
+			parts[i] = p.String()
+		}
+		return fmt.Errorf("%s has editor plugin problems: %s", ed.ProjectPath, strings.Join(parts, "; "))
 	}
 	if launch == nil {
 		w, h := opts.WindowWidth, opts.WindowHeight

@@ -2538,6 +2538,7 @@ func (e *Editor) reloadOpenStateAfterGitWorktreeChange() {
 					e.Project = f
 					e.projectSaved = saved
 					e.recordProjectDiskSnapshot(e.ProjectPath, data)
+					e.syncPluginLifecycle()
 				}
 			}
 		}

@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/nsgo-dev/game/pkg/editor"
+	"github.com/nsgo-dev/game/pkg/gameplugin"
 	"github.com/nsgo-dev/nsgo/base"
 	"github.com/nsgo-dev/nsgo/base/dock"
 	"github.com/nsgo-dev/nsgo/core"
@@ -532,6 +533,7 @@ func TestDockLocalizedResetLayoutAndPluginPanelTitle(t *testing.T) {
 	}
 	if err := ed.RegisterPlugin(editor.Plugin{
 		Name: "locpanel",
+		API:  gameplugin.APIVersion,
 		LocaleYAML: [][]byte{
 			[]byte("version: 1\nlocale: en\nstrings:\n  panel.title: Health Panel\n"),
 			[]byte("version: 1\nlocale: zh\nstrings:\n  panel.title: 生命面板\n"),
@@ -686,6 +688,7 @@ func TestDockLiveLanguageSwitchAndSpecThemeParity(t *testing.T) {
 	}
 	if err := ed.RegisterPlugin(editor.Plugin{
 		Name: "loclive",
+		API:  gameplugin.APIVersion,
 		LocaleYAML: [][]byte{
 			[]byte("version: 1\nlocale: en\nstrings:\n  panel.title: Live Panel\n"),
 			[]byte("version: 1\nlocale: zh\nstrings:\n  panel.title: 实时面板\n"),

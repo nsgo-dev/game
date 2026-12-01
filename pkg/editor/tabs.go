@@ -539,8 +539,10 @@ func (e *Editor) SelectTab(index int) error {
 	e.tryAutoloadNavMesh3D()
 	e.refreshOpenSceneSearch()
 	e.syncAgentThreadForOpenScene()
+	e.syncPluginSelectionSnapshot()
 	e.Status = "Switched to " + e.SceneLabel()
 	e.notify()
+	e.emitPluginEvent(Event{Kind: EventSceneOpened, Scene: e.ScenePath})
 	return nil
 }
 
@@ -608,6 +610,7 @@ func (e *Editor) SaveTab(index int) error {
 			e.recordSaveSucceededFor(e.activeTabID(), false)
 			e.Status = "Saved scene"
 			e.notify()
+			e.emitPluginEvent(Event{Kind: EventSceneSaved, Scene: e.ScenePath})
 			e.CheckProblems()
 			return nil
 		case e.FilePath != "":
@@ -637,6 +640,7 @@ func (e *Editor) SaveTab(index int) error {
 		e.recordSaveSucceededFor(t.id, false)
 		e.Status = "Saved scene"
 		e.notify()
+		e.emitPluginEvent(Event{Kind: EventSceneSaved, Scene: t.scenePath})
 		e.CheckProblems()
 		return nil
 	case t.filePath != "":
@@ -663,6 +667,7 @@ func (e *Editor) SaveTab(index int) error {
 		e.recordSaveSucceededFor(t.id, false)
 		e.Status = "Saved " + t.filePath
 		e.notify()
+		e.emitPluginEvent(Event{Kind: EventSceneSaved, Scene: t.scenePath})
 		e.CheckProblems()
 		e.NotifyAutomationFileChanged(t.filePath)
 		return nil

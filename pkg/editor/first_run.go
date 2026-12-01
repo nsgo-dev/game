@@ -3733,6 +3733,7 @@ func (e *Editor) StopFirstRunDeleteFolder() error {
 		if filepath.Clean(projRoot) == filepath.Clean(dirToDelete) {
 			e.stopDiskWatcher()
 			e.stopAutoSave()
+			e.disableAllPlugins()
 			e.Project = nil
 			e.ProjectPath = ""
 			e.FilePath = ""

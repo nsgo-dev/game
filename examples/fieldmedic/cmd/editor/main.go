@@ -37,8 +37,8 @@ func New(path string) (*editor.Editor, error) {
 	if err := editorcmd.Open(ed, []string{path}); err != nil {
 		return nil, err
 	}
-	if missing := ed.MissingPlugins(); len(missing) > 0 {
-		return nil, fmt.Errorf("%s lists editor plugins this editor is built without: %v", path, missing)
+	if problems := ed.PluginProblems(); len(problems) > 0 {
+		return nil, fmt.Errorf("%s has editor plugin problems: %v", path, problems)
 	}
 	return ed, nil
 }

@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/nsgo-dev/game/pkg/editor"
+	"github.com/nsgo-dev/game/pkg/gameplugin"
 	"github.com/nsgo-dev/game/pkg/sceneformat"
 	"github.com/nsgo-dev/nsgo/core"
 	"github.com/nsgo-dev/nsgo/nsgotest"
@@ -309,6 +310,7 @@ func TestViewportOverlaysPluginAndCustomRegistration(t *testing.T) {
 	drawnCount := 0
 	if err := ed.RegisterPlugin(editor.Plugin{
 		Name: "ai_debug",
+		API:  gameplugin.APIVersion,
 		Overlays: []editor.ViewportOverlay{
 			{
 				ID:     "sight_cones",

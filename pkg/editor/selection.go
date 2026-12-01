@@ -88,6 +88,7 @@ func (e *Editor) SelectObjectsWithPrimary(ids []string, primary string) bool {
 		}
 		e.Status = fmt.Sprintf("Selected %d objects", len(valid))
 		e.notify()
+		e.emitSelectionChangedIfNeeded()
 	}
 	return true
 }

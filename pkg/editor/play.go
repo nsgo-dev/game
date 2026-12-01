@@ -460,6 +460,7 @@ func (e *Editor) startPlaySession(cx *core.Scope, playback *replay.Recording, st
 		e.playLoop = nil
 		e.playStop = nil
 		e.notify()
+		e.emitPluginEvent(Event{Kind: EventPlayStarted})
 		return nil
 	}
 
@@ -553,6 +554,7 @@ func (e *Editor) startPlaySession(cx *core.Scope, playback *replay.Recording, st
 		})
 	})
 	e.notify()
+	e.emitPluginEvent(Event{Kind: EventPlayStarted})
 	return nil
 }
 
@@ -662,5 +664,6 @@ func (e *Editor) stopInternal(sendMarks bool) error {
 	e.Status = "Stopped"
 	e.flushHeldNotificationsAfterPlay()
 	e.notify()
+	e.emitPluginEvent(Event{Kind: EventPlayStopped})
 	return nil
 }

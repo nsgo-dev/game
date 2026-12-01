@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/nsgo-dev/game/pkg/editor"
+	"github.com/nsgo-dev/game/pkg/gameplugin"
 	"github.com/nsgo-dev/game/pkg/project"
 	"github.com/nsgo-dev/game/pkg/sceneformat"
 	"github.com/nsgo-dev/nsgo/core"
@@ -419,6 +420,7 @@ func TestPluginToolReceivesDragAndHoverCallbacksWithCanvasCoords(t *testing.T) {
 	}
 	if err := ed.RegisterPlugin(editor.Plugin{
 		Name: "handles",
+		API:  gameplugin.APIVersion,
 		Tools: []editor.PluginTool{{
 			ID:    "custom",
 			Label: "Custom Handles",

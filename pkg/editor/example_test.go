@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 
 	"github.com/nsgo-dev/game/pkg/editor"
+	"github.com/nsgo-dev/game/pkg/gameplugin"
 	"github.com/nsgo-dev/game/pkg/project"
 	"github.com/nsgo-dev/game/pkg/sceneformat"
 	"github.com/nsgo-dev/game/pkg/sprite"
@@ -158,6 +159,7 @@ func ExampleHistory() {
 func ExampleEditor_RegisterPlugin() {
 	health := editor.Plugin{
 		Name: "health",
+		API:  gameplugin.APIVersion,
 		Panels: []editor.Panel{{
 			ID:    "overview",
 			Title: "Health",

@@ -10,6 +10,7 @@ import (
 	"github.com/nsgo-dev/game/examples/fieldmedic/health"
 	"github.com/nsgo-dev/game/examples/fieldmedic/healthplugin"
 	"github.com/nsgo-dev/game/pkg/editor"
+	"github.com/nsgo-dev/game/pkg/gameplugin"
 	"github.com/nsgo-dev/game/pkg/sceneformat"
 	"github.com/nsgo-dev/nsgo/core"
 	"github.com/nsgo-dev/nsgo/nsgotest"
@@ -76,6 +77,13 @@ func fieldText(v *nsgotest.View) string {
 }
 
 func TestPluginAddsTheWardPanelTheInspectorAndTheAdmitTool(t *testing.T) {
+	p := healthplugin.Plugin()
+	if p.Module != health.Module {
+		t.Fatalf("Plugin().Module = %q, want %q", p.Module, health.Module)
+	}
+	if p.API != gameplugin.APIVersion {
+		t.Fatalf("Plugin().API = %d, want %d", p.API, gameplugin.APIVersion)
+	}
 	ed := newEditor(t)
 	if got := ed.ActivePlugins(); !reflect.DeepEqual(got, []string{healthplugin.Name}) {
 		t.Fatalf("ActivePlugins = %v, want [health]", got)

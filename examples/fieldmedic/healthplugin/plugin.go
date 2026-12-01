@@ -8,6 +8,7 @@ import (
 
 	"github.com/nsgo-dev/game/examples/fieldmedic/health"
 	"github.com/nsgo-dev/game/pkg/editor"
+	"github.com/nsgo-dev/game/pkg/gameplugin"
 	"github.com/nsgo-dev/game/pkg/sceneformat"
 	"github.com/nsgo-dev/nsgo/core"
 	"github.com/nsgo-dev/nsgo/ui"
@@ -22,7 +23,9 @@ const AdmitHP = 5
 // Plugin returns the health plugin, for Editor.RegisterPlugin.
 func Plugin() editor.Plugin {
 	return editor.Plugin{
-		Name: Name,
+		Name:   Name,
+		Module: health.Module,
+		API:    gameplugin.APIVersion,
 		Panels: []editor.Panel{{
 			ID:    "ward",
 			Title: "Ward",

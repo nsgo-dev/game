@@ -182,6 +182,7 @@ func (e *Editor) OpenDemo() error {
 	e.settingsOpen = false
 	e.shortcutCaptureActive = false
 	_ = e.StopGame()
+	e.disableAllPlugins()
 
 	e.Project = nil
 	e.ProjectPath = ""

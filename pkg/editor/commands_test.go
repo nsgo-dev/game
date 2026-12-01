@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/nsgo-dev/game/pkg/editor"
+	"github.com/nsgo-dev/game/pkg/gameplugin"
 	"github.com/nsgo-dev/game/pkg/project"
 	"github.com/nsgo-dev/game/pkg/sceneformat"
 	"github.com/nsgo-dev/nsgo/core"
@@ -318,6 +319,7 @@ func TestDesktopMenuBarMatchesRegistryAndExecutesActions(t *testing.T) {
 	pluginCmdRan := 0
 	if err := ed.RegisterPlugin(editor.Plugin{
 		Name: "tools",
+		API:  gameplugin.APIVersion,
 		Commands: []editor.PluginCommand{{
 			ID:       "ping",
 			Label:    "Ping Plugin",
@@ -579,6 +581,7 @@ func TestPluginCommandShortcutClashRefused(t *testing.T) {
 	for _, sc := range []string{"mod+s", "cmd+s", "ctrl+s", "CTRL + S", "delete", "backspace", "v", "f5"} {
 		err := ed.RegisterPlugin(editor.Plugin{
 			Name: "clash-" + strings.ReplaceAll(strings.ToLower(sc), " ", ""),
+			API:  gameplugin.APIVersion,
 			Commands: []editor.PluginCommand{{
 				ID:       "bad",
 				Label:    "Clashing Command",
@@ -600,6 +603,7 @@ func TestPluginCommandShortcutClashRefused(t *testing.T) {
 	// Register a valid plugin with shortcut "alt+h".
 	if err := ed.RegisterPlugin(editor.Plugin{
 		Name: "alpha",
+		API:  gameplugin.APIVersion,
 		Commands: []editor.PluginCommand{{
 			ID:       "first",
 			Label:    "Alpha Action",
@@ -613,6 +617,7 @@ func TestPluginCommandShortcutClashRefused(t *testing.T) {
 	// A second plugin trying to claim the same shortcut "option+h" (alias of "alt+h") must be refused.
 	if err := ed.RegisterPlugin(editor.Plugin{
 		Name: "beta",
+		API:  gameplugin.APIVersion,
 		Commands: []editor.PluginCommand{{
 			ID:       "second",
 			Label:    "Beta Action",
@@ -626,6 +631,7 @@ func TestPluginCommandShortcutClashRefused(t *testing.T) {
 	// A single plugin with two internal commands sharing a shortcut must be refused.
 	if err := ed.RegisterPlugin(editor.Plugin{
 		Name: "gamma",
+		API:  gameplugin.APIVersion,
 		Commands: []editor.PluginCommand{
 			{ID: "one", Label: "One", Shortcut: "alt+j", Run: noop},
 			{ID: "two", Label: "Two", Shortcut: "alt+j", Run: noop},
@@ -637,6 +643,7 @@ func TestPluginCommandShortcutClashRefused(t *testing.T) {
 	// Invalid shortcut syntax must be refused.
 	if err := ed.RegisterPlugin(editor.Plugin{
 		Name: "delta",
+		API:  gameplugin.APIVersion,
 		Commands: []editor.PluginCommand{{
 			ID:       "badkey",
 			Label:    "Bad Key",

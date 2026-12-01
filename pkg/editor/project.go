@@ -191,6 +191,9 @@ func (e *Editor) openProject(path, scene string, withScene bool) error {
 		e.Resolver = project.NewResolver(os.DirFS(filepath.Dir(path)))
 		e.assetsScene, e.assetsResolverRev = "", e.assetsRev
 	}
+	e.disableAllPlugins()
+	e.suppressPluginSync = true
+	defer func() { e.suppressPluginSync = false }()
 	e.Project = f
 	e.ProjectPath = path
 	e.projectSaved = saved
@@ -303,6 +306,9 @@ func (e *Editor) openProject(path, scene string, withScene bool) error {
 	if missing := e.MissingPlugins(); len(missing) > 0 {
 		e.Status += "; " + e.T("status.missingPlugins", l10n.Param("plugins", strings.Join(missing, ", ")))
 	}
+	if otherProblems := e.nonMissingPluginProblems(); len(otherProblems) > 0 {
+		e.Status += "; " + formatPluginProblems(otherProblems)
+	}
 	e.merge.open = false
 	e.merge.session = nil
 	e.merge.rev++
@@ -316,7 +322,18 @@ func (e *Editor) openProject(path, scene string, withScene bool) error {
 			e.Status = e.T("status.openedProject", l10n.Param("path", path)) + "; " + merr.Error()
 		}
 	}
+	e.suppressPluginSync = false
+	if enableErrs := e.syncPluginLifecycle(); len(enableErrs) > 0 {
+		e.Status += "; " + strings.Join(enableErrs, "; ")
+	}
+	e.dropStalePluginTool()
+	e.dropStaleFocusedPluginPanel()
+	e.syncPluginSelectionSnapshot()
 	e.notify()
+	e.emitPluginEvent(Event{Kind: EventProjectOpened})
+	if opened {
+		e.emitPluginEvent(Event{Kind: EventSceneOpened, Scene: e.ScenePath})
+	}
 	e.CheckProblems()
 	return nil
 }
@@ -405,6 +422,12 @@ type projectCmd struct {
 
 func (c *projectCmd) Label() string { return c.label }
 
-func (c *projectCmd) Do() { c.ed.Project = c.after.Clone() }
+func (c *projectCmd) Do() {
+	c.ed.Project = c.after.Clone()
+	c.ed.projectEditedPending = true
+}
 
-func (c *projectCmd) Undo() { c.ed.Project = c.before.Clone() }
+func (c *projectCmd) Undo() {
+	c.ed.Project = c.before.Clone()
+	c.ed.projectEditedPending = true
+}

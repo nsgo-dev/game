@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/nsgo-dev/game/pkg/editor"
+	"github.com/nsgo-dev/game/pkg/gameplugin"
 	"github.com/nsgo-dev/game/pkg/project"
 	"github.com/nsgo-dev/game/pkg/sceneformat"
 )
@@ -420,6 +421,7 @@ func TestPluginsAndPlayActOnActiveTab(t *testing.T) {
 	var pluginRanOn string
 	if err := ed.RegisterPlugin(editor.Plugin{
 		Name: "nudge",
+		API:  gameplugin.APIVersion,
 		Commands: []editor.PluginCommand{{
 			ID:    "right",
 			Label: "Nudge Hero Right",

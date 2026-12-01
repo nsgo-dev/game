@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/nsgo-dev/game/pkg/editor"
+	"github.com/nsgo-dev/game/pkg/gameplugin"
 	"github.com/nsgo-dev/game/pkg/math3d"
 	"github.com/nsgo-dev/game/pkg/project"
 	"github.com/nsgo-dev/game/pkg/sceneformat"
@@ -264,6 +265,7 @@ func TestPluginTool3DDragHoverAndCancel(t *testing.T) {
 	}
 	if err := ed.RegisterPlugin(editor.Plugin{
 		Name: "spline",
+		API:  gameplugin.APIVersion,
 		Tools: []editor.PluginTool{{
 			ID:    "draw",
 			Label: "Draw Spline",
@@ -367,6 +369,7 @@ func TestPluginComponentGizmo3DDragCommitsOneUndoStep(t *testing.T) {
 	}
 	if err := ed.RegisterPlugin(editor.Plugin{
 		Name: "volumes",
+		API:  gameplugin.APIVersion,
 		Gizmos3D: []editor.ComponentGizmo3D{{
 			Component: "spawn_volume",
 			Handles: func(ed *editor.Editor, objectID string) []editor.GizmoHandle3D {
@@ -650,6 +653,7 @@ func TestRegisterPlugin3DGizmosValidationAndPrecedence(t *testing.T) {
 	}
 	for name, p := range cases {
 		t.Run(name, func(t *testing.T) {
+			p.API = gameplugin.APIVersion
 			ed := newTestEditor(t)
 			if err := ed.RegisterPlugin(p); err == nil {
 				t.Fatal("RegisterPlugin succeeded for invalid 3D gizmo plugin")
@@ -672,6 +676,7 @@ func TestRegisterPlugin3DGizmosValidationAndPrecedence(t *testing.T) {
 		id := spec.handleID
 		if err := ed.RegisterPlugin(editor.Plugin{
 			Name: spec.name,
+			API:  gameplugin.APIVersion,
 			Gizmos3D: []editor.ComponentGizmo3D{{
 				Component: "spawn_volume",
 				Handles: func(*editor.Editor, string) []editor.GizmoHandle3D {
@@ -716,6 +721,7 @@ func TestComponentGizmo3DObjectSpaceRotationLineAndBoxHandles(t *testing.T) {
 	}
 	if err := ed.RegisterPlugin(editor.Plugin{
 		Name: "volumes",
+		API:  gameplugin.APIVersion,
 		Gizmos3D: []editor.ComponentGizmo3D{{
 			Component:      "spawn_volume",
 			ShowUnselected: true,
@@ -1189,6 +1195,7 @@ func TestComponentGizmo3DPreviewGroupReentrantCancelAndNonFinite(t *testing.T) {
 	endRayFinite := false
 	if err := ed.RegisterPlugin(editor.Plugin{
 		Name: "reentrant",
+		API:  gameplugin.APIVersion,
 		Tools: []editor.PluginTool{{
 			ID:            "tool3d",
 			Label:         "Tool3D",

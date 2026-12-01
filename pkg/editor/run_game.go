@@ -368,6 +368,7 @@ func (e *Editor) Close() error {
 	profErr := e.DisconnectProfiler()
 	remoteErr := e.DisconnectRemote()
 	stopErr := e.StopGame()
+	e.disableAllPlugins()
 	return errors.Join(stopErr, remoteErr, playErr, profErr, webSrvErr)
 }
 

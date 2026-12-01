@@ -745,12 +745,23 @@ type Editor struct {
 	l10n       *localizationState
 	components *sceneformat.ComponentRegistry
 	// plugins are the registered plugins in registration order, and pluginTool the plugin tool chosen while Tool is ToolPlugin.
-	plugins            []*Plugin
-	pluginTool         pluginToolRef
-	focusedPluginPanel panelRef
-	commands           []EditorCommand
-	paletteOpen        bool
-	drag3D             drag3DState
+	plugins                []*Plugin
+	pluginRegProblems      map[string]PluginProblem
+	enabledPlugins         []string
+	enabledPluginSet       map[string]struct{}
+	enablingPlugins        map[string]struct{}
+	sessionDisabledPlugins map[string]error
+	suppressPluginSync     bool
+	projectEditedPending   bool
+	lastPluginEnableErr    string
+	pluginSelPrimary       string
+	pluginSelIDs           []string
+	moduleVersionFn        func(string) string
+	pluginTool             pluginToolRef
+	focusedPluginPanel     panelRef
+	commands               []EditorCommand
+	paletteOpen            bool
+	drag3D                 drag3DState
 	// fly3D says the 3D viewport's camera is flying (BeginFly3D).
 	fly3D bool
 	// fly3DOrtho says the camera was orthographic when the flight began, and fly3DMoved that the flight has turned or moved it, so a flight that did neither puts the projection back.
@@ -1303,6 +1314,12 @@ func (e *Editor) afterMutate() {
 	}
 	// Undoing a layer's addition, or redoing its removal, may take the active layer away.
 	e.keepActiveLayer()
+	// Reconcile plugin lifecycle before dropping stale plugin tools/panels so OnEnable/OnDisable run once per project transition.
+	if enableErrs := e.syncPluginLifecycle(); len(enableErrs) > 0 {
+		msg := strings.Join(enableErrs, "; ")
+		e.lastPluginEnableErr = msg
+		e.Status = msg
+	}
 	// An undone or redone project edit may have turned off the plugin whose tool is active.
 	e.dropStalePluginTool()
 	e.dropStaleFocusedPluginPanel()
@@ -1334,6 +1351,13 @@ func (e *Editor) afterMutate() {
 	e.scheduleLiveProblemCheck()
 	e.scheduleAutoSaveIfNeeded()
 	e.notify()
+	if e.projectEditedPending {
+		e.projectEditedPending = false
+		e.emitPluginEvent(Event{Kind: EventProjectEdited})
+	}
+	if !e.suppressPluginSync {
+		e.emitSelectionChangedIfNeeded()
+	}
 }
 
 // Rebuild resolves e.Doc against e.Resolver into e.Built. The scene's 3D build (Scene3D) is brought up to date the next time the 3D viewport draws or picks; a 3D gizmo drag in progress changes only the dragged object's transform, which moves its built node in place.
@@ -1825,7 +1849,9 @@ func (e *Editor) openFileWithLayers(path string, layers *sceneformat.PhysicsLaye
 				e.recordSceneDiskSnapshot(path, diskData)
 			}
 			e.syncActiveTab()
+			e.syncPluginSelectionSnapshot()
 			e.notify()
+			e.emitPluginEvent(Event{Kind: EventSceneOpened, Scene: e.ScenePath})
 			return nil
 		}
 	}
@@ -1861,7 +1887,9 @@ func (e *Editor) openFileWithLayers(path string, layers *sceneformat.PhysicsLaye
 	e.activateNewTab(doc, saved, path)
 	e.recordSceneDiskSnapshot(path, data)
 	e.syncActiveTab()
+	e.syncPluginSelectionSnapshot()
 	e.notify()
+	e.emitPluginEvent(Event{Kind: EventSceneOpened, Scene: e.ScenePath})
 	return nil
 }
 
@@ -1913,6 +1941,7 @@ func (e *Editor) SaveFile(path string) error {
 	e.recordSaveSucceededFor(e.activeTabID(), false)
 	e.Status = "Saved " + path
 	e.notify()
+	e.emitPluginEvent(Event{Kind: EventSceneSaved, Scene: e.ScenePath})
 	e.CheckProblems()
 	e.NotifyAutomationFileChanged(path)
 	return nil
@@ -1988,6 +2017,7 @@ func (e *Editor) Undo() bool {
 	if canUndo {
 		e.prepareTileReviewForHistoryStep()
 	}
+	e.lastPluginEnableErr = ""
 	ok, err := e.History.undo()
 	if canUndo {
 		e.finishTileReviewHistoryStep(ok)
@@ -1996,7 +2026,10 @@ func (e *Editor) Undo() bool {
 		e.reportStatusError("Undo failed: " + err.Error())
 	}
 	if ok {
-		e.Status = "Undo"
+		if e.lastPluginEnableErr == "" {
+			e.Status = "Undo"
+		}
+		e.lastPluginEnableErr = ""
 		e.notify()
 	}
 	return ok
@@ -2031,6 +2064,7 @@ func (e *Editor) Redo() bool {
 	if canRedo {
 		e.prepareTileReviewForHistoryStep()
 	}
+	e.lastPluginEnableErr = ""
 	ok, err := e.History.redo()
 	if canRedo {
 		e.finishTileReviewHistoryStep(ok)
@@ -2039,7 +2073,10 @@ func (e *Editor) Redo() bool {
 		e.reportStatusError("Redo failed: " + err.Error())
 	}
 	if ok {
-		e.Status = "Redo"
+		if e.lastPluginEnableErr == "" {
+			e.Status = "Redo"
+		}
+		e.lastPluginEnableErr = ""
 		e.notify()
 	}
 	return ok
@@ -2066,6 +2103,7 @@ func (e *Editor) SelectObject(id string) bool {
 				e.rooms.selectedRoomID = ""
 			}
 			e.notify()
+			e.emitSelectionChangedIfNeeded()
 		}
 		return true
 	}
@@ -2077,6 +2115,7 @@ func (e *Editor) SelectObject(id string) bool {
 		e.Status = "Selected " + id
 		e.autoOpenSceneGridMap()
 		e.notify()
+		e.emitSelectionChangedIfNeeded()
 		return true
 	}
 	hadRoom := e.rooms != nil && e.rooms.selectedRoomID != ""
@@ -2093,6 +2132,7 @@ func (e *Editor) SelectObject(id string) bool {
 		}
 		e.Status = "Selected " + id
 		e.notify()
+		e.emitSelectionChangedIfNeeded()
 	}
 	return true
 }

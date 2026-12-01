@@ -684,6 +684,7 @@ func (e *Editor) applyHistorySnapshot(snap historySnapshot) error {
 	if parsedProj != nil {
 		e.Project = parsedProj
 		e.syncAudioMixer()
+		e.syncPluginLifecycle()
 	}
 	return nil
 }

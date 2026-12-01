@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/nsgo-dev/game/pkg/editor"
+	"github.com/nsgo-dev/game/pkg/gameplugin"
 	"github.com/nsgo-dev/game/pkg/l10n"
 	"github.com/nsgo-dev/nsgo/core"
 	"github.com/nsgo-dev/nsgo/nsgotest"
@@ -428,6 +429,7 @@ strings:
 	// Verify RegisterPlugin rejects malformed plugin LocaleYAML.
 	if err := ed.RegisterPlugin(editor.Plugin{
 		Name:       "bad-l10n",
+		API:        gameplugin.APIVersion,
 		LocaleYAML: [][]byte{[]byte("version: 99\nlocale: en\n")},
 	}); err == nil {
 		t.Fatal("RegisterPlugin accepted invalid LocaleYAML, want error")
@@ -435,6 +437,7 @@ strings:
 
 	if err := ed.RegisterPlugin(editor.Plugin{
 		Name:       "health",
+		API:        gameplugin.APIVersion,
 		LocaleYAML: [][]byte{enCatalogYAML, zhCatalogYAML},
 		Panels: []editor.Panel{{
 			ID:       "overview",
