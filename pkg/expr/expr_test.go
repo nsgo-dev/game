@@ -71,20 +71,51 @@ func TestVariablesAndFunctions(t *testing.T) {
 }
 
 func TestBuiltinsCannotBeOverriddenAtEvaluation(t *testing.T) {
-	e, err := expr.Parse("floor(1.9)", nil, nil)
+	for _, tc := range []struct {
+		name string
+		src  string
+		want float64
+	}{
+		{"floor", "floor(1.9)", 1},
+		{"round", "round(1.9)", 2},
+		{"abs", "abs(-3)", 3},
+		{"min", "min(4, 5)", 4},
+		{"max", "max(4, 5)", 5},
+		{"clamp", "clamp(7, 0, 6)", 6},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e, err := expr.Parse(tc.src, nil, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			env := &expr.Env{Funcs: map[string]expr.Func{
+				tc.name: {Call: func([]expr.Value) (expr.Value, error) {
+					return expr.Value{}, errors.New("called the environment implementation of " + tc.name)
+				}},
+			}}
+			if got, err := e.Number(env); err != nil || got != tc.want {
+				t.Fatalf("%s = %v, %v, want %v", tc.src, got, err, tc.want)
+			}
+		})
+	}
+}
+
+func TestCustomFunctionEnvironmentOverride(t *testing.T) {
+	custom := expr.Func{
+		Result: expr.KindNumber,
+		Call:   func([]expr.Value) (expr.Value, error) { return expr.Number(1), nil },
+	}
+	e, err := expr.Parse("level()", nil, map[string]expr.Func{"level": custom})
 	if err != nil {
 		t.Fatal(err)
 	}
-	got, err := e.Number(&expr.Env{Funcs: map[string]expr.Func{
-		"floor": {Result: expr.KindNumber, Call: func([]expr.Value) (expr.Value, error) {
-			return expr.Number(99), nil
-		}},
-	}})
-	if err != nil {
-		t.Fatal(err)
+	if got, err := e.Number(nil); err != nil || got != 1 {
+		t.Fatalf("level() with the parsed function = %v, %v, want 1", got, err)
 	}
-	if got != 1 {
-		t.Fatalf("floor override returned %v, want 1", got)
+	custom.Call = func([]expr.Value) (expr.Value, error) { return expr.Number(2), nil }
+	env := &expr.Env{Funcs: map[string]expr.Func{"level": custom}}
+	if got, err := e.Number(env); err != nil || got != 2 {
+		t.Fatalf("level() with the environment function = %v, %v, want 2", got, err)
 	}
 }
 
