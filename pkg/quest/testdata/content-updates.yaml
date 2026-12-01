@@ -1,0 +1,37 @@
+version: 2
+renamed:
+  quests:
+    old-hunt: hunt
+  objectives:
+    - quest: hunt
+      from: old-rats
+      to: rats
+retired:
+  quests: [old-quest]
+  objectives:
+    - quest: hunt
+      id: old-map
+    - quest: hunt
+      id: old-cave
+      replacement: cave
+quests:
+  - id: hunt
+    title: quest.hunt.title
+    objectives:
+      - id: rats
+        kind: defeat
+        target: rat
+        count: 3
+      - id: cave
+        kind: reach
+        target: cave
+      - id: report
+        kind: talk
+        target: innkeeper
+  - id: gather
+    title: quest.gather.title
+    objectives:
+      - id: herbs
+        kind: collect
+        target: moonleaf
+        count: 2

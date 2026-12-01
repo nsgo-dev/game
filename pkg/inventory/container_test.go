@@ -1,6 +1,7 @@
 package inventory_test
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"math/rand/v2"
@@ -8,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/nsgo-dev/game/pkg/inventory"
+	"github.com/nsgo-dev/game/pkg/save"
 )
 
 type S = inventory.Stack
@@ -442,5 +444,121 @@ func TestRestoreMigratedSplitSkipsSlotsLaterEntriesHold(t *testing.T) {
 	}
 	if c.Slot(0) != (inventory.Stack{Item: "new", Count: 2}) || c.Slot(1) != (inventory.Stack{Item: "sword", Count: 1}) || c.Slot(2) != (inventory.Stack{Item: "new", Count: 1}) {
 		t.Fatalf("slots = %+v", c.Slots())
+	}
+}
+
+const contentCatalog = `version: 2
+renamed:
+  rusty: sword
+retired:
+  - id: torch
+    replacement: lantern
+  - id: map
+items:
+  - id: sword
+    maxStack: 2
+  - id: lantern
+  - id: potion
+    maxStack: 5
+`
+
+func parseContentCatalog(t testing.TB) *inventory.Catalog {
+	t.Helper()
+	cat, err := inventory.Parse([]byte(contentCatalog))
+	if err != nil {
+		t.Fatalf("Parse content catalog: %v", err)
+	}
+	return cat
+}
+
+func TestRestoreContentAppliesCatalogDeclarations(t *testing.T) {
+	cat := parseContentCatalog(t)
+	bag := newBag(t, cat, 5)
+	st := inventory.ContainerState{Slots: []inventory.SlotState{
+		{Slot: 0, Item: "rusty", Count: 3},
+		{Slot: 1, Item: "torch", Count: 1},
+		{Slot: 2, Item: "map", Count: 2},
+		{Slot: 3, Item: "potion", Count: 1},
+	}}
+	report, err := bag.RestoreContent(st)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantSlots(t, bag,
+		S{"sword", 2}, S{"lantern", 1}, S{"sword", 1}, S{"potion", 1}, S{},
+	)
+	want := []inventory.RestoreChange{
+		{Slot: "0", From: "rusty", To: "sword", Count: 3},
+		{Slot: "1", From: "torch", To: "lantern", Count: 1},
+		{Slot: "2", From: "map", Count: 2},
+	}
+	if !reflect.DeepEqual(report.Changes, want) {
+		t.Fatalf("report = %+v, want %+v", report.Changes, want)
+	}
+
+	// Restore stays strict and refuses the same save.
+	strict := newBag(t, cat, 5)
+	if err := strict.Restore(st); !errors.Is(err, inventory.ErrUnknownItem) {
+		t.Fatalf("strict Restore = %v, want ErrUnknownItem", err)
+	}
+	if !strict.IsEmpty() {
+		t.Fatalf("strict Restore changed the container: %v", strict.Slots())
+	}
+}
+
+func TestRestoreContentSplitsStackAboveLoweredMaxStack(t *testing.T) {
+	cat, err := inventory.Parse([]byte(`version: 2
+renamed:
+  old-stack: stack
+items:
+  - id: stack
+    maxStack: 2
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	bag := newBag(t, cat, 3)
+	report, err := bag.RestoreContent(inventory.ContainerState{Slots: []inventory.SlotState{{Slot: 0, Item: "old-stack", Count: 5}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantSlots(t, bag, S{"stack", 2}, S{"stack", 2}, S{"stack", 1})
+	want := []inventory.RestoreChange{{Slot: "0", From: "old-stack", To: "stack", Count: 5}}
+	if !reflect.DeepEqual(report.Changes, want) {
+		t.Fatalf("report = %+v, want %+v", report.Changes, want)
+	}
+}
+
+func TestSavePartContentAppliesCatalogOnLoad(t *testing.T) {
+	cat := parseContentCatalog(t)
+	bag := newBag(t, cat, 3)
+	var reports []inventory.RestoreReport
+	part := bag.SavePartContent(func(r inventory.RestoreReport) { reports = append(reports, r) })
+	staged, ok := part.(save.StagedPart)
+	if !ok {
+		t.Fatalf("SavePartContent returned %T, want save.StagedPart", part)
+	}
+	raw, err := json.Marshal(inventory.ContainerState{Slots: []inventory.SlotState{
+		{Slot: 0, Item: "rusty", Count: 3},
+		{Slot: 1, Item: "map", Count: 1},
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	apply, err := staged.PrepareLoad(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	apply()
+	wantSlots(t, bag, S{"sword", 2}, S{"sword", 1}, S{})
+	if len(reports) != 1 {
+		t.Fatalf("reports = %d, want 1", len(reports))
+	}
+	want := []inventory.RestoreChange{
+		{Slot: "0", From: "rusty", To: "sword", Count: 3},
+		{Slot: "1", From: "map", Count: 1},
+	}
+	if !reflect.DeepEqual(reports[0].Changes, want) {
+		t.Fatalf("report = %+v, want %+v", reports[0].Changes, want)
 	}
 }

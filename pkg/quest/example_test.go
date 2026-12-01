@@ -8,5 +8,5 @@ import (
 
 func Example() {
 	fmt.Println(quest.FormatVersion)
-	// Output: 1
+	// Output: 2
 }

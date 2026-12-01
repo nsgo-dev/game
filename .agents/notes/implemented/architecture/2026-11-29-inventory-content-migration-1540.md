@@ -22,4 +22,4 @@ A save migration function cannot know the inventory catalog's current IDs or sta
 
 ## Consequences
 
-Games can migrate inventory IDs without bumping a save schema for every content rename and can present a report to the player. The core slice leaves quest migration, YAML catalog declarations, and stack splitting for follow-up work, so callers currently supply maps from their own content release metadata.
+Games can migrate inventory IDs without bumping a save schema for every content rename and can present a report to the player. This note records the explicit-map core; the authored declarations that now supply the maps by default, covering quests and the save parts too, are in [content update declarations](2026-12-01-content-update-declarations-1540.md). `RestoreMigrated` and strict `Restore` remain unchanged by that extension.

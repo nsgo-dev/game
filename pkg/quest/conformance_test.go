@@ -9,9 +9,10 @@ import (
 
 func TestFormatConformance(t *testing.T) {
 	formattest.Run(t, formattest.Format[*quest.Book]{
-		Decode: quest.Parse,
-		Encode: quest.Encode,
-		Files:  []string{"testdata/*.yaml"},
-		Doc:    "quest",
+		Decode:     quest.Parse,
+		Encode:     quest.Encode,
+		Files:      []string{"testdata/*.yaml"},
+		MaxVersion: quest.FormatVersion,
+		Doc:        "quest",
 	})
 }

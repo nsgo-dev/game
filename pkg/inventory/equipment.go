@@ -180,7 +180,7 @@ func (e *Equipment) Snapshot() EquipmentState {
 	return st
 }
 
-// Restore replaces the equipped items with st after checking every entry: the slot must exist and be listed once, and the item must be in the catalog and fit the slot's kind. On error the equipment is left unchanged.
+// Restore replaces the equipped items with st after checking every entry: the slot must exist and be listed once, and the item must be in the catalog and fit the slot's kind. On error the equipment is left unchanged. Use RestoreContent to apply the catalog's declared renames and retirements instead.
 func (e *Equipment) Restore(st EquipmentState) error {
 	items, err := e.prepareRestore(st)
 	if err != nil {
@@ -209,4 +209,48 @@ func (e *Equipment) prepareRestore(st EquipmentState) ([]string, error) {
 		items[i] = s.Item
 	}
 	return items, nil
+}
+
+// RestoreMigrated restores an equipment snapshot while applying declared ID changes. A rename maps an old ID to a current ID. A retired ID is dropped. It returns the changes it applied.
+func (e *Equipment) RestoreMigrated(st EquipmentState, renamed map[string]string, retired map[string]struct{}) (RestoreReport, error) {
+	items, report, err := e.prepareMigrated(st, renamed, retired)
+	if err != nil {
+		return RestoreReport{}, err
+	}
+	e.items = items
+	return report, nil
+}
+
+// RestoreContent restores an equipment snapshot through the content updates its catalog declares, as RestoreMigrated does with the maps passed in, and returns the changes it applied so the game can grant the declared refunds or show a notice. Restore stays strict for games without a migration policy.
+func (e *Equipment) RestoreContent(st EquipmentState) (RestoreReport, error) {
+	return e.RestoreMigrated(st, e.catalog.rename, e.catalog.drops)
+}
+
+func (e *Equipment) prepareMigrated(st EquipmentState, renamed map[string]string, retired map[string]struct{}) ([]string, RestoreReport, error) {
+	var report RestoreReport
+	migrated := EquipmentState{Slots: make([]EquippedState, 0, len(st.Slots))}
+	for _, s := range st.Slots {
+		item := s.Item
+		seen := map[string]struct{}{}
+		for renamed[item] != "" {
+			if _, cycle := seen[item]; cycle {
+				return nil, RestoreReport{}, fmt.Errorf("inventory: rename cycle at %q", item)
+			}
+			seen[item] = struct{}{}
+			item = renamed[item]
+		}
+		if _, drop := retired[item]; drop {
+			report.Changes = append(report.Changes, RestoreChange{Slot: s.Slot, From: s.Item})
+			continue
+		}
+		if item != s.Item {
+			report.Changes = append(report.Changes, RestoreChange{Slot: s.Slot, From: s.Item, To: item})
+		}
+		migrated.Slots = append(migrated.Slots, EquippedState{Slot: s.Slot, Item: item})
+	}
+	items, err := e.prepareRestore(migrated)
+	if err != nil {
+		return nil, RestoreReport{}, err
+	}
+	return items, report, nil
 }

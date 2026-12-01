@@ -81,6 +81,12 @@ Use `save.WithPayloadValidator` when your game can diagnose damage from the JSON
 
 The [Spark Slide template](template-puzzle2d.md#saving-progress) starts with empty stars on `ErrNotFound`. For any other load failure, it preserves the progress slot for the session and awards new stars in memory. A newer schema prompts the player to update. A failed write offers a retry that saves the stars earned so far.
 
+## Changing content after release
+
+A save schema version describes the shape of the game's own save data: add or rename a field and a `Migration` converts the old JSON. Renaming or retiring content is a different problem: the save fields and the package snapshots keep their shape, and only the item, quest or objective IDs inside them change. The [inventory](inventory.md#changing-content-after-release) catalog and the [quest](quest.md#changing-content-after-release) book declare those changes in the `renamed` and `retired` sections of their version 2 formats, and the packages' `RestoreContent` and `SavePartContent` methods apply them while loading, so a player whose bag holds a removed item or whose log holds a removed quest still loads their game.
+
+Prefer declaring the change over writing a migration: it costs one line per item, quest or objective, it does not bump the save schema, and the `RestoreReport` it returns lets the game grant the declared refunds, grant the rewards of a quest that completed through a lowered count, or show a notice. Keep a `Migration` for structural changes, such as a renamed save field, a new snapshot field, or a content change the declarations cannot express, such as a new prerequisite.
+
 ## Slot headers
 
 A load screen shows a chapter, a location or a play time for each slot. `SaveWithHeader(slot, header, value)` writes a small game-defined header in the same envelope as the data, `{"version": N, "header": {...}, "data": ...}`, and `Headers()` returns every slot's header as raw JSON keyed by slot name, without unmarshaling any slot's data into a Go value:

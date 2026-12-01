@@ -1,0 +1,15 @@
+version: 2
+renamed:
+  rusty-sword: copper-sword
+retired:
+  - id: torch
+    replacement: lantern
+  - id: old-map
+    refund:
+      item: coin
+      count: 3
+items:
+  - id: copper-sword
+  - id: lantern
+  - id: coin
+    maxStack: 999

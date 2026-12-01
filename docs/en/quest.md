@@ -53,7 +53,7 @@ quests:
 
 | Field | Meaning |
 | --- | --- |
-| `version` | Schema version, `1` (`quest.FormatVersion`) |
+| `version` | Schema version, `1` (`quest.MinVersion`) or `2` (`quest.FormatVersion`, adding `renamed` and `retired`) |
 | `id` | Quest ID, unique in the book and used in saves |
 | `title`, `description` | Display text or localization keys; the package does not read them |
 | `requires` | Quests that must be completed before this one can start |
@@ -65,7 +65,7 @@ quests:
 
 Each objective has an `id` (unique in its quest), a `kind` (`collect`, `reach`, `defeat` or `talk`), a `target` (the item, place, enemy or character ID events must name), an optional `count` (default 1), `optional` and `text`. A reward has an optional `kind` (such as `item`, `xp` or `gold`), an `id` and an `amount` (default 1). The package only reports rewards, so they can name anything a game defines, including inventory items or stats.
 
-`quest.Parse` and `quest.LoadFS` refuse unknown fields, a wrong version, duplicate or empty IDs, unknown kinds, negative counts, prerequisites that name a missing quest, and prerequisite cycles; every error wraps `quest.ErrInvalidBook`. `quest.Encode` writes the book back in canonical form: 2-space YAML with fields in a fixed order, `requires` in flow style and everything else in block style, empty lists and default values left out, and no generated values. Loading and saving a book in that form, like the example above, changes nothing, and `quest.Parse(quest.Encode(book))` always equals the parsed book. A file in another form comes back canonical, and YAML comments are not kept, so put designer notes in `description` or `text`.
+`quest.Parse` and `quest.LoadFS` refuse unknown fields, a wrong version, duplicate or empty IDs, unknown kinds, negative counts, prerequisites that name a missing quest, prerequisite cycles, and `renamed` or `retired` entries that name a current quest or objective, do not resolve to one, or form a cycle; every error wraps `quest.ErrInvalidBook`. A version 1 book has no `renamed` or `retired` sections and is written back as version 1, so existing files keep round-tripping byte for byte. `quest.Encode` writes the book back in canonical form: 2-space YAML with fields in a fixed order, `requires` and `retired.quests` in flow style and everything else in block style, empty lists and default values left out, and no generated values. Loading and saving a book in that form, like the example above, changes nothing, and `quest.Parse(quest.Encode(book))` always equals the parsed book. A file in another form comes back canonical, and YAML comments are not kept, so put designer notes in `description` or `text`.
 
 ## Running quests
 
@@ -151,6 +151,38 @@ if err := log.Restore(s.Quests); err != nil {
 log.StartReady()
 ```
 
-`Restore` checks the whole snapshot before changing anything and delivers no updates. It refuses (with `ErrInvalidSnapshot`) a wrong version, quests or objectives the book no longer has, progress outside an objective's range, and progress a log cannot reach: a quest whose prerequisite is missing from the snapshot (or, unless the prerequisite is `repeatable`, not completed), an abandoned quest with progress, progress in an `ordered` quest past an incomplete required objective, and an active quest whose required objectives are already complete. When a content update removes or renames quests or objectives, lowers a count or adds a prerequisite, register a `save.Migration` that rewrites the old snapshot.
+`Restore` checks the whole snapshot before changing anything and delivers no updates. It refuses (with `ErrInvalidSnapshot`) a wrong version, quests or objectives the book no longer has, progress outside an objective's range, and progress a log cannot reach: a quest whose prerequisite is missing from the snapshot (or, unless the prerequisite is `repeatable`, not completed), an abandoned quest with progress, progress in an `ordered` quest past an incomplete required objective, and an active quest whose required objectives are already complete. When a content update removes or renames quests or objectives, declare them in a version 2 book and restore with `RestoreContent` (see [Changing content after release](#changing-content-after-release)); a structural change of the snapshot itself still needs a `save.Migration`.
 
 A save slot written before the game tracked quests decodes its missing field to the zero `quest.Snapshot`; `Restore` takes that as no progress and resets every quest to `Inactive`.
+
+## Changing content after release
+
+A release renames or retires quests and objectives between releases, and saves written before the change still name the old IDs. A version 2 book declares what happened, and `RestoreContent` applies the declarations:
+
+```yaml
+version: 2
+renamed:
+  quests:
+    old-welcome: welcome
+  objectives:
+    - quest: welcome
+      from: old-meet-elder
+      to: meet-elder
+retired:
+  quests: [old-quest]
+  objectives:
+    - quest: welcome
+      id: old-marker
+      replacement: meet-elder
+quests:
+  - id: welcome
+    autoStart: true
+    objectives:
+      - id: meet-elder
+        kind: talk
+        target: elder
+```
+
+`renamed.quests` maps an old quest ID to its current one, and chains are followed. `renamed.objectives` renames an objective inside the quest named by its current ID: `from` must not be an objective the quest defines now and `to` must resolve to one. `retired.quests` lists quests the book no longer defines, and their saved records are dropped. `retired.objectives` lists retired objectives inside a current quest: `replacement` moves their progress to that objective, and an entry without one drops the progress. Version 1 books have no such sections and remain valid.
+
+`Log.RestoreContent` restores a snapshot through the declarations and returns a `RestoreReport`: a `QuestChange` for a renamed, retired or completed quest (`From`, `To`, the saved `State`, the resulting `NewState` and the saved progress), and an `ObjectiveChange` for renamed, replaced, dropped or clamped progress (`Quest`, `From`, `To`, the saved `Progress` and the restored `Count`). Progress above a lowered objective `count` clamps to the new count; when that completes every required objective of an active quest, the quest becomes `Completed` so the game can grant its rewards from the report. A retired quest's record is dropped with its progress. A snapshot the changed book makes unreachable in other ways, such as a new prerequisite that never started or ordered progress whose earlier required objective was retired without a replacement, still fails and needs a `save.Migration`. `Log.Restore` remains strict, and `Log.SavePartContent` applies the declarations inside a `save.Game` part and passes each report to a callback.

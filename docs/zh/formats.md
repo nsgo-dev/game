@@ -1685,23 +1685,22 @@ cues:
 
 | 文件 | 版本 | 读写函数 | 字段 |
 | --- | --- | --- | --- |
-| 游戏加载的任意 `.yaml` 文件，如 `items.yaml` | `version: 1` | `inventory.Parse`、`inventory.Catalog.Encode` | [inventory](inventory.md) |
+| 游戏加载的任意 `.yaml` 文件，如 `items.yaml` | `version: 1`（仅物品）或 `version: 2`（带 `renamed` 与 `retired`） | `inventory.Parse`、`inventory.Catalog.Encode` | [inventory](inventory.md) |
 
 ```yaml
-version: 1
+version: 2
+renamed:
+  rusty-sword: copper-sword
+retired:
+  - id: torch
+    replacement: lantern
+  - id: old-map
 items:
-  - id: potion
-    name: items.potion.name
-    icon: asset:icons/potion.png
-    maxStack: 20
-    tags: [consumable, healing]
-    stats:
-      heal: 25
-  - id: iron-helm
-    name: items.iron-helm.name
-    equip: head
-    stats:
-      armor: 3
+  - id: copper-sword
+    name: items.copper-sword.name
+    equip: weapon
+  - id: lantern
+    name: items.lantern.name
 ```
 
 <!-- format: quest -->
@@ -1709,10 +1708,23 @@ items:
 
 | 文件 | 版本 | 读写函数 | 字段 |
 | --- | --- | --- | --- |
-| 游戏加载的任意 `.yaml` 文件，如 `village.yaml` | `version: 1` | `quest.Parse`、`quest.Encode` | [quest](quest.md) |
+| 游戏加载的任意 `.yaml` 文件，如 `village.yaml` | `version: 1`（仅任务）或 `version: 2`（带 `renamed` 与 `retired`） | `quest.Parse`、`quest.Encode` | [quest](quest.md) |
 
 ```yaml
-version: 1
+version: 2
+renamed:
+  quests:
+    old-welcome: welcome
+  objectives:
+    - quest: welcome
+      from: old-meet-elder
+      to: meet-elder
+retired:
+  quests: [old-quest]
+  objectives:
+    - quest: welcome
+      id: old-marker
+      replacement: meet-elder
 quests:
   - id: welcome
     title: quest.welcome.title
@@ -3331,7 +3343,7 @@ runs:
 
 | 文件 | 版本 | 读写函数 | 字段 |
 | --- | --- | --- | --- |
-| 存档槽内，JSON 或 YAML 形式 | `version: 1` | `quest.Log.Snapshot`、`quest.Log.Restore` | [quest](quest.md) |
+| 存档槽内，JSON 或 YAML 形式 | `version: 1` | `quest.Log.Snapshot`、`quest.Log.Restore`、`quest.Log.RestoreContent` | [quest](quest.md) |
 
 ```json
 {"version":1,"quests":[{"id":"find-key","state":"active","progress":{"rats":3}},{"id":"intro","state":"completed"}]}
