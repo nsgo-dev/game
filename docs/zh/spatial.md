@@ -60,3 +60,18 @@ allies = grid.KNearest(playerPos, 4, 64, isAlly, allies[:0])
 ```
 
 距离相同时按较早的插入顺序优先。更新实体保留其顺序，删除后重新插入会获得新的顺序。复用输出缓冲区可在预热后做到查询零分配。过滤函数执行期间须避免访问正在查询的索引。
+
+## 无头模拟空间索引
+
+服务器、回放校验器和机器人可以直接使用不依赖 NSGo UI 运行时的 `spatial/index`，无需导入 NSGo 的 UI 包：
+
+```go
+import "github.com/nsgo-dev/game/pkg/spatial/index"
+
+grid := index.NewHash[uint64](64) // 坐标使用 float64
+bounds := index.Bounds{Origin: index.Point{X: x, Y: y}, Size: index.Size{Width: w, Height: h}}
+grid.Insert(entityID, bounds)
+hits = grid.Query(view, hits[:0])
+```
+
+`index.Point`、`index.Size` 和 `index.Bounds` 使用 float64 坐标。`index.Hash` 与 `index.Quadtree` 提供相同的确定性区域、点、圆形、最近邻和配对查询，同时保留依赖 UI 的 `spatial` 包供现有裁剪调用方使用。

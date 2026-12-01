@@ -238,6 +238,7 @@
 | `game/pkg/skeletal` | 实验性 | [skeletal](skeletal.md) |
 | `game/pkg/sound` | 稳定 | [sound](sound.md) |
 | `game/pkg/spatial` | 实验性 | [spatial](spatial.md) |
+| `game/pkg/spatial/index` | 实验性 | [spatial](spatial.md) |
 | `game/pkg/spawn` | 实验性 | [spawn](spawn.md) |
 | `game/pkg/sprite` | 稳定 | [sprite](sprite.md) |
 | `game/pkg/statedump` | 实验性 | [statedump](statedump.md) |

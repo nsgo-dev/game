@@ -99,6 +99,8 @@ loop.Run(cx)
 
 `WatchKeys` 跟随 NSGo 的 `core.KeysDown` 与 `core.KeyCodesDown`，直到 scope 被销毁或调用返回的 `stop`。在文本输入框中键入的按键和输入法组字中的按键永远不算按住。
 
+Escape 是 NSGo 的返回键，也对应平台的返回按钮或手势以及浏览器返回。`WatchKeys` 会把 Escape 报告给绑定了它的动作，但不会消费这个按键，因此一次按下可能同时执行该动作和 `cx.OnBackPress`。暂停和菜单动作不要绑定 Escape，改用 `OnBackPress` 处理返回，这样暂停不会随即又返回上一级。
+
 `WatchLifecycle` 会在 scope 进入 inactive 或 background 时调用 `Reset`，释放键盘、指针、触摸和手柄输入，避免游戏恢复时动作仍保持按下。
 
 `Attach` 同样会挂上 `OnKeyDown` 和 `OnKeyUp`，它们在视图自身拥有键盘焦点时接收按键，例如桌面上设置了 `Focusable` 的游戏视图。`OnKeyDown` 会消费绑定到动作的按键，使快捷键映射（keymap）的绑定以及视图自身的 Return 和 Space 不再处理它；未绑定的按键照常传递。按住按键产生的自动重复不改变任何状态。
