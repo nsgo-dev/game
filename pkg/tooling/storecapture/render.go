@@ -1,12 +1,10 @@
 package storecapture
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
 	"image"
-	"image/png"
 	"io/fs"
 	"math"
 	"os"
@@ -171,7 +169,7 @@ func Run(ctx context.Context, opts RunOptions) (RunResult, error) {
 	}, nil
 }
 
-// Render runs each shot of plan in deterministic fixed-step mode through gamedebug.RecordMovie,
+// Render runs each shot of plan in deterministic fixed-step mode through gamedebug.StartMovie,
 // validates every rendered image against its target size and aspect ratio, and writes the PNGs under out.
 func Render(ctx context.Context, plan Plan, out string, opts ...RenderOption) error {
 	if ctx == nil {
@@ -236,6 +234,7 @@ func renderShot(ctx context.Context, shot Shot, cfg renderConfig, resolver scene
 	}
 
 	var player *replay.Player
+	var seed uint64
 	rate := cfg.stepRate
 	if shot.Recording != "" {
 		recFile := filepath.Join(cfg.projectDir, filepath.FromSlash(shot.Recording))
@@ -243,6 +242,7 @@ func renderShot(ctx context.Context, shot Shot, cfg renderConfig, resolver scene
 		if err != nil {
 			return err
 		}
+		seed = rec.Seed
 		player = replay.NewPlayer(rec)
 		rate = player.Rate()
 	}
@@ -302,17 +302,22 @@ func renderShot(ctx context.Context, shot Shot, cfg renderConfig, resolver scene
 	defer func() { _ = os.RemoveAll(movieDir) }()
 
 	frameCall := 0
-	_, err = gamedebug.RecordMovie(ctx, loop, gamedebug.MovieOptions{
+	sess, err := gamedebug.StartMovie(nil, loop, gamedebug.MovieOptions{
 		Dir:    movieDir,
 		FPS:    fps,
 		Frames: frames,
-		Capture: func() ([]byte, error) {
+		Seed:   seed,
+		Replay: shot.Recording,
+		Capture: func(context.Context) (*image.RGBA, error) {
 			frameCall++
 			if stepErr != nil {
 				return nil, stepErr
 			}
 			if frameCall < frames {
-				return intermediateFramePNG, nil
+				return intermediateFrameRGBA, nil
+			}
+			if err := ctx.Err(); err != nil {
+				return nil, err
 			}
 			outputs = make([]renderedOutput, 0, len(shot.Sizes))
 			for _, target := range shot.Sizes {
@@ -335,13 +340,21 @@ func renderShot(ctx context.Context, shot Shot, cfg renderConfig, resolver scene
 				}
 				outputs = append(outputs, renderedOutput{relPath: rel, data: data})
 			}
-			if len(outputs) == 0 {
-				return intermediateFramePNG, nil
-			}
-			return outputs[0].data, nil
+			return intermediateFrameRGBA, nil
 		},
 	})
 	if err != nil {
+		return err
+	}
+	stopOnCancel := context.AfterFunc(ctx, func() {
+		_, _ = sess.Stop()
+	})
+	_, err = sess.Wait()
+	stopOnCancel()
+	if err != nil {
+		return err
+	}
+	if err := ctx.Err(); err != nil {
 		return err
 	}
 	if stepErr != nil {
@@ -534,10 +547,6 @@ func gcd(a, b int) int {
 	return a
 }
 
-// intermediateFramePNG is a 1x1 PNG returned to gamedebug.RecordMovie on non-target intermediate
-// frames so multi-step captures advance through the fixed loop without rasterizing discarded frames.
-var intermediateFramePNG = func() []byte {
-	var b bytes.Buffer
-	_ = png.Encode(&b, image.NewRGBA(image.Rect(0, 0, 1, 1)))
-	return b.Bytes()
-}()
+// intermediateFrameRGBA is a 1x1 RGBA image returned to gamedebug.StartMovie so multi-step
+// captures advance through the fixed loop without rasterizing or re-encoding discarded frames.
+var intermediateFrameRGBA = image.NewRGBA(image.Rect(0, 0, 1, 1))

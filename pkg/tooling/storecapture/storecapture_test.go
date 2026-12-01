@@ -58,6 +58,8 @@ func TestDecodeRefuses(t *testing.T) {
 		"unknown preset":          strings.Replace(planYAML, "preset: itch_cover", "preset: steam_capsule", 1),
 		"preset and width":        strings.Replace(planYAML, "      - preset: itch_cover\n", "      - preset: itch_cover\n        width: 10\n", 1),
 		"output escapes":          strings.Replace(planYAML, "output: title", "output: ../title", 1),
+		"output dot":              strings.Replace(planYAML, "output: title", "output: .", 1),
+		"drive letter scene":      strings.Replace(planYAML, "scene: scenes/title.scene.yaml", "scene: C:/scenes/title.scene.yaml", 1),
 		"absolute scene":          strings.Replace(planYAML, "scene: scenes/title.scene.yaml", "scene: /scenes/title.scene.yaml", 1),
 		"recording not a replay":  strings.Replace(planYAML, "boss.replay.yaml", "boss.yaml", 1),
 		"duplicate shot":          strings.Replace(planYAML, "name: boss", "name: title", 1),

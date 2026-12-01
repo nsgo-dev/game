@@ -1,6 +1,6 @@
 // Package storecapture is experimental: its API and documented formats may change in a minor release; see https://nsgo.games/docs/stability/.
 //
-// Package storecapture reads a store capture plan, the YAML file (store/capture.yaml by default) that says which scene, input recording and frame make each store screenshot and cover and at which store sizes, renders each shot deterministically through gamedebug.RecordMovie, and checks the resulting PNGs against their target sizes and aspect ratios.
+// Package storecapture reads a store capture plan, the YAML file (store/capture.yaml by default) that says which scene, input recording and frame make each store screenshot and cover and at which store sizes, renders each shot deterministically through gamedebug.StartMovie, and checks the resulting PNGs against their target sizes and aspect ratios.
 package storecapture
 
 import (
@@ -125,7 +125,7 @@ func (t Target) Resolve() (Size, error) {
 
 // localPath reports whether p is a slash-separated path that stays inside the directory it is relative to.
 func localPath(p string) bool {
-	return p != "" && !strings.Contains(p, `\`) && filepath.IsLocal(filepath.FromSlash(p)) && path.Clean(p) == p
+	return p != "" && p != "." && !strings.ContainsAny(p, `\:`) && filepath.IsLocal(filepath.FromSlash(p)) && path.Clean(p) == p
 }
 
 // Validate reports the first problem with the plan as a *loaderr.Error naming its field: an unsupported version, no shots, or a shot with a missing or duplicate name, a scene, recording or output outside the project, both a frame and a time, a negative capture point, no sizes or an invalid size, or two images with the same file.

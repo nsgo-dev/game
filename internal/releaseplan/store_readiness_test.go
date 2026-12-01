@@ -1,6 +1,9 @@
 package releaseplan
 
 import (
+	"bytes"
+	"fmt"
+	"image/png"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -94,7 +97,7 @@ shots:
 		t.Fatalf("complete capture plan got warnings %+v, want none", got)
 	}
 
-	// 4. Placeholder PNG copied from pkg/placeholder -> warning.
+	// 4. Embedded placeholder PNG copied from pkg/placeholder under a normal filename -> warning via SHA-256 digest.
 	var placeholderPNG []byte
 	var placeholderW, placeholderH int
 	_ = fs.WalkDir(placeholder.FS(), ".", func(name string, d fs.DirEntry, err error) error {
@@ -102,13 +105,44 @@ shots:
 			return nil
 		}
 		b, readErr := fs.ReadFile(placeholder.FS(), name)
-		if readErr == nil {
+		if readErr != nil {
+			return nil
+		}
+		cfg, cfgErr := png.DecodeConfig(bytes.NewReader(b))
+		if cfgErr == nil && cfg.Width > 0 && cfg.Height > 0 {
 			placeholderPNG = b
+			placeholderW = cfg.Width
+			placeholderH = cfg.Height
 		}
 		return nil
 	})
-	if len(placeholderPNG) > 0 {
-		placeholderPlan := `version: 1
+	if len(placeholderPNG) == 0 {
+		t.Fatal("expected at least one PNG in pkg/placeholder")
+	}
+	digestPlan := fmt.Sprintf(`version: 1
+shots:
+  - name: hero
+    scene: scenes/title.scene.yaml
+    output: hero
+    sizes:
+      - width: %d
+        height: %d
+`, placeholderW, placeholderH)
+	if err := os.WriteFile(filepath.Join(dir, "store", "capture.yaml"), []byte(digestPlan), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	heroPath := filepath.Join(dir, "store", "media", fmt.Sprintf("hero-%dx%d.png", placeholderW, placeholderH))
+	if err := os.WriteFile(heroPath, placeholderPNG, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	items = CheckStoreReadiness("ios", dir, proj)
+	media = itemByID(t, items, ReadinessIDStoreMedia)
+	if media.Status != ReadinessWarn || !strings.Contains(media.Detail, "placeholder") {
+		t.Fatalf("embedded placeholder digest = %+v, want warn mentioning placeholder", media)
+	}
+
+	// 5. Filename-based placeholder detection -> warning.
+	placeholderPlan := `version: 1
 shots:
   - name: placeholder_shot
     scene: scenes/title.scene.yaml
@@ -117,17 +151,14 @@ shots:
       - width: 16
         height: 16
 `
-		_ = placeholderW
-		_ = placeholderH
-		if err := os.WriteFile(filepath.Join(dir, "store", "capture.yaml"), []byte(placeholderPlan), 0o644); err != nil {
-			t.Fatal(err)
-		}
-		writeTestPNG(t, filepath.Join(dir, "store", "media", "placeholder_shot-16x16.png"), 16, 16)
-		items = CheckStoreReadiness("ios", dir, proj)
-		media = itemByID(t, items, ReadinessIDStoreMedia)
-		if media.Status != ReadinessWarn || !strings.Contains(media.Detail, "placeholder") {
-			t.Fatalf("placeholder media = %+v, want warn mentioning placeholder", media)
-		}
+	if err := os.WriteFile(filepath.Join(dir, "store", "capture.yaml"), []byte(placeholderPlan), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	writeTestPNG(t, filepath.Join(dir, "store", "media", "placeholder_shot-16x16.png"), 16, 16)
+	items = CheckStoreReadiness("ios", dir, proj)
+	media = itemByID(t, items, ReadinessIDStoreMedia)
+	if media.Status != ReadinessWarn || !strings.Contains(media.Detail, "placeholder") {
+		t.Fatalf("placeholder filename media = %+v, want warn mentioning placeholder", media)
 	}
 }
 
@@ -172,5 +203,73 @@ app_store:
 	writeTestPNG(t, filepath.Join(dir, "store", "en-US", "screenshots", "iphone-1.png"), 1290, 2796)
 	if got := CheckStoreReadiness("ios", dir, proj); len(got) != 0 {
 		t.Fatalf("valid listing got warnings %+v, want none", got)
+	}
+
+	// Listing referencing a file under store/media/ not in store/capture.yaml -> plan mismatch warning.
+	if err := os.MkdirAll(filepath.Join(dir, "scenes"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "scenes", "title.scene.yaml"), []byte("version: 1\nname: Title\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	plan := `version: 1
+shots:
+  - name: title
+    scene: scenes/title.scene.yaml
+    output: title
+    sizes:
+      - width: 16
+        height: 16
+`
+	if err := os.WriteFile(filepath.Join(dir, "store", "capture.yaml"), []byte(plan), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	writeTestPNG(t, filepath.Join(dir, "store", "media", "title-16x16.png"), 16, 16)
+	writeTestPNG(t, filepath.Join(dir, "store", "media", "stale-1290x2796.png"), 1290, 2796)
+	mismatchListing := `version: 1
+title: Starlight Drift
+app_store:
+  screenshots:
+    APP_IPHONE_67:
+      - ../media/stale-1290x2796.png
+`
+	if err := os.WriteFile(filepath.Join(dir, "store", "en-US", "listing.yaml"), []byte(mismatchListing), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	items = CheckStoreReadiness("ios", dir, proj)
+	media = itemByID(t, items, ReadinessIDStoreMedia)
+	if media.Status != ReadinessWarn || !strings.Contains(media.Detail, "does not match store/capture.yaml") {
+		t.Fatalf("plan mismatch listing = %+v, want warn mentioning store/capture.yaml mismatch", media)
+	}
+}
+
+func TestCheckStoreReadinessListingRefusesPathTraversal(t *testing.T) {
+	parent := t.TempDir()
+	outsideFile := filepath.Join(parent, "outside.png")
+	writeTestPNG(t, outsideFile, 1290, 2796)
+
+	dir := filepath.Join(parent, "game")
+	proj := &project.File{Version: 1, Name: "Starlight Drift", ID: "dev.example.starlight"}
+	if err := os.MkdirAll(filepath.Join(dir, "store", "en-US"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "store", "listing.yaml"), []byte("version: 1\ndefault_locale: en-US\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	traversalListing := `version: 1
+title: Starlight Drift
+app_store:
+  screenshots:
+    APP_IPHONE_67:
+      - ../../../outside.png
+      - /etc/passwd
+`
+	if err := os.WriteFile(filepath.Join(dir, "store", "en-US", "listing.yaml"), []byte(traversalListing), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	items := CheckStoreReadiness("ios", dir, proj)
+	media := itemByID(t, items, ReadinessIDStoreMedia)
+	if media.Status != ReadinessWarn || !strings.Contains(media.Detail, "escapes the project directory") || !strings.Contains(media.Detail, "must be a relative slash-separated path") {
+		t.Fatalf("traversal listing = %+v, want escape and relative-path warnings", media)
 	}
 }

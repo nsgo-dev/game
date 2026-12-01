@@ -220,7 +220,7 @@ func inspectStoreMedia(platform, dir string, warnWhenUnconfigured bool) (Readine
 	}
 
 	if hasListings {
-		problems = append(problems, inspectListingsMedia(platform, listingsDir, mediaDir, hasPlan, plannedFiles)...)
+		problems = append(problems, inspectListingsMedia(platform, dir, listingsDir, mediaDir, hasPlan, plannedFiles)...)
 	}
 
 	if len(problems) == 0 {
@@ -244,7 +244,7 @@ func compactCheckError(err error) string {
 	return fmt.Sprintf("%s; %s (+%d more)", lines[0], lines[1], len(lines)-2)
 }
 
-func inspectListingsMedia(platform, listingsDir, mediaDir string, hasPlan bool, plannedFiles map[string]bool) []string {
+func inspectListingsMedia(platform, projectDir, listingsDir, mediaDir string, hasPlan bool, plannedFiles map[string]bool) []string {
 	entries, err := os.ReadDir(listingsDir)
 	if err != nil {
 		return []string{fmt.Sprintf("could not read store listings: %v", err)}
@@ -269,6 +269,7 @@ func inspectListingsMedia(platform, listingsDir, mediaDir string, hasPlan bool, 
 	var problems []string
 	appStoreShots := 0
 	playShots := 0
+	cleanProjectDir := filepath.Clean(projectDir)
 	cleanMediaDir := filepath.Clean(mediaDir)
 
 	checkListingFile := func(locale, kind, relPath string) {
@@ -276,7 +277,15 @@ func inspectListingsMedia(platform, listingsDir, mediaDir string, hasPlan bool, 
 		if relPath == "" {
 			return
 		}
+		if filepath.IsAbs(relPath) || strings.HasPrefix(relPath, "/") || strings.ContainsAny(relPath, `\:`) {
+			problems = append(problems, fmt.Sprintf("%s %s path %s must be a relative slash-separated path inside the project", locale, kind, relPath))
+			return
+		}
 		abs := filepath.Clean(filepath.Join(listingsDir, locale, filepath.FromSlash(relPath)))
+		if !isInsideDir(abs, cleanProjectDir) {
+			problems = append(problems, fmt.Sprintf("%s %s path %s escapes the project directory", locale, kind, relPath))
+			return
+		}
 		info, statErr := os.Stat(abs)
 		if statErr != nil || info.IsDir() || info.Size() == 0 {
 			problems = append(problems, fmt.Sprintf("%s %s missing %s", locale, kind, relPath))

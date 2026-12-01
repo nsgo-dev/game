@@ -1026,6 +1026,17 @@ strings:
   buildRelease.stopped: 已停止
   buildRelease.stoppedSubtitle: 已完成的步骤会保留；点击“继续”将从中断的步骤接着执行。
   buildRelease.storeReadinessHeading: 商店发布检查
+  buildRelease.storeWarningActionEditGame: 编辑 game.yaml
+  buildRelease.storeWarningMediaLabel: 商店媒体
+  buildRelease.storeWarningMediaMissing: 未找到 store/capture.yaml 或商店列表素材；发布前请添加 store/capture.yaml 并点击“生成商店媒体”
+  buildRelease.storeWarningMediaNoAppStoreShots: App Store 商店列表没有截图
+  buildRelease.storeWarningMediaNoLocales: store/listing.yaml 下没有包含 listing.yaml 的语言目录
+  buildRelease.storeWarningMediaNoPlayShots: Google Play 商店列表没有截图
+  buildRelease.storeWarningMediaNoShots: 商店列表未引用任何截图
+  buildRelease.storeWarningMediaPlaceholder: 截取媒体仍使用模板占位图：{files}
+  buildRelease.storeWarningTitleDefault: game.yaml 中的标题“{title}”仍是模板默认值；发布前请替换为你的游戏标题
+  buildRelease.storeWarningTitleLabel: 游戏标题
+  buildRelease.storeWarningWindowTitleDefault: game.yaml 中的 window.title“{title}”仍是模板默认值；发布前请替换
   buildRelease.summaryAndroid: arm64 · Google Play AAB
   buildRelease.summaryIOS: arm64 · TestFlight
   buildRelease.summaryLinux: x64 · AppImage

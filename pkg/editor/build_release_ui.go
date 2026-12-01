@@ -4,8 +4,10 @@ import (
 	"fmt"
 	"math"
 	"slices"
+	"strconv"
 	"strings"
 
+	"github.com/nsgo-dev/game/internal/releaseplan"
 	"github.com/nsgo-dev/game/pkg/editor/internal/qrcode"
 	"github.com/nsgo-dev/game/pkg/editor/theme"
 	"github.com/nsgo-dev/game/pkg/l10n"
@@ -571,8 +573,8 @@ func buildReleaseStoreWarningsView(p theme.Palette, ed *Editor, warnings []Build
 				core.View{
 					Style: core.Style{FlexGrow: 1, FlexBasis: core.Pt(0), Gap: 2},
 					Children: []core.Node{
-						core.Text{Content: w.Label, Style: core.Style{FontSize: 12, FontWeight: core.FontWeightMedium, Color: p.TextPrimary}},
-						core.Text{Content: w.Detail, Style: core.Style{FontSize: 11.5, Color: p.TextSecondary}},
+						core.Text{Content: localizedBuildReadinessLabel(ed, w), Style: core.Style{FontSize: 12, FontWeight: core.FontWeightMedium, Color: p.TextPrimary}},
+						core.Text{Content: localizedBuildReadinessDetail(ed, w), Style: core.Style{FontSize: 11.5, Color: p.TextSecondary}},
 					},
 				},
 			},
@@ -2108,8 +2110,8 @@ func buildDetailReadinessView(p theme.Palette, ed *Editor, entry BuildPresetEntr
 			core.View{
 				Style: core.Style{FlexGrow: 1, FlexBasis: core.Pt(0), Gap: 2},
 				Children: []core.Node{
-					core.Text{Content: it.Label, Style: core.Style{FontSize: 12.5, Color: p.TextPrimary}},
-					core.Text{Content: it.Detail, Style: core.Style{FontSize: 11.5, Color: p.TextFaint}},
+					core.Text{Content: localizedBuildReadinessLabel(ed, it), Style: core.Style{FontSize: 12.5, Color: p.TextPrimary}},
+					core.Text{Content: localizedBuildReadinessDetail(ed, it), Style: core.Style{FontSize: 11.5, Color: p.TextFaint}},
 				},
 			},
 		}
@@ -2118,7 +2120,7 @@ func buildDetailReadinessView(p theme.Palette, ed *Editor, entry BuildPresetEntr
 			rowChildren = append(rowChildren, buildReleaseSecondaryButtonSpec(
 				p,
 				"build-readiness-action-"+itemID,
-				it.ActionLabel,
+				localizedBuildReadinessActionLabel(ed, it),
 				func() {
 					ed.report(ed.RunBuildReadinessAction(plat, itemID))
 				},
@@ -3463,4 +3465,77 @@ func localizedBuildStepDetail(ed *Editor, detail string) string {
 	default:
 		return detail
 	}
+}
+
+func localizedBuildReadinessLabel(ed *Editor, item BuildReadinessItem) string {
+	switch item.ID {
+	case releaseplan.ReadinessIDStoreTitle:
+		return ed.T("buildRelease.storeWarningTitleLabel")
+	case releaseplan.ReadinessIDStoreMedia:
+		return ed.T("buildRelease.storeWarningMediaLabel")
+	default:
+		return item.Label
+	}
+}
+
+func localizedBuildReadinessActionLabel(ed *Editor, item BuildReadinessItem) string {
+	switch item.ActionLabel {
+	case "Capture store media":
+		return ed.T("buildRelease.captureStoreMedia")
+	case "Edit game.yaml":
+		return ed.T("buildRelease.storeWarningActionEditGame")
+	default:
+		return item.ActionLabel
+	}
+}
+
+func localizedBuildReadinessDetail(ed *Editor, item BuildReadinessItem) string {
+	switch item.ID {
+	case releaseplan.ReadinessIDStoreTitle:
+		if rest, ok := strings.CutPrefix(item.Detail, "game.yaml title "); ok {
+			if raw, ok := strings.CutSuffix(rest, " is still a template default; replace it with your game's title before publishing"); ok {
+				if title, err := strconv.Unquote(raw); err == nil {
+					return ed.T("buildRelease.storeWarningTitleDefault", l10n.Param("title", title))
+				}
+			}
+		}
+		if rest, ok := strings.CutPrefix(item.Detail, "game.yaml window.title "); ok {
+			if raw, ok := strings.CutSuffix(rest, " is still a template default; replace it before publishing"); ok {
+				if title, err := strconv.Unquote(raw); err == nil {
+					return ed.T("buildRelease.storeWarningWindowTitleDefault", l10n.Param("title", title))
+				}
+			}
+		}
+	case releaseplan.ReadinessIDStoreMedia:
+		if item.Detail == "no store/capture.yaml or store listing media found; add store/capture.yaml and run game capture before publishing" {
+			return ed.T("buildRelease.storeWarningMediaMissing")
+		}
+		parts := strings.Split(item.Detail, "; ")
+		changed := false
+		for i, part := range parts {
+			switch {
+			case part == "store/listing.yaml has no locale directories with listing.yaml":
+				parts[i] = ed.T("buildRelease.storeWarningMediaNoLocales")
+				changed = true
+			case part == "App Store listing has no screenshots":
+				parts[i] = ed.T("buildRelease.storeWarningMediaNoAppStoreShots")
+				changed = true
+			case part == "Google Play listing has no screenshots":
+				parts[i] = ed.T("buildRelease.storeWarningMediaNoPlayShots")
+				changed = true
+			case part == "store listings reference no screenshots":
+				parts[i] = ed.T("buildRelease.storeWarningMediaNoShots")
+				changed = true
+			default:
+				if files, ok := strings.CutPrefix(part, "capture media still uses template placeholder(s): "); ok {
+					parts[i] = ed.T("buildRelease.storeWarningMediaPlaceholder", l10n.Param("files", files))
+					changed = true
+				}
+			}
+		}
+		if changed {
+			return strings.Join(parts, "; ")
+		}
+	}
+	return item.Detail
 }

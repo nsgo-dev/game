@@ -1026,6 +1026,17 @@ strings:
   buildRelease.stopped: Stopped
   buildRelease.stoppedSubtitle: Finished steps are kept; Resume continues from the step that was running.
   buildRelease.storeReadinessHeading: STORE READINESS
+  buildRelease.storeWarningActionEditGame: Edit game.yaml
+  buildRelease.storeWarningMediaLabel: Store media
+  buildRelease.storeWarningMediaMissing: No store/capture.yaml or store listing media found; add store/capture.yaml and run game capture before publishing
+  buildRelease.storeWarningMediaNoAppStoreShots: App Store listing has no screenshots
+  buildRelease.storeWarningMediaNoLocales: store/listing.yaml has no locale directories with listing.yaml
+  buildRelease.storeWarningMediaNoPlayShots: Google Play listing has no screenshots
+  buildRelease.storeWarningMediaNoShots: Store listings reference no screenshots
+  buildRelease.storeWarningMediaPlaceholder: 'Capture media still uses template placeholder(s): {files}'
+  buildRelease.storeWarningTitleDefault: game.yaml title "{title}" is still a template default; replace it with your game's title before publishing
+  buildRelease.storeWarningTitleLabel: Game title
+  buildRelease.storeWarningWindowTitleDefault: game.yaml window.title "{title}" is still a template default; replace it before publishing
   buildRelease.summaryAndroid: arm64 · AAB for Google Play
   buildRelease.summaryIOS: arm64 · TestFlight
   buildRelease.summaryLinux: x64 · AppImage
