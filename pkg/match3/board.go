@@ -251,7 +251,7 @@ func buildExits(level Level) map[Point]bool {
 	exits := make(map[Point]bool)
 	if len(level.Exits) > 0 {
 		for _, ex := range level.Exits {
-			exits[Point{X: ex.X, Y: ex.Y}] = true
+			exits[Point(ex)] = true
 		}
 		return exits
 	}
@@ -445,6 +445,9 @@ func (b *Board) Finished() bool {
 
 // Clone returns a deep copy of b including its RNG state and RuleSet.
 func (b *Board) Clone() *Board {
+	if b == nil {
+		return nil
+	}
 	rng := random.New(0)
 	rng.SetState(b.rng.State())
 	return &Board{
@@ -471,15 +474,35 @@ func (b *Board) Clone() *Board {
 }
 
 // StateKey returns a canonical deterministic string representing the board grid,
-// blockers, jelly, score, and remaining moves (suitable for solver visited sets).
+// blockers, jelly, score, goal counters, and remaining limits (suitable for solver visited sets).
 func (b *Board) StateKey() string {
 	var sb strings.Builder
-	sb.Grow(b.width*b.height*4 + 32)
+	sb.Grow(b.width*b.height*4 + 64)
 	sb.WriteString(strconv.Itoa(b.movesLeft))
+	sb.WriteByte('|')
+	sb.WriteString(strconv.FormatInt(int64(b.timeLeft), 10))
 	sb.WriteByte('|')
 	sb.WriteString(strconv.Itoa(b.score))
 	sb.WriteByte('|')
 	sb.WriteString(strconv.Itoa(b.itemsCollected))
+	sb.WriteByte('|')
+	for cid := 1; cid <= len(b.level.Colors); cid++ {
+		if n := b.collected[cid]; n > 0 {
+			sb.WriteString(strconv.Itoa(cid))
+			sb.WriteByte('=')
+			sb.WriteString(strconv.Itoa(n))
+			sb.WriteByte(';')
+		}
+	}
+	sb.WriteByte('|')
+	for _, kind := range [4]BlockerKind{BlockerChain, BlockerCrate, BlockerIce, BlockerJelly} {
+		if n := b.blockersCleared[kind]; n > 0 {
+			sb.WriteString(string(kind))
+			sb.WriteByte('=')
+			sb.WriteString(strconv.Itoa(n))
+			sb.WriteByte(';')
+		}
+	}
 	sb.WriteByte('|')
 	for i := range b.cells {
 		c := &b.cells[i]
@@ -845,6 +868,9 @@ func (b *Board) Swap(a, c Point) Resolution {
 
 	origA, origC := b.cells[ai].Piece, b.cells[ci].Piece
 	comboRule, isCombo := b.comboFor(origA, origC)
+	if !isCombo && origA.Color == origC.Color && origA.Item == origC.Item {
+		return res
+	}
 
 	// Perform the swap.
 	b.cells[ai].Piece, b.cells[ci].Piece = origC, origA
@@ -940,6 +966,9 @@ func (b *Board) resolveStep(combo int, swapA, swapB Point, isCombo bool, comboRu
 			b.applyBlastToCell(p, createdAt, toClear, fgDamaged, jellyHit, triggered, &queue)
 		}
 		for _, ex := range outcome.ExtraTriggers {
+			if !b.InBounds(ex.Origin) || b.IsHole(ex.Origin) {
+				continue
+			}
 			queue = append(queue, pendingTrigger{
 				origin: ex.Origin,
 				piece:  ex.Piece,
@@ -1581,12 +1610,17 @@ func (b *Board) Reshuffle() bool {
 		}
 	}
 
-	// 3. Deterministic constructive fallback: ensure no matches and plant a 1-swap pattern if geometry allows.
+	// 3. Deterministic constructive fallback: preserve specials, ensure no matches, and plant a 1-swap pattern if geometry allows.
 	for _, p := range freePts {
 		b.cells[b.idx(p.X, p.Y)].Piece = Piece{}
 	}
-	for _, p := range freePts {
-		b.cells[b.idx(p.X, p.Y)].Piece = Piece{Color: b.drawMatchFreeColorAt(p)}
+	for i, sp := range specials {
+		pt := freePts[i]
+		b.cells[b.idx(pt.X, pt.Y)].Piece = sp
+	}
+	for i := len(specials); i < len(freePts); i++ {
+		pt := freePts[i]
+		b.cells[b.idx(pt.X, pt.Y)].Piece = Piece{Color: b.drawMatchFreeColorAt(pt)}
 	}
 	if b.plantPlayablePattern() && !b.hasAnyMatch() && !b.Dead() {
 		b.reshuffles++
@@ -1630,21 +1664,28 @@ func (b *Board) fillPlayable() {
 	b.plantPlayablePattern()
 }
 
-// plantPlayablePattern looks for a 4-cell L-quad of free swappable cells where
-// placing color 1 on three of them and swapping the adjacent pair forms a 3-match
-// without creating an immediate match.
+// plantPlayablePattern looks for a 4-cell L-quad or straight 4-cell strip of free
+// regular swappable cells (never overwriting bring-down items or special pieces)
+// where placing color c1 on three of them and swapping the adjacent pair forms a
+// 3-match without creating an immediate match.
 func (b *Board) plantPlayablePattern() bool {
 	for y := range b.height {
 		for x := range b.width {
-			// Vertical line at column x+1 (rows y, y+1, y+2) with donor at (x, y).
 			candidates := [][4]Point{
 				{{x, y}, {x + 1, y}, {x + 1, y + 1}, {x + 1, y + 2}},
 				{{x, y}, {x, y + 1}, {x + 1, y + 1}, {x + 2, y + 1}},
+				{{x, y}, {x + 1, y}, {x + 2, y}, {x + 3, y}},
+				{{x, y}, {x, y + 1}, {x, y + 2}, {x, y + 3}},
 			}
 			for _, pts := range candidates {
 				ok := true
 				for _, p := range pts {
-					if !b.InBounds(p) || !b.cells[b.idx(p.X, p.Y)].CanSwap() {
+					if !b.InBounds(p) {
+						ok = false
+						break
+					}
+					c := b.cells[b.idx(p.X, p.Y)]
+					if !c.CanSwap() || c.Piece.Item || c.Piece.Special != SpecialNone {
 						ok = false
 						break
 					}

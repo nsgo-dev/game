@@ -27,6 +27,10 @@ const SchemaComment = "# yaml-language-server: $schema=" + SchemaURL
 
 const fixLevelDoc = "correct the match3 level document to match its version 1 schema in docs/en/match3.md"
 
+// maxBoardDimension caps Width and Height in Level.Validate to prevent excessive
+// memory allocation from malformed level files.
+const maxBoardDimension = 128
+
 // BlockerKind identifies the behavior of a blocker placed on a board cell.
 type BlockerKind string
 
@@ -314,8 +318,14 @@ func (l Level) Validate() error {
 	if l.Width < 3 {
 		return loaderr.Errorf("width", "set width to an integer >= 3", "match3: width %d must be at least 3", l.Width)
 	}
+	if l.Width > maxBoardDimension {
+		return loaderr.Errorf("width", fmt.Sprintf("set width to an integer <= %d", maxBoardDimension), "match3: width %d exceeds maximum %d", l.Width, maxBoardDimension)
+	}
 	if l.Height < 3 {
 		return loaderr.Errorf("height", "set height to an integer >= 3", "match3: height %d must be at least 3", l.Height)
+	}
+	if l.Height > maxBoardDimension {
+		return loaderr.Errorf("height", fmt.Sprintf("set height to an integer <= %d", maxBoardDimension), "match3: height %d exceeds maximum %d", l.Height, maxBoardDimension)
 	}
 	maxInt := int(^uint(0) >> 1)
 	if l.Width > maxInt/l.Height {
@@ -347,12 +357,11 @@ func (l Level) Validate() error {
 		return loaderr.Errorf("moves", "set moves > 0 or timeLimit > 0", "match3: level must set a positive moves or timeLimit")
 	}
 
-	playable := l.Width * l.Height
 	if len(l.Mask) > 0 {
 		if len(l.Mask) != l.Height {
 			return loaderr.Errorf("mask", fmt.Sprintf("provide %d rows in mask to match height", l.Height), "match3: mask has %d rows, want %d", len(l.Mask), l.Height)
 		}
-		playable = 0
+		playable := 0
 		for y, row := range l.Mask {
 			if len(row) != l.Width {
 				return loaderr.Errorf(loaderr.Path("mask", y), fmt.Sprintf("use %d characters ('.' or 'X') per mask row", l.Width), "match3: mask[%d] has length %d, want %d", y, len(row), l.Width)
@@ -397,6 +406,7 @@ func (l Level) Validate() error {
 				return loaderr.Errorf(spPath, "point the spawner at a column with a playable cell at or below row, or set disabled: true", "match3: spawner at column %d row %d has no playable cells below it", sp.Column, sp.Row)
 			}
 		}
+		weightSum := 0
 		for colorName, w := range sp.Weights {
 			if _, ok := colorSet[colorName]; !ok {
 				return loaderr.Errorf(loaderr.Join(spPath, "weights", colorName), "use only color names declared in colors", "match3: spawner column %d weight references unknown color %q", sp.Column, colorName)
@@ -404,11 +414,16 @@ func (l Level) Validate() error {
 			if w <= 0 {
 				return loaderr.Errorf(loaderr.Join(spPath, "weights", colorName), "set spawner color weights to positive integers", "match3: spawner column %d weight for %q must be positive, got %d", sp.Column, colorName, w)
 			}
+			if w > maxInt-weightSum {
+				return loaderr.Errorf(loaderr.Join(spPath, "weights", colorName), "reduce spawner color weights so their sum fits in an int", "match3: spawner column %d weights overflow", sp.Column)
+			}
+			weightSum += w
 		}
 	}
 
 	jellyCells := make(map[Point]bool)
 	fgBlockers := make(map[Point]BlockerKind)
+	blockerCounts := make(map[BlockerKind]int)
 	for i, bl := range l.Blockers {
 		blPath := loaderr.Path("blockers", i)
 		if bl.X < 0 || bl.X >= l.Width || bl.Y < 0 || bl.Y >= l.Height {
@@ -427,16 +442,19 @@ func (l Level) Validate() error {
 				return loaderr.Errorf(blPath, "list at most one jelly underlay per cell", "match3: duplicate jelly at (%d,%d)", bl.X, bl.Y)
 			}
 			jellyCells[p] = true
+			blockerCounts[BlockerJelly]++
 		case BlockerIce, BlockerChain, BlockerCrate:
 			if prev, exists := fgBlockers[p]; exists {
 				return loaderr.Errorf(blPath, "place at most one foreground blocker (ice, chain, crate) per cell", "match3: cell (%d,%d) already has foreground blocker %q", bl.X, bl.Y, prev)
 			}
 			fgBlockers[p] = bl.Kind
+			blockerCounts[bl.Kind]++
 		default:
 			return loaderr.Errorf(loaderr.Join(blPath, "kind"), "set blocker kind to jelly, ice, chain, or crate", "match3: unknown blocker kind %q", bl.Kind)
 		}
 	}
 
+	itemCount := 0
 	if len(l.Layout) > 0 {
 		if len(l.Layout) != l.Height {
 			return loaderr.Errorf("layout", fmt.Sprintf("provide %d rows in layout to match height", l.Height), "match3: layout has %d rows, want %d", len(l.Layout), l.Height)
@@ -459,7 +477,11 @@ func (l Level) Validate() error {
 				if isCrate {
 					return loaderr.Errorf(loaderr.Path("layout", y), "use '.' for crate cells in layout because crates occupy the cell", "match3: layout[%d][%d] places %q inside a crate", y, x, tok)
 				}
-				if tok == "?" || tok == "item" {
+				if tok == "?" {
+					continue
+				}
+				if tok == "item" {
+					itemCount++
 					continue
 				}
 				if _, err := parseLayoutToken(tok, colorSet); err != nil {
@@ -478,7 +500,7 @@ func (l Level) Validate() error {
 		if l.IsHole(ex.X, ex.Y) {
 			return loaderr.Errorf(exPath, "place exits only on playable cells ('.')", "match3: exit at (%d,%d) sits on a hole", ex.X, ex.Y)
 		}
-		p := Point{X: ex.X, Y: ex.Y}
+		p := Point(ex)
 		if seenExit[p] {
 			return loaderr.Errorf(exPath, "list each exit cell at most once", "match3: duplicate exit at (%d,%d)", ex.X, ex.Y)
 		}
@@ -488,6 +510,12 @@ func (l Level) Validate() error {
 	if len(l.Goals) == 0 {
 		return loaderr.Errorf("goals", "add at least one goal (score, collect, clear_jelly, bring_down, or clear_blocker)", "match3: level must define at least one goal")
 	}
+	type goalKey struct {
+		kind    GoalKind
+		color   string
+		blocker BlockerKind
+	}
+	seenGoals := make(map[goalKey]bool, len(l.Goals))
 	for i, g := range l.Goals {
 		gPath := loaderr.Path("goals", i)
 		switch g.Kind {
@@ -525,6 +553,9 @@ func (l Level) Validate() error {
 			if g.Color != "" || g.Blocker != "" {
 				return loaderr.Errorf(gPath, "omit color and blocker on bring_down goals", "match3: bring_down goal must not set color or blocker")
 			}
+			if itemCount < g.Target {
+				return loaderr.Errorf(gPath, "place at least target 'item' tokens in layout for a bring_down goal", "match3: bring_down goal requires %d items in layout, found %d", g.Target, itemCount)
+			}
 		case GoalClearBlocker:
 			if g.Target < 1 {
 				return loaderr.Errorf(loaderr.Join(gPath, "target"), "set target to a positive integer", "match3: clear_blocker goal target %d must be >= 1", g.Target)
@@ -537,9 +568,17 @@ func (l Level) Validate() error {
 			default:
 				return loaderr.Errorf(loaderr.Join(gPath, "blocker"), "set blocker to jelly, ice, chain, or crate", "match3: clear_blocker goal has invalid blocker %q", g.Blocker)
 			}
+			if blockerCounts[g.Blocker] < g.Target {
+				return loaderr.Errorf(gPath, "place at least target blockers of the requested kind on the board", "match3: clear_blocker goal requires %d %s blockers, found %d", g.Target, g.Blocker, blockerCounts[g.Blocker])
+			}
 		default:
 			return loaderr.Errorf(loaderr.Join(gPath, "kind"), "set goal kind to score, collect, clear_jelly, bring_down, or clear_blocker", "match3: unknown goal kind %q", g.Kind)
 		}
+		gk := goalKey{kind: g.Kind, color: g.Color, blocker: g.Blocker}
+		if seenGoals[gk] {
+			return loaderr.Errorf(gPath, "define each distinct goal at most once", "match3: duplicate %s goal", g.Kind)
+		}
+		seenGoals[gk] = true
 	}
 	return nil
 }

@@ -206,17 +206,10 @@ func TestSpecialCreationFromShapesAndSurvival(t *testing.T) {
 			"b c d e b",
 			"c d e b c",
 			"d e b a d",
-			"a a a b a",
+			"a a a b e",
 		})
 		disableAll(&lvl)
 		b, err := match3.NewBoard(lvl, random.New(1))
-		if err != nil {
-			t.Fatal(err)
-		}
-		// Swap (3,2) 'a' down with (3,3) 'b' -> row 3 becomes a a a a a? Wait: (0..4,3) = a a a a a!
-		// Change (4,3) to 'e' so it's strictly a 4-line.
-		lvl.Layout[3] = "a a a b e"
-		b, err = match3.NewBoard(lvl, random.New(1))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -957,4 +950,57 @@ func TestTimeLimitExpiration(t *testing.T) {
 	if ok || mv != (match3.Move{}) {
 		t.Fatalf("expected no hint on finished board, got %+v", mv)
 	}
+}
+
+func TestReshufflePreservesItemsInConstructiveFallbackAndNilSafety(t *testing.T) {
+	// Tight board where only a single 1x4 row of free regular pieces exists alongside an item,
+	// forcing Reshuffle's constructive fallback (plantPlayablePattern) to run while preserving the item.
+	lvl := match3.Level{
+		Version: 1,
+		Width:   4,
+		Height:  3,
+		Colors:  []string{"a", "b", "c", "d"},
+		Moves:   10,
+		Mask: []string{
+			"....",
+			".XXX",
+			"XXXX",
+		},
+		Layout: []string{
+			"a b c d",
+			"item . . .",
+			". . . .",
+		},
+		Goals: []match3.GoalDoc{{Kind: match3.GoalBringDown, Target: 1}},
+	}
+	b, err := match3.NewBoard(lvl, random.New(9))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !b.Dead() {
+		t.Fatalf("expected dead board, got moves: %+v", b.ValidMoves())
+	}
+	if !b.Reshuffle() {
+		t.Fatal("expected Reshuffle to plant a straight 4-cell playable pattern")
+	}
+	if !b.CellAt(match3.Point{X: 0, Y: 1}).Piece.Item {
+		t.Fatalf("bring-down item at (0,1) was lost during constructive reshuffle: %+v", b.CellAt(match3.Point{X: 0, Y: 1}))
+	}
+	if b.Dead() || len(b.FindMatches()) != 0 {
+		t.Fatalf("reshuffled board invalid: dead=%v matches=%+v", b.Dead(), b.FindMatches())
+	}
+
+	// Nil receiver guards and zero-value RuleSet safety.
+	var nilBoard *match3.Board
+	if nilBoard.Clone() != nil || nilBoard.Snapshot().Version != 0 || !nilBoard.Dead() || nilBoard.Reshuffle() {
+		t.Fatal("nil Board methods did not return safe zero values")
+	}
+	if mv, ok := match3.PolicyGoalFirst(nil, nil, nil); ok || mv != (match3.Move{}) {
+		t.Fatal("PolicyGoalFirst(nil) should return false")
+	}
+	var zeroRules match3.RuleSet
+	zeroRules.RegisterCreation(match3.ShapeLine4, nil)
+	zeroRules.RegisterSpecial(match3.SpecialLineH, nil)
+	zeroRules.RegisterCombo(match3.SpecialLineH, match3.SpecialLineV, nil)
+	zeroRules.SetScoring(nil)
 }

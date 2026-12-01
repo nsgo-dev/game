@@ -353,9 +353,15 @@ func (r *RuleSet) Clone() *RuleSet {
 // RegisterCreation registers a rule that creates a special piece for shape.
 // Passing nil removes the rule for shape.
 func (r *RuleSet) RegisterCreation(shape Shape, rule CreationRule) {
+	if r == nil {
+		return
+	}
 	if rule == nil {
 		delete(r.creations, shape)
 		return
+	}
+	if r.creations == nil {
+		r.creations = make(map[Shape]CreationRule)
 	}
 	r.creations[shape] = rule
 }
@@ -363,9 +369,15 @@ func (r *RuleSet) RegisterCreation(shape Shape, rule CreationRule) {
 // RegisterSpecial registers the activation rule for special kind.
 // Passing nil removes the rule for kind.
 func (r *RuleSet) RegisterSpecial(kind SpecialKind, rule TriggerRule) {
+	if r == nil {
+		return
+	}
 	if rule == nil {
 		delete(r.triggers, kind)
 		return
+	}
+	if r.triggers == nil {
+		r.triggers = make(map[SpecialKind]TriggerRule)
 	}
 	r.triggers[kind] = rule
 }
@@ -375,16 +387,25 @@ func (r *RuleSet) RegisterSpecial(kind SpecialKind, rule TriggerRule) {
 // special (such as SpecialColor) with a regular colored piece.
 // Passing nil removes the combo rule.
 func (r *RuleSet) RegisterCombo(a, b SpecialKind, rule ComboRule) {
+	if r == nil {
+		return
+	}
 	key := makeComboKey(a, b)
 	if rule == nil {
 		delete(r.combos, key)
 		return
+	}
+	if r.combos == nil {
+		r.combos = make(map[comboKey]ComboRule)
 	}
 	r.combos[key] = rule
 }
 
 // SetScoring sets the step scoring function. Passing nil restores [DefaultScore].
 func (r *RuleSet) SetScoring(fn ScoreFunc) {
+	if r == nil {
+		return
+	}
 	if fn == nil {
 		r.scoring = DefaultScore
 		return

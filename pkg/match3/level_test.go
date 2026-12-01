@@ -73,6 +73,14 @@ func TestParseLevelRejections(t *testing.T) {
 		{"clear_jelly with nonzero target", "version: 1\nwidth: 3\nheight: 3\ncolors: [a, b, c]\nmoves: 5\nblockers:\n  - x: 0\n    \"y\": 0\n    kind: jelly\n    hp: 1\ngoals:\n  - kind: clear_jelly\n    target: 1\n"},
 		{"duplicate spawner column", "version: 1\nwidth: 3\nheight: 3\ncolors: [a, b, c]\nmoves: 5\nspawners:\n  - column: 0\n  - column: 0\ngoals:\n  - kind: score\n    target: 10\n"},
 		{"spawner zero weight", "version: 1\nwidth: 3\nheight: 3\ncolors: [a, b, c]\nmoves: 5\nspawners:\n  - column: 0\n    weights: {a: 0}\ngoals:\n  - kind: score\n    target: 10\n"},
+		{"spawner weight overflow", "version: 1\nwidth: 3\nheight: 3\ncolors: [a, b, c]\nmoves: 5\nspawners:\n  - column: 0\n    weights: {a: 9223372036854775807, b: 1}\ngoals:\n  - kind: score\n    target: 10\n"},
+		{"huge width", "version: 1\nwidth: 10000\nheight: 10\ncolors: [a, b, c]\nmoves: 5\ngoals:\n  - kind: score\n    target: 10\n"},
+		{"huge height", "version: 1\nwidth: 10\nheight: 10000\ncolors: [a, b, c]\nmoves: 5\ngoals:\n  - kind: score\n    target: 10\n"},
+		{"duplicate score goal", "version: 1\nwidth: 3\nheight: 3\ncolors: [a, b, c]\nmoves: 5\ngoals:\n  - kind: score\n    target: 10\n  - kind: score\n    target: 20\n"},
+		{"duplicate collect goal", "version: 1\nwidth: 3\nheight: 3\ncolors: [a, b, c]\nmoves: 5\ngoals:\n  - kind: collect\n    color: a\n    target: 5\n  - kind: collect\n    color: a\n    target: 10\n"},
+		{"bring_down without items", "version: 1\nwidth: 3\nheight: 3\ncolors: [a, b, c]\nmoves: 5\ngoals:\n  - kind: bring_down\n    target: 1\n"},
+		{"bring_down fewer items than target", "version: 1\nwidth: 3\nheight: 3\ncolors: [a, b, c]\nmoves: 5\nlayout: ['a item b', 'b c a', 'c a b']\ngoals:\n  - kind: bring_down\n    target: 2\n"},
+		{"clear_blocker fewer blockers than target", "version: 1\nwidth: 3\nheight: 3\ncolors: [a, b, c]\nmoves: 5\nblockers:\n  - x: 0\n    \"y\": 0\n    kind: crate\n    hp: 1\ngoals:\n  - kind: clear_blocker\n    blocker: crate\n    target: 2\n"},
 		{"no goals", "version: 1\nwidth: 3\nheight: 3\ncolors: [a, b, c]\nmoves: 5\ngoals: []\n"},
 	}
 

@@ -52,6 +52,9 @@ type Snapshot struct {
 
 // Snapshot returns a deep copy of b's state that shares no memory with b.
 func (b *Board) Snapshot() Snapshot {
+	if b == nil {
+		return Snapshot{}
+	}
 	s := Snapshot{
 		Version:        SnapshotVersion,
 		Width:          b.width,
@@ -97,6 +100,10 @@ func (b *Board) Restore(s Snapshot) error {
 
 	maxColor := len(b.level.Colors)
 	for i, c := range s.Cells {
+		x, y := i%b.width, i/b.width
+		if c.Hole != b.level.IsHole(x, y) {
+			return fmt.Errorf("%w: cell (%d,%d) hole=%v does not match level mask", ErrInvalidSnapshot, x, y, c.Hole)
+		}
 		if c.Jelly < 0 {
 			return fmt.Errorf("%w: cell %d has negative jelly %d", ErrInvalidSnapshot, i, c.Jelly)
 		}
@@ -109,11 +116,17 @@ func (b *Board) Restore(s Snapshot) error {
 			default:
 				return fmt.Errorf("%w: cell %d has invalid foreground blocker kind %q", ErrInvalidSnapshot, i, c.Blocker.Kind)
 			}
+			if c.Blocker.Kind == BlockerCrate && !c.Piece.Empty() {
+				return fmt.Errorf("%w: crate cell %d cannot hold a piece", ErrInvalidSnapshot, i)
+			}
 		} else if c.Blocker.Kind != BlockerNone {
 			return fmt.Errorf("%w: cell %d has blocker kind %q with zero hp", ErrInvalidSnapshot, i, c.Blocker.Kind)
 		}
 		if c.Piece.Color < 0 || c.Piece.Color > maxColor {
 			return fmt.Errorf("%w: cell %d has out-of-range color %d (max %d)", ErrInvalidSnapshot, i, c.Piece.Color, maxColor)
+		}
+		if c.Piece.Item && (c.Piece.Color != 0 || c.Piece.Special != SpecialNone) {
+			return fmt.Errorf("%w: bring-down item at cell %d cannot have color or special", ErrInvalidSnapshot, i)
 		}
 		if c.Hole && (!c.Piece.Empty() || c.Jelly > 0 || c.Blocker.HP > 0) {
 			return fmt.Errorf("%w: hole cell %d cannot hold a piece or blocker", ErrInvalidSnapshot, i)

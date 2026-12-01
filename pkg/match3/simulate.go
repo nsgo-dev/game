@@ -33,7 +33,7 @@ func PolicyRandom(_ *Board, moves []Move, rng *random.Stream) (Move, bool) {
 // PolicyGoalFirst evaluates each legal move on a clone and prefers moves that
 // increase goal completion progress the most, breaking ties by score.
 func PolicyGoalFirst(b *Board, moves []Move, _ *random.Stream) (Move, bool) {
-	if len(moves) == 0 {
+	if b == nil || len(moves) == 0 {
 		return Move{}, false
 	}
 	baseProg := b.GoalProgress()

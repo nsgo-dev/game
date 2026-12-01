@@ -124,12 +124,29 @@ func TestRestoreRejectsInvalidSnapshotsWithoutMutatingBoard(t *testing.T) {
 	badBlocker := b.Snapshot()
 	badBlocker.Cells[0].Blocker = match3.Blocker{Kind: match3.BlockerKind("lava"), HP: 1}
 
+	badHole := b.Snapshot()
+	badHole.Cells[0] = match3.Cell{Hole: true}
+
+	badCratePiece := b.Snapshot()
+	badCratePiece.Cells[0] = match3.Cell{
+		Piece:   match3.Piece{Color: 1},
+		Blocker: match3.Blocker{Kind: match3.BlockerCrate, HP: 1},
+	}
+
+	badItemColor := b.Snapshot()
+	badItemColor.Cells[0] = match3.Cell{
+		Piece: match3.Piece{Color: 1, Item: true},
+	}
+
 	for name, snap := range map[string]match3.Snapshot{
-		"version": badVersion,
-		"dims":    badDims,
-		"cells":   badCells,
-		"color":   badColor,
-		"blocker": badBlocker,
+		"version":    badVersion,
+		"dims":       badDims,
+		"cells":      badCells,
+		"color":      badColor,
+		"blocker":    badBlocker,
+		"hole":       badHole,
+		"cratePiece": badCratePiece,
+		"itemColor":  badItemColor,
 	} {
 		err := b.Restore(snap)
 		if !errors.Is(err, match3.ErrInvalidSnapshot) {
