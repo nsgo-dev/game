@@ -149,7 +149,7 @@ layers.Draw(d, bounds)
 
 - **逐层焦点与恢复**：每一层都有独立的 `SpatialNavigator`。推入模态层时会保存并清除下层当前获得焦点的控件（同时清除下层的悬停与按压状态），再聚焦 `InitialFocus` 或新层的第一个可聚焦控件；弹出时自动恢复到先前保存的控件（若原控件已被隐藏或禁用，则回退到下层第一个可聚焦控件）。即使中间层乱序调用 `Close()`，其待恢复焦点也会转交给上层模态，待上层关闭后正确恢复。
 - **输入拦截与关闭**：模态层会阻止指针、触控、键盘、手柄与 `NavAction` 到达下层并返回 `true`，防止对话框背后误触游戏逻辑。`CloseOnBack` 与 `CloseOnTapOutside` 每次只关闭最顶层；非模态层（`Modal: false`，如提示条、悬浮提示）不会抢占焦点，并让未处理的输入透传到下层。
-- **集成 `SettingsMenu`**：`PushSettings` 无需修改 `SettingsMenu` 的 API 即可将其作为图层推入，完整保留 LB/RB 与 `[`/`]` 切页、选项循环以及改键捕获（捕获状态下按 Escape 或手柄 East 只取消捕获而不会误关设置层）。
+- **集成 `SettingsMenu`**：`PushSettings` 无需修改 `SettingsMenu` 的 API 即可将其作为图层推入，完整保留 LB/RB 与 `[`/`]` 切页、选项循环以及改键捕获（捕获状态下按 Escape 或 `NavBack` 只取消捕获而不会误关设置层，按手柄任意按键包括 East 则会绑定该按键而不会关闭设置层）。
 - **可选开合动画**：在 `LayerOptions.OpenClip` 或 `CloseClip` 中传入任意 `LayerClip`（例如 `*animclip.Player` 或 `*tween.Timeline`），并在固定步长循环中调用 `layers.Update(dt)` 推进；省略时立即打开或关闭。
 
 以下 macOS 截图展示了打开确认弹窗前聚焦在 **Quit to Title** 上的暂停菜单，以及推入带压暗遮罩的模态确认层后焦点切到 **Cancel** 的效果。[打开前](../screenshots/modal-layers/before.png)、[打开后](../screenshots/modal-layers/after.png)。

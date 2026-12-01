@@ -649,6 +649,22 @@ func TestLayersSettingsMenuWithoutChangingAPI(t *testing.T) {
 		t.Fatal("capturing key must not close settings layer")
 	}
 
+	// NavBack during capture cancels capture without closing Settings; gamepad East binds gamepad:east without closing Settings.
+	if !settings.BeginCapture("jump") {
+		t.Fatal("BeginCapture(jump) failed")
+	}
+	layers.HandleAction(gameui.NavBack)
+	if settings.CapturingAction() != "" || settingsLayer.Closed() || closedCount != 0 {
+		t.Fatalf("NavBack during capture should cancel capture only: capturing=%q closed=%v count=%d", settings.CapturingAction(), settingsLayer.Closed(), closedCount)
+	}
+	if !settings.BeginCapture("jump") {
+		t.Fatal("BeginCapture(jump) failed")
+	}
+	layers.OnGamepadButton(gamepad.ButtonEast)
+	if settings.CapturingAction() != "" || settingsLayer.Closed() || closedCount != 0 {
+		t.Fatalf("gamepad East during capture should bind instead of closing settings: capturing=%q closed=%v count=%d", settings.CapturingAction(), settingsLayer.Closed(), closedCount)
+	}
+
 	// Now Escape closes the settings layer once and restores base focus.
 	layers.OnKeyDown(core.KeyEvent{Key: "Escape"})
 	if !settingsLayer.Closed() || closedCount != 1 {
@@ -1032,7 +1048,6 @@ func TestLayersDrawOrderAndDimBackdrop(t *testing.T) {
 	})
 
 	callerFill := core.RGB(0xff00aa)
-	var afterFill core.Color
 	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
 		return core.Canvas{
 			TestID: "layered-ui",
@@ -1042,7 +1057,6 @@ func TestLayersDrawOrderAndDimBackdrop(t *testing.T) {
 				layers.Draw(d, core.Bounds{Size: size})
 				// Verify caller fill state was restored by issuing a FillRect.
 				d.FillRect(0, 0, 1, 1)
-				afterFill = callerFill
 			},
 		}
 	})
@@ -1074,5 +1088,104 @@ func TestLayersDrawOrderAndDimBackdrop(t *testing.T) {
 	if !(baseIdx < dimIdx && dimIdx < dialogIdx) {
 		t.Fatalf("draw order wrong: baseIdx=%d dimIdx=%d dialogIdx=%d (want base < dim < dialog)", baseIdx, dimIdx, dialogIdx)
 	}
-	_ = afterFill
+}
+
+func TestLayersEdgeCases(t *testing.T) {
+	bounds := core.Bounds{Size: core.Size{Width: 640, Height: 360}}
+
+	// 1. Nil and zero-value Layers are safe to query and feed input.
+	var nilLayers *gameui.Layers
+	if nilLayers.Base() != nil || nilLayers.Top() != nil || nilLayers.Active() != nil || nilLayers.Len() != 0 || nilLayers.HasModal() {
+		t.Fatal("nil Layers should report empty state")
+	}
+	if nilLayers.Pop() != nil || nilLayers.PopAll() != 0 || nilLayers.Update(16*time.Millisecond) {
+		t.Fatal("nil Layers mutations should be no-ops")
+	}
+	if nilLayers.OnPointerDown(core.Point{}) || nilLayers.OnKeyDown(core.KeyEvent{Key: "Escape"}) || nilLayers.HandleAction(gameui.NavBack) {
+		t.Fatal("nil Layers input should return false")
+	}
+
+	var zeroLayers gameui.Layers
+	zeroBtn := &gameui.Button{Text: "Zero", Width: 100, Height: 36}
+	zeroRoot := gameui.NewRoot(zeroBtn)
+	zeroLayer := zeroLayers.Push(zeroRoot, gameui.LayerOptions{Modal: true, CloseOnBack: true})
+	if zeroLayer == nil || zeroLayers.Len() != 1 || zeroLayers.Base() != nil {
+		t.Fatalf("zero-value Layers Push failed: layer=%v len=%d base=%v", zeroLayer, zeroLayers.Len(), zeroLayers.Base())
+	}
+	zeroLayers.Layout(bounds)
+	zeroLayers.SyncGamepad(nil)
+	zeroLayers.StepGamepad([]gamepad.Pad{makeLayerPad(1, [gamepad.AxisCount]float32{}, gamepad.ButtonEast)})
+	if !zeroLayer.Closed() || zeroLayers.Len() != 0 {
+		t.Fatalf("zero-value Layers should close layer via gamepad East: closed=%v len=%d", zeroLayer.Closed(), zeroLayers.Len())
+	}
+
+	// 2. Pushing a new modal while a previous modal is playing its CloseClip preserves focus restore to Base.
+	baseBtn1 := &gameui.Button{Text: "First", Height: 36}
+	baseBtn2 := &gameui.Button{Text: "Second", Height: 36}
+	baseRoot := gameui.NewRoot(&gameui.VBox{Spacing: 8, Children: []gameui.Widget{baseBtn1, baseBtn2}})
+
+	modalARoot, _ := makeCenteredDialogRoot(240, 140, &gameui.Button{Text: "A", Height: 36})
+	modalBRoot, _ := makeCenteredDialogRoot(240, 140, &gameui.Button{Text: "B", Height: 36})
+
+	closeTL := tween.NewTimeline()
+	closeTL.Add(0, tween.Float64(1, 0, 100*time.Millisecond, core.Linear, func(float64) {}))
+
+	layers := gameui.NewLayers(baseRoot)
+	layers.Layout(bounds)
+	baseRoot.SetFocus(baseBtn2)
+
+	modalA := layers.Push(modalARoot, gameui.LayerOptions{Modal: true, CloseClip: closeTL})
+	modalA.Close()
+	if !modalA.Closing() || modalA.Closed() {
+		t.Fatal("modalA should be closing")
+	}
+	// Push modalB while modalA is still animating closed.
+	modalB := layers.Push(modalBRoot, gameui.LayerOptions{Modal: true})
+	// Finish modalA's CloseClip while modalB is still open -> focus must NOT restore yet, and must transfer to modalB.
+	layers.Update(120 * time.Millisecond)
+	if !modalA.Closed() || baseRoot.Focused() != nil {
+		t.Fatalf("modalA should be removed while base focus stays cleared under modalB: closed=%v focused=%v", modalA.Closed(), baseRoot.Focused())
+	}
+	modalB.Close()
+	if baseRoot.Focused() != baseBtn2 {
+		t.Fatalf("base focus should restore to baseBtn2 after modalB closes, got %v", baseRoot.Focused())
+	}
+
+	// 3. VBox styled via FrameDrawer counts as visible content for CloseOnTapOutside.
+	frameBox := &gameui.VBox{
+		Width:       200,
+		Height:      120,
+		Padding:     core.All(16),
+		FrameDrawer: func(*core.Drawing, core.Bounds, gameui.WidgetState) {},
+		Children:    []gameui.Widget{&gameui.Button{Text: "Inside", Height: 32}},
+	}
+	frameRoot := gameui.NewRoot(&gameui.Panel{
+		Background: core.Transparent,
+		Border:     core.Transparent,
+		Align:      gameui.AlignCenter,
+		Child:      frameBox,
+	})
+	frameLayer := layers.Push(frameRoot, gameui.LayerOptions{Modal: true, CloseOnTapOutside: true})
+	// Tap on padded frame margin inside VBox (outside the Button) -> must NOT close.
+	marginPt := core.Point{X: frameBox.Bounds().Origin.X + 4, Y: frameBox.Bounds().Origin.Y + 4}
+	layers.OnPointerDown(marginPt)
+	if frameLayer.Closed() {
+		t.Fatal("tap inside FrameDrawer-styled VBox should not trigger CloseOnTapOutside")
+	}
+	frameLayer.Close()
+
+	// 4. Non-modal CloseOnTapOutside above a modal CloseOnTapOutside closes only the top layer per tap.
+	modalLayer := layers.Push(modalARoot, gameui.LayerOptions{Modal: true, CloseOnTapOutside: true})
+	popoverRoot, _ := makeCenteredDialogRoot(120, 60, &gameui.Label{Text: "Hint", Height: 24})
+	popoverLayer := layers.Push(popoverRoot, gameui.LayerOptions{Modal: false, CloseOnTapOutside: true})
+	outsideAll := core.Point{X: 10, Y: 10}
+	if !layers.OnPointerDown(outsideAll) {
+		t.Fatal("tap outside popover over modal should still be blocked by modal")
+	}
+	if !popoverLayer.Closed() || modalLayer.Closed() {
+		t.Fatalf("single tap outside should close only top popover: popoverClosed=%v modalClosed=%v", popoverLayer.Closed(), modalLayer.Closed())
+	}
+	if !layers.OnPointerDown(outsideAll) || !modalLayer.Closed() {
+		t.Fatal("second tap outside should close modal layer")
+	}
 }

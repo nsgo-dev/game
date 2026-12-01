@@ -233,12 +233,12 @@ func widgetContainsContent(w Widget, p core.Point) bool {
 		}
 		return boundsContainsNonEmpty(v.Bounds(), p)
 	case *VBox:
-		if v.DrawBackground == nil {
+		if v.DrawBackground == nil && v.FrameDrawer == nil && v.NineSlice == nil {
 			return false
 		}
 		return boundsContainsNonEmpty(v.Bounds(), p)
 	case *HBox:
-		if v.DrawBackground == nil {
+		if v.DrawBackground == nil && v.FrameDrawer == nil && v.NineSlice == nil {
 			return false
 		}
 		return boundsContainsNonEmpty(v.Bounds(), p)
@@ -456,10 +456,12 @@ func (l *Layers) PushSettings(menu *SettingsMenu, opts LayerOptions) *Layer {
 func (l *Layers) pushLayer(layer *Layer) *Layer {
 	if layer.opts.Modal {
 		prev := l.Active()
-		if prev != nil && !prev.closing && prev.root != nil {
+		if prev != nil {
 			layer.restoreTarget = prev
-			layer.savedFocus = prev.root.Focused()
-			prev.root.ClearFocus()
+			if !prev.closing && prev.root != nil {
+				layer.savedFocus = prev.root.Focused()
+				prev.root.ClearFocus()
+			}
 		}
 		for _, below := range l.stack {
 			below.root.clearPointerState()
@@ -718,6 +720,7 @@ func (l *Layers) OnPointerDown(p core.Point) bool {
 		return false
 	}
 	snapshot := slices.Clone(l.stack)
+	dismissedTapOutside := false
 	for i := len(snapshot) - 1; i >= 0; i-- {
 		layer := snapshot[i]
 		if layer.closed {
@@ -734,13 +737,14 @@ func (l *Layers) OnPointerDown(p core.Point) bool {
 			return true
 		}
 		if layer.opts.Modal {
-			if layer.opts.CloseOnTapOutside && !layer.containsContent(p) {
+			if !dismissedTapOutside && layer.opts.CloseOnTapOutside && !layer.containsContent(p) {
 				l.closeLayer(layer)
 			}
 			return true
 		}
-		if layer.opts.CloseOnTapOutside && !layer.containsContent(p) {
+		if !dismissedTapOutside && layer.opts.CloseOnTapOutside && !layer.containsContent(p) {
 			l.closeLayer(layer)
+			dismissedTapOutside = true
 		}
 	}
 	return false
@@ -794,6 +798,7 @@ func (l *Layers) OnPress(ev core.PressEvent) bool {
 		return l.HandleAction(NavConfirm)
 	}
 	snapshot := slices.Clone(l.stack)
+	dismissedTapOutside := false
 	for i := len(snapshot) - 1; i >= 0; i-- {
 		layer := snapshot[i]
 		if layer.closed {
@@ -810,13 +815,14 @@ func (l *Layers) OnPress(ev core.PressEvent) bool {
 			return true
 		}
 		if layer.opts.Modal {
-			if layer.opts.CloseOnTapOutside && !layer.containsContent(ev.Position) {
+			if !dismissedTapOutside && layer.opts.CloseOnTapOutside && !layer.containsContent(ev.Position) {
 				l.closeLayer(layer)
 			}
 			return true
 		}
-		if layer.opts.CloseOnTapOutside && !layer.containsContent(ev.Position) {
+		if !dismissedTapOutside && layer.opts.CloseOnTapOutside && !layer.containsContent(ev.Position) {
 			l.closeLayer(layer)
+			dismissedTapOutside = true
 		}
 	}
 	return false
