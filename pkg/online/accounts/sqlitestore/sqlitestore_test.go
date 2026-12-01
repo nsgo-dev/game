@@ -169,7 +169,7 @@ func TestOpenUpgradesVersion1Schema(t *testing.T) {
 		t.Fatalf("schema version after the upgrade = %d, %v; want %d", version, err, sqlstore.SchemaVersion)
 	}
 	a, err := s.Account(ctx, "a1")
-	if err != nil || a.Email != "ada@example.com" || a.Suspension != nil {
+	if err != nil || a.Email != "ada@example.com" || a.EmailVerified || a.Suspension != nil {
 		t.Fatalf("upgraded account = %+v, %v", a, err)
 	}
 	if err := s.SetSuspension(ctx, "a1", &accounts.Suspension{Since: a.Created, Reason: "spam", Actor: "op:ada"}); err != nil {
@@ -186,5 +186,59 @@ func TestOpenUpgradesVersion1Schema(t *testing.T) {
 	}
 	if a, err := s.Account(ctx, "a1"); err != nil || a.Suspension == nil || a.Suspension.Reason != "spam" {
 		t.Fatalf("after reopening: %+v, %v", a, err)
+	}
+}
+
+// version2Schema is the schema sqlstore wrote at version 2, before email verification and codes existed.
+var version2Schema = []string{
+	`CREATE TABLE accounts_schema (version INTEGER NOT NULL)`,
+	`INSERT INTO accounts_schema (version) VALUES (2)`,
+	`CREATE TABLE accounts (id TEXT PRIMARY KEY, email TEXT UNIQUE, password_hash TEXT NOT NULL DEFAULT '', created_at BIGINT NOT NULL, suspended_at BIGINT, suspended_until BIGINT, suspension_reason TEXT NOT NULL DEFAULT '', suspended_by TEXT NOT NULL DEFAULT '')`,
+	`CREATE TABLE account_identities (provider TEXT NOT NULL, subject TEXT NOT NULL, account_id TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE, created_at BIGINT NOT NULL, PRIMARY KEY (provider, subject), UNIQUE (account_id, provider))`,
+	`CREATE TABLE account_sessions (id TEXT PRIMARY KEY, account_id TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE, secret_hash TEXT NOT NULL, created_at BIGINT NOT NULL)`,
+	`CREATE INDEX account_sessions_account ON account_sessions (account_id)`,
+	`INSERT INTO accounts (id, email, password_hash, created_at) VALUES ('a1', 'ada@example.com', 'hash', 1795000000000)`,
+}
+
+func TestOpenUpgradesVersion2Schema(t *testing.T) {
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "accounts-v2.db")
+	db, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, stmt := range version2Schema {
+		if _, err := db.ExecContext(ctx, stmt); err != nil {
+			t.Fatalf("%s: %v", stmt, err)
+		}
+	}
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	s, err := sqlitestore.Open(ctx, path)
+	if err != nil {
+		t.Fatalf("open a version 2 database: %v", err)
+	}
+	defer func() { _ = s.Close() }()
+	var version int
+	if err := s.DB().QueryRowContext(ctx, `SELECT version FROM accounts_schema`).Scan(&version); err != nil || version != sqlstore.SchemaVersion {
+		t.Fatalf("schema version after upgrade = %d, %v; want %d", version, err, sqlstore.SchemaVersion)
+	}
+	a, err := s.Account(ctx, "a1")
+	if err != nil || a.Email != "ada@example.com" || a.EmailVerified {
+		t.Fatalf("upgraded account = %+v, %v", a, err)
+	}
+	code := accounts.Code{
+		ID: "v1", AccountID: "a1", Kind: accounts.CodeVerifyEmail, Email: "ada@example.com",
+		SecretHash: "h1", Created: a.Created, Expires: a.Created.Add(time.Hour),
+	}
+	if err := s.CreateCode(ctx, code); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.VerifyEmailCode(ctx, "v1", "h1", a.Created.Add(time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	if a, err := s.Account(ctx, "a1"); err != nil || !a.EmailVerified {
+		t.Fatalf("account after verify on upgraded db = %+v, %v", a, err)
 	}
 }

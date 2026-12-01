@@ -3,6 +3,7 @@ package accounts
 import (
 	"cmp"
 	"context"
+	"crypto/subtle"
 	"slices"
 	"strings"
 	"sync"
@@ -16,6 +17,7 @@ type MemoryStore struct {
 	emails     map[string]string   // email -> account ID
 	identities map[Identity]string // identity -> account ID
 	sessions   map[string]Session
+	codes      map[string]Code
 }
 
 type memoryAccount struct {
@@ -45,6 +47,7 @@ func NewMemoryStore() *MemoryStore {
 		emails:     map[string]string{},
 		identities: map[Identity]string{},
 		sessions:   map[string]Session{},
+		codes:      map[string]Code{},
 	}
 }
 
@@ -301,6 +304,11 @@ func (m *MemoryStore) DeleteAccount(_ context.Context, id string) error {
 			delete(m.sessions, session)
 		}
 	}
+	for cid, value := range m.codes {
+		if value.AccountID == id {
+			delete(m.codes, cid)
+		}
+	}
 	return nil
 }
 
@@ -408,4 +416,113 @@ func (m *MemoryStore) DeleteSessions(_ context.Context, id string) (int, error) 
 		}
 	}
 	return n, nil
+}
+
+// CreateCode implements Store.
+func (m *MemoryStore) CreateCode(_ context.Context, c Code) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	rec, ok := m.accounts[c.AccountID]
+	if !ok || rec.a.Email == "" || rec.a.Email != c.Email {
+		return ErrNotFound
+	}
+	if _, ok := m.codes[c.ID]; ok {
+		return ErrTaken
+	}
+	for cid, existing := range m.codes {
+		if existing.AccountID == c.AccountID && !c.Created.Before(existing.Expires) {
+			delete(m.codes, cid)
+		}
+	}
+	m.codes[c.ID] = c
+	return nil
+}
+
+// Code implements Store.
+func (m *MemoryStore) Code(_ context.Context, id string) (Code, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	c, ok := m.codes[id]
+	if !ok {
+		return Code{}, ErrNotFound
+	}
+	return c, nil
+}
+
+// DeleteCode implements Store.
+func (m *MemoryStore) DeleteCode(_ context.Context, id string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if _, ok := m.codes[id]; !ok {
+		return ErrNotFound
+	}
+	delete(m.codes, id)
+	return nil
+}
+
+// VerifyEmailCode implements Store.
+func (m *MemoryStore) VerifyEmailCode(_ context.Context, id, secretHash string, at time.Time) (string, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	c, ok := m.codes[id]
+	if !ok || c.Kind != CodeVerifyEmail {
+		return "", ErrInvalidCode
+	}
+	if subtle.ConstantTimeCompare([]byte(secretHash), []byte(c.SecretHash)) != 1 {
+		return "", ErrInvalidCode
+	}
+	if !at.Before(c.Expires) {
+		return "", ErrInvalidCode
+	}
+	rec, ok := m.accounts[c.AccountID]
+	if !ok || rec.a.Email == "" || rec.a.Email != c.Email {
+		return "", ErrInvalidCode
+	}
+	if rec.a.Suspension.ActiveAt(at) {
+		return rec.a.ID, ErrSuspended
+	}
+	rec.a.EmailVerified = true
+	m.accounts[rec.a.ID] = rec
+	for cid, existing := range m.codes {
+		if existing.AccountID == rec.a.ID && existing.Kind == CodeVerifyEmail {
+			delete(m.codes, cid)
+		}
+	}
+	return rec.a.ID, nil
+}
+
+// ResetPasswordCode implements Store.
+func (m *MemoryStore) ResetPasswordCode(_ context.Context, id, secretHash, passwordHash string, at time.Time) (string, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	c, ok := m.codes[id]
+	if !ok || c.Kind != CodePasswordReset {
+		return "", ErrInvalidCode
+	}
+	if subtle.ConstantTimeCompare([]byte(secretHash), []byte(c.SecretHash)) != 1 {
+		return "", ErrInvalidCode
+	}
+	if !at.Before(c.Expires) {
+		return "", ErrInvalidCode
+	}
+	rec, ok := m.accounts[c.AccountID]
+	if !ok || rec.a.Email == "" || rec.a.Email != c.Email {
+		return "", ErrInvalidCode
+	}
+	if rec.a.Suspension.ActiveAt(at) {
+		return rec.a.ID, ErrSuspended
+	}
+	rec.passwordHash = passwordHash
+	m.accounts[rec.a.ID] = rec
+	for sid, sess := range m.sessions {
+		if sess.AccountID == rec.a.ID {
+			delete(m.sessions, sid)
+		}
+	}
+	for cid, existing := range m.codes {
+		if existing.AccountID == rec.a.ID && existing.Kind == CodePasswordReset {
+			delete(m.codes, cid)
+		}
+	}
+	return rec.a.ID, nil
 }

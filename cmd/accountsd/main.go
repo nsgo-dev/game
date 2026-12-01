@@ -208,7 +208,15 @@ func runServe(ctx context.Context, args []string, stderr io.Writer) error {
 	}
 
 	log := slog.New(slog.NewJSONHandler(stderr, nil))
-	svc, err := accounts.New(cfg, accounts.Options{Store: store, Key: key, KeySet: keySet, Logger: log})
+	var mailer accounts.Mailer
+	if cfg.Mail != nil && cfg.Mail.SMTP != nil {
+		m, err := newSMTPMailer(cfg.Mail, filepath.Dir(*configPath), log)
+		if err != nil {
+			return fmt.Errorf("%s: %w", *configPath, err)
+		}
+		mailer = m
+	}
+	svc, err := accounts.New(cfg, accounts.Options{Store: store, Key: key, KeySet: keySet, Mailer: mailer, Logger: log})
 	if err != nil {
 		return err
 	}
