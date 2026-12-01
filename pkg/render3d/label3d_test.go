@@ -142,6 +142,48 @@ func TestLabel3DWorldTextAndErrors(t *testing.T) {
 		t.Fatalf("bad alpha mode = %v, want ErrInvalidLabel3D", err)
 	}
 
+	// Verify SDFTextLitWGSL compiles cleanly with a valid lightLayout.
+	lightBuf, err := render3d.NewLightBuffer(nil, dev, render3d.LightRig{}, render3d.LightBufferOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = lightBuf.Close() })
+	litPipe, err := render3d.NewSDFTextPipeline(nil, dev, camBuf.Layout(), atlas.Layout(), lightBuf.Layout(), render3d.SDFTextPipelineOptions{
+		ColorFormat: dev.SurfaceFormat(),
+		DepthFormat: gpu.FormatDepth24Plus,
+		AlphaMode:   render3d.BillboardBlend,
+		Shaded:      true,
+	})
+	if err != nil {
+		t.Fatalf("NewSDFTextPipeline(Shaded: true): %v", err)
+	}
+	t.Cleanup(func() { _ = litPipe.Close() })
+
+	// Verify nil receiver, 0-quad upload, grow, and idempotent Close on GPUSDFTextBatch.
+	var nilBatch *render3d.GPUSDFTextBatch
+	if nilBatch.Valid() || nilBatch.Count() != 0 {
+		t.Fatal("nil GPUSDFTextBatch reported non-zero state")
+	}
+	if err := nilBatch.Close(); err != nil {
+		t.Fatalf("nil GPUSDFTextBatch.Close() = %v", err)
+	}
+	smallBatch, err := render3d.NewGPUSDFTextBatch(nil, dev, render3d.GPUSDFTextBatchOptions{Capacity: 2})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := smallBatch.UploadQuads(nil, render3d.SDFTextUploadOptions{}); err != nil || smallBatch.Count() != 0 {
+		t.Fatalf("empty UploadQuads = (%v, %d), want (nil, 0)", err, smallBatch.Count())
+	}
+	if err := smallBatch.UploadQuads(make([]text.WorldQuad, 6), render3d.SDFTextUploadOptions{}); err != nil || smallBatch.Count() != 6 {
+		t.Fatalf("grow UploadQuads(6) = (%v, %d), want (nil, 6)", err, smallBatch.Count())
+	}
+	if err := smallBatch.Close(); err != nil {
+		t.Fatalf("first smallBatch.Close() = %v", err)
+	}
+	if err := smallBatch.Close(); err != nil {
+		t.Fatalf("second smallBatch.Close() = %v", err)
+	}
+
 	// Steady-state zero-alloc UploadQuads check.
 	batch, err := render3d.NewGPUSDFTextBatch(nil, dev, render3d.GPUSDFTextBatchOptions{Capacity: 64})
 	if err != nil {

@@ -27,7 +27,7 @@
 | `queue_free()`、`call_deferred()`、`_enter_tree()` / `_exit_tree()` | `world.Commands()`（`Destroy`、`Spawn`、`Defer`、`SetLater`、`RemoveLater`，由 `ApplyCommands` / `Scheduler.Step` / `FlushAfter` 应用）与生命周期钩子（`OnSpawn`、`OnDestroy`、`OnAdd`、`OnRemove`） | [实体](entities.md#延迟命令) |
 | `Sprite3D` | `render3d.Sprite3D` 生成深度测试的 `BillboardBatch` / `GPUBillboardBatch` 实例，支持帧网格、区域或 `sprite.Atlas` 帧、`PixelSize`、居中、偏移、翻转、镂空/预通道/哈希透明、`Shaded`、`NoDepthTest` 与 `FixedSize` | [3D 渲染](render3d.md#深度测试-gpu-公告板sprite3danimatedsprite3d-与-label3d) |
 | `AnimatedSprite3D` | `render3d.AnimatedSprite3D` 由 `animclip` 翻页剪辑（`FromFrames`、`FromAsepriteTag`、`FromSpriteAnimation`）驱动 `Sprite3D`，支持 `Play`、`Seek`、`Update` 与 `OnEvent` | [3D 渲染](render3d.md#深度测试-gpu-公告板sprite3danimatedsprite3d-与-label3d) |
-| `Label3D` | `render3d.Label3D`、`GPUSDFTextAtlas` 与 `GPUSDFTextBatch`，基于 `text.SDFFont.AppendWorldQuads` 实现深度测试的 SDF/MSDF/MTSDF 3D 文本，支持描边、投影、固定屏幕尺寸与可选 `LightRig` 光照 | [3D 渲染](render3d.md#深度测试-gpu-公告板sprite3danimatedsprite3d-与-label3d)、[text](text.md#世界空间文字) |
+| `Label3D` | `render3d.Label3D`、`GPUSDFTextAtlas` 与 `GPUSDFTextBatch`，基于 `text.SDFFont.AppendWorldQuads` 实现深度测试的 SDF/MSDF/MTSDF 3D 文本，支持描边、投影、固定屏幕尺寸与可选 `LightRig` 光照 | [3D 渲染](render3d.md#深度测试-gpu-公告板sprite3danimatedsprite3d-与-label3d)、[text](text.md#3d-世界空间中的文字) |
 | `FogVolume` | 经过校验的解析 `render3d.FogVolume` 体积；froxel 体积雾暂不支持 | [3D 渲染](render3d.md) |
 | `Resource`、`.tres`、`ResourceLoader` | 放进 `resource.Library` 的 YAML 资源文件；`resources/` 下的图像和声音；数据通过带 `WithFS` 的 `assets.Manager` 读取 | [resource](resources.md)、[assets](assets.md) |
 | `ProceduralSkyMaterial`、`PhysicalSkyMaterial`、天空旋转 | `sceneformat.SkyDoc` 的 procedural/physical 类型与更新字段 | [3D 渲染](render3d.md) |

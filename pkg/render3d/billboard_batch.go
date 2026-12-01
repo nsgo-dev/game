@@ -1196,7 +1196,7 @@ func (b *GPUBillboardBatch) DrawRange(pass *gpu.RenderPass, first, count uint32)
 	if !b.Valid() || pass == nil || count == 0 || first >= b.count {
 		return
 	}
-	if first+count > b.count {
+	if count > b.count-first {
 		count = b.count - first
 	}
 	pass.SetVertexBuffer(0, b.quadVB, 0)

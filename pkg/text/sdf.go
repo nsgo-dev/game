@@ -147,7 +147,7 @@ func (f *SDFFont) PageImage(page int) *image.NRGBA {
 		return nil
 	}
 	fp, ok := f.pages[page]
-	if !ok || fp == nil || fp.w <= 0 || fp.h <= 0 {
+	if !ok || fp == nil || fp.w <= 0 || fp.h <= 0 || fp.channels <= 0 || len(fp.pix) < fp.w*fp.h*fp.channels {
 		return nil
 	}
 	img := image.NewNRGBA(image.Rect(0, 0, fp.w, fp.h))

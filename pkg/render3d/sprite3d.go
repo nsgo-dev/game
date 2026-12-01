@@ -141,8 +141,7 @@ func (s *Sprite3D) resolveRect(texW, texH float32) (rx, ry, rw, rh, fullW, fullH
 	if vf <= 0 {
 		vf = 1
 	}
-	total := hf * vf
-	if s.FrameIndex < 0 || s.FrameIndex >= total {
+	if s.FrameIndex < 0 || s.FrameIndex/hf >= vf {
 		return 0, 0, 0, 0, 0, 0, 0, 0, false
 	}
 	col := s.FrameIndex % hf
@@ -155,7 +154,10 @@ func (s *Sprite3D) resolveRect(texW, texH float32) (rx, ry, rw, rh, fullW, fullH
 // Instance converts s into a [BillboardInstance]. It returns (zero, false) when the source
 // texture dimensions, frame selection, scale, pixel size, or position are invalid.
 func (s Sprite3D) Instance() (BillboardInstance, bool) {
-	if !s.Position.IsFinite() || !finite(s.Rotation) || !s.Axis.IsFinite() || !finite(s.Offset.X) || !finite(s.Offset.Y) {
+	if !s.Position.IsFinite() || !finite(s.Rotation) || !s.Axis.IsFinite() ||
+		!finite(s.Offset.X) || !finite(s.Offset.Y) ||
+		!finite(s.Orientation.X) || !finite(s.Orientation.Y) || !finite(s.Orientation.Z) || !finite(s.Orientation.W) ||
+		s.Billboard > BillboardFixed || s.AlphaMode > BillboardHash {
 		return BillboardInstance{}, false
 	}
 	pxSize := s.PixelSize
@@ -189,7 +191,9 @@ func (s Sprite3D) Instance() (BillboardInstance, bool) {
 		return BillboardInstance{}, false
 	}
 	rx, ry, rw, rh, fullW, fullH, trimX, trimY, ok := s.resolveRect(texW, texH)
-	if !ok || !(rw > 0) || !(rh > 0) {
+	if !ok || !(rw > 0) || !(rh > 0) ||
+		!finite(rx) || !finite(ry) || !finite(rw) || !finite(rh) ||
+		!finite(fullW) || !finite(fullH) || !finite(trimX) || !finite(trimY) {
 		return BillboardInstance{}, false
 	}
 
@@ -220,6 +224,14 @@ func (s Sprite3D) Instance() (BillboardInstance, bool) {
 		dyPx = (fullH - cy) + s.Offset.Y
 	}
 
+	sizeX := rw * pxSize * sx
+	sizeY := rh * pxSize * sy
+	pivotX := -dxPx / rw
+	pivotY := -dyPx / rh
+	if !finite(sizeX) || !finite(sizeY) || !finite(pivotX) || !finite(pivotY) {
+		return BillboardInstance{}, false
+	}
+
 	cutoff := s.AlphaCutoff
 	if cutoff == 0 {
 		if s.OpaquePrePass {
@@ -234,8 +246,8 @@ func (s Sprite3D) Instance() (BillboardInstance, bool) {
 
 	return BillboardInstance{
 		Center:        s.Position,
-		Size:          math3d.Vec2{X: rw * pxSize * sx, Y: rh * pxSize * sy},
-		Pivot:         math3d.Vec2{X: -dxPx / rw, Y: -dyPx / rh},
+		Size:          math3d.Vec2{X: sizeX, Y: sizeY},
+		Pivot:         math3d.Vec2{X: pivotX, Y: pivotY},
 		Rotation:      s.Rotation,
 		UVRect:        [4]float32{u0, v0, u1, v1},
 		Color:         s.Color,
@@ -361,14 +373,15 @@ func (a *AnimatedSprite3D) PlayClip(clip *resource.Animation) error {
 				}
 				frames[i] = fr
 			}
+			names := p.Frames
 			return func(v float64) {
 				idx := int(v)
 				if idx < 0 || idx >= len(frames) {
 					return
 				}
 				a.frameNumber = idx
-				a.currentFrame = frames[idx].Name
-				a.Sprite.FrameName = frames[idx].Name
+				a.currentFrame = names[idx]
+				a.Sprite.FrameName = names[idx]
 				a.Sprite.Frame = frames[idx]
 			}, nil
 		}

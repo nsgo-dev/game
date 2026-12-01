@@ -6,6 +6,7 @@ import (
 	"image/color"
 	"math"
 	"testing"
+	"time"
 
 	"github.com/nsgo-dev/game/pkg/math3d"
 	"github.com/nsgo-dev/game/pkg/render3d"
@@ -174,6 +175,79 @@ func TestBillboardBatchGPUErrors(t *testing.T) {
 	}
 	if _, err := render3d.NewGPUBillboardBatch(nil, nil, render3d.GPUBillboardBatchOptions{}); !errors.Is(err, gpu.ErrDeviceLost) {
 		t.Fatalf("NewGPUBillboardBatch(nil dev) = %v, want ErrDeviceLost", err)
+	}
+
+	// Nil receiver, 0-instance upload, dynamic grow, DrawRange overflow clamping, and idempotent Close.
+	var nilBatch *render3d.GPUBillboardBatch
+	if nilBatch.Valid() || nilBatch.Count() != 0 || nilBatch.Capacity() != 0 || nilBatch.ByteSize() != 0 || nilBatch.Stage(nil) != nil {
+		t.Fatal("nil GPUBillboardBatch methods returned non-zero")
+	}
+	if err := nilBatch.Close(); err != nil {
+		t.Fatalf("nil GPUBillboardBatch.Close() = %v", err)
+	}
+	nilBatch.Draw(nil)
+	nilBatch.DrawRange(nil, 0, 1)
+
+	batch, err := render3d.NewGPUBillboardBatch(nil, dev, render3d.GPUBillboardBatchOptions{Capacity: 2})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := batch.Upload(nil); err != nil || batch.Count() != 0 {
+		t.Fatalf("empty Upload = (%v, count=%d), want (nil, 0)", err, batch.Count())
+	}
+	insts := make([]render3d.BillboardInstance, 5)
+	for i := range insts {
+		insts[i] = render3d.BillboardInstance{Size: math3d.Vec2{X: 1, Y: 1}, UVRect: [4]float32{0, 0, 1, 1}}
+	}
+	if err := batch.Upload(insts); err != nil {
+		t.Fatalf("growing Upload(5) failed: %v", err)
+	}
+	if batch.Count() != 5 || batch.Capacity() < 5 {
+		t.Fatalf("after grow: count=%d cap=%d, want 5 / >=5", batch.Count(), batch.Capacity())
+	}
+	// Verify DrawRange handles uint32 overflow (first + count wrapping) safely without panic/OOB.
+	frame := dev.BeginFrame(time.Time{})
+	pass := frame.BeginRenderPass(gpu.RenderPassDesc{})
+	pipe, err := render3d.NewBillboardPipeline(nil, dev, camBuf.Layout(), texLayout, nil, render3d.BillboardPipelineOptions{
+		ColorFormat: dev.SurfaceFormat(),
+		DepthFormat: gpu.FormatDepth24Plus,
+		AlphaMode:   render3d.BillboardCutout,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = pipe.Close() })
+	defaults, err := render3d.NewMaterialDefaults(nil, dev, render3d.MaterialDefaultsOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = defaults.Close() })
+	binding, err := render3d.NewBillboardTextureBinding(nil, dev, texLayout, defaults, nil, nil, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = binding.Close() })
+	pass.SetPipeline(pipe)
+	pass.SetBindGroup(render3d.CameraGroup, camBuf.BindGroup())
+	binding.Bind(pass)
+	batch.DrawRange(pass, 1, math.MaxUint32)
+	batch.DrawRange(pass, 10, 2) // first >= count -> no-op
+	batch.DrawRange(pass, 0, 0)  // count == 0 -> no-op
+	pass.End()
+	frame.Submit()
+	dev.EndFrame(frame)
+	if err := sr.LastError(); err != nil {
+		t.Fatalf("SoftwareRenderer DrawRange error: %v", err)
+	}
+
+	if err := batch.Close(); err != nil {
+		t.Fatalf("first Close() = %v", err)
+	}
+	if err := batch.Close(); err != nil {
+		t.Fatalf("second Close() = %v", err)
+	}
+	if batch.Valid() {
+		t.Fatal("batch still Valid() after Close()")
 	}
 }
 

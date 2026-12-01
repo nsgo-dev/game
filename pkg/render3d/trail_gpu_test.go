@@ -75,6 +75,35 @@ func TestTrailRendererZeroAllocsAndErrors(t *testing.T) {
 	}); allocs > 1 {
 		t.Fatalf("steady-state TrailRenderer.UploadTrail allocs = %.2f, want <= 1 (WriteBuffer copy)", allocs)
 	}
+
+	// Nil receiver, empty upload, dynamic grow, and idempotent Close.
+	var nilTr *render3d.TrailRenderer
+	if nilTr.Valid() || nilTr.VertexCount() != 0 || nilTr.TriangleCount() != 0 {
+		t.Fatal("nil TrailRenderer returned non-zero state")
+	}
+	if err := nilTr.Close(); err != nil {
+		t.Fatalf("nil TrailRenderer.Close() = %v", err)
+	}
+	smallTr, err := render3d.NewTrailRenderer(nil, dev, camBuf.Layout(), nil, render3d.TrailRendererOptions{
+		ColorFormat: dev.SurfaceFormat(),
+		DepthFormat: gpu.FormatDepth24Plus,
+		Capacity:    6,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := smallTr.UploadStrip(nil); err != nil || smallTr.VertexCount() != 0 {
+		t.Fatalf("empty UploadStrip = (%v, %d), want (nil, 0)", err, smallTr.VertexCount())
+	}
+	if err := smallTr.UploadTrail(trail, basis); err != nil || smallTr.TriangleCount() != 2*19 {
+		t.Fatalf("growing UploadTrail = (%v, tris=%d), want (nil, %d)", err, smallTr.TriangleCount(), 2*19)
+	}
+	if err := smallTr.Close(); err != nil {
+		t.Fatalf("first smallTr.Close() = %v", err)
+	}
+	if err := smallTr.Close(); err != nil {
+		t.Fatalf("second smallTr.Close() = %v", err)
+	}
 }
 
 // TestTrailRendererTexturedNearPlaneGolden draws:

@@ -112,6 +112,28 @@ func TestSprite3DFrameSelectionOffsetCenteringAndFlips(t *testing.T) {
 	if _, ok := s.Instance(); ok {
 		t.Fatal("out-of-range FrameIndex should fail")
 	}
+
+	// Edge cases: HFrames/VFrames <= 0 default to 1; negative/NaN PixelSize, NaN Orientation/Region/Frame, invalid enums fail.
+	nan := float32(math.NaN())
+	gridDefault := render3d.Sprite3D{TextureWidth: 32, TextureHeight: 32, HFrames: -2, VFrames: 0, FrameIndex: 0}
+	if _, ok := gridDefault.Instance(); !ok {
+		t.Fatal("HFrames/VFrames <= 0 should default to 1")
+	}
+	invalidSprites := []render3d.Sprite3D{
+		{TextureWidth: 32, TextureHeight: 32, FrameIndex: -1},
+		{TextureWidth: 32, TextureHeight: 32, PixelSize: -0.01},
+		{TextureWidth: 32, TextureHeight: 32, PixelSize: nan},
+		{TextureWidth: 32, TextureHeight: 32, Orientation: math3d.Quat{W: nan}},
+		{TextureWidth: 32, TextureHeight: 32, Region: math2d.Rect{X: nan, Y: 0, W: 8, H: 8}},
+		{TextureWidth: 32, TextureHeight: 32, Frame: sprite.Frame{W: 8, H: 8, OffsetX: nan}},
+		{TextureWidth: 32, TextureHeight: 32, Billboard: render3d.BillboardMode(99)},
+		{TextureWidth: 32, TextureHeight: 32, AlphaMode: render3d.BillboardAlphaMode(99)},
+	}
+	for i, bad := range invalidSprites {
+		if _, ok := bad.Instance(); ok {
+			t.Errorf("invalid Sprite3D case %d unexpectedly succeeded", i)
+		}
+	}
 }
 
 func TestAnimatedSprite3DFlipbookAndEvents(t *testing.T) {
@@ -186,6 +208,44 @@ func TestAnimatedSprite3DFlipbookAndEvents(t *testing.T) {
 	gridAnim.Seek(320 * time.Millisecond)
 	if gridAnim.Sprite.FrameIndex != 3 {
 		t.Fatalf("grid FrameIndex = %d, want 3", gridAnim.Sprite.FrameIndex)
+	}
+
+	// Negative dt is a no-op; nil receiver/clip and unnamed Atlas frames are handled cleanly.
+	before := gridAnim.Time()
+	gridAnim.Update(-50 * time.Millisecond)
+	if gridAnim.Time() != before {
+		t.Fatalf("negative dt changed time from %v to %v", before, gridAnim.Time())
+	}
+	if err := gridAnim.PlayClip(nil); err == nil {
+		t.Fatal("PlayClip(nil) succeeded, want error")
+	}
+	var nilAnim *render3d.AnimatedSprite3D
+	nilAnim.Update(16 * time.Millisecond)
+	nilAnim.Pause()
+	nilAnim.Resume()
+	nilAnim.Stop()
+	if _, ok := nilAnim.Instance(); ok {
+		t.Fatal("nil AnimatedSprite3D.Instance() returned ok=true")
+	}
+
+	unnamedAtlas := &sprite.Atlas{
+		PageWidth:  64,
+		PageHeight: 32,
+		Frames: map[string]sprite.Frame{
+			"a": {X: 0, Y: 0, W: 32, H: 32},
+			"b": {X: 32, Y: 0, W: 32, H: 32},
+		},
+	}
+	unnamedClip, err := animclip.FromFrames("ab", []string{"a", "b"}, 10, true)
+	if err != nil {
+		t.Fatalf("FromFrames(ab): %v", err)
+	}
+	unnamedAnim := render3d.NewAnimatedSprite3D(render3d.Sprite3D{Atlas: unnamedAtlas})
+	if err := unnamedAnim.PlayClip(unnamedClip); err != nil {
+		t.Fatalf("PlayClip(ab): %v", err)
+	}
+	if unnamedAnim.CurrentFrame() != "a" || unnamedAnim.Sprite.FrameName != "a" {
+		t.Fatalf("unnamed atlas frame resolved to %q / %q, want \"a\"", unnamedAnim.CurrentFrame(), unnamedAnim.Sprite.FrameName)
 	}
 }
 

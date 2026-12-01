@@ -256,7 +256,10 @@ type WorldQuad struct {
 // FacingFixed text with CullBackFace set and a non-nil cam is skipped when seen from behind, matching [SDFFont.LayoutWorld].
 // The existing [SDFFont.DrawWorld] remains available for 2D overlays.
 func (f *SDFFont) AppendWorldQuads(dst []WorldQuad, cam *scene3d.Camera, t WorldText) []WorldQuad {
-	if f == nil || t.Text == "" || t.Options.Alpha < 0 || !(f.Size > 0) || !finite32(f.Size) || !(f.DistanceRange > 0) || !finite32(f.DistanceRange) || !t.Pos.IsFinite() {
+	if f == nil || t.Text == "" || !finite32(t.Options.Alpha) || t.Options.Alpha < 0 ||
+		!finite32(t.AnchorX) || !finite32(t.AnchorY) || !finite32(t.Options.MaxWidth) ||
+		!(f.Size > 0) || !finite32(f.Size) || !(f.DistanceRange > 0) || !finite32(f.DistanceRange) ||
+		!finite32(f.DistanceRangeMiddle) || !t.Pos.IsFinite() {
 		return dst
 	}
 	screenSized := t.Facing == FacingBillboard && t.ScreenSize > 0
@@ -269,6 +272,9 @@ func (f *SDFFont) AppendWorldQuads(dst []WorldQuad, cam *scene3d.Camera, t World
 	}
 	rot := math3d.QuatIdentity()
 	if t.Facing == FacingFixed {
+		if !finite32(t.Rot.X) || !finite32(t.Rot.Y) || !finite32(t.Rot.Z) || !finite32(t.Rot.W) {
+			return dst
+		}
 		if t.Rot != (math3d.Quat{}) {
 			rot = t.Rot.Norm()
 		}

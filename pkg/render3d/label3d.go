@@ -175,6 +175,10 @@ func AppendSDFGlyphData(dst []byte, quads []text.WorldQuad, opts SDFTextUploadOp
 	cutoff := opts.AlphaCutoff
 	if cutoff == 0 && opts.AlphaMode == BillboardCutout {
 		cutoff = 0.5
+	} else if !finite(cutoff) || cutoff < 0 {
+		cutoff = 0
+	} else if cutoff > 1 {
+		cutoff = 1
 	}
 	var shaded float32
 	if opts.Shaded {

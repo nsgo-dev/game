@@ -472,13 +472,30 @@ func TestAppendWorldQuadsMatchesWorldTextOptions(t *testing.T) {
 	}
 
 	// Invalid inputs append nothing.
+	nan := float32(math.NaN())
+	var nilFont *text.SDFFont
+	if got := nilFont.AppendWorldQuads(nil, cam, text.WorldText{Text: "I", Size: 2}); len(got) != 0 {
+		t.Fatalf("nil font emitted %d quads", len(got))
+	}
 	if got := f.AppendWorldQuads(nil, cam, text.WorldText{Text: "", Size: 2}); len(got) != 0 {
 		t.Fatalf("empty text emitted %d quads", len(got))
 	}
 	if got := f.AppendWorldQuads(nil, cam, text.WorldText{Text: "I", Size: -1}); len(got) != 0 {
 		t.Fatalf("negative size emitted %d quads", len(got))
 	}
+	if got := f.AppendWorldQuads(nil, cam, text.WorldText{Text: "I", Size: nan}); len(got) != 0 {
+		t.Fatalf("NaN size emitted %d quads", len(got))
+	}
 	if got := f.AppendWorldQuads(nil, cam, text.WorldText{Text: "I", Size: 2, Options: text.SDFOptions{Alpha: -0.1}}); len(got) != 0 {
 		t.Fatalf("negative alpha emitted %d quads", len(got))
+	}
+	if got := f.AppendWorldQuads(nil, cam, text.WorldText{Text: "I", Size: 2, Options: text.SDFOptions{Alpha: nan}}); len(got) != 0 {
+		t.Fatalf("NaN alpha emitted %d quads", len(got))
+	}
+	if got := f.AppendWorldQuads(nil, cam, text.WorldText{Text: "I", Size: 2, AnchorX: nan}); len(got) != 0 {
+		t.Fatalf("NaN AnchorX emitted %d quads", len(got))
+	}
+	if got := f.AppendWorldQuads(nil, cam, text.WorldText{Text: "I", Size: 2, Facing: text.FacingFixed, Rot: math3d.Quat{W: nan}}); len(got) != 0 {
+		t.Fatalf("NaN Rot emitted %d quads", len(got))
 	}
 }
