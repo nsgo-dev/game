@@ -50,13 +50,14 @@ type Server struct {
 	Host  *gameserver.Host
 	Rooms *gameserver.Rooms
 
-	cfg      ServerConfig
-	mu       sync.Mutex
-	tagged   map[string]uint64
-	roomTag  map[uint64]string
-	started  atomic.Int64
-	stopped  atomic.Int64
-	roomSent atomic.Int64
+	cfg          ServerConfig
+	mu           sync.Mutex
+	tagged       map[string]uint64
+	roomTag      map[uint64]string
+	stoppedEpoch map[uint64]uint64
+	started      atomic.Int64
+	stopped      atomic.Int64
+	roomSent     atomic.Int64
 }
 
 // NewServer constructs a Server driving transport with cfg.
@@ -79,10 +80,11 @@ func NewServer(transport gameserver.Transport, cfg ServerConfig) *Server {
 	rooms.EmptyTimeout = cfg.EmptyTimeout
 
 	s := &Server{
-		Rooms:   rooms,
-		cfg:     cfg,
-		tagged:  make(map[string]uint64),
-		roomTag: make(map[uint64]string),
+		Rooms:        rooms,
+		cfg:          cfg,
+		tagged:       make(map[string]uint64),
+		roomTag:      make(map[uint64]string),
+		stoppedEpoch: make(map[uint64]uint64),
 	}
 	s.Host = &gameserver.Host{
 		Transport:   transport,
@@ -162,9 +164,7 @@ func (s *Server) seatPeer(peer netplay.PeerID, tag string, current *gameserver.R
 		curTag := s.roomTag[current.ID()]
 		// Already seated in the matching room.
 		if curTag == tag {
-			if current.State() == gameserver.RoomWaiting {
-				_ = current.Start()
-			}
+			_ = s.ensureRunningLocked(current)
 			return current, nil
 		}
 		s.Rooms.Leave(current.ID(), peer)
@@ -180,24 +180,39 @@ func (s *Server) seatPeer(peer netplay.PeerID, tag string, current *gameserver.R
 	if err != nil {
 		return nil, err
 	}
-	if room.State() == gameserver.RoomWaiting {
-		if err := room.Start(); err != nil {
-			return nil, err
-		}
+	if err := s.ensureRunningLocked(room); err != nil {
+		return nil, err
 	}
 	return room, nil
 }
 
+// ensureRunningLocked starts room's match when the room is waiting or when Host
+// previously idle-stopped the match for the room's current epoch.
+func (s *Server) ensureRunningLocked(room *gameserver.Room) error {
+	state := room.State()
+	if state == gameserver.RoomWaiting {
+		return room.Start()
+	}
+	if state == gameserver.RoomRunning {
+		if stopped, ok := s.stoppedEpoch[room.ID()]; ok && stopped == room.Epoch() {
+			return room.Start()
+		}
+	}
+	return nil
+}
+
 func (s *Server) joinTaggedLocked(tag string, peer netplay.PeerID) (*gameserver.Room, error) {
 	if id, ok := s.tagged[tag]; ok {
-		if existing, exists := s.Rooms.Get(id); exists && existing.State() != gameserver.RoomEnded {
+		existing, exists := s.Rooms.Get(id)
+		if exists && existing.State() != gameserver.RoomEnded {
 			join, err := s.Rooms.Join(id, peer)
 			if err == nil {
 				return join.Room, nil
 			}
+		} else {
+			delete(s.roomTag, id)
 		}
 		delete(s.tagged, tag)
-		delete(s.roomTag, id)
 	}
 	room, err := s.Rooms.Create(s.cfg.RoomCapacity, false)
 	if err != nil {
@@ -254,7 +269,16 @@ func (s *Server) pruneClosedTags() {
 	for tag, id := range s.tagged {
 		if _, ok := s.Rooms.Get(id); !ok {
 			delete(s.tagged, tag)
+		}
+	}
+	for id := range s.roomTag {
+		if _, ok := s.Rooms.Get(id); !ok {
 			delete(s.roomTag, id)
+		}
+	}
+	for id := range s.stoppedEpoch {
+		if _, ok := s.Rooms.Get(id); !ok {
+			delete(s.stoppedEpoch, id)
 		}
 	}
 }
@@ -262,6 +286,7 @@ func (s *Server) pruneClosedTags() {
 func (s *Server) newMatch(room *gameserver.Room) *gameserver.Match {
 	world := NewWorld(room.ID())
 	roomID := room.ID()
+	epoch := room.Epoch()
 	s.started.Add(1)
 	if s.cfg.OnMatchStart != nil {
 		s.cfg.OnMatchStart(roomID)
@@ -296,6 +321,9 @@ func (s *Server) newMatch(room *gameserver.Room) *gameserver.Match {
 			}
 		},
 		OnStop: func() {
+			s.mu.Lock()
+			s.stoppedEpoch[roomID] = epoch
+			s.mu.Unlock()
 			s.stopped.Add(1)
 			if s.cfg.OnMatchStop != nil {
 				s.cfg.OnMatchStop(roomID)

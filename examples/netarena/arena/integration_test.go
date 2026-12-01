@@ -173,6 +173,122 @@ func TestLoopbackHostRoomsMovementIsolationGuardAndIdleStop(t *testing.T) {
 	}, "room alpha match did not stop after all peers left")
 }
 
+func TestRejoiningIdleStoppedRoomRestartsMatch(t *testing.T) {
+	lb := NewLoopbackServerTransport(netplay.LoopbackConfig{})
+	srv := NewServer(lb, ServerConfig{
+		RoomCapacity: 4,
+		TickRate:     120,
+		IdleTimeout:  20 * time.Millisecond,
+		EmptyTimeout: time.Hour,
+		HostStep:     2 * time.Millisecond,
+	})
+
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- srv.Run(ctx) }()
+	defer func() {
+		cancel()
+		if err := <-done; err != nil {
+			t.Errorf("Server.Run: %v", err)
+		}
+	}()
+
+	c1 := NewClient(lb.Dial(), lb.LocalID(), "alpha")
+	waitCondition(t, 3*time.Second, func() bool {
+		_ = c1.Step(0, 0)
+		snap, ok := c1.Snapshot()
+		return ok && c1.RoomID() != 0 && len(snap.Players) == 1
+	}, "first client did not receive snapshot in room alpha")
+	firstRoomID := c1.RoomID()
+
+	lb.Disconnect(c1.PeerID())
+	waitCondition(t, 3*time.Second, func() bool {
+		return srv.StoppedMatches() == 1
+	}, "room alpha match did not idle-stop after c1 left")
+
+	// A new player re-joining the still-open idle-stopped room must advance its epoch and start a fresh match.
+	c2 := NewClient(lb.Dial(), lb.LocalID(), "alpha")
+	waitCondition(t, 3*time.Second, func() bool {
+		_ = c2.Step(1, 0)
+		snap, ok := c2.Snapshot()
+		if !ok || c2.RoomID() != firstRoomID || len(snap.Players) != 1 {
+			return false
+		}
+		spawnX, _ := spawnPosition(c2.PeerID())
+		return snap.Players[0].X > spawnX
+	}, "re-joining idle-stopped room alpha did not restart its match")
+
+	if got := srv.StartedMatches(); got != 2 {
+		t.Fatalf("StartedMatches = %d, want 2", got)
+	}
+}
+
+func TestTaggedRoomOverflowPreservesSeatedMembers(t *testing.T) {
+	lb := NewLoopbackServerTransport(netplay.LoopbackConfig{})
+	srv := NewServer(lb, ServerConfig{
+		RoomCapacity: 2,
+		TickRate:     120,
+		IdleTimeout:  time.Minute,
+		EmptyTimeout: time.Hour,
+		HostStep:     2 * time.Millisecond,
+	})
+
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- srv.Run(ctx) }()
+	defer func() {
+		cancel()
+		if err := <-done; err != nil {
+			t.Errorf("Server.Run: %v", err)
+		}
+	}()
+
+	c1 := NewClient(lb.Dial(), lb.LocalID(), "alpha")
+	c2 := NewClient(lb.Dial(), lb.LocalID(), "alpha")
+	waitCondition(t, 3*time.Second, func() bool {
+		_ = c1.Step(0, 0)
+		_ = c2.Step(0, 0)
+		s1, ok1 := c1.Snapshot()
+		s2, ok2 := c2.Snapshot()
+		return ok1 && ok2 && c1.RoomID() != 0 && c1.RoomID() == c2.RoomID() && len(s1.Players) == 2 && len(s2.Players) == 2
+	}, "first two clients did not fill room alpha")
+	firstRoom := c1.RoomID()
+
+	// Third client overflows "alpha" into a second room.
+	c3 := NewClient(lb.Dial(), lb.LocalID(), "alpha")
+	waitCondition(t, 3*time.Second, func() bool {
+		_ = c1.Step(0, 0)
+		_ = c2.Step(0, 0)
+		_ = c3.Step(0, 0)
+		s3, ok3 := c3.Snapshot()
+		return ok3 && c3.RoomID() != 0 && c3.RoomID() != firstRoom && len(s3.Players) == 1
+	}, "third client did not overflow into a second room")
+
+	// Simulate a duplicate MsgJoin (such as a UDP retry) from c1: it must stay in firstRoom rather than being moved.
+	if err := c1.SendRaw(netplay.ChannelUnreliable, EncodeJoin(JoinRequest{Room: "alpha"})); err != nil {
+		t.Fatalf("SendRaw duplicate join: %v", err)
+	}
+	tickBefore := uint32(0)
+	if s1, ok := c1.Snapshot(); ok {
+		tickBefore = s1.Tick
+	}
+	waitCondition(t, 3*time.Second, func() bool {
+		_ = c1.Step(0, 0)
+		_ = c2.Step(0, 0)
+		_ = c3.Step(0, 0)
+		s1, ok1 := c1.Snapshot()
+		return ok1 && s1.Tick > tickBefore+5
+	}, "c1 stopped receiving snapshots after duplicate join")
+
+	if c1.RoomID() != firstRoom {
+		t.Fatalf("c1 moved from room %d to %d after duplicate MsgJoin", firstRoom, c1.RoomID())
+	}
+	s1, _ := c1.Snapshot()
+	if len(s1.Players) != 2 {
+		t.Fatalf("first room players = %d, want 2", len(s1.Players))
+	}
+}
+
 func steerTowardOrb(c *Client) (int8, int8) {
 	snap, ok := c.Snapshot()
 	if !ok {

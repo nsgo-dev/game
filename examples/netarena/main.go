@@ -7,7 +7,7 @@
 //
 // Run one or more clients connected to it:
 //
-//	go tool nsgo dev -ws ws://127.0.0.1:8443
+//	go tool nsgo dev -- -ws ws://127.0.0.1:8443
 //
 // With -ws empty (the default), the client runs an embedded in-process
 // gameserver.Host over netplay's loopback transport so it is playable right away.
