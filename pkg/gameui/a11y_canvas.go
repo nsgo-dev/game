@@ -6,21 +6,32 @@ import (
 	"github.com/nsgo-dev/nsgo/core"
 )
 
-// CanvasNodes returns the visible, screen-reader nodes in a built screen. Nodes use the widget ID as their stable CanvasNode ID and are ordered from top to bottom, then left to right. Call it after Layout or Draw and add each node to the canvas drawing with Drawing.Node.
+// CanvasNodes returns the visible, screen-reader nodes in a built screen. Nodes use the widget ID as their stable CanvasNode ID, carry bounds in the canvas coordinates from the last Layout or Draw call, and are ordered from top to bottom, then left to right. Call it after Layout or Draw and add each node to the canvas drawing with Drawing.Node.
 func (s *BuiltScreen) CanvasNodes() []core.CanvasNode {
 	if s == nil {
 		return nil
+	}
+	var visible map[Widget]struct{}
+	if s.Root != nil && s.Root.Child != nil {
+		visible = make(map[Widget]struct{}, len(s.records))
+		collectVisibleWidgets(s.Root.Child, visible)
 	}
 	nodes := make([]core.CanvasNode, 0, len(s.records))
 	for _, rec := range s.records {
 		if rec.widget == nil || widgetHidden(rec.widget) {
 			continue
 		}
+		if visible != nil {
+			if _, ok := visible[rec.widget]; !ok {
+				continue
+			}
+		}
 		n, ok := canvasNodeForWidget(rec.widget)
 		if !ok {
 			continue
 		}
 		n.ID = rec.doc.ID
+		n.Bounds = canvasBoundsForScreen(s, n.Bounds)
 		nodes = append(nodes, n)
 	}
 	slices.SortStableFunc(nodes, func(a, b core.CanvasNode) int {
@@ -41,6 +52,38 @@ func (s *BuiltScreen) CanvasNodes() []core.CanvasNode {
 		return 0
 	})
 	return nodes
+}
+
+func collectVisibleWidgets(w Widget, out map[Widget]struct{}) {
+	if w == nil || w.spec().Hidden {
+		return
+	}
+	out[w] = struct{}{}
+	for _, c := range w.childWidgets() {
+		collectVisibleWidgets(c, out)
+	}
+}
+
+func canvasBoundsForScreen(s *BuiltScreen, b core.Bounds) core.Bounds {
+	if s == nil || s.Root == nil || s.Root.Viewport == nil {
+		return b
+	}
+	sx, sy := s.Root.Viewport.ScaleXY()
+	if sx <= 0 || sy <= 0 {
+		return b
+	}
+	origin := s.Root.Viewport.VirtualToWindow(b.Origin)
+	rootOrigin := s.Root.Bounds().Origin
+	return core.Bounds{
+		Origin: core.Point{
+			X: rootOrigin.X + origin.X,
+			Y: rootOrigin.Y + origin.Y,
+		},
+		Size: core.Size{
+			Width:  core.Points(float32(b.Size.Width) * sx),
+			Height: core.Points(float32(b.Size.Height) * sy),
+		},
+	}
 }
 
 // HandleCanvasAccessibilityAction dispatches an assistive-technology action received from a Canvas to the matching widget. It returns false when the node is unknown, hidden, disabled, or does not support the action.

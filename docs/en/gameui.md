@@ -368,7 +368,6 @@ Games can implement `CustomWidget` and place it in `gameui.Custom` to take part 
 A screen drawn inside a game canvas can expose its gameui widgets to screen readers without walking the widget tree itself. After `Layout` or `Draw`, call `BuiltScreen.CanvasNodes` and add the returned nodes to the drawing with `d.Node(node)`. Nodes are ordered top-to-bottom and then left-to-right and carry roles, bounds, labels, values, checked state, and disabled state for labels, buttons, toggles, sliders, and progress bars. Forward the canvas's `OnAccessibilityAction` event to `BuiltScreen.HandleCanvasAccessibilityAction` so activation and slider adjustments use the same widget callbacks as pointer and keyboard input.
 
 ```go
-screen.Layout(bounds)
 canvas := core.Canvas{
     Draw: func(d *core.Drawing, size core.Size) {
         screen.Draw(d, core.Bounds{Size: size})
@@ -376,6 +375,8 @@ canvas := core.Canvas{
             d.Node(node)
         }
     },
-    OnAccessibilityAction: screen.HandleCanvasAccessibilityAction,
+    OnAccessibilityAction: func(ev core.CanvasActionEvent) {
+        screen.HandleCanvasAccessibilityAction(ev)
+    },
 }
 ```
