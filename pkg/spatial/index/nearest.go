@@ -7,6 +7,13 @@ import (
 	"github.com/nsgo-dev/game/internal/detmath"
 )
 
+const (
+	// minRingCell and maxRingCell keep float64(cell) exact (well below 2^53)
+	// and far away from the clamped cell boundaries.
+	minRingCell = -(1 << 50)
+	maxRingCell = 1 << 50
+)
+
 type nearestCandidate struct {
 	squared float64
 	order   uint64
@@ -38,8 +45,8 @@ func (s *nearestSearch[ID]) maxSquared() float64 {
 }
 
 func (s *nearestSearch[ID]) boundsDistanceSquared(b Bounds) float64 {
-	dx := max(float64(b.Origin.X)-s.x, s.x-float64(b.Origin.X+b.Size.Width), 0)
-	dy := max(float64(b.Origin.Y)-s.y, s.y-float64(b.Origin.Y+b.Size.Height), 0)
+	dx := max(b.Origin.X-s.x, s.x-(b.Origin.X+b.Size.Width), 0)
+	dy := max(b.Origin.Y-s.y, s.y-(b.Origin.Y+b.Size.Height), 0)
 	return detmath.MulAdd64(dx, dx, float64(dy*dy))
 }
 
@@ -79,10 +86,10 @@ func validNearestQuery(p Point, maxDist float64, k, count int) bool {
 // value is zero when no entry matches. accept must not access this index.
 func (sh *Hash[ID]) Nearest(p Point, maxDist float64, accept func(ID) bool) (ID, float64, bool) {
 	if validNearestQuery(p, maxDist, 1, sh.count) {
-		s := nearestSearch[ID]{x: float64(p.X), y: float64(p.Y), limit: float64(maxDist) * float64(maxDist), size: 1, accept: accept}
+		s := nearestSearch[ID]{x: p.X, y: p.Y, limit: maxDist * maxDist, size: 1, accept: accept}
 		sh.searchNearest(&s)
 		if s.hasFirst {
-			return sh.entries[s.first.index].id, float64(math.Sqrt(s.first.squared)), true
+			return sh.entries[s.first.index].id, math.Sqrt(s.first.squared), true
 		}
 	}
 	var zero ID
@@ -96,7 +103,7 @@ func (sh *Hash[ID]) KNearest(p Point, k int, maxDist float64, accept func(ID) bo
 	if !validNearestQuery(p, maxDist, k, sh.count) {
 		return out
 	}
-	s := nearestSearch[ID]{x: float64(p.X), y: float64(p.Y), limit: float64(maxDist) * float64(maxDist), size: min(k, sh.count), accept: accept, hits: sh.nearestScratch[:0]}
+	s := nearestSearch[ID]{x: p.X, y: p.Y, limit: maxDist * maxDist, size: min(k, sh.count), accept: accept, hits: sh.nearestScratch[:0]}
 	sh.searchNearest(&s)
 	if s.hasFirst {
 		return append(out, sh.entries[s.first.index].id)
@@ -109,21 +116,22 @@ func (sh *Hash[ID]) KNearest(p Point, k int, maxDist float64, accept func(ID) bo
 }
 
 func (sh *Hash[ID]) searchNearest(s *nearestSearch[ID]) {
-	cellSize := sh.cellSize64
+	cellSize := sh.cellSize
 	x, y := math.Floor(s.x/cellSize), math.Floor(s.y/cellSize)
 	gen := sh.nextQueryVisit()
-	if x > math.MinInt32 && x < math.MaxInt32 && y > math.MinInt32 && y < math.MaxInt32 {
+	if x > minRingCell && x < maxRingCell && y > minRingCell && y < maxRingCell {
 		cx, cy := int64(x), int64(y)
 		sh.searchNearestCell(cx, cy, gen, s)
 		for ring := int64(0); ; ring++ {
 			left, right := cx-ring, cx+ring
 			top, bottom := cy-ring, cy+ring
 			edge := min(
-				s.x-float64(float64(left)*cellSize),
-				float64(float64(right+1)*cellSize)-s.x,
-				s.y-float64(float64(top)*cellSize),
-				float64(float64(bottom+1)*cellSize)-s.y,
+				s.x-math.Nextafter(float64(float64(left)*cellSize), math.Inf(1)),
+				math.Nextafter(float64(float64(right+1)*cellSize), math.Inf(-1))-s.x,
+				s.y-math.Nextafter(float64(float64(top)*cellSize), math.Inf(1)),
+				math.Nextafter(float64(float64(bottom+1)*cellSize), math.Inf(-1))-s.y,
 			)
+			edge = math.Nextafter(edge, 0)
 			if edge > 0 && edge*edge > s.maxSquared() {
 				return
 			}
@@ -131,7 +139,7 @@ func (sh *Hash[ID]) searchNearest(s *nearestSearch[ID]) {
 			// entries, finish the query directly. Clamped boundary cells
 			// also need a scan because they cover an unbounded area.
 			nextSide := 2*ring + 3
-			if nextSide*nextSide > int64(sh.count) || left-1 <= math.MinInt32 || right+1 >= math.MaxInt32 || top-1 <= math.MinInt32 || bottom+1 >= math.MaxInt32 {
+			if nextSide*nextSide > int64(sh.count) || left-1 <= minRingCell || right+1 >= maxRingCell || top-1 <= minRingCell || bottom+1 >= maxRingCell {
 				break
 			}
 			for x := left - 1; x <= right+1; x++ {
@@ -168,10 +176,10 @@ func (sh *Hash[ID]) searchNearestCell(x, y int64, gen uint64, s *nearestSearch[I
 // tie-breaking, and filter rules are the same as Hash.Nearest.
 func (qt *Quadtree[ID]) Nearest(p Point, maxDist float64, accept func(ID) bool) (ID, float64, bool) {
 	if validNearestQuery(p, maxDist, 1, qt.count) {
-		s := nearestSearch[ID]{x: float64(p.X), y: float64(p.Y), limit: float64(maxDist) * float64(maxDist), size: 1, accept: accept}
+		s := nearestSearch[ID]{x: p.X, y: p.Y, limit: maxDist * maxDist, size: 1, accept: accept}
 		qt.searchNearestNode(0, &s)
 		if s.hasFirst {
-			return qt.entries[s.first.index].id, float64(math.Sqrt(s.first.squared)), true
+			return qt.entries[s.first.index].id, math.Sqrt(s.first.squared), true
 		}
 	}
 	var zero ID
@@ -185,7 +193,7 @@ func (qt *Quadtree[ID]) KNearest(p Point, k int, maxDist float64, accept func(ID
 	if !validNearestQuery(p, maxDist, k, qt.count) {
 		return out
 	}
-	s := nearestSearch[ID]{x: float64(p.X), y: float64(p.Y), limit: float64(maxDist) * float64(maxDist), size: min(k, qt.count), accept: accept, hits: qt.nearestScratch[:0]}
+	s := nearestSearch[ID]{x: p.X, y: p.Y, limit: maxDist * maxDist, size: min(k, qt.count), accept: accept, hits: qt.nearestScratch[:0]}
 	qt.searchNearestNode(0, &s)
 	if s.hasFirst {
 		return append(out, qt.entries[s.first.index].id)

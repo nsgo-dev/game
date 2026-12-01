@@ -9,6 +9,10 @@ import (
 const (
 	defaultSpatialCellSize = 64
 	initialBucketCap       = 8
+	minCellCoord           = math.MinInt64 + 1
+	maxCellCoord           = math.MaxInt64 - 1
+	minInt64Float          = -0x1p63 // exact float64 value of math.MinInt64
+	maxInt64Float          = 0x1p63  // smallest float64 greater than math.MaxInt64
 )
 
 type cellKey struct {
@@ -36,7 +40,6 @@ type spatialEntry[ID comparable] struct {
 // over Go maps, deduplicating multi-cell entries via generation counters.
 type Hash[ID comparable] struct {
 	cellSize     float64
-	cellSize64   float64
 	cellToBucket map[cellKey]int32
 	buckets      [][]int32
 	usedBuckets  int
@@ -53,16 +56,13 @@ type Hash[ID comparable] struct {
 }
 
 // NewHash returns a Hash with uniform square cells of cellSize
-// points. If cellSize <= 0 or non-finite, it defaults to 64.
+// units. If cellSize <= 0 or non-finite, it defaults to 64.
 func NewHash[ID comparable](cellSize float64) *Hash[ID] {
-	cs := float64(cellSize)
-	if !(cs > 0) || math.IsInf(cs, 0) {
+	if !(cellSize > 0) || math.IsInf(cellSize, 0) {
 		cellSize = defaultSpatialCellSize
-		cs = defaultSpatialCellSize
 	}
 	return &Hash[ID]{
 		cellSize:     cellSize,
-		cellSize64:   cs,
 		cellToBucket: make(map[cellKey]int32),
 		idToIndex:    make(map[ID]int32),
 	}
@@ -184,6 +184,15 @@ func (sh *Hash[ID]) Query(area Bounds, out []ID) []ID {
 	if !ok {
 		return out
 	}
+	if cellsExceed(minX, maxX, minY, maxY, len(sh.entries)) {
+		for i := range sh.entries {
+			e := &sh.entries[i]
+			if e.alive && !e.empty && Intersects(e.bounds, area) {
+				out = append(out, e.id)
+			}
+		}
+		return out
+	}
 	gen := sh.nextQueryVisit()
 	for cy := minY; cy <= maxY; cy++ {
 		for cx := minX; cx <= maxX; cx++ {
@@ -212,8 +221,8 @@ func (sh *Hash[ID]) QueryPoint(p Point, out []ID) []ID {
 	if sh.count == 0 || !isFinitePoint(p) {
 		return out
 	}
-	cx := clampInt64(math.Floor(float64(p.X) / sh.cellSize64))
-	cy := clampInt64(math.Floor(float64(p.Y) / sh.cellSize64))
+	cx := clampInt64(math.Floor(p.X / sh.cellSize))
+	cy := clampInt64(math.Floor(p.Y / sh.cellSize))
 	bIdx, exists := sh.cellToBucket[cellKey{cx, cy}]
 	if !exists {
 		return out
@@ -228,18 +237,26 @@ func (sh *Hash[ID]) QueryPoint(p Point, out []ID) []ID {
 }
 
 // QueryCircle appends all IDs whose bounds intersect the circle centered at
-// center with radius. Results follow the hash's deterministic cell order.
+// center with radius. Results follow a deterministic order.
 func (sh *Hash[ID]) QueryCircle(center Point, radius float64, out []ID) []ID {
 	if sh.count == 0 || !isFinitePoint(center) || !isFiniteFloat(radius) || radius < 0 {
 		return out
 	}
-	area := Bounds{Origin: Point{X: center.X - (radius), Y: center.Y - (radius)}, Size: Size{Width: (radius * 2), Height: (radius * 2)}}
-	minX, maxX, minY, maxY, ok := sh.boundsCells(area)
-	if !ok {
+	r2 := radius * radius
+	minX := clampInt64(math.Floor((center.X - radius) / sh.cellSize))
+	maxX := clampInt64(math.Floor((center.X + radius) / sh.cellSize))
+	minY := clampInt64(math.Floor((center.Y - radius) / sh.cellSize))
+	maxY := clampInt64(math.Floor((center.Y + radius) / sh.cellSize))
+	if cellsExceed(minX, maxX, minY, maxY, len(sh.entries)) {
+		for i := range sh.entries {
+			e := &sh.entries[i]
+			if e.alive && !e.empty && circleIntersectsBounds(center, r2, e.bounds) {
+				out = append(out, e.id)
+			}
+		}
 		return out
 	}
 	gen := sh.nextQueryVisit()
-	r2 := float64(radius) * float64(radius)
 	for cy := minY; cy <= maxY; cy++ {
 		for cx := minX; cx <= maxX; cx++ {
 			bIdx, exists := sh.cellToBucket[cellKey{cx, cy}]
@@ -262,9 +279,9 @@ func (sh *Hash[ID]) QueryCircle(center Point, radius float64, out []ID) []ID {
 }
 
 func circleIntersectsBounds(center Point, radiusSquared float64, b Bounds) bool {
-	minX, minY := float64(b.Origin.X), float64(b.Origin.Y)
-	maxX, maxY := minX+float64(b.Size.Width), minY+float64(b.Size.Height)
-	x, y := float64(center.X), float64(center.Y)
+	minX, minY := b.Origin.X, b.Origin.Y
+	maxX, maxY := minX+b.Size.Width, minY+b.Size.Height
+	x, y := center.X, center.Y
 	if x < minX {
 		x = minX
 	} else if x > maxX {
@@ -275,7 +292,7 @@ func circleIntersectsBounds(center Point, radiusSquared float64, b Bounds) bool 
 	} else if y > maxY {
 		y = maxY
 	}
-	dx, dy := x-float64(center.X), y-float64(center.Y)
+	dx, dy := x-center.X, y-center.Y
 	return detmath.MulAdd64(dx, dx, float64(dy*dy)) <= radiusSquared
 }
 
@@ -359,10 +376,10 @@ func (sh *Hash[ID]) boundsCells(b Bounds) (minX, maxX, minY, maxY int64, ok bool
 	if !validNonEmptyBounds(b) {
 		return 0, 0, 0, 0, false
 	}
-	minX = clampInt64(math.Floor(float64(b.Origin.X) / sh.cellSize64))
-	maxX = clampInt64(math.Floor(float64(b.Origin.X+b.Size.Width) / sh.cellSize64))
-	minY = clampInt64(math.Floor(float64(b.Origin.Y) / sh.cellSize64))
-	maxY = clampInt64(math.Floor(float64(b.Origin.Y+b.Size.Height) / sh.cellSize64))
+	minX = clampInt64(math.Floor(b.Origin.X / sh.cellSize))
+	maxX = clampInt64(math.Floor((b.Origin.X + b.Size.Width) / sh.cellSize))
+	minY = clampInt64(math.Floor(b.Origin.Y / sh.cellSize))
+	maxY = clampInt64(math.Floor((b.Origin.Y + b.Size.Height) / sh.cellSize))
 	return minX, maxX, minY, maxY, true
 }
 
@@ -388,12 +405,25 @@ func (sh *Hash[ID]) nextPairVisit() uint64 {
 	return sh.pairGen
 }
 
-func clampInt64(v float64) int64 {
-	if v < math.MinInt64 {
-		return math.MinInt64
+func cellsExceed(minX, maxX, minY, maxY int64, limit int) bool {
+	if limit <= 0 {
+		return true
 	}
-	if v > math.MaxInt64 {
-		return math.MaxInt64
+	dx := uint64(maxX) - uint64(minX)
+	dy := uint64(maxY) - uint64(minY)
+	uLimit := uint64(limit)
+	if dx >= uLimit || dy >= uLimit {
+		return true
+	}
+	return (dx + 1) > uLimit/(dy+1)
+}
+
+func clampInt64(v float64) int64 {
+	if v <= minInt64Float {
+		return minCellCoord
+	}
+	if v >= maxInt64Float {
+		return maxCellCoord
 	}
 	return int64(v)
 }
