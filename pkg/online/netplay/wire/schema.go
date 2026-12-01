@@ -20,6 +20,14 @@ import (
 // CurrentVersion is the wire schema YAML format version this package reads and writes.
 const CurrentVersion = 1
 
+// ReservedMessageIDMax is the highest message ID reserved for pkg/online/netplay's own consumers (IDs 1..15).
+// Application modules must declare their base and explicit message IDs strictly above ReservedMessageIDMax.
+const ReservedMessageIDMax uint64 = 15
+
+// DefaultModuleRange is the number of explicit message IDs allocated to a module when ModuleSpec.Range is zero.
+// A module with base B owns [B, B+DefaultModuleRange) (for example, base 3000 owns 3000..3999).
+const DefaultModuleRange uint64 = 1000
+
 // SchemaURL is where the JSON Schema of version 1 wire schema files (*.wire.yaml) is published.
 const SchemaURL = "https://nsgo.games/schemas/wire.v1.json"
 
@@ -40,8 +48,10 @@ const (
 type Schema struct {
 	// Version is the schema format version; it must equal CurrentVersion (1).
 	Version int `yaml:"version" schema:"required"`
-	// Package is the Go package name emitted by game wire when -pkg is not specified.
-	Package string `yaml:"package" schema:"required,minLength=1"`
+	// Package is the Go package name emitted by game wire when -pkg is not specified. When Module is set, Package may be omitted and defaults to Module.Name.
+	Package string `yaml:"package,omitempty" schema:"minLength=1"`
+	// Module optionally declares the module identity and explicit message ID range for routed application messages.
+	Module *ModuleSpec `yaml:"module,omitempty"`
 	// Order is the default byte order for multi-byte fields in this file ("be" or "le"; defaults to "be" when omitted).
 	Order ByteOrder `yaml:"order,omitempty" schema:"enum=be|le"`
 	// Imports lists relative paths to sibling *.wire.yaml files in the same package whose enums and messages this schema references.
@@ -52,6 +62,36 @@ type Schema struct {
 	Messages []Message `yaml:"messages,omitempty"`
 	// Unions declares tag- or nibble-discriminated message envelopes.
 	Unions []Union `yaml:"unions,omitempty"`
+	// Retired lists message IDs that were once assigned in this module and must never be reused.
+	Retired []uint64 `yaml:"retired,omitempty"`
+}
+
+// ModuleSpec declares a routed message module and its explicit message ID range [Base, Base+Span()).
+type ModuleSpec struct {
+	// Name is the module identifier (and the default Go package name when Schema.Package is omitted).
+	Name string `yaml:"name" schema:"required,minLength=1"`
+	// Base is the inclusive start of the module's message ID range; it must be at least 16 (above the reserved range 1..15).
+	Base uint64 `yaml:"base" schema:"required,minimum=16"`
+	// Range is the optional width of the module's ID range [Base, Base+Range); 0 uses DefaultModuleRange (1000).
+	Range uint64 `yaml:"range,omitempty" schema:"minimum=1"`
+}
+
+// Span returns m.Range when non-zero, or DefaultModuleRange otherwise.
+func (m ModuleSpec) Span() uint64 {
+	if m.Range > 0 {
+		return m.Range
+	}
+	return DefaultModuleRange
+}
+
+// Contains reports whether id falls inside [Base, Base+Span()) without uint64 overflow.
+func (m ModuleSpec) Contains(id uint64) bool {
+	return id >= m.Base && id-m.Base < m.Span()
+}
+
+// Overlaps reports whether m and other share at least one message ID in their [Base, Base+Span()) ranges.
+func (m ModuleSpec) Overlaps(other ModuleSpec) bool {
+	return m.Contains(other.Base) || other.Contains(m.Base)
 }
 
 // Enum defines a named integer enumeration on the wire.
@@ -80,6 +120,8 @@ type EnumValue struct {
 
 // Message defines one binary wire message struct and its ordered sequence of fields.
 type Message struct {
+	// ID is the optional explicit router message ID within the schema's Module range. When set, codegen emits a <Name>ID constant.
+	ID uint64 `yaml:"id,omitempty" schema:"minimum=16"`
 	// Name is the Go struct name of the message, in PascalCase.
 	Name string `yaml:"name" schema:"required,minLength=1"`
 	// Doc is an optional comment emitted on the generated Go struct.
@@ -356,7 +398,12 @@ func cloneSchema(s *Schema) *Schema {
 		return nil
 	}
 	cp := *s
+	if s.Module != nil {
+		m := *s.Module
+		cp.Module = &m
+	}
 	cp.Imports = slices.Clone(s.Imports)
+	cp.Retired = slices.Clone(s.Retired)
 	if len(s.Enums) > 0 {
 		cp.Enums = make([]Enum, len(s.Enums))
 		for i, e := range s.Enums {
@@ -418,7 +465,7 @@ func Validate(s *Schema) error {
 	return validateSchema(s, nil, len(s.Imports) > 0)
 }
 
-// ValidateAll checks a linked set of schemas (such as a directory of *.wire.yaml files in one package), ensuring unique top-level type names across files and that every cross-file type reference resolves.
+// ValidateAll checks a linked set of schemas (such as a directory of *.wire.yaml files in one package), ensuring unique top-level type names, valid and non-overlapping module ID ranges, unique non-retired message IDs across files, and that every cross-file type reference resolves.
 func ValidateAll(schemas []*Schema) error {
 	env := newTypeEnv()
 	for i, s := range schemas {
@@ -444,6 +491,55 @@ func ValidateAll(schemas []*Schema) error {
 	for _, s := range schemas {
 		if err := validateSchema(s, env, false); err != nil {
 			return err
+		}
+	}
+	return validateCrossSchemaIDs(schemas)
+}
+
+func validateCrossSchemaIDs(schemas []*Schema) error {
+	modules := make(map[string]ModuleSpec)
+	var modNames []string
+	retiredByID := make(map[uint64]string)
+	for _, s := range schemas {
+		if s.Module == nil {
+			continue
+		}
+		m := *s.Module
+		if prev, ok := modules[m.Name]; ok {
+			if prev.Base != m.Base || prev.Span() != m.Span() {
+				return loaderr.Errorf("module.base", "give every file in the same module the same base and range", "module %q declares range %s conflicting with %s", m.Name, formatModuleRange(m), formatModuleRange(prev))
+			}
+		} else {
+			for _, otherName := range modNames {
+				other := modules[otherName]
+				if m.Overlaps(other) {
+					return loaderr.Errorf("module.base", "choose non-overlapping base ranges for distinct modules", "module %q base %d overlaps module %q range %s", m.Name, m.Base, otherName, formatModuleRange(other))
+				}
+			}
+			modules[m.Name] = m
+			modNames = append(modNames, m.Name)
+		}
+		for j, rid := range s.Retired {
+			if prevMod, dup := retiredByID[rid]; dup {
+				return loaderr.Errorf(loaderr.Path("retired", j), "list each retired message ID once", "duplicate retired message ID %d (already retired in module %q)", rid, prevMod)
+			}
+			retiredByID[rid] = m.Name
+		}
+	}
+	seenIDs := make(map[uint64]string)
+	for _, s := range schemas {
+		for j, m := range s.Messages {
+			if m.ID == 0 {
+				continue
+			}
+			at := loaderr.Join(loaderr.Path("messages", j), "id")
+			if modName, isRetired := retiredByID[m.ID]; isRetired {
+				return loaderr.Errorf(at, "assign an unused message ID within the module range", "message %q reuses retired message ID %d (retired in module %q)", m.Name, m.ID, modName)
+			}
+			if prevMsg, dup := seenIDs[m.ID]; dup {
+				return loaderr.Errorf(at, "give every routed message a unique explicit ID", "duplicate message ID %d (already assigned to %q)", m.ID, prevMsg)
+			}
+			seenIDs[m.ID] = m.Name
 		}
 	}
 	return nil
@@ -509,8 +605,23 @@ func validateSchema(s *Schema, env *typeEnv, allowUnresolved bool) error {
 			Fix:      fmt.Sprintf("set version to %d", CurrentVersion),
 		}
 	}
-	if !isGoIdent(s.Package) {
-		return loaderr.Errorf("package", "set package to a valid Go identifier such as wire or netmsg", "invalid package name %q", s.Package)
+	if s.Module != nil {
+		if !isGoIdent(s.Module.Name) {
+			return loaderr.Errorf("module.name", "set module.name to a valid Go identifier such as chat or lobby", "invalid module name %q", s.Module.Name)
+		}
+		if s.Module.Base <= ReservedMessageIDMax {
+			return loaderr.Errorf("module.base", fmt.Sprintf("set module.base to at least %d (IDs 1..%d are reserved for pkg/online/netplay)", ReservedMessageIDMax+1, ReservedMessageIDMax), "module base %d overlaps reserved message IDs 1..%d", s.Module.Base, ReservedMessageIDMax)
+		}
+	}
+	if s.Package != "" {
+		if !isGoIdent(s.Package) {
+			return loaderr.Errorf("package", "set package to a valid Go identifier such as wire or netmsg", "invalid package name %q", s.Package)
+		}
+	} else if s.Module == nil {
+		return loaderr.Errorf("package", "set package to a valid Go identifier such as wire or netmsg (or declare a module)", "invalid package name %q", s.Package)
+	}
+	if err := validateModuleIDs(s); err != nil {
+		return err
 	}
 	if err := validateOrder("order", s.Order); err != nil {
 		return err
@@ -577,6 +688,65 @@ func validateSchema(s *Schema, env *typeEnv, allowUnresolved bool) error {
 		if err := validateUnion(loaderr.Path("unions", i), u, localEnv, allowUnresolved); err != nil {
 			return err
 		}
+	}
+	return nil
+}
+
+func formatModuleRange(m ModuleSpec) string {
+	span := m.Span()
+	if span > math.MaxUint64-m.Base {
+		return fmt.Sprintf("[%d, %d]", m.Base, uint64(math.MaxUint64))
+	}
+	return fmt.Sprintf("[%d, %d)", m.Base, m.Base+span)
+}
+
+func validateModuleIDs(s *Schema) error {
+	if s.Module == nil {
+		if len(s.Retired) > 0 {
+			return loaderr.Errorf("retired", "declare a top-level module {name, base} block to retire message IDs", "retired IDs require a module declaration")
+		}
+		for i, m := range s.Messages {
+			if m.ID != 0 {
+				return loaderr.Errorf(loaderr.Join(loaderr.Path("messages", i), "id"), "declare a top-level module {name, base} block for routed message IDs", "message %q sets id %d without a module declaration", m.Name, m.ID)
+			}
+		}
+		return nil
+	}
+	mod := *s.Module
+	rangeStr := formatModuleRange(mod)
+	retiredSet := make(map[uint64]struct{}, len(s.Retired))
+	for i, rid := range s.Retired {
+		at := loaderr.Path("retired", i)
+		if rid <= ReservedMessageIDMax {
+			return loaderr.Errorf(at, fmt.Sprintf("use a retired ID in module %q range %s", mod.Name, rangeStr), "retired ID %d is in reserved range 1..%d", rid, ReservedMessageIDMax)
+		}
+		if !mod.Contains(rid) {
+			return loaderr.Errorf(at, fmt.Sprintf("use a retired ID inside module %q range %s", mod.Name, rangeStr), "retired ID %d is outside module %q range %s", rid, mod.Name, rangeStr)
+		}
+		if _, dup := retiredSet[rid]; dup {
+			return loaderr.Errorf(at, "list each retired ID once", "duplicate retired ID %d", rid)
+		}
+		retiredSet[rid] = struct{}{}
+	}
+	seenIDs := make(map[uint64]string, len(s.Messages))
+	for i, m := range s.Messages {
+		if m.ID == 0 {
+			continue
+		}
+		at := loaderr.Join(loaderr.Path("messages", i), "id")
+		if m.ID <= ReservedMessageIDMax {
+			return loaderr.Errorf(at, fmt.Sprintf("use a message ID inside module %q range %s (IDs 1..%d are reserved)", mod.Name, rangeStr, ReservedMessageIDMax), "message %q uses reserved ID %d", m.Name, m.ID)
+		}
+		if !mod.Contains(m.ID) {
+			return loaderr.Errorf(at, fmt.Sprintf("use a message ID inside module %q range %s", mod.Name, rangeStr), "message %q ID %d is outside module %q range %s", m.Name, m.ID, mod.Name, rangeStr)
+		}
+		if _, retired := retiredSet[m.ID]; retired {
+			return loaderr.Errorf(at, "pick an unused ID; retired message IDs must never be reused", "message %q reuses retired ID %d", m.Name, m.ID)
+		}
+		if prev, dup := seenIDs[m.ID]; dup {
+			return loaderr.Errorf(at, "assign every routed message a unique explicit ID", "duplicate message ID %d on %q (already used by %q)", m.ID, m.Name, prev)
+		}
+		seenIDs[m.ID] = m.Name
 	}
 	return nil
 }

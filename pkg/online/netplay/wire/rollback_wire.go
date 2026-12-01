@@ -53,6 +53,12 @@ func DecodeInputFrame(src []byte, m *InputFrame) (int, error) {
 	return off, nil
 }
 
+// AppendWire encodes m onto dst in wire format without allocating when dst has capacity.
+func (m *InputFrame) AppendWire(dst []byte) []byte { return AppendInputFrame(dst, m) }
+
+// DecodeWire decodes one InputFrame from src into m without heap allocations once slices have capacity.
+func (m *InputFrame) DecodeWire(src []byte) (int, error) { return DecodeInputFrame(src, m) }
+
 // SingleInput carries one InputFrame following tag 10.
 type SingleInput struct {
 	Input InputFrame
@@ -76,6 +82,12 @@ func DecodeSingleInput(src []byte, m *SingleInput) (int, error) {
 	}
 	return off, nil
 }
+
+// AppendWire encodes m onto dst in wire format without allocating when dst has capacity.
+func (m *SingleInput) AppendWire(dst []byte) []byte { return AppendSingleInput(dst, m) }
+
+// DecodeWire decodes one SingleInput from src into m without heap allocations once slices have capacity.
+func (m *SingleInput) DecodeWire(src []byte) (int, error) { return DecodeSingleInput(src, m) }
 
 // InputBundle carries a 1-byte counted list of redundant InputFrames following tag 11.
 type InputBundle struct {
@@ -125,6 +137,12 @@ func DecodeInputBundle(src []byte, m *InputBundle) (int, error) {
 	return off, nil
 }
 
+// AppendWire encodes m onto dst in wire format without allocating when dst has capacity.
+func (m *InputBundle) AppendWire(dst []byte) []byte { return AppendInputBundle(dst, m) }
+
+// DecodeWire decodes one InputBundle from src into m without heap allocations once slices have capacity.
+func (m *InputBundle) DecodeWire(src []byte) (int, error) { return DecodeInputBundle(src, m) }
+
 // ChecksumMsg carries a peer's 64-bit simulation state checksum for tick following tag 12.
 type ChecksumMsg struct {
 	Tick     uint32
@@ -160,6 +178,12 @@ func DecodeChecksumMsg(src []byte, m *ChecksumMsg) (int, error) {
 	off += 8
 	return off, nil
 }
+
+// AppendWire encodes m onto dst in wire format without allocating when dst has capacity.
+func (m *ChecksumMsg) AppendWire(dst []byte) []byte { return AppendChecksumMsg(dst, m) }
+
+// DecodeWire decodes one ChecksumMsg from src into m without heap allocations once slices have capacity.
+func (m *ChecksumMsg) DecodeWire(src []byte) (int, error) { return DecodeChecksumMsg(src, m) }
 
 const (
 	// Single input sample (tag 10).
@@ -225,3 +249,9 @@ func DecodeRollbackMessage(src []byte, m *RollbackMessage) (int, error) {
 		return 0, ErrInvalidTag
 	}
 }
+
+// AppendWire encodes m onto dst in wire format without allocating when dst has capacity.
+func (m *RollbackMessage) AppendWire(dst []byte) []byte { return AppendRollbackMessage(dst, m) }
+
+// DecodeWire decodes one RollbackMessage from src into m without heap allocations once slices have capacity.
+func (m *RollbackMessage) DecodeWire(src []byte) (int, error) { return DecodeRollbackMessage(src, m) }

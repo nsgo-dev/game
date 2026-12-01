@@ -146,6 +146,12 @@ func DecodeMixedEndian(src []byte, m *MixedEndian) (int, error) {
 	return off, nil
 }
 
+// AppendWire encodes m onto dst in wire format without allocating when dst has capacity.
+func (m *MixedEndian) AppendWire(dst []byte) []byte { return AppendMixedEndian(dst, m) }
+
+// DecodeWire decodes one MixedEndian from src into m without heap allocations once slices have capacity.
+func (m *MixedEndian) DecodeWire(src []byte) (int, error) { return DecodeMixedEndian(src, m) }
+
 // VarintEdge exercises unsigned and zigzag signed varints of every width.
 type VarintEdge struct {
 	U8V  uint8
@@ -282,6 +288,12 @@ func DecodeVarintEdge(src []byte, m *VarintEdge) (int, error) {
 	}
 	return off, nil
 }
+
+// AppendWire encodes m onto dst in wire format without allocating when dst has capacity.
+func (m *VarintEdge) AppendWire(dst []byte) []byte { return AppendVarintEdge(dst, m) }
+
+// DecodeWire decodes one VarintEdge from src into m without heap allocations once slices have capacity.
+func (m *VarintEdge) DecodeWire(src []byte) (int, error) { return DecodeVarintEdge(src, m) }
 
 // QuantizedPacket exercises bit-packed and byte-aligned qfloat, fixed-point numbers, and multi-width bit packing.
 type QuantizedPacket struct {
@@ -431,6 +443,12 @@ func DecodeQuantizedPacket(src []byte, m *QuantizedPacket) (int, error) {
 	return off, nil
 }
 
+// AppendWire encodes m onto dst in wire format without allocating when dst has capacity.
+func (m *QuantizedPacket) AppendWire(dst []byte) []byte { return AppendQuantizedPacket(dst, m) }
+
+// DecodeWire decodes one QuantizedPacket from src into m without heap allocations once slices have capacity.
+func (m *QuantizedPacket) DecodeWire(src []byte) (int, error) { return DecodeQuantizedPacket(src, m) }
+
 // BytesBoundary exercises empty and maximum-length byte slices and UTF-8 strings.
 type BytesBoundary struct {
 	Small  []byte
@@ -532,6 +550,12 @@ func DecodeBytesBoundary(src []byte, m *BytesBoundary) (int, error) {
 	}
 	return off, nil
 }
+
+// AppendWire encodes m onto dst in wire format without allocating when dst has capacity.
+func (m *BytesBoundary) AppendWire(dst []byte) []byte { return AppendBytesBoundary(dst, m) }
+
+// DecodeWire decodes one BytesBoundary from src into m without heap allocations once slices have capacity.
+func (m *BytesBoundary) DecodeWire(src []byte) (int, error) { return DecodeBytesBoundary(src, m) }
 
 const (
 	DeltaEdgeFieldPosX   uint16 = 1 << 0
@@ -677,6 +701,12 @@ func DecodeDeltaEdge(src []byte, m *DeltaEdge) (int, error) {
 	return off, nil
 }
 
+// AppendWire encodes m onto dst in wire format without allocating when dst has capacity.
+func (m *DeltaEdge) AppendWire(dst []byte) []byte { return AppendDeltaEdge(dst, m) }
+
+// DecodeWire decodes one DeltaEdge from src into m without heap allocations once slices have capacity.
+func (m *DeltaEdge) DecodeWire(src []byte) (int, error) { return DecodeDeltaEdge(src, m) }
+
 // DiffDeltaEdge returns the presence mask of fields in cur that differ from base, comparing float bit patterns and byte slices directly.
 func DiffDeltaEdge(base, cur *DeltaEdge) uint16 {
 	var mask uint16
@@ -788,3 +818,9 @@ func DecodeEdgeEnvelope(src []byte, m *EdgeEnvelope) (int, error) {
 		return 0, wire.ErrInvalidTag
 	}
 }
+
+// AppendWire encodes m onto dst in wire format without allocating when dst has capacity.
+func (m *EdgeEnvelope) AppendWire(dst []byte) []byte { return AppendEdgeEnvelope(dst, m) }
+
+// DecodeWire decodes one EdgeEnvelope from src into m without heap allocations once slices have capacity.
+func (m *EdgeEnvelope) DecodeWire(src []byte) (int, error) { return DecodeEdgeEnvelope(src, m) }

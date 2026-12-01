@@ -92,6 +92,12 @@ func DecodeTransportFrame(src []byte, m *TransportFrame) (int, error) {
 	return off, nil
 }
 
+// AppendWire encodes m onto dst in wire format without allocating when dst has capacity.
+func (m *TransportFrame) AppendWire(dst []byte) []byte { return AppendTransportFrame(dst, m) }
+
+// DecodeWire decodes one TransportFrame from src into m without heap allocations once slices have capacity.
+func (m *TransportFrame) DecodeWire(src []byte) (int, error) { return DecodeTransportFrame(src, m) }
+
 // UDPPeerFrame is the 9-byte peer-to-peer UDP datagram header (sender PeerID plus TransportFrame) used by UDPTransport.
 type UDPPeerFrame struct {
 	From    uint32
@@ -140,3 +146,9 @@ func DecodeUDPPeerFrame(src []byte, m *UDPPeerFrame) (int, error) {
 	}
 	return off, nil
 }
+
+// AppendWire encodes m onto dst in wire format without allocating when dst has capacity.
+func (m *UDPPeerFrame) AppendWire(dst []byte) []byte { return AppendUDPPeerFrame(dst, m) }
+
+// DecodeWire decodes one UDPPeerFrame from src into m without heap allocations once slices have capacity.
+func (m *UDPPeerFrame) DecodeWire(src []byte) (int, error) { return DecodeUDPPeerFrame(src, m) }

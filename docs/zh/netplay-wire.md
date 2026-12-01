@@ -79,12 +79,31 @@ messages:
 | 键 | 必填 | 说明 |
 | --- | --- | --- |
 | `version` | 是 | Schema 格式版本号（`1`，对应 `wire.CurrentVersion`） |
-| `package` | 是 | 未指定 `-pkg` 时 `game wire` 输出的默认 Go 包名 |
+| `package` | 是* | 未指定 `-pkg` 时 `game wire` 输出的默认 Go 包名（*声明 `module` 时可省略，默认取 `module.name`） |
+| `module` | 否 | 路由模块标识与显式消息 ID 区间 `{name, base, range?}`（`base >= 16`，`range` 默认 `1000`） |
 | `order` | 否 | 多字节字段的默认字节序：`be`（默认）或 `le`，消息与单个字段均可覆盖 |
 | `imports` | 否 | 同包下相邻 `*.wire.yaml` 文件的相对路径，用于引用其中声明的枚举与消息 |
 | `enums` | 否 | 解码时会校验取值的命名整数枚举 |
-| `messages` | 否 | 按精确线路顺序排列的二进制消息布局 |
+| `messages` | 否 | 按精确线路顺序排列的二进制消息布局（每条路由消息可在 `module` 区间内声明显式 `id`） |
 | `unions` | 否 | 由前导 tag 或半字节拆分头判别的消息联合体 |
+| `retired` | 否 | 本模块中已永久退役、永不得复用的消息 ID 列表 |
+
+### 路由模块与显式消息 ID
+
+若要通过 `netplay.Router` 分发应用消息并确保线路 ID 不随 Go 注册顺序漂移，请声明带 `base`（`>= 16`，避开 `pkg/online/netplay` 保留区间 `1..15`）的 `module` 块，为每条路由消息指定显式 `id`，并将废弃 ID 永久记录在 `retired` 中：
+
+```yaml
+# yaml-language-server: $schema=https://nsgo.games/schemas/wire.v1.json
+version: 1
+module: {name: chat, base: 3000}
+messages:
+  - {id: 3001, name: Say, fields: [{name: text, type: string}]}
+retired: [3002]
+```
+
+- 每个模块拥有区间 `[base, base+range)`（`range` 默认 `wire.DefaultModuleRange` 即 `1000`，因此 `base: 3000` 对应 `3000..3999`）。仅作为嵌套子结构的辅助消息省略 `id`。
+- `game wire` 会生成 `const SayID = 3001`（Go）与 `export const SayID = 3001;`（TypeScript），并为所有生成的消息与联合体指针提供 `AppendWire` 与 `DecodeWire` 方法，可直接配合 `netplay.Handle` 与 `netplay.Send` 使用。
+- `wire.Parse`、`wire.ValidateAll` 与 `game check` 会拒绝保留区间 ID（`<= 15`）、超出模块区间的 ID、单文件或跨文件重复 ID、复用任意 `retired` ID，以及跨文件重叠的模块区间。
 
 ## 字段类型
 

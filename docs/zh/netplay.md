@@ -46,7 +46,7 @@ _ = cli.Send(srv.LocalID(), netplay.ChannelUnreliableSequenced, snapshotBytes)
 
 `DialWebSocket` 说 netplay 自己的握手与分帧协议，只能连接 `WebSocketServer`。要连接不属于本仓库的 WebSocket 服务器——第三方后端、聊天服务、自定义协议——请改用 [wsclient](wsclient.md)。
 
-一个传输只能有一个消费者。`Recv` 把每个包只交给一个调用方，而 `ServerWorld`、`ClientWorld`、锁步与回滚会话、`Relay` 和 `RelayTransport` 都会取空所有等待中的包并丢弃不属于自己的包，所以两个消费者共用一个传输会互相抢走对方的包。请为每个消费者准备各自的传输，或在它们前面放一个分流器，为每个消费者各实现一个 `Transport`。无论队列中有多少包，`Recv` 的开销都相同，因此取空一批突发的包仍是线性的。
+一个传输只能有一个消费者。`Recv` 把每个包只交给一个调用方，而 `ServerWorld`、`ClientWorld`、锁步与回滚会话、`Relay` 和 `RelayTransport` 都会取空所有等待中的包并丢弃不属于自己的包，所以两个消费者共用一个传输会互相抢走对方的包。要在同一条传输上同时运行多个消费者和应用消息，请用 [`NewRouter`](#消息路由器) 包装它，并把 `r.Sub(...)` 返回的视图交给各个消费者。无论队列中有多少包，`Recv` 的开销都相同，因此取空一批突发的包仍是线性的。
 
 `UDPTransport` 或 `UDPServer` 底层的套接字出错时，`Err` 返回包装了套接字错误的 `ErrReceiveFailed`，`Send` 也返回该错误；此时应关闭传输并重新监听；`Close` 之后 `Err` 返回 nil。只涉及单个数据报的错误（例如之前某次发送引起的 ICMP 端口不可达）不会使其停止。`UDPClient` 同样会在 ICMP 错误之后继续读取（例如服务端正在重启时），由空闲超时来判断服务端是否已经消失。
 
@@ -287,6 +287,42 @@ srv, err := netplay.ListenWebSocket(":8080", 1, auth) // 或 netplay.ListenUDPSe
 - `RejectNew` 会以 `RejectAlreadySignedIn`（`"already signed in"`）拒绝新握手，并保持原有会话（无论在线还是处于宽限期内）不变。
 - 凭有效密钥的会话恢复（`Reconnect` 或 `Dial*Resume`）属于同一会话，绝不算重复登录，也不会再次调用 `Identify`。账号绑定仅保存在服务端本地，不改变握手报文格式。
 - 已绑定账号的会话的每条 `PeerEvent`（`PeerJoined`、`PeerDropped`、`PeerResumed`、`PeerLeft`）都携带 `Account`。`WebSocketServer`、`UDPServer` 与 `WebTransportServer` 上的 `Account(peer)` 与 `PeerByAccount(account)` 可查询当前映射（包含处于宽限期内的会话）。
+## 消息路由器
+
+`Router` 包装单个 `Transport`，成为 `tx.Recv` 的唯一调用方，并在每帧按到达顺序根据前导 `uvarint` `MessageID` 将数据包分发给各消费者的 `SubTransport` 视图和带类型的应用处理器：
+
+```go
+r := netplay.NewRouter(serverTx)
+world := netplay.NewServerWorld(r.Sub(netplay.KindReplication))
+lockstep := netplay.NewLockstepSession(netplay.LockstepConfig{
+	Transport: r.Sub(netplay.KindLockstep),
+	Sim:       sim,
+	Peers:     []netplay.PeerID{1, 2},
+})
+r.HandleRaw(3001, func(id netplay.MessageID, pkt netplay.Packet) error {
+	// 也可配合 `game wire` 生成的类型使用：
+	// netplay.Handle(r, chatpb.SayID, func(from netplay.PeerID, m *chatpb.Say) error { ... })
+	_, _ = id, pkt
+	return nil
+})
+r.Use(func(next netplay.Handler) netplay.Handler {
+	return func(id netplay.MessageID, pkt netplay.Packet) error {
+		// 限流防护、鉴权或审计检查。
+		return next(id, pkt)
+	}
+})
+
+// 每帧一次：取空 serverTx 并按到达顺序分发。
+r.Poll()
+_, _ = world, lockstep
+```
+
+- **线路信封**：每条经路由器发送的包均以 `uvarint` 编码的 `MessageID` 开头，紧跟原始负载字节（`AppendEnvelope` / `DecodeEnvelope`）。ID `0` 非法（计入 `Stats().Malformed`）。ID `1`–`15`（`ReservedMessageIDMax`）保留给 `pkg/online/netplay` 内置消费者（`KindReplication = 1`、`KindLockstep = 2`、`KindRollback = 3`、`KindMembership = 4`、`KindRelay = 5`）；应用 Schema 在 `*.wire.yaml` 中通过 `module.base` 声明 `>= 16` 的显式 ID（见 [netplay/wire](netplay-wire.md#路由模块与显式消息-id)），`game check` 会拒绝重复、越界、保留区间及已退役的 ID。
+- **消费者 `Transport` 视图（`Sub`）**：`r.Sub(id)` 返回实现 `Transport`、`Multicaster` 与 `InboxReporter` 的 `*SubTransport`。发送时自动加前缀 `uvarint(id)`，接收时剥离信封后进入该视图收件箱，从而让 `ServerWorld`、`ClientWorld`、`LockstepSession`、`RollbackSession`、`Relay` 与 `RelayTransport` 共享同一连接而互不抢包。关闭单个 `SubTransport` 仅关闭该视图，不会关闭路由器或底层传输；`r.Close()` 才会关闭全部视图及底层传输。
+- **零分配类型化分发（`Handle` / `Send`）**：`netplay.Handle(r, msgID, fn)` 接受任何实现 `WireDecoder` 的指针类型（`game wire` 会自动生成 `DecodeWire` / `AppendWire` 方法），为每个处理器复用同一消息实例，使稳态下的 `Poll` 与 `Send` 零堆分配。处理器若需在返回后保留切片内容，必须自行拷贝。
+- **中间件（`Use`）**：`r.Use(mw...)` 按注册顺序从外到内包装所有处理器与 `Sub` 视图（先注册的在最外层），且不受 `Use` 与 `Handle`/`Sub` 调用先后顺序影响。中间件不调用 `next` 直接返回错误即可拦截该包、累加 `Stats().HandlerErrors` 并触发 `SetOnError`，同时不中断 `Poll` 对其余数据包的分发。
+- **未知 ID**：未注册处理器或无打开 `Sub` 视图的 `MessageID` 会计入 `Stats().UnknownIDs` 并直接丢弃，不会传给任何处理器。
+
 ## 服务端权威增量复制
 
 在动作、合作或竞技场游戏中，用 `ServerWorld` 与 `ClientWorld` 同步实体状态。`ServerWorld.Step(tick)` 跟踪每个客户端已确认的快照并发送紧凑的字段级增量（必要时自动回退为全量快照）：

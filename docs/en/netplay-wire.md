@@ -79,12 +79,31 @@ Top-level keys:
 | Key | Required | Description |
 | --- | --- | --- |
 | `version` | yes | Schema format version (`1`, matching `wire.CurrentVersion`). |
-| `package` | yes | Default Go package name emitted by `game wire` when `-pkg` is omitted. |
+| `package` | yes* | Default Go package name emitted by `game wire` when `-pkg` is omitted (*optional when `module` is set, defaulting to `module.name`). |
+| `module` | no | Routed module identity and explicit message ID range `{name, base, range?}` (`base >= 16`; `range` defaults to `1000`). |
 | `order` | no | Default byte order for multi-byte fields: `be` (default) or `le`. Messages and individual fields may override it. |
 | `imports` | no | Relative paths to sibling `*.wire.yaml` files in the same package whose enums and messages this schema references. |
 | `enums` | no | Named integer enumerations validated on decode. |
-| `messages` | no | Ordered binary message layouts. |
+| `messages` | no | Ordered binary message layouts (each may declare an explicit `id` inside `module`'s range). |
 | `unions` | no | Discriminated message envelopes selected by a leading tag or nibble-split byte. |
+| `retired` | no | Permanently retired message IDs in `module`'s range that must never be reused. |
+
+### Routed modules and explicit message IDs
+
+To dispatch application messages over `netplay.Router` with stable wire IDs that never shift when Go code is reordered, declare a `module` block with a `base` (`>= 16`, outside `pkg/online/netplay`'s reserved `1..15` range), assign explicit `id` values to routed messages, and list retired IDs in `retired` forever:
+
+```yaml
+# yaml-language-server: $schema=https://nsgo.games/schemas/wire.v1.json
+version: 1
+module: {name: chat, base: 3000}
+messages:
+  - {id: 3001, name: Say, fields: [{name: text, type: string}]}
+retired: [3002]
+```
+
+- A module owns `[base, base+range)` (`range` defaults to `wire.DefaultModuleRange`, `1000`, so `base: 3000` owns `3000..3999`). Helper structs embedded by other messages omit `id`.
+- `game wire` emits `const SayID = 3001` (Go) and `export const SayID = 3001;` (TypeScript), plus `AppendWire` and `DecodeWire` methods on every generated message and union pointer so they pass directly to `netplay.Handle` and `netplay.Send`.
+- `wire.Parse`, `wire.ValidateAll`, and `game check` refuse reserved IDs (`<= 15`), IDs outside their module's range, duplicate IDs (within or across files), reuse of any `retired` ID, and overlapping module ranges across files.
 
 ## Field types
 

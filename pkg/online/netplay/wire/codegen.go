@@ -55,6 +55,9 @@ func GenerateGo(schema *Schema, opts GenerateOptions) ([]byte, error) {
 	if pkgName == "" {
 		pkgName = schema.Package
 	}
+	if pkgName == "" && schema.Module != nil {
+		pkgName = schema.Module.Name
+	}
 	if !isGoIdent(pkgName) {
 		return nil, fmt.Errorf("wire: codegen: invalid package name %q", pkgName)
 	}
@@ -305,6 +308,10 @@ func (g *goGen) emitEnum(b *bytes.Buffer, en Enum) {
 }
 
 func (g *goGen) emitMessage(b *bytes.Buffer, m Message) {
+	if m.ID > 0 {
+		fmt.Fprintf(b, "// %sID is the explicit wire message ID for %s.\n", m.Name, m.Name)
+		fmt.Fprintf(b, "const %sID = %d\n\n", m.Name, m.ID)
+	}
 	// Emit constants for const fields and mask groups.
 	var constLines bytes.Buffer
 	for _, f := range m.Fields {
@@ -384,6 +391,12 @@ func (g *goGen) emitMessage(b *bytes.Buffer, m Message) {
 		g.emitDecodeFields(b, "\t", m, m.Fields)
 		b.WriteString("\treturn off, nil\n}\n\n")
 	}
+
+	// AppendWire / DecodeWire pointer methods for generic router dispatch.
+	fmt.Fprintf(b, "// AppendWire encodes m onto dst in wire format without allocating when dst has capacity.\n")
+	fmt.Fprintf(b, "func (m *%s) AppendWire(dst []byte) []byte { return Append%s(dst, m) }\n\n", m.Name, m.Name)
+	fmt.Fprintf(b, "// DecodeWire decodes one %s from src into m without heap allocations once slices have capacity.\n", m.Name)
+	fmt.Fprintf(b, "func (m *%s) DecodeWire(src []byte) (int, error) { return Decode%s(src, m) }\n\n", m.Name, m.Name)
 
 	// Delta Diff and Apply helpers for mask groups with delta: true.
 	for _, f := range m.Fields {
@@ -1091,6 +1104,12 @@ func (g *goGen) emitUnion(b *bytes.Buffer, u Union) {
 			u.Name, caseGoName, c.Message, caseGoName)
 	}
 	fmt.Fprintf(b, "\tdefault:\n\t\treturn 0, %s\n\t}\n}\n\n", g.rt("ErrInvalidTag"))
+
+	// AppendWire / DecodeWire pointer methods for generic router dispatch.
+	fmt.Fprintf(b, "// AppendWire encodes m onto dst in wire format without allocating when dst has capacity.\n")
+	fmt.Fprintf(b, "func (m *%s) AppendWire(dst []byte) []byte { return Append%s(dst, m) }\n\n", u.Name, u.Name)
+	fmt.Fprintf(b, "// DecodeWire decodes one %s from src into m without heap allocations once slices have capacity.\n", u.Name)
+	fmt.Fprintf(b, "func (m *%s) DecodeWire(src []byte) (int, error) { return Decode%s(src, m) }\n\n", u.Name, u.Name)
 }
 
 func unionCaseGoName(c UnionCase) string {

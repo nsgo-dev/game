@@ -11,9 +11,17 @@
       "const": 1
     },
     "package": {
-      "description": "Package is the Go package name emitted by game wire when -pkg is not specified.",
+      "description": "Package is the Go package name emitted by game wire when -pkg is not specified. When Module is set, Package may be omitted and defaults to Module.Name.",
       "type": "string",
       "minLength": 1
+    },
+    "module": {
+      "description": "Module optionally declares the module identity and explicit message ID range for routed application messages.",
+      "allOf": [
+        {
+          "$ref": "#/definitions/ModuleSpec"
+        }
+      ]
     },
     "order": {
       "description": "Order is the default byte order for multi-byte fields in this file (\"be\" or \"le\"; defaults to \"be\" when omitted).",
@@ -50,11 +58,19 @@
       "items": {
         "$ref": "#/definitions/Union"
       }
+    },
+    "retired": {
+      "description": "Retired lists message IDs that were once assigned in this module and must never be reused.",
+      "type": "array",
+      "items": {
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 18446744073709552000
+      }
     }
   },
   "required": [
-    "version",
-    "package"
+    "version"
   ],
   "additionalProperties": false,
   "definitions": {
@@ -417,6 +433,12 @@
       "description": "Message defines one binary wire message struct and its ordered sequence of fields.",
       "type": "object",
       "properties": {
+        "id": {
+          "description": "ID is the optional explicit router message ID within the schema's Module range. When set, codegen emits a <Name>ID constant.",
+          "type": "integer",
+          "minimum": 16,
+          "maximum": 18446744073709552000
+        },
         "name": {
           "description": "Name is the Go struct name of the message, in PascalCase.",
           "type": "string",
@@ -444,6 +466,34 @@
       },
       "required": [
         "name"
+      ],
+      "additionalProperties": false
+    },
+    "ModuleSpec": {
+      "description": "ModuleSpec declares a routed message module and its explicit message ID range [Base, Base+Span()).",
+      "type": "object",
+      "properties": {
+        "name": {
+          "description": "Name is the module identifier (and the default Go package name when Schema.Package is omitted).",
+          "type": "string",
+          "minLength": 1
+        },
+        "base": {
+          "description": "Base is the inclusive start of the module's message ID range; it must be at least 16 (above the reserved range 1..15).",
+          "type": "integer",
+          "minimum": 16,
+          "maximum": 18446744073709552000
+        },
+        "range": {
+          "description": "Range is the optional width of the module's ID range [Base, Base+Range); 0 uses DefaultModuleRange (1000).",
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 18446744073709552000
+        }
+      },
+      "required": [
+        "name",
+        "base"
       ],
       "additionalProperties": false
     },

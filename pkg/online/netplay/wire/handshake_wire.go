@@ -114,6 +114,12 @@ func DecodeHandshakeHello(src []byte, m *HandshakeHello) (int, error) {
 	return off, nil
 }
 
+// AppendWire encodes m onto dst in wire format without allocating when dst has capacity.
+func (m *HandshakeHello) AppendWire(dst []byte) []byte { return AppendHandshakeHello(dst, m) }
+
+// DecodeWire decodes one HandshakeHello from src into m without heap allocations once slices have capacity.
+func (m *HandshakeHello) DecodeWire(src []byte) (int, error) { return DecodeHandshakeHello(src, m) }
+
 const (
 	HandshakeWelcomeVersion uint8 = 2
 )
@@ -210,6 +216,12 @@ func DecodeHandshakeWelcome(src []byte, m *HandshakeWelcome) (int, error) {
 	return off, nil
 }
 
+// AppendWire encodes m onto dst in wire format without allocating when dst has capacity.
+func (m *HandshakeWelcome) AppendWire(dst []byte) []byte { return AppendHandshakeWelcome(dst, m) }
+
+// DecodeWire decodes one HandshakeWelcome from src into m without heap allocations once slices have capacity.
+func (m *HandshakeWelcome) DecodeWire(src []byte) (int, error) { return DecodeHandshakeWelcome(src, m) }
+
 const (
 	HandshakeRejectVersion uint8 = 2
 )
@@ -290,6 +302,12 @@ func DecodeHandshakeReject(src []byte, m *HandshakeReject) (int, error) {
 	return off, nil
 }
 
+// AppendWire encodes m onto dst in wire format without allocating when dst has capacity.
+func (m *HandshakeReject) AppendWire(dst []byte) []byte { return AppendHandshakeReject(dst, m) }
+
+// DecodeWire decodes one HandshakeReject from src into m without heap allocations once slices have capacity.
+func (m *HandshakeReject) DecodeWire(src []byte) (int, error) { return DecodeHandshakeReject(src, m) }
+
 const (
 	// Client hello (0xA1).
 	HandshakeMessageTagHello uint8 = 161
@@ -354,3 +372,9 @@ func DecodeHandshakeMessage(src []byte, m *HandshakeMessage) (int, error) {
 		return 0, ErrInvalidTag
 	}
 }
+
+// AppendWire encodes m onto dst in wire format without allocating when dst has capacity.
+func (m *HandshakeMessage) AppendWire(dst []byte) []byte { return AppendHandshakeMessage(dst, m) }
+
+// DecodeWire decodes one HandshakeMessage from src into m without heap allocations once slices have capacity.
+func (m *HandshakeMessage) DecodeWire(src []byte) (int, error) { return DecodeHandshakeMessage(src, m) }

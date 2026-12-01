@@ -470,8 +470,12 @@ func (g *tsGen) emitEnum(b *bytes.Buffer, en Enum) {
 }
 
 func (g *tsGen) emitMessage(b *bytes.Buffer, m Message) {
-	// Emit constants for const fields and mask groups.
+	// Emit constants for explicit message ID, const fields, and mask groups.
 	hasConsts := false
+	if m.ID > 0 {
+		hasConsts = true
+		fmt.Fprintf(b, "export const %sID = %s;\n", m.Name, tsIntLiteral(m.ID, m.ID > 9007199254740991))
+	}
 	for _, f := range m.Fields {
 		if f.Const != nil {
 			hasConsts = true

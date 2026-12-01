@@ -143,7 +143,7 @@ type Packet struct {
 //
 // Recv is strictly non-blocking so games can drain incoming packets directly inside a fixed-step game.Loop Update callback without stalling a frame.
 //
-// A transport has a single consumer. Recv hands each packet to exactly one caller, and the consumers in this package (ServerWorld, ClientWorld, LockstepSession, RollbackSession, Relay and RelayTransport) drain every packet waiting on the transport and discard the ones that are not theirs. Two of them reading the same transport therefore steal each other's packets. To run replication and a lockstep or rollback session side by side, give each its own transport, or put a demultiplexer in front that implements Transport for each consumer.
+// A transport has a single consumer. Recv hands each packet to exactly one caller, and the consumers in this package (ServerWorld, ClientWorld, LockstepSession, RollbackSession, Relay and RelayTransport) drain every packet waiting on the transport and discard the ones that are not theirs. Two of them reading the same transport therefore steal each other's packets. To share one transport across multiple consumers and application messages, wrap it in NewRouter and pass r.Sub(KindReplication), r.Sub(KindRollback), and so on to each consumer.
 //
 // Every transport in this package bounds its inbox and reports on it through InboxReporter: a peer's unreliable packets past a cap are dropped oldest first, a WebSocketServer ends the session of a client whose reliable packets pass a cap, and a reliable backlog past a threshold is counted as a warning (see InboxLimits).
 type Transport interface {
@@ -365,6 +365,7 @@ type packetQueue struct {
 	rel     packetFIFO
 	relFrom map[PeerID]int
 	unrel   map[PeerID]*packetFIFO
+	free    []*packetFIFO
 	order   fifo[unreliableRef]
 	unrelN  int
 	stale   int
@@ -424,7 +425,13 @@ func (q *packetQueue) pushUnreliable(p Packet) {
 		if q.unrel == nil {
 			q.unrel = make(map[PeerID]*packetFIFO)
 		}
-		f = new(packetFIFO)
+		if n := len(q.free); n > 0 {
+			f = q.free[n-1]
+			q.free[n-1] = nil
+			q.free = q.free[:n-1]
+		} else {
+			f = new(packetFIFO)
+		}
 		q.unrel[p.From] = f
 	}
 	f.push(queuedPacket{pkt: p, n: q.next})
@@ -468,6 +475,9 @@ func (q *packetQueue) pop() (Packet, bool) {
 		f.pop()
 		if f.len() == 0 {
 			delete(q.unrel, u.pkt.From)
+			if len(q.free) < 16 {
+				q.free = append(q.free, f)
+			}
 		}
 		q.unrelN--
 		return u.pkt, true

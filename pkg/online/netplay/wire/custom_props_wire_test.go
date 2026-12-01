@@ -226,6 +226,12 @@ func DecodeFighterProps(src []byte, m *FighterProps) (int, error) {
 	return off, nil
 }
 
+// AppendWire encodes m onto dst in wire format without allocating when dst has capacity.
+func (m *FighterProps) AppendWire(dst []byte) []byte { return AppendFighterProps(dst, m) }
+
+// DecodeWire decodes one FighterProps from src into m without heap allocations once slices have capacity.
+func (m *FighterProps) DecodeWire(src []byte) (int, error) { return DecodeFighterProps(src, m) }
+
 // DiffFighterProps returns the presence mask of fields in cur that differ from base, comparing float bit patterns and byte slices directly.
 func DiffFighterProps(base, cur *FighterProps) uint8 {
 	var mask uint8

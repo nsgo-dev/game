@@ -198,6 +198,12 @@ func DecodeEntityRecord(src []byte, m *EntityRecord) (int, error) {
 	return off, nil
 }
 
+// AppendWire encodes m onto dst in wire format without allocating when dst has capacity.
+func (m *EntityRecord) AppendWire(dst []byte) []byte { return AppendEntityRecord(dst, m) }
+
+// DecodeWire decodes one EntityRecord from src into m without heap allocations once slices have capacity.
+func (m *EntityRecord) DecodeWire(src []byte) (int, error) { return DecodeEntityRecord(src, m) }
+
 // DiffEntityRecord returns the presence mask of fields in cur that differ from base, comparing float bit patterns and byte slices directly.
 func DiffEntityRecord(base, cur *EntityRecord) uint8 {
 	var mask uint8
@@ -334,6 +340,12 @@ func DecodeSnapshotFull(src []byte, m *SnapshotFull) (int, error) {
 	}
 	return off, nil
 }
+
+// AppendWire encodes m onto dst in wire format without allocating when dst has capacity.
+func (m *SnapshotFull) AppendWire(dst []byte) []byte { return AppendSnapshotFull(dst, m) }
+
+// DecodeWire decodes one SnapshotFull from src into m without heap allocations once slices have capacity.
+func (m *SnapshotFull) DecodeWire(src []byte) (int, error) { return DecodeSnapshotFull(src, m) }
 
 // SnapshotDelta is a delta replication v2 world snapshot relative to baseline_tick.
 type SnapshotDelta struct {
@@ -472,6 +484,12 @@ func DecodeSnapshotDelta(src []byte, m *SnapshotDelta) (int, error) {
 	return off, nil
 }
 
+// AppendWire encodes m onto dst in wire format without allocating when dst has capacity.
+func (m *SnapshotDelta) AppendWire(dst []byte) []byte { return AppendSnapshotDelta(dst, m) }
+
+// DecodeWire decodes one SnapshotDelta from src into m without heap allocations once slices have capacity.
+func (m *SnapshotDelta) DecodeWire(src []byte) (int, error) { return DecodeSnapshotDelta(src, m) }
+
 // SnapshotAck acknowledges receipt of a replication v2 snapshot tick for epoch.
 type SnapshotAck struct {
 	Epoch uint32
@@ -510,6 +528,12 @@ func DecodeSnapshotAck(src []byte, m *SnapshotAck) (int, error) {
 	return off, nil
 }
 
+// AppendWire encodes m onto dst in wire format without allocating when dst has capacity.
+func (m *SnapshotAck) AppendWire(dst []byte) []byte { return AppendSnapshotAck(dst, m) }
+
+// DecodeWire decodes one SnapshotAck from src into m without heap allocations once slices have capacity.
+func (m *SnapshotAck) DecodeWire(src []byte) (int, error) { return DecodeSnapshotAck(src, m) }
+
 // ResyncRequest asks the server for a full replication v2 snapshot in epoch.
 type ResyncRequest struct {
 	Epoch uint32
@@ -531,6 +555,12 @@ func DecodeResyncRequest(src []byte, m *ResyncRequest) (int, error) {
 	off += 4
 	return off, nil
 }
+
+// AppendWire encodes m onto dst in wire format without allocating when dst has capacity.
+func (m *ResyncRequest) AppendWire(dst []byte) []byte { return AppendResyncRequest(dst, m) }
+
+// DecodeWire decodes one ResyncRequest from src into m without heap allocations once slices have capacity.
+func (m *ResyncRequest) DecodeWire(src []byte) (int, error) { return DecodeResyncRequest(src, m) }
 
 // SnapshotFullPart carries one fragment of a split full replication v2 snapshot.
 type SnapshotFullPart struct {
@@ -639,6 +669,12 @@ func DecodeSnapshotFullPart(src []byte, m *SnapshotFullPart) (int, error) {
 	return off, nil
 }
 
+// AppendWire encodes m onto dst in wire format without allocating when dst has capacity.
+func (m *SnapshotFullPart) AppendWire(dst []byte) []byte { return AppendSnapshotFullPart(dst, m) }
+
+// DecodeWire decodes one SnapshotFullPart from src into m without heap allocations once slices have capacity.
+func (m *SnapshotFullPart) DecodeWire(src []byte) (int, error) { return DecodeSnapshotFullPart(src, m) }
+
 const (
 	ReplicationMessageVersion uint8 = 2
 	// Full snapshot (type 1).
@@ -739,4 +775,12 @@ func DecodeReplicationMessage(src []byte, m *ReplicationMessage) (int, error) {
 	default:
 		return 0, ErrInvalidTag
 	}
+}
+
+// AppendWire encodes m onto dst in wire format without allocating when dst has capacity.
+func (m *ReplicationMessage) AppendWire(dst []byte) []byte { return AppendReplicationMessage(dst, m) }
+
+// DecodeWire decodes one ReplicationMessage from src into m without heap allocations once slices have capacity.
+func (m *ReplicationMessage) DecodeWire(src []byte) (int, error) {
+	return DecodeReplicationMessage(src, m)
 }

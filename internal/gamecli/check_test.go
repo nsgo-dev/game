@@ -530,3 +530,80 @@ overrides:
 		}
 	}
 }
+
+func TestCheckWireSchemaModuleIDs(t *testing.T) {
+	t.Run("valid module schemas pass", func(t *testing.T) {
+		dir := t.TempDir()
+		writeFiles(t, dir, map[string]string{
+			"net/chat.wire.yaml": `version: 1
+module: {name: chat, base: 3000}
+messages:
+  - {id: 3001, name: Say, fields: [{name: text, type: string}]}
+retired: [3002]
+`,
+		})
+		a, stdout, stderr := newTestApp(t)
+		if code := run([]string{"check", dir}, a); code != 0 {
+			t.Fatalf("game check: exit %d, want 0\nstdout: %s\nstderr: %s", code, stdout, stderr)
+		}
+		if !strings.Contains(stdout.String(), "1 wire schema: no problems") {
+			t.Fatalf("stdout = %q, want mention of 1 wire schema: no problems", stdout.String())
+		}
+	})
+
+	cases := []struct {
+		name    string
+		files   map[string]string
+		wantSub string
+	}{
+		{
+			name: "duplicate ID",
+			files: map[string]string{
+				"net/chat.wire.yaml": `version: 1
+module: {name: chat, base: 3000}
+messages:
+  - {id: 3001, name: Say, fields: [{name: text, type: string}]}
+  - {id: 3001, name: Whisper, fields: [{name: text, type: string}]}
+`,
+			},
+			wantSub: "duplicate message ID 3001",
+		},
+		{
+			name: "out-of-range ID",
+			files: map[string]string{
+				"net/chat.wire.yaml": `version: 1
+module: {name: chat, base: 3000}
+messages:
+  - {id: 4500, name: Say, fields: [{name: text, type: string}]}
+`,
+			},
+			wantSub: "outside module",
+		},
+		{
+			name: "retired ID reused",
+			files: map[string]string{
+				"net/chat.wire.yaml": `version: 1
+module: {name: chat, base: 3000}
+messages:
+  - {id: 3002, name: Say, fields: [{name: text, type: string}]}
+retired: [3002]
+`,
+			},
+			wantSub: "reuses retired ID 3002",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			writeFiles(t, dir, tc.files)
+			a, stdout, stderr := newTestApp(t)
+			if code := run([]string{"check", dir}, a); code != 1 {
+				t.Fatalf("game check (%s): exit %d, want 1\nstdout: %s\nstderr: %s", tc.name, code, stdout, stderr)
+			}
+			if !strings.Contains(stderr.String(), tc.wantSub) {
+				t.Fatalf("stderr = %q, want substring %q", stderr.String(), tc.wantSub)
+			}
+		})
+	}
+}

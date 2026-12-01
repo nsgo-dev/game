@@ -103,6 +103,12 @@ func DecodeMatchMember(src []byte, m *MatchMember) (int, error) {
 	return off, nil
 }
 
+// AppendWire encodes m onto dst in wire format without allocating when dst has capacity.
+func (m *MatchMember) AppendWire(dst []byte) []byte { return AppendMatchMember(dst, m) }
+
+// DecodeWire decodes one MatchMember from src into m without heap allocations once slices have capacity.
+func (m *MatchMember) DecodeWire(src []byte) (int, error) { return DecodeMatchMember(src, m) }
+
 // MemberChange is a host-issued membership announcement following tag 13.
 type MemberChange struct {
 	Kind   MemberChangeKind
@@ -174,6 +180,12 @@ func DecodeMemberChange(src []byte, m *MemberChange) (int, error) {
 	return off, nil
 }
 
+// AppendWire encodes m onto dst in wire format without allocating when dst has capacity.
+func (m *MemberChange) AppendWire(dst []byte) []byte { return AppendMemberChange(dst, m) }
+
+// DecodeWire decodes one MemberChange from src into m without heap allocations once slices have capacity.
+func (m *MemberChange) DecodeWire(src []byte) (int, error) { return DecodeMemberChange(src, m) }
+
 // JoinStatePart is one fragment of a serialized JoinState following tag 14.
 type JoinStatePart struct {
 	Part  uint16
@@ -213,6 +225,12 @@ func DecodeJoinStatePart(src []byte, m *JoinStatePart) (int, error) {
 	}
 	return off, nil
 }
+
+// AppendWire encodes m onto dst in wire format without allocating when dst has capacity.
+func (m *JoinStatePart) AppendWire(dst []byte) []byte { return AppendJoinStatePart(dst, m) }
+
+// DecodeWire decodes one JoinStatePart from src into m without heap allocations once slices have capacity.
+func (m *JoinStatePart) DecodeWire(src []byte) (int, error) { return DecodeJoinStatePart(src, m) }
 
 // JoinState is the reassembled blob sent by the host to a joining peer at its join tick.
 type JoinState struct {
@@ -316,6 +334,12 @@ func DecodeJoinState(src []byte, m *JoinState) (int, error) {
 	return off, nil
 }
 
+// AppendWire encodes m onto dst in wire format without allocating when dst has capacity.
+func (m *JoinState) AppendWire(dst []byte) []byte { return AppendJoinState(dst, m) }
+
+// DecodeWire decodes one JoinState from src into m without heap allocations once slices have capacity.
+func (m *JoinState) DecodeWire(src []byte) (int, error) { return DecodeJoinState(src, m) }
+
 const (
 	// Join or leave announcement (tag 13).
 	MembershipMessageTagChange uint8 = 13
@@ -368,4 +392,12 @@ func DecodeMembershipMessage(src []byte, m *MembershipMessage) (int, error) {
 	default:
 		return 0, ErrInvalidTag
 	}
+}
+
+// AppendWire encodes m onto dst in wire format without allocating when dst has capacity.
+func (m *MembershipMessage) AppendWire(dst []byte) []byte { return AppendMembershipMessage(dst, m) }
+
+// DecodeWire decodes one MembershipMessage from src into m without heap allocations once slices have capacity.
+func (m *MembershipMessage) DecodeWire(src []byte) (int, error) {
+	return DecodeMembershipMessage(src, m)
 }

@@ -55,6 +55,12 @@ func DecodeRelayFrame(src []byte, m *RelayFrame) (int, error) {
 	return off, nil
 }
 
+// AppendWire encodes m onto dst in wire format without allocating when dst has capacity.
+func (m *RelayFrame) AppendWire(dst []byte) []byte { return AppendRelayFrame(dst, m) }
+
+// DecodeWire decodes one RelayFrame from src into m without heap allocations once slices have capacity.
+func (m *RelayFrame) DecodeWire(src []byte) (int, error) { return DecodeRelayFrame(src, m) }
+
 const (
 	RelayMembersKind uint8 = 1
 )
@@ -126,6 +132,12 @@ func DecodeRelayMembers(src []byte, m *RelayMembers) (int, error) {
 	return off, nil
 }
 
+// AppendWire encodes m onto dst in wire format without allocating when dst has capacity.
+func (m *RelayMembers) AppendWire(dst []byte) []byte { return AppendRelayMembers(dst, m) }
+
+// DecodeWire decodes one RelayMembers from src into m without heap allocations once slices have capacity.
+func (m *RelayMembers) DecodeWire(src []byte) (int, error) { return DecodeRelayMembers(src, m) }
+
 // RelayUnreliable is a peer-to-peer unreliable body following tag 0x01.
 type RelayUnreliable struct {
 	Seq     uint32
@@ -158,6 +170,12 @@ func DecodeRelayUnreliable(src []byte, m *RelayUnreliable) (int, error) {
 	}
 	return off, nil
 }
+
+// AppendWire encodes m onto dst in wire format without allocating when dst has capacity.
+func (m *RelayUnreliable) AppendWire(dst []byte) []byte { return AppendRelayUnreliable(dst, m) }
+
+// DecodeWire decodes one RelayUnreliable from src into m without heap allocations once slices have capacity.
+func (m *RelayUnreliable) DecodeWire(src []byte) (int, error) { return DecodeRelayUnreliable(src, m) }
 
 // RelayReliable is a peer-to-peer reliable body following tag 0x02.
 type RelayReliable struct {
@@ -192,6 +210,12 @@ func DecodeRelayReliable(src []byte, m *RelayReliable) (int, error) {
 	return off, nil
 }
 
+// AppendWire encodes m onto dst in wire format without allocating when dst has capacity.
+func (m *RelayReliable) AppendWire(dst []byte) []byte { return AppendRelayReliable(dst, m) }
+
+// DecodeWire decodes one RelayReliable from src into m without heap allocations once slices have capacity.
+func (m *RelayReliable) DecodeWire(src []byte) (int, error) { return DecodeRelayReliable(src, m) }
+
 // RelayAck is a cumulative plus selective acknowledgment body following tag 0x03.
 type RelayAck struct {
 	Next uint32
@@ -220,6 +244,12 @@ func DecodeRelayAck(src []byte, m *RelayAck) (int, error) {
 	off += 8
 	return off, nil
 }
+
+// AppendWire encodes m onto dst in wire format without allocating when dst has capacity.
+func (m *RelayAck) AppendWire(dst []byte) []byte { return AppendRelayAck(dst, m) }
+
+// DecodeWire decodes one RelayAck from src into m without heap allocations once slices have capacity.
+func (m *RelayAck) DecodeWire(src []byte) (int, error) { return DecodeRelayAck(src, m) }
 
 const (
 	// Unreliable peer datagram (0x01).
@@ -285,3 +315,9 @@ func DecodeRelayBody(src []byte, m *RelayBody) (int, error) {
 		return 0, ErrInvalidTag
 	}
 }
+
+// AppendWire encodes m onto dst in wire format without allocating when dst has capacity.
+func (m *RelayBody) AppendWire(dst []byte) []byte { return AppendRelayBody(dst, m) }
+
+// DecodeWire decodes one RelayBody from src into m without heap allocations once slices have capacity.
+func (m *RelayBody) DecodeWire(src []byte) (int, error) { return DecodeRelayBody(src, m) }

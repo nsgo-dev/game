@@ -12,6 +12,7 @@
 //   - LDtk projects (.ldtk), whose tileset images and level backgrounds must exist, whose levels must not be saved in separate files, which tilemap.LoadLDtkAll does not read, and which must load with tilemap.LoadLDtkAll;
 //   - sprite atlases, JSON files with top-level frames and meta objects as TexturePacker and Aseprite write them, whose meta.image must exist, whose frames must lie inside it, and which must load with sprite.LoadAtlas;
 //   - liveops schedules, files named schedule.yaml, schedule.yml, *.schedule.yaml or *.schedule.yml, parsed and validated by pkg/online/liveops/schedule, rejecting unknown time zones, invalid wall-clock times, event windows whose end is not after start, and overlapping event IDs within or across schedule files in the same project;
+//   - wire schemas, files named *.wire.yaml or *.wire.yml, parsed and validated by pkg/online/netplay/wire, rejecting reserved, duplicate, out-of-range, or retired message IDs and overlapping module ID ranges within or across wire schema files in the same project;
 //   - every other reference refs.Scan finds, which must name a file that exists, or a folder for game.yaml's asset inputs and installed packs that are folders: the scene a scene inherits or an object instances, references in scenes not named *.scene.yaml that a reference names as a scene, a material's texture, the paths game.yaml autoloads, builds assets from and installs packs into, and the rest; what a tool writes, such as an asset target's out, need not exist yet. game.yaml must parse, and so must the project indexes refs reads, with no uid shared by two files of one project.
 //
 // A reference to a file that is gone says where the file went when the project index (refs.IndexFileName) finds it again (refs.Project.Moved), and that game index updates the reference.
@@ -96,6 +97,8 @@ type Report struct {
 	Vars int
 	// Schedules counts the liveops schedule files (schedule.yaml / *.schedule.yaml) that were checked.
 	Schedules int
+	// WireSchemas counts the netplay wire schema files (*.wire.yaml / *.wire.yml) that were checked.
+	WireSchemas int
 	// Dialogues counts the Yarn Spinner dialogue scripts (*.yarn) that were checked.
 	Dialogues int
 	// Connections counts the scene connections encountered in checked scenes.
@@ -143,7 +146,7 @@ func CheckWith(fsys fs.FS, opts Options) (*Report, error) {
 		varsByRoot:      make(map[string]*projectVars),
 		schedulesByRoot: make(map[string]*projectSchedules),
 	}
-	var scenes, cutscenes, screens, statesFiles, soundFiles, varsFiles, scheduleFiles, yarnFiles, gridMaps, terrains, foliages, tiledMaps, tilesets, yamlTilesets, ldtks, jsons, otherYAMLs, gameYAMLs []string
+	var scenes, cutscenes, screens, statesFiles, soundFiles, varsFiles, scheduleFiles, wireFiles, yarnFiles, gridMaps, terrains, foliages, tiledMaps, tilesets, yamlTilesets, ldtks, jsons, otherYAMLs, gameYAMLs []string
 	err := fs.WalkDir(fsys, ".", func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
 			if p == "." {
@@ -176,6 +179,8 @@ func CheckWith(fsys fs.FS, opts Options) (*Report, error) {
 			varsFiles = append(varsFiles, p)
 		case name == "schedule.yaml", name == "schedule.yml", strings.HasSuffix(name, ".schedule.yaml"), strings.HasSuffix(name, ".schedule.yml"):
 			scheduleFiles = append(scheduleFiles, p)
+		case strings.HasSuffix(name, ".wire.yaml"), strings.HasSuffix(name, ".wire.yml"):
+			wireFiles = append(wireFiles, p)
 		case strings.HasSuffix(name, ".yarn"):
 			yarnFiles = append(yarnFiles, p)
 		case strings.HasSuffix(name, ".gridmap.yaml"), strings.HasSuffix(name, ".gridmap.yml"):
@@ -263,6 +268,9 @@ func CheckWith(fsys fs.FS, opts Options) (*Report, error) {
 	}
 	for _, p := range scheduleFiles {
 		c.checkSchedule(p)
+	}
+	if len(wireFiles) > 0 {
+		c.checkWireFiles(wireFiles)
 	}
 	for _, p := range yarnFiles {
 		c.checkYarn(p)
@@ -597,6 +605,9 @@ func (r *Report) Summary() string {
 	}
 	if r.Schedules > 0 {
 		counts += ", " + plural(r.Schedules, "schedule", "schedules")
+	}
+	if r.WireSchemas > 0 {
+		counts += ", " + plural(r.WireSchemas, "wire schema", "wire schemas")
 	}
 	if r.Dialogues > 0 {
 		counts += ", " + plural(r.Dialogues, "dialogue", "dialogues")

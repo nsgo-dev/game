@@ -129,6 +129,14 @@ func DecodeUDPSealedDatagram(src []byte, m *UDPSealedDatagram) (int, error) {
 	return off, nil
 }
 
+// AppendWire encodes m onto dst in wire format without allocating when dst has capacity.
+func (m *UDPSealedDatagram) AppendWire(dst []byte) []byte { return AppendUDPSealedDatagram(dst, m) }
+
+// DecodeWire decodes one UDPSealedDatagram from src into m without heap allocations once slices have capacity.
+func (m *UDPSealedDatagram) DecodeWire(src []byte) (int, error) {
+	return DecodeUDPSealedDatagram(src, m)
+}
+
 // UDPReliablePayload is the decrypted payload of a UDP reliable or server_reliable datagram (0xB8 / 0xB9).
 type UDPReliablePayload struct {
 	RelSeq    uint32
@@ -176,6 +184,14 @@ func DecodeUDPReliablePayload(src []byte, m *UDPReliablePayload) (int, error) {
 	return off, nil
 }
 
+// AppendWire encodes m onto dst in wire format without allocating when dst has capacity.
+func (m *UDPReliablePayload) AppendWire(dst []byte) []byte { return AppendUDPReliablePayload(dst, m) }
+
+// DecodeWire decodes one UDPReliablePayload from src into m without heap allocations once slices have capacity.
+func (m *UDPReliablePayload) DecodeWire(src []byte) (int, error) {
+	return DecodeUDPReliablePayload(src, m)
+}
+
 // UDPAckPayload is the decrypted 12-byte payload of a UDP ack or server_ack datagram (0xBA / 0xBB).
 type UDPAckPayload struct {
 	Next uint32
@@ -204,6 +220,12 @@ func DecodeUDPAckPayload(src []byte, m *UDPAckPayload) (int, error) {
 	off += 8
 	return off, nil
 }
+
+// AppendWire encodes m onto dst in wire format without allocating when dst has capacity.
+func (m *UDPAckPayload) AppendWire(dst []byte) []byte { return AppendUDPAckPayload(dst, m) }
+
+// DecodeWire decodes one UDPAckPayload from src into m without heap allocations once slices have capacity.
+func (m *UDPAckPayload) DecodeWire(src []byte) (int, error) { return DecodeUDPAckPayload(src, m) }
 
 // UDPFragmentPayload is the decrypted payload of a UDP fragment or server_fragment datagram (0xBC / 0xBD).
 type UDPFragmentPayload struct {
@@ -250,4 +272,12 @@ func DecodeUDPFragmentPayload(src []byte, m *UDPFragmentPayload) (int, error) {
 		off += blen
 	}
 	return off, nil
+}
+
+// AppendWire encodes m onto dst in wire format without allocating when dst has capacity.
+func (m *UDPFragmentPayload) AppendWire(dst []byte) []byte { return AppendUDPFragmentPayload(dst, m) }
+
+// DecodeWire decodes one UDPFragmentPayload from src into m without heap allocations once slices have capacity.
+func (m *UDPFragmentPayload) DecodeWire(src []byte) (int, error) {
+	return DecodeUDPFragmentPayload(src, m)
 }
