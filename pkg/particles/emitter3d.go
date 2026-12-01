@@ -6,6 +6,7 @@ import (
 	"math/rand/v2"
 	"time"
 
+	"github.com/nsgo-dev/game/internal/flashcolor"
 	"github.com/nsgo-dev/game/pkg/math3d"
 	"github.com/nsgo-dev/nsgo/core"
 )
@@ -418,7 +419,7 @@ func (e *Emitter3D) Step(dt time.Duration) {
 	hasRotCurve := len(e.RotationCurve) > 0
 	baseColor := e.baseColor()
 	baseColorAlpha := float32(baseColor&0xff) / 255
-	reduceFlashes := e.flashesReduced()
+	reduceFlashes := e.ReduceFlashes != nil && e.ReduceFlashes()
 
 	pos := e.pos
 	vel := e.vel
@@ -494,7 +495,7 @@ func (e *Emitter3D) Step(dt time.Duration) {
 			al *= baseColorAlpha
 		}
 		if reduceFlashes {
-			c = desaturateRedColor(c)
+			c = flashcolor.DesaturateRed(c)
 			al = min(al, ReducedFlashAlpha)
 		}
 		col[i] = c
@@ -530,16 +531,9 @@ func (e *Emitter3D) Step(dt time.Duration) {
 	}
 }
 
-func (e *Emitter3D) flashesReduced() bool {
-	return e.ReduceFlashes != nil && e.ReduceFlashes()
-}
-
 // Burst immediately emits up to count particles without waiting for Step or requiring Rate > 0, stopping at MaxParticles. When ReduceFlashes reports true, bursts are rate-limited to at most MaxReducedBurstsPerSecond per simulated second.
 func (e *Emitter3D) Burst(count int) {
 	if count <= 0 {
-		return
-	}
-	if e.flashesReduced() && !allowReducedBurst(&e.burstTimes, e.elapsed) {
 		return
 	}
 	room := e.maxParticles() - e.count
@@ -547,6 +541,9 @@ func (e *Emitter3D) Burst(count int) {
 		count = room
 	}
 	if count <= 0 {
+		return
+	}
+	if e.ReduceFlashes != nil && e.ReduceFlashes() && !allowReducedBurst(&e.burstTimes, e.elapsed) {
 		return
 	}
 	e.sorted = false
@@ -911,8 +908,8 @@ func (e *Emitter3D) emitBatch(n int) {
 		colAt0 = e.ColorCurve.At(0)
 	}
 	alphaAt0 = clamp01(alphaAt0 * float32(colAt0&0xff) / 255)
-	if e.flashesReduced() {
-		colAt0 = desaturateRedColor(colAt0)
+	if e.ReduceFlashes != nil && e.ReduceFlashes() {
+		colAt0 = flashcolor.DesaturateRed(colAt0)
 		alphaAt0 = min(alphaAt0, ReducedFlashAlpha)
 	}
 

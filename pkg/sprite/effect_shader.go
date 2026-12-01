@@ -222,7 +222,7 @@ func (e Effect) Uniforms(frame Frame, atlasPixelScale float32, tint core.Color, 
 	}
 	pad := float64(e.Outline.padding())
 
-	_, flashColor, flashStrength := effectiveFlash(&e, e.flashReduced(false))
+	_, flashColor, flashStrength := effectiveFlash(&e, e.ReduceFlashes != nil && e.ReduceFlashes())
 	fr, fg, fb, _ := flashColor.Components()
 	or, og, ob, oa := e.Outline.Color.Components()
 	er, eg, eb, ea := e.Dissolve.EdgeColor.Components()

@@ -3,6 +3,7 @@ package gametest
 import (
 	"image"
 	"image/color"
+	"math"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -242,5 +243,28 @@ func TestPhotosensitivityStreamingAndGoldenIntegration(t *testing.T) {
 	psGolden.AssertGoldenAt(t, goldenPath, frame)
 	if psGolden.FrameCount() != 1 || !psGolden.Report().OK() {
 		t.Fatalf("psGolden frameCount=%d report=%+v", psGolden.FrameCount(), psGolden.Report())
+	}
+}
+
+func TestPhotosensitivityEdgeCases(t *testing.T) {
+	// Non-finite or non-positive FrameRate defaults safely to 60 Hz.
+	black := color.RGBA{0, 0, 0, 255}
+	white := color.RGBA{255, 255, 255, 255}
+	for _, fps := range []float64{math.NaN(), math.Inf(1), math.Inf(-1), -30, 0} {
+		r := AnalyzePhotosensitivity(strobe(120, 6, black, white), PhotosensitivityOptions{FrameRate: fps})
+		if len(r.Failures) != 1 || r.Failures[0].Kind != "flash" {
+			t.Fatalf("FrameRate=%v on 5 Hz strobe report=%+v, want flash failure", fps, r)
+		}
+	}
+
+	// Nil, zero-sized, and mismatched frame dimensions must not panic.
+	ps := NewPhotosensitivity(PhotosensitivityOptions{FrameRate: 60})
+	ps.Add(nil)
+	ps.Add(image.NewRGBA(image.Rect(0, 0, 0, 0)))
+	ps.Add(image.NewRGBA(image.Rect(0, 0, 128, 128)))
+	ps.Add(image.NewRGBA(image.Rect(0, 0, 2, 2)))
+	ps.Add(image.NewRGBA(image.Rect(0, 0, 16, 8)))
+	if ps.FrameCount() != 5 || !ps.Report().OK() {
+		t.Fatalf("edge-case stream frameCount=%d report=%+v", ps.FrameCount(), ps.Report())
 	}
 }

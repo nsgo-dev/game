@@ -7,6 +7,7 @@ import (
 	"slices"
 	"sync/atomic"
 
+	"github.com/nsgo-dev/game/internal/flashcolor"
 	"github.com/nsgo-dev/nsgo/core"
 )
 
@@ -58,30 +59,6 @@ func (f Flash) strength() float64 {
 		return 1
 	}
 	return float64(f.Strength)
-}
-
-func desaturateRed(c core.Color) core.Color {
-	r, g, b, a := c.Components()
-	if sum := r + g + b; sum == 0 || r/sum < 0.8 {
-		return c
-	}
-	y := 0.2126*srgbToLinear(r) + 0.7152*srgbToLinear(g) + 0.0722*srgbToLinear(b)
-	v := uint32(math.Round(linearToSRGB(y) * 255))
-	return core.RGBA(v<<16|v<<8|v, float32(a))
-}
-
-func srgbToLinear(v float64) float64 {
-	if v <= 0.04045 {
-		return v / 12.92
-	}
-	return math.Pow((v+0.055)/1.055, 2.4)
-}
-
-func linearToSRGB(v float64) float64 {
-	if v <= 0.0031308 {
-		return v * 12.92
-	}
-	return 1.055*math.Pow(v, 1/2.4) - 0.055
 }
 
 // Outline draws a solid-color border around a sprite's opaque pixels without
@@ -281,13 +258,6 @@ func (e *Effect) OutlinePadding() int {
 	return e.Outline.padding()
 }
 
-func (e *Effect) flashReduced(fallback bool) bool {
-	if e != nil && e.ReduceFlashes != nil {
-		return e.ReduceFlashes()
-	}
-	return fallback
-}
-
 func effectiveFlash(fx *Effect, reduce bool) (active bool, c core.Color, strength float64) {
 	if fx == nil || !fx.Flash.active() {
 		return false, 0, 0
@@ -296,7 +266,7 @@ func effectiveFlash(fx *Effect, reduce bool) (active bool, c core.Color, strengt
 	strength = fx.Flash.strength()
 	if reduce {
 		strength = min(strength, float64(ReducedFlashStrength))
-		c = desaturateRed(c)
+		c = flashcolor.DesaturateRed(c)
 	}
 	return strength > 0, c, strength
 }
@@ -326,7 +296,7 @@ func (e *Effect) Apply(src image.Image, frame Frame) (out *image.RGBA, pad int) 
 	pad = fx.Outline.padding()
 	dst := image.NewRGBA(image.Rect(0, 0, srcW+2*pad, srcH+2*pad))
 	var alphaScratch []uint8
-	applyEffectInto(dst, &alphaScratch, rgba, sx0, sy0, srcW, srcH, pad, 0, fx, fx.flashReduced(false))
+	applyEffectInto(dst, &alphaScratch, rgba, sx0, sy0, srcW, srcH, pad, 0, fx, fx.ReduceFlashes != nil && fx.ReduceFlashes())
 	return dst, pad
 }
 
@@ -525,7 +495,10 @@ func (s *Sprite) drawEffect(d *core.Drawing, atlas *Atlas, slot *effectSlot, bat
 		return
 	}
 	fx := s.Effect
-	reduceFlashes := fx.flashReduced(batchReduceFlashes)
+	reduceFlashes := batchReduceFlashes
+	if fx.ReduceFlashes != nil {
+		reduceFlashes = fx.ReduceFlashes()
+	}
 	src, srcVer, ok := resolveAtlasPixels(atlas)
 	if !ok {
 		s.drawEffectFallback(d, atlas.Image, reduceFlashes)

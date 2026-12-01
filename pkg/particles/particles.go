@@ -8,6 +8,7 @@ import (
 	"math/rand/v2"
 	"time"
 
+	"github.com/nsgo-dev/game/internal/flashcolor"
 	"github.com/nsgo-dev/game/pkg/sprite"
 	"github.com/nsgo-dev/nsgo/core"
 )
@@ -433,19 +434,12 @@ func (e *Emitter) fireScheduledBursts() {
 		if room <= 0 {
 			continue
 		}
-		if e.flashesReduced() {
-			for k := int64(0); k < due; k++ {
-				at := e.elapsed
-				if b.Interval > 0 {
-					at = b.Time + time.Duration(fired+k)*b.Interval
-					if at > e.elapsed {
-						at = e.elapsed
-					}
+		if e.ReduceFlashes != nil && e.ReduceFlashes() {
+			for range due {
+				if len(e.particles) >= maxP || !allowReducedBurst(&e.burstTimes, e.elapsed) {
+					break
 				}
-				if !allowReducedBurst(&e.burstTimes, at) {
-					continue
-				}
-				e.burstUnchecked(b.Count, 0, 0)
+				e.burst(b.Count, 0, 0, false)
 			}
 			continue
 		}
@@ -455,26 +449,16 @@ func (e *Emitter) fireScheduledBursts() {
 		} else {
 			toSpawn = int(due) * b.Count
 		}
-		e.burstUnchecked(toSpawn, 0, 0)
+		e.burst(toSpawn, 0, 0, false)
 	}
 }
 
 // Burst immediately emits up to count particles without waiting for Update or requiring Rate > 0, stopping at MaxParticles. When ReduceFlashes reports true, bursts are rate-limited to at most MaxReducedBurstsPerSecond per simulated second.
 func (e *Emitter) Burst(count int) {
-	e.burstWithInheritedVel(count, 0, 0)
+	e.burst(count, 0, 0, true)
 }
 
-func (e *Emitter) burstWithInheritedVel(count int, ivx, ivy float32) {
-	if count <= 0 {
-		return
-	}
-	if e.flashesReduced() && !allowReducedBurst(&e.burstTimes, e.elapsed) {
-		return
-	}
-	e.burstUnchecked(count, ivx, ivy)
-}
-
-func (e *Emitter) burstUnchecked(count int, ivx, ivy float32) {
+func (e *Emitter) burst(count int, ivx, ivy float32, checkLimit bool) {
 	if count <= 0 {
 		return
 	}
@@ -485,15 +469,14 @@ func (e *Emitter) burstUnchecked(count int, ivx, ivy float32) {
 	if count <= 0 {
 		return
 	}
+	if checkLimit && e.ReduceFlashes != nil && e.ReduceFlashes() && !allowReducedBurst(&e.burstTimes, e.elapsed) {
+		return
+	}
 	e.initRNG()
 	e.ensureCap()
 	for range count {
 		e.spawnAt(e.X, e.Y, ivx, ivy)
 	}
-}
-
-func (e *Emitter) flashesReduced() bool {
-	return e.ReduceFlashes != nil && e.ReduceFlashes()
 }
 
 // Draw draws particle trails, all live particles through a reusable sprite.Batch (oldest first), and any managed child sub-emitters into d.
@@ -815,8 +798,8 @@ func (e *Emitter) evalCurves(p *Particle) {
 		color = e.ColorCurve.At(t)
 		alpha *= float32(color&0xff) / 255
 	}
-	if e.flashesReduced() {
-		color = desaturateRedColor(color)
+	if e.ReduceFlashes != nil && e.ReduceFlashes() {
+		color = flashcolor.DesaturateRed(color)
 		alpha = min(alpha, ReducedFlashAlpha)
 	}
 	p.Color = color

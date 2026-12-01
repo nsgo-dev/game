@@ -1,10 +1,10 @@
 package postfx
 
 import (
-	"math"
 	"sync"
 	"time"
 
+	"github.com/nsgo-dev/game/internal/flashcolor"
 	"github.com/nsgo-dev/nsgo/core"
 )
 
@@ -108,9 +108,12 @@ func (l *FlashLimiter) allowWithFade(now time.Time, fade time.Duration, owner *F
 	}
 	l.times = append(l.times, now)
 	if fade > 0 {
-		l.fadeStart = now
-		l.fadeEnd = now.Add(fade)
-		l.fadeOwner = owner
+		end := now.Add(fade)
+		if owner == l.fadeOwner || l.fadeEnd.IsZero() || !now.Before(l.fadeEnd) || end.After(l.fadeEnd) {
+			l.fadeStart = now
+			l.fadeEnd = end
+			l.fadeOwner = owner
+		}
 	}
 	return true, overlap
 }
@@ -141,7 +144,7 @@ type Flash struct {
 
 // NewFlash returns a flash for FlashEffect, at rest, that lasts as long as cx's owner. A saturated red Color, one whose red is 80% or more of its red, green and blue together (the red flash of WCAG 2.3.1 and XAG 118), becomes the gray of the same relative luminance.
 func NewFlash(cx *core.Scope, cfg FlashConfig) *Flash {
-	cfg.Color = desaturateRed(cfg.Color)
+	cfg.Color = flashcolor.DesaturateRed(cfg.Color)
 	if cfg.Limiter == nil {
 		cfg.Limiter = &FlashLimiter{}
 	}
@@ -189,33 +192,6 @@ func (f *Flash) Trigger(peak float64, fade time.Duration) bool {
 	f.amount.Set(peak)
 	f.run = f.cx.StartAnimation(core.Timing(f.amount, 0, core.TimingConfig{Duration: fade, Easing: core.BezierEasing(core.EaseOut)}), nil)
 	return true
-}
-
-// desaturateRed returns c, or the gray of c's relative luminance when c is a saturated red, keeping its alpha.
-func desaturateRed(c core.Color) core.Color {
-	r, g, b, a := c.Components()
-	if sum := r + g + b; sum == 0 || r/sum < 0.8 {
-		return c
-	}
-	y := 0.2126*srgbToLinear(r) + 0.7152*srgbToLinear(g) + 0.0722*srgbToLinear(b)
-	v := uint32(math.Round(linearToSRGB(y) * 255))
-	return core.RGBA(v<<16|v<<8|v, float32(a))
-}
-
-// srgbToLinear decodes an sRGB component, 0 to 1, to linear light.
-func srgbToLinear(v float64) float64 {
-	if v <= 0.04045 {
-		return v / 12.92
-	}
-	return math.Pow((v+0.055)/1.055, 2.4)
-}
-
-// linearToSRGB encodes a linear light component, 0 to 1, to sRGB.
-func linearToSRGB(v float64) float64 {
-	if v <= 0.0031308 {
-		return v * 12.92
-	}
-	return 1.055*math.Pow(v, 1/2.4) - 0.055
 }
 
 // Stop ends a running flash at once, with Amount at 0.

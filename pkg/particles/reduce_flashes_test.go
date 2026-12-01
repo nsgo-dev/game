@@ -105,3 +105,62 @@ func TestEmitter3DReduceFlashesLimitsBurstsAndDesaturatesRed(t *testing.T) {
 		t.Fatalf("Emitter3D saturated red was not desaturated: (%g, %g, %g)", r, g, b)
 	}
 }
+
+func TestEmitterReduceFlashesEdgeCasesAndSubEmitterInheritance(t *testing.T) {
+	// Huge dt with tiny scheduled burst interval must remain O(1) and cap at 3 bursts.
+	e := &particles.Emitter{
+		MaxParticles: 100,
+		LifetimeMin:  5 * time.Second,
+		LifetimeMax:  5 * time.Second,
+		Bursts: []particles.Burst{
+			{Time: 0, Count: 2, Cycles: -1, Interval: time.Microsecond},
+		},
+		ReduceFlashes: func() bool { return true },
+		Seed:          3,
+	}
+	e.Update(10 * time.Second)
+	if got := e.Count(); got != 6 {
+		t.Fatalf("large dt scheduled strobe emitted %d particles, want 6 (3 bursts of 2)", got)
+	}
+
+	// Sub-emitters inherit ReduceFlashes from parent when they don't set their own.
+	parent := &particles.Emitter{
+		MaxParticles: 20,
+		LifetimeMin:  100 * time.Millisecond,
+		LifetimeMax:  100 * time.Millisecond,
+		ReduceFlashes: func() bool {
+			return true
+		},
+		SubEmitters: []particles.SubEmitterRule{
+			{
+				Trigger:    particles.TriggerOnDeath,
+				BurstCount: 2,
+				Config: particles.Config{
+					MaxParticles: 40,
+					LifetimeMin:  2 * time.Second,
+					LifetimeMax:  2 * time.Second,
+					ColorCurve:   particles.ColorCurve{{T: 0, Color: core.RGB(0xff0000)}, {T: 1, Color: core.RGB(0xff0000)}},
+				},
+			},
+		},
+		Seed: 5,
+	}
+	parent.Burst(6)
+	parent.Update(200 * time.Millisecond) // all 6 parent particles die, triggering 6 child bursts in 1s -> capped at 3 * 2 = 6 child particles.
+	children := parent.Children()
+	if len(children) != 1 {
+		t.Fatalf("len(children) = %d, want 1", len(children))
+	}
+	if got := children[0].Count(); got != 6 {
+		t.Fatalf("child sub-emitter count = %d, want 6 (capped at 3 bursts of 2)", got)
+	}
+	for i, p := range children[0].Particles() {
+		if p.Alpha > particles.ReducedFlashAlpha+1e-6 {
+			t.Fatalf("child particle %d alpha = %g, want <= %g", i, p.Alpha, particles.ReducedFlashAlpha)
+		}
+		r, g, b, _ := p.Color.Components()
+		if math.Abs(r-g) > 0.01 || math.Abs(g-b) > 0.01 {
+			t.Fatalf("child particle %d red color was not desaturated: (%g, %g, %g)", i, r, g, b)
+		}
+	}
+}

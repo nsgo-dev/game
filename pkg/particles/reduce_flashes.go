@@ -1,11 +1,6 @@
 package particles
 
-import (
-	"math"
-	"time"
-
-	"github.com/nsgo-dev/nsgo/core"
-)
+import "time"
 
 // ReducedFlashAlpha caps particle opacity when Emitter.ReduceFlashes or
 // Emitter3D.ReduceFlashes reports true, turning harsh strobe particles into a
@@ -35,30 +30,4 @@ func allowReducedBurst(times *[]time.Duration, now time.Duration) bool {
 	}
 	*times = append(ts, now)
 	return true
-}
-
-// desaturateRedColor returns c, or the gray of c's relative luminance when c is
-// a saturated red (R/(R+G+B) >= 0.8), preserving its alpha byte.
-func desaturateRedColor(c core.Color) core.Color {
-	r, g, b, _ := c.Components()
-	if sum := r + g + b; sum == 0 || r/sum < 0.8 {
-		return c
-	}
-	y := 0.2126*srgbToLinear(r) + 0.7152*srgbToLinear(g) + 0.0722*srgbToLinear(b)
-	v := uint32(math.Round(linearToSRGB(y) * 255))
-	return core.Color(v<<24|v<<16|v<<8) | (c & 0xff)
-}
-
-func srgbToLinear(v float64) float64 {
-	if v <= 0.04045 {
-		return v / 12.92
-	}
-	return math.Pow((v+0.055)/1.055, 2.4)
-}
-
-func linearToSRGB(v float64) float64 {
-	if v <= 0.0031308 {
-		return v * 12.92
-	}
-	return 1.055*math.Pow(v, 1/2.4) - 0.055
 }

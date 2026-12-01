@@ -49,7 +49,8 @@ func runCheckFlashes(a *app, args []string) error {
 		fs.Usage()
 		return errUsageReported
 	}
-	if *scenePath != "" && (*width <= 0 || *height <= 0) {
+	scene := strings.TrimSpace(*scenePath)
+	if scene != "" && (*width <= 0 || *height <= 0) {
 		fmt.Fprintf(a.stderr, "game check flashes: -width and -height must be positive, got %dx%d\n", *width, *height)
 		fs.Usage()
 		return errUsageReported
@@ -62,7 +63,7 @@ func runCheckFlashes(a *app, args []string) error {
 	}
 
 	if info.IsDir() {
-		if *scenePath != "" {
+		if scene != "" {
 			return errors.New("flashes: -scene is only used with .replay.yaml recordings")
 		}
 		rate := *fps
@@ -75,7 +76,7 @@ func runCheckFlashes(a *app, args []string) error {
 	lower := strings.ToLower(target)
 	switch {
 	case strings.HasSuffix(lower, ".png"):
-		if *scenePath != "" {
+		if scene != "" {
 			return errors.New("flashes: -scene is only used with .replay.yaml recordings")
 		}
 		rate := *fps
@@ -96,8 +97,8 @@ func runCheckFlashes(a *app, args []string) error {
 				rate = 60
 			}
 		}
-		if strings.TrimSpace(*scenePath) != "" {
-			return checkFlashReplayScene(a, target, rec, *scenePath, *width, *height, rate)
+		if scene != "" {
+			return checkFlashReplayScene(a, target, rec, scene, *width, *height, rate)
 		}
 		return checkFlashReplayTests(a, target, rate, *pattern, *pkgPattern)
 
@@ -201,7 +202,7 @@ func checkFlashReplayScene(a *app, recPath string, rec *replay.Recording, sceneP
 	ps := gametest.NewPhotosensitivity(gametest.PhotosensitivityOptions{FrameRate: fps})
 
 	steps := rec.TotalSteps
-	if steps == 0 {
+	if steps <= 0 {
 		steps = 1
 	}
 	var vw, vh float32

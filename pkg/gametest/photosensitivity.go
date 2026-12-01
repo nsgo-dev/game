@@ -105,7 +105,7 @@ type Photosensitivity struct {
 // FrameRate defaults to 60 when <= 0.
 func NewPhotosensitivity(opts PhotosensitivityOptions) *Photosensitivity {
 	fps := opts.FrameRate
-	if fps <= 0 {
+	if !(fps > 0) || math.IsInf(fps, 0) {
 		fps = 60
 	}
 	return &Photosensitivity{
