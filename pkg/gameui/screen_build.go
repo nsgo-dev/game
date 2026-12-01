@@ -148,6 +148,8 @@ type ScreenBuildOptions struct {
 	Theme *Theme
 	// OnClick optionally binds click callbacks by node ID for button and touch_button nodes.
 	OnClick map[string]func()
+	// OnSubmit optionally binds submit callbacks by callback ID (ScreenNodeDoc.OnSubmit, or node ID when OnSubmit is omitted) for text_field nodes.
+	OnSubmit map[string]func(string)
 	// Sprites optionally resolves a node's Sprite path (and optional SpriteFrame) into a core.ImageSource and source rectangle.
 	Sprites func(path, frame string) (core.ImageSource, core.Bounds, bool)
 	// Actions supplies the current input bindings for prompt and action_bar nodes.
@@ -264,6 +266,14 @@ func (s *BuiltScreen) SetTextLookup(fn func(key string) string) {
 	}
 	for i := range s.records {
 		rec := &s.records[i]
+		if rec.doc.Type == NodeTextField {
+			if rec.doc.PlaceholderKey != "" {
+				if tf, ok := rec.widget.(*TextField); ok {
+					tf.Placeholder = resolve(rec.doc.PlaceholderKey)
+				}
+			}
+			continue
+		}
 		if rec.doc.TextKey == "" {
 			continue
 		}
@@ -306,6 +316,14 @@ func (s *BuiltScreen) Draw(d *core.Drawing, bounds core.Bounds) {
 	if s != nil && s.Root != nil {
 		s.Root.Draw(d, bounds)
 	}
+}
+
+// AttachInput mounts the hidden native input layer for text_field nodes in this screen.
+func (s *BuiltScreen) AttachInput(cx *core.Scope) core.Node {
+	if s == nil || s.Root == nil {
+		return nil
+	}
+	return s.Root.AttachInput(cx)
 }
 
 // BuildScreen constructs a runtime BuiltScreen (including a configured gameui.Root, Viewport, safe-area anchoring,
@@ -635,6 +653,36 @@ func buildScreen(doc *ScreenDoc, opts ScreenBuildOptions) (*BuiltScreen, error) 
 				Height:     n.Height,
 				Hidden:     hidden,
 			}
+
+		case NodeTextField:
+			kb, _ := ParseKeyboardKind(n.Keyboard)
+			var onSubmit func(string)
+			if opts.OnSubmit != nil {
+				if n.OnSubmit != "" {
+					onSubmit = opts.OnSubmit[n.OnSubmit]
+				}
+				if onSubmit == nil {
+					onSubmit = opts.OnSubmit[n.ID]
+				}
+			}
+			w = &TextField{
+				Placeholder:  textFor(n.PlaceholderKey),
+				MaxLength:    n.MaxLength,
+				Keyboard:     kb,
+				Secret:       n.Secret,
+				Filter:       FilterPrintable,
+				OnSubmit:     onSubmit,
+				TestID:       n.ID,
+				Font:         font,
+				TextColor:    textColor,
+				Background:   bgColor,
+				CornerRadius: n.CornerRadius,
+				Padding:      pad,
+				FocusOrder:   n.FocusOrder,
+				Width:        width,
+				Height:       n.Height,
+				Hidden:       hidden,
+			}
 		}
 
 		built.Nodes[n.ID] = w
@@ -677,6 +725,8 @@ func buildScreen(doc *ScreenDoc, opts ScreenBuildOptions) (*BuiltScreen, error) 
 	root := NewRoot(canvas)
 	root.Theme = &th
 	root.Viewport = &vp
+	root.DeviceTracker = opts.DeviceTracker
+	root.Locale = opts.Locale
 
 	nav := NewSpatialNavigator(root)
 	slices.SortFunc(focusEntries, func(a, b focusEntry) int {
@@ -724,7 +774,7 @@ func makeAnchoredItem(n ScreenNodeDoc, w Widget) AnchoredItem {
 }
 
 func isFocusableKind(t ScreenNodeType) bool {
-	return t == NodeButton || t == NodeTouchButton
+	return t == NodeButton || t == NodeTouchButton || t == NodeTextField
 }
 
 // deviceClassFilter distinguishes an unrestricted node (restricted == false, shown on all devices)
@@ -803,6 +853,12 @@ func setWidgetHidden(w Widget, hidden bool) {
 		v.Hidden = hidden
 	case *TouchButton:
 		v.Hidden = hidden
+	case *TextField:
+		v.Hidden = hidden
+	case *TextArea:
+		v.Hidden = hidden
+	case *Grid:
+		v.Hidden = hidden
 	case *ScreenCanvas:
 		v.Hidden = hidden
 	}
@@ -839,6 +895,12 @@ func widgetHidden(w Widget) bool {
 	case *TouchStick:
 		return v.Hidden
 	case *TouchButton:
+		return v.Hidden
+	case *TextField:
+		return v.Hidden
+	case *TextArea:
+		return v.Hidden
+	case *Grid:
 		return v.Hidden
 	case *ScreenCanvas:
 		return v.Hidden

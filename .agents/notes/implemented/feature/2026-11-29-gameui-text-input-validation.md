@@ -17,7 +17,7 @@ Native text fields need consistent max-length and printable-text filtering acros
 
 ## Consequences
 
-Games can share deterministic text validation with future native/IME TextField widgets. Selection, composition rendering, clipboard and on-screen keyboard remain follow-up integrations.
+Games share deterministic text validation with `TextField`, `TextArea`, and the native input bridge documented in [game UI text fields and native input bridge](2026-12-01-gameui-text-field-native-input.md).
 
 ## Verification
 

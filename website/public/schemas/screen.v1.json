@@ -82,7 +82,8 @@
             "image_progress",
             "controller_reconnect",
             "prompt",
-            "action_bar"
+            "action_bar",
+            "text_field"
           ]
         },
         "anchor": {
@@ -150,6 +151,36 @@
         "textKey": {
           "description": "TextKey names a localized string in the project's l10n tables (such as \"hud.hint.lever\") for label, button, and touch_button nodes. Screen files store localization keys rather than literal text.",
           "type": "string"
+        },
+        "placeholderKey": {
+          "description": "PlaceholderKey names a localized placeholder string in the project's l10n tables for text_field nodes.",
+          "type": "string"
+        },
+        "maxLength": {
+          "description": "MaxLength caps the number of runes a text_field accepts (0 means unlimited).",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9223372036854776000
+        },
+        "keyboard": {
+          "description": "Keyboard selects the keyboard hint for a text_field node: text (default), number, email, url, or ascii.",
+          "type": "string",
+          "enum": [
+            "text",
+            "number",
+            "email",
+            "url",
+            "ascii"
+          ]
+        },
+        "secret": {
+          "description": "Secret masks entered characters on a text_field node (for passwords or codes).",
+          "type": "boolean"
+        },
+        "onSubmit": {
+          "description": "OnSubmit names the callback ID in ScreenBuildOptions.OnSubmit invoked when a text_field is submitted.",
+          "type": "string",
+          "minLength": 1
         },
         "titleKey": {
           "description": "TitleKey names an optional localization string for the controller_reconnect title.",

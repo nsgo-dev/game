@@ -681,6 +681,7 @@ func TestScreenNodeTypeFieldValidationMatrix(t *testing.T) {
 		gameui.NodeTouchButton,
 		gameui.NodeImageProgress,
 		gameui.NodeControllerReconnect,
+		gameui.NodeTextField,
 	}
 
 	type fieldCase struct {
@@ -718,6 +719,7 @@ func TestScreenNodeTypeFieldValidationMatrix(t *testing.T) {
 				gameui.NodeColorRect:   true,
 				gameui.NodeTouchStick:  true,
 				gameui.NodeTouchButton: true,
+				gameui.NodeTextField:   true,
 			},
 		},
 		{
@@ -732,10 +734,11 @@ func TestScreenNodeTypeFieldValidationMatrix(t *testing.T) {
 			field:   "padding",
 			snippet: "    padding:\n      left: 6\n      right: 6\n",
 			allowed: map[gameui.ScreenNodeType]bool{
-				gameui.NodeVBox:   true,
-				gameui.NodeHBox:   true,
-				gameui.NodeLabel:  true,
-				gameui.NodeButton: true,
+				gameui.NodeVBox:      true,
+				gameui.NodeHBox:      true,
+				gameui.NodeLabel:     true,
+				gameui.NodeButton:    true,
+				gameui.NodeTextField: true,
 			},
 		},
 		{
@@ -757,12 +760,48 @@ func TestScreenNodeTypeFieldValidationMatrix(t *testing.T) {
 			},
 		},
 		{
+			field:   "placeholderKey",
+			snippet: "    placeholderKey: new_game.name_hint\n",
+			allowed: map[gameui.ScreenNodeType]bool{
+				gameui.NodeTextField: true,
+			},
+		},
+		{
+			field:   "maxLength",
+			snippet: "    maxLength: 16\n",
+			allowed: map[gameui.ScreenNodeType]bool{
+				gameui.NodeTextField: true,
+			},
+		},
+		{
+			field:   "keyboard",
+			snippet: "    keyboard: number\n",
+			allowed: map[gameui.ScreenNodeType]bool{
+				gameui.NodeTextField: true,
+			},
+		},
+		{
+			field:   "secret",
+			snippet: "    secret: true\n",
+			allowed: map[gameui.ScreenNodeType]bool{
+				gameui.NodeTextField: true,
+			},
+		},
+		{
+			field:   "onSubmit",
+			snippet: "    onSubmit: start_game\n",
+			allowed: map[gameui.ScreenNodeType]bool{
+				gameui.NodeTextField: true,
+			},
+		},
+		{
 			field:   "fontSize",
 			snippet: "    fontSize: 14\n",
 			allowed: map[gameui.ScreenNodeType]bool{
 				gameui.NodeLabel:       true,
 				gameui.NodeButton:      true,
 				gameui.NodeTouchButton: true,
+				gameui.NodeTextField:   true,
 			},
 		},
 		{
@@ -773,6 +812,7 @@ func TestScreenNodeTypeFieldValidationMatrix(t *testing.T) {
 				gameui.NodeButton:      true,
 				gameui.NodeTouchButton: true,
 				gameui.NodeTouchStick:  true,
+				gameui.NodeTextField:   true,
 			},
 		},
 		{
@@ -785,6 +825,7 @@ func TestScreenNodeTypeFieldValidationMatrix(t *testing.T) {
 				gameui.NodeLabel:     true,
 				gameui.NodeButton:    true,
 				gameui.NodeColorRect: true,
+				gameui.NodeTextField: true,
 			},
 		},
 		{
@@ -793,6 +834,7 @@ func TestScreenNodeTypeFieldValidationMatrix(t *testing.T) {
 			allowed: map[gameui.ScreenNodeType]bool{
 				gameui.NodeButton:      true,
 				gameui.NodeTouchButton: true,
+				gameui.NodeTextField:   true,
 			},
 		},
 		{

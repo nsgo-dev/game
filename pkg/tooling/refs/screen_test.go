@@ -145,3 +145,29 @@ nodes:
 		t.Fatalf("rewritten screen = %s, want %s", got, want)
 	}
 }
+
+func TestRenameScreenTextFieldPlaceholderKey(t *testing.T) {
+	const screen = `version: 1
+designWidth: 640
+designHeight: 360
+nodes:
+  - id: hero_name
+    type: text_field
+    placeholderKey: new_game.name_hint
+    maxLength: 16
+    keyboard: ascii
+    onSubmit: start_game
+`
+	const path = "screens/new_game.screen.yaml"
+	fsys := fstest.MapFS{path: {Data: []byte(screen)}}
+	plan, err := refs.PlanRenameTextKey(fsys, "new_game.name_hint", "new_game.hero_placeholder")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(plan.UpdatedTextKeys) != 1 || len(plan.Writes) != 1 {
+		t.Fatalf("rename updated %d keys across %d files, want 1 key in 1 file", len(plan.UpdatedTextKeys), len(plan.Writes))
+	}
+	if got, want := string(plan.Writes[0].Data), strings.ReplaceAll(screen, "new_game.name_hint", "new_game.hero_placeholder"); got != want {
+		t.Fatalf("rewritten screen = %s, want %s", got, want)
+	}
+}

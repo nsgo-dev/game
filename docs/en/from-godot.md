@@ -18,6 +18,9 @@ The biggest change is where a game lives. In Godot you assemble scenes in the ed
 | `CSGBox3D`, `CSGCombiner3D`, `CSGPolygon3D` | Typed scene `csg` records for future deterministic mesh and collider baking | [World 3D](world3d.md) |
 | `LightmapGI`, `LightmapGIData` | Scene `lightmap` participation and light `bake` mode fields | [3D rendering](render3d.md) |
 | `Control`, `TextureProgressBar` | [gameui](gameui.md) widgets; `gameui.ImageProgress` fills an under/progress/over image stack directionally or radially | [gameui](gameui.md) |
+| `LineEdit` | `gameui.TextField` (or `text_field` in `*.screen.yaml`) backed by a hidden native NSGo input via `Root.AttachInput`, with IME composition, `MaxLength`, `Filter`, `Secret`, undo, clipboard and `OnScreenKeyboard` | [gameui](gameui.md#text-fields-ime-clipboard-and-on-screen-keyboard) |
+| `TextEdit` | `gameui.TextArea` for multi-line notes reusing the same `Root.AttachInput` native bridge | [gameui](gameui.md#text-fields-ime-clipboard-and-on-screen-keyboard) |
+| `DisplayServer` clipboard, virtual keyboard & IME (`clipboard_get`/`set`, `virtual_keyboard_show`/`hide`/`get_height`, `window_set_ime_position`) | `core.Scope.ReadClipboard`/`SetClipboard`/`ReadClipboardItems`/`WriteClipboardItems`/`DismissKeyboard`, `core.Env.KeyboardHeight`, and `gameui.Root.AttachInput` (`IMEBounds`, `KeyboardOffset`, `DismissKeyboard`, `OnScreenKeyboard`) | [gameui](gameui.md#text-fields-ime-clipboard-and-on-screen-keyboard) |
 | `Decal`, `GPUParticles3D`, `Sprite3D`, `Label3D`, `Path3D` | Scene object `decal`, `particles3d`, `sprite3d`, `label3d` and `path3d` records | [3D scenes](scene3d.md) |
 | Instantiating a scene as a template | `entities.Prefab`, or a scene object's `prefab` field | [Entities](entities.md) |
 | `Sprite3D`, `AnimatedSprite3D`, `Label3D` | `render3d.BillboardBatch` instance records for future depth-tested GPU drawing | [3D rendering](render3d.md) |

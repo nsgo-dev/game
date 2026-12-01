@@ -2558,6 +2558,24 @@ func drawHUDNodeVisual(d *core.Drawing, p theme.Palette, ed *Editor, n *gameui.S
 			}
 			drawHUDNodeText(d, p, ed, n, txt, fg, x, y, w, h, sc, overflow)
 		}
+
+	case gameui.NodeTextField:
+		fill := bg
+		if fill == 0 {
+			fill = ed.previewColor(ui.Alpha(p.TextPrimary, 0.06))
+		}
+		if radius == 0 {
+			radius = 4 * sc
+		}
+		d.SetFillColor(fill).BeginPath().RoundRect(x, y, w, h, radius).Fill()
+		d.SetStrokeColor(ed.previewColor(ui.Alpha(p.TextPrimary, 0.28))).SetLineWidth(max(float32(1), sc)).BeginPath().RoundRect(x, y, w, h, radius).Stroke()
+		if n.PlaceholderKey != "" {
+			txt, ok := ed.hudLookupText(loc, n.PlaceholderKey)
+			if !ok {
+				txt = n.PlaceholderKey
+			}
+			drawHUDNodeText(d, p, ed, n, txt, ed.previewColor(p.TextMuted), x, y, w, h, sc, overflow)
+		}
 	}
 }
 

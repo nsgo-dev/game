@@ -353,13 +353,13 @@ See [File Formats](formats.md#game-ui-screen) for a complete screen file. In a m
 
 - touch areas under `44 pt` on phones and tablets;
 - localized text that overflows its box in any project locale at the four reference sizes (`Phone 19.5:9 (notch)`, `Tablet 4:3`, `Desktop 16:9`, `Ultrawide 21:9`), accounting for full-width CJK glyphs;
-- a `textKey`, `titleKey`, `messageKey`, or `prompt.label` missing from any project locale string table;
+- a `textKey`, `placeholderKey`, `titleKey`, `messageKey`, or `prompt.label` missing from any project locale string table;
 - text under `4.5:1` WCAG contrast against its fill;
 - missing `sprite` images or atlas frames;
 - actions on `prompt` or `action_bar` nodes missing from `input.actions` in the project's `game.yaml`;
 - missing `under`, `progress`, or `over` images on `image_progress` nodes.
 
-`tooling/refs` and `game mv` follow `sprite` paths, `image_progress` layer paths, and localization keys (`textKey`, `titleKey`, `messageKey`, and `prompt.label`) in `*.screen.yaml` files. `game mv art/heart.png art/ui/heart.png` rewrites `sprite:` in place, and `game mv -text-key hud.hint.lever hud.tip.lever` renames a localization key across both `*.screen.yaml` files and YAML string tables.
+`tooling/refs` and `game mv` follow `sprite` paths, `image_progress` layer paths, and localization keys (`textKey`, `placeholderKey`, `titleKey`, `messageKey`, and `prompt.label`) in `*.screen.yaml` files. `game mv art/heart.png art/ui/heart.png` rewrites `sprite:` in place, and `game mv -text-key hud.hint.lever hud.tip.lever` renames a localization key across both `*.screen.yaml` files and YAML string tables.
 
 ## Text scale (`TextScale`)
 
@@ -385,11 +385,42 @@ Games can implement `CustomWidget` and place it in `gameui.Custom` to take part 
 
 ## Grid layout
 
-`GridRects` computes fixed-column, row-major cell bounds with deterministic spacing for inventory and badge layouts. Columns below one become one, negative spacing becomes zero, and cells never get a negative size when the spacing is larger than the bounds.
+`GridRects` computes fixed-column, row-major cell bounds with deterministic spacing for inventory and badge layouts. Columns below one become one, negative spacing becomes zero, and cells never get a negative size when the spacing is larger than the bounds. `Grid` wraps `GridRects` as a layout `Container` widget so child controls participate in 2D spatial navigation (used by `OnScreenKeyboard`).
 
-## Text input validation
+## Text fields, IME, clipboard, and on-screen keyboard
 
-`NormalizeTextInput` replaces invalid UTF-8 with U+FFFD, optionally removes control characters (`PrintableOnly`) and limits the text to `MaxLength` runes before it reaches a native or IME-backed field. `KeyboardKind` provides portable keyboard hints.
+`TextField` draws a themed single-line (or multi-line when `Multiline: true`) input inside the `gameui` canvas—with caret, selection highlight, placeholder, `MaxLength` (in Unicode runes), `Filter` (`FilterPrintable`, `FilterASCII`, `FilterDigits`, `FilterAlphanumeric`, or any `func(rune) bool`), `Secret` masking, `Ctrl/Cmd+Z` undo and `Ctrl/Cmd+Shift+Z` redo—and connects to a hidden native NSGo `core.Input` mounted by `Root.AttachInput(cx)`. `TextArea` provides dedicated multi-line notes reusing the exact same backing input bridge. `NormalizeTextInput` and `KeyboardKind` (`KeyboardText`, `KeyboardNumber`, `KeyboardEmail`, `KeyboardURL`, `KeyboardASCII`) remain available for portable validation and keyboard hints.
+
+```go
+name := &gameui.TextField{
+	Placeholder: loc.T("new_game.name_hint"),
+	MaxLength:   16,
+	Keyboard:    gameui.KeyboardText,
+	Secret:      false,
+	Filter:      gameui.FilterPrintable,
+	OnSubmit:    func(s string) { startGame(s) },
+}
+root := gameui.NewRoot(panel)
+
+return core.View{
+	Style: core.Style{FlexGrow: 1},
+	Children: []core.Node{
+		core.Canvas{
+			Draw:    func(d *core.Drawing, sz core.Size) { root.Draw(d, core.Bounds{Size: sz}) },
+			OnPress: func(ev core.PressEvent) { root.OnPress(ev) },
+		},
+		root.AttachInput(cx),
+	},
+}
+```
+
+- **IME and system keyboard**: focusing a field positions the hidden native `core.Input` over the field's window box (`Root.IMEBounds`) so the platform IME candidate window and software keyboard appear in the right place; active composition (`core.Composition`) draws underlined in place on the canvas.
+- **Keyboard avoidance**: `Root.AttachInput(cx)` watches `cx.Env().KeyboardHeight()` and shifts both the canvas drawing and the native input upward (`Root.KeyboardOffset`, `Root.FieldWindowBounds`) whenever the system virtual keyboard on iOS, Android, or web would cover the focused field. Call `Root.DismissKeyboard()` to dismiss the keyboard programmatically.
+- **Clipboard and edit menu**: `Copy`, `Cut`, `Paste`, `PasteText`, and `OpenEditMenu` integrate with NSGo's clipboard (`cx.ReadClipboard` / `cx.SetClipboard`) and platform touch edit menu (`Ref.OpenEditMenu`); `Secret` fields mask drawn glyphs and block copy and cut.
+- **On-screen keyboard for gamepads**: when `Root.DeviceTracker` reports a gamepad and no hardware keyboard is present (`Root.HasHardwareKeyboard` or a Steam Deck / non-desktop host), pressing `NavConfirm` on a focused `TextField` or `TextArea` opens `OnScreenKeyboard` as a modal `gameui.Grid` layer (blocking input to controls underneath and restoring focus to the field when closed). `OSKLayoutForLocale` selects `OSKLayoutQWERTY`, `OSKLayoutAZERTY` (French locales), or `OSKLayoutNumeric` (`KeyboardNumber`). `Root.HandleGamepadButton` maps `ButtonWest` to Backspace, `ButtonNorth` to Space, `ButtonLB`/`ButtonLeftStick` to Shift, `ButtonStart`/`ButtonRB` to Done, and `ButtonEast` to Cancel.
+- **Screen files**: declare `type: text_field` with `placeholderKey`, `maxLength`, `keyboard`, `secret`, `focusOrder`, and `onSubmit` (bound via `ScreenBuildOptions.OnSubmit`), then mount `built.AttachInput(cx)`.
+
+MacOS captures of a name entry screen without and with the gamepad on-screen keyboard: [without on-screen keyboard](../screenshots/text-field/without-osk.png), [with on-screen keyboard](../screenshots/text-field/with-osk.png).
 
 ## Pointer filters
 

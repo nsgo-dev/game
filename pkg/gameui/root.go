@@ -4,7 +4,9 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/nsgo-dev/game/pkg/input"
 	"github.com/nsgo-dev/nsgo/core"
+	"github.com/nsgo-dev/nsgo/gamepad"
 )
 
 // Root manages layout, focus navigation, pointer/touch interaction, and rendering for a game UI widget tree.
@@ -20,15 +22,28 @@ type Root struct {
 	FocusRing *FocusRingStyle
 	// TextScale multiplies every widget font size under this Root, including explicit per-widget and screen-file sizes; it is clamped to [MinTextScale, MaxTextScale], and 0 uses Theme.TextScale.
 	TextScale float32
+	// DeviceTracker optionally reports the active input device; when a gamepad is active and no hardware
+	// keyboard is present, activating a TextField or TextArea opens OnScreenKeyboard.
+	DeviceTracker *input.DeviceTracker
+	// HasHardwareKeyboard optionally reports whether a physical keyboard is available.
+	// When nil, desktop environments attached via AttachInput assume a hardware keyboard is present
+	// unless a Steam Deck controller is active, while non-desktop environments assume none.
+	HasHardwareKeyboard func() bool
+	// Locale optionally overrides the BCP-47 locale tag used to pick the OnScreenKeyboard layout (e.g. "fr-FR").
+	Locale string
+	// OnScreenKeyboard optionally configures the modal on-screen keyboard opened for gamepad text entry.
+	// When nil, one is created on demand with OSKLayoutAuto.
+	OnScreenKeyboard *OnScreenKeyboard
 
-	bounds     core.Bounds
-	focusables []Widget
-	focusIdx   int
-	focused    Widget
-	hovered    Widget
-	pressed    Widget
-	dragging   *Slider
-	hasFocus   bool
+	bounds      core.Bounds
+	focusables  []Widget
+	focusIdx    int
+	focused     Widget
+	hovered     Widget
+	pressed     Widget
+	dragging    *Slider
+	hasFocus    bool
+	inputBridge *nativeInputBridge
 }
 
 // NewRoot returns a Root wrapping child with the default theme.
@@ -51,6 +66,19 @@ func (r *Root) theme() Theme {
 	if r.FocusRing != nil {
 		th.FocusRing = r.FocusRing
 	}
+	if th.TextMeasurer == nil && r.inputBridge != nil && r.inputBridge.cx != nil {
+		cx := r.inputBridge.cx
+		th.TextMeasurer = func(text string, font core.Font) (float32, float32) {
+			m := core.Untracked(cx, func() core.TextMetrics {
+				return cx.MeasureText(text, font)
+			})
+			h := m.LineHeight
+			if h <= 0 {
+				h = float32(font.Size) * 1.25
+			}
+			return m.Width, h
+		}
+	}
 	return th
 }
 
@@ -69,12 +97,15 @@ func (r *Root) Layout(bounds core.Bounds) {
 		layoutBounds = r.Viewport.VirtualBounds()
 	}
 	if r.Child == nil {
+		prev := r.focused
 		r.focusables = r.focusables[:0]
 		r.focusIdx = -1
 		r.focused = nil
 		r.hovered = nil
 		r.pressed = nil
 		r.dragging = nil
+		r.hasFocus = false
+		r.notifyFocusChange(prev, nil)
 		return
 	}
 	th := r.theme()
@@ -84,6 +115,10 @@ func (r *Root) Layout(bounds core.Bounds) {
 		r.Child.layout(layoutBounds, &th)
 	}
 	r.syncFocusables()
+	r.syncInputBridge()
+	if r.oskOpen() {
+		r.OnScreenKeyboard.Layout(bounds)
+	}
 }
 
 // Draw lays out the tree into bounds and draws every visible widget into d.
@@ -98,20 +133,36 @@ func (r *Root) Draw(d *core.Drawing, bounds core.Bounds) {
 		return
 	}
 	th := r.theme()
+	shiftY := float32(r.KeyboardOffset())
 	if r.Viewport != nil {
 		d.Save()
 		if bounds.Origin.X != 0 || bounds.Origin.Y != 0 {
 			d.Translate(float32(bounds.Origin.X), float32(bounds.Origin.Y))
 		}
-		r.Viewport.Draw(d, func(d *core.Drawing, _ core.Bounds) {
+		if shiftY > 0 {
+			r.Viewport.DrawLetterbox(d)
+			d.Save()
+			d.Translate(0, -shiftY)
+			r.Viewport.Apply(d)
 			r.drawWidget(d, r.Child, &th)
-		})
+			d.Restore()
+		} else {
+			r.Viewport.Draw(d, func(d *core.Drawing, _ core.Bounds) {
+				r.drawWidget(d, r.Child, &th)
+			})
+		}
 		d.Restore()
-		return
+	} else {
+		d.Save()
+		if shiftY > 0 {
+			d.Translate(0, -shiftY)
+		}
+		r.drawWidget(d, r.Child, &th)
+		d.Restore()
 	}
-	d.Save()
-	r.drawWidget(d, r.Child, &th)
-	d.Restore()
+	if r.oskOpen() {
+		r.OnScreenKeyboard.Draw(d, bounds)
+	}
 }
 
 // DrawWithViewport renders the UI tree using vp without permanently replacing r.Viewport.
@@ -163,9 +214,100 @@ func isDisabled(w Widget) bool {
 		return v.Disabled
 	case *List:
 		return v.Disabled
+	case *TextField:
+		return v.Disabled
+	case *TextArea:
+		return v.Disabled
 	default:
 		return false
 	}
+}
+
+func (r *Root) oskOpen() bool {
+	return r != nil && r.OnScreenKeyboard != nil && r.OnScreenKeyboard.IsOpen()
+}
+
+func (r *Root) effectiveLocale() string {
+	if r == nil {
+		return ""
+	}
+	if r.Locale != "" {
+		return r.Locale
+	}
+	if r.inputBridge != nil && r.inputBridge.cx != nil {
+		return core.Untracked(r.inputBridge.cx, r.inputBridge.cx.Env().Locale)
+	}
+	return ""
+}
+
+func (r *Root) shouldOpenOnScreenKeyboard() bool {
+	if r == nil || r.DeviceTracker == nil {
+		return false
+	}
+	dev := r.DeviceTracker.LastDeviceUntracked()
+	if !dev.IsGamepad() {
+		return false
+	}
+	if r.HasHardwareKeyboard != nil {
+		return !r.HasHardwareKeyboard()
+	}
+	if dev == input.DeviceGamepadSteamDeck {
+		return true
+	}
+	if r.inputBridge != nil && r.inputBridge.cx != nil {
+		return !core.Untracked(r.inputBridge.cx, r.inputBridge.cx.Env().Desktop)
+	}
+	return true
+}
+
+// OpenOnScreenKeyboard opens the modal on-screen keyboard targeting field and restores focus when it closes.
+func (r *Root) OpenOnScreenKeyboard(field *TextField) {
+	if r == nil || field == nil {
+		return
+	}
+	r.openOSKFor(field)
+}
+
+// OpenOnScreenKeyboardForArea opens the modal on-screen keyboard targeting area and restores focus when it closes.
+func (r *Root) OpenOnScreenKeyboardForArea(area *TextArea) {
+	if r == nil || area == nil {
+		return
+	}
+	r.openOSKFor(area)
+}
+
+func (r *Root) openOSKFor(target textInputWidget) {
+	if r == nil || target == nil || target.isDisabled() || target.isReadonly() {
+		return
+	}
+	if r.OnScreenKeyboard == nil {
+		r.OnScreenKeyboard = NewOnScreenKeyboard(OSKLayoutAuto, r.Theme)
+	}
+	r.OnScreenKeyboard.openTarget(target, r, target)
+}
+
+// HandleGamepadButton routes a W3C standard gamepad button press to the open OnScreenKeyboard.
+// Returns true if the on-screen keyboard consumed the button.
+func (r *Root) HandleGamepadButton(btn gamepad.Button) bool {
+	if r.oskOpen() {
+		return r.OnScreenKeyboard.HandleGamepadButton(btn)
+	}
+	return false
+}
+
+func (r *Root) notifyFocusChange(prev, next Widget) {
+	if prev == next {
+		return
+	}
+	if prevTF, ok := prev.(textInputWidget); ok {
+		prevTF.textFieldState().composition = core.Composition{}
+		prevTF.fireBlur()
+	}
+	if nextTF, ok := next.(textInputWidget); ok {
+		nextTF.attachRoot(r)
+		nextTF.fireFocus()
+	}
+	r.syncInputBridge()
 }
 
 type focusOrderWidget interface {
@@ -190,9 +332,11 @@ func (r *Root) syncFocusables() {
 	}
 	hasExplicitOrder := false
 	for _, w := range r.focusables {
+		if tf, ok := w.(textInputWidget); ok {
+			tf.attachRoot(r)
+		}
 		if widgetFocusOrder(w) > 0 {
 			hasExplicitOrder = true
-			break
 		}
 	}
 	if hasExplicitOrder {
@@ -210,6 +354,7 @@ func (r *Root) syncFocusables() {
 			}
 		})
 	}
+	prevFocused := r.focused
 	if !r.hasFocus || r.focused == nil {
 		r.focusIdx = -1
 		r.focused = nil
@@ -228,6 +373,7 @@ func (r *Root) syncFocusables() {
 			r.focusIdx = -1
 			r.focused = nil
 			r.hasFocus = false
+			r.notifyFocusChange(prevFocused, nil)
 		}
 	}
 	if r.hovered != nil && !r.isInFocusables(r.hovered) {
@@ -288,9 +434,11 @@ func (r *Root) Pressed() Widget {
 
 // ClearFocus removes keyboard/gamepad focus from the active widget.
 func (r *Root) ClearFocus() {
+	prev := r.focused
 	r.focusIdx = -1
 	r.focused = nil
 	r.hasFocus = false
+	r.notifyFocusChange(prev, nil)
 }
 
 // SetFocusIndex focuses the focusable widget at index, or clears focus when index < 0.
@@ -303,9 +451,11 @@ func (r *Root) SetFocusIndex(index int) bool {
 	if index >= len(r.focusables) {
 		return false
 	}
+	prev := r.focused
 	r.focusIdx = index
 	r.focused = r.focusables[index]
 	r.hasFocus = true
+	r.notifyFocusChange(prev, r.focused)
 	return true
 }
 
@@ -318,9 +468,11 @@ func (r *Root) SetFocus(w Widget) bool {
 	}
 	for i, candidate := range r.focusables {
 		if candidate == w {
+			prev := r.focused
 			r.focusIdx = i
 			r.focused = candidate
 			r.hasFocus = true
+			r.notifyFocusChange(prev, r.focused)
 			return true
 		}
 	}
@@ -392,11 +544,25 @@ func (r *Root) MoveFocus(dx, dy int) bool {
 	return false
 }
 
-// Activate triggers the currently focused widget (clicks a Button or flips a Toggle).
+// Activate triggers the currently focused widget (clicks a Button, flips a Toggle, or begins text entry on a TextField/TextArea).
 func (r *Root) Activate() bool {
+	if r.oskOpen() {
+		return r.OnScreenKeyboard.HandleAction(NavConfirm)
+	}
 	r.syncFocusables()
 	if !r.hasFocus || r.focused == nil {
 		return false
+	}
+	if tf, ok := r.focused.(textInputWidget); ok {
+		if tf.isDisabled() {
+			return false
+		}
+		if !tf.isReadonly() && r.shouldOpenOnScreenKeyboard() {
+			r.openOSKFor(tf)
+			return true
+		}
+		r.focusNativeInput()
+		return true
 	}
 	return activateWidget(r.focused)
 }
@@ -488,11 +654,32 @@ func (r *Root) Adjust(delta float32) bool {
 	}
 }
 
-// OnKeyDown handles keyboard navigation, activation, and slider adjustment.
+// OnKeyDown handles keyboard navigation, activation, text entry, and slider adjustment.
 // Returns true if the event was consumed by the UI.
 func (r *Root) OnKeyDown(ev core.KeyEvent) bool {
+	if r.oskOpen() {
+		return r.OnScreenKeyboard.OnKeyDown(ev)
+	}
 	r.syncFocusables()
 	key := strings.ToLower(strings.TrimSpace(ev.Key))
+	if r.hasFocus {
+		if tf, ok := r.focused.(textInputWidget); ok && !tf.isDisabled() {
+			switch key {
+			case "tab":
+				if ev.Modifiers.Shift {
+					return r.FocusPrev()
+				}
+				return r.FocusNext()
+			case "escape", "esc":
+				r.DismissKeyboard()
+				return true
+			default:
+				if handleTextWidgetKeyDown(tf, ev, r.inputScope()) {
+					return true
+				}
+			}
+		}
+	}
 	switch key {
 	case "tab":
 		if ev.Modifiers.Shift {
@@ -541,6 +728,9 @@ func (r *Root) OnKeyDown(ev core.KeyEvent) bool {
 }
 
 func (r *Root) mapPoint(p core.Point) (core.Point, bool) {
+	if shiftY := r.KeyboardOffset(); shiftY > 0 {
+		p.Y += shiftY
+	}
 	vp, ok := p, true
 	if r.Viewport != nil {
 		vp, ok = r.Viewport.WindowToVirtual(p)
@@ -628,6 +818,9 @@ func hitTestWidget(w Widget, p core.Point) Widget {
 // OnPointerMove updates hover state and smoothly drags any active Slider.
 // Returns true if the pointer is over an interactive widget or dragging a Slider.
 func (r *Root) OnPointerMove(p core.Point) bool {
+	if r.oskOpen() {
+		return r.OnScreenKeyboard.OnPointerMove(p)
+	}
 	r.syncFocusables()
 	vp, ok := r.mapPoint(p)
 	if r.dragging != nil {
@@ -658,6 +851,9 @@ func (r *Root) OnPointerMove(p core.Point) bool {
 // OnPointerDown focuses and presses the interactive widget under p, beginning a drag if it is a Slider.
 // Returns true if an interactive widget was hit.
 func (r *Root) OnPointerDown(p core.Point) bool {
+	if r.oskOpen() {
+		return r.OnScreenKeyboard.OnPointerDown(p)
+	}
 	r.syncFocusables()
 	vp, ok := r.mapPoint(p)
 	clearListPress(r.pressed)
@@ -666,6 +862,9 @@ func (r *Root) OnPointerDown(p core.Point) bool {
 		r.hovered = nil
 		r.pressed = nil
 		r.dragging = nil
+		if _, isText := r.focused.(textInputWidget); isText {
+			r.ClearFocus()
+		}
 		return false
 	}
 	hit := r.hitTest(vp)
@@ -676,6 +875,9 @@ func (r *Root) OnPointerDown(p core.Point) bool {
 	r.pressed = hit
 	r.dragging = nil
 	if hit == nil {
+		if _, isText := r.focused.(textInputWidget); isText {
+			r.ClearFocus()
+		}
 		return false
 	}
 	r.SetFocus(hit)
@@ -688,6 +890,10 @@ func (r *Root) OnPointerDown(p core.Point) bool {
 			w.hoveredOne = idx + 1
 			w.pressedOne = idx + 1
 		}
+	case textInputWidget:
+		th := r.theme()
+		w.placeCaretAt(vp, &th)
+		r.focusNativeInput()
 	}
 	return true
 }
@@ -695,6 +901,9 @@ func (r *Root) OnPointerDown(p core.Point) bool {
 // OnPointerUp finishes any active press or Slider drag, activating a Button, Toggle, or List item when released inside it.
 // Returns true if a press or drag was handled.
 func (r *Root) OnPointerUp(p core.Point) bool {
+	if r.oskOpen() {
+		return r.OnScreenKeyboard.OnPointerUp(p)
+	}
 	r.syncFocusables()
 	vp, ok := r.mapPoint(p)
 	wasPressed := r.pressed
@@ -748,18 +957,27 @@ func (r *Root) OnPointerUp(p core.Point) bool {
 	return wasPressed != nil
 }
 
-// OnPress handles a core.Canvas PressEvent directly (tapping/clicking a Button, Toggle, Slider, or List, or activating the focused widget on keyboard press).
+// OnPress handles a core.Canvas PressEvent directly (tapping/clicking a Button, Toggle, Slider, List, or TextField/TextArea, or activating the focused widget on keyboard press).
 func (r *Root) OnPress(ev core.PressEvent) bool {
+	if r.oskOpen() {
+		return r.OnScreenKeyboard.OnPress(ev)
+	}
 	r.syncFocusables()
 	if ev.Keyboard {
 		return r.Activate()
 	}
 	vp, ok := r.mapPoint(ev.Position)
 	if !ok {
+		if _, isText := r.focused.(textInputWidget); isText {
+			r.ClearFocus()
+		}
 		return false
 	}
 	hit := r.hitTest(vp)
 	if hit == nil {
+		if _, isText := r.focused.(textInputWidget); isText {
+			r.ClearFocus()
+		}
 		return false
 	}
 	r.SetFocus(hit)
@@ -773,6 +991,11 @@ func (r *Root) OnPress(ev core.PressEvent) bool {
 			return w.Select(idx)
 		}
 		return activateWidget(w)
+	case textInputWidget:
+		th := r.theme()
+		w.placeCaretAt(vp, &th)
+		r.focusNativeInput()
+		return true
 	default:
 		return activateWidget(hit)
 	}

@@ -353,13 +353,13 @@ reconnectPanel := doc.ControllerReconnectPanel(gameui.ScreenReconnectOptions{
 
 - 手机和平板上的触控热区小于 `44 pt`；
 - 本地化文本（含全角中文字符宽度）在四个参考尺寸（`Phone 19.5:9 (notch)`、`Tablet 4:3`、`Desktop 16:9`、`Ultrawide 21:9`）下超出固定框或安全区；
-- `textKey`、`titleKey`、`messageKey` 或 `prompt.label` 在项目的任意语言字符串表中缺失；
+- `textKey`、`placeholderKey`、`titleKey`、`messageKey` 或 `prompt.label` 在项目的任意语言字符串表中缺失；
 - 文本与其填充背景的 WCAG 对比度低于 `4.5:1`；
 - 引用的 `sprite` 图片或图集帧缺失；
 - `prompt` 或 `action_bar` 引用了项目 `game.yaml` 的 `input.actions` 中未声明的动作；
 - `image_progress` 节点引用的 `under`、`progress` 或 `over` 图片缺失。
 
-`tooling/refs` 与 `game mv` 会追踪 `*.screen.yaml` 中的 `sprite` 路径、`image_progress` 图层路径和本地化键（`textKey`、`titleKey`、`messageKey` 和 `prompt.label`）。`game mv art/heart.png art/ui/heart.png` 会原地更新 `sprite:`，而 `game mv -text-key hud.hint.lever hud.tip.lever` 会同步重命名所有 `*.screen.yaml` 与 YAML 本地化字符串表中的键。
+`tooling/refs` 与 `game mv` 会追踪 `*.screen.yaml` 中的 `sprite` 路径、`image_progress` 图层路径和本地化键（`textKey`、`placeholderKey`、`titleKey`、`messageKey` 和 `prompt.label`）。`game mv art/heart.png art/ui/heart.png` 会原地更新 `sprite:`，而 `game mv -text-key hud.hint.lever hud.tip.lever` 会同步重命名所有 `*.screen.yaml` 与 YAML 本地化字符串表中的键。
 
 ## 文本缩放（`TextScale`）
 
@@ -385,11 +385,42 @@ reconnectPanel := doc.ControllerReconnectPanel(gameui.ScreenReconnectOptions{
 
 ## 网格布局
 
-`GridRects` 按固定列数和确定性间距计算行优先的单元格边界，适用于背包和徽章布局。小于 1 的列数按 1 处理，负间距按 0 处理，间距大于边界时单元格尺寸也不会为负。
+`GridRects` 按固定列数和确定性间距计算行优先的单元格边界，适用于背包和徽章布局。小于 1 的列数按 1 处理，负间距按 0 处理，间距大于边界时单元格尺寸也不会为负。`Grid` 将 `GridRects` 封装为可参与二维空间导航的布局容器控件（`OnScreenKeyboard` 也基于它构建）。
 
-## 文本输入校验
+## 文本框、输入法、剪贴板与屏幕键盘
 
-`NormalizeTextInput` 在文本交给原生或输入法字段前，把无效的 UTF-8 替换为 U+FFFD，可选地移除控制字符（`PrintableOnly`），并把文本限制在 `MaxLength` 个字符（rune）以内。`KeyboardKind` 提供可移植的键盘提示。
+`TextField` 在 `gameui` 画布中按主题绘制单行（或设置 `Multiline: true` 时的多行）输入框，支持光标、选区高亮、占位符、按 Unicode 字符（rune）计数的 `MaxLength`、字符过滤 `Filter`（`FilterPrintable`、`FilterASCII`、`FilterDigits`、`FilterAlphanumeric` 或自定义 `func(rune) bool`）、`Secret` 密码掩码以及 `Ctrl/Cmd+Z` 撤销和 `Ctrl/Cmd+Shift+Z` 重做，并通过 `Root.AttachInput(cx)` 挂载隐藏的原生 NSGo `core.Input` 驱动底层输入。`TextArea` 复用同一套原生输入桥提供多行文本编辑。`NormalizeTextInput` 与 `KeyboardKind`（`KeyboardText`、`KeyboardNumber`、`KeyboardEmail`、`KeyboardURL`、`KeyboardASCII`）继续提供可移植的文本校验与键盘提示。
+
+```go
+name := &gameui.TextField{
+	Placeholder: loc.T("new_game.name_hint"),
+	MaxLength:   16,
+	Keyboard:    gameui.KeyboardText,
+	Secret:      false,
+	Filter:      gameui.FilterPrintable,
+	OnSubmit:    func(s string) { startGame(s) },
+}
+root := gameui.NewRoot(panel)
+
+return core.View{
+	Style: core.Style{FlexGrow: 1},
+	Children: []core.Node{
+		core.Canvas{
+			Draw:    func(d *core.Drawing, sz core.Size) { root.Draw(d, core.Bounds{Size: sz}) },
+			OnPress: func(ev core.PressEvent) { root.OnPress(ev) },
+		},
+		root.AttachInput(cx),
+	},
+}
+```
+
+- **输入法与系统键盘**：聚焦文本框时，隐藏的原生 `core.Input` 会定位到该文本框的窗口矩形（`Root.IMEBounds`），使平台输入法候选窗与系统虚拟键盘出现在正确位置；正在组合的输入法文本（`core.Composition`）会在画布中就地加下划线绘制。
+- **键盘避让**：`Root.AttachInput(cx)` 监听 `cx.Env().KeyboardHeight()`，当 iOS、Android 或 Web 的系统虚拟键盘会遮挡当前聚焦文本框时，自动将画布与原生输入框同步上移（`Root.KeyboardOffset`、`Root.FieldWindowBounds`）。调用 `Root.DismissKeyboard()` 可主动收起键盘。
+- **剪贴板与编辑菜单**：`Copy`、`Cut`、`Paste`、`PasteText` 与 `OpenEditMenu` 对接 NSGo 剪贴板（`cx.ReadClipboard` / `cx.SetClipboard`）和平台触控编辑菜单（`Ref.OpenEditMenu`）；`Secret` 模式以掩码绘制字符并禁止复制与剪切。
+- **手柄屏幕键盘**：当 `Root.DeviceTracker` 显示当前为手柄输入且没有实体键盘（`Root.HasHardwareKeyboard` 返回 `false`，或运行在 Steam Deck / 非桌面宿主）时，在聚焦的 `TextField` 或 `TextArea` 上按 `NavConfirm` 会在模态层上打开由 `gameui.Grid` 构成的 `OnScreenKeyboard`（拦截底层输入并在关闭时恢复焦点）。`OSKLayoutForLocale` 按语言与键盘提示选择 `OSKLayoutQWERTY`、`OSKLayoutAZERTY`（法语区域）或 `OSKLayoutNumeric`（`KeyboardNumber`）。`Root.HandleGamepadButton` 将 `ButtonWest` 映射为退格、`ButtonNorth` 映射为空格、`ButtonLB`/`ButtonLeftStick` 映射为 Shift、`ButtonStart`/`ButtonRB` 映射为完成、`ButtonEast` 映射为取消。
+- **屏幕文件**：在 `*.screen.yaml` 中声明 `type: text_field`，支持 `placeholderKey`、`maxLength`、`keyboard`、`secret`、`focusOrder` 与 `onSubmit`（通过 `ScreenBuildOptions.OnSubmit` 绑定回调 ID），并在宿主视图中挂载 `built.AttachInput(cx)`。
+
+macOS 上角色命名界面关闭与打开手柄屏幕键盘的对比截图：[未打开屏幕键盘](../screenshots/text-field/without-osk.png)、[已打开屏幕键盘](../screenshots/text-field/with-osk.png)。
 
 ## 指针过滤器
 

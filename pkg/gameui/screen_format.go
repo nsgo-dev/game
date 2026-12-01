@@ -57,6 +57,8 @@ const (
 	NodePrompt ScreenNodeType = "prompt"
 	// NodeActionBar displays an ordered row of prompts for this screen's actions.
 	NodeActionBar ScreenNodeType = "action_bar"
+	// NodeTextField displays a themed, focusable text entry field backed by native input.
+	NodeTextField ScreenNodeType = "text_field"
 )
 
 // ScreenAnchor positions a node against one of nine reference points or fills its parent bounds.
@@ -166,7 +168,7 @@ type ScreenNodeDoc struct {
 	// ID uniquely identifies this node within the screen.
 	ID string `yaml:"id" schema:"required,minLength=1"`
 	// Type selects the widget or container kind.
-	Type ScreenNodeType `yaml:"type" schema:"required,enum=vbox|hbox|label|button|sprite_row|color_rect|touch_stick|touch_button|container|image_progress|controller_reconnect|prompt|action_bar"`
+	Type ScreenNodeType `yaml:"type" schema:"required,enum=vbox|hbox|label|button|sprite_row|color_rect|touch_stick|touch_button|container|image_progress|controller_reconnect|prompt|action_bar|text_field"`
 	// Anchor positions the node relative to the screen or safe area: one of the nine anchor points or fill.
 	Anchor ScreenAnchor `yaml:"anchor,omitempty" schema:"enum=top_left|top_center|top_right|center_left|center|center_right|bottom_left|bottom_center|bottom_right|fill"`
 	// Offset shifts the node from its anchor in virtual points. For right and bottom anchors, positive values inset inward from that edge.
@@ -185,6 +187,16 @@ type ScreenNodeDoc struct {
 	Spacing float32 `yaml:"spacing,omitempty" schema:"minimum=0"`
 	// TextKey names a localized string in the project's l10n tables (such as "hud.hint.lever") for label, button, and touch_button nodes. Screen files store localization keys rather than literal text.
 	TextKey string `yaml:"textKey,omitempty"`
+	// PlaceholderKey names a localized placeholder string in the project's l10n tables for text_field nodes.
+	PlaceholderKey string `yaml:"placeholderKey,omitempty"`
+	// MaxLength caps the number of runes a text_field accepts (0 means unlimited).
+	MaxLength int `yaml:"maxLength,omitempty" schema:"minimum=0"`
+	// Keyboard selects the keyboard hint for a text_field node: text (default), number, email, url, or ascii.
+	Keyboard string `yaml:"keyboard,omitempty" schema:"enum=text|number|email|url|ascii"`
+	// Secret masks entered characters on a text_field node (for passwords or codes).
+	Secret bool `yaml:"secret,omitempty"`
+	// OnSubmit names the callback ID in ScreenBuildOptions.OnSubmit invoked when a text_field is submitted.
+	OnSubmit string `yaml:"onSubmit,omitempty" schema:"minLength=1"`
 	// TitleKey names an optional localization string for the controller_reconnect title.
 	TitleKey string `yaml:"titleKey,omitempty"`
 	// MessageKey names an optional localization string for controller_reconnect recovery instructions.
@@ -449,7 +461,7 @@ func validateScreenNode(n *ScreenNodeDoc, path []any, depth int, parentClasses d
 	seenIDs[n.ID] = true
 
 	if !isValidNodeType(n.Type) {
-		return loaderr.Errorf(fieldPath("type"), "use one of vbox, hbox, label, button, sprite_row, color_rect, touch_stick, touch_button, container, image_progress, controller_reconnect, prompt, or action_bar", "gameui: node %q has unknown type %q", n.ID, n.Type)
+		return loaderr.Errorf(fieldPath("type"), "use one of vbox, hbox, label, button, sprite_row, color_rect, touch_stick, touch_button, container, image_progress, controller_reconnect, prompt, action_bar, or text_field", "gameui: node %q has unknown type %q", n.ID, n.Type)
 	}
 	if n.Type == NodeControllerReconnect {
 		if depth != 0 {
@@ -514,7 +526,7 @@ func validateScreenNode(n *ScreenNodeDoc, path []any, depth int, parentClasses d
 	}
 	if n.Padding != nil {
 		if !nodeSupportsPadding(n.Type) {
-			return loaderr.Errorf(fieldPath("padding"), "remove padding; only vbox, hbox, label, button, prompt, and action_bar nodes support padding", "gameui: node %q of type %q does not support padding", n.ID, n.Type)
+			return loaderr.Errorf(fieldPath("padding"), "remove padding; only vbox, hbox, label, button, prompt, action_bar, and text_field nodes support padding", "gameui: node %q of type %q does not support padding", n.ID, n.Type)
 		}
 		for _, side := range []struct {
 			name string
@@ -542,6 +554,39 @@ func validateScreenNode(n *ScreenNodeDoc, path []any, depth int, parentClasses d
 		}
 		if strings.TrimSpace(n.TextKey) != n.TextKey || strings.IndexFunc(n.TextKey, unicode.IsControl) >= 0 {
 			return loaderr.Errorf(fieldPath("textKey"), "set textKey to a localization key without surrounding spaces or control characters", "gameui: node %q has invalid textKey %q", n.ID, n.TextKey)
+		}
+	}
+	if n.PlaceholderKey != "" {
+		if n.Type != NodeTextField {
+			return loaderr.Errorf(fieldPath("placeholderKey"), "remove placeholderKey; only text_field nodes support placeholderKey", "gameui: node %q of type %q does not support placeholderKey", n.ID, n.Type)
+		}
+		if strings.TrimSpace(n.PlaceholderKey) != n.PlaceholderKey || strings.IndexFunc(n.PlaceholderKey, unicode.IsControl) >= 0 {
+			return loaderr.Errorf(fieldPath("placeholderKey"), "set placeholderKey to a localization key without surrounding spaces or control characters", "gameui: node %q has invalid placeholderKey %q", n.ID, n.PlaceholderKey)
+		}
+	}
+	if n.MaxLength != 0 && n.Type != NodeTextField {
+		return loaderr.Errorf(fieldPath("maxLength"), "remove maxLength; only text_field nodes support maxLength", "gameui: node %q of type %q does not support maxLength", n.ID, n.Type)
+	}
+	if n.MaxLength < 0 {
+		return loaderr.Errorf(fieldPath("maxLength"), "set maxLength to a non-negative integer (0 for unlimited)", "gameui: node %q maxLength must be non-negative, got %d", n.ID, n.MaxLength)
+	}
+	if n.Keyboard != "" {
+		if n.Type != NodeTextField {
+			return loaderr.Errorf(fieldPath("keyboard"), "remove keyboard; only text_field nodes support keyboard", "gameui: node %q of type %q does not support keyboard", n.ID, n.Type)
+		}
+		if _, ok := ParseKeyboardKind(n.Keyboard); !ok {
+			return loaderr.Errorf(fieldPath("keyboard"), "use one of text, number, email, url, or ascii", "gameui: node %q has unknown keyboard %q", n.ID, n.Keyboard)
+		}
+	}
+	if n.Secret && n.Type != NodeTextField {
+		return loaderr.Errorf(fieldPath("secret"), "remove secret; only text_field nodes support secret", "gameui: node %q of type %q does not support secret", n.ID, n.Type)
+	}
+	if n.OnSubmit != "" {
+		if n.Type != NodeTextField {
+			return loaderr.Errorf(fieldPath("onSubmit"), "remove onSubmit; only text_field nodes support onSubmit", "gameui: node %q of type %q does not support onSubmit", n.ID, n.Type)
+		}
+		if !validPromptAction(n.OnSubmit) {
+			return loaderr.Errorf(fieldPath("onSubmit"), "set onSubmit to a callback ID without spaces or control characters", "gameui: node %q has invalid onSubmit %q", n.ID, n.OnSubmit)
 		}
 	}
 	if n.Type == NodePrompt {
@@ -573,7 +618,7 @@ func validateScreenNode(n *ScreenNodeDoc, path []any, depth int, parentClasses d
 		return loaderr.Errorf(fieldPath("actions"), "use actions on action_bar nodes", "gameui: node %q of type %q does not support actions", n.ID, n.Type)
 	}
 	if n.FocusOrder != 0 && !nodeSupportsFocusOrder(n.Type) {
-		return loaderr.Errorf(fieldPath("focusOrder"), "remove focusOrder; only button and touch_button nodes support focusOrder", "gameui: node %q of type %q does not support focusOrder", n.ID, n.Type)
+		return loaderr.Errorf(fieldPath("focusOrder"), "remove focusOrder; only button, touch_button, and text_field nodes support focusOrder", "gameui: node %q of type %q does not support focusOrder", n.ID, n.Type)
 	}
 	if n.FocusOrder < 0 {
 		return loaderr.Errorf(fieldPath("focusOrder"), "set focusOrder to a positive integer (1, 2, ...) or omit it", "gameui: node %q focusOrder must be non-negative, got %d", n.ID, n.FocusOrder)
@@ -736,10 +781,14 @@ func validPromptAction(name string) bool {
 }
 
 func (n ScreenNodeDoc) localizationKey() (field, key string) {
-	if n.Type == NodePrompt {
+	switch n.Type {
+	case NodePrompt:
 		return "label", n.Label
+	case NodeTextField:
+		return "placeholderKey", n.PlaceholderKey
+	default:
+		return "textKey", n.TextKey
 	}
-	return "textKey", n.TextKey
 }
 
 func nodeSupportsSizeMode(t ScreenNodeType) bool {
@@ -747,7 +796,7 @@ func nodeSupportsSizeMode(t ScreenNodeType) bool {
 }
 
 func nodeSupportsPadding(t ScreenNodeType) bool {
-	return t == NodeVBox || t == NodeHBox || t == NodeLabel || t == NodeButton || t == NodePrompt || t == NodeActionBar
+	return t == NodeVBox || t == NodeHBox || t == NodeLabel || t == NodeButton || t == NodePrompt || t == NodeActionBar || t == NodeTextField
 }
 
 func nodeSupportsSpacing(t ScreenNodeType) bool {
@@ -759,7 +808,7 @@ func nodeSupportsText(t ScreenNodeType) bool {
 }
 
 func nodeSupportsTextStyle(t ScreenNodeType) bool {
-	return nodeSupportsText(t) || t == NodePrompt || t == NodeActionBar
+	return nodeSupportsText(t) || t == NodePrompt || t == NodeActionBar || t == NodeTextField
 }
 
 func nodeSupportsTextColor(t ScreenNodeType) bool {
@@ -787,7 +836,7 @@ func nodeSupportsBackground(t ScreenNodeType) bool {
 }
 
 func nodeSupportsCornerRadius(t ScreenNodeType) bool {
-	return t == NodeVBox || t == NodeHBox || t == NodeContainer || t == NodeLabel || t == NodeButton || t == NodeColorRect || t == NodePrompt || t == NodeActionBar
+	return t == NodeVBox || t == NodeHBox || t == NodeContainer || t == NodeLabel || t == NodeButton || t == NodeColorRect || t == NodePrompt || t == NodeActionBar || t == NodeTextField
 }
 
 func formatDeviceClasses(classes []DeviceClass) string {
@@ -805,7 +854,7 @@ func (t ScreenNodeType) IsContainer() bool {
 
 func isValidNodeType(t ScreenNodeType) bool {
 	switch t {
-	case NodeVBox, NodeHBox, NodeLabel, NodeButton, NodeSpriteRow, NodeColorRect, NodeTouchStick, NodeTouchButton, NodeContainer, NodeImageProgress, NodeControllerReconnect, NodePrompt, NodeActionBar:
+	case NodeVBox, NodeHBox, NodeLabel, NodeButton, NodeSpriteRow, NodeColorRect, NodeTouchStick, NodeTouchButton, NodeContainer, NodeImageProgress, NodeControllerReconnect, NodePrompt, NodeActionBar, NodeTextField:
 		return true
 	default:
 		return false

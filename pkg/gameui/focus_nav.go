@@ -361,6 +361,9 @@ func (n *SpatialNavigator) Move(dir NavAction) bool {
 	if n == nil || n.Root == nil {
 		return false
 	}
+	if n.Root.oskOpen() {
+		return n.Root.OnScreenKeyboard.HandleAction(dir)
+	}
 	dx, dy, ok := navActionVector(dir)
 	if !ok {
 		return false
@@ -446,6 +449,9 @@ func (n *SpatialNavigator) Confirm() bool {
 	if n == nil || n.Root == nil {
 		return false
 	}
+	if n.Root.oskOpen() {
+		return n.Root.OnScreenKeyboard.HandleAction(NavConfirm)
+	}
 	n.Root.syncFocusables()
 	focused := n.Root.focused
 	activated := n.Root.Activate()
@@ -456,9 +462,15 @@ func (n *SpatialNavigator) Confirm() bool {
 	return activated
 }
 
-// Back triggers the OnBack callback if configured.
+// Back triggers the OnBack callback if configured (or closes an open OnScreenKeyboard first).
 func (n *SpatialNavigator) Back() bool {
-	if n == nil || n.OnBack == nil {
+	if n == nil {
+		return false
+	}
+	if n.Root != nil && n.Root.oskOpen() {
+		return n.Root.OnScreenKeyboard.HandleAction(NavBack)
+	}
+	if n.OnBack == nil {
 		return false
 	}
 	n.OnBack()
@@ -469,6 +481,9 @@ func (n *SpatialNavigator) Back() bool {
 func (n *SpatialNavigator) HandleAction(action NavAction) bool {
 	if n == nil || n.Root == nil {
 		return false
+	}
+	if n.Root.oskOpen() {
+		return n.Root.OnScreenKeyboard.HandleAction(action)
 	}
 	switch action {
 	case NavUp, NavDown:
@@ -701,6 +716,10 @@ func widgetNavOverrides(w Widget) NavOverrides {
 	case *Slider:
 		return v.Nav
 	case *List:
+		return v.Nav
+	case *TextField:
+		return v.Nav
+	case *TextArea:
 		return v.Nav
 	default:
 		return NavOverrides{}

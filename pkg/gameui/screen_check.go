@@ -315,6 +315,9 @@ func CheckScreen(doc *ScreenDoc, opts ScreenCheckOptions) []ScreenIssue {
 							padX = fn.doc.Padding.Left + fn.doc.Padding.Right
 						} else if fn.doc.Type == NodeButton && fn.doc.Width == 0 {
 							padX = 2 * max(th.Padding, 4)
+						} else if fn.doc.Type == NodeTextField {
+							padL, padR, _, _ := resolveTextFieldPadding(core.Edges{}, &th)
+							padX = padL + padR
 						}
 						neededW := tw + padX
 						boxW := float32(w.Bounds().Size.Width)
@@ -402,6 +405,9 @@ func CheckScreen(doc *ScreenDoc, opts ScreenCheckOptions) []ScreenIssue {
 			}
 		} else if n.Type == NodeButton {
 			bg = th.Background
+			hasBG = true
+		} else if n.Type == NodeTextField {
+			bg = th.Track
 			hasBG = true
 		} else if fn.hasAncBG {
 			bg = fn.inheritedBG

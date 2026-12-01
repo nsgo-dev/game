@@ -18,6 +18,9 @@
 | `CSGBox3D`、`CSGCombiner3D`、`CSGPolygon3D` | 用于确定性网格与碰撞烘焙的场景 `csg` 记录 | [3D 世界](world3d.md) |
 | `LightmapGI`、`LightmapGIData` | 场景 `lightmap` 参与和光源 `bake` 模式字段 | [3D 渲染](render3d.md) |
 | `Control`、`TextureProgressBar` | [gameui](gameui.md) 控件；`gameui.ImageProgress` 用 under/progress/over 三层图像按方向或径向填充进度 | [gameui](gameui.md) |
+| `LineEdit` | 由 `Root.AttachInput` 挂载隐藏原生 NSGo 输入框驱动的 `gameui.TextField`（以及 `*.screen.yaml` 中的 `text_field`），支持输入法组合、`MaxLength`、`Filter`、`Secret`、撤销、剪贴板与 `OnScreenKeyboard` | [gameui](gameui.md#文本框输入法剪贴板与屏幕键盘) |
+| `TextEdit` | 复用同一套 `Root.AttachInput` 原生输入桥的多行 `gameui.TextArea` | [gameui](gameui.md#文本框输入法剪贴板与屏幕键盘) |
+| `DisplayServer` 剪贴板、虚拟键盘与输入法位置（`clipboard_get`/`set`、`virtual_keyboard_show`/`hide`/`get_height`、`window_set_ime_position`） | `core.Scope.ReadClipboard`/`SetClipboard`/`ReadClipboardItems`/`WriteClipboardItems`/`DismissKeyboard`、`core.Env.KeyboardHeight`，以及 `gameui.Root.AttachInput`（`IMEBounds`、`KeyboardOffset`、`DismissKeyboard`、`OnScreenKeyboard`） | [gameui](gameui.md#文本框输入法剪贴板与屏幕键盘) |
 | `Decal`、`GPUParticles3D`、`Sprite3D`、`Label3D`、`Path3D` | 场景对象的 `decal`、`particles3d`、`sprite3d`、`label3d` 与 `path3d` 记录 | [3D 场景](scene3d.md) |
 | 把场景当模板实例化 | `entities.Prefab`，或场景对象的 `prefab` 字段 | [实体](entities.md) |
 | `Sprite3D`、`AnimatedSprite3D`、`Label3D` | 用于深度测试 GPU 绘制的 `render3d.BillboardBatch` 实例记录 | [3D 渲染](render3d.md) |

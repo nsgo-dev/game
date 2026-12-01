@@ -153,6 +153,20 @@ func canvasNodeForWidget(w Widget) (core.CanvasNode, bool) {
 		n.Role = core.RoleProgressBar
 		n.Min, n.Max = progressBounds(v.Min, v.Max)
 		n.Value = v.Value
+	case *TextField:
+		n.Role, n.Disabled = core.RoleTextField, v.Disabled
+		if v.Placeholder != "" {
+			n.Label = v.Placeholder
+		} else if !v.Secret {
+			n.Label = v.Text
+		}
+	case *TextArea:
+		n.Role, n.Disabled = core.RoleTextField, v.Disabled
+		if v.Placeholder != "" {
+			n.Label = v.Placeholder
+		} else {
+			n.Label = v.Text
+		}
 	default:
 		return core.CanvasNode{}, false
 	}

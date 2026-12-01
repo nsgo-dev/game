@@ -1206,6 +1206,8 @@ func hudNodeTypeLabel(n *gameui.ScreenNodeDoc) string {
 		return "Touch stick"
 	case gameui.NodeTouchButton:
 		return "Touch button"
+	case gameui.NodeTextField:
+		return "Text field"
 	case gameui.NodeContainer:
 		if len(n.DeviceClasses) > 0 {
 			parts := make([]string, len(n.DeviceClasses))
