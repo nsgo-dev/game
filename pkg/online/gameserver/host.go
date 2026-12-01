@@ -136,9 +136,7 @@ func (h *Host) lifecycle() {
 		case info.State == RoomRunning && hosted != nil && hosted.idleStopped && hosted.idleEpoch == info.Epoch:
 			continue
 		case info.State == RoomRunning && (hosted == nil || (hosted.match == nil && hosted.attemptedEpoch != info.Epoch)):
-			// Runner.Run initializes asynchronously. Do not call Start until it
-			// is accepting runtime matches; otherwise Start is a documented no-op
-			// and this host would incorrectly mark the room as hosted forever.
+			// Runner.Run initializes asynchronously. Do not call Start until it is accepting runtime matches; otherwise Start is a documented no-op and this host would incorrectly mark the room as hosted forever.
 			if !h.Runner.isRunning() {
 				continue
 			}

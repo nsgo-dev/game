@@ -145,9 +145,7 @@ func TestHostDefersRoomMatchUntilRunnerIsReady(t *testing.T) {
 		rooms: make(map[uint64]*hostedRoom),
 	}
 
-	// The first lifecycle tick can race the goroutine that calls Runner.Run.
-	// It must leave the room eligible for a later retry instead of recording a
-	// match whose Runner.Start call was a no-op.
+	// The first lifecycle tick can race the goroutine that calls Runner.Run. It must leave the room eligible for a later retry instead of recording a match whose Runner.Start call was a no-op.
 	h.lifecycle()
 	if starts.Load() != 0 {
 		t.Fatalf("NewMatch called before Runner.Run was ready: %d", starts.Load())
