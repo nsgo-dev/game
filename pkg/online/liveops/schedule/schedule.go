@@ -9,7 +9,6 @@ import (
 	"strings"
 	"sync"
 	"time"
-	_ "time/tzdata" // embed IANA time zone data so minimal containers resolve zones without host zoneinfo
 
 	"go.yaml.in/yaml/v3"
 
