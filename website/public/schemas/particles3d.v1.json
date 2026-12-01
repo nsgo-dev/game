@@ -1,0 +1,1365 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://nsgo.games/schemas/particles3d.v1.json",
+  "title": "NSGo game 3D particle emitter (version 1)",
+  "description": "Emitter3DDoc describes the versioned YAML schema of a 3D particle emitter definition (version: 1) for JSON Schema generation.",
+  "type": "object",
+  "properties": {
+    "version": {
+      "description": "Version is the schema version; it must be FormatVersion (1).",
+      "type": "integer",
+      "const": 1
+    },
+    "simulation": {
+      "description": "Simulation selects the intended simulator metadata: \"cpu\" (default) or \"gpu\".",
+      "type": "string",
+      "enum": [
+        "cpu",
+        "gpu"
+      ]
+    },
+    "fallbackMaxParticles": {
+      "description": "FallbackMaxParticles caps a CPU fallback when simulation is \"gpu\".",
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 9223372036854776000
+    },
+    "position": {
+      "description": "Position is the emitter's world-space origin.",
+      "allOf": [
+        {
+          "$ref": "#/definitions/Vec3Doc"
+        }
+      ]
+    },
+    "direction": {
+      "description": "Direction is the primary emission axis; defaults to +Y (0, 1, 0) when omitted.",
+      "allOf": [
+        {
+          "$ref": "#/definitions/Vec3Doc"
+        }
+      ]
+    },
+    "up": {
+      "description": "Up is the reference up axis used to construct the emitter's local frame.",
+      "allOf": [
+        {
+          "$ref": "#/definitions/Vec3Doc"
+        }
+      ]
+    },
+    "rotation": {
+      "description": "Rotation is the emitter's orientation quaternion (x, y, z, w).",
+      "allOf": [
+        {
+          "$ref": "#/definitions/QuatDoc"
+        }
+      ]
+    },
+    "space": {
+      "description": "Space controls whether particles simulate in world coordinates (\"world\") or emitter-local coordinates (\"local\").",
+      "type": "string",
+      "enum": [
+        "world",
+        "local"
+      ]
+    },
+    "shape": {
+      "description": "Shape controls where new particles spawn relative to the emitter's Position.",
+      "allOf": [
+        {
+          "$ref": "#/definitions/Shape3DDoc"
+        }
+      ]
+    },
+    "billboard": {
+      "description": "Billboard selects how quads face the camera: \"spherical\", \"cylindrical\" or \"stretched\".",
+      "type": "string",
+      "enum": [
+        "spherical",
+        "cylindrical",
+        "stretched"
+      ]
+    },
+    "blend": {
+      "description": "Blend selects GPU blending: \"alpha\", \"additive\" or \"premultiplied\".",
+      "type": "string",
+      "enum": [
+        "alpha",
+        "additive",
+        "premultiplied"
+      ]
+    },
+    "stretchFactor": {
+      "description": "StretchFactor scales velocity elongation in seconds for \"stretched\" billboards.",
+      "type": "number",
+      "minimum": -3.4028234663852886e+38,
+      "maximum": 3.4028234663852886e+38
+    },
+    "axis": {
+      "description": "Axis is the locked world up axis for \"cylindrical\" billboards.",
+      "allOf": [
+        {
+          "$ref": "#/definitions/Vec3Doc"
+        }
+      ]
+    },
+    "rate": {
+      "description": "Rate is how many particles emit per second during Step; 0 disables continuous emission.",
+      "type": "number",
+      "minimum": -3.4028234663852886e+38,
+      "maximum": 3.4028234663852886e+38
+    },
+    "maxParticles": {
+      "description": "MaxParticles caps how many particles may be live at once (defaults to 256 when 0 or omitted).",
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 9223372036854776000
+    },
+    "maxTotalParticles": {
+      "description": "MaxTotalParticles caps total live particles across this emitter and all nested sub-emitters.",
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 9223372036854776000
+    },
+    "lifetimeMin": {
+      "description": "LifetimeMin is the minimum particle lifetime as a Go duration string such as \"300ms\".",
+      "type": "string"
+    },
+    "lifetimeMax": {
+      "description": "LifetimeMax is the maximum particle lifetime as a Go duration string such as \"900ms\".",
+      "type": "string"
+    },
+    "speedMin": {
+      "description": "SpeedMin is the minimum initial speed in world units per second.",
+      "type": "number",
+      "minimum": -3.4028234663852886e+38,
+      "maximum": 3.4028234663852886e+38
+    },
+    "speedMax": {
+      "description": "SpeedMax is the maximum initial speed in world units per second.",
+      "type": "number",
+      "minimum": -3.4028234663852886e+38,
+      "maximum": 3.4028234663852886e+38
+    },
+    "spread": {
+      "description": "Spread is the emission cone half-angle in radians around Direction.",
+      "type": "number",
+      "minimum": 0,
+      "maximum": 3.4028234663852886e+38
+    },
+    "drag": {
+      "description": "Drag is exponential linear velocity damping in 1/s.",
+      "type": "number",
+      "minimum": 0,
+      "maximum": 3.4028234663852886e+38
+    },
+    "gravity": {
+      "description": "Gravity is constant 3D acceleration in world units per second squared.",
+      "allOf": [
+        {
+          "$ref": "#/definitions/Vec3Doc"
+        }
+      ]
+    },
+    "orbitVelocity": {
+      "description": "OrbitVelocity rotates particles around Direction at angular velocity (rad/s) over normalized age t in [0, 1].",
+      "type": "array",
+      "items": {
+        "$ref": "#/definitions/FloatStopDoc"
+      }
+    },
+    "radialAccel": {
+      "description": "RadialAccel accelerates particles away from the emitter origin over normalized age t in [0, 1].",
+      "type": "array",
+      "items": {
+        "$ref": "#/definitions/FloatStopDoc"
+      }
+    },
+    "tangentialAccel": {
+      "description": "TangentialAccel accelerates particles perpendicular to radial direction and Direction over normalized age t in [0, 1].",
+      "type": "array",
+      "items": {
+        "$ref": "#/definitions/FloatStopDoc"
+      }
+    },
+    "damping": {
+      "description": "Damping lowers particle speed linearly (world units/s²) over normalized age t in [0, 1].",
+      "type": "array",
+      "items": {
+        "$ref": "#/definitions/FloatStopDoc"
+      }
+    },
+    "sizeMin": {
+      "description": "SizeMin is the minimum base world-space particle size.",
+      "type": "number",
+      "minimum": -3.4028234663852886e+38,
+      "maximum": 3.4028234663852886e+38
+    },
+    "sizeMax": {
+      "description": "SizeMax is the maximum base world-space particle size.",
+      "type": "number",
+      "minimum": -3.4028234663852886e+38,
+      "maximum": 3.4028234663852886e+38
+    },
+    "initialRotationMin": {
+      "description": "InitialRotationMin is the minimum starting roll angle in radians.",
+      "type": "number",
+      "minimum": -3.4028234663852886e+38,
+      "maximum": 3.4028234663852886e+38
+    },
+    "initialRotationMax": {
+      "description": "InitialRotationMax is the maximum starting roll angle in radians.",
+      "type": "number",
+      "minimum": -3.4028234663852886e+38,
+      "maximum": 3.4028234663852886e+38
+    },
+    "rotationSpeedMin": {
+      "description": "RotationSpeedMin is the minimum roll angular velocity in radians per second.",
+      "type": "number",
+      "minimum": -3.4028234663852886e+38,
+      "maximum": 3.4028234663852886e+38
+    },
+    "rotationSpeedMax": {
+      "description": "RotationSpeedMax is the maximum roll angular velocity in radians per second.",
+      "type": "number",
+      "minimum": -3.4028234663852886e+38,
+      "maximum": 3.4028234663852886e+38
+    },
+    "angularVelocityMin": {
+      "description": "AngularVelocityMin is the minimum 3D angular velocity in radians per second for mesh particles.",
+      "allOf": [
+        {
+          "$ref": "#/definitions/Vec3Doc"
+        }
+      ]
+    },
+    "angularVelocityMax": {
+      "description": "AngularVelocityMax is the maximum 3D angular velocity in radians per second for mesh particles.",
+      "allOf": [
+        {
+          "$ref": "#/definitions/Vec3Doc"
+        }
+      ]
+    },
+    "alignToVelocity": {
+      "description": "AlignToVelocity aligns each mesh particle's orientation along its velocity vector.",
+      "type": "boolean"
+    },
+    "sizeCurve": {
+      "description": "SizeCurve scales each particle's base size over its normalized age in [0, 1].",
+      "type": "array",
+      "items": {
+        "$ref": "#/definitions/FloatStopDoc"
+      }
+    },
+    "alphaCurve": {
+      "description": "AlphaCurve fades each particle's opacity over its normalized age in [0, 1].",
+      "type": "array",
+      "items": {
+        "$ref": "#/definitions/FloatStopDoc"
+      }
+    },
+    "rotationCurve": {
+      "description": "RotationCurve adds roll rotation in radians over normalized age in [0, 1].",
+      "type": "array",
+      "items": {
+        "$ref": "#/definitions/FloatStopDoc"
+      }
+    },
+    "colorCurve": {
+      "description": "ColorCurve evaluates RGBA color over normalized age in [0, 1].",
+      "type": "array",
+      "items": {
+        "$ref": "#/definitions/ColorStopDoc"
+      }
+    },
+    "color": {
+      "description": "Color is the fallback solid hex color \"#rrggbb\" or \"#rrggbbaa\" when colorCurve is empty.",
+      "type": "string"
+    },
+    "flipbook": {
+      "description": "Flipbook configures animated grid-atlas UV playback for 3D particles.",
+      "allOf": [
+        {
+          "$ref": "#/definitions/Flipbook3DDoc"
+        }
+      ]
+    },
+    "collisionRadius": {
+      "description": "CollisionRadius is each particle's collision sphere radius in world units.",
+      "type": "number",
+      "minimum": 0,
+      "maximum": 3.4028234663852886e+38
+    },
+    "colliders": {
+      "description": "Colliders lists 3D obstacles (planes, boxes, spheres, SDFs, height fields, raycast callbacks) that particles collide against.",
+      "type": "array",
+      "items": {
+        "$ref": "#/definitions/Collider3DDoc"
+      }
+    },
+    "attractors": {
+      "description": "Attractors lists sphere, box and vector-field attractors applied during simulation.",
+      "type": "array",
+      "items": {
+        "$ref": "#/definitions/Attractor3DDoc"
+      }
+    },
+    "turbulence": {
+      "description": "Turbulence configures seeded 3D curl-of-value-noise turbulence.",
+      "allOf": [
+        {
+          "$ref": "#/definitions/Turbulence3DDoc"
+        }
+      ]
+    },
+    "trail": {
+      "description": "Trail configures optional per-particle 3D ribbon or tube trails.",
+      "allOf": [
+        {
+          "$ref": "#/definitions/Trail3DDoc"
+        }
+      ]
+    },
+    "subEmitters": {
+      "description": "SubEmitters configures child 3D emitters triggered on particle start, end, collision or constantly while alive.",
+      "type": "array",
+      "items": {
+        "$ref": "#/definitions/SubEmitter3DDoc"
+      }
+    },
+    "drawPasses": {
+      "description": "DrawPasses optionally declares quad, mesh or trail draw passes for this 3D emitter.",
+      "type": "array",
+      "items": {
+        "$ref": "#/definitions/DrawPass3DDoc"
+      }
+    },
+    "seed": {
+      "description": "Seed seeds the emitter's deterministic PCG PRNG.",
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 18446744073709552000
+    }
+  },
+  "required": [
+    "version"
+  ],
+  "additionalProperties": false,
+  "definitions": {
+    "Attractor3DDoc": {
+      "description": "Attractor3DDoc describes one 3D particle attractor in YAML.",
+      "type": "object",
+      "properties": {
+        "kind": {
+          "description": "Kind selects the attractor volume: \"sphere\", \"box\" or \"vectorField\".",
+          "type": "string",
+          "enum": [
+            "sphere",
+            "box",
+            "vectorField"
+          ]
+        },
+        "position": {
+          "description": "Position is the world-space center of the attractor.",
+          "allOf": [
+            {
+              "$ref": "#/definitions/Vec3Doc"
+            }
+          ]
+        },
+        "rotation": {
+          "description": "Rotation is the optional orientation quaternion of a box or vector-field attractor.",
+          "allOf": [
+            {
+              "$ref": "#/definitions/QuatDoc"
+            }
+          ]
+        },
+        "radius": {
+          "description": "Radius is the influence radius of a sphere attractor.",
+          "type": "number",
+          "minimum": 0,
+          "maximum": 3.4028234663852886e+38
+        },
+        "size": {
+          "description": "Size is the full width, height and depth of a box or vector-field attractor.",
+          "allOf": [
+            {
+              "$ref": "#/definitions/Vec3Doc"
+            }
+          ]
+        },
+        "strength": {
+          "description": "Strength is the acceleration magnitude (positive attracts, negative repels).",
+          "type": "number",
+          "minimum": -3.4028234663852886e+38,
+          "maximum": 3.4028234663852886e+38
+        },
+        "attenuation": {
+          "description": "Attenuation is the falloff exponent from center to boundary (>= 0).",
+          "type": "number",
+          "minimum": 0,
+          "maximum": 3.4028234663852886e+38
+        },
+        "directionality": {
+          "description": "Directionality blends radial pull (0) with directional push along Direction (1).",
+          "type": "number",
+          "minimum": 0,
+          "maximum": 3.4028234663852886e+38
+        },
+        "direction": {
+          "description": "Direction is the optional directional axis used when directionality > 0 (defaults to -Z).",
+          "allOf": [
+            {
+              "$ref": "#/definitions/Vec3Doc"
+            }
+          ]
+        },
+        "vectorField": {
+          "description": "VectorField is an optional inline 3D vector grid for kind \"vectorField\".",
+          "allOf": [
+            {
+              "$ref": "#/definitions/VectorField3DDoc"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "Collider3DDoc": {
+      "description": "Collider3DDoc describes one 3D particle collider in YAML.",
+      "type": "object",
+      "properties": {
+        "kind": {
+          "description": "Kind selects the obstacle shape: \"plane\", \"box\", \"sphere\", \"sdf\", \"heightfield\" or \"raycast\".",
+          "type": "string",
+          "enum": [
+            "plane",
+            "box",
+            "sphere",
+            "sdf",
+            "heightfield",
+            "raycast"
+          ]
+        },
+        "position": {
+          "description": "Position is a point on the plane or the center of a box or sphere collider.",
+          "allOf": [
+            {
+              "$ref": "#/definitions/Vec3Doc"
+            }
+          ]
+        },
+        "normal": {
+          "description": "Normal is the outward surface normal for a plane collider (defaults to +Y).",
+          "allOf": [
+            {
+              "$ref": "#/definitions/Vec3Doc"
+            }
+          ]
+        },
+        "size": {
+          "description": "Size is the full width, height and depth of a box collider.",
+          "allOf": [
+            {
+              "$ref": "#/definitions/Vec3Doc"
+            }
+          ]
+        },
+        "radius": {
+          "description": "Radius is the radius of a sphere collider.",
+          "type": "number",
+          "minimum": 0,
+          "maximum": 3.4028234663852886e+38
+        },
+        "rotation": {
+          "description": "Rotation is the optional orientation quaternion of a box collider.",
+          "allOf": [
+            {
+              "$ref": "#/definitions/QuatDoc"
+            }
+          ]
+        },
+        "bounce": {
+          "description": "Bounce is the restitution factor applied to normal impact velocity (>= 0).",
+          "type": "number",
+          "minimum": 0,
+          "maximum": 3.4028234663852886e+38
+        },
+        "friction": {
+          "description": "Friction damps tangential velocity on impact, in [0, 1].",
+          "type": "number",
+          "minimum": 0,
+          "maximum": 3.4028234663852886e+38
+        },
+        "kill": {
+          "description": "Kill immediately expires particles upon impact.",
+          "type": "boolean"
+        },
+        "sdf": {
+          "description": "SDF is an optional inline 3D signed distance grid for kind \"sdf\".",
+          "allOf": [
+            {
+              "$ref": "#/definitions/SDFGrid3DDoc"
+            }
+          ]
+        },
+        "heightGrid": {
+          "description": "HeightGrid is an optional inline height field grid for kind \"heightfield\".",
+          "allOf": [
+            {
+              "$ref": "#/definitions/HeightGrid3DDoc"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "ColorStopDoc": {
+      "description": "ColorStopDoc is one control point on a color curve at normalized age t in [0, 1].",
+      "type": "object",
+      "properties": {
+        "t": {
+          "description": "T is the normalized particle age in [0, 1].",
+          "type": "number",
+          "minimum": -3.4028234663852886e+38,
+          "maximum": 3.4028234663852886e+38
+        },
+        "color": {
+          "description": "Color is a quoted hex color string \"#rrggbb\" or \"#rrggbbaa\".",
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    },
+    "DrawPass3DDoc": {
+      "description": "DrawPass3DDoc describes one 3D rendering pass in YAML.",
+      "type": "object",
+      "properties": {
+        "kind": {
+          "description": "Kind selects how particles render in this pass: \"quad\", \"mesh\" or \"trail\".",
+          "type": "string",
+          "enum": [
+            "quad",
+            "mesh",
+            "trail"
+          ]
+        },
+        "meshPath": {
+          "description": "MeshPath is the project-relative mesh asset path when kind is \"mesh\".",
+          "type": "string"
+        },
+        "material": {
+          "description": "Material is an optional project-relative material asset path for this pass.",
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    },
+    "Emitter3DFieldsDoc": {
+      "description": "Emitter3DFieldsDoc describes the fields of a 3D particle emitter configuration (used at the top level and inside 3D sub-emitters without version).",
+      "type": "object",
+      "properties": {
+        "simulation": {
+          "description": "Simulation selects the intended simulator metadata: \"cpu\" (default) or \"gpu\".",
+          "type": "string",
+          "enum": [
+            "cpu",
+            "gpu"
+          ]
+        },
+        "fallbackMaxParticles": {
+          "description": "FallbackMaxParticles caps a CPU fallback when simulation is \"gpu\".",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9223372036854776000
+        },
+        "position": {
+          "description": "Position is the emitter's world-space origin.",
+          "allOf": [
+            {
+              "$ref": "#/definitions/Vec3Doc"
+            }
+          ]
+        },
+        "direction": {
+          "description": "Direction is the primary emission axis; defaults to +Y (0, 1, 0) when omitted.",
+          "allOf": [
+            {
+              "$ref": "#/definitions/Vec3Doc"
+            }
+          ]
+        },
+        "up": {
+          "description": "Up is the reference up axis used to construct the emitter's local frame.",
+          "allOf": [
+            {
+              "$ref": "#/definitions/Vec3Doc"
+            }
+          ]
+        },
+        "rotation": {
+          "description": "Rotation is the emitter's orientation quaternion (x, y, z, w).",
+          "allOf": [
+            {
+              "$ref": "#/definitions/QuatDoc"
+            }
+          ]
+        },
+        "space": {
+          "description": "Space controls whether particles simulate in world coordinates (\"world\") or emitter-local coordinates (\"local\").",
+          "type": "string",
+          "enum": [
+            "world",
+            "local"
+          ]
+        },
+        "shape": {
+          "description": "Shape controls where new particles spawn relative to the emitter's Position.",
+          "allOf": [
+            {
+              "$ref": "#/definitions/Shape3DDoc"
+            }
+          ]
+        },
+        "billboard": {
+          "description": "Billboard selects how quads face the camera: \"spherical\", \"cylindrical\" or \"stretched\".",
+          "type": "string",
+          "enum": [
+            "spherical",
+            "cylindrical",
+            "stretched"
+          ]
+        },
+        "blend": {
+          "description": "Blend selects GPU blending: \"alpha\", \"additive\" or \"premultiplied\".",
+          "type": "string",
+          "enum": [
+            "alpha",
+            "additive",
+            "premultiplied"
+          ]
+        },
+        "stretchFactor": {
+          "description": "StretchFactor scales velocity elongation in seconds for \"stretched\" billboards.",
+          "type": "number",
+          "minimum": -3.4028234663852886e+38,
+          "maximum": 3.4028234663852886e+38
+        },
+        "axis": {
+          "description": "Axis is the locked world up axis for \"cylindrical\" billboards.",
+          "allOf": [
+            {
+              "$ref": "#/definitions/Vec3Doc"
+            }
+          ]
+        },
+        "rate": {
+          "description": "Rate is how many particles emit per second during Step; 0 disables continuous emission.",
+          "type": "number",
+          "minimum": -3.4028234663852886e+38,
+          "maximum": 3.4028234663852886e+38
+        },
+        "maxParticles": {
+          "description": "MaxParticles caps how many particles may be live at once (defaults to 256 when 0 or omitted).",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9223372036854776000
+        },
+        "maxTotalParticles": {
+          "description": "MaxTotalParticles caps total live particles across this emitter and all nested sub-emitters.",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9223372036854776000
+        },
+        "lifetimeMin": {
+          "description": "LifetimeMin is the minimum particle lifetime as a Go duration string such as \"300ms\".",
+          "type": "string"
+        },
+        "lifetimeMax": {
+          "description": "LifetimeMax is the maximum particle lifetime as a Go duration string such as \"900ms\".",
+          "type": "string"
+        },
+        "speedMin": {
+          "description": "SpeedMin is the minimum initial speed in world units per second.",
+          "type": "number",
+          "minimum": -3.4028234663852886e+38,
+          "maximum": 3.4028234663852886e+38
+        },
+        "speedMax": {
+          "description": "SpeedMax is the maximum initial speed in world units per second.",
+          "type": "number",
+          "minimum": -3.4028234663852886e+38,
+          "maximum": 3.4028234663852886e+38
+        },
+        "spread": {
+          "description": "Spread is the emission cone half-angle in radians around Direction.",
+          "type": "number",
+          "minimum": 0,
+          "maximum": 3.4028234663852886e+38
+        },
+        "drag": {
+          "description": "Drag is exponential linear velocity damping in 1/s.",
+          "type": "number",
+          "minimum": 0,
+          "maximum": 3.4028234663852886e+38
+        },
+        "gravity": {
+          "description": "Gravity is constant 3D acceleration in world units per second squared.",
+          "allOf": [
+            {
+              "$ref": "#/definitions/Vec3Doc"
+            }
+          ]
+        },
+        "orbitVelocity": {
+          "description": "OrbitVelocity rotates particles around Direction at angular velocity (rad/s) over normalized age t in [0, 1].",
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/FloatStopDoc"
+          }
+        },
+        "radialAccel": {
+          "description": "RadialAccel accelerates particles away from the emitter origin over normalized age t in [0, 1].",
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/FloatStopDoc"
+          }
+        },
+        "tangentialAccel": {
+          "description": "TangentialAccel accelerates particles perpendicular to radial direction and Direction over normalized age t in [0, 1].",
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/FloatStopDoc"
+          }
+        },
+        "damping": {
+          "description": "Damping lowers particle speed linearly (world units/s²) over normalized age t in [0, 1].",
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/FloatStopDoc"
+          }
+        },
+        "sizeMin": {
+          "description": "SizeMin is the minimum base world-space particle size.",
+          "type": "number",
+          "minimum": -3.4028234663852886e+38,
+          "maximum": 3.4028234663852886e+38
+        },
+        "sizeMax": {
+          "description": "SizeMax is the maximum base world-space particle size.",
+          "type": "number",
+          "minimum": -3.4028234663852886e+38,
+          "maximum": 3.4028234663852886e+38
+        },
+        "initialRotationMin": {
+          "description": "InitialRotationMin is the minimum starting roll angle in radians.",
+          "type": "number",
+          "minimum": -3.4028234663852886e+38,
+          "maximum": 3.4028234663852886e+38
+        },
+        "initialRotationMax": {
+          "description": "InitialRotationMax is the maximum starting roll angle in radians.",
+          "type": "number",
+          "minimum": -3.4028234663852886e+38,
+          "maximum": 3.4028234663852886e+38
+        },
+        "rotationSpeedMin": {
+          "description": "RotationSpeedMin is the minimum roll angular velocity in radians per second.",
+          "type": "number",
+          "minimum": -3.4028234663852886e+38,
+          "maximum": 3.4028234663852886e+38
+        },
+        "rotationSpeedMax": {
+          "description": "RotationSpeedMax is the maximum roll angular velocity in radians per second.",
+          "type": "number",
+          "minimum": -3.4028234663852886e+38,
+          "maximum": 3.4028234663852886e+38
+        },
+        "angularVelocityMin": {
+          "description": "AngularVelocityMin is the minimum 3D angular velocity in radians per second for mesh particles.",
+          "allOf": [
+            {
+              "$ref": "#/definitions/Vec3Doc"
+            }
+          ]
+        },
+        "angularVelocityMax": {
+          "description": "AngularVelocityMax is the maximum 3D angular velocity in radians per second for mesh particles.",
+          "allOf": [
+            {
+              "$ref": "#/definitions/Vec3Doc"
+            }
+          ]
+        },
+        "alignToVelocity": {
+          "description": "AlignToVelocity aligns each mesh particle's orientation along its velocity vector.",
+          "type": "boolean"
+        },
+        "sizeCurve": {
+          "description": "SizeCurve scales each particle's base size over its normalized age in [0, 1].",
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/FloatStopDoc"
+          }
+        },
+        "alphaCurve": {
+          "description": "AlphaCurve fades each particle's opacity over its normalized age in [0, 1].",
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/FloatStopDoc"
+          }
+        },
+        "rotationCurve": {
+          "description": "RotationCurve adds roll rotation in radians over normalized age in [0, 1].",
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/FloatStopDoc"
+          }
+        },
+        "colorCurve": {
+          "description": "ColorCurve evaluates RGBA color over normalized age in [0, 1].",
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/ColorStopDoc"
+          }
+        },
+        "color": {
+          "description": "Color is the fallback solid hex color \"#rrggbb\" or \"#rrggbbaa\" when colorCurve is empty.",
+          "type": "string"
+        },
+        "flipbook": {
+          "description": "Flipbook configures animated grid-atlas UV playback for 3D particles.",
+          "allOf": [
+            {
+              "$ref": "#/definitions/Flipbook3DDoc"
+            }
+          ]
+        },
+        "collisionRadius": {
+          "description": "CollisionRadius is each particle's collision sphere radius in world units.",
+          "type": "number",
+          "minimum": 0,
+          "maximum": 3.4028234663852886e+38
+        },
+        "colliders": {
+          "description": "Colliders lists 3D obstacles (planes, boxes, spheres, SDFs, height fields, raycast callbacks) that particles collide against.",
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/Collider3DDoc"
+          }
+        },
+        "attractors": {
+          "description": "Attractors lists sphere, box and vector-field attractors applied during simulation.",
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/Attractor3DDoc"
+          }
+        },
+        "turbulence": {
+          "description": "Turbulence configures seeded 3D curl-of-value-noise turbulence.",
+          "allOf": [
+            {
+              "$ref": "#/definitions/Turbulence3DDoc"
+            }
+          ]
+        },
+        "trail": {
+          "description": "Trail configures optional per-particle 3D ribbon or tube trails.",
+          "allOf": [
+            {
+              "$ref": "#/definitions/Trail3DDoc"
+            }
+          ]
+        },
+        "subEmitters": {
+          "description": "SubEmitters configures child 3D emitters triggered on particle start, end, collision or constantly while alive.",
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/SubEmitter3DDoc"
+          }
+        },
+        "drawPasses": {
+          "description": "DrawPasses optionally declares quad, mesh or trail draw passes for this 3D emitter.",
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/DrawPass3DDoc"
+          }
+        },
+        "seed": {
+          "description": "Seed seeds the emitter's deterministic PCG PRNG.",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 18446744073709552000
+        }
+      },
+      "additionalProperties": false
+    },
+    "Flipbook3DDoc": {
+      "description": "Flipbook3DDoc describes grid-atlas flipbook animation settings in YAML.",
+      "type": "object",
+      "properties": {
+        "columns": {
+          "description": "Columns is the horizontal frame count (HFrames).",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9223372036854776000
+        },
+        "rows": {
+          "description": "Rows is the vertical frame count (VFrames).",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9223372036854776000
+        },
+        "fps": {
+          "description": "FPS is the playback frame rate in frames per second (0 plays frames across each particle's lifetime).",
+          "type": "number",
+          "minimum": 0,
+          "maximum": 3.4028234663852886e+38
+        },
+        "offset": {
+          "description": "Offset is the starting frame offset.",
+          "type": "number",
+          "minimum": 0,
+          "maximum": 3.4028234663852886e+38
+        },
+        "loop": {
+          "description": "Loop wraps frames modulo columns*rows instead of clamping to the final frame.",
+          "type": "boolean"
+        },
+        "randomStart": {
+          "description": "RandomStart picks a deterministic random starting frame per particle.",
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": false
+    },
+    "FloatStopDoc": {
+      "description": "FloatStopDoc is one control point on a float curve at normalized age t in [0, 1].",
+      "type": "object",
+      "properties": {
+        "t": {
+          "description": "T is the normalized particle age in [0, 1].",
+          "type": "number",
+          "minimum": -3.4028234663852886e+38,
+          "maximum": 3.4028234663852886e+38
+        },
+        "value": {
+          "description": "Value is the curve value at T.",
+          "type": "number",
+          "minimum": -3.4028234663852886e+38,
+          "maximum": 3.4028234663852886e+38
+        }
+      },
+      "additionalProperties": false
+    },
+    "HeightGrid3DDoc": {
+      "description": "HeightGrid3DDoc describes a regular 3D height field collider in YAML.",
+      "type": "object",
+      "properties": {
+        "origin": {
+          "description": "Origin is the world-space origin of sample (0, 0).",
+          "allOf": [
+            {
+              "$ref": "#/definitions/Vec3Doc"
+            }
+          ]
+        },
+        "cellSize": {
+          "description": "CellSize is the horizontal grid spacing in world units.",
+          "type": "number",
+          "minimum": -3.4028234663852886e+38,
+          "maximum": 3.4028234663852886e+38
+        },
+        "heightScale": {
+          "description": "HeightScale multiplies stored heights (0 defaults to 1).",
+          "type": "number",
+          "minimum": -3.4028234663852886e+38,
+          "maximum": 3.4028234663852886e+38
+        },
+        "cols": {
+          "description": "Cols is the number of height samples along X (at least 2).",
+          "type": "integer",
+          "minimum": 2,
+          "maximum": 9223372036854776000
+        },
+        "rows": {
+          "description": "Rows is the number of height samples along Z (at least 2).",
+          "type": "integer",
+          "minimum": 2,
+          "maximum": 9223372036854776000
+        },
+        "heights": {
+          "description": "Heights holds Cols*Rows height values in row-major order.",
+          "type": "array",
+          "items": {
+            "type": "number",
+            "minimum": -3.4028234663852886e+38,
+            "maximum": 3.4028234663852886e+38
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "QuatDoc": {
+      "description": "QuatDoc describes a 3D orientation quaternion in YAML.",
+      "type": "object",
+      "properties": {
+        "x": {
+          "description": "X is the imaginary i component.",
+          "type": "number",
+          "minimum": -3.4028234663852886e+38,
+          "maximum": 3.4028234663852886e+38
+        },
+        "y": {
+          "description": "Y is the imaginary j component.",
+          "type": "number",
+          "minimum": -3.4028234663852886e+38,
+          "maximum": 3.4028234663852886e+38
+        },
+        "z": {
+          "description": "Z is the imaginary k component.",
+          "type": "number",
+          "minimum": -3.4028234663852886e+38,
+          "maximum": 3.4028234663852886e+38
+        },
+        "w": {
+          "description": "W is the real scalar component.",
+          "type": "number",
+          "minimum": -3.4028234663852886e+38,
+          "maximum": 3.4028234663852886e+38
+        }
+      },
+      "additionalProperties": false
+    },
+    "SDFGrid3DDoc": {
+      "description": "SDFGrid3DDoc describes a regular 3D signed distance grid collider in YAML.",
+      "type": "object",
+      "properties": {
+        "min": {
+          "description": "Min is the minimum world corner of the SDF grid bounds.",
+          "allOf": [
+            {
+              "$ref": "#/definitions/Vec3Doc"
+            }
+          ]
+        },
+        "max": {
+          "description": "Max is the maximum world corner of the SDF grid bounds.",
+          "allOf": [
+            {
+              "$ref": "#/definitions/Vec3Doc"
+            }
+          ]
+        },
+        "sizeX": {
+          "description": "SizeX is the number of grid samples along X (at least 2).",
+          "type": "integer",
+          "minimum": 2,
+          "maximum": 9223372036854776000
+        },
+        "sizeY": {
+          "description": "SizeY is the number of grid samples along Y (at least 2).",
+          "type": "integer",
+          "minimum": 2,
+          "maximum": 9223372036854776000
+        },
+        "sizeZ": {
+          "description": "SizeZ is the number of grid samples along Z (at least 2).",
+          "type": "integer",
+          "minimum": 2,
+          "maximum": 9223372036854776000
+        },
+        "distances": {
+          "description": "Distances holds SizeX*SizeY*SizeZ signed distance samples in X-major order.",
+          "type": "array",
+          "items": {
+            "type": "number",
+            "minimum": -3.4028234663852886e+38,
+            "maximum": 3.4028234663852886e+38
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "Shape3DDoc": {
+      "description": "Shape3DDoc describes a 3D emission shape in YAML.",
+      "type": "object",
+      "properties": {
+        "kind": {
+          "description": "Kind selects the 3D emission shape: \"point\", \"sphere\", \"hemisphere\", \"box\", \"cone\", \"ring\", \"points\" or \"mesh\".",
+          "type": "string",
+          "enum": [
+            "point",
+            "sphere",
+            "hemisphere",
+            "box",
+            "cone",
+            "ring",
+            "points",
+            "mesh"
+          ]
+        },
+        "radius": {
+          "description": "Radius is the radius in world units for sphere, hemisphere, ring and cone shapes.",
+          "type": "number",
+          "minimum": 0,
+          "maximum": 3.4028234663852886e+38
+        },
+        "angle": {
+          "description": "Angle is the cone half-angle in radians for a cone shape.",
+          "type": "number",
+          "minimum": 0,
+          "maximum": 3.4028234663852886e+38
+        },
+        "width": {
+          "description": "Width is the X extent in world units for a box shape.",
+          "type": "number",
+          "minimum": 0,
+          "maximum": 3.4028234663852886e+38
+        },
+        "height": {
+          "description": "Height is the Y extent in world units for a box shape.",
+          "type": "number",
+          "minimum": 0,
+          "maximum": 3.4028234663852886e+38
+        },
+        "depth": {
+          "description": "Depth is the Z extent in world units for a box shape.",
+          "type": "number",
+          "minimum": 0,
+          "maximum": 3.4028234663852886e+38
+        },
+        "points": {
+          "description": "Points lists explicit local spawn positions for a \"points\" shape.",
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/Vec3Doc"
+          }
+        },
+        "normals": {
+          "description": "Normals lists optional per-point emission directions matching points in length.",
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/Vec3Doc"
+          }
+        },
+        "meshPath": {
+          "description": "MeshPath is the project-relative asset path of the mesh surface for a \"mesh\" shape.",
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    },
+    "SubEmitter3DDoc": {
+      "description": "SubEmitter3DDoc describes one 3D child sub-emitter rule in YAML.",
+      "type": "object",
+      "properties": {
+        "mode": {
+          "description": "Mode selects when child particles emit: \"atStart\", \"atEnd\", \"atCollision\" or \"constant\".",
+          "type": "string",
+          "enum": [
+            "atStart",
+            "atEnd",
+            "atCollision",
+            "constant"
+          ]
+        },
+        "amount": {
+          "description": "Amount is how many child particles emit per trigger or constant tick (defaults to 1).",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9223372036854776000
+        },
+        "frequency": {
+          "description": "Frequency is the emission rate in Hz per live parent particle when mode is \"constant\".",
+          "type": "number",
+          "minimum": 0,
+          "maximum": 3.4028234663852886e+38
+        },
+        "inheritVelocity": {
+          "description": "InheritVelocity multiplies parent world velocity added to each spawned child particle.",
+          "type": "number",
+          "minimum": -3.4028234663852886e+38,
+          "maximum": 3.4028234663852886e+38
+        },
+        "config": {
+          "description": "Config configures the child 3D emitter (without a version key).",
+          "allOf": [
+            {
+              "$ref": "#/definitions/Emitter3DFieldsDoc"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "Trail3DDoc": {
+      "description": "Trail3DDoc describes per-particle 3D ribbon or tube trail settings in YAML.",
+      "type": "object",
+      "properties": {
+        "mode": {
+          "description": "Mode selects the trail geometry: \"ribbon\" (camera-facing strip) or \"tube\" (cylindrical mesh).",
+          "type": "string",
+          "enum": [
+            "ribbon",
+            "tube"
+          ]
+        },
+        "maxPoints": {
+          "description": "MaxPoints caps the recorded polyline vertices per particle trail (defaults to 32).",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9223372036854776000
+        },
+        "lifetime": {
+          "description": "Lifetime is how long each trail vertex lives as a Go duration string such as \"500ms\".",
+          "type": "string"
+        },
+        "minDistance": {
+          "description": "MinDistance is the minimum world distance between consecutive trail points.",
+          "type": "number",
+          "minimum": 0,
+          "maximum": 3.4028234663852886e+38
+        },
+        "width": {
+          "description": "Width is the base ribbon width or tube diameter in world units (defaults to 0.2).",
+          "type": "number",
+          "minimum": 0,
+          "maximum": 3.4028234663852886e+38
+        },
+        "radialSegments": {
+          "description": "RadialSegments is the cross-section side count in \"tube\" mode (defaults to 6).",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9223372036854776000
+        },
+        "widthCurve": {
+          "description": "WidthCurve scales Width from head (t=0) to tail (t=1).",
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/FloatStopDoc"
+          }
+        },
+        "colorCurve": {
+          "description": "ColorCurve evaluates RGBA color from head (t=0) to tail (t=1).",
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/ColorStopDoc"
+          }
+        },
+        "color": {
+          "description": "Color is the fallback solid hex color \"#rrggbb\" or \"#rrggbbaa\" when colorCurve is empty.",
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    },
+    "Turbulence3DDoc": {
+      "description": "Turbulence3DDoc describes seeded 3D curl-of-value-noise turbulence in YAML.",
+      "type": "object",
+      "properties": {
+        "strength": {
+          "description": "Strength scales the turbulence acceleration in world units per second squared.",
+          "type": "number",
+          "minimum": 0,
+          "maximum": 3.4028234663852886e+38
+        },
+        "scale": {
+          "description": "Scale sets the spatial frequency in inverse world units (defaults to 1).",
+          "type": "number",
+          "minimum": 0,
+          "maximum": 3.4028234663852886e+38
+        },
+        "speed": {
+          "description": "Speed animates the turbulence noise field over time.",
+          "type": "number",
+          "minimum": -3.4028234663852886e+38,
+          "maximum": 3.4028234663852886e+38
+        },
+        "seed": {
+          "description": "Seed mixes into the emitter seed for deterministic turbulence variation.",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 18446744073709552000
+        }
+      },
+      "additionalProperties": false
+    },
+    "Vec3Doc": {
+      "description": "Vec3Doc describes a 3D vector in YAML.",
+      "type": "object",
+      "properties": {
+        "x": {
+          "description": "X is the horizontal component.",
+          "type": "number",
+          "minimum": -3.4028234663852886e+38,
+          "maximum": 3.4028234663852886e+38
+        },
+        "y": {
+          "description": "Y is the vertical component.",
+          "type": "number",
+          "minimum": -3.4028234663852886e+38,
+          "maximum": 3.4028234663852886e+38
+        },
+        "z": {
+          "description": "Z is the depth component.",
+          "type": "number",
+          "minimum": -3.4028234663852886e+38,
+          "maximum": 3.4028234663852886e+38
+        }
+      },
+      "additionalProperties": false
+    },
+    "VectorField3DDoc": {
+      "description": "VectorField3DDoc describes a regular 3D vector field grid in YAML.",
+      "type": "object",
+      "properties": {
+        "min": {
+          "description": "Min is the minimum world corner of the vector field bounds.",
+          "allOf": [
+            {
+              "$ref": "#/definitions/Vec3Doc"
+            }
+          ]
+        },
+        "max": {
+          "description": "Max is the maximum world corner of the vector field bounds.",
+          "allOf": [
+            {
+              "$ref": "#/definitions/Vec3Doc"
+            }
+          ]
+        },
+        "sizeX": {
+          "description": "SizeX is the number of samples along X (at least 2).",
+          "type": "integer",
+          "minimum": 2,
+          "maximum": 9223372036854776000
+        },
+        "sizeY": {
+          "description": "SizeY is the number of samples along Y (at least 2).",
+          "type": "integer",
+          "minimum": 2,
+          "maximum": 9223372036854776000
+        },
+        "sizeZ": {
+          "description": "SizeZ is the number of samples along Z (at least 2).",
+          "type": "integer",
+          "minimum": 2,
+          "maximum": 9223372036854776000
+        },
+        "vectors": {
+          "description": "Vectors holds SizeX*SizeY*SizeZ acceleration direction vectors in X-major order.",
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/Vec3Doc"
+          }
+        }
+      },
+      "additionalProperties": false
+    }
+  }
+}

@@ -37,6 +37,7 @@ import "github.com/nsgo-dev/game/pkg/jsonschema"
 | Game UI screen, version 2 | `https://nsgo.games/schemas/screen.v2.json` | `*.screen.yaml` (version 2 with reusable fragment `screen:` instances and per-use `overrides:`), read by `gameui.ParseScreen`, `gameui.LoadScreenFS`, and `gameui.ResolveScreen` |
 | Sprite state machine, version 1 | `https://nsgo.games/schemas/states.v1.json` | `*.states.yaml`, read by `animclip.ParseStateMachine` and `animclip.FSStates` |
 | Particle emitter (2D), version 1 | `https://nsgo.games/schemas/particles.v1.json` | `*.particles.yaml` / `*.emitter.yaml`, read by `particles.UnmarshalConfigYAML` and `particles.LoadConfigFS` |
+| Particle emitter (3D), version 1 | `https://nsgo.games/schemas/particles3d.v1.json` | `*.particles3d.yaml`, read by `particles.UnmarshalConfig3DYAML` and `particles.LoadConfig3DFS` |
 | Netplay wire message schema, version 1 | `https://nsgo.games/schemas/wire.v1.json` | `*.wire.yaml`, read by `wire.Parse` and `game wire` ([netplay/wire](netplay-wire.md)) |
 | Netplay world replication configuration, version 1 | `https://nsgo.games/schemas/replication.v1.json` | `net/replication.yaml`, read by `netplay.ParseReplicationYAML` ([netplay](netplay.md#world-replication-worldsync)) |
 | Mod manifest, version 1 | `https://nsgo.games/schemas/mod.v1.json` | `mod.yaml` (version 1) at the root of a mod's directory, read by `modding.ParseManifest` ([modding](modding.md)) |

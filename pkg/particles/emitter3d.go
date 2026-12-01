@@ -25,6 +25,8 @@ const (
 	shape3DBox
 	shape3DCone
 	shape3DRing
+	shape3DPoints
+	shape3DMesh
 )
 
 // Shape3D describes where an [Emitter3D] places each new particle relative to its Position.
@@ -34,6 +36,8 @@ type Shape3D struct {
 	radius               float32
 	angle                float32
 	width, height, depth float32
+	points               *shape3DPointsData
+	mesh                 *shape3DMeshData
 }
 
 // Point3D returns a 3D shape that emits particles at the emitter's Position.
@@ -71,6 +75,10 @@ func (s Shape3D) String() string {
 		return "cone"
 	case shape3DRing:
 		return "ring"
+	case shape3DPoints:
+		return "points"
+	case shape3DMesh:
+		return "mesh"
 	default:
 		return "point"
 	}
@@ -142,6 +150,12 @@ type Particle3D struct {
 	Rotation float32
 	// Color is the particle's RGB color evaluated from ColorCurve (or Emitter3D.Color when empty) with alpha in the low byte.
 	Color core.Color
+	// Orientation is the particle's 3D orientation quaternion used for mesh particle instances.
+	Orientation math3d.Quat
+	// Frame is the current flipbook frame index (0 when Flipbook is inactive).
+	Frame int
+	// UVRect is the flipbook texture sub-rectangle (uOffset, vOffset, uScale, vScale); (0, 0, 1, 1) when Flipbook is inactive.
+	UVRect [4]float32
 }
 
 // Emitter3DConfig is a serializable, reloadable snapshot of an [Emitter3D]'s configuration.
@@ -163,29 +177,59 @@ type Emitter3DConfig struct {
 	Axis                 math3d.Vec3
 	Rate                 float32
 	MaxParticles         int
-	LifetimeMin          time.Duration
-	LifetimeMax          time.Duration
-	SpeedMin             float32
-	SpeedMax             float32
-	Spread               float32
-	Drag                 float32
-	Gravity              math3d.Vec3
-	SizeMin              float32
-	SizeMax              float32
-	InitialRotationMin   float32
-	InitialRotationMax   float32
-	RotationSpeedMin     float32
-	RotationSpeedMax     float32
-	SizeCurve            FloatCurve
-	AlphaCurve           FloatCurve
-	RotationCurve        FloatCurve
-	ColorCurve           ColorCurve
-	Color                core.Color
-	Seed                 uint64
+	// MaxTotalParticles caps total live particles across this emitter and all nested sub-emitters (0 uses a safe default hierarchy budget).
+	MaxTotalParticles  int
+	LifetimeMin        time.Duration
+	LifetimeMax        time.Duration
+	SpeedMin           float32
+	SpeedMax           float32
+	Spread             float32
+	Drag               float32
+	Gravity            math3d.Vec3
+	OrbitVelocity      FloatCurve
+	RadialAccel        FloatCurve
+	TangentialAccel    FloatCurve
+	Damping            FloatCurve
+	SizeMin            float32
+	SizeMax            float32
+	InitialRotationMin float32
+	InitialRotationMax float32
+	RotationSpeedMin   float32
+	RotationSpeedMax   float32
+	AngularVelocityMin math3d.Vec3
+	AngularVelocityMax math3d.Vec3
+	AlignToVelocity    bool
+	SizeCurve          FloatCurve
+	AlphaCurve         FloatCurve
+	RotationCurve      FloatCurve
+	ColorCurve         ColorCurve
+	Color              core.Color
+	Flipbook           Flipbook3D
+	CollisionRadius    float32
+	Colliders          []Collider3D
+	Attractors         []Attractor3D
+	Turbulence         Turbulence3D
+	Trail              *Trail3DConfig
+	SubEmitters        []SubEmitterRule3D
+	DrawPasses         []DrawPass3D
+	Seed               uint64
 }
 
 func (c Emitter3DConfig) clone() Emitter3DConfig {
 	out := c
+	out.Shape = c.Shape.clone()
+	if len(c.OrbitVelocity) > 0 {
+		out.OrbitVelocity = append(FloatCurve(nil), c.OrbitVelocity...)
+	}
+	if len(c.RadialAccel) > 0 {
+		out.RadialAccel = append(FloatCurve(nil), c.RadialAccel...)
+	}
+	if len(c.TangentialAccel) > 0 {
+		out.TangentialAccel = append(FloatCurve(nil), c.TangentialAccel...)
+	}
+	if len(c.Damping) > 0 {
+		out.Damping = append(FloatCurve(nil), c.Damping...)
+	}
 	if len(c.SizeCurve) > 0 {
 		out.SizeCurve = append(FloatCurve(nil), c.SizeCurve...)
 	}
@@ -197,6 +241,31 @@ func (c Emitter3DConfig) clone() Emitter3DConfig {
 	}
 	if len(c.ColorCurve) > 0 {
 		out.ColorCurve = append(ColorCurve(nil), c.ColorCurve...)
+	}
+	if len(c.Colliders) > 0 {
+		out.Colliders = make([]Collider3D, len(c.Colliders))
+		for i := range c.Colliders {
+			out.Colliders[i] = c.Colliders[i].clone()
+		}
+	}
+	if len(c.Attractors) > 0 {
+		out.Attractors = make([]Attractor3D, len(c.Attractors))
+		for i := range c.Attractors {
+			out.Attractors[i] = c.Attractors[i].clone()
+		}
+	}
+	if c.Trail != nil {
+		tc := c.Trail.clone()
+		out.Trail = &tc
+	}
+	if len(c.SubEmitters) > 0 {
+		out.SubEmitters = make([]SubEmitterRule3D, len(c.SubEmitters))
+		for i := range c.SubEmitters {
+			out.SubEmitters[i] = c.SubEmitters[i].clone()
+		}
+	}
+	if len(c.DrawPasses) > 0 {
+		out.DrawPasses = append([]DrawPass3D(nil), c.DrawPasses...)
 	}
 	return out
 }
@@ -236,6 +305,8 @@ type Emitter3D struct {
 	Rate float32
 	// MaxParticles caps how many particles may be live at once, 256 when 0 or less.
 	MaxParticles int
+	// MaxTotalParticles caps total live particles across this emitter and all nested sub-emitters (0 uses a safe default hierarchy budget).
+	MaxTotalParticles int
 	// LifetimeMin and LifetimeMax give how long each particle lives; both 0 defaults to one second, and a LifetimeMax below LifetimeMin matches LifetimeMin.
 	LifetimeMin, LifetimeMax time.Duration
 	// SpeedMin and SpeedMax give each particle's initial speed in world units per second.
@@ -246,12 +317,24 @@ type Emitter3D struct {
 	Drag float32
 	// Gravity is constant acceleration applied to live particles in world units per second squared.
 	Gravity math3d.Vec3
+	// OrbitVelocity rotates particles around the emitter's Direction axis at angular velocity (rad/s) evaluated over normalized age t.
+	OrbitVelocity FloatCurve
+	// RadialAccel accelerates particles away from the emitter origin (world units/s²) evaluated over normalized age t.
+	RadialAccel FloatCurve
+	// TangentialAccel accelerates particles perpendicular to the radial direction and emitter axis (world units/s²) over normalized age t.
+	TangentialAccel FloatCurve
+	// Damping lowers particle speed linearly (world units/s²) over normalized age t, stopping at zero without reversing.
+	Damping FloatCurve
 	// SizeMin and SizeMax give each particle's base world-space quad size before SizeCurve; both <= 0 defaults to 1.
 	SizeMin, SizeMax float32
 	// InitialRotationMin and InitialRotationMax give each particle's starting roll angle in radians.
 	InitialRotationMin, InitialRotationMax float32
 	// RotationSpeedMin and RotationSpeedMax give each particle's roll angular velocity in radians per second.
 	RotationSpeedMin, RotationSpeedMax float32
+	// AngularVelocityMin and AngularVelocityMax give each mesh particle's 3D angular velocity in radians per second around X, Y, Z.
+	AngularVelocityMin, AngularVelocityMax math3d.Vec3
+	// AlignToVelocity aligns each mesh particle's orientation along its velocity vector during Step.
+	AlignToVelocity bool
 	// SizeCurve scales each particle's base size over its normalized age in [0, 1]; empty scales by 1.
 	SizeCurve FloatCurve
 	// AlphaCurve fades each particle over its normalized age in [0, 1]; empty keeps opacity at 1.
@@ -262,30 +345,70 @@ type Emitter3D struct {
 	ColorCurve ColorCurve
 	// Color is the base particle color used when ColorCurve is empty; zero means opaque white (0xffffffff).
 	Color core.Color
+	// Flipbook configures animated grid-atlas UV playback for 3D particles.
+	Flipbook Flipbook3D
+	// CollisionRadius is each particle's collision sphere radius in world units (>= 0).
+	CollisionRadius float32
+	// Colliders lists 3D obstacles (planes, boxes, spheres, SDFs, height fields, raycast callbacks) that particles collide against.
+	Colliders []Collider3D
+	// Attractors lists sphere, box, and vector-field attractors applied during Step.
+	Attractors []Attractor3D
+	// Turbulence configures seeded 3D curl-of-value-noise turbulence applied during Step.
+	Turbulence Turbulence3D
+	// Trail configures optional per-particle 3D ribbon or tube trails.
+	Trail *Trail3DConfig
+	// SubEmitters configures child emitters triggered on particle start, end, collision, or constantly while alive.
+	SubEmitters []SubEmitterRule3D
+	// DrawPasses optionally declares one or more quad, mesh, or trail draw passes for serialized 3D particle definitions.
+	DrawPasses []DrawPass3D
 	// Seed seeds the emitter's PCG PRNG for deterministic emission and motion.
 	Seed uint64
 	// ReduceFlashes, when set, is asked during Step and Burst; while it reports true, Burst calls are rate-limited to at most MaxReducedBurstsPerSecond (3) per simulated second, particle opacity is capped at ReducedFlashAlpha (0.25), and saturated-red particle colors are desaturated. Pass an a11y.Assist's ReduceFlashes.
 	ReduceFlashes func() bool
 
 	// Dense structure-of-arrays particle storage (0..count-1 are live).
-	count    int
-	pos      []math3d.Vec3
-	vel      []math3d.Vec3
-	age      []float32
-	life     []float32
-	invLife  []float32
-	baseSize []float32
-	initRot  []float32
-	rotSpeed []float32
-	size     []float32
-	rot      []float32
-	alpha    []float32
-	color    []core.Color
+	count      int
+	pos        []math3d.Vec3
+	vel        []math3d.Vec3
+	age        []float32
+	life       []float32
+	invLife    []float32
+	baseSize   []float32
+	initRot    []float32
+	rotSpeed   []float32
+	size       []float32
+	rot        []float32
+	alpha      []float32
+	color      []core.Color
+	orient     []math3d.Quat
+	angVel     []math3d.Vec3
+	frameStart []int32
+	frameIdx   []int32
 
-	// Deterministic PRNG and continuous emission state.
-	rng        *rand.Rand
-	seeded     bool
-	emitAcc    float64
+	// Optional per-particle anchor for SpaceLocal sub-emitters (prevents trigger-to-trigger teleportation).
+	anchorPos []math3d.Vec3
+	hasAnchor []bool
+
+	// Optional per-particle constant sub-emitter accumulators: stride = constSubStride.
+	subAcc         []float32
+	constSubStride int
+
+	// Per-particle 3D trails and pool (only populated when Trail != nil).
+	particleTrails []*particleTrail3D
+	fadingTrails   []*particleTrail3D
+	trailPool      []*particleTrail3D
+
+	// Managed child sub-emitters and recursion depth.
+	children []*Emitter3D
+	subDepth int
+
+	// Deterministic PRNG, simulated time, and continuous emission state.
+	rng     *rand.Rand
+	seeded  bool
+	emitAcc float64
+	simTime float32
+
+	// Simulated time and recent burst times for ReduceFlashes burst rate limiting.
 	elapsed    time.Duration
 	burstTimes []time.Duration
 
@@ -321,6 +444,7 @@ func (e *Emitter3D) Config() Emitter3DConfig {
 		Axis:                 e.Axis,
 		Rate:                 e.Rate,
 		MaxParticles:         e.MaxParticles,
+		MaxTotalParticles:    e.MaxTotalParticles,
 		LifetimeMin:          e.LifetimeMin,
 		LifetimeMax:          e.LifetimeMax,
 		SpeedMin:             e.SpeedMin,
@@ -328,17 +452,32 @@ func (e *Emitter3D) Config() Emitter3DConfig {
 		Spread:               e.Spread,
 		Drag:                 e.Drag,
 		Gravity:              e.Gravity,
+		OrbitVelocity:        e.OrbitVelocity,
+		RadialAccel:          e.RadialAccel,
+		TangentialAccel:      e.TangentialAccel,
+		Damping:              e.Damping,
 		SizeMin:              e.SizeMin,
 		SizeMax:              e.SizeMax,
 		InitialRotationMin:   e.InitialRotationMin,
 		InitialRotationMax:   e.InitialRotationMax,
 		RotationSpeedMin:     e.RotationSpeedMin,
 		RotationSpeedMax:     e.RotationSpeedMax,
+		AngularVelocityMin:   e.AngularVelocityMin,
+		AngularVelocityMax:   e.AngularVelocityMax,
+		AlignToVelocity:      e.AlignToVelocity,
 		SizeCurve:            e.SizeCurve,
 		AlphaCurve:           e.AlphaCurve,
 		RotationCurve:        e.RotationCurve,
 		ColorCurve:           e.ColorCurve,
 		Color:                e.Color,
+		Flipbook:             e.Flipbook,
+		CollisionRadius:      e.CollisionRadius,
+		Colliders:            e.Colliders,
+		Attractors:           e.Attractors,
+		Turbulence:           e.Turbulence,
+		Trail:                e.Trail,
+		SubEmitters:          e.SubEmitters,
+		DrawPasses:           e.DrawPasses,
 		Seed:                 e.Seed,
 	}.clone()
 }
@@ -361,6 +500,7 @@ func (e *Emitter3D) ReloadConfig(cfg Emitter3DConfig) {
 	e.Axis = c.Axis
 	e.Rate = c.Rate
 	e.MaxParticles = c.MaxParticles
+	e.MaxTotalParticles = c.MaxTotalParticles
 	e.LifetimeMin = c.LifetimeMin
 	e.LifetimeMax = c.LifetimeMax
 	e.SpeedMin = c.SpeedMin
@@ -368,22 +508,77 @@ func (e *Emitter3D) ReloadConfig(cfg Emitter3DConfig) {
 	e.Spread = c.Spread
 	e.Drag = c.Drag
 	e.Gravity = c.Gravity
+	e.OrbitVelocity = c.OrbitVelocity
+	e.RadialAccel = c.RadialAccel
+	e.TangentialAccel = c.TangentialAccel
+	e.Damping = c.Damping
 	e.SizeMin = c.SizeMin
 	e.SizeMax = c.SizeMax
 	e.InitialRotationMin = c.InitialRotationMin
 	e.InitialRotationMax = c.InitialRotationMax
 	e.RotationSpeedMin = c.RotationSpeedMin
 	e.RotationSpeedMax = c.RotationSpeedMax
+	e.AngularVelocityMin = c.AngularVelocityMin
+	e.AngularVelocityMax = c.AngularVelocityMax
+	e.AlignToVelocity = c.AlignToVelocity
 	e.SizeCurve = c.SizeCurve
 	e.AlphaCurve = c.AlphaCurve
 	e.RotationCurve = c.RotationCurve
 	e.ColorCurve = c.ColorCurve
 	e.Color = c.Color
+	e.Flipbook = c.Flipbook
+	e.CollisionRadius = c.CollisionRadius
+	e.Colliders = c.Colliders
+	e.Attractors = c.Attractors
+	e.Turbulence = c.Turbulence
+	e.Trail = c.Trail
+	e.SubEmitters = c.SubEmitters
+	e.DrawPasses = c.DrawPasses
 	e.Seed = c.Seed
 
 	if capMax := e.maxParticles(); e.count > capMax {
+		for i := capMax; i < e.count; i++ {
+			if i < len(e.particleTrails) && e.particleTrails[i] != nil {
+				e.releaseTrail3D(e.particleTrails[i])
+				e.particleTrails[i] = nil
+			}
+		}
 		e.count = capMax
 		e.sorted = false
+	}
+
+	if e.Trail != nil {
+		maxPts := e.Trail.maxPoints()
+		for i := 0; i < e.count && i < len(e.particleTrails); i++ {
+			if tr := e.particleTrails[i]; tr != nil {
+				tr.trimMax(maxPts)
+			}
+		}
+	} else if len(e.particleTrails) > 0 {
+		for i := 0; i < e.count && i < len(e.particleTrails); i++ {
+			if tr := e.particleTrails[i]; tr != nil {
+				if len(tr.points) >= 2 {
+					e.fadingTrails = append(e.fadingTrails, tr)
+				} else {
+					e.releaseTrail3D(tr)
+				}
+				e.particleTrails[i] = nil
+			}
+		}
+	}
+
+	if len(e.children) > len(e.SubEmitters) {
+		clear(e.children[len(e.SubEmitters):])
+		e.children = e.children[:len(e.SubEmitters)]
+	}
+	for i := range e.children {
+		if ch := e.children[i]; ch != nil {
+			childCfg := e.SubEmitters[i].Config.clone()
+			if childCfg.Seed == 0 {
+				childCfg.Seed = ch.Seed
+			}
+			ch.ReloadConfig(childCfg)
+		}
 	}
 }
 
@@ -393,7 +588,7 @@ func (e *Emitter3D) Update(dt time.Duration) {
 	e.Step(dt)
 }
 
-// Step advances live particles by dt, removes expired ones via dense swap-remove, evaluates lifetime curves, and emits new particles at Rate.
+// Step advances live particles by dt, removes expired ones via dense swap-remove, evaluates lifetime curves, forces, collisions, trails, and sub-emitters, and emits new particles at Rate.
 // Non-positive dt does nothing.
 func (e *Emitter3D) Step(dt time.Duration) {
 	e.step(dt, true)
@@ -408,27 +603,152 @@ func (e *Emitter3D) step(dt time.Duration, emit bool) {
 	if dt <= 0 {
 		return
 	}
-	e.sorted = false
-	dtSec := float32(dt.Seconds())
+	var budget *subEmitterBudget
+	var b subEmitterBudget
+	if len(e.SubEmitters) > 0 || len(e.children) > 0 || e.MaxTotalParticles > 0 {
+		b = subEmitterBudget{
+			limit: e.totalParticleBudget(),
+			total: e.TotalCount(),
+		}
+		budget = &b
+	}
+	e.stepWithBudget(dt, budget, emit)
+}
 
-	gx := e.Gravity.X * dtSec
-	gy := e.Gravity.Y * dtSec
-	gz := e.Gravity.Z * dtSec
+func (e *Emitter3D) totalParticleBudget() int {
+	if e.MaxTotalParticles > 0 {
+		return e.MaxTotalParticles
+	}
+	return max(e.maxParticles()*4, defaultSubEmitterTotalBudget)
+}
+
+func (e *Emitter3D) stepWithBudget(dt time.Duration, budget *subEmitterBudget, emit bool) {
+	if dt <= 0 {
+		return
+	}
+	dtSec := float32(dt.Seconds())
+	if !(dtSec > 0) || isBadFloat(dtSec) {
+		return
+	}
+	e.sorted = false
+
+	// Advance existing child sub-emitters before triggering new bursts from this step's events.
+	for _, ch := range e.children {
+		if ch != nil {
+			ch.stepWithBudget(dt, budget, emit)
+		}
+	}
+
+	e.simTime += dtSec
+
+	// Update fading 3D trails from previously expired particles.
+	if len(e.fadingTrails) > 0 {
+		lifeSec := float32(defaultTrail3DLifetime.Seconds())
+		if e.Trail != nil {
+			lifeSec = e.Trail.lifetimeSec()
+		}
+		fw := 0
+		for _, tr := range e.fadingTrails {
+			tr.update(dtSec, lifeSec)
+			if len(tr.points) > 0 {
+				e.fadingTrails[fw] = tr
+				fw++
+			} else {
+				e.releaseTrail3D(tr)
+			}
+		}
+		clear(e.fadingTrails[fw:])
+		e.fadingTrails = e.fadingTrails[:fw]
+	}
+
+	var gx, gy, gz float32
+	if e.Gravity.IsFinite() {
+		gx = e.Gravity.X * dtSec
+		gy = e.Gravity.Y * dtSec
+		gz = e.Gravity.Z * dtSec
+	}
 	hasGravity := gx != 0 || gy != 0 || gz != 0
 
-	hasDrag := e.Drag > 0
+	hasDrag := e.Drag > 0 && !isBadFloat(e.Drag)
 	var damp float32 = 1
 	if hasDrag {
 		damp = float32(math.Exp(float64(-e.Drag * dtSec)))
+	}
+
+	hasOrbit := len(e.OrbitVelocity) > 0
+	hasRadial := len(e.RadialAccel) > 0
+	hasTangential := len(e.TangentialAccel) > 0
+	hasDamping := len(e.Damping) > 0
+	hasVelCurves := hasOrbit || hasRadial || hasTangential || hasDamping
+
+	hasAttractors := len(e.Attractors) > 0
+	hasTurbulence := e.Turbulence.active()
+	hasColliders := len(e.Colliders) > 0
+	collRadius := e.CollisionRadius
+	if isBadFloat(collRadius) || collRadius < 0 {
+		collRadius = 0
 	}
 
 	hasSizeCurve := len(e.SizeCurve) > 0
 	hasAlphaCurve := len(e.AlphaCurve) > 0
 	hasColorCurve := len(e.ColorCurve) > 0
 	hasRotCurve := len(e.RotationCurve) > 0
+	hasFlipbook := e.Flipbook.Active()
+	hasTrails := e.Trail != nil || len(e.particleTrails) > 0
+	var trailMaxPts int
+	var trailLifeSec, trailMinDist float32
+	if e.Trail != nil {
+		trailMaxPts = e.Trail.maxPoints()
+		trailLifeSec = e.Trail.lifetimeSec()
+		trailMinDist = e.Trail.MinDistance
+	}
+
+	hasSubs := len(e.SubEmitters) > 0 && e.subDepth < maxSubEmitterDepth3D
+	constCount := 0
+	if hasSubs {
+		for i := range e.SubEmitters {
+			if e.SubEmitters[i].Mode == SubEmitterConstant {
+				constCount++
+			}
+		}
+		if constCount > 0 {
+			e.ensureConstSubAcc(constCount)
+		}
+	}
+
+	isLocal := e.Space == SpaceLocal
+	var localMat, invLocalMat math3d.Mat3
+	hasLocalRot := false
+	if isLocal || hasVelCurves {
+		localMat, hasLocalRot = quatRotationMatrix(e.Rotation)
+		if hasLocalRot {
+			invLocalMat = localMat.Transpose()
+		}
+	}
+
+	// Axis and origin for radial, tangential, and orbit velocity curves.
+	var curveOrigin, curveAxis math3d.Vec3
+	if hasVelCurves {
+		_, dir, _ := emitterBasis(e.Direction, e.Up)
+		if isLocal {
+			curveOrigin = math3d.Vec3{}
+			curveAxis = dir
+		} else {
+			curveOrigin = e.Position
+			if hasLocalRot {
+				curveAxis = localMat.MulVec3(dir)
+			} else {
+				curveAxis = dir
+			}
+		}
+	}
+
 	baseColor := e.baseColor()
 	baseColorAlpha := float32(baseColor&0xff) / 255
 	reduceFlashes := e.ReduceFlashes != nil && e.ReduceFlashes()
+	alignVel := e.AlignToVelocity
+	hasAngVel := e.hasAngularVelocity()
+	hasOrientTrack := alignVel || hasAngVel
 
 	pos := e.pos
 	vel := e.vel
@@ -442,50 +762,240 @@ func (e *Emitter3D) step(dt time.Duration, emit bool) {
 	rot := e.rot
 	alpha := e.alpha
 	col := e.color
+	orient := e.orient
+	angVel := e.angVel
+	frameStart := e.frameStart
+	frameIdx := e.frameIdx
 
 	n := e.count
 	for i := 0; i < n; {
 		a := age[i] + dtSec
 		if a >= life[i] {
+			// Detach trail cleanly into fadingTrails.
+			if hasTrails && i < len(e.particleTrails) {
+				if tr := e.particleTrails[i]; tr != nil {
+					tr.update(dtSec, trailLifeSec)
+					if len(tr.points) >= 2 {
+						e.fadingTrails = append(e.fadingTrails, tr)
+					} else {
+						e.releaseTrail3D(tr)
+					}
+					e.particleTrails[i] = nil
+				}
+			}
+			var deadPos, deadVel math3d.Vec3
+			if hasSubs {
+				deadPos = e.particleWorldPosAt(i, localMat, hasLocalRot)
+				deadVel = e.particleWorldVelAt(i, localMat, hasLocalRot)
+			}
 			n--
-			if i != n {
-				pos[i] = pos[n]
-				vel[i] = vel[n]
-				age[i] = age[n]
-				life[i] = life[n]
-				invLife[i] = invLife[n]
-				baseSize[i] = baseSize[n]
-				initRot[i] = initRot[n]
-				rotSpeed[i] = rotSpeed[n]
-				size[i] = size[n]
-				rot[i] = rot[n]
-				alpha[i] = alpha[n]
-				col[i] = col[n]
+			e.swapRemoveAt(i, n, constCount)
+			e.count = n
+			if budget != nil && budget.total > 0 {
+				budget.total--
+			}
+			if hasSubs {
+				e.triggerSubEmitters3D(SubEmitterAtEnd, deadPos, deadVel, budget)
 			}
 			continue
 		}
 		age[i] = a
 
+		t := clamp01(a * invLife[i])
 		v := vel[i]
+		p := pos[i]
+		prevP := p
+
 		if hasGravity {
 			v.X += gx
 			v.Y += gy
 			v.Z += gz
 		}
+
+		if hasRadial || hasTangential {
+			off := p.Sub(curveOrigin)
+			if hasRadial {
+				if rDir, ok := unitVec3(off); ok {
+					ra := e.RadialAccel.At(t)
+					if !isBadFloat(ra) {
+						s := ra * dtSec
+						v.X += rDir.X * s
+						v.Y += rDir.Y * s
+						v.Z += rDir.Z * s
+					}
+				}
+			}
+			if hasTangential {
+				perp := off.Sub(curveAxis.Scale(off.Dot(curveAxis)))
+				if tDir, ok := unitVec3(curveAxis.Cross(perp)); ok {
+					ta := e.TangentialAccel.At(t)
+					if !isBadFloat(ta) {
+						s := ta * dtSec
+						v.X += tDir.X * s
+						v.Y += tDir.Y * s
+						v.Z += tDir.Z * s
+					}
+				}
+			}
+		}
+
+		if hasAttractors || hasTurbulence {
+			wp := p
+			if isLocal {
+				wp = e.particleWorldPosAt(i, localMat, hasLocalRot)
+			}
+			var extAcc math3d.Vec3
+			if hasAttractors {
+				for ai := range e.Attractors {
+					extAcc = extAcc.Add(e.Attractors[ai].accel(wp))
+				}
+			}
+			if hasTurbulence {
+				extAcc = extAcc.Add(e.Turbulence.accel(wp, e.simTime, e.Seed))
+			}
+			if isLocal && hasLocalRot {
+				extAcc = invLocalMat.MulVec3(extAcc)
+			}
+			if extAcc.IsFinite() {
+				v.X += extAcc.X * dtSec
+				v.Y += extAcc.Y * dtSec
+				v.Z += extAcc.Z * dtSec
+			}
+		}
+
 		if hasDrag {
 			v.X *= damp
 			v.Y *= damp
 			v.Z *= damp
 		}
-		vel[i] = v
 
-		p := pos[i]
+		if hasDamping {
+			dVal := e.Damping.At(t)
+			if dVal > 0 && !isBadFloat(dVal) {
+				spdSq := v.X*v.X + v.Y*v.Y + v.Z*v.Z
+				if spdSq > 0 {
+					spd := float32(math.Sqrt(float64(spdSq)))
+					newSpd := spd - dVal*dtSec
+					if newSpd <= 0 {
+						v = math3d.Vec3{}
+					} else {
+						scale := newSpd / spd
+						v.X *= scale
+						v.Y *= scale
+						v.Z *= scale
+					}
+				}
+			}
+		}
+
 		p.X += v.X * dtSec
 		p.Y += v.Y * dtSec
 		p.Z += v.Z * dtSec
+
+		if hasOrbit {
+			omega := e.OrbitVelocity.At(t)
+			if omega != 0 && !isBadFloat(omega) {
+				off := p.Sub(curveOrigin)
+				along := curveAxis.Scale(off.Dot(curveAxis))
+				perp := off.Sub(along)
+				if perp.LenSq() > degenerateVec3LenSq {
+					sn, cs := math.Sincos(float64(omega * dtSec))
+					axP := curveAxis.Cross(perp)
+					rotPerp := perp.Scale(float32(cs)).Add(axP.Scale(float32(sn)))
+					p = curveOrigin.Add(along).Add(rotPerp)
+				}
+			}
+		}
+
+		vel[i] = v
 		pos[i] = p
 
-		t := clamp01(a * invLife[i])
+		if hasColliders {
+			wPrev := prevP
+			wCur := p
+			if isLocal {
+				wPrev = e.localPointToWorldAt(i, prevP, localMat, hasLocalRot)
+				wCur = e.localPointToWorldAt(i, p, localMat, hasLocalRot)
+			}
+			hitAny := false
+			bestDistSq := float32(math.MaxFloat32)
+			var bestPos, bestNorm math3d.Vec3
+			var bestCol *Collider3D
+			for ci := range e.Colliders {
+				h, hp, hn := e.Colliders[ci].resolve(wPrev, wCur, collRadius)
+				if !h {
+					continue
+				}
+				dSq := hp.Sub(wPrev).LenSq()
+				if !hitAny || dSq < bestDistSq {
+					hitAny = true
+					bestDistSq = dSq
+					bestPos = hp
+					bestNorm = hn
+					bestCol = &e.Colliders[ci]
+				}
+			}
+			if hitAny {
+				var hitWorldVel math3d.Vec3
+				if hasSubs {
+					hitWorldVel = e.particleWorldVelAt(i, localMat, hasLocalRot)
+				}
+				if bestCol.Kill {
+					if hasTrails && i < len(e.particleTrails) {
+						if tr := e.particleTrails[i]; tr != nil {
+							tr.update(dtSec, trailLifeSec)
+							if len(tr.points) >= 2 {
+								e.fadingTrails = append(e.fadingTrails, tr)
+							} else {
+								e.releaseTrail3D(tr)
+							}
+							e.particleTrails[i] = nil
+						}
+					}
+					n--
+					e.swapRemoveAt(i, n, constCount)
+					e.count = n
+					if budget != nil && budget.total > 0 {
+						budget.total--
+					}
+					if hasSubs {
+						e.triggerSubEmitters3D(SubEmitterAtCollision, bestPos, hitWorldVel, budget)
+						e.triggerSubEmitters3D(SubEmitterAtEnd, bestPos, hitWorldVel, budget)
+					}
+					continue
+				}
+
+				// Resolve position and velocity bounce + friction.
+				ln := bestNorm
+				if isLocal {
+					pos[i] = e.worldPointToLocalAt(i, bestPos, invLocalMat, hasLocalRot)
+					if hasLocalRot {
+						ln = invLocalMat.MulVec3(bestNorm)
+					}
+				} else {
+					pos[i] = bestPos
+				}
+				vn := v.Dot(ln)
+				if vn < 0 {
+					rest := bestCol.Bounce
+					if isBadFloat(rest) || rest < 0 {
+						rest = 0
+					}
+					fric := clamp01(bestCol.Friction)
+					if isBadFloat(bestCol.Friction) {
+						fric = 0
+					}
+					vTan := v.Sub(ln.Scale(vn)).Scale(1 - fric)
+					v = vTan.Add(ln.Scale(-vn * rest))
+					vel[i] = v
+				}
+				if hasSubs {
+					wVelAfter := e.particleWorldVelAt(i, localMat, hasLocalRot)
+					e.triggerSubEmitters3D(SubEmitterAtCollision, bestPos, wVelAfter, budget)
+				}
+			}
+		}
+
 		if hasSizeCurve {
 			size[i] = baseSize[i] * e.SizeCurve.At(t)
 		} else {
@@ -515,11 +1025,70 @@ func (e *Emitter3D) step(dt time.Duration, emit bool) {
 			r += e.RotationCurve.At(t)
 		}
 		rot[i] = r
+
+		if hasOrientTrack {
+			if alignVel {
+				if vDir, ok := unitVec3(vel[i]); ok {
+					q := quatFromToUp(vDir)
+					if r != 0 {
+						q = math3d.QuatFromAxisAngle(vDir, r).Mul(q)
+					}
+					orient[i] = q.Norm()
+				}
+			} else if av := angVel[i]; av != (math3d.Vec3{}) {
+				if axis, ok := unitVec3(av); ok {
+					ang := av.Len() * dtSec
+					orient[i] = math3d.QuatFromAxisAngle(axis, ang).Mul(orient[i]).Norm()
+				}
+			}
+		}
+
+		if hasFlipbook {
+			frameIdx[i] = int32(e.Flipbook.FrameIndex(a, t, int(frameStart[i])))
+		}
+
+		if hasTrails && e.Trail != nil {
+			tr := e.particleTrails[i]
+			wp := e.particleWorldPosAt(i, localMat, hasLocalRot)
+			if tr == nil {
+				tr = e.acquireTrail3D(trailMaxPts)
+				tr.addPoint(e.localPointToWorldAt(i, prevP, localMat, hasLocalRot), trailMaxPts, trailMinDist)
+				e.particleTrails[i] = tr
+			}
+			tr.update(dtSec, trailLifeSec)
+			tr.addPoint(wp, trailMaxPts, trailMinDist)
+		}
+
+		if constCount > 0 {
+			wp := e.particleWorldPosAt(i, localMat, hasLocalRot)
+			wv := e.particleWorldVelAt(i, localMat, hasLocalRot)
+			k := 0
+			base := i * e.constSubStride
+			for ri := range e.SubEmitters {
+				rule := e.SubEmitters[ri]
+				if rule.Mode != SubEmitterConstant {
+					continue
+				}
+				acc := e.subAcc[base+k] + rule.frequency()*dtSec
+				if acc >= 1 {
+					ticks := int(acc)
+					acc -= float32(ticks)
+					// Cap per-step ticks to avoid huge bursts on large dt.
+					if ticks > 16 {
+						ticks = 16
+					}
+					e.triggerOneSubEmitter3D(ri, rule, rule.amount()*ticks, wp, wv, budget)
+				}
+				e.subAcc[base+k] = acc
+				k++
+			}
+		}
+
 		i++
 	}
 	e.count = n
 
-	if emit && e.Rate > 0 {
+	if emit && e.Rate > 0 && !isBadFloat(e.Rate) {
 		e.emitAcc += float64(e.Rate) * dt.Seconds()
 		if e.emitAcc >= 1 {
 			emitN := int(e.emitAcc)
@@ -528,8 +1097,14 @@ func (e *Emitter3D) step(dt time.Duration, emit bool) {
 			if emitN > room {
 				emitN = room
 			}
+			if budget != nil && (e.MaxTotalParticles > 0 || e.subDepth > 0) {
+				bRoom := budget.limit - budget.total
+				if emitN > bRoom {
+					emitN = bRoom
+				}
+			}
 			if emitN > 0 {
-				e.emitBatch(emitN)
+				e.emitBatchWithBudget(emitN, math3d.Vec3{}, false, math3d.Vec3{}, budget)
 			}
 		}
 	}
@@ -540,14 +1115,69 @@ func (e *Emitter3D) step(dt time.Duration, emit bool) {
 	}
 }
 
+func (e *Emitter3D) swapRemoveAt(i, last, constCount int) {
+	if i == last {
+		if len(e.particleTrails) > last {
+			e.particleTrails[last] = nil
+		}
+		return
+	}
+	e.pos[i] = e.pos[last]
+	e.vel[i] = e.vel[last]
+	e.age[i] = e.age[last]
+	e.life[i] = e.life[last]
+	e.invLife[i] = e.invLife[last]
+	e.baseSize[i] = e.baseSize[last]
+	e.initRot[i] = e.initRot[last]
+	e.rotSpeed[i] = e.rotSpeed[last]
+	e.size[i] = e.size[last]
+	e.rot[i] = e.rot[last]
+	e.alpha[i] = e.alpha[last]
+	e.color[i] = e.color[last]
+	e.orient[i] = e.orient[last]
+	e.angVel[i] = e.angVel[last]
+	e.frameStart[i] = e.frameStart[last]
+	e.frameIdx[i] = e.frameIdx[last]
+	if len(e.anchorPos) > last {
+		e.anchorPos[i] = e.anchorPos[last]
+		e.hasAnchor[i] = e.hasAnchor[last]
+	}
+	if len(e.particleTrails) > last {
+		e.particleTrails[i] = e.particleTrails[last]
+		e.particleTrails[last] = nil
+	}
+	if constCount > 0 && e.constSubStride > 0 {
+		dstBase := i * e.constSubStride
+		srcBase := last * e.constSubStride
+		for k := range e.constSubStride {
+			e.subAcc[dstBase+k] = e.subAcc[srcBase+k]
+		}
+	}
+}
+
 // Burst immediately emits up to count particles without waiting for Step or requiring Rate > 0, stopping at MaxParticles. When ReduceFlashes reports true, bursts are rate-limited to at most MaxReducedBurstsPerSecond per simulated second.
 func (e *Emitter3D) Burst(count int) {
 	if count <= 0 {
 		return
 	}
+	var budget *subEmitterBudget
+	var b subEmitterBudget
+	if len(e.SubEmitters) > 0 || len(e.children) > 0 || e.MaxTotalParticles > 0 {
+		b = subEmitterBudget{
+			limit: e.totalParticleBudget(),
+			total: e.TotalCount(),
+		}
+		budget = &b
+	}
 	room := e.maxParticles() - e.count
 	if count > room {
 		count = room
+	}
+	if budget != nil && (e.MaxTotalParticles > 0 || e.subDepth > 0) {
+		bRoom := budget.limit - budget.total
+		if count > bRoom {
+			count = bRoom
+		}
 	}
 	if count <= 0 {
 		return
@@ -556,42 +1186,181 @@ func (e *Emitter3D) Burst(count int) {
 		return
 	}
 	e.sorted = false
-	e.emitBatch(count)
+	e.emitBatchWithBudget(count, math3d.Vec3{}, false, math3d.Vec3{}, budget)
 }
 
-// Count returns the number of currently live particles.
+// Count returns the number of currently live particles owned directly by e.
 func (e *Emitter3D) Count() int { return e.count }
 
-// Active reports whether the emitter currently has at least one live particle.
-func (e *Emitter3D) Active() bool { return e.count > 0 }
+// TotalCount returns the number of live particles in e plus all managed child sub-emitters recursively.
+func (e *Emitter3D) TotalCount() int {
+	total := e.count
+	for _, ch := range e.children {
+		if ch != nil {
+			total += ch.TotalCount()
+		}
+	}
+	return total
+}
+
+// Children returns the managed child emitters created for [Emitter3D.SubEmitters].
+func (e *Emitter3D) Children() []*Emitter3D {
+	return e.children
+}
+
+// Active reports whether the emitter or any of its child sub-emitters currently has at least one live particle.
+func (e *Emitter3D) Active() bool {
+	if e.count > 0 {
+		return true
+	}
+	for _, ch := range e.children {
+		if ch != nil && ch.Active() {
+			return true
+		}
+	}
+	return false
+}
+
+// TrailCount returns the total number of active and fading 3D trails owned by e.
+func (e *Emitter3D) TrailCount() int {
+	n := len(e.fadingTrails)
+	for i := 0; i < e.count && i < len(e.particleTrails); i++ {
+		if e.particleTrails[i] != nil {
+			n++
+		}
+	}
+	return n
+}
+
+// AttachTrail3D enables automatic per-particle 3D ribbon or tube trails on e using cfg.
+func (e *Emitter3D) AttachTrail3D(cfg Trail3DConfig) {
+	copied := cfg.clone()
+	e.Trail = &copied
+	maxPts := copied.maxPoints()
+	for i := 0; i < e.count && i < len(e.particleTrails); i++ {
+		if tr := e.particleTrails[i]; tr != nil {
+			tr.trimMax(maxPts)
+		}
+	}
+}
+
+// DetachTrail3D disables automatic per-particle 3D trails on e; existing trails fade out cleanly as their points expire.
+func (e *Emitter3D) DetachTrail3D() {
+	e.Trail = nil
+	for i := 0; i < e.count && i < len(e.particleTrails); i++ {
+		if tr := e.particleTrails[i]; tr != nil {
+			if len(tr.points) >= 2 {
+				e.fadingTrails = append(e.fadingTrails, tr)
+			} else {
+				e.releaseTrail3D(tr)
+			}
+			e.particleTrails[i] = nil
+		}
+	}
+}
+
+// FrameUV returns the flipbook UV sub-rectangle (uOffset, vOffset, uScale, vScale) for live particle i.
+func (e *Emitter3D) FrameUV(i int) (u0, v0, uScale, vScale float32) {
+	if !e.Flipbook.Active() {
+		return 0, 0, 1, 1
+	}
+	r := e.Flipbook.UVRect(int(e.frameIdx[i]))
+	return r[0], r[1], r[2], r[3]
+}
 
 // Particle returns a snapshot of the live particle at index i (0 <= i < Count()).
 func (e *Emitter3D) Particle(i int) Particle3D {
 	c := e.color[i]
 	aByte := clampByte(e.alpha[i] * 255)
+	fIdx := int(e.frameIdx[i])
+	uv := [4]float32{0, 0, 1, 1}
+	if e.Flipbook.Active() {
+		uv = e.Flipbook.UVRect(fIdx)
+	}
+	q := e.particleOrientationAt(i)
 	return Particle3D{
-		Position: e.pos[i],
-		Velocity: e.vel[i],
-		Age:      time.Duration(float64(e.age[i]) * float64(time.Second)),
-		Lifetime: time.Duration(float64(e.life[i]) * float64(time.Second)),
-		Size:     e.size[i],
-		Alpha:    e.alpha[i],
-		Rotation: e.rot[i],
-		Color:    (c & 0xffffff00) | core.Color(aByte),
+		Position:    e.pos[i],
+		Velocity:    e.vel[i],
+		Age:         time.Duration(float64(e.age[i]) * float64(time.Second)),
+		Lifetime:    time.Duration(float64(e.life[i]) * float64(time.Second)),
+		Size:        e.size[i],
+		Alpha:       e.alpha[i],
+		Rotation:    e.rot[i],
+		Color:       (c & 0xffffff00) | core.Color(aByte),
+		Orientation: q,
+		Frame:       fIdx,
+		UVRect:      uv,
 	}
 }
 
+func (e *Emitter3D) particleOrientationAt(i int) math3d.Quat {
+	if e.AlignToVelocity || e.hasAngularVelocity() {
+		q := e.orient[i]
+		if q != (math3d.Quat{}) {
+			return q
+		}
+	}
+	if e.rot[i] != 0 {
+		return math3d.QuatFromAxisAngle(math3d.Vec3Up(), e.rot[i])
+	}
+	return math3d.QuatIdentity()
+}
+
 // ParticleWorldPos returns the world-space position of particle i.
-// For SpaceWorld emitters this returns the stored position directly; for SpaceLocal emitters it applies the emitter's Rotation and Position.
+// For SpaceWorld emitters this returns the stored position directly; for SpaceLocal emitters it applies the emitter's Rotation and trigger anchor (or Position).
 func (e *Emitter3D) ParticleWorldPos(i int) math3d.Vec3 {
+	if e.Space != SpaceLocal {
+		return e.pos[i]
+	}
+	rotM, hasRot := quatRotationMatrix(e.Rotation)
+	return e.particleWorldPosAt(i, rotM, hasRot)
+}
+
+func (e *Emitter3D) particleOriginAt(i int) math3d.Vec3 {
+	if i < len(e.hasAnchor) && e.hasAnchor[i] {
+		return e.anchorPos[i]
+	}
+	return e.Position
+}
+
+func (e *Emitter3D) particleWorldPosAt(i int, rotM math3d.Mat3, hasRot bool) math3d.Vec3 {
 	p := e.pos[i]
 	if e.Space != SpaceLocal {
 		return p
 	}
-	if rotM, ok := quatRotationMatrix(e.Rotation); ok {
+	if hasRot {
 		p = rotM.MulVec3(p)
 	}
-	return p.Add(e.Position)
+	return p.Add(e.particleOriginAt(i))
+}
+
+func (e *Emitter3D) localPointToWorldAt(i int, p math3d.Vec3, rotM math3d.Mat3, hasRot bool) math3d.Vec3 {
+	if e.Space != SpaceLocal {
+		return p
+	}
+	if hasRot {
+		p = rotM.MulVec3(p)
+	}
+	return p.Add(e.particleOriginAt(i))
+}
+
+func (e *Emitter3D) worldPointToLocalAt(i int, wp math3d.Vec3, invRotM math3d.Mat3, hasRot bool) math3d.Vec3 {
+	if e.Space != SpaceLocal {
+		return wp
+	}
+	d := wp.Sub(e.particleOriginAt(i))
+	if hasRot {
+		d = invRotM.MulVec3(d)
+	}
+	return d
+}
+
+func (e *Emitter3D) particleWorldVelAt(i int, rotM math3d.Mat3, hasRot bool) math3d.Vec3 {
+	v := e.vel[i]
+	if e.Space == SpaceLocal && hasRot {
+		return rotM.MulVec3(v)
+	}
+	return v
 }
 
 // AppendParticles appends snapshots of all live particles to dst and returns the extended slice.
@@ -613,26 +1382,53 @@ func (e *Emitter3D) Particles() []Particle3D {
 	return e.AppendParticles(make([]Particle3D, 0, e.count))
 }
 
-// Clear removes all live particles and resets the fractional emission accumulator without resetting the PRNG.
+// Clear removes all live particles, child sub-emitter particles, and trails, and resets the fractional emission accumulator without resetting the PRNG.
 func (e *Emitter3D) Clear() {
+	for i := 0; i < e.count && i < len(e.particleTrails); i++ {
+		if tr := e.particleTrails[i]; tr != nil {
+			e.releaseTrail3D(tr)
+			e.particleTrails[i] = nil
+		}
+	}
+	for _, tr := range e.fadingTrails {
+		e.releaseTrail3D(tr)
+	}
+	clear(e.fadingTrails)
+	e.fadingTrails = e.fadingTrails[:0]
 	e.count = 0
 	e.emitAcc = 0
 	e.elapsed = 0
 	e.burstTimes = e.burstTimes[:0]
 	e.sorted = false
+	for _, ch := range e.children {
+		if ch != nil {
+			ch.Clear()
+		}
+	}
 }
 
-// Reset clears all live particles and re-seeds the PRNG from Seed so subsequent steps replay identically.
+// Reset clears all live particles, child sub-emitters, trails, and elapsed time, and re-seeds the PRNG from Seed so subsequent steps replay identically.
 func (e *Emitter3D) Reset() {
 	e.Clear()
 	e.rng = nil
 	e.seeded = false
+	e.simTime = 0
+	for _, ch := range e.children {
+		if ch != nil {
+			ch.Reset()
+		}
+	}
 }
 
 // SortByDepth orders live particles back-to-front along camForward from camPos so alpha-blended particles pack farthest first in subsequent [Emitter3D.AppendInstances] calls.
 //
 // It uses a deterministic, zero-allocation 4-pass radix sort over IEEE-754 depth keys. The sorted order remains active until the next Step, Burst, Clear, or Reset.
 func (e *Emitter3D) SortByDepth(camPos, camForward math3d.Vec3) {
+	for _, ch := range e.children {
+		if ch != nil {
+			ch.SortByDepth(camPos, camForward)
+		}
+	}
 	n := e.count
 	if n == 0 {
 		e.sorted = false
@@ -651,17 +1447,27 @@ func (e *Emitter3D) SortByDepth(camPos, camForward math3d.Vec3) {
 	pos := e.pos[:n]
 
 	if e.Space == SpaceLocal {
-		// (emitterPos + R*localPos - camPos) · fwd = baseDepth + localPos · (R^T * fwd)
-		baseDepth := e.Position.Sub(camPos).Dot(fwd)
+		// (origin + R*localPos - camPos) · fwd = (origin - camPos)·fwd + localPos · (R^T * fwd)
 		localFwd := fwd
 		if rotM, hasRot := quatRotationMatrix(e.Rotation); hasRot {
 			localFwd = rotM.Transpose().MulVec3(fwd)
 		}
-		for i := range n {
-			p := pos[i]
-			depth := baseDepth + p.X*localFwd.X + p.Y*localFwd.Y + p.Z*localFwd.Z
-			keys[i] = float32SortKeyDesc(depth)
-			order[i] = int32(i)
+		if len(e.hasAnchor) >= n {
+			for i := range n {
+				orig := e.particleOriginAt(i)
+				p := pos[i]
+				depth := orig.Sub(camPos).Dot(fwd) + p.X*localFwd.X + p.Y*localFwd.Y + p.Z*localFwd.Z
+				keys[i] = float32SortKeyDesc(depth)
+				order[i] = int32(i)
+			}
+		} else {
+			baseDepth := e.Position.Sub(camPos).Dot(fwd)
+			for i := range n {
+				p := pos[i]
+				depth := baseDepth + p.X*localFwd.X + p.Y*localFwd.Y + p.Z*localFwd.Z
+				keys[i] = float32SortKeyDesc(depth)
+				order[i] = int32(i)
+			}
 		}
 	} else {
 		cx, cy, cz := camPos.X, camPos.Y, camPos.Z
@@ -680,15 +1486,40 @@ func (e *Emitter3D) SortByDepth(camPos, camForward math3d.Vec3) {
 	e.sorted = true
 }
 
-// AppendInstances packs all live particles into dst in the little-endian 40-byte [ParticleInstanceStride] GPU layout facing (camRight, camUp) and returns the extended slice.
+// AppendInstances packs all live particles (including child sub-emitters) into dst in the little-endian 40-byte [ParticleInstanceStride] GPU layout facing (camRight, camUp) and returns the extended slice.
 //
-// If [Emitter3D.SortByDepth] was called since the last mutation, instances are written in back-to-front sorted order. It allocates only when dst lacks capacity for Count() * ParticleInstanceStride more bytes.
+// If [Emitter3D.SortByDepth] was called since the last mutation, instances are written in back-to-front sorted order. It allocates only when dst lacks capacity for TotalCount() * ParticleInstanceStride more bytes.
 func (e *Emitter3D) AppendInstances(dst []byte, camRight, camUp math3d.Vec3) []byte {
+	dst = e.appendQuadInstances(dst, camRight, camUp, false)
+	for _, ch := range e.children {
+		if ch != nil {
+			dst = ch.AppendInstances(dst, camRight, camUp)
+		}
+	}
+	return dst
+}
+
+// AppendFlipbookInstances packs all live particles (including child sub-emitters) into dst in the little-endian 56-byte [ParticleFlipbookInstanceStride] GPU layout (40-byte quad instance + 16-byte UV sub-rect) facing (camRight, camUp).
+func (e *Emitter3D) AppendFlipbookInstances(dst []byte, camRight, camUp math3d.Vec3) []byte {
+	dst = e.appendQuadInstances(dst, camRight, camUp, true)
+	for _, ch := range e.children {
+		if ch != nil {
+			dst = ch.AppendFlipbookInstances(dst, camRight, camUp)
+		}
+	}
+	return dst
+}
+
+func (e *Emitter3D) appendQuadInstances(dst []byte, camRight, camUp math3d.Vec3, withFlipbook bool) []byte {
 	n := e.count
 	if n == 0 {
 		return dst
 	}
-	need := n * ParticleInstanceStride
+	stride := ParticleInstanceStride
+	if withFlipbook {
+		stride = ParticleFlipbookInstanceStride
+	}
+	need := n * stride
 	start := len(dst)
 	if cap(dst)-start < need {
 		next := make([]byte, start+need)
@@ -708,14 +1539,14 @@ func (e *Emitter3D) AppendInstances(dst []byte, camRight, camUp math3d.Vec3) []b
 		localMat, hasLocalRot = quatRotationMatrix(e.Rotation)
 	}
 	epos := e.Position
+	useAnchors := isLocal && len(e.hasAnchor) >= n
 
-	// Precompute cylindrical frame once if needed.
 	var cylRight, cylUp math3d.Vec3
 	if e.Billboard == BillboardCylindrical {
 		cylRight, cylUp = cylindricalAxes(e.Axis, cRight, cBack)
 	}
 	stretchFactor := e.StretchFactor
-	if stretchFactor <= 0 {
+	if stretchFactor <= 0 || isBadFloat(stretchFactor) {
 		stretchFactor = defaultStretchFactor
 	}
 
@@ -727,6 +1558,8 @@ func (e *Emitter3D) AppendInstances(dst []byte, camRight, camUp math3d.Vec3) []b
 	rot := e.rot
 	alpha := e.alpha
 	col := e.color
+	hasFlipbook := withFlipbook && e.Flipbook.Active()
+	frameIdx := e.frameIdx
 
 	for k := range n {
 		idx := k
@@ -738,9 +1571,13 @@ func (e *Emitter3D) AppendInstances(dst []byte, camRight, camUp math3d.Vec3) []b
 			if hasLocalRot {
 				p = localMat.MulVec3(p)
 			}
-			p.X += epos.X
-			p.Y += epos.Y
-			p.Z += epos.Z
+			orig := epos
+			if useAnchors && e.hasAnchor[idx] {
+				orig = e.anchorPos[idx]
+			}
+			p.X += orig.X
+			p.Y += orig.Y
+			p.Z += orig.Z
 		}
 
 		sz := size[idx]
@@ -798,8 +1635,8 @@ func (e *Emitter3D) AppendInstances(dst []byte, camRight, camUp math3d.Vec3) []b
 		c := col[idx]
 		aByte := byte(clampByte(alpha[idx] * 255))
 
-		base := k * ParticleInstanceStride
-		slot := out[base : base+ParticleInstanceStride]
+		base := k * stride
+		slot := out[base : base+stride]
 		binary.LittleEndian.PutUint32(slot[0:], math.Float32bits(p.X))
 		binary.LittleEndian.PutUint32(slot[4:], math.Float32bits(p.Y))
 		binary.LittleEndian.PutUint32(slot[8:], math.Float32bits(p.Z))
@@ -813,8 +1650,150 @@ func (e *Emitter3D) AppendInstances(dst []byte, camRight, camUp math3d.Vec3) []b
 		slot[37] = byte(c >> 16)
 		slot[38] = byte(c >> 8)
 		slot[39] = aByte
+
+		if withFlipbook {
+			uv := [4]float32{0, 0, 1, 1}
+			if hasFlipbook {
+				uv = e.Flipbook.UVRect(int(frameIdx[idx]))
+			}
+			binary.LittleEndian.PutUint32(slot[40:], math.Float32bits(uv[0]))
+			binary.LittleEndian.PutUint32(slot[44:], math.Float32bits(uv[1]))
+			binary.LittleEndian.PutUint32(slot[48:], math.Float32bits(uv[2]))
+			binary.LittleEndian.PutUint32(slot[52:], math.Float32bits(uv[3]))
+		}
 	}
 
+	return dst
+}
+
+// AppendMeshInstances packs all live particles (including child sub-emitters) into dst in the little-endian 84-byte [ParticleMeshInstanceStride] layout matching render3d.InstanceStride:
+// column-major Mat4 model transform (64B) + RGBA8 color (4B) + Vec4 custom flipbook UV rect (16B).
+func (e *Emitter3D) AppendMeshInstances(dst []byte) []byte {
+	dst = e.appendOwnMeshInstances(dst)
+	for _, ch := range e.children {
+		if ch != nil {
+			dst = ch.AppendMeshInstances(dst)
+		}
+	}
+	return dst
+}
+
+func (e *Emitter3D) appendOwnMeshInstances(dst []byte) []byte {
+	n := e.count
+	if n == 0 {
+		return dst
+	}
+	need := n * ParticleMeshInstanceStride
+	start := len(dst)
+	if cap(dst)-start < need {
+		next := make([]byte, start+need)
+		copy(next, dst)
+		dst = next
+	} else {
+		dst = dst[:start+need]
+	}
+	out := dst[start:]
+
+	isLocal := e.Space == SpaceLocal
+	var localMat math3d.Mat3
+	hasLocalRot := false
+	var localQuat math3d.Quat
+	if isLocal {
+		localMat, hasLocalRot = quatRotationMatrix(e.Rotation)
+		if hasLocalRot {
+			localQuat = e.Rotation.Norm()
+		}
+	}
+	epos := e.Position
+	useAnchors := isLocal && len(e.hasAnchor) >= n
+	useOrder := e.sorted && len(e.sortOrder) >= n
+	order := e.sortOrder
+	hasFlipbook := e.Flipbook.Active()
+
+	for k := range n {
+		idx := k
+		if useOrder {
+			idx = int(order[k])
+		}
+		p := e.pos[idx]
+		if isLocal {
+			if hasLocalRot {
+				p = localMat.MulVec3(p)
+			}
+			orig := epos
+			if useAnchors && e.hasAnchor[idx] {
+				orig = e.anchorPos[idx]
+			}
+			p.X += orig.X
+			p.Y += orig.Y
+			p.Z += orig.Z
+		}
+		sz := e.size[idx]
+		if !(sz > 0) {
+			sz = 0
+		}
+		q := e.particleOrientationAt(idx)
+		if isLocal && hasLocalRot {
+			q = localQuat.Mul(q).Norm()
+		}
+		m := math3d.Transform{
+			Pos:   p,
+			Rot:   q,
+			Scale: math3d.Vec3{X: sz, Y: sz, Z: sz},
+		}.ToMat4()
+
+		c := e.color[idx]
+		aByte := byte(clampByte(e.alpha[idx] * 255))
+		uv := [4]float32{0, 0, 1, 1}
+		if hasFlipbook {
+			uv = e.Flipbook.UVRect(int(e.frameIdx[idx]))
+		}
+
+		slot := out[k*ParticleMeshInstanceStride : (k+1)*ParticleMeshInstanceStride]
+		for j, f := range m {
+			binary.LittleEndian.PutUint32(slot[j*4:], math.Float32bits(f))
+		}
+		slot[64] = byte(c >> 24)
+		slot[65] = byte(c >> 16)
+		slot[66] = byte(c >> 8)
+		slot[67] = aByte
+		binary.LittleEndian.PutUint32(slot[68:], math.Float32bits(uv[0]))
+		binary.LittleEndian.PutUint32(slot[72:], math.Float32bits(uv[1]))
+		binary.LittleEndian.PutUint32(slot[76:], math.Float32bits(uv[2]))
+		binary.LittleEndian.PutUint32(slot[80:], math.Float32bits(uv[3]))
+	}
+	return dst
+}
+
+// AppendTrailVertices builds triangle-list vertices of [Trail3DVertexStride] bytes for all active and fading 3D trails on e and its child sub-emitters.
+func (e *Emitter3D) AppendTrailVertices(dst []byte, camPos, camRight, camUp math3d.Vec3) []byte {
+	if e.Trail != nil || len(e.fadingTrails) > 0 {
+		var cfg Trail3DConfig
+		if e.Trail != nil {
+			cfg = *e.Trail
+		}
+		emitTrail := func(tr *particleTrail3D) {
+			if tr == nil || len(tr.points) < 2 {
+				return
+			}
+			if cfg.Mode == Trail3DTube {
+				dst = tr.appendTube(dst, cfg)
+			} else {
+				dst = tr.appendRibbon(dst, cfg, camPos, camRight, camUp)
+			}
+		}
+		for _, tr := range e.fadingTrails {
+			emitTrail(tr)
+		}
+		for i := 0; i < e.count && i < len(e.particleTrails); i++ {
+			emitTrail(e.particleTrails[i])
+		}
+	}
+	for _, ch := range e.children {
+		if ch != nil {
+			dst = ch.AppendTrailVertices(dst, camPos, camRight, camUp)
+		}
+	}
 	return dst
 }
 
@@ -832,6 +1811,10 @@ func (e *Emitter3D) baseColor() core.Color {
 	return core.RGB(0xffffff)
 }
 
+func (e *Emitter3D) hasAngularVelocity() bool {
+	return e.AngularVelocityMin != (math3d.Vec3{}) || e.AngularVelocityMax != (math3d.Vec3{})
+}
+
 func (e *Emitter3D) initRNG() {
 	if !e.seeded {
 		e.rng = rand.New(rand.NewPCG(e.Seed, pcgStream))
@@ -841,22 +1824,45 @@ func (e *Emitter3D) initRNG() {
 
 func (e *Emitter3D) ensureCap(want int) {
 	if cap(e.pos) >= want {
+		if e.Trail != nil && len(e.particleTrails) < cap(e.pos) {
+			next := make([]*particleTrail3D, cap(e.pos))
+			copy(next, e.particleTrails[:min(e.count, len(e.particleTrails))])
+			e.particleTrails = next
+		}
+		if e.subDepth > 0 && e.Space == SpaceLocal && len(e.anchorPos) < cap(e.pos) {
+			nextPos := make([]math3d.Vec3, cap(e.pos))
+			nextHas := make([]bool, cap(e.pos))
+			copy(nextPos, e.anchorPos[:min(e.count, len(e.anchorPos))])
+			copy(nextHas, e.hasAnchor[:min(e.count, len(e.hasAnchor))])
+			e.anchorPos = nextPos
+			e.hasAnchor = nextHas
+		}
 		return
 	}
 	newCap := max(want, e.maxParticles())
 	growVec3 := func(s []math3d.Vec3) []math3d.Vec3 {
 		next := make([]math3d.Vec3, newCap)
-		copy(next, s[:e.count])
+		copy(next, s[:min(e.count, len(s))])
 		return next
 	}
 	growF32 := func(s []float32) []float32 {
 		next := make([]float32, newCap)
-		copy(next, s[:e.count])
+		copy(next, s[:min(e.count, len(s))])
 		return next
 	}
 	growCol := func(s []core.Color) []core.Color {
 		next := make([]core.Color, newCap)
-		copy(next, s[:e.count])
+		copy(next, s[:min(e.count, len(s))])
+		return next
+	}
+	growQuat := func(s []math3d.Quat) []math3d.Quat {
+		next := make([]math3d.Quat, newCap)
+		copy(next, s[:min(e.count, len(s))])
+		return next
+	}
+	growI32 := func(s []int32) []int32 {
+		next := make([]int32, newCap)
+		copy(next, s[:min(e.count, len(s))])
 		return next
 	}
 	e.pos = growVec3(e.pos)
@@ -871,6 +1877,50 @@ func (e *Emitter3D) ensureCap(want int) {
 	e.rot = growF32(e.rot)
 	e.alpha = growF32(e.alpha)
 	e.color = growCol(e.color)
+	e.orient = growQuat(e.orient)
+	e.angVel = growVec3(e.angVel)
+	e.frameStart = growI32(e.frameStart)
+	e.frameIdx = growI32(e.frameIdx)
+
+	if e.Trail != nil || len(e.particleTrails) > 0 {
+		next := make([]*particleTrail3D, newCap)
+		copy(next, e.particleTrails[:min(e.count, len(e.particleTrails))])
+		e.particleTrails = next
+	}
+	if (e.subDepth > 0 && e.Space == SpaceLocal) || len(e.anchorPos) > 0 {
+		e.anchorPos = growVec3(e.anchorPos)
+		nextHas := make([]bool, newCap)
+		copy(nextHas, e.hasAnchor[:min(e.count, len(e.hasAnchor))])
+		e.hasAnchor = nextHas
+	}
+	if e.constSubStride > 0 {
+		need := newCap * e.constSubStride
+		next := make([]float32, need)
+		copy(next, e.subAcc[:min(e.count*e.constSubStride, len(e.subAcc))])
+		e.subAcc = next
+	}
+}
+
+func (e *Emitter3D) ensureConstSubAcc(constCount int) {
+	if constCount <= 0 {
+		return
+	}
+	needCap := max(cap(e.pos), e.maxParticles())
+	need := needCap * constCount
+	if e.constSubStride == constCount && len(e.subAcc) >= need {
+		return
+	}
+	next := make([]float32, need)
+	if e.constSubStride > 0 {
+		copyStride := min(e.constSubStride, constCount)
+		for i := range e.count {
+			for k := range copyStride {
+				next[i*constCount+k] = e.subAcc[i*e.constSubStride+k]
+			}
+		}
+	}
+	e.constSubStride = constCount
+	e.subAcc = next
 }
 
 func (e *Emitter3D) ensureSortScratch(n int) {
@@ -883,20 +1933,120 @@ func (e *Emitter3D) ensureSortScratch(n int) {
 	}
 }
 
-func (e *Emitter3D) emitBatch(n int) {
+func (e *Emitter3D) acquireTrail3D(maxPts int) *particleTrail3D {
+	if n := len(e.trailPool); n > 0 {
+		tr := e.trailPool[n-1]
+		e.trailPool[n-1] = nil
+		e.trailPool = e.trailPool[:n-1]
+		tr.reset(maxPts)
+		return tr
+	}
+	tr := &particleTrail3D{}
+	tr.reset(maxPts)
+	return tr
+}
+
+func (e *Emitter3D) releaseTrail3D(tr *particleTrail3D) {
+	if tr == nil {
+		return
+	}
+	tr.points = tr.points[:0]
+	if len(e.trailPool) < e.maxParticles()*2 {
+		e.trailPool = append(e.trailPool, tr)
+	}
+}
+
+func (e *Emitter3D) ensureChildEmitter3D(idx int, rule SubEmitterRule3D) *Emitter3D {
+	if len(e.children) < len(e.SubEmitters) {
+		next := make([]*Emitter3D, len(e.SubEmitters))
+		copy(next, e.children)
+		e.children = next
+	}
+	ch := e.children[idx]
+	if ch == nil {
+		cfg := rule.Config.clone()
+		if cfg.Seed == 0 {
+			cfg.Seed = e.Seed ^ (uint64(idx+1) * pcgStream)
+		}
+		ch = NewEmitter3D(cfg)
+		ch.subDepth = e.subDepth + 1
+		e.children[idx] = ch
+	}
+	return ch
+}
+
+func (e *Emitter3D) triggerSubEmitters3D(mode SubEmitterMode3D, worldPos, worldVel math3d.Vec3, budget *subEmitterBudget) {
+	if len(e.SubEmitters) == 0 || e.subDepth >= maxSubEmitterDepth3D {
+		return
+	}
+	for i := range e.SubEmitters {
+		rule := e.SubEmitters[i]
+		if rule.Mode != mode {
+			continue
+		}
+		e.triggerOneSubEmitter3D(i, rule, rule.amount(), worldPos, worldVel, budget)
+	}
+}
+
+func (e *Emitter3D) triggerOneSubEmitter3D(idx int, rule SubEmitterRule3D, amount int, worldPos, worldVel math3d.Vec3, budget *subEmitterBudget) {
+	if amount <= 0 || e.subDepth >= maxSubEmitterDepth3D {
+		return
+	}
+	ch := e.ensureChildEmitter3D(idx, rule)
+	room := ch.maxParticles() - ch.count
+	if amount > room {
+		amount = room
+	}
+	if budget != nil {
+		bRoom := budget.limit - budget.total
+		if amount > bRoom {
+			amount = bRoom
+		}
+	}
+	if amount <= 0 {
+		return
+	}
+	ch.Position = worldPos
+	ch.sorted = false
+	inherit := rule.InheritVelocity
+	if isBadFloat(inherit) {
+		inherit = 0
+	}
+	iv := worldVel.Scale(inherit)
+	ch.emitBatchWithBudget(amount, iv, ch.Space == SpaceLocal, worldPos, budget)
+}
+
+func (e *Emitter3D) emitBatchWithBudget(n int, inheritWorldVel math3d.Vec3, anchorLocal bool, anchorOrigin math3d.Vec3, budget *subEmitterBudget) {
 	e.initRNG()
 	e.ensureCap(e.count + n)
 
+	constCount := 0
+	hasSubs := len(e.SubEmitters) > 0 && e.subDepth < maxSubEmitterDepth3D
+	if hasSubs {
+		for i := range e.SubEmitters {
+			if e.SubEmitters[i].Mode == SubEmitterConstant {
+				constCount++
+			}
+		}
+		if constCount > 0 {
+			e.ensureConstSubAcc(constCount)
+		}
+	}
+
 	side, dir, fwd := emitterBasis(e.Direction, e.Up)
 	isLocal := e.Space == SpaceLocal
-	var rotM math3d.Mat3
-	hasRot := false
-	if !isLocal {
-		rotM, hasRot = quatRotationMatrix(e.Rotation)
+	rotM, hasRot := quatRotationMatrix(e.Rotation)
+	var invRotM math3d.Mat3
+	if isLocal && hasRot {
+		invRotM = rotM.Transpose()
+	}
+	localInheritVel := inheritWorldVel
+	if isLocal && hasRot && inheritWorldVel != (math3d.Vec3{}) {
+		localInheritVel = invRotM.MulVec3(inheritWorldVel)
 	}
 
 	spread := e.Spread
-	if !(spread > 0) {
+	if !(spread > 0) || isBadFloat(spread) {
 		spread = 0
 	} else if spread > math.Pi {
 		spread = math.Pi
@@ -934,6 +2084,18 @@ func (e *Emitter3D) emitBatch(n int) {
 		sizeHi = sizeLo
 	}
 
+	hasAngVel := e.hasAngularVelocity()
+	hasFlipbook := e.Flipbook.Active()
+	totalFrames := e.Flipbook.TotalFrames()
+	hasTrail := e.Trail != nil
+	var trailMaxPts int
+	var trailMinDist float32
+	if hasTrail {
+		trailMaxPts = e.Trail.maxPoints()
+		trailMinDist = e.Trail.MinDistance
+	}
+
+	startIdx := e.count
 	for range n {
 		localOffset, shapeDir, hasShapeDir := e.Shape.sample(e.rng, side, dir, fwd)
 
@@ -957,12 +2119,14 @@ func (e *Emitter3D) emitBatch(n int) {
 		var pos math3d.Vec3
 		if isLocal {
 			pos = localOffset
+			vel = vel.Add(localInheritVel)
 		} else {
 			if hasRot {
 				localOffset = rotM.MulVec3(localOffset)
 				vel = rotM.MulVec3(vel)
 			}
 			pos = e.Position.Add(localOffset)
+			vel = vel.Add(inheritWorldVel)
 		}
 
 		lifeSec := e.nextLifetimeSec()
@@ -970,8 +2134,40 @@ func (e *Emitter3D) emitBatch(n int) {
 		iRot := randFloat32(e.rng, e.InitialRotationMin, e.InitialRotationMax)
 		rSpd := randFloat32(e.rng, e.RotationSpeedMin, e.RotationSpeedMax)
 
+		var av math3d.Vec3
+		if hasAngVel {
+			av = math3d.Vec3{
+				X: randFloat32(e.rng, e.AngularVelocityMin.X, e.AngularVelocityMax.X),
+				Y: randFloat32(e.rng, e.AngularVelocityMin.Y, e.AngularVelocityMax.Y),
+				Z: randFloat32(e.rng, e.AngularVelocityMin.Z, e.AngularVelocityMax.Z),
+			}
+		}
+
+		q := math3d.QuatIdentity()
+		if e.AlignToVelocity {
+			if vDir, ok := unitVec3(vel); ok {
+				q = quatFromToUp(vDir)
+				if iRot+rotAt0 != 0 {
+					q = math3d.QuatFromAxisAngle(vDir, iRot+rotAt0).Mul(q).Norm()
+				}
+			}
+		} else if iRot+rotAt0 != 0 {
+			q = math3d.QuatFromAxisAngle(math3d.Vec3Up(), iRot+rotAt0)
+		}
+
+		var fStart, fCur int32
+		if hasFlipbook {
+			if e.Flipbook.RandomStart && totalFrames > 1 {
+				fStart = int32(e.rng.IntN(totalFrames))
+			}
+			fCur = int32(e.Flipbook.FrameIndex(0, 0, int(fStart)))
+		}
+
 		idx := e.count
 		e.count++
+		if budget != nil {
+			budget.total++
+		}
 		e.pos[idx] = pos
 		e.vel[idx] = vel
 		e.age[idx] = 0
@@ -984,6 +2180,43 @@ func (e *Emitter3D) emitBatch(n int) {
 		e.rot[idx] = iRot + rotAt0
 		e.alpha[idx] = alphaAt0
 		e.color[idx] = colAt0
+		e.orient[idx] = q
+		e.angVel[idx] = av
+		e.frameStart[idx] = fStart
+		e.frameIdx[idx] = fCur
+
+		if len(e.anchorPos) > idx {
+			e.anchorPos[idx] = anchorOrigin
+			e.hasAnchor[idx] = anchorLocal
+		}
+		if e.constSubStride > 0 {
+			base := idx * e.constSubStride
+			for k := range e.constSubStride {
+				e.subAcc[base+k] = 0
+			}
+		}
+		if hasTrail {
+			tr := e.acquireTrail3D(trailMaxPts)
+			tr.addPoint(e.particleWorldPosAt(idx, rotM, hasRot), trailMaxPts, trailMinDist)
+			e.particleTrails[idx] = tr
+		}
+	}
+
+	if hasSubs {
+		hasStartRule := false
+		for i := range e.SubEmitters {
+			if e.SubEmitters[i].Mode == SubEmitterAtStart {
+				hasStartRule = true
+				break
+			}
+		}
+		if hasStartRule {
+			for idx := startIdx; idx < startIdx+n; idx++ {
+				wp := e.particleWorldPosAt(idx, rotM, hasRot)
+				wv := e.particleWorldVelAt(idx, rotM, hasRot)
+				e.triggerSubEmitters3D(SubEmitterAtStart, wp, wv, budget)
+			}
+		}
 	}
 }
 
@@ -1089,9 +2322,41 @@ func (s Shape3D) sample(rng *rand.Rand, side, dir, fwd math3d.Vec3) (offset, out
 		r := float64(s.radius)
 		return combineBasis(side, dir, fwd, float32(r*cosPhi), 0, float32(r*sinPhi)), math3d.Vec3{}, false
 
+	case shape3DPoints:
+		if s.points == nil || len(s.points.points) == 0 {
+			return math3d.Vec3{}, math3d.Vec3{}, false
+		}
+		idx := rng.IntN(len(s.points.points))
+		pt := s.points.points[idx]
+		if idx < len(s.points.normals) {
+			if n, ok := unitVec3(s.points.normals[idx]); ok {
+				return pt, n, true
+			}
+		}
+		return pt, math3d.Vec3{}, false
+
+	case shape3DMesh:
+		if s.mesh == nil || s.mesh.surface == nil {
+			return math3d.Vec3{}, math3d.Vec3{}, false
+		}
+		return s.mesh.surface.sample(rng)
+
 	default:
 		return math3d.Vec3{}, math3d.Vec3{}, false
 	}
+}
+
+func quatFromToUp(dir math3d.Vec3) math3d.Quat {
+	up := math3d.Vec3Up()
+	dot := up.Dot(dir)
+	if dot > 0.99999 {
+		return math3d.QuatIdentity()
+	}
+	if dot < -0.99999 {
+		return math3d.QuatFromAxisAngle(math3d.Vec3Right(), math.Pi)
+	}
+	axis := up.Cross(dir)
+	return math3d.Quat{X: axis.X, Y: axis.Y, Z: axis.Z, W: 1 + dot}.Norm()
 }
 
 func combineBasis(side, dir, fwd math3d.Vec3, lx, ly, lz float32) math3d.Vec3 {

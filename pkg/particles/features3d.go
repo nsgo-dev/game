@@ -1,0 +1,1612 @@
+package particles
+
+import (
+	"math"
+	"math/rand/v2"
+	"sort"
+
+	"github.com/nsgo-dev/game/pkg/math3d"
+)
+
+const (
+	maxSubEmitterDepth3D         = 4
+	defaultSubEmitterTotalBudget = 16384
+)
+
+// SubEmitterMode3D selects when a [SubEmitterRule3D] spawns child particles.
+type SubEmitterMode3D uint8
+
+const (
+	// SubEmitterAtStart fires when a parent particle is spawned ("atStart").
+	SubEmitterAtStart SubEmitterMode3D = iota
+	// SubEmitterAtEnd fires when a parent particle expires or is killed by collision ("atEnd").
+	SubEmitterAtEnd
+	// SubEmitterAtCollision fires when a parent particle collides with a [Collider3D] ("atCollision").
+	SubEmitterAtCollision
+	// SubEmitterConstant emits continuously from live parent particles at Frequency Hz ("constant").
+	SubEmitterConstant
+)
+
+// String returns the canonical string name of the 3D sub-emitter mode.
+func (m SubEmitterMode3D) String() string {
+	switch m {
+	case SubEmitterAtEnd:
+		return "atEnd"
+	case SubEmitterAtCollision:
+		return "atCollision"
+	case SubEmitterConstant:
+		return "constant"
+	default:
+		return "atStart"
+	}
+}
+
+// SubEmitterRule3D configures a child [Emitter3D] triggered by parent particle events.
+type SubEmitterRule3D struct {
+	// Mode selects when child particles are emitted: SubEmitterAtStart, SubEmitterAtEnd, SubEmitterAtCollision, or SubEmitterConstant.
+	Mode SubEmitterMode3D
+	// Config configures the child emitter spawned by this rule.
+	Config Emitter3DConfig
+	// Amount is how many child particles emit per trigger (or per constant tick); defaults to 1 when <= 0.
+	Amount int
+	// Frequency is the emission rate in Hz per live parent particle when Mode is SubEmitterConstant; defaults to 1 when <= 0.
+	Frequency float32
+	// InheritVelocity adds InheritVelocity * parentWorldVelocity to each spawned child particle's initial velocity.
+	InheritVelocity float32
+}
+
+func (r SubEmitterRule3D) amount() int {
+	if r.Amount > 0 {
+		return r.Amount
+	}
+	return 1
+}
+
+func (r SubEmitterRule3D) frequency() float32 {
+	if r.Frequency > 0 && !isBadFloat(r.Frequency) {
+		return r.Frequency
+	}
+	return 1
+}
+
+func (r SubEmitterRule3D) clone() SubEmitterRule3D {
+	return SubEmitterRule3D{
+		Mode:            r.Mode,
+		Config:          r.Config.clone(),
+		Amount:          r.Amount,
+		Frequency:       r.Frequency,
+		InheritVelocity: r.InheritVelocity,
+	}
+}
+
+// subEmitterBudget tracks the shared total live particle count across a 3D emitter hierarchy.
+type subEmitterBudget struct {
+	limit int
+	total int
+}
+
+// Collider3DKind selects the geometry type of a [Collider3D].
+type Collider3DKind uint8
+
+const (
+	// Collider3DPlane is an infinite half-space defined by Position (a point on the plane) and Normal ("plane").
+	Collider3DPlane Collider3DKind = iota
+	// Collider3DBox is an oriented box centered at Position with full extents Size and optional Rotation ("box").
+	Collider3DBox
+	// Collider3DSphere is a sphere centered at Position with Radius ("sphere").
+	Collider3DSphere
+	// Collider3DSDF is a signed distance field backed by SDF (grid) or SDFFunc (callback) ("sdf").
+	Collider3DSDF
+	// Collider3DHeightField is a height field backed by HeightGrid or HeightField (e.g. *world3d.Heightmap) ("heightfield").
+	Collider3DHeightField
+	// Collider3DRaycast delegates swept particle collision to Raycast (e.g. physics3d raycasts) ("raycast").
+	Collider3DRaycast
+)
+
+// String returns the canonical string name of the 3D collider kind.
+func (k Collider3DKind) String() string {
+	switch k {
+	case Collider3DBox:
+		return "box"
+	case Collider3DSphere:
+		return "sphere"
+	case Collider3DSDF:
+		return "sdf"
+	case Collider3DHeightField:
+		return "heightfield"
+	case Collider3DRaycast:
+		return "raycast"
+	default:
+		return "plane"
+	}
+}
+
+// HeightField3D queries world-space terrain elevation and surface normal at (x, z).
+// *world3d.Heightmap satisfies this interface directly.
+type HeightField3D interface {
+	HeightAt(x, z float32) (float32, bool)
+	NormalAt(x, z float32) math3d.Vec3
+}
+
+// HeightGrid3D is a serializable regular-grid height field implementing [HeightField3D].
+type HeightGrid3D struct {
+	Origin      math3d.Vec3
+	CellSize    float32
+	HeightScale float32
+	Cols        int
+	Rows        int
+	Heights     []float32
+}
+
+func (h *HeightGrid3D) clone() *HeightGrid3D {
+	if h == nil {
+		return nil
+	}
+	out := *h
+	if len(h.Heights) > 0 {
+		out.Heights = append([]float32(nil), h.Heights...)
+	}
+	return &out
+}
+
+func (h *HeightGrid3D) valid() bool {
+	return h != nil && h.Cols >= 2 && h.Rows >= 2 &&
+		h.CellSize > 0 && !isBadFloat(h.CellSize) &&
+		!isBadFloat(h.HeightScale) &&
+		h.Origin.IsFinite() &&
+		len(h.Heights) >= h.Cols*h.Rows
+}
+
+func (h *HeightGrid3D) scale() float32 {
+	if h.HeightScale == 0 {
+		return 1
+	}
+	return h.HeightScale
+}
+
+func (h *HeightGrid3D) sample(col, row int) float32 {
+	if col < 0 {
+		col = 0
+	} else if col >= h.Cols {
+		col = h.Cols - 1
+	}
+	if row < 0 {
+		row = 0
+	} else if row >= h.Rows {
+		row = h.Rows - 1
+	}
+	v := h.Heights[row*h.Cols+col]
+	if isBadFloat(v) {
+		return h.Origin.Y
+	}
+	return h.Origin.Y + v*h.scale()
+}
+
+func (h *HeightGrid3D) cellCoords(x, z float32) (cx, cz int, fx, fz float32, ok bool) {
+	if isBadFloat(x) || isBadFloat(z) {
+		return 0, 0, 0, 0, false
+	}
+	gx := (x - h.Origin.X) / h.CellSize
+	gz := (z - h.Origin.Z) / h.CellSize
+	maxC := float32(h.Cols - 1)
+	maxR := float32(h.Rows - 1)
+	if gx < 0 || gz < 0 || gx > maxC || gz > maxR || isBadFloat(gx) || isBadFloat(gz) {
+		return 0, 0, 0, 0, false
+	}
+	cx = int(math.Floor(float64(gx)))
+	cz = int(math.Floor(float64(gz)))
+	if cx >= h.Cols-1 {
+		cx = h.Cols - 2
+	}
+	if cz >= h.Rows-1 {
+		cz = h.Rows - 2
+	}
+	fx = clamp01(gx - float32(cx))
+	fz = clamp01(gz - float32(cz))
+	return cx, cz, fx, fz, true
+}
+
+// HeightAt returns the barycentric triangle-interpolated world Y height at (x, z).
+func (h *HeightGrid3D) HeightAt(x, z float32) (float32, bool) {
+	if !h.valid() {
+		return 0, false
+	}
+	cx, cz, fx, fz, ok := h.cellCoords(x, z)
+	if !ok {
+		return 0, false
+	}
+	h00 := h.sample(cx, cz)
+	h10 := h.sample(cx+1, cz)
+	h01 := h.sample(cx, cz+1)
+	h11 := h.sample(cx+1, cz+1)
+	if fx+fz <= 1 {
+		return (1-fx-fz)*h00 + fx*h10 + fz*h01, true
+	}
+	return (1-fz)*h10 + (1-fx)*h01 + (fx+fz-1)*h11, true
+}
+
+// NormalAt returns the unit upward surface normal at (x, z).
+func (h *HeightGrid3D) NormalAt(x, z float32) math3d.Vec3 {
+	if !h.valid() {
+		return math3d.Vec3Up()
+	}
+	cx, cz, fx, fz, ok := h.cellCoords(x, z)
+	if !ok {
+		return math3d.Vec3Up()
+	}
+	h00 := h.sample(cx, cz)
+	h10 := h.sample(cx+1, cz)
+	h01 := h.sample(cx, cz+1)
+	h11 := h.sample(cx+1, cz+1)
+	invS := 1 / h.CellSize
+	var n math3d.Vec3
+	if fx+fz <= 1 {
+		n = math3d.Vec3{X: -(h10 - h00) * invS, Y: 1, Z: -(h01 - h00) * invS}
+	} else {
+		n = math3d.Vec3{X: -(h11 - h01) * invS, Y: 1, Z: -(h11 - h10) * invS}
+	}
+	if u, ok := unitVec3(n); ok {
+		return u
+	}
+	return math3d.Vec3Up()
+}
+
+// SDFGrid3D is a serializable 3D signed distance field over [Min, Max].
+// Negative values lie inside solid geometry, positive values outside.
+// Samples are laid out in X-major order: index = (z*SizeY + y)*SizeX + x.
+type SDFGrid3D struct {
+	Min       math3d.Vec3
+	Max       math3d.Vec3
+	SizeX     int
+	SizeY     int
+	SizeZ     int
+	Distances []float32
+}
+
+func (g *SDFGrid3D) clone() *SDFGrid3D {
+	if g == nil {
+		return nil
+	}
+	out := *g
+	if len(g.Distances) > 0 {
+		out.Distances = append([]float32(nil), g.Distances...)
+	}
+	return &out
+}
+
+func (g *SDFGrid3D) valid() bool {
+	if g == nil || g.SizeX < 2 || g.SizeY < 2 || g.SizeZ < 2 {
+		return false
+	}
+	if !g.Min.IsFinite() || !g.Max.IsFinite() {
+		return false
+	}
+	if !(g.Max.X > g.Min.X) || !(g.Max.Y > g.Min.Y) || !(g.Max.Z > g.Min.Z) {
+		return false
+	}
+	n := int64(g.SizeX) * int64(g.SizeY) * int64(g.SizeZ)
+	return n > 0 && int64(len(g.Distances)) >= n
+}
+
+func (g *SDFGrid3D) at(x, y, z int) float32 {
+	v := g.Distances[(z*g.SizeY+y)*g.SizeX+x]
+	if isBadFloat(v) {
+		return 1
+	}
+	return v
+}
+
+// Sample trilinearly interpolates the signed distance at p.
+// It returns (0, false) when p is outside [Min, Max] or g is invalid.
+func (g *SDFGrid3D) Sample(p math3d.Vec3) (float32, bool) {
+	if !g.valid() || !p.IsFinite() {
+		return 0, false
+	}
+	if p.X < g.Min.X || p.X > g.Max.X || p.Y < g.Min.Y || p.Y > g.Max.Y || p.Z < g.Min.Z || p.Z > g.Max.Z {
+		return 0, false
+	}
+	return g.sampleClamped(p), true
+}
+
+func (g *SDFGrid3D) sampleClamped(p math3d.Vec3) float32 {
+	ux := clamp01((p.X-g.Min.X)/(g.Max.X-g.Min.X)) * float32(g.SizeX-1)
+	uy := clamp01((p.Y-g.Min.Y)/(g.Max.Y-g.Min.Y)) * float32(g.SizeY-1)
+	uz := clamp01((p.Z-g.Min.Z)/(g.Max.Z-g.Min.Z)) * float32(g.SizeZ-1)
+
+	x0 := min(int(ux), g.SizeX-2)
+	y0 := min(int(uy), g.SizeY-2)
+	z0 := min(int(uz), g.SizeZ-2)
+	tx := ux - float32(x0)
+	ty := uy - float32(y0)
+	tz := uz - float32(z0)
+
+	c000 := g.at(x0, y0, z0)
+	c100 := g.at(x0+1, y0, z0)
+	c010 := g.at(x0, y0+1, z0)
+	c110 := g.at(x0+1, y0+1, z0)
+	c001 := g.at(x0, y0, z0+1)
+	c101 := g.at(x0+1, y0, z0+1)
+	c011 := g.at(x0, y0+1, z0+1)
+	c111 := g.at(x0+1, y0+1, z0+1)
+
+	c00 := c000 + (c100-c000)*tx
+	c10 := c010 + (c110-c010)*tx
+	c01 := c001 + (c101-c001)*tx
+	c11 := c011 + (c111-c011)*tx
+	c0 := c00 + (c10-c00)*ty
+	c1 := c01 + (c11-c01)*ty
+	return c0 + (c1-c0)*tz
+}
+
+// Normal estimates the outward unit surface gradient at p via central finite differences.
+func (g *SDFGrid3D) Normal(p math3d.Vec3) math3d.Vec3 {
+	if !g.valid() || !p.IsFinite() {
+		return math3d.Vec3Up()
+	}
+	ex := (g.Max.X - g.Min.X) / float32(g.SizeX-1) * 0.5
+	ey := (g.Max.Y - g.Min.Y) / float32(g.SizeY-1) * 0.5
+	ez := (g.Max.Z - g.Min.Z) / float32(g.SizeZ-1) * 0.5
+	dx := g.sampleClamped(math3d.Vec3{X: p.X + ex, Y: p.Y, Z: p.Z}) - g.sampleClamped(math3d.Vec3{X: p.X - ex, Y: p.Y, Z: p.Z})
+	dy := g.sampleClamped(math3d.Vec3{X: p.X, Y: p.Y + ey, Z: p.Z}) - g.sampleClamped(math3d.Vec3{X: p.X, Y: p.Y - ey, Z: p.Z})
+	dz := g.sampleClamped(math3d.Vec3{X: p.X, Y: p.Y, Z: p.Z + ez}) - g.sampleClamped(math3d.Vec3{X: p.X, Y: p.Y, Z: p.Z - ez})
+	if n, ok := unitVec3(math3d.Vec3{X: dx, Y: dy, Z: dz}); ok {
+		return n
+	}
+	return math3d.Vec3Up()
+}
+
+// Collider3D describes one 3D obstacle that particles collide against during [Emitter3D.Step].
+type Collider3D struct {
+	Kind     Collider3DKind
+	Position math3d.Vec3
+	Normal   math3d.Vec3
+	Size     math3d.Vec3
+	Radius   float32
+	Rotation math3d.Quat
+	Bounce   float32
+	Friction float32
+	Kill     bool
+
+	// SDF is an optional serializable 3D signed distance grid for Collider3DSDF.
+	SDF *SDFGrid3D
+	// SDFFunc is an optional runtime signed distance function for Collider3DSDF (negative = inside). Not serialized.
+	SDFFunc func(p math3d.Vec3) float32
+	// HeightGrid is an optional serializable height field for Collider3DHeightField.
+	HeightGrid *HeightGrid3D
+	// HeightField is an optional runtime height field for Collider3DHeightField (e.g. *world3d.Heightmap). Not serialized.
+	HeightField HeightField3D
+	// Raycast is an optional runtime swept collision callback for Collider3DRaycast (e.g. physics3d raycasts). Not serialized.
+	Raycast func(from, to math3d.Vec3, radius float32) (hit bool, hitPos, normal math3d.Vec3)
+}
+
+func (c Collider3D) clone() Collider3D {
+	out := c
+	out.SDF = c.SDF.clone()
+	out.HeightGrid = c.HeightGrid.clone()
+	return out
+}
+
+// PlaneCollider3D returns an infinite plane collider through point with outward normal.
+func PlaneCollider3D(point, normal math3d.Vec3, bounce, friction float32) Collider3D {
+	return Collider3D{
+		Kind:     Collider3DPlane,
+		Position: point,
+		Normal:   normal,
+		Bounce:   bounce,
+		Friction: friction,
+	}
+}
+
+// BoxCollider3D returns a box collider centered at center with full extents size.
+func BoxCollider3D(center, size math3d.Vec3, bounce, friction float32) Collider3D {
+	return Collider3D{
+		Kind:     Collider3DBox,
+		Position: center,
+		Size:     size,
+		Bounce:   bounce,
+		Friction: friction,
+	}
+}
+
+// SphereCollider3D returns a sphere collider centered at center with radius.
+func SphereCollider3D(center math3d.Vec3, radius, bounce, friction float32) Collider3D {
+	return Collider3D{
+		Kind:     Collider3DSphere,
+		Position: center,
+		Radius:   radius,
+		Bounce:   bounce,
+		Friction: friction,
+	}
+}
+
+// SDFCollider3D returns a collider backed by a runtime signed distance function (negative = inside).
+func SDFCollider3D(fn func(math3d.Vec3) float32, bounce, friction float32) Collider3D {
+	return Collider3D{
+		Kind:     Collider3DSDF,
+		SDFFunc:  fn,
+		Bounce:   bounce,
+		Friction: friction,
+	}
+}
+
+// SDFGridCollider3D returns a collider backed by a 3D signed distance grid.
+func SDFGridCollider3D(grid *SDFGrid3D, bounce, friction float32) Collider3D {
+	return Collider3D{
+		Kind:     Collider3DSDF,
+		SDF:      grid,
+		Bounce:   bounce,
+		Friction: friction,
+	}
+}
+
+// HeightFieldCollider3D returns a collider backed by a [HeightField3D] (such as *world3d.Heightmap or *HeightGrid3D).
+func HeightFieldCollider3D(hf HeightField3D, bounce, friction float32) Collider3D {
+	c := Collider3D{
+		Kind:     Collider3DHeightField,
+		Bounce:   bounce,
+		Friction: friction,
+	}
+	if hg, ok := hf.(*HeightGrid3D); ok {
+		c.HeightGrid = hg
+	} else {
+		c.HeightField = hf
+	}
+	return c
+}
+
+// RaycastCollider3D returns a collider backed by a custom swept raycast callback (such as physics3d.World.Raycast).
+func RaycastCollider3D(fn func(from, to math3d.Vec3, radius float32) (hit bool, hitPos, normal math3d.Vec3), bounce, friction float32) Collider3D {
+	return Collider3D{
+		Kind:     Collider3DRaycast,
+		Raycast:  fn,
+		Bounce:   bounce,
+		Friction: friction,
+	}
+}
+
+// resolve tests and resolves a particle moving from prev to cur with particle radius.
+func (c *Collider3D) resolve(prev, cur math3d.Vec3, radius float32) (hit bool, hitPos, normal math3d.Vec3) {
+	if !prev.IsFinite() || !cur.IsFinite() || isBadFloat(radius) {
+		return false, cur, math3d.Vec3{}
+	}
+	if radius < 0 {
+		radius = 0
+	}
+	switch c.Kind {
+	case Collider3DPlane:
+		return c.resolvePlane(prev, cur, radius)
+	case Collider3DBox:
+		return c.resolveBox(prev, cur, radius)
+	case Collider3DSphere:
+		return c.resolveSphere(prev, cur, radius)
+	case Collider3DSDF:
+		return c.resolveSDF(prev, cur, radius)
+	case Collider3DHeightField:
+		return c.resolveHeightField(prev, cur, radius)
+	case Collider3DRaycast:
+		if c.Raycast == nil {
+			return false, cur, math3d.Vec3{}
+		}
+		h, hp, hn := c.Raycast(prev, cur, radius)
+		if !h || !hp.IsFinite() {
+			return false, cur, math3d.Vec3{}
+		}
+		un, ok := unitVec3(hn)
+		if !ok {
+			un = math3d.Vec3Up()
+		}
+		return true, hp, un
+	default:
+		return false, cur, math3d.Vec3{}
+	}
+}
+
+func (c *Collider3D) resolvePlane(prev, cur math3d.Vec3, radius float32) (bool, math3d.Vec3, math3d.Vec3) {
+	if !c.Position.IsFinite() {
+		return false, cur, math3d.Vec3{}
+	}
+	n, ok := unitVec3(c.Normal)
+	if !ok {
+		n = math3d.Vec3Up()
+	}
+	dPrev := prev.Sub(c.Position).Dot(n) - radius
+	dCur := cur.Sub(c.Position).Dot(n) - radius
+	if dCur > 0 {
+		return false, cur, math3d.Vec3{}
+	}
+	if dPrev >= 0 && dPrev > dCur {
+		denom := dPrev - dCur
+		t := float32(0)
+		if denom > 1e-12 {
+			t = clamp01(dPrev / denom)
+		}
+		hp := prev.Add(cur.Sub(prev).Scale(t))
+		// Snap cleanly onto the plane offset by radius to avoid float drift.
+		corr := radius - hp.Sub(c.Position).Dot(n)
+		hp = hp.Add(n.Scale(corr))
+		return true, hp, n
+	}
+	// Already below or on plane: push out along normal.
+	return true, cur.Add(n.Scale(-dCur)), n
+}
+
+func (c *Collider3D) resolveSphere(prev, cur math3d.Vec3, radius float32) (bool, math3d.Vec3, math3d.Vec3) {
+	if !c.Position.IsFinite() || !(c.Radius > 0) || isBadFloat(c.Radius) {
+		return false, cur, math3d.Vec3{}
+	}
+	r := c.Radius + radius
+	rSq := r * r
+	delta := cur.Sub(c.Position)
+	distSq := delta.LenSq()
+	if distSq <= rSq {
+		if n, ok := unitVec3(delta); ok {
+			return true, c.Position.Add(n.Scale(r)), n
+		}
+		if n, ok := unitVec3(prev.Sub(cur)); ok {
+			return true, c.Position.Add(n.Scale(r)), n
+		}
+		n := math3d.Vec3Up()
+		return true, c.Position.Add(n.Scale(r)), n
+	}
+
+	// Swept segment vs sphere to avoid tunneling.
+	seg := cur.Sub(prev)
+	a := seg.LenSq()
+	if a > degenerateVec3LenSq {
+		f := prev.Sub(c.Position)
+		cc := f.LenSq() - rSq
+		if cc > 0 {
+			b := 2 * f.Dot(seg)
+			disc := b*b - 4*a*cc
+			if disc >= 0 {
+				t := (-b - float32(math.Sqrt(float64(disc)))) / (2 * a)
+				if t >= 0 && t <= 1 {
+					hp := prev.Add(seg.Scale(t))
+					n, ok := unitVec3(hp.Sub(c.Position))
+					if !ok {
+						n = math3d.Vec3Up()
+					}
+					return true, c.Position.Add(n.Scale(r)), n
+				}
+			}
+		}
+	}
+	return false, cur, math3d.Vec3{}
+}
+
+func (c *Collider3D) resolveBox(prev, cur math3d.Vec3, radius float32) (bool, math3d.Vec3, math3d.Vec3) {
+	if !c.Position.IsFinite() || !c.Size.IsFinite() {
+		return false, cur, math3d.Vec3{}
+	}
+	hx, hy, hz := c.Size.X*0.5, c.Size.Y*0.5, c.Size.Z*0.5
+	if !(hx > 0 && hy > 0 && hz > 0) {
+		return false, cur, math3d.Vec3{}
+	}
+
+	rotM, hasRot := quatRotationMatrix(c.Rotation)
+	lPrev := prev.Sub(c.Position)
+	lCur := cur.Sub(c.Position)
+	if hasRot {
+		invM := rotM.Transpose()
+		lPrev = invM.MulVec3(lPrev)
+		lCur = invM.MulVec3(lCur)
+	}
+
+	hit, lHit, lNorm := resolveAABB3D(hx, hy, hz, lPrev, lCur, radius)
+	if !hit {
+		return false, cur, math3d.Vec3{}
+	}
+	if hasRot {
+		lHit = rotM.MulVec3(lHit)
+		lNorm = rotM.MulVec3(lNorm)
+	}
+	if u, ok := unitVec3(lNorm); ok {
+		lNorm = u
+	} else {
+		lNorm = math3d.Vec3Up()
+	}
+	return true, c.Position.Add(lHit), lNorm
+}
+
+func resolveAABB3D(hx, hy, hz float32, prev, cur math3d.Vec3, radius float32) (bool, math3d.Vec3, math3d.Vec3) {
+	ex, ey, ez := hx+radius, hy+radius, hz+radius
+
+	clamped := math3d.Vec3{
+		X: clampRange(cur.X, -hx, hx),
+		Y: clampRange(cur.Y, -hy, hy),
+		Z: clampRange(cur.Z, -hz, hz),
+	}
+	delta := cur.Sub(clamped)
+	distSq := delta.LenSq()
+	insideCore := cur.X > -hx && cur.X < hx && cur.Y > -hy && cur.Y < hy && cur.Z > -hz && cur.Z < hz
+
+	if !insideCore && distSq <= radius*radius {
+		if distSq > degenerateVec3LenSq {
+			n, _ := unitVec3(delta)
+			return true, clamped.Add(n.Scale(radius)), n
+		}
+		if h, hp, hn := slabIntersect3D(ex, ey, ez, prev, cur); h {
+			return true, hp, hn
+		}
+		return pushOutAABB3D(ex, ey, ez, cur)
+	}
+
+	if insideCore {
+		if h, hp, hn := slabIntersect3D(ex, ey, ez, prev, cur); h {
+			return true, hp, hn
+		}
+		return pushOutAABB3D(ex, ey, ez, cur)
+	}
+
+	// Swept test to prevent tunneling through thin boxes.
+	if prev != cur {
+		if h, hp, hn := slabIntersect3D(ex, ey, ez, prev, cur); h {
+			return true, hp, hn
+		}
+	}
+	return false, cur, math3d.Vec3{}
+}
+
+func slabIntersect3D(ex, ey, ez float32, prev, cur math3d.Vec3) (bool, math3d.Vec3, math3d.Vec3) {
+	if prev.X > -ex && prev.X < ex && prev.Y > -ey && prev.Y < ey && prev.Z > -ez && prev.Z < ez {
+		return false, cur, math3d.Vec3{}
+	}
+	d := cur.Sub(prev)
+	tMin := float32(0)
+	tMax := float32(1)
+	var hitN math3d.Vec3
+
+	checkAxis := func(p, dp, ext float32, axis int) bool {
+		if dp == 0 {
+			return p >= -ext && p <= ext
+		}
+		invD := 1 / dp
+		t1 := (-ext - p) * invD
+		t2 := (ext - p) * invD
+		sign := float32(-1)
+		if t1 > t2 {
+			t1, t2 = t2, t1
+			sign = 1
+		}
+		if t1 > tMin {
+			tMin = t1
+			switch axis {
+			case 0:
+				hitN = math3d.Vec3{X: sign}
+			case 1:
+				hitN = math3d.Vec3{Y: sign}
+			default:
+				hitN = math3d.Vec3{Z: sign}
+			}
+		}
+		if t2 < tMax {
+			tMax = t2
+		}
+		return tMin <= tMax
+	}
+
+	if !checkAxis(prev.X, d.X, ex, 0) || !checkAxis(prev.Y, d.Y, ey, 1) || !checkAxis(prev.Z, d.Z, ez, 2) {
+		return false, cur, math3d.Vec3{}
+	}
+	if hitN == (math3d.Vec3{}) {
+		switch {
+		case prev.X <= -ex && d.X > 0:
+			hitN = math3d.Vec3{X: -1}
+		case prev.X >= ex && d.X < 0:
+			hitN = math3d.Vec3{X: 1}
+		case prev.Y <= -ey && d.Y > 0:
+			hitN = math3d.Vec3{Y: -1}
+		case prev.Y >= ey && d.Y < 0:
+			hitN = math3d.Vec3{Y: 1}
+		case prev.Z <= -ez && d.Z > 0:
+			hitN = math3d.Vec3{Z: -1}
+		case prev.Z >= ez && d.Z < 0:
+			hitN = math3d.Vec3{Z: 1}
+		default:
+			return false, cur, math3d.Vec3{}
+		}
+	}
+	return true, prev.Add(d.Scale(tMin)), hitN
+}
+
+func pushOutAABB3D(ex, ey, ez float32, p math3d.Vec3) (bool, math3d.Vec3, math3d.Vec3) {
+	dNegX := p.X + ex
+	dPosX := ex - p.X
+	dNegY := p.Y + ey
+	dPosY := ey - p.Y
+	dNegZ := p.Z + ez
+	dPosZ := ez - p.Z
+
+	best := dNegX
+	hp := math3d.Vec3{X: -ex, Y: p.Y, Z: p.Z}
+	hn := math3d.Vec3{X: -1}
+
+	if dPosX < best {
+		best = dPosX
+		hp = math3d.Vec3{X: ex, Y: p.Y, Z: p.Z}
+		hn = math3d.Vec3{X: 1}
+	}
+	if dNegY < best {
+		best = dNegY
+		hp = math3d.Vec3{X: p.X, Y: -ey, Z: p.Z}
+		hn = math3d.Vec3{Y: -1}
+	}
+	if dPosY < best {
+		best = dPosY
+		hp = math3d.Vec3{X: p.X, Y: ey, Z: p.Z}
+		hn = math3d.Vec3{Y: 1}
+	}
+	if dNegZ < best {
+		best = dNegZ
+		hp = math3d.Vec3{X: p.X, Y: p.Y, Z: -ez}
+		hn = math3d.Vec3{Z: -1}
+	}
+	if dPosZ < best {
+		hp = math3d.Vec3{X: p.X, Y: p.Y, Z: ez}
+		hn = math3d.Vec3{Z: 1}
+	}
+	return true, hp, hn
+}
+
+func (c *Collider3D) resolveSDF(prev, cur math3d.Vec3, radius float32) (bool, math3d.Vec3, math3d.Vec3) {
+	if c.SDFFunc != nil {
+		dCur := c.SDFFunc(cur)
+		if isBadFloat(dCur) {
+			return false, cur, math3d.Vec3{}
+		}
+		if dCur <= radius {
+			// Refine contact via bisection when prev was outside.
+			hp := cur
+			dPrev := c.SDFFunc(prev)
+			if !isBadFloat(dPrev) && dPrev > radius {
+				lo, hi := float32(0), float32(1)
+				seg := cur.Sub(prev)
+				for range 6 {
+					mid := 0.5 * (lo + hi)
+					dm := c.SDFFunc(prev.Add(seg.Scale(mid)))
+					if isBadFloat(dm) {
+						break
+					}
+					if dm > radius {
+						lo = mid
+					} else {
+						hi = mid
+					}
+				}
+				hp = prev.Add(seg.Scale(lo))
+			}
+			n := sdfFuncNormal(c.SDFFunc, hp)
+			dh := c.SDFFunc(hp)
+			if !isBadFloat(dh) && dh < radius {
+				hp = hp.Add(n.Scale(radius - dh))
+			}
+			return true, hp, n
+		}
+		return false, cur, math3d.Vec3{}
+	}
+
+	if c.SDF != nil && c.SDF.valid() {
+		dCur, ok := c.SDF.Sample(cur)
+		if !ok || isBadFloat(dCur) || dCur > radius {
+			return false, cur, math3d.Vec3{}
+		}
+		hp := cur
+		if dPrev, okP := c.SDF.Sample(prev); okP && !isBadFloat(dPrev) && dPrev > radius {
+			lo, hi := float32(0), float32(1)
+			seg := cur.Sub(prev)
+			for range 6 {
+				mid := 0.5 * (lo + hi)
+				dm, okM := c.SDF.Sample(prev.Add(seg.Scale(mid)))
+				if !okM || isBadFloat(dm) {
+					break
+				}
+				if dm > radius {
+					lo = mid
+				} else {
+					hi = mid
+				}
+			}
+			hp = prev.Add(seg.Scale(lo))
+		}
+		n := c.SDF.Normal(hp)
+		if dh, okH := c.SDF.Sample(hp); okH && !isBadFloat(dh) && dh < radius {
+			hp = hp.Add(n.Scale(radius - dh))
+		}
+		return true, hp, n
+	}
+
+	return false, cur, math3d.Vec3{}
+}
+
+func sdfFuncNormal(fn func(math3d.Vec3) float32, p math3d.Vec3) math3d.Vec3 {
+	const eps = float32(1e-3)
+	dx := fn(math3d.Vec3{X: p.X + eps, Y: p.Y, Z: p.Z}) - fn(math3d.Vec3{X: p.X - eps, Y: p.Y, Z: p.Z})
+	dy := fn(math3d.Vec3{X: p.X, Y: p.Y + eps, Z: p.Z}) - fn(math3d.Vec3{X: p.X, Y: p.Y - eps, Z: p.Z})
+	dz := fn(math3d.Vec3{X: p.X, Y: p.Y, Z: p.Z + eps}) - fn(math3d.Vec3{X: p.X, Y: p.Y, Z: p.Z - eps})
+	if n, ok := unitVec3(math3d.Vec3{X: dx, Y: dy, Z: dz}); ok {
+		return n
+	}
+	return math3d.Vec3Up()
+}
+
+func (c *Collider3D) resolveHeightField(prev, cur math3d.Vec3, radius float32) (bool, math3d.Vec3, math3d.Vec3) {
+	hf := c.HeightField
+	if hf == nil && c.HeightGrid != nil {
+		hf = c.HeightGrid
+	}
+	if hf == nil {
+		return false, cur, math3d.Vec3{}
+	}
+	hCur, ok := hf.HeightAt(cur.X, cur.Z)
+	if !ok || isBadFloat(hCur) {
+		return false, cur, math3d.Vec3{}
+	}
+	if cur.Y-radius > hCur {
+		return false, cur, math3d.Vec3{}
+	}
+	hp := math3d.Vec3{X: cur.X, Y: hCur + radius, Z: cur.Z}
+	if hPrev, okP := hf.HeightAt(prev.X, prev.Z); okP && !isBadFloat(hPrev) && prev.Y-radius > hPrev {
+		lo, hi := float32(0), float32(1)
+		seg := cur.Sub(prev)
+		for range 6 {
+			mid := 0.5 * (lo + hi)
+			mp := prev.Add(seg.Scale(mid))
+			hm, okM := hf.HeightAt(mp.X, mp.Z)
+			if !okM || isBadFloat(hm) {
+				break
+			}
+			if mp.Y-radius > hm {
+				lo = mid
+			} else {
+				hi = mid
+			}
+		}
+		hp = prev.Add(seg.Scale(lo))
+		if hh, okH := hf.HeightAt(hp.X, hp.Z); okH && !isBadFloat(hh) && hp.Y < hh+radius {
+			hp.Y = hh + radius
+		}
+	}
+	n, okN := unitVec3(hf.NormalAt(hp.X, hp.Z))
+	if !okN {
+		n = math3d.Vec3Up()
+	}
+	return true, hp, n
+}
+
+// Attractor3DKind selects the influence volume and force field of an [Attractor3D].
+type Attractor3DKind uint8
+
+const (
+	// Attractor3DSphere attracts particles within Radius of Position ("sphere").
+	Attractor3DSphere Attractor3DKind = iota
+	// Attractor3DBox attracts particles inside an oriented box of full extents Size centered at Position ("box").
+	Attractor3DBox
+	// Attractor3DVectorField accelerates particles using a 3D vector field grid or callback ("vectorField").
+	Attractor3DVectorField
+)
+
+// String returns the canonical string name of the 3D attractor kind.
+func (k Attractor3DKind) String() string {
+	switch k {
+	case Attractor3DBox:
+		return "box"
+	case Attractor3DVectorField:
+		return "vectorField"
+	default:
+		return "sphere"
+	}
+}
+
+// VectorField3D is a serializable regular 3D vector grid sampled trilinearly over [Min, Max].
+// Vectors are laid out in X-major order: index = (z*SizeY + y)*SizeX + x.
+type VectorField3D struct {
+	Min     math3d.Vec3
+	Max     math3d.Vec3
+	SizeX   int
+	SizeY   int
+	SizeZ   int
+	Vectors []math3d.Vec3
+}
+
+func (f *VectorField3D) clone() *VectorField3D {
+	if f == nil {
+		return nil
+	}
+	out := *f
+	if len(f.Vectors) > 0 {
+		out.Vectors = append([]math3d.Vec3(nil), f.Vectors...)
+	}
+	return &out
+}
+
+func (f *VectorField3D) valid() bool {
+	if f == nil || f.SizeX < 2 || f.SizeY < 2 || f.SizeZ < 2 {
+		return false
+	}
+	if !f.Min.IsFinite() || !f.Max.IsFinite() {
+		return false
+	}
+	if !(f.Max.X > f.Min.X) || !(f.Max.Y > f.Min.Y) || !(f.Max.Z > f.Min.Z) {
+		return false
+	}
+	n := int64(f.SizeX) * int64(f.SizeY) * int64(f.SizeZ)
+	return n > 0 && int64(len(f.Vectors)) >= n
+}
+
+func (f *VectorField3D) at(x, y, z int) math3d.Vec3 {
+	v := f.Vectors[(z*f.SizeY+y)*f.SizeX+x]
+	if !v.IsFinite() {
+		return math3d.Vec3{}
+	}
+	return v
+}
+
+// Sample trilinearly interpolates the vector field at p.
+func (f *VectorField3D) Sample(p math3d.Vec3) (math3d.Vec3, bool) {
+	if !f.valid() || !p.IsFinite() {
+		return math3d.Vec3{}, false
+	}
+	if p.X < f.Min.X || p.X > f.Max.X || p.Y < f.Min.Y || p.Y > f.Max.Y || p.Z < f.Min.Z || p.Z > f.Max.Z {
+		return math3d.Vec3{}, false
+	}
+	ux := clamp01((p.X-f.Min.X)/(f.Max.X-f.Min.X)) * float32(f.SizeX-1)
+	uy := clamp01((p.Y-f.Min.Y)/(f.Max.Y-f.Min.Y)) * float32(f.SizeY-1)
+	uz := clamp01((p.Z-f.Min.Z)/(f.Max.Z-f.Min.Z)) * float32(f.SizeZ-1)
+
+	x0 := min(int(ux), f.SizeX-2)
+	y0 := min(int(uy), f.SizeY-2)
+	z0 := min(int(uz), f.SizeZ-2)
+	tx := ux - float32(x0)
+	ty := uy - float32(y0)
+	tz := uz - float32(z0)
+
+	lerp3 := func(a, b math3d.Vec3, t float32) math3d.Vec3 {
+		return math3d.Vec3{X: a.X + (b.X-a.X)*t, Y: a.Y + (b.Y-a.Y)*t, Z: a.Z + (b.Z-a.Z)*t}
+	}
+	c00 := lerp3(f.at(x0, y0, z0), f.at(x0+1, y0, z0), tx)
+	c10 := lerp3(f.at(x0, y0+1, z0), f.at(x0+1, y0+1, z0), tx)
+	c01 := lerp3(f.at(x0, y0, z0+1), f.at(x0+1, y0, z0+1), tx)
+	c11 := lerp3(f.at(x0, y0+1, z0+1), f.at(x0+1, y0+1, z0+1), tx)
+	c0 := lerp3(c00, c10, ty)
+	c1 := lerp3(c01, c11, ty)
+	return lerp3(c0, c1, tz), true
+}
+
+// Attractor3D applies an attraction, repulsion, or vector-field acceleration to 3D particles inside its volume.
+type Attractor3D struct {
+	Kind           Attractor3DKind
+	Position       math3d.Vec3
+	Rotation       math3d.Quat
+	Radius         float32
+	Size           math3d.Vec3
+	Strength       float32
+	Attenuation    float32
+	Directionality float32
+	Direction      math3d.Vec3
+	VectorField    *VectorField3D
+	// VectorFieldFn is an optional runtime vector field callback for Attractor3DVectorField. Not serialized.
+	VectorFieldFn func(p math3d.Vec3) math3d.Vec3
+}
+
+func (a Attractor3D) clone() Attractor3D {
+	out := a
+	out.VectorField = a.VectorField.clone()
+	return out
+}
+
+// SphereAttractor3D returns a spherical attractor centered at pos with influence radius, strength, and falloff attenuation.
+func SphereAttractor3D(pos math3d.Vec3, radius, strength, attenuation float32) Attractor3D {
+	return Attractor3D{
+		Kind:        Attractor3DSphere,
+		Position:    pos,
+		Radius:      radius,
+		Strength:    strength,
+		Attenuation: attenuation,
+	}
+}
+
+// BoxAttractor3D returns a box attractor centered at pos with full extents size, strength, and falloff attenuation.
+func BoxAttractor3D(pos, size math3d.Vec3, strength, attenuation float32) Attractor3D {
+	return Attractor3D{
+		Kind:        Attractor3DBox,
+		Position:    pos,
+		Size:        size,
+		Strength:    strength,
+		Attenuation: attenuation,
+	}
+}
+
+// VectorFieldAttractor3D returns a vector-field attractor backed by field.
+func VectorFieldAttractor3D(pos, size math3d.Vec3, field *VectorField3D, strength float32) Attractor3D {
+	return Attractor3D{
+		Kind:        Attractor3DVectorField,
+		Position:    pos,
+		Size:        size,
+		VectorField: field,
+		Strength:    strength,
+	}
+}
+
+func (a *Attractor3D) accel(worldPos math3d.Vec3) math3d.Vec3 {
+	if a.Strength == 0 || isBadFloat(a.Strength) || !worldPos.IsFinite() || !a.Position.IsFinite() {
+		return math3d.Vec3{}
+	}
+	attExp := a.Attenuation
+	if isBadFloat(attExp) || attExp < 0 {
+		attExp = 0
+	}
+	dirWeight := clamp01(a.Directionality)
+	if isBadFloat(a.Directionality) {
+		dirWeight = 0
+	}
+	rotM, hasRot := quatRotationMatrix(a.Rotation)
+	dirAxis, okDir := unitVec3(a.Direction)
+	if !okDir {
+		dirAxis = math3d.Vec3Forward() // -Z default, matching Godot GPUParticlesAttractor3D
+	}
+	if hasRot {
+		dirAxis = rotM.MulVec3(dirAxis)
+	}
+
+	attFactor := func(normDist float32) float32 {
+		rem := clamp01(1 - normDist)
+		if attExp == 0 {
+			return 1
+		}
+		if attExp == 1 {
+			return rem
+		}
+		return float32(math.Pow(float64(rem), float64(attExp)))
+	}
+
+	switch a.Kind {
+	case Attractor3DSphere:
+		if !(a.Radius > 0) || isBadFloat(a.Radius) {
+			return math3d.Vec3{}
+		}
+		delta := a.Position.Sub(worldPos)
+		distSq := delta.LenSq()
+		if distSq >= a.Radius*a.Radius {
+			return math3d.Vec3{}
+		}
+		dist := float32(math.Sqrt(float64(distSq)))
+		var rDir math3d.Vec3
+		if dist > 1e-6 {
+			rDir = delta.Scale(1 / dist)
+		}
+		s := a.Strength * attFactor(dist/a.Radius)
+		fDir := rDir.Scale(1 - dirWeight).Add(dirAxis.Scale(dirWeight))
+		return fDir.Scale(s)
+
+	case Attractor3DBox:
+		if !a.Size.IsFinite() {
+			return math3d.Vec3{}
+		}
+		hx, hy, hz := a.Size.X*0.5, a.Size.Y*0.5, a.Size.Z*0.5
+		if !(hx > 0 && hy > 0 && hz > 0) {
+			return math3d.Vec3{}
+		}
+		rel := worldPos.Sub(a.Position)
+		local := rel
+		if hasRot {
+			local = rotM.Transpose().MulVec3(rel)
+		}
+		ax := float32(math.Abs(float64(local.X)))
+		ay := float32(math.Abs(float64(local.Y)))
+		az := float32(math.Abs(float64(local.Z)))
+		if ax > hx || ay > hy || az > hz {
+			return math3d.Vec3{}
+		}
+		normDist := max(ax/hx, max(ay/hy, az/hz))
+		var rDir math3d.Vec3
+		if u, ok := unitVec3(rel.Scale(-1)); ok {
+			rDir = u
+		}
+		s := a.Strength * attFactor(normDist)
+		fDir := rDir.Scale(1 - dirWeight).Add(dirAxis.Scale(dirWeight))
+		return fDir.Scale(s)
+
+	case Attractor3DVectorField:
+		// Optional bounding box attenuation when Size has positive extents.
+		att := float32(1)
+		local := worldPos
+		if a.Size.IsFinite() && a.Size.X > 0 && a.Size.Y > 0 && a.Size.Z > 0 {
+			hx, hy, hz := a.Size.X*0.5, a.Size.Y*0.5, a.Size.Z*0.5
+			rel := worldPos.Sub(a.Position)
+			if hasRot {
+				rel = rotM.Transpose().MulVec3(rel)
+			}
+			ax := float32(math.Abs(float64(rel.X)))
+			ay := float32(math.Abs(float64(rel.Y)))
+			az := float32(math.Abs(float64(rel.Z)))
+			if ax > hx || ay > hy || az > hz {
+				return math3d.Vec3{}
+			}
+			att = attFactor(max(ax/hx, max(ay/hy, az/hz)))
+			local = rel.Add(a.Position)
+		}
+		var fv math3d.Vec3
+		if a.VectorFieldFn != nil {
+			fv = a.VectorFieldFn(worldPos)
+			if !fv.IsFinite() {
+				return math3d.Vec3{}
+			}
+		} else if a.VectorField != nil {
+			v, ok := a.VectorField.Sample(local)
+			if !ok {
+				return math3d.Vec3{}
+			}
+			fv = v
+			if hasRot {
+				fv = rotM.MulVec3(fv)
+			}
+		} else {
+			return math3d.Vec3{}
+		}
+		return fv.Scale(a.Strength * att)
+
+	default:
+		return math3d.Vec3{}
+	}
+}
+
+// Turbulence3D applies deterministic seeded 3D curl-of-value-noise turbulence to live particles.
+type Turbulence3D struct {
+	// Strength scales the turbulence acceleration in world units per second squared; <= 0 disables turbulence.
+	Strength float32
+	// Scale controls spatial frequency in inverse world units; <= 0 defaults to 1.
+	Scale float32
+	// Speed shifts the noise field over elapsed time; 0 produces a static deterministic field.
+	Speed float32
+	// Seed mixes into Emitter3D.Seed for deterministic field variation.
+	Seed uint64
+}
+
+func (t Turbulence3D) active() bool {
+	return t.Strength > 0 && !isBadFloat(t.Strength) && !isBadFloat(t.Scale) && !isBadFloat(t.Speed)
+}
+
+func (t Turbulence3D) accel(p math3d.Vec3, elapsed float32, emitterSeed uint64) math3d.Vec3 {
+	if !t.active() || !p.IsFinite() || isBadFloat(elapsed) {
+		return math3d.Vec3{}
+	}
+	scale := t.Scale
+	if !(scale > 0) {
+		scale = 1
+	}
+	phase := elapsed * t.Speed
+	x := p.X*scale + phase
+	y := p.Y*scale + phase*0.73
+	z := p.Z*scale - phase*0.59
+	seed := emitterSeed ^ t.Seed ^ 0x9e3779b97f4a7c15
+	return curlValueNoise3D(x, y, z, seed).Scale(t.Strength)
+}
+
+// curlValueNoise3D computes a divergence-free 3D curl vector field from three seeded quintic value-noise potentials.
+// Each potential evaluates its exact analytical gradient in a single 8-corner lattice lookup.
+func curlValueNoise3D(x, y, z float32, seed uint64) math3d.Vec3 {
+	_, _, dXdy, dXdz := valueNoise3DGrad(x, y, z, seed)
+	_, dYdx, _, dYdz := valueNoise3DGrad(x+31.416, y-47.853, z+12.793, seed^0xbf58476d1ce4e5b9)
+	_, dZdx, dZdy, _ := valueNoise3DGrad(x-23.191, y+19.627, z-37.319, seed^0x94d049bb133111eb)
+	return math3d.Vec3{
+		X: dZdy - dYdz,
+		Y: dXdz - dZdx,
+		Z: dYdx - dXdy,
+	}
+}
+
+func valueNoise3DGrad(x, y, z float32, seed uint64) (val, gx, gy, gz float32) {
+	ix := fastFloor(x)
+	iy := fastFloor(y)
+	iz := fastFloor(z)
+	fx := x - float32(ix)
+	fy := y - float32(iy)
+	fz := z - float32(iz)
+
+	// Quintic Hermite fade f(t) = t^3(t(6t - 15) + 10) and exact derivative f'(t) = 30 t^2 (t - 1)^2.
+	u := fx * fx * fx * (fx*(fx*6-15) + 10)
+	v := fy * fy * fy * (fy*(fy*6-15) + 10)
+	w := fz * fz * fz * (fz*(fz*6-15) + 10)
+	du := 30 * fx * fx * (fx - 1) * (fx - 1)
+	dv := 30 * fy * fy * (fy - 1) * (fy - 1)
+	dw := 30 * fz * fz * (fz - 1) * (fz - 1)
+
+	a := hashLattice3D(ix, iy, iz, seed)
+	b := hashLattice3D(ix+1, iy, iz, seed)
+	c := hashLattice3D(ix, iy+1, iz, seed)
+	d := hashLattice3D(ix+1, iy+1, iz, seed)
+	e := hashLattice3D(ix, iy, iz+1, seed)
+	f := hashLattice3D(ix+1, iy, iz+1, seed)
+	g := hashLattice3D(ix, iy+1, iz+1, seed)
+	h := hashLattice3D(ix+1, iy+1, iz+1, seed)
+
+	k0 := a
+	k1 := b - a
+	k2 := c - a
+	k3 := e - a
+	k4 := a - b - c + d
+	k5 := a - c - e + g
+	k6 := a - b - e + f
+	k7 := -a + b + c - d + e - f - g + h
+
+	val = k0 + k1*u + k2*v + k3*w + k4*u*v + k5*v*w + k6*w*u + k7*u*v*w
+	gx = du * (k1 + k4*v + k6*w + k7*v*w)
+	gy = dv * (k2 + k5*w + k4*u + k7*w*u)
+	gz = dw * (k3 + k6*u + k5*v + k7*u*v)
+	return val, gx, gy, gz
+}
+
+// hashLattice3D deterministically maps integer lattice coordinates and a seed to [-1, 1].
+func hashLattice3D(x, y, z int, seed uint64) float32 {
+	h := seed ^ uint64(int64(x))*0x9e3779b185ebca87 ^ uint64(int64(y))*0xc2b2ae3d27d4eb4f ^ uint64(int64(z))*0x165667b19e3779f9
+	h ^= h >> 30
+	h *= 0xbf58476d1ce4e5b9
+	h ^= h >> 27
+	h *= 0x94d049bb133111eb
+	h ^= h >> 31
+	// Top 24 bits mapped linearly to [-1, 1].
+	return float32(h>>40)*(2.0/16777215.0) - 1.0
+}
+
+// Flipbook3D configures animated grid-atlas UV playback for 3D particles.
+type Flipbook3D struct {
+	// Columns is the horizontal frame count (HFrames); <= 1 means 1 column.
+	Columns int
+	// Rows is the vertical frame count (VFrames); <= 1 means 1 row.
+	Rows int
+	// FPS is the playback frame rate in frames per second. When <= 0, frames play linearly across each particle's lifetime [0, 1].
+	FPS float32
+	// Offset is the starting frame index offset (>= 0).
+	Offset float32
+	// Loop wraps frame indices modulo Columns*Rows instead of clamping at the last frame.
+	Loop bool
+	// RandomStart picks a deterministic random starting frame per particle from the emitter's PRNG.
+	RandomStart bool
+}
+
+// Active reports whether f subdivides the texture into more than one frame.
+func (f Flipbook3D) Active() bool {
+	return f.Columns > 1 || f.Rows > 1
+}
+
+func (f Flipbook3D) cols() int {
+	if f.Columns > 1 {
+		return f.Columns
+	}
+	return 1
+}
+
+func (f Flipbook3D) rows() int {
+	if f.Rows > 1 {
+		return f.Rows
+	}
+	return 1
+}
+
+// TotalFrames returns Columns * Rows (at least 1).
+func (f Flipbook3D) TotalFrames() int {
+	return f.cols() * f.rows()
+}
+
+// FrameIndex computes the frame index in [0, TotalFrames()-1] for a particle at ageSec and normalized age t in [0, 1].
+func (f Flipbook3D) FrameIndex(ageSec, normT float32, startFrame int) int {
+	total := f.TotalFrames()
+	if total <= 1 {
+		return 0
+	}
+	offset := f.Offset
+	if isBadFloat(offset) || offset < 0 {
+		offset = 0
+	}
+	var raw float64
+	if f.FPS > 0 && !isBadFloat(f.FPS) {
+		raw = float64(startFrame) + float64(offset) + float64(ageSec)*float64(f.FPS)
+	} else {
+		// Lifetime mode: span [0, total) across normalized age [0, 1].
+		raw = float64(startFrame) + float64(offset) + float64(clamp01(normT))*float64(total)
+	}
+	idx := int(math.Floor(raw))
+	if f.Loop {
+		idx %= total
+		if idx < 0 {
+			idx += total
+		}
+		return idx
+	}
+	if idx < 0 {
+		return 0
+	}
+	if idx >= total {
+		return total - 1
+	}
+	return idx
+}
+
+// UVRect returns (u0, v0, uScale, vScale) for frame index idx in row-major order (left-to-right, top-to-bottom).
+func (f Flipbook3D) UVRect(idx int) [4]float32 {
+	cols := f.cols()
+	rows := f.rows()
+	total := cols * rows
+	if total <= 1 {
+		return [4]float32{0, 0, 1, 1}
+	}
+	if idx < 0 {
+		idx = 0
+	} else if idx >= total {
+		idx = total - 1
+	}
+	col := idx % cols
+	row := idx / cols
+	uScale := 1 / float32(cols)
+	vScale := 1 / float32(rows)
+	return [4]float32{float32(col) * uScale, float32(row) * vScale, uScale, vScale}
+}
+
+// DrawPass3DKind selects how one draw pass of an [Emitter3D] renders particles.
+type DrawPass3DKind uint8
+
+const (
+	// DrawPass3DQuad draws particles as camera-facing or stretched billboard quads ("quad").
+	DrawPass3DQuad DrawPass3DKind = iota
+	// DrawPass3DMesh draws each particle as an instanced 3D mesh ("mesh").
+	DrawPass3DMesh
+	// DrawPass3DTrail draws each particle's ribbon or tube trail ("trail").
+	DrawPass3DTrail
+)
+
+// String returns the canonical string name of the 3D draw pass kind.
+func (k DrawPass3DKind) String() string {
+	switch k {
+	case DrawPass3DMesh:
+		return "mesh"
+	case DrawPass3DTrail:
+		return "trail"
+	default:
+		return "quad"
+	}
+}
+
+// DrawPass3D describes one rendering pass declared on an [Emitter3DConfig].
+type DrawPass3D struct {
+	Kind     DrawPass3DKind
+	MeshPath string
+	Material string
+}
+
+// shape3DPointsData is stored behind a pointer on Shape3D so Shape3D stays comparable.
+type shape3DPointsData struct {
+	points  []math3d.Vec3
+	normals []math3d.Vec3
+}
+
+func (d *shape3DPointsData) clone() *shape3DPointsData {
+	if d == nil {
+		return nil
+	}
+	out := &shape3DPointsData{}
+	if len(d.points) > 0 {
+		out.points = append([]math3d.Vec3(nil), d.points...)
+	}
+	if len(d.normals) > 0 {
+		out.normals = append([]math3d.Vec3(nil), d.normals...)
+	}
+	return out
+}
+
+type meshSurfaceTri struct {
+	a, b, c math3d.Vec3
+	normal  math3d.Vec3
+}
+
+// MeshSurface3D is a precomputed area-weighted triangle surface for deterministic O(log T) particle emission.
+// Construct one with [NewMeshSurface3D] or [EmitFromTriangles].
+type MeshSurface3D struct {
+	tris       []meshSurfaceTri
+	cdf        []float64
+	totalArea2 float64
+}
+
+// NewMeshSurface3D builds an area-weighted triangle sampler from vertex positions and optional triangle indices.
+// When indices is empty, every three consecutive positions form a triangle.
+// Degenerate (zero-area), non-finite, and out-of-range triangles are safely skipped.
+func NewMeshSurface3D(positions []math3d.Vec3, indices []uint32) *MeshSurface3D {
+	s := &MeshSurface3D{}
+	addTri := func(a, b, c math3d.Vec3) {
+		if !a.IsFinite() || !b.IsFinite() || !c.IsFinite() {
+			return
+		}
+		cross := b.Sub(a).Cross(c.Sub(a))
+		area2Sq := cross.LenSq()
+		if !(area2Sq > degenerateVec3LenSq) || isBadFloat(area2Sq) {
+			return
+		}
+		area2 := math.Sqrt(float64(area2Sq))
+		if math.IsNaN(area2) || math.IsInf(area2, 0) || !(area2 > 0) {
+			return
+		}
+		inv := float32(1 / area2)
+		n := math3d.Vec3{X: cross.X * inv, Y: cross.Y * inv, Z: cross.Z * inv}
+		s.totalArea2 += area2
+		s.tris = append(s.tris, meshSurfaceTri{a: a, b: b, c: c, normal: n})
+		s.cdf = append(s.cdf, s.totalArea2)
+	}
+
+	if len(indices) == 0 {
+		for i := 0; i+2 < len(positions); i += 3 {
+			addTri(positions[i], positions[i+1], positions[i+2])
+		}
+	} else {
+		nPos := uint32(len(positions))
+		for i := 0; i+2 < len(indices); i += 3 {
+			i0, i1, i2 := indices[i], indices[i+1], indices[i+2]
+			if i0 >= nPos || i1 >= nPos || i2 >= nPos {
+				continue
+			}
+			addTri(positions[i0], positions[i1], positions[i2])
+		}
+	}
+	return s
+}
+
+// TriangleCount returns the number of valid non-degenerate triangles in s.
+func (s *MeshSurface3D) TriangleCount() int {
+	if s == nil {
+		return 0
+	}
+	return len(s.tris)
+}
+
+// TotalArea returns the total surface area of all valid triangles in s.
+func (s *MeshSurface3D) TotalArea() float64 {
+	if s == nil {
+		return 0
+	}
+	return s.totalArea2 * 0.5
+}
+
+func (s *MeshSurface3D) sample(rng *rand.Rand) (pos, normal math3d.Vec3, ok bool) {
+	if s == nil || len(s.tris) == 0 || !(s.totalArea2 > 0) {
+		return math3d.Vec3{}, math3d.Vec3{}, false
+	}
+	u := rng.Float64() * s.totalArea2
+	idx := sort.SearchFloat64s(s.cdf, u)
+	if idx >= len(s.tris) {
+		idx = len(s.tris) - 1
+	}
+	tri := s.tris[idx]
+	// Uniform barycentric sampling over a triangle.
+	r1 := math.Sqrt(rng.Float64())
+	r2 := rng.Float64()
+	wA := float32(1 - r1)
+	wB := float32(r1 * (1 - r2))
+	wC := float32(r1 * r2)
+	pos = math3d.Vec3{
+		X: tri.a.X*wA + tri.b.X*wB + tri.c.X*wC,
+		Y: tri.a.Y*wA + tri.b.Y*wB + tri.c.Y*wC,
+		Z: tri.a.Z*wA + tri.b.Z*wB + tri.c.Z*wC,
+	}
+	return pos, tri.normal, true
+}
+
+// shape3DMeshData is stored behind a pointer on Shape3D so Shape3D stays comparable.
+type shape3DMeshData struct {
+	meshPath string
+	surface  *MeshSurface3D
+}
+
+func (d *shape3DMeshData) clone() *shape3DMeshData {
+	if d == nil {
+		return nil
+	}
+	return &shape3DMeshData{
+		meshPath: d.meshPath,
+		surface:  d.surface,
+	}
+}
+
+// Points3D returns a 3D emission shape that picks uniformly from an explicit set of local positions.
+// Empty or all-non-finite point slices safely emit at the emitter origin.
+func Points3D(points []math3d.Vec3) Shape3D {
+	pts := make([]math3d.Vec3, 0, len(points))
+	for _, p := range points {
+		if p.IsFinite() {
+			pts = append(pts, p)
+		}
+	}
+	return Shape3D{
+		kind:   shape3DPoints,
+		points: &shape3DPointsData{points: pts},
+	}
+}
+
+// PointsWithNormals3D returns a 3D emission shape that picks uniformly from an explicit set of local positions and emits along their corresponding normals.
+// If len(normals) != len(points), normals are omitted and emission falls back to the emitter Direction.
+func PointsWithNormals3D(points, normals []math3d.Vec3) Shape3D {
+	useNormals := len(normals) == len(points) && len(normals) > 0
+	pts := make([]math3d.Vec3, 0, len(points))
+	var norms []math3d.Vec3
+	if useNormals {
+		norms = make([]math3d.Vec3, 0, len(normals))
+	}
+	for i, p := range points {
+		if !p.IsFinite() {
+			continue
+		}
+		pts = append(pts, p)
+		if useNormals {
+			if n, ok := unitVec3(normals[i]); ok {
+				norms = append(norms, n)
+			} else {
+				norms = append(norms, math3d.Vec3{})
+			}
+		}
+	}
+	return Shape3D{
+		kind:   shape3DPoints,
+		points: &shape3DPointsData{points: pts, normals: norms},
+	}
+}
+
+// MeshSurface returns a 3D emission shape that emits uniformly (area-weighted) across surf's triangles along their outward face normals.
+func MeshSurface(surf *MeshSurface3D) Shape3D {
+	return Shape3D{
+		kind: shape3DMesh,
+		mesh: &shape3DMeshData{surface: surf},
+	}
+}
+
+// EmitFromTriangles returns a 3D emission shape that emits uniformly (area-weighted) across the triangles defined by positions and optional indices.
+func EmitFromTriangles(positions []math3d.Vec3, indices []uint32) Shape3D {
+	return MeshSurface(NewMeshSurface3D(positions, indices))
+}
+
+// MeshShape3D returns a 3D mesh emission shape carrying an optional serializable meshPath alongside a runtime surface sampler.
+func MeshShape3D(meshPath string, surf *MeshSurface3D) Shape3D {
+	return Shape3D{
+		kind: shape3DMesh,
+		mesh: &shape3DMeshData{meshPath: meshPath, surface: surf},
+	}
+}
+
+// Points returns a copy of the point set if s is a points shape, or nil otherwise.
+func (s Shape3D) Points() []math3d.Vec3 {
+	if s.kind != shape3DPoints || s.points == nil || len(s.points.points) == 0 {
+		return nil
+	}
+	return append([]math3d.Vec3(nil), s.points.points...)
+}
+
+// PointNormals returns a copy of the point normals if s is a points shape with normals, or nil otherwise.
+func (s Shape3D) PointNormals() []math3d.Vec3 {
+	if s.kind != shape3DPoints || s.points == nil || len(s.points.normals) == 0 {
+		return nil
+	}
+	return append([]math3d.Vec3(nil), s.points.normals...)
+}
+
+// MeshPath returns the serialized mesh path if s is a mesh shape, or "" otherwise.
+func (s Shape3D) MeshPath() string {
+	if s.kind != shape3DMesh || s.mesh == nil {
+		return ""
+	}
+	return s.mesh.meshPath
+}
+
+// Surface returns the precomputed [MeshSurface3D] if s is a mesh shape, or nil otherwise.
+func (s Shape3D) Surface() *MeshSurface3D {
+	if s.kind != shape3DMesh || s.mesh == nil {
+		return nil
+	}
+	return s.mesh.surface
+}
+
+func (s Shape3D) clone() Shape3D {
+	out := s
+	if s.points != nil {
+		out.points = s.points.clone()
+	}
+	if s.mesh != nil {
+		out.mesh = s.mesh.clone()
+	}
+	return out
+}

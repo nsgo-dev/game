@@ -1779,6 +1779,74 @@ params:
     color: "#ff8800ff"
 ```
 
+<!-- format: particles#3d -->
+### 3D particle emitter
+
+| Files | Version | Read and written by | Fields |
+| --- | --- | --- | --- |
+| `*.particles3d.yaml` (or any `.yaml` file the game loads for a 3D emitter) | `version: 1` | `particles.UnmarshalConfig3DYAML`, `particles.MarshalConfig3DYAML`; the same fields as JSON with `UnmarshalConfig3DJSON` and `MarshalConfig3DJSON` | [particles](particles.md#3d-gpu-friendly-particles); schema `https://nsgo.games/schemas/particles3d.v1.json` |
+
+```yaml
+version: 1
+position:
+  y: 1
+space: world
+shape:
+  kind: cone
+  radius: 0.3
+  angle: 0.4
+billboard: stretched
+blend: additive
+rate: 250
+maxParticles: 2048
+lifetimeMin: 400ms
+lifetimeMax: 900ms
+gravity:
+  y: -9.8
+flipbook:
+  columns: 4
+  rows: 4
+  fps: 16
+  loop: true
+colliders:
+  - kind: plane
+    normal:
+      y: 1
+    bounce: 0.6
+    friction: 0.2
+attractors:
+  - kind: sphere
+    position:
+      y: 2
+    radius: 5
+    strength: 3
+    attenuation: 1
+turbulence:
+  strength: 1.2
+  scale: 0.8
+  speed: 0.5
+trail:
+  mode: ribbon
+  maxPoints: 16
+  lifetime: 250ms
+  width: 0.08
+subEmitters:
+  - mode: atCollision
+    amount: 4
+    config:
+      space: world
+      shape:
+        kind: sphere
+        radius: 0.1
+      billboard: spherical
+      blend: additive
+      maxParticles: 512
+drawPasses:
+  - kind: quad
+  - kind: trail
+seed: 1377
+```
+
 <!-- format: skeletal -->
 ### Skeletal rig
 

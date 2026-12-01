@@ -365,6 +365,25 @@ sparks := particles.NewEmitter3D(particles.Emitter3DConfig{
 | `Box(width, height, depth)` | Uniformly inside a `width × height × depth` box centered on `Position`. |
 | `Cone(radius, angle)` | Uniformly on a base disk of `radius` perpendicular to `Direction`, firing outward up to half-angle `angle` (radians). |
 | `Ring3D(radius)` | Uniformly on a circle of `radius` perpendicular to `Direction`. |
+| `Points3D(points)` / `PointsWithNormals3D(points, normals)` | Uniformly picks from explicit local positions (and optional emission normals). |
+| `MeshSurface(surf)` / `EmitFromTriangles(pos, idx)` / `render3d.EmitFromMesh(mesh)` | Area-weighted uniform sampling across triangle surfaces along outward face normals; empty or degenerate meshes safely fall back to the origin. |
+
+### 3D forces, velocity curves, attractors, and turbulence
+
+- **Velocity-over-life curves (`FloatCurve`)**: `OrbitVelocity` rotates particles around `Direction` via Rodrigues rotation (preserving exact orbit radius), `RadialAccel` accelerates away from (or toward) the emitter origin, `TangentialAccel` accelerates perpendicular to radial direction and `Direction`, and `Damping` reduces speed linearly without reversing.
+- **Attractors (`Attractors []Attractor3D`)**: `SphereAttractor3D`, `BoxAttractor3D`, and `VectorFieldAttractor3D` (grid `VectorField3D` or runtime `VectorFieldFn`) with `Strength` (positive attracts, negative repels), `Attenuation` falloff exponent, and `Directionality` blend toward `Direction` (default `-Z`).
+- **Turbulence (`Turbulence Turbulence3D`)**: deterministic seeded divergence-free 3D curl of quintic value noise (`Strength`, `Scale`, `Speed`, `Seed`).
+
+### 3D collisions and sub-emitters
+
+- **Collisions (`Colliders []Collider3D`, `CollisionRadius`)**: swept collision against `PlaneCollider3D`, `BoxCollider3D` (axis-aligned or rotated), `SphereCollider3D`, `SDFCollider3D` / `SDFGridCollider3D`, `HeightFieldCollider3D` (satisfied directly by `*world3d.Heightmap` or serializable `*HeightGrid3D`), and `RaycastCollider3D` (for `physics3d` raycasts) with `Bounce`, `Friction`, and `Kill`.
+- **Sub-emitters (`SubEmitters []SubEmitterRule3D`)**: spawn child 3D emitters on `SubEmitterAtStart` (`atStart`), `SubEmitterAtEnd` (`atEnd`), `SubEmitterAtCollision` (`atCollision`), or continuously while parent particles live via `SubEmitterConstant` (`constant`, at `Frequency` Hz), with `Amount` and `InheritVelocity`. Recursion is capped at depth 4 and total live particles across the hierarchy are bounded by `MaxTotalParticles` (or a safe default budget). `SpaceLocal` sub-emitters anchor each trigger burst at its own trigger point. `TotalCount()` returns own + recursive child particles, and `AppendInstances` / `AppendFlipbookInstances` / `AppendMeshInstances` / `AppendTrailVertices` include child sub-emitters automatically.
+
+### 3D ribbon & tube trails, flipbook atlases, and mesh particles
+
+- **3D Trails (`Trail *Trail3DConfig`, `AttachTrail3D`, `DetachTrail3D`)**: per-particle bounded-history trails in `Trail3DRibbon` (camera-facing strip) or `Trail3DTube` (parallel-transport cylindrical mesh with `RadialSegments`). Expired particles transfer active trails into a fading list until all trail points expire. Pack all trails into 36-byte `Trail3DVertexStride` vertices (matching `render3d.TrailVertexStride`) via `AppendTrailVertices` and draw in one call with `NewTrail3DPipeline` and `GPUParticleTrails3D`.
+- **Flipbook textures (`Flipbook Flipbook3D`)**: animate grid atlases with `Columns` (HFrames), `Rows` (VFrames), `FPS` (0 stretches all frames over each particle's lifetime), `Offset`, `Loop`, and deterministic `RandomStart`. Enable `Flipbook: true` on `ParticlePipelineOptions` and `GPUParticles3DOptions` (56-byte `ParticleFlipbookInstanceStride` with `ParticleFlipbookTexturedWGSL`).
+- **Mesh particles**: draw each particle as an instanced 3D mesh with `AngularVelocityMin`/`Max` or `AlignToVelocity` orientation. `AppendMeshInstances` writes the 84-byte `ParticleMeshInstanceStride` layout matching `render3d.InstanceStride` byte for byte—use either `particles.NewGPUMeshParticles3D` + `particles.NewMeshParticlePipeline`, or `render3d.UploadParticleInstances(instBuf, emitter)` + `gpuMesh.DrawInstanced(pass, instBuf)`.
 
 ### Billboard modes, blending, and depth sorting
 
@@ -407,7 +426,7 @@ gpuParticles.Draw(pass) // 1 DrawIndexedInstanced call for all live particles
 
 ### 3D emitter definitions in YAML
 
-`Emitter3DConfig` uses the same versioned YAML (and JSON) conventions as 2D `Config`: `LoadConfig3DFile`, `LoadConfig3DFS`, `UnmarshalConfig3DYAML`, `SaveConfig3DFile`, `MarshalConfig3DYAML`, `UnmarshalConfig3DJSON`, and `MarshalConfig3DJSON`. Saving is deterministic with fixed key order, and loading refuses unknown fields, missing/wrong `version`, null values, non-finite floats, and shape parameters that do not apply to `shape.kind`.
+`Emitter3DConfig` uses the same versioned YAML (and JSON) conventions as 2D `Config`: `LoadConfig3DFile`, `LoadConfig3DFS`, `UnmarshalConfig3DYAML`, `SaveConfig3DFile`, `MarshalConfig3DYAML`, `UnmarshalConfig3DJSON`, and `MarshalConfig3DJSON`. Saving is deterministic with fixed key order, and loading refuses unknown fields, missing/wrong `version`, nested `version` keys inside sub-emitters, excessive sub-emitter depth (> 4), null values, non-finite floats, negative counts/radii/FPS, and shape parameters that do not apply to `shape.kind`. Its JSON Schema is published at `https://nsgo.games/schemas/particles3d.v1.json` (`particles.Schema3DURL`; see [Schemas for YAML files](schemas.md)).
 
 ### 3D 10k particle benchmarks
 
@@ -417,12 +436,17 @@ gpuParticles.Draw(pass) // 1 DrawIndexedInstanced call for all live particles
 go tool nsgo test ./pkg/particles -- -run '^$' -bench BenchmarkEmitter3D10k
 ```
 
-On Apple Silicon (10,000 active particles with gravity, exponential drag, spin, and size/alpha/color/rotation curves):
+On Apple Silicon (10,000 active particles, `0 B/op`, `0 allocs/op` across every benchmark):
 
-- `BenchmarkEmitter3D10kStepAndPack`: ~0.34 ms/frame, `0 B/op`, `0 allocs/op` (additive / unsorted path).
-- `BenchmarkEmitter3D10kStepSortAndPack`: ~0.44 ms/frame, `0 B/op`, `0 allocs/op` (alpha-blended path with back-to-front radix sort).
+- `BenchmarkEmitter3D10kStepAndPack`: ~0.45 ms/frame (additive / unsorted path).
+- `BenchmarkEmitter3D10kStepSortAndPack`: ~0.58 ms/frame (alpha-blended path with back-to-front radix sort).
+- `BenchmarkEmitter3D10kWithCollision`: ~0.43 ms/frame (plane collision with bounce & friction).
+- `BenchmarkEmitter3D10kWithAttractors`: ~0.29 ms/frame (sphere attractor with attenuation).
+- `BenchmarkEmitter3D10kWithTurbulence`: ~0.48 ms/frame (seeded 3D curl-of-value-noise turbulence).
+- `BenchmarkEmitter3D10kWithVelocityCurves`: ~2.02 ms/frame (orbit, radial, tangential, and damping curves).
+- `BenchmarkEmitter3D10kWithFlipbookAndMesh`: ~1.73 ms/frame (flipbook frames + 84-byte instanced mesh matrices).
 
-Both leave over 97% of a 16.6 ms (60 fps) desktop frame budget available, and all 10,000 instances upload as a single 400 KB buffer write and render in one `DrawIndexedInstanced` call.
+Every 10k feature path fits well within a 16.6 ms (60 fps) desktop frame budget with zero steady-state allocations.
 
 3D particle definitions accept `simulation: cpu|gpu` and `fallbackMaxParticles` metadata for future compute simulators, while CPU remains the compatible runtime path.
 

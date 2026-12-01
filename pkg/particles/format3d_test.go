@@ -233,3 +233,144 @@ func TestSimulationMode3D(t *testing.T) {
 		t.Fatal("expected invalid simulation")
 	}
 }
+
+func TestConfig3DExtendedFeaturesYAMLRoundTripAndValidation(t *testing.T) {
+	cfg := sampleConfig3D()
+	cfg.MaxTotalParticles = 20000
+	cfg.OrbitVelocity = particles.FloatCurve{{T: 0, Value: 1.5}, {T: 1, Value: 0}}
+	cfg.RadialAccel = particles.FloatCurve{{T: 0, Value: -2}, {T: 1, Value: 1}}
+	cfg.TangentialAccel = particles.FloatCurve{{T: 0, Value: 3}}
+	cfg.Damping = particles.FloatCurve{{T: 0, Value: 0.5}}
+	cfg.AngularVelocityMin = math3d.Vec3{X: -1, Y: -2, Z: -3}
+	cfg.AngularVelocityMax = math3d.Vec3{X: 1, Y: 2, Z: 3}
+	cfg.AlignToVelocity = true
+	cfg.Flipbook = particles.Flipbook3D{Columns: 4, Rows: 2, FPS: 12, Offset: 1, Loop: true, RandomStart: true}
+	cfg.CollisionRadius = 0.25
+	cfg.Colliders = []particles.Collider3D{
+		particles.PlaneCollider3D(math3d.Vec3{Y: -1}, math3d.Vec3Up(), 0.6, 0.2),
+		particles.BoxCollider3D(math3d.Vec3{X: 2}, math3d.Vec3{X: 1, Y: 2, Z: 3}, 0.4, 0.1),
+		particles.SphereCollider3D(math3d.Vec3{Z: -2}, 1.5, 0.8, 0.3),
+		particles.SDFGridCollider3D(&particles.SDFGrid3D{
+			Min: math3d.Vec3{X: -1, Y: -1, Z: -1}, Max: math3d.Vec3{X: 1, Y: 1, Z: 1},
+			SizeX: 2, SizeY: 2, SizeZ: 2,
+			Distances: []float32{1, 1, 1, 1, -1, -1, -1, -1},
+		}, 0.5, 0.1),
+		particles.HeightFieldCollider3D(&particles.HeightGrid3D{
+			Origin: math3d.Vec3{X: -1, Z: -1}, CellSize: 1, HeightScale: 2,
+			Cols: 2, Rows: 2, Heights: []float32{0, 0.5, 0.5, 1},
+		}, 0.7, 0.2),
+	}
+	cfg.Attractors = []particles.Attractor3D{
+		particles.SphereAttractor3D(math3d.Vec3{Y: 3}, 8, 5, 1.5),
+		particles.BoxAttractor3D(math3d.Vec3{X: -2}, math3d.Vec3{X: 4, Y: 4, Z: 4}, -3, 1),
+		particles.VectorFieldAttractor3D(math3d.Vec3{}, math3d.Vec3{X: 2, Y: 2, Z: 2}, &particles.VectorField3D{
+			Min: math3d.Vec3{X: -1, Y: -1, Z: -1}, Max: math3d.Vec3{X: 1, Y: 1, Z: 1},
+			SizeX: 2, SizeY: 2, SizeZ: 2,
+			Vectors: []math3d.Vec3{{Y: 1}, {Y: 1}, {Y: 1}, {Y: 1}, {Y: 1}, {Y: 1}, {Y: 1}, {Y: 1}},
+		}, 4),
+	}
+	cfg.Turbulence = particles.Turbulence3D{Strength: 2.5, Scale: 0.6, Speed: 0.8, Seed: 77}
+	cfg.Trail = &particles.Trail3DConfig{
+		Mode:           particles.Trail3DTube,
+		MaxPoints:      24,
+		Lifetime:       400 * time.Millisecond,
+		MinDistance:    0.05,
+		Width:          0.3,
+		RadialSegments: 8,
+		WidthCurve:     particles.FloatCurve{{T: 0, Value: 1}, {T: 1, Value: 0}},
+		ColorCurve:     particles.ColorCurve{{T: 0, Color: core.RGBA(0xffffff, 1)}, {T: 1, Color: core.RGBA(0x0088ff, 0)}},
+		Color:          core.RGBA(0x00ffaa, 1),
+	}
+	cfg.SubEmitters = []particles.SubEmitterRule3D{
+		{
+			Mode:            particles.SubEmitterAtCollision,
+			Amount:          4,
+			InheritVelocity: 0.3,
+			Config: particles.Emitter3DConfig{
+				Shape:        particles.PointsWithNormals3D([]math3d.Vec3{{X: 1}, {X: -1}}, []math3d.Vec3{{X: 1}, {X: -1}}),
+				MaxParticles: 128,
+				LifetimeMin:  100 * time.Millisecond,
+				LifetimeMax:  250 * time.Millisecond,
+			},
+		},
+		{
+			Mode:      particles.SubEmitterConstant,
+			Amount:    2,
+			Frequency: 10,
+			Config: particles.Emitter3DConfig{
+				Shape:        particles.MeshShape3D("models/debris.glb", nil),
+				MaxParticles: 64,
+			},
+		},
+	}
+	cfg.DrawPasses = []particles.DrawPass3D{
+		{Kind: particles.DrawPass3DMesh, MeshPath: "models/chunk.glb", Material: "materials/rock.mat.yaml"},
+		{Kind: particles.DrawPass3DTrail},
+	}
+
+	y1, err := particles.MarshalConfig3DYAML(cfg)
+	if err != nil {
+		t.Fatalf("MarshalConfig3DYAML extended: %v", err)
+	}
+	got, err := particles.UnmarshalConfig3DYAML(y1)
+	if err != nil {
+		t.Fatalf("UnmarshalConfig3DYAML extended: %v\n%s", err, y1)
+	}
+	if !reflect.DeepEqual(got, cfg) {
+		t.Fatalf("extended YAML round-trip mismatch:\ngot:  %+v\nwant: %+v", got, cfg)
+	}
+	y2, err := particles.MarshalConfig3DYAML(got)
+	if err != nil {
+		t.Fatalf("second MarshalConfig3DYAML extended: %v", err)
+	}
+	if !bytes.Equal(y1, y2) {
+		t.Fatalf("extended YAML not byte-deterministic:\n--- 1 ---\n%s\n--- 2 ---\n%s", y1, y2)
+	}
+
+	j1, err := particles.MarshalConfig3DJSON(cfg)
+	if err != nil {
+		t.Fatalf("MarshalConfig3DJSON extended: %v", err)
+	}
+	gotJ, err := particles.UnmarshalConfig3DJSON(j1)
+	if err != nil {
+		t.Fatalf("UnmarshalConfig3DJSON extended: %v", err)
+	}
+	if !reflect.DeepEqual(gotJ, cfg) {
+		t.Fatal("extended JSON round-trip mismatch")
+	}
+
+	// Strict validation rejections for every new field.
+	invalidYAML := []struct {
+		name string
+		yaml string
+	}{
+		{"negative_flipbook_cols", "version: 1\nflipbook:\n  columns: -2\n"},
+		{"negative_flipbook_fps", "version: 1\nflipbook:\n  fps: -5\n"},
+		{"negative_flipbook_offset", "version: 1\nflipbook:\n  offset: -1\n"},
+		{"bad_collider_kind", "version: 1\ncolliders:\n  - kind: cylinder\n"},
+		{"negative_collider_bounce", "version: 1\ncolliders:\n  - kind: plane\n    bounce: -0.2\n"},
+		{"bad_collider_friction", "version: 1\ncolliders:\n  - kind: plane\n    friction: 1.5\n"},
+		{"bad_sdf_length", "version: 1\ncolliders:\n  - kind: sdf\n    sdf:\n      min: {x: -1, y: -1, z: -1}\n      max: {x: 1, y: 1, z: 1}\n      sizeX: 2\n      sizeY: 2\n      sizeZ: 2\n      distances: [1, 2]\n"},
+		{"bad_heightgrid_length", "version: 1\ncolliders:\n  - kind: heightfield\n    heightGrid:\n      cellSize: 1\n      cols: 2\n      rows: 2\n      heights: [0]\n"},
+		{"bad_attractor_kind", "version: 1\nattractors:\n  - kind: vortex\n"},
+		{"bad_attractor_dir", "version: 1\nattractors:\n  - kind: sphere\n    radius: 2\n    directionality: 2\n"},
+		{"negative_turbulence", "version: 1\nturbulence:\n  strength: -1\n"},
+		{"bad_trail_mode", "version: 1\ntrail:\n  mode: mesh\n"},
+		{"negative_trail_width", "version: 1\ntrail:\n  width: -1\n"},
+		{"bad_subemitter_mode", "version: 1\nsubEmitters:\n  - mode: onBoom\n"},
+		{"nested_subemitter_version", "version: 1\nsubEmitters:\n  - mode: atEnd\n    config:\n      version: 1\n"},
+		{"excessive_subemitter_depth", "version: 1\nsubEmitters:\n  - mode: atStart\n    config:\n      subEmitters:\n        - mode: atStart\n          config:\n            subEmitters:\n              - mode: atStart\n                config:\n                  subEmitters:\n                    - mode: atStart\n                      config:\n                        subEmitters:\n                          - mode: atStart\n                            config:\n                              maxParticles: 1\n"},
+		{"bad_drawpass_kind", "version: 1\ndrawPasses:\n  - kind: sprite\n"},
+		{"points_mismatched_normals", "version: 1\nshape:\n  kind: points\n  points: [{x: 1}]\n  normals: [{x: 1}, {x: 2}]\n"},
+		{"mesh_shape_with_radius", "version: 1\nshape:\n  kind: mesh\n  radius: 1\n"},
+		{"negative_max_total", "version: 1\nmaxTotalParticles: -1\n"},
+		{"negative_collision_radius", "version: 1\ncollisionRadius: -0.1\n"},
+	}
+	for _, tc := range invalidYAML {
+		t.Run(tc.name, func(t *testing.T) {
+			if _, err := particles.UnmarshalConfig3DYAML([]byte(tc.yaml)); err == nil {
+				t.Fatalf("expected error for %s, got nil", tc.name)
+			}
+		})
+	}
+}

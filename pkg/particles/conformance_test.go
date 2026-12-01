@@ -24,3 +24,12 @@ func TestEffectFormatConformance(t *testing.T) {
 		Doc:    "particles#effect",
 	})
 }
+
+func TestConfig3DFormatConformance(t *testing.T) {
+	formattest.Run(t, formattest.Format[particles.Emitter3DConfig]{
+		Decode: particles.UnmarshalConfig3DYAML,
+		Encode: particles.MarshalConfig3DYAML,
+		Files:  []string{"testdata/*.particles3d.yaml"},
+		Doc:    "particles#3d",
+	})
+}

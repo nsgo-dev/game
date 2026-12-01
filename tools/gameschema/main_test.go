@@ -1216,6 +1216,68 @@ func TestParticlesSchemaShapeAndValidation(t *testing.T) {
 	}
 }
 
+func TestParticles3DSchemaShapeAndValidation(t *testing.T) {
+	s := schemaAt(t, particles.Schema3DURL)
+	if s.Schema != jsonschema.Draft07 || s.ID != particles.Schema3DURL {
+		t.Fatalf("$schema %q, $id %q", s.Schema, s.ID)
+	}
+	if version := s.Property("version"); version == nil || version.Const != int64(particles.FormatVersion) {
+		t.Fatalf("version property = %+v", version)
+	}
+	if b, ok := s.AdditionalProperties.Boolean(); !ok || b {
+		t.Fatal("particles3d schema accepts unknown top-level keys")
+	}
+	for _, p := range s.Properties {
+		if p.Schema.Description == "" {
+			t.Errorf("Emitter3DDoc.%s has no description", p.Name)
+		}
+	}
+	for _, defName := range []string{
+		"Vec3Doc", "QuatDoc", "Shape3DDoc", "Flipbook3DDoc", "SDFGrid3DDoc",
+		"HeightGrid3DDoc", "Collider3DDoc", "VectorField3DDoc", "Attractor3DDoc",
+		"Turbulence3DDoc", "Trail3DDoc", "SubEmitter3DDoc", "DrawPass3DDoc",
+		"Emitter3DFieldsDoc",
+	} {
+		def := s.Definitions[defName]
+		if def == nil || def.Description == "" {
+			t.Fatalf("definition %s = %+v, want one with a description", defName, def)
+		}
+		if b, ok := def.AdditionalProperties.Boolean(); !ok || b {
+			t.Fatalf("definition %s accepts unknown keys", defName)
+		}
+		for _, p := range def.Properties {
+			if p.Schema.Description == "" {
+				t.Errorf("%s.%s has no description", defName, p.Name)
+			}
+		}
+	}
+	data, err := os.ReadFile(filepath.Join(root, "pkg", "particles", "testdata", "sparks3d.particles3d.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.ValidateYAML(data); err != nil {
+		t.Fatalf("particles3d schema refused sparks3d.particles3d.yaml: %v", err)
+	}
+	if _, err := particles.UnmarshalConfig3DYAML(data); err != nil {
+		t.Fatalf("UnmarshalConfig3DYAML refused sparks3d.particles3d.yaml: %v", err)
+	}
+	for _, bad := range []string{
+		"version: 1\nunknownKey: true\n",
+		"version: 2\nrate: 10\n",
+		"version: 1\nspace: galactic\n",
+		"version: 1\nshape:\n  kind: pyramid\n",
+		"version: 1\ntrail:\n  mode: spiral\n",
+		"version: 1\ncolliders:\n  - kind: torus\n",
+		"version: 1\nattractors:\n  - kind: cylinder\n",
+		"version: 1\nsubEmitters:\n  - mode: invalid\n",
+		"version: 1\nsubEmitters:\n  - mode: atEnd\n    config:\n      version: 1\n",
+	} {
+		if err := s.ValidateYAML([]byte(bad)); err == nil {
+			t.Fatalf("particles3d schema accepted invalid YAML:\n%s", bad)
+		}
+	}
+}
+
 func TestPermissionsSchemaShapeAndValidation(t *testing.T) {
 	s := schemaAt(t, editor.PermissionsSchemaURL)
 	if s.Schema != jsonschema.Draft07 || s.ID != editor.PermissionsSchemaURL {

@@ -1,0 +1,90 @@
+version: 1
+position:
+  y: 1
+direction:
+  y: 1
+space: world
+shape:
+  kind: cone
+  radius: 0.3
+  angle: 0.4
+billboard: stretched
+blend: additive
+rate: 250
+maxParticles: 2048
+maxTotalParticles: 4096
+lifetimeMin: 400ms
+lifetimeMax: 900ms
+speedMin: 3
+speedMax: 8
+spread: 0.2
+drag: 0.25
+gravity:
+  y: -9.8
+orbitVelocity:
+  - t: 0
+    value: 0.5
+  - t: 1
+    value: 0
+radialAccel:
+  - t: 0
+    value: 1
+tangentialAccel:
+  - t: 0
+    value: 0.5
+damping:
+  - t: 0
+    value: 0.2
+sizeMin: 0.08
+sizeMax: 0.2
+colorCurve:
+  - t: 0
+    color: "#ffd166ff"
+  - t: 1
+    color: "#ef476f00"
+flipbook:
+  columns: 4
+  rows: 4
+  fps: 16
+  loop: true
+collisionRadius: 0.05
+colliders:
+  - kind: plane
+    normal:
+      y: 1
+    bounce: 0.6
+    friction: 0.2
+attractors:
+  - kind: sphere
+    position:
+      y: 2
+    radius: 5
+    strength: 3
+    attenuation: 1
+turbulence:
+  strength: 1.2
+  scale: 0.8
+  speed: 0.5
+trail:
+  mode: ribbon
+  maxPoints: 16
+  lifetime: 250ms
+  width: 0.08
+subEmitters:
+  - mode: atCollision
+    amount: 4
+    inheritVelocity: 0.25
+    config:
+      space: world
+      shape:
+        kind: sphere
+        radius: 0.1
+      billboard: spherical
+      blend: additive
+      maxParticles: 512
+      lifetimeMin: 150ms
+      lifetimeMax: 300ms
+drawPasses:
+  - kind: quad
+  - kind: trail
+seed: 1377

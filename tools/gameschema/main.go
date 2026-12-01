@@ -444,6 +444,14 @@ var formats = []format{
 		types:   durationStringTypes,
 	},
 	{
+		url:     particles.Schema3DURL,
+		title:   "NSGo game 3D particle emitter (version 1)",
+		typ:     reflect.TypeFor[particles.Emitter3DDoc](),
+		pkg:     "particles",
+		version: particles.FormatVersion,
+		types:   durationStringTypes,
+	},
+	{
 		url:     modding.WorkshopSchemaURL,
 		title:   "NSGo game Steam Workshop metadata (version 1)",
 		typ:     reflect.TypeFor[modding.WorkshopMetadata](),

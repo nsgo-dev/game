@@ -13,7 +13,8 @@ import (
 
 // Interleaved vertex and per-instance layouts for instanced 3D particle drawing on [gpu.View].
 //
-// Slot 0 holds the shared 4-vertex unit quad ([StepVertex]); slot 1 holds one 40-byte instance per live particle ([StepInstance]) written by [Emitter3D.AppendInstances].
+// Slot 0 holds the shared 4-vertex unit quad ([StepVertex]); slot 1 holds one 40-byte instance per live particle ([StepInstance]) written by [Emitter3D.AppendInstances],
+// or one 56-byte flipbook instance written by [Emitter3D.AppendFlipbookInstances].
 const (
 	// ParticleQuadVertexStride is the byte size of one unit-quad vertex: corner (float32x2) + UV (float32x2).
 	ParticleQuadVertexStride = 16
@@ -33,13 +34,27 @@ const (
 	// ParticleInstanceColorOffset is the byte offset of the unorm8x4 RGBA particle color.
 	ParticleInstanceColorOffset = 36
 
-	// Shader @location indices for [ParticleVertexLayouts].
-	ParticleCornerLocation = 0
-	ParticleUVLocation     = 1
-	ParticleCenterLocation = 2
-	ParticleRightLocation  = 3
-	ParticleUpLocation     = 4
-	ParticleColorLocation  = 5
+	// ParticleFlipbookInstanceStride is the byte size of one packed flipbook particle instance:
+	// the 40-byte [ParticleInstanceStride] record followed by uvRect (float32x4: uOffset, vOffset, uScale, vScale).
+	ParticleFlipbookInstanceStride = 56
+	// ParticleFlipbookUVRectOffset is the byte offset of the float32x4 flipbook UV sub-rect.
+	ParticleFlipbookUVRectOffset = 40
+
+	// ParticleMeshVertexStride is the byte size of one interleaved mesh vertex matching render3d.MeshVertexStride:
+	// position (12), normal (12), UV (8).
+	ParticleMeshVertexStride = 32
+	// ParticleMeshInstanceStride is the byte size of one mesh particle instance matching render3d.InstanceStride:
+	// column-major Mat4 model (64), RGBA8 color (4), custom vec4 (16).
+	ParticleMeshInstanceStride = 84
+
+	// Shader @location indices for [ParticleVertexLayouts] and [ParticleFlipbookVertexLayouts].
+	ParticleCornerLocation         = 0
+	ParticleUVLocation             = 1
+	ParticleCenterLocation         = 2
+	ParticleRightLocation          = 3
+	ParticleUpLocation             = 4
+	ParticleColorLocation          = 5
+	ParticleFlipbookUVRectLocation = 6
 )
 
 // ParticleWGSL is a WGSL shader module for solid-colored instanced 3D billboard particles.
@@ -175,6 +190,173 @@ fn fs_textured(in: VertexOut) -> @location(0) vec4<f32> {
 }
 `
 
+// ParticleFlipbookTexturedWGSL is a WGSL shader module for textured instanced 3D billboard particles with per-instance flipbook UV sub-rectangles.
+//
+// It binds the standard camera uniform at @group(0) @binding(0), the particle atlas texture at @group(1) @binding(0), and the sampler at @group(1) @binding(1). Entry points are "vs_main" and "fs_textured".
+const ParticleFlipbookTexturedWGSL = `struct Camera {
+	view: mat4x4<f32>,
+	proj: mat4x4<f32>,
+	view_proj: mat4x4<f32>,
+	eye: vec4<f32>,
+}
+
+@group(0) @binding(0) var<uniform> camera: Camera;
+@group(1) @binding(0) var particle_tex: texture_2d<f32>;
+@group(1) @binding(1) var particle_sampler: sampler;
+
+struct VertexIn {
+	@location(0) corner: vec2<f32>,
+	@location(1) uv: vec2<f32>,
+	@location(2) center: vec3<f32>,
+	@location(3) right: vec3<f32>,
+	@location(4) up: vec3<f32>,
+	@location(5) color: vec4<f32>,
+	@location(6) uv_rect: vec4<f32>,
+}
+
+struct VertexOut {
+	@builtin(position) clip: vec4<f32>,
+	@location(0) uv: vec2<f32>,
+	@location(1) color: vec4<f32>,
+}
+
+@vertex
+fn vs_main(in: VertexIn) -> VertexOut {
+	var out: VertexOut;
+	let world_pos = in.center + in.right * in.corner.x + in.up * in.corner.y;
+	out.clip = camera.view_proj * vec4<f32>(world_pos, 1.0);
+	out.uv = in.uv_rect.xy + in.uv * in.uv_rect.zw;
+	out.color = in.color;
+	return out;
+}
+
+@fragment
+fn fs_textured(in: VertexOut) -> @location(0) vec4<f32> {
+	return textureSample(particle_tex, particle_sampler, in.uv) * in.color;
+}
+`
+
+// ParticleMeshWGSL is a WGSL shader module for instanced 3D mesh particles using [ParticleMeshVertexLayouts] (matching render3d.MeshVertexLayout + render3d.InstancedMeshLayout).
+//
+// It binds the standard camera uniform at @group(0) @binding(0). Entry points are "vs_main" and "fs_main".
+const ParticleMeshWGSL = `struct Camera {
+	view: mat4x4<f32>,
+	proj: mat4x4<f32>,
+	view_proj: mat4x4<f32>,
+	eye: vec4<f32>,
+}
+
+@group(0) @binding(0) var<uniform> camera: Camera;
+
+struct VertexIn {
+	@location(0) pos: vec3<f32>,
+	@location(1) normal: vec3<f32>,
+	@location(2) uv: vec2<f32>,
+	@location(3) model0: vec4<f32>,
+	@location(4) model1: vec4<f32>,
+	@location(5) model2: vec4<f32>,
+	@location(6) model3: vec4<f32>,
+	@location(7) color: vec4<f32>,
+	@location(8) custom: vec4<f32>,
+}
+
+struct VertexOut {
+	@builtin(position) clip: vec4<f32>,
+	@location(0) normal: vec3<f32>,
+	@location(1) uv: vec2<f32>,
+	@location(2) color: vec4<f32>,
+}
+
+@vertex
+fn vs_main(in: VertexIn) -> VertexOut {
+	var out: VertexOut;
+	let model = mat4x4<f32>(in.model0, in.model1, in.model2, in.model3);
+	let world_pos = model * vec4<f32>(in.pos, 1.0);
+	out.clip = camera.view_proj * world_pos;
+	let nmat = mat3x3<f32>(in.model0.xyz, in.model1.xyz, in.model2.xyz);
+	let wn = nmat * in.normal;
+	let nlen = length(wn);
+	if (nlen > 1e-5) {
+		out.normal = wn / nlen;
+	} else {
+		out.normal = vec3<f32>(0.0, 1.0, 0.0);
+	}
+	out.uv = in.custom.xy + in.uv * in.custom.zw;
+	out.color = in.color;
+	return out;
+}
+
+@fragment
+fn fs_main(in: VertexOut) -> @location(0) vec4<f32> {
+	let ldir = normalize(vec3<f32>(0.4, 0.8, 0.45));
+	let ndl = max(dot(normalize(in.normal), ldir), 0.0);
+	let shade = 0.35 + 0.65 * ndl;
+	return vec4<f32>(in.color.rgb * shade, in.color.a);
+}
+`
+
+// ParticleMeshTexturedWGSL is a WGSL shader module for textured instanced 3D mesh particles (supporting per-instance flipbook UV sub-rects in @location(8)).
+//
+// It binds the standard camera uniform at @group(0) @binding(0), the texture at @group(1) @binding(0), and the sampler at @group(1) @binding(1). Entry points are "vs_main" and "fs_textured".
+const ParticleMeshTexturedWGSL = `struct Camera {
+	view: mat4x4<f32>,
+	proj: mat4x4<f32>,
+	view_proj: mat4x4<f32>,
+	eye: vec4<f32>,
+}
+
+@group(0) @binding(0) var<uniform> camera: Camera;
+@group(1) @binding(0) var particle_tex: texture_2d<f32>;
+@group(1) @binding(1) var particle_sampler: sampler;
+
+struct VertexIn {
+	@location(0) pos: vec3<f32>,
+	@location(1) normal: vec3<f32>,
+	@location(2) uv: vec2<f32>,
+	@location(3) model0: vec4<f32>,
+	@location(4) model1: vec4<f32>,
+	@location(5) model2: vec4<f32>,
+	@location(6) model3: vec4<f32>,
+	@location(7) color: vec4<f32>,
+	@location(8) custom: vec4<f32>,
+}
+
+struct VertexOut {
+	@builtin(position) clip: vec4<f32>,
+	@location(0) normal: vec3<f32>,
+	@location(1) uv: vec2<f32>,
+	@location(2) color: vec4<f32>,
+}
+
+@vertex
+fn vs_main(in: VertexIn) -> VertexOut {
+	var out: VertexOut;
+	let model = mat4x4<f32>(in.model0, in.model1, in.model2, in.model3);
+	let world_pos = model * vec4<f32>(in.pos, 1.0);
+	out.clip = camera.view_proj * world_pos;
+	let nmat = mat3x3<f32>(in.model0.xyz, in.model1.xyz, in.model2.xyz);
+	let wn = nmat * in.normal;
+	let nlen = length(wn);
+	if (nlen > 1e-5) {
+		out.normal = wn / nlen;
+	} else {
+		out.normal = vec3<f32>(0.0, 1.0, 0.0);
+	}
+	out.uv = in.custom.xy + in.uv * in.custom.zw;
+	out.color = in.color;
+	return out;
+}
+
+@fragment
+fn fs_textured(in: VertexOut) -> @location(0) vec4<f32> {
+	let tex = textureSample(particle_tex, particle_sampler, in.uv);
+	let ldir = normalize(vec3<f32>(0.4, 0.8, 0.45));
+	let ndl = max(dot(normalize(in.normal), ldir), 0.0);
+	let shade = 0.35 + 0.65 * ndl;
+	return vec4<f32>(tex.rgb * in.color.rgb * shade, tex.a * in.color.a);
+}
+`
+
 // ParticleVertexLayouts returns the two vertex buffer layouts (slot 0 = unit quad per-vertex, slot 1 = packed particle per-instance) expected by [ParticleWGSL], [ParticleTexturedWGSL] and [GPUParticles3D.Draw].
 func ParticleVertexLayouts() []gpu.VertexBufferLayout {
 	return []gpu.VertexBufferLayout{
@@ -199,6 +381,59 @@ func ParticleVertexLayouts() []gpu.VertexBufferLayout {
 	}
 }
 
+// ParticleFlipbookVertexLayouts returns the two vertex buffer layouts (slot 0 = unit quad per-vertex, slot 1 = 56-byte flipbook per-instance) expected by [ParticleFlipbookTexturedWGSL] and flipbook [GPUParticles3D.Draw].
+func ParticleFlipbookVertexLayouts() []gpu.VertexBufferLayout {
+	return []gpu.VertexBufferLayout{
+		{
+			Stride:   ParticleQuadVertexStride,
+			StepMode: gpu.StepVertex,
+			Attributes: []gpu.VertexAttribute{
+				{Format: gpu.VertexFloat32x2, Offset: ParticleQuadCornerOffset, Location: ParticleCornerLocation},
+				{Format: gpu.VertexFloat32x2, Offset: ParticleQuadUVOffset, Location: ParticleUVLocation},
+			},
+		},
+		{
+			Stride:   ParticleFlipbookInstanceStride,
+			StepMode: gpu.StepInstance,
+			Attributes: []gpu.VertexAttribute{
+				{Format: gpu.VertexFloat32x3, Offset: ParticleInstanceCenterOffset, Location: ParticleCenterLocation},
+				{Format: gpu.VertexFloat32x3, Offset: ParticleInstanceRightOffset, Location: ParticleRightLocation},
+				{Format: gpu.VertexFloat32x3, Offset: ParticleInstanceUpOffset, Location: ParticleUpLocation},
+				{Format: gpu.VertexUnorm8x4, Offset: ParticleInstanceColorOffset, Location: ParticleColorLocation},
+				{Format: gpu.VertexFloat32x4, Offset: ParticleFlipbookUVRectOffset, Location: ParticleFlipbookUVRectLocation},
+			},
+		},
+	}
+}
+
+// ParticleMeshVertexLayouts returns the two vertex buffer layouts for instanced mesh particles:
+// slot 0 = 32-byte mesh vertices (matching render3d.MeshVertexLayout), slot 1 = 84-byte mesh instances (matching render3d.InstancedMeshLayout).
+func ParticleMeshVertexLayouts() []gpu.VertexBufferLayout {
+	return []gpu.VertexBufferLayout{
+		{
+			Stride:   ParticleMeshVertexStride,
+			StepMode: gpu.StepVertex,
+			Attributes: []gpu.VertexAttribute{
+				{Format: gpu.VertexFloat32x3, Offset: 0, Location: 0},
+				{Format: gpu.VertexFloat32x3, Offset: 12, Location: 1},
+				{Format: gpu.VertexFloat32x2, Offset: 24, Location: 2},
+			},
+		},
+		{
+			Stride:   ParticleMeshInstanceStride,
+			StepMode: gpu.StepInstance,
+			Attributes: []gpu.VertexAttribute{
+				{Format: gpu.VertexFloat32x4, Offset: 0, Location: 3},
+				{Format: gpu.VertexFloat32x4, Offset: 16, Location: 4},
+				{Format: gpu.VertexFloat32x4, Offset: 32, Location: 5},
+				{Format: gpu.VertexFloat32x4, Offset: 48, Location: 6},
+				{Format: gpu.VertexUnorm8x4, Offset: 64, Location: 7},
+				{Format: gpu.VertexFloat32x4, Offset: 68, Location: 8},
+			},
+		},
+	}
+}
+
 // BlendState returns the [gpu.BlendState] corresponding to m.
 func (m ParticleBlendMode) BlendState() *gpu.BlendState {
 	switch m {
@@ -217,7 +452,7 @@ type ParticlePipelineOptions struct {
 	Label string
 	// CameraLayout is the bind group layout for @group(0) (required; matches render3d.CameraBuffer.Layout()).
 	CameraLayout *gpu.BindGroupLayout
-	// TextureLayout is an optional bind group layout for @group(1) (texture at binding 0, sampler at binding 1). When non-nil, NewParticlePipeline compiles ParticleTexturedWGSL instead of ParticleWGSL.
+	// TextureLayout is an optional bind group layout for @group(1) (texture at binding 0, sampler at binding 1). When non-nil, NewParticlePipeline compiles ParticleTexturedWGSL (or ParticleFlipbookTexturedWGSL when Flipbook is true).
 	TextureLayout *gpu.BindGroupLayout
 	// ColorFormat is the color target format; FormatUndefined defaults to dev.SurfaceFormat().
 	ColorFormat gpu.TextureFormat
@@ -229,6 +464,8 @@ type ParticlePipelineOptions struct {
 	Blend ParticleBlendMode
 	// SoftCircle selects [ParticleSoftCircleWGSL] (smooth radial falloff) when TextureLayout is nil.
 	SoftCircle bool
+	// Flipbook enables per-instance flipbook UV sub-rect sampling ([ParticleFlipbookVertexLayouts] and [ParticleFlipbookTexturedWGSL]) when TextureLayout is non-nil.
+	Flipbook bool
 	// SampleCount sets the MSAA sample count (0 or 1 for non-MSAA).
 	SampleCount int
 	// Retained opts into automatic pipeline recreation across GPU device loss.
@@ -246,9 +483,15 @@ func NewParticlePipeline(cx *core.Scope, dev *gpu.Device, opts ParticlePipelineO
 
 	src := ParticleWGSL
 	fragEntry := "fs_main"
+	vbLayouts := ParticleVertexLayouts()
 	layouts := []*gpu.BindGroupLayout{opts.CameraLayout}
 	if opts.TextureLayout != nil {
-		src = ParticleTexturedWGSL
+		if opts.Flipbook {
+			src = ParticleFlipbookTexturedWGSL
+			vbLayouts = ParticleFlipbookVertexLayouts()
+		} else {
+			src = ParticleTexturedWGSL
+		}
 		fragEntry = "fs_textured"
 		layouts = append(layouts, opts.TextureLayout)
 	} else if opts.SoftCircle {
@@ -275,7 +518,7 @@ func NewParticlePipeline(cx *core.Scope, dev *gpu.Device, opts ParticlePipelineO
 		Vertex:        gpu.ShaderStage{Module: mod, EntryPoint: "vs_main"},
 		Fragment:      gpu.ShaderStage{Module: mod, EntryPoint: fragEntry},
 		Layouts:       layouts,
-		VertexBuffers: ParticleVertexLayouts(),
+		VertexBuffers: vbLayouts,
 		Primitive: gpu.PrimitiveState{
 			Topology:  gpu.TopologyTriangleList,
 			FrontFace: gpu.FrontCCW,
@@ -305,6 +548,8 @@ type GPUParticles3DOptions struct {
 	Label string
 	// Capacity is the initial maximum number of particle instances the GPU buffer holds before growing; defaults to 256 when <= 0.
 	Capacity int
+	// Flipbook uses the 56-byte [ParticleFlipbookInstanceStride] instance layout (per-instance UV sub-rect) instead of the 40-byte [ParticleInstanceStride].
+	Flipbook bool
 	// Retained keeps the buffers retained across GPU device loss.
 	Retained bool
 }
@@ -319,6 +564,8 @@ type GPUParticles3D struct {
 	quadIB   *gpu.Buffer
 	instVB   *gpu.Buffer
 	capacity int
+	stride   int
+	flipbook bool
 	count    uint32
 	label    string
 	retained bool
@@ -337,6 +584,10 @@ func NewGPUParticles3D(cx *core.Scope, dev *gpu.Device, opts GPUParticles3DOptio
 	label := opts.Label
 	if label == "" {
 		label = "particles3d"
+	}
+	stride := ParticleInstanceStride
+	if opts.Flipbook {
+		stride = ParticleFlipbookInstanceStride
 	}
 
 	quadVB, err := dev.CreateBuffer(cx, gpu.BufferDesc{
@@ -362,7 +613,7 @@ func NewGPUParticles3D(cx *core.Scope, dev *gpu.Device, opts GPUParticles3DOptio
 
 	instVB, err := dev.CreateBuffer(cx, gpu.BufferDesc{
 		Label:    label + " instances",
-		Size:     uint64(capWant) * ParticleInstanceStride,
+		Size:     uint64(capWant) * uint64(stride),
 		Usage:    gpu.UsageVertex | gpu.UsageCopyDst,
 		Retained: opts.Retained,
 	})
@@ -379,36 +630,46 @@ func NewGPUParticles3D(cx *core.Scope, dev *gpu.Device, opts GPUParticles3DOptio
 		quadIB:   quadIB,
 		instVB:   instVB,
 		capacity: capWant,
+		stride:   stride,
+		flipbook: opts.Flipbook,
 		label:    label,
 		retained: opts.Retained,
-		scratch:  make([]byte, 0, capWant*ParticleInstanceStride),
+		scratch:  make([]byte, 0, capWant*stride),
 	}, nil
 }
 
-// Upload packs e's live particles facing (camRight, camUp) into reusable scratch storage and uploads them to the GPU instance buffer.
+// Upload packs e's live particles (and any child sub-emitter particles) facing (camRight, camUp) into reusable scratch storage and uploads them to the GPU instance buffer.
 // If e has more live particles than the current GPU buffer capacity, the instance buffer grows automatically.
 func (g *GPUParticles3D) Upload(e *Emitter3D, camRight, camUp math3d.Vec3) error {
 	if !g.Valid() {
 		return gpu.Error{Code: gpu.ErrDeviceLost, Message: "particles: GPUParticles3D buffer is not valid"}
 	}
-	if e == nil || e.Count() == 0 {
+	if e == nil || e.TotalCount() == 0 {
 		g.count = 0
 		return nil
 	}
-	g.scratch = e.AppendInstances(g.scratch[:0], camRight, camUp)
+	if g.flipbook {
+		g.scratch = e.AppendFlipbookInstances(g.scratch[:0], camRight, camUp)
+	} else {
+		g.scratch = e.AppendInstances(g.scratch[:0], camRight, camUp)
+	}
 	return g.UploadBytes(g.scratch)
 }
 
-// UploadBytes uploads pre-packed instance bytes (whose length must be a multiple of [ParticleInstanceStride]) to the GPU instance buffer.
+// UploadBytes uploads pre-packed instance bytes (whose length must be a multiple of [ParticleInstanceStride], or [ParticleFlipbookInstanceStride] when constructed with Flipbook: true) to the GPU instance buffer.
 // This allows packing several emitters into one byte slice and drawing them in a single instanced draw call.
 func (g *GPUParticles3D) UploadBytes(data []byte) error {
 	if !g.Valid() {
 		return gpu.Error{Code: gpu.ErrDeviceLost, Message: "particles: GPUParticles3D buffer is not valid"}
 	}
-	if len(data)%ParticleInstanceStride != 0 {
-		return fmt.Errorf("particles: instance byte length %d is not a multiple of %d", len(data), ParticleInstanceStride)
+	stride := g.stride
+	if stride <= 0 {
+		stride = ParticleInstanceStride
 	}
-	n := len(data) / ParticleInstanceStride
+	if len(data)%stride != 0 {
+		return fmt.Errorf("particles: instance byte length %d is not a multiple of %d", len(data), stride)
+	}
+	n := len(data) / stride
 	if n == 0 {
 		g.count = 0
 		return nil
@@ -417,7 +678,7 @@ func (g *GPUParticles3D) UploadBytes(data []byte) error {
 		newCap := max(n, g.capacity*2)
 		next, err := g.dev.CreateBuffer(g.cx, gpu.BufferDesc{
 			Label:    g.label + " instances",
-			Size:     uint64(newCap) * ParticleInstanceStride,
+			Size:     uint64(newCap) * uint64(stride),
 			Usage:    gpu.UsageVertex | gpu.UsageCopyDst,
 			Retained: g.retained,
 		})
@@ -434,7 +695,7 @@ func (g *GPUParticles3D) UploadBytes(data []byte) error {
 }
 
 // Draw binds the unit quad and instance buffers to pass and records one [gpu.RenderPass.DrawIndexedInstanced] call for all uploaded particles.
-// The pass must already have a pipeline built with [ParticleVertexLayouts] and its bind groups set. When g is invalid or has 0 uploaded particles, Draw records nothing.
+// The pass must already have a pipeline built with [ParticleVertexLayouts] (or [ParticleFlipbookVertexLayouts]) and its bind groups set. When g is invalid or has 0 uploaded particles, Draw records nothing.
 func (g *GPUParticles3D) Draw(pass *gpu.RenderPass) {
 	if pass == nil || !g.Valid() || g.count == 0 {
 		return
@@ -490,6 +751,366 @@ func (g *GPUParticles3D) Close() error {
 	}
 	g.count = 0
 	return errors.Join(g.instVB.Close(), g.quadIB.Close(), g.quadVB.Close())
+}
+
+// MeshData3D describes CPU triangle-list mesh geometry uploaded for [GPUMeshParticles3D].
+// Positions is required; Normals, UVs, and Indices are optional (matching render3d.Mesh).
+type MeshData3D struct {
+	Positions []math3d.Vec3
+	Normals   []math3d.Vec3
+	UVs       []math3d.Vec2
+	Indices   []uint32
+}
+
+// MeshParticlePipelineOptions configures [NewMeshParticlePipeline].
+type MeshParticlePipelineOptions struct {
+	Label         string
+	CameraLayout  *gpu.BindGroupLayout
+	TextureLayout *gpu.BindGroupLayout
+	ColorFormat   gpu.TextureFormat
+	DepthFormat   gpu.TextureFormat
+	DepthWrite    bool
+	CullMode      gpu.CullMode
+	Blend         ParticleBlendMode
+	SampleCount   int
+	Retained      bool
+}
+
+// NewMeshParticlePipeline compiles [ParticleMeshWGSL] (or [ParticleMeshTexturedWGSL] when TextureLayout is non-nil) and creates a [gpu.Pipeline] for [GPUMeshParticles3D.Draw].
+func NewMeshParticlePipeline(cx *core.Scope, dev *gpu.Device, opts MeshParticlePipelineOptions) (*gpu.Pipeline, error) {
+	if dev == nil {
+		return nil, gpu.Error{Code: gpu.ErrDeviceLost, Message: "particles: nil device"}
+	}
+	if opts.CameraLayout == nil {
+		return nil, gpu.Error{Code: gpu.ErrInvalidDescriptor, Message: "particles: nil CameraLayout"}
+	}
+	src := ParticleMeshWGSL
+	fragEntry := "fs_main"
+	layouts := []*gpu.BindGroupLayout{opts.CameraLayout}
+	if opts.TextureLayout != nil {
+		src = ParticleMeshTexturedWGSL
+		fragEntry = "fs_textured"
+		layouts = append(layouts, opts.TextureLayout)
+	}
+	mod, err := gpu.CompileWGSL(src)
+	if err != nil {
+		return nil, fmt.Errorf("particles: compile mesh particle shader: %w", err)
+	}
+	colorFmt := opts.ColorFormat
+	if colorFmt == gpu.FormatUndefined {
+		colorFmt = dev.SurfaceFormat()
+	}
+	label := opts.Label
+	if label == "" {
+		label = "particles3d.mesh"
+	}
+	desc := gpu.PipelineDesc{
+		Label:         label,
+		Vertex:        gpu.ShaderStage{Module: mod, EntryPoint: "vs_main"},
+		Fragment:      gpu.ShaderStage{Module: mod, EntryPoint: fragEntry},
+		Layouts:       layouts,
+		VertexBuffers: ParticleMeshVertexLayouts(),
+		Primitive: gpu.PrimitiveState{
+			Topology:  gpu.TopologyTriangleList,
+			FrontFace: gpu.FrontCCW,
+			CullMode:  opts.CullMode,
+		},
+		Targets: []gpu.ColorTargetState{{
+			Format:    colorFmt,
+			Blend:     opts.Blend.BlendState(),
+			WriteMask: gpu.ColorWriteAll,
+		}},
+		SampleCount: opts.SampleCount,
+		Retained:    opts.Retained,
+	}
+	if opts.DepthFormat != gpu.FormatUndefined {
+		desc.DepthStencil = &gpu.DepthStencilState{
+			Format:       opts.DepthFormat,
+			DepthWrite:   opts.DepthWrite,
+			DepthCompare: gpu.CompareLessEqual,
+		}
+	}
+	return dev.CreatePipeline(cx, desc)
+}
+
+// GPUMeshParticles3DOptions configures [NewGPUMeshParticles3D].
+type GPUMeshParticles3DOptions struct {
+	Label    string
+	Capacity int
+	Retained bool
+}
+
+// GPUMeshParticles3D owns the static mesh geometry buffers and growable 84-byte per-instance buffer needed to draw an [Emitter3D] as instanced 3D meshes in one draw call.
+type GPUMeshParticles3D struct {
+	cx        *core.Scope
+	dev       *gpu.Device
+	meshVB    *gpu.Buffer
+	meshIB    *gpu.Buffer
+	instVB    *gpu.Buffer
+	vertCount uint32
+	idxCount  uint32
+	idxFmt    gpu.IndexFormat
+	capacity  int
+	count     uint32
+	label     string
+	retained  bool
+	scratch   []byte
+}
+
+// NewGPUMeshParticles3D uploads mesh and creates a growable per-instance vertex buffer on dev, scoped to cx.
+func NewGPUMeshParticles3D(cx *core.Scope, dev *gpu.Device, mesh MeshData3D, opts GPUMeshParticles3DOptions) (*GPUMeshParticles3D, error) {
+	if dev == nil {
+		return nil, gpu.Error{Code: gpu.ErrDeviceLost, Message: "particles: nil device"}
+	}
+	nVerts := len(mesh.Positions)
+	if nVerts == 0 {
+		return nil, errors.New("particles: mesh has no positions")
+	}
+	if len(mesh.Normals) != 0 && len(mesh.Normals) != nVerts {
+		return nil, fmt.Errorf("particles: mesh has %d normals for %d positions", len(mesh.Normals), nVerts)
+	}
+	if len(mesh.UVs) != 0 && len(mesh.UVs) != nVerts {
+		return nil, fmt.Errorf("particles: mesh has %d UVs for %d positions", len(mesh.UVs), nVerts)
+	}
+	if len(mesh.Indices) == 0 {
+		if nVerts%3 != 0 {
+			return nil, fmt.Errorf("particles: non-indexed mesh has %d vertices (must be a multiple of 3)", nVerts)
+		}
+	} else {
+		if len(mesh.Indices)%3 != 0 {
+			return nil, fmt.Errorf("particles: indexed mesh has %d indices (must be a multiple of 3)", len(mesh.Indices))
+		}
+		for i, idx := range mesh.Indices {
+			if int(idx) >= nVerts {
+				return nil, fmt.Errorf("particles: mesh index %d (%d) out of range for %d vertices", i, idx, nVerts)
+			}
+		}
+	}
+
+	vData := make([]byte, nVerts*ParticleMeshVertexStride)
+	hasNormals := len(mesh.Normals) == nVerts
+	hasUVs := len(mesh.UVs) == nVerts
+	for i, p := range mesh.Positions {
+		if !p.IsFinite() {
+			return nil, fmt.Errorf("particles: mesh position %d is not finite", i)
+		}
+		v := vData[i*ParticleMeshVertexStride : (i+1)*ParticleMeshVertexStride]
+		binary.LittleEndian.PutUint32(v[0:], math.Float32bits(p.X))
+		binary.LittleEndian.PutUint32(v[4:], math.Float32bits(p.Y))
+		binary.LittleEndian.PutUint32(v[8:], math.Float32bits(p.Z))
+		if hasNormals {
+			n := mesh.Normals[i]
+			if !n.IsFinite() {
+				return nil, fmt.Errorf("particles: mesh normal %d is not finite", i)
+			}
+			binary.LittleEndian.PutUint32(v[12:], math.Float32bits(n.X))
+			binary.LittleEndian.PutUint32(v[16:], math.Float32bits(n.Y))
+			binary.LittleEndian.PutUint32(v[20:], math.Float32bits(n.Z))
+		} else {
+			binary.LittleEndian.PutUint32(v[16:], math.Float32bits(1))
+		}
+		if hasUVs {
+			uv := mesh.UVs[i]
+			if isBadFloat(uv.X) || isBadFloat(uv.Y) {
+				return nil, fmt.Errorf("particles: mesh UV %d is not finite", i)
+			}
+			binary.LittleEndian.PutUint32(v[24:], math.Float32bits(uv.X))
+			binary.LittleEndian.PutUint32(v[28:], math.Float32bits(uv.Y))
+		}
+	}
+
+	capWant := opts.Capacity
+	if capWant <= 0 {
+		capWant = defaultMaxParticles
+	}
+	label := opts.Label
+	if label == "" {
+		label = "particles3d.mesh"
+	}
+
+	meshVB, err := dev.CreateBuffer(cx, gpu.BufferDesc{
+		Label:    label + " vertices",
+		Usage:    gpu.UsageVertex | gpu.UsageCopyDst,
+		Data:     vData,
+		Retained: opts.Retained,
+	})
+	if err != nil {
+		return nil, err
+	}
+
+	var meshIB *gpu.Buffer
+	var idxFmt gpu.IndexFormat
+	if len(mesh.Indices) > 0 {
+		var iData []byte
+		if nVerts <= math.MaxUint16 {
+			idxFmt = gpu.IndexUint16
+			iData = make([]byte, (len(mesh.Indices)*2+3)&^3)
+			for i, idx := range mesh.Indices {
+				binary.LittleEndian.PutUint16(iData[i*2:], uint16(idx))
+			}
+		} else {
+			idxFmt = gpu.IndexUint32
+			iData = make([]byte, len(mesh.Indices)*4)
+			for i, idx := range mesh.Indices {
+				binary.LittleEndian.PutUint32(iData[i*4:], idx)
+			}
+		}
+		meshIB, err = dev.CreateBuffer(cx, gpu.BufferDesc{
+			Label:    label + " indices",
+			Usage:    gpu.UsageIndex | gpu.UsageCopyDst,
+			Data:     iData,
+			Retained: opts.Retained,
+		})
+		if err != nil {
+			_ = meshVB.Close()
+			return nil, err
+		}
+	}
+
+	instVB, err := dev.CreateBuffer(cx, gpu.BufferDesc{
+		Label:    label + " instances",
+		Size:     uint64(capWant) * ParticleMeshInstanceStride,
+		Usage:    gpu.UsageVertex | gpu.UsageCopyDst,
+		Retained: opts.Retained,
+	})
+	if err != nil {
+		if meshIB != nil {
+			_ = meshIB.Close()
+		}
+		_ = meshVB.Close()
+		return nil, err
+	}
+
+	return &GPUMeshParticles3D{
+		cx:        cx,
+		dev:       dev,
+		meshVB:    meshVB,
+		meshIB:    meshIB,
+		instVB:    instVB,
+		vertCount: uint32(nVerts),
+		idxCount:  uint32(len(mesh.Indices)),
+		idxFmt:    idxFmt,
+		capacity:  capWant,
+		label:     label,
+		retained:  opts.Retained,
+		scratch:   make([]byte, 0, capWant*ParticleMeshInstanceStride),
+	}, nil
+}
+
+// Upload packs e's live particles (and any sub-emitter particles) as 84-byte mesh instances and uploads them to the GPU buffer.
+func (g *GPUMeshParticles3D) Upload(e *Emitter3D) error {
+	if !g.Valid() {
+		return gpu.Error{Code: gpu.ErrDeviceLost, Message: "particles: GPUMeshParticles3D buffer is not valid"}
+	}
+	if e == nil || e.TotalCount() == 0 {
+		g.count = 0
+		return nil
+	}
+	g.scratch = e.AppendMeshInstances(g.scratch[:0])
+	return g.UploadBytes(g.scratch)
+}
+
+// UploadBytes uploads pre-packed [ParticleMeshInstanceStride] mesh instance bytes to the GPU instance buffer.
+func (g *GPUMeshParticles3D) UploadBytes(data []byte) error {
+	if !g.Valid() {
+		return gpu.Error{Code: gpu.ErrDeviceLost, Message: "particles: GPUMeshParticles3D buffer is not valid"}
+	}
+	if len(data)%ParticleMeshInstanceStride != 0 {
+		return fmt.Errorf("particles: mesh instance byte length %d is not a multiple of %d", len(data), ParticleMeshInstanceStride)
+	}
+	n := len(data) / ParticleMeshInstanceStride
+	if n == 0 {
+		g.count = 0
+		return nil
+	}
+	if n > g.capacity {
+		newCap := max(n, g.capacity*2)
+		next, err := g.dev.CreateBuffer(g.cx, gpu.BufferDesc{
+			Label:    g.label + " instances",
+			Size:     uint64(newCap) * ParticleMeshInstanceStride,
+			Usage:    gpu.UsageVertex | gpu.UsageCopyDst,
+			Retained: g.retained,
+		})
+		if err != nil {
+			return err
+		}
+		_ = g.instVB.Close()
+		g.instVB = next
+		g.capacity = newCap
+	}
+	g.dev.WriteBuffer(g.instVB, 0, data)
+	g.count = uint32(n)
+	return nil
+}
+
+// Draw binds the mesh and instance buffers to pass and records one instanced draw call for all uploaded particles.
+func (g *GPUMeshParticles3D) Draw(pass *gpu.RenderPass) {
+	if pass == nil || !g.Valid() || g.count == 0 {
+		return
+	}
+	pass.SetVertexBuffer(0, g.meshVB, 0)
+	pass.SetVertexBuffer(1, g.instVB, 0)
+	if g.meshIB != nil {
+		pass.SetIndexBuffer(g.meshIB, g.idxFmt, 0)
+		pass.DrawIndexedInstanced(g.idxCount, g.count, 0, 0, 0)
+		return
+	}
+	pass.DrawInstanced(g.vertCount, g.count, 0, 0)
+}
+
+// Valid reports whether all underlying GPU buffers are open and belong to a live device.
+func (g *GPUMeshParticles3D) Valid() bool {
+	if g == nil || !g.meshVB.Valid() || !g.instVB.Valid() {
+		return false
+	}
+	return g.meshIB == nil || g.meshIB.Valid()
+}
+
+// Count returns the number of mesh particle instances currently uploaded.
+func (g *GPUMeshParticles3D) Count() uint32 {
+	if g == nil {
+		return 0
+	}
+	return g.count
+}
+
+// Capacity returns the maximum number of instances held before growing.
+func (g *GPUMeshParticles3D) Capacity() int {
+	if g == nil {
+		return 0
+	}
+	return g.capacity
+}
+
+// ByteSize returns the total GPU memory held by the mesh and instance buffers.
+func (g *GPUMeshParticles3D) ByteSize() uint64 {
+	if g == nil {
+		return 0
+	}
+	var sz uint64
+	if g.meshVB != nil {
+		sz += g.meshVB.Size()
+	}
+	if g.meshIB != nil {
+		sz += g.meshIB.Size()
+	}
+	if g.instVB != nil {
+		sz += g.instVB.Size()
+	}
+	return sz
+}
+
+// Close releases all GPU buffers now. Safe to call more than once.
+func (g *GPUMeshParticles3D) Close() error {
+	if g == nil {
+		return nil
+	}
+	g.count = 0
+	var ibErr error
+	if g.meshIB != nil {
+		ibErr = g.meshIB.Close()
+	}
+	return errors.Join(g.instVB.Close(), ibErr, g.meshVB.Close())
 }
 
 func unitQuadVertexBytes() []byte {

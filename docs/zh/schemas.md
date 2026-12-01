@@ -37,6 +37,7 @@ import "github.com/nsgo-dev/game/pkg/jsonschema"
 | 游戏界面屏幕，版本 2 | `https://nsgo.games/schemas/screen.v2.json` | `*.screen.yaml`（版本 2，支持可复用片段 `screen:` 实例与按实例 `overrides:`），由 `gameui.ParseScreen`、`gameui.LoadScreenFS` 和 `gameui.ResolveScreen` 读取 |
 | 精灵状态机，版本 1 | `https://nsgo.games/schemas/states.v1.json` | `*.states.yaml`，由 `animclip.ParseStateMachine` 和 `animclip.FSStates` 读取 |
 | 粒子发射器（2D），版本 1 | `https://nsgo.games/schemas/particles.v1.json` | `*.particles.yaml` / `*.emitter.yaml`，由 `particles.UnmarshalConfigYAML` 和 `particles.LoadConfigFS` 读取 |
+| 粒子发射器（3D），版本 1 | `https://nsgo.games/schemas/particles3d.v1.json` | `*.particles3d.yaml`，由 `particles.UnmarshalConfig3DYAML` 和 `particles.LoadConfig3DFS` 读取 |
 | 网络线路消息 Schema，版本 1 | `https://nsgo.games/schemas/wire.v1.json` | `*.wire.yaml`，由 `wire.Parse` 和 `game wire` 读取（见 [netplay/wire](netplay-wire.md)） |
 | 网络实体世界复制配置，版本 1 | `https://nsgo.games/schemas/replication.v1.json` | `net/replication.yaml`，由 `netplay.ParseReplicationYAML` 读取（见 [netplay](netplay.md#实体世界复制worldsync)） |
 | 模组清单，版本 1 | `https://nsgo.games/schemas/mod.v1.json` | 模组目录根部的 `mod.yaml`（版本 1），由 `modding.ParseManifest` 读取（见 [modding](modding.md)） |

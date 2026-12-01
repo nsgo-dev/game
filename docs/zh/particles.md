@@ -365,6 +365,25 @@ sparks := particles.NewEmitter3D(particles.Emitter3DConfig{
 | `Box(width, height, depth)` | 在以 `Position` 为中心的 `width × height × depth` 长方体内均匀分布。 |
 | `Cone(radius, angle)` | 在垂直于 `Direction`、半径为 `radius` 的底面圆盘上均匀出生，并在半角 `angle`（弧度）范围内向外发散。 |
 | `Ring3D(radius)` | 在垂直于 `Direction`、半径为 `radius` 的圆周上均匀分布。 |
+| `Points3D(points)` / `PointsWithNormals3D(points, normals)` | 从显式局部点集（及可选发射法线）中均匀选取出生位置。 |
+| `MeshSurface(surf)` / `EmitFromTriangles(pos, idx)` / `render3d.EmitFromMesh(mesh)` | 按三角形面积加权在网格表面均匀采样并沿外法线发射；空网格或退化网格安全回退到原点。 |
+
+### 3D 力场、速度曲线、吸引子与湍流
+
+- **生命周期速度曲线（`FloatCurve`）**：`OrbitVelocity` 使用 Rodrigues 旋转绕 `Direction` 轴公转（严格保持轨道半径），`RadialAccel` 沿发射器原点径向加速，`TangentialAccel` 沿径向与 `Direction` 的垂直切线加速，`Damping` 线性降低速度并在零处停止而不反向。
+- **吸引子（`Attractors []Attractor3D`）**：支持 `SphereAttractor3D`、`BoxAttractor3D` 与 `VectorFieldAttractor3D`（网格 `VectorField3D` 或运行时回调 `VectorFieldFn`），可配置 `Strength`（正吸引、负排斥）、距离衰减指数 `Attenuation` 以及朝向 `Direction`（默认 `-Z`）混合的 `Directionality`。
+- **湍流（`Turbulence Turbulence3D`）**：基于确定性种子的五次值噪声无散度 3D 旋度场（`Strength`、`Scale`、`Speed`、`Seed`）。
+
+### 3D 碰撞与子发射器
+
+- **碰撞（`Colliders []Collider3D`、`CollisionRadius`）**：支持对 `PlaneCollider3D`、`BoxCollider3D`（轴对齐或旋转）、`SphereCollider3D`、`SDFCollider3D` / `SDFGridCollider3D`、`HeightFieldCollider3D`（`*world3d.Heightmap` 和可序列化 `*HeightGrid3D` 均直接满足 `HeightField3D` 接口）以及 `RaycastCollider3D`（用于接入 `physics3d` 射线检测）的扫掠碰撞，支持 `Bounce`、`Friction` 与 `Kill`。
+- **子发射器（`SubEmitters []SubEmitterRule3D`）**：支持 `SubEmitterAtStart`（`atStart`）、`SubEmitterAtEnd`（`atEnd`）、`SubEmitterAtCollision`（`atCollision`）与存活期间按 `Frequency` Hz 持续发射的 `SubEmitterConstant`（`constant`），可配置 `Amount` 与 `InheritVelocity`。递归深度上限为 4 层，整棵发射器树的总存活粒子数受 `MaxTotalParticles`（或安全默认预算）约束。`SpaceLocal` 子发射器会将每次触发生成的子粒子锚定在各自触发点。`TotalCount()` 返回自身及全部递归子粒子数，`AppendInstances` / `AppendFlipbookInstances` / `AppendMeshInstances` / `AppendTrailVertices` 会自动包含子发射器。
+
+### 3D 丝带/管状拖尾、翻页图集与网格粒子
+
+- **3D 拖尾（`Trail *Trail3DConfig`、`AttachTrail3D`、`DetachTrail3D`）**：逐粒子有界点数的 `Trail3DRibbon`（面向相机的丝带）或 `Trail3DTube`（使用平行输运标架、截面边数为 `RadialSegments` 的管状网格）。粒子死亡后拖尾平稳转入淡出队列直至所有顶点过期回收。通过 `AppendTrailVertices` 打包为 36 字节 `Trail3DVertexStride`（与 `render3d.TrailVertexStride` 逐字节兼容），并用 `NewTrail3DPipeline` 与 `GPUParticleTrails3D` 单次绘制。
+- **翻页图集动画（`Flipbook Flipbook3D`）**：通过 `Columns`（水平帧数）、`Rows`（垂直帧数）、`FPS`（为 0 时在粒子生命周期内线性播完所有帧）、`Offset`、`Loop` 与确定性 `RandomStart` 驱动逐实例 UV 子矩形。在 `ParticlePipelineOptions` 与 `GPUParticles3DOptions` 上启用 `Flipbook: true`（56 字节 `ParticleFlipbookInstanceStride` 与 `ParticleFlipbookTexturedWGSL`）。
+- **网格粒子**：将每个粒子作为带独立 3D 朝向（`AngularVelocityMin`/`Max` 或 `AlignToVelocity`）的实例化网格绘制。`AppendMeshInstances` 输出 84 字节 `ParticleMeshInstanceStride`（与 `render3d.InstanceStride` 逐字节一致），既可使用 `particles.NewGPUMeshParticles3D` + `particles.NewMeshParticlePipeline`，也可直接通过 `render3d.UploadParticleInstances(instBuf, emitter)` + `gpuMesh.DrawInstanced(pass, instBuf)` 接入 `render3d` 实例化管线。
 
 ### 公告板模式、混合模式与深度排序
 
@@ -407,7 +426,7 @@ gpuParticles.Draw(pass) // 单次 DrawIndexedInstanced 绘制全部存活粒子
 
 ### 用 YAML 编写 3D 发射器定义
 
-`Emitter3DConfig` 遵循与 2D `Config` 相同的版本化 YAML（及 JSON）约定，提供 `LoadConfig3DFile`、`LoadConfig3DFS`、`UnmarshalConfig3DYAML`、`SaveConfig3DFile`、`MarshalConfig3DYAML`、`UnmarshalConfig3DJSON` 与 `MarshalConfig3DJSON`。保存时按固定键序确定性输出；读取时拒绝未知字段、错误或缺失的 `version`、空值、非有限浮点数以及与 `shape.kind` 不匹配的形状参数。
+`Emitter3DConfig` 遵循与 2D `Config` 相同的版本化 YAML（及 JSON）约定，提供 `LoadConfig3DFile`、`LoadConfig3DFS`、`UnmarshalConfig3DYAML`、`SaveConfig3DFile`、`MarshalConfig3DYAML`、`UnmarshalConfig3DJSON` 与 `MarshalConfig3DJSON`。保存时按固定键序确定性输出；读取时拒绝未知字段、错误或缺失的 `version`、嵌套子发射器中的 `version` 键、超过 4 层的子发射器递归、空值、非有限浮点数、负的计数/半径/帧率以及与 `shape.kind` 不匹配的形状参数。其 JSON Schema 发布在 `https://nsgo.games/schemas/particles3d.v1.json`（`particles.Schema3DURL`，见 [YAML 文件的 Schema](schemas.md)）。
 
 ### 3D 一万粒子性能基准
 
@@ -417,12 +436,17 @@ gpuParticles.Draw(pass) // 单次 DrawIndexedInstanced 绘制全部存活粒子
 go tool nsgo test ./pkg/particles -- -run '^$' -bench BenchmarkEmitter3D10k
 ```
 
-在 Apple Silicon 上对 10,000 个启用重力、指数阻力、自旋以及尺寸/透明度/颜色/旋转曲线的活跃粒子测得：
+在 Apple Silicon 上对 10,000 个活跃粒子测得（全部基准均为 `0 B/op`、`0 allocs/op`）：
 
-- `BenchmarkEmitter3D10kStepAndPack`：约 `0.34 ms/帧`，`0 B/op`，`0 allocs/op`（加法混合 / 无需排序路径）。
-- `BenchmarkEmitter3D10kStepSortAndPack`：约 `0.44 ms/帧`，`0 B/op`，`0 allocs/op`（透明混合 + 从远到近基数排序路径）。
+- `BenchmarkEmitter3D10kStepAndPack`：约 `0.45 ms/帧`（加法混合 / 无需排序路径）。
+- `BenchmarkEmitter3D10kStepSortAndPack`：约 `0.58 ms/帧`（透明混合 + 从远到近基数排序路径）。
+- `BenchmarkEmitter3D10kWithCollision`：约 `0.43 ms/帧`（平面弹性与摩擦碰撞）。
+- `BenchmarkEmitter3D10kWithAttractors`：约 `0.29 ms/帧`（带衰减球形吸引子）。
+- `BenchmarkEmitter3D10kWithTurbulence`：约 `0.48 ms/帧`（确定性 3D 旋度噪声湍流）。
+- `BenchmarkEmitter3D10kWithVelocityCurves`：约 `2.02 ms/帧`（公转、径向、切向与阻尼曲线）。
+- `BenchmarkEmitter3D10kWithFlipbookAndMesh`：约 `1.73 ms/帧`（翻页图集帧 + 84 字节网格实例矩阵）。
 
-两种路径均仅占用 16.6 ms（60 fps）桌面帧预算的不到 3%，全部 10,000 个实例合并为一次 400 KB 缓冲写入和单次 `DrawIndexedInstanced` 调用。
+全部 10,000 粒子特性路径均稳态零分配并远低于 16.6 ms（60 fps）桌面帧预算。
 
 3D 粒子定义支持 `simulation: cpu|gpu` 与 `fallbackMaxParticles` 元数据，供未来计算着色器模拟器使用，CPU 仍是兼容运行路径。
 

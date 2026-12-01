@@ -1779,6 +1779,74 @@ params:
     color: "#ff8800ff"
 ```
 
+<!-- format: particles#3d -->
+### 3D 粒子发射器
+
+| 文件 | 版本 | 读写函数 | 字段 |
+| --- | --- | --- | --- |
+| `*.particles3d.yaml`（或游戏作为 3D 发射器加载的任意 `.yaml` 文件） | `version: 1` | `particles.UnmarshalConfig3DYAML`、`particles.MarshalConfig3DYAML`；相同字段的 JSON 形式用 `UnmarshalConfig3DJSON` 和 `MarshalConfig3DJSON` | [particles](particles.md#3d-gpu-友好粒子)；Schema 为 `https://nsgo.games/schemas/particles3d.v1.json` |
+
+```yaml
+version: 1
+position:
+  y: 1
+space: world
+shape:
+  kind: cone
+  radius: 0.3
+  angle: 0.4
+billboard: stretched
+blend: additive
+rate: 250
+maxParticles: 2048
+lifetimeMin: 400ms
+lifetimeMax: 900ms
+gravity:
+  y: -9.8
+flipbook:
+  columns: 4
+  rows: 4
+  fps: 16
+  loop: true
+colliders:
+  - kind: plane
+    normal:
+      y: 1
+    bounce: 0.6
+    friction: 0.2
+attractors:
+  - kind: sphere
+    position:
+      y: 2
+    radius: 5
+    strength: 3
+    attenuation: 1
+turbulence:
+  strength: 1.2
+  scale: 0.8
+  speed: 0.5
+trail:
+  mode: ribbon
+  maxPoints: 16
+  lifetime: 250ms
+  width: 0.08
+subEmitters:
+  - mode: atCollision
+    amount: 4
+    config:
+      space: world
+      shape:
+        kind: sphere
+        radius: 0.1
+      billboard: spherical
+      blend: additive
+      maxParticles: 512
+drawPasses:
+  - kind: quad
+  - kind: trail
+seed: 1377
+```
+
 <!-- format: skeletal -->
 ### 骨骼绑定
 

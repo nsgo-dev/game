@@ -1,0 +1,971 @@
+package particles_test
+
+import (
+	"bytes"
+	"encoding/binary"
+	"math"
+	"testing"
+	"time"
+
+	"github.com/nsgo-dev/game/pkg/math3d"
+	"github.com/nsgo-dev/game/pkg/particles"
+	"github.com/nsgo-dev/nsgo/core"
+)
+
+func TestEmitter3DSubEmittersAllModesAndCaps(t *testing.T) {
+	t.Run("atStart_atEnd_atCollision_constant", func(t *testing.T) {
+		e := particles.NewEmitter3D(particles.Emitter3DConfig{
+			Position:     math3d.Vec3{Y: 2},
+			Direction:    math3d.Vec3{Y: -1},
+			SpeedMin:     5,
+			SpeedMax:     5,
+			MaxParticles: 16,
+			LifetimeMin:  600 * time.Millisecond,
+			LifetimeMax:  600 * time.Millisecond,
+			Colliders: []particles.Collider3D{
+				particles.PlaneCollider3D(math3d.Vec3{}, math3d.Vec3Up(), 0.5, 0),
+			},
+			SubEmitters: []particles.SubEmitterRule3D{
+				{
+					Mode:   particles.SubEmitterAtStart,
+					Amount: 2,
+					Config: particles.Emitter3DConfig{MaxParticles: 32, LifetimeMin: 2 * time.Second, LifetimeMax: 2 * time.Second},
+				},
+				{
+					Mode:            particles.SubEmitterAtCollision,
+					Amount:          3,
+					InheritVelocity: 0.5,
+					Config:          particles.Emitter3DConfig{MaxParticles: 32, LifetimeMin: 2 * time.Second, LifetimeMax: 2 * time.Second},
+				},
+				{
+					Mode:   particles.SubEmitterAtEnd,
+					Amount: 4,
+					Config: particles.Emitter3DConfig{MaxParticles: 32, LifetimeMin: 2 * time.Second, LifetimeMax: 2 * time.Second},
+				},
+				{
+					Mode:      particles.SubEmitterConstant,
+					Amount:    1,
+					Frequency: 10, // every 100ms
+					Config:    particles.Emitter3DConfig{MaxParticles: 32, LifetimeMin: 2 * time.Second, LifetimeMax: 2 * time.Second},
+				},
+			},
+			Seed: 101,
+		})
+
+		// Burst 1 parent particle -> triggers atStart immediately (2 children).
+		e.Burst(1)
+		if e.Count() != 1 {
+			t.Fatalf("parent count = %d, want 1", e.Count())
+		}
+		if got := e.Children()[0].Count(); got != 2 {
+			t.Fatalf("atStart child count = %d, want 2", got)
+		}
+
+		// Step 100ms -> constant fires once (1 child), parent moves to y=1.5 (no collision yet).
+		e.Step(100 * time.Millisecond)
+		if got := e.Children()[3].Count(); got != 1 {
+			t.Fatalf("constant child count after 100ms = %d, want 1", got)
+		}
+
+		// Step 400ms (4x100ms) -> parent hits plane y=0 around t=400ms -> atCollision fires (3 children).
+		for range 4 {
+			e.Step(100 * time.Millisecond)
+		}
+		if got := e.Children()[1].Count(); got < 3 {
+			t.Fatalf("atCollision child count = %d, want >= 3", got)
+		}
+
+		// Step 200ms -> parent reaches age >= 600ms and dies -> atEnd fires (4 children).
+		e.Step(200 * time.Millisecond)
+		if e.Count() != 0 {
+			t.Fatalf("parent count after expiry = %d, want 0", e.Count())
+		}
+		if !e.Active() {
+			t.Fatal("Active() = false while sub-emitter children are still alive")
+		}
+		if got := e.Children()[2].Count(); got != 4 {
+			t.Fatalf("atEnd child count = %d, want 4", got)
+		}
+		if e.TotalCount() <= 0 {
+			t.Fatal("TotalCount() = 0, want > 0")
+		}
+	})
+
+	t.Run("recursion_depth_and_budget_caps", func(t *testing.T) {
+		// Build a 6-level deep chain of atStart sub-emitters trying to cause an exponential bomb.
+		makeLevel := func(child *particles.Emitter3DConfig) particles.Emitter3DConfig {
+			cfg := particles.Emitter3DConfig{
+				MaxParticles: 1000,
+				LifetimeMin:  time.Second,
+				LifetimeMax:  time.Second,
+			}
+			if child != nil {
+				cfg.SubEmitters = []particles.SubEmitterRule3D{{
+					Mode:   particles.SubEmitterAtStart,
+					Amount: 5,
+					Config: *child,
+				}}
+			}
+			return cfg
+		}
+		lvl6 := makeLevel(nil)
+		lvl5 := makeLevel(&lvl6)
+		lvl4 := makeLevel(&lvl5)
+		lvl3 := makeLevel(&lvl4)
+		lvl2 := makeLevel(&lvl3)
+		lvl1 := makeLevel(&lvl2)
+		lvl1.MaxTotalParticles = 50
+
+		e := particles.NewEmitter3D(lvl1)
+		e.Burst(5)
+		if e.TotalCount() > 50 {
+			t.Fatalf("TotalCount = %d, exceeded MaxTotalParticles=50", e.TotalCount())
+		}
+
+		// Without explicit MaxTotalParticles, depth cap (4) stops depth 5+.
+		lvl1.MaxTotalParticles = 0
+		lvl1.MaxParticles = 10000
+		e2 := particles.NewEmitter3D(lvl1)
+		e2.Burst(1)
+		// Walk down children; depth 4 child must have no spawned children.
+		cur := e2
+		depth := 0
+		for len(cur.Children()) > 0 && cur.Children()[0] != nil {
+			cur = cur.Children()[0]
+			depth++
+			if depth > 5 {
+				t.Fatalf("sub-emitter depth exceeded cap: %d", depth)
+			}
+		}
+		if depth > 4 {
+			t.Fatalf("spawned sub-emitter depth = %d, want <= 4", depth)
+		}
+	})
+
+	t.Run("space_local_preserves_trigger_anchors", func(t *testing.T) {
+		e := particles.NewEmitter3D(particles.Emitter3DConfig{
+			Position:     math3d.Vec3{X: 0, Y: 0, Z: 0},
+			MaxParticles: 8,
+			LifetimeMin:  time.Second,
+			LifetimeMax:  time.Second,
+			SubEmitters: []particles.SubEmitterRule3D{{
+				Mode:   particles.SubEmitterAtStart,
+				Amount: 1,
+				Config: particles.Emitter3DConfig{
+					Space:        particles.SpaceLocal,
+					MaxParticles: 8,
+					LifetimeMin:  time.Second,
+					LifetimeMax:  time.Second,
+				},
+			}},
+			Seed: 7,
+		})
+		e.Burst(1)
+		ch := e.Children()[0]
+		firstPos := ch.ParticleWorldPos(0)
+
+		e.Position = math3d.Vec3{X: 10, Y: 5, Z: -3}
+		e.Burst(1)
+		if got := ch.ParticleWorldPos(0); got != firstPos {
+			t.Fatalf("first local-space child moved from %v to %v on second trigger", firstPos, got)
+		}
+		if got := ch.ParticleWorldPos(1); got != (math3d.Vec3{X: 10, Y: 5, Z: -3}) {
+			t.Fatalf("second local-space child world pos = %v, want (10, 5, -3)", got)
+		}
+	})
+}
+
+type mockHeightField struct {
+	h float32
+	n math3d.Vec3
+}
+
+func (m mockHeightField) HeightAt(x, z float32) (float32, bool) { return m.h, true }
+func (m mockHeightField) NormalAt(x, z float32) math3d.Vec3     { return m.n }
+
+func TestEmitter3DCollisionsAllKindsAndSafety(t *testing.T) {
+	t.Run("plane_bounce_and_friction", func(t *testing.T) {
+		e := particles.NewEmitter3D(particles.Emitter3DConfig{
+			Position:     math3d.Vec3{X: 0, Y: 1, Z: 0},
+			Direction:    math3d.Vec3{X: 1, Y: -1, Z: 0},
+			SpeedMin:     float32(math.Sqrt2 * 4),
+			SpeedMax:     float32(math.Sqrt2 * 4),
+			MaxParticles: 4,
+			LifetimeMin:  2 * time.Second,
+			LifetimeMax:  2 * time.Second,
+			Colliders: []particles.Collider3D{
+				particles.PlaneCollider3D(math3d.Vec3{}, math3d.Vec3Up(), 0.5, 0.25),
+			},
+		})
+		e.Burst(1)
+		e.Step(500 * time.Millisecond) // crosses y=0 from y=1 with vy=-4, vx=4
+		p := e.Particle(0)
+		if p.Position.Y < -1e-4 {
+			t.Fatalf("particle penetrated plane: y=%v", p.Position.Y)
+		}
+		if math.Abs(float64(p.Velocity.Y-2.0)) > 1e-3 {
+			t.Fatalf("bounced vy = %v, want 2.0", p.Velocity.Y)
+		}
+		if math.Abs(float64(p.Velocity.X-3.0)) > 1e-3 {
+			t.Fatalf("friction vx = %v, want 3.0", p.Velocity.X)
+		}
+	})
+
+	t.Run("plane_kill", func(t *testing.T) {
+		col := particles.PlaneCollider3D(math3d.Vec3{}, math3d.Vec3Up(), 0, 0)
+		col.Kill = true
+		e := particles.NewEmitter3D(particles.Emitter3DConfig{
+			Position:     math3d.Vec3{Y: 0.5},
+			Direction:    math3d.Vec3{Y: -1},
+			SpeedMin:     5,
+			SpeedMax:     5,
+			MaxParticles: 4,
+			LifetimeMin:  time.Second,
+			LifetimeMax:  time.Second,
+			Colliders:    []particles.Collider3D{col},
+		})
+		e.Burst(1)
+		e.Step(200 * time.Millisecond)
+		if e.Count() != 0 {
+			t.Fatalf("Count = %d after Kill collider hit, want 0", e.Count())
+		}
+	})
+
+	t.Run("box_and_rotated_box", func(t *testing.T) {
+		box := particles.BoxCollider3D(math3d.Vec3{Y: -1}, math3d.Vec3{X: 4, Y: 2, Z: 4}, 0.8, 0)
+		e := particles.NewEmitter3D(particles.Emitter3DConfig{
+			Position:     math3d.Vec3{Y: 1},
+			Direction:    math3d.Vec3{Y: -1},
+			SpeedMin:     5,
+			SpeedMax:     5,
+			MaxParticles: 4,
+			LifetimeMin:  time.Second,
+			LifetimeMax:  time.Second,
+			Colliders:    []particles.Collider3D{box},
+		})
+		e.Burst(1)
+		e.Step(300 * time.Millisecond) // moves y: 1 -> -0.5, hits box top y=0
+		p := e.Particle(0)
+		if p.Position.Y < -1e-4 {
+			t.Fatalf("particle inside box: y=%v", p.Position.Y)
+		}
+		if p.Velocity.Y <= 0 {
+			t.Fatalf("expected upward bounce off box, got vy=%v", p.Velocity.Y)
+		}
+	})
+
+	t.Run("sphere", func(t *testing.T) {
+		e := particles.NewEmitter3D(particles.Emitter3DConfig{
+			Position:     math3d.Vec3{Y: 2},
+			Direction:    math3d.Vec3{Y: -1},
+			SpeedMin:     6,
+			SpeedMax:     6,
+			MaxParticles: 4,
+			LifetimeMin:  time.Second,
+			LifetimeMax:  time.Second,
+			Colliders: []particles.Collider3D{
+				particles.SphereCollider3D(math3d.Vec3{}, 1, 1.0, 0),
+			},
+		})
+		e.Burst(1)
+		e.Step(250 * time.Millisecond) // y: 2 -> 0.5, hits sphere at y=1
+		p := e.Particle(0)
+		if p.Position.Len() < 0.99 {
+			t.Fatalf("particle inside sphere: r=%v", p.Position.Len())
+		}
+		if p.Velocity.Y <= 0 {
+			t.Fatalf("expected upward bounce off sphere, got vy=%v", p.Velocity.Y)
+		}
+	})
+
+	t.Run("sdf_func_and_sdf_grid", func(t *testing.T) {
+		// Analytic SDF sphere of radius 1 at origin.
+		eFunc := particles.NewEmitter3D(particles.Emitter3DConfig{
+			Position:     math3d.Vec3{Y: 2},
+			Direction:    math3d.Vec3{Y: -1},
+			SpeedMin:     6,
+			SpeedMax:     6,
+			MaxParticles: 4,
+			LifetimeMin:  time.Second,
+			LifetimeMax:  time.Second,
+			Colliders: []particles.Collider3D{
+				particles.SDFCollider3D(func(p math3d.Vec3) float32 { return p.Len() - 1 }, 0.7, 0),
+			},
+		})
+		eFunc.Burst(1)
+		eFunc.Step(250 * time.Millisecond)
+		if eFunc.Particle(0).Velocity.Y <= 0 {
+			t.Fatalf("SDF func collider failed to bounce particle: vel=%v", eFunc.Particle(0).Velocity)
+		}
+
+		// Grid SDF representing half-space y <= 0 (distance = y) over [-2, 2]^3.
+		grid := &particles.SDFGrid3D{
+			Min:       math3d.Vec3{X: -2, Y: -2, Z: -2},
+			Max:       math3d.Vec3{X: 2, Y: 2, Z: 2},
+			SizeX:     3,
+			SizeY:     3,
+			SizeZ:     3,
+			Distances: make([]float32, 27),
+		}
+		for z := range 3 {
+			for y := range 3 {
+				wy := -2 + float32(y)*2
+				for x := range 3 {
+					grid.Distances[(z*3+y)*3+x] = wy
+				}
+			}
+		}
+		eGrid := particles.NewEmitter3D(particles.Emitter3DConfig{
+			Position:     math3d.Vec3{Y: 1},
+			Direction:    math3d.Vec3{Y: -1},
+			SpeedMin:     5,
+			SpeedMax:     5,
+			MaxParticles: 4,
+			LifetimeMin:  time.Second,
+			LifetimeMax:  time.Second,
+			Colliders:    []particles.Collider3D{particles.SDFGridCollider3D(grid, 0.9, 0)},
+		})
+		eGrid.Burst(1)
+		eGrid.Step(300 * time.Millisecond)
+		if eGrid.Particle(0).Velocity.Y <= 0 {
+			t.Fatalf("SDF grid collider failed to bounce particle: vel=%v", eGrid.Particle(0).Velocity)
+		}
+	})
+
+	t.Run("heightfield_grid_and_interface", func(t *testing.T) {
+		hg := &particles.HeightGrid3D{
+			Origin:      math3d.Vec3{X: -2, Y: 0, Z: -2},
+			CellSize:    2,
+			HeightScale: 1,
+			Cols:        3,
+			Rows:        3,
+			Heights:     []float32{0, 0, 0, 0, 0, 0, 0, 0, 0},
+		}
+		for _, col := range []particles.Collider3D{
+			particles.HeightFieldCollider3D(hg, 0.6, 0.1),
+			particles.HeightFieldCollider3D(mockHeightField{h: 0, n: math3d.Vec3Up()}, 0.6, 0.1),
+		} {
+			e := particles.NewEmitter3D(particles.Emitter3DConfig{
+				Position:     math3d.Vec3{Y: 1},
+				Direction:    math3d.Vec3{Y: -1},
+				SpeedMin:     5,
+				SpeedMax:     5,
+				MaxParticles: 4,
+				LifetimeMin:  time.Second,
+				LifetimeMax:  time.Second,
+				Colliders:    []particles.Collider3D{col},
+			})
+			e.Burst(1)
+			e.Step(300 * time.Millisecond)
+			p := e.Particle(0)
+			if p.Position.Y < -1e-4 || p.Velocity.Y <= 0 {
+				t.Fatalf("heightfield collider failed: pos=%v vel=%v", p.Position, p.Velocity)
+			}
+		}
+	})
+
+	t.Run("raycast_callback_and_nan_degenerate_safety", func(t *testing.T) {
+		nan := float32(math.NaN())
+		inf := float32(math.Inf(1))
+		e := particles.NewEmitter3D(particles.Emitter3DConfig{
+			Position:        math3d.Vec3{Y: 1},
+			Direction:       math3d.Vec3{Y: -1},
+			SpeedMin:        4,
+			SpeedMax:        4,
+			MaxParticles:    4,
+			LifetimeMin:     time.Second,
+			LifetimeMax:     time.Second,
+			CollisionRadius: nan,
+			Colliders: []particles.Collider3D{
+				particles.BoxCollider3D(math3d.Vec3{}, math3d.Vec3{X: -1, Y: 0, Z: nan}, 0.5, 0),
+				particles.SphereCollider3D(math3d.Vec3{X: inf}, -2, 0.5, 0),
+				particles.SDFCollider3D(func(math3d.Vec3) float32 { return nan }, 0.5, 0),
+				particles.RaycastCollider3D(func(from, to math3d.Vec3, radius float32) (bool, math3d.Vec3, math3d.Vec3) {
+					if to.Y <= 0 {
+						return true, math3d.Vec3{X: to.X, Y: 0, Z: to.Z}, math3d.Vec3Up()
+					}
+					return false, to, math3d.Vec3{}
+				}, 0.8, 0),
+			},
+		})
+		e.Burst(1)
+		e.Step(500 * time.Millisecond)
+		p := e.Particle(0)
+		if !p.Position.IsFinite() || !p.Velocity.IsFinite() {
+			t.Fatalf("non-finite particle after degenerate colliders: pos=%v vel=%v", p.Position, p.Velocity)
+		}
+		if p.Velocity.Y <= 0 {
+			t.Fatalf("raycast collider did not bounce particle: vel=%v", p.Velocity)
+		}
+	})
+}
+
+func TestEmitter3DAttractorsAndTurbulence(t *testing.T) {
+	t.Run("sphere_box_vectorfield_attractors", func(t *testing.T) {
+		// Sphere attractor at (5, 0, 0) pulls particle starting at (0, 0, 0) toward +X.
+		es := particles.NewEmitter3D(particles.Emitter3DConfig{
+			MaxParticles: 4,
+			LifetimeMin:  time.Second,
+			LifetimeMax:  time.Second,
+			Attractors: []particles.Attractor3D{
+				particles.SphereAttractor3D(math3d.Vec3{X: 5}, 10, 8, 1),
+			},
+		})
+		es.Burst(1)
+		es.Step(200 * time.Millisecond)
+		if es.Particle(0).Velocity.X <= 0 {
+			t.Fatalf("sphere attractor did not pull toward +X: vel=%v", es.Particle(0).Velocity)
+		}
+
+		// Box attractor with negative strength repels particle away from center.
+		eb := particles.NewEmitter3D(particles.Emitter3DConfig{
+			Position:     math3d.Vec3{X: 1},
+			MaxParticles: 4,
+			LifetimeMin:  time.Second,
+			LifetimeMax:  time.Second,
+			Attractors: []particles.Attractor3D{
+				particles.BoxAttractor3D(math3d.Vec3{}, math3d.Vec3{X: 10, Y: 10, Z: 10}, -6, 0),
+			},
+		})
+		eb.Burst(1)
+		eb.Step(200 * time.Millisecond)
+		if eb.Particle(0).Velocity.X <= 0 {
+			t.Fatalf("repelling box attractor did not push toward +X: vel=%v", eb.Particle(0).Velocity)
+		}
+
+		// Vector-field grid pushing toward +Z.
+		vf := &particles.VectorField3D{
+			Min:     math3d.Vec3{X: -5, Y: -5, Z: -5},
+			Max:     math3d.Vec3{X: 5, Y: 5, Z: 5},
+			SizeX:   2,
+			SizeY:   2,
+			SizeZ:   2,
+			Vectors: make([]math3d.Vec3, 8),
+		}
+		for i := range vf.Vectors {
+			vf.Vectors[i] = math3d.Vec3{Z: 1}
+		}
+		ev := particles.NewEmitter3D(particles.Emitter3DConfig{
+			MaxParticles: 4,
+			LifetimeMin:  time.Second,
+			LifetimeMax:  time.Second,
+			Attractors: []particles.Attractor3D{
+				particles.VectorFieldAttractor3D(math3d.Vec3{}, math3d.Vec3{X: 10, Y: 10, Z: 10}, vf, 5),
+			},
+		})
+		ev.Burst(1)
+		ev.Step(200 * time.Millisecond)
+		if ev.Particle(0).Velocity.Z <= 0 {
+			t.Fatalf("vector field attractor did not push toward +Z: vel=%v", ev.Particle(0).Velocity)
+		}
+	})
+
+	t.Run("turbulence_deterministic_seeded", func(t *testing.T) {
+		cfg := particles.Emitter3DConfig{
+			Shape:        particles.Sphere(2),
+			MaxParticles: 32,
+			LifetimeMin:  2 * time.Second,
+			LifetimeMax:  2 * time.Second,
+			Turbulence: particles.Turbulence3D{
+				Strength: 4,
+				Scale:    0.75,
+				Speed:    0.5,
+				Seed:     99,
+			},
+			Seed: 42,
+		}
+		a := particles.NewEmitter3D(cfg)
+		b := particles.NewEmitter3D(cfg)
+		a.Burst(16)
+		b.Burst(16)
+		for range 10 {
+			a.Step(16 * time.Millisecond)
+			b.Step(16 * time.Millisecond)
+		}
+		moved := false
+		for i := range a.Count() {
+			pa, pb := a.Particle(i), b.Particle(i)
+			if pa.Position != pb.Position || pa.Velocity != pb.Velocity {
+				t.Fatalf("turbulence non-deterministic at %d: %+v vs %+v", i, pa, pb)
+			}
+			if pa.Velocity.LenSq() > 1e-6 {
+				moved = true
+			}
+		}
+		if !moved {
+			t.Fatal("turbulence produced zero velocity across all particles")
+		}
+	})
+}
+
+func TestEmitter3DVelocityOverLifeCurves(t *testing.T) {
+	t.Run("orbit_velocity_preserves_radius", func(t *testing.T) {
+		e := particles.NewEmitter3D(particles.Emitter3DConfig{
+			Direction:     math3d.Vec3Up(),
+			Shape:         particles.Points3D([]math3d.Vec3{{X: 2, Y: 0, Z: 0}}),
+			MaxParticles:  4,
+			LifetimeMin:   2 * time.Second,
+			LifetimeMax:   2 * time.Second,
+			OrbitVelocity: particles.FloatCurve{{T: 0, Value: math.Pi}}, // pi rad/s
+		})
+		e.Burst(1)
+		// 500ms at pi rad/s rotates 90 deg around +Y: (2, 0, 0) -> (0, 0, -2)
+		e.Step(500 * time.Millisecond)
+		p := e.Particle(0)
+		r := float32(math.Hypot(float64(p.Position.X), float64(p.Position.Z)))
+		if math.Abs(float64(r-2.0)) > 1e-3 {
+			t.Fatalf("orbit radius = %v, want 2.0 (pos=%v)", r, p.Position)
+		}
+		if math.Abs(float64(p.Position.Z+2.0)) > 1e-2 {
+			t.Fatalf("orbit pos = %v, want ~(0, 0, -2)", p.Position)
+		}
+	})
+
+	t.Run("radial_and_tangential_accel", func(t *testing.T) {
+		e := particles.NewEmitter3D(particles.Emitter3DConfig{
+			Direction:       math3d.Vec3Up(),
+			Shape:           particles.Points3D([]math3d.Vec3{{X: 2, Y: 0, Z: 0}}),
+			MaxParticles:    4,
+			LifetimeMin:     2 * time.Second,
+			LifetimeMax:     2 * time.Second,
+			RadialAccel:     particles.FloatCurve{{T: 0, Value: 4}},
+			TangentialAccel: particles.FloatCurve{{T: 0, Value: 6}},
+		})
+		e.Burst(1)
+		e.Step(500 * time.Millisecond)
+		v := e.Particle(0).Velocity
+		if math.Abs(float64(v.X-2.0)) > 1e-3 {
+			t.Fatalf("radial vx = %v, want 2.0", v.X)
+		}
+		// Y × (+X) = -Z, so tangential acceleration 6 * 0.5 = -3 along Z.
+		if math.Abs(float64(v.Z+3.0)) > 1e-3 {
+			t.Fatalf("tangential vz = %v, want -3.0", v.Z)
+		}
+	})
+
+	t.Run("damping_stops_without_reversing", func(t *testing.T) {
+		e := particles.NewEmitter3D(particles.Emitter3DConfig{
+			Direction:    math3d.Vec3Right(),
+			SpeedMin:     4,
+			SpeedMax:     4,
+			MaxParticles: 4,
+			LifetimeMin:  2 * time.Second,
+			LifetimeMax:  2 * time.Second,
+			Damping:      particles.FloatCurve{{T: 0, Value: 10}},
+		})
+		e.Burst(1)
+		e.Step(100 * time.Millisecond) // 4 -> 3
+		if math.Abs(float64(e.Particle(0).Velocity.X-3.0)) > 1e-3 {
+			t.Fatalf("damped vx = %v, want 3.0", e.Particle(0).Velocity.X)
+		}
+		e.Step(500 * time.Millisecond) // 3 - 5 -> clamped to 0
+		if e.Particle(0).Velocity != (math3d.Vec3{}) {
+			t.Fatalf("over-damped vel = %v, want zero", e.Particle(0).Velocity)
+		}
+	})
+}
+
+func TestEmitter3DTrailsRibbonAndTubeLifecycle(t *testing.T) {
+	for _, mode := range []particles.Trail3DMode{particles.Trail3DRibbon, particles.Trail3DTube} {
+		t.Run(mode.String(), func(t *testing.T) {
+			e := particles.NewEmitter3D(particles.Emitter3DConfig{
+				Direction:    math3d.Vec3Right(),
+				SpeedMin:     5,
+				SpeedMax:     5,
+				MaxParticles: 8,
+				LifetimeMin:  200 * time.Millisecond,
+				LifetimeMax:  200 * time.Millisecond,
+				Trail: &particles.Trail3DConfig{
+					Mode:           mode,
+					MaxPoints:      4,
+					Lifetime:       300 * time.Millisecond,
+					Width:          0.4,
+					RadialSegments: 6,
+					Color:          core.RGBA(0x33ccff, 1),
+				},
+			})
+			e.Burst(2)
+			for range 6 {
+				e.Step(25 * time.Millisecond)
+			}
+			if e.TrailCount() != 2 {
+				t.Fatalf("TrailCount = %d, want 2", e.TrailCount())
+			}
+			verts := e.AppendTrailVertices(nil, math3d.Vec3{Z: 10}, math3d.Vec3Right(), math3d.Vec3Up())
+			if len(verts) == 0 || len(verts)%particles.Trail3DVertexStride != 0 {
+				t.Fatalf("invalid trail vertex byte len %d", len(verts))
+			}
+			// Bounded max points = 4 -> at most 3 segments per particle.
+			maxSegsPerParticle := 3
+			vertsPerSeg := 6
+			if mode == particles.Trail3DTube {
+				vertsPerSeg = 6 * 6
+			}
+			maxBytes := 2 * maxSegsPerParticle * vertsPerSeg * particles.Trail3DVertexStride
+			if len(verts) > maxBytes {
+				t.Fatalf("trail bytes = %d exceeded bounded max %d", len(verts), maxBytes)
+			}
+
+			// Expire parent particles -> trails move cleanly to fading and eventually release.
+			e.Step(100 * time.Millisecond)
+			if e.Count() != 0 {
+				t.Fatalf("expected particles expired, count=%d", e.Count())
+			}
+			if e.TrailCount() != 2 {
+				t.Fatalf("expected 2 fading trails right after particle death, got %d", e.TrailCount())
+			}
+			for range 20 {
+				e.Step(50 * time.Millisecond)
+			}
+			if e.TrailCount() != 0 {
+				t.Fatalf("expected fading trails released after lifetime, got %d", e.TrailCount())
+			}
+
+			// Clear / Reset clean up active trails.
+			e.Burst(2)
+			e.Step(50 * time.Millisecond)
+			e.Clear()
+			if e.TrailCount() != 0 {
+				t.Fatalf("TrailCount after Clear = %d, want 0", e.TrailCount())
+			}
+		})
+	}
+}
+
+func TestEmitter3DFlipbookAndMeshInstances(t *testing.T) {
+	t.Run("flipbook_fps_loop_offset_and_lifetime", func(t *testing.T) {
+		e := particles.NewEmitter3D(particles.Emitter3DConfig{
+			MaxParticles: 4,
+			LifetimeMin:  2 * time.Second,
+			LifetimeMax:  2 * time.Second,
+			Flipbook: particles.Flipbook3D{
+				Columns: 2,
+				Rows:    2,
+				FPS:     4,
+				Offset:  1,
+				Loop:    true,
+			},
+		})
+		e.Burst(1)
+		if f := e.Particle(0).Frame; f != 1 {
+			t.Fatalf("initial frame = %d, want 1", f)
+		}
+		u0, v0, us, vs := e.FrameUV(0)
+		if u0 != 0.5 || v0 != 0 || us != 0.5 || vs != 0.5 {
+			t.Fatalf("frame 1 UV = (%v,%v,%v,%v), want (0.5,0,0.5,0.5)", u0, v0, us, vs)
+		}
+		// +750ms at 4 fps = +3 frames: (1 + 3) % 4 = 0.
+		e.Step(750 * time.Millisecond)
+		if f := e.Particle(0).Frame; f != 0 {
+			t.Fatalf("wrapped frame = %d, want 0", f)
+		}
+
+		// Non-looping clamps at last frame (3).
+		e.Flipbook.Loop = false
+		e.Step(500 * time.Millisecond)
+		if f := e.Particle(0).Frame; f != 3 {
+			t.Fatalf("clamped frame = %d, want 3", f)
+		}
+
+		buf := e.AppendFlipbookInstances(nil, math3d.Vec3Right(), math3d.Vec3Up())
+		if len(buf) != particles.ParticleFlipbookInstanceStride {
+			t.Fatalf("flipbook instance bytes = %d, want %d", len(buf), particles.ParticleFlipbookInstanceStride)
+		}
+		gotU := math.Float32frombits(binary.LittleEndian.Uint32(buf[40:]))
+		gotV := math.Float32frombits(binary.LittleEndian.Uint32(buf[44:]))
+		if gotU != 0.5 || gotV != 0.5 {
+			t.Fatalf("packed frame 3 UV offset = (%v,%v), want (0.5,0.5)", gotU, gotV)
+		}
+	})
+
+	t.Run("mesh_instances_84_byte_layout", func(t *testing.T) {
+		e := particles.NewEmitter3D(particles.Emitter3DConfig{
+			Position:           math3d.Vec3{X: 1, Y: 2, Z: 3},
+			MaxParticles:       4,
+			LifetimeMin:        time.Second,
+			LifetimeMax:        time.Second,
+			SizeMin:            2,
+			SizeMax:            2,
+			AngularVelocityMin: math3d.Vec3{Y: math.Pi},
+			AngularVelocityMax: math3d.Vec3{Y: math.Pi},
+			Color:              core.RGBA(0x112233, 1),
+		})
+		e.Burst(1)
+		e.Step(250 * time.Millisecond)
+		buf := e.AppendMeshInstances(nil)
+		if len(buf) != particles.ParticleMeshInstanceStride {
+			t.Fatalf("mesh instance bytes = %d, want %d", len(buf), particles.ParticleMeshInstanceStride)
+		}
+		// Translation column (indices 12, 13, 14 in column-major Mat4).
+		tx := math.Float32frombits(binary.LittleEndian.Uint32(buf[12*4:]))
+		ty := math.Float32frombits(binary.LittleEndian.Uint32(buf[13*4:]))
+		tz := math.Float32frombits(binary.LittleEndian.Uint32(buf[14*4:]))
+		if tx != 1 || ty != 2 || tz != 3 {
+			t.Fatalf("mesh instance translation = (%v,%v,%v), want (1,2,3)", tx, ty, tz)
+		}
+		if buf[64] != 0x11 || buf[65] != 0x22 || buf[66] != 0x33 || buf[67] != 0xff {
+			t.Fatalf("mesh instance RGBA = (%x,%x,%x,%x), want (11,22,33,ff)", buf[64], buf[65], buf[66], buf[67])
+		}
+	})
+}
+
+func TestEmitter3DPointsAndMeshSurfaceShapes(t *testing.T) {
+	t.Run("points_with_normals_and_empty_safety", func(t *testing.T) {
+		e := particles.NewEmitter3D(particles.Emitter3DConfig{
+			Shape: particles.PointsWithNormals3D(
+				[]math3d.Vec3{{X: 1, Y: 0, Z: 0}, {X: -1, Y: 0, Z: 0}},
+				[]math3d.Vec3{{X: 1, Y: 0, Z: 0}, {X: -1, Y: 0, Z: 0}},
+			),
+			SpeedMin:     2,
+			SpeedMax:     2,
+			MaxParticles: 64,
+			LifetimeMin:  time.Second,
+			LifetimeMax:  time.Second,
+			Seed:         5,
+		})
+		e.Burst(32)
+		for i := range e.Count() {
+			p := e.Particle(i)
+			if p.Position.X != 1 && p.Position.X != -1 {
+				t.Fatalf("unexpected point spawn pos %v", p.Position)
+			}
+			if p.Position.X*p.Velocity.X <= 0 {
+				t.Fatalf("velocity %v does not follow point normal at %v", p.Velocity, p.Position)
+			}
+		}
+
+		// Empty and NaN points safely emit at origin.
+		empty := particles.NewEmitter3D(particles.Emitter3DConfig{
+			Shape:        particles.Points3D([]math3d.Vec3{{X: float32(math.NaN())}}),
+			MaxParticles: 4,
+		})
+		empty.Burst(2)
+		if !empty.Particle(0).Position.IsFinite() {
+			t.Fatal("non-finite position from NaN point set")
+		}
+	})
+
+	t.Run("mesh_surface_area_weighted_and_degenerate_safe", func(t *testing.T) {
+		// Triangle 0: area = 0.5 (x in [0,1], z in [0,1], at y=0, normal = -Y or +Y).
+		// Triangle 1: area = 4.5 (3x3 right triangle, 9x larger than triangle 0, shifted to x >= 10).
+		positions := []math3d.Vec3{
+			{X: 0, Y: 0, Z: 0}, {X: 0, Y: 0, Z: 1}, {X: 1, Y: 0, Z: 0}, // tri 0: area 0.5, normal +Y
+			{X: 10, Y: 0, Z: 0}, {X: 10, Y: 0, Z: 3}, {X: 13, Y: 0, Z: 0}, // tri 1: area 4.5, normal +Y
+			{X: 5, Y: 0, Z: 0}, {X: 5, Y: 0, Z: 0}, {X: 5, Y: 0, Z: 0}, // degenerate zero-area tri (ignored)
+		}
+		surf := particles.NewMeshSurface3D(positions, nil)
+		if surf.TriangleCount() != 2 {
+			t.Fatalf("TriangleCount = %d, want 2", surf.TriangleCount())
+		}
+		if math.Abs(surf.TotalArea()-5.0) > 1e-5 {
+			t.Fatalf("TotalArea = %v, want 5.0", surf.TotalArea())
+		}
+
+		e := particles.NewEmitter3D(particles.Emitter3DConfig{
+			Shape:        particles.MeshSurface(surf),
+			SpeedMin:     1,
+			SpeedMax:     1,
+			MaxParticles: 4000,
+			LifetimeMin:  time.Second,
+			LifetimeMax:  time.Second,
+			Seed:         2026,
+		})
+		e.Burst(4000)
+		bigCount := 0
+		for i := range e.Count() {
+			p := e.Particle(i)
+			if p.Position.X >= 10 {
+				bigCount++
+			}
+			if math.Abs(float64(p.Velocity.Y-1.0)) > 1e-4 {
+				t.Fatalf("expected emission along +Y face normal, got vel=%v", p.Velocity)
+			}
+		}
+		// Expect ~90% on big triangle (4.5 / 5.0 = 0.90).
+		frac := float64(bigCount) / 4000.0
+		if frac < 0.87 || frac > 0.93 {
+			t.Fatalf("area-weighted fraction on 9x triangle = %.3f, want ~0.90", frac)
+		}
+
+		// Empty / NaN / out-of-range indices safely fall back to origin.
+		badSurf := particles.NewMeshSurface3D(
+			[]math3d.Vec3{{X: float32(math.NaN())}},
+			[]uint32{0, 1, 99},
+		)
+		eBad := particles.NewEmitter3D(particles.Emitter3DConfig{
+			Shape:        particles.MeshSurface(badSurf),
+			MaxParticles: 4,
+		})
+		eBad.Burst(2)
+		if !eBad.Particle(0).Position.IsFinite() {
+			t.Fatal("non-finite spawn from degenerate mesh")
+		}
+	})
+}
+
+func TestEmitter3DFullFeaturesDeterminismAndDtGuards(t *testing.T) {
+	cfg := particles.Emitter3DConfig{
+		Position:           math3d.Vec3{Y: 2},
+		Direction:          math3d.Vec3Up(),
+		Shape:              particles.Sphere(0.5),
+		Rate:               60,
+		MaxParticles:       256,
+		MaxTotalParticles:  512,
+		LifetimeMin:        300 * time.Millisecond,
+		LifetimeMax:        600 * time.Millisecond,
+		SpeedMin:           1,
+		SpeedMax:           4,
+		Spread:             0.6,
+		Gravity:            math3d.Vec3{Y: -9.8},
+		OrbitVelocity:      particles.FloatCurve{{T: 0, Value: 1.5}, {T: 1, Value: 0.2}},
+		RadialAccel:        particles.FloatCurve{{T: 0, Value: 0.5}},
+		TangentialAccel:    particles.FloatCurve{{T: 0, Value: 0.8}},
+		Damping:            particles.FloatCurve{{T: 0, Value: 0.3}},
+		AngularVelocityMin: math3d.Vec3{X: -2, Y: -2, Z: -2},
+		AngularVelocityMax: math3d.Vec3{X: 2, Y: 2, Z: 2},
+		Flipbook:           particles.Flipbook3D{Columns: 4, Rows: 4, FPS: 12, Loop: true, RandomStart: true},
+		Colliders:          []particles.Collider3D{particles.PlaneCollider3D(math3d.Vec3{}, math3d.Vec3Up(), 0.6, 0.2)},
+		Attractors:         []particles.Attractor3D{particles.SphereAttractor3D(math3d.Vec3{X: 1, Y: 1}, 6, 3, 1)},
+		Turbulence:         particles.Turbulence3D{Strength: 2, Scale: 0.5, Speed: 0.4, Seed: 7},
+		Trail:              &particles.Trail3DConfig{Mode: particles.Trail3DRibbon, MaxPoints: 8, Lifetime: 300 * time.Millisecond, Width: 0.1},
+		SubEmitters: []particles.SubEmitterRule3D{
+			{Mode: particles.SubEmitterAtCollision, Amount: 2, Config: particles.Emitter3DConfig{MaxParticles: 128, LifetimeMin: 200 * time.Millisecond, LifetimeMax: 200 * time.Millisecond}},
+			{Mode: particles.SubEmitterAtEnd, Amount: 2, Config: particles.Emitter3DConfig{MaxParticles: 128, LifetimeMin: 200 * time.Millisecond, LifetimeMax: 200 * time.Millisecond}},
+		},
+		Seed: 1377,
+	}
+
+	a := particles.NewEmitter3D(cfg)
+	b := particles.NewEmitter3D(cfg)
+
+	// Guard dt <= 0 does nothing.
+	a.Step(0)
+	a.Step(-time.Millisecond)
+	if a.TotalCount() != 0 {
+		t.Fatalf("dt<=0 spawned particles: %d", a.TotalCount())
+	}
+
+	for range 45 {
+		a.Step(16 * time.Millisecond)
+		b.Step(16 * time.Millisecond)
+	}
+
+	camPos := math3d.Vec3{Z: 10}
+	camRight, camUp := math3d.Vec3Right(), math3d.Vec3Up()
+	if !bytes.Equal(a.AppendInstances(nil, camRight, camUp), b.AppendInstances(nil, camRight, camUp)) {
+		t.Fatal("quad instances diverged between identical seeded runs")
+	}
+	if !bytes.Equal(a.AppendFlipbookInstances(nil, camRight, camUp), b.AppendFlipbookInstances(nil, camRight, camUp)) {
+		t.Fatal("flipbook instances diverged between identical seeded runs")
+	}
+	if !bytes.Equal(a.AppendMeshInstances(nil), b.AppendMeshInstances(nil)) {
+		t.Fatal("mesh instances diverged between identical seeded runs")
+	}
+	if !bytes.Equal(a.AppendTrailVertices(nil, camPos, camRight, camUp), b.AppendTrailVertices(nil, camPos, camRight, camUp)) {
+		t.Fatal("trail vertices diverged between identical seeded runs")
+	}
+}
+
+func TestEmitter3D10kSteadyStateZeroAllocs(t *testing.T) {
+	e := particles.NewEmitter3D(particles.Emitter3DConfig{
+		Position:        math3d.Vec3{Y: 2},
+		Shape:           particles.Sphere(2),
+		MaxParticles:    2000,
+		LifetimeMin:     time.Hour,
+		LifetimeMax:     time.Hour,
+		SpeedMin:        1,
+		SpeedMax:        3,
+		Gravity:         math3d.Vec3{Y: -9.8},
+		OrbitVelocity:   particles.FloatCurve{{T: 0, Value: 1}},
+		RadialAccel:     particles.FloatCurve{{T: 0, Value: 0.5}},
+		TangentialAccel: particles.FloatCurve{{T: 0, Value: 0.5}},
+		Damping:         particles.FloatCurve{{T: 0, Value: 0.1}},
+		Flipbook:        particles.Flipbook3D{Columns: 4, Rows: 4, FPS: 12, Loop: true},
+		Colliders:       []particles.Collider3D{particles.PlaneCollider3D(math3d.Vec3{}, math3d.Vec3Up(), 0.7, 0.1)},
+		Attractors:      []particles.Attractor3D{particles.SphereAttractor3D(math3d.Vec3{Y: 1}, 10, 2, 1)},
+		Turbulence:      particles.Turbulence3D{Strength: 1.5, Scale: 0.5, Speed: 0.3},
+		Seed:            99,
+	})
+	e.Burst(2000)
+	e.Step(16 * time.Millisecond)
+	quadBuf := make([]byte, 0, 2000*particles.ParticleFlipbookInstanceStride)
+	meshBuf := make([]byte, 0, 2000*particles.ParticleMeshInstanceStride)
+
+	allocs := testing.AllocsPerRun(5, func() {
+		e.Step(16 * time.Millisecond)
+		quadBuf = e.AppendFlipbookInstances(quadBuf[:0], math3d.Vec3Right(), math3d.Vec3Up())
+		meshBuf = e.AppendMeshInstances(meshBuf[:0])
+	})
+	if allocs > 0 {
+		t.Fatalf("steady-state allocs = %v, want 0", allocs)
+	}
+}
+
+func benchmarkEmitter3D10kFeature(b *testing.B, cfg particles.Emitter3DConfig, meshMode bool) {
+	cfg.MaxParticles = 10000
+	cfg.LifetimeMin = time.Hour
+	cfg.LifetimeMax = time.Hour
+	cfg.Seed = 1377
+	e := particles.NewEmitter3D(cfg)
+	e.Burst(10000)
+	var buf []byte
+	if meshMode {
+		buf = make([]byte, 0, 10000*particles.ParticleMeshInstanceStride)
+	} else {
+		buf = make([]byte, 0, 10000*particles.ParticleFlipbookInstanceStride)
+	}
+	e.Step(16 * time.Millisecond)
+
+	b.ReportAllocs()
+	b.ResetTimer()
+	for range b.N {
+		e.Step(16 * time.Millisecond)
+		if meshMode {
+			buf = e.AppendMeshInstances(buf[:0])
+		} else {
+			buf = e.AppendFlipbookInstances(buf[:0], math3d.Vec3Right(), math3d.Vec3Up())
+		}
+	}
+}
+
+func BenchmarkEmitter3D10kWithCollision(b *testing.B) {
+	benchmarkEmitter3D10kFeature(b, particles.Emitter3DConfig{
+		Position:  math3d.Vec3{Y: 2},
+		Shape:     particles.Sphere(1.5),
+		Gravity:   math3d.Vec3{Y: -9.8},
+		Colliders: []particles.Collider3D{particles.PlaneCollider3D(math3d.Vec3{}, math3d.Vec3Up(), 0.7, 0.1)},
+	}, false)
+}
+
+func BenchmarkEmitter3D10kWithAttractors(b *testing.B) {
+	benchmarkEmitter3D10kFeature(b, particles.Emitter3DConfig{
+		Shape:      particles.Sphere(3),
+		Attractors: []particles.Attractor3D{particles.SphereAttractor3D(math3d.Vec3{}, 8, 4, 1)},
+	}, false)
+}
+
+func BenchmarkEmitter3D10kWithTurbulence(b *testing.B) {
+	benchmarkEmitter3D10kFeature(b, particles.Emitter3DConfig{
+		Shape:      particles.Sphere(3),
+		Turbulence: particles.Turbulence3D{Strength: 3, Scale: 0.5, Speed: 0.4},
+	}, false)
+}
+
+func BenchmarkEmitter3D10kWithVelocityCurves(b *testing.B) {
+	benchmarkEmitter3D10kFeature(b, particles.Emitter3DConfig{
+		Shape:           particles.Sphere(3),
+		OrbitVelocity:   particles.FloatCurve{{T: 0, Value: 1}},
+		RadialAccel:     particles.FloatCurve{{T: 0, Value: 1}},
+		TangentialAccel: particles.FloatCurve{{T: 0, Value: 1}},
+		Damping:         particles.FloatCurve{{T: 0, Value: 0.5}},
+	}, false)
+}
+
+func BenchmarkEmitter3D10kWithFlipbookAndMesh(b *testing.B) {
+	benchmarkEmitter3D10kFeature(b, particles.Emitter3DConfig{
+		Shape:              particles.Sphere(3),
+		AngularVelocityMin: math3d.Vec3{X: -1, Y: -1, Z: -1},
+		AngularVelocityMax: math3d.Vec3{X: 1, Y: 1, Z: 1},
+		Flipbook:           particles.Flipbook3D{Columns: 4, Rows: 4, FPS: 16, Loop: true},
+	}, true)
+}
