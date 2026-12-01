@@ -306,6 +306,9 @@ func collectObjectDeps(
 	if o.Model != "" {
 		add(DependencyModel, o.Model)
 	}
+	if o.CSG != nil && o.CSG.Mesh != "" {
+		add(DependencyModel, o.CSG.Mesh)
+	}
 	if o.Sound != nil && o.Sound.Sound != "" {
 		add(DependencySound, o.Sound.Sound)
 	}

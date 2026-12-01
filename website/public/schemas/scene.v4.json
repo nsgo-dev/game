@@ -256,11 +256,11 @@
       "additionalProperties": false
     },
     "CSGDoc": {
-      "description": "CSGDoc describes one constructive-solid-geometry node or primitive (ObjectDoc.CSG). A combiner sets Op and no Shape and combines its children; a primitive sets Shape and has no children. The scene format records it for a future CSG baker; nothing builds meshes from it yet.",
+      "description": "CSGDoc describes one constructive-solid-geometry node or primitive (ObjectDoc.CSG). A combiner sets Op and no Shape and combines its children; a primitive sets Shape and has no children. Package scenemodel evaluates CSG subtrees with pkg/world3d/csg into meshes and optional physics3d.TriMeshCollider colliders.",
       "type": "object",
       "properties": {
         "op": {
-          "description": "Op is how this node combines with the nodes before it: \"union\", \"intersection\" or \"subtract\". Required on a combiner, optional on a primitive.",
+          "description": "Op is how this node combines with the nodes before it: \"union\", \"intersection\" or \"subtract\". Required on a combiner, optional on a primitive (defaults to \"union\").",
           "type": "string",
           "enum": [
             "union",
@@ -269,7 +269,7 @@
           ]
         },
         "shape": {
-          "description": "Shape is the primitive's shape: \"box\", \"sphere\", \"cylinder\", \"cone\", \"capsule\" or \"plane\"; empty makes the node a combiner.",
+          "description": "Shape is the primitive's shape: \"box\", \"sphere\", \"cylinder\", \"cone\", \"capsule\", \"plane\", \"torus\", \"polygon\" or \"mesh\"; empty makes the node a combiner.",
           "type": "string",
           "enum": [
             "box",
@@ -277,7 +277,10 @@
             "cylinder",
             "cone",
             "capsule",
-            "plane"
+            "plane",
+            "torus",
+            "polygon",
+            "mesh"
           ]
         },
         "size": {
@@ -290,7 +293,13 @@
           }
         },
         "radius": {
-          "description": "Radius is a sphere's, cylinder's, cone's or capsule's radius; must be positive for those shapes.",
+          "description": "Radius is a sphere's, cylinder's, cone's, capsule's or torus's (major) radius; must be positive for those shapes.",
+          "type": "number",
+          "minimum": 0,
+          "maximum": 3.4028234663852886e+38
+        },
+        "tubeRadius": {
+          "description": "TubeRadius is a torus's minor (tube) radius; must be positive and smaller than Radius for a torus.",
           "type": "number",
           "minimum": 0,
           "maximum": 3.4028234663852886e+38
@@ -301,9 +310,99 @@
           "minimum": 0,
           "maximum": 3.4028234663852886e+38
         },
-        "collision": {
-          "description": "Collision asks the baker to generate a collider for the combined geometry.",
+        "segments": {
+          "description": "Segments is the optional radial tessellation count for round shapes; 0 uses the shape default.",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9223372036854776000
+        },
+        "rings": {
+          "description": "Rings is the optional ring count for sphere, capsule or torus shapes; 0 uses the shape default.",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9223372036854776000
+        },
+        "points": {
+          "description": "Points are the 2D XY cross-section vertices for a \"polygon\" shape; at least three finite points.",
+          "type": "array",
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "number",
+              "minimum": -3.4028234663852886e+38,
+              "maximum": 3.4028234663852886e+38
+            }
+          }
+        },
+        "mode": {
+          "description": "Mode selects how a \"polygon\" shape is extruded: \"depth\" (default), \"spin\" or \"path\".",
+          "type": "string",
+          "enum": [
+            "depth",
+            "spin",
+            "path"
+          ]
+        },
+        "depth": {
+          "description": "Depth is the Z extrusion distance for a \"polygon\" shape in \"depth\" mode.",
+          "type": "number",
+          "minimum": 0,
+          "maximum": 3.4028234663852886e+38
+        },
+        "spinDegrees": {
+          "description": "SpinDegrees is the revolution angle in degrees for a \"polygon\" shape in \"spin\" mode, in (0, 360]; 0 defaults to 360.",
+          "type": "number",
+          "minimum": 0,
+          "maximum": 360
+        },
+        "spinSides": {
+          "description": "SpinSides is the angular step count for a \"polygon\" shape in \"spin\" mode; 0 uses the default.",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9223372036854776000
+        },
+        "path": {
+          "description": "Path names a Path3D object ID in the scene for a \"polygon\" shape in \"path\" mode.",
+          "type": "string"
+        },
+        "interval": {
+          "description": "Interval is the arc-length step between cross-sections for a \"polygon\" shape in \"path\" mode; 0 picks a default.",
+          "type": "number",
+          "minimum": 0,
+          "maximum": 3.4028234663852886e+38
+        },
+        "rotation": {
+          "description": "Rotation controls cross-section orientation along Path for a \"polygon\" shape in \"path\" mode: \"polygon\", \"path\" (default) or \"pathFollow\".",
+          "type": "string",
+          "enum": [
+            "polygon",
+            "path",
+            "pathFollow"
+          ]
+        },
+        "joined": {
+          "description": "Joined closes a \"polygon\" path sweep seamlessly back to its first cross-section without end caps.",
           "type": "boolean"
+        },
+        "mesh": {
+          "description": "Mesh is the slash-separated project-relative path to a .gltf or .glb model for a \"mesh\" shape.",
+          "type": "string"
+        },
+        "collision": {
+          "description": "Collision asks the scene builder to generate a physics3d.TriMeshCollider for the combined geometry.",
+          "type": "boolean"
+        },
+        "collisionLayer": {
+          "description": "CollisionLayer is the optional physics layer bitmask for the generated collider; 0 uses the default layer.",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 4294967295
+        },
+        "collisionMask": {
+          "description": "CollisionMask is the optional physics collision mask for the generated collider; 0 uses the default mask.",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 4294967295
         }
       },
       "additionalProperties": false

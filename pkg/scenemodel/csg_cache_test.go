@@ -1,6 +1,7 @@
 package scenemodel
 
 import (
+	"sync"
 	"testing"
 
 	"github.com/nsgo-dev/game/pkg/scene3d"
@@ -51,5 +52,50 @@ layers:
 	h3, m3 := csgCacheStats()
 	if h3 != 1 || m3 != 2 {
 		t.Fatalf("after modified build: hits=%d misses=%d, want 1/2", h3, m3)
+	}
+}
+
+func TestCSGSubtreeCacheConcurrent(t *testing.T) {
+	ClearCSGCache()
+	yamlSrc := `version: 4
+layers:
+  - name: world
+    objects:
+      - id: room
+        csg: {op: union, collision: true}
+        children:
+          - id: a
+            csg: {shape: box, size: [4, 3, 4]}
+          - id: b
+            csg: {shape: box, size: [3.6, 2.8, 3.6], op: subtract}
+`
+	doc, err := sceneformat.Parse([]byte(yamlSrc))
+	if err != nil {
+		t.Fatal(err)
+	}
+	const workers = 8
+	var wg sync.WaitGroup
+	errs := make(chan error, workers)
+	for range workers {
+		wg.Go(func() {
+			for range 4 {
+				if _, err := Build(doc, scene3d.NewNode("r"), nil); err != nil {
+					errs <- err
+					return
+				}
+			}
+		})
+	}
+	wg.Wait()
+	close(errs)
+	for err := range errs {
+		t.Fatalf("concurrent Build failed: %v", err)
+	}
+	hits, misses := csgCacheStats()
+	if hits+misses != workers*4 {
+		t.Fatalf("hits+misses = %d, want %d", hits+misses, workers*4)
+	}
+	if hits == 0 {
+		t.Fatalf("expected cache hits across concurrent builds, got hits=%d misses=%d", hits, misses)
 	}
 }

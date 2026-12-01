@@ -359,3 +359,27 @@ layers:
 		t.Fatalf("Dependencies path traversal err = %v, want outside project root error", err)
 	}
 }
+
+func TestDependenciesIncludesCSGMesh(t *testing.T) {
+	doc, err := sceneformat.Parse([]byte(`version: 4
+layers:
+  - name: world
+    objects:
+      - id: csg_root
+        csg: {op: union}
+        children:
+          - id: piece
+            csg: {shape: mesh, mesh: models/rock.glb}
+`))
+	if err != nil {
+		t.Fatalf("Parse: %v", err)
+	}
+	deps, err := sceneformat.Dependencies(doc, nil)
+	if err != nil {
+		t.Fatalf("Dependencies: %v", err)
+	}
+	want := []sceneformat.Dependency{{Kind: sceneformat.DependencyModel, Path: "models/rock.glb"}}
+	if !slices.Equal(deps, want) {
+		t.Fatalf("Dependencies = %+v, want %+v", deps, want)
+	}
+}

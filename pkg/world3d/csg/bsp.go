@@ -47,7 +47,7 @@ func ParseOp(s string) (Op, error) {
 	case "subtract":
 		return OpSubtract, nil
 	default:
-		return 0, fmt.Errorf("csg: unknown operation %q", s)
+		return 0, fmt.Errorf("%w: unknown operation %q", ErrInvalidInput, s)
 	}
 }
 
@@ -783,6 +783,9 @@ func (s *Solid) Union(other *Solid) (*Solid, error) {
 		return s.Clone(), nil
 	}
 	if !s.bounds64().overlaps(other.bounds64(), planeEps*2) {
+		if len(s.polys)+len(other.polys) > maxPolygonBudget {
+			return nil, ErrComplexityLimit
+		}
 		a := s.Clone()
 		b := other.Clone()
 		return &Solid{polys: append(a.polys, b.polys...)}, nil
@@ -923,11 +926,11 @@ func FromMesh(m render3d.Mesh, matID int) (*Solid, error) {
 	}
 
 	var polys []*poly
-	addTri := func(ia, ib, ic uint32) {
+	addTri := func(ia, ib, ic uint32) bool {
 		pa, pb, pc := v3From32(m.Positions[ia]), v3From32(m.Positions[ib]), v3From32(m.Positions[ic])
 		pl, ok := planeFromPoints(pa, pb, pc)
 		if !ok {
-			return
+			return true
 		}
 		verts := []vertex{
 			vertexAt(ia, pl.normal),
@@ -935,21 +938,26 @@ func FromMesh(m render3d.Mesh, matID int) (*Solid, error) {
 			vertexAt(ic, pl.normal),
 		}
 		if p, ok := newPoly(verts, matID); ok {
+			if len(polys) >= maxPolygonBudget {
+				return false
+			}
 			polys = append(polys, p)
 		}
+		return true
 	}
 
 	if len(m.Indices) > 0 {
 		for i := 0; i+2 < len(m.Indices); i += 3 {
-			addTri(m.Indices[i], m.Indices[i+1], m.Indices[i+2])
+			if !addTri(m.Indices[i], m.Indices[i+1], m.Indices[i+2]) {
+				return nil, ErrComplexityLimit
+			}
 		}
 	} else {
 		for i := 0; i+2 < len(m.Positions); i += 3 {
-			addTri(uint32(i), uint32(i+1), uint32(i+2))
+			if !addTri(uint32(i), uint32(i+1), uint32(i+2)) {
+				return nil, ErrComplexityLimit
+			}
 		}
-	}
-	if len(polys) > maxPolygonBudget {
-		return nil, ErrComplexityLimit
 	}
 	return &Solid{polys: polys}, nil
 }
@@ -1005,8 +1013,11 @@ func (r Result) SubMeshes() []SubMesh {
 		var sm render3d.Mesh
 		remap := make(map[uint32]uint32, len(tris)*3)
 		for _, ti := range tris {
-			for k := range 3 {
-				oldIdx := r.Mesh.Indices[ti*3+k]
+			ia, ib, ic := r.Mesh.Indices[ti*3], r.Mesh.Indices[ti*3+1], r.Mesh.Indices[ti*3+2]
+			if int(ia) >= len(r.Mesh.Positions) || int(ib) >= len(r.Mesh.Positions) || int(ic) >= len(r.Mesh.Positions) {
+				continue
+			}
+			for _, oldIdx := range [3]uint32{ia, ib, ic} {
 				newIdx, ok := remap[oldIdx]
 				if !ok {
 					newIdx = uint32(len(sm.Positions))
@@ -1067,17 +1078,23 @@ func (s *Solid) ToMesh() Result {
 		nx, ny, nz uint32
 		u, v       uint32
 	}
-	canonZero := func(f float32) uint32 {
+	cleanZero := func(f float32) float32 {
 		if f == 0 {
-			return 0 // normalize -0 to +0
+			return 0
 		}
-		return math.Float32bits(f)
+		return f
+	}
+	cleanVec3 := func(v math3d.Vec3) math3d.Vec3 {
+		return math3d.Vec3{X: cleanZero(v.X), Y: cleanZero(v.Y), Z: cleanZero(v.Z)}
+	}
+	cleanVec2 := func(v math3d.Vec2) math3d.Vec2 {
+		return math3d.Vec2{X: cleanZero(v.X), Y: cleanZero(v.Y)}
 	}
 	makeKey := func(p, n math3d.Vec3, uv math3d.Vec2) vertKey {
 		return vertKey{
-			px: canonZero(p.X), py: canonZero(p.Y), pz: canonZero(p.Z),
-			nx: canonZero(n.X), ny: canonZero(n.Y), nz: canonZero(n.Z),
-			u: canonZero(uv.X), v: canonZero(uv.Y),
+			px: math.Float32bits(p.X), py: math.Float32bits(p.Y), pz: math.Float32bits(p.Z),
+			nx: math.Float32bits(n.X), ny: math.Float32bits(n.Y), nz: math.Float32bits(n.Z),
+			u: math.Float32bits(uv.X), v: math.Float32bits(uv.Y),
 		}
 	}
 
@@ -1117,6 +1134,9 @@ func (s *Solid) ToMesh() Result {
 			if !isFinite32(uv.X) || !isFinite32(uv.Y) {
 				uv = math3d.Vec2{}
 			}
+			pos = cleanVec3(pos)
+			nrm = cleanVec3(nrm)
+			uv = cleanVec2(uv)
 			key := makeKey(pos, nrm, uv)
 			id, ok := vertMap[key]
 			if !ok {
@@ -1145,7 +1165,18 @@ func healTJunctions(tris []tri64) []tri64 {
 		return tris
 	}
 	// Collect unique 3D vertex positions using a quantized weld grid.
-	const quant = 1e5
+	const (
+		quant        = 1e5
+		maxHealCoord = 1e9
+	)
+	for _, t := range tris {
+		for k := range 3 {
+			p := t.v[k].pos
+			if !p.finite() || math.Abs(p.x) > maxHealCoord || math.Abs(p.y) > maxHealCoord || math.Abs(p.z) > maxHealCoord {
+				return tris
+			}
+		}
+	}
 	type qKey struct{ x, y, z int64 }
 	qPos := func(p v3) qKey {
 		return qKey{
@@ -1283,7 +1314,7 @@ func (s *Solid) Collider() *physics3d.TriMeshCollider {
 // ColliderFromMesh builds a physics3d.TriMeshCollider from a render3d.Mesh
 // transformed into world space by worldTransform. When worldTransform has a
 // negative 3x3 determinant, triangle winding is reversed to preserve outward
-// normals.
+// normals. Non-finite or degenerate triangles are skipped safely.
 func ColliderFromMesh(m render3d.Mesh, worldTransform math3d.Mat4) *physics3d.TriMeshCollider {
 	if len(m.Positions) == 0 {
 		return physics3d.NewTriMeshCollider(nil, nil)
@@ -1291,30 +1322,56 @@ func ColliderFromMesh(m render3d.Mesh, worldTransform math3d.Mat4) *physics3d.Tr
 	if worldTransform == (math3d.Mat4{}) {
 		worldTransform = math3d.Mat4Identity()
 	}
+	for _, v := range worldTransform {
+		if !isFinite32(v) {
+			return physics3d.NewTriMeshCollider(nil, nil)
+		}
+	}
 	c0 := math3d.Vec3{X: worldTransform[0], Y: worldTransform[1], Z: worldTransform[2]}
 	c1 := math3d.Vec3{X: worldTransform[4], Y: worldTransform[5], Z: worldTransform[6]}
 	c2 := math3d.Vec3{X: worldTransform[8], Y: worldTransform[9], Z: worldTransform[10]}
-	flip := c0.Dot(c1.Cross(c2)) < 0
+	det := c0.Dot(c1.Cross(c2))
+	if !isFinite32(det) || math.Abs(float64(det)) <= 1e-12 {
+		return physics3d.NewTriMeshCollider(nil, nil)
+	}
+	flip := det < 0
 
 	verts := make([]physics3d.Vec3, len(m.Positions))
+	finiteVert := make([]bool, len(m.Positions))
 	for i, p := range m.Positions {
+		if !isFinite32(p.X) || !isFinite32(p.Y) || !isFinite32(p.Z) {
+			continue
+		}
 		wp := worldTransform.TransformPoint(p)
+		if !isFinite32(wp.X) || !isFinite32(wp.Y) || !isFinite32(wp.Z) {
+			continue
+		}
 		verts[i] = physics3d.Vec3{X: wp.X, Y: wp.Y, Z: wp.Z}
+		finiteVert[i] = true
 	}
-	var indices []uint32
-	if len(m.Indices) > 0 {
-		indices = make([]uint32, len(m.Indices))
-		copy(indices, m.Indices)
-	} else {
-		indices = make([]uint32, len(m.Positions))
-		for i := range indices {
-			indices[i] = uint32(i)
-		}
+	rawLen := len(m.Indices)
+	useIndices := rawLen > 0
+	if !useIndices {
+		rawLen = len(m.Positions)
 	}
-	if flip {
-		for i := 0; i+2 < len(indices); i += 3 {
-			indices[i+1], indices[i+2] = indices[i+2], indices[i+1]
+	indices := make([]uint32, 0, rawLen)
+	for i := 0; i+2 < rawLen; i += 3 {
+		var ia, ib, ic uint32
+		if useIndices {
+			ia, ib, ic = m.Indices[i], m.Indices[i+1], m.Indices[i+2]
+		} else {
+			ia, ib, ic = uint32(i), uint32(i+1), uint32(i+2)
 		}
+		if int(ia) >= len(verts) || int(ib) >= len(verts) || int(ic) >= len(verts) {
+			continue
+		}
+		if !finiteVert[ia] || !finiteVert[ib] || !finiteVert[ic] {
+			continue
+		}
+		if flip {
+			ib, ic = ic, ib
+		}
+		indices = append(indices, ia, ib, ic)
 	}
 	return physics3d.NewTriMeshCollider(verts, indices)
 }
@@ -1342,10 +1399,15 @@ func (s *Solid) Volume() float64 {
 // Volume returns the signed volume of r's mesh (positive for closed outward-wound meshes).
 func (r Result) Volume() float64 {
 	var sum float64
+	nPos := len(r.Mesh.Positions)
 	for i := 0; i+2 < len(r.Mesh.Indices); i += 3 {
-		a := v3From32(r.Mesh.Positions[r.Mesh.Indices[i]])
-		b := v3From32(r.Mesh.Positions[r.Mesh.Indices[i+1]])
-		c := v3From32(r.Mesh.Positions[r.Mesh.Indices[i+2]])
+		ia, ib, ic := int(r.Mesh.Indices[i]), int(r.Mesh.Indices[i+1]), int(r.Mesh.Indices[i+2])
+		if ia >= nPos || ib >= nPos || ic >= nPos {
+			continue
+		}
+		a := v3From32(r.Mesh.Positions[ia])
+		b := v3From32(r.Mesh.Positions[ib])
+		c := v3From32(r.Mesh.Positions[ic])
 		sum += a.dot(b.cross(c))
 	}
 	return sum / 6.0

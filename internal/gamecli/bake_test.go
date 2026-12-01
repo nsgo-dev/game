@@ -107,3 +107,58 @@ layers:
 		t.Fatalf("room.Children = %+v, want only non-CSG child lamp", room.Children)
 	}
 }
+
+func TestBakeCSGPathSafetyAndDefaultOut(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "go.mod"), []byte("module example.com/test\n\ngo 1.24\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(dir, "scenes"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	scenePath := filepath.Join(dir, "scenes", "level.scene.yaml")
+	sceneSrc := `version: 4
+layers:
+  - name: world
+    objects:
+      - id: pillar
+        csg: {op: union}
+        children:
+          - id: shaft
+            csg: {shape: box, size: [1, 3, 1]}
+`
+	if err := os.WriteFile(scenePath, []byte(sceneSrc), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	// -out escaping project directory must be refused without touching files.
+	escapeOut := filepath.Join(filepath.Dir(dir), "escape.glb")
+	a, _, stderr := newTestApp(t)
+	if code := run([]string{"bake", "-in", dir, "-out", escapeOut, "csg", scenePath, "pillar"}, a); code == 0 {
+		t.Fatalf("expected failure for -out outside project dir")
+	}
+	if !strings.Contains(stderr.String(), "not inside the project directory") {
+		t.Errorf("unexpected stderr for traversal -out: %q", stderr.String())
+	}
+
+	// Default -out writes <object>.glb beside the scene and sets model: scenes/pillar.glb.
+	a, _, stderr = newTestApp(t)
+	if code := run([]string{"bake", "-in", dir, "csg", scenePath, "pillar"}, a); code != 0 {
+		t.Fatalf("default -out bake exit %d (stderr: %s)", code, stderr.String())
+	}
+	defaultGLB := filepath.Join(dir, "scenes", "pillar.glb")
+	if _, err := os.Stat(defaultGLB); err != nil {
+		t.Fatalf("expected default GLB at %s: %v", defaultGLB, err)
+	}
+	updated, err := os.ReadFile(scenePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	doc, err := sceneformat.Parse(updated)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := doc.Layers[0].Objects[0].Model; got != "scenes/pillar.glb" {
+		t.Fatalf("default model path = %q, want scenes/pillar.glb", got)
+	}
+}

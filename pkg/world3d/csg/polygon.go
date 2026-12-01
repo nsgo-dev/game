@@ -70,6 +70,7 @@ const (
 	maxSpinSides     = 256
 	defaultPathSteps = 16
 	maxPathSteps     = 512
+	maxPolygonPoints = 2048
 )
 
 // Polygon describes a 2D cross-section polygon extruded by depth, spun around Y,
@@ -117,11 +118,14 @@ func (p Polygon) Build() (*Solid, error) {
 	}
 }
 
-// normalizePolygon2D validates, deduplicates consecutive points, and ensures
-// counter-clockwise winding in the XY plane.
+// normalizePolygon2D validates, deduplicates consecutive points, rejects
+// self-intersections, and ensures counter-clockwise winding in the XY plane.
 func normalizePolygon2D(in []math3d.Vec2) ([]v2, error) {
 	if len(in) < 3 {
 		return nil, fmt.Errorf("%w: polygon requires at least 3 points", ErrInvalidInput)
+	}
+	if len(in) > maxPolygonPoints {
+		return nil, fmt.Errorf("%w: polygon has %d points (max %d)", ErrComplexityLimit, len(in), maxPolygonPoints)
 	}
 	pts := make([]v2, 0, len(in))
 	for i, p := range in {
@@ -153,13 +157,60 @@ func normalizePolygon2D(in []math3d.Vec2) ([]v2, error) {
 		j := (i + 1) % len(pts)
 		area2 += pts[i].x*pts[j].y - pts[j].x*pts[i].y
 	}
-	if math.Abs(area2) <= 1e-10 {
+	if !isFinite64(area2) || math.Abs(area2) <= 1e-10 {
 		return nil, fmt.Errorf("%w: polygon has zero area", ErrInvalidInput)
+	}
+	if hasSelfIntersection2D(pts) {
+		return nil, fmt.Errorf("%w: polygon is self-intersecting", ErrInvalidInput)
 	}
 	if area2 < 0 {
 		slices.Reverse(pts)
 	}
 	return pts, nil
+}
+
+func segmentsIntersect2D(a, b, c, d v2) bool {
+	if max(a.x, b.x) < min(c.x, d.x)-1e-9 || max(c.x, d.x) < min(a.x, b.x)-1e-9 ||
+		max(a.y, b.y) < min(c.y, d.y)-1e-9 || max(c.y, d.y) < min(a.y, b.y)-1e-9 {
+		return false
+	}
+	d1 := cross2D(a, b, c)
+	d2 := cross2D(a, b, d)
+	d3 := cross2D(c, d, a)
+	d4 := cross2D(c, d, b)
+	const eps = 1e-9
+	if ((d1 > eps && d2 < -eps) || (d1 < -eps && d2 > eps)) &&
+		((d3 > eps && d4 < -eps) || (d3 < -eps && d4 > eps)) {
+		return true
+	}
+	onSeg := func(p, q, r v2) bool {
+		return r.x >= min(p.x, q.x)-eps && r.x <= max(p.x, q.x)+eps &&
+			r.y >= min(p.y, q.y)-eps && r.y <= max(p.y, q.y)+eps
+	}
+	return (math.Abs(d1) <= eps && onSeg(a, b, c)) ||
+		(math.Abs(d2) <= eps && onSeg(a, b, d)) ||
+		(math.Abs(d3) <= eps && onSeg(c, d, a)) ||
+		(math.Abs(d4) <= eps && onSeg(c, d, b))
+}
+
+func hasSelfIntersection2D(pts []v2) bool {
+	n := len(pts)
+	if n < 4 {
+		return false
+	}
+	for i := range n {
+		a, b := pts[i], pts[(i+1)%n]
+		for j := i + 2; j < n; j++ {
+			if i == 0 && j == n-1 {
+				continue
+			}
+			c, d := pts[j], pts[(j+1)%n]
+			if segmentsIntersect2D(a, b, c, d) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func cross2D(a, b, c v2) float64 {
@@ -394,7 +445,11 @@ func extrudeSpin(pts []v2, tris [][3]int, spinDegrees float32, spinSides int) (*
 		return v3{v.x*c + v.z*s, v.y, -v.x*s + v.z*c}
 	}
 
-	polys := make([]*poly, 0, sides*len(pts)*2+len(tris)*2)
+	estPolys := sides*len(pts)*2 + len(tris)*2
+	if estPolys > maxPolygonBudget {
+		return nil, ErrComplexityLimit
+	}
+	polys := make([]*poly, 0, estPolys)
 
 	for s := range sides {
 		v0t := float64(s) / float64(sides)
@@ -476,9 +531,13 @@ func extrudePath(pts []v2, tris [][3]int, curve math3d.Curve3D, interval float32
 
 	steps := defaultPathSteps
 	if interval > 0 {
-		steps = int(math.Round(length / float64(interval)))
-		if steps < 1 {
+		raw := math.Round(length / float64(interval))
+		if !isFinite64(raw) || raw > float64(maxPathSteps) {
+			steps = maxPathSteps
+		} else if raw < 1 {
 			steps = 1
+		} else {
+			steps = int(raw)
 		}
 	}
 	if joined && steps < 3 {
@@ -486,6 +545,9 @@ func extrudePath(pts []v2, tris [][3]int, curve math3d.Curve3D, interval float32
 	}
 	if steps > maxPathSteps {
 		steps = maxPathSteps
+	}
+	if rotation != PathRotationPath && rotation != PathRotationPolygon && rotation != PathRotationPathFollow {
+		return nil, fmt.Errorf("%w: unsupported path rotation %d", ErrInvalidInput, int(rotation))
 	}
 
 	frames := make([]sweepFrame, steps+1)
@@ -536,7 +598,7 @@ func extrudePath(pts []v2, tris [][3]int, curve math3d.Curve3D, interval float32
 				u = worldUp
 			}
 			up = u
-		default: // PathRotationPath (RMF)
+		case PathRotationPath:
 			f := curve.FrameAtDistance(float32(dist))
 			pos = v3From32(f.Position)
 			right = v3From32(f.Right)
@@ -557,6 +619,9 @@ func extrudePath(pts []v2, tris [][3]int, curve math3d.Curve3D, interval float32
 			} else {
 				tan = v3{0, 0, -1}
 			}
+		}
+		if !pos.finite() {
+			return nil, fmt.Errorf("%w: polygon path produced non-finite position at step %d", ErrInvalidInput, k)
 		}
 		frames[k] = sweepFrame{pos: pos, right: right, up: up, tan: tan, dist: dist}
 	}
@@ -582,7 +647,11 @@ func extrudePath(pts []v2, tris [][3]int, curve math3d.Curve3D, interval float32
 		return f.pos.add(f.right.scale(p.x)).add(f.up.scale(p.y))
 	}
 
-	polys := make([]*poly, 0, steps*len(pts)*2+len(tris)*2)
+	estPolys := steps*len(pts)*2 + len(tris)*2
+	if estPolys > maxPolygonBudget {
+		return nil, ErrComplexityLimit
+	}
+	polys := make([]*poly, 0, estPolys)
 
 	for k := range steps {
 		f0 := frames[k]

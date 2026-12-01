@@ -9,6 +9,7 @@ import (
 	"math"
 	"slices"
 	"sync"
+	"sync/atomic"
 
 	"github.com/nsgo-dev/game/pkg/gltf"
 	"github.com/nsgo-dev/game/pkg/importsettings"
@@ -32,8 +33,8 @@ type csgCacheEntry struct {
 var csgCache = struct {
 	mu      sync.RWMutex
 	entries map[[32]byte]csgCacheEntry
-	hits    uint64
-	misses  uint64
+	hits    atomic.Uint64
+	misses  atomic.Uint64
 }{
 	entries: make(map[[32]byte]csgCacheEntry),
 }
@@ -43,15 +44,13 @@ func ClearCSGCache() {
 	csgCache.mu.Lock()
 	defer csgCache.mu.Unlock()
 	clear(csgCache.entries)
-	csgCache.hits = 0
-	csgCache.misses = 0
+	csgCache.hits.Store(0)
+	csgCache.misses.Store(0)
 }
 
 // csgCacheStats returns cumulative cache hits and misses for tests.
 func csgCacheStats() (hits, misses uint64) {
-	csgCache.mu.RLock()
-	defer csgCache.mu.RUnlock()
-	return csgCache.hits, csgCache.misses
+	return csgCache.hits.Load(), csgCache.misses.Load()
 }
 
 type pendingCSGCollider struct {
@@ -159,8 +158,8 @@ func (b *builder) csgObject(o *sceneformat.ObjectDoc, n *scene3d.Node) error {
 type csgEvalPrep struct {
 	matIDs    map[string]int
 	materials []string
-	curves    map[string]*bezierPath3D
-	meshes    map[string]render3d.Mesh
+	curves    map[*sceneformat.ObjectDoc]*bezierPath3D
+	meshes    map[*sceneformat.ObjectDoc]render3d.Mesh
 }
 
 func (p *csgEvalPrep) materialID(path string) int {
@@ -176,8 +175,8 @@ func (p *csgEvalPrep) materialID(path string) int {
 func (b *builder) evaluateCSG(o *sceneformat.ObjectDoc, n *scene3d.Node) ([32]byte, csgCacheEntry, error) {
 	prep := &csgEvalPrep{
 		matIDs: make(map[string]int),
-		curves: make(map[string]*bezierPath3D),
-		meshes: make(map[string]render3d.Mesh),
+		curves: make(map[*sceneformat.ObjectDoc]*bezierPath3D),
+		meshes: make(map[*sceneformat.ObjectDoc]render3d.Mesh),
 	}
 	h := sha256.New()
 	if err := b.hashCSGSubtree(h, o, n, "", prep); err != nil {
@@ -190,9 +189,7 @@ func (b *builder) evaluateCSG(o *sceneformat.ObjectDoc, n *scene3d.Node) ([32]by
 	cached, ok := csgCache.entries[key]
 	csgCache.mu.RUnlock()
 	if ok {
-		csgCache.mu.Lock()
-		csgCache.hits++
-		csgCache.mu.Unlock()
+		csgCache.hits.Add(1)
 		return key, cached, nil
 	}
 
@@ -208,12 +205,12 @@ func (b *builder) evaluateCSG(o *sceneformat.ObjectDoc, n *scene3d.Node) ([32]by
 	}
 
 	csgCache.mu.Lock()
-	csgCache.misses++
 	if len(csgCache.entries) >= maxCSGCacheEntries {
 		clear(csgCache.entries)
 	}
 	csgCache.entries[key] = entry
 	csgCache.mu.Unlock()
+	csgCache.misses.Add(1)
 	return key, entry, nil
 }
 
@@ -291,7 +288,7 @@ func (b *builder) hashCSGSubtree(h interface{ Write([]byte) (int, error) }, o *s
 		if err != nil {
 			return err
 		}
-		prep.curves[o.ID] = curve
+		prep.curves[o] = curve
 		writeBoolHash(h, curve.closed)
 		writeUint32Hash(h, uint32(len(curve.ctrlPts)))
 		for _, cp := range curve.ctrlPts {
@@ -309,7 +306,7 @@ func (b *builder) hashCSGSubtree(h interface{ Write([]byte) (int, error) }, o *s
 		if err != nil {
 			return err
 		}
-		prep.meshes[o.ID] = m
+		prep.meshes[o] = m
 		writeUint32Hash(h, uint32(len(m.Positions)))
 		for _, p := range m.Positions {
 			writeFloat32Hash(h, p.X)
@@ -424,7 +421,7 @@ func (b *builder) evalCSGShape(o *sceneformat.ObjectDoc, prep *csgEvalPrep) (*cs
 		}
 		var curve math3d.Curve3D
 		if mode == csg.PolygonPath {
-			curve = prep.curves[o.ID]
+			curve = prep.curves[o]
 		}
 		return csg.Polygon{
 			Points:      pts,
@@ -438,7 +435,7 @@ func (b *builder) evalCSGShape(o *sceneformat.ObjectDoc, prep *csgEvalPrep) (*cs
 			Joined:      c.Joined,
 		}.Build()
 	case "mesh":
-		return csg.FromMesh(prep.meshes[o.ID], 0)
+		return csg.FromMesh(prep.meshes[o], 0)
 	default:
 		return nil, fmt.Errorf("unsupported CSG shape %q", c.Shape)
 	}
@@ -464,11 +461,14 @@ func (b *builder) loadCSGMesh(path string) (render3d.Mesh, error) {
 		return render3d.Mesh{}, err
 	}
 	var out render3d.Mesh
+	visiting := make([]bool, len(doc.Nodes))
 	var visitNode func(idx int, parentMat math3d.Mat4)
 	visitNode = func(idx int, parentMat math3d.Mat4) {
-		if idx < 0 || idx >= len(doc.Nodes) {
+		if idx < 0 || idx >= len(doc.Nodes) || visiting[idx] {
 			return
 		}
+		visiting[idx] = true
+		defer func() { visiting[idx] = false }()
 		node := doc.Nodes[idx]
 		world := parentMat.Mul(node.LocalMatrix)
 		if node.Mesh >= 0 && node.Mesh < len(doc.Meshes) {

@@ -2,6 +2,7 @@ package csg_test
 
 import (
 	"bytes"
+	"errors"
 	"math"
 	"testing"
 	"time"
@@ -595,5 +596,105 @@ func TestInvalidInputsAndEmptyOperations(t *testing.T) {
 	}
 	if sub, err := empty.Subtract(b); err != nil || !sub.IsEmpty() {
 		t.Errorf("Empty.Subtract(box) = %v, %v", sub, err)
+	}
+}
+
+func TestNumericalSafetyAndHardening(t *testing.T) {
+	// ParseOp wraps ErrInvalidInput consistently.
+	if _, err := csg.ParseOp("xor"); !errors.Is(err, csg.ErrInvalidInput) {
+		t.Errorf("ParseOp(xor) = %v, want ErrInvalidInput", err)
+	}
+
+	// Huge segments/rings/spinSides clamp safely without OOM.
+	if s, err := csg.Sphere(1, 1_000_000, 1_000_000); err != nil || s.IsEmpty() {
+		t.Fatalf("clamped huge Sphere = %v, %v", s, err)
+	}
+	if s, err := csg.Torus(2, 0.5, 1_000_000, 1_000_000); err != nil || s.IsEmpty() {
+		t.Fatalf("clamped huge Torus = %v, %v", s, err)
+	}
+
+	// Self-intersecting asymmetric bowtie polygon (non-zero signed area) must be rejected.
+	bowtie := []math3d.Vec2{{X: 0, Y: 0}, {X: 3, Y: 2}, {X: 3, Y: 0}, {X: 0, Y: 1}}
+	if _, err := (csg.Polygon{Points: bowtie, Mode: csg.PolygonDepth, Depth: 1}).Build(); !errors.Is(err, csg.ErrInvalidInput) {
+		t.Errorf("bowtie polygon err = %v, want ErrInvalidInput", err)
+	}
+
+	// Polygon with too many points returns ErrComplexityLimit.
+	many := make([]math3d.Vec2, 3000)
+	for i := range many {
+		a := 2 * math.Pi * float64(i) / float64(len(many))
+		many[i] = math3d.Vec2{X: float32(math.Cos(a)), Y: float32(math.Sin(a))}
+	}
+	if _, err := (csg.Polygon{Points: many, Mode: csg.PolygonDepth, Depth: 1}).Build(); !errors.Is(err, csg.ErrComplexityLimit) {
+		t.Errorf("3000-point polygon err = %v, want ErrComplexityLimit", err)
+	}
+
+	// Tiny positive path interval must clamp to maxPathSteps (no float->int overflow to 1 on amd64).
+	straight := math3d.NewCubicBezier3D(
+		math3d.Vec3{X: 0, Y: 0, Z: 0},
+		math3d.Vec3{X: 0, Y: 0, Z: -1},
+		math3d.Vec3{X: 0, Y: 0, Z: -2},
+		math3d.Vec3{X: 0, Y: 0, Z: -3},
+	)
+	sq := []math3d.Vec2{{X: -0.5, Y: -0.5}, {X: 0.5, Y: -0.5}, {X: 0.5, Y: 0.5}, {X: -0.5, Y: 0.5}}
+	swept, err := csg.Polygon{
+		Points:   sq,
+		Mode:     csg.PolygonPath,
+		Path:     straight,
+		Interval: 1e-30,
+		Rotation: csg.PathRotationPath,
+	}.Build()
+	if err != nil {
+		t.Fatalf("tiny interval path build: %v", err)
+	}
+	sweptRes := swept.ToMesh()
+	assertValidMesh(t, sweptRes)
+	// Clamped to maxPathSteps (512) => at least 512*4*2 side triangles.
+	if triCount := len(sweptRes.Mesh.Indices) / 3; triCount < 4000 {
+		t.Errorf("tiny interval produced only %d triangles; expected maxPathSteps clamping", triCount)
+	}
+
+	// Unknown PathRotation must return ErrInvalidInput.
+	if _, err := (csg.Polygon{
+		Points:   sq,
+		Mode:     csg.PolygonPath,
+		Path:     straight,
+		Rotation: csg.PathRotation(99),
+	}).Build(); !errors.Is(err, csg.ErrInvalidInput) {
+		t.Errorf("invalid PathRotation err = %v, want ErrInvalidInput", err)
+	}
+
+	// ColliderFromMesh handles empty, NaN vertices, non-finite transform, and singular transform safely.
+	if c := csg.ColliderFromMesh(render3d.Mesh{}, math3d.Mat4Identity()); len(c.Triangles) != 0 {
+		t.Errorf("empty ColliderFromMesh triangles = %d, want 0", len(c.Triangles))
+	}
+	nanMesh := render3d.Mesh{
+		Positions: []math3d.Vec3{{X: float32(math.NaN()), Y: 0, Z: 0}, {X: 1, Y: 0, Z: 0}, {X: 0, Y: 1, Z: 0}},
+		Indices:   []uint32{0, 1, 2},
+	}
+	if c := csg.ColliderFromMesh(nanMesh, math3d.Mat4Identity()); len(c.Triangles) != 0 {
+		t.Errorf("NaN mesh ColliderFromMesh triangles = %d, want 0", len(c.Triangles))
+	}
+	box, _ := csg.Box(math3d.Vec3{X: 2, Y: 2, Z: 2})
+	boxMesh := box.ToMesh().Mesh
+	nanMat := math3d.Mat4Identity()
+	nanMat[12] = float32(math.NaN())
+	if c := csg.ColliderFromMesh(boxMesh, nanMat); len(c.Triangles) != 0 {
+		t.Errorf("NaN transform ColliderFromMesh triangles = %d, want 0", len(c.Triangles))
+	}
+	if c := csg.ColliderFromMesh(boxMesh, math3d.Scale(math3d.Vec3{X: 0, Y: 1, Z: 1})); len(c.Triangles) != 0 {
+		t.Errorf("singular transform ColliderFromMesh triangles = %d, want 0", len(c.Triangles))
+	}
+
+	// ToMesh never emits -0.0 float bits in positions, normals, or UVs.
+	for i, p := range boxMesh.Positions {
+		if math.Signbit(float64(p.X)) && p.X == 0 || math.Signbit(float64(p.Y)) && p.Y == 0 || math.Signbit(float64(p.Z)) && p.Z == 0 {
+			t.Fatalf("position %d contains -0.0: %v", i, p)
+		}
+	}
+	for i, n := range boxMesh.Normals {
+		if math.Signbit(float64(n.X)) && n.X == 0 || math.Signbit(float64(n.Y)) && n.Y == 0 || math.Signbit(float64(n.Z)) && n.Z == 0 {
+			t.Fatalf("normal %d contains -0.0: %v", i, n)
+		}
 	}
 }
