@@ -1,24 +1,30 @@
 package scenemodel
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"image"
 	_ "image/jpeg" // decode the JPEG textures material files name
 	_ "image/png"  // decode the PNG textures material files name
+	"io"
 	"io/fs"
 	"sync"
 
 	"github.com/nsgo-dev/game/pkg/gltf"
 	"github.com/nsgo-dev/game/pkg/importsettings"
+	"github.com/nsgo-dev/game/pkg/ktx2"
 	"github.com/nsgo-dev/game/pkg/render3d"
 	"github.com/nsgo-dev/game/pkg/resource"
 	"github.com/nsgo-dev/game/pkg/world3d"
 )
 
+// maxTextureFileBytes bounds raw texture file reads in Assets so untrusted or corrupt inputs cannot trigger unbounded allocations.
+const maxTextureFileBytes = 128 << 20
+
 // ModelResolver loads the glTF models objects name in sceneformat.ObjectDoc.Model, as sceneformat.MaterialResolver loads their material files. path is the slash-separated path from the project root that the scene file writes, such as "models/crate.glb". A resolver that returns the same document for the same path lets every object that names it share its decoded textures.
 //
-// The ModelResolver given to Build may also implement sceneformat.MaterialResolver, to resolve the material files objects name in ObjectDoc.Material, ImageResolver, to load the textures those material files name, GridMapResolver, to load the 3D grid maps objects name in ObjectDoc.GridMap, ImportSettingsResolver, to read a model's *.import.yaml sidecar for LOD definitions, and HDRResolver, to load Radiance .hdr sky panoramas named in EnvironmentDoc.Sky.HDR. Assets implements all six.
+// The ModelResolver given to Build may also implement sceneformat.MaterialResolver, to resolve the material files objects name in ObjectDoc.Material, ImageResolver, to load the PNG or JPEG textures those material files name, KTX2Resolver, to load the KTX2 textures those material files name, GridMapResolver, to load the 3D grid maps objects name in ObjectDoc.GridMap, ImportSettingsResolver, to read a model's *.import.yaml sidecar for LOD definitions, HDRResolver, to load Radiance .hdr sky panoramas named in EnvironmentDoc.Sky.HDR, and LightProbeGridResolver, to load baked light probe grids. Assets implements all of them.
 type ModelResolver interface {
 	Model(path string) (*gltf.Document, error)
 }
@@ -32,6 +38,11 @@ type GridMapResolver interface {
 // ImageResolver loads the image at path, a slash-separated path from the project root, for the texture of a material file (resource.Material.Texture).
 type ImageResolver interface {
 	Image(path string) (image.Image, error)
+}
+
+// KTX2Resolver loads the raw KTX2 container bytes at path, a slash-separated path from the project root, for a compressed texture named by a material file (such as "textures/stone.ktx2").
+type KTX2Resolver interface {
+	KTX2(path string) ([]byte, error)
 }
 
 // ImportSettingsResolver loads the *.import.yaml sidecar of the model at modelPath, a slash-separated path from the project root such as "models/tree.glb". It returns (nil, nil) when the model has no sidecar file.
@@ -49,7 +60,7 @@ type LightProbeGridResolver interface {
 	LightProbeGrid(path string) (*render3d.LightProbeGrid, error)
 }
 
-// Assets loads models, grid maps, material files, images, model import sidecars, Radiance HDR panoramas/cubemaps and baked light probe grids from a project's files, such as os.DirFS(projectRoot) or an embed.FS, and keeps each one it loaded, so it serves Build as a ModelResolver, a GridMapResolver, a sceneformat.MaterialResolver, an ImageResolver, an ImportSettingsResolver, an HDRResolver and a LightProbeGridResolver. Models load with gltf.LoadFS, so a .gltf file's separate buffers and images are read from beside it; grid maps parse with world3d.ParseGridMapWith; material files load through a resource.Library, which shares one value per path; images decode as PNG or JPEG; sidecars load through importsettings.Parse; HDR skies and reflection probes decode with render3d.DecodeHDR; light probe grids load with render3d.LoadLightProbeGridFS.
+// Assets loads models, grid maps, material files, images, KTX2 textures, model import sidecars, Radiance HDR panoramas/cubemaps and baked light probe grids from a project's files, such as os.DirFS(projectRoot) or an embed.FS, and keeps each one it loaded, so it serves Build as a ModelResolver, a GridMapResolver, a sceneformat.MaterialResolver, an ImageResolver, a KTX2Resolver, an ImportSettingsResolver, an HDRResolver and a LightProbeGridResolver. Models load with gltf.LoadFS, so a .gltf file's separate buffers and images are read from beside it; grid maps parse with world3d.ParseGridMapWith; material files load through a resource.Library, which shares one value per path; images decode as PNG or JPEG while KTX2 textures are validated and kept encoded for render3d.LoadKTX2; sidecars load through importsettings.Parse; HDR skies and reflection probes decode with render3d.DecodeHDR; light probe grids load with render3d.LoadLightProbeGridFS.
 //
 // Its methods are safe to call from any goroutine.
 type Assets struct {
@@ -60,6 +71,7 @@ type Assets struct {
 	models        map[string]*gltf.Document
 	gridMaps      map[string]*world3d.GridMapDoc
 	images        map[string]image.Image
+	ktx2s         map[string][]byte
 	sidecars      map[string]*importsettings.File
 	sidecarLoaded map[string]bool
 	hdrs          map[string]*render3d.HDRImage
@@ -74,6 +86,7 @@ func NewAssets(fsys fs.FS) *Assets {
 		models:        make(map[string]*gltf.Document),
 		gridMaps:      make(map[string]*world3d.GridMapDoc),
 		images:        make(map[string]image.Image),
+		ktx2s:         make(map[string][]byte),
 		sidecars:      make(map[string]*importsettings.File),
 		sidecarLoaded: make(map[string]bool),
 		hdrs:          make(map[string]*render3d.HDRImage),
@@ -137,7 +150,7 @@ func (a *Assets) Library() *resource.Library {
 	return a.materials
 }
 
-// Image decodes the PNG or JPEG image at path on first use and returns the same image after that.
+// Image decodes the PNG or JPEG image at path on first use and returns the same image after that. KTX2 files return an error directing callers to [Assets.KTX2].
 func (a *Assets) Image(path string) (image.Image, error) {
 	if err := a.check(path); err != nil {
 		return nil, err
@@ -152,12 +165,119 @@ func (a *Assets) Image(path string) (image.Image, error) {
 		return nil, fmt.Errorf("scenemodel: image %s: %w", path, err)
 	}
 	defer f.Close()
-	img, _, err := image.Decode(f)
+	var head [len(ktx2.Identifier)]byte
+	n, readErr := io.ReadFull(f, head[:])
+	if readErr != nil && !errors.Is(readErr, io.EOF) && !errors.Is(readErr, io.ErrUnexpectedEOF) {
+		return nil, fmt.Errorf("scenemodel: image %s: %w", path, readErr)
+	}
+	if n == len(ktx2.Identifier) && bytes.Equal(head[:n], ktx2.Identifier[:]) {
+		return nil, fmt.Errorf("scenemodel: image %s: KTX2 texture; load it with KTX2 instead of Image", path)
+	}
+	img, _, err := image.Decode(io.MultiReader(bytes.NewReader(head[:n]), f))
 	if err != nil {
 		return nil, fmt.Errorf("scenemodel: image %s: %w", path, err)
 	}
 	a.images[path] = img
 	return img, nil
+}
+
+// KTX2 reads and validates the KTX2 texture header and sampling metadata at path on first use and returns the same bytes after that, for [render3d.LoadKTX2].
+func (a *Assets) KTX2(path string) ([]byte, error) {
+	if err := a.check(path); err != nil {
+		return nil, err
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if raw, ok := a.ktx2s[path]; ok {
+		return raw, nil
+	}
+	raw, err := readBoundedFS(a.fsys, path, maxTextureFileBytes)
+	if err != nil {
+		return nil, fmt.Errorf("scenemodel: ktx2 %s: %w", path, err)
+	}
+	if err := validateKTX2Container(raw); err != nil {
+		return nil, fmt.Errorf("scenemodel: ktx2 %s: %w", path, err)
+	}
+	a.ktx2s[path] = raw
+	return raw, nil
+}
+
+// textureDataResolver is an internal fast path implemented by *Assets so Build can detect KTX2 textures by magic bytes regardless of file extension while keeping ImageResolver and KTX2Resolver simple for custom resolvers.
+type textureDataResolver interface {
+	loadTextureData(path string) (image.Image, []byte, error)
+}
+
+func (a *Assets) loadTextureData(path string) (image.Image, []byte, error) {
+	if err := a.check(path); err != nil {
+		return nil, nil, err
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if raw, ok := a.ktx2s[path]; ok {
+		return nil, raw, nil
+	}
+	if img, ok := a.images[path]; ok {
+		return img, nil, nil
+	}
+	f, err := a.fsys.Open(path)
+	if err != nil {
+		return nil, nil, fmt.Errorf("scenemodel: image %s: %w", path, err)
+	}
+	defer f.Close()
+	var head [len(ktx2.Identifier)]byte
+	n, readErr := io.ReadFull(f, head[:])
+	if readErr != nil && !errors.Is(readErr, io.EOF) && !errors.Is(readErr, io.ErrUnexpectedEOF) {
+		return nil, nil, fmt.Errorf("scenemodel: image %s: %w", path, readErr)
+	}
+	if n == len(ktx2.Identifier) && bytes.Equal(head[:n], ktx2.Identifier[:]) {
+		rest, err := io.ReadAll(io.LimitReader(f, int64(maxTextureFileBytes-n)+1))
+		if err != nil {
+			return nil, nil, fmt.Errorf("scenemodel: ktx2 %s: %w", path, err)
+		}
+		if n+len(rest) > maxTextureFileBytes {
+			return nil, nil, fmt.Errorf("scenemodel: ktx2 %s: exceeds %d byte limit", path, maxTextureFileBytes)
+		}
+		raw := make([]byte, n+len(rest))
+		copy(raw, head[:n])
+		copy(raw[n:], rest)
+		if err := validateKTX2Container(raw); err != nil {
+			return nil, nil, fmt.Errorf("scenemodel: ktx2 %s: %w", path, err)
+		}
+		a.ktx2s[path] = raw
+		return nil, raw, nil
+	}
+	img, _, err := image.Decode(io.MultiReader(bytes.NewReader(head[:n]), f))
+	if err != nil {
+		return nil, nil, fmt.Errorf("scenemodel: image %s: %w", path, err)
+	}
+	a.images[path] = img
+	return img, nil, nil
+}
+
+func readBoundedFS(fsys fs.FS, path string, limit int64) ([]byte, error) {
+	f, err := fsys.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	data, err := io.ReadAll(io.LimitReader(f, limit+1))
+	if err != nil {
+		return nil, err
+	}
+	if int64(len(data)) > limit {
+		return nil, fmt.Errorf("exceeds %d byte limit", limit)
+	}
+	return data, nil
+}
+
+func validateKTX2Container(raw []byte) error {
+	if _, _, err := ktx2.DecodeHeader(raw); err != nil {
+		return err
+	}
+	if _, err := render3d.KTX2Sampler(raw, render3d.SamplerLinearRepeat()); err != nil {
+		return err
+	}
+	return nil
 }
 
 // ImportSettings reads and parses the *.import.yaml sidecar beside modelPath on first use and caches the result, returning (nil, nil) when no sidecar file exists.

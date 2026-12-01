@@ -583,7 +583,7 @@ func BakeCSG(doc *sceneformat.SceneDoc, objectID string, models ModelResolver) (
 		gltfMats:      make(map[materialKey]Material),
 		fileMats:      make(map[string]Material),
 		textures:      make(map[textureKey]*Texture),
-		fileTexts:     make(map[string]*Texture),
+		fileTexts:     make(map[fileTexKey]*Texture),
 	}
 	b.initCSGIndex(doc)
 	_, entry, err := b.evaluateCSG(target, nodes.Objects[target.ID])

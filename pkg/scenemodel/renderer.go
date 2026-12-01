@@ -467,9 +467,10 @@ type Renderer struct {
 	label string
 	opts  RendererOptions
 
-	white    *render3d.GPUTexture
-	textures []*render3d.GPUTexture
-	samplers []*render3d.GPUSampler
+	white        *render3d.GPUTexture
+	textures     []*render3d.GPUTexture
+	samplers     []*render3d.GPUSampler
+	textureBytes uint64
 	// meshes holds each mesh by MeshID, and materials each material's texture bind group by MaterialID.
 	meshes    []*render3d.GPUMesh
 	materials []*gpu.BindGroup
@@ -643,7 +644,36 @@ func (r *Renderer) setup(cx *core.Scope, opts RendererOptions) error {
 	if err := r.setupSkybox(cx, label, opts); err != nil {
 		return err
 	}
+	r.textureBytes = r.residentTextureBytes()
 	return r.createPipelines(ShadingLit)
+}
+
+// residentTextureBytes sums the GPU memory of every texture, cubemap, and shadow depth texture held by r for render3d.RenderStats.TextureBytes.
+func (r *Renderer) residentTextureBytes() uint64 {
+	var total uint64
+	for _, t := range r.textures {
+		total += t.ByteSize()
+	}
+	total += r.skyCube.ByteSize()
+	total += r.iblCube.ByteSize()
+	total += r.dummyCube.ByteSize()
+	for _, c := range r.probeCubes {
+		total += c.ByteSize()
+	}
+	if r.dummyDepth != nil {
+		total += gpu.FormatDepth32Float.ByteSize(1, 1)
+	}
+	if r.dirShadow != nil {
+		res := r.dirShadow.Resolution()
+		total += gpu.FormatDepth32Float.ByteSize(res, res)
+	}
+	if r.spotShadow != nil {
+		total += gpu.FormatDepth32Float.ByteSize(512, 512)
+	}
+	if r.pointShadow != nil {
+		total += uint64(render3d.PointShadowFaceCount) * gpu.FormatDepth32Float.ByteSize(256, 256)
+	}
+	return total
 }
 
 func (r *Renderer) setupSceneResources(cx *core.Scope, label string, opts RendererOptions) error {
@@ -1017,7 +1047,11 @@ func (r *Renderer) uploadMaterials(cx *core.Scope, label string, retained bool) 
 		return fmt.Errorf("scenemodel: white texture: %w", err)
 	}
 	r.textures = append(r.textures, r.white)
-	uploaded := make(map[*Texture]*render3d.GPUTexture)
+	type uploadedTex struct {
+		tex     *render3d.GPUTexture
+		sampler render3d.SamplerOptions
+	}
+	uploaded := make(map[*Texture]uploadedTex)
 	samplers := make(map[render3d.SamplerOptions]*render3d.GPUSampler)
 	sampler := func(o render3d.SamplerOptions) (*render3d.GPUSampler, error) {
 		o.Retained = retained
@@ -1048,19 +1082,39 @@ func (r *Renderer) uploadMaterials(cx *core.Scope, label string, retained bool) 
 			}
 			tex, samp := r.white, defaultSampler
 			if t := p.Material.BaseColorTexture; t != nil {
-				gt, ok := uploaded[t]
+				ut, ok := uploaded[t]
 				if !ok {
-					gt, err = render3d.UploadTexture(cx, dev, t.Image, render3d.TextureUpload{Label: label + " " + t.Name, SRGB: true, Mipmaps: t.Mipmaps, Retained: retained})
+					var (
+						gt       *render3d.GPUTexture
+						sampOpts render3d.SamplerOptions
+					)
+					if t.KTX2 != nil && len(t.KTX2.Bytes) > 0 {
+						gt, sampOpts, err = render3d.LoadKTX2(cx, dev, t.KTX2.Bytes, render3d.KTX2Upload{
+							Label:      label + " " + t.Name,
+							Retained:   retained,
+							Sampler:    t.Sampler,
+							ColorSpace: render3d.KTX2ColorSpaceSRGB,
+						})
+					} else {
+						gt, err = render3d.UploadTexture(cx, dev, t.Image, render3d.TextureUpload{
+							Label:    label + " " + t.Name,
+							SRGB:     true,
+							Mipmaps:  t.Mipmaps,
+							Retained: retained,
+						})
+						sampOpts = t.Sampler
+					}
 					if err != nil {
 						return fmt.Errorf("scenemodel: object %q texture %s: %w", d.Object, t.Name, err)
 					}
-					uploaded[t] = gt
+					ut = uploadedTex{tex: gt, sampler: sampOpts}
+					uploaded[t] = ut
 					r.textures = append(r.textures, gt)
 				}
-				if samp, err = sampler(t.Sampler); err != nil {
+				if samp, err = sampler(ut.sampler); err != nil {
 					return fmt.Errorf("scenemodel: object %q texture %s sampler: %w", d.Object, t.Name, err)
 				}
-				tex = gt
+				tex = ut.tex
 			}
 			bg, err := render3d.BindTexture(cx, dev, r.texLayout, tex, samp)
 			if err != nil {
@@ -1435,6 +1489,7 @@ func (r *Renderer) prepare(cam *scene3d.Camera, lights render3d.LightRig, localL
 		}
 	}
 	r.plan = r.queue.BuildWithOcclusion(viewProj, cam.Pos, r.items, occ)
+	r.plan.Stats.TextureBytes = r.textureBytes
 	if r.gpuTimer != nil {
 		r.gpuTimer.BeginFrame()
 		if last := r.gpuTimer.Last(); len(last) > 0 {

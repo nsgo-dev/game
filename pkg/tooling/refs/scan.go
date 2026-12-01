@@ -548,6 +548,15 @@ func (p *Project) readYAML(name string, asScene bool) bool {
 		p.add(f)
 		if field(doc, "type").Value == string(resource.KindMaterial) {
 			p.ref(f, field(doc, "texture"), FieldTexture)
+			if nm := field(doc, "normalMap"); nm != nil {
+				p.ref(f, field(nm, "texture"), FieldTexture)
+			}
+			p.ref(f, field(doc, "ormMap"), FieldTexture)
+			p.ref(f, field(doc, "metallicMap"), FieldTexture)
+			p.ref(f, field(doc, "roughnessMap"), FieldTexture)
+			if em := field(doc, "emissiveMap"); em != nil {
+				p.ref(f, field(em, "texture"), FieldTexture)
+			}
 		}
 		return true
 	case isCutsceneName(name):

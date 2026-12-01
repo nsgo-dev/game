@@ -4,11 +4,33 @@ import (
 	"errors"
 	"fmt"
 	"image"
+	"strings"
 
 	"github.com/nsgo-dev/game/pkg/gltf"
 	"github.com/nsgo-dev/nsgo/core"
 	"github.com/nsgo-dev/nsgo/gpu"
 )
+
+func gltfTextureUsesKTX2(doc *gltf.Document, tex gltf.Texture, imgIdx int) bool {
+	if tex.BasisSource >= 0 {
+		return true
+	}
+	if imgIdx < 0 || imgIdx >= len(doc.Images) {
+		return false
+	}
+	img := doc.Images[imgIdx]
+	if strings.EqualFold(img.MimeType, "image/ktx2") {
+		return true
+	}
+	uri := strings.ToLower(img.URI)
+	if strings.HasPrefix(uri, "data:image/ktx2;") {
+		return true
+	}
+	if q := strings.IndexByte(uri, '?'); q >= 0 {
+		uri = uri[:q]
+	}
+	return strings.HasSuffix(uri, ".ktx2")
+}
 
 // AlphaModeFromGLTF maps a glTF 2.0 alpha mode string ("", "OPAQUE", "MASK", or "BLEND") to [AlphaMode]. Unknown values return an error wrapping [ErrInvalidMaterial].
 func AlphaModeFromGLTF(mode gltf.AlphaMode) (AlphaMode, error) {
@@ -271,6 +293,7 @@ func uploadGLTFMaterials(cx *core.Scope, dev *gpu.Device, baseDefaults *Material
 	type plannedTexture struct {
 		key     gltfTextureKey
 		mipmaps bool
+		ktx2    bool
 	}
 
 	samplerOrder := make([]int, 0, len(doc.Samplers))
@@ -322,13 +345,14 @@ func uploadGLTFMaterials(cx *core.Scope, dev *gpu.Device, baseDefaults *Material
 					ErrInvalidMaterial, i, slot.name, texIdx, len(doc.Textures))
 			}
 			tex := doc.Textures[texIdx]
-			if tex.Source == -1 {
+			imgIdx := tex.ImageIndex()
+			if imgIdx == -1 {
 				// glTF 2.0 allows a texture with no image source; fall back to defaults.
 				continue
 			}
-			if tex.Source < -1 || tex.Source >= len(doc.Images) {
+			if imgIdx < -1 || imgIdx >= len(doc.Images) {
 				return nil, fmt.Errorf("%w: glTF material %d %s texture %d image index %d out of range [0, %d)",
-					ErrInvalidMaterial, i, slot.name, texIdx, tex.Source, len(doc.Images))
+					ErrInvalidMaterial, i, slot.name, texIdx, imgIdx, len(doc.Images))
 			}
 
 			if tex.Sampler < -1 || tex.Sampler >= len(doc.Samplers) {
@@ -366,13 +390,17 @@ func uploadGLTFMaterials(cx *core.Scope, dev *gpu.Device, baseDefaults *Material
 			wantMipmaps := ps.wantMipmaps
 
 			useMips := !opts.DisableMipmaps && (opts.Mipmaps || wantMipmaps)
-			key := gltfTextureKey{imageIndex: tex.Source, srgb: slot.srgb}
+			isKTX2 := gltfTextureUsesKTX2(doc, tex, imgIdx)
+			key := gltfTextureKey{imageIndex: imgIdx, srgb: slot.srgb}
 			if tp, ok := texPlans[key]; ok {
 				if useMips {
 					tp.mipmaps = true
 				}
+				if isKTX2 {
+					tp.ktx2 = true
+				}
 			} else {
-				texPlans[key] = &plannedTexture{key: key, mipmaps: useMips}
+				texPlans[key] = &plannedTexture{key: key, mipmaps: useMips, ktx2: isKTX2}
 				texOrder = append(texOrder, key)
 			}
 		}
@@ -406,17 +434,9 @@ func uploadGLTFMaterials(cx *core.Scope, dev *gpu.Device, baseDefaults *Material
 
 	// Pass 3: decode each referenced image once and upload unique (imageIndex, sRGB) textures.
 	decoded := make(map[int]image.Image, len(texOrder))
+	ktx2Raw := make(map[int][]byte)
 	for _, key := range texOrder {
 		tp := texPlans[key]
-		img, ok := decoded[key.imageIndex]
-		if !ok {
-			var err error
-			img, err = doc.DecodeImage(key.imageIndex)
-			if err != nil {
-				return cleanup(fmt.Errorf("%w: glTF image %d: %w", ErrInvalidTexture, key.imageIndex, err))
-			}
-			decoded[key.imageIndex] = img
-		}
 		space := "linear"
 		if key.srgb {
 			space = "srgb"
@@ -425,13 +445,45 @@ func uploadGLTFMaterials(cx *core.Scope, dev *gpu.Device, baseDefaults *Material
 		if name := doc.Images[key.imageIndex].Name; name != "" {
 			texLabel = fmt.Sprintf("%s.%s", texLabel, name)
 		}
-		gt, err := UploadTexture(cx, dev, img, TextureUpload{
-			Label:        texLabel,
-			SRGB:         key.srgb,
-			Mipmaps:      tp.mipmaps,
-			MaxMipLevels: opts.MaxMipLevels,
-			Retained:     opts.Retained,
-		})
+		var (
+			gt  *GPUTexture
+			err error
+		)
+		if tp.ktx2 {
+			raw, ok := ktx2Raw[key.imageIndex]
+			if !ok {
+				raw, err = doc.ImageKTX2(key.imageIndex)
+				if err != nil {
+					return cleanup(fmt.Errorf("%w: glTF image %d: %w", ErrInvalidTexture, key.imageIndex, err))
+				}
+				ktx2Raw[key.imageIndex] = raw
+			}
+			cs := KTX2ColorSpaceLinear
+			if key.srgb {
+				cs = KTX2ColorSpaceSRGB
+			}
+			gt, _, err = LoadKTX2(cx, dev, raw, KTX2Upload{
+				Label:      texLabel,
+				Retained:   opts.Retained,
+				ColorSpace: cs,
+			})
+		} else {
+			img, ok := decoded[key.imageIndex]
+			if !ok {
+				img, err = doc.DecodeImage(key.imageIndex)
+				if err != nil {
+					return cleanup(fmt.Errorf("%w: glTF image %d: %w", ErrInvalidTexture, key.imageIndex, err))
+				}
+				decoded[key.imageIndex] = img
+			}
+			gt, err = UploadTexture(cx, dev, img, TextureUpload{
+				Label:        texLabel,
+				SRGB:         key.srgb,
+				Mipmaps:      tp.mipmaps,
+				MaxMipLevels: opts.MaxMipLevels,
+				Retained:     opts.Retained,
+			})
+		}
 		if err != nil {
 			return cleanup(fmt.Errorf("gltf image %d (%s): %w", key.imageIndex, space, err))
 		}
@@ -464,10 +516,11 @@ func uploadGLTFMaterials(cx *core.Scope, dev *gpu.Device, baseDefaults *Material
 			return GLTFTextureSlot{TextureIndex: -1, ImageIndex: -1, SamplerIndex: -1, SRGB: srgb}
 		}
 		tex := doc.Textures[ref.TextureIndex]
-		if tex.Source < 0 {
+		imgIdx := tex.ImageIndex()
+		if imgIdx < 0 {
 			return GLTFTextureSlot{TextureIndex: ref.TextureIndex, ImageIndex: -1, SamplerIndex: tex.Sampler, SRGB: srgb}
 		}
-		gt := set.textureByKey[gltfTextureKey{imageIndex: tex.Source, srgb: srgb}]
+		gt := set.textureByKey[gltfTextureKey{imageIndex: imgIdx, srgb: srgb}]
 		gs := set.defaultSampler
 		if tex.Sampler >= 0 {
 			gs = set.samplerByIndex[tex.Sampler]
@@ -484,7 +537,7 @@ func uploadGLTFMaterials(cx *core.Scope, dev *gpu.Device, baseDefaults *Material
 		return GLTFTextureSlot{
 			Present:      true,
 			TextureIndex: ref.TextureIndex,
-			ImageIndex:   tex.Source,
+			ImageIndex:   imgIdx,
 			SamplerIndex: tex.Sampler,
 			TexCoord:     ref.TexCoord,
 			Transform:    trCopy,

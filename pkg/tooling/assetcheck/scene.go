@@ -892,13 +892,30 @@ func (s *sceneCheck) material(ref string, steps ...string) {
 		s.yamlError(p, data, err)
 		return
 	}
-	if mat.Texture != "" {
+	if mat.Texture != "" || mat.NormalMap != nil || mat.ORMMap != "" || mat.MetallicMap != "" || mat.RoughnessMap != "" || mat.EmissiveMap != nil {
 		var root yaml.Node
 		if err := yaml.Unmarshal(data, &root); err != nil {
 			s.yamlError(p, data, err) // ParseAs read it, so this does not happen.
 			return
 		}
-		s.imageRef(p, yamlLine(&root, []string{"texture"}), s.project, mat.Texture, "texture")
+		if mat.Texture != "" {
+			s.imageRef(p, yamlLine(&root, []string{"texture"}), s.project, mat.Texture, "texture")
+		}
+		if mat.NormalMap != nil {
+			s.imageRef(p, yamlLine(&root, []string{"normalMap", "texture"}), s.project, mat.NormalMap.Texture, "normalMap texture")
+		}
+		if mat.ORMMap != "" {
+			s.imageRef(p, yamlLine(&root, []string{"ormMap"}), s.project, mat.ORMMap, "ormMap")
+		}
+		if mat.MetallicMap != "" {
+			s.imageRef(p, yamlLine(&root, []string{"metallicMap"}), s.project, mat.MetallicMap, "metallicMap")
+		}
+		if mat.RoughnessMap != "" {
+			s.imageRef(p, yamlLine(&root, []string{"roughnessMap"}), s.project, mat.RoughnessMap, "roughnessMap")
+		}
+		if mat.EmissiveMap != nil {
+			s.imageRef(p, yamlLine(&root, []string{"emissiveMap", "texture"}), s.project, mat.EmissiveMap.Texture, "emissiveMap texture")
+		}
 	}
 }
 

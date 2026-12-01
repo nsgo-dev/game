@@ -1,6 +1,6 @@
-// Command genassets deterministically generates the original glTF 2.0 binary scene (.glb) and its embedded textures for the Lantern 3D example under examples/lantern3d/assets/.
+// Command genassets deterministically generates the original glTF 2.0 binary scene (.glb) and its embedded UASTC KTX2 textures (KHR_texture_basisu) for the Lantern 3D example under examples/lantern3d/assets/.
 //
-// All generated assets are original works dedicated to the public domain under CC0-1.0 (see examples/lantern3d/CREDITS.md). This generator uses only the Go standard library and produces byte-for-byte identical output on every run and every architecture: products that are added are converted to their type first, because Go may fuse a multiply and an add into one instruction (it does on arm64, not on amd64), which rounds differently.
+// All generated assets are original works dedicated to the public domain under CC0-1.0 (see examples/lantern3d/CREDITS.md). This generator produces byte-for-byte identical output on every run and every architecture: products that are added are converted to their type first, because Go may fuse a multiply and an add into one instruction (it does on arm64, not on amd64), which rounds differently.
 //
 // Usage:
 //
@@ -15,11 +15,12 @@ import (
 	"fmt"
 	"image"
 	"image/color"
-	"image/png"
 	"math"
 	"os"
 	"path/filepath"
 	"runtime"
+
+	"github.com/nsgo-dev/game/pkg/ktx2"
 )
 
 const (
@@ -199,18 +200,20 @@ func (p *primData) addPyramid(cx, cz, y0, r0 float32, tip vec3, sides int, phase
 
 // glTF 2.0 JSON structs.
 type gltfDoc struct {
-	Asset       gltfAsset        `json:"asset"`
-	Scene       int              `json:"scene"`
-	Scenes      []gltfScene      `json:"scenes"`
-	Nodes       []gltfNode       `json:"nodes"`
-	Meshes      []gltfMesh       `json:"meshes"`
-	Materials   []gltfMaterial   `json:"materials"`
-	Textures    []gltfTexture    `json:"textures,omitempty"`
-	Images      []gltfImage      `json:"images,omitempty"`
-	Samplers    []gltfSampler    `json:"samplers,omitempty"`
-	Accessors   []gltfAccessor   `json:"accessors"`
-	BufferViews []gltfBufferView `json:"bufferViews"`
-	Buffers     []gltfBuffer     `json:"buffers"`
+	Asset              gltfAsset        `json:"asset"`
+	ExtensionsUsed     []string         `json:"extensionsUsed,omitempty"`
+	ExtensionsRequired []string         `json:"extensionsRequired,omitempty"`
+	Scene              int              `json:"scene"`
+	Scenes             []gltfScene      `json:"scenes"`
+	Nodes              []gltfNode       `json:"nodes"`
+	Meshes             []gltfMesh       `json:"meshes"`
+	Materials          []gltfMaterial   `json:"materials"`
+	Textures           []gltfTexture    `json:"textures,omitempty"`
+	Images             []gltfImage      `json:"images,omitempty"`
+	Samplers           []gltfSampler    `json:"samplers,omitempty"`
+	Accessors          []gltfAccessor   `json:"accessors"`
+	BufferViews        []gltfBufferView `json:"bufferViews"`
+	Buffers            []gltfBuffer     `json:"buffers"`
 }
 
 type gltfAsset struct {
@@ -263,8 +266,9 @@ type gltfTextureInfo struct {
 }
 
 type gltfTexture struct {
-	Sampler int `json:"sampler"`
-	Source  int `json:"source"`
+	Sampler    int            `json:"sampler"`
+	Source     *int           `json:"source,omitempty"`
+	Extensions map[string]any `json:"extensions,omitempty"`
 }
 
 type gltfImage struct {
@@ -325,23 +329,29 @@ func (b *glbBuilder) addBufferView(data []byte, target int) int {
 	return idx
 }
 
-func (b *glbBuilder) addPNGImage(name string, img image.Image) (int, error) {
-	var buf bytes.Buffer
-	enc := png.Encoder{CompressionLevel: png.BestCompression}
-	if err := enc.Encode(&buf, img); err != nil {
+func (b *glbBuilder) addKTX2Image(name string, img image.Image) (int, error) {
+	raw, err := ktx2.Encode(img, ktx2.Options{
+		Format:           ktx2.FormatUASTC,
+		Mipmaps:          true,
+		SRGB:             true,
+		Supercompression: ktx2.SupercompressionZLIB,
+	})
+	if err != nil {
 		return 0, err
 	}
-	bv := b.addBufferView(buf.Bytes(), 0)
+	bv := b.addBufferView(raw, 0)
 	imgIdx := len(b.doc.Images)
 	b.doc.Images = append(b.doc.Images, gltfImage{
 		Name:       name,
 		BufferView: bv,
-		MimeType:   "image/png",
+		MimeType:   "image/ktx2",
 	})
 	texIdx := len(b.doc.Textures)
 	b.doc.Textures = append(b.doc.Textures, gltfTexture{
 		Sampler: 0,
-		Source:  imgIdx,
+		Extensions: map[string]any{
+			"KHR_texture_basisu": map[string]int{"source": imgIdx},
+		},
 	})
 	return texIdx, nil
 }
@@ -597,7 +607,9 @@ func buildLanternShrineGLB() ([]byte, error) {
 				Version:   "2.0",
 				Generator: "nsgo-dev/game examples/lantern3d/tools/genassets",
 			},
-			Scene: 0,
+			ExtensionsUsed:     []string{"KHR_texture_basisu"},
+			ExtensionsRequired: []string{"KHR_texture_basisu"},
+			Scene:              0,
 			Samplers: []gltfSampler{{
 				MagFilter: filterLinear,
 				MinFilter: filterLinearMipmapLinear,
@@ -607,11 +619,11 @@ func buildLanternShrineGLB() ([]byte, error) {
 		},
 	}
 
-	stoneTex, err := b.addPNGImage("stone_tiles", makeStoneTexture())
+	stoneTex, err := b.addKTX2Image("stone_tiles", makeStoneTexture())
 	if err != nil {
 		return nil, err
 	}
-	cedarTex, err := b.addPNGImage("cedar_wood", makeCedarTexture())
+	cedarTex, err := b.addKTX2Image("cedar_wood", makeCedarTexture())
 	if err != nil {
 		return nil, err
 	}

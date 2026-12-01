@@ -39,6 +39,8 @@ import (
 
 	"github.com/nsgo-dev/game/pkg/animclip"
 	"github.com/nsgo-dev/game/pkg/gltf"
+	"github.com/nsgo-dev/game/pkg/importsettings"
+	"github.com/nsgo-dev/game/pkg/ktx2"
 	"github.com/nsgo-dev/game/pkg/particles"
 	"github.com/nsgo-dev/game/pkg/project"
 	"github.com/nsgo-dev/game/pkg/sceneformat"
@@ -502,6 +504,35 @@ func (c *checker) image(p string) *imageInfo {
 	}
 	switch strings.ToLower(path.Ext(p)) {
 	case ".png", ".jpg", ".jpeg", ".gif":
+	case ".ktx2":
+		data, err := fs.ReadFile(c.fsys, p)
+		if err != nil {
+			img.err = unwrapPathError(err)
+			return img
+		}
+		h, _, err := ktx2.DecodeHeader(data)
+		if err != nil {
+			img.err = fmt.Errorf("does not decode: %w", err)
+			return img
+		}
+		if h.KVDByteLength > 0 {
+			end := uint64(h.KVDByteOffset) + uint64(h.KVDByteLength)
+			if end > uint64(len(data)) {
+				img.err = errors.New("does not decode: KTX2 key/value data out of bounds")
+				return img
+			}
+			kvd, err := ktx2.DecodeKVD(data[h.KVDByteOffset:end])
+			if err != nil {
+				img.err = fmt.Errorf("does not decode: %w", err)
+				return img
+			}
+			if v, ok := kvd[importsettings.FilterKey]; ok && string(v) != "linear" && string(v) != "nearest" {
+				img.err = fmt.Errorf("does not decode: KTX2 %s %q must be linear or nearest", importsettings.FilterKey, v)
+				return img
+			}
+		}
+		img.width, img.height, img.sized = int(h.PixelWidth), int(h.PixelHeight), true
+		return img
 	default:
 		return img
 	}

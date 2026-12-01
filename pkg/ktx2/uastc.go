@@ -413,7 +413,7 @@ func fitBlockEndpoints4D(pix *[16][4]uint8, includeAlpha bool) (lo, hi [4]uint8)
 		}
 		for r := range dims {
 			for c := range dims {
-				cov[r][c] += d[r] * d[c]
+				cov[r][c] += float64(d[r] * d[c])
 			}
 		}
 	}
@@ -428,10 +428,10 @@ func fitBlockEndpoints4D(pix *[16][4]uint8, includeAlpha bool) (lo, hi [4]uint8)
 		for r := range dims {
 			var s float64
 			for c := range dims {
-				s += cov[r][c] * axis[c]
+				s += float64(cov[r][c] * axis[c])
 			}
 			next[r] = s
-			mag2 += s * s
+			mag2 += float64(s * s)
 		}
 		if mag2 < 1e-12 {
 			break
@@ -447,7 +447,7 @@ func fitBlockEndpoints4D(pix *[16][4]uint8, includeAlpha bool) (lo, hi [4]uint8)
 	for i := range 16 {
 		var p float64
 		for c := range dims {
-			p += (float64(pix[i][c]) - mean[c]) * axis[c]
+			p += float64((float64(pix[i][c]) - mean[c]) * axis[c])
 		}
 		if p < minP {
 			minP = p
@@ -477,24 +477,24 @@ func refineEndpointsLinear(pix *[16][4]uint8, weights []uint32, indices *[16]uin
 	for i := range 16 {
 		w := float64(weights[indices[i]]) / 64.0
 		u := 1.0 - w
-		a00 += u * u
-		a01 += u * w
-		a11 += w * w
+		a00 += float64(u * u)
+		a01 += float64(u * w)
+		a11 += float64(w * w)
 		for c := range dims {
 			val := float64(pix[i][c])
-			b0[c] += u * val
-			b1[c] += w * val
+			b0[c] += float64(u * val)
+			b1[c] += float64(w * val)
 		}
 	}
-	det := a00*a11 - a01*a01
+	det := float64(a00*a11) - float64(a01*a01)
 	if math.Abs(det) < 1e-6 {
 		return lo, hi, false
 	}
 	inv := 1.0 / det
 	lo[3], hi[3] = 255, 255
 	for c := range dims {
-		v0 := (a11*b0[c] - a01*b1[c]) * inv
-		v1 := (a00*b1[c] - a01*b0[c]) * inv
+		v0 := (float64(a11*b0[c]) - float64(a01*b1[c])) * inv
+		v1 := (float64(a00*b1[c]) - float64(a01*b0[c])) * inv
 		lo[c] = clampByte(int(math.Round(v0)))
 		hi[c] = clampByte(int(math.Round(v1)))
 	}

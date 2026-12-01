@@ -801,6 +801,23 @@ func (b *Builder) inputs(a *project.Assets) map[string]reader {
 	}
 	for _, mo := range a.Models {
 		m[path.Clean(mo.In)] |= readByModel
+		texFmt := mo.TextureFormat
+		if texFmt == "" {
+			if settings, _, err := b.sidecar(mo.In); err == nil && settings != nil && settings.Model != nil {
+				texFmt = settings.Model.TextureFormat
+			}
+		}
+		if texFmt != "" {
+			if data, err := os.ReadFile(b.abs(mo.In)); err == nil {
+				if doc, _, err := decodeModel(data); err == nil {
+					for _, uri := range externalImageURIs(doc) {
+						if rel, err := resolveModelURI(mo.In, uri); err == nil {
+							m[path.Clean(rel)] |= readByModel
+						}
+					}
+				}
+			}
+		}
 	}
 	return m
 }

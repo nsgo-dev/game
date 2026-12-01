@@ -23,6 +23,9 @@ const DefaultAssetsCache = ".game/assets-cache.yaml"
 // TextureFormats are the KTX2 formats a texture target may name, as game tex's -format flag spells them.
 var TextureFormats = []string{"rgba8", "bc1", "bc3", "bc7", "etc2", "etc2-rgba", "astc4x4", "uastc"}
 
+// ModelTextureFormats are the Basis Universal KTX2 formats a model target or model sidecar may convert a glTF model's textures into (KHR_texture_basisu).
+var ModelTextureFormats = []string{"uastc"}
+
 // AudioFormats are the formats an audio target may name, as game audio's -format flag spells them.
 var AudioFormats = []string{"wav", "aac", "mp3"}
 
@@ -152,6 +155,8 @@ type ModelTarget struct {
 	Scale float64 `yaml:"scale,omitempty"`
 	// Animations keeps the model's animations when true and leaves them out when false; nil is true.
 	Animations *bool `yaml:"animations,omitempty"`
+	// TextureFormat, when set (one of ModelTextureFormats, such as "uastc"), converts the model's PNG and JPEG textures into KTX2 containers using KHR_texture_basisu while packing the GLB. Empty keeps the model's images as written.
+	TextureFormat string `yaml:"textureFormat,omitempty" schema:"enum=uastc"`
 }
 
 // DataTableTarget filters every YAML data table under In through its registered Go row type and writes canonical version 1 YAML containing only the columns read by Side under Out.
@@ -224,6 +229,17 @@ func ValidateFontCharsFile(p string) error {
 func ValidateModelScale(scale float64) error {
 	if math.IsNaN(scale) || math.IsInf(scale, 0) || scale < 0 {
 		return fmt.Errorf("scale %v must be a finite number that is not negative", scale)
+	}
+	return nil
+}
+
+// ValidateModelTextureFormat checks the textureFormat of a model target or a model's import settings: empty (keep images as written) or one of ModelTextureFormats.
+func ValidateModelTextureFormat(format string) error {
+	if format == "" {
+		return nil
+	}
+	if !slices.Contains(ModelTextureFormats, format) {
+		return fmt.Errorf("textureFormat %q must be %s", format, strings.Join(ModelTextureFormats, ", "))
 	}
 	return nil
 }
@@ -884,7 +900,10 @@ func validateModelTarget(m ModelTarget) error {
 	if path.Ext(m.Out) != ".glb" {
 		return fmt.Errorf("out %q must be a .glb file", m.Out)
 	}
-	return ValidateModelScale(m.Scale)
+	if err := ValidateModelScale(m.Scale); err != nil {
+		return err
+	}
+	return ValidateModelTextureFormat(m.TextureFormat)
 }
 
 func validateDataTableTarget(dt DataTableTarget) error {
