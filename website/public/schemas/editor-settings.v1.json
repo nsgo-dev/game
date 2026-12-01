@@ -151,6 +151,21 @@
       ],
       "additionalProperties": false
     },
+    "AgentModelCapabilities": {
+      "description": "AgentModelCapabilities declares optional capability flags for a built-in model ID in editor.yaml. Omitted fields default to true so models keep full capabilities unless marked otherwise.",
+      "type": "object",
+      "properties": {
+        "images": {
+          "description": "Images reports whether the model accepts image inputs (such as the viewport image chip). Default true.",
+          "type": "boolean"
+        },
+        "toolCalls": {
+          "description": "ToolCalls reports whether the model supports tool/function calling (required for ⌘L and editor tools). Default true.",
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": false
+    },
     "AgentPrivacySettings": {
       "description": "AgentPrivacySettings is the YAML representation of WHAT MAY LEAVE THIS COMPUTER in EditorSettings. Omitted fields fall back to DefaultAgentPrivacyPolicy (SceneAndData=true, ViewportImages=true, GoSource=false, ArtAndAudio=false).",
       "type": "object",
@@ -197,6 +212,13 @@
         "builtInFastModel": {
           "description": "BuiltInModel and BuiltInFastModel override the default model IDs for the two built-in routes.",
           "type": "string"
+        },
+        "builtInCapabilities": {
+          "description": "BuiltInCapabilities maps a built-in model ID to its declared capabilities (images, toolCalls).",
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/definitions/AgentModelCapabilities"
+          }
         },
         "routes": {
           "description": "Routes maps task keys (\"scene_edits\", \"playtest_analysis\", \"problems_fixes\", \"ask_in_place\", \"art_and_sound\") to preferred model labels.",

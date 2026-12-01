@@ -353,8 +353,8 @@ func AgentComposerView(cx *core.Scope, ed *Editor, rev *core.Signal[uint64]) cor
 		dark := ed.Palette(cx).Dark
 		lang := ed.ResolvedLanguage()
 		var b strings.Builder
-		fmt.Fprintf(&b, "%v|%s|%s|%s|%v|%s|%d|%d|%s|%v|%s|%s|",
-			dark, lang, ed.SelectedID, ed.HoveredChipID(), ed.ViewportImageIncluded(),
+		fmt.Fprintf(&b, "%v|%s|%s|%s|%v|%v|%s|%d|%d|%s|%v|%s|%s|",
+			dark, lang, ed.SelectedID, ed.HoveredChipID(), ed.ViewportImageIncluded(), ed.ActiveComposerSupportsImages(),
 			ed.ProjectPath, ed.filesRev, ed.AgentDocsRevision(),
 			rk.attachedSig, rk.briefExists, rk.briefSig, rk.previewID)
 		for _, c := range ed.agentComposer.attached {
@@ -601,10 +601,21 @@ func AgentComposerView(cx *core.Scope, ed *Editor, rev *core.Signal[uint64]) cor
 			}
 		}
 
+		vpSupported := ed.ActiveComposerSupportsImages()
 		vpBg := core.Transparent
 		vpBorder := p.LineRaised
 		vpText := p.TextFaint
-		if vpOn {
+		vpCursor := core.CursorPointer
+		var vpHover *core.Style = &core.Style{Background: specHoverOverlay(p)}
+		var vpOpacity float32 = 1
+		vpLabel := ed.T("composer.viewportImageToggle")
+		if !vpSupported {
+			vpBg = p.Inset
+			vpCursor = core.CursorDefault
+			vpHover = nil
+			vpOpacity = 0.45
+			vpLabel = ed.T("composer.viewportImageUnsupported")
+		} else if vpOn {
 			vpText = p.TextMuted
 			if ed.HoveredChipID() == viewportImageChipID {
 				vpBorder = p.Accent.Edge
@@ -625,9 +636,11 @@ func AgentComposerView(cx *core.Scope, ed *Editor, rev *core.Signal[uint64]) cor
 			},
 			Children: []core.Node{
 				base.Toggle{
-					TestID:  "agent-chip-viewport-image",
-					Label:   ed.T("composer.viewportImageToggle"),
-					Pressed: ed.ViewportImageIncluded,
+					TestID:   "agent-chip-viewport-image",
+					Label:    vpLabel,
+					Hint:     vpLabel,
+					Pressed:  ed.ViewportImageIncluded,
+					Disabled: func() bool { return !ed.ActiveComposerSupportsImages() },
 					OnChange: func(on bool) {
 						ed.SetViewportImageIncluded(on)
 					},
@@ -641,8 +654,9 @@ func AgentComposerView(cx *core.Scope, ed *Editor, rev *core.Signal[uint64]) cor
 						Background:   vpBg,
 						BorderWidth:  1,
 						BorderColor:  vpBorder,
-						Cursor:       core.CursorPointer,
-						Hover:        &core.Style{Background: specHoverOverlay(p)},
+						Opacity:      core.Alpha(vpOpacity),
+						Cursor:       vpCursor,
+						Hover:        vpHover,
 						FocusVisible: p.FocusRing(-2),
 					},
 					Children: []core.Node{

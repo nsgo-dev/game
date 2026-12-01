@@ -250,6 +250,8 @@ strings:
   agentUI.connectedAPI: Connected · API
   agentUI.connectedAPILabel: Connected · API ({tooltip})
   agentUI.connectedClient: Connected · {client}
+  agentUI.connectedLocal: Local
+  agentUI.connectedLocalLabel: Local ({tooltip})
   agentUI.connectedMCP: Connected · MCP
   agentUI.connectedMCPLabel: Connected · MCP ({tooltip})
   agentUI.copied: Copied
@@ -384,6 +386,7 @@ strings:
   askInPlace.hint: '{askKey} asks about the selection · {searchKey} searches · right-click ''Ask the agent'''
   askInPlace.inputLabelScene: Ask the agent about {scene}
   askInPlace.inputLabelSelection: Ask the agent about the selection
+  askInPlace.modelUnsupported: The model assigned to ⌘L does not support tool calls. Choose another model in Settings › Models and connections.
   askInPlace.placeholderScene: Describe a change for {scene}…
   askInPlace.placeholderSelection: Ask the agent what to change…
   askInPlace.sceneChip: Scene · {scene}
@@ -1629,6 +1632,7 @@ strings:
   composer.summaryHeading: THREAD SUMMARY
   composer.viewportImage: Viewport image
   composer.viewportImageToggle: Include viewport image in the request
+  composer.viewportImageUnsupported: Viewport image unavailable (selected model does not support images)
   composer.wholeScene: whole scene
   composerExtra.queue: Queue
   composerExtra.queueRequestLabel: Queue a request
@@ -4027,8 +4031,20 @@ strings:
   settings.models.apiKeyRemove: Remove
   settings.models.apiKeySave: Save key
   settings.models.apiKeySet: Set key
+  settings.models.builtInLocal: Built in · local server (no key needed)
+  settings.models.builtInLocalWithKey: Built in · local server · key in keychain
   settings.models.builtInMissing: Built in · no key stored
   settings.models.builtInStored: Built in · key in keychain
+  settings.models.capImages: Supports images
+  settings.models.capTools: Supports tool calls
+  settings.models.connectionHeading: BUILT-IN MODEL CONNECTION
+  settings.models.connectionSaved: Connection saved.
+  settings.models.connectionTesting: Testing connection…
+  settings.models.endpointLabel: Endpoint URL
+  settings.models.fastModelLabel: Fast model
+  settings.models.formatAnthropic: Anthropic Messages
+  settings.models.formatLabel: API format
+  settings.models.formatOpenAI: OpenAI-compatible
   settings.models.localDefault: On this computer · MCP · default
   settings.models.localDetected: 'Detected on this computer: {agents} · ready to connect'
   settings.models.localDisconnected: Disconnected
@@ -4037,7 +4053,11 @@ strings:
   settings.models.localNoneDesc: Agent panel stays closed
   settings.models.localTitle: Local MCP agent
   settings.models.metaOn: '{n} on'
+  settings.models.modelLabel: Default model
+  settings.models.noToolCallsTag: no tool calls
   settings.models.notConnected: Not connected
+  settings.models.presetLocal: Local model
+  settings.models.presetLocalApplied: Local model preset applied (no API key needed).
   settings.models.routeArtSound: Art and sound
   settings.models.routeArtSoundCost: Tools → add a server
   settings.models.routeArtSoundNote: needs a generator server
@@ -4046,6 +4066,7 @@ strings:
   settings.models.routeAskInPlaceNote: small, quick edits
   settings.models.routeDefault: '{name} · default'
   settings.models.routeFast: '{name} · fast'
+  settings.models.routeNoToolCalls: Model does not support tool calls
   settings.models.routePlaytest: Playtest analysis
   settings.models.routePlaytestCost: about 20 s a report
   settings.models.routePlaytestNote: reads replays and heatmaps
@@ -4055,6 +4076,8 @@ strings:
   settings.models.routeSceneEdits: Scene and data edits
   settings.models.routeSceneEditsCost: about 2 min a request
   settings.models.routeSceneEditsNote: most requests
+  settings.models.saveConnection: Save connection
+  settings.models.testConnection: Test connection
   settings.models.whoDoesWhat: WHO DOES WHAT
   settings.modelsTitle: Models and connections
   settings.nav3dBlender: Blender

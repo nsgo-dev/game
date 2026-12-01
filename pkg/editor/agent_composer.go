@@ -1546,13 +1546,18 @@ func (e *Editor) AlwaysChips() []AgentContextChip {
 }
 
 // ViewportImageIncluded reports whether the toggleable Viewport image chip is enabled.
+// It returns false when the active model is marked as not supporting images.
 func (e *Editor) ViewportImageIncluded() bool {
-	return e != nil && e.agentComposer.viewportImageOn
+	return e != nil && e.agentComposer.viewportImageOn && e.ActiveComposerSupportsImages()
 }
 
 // SetViewportImageIncluded toggles whether the Viewport image chip is included in assembled requests.
+// Enabling it has no effect while the active model is marked as not supporting images.
 func (e *Editor) SetViewportImageIncluded(on bool) {
 	if e == nil || e.agentComposer.viewportImageOn == on {
+		return
+	}
+	if on && !e.ActiveComposerSupportsImages() {
 		return
 	}
 	e.agentComposer.viewportImageOn = on
@@ -1567,9 +1572,12 @@ func (e *Editor) ToggleViewportImage() bool {
 	if e == nil {
 		return false
 	}
+	if !e.ActiveComposerSupportsImages() {
+		return false
+	}
 	next := !e.agentComposer.viewportImageOn
 	e.SetViewportImageIncluded(next)
-	return next
+	return e.ViewportImageIncluded()
 }
 
 const viewportImageChipID = "viewport:image"

@@ -147,17 +147,19 @@ func AskInPlaceComposerView(cx *core.Scope, ed *Editor, rev *core.Signal[uint64]
 			})
 
 			type chromeKey struct {
-				dark bool
-				lang string
-				seq  uint64
+				dark      bool
+				lang      string
+				seq       uint64
+				supported bool
 			}
 			// Keep ui.Input mounted across selection-highlight and layout updates so typing is never interrupted.
 			cardKey := core.NewMemo(cx, func() chromeKey {
 				_ = rev.Get()
 				return chromeKey{
-					dark: ed.Palette(cx).Dark,
-					lang: ed.ResolvedLanguage(),
-					seq:  ed.askInPlace.seq,
+					dark:      ed.Palette(cx).Dark,
+					lang:      ed.ResolvedLanguage(),
+					seq:       ed.askInPlace.seq,
+					supported: ed.AskInPlaceRouteSupported(),
 				}
 			})
 			contextSummary := core.NewMemo(cx, func() string {
@@ -425,12 +427,22 @@ func AskInPlaceComposerView(cx *core.Scope, ed *Editor, rev *core.Signal[uint64]
 					},
 				})
 
+				askSupported := k.supported
+				sendBg := p.TextPrimary
+				sendFg := p.OnTextPrimary
+				var sendOpacity float32 = 1
+				if !askSupported {
+					sendBg = p.Inset
+					sendFg = p.TextFaint
+					sendOpacity = 0.5
+				}
 				sendBtn := core.View{
 					TestID:    "ask-in-place-send",
 					Ref:       &sendRef,
 					Role:      core.RoleButton,
 					Label:     ed.T("askInPlace.send"),
-					Focusable: func() bool { return true },
+					Disabled:  func() bool { return !ed.AskInPlaceRouteSupported() },
+					Focusable: func() bool { return ed.AskInPlaceRouteSupported() },
 					Style: core.Style{
 						Direction:      core.Row,
 						AlignItems:     core.AlignCenter,
@@ -439,11 +451,15 @@ func AskInPlaceComposerView(cx *core.Scope, ed *Editor, rev *core.Signal[uint64]
 						Height:         core.Pt(28),
 						Padding:        core.Symmetric(0, 10),
 						CornerRadius:   8,
-						Background:     p.TextPrimary,
+						Background:     sendBg,
+						Opacity:        core.Alpha(sendOpacity),
 						FlexShrink:     core.NoShrink,
 						FocusVisible:   p.FocusRing(2),
 					},
 					OnPress: func(core.PressEvent) {
+						if !ed.AskInPlaceRouteSupported() {
+							return
+						}
 						if _, err := ed.SubmitAskInPlace(); err != nil {
 							ed.report(err)
 						}
@@ -455,7 +471,7 @@ func AskInPlaceComposerView(cx *core.Scope, ed *Editor, rev *core.Signal[uint64]
 							Style: core.Style{
 								FontSize:   11.5,
 								FontWeight: core.FontWeightSemibold,
-								Color:      p.OnTextPrimary,
+								Color:      sendFg,
 							},
 						},
 						core.Text{
@@ -463,7 +479,7 @@ func AskInPlaceComposerView(cx *core.Scope, ed *Editor, rev *core.Signal[uint64]
 							Style: core.Style{
 								FontFamily: core.FontMonospace,
 								FontSize:   11,
-								Color:      p.OnTextPrimary,
+								Color:      sendFg,
 							},
 						},
 					},
@@ -605,6 +621,16 @@ func AskInPlaceComposerView(cx *core.Scope, ed *Editor, rev *core.Signal[uint64]
 							ContentFunc: contextSummary.Get,
 							Role:        core.RoleStatus,
 							Style:       core.Style{FontSize: 11, Color: p.TextMuted},
+						},
+						core.Show{
+							When: func() bool { return !askSupported },
+							Then: func(cx *core.Scope) core.Node {
+								return core.Text{
+									TestID:  "ask-in-place-model-unsupported",
+									Content: ed.T("askInPlace.modelUnsupported"),
+									Style:   core.Style{FontSize: 11, Color: p.Warning.Fg},
+								}
+							},
 						},
 						inputNode,
 						suggestionsRow,

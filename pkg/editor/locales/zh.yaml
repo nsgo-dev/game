@@ -250,6 +250,8 @@ strings:
   agentUI.connectedAPI: 已连接 · API
   agentUI.connectedAPILabel: 已连接 · API（{tooltip}）
   agentUI.connectedClient: 已连接 · {client}
+  agentUI.connectedLocal: 本地
+  agentUI.connectedLocalLabel: 本地（{tooltip}）
   agentUI.connectedMCP: 已连接 · MCP
   agentUI.connectedMCPLabel: 已连接 · MCP（{tooltip}）
   agentUI.copied: 已复制
@@ -384,6 +386,7 @@ strings:
   askInPlace.hint: '{askKey} 询问选中内容 · {searchKey} 搜索 · 右键“向智能体询问此项”'
   askInPlace.inputLabelScene: 向智能体询问 {scene}
   askInPlace.inputLabelSelection: 向智能体询问选中内容
+  askInPlace.modelUnsupported: 分配给 ⌘L 的模型不支持工具调用。请在“设置 › 模型与连接”中选择其他模型。
   askInPlace.placeholderScene: 描述对 {scene} 的修改…
   askInPlace.placeholderSelection: 告诉智能体你想修改什么…
   askInPlace.sceneChip: 场景 · {scene}
@@ -1629,6 +1632,7 @@ strings:
   composer.summaryHeading: 线程摘要
   composer.viewportImage: 视口图像
   composer.viewportImageToggle: 在请求中包含视口图像
+  composer.viewportImageUnsupported: 视口图像不可用（所选模型不支持图像输入）
   composer.wholeScene: 整个场景
   composerExtra.queue: 排队
   composerExtra.queueRequestLabel: 排队发送请求
@@ -4027,8 +4031,20 @@ strings:
   settings.models.apiKeyRemove: 移除
   settings.models.apiKeySave: 保存密钥
   settings.models.apiKeySet: 设置密钥
+  settings.models.builtInLocal: 内置 · 本地服务（无需密钥）
+  settings.models.builtInLocalWithKey: 内置 · 本地服务 · 密钥存于系统钥匙串
   settings.models.builtInMissing: 内置 · 尚未保存密钥
   settings.models.builtInStored: 内置 · 密钥存于系统钥匙串
+  settings.models.capImages: 支持图像
+  settings.models.capTools: 支持工具调用
+  settings.models.connectionHeading: 内置模型连接
+  settings.models.connectionSaved: 已保存连接设置。
+  settings.models.connectionTesting: 正在测试连接…
+  settings.models.endpointLabel: 端点 URL
+  settings.models.fastModelLabel: 快速模型
+  settings.models.formatAnthropic: Anthropic Messages
+  settings.models.formatLabel: API 格式
+  settings.models.formatOpenAI: OpenAI 兼容
   settings.models.localDefault: 此计算机 · MCP · 默认
   settings.models.localDetected: 已在此电脑上检测到：{agents} · 可直接连接
   settings.models.localDisconnected: 已断开连接
@@ -4037,7 +4053,11 @@ strings:
   settings.models.localNoneDesc: 智能体面板保持关闭
   settings.models.localTitle: 本地 MCP 智能体
   settings.models.metaOn: '{n} 个已连接'
+  settings.models.modelLabel: 默认模型
+  settings.models.noToolCallsTag: 不支持工具调用
   settings.models.notConnected: 未连接
+  settings.models.presetLocal: 本地模型
+  settings.models.presetLocalApplied: 已应用本地模型预设（无需 API 密钥）。
   settings.models.routeArtSound: 美术与音效
   settings.models.routeArtSoundCost: 工具 → 添加服务器
   settings.models.routeArtSoundNote: 需要生成服务器
@@ -4046,6 +4066,7 @@ strings:
   settings.models.routeAskInPlaceNote: 小型快速修改
   settings.models.routeDefault: '{name} · 默认'
   settings.models.routeFast: '{name} · 快速'
+  settings.models.routeNoToolCalls: 该模型不支持工具调用
   settings.models.routePlaytest: 试玩分析
   settings.models.routePlaytestCost: 每份报告约 20 秒
   settings.models.routePlaytestNote: 分析回放与热力图
@@ -4055,6 +4076,8 @@ strings:
   settings.models.routeSceneEdits: 场景与数据编辑
   settings.models.routeSceneEditsCost: 每次请求约 2 分钟
   settings.models.routeSceneEditsNote: 大多数请求
+  settings.models.saveConnection: 保存连接
+  settings.models.testConnection: 测试连接
   settings.models.whoDoesWhat: 任务分工
   settings.modelsTitle: 模型与连接
   settings.nav3dBlender: Blender

@@ -623,7 +623,7 @@ func (e *Editor) FirstRunAgentConnected() bool {
 		return true
 	}
 	if e.AgentMode() == AgentModeAPIKey {
-		return hasMemKey || e.HasAgentAPIKey(DefaultAgentAPIKeyAccount)
+		return hasMemKey || e.HasActiveBuiltInConnection()
 	}
 	return false
 }
@@ -710,7 +710,7 @@ func (e *Editor) FirstRunConnectedAgent() (kind, name string, tools int) {
 		}
 		return inferredKind, display, e.firstRunLiveMCPToolCount()
 	}
-	if e.AgentMode() == AgentModeAPIKey && (hasMemKey || e.HasAgentAPIKey(DefaultAgentAPIKeyAccount)) {
+	if (e.AgentMode() == AgentModeAPIKey || e.BuiltInEndpointIsLoopback()) && (hasMemKey || e.HasActiveBuiltInConnection()) {
 		return "apikey", firstRunAgentDisplayName("apikey"), e.firstRunLiveMCPToolCount()
 	}
 	return "", "", 0
@@ -1453,7 +1453,7 @@ func (e *Editor) FinishFirstRunConnect() error {
 				}
 			}
 			if e.Keychain != nil || e.AgentSecretStore != nil || e.agentSecretsStore() != nil {
-				if err := e.StoreAgentAPIKey(DefaultAgentAPIKeyAccount, apiKey); err == nil {
+				if err := e.StoreAgentAPIKey(e.ActiveBuiltInAPIKeyAccount(), apiKey); err == nil {
 					stored = true
 				}
 			}
@@ -1581,7 +1581,7 @@ func (e *Editor) resolveFirstRunRunner() (AgentRunner, AgentModelRoute, External
 		return nil, AgentRouteNone, ExternalAgentAuto, errors.New("editor: nil editor")
 	}
 	kind, _, _ := e.FirstRunConnectedAgent()
-	if kind == "apikey" || (kind == "" && e.AgentMode() == AgentModeAPIKey && (e.HasAgentAPIKey(DefaultAgentAPIKeyAccount) || strings.TrimSpace(e.FirstRunAPIKey()) != "")) {
+	if kind == "apikey" || (kind == "" && (e.AgentMode() == AgentModeAPIKey || e.BuiltInEndpointIsLoopback()) && (e.HasActiveBuiltInConnection() || strings.TrimSpace(e.FirstRunAPIKey()) != "")) {
 		r, err := e.newBuiltInAgentRunner()
 		if err != nil {
 			return nil, AgentRouteNone, ExternalAgentAuto, err

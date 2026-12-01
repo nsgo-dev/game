@@ -161,6 +161,10 @@ agent:
   builtInEndpoint: http://127.0.0.1:8080/v1/messages
   builtInModel: local-main
   builtInFastModel: local-fast
+  builtInCapabilities:
+    local-fast:
+      images: false
+      toolCalls: true
   tools:
     game_delete_file: false
   mcpServers:

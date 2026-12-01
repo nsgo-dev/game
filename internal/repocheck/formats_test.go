@@ -46,6 +46,7 @@ const jsonImport = "encoding/json"
 // notJSONFormats are the packages that decode JSON without defining a file format of their own, each with the reason, so the File Formats page need not list them. Every other package that decodes JSON must have an entry there.
 var notJSONFormats = map[string]string{
 	"internal/webmcpbridge":             "decodes JSON arguments of live web Play-mode MCP bridge tool calls, which are RPC payloads on the wire",
+	"internal/modelclient":              "decodes JSON request and response bodies for Anthropic Messages and OpenAI-compatible Chat Completions HTTP APIs on the wire",
 	"online/accounts":                   "decodes the JSON bodies of its HTTP API, which is data on the wire",
 	"online/accounts/authtoken":         "decodes the JSON payload of a signed token, which is data on the wire",
 	"online/admin":                      "decodes the JSON bodies of the admin listener's HTTP API, which is data on the wire",

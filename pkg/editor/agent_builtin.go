@@ -1,31 +1,28 @@
 package editor
 
 import (
-	"bytes"
 	"context"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"net/http"
-	"net/netip"
-	"net/url"
 	"slices"
 	"strings"
 	"sync"
 	"time"
 	"unicode/utf8"
 
+	"github.com/nsgo-dev/game/internal/modelclient"
 	"github.com/nsgo-dev/game/pkg/editor/diaglog"
 	"github.com/nsgo-dev/game/pkg/editor/keychain"
 )
 
 const (
 	// BuiltInFormatAnthropic selects Anthropic Messages requests.
-	BuiltInFormatAnthropic = "anthropic"
+	BuiltInFormatAnthropic = modelclient.FormatAnthropic
 	// BuiltInFormatOpenAI selects OpenAI-compatible Chat Completions requests.
-	BuiltInFormatOpenAI = "openai"
+	BuiltInFormatOpenAI = modelclient.FormatOpenAI
 	// AgentAPIKeySecretAccount is the account name under NSGo's core.Secrets where the built-in agent's API key is stored.
 	// It is never written to project files, EditorSettings YAML, or logs.
 	AgentAPIKeySecretAccount = "agent.anthropic.api_key"
@@ -49,7 +46,7 @@ const (
 	builtInMaxTrackedThreads          = 32
 	maxQueuedAgentRequests            = 64
 	maxModelErrorMessageRunes         = 240
-	anthropicAPIVersion               = "2023-06-01"
+	anthropicAPIVersion               = modelclient.DefaultAnthropicAPIVersion
 )
 
 var (
@@ -64,6 +61,10 @@ var (
 
 	// ErrBuiltInFormatUnsupported is returned when agent.builtInFormat names an unknown protocol.
 	ErrBuiltInFormatUnsupported = errors.New("editor: built-in agent format is not supported yet")
+
+	// ErrModelUnsupportedCapability is returned when a task requires a model capability (such as tool calls)
+	// that the routed built-in model is marked as not supporting.
+	ErrModelUnsupportedCapability = errors.New("editor: selected model does not support this capability")
 
 	// errBuiltInNonRetryable marks client/protocol errors (oversized body, invalid JSON) that must not be retried.
 	errBuiltInNonRetryable = errors.New("non-retryable model error")
@@ -542,19 +543,186 @@ func (e *Editor) SendQueuedAgentRequest(id string) error {
 	return nil
 }
 
+// RouteSupportsImages reports whether route supports image inputs (such as the viewport image chip).
+func (e *Editor) RouteSupportsImages(route AgentModelRoute) bool {
+	if e == nil || !route.IsBuiltIn() {
+		return true
+	}
+	images, _ := e.BuiltInModelCapabilities(e.AgentBuiltInModelForRoute(route))
+	return images
+}
+
+// RouteSupportsToolCalls reports whether route supports tool/function calling (required for ⌘L and scene edits).
+func (e *Editor) RouteSupportsToolCalls(route AgentModelRoute) bool {
+	if e == nil || !route.IsBuiltIn() {
+		return true
+	}
+	_, tools := e.BuiltInModelCapabilities(e.AgentBuiltInModelForRoute(route))
+	return tools
+}
+
+// effectiveRouteForTask returns the route task will execute on given current connections.
+func (e *Editor) effectiveRouteForTask(task AgentTaskKind) AgentModelRoute {
+	route := e.ResolveAgentModelRoute(task)
+	if e == nil {
+		return route
+	}
+	hasLocal := len(e.agent.clients) > 0 || e.AgentRunner != nil
+	hasBuiltIn := e.HasActiveBuiltInConnection()
+	if route == AgentRouteLocal && !hasLocal && (e.agent.mode == AgentModeAPIKey || hasBuiltIn) {
+		return AgentRouteBuiltInDefault
+	}
+	if route == AgentRouteNone && (e.agent.mode == AgentModeAPIKey || hasBuiltIn) && !hasLocal {
+		return AgentRouteBuiltInDefault
+	}
+	return route
+}
+
+// ActiveComposerSupportsImages reports whether the model currently serving the main Agent composer accepts images.
+func (e *Editor) ActiveComposerSupportsImages() bool {
+	if e == nil {
+		return true
+	}
+	return e.RouteSupportsImages(e.effectiveRouteForTask(AgentTaskSceneEdit))
+}
+
+// AskInPlaceRouteSupported reports whether the model routed to ⌘L (Ask in place) supports tool calls.
+func (e *Editor) AskInPlaceRouteSupported() bool {
+	if e == nil {
+		return true
+	}
+	return e.RouteSupportsToolCalls(e.effectiveRouteForTask(AgentTaskAskInPlace))
+}
+
+// AskInPlaceSupportsImages reports whether the model routed to ⌘L (Ask in place) accepts viewport images.
+func (e *Editor) AskInPlaceSupportsImages() bool {
+	if e == nil {
+		return true
+	}
+	return e.RouteSupportsImages(e.effectiveRouteForTask(AgentTaskAskInPlace))
+}
+
+// BuiltInConnectionTestResult reports the outcome of Editor.TestBuiltInConnection.
+type BuiltInConnectionTestResult struct {
+	OK      bool
+	Message string
+	Models  []string
+}
+
+// TestBuiltInConnection tests connectivity to cfg's built-in endpoint, listing models via GET .../models
+// when the server supports it and falling back to a 1-token completion probe otherwise.
+func (e *Editor) TestBuiltInConnection(ctx context.Context, cfg BuiltInConnectionConfig, apiKeyOverride string) BuiltInConnectionTestResult {
+	format := strings.ToLower(strings.TrimSpace(cfg.Format))
+	if format == "" {
+		format = BuiltInFormatAnthropic
+	}
+	if format != BuiltInFormatAnthropic && format != BuiltInFormatOpenAI {
+		return BuiltInConnectionTestResult{OK: false, Message: fmt.Sprintf("Unsupported API format %q.", format)}
+	}
+	rawEndpoint := strings.TrimSpace(cfg.Endpoint)
+	if rawEndpoint == "" {
+		if format == BuiltInFormatOpenAI {
+			return BuiltInConnectionTestResult{OK: false, Message: "Enter an OpenAI-compatible server URL first."}
+		}
+		rawEndpoint = DefaultBuiltInAgentEndpoint
+	}
+	endpoint, err := validateAndResolveBuiltInEndpointForFormat(rawEndpoint, format)
+	if err != nil {
+		return BuiltInConnectionTestResult{OK: false, Message: err.Error()}
+	}
+	apiKey := strings.TrimSpace(apiKeyOverride)
+	if apiKey == "" && e != nil {
+		acc := AgentAPIKeyAccountForEndpoint(rawEndpoint)
+		if stored, rerr := e.readAgentSecret(acc); rerr == nil {
+			apiKey = strings.TrimSpace(stored)
+		}
+	}
+	isLoopback := modelclient.IsLoopbackEndpoint(rawEndpoint)
+	if apiKey == "" && !isLoopback && format == BuiltInFormatAnthropic {
+		return BuiltInConnectionTestResult{OK: false, Message: "Add an API key in the system keychain first."}
+	}
+
+	httpClient := (*http.Client)(nil)
+	if e != nil {
+		httpClient = e.BuiltInHTTPClient
+	}
+	if httpClient == nil {
+		httpClient = &http.Client{
+			Timeout:       10 * time.Second,
+			CheckRedirect: builtInCheckRedirect,
+		}
+	}
+	mc := &modelclient.Client{
+		HTTPClient:       httpClient,
+		MaxResponseBytes: 1 << 20,
+		AnthropicVersion: anthropicAPIVersion,
+	}
+
+	models, listErr := mc.ListModels(ctx, format, rawEndpoint, apiKey)
+	if listErr == nil {
+		msg := "Connected · server responded."
+		if len(models) == 1 {
+			msg = fmt.Sprintf("Connected · found 1 model (%s).", models[0])
+		} else if len(models) > 1 {
+			msg = fmt.Sprintf("Connected · found %d models.", len(models))
+		}
+		return BuiltInConnectionTestResult{OK: true, Message: msg, Models: models}
+	}
+
+	var httpErr *modelclient.HTTPError
+	if errors.As(listErr, &httpErr) {
+		if httpErr.StatusCode == http.StatusUnauthorized || httpErr.StatusCode == http.StatusForbidden {
+			return BuiltInConnectionTestResult{OK: false, Message: fmt.Sprintf("Endpoint rejected the API key (HTTP %d).", httpErr.StatusCode)}
+		}
+		// Servers that do not implement /models commonly return 404, 405, or 501; fall back to a 1-token probe.
+		if httpErr.StatusCode == http.StatusNotFound || httpErr.StatusCode == http.StatusMethodNotAllowed || httpErr.StatusCode == http.StatusNotImplemented {
+			probeModel := strings.TrimSpace(cfg.FastModel)
+			if probeModel == "" {
+				probeModel = strings.TrimSpace(cfg.Model)
+			}
+			if probeModel == "" {
+				if format == BuiltInFormatOpenAI {
+					return BuiltInConnectionTestResult{OK: false, Message: "Server does not list models; enter a model ID to test."}
+				}
+				probeModel = DefaultBuiltInFastModel
+			}
+			var probeErr error
+			if format == BuiltInFormatOpenAI {
+				_, probeErr = mc.DoOpenAI(ctx, endpoint, apiKey, modelclient.OpenAIRequest{
+					Model:     probeModel,
+					MaxTokens: 1,
+					Messages:  []modelclient.OpenAIMessage{{Role: "user", Content: "ping"}},
+				})
+			} else {
+				_, probeErr = mc.DoAnthropic(ctx, endpoint, apiKey, modelclient.AnthropicRequest{
+					Model:     probeModel,
+					MaxTokens: 1,
+					Messages:  []modelclient.AnthropicMessage{{Role: "user", Content: "ping"}},
+				})
+			}
+			if probeErr == nil {
+				return BuiltInConnectionTestResult{OK: true, Message: "Connected (model listing not supported)."}
+			}
+			return BuiltInConnectionTestResult{OK: false, Message: redactSecret(probeErr.Error(), apiKey)}
+		}
+		return BuiltInConnectionTestResult{OK: false, Message: redactSecret(httpErr.Error(), apiKey)}
+	}
+	return BuiltInConnectionTestResult{OK: false, Message: redactSecret(listErr.Error(), apiKey)}
+}
+
 // resolveRouteAndRunner picks the effective route, runner, display agent name, and model ID for task.
 func (e *Editor) resolveRouteAndRunner(task AgentTaskKind) (route AgentModelRoute, runner AgentRunner, agentName, model string, err error) {
 	route = e.ResolveAgentModelRoute(task)
 	hasLocal := len(e.agent.clients) > 0 || e.AgentRunner != nil
-	hasBuiltIn := e.HasAgentAPIKey(DefaultAgentAPIKeyAccount)
+	hasBuiltIn := e.HasActiveBuiltInConnection()
 
-	// If the user explicitly configured API key mode and no external MCP agent is connected,
-	// route tasks that default to local seamlessly through the built-in API key agent.
+	// If the user explicitly configured API key mode or a loopback local server and no external MCP agent is connected,
+	// route tasks that default to local seamlessly through the built-in runner.
 	if route == AgentRouteLocal && !hasLocal && (e.agent.mode == AgentModeAPIKey || hasBuiltIn) {
 		route = AgentRouteBuiltInDefault
 	}
 	if route == AgentRouteNone {
-		if e.agent.mode == AgentModeAPIKey && hasBuiltIn {
+		if (e.agent.mode == AgentModeAPIKey || hasBuiltIn) && hasBuiltIn {
 			route = AgentRouteBuiltInDefault
 		} else if hasLocal {
 			route = AgentRouteLocal
@@ -604,7 +772,7 @@ func (e *Editor) alternativeAgentForRoute(failedRoute AgentModelRoute) (displayN
 		}
 		return "", AgentRouteNone
 	}
-	if e.HasAgentAPIKey(DefaultAgentAPIKeyAccount) {
+	if e.HasActiveBuiltInConnection() {
 		return e.BuiltInAgentProvider(), AgentRouteBuiltInDefault
 	}
 	return "", AgentRouteNone
@@ -923,20 +1091,21 @@ func (e *Editor) SwitchAgentTurnToAlternative(turnID string) error {
 	return e.submitAgentTaskPromptInternal(task, prompt, true)
 }
 
-// --- Built-in Anthropic Messages API runner ---
+// --- Built-in Anthropic Messages & OpenAI-compatible runner ---
 
 type builtInAgentRunner struct {
-	ed       *Editor
-	provider string
-	tools    AgentToolExecutor
-	endpoint string
-	format   string
-	client   *http.Client
-	readKey  func() (string, error)
-	runID    uint64
-	turnID   string
-	taskID   string
-	retryNow chan struct{}
+	ed         *Editor
+	provider   string
+	tools      AgentToolExecutor
+	endpoint   string
+	format     string
+	isLoopback bool
+	client     *modelclient.Client
+	readKey    func() (string, error)
+	runID      uint64
+	turnID     string
+	taskID     string
+	retryNow   chan struct{}
 }
 
 func (e *Editor) newBuiltInAgentRunner() (*builtInAgentRunner, error) {
@@ -944,22 +1113,32 @@ func (e *Editor) newBuiltInAgentRunner() (*builtInAgentRunner, error) {
 	if format != BuiltInFormatAnthropic && format != BuiltInFormatOpenAI {
 		return nil, fmt.Errorf("%w: %s", ErrBuiltInFormatUnsupported, format)
 	}
-	endpoint, err := validateAndResolveBuiltInEndpointForFormat(e.AgentBuiltInEndpointForSettings(), format)
+	rawEndpoint := e.AgentBuiltInEndpointForSettings()
+	endpoint, err := validateAndResolveBuiltInEndpointForFormat(rawEndpoint, format)
 	if err != nil {
 		return nil, err
 	}
-	client := e.BuiltInHTTPClient
-	if client == nil {
-		client = &http.Client{
+	httpClient := e.BuiltInHTTPClient
+	if httpClient == nil {
+		httpClient = &http.Client{
 			Timeout:       60 * time.Second,
 			CheckRedirect: builtInCheckRedirect,
 		}
 	}
+	mc := &modelclient.Client{
+		HTTPClient:       httpClient,
+		MaxResponseBytes: builtInMaxResponseBytes,
+		AnthropicVersion: anthropicAPIVersion,
+	}
+	keyAccount := e.ActiveBuiltInAPIKeyAccount()
+	secretAccount := agentSecretStoreAccount(keyAccount)
+	isLoopback := e.BuiltInEndpointIsLoopback()
+
 	// Capture the active secret source on the editor goroutine so the runner goroutine never touches core.Scope directly.
 	var readKey func() (string, error)
 	if store := e.agentSecretsStore(); store != nil {
 		readKey = func() (string, error) {
-			val, ok, gerr := store.Get(AgentAPIKeySecretAccount)
+			val, ok, gerr := store.Get(secretAccount)
 			if gerr != nil {
 				return "", gerr
 			}
@@ -974,7 +1153,7 @@ func (e *Editor) newBuiltInAgentRunner() (*builtInAgentRunner, error) {
 	} else {
 		kc := e.activeKeychain()
 		readKey = func() (string, error) {
-			val, gerr := kc.Get(AgentKeychainServiceName, DefaultAgentAPIKeyAccount)
+			val, gerr := kc.Get(AgentKeychainServiceName, keyAccount)
 			if gerr != nil {
 				if errors.Is(gerr, keychain.ErrNotFound) {
 					if mem := strings.TrimSpace(e.FirstRunAPIKey()); mem != "" {
@@ -994,23 +1173,19 @@ func (e *Editor) newBuiltInAgentRunner() (*builtInAgentRunner, error) {
 		}
 	}
 	return &builtInAgentRunner{
-		ed:       e,
-		provider: e.BuiltInAgentProvider(),
-		tools:    e.AgentTools,
-		endpoint: endpoint,
-		format:   format,
-		client:   client,
-		readKey:  readKey,
+		ed:         e,
+		provider:   e.BuiltInAgentProvider(),
+		tools:      e.AgentTools,
+		endpoint:   endpoint,
+		format:     format,
+		isLoopback: isLoopback,
+		client:     mc,
+		readKey:    readKey,
 	}, nil
 }
 
 func isLoopbackHost(host string) bool {
-	h := strings.ToLower(strings.TrimSpace(host))
-	if h == "localhost" {
-		return true
-	}
-	addr, err := netip.ParseAddr(h)
-	return err == nil && addr.IsLoopback()
+	return modelclient.IsLoopbackHost(host)
 }
 
 func validateAndResolveBuiltInEndpoint(raw string) (string, error) {
@@ -1018,98 +1193,32 @@ func validateAndResolveBuiltInEndpoint(raw string) (string, error) {
 }
 
 func validateAndResolveBuiltInEndpointForFormat(raw, format string) (string, error) {
-	u, err := url.Parse(strings.TrimSpace(raw))
-	if err != nil || u == nil {
-		return "", fmt.Errorf("%w: invalid URL", ErrBuiltInEndpointInsecure)
-	}
-	if u.User != nil {
-		return "", fmt.Errorf("%w: URL must not include embedded credentials", ErrBuiltInEndpointInsecure)
-	}
-	host := u.Hostname()
-	if host == "" {
-		return "", fmt.Errorf("%w: missing host", ErrBuiltInEndpointInsecure)
-	}
-	switch strings.ToLower(u.Scheme) {
-	case "https":
-		// Allowed for any host.
-	case "http":
-		if !isLoopbackHost(host) {
-			return "", fmt.Errorf("%w: refusing plaintext http:// to non-loopback host %q", ErrBuiltInEndpointInsecure, host)
+	ep, err := modelclient.ResolveEndpoint(raw, format)
+	if err != nil {
+		if errors.Is(err, modelclient.ErrEndpointInsecure) {
+			return "", fmt.Errorf("%w: %v", ErrBuiltInEndpointInsecure, err)
 		}
-	default:
-		return "", fmt.Errorf("%w: unsupported scheme %q", ErrBuiltInEndpointInsecure, u.Scheme)
-	}
-	if u.Path == "" || u.Path == "/" {
-		if format == BuiltInFormatOpenAI {
-			u.Path = "/v1/chat/completions"
-		} else {
-			u.Path = "/v1/messages"
+		if errors.Is(err, modelclient.ErrFormatUnsupported) {
+			return "", fmt.Errorf("%w: %v", ErrBuiltInFormatUnsupported, err)
 		}
-	} else if format == BuiltInFormatOpenAI && strings.TrimSuffix(u.Path, "/") == "/v1" {
-		u.Path = strings.TrimSuffix(u.Path, "/") + "/chat/completions"
+		return "", err
 	}
-	return u.String(), nil
+	return ep, nil
 }
 
 func builtInCheckRedirect(req *http.Request, via []*http.Request) error {
-	if len(via) == 0 {
-		return nil
-	}
-	if len(via) >= 3 {
-		return errors.New("editor: too many redirects from model endpoint")
-	}
-	orig := via[0].URL
-	next := req.URL
-	if orig == nil || next == nil {
+	err := modelclient.CheckRedirect(req, via)
+	if errors.Is(err, modelclient.ErrEndpointInsecure) {
 		return ErrBuiltInEndpointInsecure
 	}
-	// Never forward x-api-key across hosts or downgrade https -> http.
-	if !strings.EqualFold(orig.Hostname(), next.Hostname()) || orig.Port() != next.Port() {
-		return errors.New("editor: refusing cross-host redirect from model endpoint")
-	}
-	if strings.EqualFold(orig.Scheme, "https") && !strings.EqualFold(next.Scheme, "https") {
-		return errors.New("editor: refusing https-to-http downgrade redirect from model endpoint")
-	}
-	return nil
+	return err
 }
 
-type anthropicRequest struct {
-	Model     string             `json:"model"`
-	MaxTokens int                `json:"max_tokens"`
-	System    string             `json:"system,omitempty"`
-	Tools     []anthropicToolDef `json:"tools,omitempty"`
-	Messages  []anthropicMessage `json:"messages"`
-}
-
-type anthropicToolDef struct {
-	Name        string          `json:"name"`
-	Description string          `json:"description,omitempty"`
-	InputSchema json.RawMessage `json:"input_schema"`
-}
-
-type anthropicMessage struct {
-	Role    string `json:"role"`
-	Content any    `json:"content"`
-}
-
-type anthropicContentBlock struct {
-	Type  string          `json:"type"`
-	Text  string          `json:"text,omitempty"`
-	ID    string          `json:"id,omitempty"`
-	Name  string          `json:"name,omitempty"`
-	Input json.RawMessage `json:"input,omitempty"`
-}
-
-type anthropicResponse struct {
-	ID         string                  `json:"id"`
-	Model      string                  `json:"model"`
-	StopReason string                  `json:"stop_reason"`
-	Content    []anthropicContentBlock `json:"content"`
-	Usage      struct {
-		InputTokens  int `json:"input_tokens"`
-		OutputTokens int `json:"output_tokens"`
-	} `json:"usage"`
-}
+type anthropicRequest = modelclient.AnthropicRequest
+type anthropicToolDef = modelclient.AnthropicTool
+type anthropicMessage = modelclient.AnthropicMessage
+type anthropicContentBlock = modelclient.AnthropicContentBlock
+type anthropicResponse = modelclient.AnthropicResponse
 
 type anthropicErrorEnvelope struct {
 	Error struct {
@@ -1135,12 +1244,7 @@ func (e *modelHTTPError) Error() string {
 }
 
 func isRetryableModelStatus(code int) bool {
-	switch code {
-	case http.StatusTooManyRequests, http.StatusInternalServerError, http.StatusBadGateway, http.StatusServiceUnavailable, http.StatusGatewayTimeout, 529:
-		return true
-	default:
-		return false
-	}
+	return modelclient.IsRetryableStatus(code)
 }
 
 func truncateRunes(s string, maxRunes int) string {
@@ -1188,24 +1292,30 @@ func redactSecret(s, secret string) string {
 }
 
 func (r *builtInAgentRunner) Run(ctx context.Context, req AgentRequest, emit func(AgentEvent)) error {
+	allowEmptyKey := r.isLoopback || r.format == BuiltInFormatOpenAI
+	var apiKey string
 	if r.readKey == nil {
-		r.markAPIKeyFailure("No API key found in the system keychain.")
-		return ErrAgentAPIKeyMissing
-	}
-	apiKey, err := r.readKey()
-	if err != nil {
-		if r.format == BuiltInFormatOpenAI {
-			apiKey = ""
-		} else {
+		if !allowEmptyKey {
 			r.markAPIKeyFailure("No API key found in the system keychain.")
-			if errors.Is(err, ErrAgentAPIKeyMissing) {
-				return ErrAgentAPIKeyMissing
+			return ErrAgentAPIKeyMissing
+		}
+	} else {
+		var err error
+		apiKey, err = r.readKey()
+		if err != nil {
+			if allowEmptyKey && errors.Is(err, ErrAgentAPIKeyMissing) {
+				apiKey = ""
+			} else {
+				r.markAPIKeyFailure("No API key found in the system keychain.")
+				if errors.Is(err, ErrAgentAPIKeyMissing) {
+					return ErrAgentAPIKeyMissing
+				}
+				return fmt.Errorf("editor: read built-in API key from secrets: %w", err)
 			}
-			return fmt.Errorf("editor: read built-in API key from secrets: %w", err)
 		}
 	}
 	apiKey = strings.TrimSpace(apiKey)
-	if apiKey == "" && r.format != BuiltInFormatOpenAI {
+	if apiKey == "" && !allowEmptyKey {
 		r.markAPIKeyFailure("No API key found in the system keychain.")
 		return ErrAgentAPIKeyMissing
 	}
@@ -1213,8 +1323,17 @@ func (r *builtInAgentRunner) Run(ctx context.Context, req AgentRequest, emit fun
 		return r.runOpenAI(ctx, apiKey, req, emit)
 	}
 
+	model := strings.TrimSpace(req.Model)
+	if model == "" {
+		model = DefaultBuiltInModel
+	}
+	modelImages, modelTools := true, true
+	if r.ed != nil {
+		modelImages, modelTools = r.ed.BuiltInModelCapabilities(model)
+	}
+
 	var toolDefs []anthropicToolDef
-	if r.tools != nil {
+	if r.tools != nil && modelTools {
 		specs, listErr := r.tools.ListTools(ctx)
 		if listErr != nil {
 			return fmt.Errorf("built-in agent: list editor MCP tools: %w", listErr)
@@ -1233,11 +1352,6 @@ func (r *builtInAgentRunner) Run(ctx context.Context, req AgentRequest, emit fun
 		}
 	}
 
-	model := strings.TrimSpace(req.Model)
-	if model == "" {
-		model = DefaultBuiltInModel
-	}
-
 	input := RenderAgentModelInput(req)
 	serverInstructions := ""
 	if provider, ok := r.tools.(AgentToolInstructionsProvider); ok {
@@ -1247,6 +1361,7 @@ func (r *builtInAgentRunner) Run(ctx context.Context, req AgentRequest, emit fun
 	if r.ed != nil {
 		allowViewportImg = r.ed.AgentPrivacy().ViewportImages
 	}
+	allowImages := allowViewportImg && modelImages
 
 	threadID := strings.TrimSpace(req.ThreadID)
 	if threadID == "" {
@@ -1269,7 +1384,7 @@ func (r *builtInAgentRunner) Run(ctx context.Context, req AgentRequest, emit fun
 	turnStartIdx := len(messages)
 	messages = append(messages, anthropicMessage{
 		Role:    "user",
-		Content: buildBuiltInUserContent(input, allowViewportImg),
+		Content: buildBuiltInUserContent(input, allowImages, modelImages),
 	})
 
 	for iter := 0; iter < builtInMaxToolIterations; iter++ {
@@ -1416,61 +1531,22 @@ func (r *builtInAgentRunner) markAPIKeyFailure(cause string) {
 	})
 }
 
-type openAIRequest struct {
-	Model     string          `json:"model"`
-	MaxTokens int             `json:"max_tokens"`
-	Messages  []openAIMessage `json:"messages"`
-	Tools     []openAITool    `json:"tools,omitempty"`
-}
-
-type openAIMessage struct {
-	Role       string           `json:"role"`
-	Content    any              `json:"content,omitempty"`
-	ToolCalls  []openAIToolCall `json:"tool_calls,omitempty"`
-	ToolCallID string           `json:"tool_call_id,omitempty"`
-}
-
-type openAITool struct {
-	Type     string             `json:"type"`
-	Function openAIFunctionSpec `json:"function"`
-}
-
-type openAIFunctionSpec struct {
-	Name        string          `json:"name"`
-	Description string          `json:"description,omitempty"`
-	Parameters  json.RawMessage `json:"parameters"`
-}
-
-type openAIToolCall struct {
-	ID       string             `json:"id"`
-	Type     string             `json:"type"`
-	Function openAIFunctionCall `json:"function"`
-}
-
-type openAIFunctionCall struct {
-	Name      string `json:"name"`
-	Arguments string `json:"arguments"`
-}
-
-type openAIResponse struct {
-	Choices []struct {
-		Message struct {
-			Role      string           `json:"role"`
-			Content   string           `json:"content"`
-			ToolCalls []openAIToolCall `json:"tool_calls"`
-		} `json:"message"`
-		FinishReason string `json:"finish_reason"`
-	} `json:"choices"`
-	Usage struct {
-		PromptTokens     int `json:"prompt_tokens"`
-		CompletionTokens int `json:"completion_tokens"`
-	} `json:"usage"`
-}
+type openAIRequest = modelclient.OpenAIRequest
+type openAIMessage = modelclient.OpenAIMessage
+type openAITool = modelclient.OpenAITool
+type openAIFunctionSpec = modelclient.OpenAIFunctionSpec
+type openAIToolCall = modelclient.OpenAIToolCall
+type openAIFunctionCall = modelclient.OpenAIFunctionCall
+type openAIResponse = modelclient.OpenAIResponse
 
 func (r *builtInAgentRunner) runOpenAI(ctx context.Context, apiKey string, req AgentRequest, emit func(AgentEvent)) error {
 	model := strings.TrimSpace(req.Model)
 	if model == "" {
 		model = DefaultBuiltInModel
+	}
+	modelImages, modelTools := true, true
+	if r.ed != nil {
+		modelImages, modelTools = r.ed.BuiltInModelCapabilities(model)
 	}
 	input := RenderAgentModelInput(req)
 	serverInstructions := ""
@@ -1492,14 +1568,18 @@ func (r *builtInAgentRunner) runOpenAI(ctx context.Context, apiKey string, req A
 	} else if !input.HasCompactedSummary && len(req.PriorTurns) > 0 {
 		prior = buildMessagesFromPriorTurns(req.PriorTurns)
 	}
-	toolDefs, err := r.openAIToolDefs(ctx)
-	if err != nil {
-		return err
+	var toolDefs []openAITool
+	if modelTools {
+		var err error
+		toolDefs, err = r.openAIToolDefs(ctx)
+		if err != nil {
+			return err
+		}
 	}
 	systemPrompt := buildBuiltInSystemPrompt(req, input, serverInstructions)
 	history := append([]anthropicMessage(nil), prior...)
 	turnStart := len(history)
-	history = append(history, anthropicMessage{Role: "user", Content: buildBuiltInUserContent(input, allowViewportImg)})
+	history = append(history, anthropicMessage{Role: "user", Content: buildBuiltInUserContent(input, allowViewportImg && modelImages, modelImages)})
 	for iter := 0; iter < builtInMaxToolIterations; iter++ {
 		if ctx.Err() != nil {
 			return ctx.Err()
@@ -1819,57 +1899,35 @@ func (r *builtInAgentRunner) callOpenAIWithRetries(ctx context.Context, apiKey s
 	}
 }
 
+func (r *builtInAgentRunner) mapModelClientError(err error, apiKey string) error {
+	if err == nil {
+		return nil
+	}
+	var httpErr *modelclient.HTTPError
+	if errors.As(err, &httpErr) {
+		return &modelHTTPError{
+			Provider:   r.provider,
+			StatusCode: httpErr.StatusCode,
+			ErrType:    httpErr.ErrType,
+			Message:    truncateRunes(redactSecret(httpErr.Message, apiKey), maxModelErrorMessageRunes),
+			Retryable:  httpErr.Retryable,
+		}
+	}
+	if errors.Is(err, modelclient.ErrResponseTooLarge) || errors.Is(err, modelclient.ErrDecodeResponse) {
+		return fmt.Errorf("%w: %s", errBuiltInNonRetryable, redactSecret(err.Error(), apiKey))
+	}
+	if errors.Is(err, modelclient.ErrEndpointInsecure) {
+		return fmt.Errorf("%w: %s", ErrBuiltInEndpointInsecure, redactSecret(err.Error(), apiKey))
+	}
+	return errors.New(redactSecret(err.Error(), apiKey))
+}
+
 func (r *builtInAgentRunner) doOpenAIModelRequest(ctx context.Context, apiKey string, payload openAIRequest) (*openAIResponse, error) {
-	body, err := json.Marshal(payload)
+	resp, err := r.client.DoOpenAI(ctx, r.endpoint, apiKey, payload)
 	if err != nil {
-		return nil, fmt.Errorf("encode model request: %w", err)
+		return nil, r.mapModelClientError(err, apiKey)
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, r.endpoint, bytes.NewReader(body))
-	if err != nil {
-		return nil, fmt.Errorf("build model request: %w", err)
-	}
-	req.Header.Set("Content-Type", "application/json")
-	if apiKey != "" {
-		req.Header.Set("Authorization", "Bearer "+apiKey)
-	}
-	resp, err := r.client.Do(req)
-	if err != nil {
-		return nil, errors.New(redactSecret(err.Error(), apiKey))
-	}
-	defer func() { _ = resp.Body.Close() }()
-	data, err := io.ReadAll(io.LimitReader(resp.Body, builtInMaxResponseBytes+1))
-	if err != nil {
-		return nil, fmt.Errorf("read model response: %w", err)
-	}
-	if len(data) > builtInMaxResponseBytes {
-		return nil, fmt.Errorf("%w: model response exceeded maximum size (%d bytes)", errBuiltInNonRetryable, builtInMaxResponseBytes)
-	}
-	if resp.StatusCode >= 400 {
-		var env anthropicErrorEnvelope
-		_ = json.Unmarshal(data, &env)
-		msg := strings.TrimSpace(env.Error.Message)
-		if msg == "" {
-			var generic struct {
-				Error json.RawMessage `json:"error"`
-			}
-			_ = json.Unmarshal(data, &generic)
-			var textErr struct {
-				Message string `json:"message"`
-				Type    string `json:"type"`
-			}
-			_ = json.Unmarshal(generic.Error, &textErr)
-			msg, env.Error.Type = strings.TrimSpace(textErr.Message), textErr.Type
-		}
-		if msg == "" {
-			msg = strings.TrimSpace(string(data))
-		}
-		return nil, &modelHTTPError{Provider: r.provider, StatusCode: resp.StatusCode, ErrType: env.Error.Type, Message: truncateRunes(redactSecret(msg, apiKey), maxModelErrorMessageRunes), Retryable: isRetryableModelStatus(resp.StatusCode)}
-	}
-	var decoded openAIResponse
-	if err := json.Unmarshal(data, &decoded); err != nil {
-		return nil, fmt.Errorf("%w: decode model response: %v", errBuiltInNonRetryable, err)
-	}
-	return &decoded, nil
+	return resp, nil
 }
 
 // postModelError updates the turn's ModelError state AND schedules its retry timer atomically on the editor goroutine,
@@ -1947,53 +2005,11 @@ func (r *builtInAgentRunner) postModelError(ctx context.Context, state AgentMode
 }
 
 func (r *builtInAgentRunner) doModelRequest(ctx context.Context, apiKey string, payload anthropicRequest) (*anthropicResponse, error) {
-	body, err := json.Marshal(payload)
+	resp, err := r.client.DoAnthropic(ctx, r.endpoint, apiKey, payload)
 	if err != nil {
-		return nil, fmt.Errorf("encode model request: %w", err)
+		return nil, r.mapModelClientError(err, apiKey)
 	}
-	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, r.endpoint, bytes.NewReader(body))
-	if err != nil {
-		return nil, fmt.Errorf("build model request: %w", err)
-	}
-	httpReq.Header.Set("Content-Type", "application/json")
-	httpReq.Header.Set("x-api-key", apiKey)
-	httpReq.Header.Set("anthropic-version", anthropicAPIVersion)
-
-	resp, err := r.client.Do(httpReq)
-	if err != nil {
-		return nil, errors.New(redactSecret(err.Error(), apiKey))
-	}
-	defer func() { _ = resp.Body.Close() }()
-
-	respBytes, err := io.ReadAll(io.LimitReader(resp.Body, builtInMaxResponseBytes+1))
-	if err != nil {
-		return nil, fmt.Errorf("read model response: %w", err)
-	}
-	if len(respBytes) > builtInMaxResponseBytes {
-		return nil, fmt.Errorf("%w: model response exceeded maximum size (%d bytes)", errBuiltInNonRetryable, builtInMaxResponseBytes)
-	}
-
-	if resp.StatusCode >= 400 {
-		var env anthropicErrorEnvelope
-		_ = json.Unmarshal(respBytes, &env)
-		msg := strings.TrimSpace(env.Error.Message)
-		if msg == "" {
-			msg = strings.TrimSpace(string(respBytes))
-		}
-		return nil, &modelHTTPError{
-			Provider:   r.provider,
-			StatusCode: resp.StatusCode,
-			ErrType:    env.Error.Type,
-			Message:    truncateRunes(redactSecret(msg, apiKey), maxModelErrorMessageRunes),
-			Retryable:  isRetryableModelStatus(resp.StatusCode),
-		}
-	}
-
-	var decoded anthropicResponse
-	if err := json.Unmarshal(respBytes, &decoded); err != nil {
-		return nil, fmt.Errorf("%w: decode model response: %v", errBuiltInNonRetryable, err)
-	}
-	return &decoded, nil
+	return resp, nil
 }
 
 func buildBuiltInSystemPrompt(req AgentRequest, input AgentModelInput, serverInstructions string) string {
@@ -2017,9 +2033,9 @@ func buildBuiltInSystemPrompt(req AgentRequest, input AgentModelInput, serverIns
 	return strings.Join(sections, "\n\n")
 }
 
-func buildBuiltInUserContent(input AgentModelInput, allowViewportImage bool) any {
+func buildBuiltInUserContent(input AgentModelInput, allowViewportImage, allowImages bool) any {
 	text := input.TurnPrompt
-	if len(input.Images) == 0 {
+	if len(input.Images) == 0 || !allowImages {
 		return text
 	}
 	var blocks []map[string]any

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/url"
 	"os"
 	"path/filepath"
 	"slices"
@@ -738,7 +739,7 @@ func (e *Editor) resetAgentForProject() {
 	e.agent.rewindMode = AgentRewindBoth
 	e.agent.lastRewind = nil
 	e.agent.composerHighlighted = false
-	if e.agent.mode == AgentModeAPIKey && e.HasAgentAPIKey(DefaultAgentAPIKeyAccount) {
+	if (e.agent.mode == AgentModeAPIKey || e.BuiltInEndpointIsLoopback()) && e.HasActiveBuiltInConnection() {
 		if e.AgentWeeklyLimitReached() {
 			e.agent.status = AgentStatusLimitReached
 		} else {
@@ -840,12 +841,29 @@ func (e *Editor) AgentPrimaryClient() (AgentClientInfo, bool) {
 	return AgentClientInfo{}, false
 }
 
-// AgentStatusTooltip returns the hover text for the Connected status chip, naming the agent and transport (for example "Claude Code over stdio" or "Anthropic API (built in)").
+// AgentUsingLocalBuiltInServer reports whether the editor's active connection is a loopback built-in model server
+// (with no external MCP client attached).
+func (e *Editor) AgentUsingLocalBuiltInServer() bool {
+	if e == nil {
+		return false
+	}
+	return len(e.agent.clients) == 0 && e.BuiltInEndpointIsLoopback()
+}
+
+// AgentStatusTooltip returns the hover text for the Connected status chip, naming the agent and transport (for example "Claude Code over stdio", "Anthropic API (built in)", or "Local model (local · 127.0.0.1:11434)").
 func (e *Editor) AgentStatusTooltip() string {
 	if len(e.agent.clients) > 0 {
 		return e.agent.clients[0].HoverLabel()
 	}
-	if e != nil && (e.agent.mode == AgentModeAPIKey || e.HasAgentAPIKey(DefaultAgentAPIKeyAccount)) {
+	if e != nil && e.AgentUsingLocalBuiltInServer() {
+		ep := e.builtInProviderSettings().endpoint
+		host := ep
+		if u, err := url.Parse(ep); err == nil && u.Host != "" {
+			host = u.Host
+		}
+		return fmt.Sprintf("%s (local · %s)", e.BuiltInAgentProvider(), host)
+	}
+	if e != nil && (e.agent.mode == AgentModeAPIKey || e.HasActiveBuiltInAPIKey()) {
 		return e.BuiltInAgentProvider() + " (built in · key in system keychain)"
 	}
 	if c, ok := e.AgentPrimaryClient(); ok {
@@ -914,7 +932,7 @@ func (e *Editor) AgentLiveAnnouncement() string {
 func (e *Editor) updateAgentAnnouncement() {
 	switch e.agent.status {
 	case AgentStatusConnected:
-		if len(e.agent.clients) == 0 && (e.agent.mode == AgentModeAPIKey || e.HasAgentAPIKey(DefaultAgentAPIKeyAccount)) {
+		if len(e.agent.clients) == 0 && (e.agent.mode == AgentModeAPIKey || e.HasActiveBuiltInConnection()) {
 			e.agent.liveAnnouncement = fmt.Sprintf("Connected via %s", e.BuiltInAgentProvider())
 		} else {
 			e.agent.liveAnnouncement = fmt.Sprintf("Connected via MCP: %s", e.AgentStatusTooltip())
@@ -1209,11 +1227,11 @@ func (e *Editor) CompleteConnectDialog() {
 	case AgentModeAPIKey:
 		e.agent.rightTab = RightTabAgent
 		if apiKeyDraft != "" {
-			if err := e.StoreAgentAPIKey(DefaultAgentAPIKeyAccount, apiKeyDraft); err != nil {
+			if err := e.StoreAgentAPIKey(e.ActiveBuiltInAPIKeyAccount(), apiKeyDraft); err != nil {
 				e.Status = err.Error()
 			}
 		}
-		if e.HasAgentAPIKey(DefaultAgentAPIKeyAccount) {
+		if e.HasActiveBuiltInConnection() {
 			if e.AgentWeeklyLimitReached() {
 				e.agent.status = AgentStatusLimitReached
 			} else if e.agent.status == AgentStatusNotConnected || e.agent.status == AgentStatusDisconnected {
@@ -2208,7 +2226,7 @@ func (e *Editor) restoreIdleAgentStatus() {
 		return
 	} else if e.agent.openRequest != nil || e.PendingAgentPermissionAsk() != nil {
 		e.agent.status = AgentStatusWaitingForYou
-	} else if len(e.agent.clients) > 0 || (e.agent.mode == AgentModeAPIKey && e.HasAgentAPIKey(DefaultAgentAPIKeyAccount)) {
+	} else if len(e.agent.clients) > 0 || ((e.agent.mode == AgentModeAPIKey || e.BuiltInEndpointIsLoopback()) && e.HasActiveBuiltInConnection()) {
 		e.agent.status = AgentStatusConnected
 	} else if e.agent.status == AgentStatusWorking || e.agent.status == AgentStatusWaitingForYou || e.agent.status == AgentStatusLimitReached {
 		if e.agent.hadClient {

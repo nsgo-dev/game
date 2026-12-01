@@ -330,6 +330,9 @@ func (e *Editor) PickAskInPlaceSuggestion(index int) (AgentTurn, error) {
 	if index < 0 || index >= len(e.askInPlace.suggestions) {
 		return AgentTurn{}, fmt.Errorf("editor: suggestion index %d out of range", index)
 	}
+	if !e.AskInPlaceRouteSupported() {
+		return AgentTurn{}, fmt.Errorf("%w: Ask in place (⌘L) requires a model that supports tool calls", ErrModelUnsupportedCapability)
+	}
 	sug := e.askInPlace.suggestions[index]
 	prompt := strings.TrimSpace(sug.Prompt)
 	if prompt == "" {
@@ -349,6 +352,9 @@ func (e *Editor) SubmitAskInPlace() (AgentTurn, error) {
 	}
 	if idx := e.askInPlace.selectedSuggestion; idx >= 0 && idx < len(e.askInPlace.suggestions) {
 		return e.PickAskInPlaceSuggestion(idx)
+	}
+	if !e.AskInPlaceRouteSupported() {
+		return AgentTurn{}, fmt.Errorf("%w: Ask in place (⌘L) requires a model that supports tool calls", ErrModelUnsupportedCapability)
 	}
 	prompt := strings.TrimSpace(e.askInPlace.draft)
 	if prompt == "" {
@@ -382,7 +388,7 @@ func (e *Editor) prepareAskInPlaceContext(targetIDs []string) (AgentTurnContext,
 			ctx.Layer = lname
 		}
 	}
-	return ctx, e.AgentPrivacy().ViewportImages
+	return ctx, e.AgentPrivacy().ViewportImages && e.AskInPlaceSupportsImages()
 }
 
 func (e *Editor) submitAgentTurn(prompt, source string, skipPlan bool, targetIDs []string) (AgentTurn, error) {

@@ -415,7 +415,10 @@ func compactAgentChip(ed *Editor, rev *core.Signal[uint64], p theme.Palette) cor
 					_ = rev.Get()
 					switch ed.AgentStatus() {
 					case AgentStatusConnected:
-						if len(ed.AgentClients()) == 0 && (ed.AgentMode() == AgentModeAPIKey || ed.HasAgentAPIKey(DefaultAgentAPIKeyAccount)) {
+						if ed.AgentUsingLocalBuiltInServer() {
+							return ed.T("agentUI.connectedLocal")
+						}
+						if len(ed.AgentClients()) == 0 && (ed.AgentMode() == AgentModeAPIKey || ed.HasActiveBuiltInAPIKey()) {
 							return "API"
 						}
 						return "MCP"
@@ -525,7 +528,10 @@ func AgentStatusChipView(cx *core.Scope, ed *Editor, rev *core.Signal[uint64]) c
 				Role:   core.RoleButton,
 				LabelFunc: func() string {
 					_ = rev.Get()
-					if len(ed.AgentClients()) == 0 && (ed.AgentMode() == AgentModeAPIKey || ed.HasAgentAPIKey(DefaultAgentAPIKeyAccount)) {
+					if ed.AgentUsingLocalBuiltInServer() {
+						return ed.T("agentUI.connectedLocalLabel", l10n.Param("tooltip", ed.AgentStatusTooltip()))
+					}
+					if len(ed.AgentClients()) == 0 && (ed.AgentMode() == AgentModeAPIKey || ed.HasActiveBuiltInAPIKey()) {
 						return ed.T("agentUI.connectedAPILabel", l10n.Param("tooltip", ed.AgentStatusTooltip()))
 					}
 					return ed.T("agentUI.connectedMCPLabel", l10n.Param("tooltip", ed.AgentStatusTooltip()))
@@ -561,7 +567,10 @@ func AgentStatusChipView(cx *core.Scope, ed *Editor, rev *core.Signal[uint64]) c
 						TestID: "agent-status-text",
 						ContentFunc: func() string {
 							_ = rev.Get()
-							if len(ed.AgentClients()) == 0 && (ed.AgentMode() == AgentModeAPIKey || ed.HasAgentAPIKey(DefaultAgentAPIKeyAccount)) {
+							if ed.AgentUsingLocalBuiltInServer() {
+								return ed.T("agentUI.connectedLocal")
+							}
+							if len(ed.AgentClients()) == 0 && (ed.AgentMode() == AgentModeAPIKey || ed.HasActiveBuiltInAPIKey()) {
 								return ed.T("agentUI.connectedAPI")
 							}
 							return ed.T("agentUI.connectedMCP")
@@ -3510,7 +3519,7 @@ func ConnectAgentDialogView(cx *core.Scope, ed *Editor, rev *core.Signal[uint64]
 								core.Show{
 									When: func() bool {
 										_ = rev.Get()
-										return ed.HasAgentAPIKey(DefaultAgentAPIKeyAccount)
+										return ed.HasActiveBuiltInAPIKey()
 									},
 									Then: func(cx *core.Scope) core.Node {
 										return core.View{

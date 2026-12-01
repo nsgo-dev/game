@@ -1252,7 +1252,7 @@ func (e *Editor) validateTaskAgentRouteLocked(taskKind AgentTaskKind) error {
 		}
 		return err
 	}
-	if route.IsBuiltIn() && !e.HasAgentAPIKey(DefaultAgentAPIKeyAccount) {
+	if route.IsBuiltIn() && !e.HasActiveBuiltInConnection() {
 		e.OpenConnectDialogForMode(AgentModeAPIKey)
 		return ErrAgentAPIKeyMissing
 	}
@@ -1706,7 +1706,7 @@ func (e *Editor) launchDefaultTaskRunner(task AgentTask) {
 		_ = e.FailTask(task.ID, err.Error())
 		return
 	}
-	if route.IsBuiltIn() && !e.HasAgentAPIKey(DefaultAgentAPIKeyAccount) {
+	if route.IsBuiltIn() && !e.HasActiveBuiltInConnection() {
 		e.OpenConnectDialogForMode(AgentModeAPIKey)
 		_ = e.FailTask(task.ID, ErrAgentAPIKeyMissing.Error())
 		return

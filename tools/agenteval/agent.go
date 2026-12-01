@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"io/fs"
 	"net/http"
 	"os"
@@ -19,15 +18,16 @@ import (
 	"time"
 
 	sdkmcp "github.com/modelcontextprotocol/go-sdk/mcp"
+	"github.com/nsgo-dev/game/internal/modelclient"
 )
 
 const (
 	// ProviderAuto selects Anthropic or OpenAI automatically from the configured API key, model, or base URL.
 	ProviderAuto = "auto"
 	// ProviderAnthropic uses the Anthropic Messages API (/v1/messages).
-	ProviderAnthropic = "anthropic"
+	ProviderAnthropic = modelclient.FormatAnthropic
 	// ProviderOpenAI uses the OpenAI-compatible Chat Completions API (/chat/completions).
-	ProviderOpenAI = "openai"
+	ProviderOpenAI = modelclient.FormatOpenAI
 
 	// DefaultAnthropicBaseURL is the default Anthropic API base URL.
 	DefaultAnthropicBaseURL = "https://api.anthropic.com"
@@ -43,7 +43,7 @@ const (
 	// DefaultAgentCommandTimeout bounds a single run_command tool call inside agent mode.
 	DefaultAgentCommandTimeout = 2 * time.Minute
 
-	anthropicAPIVersion     = "2023-06-01"
+	anthropicAPIVersion     = modelclient.DefaultAnthropicAPIVersion
 	agentMaxResponseBytes   = 4 << 20
 	agentMaxReadFileBytes   = 64 << 10
 	agentMaxCmdOutputBytes  = 32 << 10
@@ -465,60 +465,37 @@ func runBuiltinAgent(ctx context.Context, cfg AgentConfig, env agentEnv, prompt 
 	return res
 }
 
-// --- Anthropic Messages API ---
+// --- Shared Anthropic Messages & OpenAI-compatible Chat Completions loops ---
 
-type anthropicMessage struct {
-	Role    string `json:"role"`
-	Content any    `json:"content"`
+func newEvalModelClient(cfg AgentConfig) *modelclient.Client {
+	return &modelclient.Client{
+		HTTPClient:       cfg.HTTPClient,
+		MaxResponseBytes: agentMaxResponseBytes,
+		AnthropicVersion: anthropicAPIVersion,
+	}
 }
 
-type anthropicContentBlock struct {
-	Type      string          `json:"type"`
-	Text      string          `json:"text,omitempty"`
-	ID        string          `json:"id,omitempty"`
-	Name      string          `json:"name,omitempty"`
-	Input     json.RawMessage `json:"input,omitempty"`
-	ToolUseID string          `json:"tool_use_id,omitempty"`
-	Content   string          `json:"content,omitempty"`
-	IsError   bool            `json:"is_error,omitempty"`
-}
-
-type anthropicTool struct {
-	Name        string         `json:"name"`
-	Description string         `json:"description"`
-	InputSchema map[string]any `json:"input_schema"`
-}
-
-type anthropicRequest struct {
-	Model     string             `json:"model"`
-	MaxTokens int                `json:"max_tokens"`
-	System    string             `json:"system"`
-	Tools     []anthropicTool    `json:"tools"`
-	Messages  []anthropicMessage `json:"messages"`
-}
-
-type anthropicResponse struct {
-	Content    []anthropicContentBlock `json:"content"`
-	StopReason string                  `json:"stop_reason"`
-	Usage      struct {
-		InputTokens  int `json:"input_tokens"`
-		OutputTokens int `json:"output_tokens"`
-	} `json:"usage"`
+func marshalToolSchema(schema map[string]any) json.RawMessage {
+	raw, err := json.Marshal(schema)
+	if err != nil || len(raw) == 0 {
+		return json.RawMessage(`{"type":"object"}`)
+	}
+	return raw
 }
 
 func runAnthropicLoop(ctx context.Context, cfg AgentConfig, env agentEnv, userMsg string, res *AgentRunResult, logFn func(string)) {
-	tools := make([]anthropicTool, len(builtinAgentTools))
+	tools := make([]modelclient.AnthropicTool, len(builtinAgentTools))
 	for i, t := range builtinAgentTools {
-		tools[i] = anthropicTool{Name: t.Name, Description: t.Description, InputSchema: t.Schema}
+		tools[i] = modelclient.AnthropicTool{Name: t.Name, Description: t.Description, InputSchema: marshalToolSchema(t.Schema)}
 	}
-	messages := []anthropicMessage{{Role: "user", Content: userMsg}}
+	messages := []modelclient.AnthropicMessage{{Role: "user", Content: userMsg}}
 
 	for turn := 1; turn <= cfg.MaxTurns; turn++ {
 		if ctx.Err() != nil {
 			res.Err = ctx.Err()
 			return
 		}
-		reqBody := anthropicRequest{
+		reqBody := modelclient.AnthropicRequest{
 			Model:     cfg.Model,
 			MaxTokens: 8192,
 			System:    agentSystemPrompt,
@@ -536,50 +513,40 @@ func runAnthropicLoop(ctx context.Context, cfg AgentConfig, env agentEnv, userMs
 		if strings.TrimSpace(reply.Text) != "" {
 			logFn(fmt.Sprintf("[turn %d] %s\n", turn, strings.TrimSpace(reply.Text)))
 		}
-		messages = append(messages, anthropicMessage{Role: "assistant", Content: rawBlocks})
+		messages = append(messages, modelclient.AnthropicMessage{Role: "assistant", Content: rawBlocks})
 
 		if len(reply.ToolCalls) == 0 {
 			return
 		}
 
-		toolResults := make([]anthropicContentBlock, 0, len(reply.ToolCalls))
+		toolResults := make([]modelclient.AnthropicContentBlock, 0, len(reply.ToolCalls))
 		for _, tc := range reply.ToolCalls {
 			res.ToolCalls++
 			out, isErr := executeAgentTool(ctx, env, tc)
 			logFn(fmt.Sprintf("[turn %d tool %s] ok=%v (%d bytes)\n", turn, tc.Name, !isErr, len(out)))
-			toolResults = append(toolResults, anthropicContentBlock{
+			toolResults = append(toolResults, modelclient.AnthropicContentBlock{
 				Type:      "tool_result",
 				ToolUseID: tc.ID,
 				Content:   out,
 				IsError:   isErr,
 			})
 		}
-		messages = append(messages, anthropicMessage{Role: "user", Content: toolResults})
+		messages = append(messages, modelclient.AnthropicMessage{Role: "user", Content: toolResults})
 	}
 	res.Err = fmt.Errorf("agent reached max turns (%d)", cfg.MaxTurns)
 }
 
-func callAnthropic(ctx context.Context, cfg AgentConfig, payload anthropicRequest) (agentTurnReply, []anthropicContentBlock, error) {
-	body, err := json.Marshal(payload)
-	if err != nil {
-		return agentTurnReply{}, nil, fmt.Errorf("marshal anthropic request: %w", err)
-	}
-	endpoint := cfg.BaseURL + "/v1/messages"
-	if strings.HasSuffix(cfg.BaseURL, "/v1") {
-		endpoint = cfg.BaseURL + "/messages"
-	}
-	headers := map[string]string{
-		"Content-Type":      "application/json",
-		"x-api-key":         cfg.APIKey,
-		"anthropic-version": anthropicAPIVersion,
-	}
-	respBytes, err := doJSONPostWithRetry(ctx, cfg, endpoint, headers, body)
+func callAnthropic(ctx context.Context, cfg AgentConfig, payload modelclient.AnthropicRequest) (agentTurnReply, []modelclient.AnthropicContentBlock, error) {
+	endpoint, err := modelclient.ResolveBaseURL(cfg.BaseURL, modelclient.FormatAnthropic)
 	if err != nil {
 		return agentTurnReply{}, nil, err
 	}
-	var parsed anthropicResponse
-	if err := json.Unmarshal(respBytes, &parsed); err != nil {
-		return agentTurnReply{}, nil, fmt.Errorf("decode anthropic response: %w", err)
+	client := newEvalModelClient(cfg)
+	parsed, err := modelclient.DoWithRetry(ctx, agentMaxHTTPRetries, cfg.RetryBackoff, func(ctx context.Context) (*modelclient.AnthropicResponse, error) {
+		return client.DoAnthropic(ctx, endpoint, cfg.APIKey, payload)
+	})
+	if err != nil {
+		return agentTurnReply{}, nil, err
 	}
 	reply := agentTurnReply{
 		PromptTokens:     parsed.Usage.InputTokens,
@@ -609,69 +576,19 @@ func callAnthropic(ctx context.Context, cfg AgentConfig, payload anthropicReques
 	return reply, parsed.Content, nil
 }
 
-// --- OpenAI-compatible Chat Completions API ---
-
-type openAITool struct {
-	Type     string         `json:"type"`
-	Function openAIFunction `json:"function"`
-}
-
-type openAIFunction struct {
-	Name        string         `json:"name"`
-	Description string         `json:"description"`
-	Parameters  map[string]any `json:"parameters"`
-}
-
-type openAIToolCall struct {
-	ID       string `json:"id"`
-	Type     string `json:"type"`
-	Function struct {
-		Name      string `json:"name"`
-		Arguments string `json:"arguments"`
-	} `json:"function"`
-}
-
-type openAIMessage struct {
-	Role       string           `json:"role"`
-	Content    any              `json:"content,omitempty"`
-	ToolCalls  []openAIToolCall `json:"tool_calls,omitempty"`
-	ToolCallID string           `json:"tool_call_id,omitempty"`
-}
-
-type openAIRequest struct {
-	Model    string          `json:"model"`
-	Messages []openAIMessage `json:"messages"`
-	Tools    []openAITool    `json:"tools"`
-}
-
-type openAIResponse struct {
-	Choices []struct {
-		FinishReason string `json:"finish_reason"`
-		Message      struct {
-			Role      string           `json:"role"`
-			Content   string           `json:"content"`
-			ToolCalls []openAIToolCall `json:"tool_calls"`
-		} `json:"message"`
-	} `json:"choices"`
-	Usage struct {
-		PromptTokens     int `json:"prompt_tokens"`
-		CompletionTokens int `json:"completion_tokens"`
-	} `json:"usage"`
-}
-
 func runOpenAILoop(ctx context.Context, cfg AgentConfig, env agentEnv, userMsg string, res *AgentRunResult, logFn func(string)) {
-	tools := make([]openAITool, len(builtinAgentTools))
+	tools := make([]modelclient.OpenAITool, len(builtinAgentTools))
 	for i, t := range builtinAgentTools {
-		tools[i] = openAITool{
+		tools[i] = modelclient.OpenAITool{
 			Type: "function",
-			Function: openAIFunction{
+			Function: modelclient.OpenAIFunctionSpec{
 				Name:        t.Name,
 				Description: t.Description,
-				Parameters:  t.Schema,
+				Parameters:  marshalToolSchema(t.Schema),
 			},
 		}
 	}
-	messages := []openAIMessage{
+	messages := []modelclient.OpenAIMessage{
 		{Role: "system", Content: agentSystemPrompt},
 		{Role: "user", Content: userMsg},
 	}
@@ -681,7 +598,7 @@ func runOpenAILoop(ctx context.Context, cfg AgentConfig, env agentEnv, userMsg s
 			res.Err = ctx.Err()
 			return
 		}
-		reqBody := openAIRequest{
+		reqBody := modelclient.OpenAIRequest{
 			Model:    cfg.Model,
 			Messages: messages,
 			Tools:    tools,
@@ -698,7 +615,7 @@ func runOpenAILoop(ctx context.Context, cfg AgentConfig, env agentEnv, userMsg s
 			logFn(fmt.Sprintf("[turn %d] %s\n", turn, strings.TrimSpace(reply.Text)))
 		}
 
-		assistantMsg := openAIMessage{
+		assistantMsg := modelclient.OpenAIMessage{
 			Role:      "assistant",
 			ToolCalls: rawCalls,
 		}
@@ -715,7 +632,7 @@ func runOpenAILoop(ctx context.Context, cfg AgentConfig, env agentEnv, userMsg s
 			res.ToolCalls++
 			out, isErr := executeAgentTool(ctx, env, tc)
 			logFn(fmt.Sprintf("[turn %d tool %s] ok=%v (%d bytes)\n", turn, tc.Name, !isErr, len(out)))
-			messages = append(messages, openAIMessage{
+			messages = append(messages, modelclient.OpenAIMessage{
 				Role:       "tool",
 				ToolCallID: tc.ID,
 				Content:    out,
@@ -725,23 +642,17 @@ func runOpenAILoop(ctx context.Context, cfg AgentConfig, env agentEnv, userMsg s
 	res.Err = fmt.Errorf("agent reached max turns (%d)", cfg.MaxTurns)
 }
 
-func callOpenAI(ctx context.Context, cfg AgentConfig, payload openAIRequest) (agentTurnReply, []openAIToolCall, error) {
-	body, err := json.Marshal(payload)
-	if err != nil {
-		return agentTurnReply{}, nil, fmt.Errorf("marshal openai request: %w", err)
-	}
-	endpoint := cfg.BaseURL + "/chat/completions"
-	headers := map[string]string{
-		"Content-Type":  "application/json",
-		"Authorization": "Bearer " + cfg.APIKey,
-	}
-	respBytes, err := doJSONPostWithRetry(ctx, cfg, endpoint, headers, body)
+func callOpenAI(ctx context.Context, cfg AgentConfig, payload modelclient.OpenAIRequest) (agentTurnReply, []modelclient.OpenAIToolCall, error) {
+	endpoint, err := modelclient.ResolveBaseURL(cfg.BaseURL, modelclient.FormatOpenAI)
 	if err != nil {
 		return agentTurnReply{}, nil, err
 	}
-	var parsed openAIResponse
-	if err := json.Unmarshal(respBytes, &parsed); err != nil {
-		return agentTurnReply{}, nil, fmt.Errorf("decode openai response: %w", err)
+	client := newEvalModelClient(cfg)
+	parsed, err := modelclient.DoWithRetry(ctx, agentMaxHTTPRetries, cfg.RetryBackoff, func(ctx context.Context) (*modelclient.OpenAIResponse, error) {
+		return client.DoOpenAI(ctx, endpoint, cfg.APIKey, payload)
+	})
+	if err != nil {
+		return agentTurnReply{}, nil, err
 	}
 	if len(parsed.Choices) == 0 {
 		return agentTurnReply{}, nil, errors.New("openai response contained no choices")
@@ -765,55 +676,6 @@ func callOpenAI(ctx context.Context, cfg AgentConfig, payload openAIRequest) (ag
 		})
 	}
 	return reply, choice.Message.ToolCalls, nil
-}
-
-func doJSONPostWithRetry(ctx context.Context, cfg AgentConfig, endpoint string, headers map[string]string, body []byte) ([]byte, error) {
-	var lastErr error
-	for attempt := 0; attempt <= agentMaxHTTPRetries; attempt++ {
-		if attempt > 0 && cfg.RetryBackoff > 0 {
-			delay := cfg.RetryBackoff * time.Duration(1<<(attempt-1))
-			timer := time.NewTimer(delay)
-			select {
-			case <-ctx.Done():
-				timer.Stop()
-				return nil, ctx.Err()
-			case <-timer.C:
-			}
-		}
-		req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(body))
-		if err != nil {
-			return nil, fmt.Errorf("build HTTP request: %w", err)
-		}
-		for k, v := range headers {
-			req.Header.Set(k, v)
-		}
-		resp, err := cfg.HTTPClient.Do(req)
-		if err != nil {
-			lastErr = fmt.Errorf("HTTP request to %s: %w", endpoint, err)
-			if ctx.Err() != nil {
-				return nil, ctx.Err()
-			}
-			continue
-		}
-		respBody, readErr := io.ReadAll(io.LimitReader(resp.Body, agentMaxResponseBytes+1))
-		_ = resp.Body.Close()
-		if readErr != nil {
-			lastErr = fmt.Errorf("read HTTP response from %s: %w", endpoint, readErr)
-			continue
-		}
-		if len(respBody) > agentMaxResponseBytes {
-			return nil, fmt.Errorf("HTTP response from %s exceeded %d bytes", endpoint, agentMaxResponseBytes)
-		}
-		if resp.StatusCode >= 200 && resp.StatusCode < 300 {
-			return respBody, nil
-		}
-		lastErr = fmt.Errorf("HTTP %d from %s: %s", resp.StatusCode, endpoint, compactOutput(respBody, 300))
-		if resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode >= 500 {
-			continue
-		}
-		return nil, lastErr
-	}
-	return nil, lastErr
 }
 
 // --- Workspace-scoped tool execution ---

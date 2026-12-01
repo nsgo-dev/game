@@ -59,13 +59,22 @@ func (e *Editor) DiagnosticsRedactor() diaglog.Redactor {
 	if key := strings.TrimSpace(e.FirstRunAPIKey()); key != "" {
 		r.Secrets = append(r.Secrets, key)
 	}
+	activeAcc := e.ActiveBuiltInAPIKeyAccount()
+	accounts := []string{DefaultAgentAPIKeyAccount}
+	if activeAcc != DefaultAgentAPIKeyAccount {
+		accounts = append(accounts, activeAcc)
+	}
 	if store := e.agentSecretsStore(); store != nil {
-		if key, ok, err := store.Get(AgentAPIKeySecretAccount); err == nil && ok && strings.TrimSpace(key) != "" {
-			r.Secrets = append(r.Secrets, strings.TrimSpace(key))
+		for _, acc := range accounts {
+			if key, ok, err := store.Get(agentSecretStoreAccount(acc)); err == nil && ok && strings.TrimSpace(key) != "" {
+				r.Secrets = append(r.Secrets, strings.TrimSpace(key))
+			}
 		}
 	} else if e.Keychain != nil {
-		if key, err := e.Keychain.Get(AgentKeychainServiceName, DefaultAgentAPIKeyAccount); err == nil && strings.TrimSpace(key) != "" {
-			r.Secrets = append(r.Secrets, strings.TrimSpace(key))
+		for _, acc := range accounts {
+			if key, err := e.Keychain.Get(AgentKeychainServiceName, acc); err == nil && strings.TrimSpace(key) != "" {
+				r.Secrets = append(r.Secrets, strings.TrimSpace(key))
+			}
 		}
 	}
 	return r

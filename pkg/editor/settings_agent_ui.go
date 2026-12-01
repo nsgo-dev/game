@@ -1,9 +1,11 @@
 package editor
 
 import (
+	"context"
 	"fmt"
 	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/nsgo-dev/game/pkg/editor/theme"
 	"github.com/nsgo-dev/game/pkg/l10n"
@@ -15,15 +17,41 @@ import (
 // using exclusively theme.Palette tokens and real accessible controls. All settings on this page are You only
 // and stored per computer (API keys strictly in the OS keychain, never in any file).
 func settingsModelsPageView(cx *core.Scope, ed *Editor, rev *core.Signal[uint64], p theme.Palette) core.Node {
+	initCfg := ed.BuiltInConnectionConfig()
 	apiKeyEditorOpen := core.NewSignal(cx, false)
 	apiKeyDraft := core.NewSignal(cx, "")
 	apiKeyErr := core.NewSignal(cx, "")
 	routeErr := core.NewSignal(cx, "")
 
-	// Clear any transient API key input when leaving the Models page or closing Settings.
+	connFormat := core.NewSignal(cx, initCfg.Format)
+	connEndpoint := core.NewSignal(cx, initCfg.Endpoint)
+	connModel := core.NewSignal(cx, initCfg.Model)
+	connFastModel := core.NewSignal(cx, initCfg.FastModel)
+	connDirty := core.NewSignal(cx, false)
+	connStatus := core.NewSignal(cx, "")
+	connStatusOK := core.NewSignal(cx, false)
+	connTesting := core.NewSignal(cx, false)
+	discoveredModelsRaw := core.NewSignal(cx, "")
+
+	var testMu sync.Mutex
+	var testCancel context.CancelFunc
+	var testSeq uint64
+	cancelActiveTest := func() {
+		testMu.Lock()
+		if testCancel != nil {
+			testCancel()
+			testCancel = nil
+		}
+		testMu.Unlock()
+	}
+	cx.Cleanup(cancelActiveTest)
+
+	// Clear any transient API key input when leaving the Models page or closing Settings,
+	// and keep the connection form synced to editor.yaml when not locally edited.
 	cx.Effect(func() {
 		_ = rev.Get()
 		if !ed.SettingsOpen() || ed.SettingsPage() != SettingsPageModels || ed.Playing() {
+			cancelActiveTest()
 			if apiKeyDraft.Get() != "" {
 				apiKeyDraft.Set("")
 			}
@@ -33,43 +61,83 @@ func settingsModelsPageView(cx *core.Scope, ed *Editor, rev *core.Signal[uint64]
 			if apiKeyErr.Get() != "" {
 				apiKeyErr.Set("")
 			}
+			if connDirty.Get() {
+				connDirty.Set(false)
+			}
+			return
+		}
+		if !connDirty.Get() {
+			cfg := ed.BuiltInConnectionConfig()
+			if connFormat.Get() != cfg.Format {
+				connFormat.Set(cfg.Format)
+			}
+			if connEndpoint.Get() != cfg.Endpoint {
+				connEndpoint.Set(cfg.Endpoint)
+			}
+			if connModel.Get() != cfg.Model {
+				connModel.Set(cfg.Model)
+			}
+			if connFastModel.Get() != cfg.FastModel {
+				connFastModel.Set(cfg.FastModel)
+			}
 		}
 	})
 
-	routeOptions := func() []ui.Option[string] {
-		_ = rev.Get()
-		primaryName := "Claude Code"
-		if c, ok := ed.AgentPrimaryClient(); ok && c.DisplayName != "" {
-			primaryName = c.DisplayName
-		}
-		primary := primaryName + " · default"
-		provider := ed.BuiltInAgentProvider()
-		opts := []ui.Option[string]{
-			{Value: primary, Label: ed.T("settings.models.routeDefault", l10n.Param("name", primaryName))},
-			{Value: provider + " · fast", Label: ed.T("settings.models.routeFast", l10n.Param("name", provider))},
-			{Value: provider + " · default", Label: ed.T("settings.models.routeDefault", l10n.Param("name", provider))},
-			{Value: "Not connected", Label: ed.T("settings.models.notConnected")},
-		}
-		seen := make(map[string]bool, len(opts)+4)
-		for _, o := range opts {
-			seen[o.Value] = true
-		}
-		for _, srv := range ed.AgentMCPServers() {
-			if srv.IsEnabled() && srv.Name != DefaultRunningGameMCPServerName {
-				lbl := srv.DisplayTitle()
-				if !seen[lbl] {
-					seen[lbl] = true
-					opts = append(opts, ui.Option[string]{Value: lbl, Label: lbl})
+	routeOptionsForTask := func(taskKey string) func() []ui.Option[string] {
+		return func() []ui.Option[string] {
+			_ = rev.Get()
+			primaryName := "Claude Code"
+			if c, ok := ed.AgentPrimaryClient(); ok && c.DisplayName != "" {
+				primaryName = c.DisplayName
+			}
+			primary := primaryName + " · default"
+			provider := ed.BuiltInAgentProvider()
+			isAskInPlace := taskKey == string(AgentTaskAskInPlace)
+			fastSupported := !isAskInPlace || ed.RouteSupportsToolCalls(AgentRouteBuiltInFast)
+			defaultSupported := !isAskInPlace || ed.RouteSupportsToolCalls(AgentRouteBuiltInDefault)
+			fastLabel := ed.T("settings.models.routeFast", l10n.Param("name", provider))
+			if !fastSupported {
+				fastLabel += " · " + ed.T("settings.models.noToolCallsTag")
+			}
+			defaultLabel := ed.T("settings.models.routeDefault", l10n.Param("name", provider))
+			if !defaultSupported {
+				defaultLabel += " · " + ed.T("settings.models.noToolCallsTag")
+			}
+			opts := []ui.Option[string]{
+				{Value: primary, Label: ed.T("settings.models.routeDefault", l10n.Param("name", primaryName))},
+				{
+					Value:    provider + " · fast",
+					Label:    fastLabel,
+					Disabled: func() bool { return !fastSupported },
+				},
+				{
+					Value:    provider + " · default",
+					Label:    defaultLabel,
+					Disabled: func() bool { return !defaultSupported },
+				},
+				{Value: "Not connected", Label: ed.T("settings.models.notConnected")},
+			}
+			seen := make(map[string]bool, len(opts)+4)
+			for _, o := range opts {
+				seen[o.Value] = true
+			}
+			for _, srv := range ed.AgentMCPServers() {
+				if srv.IsEnabled() && srv.Name != DefaultRunningGameMCPServerName {
+					lbl := srv.DisplayTitle()
+					if !seen[lbl] {
+						seen[lbl] = true
+						opts = append(opts, ui.Option[string]{Value: lbl, Label: lbl})
+					}
 				}
 			}
-		}
-		for _, rd := range AgentTaskRoutesDefs() {
-			if cur := ed.AgentTaskRoute(rd.Key); cur != "" && !seen[cur] {
-				seen[cur] = true
-				opts = append(opts, ui.Option[string]{Value: cur, Label: cur})
+			for _, rd := range AgentTaskRoutesDefs() {
+				if cur := ed.AgentTaskRoute(rd.Key); cur != "" && !seen[cur] {
+					seen[cur] = true
+					opts = append(opts, ui.Option[string]{Value: cur, Label: cur})
+				}
 			}
+			return opts
 		}
-		return opts
 	}
 
 	localCard := core.View{
@@ -191,7 +259,7 @@ func settingsModelsPageView(cx *core.Scope, ed *Editor, rev *core.Signal[uint64]
 			_ = rev.Get()
 			border := p.LineRaised
 			var bw core.Points = 1
-			if ed.AgentMode() == AgentModeAPIKey && ed.HasAgentAPIKey(DefaultAgentAPIKeyAccount) {
+			if (ed.AgentMode() == AgentModeAPIKey || ed.BuiltInEndpointIsLoopback()) && ed.HasActiveBuiltInConnection() {
 				border = p.Accent.Fg
 				bw = 1.5
 			}
@@ -219,7 +287,7 @@ func settingsModelsPageView(cx *core.Scope, ed *Editor, rev *core.Signal[uint64]
 						StyleFunc: func() core.Style {
 							_ = rev.Get()
 							col := p.TextFaint
-							if ed.HasAgentAPIKey(DefaultAgentAPIKeyAccount) {
+							if ed.HasActiveBuiltInConnection() {
 								col = p.Added.Fg
 							}
 							return core.Style{
@@ -250,7 +318,13 @@ func settingsModelsPageView(cx *core.Scope, ed *Editor, rev *core.Signal[uint64]
 				TestID: "settings-models-builtin-status",
 				ContentFunc: func() string {
 					_ = rev.Get()
-					if ed.HasAgentAPIKey(DefaultAgentAPIKeyAccount) {
+					if ed.BuiltInEndpointIsLoopback() {
+						if ed.HasActiveBuiltInAPIKey() {
+							return ed.T("settings.models.builtInLocalWithKey")
+						}
+						return ed.T("settings.models.builtInLocal")
+					}
+					if ed.HasActiveBuiltInAPIKey() {
 						return ed.T("settings.models.builtInStored")
 					}
 					return ed.T("settings.models.builtInMissing")
@@ -278,7 +352,7 @@ func settingsModelsPageView(cx *core.Scope, ed *Editor, rev *core.Signal[uint64]
 								Size:    ui.SizeSmall,
 								TextFunc: func() string {
 									_ = rev.Get()
-									if ed.HasAgentAPIKey(DefaultAgentAPIKeyAccount) {
+									if ed.HasActiveBuiltInAPIKey() {
 										return ed.T("settings.models.apiKeyEdit")
 									}
 									return ed.T("settings.models.apiKeySet")
@@ -302,11 +376,11 @@ func settingsModelsPageView(cx *core.Scope, ed *Editor, rev *core.Signal[uint64]
 							core.Show{
 								When: func() bool {
 									_ = rev.Get()
-									return ed.HasAgentAPIKey(DefaultAgentAPIKeyAccount)
+									return ed.HasActiveBuiltInAPIKey()
 								},
 								Then: func(cx *core.Scope) core.Node {
 									return settingsSpecButton(p, "settings-models-apikey-remove", ed.T("settings.models.apiKeyRemove"), ed.T("settings.models.apiKeyRemove"), false, nil, func() {
-										if err := ed.DeleteAgentAPIKey(DefaultAgentAPIKeyAccount); err != nil {
+										if err := ed.DeleteAgentAPIKey(ed.ActiveBuiltInAPIKeyAccount()); err != nil {
 											apiKeyErr.Set(err.Error())
 											return
 										}
@@ -357,7 +431,7 @@ func settingsModelsPageView(cx *core.Scope, ed *Editor, rev *core.Signal[uint64]
 
 	saveAPIKey := func() {
 		key := strings.TrimSpace(apiKeyDraft.Get())
-		if err := ed.StoreAgentAPIKey(DefaultAgentAPIKeyAccount, key); err != nil {
+		if err := ed.StoreAgentAPIKey(ed.ActiveBuiltInAPIKeyAccount(), key); err != nil {
 			apiKeyErr.Set(err.Error())
 			return
 		}
@@ -439,6 +513,363 @@ func settingsModelsPageView(cx *core.Scope, ed *Editor, rev *core.Signal[uint64]
 		},
 	}
 
+	currentDraftConfig := func() BuiltInConnectionConfig {
+		cur := ed.BuiltInConnectionConfig()
+		return BuiltInConnectionConfig{
+			Provider:     cur.Provider,
+			Format:       connFormat.Get(),
+			Endpoint:     connEndpoint.Get(),
+			Model:        connModel.Get(),
+			FastModel:    connFastModel.Get(),
+			Capabilities: cur.Capabilities,
+		}
+	}
+
+	activeModelIDForCaps := func() string {
+		if m := strings.TrimSpace(connModel.Get()); m != "" {
+			return m
+		}
+		return ed.AgentBuiltInModelForRoute(AgentRouteBuiltInDefault)
+	}
+
+	saveConnection := func() {
+		cfg := currentDraftConfig()
+		if err := ed.SetBuiltInConnectionConfig(cfg); err != nil {
+			connStatusOK.Set(false)
+			connStatus.Set(err.Error())
+			return
+		}
+		connDirty.Set(false)
+		connStatusOK.Set(true)
+		connStatus.Set(ed.T("settings.models.connectionSaved"))
+	}
+
+	testConnection := func() {
+		cancelActiveTest()
+		cfg := currentDraftConfig()
+		testCtx, cancel := context.WithCancel(context.Background())
+		testMu.Lock()
+		testCancel = cancel
+		testSeq++
+		seq := testSeq
+		testMu.Unlock()
+		connTesting.Set(true)
+		connStatusOK.Set(false)
+		connStatus.Set(ed.T("settings.models.connectionTesting"))
+		discoveredModelsRaw.Set("")
+		go func() {
+			res := ed.TestBuiltInConnection(testCtx, cfg, "")
+			ed.postOrRun(func() {
+				testMu.Lock()
+				stale := seq != testSeq
+				if !stale {
+					testCancel = nil
+				}
+				testMu.Unlock()
+				if stale || cx.Disposed() {
+					return
+				}
+				connTesting.Set(false)
+				connStatusOK.Set(res.OK)
+				connStatus.Set(res.Message)
+				discoveredModelsRaw.Set(strings.Join(res.Models, "\n"))
+			})
+		}()
+	}
+
+	connectionSection := core.View{
+		TestID: "settings-models-connection-form",
+		Style: core.Style{
+			Gap: 10,
+		},
+		Children: []core.Node{
+			core.View{
+				Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, JustifyContent: core.JustifySpaceBetween, Gap: 8},
+				Children: []core.Node{
+					core.Text{
+						Content: ed.T("settings.models.connectionHeading"),
+						Style: core.Style{
+							FontSize:      11,
+							FontWeight:    600,
+							LetterSpacing: 0.66,
+							Color:         p.TextFaint,
+						},
+					},
+					core.View{
+						Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 8},
+						Children: []core.Node{
+							settingsSpecButton(p, "settings-models-preset-local", ed.T("settings.models.presetLocal"), ed.T("settings.models.presetLocal"), false, nil, func() {
+								if err := ed.ApplyLocalModelPreset(); err != nil {
+									connStatusOK.Set(false)
+									connStatus.Set(err.Error())
+									return
+								}
+								cfg := ed.BuiltInConnectionConfig()
+								connFormat.Set(cfg.Format)
+								connEndpoint.Set(cfg.Endpoint)
+								connModel.Set(cfg.Model)
+								connFastModel.Set(cfg.FastModel)
+								connDirty.Set(false)
+								connStatusOK.Set(true)
+								connStatus.Set(ed.T("settings.models.presetLocalApplied"))
+							}),
+							settingsPolicyBadge(p, ed, policyYouOnly),
+						},
+					},
+				},
+			},
+			core.View{
+				Style: core.Style{
+					CornerRadius: 12,
+					Background:   p.Panel,
+					BorderWidth:  1,
+					BorderColor:  p.Line,
+					Padding:      core.All(14),
+					Gap:          10,
+				},
+				Children: []core.Node{
+					core.View{
+						Style: core.Style{Direction: core.Row, Gap: 12},
+						Children: []core.Node{
+							core.View{
+								Style: core.Style{Width: core.Pt(200), FlexShrink: core.NoShrink, Gap: 4},
+								Children: []core.Node{
+									core.Text{
+										Content: ed.T("settings.models.formatLabel"),
+										Style:   core.Style{FontSize: 11.5, FontWeight: 500, Color: p.TextSecondary},
+									},
+									ui.Select[string]{
+										TestID: "settings-models-format-select",
+										Label:  ed.T("settings.models.formatLabel"),
+										Options: []ui.Option[string]{
+											{Value: BuiltInFormatAnthropic, Label: ed.T("settings.models.formatAnthropic")},
+											{Value: BuiltInFormatOpenAI, Label: ed.T("settings.models.formatOpenAI")},
+										},
+										Value: connFormat.Get,
+										OnChange: func(v string) {
+											connFormat.Set(v)
+											connDirty.Set(true)
+											connStatus.Set("")
+										},
+									},
+								},
+							},
+							core.View{
+								Style: core.Style{FlexGrow: 1, FlexBasis: core.Pt(0), Gap: 4},
+								Children: []core.Node{
+									core.Text{
+										Content: ed.T("settings.models.endpointLabel"),
+										Style:   core.Style{FontSize: 11.5, FontWeight: 500, Color: p.TextSecondary},
+									},
+									ui.Input{
+										TestID:      "settings-models-endpoint-input",
+										Label:       ed.T("settings.models.endpointLabel"),
+										Placeholder: DefaultBuiltInAgentEndpoint,
+										Value:       connEndpoint.Get,
+										OnChange: func(v string) {
+											connEndpoint.Set(v)
+											connDirty.Set(true)
+											connStatus.Set("")
+										},
+										OnSubmit: func(string) { saveConnection() },
+									},
+								},
+							},
+						},
+					},
+					core.View{
+						Style: core.Style{Direction: core.Row, Gap: 12},
+						Children: []core.Node{
+							core.View{
+								Style: core.Style{FlexGrow: 1, FlexBasis: core.Pt(0), Gap: 4},
+								Children: []core.Node{
+									core.Text{
+										Content: ed.T("settings.models.modelLabel"),
+										Style:   core.Style{FontSize: 11.5, FontWeight: 500, Color: p.TextSecondary},
+									},
+									ui.Input{
+										TestID:      "settings-models-model-input",
+										Label:       ed.T("settings.models.modelLabel"),
+										Placeholder: DefaultBuiltInModel,
+										Value:       connModel.Get,
+										OnChange: func(v string) {
+											connModel.Set(v)
+											connDirty.Set(true)
+											connStatus.Set("")
+										},
+										OnSubmit: func(string) { saveConnection() },
+									},
+								},
+							},
+							core.View{
+								Style: core.Style{FlexGrow: 1, FlexBasis: core.Pt(0), Gap: 4},
+								Children: []core.Node{
+									core.Text{
+										Content: ed.T("settings.models.fastModelLabel"),
+										Style:   core.Style{FontSize: 11.5, FontWeight: 500, Color: p.TextSecondary},
+									},
+									ui.Input{
+										TestID:      "settings-models-fast-model-input",
+										Label:       ed.T("settings.models.fastModelLabel"),
+										Placeholder: DefaultBuiltInFastModel,
+										Value:       connFastModel.Get,
+										OnChange: func(v string) {
+											connFastModel.Set(v)
+											connDirty.Set(true)
+											connStatus.Set("")
+										},
+										OnSubmit: func(string) { saveConnection() },
+									},
+								},
+							},
+						},
+					},
+					core.View{
+						Style: core.Style{
+							Direction:      core.Row,
+							AlignItems:     core.AlignCenter,
+							JustifyContent: core.JustifySpaceBetween,
+							Gap:            12,
+							Padding:        core.Edges{Top: 2},
+						},
+						Children: []core.Node{
+							core.View{
+								Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 16},
+								Children: []core.Node{
+									core.View{
+										Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 8},
+										Children: []core.Node{
+											ui.Switch{
+												TestID: "settings-models-cap-images-switch",
+												Label:  ed.T("settings.models.capImages"),
+												Size:   ui.SizeSmall,
+												Checked: func() bool {
+													_ = rev.Get()
+													imgs, _ := ed.BuiltInModelCapabilities(activeModelIDForCaps())
+													return imgs
+												},
+												OnChange: func(on bool) {
+													modelID := activeModelIDForCaps()
+													_, tools := ed.BuiltInModelCapabilities(modelID)
+													if err := ed.SetBuiltInModelCapabilities(modelID, on, tools); err != nil {
+														connStatusOK.Set(false)
+														connStatus.Set(err.Error())
+													}
+												},
+											},
+											core.Text{
+												Content: ed.T("settings.models.capImages"),
+												Style:   core.Style{FontSize: 12, Color: p.TextSecondary},
+											},
+										},
+									},
+									core.View{
+										Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 8},
+										Children: []core.Node{
+											ui.Switch{
+												TestID: "settings-models-cap-tools-switch",
+												Label:  ed.T("settings.models.capTools"),
+												Size:   ui.SizeSmall,
+												Checked: func() bool {
+													_ = rev.Get()
+													_, tools := ed.BuiltInModelCapabilities(activeModelIDForCaps())
+													return tools
+												},
+												OnChange: func(on bool) {
+													modelID := activeModelIDForCaps()
+													imgs, _ := ed.BuiltInModelCapabilities(modelID)
+													if err := ed.SetBuiltInModelCapabilities(modelID, imgs, on); err != nil {
+														connStatusOK.Set(false)
+														connStatus.Set(err.Error())
+													}
+												},
+											},
+											core.Text{
+												Content: ed.T("settings.models.capTools"),
+												Style:   core.Style{FontSize: 12, Color: p.TextSecondary},
+											},
+										},
+									},
+								},
+							},
+							core.View{
+								Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 8},
+								Children: []core.Node{
+									settingsSpecButton(p, "settings-models-connection-test", ed.T("settings.models.testConnection"), ed.T("settings.models.testConnection"), false, nil, testConnection),
+									settingsSpecButton(p, "settings-models-connection-save", ed.T("settings.models.saveConnection"), ed.T("settings.models.saveConnection"), true, nil, saveConnection),
+								},
+							},
+						},
+					},
+					core.Show{
+						When: func() bool { return connStatus.Get() != "" },
+						Then: func(cx *core.Scope) core.Node {
+							return core.Text{
+								TestID:      "settings-models-connection-status",
+								ContentFunc: connStatus.Get,
+								StyleFunc: func() core.Style {
+									col := p.Removed.Fg
+									if connTesting.Get() {
+										col = p.TextMuted
+									} else if connStatusOK.Get() {
+										col = p.Added.Fg
+									}
+									return core.Style{FontSize: 11.5, Color: col}
+								},
+							}
+						},
+					},
+					core.Show{
+						When: func() bool { return discoveredModelsRaw.Get() != "" },
+						Then: func(cx *core.Scope) core.Node {
+							return core.Dynamic(func(cx *core.Scope) core.Node {
+								raw := discoveredModelsRaw.Get()
+								if raw == "" {
+									return nil
+								}
+								models := strings.Split(raw, "\n")
+								limit := min(len(models), 8)
+								chips := make([]core.Node, 0, limit)
+								for _, m := range models[:limit] {
+									modelID := m
+									chips = append(chips, ui.Button{
+										TestID:  "settings-models-discovered-" + modelID,
+										Variant: ui.ButtonGhost,
+										Size:    ui.SizeSmall,
+										Text:    modelID,
+										Label:   modelID,
+										Color:   func() core.Color { return p.Raised },
+										TextStyle: core.Style{
+											FontSize:   11.5,
+											FontFamily: core.FontMonospace,
+											Color:      p.TextSecondary,
+										},
+										Style: core.Style{
+											Height:       core.Pt(24),
+											CornerRadius: 6,
+											BorderWidth:  1,
+											BorderColor:  p.LineRaised,
+											FocusVisible: p.FocusRing(2),
+										},
+										OnPress: func() {
+											connModel.Set(modelID)
+											connDirty.Set(true)
+										},
+									})
+								}
+								return core.View{
+									TestID: "settings-models-discovered-models",
+									Style:  core.Style{Direction: core.Row, Wrap: core.Wrap, Gap: 6},
+									Children: chips,
+								}
+							})
+						},
+					},
+				},
+			},
+		},
+	}
+
 	routeDefs := AgentTaskRoutesDefs()
 	routeNodes := make([]core.Node, 0, len(routeDefs))
 	for i, rd := range routeDefs {
@@ -447,15 +878,24 @@ func settingsModelsPageView(cx *core.Scope, ed *Editor, rev *core.Signal[uint64]
 		if i == len(routeDefs)-1 {
 			bottomBorder = 0
 		}
+		isAskRow := rd.Key == string(AgentTaskAskInPlace)
 		routeNodes = append(routeNodes, core.View{
 			TestID: "settings-models-route-row-" + rd.Key,
-			Style: core.Style{
-				Direction:   core.Row,
-				AlignItems:  core.AlignCenter,
-				Gap:         12,
-				Padding:     core.Symmetric(10, 14),
-				Borders:     core.Edges{Bottom: bottomBorder},
-				BorderColor: p.Line,
+			StyleFunc: func() core.Style {
+				_ = rev.Get()
+				var opacity float32 = 1
+				if isAskRow && !ed.AskInPlaceRouteSupported() {
+					opacity = 0.55
+				}
+				return core.Style{
+					Direction:   core.Row,
+					AlignItems:  core.AlignCenter,
+					Gap:         12,
+					Padding:     core.Symmetric(10, 14),
+					Borders:     core.Edges{Bottom: bottomBorder},
+					BorderColor: p.Line,
+					Opacity:     core.Alpha(opacity),
+				}
 			},
 			Children: []core.Node{
 				core.View{
@@ -469,6 +909,19 @@ func settingsModelsPageView(cx *core.Scope, ed *Editor, rev *core.Signal[uint64]
 							Content: ed.T(rd.NoteKey),
 							Style:   core.Style{FontSize: 11.5, Color: p.TextFaint},
 						},
+						core.Show{
+							When: func() bool {
+								_ = rev.Get()
+								return isAskRow && !ed.AskInPlaceRouteSupported()
+							},
+							Then: func(cx *core.Scope) core.Node {
+								return core.Text{
+									TestID:  "settings-models-route-unsupported-" + rd.Key,
+									Content: ed.T("settings.models.routeNoToolCalls"),
+									Style:   core.Style{FontSize: 11, Color: p.Warning.Fg},
+								}
+							},
+						},
 					},
 				},
 				core.View{
@@ -477,7 +930,7 @@ func settingsModelsPageView(cx *core.Scope, ed *Editor, rev *core.Signal[uint64]
 						ui.Select[string]{
 							TestID:      "settings-models-route-" + rd.Key,
 							Label:       ed.T(rd.LabelKey),
-							OptionsFunc: routeOptions,
+							OptionsFunc: routeOptionsForTask(rd.Key),
 							Value: func() string {
 								_ = rev.Get()
 								return ed.AgentTaskRoute(rd.Key)
@@ -518,6 +971,7 @@ func settingsModelsPageView(cx *core.Scope, ed *Editor, rev *core.Signal[uint64]
 						Children: []core.Node{localCard, builtInCard, connectBtn},
 					},
 					apiKeyForm,
+					connectionSection,
 					core.View{
 						Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, JustifyContent: core.JustifySpaceBetween},
 						Children: []core.Node{

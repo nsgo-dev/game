@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"maps"
 	"math"
+	"net/url"
 	"os"
 	"path"
 	"path/filepath"
@@ -12,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nsgo-dev/game/internal/modelclient"
 	"github.com/nsgo-dev/game/pkg/editor/keychain"
 	"github.com/nsgo-dev/game/pkg/loaderr"
 	"golang.org/x/text/cases"
@@ -26,6 +28,12 @@ const (
 	DefaultAgentAPIKeyAccount = "anthropic"
 	// DefaultBuiltInProviderName is the display name of the built-in API connection shown in Settings › Models and connections.
 	DefaultBuiltInProviderName = "Anthropic API"
+	// DefaultLocalModelProviderName is the display name used by the "Local model" loopback preset.
+	DefaultLocalModelProviderName = "Local model"
+	// DefaultLocalModelEndpoint is the default OpenAI-compatible loopback server endpoint for the "Local model" preset.
+	DefaultLocalModelEndpoint = "http://127.0.0.1:11434/v1"
+	// DefaultLocalModelID is the initial model ID populated by the "Local model" preset.
+	DefaultLocalModelID = "llama3.2"
 	// ToolNameGameDeleteFile is the MCP tool name for deleting a file, which is turned off by default.
 	ToolNameGameDeleteFile = "game_delete_file"
 	// DefaultRunningGameMCPServerName is the MCP server identifier for the running game via `nsgo dev`.
@@ -98,6 +106,17 @@ func DefaultAgentPrivacyPolicy() AgentPrivacyPolicy {
 		ViewportImages: true,
 		GoSource:       false,
 		ArtAndAudio:    false,
+	}
+}
+
+// LocalAgentPrivacyPolicy returns the default privacy policy when the built-in agent talks only to a loopback
+// server on this computer: all four project categories default to on while PrivacySecrets stays refused.
+func LocalAgentPrivacyPolicy() AgentPrivacyPolicy {
+	return AgentPrivacyPolicy{
+		SceneAndData:   true,
+		ViewportImages: true,
+		GoSource:       true,
+		ArtAndAudio:    true,
 	}
 }
 
@@ -353,7 +372,12 @@ type AgentPrivacySettings struct {
 
 // Resolve returns the concrete AgentPrivacyPolicy with defaults applied for omitted fields.
 func (s *AgentPrivacySettings) Resolve() AgentPrivacyPolicy {
-	p := DefaultAgentPrivacyPolicy()
+	return s.ResolveWithDefault(DefaultAgentPrivacyPolicy())
+}
+
+// ResolveWithDefault returns the concrete AgentPrivacyPolicy using base for omitted fields.
+func (s *AgentPrivacySettings) ResolveWithDefault(base AgentPrivacyPolicy) AgentPrivacyPolicy {
+	p := base
 	if s == nil {
 		return p
 	}
@@ -471,6 +495,36 @@ func (u AgentUsageStats) KeptPercent() (int, bool) {
 	return (kept*100 + u.ReviewedChanges/2) / u.ReviewedChanges, true
 }
 
+// AgentModelCapabilities declares optional capability flags for a built-in model ID in editor.yaml.
+// Omitted fields default to true so models keep full capabilities unless marked otherwise.
+type AgentModelCapabilities struct {
+	// Images reports whether the model accepts image inputs (such as the viewport image chip). Default true.
+	Images *bool `yaml:"images,omitempty"`
+	// ToolCalls reports whether the model supports tool/function calling (required for ⌘L and editor tools). Default true.
+	ToolCalls *bool `yaml:"toolCalls,omitempty"`
+}
+
+// SupportsImages reports whether c allows image inputs (true when Images is nil or true).
+func (c AgentModelCapabilities) SupportsImages() bool {
+	return c.Images == nil || *c.Images
+}
+
+// SupportsToolCalls reports whether c allows tool/function calls (true when ToolCalls is nil or true).
+func (c AgentModelCapabilities) SupportsToolCalls() bool {
+	return c.ToolCalls == nil || *c.ToolCalls
+}
+
+// BuiltInConnectionConfig groups the built-in agent's provider display name, protocol format,
+// endpoint URL, model IDs, and per-model capability overrides persisted in editor.yaml.
+type BuiltInConnectionConfig struct {
+	Provider     string
+	Format       string
+	Endpoint     string
+	Model        string
+	FastModel    string
+	Capabilities map[string]AgentModelCapabilities
+}
+
 // AgentSettings stores per-computer AI agent preferences in editor.yaml (Settings › Agent group).
 // Secrets such as API keys are NEVER stored in this struct or any file; they live exclusively in the OS keychain.
 type AgentSettings struct {
@@ -483,6 +537,8 @@ type AgentSettings struct {
 	// BuiltInModel and BuiltInFastModel override the default model IDs for the two built-in routes.
 	BuiltInModel     string `yaml:"builtInModel,omitempty"`
 	BuiltInFastModel string `yaml:"builtInFastModel,omitempty"`
+	// BuiltInCapabilities maps a built-in model ID to its declared capabilities (images, toolCalls).
+	BuiltInCapabilities map[string]AgentModelCapabilities `yaml:"builtInCapabilities,omitempty"`
 	// Routes maps task keys ("scene_edits", "playtest_analysis", "problems_fixes", "ask_in_place", "art_and_sound") to preferred model labels.
 	Routes map[string]string `yaml:"routes,omitempty"`
 	// Tools overrides per-tool MCP enabled state keyed by tool name (for example "game_delete_file": false).
@@ -629,6 +685,11 @@ func validateAgentSettings(a *AgentSettings) error {
 	if hasControlChars(a.BuiltInProvider) {
 		return loaderr.Errorf("agent.builtInProvider", "use a plain provider name without control characters", "editor: invalid agent.builtInProvider")
 	}
+	for _, modelID := range slices.Sorted(maps.Keys(a.BuiltInCapabilities)) {
+		if strings.TrimSpace(modelID) == "" || hasControlChars(modelID) {
+			return loaderr.Errorf("agent.builtInCapabilities", "use non-empty model IDs without control characters", "editor: invalid built-in capability model ID %q", modelID)
+		}
+	}
 	for _, key := range slices.Sorted(maps.Keys(a.Routes)) {
 		if strings.TrimSpace(key) == "" || hasControlChars(key) {
 			return loaderr.Errorf("agent.routes", "use non-empty task route keys without control characters", "editor: invalid agent route key %q", key)
@@ -746,6 +807,21 @@ func cloneAgentSettings(a *AgentSettings) *AgentSettings {
 		RequestSpendLimitUSD: cloneFloat64Ptr(a.RequestSpendLimitUSD),
 		ToolCallLimit:        cloneIntPtr(a.ToolCallLimit),
 	}
+	if len(a.BuiltInCapabilities) > 0 {
+		caps := make(map[string]AgentModelCapabilities, len(a.BuiltInCapabilities))
+		for modelID, capVal := range a.BuiltInCapabilities {
+			cp := AgentModelCapabilities{
+				Images:    cloneBoolPtr(capVal.Images),
+				ToolCalls: cloneBoolPtr(capVal.ToolCalls),
+			}
+			if cp.Images != nil || cp.ToolCalls != nil {
+				caps[modelID] = cp
+			}
+		}
+		if len(caps) > 0 {
+			out.BuiltInCapabilities = caps
+		}
+	}
 	if len(a.Routes) > 0 {
 		out.Routes = maps.Clone(a.Routes)
 	}
@@ -815,6 +891,7 @@ func cloneAgentSettings(a *AgentSettings) *AgentSettings {
 		out.BuiltInEndpoint == "" &&
 		out.BuiltInModel == "" &&
 		out.BuiltInFastModel == "" &&
+		len(out.BuiltInCapabilities) == 0 &&
 		len(out.Routes) == 0 &&
 		len(out.Tools) == 0 &&
 		len(out.MCPServers) == 0 &&
@@ -880,12 +957,85 @@ func agentAPIKeyAccount(account string) string {
 	return acc
 }
 
+// AgentAPIKeyAccountForEndpoint returns the deterministic keychain account name for endpoint:
+// DefaultAgentAPIKeyAccount ("anthropic") for the default Anthropic endpoint, and a normalized
+// endpoint-scoped account name ("endpoint:<scheme>://<host><path>") for any other endpoint.
+func AgentAPIKeyAccountForEndpoint(endpoint string) string {
+	raw := strings.TrimSpace(endpoint)
+	if raw == "" {
+		return DefaultAgentAPIKeyAccount
+	}
+	u, err := url.Parse(raw)
+	if err != nil || u == nil || u.Hostname() == "" {
+		return DefaultAgentAPIKeyAccount
+	}
+	scheme := strings.ToLower(u.Scheme)
+	host := strings.ToLower(u.Host)
+	cleanPath := strings.TrimSuffix(u.Path, "/")
+	if strings.EqualFold(u.Hostname(), "api.anthropic.com") && u.Port() == "" &&
+		(cleanPath == "" || cleanPath == "/v1" || cleanPath == "/v1/messages") {
+		return DefaultAgentAPIKeyAccount
+	}
+	if strings.HasSuffix(cleanPath, "/chat/completions") {
+		cleanPath = strings.TrimSuffix(cleanPath, "/chat/completions")
+	} else if strings.HasSuffix(cleanPath, "/messages") {
+		cleanPath = strings.TrimSuffix(cleanPath, "/messages")
+	}
+	return fmt.Sprintf("endpoint:%s://%s%s", scheme, host, cleanPath)
+}
+
+// AgentSecretAccountForEndpoint returns the core.Secrets account key matching AgentAPIKeyAccountForEndpoint.
+func AgentSecretAccountForEndpoint(endpoint string) string {
+	return agentSecretStoreAccount(AgentAPIKeyAccountForEndpoint(endpoint))
+}
+
 func agentSecretStoreAccount(account string) string {
 	acc := agentAPIKeyAccount(account)
 	if acc == DefaultAgentAPIKeyAccount {
 		return AgentAPIKeySecretAccount
 	}
 	return "agent." + acc + ".api_key"
+}
+
+// ActiveBuiltInAPIKeyAccount returns the keychain account name for the built-in endpoint configured in editor.yaml
+// (or DefaultAgentAPIKeyAccount when editor.yaml does not override builtInEndpoint).
+func (e *Editor) ActiveBuiltInAPIKeyAccount() string {
+	if e == nil {
+		return DefaultAgentAPIKeyAccount
+	}
+	return AgentAPIKeyAccountForEndpoint(e.builtInProviderSettings().endpoint)
+}
+
+// BuiltInEndpointIsLoopback reports whether editor.yaml explicitly configures a loopback built-in endpoint.
+func (e *Editor) BuiltInEndpointIsLoopback() bool {
+	if e == nil {
+		return false
+	}
+	return modelclient.IsLoopbackEndpoint(e.builtInProviderSettings().endpoint)
+}
+
+func (e *Editor) builtInEndpointIsLoopbackLocked() bool {
+	if e == nil || e.settings.Agent == nil {
+		return false
+	}
+	return modelclient.IsLoopbackEndpoint(strings.TrimSpace(e.settings.Agent.BuiltInEndpoint))
+}
+
+// HasActiveBuiltInAPIKey reports whether an API key is stored in the keychain for the active built-in endpoint.
+func (e *Editor) HasActiveBuiltInAPIKey() bool {
+	if e == nil {
+		return false
+	}
+	return e.HasAgentAPIKey(e.ActiveBuiltInAPIKeyAccount())
+}
+
+// HasActiveBuiltInConnection reports whether the built-in agent can run: either an API key is stored for the
+// active endpoint or a loopback local model server is configured in editor.yaml (which needs no key).
+func (e *Editor) HasActiveBuiltInConnection() bool {
+	if e == nil {
+		return false
+	}
+	return e.HasActiveBuiltInAPIKey() || e.BuiltInEndpointIsLoopback()
 }
 
 // agentSecretsStore returns the active NSGo core.Secrets handle (or explicit AgentSecretStore override)
@@ -954,8 +1104,9 @@ func (e *Editor) StoreAgentAPIKey(account, apiKey string) error {
 	if err := e.writeAgentSecret(acc, apiKey); err != nil {
 		return err
 	}
+	activeAcc := e.ActiveBuiltInAPIKeyAccount()
 	e.settingsMu.Lock()
-	if acc == DefaultAgentAPIKeyAccount {
+	if acc == DefaultAgentAPIKeyAccount || acc == activeAcc {
 		e.agent.builtInKeyChecked = true
 		e.agent.builtInKeyPresent = true
 	}
@@ -964,7 +1115,7 @@ func (e *Editor) StoreAgentAPIKey(account, apiKey string) error {
 		a.BuiltInProvider = DefaultBuiltInProviderName
 	}
 	e.settingsMu.Unlock()
-	if acc == DefaultAgentAPIKeyAccount && e.agent.mode == AgentModeAPIKey && (e.agent.status == AgentStatusNotConnected || e.agent.status == AgentStatusDisconnected) {
+	if (acc == DefaultAgentAPIKeyAccount || acc == activeAcc) && e.agent.mode == AgentModeAPIKey && (e.agent.status == AgentStatusNotConnected || e.agent.status == AgentStatusDisconnected) {
 		if e.AgentWeeklyLimitReached() {
 			e.agent.status = AgentStatusLimitReached
 		} else {
@@ -994,17 +1145,19 @@ func (e *Editor) DeleteAgentAPIKey(account string) error {
 	if err := e.deleteAgentSecret(acc); err != nil {
 		return err
 	}
+	activeAcc := e.ActiveBuiltInAPIKeyAccount()
+	isLoopback := e.BuiltInEndpointIsLoopback()
 	e.settingsMu.Lock()
-	if acc == DefaultAgentAPIKeyAccount {
+	if acc == DefaultAgentAPIKeyAccount || acc == activeAcc {
 		e.agent.builtInKeyChecked = true
 		e.agent.builtInKeyPresent = false
-		if e.settings.Agent != nil {
+		if acc == DefaultAgentAPIKeyAccount && e.settings.Agent != nil && !isLoopback && strings.TrimSpace(e.settings.Agent.BuiltInEndpoint) == "" {
 			e.settings.Agent.BuiltInProvider = ""
 			e.settings.Agent = cloneAgentSettings(e.settings.Agent)
 		}
 	}
 	e.settingsMu.Unlock()
-	if acc == DefaultAgentAPIKeyAccount && e.agent.mode == AgentModeAPIKey && len(e.agent.clients) == 0 {
+	if (acc == DefaultAgentAPIKeyAccount || acc == activeAcc) && !isLoopback && e.agent.mode == AgentModeAPIKey && len(e.agent.clients) == 0 {
 		e.agent.status = AgentStatusNotConnected
 		e.updateAgentAnnouncement()
 	}
@@ -1105,7 +1258,7 @@ func (e *Editor) BuiltInAgentProvider() string {
 	return DefaultBuiltInProviderName
 }
 
-// AgentActiveConnectionCount returns the number of active agent connections (connected local MCP client + built-in API key in keychain).
+// AgentActiveConnectionCount returns the number of active agent connections (connected local MCP client + active built-in API/local connection).
 func (e *Editor) AgentActiveConnectionCount() int {
 	if e == nil {
 		return 0
@@ -1114,10 +1267,214 @@ func (e *Editor) AgentActiveConnectionCount() int {
 	if len(e.agent.clients) > 0 {
 		n++
 	}
-	if e.HasAgentAPIKey(DefaultAgentAPIKeyAccount) {
+	if e.HasActiveBuiltInConnection() {
 		n++
 	}
 	return n
+}
+
+// BuiltInConnectionConfig returns a copy of the configured built-in model connection settings.
+func (e *Editor) BuiltInConnectionConfig() BuiltInConnectionConfig {
+	cfg := BuiltInConnectionConfig{
+		Provider: DefaultBuiltInProviderName,
+		Format:   BuiltInFormatAnthropic,
+	}
+	if e == nil {
+		return cfg
+	}
+	e.settingsMu.RLock()
+	defer e.settingsMu.RUnlock()
+	a := e.settings.Agent
+	if a == nil {
+		return cfg
+	}
+	if strings.TrimSpace(a.BuiltInProvider) != "" {
+		cfg.Provider = strings.TrimSpace(a.BuiltInProvider)
+	}
+	if strings.TrimSpace(a.BuiltInFormat) != "" {
+		cfg.Format = strings.TrimSpace(a.BuiltInFormat)
+	}
+	cfg.Endpoint = strings.TrimSpace(a.BuiltInEndpoint)
+	cfg.Model = strings.TrimSpace(a.BuiltInModel)
+	cfg.FastModel = strings.TrimSpace(a.BuiltInFastModel)
+	if len(a.BuiltInCapabilities) > 0 {
+		cfg.Capabilities = make(map[string]AgentModelCapabilities, len(a.BuiltInCapabilities))
+		for k, v := range a.BuiltInCapabilities {
+			cfg.Capabilities[k] = AgentModelCapabilities{
+				Images:    cloneBoolPtr(v.Images),
+				ToolCalls: cloneBoolPtr(v.ToolCalls),
+			}
+		}
+	}
+	return cfg
+}
+
+// SetBuiltInConnectionConfig validates and saves the built-in agent's format, endpoint, model IDs,
+// display name, and per-model capabilities into per-user editor.yaml. Refused when invoked by an agent.
+func (e *Editor) SetBuiltInConnectionConfig(cfg BuiltInConnectionConfig) error {
+	if e == nil {
+		return nil
+	}
+	if e.AgentMutating() || e.AgentActorActive() {
+		return ErrAgentSettingsYouOnly
+	}
+	format := strings.ToLower(strings.TrimSpace(cfg.Format))
+	if format == BuiltInFormatAnthropic && strings.TrimSpace(cfg.Endpoint) == "" {
+		format = ""
+	}
+	endpoint := strings.TrimSpace(cfg.Endpoint)
+	model := strings.TrimSpace(cfg.Model)
+	fastModel := strings.TrimSpace(cfg.FastModel)
+	provider := strings.TrimSpace(cfg.Provider)
+	if provider == "" {
+		if modelclient.IsLoopbackEndpoint(endpoint) {
+			provider = DefaultLocalModelProviderName
+		} else if format == BuiltInFormatOpenAI {
+			provider = "OpenAI-compatible API"
+		}
+	} else if provider == DefaultBuiltInProviderName && format == "" && endpoint == "" {
+		provider = ""
+	}
+
+	e.settingsMu.Lock()
+	var candidate *AgentSettings
+	if e.settings.Agent != nil {
+		candidate = cloneAgentSettings(e.settings.Agent)
+	}
+	if candidate == nil {
+		candidate = &AgentSettings{}
+	}
+	candidate.BuiltInProvider = provider
+	candidate.BuiltInFormat = format
+	candidate.BuiltInEndpoint = endpoint
+	candidate.BuiltInModel = model
+	candidate.BuiltInFastModel = fastModel
+	if cfg.Capabilities != nil {
+		candidate.BuiltInCapabilities = cfg.Capabilities
+	}
+	candidate = cloneAgentSettings(candidate)
+	if err := validateAgentSettings(candidate); err != nil {
+		e.settingsMu.Unlock()
+		return err
+	}
+	e.ensureAgentSettings()
+	e.settings.Agent = candidate
+	e.agent.builtInKeyChecked = false
+	loopback := modelclient.IsLoopbackEndpoint(endpoint)
+	e.settingsMu.Unlock()
+
+	if loopback {
+		if e.agent.mode == AgentModeNone || e.agent.mode == "" || (e.agent.mode == AgentModeLocal && len(e.agent.clients) == 0) {
+			e.agent.mode = AgentModeAPIKey
+		}
+		if len(e.agent.clients) == 0 && (e.agent.status == AgentStatusNotConnected || e.agent.status == AgentStatusDisconnected) {
+			if e.AgentWeeklyLimitReached() {
+				e.agent.status = AgentStatusLimitReached
+			} else {
+				e.agent.status = AgentStatusConnected
+			}
+			e.updateAgentAnnouncement()
+		}
+	}
+	if err := e.persistEditorSettings(); err != nil {
+		e.notify()
+		return err
+	}
+	e.notify()
+	return nil
+}
+
+// ApplyLocalModelPreset configures the built-in agent for a local OpenAI-compatible loopback server
+// (default http://127.0.0.1:11434/v1) that needs no API key. Refused when invoked by an agent.
+func (e *Editor) ApplyLocalModelPreset() error {
+	if e == nil {
+		return nil
+	}
+	if e.AgentMutating() || e.AgentActorActive() {
+		return ErrAgentSettingsYouOnly
+	}
+	cur := e.BuiltInConnectionConfig()
+	model := strings.TrimSpace(cur.Model)
+	if model == "" || strings.HasPrefix(strings.ToLower(model), "claude-") {
+		model = DefaultLocalModelID
+	}
+	endpoint := strings.TrimSpace(cur.Endpoint)
+	if !modelclient.IsLoopbackEndpoint(endpoint) {
+		endpoint = DefaultLocalModelEndpoint
+	}
+	return e.SetBuiltInConnectionConfig(BuiltInConnectionConfig{
+		Provider:     DefaultLocalModelProviderName,
+		Format:       BuiltInFormatOpenAI,
+		Endpoint:     endpoint,
+		Model:        model,
+		FastModel:    strings.TrimSpace(cur.FastModel),
+		Capabilities: cur.Capabilities,
+	})
+}
+
+// BuiltInModelCapabilities returns whether modelID supports image inputs and tool calls.
+// Omitted entries default to (true, true).
+func (e *Editor) BuiltInModelCapabilities(modelID string) (images bool, toolCalls bool) {
+	if e == nil {
+		return true, true
+	}
+	modelID = strings.TrimSpace(modelID)
+	if modelID == "" {
+		return true, true
+	}
+	e.settingsMu.RLock()
+	defer e.settingsMu.RUnlock()
+	if e.settings.Agent == nil || len(e.settings.Agent.BuiltInCapabilities) == 0 {
+		return true, true
+	}
+	capVal, ok := e.settings.Agent.BuiltInCapabilities[modelID]
+	if !ok {
+		return true, true
+	}
+	return capVal.SupportsImages(), capVal.SupportsToolCalls()
+}
+
+// SetBuiltInModelCapabilities updates the declared image and tool-call capabilities for modelID
+// and persists editor.yaml. Refused when invoked by an agent.
+func (e *Editor) SetBuiltInModelCapabilities(modelID string, images, toolCalls bool) error {
+	if e == nil {
+		return nil
+	}
+	if e.AgentMutating() || e.AgentActorActive() {
+		return ErrAgentSettingsYouOnly
+	}
+	modelID = strings.TrimSpace(modelID)
+	if modelID == "" || hasControlChars(modelID) {
+		return errors.New("editor: model ID must be non-empty without control characters")
+	}
+	e.settingsMu.Lock()
+	a := e.ensureAgentSettings()
+	if images && toolCalls {
+		if a.BuiltInCapabilities != nil {
+			delete(a.BuiltInCapabilities, modelID)
+			if len(a.BuiltInCapabilities) == 0 {
+				a.BuiltInCapabilities = nil
+			}
+		}
+		e.settings.Agent = cloneAgentSettings(e.settings.Agent)
+	} else {
+		if a.BuiltInCapabilities == nil {
+			a.BuiltInCapabilities = make(map[string]AgentModelCapabilities)
+		}
+		imgVal := images
+		toolVal := toolCalls
+		a.BuiltInCapabilities[modelID] = AgentModelCapabilities{
+			Images:    &imgVal,
+			ToolCalls: &toolVal,
+		}
+	}
+	e.settingsMu.Unlock()
+	if err := e.persistEditorSettings(); err != nil {
+		e.notify()
+		return err
+	}
+	e.notify()
+	return nil
 }
 
 // AgentTaskRoute returns the selected model/connection label for taskKey under WHO DOES WHAT.
@@ -1680,16 +2037,22 @@ func (e *Editor) RecordPlaytestRun(runs int) {
 // --- Privacy switches ("WHAT MAY LEAVE THIS COMPUTER") ---
 
 // AgentPrivacy returns the resolved privacy policy controlling what kinds of content may leave this computer.
+// When editor.yaml points the built-in agent at a loopback server and no external MCP client is attached,
+// omitted switches default to on (LocalAgentPrivacyPolicy); PrivacySecrets always remains refused.
 func (e *Editor) AgentPrivacy() AgentPrivacyPolicy {
 	if e == nil {
 		return DefaultAgentPrivacyPolicy()
 	}
 	e.settingsMu.RLock()
 	defer e.settingsMu.RUnlock()
-	if e.settings.Agent == nil {
-		return DefaultAgentPrivacyPolicy()
+	base := DefaultAgentPrivacyPolicy()
+	if e.builtInEndpointIsLoopbackLocked() && len(e.agent.clients) == 0 {
+		base = LocalAgentPrivacyPolicy()
 	}
-	return e.settings.Agent.Privacy.Resolve()
+	if e.settings.Agent == nil {
+		return base
+	}
+	return e.settings.Agent.Privacy.ResolveWithDefault(base)
 }
 
 // SetAgentPrivacy updates one outbound privacy switch under WHAT MAY LEAVE THIS COMPUTER and persists editor.yaml.
@@ -1702,9 +2065,13 @@ func (e *Editor) SetAgentPrivacy(kind PrivacyContentKind, allowed bool) error {
 		return ErrAgentSettingsYouOnly
 	}
 	e.settingsMu.Lock()
-	cur := DefaultAgentPrivacyPolicy()
+	base := DefaultAgentPrivacyPolicy()
+	if e.builtInEndpointIsLoopbackLocked() && len(e.agent.clients) == 0 {
+		base = LocalAgentPrivacyPolicy()
+	}
+	cur := base
 	if e.settings.Agent != nil {
-		cur = e.settings.Agent.Privacy.Resolve()
+		cur = e.settings.Agent.Privacy.ResolveWithDefault(base)
 	}
 	a := e.ensureAgentSettings()
 	if a.Privacy == nil {

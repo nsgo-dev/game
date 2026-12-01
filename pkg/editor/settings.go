@@ -927,6 +927,15 @@ func (e *Editor) ApplySettings(s EditorSettings) error {
 	e.settings = s
 	e.agent.builtInKeyChecked = false
 	e.settingsMu.Unlock()
+	if e.BuiltInEndpointIsLoopback() && len(e.agent.clients) == 0 && e.agent.mode != AgentModeNone {
+		if e.agent.mode == "" {
+			e.agent.mode = AgentModeAPIKey
+		}
+		if e.agent.status == AgentStatusNotConnected || e.agent.status == AgentStatusDisconnected {
+			e.agent.status = AgentStatusConnected
+			e.updateAgentAnnouncement()
+		}
+	}
 	e.applyViewStateSnap(s.Snap)
 	e.refreshAgentLimitStatus()
 	e.syncOverlaysFromSettings()
