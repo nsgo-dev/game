@@ -318,11 +318,57 @@ r.Poll()
 _, _ = world, lockstep
 ```
 
-- **线路信封**：每条经路由器发送的包均以 `uvarint` 编码的 `MessageID` 开头，紧跟原始负载字节（`AppendEnvelope` / `DecodeEnvelope`）。ID `0` 非法（计入 `Stats().Malformed`）。ID `1`–`15`（`ReservedMessageIDMax`）保留给 `pkg/online/netplay` 内置消费者（`KindReplication = 1`、`KindLockstep = 2`、`KindRollback = 3`、`KindMembership = 4`、`KindRelay = 5`）；应用 Schema 在 `*.wire.yaml` 中通过 `module.base` 声明 `>= 16` 的显式 ID（见 [netplay/wire](netplay-wire.md#路由模块与显式消息-id)），`game check` 会拒绝重复、越界、保留区间及已退役的 ID。
+- **线路信封**：每条经路由器发送的包均以 `uvarint` 编码的 `MessageID` 开头，紧跟原始负载字节（`AppendEnvelope` / `DecodeEnvelope`）。ID `0` 非法（计入 `Stats().Malformed`）。ID `1`–`15`（`ReservedMessageIDMax`）保留给 `pkg/online/netplay` 内置消费者（`KindReplication = 1`、`KindLockstep = 2`、`KindRollback = 3`、`KindMembership = 4`、`KindRelay = 5`、`KindRPCRequest = 6`、`KindRPCResponse = 7`）；应用 Schema 在 `*.wire.yaml` 中通过 `module.base` 声明 `>= 16` 的显式 ID（见 [netplay/wire](netplay-wire.md#路由模块与显式消息-id)），`game check` 会拒绝重复、越界、保留区间及已退役的 ID。
 - **消费者 `Transport` 视图（`Sub`）**：`r.Sub(id)` 返回实现 `Transport`、`Multicaster` 与 `InboxReporter` 的 `*SubTransport`。发送时自动加前缀 `uvarint(id)`，接收时剥离信封后进入该视图收件箱，从而让 `ServerWorld`、`ClientWorld`、`LockstepSession`、`RollbackSession`、`Relay` 与 `RelayTransport` 共享同一连接而互不抢包。关闭单个 `SubTransport` 仅关闭该视图，不会关闭路由器或底层传输；`r.Close()` 才会关闭全部视图及底层传输。
 - **零分配类型化分发（`Handle` / `Send`）**：`netplay.Handle(r, msgID, fn)` 接受任何实现 `WireDecoder` 的指针类型（`game wire` 会自动生成 `DecodeWire` / `AppendWire` 方法），为每个处理器复用同一消息实例，使稳态下的 `Poll` 与 `Send` 零堆分配。处理器若需在返回后保留切片内容，必须自行拷贝。
 - **中间件（`Use`）**：`r.Use(mw...)` 按注册顺序从外到内包装所有处理器与 `Sub` 视图（先注册的在最外层），且不受 `Use` 与 `Handle`/`Sub` 调用先后顺序影响。中间件不调用 `next` 直接返回错误即可拦截该包、累加 `Stats().HandlerErrors` 并触发 `SetOnError`，同时不中断 `Poll` 对其余数据包的分发。
 - **未知 ID**：未注册处理器或无打开 `Sub` 视图的 `MessageID` 会计入 `Stats().UnknownIDs` 并直接丢弃，不会传给任何处理器。
+
+### 请求/响应 RPC
+
+`netplay.Serve` 与 `netplay.Call` 在 `Router` 之上提供非阻塞的请求/响应 RPC，内置关联 ID、超时截止、结构化状态码与跨会话恢复的幂等重试：
+
+```go
+const buyItemID netplay.MessageID = 3101
+
+// 服务端：处理器在 serverRouter.Poll 的对局 tick 中执行。
+serverRouter := netplay.NewRouter(serverTx)
+serverRouter.SetRPCCacheSize(64)
+netplay.Serve(serverRouter, buyItemID, func(from netplay.PeerID, req *wire.InputFrame) (*wire.InputFrame, error) {
+	if req.Bits == 0 {
+		return nil, netplay.StatusError(netplay.CodeInvalidArgument, "missing item")
+	}
+	return &wire.InputFrame{Tick: req.Tick, Peer: uint32(from), Bits: req.Bits}, nil
+})
+
+// 客户端：绝不阻塞；done 在后续 tick 的 clientRouter.Poll 中回调。
+clientRouter := netplay.NewRouter(clientTx)
+netplay.Call(clientRouter, 1, buyItemID, &wire.InputFrame{Tick: 1, Peer: 2, Bits: 7},
+	netplay.CallOptions{Timeout: 5 * time.Second},
+	func(res *wire.InputFrame, err error) {
+		var st *netplay.Status
+		if errors.As(err, &st) {
+			log.Printf("rpc failed (%v): %s", st.Code, st.Message)
+			return
+		}
+		_ = res
+	})
+
+// 每个服务端 tick：通过 serverRouter.NextEvent 排空对端事件（或把
+// srv.NextEvent 结果传给 serverRouter.HandlePeerEvent），使 PeerLeft
+// 清理该对端的去重缓存。
+for ev, ok := serverRouter.NextEvent(); ok; ev, ok = serverRouter.NextEvent() {
+	_ = ev
+}
+serverRouter.Poll()
+clientRouter.Poll()
+```
+
+- **线路格式**：请求走 `ChannelReliableOrdered`，封装在 `KindRPCRequest`（`6`）路由器信封内，布局为 `methodID(uvarint) | requestID(uvarint) | body`（`AppendRPCRequest` / `DecodeRPCRequest`）；响应同样走 `ChannelReliableOrdered`，封装在 `KindRPCResponse`（`7`）信封内，布局为 `requestID(uvarint) | code(uvarint) | msgLen(uvarint) | msg(UTF-8) | body`（`AppendRPCResponse` / `DecodeRPCResponse`）。请求 ID 是按对端单调递增的 `uvarint`，从 `1` 开始。
+- **状态码与内部错误隐藏**：内置 `Code` 包括 `CodeOK`（`0`）、`CodeInvalidArgument`（`1`）、`CodeNotFound`（`2`）、`CodePermissionDenied`（`3`）、`CodeRateLimited`（`4`）、`CodeUnavailable`（`5`）、`CodeDeadlineExceeded`（`6`）和 `CodeInternal`（`7`）；游戏自定义错误码从 `CodeCustomMin`（`1000`）起编号。处理器返回（或包装）`*Status` 时，其 `Code` 与 `Message`（按 UTF-8 字符边界截断至 `MaxStatusMessageBytes` = `1024` 字节）会传回客户端；返回任何其他普通 `error` 时，客户端只收到不带消息文本的 `CodeInternal`，绝不泄露服务端内部细节，同时原始错误仍会报告给 `Router.SetOnError`。`StatusCode(err)` 可提取错误码，`CodeDeadlineExceeded` 通过 `errors.Is` 匹配 `context.DeadlineExceeded`。
+- **去重缓存与 `PeerLeft`**：服务端按对端以 `requestID` 为键缓存最近 `N` 条已编码响应（默认 `DefaultRPCCacheSize` = `64`，可通过 `SetRPCCacheSize` 配置；负值关闭缓存）。同一对端重复发来相同的 `requestID` 时，直接返回缓存响应而不再执行处理器，避免断线重连引发重复扣款或双倍购买。通过 `Router.NextEvent()` 消费或通过 `Router.HandlePeerEvent(ev)` 转发 `PeerLeft` 时，该对端的去重缓存会被立即清空。
+- **会话恢复重发与确定性超时**：`CallOptions.Timeout`（默认 `DefaultRPCTimeout` = `5s`；负值禁用超时）基于路由器时钟（`Router.Now`，可通过 `Router.SetClock` 覆写），且对 `*LoopbackTransport` 默认绑定到 `LoopbackHub.Now()`，使回环测试完全确定。当客户端传输（`WebSocketTransport`、`WebTransportTransport`、`UDPClient`）在服务端宽限期内恢复会话，或调用 `HandlePeerEvent(PeerEvent{Kind: PeerResumed, Peer: server})` 时，`Router.Poll()` 会携带原请求 ID 重发所有未过期的在途请求。若重连未恢复旧会话而是以新身份重新加入，在途调用会以 `CodeUnavailable` 失败，避免在新 `PeerID` 下重复执行。
+- **中间件与原始字节接口**：`Router.Use` 同样包装 `KindRPCRequest` 与 `KindRPCResponse`。若中间件通过返回 `*Status`（例如 `CodeRateLimited` 或 `CodePermissionDenied`）拦截 `KindRPCRequest`，路由器会立即回传该状态响应且不写入去重缓存。`Router.ServeRaw` 与 `Router.CallRaw` 是泛型 `Serve` / `Call` 的原始字节版本，`Router.RPCStats()` 报告已处理请求数、缓存命中、缓存驱逐、重发、超时及缓存占用情况。
 
 ## 服务端权威增量复制
 

@@ -14,7 +14,7 @@ We add `netplay.Router` and per-consumer `netplay.SubTransport` views (`pkg/onli
 
 - Every routed packet on the wire starts with an unsigned LEB128 varint (`encoding/binary.AppendUvarint` / `binary.Uvarint`) carrying `netplay.MessageID`, followed immediately by the raw payload bytes (`AppendEnvelope` / `DecodeEnvelope`).
 - `MessageID(0)` is invalid; empty packets, truncated or overflowing varints, and ID `0` are counted in `RouterStats.Malformed` and dropped.
-- IDs `1` through `ReservedMessageIDMax` (`15`) are reserved for `pkg/online/netplay`'s own consumers (`KindReplication = 1`, `KindLockstep = 2`, `KindRollback = 3`, `KindMembership = 4`, `KindRelay = 5`; `6..15` remain reserved for upcoming package-owned protocols such as RPC). `Router.Sub` accepts any non-zero ID including `1..15`; `Handle` and `HandleRaw` refuse IDs `<= 15`.
+- IDs `1` through `ReservedMessageIDMax` (`15`) are reserved for `pkg/online/netplay`'s own consumers (`KindReplication = 1`, `KindLockstep = 2`, `KindRollback = 3`, `KindMembership = 4`, `KindRelay = 5`, `KindRPCRequest = 6`, `KindRPCResponse = 7` — see [2026-12-01-netplay-rpc.md](2026-12-01-netplay-rpc.md); `8..15` remain reserved for upcoming package-owned protocols). `Router.Sub` accepts any non-zero ID including `1..15`; `Handle` and `HandleRaw` refuse IDs `<= 15`.
 - Any packet with a valid envelope whose `MessageID` has no registered handler or open `SubTransport` is counted in `RouterStats.UnknownIDs` and dropped without running middleware or handlers.
 
 ## Explicit schema IDs and `game check` rules

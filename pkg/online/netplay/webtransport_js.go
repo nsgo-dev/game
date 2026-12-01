@@ -52,6 +52,8 @@ type WebTransportTransport struct {
 
 	// admissions counts handshakes that admitted the client as a new peer rather than resuming, so a RelayTransport can tell its relay session was lost even when the new ID equals the old one.
 	admissions uint64
+	// resumes counts handshakes that resumed an existing session, so a Router can resend pending RPC requests even when Reconnect finishes between Poll ticks.
+	resumes uint64
 }
 
 // DialWebTransport opens a browser WebTransport session to rawURL (https://) that presents token in the connection handshake on the reliable stream, and returns a Transport ready for non-blocking Send/Recv. The server assigns the client's ID, which LocalID reports once State is ConnOpen.
@@ -259,7 +261,9 @@ func (wt *WebTransportTransport) runAttempt(attempt uint64, jsWT js.Value, h hel
 	wt.seqHigh = 0
 	wt.resume = resumeState{peer: w.peer, secret: w.secret}
 	wt.resumed = w.resumed
-	if !w.resumed {
+	if w.resumed {
+		wt.resumes++
+	} else {
 		wt.admissions++
 	}
 	wt.maxDgram = maxDgram
@@ -663,6 +667,13 @@ func (wt *WebTransportTransport) relayAdmissions() uint64 {
 	wt.mu.Lock()
 	defer wt.mu.Unlock()
 	return wt.admissions
+}
+
+// rpcResumes counts the handshakes that resumed an existing session.
+func (wt *WebTransportTransport) rpcResumes() uint64 {
+	wt.mu.Lock()
+	defer wt.mu.Unlock()
+	return wt.resumes
 }
 
 // Close closes the browser WebTransport session cleanly with a goodbye code so the server reports PeerLeft at once.

@@ -861,6 +861,8 @@ type UDPClient struct {
 
 	// admissions counts handshakes that admitted the client as a new peer rather than resuming, so a RelayTransport can tell its relay session was lost even when the new ID equals the old one.
 	admissions uint64
+	// resumes counts handshakes that resumed an existing session, so a Router can resend pending RPC requests even when Reconnect finishes between Poll ticks.
+	resumes uint64
 }
 
 // DialUDP connects to the UDPServer at addr, authenticates it with its static X25519 public key serverKey using Noise NK, presents token encrypted in the handshake, and returns once the server accepts it. The server assigns the client's ID, which LocalID reports. A missing or non-X25519 serverKey returns ErrInvalidKey; a refusal returns a *RejectError that matches ErrRejected.
@@ -1017,7 +1019,9 @@ func (c *UDPClient) connect() error {
 	c.lastSend, c.lastRecv = now, now
 	c.resume = resumeState{peer: w.peer, secret: w.secret}
 	c.resumed = w.resumed
-	if !w.resumed {
+	if w.resumed {
+		c.resumes++
+	} else {
 		c.admissions++
 	}
 	c.state, c.err = ConnOpen, nil
@@ -1376,6 +1380,13 @@ func (c *UDPClient) relayAdmissions() uint64 {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	return c.admissions
+}
+
+// rpcResumes counts the handshakes that resumed an existing session.
+func (c *UDPClient) rpcResumes() uint64 {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.resumes
 }
 
 // Close sends the server an authenticated goodbye, so it reports PeerLeft at once rather than holding the session for a reconnect, and closes the socket.

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"sync"
 	"sync/atomic"
+	"time"
 )
 
 // MessageID identifies a routed message type in a Router packet envelope.
@@ -28,6 +29,10 @@ const (
 	KindMembership MessageID = 4
 	// KindRelay is the reserved message ID for Relay and RelayTransport traffic.
 	KindRelay MessageID = 5
+	// KindRPCRequest is the reserved message ID for request/response RPC requests.
+	KindRPCRequest MessageID = 6
+	// KindRPCResponse is the reserved message ID for request/response RPC responses.
+	KindRPCResponse MessageID = 7
 
 	// ReservedMessageIDMax is the highest message ID reserved for pkg/online/netplay's built-in consumers.
 	// Application messages must use explicit IDs strictly greater than ReservedMessageIDMax (>= 16).
@@ -121,6 +126,10 @@ type Router struct {
 	routes      map[MessageID]*routeEntry
 	middlewares []Middleware
 	onError     func(id MessageID, pkt Packet, err error)
+	clock       func() time.Time
+
+	rpcActive atomic.Bool
+	rpc       *rpcState
 
 	sendMu  sync.Mutex
 	sendBuf []byte
@@ -131,12 +140,75 @@ type Router struct {
 	handlerErrors atomic.Uint64
 }
 
+var _ PeerEvents = (*Router)(nil)
+
+func defaultRouterClock(tx Transport) func() time.Time {
+	if lt, ok := tx.(*LoopbackTransport); ok && lt != nil && lt.hub != nil {
+		return func() time.Time {
+			return time.Time{}.Add(lt.hub.Now())
+		}
+	}
+	return time.Now
+}
+
 // NewRouter creates a Router that owns tx and demultiplexes packets on it.
+// When tx is a *LoopbackTransport, the router's clock defaults to its LoopbackHub's
+// deterministic virtual clock; otherwise it defaults to time.Now.
 func NewRouter(tx Transport) *Router {
 	return &Router{
 		tx:     tx,
 		routes: make(map[MessageID]*routeEntry),
+		clock:  defaultRouterClock(tx),
 	}
+}
+
+// SetClock sets the clock used for RPC deadlines on r.
+// Passing nil restores the transport's default clock (LoopbackHub.Now for
+// *LoopbackTransport, time.Now otherwise).
+func (r *Router) SetClock(now func() time.Time) {
+	if r == nil {
+		return
+	}
+	if now == nil {
+		now = defaultRouterClock(r.tx)
+	}
+	r.mu.Lock()
+	r.clock = now
+	r.mu.Unlock()
+}
+
+// Now returns the router's current clock time.
+func (r *Router) Now() time.Time {
+	if r == nil {
+		return time.Now()
+	}
+	r.mu.RLock()
+	fn := r.clock
+	r.mu.RUnlock()
+	if fn == nil {
+		return time.Now()
+	}
+	return fn()
+}
+
+// NextEvent drains the next peer lifecycle event from the underlying transport when
+// it implements PeerEvents, applies RPC lifecycle hooks (clearing a peer's dedup
+// cache on PeerLeft and resending pending calls on PeerResumed), and returns the
+// event to the caller without consuming it.
+func (r *Router) NextEvent() (PeerEvent, bool) {
+	if r == nil || r.tx == nil {
+		return PeerEvent{}, false
+	}
+	pe, ok := r.tx.(PeerEvents)
+	if !ok {
+		return PeerEvent{}, false
+	}
+	ev, ok := pe.NextEvent()
+	if !ok {
+		return PeerEvent{}, false
+	}
+	r.HandlePeerEvent(ev)
+	return ev, true
 }
 
 // Transport returns the underlying Transport owned by r.
@@ -377,10 +449,18 @@ func (r *Router) recycleSendBufLocked(buf []byte) {
 // Poll drains every waiting packet from the underlying transport in arrival order and
 // dispatches each packet through middleware to its registered handler or Sub view.
 // Unknown IDs and malformed envelopes are counted and dropped without stopping the drain.
+// When RPC is active on r, Poll also detects client session resumes to resend pending
+// requests with their original IDs and expires calls past their deadline on r's clock.
 // Returns the number of matched packets dispatched.
 func (r *Router) Poll() int {
 	if r == nil || r.tx == nil {
 		return 0
+	}
+	if r.closed.Load() {
+		return 0
+	}
+	if r.rpcActive.Load() {
+		r.rpcCheckResume()
 	}
 	dispatched := 0
 	for {
@@ -389,12 +469,16 @@ func (r *Router) Poll() int {
 		}
 		pkt, ok := r.tx.Recv()
 		if !ok {
-			return dispatched
+			break
 		}
 		if matched, _ := r.dispatch(pkt); matched {
 			dispatched++
 		}
 	}
+	if r.rpcActive.Load() && !r.closed.Load() {
+		r.rpcFlushPoll()
+	}
+	return dispatched
 }
 
 // Dispatch decodes the envelope of a single already-received packet and dispatches it
@@ -442,6 +526,9 @@ func (r *Router) dispatch(pkt Packet) (matched bool, err error) {
 	r.dispatched.Add(1)
 	pkt.Payload = payload
 	if err := wrapped(id, pkt); err != nil {
+		if id == KindRPCRequest {
+			r.rpcReplyMiddlewareStatus(pkt, err)
+		}
 		r.handlerErrors.Add(1)
 		if onError != nil {
 			onError(id, pkt, err)
@@ -485,7 +572,11 @@ func (r *Router) Close() error {
 			e.sub.markClosed()
 		}
 	}
+	rpc := r.rpc
 	r.mu.Unlock()
+	if rpc != nil {
+		rpc.close()
+	}
 	if r.tx != nil {
 		return r.tx.Close()
 	}

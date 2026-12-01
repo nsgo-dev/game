@@ -36,6 +36,8 @@ type WebSocketTransport struct {
 
 	// admissions counts handshakes that admitted the client as a new peer rather than resuming, so a RelayTransport can tell its relay session was lost even when the new ID equals the old one.
 	admissions uint64
+	// resumes counts handshakes that resumed an existing session, so a Router can resend pending RPC requests even when Reconnect finishes between Poll ticks.
+	resumes uint64
 }
 
 // DialWebSocket opens a browser WebSocket connection to rawURL (ws:// or wss://) that presents token in the connection handshake, and returns a Transport ready for non-blocking Send/Recv. The server assigns the client's ID, which LocalID reports once State is ConnOpen.
@@ -196,7 +198,9 @@ func (wt *WebSocketTransport) onMessage(ws js.Value, buf []byte) {
 		wt.localID, wt.serverID = w.peer, w.server
 		wt.resume = resumeState{peer: w.peer, secret: w.secret}
 		wt.resumed = w.resumed
-		if !w.resumed {
+		if w.resumed {
+			wt.resumes++
+		} else {
 			wt.admissions++
 		}
 		wt.state = ConnOpen
@@ -352,6 +356,13 @@ func (wt *WebSocketTransport) relayAdmissions() uint64 {
 	wt.mu.Lock()
 	defer wt.mu.Unlock()
 	return wt.admissions
+}
+
+// rpcResumes counts the handshakes that resumed an existing session.
+func (wt *WebSocketTransport) rpcResumes() uint64 {
+	wt.mu.Lock()
+	defer wt.mu.Unlock()
+	return wt.resumes
 }
 
 // Close closes the browser WebSocket and releases all JavaScript callback handles. The browser sends a close frame, so the server reports PeerLeft at once.

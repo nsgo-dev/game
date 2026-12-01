@@ -318,11 +318,57 @@ r.Poll()
 _, _ = world, lockstep
 ```
 
-- **Wire envelope**: every routed packet begins with a `uvarint`-encoded `MessageID` followed immediately by the payload bytes (`AppendEnvelope` / `DecodeEnvelope`). ID `0` is invalid (counted in `Stats().Malformed`). IDs `1`–`15` (`ReservedMessageIDMax`) are reserved for `pkg/online/netplay`'s own consumers (`KindReplication = 1`, `KindLockstep = 2`, `KindRollback = 3`, `KindMembership = 4`, `KindRelay = 5`); application schemas declare explicit IDs `>= 16` via `module.base` in `*.wire.yaml` (see [netplay/wire](netplay-wire.md#routed-modules-and-explicit-message-ids)), and `game check` refuses duplicate, out-of-range, reserved, and retired IDs.
+- **Wire envelope**: every routed packet begins with a `uvarint`-encoded `MessageID` followed immediately by the payload bytes (`AppendEnvelope` / `DecodeEnvelope`). ID `0` is invalid (counted in `Stats().Malformed`). IDs `1`–`15` (`ReservedMessageIDMax`) are reserved for `pkg/online/netplay`'s own consumers (`KindReplication = 1`, `KindLockstep = 2`, `KindRollback = 3`, `KindMembership = 4`, `KindRelay = 5`, `KindRPCRequest = 6`, `KindRPCResponse = 7`); application schemas declare explicit IDs `>= 16` via `module.base` in `*.wire.yaml` (see [netplay/wire](netplay-wire.md#routed-modules-and-explicit-message-ids)), and `game check` refuses duplicate, out-of-range, reserved, and retired IDs.
 - **Per-consumer `Transport` views (`Sub`)**: `r.Sub(id)` returns a `*SubTransport` implementing `Transport`, `Multicaster`, and `InboxReporter`. Outgoing sends prepend `uvarint(id)` and incoming packets arrive in the view's inbox with the envelope stripped, so `ServerWorld`, `ClientWorld`, `LockstepSession`, `RollbackSession`, `Relay`, and `RelayTransport` can share one connection without stealing packets. Calling `Close` on a `SubTransport` closes only that view and leaves the router and underlying transport open; `r.Close()` closes all views and the underlying transport.
 - **Typed zero-allocation dispatch (`Handle` / `Send`)**: `netplay.Handle(r, msgID, fn)` accepts any pointer type implementing `WireDecoder` (generated automatically as `DecodeWire` / `AppendWire` by `game wire`) and reuses one message value per handler so steady-state `Poll` and `Send` perform zero heap allocations. Handlers must copy any slice they retain past their return.
 - **Middleware (`Use`)**: `r.Use(mw...)` wraps handlers and `Sub` views outer-to-inner in registration order (first `Use` runs outermost) and applies regardless of whether `Use` is called before or after `Handle` and `Sub`. Returning an error without calling `next` blocks the packet, increments `Stats().HandlerErrors`, and invokes `SetOnError` without halting the rest of `Poll`.
 - **Unknown IDs**: packets whose `MessageID` has no registered handler or open `Sub` view are counted in `Stats().UnknownIDs` and dropped without running handlers.
+
+### Request/response RPC
+
+`netplay.Serve` and `netplay.Call` layer non-blocking request/response RPC onto a `Router` with correlation IDs, deadlines, structured status codes, and idempotent retry across session resumes:
+
+```go
+const buyItemID netplay.MessageID = 3101
+
+// Server: handler runs from serverRouter.Poll on the match tick.
+serverRouter := netplay.NewRouter(serverTx)
+serverRouter.SetRPCCacheSize(64)
+netplay.Serve(serverRouter, buyItemID, func(from netplay.PeerID, req *wire.InputFrame) (*wire.InputFrame, error) {
+	if req.Bits == 0 {
+		return nil, netplay.StatusError(netplay.CodeInvalidArgument, "missing item")
+	}
+	return &wire.InputFrame{Tick: req.Tick, Peer: uint32(from), Bits: req.Bits}, nil
+})
+
+// Client: never blocks; done runs from clientRouter.Poll on a later tick.
+clientRouter := netplay.NewRouter(clientTx)
+netplay.Call(clientRouter, 1, buyItemID, &wire.InputFrame{Tick: 1, Peer: 2, Bits: 7},
+	netplay.CallOptions{Timeout: 5 * time.Second},
+	func(res *wire.InputFrame, err error) {
+		var st *netplay.Status
+		if errors.As(err, &st) {
+			log.Printf("rpc failed (%v): %s", st.Code, st.Message)
+			return
+		}
+		_ = res
+	})
+
+// Each server tick: drain peer events via serverRouter.NextEvent (or pass
+// srv.NextEvent results to serverRouter.HandlePeerEvent) so PeerLeft clears
+// that peer's deduplication cache.
+for ev, ok := serverRouter.NextEvent(); ok; ev, ok = serverRouter.NextEvent() {
+	_ = ev
+}
+serverRouter.Poll()
+clientRouter.Poll()
+```
+
+- **Wire format**: requests travel on `ChannelReliableOrdered` inside the `KindRPCRequest` (`6`) router envelope as `methodID(uvarint) | requestID(uvarint) | body` (`AppendRPCRequest` / `DecodeRPCRequest`). Responses travel on `ChannelReliableOrdered` inside `KindRPCResponse` (`7`) as `requestID(uvarint) | code(uvarint) | msgLen(uvarint) | msg(UTF-8) | body` (`AppendRPCResponse` / `DecodeRPCResponse`). Request IDs are per-peer monotonic `uvarint` counters starting at `1`.
+- **Status codes and error hiding**: built-in `Code` values are `CodeOK` (`0`), `CodeInvalidArgument` (`1`), `CodeNotFound` (`2`), `CodePermissionDenied` (`3`), `CodeRateLimited` (`4`), `CodeUnavailable` (`5`), `CodeDeadlineExceeded` (`6`), and `CodeInternal` (`7`); games define custom codes starting at `CodeCustomMin` (`1000`). Returning a `*Status` (or wrapping one) sends its `Code` and `Message` (truncated to `MaxStatusMessageBytes` = `1024` bytes on a UTF-8 rune boundary) to the client; returning any other plain `error` sends `CodeInternal` with an empty message so server internals never leak, while still reporting the original error to `Router.SetOnError`. `StatusCode(err)` extracts the code, and `CodeDeadlineExceeded` matches `context.DeadlineExceeded` via `errors.Is`.
+- **Deduplication cache and `PeerLeft`**: the server caches the last `N` encoded results per peer (default `DefaultRPCCacheSize` = `64`, configured via `SetRPCCacheSize`; negative disables caching) keyed by `requestID`. A repeated `requestID` from the same peer returns the cached response without executing the handler again, preventing double purchases after a mid-flight disconnect. The cache is cleared on `PeerLeft` when events are drained via `Router.NextEvent()` or forwarded to `Router.HandlePeerEvent(ev)`.
+- **Resume retries and deterministic deadlines**: `CallOptions.Timeout` (default `DefaultRPCTimeout` = `5s`; negative disables the deadline) runs on the router's clock (`Router.Now`, overridden via `Router.SetClock`), which automatically defaults to `LoopbackHub.Now()` for `*LoopbackTransport` so loopback tests stay deterministic. When a client transport (`WebSocketTransport`, `WebTransportTransport`, `UDPClient`) resumes within the server's grace period—or when `HandlePeerEvent(PeerEvent{Kind: PeerResumed, Peer: server})` is called—`Router.Poll()` resends unexpired pending requests with their original request IDs. If a reconnect starts a fresh session instead of resuming, pending calls fail with `CodeUnavailable` rather than risking duplicate execution under a new `PeerID`.
+- **Middleware and raw variants**: `Router.Use` wraps `KindRPCRequest` and `KindRPCResponse`. If middleware short-circuits a `KindRPCRequest` by returning a `*Status` (such as `CodeRateLimited` or `CodePermissionDenied`), the router immediately sends that status response without caching it. `Router.ServeRaw` and `Router.CallRaw` provide byte-slice counterparts to generic `Serve` and `Call`, and `Router.RPCStats()` reports handled calls, cache hits, evictions, resends, timeouts, and cache occupancy.
 
 ## Server-authoritative delta replication
 
