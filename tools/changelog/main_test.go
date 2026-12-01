@@ -169,7 +169,6 @@ func TestBumpRewritesEveryReleaseFileGroup(t *testing.T) {
 		"docs/zh/index.md":                      "NSGo Game `v0.1.0` 需要 Go 1.27+.\n",
 		"cmd/editor/nsgo.yaml":                  "version: 0.1.0\n",
 		".github/readme/README.fr.md":           "| `v0.1.0` | `1.27+` | `v0.4.0+` |\n",
-		"website/src/copy/pages/en.ts":          "  \"eyebrow\": \"v0.1.0 · Pure Go\",\n  \"finalTitle\": \"v0.1.0 is here\",\n",
 		"template/starter/template/go.mod.tmpl": "require github.com/nsgo-dev/game v0.1.0\n",
 		"internal/gamecli/_templates/projects/starter/go.mod.tmpl": "require github.com/nsgo-dev/game v0.1.0\n",
 	}
@@ -199,7 +198,6 @@ func TestBumpRejectsInvalidAndAlreadyCurrentVersions(t *testing.T) {
 		"docs/zh/index.md":                      "NSGo Game `v0.1.0` 需要 Go 1.27+.\n",
 		"cmd/editor/nsgo.yaml":                  "version: 0.1.0\n",
 		".github/readme/README.fr.md":           "| `v0.1.0` | `1.27+` | `v0.4.0+` |\n",
-		"website/src/copy/pages/en.ts":          "  \"eyebrow\": \"v0.1.0 · Pure Go\",\n",
 		"template/starter/template/go.mod.tmpl": "require github.com/nsgo-dev/game v0.1.0\n",
 		"internal/gamecli/_templates/projects/starter/go.mod.tmpl": "require github.com/nsgo-dev/game v0.1.0\n",
 	}

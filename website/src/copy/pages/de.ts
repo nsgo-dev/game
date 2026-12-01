@@ -9,7 +9,7 @@ export const dePages: PagesCopy = {
     "search": "Suchen"
   },
   "home": {
-    "eyebrow": "v0.1.0 · Reines Go",
+    "eyebrow": "{version} · Reines Go",
     "title": [
       "Spiele in Go schreiben.",
       "Ein Code, sechs Plattformen."
@@ -99,7 +99,7 @@ export const dePages: PagesCopy = {
     ],
     "requirements": "Benötigt Go 1.27+ und NSGo v0.4.0+. iOS-Builds brauchen macOS und Xcode.",
     "migrate": "Umstieg von einer anderen Engine:",
-    "finalTitle": "v0.1.0 ist da. Entwickle und veröffentliche dein Spiel in reinem Go.",
+    "finalTitle": "{version} ist da. Entwickle und veröffentliche dein Spiel in reinem Go.",
     "finalLead": "Jedes Paket ist dokumentiert und in der API-Stabilitätsrichtlinie als stabil oder experimentell markiert. Starte mit einer Vorlage oder entdecke das Showcase.",
     "finalStart": "Erste Schritte lesen",
     "finalShowcase": "Showcase entdecken"

@@ -40,3 +40,9 @@ export const copies: Record<Lang, Copy> = {
 
 // count puts the number of packages into a title that holds {n}.
 export const count = (text: string, n: number): string => text.replace('{n}', String(n))
+
+// The latest release's tag, such as v0.3.0, from the repository's tags at build time (plugins/release.ts).
+declare const __RELEASE_VERSION__: string
+
+// release puts the latest release's tag into words that hold {version}.
+export const release = (text: string): string => text.replace('{version}', __RELEASE_VERSION__)

@@ -8,7 +8,7 @@ Package moves, NSGo types in stable signatures and release version references we
 
 ## Decision
 
-The stability policy defines forwarding and deprecation requirements for stable package moves, documents how NSGo signature changes are announced, and requires every experimental package comment to identify its status. `TestStabilityTable` checks those comments. `go run ./tools/changelog bump X.Y.Z` updates the release version files from one validated version, including the README compatibility tables, bilingual indexes, website release copy, editor manifest and template game-module pins.
+The stability policy defines forwarding and deprecation requirements for stable package moves, documents how NSGo signature changes are announced, and requires every experimental package comment to identify its status. `TestStabilityTable` checks those comments. `go run ./tools/changelog bump X.Y.Z` updates the release version files from one validated version, including the README compatibility tables, bilingual indexes, editor manifest and template game-module pins; the website reads the version from the tags instead (`2026-12-01-website-release-version-from-tags.md`).
 
 ## Alternatives considered
 

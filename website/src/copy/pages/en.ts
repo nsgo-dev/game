@@ -1,4 +1,4 @@
-// The words of the header, the footer and the home, tutorial, packages and examples pages in English, the canonical shape every other language under src/copy/pages/ matches. {n} in a title is the number of packages.
+// The words of the header, the footer and the home, tutorial, packages and examples pages in English, the canonical shape every other language under src/copy/pages/ matches. {n} in a title is the number of packages, and {version} in the home page's eyebrow and final title is the latest release's tag.
 
 export const enPages = {
   "nav": {
@@ -9,7 +9,7 @@ export const enPages = {
     "search": "Search"
   },
   "home": {
-    "eyebrow": "v0.1.0 · Pure Go",
+    "eyebrow": "{version} · Pure Go",
     "title": [
       "Write games in Go.",
       "Ship one codebase to six platforms."
@@ -99,7 +99,7 @@ export const enPages = {
     ],
     "requirements": "Needs Go 1.27+ and NSGo v0.4.0+. iOS builds need macOS and Xcode.",
     "migrate": "Coming from another engine:",
-    "finalTitle": "v0.1.0 is here. Build and ship your game in pure Go.",
+    "finalTitle": "{version} is here. Build and ship your game in pure Go.",
     "finalLead": "Every package is documented and marked stable or experimental in the API stability policy. Start from a template or explore games built with NSGo Game.",
     "finalStart": "Read Getting Started",
     "finalShowcase": "Explore the Showcase"

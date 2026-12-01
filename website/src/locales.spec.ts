@@ -84,6 +84,8 @@ describe('copy and showcase completeness', () => {
       assert.equal(copy.footer.columns.length, 3, `${lang} footer.columns`)
       assert.ok(copy.home.packagesTitle.includes('{n}'), `${lang} home.packagesTitle`)
       assert.ok(copy.packages.title.includes('{n}'), `${lang} packages.title`)
+      assert.ok(copy.home.eyebrow.includes('{version}'), `${lang} home.eyebrow`)
+      assert.ok(copy.home.finalTitle.includes('{version}'), `${lang} home.finalTitle`)
       assert.ok(copy.home.finalShowcase.length > 0, `${lang} home.finalShowcase`)
       assert.ok(copy.footer.editor.length > 0, `${lang} footer.editor`)
       assert.ok(copy.footer.templates.length > 0, `${lang} footer.templates`)

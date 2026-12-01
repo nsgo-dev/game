@@ -162,7 +162,6 @@ var (
 	indexVersionRE    = regexp.MustCompile("(NSGo Game\\s+`)v[0-9]+\\.[0-9]+\\.[0-9]+(?:-[0-9A-Za-z.-]+)?(\\s*`)")
 	manifestVersionRE = regexp.MustCompile(`(?m)^(version:\s*)[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?\s*$`)
 	moduleVersionRE   = regexp.MustCompile(`(github\.com/nsgo-dev/game\s+)v[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?`)
-	websiteVersionRE  = regexp.MustCompile(`("(?:eyebrow|finalTitle)":\s*")v[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?`)
 )
 
 func replaceMatches(text string, re *regexp.Regexp, replacement func(string) string) (string, int) {
@@ -195,19 +194,17 @@ func replaceVersionFiles(root, version string) (int, error) {
 		}
 	}
 	count := len(files)
-	for _, dir := range []string{".github/readme", "website/src/copy/pages"} {
+	// The website names the latest release from the tags when it is built (website/plugins/release.ts), so its words hold no version to bump.
+	for _, dir := range []string{".github/readme"} {
 		entries, err := os.ReadDir(filepath.Join(root, dir))
 		if err != nil {
 			return 0, err
 		}
 		for _, e := range entries {
-			if e.IsDir() || (dir == ".github/readme" && (!strings.HasPrefix(e.Name(), "README") || !strings.HasSuffix(e.Name(), ".md"))) || (dir != ".github/readme" && !strings.HasSuffix(e.Name(), ".ts")) {
+			if e.IsDir() || !strings.HasPrefix(e.Name(), "README") || !strings.HasSuffix(e.Name(), ".md") {
 				continue
 			}
 			re := readmeVersionRE
-			if dir != ".github/readme" {
-				re = websiteVersionRE
-			}
 			entry := versionRewrite{path: filepath.Join(dir, e.Name()), fn: func(s string) (string, int) {
 				return replaceMatches(s, re, func(m string) string {
 					return re.ReplaceAllString(m, "${1}v"+version)

@@ -1,6 +1,6 @@
 name: Website
 
-# Builds the site in website/, every page prerendered to static HTML, with the playground's web builds of the examples and the API reference generated from the root Go module's doc comments, and deploys it to GitHub Pages.
+# Builds the site in website/, every page prerendered to static HTML, with the playground's web builds of the examples and the API reference generated from the root Go module's doc comments, and deploys it to GitHub Pages. The release workflow dispatches it on main after publishing a release, since the home page names the latest one.
 on:
   push:
     branches:
@@ -55,9 +55,11 @@ jobs:
     runs-on: depot-ubuntu-24.04-4
     timeout-minutes: 25
     steps:
+      # The home page names the latest release from the tags (website/plugins/release.ts), and the build fails without one, so the checkout fetches them.
       - name: Check out
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          fetch-tags: true
           persist-credentials: false
       - name: Set up Bun
         uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
