@@ -44,11 +44,14 @@ type PluralForms struct {
 	Other string `yaml:"other,omitempty"`
 }
 
-// entry stores either a plain string or plural forms for a catalog key.
+// entry stores either a plain string or plural forms for a catalog key,
+// along with its pre-parsed message AST(s).
 type entry struct {
-	isPlural bool
-	text     string
-	plural   PluralForms
+	isPlural     bool
+	text         string
+	plural       PluralForms
+	parsed       *parsedMessage
+	parsedPlural parsedPluralForms
 }
 
 // Catalog stores localized string tables keyed by BCP-47 locale tag and message
@@ -112,10 +115,11 @@ func (c *Catalog) Set(locale, key, value string) {
 	if loc == "" || key == "" {
 		return
 	}
+	pm, _ := parseMessage(value)
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	tbl := c.tableLocked(loc)
-	tbl[key] = entry{text: value}
+	tbl[key] = entry{text: value, parsed: pm}
 }
 
 // SetPlural stores plural form templates for locale and key.
@@ -124,10 +128,11 @@ func (c *Catalog) SetPlural(locale, key string, forms PluralForms) {
 	if loc == "" || key == "" {
 		return
 	}
+	pp := parsePluralFormsBestEffort(forms)
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	tbl := c.tableLocked(loc)
-	tbl[key] = entry{isPlural: true, plural: forms}
+	tbl[key] = entry{isPlural: true, plural: forms, parsedPlural: pp}
 }
 
 // Has reports whether key resolves in locale or anywhere along its fallback chain.
@@ -164,12 +169,18 @@ func (c *Catalog) LoadJSON(locale string, data []byte) error {
 	}
 
 	parsed := make(map[string]entry)
-	if err := flattenJSON(nil, raw, parsed); err != nil {
+	paths := make(map[string]string)
+	if err := flattenJSON(nil, raw, parsed, paths); err != nil {
 		return loaderr.Locate(err, "", data, fixStringTable)
 	}
 
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	if err := checkMergedEntriesRefCycles(c.tables[loc], parsed, func(key string, _ bool) string {
+		return paths[key]
+	}); err != nil {
+		return loaderr.Locate(err, "", data, fixCyclicReference)
+	}
 	tbl := c.tableLocked(loc)
 	for k, v := range parsed {
 		tbl[k] = v
@@ -177,37 +188,35 @@ func (c *Catalog) LoadJSON(locale string, data []byte) error {
 	return nil
 }
 
-// T resolves key for locale along the BCP-47 fallback chain and interpolates
-// any named placeholders ({name} or {name, style[, option]}) using args.
-// Plain {name} placeholders use Go default formatting; styled placeholders
-// (number, integer, percent, compact, list, duration) format according to locale.
+// Format resolves key for locale along the BCP-47 fallback chain and evaluates
+// its message template with args. Templates support plain {name} placeholders,
+// locale-aware styled placeholders ({name, style[, option]}), inline CLDR
+// plurals ({n, plural, =0 {...} one {# ...} other {...}}), select choices
+// ({g, select, female {...} male {...} other {...}}), arbitrary nesting, and
+// same-locale key references ({@other.key}).
+//
+// When key resolves to a plural-forms entry and args supplies an integer
+// "count" parameter, Format selects the matching CLDR plural form; otherwise it
+// uses Other (or One if Other is empty). If key is not found in any locale in
+// the chain, key itself is returned.
+func (c *Catalog) Format(locale, key string, args ...Arg) string {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	return c.formatLocked(locale, key, nil, args)
+}
+
+// T resolves key for locale along the BCP-47 fallback chain and formats its
+// template using args. It calls Format.
 //
 // If key is not found in any locale in the chain, key itself is returned.
 func (c *Catalog) T(locale, key string, args ...Arg) string {
-	c.mu.RLock()
-	e, matchedLoc, ok := c.lookupLocked(locale, key)
-	latin := c.latinDigits
-	c.mu.RUnlock()
-	if !ok {
-		return key
-	}
-	tmpl := e.text
-	if e.isPlural {
-		tmpl = e.plural.Other
-		if tmpl == "" {
-			tmpl = e.plural.One
-		}
-	}
-	fmtLoc := NormalizeLocale(locale)
-	if fmtLoc == "" {
-		fmtLoc = matchedLoc
-	}
-	return interpolateLocale(fmtLoc, tmpl, args, latin)
+	return c.Format(locale, key, args...)
 }
 
 // Plural resolves key for locale, selects the plural form matching integer count
 // under the matched locale's CLDR cardinal plural rules (CLDRVersion), and
-// interpolates named placeholders.
+// evaluates the template with args (including inline plural/select choices and
+// {@key} references).
 //
 // When count is 0 and the matched entry provides a non-empty Zero form, Zero is
 // always selected regardless of whether the locale has a CLDR zero category.
@@ -218,21 +227,6 @@ func (c *Catalog) T(locale, key string, args ...Arg) string {
 // explicitly provides a Param("count", ...). If key is not found, key itself is
 // returned.
 func (c *Catalog) Plural(locale, key string, count int, args ...Arg) string {
-	c.mu.RLock()
-	e, matchedLoc, ok := c.lookupLocked(locale, key)
-	latin := c.latinDigits
-	c.mu.RUnlock()
-	if !ok {
-		return key
-	}
-
-	var tmpl string
-	if e.isPlural {
-		tmpl = selectPluralForm(matchedLoc, count, e.plural)
-	} else {
-		tmpl = e.text
-	}
-
 	hasCount := false
 	for _, a := range args {
 		if a.Name == "count" {
@@ -244,13 +238,88 @@ func (c *Catalog) Plural(locale, key string, count int, args ...Arg) string {
 		withCount := make([]Arg, 0, len(args)+1)
 		withCount = append(withCount, Param("count", count))
 		withCount = append(withCount, args...)
-		args = withCount
+		return c.Format(locale, key, withCount...)
+	}
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	return c.formatLocked(locale, key, &count, args)
+}
+
+func (c *Catalog) formatLocked(locale, key string, explicitCount *int, args []Arg) string {
+	e, matchedLoc, ok := c.lookupLocked(locale, key)
+	if !ok {
+		return key
 	}
 	fmtLoc := NormalizeLocale(locale)
 	if fmtLoc == "" {
 		fmtLoc = matchedLoc
 	}
-	return interpolateLocale(fmtLoc, tmpl, args, latin)
+	pm, raw := selectEntryTemplate(matchedLoc, e, explicitCount, args)
+	if pm == nil {
+		return interpolateLocale(fmtLoc, raw, args, c.latinDigits)
+	}
+	if len(pm.parts) == 0 {
+		return ""
+	}
+	if len(pm.parts) == 1 && pm.parts[0].kind == partText {
+		return pm.parts[0].text
+	}
+	var b strings.Builder
+	b.Grow(len(raw))
+	refStack := [1]string{key}
+	c.evalPartsLocked(locale, matchedLoc, fmtLoc, pm.parts, args, c.latinDigits, false, nil, refStack[:], &b)
+	return b.String()
+}
+
+func selectEntryTemplate(matchedLoc string, e entry, explicitCount *int, args []Arg) (*parsedMessage, string) {
+	if !e.isPlural {
+		return e.parsed, e.text
+	}
+	if explicitCount != nil {
+		return selectPluralTemplate(matchedLoc, *explicitCount, e.plural, e.parsedPlural)
+	}
+	if val, ok := findArg(args, "count"); ok {
+		if iv, isInt := asInt64(val); isInt {
+			return selectPluralTemplateInt64(matchedLoc, iv, e.plural, e.parsedPlural)
+		}
+	}
+	if e.plural.Other != "" {
+		return e.parsedPlural.other, e.plural.Other
+	}
+	return e.parsedPlural.one, e.plural.One
+}
+
+func selectPluralTemplate(locale string, count int, forms PluralForms, parsed parsedPluralForms) (*parsedMessage, string) {
+	return selectPluralTemplateInt64(locale, int64(count), forms, parsed)
+}
+
+func selectPluralTemplateInt64(locale string, count int64, forms PluralForms, parsed parsedPluralForms) (*parsedMessage, string) {
+	if count == 0 && forms.Zero != "" {
+		return parsed.zero, forms.Zero
+	}
+	pick := func(pm *parsedMessage, primary string) (*parsedMessage, string) {
+		if primary != "" {
+			return pm, primary
+		}
+		if forms.Other != "" {
+			return parsed.other, forms.Other
+		}
+		return parsed.one, forms.One
+	}
+	switch pluralCategoryForInt64(locale, count) {
+	case PluralZero:
+		return pick(parsed.zero, forms.Zero)
+	case PluralOne:
+		return pick(parsed.one, forms.One)
+	case PluralTwo:
+		return pick(parsed.two, forms.Two)
+	case PluralFew:
+		return pick(parsed.few, forms.Few)
+	case PluralMany:
+		return pick(parsed.many, forms.Many)
+	default:
+		return pick(parsed.other, forms.Other)
+	}
 }
 
 func (c *Catalog) tableLocked(loc string) map[string]entry {
@@ -341,14 +410,21 @@ func (l *Localizer) RTL() bool {
 	return l.Direction() == DirRTL
 }
 
-// T resolves key for the active locale and interpolates args. Reading T inside
-// a reactive computation subscribes it to locale changes.
-func (l *Localizer) T(key string, args ...Arg) string {
+// Format resolves key for the active locale and evaluates its message template
+// with args. Reading Format inside a reactive computation subscribes it to
+// locale changes.
+func (l *Localizer) Format(key string, args ...Arg) string {
 	loc := l.Locale()
 	if l.cat == nil {
 		return key
 	}
-	return l.cat.T(loc, key, args...)
+	return l.cat.Format(loc, key, args...)
+}
+
+// T resolves key for the active locale and interpolates args. Reading T inside
+// a reactive computation subscribes it to locale changes.
+func (l *Localizer) T(key string, args ...Arg) string {
+	return l.Format(key, args...)
 }
 
 // Plural resolves a pluralized key for the active locale and count. Reading
@@ -476,7 +552,7 @@ func isASCIIDigits(s string) bool {
 const fixStringTable = `write the table as a JSON object of strings, nested objects and plural objects, such as {"menu": {"play": "Play"}}`
 
 // flattenJSON adds the entries of obj, the object at the JSON keys path, to out under dotted keys.
-func flattenJSON(path []string, obj map[string]any, out map[string]entry) error {
+func flattenJSON(path []string, obj map[string]any, out map[string]entry, paths map[string]string) error {
 	// Sorted, so the same key is reported every time when several are wrong.
 	for _, k := range slices.Sorted(maps.Keys(obj)) {
 		v := obj[k]
@@ -487,12 +563,48 @@ func flattenJSON(path []string, obj map[string]any, out map[string]entry) error 
 		fullKey := strings.Join(at, ".")
 		switch val := v.(type) {
 		case string:
-			out[fullKey] = entry{text: val}
+			pm, err := parseMessage(val)
+			if err != nil {
+				return loaderr.Errorf(jsonPath(at), fixMessageTemplate, "l10n: key %q: %w", fullKey, err)
+			}
+			out[fullKey] = entry{text: val, parsed: pm}
+			paths[fullKey] = jsonPath(at)
 		case map[string]any:
 			if forms, ok := asPluralObject(val); ok {
-				out[fullKey] = entry{isPlural: true, plural: forms}
+				var pp parsedPluralForms
+				var parseErr error
+				forms.EachForm(func(cat PluralCategory, tmpl string) {
+					if parseErr != nil {
+						return
+					}
+					pm, err := parseMessage(tmpl)
+					if err != nil {
+						formPath := append(slices.Clip(at), cat.String())
+						parseErr = loaderr.Errorf(jsonPath(formPath), fixMessageTemplate, "l10n: plural %q form %q: %w", fullKey, cat, err)
+						return
+					}
+					switch cat {
+					case PluralZero:
+						pp.zero = pm
+					case PluralOne:
+						pp.one = pm
+					case PluralTwo:
+						pp.two = pm
+					case PluralFew:
+						pp.few = pm
+					case PluralMany:
+						pp.many = pm
+					case PluralOther:
+						pp.other = pm
+					}
+				})
+				if parseErr != nil {
+					return parseErr
+				}
+				out[fullKey] = entry{isPlural: true, plural: forms, parsedPlural: pp}
+				paths[fullKey] = jsonPath(at)
 			} else {
-				if err := flattenJSON(at, val, out); err != nil {
+				if err := flattenJSON(at, val, out, paths); err != nil {
 					return err
 				}
 			}
@@ -545,38 +657,6 @@ func asPluralObject(m map[string]any) (PluralForms, bool) {
 		return PluralForms{}, false
 	}
 	return forms, true
-}
-
-func selectPluralForm(locale string, count int, forms PluralForms) string {
-	// Honor an explicit zero form when provided for any locale.
-	if count == 0 && forms.Zero != "" {
-		return forms.Zero
-	}
-
-	pick := func(primary string) string {
-		if primary != "" {
-			return primary
-		}
-		if forms.Other != "" {
-			return forms.Other
-		}
-		return forms.One
-	}
-
-	switch PluralCategoryFor(locale, count) {
-	case PluralZero:
-		return pick(forms.Zero)
-	case PluralOne:
-		return pick(forms.One)
-	case PluralTwo:
-		return pick(forms.Two)
-	case PluralFew:
-		return pick(forms.Few)
-	case PluralMany:
-		return pick(forms.Many)
-	default:
-		return pick(forms.Other)
-	}
 }
 
 func interpolateLocale(locale, tmpl string, args []Arg, defaultLatin bool) string {

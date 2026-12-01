@@ -5,9 +5,11 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"math"
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"unicode"
 
@@ -41,9 +43,11 @@ type localizationState struct {
 	strings map[string]map[string]string
 	plurals map[string]map[string]l10n.PluralForms
 	// saved records the last opened or saved canonical YAML bytes per locale, used for dirty checks and removing deleted locale files on save.
-	saved   map[string][]byte
-	loading bool
-	lastErr error
+	saved       map[string][]byte
+	loading     bool
+	lastErr     error
+	previewOpen bool
+	previewArgs string
 }
 
 func newLocalizationState(dir string) *localizationState {
@@ -61,12 +65,14 @@ func (s *localizationState) clone() *localizationState {
 		return nil
 	}
 	c := &localizationState{
-		dir:     s.dir,
-		locales: slices.Clone(s.locales),
-		keys:    maps.Clone(s.keys),
-		strings: make(map[string]map[string]string, len(s.strings)),
-		plurals: make(map[string]map[string]l10n.PluralForms, len(s.plurals)),
-		saved:   make(map[string][]byte, len(s.saved)),
+		dir:         s.dir,
+		locales:     slices.Clone(s.locales),
+		keys:        maps.Clone(s.keys),
+		strings:     make(map[string]map[string]string, len(s.strings)),
+		plurals:     make(map[string]map[string]l10n.PluralForms, len(s.plurals)),
+		saved:       make(map[string][]byte, len(s.saved)),
+		previewOpen: s.previewOpen,
+		previewArgs: s.previewArgs,
 	}
 	for loc, m := range s.strings {
 		c.strings[loc] = maps.Clone(m)
@@ -205,6 +211,137 @@ func (e *Editor) SetLocalizationLoading(loading bool) {
 	}
 	e.l10n.loading = loading
 	e.notify()
+}
+
+// LocalizationPreviewOpen reports whether the Localization panel's message preview bar is visible.
+func (e *Editor) LocalizationPreviewOpen() bool {
+	return e != nil && e.l10n != nil && e.l10n.previewOpen
+}
+
+// SetLocalizationPreviewOpen toggles the Localization panel's message preview bar and notifies listeners.
+func (e *Editor) SetLocalizationPreviewOpen(open bool) {
+	if e == nil || e.l10n == nil || e.l10n.previewOpen == open {
+		return
+	}
+	e.l10n.previewOpen = open
+	e.notify()
+}
+
+// LocalizationPreviewArgs returns the raw sample arguments string entered in the Localization panel preview bar (for example "name=Ada, count=3, g=female").
+func (e *Editor) LocalizationPreviewArgs() string {
+	if e == nil || e.l10n == nil {
+		return ""
+	}
+	return e.l10n.previewArgs
+}
+
+// SetLocalizationPreviewArgs updates the sample arguments string used to preview messages in the Localization panel and notifies listeners.
+func (e *Editor) SetLocalizationPreviewArgs(raw string) {
+	if e == nil || e.l10n == nil || e.l10n.previewArgs == raw {
+		return
+	}
+	e.l10n.previewArgs = raw
+	e.notify()
+}
+
+// LocalizationPreview formats (locale, key) from the currently open localization workspace using args, resolving inline plurals, select choices, styled placeholders, and {@key} references. It returns an error if the template for (locale, key) is malformed or participates in a {@key} cycle.
+func (e *Editor) LocalizationPreview(locale, key string, args ...l10n.Arg) (string, error) {
+	if e == nil || e.l10n == nil {
+		return "", ErrNoLocalization
+	}
+	loc := l10n.NormalizeLocale(locale)
+	if !e.l10n.hasLocale(loc) {
+		return "", fmt.Errorf("editor: locale %q not found", locale)
+	}
+	isPlural, exists := e.l10n.keys[key]
+	if !exists {
+		return "", fmt.Errorf("editor: localization key %q not found", key)
+	}
+
+	if isPlural {
+		forms := e.l10n.plurals[loc][key]
+		var tmplErr error
+		forms.EachForm(func(cat l10n.PluralCategory, tmpl string) {
+			if tmplErr != nil {
+				return
+			}
+			if err := l10n.ValidateTemplate(tmpl); err != nil {
+				tmplErr = fmt.Errorf("%s: %w", cat, err)
+			}
+		})
+		if tmplErr != nil {
+			return "", tmplErr
+		}
+	} else {
+		if tmpl := e.l10n.strings[loc][key]; tmpl != "" {
+			if err := l10n.ValidateTemplate(tmpl); err != nil {
+				return "", err
+			}
+		}
+	}
+
+	fallback := ""
+	if e.l10n.hasLocale("en") {
+		fallback = "en"
+	} else if len(e.l10n.locales) > 0 {
+		fallback = e.l10n.locales[0]
+	}
+
+	tables := make([]*l10n.StringTable, 0, len(e.l10n.locales))
+	cat := l10n.NewCatalog(fallback)
+	for _, l := range e.l10n.locales {
+		tbl := e.l10n.tableFor(l)
+		tables = append(tables, tbl)
+		for k, v := range tbl.Strings {
+			cat.Set(l, k, v)
+		}
+		for k, forms := range tbl.Plurals {
+			cat.SetPlural(l, k, forms)
+		}
+	}
+	for _, ri := range l10n.CheckMessageRefs(tables...) {
+		if ri.Kind == l10n.RefIssueCycle && ri.Locale == loc && slices.Contains(ri.Cycle, key) {
+			return "", fmt.Errorf("cyclic reference: %s", strings.Join(ri.Cycle, " -> "))
+		}
+	}
+
+	return cat.Format(loc, key, args...), nil
+}
+
+// LocalizationPreviewWithSampleArgs formats (locale, key) using the panel's current LocalizationPreviewArgs string.
+func (e *Editor) LocalizationPreviewWithSampleArgs(locale, key string) (string, error) {
+	return e.LocalizationPreview(locale, key, parseLocalizationPreviewArgs(e.LocalizationPreviewArgs())...)
+}
+
+func parseLocalizationPreviewArgs(raw string) []l10n.Arg {
+	if strings.TrimSpace(raw) == "" {
+		return nil
+	}
+	parts := strings.FieldsFunc(raw, func(r rune) bool {
+		return r == ',' || r == ';'
+	})
+	args := make([]l10n.Arg, 0, len(parts))
+	for _, part := range parts {
+		name, val, ok := strings.Cut(part, "=")
+		if !ok {
+			continue
+		}
+		name = strings.TrimSpace(name)
+		val = strings.TrimSpace(val)
+		if name == "" {
+			continue
+		}
+		if iv, err := strconv.ParseInt(val, 10, 64); err == nil {
+			args = append(args, l10n.Param(name, iv))
+			continue
+		}
+		if fv, err := strconv.ParseFloat(val, 64); err == nil && !math.IsNaN(fv) && !math.IsInf(fv, 0) {
+			args = append(args, l10n.Param(name, fv))
+			continue
+		}
+		args = append(args, l10n.Param(name, val))
+	}
+	return args
 }
 
 func (e *Editor) reportLocalizationError(err error) {
@@ -974,6 +1111,17 @@ func localizationPanel(cx *core.Scope, ed *Editor, rev *core.Signal[uint64]) cor
 				newLocale.Set("")
 			},
 		}),
+		specPanelToggle(p, specPanelToggleSpec{
+			TestID:  "l10n-preview-toggle",
+			Text:    ed.T("l10nPanel.preview"),
+			Label:   ed.T("l10nPanel.previewLabel"),
+			Tooltip: ed.T("l10nPanel.previewTooltip"),
+			On: func() bool {
+				_ = rev.Get()
+				return ed.LocalizationPreviewOpen()
+			},
+			OnChange: ed.SetLocalizationPreviewOpen,
+		}),
 		core.View{Style: core.Style{FlexGrow: 1}},
 		specPanelButton(p, specPanelButtonSpec{
 			TestID:   "l10n-save",
@@ -1024,6 +1172,46 @@ func localizationPanel(cx *core.Scope, ed *Editor, rev *core.Signal[uint64]) cor
 						}
 						return ""
 					}, dismissBtn),
+				},
+			}
+		},
+	}
+
+	previewBar := core.Show{
+		When: func() bool {
+			_ = rev.Get()
+			return ed.LocalizationPreviewOpen()
+		},
+		Then: func(cx *core.Scope) core.Node {
+			p := ed.Palette(cx)
+			return core.View{
+				TestID: "l10n-preview-bar",
+				Style: core.Style{
+					Direction:   core.Row,
+					AlignItems:  core.AlignCenter,
+					Gap:         specSpace8,
+					Padding:     core.Symmetric(specSpace4, specSpace16),
+					Borders:     core.Edges{Bottom: 1},
+					BorderColor: p.Line,
+					FlexShrink:  core.NoShrink,
+				},
+				Children: []core.Node{
+					specIcon(lucide.Eye, 13, p.TextFaint),
+					specSectionLabel(p, ed.T("l10nPanel.previewArgsLabel")),
+					core.View{
+						Style: core.Style{FlexGrow: 1},
+						Children: []core.Node{ui.Input{
+							TestID:      "l10n-preview-args",
+							Label:       ed.T("l10nPanel.previewArgsLabel"),
+							Placeholder: ed.T("l10nPanel.previewArgsPlaceholder"),
+							Style:       specInputStyle(p),
+							Value: func() string {
+								_ = rev.Get()
+								return ed.LocalizationPreviewArgs()
+							},
+							OnChange: ed.SetLocalizationPreviewArgs,
+						}},
+					},
 				},
 			}
 		},
@@ -1209,7 +1397,7 @@ func localizationPanel(cx *core.Scope, ed *Editor, rev *core.Signal[uint64]) cor
 		})},
 	}
 
-	return specPanelContainer(cx, p, "l10n-panel", ed.T("l10nPanel.title"), 272, header, errorBanner, table)
+	return specPanelContainer(cx, p, "l10n-panel", ed.T("l10nPanel.title"), 272, header, errorBanner, previewBar, table)
 }
 
 func localizationCell(cx *core.Scope, p theme.Palette, ed *Editor, rev *core.Signal[uint64], loc, key string, isPlural bool, disabled func() bool) core.Node {
@@ -1305,6 +1493,49 @@ func localizationCell(cx *core.Scope, p theme.Palette, ed *Editor, rev *core.Sig
 			})
 		}
 	}
+
+	editors = append(editors, core.Show{
+		When: func() bool {
+			_ = rev.Get()
+			return ed.LocalizationPreviewOpen() && !ed.LocalizationIsMissing(loc, key)
+		},
+		Then: func(cx *core.Scope) core.Node {
+			p := ed.Palette(cx)
+			return core.View{
+				Style: core.Style{
+					Padding:      core.Symmetric(specSpace4, specSpace8),
+					CornerRadius: specRadiusControl,
+					Background:   p.Inset,
+					BorderWidth:  1,
+					BorderColor:  p.Line,
+				},
+				Children: []core.Node{
+					core.Text{
+						TestID: "l10n-preview-" + loc + "-" + key,
+						ContentFunc: func() string {
+							_ = rev.Get()
+							rendered, err := ed.LocalizationPreviewWithSampleArgs(loc, key)
+							if err != nil {
+								return err.Error()
+							}
+							return rendered
+						},
+						StyleFunc: func() core.Style {
+							_ = rev.Get()
+							col := p.TextSecondary
+							if _, err := ed.LocalizationPreviewWithSampleArgs(loc, key); err != nil {
+								col = p.Removed.Fg
+							}
+							return core.Style{
+								FontSize: 11.5,
+								Color:    col,
+							}
+						},
+					},
+				},
+			}
+		},
+	})
 
 	return core.View{
 		TestID: "l10n-cell-" + loc + "-" + key,

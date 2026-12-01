@@ -2642,6 +2642,11 @@ strings:
   l10nPanel.pluralBadge: plural
   l10nPanel.pluralLabel: CLDR plural key
   l10nPanel.pluralTooltip: Create a CLDR plural key (zero, one, two, few, many, other)
+  l10nPanel.preview: Preview
+  l10nPanel.previewArgsLabel: Sample args
+  l10nPanel.previewArgsPlaceholder: name=Ada, count=3, g=female
+  l10nPanel.previewLabel: Preview messages
+  l10nPanel.previewTooltip: Preview formatted messages with sample arguments
   l10nPanel.remove: Remove
   l10nPanel.removeKeyLabel: Remove key {key}
   l10nPanel.removeLocaleLabel: Remove locale {locale}

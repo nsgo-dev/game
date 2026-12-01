@@ -2,7 +2,7 @@
   "$schema": "http://json-schema.org/draft-07/schema#",
   "$id": "https://nsgo.games/schemas/l10n.v1.json",
   "title": "NSGo game localization string table (version 1)",
-  "description": "StringTable is a versioned YAML localization string table for one locale. A file looks like this:\n\n# yaml-language-server: $schema=https://nsgo.games/schemas/l10n.v1.json version: 1 locale: en strings: hud.gold: \"Gold: {gold, number}\" hud.score: \"Score: {score}\" menu.play: Play plurals: coins: zero: No coins one: \"{count} coin\" other: \"{count} coins\"\n\nTemplates support plain {name} placeholders (Go default formatting) and locale-aware styled placeholders {name, style} or {name, style, option}, where style is one of number, integer, percent, compact, list, or duration. Numeric styles accept an optional decimal digit count (0-15) and/or \"latin\" to keep ASCII digits; integer and duration accept \"latin\"; list accepts \"and\" or \"or\". Escaped braces use {{ and }}.\n\nParseYAML decodes it strictly and EncodeYAML writes it back in canonical form with sorted keys, so a table EncodeYAML wrote survives a load and save byte for byte.",
+  "description": "StringTable is a versioned YAML localization string table for one locale. A file looks like this:\n\n# yaml-language-server: $schema=https://nsgo.games/schemas/l10n.v1.json version: 1 locale: en strings: hud.gold: \"Gold: {gold, number}\" hud.score: \"Score: {score}\" menu.play: Play plurals: coins: zero: No coins one: \"{count} coin\" other: \"{count} coins\"\n\nTemplates support plain {name} placeholders (Go default formatting), locale-aware styled placeholders {name, style} or {name, style, option} (where style is number, integer, percent, compact, list, or duration), inline CLDR plurals {n, plural, [offset:N] =0 {...} one {# ...} other {...}} (where # formats the plural count), select choices {g, select, female {...} male {...} other {...}}, arbitrary nesting of plural and select, and same-locale key references {@other.key} (cycles refused). Numeric styles accept an optional decimal digit count (0-15) and/or \"latin\" to keep ASCII digits; integer and duration accept \"latin\"; list accepts \"and\" or \"or\". Escaped braces at top level use {{ and }}.\n\nParseYAML decodes it strictly and EncodeYAML writes it back in canonical form with sorted keys, so a table EncodeYAML wrote survives a load and save byte for byte.",
   "type": "object",
   "properties": {
     "version": {
@@ -16,14 +16,14 @@
       "minLength": 1
     },
     "strings": {
-      "description": "Strings maps message keys (such as \"menu.play\" or \"hud.gold\") to localized string templates. Placeholders use {name} for default formatting or {name, style[, option]} with style in {number, integer, percent, compact, list, duration}.",
+      "description": "Strings maps message keys (such as \"menu.play\" or \"hud.gold\") to localized message templates. Templates support {name}, {name, style[, option]} (number, integer, percent, compact, list, duration), inline {n, plural, ... other {...}} with #, {g, select, ... other {...}}, nesting, and {@other.key} references.",
       "type": "object",
       "additionalProperties": {
         "type": "string"
       }
     },
     "plurals": {
-      "description": "Plurals maps message keys to CLDR plural form templates (zero, one, two, few, many, other). Templates support the same {name} and {name, style[, option]} placeholder syntax as strings.",
+      "description": "Plurals maps message keys to CLDR plural form templates (zero, one, two, few, many, other). Each form supports the same placeholder, inline plural/select, nesting, and {@key} reference syntax as strings.",
       "type": "object",
       "additionalProperties": {
         "$ref": "#/definitions/PluralForms"

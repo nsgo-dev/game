@@ -12,12 +12,19 @@ func ValidateLocale(locale string) error {
 	return checkCanonicalLocale(locale)
 }
 
-// StripPlaceholders removes {name} interpolation placeholders from tmpl while
-// unescaping doubled braces ("{{" -> "{", "}}" -> "}"), matching Catalog.T and
-// Catalog.Plural. Unclosed braces are kept literally.
+// StripPlaceholders removes {name}, styled placeholders, {@key} references, and
+// inline plural/select markup from tmpl while keeping visible literal text from
+// every branch and unescaping doubled braces ("{{" -> "{", "}}" -> "}").
+// Malformed templates with unclosed braces fall back to keeping unclosed braces literally.
 func StripPlaceholders(tmpl string) string {
 	if !strings.ContainsAny(tmpl, "{}") {
 		return tmpl
+	}
+	if pm, err := parseMessage(tmpl); err == nil {
+		var b strings.Builder
+		b.Grow(len(tmpl))
+		stripMessageParts(pm.parts, &b)
+		return b.String()
 	}
 	var b strings.Builder
 	b.Grow(len(tmpl))

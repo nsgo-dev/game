@@ -2642,6 +2642,11 @@ strings:
   l10nPanel.pluralBadge: 复数
   l10nPanel.pluralLabel: CLDR 复数键
   l10nPanel.pluralTooltip: 创建 CLDR 复数键（zero、one、two、few、many、other）
+  l10nPanel.preview: 预览
+  l10nPanel.previewArgsLabel: 示例参数
+  l10nPanel.previewArgsPlaceholder: name=Ada, count=3, g=female
+  l10nPanel.previewLabel: 预览消息
+  l10nPanel.previewTooltip: 使用示例参数预览格式化后的消息
   l10nPanel.remove: 移除
   l10nPanel.removeKeyLabel: 移除键 {key}
   l10nPanel.removeLocaleLabel: 移除语言区域 {locale}

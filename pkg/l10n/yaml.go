@@ -40,7 +40,7 @@ const SchemaComment = "# yaml-language-server: $schema=" + SchemaURL
 //	    one: "{count} coin"
 //	    other: "{count} coins"
 //
-// Templates support plain {name} placeholders (Go default formatting) and locale-aware styled placeholders {name, style} or {name, style, option}, where style is one of number, integer, percent, compact, list, or duration. Numeric styles accept an optional decimal digit count (0-15) and/or "latin" to keep ASCII digits; integer and duration accept "latin"; list accepts "and" or "or". Escaped braces use {{ and }}.
+// Templates support plain {name} placeholders (Go default formatting), locale-aware styled placeholders {name, style} or {name, style, option} (where style is number, integer, percent, compact, list, or duration), inline CLDR plurals {n, plural, [offset:N] =0 {...} one {# ...} other {...}} (where # formats the plural count), select choices {g, select, female {...} male {...} other {...}}, arbitrary nesting of plural and select, and same-locale key references {@other.key} (cycles refused). Numeric styles accept an optional decimal digit count (0-15) and/or "latin" to keep ASCII digits; integer and duration accept "latin"; list accepts "and" or "or". Escaped braces at top level use {{ and }}.
 //
 // ParseYAML decodes it strictly and EncodeYAML writes it back in canonical form with sorted keys, so a table EncodeYAML wrote survives a load and save byte for byte.
 type StringTable struct {
@@ -48,9 +48,9 @@ type StringTable struct {
 	Version int `yaml:"version" schema:"required"`
 	// Locale is the normalized BCP-47 locale tag this table translates (for example "en" or "zh-Hans").
 	Locale string `yaml:"locale" schema:"required,minLength=1"`
-	// Strings maps message keys (such as "menu.play" or "hud.gold") to localized string templates. Placeholders use {name} for default formatting or {name, style[, option]} with style in {number, integer, percent, compact, list, duration}.
+	// Strings maps message keys (such as "menu.play" or "hud.gold") to localized message templates. Templates support {name}, {name, style[, option]} (number, integer, percent, compact, list, duration), inline {n, plural, ... other {...}} with #, {g, select, ... other {...}}, nesting, and {@other.key} references.
 	Strings map[string]string `yaml:"strings,omitempty"`
-	// Plurals maps message keys to CLDR plural form templates (zero, one, two, few, many, other). Templates support the same {name} and {name, style[, option]} placeholder syntax as strings.
+	// Plurals maps message keys to CLDR plural form templates (zero, one, two, few, many, other). Each form supports the same placeholder, inline plural/select, nesting, and {@key} reference syntax as strings.
 	Plurals map[string]PluralForms `yaml:"plurals,omitempty"`
 }
 
@@ -169,7 +169,7 @@ func checkNoStringTableYAMLReferences(n *yaml.Node) error {
 	return nil
 }
 
-// ValidateStringTable checks t against the version 1 string table schema: version == StringTableVersion, canonical BCP-47 locale, valid non-empty keys with no overlap between Strings and Plurals, non-empty PluralForms entries, and valid placeholder styles ({name} or {name, style[, option]} with style in number, integer, percent, compact, list, duration).
+// ValidateStringTable checks t against the version 1 string table schema: version == StringTableVersion, canonical BCP-47 locale, valid non-empty keys with no overlap between Strings and Plurals, non-empty PluralForms entries, valid message template syntax (placeholders, styles, inline plural/select branches with required "other", and {@key} references), and acyclic {@key} references.
 func ValidateStringTable(t *StringTable) error {
 	if t == nil {
 		return errors.New("l10n: nil string table")
@@ -188,8 +188,8 @@ func ValidateStringTable(t *StringTable) error {
 		if err := checkStringTableKey(k); err != nil {
 			return loaderr.Errorf(loaderr.Path("strings", k), "give the entry a non-empty key without surrounding spaces or control characters", "l10n: string table strings: %w", err)
 		}
-		if err := validateTemplatePlaceholders(t.Strings[k]); err != nil {
-			return loaderr.Errorf(loaderr.Path("strings", k), fixPlaceholderStyle, "l10n: string table strings %q: %w", k, err)
+		if _, err := parseMessage(t.Strings[k]); err != nil {
+			return loaderr.Errorf(loaderr.Path("strings", k), fixMessageTemplate, "l10n: string table strings %q: %w", k, err)
 		}
 	}
 	for _, k := range sortedKeys(t.Plurals) {
@@ -208,13 +208,16 @@ func ValidateStringTable(t *StringTable) error {
 			if phErr != nil {
 				return
 			}
-			if err := validateTemplatePlaceholders(tmpl); err != nil {
-				phErr = loaderr.Errorf(loaderr.Path("plurals", k, cat.String()), fixPlaceholderStyle, "l10n: string table plural %q form %q: %w", k, cat, err)
+			if _, err := parseMessage(tmpl); err != nil {
+				phErr = loaderr.Errorf(loaderr.Path("plurals", k, cat.String()), fixMessageTemplate, "l10n: string table plural %q form %q: %w", k, cat, err)
 			}
 		})
 		if phErr != nil {
 			return phErr
 		}
+	}
+	if err := checkStringTableRefCycles(t); err != nil {
+		return err
 	}
 	return nil
 }
@@ -270,22 +273,46 @@ func (c *Catalog) LoadYAML(data []byte) error {
 	if err != nil {
 		return err
 	}
-	return c.ApplyStringTable(t)
+	if err := c.ApplyStringTable(t); err != nil {
+		return loaderr.Locate(err, "", data, fixYAMLStringTable)
+	}
+	return nil
 }
 
-// ApplyStringTable validates t and merges its string and plural entries into c under t.Locale. Nothing is merged when t is invalid.
+// ApplyStringTable validates t and merges its string and plural entries into c under t.Locale. Nothing is merged when t is invalid or introduces a cyclic {@key} reference.
 func (c *Catalog) ApplyStringTable(t *StringTable) error {
 	if err := ValidateStringTable(t); err != nil {
 		return err
 	}
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	tbl := c.tableLocked(t.Locale)
+	incoming := make(map[string]entry, len(t.Strings)+len(t.Plurals))
 	for k, v := range t.Strings {
-		tbl[k] = entry{text: v}
+		pm, err := parseMessage(v)
+		if err != nil {
+			return loaderr.Errorf(loaderr.Path("strings", k), fixMessageTemplate, "l10n: string table strings %q: %w", k, err)
+		}
+		incoming[k] = entry{text: v, parsed: pm}
 	}
 	for k, forms := range t.Plurals {
-		tbl[k] = entry{isPlural: true, plural: forms}
+		pp, err := parsePluralForms(forms)
+		if err != nil {
+			return loaderr.Errorf(loaderr.Path("plurals", k), fixMessageTemplate, "l10n: string table plural %q: %w", k, err)
+		}
+		incoming[k] = entry{isPlural: true, plural: forms, parsedPlural: pp}
+	}
+
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if err := checkMergedEntriesRefCycles(c.tables[t.Locale], incoming, func(key string, isPlural bool) string {
+		if isPlural {
+			return loaderr.Path("plurals", key)
+		}
+		return loaderr.Path("strings", key)
+	}); err != nil {
+		return err
+	}
+	tbl := c.tableLocked(t.Locale)
+	for k, e := range incoming {
+		tbl[k] = e
 	}
 	return nil
 }

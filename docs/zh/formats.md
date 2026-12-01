@@ -521,6 +521,8 @@ plurals:
     other: '{count} coins'
 ```
 
+`strings` 与 `plurals` 中的模板均支持普通 `{name}` 与带样式 `{name, style[, option]}` 占位符、内联 `{n, plural, =0 {...} one {# ...} other {...}}`、`{g, select, ... other {...}}`、嵌套以及同语言 `{@other.key}` 引用；语法错误与循环引用会在加载时被拒绝，并报告文件、键名、行号与列号。
+
 <!-- format: modding -->
 ### 模组清单
 
@@ -3899,6 +3901,8 @@ layouts:
 	"coins": {"zero": "No coins", "one": "{count} coin", "other": "{count} coins"}
 }
 ```
+
+JSON 字符串表与 YAML 字符串表使用相同的模板语法（普通与带样式占位符、可嵌套的内联 `plural`/`select` 分支以及 `{@key}` 键引用），并在加载时严格解析每条模板。
 
 <!-- format: anim3d -->
 ### 片段事件

@@ -93,8 +93,53 @@ func checkCSVHeader(locales []string) error {
 	return nil
 }
 
-// ValidatePlaceholders reports an error unless translated uses exactly the {name} placeholders of source, each as many times. Doubled braces ("{{", "}}") are literal braces, as in Catalog.T.
+// ValidatePlaceholders reports an error unless translated matches source's placeholders.
+// For plain/styled templates without inline plural or select branches, translated must use
+// the exact same placeholders as source, each as many times. For templates with inline
+// plural or select choices, translated must use the same set of placeholder names and select
+// branch keys (allowing different branch counts across locales). Doubled braces ("{{", "}}")
+// are literal braces, as in Catalog.Format.
 func ValidatePlaceholders(source, translated string) error {
+	srcPM, srcErr := parseMessage(source)
+	trPM, trErr := parseMessage(translated)
+	if srcErr == nil && trErr == nil {
+		srcSig := newMessageSignature()
+		srcSig.addParts(srcPM.parts)
+		trSig := newMessageSignature()
+		trSig.addParts(trPM.parts)
+		if srcSig.hasBranching || trSig.hasBranching {
+			for _, ph := range sortedKeys(srcSig.placeholders) {
+				if _, ok := trSig.placeholders[ph]; !ok {
+					return fmt.Errorf("l10n: placeholder {%s} is missing from translation", ph)
+				}
+			}
+			for _, ph := range sortedKeys(trSig.placeholders) {
+				if _, ok := srcSig.placeholders[ph]; !ok {
+					return fmt.Errorf("l10n: unexpected placeholder {%s} in translation", ph)
+				}
+			}
+			selectVars := make(map[string]struct{})
+			for v := range srcSig.selectKeys {
+				selectVars[v] = struct{}{}
+			}
+			for v := range trSig.selectKeys {
+				selectVars[v] = struct{}{}
+			}
+			for _, v := range sortedKeys(selectVars) {
+				for _, sk := range sortedKeys(srcSig.selectKeys[v]) {
+					if _, ok := trSig.selectKeys[v][sk]; !ok {
+						return fmt.Errorf("l10n: select {%s} is missing branch %q", v, sk)
+					}
+				}
+				for _, sk := range sortedKeys(trSig.selectKeys[v]) {
+					if _, ok := srcSig.selectKeys[v][sk]; !ok {
+						return fmt.Errorf("l10n: select {%s} has unexpected branch %q", v, sk)
+					}
+				}
+			}
+			return nil
+		}
+	}
 	want := placeholders(source)
 	got := placeholders(translated)
 	names := make([]string, 0, len(want)+len(got))

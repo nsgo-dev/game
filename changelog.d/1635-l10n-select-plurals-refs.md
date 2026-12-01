@@ -1,0 +1,5 @@
+### Added
+
+- `game/pkg/l10n`: support an ICU MessageFormat subset inside any string or plural template—inline CLDR plurals (`{n, plural, [offset:N] =0 {...} one {# ...} other {...}}` with locale-formatted `#`), select choices (`{g, select, female {...} male {...} other {...}}`), nesting, and same-locale key references (`{@other.key}` with cycle refusal)—with strict load-time parsing reporting file, key, line, and 1-based column (`TemplateError`, `ValidateTemplate`), `Catalog.Format` and `Localizer.Format`, and cross-locale auditing via `CheckMessages` and `CheckMessageRefs` (#1635).
+- `game/pkg/tooling/assetcheck`: report missing or extra placeholders, missing or extra `select` branch keys relative to the base locale, unknown `{@key}` targets, and cross-file `{@key}` cycles during `game check` (#1635).
+- `game/pkg/editor`: add a live message preview bar and per-cell preview readout with sample arguments to the Localization panel (`LocalizationPreview`, `LocalizationPreviewWithSampleArgs`, `SetLocalizationPreviewArgs`, `SetLocalizationPreviewOpen`) (#1635).

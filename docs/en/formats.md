@@ -521,6 +521,8 @@ plurals:
     other: '{count} coins'
 ```
 
+Templates in `strings` and `plurals` support plain `{name}` and styled `{name, style[, option]}` placeholders, inline `{n, plural, =0 {...} one {# ...} other {...}}`, `{g, select, ... other {...}}`, nesting, and same-locale `{@other.key}` references; syntax errors and reference cycles are refused on load with file, key, line, and column.
+
 <!-- format: modding -->
 ### Mod manifest
 
@@ -3899,6 +3901,8 @@ layouts:
 	"coins": {"zero": "No coins", "one": "{count} coin", "other": "{count} coins"}
 }
 ```
+
+JSON string tables use the same template syntax as YAML string tables (plain and styled placeholders, inline `plural` and `select` choices with nesting, and `{@key}` references) and parse every template strictly on load.
 
 <!-- format: anim3d -->
 ### Clip events

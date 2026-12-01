@@ -289,3 +289,68 @@ func TestLocalizationPanelUIAddRemoveLocaleAndKey(t *testing.T) {
 		t.Fatal("l10n-panel still open after Close")
 	}
 }
+
+// #1635: Localization panel previews messages (inline plurals, select choices,
+// nested plural inside select, and {@key} references) with sample arguments and
+// reports template syntax errors in the preview readout.
+func TestLocalizationPanelMessagePreviewWithSampleArgs(t *testing.T) {
+	ed := newTestEditor(t)
+	if err := ed.NewLocalizations("", "en", "zh-Hans"); err != nil {
+		t.Fatalf("NewLocalizations: %v", err)
+	}
+	for _, k := range []string{"item.sword", "quest.reward", "broken"} {
+		if err := ed.AddLocalizationKey(k, false); err != nil {
+			t.Fatalf("AddLocalizationKey(%q): %v", k, err)
+		}
+	}
+	if err := ed.SetLocalizationString("en", "item.sword", "Iron Sword"); err != nil {
+		t.Fatal(err)
+	}
+	if err := ed.SetLocalizationString("zh-Hans", "item.sword", "铁剑"); err != nil {
+		t.Fatal(err)
+	}
+	if err := ed.SetLocalizationString("en", "quest.reward", "{g, select, female {{name} earned {n, plural, =0 {no coins} one {# coin} other {# coins}} and {@item.sword} for her bag} male {{name} earned {n, plural, =0 {no coins} one {# coin} other {# coins}} and {@item.sword} for his bag} other {{name} earned {n, plural, =0 {no coins} one {# coin} other {# coins}} and {@item.sword} for their bag}}"); err != nil {
+		t.Fatal(err)
+	}
+	if err := ed.SetLocalizationString("zh-Hans", "quest.reward", "{g, select, female {{name}获得了{n}枚金币和{@item.sword}} male {{name}获得了{n}枚金币和{@item.sword}} other {{name}获得了{n}枚金币和{@item.sword}}}"); err != nil {
+		t.Fatal(err)
+	}
+	if err := ed.SetLocalizationString("en", "broken", "{n, plural, one {# item}}"); err != nil {
+		t.Fatal(err)
+	}
+
+	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
+		return editor.EditorView(cx, ed)
+	}, nsgotest.Size(1280, 900))
+
+	if app.Exists("id:l10n-preview-bar") {
+		t.Fatal("l10n-preview-bar should be hidden before toggling Preview")
+	}
+
+	// Enable preview and type sample arguments through the panel UI.
+	app.Press("id:l10n-preview-toggle")
+	if !app.Exists("id:l10n-preview-bar") {
+		t.Fatal("l10n-preview-bar did not appear after pressing l10n-preview-toggle")
+	}
+	app.Type("id:l10n-preview-args", "name=Ada, g=female, n=1")
+
+	if got, want := app.Find("id:l10n-preview-en-quest.reward").Text, "Ada earned 1 coin and Iron Sword for her bag"; got != want {
+		t.Errorf("en preview = %q, want %q", got, want)
+	}
+	if got, want := app.Find("id:l10n-preview-zh-Hans-quest.reward").Text, "Ada获得了1枚金币和铁剑"; got != want {
+		t.Errorf("zh-Hans preview = %q, want %q", got, want)
+	}
+
+	// Syntax error shows directly in the preview readout with column info.
+	brokenText := app.Find("id:l10n-preview-en-broken").Text
+	if !bytes.Contains([]byte(brokenText), []byte(`missing required "other" branch`)) {
+		t.Errorf("broken preview = %q, want missing other branch error", brokenText)
+	}
+
+	// Changing sample arguments live-updates the preview.
+	app.Post(func() { ed.SetLocalizationPreviewArgs("name=Bram, g=male, n=3") })
+	app.Settle()
+	if got, want := app.Find("id:l10n-preview-en-quest.reward").Text, "Bram earned 3 coins and Iron Sword for his bag"; got != want {
+		t.Errorf("updated en preview = %q, want %q", got, want)
+	}
+}

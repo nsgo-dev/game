@@ -503,6 +503,76 @@ strings:
 	}
 }
 
+func TestCheckReportsMessagePlaceholderSelectAndRefMismatches(t *testing.T) {
+	enTable := `version: 1
+locale: en
+strings:
+  item.sword: Iron Sword
+  loot: '{player} found {coins, plural, =0 {no coins} one {# coin} other {# coins}} and {gems, plural, one {# gem} other {# gems}}'
+  team: '{g, select, female {{name} joined her team} male {{name} joined his team} other {{name} joined their team}}'
+  req: 'Requires {@item.sword}'
+`
+	jaTable := `version: 1
+locale: ja
+strings:
+  item.sword: 鉄の剣
+  loot: '{player}はコイン{coins}枚と宝石{gems}個を見つけた'
+  team: '{g, select, female {{name}が参加} male {{name}が参加} other {{name}が参加}}'
+  req: '必要: {@item.sword}'
+`
+	frTable := `version: 1
+locale: fr
+strings:
+  loot: '{player} a trouvé {coins, plural, one {# pièce} other {# pièces}} et {bonus}'
+  team: '{g, select, female {{name} a rejoint} neuter {{name} a rejoint} other {{name} a rejoint}}'
+  req: 'Nécessite {@item.unknown}'
+`
+	fsys := fstest.MapFS{
+		"locales/en.yaml": {Data: []byte(enTable)},
+		"locales/ja.yaml": {Data: []byte(jaTable)},
+		"locales/fr.yaml": {Data: []byte(frTable)},
+	}
+
+	report, err := assetcheck.Check(fsys)
+	if err != nil {
+		t.Fatalf("Check: %v", err)
+	}
+	var lines []string
+	for _, p := range report.Problems {
+		lines = append(lines, p.String())
+	}
+	joined := strings.Join(lines, "\n")
+
+	wants := []string{
+		`locales/fr.yaml:4: string "loot" (locale "fr"): extra placeholder "bonus" (not in locale "en")`,
+		`locales/fr.yaml:4: string "loot" (locale "fr"): missing placeholder "gems" (present in locale "en")`,
+		`locales/fr.yaml:5: string "team" (locale "fr"): select "g" has extra key "neuter" (not in locale "en")`,
+		`locales/fr.yaml:5: string "team" (locale "fr"): select "g" is missing key "male" (present in locale "en")`,
+		`locales/fr.yaml:6: string "req" (locale "fr"): references unknown key "item.unknown"`,
+	}
+	if len(report.Problems) != len(wants) {
+		t.Fatalf("got %d problems, want %d:\n%s", len(report.Problems), len(wants), joined)
+	}
+	for _, w := range wants {
+		if !strings.Contains(joined, w) {
+			t.Errorf("missing expected problem %q in:\n%s", w, joined)
+		}
+	}
+
+	// Cross-file {@key} reference cycle in the same locale is also caught.
+	cycleFS := fstest.MapFS{
+		"locales/en_a.yaml": {Data: []byte("version: 1\nlocale: en\nstrings:\n  a: '{@b}'\n")},
+		"locales/en_b.yaml": {Data: []byte("version: 1\nlocale: en\nstrings:\n  b: '{@a}'\n")},
+	}
+	cycleRep, err := assetcheck.Check(cycleFS)
+	if err != nil {
+		t.Fatalf("Check(cycle): %v", err)
+	}
+	if len(cycleRep.Problems) != 1 || !strings.Contains(cycleRep.Problems[0].Message, "cyclic message reference a -> b -> a") {
+		t.Fatalf("cycle problems = %v, want 1 cyclic reference problem", cycleRep.Problems)
+	}
+}
+
 func TestCheckScreenAnimations(t *testing.T) {
 	validScreen := []byte(`version: 1
 name: reward

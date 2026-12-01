@@ -30,8 +30,6 @@ func (p Placeholder) Canonical() string {
 	return p.Name + ", " + p.Style + ", " + p.Option
 }
 
-const fixPlaceholderStyle = `use plain {name} or {name, style[, option]} with style number, integer, percent, compact, list, or duration`
-
 func parsePlaceholder(raw string) (Placeholder, error) {
 	if !strings.ContainsRune(raw, ',') {
 		return Placeholder{Name: raw}, nil
@@ -131,63 +129,17 @@ func parseDecimalCount(tok string) (int, bool) {
 	return n, true
 }
 
-// ParsePlaceholders extracts and validates every placeholder in tmpl using the
-// same brace rules as Catalog.T and StripPlaceholders. Doubled braces ("{{", "}}")
-// are literal braces; unclosed braces are treated as literal text.
+// ParsePlaceholders parses tmpl as a message template and returns every plain
+// ({name}) and styled ({name, style[, option]}) placeholder found in tmpl,
+// including placeholders nested inside inline plural and select branches.
 func ParsePlaceholders(tmpl string) ([]Placeholder, error) {
-	if !strings.ContainsRune(tmpl, '{') {
-		return nil, nil
+	pm, err := parseMessage(tmpl)
+	if err != nil {
+		return nil, err
 	}
 	var out []Placeholder
-	for i := 0; i < len(tmpl); {
-		switch tmpl[i] {
-		case '{':
-			if i+1 < len(tmpl) && tmpl[i+1] == '{' {
-				i += 2
-				continue
-			}
-			end := placeholderClosingBrace(tmpl, i)
-			if end > i+1 {
-				ph, err := parsePlaceholder(tmpl[i+1 : end])
-				if err != nil {
-					return nil, err
-				}
-				out = append(out, ph)
-				i = end + 1
-				continue
-			}
-			i++
-		case '}':
-			if i+1 < len(tmpl) && tmpl[i+1] == '}' {
-				i += 2
-				continue
-			}
-			i++
-		default:
-			i++
-		}
-	}
+	collectFormattingPlaceholders(pm.parts, &out)
 	return out, nil
-}
-
-// placeholderClosingBrace finds the index of '}' closing a placeholder starting
-// at tmpl[open] == '{', returning -1 if a nested '{', newline, or end of string
-// comes first.
-func placeholderClosingBrace(tmpl string, open int) int {
-	for j := open + 1; j < len(tmpl); j++ {
-		switch tmpl[j] {
-		case '}':
-			return j
-		case '{', '\n', '\r':
-			return -1
-		}
-	}
-	return -1
-}
-
-func validateTemplatePlaceholders(tmpl string) error {
-	_, err := ParsePlaceholders(tmpl)
-	return err
 }
 
 func placeholderNumberOptions(opt string, defaultLatin bool) []NumberOption {

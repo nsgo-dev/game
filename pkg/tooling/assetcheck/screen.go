@@ -89,12 +89,13 @@ func (c *checker) loadLocaleTables(yamlFiles []string) {
 			}
 		}
 	}
-	c.checkLocalePlaceholderStyles()
+	c.checkLocaleMessages()
 }
 
-// checkLocalePlaceholderStyles reports any key whose placeholder style differs
-// between locales (or between forms of the same plural key) within a project.
-func (c *checker) checkLocalePlaceholderStyles() {
+// checkLocaleMessages reports cross-locale placeholder style mismatches,
+// missing or extra placeholders and select branch keys relative to the base
+// locale, and broken or cyclic {@key} references across a project's tables.
+func (c *checker) checkLocaleMessages() {
 	for _, pl := range c.localeTables {
 		if len(pl.files) == 0 {
 			continue
@@ -103,8 +104,10 @@ func (c *checker) checkLocalePlaceholderStyles() {
 		for _, f := range pl.files {
 			tables = append(tables, f.table)
 		}
-		mismatches := l10n.CheckPlaceholderStyles(tables...)
-		if len(mismatches) == 0 {
+		styleMismatches := l10n.CheckPlaceholderStyles(tables...)
+		msgMismatches := l10n.CheckMessages(tables...)
+		refIssues := l10n.CheckMessageRefs(tables...)
+		if len(styleMismatches) == 0 && len(msgMismatches) == 0 && len(refIssues) == 0 {
 			continue
 		}
 		type parsedFile struct {
@@ -118,34 +121,74 @@ func (c *checker) checkLocalePlaceholderStyles() {
 			_ = yaml.Unmarshal(f.data, &root)
 			parsed[i] = parsedFile{file: f, root: root, lines: yamlLineCount(f.data)}
 		}
-		findLocation := func(m l10n.PlaceholderStyleMismatch) (string, int) {
+		findLocation := func(locale, key string, isPlural bool, cat string) (string, int) {
 			for i := len(parsed) - 1; i >= 0; i-- {
 				pf := parsed[i]
-				if pf.file.table.Locale != m.Locale {
+				if pf.file.table.Locale != locale {
 					continue
 				}
-				if m.IsPlural {
-					if _, ok := pf.file.table.Plurals[m.Key]; ok {
-						line := min(yamlLine(&pf.root, []string{"plurals", m.Key, m.PluralCategory.String()}), pf.lines)
+				if isPlural {
+					if _, ok := pf.file.table.Plurals[key]; ok {
+						steps := []string{"plurals", key}
+						if cat != "" {
+							steps = append(steps, cat)
+						}
+						line := min(yamlLine(&pf.root, steps), pf.lines)
 						return pf.file.path, line
 					}
 				} else {
-					if _, ok := pf.file.table.Strings[m.Key]; ok {
-						line := min(yamlLine(&pf.root, []string{"strings", m.Key}), pf.lines)
+					if _, ok := pf.file.table.Strings[key]; ok {
+						line := min(yamlLine(&pf.root, []string{"strings", key}), pf.lines)
 						return pf.file.path, line
 					}
 				}
 			}
 			return pl.files[0].path, 0
 		}
-		for _, m := range mismatches {
-			p, line := findLocation(m)
+		for _, m := range styleMismatches {
+			p, line := findLocation(m.Locale, m.Key, m.IsPlural, m.PluralCategory.String())
 			if m.IsPlural {
 				c.problem(p, line, "plural %q form %q (locale %q): placeholder %q uses style %q, want %q (from locale %q)",
 					m.Key, m.PluralCategory, m.Locale, m.Placeholder, l10n.DisplayStyle(m.Style), l10n.DisplayStyle(m.BaseStyle), m.BaseLocale)
 			} else {
 				c.problem(p, line, "string %q (locale %q): placeholder %q uses style %q, want %q (from locale %q)",
 					m.Key, m.Locale, m.Placeholder, l10n.DisplayStyle(m.Style), l10n.DisplayStyle(m.BaseStyle), m.BaseLocale)
+			}
+		}
+		for _, m := range msgMismatches {
+			p, line := findLocation(m.Locale, m.Key, m.IsPlural, "")
+			kindWord := "string"
+			if m.IsPlural {
+				kindWord = "plural"
+			}
+			switch m.Kind {
+			case l10n.MismatchMissingPlaceholder:
+				c.problem(p, line, "%s %q (locale %q): missing placeholder %q (present in locale %q)",
+					kindWord, m.Key, m.Locale, m.Placeholder, m.BaseLocale)
+			case l10n.MismatchExtraPlaceholder:
+				c.problem(p, line, "%s %q (locale %q): extra placeholder %q (not in locale %q)",
+					kindWord, m.Key, m.Locale, m.Placeholder, m.BaseLocale)
+			case l10n.MismatchMissingSelectKey:
+				c.problem(p, line, "%s %q (locale %q): select %q is missing key %q (present in locale %q)",
+					kindWord, m.Key, m.Locale, m.Placeholder, m.SelectKey, m.BaseLocale)
+			case l10n.MismatchExtraSelectKey:
+				c.problem(p, line, "%s %q (locale %q): select %q has extra key %q (not in locale %q)",
+					kindWord, m.Key, m.Locale, m.Placeholder, m.SelectKey, m.BaseLocale)
+			}
+		}
+		for _, ri := range refIssues {
+			p, line := findLocation(ri.Locale, ri.Key, ri.IsPlural, "")
+			kindWord := "string"
+			if ri.IsPlural {
+				kindWord = "plural"
+			}
+			switch ri.Kind {
+			case l10n.RefIssueMissingTarget:
+				c.problem(p, line, "%s %q (locale %q): references unknown key %q",
+					kindWord, ri.Key, ri.Locale, ri.Target)
+			case l10n.RefIssueCycle:
+				c.problem(p, line, "%s %q (locale %q): cyclic message reference %s",
+					kindWord, ri.Key, ri.Locale, strings.Join(ri.Cycle, " -> "))
 			}
 		}
 	}

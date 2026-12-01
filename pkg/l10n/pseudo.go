@@ -5,8 +5,16 @@ import (
 	"unicode/utf8"
 )
 
-// PseudoLocale returns text with its Latin vowels replaced by accented capitals and the result wrapped in brackets, for spotting hard-coded strings, missing glyphs and clipped text in UI review. Interpolation placeholders such as {name} and the escaped braces {{ and }} are copied unchanged, using the same rules as Catalog.T, so the result still substitutes its parameters.
+// PseudoLocale returns text with its Latin vowels replaced by accented capitals and the result wrapped in brackets, for spotting hard-coded strings, missing glyphs and clipped text in UI review. Placeholders ({name}, {name, style[, option]}), key references ({@key}), inline plural/select syntax and selectors, #, and the escaped braces {{ and }} are preserved so the result still evaluates with Catalog.Format, while literal text inside plural and select branches is pseudolocalized.
 func PseudoLocale(text string) string {
+	if pm, err := parseMessage(text); err == nil {
+		var b strings.Builder
+		b.Grow(len(text) * 2)
+		b.WriteByte('[')
+		pseudoMessageParts(pm.parts, false, &b)
+		b.WriteByte(']')
+		return b.String()
+	}
 	var b strings.Builder
 	b.Grow(len(text) * 2)
 	b.WriteByte('[')
