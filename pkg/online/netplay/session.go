@@ -602,6 +602,7 @@ type sessionTable struct {
 	idle            time.Duration // UDP only; zero disables idle drops
 	maxPeers        int
 	sessions        map[PeerID]*session
+	reserved        map[PeerID]bool // IDs held by in-process peers (such as ListenHost), skipped by reserve()
 	byAccount       map[string]*session // non-empty account -> live or grace-period session (never pending)
 	events          fifo[PeerEvent]
 	draining        bool
@@ -684,13 +685,27 @@ func (t *sessionTable) reserve() (PeerID, bool) {
 	if len(t.sessions) >= t.maxPeers {
 		return 0, false
 	}
-	for t.next == 0 || t.next == t.serverID || t.sessions[t.next] != nil {
+	for t.next == 0 || t.next == t.serverID || t.sessions[t.next] != nil || t.reserved[t.next] {
 		t.next++
 	}
 	id := t.next
 	t.next++
 	t.sessions[id] = &session{id: id, pending: true}
 	return id, true
+}
+
+// reserveID allocates and permanently reserves an unused PeerID for an in-process peer (such as ListenHost's local player) so remote handshakes never collide with it.
+func (t *sessionTable) reserveID() PeerID {
+	for t.next == 0 || t.next == t.serverID || t.sessions[t.next] != nil || t.reserved[t.next] {
+		t.next++
+	}
+	id := t.next
+	t.next++
+	if t.reserved == nil {
+		t.reserved = make(map[PeerID]bool)
+	}
+	t.reserved[id] = true
+	return id
 }
 
 // commit turns a reserved ID into a connected session bound to account (empty for anonymous).

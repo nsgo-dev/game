@@ -112,7 +112,7 @@ game 是用纯 Go 编写的 [NSGo](https://nsgo.dev/zh/) 应用 2D 与 3D 游戏
 | `records` | `github.com/nsgo-dev/game/pkg/online/records` | [records](records.md) | 按所有者、集合和键存储的服务器权威 JSON 记录：乐观版本、读取权限与全有或全无的事务 |
 | `social` | `github.com/nsgo-dev/game/pkg/online/social` | [social](social.md) | 服务器端社交核心：好友与屏蔽关系、带角色的群组、可交接队长的队伍，以及带审核与保留期限的聊天频道 |
 | `realtime` | `github.com/nsgo-dev/game/pkg/online/realtime` | [social](social.md#实时通知) | 发给账号的通知：在线订阅者实时收到，持久通知在离线期间保留为历史 |
-| `lan` | `github.com/nsgo-dev/game/pkg/online/lan` | [netplay](netplay.md) | 局域网游戏广告：校验玩家人数，并为发现协议生成确定性的 TXT 元数据 |
+| `lan` | `github.com/nsgo-dev/game/pkg/online/lan` | [lan](lan.md) | 基于 DNS-SD 的局域网游戏发布与发现（`Advertise`、`Browse`、TXT 实时刷新）、校验后的 `Game` 元数据与 Web 端 `ErrDiscoveryUnavailable` |
 | `portmap` | `github.com/nsgo-dev/game/pkg/online/portmap` | [portmap](portmap.md) | 玩家自建服务器的网关端口映射契约，按目标接入 UPnP、NAT-PMP 或 PCP 提供方 |
 | `antiaddiction` | `github.com/nsgo-dev/game/pkg/online/antiaddiction` | [在中国大陆发布](shipping-china.md) | 中国大陆未成年人按年龄段的游戏时段与消费上限，使用服务器时钟和节假日历 |
 | `inventory` | `github.com/nsgo-dev/game/pkg/inventory` | [inventory](inventory.md) | YAML 道具定义、可堆叠的格子容器、带类型的装备槽与存档快照 |

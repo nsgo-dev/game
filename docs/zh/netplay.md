@@ -18,6 +18,7 @@ import "github.com/nsgo-dev/game/pkg/online/netplay"
 | `UDPTransport` | `ListenUDP` + `AddPeerKey` / `AddPeer` | 原生平台点对点不可靠与按序丢旧数据报，双方事先知道彼此地址：`AddPeerKey` 使用预共享密钥做认证加密，普通 `AddPeer` 不加密、不认证，仅用于局域网与测试。以 `ErrUnsupportedChannel` 拒绝可靠通道。 |
 | `Relay` / `RelayTransport` | `NewRelay`、`NewRelayTransport` | 彼此无法直连的玩家之间的点对点会话：每人通过 WebTransport、WebSocket 或 UDP 连接中继，中继只在同一会话的成员之间转发（见[服务端指南](gameserver.md#点对点中继)）。 |
 | `LoopbackHub` / `LoopbackTransport` | `NewLoopbackHub` + `AddPeer` | 内存内确定性测试，可配置 `Latency`、`Jitter`、`LossRate`、`DuplicateRate`、`Channels` 与 `Seed`。 |
+| `ListenHost` / `ListenServerTransport` / `ListenLocalTransport` | `NewListenHost` | 包装任意服务端 `Transport`（`UDPServer`、`WebSocketServer`、`WebTransportServer` 或回环），在进程内加入本地房主对等端，让房主直接在自己的服务端上游玩且无本地套接字开销。 |
 
 `UDPServer` 与 `UDPClient` 已在 UDP 上原生实现端到端可靠有序通道（`ChannelReliableOrdered` 及额外可靠车道），采用累计确认 + 64 位选择性确认（SACK）与 RFC 6298 重传超时，因此 `LockstepSession` 与 `RollbackSession` 可以直接运行在 `UDPServer`/`UDPClient` 上而无需经过中继。原始点对点 `UDPTransport` 不做重传，仍会以 `ErrUnsupportedChannel` 拒绝可靠通道。UDP 会话和 relay 的可靠层目前都不做节流或合并：每个数据报都会立即发出，只受可靠窗口、MTU 分片与收件箱上限约束。[`Pacer`](#拥塞节流与捎带确认) 是这项工作的基础组件。
 
@@ -694,7 +695,29 @@ go tool game net stats session.capture.jsonl
 
 如需在游戏运行时以零每帧分配的方式查看实时流量，可用 `gamedebug.NewNetMonitor` 包装传输并将 `mon.Snapshot` 传入 `gamedebug.Options.Net`。浮层面板会借助复用的 `wire` 编解码缓冲区展示各通道与各对等端的字节率与包率、`InboxStats` 计数器以及最近解码的若干消息类型。详见 [gamedebug](gamedebug.md#网络检查面板)。
 
-局域网发现集成可使用 `lan.Game` 广告，并通过确定性的 TXT 元数据发布名称、版本、玩家数和密码状态。
+## 监听主机（边开服边游玩）
+
+`netplay.NewListenHost(srv)` 包装任意服务端 `Transport`（`UDPServer`、`WebSocketServer`、`WebTransportServer` 或 `LoopbackTransport`），在进程内为房主玩家添加一个对等端，沿用服务端的通道配置、收件队列上限以及 `PeerJoined`/`PeerLeft` 事件。对于 `UDPServer`、`WebSocketServer` 和 `WebTransportServer`，本地玩家的 `PeerID` 会在服务端的会话表中预留，远端握手永远不会与之冲突。
+
+- 将 `host.Server()` 传入 `NewServerWorld`、`NewRouter`、`NewLockstepSession` 或 `NewRollbackSession`。其 `Peers()` 同时包含本地玩家和所有已连接的远端客户端，`Recv()` 在本地与远端队列之间交替取包，避免任一侧饿死。
+- 将 `host.Local()` 与 `host.ServerID()` 传入 `NewClientWorld` 或 `NewRouter`，房主即可走与远端客户端完全一致的客户端代码路径，且无需本地套接字和握手开销。
+- 关闭 `host`、`host.Local()` 或 `host.Server()` 会干净地结束对局：本地玩家触发 `PeerLeft`，若底层服务端支持 `Kick`，会先以 `"host left"` 断开所有已连接的远端客户端（使远端 UDP 与 WebSocket 客户端立即感知对局结束，无需等待空闲超时），随后关闭底层服务端。
+
+```go
+srv, err := netplay.ListenUDPServer(":0", 1, netplay.Auth{})
+if err != nil {
+	return
+}
+host := netplay.NewListenHost(srv)
+defer func() { _ = host.Close() }()
+
+world := netplay.NewServerWorld(host.Server())
+local := netplay.NewClientWorld(host.Local(), host.ServerID())
+_ = world.Step(1)
+local.Poll()
+```
+
+将 `NewListenHost` 与 [`pkg/online/lan`](lan.md) 配合使用，即可通过 DNS-SD 广播监听主机，让同一局域网下的玩家无需输入地址直接发现并加入对局。
 
 ## 复制实体布局文件
 

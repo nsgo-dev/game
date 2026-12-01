@@ -885,6 +885,18 @@ func (s *WebSocketServer) SetCompression(cfg CompressionConfig) error {
 	return nil
 }
 
+func (s *WebSocketServer) channelConfig() ChannelConfig {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.channels
+}
+
+func (s *WebSocketServer) reserveLocalPeer() PeerID {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.table.reserveID()
+}
+
 // normalizeOrigins checks every allowed Origin and stores it as scheme://host, so an entry that names more than an Origin is refused at start-up instead of silently denying every upgrade.
 func normalizeOrigins(origins []string) ([]string, error) {
 	out := make([]string, 0, len(origins))

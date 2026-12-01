@@ -112,7 +112,7 @@ The loop, input actions, sound, assets and scene switching are shared by both 2D
 | `records` | `github.com/nsgo-dev/game/pkg/online/records` | [records](records.md) | Server-authoritative JSON records per owner, collection and key: optimistic versions, read permissions and all-or-nothing transactions |
 | `social` | `github.com/nsgo-dev/game/pkg/online/social` | [social](social.md) | Server-side social cores: friend and block graph, groups with roles, parties with leader handover, and chat channels with moderation and retention |
 | `realtime` | `github.com/nsgo-dev/game/pkg/online/realtime` | [social](social.md#realtime-notifications) | Notifications to accounts: live delivery to online subscribers and persistent history kept while offline |
-| `lan` | `github.com/nsgo-dev/game/pkg/online/lan` | [netplay](netplay.md) | LAN game advertisements with validated player counts and deterministic TXT metadata for discovery |
+| `lan` | `github.com/nsgo-dev/game/pkg/online/lan` | [lan](lan.md) | LAN game discovery over DNS-SD (`Advertise`, `Browse`, live TXT refresh) with validated `Game` metadata and `ErrDiscoveryUnavailable` on web |
 | `portmap` | `github.com/nsgo-dev/game/pkg/online/portmap` | [portmap](portmap.md) | Gateway port-mapping contract for player-hosted servers, with providers for UPnP, NAT-PMP or PCP plugged in per target |
 | `antiaddiction` | `github.com/nsgo-dev/game/pkg/online/antiaddiction` | [shipping in China](shipping-china.md) | Mainland China minor play windows and spending caps by age band, on the server's clock and holiday calendar |
 | `inventory` | `github.com/nsgo-dev/game/pkg/inventory` | [inventory](inventory.md) | Item definitions in YAML, stacking slot containers, typed equipment slots and save snapshots |

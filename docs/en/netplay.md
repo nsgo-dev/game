@@ -18,6 +18,7 @@ Every transport implements the same non-blocking `Transport` interface (`Send`, 
 | `UDPTransport` | `ListenUDP` + `AddPeerKey` / `AddPeer` | Native peer-to-peer unreliable and sequenced datagrams between endpoints that know each other's addresses: `AddPeerKey` authenticates and encrypts with a pre-shared key; plain `AddPeer` is unauthenticated for LAN use and tests. Refuses reliable channels with `ErrUnsupportedChannel`. |
 | `Relay` / `RelayTransport` | `NewRelay`, `NewRelayTransport` | Peer-to-peer sessions between players who cannot reach each other: each connects to a relay over WebTransport, WebSocket, or UDP, and the relay forwards between members of the same session (see [the server guide](gameserver.md#peer-to-peer-relay)). |
 | `LoopbackHub` / `LoopbackTransport` | `NewLoopbackHub` + `AddPeer` | In-memory deterministic tests with configurable `Latency`, `Jitter`, `LossRate`, `DuplicateRate`, `Channels`, and `Seed`. |
+| `ListenHost` / `ListenServerTransport` / `ListenLocalTransport` | `NewListenHost` | Wraps any server `Transport` (`UDPServer`, `WebSocketServer`, `WebTransportServer`, or loopback) with an in-process local player peer so the host plays on its own server with no socket overhead. |
 
 `UDPServer` and `UDPClient` support `ChannelReliableOrdered` (plus extra reliable lanes) directly over UDP using cumulative and 64-bit selective acknowledgements with an RFC 6298 retransmission timeout, so `LockstepSession` and `RollbackSession` run directly on `UDPServer`/`UDPClient` without a relay. Raw peer-to-peer `UDPTransport` has no retransmission and still refuses reliable channels with `ErrUnsupportedChannel`. Neither UDP sessions nor the relay's reliable layer pace or coalesce yet: every datagram leaves at once, bounded by the reliable window, MTU fragmentation, and inbox limits. [`Pacer`](#congestion-pacing-and-piggyback-acknowledgements) is the building block for that work.
 
@@ -694,7 +695,29 @@ go tool game net stats session.capture.jsonl
 
 For live in-game inspection without per-frame allocations, wrap your transport with `gamedebug.NewNetMonitor` and pass `mon.Snapshot` to `gamedebug.Options.Net`. The overlay panel displays bytes/s and packets/s per channel and per peer, `InboxStats` counters (queued, dropped, refused, warnings), and the most recent decoded message types using reused `wire` codec buffers. See [gamedebug](gamedebug.md#network-inspector).
 
-LAN discovery integrations can use `lan.Game` advertisements with deterministic TXT metadata for name, version, player count and password presence.
+## Listen host (host and play)
+
+`netplay.NewListenHost(srv)` wraps any server `Transport` (`UDPServer`, `WebSocketServer`, `WebTransportServer`, or `LoopbackTransport`) and adds an in-process peer for the hosting player with the server's channel rules, inbox limits, and `PeerJoined`/`PeerLeft` events. For `UDPServer`, `WebSocketServer`, and `WebTransportServer`, the local player's `PeerID` is reserved in the server's session table so remote handshakes never collide with it.
+
+- Pass `host.Server()` to `NewServerWorld`, `NewRouter`, `NewLockstepSession`, or `NewRollbackSession`. Its `Peers()` merges the local player with every remote client, and `Recv()` alternates between local and remote queues so neither side can starve the other.
+- Pass `host.Local()` to `NewClientWorld` or `NewRouter` using `host.ServerID()` so the host runs the exact same client code path as remote players with no local socket or handshake overhead.
+- Closing `host`, `host.Local()`, or `host.Server()` ends the match cleanly: the local peer emits `PeerLeft`, connected remote clients are disconnected via `Kick(peer, "host left")` when the wrapped server supports `Kick` (so remote UDP and WebSocket clients observe the match ending immediately rather than waiting for an idle timeout), and the wrapped server closes.
+
+```go
+srv, err := netplay.ListenUDPServer(":0", 1, netplay.Auth{})
+if err != nil {
+	return
+}
+host := netplay.NewListenHost(srv)
+defer func() { _ = host.Close() }()
+
+world := netplay.NewServerWorld(host.Server())
+local := netplay.NewClientWorld(host.Local(), host.ServerID())
+_ = world.Step(1)
+local.Poll()
+```
+
+Pair `NewListenHost` with [`pkg/online/lan`](lan.md) to advertise the listen server over DNS-SD and let players on the same local network discover and join without typing an address.
 
 ## Replication entity layout files
 
