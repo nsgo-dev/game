@@ -358,9 +358,9 @@ func (m *Manager) SwitchWhenLoaded(g Loader, next func() *Controller, transition
 		m.Switch(ctrl, transition)
 	})
 	if m.loadGen == gen && m.pendingGroup == g {
-		var watch *core.Scope
 		m.cx.Run(func() {
-			watch = m.cx.Child()
+			watch := m.cx.Child()
+			m.loadWatchScope = watch
 			watch.Run(func() {
 				watch.Effect(func() {
 					loading := g.Loading()
@@ -372,7 +372,6 @@ func (m *Manager) SwitchWhenLoaded(g Loader, next func() *Controller, transition
 				})
 			})
 		})
-		m.loadWatchScope = watch
 	}
 }
 

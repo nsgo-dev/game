@@ -235,9 +235,9 @@ normalMap:
   texture: textures/stone_n.png
 `
 	fsys := fstest.MapFS{
-		"tiles/cave.tileset.yaml":     &fstest.MapFile{Data: []byte(tilesetYAML)},
-		"maps/dungeon.tsj":            &fstest.MapFile{Data: []byte(tiledTSJ)},
-		"maps/level1.tmj":             &fstest.MapFile{Data: []byte(tiledTMJ)},
+		"tiles/cave.tileset.yaml":       &fstest.MapFile{Data: []byte(tilesetYAML)},
+		"maps/dungeon.tsj":              &fstest.MapFile{Data: []byte(tiledTSJ)},
+		"maps/level1.tmj":               &fstest.MapFile{Data: []byte(tiledTMJ)},
 		"materials/stone.material.yaml": &fstest.MapFile{Data: []byte(materialYAML)},
 	}
 
@@ -333,5 +333,29 @@ layers:
 	}
 	if _, err := sceneformat.Dependencies(docA, sceneformat.FSScenes{FS: cycleFS}); err == nil || !strings.Contains(err.Error(), "cycle") {
 		t.Fatalf("Dependencies cycle err = %v, want cycle error", err)
+	}
+
+	// Path traversal inside Tiled map returns error.
+	traversalFS := fstest.MapFS{
+		"maps/bad.tmj": &fstest.MapFile{Data: []byte(`{
+  "width": 1,
+  "height": 1,
+  "tilewidth": 16,
+  "tileheight": 16,
+  "tilesets": [{"firstgid": 1, "source": "../../escape.tsj"}],
+  "layers": [{"name": "floor", "type": "tilelayer", "width": 1, "height": 1, "data": [1], "visible": true, "opacity": 1}]
+}`)},
+	}
+	traversalDoc, err := sceneformat.Parse([]byte(`version: 2
+layers:
+  - name: world
+    tilemap:
+      source: maps/bad.tmj
+`))
+	if err != nil {
+		t.Fatalf("Parse traversal scene: %v", err)
+	}
+	if _, err := sceneformat.Dependencies(traversalDoc, sceneformat.FSAssets{FS: traversalFS}); err == nil || !strings.Contains(err.Error(), "outside project root") {
+		t.Fatalf("Dependencies path traversal err = %v, want outside project root error", err)
 	}
 }

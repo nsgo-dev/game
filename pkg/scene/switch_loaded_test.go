@@ -314,3 +314,39 @@ func TestManagerReloadImmediateTransitionAndStack(t *testing.T) {
 		t.Fatalf("after transition Reload: events = %q, want %q", got, want2)
 	}
 }
+
+type idleLoader struct {
+	name string
+}
+
+func (l *idleLoader) Name() string            { return l.name }
+func (l *idleLoader) Load(onDone func(error)) {}
+func (l *idleLoader) Progress() float64       { return 0 }
+func (l *idleLoader) Loading() bool           { return false }
+func (l *idleLoader) Done() bool              { return false }
+func (l *idleLoader) Err() error              { return nil }
+
+func TestManagerSwitchWhenLoadedIdleLoaderCancelsCleanly(t *testing.T) {
+	var mgr *scene.Manager
+	base := &scene.Controller{}
+	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
+		mgr = scene.NewManager(cx)
+		mgr.Switch(base, nil)
+		return mgr.View(scene.HostOptions{})
+	})
+
+	app.Post(func() {
+		mgr.SwitchWhenLoaded(&idleLoader{name: "idle"}, func() *scene.Controller {
+			t.Error("next should not be called for idle loader")
+			return &scene.Controller{}
+		}, nil)
+	})
+	app.Settle()
+
+	if mgr.Loading() || mgr.LoadingGroup() != nil {
+		t.Fatalf("expected idle loader to cancel pending switch cleanly: Loading=%v", mgr.Loading())
+	}
+	if mgr.Current() != base {
+		t.Fatal("current scene changed unexpectedly")
+	}
+}

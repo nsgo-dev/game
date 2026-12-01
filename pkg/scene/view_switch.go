@@ -296,16 +296,26 @@ func (m *Manager) entryStyle(id uint64) core.Style {
 		}
 	}
 	inOld, oldIdx := false, -1
-	if !inNew {
-		for i, ms := range m.trans.old {
-			if ms != nil && ms.id == id {
-				inOld, oldIdx = true, i
-				break
-			}
+	for i, ms := range m.trans.old {
+		if ms != nil && ms.id == id {
+			inOld, oldIdx = true, i
+			break
 		}
 	}
 	if !inOld && !inNew {
 		return hiddenFillStyle()
+	}
+	// A scene shared between old and new stacks (such as an underlying base scene
+	// during Reload on a stacked overlay) stays mounted and visible at full opacity
+	// throughout the transition.
+	if inOld && inNew {
+		if oldIdx < visibleStackStart(m.trans.old) && newIdx < visibleStackStart(m.stack) {
+			return hiddenFillStyle()
+		}
+		st := fillStyle()
+		st.Visibility = core.VisibilityVisible
+		st.PointerEvents = core.PointerEventsNone
+		return st
 	}
 	if inOld && oldIdx < visibleStackStart(m.trans.old) {
 		return hiddenFillStyle()

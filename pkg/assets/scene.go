@@ -21,12 +21,38 @@ import (
 	"github.com/nsgo-dev/nsgo/core"
 )
 
+type sceneSpecData struct {
+	scenes   sceneformat.SceneResolver
+	depKind  string
+	depPath  string
+	sceneURI string
+}
+
 type scenePlan struct {
 	specName string
 	sceneURI string
 	scenes   sceneformat.SceneResolver
 	resolved *sceneformat.SceneDoc
 	depSpecs []string
+}
+
+type groupSceneState struct {
+	g         *Group
+	scenes    map[string]*sceneformat.BuiltScene
+	plans     map[string]*scenePlan
+	files     map[string][]byte
+	materials map[string]*resource.Material
+	particles map[string]particles.Config
+	skeletons map[string]*skeletal.SkeletonData
+}
+
+func (g *Group) ensureSceneState() *groupSceneState {
+	if st, ok := g.scene.(*groupSceneState); ok && st != nil {
+		return st
+	}
+	st := &groupSceneState{g: g}
+	g.scene = st
+	return st
 }
 
 // AddScene registers a YAML scene file to be parsed, resolved, and built as part
@@ -44,18 +70,81 @@ type scenePlan struct {
 // (and, if it also implements sceneformat.FileResolver, AssetResolver,
 // MaterialResolver, or LDtkOptionsResolver, supplies fallback lookups for them).
 func (g *Group) AddScene(name, path string, scenes sceneformat.SceneResolver) *Group {
+	g.ensureSceneState()
 	return g.addSpec(assetSpec{
-		name:   name,
-		kind:   kindScene,
-		uri:    path,
-		scenes: scenes,
+		name:      name,
+		kind:      kindScene,
+		uri:       path,
+		sceneData: sceneSpecData{scenes: scenes},
 	})
 }
 
 // Scene returns the built scene named name, if present in the group.
 func (g *Group) Scene(name string) (*sceneformat.BuiltScene, bool) {
-	sc, ok := g.scenes[name]
+	st, ok := g.scene.(*groupSceneState)
+	if !ok || st == nil {
+		return nil, false
+	}
+	sc, found := st.scenes[name]
+	return sc, found
+}
+
+func (s *groupSceneState) get(name string) (any, bool) {
+	sc, ok := s.scenes[name]
 	return sc, ok
+}
+
+func (s *groupSceneState) sceneLoaded(name string) bool {
+	sc, ok := s.scenes[name]
+	return ok && sc != nil
+}
+
+func (s *groupSceneState) resetOnLoad(retrying bool) {
+	if !retrying {
+		s.scenes = map[string]*sceneformat.BuiltScene{}
+		s.plans = map[string]*scenePlan{}
+		s.files = map[string][]byte{}
+		s.materials = map[string]*resource.Material{}
+		s.particles = map[string]particles.Config{}
+		s.skeletons = map[string]*skeletal.SkeletonData{}
+		return
+	}
+	if s.scenes == nil {
+		s.scenes = map[string]*sceneformat.BuiltScene{}
+	}
+	if s.plans == nil {
+		s.plans = map[string]*scenePlan{}
+	}
+	if s.files == nil {
+		s.files = map[string][]byte{}
+	}
+	if s.materials == nil {
+		s.materials = map[string]*resource.Material{}
+	}
+	if s.particles == nil {
+		s.particles = map[string]particles.Config{}
+	}
+	if s.skeletons == nil {
+		s.skeletons = map[string]*skeletal.SkeletonData{}
+	}
+}
+
+func (s *groupSceneState) releaseSpec(name string) {
+	delete(s.scenes, name)
+	delete(s.plans, name)
+}
+
+func (s *groupSceneState) releaseAll() {
+	s.scenes = nil
+	s.plans = nil
+	s.files = nil
+	s.materials = nil
+	s.particles = nil
+	s.skeletons = nil
+}
+
+func (s *groupSceneState) onItemComplete(gen uint64) {
+	s.tryBuildReadyScenes(gen)
 }
 
 func sceneRelPath(uri string) string {
@@ -78,24 +167,16 @@ func depSpecName(kind, depPath string) string {
 	return "scene_dep:" + kind + ":" + depPath
 }
 
-func (g *Group) stripGeneratedSpecs() {
-	if len(g.specs) == 0 {
-		return
-	}
-	kept := g.specs[:0]
-	for _, spec := range g.specs {
-		if !spec.generated {
-			kept = append(kept, spec)
-		}
-	}
-	// Zero trailing slots so GC can reclaim dropped specs.
-	for i := len(kept); i < len(g.specs); i++ {
-		g.specs[i] = assetSpec{}
-	}
-	g.specs = kept
-	g.index = make(map[string]int, len(g.specs))
-	for i, spec := range g.specs {
-		g.index[spec.name] = i
+type sceneReadCaps struct {
+	hasReadAsset   bool
+	hasGroupReader bool
+}
+
+func (g *Group) captureSceneReadCaps() sceneReadCaps {
+	hasReadAsset := g.m.ReadAsset != nil
+	return sceneReadCaps{
+		hasReadAsset:   hasReadAsset,
+		hasGroupReader: g.fs != nil || g.m.fs != nil || hasReadAsset || g.m.remote != nil,
 	}
 }
 
@@ -103,6 +184,7 @@ func (g *Group) readSceneFile(
 	ctx context.Context,
 	gen uint64,
 	readFn func(context.Context, string) ([]byte, error),
+	caps sceneReadCaps,
 	specName string,
 	baseURI string,
 	relPath string,
@@ -112,10 +194,9 @@ func (g *Group) readSceneFile(
 		return nil, err
 	}
 	uri := sceneAssetURI(baseURI, relPath)
-	hasGroupReader := g.fs != nil || g.m.fs != nil || g.m.ReadAsset != nil || (g.m.remote != nil && g.m.remote.has(uri))
 	fr, hasFR := scenes.(sceneformat.FileResolver)
 
-	if hasGroupReader {
+	if caps.hasGroupReader {
 		data, err := g.readSpecBytes(ctx, gen, readFn, specName, uri, 0)
 		if err == nil {
 			return data, nil
@@ -143,6 +224,7 @@ type sceneWorkerResolver struct {
 	gen      uint64
 	ctx      context.Context
 	readFn   func(context.Context, string) ([]byte, error)
+	caps     sceneReadCaps
 	specName string
 	baseURI  string
 	scenes   sceneformat.SceneResolver
@@ -168,9 +250,9 @@ func (r *sceneWorkerResolver) Scene(p string) (*sceneformat.SceneDoc, error) {
 		doc *sceneformat.SceneDoc
 		err error
 	)
-	if r.g.m.ReadAsset != nil {
+	if r.caps.hasReadAsset {
 		var data []byte
-		data, err = r.g.readSceneFile(r.ctx, r.gen, r.readFn, r.specName, r.baseURI, p, r.scenes)
+		data, err = r.g.readSceneFile(r.ctx, r.gen, r.readFn, r.caps, r.specName, r.baseURI, p, r.scenes)
 		if err == nil {
 			r.mu.Lock()
 			r.rawBytes += int64(len(data))
@@ -186,7 +268,7 @@ func (r *sceneWorkerResolver) Scene(p string) (*sceneformat.SceneDoc, error) {
 		doc, err = r.scenes.Scene(p)
 	} else {
 		var data []byte
-		data, err = r.g.readSceneFile(r.ctx, r.gen, r.readFn, r.specName, r.baseURI, p, nil)
+		data, err = r.g.readSceneFile(r.ctx, r.gen, r.readFn, r.caps, r.specName, r.baseURI, p, nil)
 		if err == nil {
 			r.mu.Lock()
 			r.rawBytes += int64(len(data))
@@ -217,7 +299,7 @@ func (r *sceneWorkerResolver) ReadFile(p string) ([]byte, error) {
 	}
 	r.mu.Unlock()
 
-	data, err := r.g.readSceneFile(r.ctx, r.gen, r.readFn, r.specName, r.baseURI, p, r.scenes)
+	data, err := r.g.readSceneFile(r.ctx, r.gen, r.readFn, r.caps, r.specName, r.baseURI, p, r.scenes)
 	if err != nil {
 		return nil, err
 	}
@@ -227,13 +309,17 @@ func (r *sceneWorkerResolver) ReadFile(p string) ([]byte, error) {
 	return data, nil
 }
 
-func (g *Group) startScene(gen uint64, loadCtx context.Context, readFn func(context.Context, string) ([]byte, error), ratio float32, spec assetSpec) {
-	if plan, ok := g.scenePlans[spec.name]; ok && plan.resolved != nil {
+func (s *groupSceneState) startScene(gen uint64, loadCtx context.Context, readFn func(context.Context, string) ([]byte, error), ratio float32, spec assetSpec) {
+	g := s.g
+	if plan, ok := s.plans[spec.name]; ok && plan.resolved != nil {
 		// Retry after a partial dependency failure: dependencies are already registered
 		// and started by startSpecs; build immediately if every dependency is now loaded.
-		g.tryBuildReadyScenes(gen)
+		s.tryBuildReadyScenes(gen)
 		return
 	}
+
+	sd, _ := spec.sceneData.(sceneSpecData)
+	caps := g.captureSceneReadCaps()
 
 	go func() {
 		wr := &sceneWorkerResolver{
@@ -241,9 +327,10 @@ func (g *Group) startScene(gen uint64, loadCtx context.Context, readFn func(cont
 			gen:       gen,
 			ctx:       loadCtx,
 			readFn:    readFn,
+			caps:      caps,
 			specName:  spec.name,
 			baseURI:   spec.uri,
-			scenes:    spec.scenes,
+			scenes:    sd.scenes,
 			docCache:  make(map[string]*sceneformat.SceneDoc),
 			fileCache: make(map[string][]byte),
 		}
@@ -276,7 +363,7 @@ func (g *Group) startScene(gen uint64, loadCtx context.Context, readFn func(cont
 			plan := &scenePlan{
 				specName: spec.name,
 				sceneURI: spec.uri,
-				scenes:   spec.scenes,
+				scenes:   sd.scenes,
 				resolved: resolved,
 			}
 
@@ -298,11 +385,13 @@ func (g *Group) startScene(gen uint64, loadCtx context.Context, readFn func(cont
 						name:      depName,
 						kind:      kindSceneDep,
 						uri:       sceneAssetURI(spec.uri, dep.Path),
-						scenes:    spec.scenes,
 						generated: true,
-						depKind:   dep.Kind,
-						depPath:   dep.Path,
-						sceneURI:  spec.uri,
+						sceneData: sceneSpecData{
+							scenes:   sd.scenes,
+							depKind:  dep.Kind,
+							depPath:  dep.Path,
+							sceneURI: spec.uri,
+						},
 					}
 					g.index[depName] = len(g.specs)
 					g.specs = append(g.specs, depSpec)
@@ -310,7 +399,7 @@ func (g *Group) startScene(gen uint64, loadCtx context.Context, readFn func(cont
 				}
 			}
 
-			g.scenePlans[spec.name] = plan
+			s.plans[spec.name] = plan
 
 			if len(newSpecs) > 0 {
 				g.prepareWeights(ratio)
@@ -330,7 +419,7 @@ func (g *Group) startScene(gen uint64, loadCtx context.Context, readFn func(cont
 				}
 			}
 
-			g.tryBuildReadyScenes(gen)
+			s.tryBuildReadyScenes(gen)
 		})
 	}()
 }
@@ -364,63 +453,67 @@ func (g *Group) bindExistingSceneDep(dep sceneformat.Dependency) (specName strin
 	return "", false, false
 }
 
-func (g *Group) startSceneDep(gen uint64, loadCtx context.Context, readFn func(context.Context, string) ([]byte, error), spec assetSpec) {
-	switch spec.depKind {
+func (s *groupSceneState) startSceneDep(gen uint64, loadCtx context.Context, readFn func(context.Context, string) ([]byte, error), spec assetSpec) {
+	sd, _ := spec.sceneData.(sceneSpecData)
+	caps := s.g.captureSceneReadCaps()
+	switch sd.depKind {
 	case sceneformat.DependencyAtlas:
-		g.startSceneAtlasDep(gen, loadCtx, readFn, spec)
+		s.startSceneAtlasDep(gen, loadCtx, readFn, caps, spec, sd)
 	case sceneformat.DependencySound:
-		g.startSceneSoundDep(gen, loadCtx, readFn, spec)
+		s.startSceneSoundDep(gen, loadCtx, readFn, caps, spec, sd)
 	case sceneformat.DependencyImage:
-		g.startSceneImageDep(gen, loadCtx, readFn, spec)
+		s.startSceneImageDep(gen, loadCtx, readFn, caps, spec, sd)
 	case sceneformat.DependencyMaterial:
-		g.startSceneMaterialDep(gen, loadCtx, readFn, spec)
+		s.startSceneMaterialDep(gen, loadCtx, readFn, caps, spec, sd)
 	case sceneformat.DependencyParticles:
-		g.startSceneParticlesDep(gen, loadCtx, readFn, spec)
+		s.startSceneParticlesDep(gen, loadCtx, readFn, caps, spec, sd)
 	case sceneformat.DependencySkeleton:
-		g.startSceneSkeletonDep(gen, loadCtx, readFn, spec)
+		s.startSceneSkeletonDep(gen, loadCtx, readFn, caps, spec, sd)
 	default:
-		// tilemap, tileset, model: load raw bytes off-thread and cache in sceneFiles/bytes.
-		g.startSceneFileDep(gen, loadCtx, readFn, spec)
+		// tilemap, tileset, model: load raw bytes off-thread and cache in files/bytes.
+		s.startSceneFileDep(gen, loadCtx, readFn, caps, spec, sd)
 	}
 }
 
-func (g *Group) startSceneAtlasDep(gen uint64, loadCtx context.Context, readFn func(context.Context, string) ([]byte, error), spec assetSpec) {
+func (s *groupSceneState) startSceneAtlasDep(gen uint64, loadCtx context.Context, readFn func(context.Context, string) ([]byte, error), caps sceneReadCaps, spec assetSpec, sd sceneSpecData) {
+	g := s.g
 	go func() {
-		atlas, rawLen, err := g.loadSceneAtlasDep(loadCtx, gen, readFn, spec)
+		atlas, rawLen, err := s.loadSceneAtlasDep(loadCtx, gen, readFn, caps, spec, sd)
 		g.m.postWithCleanup(nil, func() {
 			if !g.isActive(gen) {
 				return
 			}
 			if err != nil {
-				g.failLoad(gen, fmt.Errorf("assets: atlas %q: %w", spec.depPath, err))
+				g.failLoad(gen, fmt.Errorf("assets: atlas %q: %w", sd.depPath, err))
 				return
 			}
-			g.atlases[spec.depPath] = atlas
+			g.atlases[sd.depPath] = atlas
 			g.rawBytes[spec.name] = rawLen
-			g.m.trackAtlasMemory(g, assetSpec{name: spec.depPath})
+			g.m.trackAtlasMemory(g, assetSpec{name: sd.depPath})
 			g.completeItem(gen, spec.name)
 		})
 	}()
 }
 
-func (g *Group) loadSceneAtlasDep(ctx context.Context, gen uint64, readFn func(context.Context, string) ([]byte, error), spec assetSpec) (*sprite.Atlas, int64, error) {
+func (s *groupSceneState) loadSceneAtlasDep(ctx context.Context, gen uint64, readFn func(context.Context, string) ([]byte, error), caps sceneReadCaps, spec assetSpec, sd sceneSpecData) (*sprite.Atlas, int64, error) {
+	g := s.g
 	if err := ctx.Err(); err != nil {
 		return nil, 0, err
 	}
-	if ar, ok := spec.scenes.(sceneformat.AssetResolver); ok && g.m.ReadAsset == nil {
-		if a, err := ar.Atlas(spec.depPath); err == nil && a != nil {
+	if ar, ok := sd.scenes.(sceneformat.AssetResolver); ok && !caps.hasReadAsset {
+		if a, err := ar.Atlas(sd.depPath); err == nil && a != nil {
 			return a, 0, nil
 		}
 	}
 
-	jsonPath := spec.depPath
+	jsonPath := sd.depPath
 	if !strings.HasSuffix(strings.ToLower(jsonPath), ".json") {
 		jsonPath += ".json"
 	}
-	data, err := g.readSceneFile(ctx, gen, readFn, spec.name, spec.sceneURI, jsonPath, spec.scenes)
+	data, err := g.readSceneFile(ctx, gen, readFn, caps, spec.name, sd.sceneURI, jsonPath, sd.scenes)
 	if err != nil {
-		if ar, ok := spec.scenes.(sceneformat.AssetResolver); ok && ctx.Err() == nil {
-			if a, aerr := ar.Atlas(spec.depPath); aerr == nil && a != nil {
+		if ar, ok := sd.scenes.(sceneformat.AssetResolver); ok && ctx.Err() == nil {
+			if a, aerr := ar.Atlas(sd.depPath); aerr == nil && a != nil {
 				return a, 0, nil
 			}
 		}
@@ -448,12 +541,12 @@ func (g *Group) loadSceneAtlasDep(ctx context.Context, gen uint64, readFn func(c
 		if !fs.ValidPath(imgPath) {
 			return nil, 0, fmt.Errorf("%s: meta.image %q leads outside project root", jsonPath, ref)
 		}
-		imgData, err := g.readSceneFile(ctx, gen, readFn, spec.name, spec.sceneURI, imgPath, spec.scenes)
+		imgData, err := g.readSceneFile(ctx, gen, readFn, caps, spec.name, sd.sceneURI, imgPath, sd.scenes)
 		if err != nil {
 			return nil, 0, fmt.Errorf("%s: meta.image %q: %w", jsonPath, imgPath, err)
 		}
 		img = core.ImageSource{
-			URI:  sceneAssetURI(spec.sceneURI, imgPath),
+			URI:  sceneAssetURI(sd.sceneURI, imgPath),
 			Data: imgData,
 		}
 		imgLen = int64(len(imgData))
@@ -466,35 +559,36 @@ func (g *Group) loadSceneAtlasDep(ctx context.Context, gen uint64, readFn func(c
 	return atlas, int64(len(data)) + imgLen, nil
 }
 
-func (g *Group) startSceneSoundDep(gen uint64, loadCtx context.Context, readFn func(context.Context, string) ([]byte, error), spec assetSpec) {
+func (s *groupSceneState) startSceneSoundDep(gen uint64, loadCtx context.Context, readFn func(context.Context, string) ([]byte, error), caps sceneReadCaps, spec assetSpec, sd sceneSpecData) {
+	g := s.g
 	go func() {
-		data, err := g.readSceneFile(loadCtx, gen, readFn, spec.name, spec.sceneURI, spec.depPath, spec.scenes)
+		data, err := g.readSceneFile(loadCtx, gen, readFn, caps, spec.name, sd.sceneURI, sd.depPath, sd.scenes)
 		g.m.postWithCleanup(nil, func() {
 			if !g.isActive(gen) {
 				return
 			}
 			if err != nil {
-				g.failLoad(gen, fmt.Errorf("assets: sound %q: read %q: %w", spec.depPath, spec.depPath, err))
+				g.failLoad(gen, fmt.Errorf("assets: sound %q: read %q: %w", sd.depPath, sd.depPath, err))
 				return
 			}
 			g.m.cx.Run(func() {
-				audio.LoadSound(g.m.cx, audio.Source{Data: data}, func(s *audio.Sound, lerr error) {
+				audio.LoadSound(g.m.cx, audio.Source{Data: data}, func(snd *audio.Sound, lerr error) {
 					if !g.isActive(gen) {
-						if s != nil {
-							s.Close()
+						if snd != nil {
+							snd.Close()
 						}
 						return
 					}
 					if lerr != nil {
-						if s != nil {
-							s.Close()
+						if snd != nil {
+							snd.Close()
 						}
-						g.failLoad(gen, fmt.Errorf("assets: sound %q: %w", spec.depPath, lerr))
+						g.failLoad(gen, fmt.Errorf("assets: sound %q: %w", sd.depPath, lerr))
 						return
 					}
-					g.sounds[spec.depPath] = s
+					g.sounds[sd.depPath] = snd
 					g.rawBytes[spec.name] = int64(len(data))
-					g.m.trackSoundMemory(g, assetSpec{name: spec.depPath})
+					g.m.trackSoundMemory(g, assetSpec{name: sd.depPath})
 					g.completeItem(gen, spec.name)
 				})
 			})
@@ -502,41 +596,43 @@ func (g *Group) startSceneSoundDep(gen uint64, loadCtx context.Context, readFn f
 	}()
 }
 
-func (g *Group) startSceneImageDep(gen uint64, loadCtx context.Context, readFn func(context.Context, string) ([]byte, error), spec assetSpec) {
+func (s *groupSceneState) startSceneImageDep(gen uint64, loadCtx context.Context, readFn func(context.Context, string) ([]byte, error), caps sceneReadCaps, spec assetSpec, sd sceneSpecData) {
+	g := s.g
 	go func() {
-		data, err := g.readSceneFile(loadCtx, gen, readFn, spec.name, spec.sceneURI, spec.depPath, spec.scenes)
+		data, err := g.readSceneFile(loadCtx, gen, readFn, caps, spec.name, sd.sceneURI, sd.depPath, sd.scenes)
 		g.m.postWithCleanup(nil, func() {
 			if !g.isActive(gen) {
 				return
 			}
 			if err != nil {
-				g.failLoad(gen, fmt.Errorf("assets: image %q: %w", spec.depPath, err))
+				g.failLoad(gen, fmt.Errorf("assets: image %q: %w", sd.depPath, err))
 				return
 			}
-			g.images[spec.depPath] = core.ImageSource{URI: spec.uri, Data: data}
+			g.images[sd.depPath] = core.ImageSource{URI: spec.uri, Data: data}
 			g.rawBytes[spec.name] = int64(len(data))
-			g.m.trackImageMemory(g, assetSpec{name: spec.depPath}, core.Size{})
+			g.m.trackImageMemory(g, assetSpec{name: sd.depPath}, core.Size{})
 			g.completeItem(gen, spec.name)
 		})
 	}()
 }
 
-func (g *Group) startSceneMaterialDep(gen uint64, loadCtx context.Context, readFn func(context.Context, string) ([]byte, error), spec assetSpec) {
+func (s *groupSceneState) startSceneMaterialDep(gen uint64, loadCtx context.Context, readFn func(context.Context, string) ([]byte, error), caps sceneReadCaps, spec assetSpec, sd sceneSpecData) {
+	g := s.g
 	go func() {
 		var (
 			mat    *resource.Material
 			rawLen int64
 			err    error
 		)
-		data, rerr := g.readSceneFile(loadCtx, gen, readFn, spec.name, spec.sceneURI, spec.depPath, spec.scenes)
+		data, rerr := g.readSceneFile(loadCtx, gen, readFn, caps, spec.name, sd.sceneURI, sd.depPath, sd.scenes)
 		if rerr == nil {
 			rawLen = int64(len(data))
 			mat, err = resource.ParseAs[*resource.Material](data)
 			if err != nil {
-				err = loaderr.WithFile(err, spec.depPath)
+				err = loaderr.WithFile(err, sd.depPath)
 			}
-		} else if mr, ok := spec.scenes.(sceneformat.MaterialResolver); ok && loadCtx.Err() == nil && errors.Is(rerr, fs.ErrNotExist) {
-			mat, err = mr.Material(spec.depPath)
+		} else if mr, ok := sd.scenes.(sceneformat.MaterialResolver); ok && loadCtx.Err() == nil && errors.Is(rerr, fs.ErrNotExist) {
+			mat, err = mr.Material(sd.depPath)
 		} else {
 			err = rerr
 		}
@@ -545,32 +641,33 @@ func (g *Group) startSceneMaterialDep(gen uint64, loadCtx context.Context, readF
 				return
 			}
 			if err != nil {
-				g.failLoad(gen, fmt.Errorf("assets: material %q: %w", spec.depPath, err))
+				g.failLoad(gen, fmt.Errorf("assets: material %q: %w", sd.depPath, err))
 				return
 			}
-			g.sceneMaterials[spec.depPath] = mat
+			s.materials[sd.depPath] = mat
 			g.rawBytes[spec.name] = rawLen
 			g.completeItem(gen, spec.name)
 		})
 	}()
 }
 
-func (g *Group) startSceneParticlesDep(gen uint64, loadCtx context.Context, readFn func(context.Context, string) ([]byte, error), spec assetSpec) {
+func (s *groupSceneState) startSceneParticlesDep(gen uint64, loadCtx context.Context, readFn func(context.Context, string) ([]byte, error), caps sceneReadCaps, spec assetSpec, sd sceneSpecData) {
+	g := s.g
 	go func() {
 		var (
 			cfg    particles.Config
 			rawLen int64
 			err    error
 		)
-		data, rerr := g.readSceneFile(loadCtx, gen, readFn, spec.name, spec.sceneURI, spec.depPath, spec.scenes)
+		data, rerr := g.readSceneFile(loadCtx, gen, readFn, caps, spec.name, sd.sceneURI, sd.depPath, sd.scenes)
 		if rerr == nil {
 			rawLen = int64(len(data))
 			cfg, err = particles.UnmarshalConfigYAML(data)
 			if err != nil {
-				err = loaderr.WithFile(err, spec.depPath)
+				err = loaderr.WithFile(err, sd.depPath)
 			}
-		} else if pr, ok := spec.scenes.(sceneformat.ParticlesResolver); ok && loadCtx.Err() == nil && errors.Is(rerr, fs.ErrNotExist) {
-			cfg, err = pr.Particles(spec.depPath)
+		} else if pr, ok := sd.scenes.(sceneformat.ParticlesResolver); ok && loadCtx.Err() == nil && errors.Is(rerr, fs.ErrNotExist) {
+			cfg, err = pr.Particles(sd.depPath)
 		} else {
 			err = rerr
 		}
@@ -579,32 +676,33 @@ func (g *Group) startSceneParticlesDep(gen uint64, loadCtx context.Context, read
 				return
 			}
 			if err != nil {
-				g.failLoad(gen, fmt.Errorf("assets: particles %q: %w", spec.depPath, err))
+				g.failLoad(gen, fmt.Errorf("assets: particles %q: %w", sd.depPath, err))
 				return
 			}
-			g.sceneParticles[spec.depPath] = cfg
+			s.particles[sd.depPath] = cfg
 			g.rawBytes[spec.name] = rawLen
 			g.completeItem(gen, spec.name)
 		})
 	}()
 }
 
-func (g *Group) startSceneSkeletonDep(gen uint64, loadCtx context.Context, readFn func(context.Context, string) ([]byte, error), spec assetSpec) {
+func (s *groupSceneState) startSceneSkeletonDep(gen uint64, loadCtx context.Context, readFn func(context.Context, string) ([]byte, error), caps sceneReadCaps, spec assetSpec, sd sceneSpecData) {
+	g := s.g
 	go func() {
 		var (
-			sd     *skeletal.SkeletonData
+			skel   *skeletal.SkeletonData
 			rawLen int64
 			err    error
 		)
-		data, rerr := g.readSceneFile(loadCtx, gen, readFn, spec.name, spec.sceneURI, spec.depPath, spec.scenes)
+		data, rerr := g.readSceneFile(loadCtx, gen, readFn, caps, spec.name, sd.sceneURI, sd.depPath, sd.scenes)
 		if rerr == nil {
 			rawLen = int64(len(data))
-			sd, err = skeletal.Load(data)
+			skel, err = skeletal.Load(data)
 			if err != nil {
-				err = loaderr.WithFile(err, spec.depPath)
+				err = loaderr.WithFile(err, sd.depPath)
 			}
-		} else if sr, ok := spec.scenes.(sceneformat.SkeletonResolver); ok && loadCtx.Err() == nil && errors.Is(rerr, fs.ErrNotExist) {
-			sd, err = sr.Skeleton(spec.depPath)
+		} else if sr, ok := sd.scenes.(sceneformat.SkeletonResolver); ok && loadCtx.Err() == nil && errors.Is(rerr, fs.ErrNotExist) {
+			skel, err = sr.Skeleton(sd.depPath)
 		} else {
 			err = rerr
 		}
@@ -613,23 +711,24 @@ func (g *Group) startSceneSkeletonDep(gen uint64, loadCtx context.Context, readF
 				return
 			}
 			if err != nil {
-				g.failLoad(gen, fmt.Errorf("assets: skeleton %q: %w", spec.depPath, err))
+				g.failLoad(gen, fmt.Errorf("assets: skeleton %q: %w", sd.depPath, err))
 				return
 			}
-			g.sceneSkeletons[spec.depPath] = sd
+			s.skeletons[sd.depPath] = skel
 			g.rawBytes[spec.name] = rawLen
 			g.completeItem(gen, spec.name)
 		})
 	}()
 }
 
-func (g *Group) startSceneFileDep(gen uint64, loadCtx context.Context, readFn func(context.Context, string) ([]byte, error), spec assetSpec) {
+func (s *groupSceneState) startSceneFileDep(gen uint64, loadCtx context.Context, readFn func(context.Context, string) ([]byte, error), caps sceneReadCaps, spec assetSpec, sd sceneSpecData) {
+	g := s.g
 	go func() {
-		data, err := g.readSceneFile(loadCtx, gen, readFn, spec.name, spec.sceneURI, spec.depPath, spec.scenes)
-		if err == nil && spec.depKind == sceneformat.DependencyTileset &&
-			(strings.HasSuffix(strings.ToLower(spec.depPath), ".yaml") || strings.HasSuffix(strings.ToLower(spec.depPath), ".yml")) {
+		data, err := g.readSceneFile(loadCtx, gen, readFn, caps, spec.name, sd.sceneURI, sd.depPath, sd.scenes)
+		if err == nil && sd.depKind == sceneformat.DependencyTileset &&
+			(strings.HasSuffix(strings.ToLower(sd.depPath), ".yaml") || strings.HasSuffix(strings.ToLower(sd.depPath), ".yml")) {
 			if _, perr := tilemap.ParseTileset(data); perr != nil {
-				err = loaderr.WithFile(perr, spec.depPath)
+				err = loaderr.WithFile(perr, sd.depPath)
 			}
 		}
 		g.m.postWithCleanup(nil, func() {
@@ -637,20 +736,23 @@ func (g *Group) startSceneFileDep(gen uint64, loadCtx context.Context, readFn fu
 				return
 			}
 			if err != nil {
-				g.failLoad(gen, fmt.Errorf("assets: %s %q: %w", spec.depKind, spec.depPath, err))
+				g.failLoad(gen, fmt.Errorf("assets: %s %q: %w", sd.depKind, sd.depPath, err))
 				return
 			}
-			g.sceneFiles[spec.depPath] = data
-			g.bytes[spec.depPath] = data
+			s.files[sd.depPath] = data
+			if idx, ok := g.index[sd.depPath]; !ok || g.specs[idx].generated {
+				g.bytes[sd.depPath] = data
+				g.m.trackBytesMemory(g, assetSpec{name: sd.depPath})
+			}
 			g.rawBytes[spec.name] = int64(len(data))
-			g.m.trackBytesMemory(g, assetSpec{name: spec.depPath})
 			g.completeItem(gen, spec.name)
 		})
 	}()
 }
 
-func (g *Group) tryBuildReadyScenes(gen uint64) {
-	if !g.isActive(gen) || len(g.scenePlans) == 0 {
+func (s *groupSceneState) tryBuildReadyScenes(gen uint64) {
+	g := s.g
+	if !g.isActive(gen) || len(s.plans) == 0 {
 		return
 	}
 	for _, spec := range g.specs {
@@ -660,7 +762,7 @@ func (g *Group) tryBuildReadyScenes(gen uint64) {
 		if spec.kind != kindScene || g.loadedSpecs[spec.name] {
 			continue
 		}
-		plan, ok := g.scenePlans[spec.name]
+		plan, ok := s.plans[spec.name]
 		if !ok || plan.resolved == nil {
 			continue
 		}
@@ -674,12 +776,12 @@ func (g *Group) tryBuildReadyScenes(gen uint64) {
 		if !ready {
 			continue
 		}
-		built, err := sceneformat.Build(plan.resolved, &memSceneResolver{g: g, plan: plan})
+		built, err := sceneformat.Build(plan.resolved, &memSceneResolver{s: s, plan: plan})
 		if err != nil {
 			g.failLoad(gen, fmt.Errorf("assets: scene %q: %w", spec.name, err))
 			return
 		}
-		g.scenes[spec.name] = built
+		s.scenes[spec.name] = built
 		g.completeItem(gen, spec.name)
 	}
 }
@@ -688,56 +790,56 @@ func (g *Group) tryBuildReadyScenes(gen uint64) {
 // into memory on the Group (or Manager), so Build never performs synchronous
 // file I/O on the engine goroutine.
 type memSceneResolver struct {
-	g    *Group
+	s    *groupSceneState
 	plan *scenePlan
 }
 
 func (r *memSceneResolver) Atlas(name string) (*sprite.Atlas, error) {
-	if a, ok := r.g.atlases[name]; ok && a != nil {
+	if a, ok := r.s.g.atlases[name]; ok && a != nil {
 		return a, nil
 	}
-	if a, ok := r.g.m.Atlas(name); ok && a != nil {
+	if a, ok := r.s.g.m.Atlas(name); ok && a != nil {
 		return a, nil
 	}
 	return nil, fmt.Errorf("atlas %q not preloaded", name)
 }
 
 func (r *memSceneResolver) ReadFile(p string) ([]byte, error) {
-	if data, ok := r.g.sceneFiles[p]; ok {
+	if data, ok := r.s.files[p]; ok {
 		return data, nil
 	}
-	if data, ok := r.g.bytes[p]; ok {
+	if data, ok := r.s.g.bytes[p]; ok {
 		return data, nil
 	}
 	return nil, fmt.Errorf("file %q not preloaded", p)
 }
 
 func (r *memSceneResolver) Image(p string) (core.ImageSource, error) {
-	if img, ok := r.g.images[p]; ok {
+	if img, ok := r.s.g.images[p]; ok {
 		return img, nil
 	}
-	if img, ok := r.g.m.Image(p); ok {
+	if img, ok := r.s.g.m.Image(p); ok {
 		return img, nil
 	}
 	return core.ImageSource{}, fmt.Errorf("image %q not preloaded", p)
 }
 
 func (r *memSceneResolver) Material(p string) (*resource.Material, error) {
-	if mat, ok := r.g.sceneMaterials[p]; ok && mat != nil {
+	if mat, ok := r.s.materials[p]; ok && mat != nil {
 		return mat, nil
 	}
 	return nil, fmt.Errorf("material %q not preloaded", p)
 }
 
 func (r *memSceneResolver) Particles(p string) (particles.Config, error) {
-	if cfg, ok := r.g.sceneParticles[p]; ok {
+	if cfg, ok := r.s.particles[p]; ok {
 		return cfg, nil
 	}
 	return particles.Config{}, fmt.Errorf("particles %q not preloaded", p)
 }
 
 func (r *memSceneResolver) Skeleton(p string) (*skeletal.SkeletonData, error) {
-	if sd, ok := r.g.sceneSkeletons[p]; ok && sd != nil {
+	if sd, ok := r.s.skeletons[p]; ok && sd != nil {
 		return sd, nil
 	}
 	return nil, fmt.Errorf("skeleton %q not preloaded", p)

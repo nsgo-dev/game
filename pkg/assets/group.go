@@ -10,10 +10,6 @@ import (
 
 	"github.com/nsgo-dev/game/internal/startuptime"
 	"github.com/nsgo-dev/game/pkg/loaderr"
-	"github.com/nsgo-dev/game/pkg/particles"
-	"github.com/nsgo-dev/game/pkg/resource"
-	"github.com/nsgo-dev/game/pkg/sceneformat"
-	"github.com/nsgo-dev/game/pkg/skeletal"
 	"github.com/nsgo-dev/game/pkg/sprite"
 	"github.com/nsgo-dev/nsgo/audio"
 	"github.com/nsgo-dev/nsgo/core"
@@ -49,11 +45,22 @@ type assetSpec struct {
 	loader      CustomLoader
 	sizedLoader customSizedLoader
 	release     func(any)
-	scenes      sceneformat.SceneResolver
 	generated   bool
-	depKind     string
-	depPath     string
-	sceneURI    string
+	sceneData   any
+}
+
+// sceneHook decouples AddScene from Group's core load, lookup, stats, and
+// release paths so binaries that never call AddScene dead-code-eliminate
+// sceneformat.Build and its transitive 3D, skeletal, and tilemap packages.
+type sceneHook interface {
+	startScene(gen uint64, loadCtx context.Context, readFn func(context.Context, string) ([]byte, error), ratio float32, spec assetSpec)
+	startSceneDep(gen uint64, loadCtx context.Context, readFn func(context.Context, string) ([]byte, error), spec assetSpec)
+	onItemComplete(gen uint64)
+	get(name string) (any, bool)
+	sceneLoaded(name string) bool
+	resetOnLoad(retrying bool)
+	releaseSpec(name string)
+	releaseAll()
 }
 
 type customEntry struct {
@@ -84,19 +91,14 @@ type Group struct {
 	waiters      []func(error)
 	remotePins   []string
 
-	atlases        map[string]*sprite.Atlas
-	sounds         map[string]*audio.Sound
-	images         map[string]core.ImageSource
-	bytes          map[string][]byte
-	custom         map[string]customEntry
-	scenes         map[string]*sceneformat.BuiltScene
-	scenePlans     map[string]*scenePlan
-	sceneFiles     map[string][]byte
-	sceneMaterials map[string]*resource.Material
-	sceneParticles map[string]particles.Config
-	sceneSkeletons map[string]*skeletal.SkeletonData
-	rawBytes       map[string]int64
-	loadedSpecs    map[string]bool
+	atlases     map[string]*sprite.Atlas
+	sounds      map[string]*audio.Sound
+	images      map[string]core.ImageSource
+	bytes       map[string][]byte
+	custom      map[string]customEntry
+	scene       sceneHook
+	rawBytes    map[string]int64
+	loadedSpecs map[string]bool
 
 	expectedBytes map[string]int64
 	specWeight    map[string]float64
@@ -307,8 +309,9 @@ func (g *Group) releaseSpecValue(name string) {
 	delete(g.atlases, name)
 	delete(g.images, name)
 	delete(g.bytes, name)
-	delete(g.scenes, name)
-	delete(g.scenePlans, name)
+	if g.scene != nil {
+		g.scene.releaseSpec(name)
+	}
 	delete(g.rawBytes, name)
 }
 
@@ -386,8 +389,10 @@ func (g *Group) Get(name string) (any, bool) {
 	if c, ok := g.custom[name]; ok {
 		return c.value, true
 	}
-	if sc, ok := g.scenes[name]; ok {
-		return sc, true
+	if g.scene != nil {
+		if sc, ok := g.scene.get(name); ok {
+			return sc, true
+		}
 	}
 	if a, ok := g.atlases[name]; ok {
 		return a, true
@@ -483,12 +488,6 @@ func (g *Group) Load(onDone func(error)) {
 		g.images = map[string]core.ImageSource{}
 		g.bytes = map[string][]byte{}
 		g.custom = map[string]customEntry{}
-		g.scenes = map[string]*sceneformat.BuiltScene{}
-		g.scenePlans = map[string]*scenePlan{}
-		g.sceneFiles = map[string][]byte{}
-		g.sceneMaterials = map[string]*resource.Material{}
-		g.sceneParticles = map[string]particles.Config{}
-		g.sceneSkeletons = map[string]*skeletal.SkeletonData{}
 		g.rawBytes = map[string]int64{}
 		g.loadedSpecs = map[string]bool{}
 	} else {
@@ -507,30 +506,15 @@ func (g *Group) Load(onDone func(error)) {
 		if g.custom == nil {
 			g.custom = map[string]customEntry{}
 		}
-		if g.scenes == nil {
-			g.scenes = map[string]*sceneformat.BuiltScene{}
-		}
-		if g.scenePlans == nil {
-			g.scenePlans = map[string]*scenePlan{}
-		}
-		if g.sceneFiles == nil {
-			g.sceneFiles = map[string][]byte{}
-		}
-		if g.sceneMaterials == nil {
-			g.sceneMaterials = map[string]*resource.Material{}
-		}
-		if g.sceneParticles == nil {
-			g.sceneParticles = map[string]particles.Config{}
-		}
-		if g.sceneSkeletons == nil {
-			g.sceneSkeletons = map[string]*skeletal.SkeletonData{}
-		}
 		if g.rawBytes == nil {
 			g.rawBytes = map[string]int64{}
 		}
 		if g.loadedSpecs == nil {
 			g.loadedSpecs = map[string]bool{}
 		}
+	}
+	if g.scene != nil {
+		g.scene.resetOnLoad(retrying)
 	}
 	g.specProgress = map[string]int64{}
 
@@ -915,9 +899,13 @@ func (g *Group) startSpec(gen uint64, loadCtx context.Context, readFn func(conte
 	case kindCustom:
 		g.startCustom(gen, loadCtx, readFn, spec)
 	case kindScene:
-		g.startScene(gen, loadCtx, readFn, ratio, spec)
+		if g.scene != nil {
+			g.scene.startScene(gen, loadCtx, readFn, ratio, spec)
+		}
 	case kindSceneDep:
-		g.startSceneDep(gen, loadCtx, readFn, spec)
+		if g.scene != nil {
+			g.scene.startSceneDep(gen, loadCtx, readFn, spec)
+		}
 	}
 }
 
@@ -1250,7 +1238,9 @@ func (g *Group) completeItem(gen uint64, name string) {
 		g.bytesLoadedSig.Set(bytesLoaded)
 		g.progressSig.Set(progress)
 	})
-	g.tryBuildReadyScenes(gen)
+	if g.scene != nil {
+		g.scene.onItemComplete(gen)
+	}
 }
 
 func (g *Group) failLoad(gen uint64, err error) {
@@ -1273,12 +1263,14 @@ func (g *Group) failLoad(gen uint64, err error) {
 	if errors.As(err, &budgetErr) {
 		g.m.releaseGroupMemory(g.name)
 		g.releaseLoadedValues()
+		g.stripGeneratedSpecs()
 		g.loadedSpecs = nil
 		g.loaded = 0
 		g.bytesLoaded = 0
 		g.state = stateFailed
 		g.m.cx.Batch(func() {
 			g.loadedSig.Set(0)
+			g.totalSig.Set(len(g.specs))
 			g.bytesLoadedSig.Set(0)
 			g.progressSig.Set(0)
 			g.loadingSig.Set(false)
@@ -1382,11 +1374,29 @@ func (g *Group) releaseLoadedValues() {
 	g.images = nil
 	g.bytes = nil
 	g.custom = nil
-	g.scenes = nil
-	g.scenePlans = nil
-	g.sceneFiles = nil
-	g.sceneMaterials = nil
-	g.sceneParticles = nil
-	g.sceneSkeletons = nil
+	if g.scene != nil {
+		g.scene.releaseAll()
+	}
 	g.rawBytes = nil
+}
+
+func (g *Group) stripGeneratedSpecs() {
+	if len(g.specs) == 0 {
+		return
+	}
+	kept := g.specs[:0]
+	for _, spec := range g.specs {
+		if !spec.generated {
+			kept = append(kept, spec)
+		}
+	}
+	// Zero trailing slots so GC can reclaim dropped specs.
+	for i := len(kept); i < len(g.specs); i++ {
+		g.specs[i] = assetSpec{}
+	}
+	g.specs = kept
+	g.index = make(map[string]int, len(g.specs))
+	for i, spec := range g.specs {
+		g.index[spec.name] = i
+	}
 }

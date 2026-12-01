@@ -3,6 +3,7 @@ package sceneformat
 import (
 	"cmp"
 	"fmt"
+	"io/fs"
 	"path"
 	"slices"
 	"strings"
@@ -127,7 +128,7 @@ func resolveWithDependencies(doc *SceneDoc, scenes SceneResolver) (*SceneDoc, []
 				tm = resolved.Tilemaps[tm.Ref]
 			}
 			if tm != nil {
-				if err := collectTilemapDeps(tm, fr, hasFiles, readTilesets, add); err != nil {
+				if err := collectTilemapDeps(tm, scenes, fr, hasFiles, readTilesets, add); err != nil {
 					return nil, nil, fmt.Errorf("sceneformat: layer %q tilemap: %w", ld.Name, err)
 				}
 			}
@@ -152,8 +153,23 @@ func resolveWithDependencies(doc *SceneDoc, scenes SceneResolver) (*SceneDoc, []
 	return resolved, out, nil
 }
 
+func joinProjectRelPath(dir, ref string) (string, error) {
+	if ref == "" {
+		return "", nil
+	}
+	if strings.ContainsRune(ref, '\\') || path.IsAbs(ref) {
+		return "", fmt.Errorf("invalid relative path %q", ref)
+	}
+	joined := path.Join(dir, ref)
+	if !fs.ValidPath(joined) {
+		return "", fmt.Errorf("path %q leads outside project root", ref)
+	}
+	return joined, nil
+}
+
 func collectTilemapDeps(
 	tm *TilemapDoc,
+	scenes SceneResolver,
 	fr FileResolver,
 	hasFiles bool,
 	readTilesets map[string]bool,
@@ -174,26 +190,44 @@ func collectTilemapDeps(
 		}
 		dir := path.Dir(tm.Source)
 		if ext == ".ldtk" {
-			opts := tilemap.LDtkOptions{
-				ResolveImage: func(rel string) core.ImageSource {
-					p := path.Join(dir, rel)
-					add(DependencyImage, p)
-					return core.ImageSource{URI: p}
-				},
+			var opts tilemap.LDtkOptions
+			if lr, ok := scenes.(LDtkOptionsResolver); ok {
+				opts = lr.LDtkOptions()
+			}
+			var pathErr error
+			opts.ResolveImage = func(rel string) core.ImageSource {
+				p, perr := joinProjectRelPath(dir, rel)
+				if perr != nil {
+					if pathErr == nil {
+						pathErr = perr
+					}
+					return core.ImageSource{}
+				}
+				add(DependencyImage, p)
+				return core.ImageSource{URI: p}
 			}
 			if _, err := tilemap.LoadLDtkWith(data, tm.Level, opts); err != nil {
 				return loaderr.WithFile(err, tm.Source)
+			}
+			if pathErr != nil {
+				return loaderr.WithFile(pathErr, tm.Source)
 			}
 			return nil
 		}
 		_, err = tilemap.LoadTiled(data, tilemap.TilesetLoader{
 			LoadTileset: func(source string) ([]byte, error) {
-				p := path.Join(dir, source)
+				p, perr := joinProjectRelPath(dir, source)
+				if perr != nil {
+					return nil, perr
+				}
 				add(DependencyTileset, p)
 				return fr.ReadFile(p)
 			},
 			LoadImage: func(p string) (core.ImageSource, error) {
-				joined := path.Join(dir, p)
+				joined, perr := joinProjectRelPath(dir, p)
+				if perr != nil {
+					return core.ImageSource{}, perr
+				}
 				add(DependencyImage, joined)
 				return core.ImageSource{URI: joined}, nil
 			},

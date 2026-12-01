@@ -5,7 +5,6 @@ import (
 	"time"
 
 	"github.com/nsgo-dev/game"
-	"github.com/nsgo-dev/game/pkg/assets"
 	"github.com/nsgo-dev/game/pkg/gameui"
 	"github.com/nsgo-dev/game/pkg/input"
 	"github.com/nsgo-dev/game/pkg/mcp"
@@ -80,14 +79,12 @@ type hudState struct {
 
 // app connects a Game to the window: it runs the fixed-step loop, reads the input map into intents, switches scenes and builds the native HUD and menus.
 type app struct {
-	g          *Game
-	actions    *input.Actions
-	touch      *input.TouchControls
-	viewport   screen.Viewport
-	assets     *assets.Manager
-	fieldGroup *assets.Group
-	scenes     *scene.Manager
-	env        *core.Env
+	g        *Game
+	actions  *input.Actions
+	touch    *input.TouchControls
+	viewport screen.Viewport
+	scenes   *scene.Manager
+	env      *core.Env
 	// size is the stage's size in the window.
 	size core.Size
 	// prev is the direction read last step; tap is a press on the stage waiting for the next step.
@@ -122,14 +119,10 @@ func newApp(cx *core.Scope, g *Game) *app {
 	if err != nil {
 		panic(err)
 	}
-	assetsMgr := assets.NewManager(cx, assets.WithFS(sceneFS))
-	fieldGroup := assetsMgr.Group("field").AddScene("town", "scenes/town.scene.yaml", nil)
 	a := &app{
 		g:              g,
 		actions:        input.NewActions(),
 		touch:          touch,
-		assets:         assetsMgr,
-		fieldGroup:     fieldGroup,
 		scenes:         scene.NewManager(cx),
 		env:            cx.Env(),
 		prevMode:       g.mode,
@@ -139,9 +132,6 @@ func newApp(cx *core.Scope, g *Game) *app {
 		quality:        qual,
 		canvasScale:    core.NewSignal(cx, qual.CanvasScale()),
 		canvasSampling: core.NewSignal(cx, qual.CanvasSampling()),
-	}
-	a.scenes.OnLoadError = func(err error) {
-		g.say(fmt.Sprintf("Could not load area: %v", err))
 	}
 	qual.OnCanvasChange = func(scale float32, sampling core.ImageSampling) {
 		a.canvasScale.Set(scale)
@@ -213,14 +203,7 @@ func (a *app) update(dt time.Duration) {
 	a.prevMode = a.g.mode
 	if s := sceneOf(a.g.mode); s != a.shown {
 		a.shown = s
-		fade := scene.Fade(250*time.Millisecond, core.RGB(0x0b0d17))
-		if s == "field" {
-			a.scenes.SwitchWhenLoaded(a.fieldGroup, func() *scene.Controller {
-				return a.controller("field")
-			}, fade)
-		} else {
-			a.scenes.Switch(a.controller(s), fade)
-		}
+		a.scenes.Switch(a.controller(s), scene.Fade(250*time.Millisecond, core.RGB(0x0b0d17)))
 	}
 }
 
@@ -325,29 +308,6 @@ func (a *app) node() core.Node {
 				}
 				return core.Group{}
 			}),
-			core.Show{
-				When: func() bool { return a.scenes.LoadingGroup() != nil },
-				Then: func(*core.Scope) core.Node {
-					grp := a.scenes.LoadingGroup()
-					if grp == nil {
-						return core.Group{}
-					}
-					return assets.LoadingScreen{
-						Manager: a.assets,
-						Group:   grp.Name(),
-						Title:   "Loading area…",
-						TestID:  "loading-screen",
-						Style: core.Style{
-							Position:   core.Absolute,
-							Top:        core.Pt(0),
-							Right:      core.Pt(0),
-							Bottom:     core.Pt(0),
-							Left:       core.Pt(0),
-							Background: core.RGB(firstFrameBackground),
-						},
-					}
-				},
-			},
 			a.quit,
 		},
 	}

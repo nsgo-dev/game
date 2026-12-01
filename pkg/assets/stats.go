@@ -152,7 +152,7 @@ func (g *Group) assetStats(spec assetSpec) AssetStats {
 			as.Bytes = estimateCustomBytes(c.value, g.rawBytes[spec.name])
 		}
 	case kindScene:
-		if sc, ok := g.scenes[spec.name]; ok && sc != nil {
+		if g.scene != nil && g.scene.sceneLoaded(spec.name) {
 			as.Loaded = true
 			as.Bytes = g.rawBytes[spec.name]
 		}

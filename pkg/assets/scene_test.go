@@ -424,3 +424,38 @@ func TestGroupAddSceneCancelByReleaseGroupWhileLoading(t *testing.T) {
 		t.Fatal("Scene should not exist after cancelled load")
 	}
 }
+
+func TestGroupAddSceneExplicitAtlasAndGet(t *testing.T) {
+	files := sceneTestFiles()
+	var (
+		mgr   *assets.Manager
+		group *assets.Group
+	)
+	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
+		mgr = assets.NewManager(cx, assets.WithFS(files))
+		group = mgr.Group("level1").
+			AddAtlas("sprites/hero", "sprites/hero.json", core.ImageSource{Data: []byte("PNGDATA")}).
+			AddScene("level1", "scenes/level1.scene.yaml", nil)
+		return core.View{}
+	})
+
+	doneCh := make(chan error, 1)
+	app.Post(func() {
+		group.Load(func(err error) { doneCh <- err })
+	})
+	app.WaitUntil(2*time.Second, func() bool { return group.Done() || group.Err() != nil })
+	if err := <-doneCh; err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	built, ok := group.Scene("level1")
+	if !ok || built == nil {
+		t.Fatal("group.Scene(level1) missing")
+	}
+	gotAny, ok := group.Get("level1")
+	if !ok || gotAny != built {
+		t.Fatalf("group.Get(level1) = (%v, %v), want built scene", gotAny, ok)
+	}
+	if hero := built.Object("hero"); hero == nil || hero.Sprite == nil {
+		t.Fatalf("hero missing explicit atlas sprite: %+v", hero)
+	}
+}
