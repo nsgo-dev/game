@@ -350,7 +350,7 @@ func (t *Theme) Apply(base gameui.Theme) gameui.Theme {
 	}
 	if t.OutlineColor != "" {
 		if c, err := core.ParseColor(t.OutlineColor); err == nil {
-			out.TextEffects.OutlineColor = c
+			out.TextEffects.OutlineColor = core.SetColor(c)
 		}
 	}
 	if t.Shadow != nil {
@@ -358,7 +358,7 @@ func (t *Theme) Apply(base gameui.Theme) gameui.Theme {
 	}
 	if t.ShadowColor != "" {
 		if c, err := core.ParseColor(t.ShadowColor); err == nil {
-			out.TextEffects.ShadowColor = c
+			out.TextEffects.ShadowColor = core.SetColor(c)
 		}
 	}
 	if t.ShadowBlur != nil {

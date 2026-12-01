@@ -2134,7 +2134,7 @@ func drawBitmapRichLayout(d *core.Drawing, layout RichLayout, pos core.Point, op
 					col = core.RGB(0xffffff)
 				}
 			}
-			if col == 0 || col == core.Transparent {
+			if col&0xff == 0 {
 				continue
 			}
 			lineTop := oy + p.BaselineY - p.Font.Base*p.Scale + dy
@@ -2181,7 +2181,7 @@ func drawBitmapRichLayout(d *core.Drawing, layout RichLayout, pos core.Point, op
 			dx, dy, _ := evalPlacementEffect(p, opts.Elapsed)
 			radius := 0
 			if fx.hasOutline() {
-				radius = max(1, int(math.Round(float64(fx.Outline/p.Scale))))
+				radius = bitmapOutlineRadius(fx.Outline, p.Scale)
 			}
 			drawGlyphSilhouette(p, dx+float32(fx.Shadow.X), dy+float32(fx.Shadow.Y), radius, fx.ShadowColor, fx.Outline, fx.hasOutline())
 		}
@@ -2208,7 +2208,7 @@ func drawBitmapRichLayout(d *core.Drawing, layout RichLayout, pos core.Point, op
 				continue
 			}
 			dx, dy, _ := evalPlacementEffect(p, opts.Elapsed)
-			radius := max(1, int(math.Round(float64(fx.Outline/p.Scale))))
+			radius := bitmapOutlineRadius(fx.Outline, p.Scale)
 			drawGlyphSilhouette(p, dx, dy, radius, fx.OutlineColor, fx.Outline, true)
 		}
 		if baseAlpha < 1 {

@@ -34,11 +34,11 @@ func (e TextEffects) IsZero() bool {
 }
 
 func (e TextEffects) hasOutline() bool {
-	return e.Outline > 0 && finite32(e.Outline) && e.OutlineColor != 0 && e.OutlineColor != core.Transparent
+	return e.Outline > 0 && finite32(e.Outline) && e.OutlineColor&0xff != 0
 }
 
 func (e TextEffects) hasShadow() bool {
-	if e.ShadowColor == 0 || e.ShadowColor == core.Transparent {
+	if e.ShadowColor&0xff == 0 {
 		return false
 	}
 	dx, dy := float32(e.Shadow.X), float32(e.Shadow.Y)
@@ -54,13 +54,19 @@ func (e TextEffects) hasShadow() bool {
 
 func mergeTextEffects(base, override TextEffects) TextEffects {
 	out := base
-	if override.Outline > 0 || override.OutlineColor != 0 {
+	if override.Outline > 0 {
 		out.Outline = override.Outline
+	}
+	if override.OutlineColor != 0 {
 		out.OutlineColor = override.OutlineColor
 	}
-	if override.Shadow != (core.Point{}) || override.ShadowColor != 0 || override.ShadowBlur > 0 {
+	if override.Shadow != (core.Point{}) {
 		out.Shadow = override.Shadow
+	}
+	if override.ShadowColor != 0 {
 		out.ShadowColor = override.ShadowColor
+	}
+	if override.ShadowBlur > 0 {
 		out.ShadowBlur = override.ShadowBlur
 	}
 	if override.Underline {
@@ -147,7 +153,26 @@ func platformBaselineOffset(baseline core.TextBaseline, m core.TextMetrics) floa
 
 // --- Bitmap font outline / shadow glyph cache & reusable draw scratch ---
 
-const maxBitmapEffectCacheEntries = 1024
+const (
+	maxBitmapEffectCacheEntries = 1024
+	maxBitmapEffectCacheBytes   = 16 << 20 // 16 MiB bound on cached silhouette RGBA buffers
+	maxDecodedPageCacheEntries  = 64
+	maxBitmapOutlineRadius      = 64
+)
+
+func bitmapOutlineRadius(outlinePts, scale float32) int {
+	if !finite32(outlinePts) || !finite32(scale) || outlinePts <= 0 || scale <= 0 {
+		return 1
+	}
+	r := math.Round(float64(outlinePts) / float64(scale))
+	if math.IsNaN(r) || r < 1 {
+		return 1
+	}
+	if r > maxBitmapOutlineRadius {
+		return maxBitmapOutlineRadius
+	}
+	return int(r)
+}
 
 type bitmapGlyphEffectKey struct {
 	r       rune
@@ -193,6 +218,7 @@ type bitmapDrawCache struct {
 
 	decodedPages map[decodedPageKey]*image.RGBA
 	glyphs       map[bitmapGlyphEffectKey]*bitmapGlyphEffectEntry
+	glyphBytes   int
 }
 
 func (f *Font) ensureDrawCache() *bitmapDrawCache {
@@ -251,6 +277,9 @@ func atlasPageRGBA(c *bitmapDrawCache, atlas *sprite.Atlas) (*image.RGBA, decode
 		imagedraw.Draw(dst, dst.Bounds(), decoded, b.Min, imagedraw.Src)
 		rgba = dst
 	}
+	if len(c.decodedPages) >= maxDecodedPageCacheEntries {
+		clear(c.decodedPages)
+	}
 	c.decodedPages[dk] = rgba
 	return rgba, dk, true
 }
@@ -258,11 +287,13 @@ func atlasPageRGBA(c *bitmapDrawCache, atlas *sprite.Atlas) (*image.RGBA, decode
 // cachedGlyphSilhouette returns a cached premultiplied image containing glyph g's
 // silhouette dilated by radius atlas pixels (0 for a hard shadow) and colored with col.
 func (f *Font) cachedGlyphSilhouette(atlas *sprite.Atlas, g Glyph, radius int, col core.Color) (*bitmapGlyphEffectEntry, bool) {
-	if atlas == nil || g.Frame.W <= 0 || g.Frame.H <= 0 || col == 0 || col == core.Transparent {
+	if atlas == nil || g.Frame.W <= 0 || g.Frame.H <= 0 || col&0xff == 0 {
 		return nil, false
 	}
 	if radius < 0 {
 		radius = 0
+	} else if radius > maxBitmapOutlineRadius {
+		radius = maxBitmapOutlineRadius
 	}
 	c := f.ensureDrawCache()
 	srcRGBA, dk, ok := atlasPageRGBA(c, atlas)
@@ -291,10 +322,13 @@ func (f *Font) cachedGlyphSilhouette(atlas *sprite.Atlas, g Glyph, radius int, c
 		w:   float32(img.Rect.Dx()),
 		h:   float32(img.Rect.Dy()),
 	}
-	if len(c.glyphs) >= maxBitmapEffectCacheEntries {
+	entryBytes := len(img.Pix)
+	if len(c.glyphs) >= maxBitmapEffectCacheEntries || (c.glyphBytes > 0 && c.glyphBytes+entryBytes > maxBitmapEffectCacheBytes) {
 		clear(c.glyphs)
+		c.glyphBytes = 0
 	}
 	c.glyphs[key] = entry
+	c.glyphBytes += entryBytes
 	return entry, true
 }
 

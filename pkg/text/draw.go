@@ -1,7 +1,6 @@
 package text
 
 import (
-	"math"
 	"slices"
 	"strings"
 	"unicode"
@@ -141,7 +140,7 @@ func (f *Font) Layout(s string, x, y float32, opts Options) []GlyphPlacement {
 // outline and shadow glyph silhouettes are cached per glyph and size so
 // unchanged text draws without per-frame allocations.
 func (f *Font) Draw(d *core.Drawing, s string, x, y float32, opts Options) {
-	if f == nil || d == nil || s == "" || opts.Scale < 0 || opts.Alpha < 0 {
+	if f == nil || d == nil || s == "" || !finite32(opts.Scale) || !finite32(opts.Alpha) || opts.Scale < 0 || opts.Alpha < 0 {
 		return
 	}
 	scale := resolveScale(opts.Scale)
@@ -160,7 +159,7 @@ func (f *Font) Draw(d *core.Drawing, s string, x, y float32, opts Options) {
 	hasShadow := fx.hasShadow()
 	var outlineRadius int
 	if hasOutline {
-		outlineRadius = max(1, int(math.Round(float64(fx.Outline/scale))))
+		outlineRadius = bitmapOutlineRadius(fx.Outline, scale)
 	}
 
 	if hasShadow {
@@ -318,7 +317,7 @@ func (f *Font) layoutIntoCache(c *bitmapDrawCache, s string, x, y float32, opts 
 }
 
 func (f *Font) drawBitmapEffectPass(d *core.Drawing, placements []GlyphPlacement, scale, alpha, dx, dy float32, radius int, col core.Color, outlinePts float32, stampFallback bool) {
-	if len(placements) == 0 || col == 0 || col == core.Transparent {
+	if len(placements) == 0 || col&0xff == 0 {
 		return
 	}
 	if alpha < 1 {
@@ -375,7 +374,7 @@ func fillRectNoAlloc(d *core.Drawing, x, y, w, h float32) {
 }
 
 func (f *Font) drawBitmapDecorations(d *core.Drawing, spans []bitmapLineSpan, scale, alpha, dx, dy, pad float32, col core.Color, underline, strike bool) {
-	if len(spans) == 0 || (!underline && !strike) || col == 0 || col == core.Transparent {
+	if len(spans) == 0 || (!underline && !strike) || col&0xff == 0 {
 		return
 	}
 	d.Save()

@@ -535,7 +535,7 @@ func buildScreen(doc *ScreenDoc, opts ScreenBuildOptions) (*BuiltScreen, error) 
 			if err != nil {
 				return nil, fmt.Errorf("gameui: node %q outlineColor: %w", n.ID, err)
 			}
-			textFX.OutlineColor = c
+			textFX.OutlineColor = core.SetColor(c)
 		}
 		if n.Shadow != nil {
 			textFX.Shadow = core.Point{X: core.Points(n.Shadow.X), Y: core.Points(n.Shadow.Y)}
@@ -545,7 +545,7 @@ func buildScreen(doc *ScreenDoc, opts ScreenBuildOptions) (*BuiltScreen, error) 
 			if err != nil {
 				return nil, fmt.Errorf("gameui: node %q shadowColor: %w", n.ID, err)
 			}
-			textFX.ShadowColor = c
+			textFX.ShadowColor = core.SetColor(c)
 		}
 		if n.ShadowBlur > 0 {
 			textFX.ShadowBlur = n.ShadowBlur

@@ -100,7 +100,7 @@ func (s *LabelStyle) Effects() text.TextEffects {
 	}
 	if s.OutlineColor != "" {
 		if c, err := core.ParseColor(s.OutlineColor); err == nil {
-			fx.OutlineColor = c
+			fx.OutlineColor = core.SetColor(c)
 		}
 	}
 	if s.Shadow != nil {
@@ -108,7 +108,7 @@ func (s *LabelStyle) Effects() text.TextEffects {
 	}
 	if s.ShadowColor != "" {
 		if c, err := core.ParseColor(s.ShadowColor); err == nil {
-			fx.ShadowColor = c
+			fx.ShadowColor = core.SetColor(c)
 		}
 	}
 	return fx
@@ -138,13 +138,19 @@ func (s *LabelStyle) ApplyLabel(l *gameui.Label) {
 		}
 	}
 	fx := s.Effects()
-	if fx.Outline > 0 || fx.OutlineColor != 0 {
+	if fx.Outline > 0 {
 		l.Effects.Outline = fx.Outline
+	}
+	if fx.OutlineColor != 0 {
 		l.Effects.OutlineColor = fx.OutlineColor
 	}
-	if fx.Shadow != (core.Point{}) || fx.ShadowColor != 0 || fx.ShadowBlur > 0 {
+	if fx.Shadow != (core.Point{}) {
 		l.Effects.Shadow = fx.Shadow
+	}
+	if fx.ShadowColor != 0 {
 		l.Effects.ShadowColor = fx.ShadowColor
+	}
+	if fx.ShadowBlur > 0 {
 		l.Effects.ShadowBlur = fx.ShadowBlur
 	}
 	if fx.Underline {
@@ -179,13 +185,19 @@ func (s *LabelStyle) PlatformStyle(base text.PlatformStyle) text.PlatformStyle {
 		}
 	}
 	fx := s.Effects()
-	if fx.Outline > 0 || fx.OutlineColor != 0 {
+	if fx.Outline > 0 {
 		out.Effects.Outline = fx.Outline
+	}
+	if fx.OutlineColor != 0 {
 		out.Effects.OutlineColor = fx.OutlineColor
 	}
-	if fx.Shadow != (core.Point{}) || fx.ShadowColor != 0 || fx.ShadowBlur > 0 {
+	if fx.Shadow != (core.Point{}) {
 		out.Effects.Shadow = fx.Shadow
+	}
+	if fx.ShadowColor != 0 {
 		out.Effects.ShadowColor = fx.ShadowColor
+	}
+	if fx.ShadowBlur > 0 {
 		out.Effects.ShadowBlur = fx.ShadowBlur
 	}
 	if fx.Underline {

@@ -445,3 +445,52 @@ func BenchmarkBitmapFontDrawOutline(b *testing.B) {
 		f.Draw(d, "HUD! ABC", 10, 10, opts)
 	}
 }
+
+func TestTextEffectsEdgeCasesAndCacheBounds(t *testing.T) {
+	// Zero-alpha colors (including non-zero RGB with 0 alpha) must not count as active effects.
+	zeroAlpha := TextEffects{
+		Outline:      2,
+		OutlineColor: core.Color(0xff000000),
+		Shadow:       core.Point{X: 2, Y: 2},
+		ShadowColor:  core.Color(0x00ff0000),
+	}
+	if !zeroAlpha.IsZero() {
+		t.Fatalf("expected zero-alpha outline/shadow to report IsZero(), got %+v", zeroAlpha)
+	}
+
+	// Partial merge inherits unset partner field; core.Transparent suppresses an inherited effect.
+	base := TextEffects{
+		Outline:      1,
+		OutlineColor: core.RGB(0x000000),
+		Shadow:       core.Point{X: 1, Y: 1},
+		ShadowColor:  core.RGBA(0x000000, 0.5),
+	}
+	wider := mergeTextEffects(base, TextEffects{Outline: 3})
+	if wider.Outline != 3 || wider.OutlineColor != base.OutlineColor {
+		t.Fatalf("partial outline merge lost color: %+v", wider)
+	}
+	suppressed := mergeTextEffects(base, TextEffects{OutlineColor: core.Transparent, ShadowColor: core.Transparent})
+	if suppressed.hasOutline() || suppressed.hasShadow() {
+		t.Fatalf("core.Transparent override should suppress inherited effects: %+v", suppressed)
+	}
+
+	// Huge outline / tiny scale must clamp to maxBitmapOutlineRadius instead of OOMing.
+	if got := bitmapOutlineRadius(100000, 0.001); got != maxBitmapOutlineRadius {
+		t.Fatalf("bitmapOutlineRadius(100000, 0.001) = %d, want %d", got, maxBitmapOutlineRadius)
+	}
+	if got := bitmapOutlineRadius(float32(math.NaN()), 1); got != 1 {
+		t.Fatalf("bitmapOutlineRadius(NaN, 1) = %d, want 1", got)
+	}
+	f := buildTestBitmapFont()
+	d := &core.Drawing{}
+	f.Draw(d, "H", 0, 0, Options{
+		Scale: 0.01,
+		Effects: TextEffects{
+			Outline:      10000,
+			OutlineColor: core.RGB(0x000000),
+		},
+	})
+	if f.drawCache == nil || f.drawCache.glyphBytes <= 0 || f.drawCache.glyphBytes > maxBitmapEffectCacheBytes {
+		t.Fatalf("unexpected bitmap effect cache byte usage: %+v", f.drawCache)
+	}
+}

@@ -201,7 +201,11 @@ func RenderOps(width, height int, d *core.Drawing, opts ...RenderOptions) *image
 			cur.shadowColor = op.Color
 			cur.shadowDX = float64(op.X)
 			cur.shadowDY = float64(op.Y)
-			cur.shadowBlur = max(0, float64(op.R))
+			if r := float64(op.R); r > 0 && !math.IsInf(r, 0) {
+				cur.shadowBlur = min(r, 64)
+			} else {
+				cur.shadowBlur = 0
+			}
 		case core.DrawBeginPath:
 			rects = rects[:0]
 			subs = subs[:0]
@@ -309,7 +313,11 @@ func RenderOps(width, height int, d *core.Drawing, opts ...RenderOptions) *image
 			strokeRadius := 0
 			if op.Kind == core.DrawStrokeText {
 				textColor = cur.strokeColor
-				strokeRadius = max(1, int(math.Round(cur.lineWidth*cur.m.scale()/2)))
+				if r := math.Round(cur.lineWidth * cur.m.scale() / 2); r > 1 && !math.IsInf(r, 0) {
+					strokeRadius = min(int(r), 64)
+				} else {
+					strokeRadius = 1
+				}
 			}
 			px, py := cur.m.apply(float64(op.X+op.X1), float64(op.Y+op.Y1))
 			scale := max(1, int(math.Round(cur.m.scale())))

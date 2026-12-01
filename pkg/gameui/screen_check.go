@@ -10,6 +10,7 @@ import (
 
 	"github.com/nsgo-dev/game/pkg/a11y"
 	"github.com/nsgo-dev/game/pkg/l10n"
+	"github.com/nsgo-dev/game/pkg/text"
 	"github.com/nsgo-dev/nsgo/core"
 )
 
@@ -419,20 +420,16 @@ func CheckScreen(doc *ScreenDoc, opts ScreenCheckOptions) []ScreenIssue {
 		}
 
 		// When an outline is set on the node or inherited from the theme, contrast
-		// is measured against the outline color surrounding the glyphs.
-		var outlineColor core.Color
-		hasOutline := false
-		if n.Outline > 0 || n.OutlineColor != "" {
-			if n.Outline > 0 && n.OutlineColor != "" {
-				if parsed, err := core.ParseColor(n.OutlineColor); err == nil && parsed != core.Transparent {
-					outlineColor = parsed
-					hasOutline = true
-				}
+		// is measured against the effective outline color surrounding the glyphs.
+		nodeFX := text.TextEffects{Outline: n.Outline}
+		if n.OutlineColor != "" {
+			if parsed, err := core.ParseColor(n.OutlineColor); err == nil {
+				nodeFX.OutlineColor = core.SetColor(parsed)
 			}
-		} else if th.TextEffects.Outline > 0 && th.TextEffects.OutlineColor != 0 && th.TextEffects.OutlineColor != core.Transparent {
-			outlineColor = th.TextEffects.OutlineColor
-			hasOutline = true
 		}
+		effFX := resolveTextEffects(nodeFX, th.TextEffects)
+		outlineColor := effFX.OutlineColor
+		hasOutline := effFX.Outline > 0 && outlineColor&0xff != 0
 
 		var contrastBG core.Color
 		against := "fill"

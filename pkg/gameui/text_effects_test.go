@@ -290,6 +290,35 @@ nodes:
 	if issues := gameui.CheckScreen(plainDoc, gameui.ScreenCheckOptions{Theme: &th}); len(issues) != 0 {
 		t.Fatalf("expected theme outline to satisfy contrast, got %+v", issues)
 	}
+
+	// 5. Transparent outlineColor on node suppresses theme outline, restoring fill contrast check.
+	suppressedDoc, err := gameui.ParseScreen([]byte(`version: 1
+designWidth: 640
+designHeight: 360
+nodes:
+  - id: hud_suppressed
+    type: label
+    anchor: top_left
+    width: 140
+    height: 24
+    textKey: hud.score
+    textColor: "#ffffff"
+    background: "#eef4ff"
+    outlineColor: "transparent"
+`))
+	if err != nil {
+		t.Fatalf("ParseScreen suppressed: %v", err)
+	}
+	suppressedIssues := gameui.CheckScreen(suppressedDoc, gameui.ScreenCheckOptions{Theme: &th})
+	sawSuppressedFill := false
+	for _, iss := range suppressedIssues {
+		if iss.Code == gameui.IssueLowContrast && iss.NodeID == "hud_suppressed" && strings.Contains(iss.Message, "against fill") {
+			sawSuppressedFill = true
+		}
+	}
+	if !sawSuppressedFill {
+		t.Fatalf("expected suppressed outline to check contrast against fill, got %+v", suppressedIssues)
+	}
 }
 
 func TestHUDBrightBackgroundBeforeAfterGolden(t *testing.T) {

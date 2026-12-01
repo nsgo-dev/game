@@ -51,7 +51,7 @@ func (o SDFOptions) styleForEm(emSize float32) sdfStyle {
 	if st.color == 0 {
 		st.color = 0xffffffff
 	}
-	if outline > 0 && outlineColor != 0 && finite32(outline) {
+	if outline > 0 && outlineColor&0xff != 0 && finite32(outline) {
 		st.outline = outline
 	} else {
 		st.outlineColor = 0
@@ -177,7 +177,7 @@ func (f *SDFFont) Draw(d *core.Drawing, s string, x, y float32, opts SDFOptions)
 }
 
 func (f *SDFFont) drawSDFDecorations(d *core.Drawing, spans []bitmapLineSpan, scale, dx, dy, pad float32, col core.Color, underline, strike bool) {
-	if len(spans) == 0 || (!underline && !strike) || col == 0 || col == core.Transparent {
+	if len(spans) == 0 || (!underline && !strike) || col&0xff == 0 {
 		return
 	}
 	d.Save()

@@ -202,13 +202,19 @@ func resolveFont(override, base core.Font, scale float32) core.Font {
 // resolveTextEffects merges a widget's TextEffects override onto the theme's default TextEffects.
 func resolveTextEffects(override, base text.TextEffects) text.TextEffects {
 	out := base
-	if override.Outline > 0 || override.OutlineColor != 0 {
+	if override.Outline > 0 {
 		out.Outline = override.Outline
+	}
+	if override.OutlineColor != 0 {
 		out.OutlineColor = override.OutlineColor
 	}
-	if override.Shadow != (core.Point{}) || override.ShadowColor != 0 || override.ShadowBlur > 0 {
+	if override.Shadow != (core.Point{}) {
 		out.Shadow = override.Shadow
+	}
+	if override.ShadowColor != 0 {
 		out.ShadowColor = override.ShadowColor
+	}
+	if override.ShadowBlur > 0 {
 		out.ShadowBlur = override.ShadowBlur
 	}
 	if override.Underline {
