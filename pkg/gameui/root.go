@@ -1,8 +1,10 @@
 package gameui
 
 import (
+	"math"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/nsgo-dev/game/pkg/input"
 	"github.com/nsgo-dev/nsgo/core"
@@ -34,16 +36,32 @@ type Root struct {
 	// OnScreenKeyboard optionally configures the modal on-screen keyboard opened for gamepad text entry.
 	// When nil, one is created on demand with OSKLayoutAuto.
 	OnScreenKeyboard *OnScreenKeyboard
+	// LongPressDuration configures how long a stationary touch must be held in OnTouch + Update
+	// before raising OnContextMenu. Zero uses DefaultLongPressDuration (500ms).
+	LongPressDuration time.Duration
 
-	bounds      core.Bounds
-	focusables  []Widget
-	focusIdx    int
-	focused     Widget
-	hovered     Widget
-	pressed     Widget
-	dragging    *Slider
-	hasFocus    bool
-	inputBridge *nativeInputBridge
+	bounds       core.Bounds
+	focusables   []Widget
+	focusIdx     int
+	focused      Widget
+	hovered      Widget
+	pressed      Widget
+	dragging     *Slider
+	hasFocus     bool
+	inputBridge  *nativeInputBridge
+	layers       *Layers
+	popup        *popupMenu
+	popupOwner   Widget
+	contextMenus map[Widget]func(core.Point)
+
+	activeTouchID    int
+	hasActiveTouch   bool
+	touchStartPos    core.Point
+	touchCurPos      core.Point
+	touchStartTime   time.Duration
+	touchElapsed     time.Duration
+	touchMoved       bool
+	touchLongPressed bool
 }
 
 // NewRoot returns a Root wrapping child with the default theme.
@@ -119,6 +137,9 @@ func (r *Root) Layout(bounds core.Bounds) {
 	if r.oskOpen() {
 		r.OnScreenKeyboard.Layout(bounds)
 	}
+	if r.popupOpen() {
+		r.popup.layout(bounds)
+	}
 }
 
 // Draw lays out the tree into bounds and draws every visible widget into d.
@@ -162,6 +183,21 @@ func (r *Root) Draw(d *core.Drawing, bounds core.Bounds) {
 	}
 	if r.oskOpen() {
 		r.OnScreenKeyboard.Draw(d, bounds)
+	}
+	if r.popupOpen() {
+		if r.popup.opts.Dim != 0 && r.popup.opts.Dim != core.Transparent {
+			w := float32(bounds.Size.Width)
+			h := float32(bounds.Size.Height)
+			if w > 0 && h > 0 {
+				d.Save()
+				d.SetFillColor(r.popup.opts.Dim).FillPath(
+					rectPath(float32(bounds.Origin.X), float32(bounds.Origin.Y), w, h, 0),
+					core.NonZero,
+				)
+				d.Restore()
+			}
+		}
+		r.popup.draw(d, bounds)
 	}
 }
 
@@ -238,6 +274,10 @@ func isDisabled(w Widget) bool {
 		return v.Disabled
 	case *List:
 		return v.Disabled
+	case *Dropdown:
+		return v.Disabled
+	case *MenuButton:
+		return v.Disabled
 	case *TextField:
 		return v.Disabled
 	case *TextArea:
@@ -249,6 +289,270 @@ func isDisabled(w Widget) bool {
 
 func (r *Root) oskOpen() bool {
 	return r != nil && r.OnScreenKeyboard != nil && r.OnScreenKeyboard.IsOpen()
+}
+
+func (r *Root) popupOpen() bool {
+	return r != nil && r.popup != nil
+}
+
+func (r *Root) openLocalPopup(menu Menu, opts MenuOptions, owner Widget, onSelect func(id string)) *popupMenu {
+	if r == nil {
+		return nil
+	}
+	r.closeLocalPopup()
+	r.clearPointerState()
+	r.popupOwner = owner
+	var pm *popupMenu
+	onClose := opts.OnClose
+	pm = newPopupMenu(menu, opts, r.Theme, onSelect, func() {
+		if r.popup != pm {
+			return
+		}
+		restore := r.popupOwner
+		r.popup = nil
+		r.popupOwner = nil
+		if restore != nil {
+			r.SetFocus(restore)
+		}
+		if onClose != nil {
+			onClose()
+		}
+	})
+	r.popup = pm
+	if r.bounds.Size.Width > 0 && r.bounds.Size.Height > 0 {
+		pm.layout(r.bounds)
+	}
+	return pm
+}
+
+func (r *Root) closeLocalPopup() {
+	if r == nil || r.popup == nil {
+		return
+	}
+	pm := r.popup
+	if pm.closeFn != nil {
+		pm.closeFn()
+	} else {
+		r.popup = nil
+		r.popupOwner = nil
+	}
+}
+
+func (r *Root) widgetWindowBounds(b core.Bounds) core.Bounds {
+	if r == nil {
+		return b
+	}
+	tl := core.Point{X: b.Origin.X + r.bounds.Origin.X, Y: b.Origin.Y + r.bounds.Origin.Y}
+	br := core.Point{X: tl.X + b.Size.Width, Y: tl.Y + b.Size.Height}
+	if r.Viewport != nil {
+		vTL := r.Viewport.VirtualToWindow(b.Origin)
+		vBR := r.Viewport.VirtualToWindow(core.Point{
+			X: b.Origin.X + b.Size.Width,
+			Y: b.Origin.Y + b.Size.Height,
+		})
+		tl = core.Point{X: vTL.X + r.bounds.Origin.X, Y: vTL.Y + r.bounds.Origin.Y}
+		br = core.Point{X: vBR.X + r.bounds.Origin.X, Y: vBR.Y + r.bounds.Origin.Y}
+	}
+	if shiftY := r.KeyboardOffset(); shiftY > 0 {
+		tl.Y -= shiftY
+		br.Y -= shiftY
+	}
+	return core.Bounds{
+		Origin: tl,
+		Size: core.Size{
+			Width:  max(core.Points(0), br.X-tl.X),
+			Height: max(core.Points(0), br.Y-tl.Y),
+		},
+	}
+}
+
+// SetContextMenu registers or clears a context menu handler for any widget in this Root,
+// invoked on desktop right-click (OnContextMenu / OnMouseDown) or touch long-press (OnTouch + Update).
+func (r *Root) SetContextMenu(w Widget, fn func(p core.Point)) {
+	if r == nil || w == nil {
+		return
+	}
+	if fn == nil {
+		if r.contextMenus != nil {
+			delete(r.contextMenus, w)
+		}
+		return
+	}
+	if r.contextMenus == nil {
+		r.contextMenus = make(map[Widget]func(core.Point))
+	}
+	r.contextMenus[w] = fn
+}
+
+// OnContextMenu dispatches a context menu request (such as a desktop right-click or touch long-press)
+// at window point p to the deepest visible widget under p that defines OnContextMenu or was registered
+// with SetContextMenu. Returns true if a handler was invoked.
+func (r *Root) OnContextMenu(p core.Point) bool {
+	if r == nil || r.Child == nil {
+		return false
+	}
+	if r.popupOpen() {
+		if r.popup.containsPoint(p) {
+			return true
+		}
+		r.closeLocalPopup()
+	}
+	vp, ok := r.mapPoint(p)
+	if !ok {
+		return false
+	}
+	if fn := r.findContextMenuHandler(r.Child, vp); fn != nil {
+		r.clearPointerState()
+		fn(p)
+		return true
+	}
+	return false
+}
+
+// OnMouseDown routes a mouse button press: primary button to OnPointerDown and right button to OnContextMenu.
+func (r *Root) OnMouseDown(ev core.MouseButtonEvent) bool {
+	if r == nil {
+		return false
+	}
+	switch ev.Button {
+	case core.MouseButtonRight:
+		return r.OnContextMenu(ev.Position)
+	case core.MouseButtonLeft, core.MouseButtonNone:
+		return r.OnPointerDown(ev.Position)
+	default:
+		return false
+	}
+}
+
+// OnMouseUp routes a primary mouse button release to OnPointerUp.
+func (r *Root) OnMouseUp(ev core.MouseButtonEvent) bool {
+	if r == nil {
+		return false
+	}
+	switch ev.Button {
+	case core.MouseButtonLeft, core.MouseButtonNone:
+		return r.OnPointerUp(ev.Position)
+	default:
+		return false
+	}
+}
+
+func (r *Root) effectiveLongPressDuration() time.Duration {
+	if r != nil && r.LongPressDuration > 0 {
+		return r.LongPressDuration
+	}
+	return DefaultLongPressDuration
+}
+
+// OnTouch routes single-finger touch events to pointer interaction and detects stationary long-presses
+// to raise OnContextMenu (cancelling any pending click so lifting the finger does not also activate the widget).
+func (r *Root) OnTouch(ev core.TouchEvent) bool {
+	if r == nil {
+		return false
+	}
+	switch ev.Phase {
+	case core.TouchStart:
+		if r.hasActiveTouch || len(ev.Touches) == 0 {
+			return false
+		}
+		picked := ev.Touches[0]
+		for _, t := range ev.Touches {
+			if t.Changed {
+				picked = t
+				break
+			}
+		}
+		r.activeTouchID = picked.ID
+		r.hasActiveTouch = true
+		r.touchStartPos = picked.Position
+		r.touchCurPos = picked.Position
+		r.touchStartTime = ev.Time
+		r.touchElapsed = 0
+		r.touchMoved = false
+		r.touchLongPressed = false
+		return r.OnPointerDown(picked.Position)
+
+	case core.TouchMove:
+		if !r.hasActiveTouch {
+			return false
+		}
+		for _, t := range ev.Touches {
+			if t.ID == r.activeTouchID {
+				r.touchCurPos = t.Position
+				dx := float64(t.Position.X - r.touchStartPos.X)
+				dy := float64(t.Position.Y - r.touchStartPos.Y)
+				if math.Hypot(dx, dy) > float64(DefaultLongPressMoveSlop) {
+					r.touchMoved = true
+				}
+				if !r.touchMoved && !r.touchLongPressed && ev.Time > r.touchStartTime && ev.Time-r.touchStartTime >= r.effectiveLongPressDuration() {
+					r.touchLongPressed = true
+					r.clearPointerState()
+					return r.OnContextMenu(r.touchCurPos)
+				}
+				if r.touchLongPressed {
+					return true
+				}
+				return r.OnPointerMove(t.Position)
+			}
+		}
+		return false
+
+	case core.TouchEnd:
+		if !r.hasActiveTouch {
+			return false
+		}
+		hasChanged := false
+		for _, t := range ev.Touches {
+			if t.Changed {
+				hasChanged = true
+				break
+			}
+		}
+		for _, t := range ev.Touches {
+			if t.ID == r.activeTouchID && (t.Changed || !hasChanged) {
+				wasLong := r.touchLongPressed
+				r.hasActiveTouch = false
+				r.touchLongPressed = false
+				r.touchMoved = false
+				r.touchElapsed = 0
+				if wasLong {
+					return true
+				}
+				return r.OnPointerUp(t.Position)
+			}
+		}
+		return false
+
+	case core.TouchCancel:
+		if !r.hasActiveTouch {
+			return false
+		}
+		r.hasActiveTouch = false
+		r.touchLongPressed = false
+		r.touchMoved = false
+		r.touchElapsed = 0
+		r.clearPointerState()
+		return true
+
+	default:
+		return false
+	}
+}
+
+// Update advances touch long-press detection for context menus. Returns true if a long-press triggered.
+func (r *Root) Update(dt time.Duration) bool {
+	if r == nil || dt <= 0 {
+		return false
+	}
+	if r.hasActiveTouch && !r.touchMoved && !r.touchLongPressed {
+		r.touchElapsed += dt
+		if r.touchElapsed >= r.effectiveLongPressDuration() {
+			r.touchLongPressed = true
+			r.clearPointerState()
+			return r.OnContextMenu(r.touchCurPos)
+		}
+	}
+	return false
 }
 
 func (r *Root) effectiveLocale() string {
@@ -310,9 +614,27 @@ func (r *Root) openOSKFor(target textInputWidget) {
 	r.OnScreenKeyboard.openTarget(target, r, target)
 }
 
-// HandleGamepadButton routes a W3C standard gamepad button press to the open OnScreenKeyboard.
-// Returns true if the on-screen keyboard consumed the button.
+// HandleGamepadButton routes a W3C standard gamepad button press to an open popup menu or OnScreenKeyboard.
+// Returns true if the overlay consumed the button.
 func (r *Root) HandleGamepadButton(btn gamepad.Button) bool {
+	if r.popupOpen() {
+		switch btn {
+		case gamepad.ButtonDPadUp:
+			return r.popup.handleAction(NavUp)
+		case gamepad.ButtonDPadDown:
+			return r.popup.handleAction(NavDown)
+		case gamepad.ButtonDPadLeft:
+			return r.popup.handleAction(NavLeft)
+		case gamepad.ButtonDPadRight:
+			return r.popup.handleAction(NavRight)
+		case gamepad.ButtonSouth:
+			return r.popup.handleAction(NavConfirm)
+		case gamepad.ButtonEast:
+			return r.popup.back()
+		default:
+			return r.popup.opts.Modal
+		}
+	}
 	if r.oskOpen() {
 		return r.OnScreenKeyboard.HandleGamepadButton(btn)
 	}
@@ -358,6 +680,9 @@ func (r *Root) syncFocusables() {
 	for _, w := range r.focusables {
 		if tf, ok := w.(textInputWidget); ok {
 			tf.attachRoot(r)
+		}
+		if rw, ok := w.(rootAttachWidget); ok {
+			rw.attachMenuRoot(r)
 		}
 		if widgetFocusOrder(w) > 0 {
 			hasExplicitOrder = true
@@ -568,8 +893,11 @@ func (r *Root) MoveFocus(dx, dy int) bool {
 	return false
 }
 
-// Activate triggers the currently focused widget (clicks a Button, flips a Toggle, or begins text entry on a TextField/TextArea).
+// Activate triggers the currently focused widget (clicks a Button, flips a Toggle, opens a Dropdown/MenuButton, or begins text entry on a TextField/TextArea).
 func (r *Root) Activate() bool {
+	if r.popupOpen() {
+		return r.popup.handleAction(NavConfirm)
+	}
 	if r.oskOpen() {
 		return r.OnScreenKeyboard.HandleAction(NavConfirm)
 	}
@@ -627,6 +955,10 @@ func activateWidget(w Widget) bool {
 			idx = 0
 		}
 		return v.Select(idx)
+	case *Dropdown:
+		return v.toggleOpen()
+	case *MenuButton:
+		return v.toggleOpen()
 	default:
 		return false
 	}
@@ -681,11 +1013,24 @@ func (r *Root) Adjust(delta float32) bool {
 // OnKeyDown handles keyboard navigation, activation, text entry, and slider adjustment.
 // Returns true if the event was consumed by the UI.
 func (r *Root) OnKeyDown(ev core.KeyEvent) bool {
+	if r.popupOpen() {
+		handled := r.popup.onKeyDown(ev)
+		return handled || r.popup.opts.Modal
+	}
 	if r.oskOpen() {
 		return r.OnScreenKeyboard.OnKeyDown(ev)
 	}
 	r.syncFocusables()
 	key := strings.ToLower(strings.TrimSpace(ev.Key))
+	if key == "contextmenu" || key == "apps" || (key == "f10" && ev.Modifiers.Shift) {
+		if r.hasFocus && r.focused != nil {
+			wb := r.widgetWindowBounds(r.focused.Bounds())
+			center := core.Point{X: wb.Origin.X + wb.Size.Width/2, Y: wb.Origin.Y + wb.Size.Height/2}
+			if r.OnContextMenu(center) {
+				return true
+			}
+		}
+	}
 	if r.hasFocus {
 		if tf, ok := r.focused.(textInputWidget); ok && !tf.isDisabled() {
 			switch key {
@@ -878,6 +1223,10 @@ func mapPointToWidget(root, target Widget, p core.Point) (core.Point, bool) {
 // OnPointerMove updates hover state and smoothly drags any active Slider.
 // Returns true if the pointer is over an interactive widget or dragging a Slider.
 func (r *Root) OnPointerMove(p core.Point) bool {
+	if r.popupOpen() {
+		handled := r.popup.onPointerMove(p)
+		return handled || r.popup.opts.Modal
+	}
 	if r.oskOpen() {
 		return r.OnScreenKeyboard.OnPointerMove(p)
 	}
@@ -913,6 +1262,16 @@ func (r *Root) OnPointerMove(p core.Point) bool {
 // OnPointerDown focuses and presses the interactive widget under p, beginning a drag if it is a Slider.
 // Returns true if an interactive widget was hit.
 func (r *Root) OnPointerDown(p core.Point) bool {
+	if r.popupOpen() {
+		if r.popup.onPointerDown(p) {
+			return true
+		}
+		modal := r.popup.opts.Modal
+		r.closeLocalPopup()
+		if modal {
+			return true
+		}
+	}
 	if r.oskOpen() {
 		return r.OnScreenKeyboard.OnPointerDown(p)
 	}
@@ -963,6 +1322,10 @@ func (r *Root) OnPointerDown(p core.Point) bool {
 // OnPointerUp finishes any active press or Slider drag, activating a Button, Toggle, or List item when released inside it.
 // Returns true if a press or drag was handled.
 func (r *Root) OnPointerUp(p core.Point) bool {
+	if r.popupOpen() {
+		handled := r.popup.onPointerUp(p)
+		return handled || r.popup.opts.Modal
+	}
 	if r.oskOpen() {
 		return r.OnScreenKeyboard.OnPointerUp(p)
 	}
@@ -1025,6 +1388,16 @@ func (r *Root) OnPointerUp(p core.Point) bool {
 
 // OnPress handles a core.Canvas PressEvent directly (tapping/clicking a Button, Toggle, Slider, List, or TextField/TextArea, or activating the focused widget on keyboard press).
 func (r *Root) OnPress(ev core.PressEvent) bool {
+	if r.popupOpen() {
+		if r.popup.onPress(ev) {
+			return true
+		}
+		modal := r.popup.opts.Modal
+		r.closeLocalPopup()
+		if modal {
+			return true
+		}
+	}
 	if r.oskOpen() {
 		return r.OnScreenKeyboard.OnPress(ev)
 	}

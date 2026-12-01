@@ -361,6 +361,9 @@ func (n *SpatialNavigator) Move(dir NavAction) bool {
 	if n == nil || n.Root == nil {
 		return false
 	}
+	if n.Root.popupOpen() {
+		return n.Root.popup.handleAction(dir)
+	}
 	if n.Root.oskOpen() {
 		return n.Root.OnScreenKeyboard.HandleAction(dir)
 	}
@@ -449,6 +452,9 @@ func (n *SpatialNavigator) Confirm() bool {
 	if n == nil || n.Root == nil {
 		return false
 	}
+	if n.Root.popupOpen() {
+		return n.Root.popup.handleAction(NavConfirm)
+	}
 	if n.Root.oskOpen() {
 		return n.Root.OnScreenKeyboard.HandleAction(NavConfirm)
 	}
@@ -467,6 +473,9 @@ func (n *SpatialNavigator) Back() bool {
 	if n == nil {
 		return false
 	}
+	if n.Root != nil && n.Root.popupOpen() {
+		return n.Root.popup.back()
+	}
 	if n.Root != nil && n.Root.oskOpen() {
 		return n.Root.OnScreenKeyboard.HandleAction(NavBack)
 	}
@@ -481,6 +490,9 @@ func (n *SpatialNavigator) Back() bool {
 func (n *SpatialNavigator) HandleAction(action NavAction) bool {
 	if n == nil || n.Root == nil {
 		return false
+	}
+	if n.Root.popupOpen() {
+		return n.Root.popup.handleAction(action)
 	}
 	if n.Root.oskOpen() {
 		return n.Root.OnScreenKeyboard.HandleAction(action)
@@ -716,6 +728,10 @@ func widgetNavOverrides(w Widget) NavOverrides {
 	case *Slider:
 		return v.Nav
 	case *List:
+		return v.Nav
+	case *Dropdown:
+		return v.Nav
+	case *MenuButton:
 		return v.Nav
 	case *TextField:
 		return v.Nav

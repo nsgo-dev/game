@@ -2,6 +2,7 @@ package gameui
 
 import (
 	"cmp"
+	"math"
 	"slices"
 	"strings"
 	"time"
@@ -49,13 +50,14 @@ type LayerOptions struct {
 
 // Layer is a handle to a single UI layer inside a Layers stack.
 type Layer struct {
-	owner    *Layers
-	root     *Root
-	nav      *SpatialNavigator
-	screen   *BuiltScreen
-	settings *SettingsMenu
-	opts     LayerOptions
-	base     bool
+	owner     *Layers
+	root      *Root
+	nav       *SpatialNavigator
+	screen    *BuiltScreen
+	settings  *SettingsMenu
+	popupMenu *popupMenu
+	opts      LayerOptions
+	base      bool
 
 	restoreTarget *Layer
 	savedFocus    Widget
@@ -104,6 +106,58 @@ func (layer *Layer) Closed() bool {
 	return layer != nil && layer.closed
 }
 
+// MenuBounds returns the laid-out bounds of the root popup panel when this layer was opened with Layers.OpenMenu.
+func (layer *Layer) MenuBounds() core.Bounds {
+	if layer == nil || layer.popupMenu == nil {
+		return core.Bounds{}
+	}
+	return layer.popupMenu.rootBounds()
+}
+
+// SubmenuBounds returns the laid-out bounds of the active submenu panel when a submenu is open on this layer.
+func (layer *Layer) SubmenuBounds() core.Bounds {
+	if layer == nil || layer.popupMenu == nil {
+		return core.Bounds{}
+	}
+	return layer.popupMenu.submenuBounds()
+}
+
+// MenuSheet reports whether this popup menu layer is placed as a bottom sheet.
+func (layer *Layer) MenuSheet() bool {
+	return layer != nil && layer.popupMenu != nil && layer.popupMenu.isSheet()
+}
+
+// MenuSelectedIndex returns the currently highlighted item index in the active popup menu panel, or -1 if none.
+func (layer *Layer) MenuSelectedIndex() int {
+	if layer == nil || layer.popupMenu == nil {
+		return -1
+	}
+	if p := layer.popupMenu.activePanel(); p != nil {
+		return p.selected
+	}
+	return -1
+}
+
+// MenuDepth returns the number of currently open menu panels on this layer (1 for root popup, 2+ when submenus are open, 0 if not a menu layer).
+func (layer *Layer) MenuDepth() int {
+	if layer == nil || layer.popupMenu == nil || layer.closed {
+		return 0
+	}
+	return len(layer.popupMenu.panels)
+}
+
+// MenuItemBounds returns the laid-out rectangle of item index in the active (topmost) menu panel, or zero Bounds if out of range.
+func (layer *Layer) MenuItemBounds(index int) core.Bounds {
+	if layer == nil || layer.popupMenu == nil {
+		return core.Bounds{}
+	}
+	p := layer.popupMenu.activePanel()
+	if p == nil || index < 0 || index >= len(p.itemRects) {
+		return core.Bounds{}
+	}
+	return p.itemRects[index]
+}
+
 // Close pops this layer from its Layers stack (or begins its CloseClip if configured).
 // Base layers cannot be closed. Calling Close on an already closing or closed layer is a no-op.
 func (layer *Layer) Close() bool {
@@ -115,6 +169,10 @@ func (layer *Layer) Close() bool {
 
 func (layer *Layer) layout(bounds core.Bounds) {
 	if layer == nil {
+		return
+	}
+	if layer.popupMenu != nil {
+		layer.popupMenu.layout(bounds)
 		return
 	}
 	if layer.settings != nil {
@@ -142,6 +200,10 @@ func (layer *Layer) draw(d *core.Drawing, bounds core.Bounds) {
 			d.Restore()
 		}
 	}
+	if layer.popupMenu != nil {
+		layer.popupMenu.draw(d, bounds)
+		return
+	}
 	if layer.settings != nil {
 		layer.settings.Draw(d, bounds)
 		return
@@ -152,6 +214,9 @@ func (layer *Layer) draw(d *core.Drawing, bounds core.Bounds) {
 }
 
 func (layer *Layer) onPointerMove(p core.Point) bool {
+	if layer.popupMenu != nil {
+		return layer.popupMenu.onPointerMove(p)
+	}
 	if layer.settings != nil {
 		return layer.settings.OnPointerMove(p)
 	}
@@ -162,6 +227,9 @@ func (layer *Layer) onPointerMove(p core.Point) bool {
 }
 
 func (layer *Layer) onPointerDown(p core.Point) bool {
+	if layer.popupMenu != nil {
+		return layer.popupMenu.onPointerDown(p)
+	}
 	if layer.settings != nil {
 		return layer.settings.OnPointerDown(p)
 	}
@@ -172,6 +240,9 @@ func (layer *Layer) onPointerDown(p core.Point) bool {
 }
 
 func (layer *Layer) onPointerUp(p core.Point) bool {
+	if layer.popupMenu != nil {
+		return layer.popupMenu.onPointerUp(p)
+	}
 	if layer.settings != nil {
 		return layer.settings.OnPointerUp(p)
 	}
@@ -182,6 +253,9 @@ func (layer *Layer) onPointerUp(p core.Point) bool {
 }
 
 func (layer *Layer) onPress(ev core.PressEvent) bool {
+	if layer.popupMenu != nil {
+		return layer.popupMenu.onPress(ev)
+	}
 	if layer.settings != nil {
 		return layer.settings.OnPress(ev)
 	}
@@ -198,6 +272,9 @@ func (layer *Layer) containsContent(p core.Point) bool {
 	if layer.opts.ContentBounds != nil {
 		b := layer.opts.ContentBounds()
 		return b.Size.Width > 0 && b.Size.Height > 0 && b.Contains(p)
+	}
+	if layer.popupMenu != nil {
+		return layer.popupMenu.containsPoint(p)
 	}
 	if layer.root == nil || layer.root.Child == nil {
 		return false
@@ -283,11 +360,21 @@ func boundsContainsNonEmpty(b core.Bounds, p core.Point) bool {
 // optional dimming, tap-outside and Back dismissal, per-layer SpatialNavigator instances,
 // and automatic focus save and restore across push and pop.
 type Layers struct {
+	// LongPressDuration configures how long a stationary touch must be held in OnTouch + Update
+	// before raising OnContextMenu. Zero uses DefaultLongPressDuration (500ms).
+	LongPressDuration time.Duration
+
 	stack  []*Layer
 	bounds core.Bounds
 
-	activeTouchID  int
-	hasActiveTouch bool
+	activeTouchID    int
+	hasActiveTouch   bool
+	touchStartPos    core.Point
+	touchCurPos      core.Point
+	touchStartTime   time.Duration
+	touchElapsed     time.Duration
+	touchMoved       bool
+	touchLongPressed bool
 
 	prevPadButtons map[int]uint32
 	prevStickX     int
@@ -301,6 +388,7 @@ func NewLayers(base *Root) *Layers {
 		prevPadButtons: make(map[int]uint32),
 	}
 	if base != nil {
+		base.layers = l
 		l.stack = append(l.stack, &Layer{
 			owner: l,
 			root:  base,
@@ -350,20 +438,27 @@ func (l *Layers) HasModal() bool {
 
 // Active returns the layer that currently receives keyboard, gamepad, and navigation input,
 // or nil if the stack is empty. When a modal layer is present, Active returns the topmost
-// modal layer (even if non-modal overlays such as toasts sit above it).
+// modal layer unless an open popup menu sits above it.
 func (l *Layers) Active() *Layer {
 	if l == nil || len(l.stack) == 0 {
 		return nil
 	}
-	if idx := l.topModalIndex(); idx >= 0 {
-		return l.stack[idx]
+	modalIdx := l.topModalIndex()
+	for i := len(l.stack) - 1; i > modalIdx; i-- {
+		layer := l.stack[i]
+		if !layer.closing && layer.popupMenu != nil {
+			return layer
+		}
+	}
+	if modalIdx >= 0 {
+		return l.stack[modalIdx]
 	}
 	for i := len(l.stack) - 1; i >= 0; i-- {
 		layer := l.stack[i]
 		if layer.closing {
 			continue
 		}
-		if layer.settings != nil || layer.hasFocusables() {
+		if layer.popupMenu != nil || layer.settings != nil || layer.hasFocusables() {
 			return layer
 		}
 	}
@@ -453,8 +548,43 @@ func (l *Layers) PushSettings(menu *SettingsMenu, opts LayerOptions) *Layer {
 	})
 }
 
+// OpenMenu opens a popup or context menu on the layer stack, anchored or displayed as a bottom sheet
+// according to opts. Focus moves into the menu and returns to the previously focused widget on close;
+// Up/Down move across enabled items, Right opens submenus, Left and Back close submenus or the menu,
+// Confirm selects, and printable keys type-ahead by first letter. Returns the pushed Layer handle.
+func (l *Layers) OpenMenu(menu Menu, opts MenuOptions, onSelect func(id string)) *Layer {
+	if l == nil || len(menu.Items) == 0 {
+		return nil
+	}
+	var inheritedTheme *Theme
+	if opts.Theme != nil {
+		inheritedTheme = opts.Theme
+	} else if active := l.Active(); active != nil && active.root != nil {
+		inheritedTheme = active.root.Theme
+	}
+	layer := &Layer{
+		owner: l,
+		opts: LayerOptions{
+			Modal:             opts.Modal,
+			Dim:               opts.Dim,
+			CloseOnBack:       true,
+			CloseOnTapOutside: true,
+			OnClose:           opts.OnClose,
+			OpenClip:          opts.OpenClip,
+			CloseClip:         opts.CloseClip,
+		},
+	}
+	layer.popupMenu = newPopupMenu(menu, opts, inheritedTheme, onSelect, func() {
+		layer.Close()
+	})
+	return l.pushLayer(layer)
+}
+
 func (l *Layers) pushLayer(layer *Layer) *Layer {
-	if layer.opts.Modal {
+	if layer.root != nil {
+		layer.root.layers = l
+	}
+	if layer.opts.Modal || layer.popupMenu != nil {
 		prev := l.Active()
 		if prev != nil {
 			layer.restoreTarget = prev
@@ -468,6 +598,7 @@ func (l *Layers) pushLayer(layer *Layer) *Layer {
 		}
 		for _, below := range l.stack {
 			below.root.clearPointerState()
+			below.popupMenu.clearPointerState()
 		}
 	}
 
@@ -563,10 +694,13 @@ func (l *Layers) finishRemove(target *Layer) {
 		target.root.DismissKeyboard()
 		target.root.clearPointerState()
 	}
+	if target.popupMenu != nil {
+		target.popupMenu.clearPointerState()
+	}
 
-	// If another modal layer above target was going to restore focus to target,
+	// If another modal or popup layer above target was going to restore focus to target,
 	// hand off target's saved restore state so focus still lands on the right layer
-	// when that upper modal eventually closes.
+	// when that upper layer eventually closes.
 	handedOff := false
 	for i := idx + 1; i < len(l.stack); i++ {
 		if l.stack[i].restoreTarget == target {
@@ -578,6 +712,19 @@ func (l *Layers) finishRemove(target *Layer) {
 	}
 
 	l.stack = slices.Delete(l.stack, idx, idx+1)
+
+	if target.root != nil && target.root.layers == l {
+		stillUsed := false
+		for _, remaining := range l.stack {
+			if remaining.root == target.root {
+				stillUsed = true
+				break
+			}
+		}
+		if !stillUsed {
+			target.root.layers = nil
+		}
+	}
 
 	if !handedOff && target.restoreTarget != nil && !target.restoreTarget.closed && !target.restoreTarget.closing {
 		restore := target.restoreTarget
@@ -631,6 +778,16 @@ func (l *Layers) Update(dt time.Duration) bool {
 			changed = true
 		}
 	}
+	if l.hasActiveTouch && !l.touchMoved && !l.touchLongPressed {
+		l.touchElapsed += dt
+		if l.touchElapsed >= l.effectiveLongPressDuration() {
+			l.touchLongPressed = true
+			clearPointerIn(l.stack)
+			if l.OnContextMenu(l.touchCurPos) {
+				changed = true
+			}
+		}
+	}
 	return changed
 }
 
@@ -670,12 +827,18 @@ func (l *Layers) DrawFocusRing(d *core.Drawing) {
 func clearHoverIn(layers []*Layer) {
 	for _, layer := range layers {
 		layer.root.clearHover()
+		if layer.popupMenu != nil {
+			for _, p := range layer.popupMenu.panels {
+				p.hovered = -1
+			}
+		}
 	}
 }
 
 func clearPointerIn(layers []*Layer) {
 	for _, layer := range layers {
 		layer.root.clearPointerState()
+		layer.popupMenu.clearPointerState()
 	}
 }
 
@@ -837,7 +1000,86 @@ func (l *Layers) OnPress(ev core.PressEvent) bool {
 	return false
 }
 
-// OnTouch routes touch start, move, end, and cancel events through the layer stack.
+func (l *Layers) effectiveLongPressDuration() time.Duration {
+	if l != nil && l.LongPressDuration > 0 {
+		return l.LongPressDuration
+	}
+	return DefaultLongPressDuration
+}
+
+// OnContextMenu dispatches a context menu request (such as a desktop right-click or touch long-press)
+// at window point p top-to-bottom through the layer stack, stopping at the topmost non-menu modal layer.
+// Right-clicking outside an open popup menu closes that popup first so the click can immediately open a
+// new context menu on the layer underneath.
+func (l *Layers) OnContextMenu(p core.Point) bool {
+	if l == nil || len(l.stack) == 0 {
+		return false
+	}
+	snapshot := slices.Clone(l.stack)
+	for i := len(snapshot) - 1; i >= 0; i-- {
+		layer := snapshot[i]
+		if layer.closed {
+			continue
+		}
+		if layer.closing {
+			if layer.opts.Modal && layer.popupMenu == nil {
+				return true
+			}
+			continue
+		}
+		if layer.popupMenu != nil {
+			if layer.popupMenu.containsPoint(p) {
+				return true
+			}
+			if layer.opts.CloseOnTapOutside {
+				l.closeLayer(layer)
+				continue
+			}
+			if layer.opts.Modal {
+				return true
+			}
+			continue
+		}
+		if layer.root != nil && layer.root.OnContextMenu(p) {
+			return true
+		}
+		if layer.opts.Modal {
+			return true
+		}
+	}
+	return false
+}
+
+// OnMouseDown routes a mouse button press: right-click to OnContextMenu and left-click to OnPointerDown.
+func (l *Layers) OnMouseDown(ev core.MouseButtonEvent) bool {
+	if l == nil || len(l.stack) == 0 {
+		return false
+	}
+	switch ev.Button {
+	case core.MouseButtonRight:
+		return l.OnContextMenu(ev.Position)
+	case core.MouseButtonLeft, core.MouseButtonNone:
+		return l.OnPointerDown(ev.Position)
+	default:
+		return l.HasModal()
+	}
+}
+
+// OnMouseUp routes a primary mouse button release to OnPointerUp.
+func (l *Layers) OnMouseUp(ev core.MouseButtonEvent) bool {
+	if l == nil || len(l.stack) == 0 {
+		return false
+	}
+	switch ev.Button {
+	case core.MouseButtonLeft, core.MouseButtonNone:
+		return l.OnPointerUp(ev.Position)
+	default:
+		return l.HasModal()
+	}
+}
+
+// OnTouch routes touch start, move, end, and cancel events through the layer stack and detects
+// stationary long-presses (via Update(dt) or advancing TouchEvent.Time) to raise OnContextMenu.
 func (l *Layers) OnTouch(ev core.TouchEvent) bool {
 	if l == nil || len(l.stack) == 0 {
 		return false
@@ -856,6 +1098,12 @@ func (l *Layers) OnTouch(ev core.TouchEvent) bool {
 		}
 		l.activeTouchID = picked.ID
 		l.hasActiveTouch = true
+		l.touchStartPos = picked.Position
+		l.touchCurPos = picked.Position
+		l.touchStartTime = ev.Time
+		l.touchElapsed = 0
+		l.touchMoved = false
+		l.touchLongPressed = false
 		return l.OnPointerDown(picked.Position)
 
 	case core.TouchMove:
@@ -864,6 +1112,20 @@ func (l *Layers) OnTouch(ev core.TouchEvent) bool {
 		}
 		for _, t := range ev.Touches {
 			if t.ID == l.activeTouchID {
+				l.touchCurPos = t.Position
+				dx := float64(t.Position.X - l.touchStartPos.X)
+				dy := float64(t.Position.Y - l.touchStartPos.Y)
+				if math.Hypot(dx, dy) > float64(DefaultLongPressMoveSlop) {
+					l.touchMoved = true
+				}
+				if !l.touchMoved && !l.touchLongPressed && ev.Time > l.touchStartTime && ev.Time-l.touchStartTime >= l.effectiveLongPressDuration() {
+					l.touchLongPressed = true
+					clearPointerIn(l.stack)
+					return l.OnContextMenu(l.touchCurPos) || l.HasModal()
+				}
+				if l.touchLongPressed {
+					return true
+				}
 				return l.OnPointerMove(t.Position)
 			}
 		}
@@ -882,7 +1144,14 @@ func (l *Layers) OnTouch(ev core.TouchEvent) bool {
 		}
 		for _, t := range ev.Touches {
 			if t.ID == l.activeTouchID && (t.Changed || !hasChanged) {
+				wasLong := l.touchLongPressed
 				l.hasActiveTouch = false
+				l.touchLongPressed = false
+				l.touchMoved = false
+				l.touchElapsed = 0
+				if wasLong {
+					return true
+				}
 				return l.OnPointerUp(t.Position)
 			}
 		}
@@ -893,9 +1162,10 @@ func (l *Layers) OnTouch(ev core.TouchEvent) bool {
 			return l.HasModal()
 		}
 		l.hasActiveTouch = false
-		for _, layer := range l.stack {
-			layer.root.clearPointerState()
-		}
+		l.touchLongPressed = false
+		l.touchMoved = false
+		l.touchElapsed = 0
+		clearPointerIn(l.stack)
 		return true
 
 	default:
@@ -908,11 +1178,14 @@ func (l *Layers) handleBack() bool {
 		return false
 	}
 	modalIdx := l.topModalIndex()
-	// Check non-modal layers above the topmost modal (if any) for CloseOnBack.
+	// Check non-modal layers above the topmost modal (if any) for popup menus or CloseOnBack.
 	for i := len(l.stack) - 1; i > modalIdx; i-- {
 		layer := l.stack[i]
 		if layer.closing {
 			continue
+		}
+		if layer.popupMenu != nil {
+			return layer.popupMenu.back()
 		}
 		if layer.opts.CloseOnBack && !layer.base {
 			l.closeLayer(layer)
@@ -926,6 +1199,9 @@ func (l *Layers) handleBack() bool {
 	}
 	if target.closing {
 		return target.opts.Modal
+	}
+	if target.popupMenu != nil {
+		return target.popupMenu.back()
 	}
 	if target.root != nil && target.root.oskOpen() {
 		target.root.OnScreenKeyboard.Close(false)
@@ -968,6 +1244,11 @@ func (l *Layers) OnKeyDown(ev core.KeyEvent) bool {
 		return active.opts.Modal
 	}
 
+	if active.popupMenu != nil {
+		handled := active.popupMenu.onKeyDown(ev)
+		return handled || active.opts.Modal
+	}
+
 	// SettingsMenu control-rebinding capture consumes Escape (to cancel) and any other key (to bind)
 	// before CloseOnBack can pop the settings layer.
 	if active.settings != nil && active.settings.CapturingAction() != "" {
@@ -978,6 +1259,26 @@ func (l *Layers) OnKeyDown(ev core.KeyEvent) bool {
 	switch key {
 	case "escape", "esc", "back":
 		return l.handleBack()
+	case "contextmenu", "apps":
+		if active.root != nil {
+			if focused := active.root.Focused(); focused != nil {
+				wb := active.root.widgetWindowBounds(focused.Bounds())
+				center := core.Point{X: wb.Origin.X + wb.Size.Width/2, Y: wb.Origin.Y + wb.Size.Height/2}
+				if l.OnContextMenu(center) {
+					return true
+				}
+			}
+		}
+	case "f10":
+		if ev.Modifiers.Shift && active.root != nil {
+			if focused := active.root.Focused(); focused != nil {
+				wb := active.root.widgetWindowBounds(focused.Bounds())
+				center := core.Point{X: wb.Origin.X + wb.Size.Width/2, Y: wb.Origin.Y + wb.Size.Height/2}
+				if l.OnContextMenu(center) {
+					return true
+				}
+			}
+		}
 	}
 
 	if active.settings != nil {
@@ -1040,7 +1341,9 @@ func (l *Layers) HandleAction(action NavAction) bool {
 		return active.opts.Modal
 	}
 	var handled bool
-	if active.settings != nil {
+	if active.popupMenu != nil {
+		handled = active.popupMenu.handleAction(action)
+	} else if active.settings != nil {
 		handled = active.settings.HandleAction(action)
 	} else if active.nav != nil {
 		handled = active.nav.HandleAction(action)

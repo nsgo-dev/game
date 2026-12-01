@@ -449,7 +449,39 @@ screen.Update(dt)
 
 ## 下拉与弹出菜单
 
-`Menu`、`MenuItem` 与 `PlaceMenu` 提供确定性的项目导航和考虑安全区域的弹出定位。`NextEnabled` 会跳过分隔符、禁用项目和没有 ID 的项目，也就是 `Selectable` 拒绝的那些项目；靠近底边时 `PlaceMenu` 会把菜单翻转到所属控件上方，并把它限制在安全区域内。
+`Dropdown`、`MenuButton`、`Menu`、`MenuItem` 与 `Layers.OpenMenu` 提供下拉选择器、菜单按钮和上下文菜单，完整支持键盘、手柄、指针与触控操作：
+
+```go
+res := &gameui.Dropdown{
+	Label: "Resolution",
+	Items: []gameui.MenuItem{
+		{ID: "1280x720", Text: "1280 × 720"},
+		{ID: "1920x1080", Text: "1920 × 1080"},
+	},
+	Selected: 1,
+	OnSelect: func(id string) { applyResolution(id) },
+}
+
+menu := gameui.Menu{
+	Translate: loc.T,
+	Items: []gameui.MenuItem{
+		{ID: "use", TextKey: "item.use", Icon: useIcon},
+		{ID: "equip", TextKey: "item.equip", Check: gameui.CheckBox, Checked: equipped},
+		{Separator: true},
+		{ID: "drop", TextKey: "item.drop", Disabled: questItem},
+		{ID: "give", TextKey: "item.give", Submenu: &giveMenu},
+	},
+}
+layers.OpenMenu(menu, gameui.MenuAt(slot.Bounds()), func(id string) { handle(id) })
+```
+
+- **菜单项与状态指示**：`MenuItem` 支持 `Text` / `TextKey`（通过 `Menu.Translate` 或 `MenuOptions.Translate` 解析）、精灵/图像 `Icon`（含可选裁剪矩形 `IconSrc`）、勾选样式 `Check`（`CheckNone`、`CheckBox`、`CheckRadio`）与 `Checked`、`Separator` 分隔线、`Disabled` 禁用项以及嵌套 `Submenu` 子菜单。`Menu.NextEnabled` 与 `Menu.Selectable` 会跳过分隔线、禁用项以及没有 ID 或子菜单的条目；`Menu.TypeAhead` 支持按首字母不区分大小写快速跳转。
+- **定位与安全区**：`Layers.OpenMenu` 可在模态层（`MenuAt`、`MenuAtPoint`、`MenuSheet`）或非模态层（`MenuOptions{Modal: false}`）上打开菜单。`PlaceMenu` 默认放在所属控件下方，靠近底边时自动翻转到上方并限制在 `SafeArea` / `SafeInsets` 内；`PlaceSubmenu` 在父项右侧展开、靠近右边时翻到左侧；`MenuSheet()`（`PlaceMenuSheet`）适合手机端，从安全区底边以底部表单方式展开（子菜单自带返回标题行）。
+- **键盘、手柄、指针与触控**：打开时焦点自动进入弹出菜单，关闭时恢复到原控件。`Up`/`Down` 跳过分隔线与禁用项，`Right` 打开子菜单，`Left` 或 `Back`/`Escape`/手柄 `East` 先关闭当前子菜单、位于根菜单时再关闭整个弹窗，`Confirm`/`Enter`/`Space`/手柄 `South` 确认选中，键盘可按首字母快速定位。
+- **控件与设置菜单集成**：`Dropdown` 显示当前选中项（支持可选 `Label` 和图标），并自动在其 `Root` 所属的 `Layers` 上弹出菜单（无 `Layers` 时回退到 `Root` 本地浮层）。`MenuButton` 打开附带的 `Menu` 而不改变自身按钮文字。在 `SettingsMenuConfig` 中设置 `UseDropdowns: true` 可在桌面端将 `SettingsMenu` 的视频选项行（窗口模式、分辨率、缩放模式、画质预设、帧率上限）切换为 `Dropdown` 选择器，同时保持 API 与左右键步进完全兼容。
+- **任意控件的上下文菜单**：可在核心控件（`Panel`、`VBox`、`HBox`、`Label`、`Button`、`Toggle`、`Slider`、`ProgressBar`、`ImageProgress`、`List`、`Dropdown`、`MenuButton`、`Custom`）上直接设置 `OnContextMenu`，或通过 `Root.SetContextMenu(widget, fn)` 为任意控件绑定。桌面端右键（`OnContextMenu` 或 `OnMouseDown` 的 `core.MouseButtonRight`）、触控长按（`OnTouch` 配合 `Update(dt)` 静止按住达 `LongPressDuration`，默认 `DefaultLongPressDuration` = 500ms，触发后自动取消点击）以及键盘 `ContextMenu`/`Apps`/`Shift+F10` 都会从命中控件向上冒泡调用最近的处理函数。
+
+macOS 上显示设置界面下拉框关闭与打开的对比截图（[打开前](../screenshots/dropdown-menus/options-before.png)、[打开后](../screenshots/dropdown-menus/options-after.png)），以及 RPG 背包网格在右键打开带图标、复选框、分隔线、禁用项和单选子菜单的物品上下文菜单前后的对比截图（[打开前](../screenshots/dropdown-menus/context-menu-before.png)、[打开后](../screenshots/dropdown-menus/context-menu-after.png)）。
 
 ## 网格布局
 

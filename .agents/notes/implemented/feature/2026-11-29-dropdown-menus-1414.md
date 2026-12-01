@@ -1,20 +1,28 @@
-# Agent Note: Dropdown and popup menu model
+# Agent Note: Dropdown picker, popup menus, and context menus
 
 Status: implemented
 
 ## Problem
 
-Game UI lacked a reusable dropdown/context menu model and safe-area placement logic.
+`gameui` offered only `List` (an always-open string list) and `Toggle` for option selection, with no closed dropdown picker, action menu button, or widget context menu. Although [modal layers](2026-12-01-gameui-modal-layers.md) provided a popup stack, games still had to hand-build popup rendering, safe-area flipping, submenu cascades, keyboard type-ahead, gamepad navigation, focus restoration, desktop right-click dispatch, and touch long-press detection.
 
 ## Decision
 
-Add `Menu` and `MenuItem` data with deterministic enabled-item navigation, plus `PlaceMenu` that flips above an owner or clamps to the safe area.
+Extend `pkg/gameui/menu.go`, add `pkg/gameui/dropdown.go`, and integrate with `Layers`, `Root`, `SpatialNavigator`, and `SettingsMenu` while keeping every existing exported signature and behavior intact:
+
+- **Menu model and placement (`menu.go`):** extend `MenuItem` additively with `TextKey`, `Icon`, `IconSrc`, and `Check` (`CheckNone`, `CheckBox`, `CheckRadio`), and extend `Menu` with `Translate`, `DisplayText`, `IndexByID`, and case-insensitive first-letter `TypeAhead`. Keep `PlaceMenu` exact, and add `PlaceMenuSheet` (bottom-edge sheet inside the safe area for phones), `PlaceSubmenu` (opens right, flips left near the right edge, shifts vertically inside the safe area), and `MenuOptions` constructors `MenuAt`, `MenuAtPoint`, and `MenuSheet`.
+- **Single-layer submenu stack on `Layers.OpenMenu` (`layers.go`, `menu.go`):** `Layers.OpenMenu(menu, opts, onSelect)` pushes one `Layer` holding a stack of `menuPanel` views (root popup plus open submenus). Modal and non-modal menu layers both move focus into the popup on open and restore the saved widget on close. `Up`/`Down` skip separators and disabled items, `Right` opens a submenu, `Left` or `Back`/`Escape`/gamepad `East` closes only the active submenu (or closes the popup at depth 1), `Confirm`/`Enter`/`Space`/gamepad `South` activates, and printable keys jump via `TypeAhead`. In `MenuSheet` mode, submenus show a tappable back header row inside the bottom sheet. Popup panel surfaces composite translucent theme backgrounds over an opaque dark base so underlying widgets never bleed through.
+- **Widgets and automatic layer attachment (`dropdown.go`, `root.go`, `focus_nav.go`):** `Dropdown` displays an optional left `Label`, selected item icon/text, and chevron, opening a popup sized to at least the trigger width with the selected item pre-focused and checked; `MenuButton` opens an attached `Menu` without replacing its own label. `Layers` automatically binds `root.layers` on attached roots so `Dropdown` and `MenuButton` open onto `Layers` with zero boilerplate, while standalone `Root` instances fall back to a root-local popup overlay. Coordinates map through `Root.Viewport.VirtualToWindow` and `Root.KeyboardOffset`.
+- **Context menus on any widget (`widgets.go`, `custom.go`, `root.go`, `layers.go`):** core widgets carry an additive `OnContextMenu func(core.Point)` field, and `Root.SetContextMenu(widget, fn)` attaches a handler to any `Widget` (including screen widgets without modifying `screen_widgets.go`). `OnContextMenu` / `OnMouseDown(core.MouseButtonRight)`, stationary touch long-press (`OnTouch` + `Update(dt)` or advancing `TouchEvent.Time` for `DefaultLongPressDuration` = 500ms within `DefaultLongPressMoveSlop` = 12pt, cancelling the pending click), and keyboard `ContextMenu`/`Apps`/`Shift+F10` hit-test visible widgets deepest-first and bubble to the nearest handler. Right-clicking outside an open popup menu closes that popup and dispatches directly to the layer beneath so switching context menus between inventory slots takes one click.
+- **Opt-in desktop dropdowns in `SettingsMenu` (`settings_menu.go`):** `SettingsMenuConfig.UseDropdowns` switches desktop Video option rows (`WindowMode`, `Resolution`, `ScaleMode`, `QualityPreset`, `FrameCap`) to `*Dropdown` when `Env == nil || Env.Desktop()`, keeping `Left`/`Right` cycling, `SettingsMenu`'s public API, and existing default cycle-button behavior unchanged.
 
 ## Alternatives considered
 
-- Per-screen popup implementations duplicate keyboard/gamepad skipping and edge handling.
-- Allowing disabled separators into selection would make pointer and keyboard activation disagree.
+- **Pushing a separate `Layer` per open submenu:** rejected because separate modal layers block pointer hover from returning to the parent menu to switch submenus, require multiple outside taps to dismiss a nested cascade, and complicate focus-restore handoff. Keeping all open submenu panels inside one `Layer` handles cross-panel hover, single-tap-outside dismissal, and one-step focus restoration cleanly.
+- **Replacing `SettingsMenu` Video buttons with `Dropdown` unconditionally:** rejected because existing games and tests rely on single-click/tap cycling and `*Button` row widgets; making desktop dropdowns opt-in via `SettingsMenuConfig.UseDropdowns` keeps the API and existing tests strictly compatible.
+- **Adding `dropdown` to `*.screen.yaml` in this change:** deferred to a follow-up PR because screen format files (`screen_format.go`, `screen_resolve.go`, `screen_build.go`, `screen_widgets.go`) are concurrently modified by the screen-fragments PR (#2845).
 
 ## Consequences
 
-Dropdowns, popup menus and context menus can share one tested model. Layer/focus integration and touch gesture wiring remain follow-up work.
+- **Benefits:** games get consistent dropdown pickers, menu buttons, submenus, bottom sheets, right-click/long-press context menus, type-ahead, and gamepad focus restoration across `Layers` and standalone `Root` trees without touching `screen_*.go`.
+- **Costs and limits:** games using touch long-press on canvas widgets must call `Layers.Update(dt)` (or `Root.Update(dt)`) each fixed step or supply advancing `TouchEvent.Time` timestamps. Declarative `dropdown` nodes in `*.screen.yaml` and cross-locale widest-item overflow checks in `CheckScreen` remain follow-up work once #2845 lands.

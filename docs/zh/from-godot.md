@@ -18,6 +18,9 @@
 | `CSGBox3D`、`CSGCombiner3D`、`CSGPolygon3D` | 用于确定性网格与碰撞烘焙的场景 `csg` 记录 | [3D 世界](world3d.md) |
 | `LightmapGI`、`LightmapGIData` | 场景 `lightmap` 参与和光源 `bake` 模式字段 | [3D 渲染](render3d.md) |
 | `Control`、`TextureProgressBar` | [gameui](gameui.md) 控件；`gameui.ImageProgress` 用 under/progress/over 三层图像按方向或径向填充进度 | [gameui](gameui.md) |
+| `OptionButton` | `gameui.Dropdown`，显示当前选中的 `MenuItem`（图标与文字），并在 `Layers` 上打开适配安全区的弹窗或手机端 `MenuSheet`，支持键盘、手柄、指针与触控 | [gameui](gameui.md#下拉与弹出菜单) |
+| `PopupMenu` | 通过 `Layers.OpenMenu`（`MenuAt`、`MenuAtPoint`、`MenuSheet`）或控件 `OnContextMenu`（右键 / 触控长按）打开的 `gameui.Menu`，支持图标、分隔线、禁用项、复选框、单选框、首字母定位与嵌套子菜单 | [gameui](gameui.md#下拉与弹出菜单) |
+| `MenuButton` | 锚定在按钮上打开附带 `gameui.Menu` 弹窗的 `gameui.MenuButton` | [gameui](gameui.md#下拉与弹出菜单) |
 | `LineEdit` | 由 `Root.AttachInput` 挂载隐藏原生 NSGo 输入框驱动的 `gameui.TextField`（以及 `*.screen.yaml` 中的 `text_field`），支持输入法组合、`MaxLength`、`Filter`、`Secret`、撤销、剪贴板与 `OnScreenKeyboard` | [gameui](gameui.md#文本框输入法剪贴板与屏幕键盘) |
 | `TextEdit` | 复用同一套 `Root.AttachInput` 原生输入桥的多行 `gameui.TextArea` | [gameui](gameui.md#文本框输入法剪贴板与屏幕键盘) |
 | `LabelSettings` | 通过 `resource.Library.LabelStyle` 共享的 `resource.LabelStyle`（`type: labelStyle` YAML 资源），将字体、字号、颜色与 `text.TextEffects`（描边、投影、下划线、删除线）应用到标签和平台文本 | [resource](resources.md#labelstyle)、[text](text.md#文本效果) |

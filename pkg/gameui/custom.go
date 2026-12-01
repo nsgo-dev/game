@@ -38,7 +38,9 @@ type Custom struct {
 	FocusOrder int
 	// Transform holds per-node translation, scale, rotation, pivot, and opacity.
 	Transform Transform
-	bounds    core.Bounds
+	// OnContextMenu runs on right-click or touch long-press over this widget.
+	OnContextMenu func(core.Point)
+	bounds        core.Bounds
 }
 
 // Bounds returns the rectangle assigned by the last layout pass.
@@ -80,10 +82,11 @@ func (c *Custom) focusable() bool {
 	}
 	return true
 }
-func (c *Custom) childWidgets() []Widget      { return nil }
-func (c *Custom) setBounds(b core.Bounds)     { c.bounds = b }
-func (c *Custom) focusOrder() int             { return c.FocusOrder }
-func (c *Custom) widgetTransform() *Transform { return &c.Transform }
+func (c *Custom) childWidgets() []Widget            { return nil }
+func (c *Custom) setBounds(b core.Bounds)           { c.bounds = b }
+func (c *Custom) focusOrder() int                   { return c.FocusOrder }
+func (c *Custom) widgetTransform() *Transform       { return &c.Transform }
+func (c *Custom) contextMenuFunc() func(core.Point) { return c.OnContextMenu }
 func (c *Custom) hitTestPoint(p core.Point) bool {
 	if h, ok := c.Impl.(customHitTester); ok {
 		return h.HitTest(p)

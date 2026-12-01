@@ -587,6 +587,8 @@ type SettingsMenuConfig struct {
 	ShowVSync bool
 	// ShowCameraSettings includes the field of view, camera bob, camera sway and motion blur rows (save.CameraSettings) in the Controls tab. Enable it for games with a 3D camera that applies them through SettingsTargets.ApplyCamera.
 	ShowCameraSettings bool
+	// UseDropdowns uses Dropdown pickers for desktop Video option rows (Window Mode, Resolution, Scale Mode, Quality Preset, and Frame Cap) when Env is nil or Env.Desktop() is true.
+	UseDropdowns bool
 	// ScaleModes configures scale mode options in the Video tab (defaults to fit, fill, stretch, expand).
 	ScaleModes []SettingsOptionItem
 	// QualityPresets configures quality preset options in the Video tab (defaults to auto, low, medium, high).
@@ -653,6 +655,7 @@ type SettingsMenu struct {
 	showResolution bool
 	showVSync      bool
 	showCamera     bool
+	useDropdowns   bool
 
 	audioBuses         []SettingsAudioBus
 	resolutions        []SettingsResolution
@@ -713,6 +716,11 @@ type SettingsMenu struct {
 	qualityBtn      *Button
 	vsyncToggle     *Toggle
 	frameCapBtn     *Button
+	windowModeDD    *Dropdown
+	resolutionDD    *Dropdown
+	scaleModeDD     *Dropdown
+	qualityDD       *Dropdown
+	frameCapDD      *Dropdown
 
 	// Controls widgets
 	controlsHintLabel      *Label
@@ -791,6 +799,7 @@ type SettingsMenu struct {
 // NewSettingsMenu constructs a SettingsMenu wired to cfg and ready to draw and receive input.
 func NewSettingsMenu(cfg SettingsMenuConfig) *SettingsMenu {
 	showRes := !cfg.HideResolution && (cfg.Env == nil || screen.SupportsWindowResolution(cfg.Env))
+	useDD := cfg.UseDropdowns && (cfg.Env == nil || cfg.Env.Desktop())
 	m := &SettingsMenu{
 		store:              cfg.Store,
 		targets:            cfg.Targets,
@@ -798,6 +807,7 @@ func NewSettingsMenu(cfg SettingsMenuConfig) *SettingsMenu {
 		showResolution:     showRes,
 		showVSync:          cfg.ShowVSync,
 		showCamera:         cfg.ShowCameraSettings,
+		useDropdowns:       useDD,
 		text:               resolveSettingsText(cfg.Text),
 		userTheme:          cfg.Theme,
 		autoApply:          cfg.AutoApply,
@@ -1454,21 +1464,37 @@ func (m *SettingsMenu) buildAudioTab() {
 }
 
 func (m *SettingsMenu) buildVideoTab() {
+	controls := make([]Widget, 0, 7)
+
 	if m.canFullScreen {
 		stepWindowMode := func(_ int) {
 			m.settings.Display.Fullscreen = !m.settings.Display.Fullscreen
 			m.onSettingMutated()
 		}
-		m.windowModeBtn = &Button{
-			Height:  30,
-			OnClick: func() { stepWindowMode(1) },
+		if m.useDropdowns {
+			m.windowModeDD = &Dropdown{
+				Height: 30,
+				OnSelect: func(id string) {
+					if m.suppressCallbacks {
+						return
+					}
+					want := id == "fullscreen"
+					if m.settings.Display.Fullscreen != want {
+						m.settings.Display.Fullscreen = want
+						m.onSettingMutated()
+					}
+				},
+			}
+			m.cycleHandlers[m.windowModeDD] = stepWindowMode
+			controls = append(controls, m.windowModeDD)
+		} else {
+			m.windowModeBtn = &Button{
+				Height:  30,
+				OnClick: func() { stepWindowMode(1) },
+			}
+			m.cycleHandlers[m.windowModeBtn] = stepWindowMode
+			controls = append(controls, m.windowModeBtn)
 		}
-		m.cycleHandlers[m.windowModeBtn] = stepWindowMode
-	}
-
-	controls := make([]Widget, 0, 7)
-	if m.windowModeBtn != nil {
-		controls = append(controls, m.windowModeBtn)
 	}
 
 	if m.showResolution {
@@ -1492,12 +1518,35 @@ func (m *SettingsMenu) buildVideoTab() {
 				m.onResolutionChange(chosen)
 			}
 		}
-		m.resolutionBtn = &Button{
-			Height:  30,
-			OnClick: func() { stepResolution(1) },
+		if m.useDropdowns {
+			m.resolutionDD = &Dropdown{
+				Height: 30,
+				OnSelect: func(id string) {
+					if m.suppressCallbacks {
+						return
+					}
+					for _, r := range m.resolutions {
+						if r.ID == id {
+							SetSettingsResolution(&m.settings, r.ID)
+							m.onSettingMutated()
+							if m.onResolutionChange != nil {
+								m.onResolutionChange(r)
+							}
+							break
+						}
+					}
+				},
+			}
+			m.cycleHandlers[m.resolutionDD] = stepResolution
+			controls = append(controls, m.resolutionDD)
+		} else {
+			m.resolutionBtn = &Button{
+				Height:  30,
+				OnClick: func() { stepResolution(1) },
+			}
+			m.cycleHandlers[m.resolutionBtn] = stepResolution
+			controls = append(controls, m.resolutionBtn)
 		}
-		m.cycleHandlers[m.resolutionBtn] = stepResolution
-		controls = append(controls, m.resolutionBtn)
 	}
 
 	stepScaleMode := func(delta int) {
@@ -1509,12 +1558,27 @@ func (m *SettingsMenu) buildVideoTab() {
 		m.settings.Display.ScaleMode = m.scaleModes[next].Value
 		m.onSettingMutated()
 	}
-	m.scaleModeBtn = &Button{
-		Height:  30,
-		OnClick: func() { stepScaleMode(1) },
+	if m.useDropdowns {
+		m.scaleModeDD = &Dropdown{
+			Height: 30,
+			OnSelect: func(id string) {
+				if m.suppressCallbacks {
+					return
+				}
+				m.settings.Display.ScaleMode = id
+				m.onSettingMutated()
+			},
+		}
+		m.cycleHandlers[m.scaleModeDD] = stepScaleMode
+		controls = append(controls, m.scaleModeDD)
+	} else {
+		m.scaleModeBtn = &Button{
+			Height:  30,
+			OnClick: func() { stepScaleMode(1) },
+		}
+		m.cycleHandlers[m.scaleModeBtn] = stepScaleMode
+		controls = append(controls, m.scaleModeBtn)
 	}
-	m.cycleHandlers[m.scaleModeBtn] = stepScaleMode
-	controls = append(controls, m.scaleModeBtn)
 
 	m.integerScaleTog = &Toggle{
 		Label:  m.text.IntegerScale,
@@ -1539,12 +1603,27 @@ func (m *SettingsMenu) buildVideoTab() {
 		m.settings.Display.Quality = m.qualityPresets[next].Value
 		m.onSettingMutated()
 	}
-	m.qualityBtn = &Button{
-		Height:  30,
-		OnClick: func() { stepQuality(1) },
+	if m.useDropdowns {
+		m.qualityDD = &Dropdown{
+			Height: 30,
+			OnSelect: func(id string) {
+				if m.suppressCallbacks {
+					return
+				}
+				m.settings.Display.Quality = id
+				m.onSettingMutated()
+			},
+		}
+		m.cycleHandlers[m.qualityDD] = stepQuality
+		controls = append(controls, m.qualityDD)
+	} else {
+		m.qualityBtn = &Button{
+			Height:  30,
+			OnClick: func() { stepQuality(1) },
+		}
+		m.cycleHandlers[m.qualityBtn] = stepQuality
+		controls = append(controls, m.qualityBtn)
 	}
-	m.cycleHandlers[m.qualityBtn] = stepQuality
-	controls = append(controls, m.qualityBtn)
 
 	if m.showVSync {
 		m.vsyncToggle = &Toggle{
@@ -1574,12 +1653,32 @@ func (m *SettingsMenu) buildVideoTab() {
 		m.settings.Display.FrameCap = m.frameCaps[next]
 		m.onSettingMutated()
 	}
-	m.frameCapBtn = &Button{
-		Height:  30,
-		OnClick: func() { stepFrameCap(1) },
+	if m.useDropdowns {
+		m.frameCapDD = &Dropdown{
+			Height: 30,
+			OnSelect: func(id string) {
+				if m.suppressCallbacks {
+					return
+				}
+				for _, fc := range m.frameCaps {
+					if fmt.Sprintf("%d", fc) == id {
+						m.settings.Display.FrameCap = fc
+						m.onSettingMutated()
+						break
+					}
+				}
+			},
+		}
+		m.cycleHandlers[m.frameCapDD] = stepFrameCap
+		controls = append(controls, m.frameCapDD)
+	} else {
+		m.frameCapBtn = &Button{
+			Height:  30,
+			OnClick: func() { stepFrameCap(1) },
+		}
+		m.cycleHandlers[m.frameCapBtn] = stepFrameCap
+		controls = append(controls, m.frameCapBtn)
 	}
-	m.cycleHandlers[m.frameCapBtn] = stepFrameCap
-	controls = append(controls, m.frameCapBtn)
 
 	m.tabPanels[SettingsTabVideo] = &VBox{
 		Spacing:  6,
@@ -2638,6 +2737,18 @@ func (m *SettingsMenu) syncWidgets() {
 		}
 		m.windowModeBtn.Text = fmt.Sprintf("%s: < %s >", m.text.WindowMode, winLabel)
 	}
+	if m.windowModeDD != nil {
+		m.windowModeDD.Label = m.text.WindowMode
+		m.windowModeDD.Items = []MenuItem{
+			{ID: "windowed", Text: m.text.Windowed},
+			{ID: "fullscreen", Text: m.text.Fullscreen},
+		}
+		if m.settings.Display.Fullscreen {
+			m.windowModeDD.Selected = 1
+		} else {
+			m.windowModeDD.Selected = 0
+		}
+	}
 
 	if m.resolutionBtn != nil {
 		resID := SettingsResolutionFrom(m.settings)
@@ -2653,21 +2764,79 @@ func (m *SettingsMenu) syncWidgets() {
 		}
 		m.resolutionBtn.Text = fmt.Sprintf("%s: < %s >", m.text.Resolution, resLabel)
 	}
+	if m.resolutionDD != nil {
+		m.resolutionDD.Label = m.text.Resolution
+		items := make([]MenuItem, len(m.resolutions))
+		resID := SettingsResolutionFrom(m.settings)
+		sel := 0
+		for i, r := range m.resolutions {
+			items[i] = MenuItem{ID: r.ID, Text: r.Label}
+			if r.ID == resID {
+				sel = i
+			}
+		}
+		m.resolutionDD.Items = items
+		m.resolutionDD.Selected = sel
+	}
 
-	m.scaleModeBtn.Text = fmt.Sprintf("%s: < %s >", m.text.ScaleMode, optionLabel(m.scaleModes, m.settings.Display.ScaleMode))
+	if m.scaleModeBtn != nil {
+		m.scaleModeBtn.Text = fmt.Sprintf("%s: < %s >", m.text.ScaleMode, optionLabel(m.scaleModes, m.settings.Display.ScaleMode))
+	}
+	if m.scaleModeDD != nil {
+		m.scaleModeDD.Label = m.text.ScaleMode
+		items := make([]MenuItem, len(m.scaleModes))
+		for i, opt := range m.scaleModes {
+			items[i] = MenuItem{ID: opt.Value, Text: opt.Label}
+		}
+		m.scaleModeDD.Items = items
+		m.scaleModeDD.Selected = optionIndex(m.scaleModes, m.settings.Display.ScaleMode)
+	}
+
 	m.integerScaleTog.Label = m.text.IntegerScale
 	m.integerScaleTog.Checked = m.settings.Display.IntegerScale
-	m.qualityBtn.Text = fmt.Sprintf("%s: < %s >", m.text.QualityPreset, optionLabel(m.qualityPresets, m.settings.Display.Quality))
+
+	if m.qualityBtn != nil {
+		m.qualityBtn.Text = fmt.Sprintf("%s: < %s >", m.text.QualityPreset, optionLabel(m.qualityPresets, m.settings.Display.Quality))
+	}
+	if m.qualityDD != nil {
+		m.qualityDD.Label = m.text.QualityPreset
+		items := make([]MenuItem, len(m.qualityPresets))
+		for i, opt := range m.qualityPresets {
+			items[i] = MenuItem{ID: opt.Value, Text: opt.Label}
+		}
+		m.qualityDD.Items = items
+		m.qualityDD.Selected = optionIndex(m.qualityPresets, m.settings.Display.Quality)
+	}
+
 	if m.vsyncToggle != nil {
 		m.vsyncToggle.Label = m.text.VSync
 		m.vsyncToggle.Checked = m.settings.Display.VSync
 	}
 
-	capLabel := m.text.Uncapped
-	if m.settings.Display.FrameCap > 0 {
-		capLabel = fmt.Sprintf("%d FPS", m.settings.Display.FrameCap)
+	if m.frameCapBtn != nil {
+		capLabel := m.text.Uncapped
+		if m.settings.Display.FrameCap > 0 {
+			capLabel = fmt.Sprintf("%d FPS", m.settings.Display.FrameCap)
+		}
+		m.frameCapBtn.Text = fmt.Sprintf("%s: < %s >", m.text.FrameCap, capLabel)
 	}
-	m.frameCapBtn.Text = fmt.Sprintf("%s: < %s >", m.text.FrameCap, capLabel)
+	if m.frameCapDD != nil {
+		m.frameCapDD.Label = m.text.FrameCap
+		items := make([]MenuItem, len(m.frameCaps))
+		sel := 0
+		for i, fc := range m.frameCaps {
+			lbl := m.text.Uncapped
+			if fc > 0 {
+				lbl = fmt.Sprintf("%d FPS", fc)
+			}
+			items[i] = MenuItem{ID: fmt.Sprintf("%d", fc), Text: lbl}
+			if fc == m.settings.Display.FrameCap {
+				sel = i
+			}
+		}
+		m.frameCapDD.Items = items
+		m.frameCapDD.Selected = sel
+	}
 
 	// Controls
 	m.controlsHintLabel.Text = m.text.ControlsHint
@@ -3307,6 +3476,9 @@ func (m *SettingsMenu) OnTouch(ev core.TouchEvent) bool {
 
 // OnKeyDown handles keyboard navigation, slider/option stepping, and control rebinding capture.
 func (m *SettingsMenu) OnKeyDown(ev core.KeyEvent) bool {
+	if m.root.popupOpen() {
+		return m.root.OnKeyDown(ev)
+	}
 	key := strings.ToLower(strings.TrimSpace(ev.Key))
 	if m.capturingAction != "" {
 		if ev.Repeat {
@@ -3356,6 +3528,9 @@ func (m *SettingsMenu) OnKeyDown(ev core.KeyEvent) bool {
 // toggle switching, cycle-option stepping on NavLeft/NavRight, and capture cancellation on NavBack.
 func (m *SettingsMenu) HandleAction(action NavAction) bool {
 	m.syncEnvFullScreen()
+	if m.root.popupOpen() {
+		return m.root.popup.handleAction(action)
+	}
 	if m.capturingAction != "" {
 		if action == NavBack {
 			m.CancelCapture()
@@ -3416,6 +3591,9 @@ func (m *SettingsMenu) StepActions(pressed func(NavAction) bool) bool {
 func (m *SettingsMenu) OnGamepadButton(btn gamepad.Button) bool {
 	if int(btn) >= gamepad.ButtonCount {
 		return false
+	}
+	if m.root.popupOpen() {
+		return m.root.HandleGamepadButton(btn)
 	}
 	if m.capturingAction != "" {
 		return m.CaptureBinding(GamepadButtonToken(btn))

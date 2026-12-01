@@ -449,7 +449,39 @@ Games can implement `CustomWidget` and place it in `gameui.Custom` to take part 
 
 ## Dropdown and popup menus
 
-`Menu`, `MenuItem` and `PlaceMenu` provide deterministic item navigation and safe-area-aware popup placement. `NextEnabled` skips separators, disabled entries and entries without an ID, the same entries `Selectable` refuses, and `PlaceMenu` flips a menu above its owner near the bottom edge and clamps it into the safe area.
+`Dropdown`, `MenuButton`, `Menu`, `MenuItem`, and `Layers.OpenMenu` provide closed pickers, action menu buttons, and context menus with keyboard, gamepad, pointer, and touch support:
+
+```go
+res := &gameui.Dropdown{
+	Label: "Resolution",
+	Items: []gameui.MenuItem{
+		{ID: "1280x720", Text: "1280 × 720"},
+		{ID: "1920x1080", Text: "1920 × 1080"},
+	},
+	Selected: 1,
+	OnSelect: func(id string) { applyResolution(id) },
+}
+
+menu := gameui.Menu{
+	Translate: loc.T,
+	Items: []gameui.MenuItem{
+		{ID: "use", TextKey: "item.use", Icon: useIcon},
+		{ID: "equip", TextKey: "item.equip", Check: gameui.CheckBox, Checked: equipped},
+		{Separator: true},
+		{ID: "drop", TextKey: "item.drop", Disabled: questItem},
+		{ID: "give", TextKey: "item.give", Submenu: &giveMenu},
+	},
+}
+layers.OpenMenu(menu, gameui.MenuAt(slot.Bounds()), func(id string) { handle(id) })
+```
+
+- **Items and indicators:** `MenuItem` supports `Text` / `TextKey` (resolved through `Menu.Translate` or `MenuOptions.Translate`), sprite/image `Icon` (with optional `IconSrc`), `Check` (`CheckNone`, `CheckBox`, `CheckRadio`) with `Checked`, `Separator`, `Disabled`, and nested `Submenu` trees. `Menu.NextEnabled` and `Menu.Selectable` skip separators, disabled items, and items without an ID or submenu; `Menu.TypeAhead` jumps case-insensitively by first letter.
+- **Placement and safe areas:** `Layers.OpenMenu` opens on a modal (`MenuAt`, `MenuAtPoint`, `MenuSheet`) or non-modal (`MenuOptions{Modal: false}`) layer. `PlaceMenu` places the popup below the owner and flips above or clamps horizontally to stay inside `SafeArea` / `SafeInsets`; `PlaceSubmenu` opens beside the parent item and flips left near the right edge; `MenuSheet()` (`PlaceMenuSheet`) opens a bottom-edge sheet suited for phones (with a back header row for submenus).
+- **Keyboard, gamepad, pointer, and touch:** focus moves into the popup on open and returns to the owner on close. `Up`/`Down` skip separators and disabled items, `Right` opens a submenu, `Left` or `Back`/`Escape`/gamepad `East` closes the active submenu (or closes the menu at the root level), `Confirm`/`Enter`/`Space`/gamepad `South` selects, and printable keys type-ahead by first letter.
+- **Widgets and settings integration:** `Dropdown` displays the selected item (with optional `Label` and icon) and opens its popup on `Layers` (automatically inheriting the owning `Root`'s `Layers`, or falling back to a `Root`-local overlay). `MenuButton` opens an attached `Menu` without replacing its own button label. Set `SettingsMenuConfig.UseDropdowns: true` to switch `SettingsMenu`'s desktop Video option rows (Window Mode, Resolution, Scale Mode, Quality Preset, Frame Cap) to `Dropdown` pickers while keeping its API and Left/Right stepping unchanged.
+- **Context menus on any widget:** set `OnContextMenu` on core widgets (`Panel`, `VBox`, `HBox`, `Label`, `Button`, `Toggle`, `Slider`, `ProgressBar`, `ImageProgress`, `List`, `Dropdown`, `MenuButton`, `Custom`) or call `Root.SetContextMenu(widget, fn)` for any widget. Desktop right-click (`OnContextMenu` or `OnMouseDown` with `core.MouseButtonRight`), touch long-press (`OnTouch` + `Update(dt)` held stationary for `LongPressDuration`, defaulting to `DefaultLongPressDuration` = 500ms, which cancels the pending click), and keyboard `ContextMenu`/`Apps`/`Shift+F10` bubble from the hit widget to the nearest handler.
+
+MacOS captures of a display options screen with a closed and open `Dropdown` ([before](../screenshots/dropdown-menus/options-before.png), [after](../screenshots/dropdown-menus/options-after.png)), and an RPG inventory grid before and after opening an item context menu with icons, checkbox, separator, disabled item, and open radio submenu ([before](../screenshots/dropdown-menus/context-menu-before.png), [after](../screenshots/dropdown-menus/context-menu-after.png)).
 
 ## Grid layout
 

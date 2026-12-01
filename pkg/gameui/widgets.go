@@ -33,13 +33,15 @@ type Panel struct {
 	FrameDrawer    FrameDrawer
 	NineSlice      *NineSlice
 	Transform      Transform
+	OnContextMenu  func(core.Point)
 
 	bounds core.Bounds
 }
 
 // Bounds returns the panel's laid-out rectangle.
-func (p *Panel) Bounds() core.Bounds         { return p.bounds }
-func (p *Panel) widgetTransform() *Transform { return &p.Transform }
+func (p *Panel) Bounds() core.Bounds               { return p.bounds }
+func (p *Panel) widgetTransform() *Transform       { return &p.Transform }
+func (p *Panel) contextMenuFunc() func(core.Point) { return p.OnContextMenu }
 
 // ChildWidgets returns the panel's child if non-nil.
 func (p *Panel) ChildWidgets() []Widget {
@@ -82,13 +84,15 @@ type VBox struct {
 	FrameDrawer    FrameDrawer
 	NineSlice      *NineSlice
 	Transform      Transform
+	OnContextMenu  func(core.Point)
 
 	bounds core.Bounds
 }
 
 // Bounds returns the VBox's laid-out rectangle.
-func (b *VBox) Bounds() core.Bounds         { return b.bounds }
-func (b *VBox) widgetTransform() *Transform { return &b.Transform }
+func (b *VBox) Bounds() core.Bounds               { return b.bounds }
+func (b *VBox) widgetTransform() *Transform       { return &b.Transform }
+func (b *VBox) contextMenuFunc() func(core.Point) { return b.OnContextMenu }
 
 // ChildWidgets returns the VBox's direct children.
 func (b *VBox) ChildWidgets() []Widget { return b.Children }
@@ -124,13 +128,15 @@ type HBox struct {
 	FrameDrawer    FrameDrawer
 	NineSlice      *NineSlice
 	Transform      Transform
+	OnContextMenu  func(core.Point)
 
 	bounds core.Bounds
 }
 
 // Bounds returns the HBox's laid-out rectangle.
-func (b *HBox) Bounds() core.Bounds         { return b.bounds }
-func (b *HBox) widgetTransform() *Transform { return &b.Transform }
+func (b *HBox) Bounds() core.Bounds               { return b.bounds }
+func (b *HBox) widgetTransform() *Transform       { return &b.Transform }
+func (b *HBox) contextMenuFunc() func(core.Point) { return b.OnContextMenu }
 
 // ChildWidgets returns the HBox's direct children.
 func (b *HBox) ChildWidgets() []Widget { return b.Children }
@@ -171,13 +177,15 @@ type Label struct {
 	NineSlice      *NineSlice
 	TextDrawer     TextDrawer
 	Transform      Transform
+	OnContextMenu  func(core.Point)
 
 	bounds core.Bounds
 }
 
 // Bounds returns the label's laid-out rectangle.
-func (l *Label) Bounds() core.Bounds         { return l.bounds }
-func (l *Label) widgetTransform() *Transform { return &l.Transform }
+func (l *Label) Bounds() core.Bounds               { return l.bounds }
+func (l *Label) widgetTransform() *Transform       { return &l.Transform }
+func (l *Label) contextMenuFunc() func(core.Point) { return l.OnContextMenu }
 
 func (l *Label) spec() layoutSpec {
 	return layoutSpec{
@@ -220,13 +228,15 @@ type Button struct {
 	NineSlice      *NineSlice
 	TextDrawer     TextDrawer
 	Transform      Transform
+	OnContextMenu  func(core.Point)
 
 	bounds core.Bounds
 }
 
 // Bounds returns the button's laid-out rectangle.
-func (b *Button) Bounds() core.Bounds         { return b.bounds }
-func (b *Button) widgetTransform() *Transform { return &b.Transform }
+func (b *Button) Bounds() core.Bounds               { return b.bounds }
+func (b *Button) widgetTransform() *Transform       { return &b.Transform }
+func (b *Button) contextMenuFunc() func(core.Point) { return b.OnContextMenu }
 
 // HitBounds returns the button's interactive hit area, expanded to TouchHitSize when larger than Bounds.
 func (b *Button) HitBounds() core.Bounds {
@@ -272,13 +282,15 @@ type Toggle struct {
 	NineSlice      *NineSlice
 	TextDrawer     TextDrawer
 	Transform      Transform
+	OnContextMenu  func(core.Point)
 
 	bounds core.Bounds
 }
 
 // Bounds returns the toggle's laid-out rectangle.
-func (t *Toggle) Bounds() core.Bounds         { return t.bounds }
-func (t *Toggle) widgetTransform() *Transform { return &t.Transform }
+func (t *Toggle) Bounds() core.Bounds               { return t.bounds }
+func (t *Toggle) widgetTransform() *Transform       { return &t.Transform }
+func (t *Toggle) contextMenuFunc() func(core.Point) { return t.OnContextMenu }
 
 func (t *Toggle) spec() layoutSpec {
 	return layoutSpec{
@@ -325,14 +337,16 @@ type Slider struct {
 	NineSlice      *NineSlice
 	TextDrawer     TextDrawer
 	Transform      Transform
+	OnContextMenu  func(core.Point)
 
 	bounds    core.Bounds
 	trackRect core.Bounds
 }
 
 // Bounds returns the slider's laid-out rectangle.
-func (s *Slider) Bounds() core.Bounds         { return s.bounds }
-func (s *Slider) widgetTransform() *Transform { return &s.Transform }
+func (s *Slider) Bounds() core.Bounds               { return s.bounds }
+func (s *Slider) widgetTransform() *Transform       { return &s.Transform }
+func (s *Slider) contextMenuFunc() func(core.Point) { return s.OnContextMenu }
 
 // TrackBounds returns the slider's interactive track rectangle from the last Layout pass.
 func (s *Slider) TrackBounds() core.Bounds { return s.trackRect }
@@ -435,13 +449,15 @@ type ProgressBar struct {
 	NineSlice      *NineSlice
 	TextDrawer     TextDrawer
 	Transform      Transform
+	OnContextMenu  func(core.Point)
 
 	bounds core.Bounds
 }
 
 // Bounds returns the progress bar's laid-out rectangle.
-func (p *ProgressBar) Bounds() core.Bounds         { return p.bounds }
-func (p *ProgressBar) widgetTransform() *Transform { return &p.Transform }
+func (p *ProgressBar) Bounds() core.Bounds               { return p.bounds }
+func (p *ProgressBar) widgetTransform() *Transform       { return &p.Transform }
+func (p *ProgressBar) contextMenuFunc() func(core.Point) { return p.OnContextMenu }
 
 // Fraction returns Value normalized into [0, 1].
 func (p *ProgressBar) Fraction() float32 {
@@ -547,32 +563,34 @@ func (m FillMode) radial() bool {
 // sweeping Span degrees (0 defaults to 360). When a layer is nil the widget falls back to a flat fill:
 // TrackColor (or Theme.Track) for Under and FillColor (or Theme.Accent) for Progress.
 type ImageProgress struct {
-	Value      float32
-	Min        float32
-	Max        float32
-	Under      *NineSlice
-	Progress   *NineSlice
-	Over       *NineSlice
-	Fill       FillMode
-	StartAngle float32 // degrees, 0 = right, positive clockwise; radial fills only
-	Span       float32 // degrees, 0 defaults to 360; radial fills only
-	FillColor  core.Color
-	TrackColor core.Color
-	Width      float32
-	Height     float32
-	MinWidth   float32
-	MinHeight  float32
-	Flex       float32
-	Align      Align
-	Hidden     bool
-	Transform  Transform
+	Value         float32
+	Min           float32
+	Max           float32
+	Under         *NineSlice
+	Progress      *NineSlice
+	Over          *NineSlice
+	Fill          FillMode
+	StartAngle    float32 // degrees, 0 = right, positive clockwise; radial fills only
+	Span          float32 // degrees, 0 defaults to 360; radial fills only
+	FillColor     core.Color
+	TrackColor    core.Color
+	Width         float32
+	Height        float32
+	MinWidth      float32
+	MinHeight     float32
+	Flex          float32
+	Align         Align
+	Hidden        bool
+	Transform     Transform
+	OnContextMenu func(core.Point)
 
 	bounds core.Bounds
 }
 
 // Bounds returns the image progress's laid-out rectangle.
-func (p *ImageProgress) Bounds() core.Bounds         { return p.bounds }
-func (p *ImageProgress) widgetTransform() *Transform { return &p.Transform }
+func (p *ImageProgress) Bounds() core.Bounds               { return p.bounds }
+func (p *ImageProgress) widgetTransform() *Transform       { return &p.Transform }
+func (p *ImageProgress) contextMenuFunc() func(core.Point) { return p.OnContextMenu }
 
 // Fraction returns Value normalized into [0, 1].
 func (p *ImageProgress) Fraction() float32 {
@@ -667,6 +685,7 @@ type List struct {
 	NineSlice      *NineSlice
 	TextDrawer     TextDrawer
 	Transform      Transform
+	OnContextMenu  func(core.Point)
 
 	bounds     core.Bounds
 	itemRects  []core.Bounds
@@ -675,8 +694,9 @@ type List struct {
 }
 
 // Bounds returns the list's laid-out rectangle.
-func (l *List) Bounds() core.Bounds         { return l.bounds }
-func (l *List) widgetTransform() *Transform { return &l.Transform }
+func (l *List) Bounds() core.Bounds               { return l.bounds }
+func (l *List) widgetTransform() *Transform       { return &l.Transform }
+func (l *List) contextMenuFunc() func(core.Point) { return l.OnContextMenu }
 
 // ItemBounds returns the laid-out rectangle for item at index, or zero Bounds if out of range.
 func (l *List) ItemBounds(index int) core.Bounds {
