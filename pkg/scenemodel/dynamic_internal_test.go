@@ -306,4 +306,3 @@ func TestRendererSteadyStateZeroAllocs(t *testing.T) {
 		t.Fatalf("post-stress steady-state prepareScene allocated %.2f times/run, want 0", allocs)
 	}
 }
-
