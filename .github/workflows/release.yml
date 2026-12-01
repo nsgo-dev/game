@@ -16,6 +16,7 @@ on:
   pull_request:
     paths:
       - ".github/workflows/release.yml"
+      - ".github/actions/nsgo-downloads/**"
       - "cmd/editor/**"
   workflow_dispatch:
     inputs:
@@ -360,15 +361,18 @@ jobs:
             os: depot-macos-15
             targets: macos_arm64,macos_x64
             installers: ".dmg"
+            downloads: sparkle
           - name: Linux
             os: depot-ubuntu-24.04-4
             targets: linux_x64,linux_arm64
             installers: ".deb .pkg.tar.gz .AppImage"
+            downloads: appimage-runtime-x86_64 appimage-runtime-aarch64
             scripts: true
           - name: Windows
             os: depot-ubuntu-24.04-4
             targets: windows_x64,windows_arm64
             installers: "-setup.exe"
+            downloads: winsparkle
     env:
       MACOS_SIGNING_IDENTITY: ${{ vars.MACOS_SIGNING_IDENTITY }}
     steps:
@@ -398,6 +402,11 @@ jobs:
           go-version-file: go.mod
           cache: true
           cache-dependency-path: go.sum
+      # The updaters and AppImage runtimes nsgo build bundles, fetched with retries and cached rather than by nsgo's single request.
+      - name: Make NSGo's pinned downloads ready
+        uses: ./.github/actions/nsgo-downloads
+        with:
+          files: ${{ matrix.downloads }}
       - name: Verify updates signing key for releases
         if: needs.meta.outputs.mode != 'check'
         env:

@@ -331,6 +331,12 @@ jobs:
           cache-dependency-path: |
             examples/fieldmedic/go.sum
             go.sum
+      - name: Make NSGo's pinned downloads ready
+        if: needs.scope.outputs.full == 'true'
+        uses: ./.github/actions/nsgo-downloads
+        with:
+          files: appimage-runtime
+          go-mod: examples/fieldmedic/go.mod
       # Builds an example that imports pkg/tooling/gamedebug for the host desktop target via game release, verifying both GOFLAGS=-tags=release propagation and pkg/tooling/gamedebug's release stub.
       - name: Build Field Medic for the host desktop target with game release
         if: needs.scope.outputs.full == 'true'
