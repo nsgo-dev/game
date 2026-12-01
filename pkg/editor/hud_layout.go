@@ -480,6 +480,9 @@ func (e *Editor) refreshHUDScreensInternal(keepActive bool) error {
 	} else {
 		e.hud.activePath = ""
 	}
+	if e.hud.activePath != prevActive {
+		e.hud.previewStates = nil
+	}
 	e.ensureHUDDefaults()
 	e.hud.rev++
 	return nil
@@ -1969,6 +1972,9 @@ func (c *hudScreenCmd) applyState(doc *gameui.ScreenDoc, raw []byte, sel string)
 		}
 	}
 	if found {
+		if c.ed.hud.activePath != c.path {
+			c.ed.hud.previewStates = nil
+		}
 		c.ed.hud.activePath = c.path
 		c.ed.hud.selectedNodeID = sel
 	}

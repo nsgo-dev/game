@@ -145,6 +145,13 @@ type checkIssueKey struct {
 	locale string
 }
 
+type checkMissingKey struct {
+	nodeID string
+	field  string
+	key    string
+	locale string
+}
+
 func resolveCheckStateOverrides(doc *ScreenDoc, pass checkStatePass) map[string]*resolvedCheckOverride {
 	out := make(map[string]*resolvedCheckOverride)
 	var walkOne func(n *ScreenNodeDoc, np []string)
@@ -468,6 +475,7 @@ func CheckScreen(doc *ScreenDoc, opts ScreenCheckOptions) []ScreenIssue {
 
 	var issues []ScreenIssue
 	defaultIssues := make(map[checkIssueKey]bool)
+	defaultMissing := make(map[checkMissingKey]bool)
 
 	for _, pass := range passes {
 		isDefault := pass.label == ""
@@ -616,7 +624,11 @@ func CheckScreen(doc *ScreenDoc, opts ScreenCheckOptions) []ScreenIssue {
 						}
 						exp, ok := lookup(field.key)
 						if !ok {
-							if isDefault || fn.activeOvFields[field.name] {
+							mk := checkMissingKey{nodeID: fn.doc.ID, field: field.name, key: field.key, locale: loc}
+							if isDefault {
+								defaultMissing[mk] = true
+							}
+							if isDefault || !defaultMissing[mk] || fn.activeOvFields[field.name] {
 								issues = append(issues, ScreenIssue{
 									Code:     IssueMissingTextKey,
 									NodeID:   fn.doc.ID,

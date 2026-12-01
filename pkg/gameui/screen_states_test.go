@@ -1153,6 +1153,75 @@ func TestCheckScreenNamedStates(t *testing.T) {
 	}
 }
 
+func TestCheckScreenNamedStatesRevertedBaseMissingTextKey(t *testing.T) {
+	doc := &gameui.ScreenDoc{
+		Version:      gameui.ScreenFormatVersion,
+		DesignWidth:  640,
+		DesignHeight: 360,
+		Nodes: []gameui.ScreenNodeDoc{
+			{
+				ID:         "unrelated_missing",
+				Type:       gameui.NodeLabel,
+				Anchor:     gameui.AnchorBottomLeft,
+				Width:      120,
+				Height:     20,
+				TextKey:    "common.missing",
+				TextColor:  "#ffffff",
+				Background: "#101216",
+			},
+			{
+				ID:         "title",
+				Type:       gameui.NodeLabel,
+				Anchor:     gameui.AnchorCenter,
+				Width:      120,
+				Height:     20,
+				TextKey:    "mail.missing.base",
+				TextColor:  "#ffffff",
+				Background: "#101216",
+				States: map[string]gameui.ScreenStateSetDoc{
+					"read": {
+						Default: "read",
+						Values: map[string]map[string]gameui.ScreenNodeOverrideDoc{
+							"read":   {"title": {TextKey: strPtr("mail.ok")}},
+							"unread": {},
+						},
+					},
+				},
+			},
+		},
+	}
+
+	issues := gameui.CheckScreen(doc, gameui.ScreenCheckOptions{
+		Locales: map[string]map[string]string{
+			"en": {"mail.ok": "OK"},
+		},
+	})
+
+	var unrelatedCount int
+	var revertedMissing *gameui.ScreenIssue
+	for i := range issues {
+		iss := &issues[i]
+		if iss.Code != gameui.IssueMissingTextKey {
+			continue
+		}
+		if iss.NodeID == "unrelated_missing" {
+			unrelatedCount++
+		}
+		if iss.NodeID == "title" && iss.State == "title.read=unread" {
+			revertedMissing = iss
+		}
+	}
+	if unrelatedCount != 1 {
+		t.Fatalf("unrelated_missing reported %d times, want 1", unrelatedCount)
+	}
+	if revertedMissing == nil {
+		t.Fatalf("expected missing_text_key when non-default state reverts to missing base textKey; got issues: %+v", issues)
+	}
+	if !strings.Contains(revertedMissing.Message, "mail.missing.base") {
+		t.Fatalf("revertedMissing.Message = %q, want mail.missing.base", revertedMissing.Message)
+	}
+}
+
 func TestScreenStatesScreenshots(t *testing.T) {
 	screenYAML := []byte(`version: 1
 name: mail_inbox
