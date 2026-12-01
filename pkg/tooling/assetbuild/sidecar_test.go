@@ -12,6 +12,7 @@ import (
 
 	"github.com/nsgo-dev/game/pkg/importsettings"
 	"github.com/nsgo-dev/game/pkg/ktx2"
+	"github.com/nsgo-dev/game/pkg/loaderr"
 	"github.com/nsgo-dev/game/pkg/sprite"
 	"github.com/nsgo-dev/game/pkg/tooling/assetbuild"
 	"github.com/nsgo-dev/game/pkg/tooling/audioconv"
@@ -342,5 +343,72 @@ func TestCreditOnlySidecars(t *testing.T) {
 	writeFile(t, filepath.Join(root, "art/ui/font.ttf.import.yaml"), []byte("version: 1\ncredit: {author: Ana, license: CC BY}\n"))
 	if _, err := tryBuild(root, assetbuild.Builder{}); err == nil || !strings.Contains(err.Error(), "art/ui/font.ttf.import.yaml:2:") || !strings.Contains(err.Error(), "importsettings: credit: license") {
 		t.Fatalf("Build error = %v, want the invalid credit refused", err)
+	}
+}
+
+func TestAtlasNineSliceSidecar(t *testing.T) {
+	root := newProject(t)
+	writePNG(t, filepath.Join(root, "art/ui/panel.png"), 32, 24, color.NRGBA{0x2a, 0x4b, 0x7c, 0xff})
+	writeFile(t, filepath.Join(root, "art/ui/panel.png.import.yaml"), []byte("version: 1\nimage:\n  nineSlice: {left: 12, top: 7, right: 12, bottom: 7}\n"))
+
+	build(t, root, assetbuild.Builder{})
+
+	packedData, err := os.ReadFile(filepath.Join(root, "assets/atlases/ui.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	imgSrc := core.ImageSource{URI: "asset:atlases/ui.png"}
+	packed, err := sprite.LoadAtlas(imgSrc, packedData)
+	if err != nil {
+		t.Fatalf("LoadAtlas(packed): %v\n%s", err, packedData)
+	}
+
+	asepriteJSON := []byte(`{
+		"frames": {
+			"panel.png": {"frame": {"x":0,"y":0,"w":32,"h":24}, "sourceSize": {"w":32,"h":24}, "duration": 100}
+		},
+		"meta": {
+			"scale": "1",
+			"slices": [
+				{
+					"name": "panel.png",
+					"keys": [{"frame": 0, "bounds": {"x":0,"y":0,"w":32,"h":24}, "center": {"x":12,"y":7,"w":8,"h":10}}]
+				}
+			]
+		}
+	}`)
+	aseprite, err := sprite.LoadAtlas(imgSrc, asepriteJSON)
+	if err != nil {
+		t.Fatalf("LoadAtlas(aseprite): %v", err)
+	}
+	if !reflect.DeepEqual(packed.Slices, aseprite.Slices) {
+		t.Fatalf("packed Slices = %+v, want Aseprite Slices %+v", packed.Slices, aseprite.Slices)
+	}
+
+	// Editing nineSlice invalidates the cache and rebuilds only the UI atlas.
+	writeFile(t, filepath.Join(root, "art/ui/panel.png.import.yaml"), []byte("version: 1\nimage:\n  nineSlice: {left: 8, top: 5, right: 8, bottom: 5}\n"))
+	if r := build(t, root, assetbuild.Builder{Check: true}); r.Count(assetbuild.Stale) != 1 {
+		t.Fatalf("after nineSlice edit: %d stale targets, want 1", r.Count(assetbuild.Stale))
+	}
+
+	// Overlapping insets against the PNG's 32x24 bounds fail with sidecar file, line, and fix.
+	writeFile(t, filepath.Join(root, "art/ui/panel.png.import.yaml"), []byte("version: 1\nimage:\n  nineSlice: {left: 16, top: 7, right: 16, bottom: 7}\n"))
+	_, err = tryBuild(root, assetbuild.Builder{})
+	if err == nil || !strings.Contains(err.Error(), "overlaps across 32px width") {
+		t.Fatalf("overlapping insets error = %v, want width overlap error", err)
+	}
+	le, ok := loaderr.As(err)
+	if !ok {
+		t.Fatalf("error %v is not a *loaderr.Error", err)
+	}
+	if le.File != "art/ui/panel.png.import.yaml" || le.Line != 3 || le.Fix == "" {
+		t.Fatalf("loaderr = %+v, want file=art/ui/panel.png.import.yaml, line=3, non-empty Fix", le)
+	}
+
+	// nineSlice on a texture-only image is refused.
+	root = newProject(t)
+	writeFile(t, filepath.Join(root, "art/albedo.png.import.yaml"), []byte("version: 1\nimage:\n  nineSlice: {left: 4, top: 4, right: 4, bottom: 4}\n"))
+	if _, err := tryBuild(root, assetbuild.Builder{}); err == nil || !strings.Contains(err.Error(), "nineSlice sets an atlas frame's nine-slice insets") {
+		t.Fatalf("texture-only nineSlice error = %v, want atlas refusal", err)
 	}
 }

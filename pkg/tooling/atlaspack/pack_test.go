@@ -598,3 +598,89 @@ func sameOps(t *testing.T, got, want []core.DrawOp) {
 		}
 	}
 }
+
+func TestPackNineSliceMatchesAsepriteExport(t *testing.T) {
+	// Source image with a 2px transparent border around an opaque 36x28 box (40x32 total).
+	panel := image.NewNRGBA(image.Rect(0, 0, 40, 32))
+	for y := 2; y < 30; y++ {
+		for x := 2; x < 38; x++ {
+			panel.SetNRGBA(x, y, color.NRGBA{R: 0x33, G: 0x66, B: 0xaa, A: 0xff})
+		}
+	}
+	plain := image.NewNRGBA(image.Rect(0, 0, 16, 16))
+	plain.SetNRGBA(4, 4, color.NRGBA{R: 0xff, G: 0x00, B: 0x00, A: 0xff})
+
+	opts := atlaspack.DefaultOptions()
+	opts.Scale = 2
+	opts.Trim = true
+
+	res, err := atlaspack.PackImages([]atlaspack.Input{
+		{
+			Name:      "panel.png",
+			Image:     panel,
+			NineSlice: &atlaspack.NineSlice{Left: 12, Top: 8, Right: 10, Bottom: 6},
+		},
+		{
+			Name:  "icon.png",
+			Image: plain,
+		},
+	}, opts)
+	if err != nil {
+		t.Fatalf("PackImages: %v", err)
+	}
+	page := res.Pages[0]
+	imgSrc := core.ImageSource{URI: "asset:atlas.png"}
+	packed, err := sprite.LoadAtlas(imgSrc, page.JSON)
+	if err != nil {
+		t.Fatalf("LoadAtlas(packed): %v\n%s", err, page.JSON)
+	}
+
+	// Nine-slice frame stays untrimmed so insets match the source image dimensions.
+	pf := packed.Frames["panel.png"]
+	if pf.W != 20 || pf.H != 16 || pf.Width != 20 || pf.Height != 16 || pf.OffsetX != 0 || pf.OffsetY != 0 {
+		t.Fatalf("panel frame = %+v, want untrimmed 20x16 points", pf)
+	}
+
+	// Equivalent Aseprite export with the same scale and meta.slices entry.
+	asepriteJSON := []byte(`{
+		"frames": {
+			"panel.png": {"frame": {"x":0,"y":0,"w":40,"h":32}, "sourceSize": {"w":40,"h":32}, "duration": 100}
+		},
+		"meta": {
+			"scale": "2",
+			"slices": [
+				{
+					"name": "panel.png",
+					"keys": [{"frame": 0, "bounds": {"x":0,"y":0,"w":40,"h":32}, "center": {"x":12,"y":8,"w":18,"h":18}}]
+				}
+			]
+		}
+	}`)
+	aseprite, err := sprite.LoadAtlas(imgSrc, asepriteJSON)
+	if err != nil {
+		t.Fatalf("LoadAtlas(aseprite): %v", err)
+	}
+	if !reflect.DeepEqual(packed.Slices, aseprite.Slices) {
+		t.Fatalf("packed Slices = %+v, want Aseprite Slices %+v", packed.Slices, aseprite.Slices)
+	}
+
+	// Invalid nine-slice insets are refused.
+	for _, tc := range []struct {
+		name string
+		ns   atlaspack.NineSlice
+		want string
+	}{
+		{"negative", atlaspack.NineSlice{Left: -1, Top: 4}, "must not be negative"},
+		{"all zero", atlaspack.NineSlice{}, "at least one positive inset"},
+		{"overlap width", atlaspack.NineSlice{Left: 20, Right: 20}, "overlaps across 40px width"},
+		{"overlap height", atlaspack.NineSlice{Top: 16, Bottom: 17}, "overlaps across 32px height"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ns := tc.ns
+			_, err := atlaspack.PackImages([]atlaspack.Input{{Name: "panel.png", Image: panel, NineSlice: &ns}}, atlaspack.DefaultOptions())
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("PackImages error = %v, want %q", err, tc.want)
+			}
+		})
+	}
+}

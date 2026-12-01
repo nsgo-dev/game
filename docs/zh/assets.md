@@ -238,6 +238,18 @@ image:
 
 运行 `go tool game assets` 或 `go tool game pack` 打包图集时，工具会用 marching squares 追踪像素透明通道、简化轮廓并将凹轮廓拆分为顶点数不超过 `maxVertices` 的凸多边形，然后把 `shapes` 和 `points` 写入打包后的图集 JSON。伴随文件拒绝未知字段并按 `import.v1.json` 校验。在编辑器文件浏览器中选中图片后，检查器预览会直接叠加显示追踪出的碰撞轮廓与命名点，并支持在预览画布上拖拽调整命名点位置。
 
+## 九宫格图像
+
+UI 面板或按钮 PNG 可在旁的 `*.import.yaml` 伴随文件中声明九宫格边距（单位为源图像像素）：
+
+```yaml
+version: 1
+image:
+  nineSlice: {left: 12, top: 7, right: 12, bottom: 7}
+```
+
+边距必须非负、至少有一侧大于 0，且对边不能重叠（`left + right < width` 且 `top + bottom < height`）；未知字段以及负数或重叠的边距都会被拒绝，并附带文件、行号与修复提示。`go tool game assets` 打包图集时，带 `image.nineSlice` 的图片会保持不裁边，使图集帧尺寸与源边距一致，并将其中心矩形写入打包 JSON 的 `meta.slices`，让 `sprite.LoadAtlas` 以与 Aseprite 导出完全相同的方式加载到 `Atlas.Slices`。界面屏幕文件通过 `type: image` 与 `scale: nine_slice` 引用它们（见 [gameui](gameui.md#界面屏幕文件screenyaml)）。
+
 ## 远程资源
 
 对于托管在 CDN 上的散装资源文件（例如为了留在小游戏或 Web 包体上限内而移出主包的音乐或关卡美术），可在 `game.yaml` 中配置 [`assets.remote`](cli.md#assets)，让 `go tool game assets` 将文件复制为内容哈希路径（`<name>.<hash8>.<ext>`）并写出带版本号且按 URI 排序的 `remote.yaml` 清单，然后在创建 `Manager` 时传入 `assets.WithRemote`：

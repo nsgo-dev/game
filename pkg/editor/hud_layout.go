@@ -1196,6 +1196,8 @@ func hudNodeTypeLabel(n *gameui.ScreenNodeDoc) string {
 		return "Button"
 	case gameui.NodeSpriteRow:
 		return "Sprite row"
+	case gameui.NodeImage:
+		return "Image"
 	case gameui.NodeColorRect:
 		return "ColorRect"
 	case gameui.NodePrompt:

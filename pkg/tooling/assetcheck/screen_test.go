@@ -279,7 +279,6 @@ nodes:
 		t.Errorf("problems = %v, want %d", got, len(want))
 	}
 }
-
 func TestCheckScreenContrastUsesOutlineColor(t *testing.T) {
 	const screenYAML = `version: 1
 name: hud
@@ -326,5 +325,130 @@ nodes:
 	}
 	if !strings.Contains(report.Problems[0].Message, `node "bad_outlined"`) || !strings.Contains(report.Problems[0].Message, "outline") {
 		t.Fatalf("unexpected problem: %v", report.Problems[0])
+	}
+}
+
+func TestCheckScreenImageNineSliceInsets(t *testing.T) {
+	imgBytes := pngBytes(t, 64, 32)
+	atlasJSON := []byte(`{
+		"frames": {
+			"panel.png": {"frame": {"x": 0, "y": 0, "w": 32, "h": 24}, "sourceSize": {"w": 32, "h": 24}},
+			"icon.png": {"frame": {"x": 32, "y": 0, "w": 16, "h": 16}, "sourceSize": {"w": 16, "h": 16}}
+		},
+		"meta": {
+			"image": "ui.png",
+			"size": {"w": 64, "h": 32},
+			"scale": "1",
+			"slices": [
+				{
+					"name": "panel.png",
+					"keys": [{"frame": 0, "bounds": {"x": 0, "y": 0, "w": 32, "h": 24}, "center": {"x": 10, "y": 6, "w": 12, "h": 12}}]
+				}
+			]
+		}
+	}`)
+
+	// Valid screen: panel.png has atlas meta.slices, raw_panel.png has nineSlice sidecar, icon.png uses simple/tile.
+	validScreen := []byte(`version: 1
+designWidth: 640
+designHeight: 360
+nodes:
+  - id: atlas_panel
+    type: image
+    sprite: art/ui/ui.atlas.json
+    spriteFrame: panel.png
+    scale: nine_slice
+    width: 320
+    height: 200
+  - id: raw_panel
+    type: image
+    sprite: art/ui/raw_panel.png
+    scale: nine_slice
+    width: 200
+    height: 120
+  - id: icon_simple
+    type: image
+    sprite: art/ui/ui.atlas.json
+    spriteFrame: icon.png
+    scale: simple
+    width: 32
+    height: 32
+  - id: icon_tile
+    type: image
+    sprite: art/ui/ui.atlas.json
+    spriteFrame: icon.png
+    scale: tile
+    width: 64
+    height: 64
+`)
+	fsys := fstest.MapFS{
+		"game.yaml":                        {Data: []byte(gameHead)},
+		"art/ui/ui.png":                    {Data: imgBytes},
+		"art/ui/ui.atlas.json":             {Data: atlasJSON},
+		"art/ui/raw_panel.png":             {Data: imgBytes},
+		"art/ui/raw_panel.png.import.yaml": {Data: []byte("version: 1\nimage:\n  nineSlice: {left: 8, top: 6, right: 8, bottom: 6}\n")},
+		"screens/ok.screen.yaml":           {Data: validScreen},
+	}
+	report, err := assetcheck.Check(fsys)
+	if err != nil {
+		t.Fatalf("Check(valid): %v", err)
+	}
+	if !report.OK() {
+		t.Fatalf("expected no problems for valid nine_slice screen, got:\n%v", report.Problems)
+	}
+
+	// Missing insets on an atlas frame, missing spriteFrame on an atlas, and missing sidecar on a PNG
+	// are all reported with file, line, and node ID.
+	badScreen := []byte(`version: 1
+designWidth: 640
+designHeight: 360
+nodes:
+  - id: bad_atlas_frame
+    type: image
+    sprite: art/ui/ui.atlas.json
+    spriteFrame: icon.png
+    scale: nine_slice
+    width: 120
+    height: 80
+  - id: bad_atlas_no_frame
+    type: image
+    sprite: art/ui/ui.atlas.json
+    scale: nine_slice
+    width: 120
+    height: 80
+  - id: bad_png
+    type: image
+    sprite: art/ui/plain.png
+    scale: nine_slice
+    width: 120
+    height: 80
+`)
+	badFS := fstest.MapFS{
+		"game.yaml":               {Data: []byte(gameHead)},
+		"art/ui/ui.png":           {Data: imgBytes},
+		"art/ui/ui.atlas.json":    {Data: atlasJSON},
+		"art/ui/plain.png":        {Data: imgBytes},
+		"screens/bad.screen.yaml": {Data: badScreen},
+	}
+	badReport, err := assetcheck.Check(badFS)
+	if err != nil {
+		t.Fatalf("Check(bad): %v", err)
+	}
+	var got []string
+	for _, pr := range badReport.Problems {
+		got = append(got, pr.String())
+	}
+	want := []string{
+		`screens/bad.screen.yaml:9: node "bad_atlas_frame": scale "nine_slice" requires nine-slice insets, but frame "icon.png" in atlas "art/ui/ui.atlas.json" has none`,
+		`screens/bad.screen.yaml:15: node "bad_atlas_no_frame": scale "nine_slice" on atlas "art/ui/ui.atlas.json" requires spriteFrame with nine-slice insets`,
+		`screens/bad.screen.yaml:21: node "bad_png": scale "nine_slice" requires nine-slice insets, but "art/ui/plain.png" has no art/ui/plain.png.import.yaml sidecar`,
+	}
+	for _, w := range want {
+		if !slices.Contains(got, w) {
+			t.Errorf("missing problem %q in:\n%s", w, strings.Join(got, "\n"))
+		}
+	}
+	if len(got) != len(want) {
+		t.Errorf("got %d problems, want %d:\n%s", len(got), len(want), strings.Join(got, "\n"))
 	}
 }

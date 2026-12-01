@@ -2,6 +2,9 @@ package gameui_test
 
 import (
 	"bytes"
+	"image"
+	"image/color"
+	"image/png"
 	"os"
 	"path/filepath"
 	"strings"
@@ -682,6 +685,7 @@ func TestScreenNodeTypeFieldValidationMatrix(t *testing.T) {
 		gameui.NodeImageProgress,
 		gameui.NodeControllerReconnect,
 		gameui.NodeTextField,
+		gameui.NodeImage,
 	}
 
 	type fieldCase struct {
@@ -720,6 +724,7 @@ func TestScreenNodeTypeFieldValidationMatrix(t *testing.T) {
 				gameui.NodeTouchStick:  true,
 				gameui.NodeTouchButton: true,
 				gameui.NodeTextField:   true,
+				gameui.NodeImage:       true,
 			},
 		},
 		{
@@ -851,6 +856,7 @@ func TestScreenNodeTypeFieldValidationMatrix(t *testing.T) {
 			snippet: "    sprite: art/ui/heart.png\n",
 			allowed: map[gameui.ScreenNodeType]bool{
 				gameui.NodeSpriteRow: true,
+				gameui.NodeImage:     true,
 			},
 		},
 		{
@@ -858,6 +864,14 @@ func TestScreenNodeTypeFieldValidationMatrix(t *testing.T) {
 			snippet: "    sprite: art/ui/atlas.json\n    spriteFrame: heart\n",
 			allowed: map[gameui.ScreenNodeType]bool{
 				gameui.NodeSpriteRow: true,
+				gameui.NodeImage:     true,
+			},
+		},
+		{
+			field:   "scale",
+			snippet: "    scale: tile\n",
+			allowed: map[gameui.ScreenNodeType]bool{
+				gameui.NodeImage: true,
 			},
 		},
 		{
@@ -1413,4 +1427,402 @@ func TestTitleBarDragRegionReactsToDesktopTitleBar(t *testing.T) {
 	if app.Exists("id:gameui-title-bar-drag") {
 		t.Fatal("expected drag strip to unmount when TitleBar is zero in full screen")
 	}
+}
+
+func TestNineSliceTileCenter(t *testing.T) {
+	img := core.ImageSource{URI: "asset:ui.png", Size: core.Size{Width: 64, Height: 64}}
+	ns := gameui.NineSlice{
+		Image:      img,
+		Src:        core.Bounds{Origin: core.Point{X: 10, Y: 20}, Size: core.Size{Width: 24, Height: 20}},
+		Left:       6,
+		Top:        5,
+		Right:      6,
+		Bottom:     5,
+		TileCenter: true,
+	}
+	// Center source is 12x10 (at 16,25). Destination 42x35 leaves center dst 30x25:
+	// columns: 12, 12, 6 (3 cols); rows: 10, 10, 5 (3 rows) => 9 center tiles + 8 border/corner slices = 17 draw ops.
+	var d core.Drawing
+	ns.Draw(&d, core.Bounds{Origin: core.Point{X: 4, Y: 8}, Size: core.Size{Width: 42, Height: 35}})
+	var imageOps []core.DrawOp
+	for _, op := range d.Ops {
+		if op.Kind == core.DrawImage {
+			imageOps = append(imageOps, op)
+		}
+	}
+	if len(imageOps) != 17 {
+		t.Fatalf("TileCenter draw ops = %d, want 17 (8 corners/edges + 3x3 center tiles)", len(imageOps))
+	}
+	// Check the bottom-right cropped center tile: src (16, 25, 6, 5) -> dst (4+6+24, 8+5+20, 6, 5) = (34, 33, 6, 5).
+	foundCropped := false
+	for _, op := range imageOps {
+		if op.X1 == 16 && op.Y1 == 25 && op.X2 == 6 && op.Y2 == 5 &&
+			op.X == 34 && op.Y == 33 && op.W == 6 && op.H == 5 {
+			foundCropped = true
+			break
+		}
+	}
+	if !foundCropped {
+		t.Fatalf("missing cropped bottom-right center tile in ops: %+v", imageOps)
+	}
+}
+
+func TestImageScreenNodeSimpleNineSliceAndTile(t *testing.T) {
+	raw := []byte(`version: 1
+designWidth: 640
+designHeight: 360
+nodes:
+  - id: icon
+    type: image
+    anchor: top_left
+    sprite: art/ui/ui.atlas.json
+    spriteFrame: icon.png
+    width: 48
+    height: 32
+  - id: panel
+    type: image
+    anchor: center
+    sprite: art/ui/ui.atlas.json
+    spriteFrame: panel.png
+    scale: nine_slice
+    width: 320
+    height: 200
+  - id: bg_tile
+    type: image
+    anchor: top_left
+    sprite: art/ui/ui.atlas.json
+    spriteFrame: tile.png
+    scale: tile
+    width: 50
+    height: 30
+`)
+	doc, err := gameui.ParseScreen(raw)
+	if err != nil {
+		t.Fatalf("ParseScreen: %v", err)
+	}
+	enc1, err := gameui.EncodeScreen(doc)
+	if err != nil {
+		t.Fatalf("EncodeScreen: %v", err)
+	}
+	doc2, err := gameui.ParseScreen(enc1)
+	if err != nil {
+		t.Fatalf("ParseScreen(EncodeScreen): %v", err)
+	}
+	enc2, err := gameui.EncodeScreen(doc2)
+	if err != nil {
+		t.Fatalf("second EncodeScreen: %v", err)
+	}
+	if !bytes.Equal(enc1, enc2) {
+		t.Fatalf("round-trip differs:\n%s\nvs\n%s", enc1, enc2)
+	}
+
+	// Refuses unknown scale and nine_slice without sprite.
+	for _, bad := range []struct {
+		name, yaml, want string
+	}{
+		{"unknown scale", "version: 1\ndesignWidth: 640\ndesignHeight: 360\nnodes:\n  - id: a\n    type: image\n    sprite: a.png\n    scale: stretch\n", "unknown scale"},
+		{"nine_slice without sprite", "version: 1\ndesignWidth: 640\ndesignHeight: 360\nnodes:\n  - id: a\n    type: image\n    scale: nine_slice\n", "without sprite"},
+	} {
+		t.Run(bad.name, func(t *testing.T) {
+			if _, err := gameui.ParseScreen([]byte(bad.yaml)); err == nil || !strings.Contains(err.Error(), bad.want) {
+				t.Fatalf("ParseScreen error = %v, want %q", err, bad.want)
+			}
+		})
+	}
+
+	atlasImg := core.ImageSource{URI: "asset:art/ui/ui.png", Size: core.Size{Width: 128, Height: 128}}
+	frames := map[string]core.Bounds{
+		"icon.png":  {Origin: core.Point{X: 0, Y: 0}, Size: core.Size{Width: 16, Height: 16}},
+		"panel.png": {Origin: core.Point{X: 32, Y: 0}, Size: core.Size{Width: 32, Height: 24}},
+		"tile.png":  {Origin: core.Point{X: 64, Y: 0}, Size: core.Size{Width: 20, Height: 20}},
+	}
+	insets := map[string]gameui.NineSliceInsets{
+		"panel.png": {Left: 10, Top: 7, Right: 10, Bottom: 7},
+	}
+
+	built, err := gameui.BuildScreen(doc, gameui.ScreenBuildOptions{
+		Sprites: func(p, frame string) (core.ImageSource, core.Bounds, bool) {
+			if p != "art/ui/ui.atlas.json" {
+				return core.ImageSource{}, core.Bounds{}, false
+			}
+			r, ok := frames[frame]
+			return atlasImg, r, ok
+		},
+		SpriteInsets: func(p, frame string) (gameui.NineSliceInsets, bool) {
+			if p != "art/ui/ui.atlas.json" {
+				return gameui.NineSliceInsets{}, false
+			}
+			ins, ok := insets[frame]
+			return ins, ok
+		},
+	})
+	if err != nil {
+		t.Fatalf("BuildScreen: %v", err)
+	}
+
+	panelW, ok := built.Widget("panel").(*gameui.Image)
+	if !ok {
+		t.Fatalf("panel widget = %T, want *gameui.Image", built.Widget("panel"))
+	}
+	if panelW.Scale != gameui.ImageScaleNineSlice || panelW.Insets != insets["panel.png"] {
+		t.Fatalf("panel widget = %+v, want scale=nine_slice and insets %+v", panelW, insets["panel.png"])
+	}
+
+	bounds := core.Bounds{Size: core.Size{Width: 640, Height: 360}}
+	built.Layout(bounds)
+
+	// Draw all three nodes together and count per-frame DrawImage ops:
+	// - icon (simple): 1 op stretched to 48x32
+	// - panel (nine_slice): 9 ops (4 corners unscaled 10x7, edges and center stretched to 320x200)
+	// - bg_tile (tile, 20x20 into 50x30): 3 cols (20,20,10) x 2 rows (20,10) = 6 ops
+	var d core.Drawing
+	built.Draw(&d, bounds)
+	var iconOps, panelOps, tileOps []core.DrawOp
+	for _, op := range d.Ops {
+		if op.Kind != core.DrawImage {
+			continue
+		}
+		switch {
+		case op.X1 >= 0 && op.X1 < 32:
+			iconOps = append(iconOps, op)
+		case op.X1 >= 32 && op.X1 < 64:
+			panelOps = append(panelOps, op)
+		case op.X1 >= 64:
+			tileOps = append(tileOps, op)
+		}
+	}
+	if len(iconOps) != 1 || iconOps[0].W != 48 || iconOps[0].H != 32 {
+		t.Fatalf("simple image ops = %+v, want 1 op sized 48x32", iconOps)
+	}
+	if len(panelOps) != 9 {
+		t.Fatalf("nine_slice image ops = %d, want 9", len(panelOps))
+	}
+	// Top-left corner stays unscaled 10x7, center stretches to (320-20)x(200-14) = 300x186.
+	if panelOps[0].W != 10 || panelOps[0].H != 7 {
+		t.Fatalf("nine_slice top-left corner size = %gx%g, want 10x7", panelOps[0].W, panelOps[0].H)
+	}
+	if panelOps[4].W != 300 || panelOps[4].H != 186 {
+		t.Fatalf("nine_slice center size = %gx%g, want 300x186", panelOps[4].W, panelOps[4].H)
+	}
+	if len(tileOps) != 6 {
+		t.Fatalf("tile image ops = %d, want 6 (3x2 grid)", len(tileOps))
+	}
+	// Bottom-right tile is cropped to 10x10.
+	lastTile := tileOps[len(tileOps)-1]
+	if lastTile.X2 != 10 || lastTile.Y2 != 10 || lastTile.W != 10 || lastTile.H != 10 {
+		t.Fatalf("bottom-right tile = %+v, want 10x10 cropped tile", lastTile)
+	}
+
+	// SetHidden toggles *Image visibility cleanly.
+	built.SetHidden("panel", true)
+	if !panelW.Hidden {
+		t.Fatal("SetHidden(panel, true) did not hide *Image")
+	}
+	built.SetHidden("panel", false)
+	if panelW.Hidden {
+		t.Fatal("SetHidden(panel, false) did not unhide *Image")
+	}
+}
+
+func TestNineSlicePanelScreenScreenshots(t *testing.T) {
+	// Synthesize a 48x48 ornate panel with 14px beveled corners and corner rivets.
+	panelRGBA := image.NewNRGBA(image.Rect(0, 0, 48, 48))
+	goldLight := color.NRGBA{R: 0xe8, G: 0xc0, B: 0x66, A: 0xff}
+	goldMid := color.NRGBA{R: 0xc7, G: 0x96, B: 0x3b, A: 0xff}
+	goldDark := color.NRGBA{R: 0x7c, G: 0x56, B: 0x1c, A: 0xff}
+	bronze := color.NRGBA{R: 0x35, G: 0x28, B: 0x1b, A: 0xff}
+	rivet := color.NRGBA{R: 0xff, G: 0xea, B: 0xa4, A: 0xff}
+	innerLine := color.NRGBA{R: 0x58, G: 0x69, B: 0x86, A: 0xff}
+	slate := color.NRGBA{R: 0x1b, G: 0x24, B: 0x36, A: 0xff}
+
+	for y := range 48 {
+		for x := range 48 {
+			dx := min(x, 47-x)
+			dy := min(y, 47-y)
+			if dx+dy < 3 {
+				continue // chamfered transparent corner
+			}
+			c := slate
+			switch {
+			case dx == 0 || dy == 0 || dx+dy == 3:
+				c = bronze
+			case dx <= 3 || dy <= 3:
+				if x < 44 && y < 44 && (x <= 3 || y <= 3) {
+					c = goldLight
+				} else {
+					c = goldDark
+				}
+			case dx <= 5 || dy <= 5:
+				c = goldMid
+			case dx == 6 || dy == 6:
+				c = bronze
+			case dx == 12 || dy == 12:
+				c = innerLine
+			}
+			// Decorative 5x5 corner rivets at (8,8), (39,8), (8,39), (39,39).
+			for _, rc := range [][2]int{{8, 8}, {39, 8}, {8, 39}, {39, 39}} {
+				adx := x - rc[0]
+				if adx < 0 {
+					adx = -adx
+				}
+				ady := y - rc[1]
+				if ady < 0 {
+					ady = -ady
+				}
+				if adx+ady <= 2 {
+					c = rivet
+				} else if adx+ady == 3 {
+					c = goldDark
+				}
+			}
+			panelRGBA.SetNRGBA(x, y, c)
+		}
+	}
+	var panelBuf bytes.Buffer
+	if err := png.Encode(&panelBuf, panelRGBA); err != nil {
+		t.Fatal(err)
+	}
+	panelImg := core.ImageSource{Data: panelBuf.Bytes(), Size: core.Size{Width: 48, Height: 48}}
+
+	// Synthesize a 24x24 subtle diagonal-grid tile background.
+	tileRGBA := image.NewNRGBA(image.Rect(0, 0, 24, 24))
+	bgBase := color.NRGBA{R: 0x10, G: 0x15, B: 0x22, A: 0xff}
+	bgLine := color.NRGBA{R: 0x17, G: 0x20, B: 0x33, A: 0xff}
+	for y := range 24 {
+		for x := range 24 {
+			if (x+y)%12 == 0 || (x-y+24)%12 == 0 {
+				tileRGBA.SetNRGBA(x, y, bgLine)
+			} else {
+				tileRGBA.SetNRGBA(x, y, bgBase)
+			}
+		}
+	}
+	var tileBuf bytes.Buffer
+	if err := png.Encode(&tileBuf, tileRGBA); err != nil {
+		t.Fatal(err)
+	}
+	tileImg := core.ImageSource{Data: tileBuf.Bytes(), Size: core.Size{Width: 24, Height: 24}}
+
+	buildFor := func(scale gameui.ImageScale, title, subtitle string) *gameui.BuiltScreen {
+		t.Helper()
+		screenYAML := `version: 1
+designWidth: 640
+designHeight: 360
+nodes:
+  - id: backdrop
+    type: image
+    anchor: fill
+    sprite: art/ui/ui.atlas.json
+    spriteFrame: bg_tile.png
+    scale: tile
+  - id: panel
+    type: image
+    anchor: center
+    sprite: art/ui/ui.atlas.json
+    spriteFrame: panel.png
+    scale: ` + string(scale) + `
+    width: 460
+    height: 210
+  - id: content
+    type: vbox
+    anchor: center
+    width: 400
+    spacing: 14
+    padding: {top: 10, right: 16, bottom: 10, left: 16}
+    children:
+      - id: title
+        type: label
+        textKey: panel.title
+        fontSize: 20
+        textColor: '#f7e6be'
+        height: 28
+      - id: body
+        type: label
+        textKey: panel.subtitle
+        fontSize: 13
+        textColor: '#cbd5e1'
+        height: 22
+      - id: actions
+        type: hbox
+        spacing: 12
+        children:
+          - id: confirm
+            type: button
+            textKey: panel.confirm
+            width: 140
+            height: 36
+            background: '#2b4a7a'
+            textColor: '#f8fafc'
+            cornerRadius: 6
+          - id: cancel
+            type: button
+            textKey: panel.cancel
+            width: 120
+            height: 36
+            background: '#263043'
+            textColor: '#e2e8f0'
+            cornerRadius: 6
+`
+		doc, err := gameui.ParseScreen([]byte(screenYAML))
+		if err != nil {
+			t.Fatalf("ParseScreen(%s): %v", scale, err)
+		}
+		texts := map[string]string{
+			"panel.title":    title,
+			"panel.subtitle": subtitle,
+			"panel.confirm":  "Continue",
+			"panel.cancel":   "Close",
+		}
+		built, err := gameui.BuildScreen(doc, gameui.ScreenBuildOptions{
+			Text: func(k string) string { return texts[k] },
+			Sprites: func(_, frame string) (core.ImageSource, core.Bounds, bool) {
+				switch frame {
+				case "panel.png":
+					return panelImg, core.Bounds{Size: core.Size{Width: 48, Height: 48}}, true
+				case "bg_tile.png":
+					return tileImg, core.Bounds{Size: core.Size{Width: 24, Height: 24}}, true
+				default:
+					return core.ImageSource{}, core.Bounds{}, false
+				}
+			},
+			SpriteInsets: func(_, frame string) (gameui.NineSliceInsets, bool) {
+				if frame == "panel.png" {
+					return gameui.NineSliceInsets{Left: 14, Top: 14, Right: 14, Bottom: 14}, true
+				}
+				return gameui.NineSliceInsets{}, false
+			},
+		})
+		if err != nil {
+			t.Fatalf("BuildScreen(%s): %v", scale, err)
+		}
+		return built
+	}
+
+	beforeScreen := buildFor(gameui.ImageScaleSimple, "Before: scale: simple", "48x48 panel stretched to 460x210 distorts corners")
+	afterScreen := buildFor(gameui.ImageScaleNineSlice, "After: scale: nine_slice", "14px insets from sidecar keep corners crisp at 460x210")
+
+	active := beforeScreen
+	var redrawSig *core.Signal[int]
+	const w, h = 640, 360
+	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
+		redrawSig = core.NewSignal(cx, 0)
+		return core.Canvas{
+			TestID: "nine-slice-demo",
+			Style:  core.Style{Width: core.Pt(w), Height: core.Pt(h)},
+			Draw: func(d *core.Drawing, size core.Size) {
+				_ = redrawSig.Get()
+				active.Draw(d, core.Bounds{Size: size})
+			},
+		}
+	}, nsgotest.Size(w, h))
+
+	app.Settle()
+	app.Screenshot("nine-slice/before")
+
+	app.Post(func() {
+		active = afterScreen
+		redrawSig.Set(1)
+	})
+	app.Settle()
+	app.Screenshot("nine-slice/after")
 }

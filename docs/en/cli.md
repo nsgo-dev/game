@@ -450,6 +450,7 @@ image:
 version: 1
 image:
   slice: {width: 16, height: 16, margin: 1, spacing: 2, count: 6}
+  nineSlice: {left: 4, top: 4, right: 4, bottom: 4}  # optional; written to packed meta.slices
   pivot:
     default: [0.5, 1]
     cells:

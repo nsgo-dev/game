@@ -2477,6 +2477,14 @@ func drawHUDNodeVisual(d *core.Drawing, p theme.Palette, ed *Editor, n *gameui.S
 			d.SetFillColor(col).BeginPath().RoundRect(ix, iy, iconS, iconS, iconS*0.28).Fill()
 		}
 
+	case gameui.NodeImage:
+		fill := bg
+		if fill == 0 {
+			fill = ed.previewColor(ui.Alpha(p.TextPrimary, 0.10))
+		}
+		d.SetFillColor(fill).BeginPath().RoundRect(x, y, w, h, radius).Fill()
+		d.SetStrokeColor(ed.previewColor(p.LineRaised)).SetLineWidth(1).BeginPath().RoundRect(x, y, w, h, radius).Stroke()
+
 	case gameui.NodeTouchStick:
 		cxp, cyp := x+w/2, y+h/2
 		r := min(w, h) / 2

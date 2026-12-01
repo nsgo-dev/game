@@ -17,6 +17,8 @@ type atlasInfo struct {
 	tree *jsonValue
 	// frames are the atlas's frame names, set once it loaded with sprite.LoadAtlas; nil when it did not, so that references into it are not checked against frames it may not have.
 	frames map[string]bool
+	// slices are the atlas's nine-slice names from sprite.Atlas.Slices, set once it loaded with sprite.LoadAtlas.
+	slices map[string]bool
 }
 
 // sniffAtlas reads the JSON file at p and records it as an atlas when it has top-level frames and meta objects, as TexturePacker and Aseprite exports do. Any other JSON file, valid or not, is kept aside as a non-atlas, which is reported only when a scene names it as an atlas, since a project holds JSON files of other kinds that are none of the check's business.
@@ -77,6 +79,12 @@ func (c *checker) checkAtlas(a *atlasInfo) {
 	a.frames = make(map[string]bool, len(loaded.Frames))
 	for name := range loaded.Frames {
 		a.frames[name] = true
+	}
+	if len(loaded.Slices) > 0 {
+		a.slices = make(map[string]bool, len(loaded.Slices))
+		for name := range loaded.Slices {
+			a.slices[name] = true
+		}
 	}
 }
 

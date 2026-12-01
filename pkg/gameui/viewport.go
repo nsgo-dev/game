@@ -317,15 +317,26 @@ func (v Viewport) Draw(d *core.Drawing, drawFn func(d *core.Drawing, virtualBoun
 // for a widget in its current interaction state.
 type FrameDrawer func(d *core.Drawing, bounds core.Bounds, state WidgetState)
 
-// NineSlice describes a 9-patch sprite frame with fixed corner margins (Left, Top, Right, Bottom)
-// inside Src of Image. Corners stay unstretched while edges and center scale to fill destination bounds.
-type NineSlice struct {
-	Image  core.ImageSource
-	Src    core.Bounds
+// NineSliceInsets holds the unscaled corner margins of a nine-slice sprite frame in points.
+// Its fields match sprite.Insets so values from sprite.Atlas.Slices convert directly.
+type NineSliceInsets struct {
 	Left   float32
 	Top    float32
 	Right  float32
 	Bottom float32
+}
+
+// NineSlice describes a 9-patch sprite frame with fixed corner margins (Left, Top, Right, Bottom)
+// inside Src of Image. Corners stay unstretched while edges and center scale to fill destination bounds.
+// When TileCenter is true, the center region repeats at its natural size instead of stretching.
+type NineSlice struct {
+	Image      core.ImageSource
+	Src        core.Bounds
+	Left       float32
+	Top        float32
+	Right      float32
+	Bottom     float32
+	TileCenter bool
 }
 
 // prefSize returns the nine-slice's natural size in points: its source rectangle when set, else the image's declared size.
@@ -401,12 +412,41 @@ func (ns NineSlice) Draw(d *core.Drawing, dst core.Bounds) {
 			if srcW[col] <= 0 || dstW[col] <= 0 {
 				continue
 			}
+			if ns.TileCenter && row == 1 && col == 1 {
+				tileImageRect(d, ns.Image, srcX[1], srcY[1], srcW[1], srcH[1], dstX[1], dstY[1], dstW[1], dstH[1])
+				continue
+			}
 			d.DrawImageFrom(
 				ns.Image,
 				srcX[col], srcY[row], srcW[col], srcH[row],
 				dstX[col], dstY[row], dstW[col], dstH[row],
 			)
 		}
+	}
+}
+
+// tileImageRect repeats the source rectangle (sx, sy, sw, sh) across the destination rectangle (dx, dy, dw, dh),
+// cropping the final column and row to fit.
+func tileImageRect(d *core.Drawing, img core.ImageSource, sx, sy, sw, sh, dx, dy, dw, dh float32) {
+	if d == nil || sw <= 0 || sh <= 0 || dw <= 0 || dh <= 0 {
+		return
+	}
+	for ty := float32(0); ty < dh; {
+		th := min(sh, dh-ty)
+		for tx := float32(0); tx < dw; {
+			tw := min(sw, dw-tx)
+			d.DrawImageFrom(img, sx, sy, tw, th, dx+tx, dy+ty, tw, th)
+			nextX := tx + sw
+			if nextX <= tx {
+				break
+			}
+			tx = nextX
+		}
+		nextY := ty + sh
+		if nextY <= ty {
+			break
+		}
+		ty = nextY
 	}
 }
 

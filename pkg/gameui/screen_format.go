@@ -59,6 +59,20 @@ const (
 	NodeActionBar ScreenNodeType = "action_bar"
 	// NodeTextField displays a themed, focusable text entry field backed by native input.
 	NodeTextField ScreenNodeType = "text_field"
+	// NodeImage displays a sprite image or atlas frame stretched (simple), nine-sliced (nine_slice), or tiled (tile).
+	NodeImage ScreenNodeType = "image"
+)
+
+// ImageScale selects how an image screen node fills its laid-out bounds.
+type ImageScale string
+
+const (
+	// ImageScaleSimple stretches the image or frame to fill the node's bounds (the default when omitted).
+	ImageScaleSimple ImageScale = "simple"
+	// ImageScaleNineSlice keeps corners unscaled using the frame's nine-slice insets and stretches edges and center.
+	ImageScaleNineSlice ImageScale = "nine_slice"
+	// ImageScaleTile repeats the image or frame at its natural size across the node's bounds, clipping the final row and column.
+	ImageScaleTile ImageScale = "tile"
 )
 
 // ScreenAnchor positions a node against one of nine reference points or fills its parent bounds.
@@ -168,7 +182,7 @@ type ScreenNodeDoc struct {
 	// ID uniquely identifies this node within the screen.
 	ID string `yaml:"id" schema:"required,minLength=1"`
 	// Type selects the widget or container kind.
-	Type ScreenNodeType `yaml:"type" schema:"required,enum=vbox|hbox|label|button|sprite_row|color_rect|touch_stick|touch_button|container|image_progress|controller_reconnect|prompt|action_bar|text_field"`
+	Type ScreenNodeType `yaml:"type" schema:"required,enum=vbox|hbox|label|button|sprite_row|color_rect|touch_stick|touch_button|container|image_progress|controller_reconnect|prompt|action_bar|text_field|image"`
 	// Anchor positions the node relative to the screen or safe area: one of the nine anchor points or fill.
 	Anchor ScreenAnchor `yaml:"anchor,omitempty" schema:"enum=top_left|top_center|top_right|center_left|center|center_right|bottom_left|bottom_center|bottom_right|fill"`
 	// Offset shifts the node from its anchor in virtual points. For right and bottom anchors, positive values inset inward from that edge.
@@ -215,10 +229,12 @@ type ScreenNodeDoc struct {
 	TouchHitSize float32 `yaml:"touchHitSize,omitempty" schema:"minimum=0"`
 	// DeviceClasses optionally restricts the node and its subtree to the listed device classes (for example [phone, tablet]). Empty shows on all devices; nested nodes must overlap their parent's allowed classes.
 	DeviceClasses []DeviceClass `yaml:"deviceClasses,omitempty"`
-	// Sprite is a project-relative path to a sprite image or atlas file (for example "art/ui/heart.png") for sprite_row nodes, followed by refs and game mv.
+	// Sprite is a project-relative path to a sprite image or atlas file (for example "art/ui/heart.png") for sprite_row and image nodes, followed by refs and game mv.
 	Sprite string `yaml:"sprite,omitempty"`
-	// SpriteFrame optionally names a frame inside a sprite atlas when Sprite points to an atlas JSON file on a sprite_row node.
+	// SpriteFrame optionally names a frame inside a sprite atlas when Sprite points to an atlas JSON file on a sprite_row or image node.
 	SpriteFrame string `yaml:"spriteFrame,omitempty"`
+	// Scale selects how an image node draws its sprite: simple (default), nine_slice, or tile.
+	Scale ImageScale `yaml:"scale,omitempty" schema:"enum=simple|nine_slice|tile"`
 	// SpriteCount is the number of repeated icons in a sprite_row (defaults to 1 when Sprite is set).
 	SpriteCount int `yaml:"spriteCount,omitempty" schema:"minimum=0"`
 	// Under is a project-relative path to the image_progress background layer image, drawn in full first.
@@ -475,7 +491,7 @@ func validateScreenNode(n *ScreenNodeDoc, path []any, depth int, parentClasses d
 	seenIDs[n.ID] = true
 
 	if !isValidNodeType(n.Type) {
-		return loaderr.Errorf(fieldPath("type"), "use one of vbox, hbox, label, button, sprite_row, color_rect, touch_stick, touch_button, container, image_progress, controller_reconnect, prompt, action_bar, or text_field", "gameui: node %q has unknown type %q", n.ID, n.Type)
+		return loaderr.Errorf(fieldPath("type"), "use one of vbox, hbox, label, button, sprite_row, color_rect, touch_stick, touch_button, container, image_progress, controller_reconnect, prompt, action_bar, text_field, or image", "gameui: node %q has unknown type %q", n.ID, n.Type)
 	}
 	if n.Type == NodeControllerReconnect {
 		if depth != 0 {
@@ -672,7 +688,7 @@ func validateScreenNode(n *ScreenNodeDoc, path []any, depth int, parentClasses d
 	}
 	if n.Sprite != "" {
 		if !nodeSupportsSprite(n.Type) {
-			return loaderr.Errorf(fieldPath("sprite"), "remove sprite; only sprite_row nodes support sprite", "gameui: node %q of type %q does not support sprite", n.ID, n.Type)
+			return loaderr.Errorf(fieldPath("sprite"), "remove sprite; only sprite_row and image nodes support sprite", "gameui: node %q of type %q does not support sprite", n.ID, n.Type)
 		}
 		if strings.TrimSpace(n.Sprite) != n.Sprite || strings.IndexFunc(n.Sprite, unicode.IsControl) >= 0 {
 			return loaderr.Errorf(fieldPath("sprite"), "set sprite to a project-relative path such as art/ui/heart.png", "gameui: node %q has invalid sprite path %q", n.ID, n.Sprite)
@@ -680,13 +696,24 @@ func validateScreenNode(n *ScreenNodeDoc, path []any, depth int, parentClasses d
 	}
 	if n.SpriteFrame != "" {
 		if !nodeSupportsSprite(n.Type) {
-			return loaderr.Errorf(fieldPath("spriteFrame"), "remove spriteFrame; only sprite_row nodes support spriteFrame", "gameui: node %q of type %q does not support spriteFrame", n.ID, n.Type)
+			return loaderr.Errorf(fieldPath("spriteFrame"), "remove spriteFrame; only sprite_row and image nodes support spriteFrame", "gameui: node %q of type %q does not support spriteFrame", n.ID, n.Type)
 		}
 		if n.Sprite == "" {
 			return loaderr.Errorf(fieldPath("spriteFrame"), "set sprite to the atlas path when spriteFrame is specified", "gameui: node %q sets spriteFrame %q without sprite", n.ID, n.SpriteFrame)
 		}
 	}
-	if n.SpriteCount != 0 && !nodeSupportsSprite(n.Type) {
+	if n.Scale != "" {
+		if n.Type != NodeImage {
+			return loaderr.Errorf(fieldPath("scale"), "remove scale; only image nodes support scale", "gameui: node %q of type %q does not support scale", n.ID, n.Type)
+		}
+		if !isValidImageScale(n.Scale) {
+			return loaderr.Errorf(fieldPath("scale"), "use one of simple, nine_slice, or tile", "gameui: node %q has unknown scale %q", n.ID, n.Scale)
+		}
+		if n.Scale == ImageScaleNineSlice && n.Sprite == "" {
+			return loaderr.Errorf(fieldPath("scale"), "set sprite to an image or atlas when scale is nine_slice", "gameui: node %q sets scale %q without sprite", n.ID, n.Scale)
+		}
+	}
+	if n.SpriteCount != 0 && n.Type != NodeSpriteRow {
 		return loaderr.Errorf(fieldPath("spriteCount"), "remove spriteCount; only sprite_row nodes support spriteCount", "gameui: node %q of type %q does not support spriteCount", n.ID, n.Type)
 	}
 	if n.SpriteCount < 0 {
@@ -885,7 +912,7 @@ func nodeSupportsTouchHitSize(t ScreenNodeType) bool {
 }
 
 func nodeSupportsSprite(t ScreenNodeType) bool {
-	return t == NodeSpriteRow
+	return t == NodeSpriteRow || t == NodeImage
 }
 
 func nodeSupportsImageProgress(t ScreenNodeType) bool {
@@ -915,7 +942,16 @@ func (t ScreenNodeType) IsContainer() bool {
 
 func isValidNodeType(t ScreenNodeType) bool {
 	switch t {
-	case NodeVBox, NodeHBox, NodeLabel, NodeButton, NodeSpriteRow, NodeColorRect, NodeTouchStick, NodeTouchButton, NodeContainer, NodeImageProgress, NodeControllerReconnect, NodePrompt, NodeActionBar, NodeTextField:
+	case NodeVBox, NodeHBox, NodeLabel, NodeButton, NodeSpriteRow, NodeColorRect, NodeTouchStick, NodeTouchButton, NodeContainer, NodeImageProgress, NodeControllerReconnect, NodePrompt, NodeActionBar, NodeTextField, NodeImage:
+		return true
+	default:
+		return false
+	}
+}
+
+func isValidImageScale(s ImageScale) bool {
+	switch s {
+	case ImageScaleSimple, ImageScaleNineSlice, ImageScaleTile:
 		return true
 	default:
 		return false

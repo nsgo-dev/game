@@ -38,7 +38,7 @@ uiRoot.Theme = &theme
 
 在 `Canvas.Draw` 中调用 `uiRoot.Draw(d, bounds)`（内部自动执行 `Layout` 并包裹在 `Save`/`Restore` 中，不会污染调用方的画布状态）。指针与键盘事件通过 `OnPointerMove`、`OnPointerDown`、`OnPointerUp`、`OnPress` 和 `OnKeyDown` 派发。
 
-可通过 `Theme`、`NineSlice` 九宫格边框（`NineSlice.FrameDrawer()`、`NineSliceStateFrame`）以及自定义的 `TextDrawer` / `TextMeasurer` 钩子接入位图字体与自定义皮肤。
+可通过 `Theme`、`NineSlice` 九宫格边框（`NineSlice.FrameDrawer()`、`NineSliceStateFrame`，支持通过 `TileCenter: true` 将中心区域按原始尺寸平铺而非拉伸）以及自定义的 `TextDrawer` / `TextMeasurer` 钩子接入位图字体与自定义皮肤。
 
 ### 图像填充进度条（`ImageProgress`）
 
@@ -261,16 +261,17 @@ overlay.Sync(proj)
 
 可将 HUD 与菜单编写为带版本号的纯文本 YAML 文件（`*.screen.yaml`，已发布 Schema 为 `https://nsgo.games/schemas/screen.v1.json`），而不必在 Go 代码中手写所有控件。`ParseScreen`、`LoadScreenFS` 与 `EncodeScreen` 会拒绝未知字段、重复的节点 ID 或焦点顺序、YAML 锚点/别名以及不支持的版本号，并以规范的 2 空格缩进 YAML 无损往返。
 
-屏幕文件声明 `designWidth` × `designHeight` 设计画布尺寸（例如 `640 × 360`）、可选的 `scaleMode`（`fit`、`fill`、`stretch`、`integer`）以及节点树（`vbox`、`hbox`、`label`、`button`、`sprite_row`、`color_rect`、`touch_stick`、`touch_button`、`container`、`image_progress`、`prompt`、`action_bar`）：
+屏幕文件声明 `designWidth` × `designHeight` 设计画布尺寸（例如 `640 × 360`）、可选的 `scaleMode`（`fit`、`fill`、`stretch`、`integer`）以及节点树（`vbox`、`hbox`、`label`、`button`、`sprite_row`、`image`、`color_rect`、`touch_stick`、`touch_button`、`container`、`image_progress`、`prompt`、`action_bar`、`text_field`）：
 
 - **锚点与安全区**：通过 `anchor` 指定九宫格锚点（`top_left`、`top_center`、`top_right`、`center_left`、`center`、`center_right`、`bottom_left`、`bottom_center`、`bottom_right`）或 `fill`，通过 `offset`（右侧/底部锚点的正值向内缩进）设置偏移，并用 `safeArea` 控制是否保持在安全区内（非 `fill` 默认为 `true`，`fill` 默认为 `false`）。
 - **尺寸与本地化文本**：在 `textKey` 中存放本地化键而非字面文本，在 `label` 与 `button` 节点上使用 `sizeMode: fixed` 搭配 `width` 或 `sizeMode: fit_text` 随翻译文本自适应宽度，并按节点类型支持的属性（见下表）设置样式。
-- **焦点顺序、触控热区与设备类别**：在 `button` 与 `touch_button` 上使用从 1 开始的 `focusOrder` 声明键盘/手柄焦点遍历顺序，在 `button`、`touch_stick` 与 `touch_button` 上使用 `touchHitSize` 设置扩展触控热区，并使用 `deviceClasses`（`phone`、`tablet`、`desktop`、`ultrawide`）按设备类别条件显示控件。嵌套节点的 `deviceClasses` 会与父节点取交集，且必须与父节点至少有一个重叠的设备类别；`ParseScreen` 与 `ValidateScreen` 会拒绝无交集的嵌套设备类别以及各节点类型不支持的字段。
+- **焦点顺序、触控热区与设备类别**：在 `button`、`touch_button` 与 `text_field` 上使用从 1 开始的 `focusOrder` 声明键盘/手柄焦点遍历顺序，在 `button`、`touch_stick` 与 `touch_button` 上使用 `touchHitSize` 设置扩展触控热区，并使用 `deviceClasses`（`phone`、`tablet`、`desktop`、`ultrawide`）按设备类别条件显示控件。嵌套节点的 `deviceClasses` 会与父节点取交集，且必须与父节点至少有一个重叠的设备类别；`ParseScreen` 与 `ValidateScreen` 会拒绝无交集的嵌套设备类别以及各节点类型不支持的字段。
+- **图像、九宫格面板与平铺帧**：`image` 节点绘制 `sprite`（及可选的图集帧 `spriteFrame`），支持 `scale: simple`（默认拉伸）、`scale: nine_slice`（按 `ScreenBuildOptions.SpriteInsets` 提供的边距保持四角不缩放，通常来自 `sprite.Atlas.Slices`）以及 `scale: tile`（按原始尺寸平铺并裁切末尾行列）。源 PNG 可在旁的 `*.import.yaml` 伴随文件中声明 `image.nineSlice`（见[资源文档](assets.md#九宫格图像)），或直接由 Aseprite 导出 `meta.slices`，两者以相同方式加载到 `sprite.Atlas.Slices`。以下 macOS 截图展示了将 48×48 装饰面板在平铺背景上缩放至 460×210 的对比：[修改前（`scale: simple`）](../screenshots/nine-slice/before.png)、[修改后（`scale: nine_slice`）](../screenshots/nine-slice/after.png)。
 - **图像填充进度条**：`image_progress` 节点将 `under`、`progress`、`over` 三个图像路径叠加为 `ImageProgress`，支持 `fill`（`left_to_right`、`right_to_left`、`top_to_bottom`、`bottom_to_top`、`center_h`、`center_v`、`clockwise`、`counter_clockwise`）、径向填充的 `startAngle` 与 `span`，以及初始量程 `min`/`max`/`value`。游戏代码在运行时更新控件的 `Value`。
 
 #### 各节点类型支持的字段
 
-画布节点均支持 `id`、`type`、`anchor`、`offset`、`safeArea`、`width`、`height` 与 `deviceClasses`。除 `image_progress` 外，画布节点也支持 `background`，用于填充盒容器、容器、标签、按钮、纯色矩形、回退图标或摇杆底环。下表列出各类型额外支持的字段。
+画布节点均支持 `id`、`type`、`anchor`、`offset`、`safeArea`、`width`、`height` 与 `deviceClasses`。除 `image_progress` 外，画布节点也支持 `background`，用于填充盒容器、容器、标签、按钮、纯色矩形、回退图标/图像或摇杆底环。下表列出各类型额外支持的字段。
 
 | 节点类型 | 额外支持的字段 |
 | --- | --- |
@@ -279,12 +280,14 @@ overlay.Sync(proj)
 | `label` | `sizeMode`、`padding`、`textKey`、`fontSize`、`textColor`、`cornerRadius` |
 | `button` | `sizeMode`、`padding`、`textKey`、`fontSize`、`textColor`、`cornerRadius`、`focusOrder`、`touchHitSize` |
 | `sprite_row` | `spacing`、`sprite`、`spriteFrame`、`spriteCount` |
+| `image` | `sprite`、`spriteFrame`、`scale` |
 | `color_rect` | `cornerRadius` |
 | `touch_stick` | `touchHitSize`、`textColor`（摇杆旋钮颜色） |
 | `touch_button` | `textKey`、`fontSize`、`textColor`、`focusOrder`、`touchHitSize` |
 | `image_progress` | `under`、`progress`、`over`、`fill`、`startAngle`、`span`、`min`、`max`、`value` |
 | `prompt` | `action`、`label`、`padding`、`spacing`、`fontSize`、`textColor`、`cornerRadius` |
 | `action_bar` | `actions`、`padding`、`spacing`、`fontSize`、`textColor`、`cornerRadius` |
+| `text_field` | `placeholderKey`、`maxLength`、`keyboard`、`secret`、`onSubmit`、`padding`、`fontSize`、`textColor`、`cornerRadius`、`focusOrder` |
 
 运行时调用 `BuildScreen` 将屏幕文件构建为 `gameui.Root` 与 `SpatialNavigator`：
 
@@ -356,6 +359,7 @@ reconnectPanel := doc.ControllerReconnectPanel(gameui.ScreenReconnectOptions{
 - `textKey`、`placeholderKey`、`titleKey`、`messageKey` 或 `prompt.label` 在项目的任意语言字符串表中缺失；
 - 文本与其填充背景的 WCAG 对比度低于 `4.5:1`（当节点或 `Theme.TextEffects` 设置了 `outline` 与 `outlineColor` 时，改为按描边颜色计算对比度）；
 - 引用的 `sprite` 图片或图集帧缺失；
+- `scale: nine_slice` 的 `image` 节点引用了没有 `meta.slices` 的图集帧（或缺少有效 `image.nineSlice` 伴随文件的普通 PNG）；
 - `prompt` 或 `action_bar` 引用了项目 `game.yaml` 的 `input.actions` 中未声明的动作；
 - `image_progress` 节点引用的 `under`、`progress` 或 `over` 图片缺失。
 

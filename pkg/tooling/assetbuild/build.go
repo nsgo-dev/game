@@ -460,7 +460,7 @@ func (b *Builder) atlas(a project.AtlasTarget) (prepared, error) {
 		}
 		if im != nil {
 			if set := textureSettings(im); len(set) > 0 && b.readers[rel]&readByTexture == 0 {
-				return prepared{}, fmt.Errorf("%s: %s %s for a texture target, and none reads %s; an atlas packs it into its pages, so only slice, pivot, collision and points apply", importsettings.Path(rel), strings.Join(set, ", "), are(len(set)), rel)
+				return prepared{}, fmt.Errorf("%s: %s %s for a texture target, and none reads %s; an atlas packs it into its pages, so only slice, nineSlice, pivot, collision and points apply", importsettings.Path(rel), strings.Join(set, ", "), are(len(set)), rel)
 			}
 			images[i] = im
 		}
@@ -478,11 +478,20 @@ func (b *Builder) atlas(a project.AtlasTarget) (prepared, error) {
 			im := images[i]
 			if im == nil || im.Slice == nil {
 				var pv *atlaspack.Pivot
+				var ns *atlaspack.NineSlice
 				var shapes []atlaspack.Polygon
 				var pts map[string]atlaspack.Point
 				if im != nil {
 					if pt, ok := im.Pivot.ForImage(); ok {
 						pv = &atlaspack.Pivot{X: pt[0], Y: pt[1]}
+					}
+					if im.NineSlice != nil {
+						if err := im.NineSlice.ValidateBounds(img.Bounds()); err != nil {
+							scRel := importsettings.Path(path.Join(a.In, name))
+							raw, _ := os.ReadFile(b.abs(scRel))
+							return nil, nil, loaderr.Locate(err, scRel, raw, "")
+						}
+						ns = packNineSlice(im.NineSlice)
 					}
 					if spec, ok := im.Collision.ForImage(); ok {
 						shapes, err = atlaspack.TraceCollision(img, packCollisionOptions(spec))
@@ -492,7 +501,7 @@ func (b *Builder) atlas(a project.AtlasTarget) (prepared, error) {
 					}
 					pts = packPointsMap(im.PointsForImage())
 				}
-				inputs = append(inputs, atlaspack.Input{Name: name, Image: img, Pivot: pv, Shapes: shapes, Points: pts})
+				inputs = append(inputs, atlaspack.Input{Name: name, Image: img, Pivot: pv, NineSlice: ns, Shapes: shapes, Points: pts})
 				continue
 			}
 			frames, err := sliceFrames(name, img, im)
@@ -528,6 +537,9 @@ func (b *Builder) texture(t project.TextureTarget) (prepared, error) {
 		if b.readers[path.Clean(t.In)]&readByAtlas == 0 {
 			if im.Slice != nil {
 				return prepared{}, fmt.Errorf("%s: slice cuts a sprite sheet into an atlas's frames, and no atlas reads %s; a texture target encodes the whole image", importsettings.Path(t.In), t.In)
+			}
+			if im.NineSlice != nil {
+				return prepared{}, fmt.Errorf("%s: nineSlice sets an atlas frame's nine-slice insets, and no atlas reads %s; a texture target encodes the whole image", importsettings.Path(t.In), t.In)
 			}
 			if im.Pivot != nil {
 				return prepared{}, fmt.Errorf("%s: pivot sets an atlas frame's pivot, and no atlas reads %s; a texture target encodes the whole image", importsettings.Path(t.In), t.In)
@@ -954,9 +966,21 @@ func sliceFrames(name string, img image.Image, im *importsettings.Image) ([]atla
 			}
 		}
 		pts := packPointsMap(im.PointsForCell(i))
-		frames[i] = atlaspack.Input{Name: fmt.Sprintf("%s_%d%s", stem, i, ext), Image: cellImg, Pivot: pv, Shapes: shapes, Points: pts}
+		frames[i] = atlaspack.Input{Name: fmt.Sprintf("%s_%d%s", stem, i, ext), Image: cellImg, Pivot: pv, NineSlice: packNineSlice(im.NineSlice), Shapes: shapes, Points: pts}
 	}
 	return frames, nil
+}
+
+func packNineSlice(ns *importsettings.NineSlice) *atlaspack.NineSlice {
+	if ns == nil {
+		return nil
+	}
+	return &atlaspack.NineSlice{
+		Left:   ns.Left,
+		Top:    ns.Top,
+		Right:  ns.Right,
+		Bottom: ns.Bottom,
+	}
 }
 
 func packCollisionOptions(spec importsettings.CollisionSpec) atlaspack.CollisionOptions {

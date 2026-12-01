@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/nsgo-dev/game/pkg/importsettings"
+	"github.com/nsgo-dev/game/pkg/loaderr"
 )
 
 func ptr[T any](v T) *T { return &v }
@@ -20,6 +21,8 @@ func TestParseEncodeRoundTrip(t *testing.T) {
 		{Version: 1, Image: &importsettings.Image{Pivot: &importsettings.Pivot{Default: ptr(importsettings.PivotPoint{0.5, 1})}}},
 		{Version: 1, Image: &importsettings.Image{Slice: &importsettings.Slice{Width: 16, Height: 16, Count: 4}, Pivot: &importsettings.Pivot{Default: ptr(importsettings.PivotPoint{0.5, 0.5}), Cells: []importsettings.CellPivot{{Cell: 0, Pivot: importsettings.PivotPoint{0, 0}}, {Cell: 2, Pivot: importsettings.PivotPoint{0.25, 0.75}}}}}},
 		{Version: 1, Image: &importsettings.Image{Slice: &importsettings.Slice{Width: 8, Height: 8}, Pivot: &importsettings.Pivot{Cells: []importsettings.CellPivot{{Cell: 1, Pivot: importsettings.PivotPoint{1, 0.5}}}}}},
+		{Version: 1, Image: &importsettings.Image{NineSlice: &importsettings.NineSlice{Left: 12, Top: 7, Right: 12, Bottom: 7}}},
+		{Version: 1, Image: &importsettings.Image{Slice: &importsettings.Slice{Width: 32, Height: 24}, NineSlice: &importsettings.NineSlice{Left: 8, Top: 6, Right: 8, Bottom: 6}}},
 		{Version: 1, Audio: &importsettings.Audio{}},
 		{Version: 1, Audio: &importsettings.Audio{Format: "wav", Rate: 22050, Channels: 1, RMSDB: ptr(-14.5), Bitrate: 96, Loop: &importsettings.Loop{Start: 0, End: 4410}}},
 		{Version: 1, Audio: &importsettings.Audio{Format: "mp3", PeakDB: ptr(-1.0)}},
@@ -410,5 +413,121 @@ func TestSliceCellsOverflowAndCapGuards(t *testing.T) {
 	// Synthetic overflowing cols*rows must fail cleanly without panicking.
 	if _, _, _, err := fine.GridCounts(image.Rect(0, 0, 3_037_000_500, 3_037_000_500)); err == nil {
 		t.Fatal("GridCounts accepted overflowing cols*rows")
+	}
+}
+
+func TestNineSliceValidationAndBounds(t *testing.T) {
+	// Flow-style sidecar parses and round-trips byte-identically.
+	flow := []byte("version: 1\nimage:\n  nineSlice: {left: 12, top: 7, right: 12, bottom: 7}\n")
+	f, err := importsettings.Parse(flow)
+	if err != nil {
+		t.Fatalf("Parse(flow): %v", err)
+	}
+	wantNS := &importsettings.NineSlice{Left: 12, Top: 7, Right: 12, Bottom: 7}
+	if !reflect.DeepEqual(f.Image.NineSlice, wantNS) {
+		t.Fatalf("NineSlice = %+v, want %+v", f.Image.NineSlice, wantNS)
+	}
+	enc1, err := importsettings.Encode(f)
+	if err != nil {
+		t.Fatalf("Encode: %v", err)
+	}
+	back, err := importsettings.Parse(enc1)
+	if err != nil {
+		t.Fatalf("Parse(Encode): %v", err)
+	}
+	enc2, err := importsettings.Encode(back)
+	if err != nil {
+		t.Fatalf("second Encode: %v", err)
+	}
+	if !bytes.Equal(enc1, enc2) {
+		t.Fatalf("round-trip differs:\n%s\nvs\n%s", enc1, enc2)
+	}
+
+	// Refused sidecars carry line and actionable fix.
+	for _, tc := range []struct {
+		name     string
+		yaml     string
+		wantLine int
+		wantMsg  string
+	}{
+		{
+			name:     "unknown field",
+			yaml:     "version: 1\nimage:\n  nineSlice:\n    left: 4\n    bogus: 1\n",
+			wantLine: 5,
+			wantMsg:  "bogus",
+		},
+		{
+			name:     "negative left",
+			yaml:     "version: 1\nimage:\n  nineSlice:\n    left: -1\n    right: 4\n",
+			wantLine: 4,
+			wantMsg:  "left -1 must not be negative",
+		},
+		{
+			name:     "negative bottom",
+			yaml:     "version: 1\nimage:\n  nineSlice:\n    top: 4\n    bottom: -2\n",
+			wantLine: 5,
+			wantMsg:  "bottom -2 must not be negative",
+		},
+		{
+			name:     "all zero",
+			yaml:     "version: 1\nimage:\n  nineSlice: {}\n",
+			wantLine: 3,
+			wantMsg:  "at least one inset must be positive",
+		},
+		{
+			name:     "overlapping horizontal with slice",
+			yaml:     "version: 1\nimage:\n  slice: {width: 16, height: 16}\n  nineSlice: {left: 8, right: 8}\n",
+			wantLine: 4,
+			wantMsg:  "overlaps across 16px width",
+		},
+		{
+			name:     "overlapping vertical with slice",
+			yaml:     "version: 1\nimage:\n  slice: {width: 16, height: 12}\n  nineSlice: {top: 7, bottom: 6}\n",
+			wantLine: 4,
+			wantMsg:  "overlaps across 12px height",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := importsettings.Parse([]byte(tc.yaml))
+			if err == nil || !strings.Contains(err.Error(), tc.wantMsg) {
+				t.Fatalf("Parse error = %v, want %q", err, tc.wantMsg)
+			}
+			le, ok := loaderr.As(err)
+			if !ok {
+				t.Fatalf("error %T is not a *loaderr.Error", err)
+			}
+			if le.Line != tc.wantLine {
+				t.Errorf("Line = %d, want %d (err: %v)", le.Line, tc.wantLine, err)
+			}
+			if le.Fix == "" {
+				t.Errorf("expected non-empty Fix on %v", err)
+			}
+		})
+	}
+
+	// ValidateBounds refuses overlapping insets against an unsliced image's bounds and locates the sidecar line.
+	if err := f.Image.NineSlice.ValidateBounds(image.Rect(0, 0, 25, 15)); err != nil {
+		t.Fatalf("ValidateBounds(25x15) unexpected error: %v", err)
+	}
+	for _, tc := range []struct {
+		name    string
+		bounds  image.Rectangle
+		wantMsg string
+	}{
+		{"width overlap", image.Rect(0, 0, 24, 20), "overlaps across 24px width"},
+		{"height overlap", image.Rect(0, 0, 32, 14), "overlaps across 14px height"},
+		{"empty bounds", image.Rectangle{}, "must be positive"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			err := f.Image.NineSlice.ValidateBounds(tc.bounds)
+			if err == nil || !strings.Contains(err.Error(), tc.wantMsg) {
+				t.Fatalf("ValidateBounds(%v) = %v, want %q", tc.bounds, err, tc.wantMsg)
+			}
+			located := loaderr.Locate(err, "panel.png.import.yaml", flow, "")
+			le, ok := loaderr.As(located)
+			if !ok || le.Line != 3 || le.Fix == "" {
+				t.Fatalf("located = %+v (ok=%v), want Line=3 and non-empty Fix", le, ok)
+			}
+		})
 	}
 }

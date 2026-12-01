@@ -1,12 +1,14 @@
 package assetcheck
 
 import (
+	"image"
 	"io/fs"
 	"path"
 	"strconv"
 	"strings"
 
 	"github.com/nsgo-dev/game/pkg/gameui"
+	"github.com/nsgo-dev/game/pkg/importsettings"
 	"github.com/nsgo-dev/game/pkg/l10n"
 	"github.com/nsgo-dev/game/pkg/project"
 	"go.yaml.in/yaml/v3"
@@ -200,14 +202,28 @@ func (c *checker) checkScreen(p string) {
 				spriteLine := min(yamlLine(&root, append(np, "sprite")), lines)
 				if strings.EqualFold(path.Ext(n.Sprite), ".json") {
 					resolved, ok := c.fileRef(p, spriteLine, proj, n.Sprite, "sprite")
-					if ok && n.SpriteFrame != "" {
-						if atlas := c.atlases[resolved]; atlas != nil && atlas.frames != nil && !atlas.frames[n.SpriteFrame] {
-							frameLine := min(yamlLine(&root, append(np, "spriteFrame")), lines)
-							c.problem(p, frameLine, "node %q: spriteFrame %q is not in atlas %q", n.ID, n.SpriteFrame, n.Sprite)
+					if ok {
+						atlas := c.atlases[resolved]
+						if n.SpriteFrame != "" {
+							if atlas != nil && atlas.frames != nil {
+								if !atlas.frames[n.SpriteFrame] {
+									frameLine := min(yamlLine(&root, append(np, "spriteFrame")), lines)
+									c.problem(p, frameLine, "node %q: spriteFrame %q is not in atlas %q", n.ID, n.SpriteFrame, n.Sprite)
+								} else if n.Type == gameui.NodeImage && n.Scale == gameui.ImageScaleNineSlice && !atlas.slices[n.SpriteFrame] {
+									scaleLine := min(yamlLine(&root, append(np, "scale")), lines)
+									c.problem(p, scaleLine, "node %q: scale %q requires nine-slice insets, but frame %q in atlas %q has none", n.ID, n.Scale, n.SpriteFrame, n.Sprite)
+								}
+							}
+						} else if n.Type == gameui.NodeImage && n.Scale == gameui.ImageScaleNineSlice {
+							scaleLine := min(yamlLine(&root, append(np, "scale")), lines)
+							c.problem(p, scaleLine, "node %q: scale %q on atlas %q requires spriteFrame with nine-slice insets", n.ID, n.Scale, n.Sprite)
 						}
 					}
 				} else {
-					c.imageRef(p, spriteLine, proj, n.Sprite, "sprite")
+					img := c.imageRef(p, spriteLine, proj, n.Sprite, "sprite")
+					if n.Type == gameui.NodeImage && n.Scale == gameui.ImageScaleNineSlice && img != nil {
+						c.checkImageNineSliceSidecar(p, min(yamlLine(&root, append(np, "scale")), lines), proj, n, img)
+					}
 				}
 			}
 			for _, layer := range []struct {
@@ -241,5 +257,32 @@ func (c *checker) checkScreen(p string) {
 	for _, issue := range gameui.CheckScreen(doc, checkOpts) {
 		line := min(yamlLine(&root, issue.NodePath), lines)
 		c.problem(p, line, "%s", issue.Message)
+	}
+}
+
+func (c *checker) checkImageNineSliceSidecar(screenFile string, scaleLine int, proj string, n gameui.ScreenNodeDoc, img *imageInfo) {
+	resolved, err := resolve(proj, n.Sprite)
+	if err != nil {
+		return
+	}
+	scPath := importsettings.Path(resolved)
+	scData, err := fs.ReadFile(c.fsys, scPath)
+	if err != nil {
+		c.problem(screenFile, scaleLine, "node %q: scale %q requires nine-slice insets, but %q has no %s sidecar", n.ID, n.Scale, n.Sprite, importsettings.Path(n.Sprite))
+		return
+	}
+	sc, err := importsettings.Parse(scData)
+	if err != nil {
+		c.yamlError(scPath, scData, err)
+		return
+	}
+	if sc.Image == nil || sc.Image.NineSlice == nil {
+		c.problem(screenFile, scaleLine, "node %q: scale %q requires nine-slice insets, but %s sets no image.nineSlice", n.ID, n.Scale, importsettings.Path(n.Sprite))
+		return
+	}
+	if img.sized {
+		if err := sc.Image.NineSlice.ValidateBounds(image.Rect(0, 0, img.width, img.height)); err != nil {
+			c.yamlError(scPath, scData, err)
+		}
 	}
 }

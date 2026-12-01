@@ -73,7 +73,7 @@ type Credit struct {
 	Notice string `yaml:"notice,omitempty"`
 }
 
-// Image holds how an image is imported. A texture target reads Filter, Format, Mipmaps and SRGB; an atlas target reads Slice, Pivot, Collision, Points and CellPoints. MaxSize and Targets are recorded and checked but not applied by game assets yet. Each field left out keeps the target's setting in game.yaml.
+// Image holds how an image is imported. A texture target reads Filter, Format, Mipmaps and SRGB; an atlas target reads Slice, NineSlice, Pivot, Collision, Points and CellPoints. MaxSize and Targets are recorded and checked but not applied by game assets yet. Each field left out keeps the target's setting in game.yaml.
 type Image struct {
 	// Filter is the sampling filter written into the texture's KTX2 key/value data under FilterKey, which render3d.LoadKTX2 sets the sampler's filters from: "linear" or "nearest".
 	Filter string `yaml:"filter,omitempty" schema:"enum=linear|nearest"`
@@ -89,6 +89,8 @@ type Image struct {
 	Targets map[string]ImageOverride `yaml:"targets,omitempty"`
 	// Slice cuts a sprite sheet into frames on a grid before an atlas packs them; nil packs the image as one frame.
 	Slice *Slice `yaml:"slice,omitempty"`
+	// NineSlice sets the unscaled pixel insets around the edges of a nine-slice image (or each sliced cell), written to packed atlas meta.slices entries so sprite.LoadAtlas loads them into Atlas.Slices.
+	NineSlice *NineSlice `yaml:"nineSlice,omitempty"`
 	// Pivot sets the normalized pivot point(s) written to TexturePacker JSON when an atlas packs the image, as a default for every frame and optional per-cell overrides for a sliced sheet.
 	Pivot *Pivot `yaml:"pivot,omitempty"`
 	// Collision configures per-frame 2D collision shapes baked into packed atlas metadata when an atlas packs the image, as a default for every frame and optional per-cell overrides for a sliced sheet.
@@ -97,6 +99,78 @@ type Image struct {
 	Points map[string]Point2D `yaml:"points,omitempty"`
 	// CellPoints overrides or adds named image points for individual 0-based cells of a sliced sprite sheet, in ascending cell index order.
 	CellPoints []CellPoints `yaml:"cellPoints,omitempty"`
+}
+
+// NineSlice holds the unscaled edge insets of a nine-slice image in source image pixels.
+// Opposite sides must not overlap (left + right < image width and top + bottom < image height).
+type NineSlice struct {
+	// Left is the unscaled left edge inset in source image pixels.
+	Left int `yaml:"left,omitempty" schema:"minimum=0"`
+	// Top is the unscaled top edge inset in source image pixels.
+	Top int `yaml:"top,omitempty" schema:"minimum=0"`
+	// Right is the unscaled right edge inset in source image pixels.
+	Right int `yaml:"right,omitempty" schema:"minimum=0"`
+	// Bottom is the unscaled bottom edge inset in source image pixels.
+	Bottom int `yaml:"bottom,omitempty" schema:"minimum=0"`
+}
+
+func (n NineSlice) validate() error {
+	for _, side := range []struct {
+		name string
+		val  int
+	}{
+		{"left", n.Left},
+		{"top", n.Top},
+		{"right", n.Right},
+		{"bottom", n.Bottom},
+	} {
+		if side.val < 0 {
+			return loaderr.Errorf(
+				"image.nineSlice."+side.name,
+				fmt.Sprintf("set image.nineSlice.%s to 0 or a positive integer", side.name),
+				"importsettings: image: nineSlice: %s %d must not be negative", side.name, side.val,
+			)
+		}
+	}
+	if n.Left == 0 && n.Top == 0 && n.Right == 0 && n.Bottom == 0 {
+		return loaderr.Errorf(
+			"image.nineSlice",
+			"set at least one of left, top, right, or bottom to a positive pixel count, or remove image.nineSlice",
+			"importsettings: image: nineSlice: at least one inset must be positive",
+		)
+	}
+	return nil
+}
+
+// ValidateBounds checks that n's insets are valid and do not overlap across bounds (left+right < width and top+bottom < height).
+// Errors are *loaderr.Error values pointing at image.nineSlice so callers can locate them in the sidecar YAML with loaderr.Locate.
+func (n NineSlice) ValidateBounds(bounds image.Rectangle) error {
+	if err := n.validate(); err != nil {
+		return err
+	}
+	w, h := bounds.Dx(), bounds.Dy()
+	if w <= 0 || h <= 0 {
+		return loaderr.Errorf(
+			"image.nineSlice",
+			"use a non-empty source image for image.nineSlice",
+			"importsettings: image: nineSlice: image bounds %dx%d must be positive", w, h,
+		)
+	}
+	if n.Left+n.Right >= w {
+		return loaderr.Errorf(
+			"image.nineSlice",
+			fmt.Sprintf("reduce left (%d) and right (%d) so their sum is less than the image width %d", n.Left, n.Right, w),
+			"importsettings: image: nineSlice: left (%d) + right (%d) = %d overlaps across %dpx width", n.Left, n.Right, n.Left+n.Right, w,
+		)
+	}
+	if n.Top+n.Bottom >= h {
+		return loaderr.Errorf(
+			"image.nineSlice",
+			fmt.Sprintf("reduce top (%d) and bottom (%d) so their sum is less than the image height %d", n.Top, n.Bottom, h),
+			"importsettings: image: nineSlice: top (%d) + bottom (%d) = %d overlaps across %dpx height", n.Top, n.Bottom, n.Top+n.Bottom, h,
+		)
+	}
+	return nil
 }
 
 // ImageOverride changes image import settings for one export platform. Each field left out keeps the image's setting.
@@ -732,6 +806,16 @@ func (im *Image) validate() error {
 		}{{"margin", s.Margin}, {"spacing", s.Spacing}, {"count", s.Count}} {
 			if v.n < 0 {
 				return loaderr.Errorf("image.slice."+v.name, fmt.Sprintf("set image.slice.%s to 0 or a positive integer", v.name), "importsettings: image: slice: %s %d must not be negative", v.name, v.n)
+			}
+		}
+	}
+	if ns := im.NineSlice; ns != nil {
+		if err := ns.validate(); err != nil {
+			return err
+		}
+		if im.Slice != nil {
+			if err := ns.ValidateBounds(image.Rect(0, 0, im.Slice.Width, im.Slice.Height)); err != nil {
+				return err
 			}
 		}
 	}

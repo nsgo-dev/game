@@ -238,6 +238,18 @@ image:
 
 When `go tool game assets` or `go tool game pack` builds the atlas, it traces pixel alpha silhouettes with marching squares, simplifies contours, splits concave outlines into convex polygons of at most `maxVertices` vertices, and writes `shapes` and `points` into each frame of the packed JSON. Sidecars refuse unknown fields and validate against `import.v1.json`. In the editor, selecting the image in the file browser overlays the traced collision outline and named points over the sprite and lets you drag points directly on the preview canvas.
 
+## Nine-slice images
+
+A UI panel or button PNG may declare nine-slice edge insets (in source image pixels) in its `*.import.yaml` sidecar:
+
+```yaml
+version: 1
+image:
+  nineSlice: {left: 12, top: 7, right: 12, bottom: 7}
+```
+
+Insets must be non-negative, at least one side must be positive, and opposite sides must not overlap (`left + right < width` and `top + bottom < height`); unknown fields and invalid or overlapping insets are refused with file, line, and fix guidance. When `go tool game assets` packs an atlas, inputs with `image.nineSlice` stay untrimmed so the packed frame matches the authored insets, and their center rectangles are written to `meta.slices` in the packed JSON so `sprite.LoadAtlas` loads them into `Atlas.Slices` identically to an Aseprite export. Screen files reference them with `type: image` and `scale: nine_slice` (see [gameui](gameui.md#screen-files-screenyaml)).
+
 ## Remote assets
 
 For loose files hosted on a CDN (such as music tracks or per-level art kept out of mini-game or web bundles), configure [`assets.remote`](cli.md#assets) in `game.yaml` so `go tool game assets` copies them to content-hashed paths (`<name>.<hash8>.<ext>`) and writes a sorted, versioned `remote.yaml` manifest, then pass `assets.WithRemote` when creating the `Manager`:

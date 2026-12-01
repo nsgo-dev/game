@@ -212,6 +212,9 @@ type ScreenBuildOptions struct {
 	OnSubmit map[string]func(string)
 	// Sprites optionally resolves a node's Sprite path (and optional SpriteFrame) into a core.ImageSource and source rectangle.
 	Sprites func(path, frame string) (core.ImageSource, core.Bounds, bool)
+	// SpriteInsets optionally resolves a node's Sprite path (and optional SpriteFrame) into nine-slice insets
+	// (typically fed from sprite.Atlas.Slices[frame]). Used by image nodes with scale: nine_slice.
+	SpriteInsets func(path, frame string) (NineSliceInsets, bool)
 	// Actions supplies the current input bindings for prompt and action_bar nodes.
 	Actions *input.Actions
 	// DeviceTracker supplies the active input device for prompts. Nil starts on the keyboard.
@@ -720,6 +723,34 @@ func buildScreen(doc *ScreenDoc, opts ScreenBuildOptions) (*BuiltScreen, error) 
 			}
 			w = sr
 
+		case NodeImage:
+			scale := n.Scale
+			if scale == "" {
+				scale = ImageScaleSimple
+			}
+			im := &Image{
+				SpritePath:  n.Sprite,
+				SpriteFrame: n.SpriteFrame,
+				Scale:       scale,
+				Color:       bgColor,
+				Width:       width,
+				Height:      n.Height,
+				Hidden:      hidden,
+			}
+			if n.Sprite != "" && opts.Sprites != nil {
+				if img, src, ok := opts.Sprites(n.Sprite, n.SpriteFrame); ok {
+					im.Image = img
+					im.Src = src
+					im.HasImage = true
+				}
+			}
+			if n.Sprite != "" && opts.SpriteInsets != nil {
+				if ins, ok := opts.SpriteInsets(n.Sprite, n.SpriteFrame); ok {
+					im.Insets = ins
+				}
+			}
+			w = im
+
 		case NodeColorRect:
 			w = &ColorRect{
 				Color:        bgColor,
@@ -982,6 +1013,8 @@ func setWidgetHidden(w Widget, hidden bool) {
 		v.Hidden = hidden
 	case *SpriteRow:
 		v.Hidden = hidden
+	case *Image:
+		v.Hidden = hidden
 	case *ImageProgress:
 		v.Hidden = hidden
 	case *TouchStick:
@@ -1024,6 +1057,8 @@ func widgetHidden(w Widget) bool {
 	case *ColorRect:
 		return v.Hidden
 	case *SpriteRow:
+		return v.Hidden
+	case *Image:
 		return v.Hidden
 	case *ImageProgress:
 		return v.Hidden

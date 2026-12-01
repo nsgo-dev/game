@@ -63,6 +63,14 @@ type Pivot struct {
 	Y float64
 }
 
+// NineSlice holds a frame's unscaled nine-slice edge insets in source image pixels, written to meta.slices in the packed atlas JSON so sprite.LoadAtlas reads them into Atlas.Slices.
+type NineSlice struct {
+	Left   int
+	Top    int
+	Right  int
+	Bottom int
+}
+
 // Input is one named image to pack into an atlas.
 type Input struct {
 	// Name is the frame name written to the atlas JSON, such as "hero.png" or "enemies/slime.png".
@@ -71,6 +79,8 @@ type Input struct {
 	Image image.Image
 	// Pivot is the optional normalized pivot written into the frame's TexturePacker JSON pivot field; nil omits it so sprite.LoadAtlas uses (0, 0).
 	Pivot *Pivot
+	// NineSlice is the optional nine-slice edge insets in source image pixels written into meta.slices; inputs with NineSlice are kept untrimmed so the packed frame matches the source insets.
+	NineSlice *NineSlice
 	// Shapes are optional convex collision polygons in untrimmed frame pixel coordinates written to the frame's shapes field; empty omits it.
 	Shapes []Polygon
 	// Points are optional named image points (such as "muzzle" or "feet") in untrimmed frame pixel coordinates written to the frame's points field; empty omits it.
@@ -93,6 +103,8 @@ type Frame struct {
 	Page int
 	// Pivot is the normalized frame pivot when set on the input, or nil when omitted.
 	Pivot *Pivot
+	// NineSlice is the nine-slice edge insets when set on the input, or nil when omitted.
+	NineSlice *NineSlice
 	// Shapes are the convex collision polygons in untrimmed frame pixel coordinates when set on the input.
 	Shapes []Polygon
 	// Points are the named image points in untrimmed frame pixel coordinates when set on the input.
@@ -281,16 +293,35 @@ func PackImages(inputs []Input, opts Options) (*Result, error) {
 			}
 		}
 
-		item := preparedInput{
-			name:    in.Name,
-			img:     in.Image,
-			srcSize: srcSize,
-			trim:    image.Rect(0, 0, srcSize.X, srcSize.Y),
-			pivot:   pivot,
-			shapes:  shapes,
-			points:  points,
+		var nineSlice *NineSlice
+		if in.NineSlice != nil {
+			ns := *in.NineSlice
+			if ns.Left < 0 || ns.Top < 0 || ns.Right < 0 || ns.Bottom < 0 {
+				return nil, fmt.Errorf("atlaspack: input %q nine-slice insets (%d, %d, %d, %d) must not be negative", in.Name, ns.Left, ns.Top, ns.Right, ns.Bottom)
+			}
+			if ns.Left == 0 && ns.Top == 0 && ns.Right == 0 && ns.Bottom == 0 {
+				return nil, fmt.Errorf("atlaspack: input %q nine-slice must set at least one positive inset", in.Name)
+			}
+			if ns.Left+ns.Right >= srcSize.X {
+				return nil, fmt.Errorf("atlaspack: input %q nine-slice left (%d) + right (%d) overlaps across %dpx width", in.Name, ns.Left, ns.Right, srcSize.X)
+			}
+			if ns.Top+ns.Bottom >= srcSize.Y {
+				return nil, fmt.Errorf("atlaspack: input %q nine-slice top (%d) + bottom (%d) overlaps across %dpx height", in.Name, ns.Top, ns.Bottom, srcSize.Y)
+			}
+			nineSlice = &ns
 		}
-		if cfg.Trim {
+
+		item := preparedInput{
+			name:      in.Name,
+			img:       in.Image,
+			srcSize:   srcSize,
+			trim:      image.Rect(0, 0, srcSize.X, srcSize.Y),
+			pivot:     pivot,
+			nineSlice: nineSlice,
+			shapes:    shapes,
+			points:    points,
+		}
+		if cfg.Trim && nineSlice == nil {
 			trimRect, hasPixels := trimBounds(in.Image)
 			if !hasPixels {
 				item.trim = image.Rectangle{}
@@ -406,6 +437,7 @@ func PackImages(inputs []Input, opts Options) (*Result, error) {
 				Trimmed:          pl.item.trimmed,
 				Page:             i,
 				Pivot:            pl.item.pivot,
+				NineSlice:        pl.item.nineSlice,
 				Shapes:           pl.item.shapes,
 				Points:           pl.item.points,
 			})
@@ -436,15 +468,16 @@ func PackImages(inputs []Input, opts Options) (*Result, error) {
 }
 
 type preparedInput struct {
-	name    string
-	img     image.Image
-	srcSize image.Point
-	trim    image.Rectangle
-	trimmed bool
-	empty   bool
-	pivot   *Pivot
-	shapes  []Polygon
-	points  map[string]Point
+	name      string
+	img       image.Image
+	srcSize   image.Point
+	trim      image.Rectangle
+	trimmed   bool
+	empty     bool
+	pivot     *Pivot
+	nineSlice *NineSlice
+	shapes    []Polygon
+	points    map[string]Point
 }
 
 type placedItem struct {
@@ -624,12 +657,24 @@ type jsonSize struct {
 }
 
 type jsonMeta struct {
-	App     string   `json:"app"`
-	Version string   `json:"version"`
-	Image   string   `json:"image"`
-	Format  string   `json:"format"`
-	Size    jsonSize `json:"size"`
-	Scale   string   `json:"scale"`
+	App     string      `json:"app"`
+	Version string      `json:"version"`
+	Image   string      `json:"image"`
+	Format  string      `json:"format"`
+	Size    jsonSize    `json:"size"`
+	Scale   string      `json:"scale"`
+	Slices  []jsonSlice `json:"slices,omitempty"`
+}
+
+type jsonSlice struct {
+	Name string         `json:"name"`
+	Keys []jsonSliceKey `json:"keys"`
+}
+
+type jsonSliceKey struct {
+	Frame  int       `json:"frame"`
+	Bounds jsonRect  `json:"bounds"`
+	Center *jsonRect `json:"center,omitempty"`
 }
 
 func encodeAtlasJSON(imageName string, size image.Point, scale int, frames []Frame) ([]byte, error) {
@@ -671,6 +716,22 @@ func encodeAtlasJSON(imageName string, size image.Point, scale int, frames []Fra
 			Pivot:  jp,
 			Shapes: f.Shapes,
 			Points: f.Points,
+		}
+		if f.NineSlice != nil {
+			ns := f.NineSlice
+			doc.Meta.Slices = append(doc.Meta.Slices, jsonSlice{
+				Name: f.Name,
+				Keys: []jsonSliceKey{{
+					Frame:  0,
+					Bounds: jsonRect{X: 0, Y: 0, W: f.SourceSize.X, H: f.SourceSize.Y},
+					Center: &jsonRect{
+						X: ns.Left,
+						Y: ns.Top,
+						W: f.SourceSize.X - ns.Left - ns.Right,
+						H: f.SourceSize.Y - ns.Top - ns.Bottom,
+					},
+				}},
+			})
 		}
 	}
 	data, err := json.MarshalIndent(doc, "", "  ")

@@ -38,7 +38,7 @@ uiRoot.Theme = &theme
 
 Inside your `Canvas.Draw`, call `uiRoot.Draw(d, bounds)` (which runs `Layout` and draws inside `Save`/`Restore` so caller canvas state stays untouched). Route pointer and keyboard events with `OnPointerMove`, `OnPointerDown`, `OnPointerUp`, `OnPress`, and `OnKeyDown`.
 
-Customize visuals with `Theme` fields, `NineSlice` frames (`NineSlice.FrameDrawer()`, `NineSliceStateFrame`), or custom `TextDrawer` and `TextMeasurer` hooks for bitmap fonts.
+Customize visuals with `Theme` fields, `NineSlice` frames (`NineSlice.FrameDrawer()`, `NineSliceStateFrame`, with optional `TileCenter: true` to tile the center region at its natural size instead of stretching it), or custom `TextDrawer` and `TextMeasurer` hooks for bitmap fonts.
 
 ### Image-filled progress (`ImageProgress`)
 
@@ -261,16 +261,17 @@ Mount `overlay.View(cx)` above your `Canvas` inside a `core.Stack`. Anchors that
 
 Author HUDs and menus as plain-text versioned YAML files (`*.screen.yaml`, published schema `https://nsgo.games/schemas/screen.v1.json`) rather than hand-coding every widget in Go. `ParseScreen`, `LoadScreenFS`, and `EncodeScreen` refuse unknown fields, duplicate node IDs or focus orders, YAML anchors/aliases, and unsupported versions, and round-trip losslessly in canonical 2-space YAML.
 
-A screen defines a `designWidth` × `designHeight` reference canvas (such as `640 × 360`), an optional `scaleMode` (`fit`, `fill`, `stretch`, or `integer`), and a tree of nodes (`vbox`, `hbox`, `label`, `button`, `sprite_row`, `color_rect`, `touch_stick`, `touch_button`, `container`, `image_progress`, `prompt`, `action_bar`):
+A screen defines a `designWidth` × `designHeight` reference canvas (such as `640 × 360`), an optional `scaleMode` (`fit`, `fill`, `stretch`, or `integer`), and a tree of nodes (`vbox`, `hbox`, `label`, `button`, `sprite_row`, `image`, `color_rect`, `touch_stick`, `touch_button`, `container`, `image_progress`, `prompt`, `action_bar`, `text_field`):
 
 - **Anchors and safe areas:** set `anchor` to one of nine points (`top_left`, `top_center`, `top_right`, `center_left`, `center`, `center_right`, `bottom_left`, `bottom_center`, `bottom_right`) or `fill`, `offset` (`x`, `y` inset inward from right/bottom edges), and `safeArea` (defaults to `true` for non-fill anchors and `false` for `fill`).
 - **Sizing and localized text:** store localization keys in `textKey` (never literal strings), use `sizeMode: fixed` with `width` or `sizeMode: fit_text` to grow with localized text on `label` and `button` nodes, and style nodes with the fields their type supports (listed below).
-- **Focus order, touch areas, and device classes:** declare explicit 1-based `focusOrder` for keyboard/gamepad traversal (`button`, `touch_button`), `touchHitSize` for expanded touch targets (`button`, `touch_stick`, `touch_button`), and `deviceClasses` (`phone`, `tablet`, `desktop`, `ultrawide`) to show controls only on matching devices. Nested `deviceClasses` intersect with their parent's allowed classes and must share at least one class with the parent; `ParseScreen` and `ValidateScreen` refuse disjoint combinations and unsupported fields per node type.
+- **Focus order, touch areas, and device classes:** declare explicit 1-based `focusOrder` for keyboard/gamepad traversal (`button`, `touch_button`, `text_field`), `touchHitSize` for expanded touch targets (`button`, `touch_stick`, `touch_button`), and `deviceClasses` (`phone`, `tablet`, `desktop`, `ultrawide`) to show controls only on matching devices. Nested `deviceClasses` intersect with their parent's allowed classes and must share at least one class with the parent; `ParseScreen` and `ValidateScreen` refuse disjoint combinations and unsupported fields per node type.
+- **Images, nine-slice panels, and tiled frames:** an `image` node renders a `sprite` (and optional atlas `spriteFrame`) with `scale: simple` (the default stretch), `scale: nine_slice` (keeping corners unscaled from `ScreenBuildOptions.SpriteInsets`, typically fed from `sprite.Atlas.Slices`), or `scale: tile` (repeating the frame at its natural size and clipping the trailing row and column). Author nine-slice insets beside a source PNG in its `*.import.yaml` sidecar (`image.nineSlice`, see [Assets](assets.md#nine-slice-images)) or as Aseprite `meta.slices`; both load into `sprite.Atlas.Slices` the same way. MacOS captures of a 48×48 ornate panel resized to 460×210 over a tiled background: [before (`scale: simple`)](../screenshots/nine-slice/before.png), [after (`scale: nine_slice`)](../screenshots/nine-slice/after.png).
 - **Image-filled progress:** an `image_progress` node layers `under`, `progress`, and `over` image paths into an `ImageProgress`, with `fill` (`left_to_right`, `right_to_left`, `top_to_bottom`, `bottom_to_top`, `center_h`, `center_v`, `clockwise`, `counter_clockwise`), `startAngle` and `span` for the radial fills, and `min`/`max`/`value` as the starting range. Game code updates the widget's `Value` at runtime.
 
 #### Supported fields by node type
 
-Canvas nodes support `id`, `type`, `anchor`, `offset`, `safeArea`, `width`, `height`, and `deviceClasses`. Canvas nodes other than `image_progress` also support `background`, which fills boxes, containers, labels, buttons, color rects, fallback sprite icons, or the touch stick ring. Each type accepts the additional fields listed below.
+Canvas nodes support `id`, `type`, `anchor`, `offset`, `safeArea`, `width`, `height`, and `deviceClasses`. Canvas nodes other than `image_progress` also support `background`, which fills boxes, containers, labels, buttons, color rects, fallback sprite icons or images, or the touch stick ring. Each type accepts the additional fields listed below.
 
 | Node type | Additional supported fields |
 | --- | --- |
@@ -279,12 +280,14 @@ Canvas nodes support `id`, `type`, `anchor`, `offset`, `safeArea`, `width`, `hei
 | `label` | `sizeMode`, `padding`, `textKey`, `fontSize`, `textColor`, `cornerRadius` |
 | `button` | `sizeMode`, `padding`, `textKey`, `fontSize`, `textColor`, `cornerRadius`, `focusOrder`, `touchHitSize` |
 | `sprite_row` | `spacing`, `sprite`, `spriteFrame`, `spriteCount` |
+| `image` | `sprite`, `spriteFrame`, `scale` |
 | `color_rect` | `cornerRadius` |
 | `touch_stick` | `touchHitSize`, `textColor` (knob color) |
 | `touch_button` | `textKey`, `fontSize`, `textColor`, `focusOrder`, `touchHitSize` |
 | `image_progress` | `under`, `progress`, `over`, `fill`, `startAngle`, `span`, `min`, `max`, `value` |
 | `prompt` | `action`, `label`, `padding`, `spacing`, `fontSize`, `textColor`, `cornerRadius` |
 | `action_bar` | `actions`, `padding`, `spacing`, `fontSize`, `textColor`, `cornerRadius` |
+| `text_field` | `placeholderKey`, `maxLength`, `keyboard`, `secret`, `onSubmit`, `padding`, `fontSize`, `textColor`, `cornerRadius`, `focusOrder` |
 
 Build a parsed screen into a `gameui.Root` and `SpatialNavigator` at runtime with `BuildScreen`:
 
@@ -356,6 +359,7 @@ See [File Formats](formats.md#game-ui-screen) for a complete screen file. In a m
 - a `textKey`, `placeholderKey`, `titleKey`, `messageKey`, or `prompt.label` missing from any project locale string table;
 - text under `4.5:1` WCAG contrast against its fill (or against its outline color when `outline` and `outlineColor` are set on the node or inherited from `Theme.TextEffects`);
 - missing `sprite` images or atlas frames;
+- `image` nodes with `scale: nine_slice` whose atlas frame has no entry in `meta.slices` (or whose plain PNG lacks a valid `image.nineSlice` sidecar);
 - actions on `prompt` or `action_bar` nodes missing from `input.actions` in the project's `game.yaml`;
 - missing `under`, `progress`, or `over` images on `image_progress` nodes.
 

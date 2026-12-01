@@ -319,7 +319,7 @@
       "additionalProperties": false
     },
     "Image": {
-      "description": "Image holds how an image is imported. A texture target reads Filter, Format, Mipmaps and SRGB; an atlas target reads Slice, Pivot, Collision, Points and CellPoints. MaxSize and Targets are recorded and checked but not applied by game assets yet. Each field left out keeps the target's setting in game.yaml.",
+      "description": "Image holds how an image is imported. A texture target reads Filter, Format, Mipmaps and SRGB; an atlas target reads Slice, NineSlice, Pivot, Collision, Points and CellPoints. MaxSize and Targets are recorded and checked but not applied by game assets yet. Each field left out keeps the target's setting in game.yaml.",
       "type": "object",
       "properties": {
         "filter": {
@@ -370,6 +370,14 @@
           "allOf": [
             {
               "$ref": "#/definitions/Slice"
+            }
+          ]
+        },
+        "nineSlice": {
+          "description": "NineSlice sets the unscaled pixel insets around the edges of a nine-slice image (or each sliced cell), written to packed atlas meta.slices entries so sprite.LoadAtlas loads them into Atlas.Slices.",
+          "allOf": [
+            {
+              "$ref": "#/definitions/NineSlice"
             }
           ]
         },
@@ -607,6 +615,37 @@
         "loop": {
           "description": "Loop sets whether the slice loops; nil keeps the player's default.",
           "type": "boolean"
+        }
+      },
+      "additionalProperties": false
+    },
+    "NineSlice": {
+      "description": "NineSlice holds the unscaled edge insets of a nine-slice image in source image pixels. Opposite sides must not overlap (left + right < image width and top + bottom < image height).",
+      "type": "object",
+      "properties": {
+        "left": {
+          "description": "Left is the unscaled left edge inset in source image pixels.",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9223372036854776000
+        },
+        "top": {
+          "description": "Top is the unscaled top edge inset in source image pixels.",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9223372036854776000
+        },
+        "right": {
+          "description": "Right is the unscaled right edge inset in source image pixels.",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9223372036854776000
+        },
+        "bottom": {
+          "description": "Bottom is the unscaled bottom edge inset in source image pixels.",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9223372036854776000
         }
       },
       "additionalProperties": false

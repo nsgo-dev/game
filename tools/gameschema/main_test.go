@@ -956,11 +956,15 @@ func TestScreenSchemaShapeAndValidation(t *testing.T) {
 			t.Fatalf("screen schema refused %s: %v", name, err)
 		}
 	}
+	if err := s.ValidateYAML([]byte("version: 1\ndesignWidth: 640\ndesignHeight: 360\nnodes:\n  - id: panel\n    type: image\n    sprite: art/ui/ui.atlas.json\n    spriteFrame: panel.png\n    scale: nine_slice\n    width: 320\n    height: 200\n")); err != nil {
+		t.Fatalf("screen schema refused valid image node: %v", err)
+	}
 	badDocs := []string{
 		"version: 1\ndesignWidth: 640\ndesignHeight: 360\nunknownKey: true\n",
 		"version: 1\ndesignWidth: 0\ndesignHeight: 360\n",
 		"version: 1\ndesignWidth: 640\ndesignHeight: 360\nnodes:\n  - id: a\n    type: unknown\n",
 		"version: 1\ndesignWidth: 640\ndesignHeight: 360\nnodes:\n  - id: a\n    type: container\n    deviceClasses: [watch]\n",
+		"version: 1\ndesignWidth: 640\ndesignHeight: 360\nnodes:\n  - id: panel\n    type: image\n    sprite: art/ui/ui.atlas.json\n    scale: stretch\n",
 	}
 	for _, bad := range badDocs {
 		if err := s.ValidateYAML([]byte(bad)); err == nil {

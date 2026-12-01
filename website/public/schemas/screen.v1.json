@@ -83,7 +83,8 @@
             "controller_reconnect",
             "prompt",
             "action_bar",
-            "text_field"
+            "text_field",
+            "image"
           ]
         },
         "anchor": {
@@ -238,12 +239,21 @@
           }
         },
         "sprite": {
-          "description": "Sprite is a project-relative path to a sprite image or atlas file (for example \"art/ui/heart.png\") for sprite_row nodes, followed by refs and game mv.",
+          "description": "Sprite is a project-relative path to a sprite image or atlas file (for example \"art/ui/heart.png\") for sprite_row and image nodes, followed by refs and game mv.",
           "type": "string"
         },
         "spriteFrame": {
-          "description": "SpriteFrame optionally names a frame inside a sprite atlas when Sprite points to an atlas JSON file on a sprite_row node.",
+          "description": "SpriteFrame optionally names a frame inside a sprite atlas when Sprite points to an atlas JSON file on a sprite_row or image node.",
           "type": "string"
+        },
+        "scale": {
+          "description": "Scale selects how an image node draws its sprite: simple (default), nine_slice, or tile.",
+          "type": "string",
+          "enum": [
+            "simple",
+            "nine_slice",
+            "tile"
+          ]
         },
         "spriteCount": {
           "description": "SpriteCount is the number of repeated icons in a sprite_row (defaults to 1 when Sprite is set).",

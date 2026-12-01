@@ -193,6 +193,113 @@ func (s *SpriteRow) draw(d *core.Drawing, theme *Theme, _ WidgetState) {
 	}
 }
 
+// Image displays a sprite image or atlas frame stretched (ImageScaleSimple), nine-sliced (ImageScaleNineSlice), or tiled (ImageScaleTile).
+type Image struct {
+	SpritePath  string
+	SpriteFrame string
+	Image       core.ImageSource
+	Src         core.Bounds
+	HasImage    bool
+	Scale       ImageScale
+	Insets      NineSliceInsets
+	TileCenter  bool
+	Color       core.Color
+	Width       float32
+	Height      float32
+	MinWidth    float32
+	MinHeight   float32
+	Flex        float32
+	Align       Align
+	Hidden      bool
+
+	bounds core.Bounds
+}
+
+// Bounds returns the image's laid-out bounds.
+func (im *Image) Bounds() core.Bounds { return im.bounds }
+
+func (im *Image) spec() layoutSpec {
+	return layoutSpec{
+		Width:     im.Width,
+		Height:    im.Height,
+		MinWidth:  im.MinWidth,
+		MinHeight: im.MinHeight,
+		Flex:      im.Flex,
+		Align:     im.Align,
+		Hidden:    im.Hidden,
+	}
+}
+
+func (im *Image) naturalSrc() (sx, sy, sw, sh float32) {
+	sx, sy = float32(im.Src.Origin.X), float32(im.Src.Origin.Y)
+	sw, sh = float32(im.Src.Size.Width), float32(im.Src.Size.Height)
+	if sw <= 0 || sh <= 0 {
+		sx, sy = 0, 0
+		sw, sh = float32(im.Image.Size.Width), float32(im.Image.Size.Height)
+	}
+	return sx, sy, sw, sh
+}
+
+func (im *Image) measure(_ *Theme) core.Size {
+	var prefW, prefH float32
+	if im.HasImage {
+		_, _, prefW, prefH = im.naturalSrc()
+	}
+	return applySizeConstraints(prefW, prefH, im.spec())
+}
+
+func (im *Image) layout(bounds core.Bounds, _ *Theme) { im.bounds = bounds }
+func (im *Image) focusable() bool                     { return false }
+func (im *Image) childWidgets() []Widget              { return nil }
+func (im *Image) setBounds(r core.Bounds)             { im.bounds = r }
+
+func (im *Image) draw(d *core.Drawing, _ *Theme, _ WidgetState) {
+	b := im.bounds
+	w, h := float32(b.Size.Width), float32(b.Size.Height)
+	if d == nil || w <= 0 || h <= 0 {
+		return
+	}
+	x, y := float32(b.Origin.X), float32(b.Origin.Y)
+	if !im.HasImage {
+		if im.Color != 0 && im.Color != core.Transparent {
+			d.SetFillColor(im.Color).FillPath(rectPath(x, y, w, h, 0), core.NonZero)
+		}
+		return
+	}
+	sx, sy, sw, sh := im.naturalSrc()
+	switch im.Scale {
+	case ImageScaleNineSlice:
+		if sw > 0 && sh > 0 {
+			NineSlice{
+				Image: im.Image,
+				Src: core.Bounds{
+					Origin: core.Point{X: core.Points(sx), Y: core.Points(sy)},
+					Size:   core.Size{Width: core.Points(sw), Height: core.Points(sh)},
+				},
+				Left:       im.Insets.Left,
+				Top:        im.Insets.Top,
+				Right:      im.Insets.Right,
+				Bottom:     im.Insets.Bottom,
+				TileCenter: im.TileCenter,
+			}.Draw(d, b)
+		} else {
+			d.DrawImageIn(im.Image, x, y, w, h)
+		}
+	case ImageScaleTile:
+		if sw > 0 && sh > 0 {
+			tileImageRect(d, im.Image, sx, sy, sw, sh, x, y, w, h)
+		} else {
+			d.DrawImageIn(im.Image, x, y, w, h)
+		}
+	default:
+		if im.Src.Size.Width > 0 && im.Src.Size.Height > 0 {
+			d.DrawImageFrom(im.Image, sx, sy, sw, sh, x, y, w, h)
+		} else {
+			d.DrawImageIn(im.Image, x, y, w, h)
+		}
+	}
+}
+
 // TouchStick is an on-screen virtual thumbstick with an optional expanded circular touch hit area.
 type TouchStick struct {
 	HitSize   float32
