@@ -31,6 +31,7 @@ var releaseCommand = &command{
 	define:  defineRelease,
 	complete: map[string]completion{
 		"output":        filePaths,
+		"keystore":      filePaths,
 		"release-notes": filePaths,
 		"channel":       oneOf(releaseplan.Channels...),
 		"":              filePaths,
@@ -352,6 +353,11 @@ func defineRelease(a *app, fs *flag.FlagSet) func() error {
 	fs.StringVar(&opts.Targets, "target", "", "comma-separated nsgo build `targets` (default: game.yaml's export presets, else "+strings.Join(releasePlatforms, ",")+", or "+strings.Join(steamPlatforms, ",")+" for the steam channel)")
 	fs.StringVar(&opts.Output, "output", "", "the output `directory` (default: game.yaml's export.output, else nsgo.yaml's build.output)")
 	fs.StringVar(&opts.Channel, "channel", "", "the `channel` the packages are handed out through: direct, store, steam or none (default: nsgo.yaml's updates.channel)")
+	fs.StringVar(&opts.Version, "version", "", "the app `version` (default: nsgo.yaml's version)")
+	fs.IntVar(&opts.BuildNumber, "build-number", 0, "the build `number`, CFBundleVersion and Android versionCode (default: nsgo.yaml's build_number)")
+	fs.StringVar(&opts.Sign, "sign", "", "the macOS and iOS codesign `identity` (default: nsgo.yaml's sign.identity)")
+	fs.StringVar(&opts.Keystore, "keystore", "", "the Android `keystore`, PKCS#12 or JKS; NSGO_KEYSTORE_PASSWORD and NSGO_KEY_PASSWORD give its passwords (default: nsgo.yaml's sign.keystore)")
+	fs.StringVar(&opts.KeyAlias, "key-alias", "", "the `alias` of the Android keystore key (default: nsgo.yaml's sign.key_alias, else its only key)")
 	fs.StringVar(&opts.Notes, "release-notes", "", "a Markdown `file` of the release's notes for the update prompts")
 	fs.IntVar(&opts.Jobs, "jobs", 0, "how many targets build at once (default: nsgo's)")
 	fs.BoolVar(&opts.Strict, "strict", false, "fail with an error instead of warning when building an experimental target platform")
@@ -363,6 +369,9 @@ func defineRelease(a *app, fs *flag.FlagSet) func() error {
 		}
 		if opts.Jobs < 0 {
 			return usagef("-jobs %d must not be negative", opts.Jobs)
+		}
+		if opts.BuildNumber < 0 {
+			return usagef("-build-number %d must not be negative", opts.BuildNumber)
 		}
 		dir := "."
 		if fs.NArg() == 1 {

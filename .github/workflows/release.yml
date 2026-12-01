@@ -3,12 +3,14 @@ name: Release
 # Runs the full test and cross-target check suite on release tags, builds signed desktop
 # installers for NSGo Game Editor (macOS signed & notarized with the org's Developer ID,
 # Linux .deb / .pkg.tar.gz / .AppImage + install scripts, Windows -setup.exe installers,
-# plus signed update appcasts via NSGO_UPDATES_KEY), then publishes them on the GitHub
-# Release with a platform downloads table and notes extracted from CHANGELOG.md.
+# plus signed update appcasts via NSGO_UPDATES_KEY) and playable Cave Run sample builds
+# (web .zip, signed Android .apk, Windows, Linux, signed & notarized macOS, and CREDITS.md),
+# then publishes them on the GitHub Release with a platform downloads table and notes
+# extracted from CHANGELOG.md.
 #
 # Pull requests touching cmd/editor or this workflow build and sign (when org secrets are
 # available) without publishing. workflow_dispatch with an existing tag (for example v0.1.0)
-# builds and uploads the editor assets onto that release without moving the tag.
+# builds and uploads the release assets onto that release without moving the tag.
 on:
   push:
     tags:
@@ -17,6 +19,7 @@ on:
     paths:
       - ".github/workflows/release.yml"
       - ".github/actions/nsgo-downloads/**"
+      - ".github/actions/macos-signing/**"
       - "cmd/editor/**"
   workflow_dispatch:
     inputs:
@@ -440,45 +443,15 @@ jobs:
       - name: Import macOS signing certificate and notary key
         id: signing
         if: matrix.name == 'macOS'
-        env:
-          REQUIRE_SIGNING: ${{ needs.meta.outputs.mode != 'check' }}
-          MACOS_CERTIFICATE: ${{ secrets.MACOS_CERTIFICATE }}
-          MACOS_CERTIFICATE_PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
-          APPSTORE_API_KEY_P8: ${{ secrets.APPSTORE_API_KEY_P8 }}
-          APPSTORE_API_KEY_ID: ${{ secrets.APPSTORE_API_KEY_ID }}
-          APPSTORE_API_ISSUER_ID: ${{ secrets.APPSTORE_API_ISSUER_ID }}
-        run: |
-          set -euo pipefail
-          for name in MACOS_SIGNING_IDENTITY MACOS_CERTIFICATE MACOS_CERTIFICATE_PASSWORD APPSTORE_API_KEY_P8 APPSTORE_API_KEY_ID APPSTORE_API_ISSUER_ID; do
-            if [ -z "${!name}" ]; then
-              if [ "$REQUIRE_SIGNING" = "true" ]; then
-                echo "::error::$name is not set, so the macOS packages cannot be signed and notarized."
-                exit 1
-              fi
-              echo "::warning::$name is not set; the macOS packages will be signed ad hoc."
-              exit 0
-            fi
-          done
-          keychain="$RUNNER_TEMP/signing.keychain-db"
-          password="$(openssl rand -base64 24)"
-          security create-keychain -p "$password" "$keychain"
-          security set-keychain-settings -lut 21600 "$keychain"
-          security unlock-keychain -p "$password" "$keychain"
-          printf '%s' "$MACOS_CERTIFICATE" | base64 --decode > "$RUNNER_TEMP/certificate.p12"
-          security import "$RUNNER_TEMP/certificate.p12" -k "$keychain" -P "$MACOS_CERTIFICATE_PASSWORD" -T /usr/bin/codesign
-          rm -f "$RUNNER_TEMP/certificate.p12"
-          security set-key-partition-list -S apple-tool:,apple: -s -k "$password" "$keychain" >/dev/null
-          # shellcheck disable=SC2046 # one argument per keychain path
-          security list-keychains -d user -s "$keychain" $(security list-keychains -d user | xargs)
-          if ! security find-identity -v -p codesigning "$keychain" | grep -qF "\"$MACOS_SIGNING_IDENTITY\""; then
-            echo "::error::MACOS_CERTIFICATE does not hold $MACOS_SIGNING_IDENTITY."
-            exit 1
-          fi
-          key="$RUNNER_TEMP/notary-key.p8"
-          printf '%s' "$APPSTORE_API_KEY_P8" | base64 --decode > "$key"
-          chmod 600 "$key"
-          echo "keychain=$keychain" >> "$GITHUB_OUTPUT"
-          echo "notary-key=$key" >> "$GITHUB_OUTPUT"
+        uses: ./.github/actions/macos-signing
+        with:
+          require-signing: ${{ needs.meta.outputs.mode != 'check' }}
+          signing-identity: ${{ vars.MACOS_SIGNING_IDENTITY }}
+          certificate: ${{ secrets.MACOS_CERTIFICATE }}
+          certificate-password: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
+          notary-key-p8: ${{ secrets.APPSTORE_API_KEY_P8 }}
+          notary-key-id: ${{ secrets.APPSTORE_API_KEY_ID }}
+          notary-issuer-id: ${{ secrets.APPSTORE_API_ISSUER_ID }}
       - name: Build NSGo Game Editor
         env:
           VERSION: ${{ needs.meta.outputs.version }}
@@ -602,6 +575,270 @@ jobs:
           rm -f "$NOTARY_KEY"
           security delete-keychain "$KEYCHAIN"
 
+  samples:
+    name: Build Cave Run (${{ matrix.name }})
+    needs: meta
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: ${{ matrix.name == 'macOS' && 60 || 30 }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Cross-platform
+            os: depot-ubuntu-24.04-4
+            targets: web,android_arm64,windows_x64,linux_x64
+            downloads: appimage-runtime-x86_64
+            credits: true
+          - name: macOS
+            os: depot-macos-15
+            targets: macos_arm64,macos_x64
+            downloads: ""
+            credits: false
+    env:
+      MACOS_SIGNING_IDENTITY: ${{ vars.MACOS_SIGNING_IDENTITY }}
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.meta.outputs.ref }}
+          persist-credentials: false
+      - name: Verify the checkout is the release commit
+        env:
+          EXPECTED: ${{ needs.meta.outputs.sha }}
+        run: |
+          actual=$(git rev-parse HEAD)
+          if [ "$actual" != "$EXPECTED" ]; then
+            echo "::error::Checked out $actual, expected $EXPECTED."
+            exit 1
+          fi
+          echo "Checked out $actual"
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: examples/caverun/go.mod
+          cache: true
+          cache-dependency-path: |
+            examples/caverun/go.sum
+            go.sum
+      - name: Make NSGo's pinned downloads ready
+        if: matrix.downloads != ''
+        uses: ./.github/actions/nsgo-downloads
+        with:
+          files: ${{ matrix.downloads }}
+          go-mod: examples/caverun/go.mod
+      - name: Import macOS signing certificate and notary key
+        id: signing
+        if: matrix.name == 'macOS'
+        uses: ./.github/actions/macos-signing
+        with:
+          require-signing: ${{ needs.meta.outputs.mode != 'check' }}
+          signing-identity: ${{ vars.MACOS_SIGNING_IDENTITY }}
+          certificate: ${{ secrets.MACOS_CERTIFICATE }}
+          certificate-password: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
+          notary-key-p8: ${{ secrets.APPSTORE_API_KEY_P8 }}
+          notary-key-id: ${{ secrets.APPSTORE_API_KEY_ID }}
+          notary-issuer-id: ${{ secrets.APPSTORE_API_ISSUER_ID }}
+      - name: Prepare Android release keystore
+        id: android-signing
+        if: matrix.name != 'macOS'
+        env:
+          REQUIRE_SIGNING: ${{ needs.meta.outputs.mode != 'check' }}
+          ANDROID_KEYSTORE: ${{ secrets.ANDROID_KEYSTORE }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+        run: |
+          set -euo pipefail
+          for name in ANDROID_KEYSTORE ANDROID_KEYSTORE_PASSWORD; do
+            if [ -z "${!name}" ]; then
+              if [ "$REQUIRE_SIGNING" = "true" ]; then
+                echo "::error::$name is not set; refusing to build a Cave Run APK signed with a generated debug key."
+                exit 1
+              fi
+              echo "::warning::$name is not set; the Cave Run APK will be signed with a debug key for this dry-run check."
+              exit 0
+            fi
+          done
+          keystore="$RUNNER_TEMP/android-release.keystore"
+          printf '%s' "$ANDROID_KEYSTORE" | base64 --decode > "$keystore"
+          chmod 600 "$keystore"
+          echo "keystore=$keystore" >> "$GITHUB_OUTPUT"
+      - name: Build Cave Run with game release
+        env:
+          VERSION: ${{ needs.meta.outputs.version }}
+          BUILD: ${{ needs.meta.outputs.build }}
+          TARGETS: ${{ matrix.targets }}
+          KEYCHAIN: ${{ steps.signing.outputs.keychain }}
+          NOTARY_KEY: ${{ steps.signing.outputs.notary-key }}
+          NOTARY_KEY_ID: ${{ steps.signing.outputs.notary-key != '' && secrets.APPSTORE_API_KEY_ID || '' }}
+          NOTARY_ISSUER: ${{ steps.signing.outputs.notary-key != '' && secrets.APPSTORE_API_ISSUER_ID || '' }}
+          ANDROID_KEYSTORE_PATH: ${{ steps.android-signing.outputs.keystore }}
+          ANDROID_KEY_ALIAS: ${{ vars.ANDROID_KEY_ALIAS }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ steps.android-signing.outputs.keystore != '' && secrets.ANDROID_KEYSTORE_PASSWORD || '' }}
+          ANDROID_KEY_PASSWORD: ${{ steps.android-signing.outputs.keystore != '' && secrets.ANDROID_KEY_PASSWORD || '' }}
+        run: |
+          set -euo pipefail
+          extra=()
+          if [ -n "$KEYCHAIN" ]; then
+            extra+=(-sign "$MACOS_SIGNING_IDENTITY")
+            export NSGO_NOTARY_KEY="$NOTARY_KEY"
+            export NSGO_NOTARY_KEY_ID="$NOTARY_KEY_ID"
+            export NSGO_NOTARY_ISSUER="$NOTARY_ISSUER"
+          fi
+          if [ -n "$ANDROID_KEYSTORE_PATH" ]; then
+            extra+=(-keystore "$ANDROID_KEYSTORE_PATH")
+            if [ -n "$ANDROID_KEY_ALIAS" ]; then
+              extra+=(-key-alias "$ANDROID_KEY_ALIAS")
+            fi
+            export NSGO_KEYSTORE_PASSWORD="$ANDROID_KEYSTORE_PASSWORD"
+            if [ -n "$ANDROID_KEY_PASSWORD" ]; then
+              export NSGO_KEY_PASSWORD="$ANDROID_KEY_PASSWORD"
+            fi
+          fi
+          # -channel none builds direct installers and archives without self-updater appcasts (editor owns appcast-<target>.xml).
+          go run ./cmd/game release \
+            -target "$TARGETS" \
+            -channel none \
+            -version "$VERSION" \
+            -build-number "$BUILD" \
+            -output "$RUNNER_TEMP/caverun" \
+            "${extra[@]}" \
+            examples/caverun
+      - name: Verify macOS signatures and notarization
+        if: steps.signing.outputs.keychain != ''
+        env:
+          TARGETS: ${{ matrix.targets }}
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          for target in ${TARGETS//,/ }; do
+            apps=("$RUNNER_TEMP"/caverun/*-"$target"/*.app)
+            if [ "${#apps[@]}" -ne 1 ]; then
+              echo "::error::game release made ${#apps[@]} apps for $target, not one"
+              exit 1
+            fi
+            codesign --verify --deep --strict --verbose=2 "${apps[0]}"
+            codesign -dvv "${apps[0]}" 2>&1 | grep -F "Authority=$MACOS_SIGNING_IDENTITY"
+            dmgs=("$RUNNER_TEMP"/caverun/releases/cave-run-*-"${target/_/-}".dmg)
+            if [ "${#dmgs[@]}" -ne 1 ]; then
+              echo "::error::game release made ${#dmgs[@]} disk images for $target, not one"
+              exit 1
+            fi
+            xcrun stapler validate "${dmgs[0]}"
+            spctl --assess --type open --context context:primary-signature --verbose=2 "${dmgs[0]}"
+          done
+      - name: Verify Android APK signature
+        if: matrix.name != 'macOS'
+        env:
+          VERSION: ${{ needs.meta.outputs.version }}
+          REQUIRE_SIGNING: ${{ needs.meta.outputs.mode != 'check' }}
+          ANDROID_KEYSTORE_PATH: ${{ steps.android-signing.outputs.keystore }}
+          ANDROID_SIGNING_CERT_SHA256: ${{ vars.ANDROID_SIGNING_CERT_SHA256 }}
+        run: |
+          set -euo pipefail
+          apk="$RUNNER_TEMP/caverun/releases/cave-run-${VERSION}-android-arm64.apk"
+          if [ ! -f "$apk" ]; then
+            echo "::error::Expected Android APK $apk was not built"
+            exit 1
+          fi
+          args=()
+          if [ "$REQUIRE_SIGNING" != "true" ] && [ -z "$ANDROID_KEYSTORE_PATH" ]; then
+            args+=(-allow-debug)
+          elif [ -n "$ANDROID_SIGNING_CERT_SHA256" ]; then
+            args+=(-expected-sha256 "$ANDROID_SIGNING_CERT_SHA256")
+          fi
+          go run ./tools/apkverify "${args[@]}" "$apk"
+      - name: Collect sample packages
+        env:
+          VERSION: ${{ needs.meta.outputs.version }}
+          TARGETS: ${{ matrix.targets }}
+          CREDITS: ${{ matrix.credits && 'true' || '' }}
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/caverun/releases"
+          for target in ${TARGETS//,/ }; do
+            case "$target" in
+              web)
+                suffixes=(".zip")
+                ;;
+              android_arm64)
+                suffixes=(".apk")
+                ;;
+              windows_x64)
+                suffixes=("-setup.exe")
+                ;;
+              linux_x64)
+                suffixes=(".deb" ".pkg.tar.gz" ".AppImage")
+                ;;
+              macos_arm64 | macos_x64)
+                suffixes=(".dmg")
+                ;;
+              *)
+                echo "::error::Unexpected Cave Run target $target"
+                exit 1
+                ;;
+            esac
+            for suffix in "${suffixes[@]}"; do
+              file="cave-run-${VERSION}-${target/_/-}${suffix}"
+              if [ ! -f "$file" ] || [ ! -f "${file}.sha256" ]; then
+                echo "::error::game release did not produce $file with its .sha256"
+                exit 1
+              fi
+            done
+          done
+          out="$RUNNER_TEMP/out"
+          mkdir -p "$out"
+          for file in *; do
+            [ -f "$file" ] || continue
+            # Editor owns the top-level install.sh and install.ps1 release assets.
+            case "$file" in
+              install.sh | install.ps1) continue ;;
+            esac
+            cp -- "$file" "$out/"
+          done
+          if [ -n "$CREDITS" ]; then
+            if [ -f "$RUNNER_TEMP/caverun/CREDITS.md" ]; then
+              cp -- "$RUNNER_TEMP/caverun/CREDITS.md" "$out/CREDITS.md"
+            else
+              cp -- "$GITHUB_WORKSPACE/examples/caverun/CREDITS.md" "$out/CREDITS.md"
+            fi
+          fi
+          ls -lh "$out"
+      - name: Scan the sample packages for private data
+        env:
+          TARGETS: ${{ matrix.targets }}
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          staging=()
+          for target in ${TARGETS//,/ }; do
+            found=("$RUNNER_TEMP"/caverun/*-"$target")
+            if [ "${#found[@]}" -ne 1 ] || [ ! -d "${found[0]}" ]; then
+              echo "::error::game release left ${#found[@]} directories matching *-$target, not one"
+              exit 1
+            fi
+            staging+=("${found[0]}")
+          done
+          go run ./internal/pkgscan "$RUNNER_TEMP"/out/* "${staging[@]}"
+      - name: Upload sample packages
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: samples-${{ matrix.name }}
+          path: ${{ runner.temp }}/out/
+          retention-days: 7
+          if-no-files-found: error
+      - name: Clean up signing keychain and notary key
+        if: always() && steps.signing.outputs.keychain != ''
+        env:
+          KEYCHAIN: ${{ steps.signing.outputs.keychain }}
+          NOTARY_KEY: ${{ steps.signing.outputs.notary-key }}
+        run: |
+          rm -f "$NOTARY_KEY"
+          security delete-keychain "$KEYCHAIN"
+      - name: Clean up Android release keystore
+        if: always() && steps.android-signing.outputs.keystore != ''
+        env:
+          ANDROID_KEYSTORE_PATH: ${{ steps.android-signing.outputs.keystore }}
+        run: rm -f "$ANDROID_KEYSTORE_PATH"
+
   release:
     name: Publish release
     needs:
@@ -610,11 +847,13 @@ jobs:
       - check
       - apple
       - editor
+      - samples
       - template-pins
     if: >-
       always() &&
       needs.meta.result == 'success' &&
       needs.editor.result == 'success' &&
+      needs.samples.result == 'success' &&
       needs.template-pins.result == 'success' &&
       needs.test.result == 'success' &&
       needs.check.result == 'success' &&
@@ -651,21 +890,52 @@ jobs:
         with:
           name: release-notes
           path: ${{ runner.temp }}
-      - name: Download release assets
+      - name: Download editor release assets
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: "editor-*"
           path: ${{ runner.temp }}/downloads
+      - name: Download sample release assets
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: "samples-*"
+          path: ${{ runner.temp }}/downloads
       - name: Assemble and verify asset checksums
+        env:
+          VERSION: ${{ needs.meta.outputs.version }}
         run: |
           set -euo pipefail
           assets="$RUNNER_TEMP/assets"
           mkdir -p "$assets"
-          for dir in "$RUNNER_TEMP"/downloads/editor-*; do
+          for dir in "$RUNNER_TEMP"/downloads/editor-* "$RUNNER_TEMP"/downloads/samples-*; do
             [ -d "$dir" ] || continue
-            cp -- "$dir"/* "$assets/"
+            for file in "$dir"/*; do
+              [ -f "$file" ] || continue
+              base=$(basename "$file")
+              if [ -e "$assets/$base" ]; then
+                echo "::error::Duplicate release asset name: $base"
+                exit 1
+              fi
+              cp -- "$file" "$assets/$base"
+            done
           done
           cd "$assets"
+          sample="cave-run-${VERSION}"
+          for required in \
+            "${sample}-web.zip" \
+            "${sample}-android-arm64.apk" \
+            "${sample}-macos-arm64.dmg" \
+            "${sample}-macos-x64.dmg" \
+            "${sample}-windows-x64-setup.exe" \
+            "${sample}-linux-x64.deb" \
+            "${sample}-linux-x64.pkg.tar.gz" \
+            "${sample}-linux-x64.AppImage" \
+            "CREDITS.md"; do
+            if [ ! -f "$required" ]; then
+              echo "::error::Missing expected sample release asset: $required"
+              exit 1
+            fi
+          done
           for sum in *.sha256; do
             expected=$(cut -d' ' -f1 "$sum")
             actual=$(sha256sum "${sum%.sha256}" | cut -d' ' -f1)
@@ -678,6 +948,18 @@ jobs:
       # The second, publishing-side scan: the packages are unpacked again here, after the checksums are verified and before anything is uploaded, so an artifact that changed between the two runners still cannot publish.
       - name: Scan the packages for private data
         run: go run ./internal/pkgscan "$RUNNER_TEMP"/assets/*
+      # Refuse to publish an Android APK signed with a generated debug key or invalid v2 signature.
+      - name: Verify Android sample APK release signature
+        env:
+          VERSION: ${{ needs.meta.outputs.version }}
+          ANDROID_SIGNING_CERT_SHA256: ${{ vars.ANDROID_SIGNING_CERT_SHA256 }}
+        run: |
+          set -euo pipefail
+          args=()
+          if [ -n "$ANDROID_SIGNING_CERT_SHA256" ]; then
+            args+=(-expected-sha256 "$ANDROID_SIGNING_CERT_SHA256")
+          fi
+          go run ./tools/apkverify "${args[@]}" "$RUNNER_TEMP/assets/cave-run-${VERSION}-android-arm64.apk"
       - name: Prepend platform downloads table to GitHub release notes
         env:
           TAG: ${{ needs.meta.outputs.tag }}
@@ -686,6 +968,7 @@ jobs:
           set -euo pipefail
           base="https://github.com/${GITHUB_REPOSITORY}/releases/download/${TAG}"
           ed="nsgo-game-editor-${VERSION}"
+          sample="cave-run-${VERSION}"
 
           cat > "$RUNNER_TEMP/downloads-table.md" <<EOF
           ## Downloads
@@ -712,6 +995,21 @@ jobs:
           | **Linux** (Debian / Ubuntu) | \`x64\` / \`arm64\` | [\`.deb (x64)\`](${base}/${ed}-linux-x64.deb) · [\`.deb (arm64)\`](${base}/${ed}-linux-arm64.deb) | [\`x64\`](${base}/${ed}-linux-x64.deb.sha256) · [\`arm64\`](${base}/${ed}-linux-arm64.deb.sha256) |
           | **Linux** (Arch) | \`x64\` / \`arm64\` | [\`.pkg.tar.gz (x64)\`](${base}/${ed}-linux-x64.pkg.tar.gz) · [\`.pkg.tar.gz (arm64)\`](${base}/${ed}-linux-arm64.pkg.tar.gz) | [\`x64\`](${base}/${ed}-linux-x64.pkg.tar.gz.sha256) · [\`arm64\`](${base}/${ed}-linux-arm64.pkg.tar.gz.sha256) |
           | **Linux** (AppImage) | \`x64\` / \`arm64\` | [\`.AppImage (x64)\`](${base}/${ed}-linux-x64.AppImage) · [\`.AppImage (arm64)\`](${base}/${ed}-linux-arm64.AppImage) | [\`x64\`](${base}/${ed}-linux-x64.AppImage.sha256) · [\`arm64\`](${base}/${ed}-linux-arm64.AppImage.sha256) |
+
+          ### Sample game (Cave Run)
+
+          | Platform | Architecture | Download | SHA-256 |
+          | --- | --- | --- | --- |
+          | **Web** | WebAssembly | [\`${sample}-web.zip\`](${base}/${sample}-web.zip) | [\`.sha256\`](${base}/${sample}-web.zip.sha256) |
+          | **Android** | \`arm64\` | [\`${sample}-android-arm64.apk\`](${base}/${sample}-android-arm64.apk) | [\`.sha256\`](${base}/${sample}-android-arm64.apk.sha256) |
+          | **macOS** *(signed & notarized)* | Apple Silicon (\`arm64\`) | [\`${sample}-macos-arm64.dmg\`](${base}/${sample}-macos-arm64.dmg) | [\`.sha256\`](${base}/${sample}-macos-arm64.dmg.sha256) |
+          | **macOS** *(signed & notarized)* | Intel (\`x64\`) | [\`${sample}-macos-x64.dmg\`](${base}/${sample}-macos-x64.dmg) | [\`.sha256\`](${base}/${sample}-macos-x64.dmg.sha256) |
+          | **Windows** | \`x64\` | [\`${sample}-windows-x64-setup.exe\`](${base}/${sample}-windows-x64-setup.exe) | [\`.sha256\`](${base}/${sample}-windows-x64-setup.exe.sha256) |
+          | **Linux** (Debian / Ubuntu) | \`x64\` | [\`.deb (x64)\`](${base}/${sample}-linux-x64.deb) | [\`.sha256\`](${base}/${sample}-linux-x64.deb.sha256) |
+          | **Linux** (Arch) | \`x64\` | [\`.pkg.tar.gz (x64)\`](${base}/${sample}-linux-x64.pkg.tar.gz) | [\`.sha256\`](${base}/${sample}-linux-x64.pkg.tar.gz.sha256) |
+          | **Linux** (AppImage) | \`x64\` | [\`.AppImage (x64)\`](${base}/${sample}-linux-x64.AppImage) | [\`.sha256\`](${base}/${sample}-linux-x64.AppImage.sha256) |
+
+          Asset credits and licenses: [\`CREDITS.md\`](${base}/CREDITS.md)
 
           ---
 

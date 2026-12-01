@@ -39,7 +39,7 @@ func Unpack(path string) (*Unpacked, error) {
 	base := filepath.Base(path)
 	var unpack func(*unpacker, string) error
 	switch {
-	case strings.HasSuffix(base, ".zip"):
+	case strings.HasSuffix(base, ".zip") || strings.HasSuffix(base, ".apk"):
 		unpack = (*unpacker).zip
 	case strings.HasSuffix(base, ".tar.gz") || strings.HasSuffix(base, ".tgz"):
 		unpack = func(u *unpacker, path string) error { return u.file(path, ".tar.gz") }

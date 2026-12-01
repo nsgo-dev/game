@@ -106,11 +106,33 @@ func TestReleaseFlagsOverrideGameYAML(t *testing.T) {
 	calls := recordNSGo(t, nil)
 	out := filepath.Join(t.TempDir(), "out")
 	notes := filepath.Join(t.TempDir(), "notes.md")
+	keystore := filepath.Join(t.TempDir(), "release.p12")
 	a, _, stderr := newTestApp(t)
-	if code := run([]string{"release", "-target", "macos_arm64,android", "-output", out, "-release-notes", notes, dir}, a); code != 0 {
+	if code := run([]string{
+		"release",
+		"-target", "macos_arm64,android",
+		"-output", out,
+		"-version", "1.2.3",
+		"-build-number", "1020399",
+		"-sign", "Developer ID Application: Test (TEAM)",
+		"-keystore", keystore,
+		"-key-alias", "upload",
+		"-release-notes", notes,
+		dir,
+	}, a); code != 0 {
 		t.Fatalf("exit %d (stderr: %s)", code, stderr)
 	}
-	want := [][]string{{"-C", dir, "tool", "nsgo", "build", "-target", "macos_arm64,android", "-output", out, "-release-notes", notes}}
+	want := [][]string{{
+		"-C", dir, "tool", "nsgo", "build",
+		"-target", "macos_arm64,android",
+		"-output", out,
+		"-version", "1.2.3",
+		"-build-number", "1020399",
+		"-sign", "Developer ID Application: Test (TEAM)",
+		"-keystore", keystore,
+		"-key-alias", "upload",
+		"-release-notes", notes,
+	}}
 	if !reflect.DeepEqual(*calls, want) {
 		t.Fatalf("ran %q, want %q", *calls, want)
 	}
@@ -230,6 +252,7 @@ func TestReleaseErrors(t *testing.T) {
 	}{
 		{name: "stray argument", args: []string{"extra"}, code: 2, want: "takes one directory"},
 		{name: "negative jobs", args: []string{"-jobs", "-1"}, code: 2, want: "-jobs -1 must not be negative"},
+		{name: "negative build number", args: []string{"-build-number", "-1"}, code: 2, want: "-build-number -1 must not be negative"},
 		{name: "empty target", args: []string{"-target", "web,"}, code: 2, want: "names an empty target"},
 		{name: "no nsgo.yaml", noNSGo: true, code: 1, want: "has no nsgo.yaml"},
 		{name: "bad game.yaml", gameYAML: "version: 2\n", code: 1, want: "unsupported version 2"},

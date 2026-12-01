@@ -424,3 +424,40 @@ func TestBuildHostFilteringAndUnsignedIOS(t *testing.T) {
 		}
 	})
 }
+
+func TestBuildVersionAndSigningOverrides(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, project.NSGoFileName), []byte("name: Cave Run\nid: dev.nsgo.game.examples.caverun\nversion: 0.1.0\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	keystore := filepath.Join(t.TempDir(), "release.p12")
+	plan, err := Build(dir, Options{
+		Targets:     "android_arm64,macos_arm64",
+		Channel:     "direct",
+		Version:     "0.2.0",
+		BuildNumber: 20099,
+		Sign:        "Developer ID Application: Example (TEAMID)",
+		Keystore:    keystore,
+		KeyAlias:    "release",
+		Host:        AllTargetsHost(),
+	}, Settings{})
+	if err != nil {
+		t.Fatalf("Build: %v", err)
+	}
+	if plan.AppVersion != "0.2.0" {
+		t.Fatalf("AppVersion = %q, want 0.2.0", plan.AppVersion)
+	}
+	wantArgs := []string{
+		"-C", dir, "tool", "nsgo", "build",
+		"-target", "android_arm64,macos_arm64",
+		"-channel", "direct",
+		"-version", "0.2.0",
+		"-build-number", "20099",
+		"-sign", "Developer ID Application: Example (TEAMID)",
+		"-keystore", keystore,
+		"-key-alias", "release",
+	}
+	if !reflect.DeepEqual(plan.Args, wantArgs) {
+		t.Fatalf("Args = %q, want %q", plan.Args, wantArgs)
+	}
+}

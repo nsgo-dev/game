@@ -195,6 +195,19 @@ GOFLAGS=-tags=release go tool nsgo build -channel store -target macos,windows,li
 
 Pass `-installers=false` if you only want the raw unpacked app directories on desktop targets. Pass `-run` to launch a built package immediately on this machine, a connected device, or a local web server.
 
+## Sample game builds
+
+Prebuilt playable packages of Cave Run (`examples/caverun`), built with `go tool game release`, are attached to every release on [GitHub Releases](https://github.com/nsgo-dev/game/releases) (see the **Sample game (Cave Run)** section of the [latest release](https://github.com/nsgo-dev/game/releases/latest)):
+
+- **Web**: `cave-run-<version>-web.zip` (static WebAssembly bundle)
+- **Android**: `cave-run-<version>-android-arm64.apk` (signed with the release key so newer releases install directly over earlier ones)
+- **macOS**: `cave-run-<version>-macos-arm64.dmg` and `cave-run-<version>-macos-x64.dmg` (signed and notarized with Developer ID)
+- **Windows**: `cave-run-<version>-windows-x64-setup.exe`
+- **Linux**: `cave-run-<version>-linux-x64.deb`, `cave-run-<version>-linux-x64.pkg.tar.gz`, and `cave-run-<version>-linux-x64.AppImage`
+- **Credits & checksums**: `CREDITS.md` and a `.sha256` file for every package
+
+iOS `.ipa` builds are not attached to GitHub Releases because iOS distribution requires TestFlight or the App Store.
+
 ## Credit your assets
 
 Most licenses an asset comes under, Creative Commons Attribution and the SIL Open Font License among them, ask for its author and license to be shipped with the game. Record them in the `credit` section of the import settings sidecar beside each asset (`hero.png.import.yaml`); `go tool game release`, which runs `nsgo build` for every platform, then writes `CREDITS.md` beside the packages, for the store or download page, and refuses to build while an asset in `game.yaml`'s `assets` section has no credit. `go tool game credits` checks the credits and prints the file without building; `go tool game credits -out resources/CREDITS.md` before the release puts it in every package too, since `nsgo build` copies the `resources` folder into each one ([Command Line](cli.md#credits)). Assets the game loads from outside the `assets` section are not listed, so credit those yourself.

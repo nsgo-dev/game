@@ -1,0 +1,86 @@
+name: Import macOS signing certificate and notary key
+description: Imports the Developer ID Application certificate into a temporary keychain and writes the App Store Connect notary key for signed, notarized macOS builds.
+
+inputs:
+  require-signing:
+    description: Fail when any signing or notarization secret is missing (true for releases and uploads, false for PR dry runs).
+    required: true
+  signing-identity:
+    description: Developer ID Application signing identity name.
+    required: false
+    default: ""
+  certificate:
+    description: Base64-encoded PKCS#12 (.p12) signing certificate.
+    required: false
+    default: ""
+  certificate-password:
+    description: Password for the PKCS#12 signing certificate.
+    required: false
+    default: ""
+  notary-key-p8:
+    description: Base64-encoded App Store Connect API private key (.p8).
+    required: false
+    default: ""
+  notary-key-id:
+    description: App Store Connect API key ID.
+    required: false
+    default: ""
+  notary-issuer-id:
+    description: App Store Connect API issuer ID.
+    required: false
+    default: ""
+
+outputs:
+  keychain:
+    description: Path to the temporary signing keychain, or empty when signing was skipped in check mode.
+    value: ${{ steps.import.outputs.keychain }}
+  notary-key:
+    description: Path to the decoded .p8 notary key file, or empty when signing was skipped in check mode.
+    value: ${{ steps.import.outputs.notary-key }}
+
+runs:
+  using: composite
+  steps:
+    - name: Import certificate and notary key
+      id: import
+      shell: bash
+      env:
+        REQUIRE_SIGNING: ${{ inputs.require-signing }}
+        MACOS_SIGNING_IDENTITY: ${{ inputs.signing-identity }}
+        MACOS_CERTIFICATE: ${{ inputs.certificate }}
+        MACOS_CERTIFICATE_PASSWORD: ${{ inputs.certificate-password }}
+        APPSTORE_API_KEY_P8: ${{ inputs.notary-key-p8 }}
+        APPSTORE_API_KEY_ID: ${{ inputs.notary-key-id }}
+        APPSTORE_API_ISSUER_ID: ${{ inputs.notary-issuer-id }}
+      run: |
+        set -euo pipefail
+        for name in MACOS_SIGNING_IDENTITY MACOS_CERTIFICATE MACOS_CERTIFICATE_PASSWORD APPSTORE_API_KEY_P8 APPSTORE_API_KEY_ID APPSTORE_API_ISSUER_ID; do
+          if [ -z "${!name}" ]; then
+            if [ "$REQUIRE_SIGNING" = "true" ]; then
+              echo "::error::$name is not set, so the macOS packages cannot be signed and notarized."
+              exit 1
+            fi
+            echo "::warning::$name is not set; the macOS packages will be signed ad hoc."
+            exit 0
+          fi
+        done
+        keychain="$RUNNER_TEMP/signing.keychain-db"
+        password="$(openssl rand -base64 24)"
+        security create-keychain -p "$password" "$keychain"
+        security set-keychain-settings -lut 21600 "$keychain"
+        security unlock-keychain -p "$password" "$keychain"
+        printf '%s' "$MACOS_CERTIFICATE" | base64 --decode > "$RUNNER_TEMP/certificate.p12"
+        security import "$RUNNER_TEMP/certificate.p12" -k "$keychain" -P "$MACOS_CERTIFICATE_PASSWORD" -T /usr/bin/codesign
+        rm -f "$RUNNER_TEMP/certificate.p12"
+        security set-key-partition-list -S apple-tool:,apple: -s -k "$password" "$keychain" >/dev/null
+        # shellcheck disable=SC2046 # one argument per keychain path
+        security list-keychains -d user -s "$keychain" $(security list-keychains -d user | xargs)
+        if ! security find-identity -v -p codesigning "$keychain" | grep -qF "\"$MACOS_SIGNING_IDENTITY\""; then
+          echo "::error::MACOS_CERTIFICATE does not hold $MACOS_SIGNING_IDENTITY."
+          exit 1
+        fi
+        key="$RUNNER_TEMP/notary-key.p8"
+        printf '%s' "$APPSTORE_API_KEY_P8" | base64 --decode > "$key"
+        chmod 600 "$key"
+        echo "keychain=$keychain" >> "$GITHUB_OUTPUT"
+        echo "notary-key=$key" >> "$GITHUB_OUTPUT"

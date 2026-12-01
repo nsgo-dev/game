@@ -161,13 +161,18 @@ go tool game release [flags] [dir]
 
 | 参数 | 默认值 | 说明 |
 | --- | --- | --- |
+| `-build-number number` |  | the build number, CFBundleVersion and Android versionCode (default: nsgo.yaml's build\_number) |
 | `-channel channel` |  | the channel the packages are handed out through: direct, store, steam or none (default: nsgo.yaml's updates.channel) |
 | `-dry-run` |  | print the nsgo build command instead of running it |
 | `-jobs int` |  | how many targets build at once (default: nsgo's) |
+| `-key-alias alias` |  | the alias of the Android keystore key (default: nsgo.yaml's sign.key\_alias, else its only key) |
+| `-keystore keystore` |  | the Android keystore, PKCS#12 or JKS; NSGO\_KEYSTORE\_PASSWORD and NSGO\_KEY\_PASSWORD give its passwords (default: nsgo.yaml's sign.keystore) |
 | `-output directory` |  | the output directory (default: game.yaml's export.output, else nsgo.yaml's build.output) |
 | `-release-notes file` |  | a Markdown file of the release's notes for the update prompts |
+| `-sign identity` |  | the macOS and iOS codesign identity (default: nsgo.yaml's sign.identity) |
 | `-strict` |  | fail with an error instead of warning when building an experimental target platform |
 | `-target targets` |  | comma-separated nsgo build targets (default: game.yaml's export presets, else macos,windows,linux,web,ios,android, or macos,windows,linux for the steam channel) |
+| `-version version` |  | the app version (default: nsgo.yaml's version) |
 
 ## game capture
 

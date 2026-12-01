@@ -474,6 +474,24 @@ func TestUnknownFormatFails(t *testing.T) {
 	}
 }
 
+func TestAPKUnpacksAndScans(t *testing.T) {
+	dir := t.TempDir()
+	clean := writeFile(t, dir, "cave-run-0.1.0-android-arm64.apk", zipBytes(t,
+		zipEntry{name: "AndroidManifest.xml", body: "\x03\x00\x08\x00binary-manifest"},
+		zipEntry{name: "assets/level1.tmj", body: `{"width":40,"height":14}` + "\n"},
+		zipEntry{name: "lib/arm64-v8a/libnsgo.so", body: "\x7fELF\x00\x01clean-so"},
+	))
+	if err := scanPath(clean); err != nil {
+		t.Fatalf("clean apk: %v", err)
+	}
+	leaked := writeFile(t, dir, "cave-run-leaked-android-arm64.apk", zipBytes(t,
+		zipEntry{name: "assets/config.txt", body: "key=" + fakeAWSKey() + "\n"},
+	))
+	if err := scanPath(leaked); err == nil {
+		t.Fatal("apk with leaked secret passed")
+	}
+}
+
 func TestStagingDirectory(t *testing.T) {
 	// A staging directory stands in for the installer built from it: a macOS .app, the Windows app or the AppImage's tree.
 	root := t.TempDir()

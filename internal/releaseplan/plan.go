@@ -463,6 +463,16 @@ type Options struct {
 	Output string
 	// Channel is -channel, which nsgo build takes as the channel the packages are handed out through.
 	Channel string
+	// Version is -version, overriding nsgo.yaml's version for this build.
+	Version string
+	// BuildNumber is -build-number (CFBundleVersion and Android versionCode); 0 leaves nsgo.yaml's build_number.
+	BuildNumber int
+	// Sign is -sign, the macOS/iOS codesign identity overriding nsgo.yaml's sign.identity.
+	Sign string
+	// Keystore is -keystore, the Android keystore (PKCS#12 or JKS) overriding nsgo.yaml's sign.keystore.
+	Keystore string
+	// KeyAlias is -key-alias, the alias of the Android keystore key overriding nsgo.yaml's sign.key_alias.
+	KeyAlias string
 	// Notes is -release-notes, a Markdown file nsgo build puts in the appcasts.
 	Notes string
 	// Jobs is -jobs, how many targets build at once; 0 leaves nsgo's default.
@@ -574,6 +584,25 @@ func buildArgs(dir string, opts Options, settings Settings, targets []string) ([
 	}
 	if opts.Channel != "" {
 		args = append(args, "-channel", opts.Channel)
+	}
+	if opts.Version != "" {
+		args = append(args, "-version", opts.Version)
+	}
+	if opts.BuildNumber > 0 {
+		args = append(args, "-build-number", strconv.Itoa(opts.BuildNumber))
+	}
+	if opts.Sign != "" {
+		args = append(args, "-sign", opts.Sign)
+	}
+	if opts.Keystore != "" {
+		abs, err := filepath.Abs(opts.Keystore)
+		if err != nil {
+			return nil, err
+		}
+		args = append(args, "-keystore", abs)
+	}
+	if opts.KeyAlias != "" {
+		args = append(args, "-key-alias", opts.KeyAlias)
 	}
 	if opts.Notes != "" {
 		abs, err := filepath.Abs(opts.Notes)
@@ -803,11 +832,15 @@ func Build(dir string, opts Options, settings Settings) (*Plan, error) {
 	if err != nil {
 		return nil, err
 	}
+	appVersion := nsgo.Version
+	if opts.Version != "" {
+		appVersion = opts.Version
+	}
 	env := ReleaseEnv()
 	p := &Plan{
 		Dir:              absDir,
 		AppName:          nsgo.Name,
-		AppVersion:       nsgo.Version,
+		AppVersion:       appVersion,
 		Targets:          targets,
 		Skipped:          skipped,
 		Unsigned:         unsigned,
