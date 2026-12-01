@@ -463,26 +463,66 @@ func TestMarshalDeterministicRoundTrip(t *testing.T) {
 
 func TestUnmarshalRefuses(t *testing.T) {
 	for name, data := range map[string]string{
-		"unknown field":  `{"version":1,"module":"m","packages":[],"extra":1}`,
-		"nested unknown": `{"version":1,"module":"m","packages":[{"importPath":"m","bogus":true}]}`,
-		"old version":    `{"version":0,"module":"m","packages":[]}`,
-		"newer version":  `{"version":2,"module":"m","packages":[]}`,
-		"trailing data":  `{"version":1,"module":"m","packages":[]} {}`,
-		"not JSON":       `version: 1`,
+		"unknown field":  `{"version":2,"module":"m","packages":[],"extra":1}`,
+		"nested unknown": `{"version":2,"module":"m","packages":[{"importPath":"m","bogus":true}]}`,
+		"old version":    `{"version":1,"module":"m","packages":[]}`,
+		"newer version":  `{"version":3,"module":"m","packages":[]}`,
+		"unknown status": `{"version":2,"module":"m","packages":[{"importPath":"m","status":"beta"}]}`,
+		"trailing data":  `{"version":2,"module":"m","packages":[]} {}`,
+		"not JSON":       `version: 2`,
 	} {
 		if _, err := apiref.Unmarshal([]byte(data)); err == nil {
 			t.Errorf("%s: Unmarshal succeeded", name)
 		}
 	}
-	if _, err := apiref.Unmarshal([]byte(`{"version":1,"module":"m","packages":[]}`)); err != nil {
+	if _, err := apiref.Unmarshal([]byte(`{"version":2,"module":"m","moduleVersion":"v0.3.0","packages":[{"importPath":"m","status":"stable"}]}`)); err != nil {
 		t.Errorf("Unmarshal of a valid reference: %v", err)
 	}
 }
 
+func TestLoadVersionAndStatus(t *testing.T) {
+	root := writeFixture(t)
+	stability := "# API Stability\n\n| Package | Status | Guide |\n| --- | --- | --- |\n| `m` | Stable | [m](m.md) |\n| `m/sub` | Experimental | [sub](sub.md) |\n"
+	p := filepath.Join(root, "docs", "en", "stability.md")
+	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(p, []byte(stability), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	ref, err := apiref.Load(root, apiref.Options{ModuleVersion: "v0.3.0"})
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if ref.Version != 2 || ref.ModuleVersion != "v0.3.0" {
+		t.Fatalf("version=%d moduleVersion=%q, want 2 and v0.3.0", ref.Version, ref.ModuleVersion)
+	}
+	if got := findPackage(t, ref, "example.com/m").Status; got != apiref.StatusStable {
+		t.Fatalf("example.com/m status = %q, want stable", got)
+	}
+	if got := findPackage(t, ref, "example.com/m/sub").Status; got != apiref.StatusExperimental {
+		t.Fatalf("example.com/m/sub status = %q, want experimental", got)
+	}
+	if got := findPackage(t, ref, "example.com/m/webonly").Status; got != "" {
+		t.Fatalf("example.com/m/webonly status = %q, want empty", got)
+	}
+	data, err := apiref.Marshal(ref)
+	if err != nil {
+		t.Fatal(err)
+	}
+	back, err := apiref.Unmarshal(data)
+	if err != nil {
+		t.Fatalf("Unmarshal: %v", err)
+	}
+	if back.ModuleVersion != "v0.3.0" || findPackage(t, back, "example.com/m").Status != apiref.StatusStable {
+		t.Fatalf("round-trip lost version or status: %+v", back)
+	}
+}
+
 func FuzzUnmarshal(f *testing.F) {
-	f.Add([]byte(`{"version":1,"module":"m","packages":[]}`))
-	f.Add([]byte(`{"version":1,"module":"m","packages":[{"importPath":"m","name":"m","dir":".","page":"m","synopsis":"","doc":"","consts":[],"vars":[],"funcs":[],"types":[]}]}`))
-	f.Add([]byte(`{"version":2}`))
+	f.Add([]byte(`{"version":2,"module":"m","packages":[]}`))
+	f.Add([]byte(`{"version":2,"module":"m","moduleVersion":"v0.3.0","packages":[{"importPath":"m","name":"m","dir":".","page":"m","status":"stable","synopsis":"","doc":"","consts":[],"vars":[],"funcs":[],"types":[]}]}`))
+	f.Add([]byte(`{"version":1}`))
 	f.Fuzz(func(t *testing.T, data []byte) {
 		ref, err := apiref.Unmarshal(data)
 		if err != nil {
@@ -509,9 +549,20 @@ func FuzzUnmarshal(f *testing.F) {
 // TestModuleReference loads this module, the one the website documents, and checks against a parse of its own that every exported identifier any target builds, in a development or a release build, has exactly one anchor on its package's page.
 func TestModuleReference(t *testing.T) {
 	root := filepath.Join("..", "..")
-	ref, err := apiref.Load(root, apiref.Options{HTML: true})
+	ref, err := apiref.Load(root, apiref.Options{HTML: true, ModuleVersion: "main"})
 	if err != nil {
 		t.Fatalf("Load: %v", err)
+	}
+	if ref.Version != apiref.Version || ref.ModuleVersion != "main" {
+		t.Fatalf("version=%d moduleVersion=%q, want %d and main", ref.Version, ref.ModuleVersion, apiref.Version)
+	}
+	for _, p := range ref.Packages {
+		if p.Status != apiref.StatusStable && p.Status != apiref.StatusExperimental {
+			t.Errorf("package %s has status %q, want stable or experimental from docs/en/stability.md", p.ImportPath, p.Status)
+		}
+	}
+	if got := findPackage(t, ref, "github.com/nsgo-dev/game").Status; got != apiref.StatusStable {
+		t.Errorf("root package status = %q, want stable", got)
 	}
 	data, err := apiref.Marshal(ref)
 	if err != nil {

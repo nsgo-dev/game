@@ -21,6 +21,7 @@ const testWorkflow = ".github/workflows/test.yml"
 
 // docsReaders are the test files outside internal/repocheck that read a documentation file internal/ciscope keeps light (a page under docs/, say), each with the tests in it that do. A documentation-only pull request skips the full test run, so the Test workflow's light lane runs exactly these tests; a docs edit that breaks one of them fails the pull request instead of main.
 var docsReaders = map[string][]string{
+	"internal/apiref/apiref_test.go":           {"TestModuleReference"},
 	"internal/gamecli/reference_test.go":       {"TestReference"},
 	"internal/gamecli/templates_test.go":       {"TestTemplatesListedInDocs"},
 	"internal/gamecli/troubleshooting_test.go": {"TestTroubleshootingDocumentsGameErrors"},

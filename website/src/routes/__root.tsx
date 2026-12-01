@@ -4,9 +4,11 @@ import { type ReactNode, useEffect } from 'react'
 import { Footer } from '../components/Footer'
 import { Header } from '../components/Header'
 import { NotFound } from '../components/NotFound'
-import { copies } from '../copy'
-import { htmlLang, LANG_KEY, NON_DEFAULT_LANGS, useLang, useLangPath, useNotFound } from '../i18n'
+import { copies, release } from '../copy'
+import { htmlLang, LANG_KEY, NON_DEFAULT_LANGS, releasedSiteUrl, useLang, useLangPath, useNotFound } from '../i18n'
 import css from '../styles.css?url'
+
+declare const __SITE_UNRELEASED__: boolean
 
 export const Route = createRootRoute({
   head: () => ({
@@ -86,6 +88,7 @@ function Document({ children }: { children: ReactNode }) {
 
 function Layout() {
   const lang = useLang()
+  const copy = copies[lang]
   // 404.html is prerendered in English and hydrates at every address the site has no page for, below /<lang>/ too, where hydration keeps the html element's lang; set it to the address's.
   useEffect(() => {
     document.documentElement.lang = htmlLang(lang)
@@ -93,9 +96,23 @@ function Layout() {
   return (
     <>
       <a className="skip-link" href="#main">
-        {copies[lang].nav.skip}
+        {copy.nav.skip}
       </a>
       <Header />
+      {__SITE_UNRELEASED__ && (
+        <div className="unreleased-banner" role="note" data-unreleased-banner data-pagefind-ignore>
+          <div className="container unreleased-banner__inner">
+            <span>
+              {copy.unreleased.prefix}
+              <code>go get github.com/nsgo-dev/game@main</code>
+              {copy.unreleased.suffix}
+            </span>
+            <a className="unreleased-banner__link" href={releasedSiteUrl(lang)}>
+              {release(copy.unreleased.latest)}
+            </a>
+          </div>
+        </div>
+      )}
       <main id="main">
         <Outlet />
       </main>

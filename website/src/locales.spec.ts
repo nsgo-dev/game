@@ -106,6 +106,9 @@ describe('copy and showcase completeness', () => {
       assert.ok(copy.playground.rotateLandscape.length > 0, `${lang} playground.rotateLandscape`)
       assert.ok(copy.playground.rotatePortrait.length > 0, `${lang} playground.rotatePortrait`)
       assert.ok(copy.playground.continueAnyway.length > 0, `${lang} playground.continueAnyway`)
+      assert.ok(copy.unreleased.prefix.length > 0, `${lang} unreleased.prefix`)
+      assert.ok(copy.unreleased.suffix.length > 0, `${lang} unreleased.suffix`)
+      assert.ok(copy.unreleased.latest.includes('{version}'), `${lang} unreleased.latest`)
     }
   })
 

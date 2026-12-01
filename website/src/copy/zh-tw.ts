@@ -124,5 +124,10 @@ export const zhTw: Copy = {
     body: '此位址沒有任何內容。',
     where: '前往',
   },
+  unreleased: {
+    prefix: '目前為未發布的 main 文件；執行 ',
+    suffix: ' 以使用此版本。',
+    latest: '檢視 {version} 文件',
+  },
   ui: { copy: '複製', copied: '已複製' },
 }

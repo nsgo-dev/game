@@ -29,7 +29,17 @@ import (
 )
 
 // Version is the version of the Reference format, in its version field. A change that removes or renames a field, or changes what one holds, raises it.
-const Version = 1
+const Version = 2
+
+// Status is a package's API stability status from docs/en/stability.md.
+type Status string
+
+const (
+	// StatusStable marks a package covered by the module's compatibility promise.
+	StatusStable Status = "stable"
+	// StatusExperimental marks a package whose API or formats may still change in minor releases.
+	StatusExperimental Status = "experimental"
+)
 
 // Target is an NSGo target a package's files are chosen for: its name as the nsgo tool spells it and the GOOS and GOARCH it builds for.
 type Target struct {
@@ -54,6 +64,8 @@ type Reference struct {
 	Version int `json:"version"`
 	// Module is the module's path, from its go.mod.
 	Module string `json:"module"`
+	// ModuleVersion is the version of Module this reference was read from, such as "v0.3.0" or "main".
+	ModuleVersion string `json:"moduleVersion,omitempty"`
 	// Packages are the module's importable packages, by import path.
 	Packages []Package `json:"packages"`
 }
@@ -66,6 +78,8 @@ type Package struct {
 	Dir string `json:"dir"`
 	// Page is the path of the package's page below the reference's root: Dir, or Name for the module's root package. DocHTML links another package of the module by the path from one page to the other, each page a directory.
 	Page string `json:"page"`
+	// Status is the package's API stability status ("stable" or "experimental"), read from docs/en/stability.md when present.
+	Status Status `json:"status,omitempty"`
 	// Synopsis is the first sentence of Doc.
 	Synopsis string `json:"synopsis"`
 	// Doc is the package's doc comment as written, without the comment markers.
@@ -152,6 +166,8 @@ type Member struct {
 type Options struct {
 	// HTML renders each doc comment as HTML into its DocHTML. A doc link to an identifier of the same package is its anchor, to another package of the module the path to that package's page, and to any other package its page on pkg.go.dev.
 	HTML bool
+	// ModuleVersion is recorded on Reference.ModuleVersion, such as "v0.3.0" or "main".
+	ModuleVersion string
 }
 
 // pkgGoDev is where a doc link to a package outside the module points.
@@ -194,9 +210,19 @@ func Load(root string, opts Options) (*Reference, error) {
 		pages[p.importPath] = page
 	}
 
-	ref := &Reference{Version: Version, Module: module, Packages: make([]Package, 0, len(parsed))}
+	statuses, err := readStability(root, module)
+	if err != nil {
+		return nil, err
+	}
+
+	ref := &Reference{
+		Version:       Version,
+		Module:        module,
+		ModuleVersion: opts.ModuleVersion,
+		Packages:      make([]Package, 0, len(parsed)),
+	}
 	for _, p := range parsed {
-		b := &builder{p: p, fset: fset, root: root, opts: opts, page: pages[p.importPath], pages: pages}
+		b := &builder{p: p, fset: fset, root: root, opts: opts, page: pages[p.importPath], pages: pages, status: statuses[p.importPath]}
 		ref.Packages = append(ref.Packages, b.build())
 	}
 	return ref, nil
@@ -228,7 +254,72 @@ func Unmarshal(data []byte) (*Reference, error) {
 	if ref.Version != Version {
 		return nil, fmt.Errorf("apiref: version %d, want %d", ref.Version, Version)
 	}
+	for _, pkg := range ref.Packages {
+		switch pkg.Status {
+		case "", StatusStable, StatusExperimental:
+		default:
+			return nil, fmt.Errorf("apiref: package %s has unknown status %q", pkg.ImportPath, pkg.Status)
+		}
+	}
 	return &ref, nil
+}
+
+// readStability reads each package's stability status from root/docs/en/stability.md when the file exists.
+// Paths in the table are relative to the module's parent (e.g. "game/pkg/sprite" for module "github.com/nsgo-dev/game"), or full import paths.
+func readStability(root, module string) (map[string]Status, error) {
+	p := filepath.Join(root, "docs", "en", "stability.md")
+	f, err := os.Open(p)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return nil, nil
+		}
+		return nil, fmt.Errorf("apiref: %w", err)
+	}
+	defer f.Close()
+
+	base := path.Base(module)
+	statuses := map[string]Status{}
+	sc := bufio.NewScanner(f)
+	for sc.Scan() {
+		line := strings.TrimSpace(sc.Text())
+		if !strings.HasPrefix(line, "| `") {
+			continue
+		}
+		parts := strings.Split(line, "|")
+		if len(parts) < 4 {
+			continue
+		}
+		rawPkg := strings.TrimSpace(parts[1])
+		if !strings.HasPrefix(rawPkg, "`") || !strings.HasSuffix(rawPkg, "`") {
+			continue
+		}
+		pkgKey := strings.Trim(rawPkg, "`")
+		var status Status
+		switch strings.TrimSpace(parts[2]) {
+		case "Stable":
+			status = StatusStable
+		case "Experimental":
+			status = StatusExperimental
+		default:
+			continue
+		}
+		var importPath string
+		switch {
+		case pkgKey == module || strings.HasPrefix(pkgKey, module+"/"):
+			importPath = pkgKey
+		case pkgKey == base:
+			importPath = module
+		case strings.HasPrefix(pkgKey, base+"/"):
+			importPath = module + strings.TrimPrefix(pkgKey, base)
+		default:
+			continue
+		}
+		statuses[importPath] = status
+	}
+	if err := sc.Err(); err != nil {
+		return nil, fmt.Errorf("apiref: read %s: %w", p, err)
+	}
+	return statuses, nil
 }
 
 // modulePath reads the module directive of a go.mod.
@@ -506,12 +597,13 @@ func dropDeclared(f *ast.File, seen map[string]bool) {
 
 // builder turns one parsed package into its Package.
 type builder struct {
-	p     *parsedPackage
-	fset  *token.FileSet
-	root  string
-	opts  Options
-	page  string
-	pages map[string]string
+	p      *parsedPackage
+	fset   *token.FileSet
+	root   string
+	opts   Options
+	page   string
+	pages  map[string]string
+	status Status
 }
 
 func (b *builder) build() Package {
@@ -521,6 +613,7 @@ func (b *builder) build() Package {
 		Name:       d.Name,
 		Dir:        b.p.dir,
 		Page:       b.page,
+		Status:     b.status,
 		Synopsis:   d.Synopsis(d.Doc),
 		Doc:        d.Doc,
 		DocHTML:    b.html(d.Doc),

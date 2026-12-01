@@ -4,9 +4,8 @@
 
 game 是用纯 Go 编写的 [NSGo](https://nsgo.dev/zh/) 应用 2D 与 3D 游戏层。游戏绘制在一个 NSGo 视图中——可以是 `Canvas`、像素缓冲区、着色器或 GPU 视图——HUD 和菜单仍然是叠在上面的普通原生 NSGo 视图。它只使用 NSGo 的公开 API（`core`、`audio`、`gamepad` 与 GPU 视图），所以没有导入它的应用不会链接其中任何代码。
 
-> NSGo Game 需要 Go 1.27+ 与兼容的 NSGo 版本。可以在[API 稳定性](stability.md)中查看哪些包已稳定、哪些仍属实验性。从[快速开始](getting-started.md)创建并运行你的第一个游戏，选择一套[入门模板](templates.md)，跟着[教程](tutorial.md)完成游戏，使用[教学与 Game Jam](teaching-and-jams.md)清单，或浏览[游戏类型指南](genres.md)把游戏想法对应到包和示例。
+> NSGo Game `{version}` 需要 Go 1.27+ 与兼容的 NSGo 版本。可以在[API 稳定性](stability.md)中查看哪些包已稳定、哪些仍属实验性。从[快速开始](getting-started.md)创建并运行你的第一个游戏，选择一套[入门模板](templates.md)，跟着[教程](tutorial.md)完成游戏，使用[教学与 Game Jam](teaching-and-jams.md)清单，或浏览[游戏类型指南](genres.md)把游戏想法对应到包和示例。
 
-> 本文档跟随 `main`，可能包含尚未发布的 API。要使用这些内容，请在游戏模块中添加 `github.com/nsgo-dev/game@main`。已发布版本可能有所不同。
 ## 2D 与 3D
 
 1. **2D**：固定步长循环、输入动作、精灵、瓦片地图、场景、物理、光照、粒子、UI 和声音，以 60 fps 或显示器的刷新率绘制。

@@ -8,6 +8,8 @@ export type { Lang, NonDefaultLang }
 
 // The origin the site is deployed at, from vite.config.ts, for the absolute addresses of hreflang and canonical links.
 declare const __SITE_ORIGIN__: string
+// The released site's base path, from vite.config.ts, so the /next/ unreleased banner links back to the latest release.
+declare const __SITE_ROOT_BASE__: string
 
 // splitPath parts a router path, such as /zh/docs/packages/, into its language and the path below it, docs/packages/. The router's paths do not hold the base path, but an address the browser shows may, so splitPath strips it too.
 export function splitPath(pathname: string): { lang: Lang; path: string } {
@@ -21,6 +23,11 @@ export function localeHref(lang: Lang, path = ''): string {
 
 export function siteUrl(lang: Lang, path = ''): string {
   return new URL(localeHref(lang, path), __SITE_ORIGIN__).href
+}
+
+// releasedSiteUrl is the absolute address of the released root site in lang, for the /next/ unreleased banner's link back to the latest release.
+export function releasedSiteUrl(lang: Lang, path = ''): string {
+  return new URL(`${__SITE_ROOT_BASE__}${lang === 'en' ? '' : `${lang}/`}${path}`, __SITE_ORIGIN__).href
 }
 
 // useLang is the language of the page showing, from its address.

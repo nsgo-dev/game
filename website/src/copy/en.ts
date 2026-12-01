@@ -125,6 +125,11 @@ export const en = {
     body: 'Nothing is at this address.',
     where: 'Where to go',
   },
+  unreleased: {
+    prefix: 'Unreleased docs for main; run ',
+    suffix: ' to use it.',
+    latest: 'View {version} docs',
+  },
   ui: { copy: 'Copy', copied: 'Copied' },
 }
 

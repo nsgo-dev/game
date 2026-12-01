@@ -51,7 +51,7 @@ func TestStdoutAndFile(t *testing.T) {
 
 	out := filepath.Join(t.TempDir(), "api.json")
 	stdout.Reset()
-	if err := run([]string{"-root", root, "-html", "-out", out}, &stdout, &stderr); err != nil {
+	if err := run([]string{"-root", root, "-version", "v0.3.0", "-html", "-out", out}, &stdout, &stderr); err != nil {
 		t.Fatalf("run -out: %v", err)
 	}
 	if stdout.Len() != 0 {
@@ -64,6 +64,9 @@ func TestStdoutAndFile(t *testing.T) {
 	ref, err = apiref.Unmarshal(data)
 	if err != nil {
 		t.Fatalf("Unmarshal file: %v", err)
+	}
+	if ref.ModuleVersion != "v0.3.0" {
+		t.Fatalf("ModuleVersion = %q, want v0.3.0", ref.ModuleVersion)
 	}
 	if got, want := ref.Packages[0].Funcs[0].DocHTML, "<p>Hello greets <a href=\"#World\">World</a>.\n"; got != want {
 		t.Fatalf("DocHTML = %q, want %q", got, want)

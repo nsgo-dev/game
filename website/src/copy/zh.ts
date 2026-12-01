@@ -124,5 +124,10 @@ export const zh: Copy = {
     body: '这个地址上没有内容。',
     where: '前往',
   },
+  unreleased: {
+    prefix: '当前为未发布的 main 文档；运行 ',
+    suffix: ' 以使用此版本。',
+    latest: '查看 {version} 文档',
+  },
   ui: { copy: '复制', copied: '已复制' },
 }

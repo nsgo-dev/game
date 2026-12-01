@@ -3771,18 +3771,20 @@ entries:
 
 | 文件 | 版本 | 读写函数 | 字段 |
 | --- | --- | --- | --- |
-| `api.json`，发布在 `https://nsgo.games/api.json` | `version: 1` | `apiref.Marshal`、`apiref.Unmarshal` | [包](packages.md) |
+| `api.json`，发布在 `https://nsgo.games/api.json` | `version: 2` | `apiref.Marshal`、`apiref.Unmarshal` | [包](packages.md) |
 
 ```json
 {
-  "version": 1,
+  "version": 2,
   "module": "example.com/mygame",
+  "moduleVersion": "v0.3.0",
   "packages": [
     {
       "importPath": "example.com/mygame/score",
       "name": "score",
       "dir": "score",
       "page": "score",
+      "status": "stable",
       "synopsis": "Package score keeps a player's score.",
       "doc": "Package score keeps a player's score.\n",
       "consts": [],

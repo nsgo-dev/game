@@ -122,5 +122,10 @@ export const ja: Copy = {
     body: 'このアドレスには何もありません。',
     where: '移動先',
   },
+  unreleased: {
+    prefix: '未リリースの main ドキュメントです。利用するには ',
+    suffix: ' を実行してください。',
+    latest: '{version} のドキュメントを見る',
+  },
   ui: { copy: 'コピー', copied: 'コピー済み' },
 }

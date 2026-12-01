@@ -15,6 +15,7 @@ import type { Plugin } from 'vite'
 import { PLAYGROUND_BUILDS, PLAYGROUND_IDS, type PlaygroundId, isPlaygroundId } from '../src/content/playground.ts'
 import type { ApiPackage, ApiReference, ApiSummary, DocHeading, DocPackage, DocPage, DocSummary, PackageStatus, PlaygroundExample, PlaygroundFile, PlaygroundSource, Snippet } from '../src/content/types'
 import { LANGS, type Lang, NON_DEFAULT_LANGS } from '../src/locales.ts'
+import { gitTags, injectDocVersion, resolveContentRoot, resolveSiteVersion } from './release.ts'
 import { loadSite, toTraditional } from './site.ts'
 
 const REPO = 'nsgo-dev/game'
@@ -42,8 +43,12 @@ interface Context {
   snippetsDir: string
   examplesDir: string
   publicDir: string
-  // goModule is the directory of the Go module the API reference documents.
+  // goModule is the directory of the Go module the API reference documents (may be a checked-out release tag).
   goModule: string
+  // toolsRoot is the repository root that holds tools/gameapi.
+  toolsRoot: string
+  // siteVersion is the version this build documents, such as "v0.3.0" or "main".
+  siteVersion: string
 }
 
 export function siteContent(): Plugin {
@@ -65,14 +70,19 @@ export function siteContent(): Plugin {
   return {
     name: 'game-site-content',
     configResolved(config) {
+      const toolsRoot = path.resolve(config.root, '..')
+      const contentRoot = resolveContentRoot(config.root)
+      const siteVersion = resolveSiteVersion(gitTags(toolsRoot), config.command === 'build').version
       ctx = {
         root: config.root,
         base: config.base,
-        docsDir: path.resolve(config.root, '../docs'),
+        docsDir: path.join(contentRoot, 'docs'),
         snippetsDir: path.resolve(config.root, 'snippets'),
-        examplesDir: path.resolve(config.root, '../examples'),
+        examplesDir: path.join(contentRoot, 'examples'),
         publicDir: config.publicDir,
-        goModule: path.resolve(config.root, '..'),
+        goModule: contentRoot,
+        toolsRoot,
+        siteVersion,
       }
     },
     configureServer(server) {
@@ -230,8 +240,8 @@ async function buildDocs(ctx: Context): Promise<DocsBuild> {
   const packages = await readStability(ctx)
   const pages = new Map<string, DocPage>()
   for (const file of englishFiles) {
-    const source = await readFile(path.join(ctx.docsDir, 'en', file), 'utf8')
     const slug = file.slice(0, -'.md'.length)
+    const source = injectDocVersion(slug, await readFile(path.join(ctx.docsDir, 'en', file), 'utf8'), ctx.siteVersion)
     pages.set(`en/${slug}`, { ...(await renderDoc(slug, source, { lang: 'en', from: 'en' }, ctx)), packages: packages.get(slug) ?? [] })
   }
   const english = englishFiles.map((file) => pages.get(`en/${file.slice(0, -'.md'.length)}`)!)
@@ -246,9 +256,9 @@ async function buildDocs(ctx: Context): Promise<DocsBuild> {
     }
     for (const file of englishFiles) {
       if (!own.has(file)) continue
-      const written = await readFile(path.join(ctx.docsDir, from, file), 'utf8')
-      const source = from === lang ? written : toTraditional(written)
       const slug = file.slice(0, -'.md'.length)
+      const written = injectDocVersion(slug, await readFile(path.join(ctx.docsDir, from, file), 'utf8'), ctx.siteVersion)
+      const source = from === lang ? written : toTraditional(written)
       pages.set(`${lang}/${slug}`, { ...(await renderDoc(slug, source, { lang, from }, ctx)), fallback: false, packages: packages.get(slug) ?? [] })
     }
     index[lang] = english.map((page) => summary(pages.get(`${lang}/${page.slug}`) ?? { ...page, fallback: true }))
@@ -368,13 +378,13 @@ function docTransform(meta: { title: string; description: string }, lang: Lang, 
     const paragraph = children.find((n) => n.type === 'paragraph')
     if (paragraph) meta.description = textOf(paragraph)
     walk(tree, (node) => {
-      if ((node.type === 'link' || node.type === 'definition') && node.url) node.url = rewriteLink(node.url, lang, from, ctx.base)
+      if ((node.type === 'link' || node.type === 'definition') && node.url) node.url = rewriteLink(node.url, lang, from, ctx.base, ctx.siteVersion)
     })
   }
 }
 
 // rewriteLink points a link of a page written in from at the site's docs route in lang, below base (a path such as "/game/", or an origin and path for an absolute address), or at the file on GitHub. A link to another page stays in lang, so a Chinese page, or the English one shown in its place, links to Chinese pages.
-export function rewriteLink(url: string, lang: Lang, from: Lang, base: string): string {
+export function rewriteLink(url: string, lang: Lang, from: Lang, base: string, gitRef = 'main'): string {
   if (/^[a-z][a-z0-9+.-]*:/i.test(url) || url.startsWith('#') || url.startsWith('//')) return url
   const [target = '', hash = ''] = url.split(/(?=#)/)
   if (target.endsWith('.md') && !target.includes('/')) {
@@ -383,7 +393,7 @@ export function rewriteLink(url: string, lang: Lang, from: Lang, base: string): 
   }
   // Anything else is a file or directory of the repository, relative to the Markdown's directory, docs/<from>/.
   const repoPath = path.posix.normalize(path.posix.join('docs', from, target))
-  return `https://github.com/${REPO}/blob/main/${repoPath}${hash}`
+  return `https://github.com/${REPO}/blob/${gitRef}/${repoPath}${hash}`
 }
 
 function walk(node: MdNode, visit: (node: MdNode) => void) {
@@ -403,22 +413,30 @@ function textOf(node: MdNode): string {
 const API_JSON = 'api.json'
 
 type ApiBuild =
-  | { status: 'ok'; json: string; summaries: ApiSummary[]; packages: Map<string, ApiPackage> }
+  | { status: 'ok'; moduleVersion?: string; json: string; summaries: ApiSummary[]; packages: Map<string, ApiPackage> }
   | { status: 'unavailable'; reason: string }
 
 async function buildApi(ctx: Context): Promise<ApiBuild> {
   try {
-    const [html, json] = await Promise.all([gameapi(ctx, ['-html']), gameapi(ctx, [])])
+    const common = ['-root', ctx.goModule, '-version', ctx.siteVersion]
+    const [html, json] = await Promise.all([gameapi(ctx, [...common, '-html']), gameapi(ctx, common)])
     const ref = JSON.parse(html) as ApiReference
     const packages = new Map<string, ApiPackage>()
     const summaries: ApiSummary[] = []
     for (const pkg of ref.packages) {
       // The pages show the doc comments as HTML, so the text of each is left out of their scripts.
       packages.set(pkg.page, JSON.parse(JSON.stringify(pkg, (key, value) => (key === 'doc' ? undefined : value))) as ApiPackage)
-      summaries.push({ importPath: pkg.importPath, name: pkg.name, page: pkg.page, synopsis: pkg.synopsis, platforms: pkg.platforms ?? [] })
+      summaries.push({
+        importPath: pkg.importPath,
+        name: pkg.name,
+        page: pkg.page,
+        ...(pkg.status ? { status: pkg.status } : {}),
+        synopsis: pkg.synopsis,
+        platforms: pkg.platforms ?? [],
+      })
     }
-    console.info(`[api] ${ref.packages.length} packages of ${ref.module}`)
-    return { status: 'ok', json, summaries, packages }
+    console.info(`[api] ${ref.packages.length} packages of ${ref.module}${ref.moduleVersion ? `@${ref.moduleVersion}` : ''}`)
+    return { status: 'ok', ...(ref.moduleVersion ? { moduleVersion: ref.moduleVersion } : {}), json, summaries, packages }
   } catch (error) {
     const reason = error instanceof Error ? error.message : String(error)
     if (process.env.CI) throw new Error(`api: ${reason}`)
@@ -429,7 +447,7 @@ async function buildApi(ctx: Context): Promise<ApiBuild> {
 
 function gameapi(ctx: Context, args: string[]): Promise<string> {
   return new Promise((resolve, reject) => {
-    execFile('go', ['run', './tools/gameapi', ...args], { cwd: ctx.goModule, maxBuffer: 256 << 20 }, (error, stdout, stderr) => {
+    execFile('go', ['run', './tools/gameapi', ...args], { cwd: ctx.toolsRoot, maxBuffer: 256 << 20 }, (error, stdout, stderr) => {
       if (error) reject(new Error(`go run ./tools/gameapi ${args.join(' ')}: ${stderr.trim() || error.message}`))
       else resolve(stdout)
     })
@@ -440,7 +458,7 @@ function gameapi(ctx: Context, args: string[]): Promise<string> {
 function loadApiModule(build: ApiBuild): string {
   if (build.status !== 'ok') return `export const api = ${JSON.stringify({ status: 'unavailable', reason: build.reason })}\nexport const loadApiPackage = async () => undefined`
   const loaders = build.summaries.map((s) => `  ${JSON.stringify(s.page)}: () => import(${JSON.stringify(API_PACKAGE + s.page)}),`).join('\n')
-  return `export const api = ${JSON.stringify({ status: 'ok', packages: build.summaries })}
+  return `export const api = ${JSON.stringify({ status: 'ok', ...(build.moduleVersion ? { moduleVersion: build.moduleVersion } : {}), packages: build.summaries })}
 const loaders = {
 ${loaders}
 }

@@ -122,5 +122,10 @@ export const pt: Copy = {
     body: 'Não há nada neste endereço.',
     where: 'Para onde ir',
   },
+  unreleased: {
+    prefix: 'Documentação não lançada de main; execute ',
+    suffix: ' para usá-la.',
+    latest: 'Ver documentação de {version}',
+  },
   ui: { copy: 'Copiar', copied: 'Copiado' },
 }

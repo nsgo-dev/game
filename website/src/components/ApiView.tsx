@@ -1,6 +1,6 @@
 import { Fragment, type ReactNode, useEffect, useRef } from 'react'
 import { api } from 'virtual:api'
-import type { ApiFunc, ApiIdent, ApiPackage, ApiSummary, ApiType, ApiValue } from '../content/types'
+import type { ApiFunc, ApiIdent, ApiPackage, ApiSummary, ApiType, ApiValue, PackageStatus } from '../content/types'
 import { copies } from '../copy'
 import { htmlLang, type Lang, pageHead, useLang } from '../i18n'
 import { GITHUB_URL } from '../links'
@@ -135,6 +135,13 @@ export function ApiIndexView() {
   return (
     <ApiLayout>
       <h1 tabIndex={-1}>{copy.title}</h1>
+      {api.status === 'ok' && api.moduleVersion && (
+        <div className="api__meta">
+          <span className="chip api__version" data-api-version>
+            {api.moduleVersion}
+          </span>
+        </div>
+      )}
       <p className="api__lead">
         {copy.lead[0]}
         <a href={`${import.meta.env.BASE_URL}api.json`}>
@@ -150,9 +157,12 @@ export function ApiIndexView() {
               {group.items.map((pkg) => (
                 <Fragment key={pkg.page}>
                   <dt>
-                    <PackageLink lang={lang} page={pkg.page}>
-                      {displayPage(pkg.page)}
-                    </PackageLink>
+                    <span className="api__pkg-head">
+                      <PackageLink lang={lang} page={pkg.page}>
+                        {displayPage(pkg.page)}
+                      </PackageLink>
+                      {pkg.status && <StatusChip lang={lang} status={pkg.status} />}
+                    </span>
                     <Platforms lang={lang} platforms={pkg.platforms} />
                   </dt>
                   <dd lang={htmlLang('en')}>{pkg.synopsis}</dd>
@@ -176,6 +186,7 @@ export function ApiIndexView() {
 export function ApiPackageView({ pkg }: { pkg: ApiPackage }) {
   const lang = useLang()
   const copy = copies[lang].api
+  const moduleVersion = api.status === 'ok' ? api.moduleVersion : undefined
   const toc: { id: string; text: string; depth: 2 | 3 }[] = []
   if (pkg.docHTML) toc.push({ id: SECTION.overview, text: copy.overview, depth: 2 })
   toc.push({ id: SECTION.index, text: copy.index, depth: 2 })
@@ -192,6 +203,16 @@ export function ApiPackageView({ pkg }: { pkg: ApiPackage }) {
       <h1 tabIndex={-1}>
         <span className="api__keyword">package</span> {pkg.name}
       </h1>
+      {(moduleVersion || pkg.status) && (
+        <div className="api__meta">
+          {moduleVersion && (
+            <span className="chip api__version" data-api-version>
+              {moduleVersion}
+            </span>
+          )}
+          {pkg.status && <StatusChip lang={lang} status={pkg.status} linked />}
+        </div>
+      )}
       <pre className="api__import">
         <code>import "{pkg.importPath}"</code>
       </pre>
@@ -293,10 +314,28 @@ function Platforms({ lang, platforms, block }: { lang: Lang; platforms: string[]
   )
 }
 
+function StatusChip({ lang, status, linked }: { lang: Lang; status: PackageStatus; linked?: boolean }) {
+  const words = copies[lang].docs.status
+  const chip = (
+    <span className={status === 'stable' ? 'chip chip--cleared' : 'chip chip--accent'} data-api-status={status}>
+      {words[status]}
+    </span>
+  )
+  if (linked) {
+    return (
+      <LocaleLink page="doc" slug="stability" lang={lang} aria-label={`${words.label}: ${words[status]}`}>
+        {chip}
+      </LocaleLink>
+    )
+  }
+  return chip
+}
+
 function SourceLink({ lang, file, line }: { lang: Lang; file: string; line: number }) {
   const label = copies[lang].api.source
+  const ref = (api.status === 'ok' && api.moduleVersion) || 'main'
   return (
-    <a className="api__source" href={`${GITHUB_URL}/blob/main/${file}#L${line}`} target="_blank" rel="noopener noreferrer" aria-label={`${label}: ${file}:${line}`} title={`${file}:${line}`}>
+    <a className="api__source" href={`${GITHUB_URL}/blob/${ref}/${file}#L${line}`} target="_blank" rel="noopener noreferrer" aria-label={`${label}: ${file}:${line}`} title={`${file}:${line}`}>
       {label}
       <Icon name="external" size={12} />
     </a>

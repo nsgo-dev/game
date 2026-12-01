@@ -4,9 +4,8 @@ For download size, loading groups and web caching, see [Small downloads and fast
 
 game is a pure-Go 2D and 3D game layer for [NSGo](https://nsgo.dev) apps. A game draws into one NSGo view—a `Canvas`, a pixel buffer, a shader or a GPU view—while its HUD and menus stay ordinary native NSGo views on top. It uses only NSGo's public API (`core`, `audio`, `gamepad`, and GPU views), so an app that does not import it links none of it.
 
-> NSGo Game requires Go 1.27+ and a compatible NSGo release. [API Stability](stability.md) says which packages are stable and which are experimental. Start with [Getting Started](getting-started.md) to build and run a game, pick one of the [starter templates](templates.md), follow the [tutorial](tutorial.md), use the [Teaching and game jams](teaching-and-jams.md) checklist, or browse the [genre guide](genres.md) to map a game idea to packages and examples.
+> NSGo Game `{version}` requires Go 1.27+ and a compatible NSGo release. [API Stability](stability.md) says which packages are stable and which are experimental. Start with [Getting Started](getting-started.md) to build and run a game, pick one of the [starter templates](templates.md), follow the [tutorial](tutorial.md), use the [Teaching and game jams](teaching-and-jams.md) checklist, or browse the [genre guide](genres.md) to map a game idea to packages and examples.
 
-> These docs follow `main` and may describe unreleased APIs. To use them, add `github.com/nsgo-dev/game@main` to your game module. Published releases may differ.
 ## 2D and 3D
 
 1. **2D**: a fixed-step loop, input actions, sprites, tilemaps, scenes, physics, lighting, particles, UI and sound, drawn at 60 fps or the display's rate.

@@ -1,8 +1,8 @@
 // Command gameapi writes the exported API of a Go module's packages, read from their source and doc comments, as the JSON of package apiref: the reference the website renders as its API pages and publishes at /api.json for agents.
 //
-//	go run ./tools/gameapi [-root dir] [-html] [-out file]
+//	go run ./tools/gameapi [-root dir] [-version ver] [-html] [-out file]
 //
-// It reads the module whose go.mod is in -root, the current directory by default, and writes to -out, or to standard output without it. -html adds each doc comment rendered as HTML, which the website's pages show; the published JSON leaves it out.
+// It reads the module whose go.mod is in -root, the current directory by default, and writes to -out, or to standard output without it. -version sets Reference.ModuleVersion (such as v0.3.0 or main). -html adds each doc comment rendered as HTML, which the website's pages show; the published JSON leaves it out.
 package main
 
 import (
@@ -25,6 +25,7 @@ func run(args []string, stdout, stderr io.Writer) error {
 	fs := flag.NewFlagSet("gameapi", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	root := fs.String("root", ".", "directory of the module's go.mod")
+	version := fs.String("version", "", "module version recorded in the reference, such as v0.3.0 or main")
 	out := fs.String("out", "", "file to write the JSON to (standard output when empty)")
 	html := fs.Bool("html", false, "add each doc comment rendered as HTML")
 	if err := fs.Parse(args); err != nil {
@@ -33,7 +34,7 @@ func run(args []string, stdout, stderr io.Writer) error {
 	if fs.NArg() > 0 {
 		return fmt.Errorf("unexpected arguments %q", fs.Args())
 	}
-	ref, err := apiref.Load(*root, apiref.Options{HTML: *html})
+	ref, err := apiref.Load(*root, apiref.Options{HTML: *html, ModuleVersion: *version})
 	if err != nil {
 		return err
 	}

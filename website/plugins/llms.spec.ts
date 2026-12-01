@@ -74,6 +74,19 @@ describe('buildLlms', () => {
     assert.equal(full, `# NSGo Game documentation\n\n---\n\nSource: ${SITE}docs/\n\n# Overview\n\nWhat it is.\n\n---\n\nSource: ${SITE}docs/loop/\n\n# Loop\n\nThe loop.\n\n---\n\nSource: ${SITE}docs/zzz/\n\n# Later\n`)
   })
 
+  test('includes the build version and unreleased guidance when configured', () => {
+    const pages = [llmsPage('index', '# Overview\n\n> NSGo Game `{version}` requires Go 1.27+.\n', SITE, { version: 'v0.3.0' })]
+    const released = buildLlms(pages, SITE, { version: 'v0.3.0', unreleased: false })
+    assert.ok(released.index.includes('NSGo Game v0.3.0 ships both stable and experimental packages'))
+    assert.ok(!released.index.includes('@main'))
+    assert.ok(released.full.includes('NSGo Game `v0.3.0` requires Go 1.27+.'))
+
+    const nextPages = [llmsPage('index', '# Overview\n\n> NSGo Game `{version}` requires Go 1.27+.\n', SITE, { version: 'main' })]
+    const next = buildLlms(nextPages, SITE, { version: 'main', unreleased: true })
+    assert.ok(next.index.includes('NSGo Game main (unreleased; run `go get github.com/nsgo-dev/game@main` to use it)'))
+    assert.ok(next.full.includes('NSGo Game `main` requires Go 1.27+.'))
+  })
+
   test('is deterministic', () => {
     const pages = [llmsPage('index', '# Overview\n', SITE)]
     assert.deepEqual(buildLlms(pages, SITE), buildLlms(pages, SITE))
@@ -83,7 +96,7 @@ describe('buildLlms', () => {
     assert.throws(() => buildLlms([], SITE), /no pages/)
   })
 
-  test('lists every page of docs/en', async () => {
+  test('lists every page of docs/en', { timeout: 60_000 }, async () => {
     const files = (await readdir(DOCS_EN)).filter((f) => f.endsWith('.md'))
     const pages = await loadPages(DOCS_EN, SITE)
     assert.deepEqual(pages.map((p) => `${p.slug}.md`).sort(), files.sort())

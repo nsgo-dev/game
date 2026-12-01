@@ -10,6 +10,13 @@ import { groupDocs } from '../src/content/groups.ts'
 import { copies } from '../src/copy.ts'
 import { CHANGELOG_URL, GITHUB_URL, LLMS_FULL, LLMS_INDEX, NSGO_LLMS_URL } from '../src/links.ts'
 import { markdownFiles, rewriteLink } from './content.ts'
+import { gitTags, injectDocVersion, resolveContentRoot, resolveSiteVersion } from './release.ts'
+
+// LlmsOptions configures the version wording and link targets written into llms.txt and llms-full.txt.
+export interface LlmsOptions {
+  version?: string
+  unreleased?: boolean
+}
 
 // LlmsPage is a page of docs/en as llms.txt and llms-full.txt give it.
 export interface LlmsPage {
@@ -23,24 +30,29 @@ export interface LlmsPage {
   markdown: string
 }
 
-// llmsTxt adds llms.txt and llms-full.txt to the client build, from the docs in ../docs/en, with their links absolute below origin and the site's base path.
+// llmsTxt adds llms.txt and llms-full.txt to the client build, from the docs in docs/en of the built content tree, with their links absolute below origin and the site's base path.
 export function llmsTxt({ origin }: { origin: string }): Plugin {
   let docsDir = ''
   let site = ''
   let base = '/'
+  let options: LlmsOptions = {}
   return {
     name: 'game-site-llms',
     configResolved(config) {
-      docsDir = path.resolve(config.root, '../docs/en')
+      const repo = path.resolve(config.root, '..')
+      const contentRoot = resolveContentRoot(config.root)
+      const info = resolveSiteVersion(gitTags(repo), config.command === 'build')
+      docsDir = path.join(contentRoot, 'docs', 'en')
       base = config.base
       site = `${origin.replace(/\/+$/, '')}${config.base}`
+      options = { version: info.version, unreleased: info.unreleased }
     },
     configureServer(server) {
       server.middlewares.use(async (req, res, next) => {
         const name = (req.url ?? '').split(/[?#]/)[0]
         if (name !== `${base}${LLMS_INDEX}` && name !== `${base}${LLMS_FULL}`) return next()
         try {
-          const files = buildLlms(await loadPages(docsDir, site), site)
+          const files = buildLlms(await loadPages(docsDir, site, options), site, options)
           res.setHeader('Content-Type', 'text/plain; charset=utf-8')
           res.end(name.endsWith(LLMS_FULL) ? files.full : files.index)
         } catch (error) {
@@ -51,7 +63,7 @@ export function llmsTxt({ origin }: { origin: string }): Plugin {
     async generateBundle() {
       // The server build renders the pages; only the client build's output is the site.
       if (this.environment.name !== 'client') return
-      const files = buildLlms(await loadPages(docsDir, site), site)
+      const files = buildLlms(await loadPages(docsDir, site, options), site, options)
       this.emitFile({ type: 'asset', fileName: LLMS_INDEX, source: files.index })
       this.emitFile({ type: 'asset', fileName: LLMS_FULL, source: files.full })
     },
@@ -59,11 +71,11 @@ export function llmsTxt({ origin }: { origin: string }): Plugin {
 }
 
 // loadPages reads every Markdown file of dir, in the docs' order, as pages of the site at site.
-export async function loadPages(dir: string, site: string): Promise<LlmsPage[]> {
+export async function loadPages(dir: string, site: string, options: LlmsOptions = {}): Promise<LlmsPage[]> {
   const pages: LlmsPage[] = []
   for (const file of await markdownFiles(dir)) {
     const slug = file.slice(0, -'.md'.length)
-    pages.push(llmsPage(slug, await readFile(path.join(dir, file), 'utf8'), site))
+    pages.push(llmsPage(slug, await readFile(path.join(dir, file), 'utf8'), site, options))
   }
   return pages
 }
@@ -80,7 +92,10 @@ interface MdNode {
 }
 
 // llmsPage takes a page's title from its first heading and its description from its first paragraph, as the site's docs pages do, and rewrites its links as the site does, but absolute below site.
-export function llmsPage(slug: string, source: string, site: string): LlmsPage {
+export function llmsPage(slug: string, rawSource: string, site: string, options: LlmsOptions = {}): LlmsPage {
+  const version = options.version
+  const source = version ? injectDocVersion(slug, rawSource, version) : rawSource
+  const gitRef = version || 'main'
   const tree = unified().use(remarkParse).use(remarkGfm).parse(source) as MdNode
   const children = tree.children ?? []
   const h1 = children.find((n) => n.type === 'heading' && n.depth === 1)
@@ -91,7 +106,7 @@ export function llmsPage(slug: string, source: string, site: string): LlmsPage {
     const end = node.position?.end.offset
     if ((node.type === 'link' || node.type === 'definition') && node.url && start !== undefined && end !== undefined) {
       // A link to a heading of the same page has no page to rewrite, so it points at the page's own address.
-      const url = node.url.startsWith('#') ? `${pageUrl(slug, site)}${node.url}` : rewriteLink(node.url, 'en', 'en', site)
+      const url = node.url.startsWith('#') ? `${pageUrl(slug, site)}${node.url}` : rewriteLink(node.url, 'en', 'en', site, gitRef)
       // The destination is the URL's first occurrence after the link's text or the definition's label, so neither that text nor a title after the destination is taken for it.
       const after = destinationSearchStart(node, start)
       const at = source.indexOf(node.url, after)
@@ -117,17 +132,19 @@ export function pageUrl(slug: string, site: string): string {
 }
 
 // buildLlms writes llms.txt and llms-full.txt for pages, and fails if either leaves a page out, so a build cannot publish a list that misses one.
-export function buildLlms(pages: readonly LlmsPage[], site: string): { index: string; full: string } {
+export function buildLlms(pages: readonly LlmsPage[], site: string, options: LlmsOptions = {}): { index: string; full: string } {
   if (pages.length === 0) throw new Error('llms.txt: docs/en has no pages')
   const copy = copies.en
   const sections = groupDocs(pages).map(({ key, items }) => {
     const lines = items.map((page) => `- [${page.title}](${page.url})${page.description ? `: ${page.description}` : ''}`)
     return `## ${copy.docs.groups[key]}\n\n${lines.join('\n')}`
   })
+  const versionLabel = options.version ? ` ${options.version}` : ''
+  const unreleasedNote = options.unreleased ? ' (unreleased; run `go get github.com/nsgo-dev/game@main` to use it)' : ''
   const index = `${[
     '# NSGo Game',
     `> ${copy.site.description}`,
-    `NSGo Game ships both stable and experimental packages (see API Stability). Read the packages' source, \`go list -m -f '{{.Dir}}' github.com/nsgo-dev/game\`, before relying on a signature. Each page below is a page of the site; ${site}${LLMS_FULL} holds their Markdown in full.`,
+    `NSGo Game${versionLabel}${unreleasedNote} ships both stable and experimental packages (see API Stability). Read the packages' source, \`go list -m -f '{{.Dir}}' github.com/nsgo-dev/game\`, before relying on a signature. Each page below is a page of the site; ${site}${LLMS_FULL} holds their Markdown in full.`,
     ...sections,
     [
       '## Optional',

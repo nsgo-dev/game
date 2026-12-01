@@ -70,6 +70,7 @@ export interface PlaygroundExample {
 export interface ApiReference {
   version: number
   module: string
+  moduleVersion?: string
   packages: (ApiPackage & { doc: string })[]
 }
 
@@ -118,6 +119,7 @@ export interface ApiPackage {
   name: string
   // page is the package's path below the reference's root, such as sprite or tooling/atlaspack.
   page: string
+  status?: PackageStatus
   synopsis: string
   docHTML?: string
   platforms?: string[]
@@ -131,11 +133,12 @@ export interface ApiSummary {
   importPath: string
   name: string
   page: string
+  status?: PackageStatus
   synopsis: string
   platforms: string[]
 }
 
-export type ApiIndex = { status: 'ok'; packages: ApiSummary[] } | { status: 'unavailable'; reason: string }
+export type ApiIndex = { status: 'ok'; moduleVersion?: string; packages: ApiSummary[] } | { status: 'unavailable'; reason: string }
 
 // ---- The site's own pages (plugins/site.ts) ----
 

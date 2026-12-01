@@ -5,7 +5,7 @@ import { describe, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { copies } from '../src/copy.ts'
 import { LANGS } from '../src/locales.ts'
-import { DEV_RELEASE_VERSION, gitTags, latestRelease, RELEASE_TAG, releaseVersion } from './release.ts'
+import { DEV_RELEASE_VERSION, gitTags, injectDocVersion, latestRelease, RELEASE_TAG, releaseVersion, resolveSiteVersion } from './release.ts'
 
 const REPO = fileURLToPath(new URL('../../', import.meta.url))
 
@@ -43,6 +43,21 @@ describe('releaseVersion', () => {
   test("the repository's tags name a release", () => {
     const version = releaseVersion(gitTags(REPO), true)
     assert.match(version, RELEASE_TAG)
+  })
+})
+
+describe('resolveSiteVersion and injectDocVersion', () => {
+  test('defaults to the latest release for root and main for unreleased builds', () => {
+    assert.deepEqual(resolveSiteVersion(['v0.3.0'], true, {}), { release: 'v0.3.0', version: 'v0.3.0', unreleased: false })
+    assert.deepEqual(resolveSiteVersion(['v0.3.0'], true, { SITE_UNRELEASED: '1' }), { release: 'v0.3.0', version: 'main', unreleased: true })
+    assert.deepEqual(resolveSiteVersion(['v0.3.0'], true, { SITE_VERSION: 'v0.2.2' }), { release: 'v0.3.0', version: 'v0.2.2', unreleased: false })
+  })
+
+  test('injects the version into index.md placeholders and legacy tag literals only', () => {
+    assert.equal(injectDocVersion('index', '> NSGo Game `{version}` requires Go 1.27+.', 'v0.3.0'), '> NSGo Game `v0.3.0` requires Go 1.27+.')
+    assert.equal(injectDocVersion('index', '> NSGo Game `v0.1.0` requires Go 1.27+.', 'v0.3.0'), '> NSGo Game `v0.3.0` requires Go 1.27+.')
+    assert.equal(injectDocVersion('index', '> NSGo Game `{version}` 需要 Go 1.27+。', 'main'), '> NSGo Game `main` 需要 Go 1.27+。')
+    assert.equal(injectDocVersion('loop', '> NSGo Game `{version}`', 'v0.3.0'), '> NSGo Game `{version}`')
   })
 })
 

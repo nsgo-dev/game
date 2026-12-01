@@ -122,5 +122,10 @@ export const ko: Copy = {
     body: '이 주소에는 아무것도 없습니다.',
     where: '이동할 곳',
   },
+  unreleased: {
+    prefix: '미출시 main 문서입니다. 사용하려면 ',
+    suffix: ' 명령을 실행하세요.',
+    latest: '{version} 문서 보기',
+  },
   ui: { copy: '복사', copied: '복사됨' },
 }

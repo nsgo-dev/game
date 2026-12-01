@@ -64,6 +64,7 @@ export function Search() {
         if (!window.PagefindUI || !box.current || ui.current) return
         ui.current = new window.PagefindUI({
           element: box.current,
+          baseUrl: base,
           showSubResults: true,
           showImages: false,
           resetStyles: false,

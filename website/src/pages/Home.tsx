@@ -1,4 +1,5 @@
 import { type CSSProperties, type KeyboardEvent, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { docIndex } from 'virtual:docs'
 import { site } from 'virtual:site'
 import { snippets } from 'virtual:snippets'
 import { Icon } from '../components/Icon'
@@ -40,6 +41,15 @@ const STAGE_PACKAGES = [
 ]
 
 const WORKFLOW_SLUGS = ['editor', 'formats', 'templates'] as const
+
+const MIGRATE_GUIDES = [
+  { slug: 'from-unity', label: 'Unity' },
+  { slug: 'from-unreal', label: 'Unreal Engine' },
+  { slug: 'from-godot', label: 'Godot' },
+  { slug: 'from-ebitengine', label: 'Ebitengine' },
+] as const
+
+const DOC_SLUGS = new Set(docIndex.en.map((d) => d.slug))
 
 export function Home() {
   const lang = useLang()
@@ -272,18 +282,11 @@ export function Home() {
           <span>{home.requirements}</span>
           <span>
             {home.migrate}
-            <LocaleLink page="doc" slug="from-unity" lang={lang}>
-              Unity
-            </LocaleLink>
-            <LocaleLink page="doc" slug="from-unreal" lang={lang}>
-              Unreal Engine
-            </LocaleLink>
-            <LocaleLink page="doc" slug="from-godot" lang={lang}>
-              Godot
-            </LocaleLink>
-            <LocaleLink page="doc" slug="from-ebitengine" lang={lang}>
-              Ebitengine
-            </LocaleLink>
+            {MIGRATE_GUIDES.filter((g) => DOC_SLUGS.has(g.slug)).map((g) => (
+              <LocaleLink key={g.slug} page="doc" slug={g.slug} lang={lang}>
+                {g.label}
+              </LocaleLink>
+            ))}
           </span>
         </div>
       </section>
