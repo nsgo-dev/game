@@ -65,7 +65,7 @@ return core.View{
 | `-` | 将 `TimeScale` 减半，下限 1/8 |
 | `Shift+=`（即 `+` 键） | 将 `TimeScale` 翻倍，上限 4 |
 
-通过 `Options.PauseKey`、`StepKey`、`SlowerKey` 和 `FasterKey` 可以重绑任意一个。按键会等待循环被包装：在 `WrapLoop` 之前挂载的浮层不会占用游戏的任何按键，且循环运行中单步键不会排入任何更新。面板会显示 `Paused` 或 `Running` 及当前缩放，并提供 `Pause`/`Resume`、`Step`、`Slower`、`Faster` 按钮，触摸屏或鼠标可驱动同样的控制；面板其余部分会把按压透传给游戏。
+通过 `Options.PauseKey`、`StepKey`、`SlowerKey` 和 `FasterKey` 可以重绑任意一个。按键会等待循环被包装：在 `WrapLoop` 之前挂载的浮层不会占用游戏的任何按键，且循环运行中单步键不会排入任何更新。没有 Pause/Break 键的键盘（例如大多数笔记本键盘）以及部分 Mac 上作为媒体键的 `F10`，改用面板按钮或控制台命令。面板会显示 `Paused` 或 `Running` 及当前缩放，并提供 `Pause`/`Resume`、`Step`、`Slower`、`Faster` 按钮，触摸屏或鼠标可驱动同样的控制；面板其余部分会把按压透传给游戏。
 
 控制台通过同一个 `WrapLoop` 获得 `pause`、`step`、`timescale` 内建命令：
 

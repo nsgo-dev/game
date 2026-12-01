@@ -65,7 +65,7 @@ return core.View{
 | `-` | Halve `TimeScale`, down to 1/8 |
 | `Shift+=` (the `+` key) | Double `TimeScale`, up to 4 |
 
-Pass `Options.PauseKey`, `StepKey`, `SlowerKey` and `FasterKey` to rebind any of them. The keys wait for a wrapped loop: an overlay mounted before `WrapLoop` takes none of the game's keys, and the step key never queues a step while the loop runs. The panel shows `Paused` or `Running` with the current scale and carries `Pause`/`Resume`, `Step`, `Slower` and `Faster` buttons, so a touch screen or the mouse drives the same controls; its rest accepts presses through to the game.
+Pass `Options.PauseKey`, `StepKey`, `SlowerKey` and `FasterKey` to rebind any of them. The keys wait for a wrapped loop: an overlay mounted before `WrapLoop` takes none of the game's keys, and the step key never queues a step while the loop runs. Keyboards without a Pause/Break key, such as most laptop keyboards, and the `F10` media key on some Macs use the panel buttons or the console commands instead. The panel shows `Paused` or `Running` with the current scale and carries `Pause`/`Resume`, `Step`, `Slower` and `Faster` buttons, so a touch screen or the mouse drives the same controls; its rest accepts presses through to the game.
 
 The console gets `pause`, `step` and `timescale` built-ins from the same `WrapLoop`:
 
