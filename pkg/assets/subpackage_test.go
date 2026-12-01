@@ -292,6 +292,10 @@ func TestSubpackageConcurrentGroupsDeduplicateAndCancelOnlyLastWaiter(t *testing
 	mgr.LoadGroup("level2", func(err error) { done2 <- err })
 
 	<-started
+	// Each group's ensure runs on its own goroutine, so wait until both have joined the shared call (the host's 0.4 progress reaches a group only through a registered listener) before releasing level1; otherwise level1 can be the only waiter, its release cancels the call, and level2 starts a second load.
+	sharedProgress := 0.4 * assets.DefaultSubpackageProgressWeight
+	waitProgressAtLeast(t, app, mgr.Group("level1"), sharedProgress)
+	waitProgressAtLeast(t, app, mgr.Group("level2"), sharedProgress)
 	// Releasing level1 while level2 is still waiting must not cancel the shared subpackage load.
 	mgr.ReleaseGroup("level1")
 	close(releaseHost)
