@@ -230,7 +230,8 @@ func TestRoomSnapshotsStaySortedWhileTheAuthoritativeTickRuns(t *testing.T) {
 			}
 			for i := 1; i < len(st.Players); i++ {
 				if st.Players[i-1].ID >= st.Players[i].ID {
-					t.Fatalf("room players are not strictly sorted: %+v", st.Players)
+					t.Errorf("room players are not strictly sorted: %+v", st.Players)
+					return
 				}
 			}
 		}
