@@ -13,3 +13,7 @@ BuiltScreen now exports visible widget descriptions as core.CanvasNode values in
 ## Consequences
 
 Canvas games can publish screen-reader nodes and forward accessibility actions without a second widget walk. The helper covers the built-in label, button, toggle, slider, and progress widgets; custom widgets remain application-defined.
+
+## Alternatives considered
+
+Keeping per-game screen-reader traversal was rejected because it duplicates widget roles, bounds, and activation semantics and routinely omits non-button widgets. Adding native views for every canvas widget was rejected because it changes the rendering/input model of canvas games.
