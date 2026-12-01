@@ -526,6 +526,19 @@ type goListPkg struct {
 	}
 }
 
+func runGoList(args ...string) ([]byte, error) {
+	cmd := exec.Command("go", append([]string{"list"}, args...)...)
+	out, err := cmd.Output()
+	if err != nil {
+		var ee *exec.ExitError
+		if errors.As(err, &ee) && len(ee.Stderr) > 0 {
+			return nil, fmt.Errorf("go list %s: %w: %s", strings.Join(args, " "), err, strings.TrimSpace(string(ee.Stderr)))
+		}
+		return nil, fmt.Errorf("go list %s: %w", strings.Join(args, " "), err)
+	}
+	return out, nil
+}
+
 func newDocExportLoader() (*docExportLoader, error) {
 	l := &docExportLoader{
 		exports:     map[string]string{},
@@ -541,10 +554,9 @@ func newDocExportLoader() (*docExportLoader, error) {
 	// current as packages are added. Subpackages under pkg/pixelfx/ are skipped
 	// from global auto-import because their short names (status, fire, ui, ...)
 	// collide with common game variables; pages that use them import them explicitly.
-	cmd := exec.Command("go", "list", "-json", ".", "./pkg/...")
-	out, err := cmd.Output()
+	out, err := runGoList("-json", ".", "./pkg/...")
 	if err != nil {
-		return nil, fmt.Errorf("go list module packages: %w", err)
+		return nil, fmt.Errorf("list module packages: %w", err)
 	}
 	counts := map[string]int{}
 	candidates := map[string]string{}
@@ -607,11 +619,10 @@ func (l *docExportLoader) ensureExports(paths []string) error {
 	slices.Sort(missing)
 	missing = slices.Compact(missing)
 
-	args := append([]string{"list", "-e", "-export", "-json", "-deps"}, missing...)
-	cmd := exec.Command("go", args...)
-	out, err := cmd.Output()
+	args := append([]string{"-e", "-export", "-json", "-deps"}, missing...)
+	out, err := runGoList(args...)
 	if err != nil {
-		return fmt.Errorf("go list -export -json -deps: %w", err)
+		return fmt.Errorf("load export data: %w", err)
 	}
 
 	l.mu.Lock()
@@ -946,8 +957,17 @@ func checkDocPage(loader *docExportLoader, page string, content []byte) ([]strin
 			continue // genuinely unparseable pseudo-code / signature excerpt
 		}
 		combined := make([]parsedDocBlock, 0, len(normalParsed)+1)
-		combined = append(combined, normalParsed...)
-		combined = append(combined, pb)
+		inserted := false
+		for _, np := range normalParsed {
+			if !inserted && pb.block.startLine < np.block.startLine {
+				combined = append(combined, pb)
+				inserted = true
+			}
+			combined = append(combined, np)
+		}
+		if !inserted {
+			combined = append(combined, pb)
+		}
 		exSrc, exMap, exImports := assembleDocPackage(page, combined, loader.moduleTable)
 		if err := loader.ensureExports(exImports); err != nil {
 			return nil, err
@@ -1037,7 +1057,7 @@ func normalizeGoBlockForParity(code string) string {
 func TestDocGoSamplesTypeCheck(t *testing.T) {
 	loader := getDocExportLoader(t)
 
-	pages, err := filepath.Glob("docs/en/*.md")
+	pages, err := filepath.Glob(filepath.Join("docs", "en", "*.md"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1092,14 +1112,14 @@ func TestDocGoSamplesTypeCheck(t *testing.T) {
 // non-import UI strings), so a fix to an English sample cannot leave a broken
 // translation behind.
 func TestDocGoSamplesZhMatchEn(t *testing.T) {
-	enPages, err := filepath.Glob("docs/en/*.md")
+	enPages, err := filepath.Glob(filepath.Join("docs", "en", "*.md"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	slices.Sort(enPages)
 	for _, enPath := range enPages {
 		name := filepath.Base(enPath)
-		zhPath := filepath.Join("docs/zh", name)
+		zhPath := filepath.Join("docs", "zh", name)
 
 		enData, err := os.ReadFile(enPath)
 		if err != nil {
@@ -1107,7 +1127,7 @@ func TestDocGoSamplesZhMatchEn(t *testing.T) {
 		}
 		zhData, err := os.ReadFile(zhPath)
 		if err != nil {
-			t.Errorf("missing Chinese page %s for %s: %v", zhPath, enPath, err)
+			t.Errorf("missing Chinese page %s for %s: %v", filepath.ToSlash(zhPath), filepath.ToSlash(enPath), err)
 			continue
 		}
 

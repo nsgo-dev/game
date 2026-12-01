@@ -4,4 +4,4 @@
 
 ### Fixed
 
-- `docs`: fix stale and shadowing Go samples in `small-downloads.md`, `netplay.md`, `tween.md`, `pathfind.md`, `render3d.md`, `editor.md`, `navbake3d.md`, `dialogue.md`, `expr.md`, `modding.md`, and `zh/testing.md` caught by the new documentation type-checker (#1563).
+- `docs`: fix stale and shadowing Go samples in `netplay.md`, `tween.md`, `pathfind.md`, `render3d.md`, `editor.md`, `navbake3d.md`, `dialogue.md`, `expr.md`, `modding.md`, and `zh/testing.md` caught by the new documentation type-checker (#1563).
