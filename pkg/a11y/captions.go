@@ -434,8 +434,9 @@ type CaptionTrack struct {
 // MaxVisible set to DefaultMaxVisibleCaptions (4).
 func NewCaptionTrack(cx *core.Scope) *CaptionTrack {
 	return &CaptionTrack{
-		MaxVisible: DefaultMaxVisibleCaptions,
-		rev:        core.NewSignal(cx, uint64(0)),
+		MaxVisible:   DefaultMaxVisibleCaptions,
+		rev:          core.NewSignal(cx, uint64(0)),
+		indicatorRev: core.NewSignal(cx, uint64(0)),
 	}
 }
 
@@ -628,10 +629,14 @@ func (t *CaptionTrack) Update(dt time.Duration) {
 	}
 	kept := t.captions[:0]
 	expired := false
+	hasIndicator := false
 	for _, c := range t.captions {
 		c.Remaining -= dt
 		if c.Remaining > 0 {
 			kept = append(kept, c)
+			if c.Kind == CaptionImportant || c.Kind == CaptionSFX {
+				hasIndicator = true
+			}
 		} else {
 			expired = true
 		}
@@ -642,7 +647,7 @@ func (t *CaptionTrack) Update(dt time.Duration) {
 	t.captions = kept
 	if expired {
 		t.bump()
-	} else if t.indicatorRev != nil && len(t.captions) > 0 {
+	} else if t.indicatorRev != nil && hasIndicator {
 		t.bumpIndicator()
 	}
 }

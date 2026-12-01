@@ -107,7 +107,7 @@ func SoundIndicatorView(cx *core.Scope, track *CaptionTrack, opts SoundIndicator
 // of width x height points. Important directional captions are always drawn (subject to Assist's
 // caption toggles); SFX captions are also drawn when opts.IncludeSFX is true.
 func DrawSoundIndicators(d *core.Drawing, width, height float32, captions []Caption, opts SoundIndicatorStyle) {
-	if d == nil || width <= 0 || height <= 0 || len(captions) == 0 {
+	if d == nil || !(width > 0) || !(height > 0) || math.IsInf(float64(width), 0) || math.IsInf(float64(height), 0) || len(captions) == 0 {
 		return
 	}
 
@@ -140,22 +140,22 @@ func DrawSoundIndicators(d *core.Drawing, width, height float32, captions []Capt
 		ringFrac = defaultSoundIndicatorRingFraction
 	}
 	minThick := opts.MinThickness
-	if minThick <= 0 || math.IsNaN(float64(minThick)) {
+	if minThick <= 0 || math.IsNaN(float64(minThick)) || math.IsInf(float64(minThick), 0) {
 		minThick = defaultSoundIndicatorMinThickness
 	}
 	maxThick := opts.MaxThickness
-	if maxThick <= 0 || math.IsNaN(float64(maxThick)) {
+	if maxThick <= 0 || math.IsNaN(float64(maxThick)) || math.IsInf(float64(maxThick), 0) {
 		maxThick = defaultSoundIndicatorMaxThickness
 	}
 	if maxThick < minThick {
 		maxThick = minThick
 	}
 	minSweep := opts.MinSweep
-	if minSweep <= 0 || math.IsNaN(float64(minSweep)) {
+	if minSweep <= 0 || math.IsNaN(float64(minSweep)) || math.IsInf(float64(minSweep), 0) {
 		minSweep = defaultSoundIndicatorMinSweep
 	}
 	maxSweep := opts.MaxSweep
-	if maxSweep <= 0 || math.IsNaN(float64(maxSweep)) {
+	if maxSweep <= 0 || math.IsNaN(float64(maxSweep)) || math.IsInf(float64(maxSweep), 0) {
 		maxSweep = defaultSoundIndicatorMaxSweep
 	}
 	if maxSweep < minSweep {

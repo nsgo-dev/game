@@ -376,7 +376,7 @@ type Effect struct {
 	// reported to the mixer's caption handler (Mixer.SetCaptionHandler) whenever this effect plays.
 	Caption Caption
 	m       *Mixer
-	sound    *audio.Sound
+	sound   *audio.Sound
 	// live are the active non-fading playbacks that have not ended, oldest first.
 	live []*playback
 	// caption and captionLabel are the optional callback SetCaption installs for positional plays.

@@ -8,6 +8,8 @@ import (
 	"github.com/nsgo-dev/game/pkg/math2d"
 	"github.com/nsgo-dev/game/pkg/sound"
 	"github.com/nsgo-dev/nsgo/audio"
+	"github.com/nsgo-dev/nsgo/core"
+	"github.com/nsgo-dev/nsgo/nsgotest"
 )
 
 type captionCall struct {
@@ -167,5 +169,55 @@ func TestMixerCaptionHandlerReports2D3DAndCueMetadata(t *testing.T) {
 	}
 	if len(events) != 1 || events[0].Caption.Key != "sfx.step" || !(events[0].Pan < 0) {
 		t.Fatalf("cue caption events = %+v, want 1 left event with sfx.step", events)
+	}
+}
+
+func TestMixerCueSetCaptionUpdatesAndClearsOwnedEffects(t *testing.T) {
+	var (
+		mixer *sound.Mixer
+		cue   *sound.Cue
+	)
+	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
+		mixer = sound.NewMixer(cx, "sound")
+		audio.LoadSound(cx, audio.Source{URI: clickURI}, func(s *audio.Sound, err error) {
+			if err != nil {
+				t.Errorf("load click: %v", err)
+				return
+			}
+			cue = mixer.Cue("effects", 4, 1, sound.CueOptions{
+				Caption: sound.Caption{Key: "sfx.old", Kind: sound.CaptionSFX},
+			}, s)
+		})
+		return core.View{}
+	}, nsgotest.Environment(playsAudio), func(a *nsgotest.App) {
+		a.AudioDurations = map[string]time.Duration{clickURI: 100 * time.Millisecond}
+	})
+	app.Settle()
+
+	var events []sound.CaptionEvent
+	mixer.SetCaptionHandler(func(ev sound.CaptionEvent) {
+		events = append(events, ev)
+	})
+
+	if _, ok := cue.Play(); !ok {
+		t.Fatal("initial cue.Play failed")
+	}
+	cue.SetCaption(sound.Caption{Key: "sfx.new", Kind: sound.CaptionImportant})
+	if _, ok := cue.Play(); !ok {
+		t.Fatal("updated cue.Play failed")
+	}
+	cue.SetCaption(sound.Caption{})
+	if _, ok := cue.Play(); !ok {
+		t.Fatal("cleared cue.Play failed")
+	}
+
+	if len(events) != 2 {
+		t.Fatalf("got %d caption events, want 2: %+v", len(events), events)
+	}
+	if events[0].Caption.Key != "sfx.old" || events[0].Caption.Kind != sound.CaptionSFX {
+		t.Errorf("events[0] = %+v, want sfx.old / sfx", events[0])
+	}
+	if events[1].Caption.Key != "sfx.new" || events[1].Caption.Kind != sound.CaptionImportant {
+		t.Errorf("events[1] = %+v, want sfx.new / important", events[1])
 	}
 }

@@ -173,6 +173,26 @@ func TestSoundIndicatorRespectsReduceMotionAndHighContrast(t *testing.T) {
 	if px := countNonBackground(hcImg, 0, 0, w/2, h, bg); px == 0 {
 		t.Fatal("HighContrast sound indicator drew 0 pixels")
 	}
+
+	// Non-finite viewport or style values are guarded cleanly without panicking.
+	nan := float32(math.NaN())
+	inf := float32(math.Inf(1))
+	d := core.NewDrawing(nil)
+	a11y.DrawSoundIndicators(d, nan, h, fresh, a11y.SoundIndicatorStyle{})
+	a11y.DrawSoundIndicators(d, w, inf, fresh, a11y.SoundIndicatorStyle{})
+	if len(d.Ops) != 0 {
+		t.Fatalf("non-finite viewport emitted %d draw ops, want 0", len(d.Ops))
+	}
+	a11y.DrawSoundIndicators(d, w, h, fresh, a11y.SoundIndicatorStyle{
+		RingFraction: nan,
+		MinThickness: inf,
+		MaxThickness: inf,
+		MinSweep:     inf,
+		MaxSweep:     nan,
+	})
+	if len(d.Ops) == 0 {
+		t.Fatal("expected fallback defaults when style fields are NaN/Inf")
+	}
 }
 
 func TestSoundIndicatorViewMountsAndReactsToCaptionTrack(t *testing.T) {

@@ -3,6 +3,7 @@ package sound
 import (
 	"math"
 	"math/bits"
+	"strings"
 
 	"github.com/nsgo-dev/nsgo/audio"
 )
@@ -285,6 +286,7 @@ type Cue struct {
 	concurrency    string
 	priority       int
 	caption        Caption
+	ownedEffects   []*Effect
 
 	seed      uint64
 	rng       xoshiro256ss
@@ -444,12 +446,16 @@ func (c *Cue) Caption() Caption {
 	return c.caption
 }
 
-// SetCaption updates the accessibility caption metadata attached to c.
+// SetCaption updates the accessibility caption metadata attached to c, including any
+// Effects created internally by Mixer.Cue.
 func (c *Cue) SetCaption(caption Caption) {
 	if c == nil {
 		return
 	}
 	c.caption = caption
+	for _, eff := range c.ownedEffects {
+		eff.Caption = caption
+	}
 }
 
 // Pick deterministically selects the next clip according to the cue's repeat window and weights,
@@ -578,7 +584,7 @@ func (c *Cue) mergePlayOptions(effect *Effect, opts PlayOptions) PlayOptions {
 	if !opts.HasPriority && opts.Priority == 0 && (effect == nil || effect.Priority == 0) && c.priority != 0 {
 		opts.Priority = c.priority
 	}
-	if opts.Caption.Key == "" && (effect == nil || effect.Caption.Key == "") && c.caption.Key != "" {
+	if strings.TrimSpace(opts.Caption.Key) == "" && (effect == nil || strings.TrimSpace(effect.Caption.Key) == "") && strings.TrimSpace(c.caption.Key) != "" {
 		opts.Caption = c.caption
 	}
 	return opts
@@ -636,6 +642,7 @@ func (c *Cue) Stop() {
 func (m *Mixer) Cue(group string, limit int, seed uint64, opts CueOptions, sounds ...*audio.Sound) *Cue {
 	clips := make([]Clip, 0, len(opts.Clips)+len(sounds))
 	clips = append(clips, opts.Clips...)
+	owned := make([]*Effect, 0, len(sounds))
 	for _, s := range sounds {
 		if s == nil {
 			continue
@@ -644,10 +651,13 @@ func (m *Mixer) Cue(group string, limit int, seed uint64, opts CueOptions, sound
 		eff.Concurrency = opts.Concurrency
 		eff.Priority = opts.Priority
 		eff.Caption = opts.Caption
+		owned = append(owned, eff)
 		clips = append(clips, EffectClip(eff))
 	}
 	opts.Clips = clips
-	return NewCue(seed, opts)
+	cue := NewCue(seed, opts)
+	cue.ownedEffects = owned
+	return cue
 }
 
 // PlayCue plays the next variant of cue through its Mixer Effect.

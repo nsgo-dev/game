@@ -110,15 +110,15 @@ func (e *CaptionEmitter) EmitSound(ev sound.CaptionEvent) uint64 {
 	if key == "" {
 		return 0
 	}
+	text := e.resolveKey(key)
+	if strings.TrimSpace(text) == "" {
+		return 0
+	}
 	interval := e.MinInterval
 	if ev.Caption.MinInterval > 0 {
 		interval = ev.Caption.MinInterval
 	}
 	if !e.allow(key, interval) {
-		return 0
-	}
-	text := e.resolveKey(key)
-	if strings.TrimSpace(text) == "" {
 		return 0
 	}
 	return e.Track.Show(Caption{
