@@ -59,7 +59,7 @@ none:
 
 当项目根目录存在 `tags.yaml`（或在 `game.yaml` 中配置了 `tags.file`）时：
 
-- `game check` 会校验注册表，并检查物品目录（`items[].tags`）、卡牌棋盘（`slots[].accepts`）、表现提示（`cues[].tag`）、属性效果（`effects[].grantTags`、`effects[].immuneTo`）和独立标签查询文件中使用的所有标签；未声明的标签会以文件、行号、`loaderr` 字段路径和最接近名称建议报错。
+- `game check` 会校验注册表，并检查物品目录（`items[].tags`）、卡牌棋盘（`slots[].accepts`）、表现提示（`cues[].tag`）、属性效果（`effects[].tags`、`effects[].grantTags`、`effects[].require`、`effects[].ongoing`、`effects[].immuneTo`）、技能集（`abilities[].tags`、`abilities[].requires`、`abilities[].blockedBy`、`abilities[].cancels`）和独立标签查询文件中使用的所有标签；未声明的标签会以文件、行号、`loaderr` 字段路径和最接近名称建议报错。
 - `game mv -tag <old> <new>` 在标签注册表与各类 gameplay YAML 文件中原地重命名标签（当 `<old>` 是父前缀时一并重命名其所有子标签），保留原有注释和格式。
 
 ## 在玩法包中的接入

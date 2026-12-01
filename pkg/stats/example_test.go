@@ -8,5 +8,5 @@ import (
 
 func Example() {
 	fmt.Println(stats.CurrentVersion)
-	// Output: 1
+	// Output: 2
 }

@@ -143,11 +143,13 @@ func (c *Caster) commitRestore(p *preparedCaster) {
 		s.charges, s.cooldown, s.recharge = a.Charges, a.Cooldown, a.Recharge
 	}
 	c.active, c.phase, c.elapsed = p.active, p.phase, p.elapsed
+	c.activeTarget = nil
 }
 
 func (c *Caster) resetState() {
 	c.step = 0
 	c.active, c.phase, c.elapsed = -1, PhaseIdle, 0
+	c.activeTarget = nil
 	for i := range c.slots {
 		s := &c.slots[i]
 		s.charges = s.maxCharges

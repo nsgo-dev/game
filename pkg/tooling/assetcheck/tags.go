@@ -5,6 +5,7 @@ import (
 	"path"
 	"slices"
 
+	"github.com/nsgo-dev/game/pkg/ability"
 	"github.com/nsgo-dev/game/pkg/cards"
 	"github.com/nsgo-dev/game/pkg/cues"
 	"github.com/nsgo-dev/game/pkg/inventory"
@@ -201,11 +202,60 @@ func (c *checker) checkYAMLFileTags(p string, pt *projectTags) {
 			return
 		}
 		for i, eff := range sf.Effects {
-			for j, tag := range eff.GrantTags {
-				checkTag(loaderr.Path("effects", i, "grantTags", j), tag)
+			ePath := loaderr.Path("effects", i)
+			for j, tag := range eff.Tags {
+				checkTag(loaderr.Join(ePath, "tags", j), tag)
 			}
-			for j, tag := range eff.ImmuneTo {
-				checkTag(loaderr.Path("effects", i, "immuneTo", j), tag)
+			for j, tag := range eff.GrantTags {
+				checkTag(loaderr.Join(ePath, "grantTags", j), tag)
+			}
+			if eff.Require != nil {
+				eff.Require.WalkTags(func(sub, tag string) {
+					checkTag(loaderr.Join(ePath, "require", sub), tag)
+				})
+			}
+			if eff.Ongoing != nil {
+				eff.Ongoing.WalkTags(func(sub, tag string) {
+					checkTag(loaderr.Join(ePath, "ongoing", sub), tag)
+				})
+			}
+			if eff.ImmuneTo != nil {
+				if sf.Version == stats.MinVersion {
+					for j, term := range eff.ImmuneTo.Any {
+						checkTag(loaderr.Join(ePath, "immuneTo", j), term.Tag)
+					}
+				} else {
+					eff.ImmuneTo.WalkTags(func(sub, tag string) {
+						checkTag(loaderr.Join(ePath, "immuneTo", sub), tag)
+					})
+				}
+			}
+		}
+
+	case keys["version"] && keys["abilities"] && keysSubsetOf(keys, "version", "abilities"):
+		as, err := ability.Parse(data)
+		if err != nil {
+			return
+		}
+		for i, ab := range as.Abilities {
+			aPath := loaderr.Path("abilities", i)
+			for j, tag := range ab.Tags {
+				checkTag(loaderr.Join(aPath, "tags", j), tag)
+			}
+			if ab.Requires != nil {
+				ab.Requires.WalkTags(func(sub, tag string) {
+					checkTag(loaderr.Join(aPath, "requires", sub), tag)
+				})
+			}
+			if ab.BlockedBy != nil {
+				ab.BlockedBy.WalkTags(func(sub, tag string) {
+					checkTag(loaderr.Join(aPath, "blockedBy", sub), tag)
+				})
+			}
+			if ab.Cancels != nil {
+				ab.Cancels.WalkTags(func(sub, tag string) {
+					checkTag(loaderr.Join(aPath, "cancels", sub), tag)
+				})
 			}
 		}
 

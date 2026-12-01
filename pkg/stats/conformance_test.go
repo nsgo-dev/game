@@ -9,9 +9,10 @@ import (
 
 func TestFormatConformance(t *testing.T) {
 	formattest.Run(t, formattest.Format[*stats.File]{
-		Decode: stats.Parse,
-		Encode: stats.Encode,
-		Files:  []string{"testdata/*.yaml"},
-		Doc:    "stats",
+		Decode:     stats.Parse,
+		Encode:     stats.Encode,
+		Files:      []string{"testdata/*.yaml"},
+		MaxVersion: stats.CurrentVersion,
+		Doc:        "stats",
 	})
 }

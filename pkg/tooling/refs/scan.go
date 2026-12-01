@@ -111,12 +111,16 @@ const (
 	FieldCardSlotAccept = "card slot accepts tag"
 	// FieldCueTag is a gameplay tag bound to a presentation cue.
 	FieldCueTag = "cue tag"
+	// FieldEffectTag is a gameplay tag identifying a stats effect.
+	FieldEffectTag = "effect tag"
 	// FieldEffectGrantTag is a gameplay tag granted by a stats effect.
 	FieldEffectGrantTag = "effect grant tag"
 	// FieldEffectImmuneTag is a gameplay tag a stats effect grants immunity to.
 	FieldEffectImmuneTag = "effect immune tag"
+	// FieldAbilityTag is a gameplay tag on an ability definition.
+	FieldAbilityTag = "ability tag"
 	// FieldTagQuery is a gameplay tag referenced inside a tag query YAML document.
-	FieldTagQuery         = "tag query"
+	FieldTagQuery = "tag query"
 	FieldTerrainHeightmap = "terrain heightmap"
 	FieldTerrainSplatMap  = "terrain splat map"
 	FieldTerrainWeightMap = "terrain weight map"

@@ -1,6 +1,6 @@
 # stats
 
-`game/stats` keeps an entity's gameplay stats: named base values changed by additive, multiplicative and override modifiers that come from sources such as equipment and buffs. Values are recomputed the moment anything changes, and timed modifiers count fixed steps, so a buff that lasts 300 steps ends on exactly the 300th.
+`game/stats` keeps an entity's gameplay stats and deterministic gameplay effects: named base values changed by additive, multiplicative and override modifiers, instant and periodic base changes, stacking rules, granted gameplay tags, immunity, ongoing suppression and chance rolls. Values are recomputed the moment anything changes, and every timer counts fixed steps so pauses, replays and rollback stay exact.
 
 ```go
 import "github.com/nsgo-dev/game/pkg/stats"
@@ -12,7 +12,7 @@ A `Sheet` holds one entity's stats in the order they were defined:
 
 ```go
 hero, err := stats.NewSheet(
-	stats.Def{Name: "health", Base: 100, Min: stats.Float(0)},
+	stats.Def{Name: "health", Base: 100, Min: stats.Float(0), Max: stats.Float(100)},
 	stats.Def{Name: "attack", Base: 12},
 	stats.Def{Name: "speed", Base: 5, Min: stats.Float(0), Max: stats.Float(20)},
 )
@@ -56,7 +56,7 @@ hero.Add("equip:ring", stats.Modifier{Stat: "attack", Op: stats.OpMul, Value: 1.
 hero.Value("attack") // (14 + 8) × 1.5 = 33
 
 hero.Remove(sword)               // one modifier by its ID
-hero.RemoveSource("equip:ring")  // every modifier from a source
+hero.RemoveSource("equip:ring")  // every modifier and effect from a source
 hero.Clear()                     // all of them
 ```
 
@@ -74,27 +74,74 @@ loop := &game.Loop{Rate: 60, Update: func(dt time.Duration) {
 }}
 ```
 
-Because time is counted in steps rather than durations, a paused loop pauses every buff, and a replay ends them on the same step. `Remaining(id)` returns how many steps a modifier has left (0 for one without a limit). `Steps` returns how many times `Step` has run.
+Because time is counted in steps rather than durations, a paused loop pauses every buff and periodic effect, and a replay ends them on the same step. `Remaining(id)` returns how many steps a modifier has left (0 for one without a limit). `Steps` returns how many times `Step` has run.
 
-## Effects
+## Gameplay effects
 
-An `Effect` is a named group of modifiers applied together, such as an item's bonuses or a buff that touches several stats. Its `Steps` (0 for no limit) applies to all of its modifiers:
+An `Effect` is data describing an instant, timed or infinite change applied from a source:
 
-```go
-berserk := stats.Effect{Name: "berserk", Steps: 300, Modifiers: []stats.Modifier{
-	{Stat: "attack", Op: stats.OpMul, Value: 1.5},
-	{Stat: "speed", Op: stats.OpAdd, Value: 2},
-}}
-ids, err := hero.Apply("buff:berserk", berserk)
-```
-
-`Apply` adds all of the effect's modifiers or none of them. Applying an effect again stacks a second copy; to refresh a buff's duration instead, call `Refresh` with its source:
+- **Instant (`kind: instant`)**: modifies stat base values once (clamped to each stat's `min`/`max` when set) and does not remain on the sheet. `Apply` returns a unique monotonic `EffectHandle` for cue deduplication.
+- **Timed (`kind: timed`, `steps > 0`)** and **infinite (`kind: infinite`)**: stay on the sheet until they expire or are removed via `RemoveEffect`, `RemoveEffectsByTag`, `RemoveSource` or `Clear`.
+  - Without `period`, they add modifiers scaled by the stack count (`add` multiplies by stacks, `mul` multiplies `stacks` times, `override` stays constant), so removing or expiring them restores the stat exactly.
+  - With `period > 0`, each periodic tick modifies stat base values (scaled by stacks). Set `tickOnApply: true` to run an immediate tick on application as well.
 
 ```go
-hero.Refresh("buff:berserk", berserk) // a full 300 steps again
+poison := stats.Effect{
+	Name:      "poison",
+	Kind:      stats.EffectTimed,
+	Steps:     300, // 5s at 60 Hz
+	Period:    60,  // 1s period -> 5 ticks total
+	GrantTags: []string{"status.debuff.poison"},
+	Stacking: &stats.Stacking{
+		Limit:     3,
+		By:        stats.StackBySource,
+		OnReapply: stats.ReapplyRefresh,
+		Period:    stats.PeriodKeep,
+		OnExpire:  stats.ExpireOne,
+	},
+	Modifiers: []stats.Modifier{{Stat: "health", Op: stats.OpAdd, Value: -5}},
+}
+handle, err := target.Apply("hero-1", poison)
 ```
 
-`Refresh` removes every modifier from the source and applies the effect in their place as one change, so `OnChange` sees only the net difference, never the buff ending and starting again. Calling `RemoveSource` and then `Apply` does the same in two changes, and listeners see the value drop back to the unbuffed one in between.
+`Apply` checks rules in a fixed deterministic order before applying:
+
+1. **Validation**: returns a Go error without mutating the sheet.
+2. **Immunity (`immuneTo`)**: if any active non-suppressed effect's `immuneTo` tag query matches the incoming effect's `tags` or `grantTags`, the effect is refused (`RefuseImmune`).
+3. **Require (`require`)**: checked once on application against the target sheet's active tags; if false, refused (`RefuseRequirement`).
+4. **Stacking limit (`stacking.limit`)**: if the active stack or instance cap is already reached, refused (`RefuseStackLimit`).
+5. **Chance (`chance`)**: drawn from `Sheet.Random` (`*random.Stream`) only after immunity, require and stacking pass, so refused applications never perturb the random stream.
+
+Refused applications emit `EventEffectRefused` and return `(0, nil)`.
+
+### Stacking policies
+
+When `stacking` is set on a timed or infinite effect:
+
+- `by`: `target` (default) merges applications of the same effect name across all sources; `source` keeps an independent stack count per `(effect name, source)`.
+- `limit`: maximum stack count (or maximum separate instances when `onReapply: separate`). Overflow is refused with `EventEffectRefused` (`RefuseStackLimit`).
+- `onReapply`: `refresh` (default, resets duration to `steps`), `extend` (adds `steps`), `keep` (leaves remaining duration unchanged), or `separate` (creates independent instances up to `limit`).
+- `period`: `keep` (default, preserves current countdown) or `reset` (resets countdown to `period`) on merged reapply.
+- `onExpire`: `all` (default, expires every stack at once) or `one` (drops one stack and resets duration to `steps` until the last stack expires).
+
+When `stacking` is omitted, each `Apply` adds an independent copy (matching version 1 behavior); `Refresh(source, effect)` replaces every modifier and effect from `source` in one atomic recompute.
+
+### Per-step order and suppression
+
+`Sheet.Step` advances every timed modifier and gameplay effect in one documented order:
+
+1. **Expire**: decrement remaining steps. A periodic tick due on the expiry step fires (when not suppressed and `ongoing` holds) before the effect expires or drops one stack (`onExpire: one`), so a 300-step poison with a 60-step period deals exactly 5 ticks.
+2. **Evaluate `ongoing`**: suppress effects whose `ongoing` tag query became false (detaching modifiers, removing `grantTags` and immunity, and holding the period while duration keeps counting down) and resume suppressed effects whose `ongoing` query became true (setting the next tick a full `period` away so toggling a requirement cannot farm ticks).
+3. **Tick periods**: advance remaining active non-suppressed periodic effects and apply scaled modifiers to stat base values.
+4. **Recompute**: flush dirty stats in definition order (`OnChange`), then deliver queued effect hooks and `OnEffect` events.
+
+### Tags, hooks, events, cues and snapshots
+
+- **Tags**: `Sheet.AddTag`, `Sheet.RemoveTag`, `Sheet.HasTag` and `Sheet.ActiveTags` manage explicit and effect-granted tags with hierarchical matching (`status.debuff.poison` matches `status.debuff`). Bind `Sheet.Tags` to a `*tags.Container` to mirror all sheet tags and active `grantTags` into a shared [tags](tags.md) container.
+- **Events**: `Sheet.OnEffect` receives `EffectEvent` values for `EventEffectApplied`, `EventEffectTicked`, `EventEffectStacked`, `EventEffectSuppressed`, `EventEffectResumed`, `EventEffectExpired` and `EventEffectRefused`.
+- **Go hooks**: keep the YAML schema small and attach custom Go behavior per effect name with `Sheet.SetEffectHook(effectName, fn)`.
+- **Cues and rollback**: `EffectEvent.CueEvents(target)` produces [`cues.Event`](cues.md) values keyed by `(effect handle, step)` so rollback re-simulation does not replay one-shot hit flashes; call `player.Reconcile(sheet.ActiveCues(target), sheet.Steps())` after rollback to keep active loops playing without restarting.
+- **Snapshots**: `Sheet.Snapshot` and `Sheet.Restore` (and `Sheet.SavePart` for `save.Game`) capture bases, standalone modifiers, active effects (handles, stacks, remaining steps, period timers, tick counts, suppression), explicit tags, counters and `Sheet.Random` state.
 
 ## Change notifications
 
@@ -112,14 +159,15 @@ A stat whose modifiers changed but whose value did not is not reported. `OnChang
 
 ## Stats files
 
-Stat definitions and effects are written in a versioned YAML file, so designers can tune numbers in review:
+Stat definitions and effects are written in a versioned YAML file (`version: 1` or `version: 2`), so designers can tune numbers in review:
 
 ```yaml
-version: 1
+version: 2
 stats:
   - name: health
     base: 100
     min: 0
+    max: 100
   - name: attack
     base: 12
   - name: speed
@@ -127,55 +175,76 @@ stats:
     min: 0
     max: 20
 effects:
-  - name: iron-sword
+  - name: fireball-hit
+    kind: instant
+    tags:
+      - element.fire
     modifiers:
-      - stat: attack
+      - stat: health
         op: add
-        value: 8
-  - name: berserk
+        value: -25
+  - name: poison
+    kind: timed
     steps: 300
+    period: 60
+    chance: 0.75
+    grantTags:
+      - status.debuff.poison
+    require:
+      none:
+        - status.dead
+    ongoing:
+      none:
+        - status.cleanse
+    stacking:
+      limit: 3
+      by: source
+      onReapply: refresh
+      period: keep
+      onExpire: one
     modifiers:
-      - stat: attack
-        op: mul
-        value: 1.5
-      - stat: speed
+      - stat: health
         op: add
-        value: 2
-  - name: frozen
-    steps: 90
-    modifiers:
-      - stat: speed
-        op: override
-        value: 0
-        priority: 10
+        value: -5
+  - name: fire-ward
+    kind: timed
+    steps: 180
+    grantTags:
+      - status.buff.fire-ward
+    immuneTo:
+      any:
+        - element.fire
+        - status.debuff.burn
 ```
 
 ```go
 file, err := stats.Parse(data)
 hero, err := file.NewSheet()
-sword, _ := file.Effect("iron-sword")
-hero.Apply("equip:weapon", sword)
+poison, _ := file.Effect("poison")
+hero.Apply("spider", poison)
 ```
 
-`Parse` refuses unknown fields, a missing or different `version`, trailing documents, duplicate or empty names, non-finite numbers, `min` above `max`, negative `steps`, effects without modifiers, unknown ops and modifiers on undefined stats. `Encode` writes the fields in a fixed order with 2-space indentation and keeps lists in their given order, so parsing and encoding an encoded file reproduces it byte for byte.
+`Parse` loads both version 1 (with flat `immuneTo` lists) and version 2 (with full gameplay effect rules and tag queries), refusing unknown fields, unsupported versions, trailing documents, duplicate or empty names, invalid tag names or queries, non-finite numbers, `min` above `max`, negative `steps` or `period`, invalid `kind`/`steps`/`period`/`tickOnApply`/`stacking`/`chance` combinations, unknown ops and modifiers on undefined stats. `Encode` writes fields in a fixed order with 2-space indentation so parsing and encoding reproduces an encoded file byte for byte.
 
 | Field | Type | Meaning |
 | --- | --- | --- |
-| `version` | int | Schema version, `1` |
+| `version` | int | Schema version, `1` or `2` |
 | `stats[].name` | string | Unique stat name |
 | `stats[].base` | number | Value before modifiers |
-| `stats[].min`, `stats[].max` | number, optional | Bounds applied after modifiers |
+| `stats[].min`, `stats[].max` | number, optional | Bounds applied after modifiers and base mutations |
 | `effects[].name` | string | Unique effect name |
-| `effects[].steps` | int, optional | Fixed steps the effect lasts, 0 or absent for no limit |
-| `effects[].kind` | `instant`, `timed` or `infinite`, optional | How the game applies the effect |
-| `effects[].period` | int, optional | Fixed steps between runs of the game's periodic hook |
-| `effects[].grantTags` | list of strings, optional | Gameplay tags the game grants while the effect is active |
-| `effects[].immuneTo` | list of strings, optional | Gameplay tags whose effects the game refuses while this one is active |
+| `effects[].kind` | `instant`, `timed` or `infinite`, optional | Duration policy (when omitted, `steps > 0` is timed and `0` is infinite) |
+| `effects[].steps` | int, optional | Fixed steps a timed effect lasts (`> 0` for `timed`, `0` for `instant`/`infinite`) |
+| `effects[].period` | int, optional | Fixed steps between periodic base-value ticks (`0` for non-periodic) |
+| `effects[].tickOnApply` | bool, optional (v2) | Run one periodic tick immediately on apply (`period > 0` required) |
+| `effects[].chance` | number in `[0, 1]`, optional (v2) | Probability rolled from `Sheet.Random` after immunity, require and stacking |
+| `effects[].tags` | list of tags, optional (v2) | Gameplay tags identifying the effect itself (matched by `immuneTo` and cues) |
+| `effects[].grantTags` | list of tags, optional | Gameplay tags granted to the sheet while active and not suppressed |
+| `effects[].require` | tag query, optional (v2) | `{all, any, none}` tag query checked once on apply |
+| `effects[].ongoing` | tag query, optional (v2) | `{all, any, none}` tag query checked each step; false suppresses the effect |
+| `effects[].immuneTo` | tag query (v2) or tag list (v1), optional | Incoming effects matching this query are refused while active |
+| `effects[].stacking` | mapping, optional (v2) | `{limit, by, onReapply, period, onExpire}` stacking rules |
 | `effects[].modifiers[].stat` | string | A stat defined above |
 | `effects[].modifiers[].op` | `add`, `mul` or `override` | How it changes the stat |
 | `effects[].modifiers[].value` | number | The amount, factor or override value |
 | `effects[].modifiers[].priority` | int, optional | Override priority, highest wins |
-
-## Effect application metadata
-
-Stats effects accept `kind: instant|timed|infinite`, a non-negative fixed-step `period`, and optional `grantTags`/`immuneTo` metadata. A `timed` effect needs `steps` above 0, `instant` and `infinite` effects may not set `steps`, an `instant` effect may not set `period`, and each tag list holds non-empty names once. `Sheet` does not read these fields: `Apply` still adds the modifiers for `steps`, and a gameplay system uses the validated metadata to apply periodic and immunity rules deterministically. Effects without `kind` load as before.

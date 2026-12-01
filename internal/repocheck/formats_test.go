@@ -133,6 +133,7 @@ var codeFormats = map[string]codeFormat{
 // formatVersions maps each exported constant whose name ends in "Version" and that holds an integer, as "<package>.<name>", to the entry of the File Formats page for the format whose version it is, or to "" for one notFormatVersions explains. A versioned format the page lacks is found this way even when its package already has an entry for another format.
 var formatVersions = map[string]string{
 	"ability.CurrentVersion":                        "ability",
+	"ability.MinVersion":                            "ability",
 	"cues.CurrentVersion":                           "cues",
 	"online/accounts.ConfigVersion":                 "online/accounts",
 	"online/admin.OperatorsVersion":                 "online/admin",
@@ -269,6 +270,7 @@ var formatVersions = map[string]string{
 	"skeletal.FormatVersion":                        "skeletal",
 	"statedump.FormatVersion":                       "statedump",
 	"stats.CurrentVersion":                          "stats",
+	"stats.MinVersion":                              "stats",
 	"tags.Version":                                  "tags",
 	"tilemap.ChunkFormatVersion":                    "tilemap#chunk",
 	"tilemap.TilesetFormatVersion":                  "tilemap#tileset",

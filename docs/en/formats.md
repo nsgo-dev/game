@@ -1630,18 +1630,36 @@ rows:
 
 | Files | Version | Read and written by | Fields |
 | --- | --- | --- | --- |
-| Any `.yaml` file the game loads, such as `hero.yaml` | `version: 1` | `stats.Parse`, `stats.Encode` | [stats](stats.md) |
+| Any `.yaml` file the game loads, such as `hero.yaml` | `version: 1` or `2` | `stats.Parse`, `stats.Encode` | [stats](stats.md) |
 
 ```yaml
-version: 1
+version: 2
 stats:
   - name: health
     base: 100
     min: 0
+    max: 100
   - name: attack
     base: 12
 effects:
+  - name: poison
+    kind: timed
+    steps: 300
+    period: 60
+    grantTags:
+      - status.debuff.poison
+    stacking:
+      limit: 3
+      by: source
+      onReapply: refresh
+      period: keep
+      onExpire: one
+    modifiers:
+      - stat: health
+        op: add
+        value: -5
   - name: berserk
+    kind: timed
     steps: 300
     modifiers:
       - stat: attack
@@ -1674,10 +1692,10 @@ tags:
 
 | Files | Version | Read and written by | Fields |
 | --- | --- | --- | --- |
-| Any `.yaml` file the game loads, such as `hero.abilities.yaml` | `version: 1` | `ability.Parse`, `ability.Encode` | [ability](ability.md) |
+| Any `.yaml` file the game loads, such as `hero.abilities.yaml` | `version: 1` or `2` | `ability.Parse`, `ability.Encode` | [ability](ability.md) |
 
 ```yaml
-version: 1
+version: 2
 abilities:
   - id: fireball
     name: ability.fireball
@@ -1687,12 +1705,28 @@ abilities:
         amount: 20
     cooldown: 2s
     castTime: 500ms
-    conditions: [grounded, '!silenced']
+    tags: [ability.spell, ability.fire]
+    requires:
+      all:
+        - status.grounded
+    blockedBy:
+      any:
+        - status.debuff.stun
+        - status.debuff.silence
+    effects:
+      - effect: burn
+        to: target
+      - effect: haste
+        to: self
   - id: dash
     action: dash
     cooldown: 250ms
     charges: 3
     recharge: 4s
+    tags: [ability.movement]
+    cancels:
+      any:
+        - ability.spell
 ```
 
 <!-- format: cues -->

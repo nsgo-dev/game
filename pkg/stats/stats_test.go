@@ -11,6 +11,7 @@ import (
 
 	"github.com/nsgo-dev/game"
 	"github.com/nsgo-dev/game/pkg/stats"
+	"github.com/nsgo-dev/game/pkg/tags"
 	"github.com/nsgo-dev/nsgo/core"
 	"github.com/nsgo-dev/nsgo/nsgotest"
 )
@@ -195,8 +196,8 @@ func TestSourcesAndRemoval(t *testing.T) {
 	}
 
 	mods := s.Modifiers()
-	if len(mods) != 3 || mods[0].ID != sword[0] || mods[1].ID != sword[1] || mods[2].ID != ring || mods[2].Source != "equip:ring" {
-		t.Fatalf("Modifiers = %+v", mods)
+	if sword == 0 || len(mods) != 3 || mods[0].Source != "equip:weapon" || mods[1].Source != "equip:weapon" || mods[2].ID != ring || mods[2].Source != "equip:ring" {
+		t.Fatalf("handle=%d Modifiers = %+v", sword, mods)
 	}
 
 	if n := s.RemoveSource("equip:weapon"); n != 2 {
@@ -506,7 +507,7 @@ func TestParseRefusesInvalidFiles(t *testing.T) {
 	cases := map[string]string{
 		"empty":           "",
 		"no version":      "stats: []\n",
-		"future version":  "version: 2\nstats: []\n",
+		"future version":  "version: 3\nstats: []\n",
 		"unknown field":   "version: 1\nstats:\n  - name: a\n    base: 1\n    color: red\n",
 		"unknown root":    "version: 1\nstats: []\nextra: 1\n",
 		"duplicate stat":  "version: 1\nstats:\n  - name: a\n    base: 1\n  - name: a\n    base: 2\n",
@@ -579,18 +580,30 @@ func TestEffectKindAndPeriodValidation(t *testing.T) {
 }
 
 func TestEffectKindMustAgreeWithStepsAndTags(t *testing.T) {
-	base := func(e stats.Effect) *stats.File {
+	baseV1 := func(e stats.Effect) *stats.File {
 		e.Name = "burn"
 		e.Modifiers = []stats.Modifier{{Stat: "hp", Op: stats.OpAdd, Value: -1}}
-		return &stats.File{Version: stats.CurrentVersion, Stats: []stats.Def{{Name: "hp", Base: 10}}, Effects: []stats.Effect{e}}
+		return &stats.File{Version: stats.MinVersion, Stats: []stats.Def{{Name: "hp", Base: 10}}, Effects: []stats.Effect{e}}
 	}
-	for _, ok := range []stats.Effect{{Kind: "timed", Steps: 3}, {Kind: "infinite", Period: 2}, {Kind: "instant"}, {GrantTags: []string{"status.burning"}, ImmuneTo: []string{"status.wet"}}} {
-		if err := stats.Validate(base(ok)); err != nil {
+	for _, ok := range []stats.Effect{
+		{Kind: stats.EffectTimed, Steps: 3},
+		{Kind: stats.EffectInfinite, Period: 2},
+		{Kind: stats.EffectInstant},
+		{GrantTags: []string{"status.burning"}, ImmuneTo: &tags.QueryDoc{Any: []tags.QueryTerm{tags.TagTerm("status.wet")}}},
+	} {
+		if err := stats.Validate(baseV1(ok)); err != nil {
 			t.Errorf("Validate(%+v) = %v", ok, err)
 		}
 	}
-	for _, bad := range []stats.Effect{{Kind: "timed"}, {Kind: "infinite", Steps: 3}, {Kind: "instant", Steps: 1}, {Kind: "instant", Period: 2}, {GrantTags: []string{""}}, {ImmuneTo: []string{"status.wet", "status.wet"}}} {
-		if err := stats.Validate(base(bad)); err == nil {
+	for _, bad := range []stats.Effect{
+		{Kind: stats.EffectTimed},
+		{Kind: stats.EffectInfinite, Steps: 3},
+		{Kind: stats.EffectInstant, Steps: 1},
+		{Kind: stats.EffectInstant, Period: 2},
+		{GrantTags: []string{""}},
+		{ImmuneTo: &tags.QueryDoc{Any: []tags.QueryTerm{tags.TagTerm("status.wet"), tags.TagTerm("status.wet")}}},
+	} {
+		if err := stats.Validate(baseV1(bad)); err == nil {
 			t.Errorf("Validate(%+v) accepted it", bad)
 		}
 	}

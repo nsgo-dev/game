@@ -5,6 +5,10 @@ import (
 	"math"
 	"math/bits"
 	"time"
+
+	"github.com/nsgo-dev/game/internal/tagmatch"
+	"github.com/nsgo-dev/game/pkg/stats"
+	"github.com/nsgo-dev/game/pkg/tags"
 )
 
 // MaxRate is the highest step rate NewCaster accepts, in steps a second.
@@ -61,13 +65,15 @@ const (
 	ReasonCooldown
 	// ReasonNoCharges means every charge of the ability is spent.
 	ReasonNoCharges
-	// ReasonCondition means one of the ability's conditions does not hold.
+	// ReasonCondition means one of the ability's version 1 conditions or version 2 requires tag query does not hold.
 	ReasonCondition
 	// ReasonCost means a resource the ability costs is short.
 	ReasonCost
+	// ReasonBlocked means the ability's blockedBy tag query matched the caster's or active ability's tags.
+	ReasonBlocked
 )
 
-var reasonNames = [...]string{"ok", "unknown", "busy", "cooldown", "no charges", "condition", "cost"}
+var reasonNames = [...]string{"ok", "unknown", "busy", "cooldown", "no charges", "condition", "cost", "blocked"}
 
 // String returns a short lower-case name for r.
 func (r Reason) String() string {
@@ -83,15 +89,15 @@ type EventKind uint8
 const (
 	// EventStarted is sent when an ability is activated and starts casting. An ability with no cast time sends it on the same step as EventActivated.
 	EventStarted EventKind = iota + 1
-	// EventActivated is sent when an ability's cast completes and it takes effect: its costs are spent, a charge is used and its cooldown starts. This is where a game applies the ability's effect.
+	// EventActivated is sent when an ability's cast completes and it takes effect: its costs are spent, a charge is used, its cooldown starts and its declared stats effects are applied.
 	EventActivated
 	// EventChannelTick is sent each TickInterval of a channel; Event.Tick counts the ticks from 1.
 	EventChannelTick
 	// EventChannelEnded is sent when a channel runs its full ChannelTime.
 	EventChannelEnded
-	// EventCanceled is sent when Caster.Cancel stops a cast or channel, or a TriggerHold ability's action is released.
+	// EventCanceled is sent when Caster.Cancel stops a cast or channel, a TriggerHold ability's action is released, or another ability's Cancels query cancels it.
 	EventCanceled
-	// EventInterrupted is sent when a cast or channel stops because a condition no longer holds (Event.Reason is ReasonCondition) or a cost is no longer affordable when the cast completes (ReasonCost).
+	// EventInterrupted is sent when a cast or channel stops because a condition/requires no longer holds (ReasonCondition), blockedBy matched (ReasonBlocked), or a cost is no longer affordable when the cast completes (ReasonCost).
 	EventInterrupted
 	// EventCooldownEnded is sent on the step an ability's cooldown reaches zero.
 	EventCooldownEnded
@@ -137,7 +143,7 @@ type Status struct {
 	Elapsed, PhaseTotal int
 }
 
-// Ready reports whether the ability is idle with a charge and no cooldown. It does not check conditions, costs or whether another ability is busy; Caster.CanActivate does.
+// Ready reports whether the ability is idle with a charge and no cooldown. It does not check conditions, tags, costs or whether another ability is busy; Caster.CanActivate does.
 func (s Status) Ready() bool {
 	return s.Phase == PhaseIdle && s.Charges > 0 && s.Cooldown == 0
 }
@@ -153,6 +159,11 @@ type slot struct {
 	hold       bool
 	costs      []Cost
 	conditions []condition
+	tags       []string
+	requires   *tags.QueryDoc
+	blockedBy  *tags.QueryDoc
+	cancels    *tags.QueryDoc
+	effects    []EffectRef
 	group      int
 
 	maxCharges    int
@@ -175,18 +186,31 @@ type slot struct {
 type Caster struct {
 	// Resources pays ability costs. When nil, an ability with costs cannot be activated.
 	Resources Resources
-	// Condition reports whether a named condition holds, such as "grounded" or "stunned". When nil, every condition is false, so an ability that needs one cannot be activated and an ability that needs "!name" can.
+	// Condition reports whether a version 1 named condition holds, such as "grounded" or "stunned". When nil, every condition is false, so an ability that needs one cannot be activated and an ability that needs "!name" can.
 	Condition func(name string) bool
-	// OnEvent, when set, receives every Event in the order it happened. It may call the Caster's methods, including TryActivate and Cancel; events those cause follow the current one. Events that happened before a Reset or Restore called from OnEvent are still delivered, and when that call is made during Update, Update goes on to read input against the reset or restored state.
+	// Sheet is the caster's own stats.Sheet. Version 2 tag queries (Requires, BlockedBy) read
+	// active tags from Sheet, and effects with to: self are applied to Sheet on activation.
+	Sheet *stats.Sheet
+	// Tags is an optional standalone tag container read alongside Sheet for version 2 tag queries.
+	Tags *tags.Container
+	// Effects is the stats.File holding named effects applied when a version 2 ability activates.
+	Effects *stats.File
+	// Source identifies this caster as the source passed to stats.Sheet.Apply (for stacking by: source).
+	// When empty, "ability:" + abilityID is used.
+	Source string
+	// OnEvent, when set, receives every Event in the order it happened. It may call the Caster's methods, including TryActivate, TryActivateOn and Cancel; events those cause follow the current one. Events that happened before a Reset or Restore called from OnEvent are still delivered, and when that call is made during Update, Update goes on to read input against the reset or restored state.
 	OnEvent func(Event)
+	// OnEffectApplied, when set, is called after each declared EffectRef of an activated ability is applied to its target sheet.
+	OnEffectApplied func(abilityID string, ref EffectRef, target *stats.Sheet, handle stats.EffectHandle, err error)
 
-	rate    int
-	step    uint64
-	slots   []slot
-	index   map[string]int
-	active  int
-	phase   Phase
-	elapsed int
+	rate         int
+	step         uint64
+	slots        []slot
+	index        map[string]int
+	active       int
+	phase        Phase
+	elapsed      int
+	activeTarget *stats.Sheet
 
 	groupDone []bool
 	queue     []Event
@@ -222,6 +246,15 @@ func NewCaster(set *Set, rate int) (*Caster, error) {
 		for _, cond := range d.Conditions {
 			name, neg := splitCondition(cond)
 			s.conditions = append(s.conditions, condition{name: name, negated: neg})
+		}
+		if len(d.Tags) > 0 {
+			s.tags = append([]string(nil), d.Tags...)
+		}
+		s.requires = cloneQueryDoc(d.Requires)
+		s.blockedBy = cloneQueryDoc(d.BlockedBy)
+		s.cancels = cloneQueryDoc(d.Cancels)
+		if len(d.Effects) > 0 {
+			s.effects = append([]EffectRef(nil), d.Effects...)
 		}
 		s.group = -1
 		if d.Action != "" {
@@ -285,9 +318,15 @@ func (c *Caster) Duration(steps int) time.Duration {
 	return time.Duration(secs*int64(time.Second) + rem*int64(time.Second)/int64(c.rate))
 }
 
+// SetTarget sets or updates the target stats.Sheet for the currently active ability cast
+// (for example when restoring a mid-cast State during rollback).
+func (c *Caster) SetTarget(target *stats.Sheet) {
+	c.activeTarget = target
+}
+
 // Update advances the Caster by one fixed step.
 //
-// In order, it: counts the step; advances every ability's cooldown and recharge, in set order; advances the active cast or channel, interrupting it if a condition no longer holds, canceling a TriggerHold ability whose action is no longer held, and completing a cast or ending a channel whose time is up; then, when in is not nil, tries each ability whose action was just pressed (TriggerPress) or is held (TriggerHold), in set order, activating at most one ability per action. So an ability whose cooldown ends on a step can be activated again on that same step.
+// In order, it: counts the step; advances every ability's cooldown and recharge, in set order; advances the active cast or channel, interrupting it if blockedBy matches or a condition/requires no longer holds, canceling a TriggerHold ability whose action is no longer held, and completing a cast or ending a channel whose time is up; then, when in is not nil, tries each ability whose action was just pressed (TriggerPress) or is held (TriggerHold), in set order, activating at most one ability per action. So an ability whose cooldown ends on a step can be activated again on that same step.
 func (c *Caster) Update(in Actions) {
 	c.step++
 	for i := range c.slots {
@@ -328,7 +367,7 @@ func (c *Caster) Update(in Actions) {
 		} else {
 			want = in.JustPressed(s.action)
 		}
-		if want && c.activate(i) == ReasonOK {
+		if want && c.activate(i, nil) == ReasonOK {
 			c.groupDone[s.group] = true
 		}
 	}
@@ -343,7 +382,12 @@ func (c *Caster) advanceActive(in Actions) {
 		c.emit(Event{Kind: EventCanceled, Ability: s.id})
 		return
 	}
-	if !c.conditionsHold(s) {
+	if c.isBlocked(s, false) {
+		c.stop()
+		c.emit(Event{Kind: EventInterrupted, Ability: s.id, Reason: ReasonBlocked})
+		return
+	}
+	if !c.conditionsHold(s, false) {
 		c.stop()
 		c.emit(Event{Kind: EventInterrupted, Ability: s.id, Reason: ReasonCondition})
 		return
@@ -365,7 +409,7 @@ func (c *Caster) advanceActive(in Actions) {
 	}
 }
 
-// complete spends the active ability's costs and a charge, starts its cooldown and moves it to channeling or idle.
+// complete spends the active ability's costs and a charge, starts its cooldown, applies its declared effects, and moves it to channeling or idle.
 func (c *Caster) complete(i int) {
 	s := &c.slots[i]
 	if !c.affordable(s) {
@@ -383,22 +427,58 @@ func (c *Caster) complete(i int) {
 		s.charges--
 	}
 	s.cooldown = s.cooldownSteps
+	target := c.activeTarget
 	if s.channelSteps > 0 {
 		c.phase = PhaseChanneling
 		c.elapsed = 0
 	} else {
 		c.stop()
 	}
+	c.applyEffects(s, target)
 	c.emit(Event{Kind: EventActivated, Ability: s.id})
+}
+
+func (c *Caster) applyEffects(s *slot, target *stats.Sheet) {
+	if len(s.effects) == 0 || c.Effects == nil {
+		return
+	}
+	source := c.Source
+	if source == "" {
+		source = "ability:" + s.id
+	}
+	for _, ref := range s.effects {
+		var dst *stats.Sheet
+		switch ref.To {
+		case TargetSelf:
+			dst = c.Sheet
+		case TargetOther:
+			dst = target
+		}
+		if dst == nil {
+			continue
+		}
+		eff, ok := c.Effects.Effect(ref.Effect)
+		if !ok {
+			if c.OnEffectApplied != nil {
+				c.OnEffectApplied(s.id, ref, dst, 0, fmt.Errorf("ability: effect %q not found in stats file", ref.Effect))
+			}
+			continue
+		}
+		handle, err := dst.Apply(source, eff)
+		if c.OnEffectApplied != nil {
+			c.OnEffectApplied(s.id, ref, dst, handle, err)
+		}
+	}
 }
 
 func (c *Caster) stop() {
 	c.active = -1
 	c.phase = PhaseIdle
 	c.elapsed = 0
+	c.activeTarget = nil
 }
 
-// CanActivate reports whether TryActivate(id) would activate the ability now, and if not, the first reason it would not, checked in this order: ReasonUnknown, ReasonBusy, ReasonCooldown, ReasonNoCharges, ReasonCondition, ReasonCost. It changes nothing.
+// CanActivate reports whether TryActivate(id) would activate the ability now, and if not, the first reason it would not, checked in this order: ReasonUnknown, ReasonBusy, ReasonCooldown, ReasonNoCharges, ReasonBlocked, ReasonCondition, ReasonCost. It changes nothing.
 func (c *Caster) CanActivate(id string) Reason {
 	i, ok := c.index[id]
 	if !ok {
@@ -409,14 +489,21 @@ func (c *Caster) CanActivate(id string) Reason {
 
 func (c *Caster) check(i int) Reason {
 	s := &c.slots[i]
+	canceling := false
+	if c.active >= 0 {
+		if !c.canCancelActive(s, i) {
+			return ReasonBusy
+		}
+		canceling = true
+	}
 	switch {
-	case c.active >= 0:
-		return ReasonBusy
 	case s.cooldown > 0:
 		return ReasonCooldown
 	case s.charges <= 0:
 		return ReasonNoCharges
-	case !c.conditionsHold(s):
+	case c.isBlocked(s, c.active >= 0):
+		return ReasonBlocked
+	case !c.conditionsHold(s, c.active >= 0 && !canceling):
 		return ReasonCondition
 	case !c.affordable(s):
 		return ReasonCost
@@ -424,25 +511,36 @@ func (c *Caster) check(i int) Reason {
 	return ReasonOK
 }
 
-// TryActivate activates the ability id if CanActivate allows it, and returns the reason it did not otherwise. An activated ability starts casting; one with no cast time takes effect at once, before TryActivate returns, spending its costs and a charge and starting its cooldown.
+// TryActivate activates the ability id if CanActivate allows it, and returns the reason it did not otherwise. An activated ability starts casting; one with no cast time takes effect at once, before TryActivate returns, spending its costs and a charge, starting its cooldown and applying any to: self effects.
 func (c *Caster) TryActivate(id string) Reason {
+	return c.TryActivateOn(id, nil)
+}
+
+// TryActivateOn activates the ability id targeting target (for effects with to: target) if CanActivate allows it, and returns the reason it did not otherwise. If another ability is active and id's Cancels query matches the active ability's Tags, the active ability is canceled first.
+func (c *Caster) TryActivateOn(id string, target *stats.Sheet) Reason {
 	i, ok := c.index[id]
 	if !ok {
 		return ReasonUnknown
 	}
-	r := c.activate(i)
+	r := c.activate(i, target)
 	c.flush()
 	return r
 }
 
-func (c *Caster) activate(i int) Reason {
+func (c *Caster) activate(i int, target *stats.Sheet) Reason {
 	if r := c.check(i); r != ReasonOK {
 		return r
+	}
+	if c.active >= 0 {
+		prevID := c.slots[c.active].id
+		c.stop()
+		c.emit(Event{Kind: EventCanceled, Ability: prevID})
 	}
 	s := &c.slots[i]
 	c.active = i
 	c.phase = PhaseCasting
 	c.elapsed = 0
+	c.activeTarget = target
 	c.emit(Event{Kind: EventStarted, Ability: s.id})
 	if s.castSteps == 0 {
 		c.complete(i)
@@ -509,10 +607,131 @@ func (c *Caster) Reset() {
 	}
 }
 
-func (c *Caster) conditionsHold(s *slot) bool {
+func (c *Caster) canCancelActive(s *slot, idx int) bool {
+	if c.active < 0 || c.active == idx || s.cancels == nil {
+		return false
+	}
+	activeTags := c.slots[c.active].tags
+	return matchTagsQuery(s.cancels, activeTags)
+}
+
+func (c *Caster) isBlocked(s *slot, includeActive bool) bool {
+	if s.blockedBy == nil {
+		return false
+	}
+	return c.matchCasterQuery(s.blockedBy, includeActive)
+}
+
+func (c *Caster) conditionsHold(s *slot, includeActive bool) bool {
 	for _, cond := range s.conditions {
 		holds := c.Condition != nil && c.Condition(cond.name)
 		if holds == cond.negated {
+			return false
+		}
+	}
+	if s.requires != nil && !c.matchCasterQuery(s.requires, includeActive) {
+		return false
+	}
+	return true
+}
+
+func (c *Caster) hasCasterTag(tag string, includeActive bool) bool {
+	if c.Sheet != nil && c.Sheet.HasTag(tag) {
+		return true
+	}
+	if c.Tags != nil {
+		if reg := c.Tags.Registry(); reg != nil {
+			if t, ok := reg.Lookup(tag); ok && c.Tags.Has(t) {
+				return true
+			}
+		}
+	}
+	if includeActive && c.active >= 0 {
+		if tagmatch.HasTag(c.slots[c.active].tags, tag) {
+			return true
+		}
+	}
+	return false
+}
+
+func (c *Caster) matchCasterQuery(doc *tags.QueryDoc, includeActive bool) bool {
+	if doc == nil {
+		return true
+	}
+	for _, t := range doc.All {
+		if t.Query != nil {
+			if !c.matchCasterQuery(t.Query, includeActive) {
+				return false
+			}
+		} else if !c.hasCasterTag(t.Tag, includeActive) {
+			return false
+		}
+	}
+	if len(doc.Any) > 0 {
+		ok := false
+		for _, t := range doc.Any {
+			if t.Query != nil {
+				if c.matchCasterQuery(t.Query, includeActive) {
+					ok = true
+					break
+				}
+			} else if c.hasCasterTag(t.Tag, includeActive) {
+				ok = true
+				break
+			}
+		}
+		if !ok {
+			return false
+		}
+	}
+	for _, t := range doc.None {
+		if t.Query != nil {
+			if c.matchCasterQuery(t.Query, includeActive) {
+				return false
+			}
+		} else if c.hasCasterTag(t.Tag, includeActive) {
+			return false
+		}
+	}
+	return true
+}
+
+func matchTagsQuery(doc *tags.QueryDoc, held []string) bool {
+	if doc == nil {
+		return true
+	}
+	for _, t := range doc.All {
+		if t.Query != nil {
+			if !matchTagsQuery(t.Query, held) {
+				return false
+			}
+		} else if !tagmatch.HasTag(held, t.Tag) {
+			return false
+		}
+	}
+	if len(doc.Any) > 0 {
+		ok := false
+		for _, t := range doc.Any {
+			if t.Query != nil {
+				if matchTagsQuery(t.Query, held) {
+					ok = true
+					break
+				}
+			} else if tagmatch.HasTag(held, t.Tag) {
+				ok = true
+				break
+			}
+		}
+		if !ok {
+			return false
+		}
+	}
+	for _, t := range doc.None {
+		if t.Query != nil {
+			if matchTagsQuery(t.Query, held) {
+				return false
+			}
+		} else if tagmatch.HasTag(held, t.Tag) {
 			return false
 		}
 	}

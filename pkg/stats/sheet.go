@@ -5,6 +5,9 @@ import (
 	"fmt"
 	"math"
 	"slices"
+
+	"github.com/nsgo-dev/game/pkg/random"
+	"github.com/nsgo-dev/game/pkg/tags"
 )
 
 var (
@@ -18,6 +21,8 @@ var (
 	ErrInvalidValue = errors.New("stats: value is not finite")
 	// ErrInvalidSteps is returned for a negative step count.
 	ErrInvalidSteps = errors.New("stats: negative steps")
+	// ErrNoRandomStream is returned when applying an effect with 0 < Chance < 1 on a Sheet with a nil Random stream.
+	ErrNoRandomStream = errors.New("stats: effect chance requires Sheet.Random")
 )
 
 // ID identifies one modifier on a sheet. IDs start at 1 and are never reused by the same sheet, so the zero ID names no modifier.
@@ -43,12 +48,25 @@ type Change struct {
 	Old, New float64
 }
 
-// Sheet holds one entity's stats and the modifiers on them.
+type tagCount struct {
+	name  string
+	count int
+}
+
+// Sheet holds one entity's stats, modifiers, active gameplay effects and tags.
 //
-// Every method that changes a base value or a modifier recomputes the stats it touched before returning and calls OnChange once for each one whose value changed, in definition order. OnChange may itself change the sheet; those changes are recomputed and reported before the outer call returns. A Sheet is not safe for concurrent use.
+// Every method that changes a base value, modifier or effect recomputes the stats it touched before returning and calls OnChange once for each one whose value changed, in definition order. OnChange and OnEffect may themselves change the sheet; those changes are recomputed and reported before the outer call returns. A Sheet is not safe for concurrent use.
 type Sheet struct {
 	// OnChange, when set, is called with each stat whose value changed.
 	OnChange func(Change)
+	// OnEffect, when set, receives every gameplay effect lifecycle event in deterministic order.
+	OnEffect func(EffectEvent)
+	// Tags, when set, is a shared gameplay tag container bound to a tags.Registry. Tags added to
+	// the sheet and GrantTags of active non-suppressed effects are mirrored into Tags, and tag
+	// queries evaluate against both the sheet's own tags and any tags held in Tags.
+	Tags *tags.Container
+	// Random is the deterministic random stream used to roll Effect.Chance.
+	Random *random.Stream
 
 	stats  []*stat
 	byName map[string]*stat
@@ -56,8 +74,16 @@ type Sheet struct {
 	nextID ID
 	steps  uint64
 
-	dirty    bool
-	flushing bool
+	effects      []*effectInstance
+	nextHandle   EffectHandle
+	explicitTags []tagCount
+	grantedTags  []tagCount
+	hooks        map[string]EffectHook
+
+	dirty          bool
+	flushing       bool
+	effectQueue    []EffectEvent
+	flushingEvents bool
 }
 
 type stat struct {
@@ -69,11 +95,12 @@ type stat struct {
 }
 
 type entry struct {
-	id        ID
-	source    string
-	mod       Modifier
-	remaining int
-	stat      *stat
+	id           ID
+	source       string
+	mod          Modifier
+	remaining    int
+	stat         *stat
+	effectHandle EffectHandle
 }
 
 // NewSheet returns a sheet holding the given stats at their base values, in the given order.
@@ -175,36 +202,9 @@ func (s *Sheet) AddTimed(source string, m Modifier, steps int) (ID, error) {
 	if err != nil {
 		return 0, err
 	}
-	id := s.add(st, source, m, steps)
+	id := s.add(st, source, m, steps, 0).id
 	s.flush()
 	return id, nil
-}
-
-// Apply adds every modifier of e from source, lasting e.Steps, and returns their IDs in the effect's order. It adds none of them when any is invalid.
-//
-// Applying an effect again stacks a second copy; to refresh a buff instead, use Refresh.
-func (s *Sheet) Apply(source string, e Effect) ([]ID, error) {
-	targets, err := s.checkEffect(e)
-	if err != nil {
-		return nil, err
-	}
-	ids := s.addEffect(targets, source, e)
-	s.flush()
-	return ids, nil
-}
-
-// Refresh removes every modifier added from source and applies e from source in their place, as one change: OnChange reports only each stat's value before the old modifiers left and after the new ones arrived, never the value in between. It returns the new modifiers' IDs in the effect's order. When any of e's modifiers is invalid it changes nothing.
-//
-// Refresh restarts a buff's duration without the listeners seeing the buff end and begin again.
-func (s *Sheet) Refresh(source string, e Effect) ([]ID, error) {
-	targets, err := s.checkEffect(e)
-	if err != nil {
-		return nil, err
-	}
-	s.detachWhere(func(o *entry) bool { return o.source == source })
-	ids := s.addEffect(targets, source, e)
-	s.flush()
-	return ids, nil
 }
 
 // Remove removes the modifier with the given ID and reports whether it was on the sheet.
@@ -213,32 +213,40 @@ func (s *Sheet) Remove(id ID) bool {
 	if i < 0 {
 		return false
 	}
-	s.detach(s.mods[i])
+	e := s.mods[i]
+	if e.effectHandle != 0 {
+		for _, inst := range s.effects {
+			if inst.handle == e.effectHandle {
+				inst.entries = slices.DeleteFunc(inst.entries, func(o *entry) bool { return o == e })
+				break
+			}
+		}
+	}
+	s.detach(e)
 	s.mods = slices.Delete(s.mods, i, i+1)
 	s.flush()
 	return true
 }
 
-// RemoveSource removes every modifier added from source, such as all of an unequipped item's bonuses, and returns how many it removed.
+// RemoveSource removes every modifier and active gameplay effect added from source, such as all of an unequipped item's bonuses, and returns how many modifiers it removed.
 func (s *Sheet) RemoveSource(source string) int {
-	return s.removeWhere(func(e *entry) bool { return e.source == source })
+	n := s.detachWhere(func(e *entry) bool { return e.source == source })
+	removedEffects := s.detachEffectsWhere(func(inst *effectInstance) bool { return inst.source == source })
+	if n > 0 || removedEffects > 0 {
+		s.flush()
+		s.flushEffectEvents()
+	}
+	return n
 }
 
-// Clear removes every modifier, leaving the stats at their base values.
+// Clear removes every modifier and active gameplay effect, leaving the stats at their base values.
 func (s *Sheet) Clear() {
-	s.removeWhere(func(*entry) bool { return true })
-}
-
-// Step advances timed modifiers by one fixed step and removes those whose last step this was. Call it once from each game.Loop Update.
-func (s *Sheet) Step() {
-	s.steps++
-	s.removeWhere(func(e *entry) bool {
-		if e.remaining == 0 {
-			return false
-		}
-		e.remaining--
-		return e.remaining == 0
-	})
+	n := s.detachWhere(func(*entry) bool { return true })
+	removedEffects := s.detachEffectsWhere(func(*effectInstance) bool { return true })
+	if n > 0 || removedEffects > 0 {
+		s.flush()
+		s.flushEffectEvents()
+	}
 }
 
 // Steps returns how many times Step has been called.
@@ -282,33 +290,13 @@ func (s *Sheet) check(m Modifier, steps int) (*stat, error) {
 	return st, nil
 }
 
-func (s *Sheet) checkEffect(e Effect) ([]*stat, error) {
-	targets := make([]*stat, len(e.Modifiers))
-	for i, m := range e.Modifiers {
-		st, err := s.check(m, e.Steps)
-		if err != nil {
-			return nil, fmt.Errorf("stats: effect %q: modifiers[%d]: %w", e.Name, i, err)
-		}
-		targets[i] = st
-	}
-	return targets, nil
-}
-
-func (s *Sheet) addEffect(targets []*stat, source string, e Effect) []ID {
-	ids := make([]ID, len(e.Modifiers))
-	for i, m := range e.Modifiers {
-		ids[i] = s.add(targets[i], source, m, e.Steps)
-	}
-	return ids
-}
-
-func (s *Sheet) add(st *stat, source string, m Modifier, steps int) ID {
+func (s *Sheet) add(st *stat, source string, m Modifier, steps int, effectHandle EffectHandle) *entry {
 	s.nextID++
-	e := &entry{id: s.nextID, source: source, mod: m, remaining: steps, stat: st}
+	e := &entry{id: s.nextID, source: source, mod: m, remaining: steps, stat: st, effectHandle: effectHandle}
 	s.mods = append(s.mods, e)
 	st.mods = append(st.mods, e)
 	s.mark(st)
-	return e.id
+	return e
 }
 
 func (s *Sheet) removeWhere(match func(*entry) bool) int {

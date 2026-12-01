@@ -220,3 +220,77 @@ cues:
 		t.Fatalf("cues.yaml not rewritten:\n%s", cuesData)
 	}
 }
+
+func TestPlanRenameTagInStatsV2AndAbilitiesV2(t *testing.T) {
+	dir := t.TempDir()
+	files := map[string]string{
+		"tags.yaml": `version: 1
+tags:
+  - name: status.debuff.poison
+  - name: status.debuff.stun
+  - name: ability.spell
+`,
+		"data/stats.yaml": `version: 2
+stats:
+  - name: hp
+    base: 100
+effects:
+  - name: poison
+    kind: timed
+    steps: 10
+    period: 5
+    tags: [status.debuff.poison]
+    grantTags: [status.debuff.poison]
+    require:
+      none: [status.debuff.stun]
+    ongoing:
+      none: [status.debuff.stun]
+    immuneTo:
+      any: [status.debuff.poison]
+    modifiers:
+      - stat: hp
+        op: add
+        value: -2
+`,
+		"data/abilities.yaml": `version: 2
+abilities:
+  - id: bolt
+    tags: [ability.spell]
+    requires:
+      none: [status.debuff.poison]
+    blockedBy:
+      any: [status.debuff.stun]
+    cancels:
+      any: [ability.spell]
+`,
+	}
+	for rel, content := range files {
+		full := filepath.Join(dir, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(full, []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	plan, err := refs.PlanRenameTag(os.DirFS(dir), "status.debuff", "status.ailment")
+	if err != nil {
+		t.Fatalf("PlanRenameTag: %v", err)
+	}
+	if len(plan.Writes) != 3 {
+		t.Fatalf("writes = %d, want 3 (tags.yaml, stats.yaml, abilities.yaml)", len(plan.Writes))
+	}
+	if err := plan.Apply(dir); err != nil {
+		t.Fatalf("Apply: %v", err)
+	}
+
+	statsOut, _ := os.ReadFile(filepath.Join(dir, "data/stats.yaml"))
+	if strings.Contains(string(statsOut), "status.debuff") || !strings.Contains(string(statsOut), "status.ailment.poison") || !strings.Contains(string(statsOut), "status.ailment.stun") {
+		t.Fatalf("stats.yaml not fully renamed:\n%s", statsOut)
+	}
+	abilOut, _ := os.ReadFile(filepath.Join(dir, "data/abilities.yaml"))
+	if strings.Contains(string(abilOut), "status.debuff") || !strings.Contains(string(abilOut), "status.ailment.poison") || !strings.Contains(string(abilOut), "status.ailment.stun") {
+		t.Fatalf("abilities.yaml not fully renamed:\n%s", abilOut)
+	}
+}

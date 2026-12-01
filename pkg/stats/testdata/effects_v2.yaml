@@ -1,0 +1,67 @@
+version: 2
+stats:
+  - name: health
+    base: 100
+    min: 0
+    max: 100
+  - name: attack
+    base: 12
+  - name: speed
+    base: 5
+    min: 0
+    max: 20
+effects:
+  - name: fireball-hit
+    kind: instant
+    tags:
+      - element.fire
+    modifiers:
+      - stat: health
+        op: add
+        value: -25
+  - name: poison
+    kind: timed
+    steps: 300
+    period: 60
+    chance: 0.75
+    grantTags:
+      - status.debuff.poison
+    require:
+      none:
+        - status.dead
+    ongoing:
+      none:
+        - status.cleanse
+    stacking:
+      limit: 3
+      by: source
+      onReapply: refresh
+      period: keep
+      onExpire: one
+    modifiers:
+      - stat: health
+        op: add
+        value: -5
+  - name: fire-ward
+    kind: timed
+    steps: 180
+    grantTags:
+      - status.buff.fire-ward
+    immuneTo:
+      any:
+        - element.fire
+        - status.debuff.burn
+  - name: battle-fury
+    kind: timed
+    steps: 120
+    grantTags:
+      - status.buff.fury
+    stacking:
+      limit: 5
+      by: target
+      onReapply: extend
+      onExpire: all
+    modifiers:
+      - stat: attack
+        op: add
+        value: 4

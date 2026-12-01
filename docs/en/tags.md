@@ -59,7 +59,7 @@ none:
 
 When a project has `tags.yaml` at its root (or `tags.file` in `game.yaml`):
 
-- `game check` validates the registry and checks every tag used across inventory catalogs (`items[].tags`), card boards (`slots[].accepts`), presentation cues (`cues[].tag`), stats effects (`effects[].grantTags`, `effects[].immuneTo`), and standalone tag query files. An undeclared tag fails `game check` with its file, line, `loaderr` field path, and nearest-name suggestion.
+- `game check` validates the registry and checks every tag used across inventory catalogs (`items[].tags`), card boards (`slots[].accepts`), presentation cues (`cues[].tag`), stats effects (`effects[].tags`, `effects[].grantTags`, `effects[].require`, `effects[].ongoing`, `effects[].immuneTo`), ability sets (`abilities[].tags`, `abilities[].requires`, `abilities[].blockedBy`, `abilities[].cancels`), and standalone tag query files. An undeclared tag fails `game check` with its file, line, `loaderr` field path, and nearest-name suggestion.
 - `game mv -tag <old> <new>` renames a tag (and its descendants when `<old>` is a parent prefix) in place across the tag registry and gameplay YAML files while preserving comments and formatting.
 
 ## Adoption in gameplay packages

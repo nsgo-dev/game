@@ -110,11 +110,43 @@ func (p *Project) scanTags(yamls []string) {
 
 		case keys["version"] && keys["stats"] && yamlKeysSubset(keys, "version", "stats", "effects"):
 			for _, eff := range items(field(doc, "effects")) {
+				for _, tn := range items(field(eff, "tags")) {
+					p.recordTagRef(name, data, starts, tn, FieldEffectTag)
+				}
 				for _, tn := range items(field(eff, "grantTags")) {
 					p.recordTagRef(name, data, starts, tn, FieldEffectGrantTag)
 				}
-				for _, tn := range items(field(eff, "immuneTo")) {
-					p.recordTagRef(name, data, starts, tn, FieldEffectImmuneTag)
+				if qn := derefQueryAlias(field(eff, "require")); qn != nil {
+					budget := maxQueryScanNodes
+					p.scanQueryNodeTags(name, data, starts, qn, 1, &budget)
+				}
+				if qn := derefQueryAlias(field(eff, "ongoing")); qn != nil {
+					budget := maxQueryScanNodes
+					p.scanQueryNodeTags(name, data, starts, qn, 1, &budget)
+				}
+				if imm := derefQueryAlias(field(eff, "immuneTo")); imm != nil {
+					switch imm.Kind {
+					case yaml.SequenceNode:
+						for _, tn := range items(imm) {
+							p.recordTagRef(name, data, starts, tn, FieldEffectImmuneTag)
+						}
+					case yaml.MappingNode:
+						budget := maxQueryScanNodes
+						p.scanQueryNodeTags(name, data, starts, imm, 1, &budget)
+					}
+				}
+			}
+
+		case keys["version"] && keys["abilities"] && yamlKeysSubset(keys, "version", "abilities"):
+			for _, ab := range items(field(doc, "abilities")) {
+				for _, tn := range items(field(ab, "tags")) {
+					p.recordTagRef(name, data, starts, tn, FieldAbilityTag)
+				}
+				for _, qKey := range []string{"requires", "blockedBy", "cancels"} {
+					if qn := derefQueryAlias(field(ab, qKey)); qn != nil {
+						budget := maxQueryScanNodes
+						p.scanQueryNodeTags(name, data, starts, qn, 1, &budget)
+					}
 				}
 			}
 

@@ -8,5 +8,5 @@ import (
 
 func Example() {
 	fmt.Println(ability.CurrentVersion)
-	// Output: 1
+	// Output: 2
 }

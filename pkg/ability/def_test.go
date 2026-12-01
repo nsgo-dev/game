@@ -86,7 +86,7 @@ func TestParseRefusesInvalidSets(t *testing.T) {
 		name, doc, want string
 	}{
 		{"empty", "  \n", "empty"},
-		{"version", "version: 2\nabilities: []\n", "unsupported version 2"},
+		{"version", "version: 3\nabilities: []\n", "unsupported version 3"},
 		{"unknown field", "version: 1\nabilities:\n  - id: a\n    colldown: 1s\n", `unknown field "colldown"`},
 		{"unknown top field", "version: 1\nabilites: []\n", `unknown field "abilites"`},
 		{"duplicate key", "version: 1\nabilities:\n  - id: a\n    id: b\n", "already defined"},

@@ -168,4 +168,50 @@ tags:
 			t.Fatalf("Problems = %+v, want tags.yaml:4", rep.Problems)
 		}
 	})
+
+	t.Run("stats v2 and ability v2 tags and queries are checked", func(t *testing.T) {
+		fsys := fstest.MapFS{
+			"tags.yaml": {Data: []byte("version: 1\ntags:\n  - name: status.debuff.poison\n  - name: status.debuff.stun\n  - name: ability.spell\n")},
+			"data/stats.yaml": {Data: []byte(`version: 2
+stats:
+  - name: hp
+    base: 100
+effects:
+  - name: poison
+    kind: timed
+    steps: 10
+    period: 5
+    grantTags: [status.debuff.poison]
+    require:
+      none: [status.debuff.stunn]
+    immuneTo:
+      any: [status.debuff]
+    modifiers:
+      - stat: hp
+        op: add
+        value: -2
+`)},
+			"data/abilities.yaml": {Data: []byte(`version: 2
+abilities:
+  - id: bolt
+    tags: [ability.spell]
+    blockedBy:
+      any: [status.debuff.stunn]
+    cancels:
+      any: [ability.spell]
+`)},
+		}
+		rep, err := assetcheck.Check(fsys)
+		if err != nil {
+			t.Fatalf("Check: %v", err)
+		}
+		if len(rep.Problems) != 2 {
+			t.Fatalf("got %d problems, want 2: %+v", len(rep.Problems), rep.Problems)
+		}
+		for _, p := range rep.Problems {
+			if !strings.Contains(p.Message, "status.debuff.stun") {
+				t.Errorf("problem %+v missing suggestion status.debuff.stun", p)
+			}
+		}
+	})
 }

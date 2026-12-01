@@ -1,0 +1,38 @@
+version: 2
+abilities:
+  - id: fireball
+    name: ability.fireball
+    action: cast
+    costs:
+      - resource: mana
+        amount: 20
+    cooldown: 2s
+    castTime: 500ms
+    tags: [ability.spell, ability.fire]
+    requires:
+      all:
+        - status.grounded
+    blockedBy:
+      any:
+        - status.debuff.stun
+        - status.debuff.silence
+    effects:
+      - effect: burn
+        to: target
+      - effect: haste
+        to: self
+  - id: dash
+    action: dash
+    cooldown: 250ms
+    charges: 3
+    recharge: 4s
+    tags: [ability.movement]
+    blockedBy:
+      any:
+        - status.debuff.stun
+    cancels:
+      any:
+        - ability.spell
+    effects:
+      - effect: haste
+        to: self
