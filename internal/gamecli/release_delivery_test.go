@@ -132,18 +132,18 @@ export:
 `
 	dir := newGameDir(t, gameYAML)
 	writeProjectResources(t, dir, map[string][]byte{
-		"boot/logo.bin":    bytes.Repeat([]byte("b"), 32),
-		"ui/hud.bin":       bytes.Repeat([]byte("u"), 24), // unmentioned group stays in main
-		"level1/map.bin":   bytes.Repeat([]byte("1"), 64),
-		"level2/map.bin":   bytes.Repeat([]byte("2"), 48),
-		"level3/boss.bin":  bytes.Repeat([]byte("3"), 80),
-		"music/theme.ogg":  bytes.Repeat([]byte("m"), 512),
-		"splash.png":       bytes.Repeat([]byte("s"), 16), // loose top-level file stays in main
+		"boot/logo.bin":   bytes.Repeat([]byte("b"), 32),
+		"ui/hud.bin":      bytes.Repeat([]byte("u"), 24), // unmentioned group stays in main
+		"level1/map.bin":  bytes.Repeat([]byte("1"), 64),
+		"level2/map.bin":  bytes.Repeat([]byte("2"), 48),
+		"level3/boss.bin": bytes.Repeat([]byte("3"), 80),
+		"music/theme.ogg": bytes.Repeat([]byte("m"), 512),
+		"splash.png":      bytes.Repeat([]byte("s"), 16), // loose top-level file stays in main
 	})
 
 	stubNSGoBuildWithOutput(t, dir, []string{"miniprogram_wechat", "web"}, map[string]map[string][]byte{
 		"miniprogram_wechat": {
-			"app.json":            []byte(`{"pages":["pages/index/index"],"subPackages":[{"root":"nsgo-app","name":"nsgo-app","pages":["index"]}]}` + "\n"),
+			"app.json":             []byte(`{"pages":["pages/index/index"],"subPackages":[{"root":"nsgo-app","name":"nsgo-app","pages":["index"]}]}` + "\n"),
 			"nsgo-app/app.wasm.br": bytes.Repeat([]byte("w"), 128),
 		},
 		"web": {
@@ -296,7 +296,7 @@ export:
 		})
 		stubNSGoBuildWithOutput(t, dir, []string{"miniprogram_wechat"}, map[string]map[string][]byte{
 			"miniprogram_wechat": {
-				"app.json":            []byte(`{"pages":["pages/index/index"],"subPackages":[{"root":"nsgo-app","name":"nsgo-app","pages":["index"]}]}` + "\n"),
+				"app.json":             []byte(`{"pages":["pages/index/index"],"subPackages":[{"root":"nsgo-app","name":"nsgo-app","pages":["index"]}]}` + "\n"),
 				"nsgo-app/app.wasm.br": bytes.Repeat([]byte("w"), 450),
 			},
 		})
@@ -387,15 +387,15 @@ export:
 `
 		dir := newGameDir(t, gameYAML)
 		writeProjectResources(t, dir, map[string][]byte{
-			"boot/logo.bin":   []byte("boot-data"),
-			"level1/a.bin":    []byte("level1-a"),
-			"level2/b.bin":    []byte("level2-b"),
-			"level3/c.bin":    []byte("level3-c"),
-			"music/song.ogg":  []byte("music-song"),
+			"boot/logo.bin":  []byte("boot-data"),
+			"level1/a.bin":   []byte("level1-a"),
+			"level2/b.bin":   []byte("level2-b"),
+			"level3/c.bin":   []byte("level3-c"),
+			"music/song.ogg": []byte("music-song"),
 		})
 		stubNSGoBuildWithOutput(t, dir, []string{"miniprogram_wechat"}, map[string]map[string][]byte{
 			"miniprogram_wechat": {
-				"app.json":            []byte(`{"pages":["pages/index/index"],"subPackages":[{"root":"nsgo-app","name":"nsgo-app","pages":["index"]}]}` + "\n"),
+				"app.json":             []byte(`{"pages":["pages/index/index"],"subPackages":[{"root":"nsgo-app","name":"nsgo-app","pages":["index"]}]}` + "\n"),
 				"nsgo-app/app.wasm.br": []byte("wasm"),
 			},
 		})
