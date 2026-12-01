@@ -41,6 +41,7 @@ go get -tool github.com/nsgo-dev/game/cmd/game@latest
 | `game credits` | `game credits [-in game.yaml -out file]` | Generate the asset author/license credits file from `.import.yaml` sidecars |
 | `game pixelfx` | `game pixelfx [-out -name -fps -act -flip -set name=value -list] <category/name>` | Render a pixelfx effect (or it acted out) to a PNG sprite sheet + Aseprite JSON for `sprite.LoadAtlas` |
 | `game navmesh` | `game navmesh [-in project-dir -out file] <scene.yaml>` | Bake a scene's glTF level geometry into a `*.navmesh.yaml` navigation mesh per agent type of `game.yaml`'s `navigation` section |
+| `game bake` | `game bake csg [-out file] <scene.yaml>` | Bake a scene's CSG blockout geometry into a static `.glb` mesh for release builds |
 
 ### Testing, performance, shipping and shell support
 

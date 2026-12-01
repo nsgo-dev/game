@@ -353,6 +353,10 @@ func EncodeGLB(res Result, opts GLBOptions) ([]byte, error) {
 	}
 	binBytes := bin.Bytes()
 
+	const maxGLBSize = 1<<31 - 1
+	if len(jsonBytes) > maxGLBSize-28 || len(binBytes) > maxGLBSize-28-len(jsonBytes) {
+		return nil, fmt.Errorf("csg: encoded GLB exceeds maximum size (%d bytes)", maxGLBSize)
+	}
 	totalLen := 12 + 8 + len(jsonBytes) + 8 + len(binBytes)
 	out := make([]byte, 0, totalLen)
 	out = binary.LittleEndian.AppendUint32(out, glbMagic)
