@@ -5,3 +5,7 @@
 ### Changed
 
 - `game/pathfind3d/navbake3d`: `AddSceneFile`, `AddScene`, `AddPrimitive`, `AddTerrainFile` and `AddGridMapFile` return the `SourceID` of what they added beside the error they already returned (#1719).
+
+### Fixed
+
+- `game/pathfind3d/navbake3d`: `BakeTile` sizes its candidate tables by the tile's candidates and finds the solids a tile fills through the geometry index, so a tile whose triangles were added after a large level costs what the tile alone costs (#1719).

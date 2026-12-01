@@ -53,6 +53,41 @@ func TestGeometryIndexKeepsLargeTrianglesOutOfTheGrid(t *testing.T) {
 	}
 }
 
+func TestBakeTileFillsSolidAppendedAfterLevel(t *testing.T) {
+	// A tile whose own floor and collider were added after unrelated level geometry holds
+	// candidates at the level's end; the bake must still find and fill that solid through them.
+	addTile := func(g *Geometry) {
+		g.AddTriangle(math3d.Vec3{}, math3d.Vec3{Z: 32}, math3d.Vec3{X: 32, Z: 32}, LayerAll)
+		g.AddTriangle(math3d.Vec3{}, math3d.Vec3{X: 32, Z: 32}, math3d.Vec3{X: 32}, LayerAll)
+		g.addBox(math3d.Vec3{X: 8, Y: 0.5, Z: 8}, math3d.Vec3{X: 1, Y: 0.5, Z: 1}, math3d.QuatIdentity(), LayerAll)
+	}
+	addLevel := func(g *Geometry) {
+		for i := range 200 {
+			x := float32(200 + 20*(i%20))
+			z := float32(200 + 20*(i/20))
+			g.AddTriangle(math3d.Vec3{X: x, Y: 50, Z: z}, math3d.Vec3{X: x, Y: 50, Z: z + 5}, math3d.Vec3{X: x + 5, Y: 50, Z: z}, LayerAll)
+		}
+	}
+	var late, early Geometry
+	addLevel(&late)
+	addTile(&late)
+	addTile(&early)
+	addLevel(&early)
+	settings := Settings{CellSize: 0.5, CellHeight: 0.2}
+	agent := AgentType{Name: "hero", Radius: 0.5, Height: 2, MaxClimb: 0.5, MaxSlope: 45}
+	lateTile, err := BakeTile(&late, settings, agent, world3d.ChunkCoord{}, 32, math3d.Vec3{})
+	if err != nil {
+		t.Fatalf("BakeTile with the tile added last: %v", err)
+	}
+	earlyTile, err := BakeTile(&early, settings, agent, world3d.ChunkCoord{}, 32, math3d.Vec3{})
+	if err != nil {
+		t.Fatalf("BakeTile with the tile added first: %v", err)
+	}
+	if !reflect.DeepEqual(lateTile, earlyTile) {
+		t.Fatal("the tile added after the level bakes differently from the same tile added first")
+	}
+}
+
 func TestBakeTileWithIndexMatchesFullScan(t *testing.T) {
 	var g Geometry
 	g.AddTriangle(math3d.Vec3{}, math3d.Vec3{Z: 16}, math3d.Vec3{X: 32, Z: 16}, LayerAll)

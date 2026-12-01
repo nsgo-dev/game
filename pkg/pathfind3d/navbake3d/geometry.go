@@ -7,6 +7,7 @@ import (
 	"math"
 	"path"
 	"slices"
+	"sort"
 	"strings"
 
 	"github.com/nsgo-dev/game/pkg/gltf"
@@ -167,6 +168,34 @@ func (g *Geometry) trianglesInBounds(b math3d.AABB) []int {
 	}
 	slices.Sort(out)
 	return slices.Compact(out)
+}
+
+// selectedSolids returns the solids whose triangle range holds at least one candidate triangle on a layer mask selects, in ascending range order, and marks inSolid[i] for every candidate i that lies inside one of them. candidates must be sorted ascending and deduplicated, as trianglesInBounds returns them.
+//
+// The search starts at the first solid a candidate can fall in and then walks the candidates, so a tile whose candidates were appended after a large level visits only the solids around that tile instead of every solid in the level.
+func (g *Geometry) selectedSolids(candidates []int, mask uint32, inSolid []bool) [][2]int {
+	if g == nil || len(candidates) == 0 || len(g.solids) == 0 {
+		return nil
+	}
+	si := sort.Search(len(g.solids), func(i int) bool { return g.solids[i][1] > candidates[0] })
+	var out [][2]int
+	for i, t := range candidates {
+		for si < len(g.solids) && g.solids[si][1] <= t {
+			si++
+		}
+		if si == len(g.solids) {
+			break
+		}
+		r := g.solids[si]
+		if t < r[0] || g.layers[r[0]]&mask == 0 {
+			continue
+		}
+		inSolid[i] = true
+		if len(out) == 0 || out[len(out)-1] != r {
+			out = append(out, r)
+		}
+	}
+	return out
 }
 
 // TriangleIndicesInBounds returns the sorted triangle indices whose XZ and Y

@@ -5,7 +5,10 @@ max_regression_pct: {ns_per_op: 25, bytes_per_op: 25, allocs_per_op: 25}
 benchmarks:
   BenchmarkBakeReferenceLevel: {ns_per_op: 10000000, bytes_per_op: 3100000, allocs_per_op: 860}
   BenchmarkBakeTileIndexed/alone: {ns_per_op: 2000000, bytes_per_op: 760000, allocs_per_op: 400}
-  BenchmarkBakeTileIndexed/million: {ns_per_op: 2000000, bytes_per_op: 760000, allocs_per_op: 400}
+  BenchmarkBakeTileIndexed/million-after-tile: {ns_per_op: 2000000, bytes_per_op: 760000, allocs_per_op: 400}
+  BenchmarkBakeTileIndexed/million-before-tile: {ns_per_op: 2000000, bytes_per_op: 760000, allocs_per_op: 400}
+  BenchmarkBakeTileIndexed/solids-after-tile: {ns_per_op: 2000000, bytes_per_op: 760000, allocs_per_op: 400}
+  BenchmarkBakeTileIndexed/solids-before-tile: {ns_per_op: 2000000, bytes_per_op: 760000, allocs_per_op: 400}
   BenchmarkBatchDraw1000: {ns_per_op: 155412, bytes_per_op: 161000, allocs_per_op: 0}
   BenchmarkBatchRecord/atlas/n=1000: {ns_per_op: 66682, bytes_per_op: 219000, allocs_per_op: 0}
   BenchmarkBatchRecord/atlas/n=5000: {ns_per_op: 327437, bytes_per_op: 922000, allocs_per_op: 0}

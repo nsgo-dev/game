@@ -16,6 +16,8 @@ Every public `Add` method opens a source, appends its triangles and off-mesh lin
 
 `NavTileRebaker` keeps a FIFO of marked tiles. At `MarkDirty` time, on the game goroutine, it computes each tile's padded bounds and candidate triangle list and keeps the triangle slices by header, so workers never read the live index. Later `Add` calls append past the header lengths and `Remove`/`Replace` build new slices, so a snapshot stays valid while it is baked. Results install in queue order under `ReplaceTile` (falling back to `AddTile` for a tile the mesh does not hold yet), whatever order the workers finish in, and `Update` stops at its time budget. With `Workers` 0 everything runs inside `Update`, which keeps tests and replays exact.
 
+`bakeMeshInBounds` sizes its per-triangle tables by the tile's candidate count, never by the highest candidate index, and finds the solids a tile fills by walking those candidates through the ordered solid ranges (`sort.Search` to start, one pass after that) instead of scanning every solid in the level. A tile whose own triangles were appended after unrelated level geometry — every `Replace`, and every tile marked after an `Add` — therefore costs the tile alone rather than the level, which `BenchmarkBakeTileIndexed`'s `million-before-tile` and `solids-before-tile` cases pin.
+
 ## Alternatives considered
 
 - Rejecting removal and only appending: the level would grow with every replaced object, and the index would accumulate dead triangles, so a long session would bake slower and slower.
@@ -26,4 +28,4 @@ Every public `Add` method opens a source, appends its triangles and off-mesh lin
 
 ## Consequences
 
-A game names the geometry it adds, removes objects without rebuilding the level, and rebakes only the tiles their change touched, in a deterministic order. The API additions change the experimental `navbake3d` exported signatures, which `changelog.d/navbake3d-tile-rebake-1719.md` records. The benchmark gate holds `BenchmarkBakeTileIndexed` to the same budget for a tile alone and in a million-triangle level, so a tile bake that walks the level again fails CI. Links removed with a source are not put back by a later rebake; the source that owns them must add them again.
+A game names the geometry it adds, removes objects without rebuilding the level, and rebakes only the tiles their change touched, in a deterministic order. The API additions change the experimental `navbake3d` exported signatures, which `changelog.d/navbake3d-tile-rebake-1719.md` records. The benchmark gate holds `BenchmarkBakeTileIndexed` to the same budget for a tile alone and in a million-triangle level, with the tile's triangles added before and after the level and with a million triangles of solid colliders, so a tile bake that walks the level again fails CI. Links removed with a source are not put back by a later rebake; the source that owns them must add them again.

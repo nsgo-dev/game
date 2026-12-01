@@ -223,47 +223,22 @@ func bakeMeshInBounds(g *Geometry, s Settings, a AgentType, b math3d.AABB, candi
 	if candidates == nil {
 		candidates = g.trianglesInBounds(b)
 	}
-	candidateLimit := 0
-	for _, t := range candidates {
-		candidateLimit = max(candidateLimit, t+1)
-	}
-	candidateSet := make([]bool, candidateLimit)
-	for _, t := range candidates {
-		candidateSet[t] = true
-	}
-	// A solid whose triangles include a candidate fills its whole range, which may run past the last candidate index, so the solid stores grow to cover it.
-	var selectedSolids [][2]int
-	solidLimit := candidateLimit
-	for _, r := range g.solids {
-		if g.layers[r[0]]&s.LayerMask == 0 {
-			continue
-		}
-		selected := false
-		for t := r[0]; t < r[1] && t < candidateLimit; t++ {
-			if candidateSet[t] {
-				selected = true
-				break
-			}
-		}
-		if !selected {
-			continue
-		}
-		selectedSolids = append(selectedSolids, r)
-		solidLimit = max(solidLimit, r[1])
-	}
-	solid := make([]bool, solidLimit)
+	// inSolid marks, by position in candidates, the triangles inside a selected solid. The
+	// tables and the solid search are sized by the tile's own candidate count, never by the
+	// highest triangle index, so a tile whose triangles were appended after a large level costs
+	// what the tile alone costs; that is the rebake case #1719 is about.
+	inSolid := make([]bool, len(candidates))
 	var areas []uint8
-	for _, r := range selectedSolids {
+	for _, r := range g.selectedSolids(candidates, s.LayerMask, inSolid) {
 		areas = areas[:0]
 		for t := r[0]; t < r[1]; t++ {
-			solid[t] = true
 			areas = append(areas, areaOf(t))
 		}
 		hf.rasterizeSolid(g.verts[r[0]*3:r[1]*3], areas, walkClimb, buf)
 	}
-	for _, t := range candidates {
+	for i, t := range candidates {
 		l := g.layers[t]
-		if l&s.LayerMask == 0 || solid[t] {
+		if l&s.LayerMask == 0 || inSolid[i] {
 			continue
 		}
 		area := areaOf(t)
