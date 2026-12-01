@@ -63,7 +63,7 @@ func TestTownSceneMatchesTheWorld(t *testing.T) {
 	smartBenchCount := 0
 	for _, l := range doc.Layers {
 		for _, o := range l.Objects {
-			if _, isSmart := o.Components[sceneformat.SmartObjectComponentName]; isSmart {
+			if kind, _ := o.Properties["kind"].(string); kind == "bench" {
 				smartBenchCount++
 				cell := Cell{int(o.X / ts), int(o.Y / ts)}
 				if !c.world.inside(&town, cell) || c.world.solidAt(&town, cell) {
@@ -97,10 +97,24 @@ func TestTownBenchesSmartObjects(t *testing.T) {
 	if g.smartObjects == nil {
 		t.Fatal("town smartObjects registry was not initialized")
 	}
-	// Step one tick: both town bench agents find and claim distinct seats on the pond bench.
+	// Step one tick: both town bench agents find and claim distinct seats.
 	g.update(16*time.Millisecond, intent{})
-	c1 := g.smartObjects.ClaimedBy("townfolk-1")
-	c2 := g.smartObjects.ClaimedBy("townfolk-2")
+	claimsOf := func(agent string) []ai.SmartClaim {
+		var out []ai.SmartClaim
+		for _, o := range g.smartObjects.Snapshot().Objects {
+			if !o.Enabled {
+				continue
+			}
+			for _, sl := range o.Slots {
+				if sl.Agent == agent {
+					out = append(out, ai.SmartClaim{ObjectID: o.ID, SlotID: sl.ID, Agent: agent})
+				}
+			}
+		}
+		return out
+	}
+	c1 := claimsOf("townfolk-1")
+	c2 := claimsOf("townfolk-2")
 	if len(c1) != 1 || len(c2) != 1 {
 		t.Fatalf("claims after tick: townfolk-1=%v townfolk-2=%v", c1, c2)
 	}
@@ -108,14 +122,15 @@ func TestTownBenchesSmartObjects(t *testing.T) {
 		t.Fatalf("two agents claimed the same seat: %v", c1[0])
 	}
 
-	// Disabling a bench releases held claims via the callback.
+	// Disabling the claimed bench releases held claims via the callback.
 	var released []ai.SmartClaim
 	g.smartObjects.SetOnReleased(func(c ai.SmartClaim) { released = append(released, c) })
-	g.smartObjects.Disable("pond-bench")
+	claimedBench := c1[0].ObjectID
+	g.smartObjects.Disable(claimedBench)
 	if len(released) != 2 {
-		t.Fatalf("Disable(pond-bench) released %d claims, want 2", len(released))
+		t.Fatalf("Disable(%s) released %d claims, want 2", claimedBench, len(released))
 	}
-	g.smartObjects.Enable("pond-bench")
+	g.smartObjects.Enable(claimedBench)
 
 	// Injured hero facing the pond bench rests and recovers HP.
 	g.hp = 10

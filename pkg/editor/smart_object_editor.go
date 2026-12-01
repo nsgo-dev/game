@@ -94,9 +94,15 @@ func (e *Editor) AddSmartSlot(objID string, slot sceneformat.SmartSlotDoc) error
 		return err
 	}
 	if _, has := obj.Components[sceneformat.SmartObjectComponentName]; !has {
-		if err := e.SetComponentField(objID, sceneformat.SmartObjectComponentName, "version", sceneformat.SmartObjectComponentVersion); err != nil {
-			return err
-		}
+		return e.History.Group("Add Smart Slot", func() error {
+			if err := e.SetComponentField(objID, sceneformat.SmartObjectComponentName, "version", sceneformat.SmartObjectComponentVersion); err != nil {
+				return err
+			}
+			if err := e.SetComponentField(objID, sceneformat.SmartObjectComponentName, "enabled", true); err != nil {
+				return err
+			}
+			return e.SetComponentField(objID, sceneformat.SmartObjectComponentName, "slots", next)
+		})
 	}
 	return e.SetComponentField(objID, sceneformat.SmartObjectComponentName, "slots", next)
 }
@@ -316,13 +322,14 @@ func (e *Editor) drawSmartObjectOverlays2D(d *core.Drawing, scene *sceneformat.B
 		return
 	}
 	p := e.activePalette()
-	enabledStroke := core.RGB(0x2dd4bf)
-	enabledFill := core.RGBA(0x2dd4bf, 0.28)
+	enabledStroke := p.Added.Edge
+	enabledFill := ui.Alpha(p.Added.Edge, 0.28)
 	disabledStroke := p.TextMuted
 	disabledFill := ui.Alpha(p.TextMuted, 0.16)
-	activeColor := core.RGB(0xfacc15)
-	pillBg := core.RGBA(0x0f172a, 0.86)
-	pillText := core.RGB(0xf8fafc)
+	activeColor := p.Warning.Edge
+	activeFill := ui.Alpha(p.Warning.Edge, 0.32)
+	pillBg := p.PillBg
+	pillText := p.TextPrimary
 
 	for _, layer := range scene.Layers {
 		if !layer.Visible {
@@ -353,7 +360,7 @@ func (e *Editor) drawSmartObjectOverlays2D(d *core.Drawing, scene *sceneformat.B
 						slotFill := fill
 						if selected && e.drag2D.objectID == bo.ID && e.drag2D.handle.IsSmartSlot() && e.drag2D.vertexIndex == i {
 							slotStroke = activeColor
-							slotFill = core.RGBA(0xfacc15, 0.32)
+							slotFill = activeFill
 						}
 
 						// Dashed connector from object origin to slot.

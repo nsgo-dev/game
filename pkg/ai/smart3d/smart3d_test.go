@@ -3,6 +3,8 @@ package smart3d_test
 import (
 	"math"
 	"reflect"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -99,4 +101,64 @@ func TestSmart3DGuardsNonFinite(t *testing.T) {
 	if got := reg.FindInRadius(math3d.Vec3{}, -1, smart3d.Query{}); got != nil {
 		t.Fatalf("negative radius returned %v", got)
 	}
+}
+
+func TestSmart3DExtremeCoordsSubnormalAndConcurrency(t *testing.T) {
+	// Huge coordinates with small cell size must insert into bounded cells without OOM/hang.
+	reg := smart3d.NewWithCellSize(0.01)
+	reg.Register(smart3d.Object{
+		ID:       "huge",
+		Pos:      math3d.Vec3{X: 1e19, Y: 0, Z: -1e19},
+		Rotation: math3d.Quat{X: 1e-30, Y: 0, Z: 0, W: 0},
+		Tags:     []string{"activity.rest"},
+		Slots: []smart3d.Slot{
+			{ID: "seat", Facing: math3d.Vec3{X: 1e-30}},
+		},
+	})
+	wpos, wface, ok := reg.SlotWorldPose("huge", "seat")
+	if !ok || !wpos.IsFinite() || !wface.IsFinite() {
+		t.Fatalf("SlotWorldPose on extreme object = (%v, %v, %v), want finite", wpos, wface, ok)
+	}
+
+	// Over-deep None query must fail instead of inverting to true.
+	deep := tags.QueryDoc{All: []tags.QueryTerm{tags.TagTerm("activity.rest")}}
+	for range tags.MaxQueryDepth + 2 {
+		deep = tags.QueryDoc{All: []tags.QueryTerm{tags.NestedTerm(deep)}}
+	}
+	if got := reg.FindInRadius(math3d.Vec3{X: 1e19, Z: -1e19}, 10, smart3d.Query{
+		TagQuery: &tags.QueryDoc{None: []tags.QueryTerm{tags.NestedTerm(deep)}},
+	}); len(got) != 0 {
+		t.Fatalf("over-deep None query matched %v, want empty", got)
+	}
+
+	// Concurrent stress test under -race.
+	cReg := smart3d.New()
+	cReg.Register(smart3d.Object{ID: "shared", Pos: math3d.Vec3{X: 1, Z: 1}, Slots: []smart3d.Slot{{ID: "only"}}})
+	cReg.Register(smart3d.Object{ID: "mover", Pos: math3d.Vec3{}, Slots: []smart3d.Slot{{ID: "s"}}})
+	var winners atomic.Int32
+	var wg sync.WaitGroup
+	for i := range 12 {
+		wg.Add(1)
+		go func(id int) {
+			defer wg.Done()
+			agent := "u-" + string(rune('A'+id))
+			for j := range 40 {
+				_ = cReg.FindInRadius(math3d.Vec3{X: 1, Z: 1}, 10, smart3d.Query{})
+				if c, ok := cReg.Claim(agent, "shared", "only"); ok {
+					if winners.Add(1) != 1 {
+						t.Errorf("concurrent double-claim in smart3d")
+					}
+					_ = cReg.Use(c)
+					winners.Add(-1)
+					cReg.Release(c)
+				}
+				if j%5 == 0 {
+					_, _ = cReg.ClaimWithTimeout(agent, "mover", "s", 2*time.Millisecond)
+					cReg.Step(time.Millisecond)
+					cReg.SetPose("mover", math3d.Vec3{X: float32(j), Z: float32(id)}, math3d.QuatIdentity())
+				}
+			}
+		}(i)
+	}
+	wg.Wait()
 }

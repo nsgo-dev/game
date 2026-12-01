@@ -41,45 +41,11 @@ layers:
         name: Pond Bench
         x: 240
         "y": 112
-        components:
-          smart_object:
-            enabled: true
-            slots:
-              - id: left
-                offset: [-6, 0]
-                facing: 1.5707963267948966
-                tags:
-                  - activity.rest.sit
-                behavior: sit
-              - id: right
-                offset: [6, 0]
-                facing: 1.5707963267948966
-                tags:
-                  - activity.rest.sit
-                behavior: sit
-            tags:
-              - activity.rest
-            version: 1
+        properties:
+          kind: bench
       - id: garden-bench
         name: Garden Bench
         x: 224
         "y": 240
-        components:
-          smart_object:
-            enabled: true
-            slots:
-              - id: left
-                offset: [-6, 0]
-                facing: 1.5707963267948966
-                tags:
-                  - activity.rest.sit
-                behavior: sit
-              - id: right
-                offset: [6, 0]
-                facing: 1.5707963267948966
-                tags:
-                  - activity.rest.sit
-                behavior: sit
-            tags:
-              - activity.rest
-            version: 1
+        properties:
+          kind: bench

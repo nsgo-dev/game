@@ -115,4 +115,24 @@ func TestEditorSmartObjectPlaceAddRemoveAndDragHandles(t *testing.T) {
 	if math.Abs(dbg.Slots[0].LocalFacing-math.Pi/2) > 0.05 {
 		t.Fatalf("facing after Undo = %g, want pi/2", dbg.Slots[0].LocalFacing)
 	}
+
+	// AddSmartSlot onto a plain object without a smart_object component is a single atomic undoable step.
+	plainID, err := ed.PlaceObject("world", sceneformat.ObjectDoc{Name: "Plain Bench", X: 100, Y: 100})
+	if err != nil {
+		t.Fatalf("PlaceObject: %v", err)
+	}
+	if err := ed.AddSmartSlot(plainID, sceneformat.SmartSlotDoc{ID: "seat", Behavior: "sit"}); err != nil {
+		t.Fatalf("AddSmartSlot on plain object: %v", err)
+	}
+	plainObj, _, _ := ed.FindObject(plainID)
+	if _, has := plainObj.Components[sceneformat.SmartObjectComponentName]; !has {
+		t.Fatal("AddSmartSlot did not attach smart_object component")
+	}
+	if !ed.Undo() {
+		t.Fatal("Undo AddSmartSlot on plain object failed")
+	}
+	plainObj, _, _ = ed.FindObject(plainID)
+	if _, has := plainObj.Components[sceneformat.SmartObjectComponentName]; has {
+		t.Fatal("single Undo did not remove smart_object component added by AddSmartSlot")
+	}
 }

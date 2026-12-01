@@ -156,25 +156,27 @@ func (n *findSmartObjectNode) Tick(dt time.Duration) Status {
 	if len(candidates) == 0 {
 		return n.trace.record(StatusFailure)
 	}
-	chosen := candidates[0]
-	chosenX, chosenY, chosenFacing, ok := n.reg.SlotWorldPose(chosen.ObjectID, chosen.SlotID)
+	var chosen SmartClaim
+	var chosenX, chosenY, chosenFacing float64
+	var ok bool
 	if n.cfg.Nearest {
 		bestDist := math.Inf(1)
-		foundAny := false
 		for _, c := range candidates {
 			wx, wy, wf, wOk := n.reg.SlotWorldPose(c.ObjectID, c.SlotID)
 			if !wOk {
 				continue
 			}
 			d := math.Hypot(wx-ox, wy-oy)
-			if !foundAny || d < bestDist {
+			if !ok || d < bestDist {
 				bestDist = d
 				chosen = c
 				chosenX, chosenY, chosenFacing = wx, wy, wf
 				ok = true
-				foundAny = true
 			}
 		}
+	} else {
+		chosen = candidates[0]
+		chosenX, chosenY, chosenFacing, ok = n.reg.SlotWorldPose(chosen.ObjectID, chosen.SlotID)
 	}
 	if !ok {
 		return n.trace.record(StatusFailure)

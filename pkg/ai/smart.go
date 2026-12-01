@@ -169,10 +169,10 @@ func (g *smartGrid) queryCircle(x, y, r float64) []string {
 
 	// When the queried cell span exceeds the number of indexed objects, scan objCell directly
 	// so huge query radii stay O(N) instead of iterating millions of empty cells.
-	dx := uint64(maxX - minX)
-	dy := uint64(maxY - minY)
+	dx := uint64(maxX) - uint64(minX)
+	dy := uint64(maxY) - uint64(minY)
 	limit := uint64(len(g.objCell))
-	if dx >= limit || dy >= limit || (dx+1)*(dy+1) > limit {
+	if dx >= limit || dy >= limit || (dx+1) > limit/(dy+1) {
 		out := make([]string, 0, len(g.objCell))
 		for id := range g.objCell {
 			out = append(out, id)
@@ -480,27 +480,34 @@ func smartTagsMatch(objTags, slotTags, need []string, q *SmartTagQuery) bool {
 			return false
 		}
 	}
-	if q != nil && !smartTagQueryMatches(objTags, slotTags, q, 1) {
-		return false
+	if q != nil {
+		matched, exceeded := smartTagQueryMatches(objTags, slotTags, q, 1)
+		if exceeded || !matched {
+			return false
+		}
 	}
 	return true
 }
 
-func smartTagQueryMatches(objTags, slotTags []string, q *SmartTagQuery, depth int) bool {
+func smartTagQueryMatches(objTags, slotTags []string, q *SmartTagQuery, depth int) (matched, depthExceeded bool) {
 	if q == nil {
-		return true
+		return true, false
 	}
 	if depth > maxSmartQueryDepth {
-		return false
+		return false, true
 	}
 	for _, t := range q.All {
 		if !smartHasTag(objTags, slotTags, t) {
-			return false
+			return false, false
 		}
 	}
 	for i := range q.AllNested {
-		if !smartTagQueryMatches(objTags, slotTags, &q.AllNested[i], depth+1) {
-			return false
+		ok, exceeded := smartTagQueryMatches(objTags, slotTags, &q.AllNested[i], depth+1)
+		if exceeded {
+			return false, true
+		}
+		if !ok {
+			return false, false
 		}
 	}
 	if len(q.Any) > 0 || len(q.AnyNested) > 0 {
@@ -513,27 +520,35 @@ func smartTagQueryMatches(objTags, slotTags []string, q *SmartTagQuery, depth in
 		}
 		if !ok {
 			for i := range q.AnyNested {
-				if smartTagQueryMatches(objTags, slotTags, &q.AnyNested[i], depth+1) {
+				subOK, exceeded := smartTagQueryMatches(objTags, slotTags, &q.AnyNested[i], depth+1)
+				if exceeded {
+					return false, true
+				}
+				if subOK {
 					ok = true
 					break
 				}
 			}
 		}
 		if !ok {
-			return false
+			return false, false
 		}
 	}
 	for _, t := range q.None {
 		if smartHasTag(objTags, slotTags, t) {
-			return false
+			return false, false
 		}
 	}
 	for i := range q.NoneNested {
-		if smartTagQueryMatches(objTags, slotTags, &q.NoneNested[i], depth+1) {
-			return false
+		subOK, exceeded := smartTagQueryMatches(objTags, slotTags, &q.NoneNested[i], depth+1)
+		if exceeded {
+			return false, true
+		}
+		if subOK {
+			return false, false
 		}
 	}
-	return true
+	return true, false
 }
 
 // Claim gives slot on object obj to agent without a lease timeout. It fails when the agent ID is empty,

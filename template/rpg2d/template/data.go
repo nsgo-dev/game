@@ -110,12 +110,24 @@ func loadContent() (*content, error) {
 	}
 	if data, err = dataFS.ReadFile(townSceneFile); err == nil {
 		var doc *sceneformat.SceneDoc
-		doc, err = sceneformat.ParseWith(data, sceneformat.ParseOptions{
-			File:       townSceneFile,
-			Components: sceneformat.SmartObjectComponentRegistry(),
-		})
+		doc, err = sceneformat.ParseWith(data, sceneformat.ParseOptions{File: townSceneFile})
 		if err == nil {
-			c.townSmartObjects, err = sceneformat.ExtractSmartObjects(doc)
+			for _, layer := range doc.Layers {
+				for _, obj := range layer.Objects {
+					if kind, _ := obj.Properties["kind"].(string); kind == "bench" {
+						c.townSmartObjects = append(c.townSmartObjects, ai.SmartObject{
+							ID:      obj.ID,
+							X:       float64(obj.X),
+							Y:       float64(obj.Y),
+							Enabled: true,
+							Slots: []ai.SmartSlot{
+								{ID: "left", X: -6, Y: 0, Tags: []string{"activity.rest.sit"}, Behavior: "sit"},
+								{ID: "right", X: 6, Y: 0, Tags: []string{"activity.rest.sit"}, Behavior: "sit"},
+							},
+						})
+					}
+				}
+			}
 		}
 	}
 	if err != nil {

@@ -133,7 +133,7 @@ func (s *SmartObjects) Register(o Object) {
 		cb = s.onReleased
 	}
 	s.objects[cleaned.ID] = cleaned
-	s.grid.Insert(cleaned.ID, pointBoundsXZ(cleaned.Pos))
+	s.grid.Insert(cleaned.ID, pointBoundsXZ(cleaned.Pos, s.cellSize))
 	s.mu.Unlock()
 
 	if cb != nil {
@@ -193,7 +193,7 @@ func (s *SmartObjects) SetPose(id string, pos math3d.Vec3, rot math3d.Quat) bool
 	s.objects[id] = o
 	if o.Enabled {
 		s.ensureInitLocked()
-		s.grid.Update(id, pointBoundsXZ(pos))
+		s.grid.Update(id, pointBoundsXZ(pos, s.cellSize))
 	}
 	return true
 }
@@ -246,11 +246,7 @@ func (s *SmartObjects) SlotWorldPose(objID, slotID string) (pos, facing math3d.V
 		if sl.ID == slotID {
 			m := normalizeOrIdentityQuat(o.Rotation).ToMat3()
 			wpos := o.Pos.Add(m.MulVec3(sl.Offset))
-			lf := sl.Facing
-			if lf.LenSq() == 0 {
-				lf = math3d.Vec3{Z: -1}
-			}
-			wf := m.MulVec3(lf).Norm()
+			wf := normalizeOrDefaultFacing(m.MulVec3(normalizeOrDefaultFacing(sl.Facing)))
 			return wpos, wf, true
 		}
 	}
@@ -557,7 +553,7 @@ func (s *SmartObjects) Enable(id string) {
 		o.Enabled = true
 		s.objects[id] = o
 		s.ensureInitLocked()
-		s.grid.Insert(id, pointBoundsXZ(o.Pos))
+		s.grid.Insert(id, pointBoundsXZ(o.Pos, s.cellSize))
 	}
 }
 
@@ -593,7 +589,7 @@ func (s *SmartObjects) Restore(snap Snapshot) {
 		c := sanitizeObject(o)
 		s.objects[c.ID] = c
 		if c.Enabled {
-			s.grid.Insert(c.ID, pointBoundsXZ(c.Pos))
+			s.grid.Insert(c.ID, pointBoundsXZ(c.Pos, s.cellSize))
 		}
 	}
 }
@@ -608,25 +604,49 @@ func isFinite32(v float32) bool {
 }
 
 func normalizeOrIdentityQuat(q math3d.Quat) math3d.Quat {
-	if q.X == 0 && q.Y == 0 && q.Z == 0 && q.W == 0 {
+	l := math.Hypot(math.Hypot(float64(q.X), float64(q.Y)), math.Hypot(float64(q.Z), float64(q.W)))
+	if !(l > 0) || math.IsInf(l, 0) {
 		return math3d.QuatIdentity()
 	}
-	return q.Norm()
+	inv := 1 / l
+	out := math3d.Quat{
+		X: float32(float64(q.X) * inv),
+		Y: float32(float64(q.Y) * inv),
+		Z: float32(float64(q.Z) * inv),
+		W: float32(float64(q.W) * inv),
+	}
+	if !isFiniteQuat(out) {
+		return math3d.QuatIdentity()
+	}
+	return out
 }
 
-func pointBoundsXZ(p math3d.Vec3) index.Bounds {
-	x, z := float64(p.X), float64(p.Z)
-	epsX := math.Nextafter(x, math.Inf(1)) - x
-	if !(epsX > 0) || math.IsInf(epsX, 0) {
-		epsX = 1e-9
+func normalizeOrDefaultFacing(v math3d.Vec3) math3d.Vec3 {
+	l := math.Hypot(math.Hypot(float64(v.X), float64(v.Y)), float64(v.Z))
+	if !(l > 0) || math.IsInf(l, 0) {
+		return math3d.Vec3{Z: -1}
 	}
-	epsZ := math.Nextafter(z, math.Inf(1)) - z
-	if !(epsZ > 0) || math.IsInf(epsZ, 0) {
-		epsZ = 1e-9
+	inv := 1 / l
+	out := math3d.Vec3{
+		X: float32(float64(v.X) * inv),
+		Y: float32(float64(v.Y) * inv),
+		Z: float32(float64(v.Z) * inv),
+	}
+	if !out.IsFinite() {
+		return math3d.Vec3{Z: -1}
+	}
+	return out
+}
+
+func pointBoundsXZ(p math3d.Vec3, cellSize float64) index.Bounds {
+	x, z := float64(p.X), float64(p.Z)
+	eps := math.Min(1e-9, cellSize*0.25)
+	if !(eps > 0) || math.IsInf(eps, 0) {
+		eps = math.SmallestNonzeroFloat64
 	}
 	return index.Bounds{
 		Origin: index.Point{X: x, Y: z},
-		Size:   index.Size{Width: epsX, Height: epsZ},
+		Size:   index.Size{Width: eps, Height: eps},
 	}
 }
 
@@ -710,49 +730,64 @@ func tagsMatch(objTags, slotTags, need []string, qdoc *tags.QueryDoc) bool {
 			return false
 		}
 	}
-	if qdoc != nil && !queryDocMatches(objTags, slotTags, qdoc, 1) {
-		return false
+	if qdoc != nil {
+		matched, exceeded := queryDocMatches(objTags, slotTags, qdoc, 1)
+		if exceeded || !matched {
+			return false
+		}
 	}
 	return true
 }
 
-func queryDocMatches(objTags, slotTags []string, q *tags.QueryDoc, depth int) bool {
+func queryDocMatches(objTags, slotTags []string, q *tags.QueryDoc, depth int) (matched, depthExceeded bool) {
 	if q == nil {
-		return true
+		return true, false
 	}
 	if depth > tags.MaxQueryDepth {
-		return false
+		return false, true
 	}
-	matchTerm := func(term tags.QueryTerm) bool {
+	matchTerm := func(term tags.QueryTerm) (bool, bool) {
 		if term.Query != nil {
 			return queryDocMatches(objTags, slotTags, term.Query, depth+1)
 		}
 		if term.Tag == "" {
-			return false
+			return false, false
 		}
-		return hasTag(objTags, slotTags, term.Tag)
+		return hasTag(objTags, slotTags, term.Tag), false
 	}
 	for _, term := range q.All {
-		if !matchTerm(term) {
-			return false
+		ok, exceeded := matchTerm(term)
+		if exceeded {
+			return false, true
+		}
+		if !ok {
+			return false, false
 		}
 	}
 	if len(q.Any) > 0 {
 		ok := false
 		for _, term := range q.Any {
-			if matchTerm(term) {
+			subOK, exceeded := matchTerm(term)
+			if exceeded {
+				return false, true
+			}
+			if subOK {
 				ok = true
 				break
 			}
 		}
 		if !ok {
-			return false
+			return false, false
 		}
 	}
 	for _, term := range q.None {
-		if matchTerm(term) {
-			return false
+		subOK, exceeded := matchTerm(term)
+		if exceeded {
+			return false, true
+		}
+		if subOK {
+			return false, false
 		}
 	}
-	return true
+	return true, false
 }

@@ -10,7 +10,6 @@ import (
 	"github.com/nsgo-dev/game/pkg/ai"
 	"github.com/nsgo-dev/game/pkg/dialogue"
 	"github.com/nsgo-dev/game/pkg/inventory"
-	"github.com/nsgo-dev/game/pkg/math2d"
 	"github.com/nsgo-dev/game/pkg/quest"
 	"github.com/nsgo-dev/game/pkg/save"
 	"github.com/nsgo-dev/game/pkg/stats"
@@ -157,9 +156,12 @@ type battle struct {
 
 // benchAgent is an ambient town visitor that discovers, claims, and rests on town benches through ai.SmartObjects.
 type benchAgent struct {
-	id   string
-	bb   *ai.Blackboard
-	tree ai.Node
+	id      string
+	x, y    float64
+	claim   ai.SmartClaim
+	has     bool
+	elapsed time.Duration
+	tree    ai.Node
 }
 
 // Game is the whole game's state and rules, with no drawing or input devices, so tests drive it directly as well as through the app.
@@ -276,7 +278,6 @@ func (g *Game) update(dt time.Duration, in intent) {
 func (g *Game) updateField(dt time.Duration, in intent) {
 	g.grace = max(g.grace-dt, 0)
 	if g.smartObjects != nil {
-		g.smartObjects.Step(dt)
 		for _, a := range g.benchAgents {
 			a.tree.Tick(dt)
 		}
@@ -440,28 +441,56 @@ func (g *Game) initTownSmartObjects() {
 		}
 	}
 	g.smartObjects = reg
-	// Two ambient townsfolk rest on the pond and garden benches using smart-object BT actions.
+	// Two ambient townsfolk rest on the pond and garden benches using ai.SmartObjects.
 	starts := []struct {
 		id string
-		x  float32
-		y  float32
+		x  float64
+		y  float64
 	}{
 		{"townfolk-1", 232, 112},
 		{"townfolk-2", 248, 112},
 	}
 	for _, st := range starts {
-		bb := ai.NewBlackboard()
-		bb.Set(ai.SmartBBAgentPosKey, ai.BBVec2(math2d.V2(st.x, st.y)))
-		tree := ai.Sequence(
-			ai.FindSmartObjectAction(reg, bb, ai.FindSmartObjectConfig{
-				Radius:  160,
-				Query:   ai.SmartQuery{Tags: []string{"activity.rest.sit"}},
-				Nearest: true,
+		agent := &benchAgent{id: st.id, x: st.x, y: st.y}
+		var target ai.SmartClaim
+		agent.tree = ai.Sequence(
+			ai.Action(func(time.Duration) ai.Status {
+				found := reg.FindInRadius(agent.x, agent.y, 160, ai.SmartQuery{Tags: []string{"activity.rest.sit"}})
+				if len(found) == 0 {
+					return ai.StatusFailure
+				}
+				target = found[0]
+				return ai.StatusSuccess
 			}),
-			ai.ClaimSlotAction(reg, bb, st.id, ai.ClaimSlotConfig{Lease: 6 * time.Second}),
-			ai.UseSlotAction(reg, bb, st.id, ai.UseSlotConfig{Duration: 4 * time.Second}),
+			ai.Action(func(time.Duration) ai.Status {
+				c, ok := reg.Claim(agent.id, target.ObjectID, target.SlotID)
+				if !ok {
+					return ai.StatusFailure
+				}
+				agent.claim = c
+				agent.has = true
+				agent.elapsed = 0
+				return ai.StatusSuccess
+			}),
+			ai.Action(func(dt time.Duration) ai.Status {
+				if !agent.has || !reg.Use(agent.claim) {
+					agent.has = false
+					agent.claim = ai.SmartClaim{}
+					agent.elapsed = 0
+					return ai.StatusFailure
+				}
+				agent.elapsed += dt
+				if agent.elapsed < 4*time.Second {
+					return ai.StatusRunning
+				}
+				reg.Release(agent.claim)
+				agent.has = false
+				agent.claim = ai.SmartClaim{}
+				agent.elapsed = 0
+				return ai.StatusSuccess
+			}),
 		)
-		g.benchAgents = append(g.benchAgents, &benchAgent{id: st.id, bb: bb, tree: tree})
+		g.benchAgents = append(g.benchAgents, agent)
 	}
 }
 

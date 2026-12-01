@@ -373,16 +373,17 @@ func TestSmartObjectsReleaseAllAndConcurrency(t *testing.T) {
 		t.Fatalf("post ReleaseAll claims unexpected")
 	}
 
-	// Concurrent claim/release/query/disable/enable stress test under -race.
+	// Concurrent claim/release/query/disable/enable/step/setPosition/unregister stress test under -race.
 	var winners atomic.Int32
 	var wg sync.WaitGroup
 	s.Register(ai.SmartObject{ID: "shared", X: 5, Y: 5, Slots: []ai.SmartSlot{{ID: "only"}}})
+	s.Register(ai.SmartObject{ID: "mover", X: 0, Y: 0, Slots: []ai.SmartSlot{{ID: "seat"}}})
 	for i := range 16 {
 		wg.Add(1)
 		go func(id int) {
 			defer wg.Done()
 			agent := "agent-" + string(rune('A'+id))
-			for range 50 {
+			for j := range 50 {
 				_ = s.FindInRadius(5, 5, 20, ai.SmartQuery{})
 				if c, ok := s.Claim(agent, "shared", "only"); ok {
 					if winners.Add(1) != 1 {
@@ -392,8 +393,41 @@ func TestSmartObjectsReleaseAllAndConcurrency(t *testing.T) {
 					winners.Add(-1)
 					s.Release(c)
 				}
+				if j%5 == 0 {
+					_, _ = s.ClaimWithTimeout(agent, "mover", "seat", 2*time.Millisecond)
+					s.Step(time.Millisecond)
+					s.SetPosition("mover", float64(j), float64(id), 0)
+				}
 			}
 		}(i)
 	}
 	wg.Wait()
+}
+
+func TestSmartObjectsExtremeCoordsAndDeepNoneQuery(t *testing.T) {
+	s := ai.NewSmartObjectsWithCellSize(1e-3)
+	s.Register(ai.SmartObject{
+		ID:   "far_pos",
+		X:    1e100,
+		Y:    -1e100,
+		Tags: []string{"activity.rest"},
+		Slots: []ai.SmartSlot{
+			{ID: "s1", Tags: []string{"activity.rest.sit"}},
+		},
+	})
+	// Huge radius triggers linear fallback without cell-span overflow.
+	got := s.FindInRadius(0, 0, math.MaxFloat64/4, ai.SmartQuery{Tags: []string{"activity.rest"}})
+	if len(got) != 1 || got[0].ObjectID != "far_pos" {
+		t.Fatalf("FindInRadius huge radius = %v, want [far_pos/s1]", got)
+	}
+
+	// Over-deep NoneNested must fail the query instead of inverting to true.
+	deep := ai.SmartTagQuery{All: []string{"activity.rest"}}
+	for range 20 {
+		deep = ai.SmartTagQuery{AllNested: []ai.SmartTagQuery{deep}}
+	}
+	q := &ai.SmartTagQuery{NoneNested: []ai.SmartTagQuery{deep}}
+	if got := s.FindInRadius(0, 0, math.MaxFloat64/4, ai.SmartQuery{TagQuery: q}); len(got) != 0 {
+		t.Fatalf("over-deep NoneNested matched %v, want empty", got)
+	}
 }
