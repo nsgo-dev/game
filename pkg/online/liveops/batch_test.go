@@ -776,3 +776,51 @@ func TestBatchProviderSendClonesPropertiesMap(t *testing.T) {
 		t.Fatalf("Flush: %v", err)
 	}
 }
+
+func TestBatchProviderBackgroundDuringUploadFlushesLaterEvents(t *testing.T) {
+	started := make(chan string, 4)
+	release := make(chan struct{})
+	b, err := NewBatchProviderWithOptions(BatchOptions{
+		Path:          filepath.Join(t.TempDir(), "queue.jsonl"),
+		FlushInterval: -1,
+		Sink: func(data []byte) error {
+			var names []string
+			for _, line := range strings.Split(strings.TrimSpace(string(data)), "\n") {
+				var ev Event
+				if err := json.Unmarshal([]byte(line), &ev); err != nil {
+					return err
+				}
+				names = append(names, ev.Name)
+			}
+			started <- strings.Join(names, ",")
+			<-release
+			return nil
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = b.Close() }()
+
+	if err := b.Send(Event{Name: "first"}); err != nil {
+		t.Fatal(err)
+	}
+	b.OnBackground()
+	if got := <-started; got != "first" {
+		t.Fatalf("first upload = %q, want first", got)
+	}
+	// A second background flush arrives while the first upload is still in flight; its event must be uploaded once that upload completes.
+	if err := b.Send(Event{Name: "second"}); err != nil {
+		t.Fatal(err)
+	}
+	b.OnBackground()
+	close(release)
+	select {
+	case got := <-started:
+		if got != "second" {
+			t.Fatalf("second upload = %q, want second", got)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("the background flush requested during an upload was dropped")
+	}
+}

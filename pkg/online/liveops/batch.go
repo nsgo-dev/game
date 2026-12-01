@@ -189,9 +189,11 @@ type BatchProvider struct {
 	purgeGen      uint64
 	failures      int
 	uploading     bool
-	uploadCancel  context.CancelFunc
-	uploadDone    chan uploadResult
-	flushWaiters  []chan error
+	// asyncFlushPending records an OnBackground flush that arrived while an upload was in flight, so the upload's completion starts another one for the events queued after it.
+	asyncFlushPending bool
+	uploadCancel      context.CancelFunc
+	uploadDone        chan uploadResult
+	flushWaiters      []chan error
 }
 
 // NewBatchProvider returns a synchronous provider that queues events as JSON
@@ -876,7 +878,8 @@ func (b *BatchProvider) run() {
 				// Queue was purged while upload was in flight; ignore stale result,
 				// but wake any post-purge Flush waiters or pending full batches.
 				drainInboxToDisk()
-				if len(b.flushWaiters) > 0 {
+				if len(b.flushWaiters) > 0 || (b.asyncFlushPending && b.pendingOnDisk > 0) {
+					b.asyncFlushPending = false
 					startUpload(true)
 				} else if b.pendingOnDisk >= b.maxBatchEvents && retryCh == nil {
 					startUpload(false)
@@ -898,9 +901,11 @@ func (b *BatchProvider) run() {
 				continue
 			}
 			drainInboxToDisk()
-			if b.pendingOnDisk > 0 && (len(b.flushWaiters) > 0 || b.pendingOnDisk >= b.maxBatchEvents) {
+			if b.pendingOnDisk > 0 && (len(b.flushWaiters) > 0 || b.asyncFlushPending || b.pendingOnDisk >= b.maxBatchEvents) {
+				b.asyncFlushPending = false
 				startUpload(true)
 			} else {
+				b.asyncFlushPending = false
 				replyFlushWaiters(nil)
 			}
 
@@ -917,7 +922,9 @@ func (b *BatchProvider) run() {
 			case cmdFlushAsync:
 				drainInboxToDisk()
 				stopRetry()
-				if !b.uploading && b.pendingOnDisk > 0 {
+				if b.uploading {
+					b.asyncFlushPending = true
+				} else if b.pendingOnDisk > 0 {
 					startUpload(true)
 				}
 
@@ -938,6 +945,7 @@ func (b *BatchProvider) run() {
 				b.purgeGen++
 				b.inFlightCount = 0
 				b.failures = 0
+				b.asyncFlushPending = false
 				stopRetry()
 				if b.uploadCancel != nil {
 					b.uploadCancel()
