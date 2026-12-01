@@ -317,6 +317,7 @@ func (wt *WebTransportTransport) connect() error {
 	}
 	wt.tr, wt.sess, wt.stream = tr, sess, stream
 	wt.localID, wt.serverID = w.peer, w.server
+	wt.seqHigh = 0
 	wt.resume = resumeState{peer: w.peer, secret: w.secret}
 	wt.resumed = w.resumed
 	if !w.resumed {

@@ -198,6 +198,9 @@ func (s *UDPServer) pumpPeers() {
 		}
 	}
 	s.mu.Unlock()
+	if len(out) > 0 {
+		s.notify()
+	}
 	for _, item := range out {
 		_, _ = s.conn.WriteTo(item.dgram, item.addr)
 	}
@@ -425,18 +428,10 @@ func (s *UDPServer) admit(resp *noiseNKResponder, h hello, helloHash [sha256.Siz
 	return reply
 }
 
-// bindLocked completes the Noise NK handshake for sess, binds it to from with fresh directional AEAD ciphers and a fresh replay window, and records its welcome for retransmits.
+// bindLocked completes the Noise NK handshake for sess, binds it to from with fresh directional AEAD ciphers, a fresh replay window, and fresh per-peer channel/reassembly state, and records its welcome for retransmits.
 func (s *UDPServer) bindLocked(resp *noiseNKResponder, sess *session, nonce [hsNonceSize]byte, helloHash [sha256.Size]byte, window int64, body [sha256.Size]byte, from stdnet.Addr, resumed bool) []byte {
-	var state *udpPeerState
 	if old, ok := sess.link.(*udpLink); ok {
 		delete(s.byNonce, old.nonce)
-		if resumed && old.state != nil {
-			state = old.state
-			state.resetForResume()
-		}
-	}
-	if state == nil {
-		state = &udpPeerState{}
 	}
 	reply, c2sKey, s2cKey, err := encodeUDPWelcomeV2(resp, s.table.welcomeFor(sess, nonce, resumed))
 	if err != nil {
@@ -456,7 +451,7 @@ func (s *UDPServer) bindLocked(resp *noiseNKResponder, sess *session, nonce [hsN
 		welcome:      reply,
 		sendCipher:   sendCipher,
 		recvCipher:   recvCipher,
-		state:        state,
+		state:        &udpPeerState{},
 	}
 	s.byNonce[nonce] = sess.id
 	s.pruneNoncesLocked()
@@ -543,7 +538,7 @@ func (s *UDPServer) handleSealed(b []byte, from stdnet.Addr, plainBuf []byte) {
 			s.inbox.admit,
 		)
 	case udpAck:
-		link.state.handleAck(hdr.ch, pt, s.channels, now)
+		link.state.handleAck(hdr.ch, hdr.seq, pt, s.channels, now)
 	case udpPing:
 		if seq, ok := nextSeq(&link.sendSeq); ok {
 			reply = link.sendCipher.seal(nil, udpDirServerToClient, udpPong, sess.id, seq, ChannelUnreliable, nil)
@@ -997,11 +992,7 @@ func (c *UDPClient) connect() error {
 	c.localID, c.serverID = w.peer, w.server
 	c.sendCipher, c.recvCipher = sendCipher, recvCipher
 	c.sendSeq, c.recv = 0, replayWindow{}
-	if !w.resumed || c.peer == nil {
-		c.peer = &udpPeerState{}
-	} else {
-		c.peer.resetForResume()
-	}
+	c.peer = &udpPeerState{}
 	c.lastSend, c.lastRecv = now, now
 	c.resume = resumeState{peer: w.peer, secret: w.secret}
 	c.resumed = w.resumed
@@ -1157,7 +1148,7 @@ func (c *UDPClient) readLoop(conn stdnet.Conn) {
 				c.lastSend = now
 			}
 		case udpServerAck:
-			c.peer.handleAck(hdr.ch, pt, c.channels, now)
+			c.peer.handleAck(hdr.ch, hdr.seq, pt, c.channels, now)
 		}
 		c.mu.Unlock()
 		c.notify()
@@ -1229,6 +1220,9 @@ func (c *UDPClient) keepAlive(conn stdnet.Conn, stop chan struct{}) {
 				}
 			}
 			c.mu.Unlock()
+			if len(out) > 0 {
+				c.notify()
+			}
 			for _, dg := range out {
 				_, _ = conn.Write(dg)
 			}

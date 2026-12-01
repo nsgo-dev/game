@@ -9,10 +9,10 @@ vectors:
       body: ""
   - name: frame_payload
     type: RelayFrame
-    hex: "0101020304369fde76b2b5bc15dd206ce5652d0117b1a470"
+    hex: "01010203045effc6256af9ca9975bac6c03ae25b5a258e09"
     value:
       peer: 16909060
-      body: "369fde76b2b5bc15dd206ce5652d0117b1a470"
+      body: "5effc6256af9ca9975bac6c03ae25b5a258e09"
   - name: members_empty
     type: RelayMembers
     hex: "01000000010000"

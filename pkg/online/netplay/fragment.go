@@ -16,6 +16,8 @@ const (
 	udpFragmentHeader = 8
 	// maxUDPFragments bounds the fragment count of a single message (65000 / (MinMTU - 34) = 293 <= 512).
 	maxUDPFragments = 512
+	// maxUDPPartialMessages caps concurrent incomplete fragmented unreliable messages per peer so tiny fragments with large frag_count cannot cause unbounded metadata allocation.
+	maxUDPPartialMessages = 64
 	// udpReassemblyTimeout expires incomplete unreliable messages so lost fragments do not occupy a peer's reassembly budget indefinitely.
 	udpReassemblyTimeout = 5 * time.Second
 )
@@ -95,8 +97,7 @@ type partialMessage struct {
 	ch        Channel
 	msgID     uint32
 	count     uint16
-	received  uint16
-	parts     [][]byte
+	parts     map[uint16][]byte
 	bytes     int
 	createdAt time.Time
 	seqOrder  uint64
@@ -126,11 +127,6 @@ func (r *fragReassembler) pruneSequenced(ch Channel, seqHigh uint32) {
 			delete(r.partials, k)
 		}
 	}
-}
-
-func (r *fragReassembler) clearUnreliable() {
-	clear(r.partials)
-	r.totalBytes = 0
 }
 
 // evictOldestExcept removes the oldest incomplete unreliable message other than skip, reporting whether one was evicted.
@@ -176,13 +172,16 @@ func (r *fragReassembler) add(ch Channel, msgID uint32, fragIdx, fragCount uint1
 	if fragCount == 1 {
 		return slices.Clone(data), true
 	}
+	if len(data) == 0 {
+		return nil, false // multi-fragment messages never carry empty fragments; reject to prevent zero-byte partial floods
+	}
 	key := fragKey{ch: ch, msgID: msgID}
 	pm := r.partials[key]
 	if pm != nil {
 		if pm.count != fragCount {
 			return nil, false
 		}
-		if pm.parts[fragIdx] != nil {
+		if _, dup := pm.parts[fragIdx]; dup {
 			return nil, false // duplicate fragment
 		}
 		if pm.bytes+len(data) > maxUDPPayloadSize {
@@ -204,6 +203,11 @@ func (r *fragReassembler) add(ch Channel, msgID uint32, fragIdx, fragCount uint1
 		if maxBytes > 0 && len(data) > maxBytes {
 			return nil, false
 		}
+		for len(r.partials) >= maxUDPPartialMessages {
+			if !r.evictOldestExcept(fragKey{}, false) {
+				break
+			}
+		}
 		if !r.evictFor(len(data), extraHeld, maxBytes, fragKey{}, false) {
 			return nil, false
 		}
@@ -215,7 +219,7 @@ func (r *fragReassembler) add(ch Channel, msgID uint32, fragIdx, fragCount uint1
 			ch:        ch,
 			msgID:     msgID,
 			count:     fragCount,
-			parts:     make([][]byte, fragCount),
+			parts:     make(map[uint16][]byte),
 			createdAt: now,
 			seqOrder:  r.nextOrder,
 		}
@@ -226,14 +230,13 @@ func (r *fragReassembler) add(ch Channel, msgID uint32, fragIdx, fragCount uint1
 	pm.parts[fragIdx] = cp
 	pm.bytes += len(cp)
 	r.totalBytes += len(cp)
-	pm.received++
 
-	if pm.received < pm.count {
+	if len(pm.parts) < int(pm.count) {
 		return nil, false
 	}
 	out := make([]byte, 0, pm.bytes)
-	for _, part := range pm.parts {
-		out = append(out, part...)
+	for i := range pm.count {
+		out = append(out, pm.parts[i]...)
 	}
 	r.totalBytes -= pm.bytes
 	delete(r.partials, key)
@@ -261,9 +264,10 @@ func (l *reliableLane) discardPartial(reasm *fragReassembler) {
 
 // udpPeerState holds all per-peer reliable streams, unreliable-sequenced high-water marks, and fragment reassembly state shared by UDPServer (one per session) and UDPClient (one for the server). Its owner serializes access with its mutex.
 type udpPeerState struct {
-	lanes   map[Channel]*reliableLane
-	seqHigh map[Channel]uint32
-	reasm   fragReassembler
+	lanes      map[Channel]*reliableLane
+	seqHigh    map[Channel]uint32
+	lastAckSeq map[Channel]uint32
+	reasm      fragReassembler
 }
 
 func (st *udpPeerState) lane(ch Channel) *reliableLane {
@@ -302,10 +306,36 @@ func (st *udpPeerState) partialBytes() int {
 	return st.reasm.totalBytes + st.reasm.reliableBytes + st.reliableOOOBytes()
 }
 
-// resetForResume clears sequence watermarks and in-flight unreliable fragments after a Noise NK rekey while keeping reliable streams alive across a resumed session.
-func (st *udpPeerState) resetForResume() {
-	clear(st.seqHigh)
-	st.reasm.clearUnreliable()
+// evictForReliableAssembly frees unreliable partials first, and if still over maxBytes evicts furthest-ahead out-of-order reliable segments so an in-order reliable fragment never deadlocks behind buffered future segments.
+func (st *udpPeerState) evictForReliableAssembly(need, oooHeld, maxBytes int) bool {
+	if st.reasm.evictFor(need, oooHeld, maxBytes, fragKey{}, false) {
+		return true
+	}
+	if maxBytes <= 0 {
+		return true
+	}
+	for st.reasm.totalBytes+st.reasm.reliableBytes+oooHeld+need > maxBytes {
+		var victim *reliableLane
+		var victimCh Channel
+		for ch, ln := range st.lanes {
+			if ln.stream.oooBytes == 0 || !ln.stream.hasEvictableOOO() {
+				continue
+			}
+			if victim == nil || ln.stream.oooBytes > victim.stream.oooBytes || (ln.stream.oooBytes == victim.stream.oooBytes && ch > victimCh) {
+				victim = ln
+				victimCh = ch
+			}
+		}
+		if victim == nil {
+			return false
+		}
+		freed, ok := victim.stream.evictHighestOOO()
+		if !ok {
+			return false
+		}
+		oooHeld = max(0, oooHeld-freed)
+	}
+	return true
 }
 
 // prepareSend validates ch and payload, splits payloads above cfg.mtu() into numbered fragments, records reliable segments in the channel's reliableStream, and seals all resulting datagrams with fresh AEAD sequence numbers.
@@ -450,15 +480,26 @@ func (st *udpPeerState) deliverReliableSegment(ch Channel, ln *reliableLane, fro
 		return true
 	}
 	if fragCount == 1 {
-		if ln.fragCount != 0 {
-			ln.discardPartial(&st.reasm)
+		if fromOOO && canDeliver != nil && !canDeliver() {
+			return false
 		}
-		return deliver(Packet{
+		if !deliver(Packet{
 			From:    from,
 			Channel: ch,
 			Payload: slices.Clone(data),
 			Seq:     relSeq,
-		})
+		}) {
+			return false
+		}
+		if ln.fragCount != 0 {
+			ln.discardPartial(&st.reasm)
+		}
+		return true
+	}
+
+	if len(data) == 0 {
+		ln.discardPartial(&st.reasm)
+		return true
 	}
 
 	oooHeld := st.reliableOOOBytes()
@@ -474,7 +515,7 @@ func (st *udpPeerState) deliverReliableSegment(ch Channel, ln *reliableLane, fro
 		if len(data) > maxUDPPayloadSize || (maxBytes > 0 && len(data) > maxBytes) {
 			return true
 		}
-		if !st.reasm.evictFor(len(data), oooHeld, maxBytes, fragKey{}, false) {
+		if !st.evictForReliableAssembly(len(data), oooHeld, maxBytes) {
 			return false
 		}
 		ln.fragMsgSeq = relSeq
@@ -496,25 +537,31 @@ func (st *udpPeerState) deliverReliableSegment(ch Channel, ln *reliableLane, fro
 	}
 	if fragIdx == fragCount-1 {
 		if canDeliver != nil && !canDeliver() {
+			if !fromOOO {
+				_ = deliver(Packet{From: from, Channel: ch})
+			}
 			return false
 		}
 		full := make([]byte, totalLen)
 		copy(full, ln.fragBuf)
 		copy(full[len(ln.fragBuf):], data)
 		msgSeq := ln.fragMsgSeq
-		ln.discardPartial(&st.reasm)
-		return deliver(Packet{
+		if !deliver(Packet{
 			From:    from,
 			Channel: ch,
 			Payload: full,
 			Seq:     msgSeq,
-		})
+		}) {
+			return false
+		}
+		ln.discardPartial(&st.reasm)
+		return true
 	}
 	if maxBytes > 0 && totalLen > maxBytes {
 		ln.discardPartial(&st.reasm)
 		return true
 	}
-	if !st.reasm.evictFor(len(data), oooHeld, maxBytes, fragKey{}, false) {
+	if !st.evictForReliableAssembly(len(data), oooHeld, maxBytes) {
 		return false
 	}
 	ln.fragBuf = append(ln.fragBuf, data...)
@@ -548,7 +595,11 @@ func (st *udpPeerState) handleReliable(
 	streamCap := reliableMaxBuffered
 	if maxBytes > 0 {
 		other := st.reasm.reliableBytes + st.otherReliableOOOBytes(ch)
-		st.reasm.evictFor(len(pt), other+ln.stream.oooBytes, maxBytes, fragKey{}, false)
+		if relSeq > ln.stream.recvNext && relSeq-ln.stream.recvNext < reliableWindow {
+			if _, dup := ln.stream.ooo[relSeq]; !dup {
+				st.reasm.evictFor(len(pt), other+ln.stream.oooBytes, maxBytes, fragKey{}, false)
+			}
+		}
 		avail := maxBytes - other - st.reasm.totalBytes
 		if avail < 0 {
 			avail = 0
@@ -566,7 +617,7 @@ func (st *udpPeerState) handleReliable(
 	return nil
 }
 
-func (st *udpPeerState) handleAck(ch Channel, pt []byte, cfg ChannelConfig, now time.Time) {
+func (st *udpPeerState) handleAck(ch Channel, aeadSeq uint32, pt []byte, cfg ChannelConfig, now time.Time) {
 	if !cfg.allowsChannel(ch) || !ch.isReliable() {
 		return
 	}
@@ -574,8 +625,17 @@ func (st *udpPeerState) handleAck(ch Channel, pt []byte, cfg ChannelConfig, now 
 	if !ok {
 		return
 	}
+	if aeadSeq > 0 && aeadSeq <= st.lastAckSeq[ch] {
+		return // stale reordered ACK
+	}
+	if aeadSeq > 0 {
+		if st.lastAckSeq == nil {
+			st.lastAckSeq = make(map[Channel]uint32)
+		}
+		st.lastAckSeq[ch] = aeadSeq
+	}
 	if ln := st.lanes[ch]; ln != nil {
-		ln.stream.ack(next, mask, now)
+		ln.stream.ackMonotonic(next, mask, now)
 	}
 }
 

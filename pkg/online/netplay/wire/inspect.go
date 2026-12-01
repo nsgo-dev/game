@@ -189,10 +189,16 @@ func (ins *Inspector) decodeRawLayers(raw []byte) []DecodedLayer {
 			plBytes, _ := pl.(WireBytes)
 			inner := ins.decodePayloadLayers(plBytes)
 			if len(inner) > 0 && inner[0].Layer != "raw" {
+				layerFields := fields.Without("payload")
+				if chVal, ok := layerFields.Get("channel"); ok {
+					if chU, err := asUint64(chVal); err == nil && chU <= 0xff {
+						layerFields.Set("channel", ins.channelEnum(uint8(chU)))
+					}
+				}
 				layer := DecodedLayer{
 					Layer:        "transport",
 					Message:      "TransportFrame",
-					Fields:       fields.Without("payload"),
+					Fields:       layerFields,
 					PayloadField: "payload",
 				}
 				return append([]DecodedLayer{layer}, inner...)

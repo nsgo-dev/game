@@ -57,67 +57,67 @@ vectors:
       sealed: "24f6a4a4bc169006c21bb04d5f3ef836dfa0c1f35a507d7c77f2c730a9fa7972030e0676"
   - name: sealed_type_183
     type: UDPSealedDatagram
-    hex: "b70000006a10203046029ccc1c76659bc86707f58b9bab68707606ad73436ad2e2639b76cd52ae0d8323d207b74886bda68a"
+    hex: "b70000006a1020304602cabc7315c62370a7001b7c64a8a3040263a37edf91894391e3455e53432817bb4351584b2584ded6"
     value:
       type: 183
       peer: 106
       seq: 270544966
       channel: 2
-      sealed: "9ccc1c76659bc86707f58b9bab68707606ad73436ad2e2639b76cd52ae0d8323d207b74886bda68a"
+      sealed: "cabc7315c62370a7001b7c64a8a3040263a37edf91894391e3455e53432817bb4351584b2584ded6"
   - name: sealed_type_184
     type: UDPSealedDatagram
-    hex: "b80000006b1020304703dbb4549cac061651e1337bec6b5270eb9ca1b2d5d12e6b04fbba961e11ae6e0d370c16c90ac361de6299abf8"
+    hex: "b80000006b1020304703e28a5bc509110e15361aabeab62940363422fa24c6882138b5d9b15a2c9a8e9b09e0e9fc09308430ebfc1d4b"
     value:
       type: 184
       peer: 107
       seq: 270544967
       channel: 3
-      sealed: "dbb4549cac061651e1337bec6b5270eb9ca1b2d5d12e6b04fbba961e11ae6e0d370c16c90ac361de6299abf8"
+      sealed: "e28a5bc509110e15361aabeab62940363422fa24c6882138b5d9b15a2c9a8e9b09e0e9fc09308430ebfc1d4b"
   - name: sealed_type_185
     type: UDPSealedDatagram
-    hex: "b90000006c1020304800e6d1228b0b435543926eead60b3cf9a6cfb858b6ba28bd10dddbb48aa6b2b292abfbb590c2df5f6ec2a20b9538871a2c"
+    hex: "b90000006c10203048007ab4e9310f3e42f9226d0b5ac4cfca8ad055298453e54cea6ab9cabc50155e210c8a67b38ab07f1abb8555796cbbf11b"
     value:
       type: 185
       peer: 108
       seq: 270544968
       channel: 0
-      sealed: "e6d1228b0b435543926eead60b3cf9a6cfb858b6ba28bd10dddbb48aa6b2b292abfbb590c2df5f6ec2a20b9538871a2c"
+      sealed: "7ab4e9310f3e42f9226d0b5ac4cfca8ad055298453e54cea6ab9cabc50155e210c8a67b38ab07f1abb8555796cbbf11b"
   - name: sealed_type_186
     type: UDPSealedDatagram
-    hex: "ba0000006d1020304901da307fd668348c431b75befc5effc6256af9ca9975bac6c03ae25b5a258e09165627f0b528e3e08c972aafb8a06102b2ed5b344d"
+    hex: "ba0000006d10203049015d222d34ad1b4dcee4c51becdfe378ba6e7f1c5f5600bea743149c10fec35fd4da24fe4cfded739d6487c7929a335d8e79da22a7"
     value:
       type: 186
       peer: 109
       seq: 270544969
       channel: 1
-      sealed: "da307fd668348c431b75befc5effc6256af9ca9975bac6c03ae25b5a258e09165627f0b528e3e08c972aafb8a06102b2ed5b344d"
+      sealed: "5d222d34ad1b4dcee4c51becdfe378ba6e7f1c5f5600bea743149c10fec35fd4da24fe4cfded739d6487c7929a335d8e79da22a7"
   - name: sealed_type_187
     type: UDPSealedDatagram
-    hex: "bb0000006e1020304a02facbe261ad07ab9eeb4d62429b12a17fc233e815001db8f7314a9b441892120d246e84a44127997123784303ca5d34bb7fe1a2fc77b90e1d"
+    hex: "bb0000006e1020304a026314c4fbdd4211f53baf8fb2c116ee7b2638f93a9ff85a4732eb01f3987481170a8329edfefe6cf5d1dc670e6105207a30bc0c4c86c9c3db"
     value:
       type: 187
       peer: 110
       seq: 270544970
       channel: 2
-      sealed: "facbe261ad07ab9eeb4d62429b12a17fc233e815001db8f7314a9b441892120d246e84a44127997123784303ca5d34bb7fe1a2fc77b90e1d"
+      sealed: "6314c4fbdd4211f53baf8fb2c116ee7b2638f93a9ff85a4732eb01f3987481170a8329edfefe6cf5d1dc670e6105207a30bc0c4c86c9c3db"
   - name: sealed_type_188
     type: UDPSealedDatagram
-    hex: "bc0000006f1020304b03c18c4ab540d8c9de456f1a52de5092647fe7d76c5c217a661dc51daed2267bef1f49e2d7dbe2b742e0338bb0d1ce1ef045722d2027deadccf3f6b4e0"
+    hex: "bc0000006f1020304b035059839f995c169de73fcb9b2ff718ed598c37a8e40e0534ec1fd7c78a4994fb511e23292c4b41b3c10d14555a6cfec474c155535588cbf07ae809e3"
     value:
       type: 188
       peer: 111
       seq: 270544971
       channel: 3
-      sealed: "c18c4ab540d8c9de456f1a52de5092647fe7d76c5c217a661dc51daed2267bef1f49e2d7dbe2b742e0338bb0d1ce1ef045722d2027deadccf3f6b4e0"
+      sealed: "5059839f995c169de73fcb9b2ff718ed598c37a8e40e0534ec1fd7c78a4994fb511e23292c4b41b3c10d14555a6cfec474c155535588cbf07ae809e3"
   - name: sealed_type_189
     type: UDPSealedDatagram
-    hex: "bd000000701020304c00a51354f155c53f6c545ad4a77e3b796e28314da5804c4ccc1efca2ceb46aa6f3d24582b076fd11dda120fc2bf356174e04b26efd22c3e74fa7ab0b2744fa7370"
+    hex: "bd000000701020304c008c25fe9da43e4a855944f9844ce341d3ae8aa48ddbc2b1ea62981166293682c6ad1eb60b6d17b0b14079c0fdf0b6d04fbb09f2eec4096f80b0233f0e3d5f905e"
     value:
       type: 189
       peer: 112
       seq: 270544972
       channel: 0
-      sealed: "a51354f155c53f6c545ad4a77e3b796e28314da5804c4ccc1efca2ceb46aa6f3d24582b076fd11dda120fc2bf356174e04b26efd22c3e74fa7ab0b2744fa7370"
+      sealed: "8c25fe9da43e4a855944f9844ce341d3ae8aa48ddbc2b1ea62981166293682c6ad1eb60b6d17b0b14079c0fdf0b6d04fbb09f2eec4096f80b0233f0e3d5f905e"
   - name: udp_reliable_single
     type: UDPReliablePayload
     hex: "000000010000000168656c6c6f"
@@ -128,12 +128,12 @@ vectors:
       data: "68656c6c6f"
   - name: udp_reliable_fragment
     type: UDPReliablePayload
-    hex: "0000002a000200050914e647b269aca2929f1d4940154bb8"
+    hex: "0000002a00020005f9ed7d42bb500f81829b4d8257f81d85"
     value:
       relSeq: 42
       fragIndex: 2
       fragCount: 5
-      data: "0914e647b269aca2929f1d4940154bb8"
+      data: "f9ed7d42bb500f81829b4d8257f81d85"
   - name: udp_ack_sample
     type: UDPAckPayload
     hex: "000000640102030405060708"
@@ -142,12 +142,12 @@ vectors:
       mask: "72623859790382856"
   - name: udp_fragment_sample
     type: UDPFragmentPayload
-    hex: "0000004d00010003c95292cbe5aa4988f8235e4bfe0982b319978e88"
+    hex: "0000004d00010003613782ea1036cff7eacc1b28a4fe73d85e3b4005"
     value:
       msgID: 77
       fragIndex: 1
       fragCount: 3
-      data: "c95292cbe5aa4988f8235e4bfe0982b319978e88"
+      data: "613782ea1036cff7eacc1b28a4fe73d85e3b4005"
 invalid:
   - name: sealed_short
     type: UDPSealedDatagram

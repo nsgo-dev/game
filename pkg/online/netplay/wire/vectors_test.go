@@ -1578,6 +1578,14 @@ func generateAllGoldenVectors(t *testing.T) {
 
 	// 3. udp_sealed.yaml
 	udpVec := vectorFile{Version: 1, Schema: "udp_sealed.wire.yaml"}
+	extraRNG := rand.New(rand.NewPCG(1440, 2026))
+	extraBytes := func(n int) []byte {
+		b := make([]byte, n)
+		for i := range b {
+			b[i] = byte(extraRNG.Uint32())
+		}
+		return b
+	}
 	for i, dt := range []wire.UDPDatagramType{
 		wire.UDPDatagramTypeData,
 		wire.UDPDatagramTypeServerData,
@@ -1599,15 +1607,19 @@ func generateAllGoldenVectors(t *testing.T) {
 		m.Seq = uint32(0x10203040 + i)
 		m.Channel = uint8(i % 4)
 		if i > 0 {
-			m.Sealed = randBytes(16 + i*4)
+			if i < 6 {
+				m.Sealed = randBytes(16 + i*4)
+			} else {
+				m.Sealed = extraBytes(16 + i*4)
+			}
 		}
 		udpVec.Vectors = append(udpVec.Vectors, makeVector(t, codecs, fmt.Sprintf("sealed_type_%d", dt), "UDPSealedDatagram", toYAMLUDPSealedDatagram(m)))
 	}
 	udpVec.Vectors = append(udpVec.Vectors,
 		makeVector(t, codecs, "udp_reliable_single", "UDPReliablePayload", toYAMLUDPReliablePayload(wire.UDPReliablePayload{RelSeq: 1, FragIndex: 0, FragCount: 1, Data: []byte("hello")})),
-		makeVector(t, codecs, "udp_reliable_fragment", "UDPReliablePayload", toYAMLUDPReliablePayload(wire.UDPReliablePayload{RelSeq: 42, FragIndex: 2, FragCount: 5, Data: randBytes(16)})),
+		makeVector(t, codecs, "udp_reliable_fragment", "UDPReliablePayload", toYAMLUDPReliablePayload(wire.UDPReliablePayload{RelSeq: 42, FragIndex: 2, FragCount: 5, Data: extraBytes(16)})),
 		makeVector(t, codecs, "udp_ack_sample", "UDPAckPayload", toYAMLUDPAckPayload(wire.UDPAckPayload{Next: 100, Mask: 0x0102030405060708})),
-		makeVector(t, codecs, "udp_fragment_sample", "UDPFragmentPayload", toYAMLUDPFragmentPayload(wire.UDPFragmentPayload{MsgID: 77, FragIndex: 1, FragCount: 3, Data: randBytes(20)})),
+		makeVector(t, codecs, "udp_fragment_sample", "UDPFragmentPayload", toYAMLUDPFragmentPayload(wire.UDPFragmentPayload{MsgID: 77, FragIndex: 1, FragCount: 3, Data: extraBytes(20)})),
 	)
 	udpVec.Invalid = []invalidVector{
 		{Name: "sealed_short", Type: "UDPSealedDatagram", Hex: "b100000001", Error: "short_buffer"},

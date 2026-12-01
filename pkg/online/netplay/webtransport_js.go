@@ -256,6 +256,7 @@ func (wt *WebTransportTransport) runAttempt(attempt uint64, jsWT js.Value, h hel
 		return
 	}
 	wt.localID, wt.serverID = w.peer, w.server
+	wt.seqHigh = 0
 	wt.resume = resumeState{peer: w.peer, secret: w.secret}
 	wt.resumed = w.resumed
 	if !w.resumed {

@@ -101,7 +101,7 @@ func FuzzUDPReliableAndFragmentDatagrams(f *testing.F) {
 			case udpReliable, udpServerReliable:
 				_ = st.handleReliable(ch, payload, 2, cfg, udpDirServerToClient, 2, udpServerAck, &sendSeq, &cipher, nil, func(Packet) bool { return true })
 			case udpAck, udpServerAck:
-				st.handleAck(ch, payload, cfg, now)
+				st.handleAck(ch, 1, payload, cfg, now)
 			}
 		})
 		if held := st.partialBytes(); held > maxReasm {

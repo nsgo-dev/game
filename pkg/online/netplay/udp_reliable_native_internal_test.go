@@ -426,3 +426,129 @@ func TestWebSocketAcceptsSequencedAndReliableLanes(t *testing.T) {
 		}
 	}
 }
+
+func TestUDPReliableResumeAfterGraceDropAndDialUDPResume(t *testing.T) {
+	chCfg := ChannelConfig{Lanes: 1, MTU: 400}
+	var clockMu sync.Mutex
+	now := time.Unix(1_700_000_000, 0)
+	clock := func() time.Time {
+		clockMu.Lock()
+		defer clockMu.Unlock()
+		return now
+	}
+	advance := func(d time.Duration) {
+		clockMu.Lock()
+		now = now.Add(d)
+		clockMu.Unlock()
+	}
+
+	srv := listenUDPServer(t, Auth{
+		IdleTimeout: 3 * time.Second,
+		GracePeriod: 30 * time.Second,
+		Now:         clock,
+		Channels:    chCfg,
+	})
+	cli, err := DialUDPWith(srv.Addr().String(), srv.PublicKey(), DialOptions{
+		Token:    []byte("tok"),
+		Channels: chCfg,
+	})
+	if err != nil {
+		t.Fatalf("DialUDPWith: %v", err)
+	}
+	defer func() { _ = cli.Close() }()
+
+	// Exchange reliable traffic so both sides advance relSeq > 1.
+	for i := range 3 {
+		if err := cli.Send(srv.LocalID(), ChannelReliableOrdered, []byte{byte('a' + i)}); err != nil {
+			t.Fatal(err)
+		}
+		if err := srv.Send(cli.LocalID(), ReliableLane(0), []byte{byte('x' + i)}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	gotSrv, gotCli := 0, 0
+	awaitUDPCheck(t, 5*time.Second, "initial reliable exchange", func() bool {
+		for _, ok := srv.Recv(); ok; _, ok = srv.Recv() {
+			gotSrv++
+		}
+		for _, ok := cli.Recv(); ok; _, ok = cli.Recv() {
+			gotCli++
+		}
+		return gotSrv == 3 && gotCli == 3
+	})
+
+	// 1. Trigger server IdleTimeout so session enters grace period (sess.link cleared -> PeerDropped), then cli.Reconnect() resumes it.
+	advance(5 * time.Second)
+	var sawDrop bool
+	for {
+		ev, ok := srv.NextEvent()
+		if !ok {
+			break
+		}
+		if ev.Kind == PeerDropped && ev.Peer == cli.LocalID() {
+			sawDrop = true
+		}
+	}
+	if !sawDrop {
+		t.Fatal("expected PeerDropped before Reconnect")
+	}
+
+	oldID := cli.LocalID()
+	if err := cli.Reconnect(); err != nil {
+		t.Fatalf("Reconnect after grace drop: %v", err)
+	}
+	if !cli.Resumed() || cli.LocalID() != oldID {
+		t.Fatalf("expected resumed peer %d, got resumed=%v id=%d", oldID, cli.Resumed(), cli.LocalID())
+	}
+
+	wantFromCli := []byte("after-grace-drop-client")
+	wantFromSrv := []byte("after-grace-drop-server")
+	if err := cli.Send(srv.LocalID(), ChannelReliableOrdered, wantFromCli); err != nil {
+		t.Fatal(err)
+	}
+	if err := srv.Send(cli.LocalID(), ReliableLane(0), wantFromSrv); err != nil {
+		t.Fatal(err)
+	}
+	awaitUDPCheck(t, 5*time.Second, "reliable delivery after grace-period drop + Reconnect", func() bool {
+		if pkt, ok := srv.Recv(); ok && bytes.Equal(pkt.Payload, wantFromCli) {
+			wantFromCli = nil
+		}
+		if pkt, ok := cli.Recv(); ok && bytes.Equal(pkt.Payload, wantFromSrv) {
+			wantFromSrv = nil
+		}
+		return wantFromCli == nil && wantFromSrv == nil
+	})
+
+	// 2. Resume from a brand-new UDPClient instance via DialUDPWith{Resume: tok} while the server session is still active.
+	tok := cli.ResumeToken()
+	cli2, err := DialUDPWith(srv.Addr().String(), srv.PublicKey(), DialOptions{
+		Token:    []byte("tok"),
+		Resume:   tok,
+		Channels: chCfg,
+	})
+	if err != nil {
+		t.Fatalf("DialUDPWith resume: %v", err)
+	}
+	defer func() { _ = cli2.Close() }()
+	if !cli2.Resumed() || cli2.LocalID() != oldID {
+		t.Fatalf("DialUDPWith resume: got resumed=%v id=%d, want true/%d", cli2.Resumed(), cli2.LocalID(), oldID)
+	}
+
+	wantFromCli2 := []byte("after-dial-resume-client")
+	wantFromSrv2 := []byte("after-dial-resume-server")
+	if err := cli2.Send(srv.LocalID(), ChannelReliableOrdered, wantFromCli2); err != nil {
+		t.Fatal(err)
+	}
+	if err := srv.Send(cli2.LocalID(), ReliableLane(0), wantFromSrv2); err != nil {
+		t.Fatal(err)
+	}
+	awaitUDPCheck(t, 5*time.Second, "reliable delivery after DialUDPWith resume", func() bool {
+		if pkt, ok := srv.Recv(); ok && bytes.Equal(pkt.Payload, wantFromCli2) {
+			wantFromCli2 = nil
+		}
+		if pkt, ok := cli2.Recv(); ok && bytes.Equal(pkt.Payload, wantFromSrv2) {
+			wantFromSrv2 = nil
+		}
+		return wantFromCli2 == nil && wantFromSrv2 == nil
+	})
+}

@@ -144,7 +144,7 @@ func (l *udpLoopbackLink) step(dt time.Duration) {
 				l.transmit(false, [][]byte{ack})
 			}
 		case udpAck:
-			l.sState.handleAck(hdr.ch, pt, l.cfg, now)
+			l.sState.handleAck(hdr.ch, hdr.seq, pt, l.cfg, now)
 		}
 	}
 
@@ -179,7 +179,7 @@ func (l *udpLoopbackLink) step(dt time.Duration) {
 				l.transmit(true, [][]byte{ack})
 			}
 		case udpServerAck:
-			l.cState.handleAck(hdr.ch, pt, l.cfg, now)
+			l.cState.handleAck(hdr.ch, hdr.seq, pt, l.cfg, now)
 		}
 	}
 
@@ -589,5 +589,83 @@ func TestChannelNamesAndConfigHelpers(t *testing.T) {
 	// Verify slices import used cleanly for future helpers.
 	if !slices.Equal([]Channel{ReliableLane(0), ReliableLane(1)}, []Channel{3, 4}) {
 		t.Fatal("unexpected lane numbering")
+	}
+}
+
+func TestUDPFragmentEmptyAndTinyFloodBounded(t *testing.T) {
+	var st udpPeerState
+	now := time.Unix(1_700_000_000, 0)
+	cfg := ChannelConfig{MTU: 300, MaxReassemblyBytes: 1 << 20}
+
+	// Zero-byte multi-fragment datagrams must be rejected and create zero partials.
+	for msgID := uint32(1); msgID <= 200; msgID++ {
+		st.handleFragment(ChannelUnreliable, encodeUDPFragmentPayload(msgID, 0, maxUDPFragments, nil), 2, cfg, now, func(Packet) {
+			t.Fatal("empty multi-fragment message delivered")
+		})
+	}
+	if len(st.reasm.partials) != 0 || st.partialBytes() != 0 {
+		t.Fatalf("empty multi-fragment flood stored %d partials / %d bytes, want 0/0", len(st.reasm.partials), st.partialBytes())
+	}
+
+	// 1-byte fragments claiming maxUDPFragments must be capped at maxUDPPartialMessages.
+	for msgID := uint32(1); msgID <= 500; msgID++ {
+		st.handleFragment(ChannelUnreliable, encodeUDPFragmentPayload(msgID, 0, maxUDPFragments, []byte{'x'}), 2, cfg, now, func(Packet) {
+			t.Fatal("incomplete 1-byte message delivered")
+		})
+		if len(st.reasm.partials) > maxUDPPartialMessages {
+			t.Fatalf("msgID=%d: partial count %d exceeded maxUDPPartialMessages %d", msgID, len(st.reasm.partials), maxUDPPartialMessages)
+		}
+	}
+}
+
+func TestUDPReliableOOOFullDoesNotDeadlockFragmentedDelivery(t *testing.T) {
+	// Fill OOO reliable buffer right up to MaxReassemblyBytes while fragment 0 (rel_seq=1) is lost, then verify that when rel_seq=1 arrives, evicting highest OOO + SACK reneging completes delivery without deadlocking and without exceeding MaxReassemblyBytes.
+	const capBytes = 1024
+	link := newUDPLoopbackLink(LoopbackConfig{
+		Latency: 10 * time.Millisecond,
+		Seed:    77,
+	}, ChannelConfig{
+		MTU:                450,
+		MaxReassemblyBytes: capBytes,
+	})
+
+	// Drop the very first reliable segment (fragment 0 of message 0) once.
+	droppedFirst := false
+	link.dropFilter = func(fromClient bool, hdr sealedHeader) bool {
+		if fromClient && hdr.typ == udpReliable && !droppedFirst {
+			droppedFirst = true
+			return true
+		}
+		return false
+	}
+
+	msg0 := bytes.Repeat([]byte("A"), 900) // 3 fragments (~416 bytes each)
+	msg1 := bytes.Repeat([]byte("B"), 500) // 2 fragments
+	if err := link.clientSend(ChannelReliableOrdered, msg0); err != nil {
+		t.Fatal(err)
+	}
+	if err := link.clientSend(ChannelReliableOrdered, msg1); err != nil {
+		t.Fatal(err)
+	}
+
+	var got [][]byte
+	for tick := 0; tick < 200 && len(got) < 2; tick++ {
+		link.step(10 * time.Millisecond)
+		if held := link.sState.partialBytes(); held > capBytes {
+			t.Fatalf("tick %d: server partialBytes=%d exceeded cap=%d", tick, held, capBytes)
+		}
+		for {
+			pkt, ok := link.sInbox.pop()
+			if !ok {
+				break
+			}
+			got = append(got, pkt.Payload)
+		}
+	}
+	if len(got) != 2 {
+		t.Fatalf("delivered %d/2 messages (deadlocked behind full OOO cap)", len(got))
+	}
+	if !bytes.Equal(got[0], msg0) || !bytes.Equal(got[1], msg1) {
+		t.Fatalf("reassembled payload mismatch after OOO eviction + SACK reneging")
 	}
 }

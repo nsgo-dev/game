@@ -15,5 +15,5 @@ entries:
     pattern: a5a5a5a5a5a5a5a5
     reason: generated wire test vector whose token is a repeated filler byte
   - path: pkg/online/netplay/wire/testdata/vectors/handshake.yaml
-    pattern: b4bc6f428f1e8824c180cad96adf1c21
-    reason: generated wire test vector whose resumed session secret is synthetic
+    pattern: fbba961e11ae6e0d370c16c90ac361de
+    reason: generated wire test vector whose session secret comes from a fixed seed

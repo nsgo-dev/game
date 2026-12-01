@@ -1350,6 +1350,8 @@ func unsignedIntMax(typ string) uint64 {
 
 func asUint64(val any) (uint64, error) {
 	switch v := val.(type) {
+	case DecodedEnum:
+		return v.Value, nil
 	case uint64:
 		return v, nil
 	case uint32:
