@@ -17,6 +17,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/nsgo-dev/game/pkg/datatable"
 	"github.com/nsgo-dev/game/pkg/importsettings"
 	"github.com/nsgo-dev/game/pkg/ktx2"
 	"github.com/nsgo-dev/game/pkg/loaderr"
@@ -40,6 +41,8 @@ const (
 	KindFont Kind = "font"
 	// KindModel packs a glTF model into one GLB file.
 	KindModel Kind = "model"
+	// KindDataTable filters canonical YAML data tables to the columns read by a target side.
+	KindDataTable Kind = "datatable"
 	// KindManifest generates the Go asset manifest.
 	KindManifest Kind = "manifest"
 	// KindRemote copies loose assets to content-hashed files and writes remote.yaml.
@@ -102,6 +105,8 @@ type Builder struct {
 	Check bool
 	// ResourcesDir, when non-empty (such as "resources"), redirects every asset target's output path and the manifest's input directory into that directory (replacing a leading "assets" directory prefix when present) and turns off //go:embed on the manifest so outputs ship as app resources loaded by "asset:" URI rather than embedded in the binary.
 	ResourcesDir string
+	// DataTables binds YAML file patterns to Go row types for Assets.DataTables targets. Required when Assets.DataTables is non-empty.
+	DataTables *datatable.Registry
 
 	// tools memoizes Audio's Tool for each format during a build.
 	tools map[audioconv.Format]string
@@ -161,6 +166,8 @@ func (b *Builder) Build(ctx context.Context, a *project.Assets) (*Report, error)
 		prepare func() (prepared, error)
 		// pages names the pages a KindAtlas or KindFont step writes, whose folder may hold pages of an earlier build; nil for the other kinds.
 		pages *pageSet
+		// dataTableOut is the output folder of a KindDataTable step, whose stray YAML files are checked or removed.
+		dataTableOut string
 	}
 	var steps []step
 	for _, at := range a.Atlases {
@@ -178,6 +185,9 @@ func (b *Builder) Build(ctx context.Context, a *project.Assets) (*Report, error)
 	}
 	for _, m := range a.Models {
 		steps = append(steps, step{id: "model " + m.Out, kind: KindModel, prepare: func() (prepared, error) { return b.model(m) }})
+	}
+	for _, dt := range a.DataTables {
+		steps = append(steps, step{id: "datatable " + dt.Out, kind: KindDataTable, prepare: func() (prepared, error) { return b.dataTables(dt) }, dataTableOut: dt.Out})
 	}
 
 	var runErr error
@@ -260,6 +270,26 @@ func (b *Builder) Build(ctx context.Context, a *project.Assets) (*Report, error)
 		if s.pages != nil && t.Status != Stale {
 			// Pages of this atlas's or font's name that it does not write, such as ui-1.png left by a build that needed more pages and committed without the cache, would be listed by the manifest as current.
 			extra, err := b.extraPages(*s.pages, t.Outputs)
+			if err != nil {
+				runErr = fmt.Errorf("assetbuild: %s: %w", s.id, err)
+				break
+			}
+			if len(extra) > 0 && b.Check {
+				t.Status = Stale
+				t.Outputs = nil
+				if old != nil {
+					t.Outputs = old.paths()
+				}
+			}
+			if len(extra) > 0 && !b.Check {
+				if err := b.remove(extra, written); err != nil {
+					runErr = fmt.Errorf("assetbuild: %s: %w", s.id, err)
+					break
+				}
+			}
+		}
+		if s.dataTableOut != "" && t.Status != Stale {
+			extra, err := b.extraDataTables(s.dataTableOut, t.Outputs)
 			if err != nil {
 				runErr = fmt.Errorf("assetbuild: %s: %w", s.id, err)
 				break
@@ -1178,12 +1208,13 @@ func redirectAssets(a *project.Assets, dir string) (*project.Assets, error) {
 		return nil, fmt.Errorf("assetbuild: resources dir %q must be a relative directory inside the project", dir)
 	}
 	out := &project.Assets{
-		Cache:    a.Cache,
-		Atlases:  slices.Clone(a.Atlases),
-		Textures: slices.Clone(a.Textures),
-		Audio:    slices.Clone(a.Audio),
-		Fonts:    slices.Clone(a.Fonts),
-		Models:   slices.Clone(a.Models),
+		Cache:      a.Cache,
+		Atlases:    slices.Clone(a.Atlases),
+		Textures:   slices.Clone(a.Textures),
+		Audio:      slices.Clone(a.Audio),
+		Fonts:      slices.Clone(a.Fonts),
+		Models:     slices.Clone(a.Models),
+		DataTables: slices.Clone(a.DataTables),
 	}
 	for i := range out.Atlases {
 		out.Atlases[i].Out = redirectOutputPath(out.Atlases[i].Out, dir)
@@ -1199,6 +1230,9 @@ func redirectAssets(a *project.Assets, dir string) (*project.Assets, error) {
 	}
 	for i := range out.Models {
 		out.Models[i].Out = redirectOutputPath(out.Models[i].Out, dir)
+	}
+	for i := range out.DataTables {
+		out.DataTables[i].Out = redirectOutputPath(out.DataTables[i].Out, dir)
 	}
 	if a.Manifest != nil {
 		m := *a.Manifest

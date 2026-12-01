@@ -424,6 +424,10 @@ assets:
       out: assets/ship.glb
       scale: 0.01         # 省略时为 1
       animations: true    # 省略时为 true
+  dataTables:
+    - in: data            # 规范 YAML 数据表目录，递归查找
+      out: build/client/data
+      side: client        # client 或 server
   manifest:
     in: assets
     out: assets/manifest_gen.go
@@ -444,6 +448,8 @@ assets:
 `in` 也可以是一个 PNG 字形图片目录（如记分数字、伤害数字），从图片本身烘焙出同样的 `.fnt` 和页面：文件名主干是单个字符的图片（如 `7.png`）绘制该字符，其余名字由 `glyphs` 映射到字符，如 `plus.png` 映射到 `+`。未映射的名字、两张图片对应同一字符、`glyphs` 条目指向目录里不存在的文件、以及目录中出现非 PNG 文件都会被拒绝；`size`、`chars`、`charsFrom` 和 `charsFile` 同样被拒绝，它们是为字体文件挑选字形的设置。每个字形按图片自身的像素绘制，因此 `lineHeight` 和 `base` 取最高图片的高度，前进量是图片宽度加 `spacing`，`align` 把字形放在行的顶部、居中或底部；手绘图片没有字距信息，`.fnt` 里也就没有。目录自己的附属文件只能设置 `padding`。
 
 模型目标把 glTF 模型打包成一个[无需再解析任何外部文件](3d-models-blender.md)的二进制 glTF 文件：模型包含或引用的缓冲区（包括 `.glb` 文件的二进制块）合并进 GLB 的二进制块，它通过文件或 data URI 引用的每张图片连同媒体类型嵌入其中。其他属性全部保留，包括扩展和 extras，结果会通过加载来检查。`scale` 在模型各场景的每个根节点之上加一个按它缩放的新节点，同一根节点被多个场景列出时也只加一个，例如以厘米导出的模型用 `0.01`；`animations: false` 不保留动画。模型引用的缓冲区和图片必须是项目内的相对路径；它们是目标的输入，所以编辑 `.gltf` 文件旁的纹理会重新打包它。
+
+`dataTables` 目标通过项目编辑器命令中注册的 Go 行类型（`editorcmd.Options.DataTables`）过滤 `in` 目录下的每份 `.yaml`/`.yml` 数据表，剥离标记为另一端的列并在 `out` 下写出规范的 `version: 1` YAML（见 [datatable](datatable.md#服务端与客户端专用列)）。由于需要项目的行类型，只要配置了 `dataTables`，`go tool game assets` 就会委托给项目编辑器命令（`-assets`）执行，且 `in` 下出现任何未匹配已注册行类型的数据表都会直接失败，避免数据未经裁剪被打包。缓存键同时覆盖表文件与匹配行类型的列和端侧定义，`-check` 会检出并由构建清理 `out` 中多余的 YAML 文件。
 
 配置 `remote` 后，`go tool game assets` 会把散装资源复制到 `remote.out` 下的内容哈希文件名（`<name>.<hash8>.<ext>`），并写出按 URI 排序且带版本号的 `remote.yaml` 清单，将每个 URI（默认前缀 `"asset:"`，或 `remote.prefix` 加相对路径）映射到其哈希路径、字节大小与 SHA-256，并将 `remote.base` 记为默认源站地址供 [`assets.WithRemote`](assets.md#远程资源) 使用。它扫描 `remote.in`，省略时使用 `manifest.in`（两者都未设置时取其余构建目标的输出），跳过以点开头的文件、`.go` 文件与 `*.import.yaml` 附属文件，并可用 `remote.include` 按前缀或通配符筛选。内容变动后旧的哈希文件会自动清理；`-resources` 会重定向 `remote.in` 而保持 `remote.out` 不变。
 

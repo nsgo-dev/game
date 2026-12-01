@@ -87,6 +87,24 @@ type Item struct {
 - `go tool game mv -text-key [-dry-run] <old> <new>` 会委托给项目编辑器命令（`-rename-text-key`）并携带 `opts.DataTables` 调用 `refs.PlanRenameTextKeyWith`，从而在同一次重命名计划中就地更新界面文件、YAML 字符串表以及数据表中匹配的 `textkey` 单元格，同时保留注释与非 `textkey` 列不变。
 - 在编辑器的数据表面板中，`textkey` 列会在键旁显示编辑器当前语言解析出的文本，并将项目中已有的键作为补全选项提供。完整本地化工作流见 [l10n](l10n.md#数据表文本键列)。
 
+## 服务端与客户端专用列
+
+给字段加上 `,server` 或 `,client` 标签，可以限制该列只在对应端的构建产物中输出。未标注这两个选项的列默认为 `datatable.Both`，两端都会保留。
+
+```go
+type Drop struct {
+	ID     string  `table:"id,key" schema:"required"`
+	Item   string  `table:"item,ref=items" schema:"required"`
+	Weight float64 `table:"weight,server" schema:"required,minimum=0"`
+	Note   string  `table:"note,client"`
+}
+```
+
+- 标签规则：同一字段不能同时写 `,server` 和 `,client`，两者都不能重复，被 `-` 忽略的字段不能声明端侧，主 `,key` 列也不能限制为 `server` 或 `client`（从而保证裁剪后的表仍保留主键、能用完整行类型读回）。`ColumnSpec.Side` 报告每列的 `datatable.Side`（`datatable.Both`、`datatable.Client` 或 `datatable.Server`），`RowType.ColumnsForSide(side)` 按结构体声明顺序返回指定端可见的列，`datatable.ParseSide` 解析 `"both"`、`"client"` 和 `"server"`。
+- 过滤 YAML 与 `Document`：`datatable.MarshalYAMLSide[T](rows, datatable.Client)` 和 `datatable.SaveYAMLSide` 会写出规范、确定性的 `version: 1` YAML，仅包含该端读取的列并按结构体声明顺序排列。无类型文档也通过 `RowType` 提供同样的过滤：`doc.FilterSide(rt, datatable.Client)` 先按 `rt` 校验规范文档，再返回不含注释和被裁剪列的干净 `Document`（未填写的可选列保持省略），`doc.MarshalSide(rt, datatable.Client)` 则直接编码写出。
+- 加载裁剪后的表：客户端使用同一个行类型 `Drop` 加载裁剪后的 YAML，缺失的 `server` 列保持零值。`server`（或 `client`）列上的 `schema:"required"` 由 `RowType.ValidateRow`、`RowType.ValidateDocument`、`Registry.CheckFS` 和 `datatable.Schema` 对照规范文件校验，而不会在 `LoadYAML`、`LoadCSV` 或 `LoadJSON` 加载裁剪后的表时拦截；`Both` 列上的 `schema:"required"` 以及已出现单元格的值约束始终生效。
+- 构建集成：规范数据表文件保留所有列，供服务端直接读取。在 `game.yaml` 的 `assets` 部分添加 `dataTables` 目标（如 `{in: data, out: build/client/data, side: client}`）后，`go tool game assets` 会委托给项目编辑器命令（`-assets`），使用 `editorcmd.Options.DataTables` 中注册的行类型裁剪 `in` 目录下的每份 `.yaml`/`.yml` 数据表。只要 `in` 下有任何数据表未匹配到已注册的行类型，目标就会直接失败，防止数据未经裁剪意外随客户端发布。
+
 ## YAML 数据表拒绝的内容
 
 YAML 数据表是严格的，拼写错误会在加载时报错，而不是悄悄丢掉一个值：

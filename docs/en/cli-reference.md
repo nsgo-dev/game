@@ -371,7 +371,7 @@ go tool game doctor [flags] [dir]
 
 ## game assets
 
-Pack atlases, encode textures, convert audio, bake fonts, pack models and generate the manifest from game.yaml, rebuilding only what changed.
+Pack atlases, encode textures, convert audio, bake fonts, pack models, filter data tables and generate the manifest from game.yaml, rebuilding only what changed.
 
 ```sh
 go tool game assets [flags]

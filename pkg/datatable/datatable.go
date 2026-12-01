@@ -99,6 +99,7 @@ type fieldBinding struct {
 	typ         reflect.Type
 	ref         string
 	textKey     bool
+	side        Side
 	exprVars    map[string]expr.Kind
 	constraints jsonschema.Tag
 	// pos identifies the struct field, so two keys that resolve to the same field can be detected.
@@ -151,8 +152,8 @@ func collectFields(t reflect.Type, prefix []int, plan *structPlan) error {
 			return fmt.Errorf("datatable: %v field %s: %w", t, f.Name, err)
 		}
 		if skip {
-			if options.key || options.ref != "" || options.textKey || options.isExpr || len(options.exprVars) > 0 {
-				return fmt.Errorf("datatable: %v field %s: an ignored column cannot declare a key, reference, textkey, or expression options", t, f.Name)
+			if options.key || options.ref != "" || options.textKey || options.isExpr || len(options.exprVars) > 0 || options.side != Both {
+				return fmt.Errorf("datatable: %v field %s: an ignored column cannot declare a key, reference, textkey, side, or expression options", t, f.Name)
 			}
 			continue
 		}
@@ -166,6 +167,7 @@ func collectFields(t reflect.Type, prefix []int, plan *structPlan) error {
 			typ:         f.Type,
 			ref:         options.ref,
 			textKey:     options.textKey,
+			side:        options.side,
 			exprVars:    options.exprVars,
 			constraints: constraints,
 			pos:         plan.n,
@@ -364,7 +366,9 @@ func LoadCSV[T any](filename string, data []byte) ([]T, error) {
 			}
 		}
 		for _, fb := range plan.fields {
-			if fb.constraints.Required && !present[fb.pos] {
+			// Single-side columns (server or client) may be absent in stripped builds;
+			// required on those columns is checked against the canonical file by RowType/CheckFS.
+			if fb.constraints.Required && fb.side == Both && !present[fb.pos] {
 				line, col := r.FieldPos(0)
 				return nil, (&CellError{
 					File:  filename,
@@ -480,7 +484,7 @@ func LoadJSON[T any](filename string, data []byte) ([]T, error) {
 			}
 		}
 		for _, fb := range plan.fields {
-			if fb.constraints.Required && !seen[fb.pos] {
+			if fb.constraints.Required && fb.side == Both && !seen[fb.pos] {
 				field := loaderr.Path(i)
 				line, col := loaderr.FindField(data, field)
 				return nil, (&CellError{

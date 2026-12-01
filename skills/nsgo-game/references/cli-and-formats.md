@@ -32,7 +32,7 @@ go get -tool github.com/nsgo-dev/game/cmd/game@latest
 
 | Command | Usage | Purpose |
 | --- | --- | --- |
-| `game assets` | `game assets [-in game.yaml -check -force]` | Incrementally build all atlases, textures, audio and manifests declared in `game.yaml` |
+| `game assets` | `game assets [-in game.yaml -check -force -resources]` | Incrementally build all atlases, textures, audio, fonts, models, side-filtered data tables and manifests declared in `game.yaml` |
 | `game pack` | `game pack -in <dir> [-out -name -padding -extrude -trim -max-width -max-height -scale]` | Pack a folder of PNGs into sprite atlas pages + TexturePacker JSON |
 | `game sprite` | `game sprite frames -in <dir\|file.gif> [-out -name -fps -loop -key -tolerance -softness -despill -seam -min-frames -max-frames -anchor -width -height -padding]` | Turn raw PNG or GIF frames into a keyed, looped, anchored atlas + `.animation.yaml` clip |
 | `game audio` | `game audio -in <wav> -out <file> [-format wav\|aac\|mp3 -rate -channels -bitrate -peak-db -rms-db]` | Normalize, resample and convert audio |

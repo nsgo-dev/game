@@ -424,6 +424,10 @@ assets:
       out: assets/ship.glb
       scale: 0.01         # 1 when omitted
       animations: true    # true when omitted
+  dataTables:
+    - in: data            # canonical YAML data tables, searched recursively
+      out: build/client/data
+      side: client        # client or server
   manifest:
     in: assets
     out: assets/manifest_gen.go
@@ -444,6 +448,8 @@ A font target bakes a TrueType or OpenType font into an [AngelCode BMFont](text.
 An `in` that is a folder of PNG glyph images, such as score digits or damage numbers, bakes the same `.fnt` and pages from the images themselves: a file whose base name's stem is one character, such as `7.png`, draws that character, and `glyphs` maps every other name to its character, such as `plus.png` to `+`; an unmapped name, two images for one character, a `glyphs` entry for a file the folder does not hold and a file that is not a PNG image are refused, as are `size`, `chars`, `charsFrom` and `charsFile`, which pick the glyphs of a font file. Each glyph is drawn at its image's pixels, so `lineHeight` and `base` are the tallest image's height, its advance is the image's width plus `spacing`, and `align` places it at the top, center or bottom of the line; hand-drawn images carry no kerning, so the `.fnt` has none. A folder's own sidecar may set `padding` only.
 
 A model target packs a glTF model into one binary glTF file that [gltf](3d-models-blender.md) loads with nothing to resolve: the buffers the model holds or names, a `.glb` file's binary chunk among them, are merged into the GLB's binary chunk, and each image it names by file or data URI is embedded there with its media type. Every other property is kept, extensions and extras included, and the result is checked by loading it. `scale` puts each root node of the model's scenes under a new node scaled by it, one per root even when several scenes list it, such as `0.01` for a model exported in centimeters, and `animations: false` leaves the animations out. The buffers and images the model names must be relative paths inside the project; they are inputs of the target, so editing a texture beside a `.gltf` file repacks it.
+
+A `dataTables` target filters every `.yaml`/`.yml` table under `in` through the Go row types registered in the project's editor command (`editorcmd.Options.DataTables`), stripping columns tagged for the opposite side and writing canonical `version: 1` YAML under `out` ([datatable](datatable.md#server-only-and-client-only-columns)). Because it needs the project's row types, `go tool game assets` delegates to the project's editor command (`-assets`) whenever `dataTables` is configured, and fails when any table under `in` matches no registered row type so nothing ships unfiltered by accident. The cache key covers both the table files and the matched row types' columns and sides, and any stray YAML file left in `out` is reported by `-check` and removed on build.
 
 When `remote` is configured, `go tool game assets` copies loose assets into `remote.out` under content-hashed filenames (`<name>.<hash8>.<ext>`) and writes a sorted, versioned `remote.yaml` manifest mapping each URI (`remote.prefix`, `"asset:"` by default, plus relative path) to its hashed path, byte size and SHA-256, with `remote.base` recorded as the default origin URL for [`assets.WithRemote`](assets.md#remote-assets). It scans `remote.in`, or `manifest.in` when `remote.in` is omitted (or the outputs of the build targets when neither is set), skipping dotfiles, `.go` files and `*.import.yaml` sidecars, and optionally filtering by `remote.include` prefixes or globs. Previous hashed files whose content changed are removed automatically, and `-resources` redirects `remote.in` while keeping `remote.out` intact.
 

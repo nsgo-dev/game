@@ -257,7 +257,7 @@
       "additionalProperties": false
     },
     "Assets": {
-      "description": "Assets declares the targets game assets builds: the sprite atlases to pack, the textures to encode, the audio to convert, the fonts to bake, the models to pack and the asset manifest to generate. Paths in it are slash-separated and relative to the project root, and may not leave it.",
+      "description": "Assets declares the targets game assets builds: the sprite atlases to pack, the textures to encode, the audio to convert, the fonts to bake, the models to pack, the data tables to filter by side and the asset manifest to generate. Paths in it are slash-separated and relative to the project root, and may not leave it.",
       "type": "object",
       "properties": {
         "cache": {
@@ -297,6 +297,13 @@
           "type": "array",
           "items": {
             "$ref": "#/definitions/ModelTarget"
+          }
+        },
+        "dataTables": {
+          "description": "DataTables are the folders of canonical YAML data tables to strip to the columns read by a side (client or server).",
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/DataTableTarget"
           }
         },
         "manifest": {
@@ -839,6 +846,34 @@
       },
       "required": [
         "type"
+      ],
+      "additionalProperties": false
+    },
+    "DataTableTarget": {
+      "description": "DataTableTarget filters every YAML data table under In through its registered Go row type and writes canonical version 1 YAML containing only the columns read by Side under Out.",
+      "type": "object",
+      "properties": {
+        "in": {
+          "description": "In is the folder of canonical YAML data tables, searched recursively.",
+          "type": "string"
+        },
+        "out": {
+          "description": "Out is the folder the filtered YAML data tables are written to.",
+          "type": "string"
+        },
+        "side": {
+          "description": "Side is which side reads the written tables: \"client\" or \"server\".",
+          "type": "string",
+          "enum": [
+            "client",
+            "server"
+          ]
+        }
+      },
+      "required": [
+        "in",
+        "out",
+        "side"
       ],
       "additionalProperties": false
     },
