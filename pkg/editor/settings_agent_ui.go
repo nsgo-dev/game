@@ -515,8 +515,18 @@ func settingsModelsPageView(cx *core.Scope, ed *Editor, rev *core.Signal[uint64]
 
 	currentDraftConfig := func() BuiltInConnectionConfig {
 		cur := ed.BuiltInConnectionConfig()
+		nextFormat := strings.ToLower(strings.TrimSpace(connFormat.Get()))
+		nextEndpoint := strings.TrimSpace(connEndpoint.Get())
+		provider := cur.Provider
+		isDefaultProvider := provider == "" ||
+			provider == DefaultBuiltInProviderName ||
+			provider == DefaultLocalModelProviderName ||
+			provider == "OpenAI-compatible API"
+		if isDefaultProvider && (nextFormat != strings.ToLower(strings.TrimSpace(cur.Format)) || nextEndpoint != strings.TrimSpace(cur.Endpoint)) {
+			provider = ""
+		}
 		return BuiltInConnectionConfig{
-			Provider:     cur.Provider,
+			Provider:     provider,
 			Format:       connFormat.Get(),
 			Endpoint:     connEndpoint.Get(),
 			Model:        connModel.Get(),
@@ -547,6 +557,18 @@ func settingsModelsPageView(cx *core.Scope, ed *Editor, rev *core.Signal[uint64]
 	testConnection := func() {
 		cancelActiveTest()
 		cfg := currentDraftConfig()
+		// Read the endpoint-scoped API key on the UI goroutine so the background request never touches core.Scope.
+		var resolvedKey string
+		rawEndpoint := strings.TrimSpace(cfg.Endpoint)
+		format := strings.ToLower(strings.TrimSpace(cfg.Format))
+		if rawEndpoint == "" && (format == "" || format == BuiltInFormatAnthropic) {
+			rawEndpoint = DefaultBuiltInAgentEndpoint
+		}
+		if rawEndpoint != "" {
+			if stored, err := ed.readAgentSecret(AgentAPIKeyAccountForEndpoint(rawEndpoint)); err == nil {
+				resolvedKey = strings.TrimSpace(stored)
+			}
+		}
 		testCtx, cancel := context.WithCancel(context.Background())
 		testMu.Lock()
 		testCancel = cancel
@@ -558,7 +580,8 @@ func settingsModelsPageView(cx *core.Scope, ed *Editor, rev *core.Signal[uint64]
 		connStatus.Set(ed.T("settings.models.connectionTesting"))
 		discoveredModelsRaw.Set("")
 		go func() {
-			res := ed.TestBuiltInConnection(testCtx, cfg, "")
+			defer cancel()
+			res := ed.testBuiltInConnectionWithKey(testCtx, cfg, resolvedKey)
 			ed.postOrRun(func() {
 				testMu.Lock()
 				stale := seq != testSeq

@@ -612,6 +612,24 @@ type BuiltInConnectionTestResult struct {
 // TestBuiltInConnection tests connectivity to cfg's built-in endpoint, listing models via GET .../models
 // when the server supports it and falling back to a 1-token completion probe otherwise.
 func (e *Editor) TestBuiltInConnection(ctx context.Context, cfg BuiltInConnectionConfig, apiKeyOverride string) BuiltInConnectionTestResult {
+	apiKey := strings.TrimSpace(apiKeyOverride)
+	if apiKey == "" && e != nil {
+		rawEndpoint := strings.TrimSpace(cfg.Endpoint)
+		format := strings.ToLower(strings.TrimSpace(cfg.Format))
+		if rawEndpoint == "" && (format == "" || format == BuiltInFormatAnthropic) {
+			rawEndpoint = DefaultBuiltInAgentEndpoint
+		}
+		if rawEndpoint != "" {
+			acc := AgentAPIKeyAccountForEndpoint(rawEndpoint)
+			if stored, rerr := e.readAgentSecret(acc); rerr == nil {
+				apiKey = strings.TrimSpace(stored)
+			}
+		}
+	}
+	return e.testBuiltInConnectionWithKey(ctx, cfg, apiKey)
+}
+
+func (e *Editor) testBuiltInConnectionWithKey(ctx context.Context, cfg BuiltInConnectionConfig, apiKey string) BuiltInConnectionTestResult {
 	format := strings.ToLower(strings.TrimSpace(cfg.Format))
 	if format == "" {
 		format = BuiltInFormatAnthropic
@@ -630,13 +648,7 @@ func (e *Editor) TestBuiltInConnection(ctx context.Context, cfg BuiltInConnectio
 	if err != nil {
 		return BuiltInConnectionTestResult{OK: false, Message: err.Error()}
 	}
-	apiKey := strings.TrimSpace(apiKeyOverride)
-	if apiKey == "" && e != nil {
-		acc := AgentAPIKeyAccountForEndpoint(rawEndpoint)
-		if stored, rerr := e.readAgentSecret(acc); rerr == nil {
-			apiKey = strings.TrimSpace(stored)
-		}
-	}
+	apiKey = strings.TrimSpace(apiKey)
 	isLoopback := modelclient.IsLoopbackEndpoint(rawEndpoint)
 	if apiKey == "" && !isLoopback && format == BuiltInFormatAnthropic {
 		return BuiltInConnectionTestResult{OK: false, Message: "Add an API key in the system keychain first."}
@@ -1143,7 +1155,7 @@ func (e *Editor) newBuiltInAgentRunner() (*builtInAgentRunner, error) {
 				return "", gerr
 			}
 			if !ok || strings.TrimSpace(val) == "" {
-				if mem := strings.TrimSpace(e.FirstRunAPIKey()); mem != "" {
+				if mem := e.firstRunAPIKeyForAccount(keyAccount); mem != "" {
 					return mem, nil
 				}
 				return "", ErrAgentAPIKeyMissing
@@ -1156,7 +1168,7 @@ func (e *Editor) newBuiltInAgentRunner() (*builtInAgentRunner, error) {
 			val, gerr := kc.Get(AgentKeychainServiceName, keyAccount)
 			if gerr != nil {
 				if errors.Is(gerr, keychain.ErrNotFound) {
-					if mem := strings.TrimSpace(e.FirstRunAPIKey()); mem != "" {
+					if mem := e.firstRunAPIKeyForAccount(keyAccount); mem != "" {
 						return mem, nil
 					}
 					return "", ErrAgentAPIKeyMissing
@@ -1164,7 +1176,7 @@ func (e *Editor) newBuiltInAgentRunner() (*builtInAgentRunner, error) {
 				return "", gerr
 			}
 			if strings.TrimSpace(val) == "" {
-				if mem := strings.TrimSpace(e.FirstRunAPIKey()); mem != "" {
+				if mem := e.firstRunAPIKeyForAccount(keyAccount); mem != "" {
 					return mem, nil
 				}
 				return "", ErrAgentAPIKeyMissing
@@ -1482,7 +1494,7 @@ func (r *builtInAgentRunner) Run(ctx context.Context, req AgentRequest, emit fun
 				"tool_use_id": tu.ID,
 				"is_error":    res.IsError,
 			}
-			if len(res.PNG) > 0 && len(res.PNG) <= builtInMaxToolImageBytes {
+			if modelImages && len(res.PNG) > 0 && len(res.PNG) <= builtInMaxToolImageBytes {
 				blocks := []map[string]any{}
 				if resultText != "" {
 					blocks = append(blocks, map[string]any{"type": "text", "text": resultText})
@@ -1497,7 +1509,12 @@ func (r *builtInAgentRunner) Run(ctx context.Context, req AgentRequest, emit fun
 				})
 				resultEntry["content"] = blocks
 			} else {
-				if len(res.PNG) > builtInMaxToolImageBytes {
+				if len(res.PNG) > 0 && !modelImages {
+					if resultText != "" {
+						resultText += "\n"
+					}
+					resultText += "[image omitted: model does not support images]"
+				} else if len(res.PNG) > builtInMaxToolImageBytes {
 					if resultText != "" {
 						resultText += "\n"
 					}
@@ -1869,6 +1886,9 @@ func (r *builtInAgentRunner) callOpenAIWithRetries(ctx context.Context, apiKey s
 			}
 			return resp, nil
 		}
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
 		var httpErr *modelHTTPError
 		retryable := false
 		statusCode := 0
@@ -1876,7 +1896,7 @@ func (r *builtInAgentRunner) callOpenAIWithRetries(ctx context.Context, apiKey s
 		msg := redactSecret(err.Error(), apiKey)
 		if errors.As(err, &httpErr) {
 			retryable, statusCode, errType, msg = httpErr.Retryable, httpErr.StatusCode, httpErr.ErrType, redactSecret(httpErr.Message, apiKey)
-		} else if !errors.Is(err, errBuiltInNonRetryable) {
+		} else if !errors.Is(err, ErrBuiltInEndpointInsecure) && !errors.Is(err, errBuiltInNonRetryable) {
 			retryable = true
 		}
 		headline := formatModelErrorHeadline(provider, statusCode, errType, msg)
@@ -1886,6 +1906,12 @@ func (r *builtInAgentRunner) callOpenAIWithRetries(ctx context.Context, apiKey s
 		if !retryable || attempt >= len(AgentModelRetryDelays) {
 			r.postModelError(ctx, AgentModelErrorState{Provider: provider, StatusCode: statusCode, Headline: headline, Message: truncateRunes(msg, maxModelErrorMessageRunes), RetryAttempt: attempt, RetryTotal: len(AgentModelRetryDelays), Retrying: false, Task: req.Task}, 0, nil)
 			return nil, errors.New(headline)
+		}
+		if r.retryNow != nil {
+			select {
+			case <-r.retryNow:
+			default:
+			}
 		}
 		delay := AgentModelRetryDelays[attempt]
 		timerCh := make(chan struct{}, 1)

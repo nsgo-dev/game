@@ -425,6 +425,7 @@ type firstRunState struct {
 	connectErr             string
 	diagnosticsCopied      bool
 	apiKey                 string
+	apiKeyAccount          string
 	apiKeySeq              uint64
 	apiKeyStoredInKeychain bool
 	connectCancel          context.CancelFunc
@@ -614,7 +615,6 @@ func (e *Editor) FirstRunAgentConnected() bool {
 	}
 	e.firstRun.mu.Lock()
 	connected := e.firstRun.agentConnected
-	hasMemKey := strings.TrimSpace(e.firstRun.apiKey) != ""
 	e.firstRun.mu.Unlock()
 	if connected {
 		return true
@@ -623,7 +623,7 @@ func (e *Editor) FirstRunAgentConnected() bool {
 		return true
 	}
 	if e.AgentMode() == AgentModeAPIKey {
-		return hasMemKey || e.HasActiveBuiltInConnection()
+		return e.firstRunAPIKeyForAccount(e.ActiveBuiltInAPIKeyAccount()) != "" || e.HasActiveBuiltInConnection()
 	}
 	return false
 }
@@ -682,8 +682,8 @@ func (e *Editor) FirstRunConnectedAgent() (kind, name string, tools int) {
 		}
 		return kind, name, tools
 	}
-	hasMemKey := strings.TrimSpace(e.firstRun.apiKey) != ""
 	e.firstRun.mu.Unlock()
+	hasMemKey := e.firstRunAPIKeyForAccount(e.ActiveBuiltInAPIKeyAccount()) != ""
 
 	if e.AgentStatus() == AgentStatusConnected || len(e.AgentClients()) > 0 {
 		client, ok := e.AgentPrimaryClient()
@@ -1272,13 +1272,34 @@ func (e *Editor) FirstRunAPIKey() string {
 	return e.firstRun.apiKey
 }
 
+// firstRunAPIKeyForAccount returns the in-memory Start Screen API key only when it was entered for account,
+// preventing an API key entered for one endpoint from being sent to a different endpoint.
+func (e *Editor) firstRunAPIKeyForAccount(account string) string {
+	if e == nil {
+		return ""
+	}
+	e.firstRun.mu.Lock()
+	key := strings.TrimSpace(e.firstRun.apiKey)
+	keyAcc := e.firstRun.apiKeyAccount
+	e.firstRun.mu.Unlock()
+	if key == "" {
+		return ""
+	}
+	if agentAPIKeyAccount(keyAcc) != agentAPIKeyAccount(account) {
+		return ""
+	}
+	return key
+}
+
 // SetFirstRunAPIKey updates the in-memory API key and immediately validates it without holding firstRun.mu.
 func (e *Editor) SetFirstRunAPIKey(key string) {
 	if e == nil {
 		return
 	}
+	activeAcc := e.ActiveBuiltInAPIKeyAccount()
 	e.firstRun.mu.Lock()
 	e.firstRun.apiKey = key
+	e.firstRun.apiKeyAccount = activeAcc
 	e.firstRun.apiKeyStoredInKeychain = false
 	e.firstRun.apiKeySeq++
 	seq := e.firstRun.apiKeySeq
@@ -1581,7 +1602,7 @@ func (e *Editor) resolveFirstRunRunner() (AgentRunner, AgentModelRoute, External
 		return nil, AgentRouteNone, ExternalAgentAuto, errors.New("editor: nil editor")
 	}
 	kind, _, _ := e.FirstRunConnectedAgent()
-	if kind == "apikey" || (kind == "" && (e.AgentMode() == AgentModeAPIKey || e.BuiltInEndpointIsLoopback()) && (e.HasActiveBuiltInConnection() || strings.TrimSpace(e.FirstRunAPIKey()) != "")) {
+	if kind == "apikey" || (kind == "" && (e.AgentMode() == AgentModeAPIKey || e.BuiltInEndpointIsLoopback()) && (e.HasActiveBuiltInConnection() || e.firstRunAPIKeyForAccount(e.ActiveBuiltInAPIKeyAccount()) != "")) {
 		r, err := e.newBuiltInAgentRunner()
 		if err != nil {
 			return nil, AgentRouteNone, ExternalAgentAuto, err

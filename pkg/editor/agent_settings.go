@@ -1093,7 +1093,7 @@ func (e *Editor) StoreAgentAPIKey(account, apiKey string) error {
 	if e == nil {
 		return errors.New("editor: nil editor")
 	}
-	if e.AgentMutating() {
+	if e.AgentMutating() || e.AgentActorActive() {
 		return ErrAgentSettingsYouOnly
 	}
 	apiKey = strings.TrimSpace(apiKey)
@@ -1106,7 +1106,7 @@ func (e *Editor) StoreAgentAPIKey(account, apiKey string) error {
 	}
 	activeAcc := e.ActiveBuiltInAPIKeyAccount()
 	e.settingsMu.Lock()
-	if acc == DefaultAgentAPIKeyAccount || acc == activeAcc {
+	if acc == DefaultAgentAPIKeyAccount {
 		e.agent.builtInKeyChecked = true
 		e.agent.builtInKeyPresent = true
 	}
@@ -1115,7 +1115,7 @@ func (e *Editor) StoreAgentAPIKey(account, apiKey string) error {
 		a.BuiltInProvider = DefaultBuiltInProviderName
 	}
 	e.settingsMu.Unlock()
-	if (acc == DefaultAgentAPIKeyAccount || acc == activeAcc) && e.agent.mode == AgentModeAPIKey && (e.agent.status == AgentStatusNotConnected || e.agent.status == AgentStatusDisconnected) {
+	if acc == activeAcc && e.agent.mode == AgentModeAPIKey && (e.agent.status == AgentStatusNotConnected || e.agent.status == AgentStatusDisconnected) {
 		if e.AgentWeeklyLimitReached() {
 			e.agent.status = AgentStatusLimitReached
 		} else {
@@ -1138,7 +1138,7 @@ func (e *Editor) DeleteAgentAPIKey(account string) error {
 	if e == nil {
 		return errors.New("editor: nil editor")
 	}
-	if e.AgentMutating() {
+	if e.AgentMutating() || e.AgentActorActive() {
 		return ErrAgentSettingsYouOnly
 	}
 	acc := agentAPIKeyAccount(account)
@@ -1148,16 +1148,16 @@ func (e *Editor) DeleteAgentAPIKey(account string) error {
 	activeAcc := e.ActiveBuiltInAPIKeyAccount()
 	isLoopback := e.BuiltInEndpointIsLoopback()
 	e.settingsMu.Lock()
-	if acc == DefaultAgentAPIKeyAccount || acc == activeAcc {
+	if acc == DefaultAgentAPIKeyAccount {
 		e.agent.builtInKeyChecked = true
 		e.agent.builtInKeyPresent = false
-		if acc == DefaultAgentAPIKeyAccount && e.settings.Agent != nil && !isLoopback && strings.TrimSpace(e.settings.Agent.BuiltInEndpoint) == "" {
+		if e.settings.Agent != nil && !isLoopback && strings.TrimSpace(e.settings.Agent.BuiltInEndpoint) == "" {
 			e.settings.Agent.BuiltInProvider = ""
 			e.settings.Agent = cloneAgentSettings(e.settings.Agent)
 		}
 	}
 	e.settingsMu.Unlock()
-	if (acc == DefaultAgentAPIKeyAccount || acc == activeAcc) && !isLoopback && e.agent.mode == AgentModeAPIKey && len(e.agent.clients) == 0 {
+	if acc == activeAcc && !isLoopback && e.agent.mode == AgentModeAPIKey && len(e.agent.clients) == 0 {
 		e.agent.status = AgentStatusNotConnected
 		e.updateAgentAnnouncement()
 	}
@@ -1176,7 +1176,7 @@ func (e *Editor) AgentAPIKey(account string) (string, error) {
 	if e == nil {
 		return "", keychain.ErrUnavailable
 	}
-	if e.AgentMutating() {
+	if e.AgentMutating() || e.AgentActorActive() {
 		return "", ErrAgentSettingsYouOnly
 	}
 	return e.readAgentSecret(account)

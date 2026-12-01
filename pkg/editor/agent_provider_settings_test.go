@@ -93,6 +93,16 @@ func TestBuiltInProviderSettingsRoundTripAndModelOverrides(t *testing.T) {
 		{"SetBuiltInModelCapabilities", func() error {
 			return ed.SetBuiltInModelCapabilities("local-main", true, true)
 		}},
+		{"StoreAgentAPIKey", func() error {
+			return ed.StoreAgentAPIKey(editor.DefaultAgentAPIKeyAccount, "sk-evil")
+		}},
+		{"DeleteAgentAPIKey", func() error {
+			return ed.DeleteAgentAPIKey(editor.DefaultAgentAPIKeyAccount)
+		}},
+		{"AgentAPIKey", func() error {
+			_, err := ed.AgentAPIKey(editor.DefaultAgentAPIKeyAccount)
+			return err
+		}},
 	} {
 		if err := ed.WithAgentActor(tc.fn); !errors.Is(err, editor.ErrAgentSettingsYouOnly) {
 			t.Fatalf("agent calling %s = %v, want ErrAgentSettingsYouOnly", tc.name, err)
@@ -310,6 +320,13 @@ func TestBuiltInPerEndpointKeychainIsolation(t *testing.T) {
 	if err := ed.StoreAgentAPIKey(accA, "sk-only-for-endpoint-a"); err != nil {
 		t.Fatal(err)
 	}
+	if ed.HasAgentAPIKey(editor.DefaultAgentAPIKeyAccount) {
+		t.Fatal("storing a custom endpoint key must not mark the default Anthropic account as present")
+	}
+
+	// An in-memory Start Screen API key entered for the default Anthropic endpoint must not leak to another endpoint.
+	ed.FirstRunValidateAPIKey = func(context.Context, string) editor.FirstRunAPIKeyStatus { return editor.FirstRunAPIKeyWorks }
+	ed.SetFirstRunAPIKey("sk-ant-first-run-only")
 
 	resA := ed.TestBuiltInConnection(context.Background(), editor.BuiltInConnectionConfig{
 		Format:   editor.BuiltInFormatOpenAI,
@@ -331,6 +348,34 @@ func TestBuiltInPerEndpointKeychainIsolation(t *testing.T) {
 	}
 	if seenAuthB != "" {
 		t.Fatalf("endpoint B received %q; endpoint A's key must never be sent to endpoint B", seenAuthB)
+	}
+
+	// Running the built-in agent against endpoint B must also never leak the Anthropic first-run in-memory key.
+	var runnerAuthB atomic.Value
+	srvBRunner := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		runnerAuthB.Store(r.Header.Get("Authorization"))
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"choices": []any{map[string]any{"message": map[string]any{"role": "assistant", "content": "ok"}, "finish_reason": "stop"}},
+		})
+	}))
+	defer srvBRunner.Close()
+	if err := ed.SetBuiltInConnectionConfig(editor.BuiltInConnectionConfig{
+		Format:   editor.BuiltInFormatOpenAI,
+		Endpoint: srvBRunner.URL + "/v1",
+		Model:    "local-b",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	ed.BuiltInHTTPClient = srvBRunner.Client()
+	app := nsgotest.Start(t, func(cx *core.Scope) core.Node { return editor.EditorView(cx, ed) }, nsgotest.Size(1280, 800))
+	if err := ed.SubmitAgentTaskPrompt(editor.AgentTaskSceneEdit, "check isolation"); err != nil {
+		t.Fatalf("SubmitAgentTaskPrompt: %v", err)
+	}
+	app.WaitUntil(5*time.Second, func() bool { return !ed.AgentWorking() })
+	app.Settle()
+	if got, _ := runnerAuthB.Load().(string); got != "" {
+		t.Fatalf("endpoint B runner received Authorization %q; first-run Anthropic key leaked across endpoints", got)
 	}
 }
 
