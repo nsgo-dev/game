@@ -274,9 +274,14 @@ func (w *World) Dispose() {
 		return
 	}
 	w.Reset()
+	for _, s := range w.stores {
+		s.clearHooks()
+	}
 	w.gens = nil
 	w.spawnHooks = nil
+	w.spawnHooksDirty = false
 	w.destroyHooks = nil
+	w.destroyHooksDirty = false
 	w.commands = Commands{}
 	w.disposed = true
 }

@@ -618,36 +618,76 @@ func (h *Hierarchy2D) prepareRemove(e Entity, policy RemovePolicy) {
 				h.destroyBuf = h.destroyBuf[:base]
 			}
 		}()
+		startEpoch := h.world.clearEpoch
 		for i := base; i < end; i++ {
-			if i >= len(h.destroyBuf) {
+			if h.world.disposed || h.world.clearEpoch != startEpoch || i >= len(h.destroyBuf) {
 				break
 			}
 			h.world.destroy(h.destroyBuf[i], RemoveDetach)
 		}
 
 	case RemoveDetachKeepWorld:
-		// Resolve direct children while parent is still attached, then update their local transforms.
-		for ch := h.nodes[idx].firstChild; ch != Zero; {
-			next := h.nodes[ch.Index()].nextSibling
-			if cw, ok := h.resolveWorld(ch); ok {
-				var hidden bool
-				if lp, has := h.localStore.Get(ch); has {
-					hidden = lp.Hidden
-				}
-				h.localStore.Set(ch, Transform2D{
-					X:        cw.X,
-					Y:        cw.Y,
-					Rotation: cw.Rotation,
-					ScaleX:   cw.ScaleX,
-					ScaleY:   cw.ScaleY,
-					Hidden:   hidden,
-				})
-			}
-			ch = next
+		if h.nodes[idx].firstChild == Zero {
+			h.unlinkFromParent(e)
+			h.nodes[idx] = hierarchyNode{}
+			return
 		}
+		startEpoch := h.world.clearEpoch
+		// Compute e's up-to-date world transform without writing to e's worldStore:
+		// e is in slotDestroying so Store.Set would drop the write and must not fire hooks on a dying entity.
+		var parentWT WorldTransform2D
+		hasGrandparent := false
+		if gp := h.nodes[idx].parent; gp != Zero {
+			if gpWT, ok := h.resolveWorld(gp); ok {
+				parentWT = gpWT
+				hasGrandparent = true
+			}
+			if h.world.disposed || h.world.clearEpoch != startEpoch || idx >= len(h.nodes) || h.nodes[idx].entity != e {
+				return
+			}
+		}
+		parentLocal := IdentityTransform2D()
+		if lp, ok := h.localStore.Get(e); ok {
+			parentLocal = *lp
+		}
+		eWT := h.computeWorldValue(parentLocal, parentWT, hasGrandparent)
+
+		base := len(h.destroyBuf)
+		for ch := h.nodes[idx].firstChild; ch != Zero; ch = h.nodes[ch.Index()].nextSibling {
+			h.destroyBuf = append(h.destroyBuf, ch)
+		}
+		end := len(h.destroyBuf)
 		h.detachAllChildren(idx)
 		h.unlinkFromParent(e)
 		h.nodes[idx] = hierarchyNode{}
+
+		defer func() {
+			if base <= len(h.destroyBuf) {
+				h.destroyBuf = h.destroyBuf[:base]
+			}
+		}()
+		for i := base; i < end; i++ {
+			if h.world.disposed || h.world.clearEpoch != startEpoch || i >= len(h.destroyBuf) {
+				break
+			}
+			ch := h.destroyBuf[i]
+			if !h.world.Alive(ch) {
+				continue
+			}
+			chLocal := IdentityTransform2D()
+			if lp, ok := h.localStore.Get(ch); ok {
+				chLocal = *lp
+			}
+			cw := h.computeWorldValue(chLocal, eWT, true)
+			h.localStore.Set(ch, Transform2D{
+				X:        cw.X,
+				Y:        cw.Y,
+				Rotation: cw.Rotation,
+				ScaleX:   cw.ScaleX,
+				ScaleY:   cw.ScaleY,
+				Hidden:   chLocal.Hidden,
+			})
+		}
 
 	default: // RemoveDetach
 		h.detachAllChildren(idx)
@@ -867,14 +907,9 @@ func (h *Hierarchy2D) resolveWorld(e Entity) (WorldTransform2D, bool) {
 	return lastWT, true
 }
 
-func (h *Hierarchy2D) computeWorld(e Entity, n *hierarchyNode) WorldTransform2D {
-	local := IdentityTransform2D()
-	if lp, ok := h.localStore.Get(e); ok {
-		local = *lp
-	}
-	var wt WorldTransform2D
-	if n.parent == Zero {
-		wt = WorldTransform2D{
+func (h *Hierarchy2D) computeWorldValue(local Transform2D, parentWT WorldTransform2D, hasParent bool) WorldTransform2D {
+	if !hasParent {
+		return WorldTransform2D{
 			X:            local.X,
 			Y:            local.Y,
 			Rotation:     local.Rotation,
@@ -883,6 +918,28 @@ func (h *Hierarchy2D) computeWorld(e Entity, n *hierarchyNode) WorldTransform2D 
 			Matrix:       local.Matrix(),
 			WorldVisible: !local.Hidden,
 		}
+	}
+	wm := mulAffine(parentWT.Matrix, local.Matrix())
+	x, y, rot, sx, sy := decomposeAffine(wm)
+	return WorldTransform2D{
+		X:            x,
+		Y:            y,
+		Rotation:     rot,
+		ScaleX:       sx,
+		ScaleY:       sy,
+		Matrix:       wm,
+		WorldVisible: parentWT.WorldVisible && !local.Hidden,
+	}
+}
+
+func (h *Hierarchy2D) computeWorld(e Entity, n *hierarchyNode) WorldTransform2D {
+	local := IdentityTransform2D()
+	if lp, ok := h.localStore.Get(e); ok {
+		local = *lp
+	}
+	var wt WorldTransform2D
+	if n.parent == Zero {
+		wt = h.computeWorldValue(local, WorldTransform2D{}, false)
 	} else {
 		var pw WorldTransform2D
 		if pp, ok := h.worldStore.Get(n.parent); ok {
@@ -895,17 +952,7 @@ func (h *Hierarchy2D) computeWorld(e Entity, n *hierarchyNode) WorldTransform2D 
 				WorldVisible: true,
 			}
 		}
-		wm := mulAffine(pw.Matrix, local.Matrix())
-		x, y, rot, sx, sy := decomposeAffine(wm)
-		wt = WorldTransform2D{
-			X:            x,
-			Y:            y,
-			Rotation:     rot,
-			ScaleX:       sx,
-			ScaleY:       sy,
-			Matrix:       wm,
-			WorldVisible: pw.WorldVisible && !local.Hidden,
-		}
+		wt = h.computeWorldValue(local, pw, true)
 	}
 	h.worldStore.Set(e, wt)
 	return wt

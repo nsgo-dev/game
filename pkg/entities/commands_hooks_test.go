@@ -639,6 +639,55 @@ func TestHooksUnderEachRemovePolicy(t *testing.T) {
 			t.Fatalf("events = %v, want %v", events, want)
 		}
 	})
+
+	t.Run("RemoveDetachKeepWorld with dirty unsynced parent preserves child world transform without firing hooks on parent", func(t *testing.T) {
+		w := entities.NewWorld()
+		h := w.Hierarchy2D()
+
+		grand := w.Spawn()
+		parent := w.Spawn()
+		child1 := w.Spawn()
+		child2 := w.Spawn()
+		h.SetLocal(grand, entities.NewTransform2D(100, 200))
+		h.SetLocal(parent, entities.NewTransform2D(10, 20))
+		h.SetLocal(child1, entities.NewTransform2D(3, 4))
+		h.SetLocal(child2, entities.NewTransform2D(-5, 6))
+		_ = h.SetParent(parent, grand, false)
+		_ = h.SetParent(child1, parent, false)
+		_ = h.SetParent(child2, parent, false)
+		// Deliberately do NOT call h.Sync() before destroying parent so both grand and parent are dirty.
+
+		var parentWorldHooks []string
+		entities.OnAdd[entities.WorldTransform2D](w, func(e entities.Entity, _ *entities.WorldTransform2D) {
+			if e == parent {
+				parentWorldHooks = append(parentWorldHooks, "addWT:parent")
+			}
+		})
+		entities.OnRemove[entities.WorldTransform2D](w, func(e entities.Entity, _ *entities.WorldTransform2D) {
+			if e == parent {
+				parentWorldHooks = append(parentWorldHooks, "remWT:parent")
+			}
+		})
+
+		h.DestroyWithPolicy(parent, entities.RemoveDetachKeepWorld)
+
+		if len(parentWorldHooks) != 0 {
+			t.Fatalf("dying parent should not trigger WorldTransform2D add/remove hooks, got %v", parentWorldHooks)
+		}
+		if tr, ok := h.Local(child1); !ok || tr.X != 113 || tr.Y != 224 {
+			t.Fatalf("child1 local transform = (%+v, %v), want (113, 224)", tr, ok)
+		}
+		if tr, ok := h.Local(child2); !ok || tr.X != 105 || tr.Y != 226 {
+			t.Fatalf("child2 local transform = (%+v, %v), want (105, 226)", tr, ok)
+		}
+		h.Sync()
+		if wt, ok := h.WorldTransform(child1); !ok || wt.X != 113 || wt.Y != 224 {
+			t.Fatalf("child1 world transform after Sync = (%+v, %v), want (113, 224)", wt, ok)
+		}
+		if wt, ok := h.WorldTransform(child2); !ok || wt.X != 105 || wt.Y != 226 {
+			t.Fatalf("child2 world transform after Sync = (%+v, %v), want (105, 226)", wt, ok)
+		}
+	})
 }
 
 func TestHooksNeverRunDuringQueryOfSameStore(t *testing.T) {
@@ -777,6 +826,136 @@ func TestHooksNeverRunDuringQueryOfSameStore(t *testing.T) {
 
 		if !slices.Equal(added, []entities.Entity{e2}) {
 			t.Fatalf("after Each1 early return, added = %v, want [%v]", added, e2)
+		}
+	})
+
+	t.Run("panic in deferred hook flush does not poison subsequent hooks", func(t *testing.T) {
+		w := entities.NewWorld()
+		e1 := w.Spawn()
+		entities.Set(w, e1, Health{Current: 1, Max: 10})
+		entities.Set(w, e1, Position{X: 1, Y: 2})
+
+		panicked := false
+		var destroyCalls int
+		entities.OnRemove[Health](w, func(entities.Entity, *Health) {
+			if !panicked {
+				panicked = true
+				panic("boom in deferred hook")
+			}
+		})
+		w.OnDestroy(func(entities.Entity) {
+			destroyCalls++
+		})
+
+		func() {
+			defer func() { _ = recover() }()
+			entities.Each1(w, func(e entities.Entity, _ *Health) bool {
+				w.Destroy(e)
+				return true
+			})
+		}()
+
+		if !panicked {
+			t.Fatal("expected deferred OnRemove hook to panic")
+		}
+		if destroyCalls != 0 {
+			t.Fatalf("aborted flush ran %d destroy hooks, want 0", destroyCalls)
+		}
+
+		// Subsequent non-query hooks must still fire immediately (deferred queue was cleaned up).
+		e2 := w.Spawn()
+		entities.Set(w, e2, Health{Current: 5, Max: 10})
+		w.Destroy(e2)
+		if destroyCalls != 1 {
+			t.Fatalf("destroyCalls after recovery = %d, want 1", destroyCalls)
+		}
+	})
+}
+
+func TestHooksDisposeAndClearDuringDispatchDoNotPanicOrRunRemaining(t *testing.T) {
+	t.Run("Dispose in OnSpawn", func(t *testing.T) {
+		w := entities.NewWorld()
+		secondRan := false
+		w.OnSpawn(func(entities.Entity) { w.Dispose() })
+		w.OnSpawn(func(entities.Entity) { secondRan = true })
+		w.Spawn()
+		if secondRan {
+			t.Fatal("second OnSpawn hook ran after Dispose")
+		}
+	})
+
+	t.Run("Dispose in OnDestroy", func(t *testing.T) {
+		w := entities.NewWorld()
+		e := w.Spawn()
+		secondRan := false
+		w.OnDestroy(func(entities.Entity) { w.Dispose() })
+		w.OnDestroy(func(entities.Entity) { secondRan = true })
+		w.Destroy(e)
+		if secondRan {
+			t.Fatal("second OnDestroy hook ran after Dispose")
+		}
+	})
+
+	t.Run("Dispose in OnAdd and OnRemove", func(t *testing.T) {
+		w1 := entities.NewWorld()
+		e1 := w1.Spawn()
+		secondAdd := false
+		entities.OnAdd[Position](w1, func(entities.Entity, *Position) { w1.Dispose() })
+		entities.OnAdd[Position](w1, func(entities.Entity, *Position) { secondAdd = true })
+		entities.Set(w1, e1, Position{X: 1})
+		if secondAdd {
+			t.Fatal("second OnAdd hook ran after Dispose")
+		}
+
+		w2 := entities.NewWorld()
+		e2 := w2.Spawn()
+		entities.Set(w2, e2, Position{X: 2})
+		secondRem := false
+		entities.OnRemove[Position](w2, func(entities.Entity, *Position) { w2.Dispose() })
+		entities.OnRemove[Position](w2, func(entities.Entity, *Position) { secondRem = true })
+		entities.Remove[Position](w2, e2)
+		if secondRem {
+			t.Fatal("second OnRemove hook ran after Dispose")
+		}
+	})
+
+	t.Run("Clear and Restore in OnRemove stop remaining hooks cleanly", func(t *testing.T) {
+		w := entities.NewWorld()
+		if err := entities.RegisterCodec[Position](w, "position"); err != nil {
+			t.Fatal(err)
+		}
+		e := w.Spawn()
+		entities.Set(w, e, Position{X: 7, Y: 8})
+		snap, err := w.Snapshot()
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		secondRan := false
+		restoreOnce := true
+		entities.OnRemove[Position](w, func(entities.Entity, *Position) {
+			if restoreOnce {
+				restoreOnce = false
+				if err := w.Restore(snap); err != nil {
+					t.Errorf("Restore in OnRemove: %v", err)
+				}
+			}
+		})
+		entities.OnRemove[Position](w, func(entities.Entity, *Position) {
+			secondRan = true
+		})
+
+		w.Destroy(e)
+		if secondRan {
+			t.Fatal("second OnRemove hook ran after Restore cleared destroy state")
+		}
+
+		// Restored entity can now be destroyed cleanly with both hooks firing.
+		var live entities.Entity
+		w.Each(func(got entities.Entity) bool { live = got; return false })
+		w.Destroy(live)
+		if !secondRan {
+			t.Fatal("expected second OnRemove hook to fire on subsequent destroy")
 		}
 	})
 }

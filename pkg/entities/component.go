@@ -21,6 +21,7 @@ type anyStore interface {
 	fireDeferredRemove(e Entity, valIdx int)
 	clearDeferred()
 	resetDeferred()
+	clearHooks()
 	clear()
 	reset()
 	len() int
@@ -92,6 +93,10 @@ func (s *Store[T]) swapFrom(other anyStore) {
 	s.dense = o.dense
 	s.values = o.values
 	s.sparse = o.sparse
+	if len(s.removeScratch) > 0 {
+		clear(s.removeScratch)
+		s.removeScratch = s.removeScratch[:0]
+	}
 }
 
 // Len returns the number of entities that currently carry component T.
@@ -380,6 +385,7 @@ func (s *Store[T]) fireAddHooks(e Entity) {
 	if n == 0 || s.world.suppressHooks || s.world.disposed {
 		return
 	}
+	startEpoch := s.world.clearEpoch
 	s.addHookDepth++
 	defer func() {
 		s.addHookDepth--
@@ -388,6 +394,9 @@ func (s *Store[T]) fireAddHooks(e Entity) {
 		}
 	}()
 	for i := 0; i < n; i++ {
+		if s.world.disposed || s.world.clearEpoch != startEpoch || i >= len(s.addHooks) {
+			return
+		}
 		fn := s.addHooks[i].fn
 		if fn == nil {
 			continue
@@ -405,6 +414,7 @@ func (s *Store[T]) fireAddHooksWithPtr(e Entity, ptr *T) {
 	if n == 0 || s.world.suppressHooks || s.world.disposed {
 		return
 	}
+	startEpoch := s.world.clearEpoch
 	s.addHookDepth++
 	defer func() {
 		s.addHookDepth--
@@ -413,6 +423,9 @@ func (s *Store[T]) fireAddHooksWithPtr(e Entity, ptr *T) {
 		}
 	}()
 	for i := 0; i < n; i++ {
+		if s.world.disposed || s.world.clearEpoch != startEpoch || i >= len(s.addHooks) {
+			return
+		}
 		if fn := s.addHooks[i].fn; fn != nil {
 			fn(e, ptr)
 		}
@@ -424,6 +437,7 @@ func (s *Store[T]) fireRemoveHooks(e Entity, ptr *T) {
 	if n == 0 || s.world.suppressHooks || s.world.disposed {
 		return
 	}
+	startEpoch := s.world.clearEpoch
 	s.removeHookDepth++
 	defer func() {
 		s.removeHookDepth--
@@ -432,6 +446,9 @@ func (s *Store[T]) fireRemoveHooks(e Entity, ptr *T) {
 		}
 	}()
 	for i := 0; i < n; i++ {
+		if s.world.disposed || s.world.clearEpoch != startEpoch || i >= len(s.removeHooks) {
+			return
+		}
 		if fn := s.removeHooks[i].fn; fn != nil {
 			fn(e, ptr)
 		}
@@ -472,6 +489,13 @@ func (s *Store[T]) clearDeferred() {
 func (s *Store[T]) resetDeferred() {
 	s.deferredAdds = nil
 	s.deferredRemoves = nil
+}
+
+func (s *Store[T]) clearHooks() {
+	s.addHooks = nil
+	s.addHooksDirty = false
+	s.removeHooks = nil
+	s.removeHooksDirty = false
 }
 
 func (s *Store[T]) clear() {

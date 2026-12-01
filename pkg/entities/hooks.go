@@ -150,6 +150,7 @@ func (w *World) fireSpawnHooks(e Entity) {
 	if n == 0 || w.suppressHooks || w.disposed {
 		return
 	}
+	startEpoch := w.clearEpoch
 	w.spawnHookDepth++
 	defer func() {
 		w.spawnHookDepth--
@@ -158,6 +159,9 @@ func (w *World) fireSpawnHooks(e Entity) {
 		}
 	}()
 	for i := 0; i < n; i++ {
+		if w.disposed || w.clearEpoch != startEpoch || i >= len(w.spawnHooks) {
+			return
+		}
 		if fn := w.spawnHooks[i].fn; fn != nil {
 			fn(e)
 		}
@@ -169,6 +173,7 @@ func (w *World) fireDestroyHooks(e Entity) {
 	if n == 0 || w.suppressHooks || w.disposed {
 		return
 	}
+	startEpoch := w.clearEpoch
 	w.destroyHookDepth++
 	defer func() {
 		w.destroyHookDepth--
@@ -177,6 +182,9 @@ func (w *World) fireDestroyHooks(e Entity) {
 		}
 	}()
 	for i := 0; i < n; i++ {
+		if w.disposed || w.clearEpoch != startEpoch || i >= len(w.destroyHooks) {
+			return
+		}
 		if fn := w.destroyHooks[i].fn; fn != nil {
 			fn(e)
 		}
@@ -218,22 +226,26 @@ func (w *World) flushDeferredHooks() {
 		return
 	}
 	w.flushingHooks = true
+	normalReturn := false
 	defer func() {
 		w.flushingHooks = false
-		if w.deferredHead >= len(w.deferredHooks) {
+		if !normalReturn || w.deferredHead >= len(w.deferredHooks) {
 			w.clearDeferredHooks()
 		}
 	}()
 	for w.deferredHead < len(w.deferredHooks) {
 		if w.disposed {
 			w.clearDeferredHooks()
+			normalReturn = true
 			return
 		}
 		h := w.deferredHooks[w.deferredHead]
 		if h.store != nil && h.store.isIterating() {
+			normalReturn = true
 			return
 		}
 		if h.kind == deferredHookDestroy && w.queryDepth > 0 {
+			normalReturn = true
 			return
 		}
 		w.deferredHooks[w.deferredHead] = deferredHook{}
@@ -252,6 +264,7 @@ func (w *World) flushDeferredHooks() {
 			h.store.fireDeferredRemove(h.entity, h.valIdx)
 		}
 	}
+	normalReturn = true
 }
 
 func (w *World) clearDeferredHooks() {
