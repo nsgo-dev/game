@@ -275,6 +275,9 @@ func loadRemoteConfigVerifyKeys(spec string) ([]ed25519.PublicKey, error) {
 	if pub, err := remoteconfig.ParsePublicKey(spec); err == nil {
 		return []ed25519.PublicKey{pub}, nil
 	}
+	if strings.Contains(spec, "PRIVATE KEY") {
+		return nil, errors.New("load verification key: pass a public key or a file path, not an inline private key")
+	}
 	data, err := os.ReadFile(spec)
 	if err != nil {
 		return nil, fmt.Errorf("load verification key %q: %w", spec, err)

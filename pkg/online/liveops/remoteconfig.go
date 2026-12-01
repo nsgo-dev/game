@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/ed25519"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -11,6 +12,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"time"
@@ -150,17 +152,20 @@ type RemoteConfig struct {
 	now             func() time.Time
 	onError         func(error)
 
-	mu                sync.RWMutex
-	identity          remoteconfig.Identity
-	schedule          *schedule.Schedule
-	etag              string
-	highestSerial     int64
-	activeDoc         *remoteconfig.Document
-	activeResp        *remoteconfig.ServerResponse
-	active            *remoteconfig.Result
-	pending           *stagedConfig
-	pendingReeval     bool
-	reportedExposures map[exposureKey]bool
+	mu                  sync.RWMutex
+	exposureMu          sync.Mutex
+	identity            remoteconfig.Identity
+	schedule            *schedule.Schedule
+	etag                string
+	highestSerial       int64
+	highestSerialDigest [sha256.Size]byte
+	hasSerialDigest     bool
+	activeDoc           *remoteconfig.Document
+	activeResp          *remoteconfig.ServerResponse
+	active              *remoteconfig.Result
+	pending             *stagedConfig
+	pendingReeval       bool
+	reportedExposures   map[exposureKey]bool
 }
 
 // NewRemoteConfig creates a RemoteConfig client, validating pinned public keys,
@@ -402,13 +407,34 @@ func (rc *RemoteConfig) Fetch(ctx context.Context) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	rc.mu.Lock()
-	if rc.highestSerial > 0 && doc.Serial < rc.highestSerial {
-		rc.mu.Unlock()
-		return false, fmt.Errorf("%w: fetched serial %d < current %d", remoteconfig.ErrRollback, doc.Serial, rc.highestSerial)
+	canonical, err := remoteconfig.CanonicalBytes(doc)
+	if err != nil {
+		return false, err
 	}
-	if doc.Serial > rc.highestSerial {
+	digest := sha256.Sum256(canonical)
+
+	rc.mu.Lock()
+	if rc.highestSerial > 0 {
+		if doc.Serial < rc.highestSerial {
+			rc.mu.Unlock()
+			return false, fmt.Errorf("%w: fetched serial %d < current %d", remoteconfig.ErrRollback, doc.Serial, rc.highestSerial)
+		}
+		if doc.Serial == rc.highestSerial && rc.hasSerialDigest {
+			if digest != rc.highestSerialDigest {
+				rc.mu.Unlock()
+				return false, fmt.Errorf("%w: fetched serial %d conflicts with already accepted document", remoteconfig.ErrRollback, doc.Serial)
+			}
+			if respETag != "" {
+				rc.etag = respETag
+			}
+			rc.mu.Unlock()
+			return false, nil
+		}
+	}
+	if doc.Serial > rc.highestSerial || (doc.Serial > 0 && !rc.hasSerialDigest) {
 		rc.highestSerial = doc.Serial
+		rc.highestSerialDigest = digest
+		rc.hasSerialDigest = true
 	}
 	rc.etag = respETag
 	rc.pending = &stagedConfig{doc: doc, serial: doc.Serial}
@@ -647,6 +673,9 @@ func (rc *RemoteConfig) emitActiveExposures() int {
 	if rc.analytics == nil {
 		return 0
 	}
+	rc.exposureMu.Lock()
+	defer rc.exposureMu.Unlock()
+
 	rc.mu.RLock()
 	res := rc.active
 	if res == nil || len(res.Exposures) == 0 {
@@ -730,6 +759,11 @@ func (rc *RemoteConfig) loadCache() {
 			rc.reportError(err)
 			return
 		}
+		canonical, err := remoteconfig.CanonicalBytes(doc)
+		if err != nil {
+			rc.reportError(err)
+			return
+		}
 		evaluated := doc.Evaluate(rc.identity, remoteconfig.EvalOptions{
 			Now:      rc.now().UTC(),
 			Schedule: rc.schedule,
@@ -739,6 +773,8 @@ func (rc *RemoteConfig) loadCache() {
 		rc.etag = c.ETag
 		if doc.Serial > rc.highestSerial {
 			rc.highestSerial = doc.Serial
+			rc.highestSerialDigest = sha256.Sum256(canonical)
+			rc.hasSerialDigest = true
 		}
 	case cacheModeServer:
 		if !rc.serverEvaluated {
@@ -795,6 +831,10 @@ func (rc *RemoteConfig) saveCache(c remoteConfigCache) {
 		return
 	}
 	if rc.cachePath != "" {
+		if err := os.MkdirAll(filepath.Dir(rc.cachePath), 0o700); err != nil {
+			rc.reportError(err)
+			return
+		}
 		if err := writeFileAtomic(rc.cachePath, append(data, '\n'), 0o600); err != nil {
 			rc.reportError(err)
 		}

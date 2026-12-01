@@ -26,7 +26,7 @@ Related notes:
 - `CanonicalBytes(doc)` validates `doc` and encodes its deterministic 2-space YAML with `signature` omitted.
 - Document signatures sign `"nsgo-remoteconfig-v1\x00" || CanonicalBytes(doc)` with Ed25519 and format as `"v1.<keyID>.<base64url-nopad>"`, where `keyID` is `authtoken.KeyID(pub)` (first 8 bytes of SHA-256 in hex) and strict alphabet validation rejects whitespace or non-canonical encodings before base64 decoding.
 - Server-evaluated `GET /v1/config` responses (`ServerResponse`) sign canonical unsigned JSON under a distinct domain separator (`"nsgo-remoteconfig-eval-v1\x00"`) so a resolved per-player payload can never be replayed as a raw document or vice versa.
-- `liveops.RemoteConfig` requires at least one pinned Ed25519 public key (`RemoteConfigOptions.PublicKeys`), re-verifies signatures both on HTTP fetch and when reloading the local cache on startup (failing closed to embedded `Defaults` if the cache is tampered with), and refuses any fetched payload whose `serial < highestSerial` (`remoteconfig.ErrRollback`).
+- `liveops.RemoteConfig` requires at least one pinned Ed25519 public key (`RemoteConfigOptions.PublicKeys`), re-verifies signatures both on HTTP fetch and when reloading the local cache on startup (failing closed to embedded `Defaults` if the cache is tampered with), refuses any fetched payload whose `serial < highestSerial` (`remoteconfig.ErrRollback`), and in document mode also refuses same-serial equivocation when a fetched document carries `serial == highestSerial` with different canonical unsigned bytes.
 
 ### Deterministic bucketing and evaluation order
 

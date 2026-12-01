@@ -145,15 +145,15 @@ func compareSemver(a, b semver) int {
 		if pa == pb {
 			continue
 		}
-		na, erra := strconv.ParseInt(pa, 10, 64)
-		nb, errb := strconv.ParseInt(pb, 10, 64)
+		numA := isNumericIdent(pa)
+		numB := isNumericIdent(pb)
 		switch {
-		case erra == nil && errb == nil:
-			return cmpInt64(na, nb)
-		case erra == nil:
+		case numA && numB:
+			return cmpNumericIdent(pa, pb)
+		case numA:
 			// Numeric identifiers always have lower precedence than non-numeric.
 			return -1
-		case errb == nil:
+		case numB:
 			return 1
 		default:
 			if pa < pb {
@@ -163,6 +163,26 @@ func compareSemver(a, b semver) int {
 		}
 	}
 	return cmpInt64(int64(len(a.pre)), int64(len(b.pre)))
+}
+
+func isNumericIdent(s string) bool {
+	if s == "" {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		if s[i] < '0' || s[i] > '9' {
+			return false
+		}
+	}
+	return true
+}
+
+func cmpNumericIdent(a, b string) int {
+	// Leading zeros are forbidden by validDotIdentifiers, so longer means larger.
+	if len(a) != len(b) {
+		return cmpInt64(int64(len(a)), int64(len(b)))
+	}
+	return strings.Compare(a, b)
 }
 
 func cmpInt64(a, b int64) int {

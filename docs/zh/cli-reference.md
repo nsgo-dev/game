@@ -487,7 +487,6 @@ go tool game index [flags] [dir]
 | `-check` |  | print what would change and fail when the index is out of date |
 | `-dry-run` |  | print what would change without changing anything |
 | `-in string` |  | project directory (alternative to the positional argument; defaults to the nearest directory at or above the working directory holding game.yaml, nsgo.yaml or go.mod) |
-| `-rebuild` |  | treat an unparsable game.index.yaml (such as one with Git conflict markers) as absent and rebuild it from the project tree |
 
 ## game library
 
@@ -573,7 +572,7 @@ go tool game bake [flags] <csg|lightmaps> <scene.yaml> [object]
 
 ## game merge
 
-Merge scene, project index, and keyed YAML files structurally for Git, or set up and check the Git merge drivers in a project.
+Merge scene YAML files object by object for Git, or set up and check the Git merge driver in a project.
 
 ```sh
 go tool game merge [flags] <base> <ours> <theirs> [path] | -setup [dir] | -check [dir]
@@ -581,11 +580,10 @@ go tool game merge [flags] <base> <ours> <theirs> [path] | -setup [dir] | -check
 
 | 参数 | 默认值 | 说明 |
 | --- | --- | --- |
-| `-check` |  | verify that every NSGo merge driver and diff driver named in .gitattributes is configured in Git |
+| `-check` |  | verify that merge.nsgo-scene.driver and diff.nsgo-scene.command are configured when .gitattributes names nsgo-scene |
 | `-conflict-out string` |  | file to write the YAML conflict report to instead of overwriting the output file on conflict |
-| `-driver string` | `auto` | merge driver mode: auto (pick from \[path\]), scene (nsgo-scene), index (nsgo-index), or yaml (nsgo-yaml) |
-| `-out string` |  | file to write the merged YAML or conflict report to (default: overwrite \<ours> in place, as Git expects) |
-| `-setup` |  | register the nsgo-scene, nsgo-index, and nsgo-yaml merge drivers plus the nsgo-scene diff driver in local Git config and ensure .gitattributes has LF, binary media, merge, and diff rules |
+| `-out string` |  | file to write the merged scene or conflict report to (default: overwrite \<ours> in place, as Git expects) |
+| `-setup` |  | register the nsgo-scene merge and diff drivers in local Git config and ensure .gitattributes has LF line-ending, binary media, scene merge, and scene diff rules |
 
 ## game schema
 
@@ -661,27 +659,15 @@ go tool game admin [flags] operator add|passwd|totp|revoke-tokens [flags] <id>
 | --- | --- | --- |
 | `-file file` | `operators.yaml` | the operators file to edit; its TOTP secrets are in the file of the same name ending in .totp.yaml |
 
-## game mod
+## game remoteconfig
 
-Export a game's mod kit, scaffold, check, test, pack, or hot-reload a script mod.
+Validate, sign, diff and generate Ed25519 keys for remoteconfig.yaml files.
 
 ```sh
-go tool game mod [flags] sdk|new|check|test|pack|run [flags] [arguments]
+go tool game remoteconfig [flags] check|sign|diff|keygen [flags] [file...]
 ```
 
-| 参数 | 默认值 | 说明 |
-| --- | --- | --- |
-| `-author string` | `Mod Author` | author name written into mod.yaml for new |
-| `-content-only` |  | scaffold a version 2 content-only mod without an entry script (for new) |
-| `-id string` |  | mod ID for new, such as com.example.my-mod |
-| `-kit directory` |  | mod kit directory or modkit.yaml file (for new, check, and test) |
-| `-mods-dir string` |  | directory of sibling mods to check dependencies and conflicts against (for check) |
-| `-name string` |  | human-readable mod name for new |
-| `-no-check` |  | skip running mod check before launching the game (for run) |
-| `-out string` |  | output directory for sdk, or output .zip file for pack |
-| `-platform string` |  | target platform to check against manifest platforms (for check) |
-| `-surface file` |  | explicit modkit.yaml file to build the SDK from (for sdk) |
-| `-watch` | `true` | hot-reload the mod from disk on file changes while the game runs (for run) |
+没有参数。
 
 ## game version
 

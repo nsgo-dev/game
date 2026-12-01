@@ -514,6 +514,11 @@ func matchProperty(pc PropertyCondition, props map[string]any) bool {
 }
 
 func scalarEqual(a, b any) bool {
+	if ai, aok := toInt64Exact(a); aok {
+		if bi, bok := toInt64Exact(b); bok {
+			return ai == bi
+		}
+	}
 	if af, aok := asFloat64(a); aok {
 		if bf, bok := asFloat64(b); bok {
 			return !math.IsNaN(af) && !math.IsNaN(bf) && af == bf

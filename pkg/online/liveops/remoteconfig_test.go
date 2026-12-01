@@ -209,6 +209,65 @@ keys:
 		t.Fatalf("rollback fetch err = %v, want ErrRollback", err)
 	}
 
+	// Same-serial equivocation: server serving a DIFFERENT signed document with the SAME serial (2) must be refused!
+	v2EquivSigned, err := remoteconfig.SignBytes([]byte(`version: 1
+serial: 2
+keys:
+  - name: double_xp
+    type: bool
+    default: true
+  - name: starter_price
+    type: int
+    default: 999
+  - name: drop_scale
+    type: float
+    default: 2.5
+  - name: motd
+    type: string
+    default: Equivocated v2
+`), priv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mu.Lock()
+	served = v2EquivSigned
+	etag = `"etag-v2-equiv"`
+	mu.Unlock()
+	if _, err := rc.Fetch(context.Background()); !errors.Is(err, remoteconfig.ErrRollback) {
+		t.Fatalf("same-serial equivocation fetch err = %v, want ErrRollback", err)
+	}
+	if rc.Int("starter_price") != 199 || rc.HasPending() {
+		t.Fatalf("equivocated doc mutated client state: price=%d pending=%v", rc.Int("starter_price"), rc.HasPending())
+	}
+
+	// Same-serial identical document without 304 is accepted as unchanged (no pending churn).
+	mu.Lock()
+	served = v2Signed
+	etag = `"etag-v2-same-body"`
+	mu.Unlock()
+	if changed, err := rc.Fetch(context.Background()); err != nil || changed {
+		t.Fatalf("identical same-serial Fetch = (%v, %v), want (false, nil)", changed, err)
+	}
+
+	// Same-serial equivocation must also be rejected across restarts when serial digest was restored from cache.
+	mu.Lock()
+	served = v2EquivSigned
+	etag = `"etag-v2-equiv-restart"`
+	mu.Unlock()
+	restartedRC, err := NewRemoteConfig(RemoteConfigOptions{
+		Endpoint:     srv.URL + "/remoteconfig.yaml",
+		PublicKeys:   []ed25519.PublicKey{pub},
+		DefaultsYAML: defaultsYAML,
+		Identity:     remoteconfig.Identity{AccountID: "player-1"},
+		CachePath:    cachePath,
+	})
+	if err != nil {
+		t.Fatalf("restarted NewRemoteConfig: %v", err)
+	}
+	if _, err := restartedRC.Fetch(context.Background()); !errors.Is(err, remoteconfig.ErrRollback) {
+		t.Fatalf("same-serial equivocation after restart err = %v, want ErrRollback", err)
+	}
+
 	// Offline launch: shut down server and construct fresh RemoteConfig pointing at cachePath.
 	srv.Close()
 	offlineRC, err := NewRemoteConfig(RemoteConfigOptions{

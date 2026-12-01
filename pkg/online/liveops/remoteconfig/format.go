@@ -721,7 +721,7 @@ func validateMinAppVersion(m *MinAppVersion) error {
 
 func validateHTTPSURL(raw string) error {
 	u, err := url.Parse(raw)
-	if err != nil || u.Scheme != "https" || u.Host == "" {
+	if err != nil || u.Scheme != "https" || u.Host == "" || u.User != nil {
 		return fmt.Errorf("URL %q must use https with a host", raw)
 	}
 	return nil
@@ -1035,12 +1035,7 @@ func marshalBody(d *Document, includeSignature bool) ([]byte, error) {
 	if len(clean.Keys) > 0 {
 		wire.Keys = make([]keyOutWire, len(clean.Keys))
 		for i, k := range clean.Keys {
-			wire.Keys[i] = keyOutWire{
-				Name:        k.Name,
-				Type:        k.Type,
-				Default:     k.Default,
-				Description: k.Description,
-			}
+			wire.Keys[i] = keyOutWire(k)
 		}
 	}
 	if len(clean.Rules) > 0 {
