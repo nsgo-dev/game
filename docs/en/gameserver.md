@@ -109,6 +109,39 @@ gameserver.Go(match,
 
 `match.Serial(key)` returns a queue whose jobs run in submission order, which is useful for writes belonging to one player. `MaxPending` bounds accepted jobs per match and defaults to 256; a rejected job calls its callback with `gameserver.ErrBusy`. On shutdown, `Runner` stops accepting jobs, waits up to `PendingTimeout` (five seconds when zero), and invokes unfinished callbacks with `context.DeadlineExceeded` before `OnStop`.
 
+## Persistent world autosave
+
+Use `gameserver.Autosave` to save a long-running world (a survival map, shared town or sandbox) periodically and on shutdown without stalling `Match.Update` on disk or database I/O:
+
+```go
+as := &gameserver.Autosave{
+	Every: 30 * time.Second,
+	Store: gameserver.FileStore("world-data"),
+	Snapshot: func(key string) ([]byte, error) {
+		return encodeWorldYAML(key) // YAML or JSON text, never gob
+	},
+	OnError: func(key string, err error) {
+		log.Printf("autosave %s failed: %v", key, err)
+	},
+}
+as.Attach(match)
+
+// Inside match.Update, whenever a chunk or world key changes:
+as.MarkDirty("overworld.yaml")
+
+// Inside match.OnStop (or during a graceful drain):
+ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+defer cancel()
+if err := as.Flush(ctx); err != nil {
+	log.Printf("final autosave flush: %v", err)
+}
+```
+
+- `MarkDirty(key)` is cheap and coalesces repeated marks for the same key. At each `Every` interval (`DefaultAutosaveInterval`, 30 seconds when zero), `Runner` calls `Snapshot(key)` on the match goroutine between ticks so the snapshot sees consistent simulation state, then hands a copy of the encoded bytes to a background writer goroutine so `Update` never waits for disk.
+- A newer snapshot for a queued key replaces the unwritten older one, and a failed write reports to `OnError`, keeps the key dirty, and retries with exponential backoff so the latest snapshot wins.
+- `Flush(ctx)` snapshots every dirty key immediately (ignoring `Every` and backoff) and waits for those writes and any in-flight writes until they finish or `ctx` ends. While the match is ticking, `Flush` takes its snapshots on the match goroutine between ticks; once the match has stopped (such as inside `OnStop`), it snapshots directly. Do not call `Flush` from inside `Update`.
+- `gameserver.FileStore(dir)` stores each key as plain-text YAML or JSON in `dir`, reusing [`save.FileBackend`](save.md#atomic-writes-and-backup-recovery)'s core-free atomic temp-file staging, `<key>.bak` rotation, directory sync, and stale `.save-*.tmp` cleanup without pulling NSGo into a dedicated server. `Write` refuses empty, binary (such as `encoding/gob`), or invalid YAML/JSON payloads without touching existing files, and `Read` falls back to `<key>.bak` if the primary file is missing or corrupt.
+
 ## Ticks and overruns
 
 A match's step is `1/Rate` seconds (60 Hz when `Rate` is zero or negative). `Runner` schedules each tick against a fixed deadline (`next += step`), so `Update`'s own runtime and minor timer jitter come out of the remaining step budget rather than slowing the tick rate. When an update finishes past the next tick's deadline, `Runner` calls `OnOverrun` with the lateness and the number of whole steps it covers (at least 1). Missed ticks are **not** caught up: the deadline resets to one step from the moment the slow update returns, so a slow update slows the match rather than producing a burst.

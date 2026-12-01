@@ -109,6 +109,39 @@ gameserver.Go(match,
 
 `match.Serial(key)` 返回按提交顺序运行的队列，适合同一玩家的写入。每场比赛的 `MaxPending` 限制接收中的任务数，默认值为 256；被拒绝的任务会立即以 `gameserver.ErrBusy` 调用回调。停止时，`Runner` 停止接收新任务，最多等待 `PendingTimeout`（为零时五秒），然后在 `OnStop` 前以 `context.DeadlineExceeded` 调用仍未完成任务的回调。
 
+## 持久世界自动存档
+
+使用 `gameserver.Autosave` 定期或在关闭时保存长期运行的世界（生存地图、共享城镇或沙盒），而不会因磁盘或数据库 I/O 阻塞 `Match.Update`：
+
+```go
+as := &gameserver.Autosave{
+	Every: 30 * time.Second,
+	Store: gameserver.FileStore("world-data"),
+	Snapshot: func(key string) ([]byte, error) {
+		return encodeWorldYAML(key) // YAML 或 JSON 文本，绝不使用 gob
+	},
+	OnError: func(key string, err error) {
+		log.Printf("autosave %s failed: %v", key, err)
+	},
+}
+as.Attach(match)
+
+// 在 match.Update 中，当区块或世界键发生变化时：
+as.MarkDirty("overworld.yaml")
+
+// 在 match.OnStop（或优雅排空）中：
+ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+defer cancel()
+if err := as.Flush(ctx); err != nil {
+	log.Printf("final autosave flush: %v", err)
+}
+```
+
+- `MarkDirty(key)` 开销极低，会合并同一键的重复标记。每经过 `Every` 间隔（为零时使用 `DefaultAutosaveInterval`，即 30 秒），`Runner` 在比赛 goroutine 的 tick 间隙调用 `Snapshot(key)` 以获取一致的模拟状态，随后将编码后的字节副本交给后台写入 goroutine，确保 `Update` 不会等待磁盘。
+- 队列中同一键的较新快照会覆盖尚未写入的旧快照；写入失败时会通过 `OnError` 上报、保持该键为脏状态并按指数退避重试，确保始终以最新快照为准。
+- `Flush(ctx)` 会立即快照所有脏键（忽略 `Every` 和退避计时）并等待这些写入及所有在途写入完成，或直到 `ctx` 结束。比赛仍在推进时，`Flush` 在比赛 goroutine 的 tick 间隙完成快照；比赛停止后（例如在 `OnStop` 中）直接快照。请勿在 `Update` 内部调用 `Flush`。
+- `gameserver.FileStore(dir)` 将每个键以纯文本 YAML 或 JSON 写入 `dir`，与 [`save.FileBackend`](save.md#原子写入与备份恢复) 共用不依赖 NSGo 的原子临时文件暂存、`<key>.bak` 备份轮换、目录同步与陈旧 `.save-*.tmp` 清理逻辑，避免专用服务器引入 NSGo 依赖。`Write` 会拒绝空内容、二进制（如 `encoding/gob`）或语法无效的 YAML/JSON 且不触动已有文件；主文件缺失或损坏时，`Read` 会自动回退读取 `<key>.bak`。
+
 ## Tick 与超时
 
 每步为 `1/Rate` 秒（`Rate` 为 0 或负数时按 60 Hz）。`Runner` 按固定截止时间调度每次 tick（`next += step`），因此 `Update` 自身的耗时和轻微的定时器抖动会从当步余量中扣除，而不会拖慢 tick 速率。当更新结束时已超过下一次 tick 的截止时间，`Runner` 调用 `OnOverrun` 报告延迟时间与错过的整步数（至少为 1）。错过的 tick **不会**补跑：截止时间会重置为慢更新返回时刻之后的一步，所以更新变慢会拖慢比赛，而不是爆发式补帧。

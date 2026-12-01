@@ -6,15 +6,14 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"runtime"
 	"slices"
 	"strings"
 	"sync"
-	"syscall"
 	"time"
 
 	"golang.org/x/text/unicode/norm"
 
+	"github.com/nsgo-dev/game/internal/savefile"
 	"github.com/nsgo-dev/nsgo/core"
 )
 
@@ -312,29 +311,12 @@ func (b *fileBackend) writeChecked(slot string, data []byte, valid func([]byte) 
 	if err := os.MkdirAll(b.dir, 0o755); err != nil {
 		return fmt.Errorf("save: create directory %q: %w", b.dir, err)
 	}
-	b.sweepOnce.Do(func() { sweepStaleTemps(b.dir) })
-
-	tmpName, err := writeTempFile(b.dir, data)
-	if err != nil {
-		return fmt.Errorf("save: stage %q: %w", slot, err)
-	}
-	renamed := false
-	defer func() {
-		if !renamed {
-			_ = os.Remove(tmpName)
-		}
-	}()
+	b.sweepOnce.Do(func() { savefile.SweepStaleTemps(b.dir) })
 
 	primary := b.primaryPath(slot)
-	if err := b.keepPrevious(slot, valid); err != nil {
-		return err
-	}
-
-	if err := os.Rename(tmpName, primary); err != nil {
-		return fmt.Errorf("save: write %q: %w", slot, err)
-	}
-	renamed = true
-	if err := syncDir(b.dir); err != nil {
+	if err := savefile.WriteStaged(b.dir, primary, data, func() error {
+		return b.keepPrevious(slot, valid)
+	}); err != nil {
 		return fmt.Errorf("save: write %q: %w", slot, err)
 	}
 	return nil
@@ -349,7 +331,7 @@ func (b *fileBackend) keepPrevious(slot string, valid func([]byte) bool) error {
 		return fmt.Errorf("save: read previous copy for %q: %w", slot, err)
 	}
 	if valid(prev) {
-		if err := writeAtomicFile(b.dir, b.backupPath(slot), prev); err != nil {
+		if err := savefile.WriteAtomic(b.dir, b.backupPath(slot), prev); err != nil {
 			return fmt.Errorf("save: write backup for %q: %w", slot, err)
 		}
 		return nil
@@ -361,7 +343,7 @@ func (b *fileBackend) keepPrevious(slot string, valid func([]byte) bool) error {
 	if err == nil && valid(backup) {
 		return nil
 	}
-	if err := writeAtomicFile(b.dir, b.damagedPath(slot), prev); err != nil {
+	if err := savefile.WriteAtomic(b.dir, b.damagedPath(slot), prev); err != nil {
 		return fmt.Errorf("save: keep damaged copy for %q: %w", slot, err)
 	}
 	return nil
@@ -380,7 +362,7 @@ func (b *fileBackend) Delete(slot string) error {
 			return fmt.Errorf("save: delete %q: %w", slot, err)
 		}
 	}
-	if err := syncDir(b.dir); err != nil {
+	if err := savefile.SyncDir(b.dir); err != nil {
 		return fmt.Errorf("save: delete %q: %w", slot, err)
 	}
 	return nil
@@ -438,7 +420,7 @@ func (b *fileBackend) DiscardDamaged(slot string) error {
 		}
 		return fmt.Errorf("save: discard damaged copy for %q: %w", slot, err)
 	}
-	return syncDir(b.dir)
+	return savefile.SyncDir(b.dir)
 }
 
 func (b *fileBackend) listSlots(suffixes ...string) ([]string, error) {
@@ -476,86 +458,7 @@ func (b *fileBackend) listSlots(suffixes ...string) ([]string, error) {
 	return slots, nil
 }
 
-// writeTempFile writes data to a new temporary file in dir, syncs it to disk and closes it, returning its path.
-func writeTempFile(dir string, data []byte) (string, error) {
-	tmp, err := os.CreateTemp(dir, ".save-*.tmp")
-	if err != nil {
-		return "", err
-	}
-	name := tmp.Name()
-	ok := false
-	defer func() {
-		if !ok {
-			_ = tmp.Close()
-			_ = os.Remove(name)
-		}
-	}()
-	if _, err := tmp.Write(data); err != nil {
-		return "", err
-	}
-	if err := tmp.Sync(); err != nil {
-		return "", err
-	}
-	if err := tmp.Close(); err != nil {
-		return "", err
-	}
-	ok = true
-	return name, nil
-}
-
-func writeAtomicFile(dir, target string, data []byte) error {
-	tmpName, err := writeTempFile(dir, data)
-	if err != nil {
-		return err
-	}
-	if err := os.Rename(tmpName, target); err != nil {
-		_ = os.Remove(tmpName)
-		return err
-	}
-	return syncDir(dir)
-}
-
-// staleTempAge is how old a .save-*.tmp file must be before a Write treats it as left behind by an interrupted write rather than one in progress.
-const staleTempAge = time.Hour
-
-// sweepStaleTemps removes .save-*.tmp staging files older than staleTempAge; a crash between staging and rename used to leave them forever (#546). Errors are ignored: a file that cannot be removed now is tried again by the next backend.
-func sweepStaleTemps(dir string) {
-	entries, err := os.ReadDir(dir)
-	if err != nil {
-		return
-	}
-	cutoff := time.Now().Add(-staleTempAge)
-	for _, e := range entries {
-		name := e.Name()
-		if e.IsDir() || !strings.HasPrefix(name, ".save-") || !strings.HasSuffix(name, ".tmp") {
-			continue
-		}
-		if info, err := e.Info(); err == nil && info.ModTime().Before(cutoff) {
-			_ = os.Remove(filepath.Join(dir, name))
-		}
-	}
-}
-
-// syncDir flushes directory metadata after a rename or removal so the change survives a crash. Windows cannot sync a directory handle and needs no separate sync for renames, so it is skipped there; anywhere else a failure is returned instead of silently losing durability (#546), except that a file system that cannot sync a directory at all (EINVAL or ENOTSUP, as on some network and FUSE mounts) is treated as having nothing to sync, so every save there does not fail after it was written.
-func syncDir(dir string) error {
-	if runtime.GOOS == "windows" {
-		return nil
-	}
-	d, err := os.Open(dir)
-	if err != nil {
-		return fmt.Errorf("sync directory: %w", err)
-	}
-	err = d.Sync()
-	if cerr := d.Close(); err == nil {
-		err = cerr
-	}
-	if err != nil && !dirSyncUnsupported(err) {
-		return fmt.Errorf("sync directory: %w", err)
-	}
-	return nil
-}
-
-// dirSyncUnsupported reports whether err from syncing a directory means the file system does not support it rather than that it failed.
+// dirSyncUnsupported forwards to savefile.DirSyncUnsupported for internal tests.
 func dirSyncUnsupported(err error) bool {
-	return errors.Is(err, syscall.EINVAL) || errors.Is(err, syscall.ENOTSUP) || errors.Is(err, errors.ErrUnsupported)
+	return savefile.DirSyncUnsupported(err)
 }

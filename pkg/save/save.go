@@ -20,6 +20,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/nsgo-dev/game/internal/savefile"
 	"github.com/nsgo-dev/game/pkg/loaderr"
 	"github.com/nsgo-dev/nsgo/core"
 )
@@ -890,43 +891,11 @@ func ValidateSlot(slot string) error { return validateSlot(slot) }
 
 // validateSlot rejects empty names, path separators, traversal sequences, control characters and Windows-reserved filenames.
 func validateSlot(slot string) error {
-	if slot == "" || len(slot) > 200 {
-		return fmt.Errorf("%w: %q", ErrInvalidSlot, slot)
-	}
-	if slot[0] == '.' || slot[len(slot)-1] == '.' || slot[0] == ' ' || slot[len(slot)-1] == ' ' {
-		return fmt.Errorf("%w: %q", ErrInvalidSlot, slot)
-	}
-	if strings.Contains(slot, "..") {
-		return fmt.Errorf("%w: %q", ErrInvalidSlot, slot)
-	}
-	for _, r := range slot {
-		if r < 0x20 || r == 0x7f {
-			return fmt.Errorf("%w: %q", ErrInvalidSlot, slot)
-		}
-		switch r {
-		case '/', '\\', '<', '>', ':', '"', '|', '?', '*':
-			return fmt.Errorf("%w: %q", ErrInvalidSlot, slot)
-		}
-	}
-	if isWindowsReserved(slot) {
+	if err := savefile.ValidateName(slot); err != nil {
 		return fmt.Errorf("%w: %q", ErrInvalidSlot, slot)
 	}
 	if strings.EqualFold(slot, settingsKey) {
 		return fmt.Errorf("%w: %q is reserved for settings", ErrInvalidSlot, slot)
 	}
 	return nil
-}
-
-func isWindowsReserved(name string) bool {
-	base, _, _ := strings.Cut(name, ".")
-	base = strings.ToUpper(base)
-	switch base {
-	case "CON", "PRN", "AUX", "NUL":
-		return true
-	}
-	if len(base) == 4 && (strings.HasPrefix(base, "COM") || strings.HasPrefix(base, "LPT")) {
-		d := base[3]
-		return d >= '1' && d <= '9'
-	}
-	return false
 }

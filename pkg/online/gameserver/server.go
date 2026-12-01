@@ -48,6 +48,12 @@ type Match struct {
 
 	jobsMu sync.Mutex
 	jobs   *jobManager
+
+	autosaveMu   sync.Mutex
+	autosaves    []*Autosave
+	ticking      bool
+	tickDone     chan struct{}
+	autosaveWake chan struct{}
 }
 
 var (
@@ -378,8 +384,18 @@ func (r *Runner) stopStartedMatch(m *Match, done chan struct{}) {
 
 func (r *Runner) runMatch(ctx context.Context, m *Match, ps *panicState) {
 	defer m.stopMailbox()
+	wake := m.startAutosaveTicking()
+	var tick uint64
+	panicked := false
+	// Deferred after stopMailbox so it runs before stopMailbox and before Run calls OnStop, and before jobs.wait so jobs.wait finishes first.
+	defer func() {
+		if !panicked {
+			_ = r.guardAutosaveFlush(m, tick, ps)
+		}
+		m.stopAutosaveTicking()
+	}()
 	jobs := m.ensureJobs()
-	// Deferred after stopMailbox so it runs first: pending job callbacks run on this goroutine before the mailbox closes and before Run calls OnStop.
+	// Deferred after stopAutosaveTicking so it runs first: pending job callbacks run on this goroutine before autosave stops, before the mailbox closes, and before Run calls OnStop.
 	defer jobs.wait(m.PendingTimeout, func(fn func()) {
 		defer func() { _ = recover() }()
 		fn()
@@ -388,11 +404,16 @@ func (r *Runner) runMatch(ctx context.Context, m *Match, ps *panicState) {
 	next := time.Now().Add(step)
 	timer := time.NewTimer(step)
 	defer timer.Stop()
-	var tick uint64
 	for {
 		select {
 		case <-ctx.Done():
 			return
+		case <-wake:
+			if !r.guardAutosaveFlush(m, tick, ps) {
+				panicked = true
+				return
+			}
+			continue
 		case <-timer.C:
 		}
 		if ctx.Err() != nil {
@@ -408,9 +429,15 @@ func (r *Runner) runMatch(ctx context.Context, m *Match, ps *panicState) {
 		}
 		start := time.Now()
 		if !r.guardMailbox(m, tick, ps) {
+			panicked = true
 			return
 		}
 		if !r.guardUpdate(m, step, tick, ps) {
+			panicked = true
+			return
+		}
+		if !r.guardAutosaveStep(m, tick, ps) {
+			panicked = true
 			return
 		}
 		if r.Health != nil {
@@ -440,6 +467,44 @@ func (r *Runner) runMatch(ctx context.Context, m *Match, ps *panicState) {
 		}
 		timer.Reset(next.Sub(now))
 	}
+}
+
+// guardAutosaveStep runs periodic and flush snapshots for attached Autosaves
+// after a tick's Update, recovering a panic into handlePanic.
+func (r *Runner) guardAutosaveStep(m *Match, tick uint64, ps *panicState) (ok bool) {
+	autosaves := m.attachedAutosaves()
+	if len(autosaves) == 0 {
+		return true
+	}
+	defer func() {
+		if v := recover(); v != nil {
+			r.handlePanic(m, v, tick, ps)
+			ok = false
+		}
+	}()
+	for _, a := range autosaves {
+		a.stepMatch(false)
+	}
+	return true
+}
+
+// guardAutosaveFlush runs pending Flush snapshots for attached Autosaves
+// between ticks without advancing a tick, recovering a panic into handlePanic.
+func (r *Runner) guardAutosaveFlush(m *Match, tick uint64, ps *panicState) (ok bool) {
+	autosaves := m.attachedAutosaves()
+	if len(autosaves) == 0 {
+		return true
+	}
+	defer func() {
+		if v := recover(); v != nil {
+			r.handlePanic(m, v, tick, ps)
+			ok = false
+		}
+	}()
+	for _, a := range autosaves {
+		a.stepMatch(true)
+	}
+	return true
 }
 
 // guardUpdate runs one tick of m.Update, recovering a panic into handlePanic.
