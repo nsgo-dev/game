@@ -1,5 +1,6 @@
-// Package assets is experimental: its API and documented formats may change in a minor release. See the API stability policy.
-// lays out a game's measured asset groups into the main package, named subpackages and remote files as a project's asset delivery settings place them, and checks the result against the delivery's byte caps, for deterministic export-time package reports.
+// Package assets is experimental: its API and documented formats may change in a minor release; see https://nsgo.games/docs/stability/.
+//
+// Package assets lays out a game's measured asset groups into the main package, named subpackages and remote files as a project's asset delivery settings place them, and checks the result against the delivery's byte caps, for deterministic export-time package reports.
 package assets
 
 import (

@@ -1,5 +1,6 @@
-// Package mcp is experimental: its API and documented formats may change in a minor release. See the API stability policy.
-// exposes a running NSGo game's state to coding agents over MCP through github.com/nsgo-dev/nsgo/automation.
+// Package mcp is experimental: its API and documented formats may change in a minor release; see https://nsgo.games/docs/stability/.
+//
+// Package mcp exposes a running NSGo game's state to coding agents over MCP through github.com/nsgo-dev/nsgo/automation.
 //
 // NSGo's built-in `nsgo mcp` server inspects native views, whereas a game draws into a single Canvas or GPU view. Attaching a [Bridge] to a [core.Scope] registers game-specific tools via [automation.Register] so `nsgo mcp` serves them automatically alongside the built-in tools:
 //

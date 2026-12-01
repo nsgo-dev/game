@@ -1,5 +1,6 @@
-// Package mergegame is experimental: its API and documented formats may change in a minor release. See the API stability policy.
-// defines the small, deterministic data contract used by
+// Package mergegame is experimental: its API and documented formats may change in a minor release; see https://nsgo.games/docs/stability/.
+//
+// Package mergegame defines the small, deterministic data contract used by
 // merge-game templates. A chain lists ordered tiers and their sell values.
 package mergegame
 

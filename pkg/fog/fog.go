@@ -1,5 +1,6 @@
-// Package fog is experimental: its API and documented formats may change in a minor release. See the API stability policy.
-// tracks fog of war for strategy games: which cells of an orthogonal, isometric, staggered or hexagonal tile grid each team has explored and which it can see right now.
+// Package fog is experimental: its API and documented formats may change in a minor release; see https://nsgo.games/docs/stability/.
+//
+// Package fog tracks fog of war for strategy games: which cells of an orthogonal, isometric, staggered or hexagonal tile grid each team has explored and which it can see right now.
 //
 // A Fog holds a grid of opaque cells (walls, cliffs, forests) and a set of vision sources (units and buildings), each with a team, a cell and a radius in cells. Update recomputes every changed team's visible cells by symmetric shadowcasting from its sources, limited to each source's radius, and adds them to the cells the team has explored, which stay explored when the sources move away. A cell is therefore Unseen, Explored or Visible to each team.
 //

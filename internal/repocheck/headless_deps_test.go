@@ -13,6 +13,7 @@ var headlessPackages = []string{
 	"./pkg/online/liveops/crashreport",
 	"./pkg/datatable",
 	"./pkg/jsonschema",
+	"./pkg/spatial/index",
 }
 
 // TestHeadlessPackagesDoNotDependOnNSGo fails when a headless package pulls NSGo back in, for example through an import of tooling/hotreload.

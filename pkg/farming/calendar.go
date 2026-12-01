@@ -1,5 +1,6 @@
-// Package farming is experimental: its API and documented formats may change in a minor release. See the API stability policy.
-// contains deterministic rules shared by farming and life-sim
+// Package farming is experimental: its API and documented formats may change in a minor release; see https://nsgo.games/docs/stability/.
+//
+// Package farming contains deterministic rules shared by farming and life-sim
 // games. Calendar and crop records are deliberately independent of devices,
 // rendering, and storage so games can drive them from a fixed-step loop.
 package farming

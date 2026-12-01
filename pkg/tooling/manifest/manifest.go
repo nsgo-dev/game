@@ -1,5 +1,6 @@
-// Package manifest is experimental: its API and documented formats may change in a minor release. See the API stability policy.
-// walks an assets directory and generates a typed Go source file referencing every asset, so missing or removed assets fail the build at compile time.
+// Package manifest is experimental: its API and documented formats may change in a minor release; see https://nsgo.games/docs/stability/.
+//
+// Package manifest walks an assets directory and generates a typed Go source file referencing every asset, so missing or removed assets fail the build at compile time.
 package manifest
 
 import (

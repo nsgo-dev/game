@@ -1,5 +1,6 @@
-// Package wechatpay is experimental: its API and documented formats may change in a minor release. See the API stability policy.
-// is the server side of WeChat mini game virtual payments (道具直购): it signs the order a client passes to wx.requestMidasPaymentGameItem and verifies the platform's goods delivery notifications, delivering each order exactly once however often the platform retries it.
+// Package wechatpay is experimental: its API and documented formats may change in a minor release; see https://nsgo.games/docs/stability/.
+//
+// Package wechatpay is the server side of WeChat mini game virtual payments (道具直购): it signs the order a client passes to wx.requestMidasPaymentGameItem and verifies the platform's goods delivery notifications, delivering each order exactly once however often the platform retries it.
 //
 // The package has no NSGo dependency, so it runs in a game's backend. It does not receive the HTTP push itself: the push URL's token check and the safe-mode AES decryption stay with the server that hosts it, which passes the decoded event, Payload and PayEventSig to Handler.Handle and answers {"ErrCode":0,"ErrMsg":"Success"} when Handle returns nil.
 package wechatpay

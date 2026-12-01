@@ -1,6 +1,6 @@
-// Package portmap defines the gateway port-mapping contract used by player-hosted servers. Native protocol providers implement Provider, installed with SetProvider, without coupling games to UPnP, NAT-PMP or PCP wire details.
+// Package portmap is experimental: its API and documented formats may change in a minor release; see https://nsgo.games/docs/stability/.
 //
-// Package portmap is experimental: its API and documented formats may change in a minor release. See the API stability policy.
+// Package portmap defines the gateway port-mapping contract used by player-hosted servers. Native protocol providers implement Provider, installed with SetProvider, without coupling games to UPnP, NAT-PMP or PCP wire details.
 package portmap
 
 import (

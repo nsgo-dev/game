@@ -11,7 +11,8 @@ import (
 // QuitConfirmation is an alert dialog for actions that would discard progress.
 // It starts with Cancel focused. For controller navigation, enable
 // gamepad.EnableFocusNavigation on the window and release gameplay input capture
-// while the dialog is open.
+// while the dialog is open. Canvas games that navigate menus through gameui
+// input actions can use CanvasQuitConfirmation instead.
 type QuitConfirmation struct {
 	Open func() bool
 	// OnAnswer receives true to proceed and false to cancel. Close the dialog

@@ -77,14 +77,14 @@ jobs:
               await github.rest.issues.deleteComment({ owner, repo, comment_id: previous.id });
             }
 
-            // Keep exactly one type label in step with the title, so retitling feat -> fix does not leave "enhancement" behind. "breaking" follows the "!" marker the same way.
+            // Keep exactly one type label in step with the title, so retitling feat -> fix does not leave "enhancement" behind. "breaking" is added when the title carries "!" and left alone when absent so check.yml's api job (or a maintainer) can apply it without triage stripping it.
             // Live labels, not the payload's: see the size job below.
             const live = await github.paginate(github.rest.issues.listLabelsOnIssue, { owner, repo, issue_number, per_page: 100 });
             const current = new Set(live.map((l) => l.name));
             const wanted = new Set();
             if (typeLabels[match[1]]) wanted.add(typeLabels[match[1]]);
             if (match[3]) wanted.add('breaking');
-            const managed = [...Object.values(typeLabels), 'breaking'];
+            const managed = Object.values(typeLabels);
             for (const name of managed) {
               if (current.has(name) && !wanted.has(name)) {
                 await github.rest.issues.removeLabel({ owner, repo, issue_number, name });

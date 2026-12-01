@@ -1,6 +1,6 @@
-// Package deck provides deterministic draw, hand, discard, and exhaust piles.
+// Package deck is experimental: its API and documented formats may change in a minor release; see https://nsgo.games/docs/stability/.
 //
-// The package is experimental: its API and documented formats may change in a minor release. See the API stability policy.
+// Package deck provides deterministic draw, hand, discard, and exhaust piles.
 package deck
 
 import (

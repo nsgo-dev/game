@@ -1,5 +1,6 @@
-// Package physics3d is experimental: its API and documented formats may change in a minor release. See the API stability policy.
-// provides compact, deterministic 3D collision detection, raycasting, rigid-body dynamics, and a kinematic character controller in pure Go.
+// Package physics3d is experimental: its API and documented formats may change in a minor release; see https://nsgo.games/docs/stability/.
+//
+// Package physics3d provides compact, deterministic 3D collision detection, raycasting, rigid-body dynamics, and a kinematic character controller in pure Go.
 //
 // # Architecture
 //

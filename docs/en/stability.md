@@ -32,15 +32,15 @@ It does not cover:
 
 ## Package moves and NSGo types
 
-Moving an experimental package to a new import path is allowed in a minor release. The release changelog names the old and new paths and the package's guide links to the migration. A stable package keeps its old import path for at least one minor release as a forwarding package of aliases and wrappers, with a `Deprecated:` package comment that names the replacement. Removing that forwarding path follows the same deprecation period as any other stable API removal.
+Moving an experimental package to a new import path is allowed in a minor release with a `### Changed` bullet in `CHANGELOG.md` naming the old and new paths (and recorded in `internal/repocheck/api-moves.yaml`). A stable package that moves keeps its old import path for at least one minor release as a forwarding package of type aliases and wrappers whose package doc comment starts with `Deprecated:` naming the replacement; removing the forwarding package follows the same deprecation period as any other stable API removal.
 
-NSGo types in a stable signature are part of that package's compatibility contract. If an NSGo change makes a stable signature incompatible, the game release raises its minimum NSGo version and lists every affected package and identifier under `### Changed`. Where Go permits aliases or wrappers, the old signature remains available for the deprecation period. Experimental packages may follow a newer NSGo signature in a minor release when the change is listed in the changelog.
+NSGo types in a stable signature are part of that package's compatibility contract: a change in an NSGo type that breaks a stable signature is a breaking change for that package. Where Go allows (type aliases and wrappers), the old signature stays available through the deprecation period; where Go cannot preserve it, the release that raises the minimum NSGo version lists every affected package and identifier under `### Changed`. Experimental packages may follow a newer NSGo signature in a minor release with a `### Changed` entry in the changelog.
 
-Every experimental package starts its package documentation with a sentence that says it is experimental and links this policy. `TestStabilityTable` checks that sentence alongside the status table, so `go doc` and pkg.go.dev show the same status as the website.
+Every experimental package starts its package doc comment with a sentence stating that it is experimental and linking this policy (`https://nsgo.games/docs/stability/`). `TestStabilityTable` checks that opening sentence against the table below—and fails if a stable package still carries it—so `go doc` and pkg.go.dev show the same status as the website. The sentence is removed in the release that makes the package stable.
 
 ## Deprecation
 
-The `check` workflow compares deterministic `apidiff` export artifacts from the pull request base and head. Stable incompatible changes fail CI. Experimental incompatible changes require a bullet under `### Changed` or `### Removed` in a `changelog.d` fragment that names the package in backticks, such as `` `editor` `` or `` `game/editor` ``. Release checks run the same comparison against the previous tag and put the report in the release notes. Package moves are recorded in `internal/repocheck/api-moves.yaml`.
+The `check` workflow compares deterministic `apidiff` export artifacts from the pull request base and head. Stable incompatible changes fail CI unless every affected identifier (or the removed forwarding package) carried a `Deprecated:` paragraph in the last release tag. Experimental incompatible changes, and removed or moved packages, require a bullet under `### Changed` or `### Removed` in a `changelog.d` fragment that names the package in backticks, such as `` `editor` `` or `` `game/editor` ``, and label the pull request `breaking`. Release checks run the same comparison against the previous release tag, print the full report in the workflow summary, and insert its summary under `### Changed` in the release notes. Package moves are recorded in `internal/repocheck/api-moves.yaml`.
 
 When a stable package replaces or removes part of its API:
 
@@ -57,11 +57,11 @@ When a stable package replaces or removes part of its API:
 3. The deprecated identifier keeps working, unchanged, for at least one whole minor release after the one that deprecates it: deprecated in v0.4.0, it is removed in v0.6.0 at the earliest.
 4. The release that removes it lists it under `### Removed` in `CHANGELOG.md`. From v1.0.0 nothing is removed from a stable package before the next major version.
 
-The releases themselves, their tags, changelog sections and the NSGo version each one needs, are described in [#39](https://github.com/nsgo-dev/game/issues/39).
+The release steps—bumping version references, folding changelog fragments, tagging, and the automated checks on a tag—are described in [Releasing](releasing.md).
 
 ## Changing a status
 
-- A package becomes stable in a minor release through a pull request that changes its row below, says so in the changelog, and has the package's guide in place. It should be used by at least one sample game in `examples` and depend only on stable packages.
+- A package becomes stable in a minor release through a pull request that changes its row below, removes the experimental sentence from its package doc comment, says so in the changelog, and has the package's guide in place. It should be used by at least one sample game in `examples` and depend only on stable packages.
 - A stable package never goes back to experimental. A design it outgrows is replaced by a new package or, from v1.0.0, a new major version.
 - A new package starts experimental.
 
@@ -278,7 +278,3 @@ Every package starts experimental. An experimental row means its exported API, d
 | `game/pkg/world3d` | Experimental | [world3d](world3d.md) |
 | `game/pkg/worldmap` | Experimental | [worldmap](worldmap.md) |
 | `game/skills` | Experimental | [Agent Skill](agent-skill.md) |
-
-## Package moves and NSGo types
-
-A stable package keeps its old import path for one minor release when it moves, using deprecated aliases or wrappers. Experimental packages may move in a minor release with a changelog entry naming the new path. Changes to NSGo types in stable signatures follow the same compatibility policy and list affected identifiers when aliases are impossible.

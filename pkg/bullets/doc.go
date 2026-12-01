@@ -1,5 +1,6 @@
-// Package bullets is experimental: its API and documented formats may change in a minor release. See the API stability policy.
-// spawns, moves and draws the bullet patterns of shooters: rings, spirals and aimed bursts defined in versioned YAML.
+// Package bullets is experimental: its API and documented formats may change in a minor release; see https://nsgo.games/docs/stability/.
+//
+// Package bullets spawns, moves and draws the bullet patterns of shooters: rings, spirals and aimed bursts defined in versioned YAML.
 //
 // # Pattern Files
 //

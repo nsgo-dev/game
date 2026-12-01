@@ -96,7 +96,7 @@ func builtinTools() []Tool {
 		{
 			Name:        ToolGameCheck,
 			Title:       "Check the project",
-			Description: "Run game check over the open project, as the Problems panel does (assetcheck with the editor's component registry, and project.Check, including open unsaved documents in the editor), and return the visible problems with file, line, column and message.",
+			Description: "Run game check over the open project, as the Problems panel does (assetcheck with the editor's component registry, project.Check, and template residue checks, including open unsaved documents in the editor), and return the visible problems and advisory warnings with file, line, column, severity and message.",
 			InputSchema: []byte(`{"type":"object","additionalProperties":false,"properties":{}}`),
 			Action:      ActionRun,
 			Target:      gameCheckTarget,
@@ -935,7 +935,7 @@ func viewportImage(ctx context.Context, c *Call) (*Result, error) {
 	return &Result{Text: text, Structured: info, PNG: pngBytes}, nil
 }
 
-// Problem is one problem game_check reports, as a row of the Problems panel shows it.
+// Problem is one problem or warning game_check reports, as a row of the Problems panel shows it.
 type Problem struct {
 	// File is the slash-separated path of the file at fault from the project root.
 	File string `json:"file"`
@@ -945,13 +945,21 @@ type Problem struct {
 	Column int `json:"column,omitempty"`
 	// Object is the ID of the scene object the problem names or belongs to when known.
 	Object string `json:"object,omitempty"`
+	// Severity is "warning" for advisory warnings such as template residue; empty for errors.
+	Severity string `json:"severity,omitempty"`
 	// Message says what is wrong.
 	Message string `json:"message"`
 }
 
+// isWarningMessage reports whether msg carries an advisory warning prefix, matching the Problems panel's classification.
+func isWarningMessage(msg string) bool {
+	lower := strings.ToLower(strings.TrimSpace(msg))
+	return strings.HasPrefix(lower, "warning:") || strings.HasPrefix(lower, "warn:")
+}
+
 // Check is what game_check reports.
 type Check struct {
-	// Problems are the visible problems the Problems panel lists, sorted by file, line, column and message.
+	// Problems are the visible problems and advisory warnings the Problems panel lists, sorted by file, line, column and message.
 	Problems []Problem `json:"problems"`
 	// Unsaved names the open scene when the editor holds edits to it not yet saved on disk (which game_check checked live).
 	Unsaved string `json:"unsaved,omitempty"`
@@ -1003,20 +1011,45 @@ func gameCheck(ctx context.Context, c *Call) (*Result, error) {
 	}
 	found := ed.Problems()
 	res := Check{Problems: make([]Problem, 0, len(found))}
+	var errCount, warnCount int
 	for _, p := range found {
-		res.Problems = append(res.Problems, Problem{File: p.File, Line: p.Line, Column: p.Column, Object: p.Object, Message: p.Message})
+		sev := ""
+		if isWarningMessage(p.Message) {
+			sev = "warning"
+			warnCount++
+		} else {
+			errCount++
+		}
+		res.Problems = append(res.Problems, Problem{File: p.File, Line: p.Line, Column: p.Column, Object: p.Object, Severity: sev, Message: p.Message})
 	}
 	if file != "" && unsaved(scene, file, reg) {
 		res.Unsaved = name
 	}
 	var b strings.Builder
-	switch len(res.Problems) {
-	case 0:
+	switch {
+	case errCount == 0 && warnCount == 0:
 		b.WriteString("No problems.\n")
-	case 1:
-		b.WriteString("1 problem:\n")
+	case errCount == 0:
+		if warnCount == 1 {
+			b.WriteString("No problems, 1 warning:\n")
+		} else {
+			fmt.Fprintf(&b, "No problems, %d warnings:\n", warnCount)
+		}
+	case warnCount == 0:
+		if errCount == 1 {
+			b.WriteString("1 problem:\n")
+		} else {
+			fmt.Fprintf(&b, "%d problems:\n", errCount)
+		}
 	default:
-		fmt.Fprintf(&b, "%d problems:\n", len(res.Problems))
+		errWord, warnWord := "problems", "warnings"
+		if errCount == 1 {
+			errWord = "problem"
+		}
+		if warnCount == 1 {
+			warnWord = "warning"
+		}
+		fmt.Fprintf(&b, "%d %s, %d %s:\n", errCount, errWord, warnCount, warnWord)
 	}
 	for _, p := range found {
 		b.WriteString(p.Location())

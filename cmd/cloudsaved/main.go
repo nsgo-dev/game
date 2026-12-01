@@ -1,5 +1,7 @@
 //go:build !js && !wasip1
 
+// Command cloudsaved is experimental: its command-line interface may change in a minor release; see https://nsgo.games/docs/stability/.
+//
 // Command cloudsaved runs the cloud save service as a standalone HTTP server, with slots in SQLite or Postgres.
 //
 //	cloudsaved init  -config cloudsave.yaml
@@ -11,8 +13,6 @@
 // When the configuration has an admin: block, serve also runs the admin listener it describes (package admin) on its own address, accepting operator sessions and the account service's "admin" bearer tokens, with the operator routes of cloudsave.Service.AdminRoutes to browse, download, restore and purge players' slots; without the block no admin route exists.
 //
 // Put the server behind TLS and a rate limiter, as for accountsd.
-// Package cloudsaved is experimental: its command-line interface may change in a minor release. See the API stability policy.
-
 package main
 
 import (

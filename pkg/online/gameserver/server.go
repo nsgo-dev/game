@@ -1,5 +1,6 @@
-// Package gameserver is experimental: its API and documented formats may change in a minor release. See the API stability policy.
-// runs one or more matches of a game at fixed tick rates in a plain Go process, without an NSGo app, window or core.Scope.
+// Package gameserver is experimental: its API and documented formats may change in a minor release; see https://nsgo.games/docs/stability/.
+//
+// Package gameserver runs one or more matches of a game at fixed tick rates in a plain Go process, without an NSGo app, window or core.Scope.
 //
 // The Update function a game gives game.Loop runs unchanged here: each match steps it with the same fixed dt, so dedicated-server code and client-side prediction share one simulation.
 package gameserver

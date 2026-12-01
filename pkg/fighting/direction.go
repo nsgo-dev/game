@@ -1,5 +1,6 @@
-// Package fighting is experimental: its API and documented formats may change in a minor release. See the API stability policy.
-// buffers per-step fighting-game input and recognizes motion inputs (quarter circles, dragon punches, charges, double taps), button presses and combos from YAML move sets.
+// Package fighting is experimental: its API and documented formats may change in a minor release; see https://nsgo.games/docs/stability/.
+//
+// Package fighting buffers per-step fighting-game input and recognizes motion inputs (quarter circles, dragon punches, charges, double taps), button presses and combos from YAML move sets.
 //
 // Directions use numpad notation: 5 is neutral, 6 is forward, 4 is back, 2 is down and 8 is up, with the diagonals on 1, 3, 7 and 9. A Recognizer samples one step at a time from any Source, such as *input.Actions or a *replay.Player, mirrors the direction when the character faces left, and reports the moves and combos completed on that step.
 package fighting

@@ -1,5 +1,6 @@
-// Package genparams is experimental: its API and documented formats may change in a minor release. See the API stability policy.
-// maps an MCP generator tool's advertised JSON Schema onto a canonical generation parameter vocabulary, validates a canonical request against it before any paid call, and emits the wire arguments the tool's schema names.
+// Package genparams is experimental: its API and documented formats may change in a minor release; see https://nsgo.games/docs/stability/.
+//
+// Package genparams maps an MCP generator tool's advertised JSON Schema onto a canonical generation parameter vocabulary, validates a canonical request against it before any paid call, and emits the wire arguments the tool's schema names.
 //
 // A generator server connected through Generated Assets advertises its generation tool's parameters in `tools/list`. This package resolves each schema property onto one canonical key through a built-in alias table plus the generator entry's own `params` overrides, so a game drives every generator through the same names while each server still receives its own wire spelling. A tool whose schema is absent or empty maps to nothing, which the editor treats as the legacy private argument set.
 //

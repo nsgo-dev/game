@@ -1,5 +1,6 @@
-// Package theme is experimental: its API and documented formats may change in a minor release. See the API stability policy.
-// holds the NSGo editor's design tokens from design/editor/Spec.dc.html: the embedded YAML theme, the dark and light palettes, type, spacing, shape and motion constants, and the WCAG 2.2 contrast table every palette is measured against.
+// Package theme is experimental: its API and documented formats may change in a minor release; see https://nsgo.games/docs/stability/.
+//
+// Package theme holds the NSGo editor's design tokens from design/editor/Spec.dc.html: the embedded YAML theme, the dark and light palettes, type, spacing, shape and motion constants, and the WCAG 2.2 contrast table every palette is measured against.
 package theme
 
 import (

@@ -1,5 +1,6 @@
-// Package economy is experimental: its API and documented formats may change in a minor release. See the API stability policy.
-// provides a concurrency-safe, idempotent wallet core for a server-owned economy service.
+// Package economy is experimental: its API and documented formats may change in a minor release; see https://nsgo.games/docs/stability/.
+//
+// Package economy provides a concurrency-safe, idempotent wallet core for a server-owned economy service.
 package economy
 
 import (

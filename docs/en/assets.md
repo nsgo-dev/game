@@ -25,7 +25,7 @@ level1 := mgr.Group("level1").
 	AddCustom("map", "asset:maps/level1.tmj", parseMap, nil)
 ```
 
-Pass `assets.WithFS(fsys)` to override `"asset:"` byte reads with an `embed.FS` or `os.DirFS` (for example small startup assets embedded in the binary, or `os.DirFS(hotreload.DevAssetsDir())` under `game dev`), or `assets.WithReadAsset(fn)` for custom storage.
+Pass `assets.WithFS(fsys)` to override `"asset:"` byte reads with an `embed.FS` or `os.DirFS` (for example small startup assets embedded in the binary, or `os.DirFS(hotreload.DevAssetsDir())` under `game dev`), or `assets.WithReadAsset(fn)` for custom storage. Keep bulk runtime assets in `resources/` rather than `//go:embed`: embedded files are compiled into the binary, so on the web they download before the first frame and stay in memory for the whole session, whereas `resources/` files load on demand and release when their group ends.
 
 Chainable builders on `*Group`:
 

@@ -1,12 +1,80 @@
 # 部署后端服务
 
-生产环境的账号、云存档和自托管排行榜使用 Postgres。SQLite 适合开发、测试和带持久卷的单节点部署，内存存储仅用于测试。
+生产环境运行在 Postgres 上。嵌入式存储只适合开发、测试或由你自己负责备份的单台机器，内存存储仅用于测试。
 
-让 `accountsd`、`cloudsaved` 和 `leaderboardd` 位于同一个 TLS 终止代理之后，并配置限流与健康检查。为每个守护进程指定明确的监听地址，并通过受保护的密钥存储共享 `accountsd genkey` 生成的账号服务密钥集。
+## 选择存储
 
-使用托管 Postgres 快照或 `pg_dump` 备份，并演练恢复。每个守护进程打开数据库时会创建或迁移自己的 schema；在 Postgres 上迁移会持有咨询锁，因此多个实例可以同时启动。守护进程拒绝 schema 版本比自己更新的数据库，所以应向前升级，而不要让旧二进制连接更新过的数据库。
+| 环境 | 账号（`accountsd`） | 云存档（`cloudsaved`） | 排行榜（`leaderboardd`） |
+| --- | --- | --- | --- |
+| 生产环境 | Postgres（`pgstore`，`-postgres`） | Postgres（`pgstore`，`-postgres`） | Postgres（`pgstore`，`-postgres` 或 `LEADERBOARD_POSTGRES_DSN`） |
+| 自行备份的单节点、本地开发、测试 | SQLite（`sqlitestore`，`-sqlite`） | SQLite（`sqlitestore`，`-sqlite`） | SQLite（`sqlitestore`，`-sqlite`）或 JSON Lines（`-data`） |
+| 仅用于测试 | `accounts.NewMemoryStore` | `cloudsave.NewMemoryStore` | `selfhost.NewMemoryStore` |
 
-文件排行榜把排行榜保存在内存中，在接入共享 SQL 存储前只适合单进程。SQLite 文件需要持久卷，WAL 文件必须一同备份。
+三个服务的表名各自带有前缀（`accounts`、`account_identities`、`account_sessions`、`accounts_schema`；`cloudsave_slots`、`cloudsave_versions`、`cloudsave_schema`；`leaderboard_records`、`leaderboard_hidden`、`leaderboard_resets`、`leaderboard_schema`）。你可以让它们共用一个 Postgres 数据库（放在默认 schema，或通过 DSN 中的 `search_path` 为每个服务分配独立 schema），也可以在需要独立凭据或独立扩容时分别使用各自的数据库。
+
+每个守护进程都支持从环境变量读取 Postgres 连接串，避免把密钥暴露在进程命令行中：
+
+- `ACCOUNTS_POSTGRES_DSN`：`accountsd serve -postgres` 必需。
+- `CLOUDSAVE_POSTGRES_DSN`：`cloudsaved serve -postgres` 必需。
+- `LEADERBOARD_POSTGRES_DSN`：省略 `-data`、`-sqlite` 和 `-postgres` 时由 `leaderboardd serve` 读取（也可用 `-postgres <dsn>` 传入）。
+
+## SQLite 的限制
+
+SQLite（`sqlitestore`）是纯 Go 实现，不需要外部数据库服务器，适合笔记本本地开发或单台小型虚拟机。把玩家数据放到它上面之前，要清楚它无法承受哪些情况：
+
+- **每个文件只能有一个进程**：每个 `sqlitestore` 以预写日志（WAL）模式打开单一写连接。你不能在负载均衡器后面启动第二个副本去共享同一个文件，把 SQLite 文件放到网络文件系统（NFS、EFS）上会导致损坏。
+- **没有时间点恢复**：恢复精度最多只能到最近一次完整备份。
+- **WAL 文件必须一同备份**：SQLite 会在 `<file>` 旁边写出 `<file>-wal` 和 `<file>-shm`。绝对不要在守护进程运行时只复制主 `.db` 文件。要么先停止守护进程再把三个文件一并复制，要么使用 SQLite 的在线备份接口生成一致快照（例如 `sqlite3 saves.db ".backup saves-backup.db"`）。
+- **存储卷必须比容器活得久**：使用临时磁盘的容器一旦被编排器重新调度到另一台节点，就会丢失所有账号和存档。务必挂载持久卷并定期做异地备份。
+
+## 排行榜持久化与单进程排名
+
+`leaderboardd` 支持三种存储：
+
+- **文件存储（`-data <dir>`）**：每个榜单周期一个 JSON Lines 文件，外加 `_admin.yaml`。它只适用于单进程，启动时会把所有活跃周期完整加载到内存中，启动时间随条目数增长。在可能断电的机器上可传 `-sync`，让每条成绩确认前先刷盘。
+- **SQL 存储（`-sqlite <file>`、`-postgres` / `LEADERBOARD_POSTGRES_DSN`）**：以事务方式把成绩、被隐藏账号和手动重置持久化到 SQLite 或 Postgres。
+
+即使使用 Postgres，`selfhost.Service` 目前仍是在内存中构建和查询排名索引的。启动时会从存储加载活跃周期，且**同一张榜同时只能由一个 `leaderboardd` 进程提供服务**（共用同一个 Postgres 的其他进程写入的变更只有在重启后才会可见）。
+
+## 备份、恢复与 Schema 升级
+
+使用托管 Postgres 快照（开启时间点恢复）或 `pg_dump` 备份，并在上线前以及重大升级后定期在全新数据库中演练恢复。
+
+每个 SQL 存储都在各自的版本表中记录 schema 版本：`accounts_schema`（账号）、`cloudsave_schema`（云存档）和 `leaderboard_schema`（排行榜）。守护进程打开数据库时会自动创建缺失的表或迁移旧 schema；在 Postgres 上迁移会持有咨询锁，因此滚动部署期间多个实例可以同时启动。
+
+每个守护进程都会拒绝 schema 版本比自己更新的数据库。升级只能**向前推进**：不要让旧版本二进制连接已经被新版本迁移过的数据库。部署会升级 schema 版本的发布前务必先备份，以便必须回退时从备份恢复。
+
+## 参考拓扑
+
+`accounts`、`cloudsave` 和 `leaderboard/selfhost` 的 HTTP 处理器本身都不终止 TLS，也不做限流。请把三个守护进程放在同一个终止 TLS 的反向代理（如 Caddy、nginx、Envoy 或云负载均衡器）之后，由代理按 IP 和路由实施限流，并按路径或主机名把请求转发到各守护进程面向玩家的监听地址。
+
+为每个守护进程明确指定监听地址（`accountsd` 默认 `:8080`，`cloudsaved` 默认 `:8081`，`leaderboardd` 默认 `:8082`），并把 `metrics` 和 `admin` 监听器绑定到公开代理不会转发的私有地址：
+
+```sh
+ACCOUNTS_POSTGRES_DSN="$ACCOUNTS_DSN" \
+  accountsd serve -config accounts.yaml -key key.pem -keyset keys.yaml -postgres -addr 127.0.0.1:8080
+
+CLOUDSAVE_POSTGRES_DSN="$CLOUDSAVE_DSN" \
+  cloudsaved serve -config cloudsave.yaml -keyset keys.yaml -postgres -addr 127.0.0.1:8081
+
+LEADERBOARD_POSTGRES_DSN="$LEADERBOARD_DSN" \
+  leaderboardd serve -config leaderboards.yaml -keyset keys.yaml -addr 127.0.0.1:8082
+```
+
+同时为三者配置独立的私有 `metrics` 地址（例如 `127.0.0.1:9101`、`127.0.0.1:9102` 和 `127.0.0.1:9103`），让代理和 Prometheus 访问 `/healthz`、`/readyz` 和 `/metrics` 而又不暴露给玩家。如果网页构建从其他 origin 访问服务，请在各守护进程配置中的 `allowedOrigins` 里列出游戏页面的 origin。
+
+### 密钥共享与轮换
+
+`accountsd genkey` 会创建私钥文件（`0600` 权限的 PEM）并把公钥原子地追加到 `keys.yaml`。私钥只应由 `accountsd` 读取，`keys.yaml` 通过受保护的密钥存储分发给 `cloudsaved`、`leaderboardd` 和游戏服务器。
+
+`cloudsaved` 和 `leaderboardd` 只在启动时读取一次 `-keyset`。要在不让现有令牌失效的前提下轮换签名密钥：
+
+1. 运行 `accountsd genkey -config accounts.yaml -key key-new.pem -keyset keys.yaml`，生成新密钥并把新公钥加入 `keys.yaml`。
+2. 把更新后的 `keys.yaml` 分发给 `cloudsaved`、`leaderboardd` 和游戏服务器，并重启 `cloudsaved` 和 `leaderboardd` 使其加载新公钥。
+3. 使用 `-key key-new.pem -keyset keys.yaml` 重启 `accountsd`；它会用新密钥签发新令牌，同时继续接受并提供 `keys.yaml` 中的所有公钥。
+4. 等 `tokenTTL` 过去、旧密钥签发的所有令牌都过期后，从 `keys.yaml` 移除旧公钥、重新分发并删除旧私钥。
+
+### 运维管理监听器
 
 在每个守护进程的配置中加入 `admin:` 块，为运维人员提供[管理监听地址](admin.md)。把它绑定到私有地址，绝不要用代理向玩家转发的公开地址；只通过 VPN 或带访问控制、终止 TLS 并设置 `X-Forwarded-Proto: https` 的代理暴露它，这样会话 Cookie 才带 `Secure`。运维人员文件放在版本控制中，其 `.totp.yaml` 密钥文件和审计目录放在受保护的存储上，并让共用同一运维人员文件的每个守护进程都能写入它旁边记录已接受 TOTP 验证码的 `.totp-used` 目录；审计目录是只追加的文本，可以像其他日志一样发送到日志存储。
 

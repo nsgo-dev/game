@@ -241,14 +241,19 @@ func (s *UDPServer) validCookie(c [udpCookieSize]byte, nonce [hsNonceSize]byte, 
 	return 0, false
 }
 
-// helloBody digests the fields of a decrypted hello that identify its sender: the resume request and the token.
+// helloBody digests the fields of a decrypted hello that identify its sender: the resume request, the token and the client build.
 func helloBody(h hello) [sha256.Size]byte {
 	d := sha256.New()
 	var peer [4]byte
 	binary.BigEndian.PutUint32(peer[:], uint32(h.resumePeer))
 	d.Write(peer[:])
 	d.Write(h.resumeSecret[:])
+	var tokLen [2]byte
+	binary.BigEndian.PutUint16(tokLen[:], uint16(len(h.token)))
+	d.Write(tokLen[:])
 	d.Write(h.token)
+	d.Write([]byte{byte(len(h.clientVersion))})
+	d.Write([]byte(h.clientVersion))
 	var out [sha256.Size]byte
 	copy(out[:], d.Sum(nil))
 	return out

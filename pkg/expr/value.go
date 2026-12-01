@@ -1,5 +1,6 @@
-// Package expr is experimental: its API and documented formats may change in a minor release. See the API stability policy.
-// parses and evaluates a small, deterministic expression language with named variables and game functions, for data-driven conditions, formulas, cheat codes and console commands.
+// Package expr is experimental: its API and documented formats may change in a minor release; see https://nsgo.games/docs/stability/.
+//
+// Package expr parses and evaluates a small, deterministic expression language with named variables and game functions, for data-driven conditions, formulas, cheat codes and console commands.
 package expr
 
 import (

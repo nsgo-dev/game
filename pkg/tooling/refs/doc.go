@@ -1,5 +1,6 @@
-// Package refs is experimental: its API and documented formats may change in a minor release. See the API stability policy.
-// keeps the references between a game project's files working when files are renamed or moved: it finds every reference, rewrites the ones a move breaks, and finds a file again after it was moved without the tools.
+// Package refs is experimental: its API and documented formats may change in a minor release; see https://nsgo.games/docs/stability/.
+//
+// Package refs keeps the references between a game project's files working when files are renamed or moved: it finds every reference, rewrites the ones a move breaks, and finds a file again after it was moved without the tools.
 //
 // # References
 //

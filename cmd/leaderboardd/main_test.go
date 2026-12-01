@@ -122,6 +122,14 @@ func TestRunRefusesUnknownCommands(t *testing.T) {
 	}
 }
 
+func TestServeDefaultAddr(t *testing.T) {
+	var stderr bytes.Buffer
+	_ = run(context.Background(), []string{"serve", "-help"}, io.Discard, &stderr)
+	if !strings.Contains(stderr.String(), `default ":8082"`) {
+		t.Fatalf("serve -help = %q, want default \":8082\"", stderr.String())
+	}
+}
+
 // TestServeRefusesGameServerToken checks that a token a game server receives from a joining player cannot submit scores for that player: leaderboardd accepts only tokens issued for its own audience.
 func TestServeRefusesGameServerToken(t *testing.T) {
 	dir := t.TempDir()

@@ -1,5 +1,6 @@
-// Package tags is experimental: its API and documented formats may change in a minor release. See the API stability policy.
-// holds gameplay tags: dotted hierarchical names such as status.debuff.stun that abilities, AI, items and UI share as one vocabulary. A Registry declares the tags a game uses in a versioned YAML file read with Parse and written with Encode, a Container holds the tags an entity has with a reference count for each, and a Query matches a container against all, any and none lists.
+// Package tags is experimental: its API and documented formats may change in a minor release; see https://nsgo.games/docs/stability/.
+//
+// Package tags holds gameplay tags: dotted hierarchical names such as status.debuff.stun that abilities, AI, items and UI share as one vocabulary. A Registry declares the tags a game uses in a versioned YAML file read with Parse and written with Encode, a Container holds the tags an entity has with a reference count for each, and a Query matches a container against all, any and none lists.
 package tags
 
 import (

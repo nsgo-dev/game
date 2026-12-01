@@ -1,4 +1,4 @@
-// Package skills is experimental: its API and documented formats may change in a minor release. See the API stability policy.
+// Package skills is experimental: its API and documented formats may change in a minor release; see https://nsgo.games/docs/stability/.
 //
 // It embeds the nsgo-game agent skill, so the editor's MCP server and the go tool game mcp proxy serve the skill in the version they were built with. It sits beside skills/nsgo-game rather than under pkg/ because go:embed cannot reach a parent directory.
 package skills

@@ -1,5 +1,6 @@
-// Package antiaddiction is experimental: its API and documented formats may change in a minor release. See the API stability policy.
-// contains server-side age-window and spending rules for mainland China publishing compliance. It has no clock or platform dependency: the server passes its own authoritative time and the statutory holiday dates, and identity verification and login and logout reporting stay in the publisher's or channel's integration.
+// Package antiaddiction is experimental: its API and documented formats may change in a minor release; see https://nsgo.games/docs/stability/.
+//
+// Package antiaddiction contains server-side age-window and spending rules for mainland China publishing compliance. It has no clock or platform dependency: the server passes its own authoritative time and the statutory holiday dates, and identity verification and login and logout reporting stay in the publisher's or channel's integration.
 package antiaddiction
 
 import "time"

@@ -286,7 +286,10 @@ go tool nsgo build -target web
 go tool nsgo build -target web -run
 ```
 
-`dist/<name>-<version>-web/` 中包含 HTML、JS、WebAssembly 二进制和 `resources/` 文件，同时 releases 目录会生成一份 `.zip` 压缩包。将目录内容上传到任意静态托管服务（GitHub Pages、Cloudflare Pages、Netlify、itch.io 或 S3）即可上线。注意浏览器要求在首次用户手势之后才能播放音频（详见 [sound](sound.md)）。
+`dist/<name>-<version>-web/` 中包含 HTML、JS、带哈希的 WebAssembly 模块及其旁的预压缩 Brotli（`.wasm.br`）与 gzip（`.wasm.gz`）副本，以及 `resources/` 文件，同时 releases 目录会生成一份 `.zip` 压缩包。将目录内容上传到任意静态托管服务（GitHub Pages、Cloudflare Pages、Netlify、itch.io 或 S3）即可上线。注意浏览器要求在首次用户手势之后才能播放音频（详见 [sound](sound.md)）。
+
+- **离线缓存**：在 `nsgo.yaml` 中设置 `web.offline: true`，生成带完整性校验的 Service Worker（`nsgo-sw.js`），在首次启动后缓存整个发布版本，使再次访问时无需重新下载未变更文件即可快速启动。
+- **下载进度条**：在 Go 启动前的 `.wasm` 下载阶段，NSGo 加载器（`nsgo.js`）会自动插入 `<progress class="nsgo-load-progress">` 进度条。要在游戏独立页面中替换它，可在 `nsgo.yaml` 中用 `web.host` 指定一个导出 `onProgress({ loaded, total })` 的 JS 模块（未知大小时 `total` 为 `null`，启动结束时调用 `onProgress(null)` 清理界面）；嵌入其他页面时也可向 `mount(element, url, options)` 传入 `onProgress`。完整的 Web 与移动端首屏加载指南见[更小的下载与更快的启动](small-downloads.md)。
 
 #### 托管与嵌入
 

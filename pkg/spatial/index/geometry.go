@@ -1,4 +1,6 @@
-// Package index is experimental: it provides a headless, float64 spatial index.
+// Package index is experimental: its API and documented formats may change in a minor release; see https://nsgo.games/docs/stability/.
+//
+// Package index provides a headless, float64 spatial index.
 // It has no dependency on NSGo's UI runtime, so simulations and servers can use
 // it directly.
 package index

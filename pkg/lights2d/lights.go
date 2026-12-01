@@ -1,5 +1,6 @@
-// Package lights2d is experimental: its API and documented formats may change in a minor release. See the API stability policy.
-// implements 2D lighting for NSGo games: point and spot lights
+// Package lights2d is experimental: its API and documented formats may change in a minor release; see https://nsgo.games/docs/stability/.
+//
+// Package lights2d implements 2D lighting for NSGo games: point and spot lights
 // composited over ambient darkness, exact 2D visibility-polygon shadows from
 // occluders, and tangent-space normal-mapped sprite shading.
 package lights2d

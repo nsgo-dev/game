@@ -90,6 +90,7 @@ game 是用纯 Go 编写的 [NSGo](https://nsgo.dev/zh/) 应用 2D 与 3D 游戏
 | `l10n` | `github.com/nsgo-dev/game/pkg/l10n` | [l10n](l10n.md) | 支持 CLDR 复数的 JSON 字符串表、脚本 `FontSet`、RTL 视觉排序与多语言资源目录 |
 | `mempool` | `github.com/nsgo-dev/game/pkg/mempool` | [mempool](mempool.md) | 零分配对象池：`Pool`、带代际 `Handle` 的 `Arena` 与 `SlicePool` |
 | `spatial` | `github.com/nsgo-dev/game/pkg/spatial` | [spatial](spatial.md) | 以 `Hash` 与 `Quadtree` 做 2D 宽相检测，以 `Cull` 与 `CullBatch` 做视口裁剪 |
+| `spatial/index` | `github.com/nsgo-dev/game/pkg/spatial/index` | [spatial](spatial.md#无头模拟空间索引) | 不依赖 NSGo UI 的 float64 2D 宽相索引（`Hash` 与 `Quadtree`），提供无头模拟用的确定性查询 |
 | `idle` | `github.com/nsgo-dev/game/pkg/idle` | [idle](idle.md) | 超出 float64 范围的 `Number`、带上限的离线收益，以及大数字的缩写、科学计数法与本地化格式 |
 | `netplay` | `github.com/nsgo-dev/game/pkg/online/netplay` | [netplay](netplay.md) | 跨平台 WebSocket/UDP/回环传输、服务端权威增量复制与锁步/回滚同步 |
 | `wsclient` | `github.com/nsgo-dev/game/pkg/online/wsclient` | [wsclient](wsclient.md) | 连接第三方服务器的朴素 WebSocket 客户端，原生与 Web 平台同一套 API |

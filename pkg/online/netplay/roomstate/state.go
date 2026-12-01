@@ -1,5 +1,5 @@
-// Package roomstate is experimental: its API and documented formats may change in a minor release. See the API stability policy.
-// is experimental: its API and documented formats may change in a minor release. See the API stability policy.
+// Package roomstate is experimental: its API and documented formats may change in a minor release; see https://nsgo.games/docs/stability/.
+//
 // Package roomstate provides deterministic, view-filtered room state deltas: the non-entity state of a room (scores, timers, player names, ready flags, hands of cards) as named fields, each with a visibility, and JSON deltas of the fields changed since a version, filtered for one viewer at encode time.
 package roomstate
 

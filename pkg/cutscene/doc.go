@@ -1,5 +1,6 @@
-// Package cutscene is experimental: its API and documented formats may change in a minor release. See the API stability policy.
-// plays video and in-engine timeline cutscenes in a game: in a scene or between scenes, skippable by a press, a key or back, and calling the game back when one ends or is skipped.
+// Package cutscene is experimental: its API and documented formats may change in a minor release; see https://nsgo.games/docs/stability/.
+//
+// Package cutscene plays video and in-engine timeline cutscenes in a game: in a scene or between scenes, skippable by a press, a key or back, and calling the game back when one ends or is skipped.
 //
 // A cutscene is a Cutscene, written in YAML (Parse, Encode) in either version 1 (video only) or version 2 (video or timeline).
 //

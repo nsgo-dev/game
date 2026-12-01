@@ -1,5 +1,6 @@
-// Package devstate is experimental: its API and documented formats may change in a minor release. See the API stability policy.
-// saves and restores the running game scene, fixed-step loop clock,
+// Package devstate is experimental: its API and documented formats may change in a minor release; see https://nsgo.games/docs/stability/.
+//
+// Package devstate saves and restores the running game scene, fixed-step loop clock,
 // and serialized state across Go rebuilds during development.
 //
 // In release builds (-tags release), the package compiles to zero-cost no-op stubs

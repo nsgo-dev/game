@@ -7,12 +7,14 @@ The service is server-side code in its own packages; a game client imports only 
 | Package | What it holds |
 | --- | --- |
 | `cloudsave` | `Service`, `Config`, the `Store` interface, `MemoryStore` and the HTTP `Handler` |
-| `cloudsave/sqlitestore` | A `Store` in a SQLite file (pure Go, no cgo); every target but the web |
-| `cloudsave/pgstore` | A `Store` in Postgres, shared by several service processes |
+| `cloudsave/sqlitestore` | A `Store` in a SQLite file (pure Go, no cgo); local development, tests, or a single durable node |
+| `cloudsave/pgstore` | A `Store` in Postgres, shared by several service processes (production) |
 | `cloudsave/sqlstore` | The SQL schema and queries both stores share |
 | `cloudsave/storetest` | The `Store` contract tests, for a store of your own |
 | `cmd/cloudsaved` | A standalone HTTP server |
 | `liveops` | `CloudClient`, the game's side |
+
+Production: Postgres (`cloudsave/pgstore`). Use `cloudsave/sqlitestore` for local development, tests, or a single node you back up yourself, and `MemoryStore` for tests only; see [Deploying backend services](backend-deploy.md).
 
 ## On the device
 
@@ -125,8 +127,8 @@ metrics: 127.0.0.1:9102
 `Store` keeps the versions. Its `Append` is atomic: of two writes based on the same version, at most one commits.
 
 ```go
-store, err := sqlitestore.Open(ctx, "saves.db")                      // one service process
-store, err := pgstore.Open(ctx, os.Getenv("CLOUDSAVE_POSTGRES_DSN")) // several processes
+store, err := sqlitestore.Open(ctx, "saves.db")                      // development, tests, or one durable node
+store, err := pgstore.Open(ctx, os.Getenv("CLOUDSAVE_POSTGRES_DSN")) // production (several processes)
 verifier, err := authtoken.NewVerifierFor(keySet, cfg.TokenAudience())   // not authtoken.NewVerifier, which accepts game server tokens
 svc, err := cloudsave.New(cfg, cloudsave.Options{Store: store, Tokens: verifier, Logger: slog.Default()})
 ```

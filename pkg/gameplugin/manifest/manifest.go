@@ -1,5 +1,6 @@
-// Package manifest is experimental: its API and documented formats may change in a minor release. See the API stability policy.
-// parses, validates and canonically encodes plugin.yaml manifests for Go plugins.
+// Package manifest is experimental: its API and documented formats may change in a minor release; see https://nsgo.games/docs/stability/.
+//
+// Package manifest parses, validates and canonically encodes plugin.yaml manifests for Go plugins.
 //
 // A plugin.yaml file sits at the root of a plugin's Go module and declares its identity, Go module path, engine compatibility constraint, target plugin API version, supported platforms, Go entry packages (runtime, editor and CLI), module-keyed dependencies and conflicts, and contributed symbols.
 //

@@ -1,5 +1,6 @@
-// Package dlc is experimental: its API and documented formats may change in a minor release. See the API stability policy.
-// builds and verifies deterministic downloadable-content packs.
+// Package dlc is experimental: its API and documented formats may change in a minor release; see https://nsgo.games/docs/stability/.
+//
+// Package dlc builds and verifies deterministic downloadable-content packs.
 package dlc
 
 import (

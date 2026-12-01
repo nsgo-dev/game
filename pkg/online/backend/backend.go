@@ -1,5 +1,6 @@
-// Package backend is experimental: its API and documented formats may change in a minor release. See the API stability policy.
-// composes online service handlers and compiled game RPCs in one embeddable HTTP handler.
+// Package backend is experimental: its API and documented formats may change in a minor release; see https://nsgo.games/docs/stability/.
+//
+// Package backend composes online service handlers and compiled game RPCs in one embeddable HTTP handler.
 package backend
 
 import (

@@ -7,12 +7,14 @@
 | 包 | 内容 |
 | --- | --- |
 | `cloudsave` | `Service`、`Config`、`Store` 接口、`MemoryStore` 与 HTTP `Handler` |
-| `cloudsave/sqlitestore` | 存于 SQLite 文件的 `Store`（纯 Go，无 cgo）；除网页外的所有目标平台 |
-| `cloudsave/pgstore` | 存于 Postgres 的 `Store`，可由多个服务进程共享 |
+| `cloudsave/sqlitestore` | 存于 SQLite 文件的 `Store`（纯 Go，无 cgo）；本地开发、测试或带持久卷的单节点 |
+| `cloudsave/pgstore` | 存于 Postgres 的 `Store`，可由多个服务进程共享（生产环境） |
 | `cloudsave/sqlstore` | 两种存储共用的 SQL 模式和查询 |
 | `cloudsave/storetest` | `Store` 契约测试，供自定义存储使用 |
 | `cmd/cloudsaved` | 独立运行的 HTTP 服务器 |
 | `liveops` | `CloudClient`，游戏这一侧 |
+
+生产环境请使用 Postgres（`cloudsave/pgstore`）。`cloudsave/sqlitestore` 用于本地开发、测试或自行备份的单节点，`MemoryStore` 仅用于测试；详见[部署后端服务](backend-deploy.md)。
 
 ## 在设备上
 
@@ -125,8 +127,8 @@ metrics: 127.0.0.1:9102
 `Store` 保存版本。它的 `Append` 是原子的：基于同一版本的两次写入，至多一次提交成功。
 
 ```go
-store, err := sqlitestore.Open(ctx, "saves.db")                      // 单个服务进程
-store, err := pgstore.Open(ctx, os.Getenv("CLOUDSAVE_POSTGRES_DSN")) // 多个进程
+store, err := sqlitestore.Open(ctx, "saves.db")                      // 开发、测试或带持久卷的单节点
+store, err := pgstore.Open(ctx, os.Getenv("CLOUDSAVE_POSTGRES_DSN")) // 生产环境（多个进程）
 verifier, err := authtoken.NewVerifierFor(keySet, cfg.TokenAudience())   // 不要用 authtoken.NewVerifier，它接受游戏服务器令牌
 svc, err := cloudsave.New(cfg, cloudsave.Options{Store: store, Tokens: verifier, Logger: slog.Default()})
 ```

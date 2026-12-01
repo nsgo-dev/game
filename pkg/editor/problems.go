@@ -19,6 +19,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/nsgo-dev/game/internal/templateresidue"
 	"github.com/nsgo-dev/game/pkg/l10n"
 	"github.com/nsgo-dev/game/pkg/loaderr"
 	"github.com/nsgo-dev/game/pkg/project"
@@ -231,6 +232,7 @@ func (e *Editor) startProblemCheck(delay time.Duration) {
 	dir := filepath.Dir(projectPath)
 	reg := e.components
 	overrides := e.unsavedProjectFiles()
+	templates := e.residueTemplates()
 
 	myRun := &problemCheckRun{done: make(chan struct{})}
 	var oldPendingRun *problemCheckRun
@@ -278,7 +280,7 @@ func (e *Editor) startProblemCheck(delay time.Duration) {
 			e.problems.timer = nil
 			e.problems.pending = false
 			e.problems.mu.Unlock()
-			e.runProblemCheckAsync(ctx, gen, dir, reg, overrides, fn, myRun)
+			e.runProblemCheckAsync(ctx, gen, dir, reg, overrides, templates, fn, myRun)
 		})
 		e.problems.mu.Unlock()
 		oldPendingRun.finish()
@@ -288,7 +290,7 @@ func (e *Editor) startProblemCheck(delay time.Duration) {
 	oldPendingRun.finish()
 	e.notify()
 
-	go e.runProblemCheckAsync(ctx, gen, dir, reg, overrides, fn, myRun)
+	go e.runProblemCheckAsync(ctx, gen, dir, reg, overrides, templates, fn, myRun)
 }
 
 func (e *Editor) runProblemCheckAsync(
@@ -297,6 +299,7 @@ func (e *Editor) runProblemCheckAsync(
 	dir string,
 	reg *sceneformat.ComponentRegistry,
 	overrides map[string][]byte,
+	templates []templateresidue.Template,
 	fn func(ctx context.Context, dir string, reg *sceneformat.ComponentRegistry) ([]assetcheck.Problem, error),
 	myRun *problemCheckRun,
 ) {
@@ -321,7 +324,7 @@ func (e *Editor) runProblemCheckAsync(
 	if fn != nil {
 		probs, err = fn(ctx, dir, reg)
 	} else {
-		probs, err = runProjectCheckWithOverrides(ctx, dir, reg, overrides)
+		probs, err = runProjectCheckWithOverrides(ctx, dir, reg, overrides, templates)
 	}
 
 	// Collect ignored file paths under mu, then compute their content hashes off the
@@ -1199,14 +1202,14 @@ func (d *overlayDirFile) ReadDir(n int) ([]fs.DirEntry, error) {
 // runProjectCheck runs assetcheck.CheckWith (with reg) and project.Check over
 // dir on disk.
 func runProjectCheck(dir string, reg *sceneformat.ComponentRegistry) ([]assetcheck.Problem, error) {
-	return runProjectCheckWithOverrides(context.Background(), dir, reg, nil)
+	return runProjectCheckWithOverrides(context.Background(), dir, reg, nil, nil)
 }
 
-// runProjectCheckWithOverrides runs assetcheck.CheckWith (with reg) and
-// project.Check over dir overlaid with any unsaved in-memory project files,
-// combining and sorting their problems without duplicating faults that
-// assetcheck already reported with file and line.
-func runProjectCheckWithOverrides(ctx context.Context, dir string, reg *sceneformat.ComponentRegistry, overrides map[string][]byte) ([]assetcheck.Problem, error) {
+// runProjectCheckWithOverrides runs assetcheck.CheckWith (with reg),
+// project.Check, and template residue checks over dir overlaid with any unsaved
+// in-memory project files, combining and sorting their findings without
+// duplicating faults that assetcheck already reported with file and line.
+func runProjectCheckWithOverrides(ctx context.Context, dir string, reg *sceneformat.ComponentRegistry, overrides map[string][]byte, templates []templateresidue.Template) ([]assetcheck.Problem, error) {
 	fsys := newOverlayFS(cancelFS{FS: sharedDirFS(dir), ctx: ctx}, overrides)
 	report, err := assetcheck.CheckWith(fsys, assetcheck.Options{Components: reg})
 	if err != nil {
@@ -1217,6 +1220,11 @@ func runProjectCheckWithOverrides(ctx context.Context, dir string, reg *scenefor
 	proj, projErr := project.Check(fsys)
 	if projErr != nil {
 		problems = append(problems, projectCheckProblems(proj, projErr, problems)...)
+	}
+
+	for _, w := range templateresidue.Check(fsys, templates) {
+		w.Message = "warning: " + w.Message
+		problems = append(problems, w)
 	}
 
 	slices.SortFunc(problems, func(a, b assetcheck.Problem) int {

@@ -1,5 +1,6 @@
-// Package records is experimental: its API and documented formats may change in a minor release. See the API stability policy.
-// provides a server-authoritative, versioned JSON record core.
+// Package records is experimental: its API and documented formats may change in a minor release; see https://nsgo.games/docs/stability/.
+//
+// Package records provides a server-authoritative, versioned JSON record core.
 package records
 
 import (

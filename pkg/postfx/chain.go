@@ -1,5 +1,6 @@
-// Package postfx is experimental: its API and documented formats may change in a minor release. See the API stability policy.
-// draws a game's frame through a chain of shader passes, in order, with uniforms animated on the platform's frame clock.
+// Package postfx is experimental: its API and documented formats may change in a minor release; see https://nsgo.games/docs/stability/.
+//
+// Package postfx draws a game's frame through a chain of shader passes, in order, with uniforms animated on the platform's frame clock.
 //
 // An Effect is a fragment program in Kage, Go's syntax for shaders (core.CompileShader), that defines
 //

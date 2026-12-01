@@ -1,5 +1,6 @@
-// Package storetest is experimental: its API and documented formats may change in a minor release. See the API stability policy.
-// checks an accounts.Store implementation against the Store contract. A store's tests call Run with a function that opens an empty store.
+// Package storetest is experimental: its API and documented formats may change in a minor release; see https://nsgo.games/docs/stability/.
+//
+// Package storetest checks an accounts.Store implementation against the Store contract. A store's tests call Run with a function that opens an empty store.
 package storetest
 
 import (

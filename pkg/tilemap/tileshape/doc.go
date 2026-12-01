@@ -1,5 +1,6 @@
-// Package tileshape is experimental: its API and documented formats may change in a minor release. See the API stability policy.
-// derives collision and lighting geometry from a tilemap: a View that physics.MoveAndSlide, physics.CharacterBody, the platformer controller and physics.World take as their physics.TileGrid, the physics.Slope segments of slanted and partial tiles, the merged outline of solid cells and tile shapes, static boxes, and lights2d occluders.
+// Package tileshape is experimental: its API and documented formats may change in a minor release; see https://nsgo.games/docs/stability/.
+//
+// Package tileshape derives collision and lighting geometry from a tilemap: a View that physics.MoveAndSlide, physics.CharacterBody, the platformer controller and physics.World take as their physics.TileGrid, the physics.Slope segments of slanted and partial tiles, the merged outline of solid cells and tile shapes, static boxes, and lights2d occluders.
 //
 // A cell collides as a whole when its tiles carry TileSolid or TileOneWay, from SetFlags, a "solid" or "oneWay" tile property, or a SetCellFlags override, or when one of its tiles has a collision shape that fills the cell. A tile whose collision shapes (tilemap.Tileset.Shapes, such as the ones Tiled's collision editor draws) do not fill the cell collides through those shapes instead: the cell reports neither TileSolid nor TileOneWay to the grid, and the shapes' upward-facing and vertical edges become slopes, so a character walks 45 degree, 2:1 and half-height tiles with no hand-placed segments. A SetCellFlags override takes precedence over every tile in the cell, and shapes follow the flip bits of the tile that placed them.
 //

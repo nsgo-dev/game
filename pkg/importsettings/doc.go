@@ -1,5 +1,6 @@
-// Package importsettings is experimental: its API and documented formats may change in a minor release. See the API stability policy.
-// reads and writes import settings sidecars: a small YAML file beside an image, a sound, a font or a model, named after it with ".import.yaml" appended (Path), that says how game assets imports it.
+// Package importsettings is experimental: its API and documented formats may change in a minor release; see https://nsgo.games/docs/stability/.
+//
+// Package importsettings reads and writes import settings sidecars: a small YAML file beside an image, a sound, a font or a model, named after it with ".import.yaml" appended (Path), that says how game assets imports it.
 //
 // An image's sidecar holds its texture compression format, mipmaps, sRGB and sampling filter, which a texture target encodes it with, and the grid an atlas target slices a sprite sheet into frames along. A sound's sidecar holds its output format, sample rate, channels, loudness, bitrate and loop points, which an audio target converts it with. A font's sidecar holds the size, characters and padding a font target bakes it into a bitmap font with, and a model's the scale and whether to keep animations that a model target packs it into one GLB file with. A setting in the sidecar overrides the target's setting in game.yaml, so a person edits one asset's import by editing the file beside it, and game assets rebuilds the targets that read the asset when its sidecar changes. The single-file commands game tex and game audio read the sidecar beside their input too, under the flags given on the command line.
 //

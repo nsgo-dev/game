@@ -1,5 +1,6 @@
-// Package pixelfx is experimental: its API and documented formats may change in a minor release. See the API stability policy.
-// is a Go port of pixelfx (https://github.com/patch-gg/pixelfx), a library of pixel art effects and animations, each a small procedural program: fire, explosions, magic, weather, UI, pickups, transitions, critters, and character moves acted out with wind-up, hit-stop and recovery. A game built on NSGo can play, recolor and mirror them at run time and export them as sprite sheets, with no JavaScript.
+// Package pixelfx is experimental: its API and documented formats may change in a minor release; see https://nsgo.games/docs/stability/.
+//
+// Package pixelfx is a Go port of pixelfx (https://github.com/patch-gg/pixelfx), a library of pixel art effects and animations, each a small procedural program: fire, explosions, magic, weather, UI, pickups, transitions, critters, and character moves acted out with wind-up, hit-stop and recovery. A game built on NSGo can play, recolor and mirror them at run time and export them as sprite sheets, with no JavaScript.
 //
 // This package is pixelfx's core: the Frame an effect draws into (opaque color plus additive light, put together by Composite), the Painter it draws with (dots, lines, discs, rings, glows, sprites, pixel text, placed, mirrored and rotated for it), seeded randomness and noise (Rng, Hash, Noise), closed-form particles for loops (Cycle, Stream) and simulated ones (Particles, Bits, Lights, Blazes), and the acting system: a 3D skeleton drawn to pixels (Rig, Pose), its acts (Act, Perform) and chains of effects played as one move (Chain).
 //

@@ -1,5 +1,6 @@
-// Package storecapture is experimental: its API and documented formats may change in a minor release. See the API stability policy.
-// reads a store capture plan, the YAML file (store/capture.yaml by default) that says which scene, input recording and frame make each store screenshot and cover and at which store sizes, and checks the images it describes against it.
+// Package storecapture is experimental: its API and documented formats may change in a minor release; see https://nsgo.games/docs/stability/.
+//
+// Package storecapture reads a store capture plan, the YAML file (store/capture.yaml by default) that says which scene, input recording and frame make each store screenshot and cover and at which store sizes, and checks the images it describes against it.
 //
 // The plan only describes the images: rendering its shots from the game needs the fixed-step movie mode of nsgo-dev/game#1438, which does not exist yet, so the images are captured by other means (the runtime MCP bridge's game_screenshot, or by hand) and Check verifies that every one of them is present as a PNG of its target size.
 package storecapture

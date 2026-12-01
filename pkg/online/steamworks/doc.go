@@ -1,5 +1,6 @@
-// Package steamworks is experimental: its API and documented formats may change in a minor release. See the API stability policy.
-// provides one process-wide Steamworks client for desktop
+// Package steamworks is experimental: its API and documented formats may change in a minor release; see https://nsgo.games/docs/stability/.
+//
+// Package steamworks provides one process-wide Steamworks client for desktop
 // targets (macOS, Linux, and Windows) loaded dynamically through purego without
 // cgo or hand-written C. On non-desktop targets (web, iOS, Android, and
 // experimental targets) [Open] returns [ErrUnavailable] unless a custom

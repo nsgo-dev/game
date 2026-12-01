@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"testing/fstest"
 	"time"
 
 	"github.com/nsgo-dev/game/pkg/project"
@@ -210,4 +211,66 @@ func TestProblemsPanelLoadingErrorEmptyAndWarningStates(t *testing.T) {
 	app.WaitUntil(5*time.Second, func() bool {
 		return !ed.CheckingProblems() && ed.ProblemCount() == 0 && app.Exists("id:problems-empty")
 	})
+}
+
+func TestProblemsPanelShowsTemplateResidueAsWarnings(t *testing.T) {
+	tmplFiles := fstest.MapFS{
+		project.FileName: {Data: []byte("version: 1\nname: Sample Game\nid: dev.example.sample\nappVersion: 0.1.0\nwindow:\n  width: 640\n  height: 360\n")},
+		"rules.go":       {Data: []byte("package main\n")},
+		"data/tune.yaml": {Data: []byte("speed: 1\n")},
+		"README.md":      {Data: []byte("# Sample Game\n")},
+	}
+	dir := t.TempDir()
+	files := map[string]string{
+		project.FileName:     "version: 1\nname: Sample Game\nid: dev.example.copy\nappVersion: 0.1.0\nwindow:\n  width: 640\n  height: 360\norigin:\n  kind: template\n  source: github.com/nsgo-dev/game/template/sample\n  path: sample\n",
+		project.NSGoFileName: "name: Sample Game\nid: dev.example.copy\nversion: 0.1.0\n",
+		"rules.go":           "package main\n",
+		"data/tune.yaml":     "speed: 1\n",
+		"README.md":          "# Sample Game\n",
+	}
+	for rel, content := range files {
+		p := filepath.Join(dir, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	ed, err := New(nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(ed.WaitForProblems)
+	ed.SetProjectTemplates([]ProjectTemplate{{
+		Name:   "sample",
+		Module: "github.com/nsgo-dev/game/template/sample",
+		Files:  tmplFiles,
+	}})
+
+	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
+		return EditorView(cx, ed)
+	}, nsgotest.Size(1440, 900), nsgotest.Environment(core.Environment{OS: core.OSMacOS, Idiom: core.IdiomDesktop}))
+
+	app.Post(func() {
+		if err := ed.OpenProject(dir); err != nil {
+			t.Error(err)
+		}
+	})
+	app.WaitUntil(5*time.Second, func() bool {
+		return !ed.CheckingProblems() && ed.ProblemCount() == 3
+	})
+	app.Settle()
+
+	probs := ed.Problems()
+	for i, p := range probs {
+		if !problemIsWarning(p) {
+			t.Fatalf("problem[%d] = %+v, want warning classification", i, p)
+		}
+		row := app.Find("id:problems-row-" + string(rune('0'+i)))
+		if row == nil || !strings.Contains(row.Props.Label, "Warning") {
+			t.Fatalf("row %d label = %v, want Warning prefix", i, row)
+		}
+	}
 }

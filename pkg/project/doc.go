@@ -1,5 +1,6 @@
-// Package project is experimental: its API and documented formats may change in a minor release. See the API stability policy.
-// reads, validates, writes and applies game.yaml, the one project file at the root of a game that holds its settings.
+// Package project is experimental: its API and documented formats may change in a minor release; see https://nsgo.games/docs/stability/.
+//
+// Package project reads, validates, writes and applies game.yaml, the one project file at the root of a game that holds its settings.
 //
 // # The Project File
 //

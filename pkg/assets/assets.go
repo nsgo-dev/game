@@ -1,5 +1,6 @@
-// Package assets is experimental: its API and documented formats may change in a minor release. See the API stability policy.
-// loads a game's atlases, sounds, images and custom data
+// Package assets is experimental: its API and documented formats may change in a minor release; see https://nsgo.games/docs/stability/.
+//
+// Package assets loads a game's atlases, sounds, images and custom data
 // asynchronously without blocking display frames, organizes them into named
 // per-scene groups with reactive progress, releases them when a scene ends,
 // and provides a loading screen component.

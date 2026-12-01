@@ -286,7 +286,10 @@ Test the production build locally before deploying:
 go tool nsgo build -target web -run
 ```
 
-`dist/<name>-<version>-web/` contains the HTML, JS, WebAssembly binary and `resources/` files, and `nsgo build` also writes a `.zip` archive in the releases directory. Upload the directory contents to any static host (GitHub Pages, Cloudflare Pages, Netlify, itch.io, or S3). Remember that browsers gate audio behind the first user gesture (see [sound](sound.md)).
+`dist/<name>-<version>-web/` contains the HTML, JS, hashed WebAssembly module, precompressed Brotli (`.wasm.br`) and gzip (`.wasm.gz`) copies beside it, and `resources/` files, and `nsgo build` also writes a `.zip` archive in the releases directory. Upload the directory contents to any static host (GitHub Pages, Cloudflare Pages, Netlify, itch.io, or S3). Remember that browsers gate audio behind the first user gesture (see [sound](sound.md)).
+
+- **Offline caching**: set `web.offline: true` in `nsgo.yaml` to emit a content-verified service worker (`nsgo-sw.js`) that caches the release after its first launch so repeat visits start quickly without re-downloading unchanged files.
+- **Download progress bar**: while the `.wasm` module downloads before Go starts, NSGo's loader (`nsgo.js`) appends a `<progress class="nsgo-load-progress">` bar automatically. Replace it on the game's own page by pointing `web.host` in `nsgo.yaml` at a JS module that exports `onProgress({ loaded, total })` (`total` is `null` if unknown, and `onProgress(null)` clears the UI when startup finishes), or pass `onProgress` to `mount(element, url, options)` when embedding. See [Small downloads and fast starts](small-downloads.md) for the full web and mobile first-load walkthrough.
 
 #### Hosting and embedding
 

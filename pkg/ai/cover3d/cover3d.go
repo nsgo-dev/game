@@ -1,5 +1,6 @@
-// Package cover3d is experimental: its API and documented formats may change in a minor release. See the API stability policy.
-// generates ai.CoverPoint values from the colliders of a physics3d world, projecting the vertical faces of 3D obstacles onto the XZ ground plane.
+// Package cover3d is experimental: its API and documented formats may change in a minor release; see https://nsgo.games/docs/stability/.
+//
+// Package cover3d generates ai.CoverPoint values from the colliders of a physics3d world, projecting the vertical faces of 3D obstacles onto the XZ ground plane.
 //
 // It lives apart from pkg/ai so that ai does not depend on the 3D physics engine and physics3d does not depend on ai.
 package cover3d

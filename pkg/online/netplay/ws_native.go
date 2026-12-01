@@ -29,8 +29,8 @@ const (
 	wsDialTimeout       = 10 * time.Second
 	wsHandshakeTimeout  = 10 * time.Second
 
-	// wsMaxHelloFrame bounds the first frame a server reads from a client, which is the hello: its header and a token of at most MaxTokenSize bytes.
-	wsMaxHelloFrame = hsHelloHeader + MaxTokenSize
+	// wsMaxHelloFrame bounds the first frame a server reads from a client, which is the hello: its header, a token of at most MaxTokenSize bytes and the client version trailer.
+	wsMaxHelloFrame = hsHelloHeader + MaxTokenSize + 1 + hsMaxClientVersion
 	// wsMaxReplyFrame bounds the welcome or reject a client reads in the handshake.
 	wsMaxReplyFrame = 1 << 10
 

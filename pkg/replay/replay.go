@@ -1,5 +1,6 @@
-// Package replay is experimental: its API and documented formats may change in a minor release. See the API stability policy.
-// records per-step game input to versioned YAML text files and plays it back deterministically for debugging and automated tests.
+// Package replay is experimental: its API and documented formats may change in a minor release; see https://nsgo.games/docs/stability/.
+//
+// Package replay records per-step game input to versioned YAML text files and plays it back deterministically for debugging and automated tests.
 package replay
 
 import (

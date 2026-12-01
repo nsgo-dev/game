@@ -3,6 +3,7 @@ package sizecheck
 import (
 	"archive/zip"
 	"bytes"
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -418,14 +419,103 @@ func TestDefaultBudgetsIsolationAndLoadMobileBudget(t *testing.T) {
 	}
 
 	// Verify checked-in CI mobile budget files load cleanly.
-	for _, name := range []string{"android-aab-budget.json", "ios-ipa-budget.json"} {
+	for _, name := range []string{"android-aab-budget.json", "caverun-android-aab-budget.json", "ios-ipa-budget.json"} {
 		p := filepath.Join("..", "..", "..", "benchmarks", name)
 		b, err := LoadMobileBudget(p)
 		if err != nil {
 			t.Fatalf("LoadMobileBudget(%s): %v", p, err)
 		}
-		if b.MaxTotalBytes <= 0 {
-			t.Fatalf("%s: expected positive max_total_bytes, got %+v", name, b)
+		if b.MaxTotalBytes <= 0 || b.Note == "" {
+			t.Fatalf("%s: expected positive max_total_bytes and note, got %+v", name, b)
 		}
+	}
+}
+
+func TestMobileDeltaAndLoadMobileReport(t *testing.T) {
+	dir := t.TempDir()
+	baseAAB := filepath.Join(dir, "base.aab")
+	writeTestZip(t, baseAAB, []testZipEntry{
+		{name: "base/manifest/AndroidManifest.xml", data: bytes.Repeat([]byte{0x01}, 1024)},
+		{name: "base/dex/classes.dex", data: bytes.Repeat([]byte{0x02}, 4096)},
+		{name: "base/lib/arm64-v8a/libnsgo.so", data: bytes.Repeat([]byte{0x03}, 16384)},
+	})
+	headAAB := filepath.Join(dir, "head.aab")
+	writeTestZip(t, headAAB, []testZipEntry{
+		{name: "base/manifest/AndroidManifest.xml", data: bytes.Repeat([]byte{0x01}, 1024)},
+		{name: "base/dex/classes.dex", data: bytes.Repeat([]byte{0x02}, 2048)},
+		{name: "base/lib/arm64-v8a/libnsgo.so", data: bytes.Repeat([]byte{0x03}, 20480)},
+		{name: "base/assets/level.tmj", data: bytes.Repeat([]byte{0x04}, 1024)},
+	})
+
+	baseRep, err := CheckMobilePackage(baseAAB, PackageKindAAB, DefaultAndroidAABBudget())
+	if err != nil {
+		t.Fatalf("CheckMobilePackage(base): %v", err)
+	}
+	headRep, err := CheckMobilePackage(headAAB, PackageKindAAB, DefaultAndroidAABBudget())
+	if err != nil {
+		t.Fatalf("CheckMobilePackage(head): %v", err)
+	}
+
+	if strings.Contains(FormatMobileReport(headRep), "Delta vs baseline") {
+		t.Fatalf("mobile report without baseline should not include delta line")
+	}
+
+	compared := CompareMobileReport(headRep, baseRep)
+	if compared.Delta == nil {
+		t.Fatal("expected Delta to be populated")
+	}
+	if compared.Delta.CategoryCompressedBytes[CategoryNativeLibs] != 4096 {
+		t.Fatalf("native_libs delta = %d, want 4096", compared.Delta.CategoryCompressedBytes[CategoryNativeLibs])
+	}
+	if compared.Delta.CategoryCompressedBytes[CategoryDEX] != -2048 {
+		t.Fatalf("dex delta = %d, want -2048", compared.Delta.CategoryCompressedBytes[CategoryDEX])
+	}
+	if compared.Delta.CategoryCompressedBytes[CategoryAssets] != 1024 {
+		t.Fatalf("assets delta = %d, want 1024", compared.Delta.CategoryCompressedBytes[CategoryAssets])
+	}
+	if compared.Delta.ABICompressedBytes["arm64-v8a"] != 4096 {
+		t.Fatalf("arm64-v8a delta = %d, want 4096", compared.Delta.ABICompressedBytes["arm64-v8a"])
+	}
+
+	md := FormatMobileReport(compared)
+	for _, want := range []string{
+		"**Delta vs baseline**:",
+		"| Category | Files | Compressed | Delta | Uncompressed | Budget | Usage |",
+		"| ABI | Files | Compressed | Delta | Uncompressed | Per-ABI Budget | Usage |",
+		"+4.00 KiB (+25.00%)",
+		"-2.00 KiB (-50.00%)",
+		"+1.00 KiB (new)",
+	} {
+		if !strings.Contains(md, want) {
+			t.Errorf("expected %q in mobile delta report:\n%s", want, md)
+		}
+	}
+
+	raw, err := json.Marshal(baseRep)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reportPath := filepath.Join(dir, "base-aab.json")
+	if err := os.WriteFile(reportPath, raw, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	loaded, err := LoadMobileReport(reportPath)
+	if err != nil {
+		t.Fatalf("LoadMobileReport: %v", err)
+	}
+	if loaded.Kind != PackageKindAAB || loaded.ArchiveBytes != baseRep.ArchiveBytes {
+		t.Fatalf("unexpected loaded mobile report: %+v", loaded)
+	}
+
+	wrongKind := filepath.Join(dir, "wasm.json")
+	if err := os.WriteFile(wrongKind, []byte(`{"kind":"wasm","archive_bytes":100}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := LoadMobileReport(wrongKind); err == nil {
+		t.Fatal("expected error for wasm kind in LoadMobileReport")
+	}
+
+	if _, err := LoadMobileReport(filepath.Join(dir, "missing.json")); err == nil {
+		t.Fatal("expected error for missing mobile report")
 	}
 }

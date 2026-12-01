@@ -18,7 +18,7 @@ const (
 
 	wtStreamHeaderSize     = 4
 	wtMaxStreamMessageSize = 4 << 20 // 4 MiB safety cap on reliable stream frames
-	wtMaxHelloFrame        = hsHelloHeader + MaxTokenSize
+	wtMaxHelloFrame        = hsHelloHeader + MaxTokenSize + 1 + hsMaxClientVersion
 	wtMaxReplyFrame        = 1 << 10
 	wtHandshakeTimeout     = 10 * time.Second
 	wtWriteTimeout         = 10 * time.Second

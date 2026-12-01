@@ -227,16 +227,14 @@ func (qt *Quadtree[ID]) QueryCircle(center Point, radius float64, out []ID) []ID
 	if qt.count == 0 || !isFinitePoint(center) || !isFiniteFloat(radius) || radius < 0 {
 		return out
 	}
-	area := Bounds{Origin: Point{X: center.X - (radius), Y: center.Y - (radius)}, Size: Size{Width: (radius * 2), Height: (radius * 2)}}
-	r2 := float64(radius) * float64(radius)
-	return qt.queryCircleNode(0, area, center, r2, out)
+	r2 := radius * radius
+	return qt.queryCircleNode(0, center, r2, out)
 }
 
-func (qt *Quadtree[ID]) queryCircleNode(nodeIdx int32, area Bounds, center Point, radiusSquared float64, out []ID) []ID {
+func (qt *Quadtree[ID]) queryCircleNode(nodeIdx int32, center Point, radiusSquared float64, out []ID) []ID {
 	n := &qt.nodes[nodeIdx]
-	if !Intersects(n.bounds, area) {
-		return out
-	}
+	// A root item may lie outside the world. Only descendants can be
+	// excluded using a quadrant's bounds.
 	for _, eIdx := range n.items {
 		if circleIntersectsBounds(center, radiusSquared, qt.entries[eIdx].bounds) {
 			out = append(out, qt.entries[eIdx].id)
@@ -244,7 +242,9 @@ func (qt *Quadtree[ID]) queryCircleNode(nodeIdx int32, area Bounds, center Point
 	}
 	if n.divided {
 		for _, child := range n.children {
-			out = qt.queryCircleNode(child, area, center, radiusSquared, out)
+			if circleIntersectsBounds(center, radiusSquared, qt.nodes[child].bounds) {
+				out = qt.queryCircleNode(child, center, radiusSquared, out)
+			}
 		}
 	}
 	return out
@@ -292,16 +292,19 @@ func (qt *Quadtree[ID]) insertInto(nodeIdx, eIdx int32) {
 
 func (qt *Quadtree[ID]) subdivide(nodeIdx int32) {
 	b := qt.nodes[nodeIdx].bounds
+	if !validNonEmptyBounds(b) {
+		return
+	}
 	hw := float64(b.Size.Width * 0.5)
 	hh := float64(b.Size.Height * 0.5)
-	if hw <= 0 || hh <= 0 {
+	if !(hw > 0 && hh > 0) {
 		return
 	}
 	midX := b.Origin.X + hw
 	midY := b.Origin.Y + hh
 	rightW := (b.Origin.X + b.Size.Width) - midX
 	bottomH := (b.Origin.Y + b.Size.Height) - midY
-	if rightW <= 0 || bottomH <= 0 {
+	if !(rightW > 0 && bottomH > 0) {
 		return
 	}
 

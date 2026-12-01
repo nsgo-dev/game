@@ -183,3 +183,89 @@ func TestSizeExitCodesAndOutputModes(t *testing.T) {
 		}
 	}
 }
+
+func TestSizeBaselineDeltas(t *testing.T) {
+	dir := t.TempDir()
+
+	// WebAssembly baseline + delta (pass and over-budget fail both include delta).
+	baseWasm := filepath.Join(dir, "base.wasm")
+	headWasm := filepath.Join(dir, "head.wasm")
+	if err := os.WriteFile(baseWasm, sizeTestBytes(8192), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(headWasm, sizeTestBytes(12288), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	wasmBudget := filepath.Join(dir, "web-budget.json")
+	if err := os.WriteFile(wasmBudget, []byte(`{"target":"./internal/sizeprobe","max_raw_bytes":16384,"max_gzip_bytes":16384}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	a, stdout, stderr := newTestApp(t)
+	if code := run([]string{"size", "-kind", "wasm", "-budget", wasmBudget, "-wasm", baseWasm, "-json"}, a); code != 0 {
+		t.Fatalf("base wasm json exit = %d, want 0; stderr=%s", code, stderr)
+	}
+	baseWasmJSON := filepath.Join(dir, "base-wasm.json")
+	if err := os.WriteFile(baseWasmJSON, stdout.Bytes(), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	a, stdout, stderr = newTestApp(t)
+	if code := run([]string{"size", "-kind", "wasm", "-budget", wasmBudget, "-wasm", headWasm, "-baseline", baseWasmJSON, "-markdown"}, a); code != 0 {
+		t.Fatalf("head wasm markdown exit = %d, want 0; stderr=%s", code, stderr)
+	}
+	if !strings.Contains(stdout.String(), "| Metric | Measured | Delta | Budget | Usage |") || !strings.Contains(stdout.String(), "+4.00 KiB (+50.00%)") {
+		t.Fatalf("expected wasm delta column in markdown:\n%s", stdout)
+	}
+
+	a, stdout, _ = newTestApp(t)
+	if code := run([]string{"size", "-kind", "wasm", "-budget", wasmBudget, "-wasm", headWasm, "-baseline", baseWasmJSON, "-budget-mb", "0.001", "-json"}, a); code != 1 {
+		t.Fatalf("over-budget wasm with baseline exit = %d, want 1", code)
+	}
+	var wasmPayload struct {
+		Passed bool                 `json:"passed"`
+		Delta  *sizecheck.WasmDelta `json:"delta"`
+	}
+	if err := json.Unmarshal(stdout.Bytes(), &wasmPayload); err != nil || wasmPayload.Passed || wasmPayload.Delta == nil || wasmPayload.Delta.RawBytes != 4096 {
+		t.Fatalf("unexpected wasm delta json payload: err=%v payload=%+v raw=%s", err, wasmPayload, stdout)
+	}
+
+	// Mobile AAB baseline + delta.
+	baseAAB := sizeTestZip(t, dir, "base.aab", []sizeTestEntry{
+		{"base/manifest/AndroidManifest.xml", sizeTestBytes(1024)},
+		{"base/dex/classes.dex", sizeTestBytes(2048)},
+		{"base/lib/arm64-v8a/libnsgo.so", sizeTestBytes(16384)},
+	})
+	headAAB := sizeTestZip(t, dir, "head.aab", []sizeTestEntry{
+		{"base/manifest/AndroidManifest.xml", sizeTestBytes(1024)},
+		{"base/dex/classes.dex", sizeTestBytes(2048)},
+		{"base/lib/arm64-v8a/libnsgo.so", sizeTestBytes(20480)},
+	})
+
+	a, stdout, stderr = newTestApp(t)
+	if code := run([]string{"size", "-kind", "aab", "-json", baseAAB}, a); code != 0 {
+		t.Fatalf("base aab json exit = %d, want 0; stderr=%s", code, stderr)
+	}
+	baseAABJSON := filepath.Join(dir, "base-aab.json")
+	if err := os.WriteFile(baseAABJSON, stdout.Bytes(), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	a, stdout, stderr = newTestApp(t)
+	if code := run([]string{"size", "-kind", "aab", "-baseline", baseAABJSON, "-markdown", headAAB}, a); code != 0 {
+		t.Fatalf("head aab markdown exit = %d, want 0; stderr=%s", code, stderr)
+	}
+	if !strings.Contains(stdout.String(), "**Delta vs baseline**:") || !strings.Contains(stdout.String(), "+4.00 KiB (+25.00%)") {
+		t.Fatalf("expected aab delta in markdown:\n%s", stdout)
+	}
+
+	// Mismatched baseline kind fails cleanly with exit 1.
+	a, _, stderr = newTestApp(t)
+	if code := run([]string{"size", "-kind", "wasm", "-budget", wasmBudget, "-wasm", headWasm, "-baseline", baseAABJSON}, a); code != 1 {
+		t.Fatalf("mismatched wasm baseline kind exit = %d, want 1; stderr=%s", code, stderr)
+	}
+	a, _, stderr = newTestApp(t)
+	if code := run([]string{"size", "-kind", "apk", "-baseline", baseAABJSON, headAAB}, a); code != 1 {
+		t.Fatalf("mismatched mobile baseline kind exit = %d, want 1; stderr=%s", code, stderr)
+	}
+}

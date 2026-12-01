@@ -1,5 +1,6 @@
-// Package sqlstore is experimental: its API and documented formats may change in a minor release. See the API stability policy.
-// is a cloudsave.Store over database/sql, written once for SQLite and Postgres and opened through a driver package: sqlitestore (with the pure-Go modernc.org/sqlite driver) or pgstore (with github.com/jackc/pgx/v5). It imports no driver itself, so New works with any *sql.DB of a supported dialect.
+// Package sqlstore is experimental: its API and documented formats may change in a minor release; see https://nsgo.games/docs/stability/.
+//
+// Package sqlstore is a cloudsave.Store over database/sql, written once for SQLite and Postgres and opened through a driver package: sqlitestore (with the pure-Go modernc.org/sqlite driver) or pgstore (with github.com/jackc/pgx/v5). It imports no driver itself, so New works with any *sql.DB of a supported dialect.
 //
 // The schema is two tables, created by New when missing and versioned in cloudsave_schema:
 //   - cloudsave_slots: account_id and slot (the key), and the newest version's number, deleted flag, hash, size and created_at

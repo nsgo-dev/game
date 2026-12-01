@@ -1,5 +1,6 @@
-// Package sqlstore is experimental: its API and documented formats may change in a minor release. See the API stability policy.
-// persists self-hosted leaderboard records in SQLite or Postgres.
+// Package sqlstore is experimental: its API and documented formats may change in a minor release; see https://nsgo.games/docs/stability/.
+//
+// Package sqlstore persists self-hosted leaderboard records in SQLite or Postgres.
 package sqlstore
 
 import (

@@ -1,7 +1,8 @@
 //go:build !js && !wasip1
 
-// Package sqlitestore is experimental: its API and documented formats may change in a minor release. See the API stability policy.
-// keeps the self-hosted leaderboard's records in an SQLite file through the pure Go modernc.org/sqlite driver.
+// Package sqlitestore is experimental: its API and documented formats may change in a minor release; see https://nsgo.games/docs/stability/.
+//
+// Package sqlitestore keeps the self-hosted leaderboard's records in an SQLite file through the pure Go modernc.org/sqlite driver.
 package sqlitestore
 
 import (

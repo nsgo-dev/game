@@ -1,5 +1,6 @@
-// Package voxel is experimental: its API and documented formats may change in a minor release. See the API stability policy.
-// provides chunked 3D voxel worlds with greedy meshing,
+// Package voxel is experimental: its API and documented formats may change in a minor release; see https://nsgo.games/docs/stability/.
+//
+// Package voxel provides chunked 3D voxel worlds with greedy meshing,
 // cross-chunk face culling, incremental per-voxel sky and block light
 // propagation, incremental dirty-chunk remeshing, DDA voxel raycasting,
 // and deterministic versioned YAML persistence.
