@@ -395,6 +395,9 @@ func (m *Players) deactivateFallback(p *Player) {
 	if !p.fallbackActive {
 		return
 	}
+	if m.haptics != nil {
+		m.haptics.stopPlayerRumble(p)
+	}
 	restoreKeyboard := p.preFallbackKeyboard
 	restorePointer := p.preFallbackPointer
 	p.fallbackActive = false

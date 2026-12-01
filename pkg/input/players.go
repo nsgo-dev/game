@@ -248,6 +248,7 @@ func (m *Players) SetHaptics(h *Haptics) {
 	}
 	if m.haptics != nil && m.ownedHaptics {
 		m.haptics.StopRumble()
+		m.haptics.bindScope(nil)
 	}
 	m.haptics = h
 	m.ownedHaptics = false

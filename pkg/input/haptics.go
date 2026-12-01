@@ -3,7 +3,6 @@ package input
 import (
 	"bytes"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"math"
@@ -393,7 +392,7 @@ func (h *Haptics) Load(store core.Storage, key string) (bool, error) {
 	if strings.HasPrefix(trimmed, "{") {
 		enabled, scale, hasScale, err := decodeHapticsJSON(raw)
 		if err != nil {
-			return false, loaderr.Locate(err, key, []byte(raw), "save the setting again with Haptics.Save, or remove the key")
+			return false, loaderr.LocateJSON(err, key, []byte(raw), "save the setting again with Haptics.Save, or remove the key")
 		}
 		h.SetEnabled(enabled)
 		if hasScale {
@@ -433,7 +432,10 @@ func decodeHapticsJSON(raw string) (enabled bool, scale float32, hasScale bool, 
 	var extra any
 	if err := dec.Decode(&extra); err != io.EOF {
 		if err == nil {
-			return false, 0, false, errors.New("unexpected trailing data after haptics JSON object")
+			return false, 0, false, &loaderr.Error{
+				Problem:  "unexpected trailing data after haptics JSON object",
+				Expected: "a single JSON object",
+			}
 		}
 		return false, 0, false, err
 	}
@@ -643,6 +645,13 @@ func (h *Haptics) updateOwn(dt time.Duration) {
 	if !h.canEmit() {
 		h.stopOwnRumble()
 		return
+	}
+	if h.player != nil {
+		padID, hasPad := h.targetGamepad()
+		if (h.activePadOn && (!hasPad || padID != h.activePadID)) || (h.stepPhone && hasPad) {
+			h.stopOwnRumble()
+			return
+		}
 	}
 	if dt <= 0 {
 		return

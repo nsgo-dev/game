@@ -107,7 +107,9 @@ func TestHapticsLocalMultiplayerGamepadRumbleAndPhoneFallback(t *testing.T) {
 	if id, ok := h.For(p2).GamepadID(); ok {
 		t.Fatalf("P2 GamepadID = (%d, %v), want (0, false)", id, ok)
 	}
-	if h.For(p0) != h.For(p0) {
+	p0First := h.For(p0)
+	p0Second := h.For(p0)
+	if p0First != p0Second {
 		t.Fatal("Haptics.For did not return cached instance for same player")
 	}
 
@@ -538,19 +540,24 @@ func TestHapticsSaveLoadJSONAndLegacyBool(t *testing.T) {
 
 	// Invalid JSON objects return *loaderr.Error and leave h untouched.
 	badCases := []struct {
-		name  string
-		raw   string
-		field string
+		name   string
+		raw    string
+		field  string
+		indent bool
 	}{
-		{"unknown_field", `{"version":1,"enabled":true,"scale":0.5,"extra":1}`, "extra"},
-		{"bad_version", `{"version":2,"enabled":true,"scale":0.5}`, "version"},
-		{"missing_enabled", `{"version":1,"scale":0.5}`, ""},
-		{"scale_out_of_range", `{"version":1,"enabled":true,"scale":1.5}`, "scale"},
-		{"scale_negative", `{"version":1,"enabled":true,"scale":-0.1}`, "scale"},
+		{"unknown_field", `{"version":1,"enabled":true,"scale":0.5,"extra":1}`, "extra", true},
+		{"bad_version", `{"version":2,"enabled":true,"scale":0.5}`, "version", true},
+		{"missing_enabled", `{"version":1,"scale":0.5}`, "", true},
+		{"scale_out_of_range", `{"version":1,"enabled":true,"scale":1.5}`, "scale", true},
+		{"scale_negative", `{"version":1,"enabled":true,"scale":-0.1}`, "scale", true},
+		{"trailing_token", `{"version":1,"enabled":true,"scale":0.5} {}`, "", false},
 	}
 	for _, tc := range badCases {
 		t.Run(tc.name, func(t *testing.T) {
-			data := loaderrtest.Indent(tc.raw)
+			data := []byte(tc.raw)
+			if tc.indent {
+				data = loaderrtest.Indent(tc.raw)
+			}
 			badApp := nsgotest.Start(t, func(cx *core.Scope) core.Node { return core.View{} },
 				nsgotest.Storage(map[string]string{"haptics": string(data)}))
 			target := input.NewHaptics(nil)
@@ -569,6 +576,74 @@ func TestHapticsSaveLoadJSONAndLegacyBool(t *testing.T) {
 				loaderrtest.Expect(t, err, "haptics", 1)
 			}
 		})
+	}
+}
+
+func TestHapticsPlayerTargetChangeMidPatternStopsOldOutput(t *testing.T) {
+	var (
+		h      *input.Haptics
+		played []core.Haptic
+	)
+	players := input.NewPlayers(1)
+	players.AssignGamepad(0, 1)
+	players.SetDisconnectPolicy(input.DisconnectPolicy{
+		FallbackToKeyboardTouch: true,
+	})
+
+	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
+		players.WatchGamepads(cx)
+		h = input.NewHaptics(cx)
+		h.PulseInterval = 50 * time.Millisecond
+		h.OnHaptic = func(k core.Haptic) { played = append(played, k) }
+		return core.View{}
+	}, nsgotest.Environment(core.Environment{OS: core.OSIOS, Gamepads: true}))
+
+	app.ConnectGamepad(1, "Pad 1")
+	app.SetGamepadInfo(1, gamepad.FamilyXbox, 0, 0, true)
+
+	// Standalone h.For(p0) (not registered via SetHaptics): unassigning mid-pattern stops pad 1 on Update.
+	p0 := players.Player(0)
+	app.Post(func() {
+		players.Step()
+		h.For(p0).Rumble(0.8, 0.8, time.Second)
+		players.UnassignGamepad(0)
+		h.Update(16 * time.Millisecond)
+	})
+	app.Settle()
+
+	if last, ok := app.LastGamepadRumble(1); !ok || !last.Stopped {
+		t.Fatalf("unassigning pad mid-pattern did not stop pad 1: (%+v, %v)", last, ok)
+	}
+	if h.For(p0).Rumbling() {
+		t.Fatal("expected player haptics to stop rumbling after pad unassignment")
+	}
+	if len(played) != 0 {
+		t.Fatalf("unexpected phone haptics while pad was active: %v", played)
+	}
+
+	// Reassign pad 1, disconnect into fallback, start a long phone rumble, then reconnect: phone rumble stops.
+	app.Post(func() {
+		players.AssignGamepad(0, 1)
+		players.Step()
+	})
+	app.Settle()
+	app.DisconnectGamepad(1)
+	app.Post(func() {
+		players.Step()
+		players.Player(0).Haptics().Rumble(0.9, 0.9, time.Second)
+	})
+	app.Settle()
+	if !players.Player(0).Haptics().Rumbling() {
+		t.Fatal("expected fallback phone rumble to start")
+	}
+	app.ConnectGamepad(1, "Pad 1")
+	app.SetGamepadInfo(1, gamepad.FamilyXbox, 0, 0, true)
+	app.Post(func() {
+		players.Step()
+	})
+	app.Settle()
+	if players.Player(0).Haptics().Rumbling() {
+		t.Fatal("reconnecting pad did not stop active fallback phone rumble")
 	}
 }
 
