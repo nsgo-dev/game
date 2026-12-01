@@ -34,15 +34,16 @@ type Atlas struct {
 	decodedSrc []byte
 	decodedVer uint64
 
-	// offscreen, when set by DynamicAtlas, keeps Image synchronized with the page's retained OffscreenImage.
-	offscreen *core.OffscreenImage
+	// refreshImage, when set by DynamicAtlas, keeps Image synchronized with the page's retained OffscreenImage
+	// without referencing (*core.OffscreenImage).Source from Batch.Draw when DynamicAtlas is unused.
+	refreshImage func() core.ImageSource
 }
 
 // imageSource returns a's current ImageSource, refreshing it from a's retained
 // offscreen page when a is backed by a DynamicAtlas.
 func (a *Atlas) imageSource() core.ImageSource {
-	if a.offscreen != nil {
-		src := a.offscreen.Source()
+	if a.refreshImage != nil {
+		src := a.refreshImage()
 		a.Image = src
 		return src
 	}

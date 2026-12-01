@@ -6,6 +6,7 @@ import (
 	"image"
 	"image/color"
 	"image/png"
+	"math"
 	"reflect"
 	"testing"
 
@@ -672,6 +673,156 @@ func TestDynamicAtlasClearReleaseAndScopeDispose(t *testing.T) {
 		child.Dispose()
 		if len(subRec.pages) != 0 || da.PageCount() != 0 {
 			t.Fatalf("after child.Dispose(): tracked=%d pages=%d, want 0", len(subRec.pages), da.PageCount())
+		}
+		return core.View{}
+	})
+}
+
+func TestDynamicAtlasEdgeCasesAndOverflowSafety(t *testing.T) {
+	// Nil receiver must be safe on every method.
+	var nilAtlas *sprite.DynamicAtlas
+	if _, ok := nilAtlas.Add("a", core.ImageSource{}); ok {
+		t.Fatal("nil Add = true, want false")
+	}
+	if _, ok := nilAtlas.AddImage("a", makePatternRGBA(8, 8, 1)); ok {
+		t.Fatal("nil AddImage = true, want false")
+	}
+	if nilAtlas.Remove("a") {
+		t.Fatal("nil Remove = true, want false")
+	}
+	if _, ok := nilAtlas.Frame("a"); ok {
+		t.Fatal("nil Frame = true, want false")
+	}
+	if p, ok := nilAtlas.PageOf("a"); ok || p != -1 {
+		t.Fatalf("nil PageOf = (%d, %v), want (-1, false)", p, ok)
+	}
+	if nilAtlas.Atlas(0) != nil || nilAtlas.PageCount() != 0 || nilAtlas.Len() != 0 || nilAtlas.MemoryBytes() != 0 {
+		t.Fatal("nil inspection methods returned non-zero values")
+	}
+	nilAtlas.Clear()
+	nilAtlas.Release()
+
+	// Huge Extrude / Padding must never overflow int arithmetic.
+	hugeExtrude := sprite.NewDynamicAtlas(nil, sprite.DynamicAtlasOptions{
+		PageSize: 64,
+		MaxFrame: 64,
+		Extrude:  math.MaxInt/2 + 1,
+	})
+	if _, ok := hugeExtrude.AddImage("x", makePatternRGBA(8, 8, 1)); ok {
+		t.Fatal("expected huge Extrude to refuse cleanly without overflow")
+	}
+	hugePadding := sprite.NewDynamicAtlas(nil, sprite.DynamicAtlasOptions{
+		PageSize: 64,
+		MaxFrame: 64,
+		Padding:  math.MaxInt,
+	})
+	if _, ok := hugePadding.AddImage("x", makePatternRGBA(8, 8, 1)); ok {
+		t.Fatal("expected huge Padding to refuse cleanly without overflow")
+	}
+
+	// Non-finite, negative, underflowing, and float32-overflowing scales fall back cleanly to 1.
+	for _, sc := range []float64{-2, 0, math.NaN(), math.Inf(1), math.Inf(-1), 1e40, 1e-50} {
+		rec := &recordingMemoryReporter{}
+		da := sprite.NewDynamicAtlas(nil, sprite.DynamicAtlasOptions{
+			PageSize: 32,
+			MaxFrame: 32,
+			Scale:    sc,
+			Memory:   rec,
+		})
+		if _, ok := da.AddImage("k", makePatternRGBA(16, 16, 1)); !ok {
+			t.Fatalf("Scale=%v: AddImage failed", sc)
+		}
+		wantBytes := int64(32 * 32 * 4)
+		if da.MemoryBytes() != wantBytes {
+			t.Fatalf("Scale=%v: MemoryBytes = %d, want %d", sc, da.MemoryBytes(), wantBytes)
+		}
+	}
+
+	// Scale == 2 tracks 2x backing bytes accurately.
+	rec2x := &recordingMemoryReporter{}
+	da2x := sprite.NewDynamicAtlas(nil, sprite.DynamicAtlasOptions{
+		PageSize: 32,
+		MaxFrame: 32,
+		Scale:    2,
+		Memory:   rec2x,
+	})
+	if _, ok := da2x.AddImage("k", makePatternRGBA(16, 16, 1)); !ok {
+		t.Fatal("Scale=2 AddImage failed")
+	}
+	if want := int64(64 * 64 * 4); da2x.MemoryBytes() != want {
+		t.Fatalf("Scale=2 MemoryBytes = %d, want %d", da2x.MemoryBytes(), want)
+	}
+
+	// Non-finite ImageSource.Size values are refused cleanly.
+	da := sprite.NewDynamicAtlas(nil, sprite.DynamicAtlasOptions{PageSize: 64, MaxFrame: 64})
+	for _, sz := range []core.Size{
+		{Width: core.Points(math.NaN()), Height: 16},
+		{Width: 16, Height: core.Points(math.Inf(1))},
+		{Width: core.Points(math.Inf(1)), Height: core.Points(math.Inf(1))},
+	} {
+		if _, ok := da.Add("bad-uri", core.ImageSource{URI: "asset:x.png", Size: sz}); ok {
+			t.Fatalf("Add with non-finite URI size %+v = true, want false", sz)
+		}
+		if _, ok := da.Add("bad-px", core.ImageSource{Pixels: makePatternRGBA(8, 8, 1), Size: sz}); ok {
+			t.Fatalf("Add with non-finite Pixels size %+v = true, want false", sz)
+		}
+	}
+
+	// Replacing a full-page entry with a different size (MaxPages==0) reuses page 0 without allocating page 1.
+	reuse := sprite.NewDynamicAtlas(nil, sprite.DynamicAtlasOptions{PageSize: 64, MaxFrame: 64})
+	if _, ok := reuse.AddImage("hero", makePatternRGBA(64, 64, 1)); !ok {
+		t.Fatal("initial AddImage(hero) failed")
+	}
+	if _, ok := reuse.AddImage("hero", makePatternRGBA(48, 48, 2)); !ok {
+		t.Fatal("replacement AddImage(hero) failed")
+	}
+	if reuse.PageCount() != 1 || reuse.Len() != 1 {
+		t.Fatalf("after full-page replacement: pages=%d len=%d, want 1 and 1", reuse.PageCount(), reuse.Len())
+	}
+
+	// Non-zero image.Bounds().Min with Extrude > 1 copies pixels and extrudes all 4 edges + 4 corners accurately.
+	nsgotest.Start(t, func(cx *core.Scope) core.Node {
+		sub := image.NewRGBA(image.Rect(10, 20, 14, 24))
+		tl := color.RGBA{R: 255, G: 0, B: 0, A: 255}
+		tr := color.RGBA{R: 0, G: 255, B: 0, A: 255}
+		bl := color.RGBA{R: 0, G: 0, B: 255, A: 255}
+		br := color.RGBA{R: 255, G: 255, B: 0, A: 255}
+		for y := 20; y < 24; y++ {
+			for x := 10; x < 14; x++ {
+				sub.SetRGBA(x, y, color.RGBA{R: 120, G: 120, B: 120, A: 255})
+			}
+		}
+		sub.SetRGBA(10, 20, tl)
+		sub.SetRGBA(13, 20, tr)
+		sub.SetRGBA(10, 23, bl)
+		sub.SetRGBA(13, 23, br)
+
+		pages := sprite.NewDynamicAtlas(cx, sprite.DynamicAtlasOptions{
+			PageSize: 32,
+			MaxFrame: 32,
+			Extrude:  2,
+		})
+		f, ok := pages.AddImage("sub", sub)
+		if !ok {
+			t.Fatal("AddImage(sub) failed")
+		}
+		if f.X != 2 || f.Y != 2 || f.W != 4 || f.H != 4 {
+			t.Fatalf("sub frame = %+v, want (2,2,4,4)", f)
+		}
+		pageDraw := &core.Drawing{}
+		pageDraw.DrawImage(pages.Atlas(0).Image, 0, 0)
+		img := gametest.RenderOps(32, 32, pageDraw)
+		if got := img.RGBAAt(0, 0); got != tl {
+			t.Fatalf("TL extrude(2) = %v, want %v", got, tl)
+		}
+		if got := img.RGBAAt(7, 0); got != tr {
+			t.Fatalf("TR extrude(2) = %v, want %v", got, tr)
+		}
+		if got := img.RGBAAt(0, 7); got != bl {
+			t.Fatalf("BL extrude(2) = %v, want %v", got, bl)
+		}
+		if got := img.RGBAAt(7, 7); got != br {
+			t.Fatalf("BR extrude(2) = %v, want %v", got, br)
 		}
 		return core.View{}
 	})

@@ -114,16 +114,29 @@ func NewDynamicAtlas(cx *core.Scope, opts DynamicAtlasOptions) *DynamicAtlas {
 	padding := max(opts.Padding, 0)
 	extrude := max(opts.Extrude, 0)
 	scale := opts.Scale
-	if !(scale > 0) || math.IsInf(scale, 0) {
+	if s32 := float32(scale); !(s32 > 0) || math.IsInf(float64(s32), 0) {
 		scale = 1
+	} else {
+		scale = float64(s32)
 	}
 	maxPages := max(opts.MaxPages, 0)
 	group := opts.MemoryGroup
 	if group == "" {
 		group = defaultDynamicMemoryGroup
 	}
-	backingSize := max(int(math.Ceil(float64(pageSize)*scale)), 1)
-	pageBytes := int64(backingSize) * int64(backingSize) * 4
+	backingF := math.Ceil(float64(core.Points(pageSize)) * scale)
+	var backingSize int
+	if !(backingF >= 1) || backingF > float64(math.MaxInt) {
+		backingSize = max(pageSize, 1)
+	} else {
+		backingSize = int(backingF)
+	}
+	var pageBytes int64
+	if int64(backingSize) <= math.MaxInt64/4 && int64(backingSize) <= (math.MaxInt64/4)/int64(backingSize) {
+		pageBytes = int64(backingSize) * int64(backingSize) * 4
+	} else {
+		pageBytes = math.MaxInt64
+	}
 
 	d := &DynamicAtlas{
 		id:          nextDynamicAtlasID.Add(1),
@@ -300,9 +313,17 @@ func (d *DynamicAtlas) Release() {
 		p.entries = nil
 		clear(p.atlas.Frames)
 		p.atlas.Image = core.ImageSource{}
-		p.atlas.offscreen = nil
+		p.atlas.refreshImage = nil
 	}
 	d.pages = nil
+}
+
+func positiveFiniteCeil(v core.Points) (int, bool) {
+	f := float64(v)
+	if !(f > 0) || math.IsInf(f, 0) || f > float64(math.MaxInt) {
+		return 0, false
+	}
+	return int(math.Ceil(f)), true
 }
 
 func (d *DynamicAtlas) canFitDimensions(w, h int) bool {
@@ -312,13 +333,23 @@ func (d *DynamicAtlas) canFitDimensions(w, h int) bool {
 	if w > d.maxFrame || h > d.maxFrame {
 		return false
 	}
-	if w+2*d.extrude > d.pageSize || h+2*d.extrude > d.pageSize {
+	if d.extrude > d.pageSize/2 {
+		return false
+	}
+	if w > d.pageSize-2*d.extrude || h > d.pageSize-2*d.extrude {
+		return false
+	}
+	if d.padding > math.MaxInt-d.pageSize {
 		return false
 	}
 	return true
 }
 
 func (d *DynamicAtlas) prepareSource(src core.ImageSource) (w, h int, prepared core.ImageSource, baked bool, ok bool) {
+	if math.IsNaN(float64(src.Size.Width)) || math.IsNaN(float64(src.Size.Height)) ||
+		math.IsInf(float64(src.Size.Width), 0) || math.IsInf(float64(src.Size.Height), 0) {
+		return 0, 0, core.ImageSource{}, false, false
+	}
 	switch {
 	case src.Pixels != nil:
 		b := src.Pixels.Bounds()
@@ -328,9 +359,10 @@ func (d *DynamicAtlas) prepareSource(src core.ImageSource) (w, h int, prepared c
 		}
 		if src.Size.Width > 0 && src.Size.Height > 0 &&
 			(float32(pw) != float32(src.Size.Width) || float32(ph) != float32(src.Size.Height)) {
-			w = int(math.Ceil(float64(src.Size.Width)))
-			h = int(math.Ceil(float64(src.Size.Height)))
-			if !d.canFitDimensions(w, h) {
+			var okW, okH bool
+			w, okW = positiveFiniteCeil(src.Size.Width)
+			h, okH = positiveFiniteCeil(src.Size.Height)
+			if !okW || !okH || !d.canFitDimensions(w, h) {
 				return 0, 0, core.ImageSource{}, false, false
 			}
 			rgba := copyPremulExtruded(src.Pixels, 0)
@@ -356,8 +388,12 @@ func (d *DynamicAtlas) prepareSource(src core.ImageSource) (w, h int, prepared c
 
 	case len(src.Data) > 0:
 		if src.Size.Width > 0 && src.Size.Height > 0 {
-			w = int(math.Ceil(float64(src.Size.Width)))
-			h = int(math.Ceil(float64(src.Size.Height)))
+			var okW, okH bool
+			w, okW = positiveFiniteCeil(src.Size.Width)
+			h, okH = positiveFiniteCeil(src.Size.Height)
+			if !okW || !okH {
+				return 0, 0, core.ImageSource{}, false, false
+			}
 		} else {
 			cfg, _, err := image.DecodeConfig(bytes.NewReader(src.Data))
 			if err != nil {
@@ -382,20 +418,19 @@ func (d *DynamicAtlas) prepareSource(src core.ImageSource) (w, h int, prepared c
 		if sz.Width <= 0 || sz.Height <= 0 {
 			sz = src.Offscreen.Size
 		}
-		w = int(math.Ceil(float64(sz.Width)))
-		h = int(math.Ceil(float64(sz.Height)))
-		if !d.canFitDimensions(w, h) {
+		var okW, okH bool
+		w, okW = positiveFiniteCeil(sz.Width)
+		h, okH = positiveFiniteCeil(sz.Height)
+		if !okW || !okH || !d.canFitDimensions(w, h) {
 			return 0, 0, core.ImageSource{}, false, false
 		}
 		return w, h, src, false, true
 
 	case src.URI != "":
-		if src.Size.Width <= 0 || src.Size.Height <= 0 {
-			return 0, 0, core.ImageSource{}, false, false
-		}
-		w = int(math.Ceil(float64(src.Size.Width)))
-		h = int(math.Ceil(float64(src.Size.Height)))
-		if !d.canFitDimensions(w, h) {
+		var okW, okH bool
+		w, okW = positiveFiniteCeil(src.Size.Width)
+		h, okH = positiveFiniteCeil(src.Size.Height)
+		if !okW || !okH || !d.canFitDimensions(w, h) {
 			return 0, 0, core.ImageSource{}, false, false
 		}
 		return w, h, src, false, true
@@ -435,8 +470,9 @@ func (d *DynamicAtlas) insertPrepared(name string, w, h int, src core.ImageSourc
 		oldEntry = existing
 	}
 
-	if chosen == nil && oldEntry != nil && d.maxPages > 0 && len(d.pages) >= d.maxPages {
-		// Temporarily test if freeing oldEntry makes room on its own page without violating MaxPages.
+	if chosen == nil && oldEntry != nil {
+		// Temporarily test if freeing oldEntry makes room on its own page before allocating a new page
+		// (or failing under MaxPages).
 		oldPage := d.pages[oldEntry.page]
 		savedShelves := cloneShelves(oldPage.packer.shelves)
 		savedNextY := oldPage.packer.nextY
@@ -453,7 +489,6 @@ func (d *DynamicAtlas) insertPrepared(name string, w, h int, src core.ImageSourc
 		} else {
 			oldPage.packer.shelves = savedShelves
 			oldPage.packer.nextY = savedNextY
-			return Frame{}, false
 		}
 	}
 
@@ -529,7 +564,7 @@ func (d *DynamicAtlas) newPage() *dynamicPage {
 		d.cx.Run(func() {
 			p.offscreen = d.cx.NewOffscreenImage(size, d.scale, p.draw)
 		})
-		p.atlas.offscreen = p.offscreen
+		p.atlas.refreshImage = p.offscreen.Source
 	}
 	d.pages = append(d.pages, p)
 	if d.memory != nil {
@@ -719,7 +754,7 @@ func (p *shelfPacker) alloc(reqW, reqH int) (x, y int, ok bool) {
 			continue
 		}
 		waste := s.height - reqH
-		if s.height <= reqH*2 && waste < bestTightWaste {
+		if waste <= reqH && waste < bestTightWaste {
 			bestTightIdx, bestTightSpan, bestTightWaste = i, spanIdx, waste
 		}
 		if waste < bestAnyWaste {
