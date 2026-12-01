@@ -36,6 +36,7 @@ import (
 	"github.com/nsgo-dev/game/pkg/project"
 	"github.com/nsgo-dev/game/pkg/render3d"
 	"github.com/nsgo-dev/game/pkg/sceneformat"
+	"github.com/nsgo-dev/game/pkg/spawn"
 	"github.com/nsgo-dev/game/pkg/tilemap"
 	"github.com/nsgo-dev/game/pkg/tooling/playtest"
 	"github.com/nsgo-dev/game/pkg/tooling/templatemeta"
@@ -419,6 +420,13 @@ var formats = []format{
 		typ:     reflect.TypeFor[flow.VarsDoc](),
 		pkg:     "flow",
 		version: flow.VarsFormatVersion,
+	},
+	{
+		url:     spawn.SchemaURL,
+		title:   "NSGo game spawn schedule (version 1)",
+		typ:     reflect.TypeFor[spawn.Document](),
+		pkg:     "spawn",
+		version: spawn.CurrentVersion,
 	},
 }
 

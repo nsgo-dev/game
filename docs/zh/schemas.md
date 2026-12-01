@@ -39,6 +39,7 @@ import "github.com/nsgo-dev/game/pkg/jsonschema"
 | 模组清单，版本 1 | `https://nsgo.games/schemas/mod.v1.json` | 模组目录根部的 `mod.yaml`（版本 1），由 `modding.ParseManifest` 读取（见 [modding](modding.md)） |
 | 模组清单，版本 2 | `https://nsgo.games/schemas/mod.v2.json` | `mod.yaml`（版本 2，支持可选依赖、冲突声明、平台过滤与内容叠加），由 `modding.ParseManifest` 读取（见 [modding](modding.md)） |
 | 本地提醒，版本 1 | `https://nsgo.games/schemas/reminders.v1.json` | `reminders.yaml`，由 `liveops.ParseReminders` 和 `liveops.LoadRemindersFS` 读取（见 [liveops](liveops.md#本地提醒)） |
+| 刷怪计划表，版本 1 | `https://nsgo.games/schemas/spawn.v1.json` | `*.spawn.yaml`，由 `spawn.Parse` 和 `spawn.LoadFS` 读取，并由 `game check` 检查（见 [spawn](spawn.md)） |
 | 数据表 | 用 `datatable.Schema[T]` 按行类型生成 | `*.yaml`，由 `datatable.LoadYAML` 读取 |
 
 其余格式在各自的 YAML 加载器落地时补上 Schema：模组清单（#474）、项目文件（#488）、共享资源（#485）、骨骼绑定（#475）和本地化表（#473）。

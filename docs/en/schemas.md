@@ -39,6 +39,7 @@ import "github.com/nsgo-dev/game/pkg/jsonschema"
 | Mod manifest, version 1 | `https://nsgo.games/schemas/mod.v1.json` | `mod.yaml` (version 1) at the root of a mod's directory, read by `modding.ParseManifest` ([modding](modding.md)) |
 | Mod manifest, version 2 | `https://nsgo.games/schemas/mod.v2.json` | `mod.yaml` (version 2 with optional dependencies, conflicts, platforms and content overlay), read by `modding.ParseManifest` ([modding](modding.md)) |
 | Local reminders, version 1 | `https://nsgo.games/schemas/reminders.v1.json` | `reminders.yaml`, read by `liveops.ParseReminders` and `liveops.LoadRemindersFS` ([liveops](liveops.md#local-reminders)) |
+| Spawn schedule, version 1 | `https://nsgo.games/schemas/spawn.v1.json` | `*.spawn.yaml`, read by `spawn.Parse` and `spawn.LoadFS`, checked by `game check` ([spawn](spawn.md)) |
 | Data table | generated per row type with `datatable.Schema[T]` | `*.yaml`, read by `datatable.LoadYAML` |
 
 The other formats get their schemas as their YAML loaders land: mod manifests (#474), the project file (#488), shared resources (#485), skeletal rigs (#475) and localization tables (#473).

@@ -1,37 +1,40 @@
-# Agent Note: Deterministic spawn director core
+# Agent Note: Deterministic spawn director core, curves, shapes and template adoption
 
 Status: implemented
 
 ## Problem
 
-Each shooter template owns a different wave format and spawn loop. Designers cannot reuse schedules, and spawns outside the camera or live-enemy caps are implemented inconsistently.
+Each shooter and tower-defense template owned a different wave format and spawn loop (`towerdefense2d`, `fps3d`, `shmup2d`, and hardcoded formulas in `examples/starburst`). Designers could not reuse schedules across genres, the editor and `game check` had no schema for spawn files, endless modes lacked keyframed rate/mix/cap curves and per-kind budgets, and off-camera placement or live-enemy caps were reimplemented inconsistently.
 
 ## Decision
 
-`pkg/spawn` defines a strict versioned YAML `Document` of timed waves and groups. `Director.Step` advances elapsed time, emits deterministic `Spawn` values through a supplied `random.Stream`, enforces `maxLive`, and leaves entity creation to the game. `RingPosition` places events outside a view rectangle, and `State` captures elapsed time, group progress, live count and random state for saves and replays.
+`pkg/spawn` defines a strict versioned YAML `Document` (`version: 1`, published schema `https://nsgo.games/schemas/spawn.v1.json`) supporting:
 
-The first version capped only the spawns of one step, so a game that did not call `SetLive` every frame exceeded `maxLive` over a few steps; a group with no `interval` spawned one enemy instead of `count`; the ring radius was half the view's diagonal around `target`, which lands inside the view whenever `target` is off center; and `Validate` let NaN and infinite times through. Now `Step` adds each emitted spawn to the live count and the game lowers it with `SetLive` as enemies die, a group without an interval spawns its whole count at once, the radius is the distance from `target` to the view's farthest corner plus `ringRadius`, and `Parse` refuses non-finite values and trailing documents with `*loaderr.Error` paths. `Spawn.Wave` is the wave's index in the file, not in start-time order.
-
-`Director.SetMaxLive` replaces the document's `maxLive` at run time, and `MaxLive` reports the cap a step applies; `0` restores the document's value. Survivors-likes grow the cap with difficulty, and before this they had to fake a lower cap by reporting `SetLive(maxLive - room)`, which breaks `Live` as a count of real enemies. Like `MaxPerStep`, the override is runtime configuration and stays out of `State`, so the replay snapshot format is unchanged and a game restoring a snapshot sets it again.
+- **Named geometry and `spawnAt` shapes**: top-level `points` and `paths`, and `SpawnAt` specs with `kind: ring | point | path | rectEdge` (`RingPosition` and `RectEdgePosition`). Inline `point` entries accept an optional `step` offset per spawn in a group for formation lines without custom code. Setting both `ringRadius > 0` and `spawnAt` is refused.
+- **Waves with clear conditions and reward hooks**: each `Wave` supports `at`, `clear` (`timed`, `allDead`, `called`), `duration` (timed waves only), `reward`, and `groups` with `delay`, `interval`, and `spawnAt`. `Director` tracks per-wave live counts (`SetWaveLive`, `SetLive(0)`), player-called waves (`CallWave`, `NextCalledWave`, `Spawning`, `WaveSpawning`), sequential countdown/intermission queries (`NextWaveIn`, `WaveActive`, `WaveCleared`, `AllWavesCleared`), and once-per-wave clear rewards (`DrainRewards`, `AppendRewards`).
+- **Keyframed endless curves and budgets**: `Curve` defines piecewise-linear `rate(t)`, `mix(t)`, and optional `maxLive(t)` over strictly increasing `keyframes`, plus optional curve-level `maxLive` and per-kind `budgets` (`SetLiveKind`, `LiveKind`). `Director` integrates `rate(t)` analytically and solves the closed-form quadratic inverse `spawnTime(s)` for each spawn index using `internal/detmath` FMA-free arithmetic, so stepping at 30 Hz and 60 Hz with the same seed and inputs emits identical `Spawn` events with zero heap allocations per `AppendStep`.
+- **Runtime overrides and replay state**: `Director.SetMaxLive` and `Director.SetMaxPerStep` remain runtime configuration outside `Director.State`; `SkipDue` drops backlogs across both waves and curves; `State` / `SetState` serialize full wave, curve, per-kind live, reward, and `random.State` snapshots with `omitempty` fields for backward compatibility.
+- **Tooling and conformance**: `tools/gameschema` publishes `website/public/schemas/spawn.v1.json`; `pkg/tooling/assetcheck` validates `*.spawn.yaml` / `*.spawn.yml` in `game check`; and `pkg/spawn` runs `internal/formattest` and `internal/loaderrtest` conformance suites registered in `docs/{en,zh}/formats.md`. Template migrations (`towerdefense2d`, `fps3d`, `shmup2d`) land in a follow-up PR once this API is on `main` and `go.mod.tmpl` can pin the commit, because `.github/workflows/test.yml` builds every template with `GOWORK=off` against its pinned `github.com/nsgo-dev/game` version.
 
 ## Alternatives considered
 
-### Move one template's wave type into the package
+### Step-by-step accumulator integration for curves (`acc += rate(elapsed) * dt`)
 
-That would preserve only one game's fields and force other genres to adapt around it. A small generic schedule keeps the director independent of entity or rendering packages.
+Integrating rate incrementally each step is simpler, but evaluating `rate` and `mix` at step boundaries causes 30 Hz and 60 Hz runs to sample different midpoints, drift across ramps, and diverge in RNG draw order. Exact analytical integration of the piecewise-linear curve with closed-form spawn-time inversion guarantees rate-independent determinism across 30 Hz and 60 Hz.
 
-### Let the director create entities
+### Separate `SetLiveKind` vs. total-only per-kind budget
 
-Entity ownership differs across scene, ECS and plain-struct games. Emitting plain events preserves that boundary and keeps scheduling deterministic.
+Interpreting `Curve.Budgets` purely as a lifetime spawn count would prevent survivors-likes from keeping at most N elite enemies alive at once; interpreting it purely as requiring external callbacks would fail if a game never updates per-kind counts. Incrementing `liveKind` on emit and letting games report deaths via `SetLiveKind` (and zeroing on `SetLive(0)`) serves both cases with one zero-allocation array.
 
-### Count only the game's SetLive reports toward the cap
+### Migrate `towerdefense2d`, `fps3d`, and `shmup2d` in the same PR as the new `pkg/spawn` API
 
-That keeps `Live` equal to the game's own count, but a game that reports only when enemies die, or once a second, would get more than `maxLive` enemies. Counting emitted spawns makes the cap hold with any reporting rate.
+`.github/workflows/test.yml` tests every template with `GOWORK=off` against the `github.com/nsgo-dev/game` version pinned in `go.mod.tmpl`. Importing new `pkg/spawn` symbols (`ClearCalled`, `ClearAllDead`, `CallWave`, `SpawnAt`, `LoadFS`, `AllWavesCleared`, `NextWaveIn`, `AppendRewards`) in `template/*/template` before those symbols exist in a published commit on `main` fails that CI job. Migrating the templates once this PR lands and pinning `go.mod.tmpl` to the resulting commit keeps CI green.
 
-### Put the live cap in State
+### Let the director create entities or put runtime caps in `State`
 
-That would restore an overridden cap with a snapshot, but it changes the saved format for every game and mixes configuration into replay state. The game already knows its difficulty when it restores, so it can set the cap again, the same contract `MaxPerStep` has.
+Entity ownership differs across scene, ECS, and plain-struct games, so emitting plain `Spawn` events preserves the boundary. Runtime overrides (`SetMaxLive`, `SetMaxPerStep`) stay out of `State` so replay snapshots stay decoupled from difficulty/performance tuning.
 
 ## Consequences
 
-Shooters and survivors-like games can share deterministic scheduling and cap logic. Curves, spawn shape catalogs, rewards and migration of existing templates remain follow-up integrations for the broader issue.
+- **Benefits**: Tower defense, 3D arena shooters, shmups, and survivors-like games share one strict, schema-validated, canonical YAML format and one zero-allocation, FMA-free, 30/60 Hz deterministic director. `game check` catches spawn file typos with line numbers before runtime.
+- **Costs**: `Director.State` grew optional fields (`omitempty`) to preserve mid-run curve, called-wave, and reward state, and template adoption requires a follow-up pin bump PR once these symbols are published on `main`.

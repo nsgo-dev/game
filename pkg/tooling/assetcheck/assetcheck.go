@@ -101,6 +101,8 @@ type Report struct {
 	Schedules int
 	// WireSchemas counts the netplay wire schema files (*.wire.yaml / *.wire.yml) that were checked.
 	WireSchemas int
+	// Spawns counts the spawn schedule files (*.spawn.yaml / *.spawn.yml) that were checked.
+	Spawns int
 	// Dialogues counts the Yarn Spinner dialogue scripts (*.yarn) that were checked.
 	Dialogues int
 	// Connections counts the scene connections encountered in checked scenes.
@@ -149,7 +151,7 @@ func CheckWith(fsys fs.FS, opts Options) (*Report, error) {
 		tagsByRoot:      make(map[string]*projectTags),
 		schedulesByRoot: make(map[string]*projectSchedules),
 	}
-	var scenes, cutscenes, screens, statesFiles, soundFiles, varsFiles, tagsFiles, scheduleFiles, wireFiles, yarnFiles, gridMaps, terrains, foliages, tiledMaps, tilesets, yamlTilesets, ldtks, jsons, otherYAMLs, gameYAMLs []string
+	var scenes, cutscenes, screens, statesFiles, soundFiles, varsFiles, tagsFiles, scheduleFiles, wireFiles, spawnFiles, yarnFiles, gridMaps, terrains, foliages, tiledMaps, tilesets, yamlTilesets, ldtks, jsons, otherYAMLs, gameYAMLs []string
 	err := fs.WalkDir(fsys, ".", func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
 			if p == "." {
@@ -186,6 +188,8 @@ func CheckWith(fsys fs.FS, opts Options) (*Report, error) {
 			scheduleFiles = append(scheduleFiles, p)
 		case strings.HasSuffix(name, ".wire.yaml"), strings.HasSuffix(name, ".wire.yml"):
 			wireFiles = append(wireFiles, p)
+		case strings.HasSuffix(name, ".spawn.yaml"), strings.HasSuffix(name, ".spawn.yml"):
+			spawnFiles = append(spawnFiles, p)
 		case strings.HasSuffix(name, ".yarn"):
 			yarnFiles = append(yarnFiles, p)
 		case strings.HasSuffix(name, ".gridmap.yaml"), strings.HasSuffix(name, ".gridmap.yml"):
@@ -277,6 +281,9 @@ func CheckWith(fsys fs.FS, opts Options) (*Report, error) {
 	}
 	if len(wireFiles) > 0 {
 		c.checkWireFiles(wireFiles)
+	}
+	for _, p := range spawnFiles {
+		c.checkSpawnFile(p)
 	}
 	for _, p := range yarnFiles {
 		c.checkYarn(p)
@@ -619,6 +626,9 @@ func (r *Report) Summary() string {
 	}
 	if r.WireSchemas > 0 {
 		counts += ", " + plural(r.WireSchemas, "wire schema", "wire schemas")
+	}
+	if r.Spawns > 0 {
+		counts += ", " + plural(r.Spawns, "spawn schedule", "spawn schedules")
 	}
 	if r.Dialogues > 0 {
 		counts += ", " + plural(r.Dialogues, "dialogue", "dialogues")

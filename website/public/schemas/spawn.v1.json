@@ -1,0 +1,328 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://nsgo.games/schemas/spawn.v1.json",
+  "title": "NSGo game spawn schedule (version 1)",
+  "description": "Document defines named spawn points and paths, waves, endless curves, and the default live-enemy cap.",
+  "type": "object",
+  "properties": {
+    "version": {
+      "description": "Version is the schema version; it must equal CurrentVersion (1).",
+      "type": "integer",
+      "const": 1
+    },
+    "maxLive": {
+      "description": "MaxLive is the default maximum number of live enemies allowed at once, 1 or more.",
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 9223372036854776000
+    },
+    "points": {
+      "description": "Points declares named 2D spawn points referenced by SpawnAt specs with kind \"point\".",
+      "type": "object",
+      "additionalProperties": {
+        "$ref": "#/definitions/Vec2"
+      }
+    },
+    "paths": {
+      "description": "Paths declares named waypoint lists whose first point is used by SpawnAt specs with kind \"path\".",
+      "type": "object",
+      "additionalProperties": {
+        "type": "array",
+        "items": {
+          "$ref": "#/definitions/Vec2"
+        }
+      }
+    },
+    "waves": {
+      "description": "Waves are timed, sequential (allDead), or player-called enemy waves.",
+      "type": "array",
+      "items": {
+        "$ref": "#/definitions/Wave"
+      }
+    },
+    "curves": {
+      "description": "Curves are time-based spawn streams for endless and survivors-like modes.",
+      "type": "array",
+      "items": {
+        "$ref": "#/definitions/Curve"
+      }
+    }
+  },
+  "required": [
+    "version",
+    "maxLive"
+  ],
+  "additionalProperties": false,
+  "definitions": {
+    "Curve": {
+      "description": "Curve is a time-based spawn stream driven by keyframed spawn rates, enemy mixes, and optional live-cap curves.",
+      "type": "object",
+      "properties": {
+        "name": {
+          "description": "Name optionally identifies the curve.",
+          "type": "string"
+        },
+        "maxLive": {
+          "description": "MaxLive optionally overrides Document.MaxLive for this curve when keyframes do not set MaxLive.",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9223372036854776000
+        },
+        "budgets": {
+          "description": "Budgets optionally caps the tracked live count per enemy kind for this curve.",
+          "type": "object",
+          "additionalProperties": {
+            "type": "integer",
+            "minimum": -9223372036854776000,
+            "maximum": 9223372036854776000
+          }
+        },
+        "ringRadius": {
+          "description": "RingRadius places spawns this far beyond the view rectangle when SpawnAt is omitted.",
+          "type": "number",
+          "minimum": 0
+        },
+        "spawnAt": {
+          "description": "SpawnAt overrides the placement geometry for this curve; when omitted, a ring around target with RingRadius is used.",
+          "allOf": [
+            {
+              "$ref": "#/definitions/SpawnAt"
+            }
+          ]
+        },
+        "keyframes": {
+          "description": "Keyframes define the curve's spawn rate, enemy mix weights, and optional live cap in strictly increasing At order.",
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/definitions/Keyframe"
+          }
+        }
+      },
+      "required": [
+        "keyframes"
+      ],
+      "additionalProperties": false
+    },
+    "Group": {
+      "description": "Group describes repeated enemy spawns: Count spawns of Enemy, starting Delay seconds after its wave starts and one more every Interval seconds (or all at once when Interval is 0), placed via SpawnAt or RingRadius beyond the view.",
+      "type": "object",
+      "properties": {
+        "enemy": {
+          "description": "Enemy is the enemy kind name emitted in Spawn.Enemy.",
+          "type": "string"
+        },
+        "count": {
+          "description": "Count is how many enemies the group spawns, 1 or more.",
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9223372036854776000
+        },
+        "delay": {
+          "description": "Delay is the seconds from the wave's start to the group's first spawn, 0 or more.",
+          "type": "number",
+          "minimum": 0
+        },
+        "interval": {
+          "description": "Interval is the seconds between consecutive spawns, 0 or more; 0 spawns all Count at once.",
+          "type": "number",
+          "minimum": 0
+        },
+        "ringRadius": {
+          "description": "RingRadius places spawns this far beyond the view rectangle when SpawnAt is omitted.",
+          "type": "number",
+          "minimum": 0
+        },
+        "spawnAt": {
+          "description": "SpawnAt overrides the placement geometry for this group; when omitted, a ring around target with RingRadius is used.",
+          "allOf": [
+            {
+              "$ref": "#/definitions/SpawnAt"
+            }
+          ]
+        }
+      },
+      "required": [
+        "enemy",
+        "count"
+      ],
+      "additionalProperties": false
+    },
+    "Keyframe": {
+      "description": "Keyframe is one control point on a Curve at run time At seconds.",
+      "type": "object",
+      "properties": {
+        "at": {
+          "description": "At is the run time in seconds where this keyframe takes effect, 0 or more.",
+          "type": "number",
+          "minimum": 0
+        },
+        "rate": {
+          "description": "Rate is the spawn rate in enemies per second at At, linearly interpolated between adjacent keyframes.",
+          "type": "number",
+          "minimum": 0
+        },
+        "mix": {
+          "description": "Mix maps each enemy kind to its non-negative selection weight at At, linearly interpolated between adjacent keyframes.",
+          "type": "object",
+          "additionalProperties": {
+            "type": "number"
+          }
+        },
+        "maxLive": {
+          "description": "MaxLive optionally sets the live-enemy cap at At, linearly interpolated between keyframes that set it.",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9223372036854776000
+        }
+      },
+      "required": [
+        "mix"
+      ],
+      "additionalProperties": false
+    },
+    "Rect": {
+      "description": "Rect is an axis-aligned view or spawn rectangle.",
+      "type": "object",
+      "properties": {
+        "min": {
+          "description": "Min is the minimum (top-left in 2D screen coordinates) corner.",
+          "allOf": [
+            {
+              "$ref": "#/definitions/Vec2"
+            }
+          ]
+        },
+        "max": {
+          "description": "Max is the maximum (bottom-right in 2D screen coordinates) corner.",
+          "allOf": [
+            {
+              "$ref": "#/definitions/Vec2"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "SpawnAt": {
+      "description": "SpawnAt describes where a wave group or curve places spawned enemies.",
+      "type": "object",
+      "properties": {
+        "kind": {
+          "description": "Kind selects the placement geometry: \"ring\", \"point\", \"path\", or \"rectEdge\".",
+          "type": "string",
+          "enum": [
+            "ring",
+            "point",
+            "path",
+            "rectEdge"
+          ]
+        },
+        "name": {
+          "description": "Name references an entry in Document.Points (for kind \"point\") or Document.Paths (for kind \"path\").",
+          "type": "string"
+        },
+        "point": {
+          "description": "Point is an inline position for kind \"point\" when Name is omitted.",
+          "allOf": [
+            {
+              "$ref": "#/definitions/Vec2"
+            }
+          ]
+        },
+        "step": {
+          "description": "Step optionally shifts the k-th spawn of a group by (k * Step.X, k * Step.Y) for kind \"point\".",
+          "allOf": [
+            {
+              "$ref": "#/definitions/Vec2"
+            }
+          ]
+        },
+        "rect": {
+          "description": "Rect is an explicit rectangle for kind \"rectEdge\"; when omitted, the view rectangle passed to Step is used.",
+          "allOf": [
+            {
+              "$ref": "#/definitions/Rect"
+            }
+          ]
+        },
+        "margin": {
+          "description": "Margin is the distance outside the view or Rect for kind \"ring\" or \"rectEdge\", 0 or more.",
+          "type": "number",
+          "minimum": 0
+        },
+        "edge": {
+          "description": "Edge optionally restricts kind \"rectEdge\" to one side: \"any\" (default), \"top\", \"bottom\", \"left\", or \"right\".",
+          "type": "string",
+          "enum": [
+            "any",
+            "top",
+            "bottom",
+            "left",
+            "right"
+          ]
+        }
+      },
+      "required": [
+        "kind"
+      ],
+      "additionalProperties": false
+    },
+    "Vec2": {
+      "description": "Vec2 is a 2D position.",
+      "type": "object",
+      "properties": {
+        "x": {
+          "description": "X is the horizontal coordinate.",
+          "type": "number"
+        },
+        "y": {
+          "description": "Y is the vertical coordinate.",
+          "type": "number"
+        }
+      },
+      "additionalProperties": false
+    },
+    "Wave": {
+      "description": "Wave schedules groups of enemies with an optional clear condition and reward hook name.",
+      "type": "object",
+      "properties": {
+        "name": {
+          "description": "Name optionally identifies the wave for UI or logging.",
+          "type": "string"
+        },
+        "at": {
+          "description": "At is when the wave starts in seconds: elapsed run time for timed waves, or delay after the previous wave clears (or after CallWave) for allDead and called waves.",
+          "type": "number",
+          "minimum": 0
+        },
+        "clear": {
+          "description": "Clear selects the wave's start and clear condition: \"\" or \"timed\" (default), \"allDead\", or \"called\".",
+          "type": "string",
+          "enum": [
+            "timed",
+            "allDead",
+            "called"
+          ]
+        },
+        "duration": {
+          "description": "Duration optionally sets the seconds after a timed wave starts before it counts as cleared (0 clears once all its spawned enemies are dead).",
+          "type": "number",
+          "minimum": 0
+        },
+        "reward": {
+          "description": "Reward is an optional hook name reported via Director.DrainRewards when the wave clears.",
+          "type": "string"
+        },
+        "groups": {
+          "description": "Groups are the enemy groups this wave spawns.",
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/Group"
+          }
+        }
+      },
+      "additionalProperties": false
+    }
+  }
+}

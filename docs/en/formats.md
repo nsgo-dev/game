@@ -1819,6 +1819,53 @@ tables:
         weight: 6.5
 ```
 
+<!-- format: spawn -->
+### Spawn schedules
+
+| Files | Version | Read and written by | Fields |
+| --- | --- | --- | --- |
+| `*.spawn.yaml` / `*.spawn.yml` (checked by `game check`) | `version: 1` | `spawn.Parse`, `spawn.LoadFS`, `(*spawn.Document).Encode` | [spawn](spawn.md); schema `https://nsgo.games/schemas/spawn.v1.json` |
+
+```yaml
+version: 1
+maxLive: 40
+points:
+  gate:
+    x: 40
+    "y": -16
+waves:
+  - name: opening
+    at: 1.5
+    reward: power
+    groups:
+      - enemy: dart
+        count: 5
+        interval: 0.25
+        spawnAt:
+          kind: point
+          name: gate
+          step:
+            x: 32
+            "y": 0
+curves:
+  - name: endless
+    budgets:
+      golem: 4
+    keyframes:
+      - at: 0
+        rate: 2
+        mix:
+          bat: 3
+          slime: 1
+        maxLive: 15
+      - at: 300
+        rate: 12
+        mix:
+          bat: 3
+          golem: 1
+        maxLive: 160
+```
+
 <!-- format: rpgdata -->
 ### RPG database
 
