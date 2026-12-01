@@ -11,7 +11,12 @@ It is server-side code. It needs only the standard library, the YAML package, `a
 | Package | What it holds |
 | --- | --- |
 | `leaderboard/selfhost` | `Service`, `Config`, the `Store` interface with `MemoryStore` and `FileStore`, `ProofSigner` and the HTTP `Handler` |
-| `cmd/leaderboardd` | A standalone HTTP server with its scores in a directory |
+| `leaderboard/selfhost/sqlitestore` | A `Store` in a SQLite file (pure Go, no cgo); local development, tests, or a single durable node |
+| `leaderboard/selfhost/pgstore` | A `Store` in Postgres (production) |
+| `leaderboard/selfhost/sqlstore` | The SQL schema and queries both stores share |
+| `cmd/leaderboardd` | A standalone HTTP server with Postgres, SQLite or directory persistence |
+
+Production: Postgres (`leaderboard/selfhost/pgstore`), with one `leaderboardd` process per board because ranking stays in memory. Use `sqlitestore` or `FileStore` for local development, tests, or a single node you back up yourself, and `MemoryStore` for tests only; see [Deploying backend services](backend-deploy.md).
 
 ## Declaring boards
 
@@ -147,7 +152,8 @@ The service keeps its records in a `Store`. `NewMemoryStore` is for tests. `Open
 ```sh
 leaderboardd init   -config leaderboards.yaml
 leaderboardd genkey -key server.pem
-leaderboardd serve  -config leaderboards.yaml -keyset keys.yaml -data scores -addr :8081
+leaderboardd serve  -config leaderboards.yaml -keyset keys.yaml -data scores -addr :8082
+LEADERBOARD_POSTGRES_DSN=postgres://... leaderboardd serve -config leaderboards.yaml -keyset keys.yaml -addr :8082
 ```
 
 `init` writes a configuration with one all-time `high-score` board and no `allowedOrigins` to edit; if a web build calls the service from another origin, add the game page's origin to `allowedOrigins` in `leaderboards.yaml` before `serve`. `genkey` writes a game server signing key and prints the `serverKeys` entry to paste into the configuration. `serve` verifies player tokens with the account service's key set file (`accountsd genkey` writes it), accepts only those for the configuration's `audience`, refuses to start when that is the key set's audience, which names the game's servers, keeps scores under `-data`, and stops on SIGINT or SIGTERM. `-sync` flushes every score to the disk before acknowledging it, for a machine that may lose power. In place of `-data`, `-sqlite <file>` keeps scores in an SQLite database and `-postgres <dsn>` (or `LEADERBOARD_POSTGRES_DSN`) in Postgres; `serve` refuses more than one of the three. With `metrics` set, `serve` also answers `/healthz`, `/readyz` and `/metrics` on that address, exporting requests and the entries of each board's current period (see [Health and metrics](backend-deploy.md#health-and-metrics)).

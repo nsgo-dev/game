@@ -11,7 +11,12 @@ import "github.com/nsgo-dev/game/pkg/online/leaderboard/selfhost"
 | 包 | 内容 |
 | --- | --- |
 | `leaderboard/selfhost` | `Service`、`Config`、`Store` 接口及 `MemoryStore` 与 `FileStore`、`ProofSigner` 和 HTTP `Handler` |
-| `cmd/leaderboardd` | 把成绩存在一个目录里的独立 HTTP 服务器 |
+| `leaderboard/selfhost/sqlitestore` | 存于 SQLite 文件的 `Store`（纯 Go，无 cgo）；本地开发、测试或带持久卷的单节点 |
+| `leaderboard/selfhost/pgstore` | 存于 Postgres 的 `Store`（生产环境） |
+| `leaderboard/selfhost/sqlstore` | 两种存储共用的 SQL 表结构与查询 |
+| `cmd/leaderboardd` | 支持 Postgres、SQLite 或目录持久化的独立 HTTP 服务器 |
+
+生产环境请使用 Postgres（`leaderboard/selfhost/pgstore`），但由于排名仍在内存中维护，每张榜仍由单个 `leaderboardd` 进程提供服务。`sqlitestore` 或 `FileStore` 用于本地开发、测试或自行备份的单节点，`MemoryStore` 仅用于测试；详见[部署后端服务](backend-deploy.md)。
 
 ## 声明排行榜
 
@@ -147,7 +152,8 @@ proof, err := prover.Sign("weekly-sprint", claims.Subject, result.TimeMillis)
 ```sh
 leaderboardd init   -config leaderboards.yaml
 leaderboardd genkey -key server.pem
-leaderboardd serve  -config leaderboards.yaml -keyset keys.yaml -data scores -addr :8081
+leaderboardd serve  -config leaderboards.yaml -keyset keys.yaml -data scores -addr :8082
+LEADERBOARD_POSTGRES_DSN=postgres://... leaderboardd serve -config leaderboards.yaml -keyset keys.yaml -addr :8082
 ```
 
 `init` 写出一份只有一个总榜 `high-score` 且不含 `allowedOrigins` 的配置供修改；如果网页构建需要从其他 origin 调用该服务，请在 `serve` 之前把游戏页面的 origin 加入 `leaderboards.yaml` 的 `allowedOrigins`。`genkey` 写出一个游戏服务器签名密钥，并打印要粘贴进配置的 `serverKeys` 条目。`serve` 用账号服务的密钥集文件（由 `accountsd genkey` 写出）校验玩家令牌，只接受配置中 `audience` 的令牌，如果它等于密钥集的受众（即游戏服务器的受众）就拒绝启动，把成绩保存在 `-data` 下，收到 SIGINT 或 SIGTERM 时停止。`-sync` 在确认每条成绩之前先把它刷到磁盘，适用于可能断电的机器。也可以不用 `-data`，改用 `-sqlite <file>` 把成绩保存在 SQLite 数据库中，或用 `-postgres <dsn>`（或 `LEADERBOARD_POSTGRES_DSN`）保存在 Postgres 中；三者同时给出多个时 `serve` 会拒绝。设置了 `metrics` 时，`serve` 还会在该地址上响应 `/healthz`、`/readyz` 和 `/metrics`，导出请求和每个排行榜当前周期的条目数（见[健康检查与指标](backend-deploy.md#健康检查与指标)）。

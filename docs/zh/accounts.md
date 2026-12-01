@@ -8,12 +8,14 @@
 | --- | --- |
 | `accounts` | `Service`、`Config`、`Store` 接口、`MemoryStore`、argon2id 密码哈希与 HTTP `Handler` |
 | `accounts/authtoken` | Ed25519 令牌 `Signer` 与离线 `Verifier`、`KeySet` YAML 文件和 PEM 签名密钥 |
-| `accounts/sqlitestore` | 存于 SQLite 文件的 `Store`（纯 Go，无 cgo）；Web 以外的所有目标 |
-| `accounts/pgstore` | 存于 Postgres 的 `Store`，可供多个服务进程共享 |
+| `accounts/sqlitestore` | 存于 SQLite 文件的 `Store`（纯 Go，无 cgo）；本地开发、测试或带持久卷的单节点 |
+| `accounts/pgstore` | 存于 Postgres 的 `Store`，可供多个服务进程共享（生产环境） |
 | `accounts/sqlstore` | 两种存储共用的 SQL 表结构与查询 |
 | `accounts/storetest` | `Store` 契约测试，用于自己实现的存储 |
 | `accounts/identity` | OIDC 与 Sign in with Apple JWT 校验，以及对 Steam 和小程序提供方的脱敏兑换适配器 |
 | `cmd/accountsd` | 支持游客与邮箱账号的独立 HTTP 服务器 |
+
+生产环境请使用 Postgres（`accounts/pgstore`）。`accounts/sqlitestore` 用于本地开发、测试或自行备份的单节点，`MemoryStore` 仅用于测试；详见[部署后端服务](backend-deploy.md)。
 
 ## 账号、会话与令牌
 
@@ -171,8 +173,8 @@ metrics: 127.0.0.1:9101
 为运维人员，存储还要能搜索账号（`SearchAccounts`，按 ID 或邮箱前缀、身份和创建时间，按 ID 排序分页）、设置和解除封禁（`SetSuspension`）、不做最后凭据检查地移除身份（`RemoveIdentity`），以及列出和删除账号的会话（`Sessions`、`DeleteSessions`）。`Account`、`AccountByEmail`、`AccountByIdentity` 和 `SearchAccounts` 会返回账号的 `Suspension`，账号的 JSON 和数据导出都不包含它。
 
 ```go
-store, err := sqlitestore.Open(ctx, "accounts.db")                  // 单个服务进程
-store, err := pgstore.Open(ctx, os.Getenv("ACCOUNTS_POSTGRES_DSN")) // 多个进程
+store, err := sqlitestore.Open(ctx, "accounts.db")                  // 开发、测试或带持久卷的单节点
+store, err := pgstore.Open(ctx, os.Getenv("ACCOUNTS_POSTGRES_DSN")) // 生产环境（多个进程）
 ```
 
 `sqlitestore` 使用纯 Go 的 `modernc.org/sqlite` 驱动，启用预写日志并只用一个连接；`pgstore` 使用 `github.com/jackc/pgx/v5`，建表时持有咨询锁，在修改账号凭据或为账号创建会话时锁住该账号的行（`Dialect.RowLock`）。两者都会在表缺失时创建，并拒绝结构版本比自己新的数据库。表结构版本为 2，这一版给 `accounts` 加了封禁相关的列；打开版本 1 的数据库时，会在记录新版本的同一个事务里加上这些列。`NewMemoryStore` 把一切保存在内存中，用于测试和原型。

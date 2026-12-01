@@ -8,12 +8,14 @@ The service is server-side code in its own packages. A game client or game serve
 | --- | --- |
 | `accounts` | `Service`, `Config`, the `Store` interface, `MemoryStore`, argon2id password hashing and the HTTP `Handler` |
 | `accounts/authtoken` | Ed25519 token `Signer` and offline `Verifier`, the `KeySet` YAML file and PEM signing keys |
-| `accounts/sqlitestore` | A `Store` in a SQLite file (pure Go, no cgo); every target but the web |
-| `accounts/pgstore` | A `Store` in Postgres, shared by several service processes |
+| `accounts/sqlitestore` | A `Store` in a SQLite file (pure Go, no cgo); local development, tests, or a single durable node |
+| `accounts/pgstore` | A `Store` in Postgres, shared by several service processes (production) |
 | `accounts/sqlstore` | The SQL schema and queries both stores share |
 | `accounts/storetest` | The `Store` contract tests, for a store of your own |
 | `accounts/identity` | OIDC and Sign in with Apple JWT verification, plus redacted exchange adapters for Steam and mini-program providers |
 | `cmd/accountsd` | A standalone HTTP server for guests and email accounts |
+
+Production: Postgres (`accounts/pgstore`). Use `accounts/sqlitestore` for local development, tests, or a single node you back up yourself, and `MemoryStore` for tests only; see [Deploying backend services](backend-deploy.md).
 
 ## Accounts, sessions and tokens
 
@@ -171,8 +173,8 @@ metrics: 127.0.0.1:9101
 For operators, a store also searches accounts (`SearchAccounts` by ID or email prefix, identity and creation time, in pages ordered by ID), sets and lifts a suspension (`SetSuspension`), removes an identity without the last-credential check (`RemoveIdentity`), and lists and deletes an account's sessions (`Sessions`, `DeleteSessions`). `Account`, `AccountByEmail`, `AccountByIdentity` and `SearchAccounts` return the account's `Suspension`, which the account's JSON and its data export leave out.
 
 ```go
-store, err := sqlitestore.Open(ctx, "accounts.db")                  // one service process
-store, err := pgstore.Open(ctx, os.Getenv("ACCOUNTS_POSTGRES_DSN")) // several processes
+store, err := sqlitestore.Open(ctx, "accounts.db")                  // development, tests, or one durable node
+store, err := pgstore.Open(ctx, os.Getenv("ACCOUNTS_POSTGRES_DSN")) // production (several processes)
 ```
 
 `sqlitestore` uses the pure-Go `modernc.org/sqlite` driver with write-ahead logging and one connection; `pgstore` uses `github.com/jackc/pgx/v5`, takes an advisory lock while it creates the schema, and locks an account's row (`Dialect.RowLock`) while it changes the account's credentials or opens a session of it. Both create their tables when missing and refuse a database whose schema is newer than they know. The schema is at version 2, which added the suspension columns of `accounts`; opening a version 1 database adds them in the same transaction that records the new version. `NewMemoryStore` keeps everything in memory for tests and prototypes.
