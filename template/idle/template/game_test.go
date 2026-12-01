@@ -381,6 +381,46 @@ func TestSaveKeepsTheGameAndCreditsTheTimeAway(t *testing.T) {
 	}
 }
 
+// TestBellowsFlareRefillsWhileAwayAndPersists spends bellows charges via the shop, leaves the app in the background to refill on the wall clock, and checks the meter survives a save/reload cycle.
+func TestBellowsFlareRefillsWhileAwayAndPersists(t *testing.T) {
+	app, g := startGame(t)
+	g.h.embers = idle.New(5000)
+	for j, u := range g.h.data.Upgrades {
+		if u.Effect == effectFuel {
+			g.h.buyUpgrade(j)
+		}
+	}
+	tap(app, g, g.shop.flare.buy)
+	tap(app, g, g.shop.flare.buy)
+	if got, want := g.h.charges.Value(app.Clock.WallTime()), g.h.data.Charges.Max-2; got != want {
+		t.Fatalf("charges after two flares = %d, want %d", got, want)
+	}
+
+	// Background for one interval refills one charge and reports it on return.
+	goAway(app, g.h.data.Charges.interval())
+	if got, want := g.h.charges.Value(app.Clock.WallTime()), g.h.data.Charges.Max-1; got != want {
+		t.Fatalf("charges after one interval away = %d, want %d", got, want)
+	}
+	if got := text(app, "overlay-detail"); !strings.Contains(got, "Bellows refilled +1.") {
+		t.Fatalf("overlay detail %q did not report bellows refill", got)
+	}
+	app.Press("overlay-button")
+	app.Advance(2 * frame)
+
+	// Reload from saved storage after another interval refills back to Max.
+	app.SetEnvironment(core.Environment{Lifecycle: core.LifecycleBackground})
+	closed := app.Clock.WallTime()
+	entries := map[string]string{}
+	storage := app.Storage()
+	for _, k := range storage.Keys() {
+		entries[k], _ = storage.GetItem(k)
+	}
+	_, g2 := startGame(t, nsgotest.Storage(entries), nsgotest.WallTime(closed.Add(g.h.data.Charges.interval())))
+	if got, want := g2.h.charges.Value(closed.Add(g.h.data.Charges.interval())), g2.h.data.Charges.Max; got != want {
+		t.Fatalf("reloaded charges after one interval = %d, want %d", got, want)
+	}
+}
+
 // TestUnreadableSaveIsNotOverwritten starts on a save that does not decode and checks the game runs without saving over it.
 func TestUnreadableSaveIsNotOverwritten(t *testing.T) {
 	app, _ := startGame(t, nsgotest.Storage(map[string]string{savePrefix + ".slot." + saveSlot: "{not json"}))

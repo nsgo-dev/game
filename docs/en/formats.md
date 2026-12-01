@@ -2548,6 +2548,52 @@ units:
     suffix: ' Mio.'
 ```
 
+<!-- format: idle#meter -->
+### Refill meter state
+
+| Files | Version | Read and written by | Fields |
+| --- | --- | --- | --- |
+| Inside a `save.Store` slot (JSON) or a YAML save file | `version: 1` | `idle.Meter.State`, `idle.Meter.Restore`, `idle.MeterState.UnmarshalJSON`, `idle.MeterState.UnmarshalYAML` | [idle](idle.md#refilling-meters) |
+
+```json
+{
+  "version": 1,
+  "value": 3,
+  "anchor": "2026-03-14T10:00:00Z",
+  "seen": "2026-03-14T10:15:00Z"
+}
+```
+
+`seen` is omitted when equal to `anchor`.
+
+<!-- format: idle#jobs -->
+### Real-time jobs state
+
+| Files | Version | Read and written by | Fields |
+| --- | --- | --- | --- |
+| Inside a `save.Store` slot (JSON) or a YAML save file | `version: 1` | `idle.Jobs.State`, `idle.Jobs.Restore`, `idle.JobsState.UnmarshalJSON`, `idle.JobsState.UnmarshalYAML` | [idle](idle.md#real-time-jobs) |
+
+```json
+{
+  "version": 1,
+  "seen": "2026-03-14T10:15:00Z",
+  "jobs": [
+    {
+      "id": "barn",
+      "start": "2026-03-14T10:00:00Z",
+      "duration": "2h0m0s"
+    },
+    {
+      "id": "wheat",
+      "start": "2026-03-14T10:05:00Z",
+      "duration": "20m0s"
+    }
+  ]
+}
+```
+
+`jobs` is sorted by `id`; each `duration` is a Go duration string (`30m0s`, `2h0m0s`).
+
 <!-- format: quality -->
 ### Quality presets
 

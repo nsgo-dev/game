@@ -6,6 +6,7 @@ It shows:
 
 - `idle.Number` for every amount, so costs and production run past float64 without changing the code, and `idle.Format` for writing them in short (1.23M), letter, scientific and engineering notation.
 - `idle.Offline` for progress while the game is closed or in the background, capped and at half rate, replayed in fixed steps so the fire can run dry while you are away just as it can while you watch.
+- `idle.Meter` for bellows flare charges that refill on the wall clock while the app is open or closed, accept over-cap prestige rewards, and survive save/reload cycles.
 - `save.Store` for a versioned JSON save in the app's storage, with a backup copy and a check that refuses a save the game cannot use.
 - `gameui` for the shop drawn on the canvas, with spatial focus navigation for the keyboard and controllers, and touch and mouse presses on the same widgets.
 - `game.yaml`'s input map binding keys and controller buttons to actions, and a fixed-step `game.Loop`.

@@ -108,3 +108,8 @@ offline:
   capMinutes: 480
   efficiency: 0.5
   stepSeconds: 1
+charges:
+  max: 5
+  intervalSeconds: 300
+  fuel: 30
+  embers: "25"

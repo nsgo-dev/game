@@ -2548,6 +2548,52 @@ units:
     suffix: ' Mio.'
 ```
 
+<!-- format: idle#meter -->
+### 墙上时钟恢复槽状态
+
+| 文件 | 版本 | 读写函数 | 字段 |
+| --- | --- | --- | --- |
+| 嵌入在 `save.Store` 存档槽（JSON）或 YAML 存档文件中 | `version: 1` | `idle.Meter.State`、`idle.Meter.Restore`、`idle.MeterState.UnmarshalJSON`、`idle.MeterState.UnmarshalYAML` | [idle](idle.md#墙上时钟恢复槽) |
+
+```json
+{
+  "version": 1,
+  "value": 3,
+  "anchor": "2026-03-14T10:00:00Z",
+  "seen": "2026-03-14T10:15:00Z"
+}
+```
+
+当 `seen` 与 `anchor` 相等时省略。
+
+<!-- format: idle#jobs -->
+### 实时任务状态
+
+| 文件 | 版本 | 读写函数 | 字段 |
+| --- | --- | --- | --- |
+| 嵌入在 `save.Store` 存档槽（JSON）或 YAML 存档文件中 | `version: 1` | `idle.Jobs.State`、`idle.Jobs.Restore`、`idle.JobsState.UnmarshalJSON`、`idle.JobsState.UnmarshalYAML` | [idle](idle.md#实时任务) |
+
+```json
+{
+  "version": 1,
+  "seen": "2026-03-14T10:15:00Z",
+  "jobs": [
+    {
+      "id": "barn",
+      "start": "2026-03-14T10:00:00Z",
+      "duration": "2h0m0s"
+    },
+    {
+      "id": "wheat",
+      "start": "2026-03-14T10:05:00Z",
+      "duration": "20m0s"
+    }
+  ]
+}
+```
+
+`jobs` 按 `id` 排序；每个 `duration` 是 Go 时长字符串（如 `30m0s`、`2h0m0s`）。
+
 <!-- format: quality -->
 ### 画质预设
 

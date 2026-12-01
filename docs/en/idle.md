@@ -1,8 +1,6 @@
 # idle
 
-`idle.Meter` provides deterministic wall-clock refill for lives, energy and stamina. Persist `ValueNow` with `Anchor`, pass saved timestamps explicitly, and call `Value`, `NextIn` or `FullIn` when the game resumes. `Add` permits rewards above `Max`, which pauses refill until the value falls below the cap. Spending or granting while the meter is refilling keeps the progress toward the next unit, so `NextIn` and `FullIn` count it, and spending from a full meter starts the next interval then. A rewound device clock never grants progress, including when the player spends at the rewound time and sets the clock forward again.
-
-`game/idle` holds what idle and incremental games need: a `Number` that reaches far past float64's 1.8e308, progress earned while the game was closed, and formatting of very large numbers as 1.23K, 1.23e45 or 1.23万.
+`game/idle` holds what idle and incremental games need: a `Number` that reaches far past float64's 1.8e308, `Offline` progress earned while the game was closed, wall-clock `Meter` refills (lives, energy, stamina), real-time `Jobs` (building, growing, crafting) that finish offline, a `SyncedClock` for trusted server time, and formatting of very large numbers as 1.23K, 1.23e45 or 1.23万.
 
 ```go
 import "github.com/nsgo-dev/game/pkg/idle"
@@ -66,6 +64,66 @@ if away.Credited > 0 {
 - A zero last-seen time, as on a first launch, credits nothing. A clock set back before the last-seen time sets `Rewound` and credits nothing; `Seen` keeps the later of the two times, so storing it means that setting the clock back and forward again cannot credit the same hours twice. A clock set forward cannot be told from real time away, so a game that needs that guarantee measures the absence against a server's time.
 
 `Seconds(d)` converts a `time.Duration` to a `Number` of seconds.
+
+## Refilling meters
+
+`Meter` models wall-clock resources that refill one unit per `Interval` up to `Max` while the app is open or closed, such as match-3 lives, farming energy or stamina:
+
+```go
+lives := idle.Meter{Max: 5, Interval: 30 * time.Minute, ValueNow: 2, Anchor: lastSaved}
+
+now := cx.WallTime()
+count := lives.Value(now)   // applies whole intervals up to Max
+next := lives.NextIn(now)   // time until the next unit (0 when at or above Max)
+full := lives.FullIn(now)   // time until Max, counting partial progress
+
+if lives.Spend(1, now) {
+	startLevel()
+}
+lives.Add(3, now) // rewards may exceed Max; refilling pauses above Max
+```
+
+- Spending or granting while refilling keeps the partial progress toward the next unit, so `NextIn` and `FullIn` account for it. Spending from full or over-cap starts a fresh interval at `now`, and reaching or exceeding `Max` via `Add` pauses refilling cleanly.
+- Like `Offline`, `Meter` drops monotonic readings, never credits or revokes units when the clock moves backwards, and tracks a `Seen` high-water mark so setting the clock back, spending, and setting it forward again grants no free refills.
+- Persist a meter with `Meter.State()` and restore it with `Meter.Restore(state)` (keep `Max`, `Interval` and `Clock` in game config/code). `MeterState` carries `version: 1` and encodes deterministically to JSON or YAML; decoding refuses unknown fields, trailing data, negative values and a `seen` timestamp earlier than `anchor`.
+
+## Real-time jobs
+
+`Jobs` tracks keyed wall-clock jobs — buildings under construction, growing crops, crafting orders or recharging generators — that finish while the app is closed:
+
+```go
+var jobs idle.Jobs
+
+_ = jobs.Start("barn", 2*time.Hour, now)
+_ = jobs.Start("wheat", 20*time.Minute, now.Add(5*time.Minute))
+
+left := jobs.Remaining("barn", later) // 0 once finished
+jobs.SpeedUp("barn", 30*time.Minute)  // currency speedup
+jobs.Cancel("wheat")                  // remove without collecting
+
+for _, done := range jobs.Collect(later) {
+	deliverReward(done.ID) // finished jobs in completion order, returned once
+}
+```
+
+- `Collect(now)` removes and returns every job finished at or before `now`, ordered by completion time (`FinishedAt`, breaking ties by `Start` then `ID`).
+- `Jobs` enforces the same `Seen` high-water rules: rewinding the clock neither completes jobs early nor revokes jobs already finished, and starting a job while rewound anchors it at `Seen` to defeat set-back-and-forward abuse.
+- Persist active jobs with `Jobs.State()` and restore them with `Jobs.Restore(state)`. `JobsState` carries `version: 1`, stores active jobs sorted by `id` with human-readable duration strings (`30m0s`, `2h0m0s`), and refuses unknown fields, duplicate IDs and invalid timestamps in both JSON and YAML.
+
+## Trusted server time
+
+Every method on `Meter` and `Jobs` accepts `now` explicitly so tests need no real clock. Games that also want to defeat forward device-clock tampering can plug an optional `TimeSource` (for example, a server time from the backend) into `Meter.Clock` and `Jobs.Clock`, or anchor a `SyncedClock` to a server timestamp:
+
+```go
+var clock idle.SyncedClock
+clock.Local = cx.WallTime
+clock.Sync(serverTime, cx.WallTime())
+
+lives := idle.Meter{Max: 5, Interval: 30 * time.Minute, Clock: clock.Now}
+jobs := idle.Jobs{Clock: clock.Now}
+```
+
+When `Clock` is set, passing a zero `time.Time{}` reads from `Clock`, while passing an explicit non-zero `now` still overrides it. `SyncedClock` applies the synced offset and clamps to its own `Seen` high-water mark so local clock rewinds never move time backwards.
 
 ## Formatting large numbers
 

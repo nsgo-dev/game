@@ -38,6 +38,7 @@ type shop struct {
 	offered  [upgradeSlots]int
 	prestige *gameui.Button
 	goal     *gameui.Button
+	flare    shopRow
 }
 
 // shopRow is a line of the shop: what it sells, and the button that buys it.
@@ -52,7 +53,7 @@ type shopRow struct {
 // newShop builds the shop for g's hearth.
 func newShop(g *hearthGame) *shop {
 	s := &shop{g: g}
-	s.flame = &gameui.Button{Text: "Stoke", Height: 140, FrameDrawer: s.drawFlame, TextDrawer: drawBottomText, OnClick: g.stoke}
+	s.flame = &gameui.Button{Text: "Stoke", Height: 104, FrameDrawer: s.drawFlame, TextDrawer: drawBottomText, OnClick: g.stoke}
 	s.fuel = &gameui.ProgressBar{Height: 20, Max: float32(g.h.data.Fuel.Capacity), TrackColor: colorPanel}
 	children := []gameui.Widget{s.flame, s.fuel}
 	for i := range g.h.data.Generators {
@@ -70,6 +71,8 @@ func newShop(g *hearthGame) *shop {
 	s.prestige = &gameui.Button{Flex: 1, OnClick: g.prestige}
 	s.goal = &gameui.Button{Flex: 1, OnClick: g.buyGoal}
 	children = append(children, &gameui.HBox{Height: 38, Spacing: 8, Children: []gameui.Widget{s.prestige, s.goal}})
+	s.flare = newShopRow(g.flare)
+	children = append(children, s.flare.row)
 
 	theme := gameui.DefaultTheme()
 	theme.Font = core.Font{Size: 13}
@@ -158,7 +161,20 @@ func (s *shop) refresh() {
 		s.goal.Text = h.data.Goal.Name + "  " + g.num(h.data.Goal.Cost)
 		s.goal.Disabled = h.cold || h.embers.Cmp(h.data.Goal.Cost) < 0
 	}
-	for _, rows := range [][]shopRow{s.gens, s.upgrades[:]} {
+
+	now := g.cx.WallTime()
+	charges := h.charges.Value(now)
+	chargeStatus := "full"
+	if charges > h.charges.Max {
+		chargeStatus = "overcap"
+	} else if next := h.charges.NextIn(now); next > 0 {
+		chargeStatus = "next " + formatDuration(next)
+	}
+	s.flare.label.Text = "Bellows " + strconv.Itoa(charges) + "/" + strconv.Itoa(h.charges.Max) + "  " + chargeStatus
+	s.flare.buy.Text = "Flare +" + g.num(h.flareEmbers())
+	s.flare.affordable = !h.cold && charges > 0
+
+	for _, rows := range [][]shopRow{s.gens, s.upgrades[:], {s.flare}} {
 		for i := range rows {
 			rows[i].buy.FrameDrawer = frameDim
 			if rows[i].affordable {

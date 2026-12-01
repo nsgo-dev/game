@@ -49,6 +49,8 @@ type hearthData struct {
 	Goal goalData `yaml:"goal"`
 	// Offline is how time away from the game is credited.
 	Offline offlineData `yaml:"offline"`
+	// Charges is the wall-clock refilling bellows meter.
+	Charges chargesData `yaml:"charges"`
 }
 
 // fuelData describes the fuel gauge, which empties at Burn per second; the fire goes out, losing the run, when it reaches zero.
@@ -132,6 +134,21 @@ func (o offlineData) offline() idle.Offline {
 
 // step returns the length of one replayed step.
 func (o offlineData) step() time.Duration { return time.Duration(o.StepSeconds) * time.Second }
+
+// chargesData describes the wall-clock refilling bellows meter: up to Max charges, refilling one every IntervalSeconds while the game is open or closed.
+type chargesData struct {
+	// Max is the normal charge capacity at which wall-clock refilling stops.
+	Max int `yaml:"max"`
+	// IntervalSeconds is the wall-clock seconds required to refill one charge.
+	IntervalSeconds int64 `yaml:"intervalSeconds"`
+	// Fuel is the fuel one flare adds to the gauge.
+	Fuel float64 `yaml:"fuel"`
+	// Embers is the base embers one flare gathers before stoke upgrades.
+	Embers idle.Number `yaml:"embers"`
+}
+
+// interval returns the wall-clock refill interval for one charge.
+func (c chargesData) interval() time.Duration { return time.Duration(c.IntervalSeconds) * time.Second }
 
 // parseData decodes and validates a hearth.yaml document, refusing unknown fields and trailing documents.
 func parseData(src []byte) (*hearthData, error) {
@@ -241,6 +258,10 @@ func (d *hearthData) validate() error {
 	o := d.Offline
 	if o.MinSeconds < 0 || o.CapMinutes <= 0 || o.CapMinutes > 7*24*60 || o.StepSeconds <= 0 || o.StepSeconds > 3600 || o.MinSeconds > o.CapMinutes*60 || !(o.Efficiency > 0) || o.Efficiency > 1 {
 		return errors.New("offline: needs 0 <= minSeconds <= capMinutes*60, capMinutes from 1 to a week, stepSeconds from 1 to 3600 and efficiency above 0 and at most 1")
+	}
+	c := d.Charges
+	if c.Max <= 0 || c.IntervalSeconds <= 0 || !(c.Fuel > 0) || c.Fuel > d.Fuel.Capacity || c.Embers.Sign() <= 0 {
+		return errors.New("charges: max, intervalSeconds, fuel (at most fuel capacity) and embers must be positive")
 	}
 	return nil
 }

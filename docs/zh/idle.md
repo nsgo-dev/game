@@ -1,8 +1,6 @@
 # idle
 
-`idle.Meter` 为生命、能量和体力提供确定性的墙上时钟恢复。将 `ValueNow` 与 `Anchor` 一起保存，并在游戏恢复时显式传入保存的时间戳调用 `Value`、`NextIn` 或 `FullIn`。`Add` 允许奖励超过 `Max`，超过上限时会暂停恢复，直到数值低于上限。在恢复过程中消耗或发放时，朝下一个单位已累积的进度会保留，`NextIn` 和 `FullIn` 也会计入；从满值消耗时，下一个间隔从此刻开始。设备时钟回拨不会产生进度，玩家在回拨后的时间消耗再把时钟调回去也一样。
-
-`game/idle` 提供放置类与增量类游戏所需的功能：远超 float64 上限 1.8e308 的 `Number`、游戏关闭期间的离线收益，以及把超大数字格式化为 1.23K、1.23e45 或 1.23万。
+`game/idle` 提供放置类与增量类游戏所需的功能：远超 float64 上限 1.8e308 的 `Number`、游戏关闭期间的 `Offline` 离线收益、墙上时钟恢复槽 `Meter`（生命、能量、体力）、离线完成的实时任务 `Jobs`（建造、种植、制作）、对接服务器可信时间的 `SyncedClock`，以及把超大数字格式化为 1.23K、1.23e45 或 1.23万。
 
 ```go
 import "github.com/nsgo-dev/game/pkg/idle"
@@ -66,6 +64,66 @@ if away.Credited > 0 {
 - 最后在线时间为零值（例如首次启动）时不计收益。时钟被调到最后在线时间之前时设置 `Rewound` 且不计收益；`Seen` 保留两者中较晚的时间，保存它之后，把时钟往回调再调回来也不能重复领取同一段时间。时钟被往前调无法与真实离线区分，需要这一保证的游戏应以服务器时间计算离线时长。
 
 `Seconds(d)` 把 `time.Duration` 转为以秒为单位的 `Number`。
+
+## 墙上时钟恢复槽
+
+`Meter` 表示按墙上时钟随时间恢复的资源（如三消生命、农场能量或体力），应用在前台或关闭期间都会按每个 `Interval` 恢复 1 点，直到达到 `Max`：
+
+```go
+lives := idle.Meter{Max: 5, Interval: 30 * time.Minute, ValueNow: 2, Anchor: lastSaved}
+
+now := cx.WallTime()
+count := lives.Value(now)   // 按整周期恢复至 Max
+next := lives.NextIn(now)   // 距离下一点恢复的时间（已满或超上限时为 0）
+full := lives.FullIn(now)   // 距离恢复满的时间，计入当前已累积的进度
+
+if lives.Spend(1, now) {
+	startLevel()
+}
+lives.Add(3, now) // 奖励可超过 Max，超出后暂停自动恢复
+```
+
+- 在恢复过程中消耗或发放时，朝下一点已累积的进度会保留，`NextIn` 与 `FullIn` 都会计入。从满值或超上限消耗到低于 `Max` 时，从当前时刻开始新的恢复周期；通过 `Add` 达到或超过 `Max` 时会暂停恢复。
+- 与 `Offline` 相同，`Meter` 会丢弃单调时钟读数，时钟回拨时不发放也不扣减进度，并维护 `Seen` 高水位时间戳，防止“回拨时钟—消耗—再调回”的刷体力漏洞。
+- 通过 `Meter.State()` 导出存档并通过 `Meter.Restore(state)` 恢复（`Max`、`Interval` 与 `Clock` 保留在配置或代码中）。`MeterState` 带 `version: 1`，确定性地编码为 JSON 或 YAML；解码拒绝未知字段、尾随数据、负值以及早于 `anchor` 的 `seen`。
+
+## 实时任务
+
+`Jobs` 跟踪按键索引的墙上时钟任务（建造、种植、制作、生成器充能等），应用关闭期间也会继续计时：
+
+```go
+var jobs idle.Jobs
+
+_ = jobs.Start("barn", 2*time.Hour, now)
+_ = jobs.Start("wheat", 20*time.Minute, now.Add(5*time.Minute))
+
+left := jobs.Remaining("barn", later) // 完成后为 0
+jobs.SpeedUp("barn", 30*time.Minute)  // 消耗货币加速
+jobs.Cancel("wheat")                  // 取消任务，不进入完成列表
+
+for _, done := range jobs.Collect(later) {
+	deliverReward(done.ID) // 按完成顺序返回，每个任务只返回一次
+}
+```
+
+- `Collect(now)` 移除并返回所有在 `now` 及之前完成的任务，按完成时间排序（`FinishedAt` 升序，相同时依次按 `Start`、`ID` 排序）。
+- `Jobs` 遵循相同的 `Seen` 高水位规则：时钟回拨既不会提前完成任务，也不会撤回已完成或已累积的进度；在时钟回拨状态下启动的新任务会锚定在 `Seen`，防止回拨再前拨提前完工。
+- 通过 `Jobs.State()` 导出存档并通过 `Jobs.Restore(state)` 恢复。`JobsState` 带 `version: 1`，按 `id` 排序保存未领取任务并使用可读时长字符串（如 `30m0s`、`2h0m0s`），在 JSON 与 YAML 解码时均拒绝未知字段、重复 ID 与非法时间戳。
+
+## 服务器可信时间
+
+`Meter` 和 `Jobs` 的每个方法都显式接收 `now`，因此测试无需真实时钟。需要防范玩家把设备时钟往前调的游戏，可以把可选的 `TimeSource`（例如后端返回的服务器时间）接入 `Meter.Clock` 和 `Jobs.Clock`，或用 `SyncedClock` 锚定一次服务器时间：
+
+```go
+var clock idle.SyncedClock
+clock.Local = cx.WallTime
+clock.Sync(serverTime, cx.WallTime())
+
+lives := idle.Meter{Max: 5, Interval: 30 * time.Minute, Clock: clock.Now}
+jobs := idle.Jobs{Clock: clock.Now}
+```
+
+设置 `Clock` 后，传入零值 `time.Time{}` 会从 `Clock` 读取时间，而传入显式非零 `now` 仍会覆盖它。`SyncedClock` 在本地时钟上叠加同步偏移并受自身 `Seen` 高水位保护，本地时钟回拨不会使可信时间倒退。
 
 ## 格式化超大数字
 

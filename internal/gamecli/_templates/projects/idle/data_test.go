@@ -37,6 +37,7 @@ func TestParseDataRefusesBadFiles(t *testing.T) {
 		{"an infinite burn", "burn: 1\n", "burn: .inf\n", "fuel"},
 		{"an efficiency above 1", "efficiency: 0.5", "efficiency: 2", "offline"},
 		{"a goal for nothing", `cost: "1000000000000"`, `cost: "0"`, "goal"},
+		{"no bellows charges", "max: 5", "max: 0", "charges"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			src := strings.Replace(string(hearthYAML), tc.from, tc.to, 1)

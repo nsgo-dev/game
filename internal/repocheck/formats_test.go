@@ -25,6 +25,7 @@ import (
 	"github.com/nsgo-dev/game/pkg/dialogue"
 	"github.com/nsgo-dev/game/pkg/entities"
 	"github.com/nsgo-dev/game/pkg/fog"
+	"github.com/nsgo-dev/game/pkg/idle"
 	"github.com/nsgo-dev/game/pkg/input"
 	"github.com/nsgo-dev/game/pkg/l10n"
 	"github.com/nsgo-dev/game/pkg/online/audit"
@@ -55,7 +56,6 @@ var notJSONFormats = map[string]string{
 	"editor/internal/profiler":          "decodes the JSON results of a running game's game_perf_* MCP tool calls, which are RPC payloads on the wire",
 	"editor/editormcp":                  "decodes JSON arguments of the editor's MCP tool calls, which are RPC payloads on the wire",
 	"gameui":                            "marshals and unmarshals settings values inside save.Settings.Custom, the format of the save#settings entry",
-	"idle":                              "decodes a Number from a JSON value inside another format",
 	"internal/jsonedit":                 "strictly decodes component edits sent through mcp tool calls, which are RPC payloads on the wire",
 	"placeholder/internal/samplegltf":   "validates the sample glTF models, glTF being the gltf entry's format",
 	"loaderr":                           "decodes a document only to find a field's line and column for an error",
@@ -91,6 +91,8 @@ type codeFormat struct {
 var codeFormats = map[string]codeFormat{
 	"save":                                {decl: "Store.Load", lang: "json", read: readSaveSlot},
 	"save#settings":                       {decl: "SettingsStore.Load", lang: "json", read: readSettings},
+	"idle#meter":                          {decl: "MeterState.UnmarshalJSON", lang: "json", read: readStrict[idle.MeterState]},
+	"idle#jobs":                           {decl: "JobsState.UnmarshalJSON", lang: "json", read: readStrict[idle.JobsState]},
 	"worldmap#state":                      {decl: "State.UnmarshalJSON", lang: "json", read: readStrict[worldmap.State]},
 	"fog":                                 {decl: "Fog.UnmarshalJSON", lang: "json", read: readStrict[fog.Fog]},
 	"entities":                            {decl: "World.Restore", lang: "json", read: readWorldSnapshot},
@@ -175,7 +177,9 @@ var formatVersions = map[string]string{
 	"fighting.FormatVersion":                        "fighting",
 	"framedata.CurrentVersion":                      "framedata",
 	"gameui.ScreenFormatVersion":                    "gameui",
+	"idle.JobsStateVersion":                         "idle#jobs",
 	"idle.LocaleVersion":                            "idle",
+	"idle.MeterStateVersion":                        "idle#meter",
 	"importsettings.AssetSourceVersion":             "importsettings#source",
 	"importsettings.CurrentVersion":                 "importsettings",
 	"input.GlyphSetVersion":                         "input#glyphs",

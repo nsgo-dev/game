@@ -164,6 +164,7 @@ func (g *hearthGame) load(data *hearthData) {
 		g.problem.Set(fmt.Sprintf("The save could not be read, so this game is not saved: %v", err))
 	}
 	g.h = newHearth(data)
+	g.h.charges.Value(now)
 	g.seen = now
 }
 
@@ -177,7 +178,7 @@ func (g *hearthGame) returnFrom(last, now time.Time) {
 	switch {
 	case r.WentCold || g.h.cold:
 		g.shown.Set(overlayCold)
-	case !r.Earned.IsZero():
+	case !r.Earned.IsZero() || r.Refilled > 0:
 		g.shown.Set(overlayAway)
 	}
 	g.save()
@@ -202,6 +203,7 @@ func (g *hearthGame) save() {
 	if now.After(g.seen) {
 		g.seen = now
 	}
+	g.h.charges.Value(now)
 	g.sinceSave = 0
 	if g.store == nil {
 		return
@@ -250,15 +252,19 @@ func (g *hearthGame) handleActions() {
 // stoke feeds the fire.
 func (g *hearthGame) stoke() { g.h.stoke() }
 
+// flare spends one bellows charge to surge the fire.
+func (g *hearthGame) flare() { g.h.flare(g.cx.WallTime()) }
+
 // buyGenerator buys generator i.
 func (g *hearthGame) buyGenerator(i int) { g.h.buyGenerator(i) }
 
 // buyUpgrade buys upgrade j.
 func (g *hearthGame) buyUpgrade(j int) { g.h.buyUpgrade(j) }
 
-// prestige scatters the ashes and saves the new run.
+// prestige scatters the ashes, awards a bonus bellows charge and saves the new run.
 func (g *hearthGame) prestige() {
 	if g.h.prestige() {
+		g.h.charges.Add(1, g.cx.WallTime())
 		g.shop.focusFlame()
 		g.save()
 	}
@@ -409,6 +415,12 @@ func (g *hearthGame) overlayText() (title, detail, button string) {
 		if g.away.Away.Capped {
 			away += fmt.Sprintf(" The hearth counts up to %s away.", formatDuration(g.away.Away.Credited))
 		}
+	}
+	if g.away.Refilled > 0 {
+		if away != "" {
+			away += " "
+		}
+		away += fmt.Sprintf("Bellows refilled +%d.", g.away.Refilled)
 	}
 	switch g.shown.Get() {
 	case overlayCold:

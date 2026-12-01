@@ -52,3 +52,35 @@ func ExampleNumber_Pow() {
 	// Output:
 	// 1.49e16
 }
+
+func ExampleMeter() {
+	t0 := time.Date(2026, time.March, 14, 10, 0, 0, 0, time.UTC)
+	lives := idle.Meter{Max: 5, Interval: 30 * time.Minute, ValueNow: 2, Anchor: t0}
+
+	// Player returns 47m26s later: one life refilled, 12m34s until the next.
+	now := t0.Add(47*time.Minute + 26*time.Second)
+	fmt.Println(lives.Value(now), lives.NextIn(now), lives.FullIn(now))
+
+	// A reward over-fills above Max and pauses refilling.
+	fmt.Println(lives.Add(4, now), lives.NextIn(now))
+	// Output:
+	// 3 12m34s 42m34s
+	// 7 0s
+}
+
+func ExampleJobs() {
+	t0 := time.Date(2026, time.March, 14, 10, 0, 0, 0, time.UTC)
+	var jobs idle.Jobs
+	_ = jobs.Start("barn", 2*time.Hour, t0)
+	_ = jobs.Start("wheat", 20*time.Minute, t0.Add(5*time.Minute))
+	_ = jobs.Start("bread", 10*time.Minute, t0.Add(5*time.Minute))
+
+	for _, done := range jobs.Collect(t0.Add(time.Hour)) {
+		fmt.Println(done.ID)
+	}
+	fmt.Println("barn left:", jobs.Remaining("barn", t0.Add(time.Hour)))
+	// Output:
+	// bread
+	// wheat
+	// barn left: 1h0m0s
+}

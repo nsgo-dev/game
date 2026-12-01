@@ -20,7 +20,13 @@ const (
 	saveSlot = "hearth"
 )
 
-// savedGame is the JSON the game keeps in its save slot: numbers as text ("1.5e21"), generators and upgrades by id so reordering hearth.yaml keeps saves, and the wall-clock time the player was last seen, which offline progress counts from.
+// savedMeter persists the wall-clock bellows meter's count and refill anchor.
+type savedMeter struct {
+	Value  int       `json:"value"`
+	Anchor time.Time `json:"anchor"`
+}
+
+// savedGame is the JSON the game keeps in its save slot: numbers as text ("1.5e21"), generators and upgrades by id so reordering hearth.yaml keeps saves, the wall-clock bellows meter and the time the player was last seen, which offline progress counts from.
 type savedGame struct {
 	Embers     idle.Number      `json:"embers"`
 	Earned     idle.Number      `json:"earned"`
@@ -34,6 +40,7 @@ type savedGame struct {
 	Played     string           `json:"played"`
 	Notation   string           `json:"notation"`
 	LastSeen   time.Time        `json:"lastSeen"`
+	Charges    *savedMeter      `json:"charges,omitempty"`
 }
 
 // newSaveStore returns the store the game saves to in storage.
@@ -55,6 +62,10 @@ func snapshot(h *hearth, notation idle.Notation, seen time.Time) savedGame {
 		Played:     h.played.String(),
 		Notation:   notation.String(),
 		LastSeen:   seen.UTC(),
+		Charges: &savedMeter{
+			Value:  h.charges.ValueNow,
+			Anchor: h.charges.Anchor.UTC(),
+		},
 	}
 	for i, g := range h.data.Generators {
 		if h.owned[i] > 0 {
@@ -91,6 +102,9 @@ func (s *savedGame) check(data *hearthData) error {
 	if s.Runs < 0 {
 		return fmt.Errorf("runs %d is negative", s.Runs)
 	}
+	if s.Charges != nil && s.Charges.Value < 0 {
+		return fmt.Errorf("charges %d is negative", s.Charges.Value)
+	}
 	return nil
 }
 
@@ -106,6 +120,10 @@ func (s *savedGame) restore(data *hearthData) (*hearth, idle.Notation, time.Time
 	}
 	h.fuel, h.cold, h.won, h.runs = s.Fuel, s.Cold, s.Won, s.Runs
 	h.played, _ = time.ParseDuration(s.Played)
+	if s.Charges != nil {
+		h.charges.ValueNow = s.Charges.Value
+		h.charges.Anchor = s.Charges.Anchor
+	}
 	n, _ := parseNotation(s.Notation)
 	return h, n, s.LastSeen
 }

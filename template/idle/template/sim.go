@@ -31,11 +31,20 @@ type hearth struct {
 	runs int
 	// played is the time this game has run, online and away, since it began.
 	played time.Duration
+	// charges is the wall-clock refilling bellows meter used for flares.
+	charges idle.Meter
 }
 
-// newHearth returns a new game on data, with a full gauge.
+// newHearth returns a new game on data, with a full gauge and full bellows charges.
 func newHearth(data *hearthData) *hearth {
-	h := &hearth{data: data}
+	h := &hearth{
+		data: data,
+		charges: idle.Meter{
+			Max:      data.Charges.Max,
+			Interval: data.Charges.interval(),
+			ValueNow: data.Charges.Max,
+		},
+	}
 	h.newRun()
 	return h
 }
@@ -138,6 +147,27 @@ func (h *hearth) stoke() bool {
 	return true
 }
 
+// flareEmbers returns the embers one bellows flare gathers.
+func (h *hearth) flareEmbers() idle.Number {
+	e := h.data.Charges.Embers
+	for j, u := range h.data.Upgrades {
+		if h.bought[j] && u.Effect == effectStoke {
+			e = e.Scale(u.Value)
+		}
+	}
+	return e
+}
+
+// flare spends one bellows charge to add a burst of fuel and embers; it does nothing when the fire is out or no charge is available.
+func (h *hearth) flare(now time.Time) bool {
+	if h.cold || !h.charges.Spend(1, now) {
+		return false
+	}
+	h.fuel = math.Min(h.fuel+h.data.Charges.Fuel, h.data.Fuel.Capacity)
+	h.earn(h.flareEmbers())
+	return true
+}
+
 // generatorCost returns the price of the next generator i: Cost × Growth^owned.
 func (h *hearth) generatorCost(i int) idle.Number {
 	g := h.data.Generators[i]
@@ -223,15 +253,28 @@ type awayReport struct {
 	Away idle.Away
 	// Earned is the embers made while away.
 	Earned idle.Number
+	// Refilled is the bellows charges refilled on the wall clock while away.
+	Refilled int
 	// WentCold says the fire went out while away.
 	WentCold bool
 }
 
-// creditAway replays the time between last and now in the fixed steps hearth.yaml sets, at its offline efficiency, so the fire can run dry while the player is away just as it would online. A zero last, as for a new game, credits nothing.
+// creditAway replays the time between last and now in the fixed steps hearth.yaml sets, at its offline efficiency, so the fire can run dry while the player is away just as it would online. It also advances the wall-clock bellows meter. A zero last, as for a new game, credits nothing.
 func (h *hearth) creditAway(last, now time.Time) awayReport {
 	o := h.data.Offline
 	away := o.offline().Absence(last, now)
 	r := awayReport{Away: away}
+	if !last.IsZero() {
+		if h.charges.Anchor.IsZero() {
+			h.charges.Anchor = last.Round(0)
+		}
+		beforeCharges := h.charges.ValueNow
+		if afterCharges := h.charges.Value(now); afterCharges > beforeCharges {
+			r.Refilled = afterCharges - beforeCharges
+		}
+	} else {
+		h.charges.Value(now)
+	}
 	if last.IsZero() || away.Credited <= 0 || h.cold {
 		return r
 	}

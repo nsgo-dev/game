@@ -227,6 +227,44 @@ func TestCreditAwayReplaysAtOfflineEfficiency(t *testing.T) {
 	}
 }
 
+func TestBellowsMeterRefillsAcrossAbsencesAndOverCap(t *testing.T) {
+	h := newHearth(testData)
+	h.fuel = 20
+	if !h.flare(epoch) {
+		t.Fatal("first flare refused")
+	}
+	if got := h.charges.Value(epoch); got != testData.Charges.Max-1 {
+		t.Fatalf("charges after flare = %d, want %d", got, testData.Charges.Max-1)
+	}
+	if h.fuel != 20+testData.Charges.Fuel || h.embers.Cmp(testData.Charges.Embers) != 0 {
+		t.Fatalf("after flare: fuel %v, embers %v", h.fuel, h.embers)
+	}
+
+	// Spend a second charge, then return after one interval: one charge refills.
+	if !h.flare(epoch) {
+		t.Fatal("second flare refused")
+	}
+	interval := testData.Charges.interval()
+	r := h.creditAway(epoch, epoch.Add(interval+10*time.Second))
+	if r.Refilled != 1 || h.charges.Value(epoch.Add(interval+10*time.Second)) != testData.Charges.Max-1 {
+		t.Fatalf("after one interval away: refilled %d, value %d", r.Refilled, h.charges.ValueNow)
+	}
+
+	// Rewound clock credits no refill.
+	rRewind := h.creditAway(epoch.Add(interval+10*time.Second), epoch.Add(-time.Hour))
+	if rRewind.Refilled != 0 {
+		t.Fatalf("rewound clock refilled %d charges", rRewind.Refilled)
+	}
+
+	// Over-cap grant pauses refilling until spent below Max.
+	if got := h.charges.Add(3, epoch.Add(interval+10*time.Second)); got != testData.Charges.Max+2 {
+		t.Fatalf("over-cap charges = %d, want %d", got, testData.Charges.Max+2)
+	}
+	if got := h.charges.Value(epoch.Add(10 * time.Hour)); got != testData.Charges.Max+2 {
+		t.Fatalf("over-cap charges after 10h = %d, want %d", got, testData.Charges.Max+2)
+	}
+}
+
 func TestUnfedFireGoesColdWhileAway(t *testing.T) {
 	h := newHearth(testData)
 	h.embers = idle.New(10)
