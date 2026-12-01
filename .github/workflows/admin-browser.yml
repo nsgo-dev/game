@@ -3,6 +3,9 @@ name: Admin browser smoke
 on:
   pull_request:
     paths:
+      - "cmd/accountsd/**"
+      - "cmd/cloudsaved/**"
+      - "cmd/leaderboardd/**"
       - "pkg/online/admin/**"
       - "pkg/online/accounts/**"
       - "pkg/online/cloudsave/**"
@@ -14,6 +17,9 @@ on:
     branches:
       - main
     paths:
+      - "cmd/accountsd/**"
+      - "cmd/cloudsaved/**"
+      - "cmd/leaderboardd/**"
       - "pkg/online/admin/**"
       - "pkg/online/accounts/**"
       - "pkg/online/cloudsave/**"
@@ -41,6 +47,10 @@ jobs:
           go-version-file: go.mod
           cache: true
           cache-dependency-path: go.sum
+      - name: Build service daemons
+        run: |
+          mkdir -p "$RUNNER_TEMP/admin-smoke-bin"
+          go build -o "$RUNNER_TEMP/admin-smoke-bin/" ./cmd/accountsd ./cmd/cloudsaved ./cmd/leaderboardd
       - name: Set up Bun
         uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
@@ -48,4 +58,6 @@ jobs:
       - name: Install Chromium
         run: bunx --bun --package=playwright@1.65.1 playwright install --with-deps chromium
       - name: Run browser smoke test
+        env:
+          ADMIN_SMOKE_BIN_DIR: ${{ runner.temp }}/admin-smoke-bin
         run: bunx --bun --package=playwright@1.65.1 node tools/adminconsole-smoke/browser-smoke.mjs
