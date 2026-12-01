@@ -155,6 +155,8 @@ type Signals struct {
 	// bindingSlicePool recycles emptied []*binding slices from Remove for zero-allocation steady-state Add/Remove.
 	bindingSlicePool [][]*binding
 	depth            int
+	dirtyBindings    bool
+	dirtyListeners   bool
 	// queue holds the events Enqueue added and the runs of deferred listeners since the last Flush began, and spare the backing array of the batch the last Flush ran, reused for the next queue.
 	queue, spare []queued
 	flushing     bool
@@ -521,13 +523,18 @@ func (s *Signals) resolveEvent(verb, from, event string) (*ObjectDoc, memberRef,
 func (s *Signals) dispatch(k bindKey, payload any) error {
 	var errs []error
 	s.depth++
-	defer func() { s.depth-- }()
+	defer func() {
+		s.depth--
+		if s.depth == 0 {
+			s.compactRemoved()
+		}
+	}()
 	var src entities.Entity
 	if s.world != nil {
 		src = s.entityOf[k.from]
 	}
 	for _, b := range s.bindings[k] {
-		if b.done || b.removed {
+		if b == nil || b.done || b.removed {
 			continue
 		}
 		var dst entities.Entity
@@ -566,7 +573,7 @@ func (s *Signals) dispatch(k bindKey, payload any) error {
 		})
 	}
 	for _, e := range s.listeners[k.event] {
-		if e.removed || e.l.done || e.from != k.from || (e.l.once && e.l.spent) {
+		if e == nil || e.removed || e.l.done || e.from != k.from || (e.l.once && e.l.spent) {
 			continue
 		}
 		if e.l.once {
@@ -827,7 +834,9 @@ func (s *Signals) Remove(ids ...string) {
 					}
 				}
 				delete(s.bindings, k)
-				s.putBindingSlice(bs)
+				if s.depth == 0 {
+					s.putBindingSlice(bs)
+				}
 			}
 		}
 
@@ -850,6 +859,10 @@ func (s *Signals) Remove(ids ...string) {
 		if lents, ok := s.listenersByObj[id]; ok {
 			for _, e := range lents {
 				e.removed = true
+				if s.depth > 0 {
+					s.dirtyListeners = true
+					continue
+				}
 				ek := e.event.key()
 				list := s.listeners[ek]
 				for i, cur := range list {
@@ -897,6 +910,10 @@ func (s *Signals) Remove(ids ...string) {
 }
 
 func (s *Signals) removeOutBinding(k bindKey, target *binding) {
+	if s.depth > 0 {
+		s.dirtyBindings = true
+		return
+	}
 	bs, ok := s.bindings[k]
 	if !ok {
 		return
@@ -914,6 +931,46 @@ func (s *Signals) removeOutBinding(k bindKey, target *binding) {
 		s.putBindingSlice(bs)
 	} else {
 		s.bindings[k] = bs
+	}
+}
+
+func (s *Signals) compactRemoved() {
+	if s.dirtyBindings {
+		s.dirtyBindings = false
+		for k, bs := range s.bindings {
+			kept := bs[:0]
+			for _, b := range bs {
+				if b == nil || b.removed {
+					continue
+				}
+				kept = append(kept, b)
+			}
+			if len(kept) == 0 {
+				delete(s.bindings, k)
+				s.putBindingSlice(bs)
+			} else if len(kept) < len(bs) {
+				clear(bs[len(kept):])
+				s.bindings[k] = kept
+			}
+		}
+	}
+	if s.dirtyListeners {
+		s.dirtyListeners = false
+		for ek, list := range s.listeners {
+			kept := list[:0]
+			for _, e := range list {
+				if e == nil || e.removed {
+					continue
+				}
+				kept = append(kept, e)
+			}
+			if len(kept) == 0 {
+				delete(s.listeners, ek)
+			} else if len(kept) < len(list) {
+				clear(list[len(kept):])
+				s.listeners[ek] = kept
+			}
+		}
 	}
 }
 

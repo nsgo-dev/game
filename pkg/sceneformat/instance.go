@@ -403,6 +403,10 @@ func (s *BuiltScene) Instantiate(doc *SceneDoc, resolver AssetResolver, opts Ins
 	}
 
 	// Commit everything to BuiltScene.Doc and BuiltScene runtime tables.
+	// Track opts.Signals BEFORE appending/rebinding so sibling *ObjectDoc pointers inside opts.Signals are updated if backing slices reallocate.
+	if opts.Signals != nil {
+		s.trackSignals(opts.Signals)
+	}
 	if opts.Prefix == "" {
 		if s.prefixCounters == nil {
 			s.prefixCounters = make(map[string]int)
@@ -495,7 +499,6 @@ func (s *BuiltScene) Instantiate(doc *SceneDoc, resolver AssetResolver, opts Ins
 			}
 		}
 		opts.Signals.commitAdd(sigPlan, spawned)
-		s.trackSignals(opts.Signals)
 	}
 
 	return &Instance{
@@ -556,6 +559,16 @@ func markPendingFree(bo *BuiltObject) {
 	}
 }
 
+func markFreeing(bo *BuiltObject) {
+	if bo == nil || bo.freeing {
+		return
+	}
+	bo.freeing = true
+	for _, c := range bo.Children {
+		markFreeing(c)
+	}
+}
+
 func (s *BuiltScene) flushPendingFrees() int {
 	if s == nil || s.flushingFrees || len(s.pendingFrees) == 0 {
 		return 0
@@ -579,9 +592,10 @@ func (s *BuiltScene) flushPendingFrees() int {
 
 func (s *BuiltScene) freeNow(id string) bool {
 	bo := s.Objects[id]
-	if bo == nil || bo.freed {
+	if bo == nil || bo.freed || bo.freeing {
 		return false
 	}
+	markFreeing(bo)
 	layer := s.Layer(bo.Layer)
 	poolSlot := bo.poolSlot
 	parent := bo.Parent
@@ -673,6 +687,7 @@ func (s *BuiltScene) teardownSubtree(bo *BuiltObject, layer *BuiltLayer, keepChi
 	id := bo.ID
 	bo.freed = true
 	bo.pendingFree = false
+	bo.freeing = false
 	delete(s.Objects, id)
 
 	if layer != nil {
@@ -733,6 +748,17 @@ func (s *BuiltScene) teardownSubtree(bo *BuiltObject, layer *BuiltLayer, keepChi
 				if e, ok := sig.Entity(id); ok {
 					entWorld = sig.world
 					ent = e
+				}
+			}
+		}
+		if ent == entities.Zero {
+			for _, sig := range s.boundSignals {
+				if sig != nil && sig.world != nil {
+					if e, ok := sig.Entity(id); ok {
+						entWorld = sig.world
+						ent = e
+						break
+					}
 				}
 			}
 		}
@@ -1560,18 +1586,13 @@ type poolNodeTemplate struct {
 	hasPhysBody2D bool
 	physKind      string
 	physShapeTpl  physics.Shape
+	physRigidTpl  physics.RigidBody
 	physOffX      float32
 	physOffY      float32
 	physLayer     physics.LayerMask
 	physMask      physics.LayerMask
 	physVX        float32
 	physVY        float32
-	physMass      float32
-	physGravScale float32
-	physFriction  float32
-	physRestit    float32
-	physLinDamp   float32
-	physAngDamp   float32
 	hasPhysTrig2D bool
 	trigComp      string
 	trigShapeTpl  physics.Shape
@@ -1647,6 +1668,17 @@ func (s *BuiltScene) NewInstancePool(doc *SceneDoc, resolver AssetResolver, opts
 		if parent.Layer != opts.Layer {
 			return nil, fmt.Errorf("sceneformat: parent object %q belongs to layer %q, not %q", opts.Parent, parent.Layer, opts.Layer)
 		}
+		depth := 0
+		for cur := parent; cur != nil; cur = cur.Parent {
+			depth++
+			if depth >= MaxSceneNesting {
+				return nil, fmt.Errorf("sceneformat: runtime scene instancing under %q exceeds maximum nesting depth of %d", opts.Parent, MaxSceneNesting)
+			}
+		}
+	}
+
+	if opts.Signals != nil && opts.Signals.reg == nil {
+		return nil, errors.New("sceneformat: Signals has no component registry (create it with Connect or SpawnConnected)")
 	}
 
 	world := opts.World
@@ -1910,30 +1942,61 @@ func compilePoolPhysics2D(node *poolNodeTemplate, od *ObjectDoc, ps *PhysicsScen
 		return nil
 	}
 	kind := "static"
+	var bodyResolved map[string]any
+	var rawBodyMap map[string]any
 	if hasBody {
-		bodyResolved, err := resolvePhysicsComponent(od.ID, Body2DComponentName, rawBody)
+		var err error
+		bodyResolved, err = resolvePhysicsComponent(od.ID, Body2DComponentName, rawBody)
 		if err != nil {
 			return err
 		}
+		rawBodyMap, _ = rawBody.(map[string]any)
 		kind = bodyResolved["kind"].(string)
+	} else {
+		bodyResolved, _ = builtinPhysicsReg.Resolve(Body2DComponentName, map[string]any{"kind": "static"})
+	}
+
+	mass := float32(bodyResolved["mass"].(float64))
+	if kind != "dynamic" {
+		mass = 0
+	}
+	var rb *physics.RigidBody
+	switch shape.Kind {
+	case physics.ShapeCircle:
+		rb = physics.NewRigidCircle(offX, offY, shape.Circle.R, mass)
+	case physics.ShapeBox:
+		rb = physics.NewRigidBox(offX, offY, shape.Box.W, shape.Box.H, mass)
+	default:
+		if shape.Kind == physics.ShapeSegment && kind == "dynamic" {
+			return &ComponentError{Object: od.ID, Component: Collider2DComponentName, Field: "shape", Msg: `shape "segment" has no area and cannot collide on a dynamic body`}
+		}
+		rb = physics.NewRigidBody(shape, mass)
+	}
+	rb.Layer = layerMask
+	rb.Mask = maskBits
+	if matPath, _ := bodyResolved["material"].(string); matPath != "" {
+		getMat := ps.physicsMaterialGetter(resolver)
+		pm, err := getMat(matPath)
+		if err != nil {
+			return fmt.Errorf("sceneformat: object %q component %q: %w", od.ID, Body2DComponentName, err)
+		}
+		pm.ApplyTo(rb)
+	}
+	applyBody2DMaterialFields(rb, bodyResolved, rawBodyMap)
+	if kind == "dynamic" {
+		rb.VX = float32(bodyResolved["vx"].(float64))
+		rb.VY = float32(bodyResolved["vy"].(float64))
+		rb.SetGravityScale(float32(bodyResolved["gravityScale"].(float64)))
+	}
+	if kind == "kinematic" || kind == "dynamic" {
 		node.physVX = float32(bodyResolved["vx"].(float64))
 		node.physVY = float32(bodyResolved["vy"].(float64))
-		node.physMass = float32(bodyResolved["mass"].(float64))
-		node.physGravScale = float32(bodyResolved["gravityScale"].(float64))
-		node.physFriction = float32(bodyResolved["friction"].(float64))
-		node.physRestit = float32(bodyResolved["restitution"].(float64))
-		node.physLinDamp = float32(bodyResolved["linearDamping"].(float64))
-		node.physAngDamp = float32(bodyResolved["angularDamping"].(float64))
-		if matPath := bodyResolved["material"].(string); matPath != "" {
-			getMat := ps.physicsMaterialGetter(resolver)
-			if _, err := getMat(matPath); err != nil {
-				return err
-			}
-		}
 	}
+
 	node.hasPhysBody2D = true
 	node.physKind = kind
 	node.physShapeTpl = shape
+	node.physRigidTpl = *rb
 	node.physOffX = offX
 	node.physOffY = offY
 	node.physLayer = layerMask
@@ -1945,6 +2008,13 @@ func compilePoolPhysics2D(node *poolNodeTemplate, od *ObjectDoc, ps *PhysicsScen
 func (p *InstancePool) Prewarm(n int) error {
 	if p == nil {
 		return errors.New("sceneformat: Prewarm on nil InstancePool")
+	}
+	if n < 0 {
+		return fmt.Errorf("sceneformat: Prewarm count %d must be non-negative", n)
+	}
+	maxSlots := MaxResolvedObjects / max(1, len(p.nodes))
+	if n > maxSlots {
+		return fmt.Errorf("sceneformat: Prewarm count %d exceeds maximum of %d slots", n, maxSlots)
 	}
 	for len(p.free) < n {
 		slot := p.newSlot()
@@ -1969,9 +2039,12 @@ func (p *InstancePool) Available() int {
 	return len(p.free)
 }
 
-// Free removes inst from p's BuiltScene and returns its slot to p. It is equivalent to calling scene.Free(inst.Root.ID).
+// Free removes inst from p's BuiltScene and returns its slot to p. It returns false if inst is nil, already freed, or does not belong to p.
 func (p *InstancePool) Free(inst *Instance) bool {
 	if p == nil || p.scene == nil || inst == nil || inst.Root == nil {
+		return false
+	}
+	if inst.Root.poolSlot == nil || inst.Root.poolSlot.pool != p {
 		return false
 	}
 	return p.scene.Free(inst.Root.ID)
@@ -2096,31 +2169,18 @@ func (p *InstancePool) newSlot() *instancePoolSlot {
 			}
 			if node.hasPhysBody2D {
 				body := &physics.Body{
-					Tag:   bo.ID,
-					Shape: node.physShapeTpl,
-					Layer: node.physLayer,
-					Mask:  node.physMask,
-					VX:    node.physVX,
-					VY:    node.physVY,
+					Tag:      bo.ID,
+					Shape:    node.physShapeTpl,
+					Layer:    node.physLayer,
+					Mask:     node.physMask,
+					VX:       node.physVX,
+					VY:       node.physVY,
+					UserData: bo,
 				}
-				var rb *physics.RigidBody
-				if node.physKind == "dynamic" || node.physKind == "static" {
-					rb = &physics.RigidBody{
-						Tag:            bo.ID,
-						Shape:          node.physShapeTpl,
-						Layer:          node.physLayer,
-						Mask:           node.physMask,
-						Static:         node.physKind == "static" || node.physMass <= 0,
-						Mass:           node.physMass,
-						GravityScale:   node.physGravScale,
-						VX:             node.physVX,
-						VY:             node.physVY,
-						Friction:       node.physFriction,
-						Restitution:    node.physRestit,
-						LinearDamping:  node.physLinDamp,
-						AngularDamping: node.physAngDamp,
-					}
-				}
+				rb := new(physics.RigidBody)
+				*rb = node.physRigidTpl
+				rb.Tag = bo.ID
+				rb.UserData = bo
 				slot.physBodies[i] = &physicsBinding2D{
 					bo:      bo,
 					kind:    node.physKind,
@@ -2175,6 +2235,17 @@ func (p *InstancePool) returnSlot(slot *instancePoolSlot) {
 	if p.active > 0 {
 		p.active--
 	}
+	for i, bo := range slot.bos {
+		bo.Parent = nil
+		if len(bo.Children) > 0 {
+			clear(bo.Children)
+		}
+		if len(slot.boChildBuf[i]) > 0 {
+			clear(slot.boChildBuf[i])
+			slot.boChildBuf[i] = slot.boChildBuf[i][:0]
+		}
+		bo.Children = slot.boChildBuf[i]
+	}
 	if slot.instance.Entities != nil {
 		clear(slot.instance.Entities)
 	}
@@ -2191,6 +2262,9 @@ func (p *InstancePool) Spawn(x, y float32) (*Instance, error) {
 	}
 	if !isFinite(x) || !isFinite(y) {
 		return nil, fmt.Errorf("sceneformat: spawn position (%v, %v) must be finite", x, y)
+	}
+	if len(p.scene.Objects)+len(p.nodes) > MaxResolvedObjects {
+		return nil, fmt.Errorf("sceneformat: spawn exceeds maximum of %d objects", MaxResolvedObjects)
 	}
 	var parent *BuiltObject
 	if p.parentID != "" {
@@ -2229,6 +2303,9 @@ func (p *InstancePool) Spawn(x, y float32) (*Instance, error) {
 	} else {
 		childPosSlice = make([]int, nNodes)
 	}
+	for i := 0; i < nNodes; i++ {
+		slot.boChildBuf[i] = slot.boChildBuf[i][:0]
+	}
 	for i := 1; i < nNodes; i++ {
 		tpl := &p.nodes[i].template
 		d := &slot.docs[i]
@@ -2240,6 +2317,12 @@ func (p *InstancePool) Spawn(x, y float32) (*Instance, error) {
 		d.Alpha = tpl.Alpha
 		d.Z = tpl.Z
 		d.Children = slot.childBufs[i]
+		pIdx := p.nodes[i].parentIdx
+		slot.bos[i].Parent = slot.bos[pIdx]
+		slot.boChildBuf[pIdx] = append(slot.boChildBuf[pIdx], slot.bos[i])
+	}
+	for i := 0; i < nNodes; i++ {
+		slot.bos[i].Children = slot.boChildBuf[i]
 	}
 	for i := 1; i < nNodes; i++ {
 		pIdx := p.nodes[i].parentIdx
@@ -2266,6 +2349,7 @@ func (p *InstancePool) Spawn(x, y float32) (*Instance, error) {
 		bo := slot.bos[i]
 		bo.freed = false
 		bo.pendingFree = false
+		bo.freeing = false
 		bo.world = p.world
 		bo.signals = p.signals
 		od := bo.Doc
@@ -2326,13 +2410,14 @@ func (p *InstancePool) Spawn(x, y float32) (*Instance, error) {
 				b2.body.Shape = node.physShapeTpl.Translated(wx, wy)
 				b2.body.VX = node.physVX
 				b2.body.VY = node.physVY
+				b2.body.UserData = bo
 				if b2.rigid != nil {
+					*b2.rigid = node.physRigidTpl
+					b2.rigid.Tag = bo.ID
+					b2.rigid.UserData = bo
 					b2.rigid.X = wx + node.physOffX
 					b2.rigid.Y = wy + node.physOffY
 					b2.rigid.Angle = wrot
-					b2.rigid.VX = node.physVX
-					b2.rigid.VY = node.physVY
-					b2.rigid.AngularVel = 0
 					b2.rigid.Shape = node.physShapeTpl.Translated(wx, wy)
 				}
 				s.Physics.addPooled2D(b2)

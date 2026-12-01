@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"errors"
 	"math"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -1401,5 +1402,313 @@ connections:
 	}
 	if pool.Active() != 0 || pool.Available() < perStep {
 		t.Fatalf("pool counts after steady state: active=%d available=%d", pool.Active(), pool.Available())
+	}
+}
+
+func TestSignalsRemoveReentrantDuringDispatch(t *testing.T) {
+	var sig *sceneformat.Signals
+	var order []string
+	reg := sceneformat.NewComponentRegistry()
+	if err := reg.Register(sceneformat.ComponentType{
+		Name:   "emitter",
+		Events: []sceneformat.Event{{Name: "fire"}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := reg.Register(sceneformat.ComponentType{
+		Name: "recv",
+		Handlers: []sceneformat.Handler{
+			{Name: "dropSelf", Func: func(c sceneformat.Call) {
+				order = append(order, "dropSelf:"+c.Target.ID)
+				sig.Remove(c.Target.ID)
+			}},
+			{Name: "dropSource", Func: func(c sceneformat.Call) {
+				order = append(order, "dropSource:"+c.Target.ID)
+				sig.Remove(c.Source.ID)
+			}},
+			{Name: "record", Func: func(c sceneformat.Call) {
+				order = append(order, "record:"+c.Target.ID)
+			}},
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	doc := &sceneformat.SceneDoc{
+		Version: 1,
+		Layers: []sceneformat.LayerDoc{{
+			Name:  "world",
+			Space: sceneformat.SpaceWorld,
+			Objects: []sceneformat.ObjectDoc{
+				{ID: "src1", Components: map[string]any{"emitter": map[string]any{}}},
+				{ID: "src2", Components: map[string]any{"emitter": map[string]any{}}},
+				{ID: "dst1", Components: map[string]any{"recv": map[string]any{}}},
+				{ID: "dst2", Components: map[string]any{"recv": map[string]any{}}},
+			},
+		}},
+		Connections: []sceneformat.ConnectionDoc{
+			{From: "src1", Event: "emitter.fire", To: "dst1", Handler: "recv.dropSelf"},
+			{From: "src1", Event: "emitter.fire", To: "dst2", Handler: "recv.record"},
+			{From: "src2", Event: "emitter.fire", To: "dst2", Handler: "recv.dropSource"},
+			{From: "src2", Event: "emitter.fire", To: "dst2", Handler: "recv.record"},
+		},
+	}
+
+	var err error
+	sig, err = sceneformat.Connect(doc, reg, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Also attach two listeners on src1 to verify re-entrant Remove inside listener does not panic.
+	if _, err := sig.Listen("src1", "emitter.fire", func(c sceneformat.Call) {
+		order = append(order, "listen1")
+		sig.Remove("src1")
+	}, sceneformat.ListenOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := sig.Listen("src1", "emitter.fire", func(c sceneformat.Call) {
+		order = append(order, "listen2")
+	}, sceneformat.ListenOptions{}); err != nil {
+		t.Fatal(err)
+	}
+
+	// Removing dst1 in handler 1 must NOT panic and MUST still deliver to dst2; listener 1 removes src1 so listener 2 is skipped.
+	if err := sig.Emit("src1", "emitter.fire", nil); err != nil {
+		t.Fatalf("Emit(src1): %v", err)
+	}
+	want1 := []string{"dropSelf:dst1", "record:dst2", "listen1"}
+	if !slices.Equal(order, want1) {
+		t.Fatalf("order after src1 emit = %v, want %v", order, want1)
+	}
+
+	// Removing src2 in handler 1 must NOT panic and must skip remaining connections on src2.
+	order = nil
+	if err := sig.Emit("src2", "emitter.fire", nil); err != nil {
+		t.Fatalf("Emit(src2): %v", err)
+	}
+	want2 := []string{"dropSource:dst2"}
+	if !slices.Equal(order, want2) {
+		t.Fatalf("order after src2 emit = %v, want %v", order, want2)
+	}
+}
+
+func TestInstantiateRebindsUntrackedSignalsOnRealloc(t *testing.T) {
+	var seenDoc *sceneformat.ObjectDoc
+	var seenX float32
+	reg := sceneformat.NewComponentRegistry()
+	if err := reg.Register(sceneformat.ComponentType{
+		Name:   "ping",
+		Events: []sceneformat.Event{{Name: "fired"}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	baseDoc := &sceneformat.SceneDoc{
+		Version: 1,
+		Layers: []sceneformat.LayerDoc{{
+			Name:  "world",
+			Space: sceneformat.SpaceWorld,
+			Objects: []sceneformat.ObjectDoc{
+				{ID: "base", X: 10, Components: map[string]any{"ping": map[string]any{}}},
+			},
+		}},
+	}
+	built, err := sceneformat.Build(baseDoc, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Intentionally do NOT assign built.Signals = sig before Instantiate.
+	sig, err := sceneformat.Connect(built.Doc, reg, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := sig.Listen("base", "ping.fired", func(c sceneformat.Call) {
+		seenDoc = c.Source
+		seenX = c.Source.X
+	}, sceneformat.ListenOptions{}); err != nil {
+		t.Fatal(err)
+	}
+
+	prefab := &sceneformat.SceneDoc{
+		Version: 1,
+		Layers: []sceneformat.LayerDoc{{
+			Name:    "p",
+			Space:   sceneformat.SpaceWorld,
+			Objects: []sceneformat.ObjectDoc{{ID: "item"}},
+		}},
+	}
+	for i := 0; i < 8; i++ {
+		if _, err := built.Instantiate(prefab, nil, sceneformat.InstanceOptions{
+			Layer:   "world",
+			Signals: sig,
+		}); err != nil {
+			t.Fatalf("Instantiate #%d: %v", i, err)
+		}
+	}
+
+	liveBase := built.Object("base")
+	liveBase.Doc.X = 777
+	if err := sig.Emit("base", "ping.fired", nil); err != nil {
+		t.Fatalf("Emit(base): %v", err)
+	}
+	if seenDoc != liveBase.Doc || seenX != 777 {
+		t.Fatalf("Signals kept stale *ObjectDoc after first Instantiate realloc: got ptr=%p X=%v, want ptr=%p X=777", seenDoc, seenX, liveBase.Doc)
+	}
+}
+
+func TestInstancePoolDynamicPhysicsEdgeCasesAndReentrantOnDestroy(t *testing.T) {
+	baseDoc := &sceneformat.SceneDoc{
+		Version: 1,
+		Layers: []sceneformat.LayerDoc{{
+			Name:  "actors",
+			Space: sceneformat.SpaceWorld,
+		}},
+	}
+	built, err := sceneformat.Build(baseDoc, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ps, err := sceneformat.BuildPhysics(built, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ps.Rigid2D.GravityY = 500
+	world := entities.NewWorld()
+
+	// Register an OnDestroy hook that tries to re-entrantly free the parent root while the child is being destroyed.
+	var reentrantFreeResult bool
+	var parentIDToFree string
+	world.OnDestroy(func(e entities.Entity) {
+		if parentIDToFree != "" {
+			reentrantFreeResult = built.Free(parentIDToFree)
+		}
+	})
+
+	prefab := &sceneformat.SceneDoc{
+		Version: 1,
+		Name:    "crate",
+		Layers: []sceneformat.LayerDoc{{
+			Name:  "p",
+			Space: sceneformat.SpaceWorld,
+			Objects: []sceneformat.ObjectDoc{{
+				ID: "box",
+				Components: map[string]any{
+					"body2d":     map[string]any{"kind": "dynamic", "mass": 2.0, "gravityScale": 1.0},
+					"collider2d": map[string]any{"shape": "box", "width": 16.0, "height": 16.0},
+				},
+			}},
+		}},
+	}
+
+	pool, err := built.NewInstancePool(prefab, nil, sceneformat.InstanceOptions{
+		Layer: "actors",
+		World: world,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Prewarm guards.
+	if err := pool.Prewarm(-1); err == nil {
+		t.Fatal("expected error for negative Prewarm")
+	}
+	if err := pool.Prewarm(sceneformat.MaxResolvedObjects + 1); err == nil {
+		t.Fatal("expected error for oversized Prewarm")
+	}
+	if err := pool.Prewarm(1); err != nil {
+		t.Fatal(err)
+	}
+
+	// Spawn a dynamic body and step physics: InvMass must be initialized so gravity moves it!
+	inst, err := pool.Spawn(100, 50)
+	if err != nil {
+		t.Fatal(err)
+	}
+	boxID := inst.Prefix + "/box"
+	rb := ps.RigidBodies2D[boxID]
+	if rb == nil || rb.InvMass <= 0 || rb.UserData != built.Object(boxID) {
+		t.Fatalf("pooled dynamic RigidBody not initialized properly: %+v", rb)
+	}
+	startY := built.Object(boxID).Doc.Y
+	for i := 0; i < 10; i++ {
+		ps.Step(16 * time.Millisecond)
+	}
+	if built.Object(boxID).Doc.Y <= startY {
+		t.Fatalf("pooled dynamic body did not fall under gravity: startY=%v after=%v", startY, built.Object(boxID).Doc.Y)
+	}
+
+	// Foreign instance must NOT be freed by pool.Free.
+	foreign, err := built.Instantiate(prefab, nil, sceneformat.InstanceOptions{Layer: "actors", Prefix: "foreign"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if pool.Free(foreign) {
+		t.Fatal("pool.Free(foreign) returned true, want false")
+	}
+	if built.Object(foreign.Root.ID) == nil {
+		t.Fatal("pool.Free(foreign) unexpectedly freed foreign instance")
+	}
+	built.Free(foreign.Root.ID)
+
+	// Re-entrant Free(parent) from child OnDestroy must return false and must NOT double-return the pool slot.
+	parentIDToFree = inst.Root.ID
+	if !pool.Free(inst) {
+		t.Fatal("pool.Free(inst) returned false")
+	}
+	parentIDToFree = ""
+	if reentrantFreeResult {
+		t.Fatal("re-entrant Free(parent) during child OnDestroy returned true, want false")
+	}
+	if pool.Available() != 1 || pool.Active() != 0 {
+		t.Fatalf("pool counts corrupted after re-entrant OnDestroy: available=%d active=%d", pool.Available(), pool.Active())
+	}
+
+	// Respawn reuses the slot cleanly with reset velocity and position.
+	inst2, err := pool.Spawn(200, 30)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rb2 := ps.RigidBodies2D[inst2.Prefix+"/box"]
+	if rb2.VX != 0 || rb2.VY != 0 || rb2.X != 200 || rb2.Y != 30 {
+		t.Fatalf("recycled dynamic body state not reset: pos=(%v,%v) vel=(%v,%v)", rb2.X, rb2.Y, rb2.VX, rb2.VY)
+	}
+
+	// Freeing a child of a pooled instance, then freeing the root and respawning must restore the full subtree cleanly.
+	if !built.Free(inst2.Prefix + "/box") {
+		t.Fatal("Free(pooled child) returned false")
+	}
+	if !pool.Free(inst2) {
+		t.Fatal("pool.Free(inst2) returned false")
+	}
+	inst3, err := pool.Spawn(300, 40)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(inst3.Root.Children) != 1 || built.Object(inst3.Prefix+"/box") == nil || built.Object(inst3.Prefix+"/box").Doc == nil {
+		t.Fatalf("respawned pooled instance missing restored child: children=%d", len(inst3.Root.Children))
+	}
+	pool.Free(inst3)
+
+	// Partial 2D physics failure (valid trigger2d + invalid body2d on same object) must roll back with zero leaked triggers.
+	badPhysDoc := &sceneformat.SceneDoc{
+		Version: 1,
+		Layers: []sceneformat.LayerDoc{{
+			Name:  "p",
+			Space: sceneformat.SpaceWorld,
+			Objects: []sceneformat.ObjectDoc{{
+				ID: "bad",
+				Components: map[string]any{
+					"trigger2d":  map[string]any{"shape": "box", "width": 10.0, "height": 10.0},
+					"body2d":     map[string]any{"kind": "dynamic", "material": "missing.physmat.yaml"},
+					"collider2d": map[string]any{"shape": "box", "width": 10.0, "height": 10.0},
+				},
+			}},
+		}},
+	}
+	if _, err := built.Instantiate(badPhysDoc, nil, sceneformat.InstanceOptions{Layer: "actors"}); err == nil {
+		t.Fatal("expected error for missing physics material")
+	}
+	if len(ps.World2D.Triggers) != 0 || len(ps.Triggers2D) != 0 {
+		t.Fatalf("partial buildObject2D failure leaked triggers: World2D=%d map=%d", len(ps.World2D.Triggers), len(ps.Triggers2D))
 	}
 }

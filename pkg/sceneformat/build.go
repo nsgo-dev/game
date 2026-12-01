@@ -243,6 +243,7 @@ type BuiltObject struct {
 	emitterZ       int
 	freed          bool
 	pendingFree    bool
+	freeing        bool
 	world          *entities.World
 	entity         entities.Entity
 	signals        *Signals
@@ -250,7 +251,7 @@ type BuiltObject struct {
 }
 
 func (bo *BuiltObject) isDead() bool {
-	return bo == nil || bo.freed || bo.pendingFree
+	return bo == nil || bo.freed || bo.pendingFree || bo.freeing
 }
 
 // Build validates doc, resolves its referenced atlases and tilemaps through resolver, and returns a BuiltScene ready to draw. A single grid of atlas frames becomes a sprite batch (BuiltLayer.Tilemap); a layered grid, with the YAML tileset it names read through a FileResolver, and a Tiled or LDtk source, read through a TilemapResolver when the resolver implements one and otherwise through a FileResolver, become a tilemap.Tilemap (BuiltLayer.Map). A scene that instances or inherits other scene files (SceneDoc.RefersToScenes) is first resolved with Resolve, which loads them through resolver when it implements SceneResolver.

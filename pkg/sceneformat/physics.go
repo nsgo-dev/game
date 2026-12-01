@@ -1132,9 +1132,17 @@ func applyBody2DMaterialFields(rb *physics.RigidBody, resolved, raw map[string]a
 
 func (ps *PhysicsScene) makeTrigger2D(objID, compName string, shape physics.Shape, layer, mask physics.LayerMask) *physics.Trigger {
 	emit := func(kind PhysicsTriggerEventKind, b *physics.Body) {
+		if ps.Scene != nil && ps.Scene.Objects[objID].isDead() {
+			return
+		}
 		bodyID := ""
 		if b != nil {
 			bodyID = b.Tag
+		}
+		if ps.Scene != nil && kind != TriggerExit && bodyID != "" {
+			if other := ps.Scene.Objects[bodyID]; other != nil && other.isDead() {
+				return
+			}
 		}
 		ev := PhysicsTriggerEvent{
 			Kind:      kind,
@@ -1663,7 +1671,7 @@ func (ps *PhysicsScene) Step(dt time.Duration) {
 	if len(ps.Rigid2D.Bodies) > 0 {
 		ps.Rigid2D.Step(dt)
 		for _, b2 := range ps.bindings2D {
-			if b2.isTrigger || b2.kind != "dynamic" || b2.rigid == nil {
+			if b2.bo.isDead() || b2.isTrigger || b2.kind != "dynamic" || b2.rigid == nil {
 				continue
 			}
 			b2.body.VX = b2.rigid.VX
@@ -1695,14 +1703,14 @@ func (ps *PhysicsScene) Step(dt time.Duration) {
 	// 4. Step 3D kinematic bodies and 3D rigid world.
 	if len(ps.bindings3D) > 0 {
 		for _, b3 := range ps.bindings3D {
-			if b3.isTrigger || b3.kind != "kinematic" || b3.body == nil {
+			if b3.bo.isDead() || b3.isTrigger || b3.kind != "kinematic" || b3.body == nil {
 				continue
 			}
 			ps.stepKinematic3D(b3, dtSec)
 		}
 		ps.World3D.Step(dt)
 		for _, b3 := range ps.bindings3D {
-			if b3.isTrigger || b3.body == nil {
+			if b3.bo.isDead() || b3.isTrigger || b3.body == nil {
 				continue
 			}
 			if b3.kind == "dynamic" || b3.kind == "kinematic" {
@@ -1729,6 +1737,16 @@ func (ps *PhysicsScene) emit3DTriggerPair(kind PhysicsTriggerEventKind, a, b *ph
 	dispatch := func(trig, other *physics3d.Body) {
 		trigID := ps.bodyID3D[trig.ID]
 		otherID := ps.bodyID3D[other.ID]
+		if ps.Scene != nil {
+			if trigID != "" && ps.Scene.Objects[trigID].isDead() {
+				return
+			}
+			if kind != TriggerExit && otherID != "" {
+				if bo := ps.Scene.Objects[otherID]; bo != nil && bo.isDead() {
+					return
+				}
+			}
+		}
 		ev := PhysicsTriggerEvent{
 			Kind:      kind,
 			TriggerID: trigID,
@@ -2054,10 +2072,10 @@ func (ps *PhysicsScene) addSubtree(root *BuiltObject, parentWorld3D math3d.Trans
 			return nil
 		}
 		world3D := composeTransform3D(pw3D, ObjectLocalTransform3D(bo.Doc))
+		added = append(added, bo.ID)
 		if err := ps.buildObject2D(bo, ps.layers, getPhysicsMat); err != nil {
 			return err
 		}
-		added = append(added, bo.ID)
 		if err := ps.buildObject3D(bo, world3D, ps.layers, getPhysicsMat, assetCache); err != nil {
 			return err
 		}
