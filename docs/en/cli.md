@@ -234,6 +234,15 @@ git worktree add --detach ../base origin/main
 go tool game bench -against ../base ./sprite ./tilemap
 ```
 
+### loadtest
+
+```sh
+go tool game loadtest check loadtest.yaml
+go tool game loadtest run -out loadtest.report.yaml loadtest.yaml
+```
+
+Validates `loadtest.yaml` (`check`) or builds and runs the project's `./cmd/loadtest` package (`run`) to open concurrent real WebSocket or encrypted UDP bot sessions against a running game server and emit a deterministic YAML report with handshake and RTT percentiles, per-channel packet/byte counters, rejection reasons, disconnects, and sampled server `/metrics`. Use `-cmd`, `-dir`, `-target`, `-udp-pubkey`, `-metrics-url`, `-clients`, `-duration`, and `-ramp-up` to override config settings for CI or staging runs. See [gameserver](gameserver.md#network-load-testing).
+
 ### size
 
 ```sh

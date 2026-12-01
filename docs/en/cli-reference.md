@@ -237,6 +237,26 @@ go tool game bench [flags] [directory ...]
 | `-strict` |  | fail when a measured benchmark has no baseline entry |
 | `-update` |  | write the measured medians to the baseline instead of checking them |
 
+## game loadtest
+
+Validate loadtest.yaml or build and run a project's cmd/loadtest headless network load-test bots.
+
+```sh
+go tool game loadtest [flags] run|check [loadtest.yaml]
+```
+
+| Flag | Default | Description |
+| --- | --- | --- |
+| `-clients int` |  | override clients in loadtest.yaml when positive |
+| `-cmd string` | `./cmd/loadtest` | the Go package path of the project's load-test runner to build and run |
+| `-dir directory` | `.` | the project directory containing go.mod and -cmd |
+| `-duration duration` |  | override duration in loadtest.yaml when positive |
+| `-metrics-url string` |  | override metricsURL in loadtest.yaml |
+| `-out file` |  | write the YAML load-test report to this file (empty writes YAML to stdout) |
+| `-ramp-up duration` |  | override rampUp in loadtest.yaml |
+| `-target string` |  | override target in loadtest.yaml |
+| `-udp-pubkey string` |  | override udpPublicKey in loadtest.yaml |
+
 ## game size
 
 Measure a WebAssembly, Android AAB or APK, or iOS IPA package and fail when it exceeds its size budget.

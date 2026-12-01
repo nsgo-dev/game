@@ -26,6 +26,10 @@ type ServerConfig struct {
 	HostStep time.Duration
 	// Guard enforces per-peer rate and message size limits; nil installs a sensible default guard.
 	Guard *gameserver.Guard
+	// Health, when non-nil, receives per-match tick histograms, overruns, guard counters, and transport inbox counters.
+	Health *gameserver.Health
+	// TransportName labels InboxCollector series when Health is set; empty defaults to "arena".
+	TransportName string
 	// OnMatchStart is called when a room's match is created by Host.NewMatch.
 	OnMatchStart func(roomID uint64)
 	// OnMatchStop is called from a room match's OnStop hook when the match ends.
@@ -58,6 +62,8 @@ type Server struct {
 	started      atomic.Int64
 	stopped      atomic.Int64
 	roomSent     atomic.Int64
+	bytesIn      atomic.Uint64
+	bytesOut     atomic.Uint64
 }
 
 // NewServer constructs a Server driving transport with cfg.
@@ -86,11 +92,25 @@ func NewServer(transport gameserver.Transport, cfg ServerConfig) *Server {
 		roomTag:      make(map[uint64]string),
 		stoppedEpoch: make(map[uint64]uint64),
 	}
+	runner := &gameserver.Runner{}
+	if cfg.Health != nil {
+		runner.Health = cfg.Health
+		runner.OnOverrun = cfg.Health.OnOverrun(nil)
+		cfg.Health.AddCollector(gameserver.GuardCollector(guard))
+		if rep, ok := transport.(netplay.InboxReporter); ok {
+			name := cfg.TransportName
+			if name == "" {
+				name = "arena"
+			}
+			cfg.Health.AddCollector(gameserver.InboxCollector(name, rep))
+		}
+	}
+
 	s.Host = &gameserver.Host{
 		Transport:   transport,
 		Guard:       guard,
 		Rooms:       rooms,
-		Runner:      &gameserver.Runner{},
+		Runner:      runner,
 		IdleTimeout: cfg.IdleTimeout,
 		Step:        cfg.HostStep,
 		OnEvent:     s.onEvent,
@@ -98,6 +118,16 @@ func NewServer(transport gameserver.Transport, cfg ServerConfig) *Server {
 		NewMatch:    s.newMatch,
 	}
 	return s
+}
+
+// Metrics returns a live gameserver.Metrics snapshot for this server instance.
+func (s *Server) Metrics() gameserver.Metrics {
+	return gameserver.Metrics{
+		Peers:    len(s.Host.Transport.Peers()),
+		Rooms:    len(s.Rooms.List()),
+		BytesIn:  s.bytesIn.Load(),
+		BytesOut: s.bytesOut.Load(),
+	}
 }
 
 // Run runs the underlying gameserver.Host until ctx is canceled.
@@ -130,6 +160,7 @@ func (s *Server) route(room *gameserver.Room, packet netplay.Packet) *gameserver
 	if len(packet.Payload) == 0 {
 		return nil
 	}
+	s.bytesIn.Add(uint64(len(packet.Payload)))
 	switch packet.Payload[0] {
 	case MsgJoin:
 		req, err := DecodeJoin(packet.Payload)
@@ -140,10 +171,13 @@ func (s *Server) route(room *gameserver.Room, packet netplay.Packet) *gameserver
 		if err != nil {
 			return nil
 		}
-		_ = sendControl(s.Host.Transport, packet.From, EncodeWelcome(Welcome{
+		welcome := EncodeWelcome(Welcome{
 			RoomID: joined.ID(),
 			PeerID: packet.From,
-		}))
+		})
+		if err := sendControl(s.Host.Transport, packet.From, welcome); err == nil {
+			s.bytesOut.Add(uint64(len(welcome)))
+		}
 		// MsgJoin is handled by the host router, not queued as a simulation input.
 		return nil
 	case MsgInput:
@@ -317,6 +351,7 @@ func (s *Server) newMatch(room *gameserver.Room) *gameserver.Match {
 			for _, member := range members {
 				if err := s.Host.Transport.Send(member, netplay.ChannelUnreliable, payload); err == nil {
 					s.roomSent.Add(1)
+					s.bytesOut.Add(uint64(len(payload)))
 				}
 			}
 		},

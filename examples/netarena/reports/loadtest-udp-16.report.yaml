@@ -1,0 +1,150 @@
+version: 1
+target: udp://127.0.0.1:18444
+script: arena
+clients:
+  configured: 16
+  connected: 16
+  rejected: 0
+  dialErrors: 0
+  disconnects: 0
+rampUp: 500ms
+duration: 2s
+handshake:
+  count: 16
+  min: 1.154583ms
+  p50: 4.938959ms
+  p95: 31.005083ms
+  p99: 31.005083ms
+  max: 31.005083ms
+rtt:
+  count: 16
+  min: 50.479833ms
+  p50: 52.017541ms
+  p95: 58.931917ms
+  p99: 58.931917ms
+  max: 58.931917ms
+channels:
+  - channel: reliable-ordered
+    sent: 16
+    received: 16
+    lost: 0
+    bytesSent: 32
+    bytesReceived: 208
+  - channel: unreliable
+    sent: 709
+    received: 1989
+    lost: 0
+    bytesSent: 4963
+    bytesReceived: 171827
+serverMetrics:
+  url: http://127.0.0.1:18081/metrics
+  scrapeErrors: 0
+  samples:
+    - elapsed: 1.013s
+      peers: 16
+      rooms: 4
+      bytesIn: 1628
+      bytesOut: 56064
+      guardPackets: 244
+      guardBytes: 1628
+      matches:
+        - match: room-1
+          tickCount: 55
+          tickMean: 753.817µs
+          tickP95: 2.75ms
+          tickP99: 17.25ms
+          overruns: 4
+          missedTicks: 4
+        - match: room-2
+          tickCount: 48
+          tickMean: 833.391µs
+          tickP95: 3.8ms
+          tickP99: 17.6ms
+          overruns: 3
+          missedTicks: 3
+        - match: room-3
+          tickCount: 38
+          tickMean: 1.122115ms
+          tickP95: 10.5ms
+          tickP99: 18.1ms
+          overruns: 3
+          missedTicks: 3
+        - match: room-4
+          tickCount: 32
+          tickMean: 1.883184ms
+          tickP95: 14ms
+          tickP99: 40.4ms
+          overruns: 2
+          missedTicks: 2
+    - elapsed: 2.001s
+      peers: 16
+      rooms: 4
+      bytesIn: 3812
+      bytesOut: 132624
+      guardPackets: 556
+      guardBytes: 3812
+      matches:
+        - match: room-1
+          tickCount: 110
+          tickMean: 702.134µs
+          tickP95: 1.75ms
+          tickP99: 17.25ms
+          overruns: 7
+          missedTicks: 7
+        - match: room-2
+          tickCount: 103
+          tickMean: 758.065µs
+          tickP95: 1.925ms
+          tickP99: 17.425ms
+          overruns: 6
+          missedTicks: 6
+        - match: room-3
+          tickCount: 93
+          tickMean: 944.754µs
+          tickP95: 6.75ms
+          tickP99: 17.675ms
+          overruns: 6
+          missedTicks: 6
+        - match: room-4
+          tickCount: 87
+          tickMean: 1.195691ms
+          tickP95: 8.25ms
+          tickP99: 23.9ms
+          overruns: 5
+          missedTicks: 5
+    - elapsed: 2.502s
+      peers: 16
+      rooms: 4
+      bytesIn: 4988
+      bytesOut: 174036
+      guardPackets: 724
+      guardBytes: 4988
+      matches:
+        - match: room-1
+          tickCount: 140
+          tickMean: 712.926µs
+          tickP95: 3.5ms
+          tickP99: 16.5ms
+          overruns: 8
+          missedTicks: 8
+        - match: room-2
+          tickCount: 132
+          tickMean: 868.205µs
+          tickP95: 5.666667ms
+          tickP99: 16.7ms
+          overruns: 7
+          missedTicks: 7
+        - match: room-3
+          tickCount: 123
+          tickMean: 923.146µs
+          tickP95: 7.125ms
+          tickP99: 17.54ms
+          overruns: 7
+          missedTicks: 7
+        - match: room-4
+          tickCount: 117
+          tickMean: 1.135652ms
+          tickP95: 5.75ms
+          tickP99: 19.575ms
+          overruns: 6
+          missedTicks: 6

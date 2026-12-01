@@ -364,11 +364,83 @@ jobs:
             GOFLAGS=-tags=release go tool nsgo test "$pkg" -- -run Release
           done
 
+  netarena-loadtest:
+    name: Load-test NetArena (16 clients over WebSocket and UDP)
+    needs: scope
+    runs-on: depot-ubuntu-24.04-4
+    timeout-minutes: 15
+    steps:
+      - name: Check out
+        if: needs.scope.outputs.full == 'true'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Set up Go
+        if: needs.scope.outputs.full == 'true'
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: examples/netarena/go.mod
+          cache: true
+          cache-dependency-path: |
+            examples/netarena/go.sum
+            go.sum
+      - name: Run 16-client WebSocket and UDP load tests against netarena server
+        if: needs.scope.outputs.full == 'true'
+        run: |
+          set -euo pipefail
+          go build -o "$RUNNER_TEMP/game" ./cmd/game
+          (cd examples/netarena && go build -o "$RUNNER_TEMP/netarena-server" ./cmd/server)
+
+          run_case() {
+            local mode="$1"
+            local cfg="$2"
+            local out="$3"
+            local srvlog="$RUNNER_TEMP/server-${mode}.log"
+            local srvpid=""
+            if [ "$mode" = "ws" ]; then
+              "$RUNNER_TEMP/netarena-server" -ws 127.0.0.1:18443 -udp "" -metrics 127.0.0.1:18081 -token-prefix netarena-bot 2>"$srvlog" &
+            else
+              "$RUNNER_TEMP/netarena-server" -ws "" -udp 127.0.0.1:18444 -metrics 127.0.0.1:18081 -token-prefix netarena-bot 2>"$srvlog" &
+            fi
+            srvpid=$!
+            trap 'kill "$srvpid" 2>/dev/null || true; wait "$srvpid" 2>/dev/null || true' RETURN
+
+            for _ in $(seq 1 40); do
+              if curl -sf http://127.0.0.1:18081/readyz >/dev/null 2>&1; then break; fi
+              sleep 0.25
+            done
+            curl -sf http://127.0.0.1:18081/readyz >/dev/null
+
+            if [ "$mode" = "ws" ]; then
+              "$RUNNER_TEMP/game" loadtest -dir examples/netarena \
+                -target ws://127.0.0.1:18443/game \
+                -metrics-url http://127.0.0.1:18081/metrics \
+                -out "$out" \
+                run "$cfg"
+            else
+              local pubkey
+              pubkey=$(sed -n 's/.*pubkey=\([0-9a-fA-F]*\).*/\1/p' "$srvlog" | head -n1)
+              test -n "$pubkey"
+              "$RUNNER_TEMP/game" loadtest -dir examples/netarena \
+                -target udp://127.0.0.1:18444 \
+                -udp-pubkey "$pubkey" \
+                -metrics-url http://127.0.0.1:18081/metrics \
+                -out "$out" \
+                run "$cfg"
+            fi
+            grep -q "connected: 16" "$out"
+            grep -q "rejected: 0" "$out"
+            grep -q "disconnects: 0" "$out"
+          }
+
+          run_case ws examples/netarena/loadtest.yaml "$RUNNER_TEMP/ws.report.yaml"
+          run_case udp examples/netarena/loadtest-udp.yaml "$RUNNER_TEMP/udp.report.yaml"
+
   # The one check to require for this workflow: it fails unless the classifier and every lane above passed, so branch protection needs only this check.
   required:
     name: Examples Required CI
     if: always()
-    needs: [scope, example-list, examples, apple, windows, examples-ios, caverun-release, caverun-steam-depots, tutorial-web, release-build-tag]
+    needs: [scope, example-list, examples, apple, windows, examples-ios, caverun-release, caverun-steam-depots, tutorial-web, release-build-tag, netarena-loadtest]
     runs-on: depot-ubuntu-24.04
     timeout-minutes: 5
     steps:

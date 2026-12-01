@@ -234,6 +234,15 @@ git worktree add --detach ../base origin/main
 go tool game bench -against ../base ./sprite ./tilemap
 ```
 
+### loadtest
+
+```sh
+go tool game loadtest check loadtest.yaml
+go tool game loadtest run -out loadtest.report.yaml loadtest.yaml
+```
+
+校验 `loadtest.yaml`（`check`），或构建并运行项目的 `./cmd/loadtest` 包（`run`），通过真实 WebSocket 或加密 UDP 连接并发驱动无头压测机器人，并写出确定性的 YAML 报告（包含握手与 RTT 分位数、按通道统计的收发/丢包与字节数、按原因统计的拒绝数、意外断开数以及采集的服务器 `/metrics` 指标）。可用 `-cmd`、`-dir`、`-target`、`-udp-pubkey`、`-metrics-url`、`-clients`、`-duration` 与 `-ramp-up` 在 CI 或预发环境中覆盖配置。见 [gameserver](gameserver.md#网络负载测试)。
+
 ### size
 
 ```sh

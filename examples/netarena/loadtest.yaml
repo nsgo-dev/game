@@ -1,0 +1,9 @@
+version: 1
+target: ws://127.0.0.1:8443/game
+clients: 16
+rampUp: 500ms
+duration: 2s
+stepInterval: 50ms
+script: arena
+metricsURL: http://127.0.0.1:8081/metrics
+metricsInterval: 1s

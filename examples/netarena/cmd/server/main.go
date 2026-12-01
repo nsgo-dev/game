@@ -4,7 +4,7 @@
 // Each transport is driven by a gameserver.Host that admits peers into rooms and
 // starts one fixed-step arena match per active room at run time.
 //
-//	go run ./cmd/server -ws :8443 -udp :8444
+//	go run ./cmd/server -ws :8443 -udp :8444 -metrics :8081
 package main
 
 import (
@@ -14,19 +14,25 @@ import (
 	"flag"
 	"fmt"
 	"log"
+	"net"
+	"net/http"
 	"os"
 	"os/signal"
+	"strings"
 	"sync"
 	"syscall"
 	"time"
 
 	"github.com/nsgo-dev/game/examples/netarena/arena"
+	"github.com/nsgo-dev/game/pkg/online/gameserver"
 	"github.com/nsgo-dev/game/pkg/online/netplay"
 )
 
 func main() {
 	wsAddr := flag.String("ws", ":8443", "WebSocket listen address (empty disables WebSocket)")
 	udpAddr := flag.String("udp", ":8444", "UDP listen address (empty disables UDP)")
+	metricsAddr := flag.String("metrics", "", "HTTP listen address for /healthz, /readyz, and /metrics (empty disables HTTP health endpoint)")
+	tokenPrefix := flag.String("token-prefix", "", "optional required handshake token prefix for Auth.Verify (empty allows any client)")
 	roomSize := flag.Int("room-size", 4, "maximum players per room")
 	rate := flag.Int("rate", arena.DefaultTickRate, "fixed match tick rate in Hz")
 	idle := flag.Duration("idle", 2*time.Minute, "stop an empty room's match after this duration")
@@ -36,7 +42,7 @@ func main() {
 	defer stop()
 
 	logger := log.New(os.Stderr, "netarena-server: ", 0)
-	if err := run(ctx, *wsAddr, *udpAddr, arena.ServerConfig{
+	if err := runWithOptions(ctx, *wsAddr, *udpAddr, *metricsAddr, *tokenPrefix, arena.ServerConfig{
 		RoomCapacity: *roomSize,
 		TickRate:     *rate,
 		IdleTimeout:  *idle,
@@ -46,24 +52,59 @@ func main() {
 }
 
 func run(ctx context.Context, wsAddr, udpAddr string, cfg arena.ServerConfig, logger *log.Logger) error {
+	return runWithOptions(ctx, wsAddr, udpAddr, "", "", cfg, logger)
+}
+
+func runWithOptions(ctx context.Context, wsAddr, udpAddr, metricsAddr, tokenPrefix string, cfg arena.ServerConfig, logger *log.Logger) error {
 	if wsAddr == "" && udpAddr == "" {
 		return errors.New("at least one of -ws or -udp must be set")
+	}
+
+	auth := netplay.Auth{}
+	if tokenPrefix != "" {
+		auth.Verify = func(_ netplay.PeerID, token []byte) error {
+			if !strings.HasPrefix(string(token), tokenPrefix) {
+				return errors.New("invalid token prefix")
+			}
+			return nil
+		}
 	}
 
 	var servers []*arena.Server
 	var closers []func() error
 
+	var health *gameserver.Health
+	if metricsAddr != "" {
+		health = gameserver.NewHealth(
+			func() bool { return true },
+			func() gameserver.Metrics {
+				var total gameserver.Metrics
+				for _, srv := range servers {
+					m := srv.Metrics()
+					total.Peers += m.Peers
+					total.Rooms += m.Rooms
+					total.BytesIn += m.BytesIn
+					total.BytesOut += m.BytesOut
+				}
+				return total
+			},
+		)
+	}
+
 	if wsAddr != "" {
-		ws, err := netplay.ListenWebSocket(wsAddr, 1, netplay.Auth{})
+		ws, err := netplay.ListenWebSocket(wsAddr, 1, auth)
 		if err != nil {
 			return fmt.Errorf("listen websocket %s: %w", wsAddr, err)
 		}
 		logger.Printf("listening on ws://%s", ws.Addr())
-		servers = append(servers, arena.NewServer(ws, cfg))
+		wsCfg := cfg
+		wsCfg.Health = health
+		wsCfg.TransportName = "ws"
+		servers = append(servers, arena.NewServer(ws, wsCfg))
 		closers = append(closers, ws.Close)
 	}
 	if udpAddr != "" {
-		udp, err := netplay.ListenUDPServer(udpAddr, 1, netplay.Auth{})
+		udp, err := netplay.ListenUDPServer(udpAddr, 1, auth)
 		if err != nil {
 			for _, closeFn := range closers {
 				_ = closeFn()
@@ -71,9 +112,36 @@ func run(ctx context.Context, wsAddr, udpAddr string, cfg arena.ServerConfig, lo
 			return fmt.Errorf("listen udp %s: %w", udpAddr, err)
 		}
 		logger.Printf("listening on udp://%s (pubkey=%s)", udp.Addr(), hex.EncodeToString(udp.PublicKey().Bytes()))
-		servers = append(servers, arena.NewServer(udp, cfg))
+		udpCfg := cfg
+		udpCfg.Health = health
+		udpCfg.TransportName = "udp"
+		servers = append(servers, arena.NewServer(udp, udpCfg))
 		closers = append(closers, udp.Close)
 	}
+
+	var httpSrv *http.Server
+	if metricsAddr != "" {
+		ln, err := net.Listen("tcp", metricsAddr)
+		if err != nil {
+			for _, closeFn := range closers {
+				_ = closeFn()
+			}
+			return fmt.Errorf("listen metrics %s: %w", metricsAddr, err)
+		}
+		httpSrv = &http.Server{Handler: health, ReadHeaderTimeout: 5 * time.Second}
+		logger.Printf("listening on http://%s/metrics", ln.Addr())
+		go func() {
+			if err := httpSrv.Serve(ln); err != nil && !errors.Is(err, http.ErrServerClosed) {
+				logger.Printf("metrics server error: %v", err)
+			}
+		}()
+		closers = append(closers, func() error {
+			shutCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+			defer cancel()
+			return httpSrv.Shutdown(shutCtx)
+		})
+	}
+
 	defer func() {
 		for _, closeFn := range closers {
 			_ = closeFn()

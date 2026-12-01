@@ -2832,6 +2832,92 @@ health:
   addr: :9090
 ```
 
+<!-- format: online/gameserver/loadtest -->
+### Load-test configuration
+
+| Files | Version | Read and written by | Fields |
+| --- | --- | --- | --- |
+| `loadtest.yaml`, read by `go tool game loadtest run` and `loadtest.LoadFile` | `version: 1` | `loadtest.Load`, `loadtest.Config.Marshal` | [gameserver](gameserver.md#network-load-testing) |
+
+```yaml
+version: 1
+target: ws://127.0.0.1:8443/game
+clients: 16
+rampUp: 1s
+duration: 10s
+script: pingpong
+metricsURL: http://127.0.0.1:8081/metrics
+metricsInterval: 5s
+```
+
+<!-- format: online/gameserver/loadtest#report -->
+### Load-test report
+
+| Files | Version | Read and written by | Fields |
+| --- | --- | --- | --- |
+| `loadtest.report.yaml`, written by `go tool game loadtest run -out` and `loadtest.SaveReportFile` | `version: 1` | `loadtest.ParseReport`, `loadtest.Report.Marshal` | [gameserver](gameserver.md#network-load-testing) |
+
+```yaml
+version: 1
+target: ws://127.0.0.1:8443/game
+script: pingpong
+clients:
+  configured: 16
+  connected: 16
+  rejected: 0
+  dialErrors: 0
+  disconnects: 0
+rampUp: 1s
+duration: 10s
+handshake:
+  count: 16
+  min: 1ms
+  p50: 2ms
+  p95: 4ms
+  p99: 5ms
+  max: 5ms
+rtt:
+  count: 320
+  min: 500µs
+  p50: 1.2ms
+  p95: 2.8ms
+  p99: 3.5ms
+  max: 4ms
+channels:
+  - channel: reliable-ordered
+    sent: 16
+    received: 16
+    lost: 0
+    bytesSent: 128
+    bytesReceived: 208
+  - channel: unreliable
+    sent: 320
+    received: 320
+    lost: 0
+    bytesSent: 2560
+    bytesReceived: 2560
+serverMetrics:
+  url: http://127.0.0.1:8081/metrics
+  scrapeErrors: 0
+  samples:
+    - elapsed: 5s
+      peers: 16
+      rooms: 4
+      tickDuration: 150µs
+      bytesIn: 2688
+      bytesOut: 2768
+      guardPackets: 336
+      guardBytes: 2688
+      matches:
+        - match: room-1
+          tickCount: 300
+          tickMean: 120µs
+          tickP95: 475µs
+          tickP99: 495µs
+          overruns: 0
+          missedTicks: 0
+```
+
 ## Files programs write in YAML
 
 A program writes these for itself, but they are YAML for the same reasons: a person can read one, review its diff and, when needed, edit it.

@@ -492,4 +492,60 @@ srv, err := netplay.ListenWebSocket(":8080", 1, auth)
 
 单个对局的 `Inspect` 状态导出和 `game server inspect` 子命令尚待添加。
 
+## 网络负载测试
+
+`github.com/nsgo-dev/game/pkg/online/gameserver/loadtest` 通过真实的 WebSocket（`ws://`、`wss://`）或 Noise NK 加密 UDP（`udp://`）连接向运行中的服务器并发发起会话，经由 `netplay.Transport` 驱动游戏的真实线协议，定时采集服务器的 `/metrics` 端点，并输出确定性的 YAML 报告。
+
+```yaml
+# loadtest.yaml
+version: 1
+target: ws://127.0.0.1:8443/game   # 或 udp://127.0.0.1:8444
+clients: 16
+rampUp: 500ms
+duration: 2s
+stepInterval: 50ms
+script: arena
+metricsURL: http://127.0.0.1:8081/metrics
+metricsInterval: 1s
+```
+
+| 键 | 默认值 | 含义 |
+| --- | --- | --- |
+| `version` | 必填（`1`） | 格式版本；未知字段与尾随文档都会以 `*loaderr.Error` 拒绝。 |
+| `target` | 必填 | 服务器地址：`ws://`、`wss://` 或 `udp://host:port`（可选 `?pubkey=<hex>`）。 |
+| `udpPublicKey` | 无 | `udp://` 目标所需的 32 字节十六进制 X25519 服务器公钥（也可通过 `?pubkey=` 或 `-udp-pubkey` 提供）。 |
+| `clients` | 必填 | 并发启动的机器人数（`>= 1`）。 |
+| `rampUp` | `0s` | 机器人均匀爬坡启动的时长，随后以全量负载稳定运行 `duration`（总活跃窗口为 `rampUp + duration`）。 |
+| `duration` | 必填 | 爬坡完成后的稳态持续时长（`> 0`）。 |
+| `stepInterval` | `50ms` | 每个机器人调用 `Client.Step` 的周期。 |
+| `script` | 必填 | 项目 `cmd/loadtest` 中注册的机器人脚本名。 |
+| `metricsURL` | 无 | 可选的 `http://` 或 `https://` `/metrics` 地址，测试期间按周期采集并在结束前峰值时再采集一次。 |
+| `metricsInterval` | `5s` | `metricsURL` 的采集周期。 |
+| `clientVersion` | 无 | 可选的客户端构建版本，随 `netplay.DialOptions.ClientVersion` 发送。 |
+
+在纯 Go 的 `cmd/loadtest` 包中实现 `loadtest.Client`（`Step(ctx, tx, now) error`），把脚本映射交给 `loadtest.Main`：
+
+```go
+func main() {
+	loadtest.Main(map[string]func(int) loadtest.Client{
+		"arena": newArenaBot,
+	}, loadtest.Options{
+		Token: func(i int) []byte { return fmt.Appendf(nil, "bot-%d", i) },
+	})
+}
+```
+
+机器人通过 `Options.Token` 携带真实令牌握手，覆盖真实路径上的 `netplay.Auth.Verify`、`MaxPeers` 和单对端限流保护。脚本可调用 `loadtest.RecordRTT(tx, d)` 记录精确的应用层往返时延，调用 `loadtest.RecordLoss(tx, ch, n)` 记录协议层丢包；未显式记录时，`RunWith` 会自动统计发送至接收时延并汇总传输层 `InboxStats` 丢弃计数。
+
+在项目根目录用 `go tool game loadtest` 运行场景：
+
+```sh
+go tool game loadtest check loadtest.yaml
+go tool game loadtest run -out loadtest.report.yaml loadtest.yaml
+```
+
+报告（`loadtest.report.yaml`，`version: 1`）记录配置/连接/拒绝/拨号错误/断开计数，握手与 RTT 的 `min`/`p50`/`p95`/`p99`/`max`，按通道汇总的发包/收包/丢包与字节数，按原因分组的拒绝计数，以及采集的服务器指标（`peers`、`rooms`、`tickDuration`、限流与收件箱计数、每场对局的 tick 直方图与超时计数）。通道、拒绝原因与对局名均按确定顺序排列且不含墙钟时间戳，便于在代码评审中干净地对比差异。
+
+`examples/netarena` 在 `cmd/loadtest` 中附带了可运行的压测机器人，并提供 `loadtest.yaml`、`loadtest-udp.yaml` 以及存放在 `examples/netarena/reports/` 下的 16 客户端 WebSocket 与 UDP 实测报告。
+
 另见[部署后端服务](backend-deploy.md)，了解生产存储和守护进程拓扑。

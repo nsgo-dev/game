@@ -160,6 +160,7 @@ Every package starts experimental. An experimental row means its exported API, d
 | `game/pkg/online/economy` | Experimental | [economy](economy.md) |
 | `game/pkg/online/eos` | Experimental | [eos](epic.md) |
 | `game/pkg/online/gameserver` | Experimental | [gameserver](gameserver.md) |
+| `game/pkg/online/gameserver/loadtest` | Experimental | [gameserver](gameserver.md) |
 | `game/pkg/online/lan` | Experimental | [netplay](netplay.md) |
 | `game/pkg/online/leaderboard` | Experimental | [leaderboard](leaderboard.md) |
 | `game/pkg/online/leaderboard/selfhost` | Experimental | [leaderboard/selfhost](leaderboard-selfhost.md) |

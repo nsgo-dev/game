@@ -492,4 +492,60 @@ For operators listed in an operators file, build the inspector with `gameserver.
 
 The `Inspect` state dump of one match and a `game server inspect` subcommand remain to be added.
 
+## Network load testing
+
+`github.com/nsgo-dev/game/pkg/online/gameserver/loadtest` opens concurrent real WebSocket (`ws://`, `wss://`) or Noise NK encrypted UDP (`udp://`) sessions against a running server, drives the game's real wire protocol through `netplay.Transport`, samples the server's `/metrics` endpoint, and emits a deterministic YAML report.
+
+```yaml
+# loadtest.yaml
+version: 1
+target: ws://127.0.0.1:8443/game   # or udp://127.0.0.1:8444
+clients: 16
+rampUp: 500ms
+duration: 2s
+stepInterval: 50ms
+script: arena
+metricsURL: http://127.0.0.1:8081/metrics
+metricsInterval: 1s
+```
+
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `version` | required (`1`) | Schema version; unknown fields and trailing documents are refused with `*loaderr.Error`. |
+| `target` | required | Server URL: `ws://`, `wss://`, or `udp://host:port` (with optional `?pubkey=<hex>`). |
+| `udpPublicKey` | none | Hex-encoded 32-byte X25519 server public key for `udp://` targets (can also be supplied via `?pubkey=` or `-udp-pubkey`). |
+| `clients` | required | Number of concurrent bots to launch (`>= 1`). |
+| `rampUp` | `0s` | Window over which bots start evenly before holding steady for `duration` (total active window `rampUp + duration`). |
+| `duration` | required | Steady-state duration after ramp-up (`> 0`). |
+| `stepInterval` | `50ms` | Period between `Client.Step` ticks for each bot. |
+| `script` | required | Bot script name registered by the project's `cmd/loadtest`. |
+| `metricsURL` | none | Optional `http://` or `https://` `/metrics` URL scraped periodically and once at peak load before shutdown. |
+| `metricsInterval` | `5s` | Scrape period for `metricsURL`. |
+| `clientVersion` | none | Optional build version reported in `netplay.DialOptions.ClientVersion`. |
+
+Implement `loadtest.Client` (`Step(ctx, tx, now) error`) in a plain Go `cmd/loadtest` package and hand your script map to `loadtest.Main`:
+
+```go
+func main() {
+	loadtest.Main(map[string]func(int) loadtest.Client{
+		"arena": newArenaBot,
+	}, loadtest.Options{
+		Token: func(i int) []byte { return fmt.Appendf(nil, "bot-%d", i) },
+	})
+}
+```
+
+Bots dial with real tokens through `Options.Token`, exercising `netplay.Auth.Verify`, `MaxPeers`, and per-peer guards on the live path. Scripts may call `loadtest.RecordRTT(tx, d)` for exact application-level round-trip samples and `loadtest.RecordLoss(tx, ch, n)` for protocol-level loss; otherwise `RunWith` records automatic send-to-receive latency and harvests transport `InboxStats` drops.
+
+Run a scenario from a project root with `go tool game loadtest`:
+
+```sh
+go tool game loadtest check loadtest.yaml
+go tool game loadtest run -out loadtest.report.yaml loadtest.yaml
+```
+
+The report (`loadtest.report.yaml`, `version: 1`) records configured/connected/rejected/dial-error/disconnect counts, handshake and RTT `min`/`p50`/`p95`/`p99`/`max`, per-channel packets and bytes sent/received/lost, server rejections grouped by reason, and sampled server metrics (`peers`, `rooms`, `tickDuration`, guard and inbox totals, and per-match tick histograms and overruns). Channels, rejection reasons, and matches are sorted deterministically with no wall-clock timestamps so reports diff cleanly in review.
+
+`examples/netarena` ships a runnable bot in `cmd/loadtest` alongside `loadtest.yaml`, `loadtest-udp.yaml`, and recorded 16-client WebSocket and UDP reports under `examples/netarena/reports/`.
+
 See [Deploying backend services](backend-deploy.md) for production store and daemon topology.

@@ -134,6 +134,8 @@ var formatVersions = map[string]string{
 	"online/accounts/sqlstore.SchemaVersion":        "",
 	"online/accounts/authtoken.KeySetVersion":       "online/accounts/authtoken",
 	"online/gameserver.ConfigVersion":               "online/gameserver",
+	"online/gameserver/loadtest.ConfigVersion":      "online/gameserver/loadtest",
+	"online/gameserver/loadtest.ReportVersion":      "online/gameserver/loadtest#report",
 	"online/achievements.CurrentVersion":            "online/achievements",
 	"online/audit.SchemaVersion":                    "online/audit",
 	"ai.BTFormatVersion":                            "ai#bt",

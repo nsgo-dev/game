@@ -1,0 +1,8 @@
+version: 1
+target: ws://127.0.0.1:8443/game
+clients: 16
+rampUp: 1s
+duration: 10s
+script: pingpong
+metricsURL: http://127.0.0.1:8081/metrics
+metricsInterval: 5s
