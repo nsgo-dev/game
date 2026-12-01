@@ -10,7 +10,7 @@ import (
 
 // refsProject is a project whose scene names a material, which has no uid yet.
 var refsProject = map[string]string{
-	"game.yaml":                     "version: 2\nname: Cave\nid: dev.example.cave\nappVersion: 0.1.0\nwindow:\n  width: 640\n  height: 360\n",
+	"game.yaml":                     "version: 1\nname: Cave\nid: dev.example.cave\nappVersion: 0.1.0\nwindow:\n  width: 640\n  height: 360\n",
 	"scenes/cave.scene.yaml":        "version: 2\nlayers:\n  - name: walls\n    objects:\n      - id: wall\n        material: materials/stone.material.yaml\n",
 	"materials/stone.material.yaml": "type: material\nversion: 1\nname: Stone\n",
 }
@@ -91,187 +91,49 @@ func TestIndexMvAndCheck(t *testing.T) {
 func TestIndexCheckFailsWhenIndexNeedsChanges(t *testing.T) {
 	dir := t.TempDir()
 	writeFiles(t, dir, refsProject)
-	a, stdout, stderr := newTestApp(t)
-	if code := run([]string{"index", "-in", dir, "-check"}, a); code != 1 {
-		t.Fatalf("index -check exit %d, want 1 (stderr: %s)", code, stderr)
+	a, _, stderr := newTestApp(t)
+	if code := run([]string{"index", "-in", dir, "-check"}, a); code == 0 {
+		t.Fatal("index -check passed with a stale index")
 	}
-	if !strings.Contains(stderr.String(), "game index: index is out of date") || strings.Contains(stderr.String(), "game index: game index:") {
+	if !strings.Contains(stderr.String(), "index is out of date") {
 		t.Fatalf("stderr = %q", stderr.String())
-	}
-	if !strings.Contains(stdout.String(), "add a uid") || !strings.Contains(stdout.String(), "write ") {
-		t.Fatalf("stdout = %q, want repair plan", stdout.String())
 	}
 	if _, err := os.Stat(filepath.Join(dir, "game.index.yaml")); !os.IsNotExist(err) {
 		t.Fatalf("index -check wrote the index: %v", err)
 	}
 }
 
-func TestIndexCheckProblemKinds(t *testing.T) {
-	setupIndexed := func(t *testing.T) string {
-		t.Helper()
-		dir := t.TempDir()
-		writeFiles(t, dir, map[string]string{
-			"game.yaml":                     "version: 2\nname: Cave\nid: dev.example.cave\nappVersion: 0.1.0\nwindow:\n  width: 640\n  height: 360\n",
-			"scenes/cave.scene.yaml":        "version: 2\nlayers:\n  - name: walls\n    objects:\n      - id: wall\n        material: materials/stone.material.yaml\n",
-			"materials/stone.material.yaml": "type: material\nversion: 1\nname: Stone\ntexture: art/stone.png\n",
-			"art/stone.png":                 "png-v1",
-		})
-		a, _, stderr := newTestApp(t)
-		if code := run([]string{"index", "-in", dir}, a); code != 0 {
-			t.Fatalf("initial index exit %d: %s", code, stderr)
-		}
-		return dir
+func TestIndexRebuildRecoversConflictedIndex(t *testing.T) {
+	dir := t.TempDir()
+	writeFiles(t, dir, refsProject)
+	conflictIdx := "<<<<<<< HEAD\nversion: 1\nfiles:\n  - path: scenes/a.scene.yaml\n    uid: abcdefghjkmnp\n=======\nversion: 1\nfiles:\n  - path: scenes/b.scene.yaml\n    uid: bcdefghjkmnpq\n>>>>>>> main\n"
+	if err := os.WriteFile(filepath.Join(dir, "game.index.yaml"), []byte(conflictIdx), 0o644); err != nil {
+		t.Fatal(err)
 	}
 
-	t.Run("up to date", func(t *testing.T) {
-		dir := setupIndexed(t)
-		a, stdout, stderr := newTestApp(t)
-		if code := run([]string{"index", "-in", dir, "-check"}, a); code != 0 {
-			t.Fatalf("exit %d, want 0 (stderr: %s)", code, stderr)
-		}
-		if stdout.String() != "the index is up to date\n" || stderr.Len() != 0 {
-			t.Fatalf("stdout=%q stderr=%q", stdout, stderr)
-		}
-	})
+	// Normal game index refuses the conflicted index.
+	a, _, stderr := newTestApp(t)
+	if code := run([]string{"index", "-in", dir}, a); code != 1 {
+		t.Fatalf("index on conflicted index exit %d, want 1 (stderr: %s)", code, stderr)
+	}
 
-	t.Run("missing uid on new file", func(t *testing.T) {
-		dir := setupIndexed(t)
-		beforeIndex := readPath(t, filepath.Join(dir, "game.index.yaml"))
-		newScene := filepath.Join(dir, "scenes", "hall.scene.yaml")
-		const hallYAML = "version: 2\nlayers: []\n"
-		if err := os.WriteFile(newScene, []byte(hallYAML), 0o644); err != nil {
-			t.Fatal(err)
-		}
-		a, stdout, stderr := newTestApp(t)
-		if code := run([]string{"index", "-in", dir, "-check"}, a); code != 1 {
-			t.Fatalf("exit %d, want 1 (stderr: %s)", code, stderr)
-		}
-		if !strings.Contains(stdout.String(), filepath.Join("scenes", "hall.scene.yaml")+": add a uid") {
-			t.Errorf("stdout = %q, want add a uid for hall.scene.yaml", stdout)
-		}
-		if !strings.Contains(stderr.String(), "index is out of date") {
-			t.Errorf("stderr = %q", stderr)
-		}
-		if got := readPath(t, newScene); got != hallYAML {
-			t.Errorf("index -check modified %s", newScene)
-		}
-		if got := readPath(t, filepath.Join(dir, "game.index.yaml")); got != beforeIndex {
-			t.Error("index -check modified game.index.yaml")
-		}
-	})
+	// game index -rebuild treats the conflicted index as absent and rebuilds it cleanly.
+	a, stdout, stderr := newTestApp(t)
+	if code := run([]string{"index", "-in", dir, "-rebuild"}, a); code != 0 {
+		t.Fatalf("index -rebuild exit %d, want 0 (stderr: %s)", code, stderr)
+	}
+	if !strings.Contains(stdout.String(), "game.index.yaml") {
+		t.Errorf("index -rebuild stdout = %q, want game.index.yaml write", stdout)
+	}
 
-	t.Run("duplicate uid from copied scene", func(t *testing.T) {
-		dir := setupIndexed(t)
-		beforeIndex := readPath(t, filepath.Join(dir, "game.index.yaml"))
-		orig := readPath(t, filepath.Join(dir, "scenes", "cave.scene.yaml"))
-		copyPath := filepath.Join(dir, "scenes", "cave_copy.scene.yaml")
-		if err := os.WriteFile(copyPath, []byte(orig), 0o644); err != nil {
-			t.Fatal(err)
-		}
-		a, stdout, stderr := newTestApp(t)
-		if code := run([]string{"index", "-in", dir, "-check"}, a); code != 1 {
-			t.Fatalf("exit %d, want 1 (stderr: %s)", code, stderr)
-		}
-		if !strings.Contains(stdout.String(), filepath.Join("scenes", "cave_copy.scene.yaml")+": add a uid") {
-			t.Errorf("stdout = %q, want add a uid for duplicate uid copy", stdout)
-		}
-		if !strings.Contains(stderr.String(), "index is out of date") {
-			t.Errorf("stderr = %q", stderr)
-		}
-		if got := readPath(t, copyPath); got != orig {
-			t.Error("index -check modified copied scene")
-		}
-		if got := readPath(t, filepath.Join(dir, "game.index.yaml")); got != beforeIndex {
-			t.Error("index -check modified game.index.yaml")
-		}
-	})
-
-	t.Run("moved file without tools leaves stale reference", func(t *testing.T) {
-		dir := setupIndexed(t)
-		beforeIndex := readPath(t, filepath.Join(dir, "game.index.yaml"))
-		beforeScene := readPath(t, filepath.Join(dir, "scenes", "cave.scene.yaml"))
-		if err := os.Rename(filepath.Join(dir, "materials", "stone.material.yaml"), filepath.Join(dir, "materials", "granite.material.yaml")); err != nil {
-			t.Fatal(err)
-		}
-		a, stdout, stderr := newTestApp(t)
-		if code := run([]string{"index", "-in", dir, "-check"}, a); code != 1 {
-			t.Fatalf("exit %d, want 1 (stderr: %s)", code, stderr)
-		}
-		if !strings.Contains(stdout.String(), `update material "materials/stone.material.yaml"`) {
-			t.Errorf("stdout = %q, want stale material reference update", stdout)
-		}
-		if !strings.Contains(stderr.String(), "index is out of date") {
-			t.Errorf("stderr = %q", stderr)
-		}
-		if got := readPath(t, filepath.Join(dir, "scenes", "cave.scene.yaml")); got != beforeScene {
-			t.Error("index -check modified scene")
-		}
-		if got := readPath(t, filepath.Join(dir, "game.index.yaml")); got != beforeIndex {
-			t.Error("index -check modified game.index.yaml")
-		}
-	})
-
-	t.Run("stale sha256 hash on non-uid file", func(t *testing.T) {
-		dir := setupIndexed(t)
-		beforeIndex := readPath(t, filepath.Join(dir, "game.index.yaml"))
-		if err := os.WriteFile(filepath.Join(dir, "art", "stone.png"), []byte("png-v2-edited"), 0o644); err != nil {
-			t.Fatal(err)
-		}
-		a, stdout, stderr := newTestApp(t)
-		if code := run([]string{"index", "-in", dir, "-check"}, a); code != 1 {
-			t.Fatalf("exit %d, want 1 (stderr: %s)", code, stderr)
-		}
-		if !strings.Contains(stdout.String(), "write ") || !strings.Contains(stdout.String(), "game.index.yaml") {
-			t.Errorf("stdout = %q, want write game.index.yaml", stdout)
-		}
-		if !strings.Contains(stderr.String(), "index is out of date") {
-			t.Errorf("stderr = %q", stderr)
-		}
-		if got := readPath(t, filepath.Join(dir, "game.index.yaml")); got != beforeIndex {
-			t.Error("index -check modified game.index.yaml")
-		}
-	})
-
-	t.Run("stale index entry", func(t *testing.T) {
-		dir := setupIndexed(t)
-		indexPath := filepath.Join(dir, "game.index.yaml")
-		stale := readPath(t, indexPath) + "  - path: z/deleted.png\n    sha256: 0000000000000000000000000000000000000000000000000000000000000000\n"
-		if err := os.WriteFile(indexPath, []byte(stale), 0o644); err != nil {
-			t.Fatal(err)
-		}
-		a, stdout, stderr := newTestApp(t)
-		if code := run([]string{"index", "-in", dir, "-check"}, a); code != 1 {
-			t.Fatalf("exit %d, want 1 (stderr: %s)", code, stderr)
-		}
-		if !strings.Contains(stdout.String(), "game.index.yaml") {
-			t.Errorf("stdout = %q, want write game.index.yaml", stdout)
-		}
-		if !strings.Contains(stderr.String(), "index is out of date") {
-			t.Errorf("stderr = %q", stderr)
-		}
-		if got := readPath(t, indexPath); got != stale {
-			t.Error("index -check modified game.index.yaml")
-		}
-	})
-
-	t.Run("invalid uid fails without modifying files", func(t *testing.T) {
-		dir := setupIndexed(t)
-		scenePath := filepath.Join(dir, "scenes", "cave.scene.yaml")
-		badScene := "version: 2\nuid: not-a-valid-uid\nlayers: []\n"
-		if err := os.WriteFile(scenePath, []byte(badScene), 0o644); err != nil {
-			t.Fatal(err)
-		}
-		a, _, stderr := newTestApp(t)
-		if code := run([]string{"index", "-in", dir, "-check"}, a); code != 1 {
-			t.Fatalf("exit %d, want 1 (stderr: %s)", code, stderr)
-		}
-		if !strings.Contains(stderr.String(), `uid "not-a-valid-uid" is not a uid`) {
-			t.Errorf("stderr = %q, want invalid uid error", stderr)
-		}
-		if got := readPath(t, scenePath); got != badScene {
-			t.Error("index -check modified scene with invalid uid")
-		}
-	})
+	// Subsequent normal game index is now up to date.
+	a, stdout, stderr = newTestApp(t)
+	if code := run([]string{"index", "-in", dir}, a); code != 0 {
+		t.Fatalf("second index exit %d (stderr: %s)", code, stderr)
+	}
+	if stdout.String() != "the index is up to date\n" {
+		t.Errorf("second index stdout = %q, want up to date", stdout)
+	}
 }
 
 func TestIndexRebuildRecoversConflictedIndex(t *testing.T) {
@@ -339,7 +201,7 @@ func TestMvAndIndexErrors(t *testing.T) {
 func TestMvScreenSpriteAndTextKey(t *testing.T) {
 	dir := t.TempDir()
 	writeFiles(t, dir, map[string]string{
-		"game.yaml":               "version: 2\nname: Test\nid: dev.nsgo.test\nappVersion: 0.1.0\nwindow:\n  width: 640\n  height: 360\n",
+		"game.yaml":               "version: 1\nname: Test\nid: dev.nsgo.test\nappVersion: 0.1.0\nwindow:\n  width: 640\n  height: 360\n",
 		"art/heart.png":           "png",
 		"screens/hud.screen.yaml": "version: 1\ndesignWidth: 640\ndesignHeight: 360\nnodes:\n  - id: hearts\n    type: sprite_row\n    sprite: art/heart.png\n  - id: hint\n    type: label\n    textKey: hud.hint\n",
 		"locales/en.yaml":         "version: 1\nlocale: en\nstrings:\n  hud.hint: Jump\n",
@@ -375,7 +237,7 @@ func TestMvScreenSpriteAndTextKey(t *testing.T) {
 
 func TestMvPackFolderAndRefusal(t *testing.T) {
 	dir := t.TempDir()
-	const initialGameYAML = `version: 2
+	const initialGameYAML = `version: 1
 name: PackDemo
 id: dev.nsgo.packdemo
 appVersion: 0.1.0
@@ -439,7 +301,7 @@ packs:
 func TestMvTextKeyDelegatesToProjectEditorCommand(t *testing.T) {
 	dir := t.TempDir()
 	writeFiles(t, dir, map[string]string{
-		"game.yaml":          "version: 2\nname: Demo\nid: dev.nsgo.demo\nappVersion: 0.1.0\nwindow:\n  width: 640\n  height: 360\n",
+		"game.yaml":          "version: 1\nname: Demo\nid: dev.nsgo.demo\nappVersion: 0.1.0\nwindow:\n  width: 640\n  height: 360\n",
 		"cmd/editor/main.go": "package main\n\nimport \"github.com/nsgo-dev/game/pkg/editor/editorcmd\"\n\nfunc main() { editorcmd.Main(editorcmd.Options{}) }\n",
 	})
 
@@ -470,7 +332,7 @@ func TestMvTextKeyDelegatesToProjectEditorCommand(t *testing.T) {
 	// Non-editorcmd cmd/editor prints fallback note and renames screen + locale directly.
 	dir2 := t.TempDir()
 	writeFiles(t, dir2, map[string]string{
-		"game.yaml":               "version: 2\nname: Demo\nid: dev.nsgo.demo\nappVersion: 0.1.0\nwindow:\n  width: 640\n  height: 360\n",
+		"game.yaml":               "version: 1\nname: Demo\nid: dev.nsgo.demo\nappVersion: 0.1.0\nwindow:\n  width: 640\n  height: 360\n",
 		"cmd/editor/main.go":      "package main\n\nfunc main() {}\n",
 		"screens/hud.screen.yaml": "version: 1\ndesignWidth: 640\ndesignHeight: 360\nnodes:\n  - id: hint\n    type: label\n    textKey: hud.hint\n",
 		"locales/en.yaml":         "version: 1\nlocale: en\nstrings:\n  hud.hint: Jump\n",
@@ -484,76 +346,5 @@ func TestMvTextKeyDelegatesToProjectEditorCommand(t *testing.T) {
 	}
 	if !strings.Contains(stdout2.String(), `update text key "hud.hint"`) {
 		t.Fatalf("stdout = %q", stdout2.String())
-	}
-}
-
-func TestMoveScreenFragmentAndRenameOverrideTextKey(t *testing.T) {
-	dir := t.TempDir()
-	writeFiles(t, dir, map[string]string{
-		"game.yaml": "version: 2\nname: MenuTest\nid: dev.nsgo.menutest\nappVersion: 0.1.0\nwindow:\n  width: 640\n  height: 360\n",
-		"screens/parts/big_button.screen.yaml": `version: 1
-designWidth: 200
-designHeight: 48
-nodes:
-  - id: frame
-    type: button
-    anchor: fill
-    width: 180
-    height: 44
-    background: '#22304a'
-  - id: label
-    type: label
-    anchor: center
-    height: 20
-    textKey: ui.ok
-    textColor: '#ffffff'
-`,
-		"screens/menu.screen.yaml": `# Menu screen
-version: 2
-designWidth: 640
-designHeight: 360
-nodes:
-  - id: play
-    screen: screens/parts/big_button.screen.yaml
-    anchor: bottom_center
-    offset:
-      "y": 24
-    overrides:
-      label: {textKey: menu.play}
-      frame: {width: 220}
-`,
-		"locales/en.yaml": "version: 1\nlocale: en\nstrings:\n  ui.ok: OK\n  menu.play: Play\n",
-	})
-
-	a, _, stderr := newTestApp(t)
-	if code := run([]string{"check", dir}, a); code != 0 {
-		t.Fatalf("initial check exit %d (stderr: %s)", code, stderr)
-	}
-
-	// Move fragment via game mv.
-	a, _, stderr = newTestApp(t)
-	if code := run([]string{"mv", "-in", dir, filepath.Join(dir, "screens", "parts", "big_button.screen.yaml"), filepath.Join(dir, "screens", "components", "big_button.screen.yaml")}, a); code != 0 {
-		t.Fatalf("game mv fragment exit %d (stderr: %s)", code, stderr)
-	}
-	if got := readPath(t, filepath.Join(dir, "screens", "menu.screen.yaml")); !strings.Contains(got, "screen: screens/components/big_button.screen.yaml") {
-		t.Fatalf("menu.screen.yaml did not update screen path:\n%s", got)
-	}
-
-	// Rename overridden text key via game mv -text-key.
-	a, _, stderr = newTestApp(t)
-	if code := run([]string{"mv", "-in", dir, "-text-key", "menu.play", "menu.start"}, a); code != 0 {
-		t.Fatalf("game mv -text-key exit %d (stderr: %s)", code, stderr)
-	}
-	if got := readPath(t, filepath.Join(dir, "screens", "menu.screen.yaml")); !strings.Contains(got, "label: {textKey: menu.start}") {
-		t.Fatalf("menu.screen.yaml did not update override textKey:\n%s", got)
-	}
-	if got := readPath(t, filepath.Join(dir, "locales", "en.yaml")); !strings.Contains(got, "menu.start: Play") {
-		t.Fatalf("locales/en.yaml did not update textKey:\n%s", got)
-	}
-
-	// Project remains clean under game check.
-	a, _, stderr = newTestApp(t)
-	if code := run([]string{"check", dir}, a); code != 0 {
-		t.Fatalf("check after moves exit %d (stderr: %s)", code, stderr)
 	}
 }

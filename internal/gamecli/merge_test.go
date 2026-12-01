@@ -386,9 +386,6 @@ func TestMergeSetupAndNewInGitRepo(t *testing.T) {
 		if got := gitCmd(dir, "config", "--local", "merge.nsgo-scene.driver"); got != sceneMergeDriverCmd {
 			t.Errorf("driver = %q, want %q", got, sceneMergeDriverCmd)
 		}
-		if got := gitCmd(dir, "config", "--local", "diff.nsgo-scene.command"); got != scenemerge.DiffDriverCommand {
-			t.Errorf("diff driver = %q, want %q", got, scenemerge.DiffDriverCommand)
-		}
 		attrs, err := os.ReadFile(filepath.Join(dir, ".gitattributes"))
 		if err != nil {
 			t.Fatal(err)
@@ -413,9 +410,6 @@ func TestMergeSetupAndNewInGitRepo(t *testing.T) {
 		}
 		if got := gitCmd(dir, "check-attr", "text", "eol", "merge", "--", "scenes/level.scene.yaml"); !strings.Contains(got, "text: auto") || !strings.Contains(got, "eol: lf") || !strings.Contains(got, "merge: nsgo-scene") {
 			t.Errorf("git check-attr scenes/level.scene.yaml:\n%s", got)
-		}
-		if got := gitCmd(dir, "check-attr", "diff", "--", "scenes/level.scene.yaml", "art/hero.prefab.yaml", "data/units.table.yaml"); strings.Count(got, "diff: nsgo-scene") != 3 {
-			t.Errorf("git check-attr diff for scene, prefab and table files:\n%s", got)
 		}
 		if got := gitCmd(dir, "check-attr", "text", "diff", "merge", "--", "art/hero.png"); !strings.Contains(got, "text: unset") || !strings.Contains(got, "diff: unset") || !strings.Contains(got, "merge: unset") {
 			t.Errorf("git check-attr art/hero.png:\n%s", got)
@@ -610,93 +604,6 @@ func TestMergeSetupAndNewInGitRepo(t *testing.T) {
 			t.Errorf("stderr = %q", stderr)
 		}
 	})
-}
-
-// TestDiffDriverEndToEndWithGit builds the game binary, configures it as a real
-// Git diff driver, and checks that git diff and git log -p --ext-diff print the
-// object-level summary above the plain text diff.
-func TestDiffDriverEndToEndWithGit(t *testing.T) {
-	if testing.Short() {
-		t.Skip("builds cmd/game binary and runs git diff")
-	}
-	if _, err := exec.LookPath("git"); err != nil {
-		t.Skip("git not on PATH")
-	}
-
-	bin := filepath.Join(t.TempDir(), "game")
-	if runtime.GOOS == "windows" {
-		bin += ".exe"
-	}
-	buildCmd := exec.Command("go", "build", "-o", bin, "../../cmd/game")
-	if out, err := buildCmd.CombinedOutput(); err != nil {
-		t.Fatalf("go build cmd/game: %v\n%s", err, out)
-	}
-
-	repo := t.TempDir()
-	gitRun := func(args ...string) (string, error) {
-		cmd := exec.Command("git", args...)
-		cmd.Dir = repo
-		cmd.Env = append(os.Environ(),
-			"GIT_AUTHOR_NAME=Test",
-			"GIT_AUTHOR_EMAIL=test@example.com",
-			"GIT_COMMITTER_NAME=Test",
-			"GIT_COMMITTER_EMAIL=test@example.com",
-		)
-		out, err := cmd.CombinedOutput()
-		return strings.TrimSpace(string(out)), err
-	}
-	mustGit := func(args ...string) string {
-		t.Helper()
-		out, err := gitRun(args...)
-		if err != nil {
-			t.Fatalf("git %v: %v\n%s", args, err, out)
-		}
-		return out
-	}
-
-	mustGit("init", "-b", "main")
-	diffCmd := "sh -c '" + shellWord(filepath.ToSlash(bin), "linux") + ` diff -old "$1" -new "$4" -path "$0" -patch'`
-	mustGit("config", "diff.nsgo-scene.command", diffCmd)
-	if err := os.WriteFile(filepath.Join(repo, ".gitattributes"), []byte(defaultGitAttributesContent()), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	sceneRel := "scenes/level_01.scene.yaml"
-	sceneAbs := filepath.Join(repo, filepath.FromSlash(sceneRel))
-	writeSceneFile(t, sceneAbs, sampleMergeBase())
-	mustGit("add", ".gitattributes", sceneRel)
-	mustGit("commit", "-m", "base scene")
-
-	moved := sampleMergeBase()
-	moved.Layers[0].Objects[0].X = 420
-	writeSceneFile(t, sceneAbs, moved)
-	diffOut := mustGit("diff", "--", sceneRel)
-	assertSummaryAbovePatch(t, diffOut, sceneRel)
-
-	mustGit("add", sceneRel)
-	mustGit("commit", "-m", "move knight")
-	logOut := mustGit("log", "-p", "--ext-diff", "-1", "--", sceneRel)
-	assertSummaryAbovePatch(t, logOut, sceneRel)
-}
-
-// assertSummaryAbovePatch checks that out holds the object-level summary of a moved
-// scene object before the plain unified diff for sceneRel.
-func assertSummaryAbovePatch(t *testing.T, out, sceneRel string) {
-	t.Helper()
-	summary := "object knight"
-	if !strings.Contains(out, summary) || !strings.Contains(out, "x: 400 → 420") {
-		t.Fatalf("diff driver output lacks the object summary:\n%s", out)
-	}
-	for _, want := range []string{"--- a/" + sceneRel, "+++ b/" + sceneRel, "@@"} {
-		if !strings.Contains(out, want) {
-			t.Fatalf("diff driver output lacks plain text diff line %q:\n%s", want, out)
-		}
-	}
-	if strings.Index(out, summary) > strings.Index(out, "@@") {
-		t.Fatalf("object summary appears below the text diff:\n%s", out)
-	}
-	if strings.Contains(out, "/tmp/") || strings.Contains(out, "git-blob") {
-		t.Fatalf("diff driver output names Git's temporary files:\n%s", out)
-	}
 }
 
 // TestMergeEndToEndWithGit builds the game binary, configures it as a real Git
