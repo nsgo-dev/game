@@ -111,6 +111,8 @@ func (r *CameraRig) Snap(target core.Point, targetRot float32) {
 		r.anchorY = float64(target.Y) + oy
 		c.X = float32(r.anchorX)
 		c.Y = float32(r.anchorY)
+	} else if !r.initialized {
+		r.anchorX, r.anchorY = finiteOrZero(c.X), finiteOrZero(c.Y)
 	}
 	if c.Bounds != nil && finiteBounds(*c.Bounds) {
 		b := *c.Bounds
@@ -190,8 +192,8 @@ func (r *CameraRig) Step(target core.Point, targetVel core.Point, targetRot floa
 		aimY := float64(target.Y) + oy
 
 		z := c.zoom()
-		viewW := math.Max(0, float64(c.Width)) / z
-		viewH := math.Max(0, float64(c.Height)) / z
+		viewW := math.Max(0, finiteOrZero(c.Width)) / z
+		viewH := math.Max(0, finiteOrZero(c.Height)) / z
 		dzW := clampMargin(float32(r.DeadZone.Size.Width)) * viewW
 		dzH := clampMargin(float32(r.DeadZone.Size.Height)) * viewH
 		dzOffX := clampUnitSigned(float32(r.DeadZone.Origin.X)) * viewW

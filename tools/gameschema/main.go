@@ -77,8 +77,8 @@ type format struct {
 // sceneV2Fields names the Go fields of the scene document types that scene format version 2 added; the version 1 schema leaves them out, since Validate refuses them in a version 1 document.
 var sceneV2Fields = map[string]bool{"Inherits": true, "LayerOverrides": true, "Overrides": true, "ParameterValues": true, "Scene": true, "Model": true, "ModelNode": true, "ModelMesh": true, "GridMap": true, "Occluder": true, "Particles": true, "Level": true, "TilesetFile": true, "TileLayers": true}
 
-// sceneV3Fields names the Go fields of the scene document types that scene format version 3 added; the version 1 and version 2 schemas leave them out, since Validate refuses them in older versions.
-var sceneV3Fields = map[string]bool{"ParallaxX": true, "ParallaxY": true, "RepeatX": true, "RepeatY": true, "RepeatWidth": true, "RepeatHeight": true, "OffsetX": true, "OffsetY": true}
+// sceneV3Fields names the Go fields of the scene document types that scene format version 3 added; the version 1 and version 2 schemas leave them out, since Validate refuses them in older versions. TilemapDoc.OffsetX and TilemapDoc.OffsetY are also version 3, stripped per-definition below so CameraFollowDoc.OffsetX/OffsetY stay available in v1 and v2.
+var sceneV3Fields = map[string]bool{"ParallaxX": true, "ParallaxY": true, "RepeatX": true, "RepeatY": true, "RepeatWidth": true, "RepeatHeight": true}
 
 // sceneV4Fields names the Go fields of the scene document types that scene format version 4 added; older schemas leave them out, since Validate refuses them in versions 1-3.
 var sceneV4Fields = map[string]bool{"Environment": true, "Light": true, "ReflectionProbe": true, "LightProbeGrid": true, "Terrain": true}
@@ -575,6 +575,17 @@ func generate(root string) ([]schemaFile, error) {
 			args.AdditionalProperties = &jsonschema.Schema{Types: []jsonschema.Type{jsonschema.TypeBoolean, jsonschema.TypeNumber, jsonschema.TypeString}}
 		}
 		if f.url == sceneformat.SchemaURL || f.url == sceneformat.SchemaURLV2 {
+			// TilemapDoc.OffsetX and TilemapDoc.OffsetY were added in scene version 3; strip them only from TilemapDoc so CameraFollowDoc.OffsetX/OffsetY remain in v1 and v2.
+			if tm := s.Definitions["TilemapDoc"]; tm != nil {
+				filtered := tm.Properties[:0]
+				for _, p := range tm.Properties {
+					if p.Name == "offsetX" || p.Name == "offsetY" {
+						continue
+					}
+					filtered = append(filtered, p)
+				}
+				tm.Properties = filtered
+			}
 			// Publish reusable component shape field definitions (Point, Rect, Circle, Polygon) in scene schemas.
 			if s.Definitions == nil {
 				s.Definitions = make(map[string]*jsonschema.Schema)

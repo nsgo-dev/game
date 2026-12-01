@@ -472,6 +472,18 @@
       "description": "CameraFollowDoc configures a 2D camera follow rig (tilemap.CameraRig) in a scene file.",
       "type": "object",
       "properties": {
+        "offsetX": {
+          "description": "OffsetX shifts the view center horizontally relative to the target in world points.",
+          "type": "number",
+          "minimum": -3.4028234663852886e+38,
+          "maximum": 3.4028234663852886e+38
+        },
+        "offsetY": {
+          "description": "OffsetY shifts the view center vertically relative to the target in world points.",
+          "type": "number",
+          "minimum": -3.4028234663852886e+38,
+          "maximum": 3.4028234663852886e+38
+        },
         "deadZone": {
           "description": "DeadZone optionally defines the drag-margin dead zone as fractions of the view size from the view center; nil disables the dead zone.",
           "allOf": [

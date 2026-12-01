@@ -445,3 +445,160 @@ func TestCameraRigAndTraumaZeroAllocs(t *testing.T) {
 		t.Fatalf("CameraRig.Step + AddTrauma + Update allocated %g times per run, want 0", allocs)
 	}
 }
+
+func TestCameraRigRotatedDeadZoneAndDragMarginsClamping(t *testing.T) {
+	// Camera rotated clockwise by pi/2: view +X maps to world +Y, view +Y maps to world -X.
+	// View 320x180 with 25% x 25% dead zone -> view local [-40, +40] x [-22.5, +22.5]
+	// -> world delta Y in [-40, +40], world delta X in [-22.5, +22.5].
+	cam := &tilemap.Camera{X: 100, Y: 100, Zoom: 1, Rotation: math.Pi / 2, Width: 320, Height: 180}
+	rig := &tilemap.CameraRig{
+		Camera:   cam,
+		DeadZone: core.Bounds{Size: core.Size{Width: 0.25, Height: 0.25}},
+	}
+	dt := time.Second / 60
+
+	// Inside rotated dead zone: |dx| <= 22.5 and |dy| <= 40 must not move camera.
+	for _, pt := range []core.Point{
+		{X: 120, Y: 138},
+		{X: 80, Y: 62},
+	} {
+		rig.Step(pt, core.Point{}, 0, dt)
+		if cam.X != 100 || cam.Y != 100 {
+			t.Fatalf("inside rotated dead zone at %+v: camera moved to (%g, %g), want (100, 100)", pt, cam.X, cam.Y)
+		}
+	}
+
+	// Moving +50 in world Y overshoots the rotated view-X edge (+40) by +10 in world Y.
+	rig.Step(core.Point{X: 100, Y: 150}, core.Point{}, 0, dt)
+	if math.Abs(float64(cam.X-100)) > 1e-3 || math.Abs(float64(cam.Y-110)) > 1e-3 {
+		t.Fatalf("rotated world-Y overshoot: pos = (%g, %g), want (100, 110)", cam.X, cam.Y)
+	}
+	// Moving +32.5 in world X overshoots the rotated view-Y edge (+22.5) by +10 in world X.
+	rig.Step(core.Point{X: 132.5, Y: 110}, core.Point{}, 0, dt)
+	if math.Abs(float64(cam.X-110)) > 1e-3 || math.Abs(float64(cam.Y-110)) > 1e-3 {
+		t.Fatalf("rotated world-X overshoot: pos = (%g, %g), want (110, 110)", cam.X, cam.Y)
+	}
+
+	// DragMargins clamps negative/NaN/Inf to 0 and scales opposite sums > 1 proportionally to 1.
+	nan := float32(math.NaN())
+	dz := tilemap.DragMargins(0.8, 0.8, -0.5, nan)
+	if math.Abs(float64(dz.Size.Width-1)) > 1e-5 || math.Abs(float64(dz.Origin.X)) > 1e-5 ||
+		dz.Size.Height != 0 || dz.Origin.Y != 0 {
+		t.Fatalf("DragMargins(0.8, 0.8, -0.5, NaN) = %+v, want width=1 originX=0 height=0 originY=0", dz)
+	}
+	dzAsym := tilemap.DragMargins(0.9, 0.3, 0.6, 0.6) // 0.9+0.3=1.2 -> 0.75, 0.25 -> originX=-0.25
+	if math.Abs(float64(dzAsym.Size.Width-1)) > 1e-5 || math.Abs(float64(dzAsym.Origin.X-(-0.25))) > 1e-5 ||
+		math.Abs(float64(dzAsym.Size.Height-1)) > 1e-5 || math.Abs(float64(dzAsym.Origin.Y)) > 1e-5 {
+		t.Fatalf("DragMargins(0.9, 0.3, 0.6, 0.6) = %+v", dzAsym)
+	}
+}
+
+func TestCameraRigBoundsNilTransitionsAndSmallBoundsCentering(t *testing.T) {
+	dt := time.Second / 60
+
+	// Start unbounded, then assign Bounds -> LimitSpeed eases smoothly without snapping.
+	cam := &tilemap.Camera{X: 100, Y: 100, Zoom: 1, Width: 320, Height: 180}
+	rig := &tilemap.CameraRig{
+		Camera:        cam,
+		PositionSpeed: 0,
+		LimitSpeed:    6,
+	}
+	rig.Step(core.Point{X: 100, Y: 100}, core.Point{}, 0, dt)
+	if cam.X != 100 || cam.Y != 100 {
+		t.Fatalf("unbounded pos = (%g, %g), want (100, 100)", cam.X, cam.Y)
+	}
+
+	// Nil -> non-nil Bounds smaller than view (width 100 < 320, height 80 < 180 -> centers at 750, 240).
+	smallRoom := core.Bounds{Origin: core.Point{X: 700, Y: 200}, Size: core.Size{Width: 100, Height: 80}}
+	cam.Bounds = &smallRoom
+	rig.Step(core.Point{X: 100, Y: 100}, core.Point{}, 0, dt)
+	if cam.X <= 100 || cam.X >= 600 || math.IsNaN(float64(cam.X)) || math.IsNaN(float64(cam.Y)) {
+		t.Fatalf("first step nil->smallBounds jumped or corrupted: (%g, %g)", cam.X, cam.Y)
+	}
+	for range 240 {
+		rig.Step(core.Point{X: 100, Y: 100}, core.Point{}, 0, dt)
+	}
+	if math.Abs(float64(cam.X-750)) > 1e-1 || math.Abs(float64(cam.Y-240)) > 1e-1 {
+		t.Fatalf("converged smallBounds pos = (%g, %g), want centered (750, 240)", cam.X, cam.Y)
+	}
+
+	// Non-nil -> nil releases bounds cleanly with PositionSpeed smoothing.
+	rig.PositionSpeed = 8
+	cam.Bounds = nil
+	rig.Step(core.Point{X: 100, Y: 100}, core.Point{}, 0, dt)
+	if cam.X >= 750 || cam.X <= 100 || math.IsNaN(float64(cam.X)) {
+		t.Fatalf("first step bounds->nil = (%g, %g), want smooth release toward (100, 100)", cam.X, cam.Y)
+	}
+	for range 240 {
+		rig.Step(core.Point{X: 100, Y: 100}, core.Point{}, 0, dt)
+	}
+	if math.Abs(float64(cam.X-100)) > 1e-1 || math.Abs(float64(cam.Y-100)) > 1e-1 {
+		t.Fatalf("after bounds->nil convergence: (%g, %g), want (100, 100)", cam.X, cam.Y)
+	}
+}
+
+func TestCameraLegacyShakeAlongsideTraumaAndExtremeFrequency(t *testing.T) {
+	cam := &tilemap.Camera{
+		X:         50,
+		Y:         50,
+		Zoom:      1,
+		Width:     320,
+		Height:    180,
+		ShakeSeed: 11,
+		ShakeProfile: tilemap.ShakeProfile{
+			MaxOffset: 10,
+			MaxRoll:   0.05,
+			Frequency: 12,
+			Decay:     2,
+		},
+	}
+	cam.Shake(8, 200*time.Millisecond)
+	legacyOnly := cam.ShakeOffset()
+	if legacyOnly == (core.Point{}) {
+		t.Fatal("expected non-zero legacy ShakeOffset")
+	}
+
+	cam.AddTrauma(1)
+	combined := cam.ShakeOffset()
+	if combined == legacyOnly || cam.ShakeRoll() == 0 {
+		t.Fatalf("expected trauma to add onto legacy shake: legacy=%+v combined=%+v roll=%g", legacyOnly, combined, cam.ShakeRoll())
+	}
+
+	// Cancelling legacy Shake leaves trauma active; cancelling trauma afterwards clears to exact zero.
+	cam.Shake(0, 0)
+	if cam.Trauma() != 1 || cam.ShakeOffset() == (core.Point{}) || cam.ShakeRoll() == 0 {
+		t.Fatalf("cancelling legacy Shake disturbed trauma: trauma=%g off=%+v roll=%g", cam.Trauma(), cam.ShakeOffset(), cam.ShakeRoll())
+	}
+	cam.SetTrauma(0)
+	if cam.ShakeOffset() != (core.Point{}) || cam.ShakeRoll() != 0 {
+		t.Fatalf("after clearing both shakes: off=%+v roll=%g", cam.ShakeOffset(), cam.ShakeRoll())
+	}
+
+	// Extreme frequency and non-finite camera fields never yield NaN/Inf.
+	nan := float32(math.NaN())
+	inf := float32(math.Inf(1))
+	extremeCam := &tilemap.Camera{
+		X:            0,
+		Y:            0,
+		Zoom:         nan,
+		Width:        inf,
+		Height:       nan,
+		ShakeSeed:    3,
+		ShakeProfile: tilemap.ShakeProfile{MaxOffset: 12, MaxRoll: 0.05, Frequency: 1e20, Decay: 1e-6},
+	}
+	extremeCam.AddTrauma(1)
+	extremeCam.Update(1000 * time.Hour)
+	off := extremeCam.ShakeOffset()
+	roll := extremeCam.ShakeRoll()
+	if math.IsNaN(float64(off.X)) || math.IsInf(float64(off.X), 0) ||
+		math.IsNaN(float64(off.Y)) || math.IsInf(float64(off.Y), 0) ||
+		math.IsNaN(float64(roll)) || math.IsInf(float64(roll), 0) {
+		t.Fatalf("extreme frequency/duration produced non-finite shake: off=%+v roll=%g", off, roll)
+	}
+	rig := &tilemap.CameraRig{Camera: extremeCam, PositionSpeed: 8, ZoomSpeed: 8}
+	rig.SetZoom(2)
+	rig.Step(core.Point{X: 100, Y: 200}, core.Point{}, 0, time.Second/60)
+	if math.IsNaN(float64(extremeCam.X)) || math.IsNaN(float64(extremeCam.Y)) || math.IsNaN(float64(extremeCam.Zoom)) {
+		t.Fatalf("non-finite Zoom/Width/Height corrupted rig step: %+v", *extremeCam)
+	}
+}

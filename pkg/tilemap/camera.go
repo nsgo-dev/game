@@ -126,7 +126,7 @@ func (c *Camera) InterpolatedPose(a float32) (float32, float32, float32) {
 }
 
 func (c *Camera) zoom() float64 {
-	if c.Zoom <= 0 {
+	if !isFinite32(c.Zoom) || c.Zoom <= 0 {
 		return 1
 	}
 	return float64(c.Zoom)
@@ -138,9 +138,9 @@ func (c *Camera) halfExtents() (halfW, halfH float64) {
 
 func (c *Camera) halfExtentsFor(rot float64) (halfW, halfH float64) {
 	z := c.zoom()
-	hw := math.Max(0, float64(c.Width)/2)
-	hh := math.Max(0, float64(c.Height)/2)
-	if rot == 0 {
+	hw := math.Max(0, finiteOrZero(c.Width)/2)
+	hh := math.Max(0, finiteOrZero(c.Height)/2)
+	if !isFinite64(rot) || rot == 0 {
 		return hw / z, hh / z
 	}
 	sin, cos := math.Sincos(rot)
@@ -512,12 +512,23 @@ func hashNoise(i int64, seed uint64) float64 {
 
 // smoothNoise1D evaluates C2-continuous 1D value noise strictly in [-1, 1].
 func smoothNoise1D(x float64, seed uint64) float64 {
+	if !isFinite64(x) {
+		return 0
+	}
+	// Wrap x modulo a power-of-two lattice period so long sessions or high frequencies never lose
+	// float64 fractional precision or overflow int64 while staying C2-continuous at the wrap seam.
+	const noisePeriod = 1 << 24
+	const noiseMask = noisePeriod - 1
+	x = math.Mod(x, noisePeriod)
+	if x < 0 {
+		x += noisePeriod
+	}
 	fl := math.Floor(x)
 	i := int64(fl)
 	f := x - fl
 	u := f * f * f * (f*(f*6-15) + 10)
-	v0 := hashNoise(i, seed)
-	v1 := hashNoise(i+1, seed)
+	v0 := hashNoise(i&noiseMask, seed)
+	v1 := hashNoise((i+1)&noiseMask, seed)
 	return v0 + (v1-v0)*u
 }
 

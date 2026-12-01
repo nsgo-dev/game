@@ -151,6 +151,12 @@ func TestSceneSchemaShape(t *testing.T) {
 			}
 		}
 	}
+	if cf := s.Definitions["CameraFollowDoc"]; cf == nil || cf.Property("offsetX") == nil || cf.Property("offsetY") == nil {
+		t.Fatalf("version 1 CameraFollowDoc missing offsetX/offsetY: %+v", cf)
+	}
+	if tm := s.Definitions["TilemapDoc"]; tm == nil || tm.Property("offsetX") != nil || tm.Property("offsetY") != nil {
+		t.Fatalf("version 1 TilemapDoc should omit version 3 offsetX/offsetY: %+v", tm)
+	}
 	if poly := s.Definitions["Polygon"]; poly == nil || poly.Description == "" || poly.Items == nil || poly.Items.Ref != "#/definitions/Point" {
 		t.Fatalf("definition Polygon = %+v", poly)
 	}
