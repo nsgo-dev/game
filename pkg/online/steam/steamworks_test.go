@@ -69,65 +69,63 @@ func TestNewClientDriverBridgesSharedSteamworksClient(t *testing.T) {
 		t.Fatalf("GetStatInt=%d GetStatFloat=%v", gotInt, gotFloat)
 	}
 
-	// StoreStats blocks on UserStatsStored_t; run off engine goroutine while pumping frames.
-	storeDone := make(chan error, 1)
-	go func() {
-		p.StoreStats(func(err error) { storeDone <- err })
-	}()
-	for fake.StoreStatsCount() < 1 {
-		time.Sleep(time.Millisecond)
-	}
+	// StoreStats, UploadScore, and Scores run non-blockingly on the engine goroutine and complete when frames pump callbacks.
+	storeDone := false
+	var storeErr error
+	p.StoreStats(func(err error) {
+		storeDone = true
+		storeErr = err
+	})
 	app.Advance(16 * time.Millisecond)
-	app.Advance(0)
-	if err := <-storeDone; err != nil {
-		t.Fatalf("StoreStats: %v", err)
+	app.Settle()
+	if !storeDone || storeErr != nil {
+		t.Fatalf("StoreStats: done=%v err=%v", storeDone, storeErr)
 	}
 	if !fake.Achievements()["ACH_WIN"] || fake.IntStats()["wins"] != 7 {
 		t.Fatalf("committed ach=%v stats=%v", fake.Achievements(), fake.IntStats())
 	}
 
-	// UploadScore & QueryScores over shared client.
-	upDone := make(chan error, 1)
-	go func() {
-		p.UploadScore("high_scores", 1200, true, func(err error) { upDone <- err })
-	}()
-	// Pump FindOrCreateLeaderboard then UploadLeaderboardScore.
-	for i := 0; i < 40; i++ {
-		app.Advance(16 * time.Millisecond)
-		select {
-		case err := <-upDone:
-			if err != nil {
-				t.Fatalf("UploadScore: %v", err)
-			}
-			goto uploaded
-		default:
-			time.Sleep(time.Millisecond)
-		}
+	// UploadScore over shared client (frame 1 resolves board, frame 2 completes upload).
+	upDone := false
+	var upErr error
+	p.UploadScore("high_scores", 1200, true, func(err error) {
+		upDone = true
+		upErr = err
+	})
+	app.Advance(16 * time.Millisecond)
+	app.Settle()
+	app.Advance(16 * time.Millisecond)
+	app.Settle()
+	if !upDone || upErr != nil {
+		t.Fatalf("UploadScore: done=%v err=%v", upDone, upErr)
 	}
-	t.Fatal("UploadScore did not complete")
-uploaded:
 
-	scoresDone := make(chan []steam.Entry, 1)
-	go func() {
-		p.Scores("high_scores", false, 5, func(e []steam.Entry, err error) {
-			if err != nil {
-				t.Errorf("Scores: %v", err)
-			}
-			scoresDone <- e
-		})
-	}()
-	for i := 0; i < 40; i++ {
-		app.Advance(16 * time.Millisecond)
-		select {
-		case got := <-scoresDone:
-			if len(got) != 2 || got[0].PersonaName != "Grace" || got[0].Score != 1200 || got[1].PersonaName != "Linus" {
-				t.Fatalf("Scores = %+v", got)
-			}
-			goto queried
-		default:
-			time.Sleep(time.Millisecond)
-		}
+	// Scores over shared client (board handle cached -> single frame suffices).
+	scoresDone := false
+	var gotScores []steam.Entry
+	var scoresErr error
+	p.Scores("high_scores", false, 5, func(e []steam.Entry, err error) {
+		scoresDone = true
+		gotScores = e
+		scoresErr = err
+	})
+	app.Advance(16 * time.Millisecond)
+	app.Settle()
+	if !scoresDone || scoresErr != nil || len(gotScores) != 2 || gotScores[0].PersonaName != "Grace" || gotScores[0].Score != 1200 || gotScores[1].PersonaName != "Linus" {
+		t.Fatalf("Scores: done=%v err=%v got=%+v", scoresDone, scoresErr, gotScores)
 	}
-	t.Fatal("Scores did not complete")
-queried:
+
+	// Closing Platform cancels in-flight async calls without delivering callbacks.
+	fake.DeferStoreCallback = true
+	calledAfterClose := false
+	p.StoreStats(func(error) { calledAfterClose = true })
+	if err := p.Close(); err != nil {
+		t.Fatalf("Close: %v", err)
+	}
+	fake.EmitUserStatsStored(1)
+	app.Advance(16 * time.Millisecond)
+	app.Settle()
+	if calledAfterClose {
+		t.Fatal("StoreStats callback ran after Platform.Close")
+	}
 }

@@ -576,9 +576,13 @@ func (d *desktopDriver) GetDownloadedLeaderboardEntry(entriesHandle uint64, inde
 	if us == 0 {
 		return 0, 0, 0, nil, false
 	}
-	var entryBuf [64]byte
+	var entryAligned [8]uint64
+	entryBuf := unsafe.Slice((*byte)(unsafe.Pointer(&entryAligned[0])), 64)
 	var detailsBuf [MaxLeaderboardDetails]int32
 	var detailsPtr *int32
+	if maxDetails < 0 {
+		maxDetails = 0
+	}
 	if maxDetails > MaxLeaderboardDetails {
 		maxDetails = MaxLeaderboardDetails
 	}
@@ -586,7 +590,7 @@ func (d *desktopDriver) GetDownloadedLeaderboardEntry(entriesHandle uint64, inde
 		detailsPtr = &detailsBuf[0]
 	}
 	ok := d.getDownloadedLeaderboardEntry(us, entriesHandle, index, &entryBuf[0], detailsPtr, maxDetails)
-	runtime.KeepAlive(&entryBuf)
+	runtime.KeepAlive(&entryAligned)
 	runtime.KeepAlive(&detailsBuf)
 	if !ok {
 		return 0, 0, 0, nil, false
@@ -596,7 +600,7 @@ func (d *desktopDriver) GetDownloadedLeaderboardEntry(entriesHandle uint64, inde
 	score := int32(binary.LittleEndian.Uint32(entryBuf[12:16]))
 	cDetails := int32(binary.LittleEndian.Uint32(entryBuf[16:20]))
 	var details []int32
-	if cDetails > 0 {
+	if cDetails > 0 && maxDetails > 0 {
 		if cDetails > maxDetails {
 			cDetails = maxDetails
 		}

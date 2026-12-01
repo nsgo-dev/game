@@ -17,6 +17,12 @@ type statsExtDriver interface {
 	IndicateAchievementProgress(context.Context, string, uint32, uint32) error
 }
 
+type asyncDriver interface {
+	StoreStatsAsync(done func(error)) (stop func())
+	UploadScoreAsync(board string, score int64, keepBest bool, done func(error)) (stop func())
+	QueryScoresAsync(board string, friends bool, limit int, done func([]Entry, error)) (stop func())
+}
+
 type clientDriver struct {
 	client *steamworks.Client
 
@@ -88,6 +94,10 @@ func (d *clientDriver) StoreStats(ctx context.Context) error {
 	return d.client.StoreStats(ctx)
 }
 
+func (d *clientDriver) StoreStatsAsync(done func(error)) func() {
+	return d.client.StoreStatsAsync(done)
+}
+
 func (d *clientDriver) resolveBoard(ctx context.Context, name string) (steamworks.LeaderboardHandle, error) {
 	d.mu.Lock()
 	if h, ok := d.boards[name]; ok && h != 0 {
@@ -103,6 +113,24 @@ func (d *clientDriver) resolveBoard(ctx context.Context, name string) (steamwork
 	d.boards[name] = h
 	d.mu.Unlock()
 	return h, nil
+}
+
+func (d *clientDriver) resolveBoardAsync(name string, done func(steamworks.LeaderboardHandle, error)) func() {
+	d.mu.Lock()
+	if h, ok := d.boards[name]; ok && h != 0 {
+		d.mu.Unlock()
+		done(h, nil)
+		return func() {}
+	}
+	d.mu.Unlock()
+	return d.client.FindOrCreateLeaderboardAsync(name, steamworks.LeaderboardSortDescending, steamworks.LeaderboardDisplayNumeric, func(h steamworks.LeaderboardHandle, err error) {
+		if err == nil && h != 0 {
+			d.mu.Lock()
+			d.boards[name] = h
+			d.mu.Unlock()
+		}
+		done(h, err)
+	})
 }
 
 func (d *clientDriver) UploadScore(ctx context.Context, board string, score int64, keepBest bool) error {
@@ -121,6 +149,76 @@ func (d *clientDriver) UploadScore(ctx context.Context, board string, score int6
 	return err
 }
 
+func (d *clientDriver) UploadScoreAsync(board string, score int64, keepBest bool, done func(error)) func() {
+	if score < math.MinInt32 || score > math.MaxInt32 {
+		done(fmt.Errorf("steam: score %d out of int32 range", score))
+		return func() {}
+	}
+	method := steamworks.LeaderboardUploadForceUpdate
+	if keepBest {
+		method = steamworks.LeaderboardUploadKeepBest
+	}
+	var (
+		mu       sync.Mutex
+		canceled bool
+		active   func()
+	)
+	stop1 := d.resolveBoardAsync(board, func(h steamworks.LeaderboardHandle, err error) {
+		mu.Lock()
+		if canceled {
+			mu.Unlock()
+			return
+		}
+		mu.Unlock()
+		if err != nil {
+			done(err)
+			return
+		}
+		stop2 := d.client.UploadLeaderboardScoreAsync(h, method, int32(score), nil, func(_ steamworks.LeaderboardUploadResult, upErr error) {
+			done(upErr)
+		})
+		mu.Lock()
+		if canceled {
+			mu.Unlock()
+			stop2()
+			return
+		}
+		active = stop2
+		mu.Unlock()
+	})
+	mu.Lock()
+	if active == nil {
+		active = stop1
+	}
+	mu.Unlock()
+	return func() {
+		mu.Lock()
+		canceled = true
+		fn := active
+		active = nil
+		mu.Unlock()
+		if fn != nil {
+			fn()
+		}
+	}
+}
+
+func toSteamEntries(raw []steamworks.LeaderboardEntry, limit int) []Entry {
+	if limit > 0 && len(raw) > limit {
+		raw = raw[:limit]
+	}
+	entries := make([]Entry, len(raw))
+	for i, e := range raw {
+		entries[i] = Entry{
+			Rank:        int(e.GlobalRank),
+			SteamID:     strconv.FormatUint(e.SteamID, 10),
+			PersonaName: e.PersonaName,
+			Score:       int64(e.Score),
+		}
+	}
+	return entries
+}
+
 func (d *clientDriver) QueryScores(ctx context.Context, board string, friends bool, limit int) ([]Entry, error) {
 	h, err := d.resolveBoard(ctx, board)
 	if err != nil {
@@ -137,16 +235,64 @@ func (d *clientDriver) QueryScores(ctx context.Context, board string, friends bo
 	if err != nil {
 		return nil, err
 	}
-	entries := make([]Entry, len(raw))
-	for i, e := range raw {
-		entries[i] = Entry{
-			Rank:        int(e.GlobalRank),
-			SteamID:     strconv.FormatUint(e.SteamID, 10),
-			PersonaName: e.PersonaName,
-			Score:       int64(e.Score),
+	return toSteamEntries(raw, limit), nil
+}
+
+func (d *clientDriver) QueryScoresAsync(board string, friends bool, limit int, done func([]Entry, error)) func() {
+	if limit <= 0 {
+		limit = 25
+	}
+	req := steamworks.LeaderboardDataRequestGlobal
+	if friends {
+		req = steamworks.LeaderboardDataRequestFriends
+	}
+	var (
+		mu       sync.Mutex
+		canceled bool
+		active   func()
+	)
+	stop1 := d.resolveBoardAsync(board, func(h steamworks.LeaderboardHandle, err error) {
+		mu.Lock()
+		if canceled {
+			mu.Unlock()
+			return
+		}
+		mu.Unlock()
+		if err != nil {
+			done(nil, err)
+			return
+		}
+		stop2 := d.client.DownloadLeaderboardEntriesAsync(h, req, 1, int32(limit), func(raw []steamworks.LeaderboardEntry, dlErr error) {
+			if dlErr != nil {
+				done(nil, dlErr)
+				return
+			}
+			done(toSteamEntries(raw, limit), nil)
+		})
+		mu.Lock()
+		if canceled {
+			mu.Unlock()
+			stop2()
+			return
+		}
+		active = stop2
+		mu.Unlock()
+	})
+	mu.Lock()
+	if active == nil {
+		active = stop1
+	}
+	mu.Unlock()
+	return func() {
+		mu.Lock()
+		canceled = true
+		fn := active
+		active = nil
+		mu.Unlock()
+		if fn != nil {
+			fn()
 		}
 	}
-	return entries, nil
 }
 
 func (d *clientDriver) SetRichPresence(_ context.Context, key, value string) error {

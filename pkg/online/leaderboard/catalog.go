@@ -129,6 +129,9 @@ func (s SteamBoard) EffectiveUpload() SteamUploadMethod {
 // UnmarshalYAML decodes either a bare leaderboard name string or a strict
 // mapping with name and optional sort, display and upload fields.
 func (s *SteamBoard) UnmarshalYAML(value *yaml.Node) error {
+	if value.Kind == yaml.AliasNode && value.Alias != nil {
+		value = value.Alias
+	}
 	switch value.Kind {
 	case yaml.ScalarNode:
 		if value.Tag == "!!null" {
@@ -152,23 +155,32 @@ func (s *SteamBoard) UnmarshalYAML(value *yaml.Node) error {
 				return fmt.Errorf("line %d: mapping key %q already defined in steam board", kNode.Line, key)
 			}
 			seen[key] = struct{}{}
-			if vNode.Kind != yaml.ScalarNode {
-				return fmt.Errorf("line %d: field %s must be a string", vNode.Line, key)
-			}
 			switch key {
 			case "name":
+				if vNode.Kind != yaml.ScalarNode {
+					return fmt.Errorf("line %d: field %s must be a string", vNode.Line, key)
+				}
 				if err := vNode.Decode(&out.Name); err != nil {
 					return err
 				}
 			case "sort":
+				if vNode.Kind != yaml.ScalarNode {
+					return fmt.Errorf("line %d: field %s must be a string", vNode.Line, key)
+				}
 				if err := vNode.Decode(&out.Sort); err != nil {
 					return err
 				}
 			case "display":
+				if vNode.Kind != yaml.ScalarNode {
+					return fmt.Errorf("line %d: field %s must be a string", vNode.Line, key)
+				}
 				if err := vNode.Decode(&out.Display); err != nil {
 					return err
 				}
 			case "upload":
+				if vNode.Kind != yaml.ScalarNode {
+					return fmt.Errorf("line %d: field %s must be a string", vNode.Line, key)
+				}
 				if err := vNode.Decode(&out.Upload); err != nil {
 					return err
 				}
@@ -189,18 +201,8 @@ func (s SteamBoard) MarshalYAML() (any, error) {
 	if s.Sort == "" && s.Display == "" && s.Upload == "" {
 		return s.Name, nil
 	}
-	type rawSteamBoard struct {
-		Name    string            `yaml:"name"`
-		Sort    Order             `yaml:"sort,omitempty"`
-		Display SteamDisplayType  `yaml:"display,omitempty"`
-		Upload  SteamUploadMethod `yaml:"upload,omitempty"`
-	}
-	return rawSteamBoard{
-		Name:    s.Name,
-		Sort:    s.Sort,
-		Display: s.Display,
-		Upload:  s.Upload,
-	}, nil
+	type rawSteamBoard SteamBoard
+	return rawSteamBoard(s), nil
 }
 
 // Catalog is the YAML file that declares a game's leaderboards once: each board's name in the game and its ID or storage entry in every platform game service it is registered with.

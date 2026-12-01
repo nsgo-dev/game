@@ -291,3 +291,30 @@ func TestSteamSignInUnauthenticatedWhenSteamIDZero(t *testing.T) {
 		t.Fatalf("connected despite unauthenticated Steam user: %q", tr.Service())
 	}
 }
+
+func TestSteamReporterDirectNilCallbackStillStoresStats(t *testing.T) {
+	fake := steamworks.NewFakeDriver()
+	var (
+		scope  *core.Scope
+		client *steamworks.Client
+	)
+	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
+		scope = cx
+		var err error
+		client, err = steamworks.Open(cx, steamworks.Options{AppID: 480, Args: []string{}, Driver: fake})
+		if err != nil {
+			t.Fatalf("steamworks.Open: %v", err)
+		}
+		return core.View{}
+	}, nsgotest.Environment(core.Environment{OS: core.OSWindows}))
+
+	r := achievements.Steamworks(scope, client)
+	r.ReportAchievement("ACH_DIRECT", 100, nil)
+	app.Settle()
+	app.Advance(16 * time.Millisecond)
+	app.Settle()
+
+	if fake.StoreStatsCount() != 1 || !fake.Achievements()["ACH_DIRECT"] {
+		t.Fatalf("direct ReportAchievement with nil done did not commit: count=%d ach=%v", fake.StoreStatsCount(), fake.Achievements())
+	}
+}

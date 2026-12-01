@@ -118,8 +118,8 @@ func TestAchievementsAndStoreFailure(t *testing.T) {
 	var storeErr error
 	client.StoreStatsAsync(func(err error) { storeErr = err })
 	app.Advance(16 * time.Millisecond)
-	if storeErr == nil {
-		t.Fatal("expected error for non-OK UserStatsStored_t")
+	if !errors.Is(storeErr, steamworks.ErrStoreStats) {
+		t.Fatalf("expected ErrStoreStats for non-OK UserStatsStored_t, got %v", storeErr)
 	}
 	if fake.Achievements()["ACH_FIRST"] {
 		t.Fatal("achievement committed despite failed StoreStats")

@@ -14,6 +14,7 @@ type steamReporter struct {
 
 	mu             sync.Mutex
 	disposed       bool
+	dirty          bool
 	pending        []func(error)
 	flushScheduled bool
 	inFlight       bool
@@ -45,6 +46,7 @@ func (r *steamReporter) dispose() {
 	r.disposed = true
 	stop := r.stopStore
 	r.stopStore = nil
+	r.dirty = false
 	r.pending = nil
 	r.inFlight = false
 	r.flushScheduled = false
@@ -143,6 +145,7 @@ func (r *steamReporter) reportSteps(d Definition, prevSteps, steps int, done fun
 		r.mu.Unlock()
 		return
 	}
+	r.dirty = true
 	if done != nil {
 		r.pending = append(r.pending, done)
 	}
@@ -169,10 +172,11 @@ func crossedThreshold(thresholds []int, prevSteps, steps int) bool {
 func (r *steamReporter) flush() {
 	r.mu.Lock()
 	r.flushScheduled = false
-	if r.disposed || r.inFlight || len(r.pending) == 0 {
+	if r.disposed || r.inFlight || !r.dirty {
 		r.mu.Unlock()
 		return
 	}
+	r.dirty = false
 	batch := r.pending
 	r.pending = nil
 	r.inFlight = true
@@ -215,7 +219,7 @@ func (r *steamReporter) finishBatch(batchID uint64, batch []func(error), err err
 	}
 
 	r.mu.Lock()
-	schedule := !r.disposed && !r.inFlight && !r.flushScheduled && len(r.pending) > 0
+	schedule := !r.disposed && !r.inFlight && !r.flushScheduled && r.dirty
 	if schedule {
 		r.flushScheduled = true
 	}

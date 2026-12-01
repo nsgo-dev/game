@@ -105,6 +105,9 @@ func (t SteamTarget) IsZero() bool {
 // UnmarshalYAML decodes either a bare achievement ID string or a strict mapping
 // with achievement, optional stat, and optional thresholds.
 func (t *SteamTarget) UnmarshalYAML(value *yaml.Node) error {
+	if value.Kind == yaml.AliasNode && value.Alias != nil {
+		value = value.Alias
+	}
 	switch value.Kind {
 	case yaml.ScalarNode:
 		if value.Tag == "!!null" {
@@ -167,16 +170,8 @@ func (t SteamTarget) MarshalYAML() (any, error) {
 	if t.Stat == "" && len(t.Thresholds) == 0 {
 		return t.Achievement, nil
 	}
-	type rawSteamTarget struct {
-		Achievement string `yaml:"achievement"`
-		Stat        string `yaml:"stat,omitempty"`
-		Thresholds  []int  `yaml:"thresholds,omitempty"`
-	}
-	return rawSteamTarget{
-		Achievement: t.Achievement,
-		Stat:        t.Stat,
-		Thresholds:  t.Thresholds,
-	}, nil
+	type rawSteamTarget SteamTarget
+	return rawSteamTarget(t), nil
 }
 
 // Platforms holds an achievement's ID on each platform service. An empty ID means the achievement is not reported to that service.
@@ -307,6 +302,9 @@ func Validate(set *Set) error {
 			}
 			if len(st.Thresholds) > 0 {
 				total := d.TotalSteps()
+				if total <= 1 {
+					return loaderr.Errorf(aPath+".platforms.steam.thresholds", "remove steam.thresholds for a single-step achievement or increase steps above 1", "achievements: %s: steam.thresholds requires steps > 1 (got %d)", where, total)
+				}
 				prev := 0
 				for j, th := range st.Thresholds {
 					if th <= 0 || th >= total {

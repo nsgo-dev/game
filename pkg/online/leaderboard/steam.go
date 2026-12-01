@@ -281,6 +281,9 @@ func (s *Service) scoresSteam(b Board, q Query, done func([]Entry, error)) {
 					s.post(func() { done(nil, mapSteamError(dlErr)) })
 					return
 				}
+				if len(raw) > limit {
+					raw = raw[:limit]
+				}
 				entries := make([]Entry, len(raw))
 				for i, e := range raw {
 					entries[i] = Entry{

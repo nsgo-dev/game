@@ -1345,7 +1345,7 @@ func (c *Client) Pump() {
 		}
 		var err error
 		if eResult != steamResultOK {
-			err = fmt.Errorf("steamworks: StoreStats failed (EResult=%d)", eResult)
+			err = fmt.Errorf("%w (EResult=%d)", ErrStoreStats, eResult)
 		}
 		for _, w := range c.storeWaiters {
 			storeCBs = append(storeCBs, readyStoreCB{fn: w.fn, err: err})
