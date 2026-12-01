@@ -625,7 +625,7 @@ func TestProjectSchemaShapeAndValidation(t *testing.T) {
 	if b, ok := s.AdditionalProperties.Boolean(); !ok || b {
 		t.Fatal("project schema accepts unknown top-level keys")
 	}
-	for _, name := range []string{"Window", "Display", "Input", "Action", "Binding", "Rect", "Axis", "MotionAxis", "GamepadAxis"} {
+	for _, name := range []string{"Window", "Display", "Input", "Action", "Binding", "Rect", "Axis", "MotionAxis", "GamepadAxis", "CustomEffect"} {
 		def := s.Definitions[name]
 		if def == nil || def.Description == "" {
 			t.Fatalf("definition %s = %+v, want one with a description", name, def)
@@ -649,11 +649,17 @@ func TestProjectSchemaShapeAndValidation(t *testing.T) {
 		}
 	}
 	const head = "version: 1\nname: G\nid: dev.nsgo.g\nappVersion: 1.0.0\nwindow: {width: 640, height: 360}\n"
+	validCustom := head + "audio:\n  buses:\n    - name: sfx\n      effects:\n        - custom:\n            type: dynakit.compressor\n            params: {thresholdDb: -18, ratio: 4, nested: {mode: peak}}\n"
+	if err := s.ValidateYAML([]byte(validCustom)); err != nil {
+		t.Fatalf("project schema refused valid custom bus effect: %v", err)
+	}
 	for name, src := range map[string]string{
 		"unknown top-level key": head + "extra: true\n",
 		"unknown binding kind":  head + "input: {actions: [{name: a, bindings: [{kind: voice}]}]}\n",
 		"unknown binding key":   head + "input: {actions: [{name: a, bindings: [{kind: key, key: space, extra: 1}]}]}\n",
 		"unknown gamepad axis":  head + "input: {gamepadAxes: [{name: g, axis: triggerL}]}\n",
+		"custom missing type":   head + "audio: {buses: [{name: sfx, effects: [{custom: {params: {ratio: 4}}}]}]}\n",
+		"custom unknown field":  head + "audio: {buses: [{name: sfx, effects: [{custom: {type: dynakit.comp, extra: 1}}]}]}\n",
 	} {
 		if err := s.ValidateYAML([]byte(src)); err == nil {
 			t.Fatalf("project schema accepted %s", name)

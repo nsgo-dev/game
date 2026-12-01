@@ -62,9 +62,9 @@ if err := host.OnWorld(world); err != nil {
 
 ### 校验、确定性与进程全局注册表
 
-- **注册前校验**：`Install` 会先检查 `Plugin.API == gameplugin.APIVersion`、校验插件名与模块路径、拒绝重复插件名，并确认所有组件、系统、像素特效、数据表模式与控制台命令名均未被占用，之后才会写入任何注册表。出现任何冲突或校验错误时，不会产生半成品注册。
-- **确定性顺序**：按参数顺序处理插件、按声明顺序处理切片字段（`Components`、`Systems`、`Console`）、按排序后的键顺序处理映射（`PixelFX`、`RowTypes`）。`Plugin.Install` 逃生舱（`func(*Host) error`）在所有声明式贡献提交之后最后执行。
-- **进程全局幂等（`PixelFX`）**：`pixelfx` 特效保存在进程全局注册表中。`Install` 会记录每个插件注册特效的归属 `(Name, Module)`，因此在第二个测试或编辑器重载后重复安装同一插件时会自动跳过而不会 panic；若其他插件或内置特效已占用该 ID，则在写入任何状态前明确报错。
+- **注册前校验**：`Install` 会先检查 `Plugin.API == gameplugin.APIVersion`、校验插件名与模块路径、拒绝重复插件名，并确认所有组件、系统、像素特效、数据表模式、控制台命令、资源类型与总线效果名均未被占用，之后才会写入任何注册表。出现任何冲突或校验错误时，不会产生半成品注册。
+- **确定性顺序**：按参数顺序处理插件、按声明顺序处理切片字段（`Components`、`Systems`、`Console`、`ResourceKinds`）、按排序后的键顺序处理映射（`PixelFX`、`RowTypes`、`BusEffects`）。`Plugin.Install` 逃生舱（`func(*Host) error`）在所有声明式贡献提交之后最后执行。
+- **进程全局幂等（`PixelFX`、`ResourceKinds`、`BusEffects`）**：`pixelfx` 特效、自定义 `resource` 资源类型（`resource.RegisterKind`）与自定义 `sound` 总线效果（`sound.RegisterEffect`）均保存在进程全局注册表中。`Install` 会记录每个插件注册条目的归属 `(Name, Module)`，因此在第二个测试或编辑器重载后重复安装同一插件时会自动跳过而不会报错或 panic；若其他插件、内置条目或直接注册的条目已占用该名称，则在写入任何状态前明确报错。
 - **不设 `Version` 字段**：与 `plugin.yaml` 一致，`gameplugin.Plugin` 不包含 `Version` 字段，版本号统一通过 `gameplugin.ModuleVersion(modulePath)` 从 `go.mod` 构建信息读取。`gameplugin.APIVersion` 仅在插件契约发生破坏性变更时递增。
 
 ### 标准调度阶段

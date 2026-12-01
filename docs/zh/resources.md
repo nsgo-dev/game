@@ -12,7 +12,7 @@ import "github.com/nsgo-dev/game/pkg/resource"
 
 | 字段 | 说明 |
 | --- | --- |
-| `type` | 资源类型：`material`、`curve`、`gradient`、`animation`、`theme`、`busLayout` 或 `physicsMaterial`。 |
+| `type` | 资源类型：`material`、`curve`、`gradient`、`animation`、`theme`、`busLayout`、`physicsMaterial`、`animgraph`、`sound`、`music`，或通过 `resource.RegisterKind` 注册的 `<插件>.<名称>` 插件类型（如 `dialoguekit.graph`）。 |
 | `version` | 模式版本，必须为 `1`。 |
 | `uid` | 可选的稳定 ID，文件改名或移动后保持不变，由 13 个字符组成，取自 `0`-`9` 和去掉 `i`、`l`、`o`、`u` 的 `a`-`z`。由 `go tool game index` 写入，见[稳定引用](project.md#稳定引用)。 |
 
@@ -147,6 +147,7 @@ font:
 - 失真与摆位：`distortion`（`shape` 取 `clip`、`tanh` 或 `fold`，另有 `driveDb` 与 `mix`），`panner`（`pan` 从 -1 到 1），`stereoWidth`（`width` 从 0 到 4）。
 - 调制与移调：`chorus`（`rateHz`、`depthMs`、`mix`），`phaser`（`rateHz`、`mix`、最高 0.9 的 `feedback`），`pitchShift`（`semitones` 从 -48 到 48）。
 - 实用：`delay`（`seconds`、`feedback`、`wet`）、`reverb`（`roomSize`、`damping`、`wet`）、`gain`（`factor`）与 `bitcrush`（`bits`、`downsample`）。
+- 插件效果：`custom`（`type` 使用经 `sound.RegisterEffect` 注册的 `<插件>.<名称>`，可选自由格式 `params`）。校验阶段会调用已注册的效果工厂，缺失插件或参数非法都会在加载时连同字段路径一起报错；`Encode` 会按字节序排序写出 `params` 键。
 
 ```yaml
 type: busLayout
@@ -239,3 +240,29 @@ w.WatchResources(lib, func(path string, err error) {
 ### 3D 材质贴图与模式
 
 材质资源支持可选的 `normalMap`、`ormMap`（或单独的 `metallicMap` 与 `roughnessMap`）、`emissiveMap`、`alpha`、`cull`、`depth`、`uv`、`filter`、`repeat`、`vertexColors`、`shading` 与 `toon` 字段。纹理路径必须相对于项目根目录，并在 `resource.Parse` 时校验；`scenemodel` 尚不会把这些字段映射到渲染器。`alpha.mode` 支持 `opaque`、`cutout`、`hash` 和 `blend`，`shading` 支持 `pbr`、`unlit` 和 `toon`。
+
+## 插件资源类型
+
+插件可以通过 `resource.RegisterKind`（或声明式地在 `gameplugin.Plugin.ResourceKinds` 中配置并经由 `gameplugin.Install` 安装）注册自定义资源类型。注册的类型必须采用 `<插件>.<名称>` 命名空间格式（如 `dialoguekit.graph`），不可覆盖内置类型，且构造函数返回一个指向内嵌 `resource.Header`（带 `` `yaml:",inline"` `` 标签）结构体的指针：
+
+```go
+type DialogueGraph struct {
+	resource.Header `yaml:",inline"`
+	Entry           string `yaml:"entry"`
+}
+
+func (g *DialogueGraph) Kind() resource.Kind { return "dialoguekit.graph" }
+
+func (g *DialogueGraph) Validate() error {
+	return g.Header.Validate("dialoguekit.graph")
+}
+
+func registerDialogueKind() error {
+	return resource.RegisterKind(resource.KindSpec{
+		Kind: "dialoguekit.graph",
+		New:  func(h resource.Header) resource.Resource { return &DialogueGraph{Header: h} },
+	})
+}
+```
+
+注册完成后，`resource.New`、`resource.Parse`、`resource.ParseAs`、`resource.Encode`、`Library.Load`、`resource.LoadAs` 与 `Library.Reload` 均支持该插件类型，并遵循与内置资源一致的严格 YAML 解码（拒绝未知字段）、`version: 1` 与 `uid` 校验规则。若文件使用的 `<插件>.<名称>` 类型尚未注册，加载错误会同时指出缺失的类型名与插件前缀。

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"math"
+	"reflect"
 
 	"github.com/nsgo-dev/game/internal/yamlzero"
 	"github.com/nsgo-dev/game/pkg/loaderr"
@@ -41,9 +42,13 @@ const (
 	KindMusic Kind = "music"
 )
 
-// Kinds returns every resource type this package reads, in a fixed order.
+// Kinds returns every resource type this package reads: the built-in kinds in a fixed order, followed by any plugin kinds registered with [RegisterKind] in sorted order.
 func Kinds() []Kind {
-	return []Kind{KindMaterial, KindCurve, KindGradient, KindAnimation, KindTheme, KindBusLayout, KindPhysicsMaterial, KindAnimGraph, KindSound, KindMusic}
+	extra := registeredKindsSorted()
+	out := make([]Kind, 0, len(builtinKinds)+len(extra))
+	out = append(out, builtinKinds...)
+	out = append(out, extra...)
+	return out
 }
 
 // Header is the common start of every resource file: its type, schema version and stable ID. Every resource type embeds it, so Type, Version and UID are the first fields of each file.
@@ -60,6 +65,10 @@ type Header struct {
 func NewHeader(kind Kind) Header { return Header{Type: kind, Version: CurrentVersion} }
 
 func (h *Header) header() *Header { return h }
+
+// Validate checks that h.Type equals want, h.Version equals [CurrentVersion], and h.UID is empty or a valid UID.
+// Plugin resource types that embed [Header] can call it from their own Validate method.
+func (h *Header) Validate(want Kind) error { return h.validate(want) }
 
 func (h *Header) validate(want Kind) error {
 	if h.Type != want {
@@ -83,7 +92,8 @@ type Resource interface {
 	header() *Header
 }
 
-// New returns an empty resource of kind with its header set, or an error for a kind this package does not know.
+// New returns an empty resource of kind with its header set, checking both built-in kinds and plugin kinds registered with [RegisterKind].
+// For an unregistered namespaced kind ("<plugin>.<name>"), the error names both the kind and its plugin prefix.
 func New(kind Kind) (Resource, error) {
 	h := NewHeader(kind)
 	switch kind {
@@ -108,6 +118,17 @@ func New(kind Kind) (Resource, error) {
 	case KindMusic:
 		return &Music{Header: h}, nil
 	}
+	if spec, ok := LookupKind(kind); ok {
+		r := spec.New(h)
+		if r == nil || r.header() == nil {
+			return nil, fmt.Errorf("resource: kind %q constructor returned nil", kind)
+		}
+		*r.header() = h
+		return r, nil
+	}
+	if prefix, ok := pluginPrefixOf(kind); ok {
+		return nil, fmt.Errorf("resource: kind %q is not registered (requires plugin %q)", kind, prefix)
+	}
 	return nil, fmt.Errorf("resource: unknown type %q", kind)
 }
 
@@ -121,11 +142,15 @@ func Parse(data []byte) (Resource, error) {
 		return nil, loaderr.Locate(fmt.Errorf("resource: decode header: %w", err), "", data, "check the YAML syntax and header fields (type, version) in the resource file")
 	}
 	if h.Type == "" {
-		return nil, loaderr.Locate(loaderr.Errorf("type", "set type to material, curve, gradient, animation, theme, busLayout, physicsMaterial, animgraph, sound or music", "resource: missing type"), "", data, "")
+		return nil, loaderr.Locate(loaderr.Errorf("type", "set type to material, curve, gradient, animation, theme, busLayout, physicsMaterial, animgraph, sound, music or a registered <plugin>.<name> kind", "resource: missing type"), "", data, "")
 	}
 	r, err := New(h.Type)
 	if err != nil {
-		return nil, loaderr.Locate(loaderr.Errorf("type", "set type to material, curve, gradient, animation, theme, busLayout, physicsMaterial, animgraph, sound or music", "%s", err.Error()), "", data, "")
+		fix := "set type to material, curve, gradient, animation, theme, busLayout, physicsMaterial, animgraph, sound, music or a registered <plugin>.<name> kind"
+		if prefix, ok := pluginPrefixOf(h.Type); ok {
+			fix = fmt.Sprintf("install and register plugin %q to load %s resources", prefix, h.Type)
+		}
+		return nil, loaderr.Locate(loaderr.Errorf("type", fix, "%s", err.Error()), "", data, "")
 	}
 	if h.Version != CurrentVersion {
 		return nil, loaderr.Locate(loaderr.Errorf("version", fmt.Sprintf("set version: %d at the top of the resource file", CurrentVersion), "resource: %s: unsupported version %d (want %d)", h.Type, h.Version, CurrentVersion), "", data, "")
@@ -143,6 +168,9 @@ func Parse(data []byte) (Resource, error) {
 			return nil, loaderr.Locate(loaderr.Errorf("", "keep a single YAML document in the resource file and remove any --- separator", "resource: unexpected trailing YAML document"), "", data, "")
 		}
 		return nil, loaderr.Locate(fmt.Errorf("resource: decode: %w", err), "", data, "remove trailing YAML content after the resource file")
+	}
+	if err := r.header().validate(h.Type); err != nil {
+		return nil, loaderr.Locate(err, "", data, "")
 	}
 	if err := r.Validate(); err != nil {
 		return nil, loaderr.Locate(err, "", data, "")
@@ -190,7 +218,7 @@ func kindOf[T Resource]() Kind {
 	case *Music:
 		return KindMusic
 	}
-	return ""
+	return kindForType(reflect.TypeFor[T]())
 }
 
 // Encode validates r and writes it as deterministic 2-space YAML: the header first, then the type's fields in declaration order, omitting fields left at their defaults.
@@ -199,6 +227,9 @@ func Encode(r Resource) ([]byte, error) {
 		return nil, errors.New("resource: nil resource")
 	}
 	if err := r.Validate(); err != nil {
+		return nil, err
+	}
+	if err := r.header().validate(r.Kind()); err != nil {
 		return nil, err
 	}
 	var buf bytes.Buffer

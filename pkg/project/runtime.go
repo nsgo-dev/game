@@ -438,6 +438,12 @@ func (e Effect) BusEffect() sound.BusEffect {
 		return sound.Panner(e.Panner.Pan)
 	case e.StereoWidth != nil:
 		return sound.StereoWidth(e.StereoWidth.Width)
+	case e.Custom != nil:
+		fx, err := sound.BuildEffect(e.Custom.Type, e.Custom.Params)
+		if err != nil {
+			return nil
+		}
+		return fx
 	default:
 		return nil
 	}

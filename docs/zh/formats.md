@@ -18,7 +18,7 @@
 
 | 文件 | 版本 | 读写函数 | 字段 |
 | --- | --- | --- | --- |
-| 项目根目录的 `game.yaml` | `version: 1` | `project.Parse`、`project.Encode` | [项目文件](project.md)；Schema 为 `https://nsgo.games/schemas/game.v1.json` |
+| 项目根目录的 `game.yaml` | `version: 1` | `project.Parse`、`project.Encode` | [项目文件](project.md)；Schema 为 `https://nsgo.games/schemas/game.v1.json`（音频总线效果亦支持由 `sound.RegisterEffect` 提供的 `custom` 分支 `{type: <插件>.<名称>, params: {...}}`） |
 
 ```yaml
 version: 1
@@ -1158,7 +1158,7 @@ tiles:
 
 | 文件 | 版本 | 读写函数 | 字段 |
 | --- | --- | --- | --- |
-| `<名称>.<类型>.yaml`，如 `stone.material.yaml`；`type` 为 `material`、`curve`、`gradient`、`animation`、`theme`、`busLayout` 或 `physicsMaterial` | `version: 1` | `resource.Parse`、`resource.Encode` | [resource](resources.md) |
+| `<名称>.<类型>.yaml`，如 `stone.material.yaml`；`type` 为 `material`、`curve`、`gradient`、`animation`、`theme`、`busLayout`、`physicsMaterial`、`animgraph`、`sound`、`music`，或通过 `resource.RegisterKind` 注册的 `<插件>.<名称>` 插件类型（`busLayout` 效果亦支持由 `sound.RegisterEffect` 提供的 `custom` 分支） | `version: 1` | `resource.Parse`、`resource.Encode` | [resource](resources.md) |
 
 ```yaml
 type: material

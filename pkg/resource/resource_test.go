@@ -47,8 +47,14 @@ func TestTestdataRoundTripsUnchanged(t *testing.T) {
 	for _, kind := range testdataKinds {
 		seenKinds[kind] = struct{}{}
 	}
-	if len(seenKinds) != len(resource.Kinds()) {
-		t.Fatalf("testdata covers %d kinds, want all %d", len(seenKinds), len(resource.Kinds()))
+	builtinCount := 0
+	for _, k := range resource.Kinds() {
+		if !strings.Contains(string(k), ".") {
+			builtinCount++
+		}
+	}
+	if len(seenKinds) != builtinCount {
+		t.Fatalf("testdata covers %d kinds, want all %d built-in kinds", len(seenKinds), builtinCount)
 	}
 	for name, kind := range testdataKinds {
 		t.Run(name, func(t *testing.T) {

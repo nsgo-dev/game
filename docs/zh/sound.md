@@ -391,3 +391,30 @@ door.SetCaption("门吱呀作响", func(label string, pan float32) {
 ### 可选软件混音器
 
 `NewSoftwareMixer` 为实现 `StatefulBusEffect` 的有状态效果提供确定性的交错浮点混音。每条总线拥有独立效果实例，使滤波器和延迟在数据块之间保留状态。现有原生混音器仍是默认路径。
+
+### 自定义插件总线效果
+
+插件可通过 `sound.RegisterEffect`（或在 `gameplugin.Plugin.BusEffects` 中声明并由 `gameplugin.Install` 注册）在 `<插件>.<名称>` 命名空间下注册自定义 `sound.BusEffect` 工厂：
+
+```go
+func registerCustomEffects() error {
+	return sound.RegisterEffect("dynakit.compressor", func(params map[string]any) (sound.BusEffect, error) {
+		threshold, _ := params["thresholdDb"].(float64)
+		ratio, _ := params["ratio"].(float64)
+		return sound.Compressor(threshold, ratio, 5, 100), nil
+	})
+}
+```
+
+已注册的效果可通过 `custom` 分支配置在 `busLayout` 资源文件与 `game.yaml` 的 `audio.buses` 中：
+
+```yaml
+effects:
+  - lowPass: {cutoffHz: 800}
+  - custom:
+      type: dynakit.compressor
+      params: {thresholdDb: -18, ratio: 4}
+```
+
+`resource.Parse` 与 `project.Parse` 都会在校验阶段调用 `sound.BuildEffect`（执行已注册的 `EffectFactory`），因此缺少插件时会指出插件前缀，参数不合法时会在加载阶段带字段路径报错；编码阶段会按字节序排序写出 `params` 键以保证确定性往返。
+

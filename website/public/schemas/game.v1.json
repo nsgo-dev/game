@@ -814,6 +814,26 @@
       ],
       "additionalProperties": false
     },
+    "CustomEffect": {
+      "description": "CustomEffect configures a plugin-registered sound.BusEffect by its namespaced type and parameters.",
+      "type": "object",
+      "properties": {
+        "type": {
+          "description": "Type is the namespaced effect name registered with sound.RegisterEffect, such as \"dynakit.compressor\".",
+          "type": "string",
+          "minLength": 1
+        },
+        "params": {
+          "description": "Params holds effect-specific parameters passed to the registered sound.EffectFactory.",
+          "type": "object",
+          "additionalProperties": {}
+        }
+      },
+      "required": [
+        "type"
+      ],
+      "additionalProperties": false
+    },
     "Delay": {
       "description": "Delay is a feedback delay line (sound.Delay).",
       "type": "object",
@@ -1137,6 +1157,14 @@
           "allOf": [
             {
               "$ref": "#/definitions/StereoWidth"
+            }
+          ]
+        },
+        "custom": {
+          "description": "Custom is a plugin-registered bus effect built through sound.RegisterEffect.",
+          "allOf": [
+            {
+              "$ref": "#/definitions/CustomEffect"
             }
           ]
         }

@@ -30,5 +30,5 @@ Key contract invariants:
 ## Consequences
 
 - `examples/fieldmedic` now exposes `health.Plugin()` and installs it in `LoadWard`, preserving `ComponentType.Spawn` and registering its `health.Stats` snapshot codec via `Host.OnWorld`.
-- Downstream issues (`#1273` editor plugin lifecycle/API check, `#1274` `game plugin sync` generating `plugins_gen.go`, `#1275` `game plugin new` scaffold, `#1290` resource kinds and custom bus effects) build directly on `plugin.APIVersion`, `plugin.Plugin`, `plugin.Host`, `plugin.Install`, and `plugin.ModuleVersion`.
+- Downstream issues (`#1273` editor plugin lifecycle/API check, `#1274` `game plugin sync` generating `plugins_gen.go`, `#1275` `game plugin new` scaffold, and [plugin-resource-kinds-and-bus-effects](2026-12-01-plugin-resource-kinds-and-bus-effects.md) for resource kinds and custom bus effects) build directly on `plugin.APIVersion`, `plugin.Plugin`, `plugin.Host`, `plugin.Install`, and `plugin.ModuleVersion`.
 - Any future breaking change to `plugin.Plugin` or `plugin.Host` must increment `plugin.APIVersion` and update `plugin.yaml` validation expectations together.

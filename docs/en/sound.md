@@ -391,3 +391,30 @@ Scene objects can reference a `sound` resource with autoplay, looping, distance 
 ### Opt-in software mixer
 
 `NewSoftwareMixer` provides a deterministic interleaved-float mixer for stateful effects implementing `StatefulBusEffect`. Each bus owns effect instances so filters and delays retain state across blocks. The existing native mixer remains the default path.
+
+### Custom plugin bus effects
+
+Plugins can register custom `sound.BusEffect` constructors under namespaced `<plugin>.<name>` identifiers with `sound.RegisterEffect` (or declaratively through `gameplugin.Plugin.BusEffects` and `gameplugin.Install`):
+
+```go
+func registerCustomEffects() error {
+	return sound.RegisterEffect("dynakit.compressor", func(params map[string]any) (sound.BusEffect, error) {
+		threshold, _ := params["thresholdDb"].(float64)
+		ratio, _ := params["ratio"].(float64)
+		return sound.Compressor(threshold, ratio, 5, 100), nil
+	})
+}
+```
+
+Registered effects can be configured under the `custom` arm in both `busLayout` resource files and `game.yaml`'s `audio.buses`:
+
+```yaml
+effects:
+  - lowPass: {cutoffHz: 800}
+  - custom:
+      type: dynakit.compressor
+      params: {thresholdDb: -18, ratio: 4}
+```
+
+Both `resource.Parse` and `project.Parse` validate `custom` entries by calling `sound.BuildEffect` (which invokes the registered `EffectFactory`), so missing plugins name the plugin prefix and invalid parameters fail at load time with their field path. Encoding writes `params` keys in sorted byte order for deterministic round-trips.
+

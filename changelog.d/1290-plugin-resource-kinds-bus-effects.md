@@ -1,0 +1,5 @@
+### Added
+
+- `pkg/resource`: added `KindSpec`, `RegisterKind`, `LookupKind`, `ValidateKindSpec`, and `Header.Validate` so plugins can register namespaced `<plugin>.<name>` resource kinds that work with `New`, `Parse`, `ParseAs`, `Encode`, `Library.Load`, `LoadAs`, and in-place `Library.Reload`, reporting missing plugins by name when an unregistered plugin kind is opened (#1290).
+- `pkg/sound`, `pkg/resource`, `pkg/project`: added `sound.EffectFactory`, `sound.RegisterEffect`, `sound.LookupEffect`, `sound.BuildEffect`, `sound.ValidateEffectName`, and `sound.RegisteredEffects`, plus the `custom` arm (`{type, params}`) on `resource.BusEffect` and `project.Effect` with load-time factory validation, field-path errors, deterministic sorted `params` encoding, and regenerated `game.v1.json` schema (#1290).
+- `pkg/gameplugin`: added `Plugin.ResourceKinds` and `Plugin.BusEffects` to `gameplugin.Plugin`, validated atomically before mutation and committed once per owning `(Name, Module)` in `gameplugin.Install` (#1290).

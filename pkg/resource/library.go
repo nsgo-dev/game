@@ -3,6 +3,7 @@ package resource
 import (
 	"fmt"
 	"io/fs"
+	"reflect"
 	"slices"
 	"sync"
 
@@ -123,6 +124,14 @@ func (l *Library) Reload(path string, data []byte) (bool, error) {
 		*dst = *r.(*Sound)
 	case *Music:
 		*dst = *r.(*Music)
+	default:
+		dstVal := reflect.ValueOf(old)
+		srcVal := reflect.ValueOf(r)
+		if dstVal.Kind() == reflect.Pointer && srcVal.Kind() == reflect.Pointer && !dstVal.IsNil() && !srcVal.IsNil() && dstVal.Type() == srcVal.Type() {
+			dstVal.Elem().Set(srcVal.Elem())
+		} else {
+			l.items[path] = r
+		}
 	}
 	l.revision++
 	return true, nil

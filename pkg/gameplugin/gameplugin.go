@@ -15,7 +15,9 @@ import (
 	"github.com/nsgo-dev/game/pkg/entities"
 	"github.com/nsgo-dev/game/pkg/gameplugin/manifest"
 	"github.com/nsgo-dev/game/pkg/pixelfx"
+	"github.com/nsgo-dev/game/pkg/resource"
 	"github.com/nsgo-dev/game/pkg/sceneformat"
+	"github.com/nsgo-dev/game/pkg/sound"
 	"github.com/nsgo-dev/game/pkg/tooling/gamedebug"
 )
 
@@ -177,6 +179,10 @@ type Plugin struct {
 	RowTypes map[string]*datatable.RowType
 	// Console declares developer console commands registered on Host.Console in slice order.
 	Console []ConsoleCommand
+	// ResourceKinds declares custom resource kinds registered in the process-global resource registry via resource.RegisterKind in slice order, once per process per owning plugin.
+	ResourceKinds []resource.KindSpec
+	// BusEffects declares custom sound bus effects registered in the process-global sound registry via sound.RegisterEffect in sorted name order, once per process per owning plugin.
+	BusEffects map[string]sound.EffectFactory
 	// Install is an optional escape hatch called last after all declarative contributions have been validated and registered.
 	Install func(*Host) error
 }
@@ -291,8 +297,10 @@ type pluginOwner struct {
 }
 
 var (
-	pixelfxMu     sync.Mutex
-	pixelfxOwners = map[string]pluginOwner{}
+	globalRegMu        sync.Mutex
+	pixelfxOwners      = map[string]pluginOwner{}
+	resourceKindOwners = map[resource.Kind]pluginOwner{}
+	busEffectOwners    = map[string]pluginOwner{}
 )
 
 type pixelFXItem struct {
@@ -303,7 +311,22 @@ type pixelFXItem struct {
 	skip       bool
 }
 
-// Install validates every plugin in ps against h and the process-global pixelfx registry before registering anything, then installs their contributions in deterministic order (plugins in argument order, slice fields in declaration order, maps by sorted key) and runs each plugin's Install escape hatch last.
+type resourceKindItem struct {
+	spec       resource.KindSpec
+	owner      pluginOwner
+	pluginName string
+	skip       bool
+}
+
+type busEffectItem struct {
+	name       string
+	factory    sound.EffectFactory
+	owner      pluginOwner
+	pluginName string
+	skip       bool
+}
+
+// Install validates every plugin in ps against h and the process-global pixelfx, resource and sound registries before registering anything, then installs their contributions in deterministic order (plugins in argument order, slice fields in declaration order, maps by sorted key) and runs each plugin's Install escape hatch last.
 func Install(h *Host, ps ...Plugin) error {
 	if h == nil {
 		return ErrNilHost
@@ -320,7 +343,11 @@ func Install(h *Host, ps ...Plugin) error {
 	dtOwners := make(map[string]string)
 	batchConsole := make(map[string]string)
 	batchPixelFX := make(map[string]string)
+	batchResourceKinds := make(map[resource.Kind]string)
+	batchBusEffects := make(map[string]string)
 	var pixelFXPlan []pixelFXItem
+	var resourceKindPlan []resourceKindItem
+	var busEffectPlan []busEffectItem
 
 	var existingConsole map[string]struct{}
 	if h.Console != nil {
@@ -470,11 +497,48 @@ func Install(h *Host, ps ...Plugin) error {
 			}
 			batchConsole[cmd.Name] = p.Name
 		}
+
+		// ResourceKinds (slice order)
+		for _, spec := range p.ResourceKinds {
+			if err := resource.ValidateKindSpec(spec); err != nil {
+				return fmt.Errorf("plugin %q: %w: %v", p.Name, ErrInvalidPlugin, err)
+			}
+			if prev, dup := batchResourceKinds[spec.Kind]; dup {
+				return fmt.Errorf("plugin %q: %w: resource kind %q already declared by plugin %q", p.Name, ErrConflict, spec.Kind, prev)
+			}
+			batchResourceKinds[spec.Kind] = p.Name
+			resourceKindPlan = append(resourceKindPlan, resourceKindItem{
+				spec:       spec,
+				owner:      owner,
+				pluginName: p.Name,
+			})
+		}
+
+		// BusEffects (sorted key order)
+		for _, name := range slices.Sorted(maps.Keys(p.BusEffects)) {
+			factory := p.BusEffects[name]
+			if err := sound.ValidateEffectName(name); err != nil {
+				return fmt.Errorf("plugin %q: %w: %v", p.Name, ErrInvalidPlugin, err)
+			}
+			if factory == nil {
+				return fmt.Errorf("plugin %q: %w: bus effect %q factory is nil", p.Name, ErrInvalidPlugin, name)
+			}
+			if prev, dup := batchBusEffects[name]; dup {
+				return fmt.Errorf("plugin %q: %w: bus effect %q already declared by plugin %q", p.Name, ErrConflict, name, prev)
+			}
+			batchBusEffects[name] = p.Name
+			busEffectPlan = append(busEffectPlan, busEffectItem{
+				name:       name,
+				factory:    factory,
+				owner:      owner,
+				pluginName: p.Name,
+			})
+		}
 	}
 
-	// Phase 2: validate and commit process-global pixelfx registrations atomically under pixelfxMu, before mutating any Host registry.
-	if len(pixelFXPlan) > 0 {
-		if err := commitPixelFX(pixelFXPlan); err != nil {
+	// Phase 2: validate and commit process-global pixelfx, resource kind, and bus effect registrations atomically under globalRegMu, before mutating any Host registry.
+	if len(pixelFXPlan) > 0 || len(resourceKindPlan) > 0 || len(busEffectPlan) > 0 {
+		if err := commitGlobals(pixelFXPlan, resourceKindPlan, busEffectPlan); err != nil {
 			return err
 		}
 	}
@@ -550,12 +614,12 @@ func Install(h *Host, ps ...Plugin) error {
 	return nil
 }
 
-func commitPixelFX(plan []pixelFXItem) error {
-	pixelfxMu.Lock()
-	defer pixelfxMu.Unlock()
+func commitGlobals(pixelFXPlan []pixelFXItem, resourceKindPlan []resourceKindItem, busEffectPlan []busEffectItem) error {
+	globalRegMu.Lock()
+	defer globalRegMu.Unlock()
 
-	for i := range plan {
-		item := &plan[i]
+	for i := range pixelFXPlan {
+		item := &pixelFXPlan[i]
 		if existingOwner, owned := pixelfxOwners[item.id]; owned {
 			if existingOwner != item.owner {
 				return fmt.Errorf("plugin %q: %w: pixelfx effect %q is already registered by plugin %q", item.pluginName, ErrConflict, item.id, existingOwner.name)
@@ -568,12 +632,58 @@ func commitPixelFX(plan []pixelFXItem) error {
 		}
 	}
 
-	for _, item := range plan {
+	for i := range resourceKindPlan {
+		item := &resourceKindPlan[i]
+		if existingOwner, owned := resourceKindOwners[item.spec.Kind]; owned {
+			if existingOwner != item.owner {
+				return fmt.Errorf("plugin %q: %w: resource kind %q is already registered by plugin %q", item.pluginName, ErrConflict, item.spec.Kind, existingOwner.name)
+			}
+			item.skip = true
+			continue
+		}
+		if _, exists := resource.LookupKind(item.spec.Kind); exists {
+			return fmt.Errorf("plugin %q: %w: resource kind %q is already registered", item.pluginName, ErrConflict, item.spec.Kind)
+		}
+	}
+
+	for i := range busEffectPlan {
+		item := &busEffectPlan[i]
+		if existingOwner, owned := busEffectOwners[item.name]; owned {
+			if existingOwner != item.owner {
+				return fmt.Errorf("plugin %q: %w: bus effect %q is already registered by plugin %q", item.pluginName, ErrConflict, item.name, existingOwner.name)
+			}
+			item.skip = true
+			continue
+		}
+		if _, exists := sound.LookupEffect(item.name); exists {
+			return fmt.Errorf("plugin %q: %w: bus effect %q is already registered", item.pluginName, ErrConflict, item.name)
+		}
+	}
+
+	for _, item := range pixelFXPlan {
 		if item.skip {
 			continue
 		}
 		pixelfx.Register(item.id, item.effect)
 		pixelfxOwners[item.id] = item.owner
+	}
+	for _, item := range resourceKindPlan {
+		if item.skip {
+			continue
+		}
+		if err := resource.RegisterKind(item.spec); err != nil {
+			return fmt.Errorf("plugin %q: register resource kind %q: %w", item.pluginName, item.spec.Kind, err)
+		}
+		resourceKindOwners[item.spec.Kind] = item.owner
+	}
+	for _, item := range busEffectPlan {
+		if item.skip {
+			continue
+		}
+		if err := sound.RegisterEffect(item.name, item.factory); err != nil {
+			return fmt.Errorf("plugin %q: register bus effect %q: %w", item.pluginName, item.name, err)
+		}
+		busEffectOwners[item.name] = item.owner
 	}
 	return nil
 }

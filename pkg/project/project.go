@@ -20,6 +20,7 @@ import (
 	"github.com/nsgo-dev/game/internal/semver"
 	"github.com/nsgo-dev/game/internal/yamlzero"
 	"github.com/nsgo-dev/game/pkg/loaderr"
+	"github.com/nsgo-dev/game/pkg/sound"
 	"github.com/nsgo-dev/nsgo/core"
 	"go.yaml.in/yaml/v3"
 )
@@ -427,6 +428,145 @@ type Effect struct {
 	Panner *Panner `yaml:"panner,omitempty,flow"`
 	// StereoWidth narrows or widens a stereo signal.
 	StereoWidth *StereoWidth `yaml:"stereoWidth,omitempty,flow"`
+	// Custom is a plugin-registered bus effect built through sound.RegisterEffect.
+	Custom *CustomEffect `yaml:"custom,omitempty"`
+}
+
+// CustomEffect configures a plugin-registered sound.BusEffect by its namespaced type and parameters.
+type CustomEffect struct {
+	// Type is the namespaced effect name registered with sound.RegisterEffect, such as "dynakit.compressor".
+	Type string `yaml:"type" schema:"required,minLength=1"`
+	// Params holds effect-specific parameters passed to the registered sound.EffectFactory.
+	Params map[string]any `yaml:"params,omitempty"`
+}
+
+// MarshalYAML writes type first and params (when non-empty) with keys sorted in strict byte order for deterministic YAML output.
+func (c CustomEffect) MarshalYAML() (any, error) {
+	node := &yaml.Node{Kind: yaml.MappingNode}
+	var typeNode yaml.Node
+	if err := typeNode.Encode(c.Type); err != nil {
+		return nil, err
+	}
+	node.Content = append(node.Content,
+		&yaml.Node{Kind: yaml.ScalarNode, Value: "type"},
+		unwrapYAMLDoc(&typeNode),
+	)
+	if len(c.Params) > 0 {
+		paramsNode, err := encodeSortedYAMLValue(c.Params)
+		if err != nil {
+			return nil, err
+		}
+		node.Content = append(node.Content,
+			&yaml.Node{Kind: yaml.ScalarNode, Value: "params"},
+			paramsNode,
+		)
+	}
+	return node, nil
+}
+
+func unwrapYAMLDoc(n *yaml.Node) *yaml.Node {
+	if n != nil && n.Kind == yaml.DocumentNode && len(n.Content) == 1 {
+		return n.Content[0]
+	}
+	return n
+}
+
+func encodeSortedYAMLValue(v any) (*yaml.Node, error) {
+	switch val := v.(type) {
+	case map[string]any:
+		m := &yaml.Node{Kind: yaml.MappingNode}
+		for _, k := range slices.Sorted(maps.Keys(val)) {
+			var kn yaml.Node
+			if err := kn.Encode(k); err != nil {
+				return nil, err
+			}
+			vn, err := encodeSortedYAMLValue(val[k])
+			if err != nil {
+				return nil, err
+			}
+			m.Content = append(m.Content, unwrapYAMLDoc(&kn), vn)
+		}
+		return m, nil
+	case []any:
+		s := &yaml.Node{Kind: yaml.SequenceNode}
+		for _, elem := range val {
+			en, err := encodeSortedYAMLValue(elem)
+			if err != nil {
+				return nil, err
+			}
+			s.Content = append(s.Content, en)
+		}
+		return s, nil
+	default:
+		var n yaml.Node
+		if err := n.Encode(v); err != nil {
+			return nil, err
+		}
+		out := unwrapYAMLDoc(&n)
+		sortYAMLMappings(out)
+		return out, nil
+	}
+}
+
+func sortYAMLMappings(n *yaml.Node) {
+	if n == nil {
+		return
+	}
+	switch n.Kind {
+	case yaml.DocumentNode, yaml.SequenceNode:
+		for _, c := range n.Content {
+			sortYAMLMappings(c)
+		}
+	case yaml.MappingNode:
+		pairs := make([][2]*yaml.Node, 0, len(n.Content)/2)
+		for i := 0; i+1 < len(n.Content); i += 2 {
+			sortYAMLMappings(n.Content[i+1])
+			pairs = append(pairs, [2]*yaml.Node{n.Content[i], n.Content[i+1]})
+		}
+		slices.SortFunc(pairs, func(a, b [2]*yaml.Node) int {
+			return strings.Compare(a[0].Value, b[0].Value)
+		})
+		n.Content = n.Content[:0]
+		for _, p := range pairs {
+			n.Content = append(n.Content, p[0], p[1])
+		}
+	}
+}
+
+func cloneCustomEffect(c *CustomEffect) *CustomEffect {
+	if c == nil {
+		return nil
+	}
+	return &CustomEffect{
+		Type:   c.Type,
+		Params: cloneAnyMap(c.Params),
+	}
+}
+
+func cloneAnyMap(m map[string]any) map[string]any {
+	if m == nil {
+		return nil
+	}
+	out := make(map[string]any, len(m))
+	for k, v := range m {
+		out[k] = cloneAnyValue(v)
+	}
+	return out
+}
+
+func cloneAnyValue(v any) any {
+	switch val := v.(type) {
+	case map[string]any:
+		return cloneAnyMap(val)
+	case []any:
+		out := make([]any, len(val))
+		for i, elem := range val {
+			out[i] = cloneAnyValue(elem)
+		}
+		return out
+	default:
+		return v
+	}
 }
 
 // BandFilter is a band-pass or notch filter around Hz (sound.BandPass, sound.Notch).
@@ -1028,6 +1168,7 @@ func (f *File) Clone() *File {
 							PitchShift:  clonePtr(e.PitchShift),
 							Panner:      clonePtr(e.Panner),
 							StereoWidth: clonePtr(e.StereoWidth),
+							Custom:      cloneCustomEffect(e.Custom),
 						}
 					}
 				}
@@ -1636,13 +1777,13 @@ func validateEffectAt(pathField, bus string, index int, e Effect) error {
 	for _, isSet := range []bool{e.LowPass != nil, e.HighPass != nil, e.Delay != nil, e.Reverb != nil, e.Gain != nil, e.Bitcrush != nil,
 		e.BandPass != nil, e.Notch != nil, e.PeakingEQ != nil, e.LowShelf != nil, e.HighShelf != nil, e.EQ != nil,
 		e.Compressor != nil, e.Limiter != nil, e.Distortion != nil, e.Chorus != nil, e.Phaser != nil, e.PitchShift != nil,
-		e.Panner != nil, e.StereoWidth != nil} {
+		e.Panner != nil, e.StereoWidth != nil, e.Custom != nil} {
 		if isSet {
 			set++
 		}
 	}
 	if set != 1 {
-		return wrap("", "set exactly one effect per entry: lowPass, highPass, delay, reverb, gain, bitcrush, bandPass, notch, peakingEq, lowShelf, highShelf, eq, compressor, limiter, distortion, chorus, phaser, pitchShift, panner or stereoWidth", errors.New("must set exactly one of the bus effects"))
+		return wrap("", "set exactly one effect per entry: lowPass, highPass, delay, reverb, gain, bitcrush, bandPass, notch, peakingEq, lowShelf, highShelf, eq, compressor, limiter, distortion, chorus, phaser, pitchShift, panner, stereoWidth or custom", errors.New("must set exactly one of the bus effects"))
 	}
 	switch {
 	case e.LowPass != nil:
@@ -1741,6 +1882,37 @@ func validateEffectAt(pathField, bus string, index int, e Effect) error {
 	case e.StereoWidth != nil:
 		if !isFinite64(e.StereoWidth.Width) || e.StereoWidth.Width < 0 || e.StereoWidth.Width > 4 {
 			return wrap("stereoWidth.width", "set stereoWidth.width from 0 to 4", fmt.Errorf("stereoWidth width %v must be in [0, 4]", e.StereoWidth.Width))
+		}
+	case e.Custom != nil:
+		c := e.Custom
+		if c.Type == "" {
+			return wrap("custom.type", "set custom.type to a namespaced effect registered with sound.RegisterEffect, such as dynakit.compressor", errors.New("custom effect type is required"))
+		}
+		if _, ok := sound.LookupEffect(c.Type); !ok {
+			if prefix, local, hasDot := strings.Cut(c.Type, "."); hasDot && prefix != "" && local != "" && ValidatePackName(prefix) == nil {
+				return wrap("custom.type", fmt.Sprintf("install and register plugin %q providing bus effect %q", prefix, c.Type), fmt.Errorf("custom effect %q is not registered (requires plugin %q)", c.Type, prefix))
+			}
+			if !strings.Contains(c.Type, ".") {
+				return wrap("custom.type", "set custom.type to a namespaced <plugin>.<name> effect registered with sound.RegisterEffect", fmt.Errorf("custom effect %q must be namespaced as <plugin>.<name>", c.Type))
+			}
+			return wrap("custom.type", "register the custom bus effect with sound.RegisterEffect before loading game.yaml", fmt.Errorf("custom effect %q is not registered", c.Type))
+		}
+		if _, err := sound.BuildEffect(c.Type, c.Params); err != nil {
+			subField := "custom.params"
+			fix := fmt.Sprintf("check the parameters for custom effect %q", c.Type)
+			if le, ok := loaderr.As(err); ok {
+				if le.Field != "" {
+					if strings.HasPrefix(le.Field, "[") {
+						subField += le.Field
+					} else {
+						subField += "." + le.Field
+					}
+				}
+				if le.Fix != "" {
+					fix = le.Fix
+				}
+			}
+			return wrap(subField, fix, fmt.Errorf("custom effect %q: %w", c.Type, err))
 		}
 	}
 	return nil

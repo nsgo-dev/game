@@ -12,7 +12,7 @@ Every resource file is one YAML document that starts with the same fields:
 
 | Field | Description |
 | --- | --- |
-| `type` | The resource's type: `material`, `curve`, `gradient`, `animation`, `theme`, `busLayout` or `physicsMaterial`. |
+| `type` | The resource's type: `material`, `curve`, `gradient`, `animation`, `theme`, `busLayout`, `physicsMaterial`, `animgraph`, `sound`, `music`, or a plugin kind registered with `resource.RegisterKind` in `<plugin>.<name>` form (such as `dialoguekit.graph`). |
 | `version` | The schema version. Must be `1`. |
 | `uid` | Optional stable ID that stays the same when the file is renamed or moved, 13 characters of `0`-`9` and `a`-`z` without `i`, `l`, `o` and `u`. `go tool game index` writes it; see [Stable references](project.md#stable-references). |
 
@@ -147,6 +147,7 @@ The sound buses a `sound.Mixer` plays through and the effect chain on each. Each
 - Drive and movement: `distortion` (`shape` is `clip`, `tanh` or `fold`, plus `driveDb` and `mix`), `panner` (`pan` from -1 to 1), `stereoWidth` (`width` from 0 to 4).
 - Modulation and tuning: `chorus` (`rateHz`, `depthMs`, `mix`), `phaser` (`rateHz`, `mix`, `feedback` up to 0.9) and `pitchShift` (`semitones` from -48 to 48).
 - Utility: `delay` (`seconds`, `feedback`, `wet`), `reverb` (`roomSize`, `damping`, `wet`), `gain` (`factor`) and `bitcrush` (`bits`, `downsample`).
+- Plugin effects: `custom` (`type` namespaced as `<plugin>.<name>` and registered with `sound.RegisterEffect`, plus optional free-form `params`). Validation calls the registered effect factory so missing plugins or bad parameters fail at load with the field path, and `Encode` writes `params` keys in sorted byte order.
 
 ```yaml
 type: busLayout
@@ -239,3 +240,29 @@ Set `shader` to a project-relative `.wgsl` or `.kage` file and use `params.float
 ### 3D material maps and modes
 
 Material resources accept optional `normalMap`, `ormMap` (or separate `metallicMap` and `roughnessMap`), `emissiveMap`, `alpha`, `cull`, `depth`, `uv`, `filter`, `repeat`, `vertexColors`, `shading` and `toon` fields. Texture paths are project-relative and validated during `resource.Parse`; `scenemodel` does not map these fields onto the renderer yet. `alpha.mode` accepts `opaque`, `cutout`, `hash` or `blend`, while `shading` accepts `pbr`, `unlit` or `toon`.
+
+## Plugin resource kinds
+
+Plugins can register their own resource kinds with `resource.RegisterKind` (or declaratively through `gameplugin.Plugin.ResourceKinds` and `gameplugin.Install`). A registered kind must be namespaced as `<plugin>.<name>` (such as `dialoguekit.graph`), cannot override a built-in kind, and returns a pointer to a struct embedding `resource.Header` with `` `yaml:",inline"` ``:
+
+```go
+type DialogueGraph struct {
+	resource.Header `yaml:",inline"`
+	Entry           string `yaml:"entry"`
+}
+
+func (g *DialogueGraph) Kind() resource.Kind { return "dialoguekit.graph" }
+
+func (g *DialogueGraph) Validate() error {
+	return g.Header.Validate("dialoguekit.graph")
+}
+
+func registerDialogueKind() error {
+	return resource.RegisterKind(resource.KindSpec{
+		Kind: "dialoguekit.graph",
+		New:  func(h resource.Header) resource.Resource { return &DialogueGraph{Header: h} },
+	})
+}
+```
+
+Once registered, `resource.New`, `resource.Parse`, `resource.ParseAs`, `resource.Encode`, `Library.Load`, `resource.LoadAs`, and `Library.Reload` all work with the plugin kind using the same strict YAML decoding (unknown fields refused), `version: 1`, and `uid` rules as built-in resources. Opening a file whose `<plugin>.<name>` kind is not registered fails with an error naming both the kind and the missing plugin prefix.

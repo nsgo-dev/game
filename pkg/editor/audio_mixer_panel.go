@@ -300,6 +300,10 @@ func AudioEffectKindOf(fx project.Effect) AudioEffectKind {
 		kind = AudioEffectStereoWidth
 		count++
 	}
+	if fx.Custom != nil {
+		kind = AudioEffectKind("custom")
+		count++
+	}
 	if count != 1 {
 		return ""
 	}
@@ -523,6 +527,32 @@ func cloneAudioEffect(e project.Effect) project.Effect {
 	if e.StereoWidth != nil {
 		v := *e.StereoWidth
 		out.StereoWidth = &v
+	}
+	if e.Custom != nil {
+		out.Custom = &project.CustomEffect{
+			Type:   e.Custom.Type,
+			Params: cloneCustomParams(e.Custom.Params),
+		}
+	}
+	return out
+}
+
+func cloneCustomParams(m map[string]any) map[string]any {
+	if m == nil {
+		return nil
+	}
+	out := make(map[string]any, len(m))
+	for k, v := range m {
+		switch tv := v.(type) {
+		case map[string]any:
+			out[k] = cloneCustomParams(tv)
+		case []any:
+			cp := make([]any, len(tv))
+			copy(cp, tv)
+			out[k] = cp
+		default:
+			out[k] = v
+		}
 	}
 	return out
 }
@@ -1184,6 +1214,8 @@ func audioBusEffectsKey(effects []project.Effect) string {
 			fmt.Fprintf(&b, "gn:%g|", fx.Gain.Factor)
 		case fx.Bitcrush != nil:
 			fmt.Fprintf(&b, "bc:%d:%d|", fx.Bitcrush.Bits, fx.Bitcrush.Downsample)
+		case fx.Custom != nil:
+			fmt.Fprintf(&b, "custom:%s:%v|", fx.Custom.Type, fx.Custom.Params)
 		}
 	}
 	return b.String()

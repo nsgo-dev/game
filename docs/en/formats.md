@@ -18,7 +18,7 @@ The files a game's author writes are YAML, apart from those under JSON files and
 
 | Files | Version | Read and written by | Fields |
 | --- | --- | --- | --- |
-| `game.yaml` at the project's root | `version: 1` | `project.Parse`, `project.Encode` | [Project File](project.md); schema `https://nsgo.games/schemas/game.v1.json` |
+| `game.yaml` at the project's root | `version: 1` | `project.Parse`, `project.Encode` | [Project File](project.md); schema `https://nsgo.games/schemas/game.v1.json` (audio bus effects also accept a `custom` arm `{type: <plugin>.<name>, params: {...}}` backed by `sound.RegisterEffect`) |
 
 ```yaml
 version: 1
@@ -1158,7 +1158,7 @@ tiles:
 
 | Files | Version | Read and written by | Fields |
 | --- | --- | --- | --- |
-| `<name>.<type>.yaml`, such as `stone.material.yaml`; `type` is `material`, `curve`, `gradient`, `animation`, `theme`, `busLayout` or `physicsMaterial` | `version: 1` | `resource.Parse`, `resource.Encode` | [resource](resources.md) |
+| `<name>.<type>.yaml`, such as `stone.material.yaml`; `type` is `material`, `curve`, `gradient`, `animation`, `theme`, `busLayout`, `physicsMaterial`, `animgraph`, `sound`, `music`, or a namespaced plugin kind `<plugin>.<name>` registered with `resource.RegisterKind` (`busLayout` effects also accept a `custom` arm backed by `sound.RegisterEffect`) | `version: 1` | `resource.Parse`, `resource.Encode` | [resource](resources.md) |
 
 ```yaml
 type: material
