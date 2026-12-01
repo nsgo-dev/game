@@ -567,9 +567,12 @@ func (e *Editor) SendQueuedAgentRequest(id string) error {
 			}
 		}
 		e.agent.queued = append(e.agent.queued[:idx], e.agent.queued[idx+1:]...)
+		beforeLen := len(e.agent.queued)
 		if !e.startAutomationTask(rule, q.TriggerDetail) {
-			pos := min(idx, len(e.agent.queued))
-			e.agent.queued = slices.Insert(e.agent.queued, pos, q)
+			if len(e.agent.queued) == beforeLen {
+				pos := min(idx, len(e.agent.queued))
+				e.agent.queued = slices.Insert(e.agent.queued, pos, q)
+			}
 			e.notify()
 			return errors.New("editor: could not start queued automation")
 		}
@@ -1355,6 +1358,12 @@ func redactSecret(s, secret string) string {
 }
 
 func (r *builtInAgentRunner) Run(ctx context.Context, req AgentRequest, emit func(AgentEvent)) error {
+	if !validUSD(req.MaxBudgetUSD) {
+		return fmt.Errorf("built-in agent: invalid max budget %v", req.MaxBudgetUSD)
+	}
+	if req.MaxToolCalls < 0 {
+		return fmt.Errorf("built-in agent: invalid max tool calls %d", req.MaxToolCalls)
+	}
 	allowEmptyKey := r.isLoopback || r.format == BuiltInFormatOpenAI
 	var apiKey string
 	if r.readKey == nil {
@@ -1447,7 +1456,7 @@ func (r *builtInAgentRunner) Run(ctx context.Context, req AgentRequest, emit fun
 
 	systemPrompt := buildBuiltInSystemPrompt(req, input, serverInstructions)
 	var systemBlocks []modelclient.AnthropicSystemBlock
-	if systemPrompt != "" {
+	if strings.TrimSpace(systemPrompt) != "" {
 		systemBlocks = []modelclient.AnthropicSystemBlock{{
 			Type:         "text",
 			Text:         systemPrompt,
@@ -1463,12 +1472,15 @@ func (r *builtInAgentRunner) Run(ctx context.Context, req AgentRequest, emit fun
 	})
 
 	maxToolCalls := req.MaxToolCalls
-	if maxToolCalls <= 0 && r.ed != nil {
+	if maxToolCalls == 0 && r.ed != nil {
 		maxToolCalls = r.ed.ToolCallLimit()
 	}
 	maxBudgetUSD := req.MaxBudgetUSD
-	if maxBudgetUSD <= 0 && r.ed != nil {
+	if maxBudgetUSD == 0 && r.ed != nil {
 		maxBudgetUSD = r.ed.RequestSpendLimitUSD()
+	}
+	if !validUSD(maxBudgetUSD) {
+		maxBudgetUSD = 0
 	}
 	toolCallsUsed := 0
 	turnCostUSD := 0.0
@@ -1489,12 +1501,14 @@ func (r *builtInAgentRunner) Run(ctx context.Context, req AgentRequest, emit fun
 			return errors.New(redactSecret(err.Error(), apiKey))
 		}
 
-		uncachedIn := max(resp.Usage.InputTokens, 0) + max(resp.Usage.CacheCreationInputTokens, 0)
+		uncachedIn := addNonNegInt(resp.Usage.InputTokens, resp.Usage.CacheCreationInputTokens)
 		cachedIn := max(resp.Usage.CacheReadInputTokens, 0)
 		outTok := max(resp.Usage.OutputTokens, 0)
 		if uncachedIn > 0 || cachedIn > 0 || outTok > 0 {
 			if r.ed != nil {
 				turnCostUSD = roundUSD(turnCostUSD + r.ed.EstimateModelCost(model, uncachedIn, cachedIn, outTok))
+			} else if p, ok := lookupPriceInTable(DefaultModelPrices(), model); ok {
+				turnCostUSD = roundUSD(turnCostUSD + p.EstimateCost(uncachedIn, cachedIn, outTok))
 			}
 			emit(AgentEvent{
 				Kind:              AgentEventUsage,
@@ -1689,12 +1703,15 @@ func (r *builtInAgentRunner) runOpenAI(ctx context.Context, apiKey string, req A
 	turnStart := len(history)
 	history = append(history, anthropicMessage{Role: "user", Content: buildBuiltInUserContent(input, allowViewportImg && modelImages, modelImages)})
 	maxToolCalls := req.MaxToolCalls
-	if maxToolCalls <= 0 && r.ed != nil {
+	if maxToolCalls == 0 && r.ed != nil {
 		maxToolCalls = r.ed.ToolCallLimit()
 	}
 	maxBudgetUSD := req.MaxBudgetUSD
-	if maxBudgetUSD <= 0 && r.ed != nil {
+	if maxBudgetUSD == 0 && r.ed != nil {
 		maxBudgetUSD = r.ed.RequestSpendLimitUSD()
+	}
+	if !validUSD(maxBudgetUSD) {
+		maxBudgetUSD = 0
 	}
 	toolCallsUsed := 0
 	turnCostUSD := 0.0
@@ -1715,6 +1732,8 @@ func (r *builtInAgentRunner) runOpenAI(ctx context.Context, apiKey string, req A
 		if uncachedIn > 0 || cachedIn > 0 || outTok > 0 {
 			if r.ed != nil {
 				turnCostUSD = roundUSD(turnCostUSD + r.ed.EstimateModelCost(model, uncachedIn, cachedIn, outTok))
+			} else if p, ok := lookupPriceInTable(DefaultModelPrices(), model); ok {
+				turnCostUSD = roundUSD(turnCostUSD + p.EstimateCost(uncachedIn, cachedIn, outTok))
 			}
 			emit(AgentEvent{Kind: AgentEventUsage, InputTokens: uncachedIn, CachedInputTokens: cachedIn, OutputTokens: outTok, Model: model})
 		}

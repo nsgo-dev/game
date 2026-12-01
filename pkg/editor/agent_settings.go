@@ -1918,9 +1918,9 @@ func (e *Editor) RecordAgentSpend(input, cached, output int, costUSD float64) {
 		a.Usage.WeekStart = week
 		a.Usage.resetWeek()
 	}
-	a.Usage.InputTokens += max(input, 0)
-	a.Usage.CachedInputTokens += max(cached, 0)
-	a.Usage.OutputTokens += max(output, 0)
+	a.Usage.InputTokens = addNonNegInt(a.Usage.InputTokens, input)
+	a.Usage.CachedInputTokens = addNonNegInt(a.Usage.CachedInputTokens, cached)
+	a.Usage.OutputTokens = addNonNegInt(a.Usage.OutputTokens, output)
 	if validUSD(costUSD) {
 		a.Usage.EstimatedCostUSD = roundUSD(a.Usage.EstimatedCostUSD + costUSD)
 	}
@@ -2146,10 +2146,9 @@ func (e *Editor) SetWeeklyRequestLimit(limit int) error {
 	return nil
 }
 
-// RecordAgentRequest increments this week's local agent request counter.
-func (e *Editor) RecordAgentRequest(count int) {
+func (e *Editor) recordAgentRequestInMemory(count int) bool {
 	if e == nil || count <= 0 {
-		return
+		return false
 	}
 	week := weekStartISO(e.nowTime())
 	e.settingsMu.Lock()
@@ -2161,8 +2160,16 @@ func (e *Editor) RecordAgentRequest(count int) {
 		a.Usage.WeekStart = week
 		a.Usage.resetWeek()
 	}
-	a.Usage.WeeklyRequests += count
+	a.Usage.WeeklyRequests = addNonNegInt(a.Usage.WeeklyRequests, count)
 	e.settingsMu.Unlock()
+	return true
+}
+
+// RecordAgentRequest increments this week's local agent request counter.
+func (e *Editor) RecordAgentRequest(count int) {
+	if !e.recordAgentRequestInMemory(count) {
+		return
+	}
 	e.refreshAgentLimitStatus()
 	_ = e.persistEditorSettings()
 	e.notify()

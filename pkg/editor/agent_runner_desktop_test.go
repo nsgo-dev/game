@@ -6,12 +6,16 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"math"
 	"os"
 	"path/filepath"
 	"runtime"
 	"slices"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
+	"time"
 )
 
 func TestBuildCLIArgsPreventsFlagInjection(t *testing.T) {
@@ -46,6 +50,36 @@ func TestBuildCLIArgsPreventsFlagInjection(t *testing.T) {
 			MaxBudgetUSD: -1,
 		}); err == nil {
 			t.Fatal("expected error for negative MaxBudgetUSD")
+		}
+		for _, bad := range []float64{math.NaN(), math.Inf(1), math.Inf(-1)} {
+			if _, err := buildCLIArgs(ExternalAgentClaudeCode, AgentRequest{
+				Prompt:       "fix slime speed",
+				MaxBudgetUSD: bad,
+			}); err == nil {
+				t.Fatalf("expected error for invalid MaxBudgetUSD %v", bad)
+			}
+		}
+		// Large values must never format in scientific notation.
+		largeArgs, err := buildCLIArgs(ExternalAgentClaudeCode, AgentRequest{
+			Prompt:       "fix slime speed",
+			MaxBudgetUSD: 1000000.5,
+		})
+		if err != nil {
+			t.Fatalf("buildCLIArgs large budget: %v", err)
+		}
+		if idx := slices.Index(largeArgs, "--max-budget-usd"); idx < 0 || largeArgs[idx+1] != "1000000.5" {
+			t.Fatalf("large --max-budget-usd = %q, want 1000000.5", largeArgs)
+		}
+		// Sub-microdollar values that round to 0 must not emit "--max-budget-usd 0".
+		tinyArgs, err := buildCLIArgs(ExternalAgentClaudeCode, AgentRequest{
+			Prompt:       "fix slime speed",
+			MaxBudgetUSD: 1e-9,
+		})
+		if err != nil {
+			t.Fatalf("buildCLIArgs tiny budget: %v", err)
+		}
+		if slices.Contains(tinyArgs, "--max-budget-usd") {
+			t.Fatalf("tiny budget should not emit --max-budget-usd: %q", tinyArgs)
 		}
 	})
 
@@ -665,5 +699,67 @@ func TestBuildCLIArgsIgnoresProjectAgentConfiguration(t *testing.T) {
 				t.Fatalf("codex prompt must start with the untrusted content notice and carry the request: %q", prompt)
 			}
 		})
+	}
+}
+
+func TestTryReserveAutomationRunAtomicCaps(t *testing.T) {
+	dir := t.TempDir()
+	ed, err := New(nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ed.SettingsPath = filepath.Join(dir, "editor.yaml")
+	ed.UsagePath = filepath.Join(dir, "usage.yaml")
+	ed.Now = func() time.Time { return time.Date(2026, 11, 26, 12, 0, 0, 0, time.UTC) }
+	if err := ed.SetAutomationDailyRunLimit(1); err != nil {
+		t.Fatal(err)
+	}
+	if err := ed.SetWeeklyRequestLimit(100); err != nil {
+		t.Fatal(err)
+	}
+
+	const workers = 16
+	var reserved atomic.Int32
+	start := make(chan struct{})
+	var wg sync.WaitGroup
+	for range workers {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			<-start
+			if _, ok := ed.tryReserveAutomationRun("thread-1", "auto-1"); ok {
+				reserved.Add(1)
+			}
+		}()
+	}
+	close(start)
+	wg.Wait()
+
+	if got := reserved.Load(); got != 1 {
+		t.Fatalf("concurrent tryReserveAutomationRun allowed %d runs with daily cap 1, want 1", got)
+	}
+	if got := ed.AutomationDailyRuns("auto-1"); got != 1 {
+		t.Fatalf("AutomationDailyRuns = %d, want 1", got)
+	}
+}
+
+func TestBuiltInRunnerRejectsInvalidBudgetAndToolLimit(t *testing.T) {
+	runner := &builtInAgentRunner{
+		isLoopback: true,
+		format:     BuiltInFormatAnthropic,
+	}
+	for _, bad := range []float64{-0.5, math.NaN(), math.Inf(1), math.Inf(-1)} {
+		if err := runner.Run(context.Background(), AgentRequest{
+			Prompt:       "hi",
+			MaxBudgetUSD: bad,
+		}, func(AgentEvent) {}); err == nil {
+			t.Fatalf("expected error for invalid MaxBudgetUSD %v", bad)
+		}
+	}
+	if err := runner.Run(context.Background(), AgentRequest{
+		Prompt:       "hi",
+		MaxToolCalls: -1,
+	}, func(AgentEvent) {}); err == nil {
+		t.Fatal("expected error for negative MaxToolCalls")
 	}
 }

@@ -192,8 +192,9 @@ func (e *Editor) CheckYouOnlyTarget(rawPath string) (YouOnlyDomain, bool) {
 			return YouOnlyPermissions, true
 		}
 	}
-	if e.UsagePath != "" {
-		if sameHostFilePath(trimmed, e.UsagePath) || sameHostFilePath(candidate, e.UsagePath) {
+	usagePath := e.UsageFilePath()
+	if usagePath != "" {
+		if sameHostFilePath(trimmed, usagePath) || sameHostFilePath(candidate, usagePath) {
 			return YouOnlyUsage, true
 		}
 	}
@@ -205,7 +206,7 @@ func (e *Editor) CheckYouOnlyTarget(rawPath string) (YouOnlyDomain, bool) {
 		if e.SettingsPath != "" && sameHostFilePath(resolved, e.SettingsPath) {
 			return YouOnlyPermissions, true
 		}
-		if e.UsagePath != "" && sameHostFilePath(resolved, e.UsagePath) {
+		if usagePath != "" && sameHostFilePath(resolved, usagePath) {
 			return YouOnlyUsage, true
 		}
 		if realRoot != "" {

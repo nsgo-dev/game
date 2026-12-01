@@ -1874,18 +1874,7 @@ func (e *Editor) startAutomationTask(rule AutomationRule, triggerDetail string) 
 		return false
 	}
 
-	// Count automations against weekly request, weekly spend, and per-automation daily caps;
-	// at any cap, queue and record the run instead of starting it.
-	capReason := ""
-	switch {
-	case e.AgentSpendCapReached():
-		capReason = "weekly_spend"
-	case e.AgentWeeklyLimitReached():
-		capReason = "weekly_requests"
-	case e.AutomationDailyLimitReached(rule.ID):
-		capReason = "automation_daily"
-	}
-	if capReason != "" {
+	queueAtCap := func(capReason string) bool {
 		if len(e.agent.queued) < maxQueuedAgentRequests {
 			e.agent.queueSeq++
 			e.agent.queued = append(e.agent.queued, AgentQueuedRequest{
@@ -1905,13 +1894,18 @@ func (e *Editor) startAutomationTask(rule AutomationRule, triggerDetail string) 
 		return false
 	}
 
+	// Count automations against weekly request, weekly spend, and per-automation daily caps;
+	// pre-check before taking a checkpoint so capped runs do not create wasted checkpoints.
+	if capReason := e.checkAutomationCapReason(rule.ID); capReason != "" {
+		return queueAtCap(capReason)
+	}
+
 	e.ensureAutomationsInit()
 
 	// Always take a checkpoint BEFORE starting the automation (Checkpoints.dc.html).
 	cp, cpErr := e.takeAutomationCheckpoint(rule, triggerDetail)
 
 	now := e.nowTime()
-	e.recordAutomationRunTimestamp(rule.ID, now)
 
 	e.agent.turnSeq++
 	turnID := fmt.Sprintf("auto-turn-%d", e.agent.turnSeq)
@@ -1951,9 +1945,13 @@ func (e *Editor) startAutomationTask(rule AutomationRule, triggerDetail string) 
 		return false
 	}
 
+	// Atomically verify caps and reserve the request slot so concurrent starts cannot overrun a cap.
+	if capReason, ok := e.tryReserveAutomationRun(e.agent.threadID, rule.ID); !ok {
+		return queueAtCap(capReason)
+	}
+
+	e.recordAutomationRunTimestamp(rule.ID, now)
 	e.agent.turns = append(e.agent.turns, turn)
-	e.RecordAgentRequest(1)
-	e.recordUsageRequestCount(e.agent.threadID, rule.ID, 1)
 	req := AgentRequest{
 		ThreadID:       e.agent.threadID,
 		SessionID:      e.agent.sessionID,

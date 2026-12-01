@@ -843,3 +843,77 @@ func TestUsageYouOnlyGuardsAndUIReadouts(t *testing.T) {
 		t.Fatalf("WeeklySpendLimitUSD = %v, want 5", ed.WeeklySpendLimitUSD())
 	}
 }
+
+func TestUsageSecurityConcurrencyOverflowAndNegativeZero(t *testing.T) {
+	dir := t.TempDir()
+	ed, err := editor.New(nil, testResolver())
+	if err != nil {
+		t.Fatal(err)
+	}
+	ed.SettingsPath = filepath.Join(dir, "custom-settings", "editor.yaml")
+	ed.Now = func() time.Time { return time.Date(2026, 11, 26, 12, 0, 0, 0, time.UTC) }
+
+	// Fallback usage.yaml beside SettingsPath (when UsagePath == "" and no project open) must be YouOnlyUsage.
+	fallbackUsage := ed.UsageFilePath()
+	if dom, ok := ed.CheckYouOnlyTarget(fallbackUsage); !ok || dom != editor.YouOnlyUsage {
+		t.Fatalf("CheckYouOnlyTarget(%q) = (%q, %v), want (%q, true)", fallbackUsage, dom, ok, editor.YouOnlyUsage)
+	}
+	// LoadUsage must refuse agent actors.
+	if err := ed.RunAsAgent(func() error {
+		return ed.LoadUsage(filepath.Join(dir, "other.yaml"))
+	}); !errors.Is(err, editor.ErrAgentSettingsYouOnly) {
+		t.Fatalf("agent LoadUsage = %v, want ErrAgentSettingsYouOnly", err)
+	}
+
+	// Negative rates on ModelPrice must never produce a positive cost.
+	badPrice := editor.ModelPrice{InputPerMTok: -10, OutputPerMTok: 100}
+	if cost := badPrice.EstimateCost(1000, 0, 1000); cost != 0 {
+		t.Fatalf("EstimateCost with negative input rate = %v, want 0", cost)
+	}
+
+	// -0.0 must never encode as -0 in canonical YAML.
+	negZero := math.Copysign(0, -1)
+	raw, err := editor.EncodeUsageFile(&editor.UsageFile{
+		Version: editor.UsageFileVersion,
+		Prices:  map[string]editor.ModelPrice{"m": {InputPerMTok: negZero, OutputPerMTok: 1}},
+		Week:    &editor.WeeklyUsageRecord{WeekStart: "2026-11-23", Requests: 1, EstimatedCostUSD: negZero},
+	})
+	if err != nil {
+		t.Fatalf("EncodeUsageFile(-0.0): %v", err)
+	}
+	if bytes.Contains(raw, []byte("-0")) {
+		t.Fatalf("EncodeUsageFile emitted negative zero:\n%s", raw)
+	}
+
+	// Token summing must saturate at math.MaxInt instead of overflowing negative.
+	big := editor.UsageTotals{InputTokens: math.MaxInt - 5, CachedInputTokens: 100, OutputTokens: 100}
+	if got := big.TotalTokens(); got != math.MaxInt {
+		t.Fatalf("TotalTokens overflow = %d, want %d", got, math.MaxInt)
+	}
+	ed.RecordAgentSpend(math.MaxInt-10, 0, 0, 0)
+	ed.RecordAgentSpend(100, 0, 0, 0)
+	if got := ed.AgentUsage().InputTokens; got != math.MaxInt {
+		t.Fatalf("RecordAgentSpend overflow = %d, want %d", got, math.MaxInt)
+	}
+
+	// Concurrent ModelPriceFor reads + SetModelPrice writes must be race-free.
+	ed.UsagePath = filepath.Join(dir, "usage.yaml")
+	var wg sync.WaitGroup
+	for range 4 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for range 40 {
+				_, _ = ed.ModelPriceFor("claude-sonnet-4-6")
+				_, _ = ed.ModelPriceFor("custom-model")
+			}
+		}()
+	}
+	for i := range 20 {
+		_ = ed.SetModelPrice("custom-model", editor.ModelPrice{
+			InputPerMTok:  float64(i) + 1,
+			OutputPerMTok: float64(i) + 2,
+		})
+	}
+	wg.Wait()
+}

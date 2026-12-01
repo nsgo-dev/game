@@ -2326,7 +2326,7 @@ func ParseClaudeStreamLine(line []byte) ([]AgentEvent, bool) {
 		if env.Usage != nil || (env.TotalCostUSD > 0 && validUSD(env.TotalCostUSD)) {
 			ev := AgentEvent{Kind: AgentEventUsage}
 			if env.Usage != nil {
-				ev.InputTokens = max(env.Usage.InputTokens, 0) + max(env.Usage.CacheCreationInputTokens, 0)
+				ev.InputTokens = addNonNegInt(env.Usage.InputTokens, env.Usage.CacheCreationInputTokens)
 				ev.CachedInputTokens = max(env.Usage.CacheReadInputTokens, 0)
 				ev.OutputTokens = max(env.Usage.OutputTokens, 0)
 			}

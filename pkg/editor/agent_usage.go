@@ -50,8 +50,31 @@ type ModelPrice struct {
 	OutputPerMTok float64 `yaml:"outputPerMTok"`
 }
 
+func addNonNegInt(a, b int) int {
+	if a < 0 {
+		a = 0
+	}
+	if b < 0 {
+		b = 0
+	}
+	if a > math.MaxInt-b {
+		return math.MaxInt
+	}
+	return a + b
+}
+
+func normUSD(v float64) float64 {
+	if v == 0 {
+		return 0
+	}
+	return v
+}
+
 // EstimateCost computes the estimated USD cost for the given token counts under p.
 func (p ModelPrice) EstimateCost(input, cached, output int) float64 {
+	if !validUSD(p.InputPerMTok) || !validUSD(p.CachedInputPerMTok) || !validUSD(p.OutputPerMTok) {
+		return 0
+	}
 	in := float64(max(input, 0))
 	ca := float64(max(cached, 0))
 	out := float64(max(output, 0))
@@ -78,7 +101,7 @@ type UsageTotals struct {
 
 // TotalTokens returns the sum of uncached input, cached input, and output tokens.
 func (u UsageTotals) TotalTokens() int {
-	return max(u.InputTokens, 0) + max(u.CachedInputTokens, 0) + max(u.OutputTokens, 0)
+	return addNonNegInt(addNonNegInt(u.InputTokens, u.CachedInputTokens), u.OutputTokens)
 }
 
 func (u UsageTotals) isZero() bool {
@@ -103,7 +126,7 @@ type WeeklyUsageRecord struct {
 
 // TotalTokens returns the sum of uncached input, cached input, and output tokens for the week.
 func (w WeeklyUsageRecord) TotalTokens() int {
-	return max(w.InputTokens, 0) + max(w.CachedInputTokens, 0) + max(w.OutputTokens, 0)
+	return addNonNegInt(addNonNegInt(w.InputTokens, w.CachedInputTokens), w.OutputTokens)
 }
 
 func (w WeeklyUsageRecord) isZero() bool {
@@ -132,7 +155,7 @@ type AutomationUsageRecord struct {
 
 // TotalTokens returns the sum of uncached input, cached input, and output tokens for this automation.
 func (a AutomationUsageRecord) TotalTokens() int {
-	return max(a.InputTokens, 0) + max(a.CachedInputTokens, 0) + max(a.OutputTokens, 0)
+	return addNonNegInt(addNonNegInt(a.InputTokens, a.CachedInputTokens), a.OutputTokens)
 }
 
 func (a AutomationUsageRecord) isZero() bool {
@@ -164,7 +187,7 @@ type TurnUsageRecord struct {
 
 // TotalTokens returns the sum of uncached input, cached input, and output tokens for this turn.
 func (t TurnUsageRecord) TotalTokens() int {
-	return max(t.InputTokens, 0) + max(t.CachedInputTokens, 0) + max(t.OutputTokens, 0)
+	return addNonNegInt(addNonNegInt(t.InputTokens, t.CachedInputTokens), t.OutputTokens)
 }
 
 // UsageFile is the plain-text YAML format persisted in usage.yaml (.nsgo/usage.yaml in a project).
@@ -221,10 +244,14 @@ func DefaultModelPrices() map[string]ModelPrice {
 }
 
 func roundUSD(v float64) float64 {
-	if !validUSD(v) {
+	if !validUSD(v) || v == 0 {
 		return 0
 	}
-	return math.Round(v*1_000_000) / 1_000_000
+	r := math.Round(v*1_000_000) / 1_000_000
+	if r == 0 {
+		return 0
+	}
+	return r
 }
 
 func lookupPriceInTable(table map[string]ModelPrice, model string) (ModelPrice, bool) {
@@ -430,17 +457,23 @@ func cloneUsageFile(f *UsageFile) *UsageFile {
 	if len(f.Prices) > 0 {
 		out.Prices = make(map[string]ModelPrice, len(f.Prices))
 		for k, v := range f.Prices {
-			out.Prices[k] = v
+			out.Prices[k] = ModelPrice{
+				InputPerMTok:       normUSD(v.InputPerMTok),
+				CachedInputPerMTok: normUSD(v.CachedInputPerMTok),
+				OutputPerMTok:      normUSD(v.OutputPerMTok),
+			}
 		}
 	}
 	if f.Week != nil && !f.Week.isZero() {
 		w := *f.Week
+		w.EstimatedCostUSD = normUSD(w.EstimatedCostUSD)
 		out.Week = &w
 	}
 	if len(f.Threads) > 0 {
 		threads := make(map[string]UsageTotals, len(f.Threads))
 		for k, v := range f.Threads {
 			if !v.isZero() {
+				v.EstimatedCostUSD = normUSD(v.EstimatedCostUSD)
 				threads[k] = v
 			}
 		}
@@ -452,6 +485,7 @@ func cloneUsageFile(f *UsageFile) *UsageFile {
 		autos := make(map[string]AutomationUsageRecord, len(f.Automations))
 		for k, v := range f.Automations {
 			if !v.isZero() {
+				v.EstimatedCostUSD = normUSD(v.EstimatedCostUSD)
 				autos[k] = v
 			}
 		}
@@ -461,6 +495,9 @@ func cloneUsageFile(f *UsageFile) *UsageFile {
 	}
 	if len(f.Turns) > 0 {
 		out.Turns = slices.Clone(f.Turns)
+		for i := range out.Turns {
+			out.Turns[i].EstimatedCostUSD = normUSD(out.Turns[i].EstimatedCostUSD)
+		}
 	}
 	return out
 }
@@ -487,7 +524,12 @@ func EncodeUsageFile(f *UsageFile) ([]byte, error) {
 
 // LoadUsageFile reads and validates a usage.yaml file from disk.
 func LoadUsageFile(path string) (*UsageFile, error) {
-	data, err := os.ReadFile(path)
+	fh, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = fh.Close() }()
+	data, err := io.ReadAll(io.LimitReader(fh, maxUsageFileBytes+1))
 	if err != nil {
 		return nil, err
 	}
@@ -514,6 +556,8 @@ func SaveUsageFile(path string, f *UsageFile) error {
 
 type usageRuntimeState struct {
 	mu      sync.RWMutex
+	saveMu  sync.Mutex
+	capMu   sync.Mutex
 	file    *UsageFile
 	loadErr error
 	rev     uint64
@@ -543,12 +587,18 @@ func (e *Editor) UsageFilePath() string {
 		return ""
 	}
 	if strings.TrimSpace(e.UsagePath) != "" {
+		if strings.IndexByte(e.UsagePath, 0) >= 0 {
+			return ""
+		}
 		return filepath.Clean(e.UsagePath)
 	}
 	if root := e.agentProjectRoot(); root != "" {
 		return filepath.Join(root, filepath.FromSlash(UsageFileName))
 	}
 	if strings.TrimSpace(e.SettingsPath) != "" {
+		if strings.IndexByte(e.SettingsPath, 0) >= 0 {
+			return ""
+		}
 		return filepath.Join(filepath.Dir(e.SettingsPath), "usage.yaml")
 	}
 	return ""
@@ -593,9 +643,16 @@ func (e *Editor) loadUsageForProject() {
 
 // LoadUsage loads usage.yaml from path and sets Editor.UsagePath to path.
 // If path does not exist yet, an empty usage ledger is initialized without error.
+// Refused when invoked by an agent (ErrAgentSettingsYouOnly).
 func (e *Editor) LoadUsage(path string) error {
 	if e == nil {
 		return nil
+	}
+	if e.AgentMutating() || e.AgentActorActive() {
+		return ErrAgentSettingsYouOnly
+	}
+	if strings.IndexByte(path, 0) >= 0 {
+		return loaderr.Errorf("usagePath", "remove NUL bytes from usage.yaml path", "editor: invalid usage.yaml path")
 	}
 	e.UsagePath = path
 	f, err := LoadUsageFile(path)
@@ -628,6 +685,8 @@ func (e *Editor) persistUsageFile() error {
 	if p == "" {
 		return nil
 	}
+	e.usage.saveMu.Lock()
+	defer e.usage.saveMu.Unlock()
 	snap := e.UsageSnapshot()
 	return SaveUsageFile(p, snap)
 }
@@ -668,12 +727,13 @@ func (e *Editor) ModelPrices() map[string]ModelPrice {
 func (e *Editor) ModelPriceFor(model string) (ModelPrice, bool) {
 	if e != nil {
 		e.usage.mu.RLock()
-		var custom map[string]ModelPrice
+		var p ModelPrice
+		var ok bool
 		if e.usage.file != nil {
-			custom = e.usage.file.Prices
+			p, ok = lookupPriceInTable(e.usage.file.Prices, model)
 		}
 		e.usage.mu.RUnlock()
-		if p, ok := lookupPriceInTable(custom, model); ok {
+		if ok {
 			return p, true
 		}
 		if e.BuiltInEndpointIsLoopback() {
@@ -836,9 +896,44 @@ func (e *Editor) AutomationDailyLimitReached(automationID string) bool {
 	return e.AutomationDailyRuns(automationID) >= limit
 }
 
-func (e *Editor) recordUsageRequestCount(threadID, automationID string, count int) {
+func (e *Editor) checkAutomationCapReason(ruleID string) string {
+	switch {
+	case e.AgentSpendCapReached():
+		return "weekly_spend"
+	case e.AgentWeeklyLimitReached():
+		return "weekly_requests"
+	case e.AutomationDailyLimitReached(ruleID):
+		return "automation_daily"
+	default:
+		return ""
+	}
+}
+
+// tryReserveAutomationRun atomically checks weekly spend, weekly request, and per-automation daily
+// caps and, if allowed, increments the request counters before releasing capMu so concurrent
+// automation starts cannot overrun a cap (TOCTOU).
+func (e *Editor) tryReserveAutomationRun(threadID, ruleID string) (string, bool) {
+	if e == nil {
+		return "", false
+	}
+	e.usage.capMu.Lock()
+	if capReason := e.checkAutomationCapReason(ruleID); capReason != "" {
+		e.usage.capMu.Unlock()
+		return capReason, false
+	}
+	e.recordAgentRequestInMemory(1)
+	e.recordUsageRequestCountInMemory(threadID, ruleID, 1)
+	e.usage.capMu.Unlock()
+
+	e.refreshAgentLimitStatus()
+	_ = e.persistEditorSettings()
+	_ = e.persistUsageFile()
+	return "", true
+}
+
+func (e *Editor) recordUsageRequestCountInMemory(threadID, automationID string, count int) bool {
 	if e == nil || count <= 0 {
-		return
+		return false
 	}
 	now := e.nowTime()
 	week := weekStartISO(now)
@@ -851,14 +946,14 @@ func (e *Editor) recordUsageRequestCount(threadID, automationID string, count in
 	} else if f.Week.WeekStart != week {
 		f.Week = &WeeklyUsageRecord{WeekStart: week}
 	}
-	f.Week.Requests += count
+	f.Week.Requests = addNonNegInt(f.Week.Requests, count)
 
 	if tid := strings.TrimSpace(threadID); tid != "" {
 		if f.Threads == nil {
 			f.Threads = make(map[string]UsageTotals)
 		}
 		t := f.Threads[tid]
-		t.Requests += count
+		t.Requests = addNonNegInt(t.Requests, count)
 		f.Threads[tid] = t
 	}
 	if aid := strings.TrimSpace(automationID); aid != "" {
@@ -870,12 +965,19 @@ func (e *Editor) recordUsageRequestCount(threadID, automationID string, count in
 			a.TodayDate = today
 			a.TodayRuns = 0
 		}
-		a.Requests += count
-		a.TodayRuns += count
+		a.Requests = addNonNegInt(a.Requests, count)
+		a.TodayRuns = addNonNegInt(a.TodayRuns, count)
 		f.Automations[aid] = a
 	}
 	e.usage.rev++
 	e.usage.mu.Unlock()
+	return true
+}
+
+func (e *Editor) recordUsageRequestCount(threadID, automationID string, count int) {
+	if !e.recordUsageRequestCountInMemory(threadID, automationID, count) {
+		return
+	}
 	_ = e.persistUsageFile()
 }
 
@@ -889,7 +991,7 @@ func (e *Editor) recordAutomationQueuedByCap(automationID string) {
 		f.Automations = make(map[string]AutomationUsageRecord)
 	}
 	a := f.Automations[automationID]
-	a.QueuedByCap++
+	a.QueuedByCap = addNonNegInt(a.QueuedByCap, 1)
 	f.Automations[automationID] = a
 	e.usage.rev++
 	e.usage.mu.Unlock()
@@ -920,9 +1022,9 @@ func (e *Editor) recordTurnUsageEvent(turn *AgentTurn, ev AgentEvent) {
 		return
 	}
 
-	turn.InputTokens += inTok
-	turn.CachedInputTokens += cachedTok
-	turn.OutputTokens += outTok
+	turn.InputTokens = addNonNegInt(turn.InputTokens, inTok)
+	turn.CachedInputTokens = addNonNegInt(turn.CachedInputTokens, cachedTok)
+	turn.OutputTokens = addNonNegInt(turn.OutputTokens, outTok)
 	turn.EstimatedCostUSD = roundUSD(turn.EstimatedCostUSD + costUSD)
 
 	now := e.nowTime()
@@ -935,9 +1037,9 @@ func (e *Editor) recordTurnUsageEvent(turn *AgentTurn, ev AgentEvent) {
 	} else if f.Week.WeekStart != week {
 		f.Week = &WeeklyUsageRecord{WeekStart: week}
 	}
-	f.Week.InputTokens += inTok
-	f.Week.CachedInputTokens += cachedTok
-	f.Week.OutputTokens += outTok
+	f.Week.InputTokens = addNonNegInt(f.Week.InputTokens, inTok)
+	f.Week.CachedInputTokens = addNonNegInt(f.Week.CachedInputTokens, cachedTok)
+	f.Week.OutputTokens = addNonNegInt(f.Week.OutputTokens, outTok)
 	f.Week.EstimatedCostUSD = roundUSD(f.Week.EstimatedCostUSD + costUSD)
 
 	if tid := strings.TrimSpace(turn.ThreadID); tid != "" {
@@ -945,9 +1047,9 @@ func (e *Editor) recordTurnUsageEvent(turn *AgentTurn, ev AgentEvent) {
 			f.Threads = make(map[string]UsageTotals)
 		}
 		t := f.Threads[tid]
-		t.InputTokens += inTok
-		t.CachedInputTokens += cachedTok
-		t.OutputTokens += outTok
+		t.InputTokens = addNonNegInt(t.InputTokens, inTok)
+		t.CachedInputTokens = addNonNegInt(t.CachedInputTokens, cachedTok)
+		t.OutputTokens = addNonNegInt(t.OutputTokens, outTok)
 		t.EstimatedCostUSD = roundUSD(t.EstimatedCostUSD + costUSD)
 		f.Threads[tid] = t
 	}
@@ -956,9 +1058,9 @@ func (e *Editor) recordTurnUsageEvent(turn *AgentTurn, ev AgentEvent) {
 			f.Automations = make(map[string]AutomationUsageRecord)
 		}
 		a := f.Automations[aid]
-		a.InputTokens += inTok
-		a.CachedInputTokens += cachedTok
-		a.OutputTokens += outTok
+		a.InputTokens = addNonNegInt(a.InputTokens, inTok)
+		a.CachedInputTokens = addNonNegInt(a.CachedInputTokens, cachedTok)
+		a.OutputTokens = addNonNegInt(a.OutputTokens, outTok)
 		a.EstimatedCostUSD = roundUSD(a.EstimatedCostUSD + costUSD)
 		f.Automations[aid] = a
 	}
@@ -966,9 +1068,9 @@ func (e *Editor) recordTurnUsageEvent(turn *AgentTurn, ev AgentEvent) {
 		updated := false
 		for i := range f.Turns {
 			if f.Turns[i].ID == turn.ID {
-				f.Turns[i].InputTokens += inTok
-				f.Turns[i].CachedInputTokens += cachedTok
-				f.Turns[i].OutputTokens += outTok
+				f.Turns[i].InputTokens = addNonNegInt(f.Turns[i].InputTokens, inTok)
+				f.Turns[i].CachedInputTokens = addNonNegInt(f.Turns[i].CachedInputTokens, cachedTok)
+				f.Turns[i].OutputTokens = addNonNegInt(f.Turns[i].OutputTokens, outTok)
 				f.Turns[i].EstimatedCostUSD = roundUSD(f.Turns[i].EstimatedCostUSD + costUSD)
 				if f.Turns[i].Model == "" && model != "" {
 					f.Turns[i].Model = model
@@ -1011,10 +1113,10 @@ func (e *Editor) EstimateComposerRequestTokens() int {
 	if draft == "" {
 		draft = strings.TrimSpace(e.agent.composerText)
 	}
-	tokens := e.effectiveTokenUsage().Total() + (len(draft)+3)/4
+	tokens := addNonNegInt(e.effectiveTokenUsage().Total(), (len(draft)+3)/4)
 	for _, img := range e.agent.attachedImages {
 		if len(img.Data) > 0 || img.Pixels != nil {
-			tokens += 1600
+			tokens = addNonNegInt(tokens, 1600)
 		}
 	}
 	return tokens

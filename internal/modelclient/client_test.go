@@ -257,3 +257,43 @@ func TestAnthropicCacheControlAndCachedUsage(t *testing.T) {
 		t.Fatalf("openai usage = %+v", oaiResp.Usage)
 	}
 }
+
+func TestAnthropicRequestJSONEmptyAndPlainSystemCompatibility(t *testing.T) {
+	// Empty system and empty tools must be omitted cleanly.
+	emptyJSON, err := json.Marshal(modelclient.AnthropicRequest{
+		Model:     "claude-sonnet-4-6",
+		MaxTokens: 64,
+		Messages:  []modelclient.AnthropicMessage{{Role: "user", Content: "hi"}},
+	})
+	if err != nil {
+		t.Fatalf("marshal empty request: %v", err)
+	}
+	var emptyObj map[string]any
+	if err := json.Unmarshal(emptyJSON, &emptyObj); err != nil {
+		t.Fatalf("unmarshal empty request: %v", err)
+	}
+	if _, hasSys := emptyObj["system"]; hasSys {
+		t.Fatalf("expected system to be omitted when empty, got %#v", emptyObj["system"])
+	}
+	if _, hasTools := emptyObj["tools"]; hasTools {
+		t.Fatalf("expected tools to be omitted when empty, got %#v", emptyObj["tools"])
+	}
+
+	// Plain string System (used by tools/agenteval) must still serialize as a string.
+	plainJSON, err := json.Marshal(modelclient.AnthropicRequest{
+		Model:     "claude-sonnet-4-6",
+		MaxTokens: 64,
+		System:    "plain system prompt",
+		Messages:  []modelclient.AnthropicMessage{{Role: "user", Content: "hi"}},
+	})
+	if err != nil {
+		t.Fatalf("marshal plain request: %v", err)
+	}
+	var plainObj map[string]any
+	if err := json.Unmarshal(plainJSON, &plainObj); err != nil {
+		t.Fatalf("unmarshal plain request: %v", err)
+	}
+	if got, ok := plainObj["system"].(string); !ok || got != "plain system prompt" {
+		t.Fatalf("plain system = %#v, want string %q", plainObj["system"], "plain system prompt")
+	}
+}

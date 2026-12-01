@@ -362,7 +362,7 @@ automations:
 
 | 文件 | 版本 | 读写函数 | 字段 |
 | --- | --- | --- | --- |
-| 打开项目内的 `.nsgo/usage.yaml`（git 忽略，仅限用户） | `version: 1` | `editor.ParseUsageFile`、`editor.EncodeUsageFile` | [编辑器](editor.md#智能体设置页1028)；Schema 为 `https://nsgo.games/schemas/usage.v1.json` |
+| 打开项目内的 `.nsgo/usage.yaml`（git 忽略，仅限用户） | `version: 1` | `editor.ParseUsageFile`、`editor.EncodeUsageFile` | [编辑器](editor.md#智能体设置页模型与连接工具用量与隐私10281030)；Schema 为 `https://nsgo.games/schemas/usage.v1.json` |
 
 ```yaml
 # yaml-language-server: $schema=https://nsgo.games/schemas/usage.v1.json

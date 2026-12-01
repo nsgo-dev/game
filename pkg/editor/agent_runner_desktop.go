@@ -416,8 +416,8 @@ func buildCLIArgsForInput(kind ExternalAgentKind, req AgentRequest, input AgentM
 	}
 	args := []string{"--print", "--output-format=stream-json", "--verbose"}
 	args = appendLocalModelArgs(args, kind, req)
-	if req.MaxBudgetUSD > 0 {
-		args = append(args, "--max-budget-usd", strconv.FormatFloat(roundUSD(req.MaxBudgetUSD), 'f', -1, 64))
+	if rounded := roundUSD(req.MaxBudgetUSD); rounded > 0 {
+		args = append(args, "--max-budget-usd", strconv.FormatFloat(rounded, 'f', -1, 64))
 	}
 	policy, err := claudeLaunchPolicyArgs(req.MCPServers)
 	if err != nil {

@@ -362,7 +362,7 @@ automations:
 
 | Files | Version | Read and written by | Fields |
 | --- | --- | --- | --- |
-| `.nsgo/usage.yaml` inside the open project (git-ignored, You only) | `version: 1` | `editor.ParseUsageFile`, `editor.EncodeUsageFile` | [Editor](editor.md#agent-settings-pages-1028); schema `https://nsgo.games/schemas/usage.v1.json` |
+| `.nsgo/usage.yaml` inside the open project (git-ignored, You only) | `version: 1` | `editor.ParseUsageFile`, `editor.EncodeUsageFile` | [Editor](editor.md#agent-pages-models-and-connections-tools-and-usage-and-privacy-1028-1030); schema `https://nsgo.games/schemas/usage.v1.json` |
 
 ```yaml
 # yaml-language-server: $schema=https://nsgo.games/schemas/usage.v1.json
