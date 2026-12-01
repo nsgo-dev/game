@@ -29,6 +29,8 @@ type Auth struct {
 	MinClientVersion string
 	// GracePeriod is how long a dropped peer keeps its ID and session. A client that reconnects within it resumes with the same ID and NextEvent reports PeerResumed; once it passes, NextEvent reports PeerLeft. Zero reports PeerLeft as soon as the connection drops.
 	GracePeriod time.Duration
+	// MaxGracePeriod caps what ExtendGrace grants one peer; zero means no cap. It applies only to ExtendGrace, so a value below GracePeriod leaves every peer the default and makes extensions a no-op rather than shortening their window.
+	MaxGracePeriod time.Duration
 	// IdleTimeout is how long a peer may stay silent before the server counts it as dropped; 10 seconds when zero, and a value below 3 seconds is raised to 3 seconds. UDP clients ping every second while idle, so a gap of up to 2 seconds is normal. A WebSocket server pings each client every third of IdleTimeout and drops one that sends no frame, not even the pong, for IdleTimeout, so a client whose network vanished without closing the TCP connection does not keep its session forever. The WebSocket timeout runs on the wall clock, not on Now.
 	IdleTimeout time.Duration
 	// MaxPeers is the most sessions the server holds at once, counting peers inside their grace period and handshakes waiting on Verify; 1024 when zero. A client past it is rejected with the reason "server full", so a flood of handshakes cannot grow the server without bound.
@@ -525,6 +527,8 @@ type session struct {
 	secret    [hsSecretSize]byte
 	droppedAt time.Time
 	lastSeen  time.Time
+	// grace is the grace period ExtendGrace granted this session; zero uses Auth.GracePeriod.
+	grace time.Duration
 
 	// The transport's link to the peer: the WebSocket connection, or the UDP address with its handshake reply, AEAD ciphers and packet counters.
 	link any
@@ -626,12 +630,35 @@ func (t *sessionTable) drop(s *session, at time.Time) {
 	}
 	s.connected = false
 	s.link = nil
-	if t.auth.GracePeriod <= 0 {
+	if t.graceFor(s) <= 0 {
 		t.leave(s)
 		return
 	}
 	s.droppedAt = at
 	t.events.push(PeerEvent{Kind: PeerDropped, Peer: s.id})
+}
+
+// graceFor returns how long s keeps its session after a drop: Auth.GracePeriod, or the longer period ExtendGrace granted it.
+func (t *sessionTable) graceFor(s *session) time.Duration {
+	return max(t.auth.GracePeriod, s.grace)
+}
+
+// extendGrace raises s's grace period to at least d, clamped to Auth.MaxGracePeriod, whether it is still connected (applying when it drops) or already inside its grace period. It never shortens the session's current window, and a non-positive d changes nothing.
+func (t *sessionTable) extendGrace(id PeerID, d time.Duration) error {
+	s := t.sessions[id]
+	if s == nil || s.pending {
+		return ErrUnknownPeer
+	}
+	if d <= 0 {
+		return nil
+	}
+	if limit := t.auth.MaxGracePeriod; limit > 0 && d > limit {
+		d = limit
+	}
+	if d > t.graceFor(s) {
+		s.grace = d
+	}
+	return nil
 }
 
 // leave removes a session for good.
@@ -665,7 +692,7 @@ func (t *sessionTable) expire(now time.Time) {
 		if s.connected && t.idle > 0 && now.Sub(s.lastSeen) >= t.idle {
 			t.drop(s, s.lastSeen.Add(t.idle))
 		}
-		if !s.connected && t.sessions[id] == s && now.Sub(s.droppedAt) >= t.auth.GracePeriod {
+		if !s.connected && t.sessions[id] == s && now.Sub(s.droppedAt) >= t.graceFor(s) {
 			t.leave(s)
 		}
 	}

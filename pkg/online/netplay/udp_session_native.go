@@ -537,6 +537,16 @@ func (s *UDPServer) Kick(peer PeerID, reason string) error {
 	return nil
 }
 
+// ExtendGrace gives peer's session a grace period of at least d from its drop, clamped to Auth.MaxGracePeriod when that is nonzero. A game calls it to keep one peer's seat longer than Auth.GracePeriod, for example a ranked match that allows a dropped player more time to come back. Called while the peer is connected, it sets the window for its next drop; called inside its grace period, it extends the current one. It never shortens a window, and a non-positive d does nothing. ExtendGrace returns ErrUnknownPeer for an ID with no session (including a handshake still in Verify) and ErrClosed once the server is closed.
+func (s *UDPServer) ExtendGrace(peer PeerID, d time.Duration) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.closed {
+		return ErrClosed
+	}
+	return s.table.extendGrace(peer, d)
+}
+
 // SetInboxLimits bounds the packets the server keeps until Recv takes them (see InboxLimits).
 func (s *UDPServer) SetInboxLimits(l InboxLimits) {
 	s.mu.Lock()
@@ -599,7 +609,7 @@ func (s *UDPServer) Close() error {
 	return s.conn.Close()
 }
 
-// UDPClient is a native UDP Transport connected to a UDPServer. DialUDP authenticates the server and derives directional ChaCha20-Poly1305 session keys using a Noise NK handshake against the server's static X25519 public key. The client pings the server while idle and reports itself disconnected when the server stays silent for 10 seconds; Reconnect runs a fresh Noise NK handshake to rekey the session and resume with the same ID within the server's grace period.
+// UDPClient is a native UDP Transport connected to a UDPServer. DialUDP authenticates the server and derives directional ChaCha20-Poly1305 session keys using a Noise NK handshake against the server's static X25519 public key. The client pings the server while idle and reports itself disconnected when the server stays silent for 10 seconds; Reconnect runs a fresh Noise NK handshake to rekey the session and resume with the same ID within the server's grace period. DialUDPResume does the same from a stored ResumeToken after the client object is gone.
 type UDPClient struct {
 	addr             string
 	serverKey        *ecdh.PublicKey
@@ -649,6 +659,15 @@ func DialUDPWith(addr string, serverKey *ecdh.PublicKey, o DialOptions) (*UDPCli
 	return dialUDPResume(addr, serverKey, o, res, udpHandshakeTimeout)
 }
 
+// DialUDPResume is DialUDP for a client that stored a ResumeToken, for example across an app restart. Within the server's grace period it resumes the session, keeping the peer ID, and Resumed reports true. Past it, or when the server replaced the token's secret, the handshake is a fresh join that Auth.Verify checks as usual. A malformed token returns ErrInvalidResumeToken without dialing.
+func DialUDPResume(addr string, serverKey *ecdh.PublicKey, token []byte, resume string) (*UDPClient, error) {
+	r, err := decodeResumeToken(resume)
+	if err != nil {
+		return nil, err
+	}
+	return dialUDPResume(addr, serverKey, DialOptions{Token: token}, r, udpHandshakeTimeout)
+}
+
 func dialUDP(addr string, serverKey *ecdh.PublicKey, o DialOptions, timeout time.Duration) (*UDPClient, error) {
 	return dialUDPResume(addr, serverKey, o, resumeState{}, timeout)
 }
@@ -669,13 +688,26 @@ func dialUDPResume(addr string, serverKey *ecdh.PublicKey, o DialOptions, resume
 		token:            slices.Clone(o.Token),
 		clientVersion:    o.ClientVersion,
 		handshakeTimeout: timeout,
-		changed:          make(chan struct{}, 1),
 		resume:           resume,
+		changed:          make(chan struct{}, 1),
 	}
 	if err := c.connect(); err != nil {
 		return nil, err
 	}
 	return c, nil
+}
+
+// ResumeToken returns an opaque credential for the current session, empty before the first welcome on a fresh join. A client created with DialUDPResume reports the stored token until the first welcome replaces it. Store it after every handshake, because each one replaces the secret it carries, treat it like a password, and clear it after Close. DialUDPResume presents it.
+func (c *UDPClient) ResumeToken() string {
+	if c == nil {
+		return ""
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.resume.peer == 0 {
+		return ""
+	}
+	return encodeResumeToken(c.resume)
 }
 
 // Reconnect drops the current socket without a goodbye, opens a new one and runs a fresh Noise NK handshake to rekey the session and reset sequence numbers: within the server's grace period the client keeps its ID, and Resumed reports true. Past it, the server admits the client as a new peer when its token is still valid, and LocalID changes.

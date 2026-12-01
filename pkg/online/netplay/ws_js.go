@@ -77,7 +77,7 @@ func DialWebSocketResume(rawURL string, token []byte, resume string) (*WebSocket
 	return DialWebSocketWith(rawURL, DialOptions{Token: token, Resume: resume})
 }
 
-// ResumeToken returns an opaque credential for the current session, empty before the first welcome. Store it after every handshake, because each one replaces the secret it carries, treat it like a password, and clear it after Close. DialWebSocketResume presents it.
+// ResumeToken returns an opaque credential for the current session, empty before the first welcome on a fresh join. A client created with DialWebSocketResume reports the stored token until the first welcome replaces it. Store it after every handshake, because each one replaces the secret it carries, treat it like a password, and clear it after Close. DialWebSocketResume presents it.
 func (wt *WebSocketTransport) ResumeToken() string {
 	if wt == nil {
 		return ""

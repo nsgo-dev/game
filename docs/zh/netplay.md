@@ -186,6 +186,7 @@ _ = cli.Reconnect() // cli.Resumed() reports whether it kept its ID
 - `NextEvent` 在被调用时检查宽限期与空闲超时，因此服务端应在每个 tick 与 `Recv` 一起轮询它。排队的生命周期事件（`PeerJoined`、`PeerDropped`、`PeerResumed`、`PeerLeft`）按先进先出顺序以均摊常数时间取出，不会静默丢弃。peer 处于宽限期内时，向它 `Send` 会返回 `ErrDisconnected`，`Peers` 也不会列出它。
 - 客户端调用 `Close` 即为主动告别：服务端立即报告 `PeerLeft`，不再为其保留会话。`Reconnect` 则不算告别，即使连接仍处于打开状态也是如此：浏览器关闭旧连接时会带上一个关闭码，服务端据此将其视为掉线。
 - `WebSocketServer.Kick(peer, reason)` 与 `UDPServer.Kick(peer, reason)` 立即结束指定 peer 的会话，并在 `PeerEvent.Reason` 中携带原因报告 `PeerLeft`：会话的恢复密钥随之销毁，客户端的 `Reconnect` 无法恢复该会话，只有在 `Verify` 再次接受其令牌时才能作为新 peer 加入。已连接的 WebSocket 客户端会先收到此前已发送给它的帧，再收到一个带应用关闭码 4001 和原因的关闭帧，已连接的 UDP 客户端会收到一个加密的踢出数据报（发送三次，因为 UDP 可能丢包）；随后两者的 `Err` 都会返回 `*KickError`（与 `netplay.ErrKicked` 匹配）——在浏览器中同样如此。处于宽限期内的 peer 不会收到消息，它的下一次握手只是无法恢复而已。`Kick` 对没有会话的 ID 返回 `ErrUnknownPeer`。
+- `WebSocketServer.ExtendGrace(peer, d)` 与 `UDPServer.ExtendGrace(peer, d)` 把一个 peer 的宽限期提高到自掉线起至少 `d`；设置了 `Auth.MaxGracePeriod` 时以其为上限，因此房间可以为排位赛让单个座位保留得比 `Auth.GracePeriod` 更久。在 peer 仍连接时调用，即为它下一次掉线设定窗口；在宽限期内调用则延长当前窗口。它永远不会缩短窗口，对没有会话的 ID 返回 `ErrUnknownPeer`。
 - 服务端最多保留 `Auth.MaxPeers` 个会话（默认 1024），处于宽限期内的 peer 也计算在内；超出后客户端会以原因 `server full` 被拒绝。不设置 `Verify` 时任何人都能加入，因此可从互联网访问的服务端务必设置它。
 - 恢复会话需要出示上一次欢迎消息中的密钥，服务端每次握手都会更换该密钥；仅凭 ID 无法接管会话。超过宽限期后，只要令牌仍然有效，`Reconnect` 会作为新 peer 重新加入。
 - 在浏览器中 `DialWebSocket` 与 `DialWebTransport` 会立即返回：欢迎消息到达之前 `State` 为 `ConnConnecting`、`LocalID` 为 0，此间发送的包会排队。被拒绝时转为 `ConnDisconnected`，`Err` 返回 `*RejectError`。
@@ -468,9 +469,11 @@ go tool game net stats session.capture.jsonl
 
 `AckTracker` 记录可靠序号的到达情况并生成 `AckHeader`：下一个缺失的序号和一个 64 位的后续到达掩码，编码后 12 字节，足够小，可以捎带在每个出站数据报上。何时发送独立确认由传输层决定。两者都不读取时钟、不创建协程；`Poll` 接受调用方固定步长提供的 `time.Time`，因此测试和回放可以驱动精确的时间戳。
 
-### 持久化 WebSocket 恢复令牌
+### 持久化恢复令牌
 
-收到首个 welcome 后，`WebSocketTransport.ResumeToken` 返回一个不透明的 base64url 凭据，在此之前返回空字符串。每次握手都会替换其中的密钥，所以每次 welcome 后都要把它保存到 `core.Storage`，而不是只存第一次。浏览器刷新或应用重启后，用 `DialWebSocketResume(url, token, stored)` 代替 `DialWebSocket` 创建客户端：在服务器的 `Auth.GracePeriod` 内会沿用原来的 peer ID，`Resumed` 返回 true。超过宽限期，或令牌已被服务器替换时，握手是一次新加入，照常由 `Auth.Verify` 校验，`LocalID` 会变化。格式错误的令牌不会发起连接，直接返回 `ErrInvalidResumeToken`。请像对待密码一样对待令牌，主动 `Close` 后删除它，因为 `Close` 会立即结束会话。UDP 恢复令牌和按 peer 延长宽限期暂不支持。
+收到首个 welcome 后，`WebSocketTransport.ResumeToken` 与 `UDPClient.ResumeToken` 返回一个不透明的 base64url 凭据，新加入的客户端在此之前返回空字符串；用 `DialWebSocketResume` 或 `DialUDPResume` 创建的客户端在首个 welcome 替换它之前会返回保存的令牌。每次握手都会替换其中的密钥，所以每次 welcome 后都要把它保存到 `core.Storage`，而不是只存第一次。浏览器刷新或应用重启后，用 `DialWebSocketResume(url, token, stored)` 或 `DialUDPResume(addr, serverKey, token, stored)` 代替 `DialWebSocket` 或 `DialUDP` 创建客户端：在服务器的 `Auth.GracePeriod` 内会沿用原来的 peer ID，`Resumed` 返回 true。超过宽限期，或令牌已被服务器替换时，握手是一次新加入，照常由 `Auth.Verify` 校验，`LocalID` 会变化。格式错误的令牌不会发起连接，直接返回 `ErrInvalidResumeToken`。请像对待密码一样对待令牌，主动 `Close` 后删除它，因为 `Close` 会立即结束会话。
+
+服务端可以让单个 peer 的座位保留得比默认值更久：`WebSocketServer.ExtendGrace(peer, d)` 与 `UDPServer.ExtendGrace(peer, d)` 把该 peer 的宽限期提高到自掉线起至少 `d`，设置了 `Auth.MaxGracePeriod` 时以其为上限。在对端仍连接时调用，会为它下一次掉线设定窗口，房间因此可以在加入时就决定排位玩家拥有更长的重连时间；在 `PeerDropped` 之后调用则延长当前窗口。该调用永远不会缩短窗口；对没有会话的 ID 返回 `ErrUnknownPeer`。
 
 ## 每个对等端的复制带宽预算
 
