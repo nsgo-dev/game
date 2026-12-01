@@ -212,7 +212,7 @@ func (c *checker) checkCutscene(p string) {
 				if cl.Cutscene != "" {
 					line := lineAt("tracks", tIdx, "clips", cIdx, "cutscene")
 					if nestedPath, ok := c.fileRef(p, line, proj, cl.Cutscene, "cutscene nested"); ok {
-						c.checkNestedCutsceneCycle(p, line, proj, nestedPath, []string{p}, 1)
+						c.checkNestedCutsceneCycle(p, line, proj, nestedPath, []string{p}, 1, make(map[string]int))
 					}
 				}
 				if cl.Particles != "" {
@@ -237,30 +237,40 @@ func (c *checker) checkCutscene(p string) {
 }
 
 // checkNestedCutsceneCycle statically checks a control track's nested cutscene chain for non-timeline targets, cycles and excessive depth.
-func (c *checker) checkNestedCutsceneCycle(originFile string, originLine int, proj, targetPath string, chain []string, depth int) {
+// done memoizes verified acyclic subgraphs by their maximum nested depth below targetPath so diamond DAGs run in O(V+E) time.
+func (c *checker) checkNestedCutsceneCycle(originFile string, originLine int, proj, targetPath string, chain []string, depth int, done map[string]int) (int, bool) {
 	if slices.Contains(chain, targetPath) {
 		full := append(slices.Clone(chain), targetPath)
 		c.problem(originFile, originLine, "nested cutscene cycle detected: %s", strings.Join(full, " -> "))
-		return
+		return 0, false
 	}
 	if depth > cutscene.MaxNestingDepth {
 		c.problem(originFile, originLine, "nested cutscene %q exceeds maximum nesting depth %d", targetPath, cutscene.MaxNestingDepth)
-		return
+		return 0, false
+	}
+	if subDepth, cached := done[targetPath]; cached {
+		if depth+subDepth > cutscene.MaxNestingDepth {
+			c.problem(originFile, originLine, "nested cutscene %q exceeds maximum nesting depth %d", targetPath, cutscene.MaxNestingDepth)
+			return 0, false
+		}
+		return subDepth, true
 	}
 	raw, err := fs.ReadFile(c.fsys, targetPath)
 	if err != nil {
-		return
+		return 0, true
 	}
 	doc, err := cutscene.Parse(raw)
 	if err != nil {
-		return
+		return 0, true
 	}
 	if doc.EffectiveKind() != cutscene.KindTimeline {
 		c.problem(originFile, originLine, "nested cutscene %q must be a timeline cutscene, not video", targetPath)
-		return
+		return 0, false
 	}
 	nextChain := append(slices.Clone(chain), targetPath)
 	nextProj := c.projectRoot(path.Dir(targetPath))
+	maxSub := 0
+	allOK := true
 	for ti := range doc.Tracks {
 		tr := &doc.Tracks[ti]
 		if tr.Kind != cutscene.TrackControl {
@@ -275,9 +285,20 @@ func (c *checker) checkNestedCutsceneCycle(originFile string, originLine int, pr
 			if rerr != nil {
 				continue
 			}
-			c.checkNestedCutsceneCycle(originFile, originLine, nextProj, resolved, nextChain, depth+1)
+			childSub, ok := c.checkNestedCutsceneCycle(originFile, originLine, nextProj, resolved, nextChain, depth+1, done)
+			if !ok {
+				allOK = false
+				continue
+			}
+			if childSub+1 > maxSub {
+				maxSub = childSub + 1
+			}
 		}
 	}
+	if allOK {
+		done[targetPath] = maxSub
+	}
+	return maxSub, allOK
 }
 
 // loadSceneCutsceneInfo returns version, 2D/3D kind and object metadata for the scene at scenePath (resolving inherited and instanced scenes), or nil if the scene does not parse or resolve (which checkScene reports on the scene itself).

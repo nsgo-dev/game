@@ -16,12 +16,18 @@ import (
 	"github.com/nsgo-dev/nsgo/core"
 )
 
-const controlParticleStep = time.Second / 60
+const (
+	controlParticleStep           = time.Second / 60
+	maxControlParticleSimSteps    = 3600 // cap deterministic Seek/Update replay at 60s of 60Hz ticks
+	maxControlParticleSimDuration = maxControlParticleSimSteps * controlParticleStep
+	maxTotalNestedCutscenes       = 256 // cap total nested cutscene instances across diamond DAGs
+)
 
 type nestingState struct {
-	depth   int
-	visited map[string]bool
-	chain   []string
+	depth       int
+	visited     map[string]bool
+	chain       []string
+	totalNested *int
 }
 
 type objectSnapshot struct {
@@ -58,13 +64,14 @@ type nestedCutsceneRuntime struct {
 }
 
 type particleControlRuntime struct {
-	trackIdx int
-	clipIdx  int
-	target   string
-	clip     Clip
-	emitter  *particles.Emitter
-	simTime  time.Duration
-	active   bool
+	trackIdx     int
+	clipIdx      int
+	target       string
+	clip         Clip
+	emitter      *particles.Emitter
+	simTime      time.Duration
+	hasRemainder bool
+	active       bool
 }
 
 type customClipRuntime struct {
@@ -187,18 +194,33 @@ func (p *TimelinePlayer) restoreObjectSnapshot(id string) {
 	}
 }
 
+func validateRelativeAssetPath(relPath string) (string, error) {
+	if strings.Contains(relPath, `\`) {
+		return "", fmt.Errorf("invalid asset path %q: must use '/' separators", relPath)
+	}
+	if strings.HasPrefix(relPath, "/") || slices.Contains(strings.Split(relPath, "/"), "..") {
+		return "", fmt.Errorf("invalid asset path %q: must be a relative path without '..' traversal", relPath)
+	}
+	cleaned := path.Clean(relPath)
+	if !fs.ValidPath(cleaned) || cleaned == "." {
+		return "", fmt.Errorf("invalid asset path %q: must be a valid relative path", relPath)
+	}
+	return cleaned, nil
+}
+
 func (p *TimelinePlayer) loadAnimationResource(relPath string) (*resource.Animation, error) {
-	if cached, ok := p.animCache[relPath]; ok {
+	cleanPath, err := validateRelativeAssetPath(relPath)
+	if err != nil {
+		return nil, fmt.Errorf("load animation %q: %w", relPath, err)
+	}
+	if cached, ok := p.animCache[cleanPath]; ok {
 		return cached, nil
 	}
-	var (
-		anim *resource.Animation
-		err  error
-	)
+	var anim *resource.Animation
 	if p.target.LoadAnimation != nil {
-		anim, err = p.target.LoadAnimation(relPath)
+		anim, err = p.target.LoadAnimation(cleanPath)
 	} else if p.target.FS != nil {
-		data, rerr := fs.ReadFile(p.target.FS, relPath)
+		data, rerr := fs.ReadFile(p.target.FS, cleanPath)
 		if rerr != nil {
 			return nil, fmt.Errorf("read animation %q: %w", relPath, rerr)
 		}
@@ -215,20 +237,24 @@ func (p *TimelinePlayer) loadAnimationResource(relPath string) (*resource.Animat
 	if err := anim.Validate(); err != nil {
 		return nil, fmt.Errorf("validate animation %q: %w", relPath, err)
 	}
-	p.animCache[relPath] = anim
+	p.animCache[cleanPath] = anim
 	return anim, nil
 }
 
 func (p *TimelinePlayer) loadNestedCutscene(relPath string) (Cutscene, error) {
+	cleanPath, err := validateRelativeAssetPath(relPath)
+	if err != nil {
+		return Cutscene{}, fmt.Errorf("load nested cutscene %q: %w", relPath, err)
+	}
 	if p.target.LoadCutscene != nil {
-		c, err := p.target.LoadCutscene(relPath)
+		c, err := p.target.LoadCutscene(cleanPath)
 		if err != nil {
 			return Cutscene{}, fmt.Errorf("load nested cutscene %q: %w", relPath, err)
 		}
 		return c, nil
 	}
 	if p.target.FS != nil {
-		data, err := fs.ReadFile(p.target.FS, relPath)
+		data, err := fs.ReadFile(p.target.FS, cleanPath)
 		if err != nil {
 			return Cutscene{}, fmt.Errorf("read nested cutscene %q: %w", relPath, err)
 		}
@@ -242,15 +268,19 @@ func (p *TimelinePlayer) loadNestedCutscene(relPath string) (Cutscene, error) {
 }
 
 func (p *TimelinePlayer) loadParticleConfig(relPath string) (particles.Config, error) {
+	cleanPath, err := validateRelativeAssetPath(relPath)
+	if err != nil {
+		return particles.Config{}, fmt.Errorf("load particles %q: %w", relPath, err)
+	}
 	if p.target.LoadParticles != nil {
-		cfg, err := p.target.LoadParticles(relPath)
+		cfg, err := p.target.LoadParticles(cleanPath)
 		if err != nil {
 			return particles.Config{}, fmt.Errorf("load particles %q: %w", relPath, err)
 		}
 		return cfg, nil
 	}
 	if p.target.FS != nil {
-		data, err := fs.ReadFile(p.target.FS, relPath)
+		data, err := fs.ReadFile(p.target.FS, cleanPath)
 		if err != nil {
 			return particles.Config{}, fmt.Errorf("read particles %q: %w", relPath, err)
 		}
@@ -341,13 +371,22 @@ func (p *TimelinePlayer) initExtendedTracks(hasScene bool, nesting *nestingState
 			for ci := range tr.Clips {
 				cl := tr.Clips[ci]
 				if cl.Cutscene != "" {
-					norm := cleanNestedPath(cl.Cutscene)
+					norm, perr := validateRelativeAssetPath(cl.Cutscene)
+					if perr != nil {
+						return fmt.Errorf("cutscene: track %d clip %d: %w", ti, ci, perr)
+					}
 					if nesting.visited[norm] {
 						chain := append(slices.Clone(nesting.chain), norm)
 						return fmt.Errorf("cutscene: track %d clip %d: nested cutscene cycle detected (%s)", ti, ci, strings.Join(chain, " -> "))
 					}
 					if nesting.depth+1 > MaxNestingDepth {
 						return fmt.Errorf("cutscene: track %d clip %d: nested cutscene %q exceeds maximum depth %d", ti, ci, cl.Cutscene, MaxNestingDepth)
+					}
+					if nesting.totalNested != nil {
+						*nesting.totalNested++
+						if *nesting.totalNested > maxTotalNestedCutscenes {
+							return fmt.Errorf("cutscene: track %d clip %d: nested cutscene %q exceeds maximum total nested instances (%d)", ti, ci, cl.Cutscene, maxTotalNestedCutscenes)
+						}
 					}
 					nestedDoc, err := p.loadNestedCutscene(cl.Cutscene)
 					if err != nil {
@@ -361,9 +400,10 @@ func (p *TimelinePlayer) initExtendedTracks(hasScene bool, nesting *nestingState
 					childTarget.OnDone = nil
 					childTarget.OnDialogue = nil
 					childNesting := &nestingState{
-						depth:   nesting.depth + 1,
-						visited: make(map[string]bool, len(nesting.visited)+1),
-						chain:   append(slices.Clone(nesting.chain), norm),
+						depth:       nesting.depth + 1,
+						visited:     make(map[string]bool, len(nesting.visited)+1),
+						chain:       append(slices.Clone(nesting.chain), norm),
+						totalNested: nesting.totalNested,
 					}
 					for k, v := range nesting.visited {
 						childNesting.visited[k] = v
@@ -696,6 +736,7 @@ func (p *TimelinePlayer) applyAnimFrame(id, property, frame string) bool {
 }
 
 func (p *TimelinePlayer) evalActivations(at time.Duration, notify bool, alphaWritten map[string]bool) {
+	gen := p.gen
 	for _, id := range p.activationOrder {
 		tr := p.activationTracks[id]
 		active := false
@@ -729,12 +770,16 @@ func (p *TimelinePlayer) evalActivations(at time.Duration, notify bool, alphaWri
 			p.activationActive[id] = active
 			if notify && p.target.OnActivation != nil {
 				p.target.OnActivation(id, active)
+				if p.gen != gen {
+					return
+				}
 			}
 		}
 	}
 }
 
 func (p *TimelinePlayer) evalControlParticles(at time.Duration, notify bool) {
+	gen := p.gen
 	for _, pc := range p.controlParticles {
 		start := time.Duration(pc.clip.Start)
 		dur := time.Duration(pc.clip.Duration)
@@ -744,9 +789,13 @@ func (p *TimelinePlayer) evalControlParticles(at time.Duration, notify bool) {
 			if pc.active {
 				pc.emitter.Reset()
 				pc.simTime = 0
+				pc.hasRemainder = false
 				pc.active = false
 				if notify && p.target.OnControlParticles != nil {
 					p.target.OnControlParticles(pc.clip, pc.emitter, false)
+					if p.gen != gen {
+						return
+					}
 				}
 			}
 			continue
@@ -761,29 +810,35 @@ func (p *TimelinePlayer) evalControlParticles(at time.Duration, notify bool) {
 		pc.emitter.X = px
 		pc.emitter.Y = py
 
-		local := at - start
-		if !pc.active || local < pc.simTime {
+		simTarget := min(at-start, maxControlParticleSimDuration)
+		if !pc.active || simTarget < pc.simTime || (pc.hasRemainder && simTarget > pc.simTime) {
 			pc.emitter.Reset()
 			pc.simTime = 0
+			pc.hasRemainder = false
 		}
-		for pc.simTime+controlParticleStep <= local {
+		for pc.simTime+controlParticleStep <= simTarget {
 			pc.emitter.Update(controlParticleStep)
 			pc.simTime += controlParticleStep
 		}
-		if rem := local - pc.simTime; rem > 0 {
+		if rem := simTarget - pc.simTime; rem > 0 {
 			pc.emitter.Update(rem)
-			pc.simTime = local
+			pc.simTime = simTarget
+			pc.hasRemainder = true
 		}
 		if !pc.active {
 			pc.active = true
 			if notify && p.target.OnControlParticles != nil {
 				p.target.OnControlParticles(pc.clip, pc.emitter, true)
+				if p.gen != gen {
+					return
+				}
 			}
 		}
 	}
 }
 
 func (p *TimelinePlayer) seekNestedCutscenes(at time.Duration) {
+	gen := p.gen
 	for i := range p.nestedCutscenes {
 		nc := &p.nestedCutscenes[i]
 		start := time.Duration(nc.clip.Start)
@@ -791,14 +846,19 @@ func (p *TimelinePlayer) seekNestedCutscenes(at time.Duration) {
 		if at >= start && (at < end || (at == p.length && end == p.length)) {
 			local := min(at-start, nc.player.length)
 			nc.player.Seek(local)
+			if p.gen != gen {
+				return
+			}
 		} else {
 			nc.player.stopAllMusic(0)
+			nc.player.stopAllNestedMusic(0)
 			nc.player.playing = false
 		}
 	}
 }
 
 func (p *TimelinePlayer) stepNestedCutscenes(prev, cur time.Duration, firstStep bool) {
+	gen := p.gen
 	for i := range p.nestedCutscenes {
 		nc := &p.nestedCutscenes[i]
 		start := time.Duration(nc.clip.Start)
@@ -809,6 +869,7 @@ func (p *TimelinePlayer) stepNestedCutscenes(prev, cur time.Duration, firstStep 
 		if cur < start {
 			if ch.playing {
 				ch.stopAllMusic(0)
+				ch.stopAllNestedMusic(0)
 				ch.playing = false
 			}
 			continue
@@ -826,31 +887,44 @@ func (p *TimelinePlayer) stepNestedCutscenes(prev, cur time.Duration, firstStep 
 				ch.steppedOnce = false
 				localPrev = 0
 			} else {
+				ch.playing = true
 				localPrev = min(max(prev-start, 0), ch.length)
 			}
 			localCur := min(min(cur-start, dur), ch.length)
 			if entering || localCur > localPrev {
 				ch.stepRange(localPrev, localCur, entering)
+				if p.gen != gen {
+					return
+				}
 			}
 		}
 
 		if cur >= end && ch.playing {
 			ch.stopAllMusic(0)
+			ch.stopAllNestedMusic(0)
 			ch.playing = false
 		}
 	}
 }
 
 func (p *TimelinePlayer) stepRange(prev, cur time.Duration, firstStep bool) {
+	gen := p.gen
 	p.elapsed = cur
 	p.steppedOnce = true
 	p.applyPose(cur, true, false)
+	if p.gen != gen {
+		return
+	}
 	p.stepNestedCutscenes(prev, cur, firstStep)
+	if p.gen != gen {
+		return
+	}
 	p.syncDialogue(cur, false)
 	p.fireAudio(prev, cur, firstStep)
 }
 
 func (p *TimelinePlayer) evalCustomTracks(at time.Duration) {
+	gen := p.gen
 	for _, cc := range p.customClips {
 		start := time.Duration(cc.clip.Start)
 		dur := time.Duration(cc.clip.Duration)
@@ -859,20 +933,29 @@ func (p *TimelinePlayer) evalCustomTracks(at time.Duration) {
 		if active {
 			local := at - start
 			weight := clipBlendWeight(local, dur, time.Duration(cc.clip.EaseIn), time.Duration(cc.clip.EaseOut), cc.clip.Easing)
-			cc.eval.Evaluate(local, weight)
 			cc.active = true
+			cc.eval.Evaluate(local, weight)
+			if p.gen != gen {
+				return
+			}
 			continue
 		}
 		if at >= end && cc.clip.Hold && cc.clip.EaseOut == 0 {
-			cc.eval.Evaluate(dur, 1)
 			cc.active = true
+			cc.eval.Evaluate(dur, 1)
+			if p.gen != gen {
+				return
+			}
 			continue
 		}
 		if cc.active {
+			cc.active = false
 			if r, ok := cc.eval.(TrackResetter); ok {
 				r.Reset()
+				if p.gen != gen {
+					return
+				}
 			}
-			cc.active = false
 		}
 	}
 }
@@ -883,16 +966,17 @@ func (p *TimelinePlayer) resetExtendedTracks() {
 	}
 	for _, cc := range p.customClips {
 		if cc.active {
+			cc.active = false
 			if r, ok := cc.eval.(TrackResetter); ok {
 				r.Reset()
 			}
-			cc.active = false
 		}
 	}
 	for _, pc := range p.controlParticles {
 		wasActive := pc.active
 		pc.emitter.Reset()
 		pc.simTime = 0
+		pc.hasRemainder = false
 		pc.active = false
 		if wasActive && p.target.OnControlParticles != nil {
 			p.target.OnControlParticles(pc.clip, pc.emitter, false)
@@ -968,6 +1052,7 @@ func (p *TimelinePlayer) collectStepSignals(prev, cur time.Duration, firstStep b
 }
 
 func (p *TimelinePlayer) fireSignals(prev, cur time.Duration, firstStep bool) {
+	gen := p.gen
 	var due []pendingSignal
 	order := 0
 	p.collectStepSignals(prev, cur, firstStep, 0, &due, &order)
@@ -981,7 +1066,7 @@ func (p *TimelinePlayer) fireSignals(prev, cur time.Duration, firstStep bool) {
 		return cmp.Compare(a.order, b.order)
 	})
 	for _, s := range due {
-		if p.done {
+		if p.gen != gen || p.done || !p.playing {
 			return
 		}
 		if s.player.markerFired[s.trackIdx][s.markIdx] {
@@ -1039,6 +1124,7 @@ func (p *TimelinePlayer) collectSkipSignals(offset time.Duration, maxDur time.Du
 }
 
 func (p *TimelinePlayer) fireSkipSignals() {
+	gen := p.gen
 	var due []pendingSignal
 	order := 0
 	p.collectSkipSignals(0, p.length, &due, &order)
@@ -1052,6 +1138,9 @@ func (p *TimelinePlayer) fireSkipSignals() {
 		return cmp.Compare(a.order, b.order)
 	})
 	for _, s := range due {
+		if p.gen != gen {
+			return
+		}
 		if s.player.markerFired[s.trackIdx][s.markIdx] {
 			continue
 		}

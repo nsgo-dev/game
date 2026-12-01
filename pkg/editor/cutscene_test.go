@@ -890,6 +890,10 @@ func TestCutsceneNilReceiverGuards(t *testing.T) {
 	if err := ed.KeepCutsceneReview(); err == nil {
 		t.Fatal("nil KeepCutsceneReview should return error")
 	}
+	ed.SelectCutsceneMarker(0, 0)
+	if _, _, _, _, ok := ed.SelectedCutsceneMarker(); ok {
+		t.Fatal("nil SelectedCutsceneMarker should report ok=false")
+	}
 }
 
 func TestCutsceneCrossFileUndoAndNewSubdirKeep(t *testing.T) {
@@ -1246,5 +1250,17 @@ tracks:
 	app.Settle()
 	if !app.Exists("id:cutscene-ext-card") {
 		t.Fatal("expected extended clip card for custom track clip")
+	}
+
+	// Verify marker selection survives an Undo/Redo refresh cycle.
+	if err := ed.AdjustCutsceneClipStart(100 * time.Millisecond); err != nil {
+		t.Fatalf("AdjustCutsceneClipStart: %v", err)
+	}
+	ed.SelectCutsceneMarker(0, 0)
+	if !ed.Undo() {
+		t.Fatal("Undo failed")
+	}
+	if ti, mi, mk, _, ok := ed.SelectedCutsceneMarker(); !ok || ti != 0 || mi != 0 || mk.Name != "gate_open" {
+		t.Fatalf("marker selection lost across Undo: ti=%d mi=%d mk=%+v ok=%v", ti, mi, mk, ok)
 	}
 }

@@ -135,6 +135,7 @@ type TimelinePlayer struct {
 	steppedOnce bool
 	elapsed     time.Duration
 	skippable   bool
+	gen         uint64
 
 	curActors        map[string]vec2
 	actorStates      map[string]string
@@ -175,7 +176,8 @@ type TimelinePlayer struct {
 // NewTimelinePlayer validates c as a timeline cutscene, resolves its scene objects against target.Scene, target.Scene3D or target.Doc (when provided), snapshots initial poses and returns a player positioned at time 0.
 func NewTimelinePlayer(c Cutscene, target TimelineTarget) (*TimelinePlayer, error) {
 	nesting := &nestingState{
-		visited: make(map[string]bool),
+		visited:     make(map[string]bool),
+		totalNested: new(int),
 	}
 	if root := cleanNestedPath(target.CutscenePath); root != "" {
 		nesting.visited[root] = true
@@ -402,6 +404,7 @@ func (p *TimelinePlayer) Pause() {
 // Reset rewinds to time 0, restores initial actor, object and camera poses, stops active cutscene music and clears done state.
 func (p *TimelinePlayer) Reset() {
 	p.poseGen++
+	p.gen++
 	p.stopAllMusic(0)
 	p.stopAllNestedMusic(0)
 	p.playing = false
@@ -463,29 +466,30 @@ func (p *TimelinePlayer) Update(dt time.Duration) {
 		p.skippable = true
 	}
 
+	gen := p.gen
 	p.applyPose(p.elapsed, true, false)
-	if !p.playing || p.done {
+	if p.gen != gen || p.done || !p.playing {
 		return
 	}
 	p.stepNestedCutscenes(prev, p.elapsed, firstStep)
-	if !p.playing || p.done {
+	if p.gen != gen || p.done || !p.playing {
 		return
 	}
 	p.syncDialogue(p.elapsed, true)
-	if !p.playing || p.done {
+	if p.gen != gen || p.done || !p.playing {
 		return
 	}
 	p.fireAudio(prev, p.elapsed, firstStep)
-	if !p.playing || p.done {
+	if p.gen != gen || p.done || !p.playing {
 		return
 	}
 	p.fireSignals(prev, p.elapsed, firstStep)
-	if !p.playing || p.done {
+	if p.gen != gen || p.done || !p.playing {
 		return
 	}
 	p.notifyHook()
 
-	if p.elapsed >= p.length && p.playing && !p.done {
+	if p.gen == gen && !p.done && p.playing && p.elapsed >= p.length {
 		p.finish(Finished, true)
 	}
 }
@@ -498,6 +502,7 @@ func (p *TimelinePlayer) Seek(at time.Duration) {
 	if at > p.length {
 		at = p.length
 	}
+	p.gen++
 	p.elapsed = at
 	p.skippable = p.c.Skippable && at >= time.Duration(p.c.SkipAfter)
 	p.applyPose(at, true, true)
@@ -555,6 +560,7 @@ func (p *TimelinePlayer) skipQuiet() {
 
 func (p *TimelinePlayer) finish(reason Reason, notify bool) {
 	p.poseGen++
+	p.gen++
 	p.playing = false
 	p.started = false
 	p.done = true
@@ -589,20 +595,21 @@ func (p *TimelinePlayer) notifyHook() {
 
 // applyPose evaluates all pose tracks purely at timestamp at.
 func (p *TimelinePlayer) applyPose(at time.Duration, notify, fromSeek bool) {
+	gen := p.gen
 	p.poseGen++
-	gen := p.poseGen
+	poseGen := p.poseGen
 	if p.mode3D {
-		p.applyPose3D(at, notify, gen)
-		if p.poseGen != gen {
+		p.applyPose3D(at, notify, poseGen)
+		if p.gen != gen || p.poseGen != poseGen {
 			return
 		}
 		p.evalControlParticles(at, notify)
-		if p.poseGen != gen {
+		if p.gen != gen || p.poseGen != poseGen {
 			return
 		}
 		if fromSeek {
 			p.seekNestedCutscenes(at)
-			if p.poseGen != gen {
+			if p.gen != gen || p.poseGen != poseGen {
 				return
 			}
 		}
@@ -623,7 +630,7 @@ func (p *TimelinePlayer) applyPose(at time.Duration, notify, fromSeek bool) {
 			p.actorStates[id] = state
 			if notify && p.target.OnActorState != nil {
 				p.target.OnActorState(id, state)
-				if p.poseGen != gen {
+				if p.gen != gen || p.poseGen != poseGen {
 					return
 				}
 			}
@@ -635,11 +642,20 @@ func (p *TimelinePlayer) applyPose(at time.Duration, notify, fromSeek bool) {
 
 	// 3. Evaluate activation tracks (controlling visibility during clips).
 	p.evalActivations(at, notify, alphaWritten)
+	if p.gen != gen || p.poseGen != poseGen {
+		return
+	}
 
 	// 4. Evaluate control tracks (particles always sync here; nested cutscenes seek here when fromSeek is true, and step in stepNestedCutscenes during Update).
 	p.evalControlParticles(at, notify)
+	if p.gen != gen || p.poseGen != poseGen {
+		return
+	}
 	if fromSeek {
 		p.seekNestedCutscenes(at)
+		if p.gen != gen || p.poseGen != poseGen {
+			return
+		}
 	}
 
 	// 5. Evaluate camera tracks.
@@ -653,6 +669,9 @@ func (p *TimelinePlayer) applyPose(at time.Duration, notify, fromSeek bool) {
 	// 6. Evaluate dialogue tracks (when fromSeek is true; during Update, syncDialogue runs after stepNestedCutscenes so nested dialogue is visible too).
 	if fromSeek {
 		p.syncDialogue(at, notify)
+		if p.gen != gen || p.poseGen != poseGen {
+			return
+		}
 	}
 
 	// 7. Evaluate custom registered tracks.
@@ -888,15 +907,19 @@ func (p *TimelinePlayer) evalDialogue(at time.Duration) DialogueLine {
 }
 
 func (p *TimelinePlayer) fireAudio(prev, cur time.Duration, firstStep bool) {
+	gen := p.gen
 	// Stop any music clips whose end time was reached.
 	if len(p.playingMus) > 0 {
 		remaining := p.playingMus[:0]
-		for _, am := range p.playingMus {
+		for i, am := range p.playingMus {
 			if cur >= am.end {
 				p.stopMusicEntry(am, time.Duration(am.clip.FadeOut))
+				if p.gen != gen {
+					return
+				}
 				continue
 			}
-			remaining = append(remaining, am)
+			remaining = append(remaining, p.playingMus[i])
 		}
 		p.playingMus = remaining
 	}
@@ -907,6 +930,9 @@ func (p *TimelinePlayer) fireAudio(prev, cur time.Duration, firstStep bool) {
 			continue
 		}
 		for ci := range tr.Clips {
+			if p.gen != gen {
+				return
+			}
 			if p.fired[ti][ci] {
 				continue
 			}
@@ -925,6 +951,9 @@ func (p *TimelinePlayer) fireAudio(prev, cur time.Duration, firstStep bool) {
 				group := effectiveAudioGroup(cl.Group, tr.Group, p.c.Group, "sfx")
 				if p.target.OnSound != nil {
 					p.target.OnSound(cl, group, vol)
+					if p.gen != gen {
+						return
+					}
 				}
 				continue
 			}
@@ -932,6 +961,9 @@ func (p *TimelinePlayer) fireAudio(prev, cur time.Duration, firstStep bool) {
 			am := &activeMusic{clip: cl, end: start + time.Duration(cl.Duration)}
 			if p.target.OnMusic != nil {
 				p.target.OnMusic(cl, group, vol)
+				if p.gen != gen {
+					return
+				}
 			} else if p.target.Mixer != nil {
 				src := audio.Source{URI: cl.Source}
 				if p.target.AudioSource != nil {
@@ -944,6 +976,9 @@ func (p *TimelinePlayer) fireAudio(prev, cur time.Duration, firstStep bool) {
 			}
 			if cur >= am.end {
 				p.stopMusicEntry(am, time.Duration(cl.FadeOut))
+				if p.gen != gen {
+					return
+				}
 			} else {
 				p.playingMus = append(p.playingMus, am)
 			}

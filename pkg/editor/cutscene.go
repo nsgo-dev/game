@@ -698,6 +698,9 @@ func (e *Editor) SelectCutsceneClip(trackIdx, clipIdx int) {
 
 // SelectedCutsceneMarker returns the currently selected track index, marker index, marker and track on a signal track.
 func (e *Editor) SelectedCutsceneMarker() (trackIdx, markerIdx int, marker cutscene.Marker, track cutscene.Track, ok bool) {
+	if e == nil {
+		return -1, -1, cutscene.Marker{}, cutscene.Track{}, false
+	}
 	doc := e.effectiveCutsceneDoc()
 	if doc == nil {
 		return -1, -1, cutscene.Marker{}, cutscene.Track{}, false
@@ -711,6 +714,9 @@ func (e *Editor) SelectedCutsceneMarker() (trackIdx, markerIdx int, marker cutsc
 
 // SelectCutsceneMarker selects the signal marker at (trackIdx, markerIdx) on the displayed cutscene timeline and seeks the playhead to its timestamp.
 func (e *Editor) SelectCutsceneMarker(trackIdx, markerIdx int) {
+	if e == nil {
+		return
+	}
 	doc := e.effectiveCutsceneDoc()
 	if doc == nil {
 		return
@@ -1087,12 +1093,13 @@ func (e *Editor) OpenCutsceneReview(req CutsceneReviewRequest) error {
 	e.cancelAutoSaveTimer()
 	e.cutscene.structRev++
 	// Select a sensible default clip (first clip of the first change or first clip in doc).
-	e.cutscene.selTrack, e.cutscene.selClip = -1, -1
+	e.cutscene.selTrack, e.cutscene.selClip, e.cutscene.selMarker = -1, -1, -1
 	if eff := e.effectiveCutsceneDoc(); eff != nil {
 		if len(changes) > 0 && changes[0].FocusTrack >= 0 && changes[0].FocusTrack < len(eff.Tracks) &&
 			changes[0].FocusClip >= 0 && changes[0].FocusClip < len(eff.Tracks[changes[0].FocusTrack].Clips) {
 			e.cutscene.selTrack = changes[0].FocusTrack
 			e.cutscene.selClip = changes[0].FocusClip
+			e.cutscene.selMarker = -1
 		} else {
 			e.selectFirstCutsceneClip(eff)
 		}
@@ -1247,6 +1254,7 @@ func (e *Editor) FocusCutsceneReviewChange(index int) {
 		}
 		e.cutscene.selTrack = ti
 		e.cutscene.selClip = ci
+		e.cutscene.selMarker = -1
 		e.cutscene.structRev++
 		e.SeekCutscene(time.Duration(doc.Tracks[ti].Clips[ci].Start))
 		return
@@ -2096,12 +2104,16 @@ func (e *Editor) selectFirstCutsceneClip(doc *cutscene.Cutscene) {
 
 func (e *Editor) keepCutsceneSelectionValid(doc *cutscene.Cutscene) {
 	if doc == nil {
-		e.cutscene.selTrack, e.cutscene.selClip = -1, -1
+		e.cutscene.selTrack, e.cutscene.selClip, e.cutscene.selMarker = -1, -1, -1
 		return
 	}
-	if e.cutscene.selTrack >= 0 && e.cutscene.selTrack < len(doc.Tracks) &&
-		e.cutscene.selClip >= 0 && e.cutscene.selClip < len(doc.Tracks[e.cutscene.selTrack].Clips) {
-		return
+	if e.cutscene.selTrack >= 0 && e.cutscene.selTrack < len(doc.Tracks) {
+		if e.cutscene.selClip >= 0 && e.cutscene.selClip < len(doc.Tracks[e.cutscene.selTrack].Clips) {
+			return
+		}
+		if e.cutscene.selMarker >= 0 && e.cutscene.selMarker < len(doc.Tracks[e.cutscene.selTrack].Markers) {
+			return
+		}
 	}
 	e.selectFirstCutsceneClip(doc)
 }
@@ -2118,6 +2130,7 @@ func (e *Editor) selectClipByKey(doc *cutscene.Cutscene, tk, ck string) {
 			if clipIdentity(doc.Tracks[ti], doc.Tracks[ti].Clips[ci], ci) == ck {
 				e.cutscene.selTrack = ti
 				e.cutscene.selClip = ci
+				e.cutscene.selMarker = -1
 				return
 			}
 		}
@@ -2126,7 +2139,7 @@ func (e *Editor) selectClipByKey(doc *cutscene.Cutscene, tk, ck string) {
 
 func (e *Editor) resetCutsceneState() {
 	e.stopCutsceneLoop()
-	e.cutscene = cutsceneEditorState{selTrack: -1, selClip: -1}
+	e.cutscene = cutsceneEditorState{selTrack: -1, selClip: -1, selMarker: -1}
 }
 
 // isCutsceneFile reports whether relPath is a cutscene file (*.cutscene.yaml or *.cutscene.yml).

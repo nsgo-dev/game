@@ -22,8 +22,6 @@ import (
 	"github.com/nsgo-dev/nsgo/nsgotest"
 )
 
-func f32Ptr(v float32) *float32 { return &v }
-
 func makeSceneForTracks() *sceneformat.SceneDoc {
 	return &sceneformat.SceneDoc{
 		Version: sceneformat.CurrentVersion,
@@ -972,5 +970,240 @@ tracks:
 	tp.Seek(4 * time.Second) // outside clip -> Reset() called
 	if lastLightSample.resetCnt != 1 || lastLightSample.intensity != 0 {
 		t.Fatalf("leaving clip did not reset evaluator: %+v", lastLightSample)
+	}
+}
+
+func TestTimelineReentrantCallbacksAndEdgeCases(t *testing.T) {
+	// 1. Re-entrant Stop / Reset / Seek inside OnSignal must abort remaining signals from the same step.
+	c := cutscene.Cutscene{
+		Version:   2,
+		Kind:      cutscene.KindTimeline,
+		Length:    cutscene.Duration(5 * time.Second),
+		Skippable: true,
+		Tracks: []cutscene.Track{
+			{
+				ID:   "sig",
+				Kind: cutscene.TrackSignal,
+				Markers: []cutscene.Marker{
+					{At: cutscene.Duration(1 * time.Second), Name: "first"},
+					{At: cutscene.Duration(2 * time.Second), Name: "second"},
+					{At: cutscene.Duration(4 * time.Second), Name: "late_skip", OnSkip: cutscene.SkipFire},
+				},
+			},
+		},
+	}
+
+	var tp *cutscene.TimelinePlayer
+	var got []string
+	var err error
+	tp, err = cutscene.NewTimelinePlayer(c, cutscene.TimelineTarget{
+		OnSignal: func(name string, _ map[string]any) {
+			got = append(got, name)
+			if name == "first" {
+				tp.Reset()
+			}
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	tp.Play()
+	tp.Update(3 * time.Second)
+	if !slices.Equal(got, []string{"first"}) {
+		t.Fatalf("re-entrant Reset inside OnSignal still fired subsequent signals: %v", got)
+	}
+	if tp.Playing() || tp.Done() || tp.Time() != 0 {
+		t.Fatalf("player state after re-entrant Reset: playing=%v done=%v time=%v", tp.Playing(), tp.Done(), tp.Time())
+	}
+
+	// Re-entrant Skip inside OnSignal fires remaining onSkip: fire markers once, not "second".
+	got = nil
+	tp, err = cutscene.NewTimelinePlayer(c, cutscene.TimelineTarget{
+		OnSignal: func(name string, _ map[string]any) {
+			got = append(got, name)
+			if name == "first" {
+				tp.Skip()
+			}
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	tp.Play()
+	tp.Update(3 * time.Second)
+	if !slices.Equal(got, []string{"first", "late_skip"}) {
+		t.Fatalf("re-entrant Skip inside OnSignal = %v, want [first late_skip]", got)
+	}
+
+	// Re-entrant Stop inside OnActivation prevents signals in the same step from firing.
+	got = nil
+	cAct := cutscene.Cutscene{
+		Version: 2,
+		Kind:    cutscene.KindTimeline,
+		Length:  cutscene.Duration(3 * time.Second),
+		Tracks: []cutscene.Track{
+			{
+				ID:     "act",
+				Kind:   cutscene.TrackActivation,
+				Target: "gate",
+				Clips:  []cutscene.Clip{{Start: cutscene.Duration(time.Second), Duration: cutscene.Duration(time.Second)}},
+			},
+			{
+				ID:   "sig",
+				Kind: cutscene.TrackSignal,
+				Markers: []cutscene.Marker{
+					{At: cutscene.Duration(1500 * time.Millisecond), Name: "should_not_fire"},
+				},
+			},
+		},
+	}
+	tp, err = cutscene.NewTimelinePlayer(cAct, cutscene.TimelineTarget{
+		Doc: makeSceneForTracks(),
+		OnActivation: func(_ string, active bool) {
+			if active {
+				tp.Stop()
+			}
+		},
+		OnSignal: func(name string, _ map[string]any) {
+			got = append(got, name)
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	tp.Play()
+	tp.Update(1500 * time.Millisecond)
+	if len(got) != 0 {
+		t.Fatalf("Stop inside OnActivation did not suppress signals in same step: %v", got)
+	}
+	if !tp.Done() {
+		t.Fatal("expected player to be Done after Stop inside OnActivation")
+	}
+
+	// 2. Diamond DAG exponential nested cutscene blowup is rejected promptly.
+	dagFS := fstest.MapFS{}
+	for level := range cutscene.MaxNestingDepth {
+		next := fmt.Sprintf("cutscenes/lvl_%d.cutscene.yaml", level+1)
+		dagFS[fmt.Sprintf("cutscenes/lvl_%d.cutscene.yaml", level)] = &fstest.MapFile{
+			Data: []byte(fmt.Sprintf(`version: 2
+kind: timeline
+length: 4s
+tracks:
+  - kind: control
+    clips:
+      - start: 0s
+        duration: 1s
+        cutscene: %s
+      - start: 1s
+        duration: 1s
+        cutscene: %s
+      - start: 2s
+        duration: 1s
+        cutscene: %s
+`, next, next, next)),
+		}
+	}
+	dagFS[fmt.Sprintf("cutscenes/lvl_%d.cutscene.yaml", cutscene.MaxNestingDepth)] = &fstest.MapFile{
+		Data: []byte("version: 2\nkind: timeline\nlength: 1s\n"),
+	}
+	rootDAG, err := cutscene.Parse(dagFS["cutscenes/lvl_0.cutscene.yaml"].Data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := cutscene.NewTimelinePlayer(rootDAG, cutscene.TimelineTarget{
+		FS:           dagFS,
+		CutscenePath: "cutscenes/lvl_0.cutscene.yaml",
+	}); err == nil || !strings.Contains(err.Error(), "maximum total nested instances") {
+		t.Fatalf("diamond DAG NewTimelinePlayer err = %v, want max total nested instances error", err)
+	}
+
+	// 3. Path traversal in animation, cutscene, and particles paths is rejected.
+	for _, tc := range []struct {
+		name string
+		c    cutscene.Cutscene
+	}{
+		{
+			name: "animation traversal",
+			c: cutscene.Cutscene{
+				Version: 2, Kind: cutscene.KindTimeline, Length: cutscene.Duration(time.Second),
+				Tracks: []cutscene.Track{{
+					Kind: cutscene.TrackAnimation, Target: "knight",
+					Clips: []cutscene.Clip{{Start: 0, Duration: cutscene.Duration(time.Second), Animation: "../escape.anim.yaml"}},
+				}},
+			},
+		},
+		{
+			name: "cutscene traversal",
+			c: cutscene.Cutscene{
+				Version: 2, Kind: cutscene.KindTimeline, Length: cutscene.Duration(time.Second),
+				Tracks: []cutscene.Track{{
+					Kind:  cutscene.TrackControl,
+					Clips: []cutscene.Clip{{Start: 0, Duration: cutscene.Duration(time.Second), Cutscene: "../escape.cutscene.yaml"}},
+				}},
+			},
+		},
+		{
+			name: "particles traversal",
+			c: cutscene.Cutscene{
+				Version: 2, Kind: cutscene.KindTimeline, Length: cutscene.Duration(time.Second),
+				Tracks: []cutscene.Track{{
+					Kind:  cutscene.TrackControl,
+					Clips: []cutscene.Clip{{Start: 0, Duration: cutscene.Duration(time.Second), Particles: "../escape.particles.yaml"}},
+				}},
+			},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if _, err := cutscene.NewTimelinePlayer(tc.c, cutscene.TimelineTarget{
+				Doc: makeSceneForTracks(),
+				FS:  fstest.MapFS{},
+			}); err == nil || !strings.Contains(err.Error(), "invalid asset path") {
+				t.Fatalf("%s err = %v, want invalid asset path", tc.name, err)
+			}
+		})
+	}
+
+	// 4. Particle control Seek is bit-for-bit order-independent across non-grid timestamps and bounded on huge Seek.
+	hugeCut := cutscene.Cutscene{
+		Version: 2,
+		Kind:    cutscene.KindTimeline,
+		Length:  cutscene.Duration(10000 * time.Hour),
+		Tracks: []cutscene.Track{{
+			Kind: cutscene.TrackControl,
+			Clips: []cutscene.Clip{{
+				Start:     0,
+				Duration:  cutscene.Duration(10000 * time.Hour),
+				Particles: "particles/sparks.particles.yaml",
+			}},
+		}},
+	}
+	partFS := fstest.MapFS{
+		"particles/sparks.particles.yaml": {Data: []byte("version: 1\nseed: 42\nrate: 60\nlifetimeMin: 1s\nlifetimeMax: 1s\nspeedMin: 10\nspeedMax: 20\n")},
+	}
+	pDirect, err := cutscene.NewTimelinePlayer(hugeCut, cutscene.TimelineTarget{FS: partFS})
+	if err != nil {
+		t.Fatal(err)
+	}
+	pStepped, err := cutscene.NewTimelinePlayer(hugeCut, cutscene.TimelineTarget{FS: partFS})
+	if err != nil {
+		t.Fatal(err)
+	}
+	pDirect.Seek(35 * time.Millisecond)
+	pStepped.Seek(25 * time.Millisecond)
+	pStepped.Seek(35 * time.Millisecond)
+	e1 := pDirect.ActiveParticleEmitters()[0].Particles()
+	e2 := pStepped.ActiveParticleEmitters()[0].Particles()
+	if len(e1) != len(e2) || len(e1) == 0 {
+		t.Fatalf("particle count mismatch: direct=%d stepped=%d", len(e1), len(e2))
+	}
+	for i := range e1 {
+		if e1[i].X != e2[i].X || e1[i].Y != e2[i].Y || e1[i].Age != e2[i].Age {
+			t.Fatalf("particle[%d] mismatch after fractional forward seek: direct=%+v stepped=%+v", i, e1[i], e2[i])
+		}
+	}
+	// Huge Seek must complete promptly (bounded simulation ticks).
+	pDirect.Seek(10000 * time.Hour)
+	if len(pDirect.ActiveParticleEmitters()) != 1 {
+		t.Fatal("expected active emitter after huge Seek")
 	}
 }

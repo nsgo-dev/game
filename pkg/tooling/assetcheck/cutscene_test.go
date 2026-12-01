@@ -5,6 +5,7 @@ import (
 	"testing"
 	"testing/fstest"
 
+	"github.com/nsgo-dev/game/pkg/cutscene"
 	"github.com/nsgo-dev/game/pkg/tooling/assetcheck"
 )
 
@@ -144,6 +145,7 @@ tracks:
 		t.Fatalf("problems:\n%v\nwant:\n%v", got, want)
 	}
 }
+
 const testCutsceneScene3D = `version: 4
 layers:
   - name: world
@@ -463,6 +465,86 @@ tracks:
 		if !found {
 			t.Errorf("missing expected problem containing %q in:\n%v", wantSub, probs)
 		}
+	}
+}
+
+func TestCheckCutsceneDiamondDAGAndPathTraversal(t *testing.T) {
+	// Valid diamond DAG at MaxNestingDepth with branching factor 4 (4^8 = 65536 paths if unmemoized).
+	dagFS := fstest.MapFS{
+		"nsgo.yaml": {Data: []byte("name: test\n")},
+	}
+	for level := range cutscene.MaxNestingDepth {
+		next := "cutscenes/lvl_" + string(rune('0'+level+1)) + ".cutscene.yaml"
+		dagFS["cutscenes/lvl_"+string(rune('0'+level))+".cutscene.yaml"] = &fstest.MapFile{
+			Data: []byte("version: 2\nkind: timeline\nlength: 5s\ntracks:\n  - kind: control\n    clips:\n" +
+				"      - start: 0s\n        duration: 1s\n        cutscene: " + next + "\n" +
+				"      - start: 1s\n        duration: 1s\n        cutscene: " + next + "\n" +
+				"      - start: 2s\n        duration: 1s\n        cutscene: " + next + "\n" +
+				"      - start: 3s\n        duration: 1s\n        cutscene: " + next + "\n"),
+		}
+	}
+	dagFS["cutscenes/lvl_"+string(rune('0'+cutscene.MaxNestingDepth))+".cutscene.yaml"] = &fstest.MapFile{
+		Data: []byte("version: 2\nkind: timeline\nlength: 1s\n"),
+	}
+	rep, err := assetcheck.Check(dagFS)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !rep.OK() {
+		t.Fatalf("valid diamond DAG at depth %d reported problems: %v", cutscene.MaxNestingDepth, rep.Problems)
+	}
+
+	// Exceeding depth by 1 on the diamond DAG must still be caught.
+	dagFS["cutscenes/lvl_"+string(rune('0'+cutscene.MaxNestingDepth))+".cutscene.yaml"] = &fstest.MapFile{
+		Data: []byte("version: 2\nkind: timeline\nlength: 1s\ntracks:\n  - kind: control\n    clips:\n      - start: 0s\n        duration: 1s\n        cutscene: cutscenes/leaf.cutscene.yaml\n"),
+	}
+	dagFS["cutscenes/leaf.cutscene.yaml"] = &fstest.MapFile{
+		Data: []byte("version: 2\nkind: timeline\nlength: 1s\n"),
+	}
+	repOver, err := assetcheck.Check(dagFS)
+	if err != nil {
+		t.Fatal(err)
+	}
+	foundDepth := false
+	for _, pr := range repOver.Problems {
+		if containsSub(pr.String(), "exceeds maximum nesting depth") {
+			foundDepth = true
+			break
+		}
+	}
+	if !foundDepth {
+		t.Fatalf("expected max nesting depth error on depth-%d diamond DAG, got %v", cutscene.MaxNestingDepth+1, repOver.Problems)
+	}
+
+	// Path traversal in nested cutscene, animation and particles must be reported.
+	travFS := fstest.MapFS{
+		"nsgo.yaml": {Data: []byte("name: test\n")},
+		"cutscenes/trav.cutscene.yaml": {Data: []byte(`version: 2
+kind: timeline
+length: 4s
+tracks:
+  - kind: animation
+    target: knight
+    clips:
+      - start: 0s
+        duration: 1s
+        animation: ../escape.anim.yaml
+  - kind: control
+    clips:
+      - start: 1s
+        duration: 1s
+        cutscene: ../escape.cutscene.yaml
+      - start: 2s
+        duration: 1s
+        particles: ../escape.particles.yaml
+`)},
+	}
+	repTrav, err := assetcheck.Check(travFS)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(repTrav.Problems) < 3 {
+		t.Fatalf("expected path traversal problems for animation, cutscene and particles, got %v", repTrav.Problems)
 	}
 }
 
