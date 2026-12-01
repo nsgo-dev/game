@@ -1219,8 +1219,10 @@ func (m *sceneMerger) mergeParticles(st *sideTracker, ctx conflictCtx, prefix st
 		b = &ParticlesRef{}
 	}
 	return &ParticlesRef{
-		File:  mergeScalar(m, st, ctx, prefix+".file", b.File, ours.File, theirs.File),
-		Atlas: mergeScalar(m, st, ctx, prefix+".atlas", b.Atlas, ours.Atlas, theirs.Atlas),
+		File:   mergeScalar(m, st, ctx, prefix+".file", b.File, ours.File, theirs.File),
+		Effect: mergeScalar(m, st, ctx, prefix+".effect", b.Effect, ours.Effect, theirs.Effect),
+		Atlas:  mergeScalar(m, st, ctx, prefix+".atlas", b.Atlas, ours.Atlas, theirs.Atlas),
+		Params: m.mergeAnyMap(st, ctx, prefix+".params", b.Params, ours.Params, theirs.Params),
 	}
 }
 
@@ -2513,7 +2515,7 @@ func particlesEqual(a, b *ParticlesRef) bool {
 	if a == nil || b == nil {
 		return a == b
 	}
-	return *a == *b
+	return a.File == b.File && a.Effect == b.Effect && a.Atlas == b.Atlas && reflect.DeepEqual(a.Params, b.Params)
 }
 
 func layerMetaEqual(a, b *LayerDoc) bool {
@@ -2691,7 +2693,12 @@ func occluderEqual(a, b *OccluderDoc) bool {
 }
 
 func cloneParticles(p *ParticlesRef) *ParticlesRef {
-	return clonePtr(p)
+	if p == nil {
+		return nil
+	}
+	out := *p
+	out.Params = cloneAnyMap(p.Params)
+	return &out
 }
 func cloneLayerMeta(l *LayerDoc) *LayerDoc {
 	if l == nil {

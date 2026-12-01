@@ -902,8 +902,12 @@ func (s *sceneCheck) material(ref string, steps ...string) {
 	}
 }
 
-// particlesRef checks that an object's particle emitter file exists and parses with particles.UnmarshalConfigYAML, and when an atlas is named, that it exists and contains every frame in the emitter's frameNames.
+// particlesRef checks that an object's particle emitter or effect file exists and parses, that an atlas named for it exists and contains every frame its emitter definitions name, and that an effect's per-object params name declared parameters of the right type.
 func (s *sceneCheck) particlesRef(ref *sceneformat.ParticlesRef, steps ...string) {
+	if ref.Effect != "" {
+		s.effectRef(ref, steps...)
+		return
+	}
 	fileLine := s.line(append(slices.Clip(steps), "file")...)
 	p, ok := s.fileRef(s.path, fileLine, s.project, ref.File, "particles")
 	if !ok {
@@ -918,18 +922,75 @@ func (s *sceneCheck) particlesRef(ref *sceneformat.ParticlesRef, steps ...string
 	if atlas == nil || atlas.frames == nil {
 		return
 	}
+	s.checkParticleFramesOn(s.path, atlasLine, ref.File, ref.Atlas, atlas, *cfg)
+}
+
+// effectRef checks that an object's particle effect file exists and parses, that its file-backed emitters exist and that an atlas named for it holds their frames, and that the object's params match the effect's declared parameters.
+func (s *sceneCheck) effectRef(ref *sceneformat.ParticlesRef, steps ...string) {
+	effectLine := s.line(append(slices.Clip(steps), "effect")...)
+	p, ok := s.fileRef(s.path, effectLine, s.project, ref.Effect, "particles effect")
+	if !ok {
+		return
+	}
+	eff := s.loadEffect(p)
+	if eff == nil {
+		return
+	}
+	if len(ref.Params) > 0 {
+		paramsLine := s.line(append(slices.Clip(steps), "params")...)
+		check := *eff
+		check.Params = maps.Clone(eff.Params)
+		for _, name := range slices.Sorted(maps.Keys(ref.Params)) {
+			if err := check.SetParamValue(name, ref.Params[name]); err != nil {
+				s.problem(s.path, paramsLine, "%v", err)
+			}
+		}
+	}
+	if ref.Atlas == "" {
+		return
+	}
+	atlasLine := s.line(append(slices.Clip(steps), "atlas")...)
+	atlas := s.findAtlas(s.path, atlasLine, s.project, ref.Atlas, "particles atlas")
+	if atlas == nil || atlas.frames == nil {
+		return
+	}
+	for _, em := range eff.Emitters {
+		var cfg *particles.Config
+		if em.File != "" {
+			cfg = s.loadParticles(s.joinEffectFile(p, em.File))
+		} else if em.Config != nil {
+			cfg = em.Config
+		}
+		if cfg != nil {
+			s.checkParticleFramesOn(s.path, atlasLine, ref.Effect, ref.Atlas, atlas, *cfg)
+		}
+	}
+}
+
+// joinEffectFile resolves a file-backed emitter path, written relative to the asset root, for an effect at path p.
+func (s *sceneCheck) joinEffectFile(p, file string) string {
+	root := s.projectRoot(path.Dir(p))
+	q, err := resolve(root, file)
+	if err != nil {
+		s.problem(p, 0, "particles %v", err)
+		return ""
+	}
+	return q
+}
+
+func (s *sceneCheck) checkParticleFramesOn(problemFile string, line int, ref, atlasName string, atlas *atlasInfo, cfg particles.Config) {
 	var checkFrames func(c particles.Config)
 	checkFrames = func(c particles.Config) {
 		for _, fn := range c.FrameNames {
 			if !atlas.frames[fn] {
-				s.problem(s.path, atlasLine, "frame %q of particles %q is not in atlas %q (%s)", fn, ref.File, ref.Atlas, atlas.path)
+				s.problem(problemFile, line, "frame %q of particles %q is not in atlas %q (%s)", fn, ref, atlasName, atlas.path)
 			}
 		}
 		for _, sub := range c.SubEmitters {
 			checkFrames(sub.Config)
 		}
 	}
-	checkFrames(*cfg)
+	checkFrames(cfg)
 }
 
 func (c *checker) loadParticles(p string) *particles.Config {
@@ -948,6 +1009,47 @@ func (c *checker) loadParticles(p string) *particles.Config {
 	}
 	c.particles[p] = &cfg
 	return &cfg
+}
+
+// loadEffect parses and caches an effect file, checks that its file-backed emitters exist, and reports parse errors, unknown parameter bindings and missing emitter files on the effect file itself.
+func (c *checker) loadEffect(p string) *particles.Effect {
+	if eff, ok := c.effects[p]; ok {
+		return eff
+	}
+	c.effects[p] = nil
+	data, ok := c.readFile(p)
+	if !ok {
+		return nil
+	}
+	eff, err := particles.UnmarshalEffectYAML(data)
+	if err != nil {
+		c.yamlError(p, data, err)
+		return nil
+	}
+	var rootNode yaml.Node
+	if err := yaml.Unmarshal(data, &rootNode); err != nil {
+		c.yamlError(p, data, err)
+		return nil
+	}
+	root := c.projectRoot(path.Dir(p))
+	for i, em := range eff.Emitters {
+		if em.File == "" {
+			continue
+		}
+		if _, ok := c.fileRef(p, yamlLine(&rootNode, []string{"emitters", strconv.Itoa(i), "file"}), root, em.File, "effect emitter"); !ok {
+			return nil
+		}
+	}
+	for i, em := range eff.Emitters3D {
+		if em.File == "" {
+			continue
+		}
+		if _, ok := c.fileRef(p, yamlLine(&rootNode, []string{"emitters3d", strconv.Itoa(i), "file"}), root, em.File, "effect 3D emitter"); !ok {
+			return nil
+		}
+	}
+	c.effects[p] = &eff
+	return &eff
 }
 
 // yamlConnectionsCount returns the number of items in a scene's top-level connections sequence, or 0 when data is not valid YAML or has none.

@@ -141,6 +141,7 @@ func CheckWith(fsys fs.FS, opts Options) (*Report, error) {
 		clips:           make(map[string]*clipCacheEntry),
 		statesDocs:      make(map[string]*animclip.StateMachineDoc),
 		particles:       make(map[string]*particles.Config),
+		effects:         make(map[string]*particles.Effect),
 		hdrs:            make(map[string]bool),
 		reflProbes:      make(map[string]bool),
 		probeGrids:      make(map[string]bool),
@@ -323,6 +324,8 @@ type checker struct {
 	statesDocs map[string]*animclip.StateMachineDoc
 	// particles caches each particle emitter file checked, nil for one that did not parse.
 	particles map[string]*particles.Config
+	// effects caches each particle effect file checked, nil for one that did not parse.
+	effects map[string]*particles.Effect
 	// hdrs marks the Radiance HDR sky files already checked.
 	hdrs map[string]bool
 	// reflProbes marks the baked reflection probe HDR cubemap files already checked.

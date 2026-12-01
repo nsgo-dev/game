@@ -877,12 +877,16 @@ func (o *OccluderDoc) LocalBounds() (lo, hi [3]float32) {
 	return [3]float32{c[0] - hx, c[1] - hy, c[2] - hz}, [3]float32{c[0] + hx, c[1] + hy, c[2] + hz}
 }
 
-// ParticlesRef binds an object to a versioned 2D particle emitter YAML file (particles.Config) and an optional sprite atlas for its frameNames.
+// ParticlesRef binds an object to a versioned 2D particle emitter YAML file (particles.Config) or a versioned effect file (particles.Effect), with an optional sprite atlas for its frameNames and, for an effect, parameter values set per object.
 type ParticlesRef struct {
-	// File is the slash-separated path from the project root to a particle emitter YAML file, such as "fx/fire.particles.yaml".
-	File string `yaml:"file" schema:"required,minLength=1"`
-	// Atlas optionally names the sprite.Atlas an AssetResolver looks up to resolve the emitter's frameNames.
+	// File is the slash-separated path from the project root to a particle emitter YAML file, such as "fx/fire.particles.yaml". Exactly one of File and Effect is set.
+	File string `yaml:"file,omitempty"`
+	// Effect is the slash-separated path from the project root to a particle effect YAML file, such as "fx/explosion.effect.yaml". Exactly one of File and Effect is set.
+	Effect string `yaml:"effect,omitempty"`
+	// Atlas optionally names the sprite.Atlas an AssetResolver looks up to resolve the emitter's or effect's frameNames.
 	Atlas string `yaml:"atlas,omitempty"`
+	// Params sets the effect's declared parameters for this object, keyed by parameter name; a value is a number, a quoted color such as "#rrggbb" or "#rrggbbaa", or a list of two numbers. It is only valid with Effect.
+	Params map[string]any `yaml:"params,omitempty"`
 }
 
 // MaxObjectDepth is how many levels of objects a layer may nest: a top-level object is at depth 1, its children at depth 2, and so on. Validate refuses a deeper tree.
@@ -1654,11 +1658,19 @@ func validateObject(version int, path []string, where string, o *ObjectDoc) erro
 		return fieldErr(at(path, "material"), "sceneformat: %s material %q must be a slash-separated path relative to the project root", where, o.Material)
 	}
 	if o.Particles != nil {
-		if o.Particles.File == "" {
-			return fieldErr(at(path, "particles", "file"), "sceneformat: %s particles requires a file", where)
+		if (o.Particles.File == "") == (o.Particles.Effect == "") {
+			return fieldErr(at(path, "particles"), "sceneformat: %s particles requires exactly one of file and effect", where)
 		}
-		if !validFilePath(o.Particles.File) {
-			return fieldErr(at(path, "particles", "file"), "sceneformat: %s particles file %q must be a slash-separated path relative to the project root", where, o.Particles.File)
+		file := o.Particles.File
+		field := "file"
+		if file == "" {
+			file, field = o.Particles.Effect, "effect"
+		}
+		if !validFilePath(file) {
+			return fieldErr(at(path, "particles", field), "sceneformat: %s particles %s %q must be a slash-separated path relative to the project root", where, field, file)
+		}
+		if o.Particles.File != "" && len(o.Particles.Params) > 0 {
+			return fieldErr(at(path, "particles", "params"), "sceneformat: %s particles params need effect, not file", where)
 		}
 	}
 	if err := validateScene3DAttachments(path, where, o); err != nil {

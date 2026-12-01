@@ -1738,7 +1738,7 @@ func particlesRefEqual(a, b *sceneformat.ParticlesRef) bool {
 	if a == nil || b == nil {
 		return a == b
 	}
-	return *a == *b
+	return a.File == b.File && a.Effect == b.Effect && a.Atlas == b.Atlas && reflect.DeepEqual(a.Params, b.Params)
 }
 
 func cloneParticlesRef(p *sceneformat.ParticlesRef) *sceneformat.ParticlesRef {
@@ -1746,6 +1746,12 @@ func cloneParticlesRef(p *sceneformat.ParticlesRef) *sceneformat.ParticlesRef {
 		return nil
 	}
 	cp := *p
+	if p.Params != nil {
+		cp.Params = make(map[string]any, len(p.Params))
+		for k, v := range p.Params {
+			cp.Params[k] = v
+		}
+	}
 	return &cp
 }
 
