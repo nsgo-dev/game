@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"errors"
 	"maps"
+	"net/url"
 	"strings"
 	"sync"
 	"testing"
@@ -152,6 +153,57 @@ func TestTransportInferenceAndWebSocketURL(t *testing.T) {
 	if wssGame.WebSocketURL("/ws") != "wss://lan.local.:8443/ws" {
 		t.Fatalf("WSS WebSocketURL = %q", wssGame.WebSocketURL("/ws"))
 	}
+
+	// Already-bracketed IPv6 must not double-bracket.
+	bracketed := Game{Name: "B", Type: "_mygame._tcp", Address: "[fe80::1]", Port: 8080}
+	if bracketed.Addr() != "[fe80::1]:8080" {
+		t.Fatalf("bracketed IPv6 Addr = %q", bracketed.Addr())
+	}
+	if bracketed.WebSocketURL("/play") != "ws://[fe80::1]:8080/play" {
+		t.Fatalf("bracketed IPv6 WebSocketURL = %q", bracketed.WebSocketURL("/play"))
+	}
+
+	// IPv6 link-local zone IDs (including hex-prefixed names like af0) must RFC 6874 escape % as %25.
+	for _, zone := range []string{"en0", "af0"} {
+		zoned := Game{Name: "Z", Type: "_mygame._tcp", Address: "fe80::1%" + zone, Port: 8080}
+		wantAddr := "[fe80::1%" + zone + "]:8080"
+		if zoned.Addr() != wantAddr {
+			t.Fatalf("zoned IPv6 Addr(%s) = %q, want %q", zone, zoned.Addr(), wantAddr)
+		}
+		gotURL := zoned.WebSocketURL("/play")
+		wantURL := "ws://[fe80::1%25" + zone + "]:8080/play"
+		if gotURL != wantURL {
+			t.Fatalf("zoned IPv6 WebSocketURL(%s) = %q, want %q", zone, gotURL, wantURL)
+		}
+		parsed, err := url.Parse(gotURL)
+		if err != nil || parsed.Host != wantAddr || parsed.Path != "/play" {
+			t.Fatalf("url.Parse(%q) = (%+v, %v), want Host=%q Path=/play", gotURL, parsed, err, wantAddr)
+		}
+	}
+
+	// Untrusted / injected hosts and control-char paths must be refused.
+	for _, badHost := range []string{
+		"evil.com/pwn#",
+		"user@evil.com",
+		"evil.com?x=1",
+		"evil.com\r\nX-Test: 1",
+		"host:9999",
+		"fe80::1%en0/evil#",
+		"a..b.local",
+		".",
+	} {
+		g := Game{Name: "Bad", Type: "_mygame._tcp", Address: badHost, Port: 8080}
+		if g.Addr() != "" || g.WebSocketURL("/ws") != "" {
+			t.Fatalf("host %q not rejected: Addr=%q URL=%q", badHost, g.Addr(), g.WebSocketURL("/ws"))
+		}
+		fs := FromService(core.LocalService{Name: "Bad", Type: "_mygame._tcp", Host: badHost, Port: 8080})
+		if fs.Address != "" || fs.Addr() != "" {
+			t.Fatalf("FromService(%q) kept unsafe host: %+v", badHost, fs)
+		}
+	}
+	if wsGame.WebSocketURL("/ws\r\nInject: 1") != "" {
+		t.Fatal("WebSocketURL accepted CRLF in path")
+	}
 }
 
 func TestUntrustedMalformedTXTAndDecodeBounds(t *testing.T) {
@@ -210,6 +262,28 @@ func TestUntrustedMalformedTXTAndDecodeBounds(t *testing.T) {
 	}
 	if _, err := DecodeTXT(make([]byte, MaxTXTBytes+1)); err == nil {
 		t.Fatal("DecodeTXT accepted oversized record")
+	}
+
+	// Flood of custom keys in wire TXT must not starve reserved keys appearing later.
+	var wire []byte
+	for i := range MaxInfoKeys + 10 {
+		entry := "k" + string(rune('a'+i/26)) + string(rune('a'+i%26)) + "=1"
+		wire = append(wire, byte(len(entry)))
+		wire = append(wire, entry...)
+	}
+	for _, entry := range []string{"name=Survivor", "players=2/4", "transport=ws"} {
+		wire = append(wire, byte(len(entry)))
+		wire = append(wire, entry...)
+	}
+	decoded, err := DecodeTXT(wire)
+	if err != nil {
+		t.Fatalf("DecodeTXT flood: %v", err)
+	}
+	if decoded["name"] != "Survivor" || decoded["players"] != "2/4" || decoded["transport"] != "ws" {
+		t.Fatalf("reserved keys starved by custom key flood: %v", decoded)
+	}
+	if len(decoded) != MaxInfoKeys+3 {
+		t.Fatalf("len(decoded) = %d, want %d", len(decoded), MaxInfoKeys+3)
 	}
 }
 

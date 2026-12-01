@@ -602,7 +602,7 @@ type sessionTable struct {
 	idle            time.Duration // UDP only; zero disables idle drops
 	maxPeers        int
 	sessions        map[PeerID]*session
-	reserved        map[PeerID]bool // IDs held by in-process peers (such as ListenHost), skipped by reserve()
+	reserved        map[PeerID]bool     // IDs held by in-process peers (such as ListenHost), skipped by reserve()
 	byAccount       map[string]*session // non-empty account -> live or grace-period session (never pending)
 	events          fifo[PeerEvent]
 	draining        bool

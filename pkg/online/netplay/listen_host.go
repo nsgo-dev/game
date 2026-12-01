@@ -15,7 +15,7 @@ type localPeerReserver interface {
 }
 
 // peerKicker is implemented by server transports that can disconnect a peer
-// with a reason (UDPServer, WebSocketServer, WebTransportServer).
+// with a reason (UDPServer, WebSocketServer).
 type peerKicker interface {
 	Kick(peer PeerID, reason string) error
 }
@@ -107,7 +107,10 @@ func allocateLocalPeerID(srv Transport, serverID PeerID) PeerID {
 func readServerChannelConfig(srv Transport) ChannelConfig {
 	switch s := srv.(type) {
 	case *LoopbackTransport:
-		return s.hub.Config().Channels
+		if s.hub != nil {
+			return s.hub.Config().Channels
+		}
+		return ChannelConfig{}
 	case interface{ ChannelConfig() ChannelConfig }:
 		return s.ChannelConfig()
 	case interface{ channelConfig() ChannelConfig }:
@@ -121,7 +124,9 @@ func (h *ListenHost) channels() ChannelConfig {
 	if h.srv != nil {
 		switch s := h.srv.(type) {
 		case *LoopbackTransport:
-			return s.hub.Config().Channels
+			if s.hub != nil {
+				return s.hub.Config().Channels
+			}
 		case interface{ ChannelConfig() ChannelConfig }:
 			return s.ChannelConfig()
 		case interface{ channelConfig() ChannelConfig }:
@@ -490,8 +495,13 @@ func (s *ListenServerTransport) SetChannelConfig(cfg ChannelConfig) {
 	srv := h.srv
 	h.mu.Unlock()
 
-	if sc, ok := srv.(interface{ SetChannelConfig(ChannelConfig) }); ok {
-		sc.SetChannelConfig(cfg)
+	switch st := srv.(type) {
+	case *LoopbackTransport:
+		if st.hub != nil {
+			st.hub.SetChannelConfig(cfg)
+		}
+	case interface{ SetChannelConfig(ChannelConfig) }:
+		st.SetChannelConfig(cfg)
 	}
 }
 

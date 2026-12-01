@@ -263,9 +263,9 @@ func (s *listenHostSim) Step(inputs []netplay.InputFrame) {
 	}
 }
 
-func (s *listenHostSim) Save() []byte     { return nil }
+func (s *listenHostSim) Save() []byte      { return nil }
 func (s *listenHostSim) Load([]byte) error { return nil }
-func (s *listenHostSim) Checksum() uint64 { return s.sum }
+func (s *listenHostSim) Checksum() uint64  { return s.sum }
 
 func TestListenHostLockstepSession(t *testing.T) {
 	hub := netplay.NewLoopbackHub(netplay.LoopbackConfig{})
@@ -305,5 +305,40 @@ func TestListenHostLockstepSession(t *testing.T) {
 	}
 	if sSim.Checksum() != lSim.Checksum() || sSim.Checksum() == 0 {
 		t.Fatalf("checksums mismatch: server=%d local=%d", sSim.Checksum(), lSim.Checksum())
+	}
+}
+
+func TestListenHostSetChannelConfigLoopbackAndCloseInEventLoop(t *testing.T) {
+	hub := netplay.NewLoopbackHub(netplay.LoopbackConfig{})
+	srvBase := hub.AddPeer(1)
+	host := netplay.NewListenHost(srvBase)
+
+	// Lane 0 is undeclared until SetChannelConfig enables extra lanes.
+	if err := host.Local().Send(1, netplay.ReliableLane(0), []byte("before")); !errors.Is(err, netplay.ErrInvalidPacket) {
+		t.Fatalf("before SetChannelConfig: %v, want ErrInvalidPacket", err)
+	}
+	host.Server().SetChannelConfig(netplay.ChannelConfig{Lanes: 2})
+	if err := host.Local().Send(1, netplay.ReliableLane(1), []byte("after")); err != nil {
+		t.Fatalf("after SetChannelConfig: %v", err)
+	}
+	pkt, ok := host.Server().Recv()
+	if !ok || pkt.Channel != netplay.ReliableLane(1) || string(pkt.Payload) != "after" {
+		t.Fatalf("Recv = (%+v, %v)", pkt, ok)
+	}
+
+	// Closing from PeerJoined handling must not deadlock and queues PeerLeft.
+	ev, ok := host.Server().NextEvent()
+	if !ok || ev.Kind != netplay.PeerJoined || ev.Peer != host.LocalID() {
+		t.Fatalf("first NextEvent = (%+v, %v)", ev, ok)
+	}
+	if err := host.Close(); err != nil {
+		t.Fatalf("Close inside PeerJoined handler: %v", err)
+	}
+	ev, ok = host.Server().NextEvent()
+	if !ok || ev.Kind != netplay.PeerLeft || ev.Peer != host.LocalID() {
+		t.Fatalf("PeerLeft after Close = (%+v, %v)", ev, ok)
+	}
+	if err := host.Local().Close(); err != nil {
+		t.Fatalf("second Close via Local(): %v", err)
 	}
 }

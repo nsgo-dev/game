@@ -11,11 +11,14 @@ import (
 	"fmt"
 	"maps"
 	"net"
+	"net/netip"
+	"net/url"
 	"slices"
 	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/nsgo-dev/nsgo/core"
@@ -130,20 +133,29 @@ func (g Game) EffectiveTransport() Transport {
 
 // Addr returns the host:port address suitable for netplay.DialUDP or TCP dialing,
 // bracketing IPv6 addresses automatically. It returns "" if Address is empty or
-// Port is out of range.
+// invalid, or Port is out of range.
 func (g Game) Addr() string {
-	if g.Address == "" || g.Port < 1 || g.Port > 65535 {
+	if g.Port < 1 || g.Port > 65535 {
 		return ""
 	}
-	return net.JoinHostPort(g.Address, strconv.Itoa(g.Port))
+	host := sanitizeHost(g.Address)
+	if host == "" {
+		return ""
+	}
+	return net.JoinHostPort(host, strconv.Itoa(g.Port))
 }
 
 // WebSocketURL formats a ws:// or wss:// URL for a WebSocket-backed LAN game,
-// appending path (leading '/' added when needed). It returns "" when Addr() is
-// empty or EffectiveTransport is neither TransportWebSocket nor TransportWebSocketTLS.
+// appending path (leading '/' added when needed). IPv6 zone identifiers are
+// percent-encoded per RFC 6874. It returns "" when Addr() is empty, path
+// contains control characters or invalid UTF-8, or EffectiveTransport is neither
+// TransportWebSocket nor TransportWebSocketTLS.
 func (g Game) WebSocketURL(path string) string {
-	addr := g.Addr()
-	if addr == "" {
+	if g.Port < 1 || g.Port > 65535 {
+		return ""
+	}
+	host := sanitizeHost(g.Address)
+	if host == "" {
 		return ""
 	}
 	var scheme string
@@ -155,10 +167,23 @@ func (g Game) WebSocketURL(path string) string {
 	default:
 		return ""
 	}
+	if !utf8.ValidString(path) {
+		return ""
+	}
+	for i := range len(path) {
+		if path[i] < 0x20 || path[i] == 0x7f {
+			return ""
+		}
+	}
 	if path != "" && !strings.HasPrefix(path, "/") {
 		path = "/" + path
 	}
-	return scheme + "://" + addr + path
+	u := url.URL{
+		Scheme: scheme,
+		Host:   net.JoinHostPort(host, strconv.Itoa(g.Port)),
+		Path:   path,
+	}
+	return u.String()
 }
 
 // Clone returns a deep copy of g with an independent Info map.
@@ -328,8 +353,8 @@ func DecodeTXT(data []byte) (map[string]string, error) {
 	if len(data) > MaxTXTBytes {
 		return nil, fmt.Errorf("lan: TXT record exceeds %d bytes", MaxTXTBytes)
 	}
-	const maxTotalKeys = MaxInfoKeys + 6
 	var out map[string]string
+	infoKeys := 0
 	rem := data
 	for len(rem) > 0 {
 		size := int(rem[0])
@@ -351,10 +376,15 @@ func DecodeTXT(data []byte) (map[string]string, error) {
 			if _, seen := out[lower]; seen {
 				continue
 			}
-			if len(out) >= maxTotalKeys {
+		}
+		reserved := isReservedTXTKey(lower)
+		if !reserved {
+			if infoKeys >= MaxInfoKeys {
 				continue
 			}
-		} else {
+			infoKeys++
+		}
+		if out == nil {
 			out = make(map[string]string)
 		}
 		out[lower] = val
@@ -379,6 +409,9 @@ func ParseTXT(txt map[string]string) Game {
 		}
 		key := strings.ToLower(rawKey)
 		if seen[key] {
+			continue
+		}
+		if !isReservedTXTKey(key) && len(g.Info) >= MaxInfoKeys {
 			continue
 		}
 		val := txt[rawKey]
@@ -408,9 +441,6 @@ func ParseTXT(txt map[string]string) Game {
 		case txtKeyState:
 			g.State = val
 		default:
-			if len(g.Info) >= MaxInfoKeys {
-				continue
-			}
 			if g.Info == nil {
 				g.Info = make(map[string]string)
 			}
@@ -428,7 +458,7 @@ func FromService(service core.LocalService) Game {
 	if g.Name == "" {
 		g.Name = sanitizeName(service.Name)
 	}
-	g.Address = service.Host
+	g.Address = sanitizeHost(service.Host)
 	if service.Port >= 1 && service.Port <= 65535 {
 		g.Port = service.Port
 	}
@@ -455,6 +485,58 @@ func parsePlayers(raw string) (players, capacity int, ok bool) {
 		return 0, 0, false
 	}
 	return p, c, true
+}
+
+func sanitizeHost(raw string) string {
+	if raw == "" || len(raw) > 255 || !utf8.ValidString(raw) {
+		return ""
+	}
+	if strings.HasPrefix(raw, "[") && strings.HasSuffix(raw, "]") {
+		inner := raw[1 : len(raw)-1]
+		if ip, err := netip.ParseAddr(inner); err == nil && ip.Is6() && validIPv6Zone(ip.Zone()) {
+			return inner
+		}
+		return ""
+	}
+	if ip, err := netip.ParseAddr(raw); err == nil {
+		if ip.Is6() && !validIPv6Zone(ip.Zone()) {
+			return ""
+		}
+		return raw
+	}
+	for _, r := range raw {
+		if r <= 0x20 || r == 0x7f || unicode.IsSpace(r) {
+			return ""
+		}
+		switch r {
+		case '/', '?', '#', '@', ':', '[', ']', '\\', '%':
+			return ""
+		}
+	}
+	trimmed := strings.TrimSuffix(raw, ".")
+	if trimmed == "" {
+		return ""
+	}
+	for label := range strings.SplitSeq(trimmed, ".") {
+		if label == "" {
+			return ""
+		}
+	}
+	return raw
+}
+
+func validIPv6Zone(zone string) bool {
+	for i := range len(zone) {
+		c := zone[i]
+		ok := (c >= 'a' && c <= 'z') ||
+			(c >= 'A' && c <= 'Z') ||
+			(c >= '0' && c <= '9') ||
+			c == '-' || c == '.' || c == '_' || c == '~'
+		if !ok {
+			return false
+		}
+	}
+	return true
 }
 
 func sanitizeName(raw string) string {
@@ -645,18 +727,28 @@ func (a *Advertisement) Update(game Game) error {
 	})
 	if err != nil {
 		a.mu.Lock()
-		a.stopped = true
+		if a.gen == gen {
+			a.stopped = true
+			a.gen++
+		}
 		a.mu.Unlock()
 		return err
 	}
 
 	a.mu.Lock()
-	if a.stopped || a.gen != gen {
+	if a.stopped {
 		a.mu.Unlock()
 		if newStop != nil {
 			newStop()
 		}
 		return ErrAdvertisementStopped
+	}
+	if a.gen != gen {
+		a.mu.Unlock()
+		if newStop != nil {
+			newStop()
+		}
+		return nil
 	}
 	a.stopFn = newStop
 	a.svc = svc

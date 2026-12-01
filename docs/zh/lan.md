@@ -1,4 +1,4 @@
-# 局域网发现（`lan`）
+# 局域网发现
 
 `game/online/lan` 通过 DNS-SD 在局域网上发布与发现多人游戏。它封装了 NSGo 的 `core.Scope.AdvertiseService` 和 `core.Scope.BrowseServices`，提供经过校验的 `Game` 记录、确定性的 RFC 6763 TXT 元数据、大厅状态变更时的实时 TXT 刷新，以及在 Web 目标上清晰的 `ErrDiscoveryUnavailable` 错误。
 
