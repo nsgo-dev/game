@@ -766,10 +766,20 @@ func TestChangeStreamSendsOneNoticePerToolCall(t *testing.T) {
 	if err := cs.Subscribe(context.Background(), &mcp.SubscribeParams{URI: editormcp.SelectionURI}); err != nil {
 		t.Fatal(err)
 	}
-	f.ed.SelectObject("hero")
-	if n := <-got; n.URI != editormcp.SelectionURI || n.Meta[editormcp.MetaBy] != "person" {
-		t.Fatalf("notice %+v, want the selection by person", n)
+	// Every wait is bounded, so a notice that never comes fails the test with its name instead of hanging the package until the test binary's deadline kills it.
+	want := func(by string) {
+		t.Helper()
+		select {
+		case n := <-got:
+			if n.URI != editormcp.SelectionURI || n.Meta[editormcp.MetaBy] != by {
+				t.Fatalf("notice %+v, want the selection by %s", n, by)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatalf("timed out waiting for the selection by %s", by)
+		}
 	}
+	f.ed.SelectObject("hero")
+	want("person")
 
 	var midCall *mcp.ResourceUpdatedNotificationParams
 	err := s.AddTool(editormcp.Tool{
@@ -801,14 +811,10 @@ func TestChangeStreamSendsOneNoticePerToolCall(t *testing.T) {
 	if midCall != nil {
 		t.Fatalf("notice %+v sent while the call was still running", midCall)
 	}
-	if n := <-got; n.URI != editormcp.SelectionURI || n.Meta[editormcp.MetaBy] != "agent" {
-		t.Fatalf("notice %+v, want the selection by agent", n)
-	}
+	want("agent")
 	// The next notice is the person's: the call sent no other.
 	f.ed.SelectObject("hero")
-	if n := <-got; n.URI != editormcp.SelectionURI || n.Meta[editormcp.MetaBy] != "person" {
-		t.Fatalf("notice %+v, want the selection by person", n)
-	}
+	want("person")
 }
 
 // A session that ends without unsubscribing no longer counts as subscribed, so the editor stops encoding the scene and the selection for it on every change.

@@ -38,10 +38,23 @@ func (p *panicRecorder) one(t *testing.T) gameserver.Panic {
 	return p.panics[0]
 }
 
+// siblingTicksAfterPanic is how many ticks the match beside a panicking one must run after the panic for the panic tests to end the Runner. The tests count ticks rather than give the Runner a fixed time, because the Runner drops the ticks a busy machine delays instead of catching up, so a fixed time holds as few ticks as the machine had time for.
+const siblingTicksAfterPanic = 10
+
+// panicDeadline bounds a panic test whose sibling match stops ticking, which is the failure the tests look for; a passing run ends well before it.
+const panicDeadline = 30 * time.Second
+
+// count returns how many panics OnPanic has been given.
+func (p *panicRecorder) count() int {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return len(p.panics)
+}
+
 func TestRunnerRecoversPanickingMatch(t *testing.T) {
 	var rec panicRecorder
-	var aTicks, bTicks, aStops, bStops atomic.Int64
-	ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
+	var aTicks, bTicks, bTicksAfterPanic, aStops, bStops atomic.Int64
+	ctx, cancel := context.WithTimeout(context.Background(), panicDeadline)
 	defer cancel()
 	r := &gameserver.Runner{
 		OnPanic: rec.record(),
@@ -51,7 +64,13 @@ func TestRunnerRecoversPanickingMatch(t *testing.T) {
 					panic("boom")
 				}
 			}, OnStop: func() { aStops.Add(1) }},
-			{Name: "steady", Rate: 100, Update: func(time.Duration) { bTicks.Add(1) }, OnStop: func() { bStops.Add(1) }},
+			{Name: "steady", Rate: 100, Update: func(time.Duration) {
+				bTicks.Add(1)
+				// End the run once the sibling has kept ticking for a while after OnPanic stopped the panicking match.
+				if rec.count() > 0 && bTicksAfterPanic.Add(1) == siblingTicksAfterPanic {
+					cancel()
+				}
+			}, OnStop: func() { bStops.Add(1) }},
 		},
 	}
 	if err := r.Run(ctx); err != nil {
@@ -66,8 +85,8 @@ func TestRunnerRecoversPanickingMatch(t *testing.T) {
 	if bStops.Load() != 1 {
 		t.Errorf("sibling match OnStop = %d, want 1", bStops.Load())
 	}
-	if bTicks.Load() < 10 {
-		t.Errorf("sibling match ticks = %d, want it to keep ticking until the context ends", bTicks.Load())
+	if got := bTicksAfterPanic.Load(); got < siblingTicksAfterPanic {
+		t.Errorf("sibling match ticked %d times after the panic in %v (%d in all), want it to keep ticking until the context ends", got, panicDeadline, bTicks.Load())
 	}
 	p := rec.one(t)
 	if p.Match == nil || p.Match.Name != "panic" {
@@ -88,16 +107,21 @@ func TestRunnerRecoversPanickingMatch(t *testing.T) {
 }
 
 func TestRunnerRecoversPanickingMatchWithoutOnPanic(t *testing.T) {
-	var aTicks, bTicks atomic.Int64
-	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
+	var aTicks, aStops, bTicks atomic.Int64
+	ctx, cancel := context.WithTimeout(context.Background(), panicDeadline)
 	defer cancel()
 	r := &gameserver.Runner{Matches: []*gameserver.Match{
 		{Rate: 100, Update: func(time.Duration) {
 			if aTicks.Add(1) == 1 {
 				panic("boom")
 			}
+		}, OnStop: func() { aStops.Add(1) }},
+		{Rate: 100, Update: func(time.Duration) {
+			// Count only the ticks after the panicking match stopped, and end the run once there are enough of them.
+			if aStops.Load() > 0 && bTicks.Add(1) == siblingTicksAfterPanic {
+				cancel()
+			}
 		}},
-		{Rate: 100, Update: func(time.Duration) { bTicks.Add(1) }},
 	}}
 	if err := r.Run(ctx); err != nil {
 		t.Fatal(err)

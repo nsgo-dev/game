@@ -35,6 +35,10 @@ func (rs *Rooms) QuickJoin(mode string, peer netplay.PeerID) (Join, error) {
 
 	var pick RoomInfo
 	for _, info := range rs.Find(RoomFilter{Mode: mode, NotFull: true}) {
+		// QuickJoin has no password argument, so protected rooms are not eligible. Calling the internal join path would otherwise bypass the password check used by Join and JoinCode.
+		if info.HasPassword {
+			continue
+		}
 		if info.State != RoomWaiting && !(cfg.AllowLateJoin && info.State == RoomRunning) {
 			continue
 		}
