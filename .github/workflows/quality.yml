@@ -274,7 +274,7 @@ jobs:
     name: Fuzz file loaders
     needs: scope
     runs-on: depot-ubuntu-24.04-4
-    timeout-minutes: 15
+    timeout-minutes: 25
     steps:
       - name: Check out
         if: needs.scope.outputs.full == 'true'
@@ -366,6 +366,90 @@ jobs:
       - name: Fuzz cloud save decode
         if: needs.scope.outputs.full == 'true'
         run: go tool nsgo test ./pkg/online/liveops -- -run=^$ -fuzz=^FuzzDecodeCloudSave$ -fuzztime=10s
+      - name: Fuzz ParseTiledWorld
+        if: needs.scope.outputs.full == 'true'
+        run: go tool nsgo test ./pkg/tilemap -- -run=^$ -fuzz=^FuzzParseTiledWorld$ -fuzztime=10s
+      - name: Fuzz DecodeChunk
+        if: needs.scope.outputs.full == 'true'
+        run: go tool nsgo test ./pkg/tilemap -- -run=^$ -fuzz=^FuzzDecodeChunk$ -fuzztime=10s
+      - name: Fuzz DecodeCubemapHDR
+        if: needs.scope.outputs.full == 'true'
+        run: go tool nsgo test ./pkg/render3d -- -run=^$ -fuzz=^FuzzDecodeCubemapHDR$ -fuzztime=10s
+      - name: Fuzz ParseLightProbeGrid
+        if: needs.scope.outputs.full == 'true'
+        run: go tool nsgo test ./pkg/render3d -- -run=^$ -fuzz=^FuzzParseLightProbeGrid$ -fuzztime=10s
+      - name: Fuzz LoadEventsFromGLTFExtras
+        if: needs.scope.outputs.full == 'true'
+        run: go tool nsgo test ./pkg/anim3d -- -run=^$ -fuzz=^FuzzLoadEventsFromGLTFExtras$ -fuzztime=10s
+      - name: Fuzz LoadEventsSidecar
+        if: needs.scope.outputs.full == 'true'
+        run: go tool nsgo test ./pkg/anim3d -- -run=^$ -fuzz=^FuzzLoadEventsSidecar$ -fuzztime=10s
+      - name: Fuzz LoadMeshLibraryFromGLTF
+        if: needs.scope.outputs.full == 'true'
+        run: go tool nsgo test ./pkg/world3d -- -run=^$ -fuzz=^FuzzLoadMeshLibraryFromGLTF$ -fuzztime=10s
+      - name: Fuzz ParseGridMap
+        if: needs.scope.outputs.full == 'true'
+        run: go tool nsgo test ./pkg/world3d -- -run=^$ -fuzz=^FuzzParseGridMap$ -fuzztime=10s
+      - name: Fuzz ParseTerrain
+        if: needs.scope.outputs.full == 'true'
+        run: go tool nsgo test ./pkg/world3d -- -run=^$ -fuzz=^FuzzParseTerrain$ -fuzztime=10s
+      - name: Fuzz ParseFoliage
+        if: needs.scope.outputs.full == 'true'
+        run: go tool nsgo test ./pkg/world3d -- -run=^$ -fuzz=^FuzzParseFoliage$ -fuzztime=10s
+      - name: Fuzz l10n ParseYAML
+        if: needs.scope.outputs.full == 'true'
+        run: go tool nsgo test ./pkg/l10n -- -run=^$ -fuzz=^FuzzParseYAML$ -fuzztime=10s
+      - name: Fuzz l10n Catalog LoadJSON
+        if: needs.scope.outputs.full == 'true'
+        run: go tool nsgo test ./pkg/l10n -- -run=^$ -fuzz=^FuzzCatalogLoadJSON$ -fuzztime=10s
+      - name: Fuzz ParseTouchLayout
+        if: needs.scope.outputs.full == 'true'
+        run: go tool nsgo test ./pkg/input -- -run=^$ -fuzz=^FuzzParseTouchLayout$ -fuzztime=10s
+      - name: Fuzz ParseScreen
+        if: needs.scope.outputs.full == 'true'
+        run: go tool nsgo test ./pkg/gameui -- -run=^$ -fuzz=^FuzzParseScreen$ -fuzztime=10s
+      - name: Fuzz ParseBehaviorTree
+        if: needs.scope.outputs.full == 'true'
+        run: go tool nsgo test ./pkg/ai -- -run=^$ -fuzz=^FuzzParseBehaviorTree$ -fuzztime=10s
+      - name: Fuzz ParseGOAP
+        if: needs.scope.outputs.full == 'true'
+        run: go tool nsgo test ./pkg/ai -- -run=^$ -fuzz=^FuzzParseGOAP$ -fuzztime=10s
+      - name: Fuzz ParseUtility
+        if: needs.scope.outputs.full == 'true'
+        run: go tool nsgo test ./pkg/ai -- -run=^$ -fuzz=^FuzzParseUtility$ -fuzztime=10s
+      - name: Fuzz ParseYarn
+        if: needs.scope.outputs.full == 'true'
+        run: go tool nsgo test ./pkg/dialogue -- -run=^$ -fuzz=^FuzzParseYarn$ -fuzztime=10s
+      - name: Fuzz voxel Parse
+        if: needs.scope.outputs.full == 'true'
+        run: go tool nsgo test ./pkg/voxel -- -run=^$ -fuzz=^FuzzParse$ -fuzztime=10s
+      - name: Fuzz ParseMaterial
+        if: needs.scope.outputs.full == 'true'
+        run: go tool nsgo test ./pkg/tooling/hotreload -- -run=^$ -fuzz=^FuzzParseMaterialRoundTrip$ -fuzztime=10s
+      - name: Fuzz ParseStateMachine
+        if: needs.scope.outputs.full == 'true'
+        run: go tool nsgo test ./pkg/animclip -- -run=^$ -fuzz=^FuzzParseStateMachine$ -fuzztime=10s
+      - name: Fuzz ParseConflict
+        if: needs.scope.outputs.full == 'true'
+        run: go tool nsgo test ./pkg/sceneformat -- -run=^$ -fuzz=^FuzzParseConflict$ -fuzztime=10s
+      - name: Fuzz playtest ParseConfig
+        if: needs.scope.outputs.full == 'true'
+        run: go tool nsgo test ./pkg/tooling/playtest -- -run=^$ -fuzz=^FuzzParseConfig$ -fuzztime=10s
+      - name: Fuzz playtest ParseReport
+        if: needs.scope.outputs.full == 'true'
+        run: go tool nsgo test ./pkg/tooling/playtest -- -run=^$ -fuzz=^FuzzParseReport$ -fuzztime=10s
+      - name: Fuzz save Store Load
+        if: needs.scope.outputs.full == 'true'
+        run: go tool nsgo test ./pkg/save -- -run=^$ -fuzz=^FuzzStoreLoad$ -fuzztime=10s
+      - name: Fuzz entities LoadWorld
+        if: needs.scope.outputs.full == 'true'
+        run: go tool nsgo test ./pkg/entities -- -run=^$ -fuzz=^FuzzLoadWorld$ -fuzztime=10s
+      - name: Fuzz netplay readWSFrame
+        if: needs.scope.outputs.full == 'true'
+        run: go tool nsgo test ./pkg/online/netplay -- -run=^$ -fuzz=^FuzzReadWSFrame$ -fuzztime=10s
+      - name: Fuzz netplay parseSealed
+        if: needs.scope.outputs.full == 'true'
+        run: go tool nsgo test ./pkg/online/netplay -- -run=^$ -fuzz=^FuzzParseSealed$ -fuzztime=10s
 
   # The one check to require for this workflow: it fails unless the classifier and every lane above passed, so branch protection needs only this check.
   required:

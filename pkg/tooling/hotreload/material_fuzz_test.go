@@ -3,10 +3,10 @@ package hotreload_test
 import (
 	"bytes"
 	"math"
-	"os"
 	"strings"
 	"testing"
 
+	"github.com/nsgo-dev/game/internal/fuzztest"
 	"github.com/nsgo-dev/game/pkg/tooling/hotreload"
 )
 
@@ -86,30 +86,18 @@ func TestMaterialNegativeZeroRoundTrip(t *testing.T) {
 }
 
 func FuzzParseMaterialRoundTrip(f *testing.F) {
-	if golden, err := os.ReadFile("testdata/crate.material.yaml"); err == nil {
-		f.Add(golden)
-	}
+	fuzztest.SeedGlob(f, "testdata/crate.material.yaml")
 	f.Add([]byte("version: 1\nshader: shaders/lit.wgsl\n"))
 	f.Add([]byte("version: 1\nshader: shaders/lit.wgsl\nscalars:\n  rough: -0.0\nvec2:\n  uv: [-0.0, 1]\nvec3:\n  dir: [0, -0.0, 1]\nvec4:\n  tint: [1, 0, -0.0, 1]\n"))
 	f.Fuzz(func(t *testing.T, data []byte) {
-		m, err := hotreload.ParseMaterial(data)
-		if err != nil {
-			return
-		}
-		first, err := hotreload.EncodeMaterial(m)
-		if err != nil {
-			t.Fatalf("EncodeMaterial of parsed material failed: %v", err)
-		}
-		again, err := hotreload.ParseMaterial(first)
-		if err != nil {
-			t.Fatalf("ParseMaterial of encoded output failed: %v\n%s", err, first)
-		}
-		second, err := hotreload.EncodeMaterial(again)
-		if err != nil {
-			t.Fatalf("second EncodeMaterial failed: %v", err)
-		}
-		if !bytes.Equal(first, second) {
-			t.Fatalf("material encoding is not stable:\n%s\n---\n%s", first, second)
-		}
+		fuzztest.RoundTripYAML(
+			t,
+			"ParseMaterial",
+			data,
+			fuzztest.DefaultAllocMult,
+			fuzztest.DefaultAllocFloor,
+			hotreload.ParseMaterial,
+			hotreload.EncodeMaterial,
+		)
 	})
 }
