@@ -210,13 +210,12 @@ func newHTTPFixture(t *testing.T) *httpFixture {
 		Now:          func() time.Time { return now },
 	}
 
-	svc, err := economy.New(cfg, economy.Options{
+	if _, err := economy.New(cfg, economy.Options{
 		Store:    economy.NewMemoryStore(),
 		Tokens:   playerVerifier,
 		AppStore: appStore,
 		Now:      func() time.Time { return now },
-	})
-	if err != nil {
+	}); err != nil {
 		t.Fatal(err)
 	}
 	// Inject matching clock on auto-built server verifier via explicit verifier so time matches now.
@@ -225,7 +224,7 @@ func newHTTPFixture(t *testing.T) *httpFixture {
 		t.Fatal(err)
 	}
 	srvVerifier.Now = func() time.Time { return now }
-	svc, err = economy.New(cfg, economy.Options{
+	svc, err := economy.New(cfg, economy.Options{
 		Store:        economy.NewMemoryStore(),
 		Tokens:       playerVerifier,
 		ServerTokens: srvVerifier,
