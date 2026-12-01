@@ -382,7 +382,7 @@ func withTrailing(control, trailing core.Node) core.Node {
 	return core.View{
 		Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 4},
 		Children: []core.Node{
-			core.View{Style: core.Style{FlexGrow: 1, FlexShrink: 1, MinWidth: core.Pt(0)}, Children: []core.Node{control}},
+			core.View{Style: core.Style{FlexGrow: 1, FlexShrink: core.Shrink(1), MinWidth: core.Pt(0)}, Children: []core.Node{control}},
 			trailing,
 		},
 	}
@@ -420,7 +420,7 @@ func addPropertyRow(cx *core.Scope, ed *Editor, objID string, disabled func() bo
 	return core.View{
 		Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 4},
 		Children: []core.Node{
-			core.View{Style: core.Style{FlexGrow: 1, FlexShrink: 1, MinWidth: core.Pt(0)}, Children: []core.Node{ui.Input{
+			core.View{Style: core.Style{FlexGrow: 1, FlexShrink: core.Shrink(1), MinWidth: core.Pt(0)}, Children: []core.Node{ui.Input{
 				TestID:      "inspector-add-prop-key",
 				Label:       ed.T("inspector.newPropertyKey"),
 				Placeholder: ed.T("inspector.newProperty"),
@@ -499,7 +499,7 @@ func addComponentControl(cx *core.Scope, ed *Editor, rev *core.Signal[uint64], o
 			BorderWidth:  1,
 			BorderColor:  spec.Agent.Edge,
 			Gap:          5,
-			FlexShrink:   0,
+			FlexShrink:   core.NoShrink,
 			Hover:        &core.Style{Background: spec.Raised},
 			FocusVisible: spec.FocusRing(2),
 		},
@@ -538,7 +538,7 @@ func addComponentControl(cx *core.Scope, ed *Editor, rev *core.Signal[uint64], o
 				},
 				Children: []core.Node{
 					core.View{
-						Style: core.Style{FlexGrow: 1, FlexShrink: 1, MinWidth: core.Pt(0)},
+						Style: core.Style{FlexGrow: 1, FlexShrink: core.Shrink(1), MinWidth: core.Pt(0)},
 						Children: []core.Node{
 							ui.Input{
 								TestID:      "inspector-add-component",

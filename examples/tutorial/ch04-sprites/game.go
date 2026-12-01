@@ -109,7 +109,7 @@ func (s *starCatcher) update(dt time.Duration) {
 func (s *starCatcher) view() core.Node {
 	v := core.View{
 		TestID: "game-view",
-		Style:  core.Style{FlexGrow: 1, FlexShrink: 1, Background: barColor},
+		Style:  core.Style{FlexGrow: 1, FlexShrink: core.Shrink(1), Background: barColor},
 		Children: []core.Node{
 			core.Canvas{
 				TestID: "game-canvas",

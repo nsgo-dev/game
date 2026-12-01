@@ -15,8 +15,9 @@ const jsWSOpen = 1
 //
 // The browser connects asynchronously: DialWebSocket returns at once, sends the connection handshake when the socket opens, and the transport becomes ConnOpen when the server's welcome arrives. Until then LocalID is 0, and Send queues packets to flush after the welcome. A refusal moves it to ConnDisconnected with a *RejectError in Err.
 type WebSocketTransport struct {
-	rawURL string
-	token  []byte
+	rawURL        string
+	token         []byte
+	clientVersion string
 
 	mu       sync.Mutex
 	ws       js.Value
@@ -38,17 +39,30 @@ type WebSocketTransport struct {
 
 // DialWebSocket opens a browser WebSocket connection to rawURL (ws:// or wss://) that presents token in the connection handshake, and returns a Transport ready for non-blocking Send/Recv. The server assigns the client's ID, which LocalID reports once State is ConnOpen.
 func DialWebSocket(rawURL string, token []byte) (*WebSocketTransport, error) {
-	return dialWebSocket(rawURL, token, resumeState{})
+	return dialWebSocket(rawURL, DialOptions{Token: token}, resumeState{})
 }
 
-func dialWebSocket(rawURL string, token []byte, resume resumeState) (*WebSocketTransport, error) {
-	if len(token) > MaxTokenSize {
+// DialWebSocketWith is DialWebSocket taking the client's options: its token, the build string it reports to the server and an optional resume token.
+func DialWebSocketWith(rawURL string, o DialOptions) (*WebSocketTransport, error) {
+	var res resumeState
+	if o.Resume != "" {
+		r, err := decodeResumeToken(o.Resume)
+		if err != nil {
+			return nil, err
+		}
+		res = r
+	}
+	return dialWebSocket(rawURL, o, res)
+}
+
+func dialWebSocket(rawURL string, o DialOptions, resume resumeState) (*WebSocketTransport, error) {
+	if len(o.Token) > MaxTokenSize {
 		return nil, ErrTokenTooLarge
 	}
 	if !js.Global().Get("WebSocket").Truthy() {
 		return nil, errors.New("net: browser WebSocket API unavailable")
 	}
-	wt := &WebSocketTransport{rawURL: rawURL, token: slices.Clone(token), resume: resume, ws: js.Null()}
+	wt := &WebSocketTransport{rawURL: rawURL, token: slices.Clone(o.Token), clientVersion: o.ClientVersion, resume: resume, ws: js.Null()}
 	wt.mu.Lock()
 	err := wt.openLocked()
 	wt.mu.Unlock()
@@ -60,11 +74,7 @@ func dialWebSocket(rawURL string, token []byte, resume resumeState) (*WebSocketT
 
 // DialWebSocketResume is DialWebSocket for a page that stored a ResumeToken, for example in core.Storage across a reload: within the server's grace period it resumes the session, keeping the peer ID, and Resumed reports true once State is ConnOpen. Past it, or when the server replaced the token's secret, the handshake is a fresh join that Auth.Verify checks as usual. A malformed token returns ErrInvalidResumeToken without dialing.
 func DialWebSocketResume(rawURL string, token []byte, resume string) (*WebSocketTransport, error) {
-	r, err := decodeResumeToken(resume)
-	if err != nil {
-		return nil, err
-	}
-	return dialWebSocket(rawURL, token, r)
+	return DialWebSocketWith(rawURL, DialOptions{Token: token, Resume: resume})
 }
 
 // ResumeToken returns an opaque credential for the current session, empty before the first welcome. Store it after every handshake, because each one replaces the secret it carries, treat it like a password, and clear it after Close. DialWebSocketResume presents it.
@@ -93,7 +103,7 @@ func (wt *WebSocketTransport) Reconnect() error {
 
 // openLocked creates a browser socket and wires its callbacks to this attempt only.
 func (wt *WebSocketTransport) openLocked() error {
-	h, err := newHello(wt.token, wt.resume)
+	h, err := newHello(wt.token, wt.resume, wt.clientVersion)
 	if err != nil {
 		return err
 	}

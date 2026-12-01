@@ -51,7 +51,7 @@ func main() { nsgo.Run(Root) }
 ```go
 func Root(cx *core.Scope) core.Node {
 	return core.View{
-		Style: core.Style{FlexGrow: 1, FlexShrink: 1, Background: skyColor},
+		Style: core.Style{FlexGrow: 1, FlexShrink: core.Shrink(1), Background: skyColor},
 		Children: []core.Node{
 			core.Canvas{
 				TestID: "game-canvas",
@@ -156,7 +156,7 @@ var (
 // Root is the game's root component: a Canvas that fills the window, with the game's title in a native Text above it.
 func Root(cx *core.Scope) core.Node {
 	return core.View{
-		Style: core.Style{FlexGrow: 1, FlexShrink: 1, Background: skyColor},
+		Style: core.Style{FlexGrow: 1, FlexShrink: core.Shrink(1), Background: skyColor},
 		Children: []core.Node{
 			core.Canvas{
 				TestID: "game-canvas",

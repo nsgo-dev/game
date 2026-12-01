@@ -569,7 +569,7 @@ func settingsShellView(cx *core.Scope, ed *Editor, rev *core.Signal[uint64]) cor
 		Label:  ed.T("settings.sidebarLabel"),
 		Style: core.Style{
 			Width:       settingsScaledLen(248, scale),
-			FlexShrink:  0,
+			FlexShrink:  core.NoShrink,
 			Background:  p.Panel,
 			Borders:     core.Edges{Right: 1},
 			BorderColor: p.Line,
@@ -593,7 +593,7 @@ func settingsShellView(cx *core.Scope, ed *Editor, rev *core.Signal[uint64]) cor
 							Height:       core.Pt(20),
 							CornerRadius: 6,
 							Background:   p.Accent.Fg,
-							FlexShrink:   0,
+							FlexShrink:   core.NoShrink,
 						},
 					},
 					core.Text{
@@ -622,7 +622,7 @@ func settingsShellView(cx *core.Scope, ed *Editor, rev *core.Signal[uint64]) cor
 								Style: core.Style{
 									FontSize:   settingsScaledFont(12, scale),
 									Color:      p.TextFaint,
-									FlexShrink: 1,
+									FlexShrink: core.Shrink(1),
 								},
 							}
 						},
@@ -948,7 +948,7 @@ func settingsShellView(cx *core.Scope, ed *Editor, rev *core.Signal[uint64]) cor
 										Style: core.Style{
 											Height:       settingsScaledLen(28, scale),
 											CornerRadius: 8,
-											FlexShrink:   0,
+											FlexShrink:   core.NoShrink,
 											FocusVisible: p.FocusRing(2),
 										},
 										OnPress: func() {
@@ -986,7 +986,7 @@ func settingsShellView(cx *core.Scope, ed *Editor, rev *core.Signal[uint64]) cor
 				},
 				Children: []core.Node{
 					core.View{
-						Style: core.Style{FlexGrow: 1, FlexShrink: 1, MinWidth: core.Pt(0), Gap: 4},
+						Style: core.Style{FlexGrow: 1, FlexShrink: core.Shrink(1), MinWidth: core.Pt(0), Gap: 4},
 						Children: []core.Node{
 							core.Text{
 								TestID: "settings-page-title",
@@ -1044,7 +1044,7 @@ func settingsShellView(cx *core.Scope, ed *Editor, rev *core.Signal[uint64]) cor
 								Background:     bg,
 								BorderWidth:    1,
 								BorderColor:    border,
-								FlexShrink:     0,
+								FlexShrink:     core.NoShrink,
 							}
 						},
 						Children: []core.Node{
@@ -1315,7 +1315,7 @@ func settingsSearchNoMatchView(cx *core.Scope, ed *Editor, rev *core.Signal[uint
 								Style: core.Style{
 									Height:       core.Pt(28),
 									CornerRadius: 8,
-									FlexShrink:   0,
+									FlexShrink:   core.NoShrink,
 									FocusVisible: p.FocusRing(2),
 								},
 								OnPress: func() {
@@ -1915,7 +1915,7 @@ func settingsViewportOverlayRow(p theme.Palette, scale float32, ed *Editor, rev 
 		Style: core.Style{
 			Width:      core.Pt(18),
 			Height:     core.Pt(12),
-			FlexShrink: 0,
+			FlexShrink: core.NoShrink,
 		},
 		Draw: func(d *core.Drawing, size core.Size) {
 			w, h := float32(size.Width), float32(size.Height)
@@ -1964,14 +1964,14 @@ func settingsViewportOverlayRow(p theme.Palette, scale float32, ed *Editor, rev 
 					Direction:  core.Row,
 					AlignItems: core.AlignCenter,
 					FlexGrow:   1,
-					FlexShrink: 1,
+					FlexShrink: core.Shrink(1),
 					MinWidth:   core.Pt(0),
 					Gap:        10,
 				},
 				Children: []core.Node{
 					swatch,
 					core.View{
-						Style: core.Style{FlexGrow: 1, FlexShrink: 1, MinWidth: core.Pt(0), Gap: 2},
+						Style: core.Style{FlexGrow: 1, FlexShrink: core.Shrink(1), MinWidth: core.Pt(0), Gap: 2},
 						Children: []core.Node{
 							core.Text{
 								Content: name,
@@ -2036,7 +2036,7 @@ func settingsPolicyBadge(p theme.Palette, ed *Editor, policy settingsAgentPolicy
 		Content: text,
 		Style: core.Style{
 			Width:      core.Pt(116),
-			FlexShrink: 0,
+			FlexShrink: core.NoShrink,
 			FontSize:   11,
 			FontWeight: 500,
 			Color:      color,
@@ -2061,7 +2061,7 @@ func settingsRowScaled(p theme.Palette, scale float32, ed *Editor, testID, label
 			},
 			Children: []core.Node{
 				core.View{
-					Style: core.Style{FlexGrow: 1, FlexShrink: 1, MinWidth: core.Pt(0), Gap: 4},
+					Style: core.Style{FlexGrow: 1, FlexShrink: core.Shrink(1), MinWidth: core.Pt(0), Gap: 4},
 					Children: []core.Node{
 						core.Text{
 							Content: label,
@@ -2074,7 +2074,7 @@ func settingsRowScaled(p theme.Palette, scale float32, ed *Editor, testID, label
 					},
 				},
 				core.View{
-					Style:    core.Style{FlexShrink: 0},
+					Style:    core.Style{FlexShrink: core.NoShrink},
 					Children: []core.Node{control},
 				},
 				settingsPolicyBadge(p, ed, policy),
@@ -2126,7 +2126,7 @@ func settingsSpecButton(p theme.Palette, testID, text, label string, primary boo
 			CornerRadius: 8,
 			BorderWidth:  borderW,
 			BorderColor:  borderColor,
-			FlexShrink:   0,
+			FlexShrink:   core.NoShrink,
 			FocusVisible: p.FocusRing(2),
 		},
 		OnPress: onPress,

@@ -49,7 +49,7 @@ func sceneInspectorView(cx *core.Scope, ed *Editor, rev *core.Signal[uint64]) co
 					},
 				},
 				core.View{
-					Style:    core.Style{FlexGrow: 1, FlexShrink: 1, MinWidth: core.Pt(0)},
+					Style:    core.Style{FlexGrow: 1, FlexShrink: core.Shrink(1), MinWidth: core.Pt(0)},
 					Children: []core.Node{control},
 				},
 			},
@@ -200,7 +200,7 @@ func sceneInspectorView(cx *core.Scope, ed *Editor, rev *core.Signal[uint64]) co
 		Children: []core.Node{
 			bgColorWell,
 			core.View{
-				Style:    core.Style{FlexGrow: 1, FlexShrink: 1, MinWidth: core.Pt(0)},
+				Style:    core.Style{FlexGrow: 1, FlexShrink: core.Shrink(1), MinWidth: core.Pt(0)},
 				Children: []core.Node{bgInput},
 			},
 			bgClear,
@@ -281,7 +281,7 @@ func sceneInspectorView(cx *core.Scope, ed *Editor, rev *core.Signal[uint64]) co
 		},
 		Children: []core.Node{
 			core.View{
-				Style:    core.Style{FlexGrow: 1, FlexShrink: 1, MinWidth: core.Pt(0)},
+				Style:    core.Style{FlexGrow: 1, FlexShrink: core.Shrink(1), MinWidth: core.Pt(0)},
 				Children: []core.Node{ambientInput},
 			},
 			ambientClear,
@@ -321,11 +321,11 @@ func sceneInspectorView(cx *core.Scope, ed *Editor, rev *core.Signal[uint64]) co
 						Height:       core.Pt(24),
 						CornerRadius: 6,
 						Background:   colors.Accent(),
-						FlexShrink:   0,
+						FlexShrink:   core.NoShrink,
 					},
 				},
 				core.View{
-					Style: core.Style{Gap: 2, FlexGrow: 1, FlexShrink: 1, MinWidth: core.Pt(0)},
+					Style: core.Style{Gap: 2, FlexGrow: 1, FlexShrink: core.Shrink(1), MinWidth: core.Pt(0)},
 					Children: []core.Node{
 						core.Text{
 							TestID: "inspector-scene-title",

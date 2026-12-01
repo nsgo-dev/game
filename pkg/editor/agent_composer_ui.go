@@ -62,7 +62,7 @@ func agentComposerThreadNodes(ed *Editor, p theme.Palette, turns []AgentThreadTu
 						Style: core.Style{
 							Width:          core.Pt(16),
 							Height:         core.Pt(16),
-							FlexShrink:     0,
+							FlexShrink:     core.NoShrink,
 							CornerRadius:   8,
 							Background:     p.Added.Fill,
 							AlignItems:     core.AlignCenter,
@@ -75,7 +75,7 @@ func agentComposerThreadNodes(ed *Editor, p theme.Palette, turns []AgentThreadTu
 						MaxLines: 1,
 						Style: core.Style{
 							FlexGrow:   1,
-							FlexShrink: 1,
+							FlexShrink: core.Shrink(1),
 							FontSize:   12,
 							Color:      p.TextSecondary,
 						},
@@ -464,7 +464,7 @@ func AgentComposerView(cx *core.Scope, ed *Editor, rev *core.Signal[uint64]) cor
 							Height:       core.Pt(6),
 							CornerRadius: 2,
 							Background:   dotColor,
-							FlexShrink:   0,
+							FlexShrink:   core.NoShrink,
 						},
 					},
 					core.Text{
@@ -744,7 +744,7 @@ func AgentComposerView(cx *core.Scope, ed *Editor, rev *core.Signal[uint64]) cor
 					Direction:      core.Row,
 					AlignItems:     core.AlignCenter,
 					JustifyContent: core.JustifyCenter,
-					FlexShrink:     0,
+					FlexShrink:     core.NoShrink,
 					Height:         core.Pt(specButtonHeight),
 					Padding:        core.Symmetric(0, specSpace12),
 					Gap:            6,
@@ -782,7 +782,7 @@ func AgentComposerView(cx *core.Scope, ed *Editor, rev *core.Signal[uint64]) cor
 				Label:  queueLabel,
 				Style: core.Style{
 					Height:         core.Pt(specButtonHeight),
-					FlexShrink:     0,
+					FlexShrink:     core.NoShrink,
 					Padding:        core.Symmetric(0, specSpace12),
 					CornerRadius:   specRadiusButton,
 					AlignItems:     core.AlignCenter,
@@ -816,7 +816,7 @@ func AgentComposerView(cx *core.Scope, ed *Editor, rev *core.Signal[uint64]) cor
 				Style: core.Style{
 					Width:          core.Pt(specButtonHeight),
 					Height:         core.Pt(specButtonHeight),
-					FlexShrink:     0,
+					FlexShrink:     core.NoShrink,
 					CornerRadius:   specRadiusButton,
 					Background:     sendBg,
 					AlignItems:     core.AlignCenter,
@@ -1065,7 +1065,7 @@ func AgentComposerView(cx *core.Scope, ed *Editor, rev *core.Signal[uint64]) cor
 			_ = rev.Get()
 			p := ed.Palette(cx)
 			return core.Style{
-				FlexShrink:  0,
+				FlexShrink:  core.NoShrink,
 				Padding:     core.All(specSpace12),
 				Gap:         specSpace8,
 				Borders:     core.Edges{Top: 1},
@@ -1197,7 +1197,7 @@ func mentionPickerView(p theme.Palette, ed *Editor, inputRef *core.Ref) core.Nod
 					Style: core.Style{
 						Width:          core.Pt(24),
 						Height:         core.Pt(24),
-						FlexShrink:     0,
+						FlexShrink:     core.NoShrink,
 						CornerRadius:   specRadiusControl,
 						Background:     p.Panel,
 						BorderWidth:    1,
@@ -1210,7 +1210,7 @@ func mentionPickerView(p theme.Palette, ed *Editor, inputRef *core.Ref) core.Nod
 				core.View{
 					Style: core.Style{
 						FlexGrow:   1,
-						FlexShrink: 1,
+						FlexShrink: core.Shrink(1),
 						Gap:        2,
 					},
 					Children: []core.Node{
@@ -1469,7 +1469,7 @@ func contextBreakdownView(p theme.Palette, ed *Editor) core.Node {
 							MaxLines: 1,
 							Style: core.Style{
 								FlexGrow:   1,
-								FlexShrink: 1,
+								FlexShrink: core.Shrink(1),
 								FontSize:   11.5,
 								Color:      p.TextSecondary,
 							},
@@ -1611,7 +1611,7 @@ func contextRingCanvas(p theme.Palette, pct int, level ContextMeterLevel) core.N
 		Style: core.Style{
 			Width:      core.Pt(20),
 			Height:     core.Pt(20),
-			FlexShrink: 0,
+			FlexShrink: core.NoShrink,
 		},
 		Draw: func(d *core.Drawing, size core.Size) {
 			cx := float32(size.Width) / 2

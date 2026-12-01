@@ -137,7 +137,7 @@ func agentPartialSection(ed *Editor, turnIdx int, turn AgentTurn, p theme.Palett
 							Width:      core.Pt(15),
 							Height:     core.Pt(15),
 							Color:      p.Warning.Fg,
-							FlexShrink: 0,
+							FlexShrink: core.NoShrink,
 						},
 					},
 					core.Text{
@@ -145,7 +145,7 @@ func agentPartialSection(ed *Editor, turnIdx int, turn AgentTurn, p theme.Palett
 						Content: ps.EffectiveTitle(),
 						Style: core.Style{
 							FlexGrow:   1,
-							FlexShrink: 1,
+							FlexShrink: core.Shrink(1),
 							MinWidth:   core.Pt(0),
 							FontSize:   12.5,
 							FontWeight: 600,
@@ -186,14 +186,14 @@ func agentPartialSection(ed *Editor, turnIdx int, turn AgentTurn, p theme.Palett
 							Width:      core.Pt(14),
 							Height:     core.Pt(14),
 							Color:      p.Accent.Fg,
-							FlexShrink: 0,
+							FlexShrink: core.NoShrink,
 						},
 					},
 					core.Text{
 						Content: ps.EffectivePointPrompt(),
 						Style: core.Style{
 							FlexGrow:   1,
-							FlexShrink: 1,
+							FlexShrink: core.Shrink(1),
 							MinWidth:   core.Pt(0),
 							FontSize:   12.5,
 							Color:      p.TextSecondary,
@@ -205,7 +205,7 @@ func agentPartialSection(ed *Editor, turnIdx int, turn AgentTurn, p theme.Palett
 							FontFamily: core.FontMonospace,
 							FontSize:   11,
 							Color:      p.TextFaint,
-							FlexShrink: 0,
+							FlexShrink: core.NoShrink,
 						},
 					},
 				},
@@ -271,14 +271,14 @@ func agentPartialSection(ed *Editor, turnIdx int, turn AgentTurn, p theme.Palett
 						Width:      core.Pt(14),
 						Height:     core.Pt(14),
 						Color:      p.Added.Fg,
-						FlexShrink: 0,
+						FlexShrink: core.NoShrink,
 					},
 				},
 				core.Text{
 					Content: msg,
 					Style: core.Style{
 						FlexGrow:   1,
-						FlexShrink: 1,
+						FlexShrink: core.Shrink(1),
 						MinWidth:   core.Pt(0),
 						FontSize:   12.5,
 						Color:      p.TextMuted,
@@ -457,7 +457,7 @@ func agentStuckSection(ed *Editor, rev *core.Signal[uint64], turnIdx int, turn A
 								Width:      core.Pt(15),
 								Height:     core.Pt(15),
 								Color:      p.Warning.Fg,
-								FlexShrink: 0,
+								FlexShrink: core.NoShrink,
 							},
 						},
 						core.Text{
@@ -465,7 +465,7 @@ func agentStuckSection(ed *Editor, rev *core.Signal[uint64], turnIdx int, turn A
 							Content: ed.T("agentStates.stuckTitle"),
 							Style: core.Style{
 								FlexGrow:   1,
-								FlexShrink: 1,
+								FlexShrink: core.Shrink(1),
 								MinWidth:   core.Pt(0),
 								FontSize:   12.5,
 								FontWeight: 600,
@@ -772,7 +772,7 @@ func agentStoppedSection(ed *Editor, turnIdx int, turn AgentTurn, p theme.Palett
 						Width:      core.Pt(15),
 						Height:     core.Pt(15),
 						Color:      p.TextPrimary,
-						FlexShrink: 0,
+						FlexShrink: core.NoShrink,
 					},
 				},
 				core.Text{
@@ -780,7 +780,7 @@ func agentStoppedSection(ed *Editor, turnIdx int, turn AgentTurn, p theme.Palett
 					Content: st.EffectiveTitle(),
 					Style: core.Style{
 						FlexGrow:   1,
-						FlexShrink: 1,
+						FlexShrink: core.Shrink(1),
 						MinWidth:   core.Pt(0),
 						FontSize:   12.5,
 						FontWeight: 600,
@@ -1017,7 +1017,7 @@ func agentMismatchSection(ed *Editor, turnIdx int, turn AgentTurn, p theme.Palet
 						Width:      core.Pt(15),
 						Height:     core.Pt(15),
 						Color:      p.Warning.Fg,
-						FlexShrink: 0,
+						FlexShrink: core.NoShrink,
 					},
 				},
 				core.Text{
@@ -1025,7 +1025,7 @@ func agentMismatchSection(ed *Editor, turnIdx int, turn AgentTurn, p theme.Palet
 					Content: mm.Title,
 					Style: core.Style{
 						FlexGrow:   1,
-						FlexShrink: 1,
+						FlexShrink: core.Shrink(1),
 						MinWidth:   core.Pt(0),
 						FontSize:   12.5,
 						FontWeight: 600,
@@ -1180,7 +1180,7 @@ func agentOfflineAndQueueSection(ed *Editor, p theme.Palette) []core.Node {
 				core.View{
 					Style: core.Style{
 						FlexGrow:   1,
-						FlexShrink: 1,
+						FlexShrink: core.Shrink(1),
 						MinWidth:   core.Pt(0),
 						Gap:        2,
 					},
@@ -1217,7 +1217,7 @@ func agentOfflineAndQueueSection(ed *Editor, p theme.Palette) []core.Node {
 						JustifyContent: core.JustifyCenter,
 						Background:     p.Accent.Fg,
 						FocusVisible:   p.FocusRing(2),
-						FlexShrink:     0,
+						FlexShrink:     core.NoShrink,
 					},
 					OnPress: func(core.PressEvent) {
 						ed.report(ed.SendQueuedAgentRequest(qid))
@@ -1245,7 +1245,7 @@ func agentOfflineAndQueueSection(ed *Editor, p theme.Palette) []core.Node {
 					AlignItems:     core.AlignCenter,
 					JustifyContent: core.JustifyCenter,
 					FocusVisible:   p.FocusRing(2),
-					FlexShrink:     0,
+					FlexShrink:     core.NoShrink,
 				},
 				OnPress: func(core.PressEvent) {
 					ed.RemoveQueuedAgentRequest(qid)
@@ -1328,7 +1328,7 @@ func agentTurnReviewDrawer(ed *Editor, review *AgentTurnReview, p theme.Palette)
 					Content: detail,
 					Style: core.Style{
 						FlexGrow:   1,
-						FlexShrink: 1,
+						FlexShrink: core.Shrink(1),
 						MinWidth:   core.Pt(0),
 						FontSize:   12,
 						Color:      p.TextSecondary,
@@ -1397,7 +1397,7 @@ func agentTurnReviewDrawer(ed *Editor, review *AgentTurnReview, p theme.Palette)
 						Content: ed.T("agentStates.reviewDrawerTitle", l10n.Param("file", review.File), l10n.Param("count", review.Count())),
 						Style: core.Style{
 							FlexGrow:   1,
-							FlexShrink: 1,
+							FlexShrink: core.Shrink(1),
 							MinWidth:   core.Pt(0),
 							FontSize:   12.5,
 							FontWeight: 600,

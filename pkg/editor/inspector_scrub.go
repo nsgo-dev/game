@@ -195,7 +195,7 @@ func inspectorNumberBox(cx *core.Scope, ed *Editor, cfg inspectorNumberFieldCfg)
 				Height:         core.Pt(26),
 				Padding:        core.Edges{Left: 7, Right: 3},
 				JustifyContent: core.JustifyCenter,
-				FlexShrink:     0,
+				FlexShrink:     core.NoShrink,
 			},
 			core.Text{
 				Content:  cfg.AxisLabel,
@@ -216,7 +216,7 @@ func inspectorNumberBox(cx *core.Scope, ed *Editor, cfg inspectorNumberFieldCfg)
 				AlignItems:     core.AlignCenter,
 				JustifyContent: core.JustifyCenter,
 				Padding:        core.Edges{Right: 7},
-				FlexShrink:     0,
+				FlexShrink:     core.NoShrink,
 			},
 			Children: []core.Node{
 				core.Text{
@@ -279,7 +279,7 @@ func inspectorNumberBox(cx *core.Scope, ed *Editor, cfg inspectorNumberFieldCfg)
 			AlignItems:   core.AlignCenter,
 			Height:       core.Pt(28),
 			FlexGrow:     1,
-			FlexShrink:   1,
+			FlexShrink:   core.Shrink(1),
 			MinWidth:     core.Pt(0),
 			CornerRadius: 6,
 			BorderWidth:  1,
@@ -308,7 +308,7 @@ func inspectorNumberBox(cx *core.Scope, ed *Editor, cfg inspectorNumberFieldCfg)
 		},
 		InputStyle: core.Style{
 			FlexGrow:   1,
-			FlexShrink: 1,
+			FlexShrink: core.Shrink(1),
 			MinWidth:   core.Pt(24),
 			Height:     core.Pt(26),
 			FontFamily: core.FontMonospace,
@@ -376,7 +376,7 @@ func inspectorNumberBox(cx *core.Scope, ed *Editor, cfg inspectorNumberFieldCfg)
 			Direction:  core.Row,
 			AlignItems: core.AlignCenter,
 			FlexGrow:   1,
-			FlexShrink: 1,
+			FlexShrink: core.Shrink(1),
 			MinWidth:   core.Pt(0),
 		},
 		Children: []core.Node{in, keyOverlay},
@@ -517,7 +517,7 @@ func inspectorTitledSection(
 			AlignItems:   core.AlignCenter,
 			Height:       core.Pt(26),
 			FlexGrow:     1,
-			FlexShrink:   1,
+			FlexShrink:   core.Shrink(1),
 			MinWidth:     core.Pt(0),
 			Padding:      core.Symmetric(0, 4),
 			CornerRadius: 6,
@@ -539,7 +539,7 @@ func inspectorTitledSection(
 				return ui.Icon(icon, 12, func() core.Color { return ed.Palette(cx).TextFaint })
 			}),
 			core.View{
-				Style:    core.Style{FlexGrow: 1, FlexShrink: 1, MinWidth: core.Pt(0)},
+				Style:    core.Style{FlexGrow: 1, FlexShrink: core.Shrink(1), MinWidth: core.Pt(0)},
 				Children: []core.Node{titleNode},
 			},
 			metaBadge,
@@ -669,7 +669,7 @@ func inspectorFieldRowKeys(
 		Children: []core.Node{
 			labelNode,
 			core.View{
-				Style:    core.Style{FlexGrow: 1, FlexShrink: 1, MinWidth: core.Pt(0)},
+				Style:    core.Style{FlexGrow: 1, FlexShrink: core.Shrink(1), MinWidth: core.Pt(0)},
 				Children: []core.Node{control},
 			},
 		},

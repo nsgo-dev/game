@@ -342,7 +342,7 @@ func tileReviewPanel(cx *core.Scope, ed *Editor, rev *core.Signal[uint64]) core.
 			},
 			Style: dockedStyle(cx, core.Style{
 				Width:       core.Pt(304),
-				FlexShrink:  0,
+				FlexShrink:  core.NoShrink,
 				Background:  p.Panel,
 				Borders:     core.Edges{Left: 1},
 				BorderColor: p.Line,
@@ -369,7 +369,7 @@ func tileReviewPanel(cx *core.Scope, ed *Editor, rev *core.Signal[uint64]) core.
 									Style: core.Style{
 										Width:          core.Pt(14),
 										Height:         core.Pt(14),
-										FlexShrink:     0,
+										FlexShrink:     core.NoShrink,
 										CornerRadius:   7,
 										Background:     curPal.Added.Fill,
 										AlignItems:     core.AlignCenter,
@@ -593,7 +593,7 @@ func tileReviewPanel(cx *core.Scope, ed *Editor, rev *core.Signal[uint64]) core.
 															Style: core.Style{
 																Width:          core.Pt(22),
 																Height:         core.Pt(22),
-																FlexShrink:     0,
+																FlexShrink:     core.NoShrink,
 																CornerRadius:   6,
 																Background:     markBg,
 																AlignItems:     core.AlignCenter,

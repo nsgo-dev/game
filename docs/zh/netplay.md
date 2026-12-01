@@ -201,6 +201,39 @@ _ = cli.Reconnect() // cli.Resumed() reports whether it kept its ID
 
 `ReconnectSupervisor.Run(ctx, connect)` 以有界指数退避重试连接函数：最多调用 `connect` `MaxAttempts` 次（为零时为 5 次），每次失败后等待的时长从 `BaseDelay`（为零时为 250 毫秒）起逐次翻倍，最多为 `BaseDelay` 的 32 倍，另加最多一个 `BaseDelay` 的随机抖动。`connect` 成功时返回 nil，等待期间 context 结束时返回 `ctx.Err()`，次数用尽时返回包装后的最后一次 `connect` 错误；每次 `Run` 都从零开始计数。`Run` 会阻塞，请在单独的 goroutine 中调用，以免阻塞游戏循环，并且只在它返回后读取 `State` 与 `Attempts`。
 
+### 结构化拒绝与客户端版本门禁
+连接握手是版本 2：hello 携带客户端版本，拒绝携带错误码和可选的稍后重试提示，客户端按 `netplay.RejectCode` 分支，不必匹配文案，就能给出「更新游戏」或「服务器维护中，稍后再试」这类界面。
+
+```go
+auth := netplay.Auth{
+	// 客户端版本会传到校验函数，返回的错误码也由你决定。
+	VerifyHello: func(h netplay.Hello) error {
+		if !validToken(h.Token) {
+			return &netplay.RejectError{Code: netplay.RejectInvalidToken, Reason: "invalid token"}
+		}
+		if banned(h.Peer) {
+			return &netplay.RejectError{Code: netplay.RejectBanned, Reason: "banned"}
+		}
+		return nil
+	},
+	MinClientVersion: "1.4.0", // 更低或无法解析的版本得到 RejectUpdateRequired
+}
+
+cli, err := netplay.DialWebSocketWith(url, netplay.DialOptions{Token: token, ClientVersion: "1.4.2"})
+// DialUDPWith(addr, serverPubKey, opts) 与 DialWebTransportWith(url, opts, wtOpts) 接受同样的选项。
+var rejected *netplay.RejectError
+if errors.As(err, &rejected) {
+	switch rejected.Code {
+	case netplay.RejectUpdateRequired: // 打开应用商店
+	case netplay.RejectMaintenance:    // 按 rejected.RetryAfter 等待，或提示暂时无法进入
+	}
+}
+```
+
+- `Auth.VerifyHello` 优先于 `Auth.Verify`，并通过 `Hello.ClientVersion` 拿到客户端版本。返回 `*RejectError` 可指定错误码、原因和重试提示；其他错误一律按 `RejectInvalidToken` 上报。
+- `Auth.MinClientVersion` 是点分数字：更低、缺失或无法解析的版本会被 `RejectUpdateRequired` 拒绝。`MinClientVersion` 本身不是点分数字时关闭门禁，而不是拒绝所有人。
+- 错误码有 `RejectUnspecified`、`RejectServerFull`、`RejectMaintenance`、`RejectUpdateRequired`、`RejectBanned`、`RejectInvalidToken` 和 `RejectHandshakeVersion`；服务器不知道等待时间时 `RejectError.RetryAfter` 为零。
+- 版本 1 客户端读不了版本 2 的拒绝，所以服务器对版本 1 的 hello 回旧布局的拒绝，客户端仍能读成 `RejectHandshakeVersion`；版本 1 服务器会拒绝版本 2 客户端，因此两端要一起升级。
 ## 服务端权威增量复制
 
 在动作、合作或竞技场游戏中，用 `ServerWorld` 与 `ClientWorld` 同步实体状态。`ServerWorld.Step(tick)` 跟踪每个客户端已确认的快照并发送紧凑的字段级增量（必要时自动回退为全量快照）：

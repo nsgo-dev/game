@@ -153,7 +153,7 @@ func HistoryPanelView(cx *core.Scope, ed *Editor, rev *core.Signal[uint64]) core
 			p := pal()
 			return core.Style{
 				Height:         core.Pt(44),
-				FlexShrink:     0,
+				FlexShrink:     core.NoShrink,
 				Direction:      core.Row,
 				AlignItems:     core.AlignCenter,
 				JustifyContent: core.JustifySpaceBetween,
@@ -176,7 +176,7 @@ func HistoryPanelView(cx *core.Scope, ed *Editor, rev *core.Signal[uint64]) core
 						FontSize:   14,
 						FontWeight: 600,
 						Color:      p.TextPrimary,
-						FlexShrink: 0,
+						FlexShrink: core.NoShrink,
 					}
 				},
 			},
@@ -250,7 +250,7 @@ func HistoryPanelView(cx *core.Scope, ed *Editor, rev *core.Signal[uint64]) core
 				StyleFunc: func() core.Style {
 					p := pal()
 					return core.Style{
-						FlexShrink:  0,
+						FlexShrink:  core.NoShrink,
 						Padding:     core.Symmetric(8, 12),
 						Gap:         8,
 						Background:  p.Accent.Fill,
@@ -279,7 +279,7 @@ func HistoryPanelView(cx *core.Scope, ed *Editor, rev *core.Signal[uint64]) core
 										FontSize:   12,
 										FontWeight: 500,
 										Color:      p.TextPrimary,
-										FlexShrink: 1,
+										FlexShrink: core.Shrink(1),
 										MinWidth:   core.Pt(0),
 									}
 								},
@@ -541,7 +541,7 @@ func HistoryPanelView(cx *core.Scope, ed *Editor, rev *core.Signal[uint64]) core
 		StyleFunc: func() core.Style {
 			p := pal()
 			return core.Style{
-				FlexShrink:  0,
+				FlexShrink:  core.NoShrink,
 				Padding:     core.Symmetric(10, 14),
 				Borders:     core.Edges{Top: 1},
 				BorderColor: p.Line,
@@ -570,7 +570,7 @@ func HistoryPanelView(cx *core.Scope, ed *Editor, rev *core.Signal[uint64]) core
 			p := pal()
 			return dockedStyle(cx, core.Style{
 				Width:       core.Pt(340),
-				FlexShrink:  0,
+				FlexShrink:  core.NoShrink,
 				Background:  p.Panel,
 				Borders:     core.Edges{Left: 1},
 				BorderColor: p.Line,
@@ -590,7 +590,7 @@ func historyTimelineRail(p theme.Palette, dotColor core.Color, filled bool, draw
 		Style: core.Style{
 			Width:      core.Pt(16),
 			Height:     core.Pt(36),
-			FlexShrink: 0,
+			FlexShrink: core.NoShrink,
 		},
 		Draw: func(d *core.Drawing, sz core.Size) {
 			cx := float32(sz.Width) / 2
@@ -672,7 +672,7 @@ func historyEntryRowView(ed *Editor, p theme.Palette, entry HistoryEntry, rowIdx
 				FontFamily: core.FontMonospace,
 				FontSize:   10.5,
 				Color:      p.TextFaint,
-				FlexShrink: 0,
+				FlexShrink: core.NoShrink,
 			},
 		},
 		core.View{
@@ -683,7 +683,7 @@ func historyEntryRowView(ed *Editor, p theme.Palette, entry HistoryEntry, rowIdx
 				Background:     badgeBg,
 				AlignItems:     core.AlignCenter,
 				JustifyContent: core.JustifyCenter,
-				FlexShrink:     0,
+				FlexShrink:     core.NoShrink,
 			},
 			Children: []core.Node{
 				core.Text{
@@ -706,7 +706,7 @@ func historyEntryRowView(ed *Editor, p theme.Palette, entry HistoryEntry, rowIdx
 				Background:     p.LineRaised,
 				AlignItems:     core.AlignCenter,
 				JustifyContent: core.JustifyCenter,
-				FlexShrink:     0,
+				FlexShrink:     core.NoShrink,
 			},
 			Children: []core.Node{
 				core.Text{

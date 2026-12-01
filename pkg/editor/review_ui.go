@@ -302,7 +302,7 @@ func specReviewButton(testID, label string, bg, border, fg core.Color, p theme.P
 		Background:     bg,
 		AlignItems:     core.AlignCenter,
 		JustifyContent: core.JustifyCenter,
-		FlexShrink:     0,
+		FlexShrink:     core.NoShrink,
 		FocusVisible:   p.FocusRing(2),
 	}
 	if border != core.Transparent {
@@ -343,7 +343,7 @@ func specReviewKeycap(text string, p theme.Palette) core.Node {
 			BorderColor:    p.LineRaised,
 			AlignItems:     core.AlignCenter,
 			JustifyContent: core.JustifyCenter,
-			FlexShrink:     0,
+			FlexShrink:     core.NoShrink,
 		},
 		Children: []core.Node{
 			core.Text{
@@ -385,7 +385,7 @@ func reviewHeaderView(cx *core.Scope, ed *Editor, reviewRev *core.Memo[uint64], 
 					Padding:      core.Symmetric(0, 8),
 					Gap:          8,
 					CornerRadius: 6,
-					FlexShrink:   0,
+					FlexShrink:   core.NoShrink,
 					FocusVisible: p.FocusRing(2),
 				},
 				OnPress: func(core.PressEvent) {
@@ -404,7 +404,7 @@ func reviewHeaderView(cx *core.Scope, ed *Editor, reviewRev *core.Memo[uint64], 
 				},
 			},
 			core.View{
-				Style: core.Style{Width: core.Pt(1), Height: core.Pt(20), Background: p.Line, FlexShrink: 0},
+				Style: core.Style{Width: core.Pt(1), Height: core.Pt(20), Background: p.Line, FlexShrink: core.NoShrink},
 			},
 			core.Text{
 				TestID:  "review-title",
@@ -413,7 +413,7 @@ func reviewHeaderView(cx *core.Scope, ed *Editor, reviewRev *core.Memo[uint64], 
 					FontSize:   14,
 					FontWeight: 600,
 					Color:      p.TextPrimary,
-					FlexShrink: 0,
+					FlexShrink: core.NoShrink,
 				},
 			},
 		}
@@ -426,7 +426,7 @@ func reviewHeaderView(cx *core.Scope, ed *Editor, reviewRev *core.Memo[uint64], 
 				Style: core.Style{
 					FontSize:   12.5,
 					Color:      p.TextFaint,
-					FlexShrink: 1,
+					FlexShrink: core.Shrink(1),
 					MinWidth:   core.Pt(0),
 					MaxWidth:   core.Pt(380),
 					Overflow:   core.Hidden,
@@ -458,7 +458,7 @@ func reviewHeaderView(cx *core.Scope, ed *Editor, reviewRev *core.Memo[uint64], 
 						Background:     bg,
 						AlignItems:     core.AlignCenter,
 						JustifyContent: core.JustifyCenter,
-						FlexShrink:     0,
+						FlexShrink:     core.NoShrink,
 						FocusVisible:   p.FocusRing(2),
 					},
 					OnPress: func(core.PressEvent) {
@@ -485,7 +485,7 @@ func reviewHeaderView(cx *core.Scope, ed *Editor, reviewRev *core.Memo[uint64], 
 					Background:   p.Raised,
 					BorderWidth:  1,
 					BorderColor:  p.LineRaised,
-					FlexShrink:   0,
+					FlexShrink:   core.NoShrink,
 				},
 				Children: roundTabs,
 			})
@@ -515,7 +515,7 @@ func reviewHeaderView(cx *core.Scope, ed *Editor, reviewRev *core.Memo[uint64], 
 					Background:   blockerRole.Fill,
 					BorderWidth:  1,
 					BorderColor:  blockerRole.Edge,
-					FlexShrink:   0,
+					FlexShrink:   core.NoShrink,
 					FocusVisible: p.FocusRing(2),
 				},
 				OnPress: func(core.PressEvent) {
@@ -550,7 +550,7 @@ func reviewHeaderView(cx *core.Scope, ed *Editor, reviewRev *core.Memo[uint64], 
 					BorderColor:    p.LineRaised,
 					AlignItems:     core.AlignCenter,
 					JustifyContent: core.JustifyCenter,
-					FlexShrink:     0,
+					FlexShrink:     core.NoShrink,
 					FocusVisible:   p.FocusRing(2),
 				},
 				OnPress: func(core.PressEvent) {
@@ -598,7 +598,7 @@ func reviewHeaderView(cx *core.Scope, ed *Editor, reviewRev *core.Memo[uint64], 
 				Opacity:        keepOpacity,
 				AlignItems:     core.AlignCenter,
 				JustifyContent: core.JustifyCenter,
-				FlexShrink:     0,
+				FlexShrink:     core.NoShrink,
 				FocusVisible:   p.FocusRing(2),
 			},
 			OnPress: func(core.PressEvent) {
@@ -638,7 +638,7 @@ func reviewHeaderView(cx *core.Scope, ed *Editor, reviewRev *core.Memo[uint64], 
 					Gap:            8,
 					CornerRadius:   8,
 					Background:     p.Accent.Fg,
-					FlexShrink:     0,
+					FlexShrink:     core.NoShrink,
 					FocusVisible:   p.FocusRing(2),
 				},
 				OnPress: func(core.PressEvent) {
@@ -669,7 +669,7 @@ func reviewHeaderView(cx *core.Scope, ed *Editor, reviewRev *core.Memo[uint64], 
 			Background:  p.Bg,
 			Borders:     core.Edges{Bottom: 1},
 			BorderColor: p.Line,
-			FlexShrink:  0,
+			FlexShrink:  core.NoShrink,
 		}
 		return core.View{
 			Ref:       headerRef,
@@ -740,7 +740,7 @@ func reviewSidebarView(cx *core.Scope, ed *Editor, reviewRev *core.Memo[uint64],
 						SVG: lucide.Search(),
 						StyleFunc: func() core.Style {
 							p := ed.Palette(cx)
-							return core.Style{Width: core.Pt(13), Height: core.Pt(13), Color: p.TextFaint, FlexShrink: 0}
+							return core.Style{Width: core.Pt(13), Height: core.Pt(13), Color: p.TextFaint, FlexShrink: core.NoShrink}
 						},
 					},
 					specInputField(cx, ed, ui.Input{
@@ -782,7 +782,7 @@ func reviewSidebarView(cx *core.Scope, ed *Editor, reviewRev *core.Memo[uint64],
 					return core.Style{
 						FontSize:   11.5,
 						Color:      p.TextFaint,
-						FlexShrink: 0,
+						FlexShrink: core.NoShrink,
 					}
 				},
 			},
@@ -802,7 +802,7 @@ func reviewSidebarView(cx *core.Scope, ed *Editor, reviewRev *core.Memo[uint64],
 						BorderColor:    p.LineRaised,
 						AlignItems:     core.AlignCenter,
 						JustifyContent: core.JustifyCenter,
-						FlexShrink:     0,
+						FlexShrink:     core.NoShrink,
 						FocusVisible:   p.FocusRing(2),
 					}
 				},
@@ -835,7 +835,7 @@ func reviewSidebarView(cx *core.Scope, ed *Editor, reviewRev *core.Memo[uint64],
 						BorderColor:    p.LineRaised,
 						AlignItems:     core.AlignCenter,
 						JustifyContent: core.JustifyCenter,
-						FlexShrink:     0,
+						FlexShrink:     core.NoShrink,
 						FocusVisible:   p.FocusRing(2),
 					}
 				},
@@ -973,12 +973,12 @@ func reviewSidebarView(cx *core.Scope, ed *Editor, reviewRev *core.Memo[uint64],
 				Background:   p.Raised,
 				BorderWidth:  1,
 				BorderColor:  p.LineRaised,
-				FlexShrink:   0,
+				FlexShrink:   core.NoShrink,
 			},
 			Children: []core.Node{
 				core.Icon{
 					SVG:   lucide.RefreshCw(),
-					Style: core.Style{Width: core.Pt(14), Height: core.Pt(14), Color: p.TextMuted, Margin: core.Edges{Top: 2}, FlexShrink: 0},
+					Style: core.Style{Width: core.Pt(14), Height: core.Pt(14), Color: p.TextMuted, Margin: core.Edges{Top: 2}, FlexShrink: core.NoShrink},
 				},
 				core.Text{
 					TestID:  "review-round-banner-text",
@@ -1052,7 +1052,7 @@ func reviewSidebarView(cx *core.Scope, ed *Editor, reviewRev *core.Memo[uint64],
 				Padding:     core.Symmetric(0, 12),
 				Borders:     core.Edges{Top: 1},
 				BorderColor: p.Line,
-				FlexShrink:  0,
+				FlexShrink:  core.NoShrink,
 			},
 			Children: []core.Node{
 				hint("J K", ed.T("reviewScreen.hint.move")),
@@ -1079,7 +1079,7 @@ func reviewSidebarView(cx *core.Scope, ed *Editor, reviewRev *core.Memo[uint64],
 			p := ed.Palette(cx)
 			return reviewRegionStyle(p, activeRegion, reviewRegionList, core.Style{
 				Width:       core.Pt(372),
-				FlexShrink:  0,
+				FlexShrink:  core.NoShrink,
 				Background:  p.Panel,
 				Borders:     core.Edges{Right: 1},
 				BorderColor: p.Line,
@@ -1095,7 +1095,7 @@ func reviewSidebarView(cx *core.Scope, ed *Editor, reviewRev *core.Memo[uint64],
 						Gap:         8,
 						Borders:     core.Edges{Bottom: 1},
 						BorderColor: p.Line,
-						FlexShrink:  0,
+						FlexShrink:  core.NoShrink,
 					}
 				},
 				Children: []core.Node{filterBar, chipsAndBar},
@@ -1190,8 +1190,8 @@ func reviewFileRowView(ed *Editor, p theme.Palette, r ReviewVisibleRow, rowFocus
 				ed.ToggleReviewFileCollapsed(filePath)
 			},
 			Children: []core.Node{
-				core.Icon{SVG: chev, Style: core.Style{Width: core.Pt(12), Height: core.Pt(12), Color: p.TextFaint, FlexShrink: 0}},
-				core.Icon{SVG: fileIcon, Style: core.Style{Width: core.Pt(14), Height: core.Pt(14), Color: p.TextMuted, FlexShrink: 0}},
+				core.Icon{SVG: chev, Style: core.Style{Width: core.Pt(12), Height: core.Pt(12), Color: p.TextFaint, FlexShrink: core.NoShrink}},
+				core.Icon{SVG: fileIcon, Style: core.Style{Width: core.Pt(14), Height: core.Pt(14), Color: p.TextMuted, FlexShrink: core.NoShrink}},
 				core.Text{
 					Content:  r.FileName,
 					MaxLines: 1,
@@ -1206,7 +1206,7 @@ func reviewFileRowView(ed *Editor, p theme.Palette, r ReviewVisibleRow, rowFocus
 					},
 				},
 				core.View{
-					Style:    core.Style{Direction: core.Row, Gap: 4, FlexShrink: 0},
+					Style:    core.Style{Direction: core.Row, Gap: 4, FlexShrink: core.NoShrink},
 					Children: countNodes,
 				},
 			},
@@ -1231,7 +1231,7 @@ func reviewFileRowView(ed *Editor, p theme.Palette, r ReviewVisibleRow, rowFocus
 				CornerRadius:   6,
 				AlignItems:     core.AlignCenter,
 				JustifyContent: core.JustifyCenter,
-				FlexShrink:     0,
+				FlexShrink:     core.NoShrink,
 				FocusVisible:   p.FocusRing(2),
 			},
 			OnPress: func(core.PressEvent) {
@@ -1416,7 +1416,7 @@ func reviewCardView(cx *core.Scope, ed *Editor, p theme.Palette, snap ReviewSnap
 		CornerRadius:   8,
 		AlignItems:     core.AlignCenter,
 		JustifyContent: core.JustifyCenter,
-		FlexShrink:     0,
+		FlexShrink:     core.NoShrink,
 	}
 	var seenKids []core.Node
 	if ch.Seen {
@@ -1483,7 +1483,7 @@ func reviewCardView(cx *core.Scope, ed *Editor, p theme.Palette, snap ReviewSnap
 						Background:     role.Fill,
 						AlignItems:     core.AlignCenter,
 						JustifyContent: core.JustifyCenter,
-						FlexShrink:     0,
+						FlexShrink:     core.NoShrink,
 					},
 					Children: []core.Node{
 						core.Icon{SVG: kindIcon, Style: core.Style{Width: core.Pt(10), Height: core.Pt(10), Color: role.Fg}},
@@ -1499,7 +1499,7 @@ func reviewCardView(cx *core.Scope, ed *Editor, p theme.Palette, snap ReviewSnap
 						MaxWidth:       core.Pt(120),
 						TextDecoration: titleDeco,
 						Overflow:       core.Hidden,
-						FlexShrink:     0,
+						FlexShrink:     core.NoShrink,
 					},
 				},
 				core.Text{
@@ -1541,7 +1541,7 @@ func reviewCardView(cx *core.Scope, ed *Editor, p theme.Palette, snap ReviewSnap
 				Background:     noteBtnBg,
 				AlignItems:     core.AlignCenter,
 				JustifyContent: core.JustifyCenter,
-				FlexShrink:     0,
+				FlexShrink:     core.NoShrink,
 				FocusVisible:   p.FocusRing(2),
 			},
 			OnPress: func(core.PressEvent) {
@@ -1572,7 +1572,7 @@ func reviewCardView(cx *core.Scope, ed *Editor, p theme.Palette, snap ReviewSnap
 				BorderColor:    p.LineRaised,
 				AlignItems:     core.AlignCenter,
 				JustifyContent: core.JustifyCenter,
-				FlexShrink:     0,
+				FlexShrink:     core.NoShrink,
 				FocusVisible:   p.FocusRing(2),
 			},
 			OnPress: func(core.PressEvent) {
@@ -1823,7 +1823,7 @@ func reviewCardView(cx *core.Scope, ed *Editor, p theme.Palette, snap ReviewSnap
 			Children: []core.Node{
 				core.Icon{
 					SVG:   lucide.RefreshCw(),
-					Style: core.Style{Width: core.Pt(12), Height: core.Pt(12), Color: p.TextMuted, Margin: core.Edges{Top: 2}, FlexShrink: 0},
+					Style: core.Style{Width: core.Pt(12), Height: core.Pt(12), Color: p.TextMuted, Margin: core.Edges{Top: 2}, FlexShrink: core.NoShrink},
 				},
 				core.Text{
 					Content: ed.T("reviewScreen.revisedInRound", l10n.Param("round", ch.RedoneInRound), l10n.Param("note", ch.RedoneNote)),
@@ -2019,7 +2019,7 @@ func reviewConflictCardView(ed *Editor, ch *ReviewChange, p theme.Palette) core.
 				Children: []core.Node{
 					core.Icon{
 						SVG:   headIcon,
-						Style: core.Style{Width: core.Pt(14), Height: core.Pt(14), Color: headIconColor, FlexShrink: 0},
+						Style: core.Style{Width: core.Pt(14), Height: core.Pt(14), Color: headIconColor, FlexShrink: core.NoShrink},
 					},
 					core.Text{
 						TestID:  "review-conflict-title-" + objID,
@@ -2060,7 +2060,7 @@ func reviewConflictLineRow(author, text string, p theme.Palette) core.Node {
 				Content: author,
 				Style: core.Style{
 					Width:      core.Pt(48),
-					FlexShrink: 0,
+					FlexShrink: core.NoShrink,
 					FontSize:   11.5,
 					FontFamily: core.FontMonospace,
 					Color:      p.TextFaint,
@@ -2189,7 +2189,7 @@ func reviewSceneCenterView(ed *Editor, p theme.Palette, focused *ReviewChange) c
 			},
 			Children: []core.Node{
 				core.Canvas{
-					Style: core.Style{Width: core.Pt(12), Height: core.Pt(12), FlexShrink: 0},
+					Style: core.Style{Width: core.Pt(12), Height: core.Pt(12), FlexShrink: core.NoShrink},
 					Draw: func(d *core.Drawing, _ core.Size) {
 						d.Save()
 						d.SetStrokeColor(col).SetLineWidth(1.5)
@@ -2627,7 +2627,7 @@ func reviewPrefabCenterView(ed *Editor, p theme.Palette, ch *ReviewChange) core.
 				FontSize:   11.5,
 				Color:      p.TextMuted,
 				Width:      core.Pt(130),
-				FlexShrink: 0,
+				FlexShrink: core.NoShrink,
 			},
 		},
 		core.View{
@@ -2655,7 +2655,7 @@ func reviewPrefabCenterView(ed *Editor, p theme.Palette, ch *ReviewChange) core.
 				FontSize:   11.5,
 				FontWeight: 600,
 				Color:      role.Fg,
-				FlexShrink: 0,
+				FlexShrink: core.NoShrink,
 			},
 		})
 	}
@@ -2788,7 +2788,7 @@ func reviewDataTableCenterView(ed *Editor, p theme.Palette, ch *ReviewChange) co
 		}
 		if i == 0 {
 			st.Width = core.Pt(112)
-			st.FlexShrink = 0
+			st.FlexShrink = core.NoShrink
 		} else {
 			st.FlexGrow = 1
 			st.FlexBasis = core.Pt(0)
@@ -2854,7 +2854,7 @@ func reviewDataTableCenterView(ed *Editor, p theme.Palette, ch *ReviewChange) co
 				}
 				if i == 0 {
 					wrapStyle.Width = core.Pt(112)
-					wrapStyle.FlexShrink = 0
+					wrapStyle.FlexShrink = core.NoShrink
 				} else {
 					wrapStyle.FlexGrow = 1
 					wrapStyle.FlexBasis = core.Pt(0)
@@ -2892,7 +2892,7 @@ func reviewDataTableCenterView(ed *Editor, p theme.Palette, ch *ReviewChange) co
 			}
 			if i == 0 {
 				cellStyle.Width = core.Pt(112)
-				cellStyle.FlexShrink = 0
+				cellStyle.FlexShrink = core.NoShrink
 				cellStyle.FontFamily = core.FontMonospace
 				cellStyle.FontSize = 11.5
 				cellStyle.Color = p.TextPrimary
@@ -3063,7 +3063,7 @@ func reviewRightView(cx *core.Scope, ed *Editor, reviewRev *core.Memo[uint64], a
 						Background:   p.Raised,
 						BorderWidth:  1,
 						BorderColor:  p.LineRaised,
-						FlexShrink:   0,
+						FlexShrink:   core.NoShrink,
 						FocusVisible: p.FocusRing(2),
 					},
 					OnPress: func(core.PressEvent) {
@@ -3089,7 +3089,7 @@ func reviewRightView(cx *core.Scope, ed *Editor, reviewRev *core.Memo[uint64], a
 					Background:     p.Accent.Fg,
 					AlignItems:     core.AlignCenter,
 					JustifyContent: core.JustifyCenter,
-					FlexShrink:     0,
+					FlexShrink:     core.NoShrink,
 					FocusVisible:   p.FocusRing(2),
 				}
 				if yamlBroken {
@@ -3099,7 +3099,7 @@ func reviewRightView(cx *core.Scope, ed *Editor, reviewRev *core.Memo[uint64], a
 					core.Text{
 						TestID:  "review-yaml-editing-label",
 						Content: ed.T("reviewScreen.editing"),
-						Style:   core.Style{FontSize: 11.5, Color: p.TextFaint, FlexShrink: 0},
+						Style:   core.Style{FontSize: 11.5, Color: p.TextFaint, FlexShrink: core.NoShrink},
 					},
 					core.View{
 						TestID:    "review-yaml-done",
@@ -3132,7 +3132,7 @@ func reviewRightView(cx *core.Scope, ed *Editor, reviewRev *core.Memo[uint64], a
 				Padding:     core.Edges{Left: 14, Right: 10},
 				Borders:     core.Edges{Bottom: 1},
 				BorderColor: p.Line,
-				FlexShrink:  0,
+				FlexShrink:  core.NoShrink,
 			},
 			Children: append([]core.Node{
 				core.Text{
@@ -3187,7 +3187,7 @@ func reviewRightView(cx *core.Scope, ed *Editor, reviewRev *core.Memo[uint64], a
 					Gap:         6,
 					Borders:     core.Edges{Bottom: 1},
 					BorderColor: p.Line,
-					FlexShrink:  0,
+					FlexShrink:  core.NoShrink,
 				},
 				Children: []core.Node{
 					core.Text{
@@ -3221,7 +3221,7 @@ func reviewRightView(cx *core.Scope, ed *Editor, reviewRev *core.Memo[uint64], a
 					Background:   p.Raised,
 					BorderWidth:  1,
 					BorderColor:  p.LineRaised,
-					FlexShrink:   0,
+					FlexShrink:   core.NoShrink,
 				},
 				Children: []core.Node{
 					core.Text{
@@ -3267,11 +3267,11 @@ func reviewRightView(cx *core.Scope, ed *Editor, reviewRev *core.Memo[uint64], a
 	yamlEditorNode := core.Dynamic(func(cx *core.Scope) core.Node {
 		key := yamlEditKey.Get()
 		if key == "" {
-			return core.View{Style: core.Style{Height: core.Pt(0), FlexShrink: 0}}
+			return core.View{Style: core.Style{Height: core.Pt(0), FlexShrink: core.NoShrink}}
 		}
 		ch := ed.review.changesByID[ed.review.focusedID]
 		if ch == nil || !ch.EditingYAML {
-			return core.View{Style: core.Style{Height: core.Pt(0), FlexShrink: 0}}
+			return core.View{Style: core.Style{Height: core.Pt(0), FlexShrink: core.NoShrink}}
 		}
 		changeID := ch.ID
 		title := ch.Title
@@ -3287,7 +3287,7 @@ func reviewRightView(cx *core.Scope, ed *Editor, reviewRev *core.Memo[uint64], a
 					Borders:     core.Edges{Top: 1},
 					BorderColor: p.Line,
 					Gap:         6,
-					FlexShrink:  0,
+					FlexShrink:  core.NoShrink,
 				}
 			},
 			Children: []core.Node{
@@ -3338,11 +3338,11 @@ func reviewRightView(cx *core.Scope, ed *Editor, reviewRev *core.Memo[uint64], a
 		_ = reviewRev.Get()
 		p := ed.Palette(cx)
 		if ed.ReviewViewingReadOnlyRound() {
-			return core.View{Style: core.Style{Height: core.Pt(0), FlexShrink: 0}}
+			return core.View{Style: core.Style{Height: core.Pt(0), FlexShrink: core.NoShrink}}
 		}
 		ch := ed.review.changesByID[ed.review.focusedID]
 		if ch == nil {
-			return core.View{Style: core.Style{Height: core.Pt(0), FlexShrink: 0}}
+			return core.View{Style: core.Style{Height: core.Pt(0), FlexShrink: core.NoShrink}}
 		}
 		changeID := ch.ID
 		if ch.YAMLError != nil {
@@ -3411,7 +3411,7 @@ func reviewRightView(cx *core.Scope, ed *Editor, reviewRev *core.Memo[uint64], a
 					BorderWidth:  1,
 					BorderColor:  p.Removed.Edge,
 					Gap:          8,
-					FlexShrink:   0,
+					FlexShrink:   core.NoShrink,
 				},
 				Children: []core.Node{
 					core.View{
@@ -3423,7 +3423,7 @@ func reviewRightView(cx *core.Scope, ed *Editor, reviewRev *core.Memo[uint64], a
 									Height:       core.Pt(6),
 									CornerRadius: 3,
 									Background:   p.Removed.Fg,
-									FlexShrink:   0,
+									FlexShrink:   core.NoShrink,
 								},
 							},
 							core.Text{
@@ -3449,7 +3449,7 @@ func reviewRightView(cx *core.Scope, ed *Editor, reviewRev *core.Memo[uint64], a
 			return core.View{
 				Style: core.Style{
 					Margin:     core.Edges{Top: 8, Right: 14, Bottom: 12, Left: 14},
-					FlexShrink: 0,
+					FlexShrink: core.NoShrink,
 				},
 				Children: []core.Node{
 					core.Text{
@@ -3460,7 +3460,7 @@ func reviewRightView(cx *core.Scope, ed *Editor, reviewRev *core.Memo[uint64], a
 				},
 			}
 		}
-		return core.View{Style: core.Style{Height: core.Pt(0), FlexShrink: 0}}
+		return core.View{Style: core.Style{Height: core.Pt(0), FlexShrink: core.NoShrink}}
 	})
 
 	return core.View{
@@ -3478,7 +3478,7 @@ func reviewRightView(cx *core.Scope, ed *Editor, reviewRev *core.Memo[uint64], a
 			p := ed.Palette(cx)
 			base := core.Style{
 				Width:       core.Pt(392),
-				FlexShrink:  0,
+				FlexShrink:  core.NoShrink,
 				Background:  p.Panel,
 				Borders:     core.Edges{Left: 1},
 				BorderColor: p.Line,
@@ -3547,7 +3547,7 @@ func reviewYAMLDiffLinesView(ed *Editor, p theme.Palette, lines []ReviewYAMLLine
 					FontFamily: core.FontMonospace,
 					FontSize:   11,
 					Color:      p.TextFaint,
-					FlexShrink: 0,
+					FlexShrink: core.NoShrink,
 				},
 			},
 			core.Text{
@@ -3558,7 +3558,7 @@ func reviewYAMLDiffLinesView(ed *Editor, p theme.Palette, lines []ReviewYAMLLine
 					FontSize:   11.5,
 					FontWeight: 600,
 					Color:      signColor,
-					FlexShrink: 0,
+					FlexShrink: core.NoShrink,
 				},
 			},
 			core.Text{
@@ -3579,7 +3579,7 @@ func reviewYAMLDiffLinesView(ed *Editor, p theme.Palette, lines []ReviewYAMLLine
 				Style: core.Style{
 					FontSize:   11,
 					Color:      tagColor,
-					FlexShrink: 0,
+					FlexShrink: core.NoShrink,
 					Padding:    core.Edges{Left: 6},
 				},
 			})

@@ -633,7 +633,7 @@ func remoteSceneTreeView(cx *core.Scope, ed *Editor, rev *core.Signal[uint64]) c
 								}
 								return ref
 							},
-							Style: core.Style{FontSize: 12, Color: colors.Text(), FlexGrow: 1, FlexShrink: 1},
+							Style: core.Style{FontSize: 12, Color: colors.Text(), FlexGrow: 1, FlexShrink: core.Shrink(1)},
 						},
 						core.Text{
 							ContentFunc: func() string {

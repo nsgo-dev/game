@@ -76,7 +76,7 @@ func FilesView(cx *core.Scope, ed *Editor, rev *core.Signal[uint64]) core.Node {
 			isScene := !isDir && isProjectScene(ed.Project, p)
 			rowChildren := []core.Node{core.Text{
 				Content: name,
-				Style:   core.Style{FontSize: 12, Color: colors.Text(), FlexGrow: 1, FlexShrink: 1},
+				Style:   core.Style{FontSize: 12, Color: colors.Text(), FlexGrow: 1, FlexShrink: core.Shrink(1)},
 			}}
 			if isScene {
 				rowChildren = append(rowChildren, ui.Button{

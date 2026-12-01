@@ -49,12 +49,12 @@ func readWSClientFrames(conn stdnet.Conn, br *bufio.Reader, frames chan<- wsTest
 func TestWebSocketServerSendDoesNotBlockOnAClientThatStopsReading(t *testing.T) {
 	srv := listenWSKeepAlive(t, Auth{}, wsKeepAlive{ping: time.Second, idle: time.Minute})
 
-	h, _ := newHello([]byte("token"), resumeState{})
+	h, _ := newHello([]byte("token"), resumeState{}, "")
 	_, _, stalled, err := rawWSHello(t, srv, h)
 	if err != nil {
 		t.Fatalf("stalled client handshake: %v", err)
 	}
-	h, _ = newHello([]byte("token"), resumeState{})
+	h, _ = newHello([]byte("token"), resumeState{}, "")
 	conn, br, healthy, err := rawWSHello(t, srv, h)
 	if err != nil {
 		t.Fatalf("healthy client handshake: %v", err)
@@ -112,7 +112,7 @@ func TestWebSocketServerClosesAClientWhoseWriteTimedOut(t *testing.T) {
 	srv.mu.Unlock()
 	srv.SetOutboxLimits(OutboxLimits{Frames: -1, Bytes: -1})
 
-	h, _ := newHello([]byte("token"), resumeState{})
+	h, _ := newHello([]byte("token"), resumeState{}, "")
 	conn, br, w, err := rawWSHello(t, srv, h)
 	if err != nil {
 		t.Fatalf("handshake: %v", err)
@@ -190,7 +190,7 @@ func stalledWTClient(t *testing.T, rawURL string, opts WebTransportOptions) welc
 	if err != nil {
 		t.Fatalf("open stream: %v", err)
 	}
-	w, err := wtClientHandshake(stream, []byte("token"), resumeState{})
+	w, err := wtClientHandshake(stream, []byte("token"), "", resumeState{})
 	if err != nil {
 		t.Fatalf("handshake: %v", err)
 	}
@@ -398,7 +398,7 @@ func TestWebSocketServerKickAndCloseDeliverTheFramesSentBefore(t *testing.T) {
 	for _, end := range []string{"Kick", "Close"} {
 		t.Run(end, func(t *testing.T) {
 			srv := listenWSKeepAlive(t, Auth{}, wsKeepAlive{ping: time.Second, idle: time.Minute})
-			h, _ := newHello([]byte("token"), resumeState{})
+			h, _ := newHello([]byte("token"), resumeState{}, "")
 			conn, br, w, err := rawWSHello(t, srv, h)
 			if err != nil {
 				t.Fatalf("handshake: %v", err)
@@ -431,7 +431,7 @@ func TestWebSocketServerKickAndCloseDeliverTheFramesSentBefore(t *testing.T) {
 func TestWebSocketServerKickDoesNotWaitOnAClientThatStopsReading(t *testing.T) {
 	srv := listenWSKeepAlive(t, Auth{}, wsKeepAlive{ping: time.Second, idle: time.Minute})
 	srv.SetOutboxLimits(OutboxLimits{Frames: -1, Bytes: -1})
-	h, _ := newHello([]byte("token"), resumeState{})
+	h, _ := newHello([]byte("token"), resumeState{}, "")
 	_, _, w, err := rawWSHello(t, srv, h)
 	if err != nil {
 		t.Fatalf("handshake: %v", err)

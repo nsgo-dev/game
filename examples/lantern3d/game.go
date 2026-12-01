@@ -936,7 +936,7 @@ func (c *Controller) build3DSceneView(scx *core.Scope) core.Node {
 				TestID:          "lantern-gpu",
 				DepthFormat:     gpu.FormatDepth24Plus,
 				RetainResources: true,
-				Style:           core.Style{FlexGrow: 1, FlexShrink: 1},
+				Style:           core.Style{FlexGrow: 1, FlexShrink: core.Shrink(1)},
 				OnReady: func(dev *gpu.Device) {
 					c.DeviceReady++
 					if err := c.Renderer.Setup(scx, dev, c.Scene); err != nil {

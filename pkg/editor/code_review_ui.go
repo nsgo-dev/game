@@ -157,7 +157,7 @@ func codeReviewHeaderView(ed *Editor, sess *CodeReviewSession, p theme.Palette) 
 				Gap:          8,
 				CornerRadius: 6,
 				FocusVisible: p.FocusRing(2),
-				FlexShrink:   0,
+				FlexShrink:   core.NoShrink,
 			},
 			OnPress: func(core.PressEvent) {
 				ed.CloseCodeReview()
@@ -199,7 +199,7 @@ func codeReviewHeaderView(ed *Editor, sess *CodeReviewSession, p theme.Palette) 
 				Width:      core.Pt(1),
 				Height:     core.Pt(20),
 				Background: p.Line,
-				FlexShrink: 0,
+				FlexShrink: core.NoShrink,
 			},
 		},
 		core.Text{
@@ -209,7 +209,7 @@ func codeReviewHeaderView(ed *Editor, sess *CodeReviewSession, p theme.Palette) 
 				FontSize:   14,
 				FontWeight: core.FontWeightSemibold,
 				Color:      p.TextPrimary,
-				FlexShrink: 0,
+				FlexShrink: core.NoShrink,
 			},
 		},
 	}
@@ -222,7 +222,7 @@ func codeReviewHeaderView(ed *Editor, sess *CodeReviewSession, p theme.Palette) 
 			Style: core.Style{
 				FontSize:   12.5,
 				Color:      p.TextFaint,
-				FlexShrink: 1,
+				FlexShrink: core.Shrink(1),
 				MinWidth:   core.Pt(0),
 				Overflow:   core.Hidden,
 			},
@@ -241,7 +241,7 @@ func codeReviewHeaderView(ed *Editor, sess *CodeReviewSession, p theme.Palette) 
 				Background:     p.Raised,
 				AlignItems:     core.AlignCenter,
 				JustifyContent: core.JustifyCenter,
-				FlexShrink:     0,
+				FlexShrink:     core.NoShrink,
 			},
 			Children: []core.Node{
 				core.Text{
@@ -263,7 +263,7 @@ func codeReviewHeaderView(ed *Editor, sess *CodeReviewSession, p theme.Palette) 
 			Style: core.Style{
 				FontSize:   11.5,
 				Color:      p.TextFaint,
-				FlexShrink: 0,
+				FlexShrink: core.NoShrink,
 			},
 		})
 	}
@@ -283,7 +283,7 @@ func codeReviewHeaderView(ed *Editor, sess *CodeReviewSession, p theme.Palette) 
 				AlignItems:     core.AlignCenter,
 				JustifyContent: core.JustifyCenter,
 				FocusVisible:   p.FocusRing(2),
-				FlexShrink:     0,
+				FlexShrink:     core.NoShrink,
 			},
 			OnPress: func(core.PressEvent) {
 				ed.report(ed.RevertCodeReview())
@@ -312,7 +312,7 @@ func codeReviewHeaderView(ed *Editor, sess *CodeReviewSession, p theme.Palette) 
 				AlignItems:     core.AlignCenter,
 				JustifyContent: core.JustifyCenter,
 				FocusVisible:   p.FocusRing(2),
-				FlexShrink:     0,
+				FlexShrink:     core.NoShrink,
 				Opacity:        core.Alpha(boolOpacity(canKeep)),
 			},
 			OnPress: func(core.PressEvent) {
@@ -340,7 +340,7 @@ func codeReviewHeaderView(ed *Editor, sess *CodeReviewSession, p theme.Palette) 
 			Direction:      core.Row,
 			AlignItems:     core.AlignCenter,
 			Height:         core.Pt(44),
-			FlexShrink:     0,
+			FlexShrink:     core.NoShrink,
 			Padding:        core.Symmetric(0, 12),
 			Gap:            12,
 			Background:     p.Bg,
@@ -355,7 +355,7 @@ func codeReviewHeaderView(ed *Editor, sess *CodeReviewSession, p theme.Palette) 
 					AlignItems: core.AlignCenter,
 					Gap:        10,
 					FlexGrow:   1,
-					FlexShrink: 1,
+					FlexShrink: core.Shrink(1),
 					MinWidth:   core.Pt(0),
 				},
 				Children: leftChildren,
@@ -365,7 +365,7 @@ func codeReviewHeaderView(ed *Editor, sess *CodeReviewSession, p theme.Palette) 
 					Direction:  core.Row,
 					AlignItems: core.AlignCenter,
 					Gap:        10,
-					FlexShrink: 0,
+					FlexShrink: core.NoShrink,
 				},
 				Children: rightChildren,
 			},
@@ -447,7 +447,7 @@ func codeReviewSidebarView(ed *Editor, sess *CodeReviewSession, p theme.Palette)
 						FontSize:   12,
 						Color:      p.TextMuted,
 						FlexGrow:   1,
-						FlexShrink: 1,
+						FlexShrink: core.Shrink(1),
 						MinWidth:   core.Pt(0),
 					},
 				},
@@ -488,7 +488,7 @@ func codeReviewSidebarView(ed *Editor, sess *CodeReviewSession, p theme.Palette)
 		TestID: "code-review-sidebar",
 		Style: core.Style{
 			Width:       core.Pt(280),
-			FlexShrink:  0,
+			FlexShrink:  core.NoShrink,
 			Background:  p.Panel,
 			Borders:     core.Edges{Right: 1},
 			BorderColor: p.Line,
@@ -513,7 +513,7 @@ func codeReviewSidebarView(ed *Editor, sess *CodeReviewSession, p theme.Palette)
 			core.View{
 				Style: core.Style{
 					Gap:        8,
-					FlexShrink: 0,
+					FlexShrink: core.NoShrink,
 				},
 				Children: bottomItems,
 			},
@@ -560,7 +560,7 @@ func codeReviewYAMLRow(ed *Editor, f *CodeReviewFile, selected bool, p theme.Pal
 					FontSize:   11.5,
 					Color:      p.TextSecondary,
 					FlexGrow:   1,
-					FlexShrink: 1,
+					FlexShrink: core.Shrink(1),
 					MinWidth:   core.Pt(0),
 					Overflow:   core.Hidden,
 				},
@@ -571,7 +571,7 @@ func codeReviewYAMLRow(ed *Editor, f *CodeReviewFile, selected bool, p theme.Pal
 					FontFamily: core.FontMonospace,
 					FontSize:   11,
 					Color:      p.Changed.Fg,
-					FlexShrink: 0,
+					FlexShrink: core.NoShrink,
 				},
 			},
 		},
@@ -627,7 +627,7 @@ func codeReviewGoRow(ed *Editor, f *CodeReviewFile, selected bool, p theme.Palet
 				FontSize:   11.5,
 				Color:      p.TextSecondary,
 				FlexGrow:   1,
-				FlexShrink: 1,
+				FlexShrink: core.Shrink(1),
 				MinWidth:   core.Pt(0),
 				Overflow:   core.Hidden,
 			},
@@ -639,7 +639,7 @@ func codeReviewGoRow(ed *Editor, f *CodeReviewFile, selected bool, p theme.Palet
 				Direction:  core.Row,
 				AlignItems: core.AlignCenter,
 				Gap:        4,
-				FlexShrink: 0,
+				FlexShrink: core.NoShrink,
 			},
 			Children: statNodes,
 		})
@@ -655,7 +655,7 @@ func codeReviewGoRow(ed *Editor, f *CodeReviewFile, selected bool, p theme.Palet
 			BorderColor:    badgeBorder,
 			AlignItems:     core.AlignCenter,
 			JustifyContent: core.JustifyCenter,
-			FlexShrink:     0,
+			FlexShrink:     core.NoShrink,
 		},
 		Children: []core.Node{
 			core.Text{
@@ -746,7 +746,7 @@ func codeReviewFileHeaderView(ed *Editor, sess *CodeReviewSession, f *CodeReview
 				FontFamily: core.FontMonospace,
 				FontSize:   12,
 				Color:      p.TextPrimary,
-				FlexShrink: 1,
+				FlexShrink: core.Shrink(1),
 				MinWidth:   core.Pt(0),
 			},
 		},
@@ -758,7 +758,7 @@ func codeReviewFileHeaderView(ed *Editor, sess *CodeReviewSession, f *CodeReview
 				FontFamily: core.FontMonospace,
 				FontSize:   11.5,
 				Color:      p.Added.Fg,
-				FlexShrink: 0,
+				FlexShrink: core.NoShrink,
 			},
 		})
 	}
@@ -769,7 +769,7 @@ func codeReviewFileHeaderView(ed *Editor, sess *CodeReviewSession, f *CodeReview
 				FontFamily: core.FontMonospace,
 				FontSize:   11.5,
 				Color:      p.Removed.Fg,
-				FlexShrink: 0,
+				FlexShrink: core.NoShrink,
 			},
 		})
 	}
@@ -827,7 +827,7 @@ func codeReviewFileHeaderView(ed *Editor, sess *CodeReviewSession, f *CodeReview
 					Background:   p.Raised,
 					BorderWidth:  1,
 					BorderColor:  p.LineRaised,
-					FlexShrink:   0,
+					FlexShrink:   core.NoShrink,
 				},
 				Children: []core.Node{
 					segBtn("code-review-layout-unified", ed.T("codeReview.unified"), sess.Layout != CodeReviewDiffSplit, func() {
@@ -855,7 +855,7 @@ func codeReviewFileHeaderView(ed *Editor, sess *CodeReviewSession, f *CodeReview
 					BorderWidth:    1,
 					BorderColor:    p.LineRaised,
 					FocusVisible:   p.FocusRing(2),
-					FlexShrink:     0,
+					FlexShrink:     core.NoShrink,
 				},
 				OnPress: func(core.PressEvent) {
 					ed.report(ed.OpenCodeReviewInExternalEditor(f.Path, 1))
@@ -881,7 +881,7 @@ func codeReviewFileHeaderView(ed *Editor, sess *CodeReviewSession, f *CodeReview
 			AlignItems:     core.AlignCenter,
 			JustifyContent: core.JustifySpaceBetween,
 			Height:         core.Pt(44),
-			FlexShrink:     0,
+			FlexShrink:     core.NoShrink,
 			Padding:        core.Symmetric(0, 16),
 			Gap:            12,
 			Borders:        core.Edges{Bottom: 1},
@@ -893,7 +893,7 @@ func codeReviewFileHeaderView(ed *Editor, sess *CodeReviewSession, f *CodeReview
 					Direction:  core.Row,
 					AlignItems: core.AlignCenter,
 					Gap:        8,
-					FlexShrink: 1,
+					FlexShrink: core.Shrink(1),
 					MinWidth:   core.Pt(0),
 				},
 				Children: left,
@@ -903,7 +903,7 @@ func codeReviewFileHeaderView(ed *Editor, sess *CodeReviewSession, f *CodeReview
 					Direction:  core.Row,
 					AlignItems: core.AlignCenter,
 					Gap:        10,
-					FlexShrink: 0,
+					FlexShrink: core.NoShrink,
 				},
 				Children: right,
 			},
@@ -943,7 +943,7 @@ func codeReviewChecksStripView(ed *Editor, sess *CodeReviewSession, p theme.Pale
 			Gap:            6,
 			CornerRadius:   6,
 			FocusVisible:   p.FocusRing(2),
-			FlexShrink:     0,
+			FlexShrink:     core.NoShrink,
 		},
 		OnPress: func(core.PressEvent) {
 			ed.report(ed.RunCodeReviewChecksAsync())
@@ -1057,7 +1057,7 @@ func codeReviewChecksStripView(ed *Editor, sess *CodeReviewSession, p theme.Pale
 					Background:   p.Agent.Fill,
 					BorderWidth:  1,
 					BorderColor:  p.Agent.Edge,
-					FlexShrink:   0,
+					FlexShrink:   core.NoShrink,
 				},
 				Children: []core.Node{
 					core.View{
@@ -1146,7 +1146,7 @@ func codeReviewChecksStripView(ed *Editor, sess *CodeReviewSession, p theme.Pale
 			Direction:   core.Row,
 			AlignItems:  core.AlignCenter,
 			Height:      core.Pt(40),
-			FlexShrink:  0,
+			FlexShrink:  core.NoShrink,
 			Padding:     core.Symmetric(0, 16),
 			Gap:         14,
 			Background:  stripBg,
@@ -1186,7 +1186,7 @@ func codeReviewFailureCardView(ed *Editor, sess *CodeReviewSession, p theme.Pale
 						Height:       core.Pt(6),
 						CornerRadius: 3,
 						Background:   p.Removed.Fg,
-						FlexShrink:   0,
+						FlexShrink:   core.NoShrink,
 					},
 				},
 				core.Text{
@@ -1307,7 +1307,7 @@ func codeReviewFailureCardView(ed *Editor, sess *CodeReviewSession, p theme.Pale
 			BorderWidth:  1,
 			BorderColor:  p.Removed.Edge,
 			Gap:          8,
-			FlexShrink:   0,
+			FlexShrink:   core.NoShrink,
 		},
 		Children: cardChildren,
 	}
@@ -1418,7 +1418,7 @@ func codeReviewUnifiedRowView(ed *Editor, idx int, l CodeReviewDiffLine, p theme
 				Width:          core.Pt(w),
 				AlignItems:     core.AlignEnd,
 				JustifyContent: core.JustifyCenter,
-				FlexShrink:     0,
+				FlexShrink:     core.NoShrink,
 			},
 			Children: cellChildren,
 		}
@@ -1446,7 +1446,7 @@ func codeReviewUnifiedRowView(ed *Editor, idx int, l CodeReviewDiffLine, p theme
 				Width:          core.Pt(16),
 				AlignItems:     core.AlignCenter,
 				JustifyContent: core.JustifyCenter,
-				FlexShrink:     0,
+				FlexShrink:     core.NoShrink,
 			},
 			Children: signChildren,
 		},
@@ -1457,7 +1457,7 @@ func codeReviewUnifiedRowView(ed *Editor, idx int, l CodeReviewDiffLine, p theme
 				FontSize:   11.5,
 				Color:      textCol,
 				FlexGrow:   1,
-				FlexShrink: 1,
+				FlexShrink: core.Shrink(1),
 				MinWidth:   core.Pt(0),
 			},
 		},
@@ -1520,7 +1520,7 @@ func codeReviewSplitRowView(ed *Editor, idx int, r CodeReviewSplitRow, p theme.P
 				Width:          core.Pt(28),
 				AlignItems:     core.AlignEnd,
 				JustifyContent: core.JustifyCenter,
-				FlexShrink:     0,
+				FlexShrink:     core.NoShrink,
 			},
 			Children: cellChildren,
 		}
@@ -1536,7 +1536,7 @@ func codeReviewSplitRowView(ed *Editor, idx int, r CodeReviewSplitRow, p theme.P
 				FontSize:   11.5,
 				Color:      rightCol,
 				FlexGrow:   1,
-				FlexShrink: 1,
+				FlexShrink: core.Shrink(1),
 				MinWidth:   core.Pt(0),
 				Overflow:   core.Hidden,
 			},
@@ -1574,7 +1574,7 @@ func codeReviewSplitRowView(ed *Editor, idx int, r CodeReviewSplitRow, p theme.P
 							FontSize:   11.5,
 							Color:      leftCol,
 							FlexGrow:   1,
-							FlexShrink: 1,
+							FlexShrink: core.Shrink(1),
 							MinWidth:   core.Pt(0),
 							Overflow:   core.Hidden,
 						},
@@ -1640,7 +1640,7 @@ func codeReviewLineTagNode(ed *Editor, idx int, tag CodeReviewLineTag, p theme.P
 			BorderColor:    border,
 			AlignItems:     core.AlignCenter,
 			JustifyContent: core.JustifyCenter,
-			FlexShrink:     0,
+			FlexShrink:     core.NoShrink,
 		},
 		Children: []core.Node{
 			core.Text{
@@ -1697,7 +1697,7 @@ func codeReviewConfirmFooterView(ed *Editor, sess *CodeReviewSession, f *CodeRev
 					FontSize:   12.5,
 					Color:      p.TextMuted,
 					FlexGrow:   1,
-					FlexShrink: 1,
+					FlexShrink: core.Shrink(1),
 					MinWidth:   core.Pt(0),
 				},
 			},
@@ -1717,7 +1717,7 @@ func codeReviewConfirmFooterView(ed *Editor, sess *CodeReviewSession, f *CodeRev
 					AlignItems:     core.AlignCenter,
 					JustifyContent: core.JustifyCenter,
 					FocusVisible:   p.FocusRing(2),
-					FlexShrink:     0,
+					FlexShrink:     core.NoShrink,
 					Opacity:        core.Alpha(boolOpacity(enabled)),
 				},
 				OnPress: func(core.PressEvent) {
@@ -1751,7 +1751,7 @@ func codeReviewConfirmFooterView(ed *Editor, sess *CodeReviewSession, f *CodeRev
 					FontSize:   12.5,
 					Color:      p.TextMuted,
 					FlexGrow:   1,
-					FlexShrink: 1,
+					FlexShrink: core.Shrink(1),
 					MinWidth:   core.Pt(0),
 				},
 			},
@@ -1764,7 +1764,7 @@ func codeReviewConfirmFooterView(ed *Editor, sess *CodeReviewSession, f *CodeRev
 			Direction:   core.Row,
 			AlignItems:  core.AlignCenter,
 			MinHeight:   core.Pt(52),
-			FlexShrink:  0,
+			FlexShrink:  core.NoShrink,
 			Padding:     core.Symmetric(8, 16),
 			Gap:         12,
 			Background:  p.Panel,

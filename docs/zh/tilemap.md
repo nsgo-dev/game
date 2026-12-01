@@ -380,4 +380,4 @@ stream.Draw(d, cam)
 
 [tileshape](tileshape.md) 基于这两者：它的 `View` 同样是 `physics.TileGrid`，从瓦片形状推导斜坡，并把实心格子与非整格瓦片形状合并为 `Boxes`、`StaticShapes`、`Outline` 和光照遮挡体，在每次变化后只重建附近的部分。
 
-普通正交、投影和分块图层可以调用 `Tilemap.SetAtlasBatching(true)`，将兼容图块收集为 `DrawAtlas` 批次。默认行为保留原有操作顺序。带色调、翻转和动画的图块会在不兼容批次处刷新。
+普通正交、投影和分块图层可以调用 `Tilemap.SetAtlasBatching(true)`，将同一图集纹理中兼容的图块收集为 `DrawAtlas` 批次。默认行为保留原有操作顺序。带色调和翻转的图块会在不兼容批次处刷新；动画图块则使用当前帧的源矩形参与批处理。

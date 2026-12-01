@@ -468,7 +468,7 @@ func TestAgentSkillWorkflowBuildAndVerifyThroughMCP(t *testing.T) {
 
 		return core.Canvas{
 			TestID: "game-canvas",
-			Style:  core.Style{FlexGrow: 1, FlexShrink: 1},
+			Style:  core.Style{FlexGrow: 1, FlexShrink: core.Shrink(1)},
 			Draw: func(d *core.Drawing, _ core.Size) {
 				_ = frame.Get()
 				sc.Draw(d)

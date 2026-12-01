@@ -1020,7 +1020,7 @@ func tilePaletteSelectedCard(cx *core.Scope, ed *Editor, palette *core.Memo[Tile
 					Style: core.Style{
 						Width:        core.Pt(28),
 						Height:       core.Pt(28),
-						FlexShrink:   0,
+						FlexShrink:   core.NoShrink,
 						CornerRadius: 6,
 						Background:   spec.Panel,
 					},

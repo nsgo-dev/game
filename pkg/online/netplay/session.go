@@ -7,7 +7,10 @@ import (
 	"encoding/base64"
 	"encoding/binary"
 	"errors"
+	"math"
 	"slices"
+	"strconv"
+	"strings"
 	"time"
 	"unicode/utf8"
 )
@@ -16,10 +19,14 @@ import (
 //
 // The zero value accepts every client, assigns its ID and treats a dropped connection as a leave. A server reachable from the internet should set Verify: without it anyone may join, up to MaxPeers.
 type Auth struct {
-	// Verify checks the credential a client presented and the ID the server is about to assign it. A non-nil error rejects the client: it never reaches Recv, Peers or NextEvent, and the error's text is sent back as the reason. Nil accepts every client.
+	// Verify checks the credential a client presented and the ID the server is about to assign it. A non-nil error rejects the client: it never reaches Recv, Peers or NextEvent, and the error's text is sent back as the reason. Nil accepts every client. VerifyHello takes precedence when both are set.
 	//
 	// The WebSocket server calls Verify on the client's own goroutine. The UDP server calls it on its receive goroutine, so a slow Verify delays every UDP peer's packets; check a signed token locally rather than calling a remote service there. The UDP server runs it only for a client that echoed the cookie sent to its address, so datagrams with spoofed source addresses never reach it.
 	Verify func(peer PeerID, token []byte) error
+	// VerifyHello is Verify with the client's build string, so a server can refuse an outdated build or answer with a code. It runs wherever Verify does. Return a *RejectError to choose the code and retry hint the client sees; any other error is reported as RejectInvalidToken.
+	VerifyHello func(Hello) error
+	// MinClientVersion is the oldest client build the server admits, as dotted numbers such as "1.4.0": a hello that reports a lower version, or one with no parsable version, is refused with RejectUpdateRequired. A MinClientVersion that is not dotted numbers leaves the gate off rather than refusing every client.
+	MinClientVersion string
 	// GracePeriod is how long a dropped peer keeps its ID and session. A client that reconnects within it resumes with the same ID and NextEvent reports PeerResumed; once it passes, NextEvent reports PeerLeft. Zero reports PeerLeft as soon as the connection drops.
 	GracePeriod time.Duration
 	// IdleTimeout is how long a peer may stay silent before the server counts it as dropped; 10 seconds when zero, and a value below 3 seconds is raised to 3 seconds. UDP clients ping every second while idle, so a gap of up to 2 seconds is normal. A WebSocket server pings each client every third of IdleTimeout and drops one that sends no frame, not even the pong, for IdleTimeout, so a client whose network vanished without closing the TCP connection does not keep its session forever. The WebSocket timeout runs on the wall clock, not on Now.
@@ -30,6 +37,16 @@ type Auth struct {
 	Now func() time.Time
 	// StaticKey is the server's static X25519 private key for ListenUDPServer's Noise NK handshake. When nil, ListenUDPServer generates a fresh X25519 key pair (available via UDPServer.PublicKey); set a persistent key when clients know it from configuration rather than a matchmaking ticket, or must reconnect across server restarts. A non-X25519 key makes ListenUDPServer return ErrInvalidKey. Ignored by WebSocket servers, which use TLS.
 	StaticKey *ecdh.PrivateKey
+}
+
+// DialOptions is what a client presents in the connection handshake: its credential, the build string the server may gate on, and an optional resume token.
+type DialOptions struct {
+	// Token is the credential Auth.Verify or Auth.VerifyHello checks.
+	Token []byte
+	// ClientVersion is the client's build, such as "1.4.2"; the server's Auth.MinClientVersion refuses an older one with RejectUpdateRequired and Auth.VerifyHello sees it.
+	ClientVersion string
+	// Resume is a ResumeToken from an earlier session, so a dial within the server's grace period resumes it instead of joining again. A malformed token returns ErrInvalidResumeToken without dialing.
+	Resume string
 }
 
 // PeerEventKind is what happened to a peer's session.
@@ -123,14 +140,19 @@ var (
 	ErrKicked = errors.New("net: kicked by server")
 )
 
-// RejectError is the reason a server gave for refusing a client's handshake.
+// RejectError is the reason a server gave for refusing a client's handshake: a stable code a client may branch on, the human-readable reason beside it and, when the server knows, how long to wait before trying again.
 type RejectError struct {
-	Reason string
+	Code       RejectCode
+	Reason     string
+	RetryAfter time.Duration
 }
 
-// Error returns the rejection with its reason.
+// Error returns the rejection with its code and reason.
 func (e *RejectError) Error() string {
-	return "net: connection rejected: " + e.Reason
+	if e.Code == RejectUnspecified {
+		return "net: connection rejected: " + e.Reason
+	}
+	return "net: connection rejected: " + e.Code.String() + ": " + e.Reason
 }
 
 // Is reports whether target is ErrRejected.
@@ -165,13 +187,17 @@ func truncateReason(reason string, limit int) string {
 	return reason
 }
 
-// Handshake wire format, version 1. Every message starts with its type and the version, and the server echoes the client's nonce so a client can match a reply to its hello.
+// Handshake wire format, version 2. Every message starts with its type and the version, and the server echoes the client's nonce so a client can match a reply to its hello.
 //
-//	hello:   type(1) version(1) nonce(16) resumePeer(4) resumeSecret(16) tokenLen(2) token padding
-//	welcome: type(1) version(1) nonce(16) peer(4) server(4) resumed(1) secret(16) key(32)
-//	reject:  type(1) version(1) nonce(16) reasonLen(2) reason
+//	hello:   type(1) version(1)=2 nonce(16) resumePeer(4) resumeSecret(16) tokenLen(2) token clientVersionLen(1) clientVersion
+//	welcome: type(1) version(1)=2 nonce(16) peer(4) server(4) resumed(1) secret(16) key(32)
+//	reject:  type(1) version(1)=2 nonce(16) code(1) retryAfterSeconds(4) reasonLen(2) reason
+//
+// A version-1 client cannot read a version-2 reject, so the server answers a version-1 hello with the old reject layout, which carries no code:
+//
+//	reject (v1): type(1) version(1)=1 nonce(16) reasonLen(2) reason
 const (
-	hsVersion    = 1
+	hsVersion    = 2
 	hsHello      = 0xA1
 	hsWelcome    = 0xA2
 	hsReject     = 0xA3
@@ -179,6 +205,8 @@ const (
 	hsSecretSize = 16
 	hsKeySize    = 32
 	hsMaxReason  = 256
+	// hsMaxClientVersion bounds the build string a client sends, so a handshake frame stays small.
+	hsMaxClientVersion = 64
 
 	// udpMinHello is the smallest hello a UDP server answers. A reply is never longer than the hello that caused it, so the server cannot amplify a spoofed request.
 	udpMinHello = 128
@@ -190,25 +218,78 @@ const (
 	defaultMaxPeers = 1024
 	// reasonServerFull is the rejection a client gets once the server holds Auth.MaxPeers sessions.
 	reasonServerFull = "server full"
+	// reasonUpdateRequired is the rejection of a client below Auth.MinClientVersion or with no parsable build.
+	reasonUpdateRequired = "update required"
 
 	// wsCloseReconnect is the WebSocket close code (from the range RFC 6455 leaves to applications) a client sends when it closes a socket to reconnect. The server counts it as a drop that keeps the session for the grace period, not as a goodbye.
 	wsCloseReconnect = 4000
 	// wsCloseKicked is the WebSocket close code a WebSocketServer sends when Kick removes a client, followed by the reason as the close frame's text.
 	wsCloseKicked = 4001
 
-	hsHelloHeader   = 2 + hsNonceSize + 4 + hsSecretSize + 2
-	hsWelcomeSize   = 2 + hsNonceSize + 4 + 4 + 1 + hsSecretSize + hsKeySize
-	hsRejectHeader  = 2 + hsNonceSize + 2
-	hsReasonVersion = "unsupported handshake version"
+	hsHelloHeader    = 2 + hsNonceSize + 4 + hsSecretSize + 2
+	hsWelcomeSize    = 2 + hsNonceSize + 4 + 4 + 1 + hsSecretSize + hsKeySize
+	hsRejectHeader   = 2 + hsNonceSize + 1 + 4 + 2
+	hsRejectV1Header = 2 + hsNonceSize + 2
+	hsReasonVersion  = "unsupported handshake version"
 )
 
 var errHandshakeVersion = errors.New("net: unsupported handshake version")
 
+// RejectCode is why a server refused a client's handshake, so a client can choose a screen or an action instead of matching reason text. A code is stable across releases; the reason beside it is for people.
+type RejectCode uint8
+
+const (
+	// RejectUnspecified is a refusal with no particular cause.
+	RejectUnspecified RejectCode = iota
+	// RejectServerFull reports Auth.MaxPeers sessions already held.
+	RejectServerFull
+	// RejectMaintenance reports a server that is up but not taking new matches, such as during a deploy.
+	RejectMaintenance
+	// RejectUpdateRequired reports a client build below Auth.MinClientVersion or without a parsable version.
+	RejectUpdateRequired
+	// RejectBanned reports a client the server refuses by identity.
+	RejectBanned
+	// RejectInvalidToken reports a credential Auth.VerifyHello or Auth.Verify refused.
+	RejectInvalidToken
+	// RejectHandshakeVersion reports a client speaking another handshake version; the client should update.
+	RejectHandshakeVersion
+)
+
+// String returns the code's name.
+func (c RejectCode) String() string {
+	switch c {
+	case RejectServerFull:
+		return "server full"
+	case RejectMaintenance:
+		return "maintenance"
+	case RejectUpdateRequired:
+		return "update required"
+	case RejectBanned:
+		return "banned"
+	case RejectInvalidToken:
+		return "invalid token"
+	case RejectHandshakeVersion:
+		return "handshake version"
+	case RejectUnspecified:
+		return "unspecified"
+	default:
+		return "unknown"
+	}
+}
+
+// Hello is the client's handshake as Auth.VerifyHello sees it: the ID the server is about to assign, the credential it presented and the build string it reported.
+type Hello struct {
+	Peer          PeerID
+	Token         []byte
+	ClientVersion string
+}
+
 type hello struct {
-	nonce        [hsNonceSize]byte
-	resumePeer   PeerID
-	resumeSecret [hsSecretSize]byte
-	token        []byte
+	nonce         [hsNonceSize]byte
+	resumePeer    PeerID
+	resumeSecret  [hsSecretSize]byte
+	token         []byte
+	clientVersion string
 }
 
 type welcome struct {
@@ -222,14 +303,21 @@ type welcome struct {
 
 // encodeHello writes h, zero-padded to at least minSize bytes. UDP pads its hello so no reply is larger than the request that caused it.
 func encodeHello(h hello, minSize int) []byte {
-	n := max(hsHelloHeader+len(h.token), minSize)
+	cv := h.clientVersion
+	if len(cv) > hsMaxClientVersion {
+		cv = cv[:hsMaxClientVersion]
+	}
+	n := max(hsHelloHeader+len(h.token)+1+len(cv), minSize)
 	b := make([]byte, n)
 	b[0], b[1] = hsHello, hsVersion
 	copy(b[2:18], h.nonce[:])
 	binary.BigEndian.PutUint32(b[18:22], uint32(h.resumePeer))
 	copy(b[22:38], h.resumeSecret[:])
 	binary.BigEndian.PutUint16(b[38:40], uint16(len(h.token)))
-	copy(b[40:], h.token)
+	copy(b[40:40+len(h.token)], h.token)
+	off := hsHelloHeader + len(h.token)
+	b[off] = byte(len(cv))
+	copy(b[off+1:], cv)
 	return b
 }
 
@@ -245,16 +333,22 @@ func decodeHello(b []byte) (hello, error) {
 	if b[1] != hsVersion {
 		return h, errHandshakeVersion
 	}
-	if len(b) < hsHelloHeader {
+	if len(b) < hsHelloHeader+1 {
 		return h, ErrInvalidPacket
 	}
 	h.resumePeer = PeerID(binary.BigEndian.Uint32(b[18:22]))
 	copy(h.resumeSecret[:], b[22:38])
 	n := int(binary.BigEndian.Uint16(b[38:40]))
-	if n > MaxTokenSize || hsHelloHeader+n > len(b) {
+	if n > MaxTokenSize || hsHelloHeader+n+1 > len(b) {
 		return h, ErrInvalidPacket
 	}
 	h.token = slices.Clone(b[hsHelloHeader : hsHelloHeader+n])
+	off := hsHelloHeader + n
+	cvLen := int(b[off])
+	if off+1+cvLen > len(b) || cvLen > hsMaxClientVersion {
+		return h, ErrInvalidPacket
+	}
+	h.clientVersion = string(b[off+1 : off+1+cvLen])
 	return h, nil
 }
 
@@ -272,8 +366,8 @@ func encodeWelcome(w welcome) []byte {
 	return b
 }
 
-// encodeReject writes a rejection no longer than limit bytes (when limit > 0), truncating the reason to fit.
-func encodeReject(nonce [hsNonceSize]byte, reason string, limit int) []byte {
+// encodeReject writes a version-2 rejection no longer than limit bytes (when limit > 0), truncating the reason to fit.
+func encodeReject(nonce [hsNonceSize]byte, code RejectCode, reason string, retryAfter time.Duration, limit int) []byte {
 	if len(reason) > hsMaxReason {
 		reason = reason[:hsMaxReason]
 	}
@@ -283,21 +377,51 @@ func encodeReject(nonce [hsNonceSize]byte, reason string, limit int) []byte {
 	b := make([]byte, hsRejectHeader+len(reason))
 	b[0], b[1] = hsReject, hsVersion
 	copy(b[2:18], nonce[:])
+	b[18] = byte(code)
+	binary.BigEndian.PutUint32(b[19:23], uint32(retryAfterSeconds(retryAfter)))
+	binary.BigEndian.PutUint16(b[23:25], uint16(len(reason)))
+	copy(b[25:], reason)
+	return b
+}
+
+// encodeRejectV1 writes the old rejection a version-1 client can read: no code and no retry hint, so the text has to say what to do.
+func encodeRejectV1(nonce [hsNonceSize]byte, reason string, limit int) []byte {
+	if len(reason) > hsMaxReason {
+		reason = reason[:hsMaxReason]
+	}
+	if limit > 0 && hsRejectV1Header+len(reason) > limit {
+		reason = reason[:max(0, limit-hsRejectV1Header)]
+	}
+	b := make([]byte, hsRejectV1Header+len(reason))
+	b[0], b[1] = hsReject, 1
+	copy(b[2:18], nonce[:])
 	binary.BigEndian.PutUint16(b[18:20], uint16(len(reason)))
 	copy(b[20:], reason)
 	return b
 }
 
-// decodeServerHandshake parses a welcome or a rejection. A rejection returns a *RejectError.
+// retryAfterSeconds rounds a retry hint up to whole seconds, the unit the wire carries.
+func retryAfterSeconds(d time.Duration) int64 {
+	if d <= 0 {
+		return 0
+	}
+	secs := int64(d / time.Second)
+	if d%time.Second != 0 {
+		secs++
+	}
+	return min(secs, math.MaxUint32)
+}
+
+// decodeServerHandshake parses a welcome or a rejection. A rejection returns a *RejectError; a version-1 rejection is readable and reports RejectHandshakeVersion, since a version-1 server can only be refusing an unsupported handshake.
 func decodeServerHandshake(b []byte) (welcome, error) {
 	var w welcome
-	if len(b) < 2+hsNonceSize || b[1] != hsVersion {
+	if len(b) < 2+hsNonceSize {
 		return w, ErrInvalidPacket
 	}
 	copy(w.nonce[:], b[2:18])
 	switch b[0] {
 	case hsWelcome:
-		if len(b) != hsWelcomeSize || b[26] > 1 {
+		if b[1] != hsVersion || len(b) != hsWelcomeSize || b[26] > 1 {
 			return w, ErrInvalidPacket
 		}
 		w.peer = PeerID(binary.BigEndian.Uint32(b[18:22]))
@@ -310,14 +434,31 @@ func decodeServerHandshake(b []byte) (welcome, error) {
 		copy(w.key[:], b[43:75])
 		return w, nil
 	case hsReject:
-		if len(b) < hsRejectHeader {
-			return w, ErrInvalidPacket
+		switch b[1] {
+		case hsVersion:
+			if len(b) < hsRejectHeader {
+				return w, ErrInvalidPacket
+			}
+			n := int(binary.BigEndian.Uint16(b[23:25]))
+			if n > hsMaxReason || hsRejectHeader+n != len(b) || b[18] > byte(RejectHandshakeVersion) {
+				return w, ErrInvalidPacket
+			}
+			return w, &RejectError{
+				Code:       RejectCode(b[18]),
+				Reason:     string(b[25:]),
+				RetryAfter: time.Duration(binary.BigEndian.Uint32(b[19:23])) * time.Second,
+			}
+		case 1:
+			if len(b) < hsRejectV1Header {
+				return w, ErrInvalidPacket
+			}
+			n := int(binary.BigEndian.Uint16(b[18:20]))
+			if n > hsMaxReason || hsRejectV1Header+n != len(b) {
+				return w, ErrInvalidPacket
+			}
+			return w, &RejectError{Code: RejectHandshakeVersion, Reason: string(b[20:])}
 		}
-		n := int(binary.BigEndian.Uint16(b[18:20]))
-		if n > hsMaxReason || hsRejectHeader+n != len(b) {
-			return w, ErrInvalidPacket
-		}
-		return w, &RejectError{Reason: string(b[20:])}
+		return w, ErrInvalidPacket
 	default:
 		return w, ErrInvalidPacket
 	}
@@ -332,12 +473,12 @@ func acceptServerHandshake(b []byte, nonce [hsNonceSize]byte) (welcome, error) {
 	return w, err
 }
 
-// newHello builds a client hello for token, resuming the session in res when it has one.
-func newHello(token []byte, res resumeState) (hello, error) {
+// newHello builds a client hello for token and clientVersion, resuming the session in res when it has one.
+func newHello(token []byte, res resumeState, clientVersion string) (hello, error) {
 	if len(token) > MaxTokenSize {
 		return hello{}, ErrTokenTooLarge
 	}
-	h := hello{token: token, resumePeer: res.peer, resumeSecret: res.secret}
+	h := hello{token: token, resumePeer: res.peer, resumeSecret: res.secret, clientVersion: clientVersion}
 	_, _ = rand.Read(h.nonce[:]) // crypto/rand.Read never fails since Go 1.24
 	return h, nil
 }
@@ -564,17 +705,67 @@ func (t *sessionTable) welcomeFor(s *session, nonce [hsNonceSize]byte, resumed b
 	return welcome{nonce: nonce, peer: s.id, server: t.serverID, resumed: resumed, secret: s.secret}
 }
 
-// verify runs Auth.Verify and turns its error into a reason for the client.
-func (t *sessionTable) verify(id PeerID, token []byte) (string, bool) {
-	if t.auth.Verify == nil {
-		return "", true
-	}
-	if err := t.auth.Verify(id, token); err != nil {
-		reason := err.Error()
-		if reason == "" {
-			reason = "rejected"
+// verify runs the build gate, then Auth.VerifyHello or Auth.Verify, and reports the code and reason a rejection carries.
+func (t *sessionTable) verify(id PeerID, h hello) (RejectCode, string, time.Duration, bool) {
+	if min := strings.TrimSpace(t.auth.MinClientVersion); min != "" {
+		if minV, ok := parseClientVersion(min); !ok {
+			// A server misconfiguration should not lock every client out; the gate stays off.
+		} else if got, ok := parseClientVersion(h.clientVersion); !ok || lessVersion(got, minV) {
+			return RejectUpdateRequired, reasonUpdateRequired + ": server needs client " + min, 0, false
 		}
-		return reason, false
 	}
-	return "", true
+	var err error
+	switch {
+	case t.auth.VerifyHello != nil:
+		err = t.auth.VerifyHello(Hello{Peer: id, Token: h.token, ClientVersion: h.clientVersion})
+	case t.auth.Verify != nil:
+		err = t.auth.Verify(id, h.token)
+	default:
+		return RejectUnspecified, "", 0, true
+	}
+	if err == nil {
+		return RejectUnspecified, "", 0, true
+	}
+	code := RejectInvalidToken
+	reason := err.Error()
+	var retryAfter time.Duration
+	var rejected *RejectError
+	if errors.As(err, &rejected) {
+		code = rejected.Code
+		retryAfter = rejected.RetryAfter
+		if rejected.Reason != "" {
+			reason = rejected.Reason
+		}
+	}
+	if reason == "" {
+		reason = code.String()
+	}
+	return code, truncateReason(reason, hsMaxReason), retryAfter, false
+}
+
+// parseClientVersion reads a dotted numeric build version such as "1.4.0" into up to three numbers.
+func parseClientVersion(v string) ([3]int, bool) {
+	var out [3]int
+	parts := strings.Split(strings.TrimSpace(v), ".")
+	if len(parts) > 3 {
+		return out, false
+	}
+	for i, part := range parts {
+		n, err := strconv.Atoi(part)
+		if err != nil || n < 0 {
+			return out, false
+		}
+		out[i] = n
+	}
+	return out, true
+}
+
+// lessVersion reports whether a is older than b, comparing the major, minor and patch numbers in order.
+func lessVersion(a, b [3]int) bool {
+	for i := range a {
+		if a[i] != b[i] {
+			return a[i] < b[i]
+		}
+	}
+	return false
 }

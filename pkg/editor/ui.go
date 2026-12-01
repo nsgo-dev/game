@@ -507,7 +507,7 @@ func assetsWorkspaceRow(cx *core.Scope, ed *Editor, rev *core.Signal[uint64]) []
 				}
 			},
 			StyleFunc: func() core.Style {
-				base := core.Style{Direction: core.Row, FlexShrink: 0}
+				base := core.Style{Direction: core.Row, FlexShrink: core.NoShrink}
 				if ed.focus.ctrl == nil {
 					return base
 				}
@@ -546,7 +546,7 @@ func assetsWorkspaceRow(cx *core.Scope, ed *Editor, rev *core.Signal[uint64]) []
 					StyleFunc: func() core.Style {
 						base := core.Style{
 							Height:     core.Pt(290),
-							FlexShrink: 0,
+							FlexShrink: core.NoShrink,
 							Overflow:   core.Hidden,
 						}
 						if ed.focus.ctrl == nil {
@@ -605,7 +605,7 @@ func assetsWorkspaceRow(cx *core.Scope, ed *Editor, rev *core.Signal[uint64]) []
 				}
 			},
 			StyleFunc: func() core.Style {
-				base := core.Style{Direction: core.Row, FlexShrink: 0}
+				base := core.Style{Direction: core.Row, FlexShrink: core.NoShrink}
 				if ed.focus.ctrl == nil {
 					return base
 				}
@@ -643,7 +643,7 @@ func playReplayBannerView(ed *Editor, rev *core.Signal[uint64]) core.Node {
 					Direction:   core.Row,
 					AlignItems:  core.AlignCenter,
 					Height:      core.Pt(32),
-					FlexShrink:  0,
+					FlexShrink:  core.NoShrink,
 					Padding:     core.Symmetric(0, 12),
 					Gap:         10,
 					Background:  spec.Panel,

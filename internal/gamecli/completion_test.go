@@ -247,28 +247,27 @@ func checkCompletions(t *testing.T, shell, out string, cases []completionCase) {
 	}
 }
 
-// zshCapture drives an interactive zsh in a pseudo-terminal for each line it is given, presses Tab and prints the matches the completion system adds, under a "## line" header, finding each match by the byte \x01 it is printed after, which the echo of what was typed does not hold. It loads the script either from $fpath (mode fpath, followed by directories to put after it on $fpath), the way a saved _game file is found, or with source after compinit, as `source <(game completion zsh)` does. What it types into the terminal is indented with spaces, since a tab there would complete.
+// zshCapture drives one interactive zsh in a pseudo-terminal through every line it is given: it types the line, presses Tab and prints the matches the completion system adds, under a "## line" header, finding each match by the byte \x01 it is printed after, which the echo of what was typed does not hold. Tab is bound to a widget that runs complete-word, which prints a NUL byte before and after the matches, and then empties the command line for the next; listing and menu completion are off, so nothing else is drawn. The shell loads the script either from $fpath (mode fpath, followed by directories to put after it on $fpath), the way a saved _game file is found, or with source after compinit, as `source <(game completion zsh)` does. Its setup is written to a file next to the dump and sourced, and the lines are typed only after the setup prints \x02: a terminal holds about a kilobyte of input that has not been read, and a longer typeahead stalls the shell.
+//
+// One shell serves every line because starting an interactive shell and running compinit for each of the 64 lines made each mode take from 5 seconds to past runShell's one-minute limit on a loaded Mac (4 of 100 runs failed), most of it spent starting shells.
 const zshCapture = `
 zmodload zsh/zpty || exit 3
 script=$1 mode=$2 dump=$3
 shift 3
-for line in "$@"; do
-	zpty z zsh -f -i
-	zpty -w z 'PROMPT= RPROMPT= ; unsetopt zle_bracketed_paste 2>/dev/null; bindkey "^I" complete-word'
-	# Scan fpath once per setup. Each query still gets a clean interactive shell.
-	if [[ -f $dump ]]; then
-		init="compinit -C -d ${(q)dump}"
-	else
-		init="compinit -u -d ${(q)dump}"
-	fi
+setup=${dump:h}/capture-setup.zsh
+{
+	print -r -- 'PROMPT= RPROMPT='
+	print -r -- 'unsetopt zle_bracketed_paste auto_list auto_menu list_beep beep 2>/dev/null'
 	if [[ $mode == fpath* ]]; then
-		zpty -w z "fpath=(${script:h} \$fpath ${mode#fpath}); autoload -Uz compinit; $init"
+		print -r -- "fpath=(${(q)script:h} \$fpath ${mode#fpath}); autoload -Uz compinit; compinit -u -d ${(q)dump}"
 	else
-		zpty -w z "autoload -Uz compinit; $init; source $script"
+		print -r -- "autoload -Uz compinit; compinit -u -d ${(q)dump}; source ${(q)script}"
 	fi
-	zpty -w z 'zstyle ":completion:*" list-grouped false; zstyle ":completion:*" insert-tab false'
-	zpty -w z '__capture_null() { print -rn -- $'"'"'\0'"'"' }; compprefuncs=(__capture_null); comppostfuncs=(__capture_null exit)'
-	zpty -w z '
+	print -r -- 'zstyle ":completion:*" list-grouped false; zstyle ":completion:*" insert-tab false'
+	print -r -- '__capture_null() { print -rn -- $'"'"'\0'"'"' }'
+	print -r -- '__capture_complete() { compprefuncs=(__capture_null); comppostfuncs=(__capture_null); zle complete-word; BUFFER= }'
+	print -r -- 'zle -N __capture_complete; bindkey -e; bindkey "^I" __capture_complete'
+	print -r -- '
 compadd() {
   if [[ ${@[1,(i)(-|--)]} == *-(O|A|D)\ * ]]; then
     builtin compadd "$@"
@@ -285,9 +284,14 @@ compadd() {
   done
   builtin compadd "$@"
 }'
+	print -r -- 'print -rn -- $'"'"'\2'"'"
+} > $setup
+zpty z zsh -f -i
+zpty -w z "source ${(q)setup}"
+zpty -r z chunk '*'$'\2'
+for line in "$@"; do
 	zpty -w -n z "$line"$'\t'
 	zpty -r z chunk '*'$'\0''*'$'\0'
-	zpty -d z
 	print -r -- "## $line"
 	for l in ${(f)chunk//$'\r'/}; do
 		if [[ $l == *$'\1'* ]]; then
@@ -295,6 +299,7 @@ compadd() {
 		fi
 	done
 done
+zpty -d z
 `
 
 func TestZshCompletion(t *testing.T) {

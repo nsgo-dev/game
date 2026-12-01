@@ -30,7 +30,7 @@ func listenWSKeepAlive(t *testing.T, auth Auth, ka wsKeepAlive) *WebSocketServer
 // #546: a client whose network vanished without a FIN or RST never sends another byte. The server had no keepalive, so it kept that session, and its ID, forever.
 func TestWebSocketServerDropsASilentClient(t *testing.T) {
 	srv := listenWSKeepAlive(t, Auth{}, wsKeepAlive{ping: 20 * time.Millisecond, idle: 150 * time.Millisecond})
-	h, _ := newHello([]byte("token"), resumeState{})
+	h, _ := newHello([]byte("token"), resumeState{}, "")
 	_, _, w, err := rawWSHello(t, srv, h)
 	if err != nil {
 		t.Fatalf("handshake: %v", err)
@@ -49,7 +49,7 @@ func TestWebSocketServerDropsASilentClient(t *testing.T) {
 
 func TestWebSocketServerKeepsAClientThatAnswersPings(t *testing.T) {
 	srv := listenWSKeepAlive(t, Auth{}, wsKeepAlive{ping: 25 * time.Millisecond, idle: 500 * time.Millisecond})
-	h, _ := newHello([]byte("token"), resumeState{})
+	h, _ := newHello([]byte("token"), resumeState{}, "")
 	conn, br, w, err := rawWSHello(t, srv, h)
 	if err != nil {
 		t.Fatalf("handshake: %v", err)
@@ -149,7 +149,7 @@ func fakeWSServer(t *testing.T, answer int) (string, <-chan struct{}) {
 // #546: the native client had no read deadline either, so a server that vanished left it ConnOpen forever.
 func TestWebSocketClientDetectsASilentServer(t *testing.T) {
 	url := silentWSServer(t)
-	wt, err := dialWebSocket(url, []byte("token"), wsKeepAlive{ping: 20 * time.Millisecond, idle: 150 * time.Millisecond}, resumeState{})
+	wt, err := dialWebSocket(url, DialOptions{Token: []byte("token")}, wsKeepAlive{ping: 20 * time.Millisecond, idle: 150 * time.Millisecond}, resumeState{})
 	if err != nil {
 		t.Fatalf("dial: %v", err)
 	}
@@ -165,7 +165,7 @@ func TestWebSocketClientDetectsASilentServer(t *testing.T) {
 
 func TestWebSocketClientStaysOpenWhileTheServerAnswersPings(t *testing.T) {
 	url, pinged := fakeWSServer(t, 30)
-	wt, err := dialWebSocket(url, []byte("token"), wsKeepAlive{ping: 25 * time.Millisecond, idle: 400 * time.Millisecond}, resumeState{})
+	wt, err := dialWebSocket(url, DialOptions{Token: []byte("token")}, wsKeepAlive{ping: 25 * time.Millisecond, idle: 400 * time.Millisecond}, resumeState{})
 	if err != nil {
 		t.Fatalf("dial: %v", err)
 	}
@@ -233,7 +233,7 @@ func TestWebSocketServerRefusesAnOversizedHello(t *testing.T) {
 // #546 review: the idle deadline was set once per frame, so a large frame that took longer than the idle timeout to arrive dropped the connection mid-frame even though its bytes kept coming.
 func TestWebSocketServerReadsAFrameThatArrivesSlowlyButSteadily(t *testing.T) {
 	srv := listenWSKeepAlive(t, Auth{}, wsKeepAlive{ping: 20 * time.Millisecond, idle: 150 * time.Millisecond})
-	h, _ := newHello([]byte("token"), resumeState{})
+	h, _ := newHello([]byte("token"), resumeState{}, "")
 	conn, br, w, err := rawWSHello(t, srv, h)
 	if err != nil {
 		t.Fatalf("handshake: %v", err)
@@ -285,7 +285,7 @@ func TestWebSocketServerCloseBreaksABlockedSend(t *testing.T) {
 	}
 	var clients []PeerID
 	for range 2 {
-		h, _ := newHello([]byte("token"), resumeState{})
+		h, _ := newHello([]byte("token"), resumeState{}, "")
 		if _, _, w, err := rawWSHello(t, srv, h); err != nil {
 			t.Fatalf("handshake: %v", err)
 		} else {
@@ -399,7 +399,7 @@ func TestReadWSFrameControlFrameChecks(t *testing.T) {
 	// End-to-end check on WebSocketServer: a 125-byte ping gets a matching pong,
 	// and a fragmented ping closes the connection.
 	srv := listenWSKeepAlive(t, Auth{}, wsKeepAlive{ping: time.Minute, idle: 5 * time.Second})
-	h, _ := newHello([]byte("token"), resumeState{})
+	h, _ := newHello([]byte("token"), resumeState{}, "")
 	conn, br, w, err := rawWSHello(t, srv, h)
 	if err != nil {
 		t.Fatalf("handshake: %v", err)

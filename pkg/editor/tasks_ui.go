@@ -76,7 +76,7 @@ func tasksStatusIndicatorView(cx *core.Scope, ed *Editor, rev *core.Signal[uint6
 							Height:       core.Pt(6),
 							CornerRadius: 3,
 							Background:   dotColor,
-							FlexShrink:   0,
+							FlexShrink:   core.NoShrink,
 						},
 					},
 					core.Text{
@@ -120,7 +120,7 @@ func tasksStatusIndicatorView(cx *core.Scope, ed *Editor, rev *core.Signal[uint6
 			Padding:      core.Symmetric(0, 8),
 			CornerRadius: 6,
 			BorderWidth:  1,
-			FlexShrink:   0,
+			FlexShrink:   core.NoShrink,
 		},
 		StyleFunc: func() core.Style {
 			_ = rev.Get()
@@ -220,7 +220,7 @@ func TasksPanelView(cx *core.Scope, ed *Editor, rev *core.Signal[uint64]) core.N
 				Direction:   core.Row,
 				AlignItems:  core.AlignCenter,
 				Height:      core.Pt(44),
-				FlexShrink:  0,
+				FlexShrink:  core.NoShrink,
 				Padding:     core.Edges{Left: 16, Right: 8},
 				Gap:         8,
 				Borders:     core.Edges{Bottom: 1},
@@ -443,7 +443,7 @@ func TasksPanelView(cx *core.Scope, ed *Editor, rev *core.Signal[uint64]) core.N
 		listSection := core.View{
 			TestID: "tasks-list-section",
 			Style: core.Style{
-				FlexShrink:  0,
+				FlexShrink:  core.NoShrink,
 				Borders:     core.Edges{Bottom: 1},
 				BorderColor: p.Line,
 			},
@@ -527,7 +527,7 @@ func TasksPanelView(cx *core.Scope, ed *Editor, rev *core.Signal[uint64]) core.N
 		composer := core.View{
 			TestID: "tasks-composer",
 			Style: core.Style{
-				FlexShrink:  0,
+				FlexShrink:  core.NoShrink,
 				Padding:     core.All(12),
 				Gap:         8,
 				Borders:     core.Edges{Top: 1},
@@ -651,7 +651,7 @@ func TasksPanelView(cx *core.Scope, ed *Editor, rev *core.Signal[uint64]) core.N
 			Label:  ed.T("tasks.panelTitle"),
 			Style: dockedStyle(cx, core.Style{
 				Width:       core.Pt(368),
-				FlexShrink:  0,
+				FlexShrink:  core.NoShrink,
 				Background:  p.Panel,
 				Borders:     core.Edges{Left: 1},
 				BorderColor: p.Line,
@@ -680,7 +680,7 @@ func taskCountChip(dotColor, textColor core.Color, label string) core.Node {
 					Height:       core.Pt(6),
 					CornerRadius: 3,
 					Background:   dotColor,
-					FlexShrink:   0,
+					FlexShrink:   core.NoShrink,
 				},
 			},
 			core.Text{
@@ -736,7 +736,7 @@ func taskRowView(ed *Editor, p theme.Palette, t AgentTask, focused bool) core.No
 			Style: core.Style{
 				Width:          core.Pt(28),
 				Height:         core.Pt(28),
-				FlexShrink:     0,
+				FlexShrink:     core.NoShrink,
 				CornerRadius:   6,
 				AlignItems:     core.AlignCenter,
 				JustifyContent: core.JustifyCenter,
@@ -808,7 +808,7 @@ func taskRowView(ed *Editor, p theme.Palette, t AgentTask, focused bool) core.No
 				FontFamily: core.FontMonospace,
 				FontSize:   11,
 				Color:      p.TextFaint,
-				FlexShrink: 0,
+				FlexShrink: core.NoShrink,
 			},
 		})
 	}
@@ -874,7 +874,7 @@ func taskRowActionButton(testID, label string, bg, border, fg core.Color, p them
 	st := core.Style{
 		Height:         core.Pt(28),
 		Padding:        core.Symmetric(0, 12),
-		FlexShrink:     0,
+		FlexShrink:     core.NoShrink,
 		CornerRadius:   8,
 		Background:     bg,
 		AlignItems:     core.AlignCenter,
@@ -907,7 +907,7 @@ func taskRowActionButton(testID, label string, bg, border, fg core.Color, p them
 
 func taskStateIcon(p theme.Palette, t AgentTask) core.Node {
 	return core.Canvas{
-		Style: core.Style{Width: core.Pt(16), Height: core.Pt(16), FlexShrink: 0},
+		Style: core.Style{Width: core.Pt(16), Height: core.Pt(16), FlexShrink: core.NoShrink},
 		Draw: func(d *core.Drawing, _ core.Size) {
 			d.SetLineCap(core.CapRound).SetLineJoin(core.JoinRound)
 			switch {
@@ -959,7 +959,7 @@ func taskDetailView(ed *Editor, p theme.Palette, focused AgentTask, hasFocused b
 			Width:          core.Pt(16),
 			Height:         core.Pt(16),
 			CornerRadius:   8,
-			FlexShrink:     0,
+			FlexShrink:     core.NoShrink,
 			AlignItems:     core.AlignCenter,
 			JustifyContent: core.JustifyCenter,
 		}
@@ -1018,7 +1018,7 @@ func taskDetailView(ed *Editor, p theme.Palette, focused AgentTask, hasFocused b
 			textColor = p.TextMuted
 		}
 		icon := core.Canvas{
-			Style: core.Style{Width: core.Pt(14), Height: core.Pt(14), FlexShrink: 0},
+			Style: core.Style{Width: core.Pt(14), Height: core.Pt(14), FlexShrink: core.NoShrink},
 			Draw: func(d *core.Drawing, _ core.Size) {
 				d.SetLineCap(core.CapRound).SetLineJoin(core.JoinRound)
 				switch {
@@ -1221,7 +1221,7 @@ func viewportTaskLegendOverlay(cx *core.Scope, ed *Editor, rev *core.Signal[uint
 									CornerRadius: 2,
 									BorderWidth:  1.5,
 									BorderColor:  col,
-									FlexShrink:   0,
+									FlexShrink:   core.NoShrink,
 								},
 							},
 							core.Text{

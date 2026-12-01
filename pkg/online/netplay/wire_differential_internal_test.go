@@ -74,15 +74,16 @@ func FuzzWireHandshake(f *testing.F) {
 		}
 
 		// Hello (unpadded exact bytes match; padded hello decodes identically).
-		h := hello{nonce: nonce, resumePeer: PeerID(resumePeer), resumeSecret: secret, token: token}
+		h := hello{nonce: nonce, resumePeer: PeerID(resumePeer), resumeSecret: secret, token: token, clientVersion: "1.2.3"}
 		wantHello := encodeHello(h, 0)
 		genHelloMsg := wire.HandshakeMessage{
 			Tag: wire.HandshakeMessageTagHello,
 			Hello: wire.HandshakeHello{
-				Nonce:        nonce,
-				ResumePeer:   resumePeer,
-				ResumeSecret: secret,
-				Token:        token,
+				Nonce:         nonce,
+				ResumePeer:    resumePeer,
+				ResumeSecret:  secret,
+				Token:         token,
+				ClientVersion: "1.2.3",
 			},
 		}
 		gotHello := wire.AppendHandshakeMessage(nil, &genHelloMsg)
@@ -101,7 +102,8 @@ func FuzzWireHandshake(f *testing.F) {
 			decMsg.Hello.Nonce != handH.nonce ||
 			PeerID(decMsg.Hello.ResumePeer) != handH.resumePeer ||
 			decMsg.Hello.ResumeSecret != handH.resumeSecret ||
-			!bytes.Equal(decMsg.Hello.Token, handH.token) {
+			!bytes.Equal(decMsg.Hello.Token, handH.token) ||
+			decMsg.Hello.ClientVersion != handH.clientVersion {
 			t.Fatalf("Hello decode mismatch: got %+v, want %+v", decMsg.Hello, handH)
 		}
 
@@ -148,11 +150,12 @@ func FuzzWireHandshake(f *testing.F) {
 		}
 
 		// Reject.
-		wantReject := encodeReject(nonce, reason, 0)
+		wantReject := encodeReject(nonce, RejectInvalidToken, reason, 0, 0)
 		genRejectMsg := wire.HandshakeMessage{
 			Tag: wire.HandshakeMessageTagReject,
 			Reject: wire.HandshakeReject{
 				Nonce:  nonce,
+				Code:   uint8(RejectInvalidToken),
 				Reason: reason,
 			},
 		}
@@ -166,7 +169,7 @@ func FuzzWireHandshake(f *testing.F) {
 			t.Fatalf("Reject decode error: %v n=%d/%d", genRErr, n, len(wantReject))
 		}
 		re, ok := handRErr.(*RejectError)
-		if !ok || decMsg.Tag != wire.HandshakeMessageTagReject || decMsg.Reject.Reason != re.Reason || decMsg.Reject.Nonce != nonce {
+		if !ok || decMsg.Tag != wire.HandshakeMessageTagReject || decMsg.Reject.Reason != re.Reason || decMsg.Reject.Nonce != nonce || RejectCode(decMsg.Reject.Code) != re.Code {
 			t.Fatalf("Reject decode mismatch: hand=%v gen=%+v", handRErr, decMsg.Reject)
 		}
 	})

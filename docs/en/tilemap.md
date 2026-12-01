@@ -380,4 +380,4 @@ The collision object group authored on each tile in Tiled's collision editor (`.
 
 [tileshape](tileshape.md) builds on both: its `View` is also a `physics.TileGrid`, derives slopes from tile shapes, merges solid cells and partial tile shapes into `Boxes`, `StaticShapes`, `Outline`, and light occluders, and rebuilds only around each change.
 
-Plain orthogonal, projected and chunked layers can opt into `Tilemap.SetAtlasBatching(true)` to collect compatible tiles into `DrawAtlas` runs. The default keeps legacy operation ordering. Tinted, flipped and animated tiles flush around incompatible runs.
+Plain orthogonal, projected and chunked layers can opt into `Tilemap.SetAtlasBatching(true)` to collect compatible tiles from the same tileset image into `DrawAtlas` runs. The default keeps legacy operation ordering. Tinted and flipped tiles flush around incompatible runs; animated tiles batch using their current frame rectangles.

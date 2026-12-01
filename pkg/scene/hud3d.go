@@ -297,7 +297,7 @@ func (h *HUD3D) Layer(cx *core.Scope) core.Node {
 	innerStyle.PaddingEnv = core.EnvEdges{}
 	innerStyle.ZIndex = 0
 	innerStyle.FlexGrow = 1
-	innerStyle.FlexShrink = 1
+	innerStyle.FlexShrink = core.Shrink(1)
 	innerStyle.PointerEvents = core.PointerEventsBoxNone
 	if innerStyle.Direction == 0 {
 		innerStyle.Direction = core.Column
@@ -396,7 +396,7 @@ func (h *HUD3D) Wrap(cx *core.Scope, view3D core.Node) core.Node {
 		Style: core.Style{
 			Position:   core.Relative,
 			FlexGrow:   1,
-			FlexShrink: 1,
+			FlexShrink: core.Shrink(1),
 		},
 		Children: children,
 	}

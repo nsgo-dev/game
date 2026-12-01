@@ -134,7 +134,7 @@ func (s *Server) readPrivacyContext(ctx context.Context, onEditor bool) (editor.
 	}
 	var err error
 	if onEditor {
-		err = s.asAgent(read)
+		err = s.asAgent(ctx, read)
 	} else {
 		err = s.Editor(ctx, read)
 	}

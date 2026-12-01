@@ -417,6 +417,7 @@ func toYAMLHandshakeMessage(m wire.HandshakeMessage) yaml.Node {
 				"resumePeer", yamlUint(uint64(m.Hello.ResumePeer)),
 				"resumeSecret", yamlHex(m.Hello.ResumeSecret[:]),
 				"token", yamlHex(m.Hello.Token),
+				"clientVersion", yamlStr(m.Hello.ClientVersion),
 			)),
 		)
 	case wire.HandshakeMessageTagWelcome:
@@ -436,6 +437,8 @@ func toYAMLHandshakeMessage(m wire.HandshakeMessage) yaml.Node {
 			"tag", yamlUint(uint64(m.Tag)),
 			"reject", nodePtr(yamlMap(
 				"nonce", yamlHex(m.Reject.Nonce[:]),
+				"code", yamlUint(uint64(m.Reject.Code)),
+				"retryAfterSeconds", yamlUint(uint64(m.Reject.RetryAfterSeconds)),
 				"reason", yamlStr(m.Reject.Reason),
 			)),
 		)
@@ -452,6 +455,7 @@ func fromYAMLHandshakeMessage(t *testing.T, n *yaml.Node) wire.HandshakeMessage 
 		m.Hello.ResumePeer = uint32(h.u64(t, "resumePeer"))
 		copy(m.Hello.ResumeSecret[:], h.hexBytes(t, "resumeSecret"))
 		m.Hello.Token = h.hexBytes(t, "token")
+		m.Hello.ClientVersion = h.strVal(t, "clientVersion")
 	case wire.HandshakeMessageTagWelcome:
 		w := f.obj(t, "welcome")
 		copy(m.Welcome.Nonce[:], w.hexBytes(t, "nonce"))
@@ -463,6 +467,8 @@ func fromYAMLHandshakeMessage(t *testing.T, n *yaml.Node) wire.HandshakeMessage 
 	case wire.HandshakeMessageTagReject:
 		r := f.obj(t, "reject")
 		copy(m.Reject.Nonce[:], r.hexBytes(t, "nonce"))
+		m.Reject.Code = uint8(r.u64(t, "code"))
+		m.Reject.RetryAfterSeconds = uint32(r.u64(t, "retryAfterSeconds"))
 		m.Reject.Reason = r.strVal(t, "reason")
 	}
 	return m
@@ -1515,6 +1521,7 @@ func generateAllGoldenVectors(t *testing.T) {
 	hsHelloMax.Hello.ResumePeer = 0xdeadbeef
 	copy(hsHelloMax.Hello.ResumeSecret[:], randBytes(16))
 	hsHelloMax.Hello.Token = bytes.Repeat([]byte{0xa5}, 4096)
+	hsHelloMax.Hello.ClientVersion = "1.4.2"
 
 	var hsWelcome wire.HandshakeMessage
 	hsWelcome.Tag = wire.HandshakeMessageTagWelcome
@@ -1531,6 +1538,8 @@ func generateAllGoldenVectors(t *testing.T) {
 	hsRejectMax.Tag = wire.HandshakeMessageTagReject
 	copy(hsRejectMax.Reject.Nonce[:], randBytes(16))
 	hsRejectMax.Reject.Reason = strings.Repeat("服务器已满!", 16) // 16 * 16 = 256 UTF-8 bytes
+	hsRejectMax.Reject.Code = uint8(2)                       // maintenance
+	hsRejectMax.Reject.RetryAfterSeconds = 90
 
 	hsVec.Vectors = append(hsVec.Vectors,
 		makeVector(t, codecs, "hello_empty_token", "HandshakeMessage", toYAMLHandshakeMessage(hsHelloEmpty)),
@@ -1540,13 +1549,12 @@ func generateAllGoldenVectors(t *testing.T) {
 		makeVector(t, codecs, "reject_max_256_utf8", "HandshakeMessage", toYAMLHandshakeMessage(hsRejectMax)),
 	)
 	badVer := wire.AppendHandshakeMessage(nil, &hsHelloEmpty)
-	badVer[1] = 2
+	badVer[1] = 3
 	badBool := wire.AppendHandshakeMessage(nil, &hsWelcome)
 	badBool[1+1+16+4+4] = 2
 	tooLongToken := wire.AppendHandshakeMessage(nil, &hsHelloMax)
-	tooLongToken[len(tooLongToken)-4096-2] = 0x10
-	tooLongToken[len(tooLongToken)-4096-1] = 0x01 // 4097 > 4096
-	tooLongToken = append(tooLongToken, 0)
+	tooLongToken[38] = 0x10 // tokenLen 4097 > 4096, whatever bytes follow
+	tooLongToken[39] = 0x01
 	hsVec.Invalid = []invalidVector{
 		{Name: "wrong_version_const", Type: "HandshakeMessage", Hex: quotedHex(hex.EncodeToString(badVer)), Error: "invalid_const"},
 		{Name: "invalid_bool", Type: "HandshakeMessage", Hex: quotedHex(hex.EncodeToString(badBool)), Error: "invalid_bool"},

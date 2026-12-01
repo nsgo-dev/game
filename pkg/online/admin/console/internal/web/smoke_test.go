@@ -224,6 +224,7 @@ func TestSmokeSignInSuspendAuditRestore(t *testing.T) {
 	app.WaitUntil(wait, func() bool {
 		return auditHolds(b.accountAudit, `"accounts.revoke"`, `"reason":"lost device, ticket 9"`)
 	})
+	app.WaitForGone("id:confirm-reason", wait)
 
 	// Suspend it. A reason longer than the listeners accept is refused in the dialog rather than sent.
 	app.WaitFor("id:suspend", wait)

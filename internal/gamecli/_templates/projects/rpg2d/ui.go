@@ -281,7 +281,7 @@ func (a *app) node() core.Node {
 	// After Actions.Attach so a touch shows the on-screen controls before they hear it.
 	a.touch.Attach(&stage)
 	return core.View{
-		Style: core.Style{FlexGrow: 1, FlexShrink: 1, Background: core.RGB(0x0b0d17)},
+		Style: core.Style{FlexGrow: 1, FlexShrink: core.Shrink(1), Background: core.RGB(0x0b0d17)},
 		Children: []core.Node{
 			stage,
 			a.hudNode(),

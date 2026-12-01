@@ -94,7 +94,7 @@ func (g *tapGame) saveNoticeView(cx *core.Scope) core.Node {
 	return core.View{
 		TestID: "save-notice",
 		Style: core.Style{
-			FlexShrink: 0,
+			FlexShrink: core.NoShrink,
 			Background: core.RGB(0x1f2937),
 			Padding:    core.Symmetric(8, 14),
 			PaddingEnv: core.EnvEdges{Top: core.EnvSafeArea, Left: core.EnvSafeArea, Right: core.EnvSafeArea},

@@ -169,7 +169,7 @@ func dataTablePanel(cx *core.Scope, ed *Editor, rev *core.Signal[uint64]) core.N
 				OnPress: ed.ClearDataTableError,
 			})
 			return core.View{
-				Style: core.Style{Padding: core.Edges{Top: specSpace8, Left: specSpace16, Right: specSpace16}, FlexShrink: 0},
+				Style: core.Style{Padding: core.Edges{Top: specSpace8, Left: specSpace16, Right: specSpace16}, FlexShrink: core.NoShrink},
 				Children: []core.Node{
 					specStatusBanner(p, "datatable-error", false, "", func() string {
 						_ = rev.Get()

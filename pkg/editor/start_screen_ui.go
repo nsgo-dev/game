@@ -476,7 +476,7 @@ func startGoToolchainNoticeView(cx *core.Scope, ed *Editor, rev *core.Signal[uin
 										Width:      core.Pt(18),
 										Height:     core.Pt(18),
 										Color:      p.Warning.Fg,
-										FlexShrink: 0,
+										FlexShrink: core.NoShrink,
 									},
 								},
 								core.View{
@@ -512,7 +512,7 @@ func startGoToolchainNoticeView(cx *core.Scope, ed *Editor, rev *core.Signal[uin
 								Direction:  core.Row,
 								AlignItems: core.AlignCenter,
 								Gap:        8,
-								FlexShrink: 0,
+								FlexShrink: core.NoShrink,
 							},
 							Children: []core.Node{
 								ui.Button{
@@ -651,7 +651,7 @@ func startIdeaSectionView(cx *core.Scope, ed *Editor, rev *core.Signal[uint64]) 
 												Height:       core.Pt(7),
 												CornerRadius: 4,
 												Background:   dotColor,
-												FlexShrink:   0,
+												FlexShrink:   core.NoShrink,
 											},
 										},
 										core.Text{

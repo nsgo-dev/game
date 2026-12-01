@@ -27,7 +27,7 @@ const lowEnergy = 25
 // view is the game's whole tree: the screen showing.
 func (g *rhythmGame) view() core.Node {
 	return core.View{
-		Style: core.Style{FlexGrow: 1, FlexShrink: 1, Background: colorBackground},
+		Style: core.Style{FlexGrow: 1, FlexShrink: core.Shrink(1), Background: colorBackground},
 		Children: []core.Node{
 			core.Show{
 				When: func() bool {

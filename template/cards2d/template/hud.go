@@ -19,7 +19,7 @@ var (
 func (g *cardGame) view() core.Node {
 	table := core.View{
 		TestID: "table",
-		Style:  core.Style{FlexGrow: 1, FlexShrink: 1, Background: feltColor},
+		Style:  core.Style{FlexGrow: 1, FlexShrink: core.Shrink(1), Background: feltColor},
 		Children: []core.Node{
 			core.Canvas{
 				TestID: "table-canvas",

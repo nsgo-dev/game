@@ -348,7 +348,7 @@ func prefabListView(cx *core.Scope, ed *Editor, rev *core.Signal[uint64]) core.N
 				},
 				Children: []core.Node{
 					core.View{
-						Style: core.Style{FlexGrow: 1, FlexShrink: 1, MinWidth: core.Pt(0), Gap: 2},
+						Style: core.Style{FlexGrow: 1, FlexShrink: core.Shrink(1), MinWidth: core.Pt(0), Gap: 2},
 						Children: []core.Node{
 							core.Text{
 								Content: name,

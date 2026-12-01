@@ -22,7 +22,7 @@ var (
 // view is the game's whole tree: the level select or the level being played.
 func (g *sparkGame) view() core.Node {
 	return core.View{
-		Style: core.Style{FlexGrow: 1, FlexShrink: 1, Background: colorBackground},
+		Style: core.Style{FlexGrow: 1, FlexShrink: core.Shrink(1), Background: colorBackground},
 		Children: []core.Node{
 			core.Show{
 				When: func() bool { return g.saveNotice.Get().diagnostic.Code != "" },

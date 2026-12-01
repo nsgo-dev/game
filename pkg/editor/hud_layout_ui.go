@@ -114,7 +114,7 @@ func hudHeaderView(cx *core.Scope, p theme.Palette, ed *Editor, rev *core.Signal
 		Label:  ed.T("hudLayout.headerLabel"),
 		Style: core.Style{
 			Height:      core.Pt(44),
-			FlexShrink:  0,
+			FlexShrink:  core.NoShrink,
 			Direction:   core.Row,
 			AlignItems:  core.AlignCenter,
 			Gap:         12,
@@ -383,7 +383,7 @@ func hudLeftRailView(cx *core.Scope, p theme.Palette, ed *Editor, rev *core.Sign
 		Label:  ed.T("hudLayout.leftRailLabel"),
 		Style: core.Style{
 			Width:       core.Pt(232),
-			FlexShrink:  0,
+			FlexShrink:  core.NoShrink,
 			Background:  p.Bg,
 			Borders:     core.Edges{Right: 1},
 			BorderColor: p.Line,
@@ -394,7 +394,7 @@ func hudLeftRailView(cx *core.Scope, p theme.Palette, ed *Editor, rev *core.Sign
 			core.View{
 				Style: core.Style{
 					Height:     core.Pt(36),
-					FlexShrink: 0,
+					FlexShrink: core.NoShrink,
 					Direction:  core.Row,
 					AlignItems: core.AlignCenter,
 					Padding:    core.Symmetric(0, 14),
@@ -504,7 +504,7 @@ func hudLeftRailView(cx *core.Scope, p theme.Palette, ed *Editor, rev *core.Sign
 			core.View{
 				Style: core.Style{
 					Height:         core.Pt(36),
-					FlexShrink:     0,
+					FlexShrink:     core.NoShrink,
 					Direction:      core.Row,
 					AlignItems:     core.AlignCenter,
 					JustifyContent: core.JustifySpaceBetween,
@@ -564,7 +564,7 @@ func hudLeftRailView(cx *core.Scope, p theme.Palette, ed *Editor, rev *core.Sign
 								core.View{
 									Style: core.Style{
 										Width:      core.Pt(core.Points(r.Depth * 14)),
-										FlexShrink: 0,
+										FlexShrink: core.NoShrink,
 									},
 								},
 								core.Text{
@@ -585,7 +585,7 @@ func hudLeftRailView(cx *core.Scope, p theme.Palette, ed *Editor, rev *core.Sign
 										Height:       core.Pt(6),
 										CornerRadius: 3,
 										Background:   p.Removed.Fg,
-										FlexShrink:   0,
+										FlexShrink:   core.NoShrink,
 									},
 								})
 							}
@@ -596,7 +596,7 @@ func hudLeftRailView(cx *core.Scope, p theme.Palette, ed *Editor, rev *core.Sign
 										FontFamily: core.FontMonospace,
 										FontSize:   11,
 										Color:      p.TextFaint,
-										FlexShrink: 0,
+										FlexShrink: core.NoShrink,
 									},
 								})
 							}
@@ -641,7 +641,7 @@ func hudLeftRailView(cx *core.Scope, p theme.Palette, ed *Editor, rev *core.Sign
 			core.View{
 				TestID: "hud-rail-footer",
 				Style: core.Style{
-					FlexShrink:  0,
+					FlexShrink:  core.NoShrink,
 					Padding:     core.Symmetric(12, 14),
 					Borders:     core.Edges{Top: 1},
 					BorderColor: p.Line,
@@ -753,7 +753,7 @@ func hudCenterViewportView(cx *core.Scope, p theme.Palette, ed *Editor, rev *cor
 				TestID: "hud-viewport-header",
 				Style: core.Style{
 					Height:      core.Pt(44),
-					FlexShrink:  0,
+					FlexShrink:  core.NoShrink,
 					Direction:   core.Row,
 					AlignItems:  core.AlignCenter,
 					Gap:         12,
@@ -1171,7 +1171,7 @@ func hudInspectorRailView(cx *core.Scope, p theme.Palette, ed *Editor, rev *core
 		Label:  ed.T("hudLayout.inspectorRegionLabel"),
 		Style: core.Style{
 			Width:       core.Pt(360),
-			FlexShrink:  0,
+			FlexShrink:  core.NoShrink,
 			Background:  p.Panel,
 			Borders:     core.Edges{Left: 1},
 			BorderColor: p.Line,
@@ -1182,7 +1182,7 @@ func hudInspectorRailView(cx *core.Scope, p theme.Palette, ed *Editor, rev *core
 			core.View{
 				Style: core.Style{
 					Height:      core.Pt(44),
-					FlexShrink:  0,
+					FlexShrink:  core.NoShrink,
 					Direction:   core.Row,
 					AlignItems:  core.AlignCenter,
 					Gap:         8,
@@ -1424,7 +1424,7 @@ func hudAnchorSectionView(p theme.Palette, ed *Editor, sel *gameui.ScreenNodeDoc
 			// 3×3 anchor grid + Fill button.
 			core.View{
 				Style: core.Style{
-					FlexShrink: 0,
+					FlexShrink: core.NoShrink,
 					Gap:        6,
 				},
 				Children: []core.Node{
@@ -1528,7 +1528,7 @@ func hudAnchorSectionView(p theme.Palette, ed *Editor, sel *gameui.ScreenNodeDoc
 									BorderColor:    checkBorder,
 									AlignItems:     core.AlignCenter,
 									JustifyContent: core.JustifyCenter,
-									FlexShrink:     0,
+									FlexShrink:     core.NoShrink,
 								},
 								Children: checkChildren,
 							},
@@ -1810,7 +1810,7 @@ func hudTextSectionView(p theme.Palette, ed *Editor, sel *gameui.ScreenNodeDoc) 
 					Content: loc,
 					Style: core.Style{
 						Width:      core.Pt(52),
-						FlexShrink: 0,
+						FlexShrink: core.NoShrink,
 						FontSize:   12.5,
 						LineHeight: 19,
 						Color:      p.TextFaint,
@@ -2018,7 +2018,7 @@ func hudGameCheckSectionView(p theme.Palette, ed *Editor, doc *gameui.ScreenDoc)
 							CornerRadius: 3,
 							Background:   p.Removed.Fg,
 							Margin:       core.Edges{Top: 6},
-							FlexShrink:   0,
+							FlexShrink:   core.NoShrink,
 						},
 					},
 					core.View{
@@ -2045,7 +2045,7 @@ func hudGameCheckSectionView(p theme.Palette, ed *Editor, doc *gameui.ScreenDoc)
 						Label:  ed.T("hudLayout.showNodeLabel", l10n.Param("id", prob.NodeID)),
 						Style: core.Style{
 							Height:         core.Pt(28),
-							FlexShrink:     0,
+							FlexShrink:     core.NoShrink,
 							Padding:        core.Symmetric(0, 10),
 							CornerRadius:   6,
 							Background:     p.LineRaised,
@@ -2120,7 +2120,7 @@ func hudComposerView(cx *core.Scope, p theme.Palette, ed *Editor, promptDraft *c
 	return core.View{
 		TestID: "hud-composer",
 		Style: core.Style{
-			FlexShrink:  0,
+			FlexShrink:  core.NoShrink,
 			Padding:     core.All(12),
 			Borders:     core.Edges{Top: 1},
 			BorderColor: p.Line,
@@ -2172,7 +2172,7 @@ func hudComposerView(cx *core.Scope, p theme.Palette, ed *Editor, promptDraft *c
 						Style: core.Style{
 							Width:          core.Pt(28),
 							Height:         core.Pt(28),
-							FlexShrink:     0,
+							FlexShrink:     core.NoShrink,
 							CornerRadius:   8,
 							Background:     p.TextPrimary,
 							AlignItems:     core.AlignCenter,

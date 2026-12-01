@@ -680,7 +680,7 @@ func mainHeaderView(cx *core.Scope, ed *Editor, rev *core.Signal[uint64], dirty 
 							Width:      core.Pt(specIconSize),
 							Height:     core.Pt(specIconSize),
 							Color:      col,
-							FlexShrink: 0,
+							FlexShrink: core.NoShrink,
 						}
 					},
 				},
@@ -748,7 +748,7 @@ func mainHeaderView(cx *core.Scope, ed *Editor, rev *core.Signal[uint64], dirty 
 		Direction:   core.Row,
 		AlignItems:  core.AlignCenter,
 		Height:      core.Pt(specHeaderHeight),
-		FlexShrink:  0,
+		FlexShrink:  core.NoShrink,
 		Gap:         specSpace12,
 		Padding:     core.Symmetric(0, specSpace12),
 		Background:  p.Bg,
@@ -792,7 +792,7 @@ func mainHeaderView(cx *core.Scope, ed *Editor, rev *core.Signal[uint64], dirty 
 					Direction:  core.Row,
 					AlignItems: core.AlignCenter,
 					Gap:        specSpace8,
-					FlexShrink: 1,
+					FlexShrink: core.Shrink(1),
 					MinWidth:   core.Pt(0),
 				},
 				Children: []core.Node{
@@ -807,7 +807,7 @@ func mainHeaderView(cx *core.Scope, ed *Editor, rev *core.Signal[uint64], dirty 
 								Background:     cur.Accent.Fg,
 								AlignItems:     core.AlignCenter,
 								JustifyContent: core.JustifyCenter,
-								FlexShrink:     0,
+								FlexShrink:     core.NoShrink,
 							}
 						},
 						Children: []core.Node{
@@ -834,7 +834,7 @@ func mainHeaderView(cx *core.Scope, ed *Editor, rev *core.Signal[uint64], dirty 
 									Direction:  core.Row,
 									AlignItems: core.AlignCenter,
 									Gap:        specSpace8,
-									FlexShrink: 1,
+									FlexShrink: core.Shrink(1),
 									MinWidth:   core.Pt(0),
 								},
 								Children: []core.Node{
@@ -981,7 +981,7 @@ func mainHeaderView(cx *core.Scope, ed *Editor, rev *core.Signal[uint64], dirty 
 							Height:         core.Pt(10),
 							AlignItems:     core.AlignCenter,
 							JustifyContent: core.JustifyCenter,
-							FlexShrink:     0,
+							FlexShrink:     core.NoShrink,
 						},
 						Children: []core.Node{
 							core.Show{
@@ -1028,7 +1028,7 @@ func mainHeaderView(cx *core.Scope, ed *Editor, rev *core.Signal[uint64], dirty 
 					Direction:  core.Row,
 					AlignItems: core.AlignCenter,
 					Gap:        specSpace12,
-					FlexShrink: 0,
+					FlexShrink: core.NoShrink,
 				},
 				Children: []core.Node{
 					base.RadioGroup{
@@ -1045,7 +1045,7 @@ func mainHeaderView(cx *core.Scope, ed *Editor, rev *core.Signal[uint64], dirty 
 								Background:   cur.Raised,
 								BorderWidth:  1,
 								BorderColor:  cur.LineRaised,
-								FlexShrink:   0,
+								FlexShrink:   core.NoShrink,
 							}
 						},
 						Children: toolRadios,
@@ -1064,7 +1064,7 @@ func mainHeaderView(cx *core.Scope, ed *Editor, rev *core.Signal[uint64], dirty 
 								Background:   cur.Raised,
 								BorderWidth:  1,
 								BorderColor:  cur.LineRaised,
-								FlexShrink:   0,
+								FlexShrink:   core.NoShrink,
 							}
 						},
 						Children: []core.Node{
@@ -1095,7 +1095,7 @@ func mainHeaderView(cx *core.Scope, ed *Editor, rev *core.Signal[uint64], dirty 
 					Direction:  core.Row,
 					AlignItems: core.AlignCenter,
 					Gap:        specSpace8,
-					FlexShrink: 0,
+					FlexShrink: core.NoShrink,
 				},
 				Children: []core.Node{
 					base.Button{
@@ -1406,7 +1406,7 @@ func leftRailSceneView(cx *core.Scope, ed *Editor, rev *core.Signal[uint64]) cor
 			cur := ed.Palette(cx)
 			return dockedStyle(cx, core.Style{
 				Width:       core.Pt(232),
-				FlexShrink:  0,
+				FlexShrink:  core.NoShrink,
 				Background:  cur.Bg,
 				Borders:     core.Edges{Right: 1},
 				BorderColor: cur.Line,
@@ -1421,7 +1421,7 @@ func leftRailSceneView(cx *core.Scope, ed *Editor, rev *core.Signal[uint64]) cor
 				TestID: "scene-rail-header",
 				Style: core.Style{
 					Height:         core.Pt(36),
-					FlexShrink:     0,
+					FlexShrink:     core.NoShrink,
 					Direction:      core.Row,
 					AlignItems:     core.AlignCenter,
 					JustifyContent: core.JustifySpaceBetween,
@@ -1438,7 +1438,7 @@ func leftRailSceneView(cx *core.Scope, ed *Editor, rev *core.Signal[uint64]) cor
 								FontWeight:    core.FontWeightSemibold,
 								LetterSpacing: 0.66,
 								Color:         ed.Palette(cx).TextFaint,
-								FlexShrink:    0,
+								FlexShrink:    core.NoShrink,
 							}
 						},
 					},
@@ -1447,7 +1447,7 @@ func leftRailSceneView(cx *core.Scope, ed *Editor, rev *core.Signal[uint64]) cor
 							Direction:  core.Row,
 							AlignItems: core.AlignCenter,
 							Gap:        2,
-							FlexShrink: 0,
+							FlexShrink: core.NoShrink,
 						},
 						Children: []core.Node{
 							core.Text{
@@ -1602,7 +1602,7 @@ func leftRailSceneView(cx *core.Scope, ed *Editor, rev *core.Signal[uint64]) cor
 							AlignItems: core.AlignCenter,
 							Gap:        specSpace4,
 							Padding:    core.Edges{Left: specSpace8, Right: specSpace8, Bottom: specSpace4},
-							FlexShrink: 0,
+							FlexShrink: core.NoShrink,
 						},
 						Children: []core.Node{
 							specInputField(cx, ed, ui.Input{
@@ -1814,7 +1814,7 @@ func leftRailSceneView(cx *core.Scope, ed *Editor, rev *core.Signal[uint64]) cor
 										Height:       core.Pt(6),
 										CornerRadius: 2,
 										Background:   e.dot,
-										FlexShrink:   0,
+										FlexShrink:   core.NoShrink,
 									},
 								},
 								core.Text{
@@ -1825,7 +1825,7 @@ func leftRailSceneView(cx *core.Scope, ed *Editor, rev *core.Signal[uint64]) cor
 										FontSize:   12,
 										Color:      p.TextMuted,
 										FlexGrow:   1,
-										FlexShrink: 1,
+										FlexShrink: core.Shrink(1),
 									},
 								},
 							},
@@ -1847,7 +1847,7 @@ func leftRailSceneView(cx *core.Scope, ed *Editor, rev *core.Signal[uint64]) cor
 				return core.View{
 					TestID: "left-rail-files",
 					Style: core.Style{
-						FlexShrink:  0,
+						FlexShrink:  core.NoShrink,
 						Padding:     core.All(specSpace8),
 						Gap:         specSpace4,
 						Borders:     core.Edges{Top: 1},
@@ -2341,7 +2341,7 @@ func mainStatusBarView(cx *core.Scope, ed *Editor, rev *core.Signal[uint64]) cor
 				Direction:   core.Row,
 				AlignItems:  core.AlignCenter,
 				Height:      core.Pt(32),
-				FlexShrink:  0,
+				FlexShrink:  core.NoShrink,
 				Gap:         specSpace12,
 				Padding:     core.Symmetric(0, specSpace12),
 				Background:  cur.Bg,
@@ -2360,7 +2360,7 @@ func mainStatusBarView(cx *core.Scope, ed *Editor, rev *core.Signal[uint64]) cor
 					Direction:  core.Row,
 					AlignItems: core.AlignCenter,
 					Gap:        specSpace12,
-					FlexShrink: 1,
+					FlexShrink: core.Shrink(1),
 					MinWidth:   core.Pt(0),
 				},
 				Children: []core.Node{
@@ -2539,7 +2539,7 @@ func mainStatusBarView(cx *core.Scope, ed *Editor, rev *core.Signal[uint64]) cor
 					Direction:  core.Row,
 					AlignItems: core.AlignCenter,
 					Gap:        specSpace8,
-					FlexShrink: 0,
+					FlexShrink: core.NoShrink,
 				},
 				Children: []core.Node{
 					core.Show{
@@ -2600,7 +2600,7 @@ func mainStatusBarView(cx *core.Scope, ed *Editor, rev *core.Signal[uint64]) cor
 									core.Icon{
 										SVG: lucide.GitBranch(),
 										StyleFunc: func() core.Style {
-											return core.Style{Width: core.Pt(12), Height: core.Pt(12), Color: ed.Palette(cx).TextFaint, FlexShrink: 0}
+											return core.Style{Width: core.Pt(12), Height: core.Pt(12), Color: ed.Palette(cx).TextFaint, FlexShrink: core.NoShrink}
 										},
 									},
 									core.Text{
@@ -2641,7 +2641,7 @@ func mainStatusBarView(cx *core.Scope, ed *Editor, rev *core.Signal[uint64]) cor
 									core.Icon{
 										SVG: lucide.GitMerge(),
 										StyleFunc: func() core.Style {
-											return core.Style{Width: core.Pt(12), Height: core.Pt(12), Color: ed.Palette(cx).Warning.Fg, FlexShrink: 0}
+											return core.Style{Width: core.Pt(12), Height: core.Pt(12), Color: ed.Palette(cx).Warning.Fg, FlexShrink: core.NoShrink}
 										},
 									},
 									core.Text{
@@ -2753,7 +2753,7 @@ func mainStatusBarView(cx *core.Scope, ed *Editor, rev *core.Signal[uint64]) cor
 												Height:       core.Pt(6),
 												CornerRadius: 3,
 												Background:   ed.Palette(cx).Added.Fg,
-												FlexShrink:   0,
+												FlexShrink:   core.NoShrink,
 											}
 										},
 									}

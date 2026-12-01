@@ -108,7 +108,7 @@ messages:
 
 ### 常量字段（`const`）
 
-在无符号整数、`bits` 或枚举字段上设置 `const` 后，生成器会输出 Go 常量（`<Message><Field>`），不将其放入结构体；`AppendX` 自动写入该常量，`DecodeX` 则校验字节是否等于该常量（不匹配时返回 `ErrInvalidConst`）。`pkg/net` 将其用于 `HandshakeHello.version = 1` 与 `RelayFrame.version = 1` 等固定协议头字段。
+在无符号整数、`bits` 或枚举字段上设置 `const` 后，生成器会输出 Go 常量（`<Message><Field>`），不将其放入结构体；`AppendX` 自动写入该常量，`DecodeX` 则校验字节是否等于该常量（不匹配时返回 `ErrInvalidConst`）。`pkg/net` 将其用于 `HandshakeHello.version = 2` 与 `RelayFrame.version = 1` 等固定协议头字段。
 
 ### 位打包与 `qfloat` 对齐
 
@@ -209,7 +209,7 @@ CI 会运行 `go run ./cmd/game wire -in pkg/online/netplay/wire -out pkg/online
 | --- | --- | --- |
 | `transport.wire.yaml` | `be` | `Channel`、`TransportFrame`（`channel(1) seq(4) payload`）、`UDPPeerFrame`（`from(4) channel(1) seq(4) payload`） |
 | `udp_sealed.wire.yaml` | `be` | `UDPDatagramType`（`0xB1`..`0xB7`）、`UDPSealedDatagram`（`type(1) peer(4) seq(4) channel(1) sealed`，ChaCha20-Poly1305 密文 + 16 字节认证标签） |
-| `handshake.wire.yaml` | `be` | `HandshakeMessage`（`0xA1` `HandshakeHello`、`0xA2` `HandshakeWelcome`、`0xA3` `HandshakeReject`，版本 1） |
+| `handshake.wire.yaml` | `be` | `HandshakeMessage`（`0xA1` `HandshakeHello`、`0xA2` `HandshakeWelcome`、`0xA3` `HandshakeReject`，版本 2） |
 | `relay.wire.yaml` | `be` | `RelayFrame`（版本 1）、`RelayMembers`（`0x01`）、`RelayBody`（`0x01` `RelayUnreliable`、`0x02` `RelayReliable`、`0x03` `RelayAck`） |
 | `replication.wire.yaml` | `le` | `EntityRecord`（增量位掩码字段）、`ReplicationMessage`（半字节版本 2 + 类型 `1..5`：`SnapshotFull`、`SnapshotDelta`、`SnapshotAck`、`ResyncRequest`、`SnapshotFullPart`） |
 | `rollback.wire.yaml` | `be` | `InputFrame`（20 字节）、`RollbackMessage`（tag `10..12`：`SingleInput`、`InputBundle`、`ChecksumMsg`） |

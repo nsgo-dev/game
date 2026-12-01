@@ -31,7 +31,7 @@ Published English docs for agents live at <https://nsgo.games/llms.txt> (index) 
 
 ## Quick-start workflow
 
-1. **Scaffold a project:** Create a project from outside a module with `go run github.com/nsgo-dev/game/cmd/game@latest new my-game` (nothing to install; templates require NSGo v0.4.0). Inside the created module, `go.mod` declares `tool github.com/nsgo-dev/game/cmd/game` and `tool github.com/nsgo-dev/nsgo/cmd/nsgo`, so run the pinned CLI with `go tool game <command>` and NSGo with `go tool nsgo <command>`:
+1. **Scaffold a project:** Create a project from outside a module with `go run github.com/nsgo-dev/game/cmd/game@latest new my-game` (nothing to install; templates require NSGo main after v0.4.0, v0.4.1-0.20261201013927-8e5c1cc14ee7). Inside the created module, `go.mod` declares `tool github.com/nsgo-dev/game/cmd/game` and `tool github.com/nsgo-dev/nsgo/cmd/nsgo`, so run the pinned CLI with `go tool game <command>` and NSGo with `go tool nsgo <command>`:
 
    ```sh
    go run github.com/nsgo-dev/game/cmd/game@latest new my-game
@@ -105,7 +105,7 @@ func Root(cx *core.Scope) core.Node {
 
 	return core.Canvas{
 		TestID: "game-canvas",
-		Style:  core.Style{FlexGrow: 1, FlexShrink: 1},
+		Style:  core.Style{FlexGrow: 1, FlexShrink: core.Shrink(1)},
 		Draw: func(d *core.Drawing, size core.Size) {
 			_ = frame.Get()
 			sc.Draw(d)

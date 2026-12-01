@@ -1481,7 +1481,7 @@ func exportPanel(cx *core.Scope, ed *Editor, rev *core.Signal[uint64]) core.Node
 			settingsSpecButton(pal, "export-output-apply", ed.T("exportPanel.set"), ed.T("exportPanel.setOutputDirLabel"), false, editDisabled, commitOutput),
 			label(ed.T("exportPanel.channelHeading")),
 			core.View{
-				Style: core.Style{Width: core.Pt(118), FlexShrink: 0},
+				Style: core.Style{Width: core.Pt(118), FlexShrink: core.NoShrink},
 				Children: []core.Node{
 					ui.Select[string]{
 						TestID:   "export-channel-select",
@@ -1501,7 +1501,7 @@ func exportPanel(cx *core.Scope, ed *Editor, rev *core.Signal[uint64]) core.Node
 			},
 			label(ed.T("exportPanel.notesHeading")),
 			core.View{
-				Style: core.Style{Width: core.Pt(148), FlexShrink: 0},
+				Style: core.Style{Width: core.Pt(148), FlexShrink: core.NoShrink},
 				Children: []core.Node{
 					ui.Input{
 						TestID:      "export-notes-input",
@@ -1555,7 +1555,7 @@ func exportPanel(cx *core.Scope, ed *Editor, rev *core.Signal[uint64]) core.Node
 				Style: core.Style{
 					Height:       core.Pt(28),
 					CornerRadius: 8,
-					FlexShrink:   0,
+					FlexShrink:   core.NoShrink,
 					FocusVisible: pal.FocusRing(2),
 				},
 				OnPress: func() {
@@ -1908,7 +1908,7 @@ func exportPresetRow(cx *core.Scope, ed *Editor, rev *core.Signal[uint64], pal t
 
 	headerChildren := []core.Node{
 		core.View{
-			Style: core.Style{FlexGrow: 1, FlexShrink: 1, MinWidth: core.Pt(0), Gap: 2},
+			Style: core.Style{FlexGrow: 1, FlexShrink: core.Shrink(1), MinWidth: core.Pt(0), Gap: 2},
 			Children: []core.Node{
 				core.Text{
 					Content: exportPlatformDisplayName(plat),

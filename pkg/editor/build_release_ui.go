@@ -118,7 +118,7 @@ func buildReleaseHeaderView(cx *core.Scope, p theme.Palette, ed *Editor, brRev *
 		Label:  ed.T("buildRelease.headerLabel"),
 		Style: core.Style{
 			Height:      core.Pt(44),
-			FlexShrink:  0,
+			FlexShrink:  core.NoShrink,
 			Direction:   core.Row,
 			AlignItems:  core.AlignCenter,
 			Gap:         10,
@@ -408,7 +408,7 @@ func buildReleaseLeftColumnView(cx *core.Scope, p theme.Palette, ed *Editor, brR
 		Style: core.Style{
 			Width:       core.Pt(500),
 			Height:      core.Pct(100),
-			FlexShrink:  0,
+			FlexShrink:  core.NoShrink,
 			Background:  p.Bg,
 			Borders:     core.Edges{Right: 1},
 			BorderColor: p.Line,
@@ -652,7 +652,7 @@ func buildPresetRowView(p theme.Palette, ed *Editor, entry BuildPresetEntry, sel
 				Style: core.Style{
 					Width:          core.Pt(16),
 					Height:         core.Pt(16),
-					FlexShrink:     0,
+					FlexShrink:     core.NoShrink,
 					CornerRadius:   4,
 					Background:     boxBg,
 					BorderWidth:    boxBorderW,
@@ -689,7 +689,7 @@ func buildPresetRowView(p theme.Palette, ed *Editor, entry BuildPresetEntry, sel
 						Style: core.Style{
 							Width:          core.Pt(28),
 							Height:         core.Pt(28),
-							FlexShrink:     0,
+							FlexShrink:     core.NoShrink,
 							CornerRadius:   8,
 							Background:     p.Line,
 							AlignItems:     core.AlignCenter,
@@ -710,7 +710,7 @@ func buildPresetRowView(p theme.Palette, ed *Editor, entry BuildPresetEntry, sel
 						TestID: "build-preset-status-" + plat,
 						Style: core.Style{
 							Height:       core.Pt(22),
-							FlexShrink:   0,
+							FlexShrink:   core.NoShrink,
 							Direction:    core.Row,
 							AlignItems:   core.AlignCenter,
 							Gap:          5,
@@ -723,7 +723,7 @@ func buildPresetRowView(p theme.Palette, ed *Editor, entry BuildPresetEntry, sel
 						Children: chipChildren,
 					},
 					core.View{
-						Style: core.Style{Width: core.Pt(82), FlexShrink: 0, AlignItems: core.AlignEnd, Gap: 2},
+						Style: core.Style{Width: core.Pt(82), FlexShrink: core.NoShrink, AlignItems: core.AlignEnd, Gap: 2},
 						Children: []core.Node{
 							core.Text{
 								TestID:  "build-preset-size-" + plat,
@@ -908,7 +908,7 @@ func buildReleaseNotesSection(p theme.Palette, ed *Editor, brRev *core.Memo[uint
 							Label:  ed.T("buildRelease.redraftLabel"),
 							Style: core.Style{
 								Height:       core.Pt(24),
-								FlexShrink:   0,
+								FlexShrink:   core.NoShrink,
 								Direction:    core.Row,
 								AlignItems:   core.AlignCenter,
 								Gap:          5,
@@ -946,7 +946,7 @@ func buildReleasePublishFooter(p theme.Palette, ed *Editor) core.Node {
 		TestID: "build-release-publish-footer",
 		Style: core.Style{
 			Height:      core.Pt(56),
-			FlexShrink:  0,
+			FlexShrink:  core.NoShrink,
 			Direction:   core.Row,
 			AlignItems:  core.AlignCenter,
 			Gap:         12,
@@ -969,7 +969,7 @@ func buildReleasePublishFooter(p theme.Palette, ed *Editor) core.Node {
 				Label:  ed.T("buildRelease.reviewUploads"),
 				Style: core.Style{
 					Height:         core.Pt(30),
-					FlexShrink:     0,
+					FlexShrink:     core.NoShrink,
 					Padding:        core.Symmetric(0, 12),
 					CornerRadius:   8,
 					Background:     p.LineRaised,
@@ -1074,7 +1074,7 @@ func buildReleaseDetailPaneView(cx *core.Scope, p theme.Palette, ed *Editor, brR
 						TestID: "build-detail-header",
 						Style: core.Style{
 							Height:      core.Pt(52),
-							FlexShrink:  0,
+							FlexShrink:  core.NoShrink,
 							Direction:   core.Row,
 							AlignItems:  core.AlignCenter,
 							Gap:         12,
@@ -1222,7 +1222,7 @@ func buildDetailRunningView(p theme.Palette, ed *Editor, entry BuildPresetEntry,
 					core.View{
 						Style: core.Style{
 							Height:      core.Pt(36),
-							FlexShrink:  0,
+							FlexShrink:  core.NoShrink,
 							Direction:   core.Row,
 							AlignItems:  core.AlignCenter,
 							Gap:         8,
@@ -1267,7 +1267,7 @@ func buildStepRowView(p theme.Palette, ed *Editor, st BuildStep) core.Node {
 			Style: core.Style{
 				Width:          core.Pt(16),
 				Height:         core.Pt(16),
-				FlexShrink:     0,
+				FlexShrink:     core.NoShrink,
 				CornerRadius:   8,
 				Background:     p.Added.Fill,
 				AlignItems:     core.AlignCenter,
@@ -1281,7 +1281,7 @@ func buildStepRowView(p theme.Palette, ed *Editor, st BuildStep) core.Node {
 			Style: core.Style{
 				Width:        core.Pt(16),
 				Height:       core.Pt(16),
-				FlexShrink:   0,
+				FlexShrink:   core.NoShrink,
 				CornerRadius: 8,
 				BorderWidth:  2,
 				BorderColor:  p.Agent.Fg,
@@ -1293,7 +1293,7 @@ func buildStepRowView(p theme.Palette, ed *Editor, st BuildStep) core.Node {
 			Style: core.Style{
 				Width:          core.Pt(16),
 				Height:         core.Pt(16),
-				FlexShrink:     0,
+				FlexShrink:     core.NoShrink,
 				CornerRadius:   8,
 				Background:     p.Removed.Fill,
 				AlignItems:     core.AlignCenter,
@@ -1307,7 +1307,7 @@ func buildStepRowView(p theme.Palette, ed *Editor, st BuildStep) core.Node {
 			Style: core.Style{
 				Width:        core.Pt(16),
 				Height:       core.Pt(16),
-				FlexShrink:   0,
+				FlexShrink:   core.NoShrink,
 				CornerRadius: 8,
 				BorderWidth:  1.5,
 				BorderColor:  p.LineRaised,
@@ -1926,7 +1926,7 @@ func buildDetailDoneView(cx *core.Scope, ed *Editor, snap BuildReleaseSnapshot, 
 						Children: []core.Node{artifactCard, budgetsRow, playtestCard},
 					},
 					core.View{
-						Style:    core.Style{Width: core.Pt(268), FlexShrink: 0, Gap: 12},
+						Style:    core.Style{Width: core.Pt(268), FlexShrink: core.NoShrink, Gap: 12},
 						Children: rightRailChildren,
 					},
 				},
@@ -2163,7 +2163,7 @@ func buildDetailReadinessView(p theme.Palette, ed *Editor, entry BuildPresetEntr
 						Label:  setupAgentLabel,
 						Style: core.Style{
 							Height:         core.Pt(32),
-							FlexShrink:     0,
+							FlexShrink:     core.NoShrink,
 							Padding:        core.Symmetric(0, 14),
 							CornerRadius:   8,
 							Background:     p.Accent.Fg,
@@ -2481,7 +2481,7 @@ func buildReleaseSecondaryButtonSpec(p theme.Palette, testID, label string, onPr
 		Label:  label,
 		Style: core.Style{
 			Height:         core.Pt(30),
-			FlexShrink:     0,
+			FlexShrink:     core.NoShrink,
 			Padding:        core.Symmetric(0, 12),
 			CornerRadius:   8,
 			Background:     p.LineRaised,
@@ -2638,12 +2638,12 @@ func buildReleaseReviewUploadsOverlay(cx *core.Scope, ed *Editor, brRev *core.Me
 						BorderColor: cur.Line,
 					},
 					Children: []core.Node{
-						core.View{Style: core.Style{Width: core.Pt(20), FlexShrink: 0}},
+						core.View{Style: core.Style{Width: core.Pt(20), FlexShrink: core.NoShrink}},
 						core.Text{Content: ed.T("buildRelease.colArtifact"), Style: core.Style{FlexGrow: 1, FlexBasis: core.Pt(0), FontSize: 10.5, FontWeight: core.FontWeightSemibold, LetterSpacing: 0.7, Color: cur.TextFaint}},
-						core.Text{Content: ed.T("buildRelease.colDestination"), Style: core.Style{Width: core.Pt(184), FlexShrink: 0, FontSize: 10.5, FontWeight: core.FontWeightSemibold, LetterSpacing: 0.7, Color: cur.TextFaint}},
-						core.Text{Content: ed.T("buildRelease.colVersion"), Style: core.Style{Width: core.Pt(62), FlexShrink: 0, FontSize: 10.5, FontWeight: core.FontWeightSemibold, LetterSpacing: 0.7, Color: cur.TextFaint}},
-						core.Text{Content: ed.T("buildRelease.colSize"), Style: core.Style{Width: core.Pt(68), FlexShrink: 0, FontSize: 10.5, FontWeight: core.FontWeightSemibold, LetterSpacing: 0.7, Color: cur.TextFaint}},
-						core.Text{Content: ed.T("buildRelease.colKeychain"), Style: core.Style{Width: core.Pt(122), FlexShrink: 0, FontSize: 10.5, FontWeight: core.FontWeightSemibold, LetterSpacing: 0.7, Color: cur.TextFaint}},
+						core.Text{Content: ed.T("buildRelease.colDestination"), Style: core.Style{Width: core.Pt(184), FlexShrink: core.NoShrink, FontSize: 10.5, FontWeight: core.FontWeightSemibold, LetterSpacing: 0.7, Color: cur.TextFaint}},
+						core.Text{Content: ed.T("buildRelease.colVersion"), Style: core.Style{Width: core.Pt(62), FlexShrink: core.NoShrink, FontSize: 10.5, FontWeight: core.FontWeightSemibold, LetterSpacing: 0.7, Color: cur.TextFaint}},
+						core.Text{Content: ed.T("buildRelease.colSize"), Style: core.Style{Width: core.Pt(68), FlexShrink: core.NoShrink, FontSize: 10.5, FontWeight: core.FontWeightSemibold, LetterSpacing: 0.7, Color: cur.TextFaint}},
+						core.Text{Content: ed.T("buildRelease.colKeychain"), Style: core.Style{Width: core.Pt(122), FlexShrink: core.NoShrink, FontSize: 10.5, FontWeight: core.FontWeightSemibold, LetterSpacing: 0.7, Color: cur.TextFaint}},
 					},
 				},
 			}, rows...),
@@ -2889,7 +2889,7 @@ func buildReleaseReviewUploadsOverlay(cx *core.Scope, ed *Editor, brRev *core.Me
 					Label:  confirmLabel,
 					Style: core.Style{
 						Height:       core.Pt(32),
-						FlexShrink:   0,
+						FlexShrink:   core.NoShrink,
 						Direction:    core.Row,
 						AlignItems:   core.AlignCenter,
 						Gap:          6,
@@ -3158,7 +3158,7 @@ func buildReviewUploadItemRow(p theme.Palette, ed *Editor, it ReleaseUploadItem,
 			Style: core.Style{
 				Width:        core.Pt(18),
 				Height:       core.Pt(18),
-				FlexShrink:   0,
+				FlexShrink:   core.NoShrink,
 				CornerRadius: 4,
 				BorderWidth:  boxBorderW,
 				BorderColor:  boxBorder,
@@ -3172,7 +3172,7 @@ func buildReviewUploadItemRow(p theme.Palette, ed *Editor, it ReleaseUploadItem,
 			Style: core.Style{
 				Width:          core.Pt(18),
 				Height:         core.Pt(18),
-				FlexShrink:     0,
+				FlexShrink:     core.NoShrink,
 				CornerRadius:   4,
 				Background:     boxBg,
 				BorderWidth:    boxBorderW,
@@ -3215,7 +3215,7 @@ func buildReviewUploadItemRow(p theme.Palette, ed *Editor, it ReleaseUploadItem,
 					},
 				},
 				core.View{
-					Style: core.Style{Width: core.Pt(184), FlexShrink: 0, Gap: 2},
+					Style: core.Style{Width: core.Pt(184), FlexShrink: core.NoShrink, Gap: 2},
 					Children: []core.Node{
 						core.Text{Content: it.DestinationLabel, Style: core.Style{FontSize: 12, Color: destColor}},
 						trackText,
@@ -3223,14 +3223,14 @@ func buildReviewUploadItemRow(p theme.Palette, ed *Editor, it ReleaseUploadItem,
 				},
 				core.Text{
 					Content: it.Version,
-					Style:   core.Style{Width: core.Pt(62), FlexShrink: 0, FontSize: 12, Color: p.TextSecondary, FontVariant: core.FontTabularNums},
+					Style:   core.Style{Width: core.Pt(62), FlexShrink: core.NoShrink, FontSize: 12, Color: p.TextSecondary, FontVariant: core.FontTabularNums},
 				},
 				core.Text{
 					Content: sizeText,
-					Style:   core.Style{Width: core.Pt(68), FlexShrink: 0, FontSize: 12, Color: p.TextSecondary, FontVariant: core.FontTabularNums},
+					Style:   core.Style{Width: core.Pt(68), FlexShrink: core.NoShrink, FontSize: 12, Color: p.TextSecondary, FontVariant: core.FontTabularNums},
 				},
 				core.View{
-					Style:    core.Style{Width: core.Pt(122), FlexShrink: 0, AlignItems: core.AlignEnd},
+					Style:    core.Style{Width: core.Pt(122), FlexShrink: core.NoShrink, AlignItems: core.AlignEnd},
 					Children: []core.Node{statusNode},
 				},
 			},

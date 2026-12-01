@@ -80,14 +80,14 @@ func root(cx *core.Scope, started func(*racingGame)) core.Node {
 	loop.Run(cx)
 
 	return core.View{
-		Style: core.Style{FlexGrow: 1, FlexShrink: 1, Background: core.RGB(skyColor)},
+		Style: core.Style{FlexGrow: 1, FlexShrink: core.Shrink(1), Background: core.RGB(skyColor)},
 		Children: []core.Node{
 			gpu.View(cx, gpu.ViewProps{
 				TestID:           "race-view",
 				Label:            "Race track",
 				DepthFormat:      gpu.FormatDepth24Plus,
 				RetainResources:  true,
-				Style:            core.Style{FlexGrow: 1, FlexShrink: 1},
+				Style:            core.Style{FlexGrow: 1, FlexShrink: core.Shrink(1)},
 				OnReady:          func(dev *gpu.Device) { g.setupGPU(cx, dev) },
 				OnDeviceRestored: func(dev *gpu.Device) { g.setupGPU(cx, dev) },
 				OnFrame: func(frame *gpu.Frame) {

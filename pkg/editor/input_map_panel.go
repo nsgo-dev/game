@@ -1359,7 +1359,7 @@ func inputActionsTab(
 		TestID: "input-actions-column",
 		Style: core.Style{
 			Width:       core.Pt(244),
-			FlexShrink:  0,
+			FlexShrink:  core.NoShrink,
 			Gap:         8,
 			Padding:     core.Edges{Right: 12},
 			Borders:     core.Edges{Right: 1},
@@ -1532,7 +1532,7 @@ func inputActionsTab(
 										ed.report(ed.BeginKeyCapture(selectedAction.Get(), project.KindKeyCode))
 									}),
 									core.View{
-										Style: core.Style{Width: core.Pt(148), FlexShrink: 0},
+										Style: core.Style{Width: core.Pt(148), FlexShrink: core.NoShrink},
 										Children: []core.Node{
 											ui.Select[string]{
 												TestID:   "input-add-binding-kind",

@@ -156,7 +156,7 @@ func TestUDPHandshakeV2RoundTripAndAmplificationBounds(t *testing.T) {
 	token := []byte("secret-auth-token-1234567890")
 	var secret [hsSecretSize]byte
 	copy(secret[:], "resume-secret-01")
-	h, err := newHello(token, resumeState{peer: 42, secret: secret})
+	h, err := newHello(token, resumeState{peer: 42, secret: secret}, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -210,7 +210,7 @@ func TestUDPHandshakeV2RejectAndTamper(t *testing.T) {
 	srvKey, _ := ecdh.X25519().GenerateKey(rand.Reader)
 	wrongKey, _ := ecdh.X25519().GenerateKey(rand.Reader)
 
-	h, _ := newHello([]byte("bad-token"), resumeState{})
+	h, _ := newHello([]byte("bad-token"), resumeState{}, "")
 	dgram, init, err := encodeUDPHelloV2(srvKey.PublicKey(), h, testCookie)
 	if err != nil {
 		t.Fatal(err)
@@ -232,7 +232,7 @@ func TestUDPHandshakeV2RejectAndTamper(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	rejDgram, err := encodeUDPRejectV2(resp, h.nonce, "bad token", len(dgram))
+	rejDgram, err := encodeUDPRejectV2(resp, h.nonce, RejectInvalidToken, "bad token", 0, len(dgram))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -353,7 +353,7 @@ func TestNextSeqAndReplayWindowWrapRefusal(t *testing.T) {
 
 func FuzzDecodeUDPHelloV2(f *testing.F) {
 	srvKey, _ := ecdh.X25519().GenerateKey(rand.Reader)
-	h, _ := newHello([]byte("tok"), resumeState{peer: 3})
+	h, _ := newHello([]byte("tok"), resumeState{peer: 3}, "")
 	good, _, _ := encodeUDPHelloV2(srvKey.PublicKey(), h, testCookie)
 	f.Add(good)
 	f.Add([]byte{hsHello, udpHandshakeVersion})

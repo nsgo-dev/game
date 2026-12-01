@@ -30,7 +30,7 @@ vp := screen.Viewport{
 
 ```go
 return core.Canvas{
-	Style: core.Style{FlexGrow: 1, FlexShrink: 1},
+	Style: core.Style{FlexGrow: 1, FlexShrink: core.Shrink(1)},
 	Draw: func(d *core.Drawing, window core.Size) {
 		vp.Draw(d, window, func(d *core.Drawing, virtualSize core.Size) {
 			gameScene.Draw(d)

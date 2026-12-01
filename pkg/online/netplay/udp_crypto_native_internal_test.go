@@ -371,7 +371,7 @@ func TestUDPSessionRejectsWrongServerKeyAndInvalidKeys(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := dialUDP(srv.Addr().String(), wrongKey.PublicKey(), []byte("tok"), 150*time.Millisecond); err == nil {
+	if _, err := dialUDP(srv.Addr().String(), wrongKey.PublicKey(), DialOptions{Token: []byte("tok")}, 150*time.Millisecond); err == nil {
 		t.Fatal("dialUDP with wrong server key succeeded")
 	}
 	if peers := srv.Peers(); len(peers) != 0 {
@@ -409,7 +409,7 @@ func TestUDPSessionRejectsWrongServerKeyAndInvalidKeys(t *testing.T) {
 			_, _ = mitmConn.WriteTo(fake, from)
 		}
 	}()
-	if _, err := dialUDP(mitmConn.LocalAddr().String(), srv.PublicKey(), []byte("tok"), 150*time.Millisecond); err == nil {
+	if _, err := dialUDP(mitmConn.LocalAddr().String(), srv.PublicKey(), DialOptions{Token: []byte("tok")}, 150*time.Millisecond); err == nil {
 		t.Fatal("dialUDP accepted MITM forged welcome")
 	}
 }

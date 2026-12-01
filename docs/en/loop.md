@@ -71,7 +71,7 @@ func Ball(cx *core.Scope) core.Node {
 	loop.Run(cx)
 
 	return core.Canvas{
-		Style: core.Style{FlexGrow: 1, FlexShrink: 1},
+		Style: core.Style{FlexGrow: 1, FlexShrink: core.Shrink(1)},
 		Draw: func(d *core.Drawing, _ core.Size) {
 			at := last + (x-last)*float32(alpha.Get())
 			d.SetFillColor(core.RGB(0xff5a1f)).FillRect(at, 40, 16, 16)

@@ -354,7 +354,7 @@ func playReplayFooterView(cx *core.Scope, ed *Editor, rev *core.Signal[uint64]) 
 			return core.View{
 				TestID: "play-replay-footer",
 				Style: core.Style{
-					FlexShrink:  0,
+					FlexShrink:  core.NoShrink,
 					Padding:     core.Symmetric(10, 8),
 					Gap:         4,
 					Background:  pal.Bg,
@@ -879,7 +879,7 @@ func playInspectorTabBarView(cx *core.Scope, ed *Editor, rev *core.Signal[uint64
 					Padding:      core.Symmetric(0, 7),
 					CornerRadius: 11,
 					BorderWidth:  1,
-					FlexShrink:   0,
+					FlexShrink:   core.NoShrink,
 				},
 				StyleFunc: func() core.Style {
 					_ = rev.Get()
@@ -1012,7 +1012,7 @@ func playAgentPanelView(cx *core.Scope, ed *Editor, rev *core.Signal[uint64]) co
 								Width:        core.Pt(12),
 								Height:       core.Pt(12),
 								Margin:       core.Edges{Top: 2},
-								FlexShrink:   0,
+								FlexShrink:   core.NoShrink,
 								CornerRadius: 6,
 								Background:   dotFill,
 								BorderWidth:  1.5,
@@ -1025,7 +1025,7 @@ func playAgentPanelView(cx *core.Scope, ed *Editor, rev *core.Signal[uint64]) co
 								FontSize:   11.5,
 								Color:      textColor,
 								FlexGrow:   1,
-								FlexShrink: 1,
+								FlexShrink: core.Shrink(1),
 							},
 						},
 					},

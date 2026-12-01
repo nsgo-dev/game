@@ -138,7 +138,7 @@ func specIcon(svg func() *core.SVG, size core.Points, col core.Color) core.Node 
 			Width:      core.Pt(size),
 			Height:     core.Pt(size),
 			Color:      col,
-			FlexShrink: 0,
+			FlexShrink: core.NoShrink,
 		},
 	}
 }
@@ -161,7 +161,7 @@ func specDynamicIcon(svgFunc func() *core.SVG, size core.Points, colFunc func() 
 					Width:      core.Pt(size),
 					Height:     core.Pt(size),
 					Color:      colFunc(),
-					FlexShrink: 0,
+					FlexShrink: core.NoShrink,
 				}
 			},
 		}
@@ -172,7 +172,7 @@ func specDynamicIcon(svgFunc func() *core.SVG, size core.Points, colFunc func() 
 func specPanelContainer(cx *core.Scope, p theme.Palette, testID, ariaLabel string, height core.Points, children ...core.Node) core.Node {
 	style := dockedStyle(cx, core.Style{
 		Height:      core.Pt(height),
-		FlexShrink:  0,
+		FlexShrink:  core.NoShrink,
 		Background:  p.Panel,
 		Borders:     core.Edges{Top: 1},
 		BorderColor: p.Line,
@@ -194,7 +194,7 @@ func specPanelHeader(p theme.Palette, children ...core.Node) core.Node {
 	return core.View{
 		Style: core.Style{
 			MinHeight:   core.Pt(specHeaderHeight),
-			FlexShrink:  0,
+			FlexShrink:  core.NoShrink,
 			Direction:   core.Row,
 			Wrap:        core.Wrap,
 			AlignItems:  core.AlignCenter,
@@ -228,7 +228,7 @@ func specPanelTitle(p theme.Palette, testID string, icon func() *core.SVG, title
 			Direction:  core.Row,
 			AlignItems: core.AlignCenter,
 			Gap:        specSpace8,
-			FlexShrink: 0,
+			FlexShrink: core.NoShrink,
 		},
 		Children: []core.Node{
 			specIcon(icon, specIconSize, p.TextMuted),
@@ -246,7 +246,7 @@ func specSectionLabel(p theme.Palette, text string) core.Node {
 			FontWeight:    core.FontWeightSemibold,
 			LetterSpacing: 0.66,
 			Color:         p.TextFaint,
-			FlexShrink:    0,
+			FlexShrink:    core.NoShrink,
 		},
 	}
 }
@@ -335,7 +335,7 @@ func specPanelButton(p theme.Palette, b specPanelButtonSpec) core.Node {
 		MinHeight:      core.Pt(specRowHeight),
 		MinWidth:       core.Pt(specRowHeight),
 		Width:          width,
-		FlexShrink:     0,
+		FlexShrink:     core.NoShrink,
 		Direction:      core.Row,
 		AlignItems:     core.AlignCenter,
 		JustifyContent: core.JustifyCenter,
@@ -422,7 +422,7 @@ func specPanelToggle(p theme.Palette, b specPanelToggleSpec) core.Node {
 					Width:      core.Pt(specIconSize),
 					Height:     core.Pt(specIconSize),
 					Color:      col,
-					FlexShrink: 0,
+					FlexShrink: core.NoShrink,
 				}
 			},
 		})
@@ -465,7 +465,7 @@ func specPanelToggle(p theme.Palette, b specPanelToggleSpec) core.Node {
 				Height:         core.Pt(specRowHeight),
 				MinHeight:      core.Pt(specRowHeight),
 				MinWidth:       core.Pt(specRowHeight),
-				FlexShrink:     0,
+				FlexShrink:     core.NoShrink,
 				Direction:      core.Row,
 				AlignItems:     core.AlignCenter,
 				JustifyContent: core.JustifyCenter,
@@ -499,7 +499,7 @@ func specPanelToggleGroup(p theme.Palette, label string, children ...core.Node) 
 			Background:   p.Bg,
 			BorderWidth:  1,
 			BorderColor:  p.LineRaised,
-			FlexShrink:   0,
+			FlexShrink:   core.NoShrink,
 		},
 		Children: children,
 	}
@@ -598,7 +598,7 @@ func specStatusBanner(p theme.Palette, testID string, isWarning bool, msg string
 				FontSize:   12.5,
 				Color:      p.TextSecondary,
 				FlexGrow:   1,
-				FlexShrink: 1,
+				FlexShrink: core.Shrink(1),
 			},
 		},
 	}
@@ -618,7 +618,7 @@ func specStatusBanner(p theme.Palette, testID string, isWarning bool, msg string
 			Background:   role.Fill,
 			BorderWidth:  1,
 			BorderColor:  role.Edge,
-			FlexShrink:   0,
+			FlexShrink:   core.NoShrink,
 		},
 		Children: children,
 	}
@@ -650,7 +650,7 @@ func specEmptyState(p theme.Palette, testID string, icon func() *core.SVG, iconC
 		core.View{
 			Style: core.Style{
 				FlexGrow:   1,
-				FlexShrink: 1,
+				FlexShrink: core.Shrink(1),
 				Gap:        specSpace4,
 			},
 			Children: textChildren,
@@ -726,7 +726,7 @@ func specSeverityPill(p theme.Palette, testID string, isWarning bool, text strin
 			Background:   role.Fill,
 			BorderWidth:  1,
 			BorderColor:  role.Edge,
-			FlexShrink:   0,
+			FlexShrink:   core.NoShrink,
 		},
 		Children: []core.Node{
 			specIcon(lucide.TriangleAlert, 12, role.Fg),
