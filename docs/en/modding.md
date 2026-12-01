@@ -1,8 +1,8 @@
 # modding
 
-Hosts that want to give authors a starter directory can call `modding.WriteModKit(dir)`. It writes deterministic `game.d.ts`, `mod.yaml`, `mod.tsx`, and `README.md` files. The helper is a kit artifact generator. Manifest checking and runtime loading remain the host game's responsibility.
+Looking to write a mod for a game rather than integrate modding in Go? See [Modding Guide for Players](modding-for-players.md).
 
-`game/modding` loads and runs capability-sandboxed TSX/JS game mods on top of NSGo's `tsx` runtime, with `mod.yaml` manifest validation, topological dependency resolution, fault isolation, persisted enable/disable state, and a `"game"` module API.
+`game/modding` loads and runs capability-sandboxed TSX/JS game mods on top of NSGo's `tsx` runtime, with `mod.yaml` manifest validation, topological dependency resolution, fault isolation, persisted enable/disable state, a `"game"` module API, deterministic mod author SDK generation (`Surface`, `WriteSDK`), offline validation (`CheckModDir`), deterministic zip packaging (`PackDir`), and headless YAML mod testing (`pkg/modding/modtest`).
 
 ```go
 import "github.com/nsgo-dev/game/pkg/modding"
@@ -289,3 +289,44 @@ if _, err := ws.SyncSubscribed(ctx); err != nil {
 - `Publish` validates `mod.yaml`, entry script, preview path, and `workshop.yaml` before creating or updating any Steam Workshop item. When Steamworks reports that the author must accept the Steam Workshop Subscriber Agreement, `Publish` still saves `publishedFileId` to `workshop.yaml` and returns `PublishResult{NeedsLegalAgreement: true, LegalAgreementURL: WorkshopLegalAgreementURL}` alongside `ErrWorkshopLegalAgreementRequired`.
 - `SyncSubscribed` unloads and uninstalls items that were unsubscribed, downloads missing or outdated items, checks path confinement (`WorkshopOptions.AllowedRoots` and escaping symlinks via `ErrWorkshopUnsafePath`), and installs valid mods in topological dependency order while isolating failures in broken sibling items. `InstallSubscribed` installs a single subscribed item on demand.
 - For bundling the Steamworks shared library with `nsgo-natives.yaml`, passing `SteamWorkshopOptions.LibraryPath` on macOS, and configuring Workshop in the Steamworks Partner Portal, see [Shipping on Steam](steam.md#steam-workshop).
+
+## Shipping a mod author kit (`Surface`, `WriteSDK`, `modtest`, and `game mod`)
+
+Declare your game's mod-facing API once in Go as a `modding.Surface` (events with payload shapes, spawnable prefabs, state keys, sounds, UI slots, built-in capability mask, host capabilities, and optional `HostModules`):
+
+```go
+func myGameSurface() modding.Surface {
+	return modding.Surface{
+		Version:      modding.SurfaceVersion,
+		Game:         "Cave Run",
+		GameID:       "dev.nsgo.game.examples.caverun",
+		GameVersion:  "0.1.0",
+		Capabilities: modding.CapAll,
+		Events: []modding.EventSpec{
+			{
+				Name: "gem_collected",
+				Doc:  "Fired when the explorer collects a gem.",
+				Payload: []modding.FieldSpec{
+					{Name: "value", Type: "number"},
+					{Name: "score", Type: "number"},
+				},
+			},
+		},
+		Prefabs: []modding.PrefabSpec{
+			{Name: "gem", Doc: "Collectible cave gem."},
+			{Name: "slime", Doc: "Patrolling cave slime."},
+		},
+		State: []modding.StateKeySpec{
+			{Key: "score", Type: "number", Writable: true, Default: 0},
+		},
+	}
+}
+```
+
+Use the same `Surface` in three places:
+
+1. **Runtime manager**: `mgr := modding.NewManager(cx, surface.ManagerOptions(bridge))` enforces the declared capabilities, `GameVersion`, and `HostModules`. Call `modding.AttachDevMod(cx, mgr, 250*time.Millisecond)` so `go tool game mod run <game> <mod-dir>` loads and hot-reloads a mod from disk whenever its files change.
+2. **SDK export**: call `if handled, err := modding.HandleSDKEnv(surface); handled { ... }` at the start of `main()` (before `nsgo.Run`). Running `go tool game mod sdk -out <dir> <project-dir>` exports a self-contained deterministic kit (`modkit.yaml`, tailored `game.d.ts`, host `<module>.d.ts`, `mod.schema.json`, `sample-mod/`, and `README.md`) without opening a window. `WriteModKit(dir)` remains available when only a generic four-file starter is needed.
+3. **Headless testing (`pkg/modding/modtest`)**: `modtest.New` and `modtest.RunFile` build a recording fake `GameBridge` seeded from `modkit.yaml` so mod authors can run declarative `mod.test.yaml` suites with `go tool game mod test`, and Go tests can assert spawns, emitted events, state writes, sounds, logs, and mounted panels headlessly.
+
+`examples/caverun` demonstrates the full desktop integration (compiled out on web/mobile via build tags to preserve WebAssembly and Android size budgets), and CI builds and verifies its mod kit artifact on every pull request. For the player-facing CLI walkthrough (`game mod new`, `check`, `test`, `run`, `pack`), see [Modding Guide for Players](modding-for-players.md).

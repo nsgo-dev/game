@@ -633,6 +633,28 @@ go tool game admin [flags] operator add|passwd|totp|revoke-tokens [flags] <id>
 | --- | --- | --- |
 | `-file file` | `operators.yaml` | the operators file to edit; its TOTP secrets are in the file of the same name ending in .totp.yaml |
 
+## game mod
+
+Export a game's mod kit, scaffold, check, test, pack, or hot-reload a script mod.
+
+```sh
+go tool game mod [flags] sdk|new|check|test|pack|run [flags] [arguments]
+```
+
+| 参数 | 默认值 | 说明 |
+| --- | --- | --- |
+| `-author string` | `Mod Author` | author name written into mod.yaml for new |
+| `-content-only` |  | scaffold a version 2 content-only mod without an entry script (for new) |
+| `-id string` |  | mod ID for new, such as com.example.my-mod |
+| `-kit directory` |  | mod kit directory or modkit.yaml file (for new, check, and test) |
+| `-mods-dir string` |  | directory of sibling mods to check dependencies and conflicts against (for check) |
+| `-name string` |  | human-readable mod name for new |
+| `-no-check` |  | skip running mod check before launching the game (for run) |
+| `-out string` |  | output directory for sdk, or output .zip file for pack |
+| `-platform string` |  | target platform to check against manifest platforms (for check) |
+| `-surface file` |  | explicit modkit.yaml file to build the SDK from (for sdk) |
+| `-watch` | `true` | hot-reload the mod from disk on file changes while the game runs (for run) |
+
 ## game version
 
 Show the game and Go versions.

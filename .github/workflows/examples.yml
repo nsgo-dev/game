@@ -241,6 +241,45 @@ jobs:
           path: examples/caverun/dist
           if-no-files-found: error
 
+  caverun-mod-kit:
+    name: Build and verify Cave Run mod kit
+    needs: scope
+    runs-on: depot-ubuntu-24.04-4
+    timeout-minutes: 15
+    steps:
+      - name: Check out
+        if: needs.scope.outputs.full == 'true'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Set up Go
+        if: needs.scope.outputs.full == 'true'
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: examples/caverun/go.mod
+          cache: true
+          cache-dependency-path: |
+            examples/caverun/go.sum
+            go.sum
+      - name: Build Cave Run mod kit and verify its sample mod
+        if: needs.scope.outputs.full == 'true'
+        run: |
+          set -euo pipefail
+          go build -o "$RUNNER_TEMP/game" ./cmd/game
+          kit="dist/caverun-mod-kit"
+          "$RUNNER_TEMP/game" mod sdk -out "$kit" examples/caverun
+          "$RUNNER_TEMP/game" mod check -kit "$kit" "$kit/sample-mod"
+          "$RUNNER_TEMP/game" mod test -kit "$kit" "$kit/sample-mod"
+          "$RUNNER_TEMP/game" mod pack -out "$RUNNER_TEMP/caverun-sample-mod.zip" "$kit/sample-mod"
+          test -f "$RUNNER_TEMP/caverun-sample-mod.zip"
+      - name: Upload Cave Run mod kit artifact
+        if: needs.scope.outputs.full == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: caverun-mod-kit
+          path: dist/caverun-mod-kit
+          if-no-files-found: error
+
   caverun-steam-depots:
     name: Build Steam desktop depots (Cave Run)
     needs: scope
@@ -440,7 +479,7 @@ jobs:
   required:
     name: Examples Required CI
     if: ${{ always() && !cancelled() }}
-    needs: [scope, example-list, examples, apple, windows, examples-ios, caverun-release, caverun-steam-depots, tutorial-web, release-build-tag, netarena-loadtest]
+    needs: [scope, example-list, examples, apple, windows, examples-ios, caverun-release, caverun-mod-kit, caverun-steam-depots, tutorial-web, release-build-tag, netarena-loadtest]
     runs-on: depot-ubuntu-24.04
     timeout-minutes: 5
     steps:

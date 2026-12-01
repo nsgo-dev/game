@@ -802,6 +802,26 @@ go tool game admin -file ops/operators.yaml operator totp ada
 
 编辑服务[管理监听地址](admin.md)的运维人员文件，默认是 `operators.yaml`（`-file`）：`operator add` 添加一个运维人员，带角色（`-role`）、从标准输入第一行读取的密码（或用 `-no-password` 不设密码，用于只用令牌的运维人员，如 CI 任务），加 `-totp` 时还生成 TOTP 密钥；`operator passwd` 替换运维人员的密码；`operator totp` 为运维人员启用 TOTP 登录，加 `-off` 则不再要求；`operator revoke-tokens` 设置运维人员的 `tokensNotBefore`，拒绝此前为它签发的所有持有者令牌。TOTP 密钥写入运维人员文件旁只有所有者可读的 `.totp.yaml` 文件，并连同供验证器应用登记的 `otpauth://` URI 一起打印。运维人员文件只保存 argon2id 哈希。
 
+### mod
+
+```sh
+go tool game mod sdk -out ./caverun-mod-kit examples/caverun
+go tool game mod new -kit ./caverun-mod-kit ./my-mod
+go tool game mod check -kit ./caverun-mod-kit ./my-mod
+go tool game mod test -kit ./caverun-mod-kit ./my-mod
+go tool game mod run examples/caverun ./my-mod
+go tool game mod pack -kit ./caverun-mod-kit -out my-mod-0.1.0.zip ./my-mod
+```
+
+为接入 [`pkg/modding`](modding.md) 的游戏提供完整的[模组制作工作流](modding-for-players.md)：
+
+- `sdk -out <dir> [project-dir]` 导出游戏自包含且确定性的模组工具包（`modkit.yaml`、按游戏定制的 `game.d.ts`、宿主模块 `*.d.ts`、`mod.schema.json`、`sample-mod/` 与 `README.md`），自动调用项目的 `cmd/modsdk` 或 `modding.HandleSDKEnv` 钩子（也支持 `-surface <modkit.yaml>`）。
+- `new [-kit <dir>] [-id] [-name] [-author] [-content-only] <mod-dir>` 脚手架生成新的版本 2 模组目录（`mod.yaml`、`mod.tsx`、`mod.test.yaml`、`README.md`，以及从工具包复制的类型声明与 Schema）。
+- `check [-kit <dir>] [-mods-dir <dir>] [-platform <name>] [mod-dir]` 离线校验 `mod.yaml`、路径边界、与工具包对照的能力声明、依赖与冲突约束、经由 NSGo `tsx/bundler` 的 TSX/TypeScript 编译，以及静态能力与模块导入检查。
+- `test [-kit <dir>] [test-file | mod-dir]` 通过 `pkg/modding/modtest` 针对由 `modkit.yaml` 构建的模拟桥接无头运行 `*.test.yaml` 测试套件。
+- `run [-watch=true] [-no-check] <game> <mod-dir>` 以 `NSGO_MOD_DEV_DIR`（开启 `-watch` 时同时设置 `NSGO_MOD_DEV_WATCH=1`）启动编译后的游戏可执行文件或 Go 游戏项目目录，保存文件时自动从磁盘热重载模组。
+- `pack [-kit <dir>] [-out <file.zip>] [mod-dir]` 先校验模组，再写出根目录包含 `mod.yaml`、路径排序、时间戳归零且拒绝符号链接的确定性 `.zip` 压缩包。
+
 ### completion
 
 ```sh

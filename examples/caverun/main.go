@@ -15,6 +15,9 @@ import (
 )
 
 func main() {
+	if handleModSDK() {
+		return
+	}
 	nsgo.Run(Root,
 		nsgo.WindowSize(gameProject.WindowSize()),
 		nsgo.WindowConstraints(gameProject.WindowConstraints()),

@@ -214,7 +214,8 @@ Every non-internal package under `github.com/nsgo-dev` (shown relative to that p
 | `game/pkg/online/presence` | Experimental | Provider-neutral rich presence (`Activity`, `Manager`) on Steam and Discord |
 | `game/pkg/online/steam` | Experimental | Injectable Steamworks `Driver` boundary for achievements, stats, leaderboards and rich presence |
 | `game/pkg/online/steamworks` | Experimental | One process-wide Steamworks client: init, callback pump, overlay and join events, auth tickets, shared by presence and Workshop |
-| `game/pkg/modding` | Experimental | Capability-sandboxed TSX `"game"` modding API and `mod.yaml` lifecycle manager |
+| `game/pkg/modding` | Experimental | Capability-sandboxed TSX `"game"` modding API, `mod.yaml` lifecycle manager, and mod author SDK kit generator |
+| `game/pkg/modding/modtest` | Experimental | Headless mod test harness (`Harness`) and declarative `mod.test.yaml` suite runner |
 
 ## Debugging, testing, MCP and editor
 

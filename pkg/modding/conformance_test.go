@@ -26,4 +26,12 @@ func TestFormatConformance(t *testing.T) {
 			Doc:    "modding#workshop",
 		})
 	})
+	t.Run("modkit", func(t *testing.T) {
+		formattest.Run(t, formattest.Format[modding.Surface]{
+			Decode: modding.ParseSurface,
+			Encode: modding.EncodeSurface,
+			Files:  []string{"testdata/modkit.yaml"},
+			Doc:    "modding#modkit",
+		})
+	})
 }

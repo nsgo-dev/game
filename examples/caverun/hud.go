@@ -103,6 +103,7 @@ func (g *caveRun) renderHUDOverlay(cx *core.Scope) core.Node {
 						Assist: g.assist,
 					}),
 					g.renderTopBar(cx),
+					g.renderModHUDPanels(),
 					core.View{
 						PointerEvents: core.PointerEventsNone,
 						Style: core.Style{

@@ -251,6 +251,8 @@ var formatVersions = map[string]string{
 	"modding.ManifestVersion":                       "modding",
 	"modding.MinManifestVersion":                    "modding",
 	"modding.WorkshopMetadataVersion":               "modding#workshop",
+	"modding.SurfaceVersion":                        "modding#modkit",
+	"modding/modtest.SuiteVersion":                  "modding/modtest",
 	"pathfind/navbake.FormatVersion":                "pathfind/navbake",
 	"pathfind3d/navbake3d.FormatVersion":            "pathfind3d/navbake3d",
 	"online/netplay.CaptureVersion":                 "online/netplay",

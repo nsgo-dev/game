@@ -1,0 +1,45 @@
+version: 1
+name: Boss Rush sample mod
+mod: ../../testdata/mods/boss-rush
+gameVersion: 0.2.0
+state:
+  score: 250
+cases:
+  - name: spawns slime, emits wave, logs defeated boss, and mounts HUD panel
+    steps:
+      - step:
+          count: 5
+          dt: 1
+      - emit:
+          name: boss_defeated
+          payload:
+            name: King Slime
+    expect:
+      spawns:
+        - prefab: slime
+          x: 120
+          "y": 80
+          props:
+            hp: 30
+      spawnCount: 1
+      events:
+        - name: boss-rush:wave
+          payload:
+            wave: 1
+      eventCount: 1
+      logs:
+        - contains: 'Defeated: King Slime score: 250'
+      panels:
+        - id: boss-timer
+          slot: hud
+  - name: does not spawn before five seconds elapse
+    steps:
+      - step:
+          count: 4
+          dt: 1
+    expect:
+      spawnCount: 0
+      eventCount: 0
+      panels:
+        - id: boss-timer
+          slot: hud

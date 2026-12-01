@@ -147,7 +147,7 @@ const SIDEBAR_GROUPS: readonly { key: Exclude<GroupKey, 'other'>; slugs: readonl
   },
   {
     key: 'multiplayerModding',
-    slugs: ['netplay', 'netplay-wire', 'lan', 'gameserver', 'accounts', 'cloudsave', 'leaderboard', 'leaderboard-selfhost', 'admin', 'achievements', 'presence', 'steam-stats', 'steamworks', 'liveops', 'modding'],
+    slugs: ['netplay', 'netplay-wire', 'lan', 'gameserver', 'accounts', 'cloudsave', 'leaderboard', 'leaderboard-selfhost', 'admin', 'achievements', 'presence', 'steam-stats', 'steamworks', 'liveops', 'modding', 'modding-for-players'],
   },
   {
     key: 'threeD',

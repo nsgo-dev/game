@@ -1,0 +1,34 @@
+version: 1
+game: Cave Run
+gameId: dev.nsgo.game.examples.caverun
+gameVersion: 0.1.0
+capabilities: [readState, writeState, spawnEntity, emitEvent, ui, audio, storage]
+events:
+  - name: gem_collected
+    doc: Fired when the explorer collects a gem.
+    payload:
+      - name: score
+        type: number
+      - name: value
+        type: number
+prefabs:
+  - name: gem
+    doc: Collectible cave gem.
+    props:
+      - name: value
+        type: number
+        optional: true
+  - name: slime
+    doc: Patrolling cave slime.
+state:
+  - key: score
+    type: number
+    writable: true
+    default: 0
+    doc: Current run score.
+sounds:
+  - name: gem
+    doc: Gem pickup chime.
+slots:
+  - name: hud
+    doc: In-game HUD overlay slot.

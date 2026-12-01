@@ -637,6 +637,78 @@ visibility: public
 preview: preview.png
 ```
 
+<!-- format: modding#modkit -->
+### Mod kit surface
+
+| Files | Version | Read and written by | Fields |
+| --- | --- | --- | --- |
+| `modkit.yaml` at the root of a game's generated mod kit | `version: 1` | `modding.ParseSurface`, `modding.EncodeSurface` | [modding](modding.md) |
+
+```yaml
+version: 1
+game: Cave Run
+gameId: dev.nsgo.game.examples.caverun
+gameVersion: 0.1.0
+capabilities: [readState, writeState, spawnEntity, emitEvent, ui, audio, storage]
+events:
+  - name: gem_collected
+    doc: Fired when the explorer collects a gem.
+    payload:
+      - name: score
+        type: number
+      - name: value
+        type: number
+prefabs:
+  - name: gem
+    doc: Collectible cave gem.
+state:
+  - key: score
+    type: number
+    writable: true
+    default: 0
+    doc: Current run score.
+sounds:
+  - name: gem
+    doc: Gem pickup chime.
+slots:
+  - name: hud
+    doc: In-game HUD overlay slot.
+```
+
+<!-- format: modding/modtest -->
+### Mod test suite
+
+| Files | Version | Read and written by | Fields |
+| --- | --- | --- | --- |
+| `mod.test.yaml` or `*.test.yaml` inside a mod directory | `version: 1` | `modtest.ParseSuite`, `modtest.EncodeSuite` | [modding](modding.md), [Modding Guide for Players](modding-for-players.md) |
+
+```yaml
+version: 1
+name: Boss Rush sample mod
+mod: .
+gameVersion: 0.2.0
+state:
+  score: 250
+cases:
+  - name: spawns slime after five seconds
+    steps:
+      - step:
+          count: 5
+          dt: 1
+      - emit:
+          name: boss_defeated
+          payload:
+            name: King Slime
+    expect:
+      spawns:
+        - prefab: slime
+          x: 120
+          "y": 80
+      spawnCount: 1
+      logs:
+        - contains: 'Defeated: King Slime score: 250'
+```
+
 <!-- format: gameplugin/manifest -->
 ### Plugin manifest
 

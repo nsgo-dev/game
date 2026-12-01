@@ -1,0 +1,296 @@
+package modding_test
+
+import (
+	"archive/zip"
+	"bytes"
+	"encoding/json"
+	"errors"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/nsgo-dev/game/pkg/modding"
+	"github.com/nsgo-dev/nsgo/core"
+)
+
+func init() {
+	modding.RegisterModule(modding.ModModule{
+		Name:       "dungeon/inventory",
+		Capability: "inventory.read",
+		Doc:        "Inventory queries.",
+		Funcs: map[string]any{
+			"countItem": func(_ *core.Scope, item string) int { return len(item) },
+		},
+	})
+}
+
+func testGameSurface() modding.Surface {
+	return modding.Surface{
+		Version:      modding.SurfaceVersion,
+		Game:         "Dungeon Sample",
+		GameID:       "com.example.dungeon",
+		GameVersion:  "0.2.0",
+		Capabilities: modding.CapReadState | modding.CapWriteState | modding.CapSpawnEntity | modding.CapEmitEvent | modding.CapUI | modding.CapAudio,
+		HostCapabilities: []modding.HostCapability{
+			{Name: "inventory.read", Doc: "Read player inventory counts."},
+		},
+		Events: []modding.EventSpec{
+			{
+				Name: "boss_defeated",
+				Doc:  "Fired when a boss dies.",
+				Payload: []modding.FieldSpec{
+					{Name: "name", Type: "string"},
+					{Name: "bonus", Type: "number", Optional: true},
+				},
+			},
+		},
+		Prefabs: []modding.PrefabSpec{
+			{
+				Name: "slime",
+				Doc:  "Bouncing slime enemy.",
+				Props: []modding.FieldSpec{
+					{Name: "hp", Type: "number", Optional: true},
+				},
+			},
+		},
+		State: []modding.StateKeySpec{
+			{Key: "score", Type: "number", Writable: true, Default: 0, Doc: "Current score."},
+			{Key: "level", Type: "number", Writable: false, Default: 1, Doc: "Current dungeon floor."},
+		},
+		Sounds: []modding.SoundSpec{
+			{Name: "chime", Doc: "Pickup chime."},
+		},
+		Slots: []modding.SlotSpec{
+			{Name: "hud", Doc: "HUD overlay."},
+		},
+		Modules: []modding.ModuleSpec{
+			{
+				Name:       "dungeon/inventory",
+				Capability: "inventory.read",
+				Doc:        "Inventory queries.",
+				Exports:    []string{"countItem"},
+			},
+		},
+	}
+}
+
+func TestSurfaceRoundTripAndStrictness(t *testing.T) {
+	s := testGameSurface()
+	encoded, err := modding.EncodeSurface(s)
+	if err != nil {
+		t.Fatalf("EncodeSurface: %v", err)
+	}
+	parsed, err := modding.ParseSurface(encoded)
+	if err != nil {
+		t.Fatalf("ParseSurface: %v", err)
+	}
+	reencoded, err := modding.EncodeSurface(parsed)
+	if err != nil {
+		t.Fatalf("re-EncodeSurface: %v", err)
+	}
+	if !bytes.Equal(encoded, reencoded) {
+		t.Fatalf("surface round-trip mismatch:\nfirst:\n%s\nsecond:\n%s", encoded, reencoded)
+	}
+
+	// Reject unknown fields, non-literal version, duplicate keys, and trailing docs.
+	badCases := map[string]string{
+		"empty":           "",
+		"unknown field":   "version: 1\ngame: Test\nextra: true\n",
+		"wrong version":   "version: 2\ngame: Test\n",
+		"hex version":     "version: 0x1\ngame: Test\n",
+		"trailing doc":    "version: 1\ngame: Test\n---\nversion: 1\ngame: Other\n",
+		"missing game":    "version: 1\ngame: \"\"\n",
+		"undeclared cap":  "version: 1\ngame: Test\nmodules:\n  - name: foo/bar\n    capability: missing.cap\n",
+		"duplicate event": "version: 1\ngame: Test\nevents:\n  - name: hit\n  - name: hit\n",
+	}
+	for name, raw := range badCases {
+		t.Run(name, func(t *testing.T) {
+			if _, err := modding.ParseSurface([]byte(raw)); !errors.Is(err, modding.ErrInvalidSurface) {
+				t.Fatalf("ParseSurface(%s) = %v, want ErrInvalidSurface", name, err)
+			}
+		})
+	}
+}
+
+func TestWriteSDKDeterministicAndTailored(t *testing.T) {
+	s := testGameSurface()
+	s.HostModules = []modding.ModModule{
+		{
+			Name:       "dungeon/inventory",
+			Capability: "inventory.read",
+			Doc:        "Inventory queries.",
+			Funcs: map[string]any{
+				"countItem": func(_ *core.Scope, item string) int { return len(item) },
+			},
+		},
+	}
+
+	dir1 := t.TempDir()
+	dir2 := t.TempDir()
+	if err := modding.WriteSDK(dir1, s); err != nil {
+		t.Fatalf("WriteSDK(1): %v", err)
+	}
+	if err := modding.WriteSDK(dir2, s); err != nil {
+		t.Fatalf("WriteSDK(2): %v", err)
+	}
+
+	expectedFiles := []string{
+		"modkit.yaml",
+		"game.d.ts",
+		"dungeon/inventory.d.ts",
+		"mod.schema.json",
+		"README.md",
+		"sample-mod/mod.yaml",
+		"sample-mod/mod.tsx",
+		"sample-mod/mod.test.yaml",
+	}
+	for _, rel := range expectedFiles {
+		b1, err := os.ReadFile(filepath.Join(dir1, filepath.FromSlash(rel)))
+		if err != nil {
+			t.Fatalf("missing %s in dir1: %v", rel, err)
+		}
+		b2, err := os.ReadFile(filepath.Join(dir2, filepath.FromSlash(rel)))
+		if err != nil {
+			t.Fatalf("missing %s in dir2: %v", rel, err)
+		}
+		if !bytes.Equal(b1, b2) {
+			t.Fatalf("%s is not deterministic across WriteSDK calls", rel)
+		}
+	}
+
+	dts, err := os.ReadFile(filepath.Join(dir1, "game.d.ts"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		`interface GameEventMap`,
+		`"boss_defeated": { "bonus"?: number; "name": string };`,
+		`interface GamePrefabPropsMap`,
+		`"slime": { "hp"?: number };`,
+		`interface GameStateMap`,
+		`"score": number;`,
+		`interface WritableGameStateMap`,
+		`type HostCapabilityName`,
+		`"inventory.read"`,
+		`type SoundName`,
+		`"chime"`,
+		`type SlotName`,
+		`"hud"`,
+	} {
+		if !strings.Contains(string(dts), want) {
+			t.Errorf("game.d.ts missing %q:\n%s", want, dts)
+		}
+	}
+
+	schemaRaw, err := os.ReadFile(filepath.Join(dir1, "mod.schema.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var schema map[string]any
+	if err := json.Unmarshal(schemaRaw, &schema); err != nil {
+		t.Fatalf("mod.schema.json is invalid JSON: %v", err)
+	}
+
+	// The generated sample mod must pass CheckModDir against the generated kit.
+	rep, err := modding.CheckModDir(filepath.Join(dir1, "sample-mod"), modding.CheckOptions{
+		Surface: &s,
+	})
+	if err != nil {
+		t.Fatalf("CheckModDir(sample-mod): %v", err)
+	}
+	if !rep.OK() {
+		t.Fatalf("sample-mod failed CheckModDir: %+v", rep.Diagnostics)
+	}
+}
+
+func TestCheckModDirDetectsErrorsAndWarnings(t *testing.T) {
+	s := testGameSurface()
+
+	t.Run("missing capability for imported game function", func(t *testing.T) {
+		dir := t.TempDir()
+		_ = os.WriteFile(filepath.Join(dir, "mod.yaml"), []byte("manifestVersion: 2\nid: com.example.bad-cap\nname: Bad Cap\nversion: 0.1.0\nentry: mod.tsx\ncapabilities: []\n"), 0o644)
+		_ = os.WriteFile(filepath.Join(dir, "mod.tsx"), []byte(`import { spawn } from "game"; spawn("slime", 0, 0);`), 0o644)
+		rep, err := modding.CheckModDir(dir, modding.CheckOptions{Surface: &s})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if rep.OK() {
+			t.Fatalf("expected error for calling spawn without spawnEntity")
+		}
+	})
+
+	t.Run("syntax error in tsx", func(t *testing.T) {
+		dir := t.TempDir()
+		_ = os.WriteFile(filepath.Join(dir, "mod.yaml"), []byte("manifestVersion: 2\nid: com.example.syntax\nname: Syntax\nversion: 0.1.0\nentry: mod.tsx\ncapabilities: []\n"), 0o644)
+		_ = os.WriteFile(filepath.Join(dir, "mod.tsx"), []byte(`import { log } from "game"; const x = (;`), 0o644)
+		rep, err := modding.CheckModDir(dir, modding.CheckOptions{Surface: &s})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if rep.OK() {
+			t.Fatalf("expected compile error for invalid TSX")
+		}
+	})
+
+	t.Run("disallowed capability and unknown host capability", func(t *testing.T) {
+		dir := t.TempDir()
+		// s does not grant storage, and foo.bar is undeclared.
+		_ = os.WriteFile(filepath.Join(dir, "mod.yaml"), []byte("manifestVersion: 2\nid: com.example.denied\nname: Denied\nversion: 0.1.0\nentry: mod.tsx\ncapabilities: [storage, foo.bar]\n"), 0o644)
+		_ = os.WriteFile(filepath.Join(dir, "mod.tsx"), []byte(`import { log } from "game"; log("hi");`), 0o644)
+		rep, err := modding.CheckModDir(dir, modding.CheckOptions{Surface: &s})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(rep.Errors()) < 2 {
+			t.Fatalf("expected >= 2 errors, got %+v", rep.Errors())
+		}
+	})
+
+	t.Run("unknown prefab and readonly state warnings", func(t *testing.T) {
+		dir := t.TempDir()
+		_ = os.WriteFile(filepath.Join(dir, "mod.yaml"), []byte("manifestVersion: 2\nid: com.example.warn\nname: Warn\nversion: 0.1.0\nentry: mod.tsx\ncapabilities: [spawnEntity, writeState]\n"), 0o644)
+		_ = os.WriteFile(filepath.Join(dir, "mod.tsx"), []byte(`import { spawn, setState } from "game"; spawn("dragon", 0, 0); setState("level", 99);`), 0o644)
+		rep, err := modding.CheckModDir(dir, modding.CheckOptions{Surface: &s})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !rep.OK() {
+			t.Fatalf("warnings should not fail check: %+v", rep.Errors())
+		}
+		if len(rep.Warnings()) < 2 {
+			t.Fatalf("expected >= 2 warnings (unknown prefab + readonly state), got %+v", rep.Warnings())
+		}
+	})
+
+	t.Run("boss-rush sample passes check", func(t *testing.T) {
+		rep, err := modding.CheckModDir(filepath.Join("testdata", "mods", "boss-rush"), modding.CheckOptions{Surface: &s})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !rep.OK() {
+			t.Fatalf("boss-rush failed check: %+v", rep.Errors())
+		}
+	})
+}
+
+func TestPackDirRejectsOutputInsideSource(t *testing.T) {
+	dir := t.TempDir()
+	_ = os.WriteFile(filepath.Join(dir, "mod.yaml"), []byte("manifestVersion: 2\nid: test-pack\nname: Test\nversion: 1.0.0\nentry: mod.tsx\n"), 0o644)
+	_ = os.WriteFile(filepath.Join(dir, "mod.tsx"), []byte(`export const x = 1;`), 0o644)
+	if err := modding.PackDir(dir, filepath.Join(dir, "out.zip")); !errors.Is(err, modding.ErrUnsafePath) {
+		t.Fatalf("PackDir inside src = %v, want ErrUnsafePath", err)
+	}
+	out := filepath.Join(t.TempDir(), "nested", "mod.zip")
+	if err := modding.PackDir(dir, out); err != nil {
+		t.Fatalf("PackDir: %v", err)
+	}
+	zr, err := zip.OpenReader(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer zr.Close()
+	if len(zr.File) != 2 || zr.File[0].Name != "mod.tsx" || zr.File[1].Name != "mod.yaml" {
+		t.Fatalf("unexpected zip entries: %+v", zr.File)
+	}
+}

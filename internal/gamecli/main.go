@@ -31,6 +31,10 @@ type app struct {
 	nsgoEnv func(env []string, args []string, stdout, stderr io.Writer) error
 	// goRun runs the go command with args in dir, for the editor subcommand to run a project's own editor command.
 	goRun func(dir string, args []string, stdout, stderr io.Writer) error
+	// goRunEnv runs the go command with extra KEY=VALUE env entries and args in dir, for `game mod sdk` and `game mod run`.
+	goRunEnv func(dir string, env []string, args []string, stdout, stderr io.Writer) error
+	// execCmd runs an executable binary with extra KEY=VALUE env entries, for `game mod run <game-binary> <mod-dir>`.
+	execCmd func(bin string, args []string, env []string, stdout, stderr io.Writer) error
 	// recentProjectsPath overrides the per-user recent projects YAML file path used by `game editor` (tests set it inside t.TempDir()).
 	recentProjectsPath string
 	// layoutPath overrides the per-user editor dock layout YAML file path used by `game editor` (tests set it inside t.TempDir()).
@@ -56,7 +60,7 @@ type command struct {
 }
 
 // commands are game's subcommands in the order game help lists them, help itself last.
-var commands = []*command{packCommand, dlcCommand, spriteCommand, audioCommand, manifestCommand, texCommand, editorCommand, mcpCommand, releaseCommand, captureCommand, replayCommand, playtestCommand, benchCommand, loadtestCommand, sizeCommand, newCommand, projectCommand, devCommand, checkCommand, depsCommand, diffCommand, doctorCommand, assetsCommand, datatableCommand, generateCommand, mvCommand, indexCommand, libraryCommand, creditsCommand, pixelfxCommand, navmeshCommand, bakeCommand, mergeCommand, schemaCommand, netCommand, wireCommand, l10nCommand, adminCommand, versionCommand}
+var commands = []*command{packCommand, dlcCommand, spriteCommand, audioCommand, manifestCommand, texCommand, editorCommand, mcpCommand, releaseCommand, captureCommand, replayCommand, playtestCommand, benchCommand, loadtestCommand, sizeCommand, newCommand, projectCommand, devCommand, checkCommand, depsCommand, diffCommand, doctorCommand, assetsCommand, datatableCommand, generateCommand, mvCommand, indexCommand, libraryCommand, creditsCommand, pixelfxCommand, navmeshCommand, bakeCommand, mergeCommand, schemaCommand, netCommand, wireCommand, l10nCommand, adminCommand, modCommand, versionCommand}
 
 // helpSummary is the help subcommand's line in the listing.
 const helpSummary = "Show the commands, or one command's flags"
@@ -90,6 +94,8 @@ func Run(args []string) int {
 		nsgo:          runGoToolNSGo,
 		nsgoEnv:       runGoToolNSGoEnv,
 		goRun:         runGoIn,
+		goRunEnv:      runGoInEnv,
+		execCmd:       runExecCmd,
 		readBuildInfo: debug.ReadBuildInfo,
 	})
 }

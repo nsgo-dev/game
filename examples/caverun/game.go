@@ -120,6 +120,9 @@ type caveRun struct {
 	a11y          save.AccessibilitySettings
 	resolution    string
 	reduceFlashes bool
+
+	// mods hosts optional desktop script mods (compiled out on web/mobile).
+	mods *modHost
 }
 
 func newCaveRun(cx *core.Scope) (*caveRun, error) {
@@ -201,6 +204,7 @@ func newCaveRun(cx *core.Scope) (*caveRun, error) {
 	a11y.BindSoundCaptions(g.mixer, g.captions, a11y.SoundCaptionOptions{
 		Localizer: g.localizer,
 	})
+	g.initMods(cx)
 
 	// Show the title screen immediately using the embedded title font, and
 	// stream the level group from resources/ in the background.
@@ -297,18 +301,41 @@ func (g *caveRun) resetLevel() error {
 	lvl, err := newLevelState(g.assets, levelCallbacks{
 		onJump: func() {
 			g.playFXAt(g.fxJump, g.playerWorldPos())
+			var px, py float64
+			if g.level != nil && g.level.playerBody != nil {
+				pb := g.level.playerBody.Bounds()
+				px = float64(pb.X)
+				py = float64(pb.Y)
+			}
+			g.emitModEvent("jump", map[string]any{"x": px, "y": py})
 		},
-		onGem: func(int) {
+		onGem: func(value int) {
 			g.playFXAt(g.fxGem, g.playerWorldPos())
 			g.syncHUD()
+			gems, score := 0, 0
+			if g.level != nil {
+				gems = g.level.gemsCollected
+				score = g.level.score
+			}
+			g.emitModEvent("gem_collected", map[string]any{
+				"value": value,
+				"gems":  gems,
+				"score": score,
+			})
 		},
-		onHurt: func(int) {
+		onHurt: func(hearts int) {
 			g.playFXAt(g.fxHurt, g.playerWorldPos())
 			g.syncHUD()
+			g.emitModEvent("player_hurt", map[string]any{"hearts": hearts})
 		},
 		onWin: func(score, gems, hearts int) {
 			g.playFX(g.fxWin)
 			g.syncHUD()
+			g.emitModEvent("level_victory", map[string]any{
+				"score":  score,
+				"gems":   gems,
+				"hearts": hearts,
+			})
 			g.music.Stop(300 * time.Millisecond)
 			g.phase.Set(phaseVictory)
 			g.host.GameplayStopped()
@@ -319,6 +346,10 @@ func (g *caveRun) resetLevel() error {
 		},
 		onLose: func(score, gems int) {
 			g.syncHUD()
+			g.emitModEvent("game_over", map[string]any{
+				"score": score,
+				"gems":  gems,
+			})
 			g.music.Stop(250 * time.Millisecond)
 			g.phase.Set(phaseGameOver)
 			g.host.GameplayStopped()
@@ -529,6 +560,7 @@ func (g *caveRun) update(dt time.Duration) {
 	if g.captions != nil && !g.paused.Get() {
 		g.captions.Update(dt)
 	}
+	g.stepMods(dt)
 }
 
 // syncImmersive keeps the phone system bars hidden only during active play.

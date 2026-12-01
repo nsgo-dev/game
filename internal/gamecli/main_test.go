@@ -43,6 +43,14 @@ func newTestApp(t *testing.T) (*app, *bytes.Buffer, *bytes.Buffer) {
 			t.Errorf("go %v ran in %s", args, dir)
 			return nil
 		},
+		goRunEnv: func(dir string, env []string, args []string, _, _ io.Writer) error {
+			t.Errorf("go %v (env %v) ran in %s", args, env, dir)
+			return nil
+		},
+		execCmd: func(bin string, args []string, env []string, _, _ io.Writer) error {
+			t.Errorf("%s %v (env %v) ran", bin, args, env)
+			return nil
+		},
 		recentProjectsPath: filepath.Join(t.TempDir(), "recent-projects.yaml"),
 		layoutPath:         filepath.Join(t.TempDir(), "layout.yaml"),
 	}, &stdout, &stderr
@@ -70,7 +78,7 @@ func TestHelpListsEveryCommand(t *testing.T) {
 }
 
 func TestEveryFormerCommandIsASubcommand(t *testing.T) {
-	want := []string{"pack", "dlc", "sprite", "audio", "manifest", "tex", "editor", "mcp", "release", "capture", "replay", "playtest", "bench", "loadtest", "size", "new", "project", "dev", "check", "deps", "diff", "doctor", "assets", "datatable", "generate", "mv", "index", "library", "credits", "pixelfx", "navmesh", "bake", "merge", "schema", "net", "wire", "l10n", "admin", "version", "completion"}
+	want := []string{"pack", "dlc", "sprite", "audio", "manifest", "tex", "editor", "mcp", "release", "capture", "replay", "playtest", "bench", "loadtest", "size", "new", "project", "dev", "check", "deps", "diff", "doctor", "assets", "datatable", "generate", "mv", "index", "library", "credits", "pixelfx", "navmesh", "bake", "merge", "schema", "net", "wire", "l10n", "admin", "mod", "version", "completion"}
 	if len(commands) != len(want) {
 		t.Fatalf("%d commands, want %d", len(commands), len(want))
 	}

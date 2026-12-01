@@ -1,8 +1,8 @@
 # modding
 
-宿主想为作者提供起步目录时，可以调用 `modding.WriteModKit(dir)`。它会确定性地写出 `game.d.ts`、`mod.yaml`、`mod.tsx` 和 `README.md`。这个辅助函数只生成 kit 文件，清单检查和运行时加载仍由宿主游戏负责。
+如果你想为现有游戏编写模组，而非在 Go 中集成模组宿主，请参阅[玩家模组制作指南](modding-for-players.md)。
 
-`game/modding` 基于 NSGo 的 `tsx` 运行时加载并运行按能力沙箱隔离的 TSX/JS 游戏模组，提供 `mod.yaml` 清单校验、依赖拓扑排序、故障隔离、持久化启停状态以及 `"game"` 模块 API。
+`game/modding` 基于 NSGo 的 `tsx` 运行时加载并运行按能力沙箱隔离的 TSX/JS 游戏模组，提供 `mod.yaml` 清单校验、依赖拓扑排序、故障隔离、持久化启停状态、`"game"` 模块 API、确定性模组工具包生成（`Surface`、`WriteSDK`）、离线检查（`CheckModDir`）、确定性 zip 打包（`PackDir`）以及无头 YAML 模组测试（`pkg/modding/modtest`）。
 
 ```go
 import "github.com/nsgo-dev/game/pkg/modding"
@@ -289,3 +289,44 @@ if _, err := ws.SyncSubscribed(ctx); err != nil {
 - `Publish` 会在创建或更新任何创意工坊条目之前校验 `mod.yaml`、入口脚本、预览图路径和 `workshop.yaml`。如果 Steamworks 要求作者先接受 Steam 创意工坊订户协议，`Publish` 仍会将 `publishedFileId` 写入 `workshop.yaml`，并返回包含 `NeedsLegalAgreement: true` 和 `LegalAgreementURL: WorkshopLegalAgreementURL` 的 `PublishResult` 以及 `ErrWorkshopLegalAgreementRequired` 错误。
 - `SyncSubscribed` 会卸载并移除已取消订阅的模组，下载缺失或有更新的条目，校验路径边界（通过 `WorkshopOptions.AllowedRoots` 和逃逸符号链接检查返回 `ErrWorkshopUnsafePath`），并按依赖拓扑顺序安装有效模组，同时隔离单个损坏条目的错误。`InstallSubscribed` 用于按需安装单个已订阅条目。
 - 通过 `nsgo-natives.yaml` 打包 Steamworks 动态库、在 macOS 上传入 `SteamWorkshopOptions.LibraryPath` 以及在 Steamworks 合作伙伴门户启用创意工坊的步骤，见[发布到 Steam](steam.md#steam-创意工坊)。
+
+## 为作者提供模组工具包（`Surface`、`WriteSDK`、`modtest` 与 `game mod`）
+
+在 Go 中用 `modding.Surface` 一次性声明游戏向模组开放的接口（带载荷结构的事件、可生成预制体、状态键、音效、UI 插槽、允许的内置能力、自定义宿主能力以及可选 `HostModules`）：
+
+```go
+func myGameSurface() modding.Surface {
+	return modding.Surface{
+		Version:      modding.SurfaceVersion,
+		Game:         "Cave Run",
+		GameID:       "dev.nsgo.game.examples.caverun",
+		GameVersion:  "0.1.0",
+		Capabilities: modding.CapAll,
+		Events: []modding.EventSpec{
+			{
+				Name: "gem_collected",
+				Doc:  "Fired when the explorer collects a gem.",
+				Payload: []modding.FieldSpec{
+					{Name: "value", Type: "number"},
+					{Name: "score", Type: "number"},
+				},
+			},
+		},
+		Prefabs: []modding.PrefabSpec{
+			{Name: "gem", Doc: "Collectible cave gem."},
+			{Name: "slime", Doc: "Patrolling cave slime."},
+		},
+		State: []modding.StateKeySpec{
+			{Key: "score", Type: "number", Writable: true, Default: 0},
+		},
+	}
+}
+```
+
+同一份 `Surface` 可复用于三处：
+
+1. **运行时管理器**：`mgr := modding.NewManager(cx, surface.ManagerOptions(bridge))` 自动套用允许的能力、`GameVersion` 与 `HostModules`。调用 `modding.AttachDevMod(cx, mgr, 250*time.Millisecond)` 后，`go tool game mod run <game> <mod-dir>` 会在文件保存时从磁盘自动热重载模组。
+2. **工具包导出**：在 `main()` 开头（`nsgo.Run` 之前）调用 `if handled, err := modding.HandleSDKEnv(surface); handled { ... }`。执行 `go tool game mod sdk -out <dir> <project-dir>` 即可在不打开窗口的情况下生成自包含、确定性的工具包（`modkit.yaml`、定制 `game.d.ts`、宿主 `<module>.d.ts`、`mod.schema.json`、`sample-mod/` 与 `README.md`）。仅需通用四文件起步目录时，仍可使用 `WriteModKit(dir)`。
+3. **无头测试（`pkg/modding/modtest`）**：`modtest.New` 与 `modtest.RunFile` 会根据 `modkit.yaml` 构建可记录的模拟 `GameBridge`，让作者用 `go tool game mod test` 运行声明式 `mod.test.yaml` 测试套件，也支持 Go 测试直接断言实体生成、事件发送、状态写入、音效、日志与挂载的 UI 面板。
+
+`examples/caverun` 展示了完整的桌面端集成（通过构建标签在 Web/移动端编译剔除，以保持 WebAssembly 与 Android 包体预算不受影响），CI 也会在每次 PR 中构建并验证其模组工具包产物。面向模组作者的命令行流程（`game mod new`、`check`、`test`、`run`、`pack`）详见[玩家模组制作指南](modding-for-players.md)。

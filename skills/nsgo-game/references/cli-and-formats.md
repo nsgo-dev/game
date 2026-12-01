@@ -55,6 +55,7 @@ go get -tool github.com/nsgo-dev/game/cmd/game@latest
 | `game bench` | `game bench [-baseline -bench -benchtime -count -in -update] [dir ...]` | Run headless benchmarks and fail on regressions against a YAML baseline |
 | `game loadtest` | `game loadtest [-cmd -dir -out -target -udp-pubkey -metrics-url -clients -duration -ramp-up] run\|check [loadtest.yaml]` | Validate `loadtest.yaml` or build and run a project's `cmd/loadtest` headless network load-test bots |
 | `game admin` | `game admin [-file operators.yaml] operator add [-role R -totp -no-password -issuer I]\|passwd\|totp [-off] <id>` | Add an operator to a service's `operators.yaml` with an argon2id password read from stdin, change its password, or enroll it for TOTP sign-in (secret in `operators.totp.yaml`) |
+| `game mod` | `game mod sdk\|new\|check\|test\|pack\|run [-out -kit -surface -id -name -author -content-only -mods-dir -platform -watch -no-check]` | Export a game's mod kit (`modkit.yaml`, `game.d.ts`, `mod.schema.json`, `sample-mod/`), scaffold a new mod, validate manifests/capabilities/TSX, run headless `mod.test.yaml` suites, pack deterministic zips, or run a game with a mod hot-reloaded from disk |
 | `game wire` | `game wire [-in dir\|file -out dir\|file -pkg -lang go\|ts -self -check] [schema.wire.yaml ...]` | Generate deterministic Go or TypeScript codecs from `*.wire.yaml` schemas, or with `-check` fail when the committed ones are stale |
 | `game l10n` | `game l10n export\|import\|keys [-in dir -dir loc -format csv\|po\|pot\|text\|json -locale tag -source en -out file -dry-run -check] [file\|dir]` | Export or import deterministic CSV and gettext PO/POT localization files with placeholder validation, or report used, missing, and unused message keys across Go code, scenes, screens, cutscenes, and data tables |
 | `game size` | `game size [-kind aab\|apk\|ipa\|wasm -budget -budget-mb -abi-budget-mb -wasm -file -json -markdown] [package]` | Check a WebAssembly, AAB, APK or IPA package against its size budget, with a category and largest-file breakdown |
@@ -89,7 +90,9 @@ Every file authored by a human or coding agent is plain-text YAML:
 | `playtest.yaml` | `tooling/playtest` | Headless bot playtest configuration (scope, seeded runs, bot profile/parameters, metrics and sourced goals; `version: 1`, schema `playtest.v1.json`) |
 | `vars.yaml` / `*.vars.yaml` | `flow` | Project-wide game variables and switches (`bool`, `int`, `float`, `string`), defaults, ranges and docs (`version: 1`, schema `vars.v1.json`) |
 | Any `.yaml` or `.yml` file, such as `weapons.yaml` | `datatable` | Typed game data tables (`version: 1`); `.csv` and `.json` exports load too, without a version |
-| `mod.yaml` | `modding` | Mod metadata, capabilities and dependencies (`manifestVersion: 1`) |
+| `mod.yaml` | `modding` | Mod metadata, capabilities, dependencies, and content overlays (`manifestVersion: 1` or `2`) |
+| `modkit.yaml` | `modding` | Game mod-facing surface contract (events, prefabs, state, sounds, slots, host modules; `version: 1`) |
+| `mod.test.yaml` | `modding/modtest` | Declarative headless mod test suite (`version: 1`) |
 | Gameplay YAML configs | `particles`, `skeletal`, `cutscene`, `rooms`, `worldmap`, `cards`, `stats`, `ability`, `inventory`, `quest`, `progression`, `loot`, `online/achievements`, `online/leaderboard`, `fighting`, `framedata`, `platformer`, `vehicle3d`, `bullets`, `rts`, `procgen`, `vn`, `rhythm`, `idle`, `quality`, `voxel` | Domain-specific versioned YAML assets validated by each package's `Parse`/`Encode` |
 
 ### Program-written text formats (YAML / JSON)

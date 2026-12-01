@@ -802,6 +802,26 @@ go tool game admin -file ops/operators.yaml operator totp ada
 
 Edits the operators file of a service's [admin listener](admin.md), `operators.yaml` by default (`-file`): `operator add` adds an operator with a role (`-role`), a password read from the first line of standard input (or none with `-no-password`, for a token-only operator such as a CI job) and, with `-totp`, a TOTP secret; `operator passwd` replaces an operator's password; `operator totp` enrolls an operator for TOTP sign-in, or with `-off` stops requiring it; `operator revoke-tokens` refuses every bearer token issued for an operator until now, by setting its `tokensNotBefore`. A TOTP secret goes to the `.totp.yaml` file beside the operators file, readable by its owner alone, and is printed with the `otpauth://` URI to enroll an authenticator app with. The operators file only ever holds argon2id hashes.
 
+### mod
+
+```sh
+go tool game mod sdk -out ./caverun-mod-kit examples/caverun
+go tool game mod new -kit ./caverun-mod-kit ./my-mod
+go tool game mod check -kit ./caverun-mod-kit ./my-mod
+go tool game mod test -kit ./caverun-mod-kit ./my-mod
+go tool game mod run examples/caverun ./my-mod
+go tool game mod pack -kit ./caverun-mod-kit -out my-mod-0.1.0.zip ./my-mod
+```
+
+Supports the end-to-end [mod authoring workflow](modding-for-players.md) for games using [`pkg/modding`](modding.md):
+
+- `sdk -out <dir> [project-dir]` exports a game's self-contained, deterministic mod kit (`modkit.yaml`, game-tailored `game.d.ts`, host module `*.d.ts`, `mod.schema.json`, `sample-mod/`, and `README.md`), invoking the project's `cmd/modsdk` or `modding.HandleSDKEnv` hook (or reading `-surface <modkit.yaml>`).
+- `new [-kit <dir>] [-id] [-name] [-author] [-content-only] <mod-dir>` scaffolds a new version 2 mod directory (`mod.yaml`, `mod.tsx`, `mod.test.yaml`, `README.md`, plus type declarations and schema copied from the kit).
+- `check [-kit <dir>] [-mods-dir <dir>] [-platform <name>] [mod-dir]` validates `mod.yaml`, path confinement, capabilities against the kit, dependency/conflict constraints, TSX/TypeScript compilation via NSGo's `tsx/bundler`, and static capability/import usage.
+- `test [-kit <dir>] [test-file | mod-dir]` runs `*.test.yaml` suites headlessly against a recording fake bridge built from `modkit.yaml` via `pkg/modding/modtest`.
+- `run [-watch=true] [-no-check] <game> <mod-dir>` starts a compiled game binary or Go game project directory with `NSGO_MOD_DEV_DIR` (and `NSGO_MOD_DEV_WATCH=1` when `-watch` is true) so the mod loads and hot-reloads from disk on save.
+- `pack [-kit <dir>] [-out <file.zip>] [mod-dir]` validates the mod and writes a deterministic `.zip` archive with `mod.yaml` at the root, sorted paths, zeroed timestamps, and strict symlink rejection.
+
 ### completion
 
 ```sh

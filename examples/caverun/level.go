@@ -897,6 +897,52 @@ func (l *levelState) draw(d *core.Drawing, alpha float64, vp screen.Viewport) {
 	l.sc.Draw(d)
 }
 
+func (l *levelState) spawnGem(x, y float32, value int) string {
+	anim := l.assets.atlas.Animations["gem"]
+	spr := sprite.NewSprite(anim.Frame())
+	spr.Z = 10
+	idx := len(l.gems)
+	l.gems = append(l.gems, gemEntity{
+		x:     x,
+		y:     y,
+		value: value,
+		phase: float64(idx) * 0.9,
+		anim:  anim,
+		spr:   spr,
+	})
+	return fmt.Sprintf("gem-%d", idx)
+}
+
+func (l *levelState) spawnSlime(x, y, speed, patrolHalf float32) string {
+	anim := l.assets.atlas.Animations["slime"]
+	spr := sprite.NewSprite(anim.Frame())
+	spr.Z = 15
+	idx := len(l.slimes)
+	l.slimes = append(l.slimes, slimeEntity{
+		x:     x,
+		y:     y,
+		prevX: x,
+		minX:  x - patrolHalf,
+		maxX:  x + patrolHalf,
+		speed: speed,
+		dir:   1,
+		anim:  anim,
+		spr:   spr,
+	})
+	return fmt.Sprintf("slime-%d", idx)
+}
+
+func (l *levelState) spawnPopup(text string, x, y float32) string {
+	idx := len(l.popups)
+	l.popups = append(l.popups, floatingPopup{
+		text:    text,
+		x:       x,
+		y:       y,
+		maxLife: 800 * time.Millisecond,
+	})
+	return fmt.Sprintf("popup-%d", idx)
+}
+
 func approach(cur, target, maxDelta float32) float32 {
 	if cur < target {
 		cur += maxDelta
