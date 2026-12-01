@@ -19,6 +19,7 @@ import (
 
 	"github.com/nsgo-dev/game/pkg/editor"
 	"github.com/nsgo-dev/game/pkg/tooling/playtest"
+	"github.com/nsgo-dev/nsgo/core"
 )
 
 // ServerName is the name the editor's server gives clients when they connect.
@@ -173,6 +174,7 @@ type Server struct {
 
 	mu              sync.Mutex
 	tools           map[string]Tool
+	pluginTools     map[string][]string
 	lastPermEval    editor.PermissionEvaluation
 	hasLastPermEval bool
 	advertised      map[string]bool
@@ -200,11 +202,14 @@ type Server struct {
 	wg sync.WaitGroup
 
 	// The rest belong to the editor's goroutine.
-	agent           int
-	explicitStep    bool
-	activeWorkCount int
-	unsub           func()
-	opened          bool
+	agent            int
+	explicitStep     bool
+	activeWorkCount  int
+	unsub            func()
+	unsubPlugin      func()
+	autoScope        *core.Scope
+	autoPluginScopes map[string]*core.Scope
+	opened           bool
 	// projectPath is the editor's ProjectPath when follow last looked, so a change elsewhere does not search for the project again.
 	projectPath string
 	stream      changeStream
@@ -235,6 +240,7 @@ func New(ed *editor.Editor, opts Options) *Server {
 		onPermAsk:      opts.OnPermissionAsk,
 		onPermDecision: opts.OnPermissionDecision,
 		tools:          map[string]Tool{},
+		pluginTools:    map[string][]string{},
 		advertised:     map[string]bool{},
 		disabled:       map[string]bool{},
 		subs:           map[*mcp.ServerSession]map[string]bool{},
@@ -283,6 +289,8 @@ func New(ed *editor.Editor, opts Options) *Server {
 	s.addResources()
 	s.stream.reset(ed, s)
 	s.unsub = ed.Subscribe(s.changed)
+	s.unsubPlugin = ed.SubscribePluginLifecycle(s.onPluginLifecycle)
+	s.syncInitialPluginTools()
 	if ed.AgentReconnectProbe == nil {
 		ed.AgentReconnectProbe = s.probeClient
 	}
@@ -925,6 +933,13 @@ func (s *Server) Close() error {
 		s.unsub()
 		s.unsub = nil
 	}
+	if s.unsubPlugin != nil {
+		s.unsubPlugin()
+		s.unsubPlugin = nil
+	}
+	s.disposeAllPluginAutomation()
+	s.autoScope = nil
+	s.autoPluginScopes = nil
 	if s.ed != nil {
 		s.ed.SetTaskHoldReleaseHook(nil)
 		s.ed.SetTaskReviewSnapshotHook(nil)

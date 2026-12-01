@@ -44,6 +44,16 @@ func Plugin() editor.Plugin {
 			Press: admit,
 			Draw:  drawPatients,
 		}},
+		Commands: []editor.PluginCommand{{
+			ID:          "heal_all",
+			Label:       "Heal All",
+			Description: "Set every patient's hit points to its max as one undoable step.",
+			Action:      editor.AgentEdit,
+			Enabled: func(ed *editor.Editor) bool {
+				return !ed.Playing() && len(health.Objects(ed.Doc)) > 0
+			},
+			Run: HealAll,
+		}},
 	}
 }
 

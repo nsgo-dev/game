@@ -763,6 +763,9 @@ type Editor struct {
 	enablingPlugins        map[string]struct{}
 	sessionDisabledPlugins map[string]error
 	suppressPluginSync     bool
+	inPluginLifecycle      bool
+	nextPluginListener     uint64
+	pluginListeners        map[uint64]func(string, bool)
 	projectEditedPending   bool
 	lastPluginEnableErr    string
 	pluginSelPrimary       string

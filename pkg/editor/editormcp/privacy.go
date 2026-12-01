@@ -68,7 +68,7 @@ func (s *Server) syncTools(onEditor bool) {
 		})
 		enabled := !t.DefaultOff
 		if s.ed != nil {
-			enabled = s.ed.IsMCPToolEnabled(t.Name)
+			enabled = s.ed.IsMCPToolEnabledWithDefault(t.Name, t.DefaultOff)
 		}
 		if enabled {
 			delete(s.disabled, t.Name)
@@ -92,12 +92,17 @@ func (s *Server) syncTools(onEditor bool) {
 			toRemove = append(toRemove, it.tool.Name)
 		}
 	}
-	// Also clean up any advertised tool that was removed from s.tools.
+	// Also clean up any advertised or disabled tool that was removed from s.tools.
 	for name := range s.advertised {
 		if _, exists := s.tools[name]; !exists {
 			delete(s.advertised, name)
 			delete(s.disabled, name)
 			toRemove = append(toRemove, name)
+		}
+	}
+	for name := range s.disabled {
+		if _, exists := s.tools[name]; !exists {
+			delete(s.disabled, name)
 		}
 	}
 	s.mu.Unlock()

@@ -1,15 +1,19 @@
 package healthplugin_test
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
 
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+
 	"github.com/nsgo-dev/game/examples/fieldmedic/health"
 	"github.com/nsgo-dev/game/examples/fieldmedic/healthplugin"
 	"github.com/nsgo-dev/game/pkg/editor"
+	"github.com/nsgo-dev/game/pkg/editor/editormcp"
 	"github.com/nsgo-dev/game/pkg/gameplugin"
 	"github.com/nsgo-dev/game/pkg/sceneformat"
 	"github.com/nsgo-dev/nsgo/core"
@@ -376,5 +380,88 @@ func TestAdmitOutlinesPatientsWhereTheCameraShowsThem(t *testing.T) {
 		if got[i] != want {
 			t.Errorf("%s outlined at %v, want %v", id, got[i], want)
 		}
+	}
+}
+
+func TestHealAllToolThroughMCPServer(t *testing.T) {
+	ed := newEditor(t)
+	ctx := context.Background()
+	var srv *editormcp.Server
+	ed.RunHeadless(func() {
+		srv = editormcp.New(ed, editormcp.Options{})
+	})
+	t.Cleanup(func() {
+		ed.RunHeadless(func() { _ = srv.Close() })
+	})
+
+	serverTransport, clientTransport := mcp.NewInMemoryTransports()
+	if _, err := srv.Connect(ctx, serverTransport); err != nil {
+		t.Fatal(err)
+	}
+	client := mcp.NewClient(&mcp.Implementation{Name: "fieldmedic-test", Version: "1.0.0"}, nil)
+	cs, err := client.Connect(ctx, clientTransport, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = cs.Close() })
+
+	const toolName = "plugin.health.heal_all"
+	hasTool := func() (*mcp.Tool, bool) {
+		t.Helper()
+		list, err := cs.ListTools(ctx, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, tool := range list.Tools {
+			if tool.Name == toolName {
+				return tool, true
+			}
+		}
+		return nil, false
+	}
+
+	tool, ok := hasTool()
+	if !ok {
+		t.Fatalf("expected %s to be listed while health plugin is active", toolName)
+	}
+	if tool.Title != "Heal All" {
+		t.Fatalf("tool.Title = %q, want %q", tool.Title, "Heal All")
+	}
+
+	var undos int
+	ed.RunHeadless(func() { undos = ed.History.Index() })
+	res, err := cs.CallTool(ctx, &mcp.CallToolParams{Name: toolName, Arguments: map[string]any{}})
+	if err != nil {
+		t.Fatalf("CallTool(%s): %v", toolName, err)
+	}
+	if res.IsError {
+		t.Fatalf("CallTool(%s) returned error result: %+v", toolName, res.Content)
+	}
+	var gotSummary, undoLabel string
+	var afterUndos int
+	ed.RunHeadless(func() {
+		gotSummary = healthplugin.Summary(ed)
+		afterUndos = ed.History.Index()
+		undoLabel = ed.History.UndoLabel()
+	})
+	if want := "ada 10/10\nbram 12/12\ncleo 10/10\ndov 8/8"; gotSummary != want {
+		t.Fatalf("Summary after %s = %q, want %q", toolName, gotSummary, want)
+	}
+	if afterUndos != undos+1 || undoLabel != "Heal All" {
+		t.Fatalf("history steps = %d label %q, want +1 %q", afterUndos-undos, undoLabel, "Heal All")
+	}
+
+	// Turning the plugin off removes the tool; Undo brings it back.
+	ed.RunHeadless(func() {
+		if err := ed.SetPluginEnabled(healthplugin.Name, false); err != nil {
+			t.Fatal(err)
+		}
+	})
+	if _, ok := hasTool(); ok {
+		t.Fatalf("expected %s to disappear when health plugin turns off", toolName)
+	}
+	ed.RunHeadless(func() { ed.Undo() })
+	if _, ok := hasTool(); !ok {
+		t.Fatalf("expected %s to reappear after Undo turns health plugin back on", toolName)
 	}
 }

@@ -1563,7 +1563,9 @@ func (e *Editor) SetRegisteredMCPTools(tools []AgentToolInfo) {
 	}
 	e.agent.registeredTools = cp
 	e.settingsMu.Unlock()
-	e.notify()
+	if !e.inPluginLifecycle {
+		e.notify()
+	}
 }
 
 // RegisteredMCPTools returns the tools registered on the editor's MCP server (or DefaultAgentMCPTools before a server attaches), sorted by name.
@@ -1598,10 +1600,18 @@ func (e *Editor) toolDefaultOffLocked(name string) bool {
 }
 
 // IsMCPToolEnabled reports whether the MCP tool named name is currently enabled for connected agents.
-// game_delete_file is off by default; all other tools are on by default unless overridden in editor.yaml.
+// Tools marked DefaultOff (such as game_delete_file and AgentDelete plugin tools) are off by default;
+// all other tools are on by default unless overridden in editor.yaml.
 func (e *Editor) IsMCPToolEnabled(name string) bool {
+	return e.IsMCPToolEnabledWithDefault(name, false)
+}
+
+// IsMCPToolEnabledWithDefault reports whether the MCP tool named name is currently enabled
+// for connected agents, treating name as off by default when defaultOff is true and editor.yaml
+// has no explicit override for name.
+func (e *Editor) IsMCPToolEnabledWithDefault(name string, defaultOff bool) bool {
 	if e == nil {
-		return name != ToolNameGameDeleteFile
+		return !defaultOff && name != ToolNameGameDeleteFile
 	}
 	e.settingsMu.RLock()
 	defer e.settingsMu.RUnlock()
@@ -1610,7 +1620,7 @@ func (e *Editor) IsMCPToolEnabled(name string) bool {
 			return on
 		}
 	}
-	return !e.toolDefaultOffLocked(name)
+	return !defaultOff && !e.toolDefaultOffLocked(name)
 }
 
 // SetMCPToolEnabled toggles an MCP tool on or off in per-user editor settings.

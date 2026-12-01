@@ -1,0 +1,3 @@
+### Added
+
+- `pkg/editor`, `pkg/editor/editormcp`: editor plugins can contribute MCP agent tools via `Plugin.AgentTools` (`AgentTool`, `AgentAction`, `AgentResult`) and `PluginCommand.Action` under `plugin.<plugin>.<name>`, validated by `Editor.RegisterPlugin`. `editormcp.Server` subscribes to plugin on/off transitions (`Editor.SubscribePluginLifecycle`), adds and removes active plugin tools automatically (including Undo/Redo and per-plugin child scopes in `Server.RegisterAutomation`), mirrors them to **Settings › Tools** (with `AgentDelete` tools starting `DefaultOff`) and `permissions.yaml` rules, and Field Medic's `healthplugin` exposes **Heal All** as `plugin.health.heal_all` (#1276).

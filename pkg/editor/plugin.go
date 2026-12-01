@@ -1,8 +1,11 @@
 package editor
 
 import (
+	"bytes"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"reflect"
 	"slices"
 	"strings"
@@ -131,6 +134,8 @@ type Plugin struct {
 	Overlays []ViewportOverlay
 	// Commands are added to the editor's command registry, desktop menu bar, command palette, and keyboard shortcuts while the plugin is on.
 	Commands []PluginCommand
+	// AgentTools are added to the editor's MCP server (and automation registry) while the plugin is on, served as "plugin.<plugin>.<name>".
+	AgentTools []AgentTool
 	// Catalog optionally supplies localized strings for this plugin (for example English and Simplified Chinese) resolved in the editor's active language via Editor.PluginT, Editor.PluginPlural, and panel/tool/command TitleKey/LabelKey fields.
 	Catalog *l10n.Catalog
 	// LocaleYAML optionally supplies versioned l10n YAML string table documents (such as embedded locales/*.yaml files) merged into the plugin's localization catalog at RegisterPlugin time.
@@ -273,6 +278,71 @@ func (t PluginTool) supports3D() bool {
 	return t.Press3D != nil || t.OnDragBegin3D != nil || t.Draw3D != nil || t.OnHover3D != nil
 }
 
+// AgentAction classifies what a plugin's MCP tool or command tool does to the project so
+// editormcp can evaluate the project's permission rules before running it.
+type AgentAction string
+
+const (
+	// AgentRead reads the project or editor state and changes nothing.
+	AgentRead AgentAction = "read"
+	// AgentEdit changes the open project through editor commands.
+	AgentEdit AgentAction = "edit"
+	// AgentCreate creates new files in the open project.
+	AgentCreate AgentAction = "create"
+	// AgentDelete deletes files or data from the open project; tools with AgentDelete start DefaultOff in Settings › Tools.
+	AgentDelete AgentAction = "delete"
+	// AgentRun runs work over the project.
+	AgentRun AgentAction = "run"
+	// AgentCode changes Go source files in the open project.
+	AgentCode AgentAction = "code"
+)
+
+// Valid reports whether a is one of the recognized AgentAction values.
+func (a AgentAction) Valid() bool {
+	switch a {
+	case AgentRead, AgentEdit, AgentCreate, AgentDelete, AgentRun, AgentCode:
+		return true
+	default:
+		return false
+	}
+}
+
+// String returns the action's canonical name.
+func (a AgentAction) String() string { return string(a) }
+
+// AgentResult is what a plugin's AgentTool returns to the MCP client: text for the agent,
+// an optional JSON-encodable structured value, and optional PNG or audio data.
+type AgentResult struct {
+	// Text is what the agent reads.
+	Text string
+	// Structured is a JSON-encodable value with what Text says, or nil.
+	Structured any
+	// PNG is an optional PNG image returned by the tool, or nil.
+	PNG []byte
+	// Audio is an optional audio payload returned by the tool, or nil.
+	Audio []byte
+	// AudioMIME is the MIME type of Audio; empty defaults to "audio/wav".
+	AudioMIME string
+}
+
+// AgentTool is an MCP tool a plugin contributes to the editor's MCP server while the plugin is on.
+// It is served under the name "plugin.<plugin>.<Name>" and governed by Settings › Tools and the
+// project's permission rules; tools with Action == AgentDelete start DefaultOff.
+type AgentTool struct {
+	// Name is the tool's suffix within its plugin; served as "plugin.<plugin>.<Name>".
+	Name string
+	// Title is a short human-readable title shown in Settings › Tools and MCP tool listings.
+	Title string
+	// Description says what the tool does, for the agent.
+	Description string
+	// InputSchema is the JSON Schema of the tool's arguments, an object schema; nil takes any object.
+	InputSchema json.RawMessage
+	// Action classifies what the tool does (AgentRead, AgentEdit, AgentCreate, AgentDelete, AgentRun, AgentCode). Required.
+	Action AgentAction
+	// Run executes the tool on the editor goroutine with the call's JSON arguments. Required.
+	Run func(ed *Editor, args json.RawMessage) (AgentResult, error)
+}
+
 // PluginCommand is a command a plugin adds to the editor's command registry, command palette,
 // desktop menu bar, and optional keyboard shortcut.
 type PluginCommand struct {
@@ -296,13 +366,16 @@ type PluginCommand struct {
 	Scope string
 	// Shortcut is an optional NSGo key shortcut (such as "mod+shift+h" or "alt+h"). Clashing with any built-in, custom, or other registered plugin shortcut is refused at RegisterPlugin time.
 	Shortcut string
+	// Action, when non-empty, exposes the command as a zero-argument MCP tool named "plugin.<plugin>.<ID>"
+	// with this permission action while the plugin is on (respecting Enabled). Empty means the command gets no MCP tool.
+	Action AgentAction
 	// Enabled, when set, reports whether the command can run right now; nil means always enabled.
 	Enabled func(ed *Editor) bool
 	// Run executes the command.
 	Run func(ed *Editor) error
 }
 
-// RegisterPlugin makes p available to the editor. It is on while the open project names it under editor.plugins in game.yaml, or after SetPluginEnabled turns it on. RegisterPlugin refuses a name that is empty, has spaces or control characters or is already registered, an invalid Module path, an API other than gameplugin.APIVersion (ErrPluginAPIMismatch), an invalid or unsatisfied Engine constraint against the linked github.com/nsgo-dev/game version (ErrPluginEngineUnsatisfied; a "(devel)" build skips the check with a status note), a panel, inspector, tool or command without its ID, title, label, component or function, a panel or tool ID or component name with control characters, a command ID with spaces or control characters, a panel with an unknown dock, two panels, inspectors, tools or commands of p with the same ID or component, and any command whose shortcut is invalid or clashes with an already-registered shortcut. An API mismatch or unsatisfied engine constraint is recorded so PluginProblems reports it if the open project lists p.Name. The editor keeps a copy of p's lists.
+// RegisterPlugin makes p available to the editor. It is on while the open project names it under editor.plugins in game.yaml, or after SetPluginEnabled turns it on. RegisterPlugin refuses a name that is empty, has spaces or control characters or is already registered, an invalid Module path, an API other than gameplugin.APIVersion (ErrPluginAPIMismatch), an invalid or unsatisfied Engine constraint against the linked github.com/nsgo-dev/game version (ErrPluginEngineUnsatisfied; a "(devel)" build skips the check with a status note), a panel, inspector, tool, command or agent tool without its ID/Name, title, label, component, valid Action or function, a panel or tool ID or component name with control characters, a command ID with spaces or control characters, an agent tool or command with Action whose full MCP tool name ("plugin.<plugin>.<name>") is invalid or collides with another tool, an agent tool whose InputSchema is not a JSON Schema object with type "object", a panel with an unknown dock, two panels, inspectors, tools, commands or agent tools of p with the same ID/Name or component, and any command whose shortcut is invalid or clashes with an already-registered shortcut. An API mismatch or unsatisfied engine constraint is recorded so PluginProblems reports it if the open project lists p.Name. The editor keeps a copy of p's lists.
 func (e *Editor) RegisterPlugin(p Plugin) error {
 	if err := validatePluginName(p.Name); err != nil {
 		return err
@@ -423,6 +496,24 @@ func (e *Editor) RegisterPlugin(p Plugin) error {
 	}
 	p.Overlays = slices.Clone(p.Overlays)
 	p.Commands = clonedCmds
+	for _, c := range p.Commands {
+		if c.Action != "" {
+			full := pluginCommandID(p.Name, c.ID)
+			if e.hasRegisteredPluginAgentTool(full) {
+				return fmt.Errorf("editor: plugin %s: agent tool %q is already registered", p.Name, full)
+			}
+		}
+	}
+	clonedAgentTools := make([]AgentTool, len(p.AgentTools))
+	for i, t := range p.AgentTools {
+		full := pluginAgentToolName(p.Name, t.Name)
+		if e.hasRegisteredPluginAgentTool(full) {
+			return fmt.Errorf("editor: plugin %s: agent tool %q is already registered", p.Name, full)
+		}
+		t.InputSchema = slices.Clone(t.InputSchema)
+		clonedAgentTools[i] = t
+	}
+	p.AgentTools = clonedAgentTools
 	cat, err := buildPluginCatalog(&p)
 	if err != nil {
 		return err
@@ -593,6 +684,7 @@ func validatePlugin(p *Plugin) error {
 		overlays[o.ID] = struct{}{}
 	}
 	cmds := make(map[string]struct{}, len(p.Commands))
+	agentTools := make(map[string]struct{}, len(p.AgentTools)+len(p.Commands))
 	for i, c := range p.Commands {
 		switch {
 		case c.ID == "":
@@ -608,8 +700,73 @@ func validatePlugin(p *Plugin) error {
 			return fmt.Errorf("%s: two commands have ID %q", where, c.ID)
 		}
 		cmds[c.ID] = struct{}{}
+		if c.Action != "" {
+			if !c.Action.Valid() {
+				return fmt.Errorf("%s: command %q must specify a valid Action (read, edit, create, delete, run, or code), got %q", where, c.ID, c.Action)
+			}
+			full := pluginCommandID(p.Name, c.ID)
+			if !validAgentToolName(c.ID) || !validAgentToolName(full) {
+				return fmt.Errorf("%s: command %q with Action %q cannot form a valid tool name %q (must be 1 to 128 letters, digits, '_', '-' or '.')", where, c.ID, c.Action, full)
+			}
+			agentTools[full] = struct{}{}
+		}
+	}
+	for i, t := range p.AgentTools {
+		if t.Name == "" {
+			return fmt.Errorf("%s: agent tool %d has no Name", where, i)
+		}
+		full := pluginAgentToolName(p.Name, t.Name)
+		if !validAgentToolName(t.Name) || !validAgentToolName(full) {
+			return fmt.Errorf("%s: agent tool %q cannot form a valid tool name %q (must be 1 to 128 letters, digits, '_', '-' or '.')", where, t.Name, full)
+		}
+		if !t.Action.Valid() {
+			return fmt.Errorf("%s: agent tool %q must specify a valid Action (read, edit, create, delete, run, or code), got %q", where, t.Name, t.Action)
+		}
+		if t.Run == nil {
+			return fmt.Errorf("%s: agent tool %q has no Run", where, t.Name)
+		}
+		if err := validateAgentToolSchema(t.InputSchema); err != nil {
+			return fmt.Errorf("%s: agent tool %q: %w", where, t.Name, err)
+		}
+		if _, dup := agentTools[full]; dup {
+			return fmt.Errorf("%s: duplicate agent tool name %q", where, full)
+		}
+		agentTools[full] = struct{}{}
 	}
 	return nil
+}
+
+func pluginAgentToolName(pluginName, toolName string) string {
+	return "plugin." + pluginName + "." + toolName
+}
+
+func validateAgentToolSchema(schema json.RawMessage) error {
+	if len(schema) == 0 {
+		return nil
+	}
+	var obj struct {
+		Type string `json:"type"`
+	}
+	if err := json.Unmarshal(schema, &obj); err != nil || obj.Type != "object" {
+		return errors.New(`input schema must be a JSON Schema object with type "object"`)
+	}
+	return nil
+}
+
+func (e *Editor) hasRegisteredPluginAgentTool(fullName string) bool {
+	for _, p := range e.plugins {
+		for _, t := range p.AgentTools {
+			if pluginAgentToolName(p.Name, t.Name) == fullName {
+				return true
+			}
+		}
+		for _, c := range p.Commands {
+			if c.Action != "" && pluginCommandID(p.Name, c.ID) == fullName {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // hasControl reports whether s has a control character, which the memo keys of the plugin views use as their separator.
@@ -1159,6 +1316,123 @@ func (e *Editor) activePlugin(name string) *Plugin {
 	return e.plugin(name)
 }
 
+// SubscribePluginLifecycle registers fn to be called on the editor goroutine whenever a plugin
+// turns on (enabled == true, after OnEnable succeeds) or turns off (enabled == false, before OnDisable).
+// It returns a function that removes the subscription.
+func (e *Editor) SubscribePluginLifecycle(fn func(name string, enabled bool)) func() {
+	if e == nil || fn == nil {
+		return func() {}
+	}
+	e.nextPluginListener++
+	id := e.nextPluginListener
+	if e.pluginListeners == nil {
+		e.pluginListeners = make(map[uint64]func(string, bool))
+	}
+	e.pluginListeners[id] = fn
+	return func() {
+		delete(e.pluginListeners, id)
+	}
+}
+
+func (e *Editor) notifyPluginLifecycle(name string, enabled bool) {
+	if e == nil || len(e.pluginListeners) == 0 {
+		return
+	}
+	prev := e.inPluginLifecycle
+	e.inPluginLifecycle = true
+	defer func() { e.inPluginLifecycle = prev }()
+	for _, id := range slices.Sorted(maps.Keys(e.pluginListeners)) {
+		if fn, ok := e.pluginListeners[id]; ok {
+			fn(name, enabled)
+		}
+	}
+}
+
+// PluginAgentTools returns the MCP tools contributed by the active plugin named pluginName,
+// with each tool's Name resolved to its full MCP name ("plugin.<plugin>.<name>"):
+// the plugin's explicit AgentTools followed by one generated zero-argument tool for each
+// PluginCommand that declares an Action. Returns nil when pluginName is not currently active.
+func (e *Editor) PluginAgentTools(pluginName string) []AgentTool {
+	if e == nil || pluginName == "" {
+		return nil
+	}
+	p := e.activePlugin(pluginName)
+	if p == nil {
+		return nil
+	}
+	out := make([]AgentTool, 0, len(p.AgentTools)+len(p.Commands))
+	for _, t := range p.AgentTools {
+		out = append(out, AgentTool{
+			Name:        pluginAgentToolName(p.Name, t.Name),
+			Title:       t.Title,
+			Description: t.Description,
+			InputSchema: slices.Clone(t.InputSchema),
+			Action:      t.Action,
+			Run:         t.Run,
+		})
+	}
+	for _, c := range p.Commands {
+		if c.Action == "" {
+			continue
+		}
+		cmd := c
+		owner := p
+		fullID := pluginCommandID(owner.Name, cmd.ID)
+		title := e.translatePluginText(owner, cmd.LabelKey, cmd.Label)
+		desc := e.translatePluginText(owner, cmd.DescriptionKey, cmd.Description)
+		if desc == "" {
+			desc = title
+		}
+		out = append(out, AgentTool{
+			Name:        fullID,
+			Title:       title,
+			Description: desc,
+			InputSchema: json.RawMessage(`{"type":"object","additionalProperties":false,"properties":{}}`),
+			Action:      cmd.Action,
+			Run: func(ed *Editor, args json.RawMessage) (AgentResult, error) {
+				if err := validateEmptyAgentArgs(args); err != nil {
+					return AgentResult{}, err
+				}
+				if ed == nil || !ed.PluginEnabled(owner.Name) {
+					return AgentResult{}, fmt.Errorf("%w: %q", ErrCommandNotFound, fullID)
+				}
+				if cmd.Enabled != nil && !cmd.Enabled(ed) {
+					return AgentResult{}, fmt.Errorf("%w: %q", ErrCommandDisabled, fullID)
+				}
+				if err := cmd.Run(ed); err != nil {
+					return AgentResult{}, err
+				}
+				label := ed.translatePluginText(owner, cmd.LabelKey, cmd.Label)
+				if label == "" {
+					label = fullID
+				}
+				return AgentResult{
+					Text:       fmt.Sprintf("Ran %s.", label),
+					Structured: map[string]any{"command": fullID, "ok": true},
+				}, nil
+			},
+		})
+	}
+	return out
+}
+
+func validateEmptyAgentArgs(args json.RawMessage) error {
+	trimmed := bytes.TrimSpace(args)
+	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
+		return nil
+	}
+	dec := json.NewDecoder(bytes.NewReader(trimmed))
+	dec.DisallowUnknownFields()
+	var empty struct{}
+	if err := dec.Decode(&empty); err != nil {
+		return fmt.Errorf("arguments: %v", err)
+	}
+	if dec.More() {
+		return errors.New("arguments: more than one JSON value")
+	}
+	return nil
+}
+
 // syncPluginLifecycle reconciles enabled plugins with the open project's plugin list, calling OnDisable in reverse order for plugins turning off and OnEnable in project order for plugins turning on. Any OnEnable error disables that plugin for the current session without modifying game.yaml and returns a formatted message for each failure.
 func (e *Editor) syncPluginLifecycle() []string {
 	if e == nil || e.suppressPluginSync {
@@ -1201,6 +1475,7 @@ func (e *Editor) syncPluginLifecycle() []string {
 			return !ok
 		})
 		for _, name := range toDisable {
+			e.notifyPluginLifecycle(name, false)
 			if p := e.plugin(name); p != nil && p.OnDisable != nil {
 				p.OnDisable(e)
 			}
@@ -1208,6 +1483,7 @@ func (e *Editor) syncPluginLifecycle() []string {
 	}
 	// Enable plugins entering the on-set, in project order.
 	var errs []string
+	var newlyEnabled []string
 	for _, name := range desiredOrder {
 		if _, on := e.enabledPluginSet[name]; on {
 			continue
@@ -1242,6 +1518,7 @@ func (e *Editor) syncPluginLifecycle() []string {
 			e.enabledPluginSet = make(map[string]struct{})
 		}
 		e.enabledPluginSet[name] = struct{}{}
+		newlyEnabled = append(newlyEnabled, name)
 	}
 	// Keep enabledPlugins ordered to match the project's current plugin order.
 	nextOrder := make([]string, 0, len(e.enabledPluginSet))
@@ -1252,6 +1529,9 @@ func (e *Editor) syncPluginLifecycle() []string {
 	}
 	e.enabledPlugins = nextOrder
 	e.pruneResolvedDrawerProblems()
+	for _, name := range newlyEnabled {
+		e.notifyPluginLifecycle(name, true)
+	}
 	return errs
 }
 
@@ -1268,6 +1548,7 @@ func (e *Editor) disableAllPlugins() {
 	e.enabledPluginSet = nil
 	e.sessionDisabledPlugins = nil
 	for _, name := range toDisable {
+		e.notifyPluginLifecycle(name, false)
 		if p := e.plugin(name); p != nil && p.OnDisable != nil {
 			p.OnDisable(e)
 		}
